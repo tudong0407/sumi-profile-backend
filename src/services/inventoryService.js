@@ -782,7 +782,7 @@ export async function getUserPets(userId, options = {}) {
         : '';
     const expTag = Number(p.level || 1) >= 100
       ? ' • `MAX Lv.100`'
-      : ` • \`[${p.exp_bar}] ${p.exp}/${p.need_exp} (${p.exp_pct}%)\``;
+      : ` • \`EXP: ${p.exp.toLocaleString('vi-VN')}/${p.need_exp.toLocaleString('vi-VN')} (${p.exp_pct}%)\``;
     return `• ${p.icon} ${p.grade_icon} **${p.pet_name}**${qtyTag} (\`${p.pet_type}\`) • ${p.tier_icon} ${p.rarity_label} • ${p.element_icon} ${p.element} — Lv.${p.level} • **${p.star}★**${expTag} • Lực ${(Number(p.power_score) || 0).toLocaleString('vi-VN')}${p.is_active ? ' *(Đang xuất trận)*' : ''}${statusTag}`;
   };
 
@@ -2890,7 +2890,7 @@ export async function previewPetUpgrade(userId, opts = {}) {
     title: `${em('su_level_up')} NÂNG CẤP LINH THÚ — ${target.pet_name}`,
     description: [
       `${pIcon} **${target.pet_name}** (\`${target.pet_type}\`) • **Lv.${currentLvl} → Lv.${nextLvl}** • **${currentStar}★**${activeBondPct > 0 ? ` • **+${activeBondPct}% EXP Thiện Cảm**` : ''}`,
-      `• **Thanh EXP:** \`[${expBar}]\` \`${currentExp.toLocaleString('vi-VN')}/${needExp.toLocaleString('vi-VN')} EXP\` (**${expPct}%**) • Cần thêm **${neededExpTotal.toLocaleString('vi-VN')} EXP**`,
+      `• **EXP hiện tại:** \`${currentExp.toLocaleString('vi-VN')}/${needExp.toLocaleString('vi-VN')} EXP\` (**${expPct}%**) • Cần thêm **${neededExpTotal.toLocaleString('vi-VN')} EXP**`,
       `• **Chiến Lực dự kiến:** \`${oldPower.toLocaleString('vi-VN')}\` → **\`${newPower.toLocaleString('vi-VN')}\`** *(+${Math.max(0, newPower - oldPower).toLocaleString('vi-VN')})*`,
       '',
       '**4 Phương Án Nâng Cấp (Bấm nút chọn bên dưới):**',
@@ -3131,7 +3131,7 @@ export async function executePetUpgrade(userId, opts = {}) {
   const bar = buildPetExpProgressBar(sim.newExp, sim.needNext, 10);
   const expText = sim.newLevel >= 100
     ? '**MAX Lv.100**'
-    : `\`[${bar}]\` \`${sim.newExp.toLocaleString('vi-VN')}/${sim.needNext.toLocaleString('vi-VN')} EXP\` (**${sim.pct}%**)`;
+    : `\`${sim.newExp.toLocaleString('vi-VN')}/${sim.needNext.toLocaleString('vi-VN')} EXP\` (**${sim.pct}%**)`;
 
   return {
     success: true,

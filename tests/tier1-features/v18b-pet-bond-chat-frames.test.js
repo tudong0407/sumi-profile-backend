@@ -103,6 +103,13 @@ test('1. 41 Bond Avatar Frames catalog, /shop exclusion, cosmetic buff (+50% Dai
 });
 
 test('2. 5 Bond Tiers, linear buffs, 10 archetypes across all 151 pets & >2,500 dialogue lines', () => {
+  const cStart = computeBondTierState('hoa_thach_nham_nham', 0);
+  assert.equal(cStart.tier, 1);
+  assert.equal(cStart.maxTier, 3);
+  const fStart = computeBondTierState('cuu_vi_hong_ho', 0, true);
+  assert.equal(fStart.tier, 1);
+  assert.equal(fStart.maxTier, 10);
+
   const cMax = computeBondTierState('hoa_thach_nham_nham', 999);
   assert.equal(cMax.maxTier, 3);
   assert.equal(cMax.maxPoints, 120);
@@ -173,7 +180,7 @@ test('3. interactWithPet (6/day, 30s cd, Tier 4+ 1st-daily gift) & giftToPet (20
         pet_name: '« Hỗn Độn Chi Tổ Long »',
         is_active: true,
         is_evolved: true,
-        affection_points: 1900, // Tier 4 already
+        affection_points: 1100, // Tier 4 boundary
         affection_tier: 4,
       }],
     },
@@ -186,7 +193,7 @@ test('3. interactWithPet (6/day, 30s cd, Tier 4+ 1st-daily gift) & giftToPet (20
   // Interact #1: +15 pts + 1st daily companion gift guaranteed (>= Tier 4)
   const i1 = await interactWithPet(uid, 'pat', { now: t0, rng: () => 0.5 });
   assert.equal(i1.gained_points, 15);
-  assert.equal(i1.bond.points, 1915);
+  assert.equal(i1.bond.points, 1115);
   assert.ok(i1.companion_gift, '1st daily interact at Tier 4+ must drop Companion Gift');
   assert.ok(i1.companion_gift.ltGained >= 100 && i1.companion_gift.ltGained <= 400);
 

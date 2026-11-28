@@ -466,7 +466,7 @@ function buildHubResponsePayload({
     '',
     `${petIcon} **${pet.pet_name}** *(${meta.rarity || pet.pet_rarity} • Lv.${pet.level} • ${pet.star}★ • ${archLabel})*`,
     `• ${tierEm} **Thiện Cảm:** **Bậc ${bond.tier}/${bond.maxTier} — ${bond.tierLabel}**`,
-    `\u00A0\u00A0↳ \`${bar}\` **${bond.points.toLocaleString('vi-VN')}/${bond.maxPoints.toLocaleString('vi-VN')}** điểm${!bond.isMaxTier ? ` *(còn ${bond.pointsToNext.toLocaleString('vi-VN')}đ lên Bậc ${bond.tier + 1})*` : ' *(ĐẠT ĐỈNH VĨNH CỬU)*'}`,
+    `\u00A0\u00A0↳ **Điểm:** **${bond.points.toLocaleString('vi-VN')}/${bond.maxPoints.toLocaleString('vi-VN')}** điểm${!bond.isMaxTier ? ` *(còn ${bond.pointsToNext.toLocaleString('vi-VN')}đ lên Bậc ${bond.tier + 1})*` : ' *(ĐẠT ĐỈNH VĨNH CỬU)*'}`,
     `• **Sinh Hoạt Hôm Nay (UTC+7):**`,
     `\u00A0\u00A0↳ Tương tác tay: **${interactUsed}/${PET_BOND_INTERACT_DAILY_MAX}** lượt *(+15đ/lượt • hồi chiêu 30s)*`,
     `\u00A0\u00A0↳ Tặng quà thường: **${giftPtsUsed}/${PET_BOND_GIFT_DAILY_CAP}** điểm *(Mảnh Hỗn Độn & Đá Tuyệt Ấn không giới hạn)*`,

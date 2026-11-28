@@ -24,10 +24,10 @@ export const PET_BOND_SCALES = {
     label: 'Phàm Phẩm (3 Bậc)',
     maxTier: 3,
     maxPoints: 120,
-    thresholds: [0, 30, 70, 120],
+    thresholds: [0, 0, 50, 120],
     tierNames: [
+      '',
       'Xa Lạ',
-      'Quen Thuộc',
       'Thân Thiết',
       'Tri Kỷ Phàm Trần',
     ],
@@ -37,13 +37,13 @@ export const PET_BOND_SCALES = {
     label: 'Linh Phẩm (5 Bậc)',
     maxTier: 5,
     maxPoints: 1200,
-    thresholds: [0, 100, 260, 500, 820, 1200],
+    thresholds: [0, 0, 150, 400, 750, 1200],
     tierNames: [
+      '',
       'Xa Lạ',
       'Cảm Mến',
       'Thân Quen',
       'Gắn Bó',
-      'Tín Nhiệm',
       'Đồng Tâm Hợp Ý',
     ],
   },
@@ -52,14 +52,14 @@ export const PET_BOND_SCALES = {
     label: 'Tiên Phẩm (7 Bậc)',
     maxTier: 7,
     maxPoints: 4200,
-    thresholds: [0, 120, 360, 760, 1320, 2100, 3050, 4200],
+    thresholds: [0, 0, 200, 550, 1100, 1900, 2950, 4200],
     tierNames: [
+      '',
       'Sơ Ngộ',
       'Hiếu Kỳ',
       'Thân Quen',
       'Quyến Luyến',
       'Tin Tưởng',
-      'Cộng Minh',
       'Khế Ước Sâu Đậm',
       'Tiên Duyên Vĩnh Kết',
     ],
@@ -69,13 +69,13 @@ export const PET_BOND_SCALES = {
     label: 'Thần Thoại (8 Bậc)',
     maxTier: 8,
     maxPoints: 7200,
-    thresholds: [0, 150, 450, 950, 1650, 2600, 3850, 5350, 7200],
+    thresholds: [0, 0, 250, 700, 1400, 2400, 3700, 5300, 7200],
     tierNames: [
+      '',
       'Thần Thú Kiêu Ngạo',
       'Khẽ Ngoái Đầu',
       'Nhận Chủ Nhân',
       'Gắn Bó',
-      'Nương Tựa',
       'Hộ Đạo Tín Thần',
       'Tri Kỷ Cửu Châu',
       'Sinh Tử Bất Ly',
@@ -87,8 +87,9 @@ export const PET_BOND_SCALES = {
     label: 'Độc Nhất / Chân Thần (10 Bậc)',
     maxTier: 10,
     maxPoints: 12000,
-    thresholds: [0, 200, 550, 1100, 1900, 3000, 4400, 6000, 7800, 9800, 12000],
+    thresholds: [0, 0, 200, 550, 1100, 1900, 3000, 4400, 6200, 8500, 12000],
     tierNames: [
+      '',
       'Sơ Kiến Cao Ngạo',
       'Khẽ Động Linh Tâm',
       'Quen Hơi Chủ Nhân',
@@ -97,7 +98,6 @@ export const PET_BOND_SCALES = {
       'Thân Thiết Gắn Bó',
       'Nương Tựa Tri Âm',
       'Tri Kỷ Tuyệt Đối',
-      'Sinh Tử Đồng Tâm',
       'Cộng Sinh Linh Hồn',
       'Vĩnh Kết Đồng Tâm',
     ],
@@ -257,12 +257,12 @@ export function computeBondTierState(petRowOrType, rawPoints = null, isEvolved =
   const scale = resolveBondScaleForPet(petType, evolved);
   const points = Math.max(0, Math.min(scale.maxPoints, Math.floor(Number(rawPoints ?? petObj?.affection_points ?? 0) || 0)));
 
-  let tier = 0;
-  for (let i = 1; i <= scale.maxTier; i += 1) {
+  let tier = 1;
+  for (let i = 2; i <= scale.maxTier; i += 1) {
     if (points >= scale.thresholds[i]) tier = i;
   }
 
-  let tierLabel = scale.tierNames[tier] || scale.tierNames[0];
+  let tierLabel = scale.tierNames[tier] || scale.tierNames[1];
   if (petType === 'cuu_vi_hong_ho' && tier >= scale.maxTier) {
     tierLabel = 'Vĩnh Hằng Thủ Hộ';
   }
