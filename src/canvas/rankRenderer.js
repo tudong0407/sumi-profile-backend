@@ -61,7 +61,7 @@ export async function renderRankCard(data, options = {}) {
   // Tải hình nền, avatar & badge PNG tách nền an toàn
   const [bgImage, avatarImg, frameOverlayImg, icoClan, icoRing, icoLinhThach] = await Promise.all([
     loadImageSafe(profile.backgroundUrl, 1200, isOwner ? 'celestial_palace_pink.png' : 'default_background.png'),
-    loadImageSafe(profile.avatarUrl, 1200, isOwner ? 'fuyumi_avatar.png' : 'default_avatar.png'),
+    loadImageSafe(profile.avatarUrl, 2500, isOwner ? 'fuyumi_avatar.png' : 'default_avatar.png'),
     preloadAvatarFrameOverlay(data.avatar_frame || 'default'),
     loadBadgeImage('badges/su_clan_castle.png'),
     loadBadgeImage(ringFile),

@@ -214,7 +214,7 @@ export async function renderProfileCard(data, options = {}) {
     gD, gC, gB, gA, gS,
   ] = await Promise.all([
     loadImageSafe(profile.backgroundUrl, 1200, isOwner ? 'celestial_palace_pink.png' : 'default_background.png'),
-    loadImageSafe(profile.avatarUrl, 1200, isOwner ? 'fuyumi_avatar.png' : 'default_avatar.png'),
+    loadImageSafe(profile.avatarUrl, 2500, isOwner ? 'fuyumi_avatar.png' : 'default_avatar.png'),
     preloadAvatarFrameOverlay(profile.avatarFrame),
     loadImageSafe(profile.pet?.image_url, 1500, petAsset),
     weaponSource ? loadImageSafe(weaponSource, 2000, weaponFallback) : null,

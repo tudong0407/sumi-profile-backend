@@ -384,6 +384,15 @@ export function pickCleanDisplayValue(...candidates) {
   return null;
 }
 
+export function isValidLiveRemoteAvatarUrl(rawUrl, expectedUserId = null) {
+  const url = pickCleanDisplayValue(rawUrl);
+  if (!url || !/^https?:\/\//i.test(url)) return null;
+  if (/\/assets\/default_avatar\.png/i.test(url)) return null;
+  const m = url.match(/cdn\.discordapp\.com\/avatars\/(\d+)\//i);
+  if (m && expectedUserId && m[1] !== String(expectedUserId)) return null;
+  return url;
+}
+
 /**
  * Tự động khởi tạo hồ sơ tân thủ Lv.1 + Pet Phàm Phẩm mặc định trong Supabase nếu chưa tồn tại.
  * Bảo toàn 100% dữ liệu Tiểu thư Fuyumi (757091869183311872).
@@ -462,14 +471,15 @@ export async function ensureUserInitialized(userId, meta = {}) {
         const { data: refetched } = await supabase.from('users').select('*').eq('user_id', cleanId).maybeSingle();
         userRow = refetched || insertPayload;
       }
-    } else if (cleanId !== FUYUMI_USER_ID) {
-      // Cập nhật nhẹ username/avatar thật nếu đang là placeholder
+    } else {
+      // Tự động đồng bộ username (khi còn placeholder) và luôn đồng bộ avatar Discord mới nhất (kể cả Fuyumi)
       const patch = {};
-      if (cleanName && (!userRow.username || userRow.username.startsWith('Tu Sĩ '))) {
+      if (cleanId !== FUYUMI_USER_ID && cleanName && (!userRow.username || userRow.username.startsWith('Tu Sĩ '))) {
         patch.username = cleanName;
       }
-      if (cleanAvatar && (!userRow.avatar_url || userRow.avatar_url === 'assets/default_avatar.png')) {
-        patch.avatar_url = cleanAvatar;
+      const liveRemoteAvatar = isValidLiveRemoteAvatarUrl(meta.avatarUrl, cleanId);
+      if (liveRemoteAvatar && liveRemoteAvatar !== userRow.avatar_url) {
+        patch.avatar_url = liveRemoteAvatar;
       }
       if (Object.keys(patch).length > 0) {
         patch.updated_at = new Date().toISOString();
@@ -895,8 +905,20 @@ export async function getProfileData(userId, overrides = {}) {
     }
   }
 
-  if (overrides.avatar || overrides.avatar_url) {
-    baseProfile.avatar_url = overrides.avatar || overrides.avatar_url;
+  const explicitAvatar = pickCleanDisplayValue(overrides.avatar || overrides.avatar_url);
+  const fallbackAvatar = overrides.is_fallback_user ? isValidLiveRemoteAvatarUrl(overrides.fallback_avatar, cleanId) : null;
+
+  if (explicitAvatar) {
+    baseProfile.avatar_url = explicitAvatar;
+  } else if (fallbackAvatar) {
+    if (fallbackAvatar !== baseProfile.avatar_url && !isMockUser && supabase) {
+      supabase
+        .from('users')
+        .update({ avatar_url: fallbackAvatar, updated_at: new Date().toISOString() })
+        .eq('user_id', cleanId)
+        .then(() => {}, () => {});
+    }
+    baseProfile.avatar_url = fallbackAvatar;
   } else if (overrides.fallback_avatar && overrides.is_fallback_user) {
     if (isMockUser || !baseProfile.avatar_url || baseProfile.avatar_url === 'assets/default_avatar.png') {
       baseProfile.avatar_url = overrides.fallback_avatar;
