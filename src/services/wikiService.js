@@ -111,8 +111,64 @@ export const WIKI_CATEGORIES = {
     id: 'overview',
     title: `${em('su_wiki_scroll')} Tổng Quan Tu Tiên`,
     icon: em('su_wiki_scroll'),
-    description: 'Khởi đầu tu hành, bộ lệnh Tu Tiên & Tiện Ích Server (v1.8).',
+    description: 'Khởi đầu tu hành, lộ trình hằng ngày & toàn bộ lệnh Tu Tiên SuMi Family (v1.8).',
     image_url: '',
+    pages: [
+      {
+        page: 1,
+        subtitle: 'Trang 1/2 — Khởi Đầu Tân Thủ & Lộ Trình Tu Hành Mỗi Ngày',
+        fields: [
+          {
+            name: `${em('su_sprout')} Khởi Đầu & Tích Lũy Cơ Bản`,
+            value: [
+              '• **Tạo Hồ Sơ Tự Động:** Chat (`23–35 EXP/45s`) hoặc Voice (`85–135 EXP/5p`) lần đầu tự khởi tạo tu sĩ.',
+              '• **Trang Bị Tân Thủ:** Mặc định `Lv.1 • 0 EXP • 0 LT • 1 Slot Role` và Pet **Hóa Thạch Nham Nham Thú** *(120 ATK / 180 DEF / 100 SPD)*.',
+              '• **Theo Dõi Tiến Độ:** Dùng `/profile` xem thẻ tu sĩ, `/rank` xem xếp hạng & `/buff` kiểm tra toàn bộ Luck, EXP, LT đang bật.',
+            ].join('\n'),
+            inline: false,
+          },
+          {
+            name: `${em('su_sparkle')} Nhịp Tu Hành Hằng Ngày Nên Làm`,
+            value: [
+              '• **Điểm Danh & Khí Vận:**',
+              '\u00A0\u00A0↳ `/daily` *(110–160 LT + chuỗi Luck)* • `/gieoque` *(1 lần/ngày)* • `/thaplinhhuong` *(+5..15% Luck)*',
+              '\u00A0\u00A0↳ `/thuongtra` *(3 điểm/ngày, pha ấm hoặc Ké Chén nhận thêm LT theo % Luck)*',
+              '• **Nông Trại, Luyện Đan & Pet:**',
+              '\u00A0\u00A0↳ `/farm` *(gieo/tưới `-30p`/thu hoạch)* • `/luyendan` *(6 mẻ/ngày)* • `/pet` *(6 lượt chăm sóc + Quà Đồng Hành)*',
+              '• **Chiến Đấu & Khám Phá:** `/nhiemvu` *(5 NV ngày + Tháp 500 tầng)* • `/battle` • `/party` & `/linhmach` • `/explorer`',
+            ].join('\n'),
+            inline: false,
+          },
+        ],
+      },
+      {
+        page: 2,
+        subtitle: 'Trang 2/2 — Toàn Bộ Bộ Lệnh SuMi Family (v1.8)',
+        fields: [
+          {
+            name: `${em('su_pin_sigil')} Lệnh Tu Tiên, Chiến Đấu & Kho Đồ`,
+            value: [
+              '• **Hồ Sơ & Khung:** `/profile` • `/rank` • `/frames` *(Khung/Ảnh Nền)* • `/buff` • `/doiqua` *(đổi EXP → LT)*',
+              '• **Chiến Đấu & Lãnh Địa:** `/battle` • `/tienhoa` *(Chân Thần)* • `/linhvuc` • `/party` • `/linhmach` • `/nhiemvu`',
+              '• **Gacha, Kho & Cường Hóa:**',
+              '\u00A0\u00A0↳ `/roll` • `/dothach` • `/autosell` • `/shop` • `/shop_dacbiet` *(Chủ Nhật)*',
+              '\u00A0\u00A0↳ `/inv` • `/phapbao` • `/linhthu` • `/upgrade` • `/pet` • `/pet_role` • `/roles` • `/equip` • `/unequip` • `/enchant` • `/dismantle`',
+            ].join('\n'),
+            inline: false,
+          },
+          {
+            name: `${em('su_linhthach')} Lệnh Kinh Tế, Giải Trí & Tiện Ích Server`,
+            value: [
+              '• **Kinh Tế & Cộng Đồng:** `/daily` • `/thuongtra` • `/gieoque` • `/thaplinhhuong` • `/job` • `/farm` • `/exchange` • `/luyendan` • `/explorer`',
+              '• **Xã Hội & Bang Hội:** `/tangqua` • `/marry` • `/divorce` • `/giatoc` • `/top`',
+              '• **Minigame & Tra Cứu:** `/coinflip` • `/blackjack` • `/slots` • `/crash` • `/wiki` • `/info` • `/updates`',
+              '• **Tiện Ích Server:** `/play` • `/queue` • `/music` • `/sound` • `/giveaway_*` • `/sticky-set` • `/sticky-off`',
+            ].join('\n'),
+            inline: false,
+          },
+        ],
+      },
+    ],
     sections: [
       {
         heading: '1. Khởi Đầu Nhanh',
@@ -123,29 +179,7 @@ export const WIKI_CATEGORIES = {
         content: '• Hồ sơ: /profile, /rank, /frames, /buff, /doiqua.\n• Chiến đấu & Tiến Hóa: /battle, /tienhoa, /linhvuc, /party, /linhmach, /nhiemvu.\n• Gacha, Pet & Kho: /roll, /autosell, /shop, /shop_dacbiet, /dothach, /gieoque, /thaplinhhuong, /inv, /phapbao, /linhthu, /upgrade, /pet, /pet_role, /roles, /equip, /unequip, /enchant, /dismantle.\n• Kinh tế & Cộng đồng: /daily, /thuongtra, /job, /farm, /exchange, /luyendan, /explorer, /tangqua, /marry, /divorce, /giatoc, /top, /coinflip, /blackjack, /slots, /crash.\n• Tra cứu & Tiện ích: /wiki, /info, /updates • /play, /queue, /music, /sound • /giveaway_create, /giveaway_end, /giveaway_list, /giveaway_cancel, /giveaway_check • /sticky-set, /sticky-off.',
       },
     ],
-    fields: [
-      {
-        name: `${em('su_sprout')} Khởi Đầu`,
-        value: '• Tự tạo hồ sơ khi Chat (`23–35 EXP/45s`) hoặc Voice (`85–135 EXP/5p`).\n• Tặng sẵn Pet **Hóa Thạch Nham Nham Thú** *(120 ATK / 180 DEF / 100 SPD)* & 1 Slot Role.',
-        inline: false,
-      },
-      {
-        name: `${em('su_pin_sigil')} Lệnh Tu Tiên (v1.8)`,
-        value: [
-          '• **Hồ sơ:** `/profile` • `/rank` • `/frames` *(Khung & Ảnh Nền)* • `/buff` *(Tổng Buff/Luck/EXP)* • `/doiqua` *(đổi EXP→LT)*',
-          '• **Chiến đấu & Tiến Hóa:** `/battle` • `/tienhoa` *(Tiến Hóa Chân Thần)* • `/linhvuc` • `/party` • `/linhmach` *(4 Mỏ SS–SSS+)* • `/nhiemvu` *(Tháp 500 tầng)*',
-          '• **Kho, Pet, Gacha & Khí Vận:** `/roll` • `/dothach` • `/gieoque` • `/thaplinhhuong` • `/autosell` • `/shop` • `/shop_dacbiet` *(Chủ Nhật)* • `/inv` • `/phapbao` • `/linhthu` • `/upgrade` *(EXP & Sao Pet)* • `/pet` *(Thiện Cảm & AI)* • `/pet_role` • `/roles` • `/equip` • `/unequip` • `/enchant` • `/dismantle`',
-          '• **Kinh tế & Xã hội:** `/daily` • `/thuongtra` • `/job` • `/farm` • `/exchange` • `/luyendan` • `/explorer` • `/tangqua` • `/marry` • `/divorce` • `/giatoc` • `/top`',
-          '• **Giải trí & Cẩm nang:** `/coinflip` • `/blackjack` • `/slots` • `/crash` • `/wiki` • `/info` • `/updates`',
-        ].join('\n'),
-        inline: false,
-      },
-      {
-        name: `${em('su_sparkle')} Lệnh Tiện Ích Server`,
-        value: '• **Âm nhạc:** `/play` • `/queue` • `/music` • `/sound`\n• **Giveaway & Ghim:** `/giveaway_create` • `/giveaway_end` • `/giveaway_list` • `/giveaway_cancel` • `/giveaway_check` • `/sticky-set` • `/sticky-off`',
-        inline: false,
-      },
-    ],
+    fields: [],
     content: 'Hệ thống Tu Tiên SuMi Family v1.8: Thiện Cảm /pet + AI Chat + 41 Khung Chân Thần, Thanh EXP & /upgrade 4 phương án, Shop Modal số lượng, Tiến Hóa Chân Thần (/tienhoa 2 Hồng Mông) & 40 Ultimate, Linh Mạch 4 Mỏ (SS–SSS+, trần 90%), Trà Đạo Quán (/thuongtra), Giờ Hoàng Đạo (+10% Luck), /thaplinhhuong, /daily ×2 + chuỗi Luck, Gacha 0.60%, Tháp +15% LT & Boss T10 +10% LT.',
   },
 
@@ -153,8 +187,65 @@ export const WIKI_CATEGORIES = {
     id: 'realms',
     title: `${em('su_realm_7_hondondao')} Hệ Thống Cảnh Giới & Thăng Cấp`,
     icon: em('su_realm_7_hondondao'),
-    description: '7 Đại Cảnh Giới (Lv.1–100), EXP Chat/Voice & 8 mốc Level Roles.',
+    description: '7 Đại Cảnh Giới (Lv.1–100), công thức EXP Chat/Voice & 8 mốc Level Roles.',
     image_url: '',
+    pages: [
+      {
+        page: 1,
+        subtitle: 'Trang 1/2 — 7 Đại Cảnh Giới, Slot Role & Công Thức EXP',
+        fields: [
+          {
+            name: `${em('su_mountain')} 7 Đại Cảnh Giới & Số Slot Role Mở Khóa`,
+            value: [
+              `• ${realmEmoji(1)} **Luyện Khí** *(Lv.1–19)* • **1 Slot Role**`,
+              `• ${realmEmoji(20)} **Trúc Cơ** *(Lv.20–39)* • **2 Slot Role** *(mở khóa Lập Gia Tộc)*`,
+              `• ${realmEmoji(40)} **Kim Đan** *(Lv.40–59)* • **3 Slot Role**`,
+              `• ${realmEmoji(60)} **Nguyên Anh** *(Lv.60–79)* • **4 Slot Role**`,
+              `• ${realmEmoji(80)} **Hóa Thần** *(Lv.80–89)* • ${realmEmoji(90)} **Đại Thừa** *(Lv.90–99)* • ${realmEmoji(100)} **Hỗn Độn Chúa Tể** *(Lv.100)* • **5 Slot Role**`,
+            ].join('\n'),
+            inline: false,
+          },
+          {
+            name: `${em('su_level_up')} Nguồn EXP, Công Thức & Viền/Nền`,
+            value: [
+              '• **Chat EXP:** `23–35 EXP / tin` *(hồi chiêu 45 giây)*',
+              '• **Voice EXP:** `85–135 EXP / 5 phút` *(chấm công mỗi 12 phút)*',
+              '• **EXP Lên Cấp:** `78 × Level^1.45` *(tối đa `500.000 EXP` ở Lv.100)*',
+              '• **Viền & Ảnh Nền (`/shop`):** `Phàm +2% • Linh +4% • Tiên +7% • Thần Thoại +10%` EXP & LT mỗi món *(tối đa `+20%`, cộng vào `/daily`, `/job`, `/explorer` & Tháp)*',
+              '• **Kiểm Tra Nhanh:** Gõ `/buff` để xem toàn bộ tỷ lệ nhân EXP & thu nhập thực nhận.',
+            ].join('\n'),
+            inline: false,
+          },
+        ],
+      },
+      {
+        page: 2,
+        subtitle: 'Trang 2/2 — 8 Mốc Level Role & Quyền Discord Tự Động',
+        fields: [
+          {
+            name: `${em('su_medal_role')} Mốc Lv.5 → Lv.45`,
+            value: [
+              `• ${levelMilestoneEmoji(5)} **Lv.5** *(\`+3% EXP\`)*: Gửi ảnh & tệp tin`,
+              `• ${levelMilestoneEmoji(10)} **Lv.10** *(\`+5% EXP\`)*: Phát trực tiếp (Stream)`,
+              `• ${levelMilestoneEmoji(20)} **Lv.20** *(\`+8% EXP • +5% Daily LT\`)*: Emoji Nitro liên server & Lập Gia Tộc`,
+              `• ${levelMilestoneEmoji(35)} **Lv.35** *(\`+12% EXP • +10% Daily LT\`)*: Nhúng liên kết`,
+              `• ${levelMilestoneEmoji(45)} **Lv.45** *(\`+15% EXP • +10% Daily LT • +5% Pet\`)*: Sticker liên server`,
+            ].join('\n'),
+            inline: false,
+          },
+          {
+            name: `${em('su_sparkle')} Mốc Lv.60 → Lv.100 & Đặc Quyền Cao Cấp`,
+            value: [
+              `• ${levelMilestoneEmoji(60)} **Lv.60** *(\`+20% EXP • +15% Daily LT • +8% Pet\`)*: Gửi Voice Message`,
+              `• ${levelMilestoneEmoji(80)} **Lv.80** *(\`+30% EXP • +25% Daily LT • +12% Pet\`)*: Bảng âm thanh (Soundboard)`,
+              `• ${levelMilestoneEmoji(100)} **Lv.100 — Hỗn Độn Chúa Tể** *(\`+50% EXP • +50% Daily LT • +20% Pet\`)*: Âm thanh liên server`,
+              '• **Đặc Quyền Nâng Cao:** Đổi nick, Thread, Ghim tin, Ưu tiên nói Voice, Mute/Move/Deafen đến từ **40 Role Quyền Năng** trong `/roll loai:role` *(xem chi tiết tại mục Roles)*.',
+            ].join('\n'),
+            inline: false,
+          },
+        ],
+      },
+    ],
     sections: [
       {
         heading: '1. Bảy Cảnh Giới & Slot Role',
@@ -165,29 +256,7 @@ export const WIKI_CATEGORIES = {
         content: '• Chat: 23–35 EXP/tin (45s) • Voice: 85–135 EXP/5p (chấm công 12p) • Công thức: 78 × Level^1.45 (max 500.000 EXP). Dùng /buff xem toàn bộ Luck, EXP & Buff đang kích hoạt.\n• Mốc Level: Lv.5 (+3% EXP), Lv.10 (+5%), Lv.20 (+8% EXP/+5% Daily LT), Lv.35 (+12%/+10%), Lv.45 (+15%/+10%/+5% Pet), Lv.60 (+20%/+15%/+8%), Lv.80 (+30%/+25%/+12%), Lv.100 Hỗn Độn Chúa Tể (+50% EXP/+50% Daily LT/+20% Pet).\n• Lưu ý: EXP từ Role/Cảnh Giới áp dụng cho Chat, Voice & /job; Daily LT áp dụng 100% cho /daily & 25% hiệu lực cho /job. Viền & Ảnh Nền (/shop) áp dụng cho /daily, /job, /explorer & Tháp.',
       },
     ],
-    fields: [
-      {
-        name: `${em('su_mountain')} 7 Cảnh Giới & Slot Role`,
-        value: `${realmEmoji(1)} **Lv.1–19** Luyện Khí *(1 Slot)* • ${realmEmoji(20)} **Lv.20–39** Trúc Cơ *(2)* • ${realmEmoji(40)} **Lv.40–59** Kim Đan *(3)*\n${realmEmoji(60)} **Lv.60–79** Nguyên Anh *(4)* • ${realmEmoji(80)} **Lv.80–89** Hóa Thần *(5)* • ${realmEmoji(90)} **Lv.90–99** Đại Thừa *(5)* • ${realmEmoji(100)} **Lv.100** Hỗn Độn Chúa Tể`,
-        inline: false,
-      },
-      {
-        name: `${em('su_level_up')} Nguồn EXP & Công Thức`,
-        value: '• **Chat:** `23–35 EXP` / tin *(cooldown 45s)* • **Voice:** `85–135 EXP` / 5p *(chấm công 12p)*.\n• **Cần lên cấp:** `78 × Level^1.45` *(trần `500.000 EXP`)* • **Viền & Ảnh Nền (`/shop`):** `Phàm +2% • Linh +4% • Tiên +7% • Thần Thoại +10%` EXP & LT mỗi món *(max +20%, áp dụng cho /daily, /job, /explorer & Tháp)* • Tra tổng buff bằng `/buff`.',
-        inline: false,
-      },
-      {
-        name: `${em('su_medal_role')} Mốc Level Role & Quyền Cơ Bản Discord`,
-        value: [
-          `• ${levelMilestoneEmoji(5)} \`Lv.5\` (+3% EXP): Gửi ảnh/tệp • ${levelMilestoneEmoji(10)} \`Lv.10\` (+5% EXP): Phát trực tiếp (Stream)`,
-          `• ${levelMilestoneEmoji(20)} \`Lv.20\` (+8% EXP, +5% Daily LT): Emoji Nitro liên server & Lập Gia Tộc • ${levelMilestoneEmoji(35)} \`Lv.35\` (+12% EXP, +10% Daily LT): Nhúng liên kết`,
-          `• ${levelMilestoneEmoji(45)} \`Lv.45\` (+15% EXP, +10% Daily LT, +5% Pet): Sticker liên server • ${levelMilestoneEmoji(60)} \`Lv.60\` (+20% EXP, +15% Daily LT, +8% Pet): Voice Message`,
-          `• ${levelMilestoneEmoji(80)} \`Lv.80\` (+30% EXP, +25% Daily LT, +12% Pet): Soundboard • ${levelMilestoneEmoji(100)} \`Lv.100\` **Hỗn Độn Chúa Tể** (+50% EXP, +50% Daily LT, +20% Pet): Âm thanh liên server`,
-          `• *Đặc quyền nâng cao (Đổi nick, Thread, Ghim, Priority, Poll, Slowmode...) đến từ các Role Quyền Năng trong \`/roll loai:role\`!*`,
-        ].join('\n'),
-        inline: false,
-      },
-    ],
+    fields: [],
     content: '7 cảnh giới từ Lv.1 đến Lv.100 mở dần tới 5 Slot Role. Chat nhận 23–35 EXP/45s, Voice nhận 85–135 EXP/5p; dùng /buff xem chi tiết toàn bộ buff.',
   },
 
@@ -195,8 +264,93 @@ export const WIKI_CATEGORIES = {
     id: 'battle',
     title: `${em('su_arena')} Đấu Trường, Ngũ Hành & Linh Vực`,
     icon: em('su_arena'),
-    description: 'Luật 1v1 /battle, Buff SET 2 tầng, Web Logs 48h, Ngũ Hành • Dị Tố, Linh Vực (Hiệp 2+) & Tổ Đội Linh Mạch.',
-    image_url: `${PUBLIC_BASE_URL}/api/wiki/chart/elements.webp?v=1.7-s8`,
+    description: 'Ngũ Hành • Tứ Đại Dị Tố, Luật 1v1 /battle, Linh Vực (Hiệp 2+), Buff SET 2 Tầng & Tổ Đội Linh Mạch.',
+    image_url: `${PUBLIC_BASE_URL}/api/wiki/chart/elements.webp?v=1.8`,
+    pages: [
+      {
+        page: 1,
+        subtitle: 'Trang 1/3 — Ngũ Hành, Tứ Đại Dị Tố & Luật Đấu Trường 1v1',
+        image_url: `${PUBLIC_BASE_URL}/api/wiki/chart/elements.webp?v=1.8`,
+        fields: [
+          {
+            name: `${em('su_element_wheel')} Ngũ Hành Tương Khắc & Tứ Đại Dị Tố`,
+            value: [
+              `• **Ngũ Hành:** ${elementEmoji('Kim')} Kim → ${elementEmoji('Mộc')} Mộc → ${elementEmoji('Thổ')} Thổ → ${elementEmoji('Thủy')} Thủy → ${elementEmoji('Hỏa')} Hỏa → Kim *(\`+30%\` khi khắc / \`-20%\` khi bị khắc)*`,
+              `• **Lôi:** ${elementEmoji('Lôi')} Khắc cả Thủy & Kim *(\`+30%\`)*`,
+              `• **Ám ↔ Quang:** ${elementEmoji('Ám')} Ám ↔ ${elementEmoji('Quang')} Quang khắc chéo hai chiều *(\`+25%\`)*`,
+              `• **Hỗn Độn / Hư Không:** ${elementEmoji('Hỗn Độn')} \`+20%\` xuyên giáp • \`-15%\` sát thương nhận vào`,
+            ].join('\n'),
+            inline: false,
+          },
+          {
+            name: `${em('su_crossed_swords')} Luật 1v1 (/battle) & Nhật Ký Trận Đấu Web (48h)`,
+            value: [
+              '• **Giới hạn ngày:** PvP `15 trận/ngày` • PvE Tự Do `25 trận/ngày` *(`+10 LT` thắng / `-5 LT` thua)*',
+              '• **Quy tắc hiệp:** Tối đa `30 hiệp` *(hồi chiêu `15 giây`)* • Thứ tự: `Lôi Quang Tốc > Final SPD`',
+              '• **Công thức HP:** `(Lv × 1.000) + (Final DEF × 5) + Bonus HP`',
+              '• **Hiển thị Log:** Discord hiện các hiệp mốc `1 / 5 / 10 / 15 / 20 & Kết`; bấm **Xem Nhật Ký Trận Đấu** để tua đủ từng hiệp & HP trên web *(lưu `48 giờ`)*.',
+            ].join('\n'),
+            inline: false,
+          },
+        ],
+      },
+      {
+        page: 2,
+        subtitle: 'Trang 2/3 — Linh Vực (Hiệp 2+), Đạo Áp & Buff SET 2 Tầng',
+        image_url: '',
+        fields: [
+          {
+            name: `${em('su_realm_star')} Linh Vực • Thần Thức • Thần Cảnh (Vào Sân Từ Hiệp 2)`,
+            value: [
+              `• **Vòng Khắc Vực:** ${domainElementEmoji('Kiếm Vực')} Kiếm → ${domainElementEmoji('Huyễn Vực')} Huyễn → ${domainElementEmoji('Trận Vực')} Trận → ${domainElementEmoji('Minh Vực')} Minh → ${domainElementEmoji('Thánh Vực')} Thánh → Kiếm`,
+              '\u00A0\u00A0↳ Khi 2 Vực cùng bật: bên khắc mất `1 Mạch/hiệp`, bên bị khắc mất `2 Mạch/hiệp`.',
+              '• **Cơ chế Giằng Co:** Khi 2 Vực cùng tồn tại, mỗi bên hưởng Buff Vực sân nhà *(Debuff Vực bị chặn trừ khi có `Xuyên Kháng Vực`)*.',
+              '• **Thần Thức & Thần Cảnh:** Thần Thức tăng Linh Mạch, Cường Hóa Buff Vực & Kháng Trừ Mạch; Thần Cảnh tăng Cường Hóa Debuff Vực + Debuff phụ.',
+              `• ${em('dao_ap_crest')} **Đạo Áp (\`1–3 hiệp\`):** Đặc quyền của Linh Vực Thần Thoại/Tối Thượng — kích hoạt ở hiệp kế tiếp sau khi đánh vỡ Vực địch.`,
+            ].join('\n'),
+            inline: false,
+          },
+          {
+            name: `${em('su_sparkle')} Buff SET 2 Tầng (Không Cộng Dồn)`,
+            value: [
+              '• **Cách tính món SET:** Đếm theo tổng số món **cùng Hệ** đang mặc `(1 Pet + 3 Pháp Bảo + 1 Linh Vực)`.',
+              '• **Tầng 1 — Full Hệ Thường:** `4/4` món nhận **`+8%`** • `5/5` món nhận **`+12%`** toàn chỉ số.',
+              '• **Tầng 2 — Set Thần Thoại Cùng Hệ:**',
+              '\u00A0\u00A0↳ `2 / 3 / 4 / 5` món nhận **`+6% / +12% / +18% / +25%`** toàn chỉ số.',
+              '\u00A0\u00A0↳ Mốc **`5/5`** thưởng thêm **`+10% Xuyên DEF`** và **`+1 Linh Mạch`**.',
+            ].join('\n'),
+            inline: false,
+          },
+        ],
+      },
+      {
+        page: 3,
+        subtitle: 'Trang 3/3 — Phân Biệt Sát Thương Qua Khiên & Tổ Đội Linh Mạch',
+        image_url: '',
+        fields: [
+          {
+            name: `${em('su_thunder_hax')} Sát Thương Vào Khiên vs Trừ Thẳng HP`,
+            value: [
+              '• **Đánh Vào Khiên Trước:** **Sát Thương Thường**, **Bạo Kích (Crit)**, **Sát Thương Kỹ Năng** và **Phản Công Khi Né** đều trừ Khiên trước rồi mới vào HP.',
+              '• **Trừ Thẳng HP (Bỏ Qua Khiên & DEF):**',
+              '\u00A0\u00A0↳ **Phản Đòn** *(tổng trần `85%`)* • **Nổ Hộ Thuẫn** • **Độc / Thiêu Đốt (DoT trần `28%`)**',
+              '\u00A0\u00A0↳ **Hút Sinh Lực định kỳ** • **Mị Hoặc Phản Phệ**',
+            ].join('\n'),
+            inline: false,
+          },
+          {
+            name: `${em('vein_mine_sssp', em('vein_mine_sp'))} Tổ Đội Săn Mỏ Linh Mạch (/party & /linhmach)`,
+            value: [
+              '• **6 Khung Giờ Vàng:** `08:00 • 12:00 • 18:00 • 20:00 • 21:00 • 22:00` — mở **4 mỏ/đợt**.',
+              '• **Phân Hạng Mỏ (`F → SSS+`):** Lực Boss `8.4k → 850k` • Thu nhập `6–125 LT/phút` *(`+15%` Clan, mỏ `SSS+` xuất hiện `1%`)*.',
+              '• **Cơ Chế Boss & HAX:** Từ `A → SSS+` có **Dư Chấn AoE `35–55%`**; từ `S+` trở lên có HAX chống cấu máu & DoT mạnh.',
+              '• **Độ Mệt Mỏi:** Thắng `+25%` *(trần `90%`, tự hồi `-10%/giờ`)* • Bị cướp mỏ hồi `-15%` *(giữ tối thiểu `10%`)* • Vào `/explorer` khi đang giữ mỏ sẽ hủy mỏ nhưng giữ Mệt Mỏi.',
+            ].join('\n'),
+            inline: false,
+          },
+        ],
+      },
+    ],
     sections: [
       {
         heading: '1. Ngũ Hành & Dị Tố',
@@ -207,32 +361,7 @@ export const WIKI_CATEGORIES = {
         content: '• Thứ tự: Lôi Quang Tốc > Final SPD; HP = (Lv × 1.000) + (Final DEF × 5) + Bonus HP; max 30 hiệp.\n• Sát thương thường đánh vào Khiên trước; Bạo kích ×1.75; Sát thương kỹ năng trừ DEF × 0.4 và đánh vào Khiên trước. Sát thương chuẩn trừ thẳng HP, bỏ qua DEF & Khiên (Phản Đòn trần tổng 85%, Nổ Hộ Thuẫn, DoT 28%, Hút Sinh Lực, Mị Hoặc Phản Phệ). Phản Công khi né đòn vẫn đánh vào Khiên trước.\n• Discord hiện Hiệp 1/5/10/15/20 & Kết; bấm Xem Nhật Ký Trận Đấu để xem đủ từng hiệp trên Web (lưu 48h).\n• Linh Vực (/linhvuc) vào trận từ Hiệp 2 (Kiếm → Huyễn → Trận → Minh → Thánh → Kiếm); Thần Thoại có Đạo Áp Cấp 2.\n• /party & /linhmach: Mở 6 khung giờ vàng (08/12/18/20/21/22h), spawn 4 mỏ/đợt (F→SSS+: 8.4k→850k Lực, 6–125 LT/phút, tỉ lệ SSS+ 1%), thắng +25% Mệt Mỏi (trần 90%), bị cướp mỏ hồi -15% (còn 10%), đi /explorer hủy giữ mỏ nhưng giữ Mệt Mỏi.',
       },
     ],
-    fields: [
-      {
-        name: `${em('su_element_wheel')} Ngũ Hành & Tứ Đại Dị Tố`,
-        value: `${elementEmoji('Kim')} Kim → ${elementEmoji('Mộc')} Mộc → ${elementEmoji('Thổ')} Thổ → ${elementEmoji('Thủy')} Thủy → ${elementEmoji('Hỏa')} Hỏa → Kim (\`+30%\` / \`-20%\`)\n• ${elementEmoji('Lôi')} **Lôi** khắc Thủy/Kim (\`+30%\`) • ${elementEmoji('Ám')} **Ám** <-> ${elementEmoji('Quang')} **Quang** (\`+25%\`) • ${elementEmoji('Hỗn Độn')} **Hỗn Độn/Hư Không** (\`+20%\` xuyên giáp, \`-15%\` ST nhận)`,
-        inline: false,
-      },
-      {
-        name: `${em('su_realm_star')} Linh Vực • Thần Thức • Thần Cảnh (Hiệp 2+)`,
-        value: [
-          `• **Khắc Vực:** ${domainElementEmoji('Kiếm Vực')} Kiếm → ${domainElementEmoji('Huyễn Vực')} Huyễn → ${domainElementEmoji('Trận Vực')} Trận → ${domainElementEmoji('Minh Vực')} Minh → ${domainElementEmoji('Thánh Vực')} Thánh → Kiếm (\`-1\` vs \`-2 Mạch\`/hiệp).`,
-          `• **Cơ chế:** Khi 2 Vực giằng co, mỗi bên nhận Cường Hóa Buff Vực sân nhà (trừ *Xuyên Kháng Vực*); **Thần Thức** tăng Linh Mạch / Cường Hóa Buff Vực / Kháng Trừ Linh Mạch Khắc Vực, **Thần Cảnh** tăng Cường Hóa Debuff Vực. ${em('dao_ap_crest')} **Đạo Áp (\`1–3 hiệp\`)** kích hoạt khi Vực Thần Thoại phá Vực địch.`,
-          `• **Buff SET (2 Tầng Không Cộng Dồn):** Full Hệ \`4/4\` (**+8%**) • \`5/5\` (**+12%** toàn chỉ số); Set Thần Thoại cùng hệ \`2/3/4/5\` (**+6/+12/+18/+25%** toàn chỉ số, \`5/5\` thêm **+10% Xuyên DEF** & **+1 Linh Mạch**).`,
-        ].join('\n'),
-        inline: false,
-      },
-      {
-        name: `${em('su_crossed_swords')} Luật /battle, Web Logs & /linhmach`,
-        value: [
-          '• **1v1 (`/battle [@user]`):** PvP `15 trận/ngày`, PvE Tự Do `25 trận/ngày` (`+10 / -5 LT`) • Max **30 hiệp**, cooldown `15s`.',
-          '• **Sát Thương Trừ Thẳng Máu (Bỏ Qua Khiên):** **Phản Đòn** *(reflect, tổng tối đa `85%`)*, **Nổ Hộ Thuẫn**, **Độc / Thiêu Đốt (DoT 28%)**, **Hút Sinh Lực Định Kỳ** và **Mị Hoặc Phản Phệ** trừ **thẳng HP, bỏ qua Khiên & DEF**. Riêng **Sát Thương Thường / Kỹ Năng / Phản Công khi né** đều vào Khiên trước.',
-          '• **Discord & Web Logs (48h):** Discord hiện mốc **Hiệp `1/5/10/15/20` & Kết**; bấm **Xem Nhật Ký Trận Đấu** để tua lại đủ từng hiệp & HP trên web *(lưu 48h)*.',
-          `• ${em('vein_mine_sssp', em('vein_mine_sp'))} **Linh Mạch (\`/party\`, \`/linhmach\`):** Mở \`08/12/18/20/21/22h\`, **4 mỏ/đợt** (**F→SSS+: \`8.4k → 850k\`**, \`6–125 LT/phút\` +15% Clan, \`SSS+ 1%\`); Boss **A→SSS+** có **Dư Chấn AoE 35–55%** & HAX mạnh từ S+; thắng \`+25%\` Mệt Mỏi *(trần \`90%\`, hồi \`-10%/h\`, bị cướp hồi \`-15%\`, đi \`/explorer\` hủy mỏ giữ Mệt Mỏi)*.`,
-        ].join('\n'),
-        inline: false,
-      },
-    ],
+    fields: [],
     content: 'Đấu Trường /battle kết hợp Ngũ Hành, HAX & Linh Vực (Hiệp 2+). Discord hiện các hiệp mốc 1/5/10/15/20 & Kết; xem từng hiệp chi tiết trên Web Logs (lưu 48h).',
   },
 
@@ -242,33 +371,69 @@ export const WIKI_CATEGORIES = {
     icon: em('su_crossed_swords'),
     description: '90 Vũ Khí • 87 Bảo Ngọc • 87 Chiến Hồn, tỉ lệ rớt 0.60%, 59 Độc Nhất & Khắc Ấn D→S.',
     image_url: '',
+    pages: [
+      {
+        page: 1,
+        subtitle: 'Trang 1/2 — 3 Nhóm Pháp Bảo (264 Món) & Tỉ Lệ Gacha',
+        fields: [
+          {
+            name: `${em('su_shield_def')} 3 Slot Pháp Bảo Trong Loadout`,
+            value: [
+              `• ${em('su_crossed_swords')} **Vũ Khí (90 món):** Chủ công **ATK • SPD • Crit** & hiệu ứng HAX tấn công`,
+              `• ${em('su_linhthach')} **Bảo Ngọc (87 món):** Chủ thủ **DEF • HP • Khiên** & kháng hiệu ứng`,
+              `• ${em('su_thunder_hax')} **Chiến Hồn (87 món):** Cộng **chỉ số tổng** & **HAX đa tầng**`,
+              '• **Thư Viện Chi Tiết:** Dùng 3 nút **Vũ Khí / Bảo Ngọc / Chiến Hồn** bên dưới để xem thẻ ảnh từng món.',
+            ].join('\n'),
+            inline: false,
+          },
+          {
+            name: `${em('su_gacha_dice')} Tỉ Lệ Rớt /roll & Bảo Hiểm Pity 350`,
+            value: [
+              `• ${tierEmoji('common')} **Phàm Phẩm:** \`60.40%\` • ${tierEmoji('rare')} **Linh Phẩm:** \`25%\` • ${tierEmoji('epic')} **Tiên Phẩm:** \`14%\``,
+              `• ${tierEmoji('mythic')} **Thần Thoại+:** \`0.60%\` *(59 Độc Nhất toàn server + 135 Tự Do)*`,
+              '\u00A0\u00A0↳ Tách cố định `0.03%` Độc Nhất *(không chịu Luck)* + `0.57% × Hệ Số Luck` Thần Thoại thường.',
+              '• **Pity Thần Thoại 350:** Chạm `350` lượt `/roll` chắc chắn nổ Thần Thoại+ *(`95%` Thường / `5%` Độc Nhất)*.',
+            ].join('\n'),
+            inline: false,
+          },
+        ],
+      },
+      {
+        page: 2,
+        subtitle: 'Trang 2/2 — Khắc Ấn D→S, Hiến Chế Hồng Mông & Quản Lý Kho',
+        fields: [
+          {
+            name: `${tierEmoji('supreme')} Khắc Ấn (/enchant) & Hiến Chế Hồng Mông`,
+            value: [
+              '• **Bậc Khắc Ấn (`/enchant`):** `D +0% • C +8% • B +18% • A +32% • S +50%`',
+              '\u00A0\u00A0↳ Mỗi lần cường hóa trượt cộng thêm **`+5%` Pity**; dùng **Đá Khắc Ấn Tuyệt Đối** đảm bảo lên **100%**.',
+              '• **Hiến Chế Hồng Mông (`/tienhoa` Tab 2):** Dùng **1 Vũ Khí / Bảo Ngọc / Chiến Hồn Thần Thoại thường** + `3 Mảnh Hỗn Độn` + `2.500 LT` → chế **`1 Hồng Mông Tiến Hóa Tinh`**.',
+            ].join('\n'),
+            inline: false,
+          },
+          {
+            name: `${em('su_backpack')} Quy Tắc Sở Hữu & Lệnh Kho Đồ`,
+            value: [
+              '• **Quay Trùng Pháp Bảo:** Tự cộng dồn số lượng và giữ tư chất Khắc Ấn cao nhất giữa các bản.',
+              '• **Bộ 1 / 2 / 3 (`/inv`):** Phối 3 bộ trang bị độc lập, đồng bộ hai chiều cùng `/explorer`.',
+              '• **Quản Lý Nhanh:** `/phapbao` *(xem kho)* • `/equip` *(đeo)* • `/unequip` *(tháo)* • `/autosell` *(tự bán)* • `/dismantle` *(phân giải)*.',
+            ].join('\n'),
+            inline: false,
+          },
+        ],
+      },
+    ],
     sections: [
       {
         heading: '1. 3 Slot Pháp Bảo (264 Món)',
         content: '• Vũ Khí (90): ATK, SPD, CRIT & HAX công • Bảo Ngọc (87): DEF, HP, Khiên & kháng • Chiến Hồn (87): Chỉ số tổng & HAX đa tầng.',
       },
       {
-        heading: '2. Tỉ Lệ Rớt (v1.7.1) & Quy Tắc Sở Hữu',
+        heading: '2. Tỉ Lệ Rớt & Quy Tắc Sở Hữu',
         content: '• Phàm 60.40% • Linh 25% • Tiên 14% • Thần Thoại+ 0.60% (tách cố định 0.03% Độc Nhất miễn nhiễm Luck + 0.57% × Luck Thần Thoại thường; 59 Độc Nhất toàn server).\n• Quay trùng cộng dồn & giữ tư chất Khắc Ấn cao nhất; hỗ trợ tự bán qua /autosell, xem kho /phapbao, tháo /unequip & nâng D→S qua /enchant.',
       },
     ],
-    fields: [
-      {
-        name: `${em('su_shield_def')} 3 Nhóm Pháp Bảo (264 Món)`,
-        value: `• ${em('su_crossed_swords')} **Vũ Khí** (90): \`ATK • SPD • CRIT\`\n• ${em('su_linhthach')} **Bảo Ngọc** (87): \`DEF • HP • Khiên\`\n• ${em('su_thunder_hax')} **Chiến Hồn** (87): \`ATK • DEF • SPD • HAX\``,
-        inline: true,
-      },
-      {
-        name: `${em('su_gacha_dice')} Tỉ Lệ Rớt (v1.7.1)`,
-        value: `• ${tierEmoji('common')} Phàm: **60.40%**\n• ${tierEmoji('rare')} Linh: **25%**\n• ${tierEmoji('epic')} Tiên: **14%**\n• ${tierEmoji('mythic')} Thần Thoại+: **0.60%** *(59 Độc Nhất + 135 Tự Do)*`,
-        inline: true,
-      },
-      {
-        name: `${tierEmoji('supreme')} Quy Tắc, Khắc Ấn Mới & Pity 350`,
-        value: '• **Khắc Ấn (`/enchant` D→S):** `D +0% • C +8% • B +18% • A +32% • S +50%` *(Pity +5%/lần trượt)*.\n• **Pity Thần Thoại 350:** Chạm 350 lượt `/roll` chắc chắn nổ Thần Thoại+ *(95% Thường / 5% Độc Nhất)*.\n• **Hiến Chế Hồng Mông (`/tienhoa` Tab 2):** Dùng **1 Vũ Khí / Bảo Ngọc / Chiến Hồn Thần Thoại thường** *(+3 Mảnh Hỗn Độn + 2.500 LT)* chế `1 Hồng Mông Tiến Hóa Tinh` *(Tab 1 Tiến Hóa cần `2 viên`)*. \n• Quay trùng tự cộng dồn & giữ `max(D..S)` • Xem kho `/phapbao`, tự bán `/autosell`, tháo `/unequip`, phá `/dismantle`.',
-        inline: false,
-      },
-    ],
+    fields: [],
     content: '264 Pháp Bảo chia 3 Slot (90 Vũ Khí / 87 Bảo Ngọc / 87 Chiến Hồn), Gacha 0.60%, hỗ trợ /phapbao, /equip, /unequip, /enchant & /autosell.',
   },
 
@@ -276,41 +441,66 @@ export const WIKI_CATEGORIES = {
     id: 'pets',
     title: `${em('su_pet_paw')} Linh Thú Tiên Giới (150 Chiến Pet • 40 Tiến Hóa Chân Thần)`,
     icon: em('su_pet_paw'),
-    description: '150 Linh Thú công khai (13 Phàm / 13 Linh / 14 Tiên / 70 Thần Thoại / 40 Tối Thượng Độc Nhất), Tiến Hóa /tienhoa & 40 Ultimate.',
+    description: '150 Linh Thú công khai, /upgrade 4 phương án, Tiến Hóa /tienhoa (40 Ultimate), Thiện Cảm /pet, Quà Đồng Hành & Tự Chăm Farm.',
     image_url: '',
+    pages: [
+      {
+        page: 1,
+        subtitle: 'Trang 1/2 — Phẩm Cấp, Tăng Cấp (/upgrade) & Tiến Hóa Chân Thần',
+        fields: [
+          {
+            name: `${em('su_pet_paw')} 150 Linh Thú Công Khai & Tăng Cấp (/upgrade)`,
+            value: [
+              '• **Pet Khởi Đầu:** `Hóa Thạch Nham Nham Thú` *(Phàm • 120 ATK / 180 DEF / 100 SPD)*.',
+              '• **Phân Hạng (150 Pet):** Phàm `13` *(60.40% / 300 LT)* • Linh `13` *(25% / 900 LT)* • Tiên `14` *(14%)* • Thần Thoại `70` & Độc Nhất `40` *(`0.60%` `/roll`)*.',
+              '• **Tăng Trưởng & `/upgrade`:** `Lv.1→100` tăng **`+550%`**, `1★→10★` tăng **`+135%`** *(tổng **`7.85×`** gốc)* — nâng bằng **Linh Thạch**, **Linh Quả (`8 EXP`)**, **Thanh Tâm Đan (`+1.200 EXP`)** hoặc **Hồng Mông Tạo Hóa Đan (`+3.000 EXP`)**.',
+              '• **Công Thức Chiến Lực:** `(ATK × 3) + (DEF × 2) + (SPD × 2) + (Lv × 50) + Trang Bị`.',
+            ].join('\n'),
+            inline: false,
+          },
+          {
+            name: `${tierEmoji('evolved_supreme')} Tiến Hóa Chân Thần (/tienhoa) & 40 Ultimate`,
+            value: [
+              '• **Điều Kiện Tiến Hóa:** Pet Độc Nhất đạt **`Lv.40 & 8★`** + **`2 Hồng Mông Tiến Hóa Tinh`** *(giảm từ 3 xuống 2)*.',
+              '• **Quyền Lợi Sau Tiến Hóa:** Đổi sang ảnh **Tối Thượng Chân Thần**, tăng mạnh chỉ số, mở khóa **Skill Ultimate tái kích hoạt** theo hồi chiêu (`4–6 hiệp`) trong `/battle` & `/linhmach`.',
+              '• **Thưởng Thiện Cảm:** Lần tiến hóa thành công cộng thẳng **`+1.800đ`** Thiện Cảm; khi đạt **Bậc 10/10** mở khóa **Viền Chân Thần độc quyền** (`/frames`).',
+            ].join('\n'),
+            inline: false,
+          },
+        ],
+      },
+      {
+        page: 2,
+        subtitle: 'Trang 2/2 — Thiện Cảm /pet, Tự Chăm & Thu Farm, Quà Đồng Hành & /frames',
+        fields: [
+          {
+            name: `${em('bond_tier_max', em('su_sparkle'))} Thiện Cảm Linh Thú (/pet) & 5 Buff Tuyến Tính`,
+            value: [
+              '• **5 Thang Bậc:** Phàm `3 Bậc (120đ)` • Linh `5 (1.200đ)` • Tiên `7 (4.200đ)` • Thần Thoại `8 (7.200đ)` • Độc Nhất & Chân Thần `10 Bậc (12.000đ)`',
+              '• **5 Buff Tuyến Tính (Trần Bậc 10/10):** **`+40%` Lực Pet** • **`+30%` EXP `/upgrade`** • **`+15%` Sống `/explorer`** • **`+50%` EXP Tu Sĩ** • **`+15%` LT Toàn Nguồn** *(trừ Minigame, `/dismantle`, `/exchange`, `/tangqua`, `/updates`)*',
+              '• **Cách Tăng Điểm:** Chăm tay `6 lượt/ngày × +15đ` *(30s)* • Battle `+2đ` *(20/ngày)* • Tháp/Mạch `+3đ` *(15/ngày)* • `/explorer` `+10..25đ` • Quà thường trần **`200đ/ngày`**, **Mảnh Hỗn Độn (`+350đ`) & Hồng Mông (`+1.800đ`) không trần** • AI Tâm Tình (`5/ngày` Thần Thoại, `10/ngày` Độc Nhất).',
+            ].join('\n'),
+            inline: false,
+          },
+          {
+            name: `${em('bond_gift_box', em('su_gift'))} Tự Chăm & Thu Farm, Quà Đồng Hành & Viền Chân Thần`,
+            value: [
+              '• **Tự Chăm & Thu Hoạch `/farm` (Bậc 5+):** `25% → 100%` (Chân Thần `10/10`) tự tưới/cho ăn `-30p` **chống héo**, tự thu ô chín & gửi DM khi tắt Auto 24h.',
+              '• **Quà Đồng Hành (Bậc 4+):** Pet tự tặng **`100–400 LT`** *(tối đa `12%` TT, `5%` Đá Khắc Ấn Tuyệt Đối, `4%` Mảnh Hỗn Độn, `0.5%` Hồng Mông ở Bậc 10)* tại **`/pet` đầu ngày (`100%`)** & thu **`/farm` (`25%`)**.',
+              '• **40 Viền Chân Thần (`/frames`):** Tiến Hóa + Bậc `10/10` mở vĩnh viễn Viền *(`+50% LT Điểm danh/Nghề & +50% EXP Chat/Voice`)*, xem ID tại `/frames` & mặc qua `/equip`.',
+            ].join('\n'),
+            inline: false,
+          },
+        ],
+      },
+    ],
     sections: [
       {
         heading: '1. Tổng Quan Linh Thú & Tiến Hóa Chân Thần (/tienhoa)',
-        content: '• Xuất trận /battle với Hệ Ngũ Hành, HAX & Khắc Ấn D→S riêng. Tân thủ nhận sẵn Hóa Thạch Nham Nham Thú.\n• Tiến Hóa Chân Thần (/tienhoa): Toàn bộ 40 Pet Tối Thượng Độc Nhất đạt Lv.40 & 8★ + 2 Hồng Mông Tiến Hóa Tinh (chế từ 3 Mảnh Hỗn Độn + 1 Đồ Thần Thoại thường: Pet / Pháp Bảo / Linh Vực / Thần Thức / Thần Cảnh + 2.500 LT) có thể tiến hóa tăng chỉ số, đổi ảnh & mở khóa 40 Skill Ultimate tái kích hoạt!\n• Công thức Chiến Lực: (ATK × 3) + (DEF × 2) + (SPD × 2) + (Lv × 50) + Trang Bị.',
+        content: '• Xuất trận /battle với Hệ Ngũ Hành, HAX & Khắc Ấn D→S riêng. Tân thủ nhận sẵn Hóa Thạch Nham Nham Thú.\n• Tiến Hóa Chân Thần (/tienhoa): Toàn bộ 40 Pet Tối Thượng Độc Nhất đạt Lv.40 & 8★ + 2 Hồng Mông Tiến Hóa Tinh có thể tiến hóa tăng chỉ số, đổi ảnh & mở khóa 40 Skill Ultimate tái kích hoạt!\n• Công thức Chiến Lực: (ATK × 3) + (DEF × 2) + (SPD × 2) + (Lv × 50) + Trang Bị.',
       },
     ],
-    fields: [
-      {
-        name: `${em('su_wiki_scroll')} Công Thức, Tiến Hóa (/tienhoa) & /upgrade`,
-        value: '• **Pet khởi đầu:** `Hóa Thạch Nham Nham Thú` *(Phàm • 120 ATK / 180 DEF / 100 SPD)*.\n• **Tăng trưởng Lv/Sao & `/upgrade`:** `Lv.1→100` tăng **`+550%`**, `1★→10★` tăng **`+135%`** *(tổng **`7.85×`** gốc)*; nâng cấp qua `/upgrade` bằng LT, Linh Quả (`8 EXP`) hoặc 2 Đan Tinh Hoa (`+1.200`/`+3.000 EXP`).\n• **Phẩm Cấp (150 Pet):** Phàm `13` (60.40% / 300 LT) • Linh `13` (25% / 900 LT) • Tiên `14` (14%) • Thần Thoại `70` & Độc Nhất `40` (`0.60%` `/roll`, hỗ trợ `/tienhoa` với `2 Hồng Mông` + Lv.40 + 8★).',
-        inline: false,
-      },
-      {
-        name: `${em('bond_tier_max', em('su_sparkle'))} Thiện Cảm Linh Thú (/pet) & Trần Buff Tối Đa`,
-        value: [
-          '• **5 Thang Bậc:** Phàm `3 Bậc (120đ)` • Linh `5 Bậc (1.200đ)` • Tiên `7 Bậc (4.200đ)` • Thần Thoại `8 Bậc (7.200đ)` • Độc Nhất & Chân Thần `10 Bậc (12.000đ — Đạt Đỉnh Vĩnh Cửu)`.',
-          '• **5 Buff Tuyến Tính (Trần Bậc 10/10):** **`+40%` Lực Pet Chính** *(cộng cùng Role & Phu Thê)* • **`+30%` EXP `/upgrade`** *(chỉ Thiện Cảm buff)* • **`+15%` Sống `/explorer`** • **`+50%` EXP Tu Sĩ** *(Chat/Voice/Nghề)* • **`+15%` LT Toàn Nguồn** *(trừ Minigame, `/dismantle`, `/exchange`, `/tangqua`, `/updates`)*.',
-          '• **AI Tâm Tình:** Phàm/Linh/Tiên dùng Kho Thoại tự nhiên • Thần Thoại **`5 lượt AI/ngày`** • Độc Nhất & Chân Thần **`10 lượt AI/ngày`** *(nhớ 5 lượt gần nhất; hết lượt tự chuyển Kho Thoại)*.',
-        ].join('\n'),
-        inline: false,
-      },
-      {
-        name: `${em('bond_gift_box', em('su_gift'))} Cách Tăng Điểm, Tự Chăm & Thu Farm, Quà Đồng Hành & /frames`,
-        value: [
-          '• **Tương tác & Chiến đấu:** Chăm sóc tay `6 lượt/ngày × +15đ` *(hồi chiêu 30s)* • Battle `+2đ` *(trần 20/ngày)* • Tháp/Linh Mạch `+3đ` *(trần 15/ngày)* • `/explorer` `+10..25đ` • Tiến Hóa `/tienhoa` **`+1.800đ`**.',
-          '• **Tặng Quà (`/pet`):** Quà thường giới hạn **`200đ/ngày`** *(Linh Quả `+2đ`, TT `+25đ`, Thanh Tâm Đan `+45đ`, Tạo Hóa Đan `+100đ`)*. **Mảnh Hỗn Độn (`+350đ`) & Hồng Mông (`+1.800đ`) KHÔNG giới hạn ngày!**',
-          '• **Quà Đồng Hành (từ Bậc 4+):** Pet tự tặng **`100–400 LT`** *(tối đa `12%` TT, `5%` Đá Khắc Ấn Tuyệt Đối, `4%` Mảnh Hỗn Độn, `0.5%` Hồng Mông ở Bậc 10)* ở **`/pet` đầu ngày (`100%`)** & thu **`/farm` (`25%`)**.',
-          '• **Tự Chăm & Thu Hoạch `/farm` (từ Bậc 5+):** `25% → 100%` (Chân Thần 10/10) tự tưới/cho ăn `-30p` chống héo, tự thu ô chín & gửi DM khi tắt Auto 24h.',
-          '• **40 Viền Chân Thần (`/frames`):** Tiến Hóa + Bậc 10/10 mở vĩnh viễn Viền (`+50% LT Điểm danh/Nghề & +50% EXP Chat/Voice`), xem ID ở `/frames` & mặc qua `/equip`.',
-        ].join('\n'),
-        inline: false,
-      },
-    ],
+    fields: [],
     content: '150 Linh Thú công khai (13 Phàm • 13 Linh • 14 Tiên • 70 Thần Thoại • 40 Tối Thượng Độc Nhất hỗ trợ Tiến Hóa /tienhoa & 40 Ultimate).',
   },
 
@@ -318,8 +508,59 @@ export const WIKI_CATEGORIES = {
     id: 'domains',
     title: `${em('su_realm_star')} Linh Vực • Thần Thức • Thần Cảnh (161 Món Công Khai)`,
     icon: em('su_realm_star'),
-    description: '65 Linh Vực • 48 Thần Thức • 48 Thần Cảnh công khai, cơ chế Linh Mạch, Khắc Vực & Gacha 0.60% /roll loai:domain.',
+    description: '65 Linh Vực • 48 Thần Thức • 48 Thần Cảnh công khai, cơ chế Linh Mạch, Khắc Vực & Gacha /roll loai:domain.',
     image_url: '',
+    pages: [
+      {
+        page: 1,
+        subtitle: 'Trang 1/2 — 3 Slot Lãnh Địa (161 Món Công Khai • Hiệp 2+)',
+        fields: [
+          {
+            name: `${em('su_realm_star')} Linh Vực (65 Món) — Nền Tảng Lãnh Địa`,
+            value: [
+              '• **15 Phàm / Linh / Tiên:** Mở đầu cơ chế Linh Mạch từ Hiệp 2 với buff/debuff cơ bản.',
+              '• **35 Thần Thoại Thường:** `6 Mạch`, **Xuyên Kháng Vực `56%`** & kích hoạt **Đạo Áp Cấp 2**.',
+              '• **15 Tối Thượng Độc Nhất:** `7 Mạch`, **Xuyên Kháng Vực `60%`**, **Áp Chế `5%` Buff Vực Địch** & **Đạo Áp Cấp 2+**.',
+            ].join('\n'),
+            inline: false,
+          },
+          {
+            name: `${em('dao_ap_crest')} Thần Thức (48 Món) & Thần Cảnh (48 Món)`,
+            value: [
+              '• **Thần Thức (48):** `9 Phàm/Linh/Tiên • 32 Thần Thoại • 7 Độc Nhất`',
+              '\u00A0\u00A0↳ Cộng **`+1 → +6` Linh Mạch tối đa**, tăng **Cường Hóa Buff Vực** & **Kháng Trừ Linh Mạch Khắc Vực**.',
+              '• **Thần Cảnh (48):** `9 Phàm/Linh/Tiên • 32 Thần Thoại • 7 Độc Nhất`',
+              '\u00A0\u00A0↳ Tăng **Cường Hóa Debuff Vực** & áp thêm **Debuff phụ riêng** *(DoT Thần Cảnh chịu Kháng Độc/Đốt & Bất Tử)*.',
+            ].join('\n'),
+            inline: false,
+          },
+        ],
+      },
+      {
+        page: 2,
+        subtitle: 'Trang 2/2 — Ngũ Hành Khắc Vực, Gacha & Hiến Chế Phôi',
+        fields: [
+          {
+            name: `${em('su_element_wheel')} Vòng Khắc Vực 5 Hệ & Cơ Chế Đạo Áp`,
+            value: [
+              `• **Vòng Khắc Vực:** ${domainElementEmoji('Kiếm Vực')} Kiếm → ${domainElementEmoji('Huyễn Vực')} Huyễn → ${domainElementEmoji('Trận Vực')} Trận → ${domainElementEmoji('Minh Vực')} Minh → ${domainElementEmoji('Thánh Vực')} Thánh → Kiếm`,
+              '• **Mất Linh Mạch Khi Đối Đầu:** Bên khắc mất **`1 Mạch/hiệp`**, bên bị khắc mất **`2 Mạch/hiệp`** *(trừ khi kích hoạt Kháng Trừ Mạch)*.',
+              '• **Đạo Áp (`1–3 hiệp`):** Chỉ kích hoạt sau khi Vực Thần Thoại/Tối Thượng đánh vỡ Vực đang bật của đối thủ.',
+            ].join('\n'),
+            inline: false,
+          },
+          {
+            name: `${em('su_gacha_dice')} Gacha /roll loai:domain, Trang Bị & Chế Hồng Mông`,
+            value: [
+              '• **Gacha (`/roll loai:domain`):** `50 LT/lượt` • Phàm `60.40%` • Linh `25%` • Tiên `14%` • Thần Thoại+ `0.60%` *(Pity `350` riêng)*.',
+              '• **Trang Bị & Xem Kho:** Dùng `/linhvuc` hoặc `/inv` Bộ `1/2/3`; bấm 3 nút **Linh Vực / Thần Thức / Thần Cảnh** bên dưới để xem thẻ chi tiết.',
+              '• **Hiến Chế Hồng Mông (`/tienhoa` Tab 2):** Dùng **Linh Vực / Thần Thức / Thần Cảnh Thần Thoại thường** làm phôi chế `Hồng Mông Tiến Hóa Tinh`.',
+            ].join('\n'),
+            inline: false,
+          },
+        ],
+      },
+    ],
     sections: [
       {
         heading: '1. Hệ Thống 3 Slot Vực (161 Món Công Khai — Hiệp 2+)',
@@ -330,25 +571,7 @@ export const WIKI_CATEGORIES = {
         content: '• Vòng Khắc Vực 5 hệ: Kiếm Vực → Huyễn Vực → Trận Vực → Minh Vực → Thánh Vực → Kiếm Vực (bên khắc chỉ mất 1 Mạch/hiệp, bên bị khắc mất 2 Mạch/hiệp).\n• Sở hữu qua /roll loai:domain (50 LT/lượt, 0.60% Thần Thoại+, Pity 350 riêng), trang bị qua /linhvuc.',
       },
     ],
-    fields: [
-      {
-        name: `${em('su_realm_star')} 3 Thành Phần Bộ Vực (161 Món Công Khai)`,
-        value: [
-          '• **Linh Vực (65):** `15 Phàm/Linh/Tiên` • `35 Thần Thoại (6 Mạch, Xuyên Kháng Vực 56%)` • `15 Tối Thượng Độc Nhất (7 Mạch, Xuyên Kháng Vực 60%, Áp Chế 5% Buff Vực Địch)`.',
-          '• **Thần Thức (48):** `9 Phàm/Linh/Tiên` • `32 Thần Thoại` • `7 Tối Thượng Độc Nhất` • Cộng **Linh Mạch**, **Cường Hóa Buff Vực** & **Kháng Trừ Linh Mạch Khắc Vực**.',
-          '• **Thần Cảnh (48):** `9 Phàm/Linh/Tiên` • `32 Thần Thoại` • `7 Tối Thượng Độc Nhất` • Cộng **Cường Hóa Debuff Vực** + Debuff phụ riêng.',
-        ].join('\n'),
-        inline: false,
-      },
-      {
-        name: `${em('dao_ap_crest')} Khắc Vực, Đạo Áp & Gacha /roll loai:domain`,
-        value: [
-          `• **Khắc Vực:** ${domainElementEmoji('Kiếm Vực')} Kiếm → ${domainElementEmoji('Huyễn Vực')} Huyễn → ${domainElementEmoji('Trận Vực')} Trận → ${domainElementEmoji('Minh Vực')} Minh → ${domainElementEmoji('Thánh Vực')} Thánh → Kiếm (\`-1\` vs \`-2 Mạch\`/hiệp).`,
-          '• **Gacha & Quản Lý:** `/roll loai:domain` *(Phàm 60.40% • Linh 25% • Tiên 14% • Thần Thoại+ 0.60%, Pity 350)* • Trang bị & xem kho `/linhvuc` • Có thể dùng **Linh Vực / Thần Thức / Thần Cảnh Thần Thoại thường** làm phôi chế Hồng Mông (`/tienhoa` Tab 2).',
-        ].join('\n'),
-        inline: false,
-      },
-    ],
+    fields: [],
     content: '161 món Lãnh Địa công khai (65 Linh Vực, 48 Thần Thức, 48 Thần Cảnh), kích hoạt từ Hiệp 2 trong /battle.',
   },
 
@@ -370,58 +593,28 @@ export const WIKI_CATEGORIES = {
         subtitle: 'Trang 1/3 — Role Cao Cấp (5 Thần Thoại • 6 Tiên Phẩm • 8 Linh Phẩm)',
         fields: [
           {
-            name: `${tierEmoji('mythic')} 5 Role Thần Thoại (0.5% /roll)`,
+            name: `${tierEmoji('mythic')} 5 Role Thần Thoại & ${tierEmoji('epic')} 6 Role Tiên Phẩm`,
             value: [
-              '• **« Cửu Vĩ Tối Thượng Thần Hồ »**',
-              '-# ↳ Full Voice/Chat • +70% EXP & Daily LT • +25% Pet',
-              '• **« SuMi Đệ Nhất Khách Tôn »**',
-              '-# ↳ Full Voice/Chat • +60% EXP & Daily LT • +20% Pet',
-              '• **« Vạn Cổ Chí Tôn »**',
-              '-# ↳ Voice/Thread VIP • +50% EXP & Daily LT • +18% Pet',
-              '• **« Sáng Thế Thần Quân »**',
-              '-# ↳ Voice/Thread VIP • x2.5 Daily LT • -15% Shop',
-              '• **« Cửu Vĩ Yêu Hậu »**',
-              '-# ↳ Voice/Chat VIP • +80% EXP • +15% Pet',
-            ].join('\n'),
-            inline: false,
-          },
-          {
-            name: `${tierEmoji('epic')} 6 Role Tiên Phẩm (14% /roll)`,
-            value: [
-              '• **« Cửu Tiêu Phong Vương »**',
-              '-# ↳ Move/Mute Voice, Miễn Slowmode • +20% EXP',
-              '• **« Thái Hư Chân Quân »**',
-              '-# ↳ Quản Lý Nick, Ghim Tin, Thread Kín • +20% Daily LT',
-              '• **« Vạn Bảo Tài Thần »**',
-              '-# ↳ Nhúng Link/Ảnh, Emoji/Sticker Ngoại • +35% Daily LT • -10% Shop/Roll',
-              '• **« Bát Hoang Chiến Thần »**',
-              '-# ↳ Stream HD, Ghim Tin, Miễn Slowmode • +20% EXP • +15% Pet',
-              '• **« Hồng Trần Tiên Lữ »**',
-              '-# ↳ Stream/Sound/Emoji/Sticker Ngoại • +25% EXP • +10% Pet',
-              '• **« Tinh Hà Pháp Vương »**',
-              '-# ↳ Move/Mute/Deafen Voice, Ghim Tin • +25% EXP',
+              '• **« Cửu Vĩ Tối Thượng Thần Hồ »** *(`+70% EXP & Daily LT • +25% Pet`)* • Full Voice/Chat',
+              '• **« SuMi Đệ Nhất Khách Tôn »** *(`+60% EXP & Daily LT • +20% Pet`)* • Full Voice/Chat',
+              '• **« Vạn Cổ Chí Tôn »** *(`+50% EXP & Daily LT • +18% Pet`)* • Voice/Thread VIP',
+              '• **« Sáng Thế Thần Quân »** *(`×2.5 Daily LT • -15% Shop`)* • Voice/Thread VIP',
+              '• **« Cửu Vĩ Yêu Hậu »** *(`+80% EXP • +15% Pet`)* • Voice/Chat VIP',
+              '• **6 Tiên Phẩm (`14% /roll`):** `Cửu Tiêu Phong Vương` (`+20% EXP`), `Thái Hư Chân Quân` (`+20% Daily`), `Vạn Bảo Tài Thần` (`+35% Daily • -10% Shop/Roll`), `Bát Hoang Chiến Thần` (`+20% EXP • +15% Pet`), `Hồng Trần Tiên Lữ` (`+25% EXP • +10% Pet`), `Tinh Hà Pháp Vương` (`+25% EXP`).',
             ].join('\n'),
             inline: false,
           },
           {
             name: `${tierEmoji('rare')} 8 Role Linh Phẩm (25% /roll)`,
             value: [
-              '• **« Song Tuyệt Kiếm Khách »**',
-              '-# ↳ Ghim Tin Nhắn, Miễn Slowmode',
-              '• **« Huyễn Ảnh Linh Tôn »**',
-              '-# ↳ Tự Do Đổi Nick, Emoji/Sticker Ngoại • +10% EXP',
-              '• **« Lôi Vũ Hộ Pháp »**',
-              '-# ↳ Di Chuyển & Ưu Tiên Nói Voice',
-              '• **« Hàn Ngọc Tiên Tử »**',
-              '-# ↳ Stream HD, Soundboard & Âm Ngoại • +10% Daily LT',
-              '• **« Mật Các Trưởng Lão »**',
-              '-# ↳ Thread Mở/Kín, Đọc Kênh Lưu Trữ • +12% EXP',
-              '• **« Kim Tiền Đạo Nhân »**',
-              '-# ↳ Biểu Cảm & Emoji Ngoại • +25% Daily LT • -5% Shop',
-              '• **« Chiến Hồn Tiên Phong »**',
-              '-# ↳ Nhúng Link/Ảnh, Miễn Slowmode • +8% Pet',
-              '• **« Thiên Âm Nhạc Sư »**',
-              '-# ↳ Ưu Tiên Voice, Soundboard & Âm Ngoại • +12% EXP',
+              '• **« Song Tuyệt Kiếm Khách »:** Ghim Tin Nhắn, Miễn Slowmode',
+              '• **« Huyễn Ảnh Linh Tôn »:** Tự Do Đổi Nick, Emoji/Sticker Ngoại • `+10% EXP`',
+              '• **« Lôi Vũ Hộ Pháp »:** Di Chuyển & Ưu Tiên Nói Voice',
+              '• **« Hàn Ngọc Tiên Tử »:** Stream HD, Soundboard & Âm Ngoại • `+10% Daily LT`',
+              '• **« Mật Các Trưởng Lão »:** Thread Mở/Kín, Đọc Kênh Lưu Trữ • `+12% EXP`',
+              '• **« Kim Tiền Đạo Nhân »:** Biểu Cảm & Emoji Ngoại • `+25% Daily LT • -5% Shop`',
+              '• **« Chiến Hồn Tiên Phong »:** Nhúng Link/Ảnh, Miễn Slowmode • `+8% Pet`',
+              '• **« Thiên Âm Nhạc Sư »:** Ưu Tiên Voice, Soundboard & Âm Ngoại • `+12% EXP`',
             ].join('\n'),
             inline: false,
           },
@@ -432,28 +625,11 @@ export const WIKI_CATEGORIES = {
         subtitle: 'Trang 2/3 — 21 Role Phàm Phẩm (/shop & 60.5% /roll) & 8 Mốc Cảnh Giới',
         fields: [
           {
-            name: `${tierEmoji('common')} 8 Role Voice Phàm Phẩm`,
+            name: `${tierEmoji('common')} 21 Role Phàm Phẩm (8 Voice • 11 Chat/Tiện Ích • 2 Thuần Buff)`,
             value: [
-              '• **« Linh Âm Hồ Ca »** — *Ưu Tiên Nói, Soundboard & Âm Ngoại*',
-              '• **« Phong Thanh Hộ Pháp »** — *Di Chuyển Thành Viên Voice (Move)*',
-              '• **« Lôi Âm Tôn Giả »** — *Ưu Tiên Nói Voice (Priority Speaker)*',
-              '• **« Tịch Tĩnh Tán Nhân »** — *Tắt Mic Thành Viên Voice (Mute)*',
-              '• **« Bế Tức Chân Nhân »** — *Tắt Tai Nghe Thành Viên Voice (Deafen)*',
-              '• **« Huyễn Âm Tiên Cô »** — *Dùng Bảng Âm Thanh (Soundboard)*',
-              '• **« Cửu Châu Diễn Âm »** — *Dùng Soundboard & Âm Ngoại Server*',
-              '• **« Tiêu Dao Khách »** — *Phát Trực Tiếp Video HD 1080p (Stream)*',
-            ].join('\n'),
-            inline: false,
-          },
-          {
-            name: `${tierEmoji('common')} 11 Role Chat/Nick/Thread & 2 Role Thuần Buff`,
-            value: [
-              '• **« Huyễn Diện Đạo Quân »** *(Đổi Nick)* • **« Định Danh Sứ Giả »** *(Quản Lý Nick)*',
-              '• **« Thần Hành Cốt Cách »** *(Miễn Slowmode)* • **« Họa Đồ Linh Sư »** *(Link & Ảnh/File)*',
-              '• **« Vạn Tượng Linh Hồ »** *(Emoji Ngoại)* • **« Thần Phù Thượng Quan »** *(Sticker Ngoại)*',
-              '• **« Khai Sơn Tiên Phong »** *(Thread Mở)* • **« Mật Tàng Hộ Vệ »** *(Thread Kín)*',
-              '• **« Trấn Thư Pháp Vương »** *(Ghim Tin)* • **« Trảm Phong Kiếm Khách »** *(TTS)* • **« Thần Thông Thấu Thị »** *(Đọc Lịch Sử)*',
-              '• **« Linh Hồn Tu Luyện »** (`+15% EXP`) • **« Tài Vận Hanh Thông »** (`+20% Daily LT`)',
+              '• **8 Role Voice:** `Linh Âm Hồ Ca` *(Ưu Tiên/Soundboard/Âm Ngoại)* • `Phong Thanh Hộ Pháp` *(Move)* • `Lôi Âm Tôn Giả` *(Ưu Tiên)* • `Tịch Tĩnh Tán Nhân` *(Mute)* • `Bế Tức Chân Nhân` *(Deafen)* • `Huyễn Âm Tiên Cô` *(Soundboard)* • `Cửu Châu Diễn Âm` *(Soundboard/Âm Ngoại)* • `Tiêu Dao Khách` *(Stream HD 1080p)*',
+              '• **11 Role Chat/Nick/Thread:** `Huyễn Diện Đạo Quân` *(Đổi Nick)* • `Định Danh Sứ Giả` *(Quản Lý Nick)* • `Thần Hành Cốt Cách` *(Miễn Slowmode)* • `Họa Đồ Linh Sư` *(Link/Ảnh/File)* • `Vạn Tượng Linh Hồ` *(Emoji Ngoại)* • `Thần Phù Thượng Quan` *(Sticker Ngoại)* • `Khai Sơn Tiên Phong` *(Thread Mở)* • `Mật Tàng Hộ Vệ` *(Thread Kín)* • `Trấn Thư Pháp Vương` *(Ghim Tin)* • `Trảm Phong Kiếm Khách` *(TTS)* • `Thần Thông Thấu Thị` *(Lịch Sử)*',
+              '• **2 Role Thuần Buff:** `Linh Hồn Tu Luyện` *(`+15% EXP`)* • `Tài Vận Hanh Thông` *(`+20% Daily LT`)*',
             ].join('\n'),
             inline: false,
           },
@@ -508,6 +684,81 @@ export const WIKI_CATEGORIES = {
     icon: em('su_linhthach'),
     description: '/daily (110–160 LT + Chuỗi Luck), /thuongtra, /thaplinhhuong, Giờ Hoàng Đạo (+10% Luck), /roll (0.60%), Tháp +15% & Boss T10 (+10%).',
     image_url: '',
+    pages: [
+      {
+        page: 1,
+        subtitle: 'Trang 1/3 — Điểm Danh, Trà Đạo Quán, Tổng Luck 5 Nguồn & Gacha',
+        fields: [
+          {
+            name: `${em('su_linhthach')} Điểm Danh (/daily) & Trà Đạo Quán (/thuongtra)`,
+            value: [
+              '• **`/daily` (`110–160 LT` gốc):**',
+              '\u00A0\u00A0↳ Cộng `+5% LT` mỗi `10 ngày` chuỗi *(tối đa `+200%`)* & `+2% Luck` mỗi `7 ngày` *(tối đa `+40%`, đứt chuỗi về `0%`)*.',
+              '• **`/thuongtra` (`3 Điểm Trà/ngày`):** Pha ấm mới hay bấm **Ké Chén** đều tốn **`-1 điểm`**.',
+              '\u00A0\u00A0↳ Pha nhận ngay `200–300 LT`; trong `2 phút` tối đa `2 khách` ké giúp cả 2 nhận thêm `200–300 LT + (%Luck × 5 LT)`.',
+            ].join('\n'),
+            inline: false,
+          },
+          {
+            name: `${em('su_sparkle')} Tổng Luck 5 Nguồn & Gacha / Đổ Thạch / Shop Chủ Nhật`,
+            value: [
+              '• **5 Nguồn Luck Đồng Bộ (`/buff`):** `Bùa Linh Lộ` + `/gieoque` + `Chuỗi /daily` + **Giờ Hoàng Đạo (`11h • 17h • 21h` +10%)** + **`/thaplinhhuong`** *(`600–800 LT` → `+5..+15% Luck`)*.',
+              '• **Gacha (`/roll`):** `50 LT/lượt` (`450/10`) • **`0.60%` Thần Thoại+** *(tách cố định `0.03%` Độc Nhất)* • **Pity `350`**.',
+              '• **Đổ Thạch & Shop Đặc Biệt:** `/dothach` *(-10% tỉ lệ xịt)* • `/shop_dacbiet` Chủ Nhật *(`750 LT = 1 TT`)*.',
+            ].join('\n'),
+            inline: false,
+          },
+        ],
+      },
+      {
+        page: 2,
+        subtitle: 'Trang 2/3 — Nhiệm Vụ (+30%), Tháp 500 Tầng & Đua Top Ngày',
+        fields: [
+          {
+            name: `${em('su_wiki_scroll')} 5 Nhiệm Vụ Ngày & 4 Hợp Đồng Tuần (/nhiemvu)`,
+            value: [
+              '• **5 Nhiệm Vụ Ngày:** Thưởng LT tăng **`+30%`**, hoàn thành `5/5` nhận thêm **`+170 LT` + quà**.',
+              '• **4 Hợp Đồng Tuần:** Mốc thưởng **`450 / 550 / 500 / 700 LT`** cùng Đá Khắc Ấn & nguyên liệu hiếm.',
+              '• **Nghề Tu Tiên (`/job`):** Kiếm thêm EXP & LT hằng ngày *(hưởng +EXP & +25% Daily LT từ Role/Cảnh Giới)*.',
+            ].join('\n'),
+            inline: false,
+          },
+          {
+            name: `${em('su_tower_boss')} Tháp 500 Tầng & Top Chat / Voice (00:00 UTC+7)`,
+            value: [
+              '• **Tháp 500 Tầng (`1k → ~205k` Lực):** Thưởng LT tăng **`+15%`** mỗi tầng.',
+              '\u00A0\u00A0↳ Các **Boss T10 / T20 / … / T500** thưởng thêm **`+10% LT`** • Mốc **`T100 / T200 / T300 / T400 / T500`** tặng **`+1 Mảnh Hỗn Độn`**.',
+              '• **Đua Top Ngày (`00:00`):** `/top loai:chat` & `/top loai:voice` thưởng **`500 / 400 / 300 LT`** cho Top 1/2/3.',
+            ].join('\n'),
+            inline: false,
+          },
+        ],
+      },
+      {
+        page: 3,
+        subtitle: 'Trang 3/3 — Nông Trại, Luyện Đan, Kho Đồ, Minigame & Xã Hội',
+        fields: [
+          {
+            name: `${em('su_sprout')} Nông Trại (/farm), Đổi Quà (/exchange) & Lò Luyện Đan`,
+            value: [
+              '• **`/farm` & `/exchange`:** `8 ô` (`4 Linh Điền + 4 Linh Các`), tưới/cho ăn giảm **`-30 phút`** chín; `/exchange` đổi tối đa **`50×/lần`** qua hộp thoại.',
+              '• **Tự Động Chăm Farm:** Bật **Thẻ Auto 24h** hoặc đạt **Thiện Cảm `/pet` Bậc `5+`** *(tự chăm `-30p` chống héo & tự thu `25%→100%`)*.',
+              '• **Lò Luyện Đan (`/luyendan`):** `6 mẻ/ngày` trên 2 Lò luyện **Linh Quả Thanh Tâm Đan (`+1.200 EXP Pet`)** & **Hồng Mông Tạo Hóa Đan (`+3.000 EXP Pet`)**.',
+            ].join('\n'),
+            inline: false,
+          },
+          {
+            name: `${em('su_backpack')} Kho Đồ, Cửa Hàng, Minigame & Cộng Đồng`,
+            value: [
+              '• **`/shop` & `/frames`:** Hộp thoại nhập số lượng mua nhiều món; xem ID Khung/Nền sở hữu tại `/frames` & mặc qua `/equip`.',
+              '• **`/inv` (Bộ `1/2/3`):** Quản lý 3 bộ trang bị & đồng bộ trực tiếp với `/explorer`.',
+              '• **Minigame & Xã Hội:** `/coinflip` • `/blackjack` • `/slots` • `/crash` *(`10–10.000 LT`)* • `/marry` *(4 cấp Nhẫn `+5–20%`)* • `/giatoc` *(Lv.1–10)*.',
+            ].join('\n'),
+            inline: false,
+          },
+        ],
+      },
+    ],
     sections: [
       {
         heading: '1. Kiếm LT, Trà Đạo Quán, Gacha 0.60% & Khí Vận 5 Nguồn',
@@ -518,46 +769,63 @@ export const WIKI_CATEGORIES = {
         content: '• /nhiemvu (+30%): Ngày 5/5 (+170 LT), Hợp Đồng Tuần (450/550/500/700 LT), Tháp 500 tầng (+15% LT/tầng, Boss tầng chia hết 10 thêm +10%, mốc T100..500 +1 Mảnh Hỗn Độn).\n• /farm 8 ô (4 Linh Điền + 4 Linh Các): Tưới/cho ăn -30 phút • /luyendan: 6 mẻ/ngày trên 2 Lò • /inv 3 Loadout (Bộ 1/2/3) đồng bộ với /explorer.',
       },
     ],
-    fields: [
-      {
-        name: `${em('su_linhthach')} Kinh Tế, /thuongtra, Gacha 0.60% & Tổng Luck 5 Nguồn`,
-        value: [
-          '• **`/daily` (`110–160 LT` gốc):** Cộng `+5% LT` mỗi `10 ngày` chuỗi *(tối đa `+200%`)* & `+2% Luck` mỗi `7 ngày` *(tối đa `+40%`, đứt chuỗi về `0%`)*.',
-          '• **`/thuongtra` (3 Điểm Trà/ngày):** **Pha ấm** hay **Ké Chén** người khác đều tốn **-1 điểm** *(tổng tối đa `3/3`/ngày)*; pha nhận ngay `200–300 LT`, trong `2 phút` tối đa `2 khách` bấm **Ké Chén** giúp cả 2 nhận thêm `200–300 LT + (%Luck × 5 LT)`.',
-          '• **Luck 5 Nguồn Đồng Bộ:** `Linh Lộ` + `/gieoque` + `Chuỗi /daily` + **Giờ Hoàng Đạo (`11h • 17h • 21h` +10%)** + **`/thaplinhhuong`** *(`600–800 LT` → `+5..+15% Luck`)*.',
-          '• `/roll` (`50 LT/lượt`, `450/10`, **0.60% Thần Thoại+**, Pity **350**) • `/dothach` • `/shop_dacbiet` Chủ Nhật (`750 LT = 1 TT`).',
-        ].join('\n'),
-        inline: false,
-      },
-      {
-        name: `${em('su_tower_boss')} Nhiệm Vụ (+30%), Tháp 500 Tầng (+15% & T10 +10%) & Top Ngày`,
-        value: [
-          '• **5 Nhiệm Vụ Ngày (`/nhiemvu`):** Tăng **`+30%`** *(5/5: **+170 LT** + quà)* & 4 Hợp Đồng Tuần *(450 / 550 / 500 / 700 LT)*.',
-          '• **Tháp 500 Tầng (`1k → ~205k` Lực):** Thưởng LT tăng **`+15%`**, các **Boss T10/T20/…/T500** nhận thêm **`+10% LT`** & mốc **T100..T500** tặng **`+1 Mảnh Hỗn Độn`**.',
-          '• **Top Chat & Voice Ngày (`00:00`):** `/top loai:chat` & `/top loai:voice` thưởng **500 / 400 / 300 LT** mỗi ngày.',
-        ].join('\n'),
-        inline: false,
-      },
-      {
-        name: `${em('su_sprout')} Nông Trại (-30p), Luyện Đan, /pet & Gia Tộc`,
-        value: [
-          '• **`/farm` & `/exchange`:** 8 ô (`4 Linh Điền + 4 Linh Các`), tưới/cho ăn giảm **`-30 phút`** chín; `/exchange` đổi tới **50×/lần** qua hộp thoại.',
-          '• **`/luyendan`, `/upgrade` & `/pet`:** Luyện `pill_ess_1/2` (`+1.200/+3.000 EXP`); `/pet` tăng Thiện Cảm (`+40% Lực Pet`, `+30% EXP`, `+50% EXP Tu Sĩ`, `+15% LT`, `+15% Sống`, Tự Chăm & Thu Farm, trần quà thường `200đ/ngày`, Mảnh Hỗn Độn & Hồng Mông không trần, Viền Chân Thần `+50% LT & EXP`).',
-          '• **`/shop`, `/shop_dacbiet` & `/frames`:** Mua nhiều qua Modal (`750 LT = 1 TT`); xem ID Khung/Nền tại **`/frames`** & mặc qua `/equip`.',
-          '• **`/inv` (Bộ 1/2/3), Minigame & Xã Hội:** `/coinflip`, `/blackjack`, `/slots`, `/crash` (`10–10.000 LT`) • `/marry` (4 cấp Nhẫn `+5–20%`) • `/giatoc` Lv.1–10.',
-        ].join('\n'),
-        inline: false,
-      },
-    ],
-    content: 'Kinh tế v1.8: /daily 110–160 LT (+5% LT/10d max +200%, +2% Luck/7d max +40%), /thuongtra 3 điểm/ngày (Pha hoặc Ké Chén -1 điểm, +%Luck×5 LT), Giờ Hoàng Đạo (11/17/21h +10% Luck), /thaplinhhuong (+5..+15% Luck), Tháp +15% LT & Boss T10 +10% LT, Gacha 0.60%, /pet Thiện Cảm & Tự Thu Hoạch Farm, /upgrade EXP Pet, Shop Modal số lượng & /updates v1.8.',
+    fields: [],
+    content: 'Kinh tế v1.8: /daily 110–160 LT (+5% LT/10d max +200%, +2% Luck/7d max +40%), /thuongtra 3 điểm/ngày (Pha hoặc Ké Chén -1 điểm, +%Luck×5 LT), Giờ Hoàng Đạo (11/17/21h +10% Luck), /thaplinhhuong (+5..+15% Luck), Tháp +15% LT & Boss T10 +10% LT, Gacha 0.60%, /pet Thiện Cảm & Tự Chăm Thu Farm, /upgrade EXP Pet, Shop Modal số lượng & /updates v1.8.',
   },
 
   explorer: {
     id: 'explorer',
     title: `${em('explorer_world_map_v14')} Khám Phá Đại Lục & Thuận Hệ Địa Hình (/explorer)`,
     icon: em('explorer_world_map_v14'),
-    description: '12 địa danh (3.5k → 112k Lực), giao diện dọc + thanh tiến độ %, đồng bộ độc lập Bộ 1/2/3, Thuận Hệ Địa Hình & Bùa Tuyệt Ấn 25%.',
+    description: '12 địa danh (3.5k → 112k Lực), giao diện dọc + thanh tiến độ %, đồng bộ Bộ 1/2/3, Thuận Hệ Địa Hình & Bùa Tuyệt Ấn 25%.',
     image_url: `${PUBLIC_BASE_URL}/api/explorer/map.webp?v=1.4`,
+    pages: [
+      {
+        page: 1,
+        subtitle: 'Trang 1/2 — Bản Đồ 12 Địa Danh Đại Lục Cửu Châu (3.5k → 112k Lực)',
+        image_url: `${PUBLIC_BASE_URL}/api/explorer/map.webp?v=1.4`,
+        fields: [
+          {
+            name: `${em('explorer_world_map_v14')} Vùng Sơ & Trung Cấp (#1 → #6)`,
+            value: V14_EXPLORER_MAPS.slice(0, 6).map(
+              (m) => `• **#${m.order} ${m.name}** *(${m.difficulty} • ${(m.recommended_power / 1000).toLocaleString('vi-VN')}k • Hệ **${(m.favored_elements || []).join('/')}** • ×${m.reward_multiplier})*`,
+            ).join('\n'),
+            inline: false,
+          },
+          {
+            name: `${em('su_mountain')} Vùng Cao & Tuyệt Địa (#7 → #12)`,
+            value: V14_EXPLORER_MAPS.slice(6, 12).map(
+              (m) => `• **#${m.order} ${m.name}** *(${m.difficulty} • ${(m.recommended_power / 1000).toLocaleString('vi-VN')}k • Hệ **${(m.favored_elements || []).join('/')}** • ×${m.reward_multiplier})*`,
+            ).join('\n'),
+            inline: false,
+          },
+        ],
+      },
+      {
+        page: 2,
+        subtitle: 'Trang 2/2 — Bộ 1/2/3 Độc Lập, Thuận Hệ Địa Hình & Bảng Rơi Đồ',
+        image_url: '',
+        fields: [
+          {
+            name: `${em('su_sparkle')} Đồng Bộ Bộ 1/2/3, Thuận Hệ & Quy Tắc Sinh Tử`,
+            value: [
+              '• **Bộ 1/2/3 & Linh Mạch:** Giao diện dọc có thanh tiến độ `%`; đổi **Bộ 1 / 2 / 3** khóa độc lập với `/inv`. Xuất phát `/explorer` khi đang giữ **Linh Mạch** sẽ **hủy giữ mỏ nhưng giữ Mệt Mỏi**.',
+              '• **Thuận Hệ Địa Hình:** Khi **Pet** hoặc **Linh Vực** xuất hành khớp **Hệ Map**, nhận **`+6%` Tỉ Lệ Sống Sót** & **`+10%` Linh Thạch**!',
+              '• **Sinh Tử & Nhặt Đồ:** Lực `>=` Map sống `90%→100%`; `<` Map rủi ro tăng dần *(thua `2×` lực = `0%`)*. Pháp Bảo thường rơi chờ người sau nhặt `60%`.',
+            ].join('\n'),
+            inline: false,
+          },
+          {
+            name: `${em('food_survival_pill')} Bảng Rơi Đồ Mốc 2/3/6/12h & Vật Phẩm Hỗ Trợ`,
+            value: [
+              '• **Thưởng Rơi Đồ:** `210–315 LT/giờ × hệ số` • **`5%`** *(`25%` với Bùa Tuyệt Ấn — 3 lượt)* **Đá Khắc Ấn Tuyệt Đối** • **`0.5%`** **Mảnh Hỗn Độn** • **`5%`** **Thẻ Auto Farm** • **`55%`** `1–2` gói nông trại.',
+              `• **Vật Phẩm (/shop):** ${em('food_survival_pill')} **Hộ Mệnh Đan** *(180 LT, +8% sống)* • ${em('food_yield_tea')} **Tụ Bảo Trà** *(220 LT, +18% LT)* • ${em('food_speed_fruit')} **Ngự Phong Quả** *(250 LT, -25% giờ)* • ${em('explorer_revive_elixir')} **Hoàn Hồn Lộ** *(2.500 LT, cứu Pet Độc Nhất)*`,
+            ].join('\n'),
+            inline: false,
+          },
+        ],
+      },
+    ],
     sections: [
       {
         heading: '1. 12 Địa Danh Đại Lục Cửu Châu (Kèm Hệ Địa Hình Thuận Lợi)',
@@ -570,30 +838,7 @@ export const WIKI_CATEGORIES = {
         content: '• Giao diện dọc mới kèm thanh tiến độ % và nút đổi Bộ 1 / Bộ 2 / Bộ 3 khóa độc lập đồng bộ /inv (không ghi đè chéo bộ khác).\n• Lưu ý Linh Mạch: Vào /explorer khi đang trấn giữ mỏ Linh Mạch sẽ hủy giữ mỏ nhưng vẫn giữ nguyên độ Mệt Mỏi.\n• Thưởng mốc 2/3/6/12h: 210–315 LT/giờ × hệ số + 5% Đá Khắc Ấn Tuyệt Đối (tăng lên 25% khi có Bùa Tuyệt Ấn — 3 lượt) + 0.5% Mảnh Tinh Hoa Hỗn Độn cố định + 5% Thẻ Auto Farm + 55% 1–2 gói nông trại.\n• Thuận Hệ Địa Hình: Pet hoặc Linh Vực khớp Hệ Map nhận +6% Sống Sót & +10% LT.',
       },
     ],
-    fields: [
-      {
-        name: `${em('explorer_world_map_v14')} 12 Địa Danh (3.5k → 112k • Hệ Thuận Lợi)`,
-        value: V14_EXPLORER_MAPS.map(
-          (m) => `• **#${m.order} ${m.name}** *(${m.difficulty} • ${(m.recommended_power / 1000).toLocaleString('vi-VN')}k • Hệ **${(m.favored_elements || []).join('/')}** • ×${m.reward_multiplier})*`,
-        ).join('\n'),
-        inline: false,
-      },
-      {
-        name: `${em('su_sparkle')} Đồng Bộ Bộ 1/2/3, Thuận Hệ & Rơi Đồ (v1.8)`,
-        value: [
-          '• **Bộ 1/2/3 & Quy Tắc Linh Mạch:** Hiển thị dọc kèm thanh tiến độ `%`; đổi **Bộ 1 / 2 / 3** khóa độc lập hoàn toàn với `/inv`. Xuất phát `/explorer` khi đang giữ **Linh Mạch** sẽ **hủy giữ mỏ nhưng vẫn giữ Mệt Mỏi**.',
-          '• **Thuận Hệ Địa Hình:** Khi **Pet** hoặc **Linh Vực** xuất hành khớp **Hệ của Map**, nhận ngay **+6% Tỉ Lệ Sống Sót** & **+10% Linh Thạch**!',
-          '• **Bảng Rơi Đồ (`2/3/6/12h`):** **`210–315 LT/giờ × hệ số`** + **`5%` (`25%` với Bùa Tuyệt Ấn)** Đá Khắc Ấn Tuyệt Đối + **`0.5%`** Mảnh Tinh Hoa Hỗn Độn + **`5%`** Thẻ Auto Farm + **`55%`** `1–2` gói nông trại.',
-          '• **Sinh tử & Nhặt đồ:** Lực `>=` Map sống **90%→100%**; `<` Map rủi ro tử nạn tăng dần *(thua từ 2× lực = **0%**)*. Pháp Bảo thường rơi chờ người sau nhặt **60%**.',
-        ].join('\n'),
-        inline: false,
-      },
-      {
-        name: `${em('food_survival_pill')} Thức Ăn & Hồi Sinh (/shop)`,
-        value: `${em('food_survival_pill')} **Hộ Mệnh Đan** *(180 LT, +8% sống)* • ${em('food_yield_tea')} **Tụ Bảo Trà** *(220 LT, +18% LT)* • ${em('food_speed_fruit')} **Ngự Phong Quả** *(250 LT, -25% giờ)* • ${em('explorer_revive_elixir')} **Hoàn Hồn Lộ** *(2.500 LT, cứu Pet Độc Nhất)*`,
-        inline: false,
-      },
-    ],
+    fields: [],
     content: 'Khám Phá /explorer v1.8 qua 12 địa danh (3.5k → 112k Lực), giao diện dọc + thanh tiến độ %, đồng bộ Bộ 1/2/3 & bảo toàn snapshot khi đổi pet, hủy giữ Linh Mạch giữ Mệt Mỏi, Thuận Hệ Địa Hình, 5%/25% Đá Tuyệt Ấn & 0.5% Mảnh Hỗn Độn.',
   },
 
@@ -606,33 +851,28 @@ export const WIKI_CATEGORIES = {
     pages: [
       {
         page: 1,
-        subtitle: 'Trang 1/4 — 4 Loại Sát Thương, Giáp, Phản Đòn & Hồi Phục',
+        subtitle: 'Trang 1/4 — Giáp, 4 Loại Sát Thương, Phản Đòn & Hồi Phục',
         fields: [
           {
-            name: `${em('su_crossed_swords')} Xuyên DEF vs Giảm DEF (Không Trùng Nhau)`,
+            name: `${em('su_crossed_swords')} Xuyên DEF vs Giảm DEF & 4 Loại Sát Thương`,
             value: [
-              '• **`Xuyên X% DEF`** *(`defPiercePct`, trần `90%`)*: Chỉ số **tự thân của người đánh** khi ra đòn, không gắn debuff lên địch.',
-              '• **`Giảm X% DEF`** *(`defDebuffPct` / `defReductionPct`, trần `75%`)*: **Debuff gắn trực tiếp lên kẻ địch** từ kỹ năng hoặc Vực/Cảnh.',
-              '• **Giáp hiệu dụng:** `DEF × (1 - Giảm DEF) × (1 - Xuyên DEF)` *(trừ `Giảm DEF` trước, rồi `Xuyên DEF`)*.',
+              '• **Xuyên DEF** *(trần `90%`)*: Chỉ số tự thân của người đánh khi ra đòn, không gắn Debuff lên địch.',
+              '• **Giảm DEF** *(trần `75%`)*: Debuff gắn trực tiếp lên kẻ địch từ kỹ năng, Linh Vực hoặc Thần Cảnh.',
+              '• **Giáp hiệu dụng:** `DEF × (1 - Giảm DEF) × (1 - Xuyên DEF)` *(trừ Giảm DEF trước, rồi mới Xuyên DEF)*.',
+              '• **4 Loại Sát Thương:**',
+              '\u00A0\u00A0↳ **Thường:** `(ATK×1.5 - DEF hiệu dụng×0.5) × Ngũ Hành`, qua Khiên trước rồi chịu Giảm ST Nhận *(tối đa `85%`, luôn lọt ít nhất `15%`)*',
+              '\u00A0\u00A0↳ **Crit (Bạo Kích):** Tỉ lệ `5%→100%`, sát thương mặc định `×1.75`',
+              '\u00A0\u00A0↳ **Kỹ Năng:** Đòn phụ / Truy kích / Phản Công Khi Né, trừ `DEF×0.4` & đánh vào Khiên trước',
+              '\u00A0\u00A0↳ **Sát Thương Chuẩn:** Bỏ qua DEF & Khiên, trừ thẳng HP *(giảm bởi Kháng ST Chuẩn, trần `65%`)*',
             ].join('\n'),
             inline: false,
           },
           {
-            name: `${em('su_arena')} 4 Loại Sát Thương Trong Giao Tranh`,
+            name: `${em('su_stats_chart')} Sát Thương Trừ Thẳng HP, Phản Đòn & Hồi Phục`,
             value: [
-              '• **Sát Thương Thường:** Đòn cơ bản `(ATK×1.5 - DEF hiệu dụng×0.5) × Ngũ Hành`; qua Giáp & Khiên trước rồi chịu **Giảm ST Nhận** *(tối đa giảm **`85%`**, luôn lọt tối thiểu `15%`)*.',
-              '• **Bạo Kích (Crit):** Tỉ lệ `5%→100%`, sát thương mặc định **`×1.75`**, có thể kèm *Xuyên Giáp / Bỏ Qua Né khi Crit*.',
-              '• **Sát Thương Kỹ Năng:** Đòn phụ / Truy kích / Phản Công khi Né / Ultimate tính theo `% ATK` hoặc `% MaxHP`, vẫn trừ `DEF×0.4` *(trừ khi Xuyên 100% DEF)* & đánh vào Khiên trước.',
-              '• **Sát Thương Chuẩn:** Bỏ qua DEF & Khiên, trừ thẳng HP *(giảm bởi `Kháng ST Chuẩn`, trần **`65%`**)*.',
-            ].join('\n'),
-            inline: false,
-          },
-          {
-            name: `${em('su_stats_chart')} Phản Đòn, Hút Máu, Hồi Phục & Giới Hạn HP`,
-            value: [
-              '• **ST Chuẩn Trừ Thẳng HP:** **Độc / Thiêu Đốt (DoT)**, **Phản Đòn**, **Nổ Hộ Thuẫn**, **Hút Sinh Lực định kỳ** & **Mị Hoặc Phản Phệ** đều bỏ qua Giáp & Khiên.',
-              '• **`Phản Đòn`** *(`reflectPct`, tổng trần **`85%`**)*: Dội `%` ST vừa nhận thành ST Chuẩn *(chịu `Kháng Phản Đòn` từ Vực, trần **`80%`**)*.',
-              '• **`Hút Máu`** *(`65%`)* • **`Giảm Hồi Máu`** *(`90%`, không giảm Khiên)* • **`Cắt Trần HP Tối Đa`** *(`48%`)*.',
+              '• **Nhóm ST Chuẩn Trừ Thẳng Máu:** **Độc / Thiêu Đốt (DoT)**, **Phản Đòn**, **Nổ Hộ Thuẫn**, **Hút Sinh Lực định kỳ** và **Mị Hoặc Phản Phệ** đều bỏ qua Giáp & Khiên.',
+              '• **Phản Đòn** *(tổng trần `85%`)*: Dội `%` sát thương vừa nhận thành Sát Thương Chuẩn *(bị giảm bởi Kháng Phản Đòn từ Vực, trần `80%`)*.',
+              '• **Hút Máu (`65%`) • Giảm Hồi Máu (`90%`, không giảm Khiên) • Cắt Trần HP Tối Đa (`48%`)**.',
             ].join('\n'),
             inline: false,
           },
@@ -643,21 +883,22 @@ export const WIKI_CATEGORIES = {
         subtitle: 'Trang 2/4 — Hệ Thống Khiên, Hấp Thụ & 5 Cơ Chế Khắc Chế',
         fields: [
           {
-            name: `${em('su_shield_def')} Tạo Khiên, Độ Dày & Hấp Thụ Thành Khiên`,
+            name: `${em('su_shield_def')} Tạo Khiên, Tăng Độ Dày & Hấp Thụ Thành Khiên`,
             value: [
-              '• **Khiên Chắn (Shield):** Thanh giáp ảo hấp thụ **Sát Thương Thường / Bạo Kích / Kỹ Năng** trước khi trừ vào HP thật.',
-              '• **`Tăng +X% Độ Dày Khiên`** *(`shieldStrengthBonusPct`, trần **`+55%`**)*: Khuếch đại mọi lượng Khiên phe ta dựng lên.',
-              '• **`Hấp Thụ ST thành Khiên`** *(`absorbDmgAsShieldPct`, trần **`60%`**)*: Chuyển `%` ST vừa nhận thành Khiên mới • **`Nổ Hộ Thuẫn`** *(trần **`40%` MaxHP**)*: Khiên vỡ nổ ST Chuẩn phản lại kẻ phá.',
+              '• **Khiên Chắn:** Thanh giáp ảo hấp thụ **Sát Thương Thường / Crit / Kỹ Năng** trước khi trừ vào HP thật.',
+              '• **Tăng Độ Dày Khiên** *(trần `+55%`)*: Khuếch đại mọi lượng Khiên phe ta tạo ra.',
+              '• **Hấp Thụ ST Thành Khiên** *(trần `60%`)*: Chuyển `%` sát thương vừa nhận thành Khiên mới.',
+              '• **Nổ Hộ Thuẫn** *(trần `40% MaxHP`)*: Khi Khiên bị đánh vỡ sẽ phát nổ Sát Thương Chuẩn phản lại kẻ phá.',
             ].join('\n'),
             inline: false,
           },
           {
             name: `${em('su_thunder_hax')} 5 Cơ Chế Khắc Chế Khiên Riêng Biệt`,
             value: [
-              '• **`Xuyên X% Khiên`** *(`shieldPiercePct`)*: Một phần sát thương đánh xuyên thẳng vào HP thật, phần còn lại vẫn đánh vào Khiên.',
-              '• **`Phá Khiên (×2 / ×2.2 ST lên Khiên)`** *(`shieldDamageMult`)*: Gây gấp `2×` *(hoặc `2.2×`)* sát thương trực tiếp lên thanh Khiên địch để đập vỡ cực nhanh.',
-              '• **`Bào Mòn X% Khiên/hiệp`** *(`shieldDecayPct`, trần **`58%`**)*: Cuối mỗi hiệp tự động gọt bớt `%` Khiên hiện có của địch.',
-              '• **`Giảm X% Khiên Tạo Mới`** *(`enemyShieldCapReductionPct`, trần **`62%`**)*: Ép mọi Khiên mới địch dựng lên bị cắt giảm theo `%` này.',
+              '• **Xuyên Khiên:** Một phần sát thương đánh xuyên thẳng vào HP thật, phần còn lại vẫn đập vào Khiên.',
+              '• **Phá Khiên (`×2 / ×2.2 ST lên Khiên`):** Gây gấp `2×` hoặc `2.2×` sát thương trực tiếp lên thanh Khiên địch để đập vỡ nhanh.',
+              '• **Bào Mòn Khiên Mỗi Hiệp** *(trần `58%`)*: Cuối mỗi hiệp tự động gọt bớt `%` lượng Khiên địch đang có.',
+              '• **Giảm Khiên Tạo Mới** *(trần `62%`)*: Ép mọi Khiên mới địch dựng lên bị cắt giảm theo `%` này.',
               '• **Cấm / Cướp Khiên:** Chặn hoàn toàn việc tạo Khiên mới hoặc hút trực tiếp Khiên địch chuyển sang cho bản thân.',
             ].join('\n'),
             inline: false,
@@ -672,18 +913,18 @@ export const WIKI_CATEGORIES = {
             name: `${em('su_realm_star')} Linh Mạch, Khắc Vực & Chỉ Số Lãnh Địa`,
             value: [
               '• **Linh Mạch & Khắc Vực:** Linh Vực vào sân từ Hiệp 2. Khi 2 bên cùng bật Vực sẽ trừ Linh Mạch mỗi hiệp; bên bị Khắc Vực mất **2 Mạch/hiệp** thay vì **1 Mạch/hiệp**.',
-              '• **`Kháng Trừ Linh Mạch Khắc Vực`** *(`clash_resist_chance`)*: Xác suất **`%` giữ nguyên không bị mất thêm Linh Mạch** khi bị Vực địch khắc hệ.',
-              '• **`Cường Hóa Buff Vực`** *(`buff_boost_pct`)* & **`Cường Hóa Debuff Vực`** *(`debuff_boost_pct`)*: Khuếch đại chỉ số Vực & toàn bộ Debuff phụ từ Thần Cảnh.',
-              '• **Kháng Đặc Biệt Lãnh Địa:** `Kháng ST Chuẩn` *(trần **`65%`**)* • `Kháng Phản Đòn` *(trần **`80%`**)* • `Kháng Bạo Kích` *(trần **`65%`**)*.',
+              '• **Kháng Trừ Linh Mạch Khắc Vực:** Xác suất `%` giữ nguyên không bị mất thêm Linh Mạch khi bị Vực địch khắc hệ.',
+              '• **Cường Hóa Buff Vực & Cường Hóa Debuff Vực:** Khuếch đại chỉ số Vực & toàn bộ Debuff phụ từ Thần Cảnh.',
+              '• **Kháng Đặc Biệt Lãnh Địa:** `Kháng ST Chuẩn` *(trần `65%`)* • `Kháng Phản Đòn` *(trần `80%`)* • `Kháng Bạo Kích` *(trần `65%`)*.',
             ].join('\n'),
             inline: false,
           },
           {
             name: `${em('dao_ap_crest')} Xuyên Kháng Vực, Áp Chế & Đạo Áp`,
             value: [
-              '• **`Xuyên Kháng Vực`** *(`56% / 60% / 100%`)*: Khi 2 Linh Vực đang giằng co, bình thường Debuff Vực bị chặn; chỉ số này cho phép **ép một phần (`56%/60%`) hoặc toàn bộ (`100%`) Debuff Vực xuyên thẳng vào địch**.',
-              '• **`Áp Chế Buff Vực Địch`** *(`5% / 100%`)*: Trừ trực tiếp hiệu lực Buff Vực phe địch đang nhận.',
-              '• **`Đạo Áp` (`1–3 hiệp`):** Hiệu ứng đặc quyền của Linh Vực Thần Thoại/Tối Thượng, **chỉ kích hoạt ở hiệp kế tiếp sau khi đánh vỡ Linh Vực đang hoạt động của đối thủ** *(không kích nếu địch không mang Vực)*, áp thêm `-DEF`, `Bào Mòn Khiên`, `Giảm Hồi Máu`, `Cắt Trần HP`.',
+              '• **Xuyên Kháng Vực (`56% / 60% / 100%`):** Khi 2 Linh Vực đang giằng co, bình thường Debuff Vực bị chặn; chỉ số này ép một phần (`56%/60%`) hoặc toàn bộ (`100%`) Debuff Vực xuyên thẳng vào địch.',
+              '• **Áp Chế Buff Vực Địch (`5% / 100%`):** Trừ trực tiếp hiệu lực Buff Vực phe địch đang nhận.',
+              '• **Đạo Áp (`1–3 hiệp`):** Đặc quyền của Linh Vực Thần Thoại/Tối Thượng — chỉ kích hoạt ở hiệp kế tiếp sau khi đánh vỡ Vực địch đang bật *(không kích nếu địch không mang Vực)*, áp thêm Giảm DEF, Bào Mòn Khiên, Giảm Hồi Máu & Cắt Trần HP.',
             ].join('\n'),
             inline: false,
           },
@@ -691,31 +932,24 @@ export const WIKI_CATEGORIES = {
       },
       {
         page: 4,
-        subtitle: 'Trang 4/4 — Né, Khống Chế, Debuff, Bất Tử, Ultimate & SET',
+        subtitle: 'Trang 4/4 — Né, Khống Chế (CC), Debuff, Bất Tử, Ultimate & SET',
         fields: [
           {
             name: `${em('su_sparkle')} Né Tránh, Khống Chế (CC) & Trần Debuff`,
             value: [
-              '• **`Né Tránh`** *(trần **`65%`**)*: Né hoàn toàn đòn đánh; nếu có **Phản Công Khi Né** sẽ đánh trả bằng ST Kỹ Năng *(vẫn vào Khiên trước)*.',
-              '• **`Kháng CC`** *(`92%`)* vs **`Miễn 100% CC`** *(chặn Choáng/Đóng Băng/Ngủ/Mị/Mù; không chặn Giảm Hồi Máu trừ Pet miễn toàn diện)*.',
-              '• **Trần Debuff Lên Địch:** `Giảm ATK` (**`65%`**) • `Giảm SPD` (**`75%`**) • `Giảm ST Đầu Ra` (**`50%`**) • `Giảm Chính Xác / Mù` (**`45%`**) • `Giảm Tỉ Lệ HAX` *(còn tối thiểu `25%` hiệu lực)*.',
+              '• **Né Tránh** *(trần `65%`)*: Né hoàn toàn đòn đánh; nếu có **Phản Công Khi Né** sẽ đánh trả bằng ST Kỹ Năng *(vẫn vào Khiên trước)*.',
+              '• **Kháng CC (`92%`) vs Miễn 100% CC:** Chặn Choáng, Đóng Băng, Ngủ, Mị Hoặc, Mù *(không chặn Giảm Hồi Máu trừ Pet miễn toàn diện)*.',
+              '• **Trần Debuff Lên Địch:** `Giảm ATK 65%` • `Giảm SPD 75%` • `Giảm ST Đầu Ra 50%` • `Giảm Chính Xác / Mù 45%` • `Giảm Tỉ Lệ HAX` *(còn tối thiểu `25%` hiệu lực)*.',
             ].join('\n'),
             inline: false,
           },
           {
-            name: `${em('su_thunder_hax')} DoT, Bất Tử / Tịch Diệt, Khóa HAX & Ultimate`,
+            name: `${em('su_thunder_hax')} DoT, Bất Tử / Tịch Diệt, Ultimate & Buff SET`,
             value: [
-              '• **DoT Đa Nguồn & Kháng:** Độc / Thiêu Đốt cộng dồn đa nguồn đến trần **`28%` MaxHP/hiệp**; giảm bởi **`Kháng Độc/Đốt`** *(trần **`95%`**)*.',
-              '• **Bất Tử, Miễn Tử, Tái Sinh & `Tịch Diệt`:** **Bất Tử theo đòn** *(mất từng hit)* vs **Bất Tử theo hiệp** *(miễn 100% mọi đòn, DoT, Phản Đòn, Nổ Khiên trọn hiệp)*; **Miễn Tử** giữ HP khi chí tử; **Tái Sinh** hồi sinh; **`Tịch Diệt`** khóa cả Bất Tử & Hồi Sinh.',
-              '• **`Khóa HAX` • `Cấm/Giải Buff` • `Liên Hoàn Đòn` • `Ultimate`:** Chặn nội tại/buff theo hiệp; 40 Chân Thần (`/tienhoa`) tích nạp & tung lại **Skill Ultimate** sau Cooldown (`4–6 hiệp`).',
-            ].join('\n'),
-            inline: false,
-          },
-          {
-            name: `${em('explorer_world_map_v14')} Buff SET & Thuận Hệ Địa Hình`,
-            value: [
-              '• **Buff SET 2 Tầng (Không Cộng Dồn):** Đếm theo số món cùng Hệ `(1 Pet + 3 Pháp Bảo + 1 Linh Vực)`: Full Hệ Thường `4/4` (**+8%**), `5/5` (**+12%**); Set Thần Thoại `2/3/4/5` (**+6/+12/+18/+25%** toàn chỉ số, mốc `5/5` thêm **+10% Xuyên DEF** & **+1 Linh Mạch**).',
-              '• **Thuận Hệ Địa Hình (`/explorer`):** Pet hoặc Linh Vực khớp Hệ của Map nhận **`+6%` Tỉ Lệ Sống Sót** & **`+10%` Linh Thạch**.',
+              '• **DoT & Kháng:** Độc / Thiêu Đốt cộng dồn đa nguồn tới trần `28% MaxHP/hiệp`; giảm bởi Kháng Độc/Đốt *(trần `95%`)*.',
+              '• **Bất Tử, Miễn Tử, Tái Sinh & Tịch Diệt:** **Bất Tử theo đòn** *(mất từng hit)* vs **Bất Tử theo hiệp** *(miễn 100% mọi đòn, DoT, Phản Đòn, Nổ Khiên trọn hiệp)*; **Miễn Tử** giữ HP khi chí tử; **Tái Sinh** hồi sinh; **Tịch Diệt** khóa cả Bất Tử & Hồi Sinh.',
+              '• **Khóa HAX • Ultimate (`4–6 hiệp`):** Chặn nội tại/buff theo hiệp; 40 Chân Thần (`/tienhoa`) nạp & tung lại Skill Ultimate sau hồi chiêu.',
+              '• **Buff SET 2 Tầng & Thuận Hệ:** Thường `4/4 (+8%) • 5/5 (+12%)`; Thần Thoại `2/3/4/5 (+6/+12/+18/+25%)`, `5/5` thêm `+10% Xuyên DEF` & `+1 Mạch`; Thuận Hệ `/explorer` `+6% Sống & +10% LT`.',
             ].join('\n'),
             inline: false,
           },
@@ -725,12 +959,20 @@ export const WIKI_CATEGORIES = {
     sections: [
       {
         heading: 'Từ Điển Thuật Ngữ Chiến Đấu SuMi Family (4 Trang)',
-        content: 'Trang 1: Chỉ Số, Xuyên DEF vs Giảm DEF, ST Chuẩn, Giảm Hồi Máu, Cắt Trần HP. Trang 2: Tăng Độ Dày Khiên & 5 cơ chế Khắc Chế Khiên. Trang 3: Linh Mạch, Kháng Trừ Linh Mạch Khắc Vực, Cường Hóa Buff/Debuff Vực, Xuyên Kháng Vực, Áp Chế & Đạo Áp. Trang 4: Kháng Khống Chế, Miễn Nhiễm 100%, Giảm Tỉ Lệ HAX, Buff SET & Thuận Hệ Địa Hình.',
+        content: 'Trang 1: Giáp, Xuyên DEF vs Giảm DEF, 4 Loại Sát Thương, Phản Đòn, Hút Máu, Giảm Hồi Máu, Cắt Trần HP. Trang 2: Tăng Độ Dày Khiên & 5 cơ chế Khắc Chế Khiên. Trang 3: Linh Mạch, Kháng Trừ Linh Mạch Khắc Vực, Cường Hóa Buff/Debuff Vực, Xuyên Kháng Vực, Áp Chế & Đạo Áp. Trang 4: Né Tránh, Kháng CC, Miễn 100% CC, DoT, Bất Tử/Tịch Diệt, Ultimate & Buff SET.',
       },
     ],
+    fields: [],
     content: 'Từ điển chuẩn hóa thuật ngữ chiến đấu SuMi Family (4 trang): 1 thuật ngữ = 1 hiệu ứng duy nhất.',
   },
 };
+
+for (const catKey of Object.keys(WIKI_CATEGORIES)) {
+  const cat = WIKI_CATEGORIES[catKey];
+  if (Array.isArray(cat.pages) && cat.pages.length > 0 && (!Array.isArray(cat.fields) || cat.fields.length === 0)) {
+    cat.fields = cat.pages.flatMap((p) => p.fields || []);
+  }
+}
 
 /**
  * Tra cứu danh mục Wiki (tất cả 10 chuyên mục hoặc lọc 1 chuyên mục duy nhất, hỗ trợ phân trang)
@@ -898,6 +1140,9 @@ export function getWikiData(categoryId = null, page = 1, subhub = null) {
   const activePageObj = hasPages ? catObj.pages[currentPage - 1] : null;
   const activeFields = activePageObj ? activePageObj.fields : catObj.fields;
   const activeSubtitle = activePageObj?.subtitle || catObj.description || '';
+  const pageImageUrl = activePageObj && Object.prototype.hasOwnProperty.call(activePageObj, 'image_url')
+    ? String(activePageObj.image_url || '')
+    : (currentPage === 1 ? String(catObj.image_url || '') : '');
 
   const fieldLines = Array.isArray(activeFields) && activeFields.length > 0
     ? activeFields.map((f) => `**${f.name}**\n${f.value}`).join('\n\n')
@@ -908,12 +1153,18 @@ export function getWikiData(categoryId = null, page = 1, subhub = null) {
   const prevPage = currentPage > 1 ? currentPage - 1 : totalPages;
   const nextPage = currentPage < totalPages ? currentPage + 1 : 1;
 
-  let flatTitle = hasPages ? `${catObj.title} — Trang ${currentPage}/${totalPages}` : catObj.title;
-  if (resolvedId === 'roles') {
-    if (currentPage === 1) flatTitle = `${em('su_medal_role')} Role Quyền Năng — Trang 1/2: Role Cao Cấp`;
-    else if (currentPage === 2) flatTitle = `${em('su_medal_role')} Role Quyền Năng — Trang 2/2: Role Phàm & Cảnh Giới`;
-    else if (currentPage === 3) flatTitle = `${em('su_pin_sigil')} Chi Tiết Chức Năng Role & Phạm Vi Buff`;
-  }
+  const flatTitle = hasPages ? `${catObj.title} — Trang ${currentPage}/${totalPages}` : catObj.title;
+  const accentColor = colorMap[resolvedId] || '#ec4899';
+
+  const fieldsArr = Array.isArray(activeFields) ? activeFields : [];
+  const f1 = fieldsArr[0] || { name: catObj.title, value: catObj.description || catObj.content || '' };
+  const restFields = fieldsArr.slice(1);
+  const block1 = `### ${f1.name}\n${f1.value}`;
+  const block2 = restFields.length > 0
+    ? restFields.map((f) => `### ${f.name}\n${f.value}`).join('\n\n')
+    : (catObj.description || catObj.content || 'Cẩm nang Tu Tiên SuMi Family');
+  const v2Header = `## ${catObj.title}\n-# ${activeSubtitle || catObj.description || 'Cẩm Nang Tu Tiên SuMi Family'}`;
+  const v2Footer = `-# Trang ${currentPage}/${totalPages} • Chọn trang bên dưới để đọc tiếp hoặc quay lại Hub /wiki`;
 
   return {
     success: true,
@@ -928,8 +1179,17 @@ export function getWikiData(categoryId = null, page = 1, subhub = null) {
     embed_flat: {
       title: flatTitle,
       description: flatDesc,
-      image_url: catObj.image_url || '',
-      color: colorMap[resolvedId] || '#ec4899',
+      image_url: pageImageUrl,
+      color: accentColor,
+    },
+    v2: {
+      header: v2Header,
+      block_1: block1,
+      block_2: block2,
+      footer: v2Footer,
+      accent_color: accentColor,
+      image_url: pageImageUrl,
+      has_image: String(Boolean(pageImageUrl)),
     },
   };
 }
@@ -1046,6 +1306,7 @@ export async function getWikiItemDetail(itemId) {
 
   const imageUrl = `${PUBLIC_BASE_URL}/api/wiki/item/${item.item_id}.webp?v=1.7-s8`;
 
+  const itemTitle = `${itemEmoji(item.item_id, item.icon)} ${item.item_name}`.trim();
   return {
     success: true,
     data: {
@@ -1059,12 +1320,18 @@ export async function getWikiItemDetail(itemId) {
       asset_path: `items/${item.item_id}.png`,
     },
     embed: {
-      title: `${itemEmoji(item.item_id, item.icon)} ${item.item_name}`.trim(),
+      title: itemTitle,
       description: descriptionLines.join('\n'),
       color: tier.color,
       color_dec: tier.colorDec,
       image_url: imageUrl,
       footer: '',
+    },
+    v2: {
+      header: `## ${itemTitle}\n-# ${item.rarity} • ${slotLabel} • Hệ ${item.element}`,
+      body: descriptionLines.join('\n'),
+      image_url: imageUrl,
+      footer: `-# Tra cứu kho Pháp Bảo SuMi Family • Đeo nhanh với /equip`,
     },
   };
 }
@@ -1151,6 +1418,7 @@ export async function getWikiPetDetail(petType, options = {}) {
     ? `${PUBLIC_BASE_URL}/api/wiki/pet/${pet.pet_type}.webp?v=1.7-s8&form=${activeForm}`
     : `${PUBLIC_BASE_URL}/api/wiki/pet/${pet.pet_type}.webp?v=1.7-s8`;
 
+  const petTitle = `${petEmoji(pet.pet_type, pet.icon, isEvoForm || Boolean(currentOwner?.is_evolved))} ${dispName}`.trim();
   return {
     success: true,
     can_toggle_form: String(canToggleForm),
@@ -1165,12 +1433,20 @@ export async function getWikiPetDetail(petType, options = {}) {
       image_url: imageUrl,
     },
     embed: {
-      title: `${petEmoji(pet.pet_type, pet.icon, isEvoForm || Boolean(currentOwner?.is_evolved))} ${dispName}`.trim(),
+      title: petTitle,
       description: descriptionLines.join('\n'),
       color: tier.color,
       color_dec: tier.colorDec,
       image_url: imageUrl,
       footer: '',
+    },
+    v2: {
+      header: `## ${petTitle}\n-# ${dispRarity} • Hệ ${pet.element} • ATK ${dispAtk} / DEF ${dispDef} / SPD ${dispSpd}`,
+      body: descriptionLines.join('\n'),
+      image_url: imageUrl,
+      footer: canToggleForm
+        ? `-# Bấm nút bên dưới để đổi dạng Thường ↔ Tiến Hóa Chân Thần`
+        : `-# Thư Viện Linh Thú SuMi Family • Xuất trận với /linhthu`,
     },
   };
 }
@@ -1284,6 +1560,7 @@ export async function getWikiDomainDetail(entityId) {
       ? em('su_realm_star')
       : em('dao_ap_crest');
 
+  const domTitle = `${titlePrefix} ${kindLabel.toUpperCase()}: ${item.name}`.trim();
   return {
     success: true,
     data: {
@@ -1296,12 +1573,18 @@ export async function getWikiDomainDetail(entityId) {
       image_url: imageUrl,
     },
     embed: {
-      title: `${titlePrefix} ${kindLabel.toUpperCase()}: ${item.name}`.trim(),
+      title: domTitle,
       description: lines.join('\n'),
       color: tier.color,
       color_dec: tier.colorDec,
       image_url: imageUrl,
       footer: '',
+    },
+    v2: {
+      header: `## ${domTitle}\n-# ${item.rarity} • ${kindLabel}`,
+      body: lines.join('\n'),
+      image_url: imageUrl,
+      footer: `-# Thư Viện Lãnh Địa SuMi Family • Trang bị với /linhvuc`,
     },
   };
 }
