@@ -940,7 +940,6 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
       : 'Chưa kích hoạt';
 
   const indent1 = '\u00A0\u00A0↳';
-  const indent2 = '\u00A0\u00A0\u00A0\u00A0↳';
   const auspiciousText = fortuneInfo?.auspiciousHourActive
     ? `**+${fortuneInfo.auspiciousHourLuckPct}%** *(${fortuneInfo.auspiciousHourRemainingMinutes}p)*`
     : '**+0%**';
@@ -952,8 +951,8 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
   const realmName = typeof realm === 'string' ? realm : (realm?.name || 'I. Luyện Khí Sơ Kỳ');
   const expRoleNames = equippedRoleItems.filter((x) => x.expPct > 0);
   const expRoleLines = expRoleNames.length > 0
-    ? expRoleNames.map((x) => `${indent2} ${x.name}: **+${x.expPct}%**`)
-    : [`${indent2} *Chưa đeo Role cộng EXP*`];
+    ? expRoleNames.map((x) => `${indent1} ${x.name}: **+${x.expPct}%**`)
+    : [`${indent1} *Chưa đeo Role cộng EXP*`];
 
   const cleanClanDetail = clanRow
     ? `[${clanRow.clan_tag}] ${clanRow.clan_name} • Lv.${clanRow.clan_level}`
@@ -976,16 +975,13 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
     '',
     `**${em('su_level_up')} 2. BUFF EXP TU SĨ (Chat • Voice • /job)**`,
     `• **Tổng Buff EXP:** **+${totalChatBoostPct}%** *(×${chatMultiplier})*`,
-    `• **Trung Bình Thực Nhận:**`,
     `${indent1} Chat (45s): **${chatMin}–${chatMax} EXP** *(TB ${fmtExpNum(chatAvg)})*`,
     `${indent1} Voice (5p): **${voiceMin}–${voiceMax} EXP** *(≈ ${voiceHourAvg.toLocaleString('vi-VN')} EXP/giờ)*`,
-    `• **Chi Tiết Nguồn EXP:**`,
-    `${indent1} Mốc Level: **+${levelExpPct}%**`,
-    `${indent1} Roles Quyền Năng: **+${equippedRolesExpPct}%**`,
+    `• **Mốc Level:** **+${levelExpPct}%** • **Viền/Nền:** **+${cosmeticExpPct}%** • **Thiện Cảm:** **+${bondExpPct}%** • **Quẻ:** **${fortuneExpPct >= 0 ? '+' : ''}${fortuneExpPct}%**`,
+    `• **Roles Quyền Năng:** **+${equippedRolesExpPct}%**`,
     ...expRoleLines,
-    `${indent1} Tiên Lữ Song Tu: **+${marriageExpPct}%** *(${marriageDetail})*`,
-    `${indent1} Gia Tộc: **+${clanExpPct}%** *(${cleanClanDetail})*`,
-    `${indent1} Viền & Ảnh Nền: **+${cosmeticExpPct}%** • Thiện Cảm: **+${bondExpPct}%** • Quẻ: **${fortuneExpPct >= 0 ? '+' : ''}${fortuneExpPct}%**`,
+    `• **Tiên Lữ Song Tu:** **+${marriageExpPct}%** *(${marriageDetail})*`,
+    `• **Gia Tộc:** **+${clanExpPct}%** *(${cleanClanDetail})*`,
     '',
     `**${em('su_linhthach')} 3. LINH THẠCH, CHIẾN LỰC & GIẢM GIÁ**`,
     `• **LT Toàn Nguồn (\`/pet\`):** **+${bondAllSourceLtPct}%**`,
