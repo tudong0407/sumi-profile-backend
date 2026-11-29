@@ -1363,24 +1363,6 @@ app.get('/api/inv/:userId', requireUpdateAck, async (req, res) => {
   }
 });
 
-app.get('/api/frames/:userId', requireUpdateAck, async (req, res) => {
-  try {
-    const result = await getFramesOverview(req.params.userId, {
-      tab: getCleanParam(req.query.tab || req.query.loai, 'frames') || 'frames',
-      sort: getCleanParam(req.query.sort || req.query.sap_xep, 'rarity_desc') || 'rarity_desc',
-      filter: getCleanParam(req.query.filter || req.query.bo_loc, '') || '',
-      page: getCleanParam(req.query.page || req.query.trang, '1') || '1',
-      username: getCleanParam(req.query.username),
-      fallbackUsername: getCleanParam(req.query.fallback_name),
-      avatarUrl: getCleanParam(req.query.avatar),
-    });
-    return res.status(result.status || (result.success ? 200 : 400)).json(result);
-  } catch (err) {
-    console.error('[Server] /api/frames error:', err);
-    return res.status(500).json({ success: false, error: 'FRAMES_FAILED', message: err.message });
-  }
-});
-
 app.post('/api/frames/bond-preview', requireBackendApiKey, async (req, res) => {
   try {
     const body = req.body || {};
@@ -1403,6 +1385,24 @@ app.get('/api/frames/bond-preview', async (req, res) => {
   } catch (err) {
     console.error('[Server] GET /api/frames/bond-preview error:', err);
     return res.status(200).json({ success: false, error: 'BOND_FRAME_PREVIEW_FAILED', message: err.message });
+  }
+});
+
+app.get('/api/frames/:userId', requireUpdateAck, async (req, res) => {
+  try {
+    const result = await getFramesOverview(req.params.userId, {
+      tab: getCleanParam(req.query.tab || req.query.loai, 'frames') || 'frames',
+      sort: getCleanParam(req.query.sort || req.query.sap_xep, 'rarity_desc') || 'rarity_desc',
+      filter: getCleanParam(req.query.filter || req.query.bo_loc, '') || '',
+      page: getCleanParam(req.query.page || req.query.trang, '1') || '1',
+      username: getCleanParam(req.query.username),
+      fallbackUsername: getCleanParam(req.query.fallback_name),
+      avatarUrl: getCleanParam(req.query.avatar),
+    });
+    return res.status(result.status || (result.success ? 200 : 400)).json(result);
+  } catch (err) {
+    console.error('[Server] /api/frames error:', err);
+    return res.status(500).json({ success: false, error: 'FRAMES_FAILED', message: err.message });
   }
 });
 
