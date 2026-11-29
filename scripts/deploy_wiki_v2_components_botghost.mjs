@@ -455,7 +455,6 @@ export function buildWikiV2Cmd() {
       `## ${uidEm('su_wiki_scroll')} CẨM NANG TU TIÊN SUMI FAMILY (v1.8)\n-# Toàn bộ luật chơi, chỉ số, trang bị, linh thú & kinh tế được chia thành 10 chuyên mục chuẩn hóa`,
       [
         `### ${uidEm('su_pin_sigil')} Hướng Dẫn & Tra Cứu Nhanh`,
-        `• **Đọc Riêng Tư (Không Trôi Kênh):** Chọn chuyên mục ở menu bên dưới — thẻ Components V2 sẽ mở **riêng cho bạn** *(nhiều người đọc cùng lúc không đè nhau)*.`,
         `• **Chia Sẻ Công Khai:** Gõ \`/wiki chuyen_muc:<tên_mục>\` để hiện bảng trực tiếp cho mọi người cùng xem.`,
         `• **Chuyển Trang Liên Tục:** Mỗi chuyên mục có menu **Chọn Trang** ngay bên dưới để nhảy thẳng từng trang không bị mất nút.`,
       ].join('\n'),
@@ -584,7 +583,6 @@ export function buildWikiV2Cmd() {
       accentColor,
       ephemeral: true,
       target: { reply: true },
-      editId: listMsgId,
       blocks: [
         `## ${title}\n-# ${subtitle} (${totalCount} mục • Trang 1/${totalPages})`,
         `### ${uidEm('su_pin_sigil')} Hướng Dẫn Tra Cứu\n• Chọn 1 mục trong menu bên dưới để xem thẻ **Components V2** kèm hình ảnh lớn sắc nét & thông số đầy đủ.`,
@@ -601,8 +599,7 @@ export function buildWikiV2Cmd() {
       gb.v2Message(p2MsgId, {
         accentColor,
         ephemeral: true,
-        target: { editId: listMsgId },
-        action_id: listMsgId,
+        target: { reply: true },
         blocks: [
           `## ${title}\n-# ${subtitle} (Mục 51–${totalCount} / ${totalCount} • Trang 2/2)`,
           `### ${uidEm('su_pin_sigil')} Hướng Dẫn Tra Cứu\n• Đang xem mục **51–${totalCount}**. Chọn 1 mục bên dưới để mở thẻ chi tiết, hoặc bấm **Trang Trước** để quay lại \`1–50\`.`,
@@ -617,8 +614,7 @@ export function buildWikiV2Cmd() {
       gb.v2Message(p1BackMsgId, {
         accentColor,
         ephemeral: true,
-        target: { editId: listMsgId },
-        action_id: listMsgId,
+        target: { reply: true },
         blocks: [
           `## ${title}\n-# ${subtitle} (Mục 1–50 / ${totalCount} • Trang 1/2)`,
           `### ${uidEm('su_pin_sigil')} Hướng Dẫn Tra Cứu\n• Đang xem mục **1–50**. Chọn 1 mục bên dưới để mở thẻ chi tiết.`,
@@ -631,25 +627,13 @@ export function buildWikiV2Cmd() {
     }
   };
 
-  // --- Detail Card Pipelines (Shared, Ephemeral V2 + Media Gallery) ---
+  // --- Detail Card Pipelines (Shared, Ephemeral V2 + Media Gallery — NO editId on ephemeral!) ---
   // A) Equipment Detail
-  gb.v2Message('eq_v2_detail_ack', {
-    accentColor: '#f59e0b',
-    ephemeral: true,
-    target: { reply: true },
-    editId: 'eq_v2_detail_ack',
-    blocks: [
-      `## ${uidEm('su_crossed_swords')} Đang Tải Thẻ Pháp Bảo...\n-# Đang tra cứu chỉ số, HAX & chủ sở hữu Độc Nhất`,
-      `-# Vui lòng chờ trong giây lát...`,
-    ],
-  }, { x: -600, y: 5200 });
   gb.apiAction('eq_v2_detail_api', 'item_v2_res', 'GET', `${BACKEND_BASE}/api/wiki/item/{wiki_item_id}`, '', { x: -600, y: 5380 });
-  gb.link('eq_v2_detail_ack', 'eq_v2_detail_api');
   gb.v2Message('eq_v2_detail_edit', {
     accentColor: '#f59e0b',
     ephemeral: true,
-    target: { editId: 'eq_v2_detail_ack' },
-    action_id: 'eq_v2_detail_ack',
+    target: { reply: true },
     blocks: [
       '{item_v2_res.response.v2.header}',
       '{item_v2_res.response.v2.body}',
@@ -676,25 +660,14 @@ export function buildWikiV2Cmd() {
       totalCount: items.length,
       keyPrefix: `eq_${sp.key}`,
       varRefName: 'wiki_item_id',
-      detailAckId: 'eq_v2_detail_ack',
+      detailAckId: 'eq_v2_detail_api',
       baseX: -900 + idx * 320,
       baseY: 4200,
     });
   });
 
   // B) Pets Detail (+ 6-hop Base <-> Tiến Hóa Chân Thần Splash Toggle)
-  gb.v2Message('pet_v2_detail_ack', {
-    accentColor: '#ec4899',
-    ephemeral: true,
-    target: { reply: true },
-    editId: 'pet_v2_detail_ack',
-    blocks: [
-      `## ${uidEm('su_pet_paw')} Đang Tải Thẻ Linh Thú...\n-# Đang tra cứu hệ nguyên tố, chỉ số, HAX & Ultimate Tiến Hóa`,
-      `-# Vui lòng chờ trong giây lát...`,
-    ],
-  }, { x: 100, y: 5200 });
   gb.apiAction('pet_v2_detail_api', 'pet_v2_res', 'GET', `${BACKEND_BASE}/api/wiki/pet/{wiki_pet_id}`, '', { x: 100, y: 5380 });
-  gb.link('pet_v2_detail_ack', 'pet_v2_detail_api');
 
   const petToggleGate = gb.cmp('pet_v2_can_toggle', '{pet_v2_res.response.can_toggle_form}', 'true', 'equal_to', { ignoreCase: true, option: '', not: false }, { x: 100, y: 5540 });
   gb.link('pet_v2_detail_api', petToggleGate.condId);
@@ -702,8 +675,7 @@ export function buildWikiV2Cmd() {
   gb.v2Message('pet_v2_detail_edit', {
     accentColor: '#ec4899',
     ephemeral: true,
-    target: { editId: 'pet_v2_detail_ack' },
-    action_id: 'pet_v2_detail_ack',
+    target: { reply: true },
     blocks: [
       '{pet_v2_res.response.v2.header}',
       '{pet_v2_res.response.v2.body}',
@@ -716,8 +688,7 @@ export function buildWikiV2Cmd() {
   const firstEvoDetail = gb.v2Message('pet_v2_detail_edit_evo', {
     accentColor: '#ec4899',
     ephemeral: true,
-    target: { editId: 'pet_v2_detail_ack' },
-    action_id: 'pet_v2_detail_ack',
+    target: { reply: true },
     blocks: [
       '{pet_v2_res.response.v2.header}',
       '{pet_v2_res.response.v2.body}',
@@ -772,8 +743,7 @@ export function buildWikiV2Cmd() {
     gb.v2Message(msgEvoId, {
       accentColor: '#ec4899',
       ephemeral: true,
-      target: { editId: 'pet_v2_detail_ack' },
-      action_id: 'pet_v2_detail_ack',
+      target: { reply: true },
       blocks: [`{${resVar}.response.v2.header}`, `{${resVar}.response.v2.body}`, `{${resVar}.response.v2.footer}`],
       imageUrl: `${BACKEND_BASE}/api/wiki/pet/{pet_v2_res.response.entity_id}.webp?v=1.8&form=evo`,
       actionRows: makeTglRow(btnEvoId),
@@ -783,8 +753,7 @@ export function buildWikiV2Cmd() {
     gb.v2Message(msgBaseId, {
       accentColor: '#ec4899',
       ephemeral: true,
-      target: { editId: 'pet_v2_detail_ack' },
-      action_id: 'pet_v2_detail_ack',
+      target: { reply: true },
       blocks: [`{${resVar}.response.v2.header}`, `{${resVar}.response.v2.body}`, `{${resVar}.response.v2.footer}`],
       imageUrl: `${BACKEND_BASE}/api/wiki/pet/{pet_v2_res.response.entity_id}.webp?v=1.8&form=base`,
       actionRows: makeTglRow(btnBaseId),
@@ -815,30 +784,18 @@ export function buildWikiV2Cmd() {
       totalCount: sh.items.length,
       keyPrefix: `pet_${sh.key}`,
       varRefName: 'wiki_pet_id',
-      detailAckId: 'pet_v2_detail_ack',
+      detailAckId: 'pet_v2_detail_api',
       baseX: 100 + idx * 320,
       baseY: 4200,
     });
   });
 
   // C) Domains Detail
-  gb.v2Message('dom_v2_detail_ack', {
-    accentColor: '#a855f7',
-    ephemeral: true,
-    target: { reply: true },
-    editId: 'dom_v2_detail_ack',
-    blocks: [
-      `## ${uidEm('su_realm_star')} Đang Tải Thẻ Lãnh Địa...\n-# Đang tra cứu Linh Mạch, Đạo Áp, hiệu ứng & chủ Độc Nhất`,
-      `-# Vui lòng chờ trong giây lát...`,
-    ],
-  }, { x: 1100, y: 5200 });
   gb.apiAction('dom_v2_detail_api', 'dom_v2_res', 'GET', `${BACKEND_BASE}/api/wiki/domain/{wiki_domain_id}`, '', { x: 1100, y: 5380 });
-  gb.link('dom_v2_detail_ack', 'dom_v2_detail_api');
   gb.v2Message('dom_v2_detail_edit', {
     accentColor: '#a855f7',
     ephemeral: true,
-    target: { editId: 'dom_v2_detail_ack' },
-    action_id: 'dom_v2_detail_ack',
+    target: { reply: true },
     blocks: [
       '{dom_v2_res.response.v2.header}',
       '{dom_v2_res.response.v2.body}',
@@ -867,7 +824,7 @@ export function buildWikiV2Cmd() {
       totalCount: sh.items.length,
       keyPrefix: `dom_${sh.key}`,
       varRefName: 'wiki_domain_id',
-      detailAckId: 'dom_v2_detail_ack',
+      detailAckId: 'dom_v2_detail_api',
       baseX: 1100 + idx * 320,
       baseY: 4200,
     });
@@ -964,7 +921,7 @@ export function buildWikiV2Cmd() {
       accentColor: accent,
       ephemeral: isEphemeral,
       target: { reply: true },
-      editId: rootMsgId,
+      ...(isEphemeral ? {} : { editId: rootMsgId }),
       blocks: [
         `{${initVar}.response.v2.header}`,
         `{${initVar}.response.v2.block_1}`,
@@ -976,6 +933,10 @@ export function buildWikiV2Cmd() {
     }, { x, y: 1300 });
     gb.link(initApiId, rootMsg.msgId);
     wireSubHubRowLinks(rootMsg);
+
+    const hopTargetProps = isEphemeral
+      ? { target: { reply: true } }
+      : { target: { editId: rootMsgId }, action_id: rootMsgId };
 
     // Unrolled page switcher (4 hops cho 2 trang, 6 hops cho 3-4 trang) -> luôn đủ menu qua mọi trang!
     let prevSelectIds = [`sel_pg_${modePrefix}_${catId}_h0`];
@@ -1003,8 +964,7 @@ export function buildWikiV2Cmd() {
         const msgImg = gb.v2Message(`msg_pg_${modePrefix}_${catId}_h${hop}_img`, {
           accentColor: accent,
           ephemeral: isEphemeral,
-          target: { editId: rootMsgId },
-          action_id: rootMsgId,
+          ...hopTargetProps,
           blocks: [`{${resVar}.response.v2.header}`, `{${resVar}.response.v2.block_1}`, `{${resVar}.response.v2.block_2}`, `{${resVar}.response.v2.footer}`],
           imageUrl: page1StaticImage,
           actionRows: nextRows,
@@ -1015,8 +975,7 @@ export function buildWikiV2Cmd() {
         const msgPlain = gb.v2Message(`msg_pg_${modePrefix}_${catId}_h${hop}_plain`, {
           accentColor: accent,
           ephemeral: isEphemeral,
-          target: { editId: rootMsgId },
-          action_id: rootMsgId,
+          ...hopTargetProps,
           blocks: [`{${resVar}.response.v2.header}`, `{${resVar}.response.v2.block_1}`, `{${resVar}.response.v2.block_2}`, `{${resVar}.response.v2.footer}`],
           imageUrl: '',
           actionRows: nextRowsNoImg,
@@ -1032,8 +991,7 @@ export function buildWikiV2Cmd() {
         const msgNext = gb.v2Message(`msg_pg_${modePrefix}_${catId}_h${hop}`, {
           accentColor: accent,
           ephemeral: isEphemeral,
-          target: { editId: rootMsgId },
-          action_id: rootMsgId,
+          ...hopTargetProps,
           blocks: [`{${resVar}.response.v2.header}`, `{${resVar}.response.v2.block_1}`, `{${resVar}.response.v2.block_2}`, `{${resVar}.response.v2.footer}`],
           imageUrl: '',
           actionRows: nextRows,
@@ -1068,6 +1026,9 @@ export function validateWikiV2TreeStrict(els) {
     const d = m.data.data;
     if (!d.useComponentsV2 || !d.componentsV2Data) {
       throw new Error(`Message ${m.id} missing useComponentsV2`);
+    }
+    if (d.ephemeral && (d.target?.editId || d.action_id || d.edit_id)) {
+      throw new Error(`Ephemeral message ${m.id} must NOT use editId/action_id (Discord 10008 error)`);
     }
     const comps = d.componentsV2Data.components || [];
     if (comps.length > 40) {
