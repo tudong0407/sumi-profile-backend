@@ -246,9 +246,10 @@ test('Ver 1.7 Special Shop (/shop_dacbiet) schedule, exchange, buy, selector & /
     await convertLtToCrystals(uid, 50, { now: sunOpen });
     const buySel = await buySpecialShopItem(uid, 'mythic_selector_card', 1, { now: sunOpen });
     assert.equal(buySel.success, true);
-    const openSel = await openMythicSelectorCard(uid, 'pet', { now: sunOpen });
+    const openSel = await openMythicSelectorCard(uid, 'pet', 1, { now: sunOpen, rng: () => 0.5 });
     assert.equal(openSel.success, true);
     assert.equal(openSel.was_unowned, true);
+    assert.equal(openSel.is_unique, false);
     assert.equal(typeof openSel.message, 'string');
     assert.ok(openSel.message.includes('Thẻ Chọn Thần Thoại còn lại'));
 
@@ -281,14 +282,41 @@ test('Ver 1.7 Special Shop (/shop_dacbiet) schedule, exchange, buy, selector & /
     assert.equal(tooMany.success, false);
     assert.equal(tooMany.error, 'INSUFFICIENT_SELECTOR_CARD');
 
-    const batchSel = await openMythicSelectorCard(uid, 'pet', 5, { now: sunOpen });
+    const batchSel = await openMythicSelectorCard(uid, 'pet', 5, { now: sunOpen, rng: () => 0.5 });
     assert.equal(batchSel.success, true);
     assert.equal(batchSel.opened_count, 5);
     assert.equal(batchSel.new_count, 5);
+    assert.equal(batchSel.unique_count, 0);
     assert.equal(batchSel.dup_count, 0);
     assert.equal(batchSel.remaining_cards, 0);
     assert.ok(batchSel.message.includes('Tổng Kết'));
     assert.ok(batchSel.message.includes('Thẻ Chọn Thần Thoại còn lại: **0**'));
+
+    // 1% Unique drop + server-wide exhaustion fallback
+    __resetSpecialShopTestStore({
+      [uid]: { linh_thach: 500000, red_gold_crystals: 1000 },
+      '888888888888888888': { linh_thach: 500000, red_gold_crystals: 1000 },
+    });
+    await buySpecialShopItem(uid, 'mythic_selector_card', 1, { now: new Date(sunOpen.getTime() + 14 * 86400_000) });
+    const uniqPet = await openMythicSelectorCard(uid, 'pet', 1, { now: sunOpen, rng: () => 0.005 });
+    assert.equal(uniqPet.success, true);
+    assert.equal(uniqPet.is_unique, true);
+    assert.equal(uniqPet.unique_count, 1);
+    assert.ok(uniqPet.message.includes('ĐỘC NHẤT'));
+
+    // Claim all 7 unique realms across users, then verify 8th unique roll falls back to normal Mythic
+    for (let i = 0; i < 7; i++) {
+      const opener = i < 4 ? uid : '888888888888888888';
+      await buySpecialShopItem(opener, 'mythic_selector_card', 1, { now: new Date(sunOpen.getTime() + (21 + i * 7) * 86400_000) });
+      const uRealm = await openMythicSelectorCard(opener, 'realm', 1, { now: sunOpen, rng: () => 0.001 });
+      assert.equal(uRealm.success, true);
+      assert.equal(uRealm.is_unique, true);
+    }
+    await buySpecialShopItem(uid, 'mythic_selector_card', 1, { now: new Date(sunOpen.getTime() + 105 * 86400_000) });
+    const fallbackRealm = await openMythicSelectorCard(uid, 'realm', 1, { now: sunOpen, rng: () => 0.001 });
+    assert.equal(fallbackRealm.success, true);
+    assert.equal(fallbackRealm.is_unique, false);
+    assert.equal(fallbackRealm.unique_count, 0);
 
     const catRes = await getSpecialShopCatalog(uid, { now: sunOpen });
     assert.equal(catRes.success, true);

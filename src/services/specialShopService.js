@@ -162,7 +162,7 @@ export const SPECIAL_SHOP_CATALOG = [
     weekly_limit: 1,
     lifetime_limit: null,
     icon: em('mythic_selector_card'),
-    description: ALL_CONSUMABLE_BY_ID.mythic_selector_card?.description || 'Chọn 1/7 nhóm nhận Thần Thoại KHÔNG Độc Nhất (ưu tiên món chưa có).',
+    description: ALL_CONSUMABLE_BY_ID.mythic_selector_card?.description || 'Chọn 1/7 nhóm nhận Thần Thoại chưa sở hữu (có 1% cơ hội ra Độc Nhất!).',
   },
   {
     item_id: 'enchant_stone_absolute',
@@ -656,10 +656,11 @@ export async function buySpecialShopItem(userId, rawItemId, rawQty = 1, options 
 }
 
 /**
- * Mở Thẻ Chọn Thần Thoại (chọn 1/7 nhóm nhận Thần Thoại KHÔNG Độc Nhất, ƯU TIÊN món CHƯA SỞ HỮU trước).
+ * Mở Thẻ Chọn Thần Thoại (chọn 1/7 nhóm nhận Thần Thoại, ƯU TIÊN món CHƯA SỞ HỮU trước, có 1% cơ hội ra Độc Nhất toàn server).
  * Hỗ trợ mở nhiều thẻ cùng lúc (1..10 thẻ/lượt).
  */
 export const MAX_SELECTOR_OPEN_QTY = 10;
+export const SELECTOR_UNIQUE_CHANCE = 0.01;
 
 export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOrOptions = 1, maybeOptions = {}) {
   const cleanId = sanitizeUserId(userId);
@@ -724,56 +725,90 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
       };
     }
 
-    let fullPool = [];
+    const getEntityId = (x) => x.pet_type || x.item_id || x.domain_id || x.sense_id || x.realm_id;
+
+    let normalPool = [];
+    let uniquePool = [];
     if (catKey === 'pet') {
-      fullPool = PET_CATALOG.filter((p) => p.rarity_key === 'mythic' && !p.is_unique && !p.is_exclusive_fuyumi);
+      normalPool = PET_CATALOG.filter((p) => p.rarity_key === 'mythic' && !p.is_unique && !p.is_exclusive_fuyumi);
+      uniquePool = PET_CATALOG.filter((p) => p.rarity_key === 'mythic' && p.is_unique && !p.is_exclusive_fuyumi);
     } else if (['weapon', 'gem', 'soul'].includes(catKey)) {
-      fullPool = EQUIPMENT_CATALOG.filter((e) => e.item_type === catKey && e.rarity_key === 'mythic' && !e.is_unique);
+      normalPool = EQUIPMENT_CATALOG.filter((e) => e.item_type === catKey && e.rarity_key === 'mythic' && !e.is_unique && !e.is_exclusive_fuyumi);
+      uniquePool = EQUIPMENT_CATALOG.filter((e) => e.item_type === catKey && e.rarity_key === 'mythic' && e.is_unique && !e.is_exclusive_fuyumi);
     } else if (catKey === 'domain') {
-      fullPool = DOMAIN_CATALOG.filter((d) => d.rarity_key === 'mythic' && !d.is_unique && !d.is_exclusive_fuyumi);
+      normalPool = DOMAIN_CATALOG.filter((d) => d.rarity_key === 'mythic' && !d.is_unique && !d.is_exclusive_fuyumi);
+      uniquePool = DOMAIN_CATALOG.filter((d) => d.rarity_key === 'mythic' && d.is_unique && !d.is_exclusive_fuyumi);
     } else if (catKey === 'sense') {
-      fullPool = DIVINE_SENSE_CATALOG.filter((s) => s.rarity_key === 'mythic' && !s.is_unique && !s.is_exclusive_fuyumi);
+      normalPool = DIVINE_SENSE_CATALOG.filter((s) => s.rarity_key === 'mythic' && !s.is_unique && !s.is_exclusive_fuyumi);
+      uniquePool = DIVINE_SENSE_CATALOG.filter((s) => s.rarity_key === 'mythic' && s.is_unique && !s.is_exclusive_fuyumi);
     } else if (catKey === 'realm') {
-      fullPool = DIVINE_REALM_CATALOG.filter((r) => r.rarity_key === 'mythic' && !r.is_unique && !r.is_exclusive_fuyumi);
+      normalPool = DIVINE_REALM_CATALOG.filter((r) => r.rarity_key === 'mythic' && !r.is_unique && !r.is_exclusive_fuyumi);
+      uniquePool = DIVINE_REALM_CATALOG.filter((r) => r.rarity_key === 'mythic' && r.is_unique && !r.is_exclusive_fuyumi);
     }
 
-    if (fullPool.length === 0) {
+    if (normalPool.length === 0) {
       return { success: false, status: 500, error: 'EMPTY_POOL', message: 'Không tìm thấy pool Thần Thoại phù hợp.' };
     }
 
-    // Lấy danh sách đã sở hữu 1 lần để ƯU TIÊN món chưa có trước trong suốt lượt mở!
+    // Lấy danh sách đã sở hữu của user + Độc Nhất đã bị lấy toàn server
     const ownedSet = new Set();
     const ownedMap = new Map();
+    const takenUniqueSet = new Set();
+    const uniqueIds = uniquePool.map(getEntityId);
+
     if (supabase) {
       if (catKey === 'pet') {
-        const { data } = await supabase.from('user_pets').select('pet_id, pet_type, quantity, enchant_grade').eq('user_id', cleanId);
+        const [{ data }, { data: takenRows }] = await Promise.all([
+          supabase.from('user_pets').select('pet_id, pet_type, quantity, enchant_grade').eq('user_id', cleanId),
+          uniqueIds.length > 0 ? supabase.from('user_pets').select('pet_type').in('pet_type', uniqueIds) : Promise.resolve({ data: [] }),
+        ]);
         for (const r of (data || [])) {
           ownedSet.add(r.pet_type);
           if (!ownedMap.has(r.pet_type)) ownedMap.set(r.pet_type, r);
         }
+        for (const r of (takenRows || [])) takenUniqueSet.add(r.pet_type);
       } else if (['weapon', 'gem', 'soul'].includes(catKey)) {
-        const { data } = await supabase.from('user_pet_items').select('id, item_id, quantity, enchant_grade').eq('user_id', cleanId);
+        const [{ data }, { data: takenRows }] = await Promise.all([
+          supabase.from('user_pet_items').select('id, item_id, quantity, enchant_grade').eq('user_id', cleanId),
+          uniqueIds.length > 0 ? supabase.from('user_pet_items').select('item_id').in('item_id', uniqueIds) : Promise.resolve({ data: [] }),
+        ]);
         for (const r of (data || [])) {
           ownedSet.add(r.item_id);
           if (!ownedMap.has(r.item_id)) ownedMap.set(r.item_id, r);
         }
+        for (const r of (takenRows || [])) takenUniqueSet.add(r.item_id);
       } else {
-        const { data } = await supabase.from('user_domains').select('id, entity_id, quantity').eq('user_id', cleanId).eq('entity_kind', catKey);
+        const [{ data }, { data: takenRows }] = await Promise.all([
+          supabase.from('user_domains').select('id, entity_id, quantity').eq('user_id', cleanId).eq('entity_kind', catKey),
+          uniqueIds.length > 0 ? supabase.from('user_domains').select('entity_id').eq('entity_kind', catKey).in('entity_id', uniqueIds) : Promise.resolve({ data: [] }),
+        ]);
         for (const r of (data || [])) {
           ownedSet.add(r.entity_id);
           if (!ownedMap.has(r.entity_id)) ownedMap.set(r.entity_id, r);
         }
+        for (const r of (takenRows || [])) takenUniqueSet.add(r.entity_id);
       }
     } else {
+      const uniqueIdSet = new Set(uniqueIds);
       if (catKey === 'pet') {
         for (const r of (memSpecialStore.pets.get(cleanId) || [])) {
           ownedSet.add(r.pet_type);
           if (!ownedMap.has(r.pet_type)) ownedMap.set(r.pet_type, r);
         }
+        for (const list of memSpecialStore.pets.values()) {
+          for (const r of list) {
+            if (uniqueIdSet.has(r.pet_type)) takenUniqueSet.add(r.pet_type);
+          }
+        }
       } else if (['weapon', 'gem', 'soul'].includes(catKey)) {
         for (const r of (memSpecialStore.items.get(cleanId) || [])) {
           ownedSet.add(r.item_id);
           if (!ownedMap.has(r.item_id)) ownedMap.set(r.item_id, r);
+        }
+        for (const list of memSpecialStore.items.values()) {
+          for (const r of list) {
+            if (uniqueIdSet.has(r.item_id)) takenUniqueSet.add(r.item_id);
+          }
         }
       } else {
         for (const r of (memSpecialStore.domains.get(cleanId) || [])) {
@@ -781,42 +816,70 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
           ownedSet.add(r.entity_id);
           if (!ownedMap.has(r.entity_id)) ownedMap.set(r.entity_id, r);
         }
+        for (const list of memSpecialStore.domains.values()) {
+          for (const r of list) {
+            if (r.entity_kind === catKey && uniqueIdSet.has(r.entity_id)) takenUniqueSet.add(r.entity_id);
+          }
+        }
       }
     }
+
+    const formatMeta = (item) => {
+      const id = getEntityId(item);
+      if (catKey === 'pet') {
+        return {
+          label: `${petEmoji(item.pet_type)} **${item.pet_name}**`,
+          imageUrl: `${PUBLIC_BASE_URL}/api/wiki/pet/${item.pet_type}.webp`,
+        };
+      }
+      if (['weapon', 'gem', 'soul'].includes(catKey)) {
+        return {
+          label: `${itemEmoji(item.item_id)} **${item.item_name}**`,
+          imageUrl: `${PUBLIC_BASE_URL}/api/wiki/item/${item.item_id}.webp`,
+        };
+      }
+      return {
+        label: `${domainEmoji(id, em('su_realm_star'))} **${item.name}**`,
+        imageUrl: `${PUBLIC_BASE_URL}/assets/domains/${id}.webp?v=1.5`,
+      };
+    };
 
     const batchSummary = new Map();
     let newTotal = 0;
     let dupTotal = 0;
+    let uniqueTotal = 0;
 
     for (let i = 0; i < qty; i++) {
-      const unownedPool = fullPool.filter((x) => {
-        const id = x.pet_type || x.item_id || x.domain_id || x.sense_id || x.realm_id;
-        return !ownedSet.has(id);
-      });
-      const candidatePool = unownedPool.length > 0 ? unownedPool : fullPool;
-      const picked = candidatePool[Math.floor(rng() * candidatePool.length) % candidatePool.length];
-      const pickedId = picked.pet_type || picked.item_id || picked.domain_id || picked.sense_id || picked.realm_id;
-      const isNewDraw = !ownedSet.has(pickedId);
-      ownedSet.add(pickedId);
+      const hitUniqueRoll = rng() < SELECTOR_UNIQUE_CHANCE;
+      const availUniquePool = uniquePool.filter((x) => !takenUniqueSet.has(getEntityId(x)));
+      let picked = null;
+      let isUniquePick = false;
 
-      if (isNewDraw) newTotal += 1;
-      else dupTotal += 1;
-
-      let label = '';
-      let imageUrl = '';
-      let grade = null;
-      if (catKey === 'pet') {
-        label = `${petEmoji(picked.pet_type)} **${picked.pet_name}**`;
-        imageUrl = `${PUBLIC_BASE_URL}/api/wiki/pet/${picked.pet_type}.webp`;
-        grade = rollDefaultEnchantGrade(rng);
-      } else if (['weapon', 'gem', 'soul'].includes(catKey)) {
-        label = `${itemEmoji(picked.item_id)} **${picked.item_name}**`;
-        imageUrl = `${PUBLIC_BASE_URL}/api/wiki/item/${picked.item_id}.webp`;
-        grade = rollDefaultEnchantGrade(rng);
+      if (hitUniqueRoll && availUniquePool.length > 0) {
+        picked = availUniquePool[Math.floor(rng() * availUniquePool.length) % availUniquePool.length];
+        isUniquePick = true;
+        const uidPicked = getEntityId(picked);
+        takenUniqueSet.add(uidPicked);
+        ownedSet.add(uidPicked);
+        uniqueTotal += 1;
+        newTotal += 1;
       } else {
-        label = `${domainEmoji(pickedId, em('su_realm_star'))} **${picked.name}**`;
-        imageUrl = `${PUBLIC_BASE_URL}/assets/domains/${pickedId}.webp?v=1.5`;
+        const unownedPool = normalPool.filter((x) => !ownedSet.has(getEntityId(x)));
+        const candidatePool = unownedPool.length > 0 ? unownedPool : normalPool;
+        picked = candidatePool[Math.floor(rng() * candidatePool.length) % candidatePool.length];
       }
+
+      const pickedId = getEntityId(picked);
+      let isNewDraw = isUniquePick;
+      if (!isUniquePick) {
+        isNewDraw = !ownedSet.has(pickedId);
+        ownedSet.add(pickedId);
+        if (isNewDraw) newTotal += 1;
+        else dupTotal += 1;
+      }
+
+      const { label, imageUrl } = formatMeta(picked);
+      const grade = (catKey === 'pet' || ['weapon', 'gem', 'soul'].includes(catKey)) ? rollDefaultEnchantGrade(rng) : null;
 
       const prev = batchSummary.get(pickedId);
       if (prev) {
@@ -833,6 +896,7 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
           pickedName: picked.pet_name || picked.item_name || picked.name,
           label,
           imageUrl,
+          isUnique: isUniquePick,
           count: 1,
           newCount: isNewDraw ? 1 : 0,
           dupCount: isNewDraw ? 0 : 1,
@@ -842,12 +906,65 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
     }
 
     const entries = Array.from(batchSummary.values());
+    const persistNormalFallback = async (entry) => {
+      const unownedNormal = normalPool.filter((x) => !ownedSet.has(getEntityId(x)));
+      const fbPool = unownedNormal.length > 0 ? unownedNormal : normalPool;
+      const fbPicked = fbPool[Math.floor(rng() * fbPool.length) % fbPool.length];
+      const fbId = getEntityId(fbPicked);
+      ownedSet.add(fbId);
+      const fbMeta = formatMeta(fbPicked);
+      const fbGrade = entry.bestGrade || rollDefaultEnchantGrade(rng);
+
+      if (catKey === 'pet') {
+        const { data: exFb } = await supabase.from('user_pets').select('pet_id, quantity, enchant_grade').eq('user_id', cleanId).eq('pet_type', fbId).maybeSingle();
+        if (exFb) {
+          const merged = compareEnchantGrades(fbGrade, exFb.enchant_grade) > 0 ? fbGrade : exFb.enchant_grade;
+          await supabase.from('user_pets').update({ quantity: Number(exFb.quantity || 1) + entry.count, enchant_grade: merged }).eq('pet_id', exFb.pet_id);
+        } else {
+          await supabase.from('user_pets').insert({
+            user_id: cleanId, pet_type: fbPicked.pet_type, pet_name: fbPicked.pet_name, pet_rarity: fbPicked.rarity,
+            element: fbPicked.element, level: 1, star: 1, atk: fbPicked.base_atk, def: fbPicked.base_def, spd: fbPicked.base_spd,
+            is_active: false, is_unique: false, source: 'mythic_selector_card', paid_price: 0,
+            hax_skill: fbPicked.hax_skill, hax_description: fbPicked.hax_description, enchant_grade: fbGrade, enchant_pity: 0, quantity: entry.count,
+          });
+        }
+      } else if (['weapon', 'gem', 'soul'].includes(catKey)) {
+        const { data: exFb } = await supabase.from('user_pet_items').select('id, quantity, enchant_grade').eq('user_id', cleanId).eq('item_id', fbId).maybeSingle();
+        if (exFb) {
+          const merged = compareEnchantGrades(fbGrade, exFb.enchant_grade) > 0 ? fbGrade : exFb.enchant_grade;
+          await supabase.from('user_pet_items').update({ quantity: Number(exFb.quantity || 1) + entry.count, enchant_grade: merged }).eq('id', exFb.id);
+        } else {
+          await supabase.from('user_pet_items').insert({
+            user_id: cleanId, item_id: fbId, equipped_to_pet: null, slot: null, source: 'mythic_selector_card',
+            paid_price: 0, enchant_grade: fbGrade, enchant_pity: 0, quantity: entry.count, is_unique: false,
+          });
+        }
+      } else {
+        const { data: exFb } = await supabase.from('user_domains').select('id, quantity').eq('user_id', cleanId).eq('entity_kind', catKey).eq('entity_id', fbId).maybeSingle();
+        if (exFb) {
+          await supabase.from('user_domains').update({ quantity: Number(exFb.quantity || 1) + entry.count, updated_at: nowIso }).eq('id', exFb.id);
+        } else {
+          await supabase.from('user_domains').insert({
+            user_id: cleanId, entity_kind: catKey, entity_id: fbId, quantity: entry.count, is_equipped: false, is_unique: false, source: 'mythic_selector_card',
+          });
+        }
+      }
+
+      entry.picked = fbPicked;
+      entry.pickedId = fbId;
+      entry.pickedName = fbPicked.pet_name || fbPicked.item_name || fbPicked.name;
+      entry.label = fbMeta.label;
+      entry.imageUrl = fbMeta.imageUrl;
+      entry.isUnique = false;
+      uniqueTotal = Math.max(0, uniqueTotal - 1);
+    };
+
     await Promise.all(entries.map(async (entry) => {
-      const { picked, pickedId, count, bestGrade } = entry;
+      const { picked, pickedId, count, bestGrade, isUnique } = entry;
       const ex = ownedMap.get(pickedId);
       if (catKey === 'pet') {
         if (supabase) {
-          if (ex) {
+          if (ex && !isUnique) {
             const mergedGrade = compareEnchantGrades(bestGrade, ex.enchant_grade) > 0 ? bestGrade : ex.enchant_grade;
             const { error: e } = await supabase
               .from('user_pets')
@@ -867,7 +984,7 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
               def: picked.base_def,
               spd: picked.base_spd,
               is_active: false,
-              is_unique: false,
+              is_unique: Boolean(isUnique),
               source: 'mythic_selector_card',
               paid_price: 0,
               hax_skill: picked.hax_skill,
@@ -876,20 +993,23 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
               enchant_pity: 0,
               quantity: count,
             });
-            if (e) throw new Error(`Selector pet insert failed: ${e.message}`);
+            if (e) {
+              if (String(e.code) === '23505' && isUnique) await persistNormalFallback(entry);
+              else throw new Error(`Selector pet insert failed: ${e.message}`);
+            }
           }
         } else {
           if (!memSpecialStore.pets.has(cleanId)) memSpecialStore.pets.set(cleanId, []);
-          if (ex) {
+          if (ex && !isUnique) {
             ex.quantity = Number(ex.quantity || 1) + count;
             if (compareEnchantGrades(bestGrade, ex.enchant_grade) > 0) ex.enchant_grade = bestGrade;
           } else {
-            memSpecialStore.pets.get(cleanId).push({ pet_type: picked.pet_type, pet_name: picked.pet_name, enchant_grade: bestGrade, quantity: count });
+            memSpecialStore.pets.get(cleanId).push({ pet_type: picked.pet_type, pet_name: picked.pet_name, enchant_grade: bestGrade, is_unique: Boolean(isUnique), quantity: count });
           }
         }
       } else if (['weapon', 'gem', 'soul'].includes(catKey)) {
         if (supabase) {
-          if (ex) {
+          if (ex && !isUnique) {
             const mergedGrade = compareEnchantGrades(bestGrade, ex.enchant_grade) > 0 ? bestGrade : ex.enchant_grade;
             const { error: e } = await supabase
               .from('user_pet_items')
@@ -907,22 +1027,25 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
               enchant_grade: bestGrade,
               enchant_pity: 0,
               quantity: count,
-              is_unique: false,
+              is_unique: Boolean(isUnique),
             });
-            if (e) throw new Error(`Selector item insert failed: ${e.message}`);
+            if (e) {
+              if (String(e.code) === '23505' && isUnique) await persistNormalFallback(entry);
+              else throw new Error(`Selector item insert failed: ${e.message}`);
+            }
           }
         } else {
           if (!memSpecialStore.items.has(cleanId)) memSpecialStore.items.set(cleanId, []);
-          if (ex) {
+          if (ex && !isUnique) {
             ex.quantity = Number(ex.quantity || 1) + count;
             if (compareEnchantGrades(bestGrade, ex.enchant_grade) > 0) ex.enchant_grade = bestGrade;
           } else {
-            memSpecialStore.items.get(cleanId).push({ item_id: picked.item_id, enchant_grade: bestGrade, quantity: count });
+            memSpecialStore.items.get(cleanId).push({ item_id: picked.item_id, enchant_grade: bestGrade, is_unique: Boolean(isUnique), quantity: count });
           }
         }
       } else {
         if (supabase) {
-          if (ex) {
+          if (ex && !isUnique) {
             const { error: e } = await supabase
               .from('user_domains')
               .update({ quantity: Number(ex.quantity || 1) + count, updated_at: nowIso })
@@ -935,17 +1058,20 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
               entity_id: pickedId,
               quantity: count,
               is_equipped: false,
-              is_unique: false,
+              is_unique: Boolean(isUnique),
               source: 'mythic_selector_card',
             });
-            if (e) throw new Error(`Selector domain insert failed: ${e.message}`);
+            if (e) {
+              if (String(e.code) === '23505' && isUnique) await persistNormalFallback(entry);
+              else throw new Error(`Selector domain insert failed: ${e.message}`);
+            }
           }
         } else {
           if (!memSpecialStore.domains.has(cleanId)) memSpecialStore.domains.set(cleanId, []);
-          if (ex) {
+          if (ex && !isUnique) {
             ex.quantity = Number(ex.quantity || 1) + count;
           } else {
-            memSpecialStore.domains.get(cleanId).push({ entity_kind: catKey, entity_id: pickedId, quantity: count });
+            memSpecialStore.domains.get(cleanId).push({ entity_kind: catKey, entity_id: pickedId, is_unique: Boolean(isUnique), quantity: count });
           }
         }
       }
@@ -968,6 +1094,7 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
     const resultsPayload = entries.map((e) => ({
       picked_id: e.pickedId,
       picked_name: e.pickedName,
+      is_unique: Boolean(e.isUnique),
       count: e.count,
       new_count: e.newCount,
       dup_count: e.dupCount,
@@ -977,19 +1104,26 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
 
     if (qty === 1) {
       const wasUnowned = first.newCount > 0;
-      const descText = `${tierEmoji('mythic')} Nhận được ${first.label} *(Thần Thoại • ${wasUnowned ? 'Món Mới Chưa Sở Hữu' : 'Đã full nhóm → cộng dồn'})*!`;
+      const titleText = first.isUnique
+        ? `${em('mythic_selector_card')} NỔ HŨ ĐỘC NHẤT TỪ THẺ CHỌN THẦN THOẠI!`
+        : `${em('mythic_selector_card')} MỞ THẺ CHỌN THẦN THOẠI THÀNH CÔNG!`;
+      const descText = first.isUnique
+        ? `${tierEmoji('mythic')} **CHÚC MỪNG ĐỘC NHẤT (1%)!** Nhận được ${first.label} *(Thần Thoại Độc Nhất Toàn Server)*!`
+        : `${tierEmoji('mythic')} Nhận được ${first.label} *(Thần Thoại • ${wasUnowned ? 'Món Mới Chưa Sở Hữu' : 'Đã full nhóm → cộng dồn'})*!`;
       return {
         success: true,
         category: catKey,
         picked_id: first.pickedId,
         picked_name: first.pickedName,
+        is_unique: Boolean(first.isUnique),
         was_unowned: wasUnowned,
         opened_count: 1,
         new_count: newTotal,
         dup_count: dupTotal,
+        unique_count: uniqueTotal,
         results: resultsPayload,
         remaining_cards: remainingCards,
-        title: `${em('mythic_selector_card')} MỞ THẺ CHỌN THẦN THOẠI THÀNH CÔNG!`,
+        title: titleText,
         description: descText,
         message: `${descText}\n• ${em('mythic_selector_card')} Thẻ Chọn Thần Thoại còn lại: **${remainingCards}**`,
         image_url: first.imageUrl,
@@ -999,16 +1133,22 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
     }
 
     const itemLines = entries.map((e) => {
+      if (e.isUnique) {
+        return `• ${em('su_sparkle')} **[ĐỘC NHẤT 1%]** ${e.label} *(Độc Nhất Toàn Server)*`;
+      }
       const statusTag = e.newCount > 0
         ? (e.dupCount > 0 ? `Mới +${e.dupCount} cộng dồn` : 'Mới')
         : 'Cộng dồn';
       return `• ${e.label}${e.count > 1 ? ` **×${e.count}**` : ''} *(${statusTag})*`;
     });
+    const summaryLine = uniqueTotal > 0
+      ? `• **Tổng Kết:** **${uniqueTotal}** Độc Nhất • **${Math.max(0, newTotal - uniqueTotal)}** Thần Thoại mới • **${dupTotal}** cộng dồn`
+      : `• **Tổng Kết:** **${newTotal}** món mới • **${dupTotal}** cộng dồn`;
     const batchMessage = [
       `${tierEmoji('mythic')} Đã mở **${qty}** ${em('mythic_selector_card')} **Thẻ Chọn Thần Thoại** (${catMeta.label}):`,
       ...itemLines,
       '',
-      `• **Tổng Kết:** **${newTotal}** món mới • **${dupTotal}** cộng dồn`,
+      summaryLine,
       `• ${em('mythic_selector_card')} Thẻ Chọn Thần Thoại còn lại: **${remainingCards}**`,
     ].join('\n');
 
@@ -1017,10 +1157,12 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
       category: catKey,
       picked_id: first.pickedId,
       picked_name: first.pickedName,
+      is_unique: Boolean(first.isUnique),
       was_unowned: newTotal > 0,
       opened_count: qty,
       new_count: newTotal,
       dup_count: dupTotal,
+      unique_count: uniqueTotal,
       results: resultsPayload,
       remaining_cards: remainingCards,
       title: `${em('mythic_selector_card')} MỞ ${qty} THẺ CHỌN THẦN THOẠI THÀNH CÔNG!`,
