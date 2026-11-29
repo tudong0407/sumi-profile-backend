@@ -6169,13 +6169,17 @@ export const V17_DIVINE_SENSES = [
     "rarity_key": "mythic",
     "is_unique": true,
     "bonus_energy": 5,
-    "buff_boost_pct": 0.19,
-    "clash_resist_chance": 0.68,
+    "buff_boost_pct": 0.2,
+    "clash_resist_chance": 0.66,
     "extra_enemy_drain": 0,
-    "desc": "+5 Linh Mạch tối đa, +19% Cường Hóa Buff Vực & 68% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+5 Linh Mạch tối đa, +20% Cường Hóa Buff Vực, 66% Kháng Trừ Linh Mạch Khắc Vực, +16% Xuyên Khiên & +12% ST Kỹ Năng/HAX.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_unique_3.webp"
+    "file": "domains/sense_unique_3.webp",
+    "extra_buffs": {
+      "shieldPiercePct": 0.16,
+      "haxDamageBonusPct": 0.12
+    }
   },
   {
     "sense_id": "sense_unique_4",
@@ -6187,10 +6191,14 @@ export const V17_DIVINE_SENSES = [
     "buff_boost_pct": 0.19,
     "clash_resist_chance": 0.68,
     "extra_enemy_drain": 0,
-    "desc": "+6 Linh Mạch tối đa, +19% Cường Hóa Buff Vực & 68% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+6 Linh Mạch tối đa, +19% Cường Hóa Buff Vực, 68% Kháng Trừ Linh Mạch Khắc Vực, Thanh Tẩy 1 debuff/hiệp & +18% Kháng Khống Chế.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_unique_4.webp"
+    "file": "domains/sense_unique_4.webp",
+    "extra_buffs": {
+      "cleansePerTurn": 1,
+      "controlResistPct": 0.18
+    }
   },
   {
     "sense_id": "sense_unique_5",
@@ -6199,13 +6207,17 @@ export const V17_DIVINE_SENSES = [
     "rarity_key": "mythic",
     "is_unique": true,
     "bonus_energy": 5,
-    "buff_boost_pct": 0.19,
-    "clash_resist_chance": 0.68,
+    "buff_boost_pct": 0.22,
+    "clash_resist_chance": 0.64,
     "extra_enemy_drain": 0,
-    "desc": "+5 Linh Mạch tối đa, +19% Cường Hóa Buff Vực & 68% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+5 Linh Mạch tối đa, +22% Cường Hóa Buff Vực, 64% Kháng Trừ Linh Mạch Khắc Vực, +8% Né Tránh & +18% Kháng Bạo Kích.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_unique_5.webp"
+    "file": "domains/sense_unique_5.webp",
+    "extra_buffs": {
+      "dodgeBonusPct": 0.08,
+      "critResistPct": 0.18
+    }
   },
   {
     "sense_id": "sense_unique_6",
@@ -6215,12 +6227,16 @@ export const V17_DIVINE_SENSES = [
     "is_unique": true,
     "bonus_energy": 6,
     "buff_boost_pct": 0.19,
-    "clash_resist_chance": 0.68,
+    "clash_resist_chance": 0.67,
     "extra_enemy_drain": 0,
-    "desc": "+6 Linh Mạch tối đa, +19% Cường Hóa Buff Vực & 68% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+6 Linh Mạch tối đa, +19% Cường Hóa Buff Vực, 67% Kháng Trừ Linh Mạch Khắc Vực, +11% Hút Máu & +22% Kháng Phản Đòn.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_unique_6.webp"
+    "file": "domains/sense_unique_6.webp",
+    "extra_buffs": {
+      "lifestealPct": 0.11,
+      "reflectResistPct": 0.22
+    }
   },
   {
     "sense_id": "sense_unique_7",
@@ -6229,13 +6245,17 @@ export const V17_DIVINE_SENSES = [
     "rarity_key": "mythic",
     "is_unique": true,
     "bonus_energy": 5,
-    "buff_boost_pct": 0.19,
-    "clash_resist_chance": 0.68,
+    "buff_boost_pct": 0.2,
+    "clash_resist_chance": 0.7,
     "extra_enemy_drain": 0,
-    "desc": "+5 Linh Mạch tối đa, +19% Cường Hóa Buff Vực & 68% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+5 Linh Mạch tối đa, +20% Cường Hóa Buff Vực, 70% Kháng Trừ Linh Mạch Khắc Vực, +14% Xuyên Giáp & +14% Kháng ST Chuẩn.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_unique_7.webp"
+    "file": "domains/sense_unique_7.webp",
+    "extra_buffs": {
+      "defPiercePct": 0.14,
+      "trueDmgResistPct": 0.14
+    }
   },
   {
     "sense_id": "sense_mythic_5",
@@ -6245,12 +6265,16 @@ export const V17_DIVINE_SENSES = [
     "is_unique": false,
     "bonus_energy": 4,
     "buff_boost_pct": 0.17,
-    "clash_resist_chance": 0.48,
+    "clash_resist_chance": 0.46,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +17% Cường Hóa Buff Vực & 48% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+4 Linh Mạch tối đa, +17% Cường Hóa Buff Vực, 46% Kháng Trừ Linh Mạch Khắc Vực, +9% Xuyên Giáp & +6% ST Kỹ Năng/HAX.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_mythic_5.webp"
+    "file": "domains/sense_mythic_5.webp",
+    "extra_buffs": {
+      "defPiercePct": 0.09,
+      "haxDamageBonusPct": 0.06
+    }
   },
   {
     "sense_id": "sense_mythic_6",
@@ -6262,10 +6286,14 @@ export const V17_DIVINE_SENSES = [
     "buff_boost_pct": 0.16,
     "clash_resist_chance": 0.48,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +16% Cường Hóa Buff Vực & 48% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+4 Linh Mạch tối đa, +16% Cường Hóa Buff Vực, 48% Kháng Trừ Linh Mạch Khắc Vực, +8% Hút Máu & +6% ST Kỹ Năng/HAX.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_mythic_6.webp"
+    "file": "domains/sense_mythic_6.webp",
+    "extra_buffs": {
+      "lifestealPct": 0.08,
+      "haxDamageBonusPct": 0.06
+    }
   },
   {
     "sense_id": "sense_mythic_7",
@@ -6275,12 +6303,15 @@ export const V17_DIVINE_SENSES = [
     "is_unique": false,
     "bonus_energy": 4,
     "buff_boost_pct": 0.17,
-    "clash_resist_chance": 0.48,
+    "clash_resist_chance": 0.52,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +17% Cường Hóa Buff Vực & 48% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+4 Linh Mạch tối đa, +17% Cường Hóa Buff Vực, 52% Kháng Trừ Linh Mạch Khắc Vực & +16% Kháng Khống Chế.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_mythic_7.webp"
+    "file": "domains/sense_mythic_7.webp",
+    "extra_buffs": {
+      "controlResistPct": 0.16
+    }
   },
   {
     "sense_id": "sense_mythic_8",
@@ -6289,13 +6320,16 @@ export const V17_DIVINE_SENSES = [
     "rarity_key": "mythic",
     "is_unique": false,
     "bonus_energy": 4,
-    "buff_boost_pct": 0.16,
-    "clash_resist_chance": 0.48,
+    "buff_boost_pct": 0.18,
+    "clash_resist_chance": 0.44,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +16% Cường Hóa Buff Vực & 48% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+4 Linh Mạch tối đa, +18% Cường Hóa Buff Vực, 44% Kháng Trừ Linh Mạch Khắc Vực & +9% Tỉ Lệ HAX.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_mythic_8.webp"
+    "file": "domains/sense_mythic_8.webp",
+    "extra_buffs": {
+      "haxProcBonusPct": 0.09
+    }
   },
   {
     "sense_id": "sense_mythic_9",
@@ -6304,13 +6338,16 @@ export const V17_DIVINE_SENSES = [
     "rarity_key": "mythic",
     "is_unique": false,
     "bonus_energy": 4,
-    "buff_boost_pct": 0.17,
-    "clash_resist_chance": 0.48,
+    "buff_boost_pct": 0.15,
+    "clash_resist_chance": 0.5,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +17% Cường Hóa Buff Vực & 48% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+4 Linh Mạch tối đa, +15% Cường Hóa Buff Vực, 50% Kháng Trừ Linh Mạch Khắc Vực & Thanh Tẩy 1 debuff/hiệp.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_mythic_9.webp"
+    "file": "domains/sense_mythic_9.webp",
+    "extra_buffs": {
+      "cleansePerTurn": 1
+    }
   },
   {
     "sense_id": "sense_mythic_10",
@@ -6318,14 +6355,17 @@ export const V17_DIVINE_SENSES = [
     "rarity": "Thần Thoại",
     "rarity_key": "mythic",
     "is_unique": false,
-    "bonus_energy": 4,
-    "buff_boost_pct": 0.16,
-    "clash_resist_chance": 0.48,
+    "bonus_energy": 5,
+    "buff_boost_pct": 0.14,
+    "clash_resist_chance": 0.44,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +16% Cường Hóa Buff Vực & 48% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+5 Linh Mạch tối đa, +14% Cường Hóa Buff Vực, 44% Kháng Trừ Linh Mạch Khắc Vực & +12% Độ Bền Khiên.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_mythic_10.webp"
+    "file": "domains/sense_mythic_10.webp",
+    "extra_buffs": {
+      "shieldStrengthBonusPct": 0.12
+    }
   },
   {
     "sense_id": "sense_mythic_11",
@@ -6337,10 +6377,14 @@ export const V17_DIVINE_SENSES = [
     "buff_boost_pct": 0.17,
     "clash_resist_chance": 0.48,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +17% Cường Hóa Buff Vực & 48% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+4 Linh Mạch tối đa, +17% Cường Hóa Buff Vực, 48% Kháng Trừ Linh Mạch Khắc Vực, +10% Xuyên Khiên & +10% Kháng Khống Chế.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_mythic_11.webp"
+    "file": "domains/sense_mythic_11.webp",
+    "extra_buffs": {
+      "shieldPiercePct": 0.1,
+      "controlResistPct": 0.1
+    }
   },
   {
     "sense_id": "sense_mythic_12",
@@ -6350,12 +6394,15 @@ export const V17_DIVINE_SENSES = [
     "is_unique": false,
     "bonus_energy": 4,
     "buff_boost_pct": 0.16,
-    "clash_resist_chance": 0.48,
+    "clash_resist_chance": 0.46,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +16% Cường Hóa Buff Vực & 48% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+4 Linh Mạch tối đa, +16% Cường Hóa Buff Vực, 46% Kháng Trừ Linh Mạch Khắc Vực & +9% Hút Máu.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_mythic_12.webp"
+    "file": "domains/sense_mythic_12.webp",
+    "extra_buffs": {
+      "lifestealPct": 0.09
+    }
   },
   {
     "sense_id": "sense_mythic_13",
@@ -6364,13 +6411,16 @@ export const V17_DIVINE_SENSES = [
     "rarity_key": "mythic",
     "is_unique": false,
     "bonus_energy": 4,
-    "buff_boost_pct": 0.17,
-    "clash_resist_chance": 0.48,
+    "buff_boost_pct": 0.18,
+    "clash_resist_chance": 0.45,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +17% Cường Hóa Buff Vực & 48% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+4 Linh Mạch tối đa, +18% Cường Hóa Buff Vực, 45% Kháng Trừ Linh Mạch Khắc Vực & +7% Né Tránh.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_mythic_13.webp"
+    "file": "domains/sense_mythic_13.webp",
+    "extra_buffs": {
+      "dodgeBonusPct": 0.07
+    }
   },
   {
     "sense_id": "sense_mythic_14",
@@ -6380,12 +6430,15 @@ export const V17_DIVINE_SENSES = [
     "is_unique": false,
     "bonus_energy": 4,
     "buff_boost_pct": 0.16,
-    "clash_resist_chance": 0.48,
+    "clash_resist_chance": 0.54,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +16% Cường Hóa Buff Vực & 48% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+4 Linh Mạch tối đa, +16% Cường Hóa Buff Vực, 54% Kháng Trừ Linh Mạch Khắc Vực & +18% Kháng Phản Đòn.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_mythic_14.webp"
+    "file": "domains/sense_mythic_14.webp",
+    "extra_buffs": {
+      "reflectResistPct": 0.18
+    }
   },
   {
     "sense_id": "sense_mythic_15",
@@ -6394,13 +6447,16 @@ export const V17_DIVINE_SENSES = [
     "rarity_key": "mythic",
     "is_unique": false,
     "bonus_energy": 4,
-    "buff_boost_pct": 0.17,
-    "clash_resist_chance": 0.48,
+    "buff_boost_pct": 0.18,
+    "clash_resist_chance": 0.42,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +17% Cường Hóa Buff Vực & 48% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+4 Linh Mạch tối đa, +18% Cường Hóa Buff Vực, 42% Kháng Trừ Linh Mạch Khắc Vực & +12% Xuyên Giáp.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_mythic_15.webp"
+    "file": "domains/sense_mythic_15.webp",
+    "extra_buffs": {
+      "defPiercePct": 0.12
+    }
   },
   {
     "sense_id": "sense_mythic_16",
@@ -6409,13 +6465,16 @@ export const V17_DIVINE_SENSES = [
     "rarity_key": "mythic",
     "is_unique": false,
     "bonus_energy": 4,
-    "buff_boost_pct": 0.16,
-    "clash_resist_chance": 0.48,
+    "buff_boost_pct": 0.17,
+    "clash_resist_chance": 0.44,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +16% Cường Hóa Buff Vực & 48% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+4 Linh Mạch tối đa, +17% Cường Hóa Buff Vực, 44% Kháng Trừ Linh Mạch Khắc Vực & +11% ST Kỹ Năng/HAX.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_mythic_16.webp"
+    "file": "domains/sense_mythic_16.webp",
+    "extra_buffs": {
+      "haxDamageBonusPct": 0.11
+    }
   },
   {
     "sense_id": "sense_mythic_17",
@@ -6423,14 +6482,17 @@ export const V17_DIVINE_SENSES = [
     "rarity": "Thần Thoại",
     "rarity_key": "mythic",
     "is_unique": false,
-    "bonus_energy": 4,
-    "buff_boost_pct": 0.17,
-    "clash_resist_chance": 0.48,
+    "bonus_energy": 5,
+    "buff_boost_pct": 0.14,
+    "clash_resist_chance": 0.46,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +17% Cường Hóa Buff Vực & 48% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+5 Linh Mạch tối đa, +14% Cường Hóa Buff Vực, 46% Kháng Trừ Linh Mạch Khắc Vực & +14% Kháng Bạo Kích.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_mythic_17.webp"
+    "file": "domains/sense_mythic_17.webp",
+    "extra_buffs": {
+      "critResistPct": 0.14
+    }
   },
   {
     "sense_id": "sense_mythic_18",
@@ -6439,13 +6501,17 @@ export const V17_DIVINE_SENSES = [
     "rarity_key": "mythic",
     "is_unique": false,
     "bonus_energy": 4,
-    "buff_boost_pct": 0.16,
-    "clash_resist_chance": 0.48,
+    "buff_boost_pct": 0.17,
+    "clash_resist_chance": 0.49,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +16% Cường Hóa Buff Vực & 48% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+4 Linh Mạch tối đa, +17% Cường Hóa Buff Vực, 49% Kháng Trừ Linh Mạch Khắc Vực, +7% Tỉ Lệ HAX & +6% Hút Máu.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_mythic_18.webp"
+    "file": "domains/sense_mythic_18.webp",
+    "extra_buffs": {
+      "haxProcBonusPct": 0.07,
+      "lifestealPct": 0.06
+    }
   },
   {
     "sense_id": "sense_mythic_19",
@@ -6454,13 +6520,16 @@ export const V17_DIVINE_SENSES = [
     "rarity_key": "mythic",
     "is_unique": false,
     "bonus_energy": 4,
-    "buff_boost_pct": 0.17,
-    "clash_resist_chance": 0.48,
+    "buff_boost_pct": 0.16,
+    "clash_resist_chance": 0.51,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +17% Cường Hóa Buff Vực & 48% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+4 Linh Mạch tối đa, +16% Cường Hóa Buff Vực, 51% Kháng Trừ Linh Mạch Khắc Vực & +14% Độ Bền Khiên.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_mythic_19.webp"
+    "file": "domains/sense_mythic_19.webp",
+    "extra_buffs": {
+      "shieldStrengthBonusPct": 0.14
+    }
   },
   {
     "sense_id": "sense_mythic_20",
@@ -6470,12 +6539,16 @@ export const V17_DIVINE_SENSES = [
     "is_unique": false,
     "bonus_energy": 4,
     "buff_boost_pct": 0.16,
-    "clash_resist_chance": 0.48,
+    "clash_resist_chance": 0.47,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +16% Cường Hóa Buff Vực & 48% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+4 Linh Mạch tối đa, +16% Cường Hóa Buff Vực, 47% Kháng Trừ Linh Mạch Khắc Vực, +5% Né Tránh & +12% Kháng Khống Chế.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_mythic_20.webp"
+    "file": "domains/sense_mythic_20.webp",
+    "extra_buffs": {
+      "dodgeBonusPct": 0.05,
+      "controlResistPct": 0.12
+    }
   },
   {
     "sense_id": "sense_mythic_21",
@@ -6484,13 +6557,17 @@ export const V17_DIVINE_SENSES = [
     "rarity_key": "mythic",
     "is_unique": false,
     "bonus_energy": 4,
-    "buff_boost_pct": 0.17,
-    "clash_resist_chance": 0.48,
+    "buff_boost_pct": 0.19,
+    "clash_resist_chance": 0.42,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +17% Cường Hóa Buff Vực & 48% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+4 Linh Mạch tối đa, +19% Cường Hóa Buff Vực, 42% Kháng Trừ Linh Mạch Khắc Vực, +8% Tỉ Lệ HAX & +4% Né Tránh.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_mythic_21.webp"
+    "file": "domains/sense_mythic_21.webp",
+    "extra_buffs": {
+      "haxProcBonusPct": 0.08,
+      "dodgeBonusPct": 0.04
+    }
   },
   {
     "sense_id": "sense_mythic_22",
@@ -6499,13 +6576,16 @@ export const V17_DIVINE_SENSES = [
     "rarity_key": "mythic",
     "is_unique": false,
     "bonus_energy": 4,
-    "buff_boost_pct": 0.16,
-    "clash_resist_chance": 0.48,
+    "buff_boost_pct": 0.17,
+    "clash_resist_chance": 0.46,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +16% Cường Hóa Buff Vực & 48% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+4 Linh Mạch tối đa, +17% Cường Hóa Buff Vực, 46% Kháng Trừ Linh Mạch Khắc Vực & +14% Xuyên Khiên.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_mythic_22.webp"
+    "file": "domains/sense_mythic_22.webp",
+    "extra_buffs": {
+      "shieldPiercePct": 0.14
+    }
   },
   {
     "sense_id": "sense_mythic_23",
@@ -6514,13 +6594,17 @@ export const V17_DIVINE_SENSES = [
     "rarity_key": "mythic",
     "is_unique": false,
     "bonus_energy": 4,
-    "buff_boost_pct": 0.17,
-    "clash_resist_chance": 0.48,
+    "buff_boost_pct": 0.16,
+    "clash_resist_chance": 0.53,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +17% Cường Hóa Buff Vực & 48% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+4 Linh Mạch tối đa, +16% Cường Hóa Buff Vực, 53% Kháng Trừ Linh Mạch Khắc Vực, +14% Kháng Khống Chế & +5% Tỉ Lệ HAX.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_mythic_23.webp"
+    "file": "domains/sense_mythic_23.webp",
+    "extra_buffs": {
+      "controlResistPct": 0.14,
+      "haxProcBonusPct": 0.05
+    }
   },
   {
     "sense_id": "sense_mythic_24",
@@ -6529,13 +6613,17 @@ export const V17_DIVINE_SENSES = [
     "rarity_key": "mythic",
     "is_unique": false,
     "bonus_energy": 4,
-    "buff_boost_pct": 0.16,
-    "clash_resist_chance": 0.48,
+    "buff_boost_pct": 0.18,
+    "clash_resist_chance": 0.43,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +16% Cường Hóa Buff Vực & 48% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+4 Linh Mạch tối đa, +18% Cường Hóa Buff Vực, 43% Kháng Trừ Linh Mạch Khắc Vực, +8% Xuyên Giáp & +9% Xuyên Khiên.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_mythic_24.webp"
+    "file": "domains/sense_mythic_24.webp",
+    "extra_buffs": {
+      "defPiercePct": 0.08,
+      "shieldPiercePct": 0.09
+    }
   },
   {
     "sense_id": "sense_mythic_25",
@@ -6547,10 +6635,14 @@ export const V17_DIVINE_SENSES = [
     "buff_boost_pct": 0.17,
     "clash_resist_chance": 0.48,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +17% Cường Hóa Buff Vực & 48% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+4 Linh Mạch tối đa, +17% Cường Hóa Buff Vực, 48% Kháng Trừ Linh Mạch Khắc Vực, +6% Né Tránh & +14% Kháng Phản Đòn.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_mythic_25.webp"
+    "file": "domains/sense_mythic_25.webp",
+    "extra_buffs": {
+      "dodgeBonusPct": 0.06,
+      "reflectResistPct": 0.14
+    }
   },
   {
     "sense_id": "sense_mythic_26",
@@ -6560,12 +6652,15 @@ export const V17_DIVINE_SENSES = [
     "is_unique": false,
     "bonus_energy": 4,
     "buff_boost_pct": 0.16,
-    "clash_resist_chance": 0.48,
+    "clash_resist_chance": 0.52,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +16% Cường Hóa Buff Vực & 48% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+4 Linh Mạch tối đa, +16% Cường Hóa Buff Vực, 52% Kháng Trừ Linh Mạch Khắc Vực & +16% Kháng Bạo Kích.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_mythic_26.webp"
+    "file": "domains/sense_mythic_26.webp",
+    "extra_buffs": {
+      "critResistPct": 0.16
+    }
   },
   {
     "sense_id": "sense_mythic_27",
@@ -6573,14 +6668,17 @@ export const V17_DIVINE_SENSES = [
     "rarity": "Thần Thoại",
     "rarity_key": "mythic",
     "is_unique": false,
-    "bonus_energy": 4,
-    "buff_boost_pct": 0.17,
-    "clash_resist_chance": 0.48,
+    "bonus_energy": 5,
+    "buff_boost_pct": 0.14,
+    "clash_resist_chance": 0.42,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +17% Cường Hóa Buff Vực & 48% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+5 Linh Mạch tối đa, +14% Cường Hóa Buff Vực, 42% Kháng Trừ Linh Mạch Khắc Vực & +10% Kháng ST Chuẩn.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_mythic_27.webp"
+    "file": "domains/sense_mythic_27.webp",
+    "extra_buffs": {
+      "trueDmgResistPct": 0.1
+    }
   },
   {
     "sense_id": "sense_mythic_28",
@@ -6589,13 +6687,16 @@ export const V17_DIVINE_SENSES = [
     "rarity_key": "mythic",
     "is_unique": false,
     "bonus_energy": 4,
-    "buff_boost_pct": 0.16,
-    "clash_resist_chance": 0.48,
+    "buff_boost_pct": 0.15,
+    "clash_resist_chance": 0.56,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +16% Cường Hóa Buff Vực & 48% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+4 Linh Mạch tối đa, +15% Cường Hóa Buff Vực, 56% Kháng Trừ Linh Mạch Khắc Vực & +14% Kháng ST Chuẩn.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_mythic_28.webp"
+    "file": "domains/sense_mythic_28.webp",
+    "extra_buffs": {
+      "trueDmgResistPct": 0.14
+    }
   },
   {
     "sense_id": "sense_mythic_29",
@@ -6605,12 +6706,15 @@ export const V17_DIVINE_SENSES = [
     "is_unique": false,
     "bonus_energy": 4,
     "buff_boost_pct": 0.17,
-    "clash_resist_chance": 0.48,
+    "clash_resist_chance": 0.5,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +17% Cường Hóa Buff Vực & 48% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+4 Linh Mạch tối đa, +17% Cường Hóa Buff Vực, 50% Kháng Trừ Linh Mạch Khắc Vực & +20% Kháng Phản Đòn.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_mythic_29.webp"
+    "file": "domains/sense_mythic_29.webp",
+    "extra_buffs": {
+      "reflectResistPct": 0.2
+    }
   },
   {
     "sense_id": "sense_mythic_30",
@@ -6619,13 +6723,17 @@ export const V17_DIVINE_SENSES = [
     "rarity_key": "mythic",
     "is_unique": false,
     "bonus_energy": 4,
-    "buff_boost_pct": 0.16,
-    "clash_resist_chance": 0.48,
+    "buff_boost_pct": 0.17,
+    "clash_resist_chance": 0.45,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +16% Cường Hóa Buff Vực & 48% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+4 Linh Mạch tối đa, +17% Cường Hóa Buff Vực, 45% Kháng Trừ Linh Mạch Khắc Vực, +7% Hút Máu & +8% Xuyên Giáp.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_mythic_30.webp"
+    "file": "domains/sense_mythic_30.webp",
+    "extra_buffs": {
+      "lifestealPct": 0.07,
+      "defPiercePct": 0.08
+    }
   },
   {
     "sense_id": "sense_mythic_31",
@@ -6634,13 +6742,17 @@ export const V17_DIVINE_SENSES = [
     "rarity_key": "mythic",
     "is_unique": false,
     "bonus_energy": 4,
-    "buff_boost_pct": 0.17,
-    "clash_resist_chance": 0.48,
+    "buff_boost_pct": 0.16,
+    "clash_resist_chance": 0.49,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +17% Cường Hóa Buff Vực & 48% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+4 Linh Mạch tối đa, +16% Cường Hóa Buff Vực, 49% Kháng Trừ Linh Mạch Khắc Vực, +10% Độ Bền Khiên & +12% Kháng Bạo Kích.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_mythic_31.webp"
+    "file": "domains/sense_mythic_31.webp",
+    "extra_buffs": {
+      "shieldStrengthBonusPct": 0.1,
+      "critResistPct": 0.12
+    }
   },
   {
     "sense_id": "sense_mythic_32",
@@ -6649,13 +6761,17 @@ export const V17_DIVINE_SENSES = [
     "rarity_key": "mythic",
     "is_unique": false,
     "bonus_energy": 4,
-    "buff_boost_pct": 0.16,
-    "clash_resist_chance": 0.48,
+    "buff_boost_pct": 0.18,
+    "clash_resist_chance": 0.47,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +16% Cường Hóa Buff Vực & 48% Kháng Trừ Linh Mạch Khắc Vực.",
+    "desc": "+4 Linh Mạch tối đa, +18% Cường Hóa Buff Vực, 47% Kháng Trừ Linh Mạch Khắc Vực, +8% ST Kỹ Năng/HAX & +9% Kháng ST Chuẩn.",
     "is_sense": true,
     "category": "sense",
-    "file": "domains/sense_mythic_32.webp"
+    "file": "domains/sense_mythic_32.webp",
+    "extra_buffs": {
+      "haxDamageBonusPct": 0.08,
+      "trueDmgResistPct": 0.09
+    }
   }
 ];
 
@@ -6666,12 +6782,12 @@ export const V17_DIVINE_REALMS = [
     "rarity": "Tối Thượng",
     "rarity_key": "mythic",
     "is_unique": true,
-    "debuff_boost_pct": 0.28,
+    "debuff_boost_pct": 0.29,
     "extra_debuffs": {
-      "maxHpCutPct": 0.23,
-      "shieldDecayPct": 0.22
+      "dotMaxHpPct": 0.1,
+      "maxHpCutPct": 0.18
     },
-    "desc": "Tăng +28% Cường Hóa Debuff Vực, Cắt 23% Trần HP Tối Đa & Bào Mòn 22% Khiên/hiệp!",
+    "desc": "Tăng +29% Cường Hóa Debuff Vực, Đốt 10% HP/hiệp & Cắt 18% Trần HP Tối Đa.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_unique_3.webp"
@@ -6684,10 +6800,10 @@ export const V17_DIVINE_REALMS = [
     "is_unique": true,
     "debuff_boost_pct": 0.28,
     "extra_debuffs": {
-      "defReductionPct": 0.27,
-      "healReductionPct": 0.4
+      "accuracyDownPct": 0.24,
+      "haxFailPct": 0.24
     },
-    "desc": "Tăng +28% Cường Hóa Debuff Vực, Giảm 27% DEF & Giảm 40% Hồi Máu địch!",
+    "desc": "Tăng +28% Cường Hóa Debuff Vực, Giảm 24% Chính Xác địch & Giảm 24% Tỉ Lệ HAX địch.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_unique_4.webp"
@@ -6698,12 +6814,12 @@ export const V17_DIVINE_REALMS = [
     "rarity": "Tối Thượng",
     "rarity_key": "mythic",
     "is_unique": true,
-    "debuff_boost_pct": 0.28,
+    "debuff_boost_pct": 0.29,
     "extra_debuffs": {
-      "maxHpCutPct": 0.23,
-      "shieldDecayPct": 0.22
+      "defReductionPct": 0.25,
+      "critTakenBonusPct": 0.28
     },
-    "desc": "Tăng +28% Cường Hóa Debuff Vực, Cắt 23% Trần HP Tối Đa & Bào Mòn 22% Khiên/hiệp!",
+    "desc": "Tăng +29% Cường Hóa Debuff Vực, Giảm 25% DEF & khiến địch nhận +28% ST Bạo Kích.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_unique_5.webp"
@@ -6714,12 +6830,12 @@ export const V17_DIVINE_REALMS = [
     "rarity": "Tối Thượng",
     "rarity_key": "mythic",
     "is_unique": true,
-    "debuff_boost_pct": 0.28,
+    "debuff_boost_pct": 0.3,
     "extra_debuffs": {
-      "defReductionPct": 0.27,
-      "healReductionPct": 0.4
+      "enemyShieldCapReductionPct": 0.3,
+      "shieldDecayPct": 0.24
     },
-    "desc": "Tăng +28% Cường Hóa Debuff Vực, Giảm 27% DEF & Giảm 40% Hồi Máu địch!",
+    "desc": "Tăng +30% Cường Hóa Debuff Vực, Giảm 30% Trần Khiên địch & Bào Mòn 24% Khiên/hiệp.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_unique_6.webp"
@@ -6732,10 +6848,10 @@ export const V17_DIVINE_REALMS = [
     "is_unique": true,
     "debuff_boost_pct": 0.28,
     "extra_debuffs": {
-      "maxHpCutPct": 0.23,
-      "shieldDecayPct": 0.22
+      "healReductionPct": 0.44,
+      "dotMaxHpPct": 0.09
     },
-    "desc": "Tăng +28% Cường Hóa Debuff Vực, Cắt 23% Trần HP Tối Đa & Bào Mòn 22% Khiên/hiệp!",
+    "desc": "Tăng +28% Cường Hóa Debuff Vực, Giảm 44% Hồi Máu & Đốt 9% HP/hiệp.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_unique_7.webp"
@@ -6748,10 +6864,10 @@ export const V17_DIVINE_REALMS = [
     "is_unique": false,
     "debuff_boost_pct": 0.25,
     "extra_debuffs": {
-      "healReductionPct": 0.36,
-      "shieldDecayPct": 0.18
+      "defReductionPct": 0.28,
+      "enemyShieldCapReductionPct": 0.16
     },
-    "desc": "Tăng +25% Cường Hóa Debuff Vực, Giảm 36% Hồi Máu & Bào Mòn 18% Khiên/hiệp.",
+    "desc": "Tăng +25% Cường Hóa Debuff Vực, Giảm 28% DEF & Giảm 16% Trần Khiên địch.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_mythic_5.webp"
@@ -6762,12 +6878,12 @@ export const V17_DIVINE_REALMS = [
     "rarity": "Thần Thoại",
     "rarity_key": "mythic",
     "is_unique": false,
-    "debuff_boost_pct": 0.25,
+    "debuff_boost_pct": 0.24,
     "extra_debuffs": {
-      "defReductionPct": 0.25,
-      "critTakenBonusPct": 0.2
+      "dotMaxHpPct": 0.09,
+      "healReductionPct": 0.24
     },
-    "desc": "Tăng +25% Cường Hóa Debuff Vực, Giảm 25% DEF & khiến địch nhận +20% ST Bạo Kích.",
+    "desc": "Tăng +24% Cường Hóa Debuff Vực, Đốt 9% HP/hiệp & Giảm 24% Hồi Máu.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_mythic_6.webp"
@@ -6780,10 +6896,10 @@ export const V17_DIVINE_REALMS = [
     "is_unique": false,
     "debuff_boost_pct": 0.25,
     "extra_debuffs": {
-      "dotMaxHpPct": 0.08,
-      "haxFailPct": 0.18
+      "accuracyDownPct": 0.2,
+      "haxFailPct": 0.15
     },
-    "desc": "Tăng +25% Cường Hóa Debuff Vực, Đốt 8% HP/hiệp & Giảm 18% Tỉ Lệ HAX địch.",
+    "desc": "Tăng +25% Cường Hóa Debuff Vực, Giảm 20% Chính Xác địch & Giảm 15% Tỉ Lệ HAX địch.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_mythic_7.webp"
@@ -6794,11 +6910,12 @@ export const V17_DIVINE_REALMS = [
     "rarity": "Thần Thoại",
     "rarity_key": "mythic",
     "is_unique": false,
-    "debuff_boost_pct": 0.25,
+    "debuff_boost_pct": 0.24,
     "extra_debuffs": {
-      "maxHpCutPct": 0.2
+      "critTakenBonusPct": 0.24,
+      "haxFailPct": 0.16
     },
-    "desc": "Tăng +25% Cường Hóa Debuff Vực, Cắt 20% Trần HP Tối Đa của đối thủ!",
+    "desc": "Tăng +24% Cường Hóa Debuff Vực, khiến địch nhận +24% ST Bạo Kích & Giảm 16% Tỉ Lệ HAX địch.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_mythic_8.webp"
@@ -6809,12 +6926,12 @@ export const V17_DIVINE_REALMS = [
     "rarity": "Thần Thoại",
     "rarity_key": "mythic",
     "is_unique": false,
-    "debuff_boost_pct": 0.25,
+    "debuff_boost_pct": 0.24,
     "extra_debuffs": {
-      "healReductionPct": 0.36,
-      "shieldDecayPct": 0.18
+      "dotMaxHpPct": 0.08,
+      "maxHpCutPct": 0.13
     },
-    "desc": "Tăng +25% Cường Hóa Debuff Vực, Giảm 36% Hồi Máu & Bào Mòn 18% Khiên/hiệp.",
+    "desc": "Tăng +24% Cường Hóa Debuff Vực, Đốt 8% HP/hiệp & Cắt 13% Trần HP Tối Đa.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_mythic_9.webp"
@@ -6828,9 +6945,9 @@ export const V17_DIVINE_REALMS = [
     "debuff_boost_pct": 0.25,
     "extra_debuffs": {
       "defReductionPct": 0.25,
-      "critTakenBonusPct": 0.2
+      "accuracyDownPct": 0.15
     },
-    "desc": "Tăng +25% Cường Hóa Debuff Vực, Giảm 25% DEF & khiến địch nhận +20% ST Bạo Kích.",
+    "desc": "Tăng +25% Cường Hóa Debuff Vực, Giảm 25% DEF & Giảm 15% Chính Xác địch.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_mythic_10.webp"
@@ -6843,10 +6960,10 @@ export const V17_DIVINE_REALMS = [
     "is_unique": false,
     "debuff_boost_pct": 0.25,
     "extra_debuffs": {
-      "dotMaxHpPct": 0.08,
-      "haxFailPct": 0.18
+      "haxFailPct": 0.22,
+      "shieldDecayPct": 0.16
     },
-    "desc": "Tăng +25% Cường Hóa Debuff Vực, Đốt 8% HP/hiệp & Giảm 18% Tỉ Lệ HAX địch.",
+    "desc": "Tăng +25% Cường Hóa Debuff Vực, Giảm 22% Tỉ Lệ HAX địch & Bào Mòn 16% Khiên/hiệp.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_mythic_11.webp"
@@ -6857,11 +6974,12 @@ export const V17_DIVINE_REALMS = [
     "rarity": "Thần Thoại",
     "rarity_key": "mythic",
     "is_unique": false,
-    "debuff_boost_pct": 0.25,
+    "debuff_boost_pct": 0.24,
     "extra_debuffs": {
-      "maxHpCutPct": 0.2
+      "healReductionPct": 0.4,
+      "maxHpCutPct": 0.12
     },
-    "desc": "Tăng +25% Cường Hóa Debuff Vực, Cắt 20% Trần HP Tối Đa của đối thủ!",
+    "desc": "Tăng +24% Cường Hóa Debuff Vực, Giảm 40% Hồi Máu & Cắt 12% Trần HP Tối Đa.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_mythic_12.webp"
@@ -6874,10 +6992,10 @@ export const V17_DIVINE_REALMS = [
     "is_unique": false,
     "debuff_boost_pct": 0.25,
     "extra_debuffs": {
-      "healReductionPct": 0.36,
-      "shieldDecayPct": 0.18
+      "enemyShieldCapReductionPct": 0.24,
+      "critTakenBonusPct": 0.18
     },
-    "desc": "Tăng +25% Cường Hóa Debuff Vực, Giảm 36% Hồi Máu & Bào Mòn 18% Khiên/hiệp.",
+    "desc": "Tăng +25% Cường Hóa Debuff Vực, Giảm 24% Trần Khiên địch & khiến địch nhận +18% ST Bạo Kích.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_mythic_13.webp"
@@ -6888,12 +7006,12 @@ export const V17_DIVINE_REALMS = [
     "rarity": "Thần Thoại",
     "rarity_key": "mythic",
     "is_unique": false,
-    "debuff_boost_pct": 0.25,
+    "debuff_boost_pct": 0.26,
     "extra_debuffs": {
-      "defReductionPct": 0.25,
-      "critTakenBonusPct": 0.2
+      "haxFailPct": 0.24,
+      "accuracyDownPct": 0.12
     },
-    "desc": "Tăng +25% Cường Hóa Debuff Vực, Giảm 25% DEF & khiến địch nhận +20% ST Bạo Kích.",
+    "desc": "Tăng +26% Cường Hóa Debuff Vực, Giảm 24% Tỉ Lệ HAX địch & Giảm 12% Chính Xác địch.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_mythic_14.webp"
@@ -6904,12 +7022,11 @@ export const V17_DIVINE_REALMS = [
     "rarity": "Thần Thoại",
     "rarity_key": "mythic",
     "is_unique": false,
-    "debuff_boost_pct": 0.25,
+    "debuff_boost_pct": 0.26,
     "extra_debuffs": {
-      "dotMaxHpPct": 0.08,
-      "haxFailPct": 0.18
+      "defReductionPct": 0.3
     },
-    "desc": "Tăng +25% Cường Hóa Debuff Vực, Đốt 8% HP/hiệp & Giảm 18% Tỉ Lệ HAX địch.",
+    "desc": "Tăng +26% Cường Hóa Debuff Vực, Giảm 30% DEF.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_mythic_15.webp"
@@ -6920,11 +7037,11 @@ export const V17_DIVINE_REALMS = [
     "rarity": "Thần Thoại",
     "rarity_key": "mythic",
     "is_unique": false,
-    "debuff_boost_pct": 0.25,
+    "debuff_boost_pct": 0.26,
     "extra_debuffs": {
-      "maxHpCutPct": 0.2
+      "dotMaxHpPct": 0.11
     },
-    "desc": "Tăng +25% Cường Hóa Debuff Vực, Cắt 20% Trần HP Tối Đa của đối thủ!",
+    "desc": "Tăng +26% Cường Hóa Debuff Vực, Đốt 11% HP/hiệp.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_mythic_16.webp"
@@ -6937,10 +7054,10 @@ export const V17_DIVINE_REALMS = [
     "is_unique": false,
     "debuff_boost_pct": 0.25,
     "extra_debuffs": {
-      "healReductionPct": 0.36,
-      "shieldDecayPct": 0.18
+      "accuracyDownPct": 0.18,
+      "shieldDecayPct": 0.2
     },
-    "desc": "Tăng +25% Cường Hóa Debuff Vực, Giảm 36% Hồi Máu & Bào Mòn 18% Khiên/hiệp.",
+    "desc": "Tăng +25% Cường Hóa Debuff Vực, Giảm 18% Chính Xác địch & Bào Mòn 20% Khiên/hiệp.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_mythic_17.webp"
@@ -6951,12 +7068,12 @@ export const V17_DIVINE_REALMS = [
     "rarity": "Thần Thoại",
     "rarity_key": "mythic",
     "is_unique": false,
-    "debuff_boost_pct": 0.25,
+    "debuff_boost_pct": 0.24,
     "extra_debuffs": {
-      "defReductionPct": 0.25,
-      "critTakenBonusPct": 0.2
+      "critTakenBonusPct": 0.22,
+      "accuracyDownPct": 0.16
     },
-    "desc": "Tăng +25% Cường Hóa Debuff Vực, Giảm 25% DEF & khiến địch nhận +20% ST Bạo Kích.",
+    "desc": "Tăng +24% Cường Hóa Debuff Vực, khiến địch nhận +22% ST Bạo Kích & Giảm 16% Chính Xác địch.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_mythic_18.webp"
@@ -6967,12 +7084,12 @@ export const V17_DIVINE_REALMS = [
     "rarity": "Thần Thoại",
     "rarity_key": "mythic",
     "is_unique": false,
-    "debuff_boost_pct": 0.25,
+    "debuff_boost_pct": 0.24,
     "extra_debuffs": {
-      "dotMaxHpPct": 0.08,
-      "haxFailPct": 0.18
+      "dotMaxHpPct": 0.07,
+      "shieldDecayPct": 0.22
     },
-    "desc": "Tăng +25% Cường Hóa Debuff Vực, Đốt 8% HP/hiệp & Giảm 18% Tỉ Lệ HAX địch.",
+    "desc": "Tăng +24% Cường Hóa Debuff Vực, Đốt 7% HP/hiệp & Bào Mòn 22% Khiên/hiệp.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_mythic_19.webp"
@@ -6985,9 +7102,10 @@ export const V17_DIVINE_REALMS = [
     "is_unique": false,
     "debuff_boost_pct": 0.25,
     "extra_debuffs": {
-      "maxHpCutPct": 0.2
+      "accuracyDownPct": 0.22,
+      "enemyShieldCapReductionPct": 0.18
     },
-    "desc": "Tăng +25% Cường Hóa Debuff Vực, Cắt 20% Trần HP Tối Đa của đối thủ!",
+    "desc": "Tăng +25% Cường Hóa Debuff Vực, Giảm 22% Chính Xác địch & Giảm 18% Trần Khiên địch.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_mythic_20.webp"
@@ -7000,10 +7118,10 @@ export const V17_DIVINE_REALMS = [
     "is_unique": false,
     "debuff_boost_pct": 0.25,
     "extra_debuffs": {
-      "healReductionPct": 0.36,
-      "shieldDecayPct": 0.18
+      "critTakenBonusPct": 0.26,
+      "healReductionPct": 0.22
     },
-    "desc": "Tăng +25% Cường Hóa Debuff Vực, Giảm 36% Hồi Máu & Bào Mòn 18% Khiên/hiệp.",
+    "desc": "Tăng +25% Cường Hóa Debuff Vực, khiến địch nhận +26% ST Bạo Kích & Giảm 22% Hồi Máu.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_mythic_21.webp"
@@ -7014,12 +7132,12 @@ export const V17_DIVINE_REALMS = [
     "rarity": "Thần Thoại",
     "rarity_key": "mythic",
     "is_unique": false,
-    "debuff_boost_pct": 0.25,
+    "debuff_boost_pct": 0.26,
     "extra_debuffs": {
-      "defReductionPct": 0.25,
-      "critTakenBonusPct": 0.2
+      "haxFailPct": 0.2,
+      "maxHpCutPct": 0.14
     },
-    "desc": "Tăng +25% Cường Hóa Debuff Vực, Giảm 25% DEF & khiến địch nhận +20% ST Bạo Kích.",
+    "desc": "Tăng +26% Cường Hóa Debuff Vực, Giảm 20% Tỉ Lệ HAX địch & Cắt 14% Trần HP Tối Đa.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_mythic_22.webp"
@@ -7030,12 +7148,12 @@ export const V17_DIVINE_REALMS = [
     "rarity": "Thần Thoại",
     "rarity_key": "mythic",
     "is_unique": false,
-    "debuff_boost_pct": 0.25,
+    "debuff_boost_pct": 0.24,
     "extra_debuffs": {
-      "dotMaxHpPct": 0.08,
-      "haxFailPct": 0.18
+      "maxHpCutPct": 0.15,
+      "defReductionPct": 0.2
     },
-    "desc": "Tăng +25% Cường Hóa Debuff Vực, Đốt 8% HP/hiệp & Giảm 18% Tỉ Lệ HAX địch.",
+    "desc": "Tăng +24% Cường Hóa Debuff Vực, Cắt 15% Trần HP Tối Đa & Giảm 20% DEF.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_mythic_23.webp"
@@ -7046,11 +7164,12 @@ export const V17_DIVINE_REALMS = [
     "rarity": "Thần Thoại",
     "rarity_key": "mythic",
     "is_unique": false,
-    "debuff_boost_pct": 0.25,
+    "debuff_boost_pct": 0.26,
     "extra_debuffs": {
-      "maxHpCutPct": 0.2
+      "enemyShieldCapReductionPct": 0.28,
+      "shieldDecayPct": 0.18
     },
-    "desc": "Tăng +25% Cường Hóa Debuff Vực, Cắt 20% Trần HP Tối Đa của đối thủ!",
+    "desc": "Tăng +26% Cường Hóa Debuff Vực, Giảm 28% Trần Khiên địch & Bào Mòn 18% Khiên/hiệp.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_mythic_24.webp"
@@ -7061,12 +7180,12 @@ export const V17_DIVINE_REALMS = [
     "rarity": "Thần Thoại",
     "rarity_key": "mythic",
     "is_unique": false,
-    "debuff_boost_pct": 0.25,
+    "debuff_boost_pct": 0.24,
     "extra_debuffs": {
-      "healReductionPct": 0.36,
-      "shieldDecayPct": 0.18
+      "dotMaxHpPct": 0.09,
+      "critTakenBonusPct": 0.18
     },
-    "desc": "Tăng +25% Cường Hóa Debuff Vực, Giảm 36% Hồi Máu & Bào Mòn 18% Khiên/hiệp.",
+    "desc": "Tăng +24% Cường Hóa Debuff Vực, Đốt 9% HP/hiệp & khiến địch nhận +18% ST Bạo Kích.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_mythic_25.webp"
@@ -7077,12 +7196,11 @@ export const V17_DIVINE_REALMS = [
     "rarity": "Thần Thoại",
     "rarity_key": "mythic",
     "is_unique": false,
-    "debuff_boost_pct": 0.25,
+    "debuff_boost_pct": 0.26,
     "extra_debuffs": {
-      "defReductionPct": 0.25,
-      "critTakenBonusPct": 0.2
+      "accuracyDownPct": 0.26
     },
-    "desc": "Tăng +25% Cường Hóa Debuff Vực, Giảm 25% DEF & khiến địch nhận +20% ST Bạo Kích.",
+    "desc": "Tăng +26% Cường Hóa Debuff Vực, Giảm 26% Chính Xác địch.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_mythic_26.webp"
@@ -7093,12 +7211,12 @@ export const V17_DIVINE_REALMS = [
     "rarity": "Thần Thoại",
     "rarity_key": "mythic",
     "is_unique": false,
-    "debuff_boost_pct": 0.25,
+    "debuff_boost_pct": 0.24,
     "extra_debuffs": {
-      "dotMaxHpPct": 0.08,
-      "haxFailPct": 0.18
+      "healReductionPct": 0.36,
+      "haxFailPct": 0.16
     },
-    "desc": "Tăng +25% Cường Hóa Debuff Vực, Đốt 8% HP/hiệp & Giảm 18% Tỉ Lệ HAX địch.",
+    "desc": "Tăng +24% Cường Hóa Debuff Vực, Giảm 36% Hồi Máu & Giảm 16% Tỉ Lệ HAX địch.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_mythic_27.webp"
@@ -7111,9 +7229,10 @@ export const V17_DIVINE_REALMS = [
     "is_unique": false,
     "debuff_boost_pct": 0.25,
     "extra_debuffs": {
-      "maxHpCutPct": 0.2
+      "maxHpCutPct": 0.16,
+      "accuracyDownPct": 0.14
     },
-    "desc": "Tăng +25% Cường Hóa Debuff Vực, Cắt 20% Trần HP Tối Đa của đối thủ!",
+    "desc": "Tăng +25% Cường Hóa Debuff Vực, Cắt 16% Trần HP Tối Đa & Giảm 14% Chính Xác địch.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_mythic_28.webp"
@@ -7126,10 +7245,10 @@ export const V17_DIVINE_REALMS = [
     "is_unique": false,
     "debuff_boost_pct": 0.25,
     "extra_debuffs": {
-      "healReductionPct": 0.36,
-      "shieldDecayPct": 0.18
+      "healReductionPct": 0.38,
+      "enemyShieldCapReductionPct": 0.18
     },
-    "desc": "Tăng +25% Cường Hóa Debuff Vực, Giảm 36% Hồi Máu & Bào Mòn 18% Khiên/hiệp.",
+    "desc": "Tăng +25% Cường Hóa Debuff Vực, Giảm 38% Hồi Máu & Giảm 18% Trần Khiên địch.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_mythic_29.webp"
@@ -7140,12 +7259,11 @@ export const V17_DIVINE_REALMS = [
     "rarity": "Thần Thoại",
     "rarity_key": "mythic",
     "is_unique": false,
-    "debuff_boost_pct": 0.25,
+    "debuff_boost_pct": 0.27,
     "extra_debuffs": {
-      "defReductionPct": 0.25,
-      "critTakenBonusPct": 0.2
+      "critTakenBonusPct": 0.3
     },
-    "desc": "Tăng +25% Cường Hóa Debuff Vực, Giảm 25% DEF & khiến địch nhận +20% ST Bạo Kích.",
+    "desc": "Tăng +27% Cường Hóa Debuff Vực, khiến địch nhận +30% ST Bạo Kích.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_mythic_30.webp"
@@ -7158,10 +7276,10 @@ export const V17_DIVINE_REALMS = [
     "is_unique": false,
     "debuff_boost_pct": 0.25,
     "extra_debuffs": {
-      "dotMaxHpPct": 0.08,
+      "defReductionPct": 0.22,
       "haxFailPct": 0.18
     },
-    "desc": "Tăng +25% Cường Hóa Debuff Vực, Đốt 8% HP/hiệp & Giảm 18% Tỉ Lệ HAX địch.",
+    "desc": "Tăng +25% Cường Hóa Debuff Vực, Giảm 22% DEF & Giảm 18% Tỉ Lệ HAX địch.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_mythic_31.webp"
@@ -7172,16 +7290,17 @@ export const V17_DIVINE_REALMS = [
     "rarity": "Thần Thoại",
     "rarity_key": "mythic",
     "is_unique": false,
-    "debuff_boost_pct": 0.25,
+    "debuff_boost_pct": 0.24,
     "extra_debuffs": {
-      "maxHpCutPct": 0.2
+      "maxHpCutPct": 0.16,
+      "shieldDecayPct": 0.2
     },
-    "desc": "Tăng +25% Cường Hóa Debuff Vực, Cắt 20% Trần HP Tối Đa của đối thủ!",
+    "desc": "Tăng +24% Cường Hóa Debuff Vực, Cắt 16% Trần HP Tối Đa & Bào Mòn 20% Khiên/hiệp.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_mythic_32.webp"
   }
-];
+]
 
 export const V17_AVATAR_FRAMES = [
   {

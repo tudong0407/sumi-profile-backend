@@ -320,7 +320,7 @@ export function resolveSideModifiers(mySide, enemySide) {
     daoApActive,
     daoApTurnsLeft: daoApActive ? mySide.daoApActiveTurns : 0,
     daoApScale: daoApBaseScale,
-    buffs: combineModifierMaps(mySide.domain.buffs, null, buffScale, 1.0),
+    buffs: combineModifierMaps(mySide.domain.buffs, mySide.sense?.extra_buffs, buffScale, 1.0),
     debuffsOnEnemy: debuffScale > 0
       ? combineModifierMaps(mySide.domain.debuffs, mySide.realm?.extra_debuffs, debuffScale, daoApBaseScale)
       : {},

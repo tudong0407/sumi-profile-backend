@@ -425,3 +425,80 @@ test('6. Ver 1.7 Deep Logic, Stacking, Immortality, Ultimate & Battle Log Clarit
   assert.equal(tHtml.found, true);
   assert.ok(tHtml.html.includes('Skill Ultimate Chân Thần'));
 });
+
+test('7. All 39 Mythic Divine Senses & 39 Mythic Divine Realms have zero duplicate HAX signatures, valid domainEngine keys, balanced ranges & live extra_buffs wiring', () => {
+  const VALID_BUFF_KEYS = new Set([
+    'defPiercePct', 'shieldPiercePct', 'haxProcBonusPct', 'haxDamageBonusPct',
+    'dodgeBonusPct', 'lifestealPct', 'shieldStrengthBonusPct', 'controlResistPct',
+    'trueDmgResistPct', 'critResistPct', 'reflectResistPct', 'cleansePerTurn',
+  ]);
+  const VALID_DEBUFF_KEYS = new Set([
+    'defReductionPct', 'accuracyDownPct', 'healReductionPct', 'dotMaxHpPct',
+    'critTakenBonusPct', 'shieldDecayPct', 'haxFailPct', 'maxHpCutPct',
+    'enemyShieldCapReductionPct',
+  ]);
+  const canonicalSig = (obj) => Object.keys(obj || {}).sort().map((k) => `${k}:${obj[k]}`).join('|');
+
+  const mythicSenses = cat.DIVINE_SENSE_CATALOG.filter((s) => s.rarity_key === 'mythic' && !s.is_exclusive_fuyumi);
+  assert.equal(mythicSenses.length, 39, 'Expected 39 public Mythic Senses');
+  const senseSigs = new Set();
+  for (const s of mythicSenses) {
+    const eb = s.extra_buffs || {};
+    const keys = Object.keys(eb);
+    assert.ok(keys.length >= 1, `${s.sense_id} missing extra_buffs`);
+    for (const k of keys) assert.ok(VALID_BUFF_KEYS.has(k), `${s.sense_id} invalid buff key ${k}`);
+    const sig = canonicalSig(eb);
+    assert.ok(!senseSigs.has(sig), `Duplicate Sense HAX signature ${sig} on ${s.sense_id}`);
+    senseSigs.add(sig);
+    if (s.is_unique) {
+      assert.ok(s.bonus_energy >= 5 && s.bonus_energy <= 6, `${s.sense_id} unique energy out of range`);
+      assert.ok(s.buff_boost_pct >= 0.18 && s.buff_boost_pct <= 0.22, `${s.sense_id} unique boost out of range`);
+      assert.ok(s.clash_resist_chance >= 0.64 && s.clash_resist_chance <= 0.72, `${s.sense_id} unique clash out of range`);
+    } else {
+      assert.ok(s.bonus_energy >= 4 && s.bonus_energy <= 5, `${s.sense_id} normal energy out of range`);
+      assert.ok(s.buff_boost_pct >= 0.14 && s.buff_boost_pct <= 0.19, `${s.sense_id} normal boost out of range`);
+      assert.ok(s.clash_resist_chance >= 0.40 && s.clash_resist_chance <= 0.56, `${s.sense_id} normal clash out of range`);
+    }
+  }
+
+  const mythicRealms = cat.DIVINE_REALM_CATALOG.filter((r) => r.rarity_key === 'mythic' && !r.is_exclusive_fuyumi);
+  assert.equal(mythicRealms.length, 39, 'Expected 39 public Mythic Realms');
+  const realmSigs = new Set();
+  for (const r of mythicRealms) {
+    const ed = r.extra_debuffs || {};
+    const keys = Object.keys(ed);
+    assert.ok(keys.length >= 1, `${r.realm_id} missing extra_debuffs`);
+    for (const k of keys) assert.ok(VALID_DEBUFF_KEYS.has(k), `${r.realm_id} invalid debuff key ${k}`);
+    const sig = canonicalSig(ed);
+    assert.ok(!realmSigs.has(sig), `Duplicate Realm HAX signature ${sig} on ${r.realm_id}`);
+    realmSigs.add(sig);
+    if (r.is_unique) {
+      assert.ok(r.debuff_boost_pct >= 0.28 && r.debuff_boost_pct <= 0.30, `${r.realm_id} unique debuff_boost_pct out of range`);
+    } else {
+      assert.ok(r.debuff_boost_pct >= 0.22 && r.debuff_boost_pct <= 0.27, `${r.realm_id} normal debuff_boost_pct out of range`);
+    }
+  }
+
+  // Live domainEngine.js wiring check for sense.extra_buffs
+  const side1 = {
+    hasDomain: true,
+    activated: true,
+    energy: 5,
+    maxEnergy: 10,
+    domain: cat.DOMAIN_BY_ID.domain_mythic_1,
+    sense: cat.DIVINE_SENSE_BY_ID.sense_unique_1,
+    realm: null,
+    eqBonuses: { buffBonusPct: 0, debuffBonusPct: 0 },
+    daoApActiveTurns: 0,
+  };
+  const mod1 = resolveSideModifiers(side1, { hasDomain: false });
+  assert.ok(mod1.buffs.defPiercePct > 0, 'sense_unique_1 must contribute defPiercePct');
+  assert.ok(mod1.buffs.haxProcBonusPct > 0, 'sense_unique_1 must contribute haxProcBonusPct');
+
+  const sideCleanse = {
+    ...side1,
+    sense: cat.DIVINE_SENSE_BY_ID.sense_mythic_9,
+  };
+  const modCleanse = resolveSideModifiers(sideCleanse, { hasDomain: false });
+  assert.equal(modCleanse.buffs.cleansePerTurn, 1, 'sense_mythic_9 must contribute cleansePerTurn: 1');
+});
