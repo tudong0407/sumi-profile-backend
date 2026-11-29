@@ -14,7 +14,7 @@ import {
   FUYUMI_USER_ID,
 } from '../data/catalog.js';
 import { LATEST_VERSION } from '../data/changelogs.js';
-import { getWikiItemDetail } from './wikiService.js';
+import { getWikiItemDetail, bumpUniqueCardRevision } from './wikiService.js';
 import {
   renderElementalChart,
   renderWikiItemCard,
@@ -283,6 +283,7 @@ export function invalidateUniqueItemCard(itemId) {
   if (!clean || !MYTHIC_UNIQUE_ITEM_IDS.has(clean)) return false;
   uniqueRamCache.delete(`${clean}:webp`);
   uniqueRamCache.delete(`${clean}:png`);
+  bumpUniqueCardRevision('item', clean);
   return true;
 }
 
@@ -295,6 +296,7 @@ export function invalidateUniquePetCard(petType) {
   }
   uniqueRamCache.delete(`pet:${clean}:webp`);
   uniqueRamCache.delete(`pet:${clean}:png`);
+  bumpUniqueCardRevision('pet', clean);
   return true;
 }
 

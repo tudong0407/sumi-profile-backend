@@ -6,7 +6,9 @@
 
 import {
   PET_CATALOG,
+  PET_BY_TYPE,
   EQUIPMENT_CATALOG,
+  EQUIPMENT_BY_ID,
   DOMAIN_CATALOG,
   DIVINE_SENSE_CATALOG,
   DIVINE_REALM_CATALOG,
@@ -31,6 +33,12 @@ import {
   V17_PET_EVOLUTIONS,
   FUYUMI_SUPREME_EVOLUTION,
 } from '../data/catalog.js';
+import {
+  resolveMythicPetOwner,
+  resolveMythicItemOwner,
+  resolveMythicDomainOwner,
+  appendUniqueCacheParams,
+} from './wikiService.js';
 import { STONE_SPECIES, STONE_TIER_BY_KEY, FORTUNE_TIERS } from '../data/v16ExpansionCatalog.js';
 import { ALCHEMY_RECIPES, FURNACE_TIERS } from '../data/v161AlchemyCatalog.js';
 import { GACHA_DISMANTLE_VALUES, normalizeEmojiAwareQuery } from './inventoryService.js';
@@ -683,4 +691,74 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
     image_url: '',
     footer: '',
   };
+}
+
+/**
+ * Tra cứu `/info` kèm kiểm tra chủ sở hữu Độc Nhất live từ Supabase
+ * để tự động bust cache ảnh Discord CDN (&own=none hoặc &own=<userId>) ngay khi xóa/chuyển chủ trên Admin Tool.
+ */
+export async function lookupInfoWithLiveOwner(rawQuery, options = {}) {
+  const res = lookupInfo(rawQuery, options);
+  if (!res?.success) return res;
+
+  if (res.category === 'pet') {
+    const pet = PET_BY_TYPE[res.id];
+    if (pet?.is_unique || pet?.is_exclusive_fuyumi) {
+      const owner = await resolveMythicPetOwner(pet.pet_type);
+      const nextUrl = appendUniqueCacheParams(res.image_url, { owner, kind: 'pet', id: pet.pet_type });
+      const ownerText = owner
+        ? `• ${tierEmoji('unique_supreme')} **Chủ sở hữu (Độc Nhất):** **${owner.username}** (<@${owner.user_id}>)${owner.is_evolved ? ' • *Đã Tiến Hóa Chân Thần*' : ''}`
+        : `• ${tierEmoji('unique_supreme')} **Chủ sở hữu (Độc Nhất):** Chưa có chủ sở hữu *(vô chủ)*`;
+      return {
+        ...res,
+        current_owner: owner,
+        owner_label: owner ? owner.username : 'Chưa có chủ sở hữu',
+        image_url: nextUrl,
+        description: pet.is_exclusive_fuyumi ? res.description : `${res.description}\n${ownerText}`,
+      };
+    }
+    return res;
+  }
+
+  if (res.category === 'equipment') {
+    const item = EQUIPMENT_BY_ID[res.id];
+    if (item?.is_unique) {
+      const owner = await resolveMythicItemOwner(item.item_id);
+      const nextUrl = appendUniqueCacheParams(res.image_url, { owner, kind: 'item', id: item.item_id });
+      const ownerText = owner
+        ? `• ${tierEmoji('supreme')} **Chủ sở hữu (Độc Nhất):** **${owner.username}** (<@${owner.user_id}>)`
+        : `• ${tierEmoji('supreme')} **Chủ sở hữu (Độc Nhất):** Chưa có chủ sở hữu *(vô chủ)*`;
+      return {
+        ...res,
+        current_owner: owner,
+        owner_label: owner ? owner.username : 'Chưa có chủ sở hữu',
+        image_url: nextUrl,
+        description: `${res.description}\n${ownerText}`,
+      };
+    }
+    return res;
+  }
+
+  if (res.category === 'domain' || res.category === 'sense' || res.category === 'realm') {
+    const pool = res.category === 'domain'
+      ? DOMAIN_CATALOG
+      : res.category === 'sense'
+        ? DIVINE_SENSE_CATALOG
+        : DIVINE_REALM_CATALOG;
+    const entity = pool.find((x) => (x.domain_id || x.sense_id || x.realm_id) === res.id);
+    if (entity?.is_unique && !entity?.is_exclusive_fuyumi) {
+      const owner = await resolveMythicDomainOwner(res.category, res.id);
+      const ownerText = owner
+        ? `• ${tierEmoji('supreme')} **Chủ sở hữu (Độc Nhất):** **${owner.username}** (<@${owner.user_id}>)`
+        : `• ${tierEmoji('supreme')} **Chủ sở hữu (Độc Nhất):** Chưa có chủ sở hữu *(vô chủ)*`;
+      return {
+        ...res,
+        current_owner: owner,
+        owner_label: owner ? owner.username : 'Chưa có chủ sở hữu',
+        description: `${res.description}\n${ownerText}`,
+      };
+    }
+  }
+
+  return res;
 }

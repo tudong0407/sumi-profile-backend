@@ -1224,10 +1224,36 @@ export function getWikiCatalogSummary() {
   };
 }
 
+const uniqueCardRevisions = new Map();
+
+export function getUniqueCardRevision(kind, id) {
+  const key = `${String(kind || '').trim().toLowerCase()}:${String(id || '').trim().toLowerCase()}`;
+  return Number(uniqueCardRevisions.get(key) || 0);
+}
+
+export function bumpUniqueCardRevision(kind, id) {
+  const cleanId = String(id || '').trim().toLowerCase();
+  if (!cleanId) return 0;
+  const key = `${String(kind || '').trim().toLowerCase()}:${cleanId}`;
+  const next = Number(uniqueCardRevisions.get(key) || 0) + 1;
+  uniqueCardRevisions.set(key, next);
+  return next;
+}
+
+export function appendUniqueCacheParams(rawUrl, { owner = null, kind = 'pet', id = '' } = {}) {
+  if (!rawUrl) return rawUrl;
+  const ownTag = owner?.user_id
+    ? `${owner.user_id}${kind === 'pet' && owner.is_evolved ? '_evo' : ''}`
+    : 'none';
+  const rev = id ? getUniqueCardRevision(kind, id) : 0;
+  const sep = rawUrl.includes('?') ? '&' : '?';
+  return `${rawUrl}${sep}own=${encodeURIComponent(ownTag)}${rev > 0 ? `&rev=${rev}` : ''}`;
+}
+
 /**
  * Truy vấn chủ sở hữu thực tế từ Supabase cho các Pháp Bảo Thần Thoại Độc Nhất
  */
-async function resolveMythicItemOwner(itemId) {
+export async function resolveMythicItemOwner(itemId) {
   if (supabase) {
     try {
       const { data: ownership } = await supabase
@@ -1304,7 +1330,10 @@ export async function getWikiItemDetail(itemId) {
     descriptionLines.push(`${tierEmoji('supreme')} **Chủ sở hữu:** **${currentOwner.username}** (<@${currentOwner.user_id}>)`);
   }
 
-  const imageUrl = `${PUBLIC_BASE_URL}/api/wiki/item/${item.item_id}.webp?v=1.7-s8`;
+  const rawImageUrl = `${PUBLIC_BASE_URL}/api/wiki/item/${item.item_id}.webp?v=1.7-s8`;
+  const imageUrl = item.is_unique
+    ? appendUniqueCacheParams(rawImageUrl, { owner: currentOwner, kind: 'item', id: item.item_id })
+    : rawImageUrl;
 
   const itemTitle = `${itemEmoji(item.item_id, item.icon)} ${item.item_name}`.trim();
   return {
@@ -1336,7 +1365,7 @@ export async function getWikiItemDetail(itemId) {
   };
 }
 
-async function resolveMythicPetOwner(petType) {
+export async function resolveMythicPetOwner(petType) {
   if (!supabase) return null;
   try {
     const { data: ownership } = await supabase
@@ -1414,9 +1443,12 @@ export async function getWikiPetDetail(petType, options = {}) {
   if (evoHint) descriptionLines.push(evoHint);
   if (ownerMentionLine) descriptionLines.push(ownerMentionLine);
 
-  const imageUrl = canToggleForm
+  const rawImageUrl = canToggleForm
     ? `${PUBLIC_BASE_URL}/api/wiki/pet/${pet.pet_type}.webp?v=1.7-s8&form=${activeForm}`
     : `${PUBLIC_BASE_URL}/api/wiki/pet/${pet.pet_type}.webp?v=1.7-s8`;
+  const imageUrl = (pet.is_unique || pet.is_exclusive_fuyumi)
+    ? appendUniqueCacheParams(rawImageUrl, { owner: currentOwner, kind: 'pet', id: pet.pet_type })
+    : rawImageUrl;
 
   const petTitle = `${petEmoji(pet.pet_type, pet.icon, isEvoForm || Boolean(currentOwner?.is_evolved))} ${dispName}`.trim();
   return {
@@ -1454,7 +1486,7 @@ export async function getWikiPetDetail(petType, options = {}) {
 /**
  * Truy vấn chủ sở hữu thực tế từ Supabase cho 9 Linh Vực / Thần Thức / Thần Cảnh Độc Nhất công khai
  */
-async function resolveMythicDomainOwner(entityKind, entityId) {
+export async function resolveMythicDomainOwner(entityKind, entityId) {
   if (!supabase) return null;
   try {
     const { data: ownership } = await supabase

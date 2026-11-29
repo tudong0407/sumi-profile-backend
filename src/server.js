@@ -102,7 +102,7 @@ import {
   savePetAiChatReply,
 } from './services/petChatService.js';
 import { checkUpdateGate, acknowledgeUpdate } from './services/updateGateService.js';
-import { lookupInfo } from './services/infoService.js';
+import { lookupInfo, lookupInfoWithLiveOwner } from './services/infoService.js';
 import { getChangelogPayload, LATEST_VERSION } from './data/changelogs.js';
 import { PET_BY_TYPE, V17_PET_EVOLUTIONS, FUYUMI_SUPREME_EVOLUTION } from './data/catalog.js';
 import {
@@ -594,12 +594,13 @@ app.get('/api/info/pet/:petType', async (req, res) => {
   }
 });
 
-app.get('/api/info/:query', (req, res) => {
+app.get('/api/info/:query', async (req, res) => {
   try {
     const q = getCleanParam(req.params.query, '');
     const requesterId = sanitizeUserId(req.query.requesterId || req.query.userId || '');
     const form = getCleanParam(req.query.form, '');
-    const result = lookupInfo(q || '', { requesterId, form });
+    const result = await lookupInfoWithLiveOwner(q || '', { requesterId, form });
+    res.setHeader('Cache-Control', 'no-cache, max-age=0, must-revalidate');
     return res.status(result.status || (result.success ? 200 : 400)).json(result);
   } catch (err) {
     console.error('[Server] /api/info error:', err);
@@ -688,12 +689,12 @@ app.get('/api/wiki/item/:itemId', async (req, res) => {
         : await getStaticNonUniqueItemCardBuffer(detail.data, fmt);
       res.setHeader('Content-Type', wantWebp ? 'image/webp' : 'image/png');
       res.setHeader('Content-Length', imgBuffer.length);
-      res.setHeader('Cache-Control', detail.data?.is_unique ? 'public, max-age=30' : 'public, max-age=604800, immutable');
+      res.setHeader('Cache-Control', detail.data?.is_unique ? 'no-cache, max-age=0, must-revalidate' : 'public, max-age=604800, immutable');
       return res.end(imgBuffer);
     }
 
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Cache-Control', 'public, max-age=30');
+    res.setHeader('Cache-Control', detail.data?.is_unique ? 'no-cache, max-age=0, must-revalidate' : 'public, max-age=300');
     return res.status(200).json(detail);
   } catch (err) {
     console.error('[Server] Lỗi tra cứu Wiki Trang Bị:', err);
@@ -727,12 +728,12 @@ app.get('/api/wiki/pet/:petType', async (req, res) => {
         : await getStaticPetCardBuffer(petRenderData, fmt);
       res.setHeader('Content-Type', wantWebp ? 'image/webp' : 'image/png');
       res.setHeader('Content-Length', imgBuffer.length);
-      res.setHeader('Cache-Control', isUniquePet ? 'public, max-age=30' : 'public, max-age=604800, immutable');
+      res.setHeader('Cache-Control', isUniquePet ? 'no-cache, max-age=0, must-revalidate' : 'public, max-age=604800, immutable');
       return res.end(imgBuffer);
     }
 
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.setHeader('Cache-Control', detail.data?.is_unique ? 'no-cache, max-age=0, must-revalidate' : 'public, max-age=300');
     return res.status(200).json(detail);
   } catch (err) {
     console.error('[Server] Lỗi tra cứu Wiki Linh Thú:', err);

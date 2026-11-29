@@ -167,4 +167,26 @@ describe('Tier 1 - Beginner Wiki API Contract & Categories', () => {
     const glossarySelects = els.filter((n) => !n.source && /^sel_pg_eph_glossary_h\d+$/.test(String(n.id || '')));
     assert.ok(glossarySelects.length >= 6, `Expected >=6 glossary pagination hops, got ${glossarySelects.length}`);
   });
+
+  it('12. Unique Pet /info & /wiki resolve live owner (?own=none vs uid) and bump ?rev on invalidation', async () => {
+    const { getWikiPetDetail } = await import('../../src/services/wikiService.js');
+    const { lookupInfo, lookupInfoWithLiveOwner } = await import('../../src/services/infoService.js');
+    const { invalidateUniquePetCard } = await import('../../src/services/staticAssetCacheService.js');
+
+    const syncInfo = lookupInfo('vo_cuc_nguyet_anh_diep');
+    assert.equal(syncInfo.success, true);
+
+    const liveBefore = await lookupInfoWithLiveOwner('vo_cuc_nguyet_anh_diep');
+    assert.equal(liveBefore.success, true);
+    assert.equal(liveBefore.current_owner, null);
+    assert.equal(liveBefore.owner_label, 'Chưa có chủ sở hữu');
+    assert.ok(liveBefore.image_url.includes('own=none'), `Expected own=none in ${liveBefore.image_url}`);
+    assert.ok(liveBefore.description.includes('Chưa có chủ sở hữu'));
+
+    invalidateUniquePetCard('vo_cuc_nguyet_anh_diep');
+    const wikiAfter = await getWikiPetDetail('vo_cuc_nguyet_anh_diep');
+    assert.equal(wikiAfter.success, true);
+    assert.ok(wikiAfter.embed.image_url.includes('own=none'));
+    assert.ok(/[?&]rev=1\b/.test(wikiAfter.embed.image_url), `Expected rev=1 in ${wikiAfter.embed.image_url}`);
+  });
 });
