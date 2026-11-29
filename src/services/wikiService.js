@@ -120,7 +120,7 @@ export const WIKI_CATEGORIES = {
       },
       {
         heading: '2. Bộ Lệnh Tu Tiên & Tiện Ích Server (v1.8)',
-        content: '• Hồ sơ: /profile, /rank, /exp, /doiqua.\n• Chiến đấu & Tiến Hóa: /battle, /tienhoa, /linhvuc, /party, /linhmach, /nhiemvu.\n• Gacha, Pet & Kho: /roll, /autosell, /shop, /shop_dacbiet, /dothach, /gieoque, /thaplinhhuong, /inv, /phapbao, /linhthu, /upgrade, /pet, /pet_role, /roles, /equip, /unequip, /enchant, /dismantle.\n• Kinh tế & Cộng đồng: /daily, /thuongtra, /job, /farm, /exchange, /luyendan, /explorer, /tangqua, /marry, /divorce, /giatoc, /top, /coinflip, /blackjack, /slots, /crash.\n• Tra cứu & Tiện ích: /wiki, /info, /updates • /play, /queue, /music, /sound • /giveaway_create, /giveaway_end, /giveaway_list, /giveaway_cancel, /giveaway_check • /sticky-set, /sticky-off.',
+        content: '• Hồ sơ: /profile, /rank, /frames, /exp, /doiqua.\n• Chiến đấu & Tiến Hóa: /battle, /tienhoa, /linhvuc, /party, /linhmach, /nhiemvu.\n• Gacha, Pet & Kho: /roll, /autosell, /shop, /shop_dacbiet, /dothach, /gieoque, /thaplinhhuong, /inv, /phapbao, /linhthu, /upgrade, /pet, /pet_role, /roles, /equip, /unequip, /enchant, /dismantle.\n• Kinh tế & Cộng đồng: /daily, /thuongtra, /job, /farm, /exchange, /luyendan, /explorer, /tangqua, /marry, /divorce, /giatoc, /top, /coinflip, /blackjack, /slots, /crash.\n• Tra cứu & Tiện ích: /wiki, /info, /updates • /play, /queue, /music, /sound • /giveaway_create, /giveaway_end, /giveaway_list, /giveaway_cancel, /giveaway_check • /sticky-set, /sticky-off.',
       },
     ],
     fields: [
@@ -132,7 +132,7 @@ export const WIKI_CATEGORIES = {
       {
         name: `${em('su_pin_sigil')} Lệnh Tu Tiên (v1.8)`,
         value: [
-          '• **Hồ sơ:** `/profile` • `/rank` • `/exp` *(xem Boost)* • `/doiqua` *(đổi EXP→LT)*',
+          '• **Hồ sơ:** `/profile` • `/rank` • `/frames` *(Khung & Ảnh Nền)* • `/exp` *(xem Boost)* • `/doiqua` *(đổi EXP→LT)*',
           '• **Chiến đấu & Tiến Hóa:** `/battle` • `/tienhoa` *(Tiến Hóa Chân Thần)* • `/linhvuc` • `/party` • `/linhmach` *(4 Mỏ SS–SSS+)* • `/nhiemvu` *(Tháp 500 tầng)*',
           '• **Kho, Pet, Gacha & Khí Vận:** `/roll` • `/dothach` • `/gieoque` • `/thaplinhhuong` • `/autosell` • `/shop` • `/shop_dacbiet` *(Chủ Nhật)* • `/inv` • `/phapbao` • `/linhthu` • `/upgrade` *(EXP & Sao Pet)* • `/pet` *(Thiện Cảm & AI)* • `/pet_role` • `/roles` • `/equip` • `/unequip` • `/enchant` • `/dismantle`',
           '• **Kinh tế & Xã hội:** `/daily` • `/thuongtra` • `/job` • `/farm` • `/exchange` • `/luyendan` • `/explorer` • `/tangqua` • `/marry` • `/divorce` • `/giatoc` • `/top`',
@@ -228,7 +228,7 @@ export const WIKI_CATEGORIES = {
           '• **1v1 (`/battle [@user]`):** PvP `15 trận/ngày`, PvE Tự Do `25 trận/ngày` (`+10 / -5 LT`) • Max **30 hiệp**, cooldown `15s`.',
           '• **Sát Thương Trừ Thẳng Máu (Bỏ Qua Khiên):** **Phản Đòn** *(reflect, tổng tối đa `85%`)*, **Nổ Hộ Thuẫn**, **Độc / Thiêu Đốt (DoT 28%)**, **Hút Sinh Lực Định Kỳ** và **Mị Hoặc Phản Phệ** trừ **thẳng HP, bỏ qua Khiên & DEF**. Riêng **Sát Thương Thường / Kỹ Năng / Phản Công khi né** đều vào Khiên trước.',
           '• **Discord & Web Logs (48h):** Discord hiện mốc **Hiệp `1/5/10/15/20` & Kết**; bấm **Xem Nhật Ký Trận Đấu** để tua lại đủ từng hiệp & HP trên web *(lưu 48h)*.',
-          `• ${em('vein_mine_sssp', em('vein_mine_sp'))} **Linh Mạch (\`/party\`, \`/linhmach\`):** Mở lúc \`08/12/18/20/21/22h\`, spawn **4 mỏ/đợt** (**F→SSS+: \`8.4k → 850k\` Lực**, \`6–125 LT/phút\` +15% Kho Clan, tỉ lệ \`SSS+ 1%\`); Boss Hạng **A → SSS+** tung **Dư Chấn AoE 35%–55%** *(SS..SSS+ kèm Khiên/Giảm ST/Phản Đòn)*; thắng cộng \`+25%\` Mệt Mỏi (trần \`90%\`, giảm \`-10%/giờ\`, bị cướp mỏ hồi \`-15%\` còn \`10%\`, đi \`/explorer\` sẽ hủy mỏ nhưng giữ Mệt Mỏi).`,
+          `• ${em('vein_mine_sssp', em('vein_mine_sp'))} **Linh Mạch (\`/party\`, \`/linhmach\`):** Mở \`08/12/18/20/21/22h\`, **4 mỏ/đợt** (**F→SSS+: \`8.4k → 850k\`**, \`6–125 LT/phút\` +15% Clan, \`SSS+ 1%\`); Boss **A→SSS+** có **Dư Chấn AoE 35–55%** & HAX mạnh từ S+; thắng \`+25%\` Mệt Mỏi *(trần \`90%\`, hồi \`-10%/h\`, bị cướp hồi \`-15%\`, đi \`/explorer\` hủy mỏ giữ Mệt Mỏi)*.`,
         ].join('\n'),
         inline: false,
       },
@@ -286,15 +286,26 @@ export const WIKI_CATEGORIES = {
     ],
     fields: [
       {
-        name: `${em('su_wiki_scroll')} Công Thức, Tiến Hóa (/tienhoa), EXP & /pet`,
-        value: '• **Pet khởi đầu:** `Hóa Thạch Nham Nham Thú` *(Phàm • 120 ATK / 180 DEF / 100 SPD)*.\n• **Tăng trưởng Lv/Sao & `/upgrade`:** `Lv.1→100` tăng **`+550%`**, `1★→10★` tăng **`+135%`** *(tổng **`7.85×`** gốc)*; nâng cấp qua `/upgrade` bằng LT, Linh Quả (`8 EXP`) hoặc 2 Đan Tinh Hoa (`+1.200`/`+3.000 EXP`).\n• **Thiện Cảm `/pet` & Tiến Hóa `/tienhoa`:** 5 thang bậc (`3/5/7/8/10`) buff tối đa `+40% Lực Pet`, `+30% EXP /upgrade`, Tự Thu Hoạch Farm (`25–100%`) & mở **41 Viền Chân Thần** tại `10/10` (`+1.800đ` khi Tiến Hóa với `2 Hồng Mông Tiến Hóa Tinh`).',
+        name: `${em('su_wiki_scroll')} Công Thức, Tiến Hóa (/tienhoa) & /upgrade`,
+        value: '• **Pet khởi đầu:** `Hóa Thạch Nham Nham Thú` *(Phàm • 120 ATK / 180 DEF / 100 SPD)*.\n• **Tăng trưởng Lv/Sao & `/upgrade`:** `Lv.1→100` tăng **`+550%`**, `1★→10★` tăng **`+135%`** *(tổng **`7.85×`** gốc)*; nâng cấp qua `/upgrade` bằng LT, Linh Quả (`8 EXP`) hoặc 2 Đan Tinh Hoa (`+1.200`/`+3.000 EXP`).\n• **Phẩm Cấp (150 Pet):** Phàm `13` (60.40% / 300 LT) • Linh `13` (25% / 900 LT) • Tiên `14` (14%) • Thần Thoại `70` & Độc Nhất `40` (`0.60%` `/roll`, hỗ trợ `/tienhoa` với `2 Hồng Mông` + Lv.40 + 8★).',
         inline: false,
       },
       {
-        name: `${em('su_gacha_dice')} Phân Bậc Phẩm Cấp (150 Linh Thú Công Khai)`,
+        name: `${em('bond_tier_max', em('su_sparkle'))} Thiện Cảm Linh Thú (/pet) & Trần Buff Tối Đa`,
         value: [
-          `• ${tierEmoji('common')} **Phàm** *(13 loài)*: **60.40%** *(300 LT trong \`/shop\`)* • ${tierEmoji('rare')} **Linh** *(13 loài)*: **25%** *(900 LT trong \`/shop\`)*`,
-          `• ${tierEmoji('epic')} **Tiên** *(14 loài)*: **14%** *(\`/roll\`)* • ${tierEmoji('mythic')} **Thần Thoại** *(70 loài)* & ${tierEmoji('unique_supreme')} **Tối Thượng Độc Nhất** *(40 loài)*: **0.60%** *(\`/roll\`)*`,
+          '• **5 Thang Bậc:** Phàm `3 Bậc (120đ)` • Linh `5 Bậc (1.200đ)` • Tiên `7 Bậc (4.200đ)` • Thần Thoại `8 Bậc (7.200đ)` • Độc Nhất & Chân Thần `10 Bậc (12.000đ — Đạt Đỉnh Vĩnh Cửu)`.',
+          '• **5 Buff Tuyến Tính (Trần Bậc 10/10):** **`+40%` Lực Pet Chính** *(cộng cùng Role & Phu Thê)* • **`+30%` EXP `/upgrade`** *(chỉ Thiện Cảm buff)* • **`+15%` Sống `/explorer`** • **`+50%` EXP Tu Sĩ** *(Chat/Voice/Nghề)* • **`+15%` LT Toàn Nguồn** *(trừ Minigame, `/dismantle`, `/exchange`, `/tangqua`, `/updates`)*.',
+          '• **AI Tâm Tình:** Phàm/Linh/Tiên dùng Kho Thoại tự nhiên • Thần Thoại **`5 lượt AI/ngày`** • Độc Nhất & Chân Thần **`10 lượt AI/ngày`** *(nhớ 5 lượt gần nhất; hết lượt tự chuyển Kho Thoại)*.',
+        ].join('\n'),
+        inline: false,
+      },
+      {
+        name: `${em('bond_gift_box', em('su_gift'))} Cách Tăng Điểm, Tự Thu Hoạch, Quà Đồng Hành & /frames`,
+        value: [
+          '• **Tương tác & Chiến đấu:** Chăm sóc tay `6 lượt/ngày × +15đ` *(hồi chiêu 30s)* • Battle `+2đ` *(trần 20/ngày)* • Tháp/Linh Mạch `+3đ` *(trần 15/ngày)* • `/explorer` `+10..25đ` • Tiến Hóa `/tienhoa` **`+1.800đ`**.',
+          '• **Tặng Quà (`/pet`):** Quà thường giới hạn **`200đ/ngày`** *(Linh Quả `+2đ`, TT `+25đ`, Thanh Tâm Đan `+45đ`, Tạo Hóa Đan `+100đ`)*. **Mảnh Linh Hoa Hỗn Độn (`+350đ`) & Đá Tuyệt Ấn (`+1.800đ`) KHÔNG giới hạn ngày!**',
+          '• **Quà Đồng Hành (Bậc 4+) & Tự Thu Hoạch (Bậc 5+):** `100%` tương tác đầu ngày + `25%` Farm rơi `100–400 LT` *(TT / Mảnh Hỗn Độn / Đá Tuyệt Ấn ở bậc cao)*; Tự Thu Hoạch Farm tăng `25% → 100%` ở Chân Thần 10/10 *(gửi DM khi không bật Thẻ Auto)*.',
+          '• **40 Viền Chân Thần (`/frames`):** Tiến Hóa + Bậc 10/10 mở vĩnh viễn Viền Avatar (`+50% LT Điểm danh/Nghề & +50% EXP Chat/Voice`). Tra ID ở `/frames` & trang bị qua `/equip`!',
         ].join('\n'),
         inline: false,
       },
@@ -527,14 +538,12 @@ export const WIKI_CATEGORIES = {
         inline: false,
       },
       {
-        name: `${em('su_sprout')} Nông Trại (-30p), Luyện Đan, Giải Trí & Gia Tộc`,
+        name: `${em('su_sprout')} Nông Trại (-30p), Luyện Đan, /pet & Gia Tộc`,
         value: [
-          '• **`/farm` & `/exchange`:** 8 ô (`4 Linh Điền + 4 Linh Các`), tưới/cho ăn giảm **`-30 phút`** chín; `/exchange` đổi nhiều tới **50×/lần** qua hộp thoại số lượng.',
-          '• **`/luyendan`, `/upgrade` & `/pet`:** Luyện `pill_ess_1` & `pill_ess_2` rơi Đan EXP Pet (`+1.200` / `+3.000 EXP/viên`); `/upgrade` nâng Cấp/Sao; `/pet` tăng **Thiện Cảm (3–10 bậc)** buff **+40% Lực Pet**, **+30% EXP Pet**, **+50% EXP Tu Sĩ**, **+15% LT**, **+15% Sống `/explorer`**, Tự Thu Hoạch Farm (`25–100%`) & **41 Viền Chân Thần**.',
-          '• **`/shop` & `/shop_dacbiet`:** Hỗ trợ **nhập số lượng trực tiếp qua Modal** khi mua Vật Phẩm / Đổi TT (`750 LT = 1 TT`).',
-          '• **`/inv` (3 Loadout Tự Lưu):** Chuyển nhanh `Bộ 1 / Bộ 2 / Bộ 3` đồng bộ trực tiếp với `/explorer`.',
-          '• **Minigame (`10–10.000 LT`):** `/coinflip` • `/blackjack` • `/slots` • `/crash` *(Ngự Kiếm)*.',
-          `• ${em('ring_mythic')} **\`/marry\`** & ${em('su_clan_castle')} **\`/giatoc\`:** 4 cấp Nhẫn (+5%..+20% EXP & Lực + Streak) • Gia Tộc Lv.1–10 (+2%..+20% EXP & Daily LT, Clan Wars 24H).`,
+          '• **`/farm` & `/exchange`:** 8 ô (`4 Linh Điền + 4 Linh Các`), tưới/cho ăn giảm **`-30 phút`** chín; `/exchange` đổi tới **50×/lần** qua hộp thoại.',
+          '• **`/luyendan`, `/upgrade` & `/pet`:** Luyện `pill_ess_1/2` (`+1.200/+3.000 EXP`); `/pet` tăng Thiện Cảm (`+40% Lực Pet`, `+30% EXP`, `+50% EXP Tu Sĩ`, `+15% LT`, `+15% Sống`, Tự Thu Hoạch Farm, trần quà thường `200đ/ngày`, Mảnh Hỗn Độn & Đá Tuyệt Ấn không trần, Viền Chân Thần `+50% LT & EXP`).',
+          '• **`/shop`, `/shop_dacbiet` & `/frames`:** Mua nhiều qua Modal (`750 LT = 1 TT`); xem ID Khung/Nền tại **`/frames`** & mặc qua `/equip`.',
+          '• **`/inv` (Bộ 1/2/3), Minigame & Xã Hội:** `/coinflip`, `/blackjack`, `/slots`, `/crash` (`10–10.000 LT`) • `/marry` (4 cấp Nhẫn `+5–20%`) • `/giatoc` Lv.1–10.',
         ].join('\n'),
         inline: false,
       },

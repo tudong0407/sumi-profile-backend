@@ -151,44 +151,81 @@ function getTierEmote(tier, maxTier) {
   return em('bond_tier_low', em('su_pet_paw'));
 }
 
-async function fetchUserAndActivePet(userId, displayOpts = {}) {
+export async function fetchUserAndActivePet(userId, displayOpts = {}) {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId) return { user: null, pet: null, pets: [], inventory: {}, ownedFrames: [] };
 
+  const includeInventory = displayOpts.includeInventory !== false;
   if (!supabase) {
     const user = memBondStore.users.get(cleanId) || null;
     const pets = memBondStore.pets.get(cleanId) || [];
     const activePet = pets.find((p) => p.is_active) || pets[0] || null;
-    const inv = memBondStore.inventory.get(cleanId) || {};
+    const inv = includeInventory ? (memBondStore.inventory.get(cleanId) || {}) : {};
     const ownedFrames = Array.isArray(user?.owned_frames) ? [...user.owned_frames] : [];
     return { user, pet: activePet, pets, inventory: inv, ownedFrames };
   }
 
-  const { user } = await ensureUserInitialized(cleanId, {
-    username: pickCleanDisplayValue(displayOpts.username, displayOpts.fallbackUsername),
-    avatarUrl: pickCleanDisplayValue(displayOpts.avatarUrl),
-  });
-  const [{ data: pets }, { data: invRows }, { data: frameRows }] = await Promise.all([
+  // Chạy toàn bộ truy vấn song song trong 1 round-trip thay vì nối đuôi nhau
+  const [{ data: userRow }, { data: pets }, invRes, { data: frameRows }] = await Promise.all([
+    supabase
+      .from('users')
+      .select('user_id, username, avatar_url, linh_thach, red_gold_crystals, farm_essence, avatar_frame')
+      .eq('user_id', cleanId)
+      .maybeSingle(),
     supabase
       .from('user_pets')
       .select('*')
       .eq('user_id', cleanId)
       .order('is_active', { ascending: false })
       .order('pet_id', { ascending: true }),
-    supabase
-      .from('user_inventory')
-      .select('item_id, quantity')
-      .eq('user_id', cleanId)
-      .in('item_id', ['pill_ess_1', 'pill_ess_2', 'chaos_essence_shard', 'evo_crystal']),
+    includeInventory
+      ? supabase
+          .from('user_inventory')
+          .select('item_id, quantity')
+          .eq('user_id', cleanId)
+          .in('item_id', ['pill_ess_1', 'pill_ess_2', 'chaos_essence_shard', 'evo_crystal'])
+      : Promise.resolve({ data: [] }),
     supabase
       .from('user_frames')
       .select('frame_id')
       .eq('user_id', cleanId),
   ]);
 
+  let user = userRow || null;
+  if (!user) {
+    const initRes = await ensureUserInitialized(cleanId, {
+      username: pickCleanDisplayValue(displayOpts.username, displayOpts.fallbackUsername),
+      avatarUrl: pickCleanDisplayValue(displayOpts.avatarUrl),
+    });
+    user = initRes?.user || null;
+    if (user && pets?.length === 0) {
+      const { data: freshPets } = await supabase
+        .from('user_pets')
+        .select('*')
+        .eq('user_id', cleanId)
+        .order('is_active', { ascending: false })
+        .order('pet_id', { ascending: true });
+      const list = freshPets || [];
+      const activePet = list.find((p) => p.is_active) || list[0] || null;
+      const ownedFrames = (frameRows || []).map((f) => String(f.frame_id)).filter(Boolean);
+      user.owned_frames = ownedFrames;
+      return { user, pet: activePet, pets: list, inventory: {}, ownedFrames };
+    }
+  } else {
+    const nextName = pickCleanDisplayValue(displayOpts.username, displayOpts.fallbackUsername);
+    const nextAva = pickCleanDisplayValue(displayOpts.avatarUrl);
+    const patch = {};
+    if (nextName && nextName !== user.username) patch.username = nextName;
+    if (nextAva && nextAva !== user.avatar_url) patch.avatar_url = nextAva;
+    if (Object.keys(patch).length > 0) {
+      Object.assign(user, patch);
+      supabase.from('users').update({ ...patch, updated_at: new Date().toISOString() }).eq('user_id', cleanId).then(() => {}, () => {});
+    }
+  }
+
   const list = pets || [];
   const activePet = list.find((p) => p.is_active) || list[0] || null;
-  const inventory = Object.fromEntries((invRows || []).map((r) => [r.item_id, Number(r.quantity || 0)]));
+  const inventory = Object.fromEntries((invRes?.data || []).map((r) => [r.item_id, Number(r.quantity || 0)]));
   const ownedFrames = (frameRows || []).map((f) => String(f.frame_id)).filter(Boolean);
   if (user) user.owned_frames = ownedFrames;
   return { user, pet: activePet, pets: list, inventory, ownedFrames };
@@ -383,10 +420,10 @@ export async function rollPetCompanionReward({
   };
 }
 
-function buildHubResponsePayload({
+export function buildHubResponsePayload({
   user,
   pet,
-  inventory,
+  inventory = {},
   dialogueObj = null,
   bannerText = '',
   companionGift = null,
@@ -430,46 +467,46 @@ function buildHubResponsePayload({
   const archLabel = ARCHETYPE_STYLE_PROMPTS[archKey]?.label || 'Linh Thú';
 
   const buffLines = [
-    `\u00A0\u00A0↳ **Lực Chiến Pet Chính:** \`+${buffs.petPowerPct}%\` *(tối đa +40% • cộng cùng Role & Phu Thê)*`,
-    `\u00A0\u00A0↳ **EXP Tăng Cấp Pet (\`/upgrade\`):** \`+${buffs.petExpPct}%\` *(tối đa +30% • chỉ Thiện Cảm buff)*`,
-    `\u00A0\u00A0↳ **Sống Sót Khám Phá (\`/explorer\`):** \`+${buffs.explorerSurvivePct}%\` *(tối đa +15%)*`,
-    `\u00A0\u00A0↳ **EXP Tu Sĩ (Chat/Voice/Nghề):** \`+${buffs.userExpPct}%\` *(tối đa +50%)*`,
-    `\u00A0\u00A0↳ **Linh Thạch Toàn Nguồn:** \`+${buffs.allSourceLtPct}%\` *(tối đa +15% • trừ Minigame/Tách/Đổi/Tặng)*`,
+    `\u00A0\u00A0↳ **Lực Chiến Pet Chính:** \`+${buffs.petPowerPct}%\``,
+    `\u00A0\u00A0↳ **EXP Tăng Cấp Pet (\`/upgrade\`):** \`+${buffs.petExpPct}%\``,
+    `\u00A0\u00A0↳ **Sống Sót Khám Phá (\`/explorer\`):** \`+${buffs.explorerSurvivePct}%\``,
+    `\u00A0\u00A0↳ **EXP Tu Sĩ (Chat/Voice/Nghề):** \`+${buffs.userExpPct}%\``,
+    `\u00A0\u00A0↳ **Linh Thạch Toàn Nguồn:** \`+${buffs.allSourceLtPct}%\``,
   ];
 
   const farmLine = buffs.autoFarmChancePct > 0
-    ? `${em('bond_auto_farm', em('farm_harvest'))} **Tự Thu Hoạch Nông Trại:** \`${buffs.autoFarmChancePct}%\`${buffs.autoFarmChancePct >= 100 ? ' *(Tự động 100% — Pet gửi DM báo thu hoạch!)*' : ' *(khi không bật Thẻ Tự Động)*'}`
-    : `${em('bond_auto_farm', em('farm_harvest'))} **Tự Thu Hoạch Nông Trại:** *Mở khóa ở Bậc 5 (25% → 100% Chân Thần 10/10)*`;
+    ? `${em('bond_auto_farm', em('farm_harvest'))} **Tự Thu Hoạch Nông Trại:** \`${buffs.autoFarmChancePct}%\``
+    : `${em('bond_auto_farm', em('farm_harvest'))} **Tự Thu Hoạch Nông Trại:** *Mở khóa ở Bậc 5*`;
 
   const giftDropLine = buffs.companionLtUnlock
-    ? `${em('bond_gift_box', em('su_gift'))} **Quà Đồng Hành:** Đang bật *(Tương tác đầu ngày 100% + Farm 25%: 100–400 LT${buffs.companionTtChancePct > 0 ? ` • ${buffs.companionTtChancePct}% TT` : ''}${buffs.companionChaosChancePct > 0 ? ` • ${buffs.companionChaosChancePct}% Mảnh Hỗn Độn` : ''}${buffs.companionEvoChancePct > 0 ? ` • ${buffs.companionEvoChancePct}% Đá Tuyệt Ấn` : ''})*`
-    : `${em('bond_gift_box', em('su_gift'))} **Quà Đồng Hành:** *Mở khóa từ Bậc 4 trở lên*`;
+    ? `${em('bond_gift_box', em('su_gift'))} **Quà Đồng Hành:** Đang bật *(100–400 LT${buffs.companionTtChancePct > 0 ? ` • ${buffs.companionTtChancePct}% TT` : ''}${buffs.companionChaosChancePct > 0 ? ` • ${buffs.companionChaosChancePct}% Mảnh Hỗn Độn` : ''}${buffs.companionEvoChancePct > 0 ? ` • ${buffs.companionEvoChancePct}% Đá Tuyệt Ấn` : ''})*`
+    : `${em('bond_gift_box', em('su_gift'))} **Quà Đồng Hành:** *Mở khóa từ Bậc 4*`;
 
   let frameLine = '';
   if (frameMeta) {
     frameLine = hasFrame
-      ? `${uiEm('ui_check')} **Viền Chân Thần (${frameMeta.name}):** Đã mở khóa! Dùng \`/equip loai:Khung Avatar\` *(+50% LT & EXP)*.`
-      : `${uiEm('ui_lock')} **Viền Chân Thần (${frameMeta.name}):** Chưa mở *(cần Tiến Hóa Chân Thần & đạt Bậc 10/10)*.`;
+      ? `${uiEm('ui_check')} **Viền Chân Thần (${frameMeta.name}):** Đã mở khóa (\`/frames\`)`
+      : `${uiEm('ui_lock')} **Viền Chân Thần (${frameMeta.name}):** Chưa mở`;
   }
 
   const aiLine = aiLimit === Infinity
-    ? `${em('pet_act_chat', em('su_sparkle'))} **AI Tâm Tình:** **Không giới hạn** *(Độc quyền ${petIcon})*`
+    ? `${em('pet_act_chat', em('su_sparkle'))} **AI Tâm Tình:** **Không giới hạn**`
     : aiLimit > 0
-      ? `${em('pet_act_chat', em('su_sparkle'))} **AI Tâm Tình hôm nay:** Còn **${aiRemaining}/${aiLimit}** lượt *(sau đó chuyển kho thoại tự nhiên)*`
-      : `${em('pet_act_chat', em('su_sparkle'))} **Kho Thoại Linh Thú:** Hoạt động tự nhiên *(AI chat mở từ Bậc Thần Thoại trở lên)*`;
+      ? `${em('pet_act_chat', em('su_sparkle'))} **AI Tâm Tình hôm nay:** **${aiRemaining}/${aiLimit}** lượt`
+      : `${em('pet_act_chat', em('su_sparkle'))} **Kho Thoại Linh Thú:** Đang kích hoạt`;
 
   const lines = [
     bannerText || '',
     dialogueObj?.formatted ? `> ${dialogueObj.formatted}` : '',
     companionGift ? `${em('bond_gift_box', em('su_gift'))} **Quà Đồng Hành Hôm Nay:** ${pet.pet_name} mang tặng bạn ${companionGift.summaryText}!` : '',
-    frameUnlocked?.unlockedNow ? `${em('bond_tier_max', em('su_sparkle'))} **MỞ KHÓA VIỀN ĐỘC QUYỀN:** Nhận vĩnh viễn **${frameUnlocked.frameMeta?.name}** *(+50% LT Điểm danh/Nghề & +50% EXP Chat/Voice)*!` : '',
+    frameUnlocked?.unlockedNow ? `${em('bond_tier_max', em('su_sparkle'))} **MỞ KHÓA VIỀN ĐỘC QUYỀN:** Nhận vĩnh viễn **${frameUnlocked.frameMeta?.name}** — xem ID tại \`/frames\`!` : '',
     '',
     `${petIcon} **${pet.pet_name}** *(${meta.rarity || pet.pet_rarity} • Lv.${pet.level} • ${pet.star}★ • ${archLabel})*`,
     `• ${tierEm} **Thiện Cảm:** **Bậc ${bond.tier}/${bond.maxTier} — ${bond.tierLabel}**`,
-    `\u00A0\u00A0↳ **Điểm:** **${bond.points.toLocaleString('vi-VN')}/${bond.maxPoints.toLocaleString('vi-VN')}** điểm${!bond.isMaxTier ? ` *(còn ${bond.pointsToNext.toLocaleString('vi-VN')}đ lên Bậc ${bond.tier + 1})*` : ' *(ĐẠT ĐỈNH VĨNH CỬU)*'}`,
+    `\u00A0\u00A0↳ **Điểm:** **${bond.points.toLocaleString('vi-VN')}/${bond.maxPoints.toLocaleString('vi-VN')}** điểm${!bond.isMaxTier ? ` *(còn ${bond.pointsToNext.toLocaleString('vi-VN')}đ lên Bậc ${bond.tier + 1})*` : ''}`,
     `• **Sinh Hoạt Hôm Nay (UTC+7):**`,
-    `\u00A0\u00A0↳ Tương tác tay: **${interactUsed}/${PET_BOND_INTERACT_DAILY_MAX}** lượt *(+15đ/lượt • hồi chiêu 30s)*`,
-    `\u00A0\u00A0↳ Tặng quà thường: **${giftPtsUsed}/${PET_BOND_GIFT_DAILY_CAP}** điểm *(Mảnh Hỗn Độn & Đá Tuyệt Ấn không giới hạn)*`,
+    `\u00A0\u00A0↳ Tương tác tay: **${interactUsed}/${PET_BOND_INTERACT_DAILY_MAX}** lượt`,
+    `\u00A0\u00A0↳ Tặng quà thường: **${giftPtsUsed}/${PET_BOND_GIFT_DAILY_CAP}** điểm`,
     `\u00A0\u00A0↳ Chiến đấu cộng thêm: Battle **${battlePtsToday}/${PET_BOND_COMBAT_BATTLE_DAILY_CAP}** • Tháp/Mạch **${towerVeinPtsToday}/${PET_BOND_COMBAT_TOWER_VEIN_DAILY_CAP}**`,
     `• **Quyền Lợi Đang Kích Hoạt:**`,
     ...buffLines,
@@ -478,7 +515,7 @@ function buildHubResponsePayload({
     frameLine,
     aiLine,
     '',
-    `*Bấm 7 nút bên dưới để chăm sóc, trò chuyện hoặc chọn **[${em('pet_act_gift', em('su_gift'))} Tặng Quà]** để gửi vật phẩm!*`,
+    `*Dùng các nút bên dưới để chăm sóc, trò chuyện hoặc tặng quà — xem chi tiết cơ chế trong \`/wiki\`.*`,
   ].filter((x, idx, arr) => {
     if (x !== '') return true;
     return idx > 0 && arr[idx - 1] !== '';
@@ -604,7 +641,7 @@ export async function interactWithPet(userId, actionKey = 'pat', opts = {}) {
     const now = opts.now instanceof Date ? opts.now : new Date();
     const rng = typeof opts.rng === 'function' ? opts.rng : Math.random;
     const todayVn = getVnDateKey(now);
-    const { user, pet, inventory } = await fetchUserAndActivePet(cleanId, opts);
+    const { user, pet, inventory } = await fetchUserAndActivePet(cleanId, { ...opts, includeInventory: false });
 
     if (!user) return { success: false, status: 404, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ.' };
     if (!pet) {
@@ -642,9 +679,9 @@ export async function interactWithPet(userId, actionKey = 'pat', opts = {}) {
     const actIcon = em(actionDef.emojiKey, em('su_pet_paw'));
 
     if (onCooldown) {
-      bannerText = `${actIcon} **${actionDef.label}** • ${uiEm('ui_clock_timer')} Hồi chiêu cộng điểm còn **${cdSec} giây** *(vẫn lưu phản ứng, chưa cộng thêm điểm)*.`;
+      bannerText = `${actIcon} **${actionDef.label}** • ${uiEm('ui_clock_timer')} Hồi chiêu cộng điểm còn **${cdSec} giây**.`;
     } else if (dailyCapReached) {
-      bannerText = `${actIcon} **${actionDef.label}** • Đã nhận đủ **${PET_BOND_INTERACT_DAILY_MAX}/${PET_BOND_INTERACT_DAILY_MAX}** lượt cộng điểm hôm nay *(bạn vẫn có thể tương tác hoặc tặng quà bất kỳ lúc nào!)*.`;
+      bannerText = `${actIcon} **${actionDef.label}** • Đã nhận đủ **${PET_BOND_INTERACT_DAILY_MAX}/${PET_BOND_INTERACT_DAILY_MAX}** lượt hôm nay.`;
     } else {
       const nextPoints = Math.min(beforeBond.maxPoints, beforeBond.points + PET_BOND_INTERACT_POINTS);
       gainedPoints = nextPoints - beforeBond.points;
@@ -667,17 +704,24 @@ export async function interactWithPet(userId, actionKey = 'pat', opts = {}) {
       await persistPetPatch(pet, patch);
       Object.assign(pet, patch);
 
+      const postTasks = [];
       if (patch.daily_companion_reward_date === todayVn) {
-        companionGift = await rollPetCompanionReward({
-          userId: cleanId,
-          user,
-          pet,
-          context: 'interact',
-          rng,
-        });
+        postTasks.push(
+          rollPetCompanionReward({
+            userId: cleanId,
+            user,
+            pet,
+            context: 'interact',
+            rng,
+          }).then((g) => { companionGift = g; }),
+        );
       }
-
-      frameUnlocked = await maybeUnlockBondFrameForPet({ userId: cleanId, user, pet });
+      if ((pet.is_evolved || pet.pet_type === 'cuu_vi_hong_ho') && nextState.tier >= 10 && !pet.bond_frame_unlocked) {
+        postTasks.push(
+          maybeUnlockBondFrameForPet({ userId: cleanId, user, pet }).then((f) => { frameUnlocked = f; }),
+        );
+      }
+      if (postTasks.length > 0) await Promise.all(postTasks);
 
       const tierUpTxt = nextState.tier > beforeBond.tier
         ? ` — ${em('bond_tier_high', em('su_sparkle'))} **LÊN BẬC ${nextState.tier}: ${nextState.tierLabel}!**`

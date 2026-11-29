@@ -419,3 +419,62 @@ test('7. Farm Auto-Harvest percentages (Tier 5..10), StatsCompiler additive Pet 
   });
   assert.equal(lockOnBusyPet.locked, true);
 });
+
+test('8. Cleaned /pet UI, full /wiki fields <= 1024 chars, /frames & /pet BotGhost editId/action_id parity', async () => {
+  const { getWikiData, VALID_CATEGORIES } = await import('../../src/services/wikiService.js');
+  const { buildPetBondCmd, buildFramesCmd } = await import('../../scripts/deploy_v1_8b_botghost.mjs');
+
+  const uid = '999999999999999988';
+  __resetPetBondTestStore({
+    [uid]: {
+      username: 'CleanPetUser',
+      owned_frames: ['frame_bond_hon_don_chi_to_long'],
+      pets: [{
+        pet_id: 77,
+        pet_type: 'hon_don_chi_to_long',
+        is_active: true,
+        is_evolved: true,
+        affection_points: 12000,
+        affection_tier: 10,
+        bond_frame_unlocked: true,
+      }],
+    },
+  });
+  const hub = await getPetBondHub(uid);
+  assert.equal(hub.success, true);
+  assert.ok(!hub.description.includes('ĐẠT ĐỈNH VĨNH CỬU'), 'Verbose max tier note removed from /pet');
+  assert.ok(!hub.description.includes('tối đa +40%'), 'Verbose buff cap note removed from /pet');
+  assert.ok(!hub.description.includes('Mảnh Hỗn Độn & Đá Tuyệt Ấn không giới hạn'), 'Verbose gift note removed from /pet');
+  assert.ok(hub.description.includes('/frames'), 'Should point unlocked frame to /frames');
+
+  for (const cat of VALID_CATEGORIES) {
+    const w = getWikiData(cat);
+    assert.equal(w.success, true);
+    const pages = Array.isArray(w.data.pages) && w.data.pages.length > 0 ? w.data.pages : [{ fields: w.data.fields || [] }];
+    for (const p of pages) {
+      for (const f of (p.fields || [])) {
+        assert.ok(String(f.value || '').length <= 1024, `Wiki ${cat} field "${f.name}" exceeded 1024 chars`);
+      }
+    }
+  }
+  const wikiPets = getWikiData('pets');
+  const joinedPets = wikiPets.data.fields.map((f) => f.value).join('\n');
+  assert.ok(joinedPets.includes('40%') && joinedPets.includes('200đ/ngày') && joinedPets.includes('/frames'));
+
+  // BotGhost DAG wiring verification
+  const petTree = buildPetBondCmd(null);
+  const hubNode = petTree.find((n) => n.id === 'pet_msg_hub');
+  assert.equal(hubNode.data.data.editId, 'pet_msg_hub', 'pet_msg_hub MUST define editId for inline button edits');
+  for (const act of ['pat', 'hug', 'snack', 'brush', 'play', 'sleep']) {
+    const editNode = petTree.find((n) => n.id === `msg_pet_${act}`);
+    assert.equal(editNode.data.data.action_id, 'pet_msg_hub');
+    assert.equal(editNode.data.data.target.editId, 'pet_msg_hub');
+  }
+  assert.equal(petTree.find((n) => n.id === 'msg_pet_chat_thinking')?.data?.data?.editId, 'msg_pet_chat_thinking');
+  assert.equal(petTree.find((n) => n.id === 'msg_pet_gift_thinking')?.data?.data?.editId, 'msg_pet_gift_thinking');
+
+  const framesTree = buildFramesCmd();
+  const frMsg0 = framesTree.find((n) => n.id === 'frames_msg_0');
+  assert.equal(frMsg0.data.data.editId, 'frames_msg_0');
+  assert.ok(framesTree.some((n) => n.id === 'frames_equip_modal'), '/frames must include quick equip modal');
+});

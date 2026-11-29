@@ -76,6 +76,7 @@ import {
 } from './services/alchemyService.js';
 import {
   getInventory,
+  getFramesOverview,
   getUserPets,
   getUserEquipment,
   getUserRoles,
@@ -410,6 +411,7 @@ app.get('/', (req, res) => {
       job_status: 'GET /api/job/status/:userId',
       job_work: 'POST /api/job/work',
       inventory: 'GET /api/inv/:userId[?view=overview|items|pets|roles|resources]',
+      frames_list: 'GET /api/frames/:userId[?tab=owned|backgrounds|shop_frames|bond_frames&page=1]',
       equipment_list: 'GET /api/equipment/:userId[?sort=rarity_desc|rarity_asc|equipped&slot=all|weapon|gem|soul|equipped]',
       roles_list: 'GET /api/roles/:userId[?filter=all|equipped|permanent|timed&sort=rarity_desc|duration_desc]',
       equip: 'POST /api/equip',
@@ -1354,6 +1356,22 @@ app.get('/api/inv/:userId', requireUpdateAck, async (req, res) => {
   } catch (err) {
     console.error('[Server] /api/inv error:', err);
     return res.status(500).json({ success: false, error: 'INV_FAILED', message: err.message });
+  }
+});
+
+app.get('/api/frames/:userId', requireUpdateAck, async (req, res) => {
+  try {
+    const result = await getFramesOverview(req.params.userId, {
+      tab: getCleanParam(req.query.tab || req.query.loai, 'owned') || 'owned',
+      page: getCleanParam(req.query.page || req.query.trang, '1') || '1',
+      username: getCleanParam(req.query.username),
+      fallbackUsername: getCleanParam(req.query.fallback_name),
+      avatarUrl: getCleanParam(req.query.avatar),
+    });
+    return res.status(result.status || (result.success ? 200 : 400)).json(result);
+  } catch (err) {
+    console.error('[Server] /api/frames error:', err);
+    return res.status(500).json({ success: false, error: 'FRAMES_FAILED', message: err.message });
   }
 });
 

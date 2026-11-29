@@ -32,7 +32,7 @@ const PROFILE_GROUP_ID = '1782127263978';
 const BACKEND_BASE = 'https://sumi-profile-backend.onrender.com';
 const AI_MENTION_INT_ID = '4cc5db30-029c-4a55-86e6-6e6850012afd';
 const AUTHOR_ONLY_MSG = 'Chỉ người gọi lệnh mới được thao tác trên bảng này! Hãy tự gọi lệnh của bạn nhé.';
-const ACK_BTN_LABEL_V171 = 'Xác Nhận v1.7.1 (+800 LT)';
+const ACK_BTN_LABEL_V171 = 'Xác Nhận v1.8 (+Quà)';
 
 const CUSTOM_EMOJIS_RAW = JSON.parse(
   fs.readFileSync(new URL('../src/config/custom_emojis.json', import.meta.url), 'utf8'),
@@ -298,34 +298,51 @@ export function buildPetBondCmd(geminiApiCfg = null) {
 
   const noAckBr = attachUpdateAckBranch(gb, 'pb', 'pet_hub_api', 'pet_hub_res', { x: 0, y: 400 });
 
+  gb.cond('pb_has_pet_cond', 'comparison', { base_value: '{pet_hub_res.response.has_pet}', target: { self: true } }, { x: 0, y: 600 });
+  gb.link(noAckBr, 'pb_has_pet_cond');
+  gb.branch('pb_has_pet_cond', 'pb_has_pet_yes', 'comparison', { type: 'equal_to', comparison_value: 'true', ignoreCase: true }, { x: 0, y: 720 });
+  gb.elseBranch('pb_has_pet_cond', 'pb_has_pet_no', 'comparison', { x: -460, y: 720 });
+
+  embedMsg(gb, 'pet_msg_nopet', {
+    title: '{pet_hub_res.response.title}',
+    description: '{pet_hub_res.response.description}',
+    color: '#f59e0b',
+    target: { reply: true },
+  }, { x: -460, y: 860 });
+  gb.link('pb_has_pet_no', 'pet_msg_nopet');
+
   embedMsg(gb, 'pet_msg_hub', {
-    action_id: 'pet_msg_hub',
+    editId: 'pet_msg_hub',
     title: '{pet_hub_res.response.title}',
     description: '{pet_hub_res.response.description}',
     color: '#ec4899',
     target: { reply: true },
-  }, { x: 0, y: 740 });
-  gb.link(noAckBr, 'pet_msg_hub');
+  }, { x: 0, y: 860 });
+  gb.link('pb_has_pet_yes', 'pet_msg_hub');
 
   // Row 1: 5 nút tương tác trực tiếp (Xoa Đầu, Ôm Ấp, Cho Ăn, Chải Lông, Chơi Đùa)
   const row1Acts = [
-    { key: 'pat', label: 'Xoa Đầu', style: 'PRIMARY', emoji: 'pet_act_pat', w: '1', x: -720 },
-    { key: 'hug', label: 'Ôm Ấp', style: 'SUCCESS', emoji: 'pet_act_hug', w: '2', x: -360 },
+    { key: 'pat', label: 'Xoa Đầu', style: 'PRIMARY', emoji: 'pet_act_pat', w: '1', x: -840 },
+    { key: 'hug', label: 'Ôm Ấp', style: 'SUCCESS', emoji: 'pet_act_hug', w: '2', x: -420 },
     { key: 'snack', label: 'Cho Ăn', style: 'PRIMARY', emoji: 'pet_act_snack', w: '3', x: 0 },
-    { key: 'brush', label: 'Chải Lông', style: 'SECONDARY', emoji: 'pet_act_brush', w: '4', x: 360 },
-    { key: 'play', label: 'Chơi Đùa', style: 'SUCCESS', emoji: 'pet_act_play', w: '5', x: 720 },
+    { key: 'brush', label: 'Chải Lông', style: 'SECONDARY', emoji: 'pet_act_brush', w: '4', x: 420 },
+    { key: 'play', label: 'Chơi Đùa', style: 'SUCCESS', emoji: 'pet_act_play', w: '5', x: 840 },
   ];
 
   // Row 2: Ngủ Cùng + Trò Chuyện + Tặng Quà
   const directActs = [
-    ...row1Acts.map((a) => ({ ...a, row: '1', y: 940 })),
-    { key: 'sleep', label: 'Ngủ Cùng', style: 'SECONDARY', emoji: 'pet_act_sleep', row: '2', w: '1', x: -360, y: 1460 },
+    ...row1Acts.map((a) => ({ ...a, row: '1', y: 1060 })),
+    { key: 'sleep', label: 'Ngủ Cùng', style: 'SECONDARY', emoji: 'pet_act_sleep', row: '2', w: '1', x: -480, y: 1740 },
   ];
 
   for (const act of directActs) {
     const btnId = `btn_pet_${act.key}`;
     const apiId = `api_pet_${act.key}`;
+    const condId = `cond_pet_${act.key}_ok`;
+    const yesBr = `br_pet_${act.key}_yes`;
+    const noBr = `br_pet_${act.key}_no`;
     const msgId = `msg_pet_${act.key}`;
+    const errId = `err_pet_${act.key}`;
     const resVar = `pet_${act.key}_res`;
 
     gb.advBtn(btnId, 'pet_msg_hub', btnCfg(act.label, act.style, act.emoji, act.row, act.w, 'hide', 'user'), { x: act.x, y: act.y });
@@ -339,17 +356,33 @@ export function buildPetBondCmd(geminiApiCfg = null) {
       { x: act.x, y: act.y + 150 },
     );
     gb.link(btnId, apiId);
+
+    gb.cond(condId, 'comparison', { base_value: `{${resVar}.response.success}`, target: { self: true } }, { x: act.x, y: act.y + 300 });
+    gb.link(apiId, condId);
+    gb.branch(condId, yesBr, 'comparison', { type: 'equal_to', comparison_value: 'true', ignoreCase: true }, { x: act.x - 100, y: act.y + 430 });
+    gb.elseBranch(condId, noBr, 'comparison', { x: act.x + 120, y: act.y + 430 });
+
     embedMsg(gb, msgId, {
+      action_id: 'pet_msg_hub',
       title: `{${resVar}.response.title}`,
       description: `{${resVar}.response.description}`,
       color: '#ec4899',
       target: { editId: 'pet_msg_hub' },
-    }, { x: act.x, y: act.y + 300 });
-    gb.link(apiId, msgId);
+    }, { x: act.x - 100, y: act.y + 560 });
+    gb.link(yesBr, msgId);
+
+    embedMsg(gb, errId, {
+      title: `${uidEm('ui_warn', 'su_warn')} KHÔNG THỂ TƯƠNG TÁC`,
+      description: `{${resVar}.response.message}`,
+      color: '#ef4444',
+      ephemeral: true,
+      target: { reply: true },
+    }, { x: act.x + 120, y: act.y + 560 });
+    gb.link(noBr, errId);
   }
 
-  // Row 2 Button 2: Trò Chuyện -> Modal -> prepare -> [AI Gemini -> save] / [Sample]
-  gb.advBtn('btn_pet_chat', 'pet_msg_hub', btnCfg('Trò Chuyện', 'PRIMARY', 'pet_act_chat', '2', '2', 'show', 'user'), { x: 240, y: 1460 });
+  // Row 2 Button 2: Trò Chuyện -> Modal -> Ack ngay -> prepare -> [AI Gemini -> save] / [Sample] -> Edit Ack
+  gb.advBtn('btn_pet_chat', 'pet_msg_hub', btnCfg('Trò Chuyện', 'PRIMARY', 'pet_act_chat', '2', '2', 'show', 'user'), { x: 240, y: 1740 });
   gb.modal('pet_chat_modal', {
     modalId: 'pet_chat_input',
     title: 'Trò Chuyện Cùng Linh Thú',
@@ -362,9 +395,18 @@ export function buildPetBondCmd(geminiApiCfg = null) {
     required: true,
     inputStyle: 'SHORT',
     x: 240,
-    y: 1620,
+    y: 1900,
   });
   gb.link('btn_pet_chat', 'pet_chat_modal');
+
+  embedMsg(gb, 'msg_pet_chat_thinking', {
+    editId: 'msg_pet_chat_thinking',
+    title: `${uidEm('pet_act_chat', 'su_sparkle')} Linh Thú đang lắng nghe...`,
+    description: 'Đang chuẩn bị câu trả lời cho bạn...',
+    color: '#ec4899',
+    target: { reply: true },
+  }, { x: 240, y: 2050 });
+  gb.link('pet_chat_modal', 'msg_pet_chat_thinking');
 
   apiAction(
     gb,
@@ -373,22 +415,37 @@ export function buildPetBondCmd(geminiApiCfg = null) {
     'POST',
     `${BACKEND_BASE}/api/pet/chat/prepare`,
     '{"userId":"{user_id}","message":"{pet_chat_input.msg}","username":"{user_displayName}","avatarUrl":"{user_icon}"}',
-    { x: 240, y: 1770 },
+    { x: 240, y: 2200 },
   );
-  gb.link('pet_chat_modal', 'pet_chat_prep_api');
+  gb.link('msg_pet_chat_thinking', 'pet_chat_prep_api');
 
-  gb.cond('pet_chat_ai_cond', 'comparison', { base_value: '{pet_chat_prep.response.mode}', target: { self: true } }, { x: 240, y: 1930 });
-  gb.link('pet_chat_prep_api', 'pet_chat_ai_cond');
-  gb.branch('pet_chat_ai_cond', 'pet_chat_ai_yes', 'comparison', { type: 'equal_to', comparison_value: 'ai', ignoreCase: true }, { x: 620, y: 2070 });
-  gb.elseBranch('pet_chat_ai_cond', 'pet_chat_ai_no', 'comparison', { x: -120, y: 2070 });
+  gb.cond('pet_chat_prep_ok', 'comparison', { base_value: '{pet_chat_prep.response.success}', target: { self: true } }, { x: 240, y: 2350 });
+  gb.link('pet_chat_prep_api', 'pet_chat_prep_ok');
+  gb.branch('pet_chat_prep_ok', 'pet_chat_prep_yes', 'comparison', { type: 'equal_to', comparison_value: 'true', ignoreCase: true }, { x: 240, y: 2480 });
+  gb.elseBranch('pet_chat_prep_ok', 'pet_chat_prep_no', 'comparison', { x: -440, y: 2480 });
+
+  embedMsg(gb, 'msg_pet_chat_err', {
+    action_id: 'msg_pet_chat_thinking',
+    title: `${uidEm('ui_warn', 'su_warn')} KHÔNG THỂ TRÒ CHUYỆN`,
+    description: '{pet_chat_prep.response.message}',
+    color: '#ef4444',
+    target: { editId: 'msg_pet_chat_thinking' },
+  }, { x: -440, y: 2630 });
+  gb.link('pet_chat_prep_no', 'msg_pet_chat_err');
+
+  gb.cond('pet_chat_ai_cond', 'comparison', { base_value: '{pet_chat_prep.response.mode}', target: { self: true } }, { x: 240, y: 2620 });
+  gb.link('pet_chat_prep_yes', 'pet_chat_ai_cond');
+  gb.branch('pet_chat_ai_cond', 'pet_chat_ai_yes', 'comparison', { type: 'equal_to', comparison_value: 'ai', ignoreCase: true }, { x: 620, y: 2760 });
+  gb.elseBranch('pet_chat_ai_cond', 'pet_chat_ai_no', 'comparison', { x: -120, y: 2760 });
 
   // Sample fallback branch (Phàm/Linh/Tiên hoặc hết quota AI)
   embedMsg(gb, 'msg_pet_chat_sample', {
+    action_id: 'msg_pet_chat_thinking',
     title: '{pet_chat_prep.response.title}',
     description: '{pet_chat_prep.response.description}',
     color: '#ec4899',
-    target: { reply: true },
-  }, { x: -120, y: 2220 });
+    target: { editId: 'msg_pet_chat_thinking' },
+  }, { x: -120, y: 2910 });
   gb.link('pet_chat_ai_no', 'msg_pet_chat_sample');
 
   // AI branch: dùng URL & API Key trực tiếp từ Gemini config của AI Mention
@@ -405,7 +462,7 @@ export function buildPetBondCmd(geminiApiCfg = null) {
     generationConfig: { temperature: 0.85, maxOutputTokens: 220 },
   });
 
-  apiAction(gb, 'pet_chat_gemini_api', 'pet_ai_res', 'POST', gemUrl, gemBody, { x: 620, y: 2220 }, {
+  apiAction(gb, 'pet_chat_gemini_api', 'pet_ai_res', 'POST', gemUrl, gemBody, { x: 620, y: 2910 }, {
     method: 'POST',
     url: gemUrl,
     headers: gemHeaders,
@@ -434,20 +491,21 @@ export function buildPetBondCmd(geminiApiCfg = null) {
     'POST',
     `${BACKEND_BASE}/api/pet/chat/save`,
     '{"userId":"{user_id}","userMessage":"{pet_chat_prep.response.user_message}","petReply":"{pet_ai_res.response.candidates.0.content.parts.0.text}","usedAi":true,"petId":"{pet_chat_prep.response.pet_id}","username":"{user_displayName}","avatarUrl":"{user_icon}"}',
-    { x: 620, y: 2370 },
+    { x: 620, y: 3060 },
   );
   gb.link('pet_chat_gemini_api', 'pet_chat_save_api');
 
   embedMsg(gb, 'msg_pet_chat_ai', {
+    action_id: 'msg_pet_chat_thinking',
     title: '{pet_chat_save.response.title}',
     description: '{pet_chat_save.response.description}',
     color: '#ec4899',
-    target: { reply: true },
-  }, { x: 620, y: 2520 });
+    target: { editId: 'msg_pet_chat_thinking' },
+  }, { x: 620, y: 3210 });
   gb.link('pet_chat_save_api', 'msg_pet_chat_ai');
 
-  // Row 2 Button 3: Tặng Quà -> Chọn Quà (SelectMenu) -> Modal Số Lượng -> /api/pet/gift
-  gb.advBtn('btn_pet_gift', 'pet_msg_hub', btnCfg('Tặng Quà', 'SUCCESS', 'pet_act_gift', '2', '3', 'show', 'user'), { x: 1080, y: 1460 });
+  // Row 2 Button 3: Tặng Quà -> Chọn Quà (SelectMenu) -> Modal Số Lượng -> Ack ngay -> /api/pet/gift -> Edit Ack
+  gb.advBtn('btn_pet_gift', 'pet_msg_hub', btnCfg('Tặng Quà', 'SUCCESS', 'pet_act_gift', '2', '3', 'show', 'user'), { x: 1180, y: 1740 });
   const giftLines = Object.values(PET_BOND_GIFT_CATALOG)
     .map((g) => `• ${uidEm(g.emoji_key, 'bond_gift_box')} **${g.name}:** ${g.desc}`)
     .join('\n');
@@ -456,7 +514,7 @@ export function buildPetBondCmd(geminiApiCfg = null) {
     description: `Chọn 1 vật phẩm ở menu bên dưới rồi nhập số lượng muốn tặng:\n\n${giftLines}`,
     color: '#f59e0b',
     target: { reply: true },
-  }, { x: 1080, y: 1620 });
+  }, { x: 1180, y: 1900 });
   gb.link('btn_pet_gift', 'msg_pet_gift_pick');
 
   const giftOptions = Object.values(PET_BOND_GIFT_CATALOG).map((g) => ({
@@ -472,7 +530,7 @@ export function buildPetBondCmd(geminiApiCfg = null) {
     row: '1',
     weight: '1',
     showReplies: 'show',
-  }, { x: 1080, y: 1770 });
+  }, { x: 1180, y: 2050 });
 
   gb.modal('pet_gift_qty_modal', {
     modalId: 'pet_gift_qty',
@@ -485,10 +543,19 @@ export function buildPetBondCmd(geminiApiCfg = null) {
     maxLength: '4',
     required: true,
     inputStyle: 'SHORT',
-    x: 1080,
-    y: 1930,
+    x: 1180,
+    y: 2210,
   });
   gb.link('sel_pet_gift', 'pet_gift_qty_modal');
+
+  embedMsg(gb, 'msg_pet_gift_thinking', {
+    editId: 'msg_pet_gift_thinking',
+    title: `${uidEm('pet_act_gift', 'bond_gift_box')} Đang gửi quà cho Linh Thú...`,
+    description: 'Đang xử lý vật phẩm tặng...',
+    color: '#f59e0b',
+    target: { reply: true },
+  }, { x: 1180, y: 2360 });
+  gb.link('pet_gift_qty_modal', 'msg_pet_gift_thinking');
 
   apiAction(
     gb,
@@ -497,42 +564,185 @@ export function buildPetBondCmd(geminiApiCfg = null) {
     'POST',
     `${BACKEND_BASE}/api/pet/gift`,
     '{"userId":"{user_id}","itemId":"{picked_pet_gift}","quantity":"{pet_gift_qty.qty}","username":"{user_displayName}","avatarUrl":"{user_icon}"}',
-    { x: 1080, y: 2090 },
+    { x: 1180, y: 2510 },
   );
-  gb.link('pet_gift_qty_modal', 'pet_gift_api');
+  gb.link('msg_pet_gift_thinking', 'pet_gift_api');
 
-  gb.cond('pet_gift_ok_cond', 'comparison', { base_value: '{pet_gift_res.response.success}', target: { self: true } }, { x: 1080, y: 2240 });
+  gb.cond('pet_gift_ok_cond', 'comparison', { base_value: '{pet_gift_res.response.success}', target: { self: true } }, { x: 1180, y: 2660 });
   gb.link('pet_gift_api', 'pet_gift_ok_cond');
-  gb.branch('pet_gift_ok_cond', 'pet_gift_ok_yes', 'comparison', { type: 'equal_to', comparison_value: 'true', ignoreCase: true }, { x: 900, y: 2380 });
-  gb.elseBranch('pet_gift_ok_cond', 'pet_gift_ok_no', 'comparison', { x: 1260, y: 2380 });
+  gb.branch('pet_gift_ok_cond', 'pet_gift_ok_yes', 'comparison', { type: 'equal_to', comparison_value: 'true', ignoreCase: true }, { x: 980, y: 2800 });
+  gb.elseBranch('pet_gift_ok_cond', 'pet_gift_ok_no', 'comparison', { x: 1380, y: 2800 });
 
   embedMsg(gb, 'msg_pet_gift_ok', {
+    action_id: 'msg_pet_gift_thinking',
     title: '{pet_gift_res.response.title}',
     description: '{pet_gift_res.response.description}',
     color: '#10b981',
-    target: { reply: true },
-  }, { x: 900, y: 2530 });
+    target: { editId: 'msg_pet_gift_thinking' },
+  }, { x: 980, y: 2950 });
   gb.link('pet_gift_ok_yes', 'msg_pet_gift_ok');
 
   embedMsg(gb, 'msg_pet_gift_err', {
+    action_id: 'msg_pet_gift_thinking',
     title: `${uidEm('su_warn', 'ui_warn')} KHÔNG THỂ TẶNG QUÀ`,
     description: '{pet_gift_res.response.message}',
     color: '#ef4444',
-    target: { reply: true },
-  }, { x: 1260, y: 2530 });
+    target: { editId: 'msg_pet_gift_thinking' },
+  }, { x: 1380, y: 2950 });
   gb.link('pet_gift_ok_no', 'msg_pet_gift_err');
+
+  return [...gb.nodes, ...gb.edges];
+}
+
+// ============================================================================
+// 1B. /frames [NEW] — Xem Toàn Bộ Khung Avatar & Ảnh Nền + Trang Bị Bằng ID
+// ============================================================================
+export function buildFramesCmd() {
+  const gb = new V18BGraphBuilder();
+  gb.rootSlash('frames', 'Xem toàn bộ Khung Avatar & Ảnh Nền hiện có (kèm mã ID trang bị bằng /equip)', { ephemeral: false });
+  gb.errorHandlerWait();
+  gb.option('loai', 'string', 'Nhóm muốn xem (owned / backgrounds / shop_frames / bond_frames)', {
+    required: false,
+    choices: ['owned', 'backgrounds', 'shop_frames', 'bond_frames'],
+    x: 420,
+    y: 0,
+  });
+  gb.option('trang', 'string', 'Số trang (1..3)', { required: false, x: 700, y: 0 });
+
+  apiAction(
+    gb,
+    'frames_init_api',
+    'frames_res',
+    'GET',
+    `${BACKEND_BASE}/api/frames/{user_id}?tab={option_loai}&page={option_trang}&username={user_displayName}&avatar={user_icon}`,
+    '',
+    { x: 0, y: 240 },
+  );
+  gb.link('root', 'frames_init_api');
+
+  const noAckBr = attachUpdateAckBranch(gb, 'fr', 'frames_init_api', 'frames_res', { x: 0, y: 400 });
+
+  embedMsg(gb, 'frames_msg_0', {
+    editId: 'frames_msg_0',
+    title: '{frames_res.response.title}',
+    description: '{frames_res.response.description}',
+    color: '#a855f7',
+    target: { reply: true },
+  }, { x: 0, y: 740 });
+  gb.link(noAckBr, 'frames_msg_0');
+
+  const tabs = [
+    { key: 'owned', label: 'Sở Hữu', style: 'SUCCESS', emoji: 'su_sparkle', tab: 'owned', page: 1, row: '1', w: '1', x: -840, y: 940 },
+    { key: 'bg1', label: 'Ảnh Nền 1/2', style: 'PRIMARY', emoji: 'su_pin_sigil', tab: 'backgrounds', page: 1, row: '1', w: '2', x: -420, y: 940 },
+    { key: 'bg2', label: 'Ảnh Nền 2/2', style: 'SECONDARY', emoji: 'su_pin_sigil', tab: 'backgrounds', page: 2, row: '1', w: '3', x: 0, y: 940 },
+    { key: 'sh1', label: 'Viền Shop 1/2', style: 'PRIMARY', emoji: 'frame_unlock_token', tab: 'shop_frames', page: 1, row: '1', w: '4', x: 420, y: 940 },
+    { key: 'sh2', label: 'Viền Shop 2/2', style: 'SECONDARY', emoji: 'frame_unlock_token', tab: 'shop_frames', page: 2, row: '1', w: '5', x: 840, y: 940 },
+    { key: 'bd1', label: 'Chân Thần 1/3', style: 'PRIMARY', emoji: 'bond_tier_max', tab: 'bond_frames', page: 1, row: '2', w: '1', x: -640, y: 1500 },
+    { key: 'bd2', label: 'Chân Thần 2/3', style: 'SECONDARY', emoji: 'bond_tier_max', tab: 'bond_frames', page: 2, row: '2', w: '2', x: -200, y: 1500 },
+    { key: 'bd3', label: 'Chân Thần 3/3', style: 'SECONDARY', emoji: 'bond_tier_max', tab: 'bond_frames', page: 3, row: '2', w: '3', x: 240, y: 1500 },
+  ];
+
+  for (const t of tabs) {
+    const btnId = `btn_fr_${t.key}`;
+    const apiId = `api_fr_${t.key}`;
+    const msgId = `msg_fr_${t.key}`;
+    const rVar = `fr_${t.key}_res`;
+
+    gb.advBtn(btnId, 'frames_msg_0', btnCfg(t.label, t.style, t.emoji, t.row, t.w, 'hide', 'user'), { x: t.x, y: t.y });
+    apiAction(
+      gb,
+      apiId,
+      rVar,
+      'GET',
+      `${BACKEND_BASE}/api/frames/{user_id}?tab=${t.tab}&page=${t.page}&username={user_displayName}&avatar={user_icon}`,
+      '',
+      { x: t.x, y: t.y + 150 },
+    );
+    gb.link(btnId, apiId);
+    embedMsg(gb, msgId, {
+      action_id: 'frames_msg_0',
+      title: `{${rVar}.response.title}`,
+      description: `{${rVar}.response.description}`,
+      color: '#a855f7',
+      target: { editId: 'frames_msg_0' },
+    }, { x: t.x, y: t.y + 300 });
+    gb.link(apiId, msgId);
+  }
+
+  // Row 2 Button 4: Trang Bị Bằng ID -> Modal -> Ack -> POST /api/equip -> Edit Ack
+  gb.advBtn('btn_fr_equip', 'frames_msg_0', btnCfg('Trang Bị Bằng ID', 'SUCCESS', 'su_crossed_swords', '2', '4', 'show', 'user'), { x: 760, y: 1500 });
+  gb.modal('frames_equip_modal', {
+    modalId: 'frames_equip_in',
+    title: 'Trang Bị Khung / Ảnh Nền',
+    label: 'Dán Mã ID (từ bảng /frames)',
+    variable: 'ma_id',
+    placeholder: 'VD: frame_bond_cuu_vi_hong_ho hoặc bg_12_kitsune_shrine.png',
+    defaultValue: '',
+    minLength: '2',
+    maxLength: '100',
+    required: true,
+    inputStyle: 'SHORT',
+    x: 760,
+    y: 1650,
+  });
+  gb.link('btn_fr_equip', 'frames_equip_modal');
+
+  embedMsg(gb, 'frames_equip_thinking', {
+    editId: 'frames_equip_thinking',
+    title: `${uidEm('su_crossed_swords', 'su_sparkle')} Đang trang bị...`,
+    description: 'Đang cập nhật `{frames_equip_in.ma_id}`...',
+    color: '#3b82f6',
+    target: { reply: true },
+  }, { x: 760, y: 1800 });
+  gb.link('frames_equip_modal', 'frames_equip_thinking');
+
+  apiAction(
+    gb,
+    'frames_equip_api',
+    'frames_eq_res',
+    'POST',
+    `${BACKEND_BASE}/api/equip`,
+    '{"userId":"{user_id}","targetId":"{frames_equip_in.ma_id}"}',
+    { x: 760, y: 1950 },
+  );
+  gb.link('frames_equip_thinking', 'frames_equip_api');
+
+  gb.cond('frames_eq_ok_cond', 'comparison', { base_value: '{frames_eq_res.response.success}', target: { self: true } }, { x: 760, y: 2100 });
+  gb.link('frames_equip_api', 'frames_eq_ok_cond');
+  gb.branch('frames_eq_ok_cond', 'frames_eq_yes', 'comparison', { type: 'equal_to', comparison_value: 'true', ignoreCase: true }, { x: 600, y: 2230 });
+  gb.elseBranch('frames_eq_ok_cond', 'frames_eq_no', 'comparison', { x: 920, y: 2230 });
+
+  embedMsg(gb, 'frames_eq_ok_msg', {
+    action_id: 'frames_equip_thinking',
+    title: `${uidEm('frame_unlock_token', 'su_sparkle')} TRANG BỊ THÀNH CÔNG`,
+    description: '{frames_eq_res.response.message}',
+    color: '#10b981',
+    target: { editId: 'frames_equip_thinking' },
+  }, { x: 600, y: 2360 });
+  gb.link('frames_eq_yes', 'frames_eq_ok_msg');
+
+  embedMsg(gb, 'frames_eq_err_msg', {
+    action_id: 'frames_equip_thinking',
+    title: `${uidEm('ui_warn', 'su_warn')} KHÔNG THỂ TRANG BỊ`,
+    description: '{frames_eq_res.response.message}',
+    color: '#ef4444',
+    target: { editId: 'frames_equip_thinking' },
+  }, { x: 920, y: 2360 });
+  gb.link('frames_eq_no', 'frames_eq_err_msg');
 
   return [...gb.nodes, ...gb.edges];
 }
 
 function updateAiPromptV18B(oldPrompt) {
   let text = String(oldPrompt || '');
-  text = text.replace(/v1\.8A/g, 'v1.8B');
+  text = text.replace(/v1\.8A/g, 'v1.8');
   if (!text.includes('Thiện Cảm Linh Thú')) {
     text = text.replace(
       '/shop, /shop_dacbiet, /exchange hỗ trợ Modal nhập số lượng trực tiếp (tới 50×/lần).',
-      '/shop, /shop_dacbiet, /exchange hỗ trợ Modal nhập số lượng trực tiếp (tới 50×/lần). Mới Ver 1.8B: /pet là hub Thiện Cảm & Tâm Tình AI với Linh Thú (lệnh chọn role Pet đổi tên thành /pet_role) gồm 5 thang bậc (3/5/7/8/10), tối đa +40% Lực Pet, +30% EXP /upgrade, +15% Sống /explorer, +50% EXP Tu Sĩ, +15% LT toàn nguồn (trừ minigames/tách/đổi), Tự Thu Hoạch Farm (Bậc 5-10), Quà Đồng Hành (Bậc 4+), và 41 Khung Avatar Chân Thần độc quyền (+50% LT Điểm danh/Nghề & +50% EXP Chat/Voice).',
+      '/shop, /shop_dacbiet, /exchange hỗ trợ Modal nhập số lượng trực tiếp (tới 50×/lần). Mới Ver 1.8: /pet là hub Thiện Cảm & Tâm Tình AI với Linh Thú (lệnh chọn role Pet đổi tên thành /pet_role) gồm 5 thang bậc (3/5/7/8/10), tối đa +40% Lực Pet, +30% EXP /upgrade, +15% Sống /explorer, +50% EXP Tu Sĩ, +15% LT toàn nguồn (trừ minigames/tách/đổi), Tự Thu Hoạch Farm (Bậc 5-10), Quà Đồng Hành (Bậc 4+), và 40 Khung Avatar Chân Thần độc quyền (+50% LT Điểm danh/Nghề & +50% EXP Chat/Voice). Dùng /frames để xem toàn bộ Khung Avatar & Ảnh Nền kèm ID trang bị qua /equip.',
     );
+  } else if (!text.includes('/frames')) {
+    text += ' Dùng /frames để xem toàn bộ Khung Avatar & Ảnh Nền hiện có kèm mã ID trang bị qua /equip.';
   }
   return text;
 }
@@ -606,11 +816,11 @@ async function main() {
   console.log(`============================================================\n`);
 
   if (dryRun) {
-    const els = buildPetBondCmd(null);
-    validateTreeStrict(els, 'pet');
-    const json = JSON.stringify(els);
-    const comp = LZString.compressToBase64(json);
-    console.log(`[DRY-RUN OK] /pet: ${els.length} els, ${(json.length / 1024).toFixed(1)} KB -> ${(comp.length / 1024).toFixed(1)} KB LZ`);
+    const elsPet = buildPetBondCmd(null);
+    validateTreeStrict(elsPet, 'pet');
+    const elsFrames = buildFramesCmd();
+    validateTreeStrict(elsFrames, 'frames');
+    console.log(`[DRY-RUN OK] /pet: ${elsPet.length} els | /frames: ${elsFrames.length} els`);
     return;
   }
 
@@ -650,6 +860,13 @@ async function main() {
     const els = buildPetBondCmd(gemCfg);
     validateTreeStrict(els, 'pet');
     specs.push({ name: 'pet', kind: 'slash', groupId: PROFILE_GROUP_ID, enabled: true, elements: els });
+  }
+
+  // 2B. /frames [NEW — Khung Avatar & Ảnh Nền]
+  if (shouldRun('frames')) {
+    const els = buildFramesCmd();
+    validateTreeStrict(els, 'frames');
+    specs.push({ name: 'frames', kind: 'slash', groupId: PROFILE_GROUP_ID, enabled: true, elements: els });
   }
 
   // 3. AI Mention [PATCH Ver 1.8B]

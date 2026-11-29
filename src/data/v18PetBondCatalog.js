@@ -112,7 +112,7 @@ export const PET_BOND_GIFT_CATALOG = {
     capped: true,
     storage: 'user_farm_essence',
     emoji_key: 'farm_essence',
-    desc: '+2 Thiện Cảm/quả (tính vào trần +200/ngày)',
+    desc: '+2 Thiện Cảm/quả',
   },
   red_gold_crystals: {
     item_id: 'red_gold_crystals',
@@ -121,7 +121,7 @@ export const PET_BOND_GIFT_CATALOG = {
     capped: true,
     storage: 'user_tt',
     emoji_key: 'red_gold_crystal',
-    desc: '+25 Thiện Cảm/viên (tính vào trần +200/ngày)',
+    desc: '+25 Thiện Cảm/viên',
   },
   pill_ess_1: {
     item_id: 'pill_ess_1',
@@ -130,7 +130,7 @@ export const PET_BOND_GIFT_CATALOG = {
     capped: true,
     storage: 'user_inventory',
     emoji_key: 'pill_ess_1',
-    desc: '+45 Thiện Cảm/viên (tính vào trần +200/ngày)',
+    desc: '+45 Thiện Cảm/viên',
   },
   pill_ess_2: {
     item_id: 'pill_ess_2',
@@ -139,7 +139,7 @@ export const PET_BOND_GIFT_CATALOG = {
     capped: true,
     storage: 'user_inventory',
     emoji_key: 'pill_ess_2',
-    desc: '+100 Thiện Cảm/viên (tính vào trần +200/ngày)',
+    desc: '+100 Thiện Cảm/viên',
   },
   chaos_essence_shard: {
     item_id: 'chaos_essence_shard',
@@ -148,7 +148,7 @@ export const PET_BOND_GIFT_CATALOG = {
     capped: false,
     storage: 'user_inventory',
     emoji_key: 'chaos_essence_shard',
-    desc: '+350 Thiện Cảm/mảnh (KHÔNG giới hạn ngày)',
+    desc: '+350 Thiện Cảm/mảnh',
   },
   evo_crystal: {
     item_id: 'evo_crystal',
@@ -157,7 +157,7 @@ export const PET_BOND_GIFT_CATALOG = {
     capped: false,
     storage: 'user_inventory',
     emoji_key: 'evo_crystal',
-    desc: '+1.800 Thiện Cảm/viên (KHÔNG giới hạn ngày)',
+    desc: '+1.800 Thiện Cảm/viên',
   },
 };
 

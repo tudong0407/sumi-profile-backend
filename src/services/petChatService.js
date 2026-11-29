@@ -30,7 +30,8 @@ import {
 import {
   __getMemBondStore,
   isPetBondTestMode,
-  getPetBondHub,
+  fetchUserAndActivePet,
+  buildHubResponsePayload,
   maybeUnlockBondFrameForPet,
 } from './petBondService.js';
 
@@ -81,21 +82,22 @@ async function appendChatTurns(userId, petId, userMessage, petReply, mode = 'sam
     await db.from('pet_chat_history').insert(rows);
   }
 
-  // Giữ tối đa 10 dòng mới nhất (5 cặp hỏi-đáp) cho mỗi pet
-  const { data: allRows } = await db
+  // Tỉa dòng cũ vượt quá 10 ở hậu cảnh để không làm chậm lượt trả lời
+  db
     .from('pet_chat_history')
     .select('id')
     .eq('user_id', userId)
     .eq('pet_id', Number(petId))
-    .order('created_at', { ascending: false });
-
-  if (allRows && allRows.length > PET_CHAT_HISTORY_MAX_ROWS) {
-    const deleteIds = allRows.slice(PET_CHAT_HISTORY_MAX_ROWS).map((r) => r.id);
-    if (deleteIds.length > 0) {
-      await db.from('pet_chat_history').delete().in('id', deleteIds);
-    }
-  }
-  return fetchRecentHistory(userId, petId, PET_CHAT_HISTORY_MAX_ROWS);
+    .order('created_at', { ascending: false })
+    .then(({ data: allRows }) => {
+      if (allRows && allRows.length > PET_CHAT_HISTORY_MAX_ROWS) {
+        const deleteIds = allRows.slice(PET_CHAT_HISTORY_MAX_ROWS).map((r) => r.id);
+        if (deleteIds.length > 0) {
+          db.from('pet_chat_history').delete().in('id', deleteIds).then(() => {}, () => {});
+        }
+      }
+    }, () => {});
+  return rows;
 }
 
 export function buildPetAiSystemPrompt({ user, pet, bond }) {
@@ -160,29 +162,7 @@ export async function preparePetAiChat(userId, rawUserMessage = '', opts = {}) {
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
 
   const db = getActiveSupabase();
-  let user = null;
-  let pet = null;
-  if (!db) {
-    const store = __getMemBondStore();
-    user = store.users.get(cleanId) || null;
-    const pets = store.pets.get(cleanId) || [];
-    pet = pets.find((p) => p.is_active) || pets[0] || null;
-  } else {
-    const initRes = await ensureUserInitialized(cleanId, {
-      username: pickCleanDisplayValue(opts.username, opts.fallbackUsername),
-      avatarUrl: pickCleanDisplayValue(opts.avatarUrl),
-    });
-    user = initRes.user;
-    const { data: p } = await db
-      .from('user_pets')
-      .select('*')
-      .eq('user_id', cleanId)
-      .order('is_active', { ascending: false })
-      .order('pet_id', { ascending: true })
-      .limit(1)
-      .maybeSingle();
-    pet = p || null;
-  }
+  const { user, pet } = await fetchUserAndActivePet(cleanId, { ...opts, includeInventory: false });
 
   if (!user) return { success: false, status: 404, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ.' };
   if (!pet) return { success: false, status: 200, has_pet: false, error: 'NO_ACTIVE_PET', message: 'Bạn chưa có Linh Thú nào để trò chuyện!' };
@@ -218,12 +198,19 @@ export async function preparePetAiChat(userId, rawUserMessage = '', opts = {}) {
   });
 
   if (mode === 'sample') {
-    await appendChatTurns(cleanId, pet.pet_id, userMessage, fallbackDialogue.formatted, 'sample', now);
-    // Cộng điểm interact nếu còn lượt & hết hồi chiêu
-    const interactBonus = await maybeAwardChatInteractPoints({ db, cleanId, user, pet, now });
-    const hub = await getPetBondHub(cleanId, { ...opts, now });
+    const [, interactBonus] = await Promise.all([
+      appendChatTurns(cleanId, pet.pet_id, userMessage, fallbackDialogue.formatted, 'sample', now),
+      maybeAwardChatInteractPoints({ db, cleanId, user, pet, now }),
+    ]);
+    const hub = buildHubResponsePayload({
+      user,
+      pet,
+      dialogueObj: fallbackDialogue,
+      gainedPoints: interactBonus.gainedPoints,
+      now,
+    });
     const aiQuotaNote = aiLimit > 0
-      ? ` *(đã dùng hết **${aiUsedToday}/${aiLimit}** lượt AI hôm nay — chuyển dùng kho thoại)*`
+      ? ` *(hết **${aiUsedToday}/${aiLimit}** lượt AI hôm nay)*`
       : '';
     const replyBlock = [
       `${em('pet_act_chat', em('su_sparkle'))} **Bạn:** "${userMessage}"${aiQuotaNote}`,
@@ -324,31 +311,10 @@ export async function savePetAiChatReply(userId, payload = {}, opts = {}) {
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
 
   const db = getActiveSupabase();
-  let user = null;
-  let pet = null;
-  if (!db) {
-    const store = __getMemBondStore();
-    user = store.users.get(cleanId) || null;
-    const pets = store.pets.get(cleanId) || [];
-    pet = payload.petId
-      ? (pets.find((p) => Number(p.pet_id) === Number(payload.petId)) || pets.find((p) => p.is_active) || pets[0])
-      : (pets.find((p) => p.is_active) || pets[0] || null);
-  } else {
-    const initRes = await ensureUserInitialized(cleanId, {
-      username: pickCleanDisplayValue(opts.username, opts.fallbackUsername),
-      avatarUrl: pickCleanDisplayValue(opts.avatarUrl),
-    });
-    user = initRes.user;
-    const { data: p } = await db
-      .from('user_pets')
-      .select('*')
-      .eq('user_id', cleanId)
-      .order('is_active', { ascending: false })
-      .order('pet_id', { ascending: true })
-      .limit(1)
-      .maybeSingle();
-    pet = p || null;
-  }
+  const { user, pets } = await fetchUserAndActivePet(cleanId, { ...opts, includeInventory: false });
+  const pet = payload.petId
+    ? ((pets || []).find((p) => Number(p.pet_id) === Number(payload.petId)) || (pets || []).find((p) => p.is_active) || (pets || [])[0] || null)
+    : ((pets || []).find((p) => p.is_active) || (pets || [])[0] || null);
 
   if (!user || !pet) {
     return { success: false, status: 200, error: 'NO_ACTIVE_PET', message: 'Không tìm thấy Linh Thú đang xuất trận.' };
@@ -391,9 +357,16 @@ export async function savePetAiChatReply(userId, payload = {}, opts = {}) {
     }
   }
 
-  const history = await appendChatTurns(cleanId, pet.pet_id, userMessage, rawReply, usedAi ? 'ai' : 'sample', now);
-  const interactBonus = await maybeAwardChatInteractPoints({ db, cleanId, user, pet, now });
-  const hub = await getPetBondHub(cleanId, { ...opts, now });
+  const [history, interactBonus] = await Promise.all([
+    appendChatTurns(cleanId, pet.pet_id, userMessage, rawReply, usedAi ? 'ai' : 'sample', now),
+    maybeAwardChatInteractPoints({ db, cleanId, user, pet, now }),
+  ]);
+  const hub = buildHubResponsePayload({
+    user,
+    pet,
+    gainedPoints: interactBonus.gainedPoints,
+    now,
+  });
 
   const chatIcon = em('pet_act_chat', em('su_sparkle'));
   const aiRemaining = aiLimit === Infinity ? 9999 : Math.max(0, aiLimit - aiUsedToday);

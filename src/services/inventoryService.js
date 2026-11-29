@@ -24,7 +24,9 @@ import {
   SHOP_CONSUMABLES,
   SPECIAL_CONSUMABLES,
   MARRY_RING_BY_ID,
+  AVATAR_FRAMES,
   AVATAR_FRAME_BY_ID,
+  computeCosmeticBuffTotals,
   FUYUMI_USER_ID,
   MYTHIC_UNIQUE_ITEM_IDS,
   DOMAIN_BY_ID,
@@ -1015,8 +1017,9 @@ function findBackgroundMatch(rawQuery) {
 function findFrameKeyMatch(rawQuery) {
   const normQ = normalizeTargetText(rawQuery);
   if (!normQ) return null;
+  if (normQ === 'celestial_fox_gold' || normQ === 'frame_celestial_fox_gold') return 'celestial_fox_gold';
+  if (AVATAR_FRAME_BY_ID[normQ]) return normQ;
   const candidate = normQ.replace(/^frame_/, '');
-  if (candidate === 'celestial_fox_gold') return 'celestial_fox_gold';
   if (AVATAR_FRAME_BY_ID[candidate]) return candidate;
   const byName = Object.entries(AVATAR_FRAME_BY_ID).find(([, meta]) => normalizeTargetText(meta.name) === normQ);
   return byName ? byName[0] : null;
@@ -3422,4 +3425,235 @@ export async function enchantTarget(userId, rawTypeOrPayload, rawTargetArg = '',
       message,
     };
   });
+}
+
+function resolveFramesTab(rawTab) {
+  const t = String(rawTab || '').trim().toLowerCase();
+  if (!t || t === 'owned' || t === 'so_huu' || t === 'sohuu' || t === 'all') return 'owned';
+  if (t === 'bg' || t === 'bgs' || t === 'background' || t === 'backgrounds' || t === 'anh_nen' || t === 'anhnen') return 'backgrounds';
+  if (t === 'shop' || t === 'shop_frame' || t === 'shop_frames' || t === 'vien_shop' || t === 'frames') return 'shop_frames';
+  if (t === 'bond' || t === 'bond_frame' || t === 'bond_frames' || t === 'chan_than' || t === 'chanthan' || t === 'vien_chan_than') return 'bond_frames';
+  return 'owned';
+}
+
+function getCosmeticBuffTag(item) {
+  if (!item) return '';
+  if (item.is_bond_exclusive) return '+50% LT & EXP';
+  const rk = String(item.rarity_key || '').toLowerCase();
+  const map = { common: '+2% EXP & LT', rare: '+4% EXP & LT', epic: '+7% EXP & LT', mythic: '+10% EXP & LT' };
+  return Number(item.price || 0) > 0 ? (map[rk] || '') : 'Mặc định';
+}
+
+/**
+ * Lệnh /frames — Hiển thị toàn bộ Background & Khung Viền Avatar (đang sở hữu, ảnh nền, viền shop, viền Chân Thần)
+ * kèm mã ID để trang bị qua /equip hoặc nút Trang Bị Nhanh.
+ */
+export async function getFramesOverview(userId, options = {}) {
+  const cleanId = sanitizeUserId(userId);
+  if (!cleanId) {
+    return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
+  }
+  if (!supabase) {
+    return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
+  }
+
+  const tab = resolveFramesTab(options.tab || options.loai || 'owned');
+  const reqPage = Math.max(1, Math.floor(Number(options.page || options.trang || 1) || 1));
+
+  const [userRes, frameRes, invRes] = await Promise.all([
+    supabase
+      .from('users')
+      .select('user_id, username, avatar_frame, background_url')
+      .eq('user_id', cleanId)
+      .maybeSingle(),
+    supabase
+      .from('user_frames')
+      .select('frame_id')
+      .eq('user_id', cleanId),
+    supabase
+      .from('user_inventory')
+      .select('item_id, item_category, quantity')
+      .eq('user_id', cleanId)
+      .gt('quantity', 0),
+  ]);
+
+  let user = userRes?.data || null;
+  if (!user) {
+    const initRes = await ensureUserInitialized(cleanId, {
+      username: pickCleanDisplayValue(options.username, options.fallbackUsername),
+      avatarUrl: pickCleanDisplayValue(options.avatarUrl),
+    });
+    user = initRes?.user || null;
+  }
+  if (!user) {
+    return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ.' };
+  }
+
+  const displayName = pickCleanDisplayValue(options.username, options.fallbackUsername, user.username) || 'Tu Sĩ';
+  const equippedFrameId = String(user.avatar_frame || 'default').trim() || 'default';
+  const equippedBgRaw = String(user.background_url || 'default_background.png').trim() || 'default_background.png';
+  const matchedEquippedBg = findBackgroundMatch(equippedBgRaw);
+  const equippedBgId = matchedEquippedBg?.bg_id || equippedBgRaw;
+
+  const isOwner = cleanId === FUYUMI_USER_ID;
+  const LEGACY_GRANTED_FRAMES = new Set(['frame_royal_legacy', 'jade_lotus', 'amethyst_celestial', 'crimson_phoenix', 'frost_crystal']);
+  const ownedFrameSet = new Set(['default']);
+  if (isOwner) ownedFrameSet.add('celestial_fox_gold');
+
+  for (const r of (frameRes?.data || [])) {
+    if (r?.frame_id) ownedFrameSet.add(String(r.frame_id).trim());
+  }
+  if (equippedFrameId && AVATAR_FRAME_BY_ID[equippedFrameId]) {
+    ownedFrameSet.add(equippedFrameId);
+  }
+
+  const ownedBgSet = new Set(['default_background.png']);
+  let hasLegacyToken = false;
+  for (const inv of (invRes?.data || [])) {
+    const itemId = String(inv?.item_id || '').trim();
+    if (!itemId) continue;
+    if (BACKGROUND_BY_ID[itemId]) ownedBgSet.add(itemId);
+    if (itemId === 'frame_unlock_token') hasLegacyToken = true;
+    if (itemId.startsWith('frame_')) {
+      const stripped = itemId.slice(6);
+      if (AVATAR_FRAME_BY_ID[itemId]) ownedFrameSet.add(itemId);
+      else if (AVATAR_FRAME_BY_ID[stripped]) ownedFrameSet.add(stripped);
+    }
+  }
+  if (hasLegacyToken) {
+    for (const lf of LEGACY_GRANTED_FRAMES) ownedFrameSet.add(lf);
+  }
+  if (matchedEquippedBg?.bg_id) ownedBgSet.add(matchedEquippedBg.bg_id);
+
+  // Phân loại danh sách public/user-visible
+  const shopFrames = AVATAR_FRAMES.filter((f) => !f.is_bond_exclusive);
+  if (isOwner) {
+    shopFrames.splice(1, 0, {
+      frame_id: 'celestial_fox_gold',
+      name: 'Cửu Vĩ Hoàng Kim',
+      rarity: 'Thần Thoại',
+      rarity_key: 'mythic',
+      price: 0,
+    });
+  }
+  const bondFrames = AVATAR_FRAMES.filter(
+    (f) => f.is_bond_exclusive && (f.pet_type !== 'cuu_vi_hong_ho' || isOwner || ownedFrameSet.has(f.frame_id)),
+  );
+  const allBackgrounds = [...BACKGROUND_CATALOG];
+
+  const buffTotals = computeCosmeticBuffTotals(equippedFrameId, equippedBgRaw);
+  const headerLines = [
+    `• **Đang đeo:** ${em('frame_unlock_token', em('su_sparkle'))} **${buffTotals.frameName}** (\`${equippedFrameId}\`) • ${em('su_pin_sigil')} **${buffTotals.bgName}** (\`${equippedBgId}\`)`,
+    `• **Buff Hiện Tại:** \`+${buffTotals.totalExpPct}% EXP\` • \`+${buffTotals.totalLtPct}% LT\`${buffTotals.bondFrameDailyJobLtPct > 0 ? ` • \`+${buffTotals.bondFrameDailyJobLtPct}% LT Điểm danh/Nghề\`` : ''}`,
+    `• **Cách trang bị:** Bấm **[Trang Bị Nhanh]** bên dưới hoặc gõ \`/equip ma_id:<ID>\``,
+  ];
+
+  const ownedFramesList = shopFrames
+    .concat(bondFrames)
+    .filter((f) => ownedFrameSet.has(f.frame_id) || f.frame_id === equippedFrameId);
+  const ownedBgsList = allBackgrounds.filter((b) => ownedBgSet.has(b.bg_id) || b.bg_id === equippedBgId);
+
+  let sectionTitle = '';
+  let bodyLines = [];
+  let page = 1;
+  let totalPages = 1;
+
+  if (tab === 'owned') {
+    sectionTitle = `KHO SỞ HỮU (${ownedFramesList.length} Khung • ${ownedBgsList.length} Ảnh Nền)`;
+    const combinedRows = [
+      ...ownedFramesList.map((f) => ({ kind: 'frame', item: f })),
+      ...ownedBgsList.map((b) => ({ kind: 'bg', item: b })),
+    ];
+    const paged = paginateFormattedLines(combinedRows, ({ kind, item }) => {
+      if (kind === 'frame') {
+        const activeTag = item.frame_id === equippedFrameId ? ` ${uiEm('ui_check')} **Đang đeo**` : '';
+        const buffTag = getCosmeticBuffTag(item);
+        const tEm = item.is_bond_exclusive ? tierEmoji('supreme') : tierEmoji(item.rarity_key || 'common');
+        return `• ${tEm} **${item.name}**${activeTag} *(Khung • ${buffTag})*\n\u00A0\u00A0↳ ID: \`${item.frame_id}\``;
+      }
+      const activeTag = item.bg_id === equippedBgId ? ` ${uiEm('ui_check')} **Đang đeo**` : '';
+      const buffTag = getCosmeticBuffTag(item);
+      return `• ${tierEmoji(item.rarity_key || 'common')} **${item.name}**${activeTag} *(Nền • ${buffTag})*\n\u00A0\u00A0↳ ID: \`${item.bg_id}\``;
+    }, { page: reqPage, pageSize: 16, maxChars: 3100 });
+    page = paged.page;
+    totalPages = paged.totalPages;
+    if (totalPages > 1) sectionTitle += ` • Trang ${page}/${totalPages}`;
+    bodyLines = paged.lines;
+  } else if (tab === 'backgrounds') {
+    const paged = paginateFormattedLines(allBackgrounds, (b) => {
+      const isEquipped = b.bg_id === equippedBgId;
+      const isOwned = ownedBgSet.has(b.bg_id) || isEquipped;
+      const stIcon = isEquipped ? uiEm('ui_check') : isOwned ? em('su_sparkle') : uiEm('ui_lock');
+      const priceNote = isEquipped ? '**Đang đeo**' : isOwned ? 'Đã sở hữu' : `${Number(b.price || 0).toLocaleString('vi-VN')} LT`;
+      return `• ${stIcon} ${tierEmoji(b.rarity_key || 'common')} **${b.name}** (${priceNote} • ${getCosmeticBuffTag(b)})\n\u00A0\u00A0↳ ID: \`${b.bg_id}\``;
+    }, { page: reqPage, pageSize: 15, maxChars: 3100 });
+    page = paged.page;
+    totalPages = paged.totalPages;
+    sectionTitle = `KHO ẢNH NỀN (${ownedBgSet.size}/${allBackgrounds.length} đã mở • Trang ${page}/${totalPages})`;
+    bodyLines = paged.lines;
+  } else if (tab === 'shop_frames') {
+    const paged = paginateFormattedLines(shopFrames, (f) => {
+      const isEquipped = f.frame_id === equippedFrameId;
+      const isOwned = ownedFrameSet.has(f.frame_id) || isEquipped;
+      const stIcon = isEquipped ? uiEm('ui_check') : isOwned ? em('su_sparkle') : uiEm('ui_lock');
+      const priceNote = isEquipped
+        ? '**Đang đeo**'
+        : isOwned
+          ? 'Đã sở hữu'
+          : `${Number(f.price || 0).toLocaleString('vi-VN')} LT`;
+      return `• ${stIcon} ${tierEmoji(f.rarity_key || 'common')} **${f.name}** (${priceNote} • ${getCosmeticBuffTag(f)})\n\u00A0\u00A0↳ ID: \`${f.frame_id}\``;
+    }, { page: reqPage, pageSize: 16, maxChars: 3300 });
+    page = paged.page;
+    totalPages = paged.totalPages;
+    const ownedCount = shopFrames.filter((f) => ownedFrameSet.has(f.frame_id)).length;
+    sectionTitle = `VIỀN AVATAR SHOP (${ownedCount}/${shopFrames.length} đã mở • Trang ${page}/${totalPages})`;
+    bodyLines = paged.lines;
+  } else {
+    const paged = paginateFormattedLines(bondFrames, (f) => {
+      const isEquipped = f.frame_id === equippedFrameId;
+      const isOwned = ownedFrameSet.has(f.frame_id) || isEquipped;
+      const stIcon = isEquipped ? uiEm('ui_check') : isOwned ? em('bond_tier_max', em('su_sparkle')) : uiEm('ui_lock');
+      const stateTxt = isEquipped ? '**Đang đeo**' : isOwned ? '**Đã mở khóa**' : 'Tiến Hóa + Bậc 10/10 (`/pet`)';
+      const pIcon = petEmoji(f.pet_type, em('su_pet_paw'), true);
+      return `• ${stIcon} ${pIcon} **${f.name}** (${stateTxt})\n\u00A0\u00A0↳ ID: \`${f.frame_id}\``;
+    }, { page: reqPage, pageSize: 14, maxChars: 3100 });
+    page = paged.page;
+    totalPages = paged.totalPages;
+    const ownedCount = bondFrames.filter((f) => ownedFrameSet.has(f.frame_id)).length;
+    sectionTitle = `VIỀN CHÂN THẦN (${ownedCount}/${bondFrames.length} đã mở • Trang ${page}/${totalPages})`;
+    bodyLines = paged.lines;
+  }
+
+  const description = [
+    ...headerLines,
+    '',
+    `**${sectionTitle}**`,
+    ...bodyLines,
+  ].join('\n').slice(0, 3950);
+
+  return {
+    success: true,
+    status: 200,
+    user_id: cleanId,
+    username: displayName,
+    tab,
+    page,
+    total_pages: totalPages,
+    equipped: {
+      frame_id: equippedFrameId,
+      frame_name: buffTotals.frameName,
+      bg_id: equippedBgId,
+      bg_name: buffTotals.bgName,
+    },
+    counts: {
+      owned_frames: ownedFramesList.length,
+      owned_backgrounds: ownedBgsList.length,
+      total_backgrounds: allBackgrounds.length,
+      total_shop_frames: shopFrames.length,
+      total_bond_frames: bondFrames.length,
+    },
+    title: `${em('frame_unlock_token', em('su_sparkle'))} KHO KHUNG VIỀN & ẢNH NỀN — ${displayName}`,
+    description,
+    message: description,
+  };
 }
