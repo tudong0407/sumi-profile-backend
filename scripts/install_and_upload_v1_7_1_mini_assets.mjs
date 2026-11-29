@@ -1,10 +1,9 @@
 /**
  * scripts/install_and_upload_v1_7_1_mini_assets.mjs
- * 1. Tách nền đen (#000000) bằng edge flood-fill BFS + khử viền răng cưa (bảo toàn 100% chi tiết tối bên trong chủ thể).
- * 2. Lưu 4 Boss Linh Mạch (SS, SS+ quạt mở từ media_1795845555359_2016e8f6.jpg, SSS, SSS+) dạng WebP 512x512 trong suốt vào assets/veins/.
- * 3. Nén WebP 768x768 trong suốt cho Bộ Icon Trà Đạo / Linh Hương / Giờ Hoàng Đạo & upload lên Supabase Storage bucket công khai `sumi-static-assets`
- *    (Render-Light Static Image Rule: KHÔNG lưu/render ảnh tĩnh nặng trên Render!).
- * 4. Upload toàn bộ 8 Discord Application Emojis (128x128 PNG trong suốt) qua BotGhost CDP (9222) -> cập nhật src/config/custom_emojis.json.
+ * Thay thế toàn bộ 8 ảnh 1.7.1 hiện tại bằng 8 ảnh tách nền sẵn (SuMi_v1_7_1_Mini_Handoff_0G_Transparent):
+ *   1. Xóa & thay 4 Boss Linh Mạch WebP 512x512 trong assets/veins/ (vein_mine_ss, ssp, sss, sssp).
+ *   2. Xóa & upload lại 4 icon WebP 768x768 lên Supabase Storage `sumi-static-assets/v1_7_1_mini/`.
+ *   3. Xóa & upload lại 8 Discord Application Emojis từ `custom_emojis/*.png` (128x128) qua BotGhost CDP (9222) -> cập nhật src/config/custom_emojis.json.
  */
 
 import fs from 'node:fs';
@@ -18,209 +17,34 @@ globalThis.WebSocket = WebSocket;
 const BOT_ID = '916469360401453067';
 const BUCKET_NAME = 'sumi-static-assets';
 const BACKEND_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
-const STAGING_DIR = 'D:/Files/Botghost - Nhiem Nhiem/Full AI Gen/SuMi_v1_7_1_Mini_Handoff_0G';
-const SSP_OPEN_FAN_JPG = 'C:/Users/Fuyumi-ASUSF16/.gemini/antigravity/brain/6c4e030b-fb59-4575-8414-9779337f61d9/.user_uploaded/media_1795845555359_2016e8f6.jpg';
+const TRANSPARENT_DIR = 'D:/Files/Botghost - Nhiem Nhiem/Full AI Gen/SuMi_v1_7_1_Mini_Handoff_0G_Transparent';
 const OUTPUT_EMOJI_JSON = path.join(BACKEND_ROOT, 'src', 'config', 'custom_emojis.json');
 
 const ASSETS = [
-  { name: 'vein_mine_ss', src: `${STAGING_DIR}/assets/veins/vein_mine_ss.png`, kind: 'vein', webpDim: 512, q: 88 },
-  { name: 'vein_mine_ssp', src: SSP_OPEN_FAN_JPG, kind: 'vein', webpDim: 512, q: 88 },
-  { name: 'vein_mine_sss', src: `${STAGING_DIR}/assets/veins/vein_mine_sss.png`, kind: 'vein', webpDim: 512, q: 88 },
-  { name: 'vein_mine_sssp', src: `${STAGING_DIR}/assets/veins/vein_mine_sssp.png`, kind: 'vein', webpDim: 512, q: 88 },
-  { name: 'tea_ceremony_pot', src: `${STAGING_DIR}/assets/shop/tea_ceremony_pot.png`, kind: 'external_icon', webpDim: 768, q: 92 },
-  { name: 'tea_cup_cheers', src: `${STAGING_DIR}/assets/shop/tea_cup_cheers.png`, kind: 'external_icon', webpDim: 768, q: 92 },
-  { name: 'spirit_incense_burner', src: `${STAGING_DIR}/assets/shop/spirit_incense_burner.png`, kind: 'external_icon', webpDim: 768, q: 92 },
-  { name: 'auspicious_hour_bell', src: `${STAGING_DIR}/assets/shop/auspicious_hour_bell.png`, kind: 'external_icon', webpDim: 768, q: 92 },
+  { name: 'vein_mine_ss', src: `${TRANSPARENT_DIR}/assets/veins/vein_mine_ss.png`, emojiSrc: `${TRANSPARENT_DIR}/custom_emojis/vein_mine_ss.png`, kind: 'vein', webpDim: 512, q: 90 },
+  { name: 'vein_mine_ssp', src: `${TRANSPARENT_DIR}/assets/veins/vein_mine_ssp.png`, emojiSrc: `${TRANSPARENT_DIR}/custom_emojis/vein_mine_ssp.png`, kind: 'vein', webpDim: 512, q: 90 },
+  { name: 'vein_mine_sss', src: `${TRANSPARENT_DIR}/assets/veins/vein_mine_sss.png`, emojiSrc: `${TRANSPARENT_DIR}/custom_emojis/vein_mine_sss.png`, kind: 'vein', webpDim: 512, q: 90 },
+  { name: 'vein_mine_sssp', src: `${TRANSPARENT_DIR}/assets/veins/vein_mine_sssp.png`, emojiSrc: `${TRANSPARENT_DIR}/custom_emojis/vein_mine_sssp.png`, kind: 'vein', webpDim: 512, q: 90 },
+  { name: 'tea_ceremony_pot', src: `${TRANSPARENT_DIR}/assets/shop/tea_ceremony_pot.png`, emojiSrc: `${TRANSPARENT_DIR}/custom_emojis/tea_ceremony_pot.png`, kind: 'external_icon', webpDim: 768, q: 92 },
+  { name: 'tea_cup_cheers', src: `${TRANSPARENT_DIR}/assets/shop/tea_cup_cheers.png`, emojiSrc: `${TRANSPARENT_DIR}/custom_emojis/tea_cup_cheers.png`, kind: 'external_icon', webpDim: 768, q: 92 },
+  { name: 'spirit_incense_burner', src: `${TRANSPARENT_DIR}/assets/shop/spirit_incense_burner.png`, emojiSrc: `${TRANSPARENT_DIR}/custom_emojis/spirit_incense_burner.png`, kind: 'external_icon', webpDim: 768, q: 92 },
+  { name: 'auspicious_hour_bell', src: `${TRANSPARENT_DIR}/assets/shop/auspicious_hour_bell.png`, emojiSrc: `${TRANSPARENT_DIR}/custom_emojis/auspicious_hour_bell.png`, kind: 'external_icon', webpDim: 768, q: 92 },
 ];
 
-/**
- * Edge flood-fill BFS removing pure/near-black exterior while preserving dark pixels inside subject,
- * plus 1px soft alpha feather on exterior boundary so glowing edges stay smooth.
- */
-async function removeBlackBgAndCropCanvas(srcPath, targetDim, paddingRatio = 0.04, isIcon = false) {
+async function renderTransparentWebp(srcPath, targetDim, paddingRatio = 0.02, quality = 90) {
   const img = await loadImage(fs.readFileSync(srcPath));
   const w = img.width;
   const h = img.height;
   const work = createCanvas(w, h);
   const wCtx = work.getContext('2d');
   wCtx.drawImage(img, 0, 0);
-  const imgData = wCtx.getImageData(0, 0, w, h);
-  const data = imgData.data;
+  const data = wCtx.getImageData(0, 0, w, h).data;
 
-  // Compute maxC & chroma once
-  const total = w * h;
-  const maxC = new Uint8Array(total);
-  const chroma = new Uint8Array(total);
-  for (let i = 0; i < total; i += 1) {
-    const p = i * 4;
-    const r = data[p];
-    const g = data[p + 1];
-    const b = data[p + 2];
-    const mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
-    const mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
-    maxC[i] = mx;
-    chroma[i] = mx - mn;
-  }
-
-  const cornerAlpha = data[3];
-  if (cornerAlpha > 20) {
-    const bgCut = isIcon ? 30 : 22;
-    const bgChroma = isIcon ? 20 : 16;
-    const visited = new Uint8Array(total);
-    const isBg = new Uint8Array(total);
-    const queue = new Int32Array(total);
-    let qHead = 0;
-    let qTail = 0;
-
-    const enqueueOuter = (x, y) => {
-      if (x < 0 || y < 0 || x >= w || y >= h) return;
-      const idx = y * w + x;
-      if (visited[idx]) return;
-      visited[idx] = 1;
-      if (maxC[idx] <= bgCut && chroma[idx] <= bgChroma) {
-        isBg[idx] = 1;
-        queue[qTail++] = idx;
-      }
-    };
-
-    for (let x = 0; x < w; x += 1) {
-      enqueueOuter(x, 0);
-      enqueueOuter(x, h - 1);
-    }
-    for (let y = 0; y < h; y += 1) {
-      enqueueOuter(0, y);
-      enqueueOuter(w - 1, y);
-    }
-
-    while (qHead < qTail) {
-      const idx = queue[qHead++];
-      const x = idx % w;
-      const y = (idx - x) / w;
-      if (x > 0) enqueueOuter(x - 1, y);
-      if (x + 1 < w) enqueueOuter(x + 1, y);
-      if (y > 0) enqueueOuter(x, y - 1);
-      if (y + 1 < h) enqueueOuter(x, y + 1);
-    }
-
-    // Remove enclosed interior pure/near-black studio pockets (handles, swirl loops, sword gaps, dragon ears)
-    const minHolePx = isIcon ? 20 : 120;
-    const holeMaxC = isIcon ? 44 : 26;
-    const holeChroma = isIcon ? 24 : 12;
-    const pureCoreCut = isIcon ? 24 : 14;
-    const holeBuf = new Int32Array(total);
-
-    for (let i = 0; i < total; i += 1) {
-      if (visited[i] || maxC[i] > holeMaxC || chroma[i] > holeChroma) continue;
-      let hHead = 0;
-      let hTail = 0;
-      let hasPureCore = false;
-      let minHx = w;
-      let maxHx = 0;
-      let minHy = h;
-      let maxHy = 0;
-
-      visited[i] = 1;
-      holeBuf[hTail++] = i;
-      while (hHead < hTail) {
-        const idx = holeBuf[hHead++];
-        if (maxC[idx] <= pureCoreCut) hasPureCore = true;
-        const x = idx % w;
-        const y = (idx - x) / w;
-        if (x < minHx) minHx = x;
-        if (x > maxHx) maxHx = x;
-        if (y < minHy) minHy = y;
-        if (y > maxHy) maxHy = y;
-        const nb = [x > 0 ? idx - 1 : -1, x + 1 < w ? idx + 1 : -1, y > 0 ? idx - w : -1, y + 1 < h ? idx + w : -1];
-        for (const n of nb) {
-          if (n >= 0 && !visited[n] && maxC[n] <= holeMaxC && chroma[n] <= holeChroma) {
-            visited[n] = 1;
-            holeBuf[hTail++] = n;
-          }
-        }
-      }
-
-      if (hTail >= minHolePx && hasPureCore) {
-        if (!isIcon && hTail < 450 && minHx > 0.35 * w && maxHx < 0.65 * w && minHy > 0.14 * h && maxHy < 0.45 * h) {
-          continue;
-        }
-        for (let k = 0; k < hTail; k += 1) {
-          isBg[holeBuf[k]] = 1;
-        }
-      }
-    }
-
-    // Distance field from isBg boundary up to MAX_DIST px via multi-source BFS
-    const maxDist = isIcon ? 8 : 4;
-    const dist = new Int16Array(total).fill(99);
-    let dHead = 0;
-    let dTail = 0;
-    for (let i = 0; i < total; i += 1) {
-      if (!isBg[i]) continue;
-      dist[i] = 0;
-      const x = i % w;
-      const y = (i - x) / w;
-      if ((x > 0 && !isBg[i - 1]) || (x + 1 < w && !isBg[i + 1]) || (y > 0 && !isBg[i - w]) || (y + 1 < h && !isBg[i + w])) {
-        queue[dTail++] = i;
-      }
-    }
-    while (dHead < dTail) {
-      const idx = queue[dHead++];
-      const cd = dist[idx];
-      if (cd >= maxDist) continue;
-      const nd = cd + 1;
-      const x = idx % w;
-      const y = (idx - x) / w;
-      if (x > 0 && dist[idx - 1] > nd) { dist[idx - 1] = nd; queue[dTail++] = idx - 1; }
-      if (x + 1 < w && dist[idx + 1] > nd) { dist[idx + 1] = nd; queue[dTail++] = idx + 1; }
-      if (y > 0 && dist[idx - w] > nd) { dist[idx - w] = nd; queue[dTail++] = idx - w; }
-      if (y + 1 < h && dist[idx + w] > nd) { dist[idx + w] = nd; queue[dTail++] = idx + w; }
-    }
-
-    // Soft black-matte keying + RGB un-premultiplication in boundary zone (eliminates black halo!)
-    const rampMax = isIcon ? 120.0 : 72.0;
-    const floorCut = isIcon ? 18.0 : 16.0;
-    const slopeDecay = isIcon ? 0.10 : 0.22;
-
-    for (let i = 0; i < total; i += 1) {
-      const p = i * 4;
-      if (isBg[i]) {
-        data[p] = 0;
-        data[p + 1] = 0;
-        data[p + 2] = 0;
-        data[p + 3] = 0;
-        continue;
-      }
-      const d = dist[i];
-      if (d < 1 || d > maxDist) continue;
-      const localCap = rampMax * (1.0 - (d - 1) * slopeDecay);
-      const mx = maxC[i];
-      if (mx >= localCap) continue;
-      let aEst = Math.max(0, Math.min(1, (mx - floorCut) / Math.max(localCap - floorCut, 1.0)));
-      aEst = aEst * aEst * (3.0 - 2.0 * aEst);
-      if (aEst <= 0.015) {
-        data[p] = 0;
-        data[p + 1] = 0;
-        data[p + 2] = 0;
-        data[p + 3] = 0;
-      } else if (aEst < 0.99) {
-        const safeA = Math.max(aEst, 0.14);
-        data[p] = Math.min(255, Math.round(data[p] / safeA));
-        data[p + 1] = Math.min(255, Math.round(data[p + 1] / safeA));
-        data[p + 2] = Math.min(255, Math.round(data[p + 2] / safeA));
-        data[p + 3] = Math.round(aEst * 255);
-      }
-    }
-    wCtx.putImageData(imgData, 0, 0);
-  }
-
-  // Tight bounding box of non-transparent pixels
-  let minX = w;
-  let minY = h;
-  let maxX = -1;
-  let maxY = -1;
+  // Tight bounding box on existing alpha channel (images are already pre-cut transparent)
+  let minX = w, minY = h, maxX = -1, maxY = -1;
   for (let y = 0; y < h; y += 1) {
     for (let x = 0; x < w; x += 1) {
-      if (data[(y * w + x) * 4 + 3] > 12) {
+      if (data[(y * w + x) * 4 + 3] > 8) {
         if (x < minX) minX = x;
         if (x > maxX) maxX = x;
         if (y < minY) minY = y;
@@ -228,7 +52,6 @@ async function removeBlackBgAndCropCanvas(srcPath, targetDim, paddingRatio = 0.0
       }
     }
   }
-
   if (maxX < minX || maxY < minY) {
     minX = 0; minY = 0; maxX = w - 1; maxY = h - 1;
   }
@@ -246,7 +69,7 @@ async function removeBlackBgAndCropCanvas(srcPath, targetDim, paddingRatio = 0.0
   const dx = Math.floor((targetDim - dw) / 2);
   const dy = Math.floor((targetDim - dh) / 2);
   oCtx.drawImage(work, minX, minY, cropW, cropH, dx, dy, dw, dh);
-  return out;
+  return out.toBuffer('image/webp', quality);
 }
 
 async function openCdpOnBotGhost() {
@@ -318,7 +141,6 @@ async function listExistingAppEmojis(evalJs) {
 
 async function uploadOrReplaceEmojiViaProxy(evalJs, existingId, name, dataUri) {
   if (existingId) {
-    // Delete old emoji first if re-uploading cleanly (e.g. open-fan ssp)
     await evalJs(`(async () => {
       await fetch('/api/dashboard/test_api_action', {
         method: 'POST',
@@ -336,7 +158,7 @@ async function uploadOrReplaceEmojiViaProxy(evalJs, existingId, name, dataUri) {
         })
       });
     })()`);
-    await new Promise((r) => setTimeout(r, 700));
+    await new Promise((r) => setTimeout(r, 750));
   }
 
   const payload = JSON.stringify({
@@ -381,31 +203,23 @@ async function uploadOrReplaceEmojiViaProxy(evalJs, existingId, name, dataUri) {
   return res.response;
 }
 
-async function ensurePublicBucket() {
-  const { data: buckets } = await supabase.storage.listBuckets();
-  const exists = (buckets || []).some((b) => b.name === BUCKET_NAME);
-  if (!exists) {
-    const { error } = await supabase.storage.createBucket(BUCKET_NAME, { public: true });
-    if (error) throw new Error(`Create Supabase bucket failed: ${error.message}`);
-  }
-}
-
 async function main() {
   const veinsDir = path.join(BACKEND_ROOT, 'assets', 'veins');
   await fs.promises.mkdir(veinsDir, { recursive: true });
-  await ensurePublicBucket();
+
+  // 1) Delete old local vein_mine_{ss,ssp,sss,sssp}.webp & old Supabase v1_7_1_mini/* objects, then replace cleanly
+  const oldStoragePaths = ASSETS.filter((a) => a.kind === 'external_icon').map((a) => `v1_7_1_mini/${a.name}.webp`);
+  await supabase.storage.from(BUCKET_NAME).remove(oldStoragePaths).catch(() => {});
 
   const externalUrls = {};
   const emojiBuffers = {};
 
   for (const asset of ASSETS) {
-    const isIcon = asset.kind === 'external_icon';
-    // 1) Hi-res transparent WebP (512 for veins -> local assets/veins/; 768 for feature icons -> Supabase CDN!)
-    const webpCanvas = await removeBlackBgAndCropCanvas(asset.src, asset.webpDim, 0.03, isIcon);
-    const webpBuf = webpCanvas.toBuffer('image/webp', asset.q);
+    const webpBuf = await renderTransparentWebp(asset.src, asset.webpDim, 0.02, asset.q);
 
     if (asset.kind === 'vein') {
       const outPath = path.join(veinsDir, `${asset.name}.webp`);
+      if (fs.existsSync(outPath)) fs.unlinkSync(outPath);
       await fs.promises.writeFile(outPath, webpBuf);
       console.log(`[VEIN WEBP] ${asset.name}.webp (${(webpBuf.length / 1024).toFixed(1)} KB) -> assets/veins/`);
     } else {
@@ -419,12 +233,10 @@ async function main() {
       console.log(`[SUPABASE CDN WEBP] ${asset.name}.webp (${(webpBuf.length / 1024).toFixed(1)} KB) -> ${pubData.publicUrl}`);
     }
 
-    // 2) 128x128 transparent PNG buffer for Discord Application Emoji
-    const emCanvas = await removeBlackBgAndCropCanvas(asset.src, 128, 0.04, isIcon);
-    emojiBuffers[asset.name] = emCanvas.toBuffer('image/png');
+    emojiBuffers[asset.name] = fs.readFileSync(asset.emojiSrc);
   }
 
-  // 3) Upload 8 Discord Application Emojis via open BotGhost tab (Edge CDP 9222)
+  // 2) Replace all 8 Discord Application Emojis cleanly via BotGhost CDP (9222)
   const emojiMap = JSON.parse(fs.readFileSync(OUTPUT_EMOJI_JSON, 'utf8'));
   const { ws, evalJs } = await openCdpOnBotGhost();
   try {

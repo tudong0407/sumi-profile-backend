@@ -185,6 +185,13 @@ test('5. Linh Mach: 4 mines/hour, 90% Fatigue cap, SS..SSS+ bosses & weight sum 
   assert.equal(unit90.fatigueStacks, 4);
   assert.equal(unit90.atk, 100);
   assert.equal(unit90.powerScore, 1000);
+
+  // S+..SSS+ Boss HAX gates
+  assert.ok(byCode['S+'].dot_resist_pct >= 0.60);
+  assert.equal(byCode['SS+'].cc_immune_all, true);
+  assert.ok(byCode['SS+'].dot_resist_pct >= 0.85);
+  assert.ok(byCode.SSS.revive_hp_pct > 0);
+  assert.ok(byCode['SSS+'].anti_immortality_start_turns >= 2);
 });
 
 test('6. /daily x2 base (110-160), +5% LT/10d (max 200%), +2% Luck/7d (max 40%, reset on break)', () => {

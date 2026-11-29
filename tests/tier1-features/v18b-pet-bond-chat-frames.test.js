@@ -27,11 +27,13 @@ import {
 } from '../../src/data/catalog.js';
 import {
   PET_BOND_FRAME_PET_TYPES,
+  PET_BOND_GIFT_CATALOG,
   computeBondTierState,
   computeBondBuffsForTier,
   getAiChatDailyLimitForPet,
   getPetArchetype,
 } from '../../src/data/v18PetBondCatalog.js';
+import { getEmojiEntry } from '../../src/config/emojiHelper.js';
 import {
   countDialogueBankLines,
   pickPetInteractionDialogue,
@@ -218,11 +220,21 @@ test('3. interactWithPet (6/day, 30s cd, Tier 4+ 1st-daily gift) & giftToPet (20
   assert.equal(i7.gained_points, 0);
 
   // Capped gifts (max 200/day): 2x pill_ess_2 = 200 pts exactly
+  const giftEntries = Object.values(PET_BOND_GIFT_CATALOG);
+  for (let idx = 1; idx < giftEntries.length; idx++) {
+    assert.ok(giftEntries[idx].points >= giftEntries[idx - 1].points, 'PET_BOND_GIFT_CATALOG must be in ascending order of points');
+  }
+  for (const g of giftEntries) {
+    assert.ok(getEmojiEntry(g.emoji_key)?.id, `Gift ${g.item_id} emoji_key "${g.emoji_key}" must exist in custom_emojis.json`);
+  }
+  assert.equal(__getPetBondTestState(uid).pets[0].daily_gift_pts_used, 0);
   const g1 = await giftToPet(uid, 'pill_ess_2', 5, { now: new Date(curT) }); // asks 5, auto-clamped to 2!
   assert.equal(g1.gained_points, 200);
   assert.equal(g1.gifted_quantity, 2);
   const stAfterGift1 = __getPetBondTestState(uid);
   assert.equal(stAfterGift1.inventory.pill_ess_2, 3, 'Should only deduct 2 clamped pills, keeping 3');
+  assert.equal(stAfterGift1.pets[0].daily_gift_pts_used, 200);
+  assert.equal(stAfterGift1.pets[0].daily_gift_pts_date, '2026-11-28');
 
   // Further capped gift blocked
   const gCap = await giftToPet(uid, 'farm_essence', 5, { now: new Date(curT) });

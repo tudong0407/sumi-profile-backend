@@ -282,6 +282,12 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
   };
   if (leaderA && leaderB) {
     pushStartEvents(triggerBattleStart(leaderA, leaderB, rng));
+    const bossAntiImm = Number(leaderB.bossConfig?.antiImmortalityStartTurns || 0);
+    if (leaderB.isBoss && bossAntiImm > 0) {
+      for (const ally of teamA.slice(1)) {
+        ally.state.antiImmortalityTurns = Math.max(ally.state.antiImmortalityTurns || 0, bossAntiImm);
+      }
+    }
   }
   for (const unit of [...teamA.slice(1), ...teamB.slice(1)]) {
     const enemyLeader = unit.side === 'A' ? leaderB : leaderA;

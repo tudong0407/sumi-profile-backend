@@ -164,6 +164,23 @@ function buildBossCombatant(tier) {
       reflectPct: Number(tier.reflect_pct || 0),
       ccImmuneBasic: Boolean(tier.cc_immune_basic),
       ccImmuneAll: Boolean(tier.cc_immune_all),
+      ccResistPct: Number(tier.cc_resist_pct || 0),
+      dotResistPct: Number(tier.dot_resist_pct || 0),
+      trueDamageResistPct: Number(tier.true_damage_resist_pct || 0),
+      turnCleanse: Number(tier.turn_cleanse || 0),
+      turnHealPct: Number(tier.turn_heal_pct || 0),
+      turnShieldInterval: Number(tier.turn_shield_interval || 0),
+      turnShieldPct: Number(tier.turn_shield_pct || 0),
+      defPiercePct: Number(tier.def_pierce_pct || 0),
+      shieldPiercePct: Number(tier.shield_pierce_pct || 0),
+      lifestealPct: Number(tier.lifesteal_pct || 0),
+      stunChance: Number(tier.stun_chance || 0),
+      healRedOnHitPct: Number(tier.heal_red_on_hit_pct || 0),
+      defDebuffOnHitPct: Number(tier.def_debuff_on_hit_pct || 0),
+      burnOnHitPct: Number(tier.burn_on_hit_pct || 0),
+      antiImmortalityStartTurns: Number(tier.anti_immortality_start_turns || 0),
+      reviveHpPct: Number(tier.revive_hp_pct || 0),
+      reviveShieldPct: Number(tier.revive_shield_pct || 0),
     },
     atk: tier.stats.atk,
     def: tier.stats.def,
@@ -171,7 +188,7 @@ function buildBossCombatant(tier) {
     maxHp: tier.stats.hp,
     currentHp: tier.stats.hp,
     shield: startShield,
-    critRate: tier.tier_group === 'high' ? 0.22 : 0.12,
+    critRate: Number(tier.crit_rate || (tier.tier_group === 'high' ? 0.22 : 0.12)),
     aoeSplashPct: Number(tier.aoe_splash_pct || 0),
     powerScore: tier.boss_power,
     ...(Object.keys(initialState).length > 0 ? { statePatch: initialState } : {}),
@@ -465,6 +482,7 @@ export async function getSpiritVeinsOverview(userId = null, opts = {}) {
     };
   });
 
+  const tierByCode = Object.fromEntries(V14_SPIRIT_VEIN_TIERS.map((t) => [t.tier_code, t]));
   const mineBlocks = enrichedVeins.map((v) => {
     const icon = em(v.boss_id || 'vein_mine_f', em('vein_mine_sp', em('vein_mine_f')));
     const memberCount = (v.holder_member_ids || []).length;
@@ -474,10 +492,12 @@ export async function getSpiritVeinsOverview(userId = null, opts = {}) {
     const incomeTxt = v.holder_leader_id
       ? `• Đã tích lũy: **+${v.accrued_per_member.toLocaleString('vi-VN')}** ${lt}/người • Dự kiến hết giờ: **~${v.projected_per_member.toLocaleString('vi-VN')}** ${lt}/người`
       : null;
+    const haxSummary = tierByCode[v.tier_code]?.hax_summary || null;
 
     return [
       `${icon} **[MỎ #${v.slot_index} — HẠNG ${v.tier_code}] ${v.boss_name}**`,
       `• Lực Chiến Boss: **${Number(v.boss_power).toLocaleString('vi-VN')}** • Sản Lượng: **${v.lt_per_min} ${lt}/phút** *(chia đều đội +15% Ngân Khố Tộc nếu cùng Clan)*`,
+      haxSummary ? `• ${em('su_sparkle')} HAX Boss: *${haxSummary}*` : null,
       `• Trạng Thái: ${holderTxt}`,
       incomeTxt,
     ].filter(Boolean).join('\n');

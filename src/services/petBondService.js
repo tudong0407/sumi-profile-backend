@@ -78,8 +78,8 @@ export function __resetPetBondTestStore(seedUsers = null) {
         affection_tier: Number(p.affection_tier || 0),
         daily_interact_date: p.daily_interact_date || null,
         daily_interact_count: Number(p.daily_interact_count || 0),
-        daily_gift_date: p.daily_gift_date || null,
-        daily_gift_points: Number(p.daily_gift_points || 0),
+        daily_gift_pts_date: p.daily_gift_pts_date || null,
+        daily_gift_pts_used: Number(p.daily_gift_pts_used || 0),
         daily_companion_reward_date: p.daily_companion_reward_date || null,
         daily_ai_chat_date: p.daily_ai_chat_date || null,
         daily_ai_chat_count: Number(p.daily_ai_chat_count || 0),
@@ -370,7 +370,7 @@ export async function rollPetCompanionReward({
   }
 
   const parts = [`**+${ltGained.toLocaleString('vi-VN')}** ${em('su_linhthach')}`];
-  if (ttGained > 0) parts.push(`**+${ttGained}** ${em('su_tinh_thach')}`);
+  if (ttGained > 0) parts.push(`**+${ttGained}** ${em('red_gold_crystal')}`);
   if (chaosShardGained > 0) parts.push(`**+${chaosShardGained}** ${em('chaos_essence_shard', em('su_sparkle'))} **Mảnh Hỗn Độn**`);
   if (evoCrystalGained > 0) parts.push(`**+${evoCrystalGained}** ${em('evo_crystal', em('su_sparkle'))} **Đá Tuyệt Ấn**`);
 
@@ -407,7 +407,7 @@ function buildHubResponsePayload({
   const bar = buildBondProgressBar(bond.progressRatio, 10);
 
   const interactUsed = pet.daily_interact_date === todayVn ? Number(pet.daily_interact_count || 0) : 0;
-  const giftPtsUsed = pet.daily_gift_date === todayVn ? Number(pet.daily_gift_points || 0) : 0;
+  const giftPtsUsed = pet.daily_gift_pts_date === todayVn ? Number(pet.daily_gift_pts_used || 0) : 0;
   const aiLimit = getAiChatDailyLimitForPet(pet);
   const aiUsed = pet.daily_ai_chat_date === todayVn ? Number(pet.daily_ai_chat_count || 0) : 0;
   const aiRemaining = aiLimit === Infinity ? 9999 : Math.max(0, aiLimit - aiUsed);
@@ -766,7 +766,7 @@ export async function giftToPet(userId, rawGiftItemId, rawQuantity = 1, opts = {
       };
     }
 
-    const usedGiftToday = pet.daily_gift_date === todayVn ? Number(pet.daily_gift_points || 0) : 0;
+    const usedGiftToday = pet.daily_gift_pts_date === todayVn ? Number(pet.daily_gift_pts_used || 0) : 0;
     const remainingToMax = Math.max(0, beforeBond.maxPoints - beforeBond.points);
 
     let effectiveCap = remainingToMax;
@@ -789,7 +789,18 @@ export async function giftToPet(userId, rawGiftItemId, rawQuantity = 1, opts = {
     const rawGain = actualQty * gift.points;
     const gainedPoints = Math.min(effectiveCap, rawGain);
 
-    // Trừ vật phẩm/tiền tệ tương ứng
+    const nextPoints = Math.min(beforeBond.maxPoints, beforeBond.points + gainedPoints);
+    const nextState = computeBondTierState(pet, nextPoints);
+    const nextGiftUsed = gift.capped ? (usedGiftToday + gainedPoints) : usedGiftToday;
+
+    const patch = {
+      affection_points: nextPoints,
+      affection_tier: nextState.tier,
+      daily_gift_pts_date: todayVn,
+      daily_gift_pts_used: nextGiftUsed,
+    };
+
+    // Trừ vật phẩm/tiền tệ tương ứng; nếu ghi Thiện Cảm thất bại sẽ hoàn lại ngay lập tức
     if (gift.storage === 'user_farm_essence') {
       await persistUserPatch(cleanId, user, { farm_essence: Math.max(0, ownedQty - actualQty) });
     } else if (gift.storage === 'user_tt') {
@@ -799,17 +810,19 @@ export async function giftToPet(userId, rawGiftItemId, rawQuantity = 1, opts = {
       inventory[gift.item_id] = Math.max(0, ownedQty - actualQty);
     }
 
-    const nextPoints = Math.min(beforeBond.maxPoints, beforeBond.points + gainedPoints);
-    const nextState = computeBondTierState(pet, nextPoints);
-    const nextGiftUsed = gift.capped ? (usedGiftToday + gainedPoints) : usedGiftToday;
-
-    const patch = {
-      affection_points: nextPoints,
-      affection_tier: nextState.tier,
-      daily_gift_date: todayVn,
-      daily_gift_points: nextGiftUsed,
-    };
-    await persistPetPatch(pet, patch);
+    try {
+      await persistPetPatch(pet, patch);
+    } catch (petUpdateErr) {
+      if (gift.storage === 'user_farm_essence') {
+        await persistUserPatch(cleanId, user, { farm_essence: ownedQty }).catch(() => {});
+      } else if (gift.storage === 'user_tt') {
+        await persistUserPatch(cleanId, user, { red_gold_crystals: ownedQty }).catch(() => {});
+      } else {
+        await grantInventoryItem(cleanId, gift.item_id, actualQty, gift.item_id.startsWith('pill_') ? 'consumable' : 'material').catch(() => {});
+        inventory[gift.item_id] = ownedQty;
+      }
+      throw petUpdateErr;
+    }
     Object.assign(pet, patch);
 
     const frameUnlocked = await maybeUnlockBondFrameForPet({ userId: cleanId, user, pet });

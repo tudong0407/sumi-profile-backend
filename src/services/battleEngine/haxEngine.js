@@ -124,7 +124,8 @@ export function getTrueDamageResistPct(combatant) {
   if (!combatant) return 0;
   const v13TrueRes = sumV13Prop(getActiveV13List(combatant), 'trueDmgResistPct');
   const domTrueRes = Number(getDomainOwnBuffs(combatant).trueDmgResistPct || 0);
-  return Math.min(0.65, v13TrueRes + domTrueRes);
+  const bossTrueRes = Number(combatant.bossConfig?.trueDamageResistPct || 0);
+  return Math.min(0.65, v13TrueRes + domTrueRes + bossTrueRes);
 }
 
 export function getEffectiveCombatSpd(combatant) {
@@ -443,7 +444,8 @@ export function rollControlResist(target, rng, kind = 'cc') {
   }
   const v13Res = combineIndepProbV13(getActiveV13List(target), 'ccResistPct');
   const domRes = Number(getDomainOwnBuffs(target).controlResistPct || 0);
-  const combined = Math.min(0.92, v13Res + domRes);
+  const bossCcRes = Number(target.bossConfig?.ccResistPct || 0);
+  const combined = Math.min(0.92, v13Res + domRes + bossCcRes);
   if (combined > 0 && rng() < combined) {
     return { resisted: true, source: `Kháng Khống Chế (${Math.round(combined * 100)}%)` };
   }
@@ -457,6 +459,9 @@ export function getDotResistance(target) {
   let resist = sumV13Prop(getActiveV13List(target), 'dotResistPct');
   if (hasItem(target, 'gem_epic_5')) resist += 0.35;
   if (hasItem(target, 'gem_common_2')) resist += 0.20;
+  if (Number(target.bossConfig?.dotResistPct || 0) > 0) {
+    resist += Number(target.bossConfig.dotResistPct);
+  }
   return Math.min(0.95, resist);
 }
 
@@ -554,7 +559,7 @@ export function triggerBattleStart(attacker, defender, rng, opts = {}) {
     }
   }
 
-  // 1. « Tru Tiên Diệt Thần Kiếm »: Khóa bất tử & xuyên khiên 3 lượt đầu
+  // 1. « Tru Tiên Diệt Thần Kiếm » & Boss Áp Chế Khai Trận: Khóa bất tử & xuyên khiên đầu trận
   for (const [actor, target] of [[attacker, defender], [defender, attacker]]) {
     if (hasItem(actor, 'weapon_mythic_1') || hasHax(actor, 'tru tiên')) {
       target.state.antiImmortalityTurns = 3;
@@ -565,6 +570,16 @@ export function triggerBattleStart(attacker, defender, rng, opts = {}) {
         action: 'hax_start',
         skill: '« Tru Tiên Diệt Thần Kiếm » Tuyệt Diệt Bất Tử',
         desc: `${actor.name} khai mở Tru Tiên Kiếm Trận, khóa Bất Tử & Khiên Chắn của ${target.name} trong 3 hiệp!`,
+      });
+    }
+    const bossAntiImm = Number(actor.bossConfig?.antiImmortalityStartTurns || 0);
+    if (bossAntiImm > 0) {
+      target.state.antiImmortalityTurns = Math.max(target.state.antiImmortalityTurns || 0, bossAntiImm);
+      if (!fastMode) pushEv({
+        actor: actor.id,
+        action: 'hax_start',
+        skill: 'Đế Uy Tuyệt Diệt',
+        desc: `${actor.name} phát động Đế Uy Tuyệt Diệt, phong ấn Bất Tử/Hồi Sinh của ${target.name} trong ${bossAntiImm} hiệp!`,
       });
     }
   }
@@ -769,8 +784,8 @@ export function triggerTurnStart(actor, target, rng, turnNumber = 1, opts = {}) 
 
   const activeV13 = getActiveV13List(actor);
 
-  // Cleanse mỗi hiệp / theo chu kỳ (cộng dồn số lượng hóa giải khi đeo nhiều nguồn)
-  let totalCleanseCount = 0;
+  // Cleanse mỗi hiệp / theo chu kỳ (cộng dồn số lượng hóa giải khi đeo nhiều nguồn + Boss HAX)
+  let totalCleanseCount = Number(actor.bossConfig?.turnCleanse || 0);
   if (hasPet(actor, 'bach_ngoc_thien_nga')) totalCleanseCount += 1;
   if (hasItem(actor, 'soul_epic_3')) totalCleanseCount += 1;
   for (const e of activeV13) {
@@ -999,9 +1014,21 @@ export function triggerTurnStart(actor, target, rng, turnNumber = 1, opts = {}) 
     }
   }
 
-  // Hồi phục HP mỗi hiệp (Pet + Gem + Soul — cộng dồn mọi nguồn)
+  if (Number(actor.bossConfig?.turnShieldInterval || 0) > 0 && Number(actor.bossConfig?.turnShieldPct || 0) > 0 && (turnNumber % Number(actor.bossConfig.turnShieldInterval) === 0)) {
+    const gained = addShield(actor, actor.maxHp * Number(actor.bossConfig.turnShieldPct));
+    if (gained > 0 && !fastMode) {
+      pushEv({ actor: actor.id, action: 'shield', skill: `Hộ Thuẫn Linh Mạch (+${gained.toLocaleString('vi-VN')} Khiên)` });
+    }
+  }
+
+  // Hồi phục HP mỗi hiệp (Pet + Gem + Soul + Boss HAX — cộng dồn mọi nguồn)
   let totalHealPct = 0;
   const healSources = fastMode ? null : [];
+  if (Number(actor.bossConfig?.turnHealPct || 0) > 0) {
+    const bp = Number(actor.bossConfig.turnHealPct);
+    totalHealPct += bp;
+    if (healSources) healSources.push(`Linh Mạch ${Math.round(bp * 100)}%`);
+  }
   for (const h of activeV13) {
     if (typeof h.turnHealPct === 'number' && h.turnHealPct > 0) {
       totalHealPct += h.turnHealPct;
@@ -1263,11 +1290,16 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
   const baseDefTarget = elemData.isTrueDamage ? 0 : Math.max(0, Math.round(target.def * (1 - totalDefRed)));
 
   const v13DefPierce = sumV13Prop(actorV13, 'defPiercePct');
+  const bossDefPierce = Number(actor.bossConfig?.defPiercePct || 0);
   let defPiercePct = v13DefPierce
+    + bossDefPierce
     + Number(actorDomOwn.defPiercePct || 0)
     + (Number(actor?.setBonus?.defPiercePct || 0) / 100);
   if (v13DefPierce > 0) {
     if (!fastMode) pushNote(`Xuyên ${Math.round(Math.min(0.90, v13DefPierce) * 100)}% DEF`);
+  }
+  if (bossDefPierce > 0) {
+    if (!fastMode) pushNote(`Boss Xuyên ${Math.round(Math.min(0.90, bossDefPierce) * 100)}% DEF`);
   }
   if (hasPet(actor, 'thai_duong_kim_o')) { defPiercePct += 0.65; if (!fastMode) pushNote('Xuyên 65% DEF'); }
   else if (hasPet(actor, 'hoa_diem_ho')) { defPiercePct += 0.50; if (!fastMode) pushNote('Thiêu Hồn Xuyên 50% DEF'); }
@@ -1380,7 +1412,9 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
   }
 
   // 5. Xuyên khiên & Phá khiên (FIX: kiểm tra target.state.antiShieldTurns cho Tru Tiên!)
-  let shieldPiercePct = sumV13Prop(actorV13, 'shieldPiercePct') + Number(actorDomOwn.shieldPiercePct || 0);
+  let shieldPiercePct = sumV13Prop(actorV13, 'shieldPiercePct')
+    + Number(actorDomOwn.shieldPiercePct || 0)
+    + Number(actor.bossConfig?.shieldPiercePct || 0);
   if (isCrit) shieldPiercePct += sumV13Prop(actorV13, 'critShieldPiercePct');
   const truTienActive = (target.state?.antiShieldTurns || 0) > 0 && hasItem(actor, 'weapon_mythic_1');
   if (truTienActive) {
@@ -1518,6 +1552,37 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
       }
     }
 
+    if (actor.bossConfig) {
+      const bc = actor.bossConfig;
+      if (Number(bc.stunChance || 0) > 0 && rng() < Number(bc.stunChance) * actorHaxProc) {
+        const res = rollControlResist(target, rng, 'stun');
+        if (!res.resisted) {
+          target.state.isStunned = true;
+          appliedStunThisHit = true;
+          if (!fastMode) pushOnHit('Uy Áp Linh Mạch (Choáng)');
+        }
+      }
+      if (Number(bc.healRedOnHitPct || 0) > 0 && !isControlImmune(target, 'debuff')) {
+        applyDebuffSource(target, 'healRed', 'boss_hax', Number(bc.healRedOnHitPct), 3);
+        if (!fastMode) pushOnHit(`Khóa Hồi ${Math.round(Number(bc.healRedOnHitPct) * 100)}%`);
+      }
+      if (Number(bc.defDebuffOnHitPct || 0) > 0 && !isControlImmune(target, 'debuff')) {
+        applyDebuffSource(target, 'def', 'boss_hax', Number(bc.defDebuffOnHitPct), 2);
+      }
+      if (Number(bc.burnOnHitPct || 0) > 0) {
+        if (applyBurnSource(target, 'boss_hax', {
+          pct: Number(bc.burnOnHitPct),
+          turns: 2,
+          mode: 'max',
+          ignoresShield: true,
+          label: 'Đạo Hỏa Linh Mạch',
+        })) {
+          appliedBurnThisHit = true;
+          if (!fastMode) pushOnHit(`Đạo Hỏa ${Math.round(Number(bc.burnOnHitPct) * 100)}%`);
+        }
+      }
+    }
+
     if (appliedBurnThisHit && actor.state?.ultimate?.active) {
       actor.state.ultimate.burnTicksApplied = (actor.state.ultimate.burnTicksApplied || 0) + 1;
     }
@@ -1534,7 +1599,10 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
   }
 
   // 7. Lifesteal % & Hồi HP theo đòn đánh
-  let lifestealPct = sumV13Prop(actorV13, 'lifestealPct') + critLifestealBonus + Number(actorDomOwn.lifestealPct || 0);
+  let lifestealPct = sumV13Prop(actorV13, 'lifestealPct')
+    + critLifestealBonus
+    + Number(actorDomOwn.lifestealPct || 0)
+    + Number(actor.bossConfig?.lifestealPct || 0);
   if (hasPet(actor, 'u_linh_tieu_mieu') || hasPet(actor, 'u_minh_tieu_mieu')) lifestealPct += 0.12;
   if (hasPet(actor, 'minh_gioi_u_ho')) lifestealPct += 0.22;
   if (hasItem(actor, 'weapon_epic_1')) lifestealPct += 0.15;
@@ -1960,6 +2028,21 @@ export function triggerLethalInterception(target, attacker, rng, turnNumber = 1)
         };
       }
     }
+  }
+
+  if (!target.state.reviveUsed && target.state.antiImmortalityTurns === 0 && Number(target.bossConfig?.reviveHpPct || 0) > 0) {
+    target.state.reviveUsed = true;
+    const revPct = Number(target.bossConfig.reviveHpPct);
+    target.currentHp = Math.max(1, Math.floor(target.maxHp * revPct));
+    if (Number(target.bossConfig.reviveShieldPct || 0) > 0) {
+      addShield(target, target.maxHp * Number(target.bossConfig.reviveShieldPct));
+    }
+    markReviveMetric();
+    return {
+      survived: true,
+      skill: `Niết Bàn Linh Mạch (Hồi Sinh ${Math.round(revPct * 100)}% HP)`,
+      desc: `${target.name} kích hoạt Niết Bàn Linh Mạch, tái sinh với ${target.currentHp.toLocaleString('vi-VN')} HP!`,
+    };
   }
 
   return { survived: false, skill: null, desc: null };
