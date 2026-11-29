@@ -936,7 +936,7 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
   const autoFarmText = autoFarmRemMs > 0
     ? `Thẻ Auto 24h **BẬT** *(còn ${Math.floor(autoFarmRemMs / 3600000)}h ${Math.floor((autoFarmRemMs % 3600000) / 60000)}p)*`
     : bondFarmAutoChancePct > 0
-      ? `Thiện Cảm Pet **${bondFarmAutoChancePct}%** tự thu hoạch`
+      ? `Thiện Cảm Pet **${bondFarmAutoChancePct}%** tự chăm & thu hoạch`
       : 'Chưa kích hoạt';
 
   const indent1 = '\u00A0\u00A0↳';

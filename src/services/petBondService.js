@@ -345,8 +345,9 @@ export async function maybeUnlockBondFrameForPet({ userId, user, pet }) {
  * Quay thưởng Quà Đồng Hành từ Linh Thú (khi Thu hoạch Nông Trại / Lần tương tác đầu ngày).
  * - Tier 4+: 100-400 LT (Farm harvest 25%, first daily interact 100%)
  * - Tier 6+: 5-12% cơ hội nhận 1-2 Tinh Thạch Hồng Kim
+ * - Tier 6+: 2-5% cơ hội nhận 1 Đá Khắc Ấn Tuyệt Đối (Bậc 6: 2% -> Bậc 8: 3.5% -> Bậc 10: 5%)
  * - Tier 8+: 1.5-4% cơ hội nhận 1 Mảnh Linh Hoa Hỗn Độn
- * - Tier 9-10 (Thần Thoại / Độc Nhất): 0.15-0.5% cơ hội nhận 1 Đá Tuyệt Ấn
+ * - Tier 9-10 (Thần Thoại / Độc Nhất): 0.15-0.5% cơ hội nhận 1 Hồng Mông Tiến Hóa Tinh
  */
 export async function rollPetCompanionReward({
   userId,
@@ -368,11 +369,15 @@ export async function rollPetCompanionReward({
 
   let ltGained = randomInt(100, 400, rng);
   let ttGained = 0;
+  let absStoneGained = 0;
   let chaosShardGained = 0;
   let evoCrystalGained = 0;
 
   if (buffs.companionTtChancePct > 0 && rng() * 100 < buffs.companionTtChancePct) {
     ttGained = randomInt(1, 2, rng);
+  }
+  if (buffs.companionAbsStoneChancePct > 0 && rng() * 100 < buffs.companionAbsStoneChancePct) {
+    absStoneGained = 1;
   }
   if (buffs.companionChaosChancePct > 0 && rng() * 100 < buffs.companionChaosChancePct) {
     chaosShardGained = 1;
@@ -399,6 +404,9 @@ export async function rollPetCompanionReward({
   if (Object.keys(userPatch).length > 0) {
     await persistUserPatch(cleanId, userRow, userPatch);
   }
+  if (absStoneGained > 0) {
+    await grantInventoryItem(cleanId, 'enchant_stone_absolute', absStoneGained, 'consumable');
+  }
   if (chaosShardGained > 0) {
     await grantInventoryItem(cleanId, 'chaos_essence_shard', chaosShardGained, 'material');
   }
@@ -408,12 +416,14 @@ export async function rollPetCompanionReward({
 
   const parts = [`**+${ltGained.toLocaleString('vi-VN')}** ${em('su_linhthach')}`];
   if (ttGained > 0) parts.push(`**+${ttGained}** ${em('red_gold_crystal')}`);
+  if (absStoneGained > 0) parts.push(`**+${absStoneGained}** ${em('enchant_stone_absolute', em('su_sparkle'))} **Đá Khắc Ấn Tuyệt Đối**`);
   if (chaosShardGained > 0) parts.push(`**+${chaosShardGained}** ${em('chaos_essence_shard', em('su_sparkle'))} **Mảnh Hỗn Độn**`);
-  if (evoCrystalGained > 0) parts.push(`**+${evoCrystalGained}** ${em('evo_crystal', em('su_sparkle'))} **Đá Tuyệt Ấn**`);
+  if (evoCrystalGained > 0) parts.push(`**+${evoCrystalGained}** ${em('evo_crystal', em('su_sparkle'))} **Hồng Mông Tiến Hóa Tinh**`);
 
   return {
     ltGained,
     ttGained,
+    absStoneGained,
     chaosShardGained,
     evoCrystalGained,
     summaryText: parts.join(' • '),
@@ -475,11 +485,11 @@ export function buildHubResponsePayload({
   ];
 
   const farmLine = buffs.autoFarmChancePct > 0
-    ? `${em('bond_auto_farm', em('farm_harvest'))} **Tự Thu Hoạch Nông Trại:** \`${buffs.autoFarmChancePct}%\``
-    : `${em('bond_auto_farm', em('farm_harvest'))} **Tự Thu Hoạch Nông Trại:** *Mở khóa ở Bậc 5*`;
+    ? `${em('bond_auto_farm', em('farm_harvest'))} **Tự Chăm & Thu Hoạch Farm:** \`${buffs.autoFarmChancePct}%\` *(tưới \`-30p\` chống héo & tự thu khi tắt Auto 24h)*`
+    : `${em('bond_auto_farm', em('farm_harvest'))} **Tự Chăm & Thu Hoạch Farm:** *Mở khóa ở Bậc 5*`;
 
   const giftDropLine = buffs.companionLtUnlock
-    ? `${em('bond_gift_box', em('su_gift'))} **Quà Đồng Hành:** Đang bật *(100–400 LT${buffs.companionTtChancePct > 0 ? ` • ${buffs.companionTtChancePct}% TT` : ''}${buffs.companionChaosChancePct > 0 ? ` • ${buffs.companionChaosChancePct}% Mảnh Hỗn Độn` : ''}${buffs.companionEvoChancePct > 0 ? ` • ${buffs.companionEvoChancePct}% Đá Tuyệt Ấn` : ''})*`
+    ? `${em('bond_gift_box', em('su_gift'))} **Quà Đồng Hành:** Đang bật *(100–400 LT${buffs.companionTtChancePct > 0 ? ` • ${buffs.companionTtChancePct}% TT` : ''}${buffs.companionAbsStoneChancePct > 0 ? ` • ${buffs.companionAbsStoneChancePct}% Đá Khắc Ấn Tuyệt Đối` : ''}${buffs.companionChaosChancePct > 0 ? ` • ${buffs.companionChaosChancePct}% Mảnh Hỗn Độn` : ''}${buffs.companionEvoChancePct > 0 ? ` • ${buffs.companionEvoChancePct}% Hồng Mông` : ''})*`
     : `${em('bond_gift_box', em('su_gift'))} **Quà Đồng Hành:** *Mở khóa từ Bậc 4*`;
 
   let frameLine = '';
@@ -769,7 +779,7 @@ export async function giftToPet(userId, rawGiftItemId, rawQuantity = 1, opts = {
       success: false,
       status: 200,
       error: 'INVALID_GIFT_ITEM',
-      message: `${uiEm('ui_cross')} Quà tặng \`${rawGiftItemId}\` không hợp lệ! Chỉ nhận: Linh Quả, 2 Đan Tinh Hoa, Tinh Thạch Hồng Kim, Mảnh Hỗn Độn, Đá Tuyệt Ấn.`,
+      message: `${uiEm('ui_cross')} Quà tặng \`${rawGiftItemId}\` không hợp lệ! Chỉ nhận: Linh Quả, 2 Đan Tinh Hoa, Tinh Thạch Hồng Kim, Mảnh Hỗn Độn, Hồng Mông Tiến Hóa Tinh.`,
     };
   }
 
@@ -821,7 +831,7 @@ export async function giftToPet(userId, rawGiftItemId, rawQuantity = 1, opts = {
           success: false,
           status: 200,
           error: 'GIFT_DAILY_CAP_REACHED',
-          message: `${uiEm('ui_warn')} Đã đạt trần quà thường hôm nay (**${PET_BOND_GIFT_DAILY_CAP}/${PET_BOND_GIFT_DAILY_CAP} điểm**)! Hãy quay lại sau 00:00 UTC+7 hoặc tặng **Mảnh Linh Hoa Hỗn Độn** / **Đá Tuyệt Ấn** *(không giới hạn ngày)*.`,
+          message: `${uiEm('ui_warn')} Đã đạt trần quà thường hôm nay (**${PET_BOND_GIFT_DAILY_CAP}/${PET_BOND_GIFT_DAILY_CAP} điểm**)! Hãy quay lại sau 00:00 UTC+7 hoặc tặng **Mảnh Linh Hoa Hỗn Độn** / **Hồng Mông Tiến Hóa Tinh** *(không giới hạn ngày)*.`,
         };
       }
       effectiveCap = Math.min(remainingToMax, capLeft);

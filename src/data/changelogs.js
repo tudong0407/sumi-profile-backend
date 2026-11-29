@@ -40,7 +40,7 @@ export const V18_CHANGELOG = {
           bullets: [
             '**Hub `/pet` Mới (lệnh chọn role Pet đổi thành `/pet_role`):** Gồm **6 nút chăm sóc** *(Xoa Đầu, Ôm Ấp, Cho Ăn, Chải Lông, Chơi Đùa, Ngủ Cùng — `+15đ/lần`, tối đa `6 lần/ngày`, hồi `30s`)*, nút **Tặng Quà** *(Linh Quả, 2 Đan Tinh Hoa, TT, Mảnh Hỗn Độn, Hồng Mông)* & **Trò Chuyện** *(kho `>2.800` câu theo `10` loài + AI Chat cho Thần Thoại `5/ngày` & Độc Nhất/Chân Thần `10/ngày`)*!',
             '**5 Thang Bậc & 5 Buff Tuyến Tính:** `Phàm 3` • `Linh 5` • `Tiên 7` • `Thần Thoại 8` • `Độc Nhất/Chân Thần 10` *(Tiến Hóa `/tienhoa` cộng thẳng `+1.800đ`)*. Mỗi bậc cộng **`+4%` Lực Pet** *(max `+40%`)*, **`+3%` EXP `/upgrade`** *(max `+30%`)*, **`+1.5%` Sống `/explorer`** *(max `+15%`)*, **`+5%` EXP Tu Sĩ** *(max `+50%`)* & **`+1.5%` LT** *(max `+15%`)*!',
-            '**Quà Đồng Hành, Tự Thu Hoạch Farm & 41 Viền Chân Thần:** Bậc `4+` lượt chăm sóc đầu ngày rơi **Quà Đồng Hành** *(LT, TT, Mảnh Hỗn Độn, Đá Tuyệt Ấn)*; Bậc `5–9` tự thu hoạch `/farm` **`25%→75%`** và **Chân Thần `10/10` thu hoạch `100%`**! Tiến Hóa Chân Thần & chạm **Bậc `10/10`** mở khóa vĩnh viễn **Khung Avatar Chân Thần riêng**!',
+            '**Quà Đồng Hành, Tự Chăm & Thu Farm & 41 Viền Chân Thần:** Bậc `4+` lượt chăm sóc đầu ngày rơi **Quà Đồng Hành** *(LT, TT, Đá Khắc Ấn Tuyệt Đối 5%, Mảnh Hỗn Độn 4%, Hồng Mông 0.5%)*; Bậc `5–9` **`25%→75%`** & **Chân Thần `10/10` `100%`** tự chăm sóc, tưới nước `-30p` chống héo và tự thu hoạch `/farm`! Tiến Hóa Chân Thần & chạm **Bậc `10/10`** mở khóa vĩnh viễn **Khung Avatar Chân Thần riêng**!',
           ],
         },
       ],

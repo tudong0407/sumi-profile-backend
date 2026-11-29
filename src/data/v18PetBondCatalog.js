@@ -2,7 +2,7 @@
  * src/data/v18PetBondCatalog.js
  * SuMi Family Ver 1.8B — Hệ Thống Thiện Cảm Linh Thú (/pet), 41 Viền Chân Thần & 10 Loài Tâm Tính:
  * - 5 Thang bậc Thiện Cảm (Phàm 3 / Linh 5 / Tiên 7 / Thần Thoại 8 / Độc Nhất & Chân Thần & Tối Thượng 10).
- * - Tặng Linh Quả / Tinh Hoa Đan / Tinh Thạch Hồng Kim (trần +200/ngày); Mảnh Hỗn Độn & Đá Tuyệt Ấn (không trần).
+ * - Tặng Linh Quả / Tinh Hoa Đan / Tinh Thạch Hồng Kim (trần +200/ngày); Mảnh Hỗn Độn & Hồng Mông Tiến Hóa Tinh (không trần).
  * - 5 Buff Tuyến Tính theo Bậc T đang đạt của Pet Chính.
  * - 41 Avatar Frame Chân Thần mở khóa vĩnh viễn khi Pet Độc Nhất đã Tiến Hóa đạt Bậc 10/10 (12.000 điểm).
  */
@@ -152,7 +152,7 @@ export const PET_BOND_GIFT_CATALOG = {
   },
   evo_crystal: {
     item_id: 'evo_crystal',
-    name: 'Đá Tuyệt Ấn',
+    name: 'Hồng Mông Tiến Hóa Tinh',
     points: 1800,
     capped: false,
     storage: 'user_inventory',
@@ -315,6 +315,11 @@ export function computeBondBuffsForTier(tier, petOrType = null, isEvolved = fals
   else if (t >= 9) companionChaosChancePct = 2.5;
   else if (t >= 8) companionChaosChancePct = 1.5;
 
+  let companionAbsStoneChancePct = 0;
+  if (t >= 10) companionAbsStoneChancePct = 5;
+  else if (t >= 8) companionAbsStoneChancePct = 3.5;
+  else if (t >= 6) companionAbsStoneChancePct = 2;
+
   let companionEvoChancePct = 0;
   if ((scaleKey === 'mythic' || scaleKey === 'supreme') && t >= 9) {
     companionEvoChancePct = t >= 10 ? 0.5 : 0.15;
@@ -330,6 +335,7 @@ export function computeBondBuffsForTier(tier, petOrType = null, isEvolved = fals
     autoFarmChancePct,
     companionLtUnlock: t >= 4,
     companionTtChancePct,
+    companionAbsStoneChancePct,
     companionChaosChancePct,
     companionEvoChancePct,
   };

@@ -18,6 +18,10 @@ import { invalidateInventoryCache } from './inventoryService.js';
 import { computeBondBuffsForTier } from '../data/v18PetBondCatalog.js';
 import { getActivePetBondBuffs, applyAllSourceLtBonus, rollPetCompanionReward } from './petBondService.js';
 
+export function getPetCareCycleKey(row) {
+  return `care:${row?.last_cared_at || row?.planted_at || ''}`;
+}
+
 export function evaluatePetFarmAutoHarvestCycle({ tier = 0, isEvolved = false, petType = null, rolledAlready = false, rng = Math.random } = {}) {
   const buffs = computeBondBuffsForTier(tier, petType, isEvolved);
   const chancePct = Number(buffs.autoFarmChancePct || 0);
@@ -26,6 +30,48 @@ export function evaluatePetFarmAutoHarvestCycle({ tier = 0, isEvolved = false, p
   }
   const hit = chancePct >= 100 || (rng() * 100 < chancePct);
   return { rolled: true, success: hit, chancePct };
+}
+
+export function planPetFarmAutoCycle({
+  plots = [],
+  tier = 0,
+  isEvolved = false,
+  petType = null,
+  hasActiveAutoCard = false,
+  now = new Date(),
+  careRng = Math.random,
+  harvestRng = Math.random,
+} = {}) {
+  if (hasActiveAutoCard) {
+    return { active: false, reason: 'AUTO_CARD_ACTIVE', dueUnrolled: [], readyUnrolled: [], careChancePct: 0, careSuccess: false, harvestChancePct: 0, harvestSuccess: false };
+  }
+  const buffs = computeBondBuffsForTier(tier, petType, isEvolved);
+  const chancePct = Number(buffs.autoFarmChancePct || 0);
+  if (chancePct <= 0) {
+    return { active: false, reason: 'TIER_TOO_LOW', dueUnrolled: [], readyUnrolled: [], careChancePct: 0, careSuccess: false, harvestChancePct: 0, harvestSuccess: false };
+  }
+
+  const snaps = plots.map((p) => (typeof p.computed_status === 'string' ? p : computePlotSnapshot(p, now)));
+  const dueUnrolled = snaps.filter((p) => p.needs_care && p.pet_auto_rolled_cycle !== getPetCareCycleKey(p));
+  const readyUnrolled = snaps.filter((p) => p.computed_status === 'ready' && p.seed && p.mature_at_iso && p.pet_auto_rolled_cycle !== p.mature_at_iso);
+
+  const careRoll = dueUnrolled.length > 0
+    ? evaluatePetFarmAutoHarvestCycle({ tier, isEvolved, petType, rolledAlready: false, rng: careRng })
+    : { rolled: false, success: false, chancePct };
+
+  const harvestRoll = readyUnrolled.length > 0
+    ? evaluatePetFarmAutoHarvestCycle({ tier, isEvolved, petType, rolledAlready: false, rng: harvestRng })
+    : { rolled: false, success: false, chancePct };
+
+  return {
+    active: true,
+    dueUnrolled,
+    readyUnrolled,
+    careChancePct: careRoll.chancePct,
+    careSuccess: careRoll.success,
+    harvestChancePct: harvestRoll.chancePct,
+    harvestSuccess: harvestRoll.success,
+  };
 }
 
 const MAX_FARM_SLOTS = 8;
@@ -422,6 +468,80 @@ export async function plantFarmPlot(userId, rawSeedId, options = {}) {
   });
 }
 
+async function waterDuePlotsAndAdvance(duePlots, now, nowIso) {
+  if (!Array.isArray(duePlots) || duePlots.length === 0) {
+    return { wateredSlots: [], ripenedNowCount: 0 };
+  }
+  const nowMs = now.getTime();
+  let ripenedNowCount = 0;
+  await Promise.all(duePlots.map((p) => {
+    const nextCareCount = (Number(p.care_count) || 0) + 1;
+    const plantedMs = new Date(p.planted_at || nowIso).getTime();
+    const growthHours = Number(p.seed?.growth_hours || 0);
+    const nextMatureMs = growthHours > 0
+      ? Math.max(plantedMs, plantedMs + growthHours * 3600000 - nextCareCount * FARM_CARE_SPEEDUP_MS)
+      : Infinity;
+    const ripenedNow = nowMs >= nextMatureMs;
+    if (ripenedNow) ripenedNowCount += 1;
+    return supabase.from('user_farm_plots').update({
+      last_cared_at: nowIso,
+      care_count: nextCareCount,
+      status: ripenedNow ? 'ready' : 'growing',
+      dm_care_notified: false,
+      dm_wilt_stage: 0,
+      pet_auto_rolled_cycle: null,
+      updated_at: nowIso,
+    }).eq('id', p.id);
+  }));
+  return { wateredSlots: duePlots.map((p) => `#${p.slot_index}`), ripenedNowCount };
+}
+
+async function harvestReadyPlotsAndReset({ userId, userRow, readyPlots, now, nowIso, trackQuest = false }) {
+  let gainLt = 0;
+  let gainEssence = 0;
+  for (const p of readyPlots) {
+    gainLt += Number(p.seed?.reward_lt) || 0;
+    gainEssence += Number(p.seed?.reward_essence) || 0;
+  }
+
+  const starchActive = Boolean(userRow?.farm_yield_starch_active);
+  if (starchActive) {
+    gainLt = Math.round(gainLt * (1 + FARM_YIELD_STARCH_BONUS_RATE));
+    gainEssence = Math.round(gainEssence * (1 + FARM_YIELD_STARCH_BONUS_RATE));
+  }
+  gainLt = (await applyAllSourceLtBonus(userId, gainLt)).finalLt;
+
+  const nextBal = Number(userRow?.linh_thach || 0) + gainLt;
+  const nextEssence = Number(userRow?.farm_essence || 0) + gainEssence;
+
+  const ops = [
+    supabase.from('users').update({
+      linh_thach: nextBal,
+      farm_essence: nextEssence,
+      ...(starchActive ? { farm_yield_starch_active: false } : {}),
+      updated_at: nowIso,
+    }).eq('user_id', userId),
+    ...readyPlots.map((p) =>
+      supabase.from('user_farm_plots').update({
+        seed_id: null,
+        status: 'empty',
+        planted_at: null,
+        last_cared_at: null,
+        care_count: 0,
+        dm_care_notified: false,
+        dm_wilt_stage: 0,
+        protected_this_cycle: false,
+        pet_auto_rolled_cycle: null,
+        updated_at: nowIso,
+      }).eq('id', p.id),
+    ),
+  ];
+  if (trackQuest) ops.push(trackQuestActivity(userId, { farmDelta: 1, now }));
+  await Promise.all(ops);
+
+  return { gainLt, gainEssence, nextBal, nextEssence, starchActive };
+}
+
 export async function careAllPlots(userId, options = {}) {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID tu sĩ không hợp lệ.' };
@@ -445,26 +565,8 @@ export async function careAllPlots(userId, options = {}) {
     }
 
     const nowIso = now.toISOString();
-    let ripenedNowCount = 0;
-    await Promise.all([
-      ...duePlots.map((p) => {
-        const nextCareCount = (Number(p.care_count) || 0) + 1;
-        const plantedMs = new Date(p.planted_at || now).getTime();
-        const growthHours = Number(p.seed?.growth_hours || 0);
-        const nextMatureMs = growthHours > 0
-          ? Math.max(plantedMs, plantedMs + growthHours * 3600000 - nextCareCount * FARM_CARE_SPEEDUP_MS)
-          : Infinity;
-        const ripenedNow = now.getTime() >= nextMatureMs;
-        if (ripenedNow) ripenedNowCount += 1;
-        return supabase.from('user_farm_plots').update({
-          last_cared_at: nowIso,
-          care_count: nextCareCount,
-          status: ripenedNow ? 'ready' : 'growing',
-          dm_care_notified: false,
-          dm_wilt_stage: 0,
-          updated_at: nowIso,
-        }).eq('id', p.id);
-      }),
+    const [{ ripenedNowCount }] = await Promise.all([
+      waterDuePlotsAndAdvance(duePlots, now, nowIso),
       trackQuestActivity(cleanId, { farmDelta: 1, now }),
     ]);
 
@@ -500,47 +602,14 @@ export async function harvestAllPlots(userId, options = {}) {
       };
     }
 
-    let gainLt = 0;
-    let gainEssence = 0;
-    for (const p of readyPlots) {
-      gainLt += Number(p.seed.reward_lt) || 0;
-      gainEssence += Number(p.seed.reward_essence) || 0;
-    }
-
-    const yieldStarchActive = Boolean(user.farm_yield_starch_active);
-    if (yieldStarchActive) {
-      gainLt = Math.round(gainLt * (1 + FARM_YIELD_STARCH_BONUS_RATE));
-      gainEssence = Math.round(gainEssence * (1 + FARM_YIELD_STARCH_BONUS_RATE));
-    }
-    gainLt = (await applyAllSourceLtBonus(cleanId, gainLt)).finalLt;
-
-    const nextBal = Number(user.linh_thach || 0) + gainLt;
-    const nextEssence = Number(user.farm_essence || 0) + gainEssence;
     const nowIso = now.toISOString();
-
-    await Promise.all([
-      supabase.from('users').update({
-        linh_thach: nextBal,
-        farm_essence: nextEssence,
-        ...(yieldStarchActive ? { farm_yield_starch_active: false } : {}),
-        updated_at: nowIso,
-      }).eq('user_id', cleanId),
-      ...readyPlots.map((p) =>
-        supabase.from('user_farm_plots').update({
-          seed_id: null,
-          status: 'empty',
-          planted_at: null,
-          last_cared_at: null,
-          care_count: 0,
-          dm_care_notified: false,
-          dm_wilt_stage: 0,
-          protected_this_cycle: false,
-          pet_auto_rolled_cycle: null,
-          updated_at: nowIso,
-        }).eq('id', p.id),
-      ),
-      trackQuestActivity(cleanId, { farmDelta: 1, now }),
-    ]);
+    const {
+      gainLt,
+      gainEssence,
+      nextBal,
+      nextEssence,
+      starchActive: yieldStarchActive,
+    } = await harvestReadyPlotsAndReset({ userId: cleanId, userRow: user, readyPlots, now, nowIso, trackQuest: true });
 
     const bondInfo = await getActivePetBondBuffs(cleanId).catch(() => null);
     const companionGift = bondInfo?.petRow
@@ -1158,62 +1227,23 @@ async function runFarmAutoProtectAndAutomation({ now = new Date(), userIds = nul
     const autoDm = await withFarmLock(au.user_id, async () => {
       const { plots } = await loadAndSyncPlots(au.user_id, au.farm_slots_unlocked, now);
       const duePlots = plots.filter((p) => p.needs_care);
-      let wateredSlots = [];
-      if (duePlots.length > 0) {
-        await Promise.all(duePlots.map((p) => {
-          const nextCareCount = (Number(p.care_count) || 0) + 1;
-          const plantedMs = new Date(p.planted_at || nowIso).getTime();
-          const growthHours = Number(p.seed?.growth_hours || 0);
-          const nextMatureMs = growthHours > 0
-            ? Math.max(plantedMs, plantedMs + growthHours * 3600000 - nextCareCount * FARM_CARE_SPEEDUP_MS)
-            : Infinity;
-          return supabase.from('user_farm_plots').update({
-            last_cared_at: nowIso,
-            care_count: nextCareCount,
-            status: now.getTime() >= nextMatureMs ? 'ready' : 'growing',
-            dm_care_notified: false,
-            dm_wilt_stage: 0,
-            updated_at: nowIso,
-          }).eq('id', p.id);
-        }));
-        wateredSlots = duePlots.map((p) => `#${p.slot_index}`);
-      }
+      const { wateredSlots } = await waterDuePlotsAndAdvance(duePlots, now, nowIso);
 
-      const freshSnap = await loadAndSyncPlots(au.user_id, au.farm_slots_unlocked, now);
+      const freshSnap = wateredSlots.length > 0
+        ? await loadAndSyncPlots(au.user_id, au.farm_slots_unlocked, now)
+        : { plots };
       const readyPlots = freshSnap.plots.filter((p) => p.computed_status === 'ready' && p.seed);
       let gainLt = 0;
       let gainEss = 0;
       if (readyPlots.length > 0) {
-        for (const p of readyPlots) {
-          gainLt += Number(p.seed.reward_lt) || 0;
-          gainEss += Number(p.seed.reward_essence) || 0;
-        }
-        const starchActive = Boolean(au.farm_yield_starch_active);
-        if (starchActive) {
-          gainLt = Math.round(gainLt * (1 + FARM_YIELD_STARCH_BONUS_RATE));
-          gainEss = Math.round(gainEss * (1 + FARM_YIELD_STARCH_BONUS_RATE));
-        }
-        gainLt = (await applyAllSourceLtBonus(au.user_id, gainLt)).finalLt;
-        await Promise.all([
-          supabase.from('users').update({
-            linh_thach: Number(au.linh_thach || 0) + gainLt,
-            farm_essence: Number(au.farm_essence || 0) + gainEss,
-            ...(starchActive ? { farm_yield_starch_active: false } : {}),
-            updated_at: nowIso,
-          }).eq('user_id', au.user_id),
-          ...readyPlots.map((p) => supabase.from('user_farm_plots').update({
-            seed_id: null,
-            status: 'empty',
-            planted_at: null,
-            last_cared_at: null,
-            care_count: 0,
-            dm_care_notified: false,
-            dm_wilt_stage: 0,
-            protected_this_cycle: false,
-            pet_auto_rolled_cycle: null,
-            updated_at: nowIso,
-          }).eq('id', p.id)),
-        ]);
+        ({ gainLt, gainEssence: gainEss } = await harvestReadyPlotsAndReset({
+          userId: au.user_id,
+          userRow: au,
+          readyPlots,
+          now,
+          nowIso,
+          trackQuest: false,
+        }));
       }
 
       if (wateredSlots.length === 0 && readyPlots.length === 0) return null;
@@ -1238,7 +1268,8 @@ async function runFarmAutoProtectAndAutomation({ now = new Date(), userIds = nul
     if (autoDm) return autoDm;
   }
 
-  // 4. Linh Thú Tự Thu Hoạch theo Thiện Cảm (Tier 5..9: 25/35/45/60/75%, Chân Thần 10/10: 100%) khi user KHÔNG dùng Thẻ Tự Động
+  // 4. Linh Thú Tự Chăm Sóc (tưới nước -30p & chống héo) + Tự Thu Hoạch theo Thiện Cảm
+  // (Tier 5..9: 25/35/45/60/75%, Chân Thần 10/10: 100%) khi user KHÔNG dùng Thẻ Tự Động 24h
   let petPlotQ = supabase
     .from('user_farm_plots')
     .select('*')
@@ -1249,17 +1280,18 @@ async function runFarmAutoProtectAndAutomation({ now = new Date(), userIds = nul
   const { data: candPlotRows } = await petPlotQ;
 
   const autoCardSet = new Set((autoUsers || []).map((x) => x.user_id));
-  const readyUnrolledByUser = new Map();
+  const petCandidateUserIds = new Set();
   for (const row of candPlotRows || []) {
     if (!row?.user_id || autoCardSet.has(row.user_id)) continue;
     const snap = computePlotSnapshot(row, now);
-    if (snap.computed_status !== 'ready' || !snap.mature_at_iso) continue;
-    if (row.pet_auto_rolled_cycle === snap.mature_at_iso) continue;
-    if (!readyUnrolledByUser.has(row.user_id)) readyUnrolledByUser.set(row.user_id, []);
-    readyUnrolledByUser.get(row.user_id).push(snap);
+    const hasCareCand = snap.needs_care && row.pet_auto_rolled_cycle !== getPetCareCycleKey(row);
+    const hasReadyCand = snap.computed_status === 'ready' && snap.mature_at_iso && row.pet_auto_rolled_cycle !== snap.mature_at_iso;
+    if (hasCareCand || hasReadyCand) {
+      petCandidateUserIds.add(row.user_id);
+    }
   }
 
-  for (const [uid] of readyUnrolledByUser.entries()) {
+  for (const uid of petCandidateUserIds) {
     const petDm = await withFarmLock(uid, async () => {
       const { data: uRow } = await supabase
         .from('users')
@@ -1272,78 +1304,96 @@ async function runFarmAutoProtectAndAutomation({ now = new Date(), userIds = nul
       if (!bondInfo?.hasPet || Number(bondInfo?.buffs?.autoFarmChancePct || 0) <= 0) return null;
 
       const { plots } = await loadAndSyncPlots(uid, uRow.farm_slots_unlocked, now);
-      const readyUnrolled = plots.filter((p) => p.computed_status === 'ready' && p.seed && p.mature_at_iso && p.pet_auto_rolled_cycle !== p.mature_at_iso);
-      if (readyUnrolled.length === 0) return null;
+      const dueUnrolled = plots.filter((p) => p.needs_care && p.pet_auto_rolled_cycle !== getPetCareCycleKey(p));
+      let wateredSlots = [];
+      let careChancePct = Number(bondInfo.buffs.autoFarmChancePct || 0);
 
-      const cycleRoll = evaluatePetFarmAutoHarvestCycle({
-        tier: bondInfo.tier,
-        isEvolved: bondInfo.isEvolved,
-        petType: bondInfo.petType,
-        rolledAlready: false,
-      });
-
-      if (!cycleRoll.success) {
-        await Promise.all(readyUnrolled.map((p) =>
-          supabase.from('user_farm_plots').update({
-            pet_auto_rolled_cycle: p.mature_at_iso,
-            updated_at: nowIso,
-          }).eq('id', p.id),
-        ));
-        return null;
+      if (dueUnrolled.length > 0) {
+        const careRoll = evaluatePetFarmAutoHarvestCycle({
+          tier: bondInfo.tier,
+          isEvolved: bondInfo.isEvolved,
+          petType: bondInfo.petType,
+          rolledAlready: false,
+        });
+        careChancePct = careRoll.chancePct;
+        if (careRoll.success) {
+          ({ wateredSlots } = await waterDuePlotsAndAdvance(dueUnrolled, now, nowIso));
+        } else {
+          await Promise.all(dueUnrolled.map((p) =>
+            supabase.from('user_farm_plots').update({
+              pet_auto_rolled_cycle: getPetCareCycleKey(p),
+              updated_at: nowIso,
+            }).eq('id', p.id),
+          ));
+        }
       }
 
-      let gainLt = 0;
-      let gainEss = 0;
-      for (const p of readyUnrolled) {
-        gainLt += Number(p.seed.reward_lt) || 0;
-        gainEss += Number(p.seed.reward_essence) || 0;
+      const freshSnap = wateredSlots.length > 0
+        ? await loadAndSyncPlots(uid, uRow.farm_slots_unlocked, now)
+        : { plots };
+      const readyUnrolled = freshSnap.plots.filter((p) => p.computed_status === 'ready' && p.seed && p.mature_at_iso && p.pet_auto_rolled_cycle !== p.mature_at_iso);
+
+      let harvestedRes = null;
+      let companionGift = null;
+      let harvestChancePct = Number(bondInfo.buffs.autoFarmChancePct || 0);
+
+      if (readyUnrolled.length > 0) {
+        const harvestRoll = evaluatePetFarmAutoHarvestCycle({
+          tier: bondInfo.tier,
+          isEvolved: bondInfo.isEvolved,
+          petType: bondInfo.petType,
+          rolledAlready: false,
+        });
+        harvestChancePct = harvestRoll.chancePct;
+        if (harvestRoll.success) {
+          harvestedRes = await harvestReadyPlotsAndReset({
+            userId: uid,
+            userRow: uRow,
+            readyPlots: readyUnrolled,
+            now,
+            nowIso,
+            trackQuest: true,
+          });
+          companionGift = bondInfo.petRow
+            ? await rollPetCompanionReward({ userId: uid, pet: bondInfo.petRow, context: 'farm_harvest' }).catch(() => null)
+            : null;
+        } else {
+          await Promise.all(readyUnrolled.map((p) =>
+            supabase.from('user_farm_plots').update({
+              pet_auto_rolled_cycle: p.mature_at_iso,
+              updated_at: nowIso,
+            }).eq('id', p.id),
+          ));
+        }
       }
-      const starchActive = Boolean(uRow.farm_yield_starch_active);
-      if (starchActive) {
-        gainLt = Math.round(gainLt * (1 + FARM_YIELD_STARCH_BONUS_RATE));
-        gainEss = Math.round(gainEss * (1 + FARM_YIELD_STARCH_BONUS_RATE));
+
+      if (wateredSlots.length === 0 && !harvestedRes) return null;
+
+      const lines = [];
+      if (wateredSlots.length > 0) {
+        lines.push(`• ${em('su_el_thuy')} **Tưới Nước / Cho Ăn Chống Héo (-30p):** **${bondInfo.petName}** *(Bậc ${bondInfo.tier}/${bondInfo.maxTier} • \`${careChancePct}%\`)* đã chăm **${wateredSlots.length} ô** (${wateredSlots.join(', ')})!`);
       }
-      gainLt = (await applyAllSourceLtBonus(uid, gainLt)).finalLt;
+      if (harvestedRes) {
+        lines.push(`• **Tự Thu Hoạch (${bondInfo.petName} — Bậc ${bondInfo.tier}/${bondInfo.maxTier} • \`${harvestChancePct}%\`):** Đã thu **${readyUnrolled.length} ô** chín!`);
+        lines.push(`• ${farmEmoji('farm_essence')} **Thu Về:** **+${harvestedRes.gainLt.toLocaleString('vi-VN')}** ${em('su_linhthach')} • **+${harvestedRes.gainEssence.toLocaleString('vi-VN')}** Linh Quả`);
+        if (companionGift) {
+          lines.push(`• ${em('bond_gift_box', em('su_gift'))} **Quà Đồng Hành Kèm Theo:** ${companionGift.summaryText}!`);
+        }
+        lines.push(`• *Vào \`/farm\` để gieo vụ mới nhé!*`);
+      }
 
-      await Promise.all([
-        supabase.from('users').update({
-          linh_thach: Number(uRow.linh_thach || 0) + gainLt,
-          farm_essence: Number(uRow.farm_essence || 0) + gainEss,
-          ...(starchActive ? { farm_yield_starch_active: false } : {}),
-          updated_at: nowIso,
-        }).eq('user_id', uid),
-        ...readyUnrolled.map((p) => supabase.from('user_farm_plots').update({
-          seed_id: null,
-          status: 'empty',
-          planted_at: null,
-          last_cared_at: null,
-          care_count: 0,
-          dm_care_notified: false,
-          dm_wilt_stage: 0,
-          protected_this_cycle: false,
-          pet_auto_rolled_cycle: null,
-          updated_at: nowIso,
-        }).eq('id', p.id)),
-        trackQuestActivity(uid, { farmDelta: 1, now }),
-      ]);
-
-      const companionGift = bondInfo.petRow
-        ? await rollPetCompanionReward({ userId: uid, pet: bondInfo.petRow, context: 'farm_harvest' }).catch(() => null)
-        : null;
-
-      const lines = [
-        `• **Linh Thú Đồng Hành (${bondInfo.petName} — Bậc ${bondInfo.tier}/${bondInfo.maxTier}):** Đã tự thu hoạch **${readyUnrolled.length} ô** chín *(tỉ lệ \`${cycleRoll.chancePct}%\`)*!`,
-        `• ${farmEmoji('farm_essence')} **Thu Về:** **+${gainLt.toLocaleString('vi-VN')}** ${em('su_linhthach')} • **+${gainEss.toLocaleString('vi-VN')}** Linh Quả`,
-        companionGift ? `• ${em('bond_gift_box', em('su_gift'))} **Quà Đồng Hành Kèm Theo:** ${companionGift.summaryText}!` : '',
-        `• *Vào \`/farm\` để gieo vụ mới nhé!*`,
-      ].filter(Boolean);
+      const dmTitle = wateredSlots.length > 0 && harvestedRes
+        ? `${em('bond_auto_farm', em('farm_harvest'))} LINH THÚ ĐÃ TỰ CHĂM & THU HOẠCH FARM!`
+        : harvestedRes
+          ? `${em('bond_auto_farm', em('farm_harvest'))} LINH THÚ ĐÃ TỰ THU HOẠCH NÔNG TRẠI!`
+          : `${em('su_el_thuy')} LINH THÚ ĐÃ TỰ CHĂM SÓC NÔNG TRẠI!`;
 
       return {
         success: true,
         has_notification: true,
         source: 'pet_bond_auto_farm',
         user_id: uid,
-        dm_title: `${em('bond_auto_farm', em('farm_harvest'))} LINH THÚ ĐÃ TỰ THU HOẠCH NÔNG TRẠI!`,
+        dm_title: dmTitle,
         dm_description: lines.join('\n'),
         dm_color: '#ec4899',
         remaining_users: 0,

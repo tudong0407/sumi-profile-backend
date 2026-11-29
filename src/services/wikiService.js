@@ -300,12 +300,12 @@ export const WIKI_CATEGORIES = {
         inline: false,
       },
       {
-        name: `${em('bond_gift_box', em('su_gift'))} Cách Tăng Điểm, Tự Thu Hoạch, Quà Đồng Hành & /frames`,
+        name: `${em('bond_gift_box', em('su_gift'))} Cách Tăng Điểm, Tự Chăm & Thu Farm, Quà Đồng Hành & /frames`,
         value: [
           '• **Tương tác & Chiến đấu:** Chăm sóc tay `6 lượt/ngày × +15đ` *(hồi chiêu 30s)* • Battle `+2đ` *(trần 20/ngày)* • Tháp/Linh Mạch `+3đ` *(trần 15/ngày)* • `/explorer` `+10..25đ` • Tiến Hóa `/tienhoa` **`+1.800đ`**.',
-          '• **Tặng Quà (`/pet`):** Quà thường giới hạn **`200đ/ngày`** *(Linh Quả `+2đ`, TT `+25đ`, Thanh Tâm Đan `+45đ`, Tạo Hóa Đan `+100đ`)*. **Mảnh Linh Hoa Hỗn Độn (`+350đ`) & Đá Tuyệt Ấn (`+1.800đ`) KHÔNG giới hạn ngày!**',
-          '• **Quà Đồng Hành (từ Bậc 4+):** Pet tự mang tặng **`100–400 LT`** *(kèm tỉ lệ TT, Mảnh Hỗn Độn, Đá Tuyệt Ấn ở bậc cao)* tại **2 nơi:** (`100%`) bấm nút chăm sóc đầu ngày ở `/pet` & (`25%`) kèm trong DM khi Pet tự thu hoạch `/farm` lúc tắt Auto 24h.',
-          '• **Tự Thu Hoạch `/farm` (từ Bậc 5+):** `25% → 100%` (Chân Thần 10/10) tự thu ô chín & gửi DM khi không bật Thẻ Auto 24h.',
+          '• **Tặng Quà (`/pet`):** Quà thường giới hạn **`200đ/ngày`** *(Linh Quả `+2đ`, TT `+25đ`, Thanh Tâm Đan `+45đ`, Tạo Hóa Đan `+100đ`)*. **Mảnh Hỗn Độn (`+350đ`) & Hồng Mông (`+1.800đ`) KHÔNG giới hạn ngày!**',
+          '• **Quà Đồng Hành (từ Bậc 4+):** Pet tự tặng **`100–400 LT`** *(tối đa `12%` TT, `5%` Đá Khắc Ấn Tuyệt Đối, `4%` Mảnh Hỗn Độn, `0.5%` Hồng Mông ở Bậc 10)* ở **`/pet` đầu ngày (`100%`)** & thu **`/farm` (`25%`)**.',
+          '• **Tự Chăm & Thu Hoạch `/farm` (từ Bậc 5+):** `25% → 100%` (Chân Thần 10/10) tự tưới/cho ăn `-30p` chống héo, tự thu ô chín & gửi DM khi tắt Auto 24h.',
           '• **40 Viền Chân Thần (`/frames`):** Tiến Hóa + Bậc 10/10 mở vĩnh viễn Viền (`+50% LT Điểm danh/Nghề & +50% EXP Chat/Voice`), xem ID ở `/frames` & mặc qua `/equip`.',
         ].join('\n'),
         inline: false,
@@ -542,7 +542,7 @@ export const WIKI_CATEGORIES = {
         name: `${em('su_sprout')} Nông Trại (-30p), Luyện Đan, /pet & Gia Tộc`,
         value: [
           '• **`/farm` & `/exchange`:** 8 ô (`4 Linh Điền + 4 Linh Các`), tưới/cho ăn giảm **`-30 phút`** chín; `/exchange` đổi tới **50×/lần** qua hộp thoại.',
-          '• **`/luyendan`, `/upgrade` & `/pet`:** Luyện `pill_ess_1/2` (`+1.200/+3.000 EXP`); `/pet` tăng Thiện Cảm (`+40% Lực Pet`, `+30% EXP`, `+50% EXP Tu Sĩ`, `+15% LT`, `+15% Sống`, Tự Thu Hoạch Farm, trần quà thường `200đ/ngày`, Mảnh Hỗn Độn & Đá Tuyệt Ấn không trần, Viền Chân Thần `+50% LT & EXP`).',
+          '• **`/luyendan`, `/upgrade` & `/pet`:** Luyện `pill_ess_1/2` (`+1.200/+3.000 EXP`); `/pet` tăng Thiện Cảm (`+40% Lực Pet`, `+30% EXP`, `+50% EXP Tu Sĩ`, `+15% LT`, `+15% Sống`, Tự Chăm & Thu Farm, trần quà thường `200đ/ngày`, Mảnh Hỗn Độn & Hồng Mông không trần, Viền Chân Thần `+50% LT & EXP`).',
           '• **`/shop`, `/shop_dacbiet` & `/frames`:** Mua nhiều qua Modal (`750 LT = 1 TT`); xem ID Khung/Nền tại **`/frames`** & mặc qua `/equip`.',
           '• **`/inv` (Bộ 1/2/3), Minigame & Xã Hội:** `/coinflip`, `/blackjack`, `/slots`, `/crash` (`10–10.000 LT`) • `/marry` (4 cấp Nhẫn `+5–20%`) • `/giatoc` Lv.1–10.',
         ].join('\n'),

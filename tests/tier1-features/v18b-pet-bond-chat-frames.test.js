@@ -23,6 +23,7 @@ import {
   PET_CATALOG,
   AVATAR_FRAMES,
   AVATAR_FRAME_BY_ID,
+  FARM_SEEDS,
   computeCosmeticBuffTotals,
 } from '../../src/data/catalog.js';
 import {
@@ -61,7 +62,11 @@ import {
   __getEvolutionTestState,
   evolveUniquePet,
 } from '../../src/services/evolutionService.js';
-import { evaluatePetFarmAutoHarvestCycle } from '../../src/services/farmService.js';
+import {
+  evaluatePetFarmAutoHarvestCycle,
+  getPetCareCycleKey,
+  planPetFarmAutoCycle,
+} from '../../src/services/farmService.js';
 import { evaluateLoadoutExplorerLock } from '../../src/services/loadoutService.js';
 import { computeExplorerSurvival } from '../../src/services/explorerService.js';
 import { compileCombatant } from '../../src/services/battleEngine/statsCompiler.js';
@@ -444,7 +449,8 @@ test('8. Cleaned /pet UI, full /wiki fields <= 1024 chars, /frames & /pet BotGho
   assert.equal(hub.success, true);
   assert.ok(!hub.description.includes('ĐẠT ĐỈNH VĨNH CỬU'), 'Verbose max tier note removed from /pet');
   assert.ok(!hub.description.includes('tối đa +40%'), 'Verbose buff cap note removed from /pet');
-  assert.ok(!hub.description.includes('Mảnh Hỗn Độn & Đá Tuyệt Ấn không giới hạn'), 'Verbose gift note removed from /pet');
+  assert.ok(!hub.description.includes('Hồng Mông Tiến Hóa Tinh không giới hạn'), 'Verbose gift note removed from /pet');
+  assert.ok(hub.description.includes('5% Đá Khắc Ấn Tuyệt Đối') && hub.description.includes('0.5% Hồng Mông'), 'Must display separated 5% Đá Khắc Ấn Tuyệt Đối & 0.5% Hồng Mông rates');
   assert.ok(hub.description.includes('/frames'), 'Should point unlocked frame to /frames');
 
   for (const cat of VALID_CATEGORIES) {
@@ -531,4 +537,142 @@ test('8. Cleaned /pet UI, full /wiki fields <= 1024 chars, /frames & /pet BotGho
     'rarity_asc must sort lowest rank first',
   );
   __resetPetUpgradeTestStore(null);
+});
+
+test('9. Pet Bond Auto-Care (-30m anti-wilt) merged with Auto-Harvest & Wiki field limits', async () => {
+  const sampleSeed = FARM_SEEDS[0];
+  assert.ok(sampleSeed, 'At least one FARM_SEEDS item must exist');
+  const plantedAt = new Date('2026-11-29T00:00:00Z');
+  const nowDue = new Date(plantedAt.getTime() + (sampleSeed.care_interval_hours * 3600000) + 60000);
+  const nowReady = new Date(plantedAt.getTime() + (sampleSeed.growth_hours * 3600000) + 60000);
+
+  const duePlot = {
+    id: 1,
+    slot_index: 1,
+    plot_type: 'linh_dien',
+    seed_id: sampleSeed.seed_id,
+    status: 'growing',
+    planted_at: plantedAt.toISOString(),
+    last_cared_at: plantedAt.toISOString(),
+    care_count: 0,
+    pet_auto_rolled_cycle: null,
+  };
+  const readyPlot = {
+    ...duePlot,
+    id: 2,
+    slot_index: 2,
+    status: 'ready',
+  };
+
+  // Skipped when Thẻ Auto 24h is active
+  const skippedAutoCard = planPetFarmAutoCycle({
+    plots: [duePlot, readyPlot],
+    tier: 10,
+    isEvolved: true,
+    petType: 'cuu_vi_hong_ho',
+    hasActiveAutoCard: true,
+    now: nowDue,
+  });
+  assert.equal(skippedAutoCard.active, false);
+  assert.equal(skippedAutoCard.reason, 'AUTO_CARD_ACTIVE');
+
+  // Tier 4 cannot auto-care/harvest
+  const skippedTier4 = planPetFarmAutoCycle({
+    plots: [duePlot],
+    tier: 4,
+    hasActiveAutoCard: false,
+    now: nowDue,
+  });
+  assert.equal(skippedTier4.active, false);
+  assert.equal(skippedTier4.reason, 'TIER_TOO_LOW');
+
+  // Chân Thần 10/10 hits 100% care AND 100% harvest even with 0.999 rng
+  const maxPlan = planPetFarmAutoCycle({
+    plots: [duePlot, { ...readyPlot, last_cared_at: plantedAt.toISOString() }],
+    tier: 10,
+    isEvolved: true,
+    petType: 'cuu_vi_hong_ho',
+    hasActiveAutoCard: false,
+    now: nowDue,
+    careRng: () => 0.999,
+    harvestRng: () => 0.999,
+  });
+  assert.equal(maxPlan.active, true);
+  assert.equal(maxPlan.dueUnrolled.length, 1);
+  assert.equal(maxPlan.careChancePct, 100);
+  assert.equal(maxPlan.careSuccess, true);
+
+  // Tier 5 (25%): if care roll missed, careKey prevents same-cycle spam; once mature without wilting, ready plot still rolls cleanly!
+  const careStampedPlot = { ...duePlot, pet_auto_rolled_cycle: getPetCareCycleKey(duePlot) };
+  const afterMissStillDue = planPetFarmAutoCycle({
+    plots: [careStampedPlot],
+    tier: 5,
+    hasActiveAutoCard: false,
+    now: nowDue,
+    careRng: () => 0.01,
+    harvestRng: () => 0.10,
+  });
+  assert.equal(afterMissStillDue.dueUnrolled.length, 0, 'Care cycle already rolled must not spam re-rolls');
+
+  const readyCareStampedPlot = {
+    ...duePlot,
+    care_count: 1,
+    last_cared_at: new Date(nowReady.getTime() - 60000).toISOString(),
+    pet_auto_rolled_cycle: 'care:2026-11-29T00:00:00.000Z',
+  };
+  const readyAfterMiss = planPetFarmAutoCycle({
+    plots: [readyCareStampedPlot],
+    tier: 5,
+    hasActiveAutoCard: false,
+    now: nowReady,
+    careRng: () => 0.01,
+    harvestRng: () => 0.10,
+  });
+  assert.equal(readyAfterMiss.dueUnrolled.length, 0);
+  assert.equal(readyAfterMiss.readyUnrolled.length, 1, 'Mature ready plot must still be eligible for harvest roll');
+  assert.equal(readyAfterMiss.harvestSuccess, true);
+
+  // Wiki pets section & /pet hub wording check
+  const { getWikiData } = await import('../../src/services/wikiService.js');
+  const petsWiki = getWikiData('pets');
+  for (const field of petsWiki.data?.fields || []) {
+    assert.ok(String(field.value || '').length <= 1024, `Wiki field "${field.name}" exceeded 1024 chars`);
+  }
+  const joinedPets = (petsWiki.data?.fields || []).map((f) => f.value).join('\n');
+  assert.ok(joinedPets.includes('chống héo'), 'Wiki pets section must document auto-care anti-wilt');
+  assert.ok(joinedPets.includes('Đá Khắc Ấn Tuyệt Đối') && joinedPets.includes('Hồng Mông'), 'Wiki pets section must distinguish Đá Khắc Ấn Tuyệt Đối and Hồng Mông');
+
+  // Separated Companion Reward Drop Rates: Đá Khắc Ấn Tuyệt Đối (5% at T10) vs Hồng Mông Tiến Hóa Tinh (0.5% at T10)
+  assert.equal(PET_BOND_GIFT_CATALOG.evo_crystal.name, 'Hồng Mông Tiến Hóa Tinh');
+  assert.equal(computeBondBuffsForTier(5, 'cuu_vi_hong_ho', true).companionAbsStoneChancePct, 0);
+  assert.equal(computeBondBuffsForTier(6, 'cuu_vi_hong_ho', true).companionAbsStoneChancePct, 2);
+  assert.equal(computeBondBuffsForTier(8, 'cuu_vi_hong_ho', true).companionAbsStoneChancePct, 3.5);
+  const t10Buffs = computeBondBuffsForTier(10, 'cuu_vi_hong_ho', true);
+  assert.equal(t10Buffs.companionAbsStoneChancePct, 5);
+  assert.equal(t10Buffs.companionEvoChancePct, 0.5);
+
+  const { rollPetCompanionReward } = await import('../../src/services/petBondService.js');
+  const dropUid = '999999999999999977';
+  const dropPet = {
+    pet_id: 88,
+    pet_type: 'cuu_vi_hong_ho',
+    is_active: true,
+    is_evolved: true,
+    affection_points: 12000,
+    affection_tier: 10,
+  };
+  __resetPetBondTestStore({ [dropUid]: { username: 'DropTester', linh_thach: 0, red_gold_crystals: 0, pets: [dropPet] } });
+  const dropRes = await rollPetCompanionReward({
+    userId: dropUid,
+    pet: dropPet,
+    context: 'interact',
+    rng: () => 0.001, // 0.1% < 0.5%, 4%, 5%, 12%
+  });
+  assert.equal(dropRes.absStoneGained, 1);
+  assert.equal(dropRes.evoCrystalGained, 1);
+  assert.ok(dropRes.summaryText.includes('Đá Khắc Ấn Tuyệt Đối'));
+  assert.ok(dropRes.summaryText.includes('Hồng Mông Tiến Hóa Tinh'));
+  assert.equal(__getPetBondTestState(dropUid).inventory.enchant_stone_absolute, 1);
+  assert.equal(__getPetBondTestState(dropUid).inventory.evo_crystal, 1);
+  __resetPetBondTestStore(null);
 });
