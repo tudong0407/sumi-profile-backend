@@ -77,6 +77,7 @@ import {
 import {
   getInventory,
   getFramesOverview,
+  previewPetBondFrame,
   getUserPets,
   getUserEquipment,
   getUserRoles,
@@ -1377,6 +1378,31 @@ app.get('/api/frames/:userId', requireUpdateAck, async (req, res) => {
   } catch (err) {
     console.error('[Server] /api/frames error:', err);
     return res.status(500).json({ success: false, error: 'FRAMES_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/frames/bond-preview', requireBackendApiKey, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await previewPetBondFrame(getCleanParam(body.query || body.pet || body.q, '') || '', {
+      userId: getCleanParam(body.userId),
+    });
+    return res.status(200).json(result);
+  } catch (err) {
+    console.error('[Server] /api/frames/bond-preview error:', err);
+    return res.status(200).json({ success: false, error: 'BOND_FRAME_PREVIEW_FAILED', message: err.message });
+  }
+});
+
+app.get('/api/frames/bond-preview', async (req, res) => {
+  try {
+    const result = await previewPetBondFrame(getCleanParam(req.query.query || req.query.pet || req.query.q, '') || '', {
+      userId: getCleanParam(req.query.userId),
+    });
+    return res.status(200).json(result);
+  } catch (err) {
+    console.error('[Server] GET /api/frames/bond-preview error:', err);
+    return res.status(200).json({ success: false, error: 'BOND_FRAME_PREVIEW_FAILED', message: err.message });
   }
 });
 

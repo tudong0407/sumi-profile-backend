@@ -1447,7 +1447,9 @@ export async function renderFramePreviewBuffer(frameId) {
 
   ctx.fillStyle = '#cbd5e1';
   ctx.font = `12px ${FONT_FAMILY}`;
-  const priceTxt = meta?.price > 0 ? `${meta.price.toLocaleString('vi-VN')} Linh Thạch` : 'Mặc Định';
+  const priceTxt = meta?.is_bond_exclusive
+    ? 'Chân Thần Bậc 10/10 • +50% LT & EXP'
+    : (meta?.price > 0 ? `${meta.price.toLocaleString('vi-VN')} Linh Thạch` : 'Mặc Định');
   ctx.fillText(priceTxt, w / 2, 274, 280);
 
   ctx.fillStyle = '#94a3b8';

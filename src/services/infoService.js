@@ -108,7 +108,8 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
   let matchedCons = ALL_CONSUMABLES.find((c) => c.item_id.toLowerCase() === qLower);
   let matchedRing = MARRY_RINGS.find((r) => r.item_id.toLowerCase() === qLower);
   let matchedBg = BACKGROUND_CATALOG.find((b) => b.bg_id.toLowerCase() === qLower);
-  let matchedFrame = AVATAR_FRAMES.find((f) => f.frame_id.toLowerCase() === qLower || `frame_${f.frame_id}`.toLowerCase() === qLower);
+  const visibleFrames = AVATAR_FRAMES.filter((f) => f.pet_type !== 'cuu_vi_hong_ho' || isFuyumi);
+  let matchedFrame = visibleFrames.find((f) => f.frame_id.toLowerCase() === qLower || `frame_${f.frame_id}`.toLowerCase() === qLower);
   let matchedStone = STONE_SPECIES.find((s) => s.stone_id.toLowerCase() === qLower);
   let matchedRecipe = ALCHEMY_RECIPES.find((r) => r.id.toLowerCase() === qLower);
   let matchedFurnace = FURNACE_TIERS.find((f) => `furnace_lv${f.level}` === qLower || `lo_${f.level}` === qLower);
@@ -574,6 +575,7 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
 
   if (matchedFrame) {
     const f = matchedFrame;
+    const isBond = Boolean(f.is_bond_exclusive);
     const frBuff = getCosmeticBuffByRarity(f.rarity_key, f.price > 0);
     return {
       success: true,
@@ -582,16 +584,20 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
       name: f.name,
       title: `${em('frame_unlock_token')} KHUNG VIỀN: ${f.name}`,
       description: [
-        `• **Mã UID:** \`${f.frame_id}\` • ${tierEmoji(f.rarity_key)} **${f.rarity}**`,
-        f.price > 0
-          ? `• **Buff khi trang bị:** **+${frBuff.expPct}% EXP & +${frBuff.ltPct}% Linh Thạch** *(Áp dụng cho /daily, /job, /explorer & Tháp; cộng dồn với Ảnh Nền)*`
-          : '• **Buff khi trang bị:** Không có (Mặc định)',
-        f.price > 0 ? `• **Giá bán (\`/shop\`):** **${f.price.toLocaleString('vi-VN')}** ${lt}` : '• **Nguồn:** Mở khóa mặc định.',
+        `• **Mã UID:** \`${f.frame_id}\` • ${tierEmoji(isBond ? 'supreme' : f.rarity_key)} **${f.rarity}**`,
+        isBond
+          ? `• **Buff khi trang bị:** **${f.buff_desc || '+50% LT (Điểm danh & Nghề) • +50% EXP (Chat & Voice)'}**`
+          : f.price > 0
+            ? `• **Buff khi trang bị:** **+${frBuff.expPct}% EXP & +${frBuff.ltPct}% Linh Thạch** *(Áp dụng cho /daily, /job, /explorer & Tháp; cộng dồn với Ảnh Nền)*`
+            : '• **Buff khi trang bị:** Không có (Mặc định)',
+        isBond
+          ? `• **Điều kiện mở khóa:** ${f.unlock_desc || 'Tiến hóa Chân Thần & đạt Thiện Cảm Bậc 10/10 ở `/pet`.'}`
+          : (f.price > 0 ? `• **Giá bán (\`/shop\`):** **${f.price.toLocaleString('vi-VN')}** ${lt}` : '• **Nguồn:** Mở khóa mặc định.'),
         `• **Mô tả:** ${f.description}`,
         `• **Cách dùng:** \`/equip loai:frame ma_id:${f.frame_id}\``,
       ].join('\n'),
-      color: '#a855f7',
-      image_url: f.price > 0 ? `${PUBLIC_BASE_URL}/api/shop/frame-preview/${f.frame_id}.png` : '',
+      color: isBond ? '#f43f5e' : '#a855f7',
+      image_url: (isBond || f.price > 0) ? `${PUBLIC_BASE_URL}/api/shop/frame-preview/${f.frame_id}.png?v=1.8c` : '',
       footer: '',
     };
   }

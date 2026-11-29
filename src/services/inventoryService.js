@@ -8,8 +8,11 @@ import { supabase as _supabase } from '../config/supabase.js';
 let supabase = _supabase;
 import {
   EQUIPMENT_BY_ID,
+  PET_CATALOG,
   PET_BY_TYPE,
   V17_PET_EVOLUTIONS,
+  FUYUMI_SUPREME_EVOLUTION,
+  PUBLIC_BASE_URL,
   SHOP_EQUIPMENT,
   SHOP_PETS,
   SHOP_ROLE_BY_ID,
@@ -47,7 +50,7 @@ import { getUserBusyExplorationAssets } from './explorerService.js';
 import { dismantleDomainEntity } from './domainService.js';
 import { trackQuestActivity } from './questService.js';
 import { computeRoleBuffTotalsFromList } from './profileService.js';
-import { computeBondTierState, computeBondBuffsForTier } from '../data/v18PetBondCatalog.js';
+import { computeBondTierState, computeBondBuffsForTier, V18_BOND_FRAME_BY_PET } from '../data/v18PetBondCatalog.js';
 
 const RARITY_RANK = { supreme: 5, mythic: 4, epic: 3, rare: 2, common: 1 };
 
@@ -3684,6 +3687,226 @@ export async function getFramesOverview(userId, options = {}) {
       owned_backgrounds: ownedBgsList.length,
     },
     title: `${em('frame_unlock_token', em('su_sparkle'))} KHO KHUNG VIỀN & ẢNH NỀN — ${displayName}`,
+    description,
+    message: description,
+  };
+}
+
+function foldViText(str) {
+  return normalizeTargetText(str)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .trim();
+}
+
+/**
+ * Xem trước Khung Viền Chân Thần Bậc 10 của một Linh Thú theo tên Pet, mã pet_type/frame_id hoặc UID (pet_id).
+ */
+export async function previewPetBondFrame(rawQuery, options = {}) {
+  const cleanUserId = sanitizeUserId(options.userId);
+  const raw = String(rawQuery || '').trim();
+  const cleanMention = normalizeEmojiAwareQuery(raw).trim();
+  const qNorm = foldViText(cleanMention);
+
+  if (!qNorm) {
+    return {
+      success: false,
+      status: 200,
+      error: 'MISSING_QUERY',
+      message: `${uiEm('ui_warn')} Vui lòng nhập tên Linh Thú, mã \`pet_type\` hoặc UID Pet (\`pet_id\`) cần xem khung Bậc 10!`,
+    };
+  }
+
+  const isFuyumi = cleanUserId === FUYUMI_USER_ID;
+  let matchedByUidRow = null;
+  let matchedPet = null;
+
+  // 1. Nếu nhập UID số (VD: 101 hoặc #101), ưu tiên tra trong user_pets của user trước rồi tới toàn server
+  const numericToken = cleanMention.replace(/^#/, '').trim();
+  if (/^\d+$/.test(numericToken)) {
+    const pid = Number(numericToken);
+    if (!supabase) {
+      if (cleanUserId) {
+        const ownPets = memPetUpgradeStore.pets.get(cleanUserId) || [];
+        matchedByUidRow = ownPets.find((p) => Number(p.pet_id) === pid) || null;
+      }
+      if (!matchedByUidRow) {
+        for (const list of memPetUpgradeStore.pets.values()) {
+          const hit = (list || []).find((p) => Number(p.pet_id) === pid);
+          if (hit) { matchedByUidRow = hit; break; }
+        }
+      }
+    } else {
+      if (cleanUserId) {
+        const { data: ownRow } = await supabase
+          .from('user_pets')
+          .select('pet_id, user_id, pet_type, pet_name, pet_rarity, level, star, is_evolved, affection_points, affection_tier, bond_frame_unlocked')
+          .eq('user_id', cleanUserId)
+          .eq('pet_id', pid)
+          .maybeSingle();
+        matchedByUidRow = ownRow || null;
+      }
+      if (!matchedByUidRow) {
+        const { data: globalRow } = await supabase
+          .from('user_pets')
+          .select('pet_id, user_id, pet_type, pet_name, pet_rarity, level, star, is_evolved, affection_points, affection_tier, bond_frame_unlocked')
+          .eq('pet_id', pid)
+          .limit(1)
+          .maybeSingle();
+        matchedByUidRow = globalRow || null;
+      }
+    }
+
+    if (matchedByUidRow) {
+      matchedPet = PET_BY_TYPE[matchedByUidRow.pet_type] || null;
+    } else {
+      return {
+        success: false,
+        status: 200,
+        error: 'PET_UID_NOT_FOUND',
+        message: `${uiEm('ui_cross')} Không tìm thấy Linh Thú nào có UID \`#${pid}\`! Bạn có thể nhập **tên Linh Thú** *(VD: \`Hỗn Độn Chi Tổ Long\`)* hoặc **mã \`pet_type\`** *(VD: \`hon_don_chi_to_long\`)* để xem trước khung Bậc 10.`,
+      };
+    }
+  }
+
+  // 2. Tra cứu theo mã frame_bond_<pet_type>, mã pet_type, tên gốc hoặc tên Tiến Hóa Chân Thần
+  const visiblePets = PET_CATALOG.filter((p) => !p.is_exclusive_fuyumi || isFuyumi);
+  if (!matchedPet) {
+    const strippedFrame = qNorm.replace(/^frame_bond_/, '').replace(/^frame_/, '');
+    const evoMap = {
+      ...V17_PET_EVOLUTIONS,
+      ...(isFuyumi ? { [FUYUMI_SUPREME_EVOLUTION.base_pet_type]: FUYUMI_SUPREME_EVOLUTION } : {}),
+    };
+
+    const scorePet = (pet) => {
+      const hasBond = Boolean(V18_BOND_FRAME_BY_PET[pet.pet_type]);
+      const typeFold = foldViText(pet.pet_type);
+      const nameFold = foldViText(pet.pet_name);
+      const evoNameFold = foldViText(evoMap[pet.pet_type]?.evolved_name || '');
+      const frameNameFold = foldViText(V18_BOND_FRAME_BY_PET[pet.pet_type]?.name || '');
+
+      let matchTier = 0;
+      if (typeFold === qNorm || typeFold === strippedFrame) matchTier = 6;
+      else if (nameFold === qNorm || (evoNameFold && evoNameFold === qNorm) || (frameNameFold && frameNameFold === qNorm)) matchTier = 5;
+      else if (nameFold.startsWith(qNorm) || typeFold.startsWith(strippedFrame) || (evoNameFold && evoNameFold.startsWith(qNorm))) matchTier = 4;
+      else if (nameFold.includes(qNorm) || typeFold.includes(strippedFrame) || (evoNameFold && evoNameFold.includes(qNorm)) || (frameNameFold && frameNameFold.includes(qNorm))) matchTier = 3;
+
+      if (!matchTier) return 0;
+      // Ưu tiên Linh Thú có Viền Bậc 10 nếu trùng chuỗi con ngắn
+      return matchTier * 10 + (hasBond ? 2 : 0);
+    };
+
+    let bestScore = 0;
+    let bestPet = null;
+    for (const p of visiblePets) {
+      const s = scorePet(p);
+      if (s > bestScore || (s === bestScore && s > 0 && bestPet && p.pet_name.length < bestPet.pet_name.length)) {
+        bestScore = s;
+        bestPet = p;
+      }
+    }
+    matchedPet = bestPet;
+  }
+
+  if (!matchedPet || (matchedPet.is_exclusive_fuyumi && !isFuyumi)) {
+    return {
+      success: false,
+      status: 200,
+      error: 'PET_NOT_FOUND',
+      message: `${uiEm('ui_cross')} Không tìm thấy Linh Thú nào khớp với \`${cleanMention}\`!\n• Hãy nhập **tên Linh Thú** *(VD: \`Hỗn Độn Chi Tổ Long\`, \`Nguyệt Ảnh Điệp\`)*, **mã \`pet_type\`** *(VD: \`hon_don_chi_to_long\`)* hoặc **UID Pet** số trong \`/linhthu\`.`,
+    };
+  }
+
+  const bondFrame = V18_BOND_FRAME_BY_PET[matchedPet.pet_type] || null;
+  const pEm = petEmoji(matchedPet.pet_type, em('su_pet_paw'), true);
+  if (!bondFrame) {
+    return {
+      success: false,
+      status: 200,
+      error: 'NO_BOND_FRAME_FOR_PET',
+      pet_type: matchedPet.pet_type,
+      message: `${pEm} **${matchedPet.pet_name}** *(${matchedPet.rarity})* chưa có Viền Chân Thần Bậc 10!\n• Chỉ **40 Linh Thú Độc Nhất (Tiến Hóa Chân Thần)** *(+ Cửu Vĩ Hồng Hồ)* mới sở hữu Khung Avatar Bậc 10/10 riêng.`,
+    };
+  }
+
+  // 3. Đọc tiến độ Thiện Cảm / sở hữu viền của người đang bấm (nếu có userId)
+  let userOwnedFrame = false;
+  let userPetProgress = null;
+  if (cleanUserId) {
+    if (!supabase) {
+      const ownedList = memPetUpgradeStore.frames.get(cleanUserId) || [];
+      userOwnedFrame = ownedList.includes(bondFrame.frame_id);
+      const userPets = memPetUpgradeStore.pets.get(cleanUserId) || [];
+      userPetProgress = (matchedByUidRow && matchedByUidRow.user_id === cleanUserId)
+        ? matchedByUidRow
+        : (userPets.find((p) => p.pet_type === matchedPet.pet_type) || null);
+    } else {
+      const [frRes, petRes] = await Promise.all([
+        supabase
+          .from('user_frames')
+          .select('frame_id')
+          .eq('user_id', cleanUserId)
+          .eq('frame_id', bondFrame.frame_id)
+          .maybeSingle(),
+        matchedByUidRow && matchedByUidRow.user_id === cleanUserId
+          ? Promise.resolve({ data: matchedByUidRow })
+          : supabase
+              .from('user_pets')
+              .select('pet_id, user_id, pet_type, pet_name, level, star, is_evolved, affection_points, affection_tier, bond_frame_unlocked')
+              .eq('user_id', cleanUserId)
+              .eq('pet_type', matchedPet.pet_type)
+              .order('is_evolved', { ascending: false })
+              .order('affection_points', { ascending: false })
+              .limit(1)
+              .maybeSingle(),
+      ]);
+      userOwnedFrame = Boolean(frRes?.data || petRes?.data?.bond_frame_unlocked);
+      userPetProgress = petRes?.data || null;
+    }
+  }
+
+  const evoInfo = matchedPet.pet_type === FUYUMI_SUPREME_EVOLUTION.base_pet_type
+    ? FUYUMI_SUPREME_EVOLUTION
+    : V17_PET_EVOLUTIONS[matchedPet.pet_type];
+  const cleanTitle = String(matchedPet.pet_name || matchedPet.pet_type).replace(/[«»]/g, '').trim();
+
+  const statusLine = userOwnedFrame
+    ? `• **Trạng thái của bạn:** ${uiEm('ui_check')} **Đã mở khóa!** Dùng \`/equip ma_id:${bondFrame.frame_id}\` để đeo ngay.`
+    : userPetProgress
+      ? (() => {
+          const bond = computeBondTierState({ ...userPetProgress, pet_rarity: matchedPet.rarity });
+          const evoTag = userPetProgress.is_evolved ? 'Đã Tiến Hóa Chân Thần' : 'Chưa Tiến Hóa';
+          return `• **Tiến độ Pet của bạn (UID \`#${userPetProgress.pet_id}\`):** ${evoTag} • Thiện Cảm **Bậc ${bond.tier}/${bond.maxTier}** (\`${bond.points.toLocaleString('vi-VN')}/${bond.maxPoints.toLocaleString('vi-VN')}\`)`;
+        })()
+      : `• **Trạng thái của bạn:** ${uiEm('ui_lock')} Chưa mở khóa`;
+
+  const description = [
+    `${pEm} **${matchedPet.pet_name}**${evoInfo?.evolved_name ? ` → **${evoInfo.evolved_name}**` : ''}`,
+    matchedByUidRow ? `• **Tra cứu từ UID Pet:** \`#${matchedByUidRow.pet_id}\`` : '',
+    `• **Mã Khung (ID):** \`${bondFrame.frame_id}\` • ${tierEmoji('supreme')} **Chân Thần**`,
+    `• **Tên Khung:** **${bondFrame.name}**`,
+    `• **Buff khi đeo:** **${bondFrame.buff_desc}**`,
+    `• **Điều kiện mở khóa:** ${bondFrame.unlock_desc}`,
+    statusLine,
+    `• **Lệnh trang bị nhanh:** \`/equip loai:frame ma_id:${bondFrame.frame_id}\``,
+  ].filter(Boolean).join('\n');
+
+  const imageUrl = `${PUBLIC_BASE_URL}/api/shop/frame-preview/${bondFrame.frame_id}.png?v=1.8c`;
+  const thumbnailUrl = `${PUBLIC_BASE_URL}/assets/frames/${bondFrame.frame_id}.png`;
+
+  return {
+    success: true,
+    status: 200,
+    pet_type: matchedPet.pet_type,
+    pet_name: matchedPet.pet_name,
+    matched_uid: matchedByUidRow ? Number(matchedByUidRow.pet_id) : null,
+    frame_id: bondFrame.frame_id,
+    frame_name: bondFrame.name,
+    owned: userOwnedFrame,
+    image_url: imageUrl,
+    thumbnail_url: thumbnailUrl,
+    title: `${em('bond_tier_max', em('su_sparkle'))} VIỀN BẬC 10 — ${cleanTitle.toUpperCase()}`,
     description,
     message: description,
   };

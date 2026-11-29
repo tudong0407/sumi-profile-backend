@@ -762,6 +762,67 @@ export function buildFramesCmd() {
   }, { x: 1280, y: 1700 });
   gb.link('frames_eq_no', 'frames_eq_err_msg');
 
+  // Modal & Luồng Xem Trước Viền Chân Thần Bậc 10 theo tên / mã pet_type / UID Pet
+  gb.modal('frames_bond_modal', {
+    modalId: 'frames_bond_in',
+    title: 'Xem Viền Chân Thần Bậc 10',
+    label: 'Tên Pet, mã pet_type hoặc UID Pet',
+    variable: 'query',
+    placeholder: 'VD: Hỗn Độn Chi Tổ Long, nguyet anh diep, hoặc UID Pet...',
+    defaultValue: '',
+    minLength: '1',
+    maxLength: '100',
+    required: true,
+    inputStyle: 'SHORT',
+    x: 1620,
+    y: 940,
+  });
+
+  embedMsg(gb, 'frames_bond_thinking', {
+    editId: 'frames_bond_thinking',
+    title: `${uidEm('bond_tier_max', 'su_sparkle')} Đang tra cứu Viền Chân Thần Bậc 10...`,
+    description: 'Đang tìm khung Bậc 10 cho `{frames_bond_in.query}`...',
+    color: '#ec4899',
+    target: { reply: true },
+  }, { x: 1620, y: 1100 });
+  gb.link('frames_bond_modal', 'frames_bond_thinking');
+
+  apiAction(
+    gb,
+    'frames_bond_api',
+    'frames_bp_res',
+    'POST',
+    `${BACKEND_BASE}/api/frames/bond-preview`,
+    '{"userId":"{user_id}","query":"{frames_bond_in.query}"}',
+    { x: 1620, y: 1260 },
+  );
+  gb.link('frames_bond_thinking', 'frames_bond_api');
+
+  gb.cond('frames_bond_ok_cond', 'comparison', { base_value: '{frames_bp_res.response.success}', target: { self: true } }, { x: 1620, y: 1420 });
+  gb.link('frames_bond_api', 'frames_bond_ok_cond');
+  gb.branch('frames_bond_ok_cond', 'frames_bond_yes', 'comparison', { type: 'equal_to', comparison_value: 'true', ignoreCase: true }, { x: 1460, y: 1560 });
+  gb.elseBranch('frames_bond_ok_cond', 'frames_bond_no', 'comparison', { x: 1780, y: 1560 });
+
+  embedMsg(gb, 'frames_bond_ok_msg', {
+    action_id: 'frames_bond_thinking',
+    title: '{frames_bp_res.response.title}',
+    description: '{frames_bp_res.response.description}',
+    imageUrl: '{frames_bp_res.response.image_url}',
+    thumbnailUrl: '{frames_bp_res.response.thumbnail_url}',
+    color: '#f43f5e',
+    target: { editId: 'frames_bond_thinking' },
+  }, { x: 1460, y: 1700 });
+  gb.link('frames_bond_yes', 'frames_bond_ok_msg');
+
+  embedMsg(gb, 'frames_bond_err_msg', {
+    action_id: 'frames_bond_thinking',
+    title: `${uidEm('ui_warn', 'su_warn')} KHÔNG THỂ XEM VIỀN BẬC 10`,
+    description: 'Không tìm thấy Viền Bậc 10 phù hợp.\n{frames_bp_res.response.message}',
+    color: '#ef4444',
+    target: { editId: 'frames_bond_thinking' },
+  }, { x: 1780, y: 1700 });
+  gb.link('frames_bond_no', 'frames_bond_err_msg');
+
   // Unroll cây 2 nhánh (Bộ Lọc Hạng + Chuyển Trang) qua 4 cấp với biến API riêng biệt ở mỗi node -> 0 lỗi trùng biến trong BotGhost & luôn giữ đủ Filter + Nút!
   let frSeq = 0;
   function attachFramesControls(parentMsgId, curResVar, depth, bx, by) {
@@ -769,6 +830,10 @@ export function buildFramesCmd() {
     const eqBtnId = `btn_fr_eq_${frSeq}`;
     gb.advBtn(eqBtnId, parentMsgId, btnCfg('Trang Bị Bằng ID', 'SUCCESS', 'su_crossed_swords', '2', '1', 'show', 'user'), { x: bx + 260, y: by + 160 });
     gb.link(eqBtnId, 'frames_equip_modal');
+
+    const bpBtnId = `btn_fr_bp_${frSeq}`;
+    gb.advBtn(bpBtnId, parentMsgId, btnCfg('Xem Viền Bậc 10', 'PRIMARY', 'bond_tier_max', '2', '3', 'show', 'user'), { x: bx + 520, y: by + 160 });
+    gb.link(bpBtnId, 'frames_bond_modal');
 
     if (depth >= 4) return;
 

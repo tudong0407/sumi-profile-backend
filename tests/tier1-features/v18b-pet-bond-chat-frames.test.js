@@ -682,3 +682,84 @@ test('9. Pet Bond Auto-Care (-30m anti-wilt) merged with Auto-Harvest & Wiki fie
   assert.equal(__getPetBondTestState(dropUid).inventory.evo_crystal, 1);
   __resetPetBondTestStore(null);
 });
+
+test('10. /frames Xem Viền Bậc 10 (previewPetBondFrame) supports name, pet_type, evolved name, pet UID + BotGhost /frames button & /info frame_bond_*', async () => {
+  const { previewPetBondFrame, __resetPetUpgradeTestStore } = await import('../../src/services/inventoryService.js');
+  const { lookupInfo } = await import('../../src/services/infoService.js');
+  const { renderFramePreviewBuffer } = await import('../../src/canvas/drawUtils.js');
+
+  const uid = '777777777777777799';
+  const fuyumiUid = '757091869183311872';
+  __resetPetUpgradeTestStore({
+    [uid]: {
+      username: 'FrameViewer',
+      owned_frames: ['frame_bond_vo_cuc_nguyet_anh_diep'],
+      pets: [{
+        pet_id: 412,
+        pet_type: 'vo_cuc_nguyet_anh_diep',
+        pet_name: '« Vô Cực Nguyệt Ảnh Điệp »',
+        pet_rarity: 'Tối Thượng',
+        is_evolved: true,
+        affection_points: 12000,
+        affection_tier: 10,
+        bond_frame_unlocked: true,
+      }, {
+        pet_id: 413,
+        pet_type: 'hoa_thach_nham_nham',
+        pet_name: '« Hỏa Thạch Nham Nham »',
+        pet_rarity: 'Phàm Phẩm',
+        is_evolved: false,
+        affection_points: 0,
+        affection_tier: 1,
+      }],
+    },
+  });
+
+  // 1. Lookup by diacritic-folded partial pet name
+  const byName = await previewPetBondFrame('hon don chi to long', { userId: uid });
+  assert.equal(byName.success, true);
+  assert.equal(byName.frame_id, 'frame_bond_hon_don_chi_to_long');
+  assert.ok(byName.image_url.includes('/api/shop/frame-preview/frame_bond_hon_don_chi_to_long.png'));
+  assert.ok(byName.thumbnail_url.includes('/assets/frames/frame_bond_hon_don_chi_to_long.png'));
+
+  // 2. Lookup by pet_type & numeric UID (#412)
+  const byType = await previewPetBondFrame('vo_cuc_nguyet_anh_diep', { userId: uid });
+  assert.equal(byType.success, true);
+  assert.equal(byType.frame_id, 'frame_bond_vo_cuc_nguyet_anh_diep');
+  const byUid = await previewPetBondFrame('#412', { userId: uid });
+  assert.equal(byUid.success, true);
+  assert.equal(byUid.matched_uid, 412);
+  assert.equal(byUid.owned, true);
+
+  const lowUid = await previewPetBondFrame('413', { userId: uid });
+  assert.equal(lowUid.success, false);
+  assert.equal(lowUid.error, 'NO_BOND_FRAME_FOR_PET');
+
+  // 3. Fuyumi exclusive frame hidden from regular users, visible to Fuyumi
+  const blockedFuyumi = await previewPetBondFrame('cuu_vi_hong_ho', { userId: uid });
+  assert.equal(blockedFuyumi.success, false);
+  const okFuyumi = await previewPetBondFrame('cuu_vi_hong_ho', { userId: fuyumiUid });
+  assert.equal(okFuyumi.success, true);
+  assert.equal(okFuyumi.frame_id, 'frame_bond_cuu_vi_hong_ho');
+
+  // 4. /info frame_bond_<pet_type> returns real image_url & +50% buff text
+  const infoRes = lookupInfo('frame_bond_hon_don_chi_to_long', { requesterId: uid });
+  assert.equal(infoRes.success, true);
+  assert.ok(infoRes.image_url.includes('/api/shop/frame-preview/frame_bond_hon_don_chi_to_long.png'));
+  assert.ok(infoRes.description.includes('+50%'));
+
+  // 5. Render PNG buffer sanity check
+  const pngBuf = await renderFramePreviewBuffer('frame_bond_hon_don_chi_to_long');
+  assert.ok(Buffer.isBuffer(pngBuf) && pngBuf.length > 5000);
+
+  // 6. BotGhost /frames button & image modal wiring check
+  const { buildFramesCmd } = await import('../../scripts/deploy_v1_8b_botghost.mjs');
+  const framesTree = buildFramesCmd();
+  const bpBtns = framesTree.filter((n) => n.id?.startsWith('btn_fr_bp_'));
+  assert.ok(bpBtns.length >= 1, 'Expected Xem Viền Bậc 10 button in /frames');
+  const okMsg = framesTree.find((n) => n.id === 'frames_bond_ok_msg');
+  assert.equal(okMsg?.data?.data?.message?.embeds?.[0]?.image?.url, '{frames_bp_res.response.image_url}');
+  assert.equal(okMsg?.data?.data?.message?.embeds?.[0]?.thumbnail?.url, '{frames_bp_res.response.thumbnail_url}');
+
+  __resetPetUpgradeTestStore(null);
+});
