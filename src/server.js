@@ -1362,7 +1362,9 @@ app.get('/api/inv/:userId', requireUpdateAck, async (req, res) => {
 app.get('/api/frames/:userId', requireUpdateAck, async (req, res) => {
   try {
     const result = await getFramesOverview(req.params.userId, {
-      tab: getCleanParam(req.query.tab || req.query.loai, 'owned') || 'owned',
+      tab: getCleanParam(req.query.tab || req.query.loai, 'frames') || 'frames',
+      sort: getCleanParam(req.query.sort || req.query.sap_xep, 'rarity_desc') || 'rarity_desc',
+      filter: getCleanParam(req.query.filter || req.query.bo_loc, '') || '',
       page: getCleanParam(req.query.page || req.query.trang, '1') || '1',
       username: getCleanParam(req.query.username),
       fallbackUsername: getCleanParam(req.query.fallback_name),

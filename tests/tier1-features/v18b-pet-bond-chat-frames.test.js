@@ -477,4 +477,58 @@ test('8. Cleaned /pet UI, full /wiki fields <= 1024 chars, /frames & /pet BotGho
   const frMsg0 = framesTree.find((n) => n.id === 'frames_msg_0');
   assert.equal(frMsg0.data.data.editId, 'frames_msg_0');
   assert.ok(framesTree.some((n) => n.id === 'frames_equip_modal'), '/frames must include quick equip modal');
+  assert.ok(framesTree.some((n) => n.id === 'sel_fr_flt_2'), '/frames must include multi-hop filter menu so filter & buttons stay visible across clicks');
+  assert.ok(framesTree.some((n) => n.id.startsWith('btn_fr_next_')), '/frames must keep next-page button across hops');
+  assert.ok(framesTree.some((n) => n.id.startsWith('btn_fr_eq_')), '/frames must keep quick-equip button across hops');
+
+  // Offline seed check for /frames: separated frames/backgrounds, no +undefined%, sorted rarity_desc vs rarity_asc, only owned items
+  const { getFramesOverview } = await import('../../src/services/inventoryService.js');
+  __resetPetUpgradeTestStore({
+    '757091869183311872': {
+      username: 'Fuyumi',
+      avatar_frame: 'frame_bond_cuu_vi_hong_ho',
+      background_url: 'bg_15_fuyumi_paradise.png',
+      owned_frames: ['frame_bond_cuu_vi_hong_ho'],
+      inventory: { 'bg_15_fuyumi_paradise.png': 1 },
+    },
+    '888888888888888888': {
+      username: 'Sorter',
+      avatar_frame: 'jade_lotus',
+      background_url: 'default_background.png',
+      owned_frames: ['jade_lotus', 'frame_kitsune_mythic', 'frame_bond_hon_don_chi_to_long'],
+      inventory: { 'bg_12_kitsune_shrine.png': 1 },
+    },
+  });
+  const fFrames = await getFramesOverview('757091869183311872', { filter: 'frames:rarity_desc' });
+  assert.equal(fFrames.success, true);
+  assert.equal(fFrames.tab, 'frames');
+  assert.equal(fFrames.sort, 'rarity_desc');
+  assert.ok(!fFrames.description.includes('undefined'), 'Buff header must never contain undefined');
+  assert.equal(fFrames.counts.owned_frames, 1, 'Fuyumi should own only her active equipped frame');
+  assert.equal(fFrames.counts.owned_backgrounds, 1, 'Fuyumi should own only her active equipped background');
+  assert.ok(fFrames.description.includes('frame_bond_cuu_vi_hong_ho'));
+  assert.ok(!fFrames.description.includes('↳ ID: `bg_15_fuyumi_paradise.png`'), 'Frames tab must keep background list separated');
+
+  const fBgs = await getFramesOverview('757091869183311872', { filter: 'backgrounds:rarity_asc' });
+  assert.equal(fBgs.success, true);
+  assert.equal(fBgs.tab, 'backgrounds');
+  assert.equal(fBgs.sort, 'rarity_asc');
+  assert.ok(fBgs.description.includes('ẢNH NỀN ĐÃ SỞ HỮU'));
+  assert.ok(fBgs.description.includes('bg_15_fuyumi_paradise.png'));
+
+  const sortDesc = await getFramesOverview('888888888888888888', { filter: 'frames:rarity_desc' });
+  const sortAsc = await getFramesOverview('888888888888888888', { filter: 'frames:rarity_asc' });
+  const bodyDesc = sortDesc.description.split('**🖼️')[1] || '';
+  const bodyAsc = sortAsc.description.split('**🖼️')[1] || '';
+  assert.ok(
+    bodyDesc.indexOf('frame_bond_hon_don_chi_to_long') !== -1
+      && bodyDesc.indexOf('frame_bond_hon_don_chi_to_long') < bodyDesc.indexOf('jade_lotus'),
+    'rarity_desc must sort highest rank first',
+  );
+  assert.ok(
+    bodyAsc.indexOf('jade_lotus') !== -1
+      && bodyAsc.indexOf('jade_lotus') < bodyAsc.indexOf('frame_bond_hon_don_chi_to_long'),
+    'rarity_asc must sort lowest rank first',
+  );
+  __resetPetUpgradeTestStore(null);
 });
