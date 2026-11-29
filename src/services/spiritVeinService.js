@@ -17,7 +17,7 @@ import { sanitizeUserId, ensureUserInitialized } from './profileService.js';
 import { getUserPartyRecord } from './partyService.js';
 import { compileCombatant } from './battleEngine/statsCompiler.js';
 import { applyFatigueToCombatant, simulateTeamBattle } from './battleEngine/teamBattleService.js';
-import { grantCombatBondPoints } from './petBondService.js';
+import { grantCombatBondPoints, applyAllSourceLtBonus, getActivePetBondBuffs } from './petBondService.js';
 
 export const GOLDEN_HOURS_VN = [8, 12, 18, 20, 21, 22];
 export const VEIN_SLOTS_PER_HOUR = 4;
@@ -202,68 +202,83 @@ function buildBossCombatant(tier) {
 export async function settleVeinIncomeSegment(session, settleUntilDate = new Date(), markSettled = false) {
   if (!supabase || !session) return { paidTotal: 0, perMember: 0, clanBonus: 0, minutes: 0 };
 
-  const endCap = Math.min(settleUntilDate.getTime(), new Date(session.ends_at).getTime());
-  const startMs = session.last_settled_at
-    ? new Date(session.last_settled_at).getTime()
-    : (session.captured_at ? new Date(session.captured_at).getTime() : endCap);
+  return withVeinLock(`settle:${session.session_id}`, async () => {
+    const { data: fresh } = await supabase
+      .from('spirit_vein_sessions')
+      .select('*')
+      .eq('session_id', session.session_id)
+      .maybeSingle();
 
-  const minutes = Math.max(0, Math.floor((endCap - startMs) / 60000));
-  const members = Array.isArray(session.holder_member_ids) ? session.holder_member_ids.filter(Boolean) : [];
-  let paidTotal = 0;
-  let perMember = 0;
-  let clanBonus = 0;
-
-  if (minutes > 0 && members.length > 0) {
-    paidTotal = minutes * Number(session.lt_per_min || 6);
-    perMember = Math.floor(paidTotal / members.length);
-
-    const nowIso = new Date().toISOString();
-    if (perMember > 0) {
-      for (const uid of members) {
-        const { data: u } = await supabase.from('users').select('linh_thach').eq('user_id', uid).maybeSingle();
-        if (u) {
-          await supabase
-            .from('users')
-            .update({ linh_thach: Number(u.linh_thach || 0) + perMember, updated_at: nowIso })
-            .eq('user_id', uid);
-        }
-      }
+    const cur = fresh || session;
+    if (markSettled && cur.status === 'settled') {
+      return { paidTotal: 0, perMember: 0, clanBonus: 0, minutes: 0 };
     }
 
-    // Bonus +15% vào Ngân Khố Gia Tộc nếu có holder_clan_id (cả đội chung Gia Tộc)
-    if (session.holder_clan_id) {
-      clanBonus = Math.floor(paidTotal * 0.15);
-      if (clanBonus > 0) {
-        const { data: clan } = await supabase
-          .from('clans')
-          .select('clan_treasury')
-          .eq('clan_id', session.holder_clan_id)
-          .maybeSingle();
-        if (clan) {
-          await supabase
+    const endCap = Math.min(settleUntilDate.getTime(), new Date(cur.ends_at).getTime());
+    const startMs = cur.last_settled_at
+      ? new Date(cur.last_settled_at).getTime()
+      : (cur.captured_at ? new Date(cur.captured_at).getTime() : endCap);
+
+    const minutes = Math.max(0, Math.floor((endCap - startMs) / 60000));
+    const members = Array.isArray(cur.holder_member_ids) ? cur.holder_member_ids.filter(Boolean) : [];
+    let paidTotal = 0;
+    let perMember = 0;
+    let clanBonus = 0;
+
+    if (minutes > 0 && members.length > 0) {
+      paidTotal = minutes * Number(cur.lt_per_min || 6);
+      perMember = Math.floor(paidTotal / members.length);
+
+      const nowIso = new Date().toISOString();
+      if (perMember > 0) {
+        for (const uid of members) {
+          const ltRes = await applyAllSourceLtBonus(uid, perMember).catch(() => ({ finalLt: perMember }));
+          const memberPayout = Number(ltRes?.finalLt || perMember);
+          const { data: u } = await supabase.from('users').select('linh_thach').eq('user_id', uid).maybeSingle();
+          if (u) {
+            await supabase
+              .from('users')
+              .update({ linh_thach: Number(u.linh_thach || 0) + memberPayout, updated_at: nowIso })
+              .eq('user_id', uid);
+          }
+        }
+      }
+
+      // Bonus +15% vào Ngân Khố Gia Tộc nếu có holder_clan_id (cả đội chung Gia Tộc)
+      if (cur.holder_clan_id) {
+        clanBonus = Math.floor(paidTotal * 0.15);
+        if (clanBonus > 0) {
+          const { data: clan } = await supabase
             .from('clans')
-            .update({ clan_treasury: Number(clan.clan_treasury || 0) + clanBonus, updated_at: nowIso })
-            .eq('clan_id', session.holder_clan_id);
+            .select('clan_treasury')
+            .eq('clan_id', cur.holder_clan_id)
+            .maybeSingle();
+          if (clan) {
+            await supabase
+              .from('clans')
+              .update({ clan_treasury: Number(clan.clan_treasury || 0) + clanBonus, updated_at: nowIso })
+              .eq('clan_id', cur.holder_clan_id);
+          }
         }
       }
     }
-  }
 
-  const nextSettledIso = minutes > 0
-    ? new Date(startMs + minutes * 60000).toISOString()
-    : (session.last_settled_at || new Date(endCap).toISOString());
+    const nextSettledIso = minutes > 0
+      ? new Date(startMs + minutes * 60000).toISOString()
+      : (cur.last_settled_at || new Date(endCap).toISOString());
 
-  await supabase
-    .from('spirit_vein_sessions')
-    .update({
-      last_settled_at: nextSettledIso,
-      total_lt_paid: Number(session.total_lt_paid || 0) + paidTotal,
-      status: markSettled ? 'settled' : session.status,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('session_id', session.session_id);
+    await supabase
+      .from('spirit_vein_sessions')
+      .update({
+        last_settled_at: nextSettledIso,
+        total_lt_paid: Number(cur.total_lt_paid || 0) + paidTotal,
+        status: markSettled ? 'settled' : cur.status,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('session_id', cur.session_id);
 
-  return { paidTotal, perMember, clanBonus, minutes };
+    return { paidTotal, perMember, clanBonus, minutes };
+  });
 }
 
 /**
@@ -271,19 +286,21 @@ export async function settleVeinIncomeSegment(session, settleUntilDate = new Dat
  */
 export async function settleExpiredSpiritVeins(now = new Date()) {
   if (!supabase) return [];
-  const nowIso = now.toISOString();
-  const { data: expired } = await supabase
-    .from('spirit_vein_sessions')
-    .select('*')
-    .eq('status', 'active')
-    .lte('ends_at', nowIso);
+  return withVeinLock('settle_expired', async () => {
+    const nowIso = now.toISOString();
+    const { data: expired } = await supabase
+      .from('spirit_vein_sessions')
+      .select('*')
+      .eq('status', 'active')
+      .lte('ends_at', nowIso);
 
-  const settled = [];
-  for (const s of expired || []) {
-    const res = await settleVeinIncomeSegment(s, now, true);
-    settled.push({ session_id: s.session_id, slot_key: s.slot_key, tier_code: s.tier_code, ...res });
-  }
-  return settled;
+    const settled = [];
+    for (const s of expired || []) {
+      const res = await settleVeinIncomeSegment(s, now, true);
+      settled.push({ session_id: s.session_id, slot_key: s.slot_key, tier_code: s.tier_code, ...res });
+    }
+    return settled;
+  });
 }
 
 /**
@@ -458,6 +475,10 @@ export async function getSpiritVeinsOverview(userId = null, opts = {}) {
   }
 
   const nowMs = now.getTime();
+  let personalHeldCount = 0;
+  let personalAccrued = 0;
+  let personalProjected = 0;
+
   const enrichedVeins = activeVeins.map((v) => {
     const members = Array.isArray(v.holder_member_ids) ? v.holder_member_ids.filter(Boolean) : [];
     const memberCount = members.length;
@@ -466,13 +487,21 @@ export async function getSpiritVeinsOverview(userId = null, opts = {}) {
 
     if (v.holder_leader_id && memberCount > 0) {
       const capMs = v.captured_at ? new Date(v.captured_at).getTime() : nowMs;
+      const settledMs = v.last_settled_at ? new Date(v.last_settled_at).getTime() : 0;
+      const startMs = Math.max(capMs, settledMs);
       const endMs = v.ends_at ? new Date(v.ends_at).getTime() : nowMs;
       const effectiveNowMs = Math.min(nowMs, endMs);
-      const heldMins = Math.max(0, Math.floor((effectiveNowMs - capMs) / 60000));
-      const totalProjectedMins = Math.max(0, Math.floor((endMs - capMs) / 60000));
+      const heldMins = Math.max(0, Math.floor((effectiveNowMs - startMs) / 60000));
+      const totalProjectedMins = Math.max(0, Math.floor((endMs - startMs) / 60000));
       const rate = Number(v.lt_per_min || 6);
       accruedPerMember = Math.floor((heldMins * rate) / memberCount);
       projectedPerMember = Math.floor((totalProjectedMins * rate) / memberCount);
+
+      if (cleanId && members.includes(cleanId)) {
+        personalHeldCount += 1;
+        personalAccrued += accruedPerMember;
+        personalProjected += projectedPerMember;
+      }
     }
 
     return {
@@ -482,6 +511,9 @@ export async function getSpiritVeinsOverview(userId = null, opts = {}) {
     };
   });
 
+  const bondInfo = cleanId ? await getActivePetBondBuffs(cleanId).catch(() => null) : null;
+  const bondLtPct = Number(bondInfo?.buffs?.allSourceLtPct || 0);
+
   const tierByCode = Object.fromEntries(V14_SPIRIT_VEIN_TIERS.map((t) => [t.tier_code, t]));
   const mineBlocks = enrichedVeins.map((v) => {
     const icon = em(v.boss_id || 'vein_mine_f', em('vein_mine_sp', em('vein_mine_f')));
@@ -490,7 +522,7 @@ export async function getSpiritVeinsOverview(userId = null, opts = {}) {
       ? `${uiEm('ui_flag_capture')} Đang chiếm bởi đội <@${v.holder_leader_id}> (${memberCount} người${v.holder_clan_id ? ` • ${em('su_clan_castle')} Gia Tộc \`${v.holder_clan_id}\`` : ''})`
       : `${em('su_shield_def')} **Chưa có chủ** *(Đánh Boss 3v1 để chiếm ngay!)*`;
     const incomeTxt = v.holder_leader_id
-      ? `• Đã tích lũy: **+${v.accrued_per_member.toLocaleString('vi-VN')}** ${lt}/người • Dự kiến hết giờ: **~${v.projected_per_member.toLocaleString('vi-VN')}** ${lt}/người`
+      ? `• Đã tích lũy: **+${v.accrued_per_member.toLocaleString('vi-VN')}** ${lt}/người • Dự kiến: **~${v.projected_per_member.toLocaleString('vi-VN')}** ${lt}/người *(chia đều ${memberCount} người)*`
       : null;
     const haxSummary = tierByCode[v.tier_code]?.hax_summary || null;
 
@@ -503,19 +535,25 @@ export async function getSpiritVeinsOverview(userId = null, opts = {}) {
     ].filter(Boolean).join('\n');
   });
 
+  const closeHourStr = `${String((info.hour + 1) % 24).padStart(2, '0')}:00`;
+  const personalLine = personalHeldCount > 0
+    ? `${lt} **Tổng Của Bạn (${personalHeldCount} mỏ):** Đã tích lũy **+${personalAccrued.toLocaleString('vi-VN')}** ${lt} • Dự kiến hết giờ: **~${personalProjected.toLocaleString('vi-VN')}** ${lt} *(đã chia đội${bondLtPct > 0 ? ` • nhận thêm +${bondLtPct}% Thiện Cảm Pet khi chốt` : ''}, tự trả lúc \`${closeHourStr}\`)*`
+    : null;
+
   const fatigueLine = userFatiguePct > 0
     ? `${uiEm('ui_warn')} **Mệt Mỏi Hiện Tại:** **-${userFatiguePct}% Chiến Lực** *(Còn **${userFatigueInfo.remainingPowerPct}%** sức mạnh • Trần **90%**, tự giảm **-10%/giờ**, giảm tiếp sau **${userFatigueInfo.nextDecayMinutes} phút**, hồi sạch sau ~**${userFatigueInfo.hoursToFullClear} giờ**)*`
     : `${em('su_sparkle')} **Trạng Thái Chiến Đấu:** Sung mãn (**100% Chiến Lực**, 0% Mệt Mỏi • mỗi mỏ thắng **+25%**, trần **90%**, giảm **-10%/giờ**).`;
 
   const description = [
-    `${uiEm('ui_clock_timer')} **Khung Giờ Vàng:** \`${String(info.hour).padStart(2, '0')}:00 – ${String((info.hour + 1) % 24).padStart(2, '0')}:00\` *(Còn **${info.remainingMinutes} phút** • 4 Mỏ/đợt • Tỉ lệ SSS+ **1%**)*`,
+    `${uiEm('ui_clock_timer')} **Khung Giờ Vàng:** \`${String(info.hour).padStart(2, '0')}:00 – ${closeHourStr}\` *(Còn **${info.remainingMinutes} phút** • 4 Mỏ/đợt • Tỉ lệ SSS+ **1%**)*`,
     '',
     mineBlocks.join('\n\n───────────────────\n\n'),
     '',
+    personalLine,
     fatigueLine,
     '',
     `*Bấm **[${em('su_crossed_swords')} Chiếm Mỏ #1..#4]** bên dưới (hỗ trợ cả đi lẻ hoặc Tổ Đội 3 người \`/party\`)!*`,
-  ].join('\n');
+  ].filter((x) => x !== null).join('\n');
 
   return {
     success: true,
@@ -525,6 +563,9 @@ export async function getSpiritVeinsOverview(userId = null, opts = {}) {
     user_fatigue_pct: userFatiguePct,
     user_fatigue_info: userFatigueInfo,
     user_fatigue_stacks: userFatigueStacks,
+    personal_held_count: personalHeldCount,
+    personal_accrued_lt: personalAccrued,
+    personal_projected_lt: personalProjected,
     veins: enrichedVeins,
     title: `${em('vein_mine_sp')} CHIẾM ĐOẠT LINH MẠCH — ĐANG MỞ (${String(info.hour).padStart(2, '0')}:00)`,
     description,
