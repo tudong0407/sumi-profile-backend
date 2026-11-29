@@ -2,7 +2,7 @@
  * src/data/v18PetBondCatalog.js
  * SuMi Family Ver 1.8B — Hệ Thống Thiện Cảm Linh Thú (/pet), 41 Viền Chân Thần & 10 Loài Tâm Tính:
  * - 5 Thang bậc Thiện Cảm (Phàm 3 / Linh 5 / Tiên 7 / Thần Thoại 8 / Độc Nhất & Chân Thần & Tối Thượng 10).
- * - Tặng Linh Quả / Tinh Hoa Đan / Tinh Thạch Hồng Kim (trần +200/ngày); Mảnh Hỗn Độn & Hồng Mông Tiến Hóa Tinh (không trần).
+ * - Tặng Linh Quả / Tinh Hoa Đan / Tinh Thạch Hồng Kim (trần +300/ngày); Mảnh Hỗn Độn & Hồng Mông Tiến Hóa Tinh (không trần).
  * - 5 Buff Tuyến Tính theo Bậc T đang đạt của Pet Chính.
  * - 41 Avatar Frame Chân Thần mở khóa vĩnh viễn khi Pet Độc Nhất đã Tiến Hóa đạt Bậc 10/10 (12.000 điểm).
  */
@@ -10,10 +10,10 @@
 import { PET_CATALOG, PET_BY_TYPE } from './catalog.js';
 import { PET_BOND_FRAME_PET_TYPES, buildV18BondAvatarFrames } from './v18BondFrameCatalog.js';
 
-export const PET_BOND_INTERACT_DAILY_MAX = 6;
+export const PET_BOND_INTERACT_DAILY_MAX = 8;
 export const PET_BOND_INTERACT_POINTS = 15;
 export const PET_BOND_INTERACT_COOLDOWN_MS = 30 * 1000;
-export const PET_BOND_GIFT_DAILY_CAP = 200;
+export const PET_BOND_GIFT_DAILY_CAP = 300;
 export const PET_BOND_COMBAT_BATTLE_DAILY_CAP = 20;
 export const PET_BOND_COMBAT_TOWER_VEIN_DAILY_CAP = 15;
 export const PET_BOND_EVOLUTION_BONUS_POINTS = 1800; // +15% trên thang 12.000 điểm Độc Nhất

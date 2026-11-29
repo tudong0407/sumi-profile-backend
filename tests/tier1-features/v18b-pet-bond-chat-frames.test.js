@@ -170,7 +170,7 @@ test('2. 5 Bond Tiers, linear buffs, 10 archetypes across all 151 pets & >2,500 
   assert.ok(sample.formatted.includes('*') && sample.formatted.includes('"'));
 });
 
-test('3. interactWithPet (6/day, 30s cd, Tier 4+ 1st-daily gift) & giftToPet (200/d cap vs uncapped chaos/evo_crystal) & combat caps', async () => {
+test('3. interactWithPet (8/day, 30s cd, Tier 4+ 1st-daily gift) & giftToPet (300/d cap vs uncapped chaos/evo_crystal) & combat caps', async () => {
   const uid = '777777777777777771';
   const t0 = new Date('2026-11-28T03:00:00Z'); // 10:00 VN
 
@@ -209,22 +209,22 @@ test('3. interactWithPet (6/day, 30s cd, Tier 4+ 1st-daily gift) & giftToPet (20
   assert.equal(iFast.cooldown_active, true);
   assert.equal(iFast.gained_points, 0);
 
-  // Finish remaining 5 daily interacts (+35s apart)
+  // Finish remaining 7 daily interacts (+35s apart)
   let curT = t0.getTime();
-  for (let k = 2; k <= 6; k++) {
+  for (let k = 2; k <= 8; k++) {
     curT += 35000;
     const ik = await interactWithPet(uid, 'play', { now: new Date(curT) });
     assert.equal(ik.gained_points, 15);
     assert.equal(ik.companion_gift, null, 'Companion gift only once per day on 1st interact');
   }
 
-  // 7th interact hits daily cap
+  // 9th interact hits daily cap
   curT += 35000;
-  const i7 = await interactWithPet(uid, 'sleep', { now: new Date(curT) });
-  assert.equal(i7.daily_cap_reached, true);
-  assert.equal(i7.gained_points, 0);
+  const i9 = await interactWithPet(uid, 'sleep', { now: new Date(curT) });
+  assert.equal(i9.daily_cap_reached, true);
+  assert.equal(i9.gained_points, 0);
 
-  // Capped gifts (max 200/day): 2x pill_ess_2 = 200 pts exactly
+  // Capped gifts (max 300/day): 3x pill_ess_2 = 300 pts exactly
   const giftEntries = Object.values(PET_BOND_GIFT_CATALOG);
   for (let idx = 1; idx < giftEntries.length; idx++) {
     assert.ok(giftEntries[idx].points >= giftEntries[idx - 1].points, 'PET_BOND_GIFT_CATALOG must be in ascending order of points');
@@ -233,19 +233,19 @@ test('3. interactWithPet (6/day, 30s cd, Tier 4+ 1st-daily gift) & giftToPet (20
     assert.ok(getEmojiEntry(g.emoji_key)?.id, `Gift ${g.item_id} emoji_key "${g.emoji_key}" must exist in custom_emojis.json`);
   }
   assert.equal(__getPetBondTestState(uid).pets[0].daily_gift_pts_used, 0);
-  const g1 = await giftToPet(uid, 'pill_ess_2', 5, { now: new Date(curT) }); // asks 5, auto-clamped to 2!
-  assert.equal(g1.gained_points, 200);
-  assert.equal(g1.gifted_quantity, 2);
+  const g1 = await giftToPet(uid, 'pill_ess_2', 5, { now: new Date(curT) }); // asks 5, auto-clamped to 3!
+  assert.equal(g1.gained_points, 300);
+  assert.equal(g1.gifted_quantity, 3);
   const stAfterGift1 = __getPetBondTestState(uid);
-  assert.equal(stAfterGift1.inventory.pill_ess_2, 3, 'Should only deduct 2 clamped pills, keeping 3');
-  assert.equal(stAfterGift1.pets[0].daily_gift_pts_used, 200);
+  assert.equal(stAfterGift1.inventory.pill_ess_2, 2, 'Should only deduct 3 clamped pills, keeping 2');
+  assert.equal(stAfterGift1.pets[0].daily_gift_pts_used, 300);
   assert.equal(stAfterGift1.pets[0].daily_gift_pts_date, '2026-11-28');
 
   // Further capped gift blocked
   const gCap = await giftToPet(uid, 'farm_essence', 5, { now: new Date(curT) });
   assert.equal(gCap.error, 'GIFT_DAILY_CAP_REACHED');
 
-  // Uncapped gifts bypass 200/d cap & can unlock Evolved Bond Frame at 12,000!
+  // Uncapped gifts bypass 300/d cap & can unlock Evolved Bond Frame at 12,000!
   const gShard = await giftToPet(uid, 'chaos_essence_shard', 2, { now: new Date(curT) });
   assert.equal(gShard.gained_points, 700);
 
@@ -465,7 +465,7 @@ test('8. Cleaned /pet UI, full /wiki fields <= 1024 chars, /frames & /pet BotGho
   }
   const wikiPets = getWikiData('pets');
   const joinedPets = wikiPets.data.fields.map((f) => f.value).join('\n');
-  assert.ok(joinedPets.includes('40%') && joinedPets.includes('200đ/ngày') && joinedPets.includes('/frames'));
+  assert.ok(joinedPets.includes('40%') && joinedPets.includes('300đ/ngày') && joinedPets.includes('8 lượt/ngày') && joinedPets.includes('/frames'));
 
   // BotGhost DAG wiring verification (Immediate ACK + Error Guard + Inline Edits)
   const petTree = buildPetBondCmd(null);

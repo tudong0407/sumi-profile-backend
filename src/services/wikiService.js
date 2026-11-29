@@ -478,7 +478,7 @@ export const WIKI_CATEGORIES = {
             value: [
               '• **5 Thang Bậc:** Phàm `3 Bậc (120đ)` • Linh `5 (1.200đ)` • Tiên `7 (4.200đ)` • Thần Thoại `8 (7.200đ)` • Độc Nhất & Chân Thần `10 Bậc (12.000đ)`',
               '• **5 Buff Tuyến Tính (Trần Bậc 10/10):** **`+40%` Lực Pet** • **`+30%` EXP `/upgrade`** • **`+15%` Sống `/explorer`** • **`+50%` EXP Tu Sĩ** • **`+15%` LT Toàn Nguồn** *(trừ Minigame, `/dismantle`, `/exchange`, `/tangqua`, `/updates`)*',
-              '• **Cách Tăng Điểm:** Chăm tay `6 lượt/ngày × +15đ` *(30s)* • Battle `+2đ` *(20/ngày)* • Tháp/Mạch `+3đ` *(15/ngày)* • `/explorer` `+10..25đ` • Quà thường trần **`200đ/ngày`**, **Mảnh Hỗn Độn (`+350đ`) & Hồng Mông (`+1.800đ`) không trần** • AI Tâm Tình (`5/ngày` Thần Thoại, `10/ngày` Độc Nhất).',
+              '• **Cách Tăng Điểm:** Chăm tay `8 lượt/ngày × +15đ` *(30s)* • Battle `+2đ` *(20/ngày)* • Tháp/Mạch `+3đ` *(15/ngày)* • `/explorer` `+10..25đ` • Quà thường trần **`300đ/ngày`**, **Mảnh Hỗn Độn (`+350đ`) & Hồng Mông (`+1.800đ`) không trần** • AI Tâm Tình (`5/ngày` Thần Thoại, `10/ngày` Độc Nhất).',
             ].join('\n'),
             inline: false,
           },

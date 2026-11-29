@@ -2,8 +2,8 @@
  * src/services/petBondService.js
  * SuMi Family Ver 1.8B — Hệ Thống Thiện Cảm & Đồng Hành Linh Thú (/pet):
  * - Điểm thiện cảm & Bậc tuyến tính theo phẩm chất (3 / 5 / 7 / 8 / 10).
- * - Tương tác hằng ngày (6 lượt/ngày × 15đ, hồi chiêu 30s) + Quà đồng hành lượt đầu ngày (Tier 4+).
- * - Tặng quà từ Túi/Kho/TT (+2/+45/+100/+25đ trần 200/ngày; Mảnh Hỗn Độn +350đ & Đá Tuyệt Ấn +1800đ không trần).
+ * - Tương tác hằng ngày (8 lượt/ngày × 15đ, hồi chiêu 30s) + Quà đồng hành lượt đầu ngày (Tier 4+).
+ * - Tặng quà từ Túi/Kho/TT (+2/+45/+100/+25đ trần 300/ngày; Mảnh Hỗn Độn +350đ & Đá Tuyệt Ấn +1800đ không trần).
  * - Điểm chiến đấu: PvP/PvE (+2, trần 20/ngày), Tháp/Linh Mạch (+3, trần 15/ngày), Khám Phá (+10..25).
  * - Tự động mở khóa Viền Chân Thần độc quyền (frame_bond_<pet_type>) khi đạt Tiến Hóa + Bậc 10/10.
  */
