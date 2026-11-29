@@ -7416,7 +7416,7 @@ export function buildV17SpecialConsumables() {
       weekly_limit: 1,
       max_stack: 10,
       icon: em('mythic_selector_card', em('su_winner_trophy')),
-      description: 'Chọn 1 trong 7 nhóm (Pet / Vũ Khí / Bảo Ngọc / Chiến Hồn / Linh Vực / Thần Thức / Thần Cảnh) nhận Thần Thoại chưa sở hữu (có 1% cơ hội ra Độc Nhất!).',
+      description: 'Chọn 1 trong 7 nhóm (Pet / Vũ Khí / Bảo Ngọc / Chiến Hồn / Linh Vực / Thần Thức / Thần Cảnh) nhận Thần Thoại chưa sở hữu (có 3% cơ hội ra Độc Nhất!).',
     },
     {
       item_id: 'abs_enchant_charm',

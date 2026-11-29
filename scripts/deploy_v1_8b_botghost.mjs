@@ -834,7 +834,7 @@ const SHOP_CONS_SHORT_DESCS = {
 
 const SPECIAL_SHOP_SHORT_DESCS = {
   evo_crystal: 'Tối đa 1/tuần • Tiến hóa Pet Tối Thượng (Lv.40, 8★) lên Chân Thần',
-  mythic_selector_card: 'Tối đa 1/tuần • Chọn 1/7 nhóm Thần Thoại (1% cơ hội ra Độc Nhất!)',
+  mythic_selector_card: 'Tối đa 1/tuần • Chọn 1/7 nhóm Thần Thoại (3% cơ hội ra Độc Nhất!)',
   enchant_stone_absolute: 'Tối đa 1/tuần • Khắc Ấn thành công 100% mọi bậc D→S',
   frame_v17_06_crimson_raven: 'Tối đa 1/vĩnh viễn • Khung Cánh Quạ Đỏ Huyết Cầu (+10% EXP & LT)',
   abs_enchant_charm: 'Tối đa 2/tuần • Tăng rơi Đá Tuyệt Ấn /explorer (5% -> 25%, 5 lần)',

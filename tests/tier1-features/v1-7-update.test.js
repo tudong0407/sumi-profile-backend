@@ -292,13 +292,13 @@ test('Ver 1.7 Special Shop (/shop_dacbiet) schedule, exchange, buy, selector & /
     assert.ok(batchSel.message.includes('Tổng Kết'));
     assert.ok(batchSel.message.includes('Thẻ Chọn Thần Thoại còn lại: **0**'));
 
-    // 1% Unique drop + server-wide exhaustion fallback
+    // 3% Unique drop + server-wide exhaustion fallback
     __resetSpecialShopTestStore({
       [uid]: { linh_thach: 500000, red_gold_crystals: 1000 },
       '888888888888888888': { linh_thach: 500000, red_gold_crystals: 1000 },
     });
     await buySpecialShopItem(uid, 'mythic_selector_card', 1, { now: new Date(sunOpen.getTime() + 14 * 86400_000) });
-    const uniqPet = await openMythicSelectorCard(uid, 'pet', 1, { now: sunOpen, rng: () => 0.005 });
+    const uniqPet = await openMythicSelectorCard(uid, 'pet', 1, { now: sunOpen, rng: () => 0.025 });
     assert.equal(uniqPet.success, true);
     assert.equal(uniqPet.is_unique, true);
     assert.equal(uniqPet.unique_count, 1);

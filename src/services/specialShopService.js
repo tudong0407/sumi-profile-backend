@@ -162,7 +162,7 @@ export const SPECIAL_SHOP_CATALOG = [
     weekly_limit: 1,
     lifetime_limit: null,
     icon: em('mythic_selector_card'),
-    description: ALL_CONSUMABLE_BY_ID.mythic_selector_card?.description || 'Chọn 1/7 nhóm nhận Thần Thoại chưa sở hữu (có 1% cơ hội ra Độc Nhất!).',
+    description: ALL_CONSUMABLE_BY_ID.mythic_selector_card?.description || 'Chọn 1/7 nhóm nhận Thần Thoại chưa sở hữu (có 3% cơ hội ra Độc Nhất!).',
   },
   {
     item_id: 'enchant_stone_absolute',
@@ -656,11 +656,11 @@ export async function buySpecialShopItem(userId, rawItemId, rawQty = 1, options 
 }
 
 /**
- * Mở Thẻ Chọn Thần Thoại (chọn 1/7 nhóm nhận Thần Thoại, ƯU TIÊN món CHƯA SỞ HỮU trước, có 1% cơ hội ra Độc Nhất toàn server).
+ * Mở Thẻ Chọn Thần Thoại (chọn 1/7 nhóm nhận Thần Thoại, ƯU TIÊN món CHƯA SỞ HỮU trước, có 3% cơ hội ra Độc Nhất toàn server).
  * Hỗ trợ mở nhiều thẻ cùng lúc (1..10 thẻ/lượt).
  */
 export const MAX_SELECTOR_OPEN_QTY = 10;
-export const SELECTOR_UNIQUE_CHANCE = 0.01;
+export const SELECTOR_UNIQUE_CHANCE = 0.03;
 
 export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOrOptions = 1, maybeOptions = {}) {
   const cleanId = sanitizeUserId(userId);
@@ -1108,7 +1108,7 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
         ? `${em('mythic_selector_card')} NỔ HŨ ĐỘC NHẤT TỪ THẺ CHỌN THẦN THOẠI!`
         : `${em('mythic_selector_card')} MỞ THẺ CHỌN THẦN THOẠI THÀNH CÔNG!`;
       const descText = first.isUnique
-        ? `${tierEmoji('mythic')} **CHÚC MỪNG ĐỘC NHẤT (1%)!** Nhận được ${first.label} *(Thần Thoại Độc Nhất Toàn Server)*!`
+        ? `${tierEmoji('mythic')} **CHÚC MỪNG ĐỘC NHẤT (3%)!** Nhận được ${first.label} *(Thần Thoại Độc Nhất Toàn Server)*!`
         : `${tierEmoji('mythic')} Nhận được ${first.label} *(Thần Thoại • ${wasUnowned ? 'Món Mới Chưa Sở Hữu' : 'Đã full nhóm → cộng dồn'})*!`;
       return {
         success: true,
@@ -1134,7 +1134,7 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
 
     const itemLines = entries.map((e) => {
       if (e.isUnique) {
-        return `• ${em('su_sparkle')} **[ĐỘC NHẤT 1%]** ${e.label} *(Độc Nhất Toàn Server)*`;
+        return `• ${em('su_sparkle')} **[ĐỘC NHẤT 3%]** ${e.label} *(Độc Nhất Toàn Server)*`;
       }
       const statusTag = e.newCount > 0
         ? (e.dupCount > 0 ? `Mới +${e.dupCount} cộng dồn` : 'Mới')
