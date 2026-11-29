@@ -467,16 +467,22 @@ test('8. Cleaned /pet UI, full /wiki fields <= 1024 chars, /frames & /pet BotGho
   const joinedPets = wikiPets.data.fields.map((f) => f.value).join('\n');
   assert.ok(joinedPets.includes('40%') && joinedPets.includes('200đ/ngày') && joinedPets.includes('/frames'));
 
-  // BotGhost DAG wiring verification
+  // BotGhost DAG wiring verification (Immediate ACK + Error Guard + Inline Edits)
   const petTree = buildPetBondCmd(null);
+  const ackNode = petTree.find((n) => n.id === 'pet_hub_ack');
+  assert.equal(ackNode.data.data.editId, 'pet_hub_ack', 'pet_hub_ack MUST define editId for immediate ACK & inline edits');
   const hubNode = petTree.find((n) => n.id === 'pet_msg_hub');
-  assert.equal(hubNode.data.data.editId, 'pet_msg_hub', 'pet_msg_hub MUST define editId for inline button edits');
+  assert.equal(hubNode.data.data.action_id, 'pet_hub_ack');
+  assert.equal(hubNode.data.data.target.editId, 'pet_hub_ack');
+  assert.ok(petTree.find((n) => n.id === 'pb_api_ok_cond'), 'pb_api_ok_cond must guard against API timeout/error');
+  assert.equal(petTree.find((n) => n.id === 'pet_msg_err')?.data?.data?.target?.editId, 'pet_hub_ack');
   for (const act of ['pat', 'hug', 'snack', 'brush', 'play', 'sleep']) {
     const editNode = petTree.find((n) => n.id === `msg_pet_${act}`);
-    assert.equal(editNode.data.data.action_id, 'pet_msg_hub');
-    assert.equal(editNode.data.data.target.editId, 'pet_msg_hub');
+    assert.equal(editNode.data.data.action_id, 'pet_hub_ack');
+    assert.equal(editNode.data.data.target.editId, 'pet_hub_ack');
   }
   assert.equal(petTree.find((n) => n.id === 'msg_pet_chat_thinking')?.data?.data?.editId, 'msg_pet_chat_thinking');
+  assert.equal(petTree.find((n) => n.id === 'msg_pet_chat_save_err')?.data?.data?.target?.editId, 'msg_pet_chat_thinking');
   assert.equal(petTree.find((n) => n.id === 'msg_pet_gift_thinking')?.data?.data?.editId, 'msg_pet_gift_thinking');
 
   const framesTree = buildFramesCmd();

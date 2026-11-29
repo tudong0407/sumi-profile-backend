@@ -593,7 +593,7 @@ export function buildHubResponsePayload({
     daily_cap_reached: dailyCapReached,
     interact_cooldown_remaining_ms: interactCooldownRemainingMs,
     interactions: PET_BOND_INTERACTIONS,
-    title: `${tierEm} LINH THÚ TÂM GIAO — ${pet.pet_name.toUpperCase()}`,
+    title: `${tierEm} LINH THÚ TÂM GIAO — ${(pet.pet_name || 'Linh Thú').toUpperCase()}`,
     description,
     message: description,
     color: bond.tier >= bond.maxTier ? '#f59e0b' : (bond.tier >= 5 ? '#ec4899' : '#38bdf8'),
@@ -605,7 +605,7 @@ export async function getPetBondHub(userId, opts = {}) {
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
 
   const now = opts.now instanceof Date ? opts.now : new Date();
-  const { user, pet, inventory } = await fetchUserAndActivePet(cleanId, opts);
+  const { user, pet, inventory } = await fetchUserAndActivePet(cleanId, { ...opts, includeInventory: false });
   if (!user) return { success: false, status: 404, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ tu sĩ.' };
 
   if (!pet) {

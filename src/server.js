@@ -3099,10 +3099,18 @@ app.post('/api/pet/hub', requireBackendApiKey, requireUpdateAck, async (req, res
       fallbackUsername: getCleanParam(body.fallbackUsername),
       avatarUrl: getCleanParam(body.avatarUrl),
     });
-    return res.status(result.status || 200).json(result);
+    return res.status(200).json(result);
   } catch (err) {
     console.error('[Server] /api/pet/hub error:', err);
-    return res.status(500).json({ success: false, error: 'PET_HUB_FAILED', message: err.message });
+    const errMsg = `Không thể tải dữ liệu Linh Thú lúc này: ${err.message}`;
+    return res.status(200).json({
+      success: false,
+      has_pet: false,
+      error: 'PET_HUB_FAILED',
+      title: '⚠️ KHÔNG THỂ TẢI LINH THÚ',
+      description: errMsg,
+      message: errMsg,
+    });
   }
 });
 
@@ -3114,10 +3122,10 @@ app.post('/api/pet/interact', requireBackendApiKey, requireUpdateAck, async (req
       fallbackUsername: getCleanParam(body.fallbackUsername),
       avatarUrl: getCleanParam(body.avatarUrl),
     });
-    return res.status(result.status || 200).json(result);
+    return res.status(200).json(result);
   } catch (err) {
     console.error('[Server] /api/pet/interact error:', err);
-    return res.status(500).json({ success: false, error: 'PET_INTERACT_FAILED', message: err.message });
+    return res.status(200).json({ success: false, error: 'PET_INTERACT_FAILED', message: err.message });
   }
 });
 
@@ -3129,10 +3137,10 @@ app.post('/api/pet/gift', requireBackendApiKey, requireUpdateAck, async (req, re
       fallbackUsername: getCleanParam(body.fallbackUsername),
       avatarUrl: getCleanParam(body.avatarUrl),
     });
-    return res.status(result.status || 200).json(result);
+    return res.status(200).json(result);
   } catch (err) {
     console.error('[Server] /api/pet/gift error:', err);
-    return res.status(500).json({ success: false, error: 'PET_GIFT_FAILED', message: err.message });
+    return res.status(200).json({ success: false, error: 'PET_GIFT_FAILED', message: err.message });
   }
 });
 
@@ -3144,10 +3152,10 @@ app.post('/api/pet/chat/prepare', requireBackendApiKey, requireUpdateAck, async 
       fallbackUsername: getCleanParam(body.fallbackUsername),
       avatarUrl: getCleanParam(body.avatarUrl),
     });
-    return res.status(result.status || 200).json(result);
+    return res.status(200).json(result);
   } catch (err) {
     console.error('[Server] /api/pet/chat/prepare error:', err);
-    return res.status(500).json({ success: false, error: 'PET_CHAT_PREPARE_FAILED', message: err.message });
+    return res.status(200).json({ success: false, error: 'PET_CHAT_PREPARE_FAILED', message: err.message });
   }
 });
 
@@ -3164,10 +3172,10 @@ app.post('/api/pet/chat/save', requireBackendApiKey, requireUpdateAck, async (re
       fallbackUsername: getCleanParam(body.fallbackUsername),
       avatarUrl: getCleanParam(body.avatarUrl),
     });
-    return res.status(result.status || 200).json(result);
+    return res.status(200).json(result);
   } catch (err) {
     console.error('[Server] /api/pet/chat/save error:', err);
-    return res.status(500).json({ success: false, error: 'PET_CHAT_SAVE_FAILED', message: err.message });
+    return res.status(200).json({ success: false, error: 'PET_CHAT_SAVE_FAILED', message: err.message });
   }
 });
 
