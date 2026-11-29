@@ -249,6 +249,14 @@ test('Ver 1.7 Special Shop (/shop_dacbiet) schedule, exchange, buy, selector & /
     const openSel = await openMythicSelectorCard(uid, 'pet', { now: sunOpen });
     assert.equal(openSel.success, true);
     assert.equal(openSel.was_unowned, true);
+    assert.equal(typeof openSel.message, 'string');
+    assert.ok(openSel.message.includes('Thẻ Chọn Thần Thoại còn lại'));
+
+    const emptySel = await openMythicSelectorCard(uid, 'pet', { now: sunOpen });
+    assert.equal(emptySel.success, false);
+    assert.equal(emptySel.error, 'NO_SELECTOR_CARD');
+    assert.equal(typeof emptySel.message, 'string');
+    assert.ok(emptySel.message.length > 0);
 
     const catRes = await getSpecialShopCatalog(uid, { now: sunOpen });
     assert.equal(catRes.success, true);

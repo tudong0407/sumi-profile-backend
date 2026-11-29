@@ -3054,7 +3054,7 @@ app.post('/api/special-shop/open-selector', requireBackendApiKey, requireUpdateA
   try {
     const body = req.body || {};
     const result = await openMythicSelectorCard(body.userId, getCleanParam(body.category || body.group));
-    return res.status(result.status || 200).json(result);
+    return res.status(200).json(result);
   } catch (err) {
     console.error('[Server] /api/special-shop/open-selector error:', err);
     return res.status(500).json({ success: false, error: 'SELECTOR_OPEN_FAILED', message: err.message });

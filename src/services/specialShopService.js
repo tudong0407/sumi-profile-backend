@@ -851,15 +851,18 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', optio
       memSpecialStore.inventory.get(cleanId).mythic_selector_card = Math.max(0, cardQty - 1);
     }
 
+    const remainingCards = Math.max(0, cardQty - 1);
+    const descText = `${tierEmoji('mythic')} Nhận được ${label} *(Thần Thoại • ${wasUnowned ? 'Món Mới Chưa Sở Hữu' : 'Đã full nhóm → cộng dồn'})*!`;
     return {
       success: true,
       category: catKey,
       picked_id: pickedId,
       picked_name: picked.pet_name || picked.item_name || picked.name,
       was_unowned: wasUnowned,
-      remaining_cards: Math.max(0, cardQty - 1),
+      remaining_cards: remainingCards,
       title: `${em('mythic_selector_card')} MỞ THẺ CHỌN THẦN THOẠI THÀNH CÔNG!`,
-      description: `${tierEmoji('mythic')} Nhận được ${label} *(Thần Thoại • ${wasUnowned ? 'Món Mới Chưa Sở Hữu' : 'Đã full nhóm → cộng dồn'})*!`,
+      description: descText,
+      message: `${descText}\n• ${em('mythic_selector_card')} Thẻ Chọn Thần Thoại còn lại: **${remainingCards}**`,
       image_url: imageUrl,
       color: '#f59e0b',
       footer: '',
