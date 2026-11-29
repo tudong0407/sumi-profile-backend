@@ -3053,7 +3053,7 @@ app.post('/api/special-shop/buy', requireBackendApiKey, requireUpdateAck, async 
 app.post('/api/special-shop/open-selector', requireBackendApiKey, requireUpdateAck, async (req, res) => {
   try {
     const body = req.body || {};
-    const result = await openMythicSelectorCard(body.userId, getCleanParam(body.category || body.group));
+    const result = await openMythicSelectorCard(body.userId, getCleanParam(body.category || body.group), body.qty ?? body.quantity ?? 1);
     return res.status(200).json(result);
   } catch (err) {
     console.error('[Server] /api/special-shop/open-selector error:', err);

@@ -848,6 +848,114 @@ const SPECIAL_SHOP_SHORT_DESCS = {
   farm_yield_starch: 'Tối đa 4/tuần • Tăng +30% Linh Thạch & Linh Quả 1 đợt thu hoạch',
 };
 
+function patchShopDacBietSelectorModal(tree) {
+  const selOpenCard = tree.find((el) => el.id === 'sel_ss_open_card');
+  const cardApi = tree.find((el) => el.id === 'ss_card_api');
+  const cardMsg = tree.find((el) => el.id === 'ss_card_msg');
+  if (!selOpenCard || !cardApi || !cardMsg) return false;
+
+  if (selOpenCard.data?.data) {
+    selOpenCard.data.data.placeholder = 'Mở Thẻ Chọn Thần Thoại (1–10 thẻ/lượt) — chọn 1/7 nhóm...';
+    selOpenCard.data.data.customVariableName = 'picked_ss_card_group';
+    selOpenCard.data.data.showReplies = 'show';
+    selOpenCard.data.data.who_can_press = 'user';
+    selOpenCard.data.data.who_can_press_message = AUTHOR_ONLY_MSG;
+  }
+
+  const removeIds = new Set(['ss_card_modal', 'ss_card_ack']);
+  const dropEdgePairs = new Set([
+    'sel_ss_open_card->ss_card_api',
+    'sel_ss_open_card->ss_card_modal',
+    'ss_card_modal->ss_card_ack',
+    'ss_card_ack->ss_card_api',
+  ]);
+  for (let i = tree.length - 1; i >= 0; i--) {
+    const el = tree[i];
+    if (removeIds.has(el.id) || (el.source && el.target && dropEdgePairs.has(`${el.source}->${el.target}`))) {
+      tree.splice(i, 1);
+    }
+  }
+
+  const sx = selOpenCard.position?.x ?? 740;
+  const sy = selOpenCard.position?.y ?? 1200;
+
+  const tmpGb = new V18BGraphBuilder();
+  tmpGb.modal('ss_card_modal', {
+    modalId: 'ss_card_qty',
+    title: 'Mở Thẻ Chọn Thần Thoại',
+    label: 'Số lượng thẻ muốn mở (1–10)',
+    variable: 'qty',
+    placeholder: 'Min: 1 • Max: 10 thẻ/lượt (ưu tiên món chưa có)',
+    defaultValue: '1',
+    minLength: '1',
+    maxLength: '2',
+    x: sx,
+    y: sy + 130,
+  });
+  embedMsg(tmpGb, 'ss_card_ack', {
+    editId: 'ss_card_ack',
+    title: `${uidEm('mythic_selector_card', 'su_tier_thanthoai')} Đang mở Thẻ Chọn Thần Thoại...`,
+    description: 'Đang mở **{ss_card_qty.qty}** Thẻ Chọn Thần Thoại, vui lòng đợi trong giây lát...',
+    color: '#ec4899',
+    target: { reply: true },
+    ephemeral: false,
+  }, { x: sx, y: sy + 260 });
+
+  if (cardApi.position) {
+    cardApi.position = { x: sx, y: sy + 410 };
+  }
+  if (cardApi.data?.data?.request_options) {
+    cardApi.data.data.request_options.rawBody = '{"userId":"{user_id}","category":"{picked_ss_card_group}","qty":"{ss_card_qty.qty}"}';
+  }
+
+  if (cardMsg.position) {
+    cardMsg.position = { x: sx, y: sy + 570 };
+  }
+  if (cardMsg.data?.data) {
+    cardMsg.data.data.ephemeral = false;
+    cardMsg.data.data.target = { editId: 'ss_card_ack' };
+    cardMsg.data.data.action_id = 'ss_card_ack';
+    if (cardMsg.data.data.message?.embeds?.[0]) {
+      cardMsg.data.data.message.embeds[0].description = '{ss_card_res.response.message}';
+    }
+  }
+
+  tree.push(
+    ...tmpGb.nodes,
+    {
+      source: 'sel_ss_open_card',
+      sourceHandle: 'action',
+      target: 'ss_card_modal',
+      targetHandle: 'action',
+      animated: false,
+      arrowHeadType: 'arrowclosed',
+      type: 'custom',
+      id: 'reactflow__edge-sel_ss_open_cardaction-ss_card_modalaction',
+    },
+    {
+      source: 'ss_card_modal',
+      sourceHandle: 'action',
+      target: 'ss_card_ack',
+      targetHandle: 'action',
+      animated: false,
+      arrowHeadType: 'arrowclosed',
+      type: 'custom',
+      id: 'reactflow__edge-ss_card_modalaction-ss_card_ackaction',
+    },
+    {
+      source: 'ss_card_ack',
+      sourceHandle: 'action',
+      target: 'ss_card_api',
+      targetHandle: 'action',
+      animated: false,
+      arrowHeadType: 'arrowclosed',
+      type: 'custom',
+      id: 'reactflow__edge-ss_card_ackaction-ss_card_apiaction',
+    },
+  );
+  return true;
+}
+
 // ============================================================================
 // 1D. /buff [Thay thế /exp] — Xem Toàn Bộ Tổng Luck, EXP, LT, Explorer & Farm
 // ============================================================================
@@ -1081,7 +1189,8 @@ async function main() {
     if (ssCmd?.compressed_tree) {
       const ssTree = JSON.parse(LZString.decompressFromBase64(ssCmd.compressed_tree));
       const patched = patchDropdownDescs(ssTree, ['sel_ss_buy'], SPECIAL_SHOP_SHORT_DESCS);
-      if (patched > 0) {
+      const modalPatched = patchShopDacBietSelectorModal(ssTree);
+      if (patched > 0 || modalPatched) {
         validateTreeStrict(ssTree, 'shop_dacbiet');
         specs.push({ name: 'shop_dacbiet', kind: 'slash', groupId: ssCmd.groupId || PROFILE_GROUP_ID, enabled: ssCmd.enabled, elements: ssTree });
       }

@@ -258,6 +258,38 @@ test('Ver 1.7 Special Shop (/shop_dacbiet) schedule, exchange, buy, selector & /
     assert.equal(typeof emptySel.message, 'string');
     assert.ok(emptySel.message.length > 0);
 
+    // Batch open (1..10 cards)
+    __resetSpecialShopTestStore({
+      [uid]: {
+        linh_thach: 500000,
+        red_gold_crystals: 500,
+      },
+    });
+    for (let i = 0; i < 5; i++) {
+      await buySpecialShopItem(uid, 'mythic_selector_card', 1, { now: new Date(sunOpen.getTime() + (i + 1) * 7 * 86400_000) });
+    }
+    const badQtyZero = await openMythicSelectorCard(uid, 'pet', 0, { now: sunOpen });
+    assert.equal(badQtyZero.success, false);
+    assert.equal(badQtyZero.error, 'INVALID_QTY');
+    const badQtyOver = await openMythicSelectorCard(uid, 'pet', 11, { now: sunOpen });
+    assert.equal(badQtyOver.success, false);
+    assert.equal(badQtyOver.error, 'INVALID_QTY');
+    const badQtyText = await openMythicSelectorCard(uid, 'pet', 'abc', { now: sunOpen });
+    assert.equal(badQtyText.success, false);
+    assert.equal(badQtyText.error, 'INVALID_QTY');
+    const tooMany = await openMythicSelectorCard(uid, 'pet', 6, { now: sunOpen });
+    assert.equal(tooMany.success, false);
+    assert.equal(tooMany.error, 'INSUFFICIENT_SELECTOR_CARD');
+
+    const batchSel = await openMythicSelectorCard(uid, 'pet', 5, { now: sunOpen });
+    assert.equal(batchSel.success, true);
+    assert.equal(batchSel.opened_count, 5);
+    assert.equal(batchSel.new_count, 5);
+    assert.equal(batchSel.dup_count, 0);
+    assert.equal(batchSel.remaining_cards, 0);
+    assert.ok(batchSel.message.includes('Tổng Kết'));
+    assert.ok(batchSel.message.includes('Thẻ Chọn Thần Thoại còn lại: **0**'));
+
     const catRes = await getSpecialShopCatalog(uid, { now: sunOpen });
     assert.equal(catRes.success, true);
     assert.equal(catRes.items.length, 13);
