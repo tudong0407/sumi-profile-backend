@@ -480,26 +480,27 @@ export async function getInventory(userId, options = {}) {
     .sort((a, b) => (slotRank[a.item_type] || 9) - (slotRank[b.item_type] || 9));
   const storageItems = items.filter((it) => !it.equipped_to_pet && !it.slot);
 
+  const gridCellGap = '\u00A0\u00A0\u2002';
   const petGrid = chunkEmojiGrid(
     storagePets.map((p) => `${p.icon}${toSuperscriptCount(p.quantity || 1)}`),
     3,
     '• Trống',
     900,
-    ' ',
+    gridCellGap,
   );
   const itemGrid = chunkEmojiGrid(
     storageItems.map((it) => `${it.icon}${toSuperscriptCount(it.quantity || 1)}`),
     3,
     '• Trống',
     900,
-    ' ',
+    gridCellGap,
   );
   const consumableGrid = chunkEmojiGrid(
     consumables.map((c) => `${c.icon}${toSuperscriptCount(c.quantity || 1)}`),
     3,
     '• Trống',
     900,
-    ' ',
+    gridCellGap,
   );
 
   const activeSlot = [1, 2, 3].includes(Number(user.active_loadout_slot)) ? Number(user.active_loadout_slot) : 1;
@@ -538,10 +539,11 @@ export async function getInventory(userId, options = {}) {
     `\u00A0\u00A0↳ **Thần Cảnh:** ${realmIcon}`,
   ].join('\n');
 
-  const f4Name = `${em('su_pet_paw')} Kho Linh Thú (${storagePets.length})`;
+  const colPad = '\u2800\u2800\u2800';
+  const f4Name = `${em('su_pet_paw')} Kho Linh Thú (${storagePets.length})${colPad}`;
   const f4Value = petGrid.slice(0, 1020) || '• Trống';
 
-  const f5Name = `${em('su_crossed_swords')} Kho Pháp Bảo (${storageItems.length})`;
+  const f5Name = `${em('su_crossed_swords')} Kho Pháp Bảo (${storageItems.length})${colPad}`;
   const f5Value = itemGrid.slice(0, 1020) || '• Trống';
 
   const f6Name = `${em('enchant_stone')} Tiêu Hao (${consumables.length})`;

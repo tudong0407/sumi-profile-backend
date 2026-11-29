@@ -207,10 +207,20 @@ export async function renderProfileCard(data, options = {}) {
     return 'rings/ring_common.png';
   })();
 
+  const bondTier = Math.max(1, Number(profile.pet?.affection_tier) || 1);
+  const bondMaxTier = Math.max(3, Number(profile.pet?.affection_max_tier) || (profile.pet?.is_unique ? 10 : 8));
+  const bondBadgeRel = bondTier >= bondMaxTier && bondMaxTier >= 8
+    ? 'badges/bond_tier_max.png'
+    : bondTier >= Math.ceil(bondMaxTier * 0.65)
+      ? 'badges/bond_tier_high.png'
+      : bondTier >= Math.ceil(bondMaxTier * 0.3)
+        ? 'badges/bond_tier_mid.png'
+        : 'badges/bond_tier_low.png';
+
   const [
     bgImage, avatarImg, frameOverlayImg, petImg, weaponImg, gemImg, soulImg,
     domainImg, senseImg, realmImg,
-    icoClan, icoRing, icoLinhThach, icoPaw, icoPetMini, icoFox, icoBolt, icoSwords, icoShield, icoSparkle, icoGemSlot,
+    icoClan, icoRing, icoLinhThach, icoPaw, icoPetMini, icoFox, icoBolt, icoSwords, icoShield, icoSparkle, icoGemSlot, icoBond,
     gD, gC, gB, gA, gS,
   ] = await Promise.all([
     loadImageSafe(profile.backgroundUrl, 1200, isOwner ? 'celestial_palace_pink.png' : 'default_background.png'),
@@ -234,6 +244,7 @@ export async function renderProfileCard(data, options = {}) {
     loadBadgeImage('badges/su_shield_def.png'),
     loadBadgeImage('badges/su_sparkle.png'),
     loadBadgeImage('badges/su_linhthach.png'),
+    loadBadgeImage(bondBadgeRel),
     loadBadgeImage('badges/grade_d.png'),
     loadBadgeImage('badges/grade_c.png'),
     loadBadgeImage('badges/grade_b.png'),
@@ -817,8 +828,34 @@ export async function renderProfileCard(data, options = {}) {
     ctx.fillText(starStr, starPillX + starPillW / 2, starPillY + 9);
     ctx.textAlign = 'left';
 
-    // 4. Huy hiệu Phẩm Chất Khắc Ấn Pet (D -> S)
-    drawProfileGradeBadge(ctx, gradeBadges, profile.pet.enchant_grade || 'D', starPillX + starPillW + 6, elemPillY - 1, 20);
+    // 4. Pill Thiện Cảm (VD: 10 ♥) đặt cạnh ô Sao, trước huy hiệu Khắc Ấn
+    const bondStr = `${bondTier}`;
+    ctx.font = `bold 9.5px ${FONT_FAMILY}`;
+    const bondTextW = ctx.measureText(bondStr).width;
+    const bondIconSz = 12;
+    const bondIconGap = icoBond ? 3 : 0;
+    const bondPillW = bondTextW + bondIconGap + (icoBond ? bondIconSz : 0) + 12;
+    const bondPillX = starPillX + starPillW + 6;
+    const bondPillY = elemPillY;
+
+    drawRoundRect(ctx, bondPillX, bondPillY, bondPillW, 18, 5);
+    ctx.fillStyle = 'rgba(244, 63, 94, 0.25)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(251, 113, 133, 0.78)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    const bondContentW = bondTextW + bondIconGap + (icoBond ? bondIconSz : 0);
+    const bondContentX = bondPillX + (bondPillW - bondContentW) / 2;
+    ctx.fillStyle = '#fecdd3';
+    ctx.textAlign = 'left';
+    ctx.fillText(bondStr, bondContentX, bondPillY + 9);
+    if (icoBond) {
+      ctx.drawImage(icoBond, bondContentX + bondTextW + bondIconGap, bondPillY + (18 - bondIconSz) / 2, bondIconSz, bondIconSz);
+    }
+
+    // 5. Huy hiệu Phẩm Chất Khắc Ấn Pet (D -> S) đẩy ra sau ô Thiện Cảm
+    drawProfileGradeBadge(ctx, gradeBadges, profile.pet.enchant_grade || 'D', bondPillX + bondPillW + 6, elemPillY - 1, 20);
 
     // Kỹ năng HAX Lật Kèo (HAX Skill Badge — tự co cỡ chữ, không cắt cụt)
     const haxName = profile.pet.hax_skill || 'Tuyệt Kỹ Phá Cách (HAX)';

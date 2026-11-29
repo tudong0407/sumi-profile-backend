@@ -193,4 +193,16 @@ describe('Tier 1 - Pillar 2 Chat & Voice EXP Progression + Beginner Auto-Seeding
       assert.equal(pets?.length, 1, 'Must seed exactly 1 starter pet even under concurrent requests');
     }
   });
+
+  it('8. GET /api/buff/:userId returns complete Buff summary (Luck, EXP, LT, Pet, Explorer & Farm)', async () => {
+    const res = await testServer.fetch('/api/buff/757091869183311872');
+    assert.equal(res.status, 200);
+    const json = await res.json();
+    assert.equal(json.success, true);
+    assert.ok(json.buff_summary && typeof json.buff_summary.total_luck_pct === 'number');
+    assert.ok(typeof json.buff_summary.pet_upgrade_exp_pct === 'number');
+    assert.ok(typeof json.buff_summary.explorer_survive_pct === 'number');
+    assert.ok(!json.description.includes('*(undefined)*'), 'Realm label in /buff must never be undefined');
+    assert.ok(json.description.includes('BUFF LUCK') && json.description.includes('KHÁM PHÁ'));
+  });
 });

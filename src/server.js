@@ -802,6 +802,8 @@ async function handleExpBoostReq(req, res) {
 
 app.get('/api/exp/boost', handleExpBoostReq);
 app.get('/api/exp/boost/:userId', handleExpBoostReq);
+app.get('/api/buff', handleExpBoostReq);
+app.get('/api/buff/:userId', handleExpBoostReq);
 
 // ============================================================================
 // TRỤ CỘT 3: ĐẤU TRƯỜNG /BATTLE 1V1 & PvE TỰ DO
@@ -1110,7 +1112,7 @@ app.get('/api/profile/:userId', async (req, res) => {
 
     const isWebp = rawUserId.toLowerCase().endsWith('.webp') || format === 'webp';
     const fmt = isWebp ? 'webp' : 'png';
-    const cardHash = computeDynamicDataHash({ fmt, v: '1.5', ...profileData });
+    const cardHash = computeDynamicDataHash({ fmt, v: '1.6', ...profileData });
     const imgBuffer = await getOrRenderDynamicCard(
       `profile:${cleanUserId}:${fmt}`,
       cardHash,

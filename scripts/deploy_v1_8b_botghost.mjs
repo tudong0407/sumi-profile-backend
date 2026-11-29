@@ -848,6 +848,70 @@ const SPECIAL_SHOP_SHORT_DESCS = {
   farm_yield_starch: 'Tối đa 4/tuần • Tăng +30% Linh Thạch & Linh Quả 1 đợt thu hoạch',
 };
 
+// ============================================================================
+// 1D. /buff [Thay thế /exp] — Xem Toàn Bộ Tổng Luck, EXP, LT, Explorer & Farm
+// ============================================================================
+export function buildBuffCmd() {
+  const gb = new V18BGraphBuilder();
+  gb.rootSlash('buff', 'Xem toàn bộ tổng Luck, EXP, Linh Thạch, Giảm giá, Lực Pet, Explorer & Farm đang kích hoạt', { ephemeral: false });
+  gb.errorHandlerWait();
+  gb.option('user', 'user', 'Thành viên muốn xem (bỏ trống để xem của bản thân)', { required: false, x: 420, y: 0 });
+
+  embedMsg(gb, 'buff_ack', {
+    editId: 'buff_ack',
+    title: `${uidEm('su_sparkle')} Đang tổng hợp toàn bộ chỉ số Buff...`,
+    description: 'Đang kiểm tra Luck, EXP, Linh Thạch, Explorer & Farm...',
+    color: '#3b82f6',
+    target: { reply: true },
+  }, { x: 0, y: 200 });
+  gb.link('root', 'buff_ack');
+
+  gb.cond('buff_has_u', 'comparison', { base_value: '{option_user}', target: { self: true } }, { x: 0, y: 360 });
+  gb.link('buff_ack', 'buff_has_u');
+  gb.branch('buff_has_u', 'buff_has_u_yes', 'comparison', { type: 'matches_pattern', comparison_value: '^[0-9]+$' }, { x: -300, y: 500 });
+  gb.elseBranch('buff_has_u', 'buff_has_u_no', 'comparison', { x: 300, y: 500 });
+
+  apiAction(
+    gb,
+    'buff_opt_api',
+    'buff_opt_res',
+    'GET',
+    `${BACKEND_BASE}/api/buff/{option_user}?fallbackUserId={user_id}&fallbackName={encode_text[{user_displayName[option_user]}]}`,
+    '',
+    { x: -300, y: 660 },
+  );
+  gb.link('buff_has_u_yes', 'buff_opt_api');
+  embedMsg(gb, 'buff_opt_msg', {
+    action_id: 'buff_ack',
+    title: '{buff_opt_res.response.title}',
+    description: '{buff_opt_res.response.description}',
+    color: '#a855f7',
+    target: { editId: 'buff_ack' },
+  }, { x: -300, y: 830 });
+  gb.link('buff_opt_api', 'buff_opt_msg');
+
+  apiAction(
+    gb,
+    'buff_self_api',
+    'buff_self_res',
+    'GET',
+    `${BACKEND_BASE}/api/buff/{user_id}?fallbackName={encode_text[{user_displayName}]}`,
+    '',
+    { x: 300, y: 660 },
+  );
+  gb.link('buff_has_u_no', 'buff_self_api');
+  embedMsg(gb, 'buff_self_msg', {
+    action_id: 'buff_ack',
+    title: '{buff_self_res.response.title}',
+    description: '{buff_self_res.response.description}',
+    color: '#a855f7',
+    target: { editId: 'buff_ack' },
+  }, { x: 300, y: 830 });
+  gb.link('buff_self_api', 'buff_self_msg');
+
+  return [...gb.nodes, ...gb.edges];
+}
+
 function patchDropdownDescs(tree, menuIds, descMap) {
   let count = 0;
   for (const el of tree) {
@@ -1021,6 +1085,20 @@ async function main() {
         validateTreeStrict(ssTree, 'shop_dacbiet');
         specs.push({ name: 'shop_dacbiet', kind: 'slash', groupId: ssCmd.groupId || PROFILE_GROUP_ID, enabled: ssCmd.enabled, elements: ssTree });
       }
+    }
+  }
+
+  // 2D. /buff [Thay thế /exp] + Tắt /exp cũ
+  if (shouldRun('buff')) {
+    const els = buildBuffCmd();
+    validateTreeStrict(els, 'buff');
+    specs.push({ name: 'buff', kind: 'slash', groupId: PROFILE_GROUP_ID, enabled: true, elements: els });
+    const oldExp = cmdMap.get('exp');
+    if (oldExp?.compressed_tree && oldExp.enabled !== false) {
+      const expTree = JSON.parse(LZString.decompressFromBase64(oldExp.compressed_tree));
+      const rootNode = expTree.find((n) => n.id === 'root');
+      if (rootNode?.data) rootNode.data.enabled = false;
+      specs.push({ name: 'exp', kind: 'slash', groupId: oldExp.groupId || PROFILE_GROUP_ID, enabled: false, elements: expTree });
     }
   }
 

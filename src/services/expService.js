@@ -19,7 +19,7 @@ import { em, realmEmoji, uiEm } from '../config/emojiHelper.js';
 import { computeMarriageBuffs } from './marryService.js';
 import { recordClanWarScore } from './clanService.js';
 import { trackQuestActivity } from './questService.js';
-import { getEffectiveLuckAndFortune } from './luckAndFortuneService.js';
+import { getEffectiveLuckAndFortune, getAbsEnchantCharmRuns } from './luckAndFortuneService.js';
 import { getActivePetBondBuffs } from './petBondService.js';
 import {
   sanitizeUserId,
@@ -794,8 +794,8 @@ function fmtExpNum(v) {
 }
 
 /**
- * Thống kê toàn bộ % Boost EXP (Chat & Voice) đang hiệu lực của thành viên (/exp)
- * và tính EXP nhận được trung bình mỗi 1 tin nhắn (cooldown 45s) & mỗi 5 phút Voice.
+ * Thống kê TOÀN BỘ Buff đang hiệu lực của thành viên (/buff, kế thừa /exp):
+ * EXP Chat/Voice/Nghề, Luck 5 nguồn, Linh Thạch, Giảm giá Shop/Roll, Lực Pet Chính, EXP /upgrade, Explorer & Farm.
  */
 export async function getUserExpBoostSummary(rawUserId, opts = {}) {
   const now = opts.now instanceof Date ? opts.now : new Date();
@@ -808,7 +808,7 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
       success: false,
       status: 400,
       error: 'INVALID_USER_ID',
-      title: `${uiEm('ui_warn')} KHÔNG THỂ TRA CỨU EXP BOOST`,
+      title: `${uiEm('ui_warn')} KHÔNG THỂ TRA CỨU BUFF`,
       description: 'ID thành viên không hợp lệ. Vui lòng chọn đúng thành viên hoặc bỏ trống để xem của bản thân.',
       footer: '',
     };
@@ -821,7 +821,7 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
   const currentExp = Math.max(0, Number(user.exp || 0));
   const displayName = pickCleanDisplayValue(user.username, fallbackName) || `Tu Sĩ #${cleanId.slice(-4)}`;
 
-  const [rolesRes, clanRes, bondInfo] = await Promise.all([
+  const [rolesRes, clanRes, bondInfo, fortuneInfo, absCharmRuns] = await Promise.all([
     supabase
       ? supabase.from('user_roles').select('role_id, role_name, is_permanent, expires_at').eq('user_id', cleanId).eq('is_equipped', true)
       : Promise.resolve({ data: [] }),
@@ -829,57 +829,82 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
       ? supabase.from('clans').select('clan_id, clan_name, clan_tag, clan_level').eq('clan_id', user.clan_id).maybeSingle()
       : Promise.resolve({ data: null }),
     getActivePetBondBuffs(cleanId).catch(() => null),
+    getEffectiveLuckAndFortune(cleanId, now),
+    getAbsEnchantCharmRuns(cleanId).catch(() => 0),
   ]);
-  const bondExpPct = Number(bondInfo?.buffs?.userExpPct || 0);
+  const bondBuffs = bondInfo?.buffs || {};
+  const bondExpPct = Number(bondBuffs.userExpPct || 0);
+  const bondPetPowerPct = Number(bondBuffs.petPowerPct || 0);
+  const bondPetUpgradeExpPct = Number(bondBuffs.petExpPct ?? bondBuffs.petUpgradeExpPct ?? 0);
+  const bondExplorerSurvivePct = Number(bondBuffs.explorerSurvivePct || 0);
+  const bondAllSourceLtPct = Number(bondBuffs.allSourceLtPct || 0);
+  const bondFarmAutoChancePct = Number(bondBuffs.autoFarmChancePct ?? bondBuffs.farmAutoChancePct ?? 0);
 
   const levelBuff = LEVEL_ROLE_BUFF_CONFIG.find((c) => level >= c.level) || null;
   const nextLevelBuff = [...LEVEL_ROLE_BUFF_CONFIG].reverse().find((c) => c.level > level) || null;
   const levelExpPct = Number(levelBuff?.expPct || 0);
+  const levelDailyLtPct = Number(levelBuff?.dailyLtPct || 0);
+  const levelPetPowerPct = Number(levelBuff?.petPowerPct || 0);
 
   const seenRoleIds = new Set();
   const equippedRoleItems = [];
   let equippedRolesExpPct = 0;
+  let equippedRolesDailyLtPct = 0;
+  let equippedRolesPetPowerPct = 0;
+  let roleShopDiscountRaw = 0;
+  let roleGachaDiscountRaw = 0;
   for (const r of (rolesRes?.data || [])) {
     const rid = String(r.role_id || '').trim();
     if (!rid || seenRoleIds.has(rid)) continue;
     const isAlive = r.is_permanent || !r.expires_at || new Date(r.expires_at) > now;
     if (!isAlive) continue;
     seenRoleIds.add(rid);
-    const pct = Number(ROLE_BUFF_CONFIG[rid]?.expPct || 0);
-    equippedRolesExpPct += pct;
-    if (pct > 0) {
+    const cfg = ROLE_BUFF_CONFIG[rid] || {};
+    const expPct = Number(cfg.expPct || 0);
+    equippedRolesExpPct += expPct;
+    equippedRolesDailyLtPct += Number(cfg.dailyLtPct || 0);
+    equippedRolesPetPowerPct += Number(cfg.petPowerPct || 0);
+    roleShopDiscountRaw += Number(cfg.shopDiscountPct || 0);
+    roleGachaDiscountRaw += Number(cfg.gachaDiscountPct || 0);
+    if (expPct > 0 || cfg.dailyLtPct || cfg.petPowerPct || cfg.shopDiscountPct || cfg.gachaDiscountPct) {
       const meta = ROLE_BY_ID[rid];
-      equippedRoleItems.push({ role_id: rid, name: meta?.name || r.role_name || rid, expPct: pct });
+      equippedRoleItems.push({ role_id: rid, name: meta?.name || r.role_name || rid, expPct });
     }
   }
+  const shopDiscountPct = Math.min(25, roleShopDiscountRaw);
+  const gachaDiscountPct = Math.min(20, roleGachaDiscountRaw);
 
   let marriageExpPct = 0;
+  let marriagePetPowerPct = 0;
   let marriageDetail = 'Chưa kết hôn (`/marry`)';
   if (user.marry_user_id) {
     const mBuffs = computeMarriageBuffs(user.marry_ring_id || 'ring_common', user.marry_date, now);
     marriageExpPct = Number(mBuffs?.total_exp_bonus_pct || 0);
-    marriageDetail = `${mBuffs?.ring_name || 'Nhẫn Cưới'} • ${mBuffs?.married_days || 0} ngày${mBuffs?.is_anniversary_day ? ` • ${uiEm('ui_party_celebrate')} Ngày Kỷ Niệm (+10%)` : ''}`;
+    marriagePetPowerPct = Number(mBuffs?.total_power_bonus_pct || 0);
+    marriageDetail = `${mBuffs?.ring_name || 'Nhẫn Cưới'} • ${mBuffs?.married_days || 0} ngày${mBuffs?.is_anniversary_day ? ` • ${uiEm('ui_party_celebrate')} Kỷ Niệm` : ''}`;
   }
 
   let clanExpPct = 0;
-  let clanDetail = 'Chưa gia nhập Gia Tộc (`/giatoc`)';
+  let clanLtPct = 0;
+  let clanDetail = 'Chưa vào Gia Tộc (`/giatoc`)';
   const clanRow = clanRes?.data || null;
   if (clanRow) {
     const cfg = getClanLevelConfig(clanRow.clan_level);
     clanExpPct = Number(cfg.expBonusPct || 0);
+    clanLtPct = Number(cfg.ltBonusPct || 0);
     clanDetail = `[${clanRow.clan_tag}] ${clanRow.clan_name} *(Lv.${clanRow.clan_level})*`;
   }
 
   const cosmeticBuffs = computeCosmeticBuffTotals(user.avatar_frame, user.background_url);
   const cosmeticExpPct = Number(cosmeticBuffs.expPct || 0);
   const cosmeticLtPct = Number(cosmeticBuffs.ltPct || 0);
-  const fortuneInfo = await getEffectiveLuckAndFortune(cleanId, now);
+  const cosmeticDailyJobLtPct = Number(cosmeticBuffs.dailyJobLtPct ?? cosmeticLtPct);
+
   const fortuneExpPct = Number(fortuneInfo?.fortuneExpPct || 0);
   const fortuneLtPct = Number(fortuneInfo?.fortuneLtPct || 0);
   const fortuneLuckPct = Number(fortuneInfo?.fortuneLuckPct || 0);
-  const fortuneLabel = fortuneInfo?.fortuneName
-    ? `${fortuneInfo.fortuneName} (${fortuneExpPct >= 0 ? '+' : ''}${fortuneExpPct}% EXP • ${fortuneLtPct >= 0 ? '+' : ''}${fortuneLtPct}% LT • ${fortuneLuckPct >= 0 ? '+' : ''}${fortuneLuckPct}% Luck)`
-    : 'Chưa gieo quẻ hôm nay (dùng `/gieoque`)';
+  const totalLuckPct = Number(fortuneInfo?.totalLuckPct || 0);
+  const luckMultiplier = Number(fortuneInfo?.luckMultiplier || 1);
 
   const totalChatBoostPct = levelExpPct + equippedRolesExpPct + marriageExpPct + clanExpPct + cosmeticExpPct + fortuneExpPct + bondExpPct;
   const totalVoiceBoostPct = totalChatBoostPct;
@@ -901,33 +926,76 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
   const estMessages = remainingExp > 0 ? Math.ceil(remainingExp / Math.max(1, chatAvg)) : 0;
   const estVoiceMinutes = remainingExp > 0 ? Math.ceil(remainingExp / Math.max(1, voiceAvg)) * VOICE_BLOCK_MINUTES : 0;
 
+  const totalPetPowerPct = levelPetPowerPct + equippedRolesPetPowerPct + marriagePetPowerPct + bondPetPowerPct;
+  const dailyStreak = Math.max(0, Number(fortuneInfo?.dailyStreak ?? user.streak ?? 0));
+  const longStreakDailyLtPct = Math.min(200, Math.floor(dailyStreak / 10) * 5);
+  const totalDailyLtPct = longStreakDailyLtPct + levelDailyLtPct + equippedRolesDailyLtPct + clanLtPct + cosmeticDailyJobLtPct + fortuneLtPct + bondAllSourceLtPct;
+
+  const autoFarmUntilMs = user.farm_auto_until ? new Date(user.farm_auto_until).getTime() : 0;
+  const autoFarmRemMs = autoFarmUntilMs > now.getTime() ? autoFarmUntilMs - now.getTime() : 0;
+  const autoFarmText = autoFarmRemMs > 0
+    ? `Thẻ Auto 24h **BẬT** *(còn ${Math.floor(autoFarmRemMs / 3600000)}h ${Math.floor((autoFarmRemMs % 3600000) / 60000)}p)*`
+    : bondFarmAutoChancePct > 0
+      ? `Thiện Cảm Pet **${bondFarmAutoChancePct}%** tự thu hoạch`
+      : 'Chưa kích hoạt';
+
+  const luckParts = [
+    fortuneInfo?.potionCharges > 0 ? `Bùa **+${fortuneInfo.potionLuckPct}%** *(${fortuneInfo.potionCharges} lượt)*` : 'Bùa **+0%**',
+    `Quẻ **${fortuneLuckPct >= 0 ? '+' : ''}${fortuneLuckPct}%**`,
+    `Linh Hương **+${fortuneInfo?.incenseLuckPct || 0}%**`,
+    `Chuỗi \`/daily\` **+${fortuneInfo?.dailyStreakLuckPct || 0}%**`,
+    fortuneInfo?.auspiciousHourActive ? `Giờ Hoàng Đạo **+${fortuneInfo.auspiciousHourLuckPct}%** *(${fortuneInfo.auspiciousHourRemainingMinutes}p)*` : 'Giờ Hoàng Đạo **+0%**',
+  ];
+
+  const expSourceParts = [
+    `Lv.**+${levelExpPct}%**`,
+    `Role **+${equippedRolesExpPct}%**`,
+    `Phu Thê **+${marriageExpPct}%**`,
+    `Tộc **+${clanExpPct}%**`,
+    `Viền/Nền **+${cosmeticExpPct}%**`,
+    `Thiện Cảm **+${bondExpPct}%**`,
+    `Quẻ **${fortuneExpPct >= 0 ? '+' : ''}${fortuneExpPct}%**`,
+  ];
+
   const realm = getRealmByLevel(level);
-  const rolesText = equippedRoleItems.length > 0
-    ? equippedRoleItems.map((x) => `${x.name} **(+${x.expPct}%)**`).join(', ')
-    : 'Chưa đeo Role cộng EXP *(xem `/shop` / `/roll loai:role`)*';
+  const realmName = typeof realm === 'string' ? realm : (realm?.name || 'I. Luyện Khí Sơ Kỳ');
+  const expRoleNames = equippedRoleItems.filter((x) => x.expPct > 0);
+  const rolesText = expRoleNames.length > 0
+    ? expRoleNames.map((x) => `${x.name} **(+${x.expPct}%)**`).join(', ')
+    : 'Chưa đeo Role cộng EXP';
+
+  const farmExtras = [
+    user.farm_growth_med_active ? 'Thuốc `-25% giờ` **Đang bật**' : null,
+    user.farm_yield_starch_active ? 'Bột `+30% SL` **Đang bật**' : null,
+  ].filter(Boolean);
 
   const desc = [
-    `• **Tu Sĩ:** **${displayName}** — ${realmEmoji(level)} **Lv.${level}** *(${realm.name})*`,
-    `• **Tổng Buff EXP Chat:** **+${totalChatBoostPct}%** *(Hệ số **${chatMultiplier}×**)*`,
-    `• **Tổng Buff EXP Voice:** **+${totalVoiceBoostPct}%** *(Hệ số **${voiceMultiplier}×**)*`,
+    `• **Tu Sĩ:** **${displayName}** — ${realmEmoji(level)} **Lv.${level}** *(${realmName})*`,
+    `• **Thiện Cảm Pet Chính (/pet):** ${bondInfo?.hasPet ? `**Bậc ${bondInfo.tier}/${bondInfo.maxTier}** — ${bondInfo.tierLabel}` : 'Chưa có Linh Thú'}`,
     '',
-    `**${em('su_stats_chart')} EXP Trung Bình Thực Nhận Sau Khi Cộng Buff:**`,
-    `• ${em('su_chat')} **1 Tin Nhắn Hợp Lệ** *(cooldown 45s • gốc 23–35, TB 29)*: **${chatMin} – ${chatMax} EXP** *(TB: **${fmtExpNum(chatAvg)} EXP / tin**)*`,
-    `• ${em('su_voice')} **5 Phút Voice** *(chấm công 12p • gốc 85–135, TB 110)*: **${voiceMin} – ${voiceMax} EXP** *(TB: **${fmtExpNum(voiceAvg)} EXP / 5 phút** ≈ **${voiceHourAvg.toLocaleString('vi-VN')} EXP / giờ**)*`,
+    `**${em('su_sparkle')} 1. BUFF LUCK (/roll & /dothach)**`,
+    `• **Tổng Luck:** **${totalLuckPct >= 0 ? '+' : ''}${totalLuckPct}%** *(Hệ số **${luckMultiplier}×** nhóm Thần Thoại thường)*`,
+    `• **5 Nguồn:** ${luckParts.join(' • ')}`,
     '',
-    `**${em('su_pin_sigil')} Chi Tiết Nguồn Buff Hiện Tại:**`,
-    `• **Mốc Level Role:** ${levelBuff ? `${levelBuff.label} **(+${levelExpPct}%)**` : `**+0%** *(Cần **Lv.${nextLevelBuff?.level || 5}** để mở +${nextLevelBuff?.expPct || 3}%)*`}`,
-    `• **Role Quyền Năng Đang Đeo:** ${equippedRolesExpPct > 0 ? `**+${equippedRolesExpPct}%** (${rolesText})` : `**+0%** (${rolesText})`}`,
-    `• **Tiên Lữ Song Tu:** **+${marriageExpPct}%** *(${marriageDetail})*`,
-    `• **Gia Tộc:** **+${clanExpPct}%** *(${clanDetail})*`,
-    `• **Viền & Ảnh Nền:** **+${cosmeticExpPct}% EXP • +${cosmeticLtPct}% LT** *(Viền: ${cosmeticBuffs.frameName} +${cosmeticBuffs.frameExpPct}% • Nền: ${cosmeticBuffs.bgName} +${cosmeticBuffs.bgExpPct}%)*`,
-    `• **Thiện Cảm Linh Thú (/pet):** ${bondInfo?.hasPet ? `**+${bondExpPct}% EXP** *(Bậc ${bondInfo.tier}/${bondInfo.maxTier} — ${bondInfo.tierLabel})*` : '**+0%** *(Chưa có Linh Thú)*'}`,
-    `• **Khí Vận (/gieoque):** ${fortuneLabel}`,
+    `**${em('su_level_up')} 2. BUFF EXP TU SĨ (Chat • Voice • /job)**`,
+    `• **Tổng Buff EXP:** **+${totalChatBoostPct}%** *(Hệ số **${chatMultiplier}×**)*`,
+    `• **Chi Tiết:** ${expSourceParts.join(' • ')}`,
+    `• **Chat (45s):** **${chatMin}–${chatMax}** *(TB ${fmtExpNum(chatAvg)})* • **Voice (5p):** **${voiceMin}–${voiceMax}** *(≈ **${voiceHourAvg.toLocaleString('vi-VN')}/h**)*`,
+    `• **Role EXP:** ${rolesText} • **Song Tu:** ${marriageDetail} • **Gia Tộc:** ${clanDetail}`,
+    '',
+    `**${em('su_linhthach')} 3. LINH THẠCH, CHIẾN LỰC & GIẢM GIÁ**`,
+    `• **LT Toàn Nguồn (\`/pet\`):** **+${bondAllSourceLtPct}%** • **Thưởng \`/daily\`:** **+${totalDailyLtPct}%** *(Role +${equippedRolesDailyLtPct}% • Chuỗi +${longStreakDailyLtPct}% • Viền/Nền +${cosmeticDailyJobLtPct}% • Tộc +${clanLtPct}%)*`,
+    `• **Lực Chiến Pet Chính:** **+${totalPetPowerPct}%** *(Thiện Cảm +${bondPetPowerPct}% • Role +${levelPetPowerPct + equippedRolesPetPowerPct}% • Phu Thê +${marriagePetPowerPct}%)*`,
+    `• **EXP \`/upgrade\` Pet:** **+${bondPetUpgradeExpPct}%** • **Giảm Giá:** Shop **-${shopDiscountPct}%** • /roll **-${gachaDiscountPct}%**`,
+    '',
+    `**${em('explorer_world_map_v14', em('su_compass'))} 4. KHÁM PHÁ (/explorer) & NÔNG TRẠI (/farm)**`,
+    `• **Sống Sót \`/explorer\`:** **+${bondExplorerSurvivePct}%** • **Bùa Đá Tuyệt Ấn:** **${absCharmRuns} chuyến** còn lại *(5% → 25%)*`,
+    `• **Nông Trại:** ${autoFarmText}${farmExtras.length ? ` • ${farmExtras.join(' • ')}` : ''}`,
     '',
     level >= 100
       ? `${em('su_sparkle')} **Đã đạt Cảnh Giới tối cao Lv.100!**`
-      : `${uiEm('ui_clock_timer')} **Tiến độ lên Lv.${level + 1}:** Còn **${remainingExp.toLocaleString('vi-VN')} EXP** *(≈ **${estMessages.toLocaleString('vi-VN')} tin nhắn** hoặc **${estVoiceMinutes.toLocaleString('vi-VN')} phút Voice**)*`,
-  ].join('\n');
+      : `${uiEm('ui_clock_timer')} **Lên Lv.${level + 1}:** Còn **${remainingExp.toLocaleString('vi-VN')} EXP** *(≈ **${estMessages.toLocaleString('vi-VN')} tin** hoặc **${estVoiceMinutes.toLocaleString('vi-VN')}p Voice**)*`,
+  ].join('\n').slice(0, 3950);
 
   return {
     success: true,
@@ -950,6 +1018,21 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
     voice_exp_hour_avg: voiceHourAvg,
     est_messages_to_next: estMessages,
     est_voice_minutes_to_next: estVoiceMinutes,
+    buff_summary: {
+      total_luck_pct: totalLuckPct,
+      luck_multiplier: luckMultiplier,
+      total_exp_pct: totalChatBoostPct,
+      all_source_lt_pct: bondAllSourceLtPct,
+      daily_lt_pct: totalDailyLtPct,
+      pet_power_pct: totalPetPowerPct,
+      pet_upgrade_exp_pct: bondPetUpgradeExpPct,
+      explorer_survive_pct: bondExplorerSurvivePct,
+      abs_enchant_charm_runs: absCharmRuns,
+      farm_auto_chance_pct: bondFarmAutoChancePct,
+      farm_auto_card_remaining_ms: autoFarmRemMs,
+      shop_discount_pct: shopDiscountPct,
+      gacha_discount_pct: gachaDiscountPct,
+    },
     breakdown: {
       level_exp_pct: levelExpPct,
       level_role_label: levelBuff?.label || null,
@@ -963,8 +1046,10 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
       frame_exp_pct: cosmeticBuffs.frameExpPct,
       bg_exp_pct: cosmeticBuffs.bgExpPct,
     },
-    title: `${em('su_level_up')} CHỈ SỐ BOOST EXP — ${displayName.toUpperCase()}`,
+    title: `${em('su_sparkle')} TỔNG BUFF ĐANG KÍCH HOẠT — ${displayName.toUpperCase()}`,
     description: desc,
     footer: '',
   };
 }
+
+export const getUserBuffSummary = getUserExpBoostSummary;

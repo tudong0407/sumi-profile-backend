@@ -220,6 +220,8 @@ export function getFuyumiProfileMock() {
       hax_desc: 'Bất tử 3 đòn đầu, phản lại 100% sát thương gốc',
       level: 99,
       star: 10,
+      affection_tier: 10,
+      affection_max_tier: 10,
       enchant_grade: 'S',
       enchant_bonus_pct: 50,
       enchant_applied: true,

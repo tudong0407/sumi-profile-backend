@@ -120,7 +120,7 @@ export const WIKI_CATEGORIES = {
       },
       {
         heading: '2. Bộ Lệnh Tu Tiên & Tiện Ích Server (v1.8)',
-        content: '• Hồ sơ: /profile, /rank, /frames, /exp, /doiqua.\n• Chiến đấu & Tiến Hóa: /battle, /tienhoa, /linhvuc, /party, /linhmach, /nhiemvu.\n• Gacha, Pet & Kho: /roll, /autosell, /shop, /shop_dacbiet, /dothach, /gieoque, /thaplinhhuong, /inv, /phapbao, /linhthu, /upgrade, /pet, /pet_role, /roles, /equip, /unequip, /enchant, /dismantle.\n• Kinh tế & Cộng đồng: /daily, /thuongtra, /job, /farm, /exchange, /luyendan, /explorer, /tangqua, /marry, /divorce, /giatoc, /top, /coinflip, /blackjack, /slots, /crash.\n• Tra cứu & Tiện ích: /wiki, /info, /updates • /play, /queue, /music, /sound • /giveaway_create, /giveaway_end, /giveaway_list, /giveaway_cancel, /giveaway_check • /sticky-set, /sticky-off.',
+        content: '• Hồ sơ: /profile, /rank, /frames, /buff, /doiqua.\n• Chiến đấu & Tiến Hóa: /battle, /tienhoa, /linhvuc, /party, /linhmach, /nhiemvu.\n• Gacha, Pet & Kho: /roll, /autosell, /shop, /shop_dacbiet, /dothach, /gieoque, /thaplinhhuong, /inv, /phapbao, /linhthu, /upgrade, /pet, /pet_role, /roles, /equip, /unequip, /enchant, /dismantle.\n• Kinh tế & Cộng đồng: /daily, /thuongtra, /job, /farm, /exchange, /luyendan, /explorer, /tangqua, /marry, /divorce, /giatoc, /top, /coinflip, /blackjack, /slots, /crash.\n• Tra cứu & Tiện ích: /wiki, /info, /updates • /play, /queue, /music, /sound • /giveaway_create, /giveaway_end, /giveaway_list, /giveaway_cancel, /giveaway_check • /sticky-set, /sticky-off.',
       },
     ],
     fields: [
@@ -132,7 +132,7 @@ export const WIKI_CATEGORIES = {
       {
         name: `${em('su_pin_sigil')} Lệnh Tu Tiên (v1.8)`,
         value: [
-          '• **Hồ sơ:** `/profile` • `/rank` • `/frames` *(Khung & Ảnh Nền)* • `/exp` *(xem Boost)* • `/doiqua` *(đổi EXP→LT)*',
+          '• **Hồ sơ:** `/profile` • `/rank` • `/frames` *(Khung & Ảnh Nền)* • `/buff` *(Tổng Buff/Luck/EXP)* • `/doiqua` *(đổi EXP→LT)*',
           '• **Chiến đấu & Tiến Hóa:** `/battle` • `/tienhoa` *(Tiến Hóa Chân Thần)* • `/linhvuc` • `/party` • `/linhmach` *(4 Mỏ SS–SSS+)* • `/nhiemvu` *(Tháp 500 tầng)*',
           '• **Kho, Pet, Gacha & Khí Vận:** `/roll` • `/dothach` • `/gieoque` • `/thaplinhhuong` • `/autosell` • `/shop` • `/shop_dacbiet` *(Chủ Nhật)* • `/inv` • `/phapbao` • `/linhthu` • `/upgrade` *(EXP & Sao Pet)* • `/pet` *(Thiện Cảm & AI)* • `/pet_role` • `/roles` • `/equip` • `/unequip` • `/enchant` • `/dismantle`',
           '• **Kinh tế & Xã hội:** `/daily` • `/thuongtra` • `/job` • `/farm` • `/exchange` • `/luyendan` • `/explorer` • `/tangqua` • `/marry` • `/divorce` • `/giatoc` • `/top`',
@@ -162,7 +162,7 @@ export const WIKI_CATEGORIES = {
       },
       {
         heading: '2. Nguồn EXP & Mốc Level Role',
-        content: '• Chat: 23–35 EXP/tin (45s) • Voice: 85–135 EXP/5p (chấm công 12p) • Công thức: 78 × Level^1.45 (max 500.000 EXP). Dùng /exp xem chi tiết Boost.\n• Mốc Level: Lv.5 (+3% EXP), Lv.10 (+5%), Lv.20 (+8% EXP/+5% Daily LT), Lv.35 (+12%/+10%), Lv.45 (+15%/+10%/+5% Pet), Lv.60 (+20%/+15%/+8%), Lv.80 (+30%/+25%/+12%), Lv.100 Hỗn Độn Chúa Tể (+50% EXP/+50% Daily LT/+20% Pet).\n• Lưu ý: EXP từ Role/Cảnh Giới áp dụng cho Chat, Voice & /job; Daily LT áp dụng 100% cho /daily & 25% hiệu lực cho /job. Viền & Ảnh Nền (/shop) áp dụng cho /daily, /job, /explorer & Tháp.',
+        content: '• Chat: 23–35 EXP/tin (45s) • Voice: 85–135 EXP/5p (chấm công 12p) • Công thức: 78 × Level^1.45 (max 500.000 EXP). Dùng /buff xem toàn bộ Luck, EXP & Buff đang kích hoạt.\n• Mốc Level: Lv.5 (+3% EXP), Lv.10 (+5%), Lv.20 (+8% EXP/+5% Daily LT), Lv.35 (+12%/+10%), Lv.45 (+15%/+10%/+5% Pet), Lv.60 (+20%/+15%/+8%), Lv.80 (+30%/+25%/+12%), Lv.100 Hỗn Độn Chúa Tể (+50% EXP/+50% Daily LT/+20% Pet).\n• Lưu ý: EXP từ Role/Cảnh Giới áp dụng cho Chat, Voice & /job; Daily LT áp dụng 100% cho /daily & 25% hiệu lực cho /job. Viền & Ảnh Nền (/shop) áp dụng cho /daily, /job, /explorer & Tháp.',
       },
     ],
     fields: [
@@ -173,7 +173,7 @@ export const WIKI_CATEGORIES = {
       },
       {
         name: `${em('su_level_up')} Nguồn EXP & Công Thức`,
-        value: '• **Chat:** `23–35 EXP` / tin *(cooldown 45s)* • **Voice:** `85–135 EXP` / 5p *(chấm công 12p)*.\n• **Cần lên cấp:** `78 × Level^1.45` *(trần `500.000 EXP`)* • **Viền & Ảnh Nền (`/shop`):** `Phàm +2% • Linh +4% • Tiên +7% • Thần Thoại +10%` EXP & LT mỗi món *(max +20%, áp dụng cho /daily, /job, /explorer & Tháp)* • Tra tổng boost bằng `/exp`.',
+        value: '• **Chat:** `23–35 EXP` / tin *(cooldown 45s)* • **Voice:** `85–135 EXP` / 5p *(chấm công 12p)*.\n• **Cần lên cấp:** `78 × Level^1.45` *(trần `500.000 EXP`)* • **Viền & Ảnh Nền (`/shop`):** `Phàm +2% • Linh +4% • Tiên +7% • Thần Thoại +10%` EXP & LT mỗi món *(max +20%, áp dụng cho /daily, /job, /explorer & Tháp)* • Tra tổng buff bằng `/buff`.',
         inline: false,
       },
       {
@@ -188,7 +188,7 @@ export const WIKI_CATEGORIES = {
         inline: false,
       },
     ],
-    content: '7 cảnh giới từ Lv.1 đến Lv.100 mở dần tới 5 Slot Role. Chat nhận 23–35 EXP/45s, Voice nhận 85–135 EXP/5p; dùng /exp xem chi tiết.',
+    content: '7 cảnh giới từ Lv.1 đến Lv.100 mở dần tới 5 Slot Role. Chat nhận 23–35 EXP/45s, Voice nhận 85–135 EXP/5p; dùng /buff xem chi tiết toàn bộ buff.',
   },
 
   battle: {
