@@ -304,8 +304,9 @@ export const WIKI_CATEGORIES = {
         value: [
           '• **Tương tác & Chiến đấu:** Chăm sóc tay `6 lượt/ngày × +15đ` *(hồi chiêu 30s)* • Battle `+2đ` *(trần 20/ngày)* • Tháp/Linh Mạch `+3đ` *(trần 15/ngày)* • `/explorer` `+10..25đ` • Tiến Hóa `/tienhoa` **`+1.800đ`**.',
           '• **Tặng Quà (`/pet`):** Quà thường giới hạn **`200đ/ngày`** *(Linh Quả `+2đ`, TT `+25đ`, Thanh Tâm Đan `+45đ`, Tạo Hóa Đan `+100đ`)*. **Mảnh Linh Hoa Hỗn Độn (`+350đ`) & Đá Tuyệt Ấn (`+1.800đ`) KHÔNG giới hạn ngày!**',
-          '• **Quà Đồng Hành (Bậc 4+) & Tự Thu Hoạch (Bậc 5+):** `100%` tương tác đầu ngày + `25%` Farm rơi `100–400 LT` *(TT / Mảnh Hỗn Độn / Đá Tuyệt Ấn ở bậc cao)*; Tự Thu Hoạch Farm tăng `25% → 100%` ở Chân Thần 10/10 *(gửi DM khi không bật Thẻ Auto)*.',
-          '• **40 Viền Chân Thần (`/frames`):** Tiến Hóa + Bậc 10/10 mở vĩnh viễn Viền Avatar (`+50% LT Điểm danh/Nghề & +50% EXP Chat/Voice`). Tra ID ở `/frames` & trang bị qua `/equip`!',
+          '• **Quà Đồng Hành (từ Bậc 4+):** Pet tự mang tặng **`100–400 LT`** *(kèm tỉ lệ TT, Mảnh Hỗn Độn, Đá Tuyệt Ấn ở bậc cao)* tại **2 nơi:** (`100%`) bấm nút chăm sóc đầu ngày ở `/pet` & (`25%`) kèm trong DM khi Pet tự thu hoạch `/farm` lúc tắt Auto 24h.',
+          '• **Tự Thu Hoạch `/farm` (từ Bậc 5+):** `25% → 100%` (Chân Thần 10/10) tự thu ô chín & gửi DM khi không bật Thẻ Auto 24h.',
+          '• **40 Viền Chân Thần (`/frames`):** Tiến Hóa + Bậc 10/10 mở vĩnh viễn Viền (`+50% LT Điểm danh/Nghề & +50% EXP Chat/Voice`), xem ID ở `/frames` & mặc qua `/equip`.',
         ].join('\n'),
         inline: false,
       },

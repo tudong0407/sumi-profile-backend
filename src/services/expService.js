@@ -939,58 +939,53 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
       ? `Thiện Cảm Pet **${bondFarmAutoChancePct}%** tự thu hoạch`
       : 'Chưa kích hoạt';
 
-  const luckParts = [
-    fortuneInfo?.potionCharges > 0 ? `Bùa **+${fortuneInfo.potionLuckPct}%** *(${fortuneInfo.potionCharges} lượt)*` : 'Bùa **+0%**',
-    `Quẻ **${fortuneLuckPct >= 0 ? '+' : ''}${fortuneLuckPct}%**`,
-    `Linh Hương **+${fortuneInfo?.incenseLuckPct || 0}%**`,
-    `Chuỗi \`/daily\` **+${fortuneInfo?.dailyStreakLuckPct || 0}%**`,
-    fortuneInfo?.auspiciousHourActive ? `Giờ Hoàng Đạo **+${fortuneInfo.auspiciousHourLuckPct}%** *(${fortuneInfo.auspiciousHourRemainingMinutes}p)*` : 'Giờ Hoàng Đạo **+0%**',
-  ];
-
-  const expSourceParts = [
-    `Lv.**+${levelExpPct}%**`,
-    `Role **+${equippedRolesExpPct}%**`,
-    `Phu Thê **+${marriageExpPct}%**`,
-    `Tộc **+${clanExpPct}%**`,
-    `Viền/Nền **+${cosmeticExpPct}%**`,
-    `Thiện Cảm **+${bondExpPct}%**`,
-    `Quẻ **${fortuneExpPct >= 0 ? '+' : ''}${fortuneExpPct}%**`,
-  ];
+  const indent = '\u00A0\u00A0↳';
+  const auspiciousText = fortuneInfo?.auspiciousHourActive
+    ? `**+${fortuneInfo.auspiciousHourLuckPct}%** *(${fortuneInfo.auspiciousHourRemainingMinutes}p)*`
+    : '**+0%**';
+  const potionText = fortuneInfo?.potionCharges > 0
+    ? `**+${fortuneInfo.potionLuckPct}%** *(còn ${fortuneInfo.potionCharges} lượt)*`
+    : '**+0%**';
 
   const realm = getRealmByLevel(level);
   const realmName = typeof realm === 'string' ? realm : (realm?.name || 'I. Luyện Khí Sơ Kỳ');
   const expRoleNames = equippedRoleItems.filter((x) => x.expPct > 0);
   const rolesText = expRoleNames.length > 0
-    ? expRoleNames.map((x) => `${x.name} **(+${x.expPct}%)**`).join(', ')
-    : 'Chưa đeo Role cộng EXP';
+    ? expRoleNames.map((x) => `${x.name} (+${x.expPct}%)`).join(', ')
+    : 'Chưa đeo';
 
   const farmExtras = [
-    user.farm_growth_med_active ? 'Thuốc `-25% giờ` **Đang bật**' : null,
-    user.farm_yield_starch_active ? 'Bột `+30% SL` **Đang bật**' : null,
+    user.farm_growth_med_active ? 'Thuốc `-25% giờ` **Bật**' : null,
+    user.farm_yield_starch_active ? 'Bột `+30% SL` **Bật**' : null,
   ].filter(Boolean);
 
   const desc = [
     `• **Tu Sĩ:** **${displayName}** — ${realmEmoji(level)} **Lv.${level}** *(${realmName})*`,
-    `• **Thiện Cảm Pet Chính (/pet):** ${bondInfo?.hasPet ? `**Bậc ${bondInfo.tier}/${bondInfo.maxTier}** — ${bondInfo.tierLabel}` : 'Chưa có Linh Thú'}`,
+    `• **Thiện Cảm Pet Chính (\`/pet\`):** ${bondInfo?.hasPet ? `**Bậc ${bondInfo.tier}/${bondInfo.maxTier}** — ${bondInfo.tierLabel}` : 'Chưa có Linh Thú'}`,
     '',
-    `**${em('su_sparkle')} 1. BUFF LUCK (/roll & /dothach)**`,
-    `• **Tổng Luck:** **${totalLuckPct >= 0 ? '+' : ''}${totalLuckPct}%** *(Hệ số **${luckMultiplier}×** nhóm Thần Thoại thường)*`,
-    `• **5 Nguồn:** ${luckParts.join(' • ')}`,
+    `**${em('su_sparkle')} 1. BUFF LUCK (/roll & /dothach):** **${totalLuckPct >= 0 ? '+' : ''}${totalLuckPct}%** *(×${luckMultiplier} Thần Thoại thường)*`,
+    `${indent} Bùa Linh Lộ: ${potionText}`,
+    `${indent} Gieo Quẻ (\`/gieoque\`): **${fortuneLuckPct >= 0 ? '+' : ''}${fortuneLuckPct}%** • Thắp Hương: **+${fortuneInfo?.incenseLuckPct || 0}%**`,
+    `${indent} Chuỗi \`/daily\`: **+${fortuneInfo?.dailyStreakLuckPct || 0}%** • Giờ Hoàng Đạo: ${auspiciousText}`,
     '',
-    `**${em('su_level_up')} 2. BUFF EXP TU SĨ (Chat • Voice • /job)**`,
-    `• **Tổng Buff EXP:** **+${totalChatBoostPct}%** *(Hệ số **${chatMultiplier}×**)*`,
-    `• **Chi Tiết:** ${expSourceParts.join(' • ')}`,
-    `• **Chat (45s):** **${chatMin}–${chatMax}** *(TB ${fmtExpNum(chatAvg)})* • **Voice (5p):** **${voiceMin}–${voiceMax}** *(≈ **${voiceHourAvg.toLocaleString('vi-VN')}/h**)*`,
-    `• **Role EXP:** ${rolesText} • **Song Tu:** ${marriageDetail} • **Gia Tộc:** ${clanDetail}`,
+    `**${em('su_level_up')} 2. BUFF EXP TU SĨ (Chat • Voice • /job):** **+${totalChatBoostPct}%** *(×${chatMultiplier})*`,
+    `${indent} Chat (45s): **${chatMin}–${chatMax}** *(TB ${fmtExpNum(chatAvg)})* • Voice (5p): **${voiceMin}–${voiceMax}** *(≈ ${voiceHourAvg.toLocaleString('vi-VN')}/h)*`,
+    `${indent} Mốc Level: **+${levelExpPct}%** • Gia Tộc: **+${clanExpPct}%** *(${clanDetail})*`,
+    `${indent} Role Quyền Năng: **+${equippedRolesExpPct}%** *(${rolesText})*`,
+    `${indent} Song Tu: **+${marriageExpPct}%** *(${marriageDetail})*`,
+    `${indent} Viền & Nền: **+${cosmeticExpPct}%** • Thiện Cảm: **+${bondExpPct}%** • Quẻ: **${fortuneExpPct >= 0 ? '+' : ''}${fortuneExpPct}%**`,
     '',
     `**${em('su_linhthach')} 3. LINH THẠCH, CHIẾN LỰC & GIẢM GIÁ**`,
-    `• **LT Toàn Nguồn (\`/pet\`):** **+${bondAllSourceLtPct}%** • **Thưởng \`/daily\`:** **+${totalDailyLtPct}%** *(Role +${equippedRolesDailyLtPct}% • Chuỗi +${longStreakDailyLtPct}% • Viền/Nền +${cosmeticDailyJobLtPct}% • Tộc +${clanLtPct}%)*`,
-    `• **Lực Chiến Pet Chính:** **+${totalPetPowerPct}%** *(Thiện Cảm +${bondPetPowerPct}% • Role +${levelPetPowerPct + equippedRolesPetPowerPct}% • Phu Thê +${marriagePetPowerPct}%)*`,
-    `• **EXP \`/upgrade\` Pet:** **+${bondPetUpgradeExpPct}%** • **Giảm Giá:** Shop **-${shopDiscountPct}%** • /roll **-${gachaDiscountPct}%**`,
+    `${indent} LT Toàn Nguồn (\`/pet\`): **+${bondAllSourceLtPct}%**`,
+    `${indent} Thưởng \`/daily\`: **+${totalDailyLtPct}%** *(Role +${equippedRolesDailyLtPct}% • Viền/Nền +${cosmeticDailyJobLtPct}% • Tộc +${clanLtPct}% • Chuỗi +${longStreakDailyLtPct}%)*`,
+    `${indent} Lực Chiến Pet Chính: **+${totalPetPowerPct}%** *(Thiện Cảm +${bondPetPowerPct}% • Role +${levelPetPowerPct + equippedRolesPetPowerPct}% • Phu Thê +${marriagePetPowerPct}%)*`,
+    `${indent} EXP \`/upgrade\` Pet: **+${bondPetUpgradeExpPct}%**`,
+    `${indent} Giảm Giá: Shop **-${shopDiscountPct}%** • \`/roll\` **-${gachaDiscountPct}%**`,
     '',
     `**${em('explorer_world_map_v14', em('su_compass'))} 4. KHÁM PHÁ (/explorer) & NÔNG TRẠI (/farm)**`,
-    `• **Sống Sót \`/explorer\`:** **+${bondExplorerSurvivePct}%** • **Bùa Đá Tuyệt Ấn:** **${absCharmRuns} chuyến** còn lại *(5% → 25%)*`,
-    `• **Nông Trại:** ${autoFarmText}${farmExtras.length ? ` • ${farmExtras.join(' • ')}` : ''}`,
+    `${indent} Sống Sót \`/explorer\`: **+${bondExplorerSurvivePct}%**`,
+    `${indent} Bùa Đá Tuyệt Ấn: **${absCharmRuns} chuyến** còn lại *(5% → 25%)*`,
+    `${indent} Nông Trại: ${autoFarmText}${farmExtras.length ? ` • ${farmExtras.join(' • ')}` : ''}`,
     '',
     level >= 100
       ? `${em('su_sparkle')} **Đã đạt Cảnh Giới tối cao Lv.100!**`
