@@ -1061,7 +1061,7 @@ function patchKeepAliveV15(origTree) {
   if (byId.has('ka_daily_settle_api')) return els;
 
   const gb = new V15GraphBuilder();
-  gb.act('ka_v15_wait_daily', 'wait_action', { time: 1, unit: 'seconds', success_handles: false }, { x: 0, y: 1200 });
+  gb.act('ka_v15_wait_daily', 'wait_action', { seconds: '1', success_handles: false }, { x: 0, y: 1200 });
   gb.link('ka_weekly_send', 'ka_v15_wait_daily');
   gb.link('ka_weekly_ann_no', 'ka_v15_wait_daily');
 

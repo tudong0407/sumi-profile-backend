@@ -540,6 +540,11 @@ export function validateGraph(elements, { forbidAdminOnSuMiCheck = false } = {})
     const d = n.data?.data;
     if (n.type === 'action') {
       if (!d || d.validated !== true) errs.push(`Action ${id} not validated=true`);
+      if (d?.type === 'wait_action' && d.wait_mode !== 'later') {
+        if (d.seconds === undefined || d.seconds === null || String(d.seconds).trim() === '') {
+          errs.push(`Wait ${id} missing seconds (use seconds string, not time/unit)`);
+        }
+      }
       if (d?.type === 'loop') {
         if (!d.timeout || String(d.timeout).trim() === '') errs.push(`Loop ${id} missing timeout`);
         if (d.loop_over === 'while') errs.push(`Loop ${id} uses forbidden loop_over='while'`);
