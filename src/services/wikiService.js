@@ -851,28 +851,38 @@ export const WIKI_CATEGORIES = {
     pages: [
       {
         page: 1,
-        subtitle: 'Trang 1/4 — Giáp, 4 Loại Sát Thương, Phản Đòn & Hồi Phục',
+        subtitle: 'Trang 1/4 — Giáp, 4 Loại Sát Thương, Phản Đòn, Phản Trảm & Hồi Phục',
         fields: [
           {
             name: `${em('su_crossed_swords')} Xuyên DEF vs Giảm DEF & 4 Loại Sát Thương`,
             value: [
-              '• **Xuyên DEF** *(trần `90%`)*: Chỉ số tự thân của người đánh khi ra đòn, không gắn Debuff lên địch.',
-              '• **Giảm DEF** *(trần `75%`)*: Debuff gắn trực tiếp lên kẻ địch từ kỹ năng, Linh Vực hoặc Thần Cảnh.',
-              '• **Giáp hiệu dụng:** `DEF × (1 - Giảm DEF) × (1 - Xuyên DEF)` *(trừ Giảm DEF trước, rồi mới Xuyên DEF)*.',
+              '• **Xuyên DEF** *(trần `90%`)*: Chỉ số tự thân khi ra đòn, không gắn Debuff lên địch.',
+              '• **Giảm DEF** *(trần `75%`)*: Debuff gắn trực tiếp lên kẻ địch từ kỹ năng, Vực hoặc Thần Cảnh.',
+              '• **Giáp hiệu dụng:** `DEF × (1 - Giảm DEF) × (1 - Xuyên DEF)` *(trừ Giảm DEF trước, rồi Xuyên DEF)*.',
               '• **4 Loại Sát Thương:**',
-              '\u00A0\u00A0↳ **Thường:** `(ATK×1.5 - DEF hiệu dụng×0.5) × Ngũ Hành`, qua Khiên trước rồi chịu Giảm ST Nhận *(tối đa `85%`, luôn lọt ít nhất `15%`)*',
-              '\u00A0\u00A0↳ **Crit (Bạo Kích):** Tỉ lệ `5%→100%`, sát thương mặc định `×1.75`',
-              '\u00A0\u00A0↳ **Kỹ Năng:** Đòn phụ / Truy kích / Phản Công Khi Né, trừ `DEF×0.4` & đánh vào Khiên trước',
-              '\u00A0\u00A0↳ **Sát Thương Chuẩn:** Bỏ qua DEF & Khiên, trừ thẳng HP *(giảm bởi Kháng ST Chuẩn, trần `65%`)*',
+              '\u00A0\u00A0↳ **Thường:** `(ATK×1.5 - DEF hiệu dụng×0.5) × Ngũ Hành`, qua Khiên trước rồi chịu Giảm ST Nhận *(nhân dồn trần `85%`, luôn lọt `15%`; bị cắt bởi **Xuyên Giảm ST** trần `40%`)*.',
+              '\u00A0\u00A0↳ **Crit:** Tỉ lệ `5%→100%`, sát thương `×1.75` *(giảm bởi **Giảm Tỉ Lệ Crit** `60%` & **Giảm ST Crit** `75%`)*.',
+              '\u00A0\u00A0↳ **Kỹ Năng:** Đòn phụ / Truy kích / Phản Công Khi Né, trừ `DEF×0.4` & đánh vào Khiên trước.',
+              '\u00A0\u00A0↳ **Sát Thương Chuẩn:** Bỏ qua DEF & Khiên, trừ thẳng HP *(giảm bởi Kháng ST Chuẩn trần `65%`)*.',
             ].join('\n'),
             inline: false,
           },
           {
-            name: `${em('su_stats_chart')} Sát Thương Trừ Thẳng HP, Phản Đòn & Hồi Phục`,
+            name: `${em('su_stats_chart')} ST Trừ Thẳng HP, Phản Đòn, Phản Trảm & Nghịch Đảo`,
             value: [
               '• **Nhóm ST Chuẩn Trừ Thẳng Máu:** **Độc / Thiêu Đốt (DoT)**, **Phản Đòn**, **Nổ Hộ Thuẫn**, **Hút Sinh Lực định kỳ** và **Mị Hoặc Phản Phệ** đều bỏ qua Giáp & Khiên.',
-              '• **Phản Đòn** *(tổng trần `85%`)*: Dội `%` sát thương vừa nhận thành Sát Thương Chuẩn *(bị giảm bởi Kháng Phản Đòn từ Vực, trần `80%`)*.',
-              '• **Hút Máu (`65%`) • Giảm Hồi Máu (`90%`, không giảm Khiên) • Cắt Trần HP Tối Đa (`48%`)**.',
+              '• **Phản Đòn** *(tổng trần `85%`)*: Dội `%` sát thương vừa nhận thành ST Chuẩn *(bị giảm bởi Kháng Phản Đòn từ Vực, trần `80%`)*.',
+              '• **Phản Trảm:** Đánh trả theo `% ATK` *(trừ `DEF×0.4`, có thể kèm Xuyên DEF)* mỗi khi bị trúng đòn, chịu Kháng Phản Đòn.',
+              '• **Hỗn Độn Nghịch Đảo:** Chuyển đòn đánh nhận vào thành **Hồi Máu** và phản lại `100%` sát thương.',
+            ].join('\n'),
+            inline: false,
+          },
+          {
+            name: `${em('su_sprout')} Hồi Phục, Hút Máu, Giảm Hồi Máu & Nghịch Chuyển HP`,
+            value: [
+              '• **Hút Máu (`65%`) & Tăng Hiệu Quả Hồi Máu:** Hồi `%` theo ST gây ra; buff Tăng Hồi Máu cộng trước khi trừ Giảm Hồi.',
+              '• **Giảm Hồi Máu** *(debuff trần `85%`, cộng hưởng Vực tối đa `90%`)*: Luôn hồi tối thiểu `10%` lượng gốc và **không giảm Khiên**.',
+              '• **Cắt Trần HP Tối Đa (`48%`) & Sinh Mệnh Nghịch Chuyển:** Bào mòn giới hạn HP hoặc hoán đổi `% HP` hiện tại giữa 2 bên `1 lần/trận`.',
             ].join('\n'),
             inline: false,
           },
@@ -883,11 +893,12 @@ export const WIKI_CATEGORIES = {
         subtitle: 'Trang 2/4 — Hệ Thống Khiên, Hấp Thụ & 5 Cơ Chế Khắc Chế',
         fields: [
           {
-            name: `${em('su_shield_def')} Tạo Khiên, Tăng Độ Dày & Hấp Thụ Thành Khiên`,
+            name: `${em('su_shield_def')} Tạo Khiên, Độ Dày & 3 Nguồn Chuyển Thành Khiên`,
             value: [
               '• **Khiên Chắn:** Thanh giáp ảo hấp thụ **Sát Thương Thường / Crit / Kỹ Năng** trước khi trừ vào HP thật.',
               '• **Tăng Độ Dày Khiên** *(trần `+55%`)*: Khuếch đại mọi lượng Khiên phe ta tạo ra.',
-              '• **Hấp Thụ ST Thành Khiên** *(trần `60%`)*: Chuyển `%` sát thương vừa nhận thành Khiên mới.',
+              '• **Hấp Thụ ST Nhận Thành Khiên** *(trần `60%`)*: Chuyển `%` sát thương vừa nhận thành Khiên mới.',
+              '• **Chuyển ST Gây Ra / Chuyển Độc Thành Khiên** *(trần `60%`)*: Tự dựng thêm Khiên từ lượng ST gây ra hoặc sát thương Độc lên địch.',
               '• **Nổ Hộ Thuẫn** *(trần `40% MaxHP`)*: Khi Khiên bị đánh vỡ sẽ phát nổ Sát Thương Chuẩn phản lại kẻ phá.',
             ].join('\n'),
             inline: false,
@@ -895,8 +906,8 @@ export const WIKI_CATEGORIES = {
           {
             name: `${em('su_thunder_hax')} 5 Cơ Chế Khắc Chế Khiên Riêng Biệt`,
             value: [
-              '• **Xuyên Khiên:** Một phần sát thương đánh xuyên thẳng vào HP thật, phần còn lại vẫn đập vào Khiên.',
-              '• **Phá Khiên (`×2 / ×2.2 ST lên Khiên`):** Gây gấp `2×` hoặc `2.2×` sát thương trực tiếp lên thanh Khiên địch để đập vỡ nhanh.',
+              '• **Xuyên Khiên** *(trần `100%`)*: Một phần sát thương đánh xuyên thẳng vào HP thật, phần còn lại vẫn đập vào Khiên.',
+              '• **Phá Khiên (`×2 / ×2.2 ST lên Khiên`):** Gây gấp `2×` hoặc `2.2×` sát thương lên thanh Khiên địch, có thể kèm ST Chuẩn khi làm vỡ Khiên.',
               '• **Bào Mòn Khiên Mỗi Hiệp** *(trần `58%`)*: Cuối mỗi hiệp tự động gọt bớt `%` lượng Khiên địch đang có.',
               '• **Giảm Khiên Tạo Mới** *(trần `62%`)*: Ép mọi Khiên mới địch dựng lên bị cắt giảm theo `%` này.',
               '• **Cấm / Cướp Khiên:** Chặn hoàn toàn việc tạo Khiên mới hoặc hút trực tiếp Khiên địch chuyển sang cho bản thân.',
@@ -932,24 +943,36 @@ export const WIKI_CATEGORIES = {
       },
       {
         page: 4,
-        subtitle: 'Trang 4/4 — Né, Khống Chế (CC), Debuff, Bất Tử, Ultimate & SET',
+        subtitle: 'Trang 4/4 — Choáng (CC), Mị Hoặc, Thanh Tẩy, Kết Liễu, Bất Tử & Bí Cảnh',
         fields: [
           {
-            name: `${em('su_sparkle')} Né Tránh, Khống Chế (CC) & Trần Debuff`,
+            name: `${em('su_sparkle')} Gây Choáng / Đóng Băng, Mị Hoặc & Kháng CC`,
             value: [
-              '• **Né Tránh** *(trần `65%`)*: Né hoàn toàn đòn đánh; nếu có **Phản Công Khi Né** sẽ đánh trả bằng ST Kỹ Năng *(vẫn vào Khiên trước)*.',
+              '• **Choáng / Đóng Băng / Tê Liệt / Ru Ngủ:** Làm mục tiêu **mất 1 lượt**. Mỗi món có CC *(Linh Thú, Vũ Khí, Chiến Hồn)* **roll riêng từng món** với trần **`55%/món`** *(món cũ `45%/món`)*, **KHÔNG cộng tổng**; chỉ cần 1 món lọt qua Kháng CC là trúng *(nổ nhiều món cùng 1 đòn vẫn mất `1` lượt)*.',
+              '• **Phản Chấn Khống Chế:** Khi bị Choáng, dội ST Chuẩn *(`% MaxHP`, chịu Kháng ST Chuẩn)* ngược lại kẻ gây Choáng.',
+              '• **Mị Hoặc / Hỗn Loạn** *(trần `55%–60%`)*: Ép địch **tự đánh bản thân**; riêng **Mị Hoặc Phản Phệ** dù bị kháng vẫn trừ thẳng `10% MaxHP` *(bỏ qua Khiên)* & `-20% ATK` 2 hiệp.',
               '• **Kháng CC (`92%`) vs Miễn 100% CC:** Chặn Choáng, Đóng Băng, Ngủ, Mị Hoặc, Mù *(không chặn Giảm Hồi Máu trừ Pet miễn toàn diện)*.',
-              '• **Trần Debuff Lên Địch:** `Giảm ATK 65%` • `Giảm SPD 75%` • `Giảm ST Đầu Ra 50%` • `Giảm Chính Xác / Mù 45%` • `Giảm Tỉ Lệ HAX` *(còn tối thiểu `25%` hiệu lực)*.',
             ].join('\n'),
             inline: false,
           },
           {
-            name: `${em('su_thunder_hax')} DoT, Bất Tử / Tịch Diệt, Ultimate & Buff SET`,
+            name: `${em('su_shield_def')} Né, Xuyên Né, Mù, Thanh Tẩy, Trả Debuff & Trần Debuff`,
+            value: [
+              '• **Né Tránh (`65%`) & Xuyên Né (`90%`):** Né hoàn toàn đòn đánh; Phản Công Khi Né đánh trả ST Kỹ Năng *(vào Khiên trước)*; Xuyên Né bỏ qua tới `90%` Né địch.',
+              '• **Mù & Giảm Chính Xác (`45%`):** Khiến đòn đánh dễ bị đánh hụt (`Miss`) theo hiệp.',
+              '• **Thanh Tẩy & Phản Chuyển Debuff (`60%`):** Thanh Tẩy xóa tối đa `N` trong **10 Debuff** theo thứ tự `Choáng → Mù → Độc → Đốt → Giảm Hồi → Giảm ATK → Phá Giáp → Giảm SPD → Giảm ST → Giảm Chính Xác`; Phản Chuyển ném 1 hiệu ứng xấu ngược lại kẻ đánh.',
+              '• **Trần Debuff & Đoạt Chỉ Số:** `Giảm ATK 65%` • `Giảm SPD 75%` • `Giảm ST Đầu Ra 50%` • `Giảm Tỉ Lệ HAX` *(còn tối thiểu `25%`)* • **Đoạt ATK / Sao Chép Chỉ Số / Chuyển DEF→ATK**.',
+            ].join('\n'),
+            inline: false,
+          },
+          {
+            name: `${em('su_thunder_hax')} DoT, Kết Liễu, Liên Hoàn, Bất Tử / Tịch Diệt, Ultimate & Bí Cảnh`,
             value: [
               '• **DoT & Kháng:** Độc / Thiêu Đốt cộng dồn đa nguồn tới trần `28% MaxHP/hiệp`; giảm bởi Kháng Độc/Đốt *(trần `95%`)*.',
-              '• **Bất Tử, Miễn Tử, Tái Sinh & Tịch Diệt:** **Bất Tử theo đòn** *(mất từng hit)* vs **Bất Tử theo hiệp** *(miễn 100% mọi đòn, DoT, Phản Đòn, Nổ Khiên trọn hiệp)*; **Miễn Tử** giữ HP khi chí tử; **Tái Sinh** hồi sinh; **Tịch Diệt** khóa cả Bất Tử & Hồi Sinh.',
-              '• **Khóa HAX • Ultimate (`4–6 hiệp`):** Chặn nội tại/buff theo hiệp; 40 Chân Thần (`/tienhoa`) nạp & tung lại Skill Ultimate sau hồi chiêu.',
-              '• **Buff SET 2 Tầng & Thuận Hệ:** Thường `4/4 (+8%) • 5/5 (+12%)`; Thần Thoại `2/3/4/5 (+6/+12/+18/+25%)`, `5/5` thêm `+10% Xuyên DEF` & `+1 Mạch`; Thuận Hệ `/explorer` `+6% Sống & +10% LT`.',
+              '• **Kết Liễu Tức Thì (`65%/nguồn`) & Chặn Kết Liễu:** Khi HP địch dưới ngưỡng *(`20%–25%`)*, mỗi nguồn roll độc lập để hạ gục tức thì *(xuyên Khiên)*; Chặn Kết Liễu vô hiệu hóa `1 lần/trận`.',
+              '• **Đi 2 Lượt Liên Hoàn & Đòn Phụ / Truy Kích:** Hành động 2 lượt liền kề hoặc tung thêm đòn kỹ năng phụ sau đòn chính.',
+              '• **Bất Tử, Miễn Tử, Tái Sinh & Tịch Diệt:** Bất Tử theo đòn *(mất từng hit)* vs theo hiệp *(miễn 100% mọi đòn, DoT, Phản Đòn, Nổ Khiên trọn hiệp)*; Miễn Tử giữ HP khi chí tử; Tái Sinh hồi sinh; **Tịch Diệt** khóa cả Bất Tử & Hồi Sinh.',
+              '• **Khóa HAX • Ultimate (`4–6 hiệp`) • SET & Luật `/dungeon`:** 40 Chân Thần tung Ultimate; SET Thường `4/5 (+8%/+12%)`, Thần Thoại `2→5 (+6→+25%, 5/5 +10% Xuyên DEF & +1 Mạch)`; **Bí Cảnh `/dungeon`** khóa Hax Hồi Máu / Hồi Sinh / Bất Tử & giảm `50%` Khiên.',
             ].join('\n'),
             inline: false,
           },
@@ -959,11 +982,11 @@ export const WIKI_CATEGORIES = {
     sections: [
       {
         heading: 'Từ Điển Thuật Ngữ Chiến Đấu SuMi Family (4 Trang)',
-        content: 'Trang 1: Giáp, Xuyên DEF vs Giảm DEF, 4 Loại Sát Thương, Phản Đòn, Hút Máu, Giảm Hồi Máu, Cắt Trần HP. Trang 2: Tăng Độ Dày Khiên & 5 cơ chế Khắc Chế Khiên. Trang 3: Linh Mạch, Kháng Trừ Linh Mạch Khắc Vực, Cường Hóa Buff/Debuff Vực, Xuyên Kháng Vực, Áp Chế & Đạo Áp. Trang 4: Né Tránh, Kháng CC, Miễn 100% CC, DoT, Bất Tử/Tịch Diệt, Ultimate & Buff SET.',
+        content: 'Trang 1: Giáp, Xuyên DEF vs Giảm DEF, 4 Loại Sát Thương, Xuyên Giảm ST, Phản Đòn, Phản Trảm, Nghịch Đảo, Hút Máu, Giảm Hồi Máu, Cắt Trần HP, Sinh Mệnh Nghịch Chuyển. Trang 2: Tăng Độ Dày Khiên, 3 Nguồn Chuyển Thành Khiên & 5 cơ chế Khắc Chế Khiên. Trang 3: Linh Mạch, Khắc Vực, Cường Hóa Buff/Debuff Vực, Xuyên Kháng Vực, Áp Chế & Đạo Áp. Trang 4: Choáng (roll riêng 55%/món), Phản Chấn CC, Mị Hoặc Phản Phệ, Né/Xuyên Né, Thanh Tẩy 10 Debuff, Kết Liễu, Liên Hoàn, Bất Tử/Tịch Diệt, Ultimate & Luật Bí Cảnh /dungeon.',
       },
     ],
     fields: [],
-    content: 'Từ điển chuẩn hóa thuật ngữ chiến đấu SuMi Family (4 trang): 1 thuật ngữ = 1 hiệu ứng duy nhất.',
+    content: 'Từ điển chuẩn hóa thuật ngữ chiến đấu SuMi Family (4 trang): 1 thuật ngữ = 1 hiệu ứng duy nhất, bao gồm cơ chế Choáng roll riêng 55%/món, Thanh Tẩy 10 Debuff, Phản Trảm, Kết Liễu & Luật Bí Cảnh.',
   },
 };
 

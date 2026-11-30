@@ -200,3 +200,25 @@ test('Ver 1.9.1 /bet loadouts + 15s lock + /dungeon ui_state + BotGhost {user_id
   assert.equal(dgStart.ui_state, 'doors');
   __resetDungeonTestStore(null);
 });
+
+test('Ver 1.9.2 uiEm(ui_sparkle) fallback & /wiki glossary completeness', async () => {
+  const { uiEm } = await import('../../src/config/emojiHelper.js');
+  const { getWikiData } = await import('../../src/services/wikiService.js');
+
+  assert.notEqual(uiEm('ui_sparkle'), '[ui_sparkle]');
+  assert.notEqual(uiEm('ui_info'), '[ui_info]');
+
+  const p1 = getWikiData('glossary', 1);
+  const p2 = getWikiData('glossary', 2);
+  const p4 = getWikiData('glossary', 4);
+  const combined = [p1, p2, p4]
+    .map((p) => `${p.v2.header}\n${p.v2.block_1}\n${p.v2.block_2}\n${p.v2.footer}`)
+    .join('\n');
+
+  assert.ok(combined.includes('55%/món'), 'Glossary must document 55%/món per-item CC roll');
+  assert.ok(combined.includes('10 Debuff'), 'Glossary must document Thanh Tẩy 10 Debuff');
+  assert.ok(combined.includes('Kết Liễu Tức Thì'), 'Glossary must document Kết Liễu Tức Thì');
+  assert.ok(combined.includes('Mị Hoặc Phản Phệ'), 'Glossary must document Mị Hoặc Phản Phệ');
+  assert.ok(combined.includes('Xuyên Giảm ST'), 'Glossary must document Xuyên Giảm ST');
+  assert.ok(combined.includes('/dungeon'), 'Glossary must document /dungeon rules');
+});

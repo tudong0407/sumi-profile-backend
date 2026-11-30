@@ -104,12 +104,12 @@ async function getPlayerCombatProfile(userId) {
   const compiled = await compileCombatant(uid, 'attacker').catch(() => null);
   const s = compiled?.stats || compiled || {};
   const stats = {
-    hp: Number(s.max_hp || s.hp || 12000),
+    hp: Number(s.maxHp || s.max_hp || s.hp || 12000),
     atk: Number(s.atk || 1800),
     def: Number(s.def || 900),
-    crit: Number(s.crit_chance || s.crit || 0.15),
+    crit: Number(s.critRate || s.crit_chance || s.crit || 0.15),
   };
-  const cp = Number(compiled?.power || compiled?.combat_power || Math.round(stats.hp * 0.4 + stats.atk * 6 + stats.def * 4));
+  const cp = Number(compiled?.powerScore || compiled?.power || compiled?.combat_power || Math.round(stats.hp * 0.4 + stats.atk * 6 + stats.def * 4));
   const value = { cp, stats };
   if (_playerProfileCache.size >= 64) {
     const firstKey = _playerProfileCache.keys().next().value;
@@ -337,6 +337,48 @@ async function resolveDungeonPlayerInput(userId, combatState) {
   };
 }
 
+async function buildCompiledDungeonEnemy(enemyCfg, playerStats, isBoss = false) {
+  const enemyProfile = buildDungeonEnemyProfile(enemyCfg, playerStats, isBoss);
+  const enemyCompiled = await compileCombatant(enemyProfile, 'defender');
+  const pRatio = Number(enemyCfg.powerRatio || (isBoss ? 1.08 : 0.78));
+  const hRatio = Number(enemyCfg.hpRatio || (isBoss ? 1.3 : 0.9));
+  enemyCompiled.atk = Math.max(300, Math.round(Number(playerStats.atk || 1500) * pRatio));
+  enemyCompiled.def = Math.max(150, Math.round(Number(playerStats.def || 800) * pRatio));
+  enemyCompiled.baseAtk = enemyCompiled.atk;
+  enemyCompiled.baseDef = enemyCompiled.def;
+  const scaledHp = Math.max(1500, Math.round(Number(playerStats.maxHp || 10000) * hRatio));
+  enemyCompiled.maxHp = scaledHp;
+  enemyCompiled.currentHp = scaledHp;
+  return enemyCompiled;
+}
+
+async function reconcileLegacyRunStats(run, userId) {
+  if (_memStore || !run || Number(run?.buffs_json?.maxHp || 0) !== 12000) {
+    return run;
+  }
+  const { cp, stats } = await getPlayerCombatProfile(userId);
+  if (stats.hp > 12000) {
+    run.buffs_json = {
+      ...(run.buffs_json || {}),
+      maxHp: stats.hp,
+      atk: stats.atk,
+      def: stats.def,
+      crit: stats.crit,
+      maxLtCap: computeDungeonLtCap(cp),
+    };
+    run.player_power = Math.round(cp);
+    await supabase
+      .from('dungeon_runs')
+      .update({
+        buffs_json: run.buffs_json,
+        player_power: run.player_power,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', run.id);
+  }
+  return run;
+}
+
 export async function getDungeonBossPreviewBattle(runId) {
   let run = null;
   if (_memStore) {
@@ -346,11 +388,12 @@ export async function getDungeonBossPreviewBattle(runId) {
     run = data || null;
   }
   if (!run) return null;
+  await reconcileLegacyRunStats(run, run.user_id);
   const { state, buffs, debuffs, maxHp, currentHp } = unpackRun(run);
   const boss = state.boss || DUNGEON_BOSSES[0];
   const playerIn = await resolveDungeonPlayerInput(run.user_id, { maxHp, atk: buffs.atk, def: buffs.def });
-  const bossProfile = buildDungeonEnemyProfile(boss, { maxHp, atk: buffs.atk || 1500, def: buffs.def || 800 }, true);
-  return simulateBattle(playerIn, bossProfile, {
+  const bossCompiled = await buildCompiledDungeonEnemy(boss, { maxHp, atk: buffs.atk || 1500, def: buffs.def || 800 }, true);
+  return simulateBattle(playerIn, bossCompiled, {
     seed: Number(run.id || 1) * 991 + 12,
     mode: 'dungeon',
     dungeonRules: true,
@@ -445,6 +488,7 @@ function buildFloorResponse(run, extraNote = '', combatMeta = null) {
 export async function getDungeonHub(userId) {
   const { runsToday, active } = await getRunsTodayAndActive(userId);
   if (active) {
+    await reconcileLegacyRunStats(active, userId);
     return buildFloorResponse(active);
   }
   const { cp } = await getPlayerCombatProfile(userId);
@@ -585,6 +629,7 @@ export async function chooseDungeonDoor(userId, doorIdx = 0) {
     };
   }
 
+  await reconcileLegacyRunStats(run, userId);
   const { state, buffs, debuffs, maxHp, currentHp, maxLtCap, items } = unpackRun(run);
   const scaleFactor = maxLtCap / DUNGEON_MAX_CP_LT_CAP;
   const combatState = {
@@ -602,8 +647,8 @@ export async function chooseDungeonDoor(userId, doorIdx = 0) {
   if (run.floor >= DUNGEON_TOTAL_FLOORS) {
     const boss = state.boss || DUNGEON_BOSSES[0];
     const playerIn = await resolveDungeonPlayerInput(userId, combatState);
-    const bossProfile = buildDungeonEnemyProfile(boss, combatState, true);
-    const battleResult = await simulateBattle(playerIn, bossProfile, {
+    const bossCompiled = await buildCompiledDungeonEnemy(boss, combatState, true);
+    const battleResult = await simulateBattle(playerIn, bossCompiled, {
       mode: 'dungeon',
       dungeonRules: true,
       playerInitialHp: currentHp,
@@ -722,8 +767,8 @@ export async function chooseDungeonDoor(userId, doorIdx = 0) {
   } else if (chosen.type === 'miniboss') {
     const mb = pickRandom(DUNGEON_MINIBOSSES);
     const playerIn = await resolveDungeonPlayerInput(userId, combatState);
-    const mbProfile = buildDungeonEnemyProfile(mb, combatState, false);
-    const battleResult = await simulateBattle(playerIn, mbProfile, {
+    const mbCompiled = await buildCompiledDungeonEnemy(mb, combatState, false);
+    const battleResult = await simulateBattle(playerIn, mbCompiled, {
       mode: 'dungeon',
       dungeonRules: true,
       playerInitialHp: currentHp,

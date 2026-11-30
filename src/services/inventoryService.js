@@ -808,7 +808,7 @@ export async function getUserPets(userId, options = {}) {
   const summaryPetsDetailed = mappedPets.length > 0
     ? [
         ...petsPaged.lines,
-        ...(petsPaged.totalPages > 1 ? [`• *Trang ${petsPaged.page}/${petsPaged.totalPages} — Đổi bộ lọc sắp xếp bên dưới để xem thêm!*`] : []),
+        ...(petsPaged.totalPages > 1 ? [`• *Trang ${petsPaged.page}/${petsPaged.totalPages} — Bấm nút Trang Trước / Trang Sau hoặc đổi bộ lọc sắp xếp bên dưới!*`] : []),
       ].join('\n')
     : '• Chưa có Linh Thú nào.';
 

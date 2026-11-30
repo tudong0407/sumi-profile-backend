@@ -19,7 +19,7 @@ import {
   validateRegexSafety,
   attachUpdateAckBranch,
 } from './ga_builder_lib.mjs';
-import { emId } from '../src/config/emojiHelper.js';
+import { em, emId } from '../src/config/emojiHelper.js';
 
 const PROFILE_GROUP_ID = '1782127263978';
 const BACKEND_BASE = 'https://sumi-profile-backend.onrender.com';
@@ -790,6 +790,130 @@ function buildAutofarmCommand() {
   return { name: 'autofarm', kind: 'slash', groupId: PROFILE_GROUP_ID, enabled: true, elements: gb.elements() };
 }
 
+function buildLinhThuCommand() {
+  const gb = new V19GraphBuilder();
+  const root = gb.rootSlash('linhthu', 'Quản lý kho Linh Thú: xem, sắp xếp, lật trang & chọn Pet xuất trận (Nâng Lv/Sao: dùng /upgrade)', { ephemeral: false });
+  gb.errorHandlerWait();
+  gb.option('hanh_dong', 'string', 'Chọn thao tác: list (Xem Kho & Thanh EXP) hoặc active (Xuất trận)', {
+    required: true,
+    choices: ['list', 'active'],
+    x: 420, y: -40,
+  });
+  gb.option('linh_thu', 'string', 'Mã hoặc tên Linh Thú (vd: hoa_thach_nham_nham)', { required: false, x: 420, y: 60 });
+  gb.option('trang', 'int', 'Số trang muốn mở nhanh (mặc định: 1)', { required: false, x: 420, y: 160 });
+
+  const cond = gb.cond('lt_mode', 'comparison', { base_value: '{option_hanh_dong}', target: { self: true } }, { x: 0, y: 180 });
+  const bActive = gb.branch(cond, 'lt_b_active', 'comparison', { type: 'equal_to', comparison_value: 'active', ignoreCase: true, option: '', not: false }, { x: -380, y: 320 });
+  const bList = gb.elseBranch(cond, 'lt_b_list', 'comparison', { x: 240, y: 320 });
+  gb.link(root, cond);
+
+  // Active branch
+  const actApi = apiAction(gb, 'lt_act_api', 'pet_act_res', 'POST', `${BACKEND_BASE}/api/pet/active`, JSON.stringify({
+    userId: '{user_id}', petType: '{option_linh_thu}',
+  }), { x: -380, y: 480 });
+  gb.link(bActive, actApi);
+  const actAck = attachUpdateAckBranch(gb, 'lt_a', actApi, 'pet_act_res', { x: -380, y: 620 });
+  const actMsg = embedMsg(gb, 'lt_act_msg', {
+    title: `${em('su_pet_paw')} XUẤT TRẬN LINH THÚ`,
+    description: '{pet_act_res.response.message}',
+    color: '#10b981',
+  }, { x: -380, y: 780 });
+  gb.link(actAck, actMsg);
+
+  // List branch (Hop 0 + 6 unrolled edit-in-place hops)
+  const listApi0 = apiAction(
+    gb,
+    'lt_list_api_0',
+    'pet_list_0',
+    'GET',
+    `${BACKEND_BASE}/api/pet/{user_id}?page={option_trang}&username={encode_text[{user_displayName}]}&avatar={encode_text[{user_icon}]}`,
+    '',
+    { x: 240, y: 480 },
+  );
+  gb.link(bList, listApi0);
+  const listAck0 = attachUpdateAckBranch(gb, 'lt_l0', listApi0, 'pet_list_0', { x: 240, y: 620 });
+
+  const sortOptions = [
+    { label: 'Chiến Lực Cao → Thấp (Mặc định)', description: 'Ưu tiên Pet chiến lực mạnh nhất lên đầu', emoji_id: uidId('su_crossed_swords'), value: 'power_desc' },
+    { label: 'Phẩm Cao → Thấp', description: 'Thần Thoại → Tiên → Linh → Phàm', emoji_id: uidId('su_tier_mythic'), value: 'rarity_desc' },
+    { label: 'Phẩm Thấp → Cao', description: 'Phàm → Linh → Tiên → Thần Thoại', emoji_id: uidId('su_tier_common'), value: 'rarity_asc' },
+    { label: 'Cấp Độ (Lv) Cao → Thấp', description: 'Sắp theo cấp độ đã nâng', emoji_id: uidId('su_level_up'), value: 'level_desc' },
+    { label: 'Số Sao (★) Cao → Thấp', description: 'Sắp theo bậc đột phá sao cao nhất', emoji_id: uidId('su_star_stone'), value: 'star_desc' },
+    { label: 'Theo Nguyên Tố (Ngũ Hành)', description: 'Nhóm theo Kim • Mộc • Thủy • Hỏa • Thổ • Dị Tố', emoji_id: uidId('su_wiki_scroll'), value: 'element_asc' },
+  ];
+
+  const makeRowsForHop = (hop) => ([
+    [{
+      kind: 'select',
+      nodeId: `lt_sel_sort_${hop}`,
+      placeholder: 'Sắp xếp Linh Thú (Cao -> Thấp / Sao / Nguyên Tố)',
+      customVariableName: `picked_lt_sort_${hop}`,
+      basic_options: sortOptions,
+      showReplies: 'hide',
+      who_can_press: 'user',
+    }],
+    [
+      { kind: 'button', nodeId: `lt_btn_prev_${hop}`, label: 'Trang Trước', style: 'PRIMARY', emoji_id: uidId('su_pet_paw', 'su_sparkle'), showReplies: 'hide', who_can_press: 'user' },
+      { kind: 'button', nodeId: `lt_btn_next_${hop}`, label: 'Trang Sau', style: 'PRIMARY', emoji_id: uidId('su_pet_paw', 'su_sparkle'), showReplies: 'hide', who_can_press: 'user' },
+    ],
+  ]);
+
+  const MAX_HOPS = 6;
+  const hop0Msg = gb.v2CardMessage('lt_list_msg_0', {
+    accentColor: '#ec4899',
+    topText: `## ${em('su_pet_paw')} KHO LINH THÚ CỦA {pet_list_0.response.user.username}\n{pet_list_0.response.summary_pets}`,
+    actionRows: makeRowsForHop(0),
+    action_id: 'lt_list_msg_id',
+  }, { x: 240, y: 780 });
+  gb.link(listAck0, hop0Msg.msgId);
+
+  for (let hop = 1; hop <= MAX_HOPS; hop += 1) {
+    const prevHop = hop - 1;
+    const prevVar = `pet_list_${prevHop}`;
+    const curVar = `pet_list_${hop}`;
+    const yBase = 1080 + hop * 460;
+
+    const apiId = apiAction(
+      gb,
+      `lt_hop_${hop}_api`,
+      curVar,
+      'GET',
+      `${BACKEND_BASE}/api/pet/{user_id}?sort={lt_nav_sort}&page={lt_nav_page}&username={encode_text[{user_displayName}]}&avatar={encode_text[{user_icon}]}`,
+      '',
+      { x: 240, y: yBase + 160 },
+    );
+
+    const setSortFromSel = `lt_set_s_sel_${prevHop}`;
+    const setPageFromSel = `lt_set_p_sel_${prevHop}`;
+    gb.act(setSortFromSel, 'set_unique_variable', { reference: 'lt_nav_sort', value: `{picked_lt_sort_${prevHop}}`, success_handles: false }, { x: -160, y: yBase });
+    gb.act(setPageFromSel, 'set_unique_variable', { reference: 'lt_nav_page', value: '1', success_handles: false }, { x: -160, y: yBase + 80 });
+    gb.chain([`lt_sel_sort_${prevHop}`, setSortFromSel, setPageFromSel, apiId]);
+
+    const setSortPrev = `lt_set_s_prev_${prevHop}`;
+    const setPagePrev = `lt_set_p_prev_${prevHop}`;
+    gb.act(setSortPrev, 'set_unique_variable', { reference: 'lt_nav_sort', value: `{${prevVar}.response.sort}`, success_handles: false }, { x: 240, y: yBase });
+    gb.act(setPagePrev, 'set_unique_variable', { reference: 'lt_nav_page', value: `{${prevVar}.response.prev_page}`, success_handles: false }, { x: 240, y: yBase + 80 });
+    gb.chain([`lt_btn_prev_${prevHop}`, setSortPrev, setPagePrev, apiId]);
+
+    const setSortNext = `lt_set_s_next_${prevHop}`;
+    const setPageNext = `lt_set_p_next_${prevHop}`;
+    gb.act(setSortNext, 'set_unique_variable', { reference: 'lt_nav_sort', value: `{${prevVar}.response.sort}`, success_handles: false }, { x: 640, y: yBase });
+    gb.act(setPageNext, 'set_unique_variable', { reference: 'lt_nav_page', value: `{${prevVar}.response.next_page}`, success_handles: false }, { x: 640, y: yBase + 80 });
+    gb.chain([`lt_btn_next_${prevHop}`, setSortNext, setPageNext, apiId]);
+
+    const msgOpts = {
+      accentColor: '#ec4899',
+      topText: `## ${em('su_pet_paw')} KHO LINH THÚ CỦA {${curVar}.response.user.username}\n{${curVar}.response.summary_pets}`,
+      editId: 'lt_list_msg_id',
+      ...(hop < MAX_HOPS ? { actionRows: makeRowsForHop(hop) } : {}),
+    };
+    const nextMsg = gb.v2CardMessage(`lt_list_msg_${hop}`, msgOpts, { x: 240, y: yBase + 290 });
+    gb.link(apiId, nextMsg.msgId);
+  }
+
+  return { name: 'linhthu', kind: 'slash', groupId: PROFILE_GROUP_ID, enabled: true, elements: gb.elements() };
+}
+
 function patchUpdatesTreeV19(elements) {
   const cloned = JSON.parse(JSON.stringify(elements));
   for (const el of cloned) {
@@ -920,12 +1044,21 @@ async function fetchLiveState() {
 }
 
 async function main() {
-  const specs = [
+  const onlyArg = process.argv.find((a) => a.startsWith('--only='));
+  const onlySet = onlyArg
+    ? new Set(onlyArg.slice('--only='.length).split(',').map((s) => s.trim().toLowerCase()).filter(Boolean))
+    : null;
+
+  let specs = [
     buildBetCommand(),
     buildDungeonCommand(),
     buildUseCommand(),
     buildAutofarmCommand(),
+    buildLinhThuCommand(),
   ];
+  if (onlySet) {
+    specs = specs.filter((s) => onlySet.has(s.name.toLowerCase()));
+  }
 
   for (const sp of specs) {
     const raw = JSON.stringify(sp.elements);
@@ -938,58 +1071,60 @@ async function main() {
   }
 
   if (DRY_RUN) {
-    console.log('[DRY-RUN OK] All 4 Ver 1.9 V2 commands validated cleanly with zero {user.id}.');
+    console.log(`[DRY-RUN OK] All ${specs.length} Ver 1.9 V2 commands validated cleanly with zero {user.id}.`);
     return;
   }
 
-  const liveState = await fetchLiveState();
-  const cmdMap = new Map(liveState.cmds.map((c) => [c.name, c]));
+  if (!onlySet) {
+    const liveState = await fetchLiveState();
+    const cmdMap = new Map(liveState.cmds.map((c) => [c.name, c]));
 
-  if (cmdMap.has('updates')) {
-    const oldUpd = JSON.parse(LZString.decompressFromBase64(cmdMap.get('updates').compressed_tree));
-    specs.push({ name: 'updates', kind: 'slash', groupId: cmdMap.get('updates').groupId || PROFILE_GROUP_ID, enabled: cmdMap.get('updates').enabled ?? true, elements: patchUpdatesTreeV19(oldUpd) });
-  }
-  if (cmdMap.has('farm')) {
-    const oldFarm = JSON.parse(LZString.decompressFromBase64(cmdMap.get('farm').compressed_tree));
-    specs.push({ name: 'farm', kind: 'slash', groupId: cmdMap.get('farm').groupId || PROFILE_GROUP_ID, enabled: cmdMap.get('farm').enabled ?? true, elements: patchFarmTreeV19(oldFarm) });
-  }
-  if (cmdMap.has('roll')) {
-    const oldRoll = JSON.parse(LZString.decompressFromBase64(cmdMap.get('roll').compressed_tree));
-    specs.push({ name: 'roll', kind: 'slash', groupId: cmdMap.get('roll').groupId || PROFILE_GROUP_ID, enabled: cmdMap.get('roll').enabled ?? true, elements: patchRollTreeV19(oldRoll) });
-  }
-  if (cmdMap.has('explorer')) {
-    const oldExp = JSON.parse(LZString.decompressFromBase64(cmdMap.get('explorer').compressed_tree));
-    specs.push({ name: 'explorer', kind: 'slash', groupId: cmdMap.get('explorer').groupId || PROFILE_GROUP_ID, enabled: cmdMap.get('explorer').enabled ?? true, elements: patchExplorerTreeV19(oldExp) });
-  }
+    if (cmdMap.has('updates')) {
+      const oldUpd = JSON.parse(LZString.decompressFromBase64(cmdMap.get('updates').compressed_tree));
+      specs.push({ name: 'updates', kind: 'slash', groupId: cmdMap.get('updates').groupId || PROFILE_GROUP_ID, enabled: cmdMap.get('updates').enabled ?? true, elements: patchUpdatesTreeV19(oldUpd) });
+    }
+    if (cmdMap.has('farm')) {
+      const oldFarm = JSON.parse(LZString.decompressFromBase64(cmdMap.get('farm').compressed_tree));
+      specs.push({ name: 'farm', kind: 'slash', groupId: cmdMap.get('farm').groupId || PROFILE_GROUP_ID, enabled: cmdMap.get('farm').enabled ?? true, elements: patchFarmTreeV19(oldFarm) });
+    }
+    if (cmdMap.has('roll')) {
+      const oldRoll = JSON.parse(LZString.decompressFromBase64(cmdMap.get('roll').compressed_tree));
+      specs.push({ name: 'roll', kind: 'slash', groupId: cmdMap.get('roll').groupId || PROFILE_GROUP_ID, enabled: cmdMap.get('roll').enabled ?? true, elements: patchRollTreeV19(oldRoll) });
+    }
+    if (cmdMap.has('explorer')) {
+      const oldExp = JSON.parse(LZString.decompressFromBase64(cmdMap.get('explorer').compressed_tree));
+      specs.push({ name: 'explorer', kind: 'slash', groupId: cmdMap.get('explorer').groupId || PROFILE_GROUP_ID, enabled: cmdMap.get('explorer').enabled ?? true, elements: patchExplorerTreeV19(oldExp) });
+    }
 
-  const aiEv = liveState.events.find((e) => e.id === AI_MENTION_INT_ID || e.int_id === AI_MENTION_INT_ID);
-  if (aiEv) {
-    const aiTree = JSON.parse(LZString.decompressFromBase64(aiEv.compressed_tree));
-    let patched = 0;
-    for (const el of aiTree) {
-      if (el.type === 'action' && el.data?.data?.type === 'api_action' && typeof el.data?.data?.request_options?.rawBody === 'string') {
-        const raw = el.data.data.request_options.rawBody;
-        if (!/KIẾN THỨC CHÍNH THỨC/.test(raw)) continue;
-        const bodyObj = JSON.parse(raw);
-        if (bodyObj?.systemInstruction?.parts?.[0]?.text && !bodyObj.systemInstruction.parts[0].text.includes('[CẬP NHẬT v1.9 MỚI NHẤT]')) {
-          bodyObj.systemInstruction.parts[0].text = patchAiPromptV19(bodyObj.systemInstruction.parts[0].text);
-          el.data.data.request_options.rawBody = JSON.stringify(bodyObj);
-          patched += 1;
+    const aiEv = liveState.events.find((e) => e.id === AI_MENTION_INT_ID || e.int_id === AI_MENTION_INT_ID);
+    if (aiEv) {
+      const aiTree = JSON.parse(LZString.decompressFromBase64(aiEv.compressed_tree));
+      let patched = 0;
+      for (const el of aiTree) {
+        if (el.type === 'action' && el.data?.data?.type === 'api_action' && typeof el.data?.data?.request_options?.rawBody === 'string') {
+          const raw = el.data.data.request_options.rawBody;
+          if (!/KIẾN THỨC CHÍNH THỨC/.test(raw)) continue;
+          const bodyObj = JSON.parse(raw);
+          if (bodyObj?.systemInstruction?.parts?.[0]?.text && !bodyObj.systemInstruction.parts[0].text.includes('[CẬP NHẬT v1.9 MỚI NHẤT]')) {
+            bodyObj.systemInstruction.parts[0].text = patchAiPromptV19(bodyObj.systemInstruction.parts[0].text);
+            el.data.data.request_options.rawBody = JSON.stringify(bodyObj);
+            patched += 1;
+          }
         }
       }
+      if (patched > 0) {
+        specs.push({ name: aiEv.name, kind: 'event', groupId: aiEv.groupId || PROFILE_GROUP_ID, enabled: aiEv.enabled ?? true, elements: aiTree });
+      }
     }
-    if (patched > 0) {
-      specs.push({ name: aiEv.name, kind: 'event', groupId: aiEv.groupId || PROFILE_GROUP_ID, enabled: aiEv.enabled ?? true, elements: aiTree });
-    }
-  }
 
-  const handled = new Set(specs.map((s) => `${s.kind}:${s.name}`));
-  for (const c of liveState.cmds) {
-    if (handled.has(`slash:${c.name}`) || !c.compressed_tree) continue;
-    const raw = LZString.decompressFromBase64(c.compressed_tree);
-    if (!raw || !raw.includes('Xác Nhận v1.8 (+Quà)')) continue;
-    const newTree = JSON.parse(raw.split('Xác Nhận v1.8 (+Quà)').join(ACK_BTN_V19));
-    specs.push({ name: c.name, kind: 'slash', groupId: c.groupId || PROFILE_GROUP_ID, enabled: c.enabled ?? true, elements: newTree });
+    const handled = new Set(specs.map((s) => `${s.kind}:${s.name}`));
+    for (const c of liveState.cmds) {
+      if (handled.has(`slash:${c.name}`) || !c.compressed_tree) continue;
+      const raw = LZString.decompressFromBase64(c.compressed_tree);
+      if (!raw || !raw.includes('Xác Nhận v1.8 (+Quà)')) continue;
+      const newTree = JSON.parse(raw.split('Xác Nhận v1.8 (+Quà)').join(ACK_BTN_V19));
+      specs.push({ name: c.name, kind: 'slash', groupId: c.groupId || PROFILE_GROUP_ID, enabled: c.enabled ?? true, elements: newTree });
+    }
   }
 
   console.log(`Deploying ${specs.length} BotGhost updates via Edge CDP...`);
