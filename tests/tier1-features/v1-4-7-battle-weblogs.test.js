@@ -96,7 +96,7 @@ describe('Tier 1 - v1.4.7 Battle Adaptive H1/5/10/15/20, Lazy On-Demand Web Logs
     assert.match(html, /render-all/);
     assert.match(html, /btnPrev/);
     assert.match(html, /btnNext/);
-    assert.match(html, /tối đa 2 ngày|lưu tối đa 48 giờ|47g/i);
+    assert.match(html, /tối đa 6 giờ|5g|6g/i);
 
     // Trigger lazy render-all endpoint (only when web logs is opened)
     const rAllRes = await testServer.fetch(`/api/battle/logs/${res.battleId}/render-all`, { method: 'POST' });

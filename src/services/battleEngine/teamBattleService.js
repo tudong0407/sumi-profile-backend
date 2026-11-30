@@ -1090,7 +1090,7 @@ export async function getTeamBattleLogPayload({ battleId, userId } = {}) {
       battleId: null,
       webLogUrl: `${PUBLIC_BASE_URL}/api/vein/battle/expired/view`,
       title: `${em('su_wiki_scroll')} NHẬT KÝ CHIẾN BÁO LINH MẠCH`,
-      description: 'Nhật ký trận Linh Mạch này đã quá hạn lưu trữ (tối đa 2 ngày) hoặc không tồn tại. Hãy mở trận `/linhmach` mới để xem chi tiết!',
+      description: 'Nhật ký trận Linh Mạch này đã quá hạn lưu trữ (tối đa 6 giờ) hoặc không tồn tại. Hãy mở trận `/linhmach` mới để xem chi tiết!',
       footer: '',
     };
   }

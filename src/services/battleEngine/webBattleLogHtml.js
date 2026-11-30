@@ -1,6 +1,6 @@
 /**
  * src/services/battleEngine/webBattleLogHtml.js
- * Trình phát Nhật Ký Trận Đấu Web tương tác theo từng hiệp (48 giờ TTL • On-Demand Render):
+ * Trình phát Nhật Ký Trận Đấu Web tương tác theo từng hiệp (6 giờ TTL • On-Demand Render):
  * - Dùng chung cho cả /battle (1v1), Tháp Thí Luyện và /linhmach (Tổ Đội).
  * - Chỉ kích hoạt render toàn bộ khung hình các hiệp khi người dùng mở trang Web Logs (POST renderAllUrl).
  * - Hỗ trợ quay lại / tiến tới từng hiệp, tự phát, thanh máu giảm chi tiết, và CHỈ hiển thị diễn biến của đúng hiệp đang chọn.
@@ -32,7 +32,7 @@ export function renderExpiredBattleLogHtml(cleanId, isTeam = false) {
   const titleLabel = isTeam ? 'Nhật Ký Chiến Báo Linh Mạch' : 'Nhật Ký Trận Đấu';
   return `<!DOCTYPE html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${titleLabel} Đã Hết Hạn</title>
 <style>body{background:#0f0a1c;color:#f5e9ff;font-family:'Be Vietnam Pro','Segoe UI',system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:20px}.card{max-width:560px;background:#1a1230;border:1px solid #ec489955;border-radius:16px;padding:28px;text-align:center;box-shadow:0 12px 40px #0008}h1{color:#f472b6;font-size:1.3rem;margin-top:0}code{background:rgba(255,255,255,.08);padding:2px 6px;border-radius:5px;color:#fde047}</style></head>
-<body><div class="card"><h1>📜 ${titleLabel} Đã Quá Hạn Lưu Trữ (2 Ngày)</h1><p>Mã trận <code>${escapeHtml(cleanId)}</code> đã quá thời hạn lưu trữ tối đa 48 giờ hoặc không tồn tại.</p><p>Hãy dùng ${cmdHint} trên Discord SuMi Family để mở trận đấu mới nhé!</p></div></body></html>`;
+<body><div class="card"><h1>📜 ${titleLabel} Đã Quá Hạn Lưu Trữ (6 Giờ)</h1><p>Mã trận <code>${escapeHtml(cleanId)}</code> đã quá thời hạn lưu trữ tối đa 6 giờ hoặc không tồn tại.</p><p>Hãy dùng ${cmdHint} trên Discord SuMi Family để mở trận đấu mới nhé!</p></div></body></html>`;
 }
 
 function safeJsonForHtml(obj) {
@@ -44,20 +44,23 @@ function safeJsonForHtml(obj) {
 
 function renderEquipmentRowsHtml(equipment = []) {
   if (!Array.isArray(equipment) || equipment.length === 0) return '';
-  return `<div class="equip-list">${equipment.map((eq) => {
+  const rowsHtml = equipment.map((eq) => {
     const slotLabel = escapeHtml(eq.slotLabel || 'Pháp Bảo');
+    const rawSlot = String(eq.slotLabel || '').toLowerCase();
+    const slotCls = rawSlot.includes('vũ') ? 'slot-weapon' : rawSlot.includes('ngọc') ? 'slot-gem' : 'slot-soul';
     if (!eq.name) {
-      return `<div class="equip-row equip-empty"><div class="equip-head"><span class="slot-pill">${slotLabel}</span><span class="muted">Chưa trang bị</span></div></div>`;
+      return `<div class="equip-row equip-empty"><div class="equip-head"><span class="slot-pill ${slotCls}">${slotLabel}</span><span class="muted">Chưa trang bị</span></div></div>`;
     }
     const iconHtml = eq.iconTag ? stripDiscordTagsToHtml(eq.iconTag) + ' ' : '';
     const gradeHtml = eq.grade ? `<span class="grade-pill">Bậc ${escapeHtml(String(eq.grade).toUpperCase())}</span>` : '';
-    const haxHead = eq.haxName ? `<span class="hax-tag">[${escapeHtml(eq.haxName)}]</span> ` : '';
+    const haxHead = eq.haxName ? `<div class="equip-hax-title"><span class="hax-tag">[${escapeHtml(eq.haxName)}]</span></div>` : '';
     const haxDesc = eq.haxDesc ? escapeHtml(eq.haxDesc) : 'Cộng chỉ số nền';
     return `<div class="equip-row">
-      <div class="equip-head"><span class="slot-pill">${slotLabel}</span><span class="equip-name">${iconHtml}${escapeHtml(eq.name)}</span>${gradeHtml}</div>
-      <div class="equip-hax">${haxHead}${haxDesc}</div>
+      <div class="equip-head"><span class="slot-pill ${slotCls}">${slotLabel}</span><span class="equip-name">${iconHtml}${escapeHtml(eq.name)}</span>${gradeHtml}</div>
+      <div class="equip-hax">${haxHead}<div class="equip-hax-desc">${haxDesc}</div></div>
     </div>`;
-  }).join('')}</div>`;
+  }).join('');
+  return `<div class="section-card equip-section-card"><div class="section-label equip-sec-label">⚔️ Pháp Bảo &amp; HAX Trang Bị</div><div class="equip-list">${rowsHtml}</div></div>`;
 }
 
 function renderDomainCardHtml(dom) {
@@ -68,23 +71,23 @@ function renderDomainCardHtml(dom) {
   const elIconHtml = dom.elementTag ? stripDiscordTagsToHtml(dom.elementTag) + ' ' : '';
   const subRows = [];
   if (dom.buffDesc) {
-    subRows.push(`<div class="dom-sub"><span class="dom-key dom-buff">Buff:</span> ${escapeHtml(dom.buffDesc)}</div>`);
+    subRows.push(`<div class="dom-sub dom-sub-buff"><div class="dom-key dom-buff">Buff Vực</div><div class="dom-sub-desc">${escapeHtml(dom.buffDesc)}</div></div>`);
   }
   if (dom.debuffDesc) {
-    subRows.push(`<div class="dom-sub"><span class="dom-key dom-debuff">Debuff:</span> ${escapeHtml(dom.debuffDesc)}</div>`);
+    subRows.push(`<div class="dom-sub dom-sub-debuff"><div class="dom-key dom-debuff">Debuff Vực</div><div class="dom-sub-desc">${escapeHtml(dom.debuffDesc)}</div></div>`);
   }
   if (dom.daoApLabel) {
-    subRows.push(`<div class="dom-sub"><span class="dom-key dom-daoap">Đạo Áp:</span> ${escapeHtml(dom.daoApLabel)}</div>`);
+    subRows.push(`<div class="dom-sub dom-sub-daoap"><div class="dom-key dom-daoap">Đạo Áp</div><div class="dom-sub-desc">${escapeHtml(dom.daoApLabel)}</div></div>`);
   }
   if (dom.sense?.name) {
     const sIcon = dom.sense.iconTag ? stripDiscordTagsToHtml(dom.sense.iconTag) + ' ' : '';
-    const sDesc = dom.sense.desc ? ` — <span class="sub-desc">${escapeHtml(dom.sense.desc)}</span>` : '';
-    subRows.push(`<div class="dom-sub"><span class="dom-key dom-sense">Thần Thức:</span> ${sIcon}<strong>${escapeHtml(dom.sense.name)}</strong>${sDesc}</div>`);
+    const sDesc = dom.sense.desc ? `<div class="dom-sub-desc">${escapeHtml(dom.sense.desc)}</div>` : '';
+    subRows.push(`<div class="dom-sub dom-sub-sense"><div class="dom-key dom-sense">Thần Thức • ${sIcon}<strong>${escapeHtml(dom.sense.name)}</strong></div>${sDesc}</div>`);
   }
   if (dom.realm?.name) {
     const rIcon = dom.realm.iconTag ? stripDiscordTagsToHtml(dom.realm.iconTag) + ' ' : '';
-    const rDesc = dom.realm.desc ? ` — <span class="sub-desc">${escapeHtml(dom.realm.desc)}</span>` : '';
-    subRows.push(`<div class="dom-sub"><span class="dom-key dom-realm">Thần Cảnh:</span> ${rIcon}<strong>${escapeHtml(dom.realm.name)}</strong>${rDesc}</div>`);
+    const rDesc = dom.realm.desc ? `<div class="dom-sub-desc">${escapeHtml(dom.realm.desc)}</div>` : '';
+    subRows.push(`<div class="dom-sub dom-sub-realm"><div class="dom-key dom-realm">Thần Cảnh • ${rIcon}<strong>${escapeHtml(dom.realm.name)}</strong></div>${rDesc}</div>`);
   }
   return `<div class="section-card domain-card">
     <div class="section-label">🌌 Linh Vực &amp; Đạo Phối</div>
@@ -99,10 +102,10 @@ function renderUnitCardHtml(u, sideCls) {
   const roleTag = u.roleBadge ? `<span class="role-badge">${escapeHtml(u.roleBadge)}</span>` : '';
   const fatTag = Number(u.fatiguePct || 0) > 0 ? `<span class="fatigue-pill">Mệt -${Number(u.fatiguePct)}%</span>` : '';
   const petHaxHtml = u.petHax?.name
-    ? `<div class="section-card hax-card"><div class="section-label">⚡ HAX Linh Thú</div><div class="hax-body"><strong>${escapeHtml(u.petHax.name)}</strong>${u.petHax.desc ? ` — <span class="sub-desc">${escapeHtml(u.petHax.desc)}</span>` : ''}</div></div>`
+    ? `<div class="section-card hax-card"><div class="section-label">⚡ HAX Linh Thú</div><div class="hax-body"><div class="hax-title"><strong>${escapeHtml(u.petHax.name)}</strong></div>${u.petHax.desc ? `<div class="hax-desc">${escapeHtml(u.petHax.desc)}</div>` : ''}</div></div>`
     : '';
   const ultHtml = u.ultimate?.name
-    ? `<div class="section-card" style="border-color:rgba(244,63,94,.45)"><div class="section-label" style="color:#fda4af">🔥 Skill Ultimate Chân Thần${u.ultimate.triggerCount > 0 ? ` (Đã kích ${u.ultimate.triggerCount} lần)` : ''}</div><div class="hax-body"><strong>${escapeHtml(u.ultimate.name)}</strong>${u.ultimate.desc ? ` — <span class="sub-desc">${escapeHtml(u.ultimate.desc)}</span>` : ''}</div></div>`
+    ? `<div class="section-card" style="border-color:rgba(244,63,94,.45)"><div class="section-label" style="color:#fda4af">🔥 Skill Ultimate Chân Thần${u.ultimate.triggerCount > 0 ? ` (Đã kích ${u.ultimate.triggerCount} lần)` : ''}</div><div class="hax-body"><div class="hax-title"><strong>${escapeHtml(u.ultimate.name)}</strong></div>${u.ultimate.desc ? `<div class="hax-desc">${escapeHtml(u.ultimate.desc)}</div>` : ''}</div></div>`
     : '';
   const domainHtml = u.showDomain !== false ? renderDomainCardHtml(u.domain) : '';
   return `<div class="unit-block ${sideCls}">
@@ -171,10 +174,10 @@ export function renderInteractiveBattleLogPage({
   }));
 
   const nowMs = Date.now();
-  const remMs = expiresAtMs ? Math.max(0, Number(expiresAtMs) - nowMs) : 48 * 3600 * 1000;
+  const remMs = expiresAtMs ? Math.max(0, Number(expiresAtMs) - nowMs) : 6 * 3600 * 1000;
   const remHours = Math.floor(remMs / 3600000);
   const remMins = Math.floor((remMs % 3600000) / 60000);
-  const ttlText = `Lưu trữ Web: còn ${remHours}g ${remMins}p (tối đa 2 ngày)`;
+  const ttlText = `Lưu trữ Web: còn ${remHours}g ${remMins}p (tối đa 6 giờ)`;
 
   const clientState = {
     battleId,
@@ -494,34 +497,55 @@ export function renderInteractiveBattleLogPage({
       margin-bottom: 5px;
     }
     .hax-body { font-size: 0.85rem; color: #f8fafc; line-height: 1.5; }
+    .hax-title { color: #fde68a; margin-bottom: 3px; }
+    .hax-desc { color: #cbd5e1; font-size: 0.82rem; line-height: 1.5; }
     .sub-desc { color: #cbd5e1; font-weight: 400; }
     .dom-title { font-size: 0.88rem; color: #f8fafc; line-height: 1.45; }
     .dom-meta { color: #c4b5fd; font-size: 0.8rem; }
-    .dom-sub-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding-top: 7px; border-top: 1px dashed rgba(148, 163, 184, 0.22); }
-    .dom-sub { font-size: 0.82rem; color: #e2e8f0; line-height: 1.45; }
-    .dom-key { font-weight: 700; margin-right: 4px; }
+    .dom-sub-list { display: flex; flex-direction: column; gap: 7px; margin-top: 9px; padding-top: 8px; border-top: 1px dashed rgba(148, 163, 184, 0.22); }
+    .dom-sub {
+      font-size: 0.82rem;
+      color: #e2e8f0;
+      line-height: 1.48;
+      background: rgba(255, 255, 255, 0.035);
+      border-left: 3px solid rgba(148, 163, 184, 0.45);
+      border-radius: 7px;
+      padding: 6px 9px;
+    }
+    .dom-sub-buff { border-left-color: #34d399; }
+    .dom-sub-debuff { border-left-color: #fb7185; }
+    .dom-sub-daoap { border-left-color: #fbbf24; }
+    .dom-sub-sense { border-left-color: #60a5fa; }
+    .dom-sub-realm { border-left-color: #c084fc; }
+    .dom-sub-desc { color: #cbd5e1; margin-top: 2px; }
+    .dom-key { font-weight: 700; font-size: 0.78rem; margin-bottom: 2px; }
     .dom-buff { color: #6ee7b7; }
     .dom-debuff { color: #fda4af; }
     .dom-daoap { color: #fbbf24; }
     .dom-sense { color: #93c5fd; }
     .dom-realm { color: #d8b4fe; }
-    .equip-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+    .equip-section-card { border-color: rgba(56, 189, 248, 0.28); }
+    .equip-sec-label { color: #bae6fd; margin-bottom: 8px; }
+    .equip-list { display: flex; flex-direction: column; gap: 8px; }
     .equip-row {
       background: rgba(255, 255, 255, 0.035);
-      border: 1px solid rgba(148, 163, 184, 0.16);
+      border: 1px solid rgba(148, 163, 184, 0.2);
       border-radius: 9px;
       padding: 8px 10px;
     }
-    .equip-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 4px; }
+    .equip-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 5px; }
     .equip-empty .equip-head { margin-bottom: 0; }
     .slot-pill {
-      background: rgba(148, 163, 184, 0.15);
+      background: rgba(148, 163, 184, 0.16);
       color: #cbd5e1;
-      font-size: 0.72rem;
+      font-size: 0.71rem;
       font-weight: 700;
-      padding: 1px 7px;
+      padding: 2px 7px;
       border-radius: 6px;
     }
+    .slot-weapon { background: rgba(244, 63, 94, 0.18); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.35); }
+    .slot-gem { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.35); }
+    .slot-soul { background: rgba(168, 85, 247, 0.18); color: #d8b4fe; border: 1px solid rgba(168, 85, 247, 0.35); }
     .equip-name { font-weight: 700; color: #f8fafc; font-size: 0.86rem; }
     .grade-pill {
       background: rgba(234, 179, 8, 0.16);
@@ -532,8 +556,26 @@ export function renderInteractiveBattleLogPage({
       padding: 1px 6px;
       border-radius: 6px;
     }
-    .equip-hax { font-size: 0.82rem; color: #cbd5e1; line-height: 1.45; }
-    .hax-tag { color: #f9a8d4; font-weight: 700; }
+    .equip-hax {
+      font-size: 0.82rem;
+      color: #cbd5e1;
+      line-height: 1.48;
+      margin-top: 5px;
+      padding-top: 5px;
+      border-top: 1px dashed rgba(148, 163, 184, 0.2);
+    }
+    .equip-hax-title { margin-bottom: 2px; }
+    .equip-hax-desc { color: #cbd5e1; }
+    .hax-tag {
+      display: inline-block;
+      background: rgba(236, 72, 153, 0.15);
+      border: 1px solid rgba(236, 72, 153, 0.35);
+      color: #f9a8d4;
+      font-weight: 700;
+      font-size: 0.76rem;
+      padding: 1px 6px;
+      border-radius: 5px;
+    }
     .muted { color: #94a3b8; font-style: italic; font-size: 0.82rem; }
     .roster-opening-box {
       margin-top: 16px;
@@ -947,16 +989,86 @@ export function renderPreBattleLoadoutPage({
     .section-card.hax-card { border-color: rgba(236, 72, 153, 0.3); }
     .section-label { font-size: 0.74rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; color: #cbd5e1; margin-bottom: 5px; }
     .hax-body { font-size: 0.85rem; color: #f8fafc; line-height: 1.5; }
+    .hax-title { color: #fde68a; margin-bottom: 3px; }
+    .hax-desc { color: #cbd5e1; font-size: 0.82rem; line-height: 1.5; }
     .sub-desc { color: #cbd5e1; font-weight: 400; }
     .dom-title { font-size: 0.88rem; color: #f8fafc; line-height: 1.45; }
     .dom-meta { color: #c4b5fd; font-size: 0.8rem; }
-    .dom-sub-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding-top: 7px; border-top: 1px dashed rgba(148, 163, 184, 0.22); }
-    .dom-row { font-size: 0.82rem; color: #e2e8f0; line-height: 1.45; }
-    .equip-list { display: flex; flex-direction: column; gap: 6px; }
-    .equip-item { font-size: 0.82rem; color: #e2e8f0; background: rgba(255, 255, 255, 0.03); border-radius: 7px; padding: 6px 8px; }
-    .equip-head { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-bottom: 2px; }
-    .equip-slot { color: #93c5fd; font-weight: 700; font-size: 0.75rem; }
-    .equip-desc { color: #cbd5e1; font-size: 0.8rem; }
+    .dom-sub-list { display: flex; flex-direction: column; gap: 7px; margin-top: 9px; padding-top: 8px; border-top: 1px dashed rgba(148, 163, 184, 0.22); }
+    .dom-sub {
+      font-size: 0.82rem;
+      color: #e2e8f0;
+      line-height: 1.48;
+      background: rgba(255, 255, 255, 0.035);
+      border-left: 3px solid rgba(148, 163, 184, 0.45);
+      border-radius: 7px;
+      padding: 6px 9px;
+    }
+    .dom-sub-buff { border-left-color: #34d399; }
+    .dom-sub-debuff { border-left-color: #fb7185; }
+    .dom-sub-daoap { border-left-color: #fbbf24; }
+    .dom-sub-sense { border-left-color: #60a5fa; }
+    .dom-sub-realm { border-left-color: #c084fc; }
+    .dom-sub-desc { color: #cbd5e1; margin-top: 2px; }
+    .dom-key { font-weight: 700; font-size: 0.78rem; margin-bottom: 2px; }
+    .dom-buff { color: #6ee7b7; }
+    .dom-debuff { color: #fda4af; }
+    .dom-daoap { color: #fbbf24; }
+    .dom-sense { color: #93c5fd; }
+    .dom-realm { color: #d8b4fe; }
+    .equip-section-card { border-color: rgba(56, 189, 248, 0.28); }
+    .equip-sec-label { color: #bae6fd; margin-bottom: 8px; }
+    .equip-list { display: flex; flex-direction: column; gap: 8px; }
+    .equip-row {
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 9px;
+      padding: 8px 10px;
+    }
+    .equip-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 5px; }
+    .equip-empty .equip-head { margin-bottom: 0; }
+    .slot-pill {
+      background: rgba(148, 163, 184, 0.16);
+      color: #cbd5e1;
+      font-size: 0.71rem;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 6px;
+    }
+    .slot-weapon { background: rgba(244, 63, 94, 0.18); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.35); }
+    .slot-gem { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.35); }
+    .slot-soul { background: rgba(168, 85, 247, 0.18); color: #d8b4fe; border: 1px solid rgba(168, 85, 247, 0.35); }
+    .equip-name { font-weight: 700; color: #f8fafc; font-size: 0.86rem; }
+    .grade-pill {
+      background: rgba(234, 179, 8, 0.16);
+      border: 1px solid rgba(234, 179, 8, 0.35);
+      color: #fde047;
+      font-size: 0.71rem;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 6px;
+    }
+    .equip-hax {
+      font-size: 0.82rem;
+      color: #cbd5e1;
+      line-height: 1.48;
+      margin-top: 5px;
+      padding-top: 5px;
+      border-top: 1px dashed rgba(148, 163, 184, 0.2);
+    }
+    .equip-hax-title { margin-bottom: 2px; }
+    .equip-hax-desc { color: #cbd5e1; }
+    .hax-tag {
+      display: inline-block;
+      background: rgba(236, 72, 153, 0.15);
+      border: 1px solid rgba(236, 72, 153, 0.35);
+      color: #f9a8d4;
+      font-weight: 700;
+      font-size: 0.76rem;
+      padding: 1px 6px;
+      border-radius: 5px;
+    }
+    .muted { color: #94a3b8; font-style: italic; font-size: 0.82rem; }
     .roster-opening-box { margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(148, 163, 184, 0.24); }
     .matchup-line { margin-bottom: 10px; font-size: 0.88rem; color: #fde68a; }
     .opening-title { font-size: 0.84rem; font-weight: 800; color: #f9a8d4; margin-bottom: 6px; }

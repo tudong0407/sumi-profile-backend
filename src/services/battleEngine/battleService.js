@@ -239,7 +239,7 @@ export async function getBattleLogPayload({ battleId, channelId, userId } = {}) 
       battleId: null,
       webLogUrl: `${PUBLIC_BASE_URL}/api/battle/logs/expired/view`,
       title: `${em('su_wiki_scroll')} NHẬT KÝ TRẬN ĐẤU`,
-      description: 'Nhật ký trận đấu này đã quá hạn lưu trữ (tối đa 2 ngày) hoặc không tồn tại. Hãy dùng `/battle` để mở trận đấu mới!',
+      description: 'Nhật ký trận đấu này đã quá hạn lưu trữ (tối đa 6 giờ) hoặc không tồn tại. Hãy dùng `/battle` để mở trận đấu mới!',
       footer: '',
     };
   }

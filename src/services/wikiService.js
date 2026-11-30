@@ -288,7 +288,7 @@ export const WIKI_CATEGORIES = {
               '• **Giới hạn ngày:** PvP `15 trận/ngày` • PvE Tự Do `25 trận/ngày` *(`+10 LT` thắng / `-5 LT` thua)*',
               '• **Quy tắc hiệp:** Tối đa `30 hiệp` *(hồi chiêu `15 giây`)* • Thứ tự: `Lôi Quang Tốc > Final SPD`',
               '• **Công thức HP:** `(Lv × 1.000) + (Final DEF × 5) + Bonus HP`',
-              '• **Hiển thị Log:** Discord hiện các hiệp mốc `1 / 5 / 10 / 15 / 20 & Kết`; bấm **Xem Nhật Ký Trận Đấu** để tua đủ từng hiệp & HP trên web *(lưu `48 giờ`)*.',
+              '• **Hiển thị Log:** Discord hiện các hiệp mốc `1 / 5 / 10 / 15 / 20 & Kết`; bấm **Xem Nhật Ký Trận Đấu** để tua đủ từng hiệp & HP trên web *(lưu `6 giờ`)*.'
             ].join('\n'),
             inline: false,
           },

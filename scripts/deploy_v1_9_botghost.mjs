@@ -350,7 +350,7 @@ function modalAct(gb, id, {
 
 function buildBetCommand() {
   const gb = new V19GraphBuilder();
-  const root = gb.rootSlash('bet', 'Đấu Trường Cá Cược Huyền Vũ (/bet) — Cược Bot 5p/phiên & Đổi Chip -10%', { ephemeral: false });
+  const root = gb.rootSlash('bet', 'Đấu Trường Cá Cược Huyền Vũ (/bet) — Cược Bot 3p/phiên & Đổi Chip -10%', { ephemeral: false });
   gb.errorHandlerWait();
   gb.option('cua', 'string', 'Cửa cược nhanh (A hoặc B)', {
     required: false,
@@ -1036,7 +1036,7 @@ function patchAiPromptV19(text) {
   return String(text || '')
     .replace(/v1\.8/g, 'v1.9')
     + '\n\n[CẬP NHẬT v1.9 MỚI NHẤT]:\n'
-    + '- /bet: Đấu Trường Cá Cược Bot 5 phút/phiên, đổi LT ↔ Chip (vào 1:1, rút phí 2%), cược 50–5.000 Chip (thắng x2 + thưởng chuỗi), Quầy Đổi Chip (-10%) & Thẻ Thiện Cảm Linh Thú (+250đ không trần ngày, 1/ngày).\n'
+    + '- /bet: Đấu Trường Cá Cược Bot 3 phút/phiên, đổi LT ↔ Chip (vào 1:1, rút phí 2%), cược 50–5.000 Chip (thắng x2 + thưởng chuỗi), Quầy Đổi Chip (-10%) & Thẻ Thiện Cảm Linh Thú (+250đ không trần ngày, 1/ngày).\n'
     + '- /dungeon: Bí Cảnh Cổ Mộ 12 tầng (2 lượt/ngày, 1.000–4.000 LT theo Lực Chiến), >2.800 manh mối 90/5/5, cấm hồi máu/hồi sinh/bất tử & khiên x0.5, hạ 3–4 Tinh Anh để chạm trần 4.000 LT.\n'
     + '- /use & /autofarm: Kho dùng vật phẩm tiêu hao (Thẻ Triệu Hồi Độc Nhất, Thẻ Thiện Cảm, đan/thuốc) & Tự trồng lại giống/trứng sau thu hoạch dưới Thẻ Tự Động 24h.\n'
     + '- Cân bằng v1.9: Battle thắng 40–50 LT & người bị đánh thua không mất LT; /doiqua 1.000 EXP → 100 LT; /job +15% làm tròn 10 LT; /nhiemvu 7 NV ngày & 4 HĐ tuần; /dothach -10% đá rỗng & +30% Đá Khắc Ấn; /roll 80 LT (Đồ/Pet) & 90 LT (Linh Vực) kèm Tay Hắc Ám chống spam <3s.';

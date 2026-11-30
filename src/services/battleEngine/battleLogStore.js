@@ -1,6 +1,6 @@
 /**
  * src/services/battleEngine/battleLogStore.js
- * Kho lưu trữ Nhật Ký Trận Đấu tương tác 2 tầng (RAM LRU + Supabase 48 giờ / 2 ngày)
+ * Kho lưu trữ Nhật Ký Trận Đấu tương tác 2 tầng (RAM LRU + Supabase 6 giờ)
  * dùng chung cho Battle 1v1, Tháp Thí Luyện và Chiến Báo Tổ Đội (/linhmach).
  * - Snapshot JSON nhẹ theo từng hiệp (không pre-render toàn bộ hiệp lúc đánh).
  * - Buffer ảnh từng hiệp chỉ render on-demand khi user mở trang Web Logs, giữ trong LRU tối đa 240 frame để an toàn RAM Render 512MB.
@@ -8,7 +8,7 @@
 
 import { supabase } from '../../config/supabase.js';
 
-export const BATTLE_LOG_TTL_MS = 48 * 60 * 60 * 1000; // 48 giờ = 2 ngày
+export const BATTLE_LOG_TTL_MS = 6 * 60 * 60 * 1000; // 6 giờ (trong 6h mở lại tự render on-demand)
 const MAX_RAM_RECORDS = 40;
 const MAX_FRAME_BUFFERS = 60;
 

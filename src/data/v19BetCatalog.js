@@ -1,6 +1,6 @@
 import { em } from '../config/emojiHelper.js';
 
-export const BET_EPOCH_MS = 5 * 60 * 1000;
+export const BET_EPOCH_MS = 3 * 60 * 1000;
 export const BET_MIN_WAGER = 50;
 export const BET_MAX_WAGER = 5000;
 export const BET_CASHOUT_FEE_RATE = 0.02;
