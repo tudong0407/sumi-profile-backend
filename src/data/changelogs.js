@@ -35,7 +35,7 @@ export const V19_CHANGELOG = {
         {
           heading: `${em('bet_chip', em('su_coin'))} 1. Đấu Trường Cá Cược Huyền Vũ (/bet)`,
           bullets: [
-            '**Phiên Đấu Bot Tự Động Mỗi 3 Phút (+30s Công Bố Kết Quả):** Đổi **LT ↔ Chip** *(vào 1:1, rút phí 2%)* rồi đặt cược `50–5.000 Chip` vào **Cửa A** hoặc **Cửa B** *(100% kèo cân sức)*. Thắng nhận **x2 Chip** kèm **Thưởng Chuỗi Thắng** *(tối đa +25%)*!',
+            '**Phiên Đấu Bot Tự Động Mỗi 3 Phút (+30s Công Bố Kết Quả):** Đổi **LT ↔ Chip** *(vào 1:1, rút thuế 5%)* rồi đặt cược `50–5.000 Chip` vào **Cửa A** hoặc **Cửa B** *(100% kèo cân sức • giới hạn nhận tối đa `5.000 Chip`/ngày)*. Thắng nhận **x2 Chip** kèm **Thưởng Chuỗi Thắng** *(tối đa +25%)*!',
             '**Quầy Đổi Chip (-10%) & Thẻ Thiện Cảm:** Dùng Chip đổi **Tinh Thạch Nâng Sao**, **Đá Khắc Ấn**, **Vé Gacha**, **Thức Ăn Khám Phá** & **Thẻ Reset Tháp** rẻ hơn **10%** so với Shop LT, cùng **`Thẻ Thiện Cảm Linh Thú`** (`+250đ` không trần ngày, tối đa `1 thẻ/ngày`)!',
           ],
         },

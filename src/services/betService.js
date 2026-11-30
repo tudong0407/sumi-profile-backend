@@ -6,6 +6,7 @@ import {
   BET_MIN_WAGER,
   BET_MAX_WAGER,
   BET_CASHOUT_FEE_RATE,
+  BET_DAILY_WIN_CHIP_CAP,
   BET_PAYOUT_MULTIPLIER,
   BET_BOT_FIGHTERS,
   BET_SHOP_ITEMS,
@@ -651,6 +652,7 @@ function getIsoWeekKey() {
 async function getUserRow(userId) {
   const uid = String(userId);
   const wk = getIsoWeekKey();
+  const today = getTodayKey();
   if (_memStore) {
     const row = _memStore.users.get(uid) || {
       user_id: uid,
@@ -659,26 +661,43 @@ async function getUserRow(userId) {
       bet_win_streak: 0,
       bet_weekly_profit: 0,
       bet_weekly_key: wk,
+      bet_daily_won_chips: 0,
+      bet_daily_won_date: today,
     };
     if (row.bet_weekly_key !== wk) {
       row.bet_weekly_profit = 0;
       row.bet_weekly_key = wk;
     }
+    if (row.bet_daily_won_date !== today) {
+      row.bet_daily_won_chips = 0;
+      row.bet_daily_won_date = today;
+    }
     return row;
   }
   const { data, error } = await supabase
     .from('users')
-    .select('user_id, linh_thach, bet_chips, bet_win_streak, bet_weekly_profit, bet_weekly_key')
+    .select('user_id, linh_thach, bet_chips, bet_win_streak, bet_weekly_profit, bet_weekly_key, bet_daily_won_chips, bet_daily_won_date')
     .eq('user_id', uid)
     .maybeSingle();
   if (error) throw error;
   if (!data) {
-    return { user_id: uid, linh_thach: 0, bet_chips: 0, bet_win_streak: 0, bet_weekly_profit: 0, bet_weekly_key: wk };
+    return { user_id: uid, linh_thach: 0, bet_chips: 0, bet_win_streak: 0, bet_weekly_profit: 0, bet_weekly_key: wk, bet_daily_won_chips: 0, bet_daily_won_date: today };
   }
+  const resetPatch = {};
   if (data.bet_weekly_key !== wk) {
     data.bet_weekly_profit = 0;
     data.bet_weekly_key = wk;
-    await supabase.from('users').update({ bet_weekly_profit: 0, bet_weekly_key: wk }).eq('user_id', uid);
+    resetPatch.bet_weekly_profit = 0;
+    resetPatch.bet_weekly_key = wk;
+  }
+  if (data.bet_daily_won_date !== today) {
+    data.bet_daily_won_chips = 0;
+    data.bet_daily_won_date = today;
+    resetPatch.bet_daily_won_chips = 0;
+    resetPatch.bet_daily_won_date = today;
+  }
+  if (Object.keys(resetPatch).length > 0) {
+    await supabase.from('users').update(resetPatch).eq('user_id', uid);
   }
   return data;
 }
@@ -698,6 +717,7 @@ async function updateUserRow(userId, patch) {
 
 async function fetchUserAndWagers(uid, currentEpoch, settleCurrent = false) {
   const wk = getIsoWeekKey();
+  const today = getTodayKey();
   const maxSettleRound = settleCurrent ? currentEpoch : currentEpoch - 1;
   if (_memStore) {
     const user = await getUserRow(uid);
@@ -708,7 +728,7 @@ async function fetchUserAndWagers(uid, currentEpoch, settleCurrent = false) {
   const [{ data: uData, error: uErr }, { data: wRows }] = await Promise.all([
     supabase
       .from('users')
-      .select('user_id, linh_thach, bet_chips, bet_win_streak, bet_weekly_profit, bet_weekly_key')
+      .select('user_id, linh_thach, bet_chips, bet_win_streak, bet_weekly_profit, bet_weekly_key, bet_daily_won_chips, bet_daily_won_date')
       .eq('user_id', uid)
       .maybeSingle(),
     supabase
@@ -721,13 +741,22 @@ async function fetchUserAndWagers(uid, currentEpoch, settleCurrent = false) {
   if (uErr) throw uErr;
   const user = uData
     ? { ...uData }
-    : { user_id: uid, linh_thach: 0, bet_chips: 0, bet_win_streak: 0, bet_weekly_profit: 0, bet_weekly_key: wk };
+    : { user_id: uid, linh_thach: 0, bet_chips: 0, bet_win_streak: 0, bet_weekly_profit: 0, bet_weekly_key: wk, bet_daily_won_chips: 0, bet_daily_won_date: today };
+  const resetPatch = {};
   if (user.bet_weekly_key !== wk) {
     user.bet_weekly_profit = 0;
     user.bet_weekly_key = wk;
-    if (uData) {
-      supabase.from('users').update({ bet_weekly_profit: 0, bet_weekly_key: wk }).eq('user_id', uid).then(() => {}).catch(() => {});
-    }
+    resetPatch.bet_weekly_profit = 0;
+    resetPatch.bet_weekly_key = wk;
+  }
+  if (user.bet_daily_won_date !== today) {
+    user.bet_daily_won_chips = 0;
+    user.bet_daily_won_date = today;
+    resetPatch.bet_daily_won_chips = 0;
+    resetPatch.bet_daily_won_date = today;
+  }
+  if (uData && Object.keys(resetPatch).length > 0) {
+    supabase.from('users').update(resetPatch).eq('user_id', uid).then(() => {}).catch(() => {});
   }
   const allRows = wRows || [];
   const pending = allRows.filter((w) => w.status === 'open' && Number(w.round_id) <= maxSettleRound);
@@ -738,9 +767,11 @@ async function fetchUserAndWagers(uid, currentEpoch, settleCurrent = false) {
 async function settlePreloadedWagers(uid, user, pending) {
   if (!pending || pending.length === 0) return { user, settledLogs: [] };
   const wk = getIsoWeekKey();
+  const today = getTodayKey();
   let chips = Number(user.bet_chips || 0);
   let streak = Number(user.bet_win_streak || 0);
   let weeklyProfit = Number(user.bet_weekly_profit || 0);
+  let dailyWonChips = user.bet_daily_won_date === today ? Number(user.bet_daily_won_chips || 0) : 0;
   const settledLogs = [];
 
   if (_memStore) {
@@ -751,9 +782,14 @@ async function settlePreloadedWagers(uid, user, pending) {
       if (won) {
         streak += 1;
         const streakBonusRate = streak >= 3 ? Math.min(0.25, (streak - 2) * 0.05) : 0;
-        payout = Math.round(w.amount * BET_PAYOUT_MULTIPLIER * (1 + streakBonusRate));
+        const rawPayout = Math.round(w.amount * BET_PAYOUT_MULTIPLIER * (1 + streakBonusRate));
+        const rawProfit = Math.max(0, rawPayout - w.amount);
+        const capLeft = Math.max(0, BET_DAILY_WIN_CHIP_CAP - dailyWonChips);
+        const allowedProfit = Math.min(rawProfit, capLeft);
+        payout = w.amount + allowedProfit;
+        dailyWonChips += allowedProfit;
         chips += payout;
-        weeklyProfit += payout - w.amount;
+        weeklyProfit += allowedProfit;
       } else {
         streak = 0;
         weeklyProfit -= w.amount;
@@ -762,7 +798,14 @@ async function settlePreloadedWagers(uid, user, pending) {
       w.payout = payout;
       settledLogs.push({ epoch: w.round_id, side: w.side, winnerSide: match.winnerSide, amount: w.amount, won, payout });
     }
-    const nextUser = await updateUserRow(uid, { bet_chips: chips, bet_win_streak: streak, bet_weekly_profit: weeklyProfit, bet_weekly_key: wk });
+    const nextUser = await updateUserRow(uid, {
+      bet_chips: chips,
+      bet_win_streak: streak,
+      bet_weekly_profit: weeklyProfit,
+      bet_weekly_key: wk,
+      bet_daily_won_chips: dailyWonChips,
+      bet_daily_won_date: today,
+    });
     return { user: nextUser, settledLogs };
   }
 
@@ -770,10 +813,15 @@ async function settlePreloadedWagers(uid, user, pending) {
     const resolved = await resolveBetBattle(w.round_id);
     const won = w.side === resolved.winnerSide;
     let payout = 0;
+    let allowedProfit = 0;
     if (won) {
       const nextStreak = streak + 1;
       const streakBonusRate = nextStreak >= 3 ? Math.min(0.25, (nextStreak - 2) * 0.05) : 0;
-      payout = Math.round(w.amount * BET_PAYOUT_MULTIPLIER * (1 + streakBonusRate));
+      const rawPayout = Math.round(w.amount * BET_PAYOUT_MULTIPLIER * (1 + streakBonusRate));
+      const rawProfit = Math.max(0, rawPayout - w.amount);
+      const capLeft = Math.max(0, BET_DAILY_WIN_CHIP_CAP - dailyWonChips);
+      allowedProfit = Math.min(rawProfit, capLeft);
+      payout = w.amount + allowedProfit;
     }
     const { data: claimed, error: updErr } = await supabase
       .from('bet_wagers')
@@ -786,8 +834,9 @@ async function settlePreloadedWagers(uid, user, pending) {
     }
     if (won) {
       streak += 1;
+      dailyWonChips += allowedProfit;
       chips += payout;
-      weeklyProfit += payout - w.amount;
+      weeklyProfit += allowedProfit;
     } else {
       streak = 0;
       weeklyProfit -= w.amount;
@@ -797,7 +846,14 @@ async function settlePreloadedWagers(uid, user, pending) {
   if (settledLogs.length === 0) {
     return { user, settledLogs: [] };
   }
-  const nextPatch = { bet_chips: chips, bet_win_streak: streak, bet_weekly_profit: weeklyProfit, bet_weekly_key: wk };
+  const nextPatch = {
+    bet_chips: chips,
+    bet_win_streak: streak,
+    bet_weekly_profit: weeklyProfit,
+    bet_weekly_key: wk,
+    bet_daily_won_chips: dailyWonChips,
+    bet_daily_won_date: today,
+  };
   const { error: uUpdErr } = await supabase.from('users').update(nextPatch).eq('user_id', uid);
   if (uUpdErr) throw uUpdErr;
   return { user: { ...user, ...nextPatch }, settledLogs };
@@ -871,9 +927,11 @@ export async function getBetHub(userId, actionNote = '', preloaded = null) {
     ? `${uiEm('ui_check')} **Cược hiện tại:** Cửa **${currentWager.side}** • \`${currentWager.amount.toLocaleString('vi-VN')}\` ${chipEm}${phase === 'fighting' ? ` *(đợi \`${remainingSec}s\` sang phiên #${epoch + 1})*` : ''}`
     : `${uiEm('ui_sparkle')} ${phase === 'fighting' ? `Phiên #${epoch} đã công bố kết quả — đợi \`${remainingSec}s\` để sang phiên #${epoch + 1}.` : `Soi kỹ trang bị bên dưới và chọn **Cửa A** hoặc **Cửa B** cho phiên #${epoch}.`}`;
 
+  const dailyWonChips = user.bet_daily_won_date === getTodayKey() ? Number(user.bet_daily_won_chips || 0) : 0;
   const topText =
     `## ${chipEm} Đấu Trường Cá Cược Huyền Vũ — Phiên #${epoch}\n` +
     `• **Số dư:** \`${Number(user.linh_thach || 0).toLocaleString('vi-VN')}\` LT • \`${Number(user.bet_chips || 0).toLocaleString('vi-VN')}\` ${chipEm} *(Chuỗi thắng: ${Number(user.bet_win_streak || 0)})*\n` +
+    `• **Nhận hôm nay:** \`${dailyWonChips.toLocaleString('vi-VN')}/${BET_DAILY_WIN_CHIP_CAP.toLocaleString('vi-VN')}\` ${chipEm} • **Thuế rút:** \`${Math.round(BET_CASHOUT_FEE_RATE * 100)}%\`\n` +
     `• **Trạng thái:** \`${mm}:${ss}\` • ${phase === 'fighting' ? `**Đã công bố kết quả • Đợi ${remainingSec}s sang phiên mới**` : '**Đang mở cược**'} • **${match.modeLabel}**`;
 
   const prevEpoch = Math.max(1, epoch - 1);
@@ -986,7 +1044,7 @@ export async function convertBetChips(userId, direction, rawAmount) {
     const nextChips = chips - amount;
     await updateUserRow(uid, { linh_thach: nextLt, bet_chips: nextChips });
     const nextUser = { ...user, linh_thach: nextLt, bet_chips: nextChips };
-    const note = `${uiEm('ui_check')} **Rút Chip thành công:** \`-${amount.toLocaleString('vi-VN')}\` ${chipEm} → \`+${ltGain.toLocaleString('vi-VN')}\` LT *(phí 2%: ${fee.toLocaleString('vi-VN')})*.`;
+    const note = `${uiEm('ui_check')} **Rút Chip thành công:** \`-${amount.toLocaleString('vi-VN')}\` ${chipEm} → \`+${ltGain.toLocaleString('vi-VN')}\` LT *(thuế ${Math.round(BET_CASHOUT_FEE_RATE * 100)}%: ${fee.toLocaleString('vi-VN')})*.`;
     const hub = await getBetHub(uid, note, { user: nextUser, currentWager: fetched.currentWager, settledLogs, epochInfo });
     return {
       ...hub,
@@ -1037,7 +1095,15 @@ export async function placeBetWager(userId, side, rawAmount) {
   }
 
   const chips = Number(user.bet_chips || 0);
+  const dailyWonChips = user.bet_daily_won_date === getTodayKey() ? Number(user.bet_daily_won_chips || 0) : 0;
   const chipEm = em('bet_chip', em('su_coin'));
+
+  if (dailyWonChips >= BET_DAILY_WIN_CHIP_CAP) {
+    return betErrorPayload(
+      'Đạt giới hạn nhận Chip hôm nay',
+      `Bạn đã nhận đủ \`${BET_DAILY_WIN_CHIP_CAP.toLocaleString('vi-VN')}/${BET_DAILY_WIN_CHIP_CAP.toLocaleString('vi-VN')}\` ${chipEm} thắng trong ngày! Vui lòng quay lại sau \`00:00 UTC+7\` hoặc đổi thưởng tại **Quầy Đổi Chip**.`,
+    );
+  }
 
   if (chips < amount) {
     return betErrorPayload('Không đủ Chip', `Bạn chỉ có \`${chips.toLocaleString('vi-VN')}\` ${chipEm}. Hãy quy đổi LT → Chip trước!`);

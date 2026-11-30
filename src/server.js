@@ -3371,7 +3371,7 @@ function slimBetHttpPayload(payload) {
   return slim;
 }
 
-const BET_FEATURE_ENABLED = String(process.env.BET_FEATURE_ENABLED || '').toLowerCase() === 'true';
+const BET_FEATURE_ENABLED = String(process.env.BET_FEATURE_ENABLED ?? 'true').toLowerCase() !== 'false';
 
 function respondBetPaused(res) {
   const msg = 'Đấu Trường Cá Cược Huyền Vũ (`/bet`) hiện đang **tạm tắt bảo trì**. Các tính năng khác vẫn hoạt động bình thường!';

@@ -5,7 +5,8 @@ export const BET_RESULT_COOLDOWN_SECONDS = 30;
 export const BET_EPOCH_MS = (BET_BETTING_SECONDS + BET_RESULT_COOLDOWN_SECONDS) * 1000;
 export const BET_MIN_WAGER = 50;
 export const BET_MAX_WAGER = 5000;
-export const BET_CASHOUT_FEE_RATE = 0.02;
+export const BET_CASHOUT_FEE_RATE = 0.05;
+export const BET_DAILY_WIN_CHIP_CAP = 5000;
 export const BET_PAYOUT_MULTIPLIER = 2;
 
 export const BET_BOT_FIGHTERS = [

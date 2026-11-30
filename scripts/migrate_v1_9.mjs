@@ -24,6 +24,8 @@ export function buildV19DdlStatements() {
       ADD COLUMN IF NOT EXISTS bet_win_streak INTEGER NOT NULL DEFAULT 0,
       ADD COLUMN IF NOT EXISTS bet_weekly_profit INTEGER NOT NULL DEFAULT 0,
       ADD COLUMN IF NOT EXISTS bet_weekly_key TEXT,
+      ADD COLUMN IF NOT EXISTS bet_daily_won_chips INTEGER NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS bet_daily_won_date TEXT,
       ADD COLUMN IF NOT EXISTS autofarm_enabled BOOLEAN NOT NULL DEFAULT FALSE,
       ADD COLUMN IF NOT EXISTS autofarm_seed_id TEXT,
       ADD COLUMN IF NOT EXISTS autofarm_egg_id TEXT;`,

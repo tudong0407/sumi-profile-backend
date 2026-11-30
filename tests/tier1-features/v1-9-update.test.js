@@ -121,8 +121,8 @@ test('Ver 1.9 /bet flow: convert, wager, shop -10% & pet_bond_card 1/day cap', a
 
   const cashout = await convertBetChips('u1', 'chip_to_lt', 1000);
   assert.equal(cashout.success, true);
-  assert.equal(cashout.fee, 20);
-  assert.equal(cashout.ltGain, 980);
+  assert.equal(cashout.fee, 50);
+  assert.equal(cashout.ltGain, 950);
 
   __resetBetTestStore(null);
 });
@@ -321,13 +321,37 @@ test('Ver 1.9.4 /bet Modals, 1.0x card render & spoiler-free Pre-Battle Web HAX 
   assert.equal(html.includes('renderAllUrl'), false, 'Pre-Battle HTML must NOT contain renderAllUrl');
   assert.equal(html.includes('Khai Trận HAX'), false, 'Pre-Battle HTML must NOT leak opening battle events');
 
-  const { BET_EPOCH_MS, BET_RESULT_COOLDOWN_SECONDS } = await import('../../src/data/v19BetCatalog.js');
-  const { BET_LOCK_SECONDS } = await import('../../src/services/betService.js');
+  const { BET_EPOCH_MS, BET_RESULT_COOLDOWN_SECONDS, BET_CASHOUT_FEE_RATE, BET_DAILY_WIN_CHIP_CAP } = await import('../../src/data/v19BetCatalog.js');
+  const { BET_LOCK_SECONDS, convertBetChips, placeBetWager, getBetHub, __resetBetTestStore } = await import('../../src/services/betService.js');
   const { BATTLE_LOG_TTL_MS } = await import('../../src/services/battleEngine/battleLogStore.js');
   assert.equal(BET_EPOCH_MS, 210 * 1000, '/bet cycle must be 3m betting + 30s cooldown = 210s');
   assert.equal(BET_RESULT_COOLDOWN_SECONDS, 30, '/bet result cooldown must be 30s');
   assert.equal(BET_LOCK_SECONDS, 30, 'BET_LOCK_SECONDS must be 30s');
+  assert.equal(BET_CASHOUT_FEE_RATE, 0.05, 'Chip -> LT tax must be 5%');
+  assert.equal(BET_DAILY_WIN_CHIP_CAP, 5000, 'Daily bet win chip cap must be 5000');
   assert.equal(BATTLE_LOG_TTL_MS, 6 * 60 * 60 * 1000, 'Web battle log TTL must be 6 hours');
+
+  // Test 5% cashout tax & 5,000/day win chip cap
+  const baseNow = Math.floor(1796000000000 / BET_EPOCH_MS) * BET_EPOCH_MS + 30000;
+  const todayVn = new Date(baseNow + 7 * 3600 * 1000).toISOString().slice(0, 10);
+  __resetBetTestStore({
+    users: {
+      u_tax: { user_id: 'u_tax', linh_thach: 0, bet_chips: 2000, bet_win_streak: 0, bet_weekly_profit: 0, bet_daily_won_chips: 4500, bet_daily_won_date: todayVn },
+      u_cap: { user_id: 'u_cap', linh_thach: 0, bet_chips: 2000, bet_win_streak: 0, bet_weekly_profit: 0, bet_daily_won_chips: 5000, bet_daily_won_date: todayVn },
+    },
+    nowMs: baseNow,
+  });
+  const cashRes = await convertBetChips('u_tax', 'chip_to_lt', 1000);
+  assert.equal(cashRes.success, true);
+  assert.equal(cashRes.fee, 50);
+  assert.equal(cashRes.ltGain, 950);
+  assert.equal(cashRes.bet_chips, 1000);
+
+  const capBlocked = await placeBetWager('u_cap', 'A', 500);
+  assert.equal(capBlocked.success, false, 'Must block betting when daily win cap 5000/5000 reached');
+  const capHub = await getBetHub('u_tax');
+  assert.ok(capHub.top_text.includes('4.500/5.000') && capHub.top_text.includes('5%'));
+  __resetBetTestStore(null);
   for (const cls of ['.equip-row', '.dom-sub', '.slot-pill', '.grade-pill', '.dom-sub-desc']) {
     assert.ok(html.includes(cls), `Pre-Battle HTML must include CSS ${cls}`);
   }
