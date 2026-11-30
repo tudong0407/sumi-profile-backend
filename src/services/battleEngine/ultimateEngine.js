@@ -39,14 +39,23 @@ export function createUltimateState(ultimateDef = null, isEvolved = false) {
     crits: 0,
     dodges: 0,
     burnTicksApplied: 0,
+    poisonTicksApplied: 0,
     reviveTriggered: false,
     healsPctAccum: 0,
     healEvents: 0,
     cleanses: 0,
     turnsLived: 0,
     shieldTurns: 0,
+    shieldAbsorbed: 0,
+    shieldEvents: 0,
     firstStrikes: 0,
     stunsApplied: 0,
+    hitsLanded: 0,
+    hitsOnBuffed: 0,
+    countersTriggered: 0,
+    debuffsApplied: 0,
+    enemyShieldBroken: false,
+    ownShieldBroken: false,
   };
 }
 
@@ -56,14 +65,23 @@ function resetAccumulators(u) {
   u.crits = 0;
   u.dodges = 0;
   u.burnTicksApplied = 0;
+  u.poisonTicksApplied = 0;
   u.reviveTriggered = false;
   u.healsPctAccum = 0;
   u.healEvents = 0;
   u.cleanses = 0;
   u.turnsLived = 0;
   u.shieldTurns = 0;
+  u.shieldAbsorbed = 0;
+  u.shieldEvents = 0;
   u.firstStrikes = 0;
   u.stunsApplied = 0;
+  u.hitsLanded = 0;
+  u.hitsOnBuffed = 0;
+  u.countersTriggered = 0;
+  u.debuffsApplied = 0;
+  u.enemyShieldBroken = false;
+  u.ownShieldBroken = false;
 }
 
 export function tickUltimateTurn(combatant, turnNumber = 1) {
@@ -83,8 +101,12 @@ export function recordUltimateCombatMetrics(actor, target, metrics = {}) {
   const tu = target?.state?.ultimate;
   if (au && au.active) {
     if (metrics.damageDealt > 0) au.dmgDealt += Number(metrics.damageDealt);
+    if (metrics.damageDealt > 0 || metrics.hitLanded) au.hitsLanded += 1;
+    if (metrics.hitOnBuffed) au.hitsOnBuffed += 1;
     if (metrics.isCrit) au.crits += 1;
     if (metrics.burnApplied) au.burnTicksApplied += 1;
+    if (metrics.poisonApplied) au.poisonTicksApplied += Number(metrics.poisonApplied === true ? 1 : metrics.poisonApplied);
+    if (metrics.debuffApplied) au.debuffsApplied += Number(metrics.debuffApplied === true ? 1 : metrics.debuffApplied);
     if (metrics.stunApplied) au.stunsApplied += 1;
     if (metrics.healPct > 0 || metrics.healed) {
       au.healsPctAccum += Number(metrics.healPct || 0);
@@ -92,10 +114,15 @@ export function recordUltimateCombatMetrics(actor, target, metrics = {}) {
     }
     if (metrics.cleanses > 0) au.cleanses += Number(metrics.cleanses);
     if (metrics.firstStrike) au.firstStrikes += 1;
+    if (metrics.counterTriggered) au.countersTriggered += 1;
+    if (metrics.enemyShieldBroken) au.enemyShieldBroken = true;
   }
   if (tu && tu.active) {
     if (metrics.damageDealt > 0) tu.dmgTaken += Number(metrics.damageDealt);
-    if (metrics.dodgedByTarget) tu.dodges += 1;
+    if (metrics.shieldAbsorbed > 0) tu.shieldAbsorbed += Number(metrics.shieldAbsorbed);
+    if (metrics.ownShieldBroken) tu.ownShieldBroken = true;
+    if (metrics.dodgedByTarget || metrics.missedByActor || metrics.controlResisted) tu.dodges += 1;
+    if (metrics.targetCounterTriggered) tu.countersTriggered += 1;
     if (metrics.reviveTriggered) tu.reviveTriggered = true;
   }
 }
@@ -131,6 +158,51 @@ export function isUltimateReadyToFire(actor, target) {
         || u.healsPctAccum >= Number(tr.healPctMaxHp || 0.8);
     case 'firstStrikesOrStuns':
       return (u.stunsApplied + u.firstStrikes) >= Number(tr.count || 2);
+    case 'poisonStacksOrShieldAbsorb':
+      return (u.poisonTicksApplied || 0) >= Number(tr.stacks || 4)
+        || (u.shieldAbsorbed || 0) >= maxHp * Number(tr.shieldAbsorbPct || 1.2);
+    case 'hitsOrCounters':
+      return (u.hitsLanded || 0) >= Number(tr.hits || 5)
+        || (u.countersTriggered || 0) >= Number(tr.counters || 3);
+    case 'burnStacksOrDmg':
+      return (u.burnTicksApplied || 0) >= Number(tr.stacks || 5)
+        || (u.dmgDealt || 0) >= maxHp * Number(tr.pctMaxHp || 2.1);
+    case 'hitsOnBuffedOrShielded':
+      return (u.hitsOnBuffed || 0) >= Number(tr.count || 4);
+    case 'critsOrDefShred':
+      return (u.crits || 0) >= Number(tr.crits || 4)
+        || Number(target.state?.defDebuffTotalPct || target.state?.defDebuffPct || 0) >= Number(tr.defShredPct || 0.24);
+    case 'countersOrDmg':
+      return (u.countersTriggered || 0) >= Number(tr.counters || 3)
+        || ((u.dmgDealt || 0) + (u.dmgTaken || 0)) >= maxHp * Number(tr.pctMaxHp || 1.9);
+    case 'debuffsOrDmgTaken':
+      return (u.debuffsApplied || 0) >= Number(tr.count || 4)
+        || (u.dmgTaken || 0) >= maxHp * Number(tr.pctMaxHp || 1.6);
+    case 'shieldsOrCleanses':
+      return (u.shieldEvents || 0) >= Number(tr.shields || 4)
+        || (u.cleanses || 0) >= Number(tr.cleanses || 2);
+    case 'healsOrShields':
+      return ((u.healEvents || 0) + (u.shieldEvents || 0)) >= Number(tr.count || 4);
+    case 'debuffsOrHealPct':
+      return (u.debuffsApplied || 0) >= Number(tr.count || 4)
+        || (u.healsPctAccum || 0) >= Number(tr.pctMaxHp || 0.6);
+    case 'debuffsOrLowEnemyHp':
+      return (u.debuffsApplied || 0) >= Number(tr.count || 4)
+        || (target.currentHp / targetMaxHp) <= Number(tr.enemyHpLt ?? 0.45);
+    case 'shieldBreakOrDmg':
+      return Boolean(u.enemyShieldBroken)
+        || (u.dmgDealt || 0) >= maxHp * Number(tr.pctMaxHp || 1.9);
+    case 'shieldTurnsOrDmg':
+      return (u.shieldTurns || 0) >= Number(tr.turns || 4)
+        || (u.dmgDealt || 0) >= maxHp * Number(tr.pctMaxHp || 1.75);
+    case 'shieldsOrDmgTaken':
+      return (u.shieldEvents || 0) >= Number(tr.shields || 4)
+        || (u.dmgTaken || 0) >= maxHp * Number(tr.pctMaxHp || 1.65);
+    case 'healsOrDodges':
+      return ((u.healEvents || 0) + (u.dodges || 0)) >= Number(tr.count || 4);
+    case 'dmgTakenOrOwnShieldBreak':
+      return (u.dmgTaken || 0) >= maxHp * Number(tr.pctMaxHp || 1.6)
+        || Boolean(u.ownShieldBroken);
     default:
       return u.dmgDealt >= maxHp * 1.5;
   }

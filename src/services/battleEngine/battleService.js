@@ -1143,6 +1143,8 @@ function executeHit({
   if (attackPhase.isMiss) {
     if (attackPhase.isDodged) {
       recordUltimateCombatMetrics(actor, target, { dodgedByTarget: true });
+    } else {
+      recordUltimateCombatMetrics(actor, target, { missedByActor: true });
     }
   } else {
     const damageRecv = triggerDamageReceived(target, attackPhase.damage, actor, rng, {
@@ -1162,6 +1164,15 @@ function executeHit({
 
     let dmgToApply = damageRecv.finalDamage;
     const hadShield = target.shield || 0;
+    const targetHadShieldOrBuff = hadShield > 0
+      || (target.state?.damageReductionTurns || 0) > 0
+      || Boolean(target.state?.ultAtkBuff)
+      || Boolean(target.state?.ultDefBuff)
+      || Boolean(target.state?.ultSpdBuff)
+      || (target.state?.ultDodgeBuffTurns || 0) > 0
+      || (target.state?.ultTrueDmgResistTurns || 0) > 0
+      || (target.state?.ultShieldReflectTurns || 0) > 0
+      || Boolean(target.domainRuntime?.own?.active);
 
     if (hadShield > 0) {
       const piercePct = Math.min(1, Math.max(0, Number(attackPhase.shieldPiercePct) || 0));
@@ -1210,6 +1221,10 @@ function executeHit({
     recordUltimateCombatMetrics(actor, target, {
       damageDealt: actualDamageDealt + absorbedByShield,
       isCrit: attackPhase.isCrit,
+      shieldAbsorbed: absorbedByShield,
+      enemyShieldBroken: absorbedByShield > 0 && target.shield === 0,
+      ownShieldBroken: absorbedByShield > 0 && target.shield === 0,
+      hitOnBuffed: targetHadShieldOrBuff,
     });
 
     if (attackPhase.lifestealPct > 0 && actualDamageDealt > 0 && actor.currentHp > 0 && !selfHit) {
@@ -1484,6 +1499,7 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
 
       // Phản công tức thì nếu Thái Âm Ngọc Thỏ hoặc Thiên Cơ Ngọc Hồ / Chiến Hồn né đòn thành công
       if (!isSelfHit && mainRes.attackPhase.triggerCounter && actualTarget.currentHp > 0 && actor.currentHp > 0) {
+        recordUltimateCombatMetrics(actor, actualTarget, { targetCounterTriggered: true });
         const counterElem = getElementalAdvantage(actualTarget.element, actor.element);
         const ratio = mainRes.attackPhase.counterAtkRatio || 0.80;
         const pierce = mainRes.attackPhase.counterDefPierce || 0;

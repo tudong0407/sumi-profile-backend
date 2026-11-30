@@ -1931,11 +1931,7 @@ export const V17_PET_EVOLUTIONS = {
       "name": "Vạn Tượng Quy Khư",
       "difficulty": "extreme",
       "cooldownTurns": 6,
-      "trigger": {
-        "kind": "critsOrDmgDealt",
-        "crits": 4,
-        "pctMaxHp": 2.35
-      },
+      "trigger": {"kind":"hitsOrCounters","hits":5,"counters":3},
       "effect": {"stealAtkDefPct":0.2,"trueMaxHpDmgPct":0.32},
       "desc": "Vạn Tượng Quy Khư (Cực Khó): Đánh 5 đòn hoặc kích phản đòn 3 lần → Đánh cắp 20% ATK/DEF địch 2 hiệp + bùng nổ 32% MaxHP ST Hỗn Độn chuẩn (CD 6)."
     }
@@ -1958,10 +1954,7 @@ export const V17_PET_EVOLUTIONS = {
       "name": "Cửu Nhật Phần Thương Khung",
       "difficulty": "hard",
       "cooldownTurns": 5,
-      "trigger": {
-        "kind": "burnStacksOrRevive",
-        "stacks": 4
-      },
+      "trigger": {"kind":"burnStacksOrDmg","stacks":5,"pctMaxHp":2.1},
       "effect": {"atkDmgPct":2.3,"shieldPierce":0.7,"healReductionPct":1,"healReductionTurns":2},
       "desc": "Cửu Nhật Phần Thương Khung (Khó): Tích 5 tầng Thiêu Đốt hoặc gây 210% MaxHP ST → Triệu hồi 9 mặt trời giáng 230% ATK xuyên 70% Khiên + cấm Hồi Máu 2 hiệp (CD 5)."
     }
@@ -1984,11 +1977,7 @@ export const V17_PET_EVOLUTIONS = {
       "name": "Chúc Long Phá Trú Dạ",
       "difficulty": "hard",
       "cooldownTurns": 5,
-      "trigger": {
-        "kind": "dmgOrLowEnemyHp",
-        "pctMaxHp": 1.95,
-        "enemyHpLt": 0.45
-      },
+      "trigger": {"kind":"hitsOnBuffedOrShielded","count":4},
       "effect": {"destroyEnemyShield":true,"atkDmgPct":2.1,"burnPct":0.08,"burnTurns":2,"burnIgnoresShield":true},
       "desc": "Chúc Long Phá Trú Dạ (Khó): Đánh trúng 4 lần vào mục tiêu có buff/khiên → Phá hủy 100% Khiên + gây 210% ATK + Thiêu Đốt chuẩn 8% MaxHP/hiệp trong 2 hiệp (CD 5)."
     }
@@ -2010,12 +1999,8 @@ export const V17_PET_EVOLUTIONS = {
       "id": "ult_bach_de_tru_tien_ung",
       "name": "Thiên Hình Vạn Nhận Trảm",
       "difficulty": "extreme",
-      "cooldownTurns": 6,
-      "trigger": {
-        "kind": "critsOrDmgDealt",
-        "crits": 4,
-        "pctMaxHp": 2.35
-      },
+      "cooldownTurns": 5,
+      "trigger": {"kind":"critsOrDefShred","crits":4,"defShredPct":0.24},
       "effect": {"atkDmgPct":2.4,"defPierce":1,"shieldPierce":1,"bleedPct":0.07,"bleedTurns":2},
       "desc": "Thiên Hình Vạn Nhận Trảm (Cực Khó): Tích 4 Bạo Kích hoặc cắt đủ 24% DEF địch → Chém liên kích 240% ATK xuyên 100% DEF & Khiên + gây Chảy Máu 7% MaxHP (CD 5)."
     }
@@ -2038,10 +2023,7 @@ export const V17_PET_EVOLUTIONS = {
       "name": "Thái Bạch Kiếm Vực Phá",
       "difficulty": "hard",
       "cooldownTurns": 5,
-      "trigger": {
-        "kind": "dmgDealtAndTaken",
-        "pctMaxHp": 1.9
-      },
+      "trigger": {"kind":"countersOrDmg","counters":3,"pctMaxHp":1.9},
       "effect": {"atkDmgPct":2.15,"shieldPierce":1,"dmgRedPct":0.35,"dmgRedTurns":2},
       "desc": "Thái Bạch Kiếm Vực Phá (Khó): Phản đòn 3 lần hoặc tích 190% MaxHP ST → Bùng phát bão kiếm 215% ATK bỏ qua Khiên + nhận Bất Bại Giảm 35% ST 2 hiệp (CD 5)."
     }
@@ -2064,10 +2046,7 @@ export const V17_PET_EVOLUTIONS = {
       "name": "Tuyệt Đối Linh Độ Vũ",
       "difficulty": "hard",
       "cooldownTurns": 5,
-      "trigger": {
-        "kind": "dmgTaken",
-        "pctMaxHp": 1.6
-      },
+      "trigger": {"kind":"debuffsOrDmgTaken","count":4,"pctMaxHp":1.6},
       "effect": {"freezeTurns":1,"trueMaxHpDmgPct":0.26,"cleanseAll":true},
       "desc": "Tuyệt Đối Linh Độ Vũ (Khó): Tích 4 lần làm chậm/đóng băng hoặc chịu 160% MaxHP ST → Đóng Băng 1 hiệp + ST chuẩn 26% MaxHP + thanh tẩy toàn bộ Thiêu Đốt/Độc (CD 5)."
     }
@@ -2090,11 +2069,7 @@ export const V17_PET_EVOLUTIONS = {
       "name": "Huyền Minh Hải Khiếu",
       "difficulty": "easy",
       "cooldownTurns": 4,
-      "trigger": {
-        "kind": "shieldTurnsOrHeal",
-        "turns": 4,
-        "healPctMaxHp": 0.75
-      },
+      "trigger": {"kind":"shieldsOrCleanses","shields":4,"cleanses":2},
       "effect": {"stripBuffCount":2,"shieldMaxHpPct":0.38,"atkDmgPct":1.85},
       "desc": "Huyền Minh Hải Khiếu (Dễ–Vừa): Tích 4 lần tạo Khiên hoặc thanh tẩy 2 debuff → Xóa 2 buff địch + dựng Khiên 38% MaxHP + giáng 185% ATK sóng băng (CD 4)."
     }
@@ -2144,11 +2119,7 @@ export const V17_PET_EVOLUTIONS = {
       "name": "Vô Cực Huyễn Nguyệt Chú",
       "difficulty": "hard",
       "cooldownTurns": 5,
-      "trigger": {
-        "kind": "turnsOrDodges",
-        "turns": 5,
-        "dodges": 3
-      },
+      "trigger": {"kind":"turnsOrDodges","turns":5,"dodges":4},
       "effect": {"reflectAllDebuffs":true,"blindTurns":2,"enemyDmgDebuffPct":0.3,"enemyDmgDebuffTurns":2,"atkDmgPct":2},
       "desc": "Vô Cực Huyễn Nguyệt Chú (Khó): Tích 4 lần địch đánh hụt/kháng debuff hoặc 5 hiệp → Phản ngược 100% debuff sang địch + gây Mù & Giảm 30% ST địch 2 hiệp + 200% ATK (CD 5)."
     }
@@ -2171,11 +2142,7 @@ export const V17_PET_EVOLUTIONS = {
       "name": "Cửu Tiêu Thánh Quang Lâm",
       "difficulty": "easy",
       "cooldownTurns": 4,
-      "trigger": {
-        "kind": "shieldTurnsOrHeal",
-        "turns": 4,
-        "healPctMaxHp": 0.6
-      },
+      "trigger": {"kind":"healsOrShields","count":4},
       "effect": {"cleanseAll":true,"healMaxHpPct":0.22,"atkBuffPct":0.25,"atkBuffTurns":2,"dmgRedPct":0.2,"dmgRedTurns":2},
       "desc": "Cửu Tiêu Thánh Quang Lâm (Dễ–Vừa): Tích 4 lần hồi HP hoặc tạo Khiên → Thanh tẩy toàn bộ debuff phe ta + hồi 22% MaxHP + tăng +25% ATK & +20% Kháng ST 2 hiệp (CD 4)."
     }
@@ -2224,11 +2191,7 @@ export const V17_PET_EVOLUTIONS = {
       "name": "Vĩnh Dạ Huyết Dực Táng",
       "difficulty": "hard",
       "cooldownTurns": 5,
-      "trigger": {
-        "kind": "healsOrCleanses",
-        "count": 4,
-        "pctMaxHp": 0.6
-      },
+      "trigger": {"kind":"debuffsOrHealPct","count":4,"pctMaxHp":0.6},
       "effect": {"trueMaxHpDmgPct":0.28,"lifestealUltPct":0.5,"healReductionPct":1,"healReductionTurns":2},
       "desc": "Vĩnh Dạ Huyết Dực Táng (Khó): Tích 4 ấn Huyết Khô hoặc hút đủ 60% MaxHP → Nổ ấn gây 28% MaxHP ST chuẩn + hút 50% lượng ST đó thành HP + cấm Hồi Máu 2 hiệp (CD 5)."
     }
@@ -2251,11 +2214,7 @@ export const V17_PET_EVOLUTIONS = {
       "name": "Hoàng Tuyền Bỉ Ngạn Khai",
       "difficulty": "extreme",
       "cooldownTurns": 6,
-      "trigger": {
-        "kind": "dmgOrLowEnemyHp",
-        "pctMaxHp": 1.8,
-        "enemyHpLt": 0.5
-      },
+      "trigger": {"kind":"debuffsOrLowEnemyHp","count":5,"enemyHpLt":0.5},
       "effect": {"trueMaxHpDmgPct":0.32,"atkDebuffPct":0.35,"atkDebuffTurns":2,"healMaxHpPct":0.18},
       "desc": "Hoàng Tuyền Bỉ Ngạn Khai (Cực Khó): Tích 5 lần gây Nguyền Rủa/debuff hoặc địch <50% HP → Khai hoa Bỉ Ngạn gây 32% MaxHP ST chuẩn + Giảm 35% ATK địch 2 hiệp + hồi 18% MaxHP (CD 6)."
     }
@@ -2278,11 +2237,7 @@ export const V17_PET_EVOLUTIONS = {
       "name": "Vạn Hoa Tịnh Thế Trận",
       "difficulty": "easy",
       "cooldownTurns": 4,
-      "trigger": {
-        "kind": "healsOrCleanses",
-        "count": 4,
-        "pctMaxHp": 0.75
-      },
+      "trigger": {"kind":"healsOrCleanses","count":4},
       "effect": {"cleanseAll":true,"healMaxHpPct":0.24,"shieldMaxHpPct":0.3,"shieldReflectPct":0.25,"shieldReflectTurns":2},
       "desc": "Vạn Hoa Tịnh Thế Trận (Dễ–Vừa): Tích 4 lần hồi HP hoặc thanh tẩy → Thanh tẩy toàn bộ debuff + hồi 24% MaxHP + dựng Khiên Hoa 30% MaxHP phản 25% ST (CD 4)."
     }
@@ -2305,11 +2260,7 @@ export const V17_PET_EVOLUTIONS = {
       "name": "Thái Ất Trường Sinh Kiếp",
       "difficulty": "hard",
       "cooldownTurns": 5,
-      "trigger": {
-        "kind": "shieldTurnsOrHeal",
-        "turns": 4,
-        "healPctMaxHp": 0.75
-      },
+      "trigger": {"kind":"poisonStacksOrShieldAbsorb","stacks":4,"shieldAbsorbPct":1.2},
       "effect": {"trueMaxHpDmgPct":0.25,"shieldPierce":1,"shieldMaxHpPct":0.35,"defBuffPct":0.2,"defBuffTurns":2},
       "desc": "Thái Ất Trường Sinh Kiếp (Khó): Gieo đủ 4 tầng Độc hoặc hấp thụ 120% MaxHP bằng Khiên → Rút 25% MaxHP địch (xuyên Khiên) + dựng Khiên 35% MaxHP + +20% DEF 2 hiệp (CD 5)."
     }
@@ -2332,11 +2283,7 @@ export const V17_PET_EVOLUTIONS = {
       "name": "Tử Tiêu Cửu Kiếp Lôi",
       "difficulty": "hard",
       "cooldownTurns": 5,
-      "trigger": {
-        "kind": "dmgOrLowEnemyHp",
-        "pctMaxHp": 1.9,
-        "enemyHpLt": 0.45
-      },
+      "trigger": {"kind":"shieldBreakOrDmg","pctMaxHp":1.9},
       "effect": {"atkDmgPct":2.25,"ignoreDodge":true,"shieldPierce":1,"stunChance":0.45},
       "desc": "Tử Tiêu Cửu Kiếp Lôi (Khó): Đánh vỡ Khiên địch hoặc gây 190% MaxHP ST → Giáng 9 tia Tử Lôi gây 225% ATK bỏ qua Né & Khiên + 45% Choáng 1 hiệp (CD 5)."
     }
@@ -2411,11 +2358,7 @@ export const V17_PET_EVOLUTIONS = {
       "name": "Huyền Hoàng Băng Sơn Hống",
       "difficulty": "easy",
       "cooldownTurns": 4,
-      "trigger": {
-        "kind": "shieldTurnsOrHeal",
-        "turns": 4,
-        "healPctMaxHp": 0.75
-      },
+      "trigger": {"kind":"shieldTurnsOrDmg","turns":4,"pctMaxHp":1.75},
       "effect": {"atkDmgPct":2,"defScalePct":0.5,"stunChance":0.35,"shieldMaxHpPct":0.3},
       "desc": "Huyền Hoàng Băng Sơn Hống (Dễ–Vừa): Tích 4 hiệp giữ Khiên hoặc gây 175% MaxHP ST → Gầm chấn địa gây 200% (ATK + 50% DEF) + làm Choáng 35% + tái tạo 30% MaxHP Khiên (CD 4)."
     }
@@ -2464,11 +2407,7 @@ export const V17_PET_EVOLUTIONS = {
       "name": "Bỉ Ngạn Huyết Nguyệt Táng",
       "difficulty": "hard",
       "cooldownTurns": 5,
-      "trigger": {
-        "kind": "dmgOrLowEnemyHp",
-        "pctMaxHp": 1.95,
-        "enemyHpLt": 0.45
-      },
+      "trigger": {"kind":"debuffsOrLowEnemyHp","count":4,"enemyHpLt":0.45},
       "effect": {"trueMaxHpDmgPct":0.3,"lifestealUltPct":0.5,"healReductionPct":1,"healReductionTurns":2},
       "desc": "Bỉ Ngạn Huyết Nguyệt Táng (Khó): Tích 4 ấn Huyết Hoa hoặc địch <45% HP → Khai hoa Bỉ Ngạn gây 30% MaxHP ST chuẩn + hút 50% lượng ST thành HP + cấm Hồi Máu 2 hiệp (CD 5)."
     }
@@ -2516,7 +2455,7 @@ export const V17_PET_EVOLUTIONS = {
       "id": "ult_bach_de_kiem_ho_quan",
       "name": "Bạch Đế Cửu Kiếm Trảm",
       "difficulty": "extreme",
-      "cooldownTurns": 6,
+      "cooldownTurns": 5,
       "trigger": {
         "kind": "critsOrDmgDealt",
         "crits": 4,
@@ -2544,11 +2483,7 @@ export const V17_PET_EVOLUTIONS = {
       "name": "Thương Hải Băng Long Giới",
       "difficulty": "hard",
       "cooldownTurns": 5,
-      "trigger": {
-        "kind": "shieldTurnsOrHeal",
-        "turns": 4,
-        "healPctMaxHp": 0.75
-      },
+      "trigger": {"kind":"shieldsOrDmgTaken","shields":4,"pctMaxHp":1.65},
       "effect": {"freezeTurns":1,"shieldMaxHpPct":0.4,"atkDmgPct":2},
       "desc": "Thương Hải Băng Long Giới (Khó): Tích 4 lần dựng Khiên hoặc gánh 165% MaxHP ST → Đóng Băng địch 1 hiệp + dựng Khiên 40% MaxHP + giáng 200% ATK sóng băng (CD 5)."
     }
@@ -2597,11 +2532,7 @@ export const V17_PET_EVOLUTIONS = {
       "name": "Bách Hoa Trường Sinh Ấn",
       "difficulty": "easy",
       "cooldownTurns": 4,
-      "trigger": {
-        "kind": "healsOrCleanses",
-        "count": 4,
-        "pctMaxHp": 0.75
-      },
+      "trigger": {"kind":"healsOrCleanses","count":4},
       "effect": {"cleanseAll":true,"healMaxHpPct":0.24,"shieldMaxHpPct":0.3,"shieldReflectPct":0.25,"shieldReflectTurns":2},
       "desc": "Bách Hoa Trường Sinh Ấn (Dễ–Vừa): Tích 4 lần hồi HP hoặc thanh tẩy → Thanh tẩy 100% debuff + hồi 24% MaxHP + dựng Khiên Hoa 30% MaxHP phản 25% ST (CD 4)."
     }
@@ -2624,10 +2555,7 @@ export const V17_PET_EVOLUTIONS = {
       "name": "Thái Âm Thánh Nguyệt Quang",
       "difficulty": "easy",
       "cooldownTurns": 4,
-      "trigger": {
-        "kind": "healsOrCleanses",
-        "count": 4
-      },
+      "trigger": {"kind":"healsOrDodges","count":4},
       "effect": {"healMaxHpPct":0.2,"cleanseAll":true,"atkDmgPct":1.9,"defPierce":0.6},
       "desc": "Thái Âm Thánh Nguyệt Quang (Dễ–Vừa): Tích 4 lần hồi HP hoặc Né → Hồi 20% MaxHP + xóa toàn bộ debuff + giáng đòn Thánh Quang 190% ATK xuyên 60% DEF (CD 4)."
     }
@@ -2677,10 +2605,7 @@ export const V17_PET_EVOLUTIONS = {
       "name": "Hoàng Thiên Trấn Nhạc Phá",
       "difficulty": "hard",
       "cooldownTurns": 5,
-      "trigger": {
-        "kind": "dmgTaken",
-        "pctMaxHp": 1.6
-      },
+      "trigger": {"kind":"dmgTakenOrOwnShieldBreak","pctMaxHp":1.6},
       "effect": {"shieldMaxHpPct":0.45,"trueMaxHpDmgPct":0.27,"defBuffPct":0.25,"defBuffTurns":2},
       "desc": "Hoàng Thiên Trấn Nhạc Phá (Khó): Gánh 160% MaxHP ST hoặc Khiên bị vỡ → Dựng ngay Khiên 45% MaxHP + giáng 27% MaxHP ST chuẩn + tăng 25% DEF 2 hiệp (CD 5)."
     }

@@ -30,7 +30,12 @@ import {
   getDotResistance,
   tickEndOfTurnImmortality,
 } from '../../src/services/battleEngine/haxEngine.js';
-import { tryTriggerUltimate } from '../../src/services/battleEngine/ultimateEngine.js';
+import {
+  createUltimateState,
+  isUltimateReadyToFire,
+  recordUltimateCombatMetrics,
+  tryTriggerUltimate,
+} from '../../src/services/battleEngine/ultimateEngine.js';
 import {
   V17_NEW_PETS,
   V17_PET_EVOLUTIONS,
@@ -669,6 +674,9 @@ test('8. HAX Huong A: V17 parity schema & behavioral verification for pets, ulti
       dmgDealt: 99999, dmgTaken: 99999, turnsLived: 99, dodges: 99,
       stunsApplied: 99, firstStrikes: 99, healEvents: 99, cleanses: 99,
       crits: 99, burnTicksApplied: 99, shieldTurns: 99, healsPctAccum: 99,
+      poisonTicksApplied: 99, debuffsApplied: 99, hitsLanded: 99, hitsOnBuffed: 99,
+      countersTriggered: 99, shieldEvents: 99, shieldAbsorbed: 99999,
+      enemyShieldBroken: true, ownShieldBroken: true,
     });
     const actor = makeUnit('u1', 'hong_mong_nguyen_phuong', { evoPetType: 'hong_mong_nguyen_phuong', currentHp: 5000 });
     const enemy = makeUnit('u2', 'bach_ho', { shield: 4000 });
@@ -694,6 +702,73 @@ test('8. HAX Huong A: V17 parity schema & behavioral verification for pets, ulti
     a4.state.ultimate = mkUlt(V17_PET_EVOLUTIONS.hau_tho_tran_nhac_quy.ultimate);
     tryTriggerUltimate(a4, e4, () => 0.5, { fastMode: true });
     assert.ok(a4.state.ultTrueDmgResistPct >= 0.40, 'trueDmgResistBuffPct must set ultTrueDmgResistPct');
+  }
+
+  // 9. All 40 V17_PET_EVOLUTIONS cooldowns match (CD X) in desc & all trigger.kind values are supported
+  const SUPPORTED_TRIGGER_KINDS = new Set([
+    'dmgDealtAndTaken', 'burnStacksOrRevive', 'critsOrDmgDealt', 'dmgTaken',
+    'turnsOrDodges', 'healsOrCleanses', 'dmgOrLowEnemyHp', 'shieldTurnsOrHeal',
+    'firstStrikesOrStuns', 'poisonStacksOrShieldAbsorb', 'hitsOrCounters',
+    'burnStacksOrDmg', 'hitsOnBuffedOrShielded', 'critsOrDefShred', 'countersOrDmg',
+    'debuffsOrDmgTaken', 'shieldsOrCleanses', 'healsOrShields', 'debuffsOrHealPct',
+    'debuffsOrLowEnemyHp', 'shieldBreakOrDmg', 'shieldTurnsOrDmg', 'shieldsOrDmgTaken',
+    'healsOrDodges', 'dmgTakenOrOwnShieldBreak',
+  ]);
+  for (const [id, evo] of evoEntries) {
+    const ult = evo.ultimate;
+    assert.ok(SUPPORTED_TRIGGER_KINDS.has(ult.trigger?.kind), `Unsupported trigger kind "${ult.trigger?.kind}" on ${id}`);
+    const cdMatch = String(ult.desc || '').match(/\(CD\s+(\d+)\)/i);
+    assert.ok(cdMatch, `${id} ultimate.desc missing (CD X)`);
+    assert.equal(ult.cooldownTurns, Number(cdMatch[1]), `${id} cooldownTurns ${ult.cooldownTurns} != desc (CD ${cdMatch[1]})`);
+  }
+
+  // 10. Behavioral trigger checks: thai_at_co_moc_phuong (4 poison ticks OR 120% MaxHP shield absorb) + 4 other triggers
+  {
+    const mkPair = (id) => {
+      const a = makeUnit(id, id, { evoPetType: id });
+      a.state.ultimate = createUltimateState(V17_PET_EVOLUTIONS[id].ultimate, true);
+      const b = makeUnit('enemy', 'bach_ho');
+      return { a, b };
+    };
+
+    // thai_at_co_moc_phuong: NOT ready at 3 poison ticks / 110% shield absorb; READY at 4 poison ticks OR 120% shield absorb
+    const t1 = mkPair('thai_at_co_moc_phuong');
+    t1.a.state.ultimate.poisonTicksApplied = 3;
+    t1.a.state.ultimate.shieldAbsorbed = 11000;
+    assert.equal(isUltimateReadyToFire(t1.a, t1.b), false, 'thai_at_co_moc_phuong must NOT fire at 3 poison ticks / 110% shield');
+    t1.a.state.ultimate.poisonTicksApplied = 4;
+    assert.equal(isUltimateReadyToFire(t1.a, t1.b), true, 'thai_at_co_moc_phuong must fire at 4 poison ticks');
+
+    const t2 = mkPair('thai_at_co_moc_phuong');
+    recordUltimateCombatMetrics(t2.b, t2.a, { damageDealt: 12000, shieldAbsorbed: 12000 });
+    assert.equal(isUltimateReadyToFire(t2.a, t2.b), true, 'thai_at_co_moc_phuong must fire at 120% MaxHP shield absorbed');
+
+    // bach_de_tru_tien_ung: critsOrDefShred (4 crits OR 24% DEF shred)
+    const bd = mkPair('bach_de_tru_tien_ung');
+    bd.b.state.defDebuffTotalPct = 0.20;
+    assert.equal(isUltimateReadyToFire(bd.a, bd.b), false);
+    bd.b.state.defDebuffTotalPct = 0.24;
+    assert.equal(isUltimateReadyToFire(bd.a, bd.b), true, 'bach_de_tru_tien_ung must fire at 24% DEF shred');
+
+    // tu_tieu_thien_loi_long: shieldBreakOrDmg
+    const tt = mkPair('tu_tieu_thien_loi_long');
+    assert.equal(isUltimateReadyToFire(tt.a, tt.b), false);
+    recordUltimateCombatMetrics(tt.a, tt.b, { damageDealt: 500, enemyShieldBroken: true });
+    assert.equal(isUltimateReadyToFire(tt.a, tt.b), true, 'tu_tieu_thien_loi_long must fire on enemy shield break');
+
+    // hoang_thien_ky_lan_quan: dmgTakenOrOwnShieldBreak
+    const ht = mkPair('hoang_thien_ky_lan_quan');
+    assert.equal(isUltimateReadyToFire(ht.a, ht.b), false);
+    recordUltimateCombatMetrics(ht.b, ht.a, { damageDealt: 500, ownShieldBroken: true });
+    assert.equal(isUltimateReadyToFire(ht.a, ht.b), true, 'hoang_thien_ky_lan_quan must fire on own shield break');
+
+    // thai_so_van_tuong_ho: hitsOrCounters (5 hits OR 3 counters)
+    const ts = mkPair('thai_so_van_tuong_ho');
+    ts.a.state.ultimate.countersTriggered = 2;
+    ts.a.state.ultimate.hitsLanded = 4;
+    assert.equal(isUltimateReadyToFire(ts.a, ts.b), false);
+    ts.a.state.ultimate.countersTriggered = 3;
+    assert.equal(isUltimateReadyToFire(ts.a, ts.b), true, 'thai_so_van_tuong_ho must fire at 3 counters');
   }
 });
 

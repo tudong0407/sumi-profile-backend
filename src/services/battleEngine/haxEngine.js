@@ -428,27 +428,33 @@ export function isControlImmune(combatant, kind = 'cc') {
  * Kiểm tra tỉ lệ kháng khống chế phụ (Thái Cực Bát Quái 50%, Bích Hải Triều Sinh 30%, v1.3/v1.7 Bảo Ngọc & Linh Vực)
  */
 export function rollControlResist(target, rng, kind = 'cc') {
+  const markResisted = (res) => {
+    if (res.resisted && target?.state?.ultimate?.active) {
+      target.state.ultimate.dodges = (target.state.ultimate.dodges || 0) + 1;
+    }
+    return res;
+  };
   if (isControlImmune(target, kind)) {
-    return {
+    return markResisted({
       resisted: true,
       source: target.petType === 'quang_minh_thanh_thu' ? 'Thánh Quang Hóa Giải' : 'Miễn Nhiễm Khống Chế',
-    };
+    });
   }
   if (kind === 'debuff') {
     return { resisted: false, source: null };
   }
   if (hasItem(target, 'gem_epic_3') && rng() < 0.50) {
-    return { resisted: true, source: 'Thái Cực Bát Quái Ngọc Bội (50%)' };
+    return markResisted({ resisted: true, source: 'Thái Cực Bát Quái Ngọc Bội (50%)' });
   }
   if ((kind === 'cc' || kind === 'slow') && hasItem(target, 'gem_rare_4') && rng() < 0.30) {
-    return { resisted: true, source: 'Bích Hải Triều Sinh Châu (30%)' };
+    return markResisted({ resisted: true, source: 'Bích Hải Triều Sinh Châu (30%)' });
   }
   const v13Res = combineIndepProbV13(getActiveV13List(target), 'ccResistPct');
   const domRes = Number(getDomainOwnBuffs(target).controlResistPct || 0);
   const bossCcRes = Number(target.bossConfig?.ccResistPct || 0);
   const combined = Math.min(0.92, v13Res + domRes + bossCcRes);
   if (combined > 0 && rng() < combined) {
-    return { resisted: true, source: `Kháng Khống Chế (${Math.round(combined * 100)}%)` };
+    return markResisted({ resisted: true, source: `Kháng Khống Chế (${Math.round(combined * 100)}%)` });
   }
   return { resisted: false, source: null };
 }
@@ -518,6 +524,9 @@ export function addShield(target, amount) {
   const domCut = Math.max(0.25, 1 - Number(getDomainIncomingDebuffs(target).enemyShieldCapReductionPct || 0));
   const val = Math.max(0, Math.floor(amount * domBonus * domCut));
   target.shield = (target.shield || 0) + val;
+  if (val > 0 && target.state?.ultimate?.active) {
+    target.state.ultimate.shieldEvents = (target.state.ultimate.shieldEvents || 0) + 1;
+  }
   return val;
 }
 
@@ -835,7 +844,10 @@ export function triggerTurnStart(actor, target, rng, turnNumber = 1, opts = {}) 
         const dmg = Math.max(1, Math.floor(actor.maxHp * actor.state.poisonPct * (1 - dotRes)));
         actor.currentHp = Math.max(1, actor.currentHp - dmg);
         if (actor.state.ultimate?.active) actor.state.ultimate.dmgTaken += dmg;
-        if (target?.state?.ultimate?.active) target.state.ultimate.dmgDealt += dmg;
+        if (target?.state?.ultimate?.active) {
+          target.state.ultimate.dmgDealt += dmg;
+          target.state.ultimate.poisonTicksApplied = (target.state.ultimate.poisonTicksApplied || 0) + 1;
+        }
         const pctDisp = Math.round(actor.state.poisonPct * 100);
         const stackTag = pKeys.length > 1 ? ` ${pKeys.length} nguồn=${pctDisp}%` : '';
         if (!fastMode) pushEv({ actor: actor.id, action: 'dot', skill: `Trúng Độc${stackTag} (-${dmg.toLocaleString('vi-VN')} HP, bỏ qua khiên)` });
@@ -1733,9 +1745,22 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
 
     if (appliedBurnThisHit && actor.state?.ultimate?.active) {
       actor.state.ultimate.burnTicksApplied = (actor.state.ultimate.burnTicksApplied || 0) + 1;
+      actor.state.ultimate.debuffsApplied = (actor.state.ultimate.debuffsApplied || 0) + 1;
     }
     if (appliedStunThisHit && actor.state?.ultimate?.active) {
       actor.state.ultimate.stunsApplied = (actor.state.ultimate.stunsApplied || 0) + 1;
+      actor.state.ultimate.debuffsApplied = (actor.state.ultimate.debuffsApplied || 0) + 1;
+    }
+    if (actor.state?.ultimate?.active) {
+      for (const h of actorV13) {
+        if (h.poisonPct > 0) {
+          actor.state.ultimate.poisonTicksApplied = (actor.state.ultimate.poisonTicksApplied || 0) + 1;
+          actor.state.ultimate.debuffsApplied = (actor.state.ultimate.debuffsApplied || 0) + 1;
+        }
+        if (h.spdDebuffOnHitPct > 0 || h.defDebuffOnHitPct > 0 || h.defDebuffPerHitPct > 0 || h.healRedOnHitPct > 0) {
+          actor.state.ultimate.debuffsApplied = (actor.state.ultimate.debuffsApplied || 0) + 1;
+        }
+      }
     }
 
     return appliedNotes || [];
@@ -1933,6 +1958,10 @@ export function triggerDamageReceived(target, incomingDamage, attacker, rng, dmg
         events.push({ actor: target.id, action: 'reflect', skill: `${h.label || h.source} (Phản Trảm)` });
       }
     }
+  }
+
+  if (reflectedDamage > 0 && target.state?.ultimate?.active) {
+    target.state.ultimate.countersTriggered = (target.state.ultimate.countersTriggered || 0) + 1;
   }
 
   // 5. Hiệu ứng khống chế / đốt / giảm ATK khi bị tấn công

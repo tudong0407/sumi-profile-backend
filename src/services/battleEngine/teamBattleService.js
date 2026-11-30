@@ -510,6 +510,8 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
         if (attackPhase.isMiss) {
           if (attackPhase.isDodged) {
             recordUltimateCombatMetrics(striker, defender, { dodgedByTarget: true });
+          } else {
+            recordUltimateCombatMetrics(striker, defender, { missedByActor: true });
           }
           turnEvents.push({ actor: striker.id, target: defender.id, action: 'miss', dmg: 0 });
           thisTurnLines.push(`  • ${uiEm('ui_wind_spd')} **${striker.name}** tung đòn vào **${defender.name}** nhưng bị **${attackPhase.haxTriggered || 'Né Tránh'}** *(0 ST)*`);
@@ -534,6 +536,15 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
 
         let dmgToApply = damageRecv.finalDamage;
         let absorbedByShield = 0;
+        const targetHadShieldOrBuff = (defender.shield || 0) > 0
+          || (defender.state?.damageReductionTurns || 0) > 0
+          || Boolean(defender.state?.ultAtkBuff)
+          || Boolean(defender.state?.ultDefBuff)
+          || Boolean(defender.state?.ultSpdBuff)
+          || (defender.state?.ultDodgeBuffTurns || 0) > 0
+          || (defender.state?.ultTrueDmgResistTurns || 0) > 0
+          || (defender.state?.ultShieldReflectTurns || 0) > 0
+          || Boolean(defender.domainRuntime?.own?.active);
 
         if ((defender.shield || 0) > 0) {
           const piercePct = Math.min(1, Math.max(0, Number(attackPhase.shieldPiercePct || strikerOwnBuffs.shieldPiercePct || 0)));
@@ -581,6 +592,10 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
         recordUltimateCombatMetrics(striker, defender, {
           damageDealt: dmgToApply + absorbedByShield,
           isCrit: attackPhase.isCrit,
+          shieldAbsorbed: absorbedByShield,
+          enemyShieldBroken: absorbedByShield > 0 && defender.shield === 0,
+          ownShieldBroken: absorbedByShield > 0 && defender.shield === 0,
+          hitOnBuffed: targetHadShieldOrBuff,
         });
 
         // Hút máu (attackPhase.lifestealPct đã gồm cả HAX + Linh Vực, applyHeal đã trừ Giảm Hồi Máu — KHÔNG tính trùng 2 lần!)
@@ -691,6 +706,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
 
       // Phản công khi né đòn thành công (Thái Âm Ngọc Thỏ, Thiên Cơ Ngọc Hồ, Tinh Hồ Hoán Ảnh...)
       if (mainRes.attackPhase?.triggerCounter && actualTarget.currentHp > 0 && actor.currentHp > 0 && actualTarget.id !== actor.id) {
+        recordUltimateCombatMetrics(actor, actualTarget, { targetCounterTriggered: true });
         const ratio = mainRes.attackPhase.counterAtkRatio || 0.80;
         const pierce = mainRes.attackPhase.counterDefPierce || 0;
         const cLabel = mainRes.attackPhase.counterLabel || 'Nguyệt Hoa Phản Công';
