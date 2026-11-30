@@ -44,6 +44,7 @@ import {
 import {
   BET_LOCK_SECONDS,
   getBetEpochInfo,
+  buildBetPreviewResult,
   resolveBetBattle,
   getBetCardBuffer,
   getBetHub,
@@ -875,6 +876,9 @@ app.post('/api/battle/simulate', requireUpdateAck, async (req, res) => {
       applyRewards,
       enforceCooldown: rawEnforce !== undefined ? Boolean(rawEnforce) : true,
     };
+    if (/^bet_/i.test(String(mergedOptions.forcedBattleId || '').trim())) {
+      delete mergedOptions.forcedBattleId;
+    }
 
     const battleResult = await simulateBattle(cleanAttackerId, cleanDefenderId, mergedOptions);
 
@@ -917,9 +921,30 @@ app.get(['/api/battle/report.png', '/api/battle/report.webp'], async (req, res) 
   }
 });
 
+function getBetBattleLockState(battleId) {
+  const m = /^bet_(\d+)$/i.exec(String(battleId || '').trim());
+  if (!m) return { isBet: false, locked: false, epoch: null, curEp: null, remainingSec: 0 };
+  const ep = Number(m[1]);
+  const { epoch: curEp, remainingSec } = getBetEpochInfo();
+  const locked = ep > curEp || (ep === curEp && remainingSec > BET_LOCK_SECONDS);
+  return { isBet: true, locked, epoch: ep, curEp, remainingSec };
+}
+
+function respondBetLocked(res, lockState) {
+  return res.status(403).json({
+    success: false,
+    locked: true,
+    epoch: lockState.epoch,
+    remainingSec: lockState.remainingSec,
+    message: `Phiên cược #${lockState.epoch} đang mở, kết quả được bảo mật tới khi đóng sổ!`,
+  });
+}
+
 app.post('/api/battle/logs', async (req, res) => {
   try {
     const battleId = getCleanParam(req.body?.battleId || req.body?.battle_id, null);
+    const lockState = getBetBattleLockState(battleId);
+    if (lockState.locked) return respondBetLocked(res, lockState);
     const channelId = getCleanParam(req.body?.channelId || req.body?.channel_id, null);
     const rawUser = getCleanParam(req.body?.userId || req.body?.user_id, null);
     const userId = rawUser ? sanitizeUserId(rawUser) : null;
@@ -934,6 +959,8 @@ app.post('/api/battle/logs', async (req, res) => {
 app.get('/api/battle/logs', async (req, res) => {
   try {
     const battleId = getCleanParam(req.query.battleId || req.query.battle_id, null);
+    const lockState = getBetBattleLockState(battleId);
+    if (lockState.locked) return respondBetLocked(res, lockState);
     const channelId = getCleanParam(req.query.channelId || req.query.channel_id, null);
     const rawUser = getCleanParam(req.query.userId || req.query.user_id, null);
     const userId = rawUser ? sanitizeUserId(rawUser) : null;
@@ -953,6 +980,8 @@ app.get('/api/battle/logs', async (req, res) => {
 app.post('/api/battle/logs/:battleId/render-all', async (req, res) => {
   try {
     const battleId = String(req.params.battleId || '').trim();
+    const lockState = getBetBattleLockState(battleId);
+    if (lockState.locked) return respondBetLocked(res, lockState);
     const out = await renderAllBattleTurnsOnDemand(battleId);
     return res.status(out.found ? 200 : 404).json(out);
   } catch (err) {
@@ -964,6 +993,8 @@ app.post('/api/battle/logs/:battleId/render-all', async (req, res) => {
 app.get('/api/battle/logs/:battleId/turn/:turnSpec', async (req, res) => {
   try {
     const battleId = String(req.params.battleId || '').trim();
+    const lockState = getBetBattleLockState(battleId);
+    if (lockState.locked) return respondBetLocked(res, lockState);
     const rawTurn = String(req.params.turnSpec || '').replace(/\.(webp|png)$/i, '').trim();
     const turnNum = Math.max(0, parseInt(rawTurn, 10) || 0);
     const imgBuffer = await renderSingleBattleTurnOnDemand(battleId, turnNum);
@@ -994,11 +1025,11 @@ app.get(['/api/battle/logs/:battleId/view', '/api/battle/logs/:battleId', '/batt
         if (ep > curEp) {
           return res.status(200).send('<html><body style="background:#0f172a;color:#e2e8f0;font-family:sans-serif;padding:32px;text-align:center;"><h2>Phiên cược #' + ep + ' chưa mở!</h2><p>Vui lòng quay lại khi phiên bắt đầu.</p></body></html>');
         }
-        const resolved = await resolveBetBattle(ep);
+        const preview = await buildBetPreviewResult(ep);
         const lockInSec = Math.max(0, remainingSec - BET_LOCK_SECONDS);
-        const html = renderPreBattleLoadoutHtml(resolved?.battleResult, {
+        const html = renderPreBattleLoadoutHtml(preview?.battleResult, {
           title: `Soi Cửa Phiên Cược #${ep}`,
-          subtitle: `${resolved?.battleResult?.combatants?.attacker?.name || 'Cửa A'} vs ${resolved?.battleResult?.combatants?.defender?.name || 'Cửa B'}`,
+          subtitle: `${preview?.battleResult?.combatants?.attacker?.name || 'Cửa A'} vs ${preview?.battleResult?.combatants?.defender?.name || 'Cửa B'}`,
           badgeText: `Phiên #${ep} • Đang Mở Cược`,
           statusBanner: 'Chế độ soi Full HAX & Trang Bị trước trận. Kết quả và diễn biến trận đấu được mở khóa khi đóng sổ cược (sau đó chờ 30s mới qua trận tiếp theo)!',
           previewImageUrl: `/api/bet/card/${ep}.webp?t=${Date.now()}`,
@@ -1028,6 +1059,8 @@ app.get(['/api/battle/logs/:battleId/view', '/api/battle/logs/:battleId', '/batt
 app.get('/api/battle/report/:battleId/:frameSpec', async (req, res) => {
   try {
     const cleanId = String(req.params.battleId || '').trim();
+    const lockState = getBetBattleLockState(cleanId);
+    if (lockState.locked) return respondBetLocked(res, lockState);
     const rawSpec = String(req.params.frameSpec || '').trim().toLowerCase();
     const cached = await loadBattleReport(cleanId);
     if (!cached) {
@@ -1081,6 +1114,8 @@ app.get('/api/battle/report/:battleId', async (req, res) => {
     const rawParam = String(req.params.battleId || '');
     const isWebp = rawParam.toLowerCase().endsWith('.webp') || req.query.format === 'webp';
     const cleanId = rawParam.replace(/\.(png|webp)$/i, '').trim();
+    const lockState = getBetBattleLockState(cleanId);
+    if (lockState.locked) return respondBetLocked(res, lockState);
     const cached = await loadBattleReport(cleanId);
     if (!cached) {
       return res.status(404).json({
@@ -2617,8 +2652,11 @@ app.get('/api/vein/battle/:battleId/view', async (req, res) => {
 app.post('/api/vein/logs', requireUpdateAck, async (req, res) => {
   try {
     const body = req.body || {};
+    const battleId = getCleanParam(body.battleId);
+    const lockState = getBetBattleLockState(battleId);
+    if (lockState.locked) return respondBetLocked(res, lockState);
     const payload = await getTeamBattleLogPayload({
-      battleId: getCleanParam(body.battleId),
+      battleId,
       userId: getCleanParam(body.userId),
     });
     return res.status(200).json(payload);
@@ -3311,6 +3349,13 @@ function slimBetHttpPayload(payload) {
   delete slim.shopItems;
   if (slim.match && typeof slim.match === 'object') {
     const { botA, botB, winnerBot, ...restMatch } = slim.match;
+    const isFighting = slim.phase === 'fighting';
+    if (!isFighting) {
+      delete restMatch.winnerSide;
+      delete restMatch.winProbA;
+      delete restMatch.winProbB;
+      delete restMatch.rounds;
+    }
     const stripBot = (b) => {
       if (!b || typeof b !== 'object') return b;
       const { profile, ...restBot } = b;
@@ -3320,7 +3365,7 @@ function slimBetHttpPayload(payload) {
       ...restMatch,
       ...(botA ? { botA: stripBot(botA) } : {}),
       ...(botB ? { botB: stripBot(botB) } : {}),
-      ...(winnerBot ? { winnerBot: stripBot(winnerBot) } : {}),
+      ...(isFighting && winnerBot ? { winnerBot: stripBot(winnerBot) } : {}),
     };
   }
   return slim;
@@ -3378,7 +3423,10 @@ app.get('/api/bet/card/:epochSpec', async (req, res) => {
       return res.status(400).json({ success: false, message: 'Invalid bet epoch' });
     }
     const { epoch: curEp, remainingSec } = getBetEpochInfo();
-    const isPreview = ep > curEp || (ep === curEp && remainingSec > BET_LOCK_SECONDS);
+    if (ep > curEp) {
+      return res.status(403).json({ success: false, message: 'Phiên cược này chưa mở!' });
+    }
+    const isPreview = ep === curEp && remainingSec > BET_LOCK_SECONDS;
     const buf = await getBetCardBuffer(ep, isPreview, isPng ? 'png' : 'webp');
     res.setHeader('Content-Type', isPng ? 'image/png' : 'image/webp');
     res.setHeader('Content-Length', buf.length);

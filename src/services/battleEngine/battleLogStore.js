@@ -201,6 +201,11 @@ export async function loadBattleLogRecord({
 
     if (cleanId) {
       query = query.eq('battle_id', cleanId).limit(1);
+      if (battleKind === 'team') {
+        query = query.eq('battle_kind', 'team');
+      } else if (battleKind === '1v1') {
+        query = query.in('battle_kind', ['1v1', 'tower']);
+      }
     } else if (cleanChannel) {
       query = query.eq('channel_id', cleanChannel).order('created_at', { ascending: false }).limit(1);
     } else if (cleanUser && /^[0-9]{15,22}$/.test(cleanUser)) {

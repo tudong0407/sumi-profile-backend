@@ -854,8 +854,21 @@ function buildFullBattleLog({
   };
 }
 
-function createRng(seed) {
+function createRng(seed, useStrongRng = false) {
   if (typeof seed === 'number') {
+    if (useStrongRng) {
+      let h = Math.imul((seed ^ 0x9e3779b9) >>> 0, 0x85ebca6b) >>> 0;
+      h ^= h >>> 13;
+      h = Math.imul(h, 0xc2b2ae35) >>> 0;
+      h ^= h >>> 16;
+      let a = (h || 1) >>> 0;
+      return () => {
+        a = (a + 0x6d2b79f5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
     let s = seed;
     return () => {
       s = (s * 9301 + 49297) % 233280;
@@ -1317,14 +1330,76 @@ function executeHit({
 /**
  * Điều phối trận chiến Linh Thú theo lượt (Turn-based Pet Battle Simulation)
  */
+/**
+ * Xây dựng snapshot thuần tiền-chiến (KHÔNG chạy hiệp chiến đấu nào) để render Preview Card
+ * & Web Soi HAX trước trận mà tuyệt đối không rò rỉ chỉ số sau trận hay lưu battle_logs.
+ */
+export async function buildPreBattleSnapshotResult(attackerInput, defenderInput, opts = {}) {
+  const [attacker, defender] = await Promise.all([
+    compileCombatant(attackerInput, 'attacker'),
+    compileCombatant(defenderInput, 'defender'),
+  ]);
+  const elAdv = getElementalAdvantage(attacker.element, defender.element);
+  const domainState = initDomainBattleState(attacker, defender);
+  const snap = (c) => ({
+    id: c.id,
+    name: c.name,
+    avatarUrl: c.avatarUrl || null,
+    userLevel: c.userLevel || 1,
+    avatarFrame: c.avatarFrame || 'default',
+    petName: c.petName,
+    petType: c.petType,
+    isEvolved: Boolean(c.isEvolved),
+    ultCount: 0,
+    petRarity: c.petRarity || 'Phàm Phẩm',
+    petIcon: c.petIcon || petEmoji(c.petType, em('su_pet_paw')),
+    element: c.element,
+    level: c.level,
+    star: c.star,
+    enchantGrade: c.enchantGrade || c.enchant_grade || 'D',
+    enchant_grade: c.enchantGrade || c.enchant_grade || 'D',
+    atk: c.atk,
+    def: c.def,
+    spd: c.spd,
+    maxHp: c.maxHp,
+    finalHp: c.maxHp,
+    shield: 0,
+    critRate: c.critRate,
+    equipment: c.equipment,
+    domainLoadout: c.domainLoadout || {},
+    hax: c.hax,
+  });
+
+  const matchupText = elAdv?.description || (elAdv?.isTrueDamage
+    ? 'Hệ Hỗn Độn: +20% Sát Thương Chuẩn xuyên giáp'
+    : 'Ngũ Hành Cân Bằng');
+
+  return {
+    battleId: String(opts.battleId || 'preview'),
+    mode: opts.mode || 'bet_arena',
+    initialHp: { attacker: attacker.maxHp, defender: defender.maxHp },
+    finalHp: { attacker: attacker.maxHp, defender: defender.maxHp },
+    elementalAdvantage: elAdv,
+    domainSummary: {
+      attacker: domainState.attacker,
+      defender: domainState.defender,
+    },
+    combatants: {
+      attacker: snap(attacker),
+      defender: snap(defender),
+    },
+    untruncatedLogLines: [`• **Tương khắc:** ${matchupText}`, '**Diễn Biến**'],
+  };
+}
+
 export async function simulateBattle(attackerUserOrId, defenderUserOrId, options = {}) {
   const safeOptions = options || {};
   const maxTurns = Math.max(1, Math.min(100, Number(safeOptions.maxTurns) || 30));
-  const rng = createRng(safeOptions.seed);
   const channelId = safeOptions.channelId ? String(safeOptions.channelId).trim() : null;
 
   const isFreePve = safeOptions.mode === 'pve_free' || defenderUserOrId === 'pve_free' || !defenderUserOrId;
   const mode = safeOptions.mode || (isFreePve ? 'pve_free' : 'pvp');
+  const rng = createRng(safeOptions.seed, safeOptions.useStrongRng === true || mode === 'bet_arena');
 
   // Chặn nếu Linh Thú chính của người khiêu chiến đang bận đi Khám Phá (/explorer) hoặc Trọng Thương!
   const rawAttackerId = typeof attackerUserOrId === 'string'
@@ -1939,22 +2014,27 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
   };
 
   const frameBuffers = new Map();
-  cacheBattleReport(battleId, finalResult, {
-    channelId,
-    attackerId: attacker.id,
-    defenderId: defender.id,
-    framesMeta,
-    frameBuffers,
-  });
+  const shouldSaveBattleLog = safeOptions.saveBattleLog !== false;
+  if (shouldSaveBattleLog) {
+    cacheBattleReport(battleId, finalResult, {
+      channelId,
+      attackerId: attacker.id,
+      defenderId: defender.id,
+      framesMeta,
+      frameBuffers,
+    });
+  }
 
-  const persistLogTask = saveBattleLogRecord({
-    battleId,
-    battleKind: safeOptions.battleKind || (mode === 'tower' ? 'tower' : '1v1'),
-    channelId,
-    participantIds: [attacker.id, defender.id],
-    payload: finalResult,
-    nowMs: nowCreatedMs,
-  });
+  const persistLogTask = shouldSaveBattleLog
+    ? saveBattleLogRecord({
+        battleId,
+        battleKind: safeOptions.battleKind || (mode === 'tower' ? 'tower' : '1v1'),
+        channelId,
+        participantIds: [attacker.id, defender.id],
+        payload: finalResult,
+        nowMs: nowCreatedMs,
+      })
+    : Promise.resolve(null);
 
   // Ver 1.5 Speed-up:
   // - Tháp (preRenderMode === 'final_only' hoặc mode === 'tower'): CHỈ pre-render đúng 1 khung Kết Quả Cuối (giảm ~80% CPU).

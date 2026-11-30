@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { supabase } from '../config/supabase.js';
 import {
   BET_EPOCH_MS,
@@ -18,17 +19,47 @@ import {
   DIVINE_SENSE_CATALOG,
   DIVINE_REALM_CATALOG,
 } from '../data/catalog.js';
-import { simulateBattle } from './battleEngine/battleService.js';
+import { simulateBattle, buildPreBattleSnapshotResult } from './battleEngine/battleService.js';
 import { getElementalAdvantage } from './battleEngine/elementalMatrix.js';
 import { renderBattleCard } from '../canvas/battleRenderer.js';
 import { em, uiEm } from '../config/emojiHelper.js';
-import { invalidateInventoryCache } from './inventoryService.js';
+import { invalidateInventoryCache, computeScaledPetBaseStats } from './inventoryService.js';
 
 export const BET_LOCK_SECONDS = BET_RESULT_COOLDOWN_SECONDS;
 const PUBLIC_BASE_URL = 'https://sumi-profile-backend.onrender.com';
 const _betBattleCache = new Map();
 const _betMatchupCache = new Map();
+const _betBalancedCache = new Map();
 const _betCardBufferCache = new Map();
+const _betUserLocks = new Map();
+
+function withBetUserLock(userId, fn) {
+  const uid = String(userId || '').trim();
+  const prev = _betUserLocks.get(uid) || Promise.resolve();
+  const next = prev.then(fn, fn);
+  const tail = next.then(() => {
+    if (_betUserLocks.get(uid) === tail) _betUserLocks.delete(uid);
+  }, () => {
+    if (_betUserLocks.get(uid) === tail) _betUserLocks.delete(uid);
+  });
+  _betUserLocks.set(uid, tail);
+  return next;
+}
+
+function getBetRngSecret() {
+  return process.env.BET_RNG_SECRET
+    || process.env.BACKEND_API_KEY
+    || process.env.SUPABASE_KEY
+    || 'sumi_local_bet_rng_secret_v2';
+}
+
+export function deriveBetBattleSeed(epoch) {
+  const digest = crypto
+    .createHmac('sha256', getBetRngSecret())
+    .update(`sumi_bet_v2:${Number(epoch)}`)
+    .digest();
+  return digest.readUInt32BE(0) || 1;
+}
 
 let _memStore = null;
 
@@ -127,6 +158,7 @@ function buildFullBotLoadout(seed, opts = {}, sideTag = 'A') {
   const sense = pickDom(DIVINE_SENSE_CATALOG, 'sense_id', exclude.senseId);
   const realm = pickDom(DIVINE_REALM_CATALOG, 'realm_id', exclude.realmId);
 
+  const scaled = computeScaledPetBaseStats(pet, level, star, false);
   const realmLabel = level >= 90 ? 'Đại Thừa Vô Cực' : (level >= 80 ? 'Hóa Thần Hậu Kỳ' : (level >= 70 ? 'Hóa Thần Sơ Kỳ' : 'Nguyên Anh Chân Quân'));
   const icon = em(pet.pet_type, em('su_pet_paw'));
   const name = pet.pet_name.replace(/[«»]/g, '').trim();
@@ -147,12 +179,12 @@ function buildFullBotLoadout(seed, opts = {}, sideTag = 'A') {
       level,
       star,
       enchant_grade: grade,
-      atk: pet.base_atk,
-      def: pet.base_def,
-      spd: pet.base_spd,
-      base_atk: pet.base_atk,
-      base_def: pet.base_def,
-      base_spd: pet.base_spd,
+      atk: scaled.atk,
+      def: scaled.def,
+      spd: scaled.spd,
+      base_atk: scaled.atk,
+      base_def: scaled.def,
+      base_spd: scaled.spd,
       bonus_atk: 0,
       bonus_def: 0,
       bonus_spd: 0,
@@ -162,14 +194,14 @@ function buildFullBotLoadout(seed, opts = {}, sideTag = 'A') {
     domain_loadout: { domain, sense, realm },
   };
 
-  const gradeMult = grade === 'S' ? 1.35 : (grade === 'A' ? 1.2 : 1.0);
-  const scaleMult = (1 + level * 0.055) * (1 + star * 0.14);
+  const gradeMult = grade === 'S' ? 1.55 : (grade === 'A' ? 1.35 : 1.15);
   const eqSum = (k) => [weapon, gem, soul].reduce((s, e) => s + Number(e?.[k] || 0), 0);
-  const estAtk = Math.round(Number(pet.base_atk || 150) * scaleMult + eqSum('bonus_atk') * gradeMult);
-  const estDef = Math.round(Number(pet.base_def || 120) * scaleMult + eqSum('bonus_def') * gradeMult);
-  const estSpd = Math.round(Number(pet.base_spd || 110) * scaleMult + eqSum('bonus_spd') * gradeMult);
-  const estHp = Math.round(estDef * 18 + eqSum('bonus_hp') * gradeMult + 12000);
+  const estAtk = Math.round(scaled.atk + eqSum('bonus_atk') * gradeMult);
+  const estDef = Math.round(scaled.def + eqSum('bonus_def') * gradeMult);
+  const estSpd = Math.round(scaled.spd + eqSum('bonus_spd') * gradeMult);
+  const estHp = Math.round(level * 1000 + estDef * 5 + eqSum('bonus_hp') * gradeMult);
   const domainEnergy = Number(domain?.base_energy || 0) + Number(sense?.bonus_energy || 0);
+  const setMatchCount = [weapon, gem, soul, domain].filter((x) => x?.element === pet.element).length;
 
   return {
     id: profile.user_id,
@@ -181,9 +213,11 @@ function buildFullBotLoadout(seed, opts = {}, sideTag = 'A') {
     level,
     star,
     grade,
-    basePower: Math.round((pet.base_power || 3000) * scaleMult + eqSum('bonus_atk') + eqSum('bonus_def') + eqSum('bonus_spd')),
+    basePower: Number(scaled.power_score || 0) + eqSum('bonus_atk') + eqSum('bonus_def') + eqSum('bonus_spd'),
     estStats: { hp: estHp, atk: estAtk, def: estDef, spd: estSpd },
     domainEnergy,
+    domainElement: domain?.element || '',
+    setMatchCount,
     icon,
     weaponId: weapon?.item_id || '',
     gemId: gem?.item_id || '',
@@ -201,6 +235,14 @@ function buildFullBotLoadout(seed, opts = {}, sideTag = 'A') {
   };
 }
 
+const DOMAIN_COUNTER_MAP = {
+  'Kiếm Vực': 'Huyễn Vực',
+  'Huyễn Vực': 'Trận Vực',
+  'Trận Vực': 'Minh Vực',
+  'Minh Vực': 'Thánh Vực',
+  'Thánh Vực': 'Kiếm Vực',
+};
+
 function scoreBetTension(botA, botB) {
   const cA = botA.estStats || {};
   const cB = botB.estStats || {};
@@ -212,18 +254,23 @@ function scoreBetTension(botA, botB) {
   const spdDiff = relDiff(cA.spd, cB.spd);
   const pwrDiff = relDiff(botA.basePower, botB.basePower);
   const domDiff = Math.abs((botA.domainEnergy || 0) - (botB.domainEnergy || 0));
+  const setDiff = Math.abs((botA.setMatchCount || 0) - (botB.setMatchCount || 0));
 
   const advAB = getElementalAdvantage(botA.element, botB.element);
   const advBA = getElementalAdvantage(botB.element, botA.element);
-  const elBias = Math.abs((advAB?.atkBonusPct || 0) - (advBA?.atkBonusPct || 0))
-    + Math.abs((advAB?.armorPiercePct || 0) - (advBA?.armorPiercePct || 0));
+  const effAB = Number(advAB?.multiplier || 1) * (advAB?.isTrueDamage ? 1.15 : 1);
+  const effBA = Number(advBA?.multiplier || 1) * (advBA?.isTrueDamage ? 1.15 : 1);
+  const elBias = Math.abs(effAB - effBA);
 
-  // Phạt nặng nếu một bên vừa khắc hệ vừa trội Linh Mạch hoặc HP/ATK
-  const domDir = (botA.domainEnergy || 0) - (botB.domainEnergy || 0);
-  const elDir = (advAB?.atkBonusPct || 0) - (advBA?.atkBonusPct || 0);
-  const oneSidedPenalty = (domDir * elDir > 0) ? 1.5 : 0;
+  const aCountersDom = DOMAIN_COUNTER_MAP[botA.domainElement] === botB.domainElement;
+  const bCountersDom = DOMAIN_COUNTER_MAP[botB.domainElement] === botA.domainElement;
+  const domCounterDir = aCountersDom ? 1 : (bCountersDom ? -1 : 0);
+  const domCounterPenalty = domCounterDir !== 0 ? 1.2 : 0;
 
-  return hpDiff * 4.5 + atkDiff * 3.5 + defDiff * 2.0 + spdDiff * 2.5 + pwrDiff * 4.0 + domDiff * 0.28 + elBias * 0.03 + oneSidedPenalty;
+  const elDir = effAB - effBA;
+  const oneSidedPenalty = ((elDir * domCounterDir > 0) || (elDir * ((botA.domainEnergy || 0) - (botB.domainEnergy || 0)) > 0)) ? 1.8 : 0;
+
+  return hpDiff * 4.5 + atkDiff * 3.5 + defDiff * 2.0 + spdDiff * 2.5 + pwrDiff * 4.0 + domDiff * 0.35 + setDiff * 0.45 + elBias * 2.5 + domCounterPenalty + oneSidedPenalty;
 }
 
 export function computeBetMatchup(epoch) {
@@ -301,12 +348,222 @@ export function computeBetMatchup(epoch) {
   return out;
 }
 
+function buildMatchCandidates(epoch, attemptOffset = 0) {
+  const ep = Number(epoch);
+  const rng = seededRand(ep * 1000003 + 7919 + attemptOffset * 49999);
+  const isUniqueTier = rng() < 0.40;
+  const sharedLevel = 82 + Math.floor(rng() * 7);
+  const sharedStar = 7 + Math.floor(rng() * 2);
+  const sharedGrade = rng() < 0.5 ? 'A' : 'S';
+  const allowMirrorPet = rng() < 0.025;
+
+  const botA = buildFullBotLoadout(ep * 2654435761 + 17 + attemptOffset * 65537, {
+    isUniqueTier,
+    level: sharedLevel,
+    star: sharedStar,
+    grade: sharedGrade,
+  }, 'A');
+
+  const excludeForB = {
+    petType: allowMirrorPet ? null : botA.petType,
+    weaponId: botA.weaponId,
+    gemId: botA.gemId,
+    soulId: botA.soulId,
+    domainId: botA.domainId,
+    senseId: botA.senseId,
+    realmId: botA.realmId,
+  };
+
+  const cands = [];
+  for (let i = 0; i < 20; i += 1) {
+    const candB = buildFullBotLoadout(ep * 2654435761 + 97 + attemptOffset * 131071 + i * 104729, {
+      isUniqueTier,
+      level: sharedLevel,
+      star: sharedStar,
+      grade: sharedGrade,
+      forcedPetType: allowMirrorPet ? botA.petType : null,
+      exclude: excludeForB,
+    }, 'B');
+    cands.push({ botB: candB, score: scoreBetTension(botA, candB) });
+  }
+  cands.sort((x, y) => x.score - y.score);
+  return { botA, cands, rng };
+}
+
+export async function getBalancedBetMatchup(epoch) {
+  const ep = Number(epoch);
+  if (_betBalancedCache.has(ep)) return _betBalancedCache.get(ep);
+
+  if (!_memStore && supabase) {
+    try {
+      const { data: dbRound } = await supabase
+        .from('bet_rounds')
+        .select('round_id, bot_a_json, bot_b_json')
+        .eq('round_id', ep)
+        .maybeSingle();
+      if (dbRound?.bot_a_json?.profile && dbRound?.bot_b_json?.profile) {
+        const out = {
+          epoch: ep,
+          isMismatch: false,
+          modeLabel: '100% Cân Sức',
+          botA: dbRound.bot_a_json,
+          botB: dbRound.bot_b_json,
+          rounds: 6,
+        };
+        _betBalancedCache.set(ep, out);
+        return out;
+      }
+    } catch (_) {}
+  }
+
+  let bestBotA = null;
+  let bestBotB = null;
+  let bestMetric = Infinity;
+  let foundTight = false;
+
+  // Thử tối đa 3 cặp botA khác nhau nếu botA đầu quá lệch (vd: dính outlier 93% WR)
+  for (let attempt = 0; attempt < 3 && !foundTight; attempt += 1) {
+    const { botA, cands } = buildMatchCandidates(ep, attempt);
+    if (!bestBotA) {
+      bestBotA = botA;
+      bestBotB = cands[0].botB;
+    }
+
+    for (let idx = 0; idx < cands.length; idx += 1) {
+      const candB = cands[idx].botB;
+      let aWins = 0;
+      let timeouts = 0;
+      const stage1 = 5;
+      for (let s = 1; s <= stage1; s += 1) {
+        const sim = await simulateBattle(botA.profile, candB.profile, {
+          seed: (ep * 131071 + attempt * 50021 + idx * 997 + s * 31337) >>> 0,
+          mode: 'bet_arena',
+          useStrongRng: true,
+          applyRewards: false,
+          enforceCooldown: false,
+          skipExplorerPetCheck: true,
+          preRender: false,
+          saveBattleLog: false,
+        });
+        if (sim?.winner?.id === botA.profile.user_id) aWins += 1;
+        if ((sim?.turnCount || 0) >= 30) timeouts += 1;
+      }
+      if (aWins === 0 || aWins === stage1) {
+        const fallbackMetric = Math.abs((aWins / stage1) - 0.5) * 10 + (timeouts / stage1) * 0.5 + idx * 0.001;
+        if (fallbackMetric < bestMetric) {
+          bestMetric = fallbackMetric;
+          bestBotA = botA;
+          bestBotB = candB;
+        }
+        continue;
+      }
+
+      const totalSeeds = 16;
+      for (let s = stage1 + 1; s <= totalSeeds; s += 1) {
+        const sim = await simulateBattle(botA.profile, candB.profile, {
+          seed: (ep * 131071 + attempt * 50021 + idx * 997 + s * 31337) >>> 0,
+          mode: 'bet_arena',
+          useStrongRng: true,
+          applyRewards: false,
+          enforceCooldown: false,
+          skipExplorerPetCheck: true,
+          preRender: false,
+          saveBattleLog: false,
+        });
+        if (sim?.winner?.id === botA.profile.user_id) aWins += 1;
+        if ((sim?.turnCount || 0) >= 30) timeouts += 1;
+      }
+
+      const wrA = aWins / totalSeeds;
+      const timeoutRate = timeouts / totalSeeds;
+      const metric = Math.abs(wrA - 0.5) * 10 + timeoutRate * 0.5;
+      if (metric < bestMetric) {
+        bestMetric = metric;
+        bestBotA = botA;
+        bestBotB = candB;
+      }
+      if (aWins >= 7 && aWins <= 9 && timeoutRate <= 0.25) {
+        foundTight = true;
+        break;
+      }
+    }
+  }
+
+  const botA = bestBotA;
+  const out = {
+    epoch: ep,
+    isMismatch: false,
+    modeLabel: '100% Cân Sức',
+    botA,
+    botB: bestBotB,
+    rounds: 6,
+  };
+
+  if (_betBalancedCache.size >= 64) {
+    const firstKey = _betBalancedCache.keys().next().value;
+    _betBalancedCache.delete(firstKey);
+  }
+  _betBalancedCache.set(ep, out);
+
+  if (!_memStore && supabase) {
+    const stripRuntime = (b) => {
+      const { estStats, ...rest } = b;
+      return rest;
+    };
+    supabase.from('bet_rounds').upsert({
+      round_id: ep,
+      difficulty: '100_can_suc',
+      bot_a_json: stripRuntime(botA),
+      bot_b_json: stripRuntime(bestBotB),
+    }, { onConflict: 'round_id', ignoreDuplicates: true }).then(() => {}, () => {});
+  }
+
+  return out;
+}
+
+export async function buildBetPreviewResult(epoch) {
+  const ep = Number(epoch);
+  const match = await getBalancedBetMatchup(ep);
+  const battleResult = await buildPreBattleSnapshotResult(match.botA.profile, match.botB.profile, {
+    battleId: `bet_${ep}`,
+    mode: 'bet_arena',
+  });
+  return { epoch: ep, match, battleResult };
+}
+
 export async function resolveBetBattle(epoch) {
   const ep = Number(epoch);
   if (_betBattleCache.has(ep)) return _betBattleCache.get(ep);
-  const match = computeBetMatchup(ep);
-  const battleResult = await simulateBattle(match.profileA || match.botA.profile, match.profileB || match.botB.profile, {
-    seed: ep * 7919 + 997,
+
+  const match = await getBalancedBetMatchup(ep);
+
+  if (!_memStore && supabase) {
+    try {
+      const { data: dbRound } = await supabase
+        .from('bet_rounds')
+        .select('round_id, winner_side, battle_summary_json')
+        .eq('round_id', ep)
+        .maybeSingle();
+      if (dbRound?.winner_side && dbRound?.battle_summary_json?.combatants) {
+        const winnerSide = dbRound.winner_side;
+        const resolved = {
+          epoch: ep,
+          match,
+          battleResult: dbRound.battle_summary_json,
+          winnerSide,
+          winnerBot: winnerSide === 'A' ? match.botA : match.botB,
+          rounds: dbRound.battle_summary_json?.turnCount || 6,
+          webLogUrl: `${PUBLIC_BASE_URL}/battle/logs/bet_${ep}`,
+        };
+        _betBattleCache.set(ep, resolved);
+        return resolved;
+      }
+    } catch (_) {}
+  }
+
+  const battleResult = await simulateBattle(match.botA.profile, match.botB.profile, {
+    seed: deriveBetBattleSeed(ep),
+    useStrongRng: true,
     mode: 'bet_arena',
     forcedBattleId: `bet_${ep}`,
     applyRewards: false,
@@ -322,9 +579,22 @@ export async function resolveBetBattle(epoch) {
     battleResult,
     winnerSide,
     winnerBot: winnerSide === 'A' ? match.botA : match.botB,
-    rounds: battleResult?.totalTurns || match.rounds,
+    rounds: battleResult?.turnCount || match.rounds,
     webLogUrl: `${PUBLIC_BASE_URL}/battle/logs/bet_${ep}`,
   };
+
+  if (!_memStore && supabase) {
+    supabase.from('bet_rounds').upsert({
+      round_id: ep,
+      difficulty: '100_can_suc',
+      bot_a_json: match.botA,
+      bot_b_json: match.botB,
+      winner_side: winnerSide,
+      battle_summary_json: battleResult,
+      settled_at: new Date().toISOString(),
+    }, { onConflict: 'round_id' }).then(() => {}, () => {});
+  }
+
   if (_betBattleCache.size >= 30) {
     const firstKey = _betBattleCache.keys().next().value;
     _betBattleCache.delete(firstKey);
@@ -338,19 +608,19 @@ export async function getBetCardBuffer(epoch, isPreview, format = 'webp') {
   const fmt = format === 'png' ? 'png' : 'webp';
   const cacheKey = `${ep}:${isPreview ? 'preview' : 'final'}:${fmt}`;
   if (_betCardBufferCache.has(cacheKey)) return _betCardBufferCache.get(cacheKey);
-  const resolved = await resolveBetBattle(ep);
+  const source = isPreview ? await buildBetPreviewResult(ep) : await resolveBetBattle(ep);
   const frameOpt = isPreview
     ? {
       isFinal: false,
       currentTurn: 0,
-      attackerHp: resolved.battleResult.initialHp.attacker,
-      defenderHp: resolved.battleResult.initialHp.defender,
+      attackerHp: source.battleResult.initialHp.attacker,
+      defenderHp: source.battleResult.initialHp.defender,
       statusText: 'CHUẨN BỊ ĐẤU',
       turnHeadline: 'ĐANG MỞ CƯỢC',
       turnLabel: 'Soi trang bị & chọn cửa A hoặc B',
     }
     : null;
-  const buf = await renderBattleCard(resolved.battleResult, {
+  const buf = await renderBattleCard(source.battleResult, {
     format: fmt,
     scale: 1.0,
     webpQuality: 75,
@@ -496,28 +766,40 @@ async function settlePreloadedWagers(uid, user, pending) {
     return { user: nextUser, settledLogs };
   }
 
-  const updateTasks = [];
   for (const w of pending) {
     const resolved = await resolveBetBattle(w.round_id);
     const won = w.side === resolved.winnerSide;
     let payout = 0;
     if (won) {
-      streak += 1;
-      const streakBonusRate = streak >= 3 ? Math.min(0.25, (streak - 2) * 0.05) : 0;
+      const nextStreak = streak + 1;
+      const streakBonusRate = nextStreak >= 3 ? Math.min(0.25, (nextStreak - 2) * 0.05) : 0;
       payout = Math.round(w.amount * BET_PAYOUT_MULTIPLIER * (1 + streakBonusRate));
+    }
+    const { data: claimed, error: updErr } = await supabase
+      .from('bet_wagers')
+      .update({ status: won ? 'won' : 'lost', payout })
+      .eq('id', w.id)
+      .eq('status', 'open')
+      .select('id');
+    if (updErr || !Array.isArray(claimed) || claimed.length === 0) {
+      continue;
+    }
+    if (won) {
+      streak += 1;
       chips += payout;
       weeklyProfit += payout - w.amount;
     } else {
       streak = 0;
       weeklyProfit -= w.amount;
     }
-    updateTasks.push(
-      supabase.from('bet_wagers').update({ status: won ? 'won' : 'lost', payout }).eq('id', w.id),
-    );
     settledLogs.push({ epoch: w.round_id, side: w.side, winnerSide: resolved.winnerSide, amount: w.amount, won, payout });
   }
+  if (settledLogs.length === 0) {
+    return { user, settledLogs: [] };
+  }
   const nextPatch = { bet_chips: chips, bet_win_streak: streak, bet_weekly_profit: weeklyProfit, bet_weekly_key: wk };
-  await Promise.all([...updateTasks, supabase.from('users').update(nextPatch).eq('user_id', uid)]);
+  const { error: uUpdErr } = await supabase.from('users').update(nextPatch).eq('user_id', uid);
+  if (uUpdErr) throw uUpdErr;
   return { user: { ...user, ...nextPatch }, settledLogs };
 }
 
@@ -555,19 +837,20 @@ export async function getBetHub(userId, actionNote = '', preloaded = null) {
     currentWager = preloaded.currentWager || null;
     settledLogs = preloaded.settledLogs || [];
   } else {
-    const fetched = await fetchUserAndWagers(uid, epoch, phase === 'fighting');
-    currentWager = fetched.currentWager;
-    if (fetched.pending.length > 0) {
-      const settled = await settlePreloadedWagers(uid, fetched.user, fetched.pending);
-      user = settled.user;
-      settledLogs = settled.settledLogs;
-    } else {
-      user = fetched.user;
-      settledLogs = [];
-    }
+    const lockedRes = await withBetUserLock(uid, async () => {
+      const fetched = await fetchUserAndWagers(uid, epoch, phase === 'fighting');
+      if (fetched.pending.length > 0) {
+        const settled = await settlePreloadedWagers(uid, fetched.user, fetched.pending);
+        return { user: settled.user, currentWager: fetched.currentWager, settledLogs: settled.settledLogs };
+      }
+      return { user: fetched.user, currentWager: fetched.currentWager, settledLogs: [] };
+    });
+    user = lockedRes.user;
+    currentWager = lockedRes.currentWager;
+    settledLogs = lockedRes.settledLogs;
   }
 
-  const match = computeBetMatchup(epoch);
+  const match = await getBalancedBetMatchup(epoch);
   const displaySec = phase === 'fighting' ? remainingSec : bettingRemainingSec;
   const mm = String(Math.floor(displaySec / 60)).padStart(2, '0');
   const ss = String(displaySec % 60).padStart(2, '0');
@@ -659,6 +942,7 @@ export async function convertBetChips(userId, direction, rawAmount) {
   }
 
   const uid = String(userId);
+  return withBetUserLock(uid, async () => {
   const epochInfo = getBetEpochInfo();
   const fetched = await fetchUserAndWagers(uid, epochInfo.epoch);
   let user = fetched.user;
@@ -716,6 +1000,7 @@ export async function convertBetChips(userId, direction, rawAmount) {
   }
 
   return { success: false, title: 'Hướng quy đổi không hợp lệ', description: 'Chọn `lt_to_chip` hoặc `chip_to_lt`.' };
+  });
 }
 
 export async function placeBetWager(userId, side, rawAmount) {
@@ -732,6 +1017,8 @@ export async function placeBetWager(userId, side, rawAmount) {
     );
   }
 
+  const uid = String(userId);
+  return withBetUserLock(uid, async () => {
   const epochInfo = getBetEpochInfo();
   const { epoch, remainingSec } = epochInfo;
   if (remainingSec <= BET_LOCK_SECONDS) {
@@ -740,7 +1027,6 @@ export async function placeBetWager(userId, side, rawAmount) {
       `Phiên #${epoch} đã đóng sổ & công bố kết quả! Vui lòng đợi \`${remainingSec}s\` để sang phiên #${epoch + 1}.`,
     );
   }
-  const uid = String(userId);
   const fetched = await fetchUserAndWagers(uid, epoch);
   let user = fetched.user;
   let settledLogs = [];
@@ -773,7 +1059,7 @@ export async function placeBetWager(userId, side, rawAmount) {
     });
     const nextChips = chips - amount;
     await updateUserRow(uid, { bet_chips: nextChips });
-    const match = computeBetMatchup(epoch);
+    const match = await getBalancedBetMatchup(epoch);
     const chosen = normSide === 'A' ? match.botA : match.botB;
     return {
       success: true,
@@ -790,16 +1076,27 @@ export async function placeBetWager(userId, side, rawAmount) {
     return betErrorPayload('Đã đặt cược phiên này', `Mỗi phiên chỉ được cược 1 cửa (đã cược Cửa **${fetched.currentWager.side}** \`${fetched.currentWager.amount}\` Chip).`);
   }
 
+  const latestEpochInfo = getBetEpochInfo();
+  if (latestEpochInfo.epoch !== epoch || latestEpochInfo.remainingSec <= BET_LOCK_SECONDS) {
+    return betErrorPayload(
+      'Đã Khóa Sổ Cược Phiên Này',
+      `Phiên #${epoch} vừa đóng sổ cược! Vui lòng đợi \`${latestEpochInfo.remainingSec}s\` để cược phiên tiếp theo.`,
+    );
+  }
+
   const nextChips = chips - amount;
   const newWager = { user_id: uid, round_id: epoch, side: normSide, amount, status: 'open' };
-  const [{ error: insErr }] = await Promise.all([
-    supabase.from('bet_wagers').insert(newWager),
-    updateUserRow(uid, { bet_chips: nextChips }),
-  ]);
-  if (insErr) throw insErr;
+  const { error: insErr } = await supabase.from('bet_wagers').insert(newWager);
+  if (insErr) {
+    if (insErr.code === '23505') {
+      return betErrorPayload('Đã đặt cược phiên này', 'Mỗi phiên chỉ được cược 1 cửa.');
+    }
+    throw insErr;
+  }
+  await updateUserRow(uid, { bet_chips: nextChips });
 
   const nextUser = { ...user, bet_chips: nextChips };
-  const match = computeBetMatchup(epoch);
+  const match = await getBalancedBetMatchup(epoch);
   const chosen = normSide === 'A' ? match.botA : match.botB;
   const note = `${uiEm('ui_check')} **Đã đặt cược:** \`${amount.toLocaleString('vi-VN')}\` ${chipEm} vào **Cửa ${normSide}** (${chosen.icon} **${chosen.name}**).`;
   const hub = await getBetHub(uid, note, { user: nextUser, currentWager: { side: normSide, amount }, settledLogs, epochInfo });
@@ -812,17 +1109,19 @@ export async function placeBetWager(userId, side, rawAmount) {
     bet_chips: nextChips,
     title: `${chipEm} Đặt Cược Phiên #${epoch} Thành Công`,
   };
+  });
 }
 
 export async function buyBetShopItem(userId, itemId, rawQty = 1) {
-  await settlePastWagers(userId);
+  const uid = String(userId);
+  return withBetUserLock(uid, async () => {
+  await settlePastWagers(uid);
   const item = BET_SHOP_BY_ID[String(itemId || '').trim()];
   if (!item) {
     return { success: false, title: 'Vật phẩm không tồn tại', description: 'Không tìm thấy vật phẩm trong Quầy Đổi Chip.' };
   }
 
   const qty = Math.max(1, Math.min(10, Math.floor(Number(rawQty || 1))));
-  const uid = String(userId);
   const today = getTodayKey();
   const user = await getUserRow(uid);
   const chips = Number(user.bet_chips || 0);
@@ -922,6 +1221,7 @@ export async function buyBetShopItem(userId, itemId, rawQty = 1) {
     title: `${item.icon} Đổi Quà Thành Công`,
     description: `• Đã đổi \`${qty}x\` **${item.name}** với giá \`${totalCost.toLocaleString('vi-VN')}\` Chip.\n• Chip còn lại: \`${nextChips.toLocaleString('vi-VN')}\` Chip.`,
   };
+  });
 }
 
 export async function getBetHistoryAndLeaderboard(userId) {

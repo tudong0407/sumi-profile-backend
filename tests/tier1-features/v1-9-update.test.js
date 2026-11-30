@@ -356,4 +356,15 @@ test('Ver 1.9.4 /bet Modals, 1.0x card render & spoiler-free Pre-Battle Web HAX 
   assert.ok(mirrorPets <= 8, `mirrorPets across 100 epochs must be rare (got ${mirrorPets})`);
   assert.equal(dupEquips, 0, 'equipment must never duplicate between A & B');
   assert.equal(dupDoms, 0, 'domain/sense/realm must never duplicate between A & B');
+
+  const { buildBetPreviewResult, deriveBetBattleSeed } = await import('../../src/services/betService.js');
+  const { getCachedBattleReport } = await import('../../src/services/battleEngine/battleService.js');
+  const preview = await buildBetPreviewResult(1200);
+  assert.equal(getCachedBattleReport('bet_1200'), null, 'buildBetPreviewResult must NOT populate battleReportCache');
+  assert.ok(preview.battleResult.combatants.attacker.atk > 1000, 'Bot ATK must be Lv82-88 scaled, not Lv1 raw');
+  assert.ok(Number.isInteger(deriveBetBattleSeed(1200)) && deriveBetBattleSeed(1200) > 0);
+
+  const serverSrc = fs.readFileSync('src/server.js', 'utf8');
+  assert.ok(serverSrc.includes('getBetBattleLockState'), 'server.js must enforce getBetBattleLockState across battle log/report endpoints');
+  assert.ok(serverSrc.includes('buildBetPreviewResult'), 'server.js must use buildBetPreviewResult during betting phase');
 });
