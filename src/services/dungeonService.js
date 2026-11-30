@@ -23,6 +23,7 @@ import {
 } from '../data/catalog.js';
 import { compileCombatant } from './battleEngine/statsCompiler.js';
 import { simulateBattle } from './battleEngine/battleService.js';
+import { invalidateInventoryCache } from './inventoryService.js';
 import { renderBattleCardQueued, setCachedBattleFrame } from './battleService.js';
 import { renderBattleCard } from '../canvas/battleRenderer.js';
 import { em, uiEm } from '../config/emojiHelper.js';
@@ -242,13 +243,14 @@ async function grantDungeonRewards(userId, ltAmount, items = []) {
       supabase.from('users').update({ linh_thach: Number(uRes?.data?.linh_thach || 0) + lt }).eq('user_id', uid),
     );
   }
+  const nowIso = new Date().toISOString();
   const existingInvMap = new Map((invRes?.data || []).map((row) => [row.item_id, row]));
   for (const [itemId, count] of itemCounts.entries()) {
     const ex = existingInvMap.get(itemId);
     if (ex) {
-      tasks.push(supabase.from('user_inventory').update({ quantity: Number(ex.quantity || 0) + count }).eq('id', ex.id));
+      tasks.push(supabase.from('user_inventory').update({ quantity: Number(ex.quantity || 0) + count, item_category: 'consumable', updated_at: nowIso }).eq('id', ex.id));
     } else {
-      tasks.push(supabase.from('user_inventory').insert({ user_id: uid, item_id: itemId, category: 'consumable', quantity: count }));
+      tasks.push(supabase.from('user_inventory').insert({ user_id: uid, item_id: itemId, item_category: 'consumable', quantity: count, updated_at: nowIso }));
     }
   }
   if (qRes?.data) {
@@ -261,6 +263,9 @@ async function grantDungeonRewards(userId, ltAmount, items = []) {
   }
   if (tasks.length > 0) {
     await Promise.all(tasks);
+  }
+  if (itemCounts.size > 0) {
+    invalidateInventoryCache(uid);
   }
 }
 

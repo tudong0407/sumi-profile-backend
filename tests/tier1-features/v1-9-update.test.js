@@ -325,4 +325,9 @@ test('Ver 1.9.4 /bet Modals, 1.0x card render & spoiler-free Pre-Battle Web HAX 
   for (const cls of ['.equip-row', '.dom-sub', '.slot-pill', '.grade-pill', '.dom-sub-desc']) {
     assert.ok(html.includes(cls), `Pre-Battle HTML must include CSS ${cls}`);
   }
+
+  const petBondSrc = fs.readFileSync('src/services/petBondService.js', 'utf8');
+  assert.equal(/user_inventory['"]\)\.insert\(\{[^}]*\bcategory\s*:/.test(betSrc), false, 'betService.js must use item_category, never category');
+  assert.equal(/user_inventory['"]\)\.insert\(\{[^}]*\bcategory\s*:/.test(dungeonSrc), false, 'dungeonService.js must use item_category, never category');
+  assert.ok(petBondSrc.includes("'pet_bond_card'"), 'petBondService.js fetchUserAndActivePet must query pet_bond_card');
 });

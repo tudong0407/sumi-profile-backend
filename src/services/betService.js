@@ -20,6 +20,7 @@ import {
 import { simulateBattle } from './battleEngine/battleService.js';
 import { renderBattleCard } from '../canvas/battleRenderer.js';
 import { em, uiEm } from '../config/emojiHelper.js';
+import { invalidateInventoryCache } from './inventoryService.js';
 
 export const BET_LOCK_SECONDS = 15;
 const PUBLIC_BASE_URL = 'https://sumi-profile-backend.onrender.com';
@@ -772,26 +773,51 @@ export async function buyBetShopItem(userId, itemId, rawQty = 1) {
     const invKey = `${uid}:${item.item_id}`;
     _memStore.inventory.set(invKey, (_memStore.inventory.get(invKey) || 0) + qty);
   } else {
-    await supabase.from('bet_shop_purchases').upsert(
+    const nowIso = new Date().toISOString();
+    const { error: purErr } = await supabase.from('bet_shop_purchases').upsert(
       { user_id: uid, date_key: today, item_id: item.item_id, qty: boughtToday + qty },
       { onConflict: 'user_id,date_key,item_id' }
     );
-    const { data: existingInv } = await supabase
+    if (purErr) {
+      await updateUserRow(uid, { bet_chips: chips }).catch(() => {});
+      throw new Error(`Không thể ghi lịch sử Quầy Đổi Chip: ${purErr.message}`);
+    }
+    const { data: existingInv, error: selInvErr } = await supabase
       .from('user_inventory')
       .select('id, quantity')
       .eq('user_id', uid)
       .eq('item_id', item.item_id)
       .maybeSingle();
-    if (existingInv) {
-      await supabase.from('user_inventory').update({ quantity: Number(existingInv.quantity || 0) + qty }).eq('id', existingInv.id);
-    } else {
-      await supabase.from('user_inventory').insert({
+    let invErr = selInvErr || null;
+    if (!invErr && existingInv) {
+      const { error } = await supabase
+        .from('user_inventory')
+        .update({ quantity: Number(existingInv.quantity || 0) + qty, item_category: 'consumable', updated_at: nowIso })
+        .eq('id', existingInv.id);
+      invErr = error || null;
+    } else if (!invErr) {
+      const { error } = await supabase.from('user_inventory').insert({
         user_id: uid,
         item_id: item.item_id,
-        category: 'consumable',
+        item_category: 'consumable',
         quantity: qty,
+        updated_at: nowIso,
       });
+      invErr = error || null;
     }
+    if (invErr) {
+      await updateUserRow(uid, { bet_chips: chips }).catch(() => {});
+      if (boughtToday > 0) {
+        await supabase.from('bet_shop_purchases').upsert(
+          { user_id: uid, date_key: today, item_id: item.item_id, qty: boughtToday },
+          { onConflict: 'user_id,date_key,item_id' }
+        ).catch(() => {});
+      } else {
+        await supabase.from('bet_shop_purchases').delete().eq('user_id', uid).eq('date_key', today).eq('item_id', item.item_id).catch(() => {});
+      }
+      throw new Error(`Không thể cộng vật phẩm vào túi đồ: ${invErr.message}`);
+    }
+    invalidateInventoryCache(uid);
   }
 
   return {

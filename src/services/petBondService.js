@@ -14,6 +14,7 @@ import { PET_BY_TYPE, FUYUMI_USER_ID } from '../data/catalog.js';
 import { em, uiEm, petEmoji } from '../config/emojiHelper.js';
 import { getVnDateKey } from './luckAndFortuneService.js';
 import { sanitizeUserId, ensureUserInitialized, pickCleanDisplayValue } from './profileService.js';
+import { invalidateInventoryCache } from './inventoryService.js';
 import {
   PET_BOND_INTERACT_DAILY_MAX,
   PET_BOND_INTERACT_POINTS,
@@ -183,7 +184,7 @@ export async function fetchUserAndActivePet(userId, displayOpts = {}) {
           .from('user_inventory')
           .select('item_id, quantity')
           .eq('user_id', cleanId)
-          .in('item_id', ['pill_ess_1', 'pill_ess_2', 'chaos_essence_shard', 'evo_crystal'])
+          .in('item_id', ['pill_ess_1', 'pill_ess_2', 'pet_bond_card', 'chaos_essence_shard', 'evo_crystal'])
       : Promise.resolve({ data: [] }),
     supabase
       .from('user_frames')
@@ -283,17 +284,21 @@ async function grantInventoryItem(userId, itemId, qtyDelta, itemCategory = 'mate
   const next = Math.max(0, cur + delta);
   if (next <= 0) {
     if (ex) {
-      await supabase.from('user_inventory').delete().eq('user_id', userId).eq('item_id', itemId);
+      const { error: delErr } = await supabase.from('user_inventory').delete().eq('user_id', userId).eq('item_id', itemId);
+      if (delErr) throw new Error(`Delete user_inventory failed: ${delErr.message}`);
+      invalidateInventoryCache(userId);
     }
     return 0;
   }
-  await supabase.from('user_inventory').upsert({
+  const { error: upErr } = await supabase.from('user_inventory').upsert({
     user_id: userId,
     item_id: itemId,
     item_category: itemCategory,
     quantity: next,
     updated_at: nowIso,
   }, { onConflict: 'user_id,item_id' });
+  if (upErr) throw new Error(`Upsert user_inventory failed: ${upErr.message}`);
+  invalidateInventoryCache(userId);
   return next;
 }
 
@@ -580,6 +585,7 @@ export function buildHubResponsePayload({
       farm_essence: Number(user?.farm_essence || 0),
       pill_ess_1: Number(inventory?.pill_ess_1 || 0),
       pill_ess_2: Number(inventory?.pill_ess_2 || 0),
+      pet_bond_card: Number(inventory?.pet_bond_card || 0),
       red_gold_crystals: Number(user?.red_gold_crystals || 0),
       chaos_essence_shard: Number(inventory?.chaos_essence_shard || 0),
       evo_crystal: Number(inventory?.evo_crystal || 0),
@@ -854,13 +860,14 @@ export async function giftToPet(userId, rawGiftItemId, rawQuantity = 1, opts = {
       daily_gift_pts_used: nextGiftUsed,
     };
 
+    const giftInvCat = (gift.item_id.startsWith('pill_') || gift.item_id === 'pet_bond_card') ? 'consumable' : 'material';
     // Trừ vật phẩm/tiền tệ tương ứng; nếu ghi Thiện Cảm thất bại sẽ hoàn lại ngay lập tức
     if (gift.storage === 'user_farm_essence') {
       await persistUserPatch(cleanId, user, { farm_essence: Math.max(0, ownedQty - actualQty) });
     } else if (gift.storage === 'user_tt') {
       await persistUserPatch(cleanId, user, { red_gold_crystals: Math.max(0, ownedQty - actualQty) });
     } else {
-      await grantInventoryItem(cleanId, gift.item_id, -actualQty, gift.item_id.startsWith('pill_') ? 'consumable' : 'material');
+      await grantInventoryItem(cleanId, gift.item_id, -actualQty, giftInvCat);
       inventory[gift.item_id] = Math.max(0, ownedQty - actualQty);
     }
 
@@ -872,7 +879,7 @@ export async function giftToPet(userId, rawGiftItemId, rawQuantity = 1, opts = {
       } else if (gift.storage === 'user_tt') {
         await persistUserPatch(cleanId, user, { red_gold_crystals: ownedQty }).catch(() => {});
       } else {
-        await grantInventoryItem(cleanId, gift.item_id, actualQty, gift.item_id.startsWith('pill_') ? 'consumable' : 'material').catch(() => {});
+        await grantInventoryItem(cleanId, gift.item_id, actualQty, giftInvCat).catch(() => {});
         inventory[gift.item_id] = ownedQty;
       }
       throw petUpdateErr;
