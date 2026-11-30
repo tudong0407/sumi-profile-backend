@@ -262,7 +262,8 @@ export async function getBetCardBuffer(epoch, isPreview, format = 'webp') {
     : null;
   const buf = await renderBattleCard(resolved.battleResult, {
     format: fmt,
-    scale: 1.5,
+    scale: 0.9,
+    webpQuality: 72,
     frame: frameOpt,
   });
   if (_betCardBufferCache.size >= 16) {
@@ -510,6 +511,10 @@ export async function getBetHub(userId, actionNote = '', preloaded = null) {
 
   const imageUrl = `${PUBLIC_BASE_URL}/api/bet/card/${epoch}.webp?p=${phase}&t=${Math.floor(nowMs() / 10000)}`;
   const thumbnailUrl = `${V19_CDN_BASE}/banner_bet_arena.webp`;
+
+  if (!_memStore) {
+    void getBetCardBuffer(epoch, phase === 'betting', 'webp').catch(() => {});
+  }
 
   return {
     success: true,

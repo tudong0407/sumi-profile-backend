@@ -23,12 +23,17 @@ import {
 } from '../data/catalog.js';
 import { compileCombatant } from './battleEngine/statsCompiler.js';
 import { simulateBattle } from './battleEngine/battleService.js';
+import { renderBattleCardQueued, setCachedBattleFrame } from './battleService.js';
+import { renderBattleCard } from '../canvas/battleRenderer.js';
 import { em, uiEm } from '../config/emojiHelper.js';
 
 const PUBLIC_BASE_URL = 'https://sumi-profile-backend.onrender.com';
 const PLAYER_PROFILE_CACHE_TTL_MS = 3 * 60 * 1000;
+const ACTIVE_RUN_CACHE_TTL_MS = 2 * 60 * 1000;
 const TERMINAL_RESULT_TTL_MS = 25 * 1000;
 const _playerProfileCache = new Map();
+const _activeRunCache = new Map();
+const _bossPreviewBufCache = new Map();
 const _inFlightDoorActions = new Map();
 const _recentTerminalRunResults = new Map();
 
@@ -58,6 +63,8 @@ function getRecentTerminalResult(uid) {
 }
 
 export function __resetDungeonTestStore(seed = null) {
+  _activeRunCache.clear();
+  _bossPreviewBufCache.clear();
   _inFlightDoorActions.clear();
   _recentTerminalRunResults.clear();
   if (!seed) {
@@ -138,13 +145,30 @@ async function getPlayerCombatProfile(userId) {
     crit: Number(s.critRate || s.crit_chance || s.crit || 0.15),
   };
   const cp = Number(compiled?.powerScore || compiled?.power || compiled?.combat_power || Math.round(stats.hp * 0.4 + stats.atk * 6 + stats.def * 4));
-  const value = { cp, stats };
+  const value = { cp, stats, compiled };
   if (_playerProfileCache.size >= 64) {
     const firstKey = _playerProfileCache.keys().next().value;
     _playerProfileCache.delete(firstKey);
   }
   _playerProfileCache.set(uid, { value, expiresAt: now + PLAYER_PROFILE_CACHE_TTL_MS });
   return value;
+}
+
+function cloneCompiledCombatant(base) {
+  if (!base) return null;
+  const clone = {
+    ...base,
+    atk: base.baseAtk ?? base.atk,
+    def: base.baseDef ?? base.def,
+    spd: base.baseSpd ?? base.spd,
+    currentHp: base.maxHp,
+    shield: 0,
+    equipment: base.equipment ? { ...base.equipment } : {},
+    domainLoadout: base.domainLoadout ? { ...base.domainLoadout } : null,
+    bossConfig: base.bossConfig ? { ...base.bossConfig } : null,
+  };
+  delete clone.state;
+  return clone;
 }
 
 export function simulateDungeonCombat(playerState, enemyConfig) {
@@ -240,6 +264,43 @@ async function grantDungeonRewards(userId, ltAmount, items = []) {
   }
 }
 
+function setActiveRunCache(userId, run) {
+  const uid = String(userId || '');
+  if (!uid || _memStore) return;
+  if (!run || run.status !== 'active') {
+    _activeRunCache.delete(uid);
+    return;
+  }
+  if (_activeRunCache.size >= 128) {
+    const firstKey = _activeRunCache.keys().next().value;
+    _activeRunCache.delete(firstKey);
+  }
+  _activeRunCache.set(uid, { run, expiresAt: Date.now() + ACTIVE_RUN_CACHE_TTL_MS });
+}
+
+async function getActiveRunFast(userId) {
+  const uid = String(userId || '');
+  if (_memStore) {
+    const today = getTodayKey();
+    const todayRuns = _memStore.runs.filter((r) => r.user_id === uid && r.date_key === today);
+    return todayRuns.find((r) => r.status === 'active') || _memStore.runs.find((r) => r.user_id === uid && r.status === 'active') || null;
+  }
+  const cached = _activeRunCache.get(uid);
+  if (cached && Date.now() < cached.expiresAt && cached.run?.status === 'active') {
+    return cached.run;
+  }
+  const { data: activeList } = await supabase
+    .from('dungeon_runs')
+    .select('*')
+    .eq('user_id', uid)
+    .eq('status', 'active')
+    .order('updated_at', { ascending: false })
+    .limit(1);
+  const active = activeList?.[0] || null;
+  setActiveRunCache(uid, active);
+  return active;
+}
+
 async function getRunsTodayAndActive(userId) {
   const uid = String(userId);
   const today = getTodayKey();
@@ -252,7 +313,9 @@ async function getRunsTodayAndActive(userId) {
     supabase.from('dungeon_runs').select('id').eq('user_id', uid).eq('date_key', today),
     supabase.from('dungeon_runs').select('*').eq('user_id', uid).eq('status', 'active').order('updated_at', { ascending: false }).limit(1),
   ]);
-  return { runsToday: todayRuns?.length || 0, active: activeList?.[0] || null };
+  const active = activeList?.[0] || null;
+  setActiveRunCache(uid, active);
+  return { runsToday: todayRuns?.length || 0, active };
 }
 
 function unpackRun(run) {
@@ -335,6 +398,9 @@ function buildDungeonEnemyProfile(enemyCfg, playerStats, isBoss = false) {
 async function resolveDungeonPlayerInput(userId, combatState) {
   const uid = String(userId || '');
   if (!_memStore && /^[0-9]{15,22}$/.test(uid)) {
+    const profile = await getPlayerCombatProfile(uid).catch(() => null);
+    const cloned = cloneCompiledCombatant(profile?.compiled);
+    if (cloned) return cloned;
     return uid;
   }
   const pet = PET_BY_TYPE.bach_ho || PET_CATALOG[0];
@@ -434,10 +500,42 @@ export async function getDungeonBossPreviewBattle(runId) {
     applyRewards: false,
     enforceCooldown: false,
     skipExplorerPetCheck: true,
+    skipQuestTracking: true,
+    skipClanWar: true,
     preRender: false,
     saveBattleLog: false,
     maxTurns: 2,
   });
+}
+
+export async function getDungeonBossPreviewBuffer(runId, format = 'webp') {
+  const fmt = format === 'png' ? 'png' : 'webp';
+  const cacheKey = `${runId}:${fmt}`;
+  if (_bossPreviewBufCache.has(cacheKey)) {
+    return _bossPreviewBufCache.get(cacheKey);
+  }
+  const battleResult = await getDungeonBossPreviewBattle(runId);
+  if (!battleResult) return null;
+  const buf = await renderBattleCard(battleResult, {
+    format: fmt,
+    scale: 0.78,
+    webpQuality: 68,
+    frame: {
+      isFinal: false,
+      currentTurn: 0,
+      attackerHp: battleResult.initialHp.attacker,
+      defenderHp: battleResult.initialHp.defender,
+      statusText: 'CHUẨN BỊ CHIẾN',
+      turnHeadline: 'TẦNG 12 • TRÙM CUỐI',
+      turnLabel: 'Soi trang bị Trùm Cuối trước khi đánh',
+    },
+  });
+  if (_bossPreviewBufCache.size >= 16) {
+    const firstKey = _bossPreviewBufCache.keys().next().value;
+    _bossPreviewBufCache.delete(firstKey);
+  }
+  _bossPreviewBufCache.set(cacheKey, buf);
+  return buf;
 }
 
 function buildFloorResponse(run, extraNote = '', combatMeta = null) {
@@ -460,6 +558,9 @@ function buildFloorResponse(run, extraNote = '', combatMeta = null) {
       `**Trang Bị & Lãnh Địa Trùm Cuối:**\n${formatEnemyLoadoutSummary(boss)}\n\n` +
       `• Bấm **Khiêu Chiến Trùm Cuối** để đoạt phần thưởng lớn, hoặc **Rút Lui** để bảo toàn 100% LT hiện có.`;
     const previewUrl = `${PUBLIC_BASE_URL}/api/dungeon/boss-preview/${run.id}.webp?t=${Date.now()}`;
+    if (!_memStore) {
+      void getDungeonBossPreviewBuffer(run.id, 'webp').catch(() => {});
+    }
 
     return {
       success: true,
@@ -616,11 +717,13 @@ export async function startDungeonRun(userId) {
 
   const { data, error } = await supabase.from('dungeon_runs').insert(row).select('*').single();
   if (error) throw error;
+  setActiveRunCache(uid, data);
   return buildFloorResponse(data, `${uiEm('ui_sparkle')} Đã mở cổng Bí Cảnh! Chúc đạo hữu thượng lộ bình an.`);
 }
 
 async function saveRun(run) {
   if (_memStore) return;
+  setActiveRunCache(run.user_id, run);
   const { error } = await supabase
     .from('dungeon_runs')
     .update({
@@ -663,7 +766,7 @@ export async function chooseDungeonDoor(userId, doorIdx = 0) {
 }
 
 async function executeChooseDungeonDoor(userId, doorIdx = 0) {
-  const { active: run } = await getRunsTodayAndActive(userId);
+  const run = await getActiveRunFast(userId);
   if (!run) {
     const recent = getRecentTerminalResult(userId);
     if (recent) return recent;
@@ -713,13 +816,20 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0) {
       applyRewards: false,
       enforceCooldown: false,
       skipExplorerPetCheck: true,
+      skipQuestTracking: true,
+      skipClanWar: true,
       preRender: false,
       saveBattleLog: !_memStore,
     });
     const won = battleResult?.winner?.side === 'attacker' || battleResult?.winner?.id === String(userId) || battleResult?.winner?.id === playerIn?.user_id;
     const remHp = Math.max(0, Number(battleResult?.finalHp?.attacker ?? 0));
     const battleId = battleResult?.battleId || '';
-    const battleCardUrl = battleId ? `${PUBLIC_BASE_URL}/api/battle/report/${battleId}.webp` : boss.imageUrl;
+    const battleCardUrl = battleId ? `${PUBLIC_BASE_URL}/api/battle/report/${battleId}.webp?q=fast` : boss.imageUrl;
+    if (battleId && !_memStore) {
+      void renderBattleCardQueued(`battle:${battleId}:fast:webp`, battleResult, { scale: 0.78, webpQuality: 68, format: 'webp' })
+        .then((buf) => { if (buf) setCachedBattleFrame(battleId, 'fast', buf); })
+        .catch(() => {});
+    }
     const webLogUrl = battleId ? `${PUBLIC_BASE_URL}/battle/logs/${battleId}` : '';
 
     if (won) {
@@ -833,13 +943,20 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0) {
       applyRewards: false,
       enforceCooldown: false,
       skipExplorerPetCheck: true,
+      skipQuestTracking: true,
+      skipClanWar: true,
       preRender: false,
       saveBattleLog: !_memStore,
     });
     const won = battleResult?.winner?.side === 'attacker' || battleResult?.winner?.id === String(userId) || battleResult?.winner?.id === playerIn?.user_id;
     const remHp = Math.max(0, Number(battleResult?.finalHp?.attacker ?? 0));
     const battleId = battleResult?.battleId || '';
-    const battleCardUrl = battleId ? `${PUBLIC_BASE_URL}/api/battle/report/${battleId}.webp` : mb.imageUrl;
+    const battleCardUrl = battleId ? `${PUBLIC_BASE_URL}/api/battle/report/${battleId}.webp?q=fast` : mb.imageUrl;
+    if (battleId && !_memStore) {
+      void renderBattleCardQueued(`battle:${battleId}:fast:webp`, battleResult, { scale: 0.78, webpQuality: 68, format: 'webp' })
+        .then((buf) => { if (buf) setCachedBattleFrame(battleId, 'fast', buf); })
+        .catch(() => {});
+    }
     const webLogUrl = battleId ? `${PUBLIC_BASE_URL}/battle/logs/${battleId}` : '';
 
     if (!won) {
@@ -923,7 +1040,7 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0) {
 }
 
 export async function retreatDungeonRun(userId) {
-  const { active: run } = await getRunsTodayAndActive(userId);
+  const run = await getActiveRunFast(userId);
   if (!run) {
     const recent = getRecentTerminalResult(userId);
     if (recent) return recent;

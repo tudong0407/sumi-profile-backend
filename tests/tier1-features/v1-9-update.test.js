@@ -270,3 +270,14 @@ test('Tower floor >=150 secret 1% Fuyumi 67M cameo excludes %5/%10 floors & stay
   const logJoined = JSON.stringify(V19_CHANGELOG);
   assert.equal(logJoined.includes('Fuyumi') || logJoined.includes('67m'), false);
 });
+
+test('Ver 1.9.3 /bet V2 ACK + ^[AB]$ + flat choices & /dungeon ?q=fast render', async () => {
+  const fs = await import('node:fs');
+  const deployScript = fs.readFileSync('scripts/deploy_v1_9_botghost.mjs', 'utf8');
+  const dungeonSrc = fs.readFileSync('src/services/dungeonService.js', 'utf8');
+
+  assert.ok(deployScript.includes('bet_ack_msg'), '/bet must emit instant V2 ACK bet_ack_msg');
+  assert.ok(deployScript.includes('^[AB]$'), '/bet quick condition must match ^[AB]$');
+  assert.equal(/choices:\s*\[\s*\{/.test(deployScript), false, 'BotGhost option choices must be flat string arrays');
+  assert.ok(dungeonSrc.includes('?q=fast'), '/dungeon battle card URL must use ?q=fast');
+});

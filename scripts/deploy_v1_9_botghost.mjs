@@ -322,29 +322,37 @@ function buildBetCommand() {
   gb.errorHandlerWait();
   gb.option('cua', 'string', 'Cửa cược nhanh (A hoặc B)', {
     required: false,
-    choices: [{ name: 'Cửa A', value: 'A' }, { name: 'Cửa B', value: 'B' }],
+    choices: ['A', 'B'],
     x: 420, y: -40,
   });
   gb.option('so_chip', 'string', 'Số Chip cược nhanh (50–5000)', { required: false, x: 420, y: 60 });
 
-  const { condId: condQuick, yes: yesQuick, no: noQuick } = gb.cmp('bet_cond_quick', '{option_cua}', '', 'not_equal_to', {}, { x: 0, y: 120 });
-  gb.link(root, condQuick);
+  const ackMsg = gb.v2CardMessage('bet_ack_msg', {
+    accentColor: '#8b5cf6',
+    topText: '## Đang mở Đấu Trường Cá Cược Huyền Vũ...\n• Đang tải thông số phiên cược & trang bị 2 cửa...',
+    action_id: 'bet_hub_msg_id',
+  }, { x: 0, y: 120 });
+  gb.link(root, ackMsg.msgId);
+
+  const { condId: condQuick, yes: yesQuick, no: noQuick } = gb.cmp('bet_cond_quick', '{option_cua}', '^[AB]$', 'matches_pattern', { ignoreCase: true }, { x: 0, y: 240 });
+  gb.link(ackMsg.msgId, condQuick);
 
   const quickApi = apiAction(gb, 'bet_quick_api', 'bet_res', 'POST', `${BACKEND_BASE}/api/bet/wager`, JSON.stringify({
     userId: '{user_id}', side: '{option_cua}', amount: '{option_so_chip}',
-  }), { x: -320, y: 260 });
+  }), { x: -320, y: 340 });
   const quickMsg = gb.v2CardMessage('bet_quick_msg', {
     accentColor: '#8b5cf6',
     topText: '{bet_res.response.top_text}',
     thumbnailUrl: '{bet_res.response.thumbnail_url}',
     bodyText: '{bet_res.response.body_text}',
     imageUrl: '{bet_res.response.image_url}',
-  }, { x: -320, y: 400 });
+    editId: 'bet_hub_msg_id',
+  }, { x: -320, y: 500 });
   gb.chain([yesQuick, quickApi]);
-  const noAckQ = attachUpdateAckBranch(gb, 'bet_q', quickApi, 'bet_res', { x: -320, y: 330 });
+  const noAckQ = attachUpdateAckBranch(gb, 'bet_q', quickApi, 'bet_res', { editId: 'bet_hub_msg_id', x: -320, y: 420 });
   gb.link(noAckQ, quickMsg.msgId);
 
-  const hubApi = apiAction(gb, 'bet_hub_api', 'bet_hub', 'GET', `${BACKEND_BASE}/api/bet/hub/{user_id}`, '', { x: 260, y: 260 });
+  const hubApi = apiAction(gb, 'bet_hub_api', 'bet_hub', 'GET', `${BACKEND_BASE}/api/bet/hub/{user_id}`, '', { x: 260, y: 340 });
   const betRows = [
     [
       { kind: 'button', nodeId: 'bet_btn_conv500', label: 'Đổi 500 LT→Chip', style: 'SUCCESS', emoji_id: uidId('bet_chip', 'su_coin'), showReplies: 'show', who_can_press: 'user' },
@@ -386,11 +394,11 @@ function buildBetCommand() {
     bodyText: '{bet_hub.response.body_text}',
     imageUrl: '{bet_hub.response.image_url}',
     actionRows: betRows,
-    action_id: 'bet_hub_msg_id',
-  }, { x: 260, y: 400 });
+    editId: 'bet_hub_msg_id',
+  }, { x: 260, y: 500 });
 
   gb.chain([noQuick, hubApi]);
-  const noAckH = attachUpdateAckBranch(gb, 'bet_h', hubApi, 'bet_hub', { x: 260, y: 330 });
+  const noAckH = attachUpdateAckBranch(gb, 'bet_h', hubApi, 'bet_hub', { editId: 'bet_hub_msg_id', x: 260, y: 420 });
   gb.link(noAckH, hubMsg.msgId);
 
   const actSpecs = [
@@ -691,15 +699,7 @@ function buildUseCommand() {
   gb.option('vat_pham', 'string', 'Mã hoặc tên vật phẩm (vd: unique_selector_card, pet_bond_card)', { required: false, x: 420, y: -40 });
   gb.option('nhom', 'string', 'Nhóm nhận (dành cho Thẻ Độc Nhất / Thẻ Chọn Thần Thoại)', {
     required: false,
-    choices: [
-      { name: 'Linh Thú (Pet)', value: 'pet' },
-      { name: 'Vũ Khí', value: 'weapon' },
-      { name: 'Bảo Ngọc', value: 'gem' },
-      { name: 'Chiến Hồn', value: 'soul' },
-      { name: 'Linh Vực', value: 'domain' },
-      { name: 'Thần Thức', value: 'sense' },
-      { name: 'Thần Cảnh', value: 'realm' },
-    ],
+    choices: ['pet', 'weapon', 'gem', 'soul', 'domain', 'sense', 'realm'],
     x: 420, y: 60,
   });
   gb.option('so_luong', 'string', 'Số lượng muốn dùng (mặc định 1)', { required: false, x: 420, y: 160 });
@@ -740,25 +740,17 @@ function buildAutofarmCommand() {
   gb.errorHandlerWait();
   gb.option('trang_thai', 'string', 'Bật hoặc Tắt tự động trồng lại', {
     required: false,
-    choices: [{ name: 'BẬT Tự Trồng Lại', value: 'true' }, { name: 'TẮT Tự Trồng Lại', value: 'false' }],
+    choices: ['true', 'false'],
     x: 420, y: -40,
   });
   gb.option('hat_giong', 'string', 'Hạt giống Linh Điền mặc định', {
     required: false,
-    choices: [
-      { name: 'Hạt Giống Linh Thảo (88 LT)', value: 'seed_linh_thao' },
-      { name: 'Hạt Giống Tiên Thảo (220 LT)', value: 'seed_tien_thao' },
-      { name: 'Hạt Giống Thần Mộc (550 LT)', value: 'seed_than_moc' },
-    ],
+    choices: ['seed_linh_thao', 'seed_tien_thao', 'seed_than_moc'],
     x: 420, y: 60,
   });
   gb.option('trung', 'string', 'Trứng Linh Các mặc định', {
     required: false,
-    choices: [
-      { name: 'Trứng Linh Thú (132 LT)', value: 'egg_linh_thu' },
-      { name: 'Trứng Tiên Thú (330 LT)', value: 'egg_tien_thu' },
-      { name: 'Trứng Thần Thú (825 LT)', value: 'egg_than_thu' },
-    ],
+    choices: ['egg_linh_thu', 'egg_tien_thu', 'egg_than_thu'],
     x: 420, y: 160,
   });
 

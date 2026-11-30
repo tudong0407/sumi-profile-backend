@@ -1963,7 +1963,7 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
     )
     : Promise.resolve();
 
-  const clanWarTask = (supabase && /^[0-9]{17,20}$/.test(String(winner.id || '')))
+  const clanWarTask = (!safeOptions.skipClanWar && supabase && /^[0-9]{17,20}$/.test(String(winner.id || '')))
     ? (async () => {
       try {
         const ids = /^[0-9]{17,20}$/.test(String(loser.id || '')) ? [winner.id, loser.id] : [winner.id];

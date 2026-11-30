@@ -57,6 +57,7 @@ import {
   chooseDungeonDoor,
   retreatDungeonRun,
   getDungeonBossPreviewBattle,
+  getDungeonBossPreviewBuffer,
 } from './services/dungeonService.js';
 import {
   getUseHub,
@@ -1069,9 +1070,10 @@ app.get('/api/battle/report/:battleId', async (req, res) => {
       });
     }
 
-    if (isWebp && cached.framesMeta?.length) {
-      const lastIdx = cached.framesMeta[cached.framesMeta.length - 1].index;
-      const ramBuf = getCachedBattleFrame(cleanId, lastIdx);
+    const isFast = req.query.q === 'fast';
+    if (isWebp && (isFast || cached.framesMeta?.length)) {
+      const cacheSlot = isFast ? 'fast' : cached.framesMeta[cached.framesMeta.length - 1].index;
+      const ramBuf = getCachedBattleFrame(cleanId, cacheSlot);
       if (ramBuf) {
         res.setHeader('Content-Type', 'image/webp');
         res.setHeader('Content-Length', ramBuf.length);
@@ -1080,11 +1082,14 @@ app.get('/api/battle/report/:battleId', async (req, res) => {
       }
     }
 
-    const imgBuffer = await renderBattleCardQueued(`battle:${cleanId}:default:${isWebp ? 'webp' : 'png'}`, cached, {
-      scale: 1.25,
-      webpQuality: 75,
+    const imgBuffer = await renderBattleCardQueued(`battle:${cleanId}:${isFast ? 'fast' : 'default'}:${isWebp ? 'webp' : 'png'}`, cached, {
+      scale: isFast ? 0.78 : 1.25,
+      webpQuality: isFast ? 68 : 75,
       format: isWebp ? 'webp' : 'png',
     });
+    if (isFast && isWebp && imgBuffer) {
+      setCachedBattleFrame(cleanId, 'fast', imgBuffer);
+    }
     res.setHeader('Content-Type', isWebp ? 'image/webp' : 'image/png');
     res.setHeader('Content-Length', imgBuffer.length);
     res.setHeader('Cache-Control', 'public, max-age=300');
@@ -3280,9 +3285,30 @@ function respondSafe200(res, result, fallbackTitle = 'Thông Báo') {
   });
 }
 
+function slimBetHttpPayload(payload) {
+  if (!payload || typeof payload !== 'object') return payload;
+  const slim = { ...payload };
+  delete slim.shopItems;
+  if (slim.match && typeof slim.match === 'object') {
+    const { botA, botB, winnerBot, ...restMatch } = slim.match;
+    const stripBot = (b) => {
+      if (!b || typeof b !== 'object') return b;
+      const { profile, ...restBot } = b;
+      return restBot;
+    };
+    slim.match = {
+      ...restMatch,
+      ...(botA ? { botA: stripBot(botA) } : {}),
+      ...(botB ? { botB: stripBot(botB) } : {}),
+      ...(winnerBot ? { winnerBot: stripBot(winnerBot) } : {}),
+    };
+  }
+  return slim;
+}
+
 app.get('/api/bet/hub/:userId', requireUpdateAck, async (req, res) => {
   try {
-    return respondSafe200(res, await getBetHub(req.params.userId), 'Đấu Trường Cá Cược');
+    return respondSafe200(res, slimBetHttpPayload(await getBetHub(req.params.userId)), 'Đấu Trường Cá Cược');
   } catch (err) {
     return respondSafe200(res, { success: false, message: err.message }, 'Lỗi Cá Cược');
   }
@@ -3291,7 +3317,7 @@ app.get('/api/bet/hub/:userId', requireUpdateAck, async (req, res) => {
 app.post('/api/bet/convert', requireBackendApiKey, requireUpdateAck, async (req, res) => {
   try {
     const b = req.body || {};
-    return respondSafe200(res, await convertBetChips(b.userId, getCleanParam(b.direction, b.mode), b.amount), 'Quy Đổi Chip');
+    return respondSafe200(res, slimBetHttpPayload(await convertBetChips(b.userId, getCleanParam(b.direction, b.mode), b.amount)), 'Quy Đổi Chip');
   } catch (err) {
     return respondSafe200(res, { success: false, message: err.message }, 'Lỗi Quy Đổi Chip');
   }
@@ -3300,7 +3326,7 @@ app.post('/api/bet/convert', requireBackendApiKey, requireUpdateAck, async (req,
 app.post('/api/bet/wager', requireBackendApiKey, requireUpdateAck, async (req, res) => {
   try {
     const b = req.body || {};
-    return respondSafe200(res, await placeBetWager(b.userId, getCleanParam(b.side), b.amount), 'Đặt Cược');
+    return respondSafe200(res, slimBetHttpPayload(await placeBetWager(b.userId, getCleanParam(b.side), b.amount)), 'Đặt Cược');
   } catch (err) {
     return respondSafe200(res, { success: false, message: err.message }, 'Lỗi Đặt Cược');
   }
@@ -3349,26 +3375,13 @@ app.get('/api/dungeon/boss-preview/:runIdSpec', async (req, res) => {
     const raw = String(req.params.runIdSpec || '').trim();
     const isPng = raw.toLowerCase().endsWith('.png');
     const runId = raw.replace(/\.(webp|png)$/i, '');
-    const battleResult = await getDungeonBossPreviewBattle(runId);
-    if (!battleResult) {
+    const buf = await getDungeonBossPreviewBuffer(runId, isPng ? 'png' : 'webp');
+    if (!buf) {
       return res.status(404).json({ success: false, message: 'Không tìm thấy lượt Bí Cảnh.' });
     }
-    const buf = await renderBattleCard(battleResult, {
-      format: isPng ? 'png' : 'webp',
-      scale: 1.5,
-      frame: {
-        isFinal: false,
-        currentTurn: 0,
-        attackerHp: battleResult.initialHp.attacker,
-        defenderHp: battleResult.initialHp.defender,
-        statusText: 'CHUẨN BỊ CHIẾN',
-        turnHeadline: 'TẦNG 12 • TRÙM CUỐI',
-        turnLabel: 'Soi trang bị Trùm Cuối trước khi đánh',
-      },
-    });
     res.setHeader('Content-Type', isPng ? 'image/png' : 'image/webp');
     res.setHeader('Content-Length', buf.length);
-    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Cache-Control', 'public, max-age=300');
     return res.end(buf);
   } catch (err) {
     console.error('[Server] Lỗi render /api/dungeon/boss-preview:', err);
