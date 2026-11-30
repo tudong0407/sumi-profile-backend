@@ -1,6 +1,7 @@
 import { supabase } from '../config/supabase.js';
 import {
   BET_EPOCH_MS,
+  BET_RESULT_COOLDOWN_SECONDS,
   BET_MIN_WAGER,
   BET_MAX_WAGER,
   BET_CASHOUT_FEE_RATE,
@@ -22,7 +23,7 @@ import { renderBattleCard } from '../canvas/battleRenderer.js';
 import { em, uiEm } from '../config/emojiHelper.js';
 import { invalidateInventoryCache } from './inventoryService.js';
 
-export const BET_LOCK_SECONDS = 15;
+export const BET_LOCK_SECONDS = BET_RESULT_COOLDOWN_SECONDS;
 const PUBLIC_BASE_URL = 'https://sumi-profile-backend.onrender.com';
 const _betBattleCache = new Map();
 const _betCardBufferCache = new Map();
@@ -62,7 +63,9 @@ export function getBetEpochInfo(ts = nowMs()) {
   const startMs = epoch * BET_EPOCH_MS;
   const endMs = startMs + BET_EPOCH_MS;
   const remainingSec = Math.max(0, Math.ceil((endMs - ts) / 1000));
-  return { epoch, startMs, endMs, remainingSec };
+  const bettingRemainingSec = Math.max(0, remainingSec - BET_LOCK_SECONDS);
+  const cooldownRemainingSec = remainingSec <= BET_LOCK_SECONDS ? remainingSec : 0;
+  return { epoch, startMs, endMs, remainingSec, bettingRemainingSec, cooldownRemainingSec };
 }
 
 function pickByRng(arr, rng) {
@@ -337,11 +340,12 @@ async function updateUserRow(userId, patch) {
   return { user_id: uid, ...patch };
 }
 
-async function fetchUserAndWagers(uid, currentEpoch) {
+async function fetchUserAndWagers(uid, currentEpoch, settleCurrent = false) {
   const wk = getIsoWeekKey();
+  const maxSettleRound = settleCurrent ? currentEpoch : currentEpoch - 1;
   if (_memStore) {
     const user = await getUserRow(uid);
-    const pending = _memStore.wagers.filter((w) => w.user_id === uid && w.status === 'open' && w.round_id < currentEpoch);
+    const pending = _memStore.wagers.filter((w) => w.user_id === uid && w.status === 'open' && Number(w.round_id) <= maxSettleRound);
     const currentWager = _memStore.wagers.find((w) => w.user_id === uid && w.round_id === currentEpoch) || null;
     return { user, pending, currentWager };
   }
@@ -370,7 +374,7 @@ async function fetchUserAndWagers(uid, currentEpoch) {
     }
   }
   const allRows = wRows || [];
-  const pending = allRows.filter((w) => w.status === 'open' && Number(w.round_id) < currentEpoch);
+  const pending = allRows.filter((w) => w.status === 'open' && Number(w.round_id) <= maxSettleRound);
   const currentWager = allRows.find((w) => Number(w.round_id) === currentEpoch) || null;
   return { user, pending, currentWager };
 }
@@ -450,7 +454,12 @@ function formatBotLoadoutText(side, bot) {
 
 export async function getBetHub(userId, actionNote = '', preloaded = null) {
   const uid = String(userId);
-  const { epoch, remainingSec } = preloaded?.epochInfo || getBetEpochInfo();
+  const epochInfo = preloaded?.epochInfo || getBetEpochInfo();
+  const { epoch, remainingSec } = epochInfo;
+  const bettingRemainingSec = Number.isFinite(epochInfo.bettingRemainingSec)
+    ? epochInfo.bettingRemainingSec
+    : Math.max(0, remainingSec - BET_LOCK_SECONDS);
+  const phase = remainingSec <= BET_LOCK_SECONDS ? 'fighting' : 'betting';
   let user;
   let currentWager;
   let settledLogs;
@@ -460,7 +469,7 @@ export async function getBetHub(userId, actionNote = '', preloaded = null) {
     currentWager = preloaded.currentWager || null;
     settledLogs = preloaded.settledLogs || [];
   } else {
-    const fetched = await fetchUserAndWagers(uid, epoch);
+    const fetched = await fetchUserAndWagers(uid, epoch, phase === 'fighting');
     currentWager = fetched.currentWager;
     if (fetched.pending.length > 0) {
       const settled = await settlePreloadedWagers(uid, fetched.user, fetched.pending);
@@ -473,10 +482,9 @@ export async function getBetHub(userId, actionNote = '', preloaded = null) {
   }
 
   const match = computeBetMatchup(epoch);
-  const phase = remainingSec <= BET_LOCK_SECONDS ? 'fighting' : 'betting';
-
-  const mm = String(Math.floor(remainingSec / 60)).padStart(2, '0');
-  const ss = String(remainingSec % 60).padStart(2, '0');
+  const displaySec = phase === 'fighting' ? remainingSec : bettingRemainingSec;
+  const mm = String(Math.floor(displaySec / 60)).padStart(2, '0');
+  const ss = String(displaySec % 60).padStart(2, '0');
   const chipEm = em('bet_chip', em('su_coin'));
 
   let liveOutcomeNote = '';
@@ -487,17 +495,17 @@ export async function getBetHub(userId, actionNote = '', preloaded = null) {
   }
 
   const settledNote = settledLogs.length > 0
-    ? `\n${uiEm('ui_sparkle')} **Kết quả phiên trước:** ${settledLogs.map((l) => (l.won ? `Phiên #${l.epoch} Thắng +${l.payout.toLocaleString('vi-VN')} Chip` : `Phiên #${l.epoch} Thua -${l.amount.toLocaleString('vi-VN')} Chip`)).join(' • ')}`
+    ? `\n${uiEm('ui_sparkle')} **Kết quả vừa chốt:** ${settledLogs.map((l) => (l.won ? `Phiên #${l.epoch} Thắng +${l.payout.toLocaleString('vi-VN')} Chip` : `Phiên #${l.epoch} Thua -${l.amount.toLocaleString('vi-VN')} Chip`)).join(' • ')}`
     : '';
 
   const wagerLine = currentWager
-    ? `${uiEm('ui_check')} **Cược hiện tại:** Cửa **${currentWager.side}** • \`${currentWager.amount.toLocaleString('vi-VN')}\` ${chipEm}`
-    : `${uiEm('ui_sparkle')} ${phase === 'fighting' ? `Đã khóa cược phiên #${epoch}, chuẩn bị sang phiên mới.` : `Soi kỹ trang bị bên dưới và chọn **Cửa A** hoặc **Cửa B** cho phiên #${epoch}.`}`;
+    ? `${uiEm('ui_check')} **Cược hiện tại:** Cửa **${currentWager.side}** • \`${currentWager.amount.toLocaleString('vi-VN')}\` ${chipEm}${phase === 'fighting' ? ` *(đợi \`${remainingSec}s\` sang phiên #${epoch + 1})*` : ''}`
+    : `${uiEm('ui_sparkle')} ${phase === 'fighting' ? `Phiên #${epoch} đã công bố kết quả — đợi \`${remainingSec}s\` để sang phiên #${epoch + 1}.` : `Soi kỹ trang bị bên dưới và chọn **Cửa A** hoặc **Cửa B** cho phiên #${epoch}.`}`;
 
   const topText =
     `## ${chipEm} Đấu Trường Cá Cược Huyền Vũ — Phiên #${epoch}\n` +
     `• **Số dư:** \`${Number(user.linh_thach || 0).toLocaleString('vi-VN')}\` LT • \`${Number(user.bet_chips || 0).toLocaleString('vi-VN')}\` ${chipEm} *(Chuỗi thắng: ${Number(user.bet_win_streak || 0)})*\n` +
-    `• **Trạng thái:** \`${mm}:${ss}\` • ${phase === 'fighting' ? '**Đang giao chiến (Khóa cược)**' : '**Đang mở cược**'} • **${match.modeLabel}**`;
+    `• **Trạng thái:** \`${mm}:${ss}\` • ${phase === 'fighting' ? `**Đã công bố kết quả • Đợi ${remainingSec}s sang phiên mới**` : '**Đang mở cược**'} • **${match.modeLabel}**`;
 
   const prevEpoch = Math.max(1, epoch - 1);
   const inspectUrl = `${PUBLIC_BASE_URL}/battle/logs/bet_${epoch}`;
@@ -643,7 +651,7 @@ export async function placeBetWager(userId, side, rawAmount) {
   if (remainingSec <= BET_LOCK_SECONDS) {
     return betErrorPayload(
       'Đã Khóa Sổ Cược Phiên Này',
-      `Phiên #${epoch} chỉ còn \`${remainingSec}s\` và đang giao chiến! Bấm **Làm Mới Phiên** để xem kết quả và cược phiên kế tiếp.`,
+      `Phiên #${epoch} đã đóng sổ & công bố kết quả! Vui lòng đợi \`${remainingSec}s\` để sang phiên #${epoch + 1}.`,
     );
   }
   const uid = String(userId);

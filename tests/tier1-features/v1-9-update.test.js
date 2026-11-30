@@ -94,7 +94,7 @@ test('Ver 1.9 /bet flow: convert, wager, shop -10% & pet_bond_card 1/day cap', a
     users: {
       u1: { user_id: 'u1', linh_thach: 10000, bet_chips: 0, bet_win_streak: 0, bet_weekly_profit: 0 },
     },
-    nowMs: 1796000000000,
+    nowMs: Math.floor(1796000000000 / 210000) * 210000 + 30000,
   });
 
   const hub0 = await getBetHub('u1');
@@ -180,14 +180,17 @@ test('Ver 1.9.1 /bet loadouts + 15s lock + /dungeon ui_state + BotGhost {user_id
   assert.equal(hub.description.includes('[ui_info]'), false, 'Bet hub must NEVER render literal [ui_info]');
   assert.ok(String(hub.image_url).includes('/api/bet/card/'), 'Bet hub must use /api/bet/card/ Battle Preview Card');
 
-  // Test 15s lock before epoch ends (180s epoch -> at 175s, remaining = 5s <= 15s)
+  // Test 30s post-result cooldown before next epoch (210s cycle -> at remaining = 25s <= 30s)
   const { BET_EPOCH_MS: betEpochMs } = await import('../../src/data/v19BetCatalog.js');
   __resetBetTestStore({
     users: { u1: { user_id: 'u1', linh_thach: 0, bet_chips: 2000, bet_win_streak: 0, bet_weekly_profit: 0 } },
-    nowMs: Math.floor(1795900000000 / betEpochMs) * betEpochMs + (betEpochMs - 5000),
+    nowMs: Math.floor(1795900000000 / betEpochMs) * betEpochMs + (betEpochMs - 25000),
   });
   const locked = await placeBetWager('u1', 'A', 500);
-  assert.equal(locked.success, false, 'Wager must be locked in last 15s of 3-min round');
+  assert.equal(locked.success, false, 'Wager must be locked during 30s post-result cooldown');
+  const cdHub = await getBetHub('u1');
+  assert.equal(cdHub.phase, 'fighting', 'Hub must be in fighting/cooldown phase during last 30s');
+  assert.ok(cdHub.top_text.includes('Đợi 25s'), 'Hub top_text must show 25s cooldown countdown');
   __resetBetTestStore(null);
 
   __resetDungeonTestStore({
@@ -318,9 +321,12 @@ test('Ver 1.9.4 /bet Modals, 1.0x card render & spoiler-free Pre-Battle Web HAX 
   assert.equal(html.includes('renderAllUrl'), false, 'Pre-Battle HTML must NOT contain renderAllUrl');
   assert.equal(html.includes('Khai Trận HAX'), false, 'Pre-Battle HTML must NOT leak opening battle events');
 
-  const { BET_EPOCH_MS } = await import('../../src/data/v19BetCatalog.js');
+  const { BET_EPOCH_MS, BET_RESULT_COOLDOWN_SECONDS } = await import('../../src/data/v19BetCatalog.js');
+  const { BET_LOCK_SECONDS } = await import('../../src/services/betService.js');
   const { BATTLE_LOG_TTL_MS } = await import('../../src/services/battleEngine/battleLogStore.js');
-  assert.equal(BET_EPOCH_MS, 3 * 60 * 1000, '/bet epoch must be 3 minutes');
+  assert.equal(BET_EPOCH_MS, 210 * 1000, '/bet cycle must be 3m betting + 30s cooldown = 210s');
+  assert.equal(BET_RESULT_COOLDOWN_SECONDS, 30, '/bet result cooldown must be 30s');
+  assert.equal(BET_LOCK_SECONDS, 30, 'BET_LOCK_SECONDS must be 30s');
   assert.equal(BATTLE_LOG_TTL_MS, 6 * 60 * 60 * 1000, 'Web battle log TTL must be 6 hours');
   for (const cls of ['.equip-row', '.dom-sub', '.slot-pill', '.grade-pill', '.dom-sub-desc']) {
     assert.ok(html.includes(cls), `Pre-Battle HTML must include CSS ${cls}`);

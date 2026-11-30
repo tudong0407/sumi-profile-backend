@@ -1000,7 +1000,7 @@ app.get(['/api/battle/logs/:battleId/view', '/api/battle/logs/:battleId', '/batt
           title: `Soi Cửa Phiên Cược #${ep}`,
           subtitle: `${resolved?.battleResult?.combatants?.attacker?.name || 'Cửa A'} vs ${resolved?.battleResult?.combatants?.defender?.name || 'Cửa B'}`,
           badgeText: `Phiên #${ep} • Đang Mở Cược`,
-          statusBanner: 'Chế độ soi Full HAX & Trang Bị trước trận. Kết quả và diễn biến trận đấu được khóa hoàn toàn cho tới 15 giây cuối!',
+          statusBanner: 'Chế độ soi Full HAX & Trang Bị trước trận. Kết quả và diễn biến trận đấu được mở khóa khi đóng sổ cược (sau đó chờ 30s mới qua trận tiếp theo)!',
           previewImageUrl: `/api/bet/card/${ep}.webp?t=${Date.now()}`,
           countdownSec: lockInSec,
           themeAccent: '#8b5cf6',
