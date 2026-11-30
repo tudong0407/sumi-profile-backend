@@ -506,7 +506,7 @@ function buildBetCommand() {
   }, { x: 1020, y: 950 });
   gb.chain(['bet_shop_sel', 'bet_m_shop', shopApi, shopMsg]);
 
-  return { name: 'bet', kind: 'slash', groupId: PROFILE_GROUP_ID, enabled: true, elements: gb.elements() };
+  return { name: 'bet', kind: 'slash', groupId: PROFILE_GROUP_ID, enabled: false, elements: gb.elements() };
 }
 
 function buildDungeonCommand() {

@@ -3371,8 +3371,24 @@ function slimBetHttpPayload(payload) {
   return slim;
 }
 
+const BET_FEATURE_ENABLED = String(process.env.BET_FEATURE_ENABLED || '').toLowerCase() === 'true';
+
+function respondBetPaused(res) {
+  const msg = 'Đấu Trường Cá Cược Huyền Vũ (`/bet`) hiện đang **tạm tắt bảo trì**. Các tính năng khác vẫn hoạt động bình thường!';
+  return res.status(200).json({
+    success: false,
+    paused: true,
+    title: 'Đấu Trường Cá Cược Tạm Bảo Trì',
+    description: msg,
+    top_text: `## Đấu Trường Cá Cược Tạm Bảo Trì\n• ${msg}`,
+    body_text: msg,
+    thumbnail_url: 'https://cdn.discordapp.com/emojis/1576787004845326420.webp?size=128',
+  });
+}
+
 app.get('/api/bet/hub/:userId', requireUpdateAck, async (req, res) => {
   try {
+    if (!BET_FEATURE_ENABLED) return respondBetPaused(res);
     return respondSafe200(res, slimBetHttpPayload(await getBetHub(req.params.userId)), 'Đấu Trường Cá Cược');
   } catch (err) {
     return respondSafe200(res, { success: false, message: err.message }, 'Lỗi Cá Cược');
@@ -3381,6 +3397,7 @@ app.get('/api/bet/hub/:userId', requireUpdateAck, async (req, res) => {
 
 app.post('/api/bet/convert', requireBackendApiKey, requireUpdateAck, async (req, res) => {
   try {
+    if (!BET_FEATURE_ENABLED) return respondBetPaused(res);
     const b = req.body || {};
     return respondSafe200(res, slimBetHttpPayload(await convertBetChips(b.userId, getCleanParam(b.direction, b.mode), b.amount)), 'Quy Đổi Chip');
   } catch (err) {
@@ -3390,6 +3407,7 @@ app.post('/api/bet/convert', requireBackendApiKey, requireUpdateAck, async (req,
 
 app.post('/api/bet/wager', requireBackendApiKey, requireUpdateAck, async (req, res) => {
   try {
+    if (!BET_FEATURE_ENABLED) return respondBetPaused(res);
     const b = req.body || {};
     return respondSafe200(res, slimBetHttpPayload(await placeBetWager(b.userId, getCleanParam(b.side), b.amount)), 'Đặt Cược');
   } catch (err) {
@@ -3399,6 +3417,7 @@ app.post('/api/bet/wager', requireBackendApiKey, requireUpdateAck, async (req, r
 
 app.post('/api/bet/shop', requireBackendApiKey, requireUpdateAck, async (req, res) => {
   try {
+    if (!BET_FEATURE_ENABLED) return respondBetPaused(res);
     const b = req.body || {};
     return respondSafe200(res, await buyBetShopItem(b.userId, getCleanParam(b.itemId, b.item_id), b.quantity || 1), 'Quầy Đổi Chip');
   } catch (err) {
@@ -3408,6 +3427,7 @@ app.post('/api/bet/shop', requireBackendApiKey, requireUpdateAck, async (req, re
 
 app.get('/api/bet/history/:userId', requireUpdateAck, async (req, res) => {
   try {
+    if (!BET_FEATURE_ENABLED) return respondBetPaused(res);
     return respondSafe200(res, await getBetHistoryAndLeaderboard(req.params.userId), 'BXH Cá Cược');
   } catch (err) {
     return respondSafe200(res, { success: false, message: err.message }, 'Lỗi BXH Cá Cược');
