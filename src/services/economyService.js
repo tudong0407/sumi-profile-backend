@@ -220,12 +220,65 @@ export const DOIQUA_LINH_THACH_PER_UNIT = 100;
 export const ROLL_SINGLE_COST = 80;
 export const ROLL_TEN_COST = 720;
 
+export const DARK_HAND_WINDOW_MS = 7000;
+export const DARK_HAND_GRACE_MS = 500;
+export const DARK_HAND_SPAM_INTERVAL_MS = 3500;
+
 const rollSpamTracker = new Map();
 const darkHandEscrow = new Map();
 
 export function __resetRollSpamTracker() {
   rollSpamTracker.clear();
   darkHandEscrow.clear();
+}
+
+async function chargeDarkHandForfeit(entry) {
+  if (!supabase || !entry) return;
+  const cleanId = entry.userId;
+  await withLock(cleanId, async () => {
+    const { data: user } = await supabase
+      .from('users')
+      .select('user_id, level, linh_thach')
+      .eq('user_id', cleanId)
+      .maybeSingle();
+    if (!user) return;
+    const pool = entry.pool || 'equipment';
+    const count = Number(entry.count) === 10 ? 10 : 1;
+    const ticketId = pool === 'pet'
+      ? 'gacha_ticket_pet'
+      : pool === 'equipment'
+        ? 'gacha_ticket_equip'
+        : pool === 'domain'
+          ? 'gacha_ticket_domain'
+          : null;
+    if (entry.useTicket && ticketId) {
+      const { data: invTicket } = await supabase
+        .from('user_inventory')
+        .select('quantity')
+        .eq('user_id', cleanId)
+        .eq('item_id', ticketId)
+        .maybeSingle();
+      if (Number(invTicket?.quantity || 0) >= count) {
+        await addInventoryQuantity(cleanId, ticketId, 'consumable', -count);
+        return;
+      }
+    }
+    const roleBuffs = await computeRoleBuffTotals(cleanId, Number(user.level) || 1);
+    const gachaDiscountPct = Number(roleBuffs?.gachaDiscountPct || 0);
+    const baseSingleCost = pool === 'domain' ? 90 : ROLL_SINGLE_COST;
+    const baseTenCost = pool === 'domain' ? 810 : ROLL_TEN_COST;
+    const baseCost = count === 10 ? baseTenCost : baseSingleCost;
+    const cost = gachaDiscountPct > 0
+      ? Math.max(1, Math.round(baseCost * (1 - gachaDiscountPct / 100)))
+      : baseCost;
+    const currentBal = Number(user.linh_thach || 0);
+    if (currentBal >= cost) {
+      await supabase
+        .from('users')
+        .update({ linh_thach: Math.max(0, currentBal - cost), updated_at: new Date().toISOString() })
+        .eq('user_id', cleanId);
+    }
+  });
 }
 
 async function revokeDarkHandRollLoot(entry) {
@@ -278,7 +331,8 @@ async function revokeDarkHandRollLoot(entry) {
 
 export async function claimDarkHandRoll(userId, escrowId) {
   const cleanId = sanitizeUserId(userId);
-  const entry = darkHandEscrow.get(String(escrowId || '').trim());
+  const key = String(escrowId || '').trim();
+  const entry = darkHandEscrow.get(key);
   if (!entry || entry.userId !== cleanId) {
     return {
       success: false,
@@ -287,7 +341,10 @@ export async function claimDarkHandRoll(userId, escrowId) {
     };
   }
   if (Date.now() > entry.expiresAtMs) {
-    darkHandEscrow.delete(escrowId);
+    darkHandEscrow.delete(key);
+    if (entry.mode === 'intercept') {
+      void chargeDarkHandForfeit(entry).catch(() => {});
+    }
     return {
       success: false,
       title: `${em('dark_hand_curse')} Hết 7 Giây!`,
@@ -295,11 +352,37 @@ export async function claimDarkHandRoll(userId, escrowId) {
     };
   }
   entry.claimed = true;
-  darkHandEscrow.delete(escrowId);
+  darkHandEscrow.delete(key);
+  if (entry.mode === 'intercept') {
+    const rollRes = await rollGacha(cleanId, {
+      ...(entry.rollOptions || {}),
+      pool: entry.pool,
+      count: entry.count,
+      useTicket: entry.useTicket,
+      skipDarkHand: true,
+    });
+    if (!rollRes?.success) {
+      return {
+        success: false,
+        title: `${uiEm('ui_warn')} Đẩy Lùi Tay Hắc Ám — Chưa Thể Quay`,
+        description: rollRes?.message || 'Không thể thực hiện lượt quay.',
+      };
+    }
+    const roleNote = rollRes.has_roles === 'true'
+      ? '\n• *Nếu Discord chưa tự gắn Role mới, dùng `/roles` để trang bị ngay.*'
+      : '';
+    return {
+      success: true,
+      title: `${uiEm('ui_check')} Đẩy Lùi Tay Hắc Ám Thành Công!`,
+      description: `${rollRes.message}${roleNote}\n• *Mẹo: Đợi >3.5 giây giữa các lần \`/roll\` để tránh kích hoạt Tay Hắc Ám.*`,
+      has_roles: rollRes.has_roles || 'false',
+      add_role_csv: rollRes.add_role_csv || '',
+    };
+  }
   return {
     success: true,
     title: `${uiEm('ui_check')} Đẩy Lùi Tay Hắc Ám Thành Công!`,
-    description: `• Bạn đã kịp thời bảo vệ toàn bộ chiến lợi phẩm của lượt quay \`${entry.count}×\`!\n• *Mẹo: Hãy đợi >3 giây giữa các lần \`/roll\` để tránh kích hoạt Tay Hắc Ám.*`,
+    description: `• Bạn đã kịp thời bảo vệ toàn bộ chiến lợi phẩm của lượt quay \`${entry.count}×\`!\n• *Mẹo: Hãy đợi >3.5 giây giữa các lần \`/roll\` để tránh kích hoạt Tay Hắc Ám.*`,
   };
 }
 export const GIFT_MAX_LT_PER_DAY = 5000;
@@ -662,6 +745,84 @@ export async function rollGacha(userId, options = {}) {
   const count = Number(options.count) === 10 ? 10 : 1;
   const useTicket = Boolean(options.useTicket);
   const rng = typeof options.rng === 'function' ? options.rng : Math.random;
+
+  if (!options.skipDarkHand) {
+    const arrivalMs = Date.now();
+    const prevSpam = rollSpamTracker.get(cleanId);
+    const hasInFlightRoll = userLocks.has(cleanId);
+    let spamStreak = 0;
+    let triggerProb = 0;
+    if ((prevSpam && arrivalMs - prevSpam.lastArrivalMs <= DARK_HAND_SPAM_INTERVAL_MS) || hasInFlightRoll) {
+      spamStreak = (prevSpam?.spamStreak || 0) + 1;
+      triggerProb = Math.min(0.60, 0.35 + (spamStreak - 1) * 0.125);
+    }
+    rollSpamTracker.set(cleanId, { lastArrivalMs: arrivalMs, spamStreak });
+
+    if (triggerProb > 0 && rng() < triggerProb) {
+      const escrowStartMs = Date.now();
+      const expiresAtMs = escrowStartMs + DARK_HAND_WINDOW_MS + DARK_HAND_GRACE_MS;
+      const expiresUnix = Math.ceil((escrowStartMs + DARK_HAND_WINDOW_MS) / 1000);
+      const darkHandEscrowId = `dh_${cleanId}_${escrowStartMs}_${Math.random().toString(36).slice(2, 6)}`;
+      darkHandEscrow.set(darkHandEscrowId, {
+        mode: 'intercept',
+        userId: cleanId,
+        expiresAtMs,
+        claimed: false,
+        pool,
+        count,
+        useTicket,
+        triggerProb,
+        rollOptions: {
+          username: options.username,
+          fallbackUsername: options.fallbackUsername,
+          avatarUrl: options.avatarUrl,
+          autosellOverride: options.autosellOverride,
+        },
+      });
+      const timer = setTimeout(() => {
+        const entry = darkHandEscrow.get(darkHandEscrowId);
+        if (!entry || entry.claimed) {
+          darkHandEscrow.delete(darkHandEscrowId);
+          return;
+        }
+        darkHandEscrow.delete(darkHandEscrowId);
+        void chargeDarkHandForfeit(entry).catch(() => {});
+      }, DARK_HAND_WINDOW_MS + DARK_HAND_GRACE_MS + 200);
+      timer.unref?.();
+
+      const alertDesc = `${em('dark_hand_curse')} **Tay Hắc Ám (${Math.round(triggerProb * 100)}%) đã chặn lượt quay \`${count}×\` vì spam liên tiếp!**\n• Bấm nút đỏ trước **<t:${expiresUnix}:R>** (7 giây) để đẩy lùi Tay Hắc Ám và nhận toàn bộ chiến lợi phẩm!\n• *Quá 7 giây, Tay Hắc Ám sẽ nuốt chửng chi phí lượt quay này.*`;
+
+      return {
+        success: true,
+        pool,
+        count,
+        paid_with: 'escrow',
+        cost: 0,
+        gacha_discount_pct: 0,
+        refund_linh_thach: 0,
+        autosell_count: 0,
+        autosell_linh_thach: 0,
+        bonus_star_stones: 0,
+        pity_current: 0,
+        pity_max: MYTHIC_PITY_THRESHOLD,
+        pity_triggered: false,
+        linh_thach: 0,
+        linh_thach_fmt: '0',
+        add_role_ids: [],
+        add_role_csv: '',
+        has_roles: 'false',
+        dark_hand_triggered: true,
+        has_dark_hand: 'true',
+        dark_hand_escrow_id: darkHandEscrowId,
+        dark_hand_expires_unix: expiresUnix,
+        dark_hand_alert_desc: alertDesc,
+        results: [],
+        summary_results: `• ${em('dark_hand_curse')} Lượt quay đang bị Tay Hắc Ám giữ lại — bấm nút đỏ trong **7 giây**!`,
+        message: alertDesc,
+        footer: '',
+      };
+    }
+  }
 
   return withLock(cleanId, async () => {
     if (!supabase) {
@@ -1551,49 +1712,6 @@ export async function rollGacha(userId, options = {}) {
       : null;
     const luckLine = fortuneInfo ? formatLuckSummaryLines(fortuneInfo, { compact: true }) : null;
 
-    // Tay Hắc Ám anti-spam: roll liên tiếp trong 3s sau lần trước -> 35% (tối đa 60%)
-    const nowEpochMs = Date.now();
-    const prevSpam = rollSpamTracker.get(cleanId);
-    let spamStreak = 0;
-    let triggerProb = 0;
-    if (prevSpam && nowEpochMs - prevSpam.lastRollMs <= 3000) {
-      spamStreak = prevSpam.spamStreak + 1;
-      triggerProb = Math.min(0.60, 0.35 + (spamStreak - 1) * 0.125);
-    }
-    rollSpamTracker.set(cleanId, { lastRollMs: nowEpochMs, spamStreak });
-
-    let darkHandTriggered = false;
-    let darkHandEscrowId = '';
-    if (triggerProb > 0 && !options.skipDarkHand && rng() < triggerProb) {
-      darkHandTriggered = true;
-      darkHandEscrowId = `dh_${cleanId}_${nowEpochMs}_${Math.random().toString(36).slice(2, 6)}`;
-      darkHandEscrow.set(darkHandEscrowId, {
-        userId: cleanId,
-        expiresAtMs: nowEpochMs + 9000,
-        claimed: false,
-        pool,
-        count,
-        results,
-        autoSellLinhThach,
-        refundLinhThach,
-        bonusStarStones,
-      });
-      setTimeout(() => {
-        const entry = darkHandEscrow.get(darkHandEscrowId);
-        if (!entry || entry.claimed) {
-          darkHandEscrow.delete(darkHandEscrowId);
-          return;
-        }
-        darkHandEscrow.delete(darkHandEscrowId);
-        // Thu hồi chiến lợi phẩm của lượt roll bị Tay Hắc Ám nuốt chửng
-        void revokeDarkHandRollLoot(entry).catch(() => {});
-      }, 9200);
-    }
-
-    const darkHandLine = darkHandTriggered
-      ? `${em('dark_hand_curse')} **Tay Hắc Ám (${Math.round(triggerProb * 100)}%) đang vươn tới cướp chiến lợi phẩm! Bấm nút đỏ trong 7s để giữ lại!**`
-      : null;
-
     const fullMessage = [
       `${em('su_gacha_dice')} **Bể quay**: \`${poolLabel}\` (\`${count}\` lượt • Chi phí ${costLabel})`,
       `${em('su_linhthach')} **Số dư còn lại**: \`${finalBalance.toLocaleString('vi-VN')}\` Linh Thạch`,
@@ -1604,7 +1722,6 @@ export async function rollGacha(userId, options = {}) {
       `${em('su_sparkle')} **Kết quả**:`,
       summaryResults,
       footerNote,
-      darkHandLine,
     ].filter(Boolean).join('\n');
 
     void trackQuestActivity(cleanId, { rollDelta: count });
@@ -1629,9 +1746,11 @@ export async function rollGacha(userId, options = {}) {
       add_role_ids: roleIdsList,
       add_role_csv: roleIdsList.join(','),
       has_roles: roleIdsList.length > 0 ? 'true' : 'false',
-      dark_hand_triggered: darkHandTriggered,
-      has_dark_hand: darkHandTriggered ? 'true' : 'false',
-      dark_hand_escrow_id: darkHandEscrowId,
+      dark_hand_triggered: false,
+      has_dark_hand: 'false',
+      dark_hand_escrow_id: '',
+      dark_hand_expires_unix: 0,
+      dark_hand_alert_desc: '',
       results,
       summary_results: summaryResults,
       message: fullMessage,

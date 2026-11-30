@@ -987,38 +987,68 @@ function patchFarmTreeV19(elements) {
 }
 
 function patchRollTreeV19(elements) {
-  const rawOld = JSON.stringify(elements);
-  if (rawOld.includes('roll_dark_hand_btn')) {
-    return JSON.parse(rawOld.split('{user.id}').join('{user_id}'));
-  }
+  const rawOld = JSON.stringify(elements).split('{user.id}').join('{user_id}');
+  const parsed = JSON.parse(rawOld);
+  const cloned = parsed.filter((el) => {
+    if (el.source && el.target) {
+      return !String(el.source).startsWith('roll_dark_hand_') && !String(el.target).startsWith('roll_dark_hand_');
+    }
+    return !String(el.id || '').startsWith('roll_dark_hand_');
+  });
 
-  const cloned = JSON.parse(rawOld);
-  const rollMsg = cloned.find((el) => el.type === 'action' && el.data?.data?.type === 'advanced_message' && JSON.stringify(el).includes('roll_res.response.summary_results'))
+  const rlGateNo = cloned.find((el) => el.id === 'rl_gate_no');
+  const rollMsg = cloned.find((el) => el.id === 'rl_edit')
     || cloned.find((el) => el.type === 'action' && el.data?.data?.type === 'advanced_message' && JSON.stringify(el).includes('roll_res.response.message'));
   if (!rollMsg) return cloned;
 
-  const gb = new V19GraphBuilder();
-  const baseX = (rollMsg.position?.x || 0) + 360;
-  const baseY = rollMsg.position?.y || 0;
+  if (rlGateNo) {
+    for (let i = cloned.length - 1; i >= 0; i -= 1) {
+      const e = cloned[i];
+      if (e.source === rlGateNo.id && e.target === rollMsg.id) {
+        cloned.splice(i, 1);
+      }
+    }
+  }
 
-  const { condId: dhCond, yes: dhYes } = gb.cmp('roll_dark_hand_cond', '{roll_res.response.has_dark_hand}', 'true', 'equal_to', {}, { x: baseX, y: baseY });
+  const gb = new V19GraphBuilder();
+  const baseX = (rollMsg.position?.x || 240) + 360;
+  const baseY = rollMsg.position?.y || 780;
+
+  const { condId: dhCond, yes: dhYes, no: dhNo } = gb.cmp('roll_dark_hand_cond', '{roll_res.response.has_dark_hand}', 'true', 'equal_to', {}, { x: baseX, y: baseY - 120 });
   const alertMsg = embedMsg(gb, 'roll_dark_hand_alert_msg', {
     title: 'Tay Hắc Ám Xuất Hiện!',
-    description: 'Bấm nút đỏ trong **7 giây** để đẩy lùi Tay Hắc Ám và giữ lại toàn bộ chiến lợi phẩm!',
+    description: '{roll_res.response.dark_hand_alert_desc}',
     color: '#ef4444',
-    action_id: 'roll_dh_alert_id',
+    editId: 'rl_ack',
   }, { x: baseX, y: baseY + 120 });
-  const btn = gb.advBtn('roll_dark_hand_btn', alertMsg, btnCfg('Đẩy Lùi Tay Hắc Ám (7s)!', '4', 'dark_hand_curse', '1', '1', 'hide', 'user'), { x: baseX, y: baseY + 240 });
+  const alertNode = gb.nodes.find((n) => n.id === alertMsg);
+  if (alertNode?.data?.data) {
+    alertNode.data.data.editId = 'rl_ack';
+    alertNode.data.data.action_id = 'rl_ack';
+  }
+
+  const btn = gb.advBtn('roll_dark_hand_btn', alertMsg, btnCfg('Đẩy Lùi Tay Hắc Ám (7s)!', '4', 'dark_hand_curse', '1', '1', 'hide', 'user'), { x: baseX, y: baseY + 260 });
   const api = apiAction(gb, 'roll_dark_hand_api', 'dh_res', 'POST', `${BACKEND_BASE}/api/roll/dark-hand/claim`, JSON.stringify({
     userId: '{user_id}', escrowId: '{roll_res.response.dark_hand_escrow_id}',
-  }), { x: baseX, y: baseY + 360 });
+  }), { x: baseX, y: baseY + 400 });
   const msg = embedMsg(gb, 'roll_dark_hand_msg', {
     title: '{dh_res.response.title}',
     description: '{dh_res.response.description}',
-    color: '#ef4444',
-    editId: 'roll_dh_alert_id',
-  }, { x: baseX, y: baseY + 480 });
-  gb.link(rollMsg.id, dhCond);
+    color: '#10b981',
+    editId: 'rl_ack',
+  }, { x: baseX, y: baseY + 540 });
+  const msgNode = gb.nodes.find((n) => n.id === msg);
+  if (msgNode?.data?.data) {
+    msgNode.data.data.editId = 'rl_ack';
+    msgNode.data.data.action_id = 'rl_ack';
+  }
+
+  if (rlGateNo) {
+    gb.link(rlGateNo.id, dhCond);
+    gb.link(dhNo, rollMsg.id);
+  } else {
+    gb.link(rollMsg.id, dhCond);
+  }
   gb.chain([dhYes, alertMsg]);
   gb.chain([btn, api, msg]);
 
@@ -1106,55 +1136,59 @@ async function main() {
     return;
   }
 
-  if (!onlySet) {
+  const patchableLiveCmds = ['updates', 'farm', 'roll', 'explorer'];
+  const needLivePatch = !onlySet || patchableLiveCmds.some((k) => onlySet.has(k));
+  if (needLivePatch) {
     const liveState = await fetchLiveState();
     const cmdMap = new Map(liveState.cmds.map((c) => [c.name, c]));
 
-    if (cmdMap.has('updates')) {
+    if ((!onlySet || onlySet.has('updates')) && cmdMap.has('updates')) {
       const oldUpd = JSON.parse(LZString.decompressFromBase64(cmdMap.get('updates').compressed_tree));
       specs.push({ name: 'updates', kind: 'slash', groupId: cmdMap.get('updates').groupId || PROFILE_GROUP_ID, enabled: cmdMap.get('updates').enabled ?? true, elements: patchUpdatesTreeV19(oldUpd) });
     }
-    if (cmdMap.has('farm')) {
+    if ((!onlySet || onlySet.has('farm')) && cmdMap.has('farm')) {
       const oldFarm = JSON.parse(LZString.decompressFromBase64(cmdMap.get('farm').compressed_tree));
       specs.push({ name: 'farm', kind: 'slash', groupId: cmdMap.get('farm').groupId || PROFILE_GROUP_ID, enabled: cmdMap.get('farm').enabled ?? true, elements: patchFarmTreeV19(oldFarm) });
     }
-    if (cmdMap.has('roll')) {
+    if ((!onlySet || onlySet.has('roll')) && cmdMap.has('roll')) {
       const oldRoll = JSON.parse(LZString.decompressFromBase64(cmdMap.get('roll').compressed_tree));
       specs.push({ name: 'roll', kind: 'slash', groupId: cmdMap.get('roll').groupId || PROFILE_GROUP_ID, enabled: cmdMap.get('roll').enabled ?? true, elements: patchRollTreeV19(oldRoll) });
     }
-    if (cmdMap.has('explorer')) {
+    if ((!onlySet || onlySet.has('explorer')) && cmdMap.has('explorer')) {
       const oldExp = JSON.parse(LZString.decompressFromBase64(cmdMap.get('explorer').compressed_tree));
       specs.push({ name: 'explorer', kind: 'slash', groupId: cmdMap.get('explorer').groupId || PROFILE_GROUP_ID, enabled: cmdMap.get('explorer').enabled ?? true, elements: patchExplorerTreeV19(oldExp) });
     }
 
-    const aiEv = liveState.events.find((e) => e.id === AI_MENTION_INT_ID || e.int_id === AI_MENTION_INT_ID);
-    if (aiEv) {
-      const aiTree = JSON.parse(LZString.decompressFromBase64(aiEv.compressed_tree));
-      let patched = 0;
-      for (const el of aiTree) {
-        if (el.type === 'action' && el.data?.data?.type === 'api_action' && typeof el.data?.data?.request_options?.rawBody === 'string') {
-          const raw = el.data.data.request_options.rawBody;
-          if (!/KIẾN THỨC CHÍNH THỨC/.test(raw)) continue;
-          const bodyObj = JSON.parse(raw);
-          if (bodyObj?.systemInstruction?.parts?.[0]?.text && !bodyObj.systemInstruction.parts[0].text.includes('[CẬP NHẬT v1.9 MỚI NHẤT]')) {
-            bodyObj.systemInstruction.parts[0].text = patchAiPromptV19(bodyObj.systemInstruction.parts[0].text);
-            el.data.data.request_options.rawBody = JSON.stringify(bodyObj);
-            patched += 1;
+    if (!onlySet) {
+      const aiEv = liveState.events.find((e) => e.id === AI_MENTION_INT_ID || e.int_id === AI_MENTION_INT_ID);
+      if (aiEv) {
+        const aiTree = JSON.parse(LZString.decompressFromBase64(aiEv.compressed_tree));
+        let patched = 0;
+        for (const el of aiTree) {
+          if (el.type === 'action' && el.data?.data?.type === 'api_action' && typeof el.data?.data?.request_options?.rawBody === 'string') {
+            const raw = el.data.data.request_options.rawBody;
+            if (!/KIẾN THỨC CHÍNH THỨC/.test(raw)) continue;
+            const bodyObj = JSON.parse(raw);
+            if (bodyObj?.systemInstruction?.parts?.[0]?.text && !bodyObj.systemInstruction.parts[0].text.includes('[CẬP NHẬT v1.9 MỚI NHẤT]')) {
+              bodyObj.systemInstruction.parts[0].text = patchAiPromptV19(bodyObj.systemInstruction.parts[0].text);
+              el.data.data.request_options.rawBody = JSON.stringify(bodyObj);
+              patched += 1;
+            }
           }
         }
+        if (patched > 0) {
+          specs.push({ name: aiEv.name, kind: 'event', groupId: aiEv.groupId || PROFILE_GROUP_ID, enabled: aiEv.enabled ?? true, elements: aiTree });
+        }
       }
-      if (patched > 0) {
-        specs.push({ name: aiEv.name, kind: 'event', groupId: aiEv.groupId || PROFILE_GROUP_ID, enabled: aiEv.enabled ?? true, elements: aiTree });
-      }
-    }
 
-    const handled = new Set(specs.map((s) => `${s.kind}:${s.name}`));
-    for (const c of liveState.cmds) {
-      if (handled.has(`slash:${c.name}`) || !c.compressed_tree) continue;
-      const raw = LZString.decompressFromBase64(c.compressed_tree);
-      if (!raw || !raw.includes('Xác Nhận v1.8 (+Quà)')) continue;
-      const newTree = JSON.parse(raw.split('Xác Nhận v1.8 (+Quà)').join(ACK_BTN_V19));
-      specs.push({ name: c.name, kind: 'slash', groupId: c.groupId || PROFILE_GROUP_ID, enabled: c.enabled ?? true, elements: newTree });
+      const handled = new Set(specs.map((s) => `${s.kind}:${s.name}`));
+      for (const c of liveState.cmds) {
+        if (handled.has(`slash:${c.name}`) || !c.compressed_tree) continue;
+        const raw = LZString.decompressFromBase64(c.compressed_tree);
+        if (!raw || !raw.includes('Xác Nhận v1.8 (+Quà)')) continue;
+        const newTree = JSON.parse(raw.split('Xác Nhận v1.8 (+Quà)').join(ACK_BTN_V19));
+        specs.push({ name: c.name, kind: 'slash', groupId: c.groupId || PROFILE_GROUP_ID, enabled: c.enabled ?? true, elements: newTree });
+      }
     }
   }
 

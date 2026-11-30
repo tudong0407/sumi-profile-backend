@@ -392,3 +392,27 @@ test('Ver 1.9.4 /bet Modals, 1.0x card render & spoiler-free Pre-Battle Web HAX 
   assert.ok(serverSrc.includes('getBetBattleLockState'), 'server.js must enforce getBetBattleLockState across battle log/report endpoints');
   assert.ok(serverSrc.includes('buildBetPreviewResult'), 'server.js must use buildBetPreviewResult during betting phase');
 });
+
+test('Ver 1.9.5 Instant pre-lock Tay Hắc Ám anti-spam interception & claim validation', async () => {
+  const { rollGacha, claimDarkHandRoll, __resetRollSpamTracker } = await import('../../src/services/economyService.js');
+  __resetRollSpamTracker();
+
+  // First roll primes the spam tracker (fails fast on null supabase after setting rollSpamTracker)
+  await rollGacha('888000111222333444', { pool: 'equipment', count: 1, rng: () => 0 });
+  // Second roll within 3.5s with rng=0 must be intercepted immediately pre-lock without touching DB
+  const spamRes = await rollGacha('888000111222333444', { pool: 'equipment', count: 1, rng: () => 0 });
+  assert.equal(spamRes.success, true);
+  assert.equal(spamRes.dark_hand_triggered, true);
+  assert.equal(spamRes.has_dark_hand, 'true');
+  assert.ok(spamRes.dark_hand_escrow_id.startsWith('dh_888000111222333444_'));
+  assert.ok(spamRes.dark_hand_expires_unix > 0);
+  assert.ok(spamRes.dark_hand_alert_desc.includes('<t:') && spamRes.dark_hand_alert_desc.includes(':R>'));
+
+  // Wrong user or unknown escrow must be rejected
+  const wrongUser = await claimDarkHandRoll('999000111222333444', spamRes.dark_hand_escrow_id);
+  assert.equal(wrongUser.success, false);
+  const missingEscrow = await claimDarkHandRoll('888000111222333444', 'dh_nonexistent');
+  assert.equal(missingEscrow.success, false);
+
+  __resetRollSpamTracker();
+});
