@@ -610,7 +610,10 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
 
         // Chặn Đòn Chí Tử (Bất Tử / Kim Thân Hộ Mệnh) hoặc Hậu Sát Thương
         if (defender.currentHp > 0) {
-          const postEvents = triggerPostDamage(defender, striker) || [];
+          const postEvents = triggerPostDamage(defender, striker, {
+            incomingDamage: dmgToApply + absorbedByShield,
+            rng,
+          }) || [];
           for (const pev of postEvents) {
             if (pev?.skill) notes.push(pev.skill);
           }
@@ -728,8 +731,11 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
           const haxBoost = getHaxProcMultiplier(actor);
           for (const h of actorV13) {
             if (h.extraStrike && actor.currentHp > 0 && actualTarget.currentHp > 0) {
-              const p = Math.min(0.60, h.extraStrike.chance * haxBoost);
-              if (rng() < p) {
+              const es = h.extraStrike;
+              const shouldTrigger = es.always === true
+                ? true
+                : (es.everyNTurns > 0 ? (turn % es.everyNTurns === 0) : (rng() < Math.min(0.60, (es.chance || 0) * haxBoost)));
+              if (shouldTrigger) {
                 executeTeamStrike({
                   striker: actor,
                   defender: actualTarget,

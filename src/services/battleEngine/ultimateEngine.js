@@ -203,6 +203,11 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
   const targetImmortal = isCombatantImmortal(target);
 
   // Phần tấn công lên mục tiêu (tôn trọng Bất Tử của mục tiêu!)
+  if (ef.destroyEnemyShield && target.currentHp > 0) {
+    target.shield = 0;
+    if (!fastMode) pushLog('Phá Sạch Khiên Địch');
+  }
+
   if (targetImmortal && (ef.trueMaxHpDmgPct > 0 || ef.atkDmgPct > 0 || ef.drainEnemyCurrHpPct > 0)) {
     if (!fastMode) pushLog('Kim Thân Miễn Nhiễm ST');
   } else {
@@ -215,13 +220,21 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
       if (!fastMode) pushLog(`ST Chuẩn -${dmg.toLocaleString('vi-VN')} HP`);
     }
 
-    // 2. Sát thương theo % ATK (hỗ trợ ignoreDodge + shieldPierce + ignoreDmgRed)
+    // 2. Sát thương theo % ATK (hỗ trợ defScalePct + guaranteeCrit + defPierce + ignoreDodge + shieldPierce + ignoreDmgRed)
     if (ef.atkDmgPct > 0 && target.currentHp > 0) {
       const dodged = !ef.ignoreDodge && rng() < getTargetDodgeForUltimate(target);
       if (dodged) {
         if (!fastMode) pushLog('Địch Né Tránh Đòn ATK');
       } else {
-        const baseDmg = Math.floor(Number(actor.atk || 500) * Number(ef.atkDmgPct));
+        const atkWithDef = Number(actor.atk || 500) + (ef.defScalePct ? Math.floor(Number(actor.def || 0) * Number(ef.defScalePct)) : 0);
+        let baseDmg = Math.floor(atkWithDef * Number(ef.atkDmgPct));
+        if (ef.defPierce > 0) {
+          const effTargetDef = Math.floor(Number(target.def || 0) * (1 - Math.min(1, Number(ef.defPierce))));
+          baseDmg = Math.max(120, baseDmg - Math.floor(effTargetDef * 0.4));
+        }
+        if (ef.guaranteeCrit) {
+          baseDmg = Math.floor(baseDmg * 1.5);
+        }
         const dmgRed = ef.ignoreDmgRed ? 0 : Math.min(0.65, Number(target.state?.damageReductionPct || 0));
         const finalRaw = Math.max(120, Math.floor(baseDmg * (1 - dmgRed)));
         const pierce = Math.min(1, Math.max(0, Number(ef.shieldPierce || 0)));
@@ -345,6 +358,10 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
       applyDebuffSource(target, 'def', ultSrc, Number(ef.defDebuffPct), Number(ef.defDebuffTurns || 2));
       if (!fastMode) pushLog(`Giảm ${Math.round(ef.defDebuffPct * 100)}% DEF`);
     }
+    if (ef.atkDebuffPct > 0 && !isControlImmune(target, 'debuff')) {
+      applyDebuffSource(target, 'atk', ultSrc, Number(ef.atkDebuffPct), Number(ef.atkDebuffTurns || 2));
+      if (!fastMode) pushLog(`Giảm ${Math.round(ef.atkDebuffPct * 100)}% ATK`);
+    }
     if (ef.freezeTurns > 0) {
       const res = rollControlResist(target, rng, 'freeze');
       if (!res.resisted) {
@@ -393,6 +410,91 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
         actor.spd = Number(actor.spd || 300) + stealAmt;
         if (!fastMode) pushLog(`Cướp ${Math.round(ef.spdStealPct * 100)}% SPD`);
       }
+    }
+    if (ef.bleedPct > 0 && getDotResistance(target) < 1) {
+      applyBurnSource(target, `${ultSrc}_bleed`, {
+        pct: Number(ef.bleedPct),
+        turns: Number(ef.bleedTurns || 2),
+        mode: 'max',
+        ignoresShield: true,
+        label: 'Chảy Máu',
+      });
+      if (!fastMode) pushLog(`Chảy Máu ${Math.round(ef.bleedPct * 100)}% MaxHP`);
+    }
+    if (ef.stealAtkDefPct > 0) {
+      const stAtk = Math.floor(Number(target.atk || 0) * Number(ef.stealAtkDefPct));
+      const stDef = Math.floor(Number(target.def || 0) * Number(ef.stealAtkDefPct));
+      target.atk = Math.max(50, target.atk - stAtk);
+      target.def = Math.max(50, target.def - stDef);
+      actor.atk += stAtk;
+      actor.def += stDef;
+      if (!fastMode) pushLog(`Cướp ${Math.round(ef.stealAtkDefPct * 100)}% ATK/DEF`);
+    }
+    if (ef.blindTurns > 0) {
+      target.state.blindTurns = Math.max(target.state.blindTurns || 0, Number(ef.blindTurns));
+      if (!fastMode) pushLog(`Mù ${ef.blindTurns} Hiệp`);
+    }
+    if (ef.enemyDmgDebuffPct > 0 && !isControlImmune(target, 'debuff')) {
+      applyDebuffSource(target, 'enemyDmg', ultSrc, Number(ef.enemyDmgDebuffPct), Number(ef.enemyDmgDebuffTurns || 2));
+      if (!fastMode) pushLog(`Giảm ${Math.round(ef.enemyDmgDebuffPct * 100)}% ST Địch`);
+    }
+    if (ef.reflectAllDebuffs) {
+      const cl = cleanseCombatantDebuffs(actor, 99);
+      if (cl.length > 0 && !fastMode) pushLog(`Phản Ngược ${cl.length} Debuff`);
+    }
+    if (ef.stripBuffCount > 0) {
+      let left = Number(ef.stripBuffCount);
+      if (left > 0 && target.shield > 0) { target.shield = 0; left -= 1; }
+      if (left > 0 && target.state.damageReductionTurns > 0) { target.state.damageReductionTurns = 0; target.state.damageReductionPct = 0; left -= 1; }
+      if (!fastMode) pushLog(`Xóa ${ef.stripBuffCount} Buff Địch`);
+    }
+  }
+
+  // 11. Buff bản thân thêm của Ultimate (Né, ATK/DEF/SPD, Kháng ST chuẩn, Khiên Phản, Hút máu Ult)
+  if (actor.currentHp > 0 && actor.state) {
+    if (ef.lifestealUltPct > 0 && totalDamage > 0) {
+      const hUlt = applyHeal(actor, totalDamage * Number(ef.lifestealUltPct));
+      if (hUlt > 0) {
+        totalHeal += hUlt;
+        if (!fastMode) pushLog(`Hút Máu Tuyệt Kỹ +${hUlt.toLocaleString('vi-VN')} HP`);
+      }
+    }
+    if (ef.guaranteeDodgeNextHit) {
+      actor.state.guaranteedDodgeHits = Math.max(actor.state.guaranteedDodgeHits || 0, 1);
+      if (!fastMode) pushLog('Né 100% Đòn Kế');
+    }
+    if (ef.dodgeBuffPct > 0) {
+      actor.state.ultDodgeBuffPct = Math.max(actor.state.ultDodgeBuffPct || 0, Number(ef.dodgeBuffPct));
+      actor.state.ultDodgeBuffTurns = Math.max(actor.state.ultDodgeBuffTurns || 0, Number(ef.dodgeBuffTurns || 1));
+      if (!fastMode) pushLog(`+${Math.round(ef.dodgeBuffPct * 100)}% Né`);
+    }
+    if (ef.trueDmgResistBuffPct > 0) {
+      actor.state.ultTrueDmgResistPct = Math.max(actor.state.ultTrueDmgResistPct || 0, Number(ef.trueDmgResistBuffPct));
+      actor.state.ultTrueDmgResistTurns = Math.max(actor.state.ultTrueDmgResistTurns || 0, Number(ef.trueDmgResistBuffTurns || 2));
+      if (!fastMode) pushLog(`+${Math.round(ef.trueDmgResistBuffPct * 100)}% Kháng ST Chuẩn`);
+    }
+    if (ef.shieldReflectPct > 0) {
+      actor.state.ultShieldReflectPct = Math.max(actor.state.ultShieldReflectPct || 0, Number(ef.shieldReflectPct));
+      actor.state.ultShieldReflectTurns = Math.max(actor.state.ultShieldReflectTurns || 0, Number(ef.shieldReflectTurns || 2));
+      if (!fastMode) pushLog(`Khiên Phản ${Math.round(ef.shieldReflectPct * 100)}% ST`);
+    }
+    if (ef.atkBuffPct > 0 && !actor.state.ultAtkBuff) {
+      const addA = Math.floor(actor.atk * Number(ef.atkBuffPct));
+      actor.atk += addA;
+      actor.state.ultAtkBuff = { amount: addA, turns: Number(ef.atkBuffTurns || 2) };
+      if (!fastMode) pushLog(`+${Math.round(ef.atkBuffPct * 100)}% ATK`);
+    }
+    if (ef.defBuffPct > 0 && !actor.state.ultDefBuff) {
+      const addD = Math.floor(actor.def * Number(ef.defBuffPct));
+      actor.def += addD;
+      actor.state.ultDefBuff = { amount: addD, turns: Number(ef.defBuffTurns || 2) };
+      if (!fastMode) pushLog(`+${Math.round(ef.defBuffPct * 100)}% DEF`);
+    }
+    if (ef.spdBuffPct > 0 && !actor.state.ultSpdBuff) {
+      const addS = Math.floor(actor.spd * Number(ef.spdBuffPct));
+      actor.spd += addS;
+      actor.state.ultSpdBuff = { amount: addS, turns: Number(ef.spdBuffTurns || 2) };
+      if (!fastMode) pushLog(`+${Math.round(ef.spdBuffPct * 100)}% SPD`);
     }
   }
 

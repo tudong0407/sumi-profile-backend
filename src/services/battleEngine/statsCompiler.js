@@ -198,9 +198,16 @@ export async function compileCombatant(userOrId, role = 'attacker') {
     finalSpd = Math.round(finalSpd * mult);
   }
 
+  const petV13 = V13_PET_HAX[petType] || {};
+  const equipV13List = [weapon, gem, soul].map((p) => (p?.item_id ? V13_EQUIP_HAX[p.item_id] : null)).filter(Boolean);
+  const permDefBonus = Number(petV13.permanentDefBonusPct || 0) + equipV13List.reduce((s, c) => s + Number(c.permanentDefBonusPct || 0), 0);
+  const permSpdBonus = Number(petV13.permanentSpdBonusPct || 0) + equipV13List.reduce((s, c) => s + Number(c.permanentSpdBonusPct || 0), 0);
+  if (permDefBonus > 0) finalDef = Math.round(finalDef * (1 + permDefBonus));
+  if (permSpdBonus > 0) finalSpd = Math.round(finalSpd * (1 + permSpdBonus));
+
   const maxHp = Math.max(500, (level * 1000) + (finalDef * 5) + bonusHp);
   const legacyPetCrit = petType === 'loi_dinh_kim_ho' ? 0.15 : petType === 'nguyet_anh_thao_tho' ? 0.08 : petType === 'tu_kim_bach_trach' ? 0.20 : 0;
-  const v13PetCrit = V13_PET_HAX[petType]?.flatCritPct || 0;
+  const v13PetCrit = petV13?.flatCritPct || 0;
   const petCritBonus = legacyPetCrit + v13PetCrit;
   const v13EquipCrit = [weapon, gem, soul].reduce(
     (sum, p) => sum + (p?.item_id ? (V13_EQUIP_HAX[p.item_id]?.flatCritPct || 0) : 0),

@@ -25,10 +25,18 @@ import {
   triggerTurnStart,
   triggerAttackPhase,
   triggerDamageReceived,
+  triggerPostDamage,
   isControlImmune,
   getDotResistance,
   tickEndOfTurnImmortality,
 } from '../../src/services/battleEngine/haxEngine.js';
+import { tryTriggerUltimate } from '../../src/services/battleEngine/ultimateEngine.js';
+import {
+  V17_NEW_PETS,
+  V17_PET_EVOLUTIONS,
+  V17_EQUIP_HAX,
+  V17_NEW_EQUIPMENT,
+} from '../../src/data/v17ExpansionCatalog.js';
 import { createDomainCombatSide, resolveSideModifiers, initDomainBattleState, processTurnDomainPhase } from '../../src/services/battleEngine/domainEngine.js';
 import { simulateBattle, renderBattleLogHtml } from '../../src/services/battleEngine/battleService.js';
 import { simulateTeamBattle, renderTeamBattleLogHtml } from '../../src/services/battleEngine/teamBattleService.js';
@@ -371,11 +379,11 @@ test('6. Ver 1.7 Deep Logic, Stacking, Immortality, Ultimate & Battle Log Clarit
   const ttAtk = triggerAttackPhase(ttActor, ttTarget, 1000, () => 0.99);
   assert.equal(ttAtk.shieldPiercePct, 1.0);
 
-  // 6g. vo_cuc_nguyet_anh_diep blindTurns & huyen_minh_co_long_vuong periodic Turn-2 shield
+  // 6g. vo_cuc_nguyet_anh_diep passiveBlindChance & huyen_minh_co_long_vuong periodic Turn-2 shield
   const moth = makeUnit({ id: 'moth_a', petType: 'vo_cuc_nguyet_anh_diep' });
   const mothTarget = makeUnit({ id: 'moth_b' });
-  triggerBattleStart(moth, mothTarget, () => 0.99);
-  assert.equal(mothTarget.state.blindTurns, 2, 'vo_cuc_nguyet_anh_diep blindTurns must apply at battle start');
+  const mothAtk = triggerAttackPhase(mothTarget, moth, 1000, () => 0.10);
+  assert.equal(mothAtk.isMiss, true, 'vo_cuc_nguyet_anh_diep passiveBlindChance must cause enemy miss');
   const seaDragon = makeUnit({ id: 'sea_a', petType: 'huyen_minh_co_long_vuong', maxHp: 20000, currentHp: 20000 });
   triggerTurnStart(seaDragon, mothTarget, () => 0.99, 2);
   assert.equal(seaDragon.shield, 3200, 'huyen_minh_co_long_vuong must gain 16% MaxHP shield every 2 turns');
@@ -502,3 +510,190 @@ test('7. All 39 Mythic Divine Senses & 39 Mythic Divine Realms have zero duplica
   const modCleanse = resolveSideModifiers(sideCleanse, { hasDomain: false });
   assert.equal(modCleanse.buffs.cleansePerTurn, 1, 'sense_mythic_9 must contribute cleansePerTurn: 1');
 });
+
+test('8. HAX Huong A: V17 parity schema & behavioral verification for pets, ultimates, and equipment labels', () => {
+  const ALLOWED_PET_KEYS = new Set([
+    'label', 'turnCleanseInterval', 'absorbDmgAsShieldPct', 'ignoreEnemyDmgRedPct',
+    'copyEnemyBestStatPct', 'copyEnemyBestStatTurns', 'ccReflectTruePct',
+    'burnOnHitPct', 'burnIgnoresShield', 'healRedOnHitPct', 'healReductionTurns',
+    'dodgeIgnorePct', 'antiShieldDmgBonusPct', 'defDebuffPerHitPct', 'defDebuffMaxTotal',
+    'critDmgBonusPct', 'critResistPct', 'counterOnHitAtkRatio', 'counterOnHitDefPierce',
+    'spdDebuffOnHitPct', 'spdDebuffMaxTotal', 'spdDebuffTurns', 'turnShieldInterval', 'turnShieldPct',
+    'dodgePct', 'onDodgeStealAtkPct', 'onDodgeHealPct', 'dotResistPct', 'passiveBlindChance',
+    'turnHealPct', 'turnHealInterval', 'shieldBonusPct', 'emergencyThreshold', 'emergencyCleanseCount',
+    'permanentSpdBonusPct', 'permanentDefBonusPct', 'bonusMaxHpDmgPct', 'bonusMaxHpInterval', 'defPiercePct',
+    'lifestealPct', 'startAtkDebuffPct', 'startAtkDebuffTurns', 'enemyCritDebuffPct', 'enemyCritDebuffTurns',
+    'poisonPct', 'poisonTurns', 'poisonToShieldPct', 'ccProc', 'earlySpdBonusPct', 'earlySpdBonusTurns',
+    'extraStrike', 'trueDmgResistPct', 'reflectPct', 'defToAtkPct', 'dmgDealtToShieldPct',
+    'reviveHpPct', 'reviveShieldPct', 'shieldPiercePct', 'dmgRedPct', 'onDodgeAtkBuffPct', 'onDodgeAtkBuffMax',
+    'debuffReflectChance', 'flatCritPct', 'defDebuffOnHitPct', 'defDebuffTurns', 'flatAccuracyBonus',
+    'startShieldPct', 'healBonusPct', 'lowHpThreshold', 'lowHpBonusDmgPct',
+    'startSpdDebuffPct', 'turnDefBuffInterval', 'turnDefBuffPct',
+    'vsElements', 'vsElementBonusDmgPct', 'lowEnemyHpThreshold', 'lowEnemyHpBonusDmgPct',
+  ]);
+  assert.equal(V17_NEW_PETS.length, 60);
+  for (const pet of V17_NEW_PETS) {
+    assert.ok(pet.hax_config && pet.hax_config.label, `${pet.pet_type} must have hax_config.label`);
+    for (const key of Object.keys(pet.hax_config)) {
+      assert.ok(ALLOWED_PET_KEYS.has(key), `Unknown/dead V17 pet HAX key "${key}" on ${pet.pet_type}`);
+    }
+  }
+
+  const ALLOWED_ULT_KEYS = new Set([
+    'destroyEnemyShield', 'trueMaxHpDmgPct', 'healMaxHpPct', 'stealAtkDefPct',
+    'atkDmgPct', 'shieldPierce', 'healReductionPct', 'healReductionTurns',
+    'burnPct', 'burnTurns', 'burnIgnoresShield', 'poisonPct', 'poisonTurns', 'defPierce', 'bleedPct', 'bleedTurns',
+    'dmgRedPct', 'dmgRedTurns', 'freezeTurns', 'cleanseAll', 'stripBuffCount', 'stripAllBuffs',
+    'shieldMaxHpPct', 'guaranteeDodgeNextHit', 'reflectAllDebuffs', 'blindTurns',
+    'enemyDmgDebuffPct', 'enemyDmgDebuffTurns', 'atkBuffPct', 'atkBuffTurns',
+    'ignoreDodge', 'spdBuffPct', 'spdBuffTurns', 'lifestealUltPct',
+    'atkDebuffPct', 'atkDebuffTurns', 'defDebuffPct', 'defDebuffTurns',
+    'shieldReflectPct', 'shieldReflectTurns', 'defBuffPct', 'defBuffTurns',
+    'stunChance', 'spdStealPct', 'guaranteeCrit', 'trueDmgResistBuffPct', 'trueDmgResistBuffTurns',
+    'defScalePct', 'restoreMissingHpPct', 'dodgeBuffPct', 'dodgeBuffTurns',
+    'addLinhMach', 'drainEnemyCurrHpPct', 'ignoreDmgRed',
+  ]);
+  const evoEntries = Object.entries(V17_PET_EVOLUTIONS);
+  assert.equal(evoEntries.length, 40);
+  for (const [id, evo] of evoEntries) {
+    const eff = evo?.ultimate?.effect || {};
+    for (const key of Object.keys(eff)) {
+      assert.ok(ALLOWED_ULT_KEYS.has(key), `Unknown/dead V17 ultimate key "${key}" on ${id}`);
+    }
+  }
+
+  const STALE_LABELS = ['Lôi Đế Chiến Ý', 'Ảo Ảnh Kiếm Hồn', 'Tinh Không Đế Nhận', 'Băng Lôi Chấn Nhiếp', 'Liên Hoàn Thần Kích'];
+  for (const id of ['weapon_unique_13','weapon_unique_17','weapon_mythic_25','weapon_mythic_28','weapon_mythic_31','weapon_mythic_34','weapon_mythic_37','weapon_mythic_40','weapon_mythic_43','weapon_mythic_46','soul_mythic_24','soul_mythic_26','soul_mythic_30','soul_mythic_32','soul_mythic_36','soul_mythic_38','soul_mythic_42','soul_mythic_44','soul_mythic_48']) {
+    const eq = V17_NEW_EQUIPMENT.find((e) => e.item_id === id);
+    const hx = V17_EQUIP_HAX[id];
+    assert.ok(eq && hx, `Missing equip ${id}`);
+    assert.ok(!STALE_LABELS.includes(eq.hax_skill), `${id} still has stale hax_skill ${eq.hax_skill}`);
+    const lbl = hx.extraStrike?.label || hx.ccProc?.skill || hx.dodgeCounterLabel;
+    assert.equal(lbl, eq.hax_skill, `${id} V17_EQUIP_HAX label "${lbl}" != item hax_skill "${eq.hax_skill}"`);
+  }
+
+  const makeUnit = (id, petType, overrides = {}) => ({
+    id,
+    name: id,
+    element: 'Hỗn Độn',
+    petType,
+    equippedItems: [],
+    atk: 1000,
+    def: 500,
+    spd: 300,
+    baseSpd: 300,
+    maxHp: 10000,
+    currentHp: 10000,
+    shield: 0,
+    critRate: 0.05,
+    state: createInitialCombatState(),
+    ...overrides,
+  });
+
+  // 1. thai_at_co_moc_phuong: 5% poison -> 40% shield on caster
+  {
+    const caster = makeUnit('caster', 'thai_at_co_moc_phuong');
+    const victim = makeUnit('victim', 'bach_ho');
+    victim.state.poisonSources = { v13_pet: { pct: 0.05, turns: Infinity } };
+    victim.state.poisonPct = 0.05;
+    triggerTurnStart(victim, caster, () => 0.99, 1);
+    assert.equal(victim.currentHp, 9500, '5% poison must deal 500 dmg');
+    assert.equal(caster.shield, 200, 'poisonToShieldPct 0.40 must grant 200 shield to caster');
+  }
+
+  // 2. absorbDmgAsShieldPct persists post-hit (hong_mong_nguyen_phuong)
+  {
+    const atkUnit = makeUnit('atk', 'bach_ho');
+    const defUnit = makeUnit('def', 'hong_mong_nguyen_phuong');
+    triggerPostDamage(defUnit, atkUnit, { incomingDamage: 1000, rng: () => 0.99 });
+    assert.equal(defUnit.shield, 120, 'absorbDmgAsShieldPct 0.12 must grant 120 shield post-hit');
+  }
+
+  // 3. dmgDealtToShieldPct (hong_mong_cuu_vy_tien)
+  {
+    const atkUnit = makeUnit('atk', 'hong_mong_cuu_vy_tien');
+    const defUnit = makeUnit('def', 'bach_ho');
+    triggerPostDamage(defUnit, atkUnit, { incomingDamage: 1000, rng: () => 0.99 });
+    assert.equal(atkUnit.shield, 150, 'dmgDealtToShieldPct 0.15 must grant 150 shield to attacker');
+  }
+
+  // 4. critDmgBonusPct (bach_de_tru_tien_ung) & defToAtkPct (huyen_hoang_thach_su)
+  {
+    const normal = makeUnit('n', 'bach_ho', { critRate: 1.0, def: 1000 });
+    const critPet = makeUnit('c', 'bach_de_tru_tien_ung', { critRate: 1.0, def: 1000 });
+    const defPet = makeUnit('d', 'huyen_hoang_thach_su', { critRate: 0, def: 1000 });
+    const target = makeUnit('t', 'bach_ho', { def: 0 });
+    const rNormal = triggerAttackPhase(normal, target, 1000, () => 0.1);
+    const rCrit = triggerAttackPhase(critPet, target, 1000, () => 0.1);
+    assert.ok(rCrit.damage > rNormal.damage, 'critDmgBonusPct must increase crit damage');
+    const rDefNo = triggerAttackPhase(makeUnit('n0', 'bach_ho', { critRate: 0, def: 1000 }), target, 1000, () => 0.9);
+    const rDefYes = triggerAttackPhase(defPet, target, 1000, () => 0.9);
+    assert.ok(rDefYes.damage > rDefNo.damage, 'defToAtkPct must increase attack damage using DEF');
+  }
+
+  // 5. emergencyCleanseCount (cuu_tieu_thanh_loan)
+  {
+    const healer = makeUnit('h', 'cuu_tieu_thanh_loan', { currentHp: 3500 });
+    healer.state.burnPct = 0.05;
+    healer.state.burnSources = { test: { pct: 0.05, turns: 2 } };
+    triggerPostDamage(healer, makeUnit('a', 'bach_ho'), { incomingDamage: 100, rng: () => 0.99 });
+    assert.equal(healer.state.burnPct, 0, 'emergencyCleanseCount must cleanse debuffs when HP < 40%');
+  }
+
+  // 6. onDodgeStealAtkPct & onDodgeHealPct (tinh_ha_hu_khong_long)
+  {
+    const att = makeUnit('att', 'bach_ho', { atk: 1000 });
+    const dodger = makeUnit('dod', 'tinh_ha_hu_khong_long', { atk: 1000, currentHp: 8000 });
+    const res = triggerAttackPhase(att, dodger, 1000, () => 0.05);
+    assert.equal(res.isDodged, true);
+    assert.equal(att.atk, 880, 'onDodgeStealAtkPct 0.12 must steal 120 ATK');
+    assert.equal(dodger.atk, 1120);
+    assert.equal(dodger.currentHp, 8800, 'onDodgeHealPct 0.08 must heal 800 HP');
+  }
+
+  // 7. debuffReflectChance (tinh_ha_nguyet_mieu_co)
+  {
+    const att = makeUnit('att', 'bach_ho');
+    const ref = makeUnit('ref', 'tinh_ha_nguyet_mieu_co');
+    ref.state.poisonSources = { p1: { pct: 0.04, turns: 2 } };
+    ref.state.poisonPct = 0.04;
+    triggerPostDamage(ref, att, { incomingDamage: 100, rng: () => 0.1 });
+    assert.equal(Object.keys(ref.state.poisonSources).length, 0, 'debuffReflectChance must remove debuff from target');
+    assert.ok(Object.keys(att.state.poisonSources || {}).length > 0, 'debuffReflectChance must reflect debuff to attacker');
+  }
+
+  // 8. V17 Ultimate new effects: destroyEnemyShield, atkDebuffPct, stealAtkDefPct, guaranteeDodgeNextHit, shieldReflectPct, trueDmgResistBuffPct, defScalePct
+  {
+    const mkUlt = (ultDef) => ({
+      active: true, cooldown: 0, ultDef,
+      dmgDealt: 99999, dmgTaken: 99999, turnsLived: 99, dodges: 99,
+      stunsApplied: 99, firstStrikes: 99, healEvents: 99, cleanses: 99,
+      crits: 99, burnTicksApplied: 99, shieldTurns: 99, healsPctAccum: 99,
+    });
+    const actor = makeUnit('u1', 'hong_mong_nguyen_phuong', { evoPetType: 'hong_mong_nguyen_phuong', currentHp: 5000 });
+    const enemy = makeUnit('u2', 'bach_ho', { shield: 4000 });
+    actor.state.ultimate = mkUlt(V17_PET_EVOLUTIONS.hong_mong_nguyen_phuong.ultimate);
+    tryTriggerUltimate(actor, enemy, () => 0.5, { fastMode: true });
+    assert.equal(enemy.shield, 0, 'destroyEnemyShield must wipe enemy shield before trueMaxHpDmgPct');
+    assert.ok(actor.currentHp > 5000, 'healMaxHpPct must heal actor');
+
+    const a2 = makeUnit('a2', 'u_minh_man_chau_ho', { evoPetType: 'u_minh_man_chau_ho' });
+    const e2 = makeUnit('e2', 'bach_ho');
+    a2.state.ultimate = mkUlt(V17_PET_EVOLUTIONS.u_minh_man_chau_ho.ultimate);
+    tryTriggerUltimate(a2, e2, () => 0.5, { fastMode: true });
+    assert.ok(e2.state.atkDebuffPct >= 0.35, 'atkDebuffPct ultimate must apply atkDebuffPct');
+
+    const a3 = makeUnit('a3', 'tinh_ha_hu_khong_long', { evoPetType: 'tinh_ha_hu_khong_long' });
+    const e3 = makeUnit('e3', 'bach_ho');
+    a3.state.ultimate = mkUlt(V17_PET_EVOLUTIONS.tinh_ha_hu_khong_long.ultimate);
+    tryTriggerUltimate(a3, e3, () => 0.5, { fastMode: true });
+    assert.equal(a3.state.guaranteedDodgeHits, 1, 'guaranteeDodgeNextHit must set guaranteedDodgeHits = 1');
+
+    const a4 = makeUnit('a4', 'hau_tho_tran_nhac_quy', { evoPetType: 'hau_tho_tran_nhac_quy' });
+    const e4 = makeUnit('e4', 'bach_ho');
+    a4.state.ultimate = mkUlt(V17_PET_EVOLUTIONS.hau_tho_tran_nhac_quy.ultimate);
+    tryTriggerUltimate(a4, e4, () => 0.5, { fastMode: true });
+    assert.ok(a4.state.ultTrueDmgResistPct >= 0.40, 'trueDmgResistBuffPct must set ultTrueDmgResistPct');
+  }
+});
+

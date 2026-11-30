@@ -1238,7 +1238,11 @@ function executeHit({
     }
 
     if (target.currentHp > 0) {
-      const postEvents = triggerPostDamage(target, actor, { fastMode });
+      const postEvents = triggerPostDamage(target, actor, {
+        incomingDamage: actualDamageDealt + absorbedByShield,
+        fastMode,
+        rng,
+      });
       if (notes) {
         for (const pev of postEvents) {
           if (pev?.skill) notes.push(pev.skill);
@@ -1544,8 +1548,11 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
           const haxMult = getHaxProcMultiplier(actor);
           for (const h of actorV13) {
             if (h.extraStrike && actor.currentHp > 0 && actualTarget.currentHp > 0) {
-              const p = Math.min(0.60, h.extraStrike.chance * haxMult);
-              if (rng() < p) {
+              const es = h.extraStrike;
+              const shouldTrigger = es.always === true
+                ? true
+                : (es.everyNTurns > 0 ? (turnNumber % es.everyNTurns === 0) : (rng() < Math.min(0.60, (es.chance || 0) * haxMult)));
+              if (shouldTrigger) {
                 executeHit({
                   actor,
                   target: actualTarget,
@@ -2099,7 +2106,11 @@ export function simulateBattleFast(attacker, defender, options = {}) {
           for (let i = 0; i < actorV13.length; i += 1) {
             const h = actorV13[i];
             if (h.extraStrike && actor.currentHp > 0 && actualTarget.currentHp > 0) {
-              if (rng() < Math.min(0.60, h.extraStrike.chance * haxMult)) {
+              const es = h.extraStrike;
+              const shouldTrigger = es.always === true
+                ? true
+                : (es.everyNTurns > 0 ? (turnNumber % es.everyNTurns === 0) : (rng() < Math.min(0.60, (es.chance || 0) * haxMult)));
+              if (shouldTrigger) {
                 executeHit({
                   actor,
                   target: actualTarget,

@@ -33,8 +33,8 @@ export const V17_NEW_PETS = [
     "hax_config": {
       "label": "Hồng Mông Tẩy Lễ",
       "turnCleanseInterval": 2,
-      "absorbDmgAsShieldPct": 0.14,
-      "defPiercePct": 0.45
+      "absorbDmgAsShieldPct": 0.12,
+      "ignoreEnemyDmgRedPct": 0.18
     }
   },
   {
@@ -58,9 +58,9 @@ export const V17_NEW_PETS = [
     "base_power": 4150,
     "hax_config": {
       "label": "Vạn Tượng Đảo Ảnh",
-      "dodgePct": 0.24,
-      "reflectPct": 0.4,
-      "defPiercePct": 0.42
+      "copyEnemyBestStatPct": 0.25,
+      "copyEnemyBestStatTurns": 3,
+      "ccReflectTruePct": 0.15
     }
   },
   {
@@ -84,9 +84,10 @@ export const V17_NEW_PETS = [
     "base_power": 4051,
     "hax_config": {
       "label": "Tam Túc Kim Dương",
-      "burnOnHitPct": 0.08,
+      "burnOnHitPct": 0.05,
       "burnIgnoresShield": true,
-      "enemyHealRedPct": 0.4
+      "healRedOnHitPct": 0.35,
+      "healReductionTurns": 2
     }
   },
   {
@@ -110,9 +111,8 @@ export const V17_NEW_PETS = [
     "base_power": 4051,
     "hax_config": {
       "label": "Chúc Chiếu Phá Ám",
-      "critDodgeIgnorePct": 0.4,
-      "antiShieldDmgBonusPct": 0.28,
-      "defPiercePct": 0.45
+      "dodgeIgnorePct": 0.4,
+      "antiShieldDmgBonusPct": 0.28
     }
   },
   {
@@ -138,7 +138,7 @@ export const V17_NEW_PETS = [
       "label": "Lăng Tiêu Trảm Giáp",
       "defDebuffPerHitPct": 0.08,
       "defDebuffMaxTotal": 0.32,
-      "flatCritPct": 0.18
+      "critDmgBonusPct": 0.2
     }
   },
   {
@@ -162,9 +162,9 @@ export const V17_NEW_PETS = [
     "base_power": 4091,
     "hax_config": {
       "label": "Kiếm Cốt Phản Chấn",
-      "critDmgRedPct": 0.25,
-      "reflectPct": 0.45,
-      "defPiercePct": 0.45
+      "critResistPct": 0.2,
+      "counterOnHitAtkRatio": 0.95,
+      "counterOnHitDefPierce": 0.5
     }
   },
   {
@@ -188,12 +188,9 @@ export const V17_NEW_PETS = [
     "base_power": 3986,
     "hax_config": {
       "label": "Hàn Sương Phong Mạch",
-      "ccProc": {
-        "chance": 0.28,
-        "kind": "freeze",
-        "skill": "Hàn Sương Phong Mạch"
-      },
-      "enemyHealRedPct": 0.3
+      "spdDebuffOnHitPct": 0.15,
+      "spdDebuffMaxTotal": 0.3,
+      "healRedOnHitPct": 0.28
     }
   },
   {
@@ -217,11 +214,9 @@ export const V17_NEW_PETS = [
     "base_power": 4015,
     "hax_config": {
       "label": "Hải Triều Tịnh Hóa",
-      "startShieldPct": 0.55,
       "turnShieldInterval": 2,
       "turnShieldPct": 0.16,
-      "turnCleanseInterval": 2,
-      "dmgRedPct": 0.2
+      "turnCleanseInterval": 2
     }
   },
   {
@@ -245,10 +240,9 @@ export const V17_NEW_PETS = [
     "base_power": 4051,
     "hax_config": {
       "label": "Tinh Dịch Xuyên Vực",
-      "dodgePct": 0.26,
-      "stealAtkPerHitPct": 0.06,
-      "stealAtkMaxStacks": 3,
-      "turnHealPct": 0.06
+      "dodgePct": 0.25,
+      "onDodgeStealAtkPct": 0.12,
+      "onDodgeHealPct": 0.08
     }
   },
   {
@@ -272,13 +266,8 @@ export const V17_NEW_PETS = [
     "base_power": 4051,
     "hax_config": {
       "label": "Mộng Cảnh Đoạn Nhịp",
-      "dotResistPct": 0.35,
-      "blindTurns": 2,
-      "ccProc": {
-        "chance": 0.25,
-        "kind": "sleep",
-        "skill": "Mộng Cảnh Đoạn Nhịp"
-      }
+      "dotResistPct": 0.25,
+      "passiveBlindChance": 0.3
     }
   },
   {
@@ -302,11 +291,10 @@ export const V17_NEW_PETS = [
     "base_power": 3990,
     "hax_config": {
       "label": "Thánh Vũ Hộ Mệnh",
-      "turnHealPct": 0.08,
-      "startShieldPct": 0.4,
-      "emergencyHealPct": 0.3,
+      "turnHealPct": 0.07,
+      "shieldBonusPct": 0.15,
       "emergencyThreshold": 0.4,
-      "emergencyDefBonusPct": 0.15
+      "emergencyCleanseCount": 99
     }
   },
   {
@@ -330,13 +318,10 @@ export const V17_NEW_PETS = [
     "base_power": 4021,
     "hax_config": {
       "label": "Quang Tốc Phá Trận",
-      "earlySpdBonusTurns": 3,
-      "earlySpdBonusPct": 0.22,
-      "every2TurnStrike": {
-        "atkRatio": 0.78,
-        "defPierce": 0.6,
-        "label": "Quang Tốc Phá Trận"
-      }
+      "permanentSpdBonusPct": 0.18,
+      "bonusMaxHpDmgPct": 0.14,
+      "bonusMaxHpInterval": 2,
+      "defPiercePct": 0.6
     }
   },
   {
@@ -360,8 +345,8 @@ export const V17_NEW_PETS = [
     "base_power": 4051,
     "hax_config": {
       "label": "Huyết Ấn Phệ Hồn",
-      "lifestealPct": 0.24,
-      "enemyHealRedPct": 0.4
+      "lifestealPct": 0.2,
+      "healRedOnHitPct": 0.15
     }
   },
   {
@@ -385,9 +370,11 @@ export const V17_NEW_PETS = [
     "base_power": 4080,
     "hax_config": {
       "label": "Bỉ Ngạn Mê Hồn",
-      "startAtkDebuffPct": 0.2,
+      "startAtkDebuffPct": 0.18,
       "startAtkDebuffTurns": 3,
-      "burnOnHitPct": 0.07
+      "enemyCritDebuffPct": 0.15,
+      "enemyCritDebuffTurns": 3,
+      "poisonPct": 0.06
     }
   },
   {
@@ -412,7 +399,8 @@ export const V17_NEW_PETS = [
     "hax_config": {
       "label": "Bách Hoa Giải Độc",
       "dotResistPct": 0.5,
-      "turnHealPct": 0.09,
+      "turnHealInterval": 2,
+      "turnHealPct": 0.12,
       "turnCleanseInterval": 2
     }
   },
@@ -437,8 +425,8 @@ export const V17_NEW_PETS = [
     "base_power": 4001,
     "hax_config": {
       "label": "Sinh Cơ Bất Tuyệt",
-      "poisonPct": 0.07,
-      "absorbDmgAsShieldPct": 0.24
+      "poisonPct": 0.05,
+      "poisonToShieldPct": 0.4
     }
   },
   {
@@ -462,12 +450,14 @@ export const V17_NEW_PETS = [
     "base_power": 4050,
     "hax_config": {
       "label": "Tử Lôi Phá Thuẫn",
-      "antiShieldDmgBonusPct": 0.35,
+      "antiShieldDmgBonusPct": 0.45,
+      "spdDebuffOnHitPct": 0.25,
+      "spdDebuffTurns": 2,
       "ccProc": {
-        "chance": 0.26,
-        "kind": "stun",
-        "skill": "Tử Lôi Phá Thuẫn"
-      }
+            "chance": 0.25,
+            "kind": "stun",
+            "skill": "Tử Lôi Phá Thuẫn"
+    }
     }
   },
   {
@@ -491,14 +481,14 @@ export const V17_NEW_PETS = [
     "base_power": 4081,
     "hax_config": {
       "label": "Thiểm Điện Tiên Thủ",
-      "earlySpdBonusTurns": 2,
       "earlySpdBonusPct": 0.3,
+      "earlySpdBonusTurns": 2,
       "extraStrike": {
-        "chance": 0.32,
-        "atkRatio": 0.55,
-        "defPierce": 0.5,
-        "label": "Thiểm Điện Tiên Thủ"
-      }
+            "always": true,
+            "atkRatio": 0.45,
+            "dodgeIgnore": true,
+            "label": "Thiểm Điện Tiên Thủ"
+    }
     }
   },
   {
@@ -523,8 +513,7 @@ export const V17_NEW_PETS = [
     "hax_config": {
       "label": "Bất Động Sơn Nhạc",
       "trueDmgResistPct": 0.25,
-      "reflectPct": 0.38,
-      "dmgRedPct": 0.22
+      "reflectPct": 0.22
     }
   },
   {
@@ -548,8 +537,9 @@ export const V17_NEW_PETS = [
     "base_power": 3980,
     "hax_config": {
       "label": "Hoàng Kim Phá Địa",
-      "startShieldPct": 0.6,
-      "shieldActiveAtkBonusPct": 0.2
+      "defToAtkPct": 0.35,
+      "turnShieldInterval": 3,
+      "turnShieldPct": 0.18
     }
   },
   {
@@ -575,9 +565,8 @@ export const V17_NEW_PETS = [
     "hax_config": {
       "label": "Hồng Mông Mị Ấn",
       "startAtkDebuffPct": 0.2,
-      "startAtkDebuffTurns": 3,
-      "absorbDmgAsShieldPct": 0.2,
-      "defPiercePct": 0.45
+      "dmgDealtToShieldPct": 0.15,
+      "ignoreEnemyDmgRedPct": 0.18
     }
   },
   {
@@ -602,8 +591,8 @@ export const V17_NEW_PETS = [
     "base_power": 4071,
     "hax_config": {
       "label": "Huyết Nguyệt Phệ Hồn",
-      "lifestealPct": 0.26,
-      "enemyHealRedPct": 0.42
+      "lifestealPct": 0.22,
+      "healRedOnHitPct": 0.2
     }
   },
   {
@@ -628,8 +617,9 @@ export const V17_NEW_PETS = [
     "base_power": 4040,
     "hax_config": {
       "label": "Niết Bàn Diệm Vũ",
-      "burnOnHitPct": 0.08,
-      "reviveHpPct": 0.38,
+      "burnOnHitPct": 0.05,
+      "burnIgnoresShield": true,
+      "reviveHpPct": 0.35,
       "reviveShieldPct": 0.2
     }
   },
@@ -655,9 +645,9 @@ export const V17_NEW_PETS = [
     "base_power": 4091,
     "hax_config": {
       "label": "Bạch Đế Kiếm Ý",
-      "defPiercePct": 0.5,
-      "flatCritPct": 0.2,
-      "critShieldPiercePct": 0.65
+      "defPiercePct": 0.3,
+      "critDmgBonusPct": 0.25,
+      "shieldPiercePct": 0.1
     }
   },
   {
@@ -682,11 +672,10 @@ export const V17_NEW_PETS = [
     "base_power": 3986,
     "hax_config": {
       "label": "Thương Hải Băng Tâm",
-      "startShieldPct": 0.58,
       "turnShieldInterval": 2,
       "turnShieldPct": 0.18,
       "turnCleanseInterval": 2,
-      "startSpdDebuffPct": 0.16
+      "spdDebuffOnHitPct": 0.15
     }
   },
   {
@@ -711,14 +700,13 @@ export const V17_NEW_PETS = [
     "base_power": 4070,
     "hax_config": {
       "label": "Tử Tiêu Tật Điện",
-      "antiShieldDmgBonusPct": 0.32,
+      "permanentSpdBonusPct": 0.22,
+      "antiShieldDmgBonusPct": 0.4,
       "ccProc": {
-        "chance": 0.25,
-        "kind": "stun",
-        "skill": "Tử Tiêu Tật Điện"
-      },
-      "earlySpdBonusTurns": 2,
-      "earlySpdBonusPct": 0.22
+            "chance": 0.22,
+            "kind": "stun",
+            "skill": "Tử Tiêu Tật Điện"
+    }
     }
   },
   {
@@ -744,7 +732,7 @@ export const V17_NEW_PETS = [
     "hax_config": {
       "label": "Anh Hoa Tịnh Thế",
       "turnHealPct": 0.08,
-      "dotResistPct": 0.45,
+      "dotResistPct": 0.4,
       "turnCleanseInterval": 3
     }
   },
@@ -770,10 +758,10 @@ export const V17_NEW_PETS = [
     "base_power": 4001,
     "hax_config": {
       "label": "Nguyệt Quang Hộ Mệnh",
-      "dmgRedPct": 0.22,
-      "dodgePct": 0.18,
-      "atkStackPct": 0.06,
-      "atkStackMax": 4
+      "dmgRedPct": 0.2,
+      "dodgePct": 0.16,
+      "onDodgeAtkBuffPct": 0.12,
+      "onDodgeAtkBuffMax": 0.36
     }
   },
   {
@@ -799,9 +787,7 @@ export const V17_NEW_PETS = [
     "hax_config": {
       "label": "Tinh Ảnh Ảo Mộng",
       "dodgePct": 0.26,
-      "reflectPct": 0.32,
-      "dodgeCounterAtkRatio": 0.7,
-      "dodgeCounterLabel": "Tinh Ảnh Ảo Mộng"
+      "debuffReflectChance": 0.3
     }
   },
   {
@@ -827,8 +813,7 @@ export const V17_NEW_PETS = [
     "hax_config": {
       "label": "Kỳ Lân Trấn Sơn",
       "trueDmgResistPct": 0.25,
-      "startShieldPct": 0.62,
-      "reflectPct": 0.35
+      "defToAtkPct": 0.35
     }
   },
   {
@@ -852,8 +837,8 @@ export const V17_NEW_PETS = [
     "base_power": 3946,
     "hax_config": {
       "label": "Phong Nhận Trảm",
-      "defPiercePct": 0.35,
-      "flatCritPct": 0.15
+      "defPiercePct": 0.25,
+      "flatCritPct": 15
     }
   },
   {
@@ -877,8 +862,7 @@ export const V17_NEW_PETS = [
     "base_power": 3975,
     "hax_config": {
       "label": "Bạch Hổ Phá Thuẫn",
-      "antiShieldDmgBonusPct": 0.32,
-      "defPiercePct": 0.35
+      "antiShieldDmgBonusPct": 0.35
     }
   },
   {
@@ -902,12 +886,12 @@ export const V17_NEW_PETS = [
     "base_power": 3966,
     "hax_config": {
       "label": "Cương Nha Truy Kích",
+      "permanentSpdBonusPct": 0.14,
       "extraStrike": {
-        "chance": 0.24,
-        "atkRatio": 0.55,
-        "defPierce": 0.35,
-        "label": "Cương Nha Truy Kích"
-      }
+            "chance": 0.22,
+            "atkRatio": 0.55,
+            "label": "Cương Nha Truy Kích"
+    }
     }
   },
   {
@@ -931,8 +915,8 @@ export const V17_NEW_PETS = [
     "base_power": 3966,
     "hax_config": {
       "label": "Kim Vũ Tán Xạ",
-      "defDebuffPerHitPct": 0.1,
-      "defDebuffMaxTotal": 0.3,
+      "defDebuffOnHitPct": 0.1,
+      "defDebuffTurns": 2,
       "flatAccuracyBonus": 0.12
     }
   },
@@ -957,8 +941,9 @@ export const V17_NEW_PETS = [
     "base_power": 3885,
     "hax_config": {
       "label": "Linh Diệp Tịnh Hóa",
+      "turnHealInterval": 2,
       "turnHealPct": 0.08,
-      "dotResistPct": 0.35
+      "dotResistPct": 0.2
     }
   },
   {
@@ -982,8 +967,8 @@ export const V17_NEW_PETS = [
     "base_power": 3916,
     "hax_config": {
       "label": "Xuân Phong Hộ Thể",
-      "startShieldPct": 0.35,
-      "turnHealPct": 0.07
+      "startShieldPct": 0.18,
+      "healBonusPct": 0.15
     }
   },
   {
@@ -1007,8 +992,9 @@ export const V17_NEW_PETS = [
     "base_power": 3876,
     "hax_config": {
       "label": "Cổ Đằng Triền Thân",
-      "poisonPct": 0.07,
-      "startSpdDebuffPct": 0.14
+      "poisonPct": 0.04,
+      "poisonTurns": 2,
+      "spdDebuffOnHitPct": 0.12
     }
   },
   {
@@ -1032,9 +1018,9 @@ export const V17_NEW_PETS = [
     "base_power": 3910,
     "hax_config": {
       "label": "Tuyết Vực Hàn Khí",
-      "startAtkDebuffPct": 0.16,
-      "startAtkDebuffTurns": 3,
-      "critDmgRedPct": 0.22
+      "startAtkDebuffPct": 0.15,
+      "startAtkDebuffTurns": 2,
+      "critResistPct": 0.16
     }
   },
   {
@@ -1058,7 +1044,7 @@ export const V17_NEW_PETS = [
     "base_power": 3901,
     "hax_config": {
       "label": "Thương Lãng Xung Kích",
-      "shieldPiercePct": 0.45,
+      "shieldPiercePct": 0.2,
       "turnHealPct": 0.06
     }
   },
@@ -1084,7 +1070,8 @@ export const V17_NEW_PETS = [
     "hax_config": {
       "label": "Cam Lộ Tẩy Trần",
       "turnCleanseInterval": 3,
-      "startShieldPct": 0.35
+      "turnShieldInterval": 3,
+      "turnShieldPct": 0.15
     }
   },
   {
@@ -1108,8 +1095,8 @@ export const V17_NEW_PETS = [
     "base_power": 3935,
     "hax_config": {
       "label": "Hồng Liên Phần Tâm",
-      "burnOnHitPct": 0.07,
-      "enemyHealRedPct": 0.32
+      "burnOnHitPct": 0.04,
+      "healRedOnHitPct": 0.25
     }
   },
   {
@@ -1134,8 +1121,8 @@ export const V17_NEW_PETS = [
     "hax_config": {
       "label": "Liệt Diệm Cuồng Trảo",
       "lowHpThreshold": 0.6,
-      "lowHpBonusDmgPct": 0.2,
-      "defPiercePct": 0.32
+      "lowHpBonusDmgPct": 0.18,
+      "defPiercePct": 0.2
     }
   },
   {
@@ -1159,11 +1146,12 @@ export const V17_NEW_PETS = [
     "base_power": 3926,
     "hax_config": {
       "label": "Diệm Vũ Liên Kích",
-      "every2TurnStrike": {
-        "atkRatio": 0.68,
-        "defPierce": 0.35,
-        "label": "Diệm Vũ Liên Kích"
-      }
+      "extraStrike": {
+            "everyNTurns": 2,
+            "atkRatio": 0.6,
+            "dodgeIgnore": true,
+            "label": "Diệm Vũ Liên Kích"
+    }
     }
   },
   {
@@ -1187,8 +1175,8 @@ export const V17_NEW_PETS = [
     "base_power": 3875,
     "hax_config": {
       "label": "Ngọc Thạch Hộ Tâm",
-      "startShieldPct": 0.48,
-      "trueDmgResistPct": 0.18
+      "startShieldPct": 0.22,
+      "trueDmgResistPct": 0.15
     }
   },
   {
@@ -1212,8 +1200,8 @@ export const V17_NEW_PETS = [
     "base_power": 3866,
     "hax_config": {
       "label": "Trấn Sơn Phản Kích",
-      "dmgRedPct": 0.22,
-      "reflectPct": 0.3
+      "permanentDefBonusPct": 0.2,
+      "reflectPct": 0.16
     }
   },
   {
@@ -1237,8 +1225,9 @@ export const V17_NEW_PETS = [
     "base_power": 3866,
     "hax_config": {
       "label": "Lưu Sa Trầm Trệ",
-      "startSpdDebuffPct": 0.16,
-      "dmgRedPct": 0.2
+      "startSpdDebuffPct": 0.15,
+      "turnDefBuffInterval": 2,
+      "turnDefBuffPct": 0.15
     }
   },
   {
@@ -1262,9 +1251,8 @@ export const V17_NEW_PETS = [
     "base_power": 3945,
     "hax_config": {
       "label": "Tật Lôi Đột Kích",
-      "earlySpdBonusTurns": 3,
       "earlySpdBonusPct": 0.18,
-      "flatCritPct": 0.15
+      "flatCritPct": 15
     }
   },
   {
@@ -1288,12 +1276,12 @@ export const V17_NEW_PETS = [
     "base_power": 3976,
     "hax_config": {
       "label": "Tử Điện Phá Giáp",
-      "shieldPiercePct": 0.45,
+      "shieldPiercePct": 0.28,
       "ccProc": {
-        "chance": 0.22,
-        "kind": "stun",
-        "skill": "Tử Điện Phá Giáp"
-      }
+            "chance": 0.18,
+            "kind": "stun",
+            "skill": "Tử Điện Phá Giáp"
+    }
     }
   },
   {
@@ -1317,12 +1305,7 @@ export const V17_NEW_PETS = [
     "base_power": 3936,
     "hax_config": {
       "label": "Lôi Quang Áp Chế",
-      "extraStrike": {
-        "chance": 0.25,
-        "atkRatio": 0.5,
-        "defPierce": 0.35,
-        "label": "Lôi Quang Áp Chế"
-      }
+      "bonusMaxHpDmgPct": 0.1
     }
   },
   {
@@ -1346,8 +1329,8 @@ export const V17_NEW_PETS = [
     "base_power": 3965,
     "hax_config": {
       "label": "Bạo Lôi Liên Trảm",
-      "flatCritPct": 0.18,
-      "startSpdDebuffPct": 0.14
+      "critDmgBonusPct": 0.22,
+      "spdDebuffOnHitPct": 0.12
     }
   },
   {
@@ -1371,8 +1354,9 @@ export const V17_NEW_PETS = [
     "base_power": 3896,
     "hax_config": {
       "label": "Tịnh Quang Hộ Trì",
-      "turnHealPct": 0.08,
-      "dmgRedPct": 0.16
+      "turnHealInterval": 2,
+      "turnHealPct": 0.09,
+      "dmgRedPct": 0.12
     }
   },
   {
@@ -1396,10 +1380,9 @@ export const V17_NEW_PETS = [
     "base_power": 3896,
     "hax_config": {
       "label": "Nguyệt Quang Linh Đan",
-      "dodgePct": 0.18,
-      "emergencyHealPct": 0.25,
+      "dodgePct": 0.14,
       "emergencyThreshold": 0.55,
-      "emergencyDefBonusPct": 0.1
+      "emergencyCleanseCount": 1
     }
   },
   {
@@ -1423,8 +1406,12 @@ export const V17_NEW_PETS = [
     "base_power": 3885,
     "hax_config": {
       "label": "Quang Minh Phá Tà",
-      "defPiercePct": 0.35,
-      "bonusTrueAtkPct": 0.12
+      "vsElements": [
+            "Ám",
+            "Hư Không"
+      ],
+      "vsElementBonusDmgPct": 0.25,
+      "defPiercePct": 0.2
     }
   },
   {
@@ -1448,9 +1435,9 @@ export const V17_NEW_PETS = [
     "base_power": 3986,
     "hax_config": {
       "label": "Ám Dạ Thích Sát",
-      "flatCritPct": 0.18,
-      "executeHpPct": 0.2,
-      "executeChance": 0.32
+      "flatCritPct": 20,
+      "lowEnemyHpThreshold": 0.5,
+      "lowEnemyHpBonusDmgPct": 0.2
     }
   },
   {
@@ -1474,8 +1461,8 @@ export const V17_NEW_PETS = [
     "base_power": 3946,
     "hax_config": {
       "label": "Huyết Nha Phệ Thực",
-      "lifestealPct": 0.2,
-      "enemyHealRedPct": 0.3
+      "lifestealPct": 0.16,
+      "healRedOnHitPct": 0.2
     }
   },
   {
@@ -1499,9 +1486,8 @@ export const V17_NEW_PETS = [
     "base_power": 3975,
     "hax_config": {
       "label": "U Điệp Trớ Chú",
-      "startAtkDebuffPct": 0.16,
-      "startAtkDebuffTurns": 2,
-      "burnOnHitPct": 0.06
+      "startAtkDebuffPct": 0.15,
+      "poisonPct": 0.04
     }
   },
   {
@@ -1525,9 +1511,8 @@ export const V17_NEW_PETS = [
     "base_power": 3946,
     "hax_config": {
       "label": "Tinh Ảnh Biến Ảo",
-      "dodgePct": 0.2,
-      "atkStackPct": 0.05,
-      "atkStackMax": 3
+      "dodgePct": 0.18,
+      "onDodgeAtkBuffPct": 0.12
     }
   },
   {
@@ -1551,8 +1536,8 @@ export const V17_NEW_PETS = [
     "base_power": 3946,
     "hax_config": {
       "label": "Thứ Nguyên Xuyên Thích",
-      "defPiercePct": 0.4,
-      "shieldPiercePct": 0.35
+      "defPiercePct": 0.3,
+      "shieldPiercePct": 0.25
     }
   },
   {
@@ -1576,8 +1561,8 @@ export const V17_NEW_PETS = [
     "base_power": 3935,
     "hax_config": {
       "label": "Ngân Hà Chuyển Vị",
-      "dodgePct": 0.18,
-      "reflectPct": 0.28
+      "permanentSpdBonusPct": 0.16,
+      "debuffReflectChance": 0.25
     }
   },
   {
@@ -1601,8 +1586,8 @@ export const V17_NEW_PETS = [
     "base_power": 3966,
     "hax_config": {
       "label": "Kính Hoa Đảo Chiếu",
-      "reflectPct": 0.3,
-      "trueDmgResistPct": 0.18
+      "reflectPct": 0.18,
+      "trueDmgResistPct": 0.15
     }
   }
 ];
@@ -1924,12 +1909,7 @@ export const V17_PET_EVOLUTIONS = {
         "kind": "dmgDealtAndTaken",
         "pctMaxHp": 2.5
       },
-      "effect": {
-        "trueMaxHpDmgPct": 0.34,
-        "stripAllBuffs": true,
-        "healMaxHpPct": 0.18,
-        "addLinhMach": 1
-      },
+      "effect": {"destroyEnemyShield":true,"trueMaxHpDmgPct":0.34,"healMaxHpPct":0.22},
       "desc": "Khai Nguyên Đạo Diệm (Cực Khó): Tích đủ 250% MaxHP tổng ST gây+nhận → Đốt sạch toàn bộ Khiên địch + giáng 34% MaxHP ST chuẩn + hồi 22% MaxHP (CD 6)."
     }
   },
@@ -1956,12 +1936,7 @@ export const V17_PET_EVOLUTIONS = {
         "crits": 4,
         "pctMaxHp": 2.35
       },
-      "effect": {
-        "trueMaxHpDmgPct": 0.34,
-        "stripAllBuffs": true,
-        "healMaxHpPct": 0.18,
-        "addLinhMach": 1
-      },
+      "effect": {"stealAtkDefPct":0.2,"trueMaxHpDmgPct":0.32},
       "desc": "Vạn Tượng Quy Khư (Cực Khó): Đánh 5 đòn hoặc kích phản đòn 3 lần → Đánh cắp 20% ATK/DEF địch 2 hiệp + bùng nổ 32% MaxHP ST Hỗn Độn chuẩn (CD 6)."
     }
   },
@@ -1987,12 +1962,7 @@ export const V17_PET_EVOLUTIONS = {
         "kind": "burnStacksOrRevive",
         "stacks": 4
       },
-      "effect": {
-        "atkDmgPct": 2.15,
-        "shieldPierce": 0.75,
-        "burnPct": 0.08,
-        "burnTurns": 2
-      },
+      "effect": {"atkDmgPct":2.3,"shieldPierce":0.7,"healReductionPct":1,"healReductionTurns":2},
       "desc": "Cửu Nhật Phần Thương Khung (Khó): Tích 5 tầng Thiêu Đốt hoặc gây 210% MaxHP ST → Triệu hồi 9 mặt trời giáng 230% ATK xuyên 70% Khiên + cấm Hồi Máu 2 hiệp (CD 5)."
     }
   },
@@ -2019,12 +1989,7 @@ export const V17_PET_EVOLUTIONS = {
         "pctMaxHp": 1.95,
         "enemyHpLt": 0.45
       },
-      "effect": {
-        "atkDmgPct": 2.15,
-        "shieldPierce": 0.75,
-        "burnPct": 0.08,
-        "burnTurns": 2
-      },
+      "effect": {"destroyEnemyShield":true,"atkDmgPct":2.1,"burnPct":0.08,"burnTurns":2,"burnIgnoresShield":true},
       "desc": "Chúc Long Phá Trú Dạ (Khó): Đánh trúng 4 lần vào mục tiêu có buff/khiên → Phá hủy 100% Khiên + gây 210% ATK + Thiêu Đốt chuẩn 8% MaxHP/hiệp trong 2 hiệp (CD 5)."
     }
   },
@@ -2051,12 +2016,7 @@ export const V17_PET_EVOLUTIONS = {
         "crits": 4,
         "pctMaxHp": 2.35
       },
-      "effect": {
-        "atkDmgPct": 2.3,
-        "shieldPierce": 1,
-        "defDebuffPct": 0.32,
-        "defDebuffTurns": 2
-      },
+      "effect": {"atkDmgPct":2.4,"defPierce":1,"shieldPierce":1,"bleedPct":0.07,"bleedTurns":2},
       "desc": "Thiên Hình Vạn Nhận Trảm (Cực Khó): Tích 4 Bạo Kích hoặc cắt đủ 24% DEF địch → Chém liên kích 240% ATK xuyên 100% DEF & Khiên + gây Chảy Máu 7% MaxHP (CD 5)."
     }
   },
@@ -2082,12 +2042,7 @@ export const V17_PET_EVOLUTIONS = {
         "kind": "dmgDealtAndTaken",
         "pctMaxHp": 1.9
       },
-      "effect": {
-        "atkDmgPct": 2.3,
-        "shieldPierce": 1,
-        "defDebuffPct": 0.32,
-        "defDebuffTurns": 2
-      },
+      "effect": {"atkDmgPct":2.15,"shieldPierce":1,"dmgRedPct":0.35,"dmgRedTurns":2},
       "desc": "Thái Bạch Kiếm Vực Phá (Khó): Phản đòn 3 lần hoặc tích 190% MaxHP ST → Bùng phát bão kiếm 215% ATK bỏ qua Khiên + nhận Bất Bại Giảm 35% ST 2 hiệp (CD 5)."
     }
   },
@@ -2113,11 +2068,7 @@ export const V17_PET_EVOLUTIONS = {
         "kind": "dmgTaken",
         "pctMaxHp": 1.6
       },
-      "effect": {
-        "freezeTurns": 1,
-        "shieldMaxHpPct": 0.38,
-        "atkDmgPct": 1.85
-      },
+      "effect": {"freezeTurns":1,"trueMaxHpDmgPct":0.26,"cleanseAll":true},
       "desc": "Tuyệt Đối Linh Độ Vũ (Khó): Tích 4 lần làm chậm/đóng băng hoặc chịu 160% MaxHP ST → Đóng Băng 1 hiệp + ST chuẩn 26% MaxHP + thanh tẩy toàn bộ Thiêu Đốt/Độc (CD 5)."
     }
   },
@@ -2144,11 +2095,7 @@ export const V17_PET_EVOLUTIONS = {
         "turns": 4,
         "healPctMaxHp": 0.75
       },
-      "effect": {
-        "freezeTurns": 1,
-        "shieldMaxHpPct": 0.38,
-        "atkDmgPct": 1.85
-      },
+      "effect": {"stripBuffCount":2,"shieldMaxHpPct":0.38,"atkDmgPct":1.85},
       "desc": "Huyền Minh Hải Khiếu (Dễ–Vừa): Tích 4 lần tạo Khiên hoặc thanh tẩy 2 debuff → Xóa 2 buff địch + dựng Khiên 38% MaxHP + giáng 185% ATK sóng băng (CD 4)."
     }
   },
@@ -2175,11 +2122,7 @@ export const V17_PET_EVOLUTIONS = {
         "turns": 5,
         "dodges": 3
       },
-      "effect": {
-        "restoreMissingHpPct": 0.24,
-        "trueMaxHpDmgPct": 0.32,
-        "ignoreDmgRed": true
-      },
+      "effect": {"trueMaxHpDmgPct":0.35,"shieldPierce":1,"guaranteeDodgeNextHit":true},
       "desc": "Tinh Hà Vẫn Lạc Vực (Cực Khó): Né 3 lần hoặc tích 5 hiệp sinh tồn → Xé không gian giáng 35% MaxHP ST chuẩn bỏ qua Khiên + Né 100% đòn kế tiếp (CD 6)."
     }
   },
@@ -2206,11 +2149,7 @@ export const V17_PET_EVOLUTIONS = {
         "turns": 5,
         "dodges": 3
       },
-      "effect": {
-        "restoreMissingHpPct": 0.24,
-        "trueMaxHpDmgPct": 0.32,
-        "ignoreDmgRed": true
-      },
+      "effect": {"reflectAllDebuffs":true,"blindTurns":2,"enemyDmgDebuffPct":0.3,"enemyDmgDebuffTurns":2,"atkDmgPct":2},
       "desc": "Vô Cực Huyễn Nguyệt Chú (Khó): Tích 4 lần địch đánh hụt/kháng debuff hoặc 5 hiệp → Phản ngược 100% debuff sang địch + gây Mù & Giảm 30% ST địch 2 hiệp + 200% ATK (CD 5)."
     }
   },
@@ -2237,13 +2176,7 @@ export const V17_PET_EVOLUTIONS = {
         "turns": 4,
         "healPctMaxHp": 0.6
       },
-      "effect": {
-        "cleanseAll": true,
-        "healMaxHpPct": 0.2,
-        "dmgRedPct": 0.2,
-        "dmgRedTurns": 2,
-        "atkDmgPct": 1.65
-      },
+      "effect": {"cleanseAll":true,"healMaxHpPct":0.22,"atkBuffPct":0.25,"atkBuffTurns":2,"dmgRedPct":0.2,"dmgRedTurns":2},
       "desc": "Cửu Tiêu Thánh Quang Lâm (Dễ–Vừa): Tích 4 lần hồi HP hoặc tạo Khiên → Thanh tẩy toàn bộ debuff phe ta + hồi 22% MaxHP + tăng +25% ATK & +20% Kháng ST 2 hiệp (CD 4)."
     }
   },
@@ -2269,13 +2202,7 @@ export const V17_PET_EVOLUTIONS = {
         "kind": "firstStrikesOrStuns",
         "count": 4
       },
-      "effect": {
-        "cleanseAll": true,
-        "healMaxHpPct": 0.2,
-        "dmgRedPct": 0.2,
-        "dmgRedTurns": 2,
-        "atkDmgPct": 1.65
-      },
+      "effect": {"atkDmgPct":2.2,"ignoreDodge":true,"shieldPierce":1,"stripBuffCount":2,"spdBuffPct":0.25,"spdBuffTurns":2},
       "desc": "Nhật Nguyệt Thần Quang Trảm (Khó): Ra đòn trước địch 4 lần → Lao xuyên chiến trường gây 220% ATK bỏ qua Né & Khiên + hóa giải 2 buff địch + tăng +25% SPD 2 hiệp (CD 5)."
     }
   },
@@ -2302,12 +2229,7 @@ export const V17_PET_EVOLUTIONS = {
         "count": 4,
         "pctMaxHp": 0.6
       },
-      "effect": {
-        "drainEnemyCurrHpPct": 0.22,
-        "trueMaxHpDmgPct": 0.24,
-        "healReductionPct": 0.45,
-        "healReductionTurns": 2
-      },
+      "effect": {"trueMaxHpDmgPct":0.28,"lifestealUltPct":0.5,"healReductionPct":1,"healReductionTurns":2},
       "desc": "Vĩnh Dạ Huyết Dực Táng (Khó): Tích 4 ấn Huyết Khô hoặc hút đủ 60% MaxHP → Nổ ấn gây 28% MaxHP ST chuẩn + hút 50% lượng ST đó thành HP + cấm Hồi Máu 2 hiệp (CD 5)."
     }
   },
@@ -2334,12 +2256,7 @@ export const V17_PET_EVOLUTIONS = {
         "pctMaxHp": 1.8,
         "enemyHpLt": 0.5
       },
-      "effect": {
-        "drainEnemyCurrHpPct": 0.22,
-        "trueMaxHpDmgPct": 0.24,
-        "healReductionPct": 0.45,
-        "healReductionTurns": 2
-      },
+      "effect": {"trueMaxHpDmgPct":0.32,"atkDebuffPct":0.35,"atkDebuffTurns":2,"healMaxHpPct":0.18},
       "desc": "Hoàng Tuyền Bỉ Ngạn Khai (Cực Khó): Tích 5 lần gây Nguyền Rủa/debuff hoặc địch <50% HP → Khai hoa Bỉ Ngạn gây 32% MaxHP ST chuẩn + Giảm 35% ATK địch 2 hiệp + hồi 18% MaxHP (CD 6)."
     }
   },
@@ -2366,13 +2283,7 @@ export const V17_PET_EVOLUTIONS = {
         "count": 4,
         "pctMaxHp": 0.75
       },
-      "effect": {
-        "cleanseAll": true,
-        "healMaxHpPct": 0.22,
-        "shieldMaxHpPct": 0.28,
-        "poisonPct": 0.06,
-        "poisonTurns": 2
-      },
+      "effect": {"cleanseAll":true,"healMaxHpPct":0.24,"shieldMaxHpPct":0.3,"shieldReflectPct":0.25,"shieldReflectTurns":2},
       "desc": "Vạn Hoa Tịnh Thế Trận (Dễ–Vừa): Tích 4 lần hồi HP hoặc thanh tẩy → Thanh tẩy toàn bộ debuff + hồi 24% MaxHP + dựng Khiên Hoa 30% MaxHP phản 25% ST (CD 4)."
     }
   },
@@ -2399,13 +2310,7 @@ export const V17_PET_EVOLUTIONS = {
         "turns": 4,
         "healPctMaxHp": 0.75
       },
-      "effect": {
-        "cleanseAll": true,
-        "healMaxHpPct": 0.22,
-        "shieldMaxHpPct": 0.28,
-        "poisonPct": 0.06,
-        "poisonTurns": 2
-      },
+      "effect": {"trueMaxHpDmgPct":0.25,"shieldPierce":1,"shieldMaxHpPct":0.35,"defBuffPct":0.2,"defBuffTurns":2},
       "desc": "Thái Ất Trường Sinh Kiếp (Khó): Gieo đủ 4 tầng Độc hoặc hấp thụ 120% MaxHP bằng Khiên → Rút 25% MaxHP địch (xuyên Khiên) + dựng Khiên 35% MaxHP + +20% DEF 2 hiệp (CD 5)."
     }
   },
@@ -2432,13 +2337,7 @@ export const V17_PET_EVOLUTIONS = {
         "pctMaxHp": 1.9,
         "enemyHpLt": 0.45
       },
-      "effect": {
-        "atkDmgPct": 2,
-        "ignoreDodge": true,
-        "shieldPierce": 0.8,
-        "spdStealPct": 0.22,
-        "stunChance": 0.4
-      },
+      "effect": {"atkDmgPct":2.25,"ignoreDodge":true,"shieldPierce":1,"stunChance":0.45},
       "desc": "Tử Tiêu Cửu Kiếp Lôi (Khó): Đánh vỡ Khiên địch hoặc gây 190% MaxHP ST → Giáng 9 tia Tử Lôi gây 225% ATK bỏ qua Né & Khiên + 45% Choáng 1 hiệp (CD 5)."
     }
   },
@@ -2464,13 +2363,7 @@ export const V17_PET_EVOLUTIONS = {
         "kind": "firstStrikesOrStuns",
         "count": 4
       },
-      "effect": {
-        "atkDmgPct": 2,
-        "ignoreDodge": true,
-        "shieldPierce": 0.8,
-        "spdStealPct": 0.22,
-        "stunChance": 0.4
-      },
+      "effect": {"atkDmgPct":1.95,"defPierce":0.6,"spdStealPct":0.25,"guaranteeCrit":true},
       "desc": "Lôi Hoàng Phá Không Trảm (Dễ–Vừa): Ra đòn trước địch 4 lần → Bùng nổ tốc độ gây 195% ATK xuyên 60% DEF + cướp 25% SPD 2 hiệp + chắc chắn Bạo Kích (CD 4)."
     }
   },
@@ -2496,12 +2389,7 @@ export const V17_PET_EVOLUTIONS = {
         "kind": "dmgTaken",
         "pctMaxHp": 1.7
       },
-      "effect": {
-        "trueMaxHpDmgPct": 0.26,
-        "shieldMaxHpPct": 0.45,
-        "dmgRedPct": 0.25,
-        "dmgRedTurns": 2
-      },
+      "effect": {"shieldMaxHpPct":0.48,"trueDmgResistBuffPct":0.4,"trueDmgResistBuffTurns":2,"trueMaxHpDmgPct":0.25},
       "desc": "Hậu Thổ Thiên Trụ Ấn (Khó): Gánh chịu 170% MaxHP ST → Dựng Khiên 48% MaxHP + giảm 40% ST chuẩn nhận vào 2 hiệp + giáng 25% MaxHP ST chuẩn (CD 5)."
     }
   },
@@ -2528,12 +2416,7 @@ export const V17_PET_EVOLUTIONS = {
         "turns": 4,
         "healPctMaxHp": 0.75
       },
-      "effect": {
-        "trueMaxHpDmgPct": 0.26,
-        "shieldMaxHpPct": 0.45,
-        "dmgRedPct": 0.25,
-        "dmgRedTurns": 2
-      },
+      "effect": {"atkDmgPct":2,"defScalePct":0.5,"stunChance":0.35,"shieldMaxHpPct":0.3},
       "desc": "Huyền Hoàng Băng Sơn Hống (Dễ–Vừa): Tích 4 hiệp giữ Khiên hoặc gây 175% MaxHP ST → Gầm chấn địa gây 200% (ATK + 50% DEF) + làm Choáng 35% + tái tạo 30% MaxHP Khiên (CD 4)."
     }
   },
@@ -2559,12 +2442,7 @@ export const V17_PET_EVOLUTIONS = {
         "kind": "dmgDealtAndTaken",
         "pctMaxHp": 2.5
       },
-      "effect": {
-        "trueMaxHpDmgPct": 0.34,
-        "stripAllBuffs": true,
-        "healMaxHpPct": 0.18,
-        "addLinhMach": 1
-      },
+      "effect": {"stripAllBuffs":true,"destroyEnemyShield":true,"trueMaxHpDmgPct":0.35,"healMaxHpPct":0.2},
       "desc": "Cửu Vĩ Hồng Mông Giới (Cực Khó): Tích đủ 250% MaxHP tổng ST gây+nhận → Xóa toàn bộ buff & Khiên địch + giáng 35% MaxHP ST Hỗn Độn chuẩn + hồi 20% MaxHP (CD 6)."
     }
   },
@@ -2591,12 +2469,7 @@ export const V17_PET_EVOLUTIONS = {
         "pctMaxHp": 1.95,
         "enemyHpLt": 0.45
       },
-      "effect": {
-        "drainEnemyCurrHpPct": 0.22,
-        "trueMaxHpDmgPct": 0.24,
-        "healReductionPct": 0.45,
-        "healReductionTurns": 2
-      },
+      "effect": {"trueMaxHpDmgPct":0.3,"lifestealUltPct":0.5,"healReductionPct":1,"healReductionTurns":2},
       "desc": "Bỉ Ngạn Huyết Nguyệt Táng (Khó): Tích 4 ấn Huyết Hoa hoặc địch <45% HP → Khai hoa Bỉ Ngạn gây 30% MaxHP ST chuẩn + hút 50% lượng ST thành HP + cấm Hồi Máu 2 hiệp (CD 5)."
     }
   },
@@ -2622,12 +2495,7 @@ export const V17_PET_EVOLUTIONS = {
         "kind": "burnStacksOrRevive",
         "stacks": 5
       },
-      "effect": {
-        "atkDmgPct": 2.15,
-        "shieldPierce": 0.75,
-        "burnPct": 0.08,
-        "burnTurns": 2
-      },
+      "effect": {"trueMaxHpDmgPct":0.29,"stripBuffCount":2,"healMaxHpPct":0.18},
       "desc": "Phần Thiên Phượng Vũ Khúc (Khó): Tích 5 tầng Thiêu Đốt hoặc ngay sau khi Hồi Sinh → Triệu hồi Phượng Hoàng thiêu đốt 29% MaxHP ST chuẩn + xóa 2 buff địch + hồi 18% MaxHP (CD 5)."
     }
   },
@@ -2654,12 +2522,7 @@ export const V17_PET_EVOLUTIONS = {
         "crits": 4,
         "pctMaxHp": 2.3
       },
-      "effect": {
-        "atkDmgPct": 2.3,
-        "shieldPierce": 1,
-        "defDebuffPct": 0.32,
-        "defDebuffTurns": 2
-      },
+      "effect": {"atkDmgPct":2.35,"defPierce":1,"shieldPierce":1,"defDebuffPct":0.3,"defDebuffTurns":2},
       "desc": "Bạch Đế Cửu Kiếm Trảm (Cực Khó): Tích 4 Bạo Kích hoặc gây 230% MaxHP ST → Bạch Hổ & 9 kiếm giáng 235% ATK xuyên 100% DEF/Khiên + giảm 30% DEF địch 2 hiệp (CD 5)."
     }
   },
@@ -2686,11 +2549,7 @@ export const V17_PET_EVOLUTIONS = {
         "turns": 4,
         "healPctMaxHp": 0.75
       },
-      "effect": {
-        "freezeTurns": 1,
-        "shieldMaxHpPct": 0.38,
-        "atkDmgPct": 1.85
-      },
+      "effect": {"freezeTurns":1,"shieldMaxHpPct":0.4,"atkDmgPct":2},
       "desc": "Thương Hải Băng Long Giới (Khó): Tích 4 lần dựng Khiên hoặc gánh 165% MaxHP ST → Đóng Băng địch 1 hiệp + dựng Khiên 40% MaxHP + giáng 200% ATK sóng băng (CD 5)."
     }
   },
@@ -2716,13 +2575,7 @@ export const V17_PET_EVOLUTIONS = {
         "kind": "firstStrikesOrStuns",
         "count": 4
       },
-      "effect": {
-        "atkDmgPct": 2,
-        "ignoreDodge": true,
-        "shieldPierce": 0.8,
-        "spdStealPct": 0.22,
-        "stunChance": 0.4
-      },
+      "effect": {"atkDmgPct":2,"ignoreDodge":true,"shieldPierce":1,"spdStealPct":0.25,"stunChance":0.4},
       "desc": "Tử Tiêu Thần Lôi Phạt (Dễ–Vừa): Ra đòn trước địch 4 lần → Cửu Vĩ Lôi Hồ giáng sét 200% ATK bỏ qua Né & Khiên + cướp 25% SPD 2 hiệp + 40% Choáng (CD 4)."
     }
   },
@@ -2749,13 +2602,7 @@ export const V17_PET_EVOLUTIONS = {
         "count": 4,
         "pctMaxHp": 0.75
       },
-      "effect": {
-        "cleanseAll": true,
-        "healMaxHpPct": 0.22,
-        "shieldMaxHpPct": 0.28,
-        "poisonPct": 0.06,
-        "poisonTurns": 2
-      },
+      "effect": {"cleanseAll":true,"healMaxHpPct":0.24,"shieldMaxHpPct":0.3,"shieldReflectPct":0.25,"shieldReflectTurns":2},
       "desc": "Bách Hoa Trường Sinh Ấn (Dễ–Vừa): Tích 4 lần hồi HP hoặc thanh tẩy → Thanh tẩy 100% debuff + hồi 24% MaxHP + dựng Khiên Hoa 30% MaxHP phản 25% ST (CD 4)."
     }
   },
@@ -2781,13 +2628,7 @@ export const V17_PET_EVOLUTIONS = {
         "kind": "healsOrCleanses",
         "count": 4
       },
-      "effect": {
-        "cleanseAll": true,
-        "healMaxHpPct": 0.2,
-        "dmgRedPct": 0.2,
-        "dmgRedTurns": 2,
-        "atkDmgPct": 1.65
-      },
+      "effect": {"healMaxHpPct":0.2,"cleanseAll":true,"atkDmgPct":1.9,"defPierce":0.6},
       "desc": "Thái Âm Thánh Nguyệt Quang (Dễ–Vừa): Tích 4 lần hồi HP hoặc Né → Hồi 20% MaxHP + xóa toàn bộ debuff + giáng đòn Thánh Quang 190% ATK xuyên 60% DEF (CD 4)."
     }
   },
@@ -2814,11 +2655,7 @@ export const V17_PET_EVOLUTIONS = {
         "turns": 5,
         "dodges": 3
       },
-      "effect": {
-        "restoreMissingHpPct": 0.24,
-        "trueMaxHpDmgPct": 0.32,
-        "ignoreDmgRed": true
-      },
+      "effect": {"restoreMissingHpPct":0.25,"trueMaxHpDmgPct":0.33,"shieldPierce":1,"dodgeBuffPct":0.4,"dodgeBuffTurns":1},
       "desc": "Tinh Hà Nghịch Chuyển (Cực Khó): Né 3 lần hoặc sinh tồn 5 hiệp → Đảo ngược 25% HP đã mất + giáng 33% MaxHP ST Hư Không chuẩn bỏ qua Khiên + tăng 40% Né 1 hiệp (CD 6)."
     }
   },
@@ -2844,12 +2681,7 @@ export const V17_PET_EVOLUTIONS = {
         "kind": "dmgTaken",
         "pctMaxHp": 1.6
       },
-      "effect": {
-        "trueMaxHpDmgPct": 0.26,
-        "shieldMaxHpPct": 0.45,
-        "dmgRedPct": 0.25,
-        "dmgRedTurns": 2
-      },
+      "effect": {"shieldMaxHpPct":0.45,"trueMaxHpDmgPct":0.27,"defBuffPct":0.25,"defBuffTurns":2},
       "desc": "Hoàng Thiên Trấn Nhạc Phá (Khó): Gánh 160% MaxHP ST hoặc Khiên bị vỡ → Dựng ngay Khiên 45% MaxHP + giáng 27% MaxHP ST chuẩn + tăng 25% DEF 2 hiệp (CD 5)."
     }
   }
@@ -2908,7 +2740,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_spd": 350,
     "bonus_hp": 0,
     "bonus_crit": 19,
-    "hax_skill": "Tinh Không Đế Nhận",
+    "hax_skill": "Bạch Đế Long Thương",
     "hax_description": "35% tung thêm đòn 70% ATK xuyên 60% Khiên & cướp 25% SPD.",
     "drop_rate": 0.6,
     "is_unique": true,
@@ -2980,7 +2812,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_spd": 350,
     "bonus_hp": 0,
     "bonus_crit": 19,
-    "hax_skill": "Tinh Không Đế Nhận",
+    "hax_skill": "Vĩnh Dạ Ma Liêm",
     "hax_description": "35% tung thêm đòn 70% ATK xuyên 60% Khiên & cướp 25% SPD.",
     "drop_rate": 0.6,
     "is_unique": true,
@@ -3034,7 +2866,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_spd": 315,
     "bonus_hp": 0,
     "bonus_crit": 15,
-    "hax_skill": "Liên Hoàn Thần Kích",
+    "hax_skill": "Bạch Vũ Liên Tiễn",
     "hax_description": "28% tung liên kích phụ 65% ATK xuyên 45% DEF.",
     "drop_rate": 0.6,
     "is_unique": false,
@@ -3088,7 +2920,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_spd": 320,
     "bonus_hp": 0,
     "bonus_crit": 16,
-    "hax_skill": "Băng Lôi Chấn Nhiếp",
+    "hax_skill": "Lục Trúc Chấn Âm",
     "hax_description": "26% gây Choáng 1 hiệp & giảm 18% SPD địch.",
     "drop_rate": 0.6,
     "is_unique": false,
@@ -3142,7 +2974,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_spd": 315,
     "bonus_hp": 0,
     "bonus_crit": 15,
-    "hax_skill": "Liên Hoàn Thần Kích",
+    "hax_skill": "Bích Ba Liên Kích",
     "hax_description": "28% tung liên kích phụ 65% ATK xuyên 45% DEF.",
     "drop_rate": 0.6,
     "is_unique": false,
@@ -3196,7 +3028,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_spd": 320,
     "bonus_hp": 0,
     "bonus_crit": 16,
-    "hax_skill": "Băng Lôi Chấn Nhiếp",
+    "hax_skill": "Hỏa Long Chấn Nhiếp",
     "hax_description": "26% gây Choáng 1 hiệp & giảm 18% SPD địch.",
     "drop_rate": 0.6,
     "is_unique": false,
@@ -3250,7 +3082,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_spd": 315,
     "bonus_hp": 0,
     "bonus_crit": 15,
-    "hax_skill": "Liên Hoàn Thần Kích",
+    "hax_skill": "Bàn Thạch Liên Trảm",
     "hax_description": "28% tung liên kích phụ 65% ATK xuyên 45% DEF.",
     "drop_rate": 0.6,
     "is_unique": false,
@@ -3304,7 +3136,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_spd": 320,
     "bonus_hp": 0,
     "bonus_crit": 16,
-    "hax_skill": "Băng Lôi Chấn Nhiếp",
+    "hax_skill": "Song Nguyệt Lôi Chấn",
     "hax_description": "26% gây Choáng 1 hiệp & giảm 18% SPD địch.",
     "drop_rate": 0.6,
     "is_unique": false,
@@ -3358,7 +3190,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_spd": 315,
     "bonus_hp": 0,
     "bonus_crit": 15,
-    "hax_skill": "Liên Hoàn Thần Kích",
+    "hax_skill": "Thánh Vũ Liên Tiễn",
     "hax_description": "28% tung liên kích phụ 65% ATK xuyên 45% DEF.",
     "drop_rate": 0.6,
     "is_unique": false,
@@ -3412,7 +3244,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_spd": 320,
     "bonus_hp": 0,
     "bonus_crit": 16,
-    "hax_skill": "Băng Lôi Chấn Nhiếp",
+    "hax_skill": "Tinh Hà Chấn Nhiếp",
     "hax_description": "26% gây Choáng 1 hiệp & giảm 18% SPD địch.",
     "drop_rate": 0.6,
     "is_unique": false,
@@ -4204,7 +4036,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_spd": 345,
     "bonus_hp": 0,
     "bonus_crit": 14,
-    "hax_skill": "Ảo Ảnh Kiếm Hồn",
+    "hax_skill": "Ngưng Sương Kiếm Ảnh",
     "hax_description": "Tăng +26% Né Tránh & phản kích 75% ATK (xuyên 40% DEF) khi né.",
     "drop_rate": 0.6,
     "is_unique": false,
@@ -4240,7 +4072,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_spd": 335,
     "bonus_hp": 0,
     "bonus_crit": 12,
-    "hax_skill": "Lôi Đế Chiến Ý",
+    "hax_skill": "Mộc Long Chấn Nhiếp",
     "hax_description": "Cướp 28% SPD đầu trận & 26% gây Choáng 1 hiệp.",
     "drop_rate": 0.6,
     "is_unique": false,
@@ -4312,7 +4144,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_spd": 345,
     "bonus_hp": 0,
     "bonus_crit": 14,
-    "hax_skill": "Ảo Ảnh Kiếm Hồn",
+    "hax_skill": "Huyền Quy Ảo Ảnh",
     "hax_description": "Tăng +26% Né Tránh & phản kích 75% ATK (xuyên 40% DEF) khi né.",
     "drop_rate": 0.6,
     "is_unique": false,
@@ -4348,7 +4180,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_spd": 335,
     "bonus_hp": 0,
     "bonus_crit": 12,
-    "hax_skill": "Lôi Đế Chiến Ý",
+    "hax_skill": "Phượng Diệm Chấn Nhiếp",
     "hax_description": "Cướp 28% SPD đầu trận & 26% gây Choáng 1 hiệp.",
     "drop_rate": 0.6,
     "is_unique": false,
@@ -4420,7 +4252,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_spd": 345,
     "bonus_hp": 0,
     "bonus_crit": 14,
-    "hax_skill": "Ảo Ảnh Kiếm Hồn",
+    "hax_skill": "Hậu Thổ Ảo Ảnh",
     "hax_description": "Tăng +26% Né Tránh & phản kích 75% ATK (xuyên 40% DEF) khi né.",
     "drop_rate": 0.6,
     "is_unique": false,
@@ -4456,7 +4288,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_spd": 335,
     "bonus_hp": 0,
     "bonus_crit": 12,
-    "hax_skill": "Lôi Đế Chiến Ý",
+    "hax_skill": "Tử Điện Lôi Chiến",
     "hax_description": "Cướp 28% SPD đầu trận & 26% gây Choáng 1 hiệp.",
     "drop_rate": 0.6,
     "is_unique": false,
@@ -4528,7 +4360,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_spd": 345,
     "bonus_hp": 0,
     "bonus_crit": 14,
-    "hax_skill": "Ảo Ảnh Kiếm Hồn",
+    "hax_skill": "Nguyệt Hoa Ảo Ảnh",
     "hax_description": "Tăng +26% Né Tránh & phản kích 75% ATK (xuyên 40% DEF) khi né.",
     "drop_rate": 0.6,
     "is_unique": false,
@@ -4564,7 +4396,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_spd": 335,
     "bonus_hp": 0,
     "bonus_crit": 12,
-    "hax_skill": "Lôi Đế Chiến Ý",
+    "hax_skill": "Quỷ Đế Chấn Nhiếp",
     "hax_description": "Cướp 28% SPD đầu trận & 26% gây Choáng 1 hiệp.",
     "drop_rate": 0.6,
     "is_unique": false,
@@ -4636,7 +4468,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_spd": 345,
     "bonus_hp": 0,
     "bonus_crit": 14,
-    "hax_skill": "Ảo Ảnh Kiếm Hồn",
+    "hax_skill": "Hư Không Tinh Ảnh",
     "hax_description": "Tăng +26% Né Tránh & phản kích 75% ATK (xuyên 40% DEF) khi né.",
     "drop_rate": 0.6,
     "is_unique": false,
@@ -4660,7 +4492,7 @@ export const V17_EQUIP_HAX = {
       "chance": 0.35,
       "atkRatio": 0.7,
       "shieldPierce": 0.6,
-      "label": "Tinh Không Đế Nhận"
+      "label": "Bạch Đế Long Thương"
     },
     "startSpdStealPct": 0.25
   },
@@ -4685,7 +4517,7 @@ export const V17_EQUIP_HAX = {
       "chance": 0.35,
       "atkRatio": 0.7,
       "shieldPierce": 0.6,
-      "label": "Tinh Không Đế Nhận"
+      "label": "Vĩnh Dạ Ma Liêm"
     },
     "startSpdStealPct": 0.25
   },
@@ -4702,7 +4534,7 @@ export const V17_EQUIP_HAX = {
       "chance": 0.28,
       "atkRatio": 0.65,
       "defPierce": 0.45,
-      "label": "Liên Hoàn Thần Kích"
+      "label": "Bạch Vũ Liên Tiễn"
     }
   },
   "weapon_mythic_26": {
@@ -4717,7 +4549,7 @@ export const V17_EQUIP_HAX = {
     "ccProc": {
       "chance": 0.26,
       "kind": "stun",
-      "skill": "Băng Lôi Chấn Nhiếp"
+      "skill": "Lục Trúc Chấn Âm"
     },
     "startSpdDebuffPct": 0.18
   },
@@ -4734,7 +4566,7 @@ export const V17_EQUIP_HAX = {
       "chance": 0.28,
       "atkRatio": 0.65,
       "defPierce": 0.45,
-      "label": "Liên Hoàn Thần Kích"
+      "label": "Bích Ba Liên Kích"
     }
   },
   "weapon_mythic_32": {
@@ -4749,7 +4581,7 @@ export const V17_EQUIP_HAX = {
     "ccProc": {
       "chance": 0.26,
       "kind": "stun",
-      "skill": "Băng Lôi Chấn Nhiếp"
+      "skill": "Hỏa Long Chấn Nhiếp"
     },
     "startSpdDebuffPct": 0.18
   },
@@ -4766,7 +4598,7 @@ export const V17_EQUIP_HAX = {
       "chance": 0.28,
       "atkRatio": 0.65,
       "defPierce": 0.45,
-      "label": "Liên Hoàn Thần Kích"
+      "label": "Bàn Thạch Liên Trảm"
     }
   },
   "weapon_mythic_38": {
@@ -4781,7 +4613,7 @@ export const V17_EQUIP_HAX = {
     "ccProc": {
       "chance": 0.26,
       "kind": "stun",
-      "skill": "Băng Lôi Chấn Nhiếp"
+      "skill": "Song Nguyệt Lôi Chấn"
     },
     "startSpdDebuffPct": 0.18
   },
@@ -4798,7 +4630,7 @@ export const V17_EQUIP_HAX = {
       "chance": 0.28,
       "atkRatio": 0.65,
       "defPierce": 0.45,
-      "label": "Liên Hoàn Thần Kích"
+      "label": "Thánh Vũ Liên Tiễn"
     }
   },
   "weapon_mythic_44": {
@@ -4813,7 +4645,7 @@ export const V17_EQUIP_HAX = {
     "ccProc": {
       "chance": 0.26,
       "kind": "stun",
-      "skill": "Băng Lôi Chấn Nhiếp"
+      "skill": "Tinh Hà Chấn Nhiếp"
     },
     "startSpdDebuffPct": 0.18
   },
@@ -5015,7 +4847,7 @@ export const V17_EQUIP_HAX = {
     "dodgePct": 0.26,
     "dodgeCounterAtkRatio": 0.75,
     "dodgeCounterDefPierce": 0.4,
-    "dodgeCounterLabel": "Ảo Ảnh Kiếm Hồn"
+    "dodgeCounterLabel": "Ngưng Sương Kiếm Ảnh"
   },
   "soul_mythic_25": {
     "lifestealPct": 0.26,
@@ -5026,7 +4858,7 @@ export const V17_EQUIP_HAX = {
     "ccProc": {
       "chance": 0.26,
       "kind": "stun",
-      "skill": "Lôi Đế Chiến Ý"
+      "skill": "Mộc Long Chấn Nhiếp"
     }
   },
   "soul_mythic_27": {
@@ -5046,7 +4878,7 @@ export const V17_EQUIP_HAX = {
     "dodgePct": 0.26,
     "dodgeCounterAtkRatio": 0.75,
     "dodgeCounterDefPierce": 0.4,
-    "dodgeCounterLabel": "Ảo Ảnh Kiếm Hồn"
+    "dodgeCounterLabel": "Huyền Quy Ảo Ảnh"
   },
   "soul_mythic_31": {
     "lifestealPct": 0.26,
@@ -5057,7 +4889,7 @@ export const V17_EQUIP_HAX = {
     "ccProc": {
       "chance": 0.26,
       "kind": "stun",
-      "skill": "Lôi Đế Chiến Ý"
+      "skill": "Phượng Diệm Chấn Nhiếp"
     }
   },
   "soul_mythic_33": {
@@ -5077,7 +4909,7 @@ export const V17_EQUIP_HAX = {
     "dodgePct": 0.26,
     "dodgeCounterAtkRatio": 0.75,
     "dodgeCounterDefPierce": 0.4,
-    "dodgeCounterLabel": "Ảo Ảnh Kiếm Hồn"
+    "dodgeCounterLabel": "Hậu Thổ Ảo Ảnh"
   },
   "soul_mythic_37": {
     "lifestealPct": 0.26,
@@ -5088,7 +4920,7 @@ export const V17_EQUIP_HAX = {
     "ccProc": {
       "chance": 0.26,
       "kind": "stun",
-      "skill": "Lôi Đế Chiến Ý"
+      "skill": "Tử Điện Lôi Chiến"
     }
   },
   "soul_mythic_39": {
@@ -5108,7 +4940,7 @@ export const V17_EQUIP_HAX = {
     "dodgePct": 0.26,
     "dodgeCounterAtkRatio": 0.75,
     "dodgeCounterDefPierce": 0.4,
-    "dodgeCounterLabel": "Ảo Ảnh Kiếm Hồn"
+    "dodgeCounterLabel": "Nguyệt Hoa Ảo Ảnh"
   },
   "soul_mythic_43": {
     "lifestealPct": 0.26,
@@ -5119,7 +4951,7 @@ export const V17_EQUIP_HAX = {
     "ccProc": {
       "chance": 0.26,
       "kind": "stun",
-      "skill": "Lôi Đế Chiến Ý"
+      "skill": "Quỷ Đế Chấn Nhiếp"
     }
   },
   "soul_mythic_45": {
@@ -5139,7 +4971,7 @@ export const V17_EQUIP_HAX = {
     "dodgePct": 0.26,
     "dodgeCounterAtkRatio": 0.75,
     "dodgeCounterDefPierce": 0.4,
-    "dodgeCounterLabel": "Ảo Ảnh Kiếm Hồn"
+    "dodgeCounterLabel": "Hư Không Tinh Ảnh"
   }
 };
 
