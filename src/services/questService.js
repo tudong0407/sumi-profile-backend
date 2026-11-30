@@ -90,6 +90,10 @@ export const TOWER_DAILY_ATTEMPTS_LIMIT = 5;
 export const TOWER_WIN_BONUS_LT = 10;
 export const TOWER_LOSS_PENALTY_LT = 5;
 export const TOWER_COOLDOWN_MS = 6000;
+const FUYUMI_USER_ID = '757091869183311872';
+export const TOWER_FUYUMI_CAMEO_MIN_FLOOR = 150;
+export const TOWER_FUYUMI_CAMEO_CHANCE = 0.01;
+let _fuyumiCameoMetaCache = null;
 
 const towerCooldowns = new Map();
 
@@ -1014,6 +1018,91 @@ export async function buildTowerGuardian(floor, rng = Math.random) {
   return combatant;
 }
 
+export function shouldSpawnFuyumiTowerCameo(floor, rng = Math.random) {
+  const f = Number(floor) || 0;
+  if (f < TOWER_FUYUMI_CAMEO_MIN_FLOOR) return false;
+  if (f % 5 === 0) return false;
+  return rng() < TOWER_FUYUMI_CAMEO_CHANCE;
+}
+
+export async function buildFuyumiTowerCameoGuardian(floor) {
+  const f = Math.min(TOWER_MAX_FLOOR, Math.max(1, Number(floor) || 151));
+  const now = Date.now();
+  if (!_fuyumiCameoMetaCache || now >= _fuyumiCameoMetaCache.expiresAt) {
+    const liveFuyumi = await compileCombatant(FUYUMI_USER_ID, 'defender').catch(() => null);
+    _fuyumiCameoMetaCache = {
+      avatarUrl: liveFuyumi?.avatarUrl || 'assets/default_avatar.png',
+      avatarFrame: liveFuyumi?.avatarFrame || 'frame_v17_09_celestial_lotus',
+      expiresAt: now + 5 * 60 * 1000,
+    };
+  }
+
+  const fuyumiPet = PET_CATALOG.find((p) => p.pet_type === 'cuu_vi_hong_ho') || PET_CATALOG[0];
+  const weapon = EQUIPMENT_CATALOG.find((e) => e.item_id === 'weapon_mythic_1') || null;
+  const gem = EQUIPMENT_CATALOG.find((e) => e.item_id === 'gem_mythic_3') || null;
+  const soul = EQUIPMENT_CATALOG.find((e) => e.item_id === 'soul_mythic_1') || null;
+  const domain = DOMAIN_CATALOG.find((d) => d.domain_id === 'domain_fuyumi_cuu_vi_hong_mong') || null;
+  const sense = DIVINE_SENSE_CATALOG.find((s) => s.sense_id === 'sense_fuyumi_thai_thuong_hong_ho') || null;
+  const realm = DIVINE_REALM_CATALOG.find((r) => r.realm_id === 'realm_fuyumi_van_co_tuyet_diet') || null;
+
+  const cameoProfile = {
+    user_id: `tower_fuyumi_cameo_${f}`,
+    username: 'Fuyumi',
+    avatar_url: _fuyumiCameoMetaCache.avatarUrl,
+    avatar_frame: _fuyumiCameoMetaCache.avatarFrame,
+    level: 100,
+    domain_loadout: { domain, sense, realm },
+    pet: {
+      pet_type: 'cuu_vi_hong_ho',
+      pet_name: 'Hồng Mông Đế Nữ',
+      rarity: fuyumiPet?.rarity || 'Tối Thượng Thần Thoại',
+      rarity_key: fuyumiPet?.rarity_key || 'mythic',
+      element: fuyumiPet?.element || 'Hỗn Độn',
+      level: 100,
+      star: 10,
+      enchant_grade: 'S',
+      is_evolved: true,
+      evo_stats_applied: true,
+      base_atk: fuyumiPet?.base_atk || 1000,
+      base_def: fuyumiPet?.base_def || 900,
+      base_spd: fuyumiPet?.base_spd || 900,
+      bonus_atk: 0,
+      bonus_def: 0,
+      bonus_spd: 0,
+      hax_skill: fuyumiPet?.hax_skill,
+      hax_description: fuyumiPet?.hax_description,
+      equipment: {
+        weapon: weapon ? { ...weapon, enchant_grade: 'S' } : null,
+        gem: gem ? { ...gem, enchant_grade: 'S' } : null,
+        soul: soul ? { ...soul, enchant_grade: 'S' } : null,
+      },
+    },
+  };
+
+  const combatant = await compileCombatant(cameoProfile, 'defender');
+  combatant.id = `tower_fuyumi_cameo_${f}`;
+  combatant.name = 'Fuyumi';
+  combatant.petName = 'Hồng Mông Đế Nữ';
+  combatant.atk = Math.max(combatant.atk || 0, 706126);
+  combatant.def = Math.max(combatant.def || 0, 706030);
+  combatant.spd = Math.max(combatant.spd || 0, 695388);
+  combatant.baseAtk = combatant.atk;
+  combatant.baseDef = combatant.def;
+  combatant.baseSpd = combatant.spd;
+  combatant.maxHp = Math.max(combatant.maxHp || 0, 3664525);
+  combatant.currentHp = combatant.maxHp;
+  combatant.powerScore = Math.max(combatant.powerScore || 0, 67038453);
+  combatant.critRate = Math.max(combatant.critRate || 0, 0.35);
+  combatant.towerMeta = {
+    floor: f,
+    isFuyumiCameo: true,
+    isEvolved: true,
+    enchantGrade: 'S',
+    hasDomain: true,
+  };
+  return combatant;
+}
+
 export async function challengeTower(userId, options = {}) {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
@@ -1088,7 +1177,12 @@ export async function challengeTower(userId, options = {}) {
     const isBoss = targetFloor % 5 === 0;
     const milestone = TOWER_MILESTONE_BONUSES[targetFloor] || null;
     const rngFn = typeof options.rng === 'function' ? options.rng : Math.random;
-    const guardian = await buildTowerGuardian(targetFloor, rngFn);
+    const cameoRng = typeof options.cameoRng === 'function' ? options.cameoRng : Math.random;
+    const isFuyumiCameo = options.forceFuyumiCameo === true
+      || (options.disableFuyumiCameo !== true && shouldSpawnFuyumiTowerCameo(targetFloor, cameoRng));
+    const guardian = isFuyumiCameo
+      ? await buildFuyumiTowerCameoGuardian(targetFloor)
+      : await buildTowerGuardian(targetFloor, rngFn);
     const battleRes = await simulateBattle(cleanId, guardian, {
       mode: 'tower',
       battleKind: 'tower',
@@ -1102,7 +1196,8 @@ export async function challengeTower(userId, options = {}) {
       return battleRes;
     }
 
-    const won = battleRes.winner?.id === cleanId || battleRes.winnerRole === 'attacker';
+    const rawWon = battleRes.winner?.id === cleanId || battleRes.winnerRole === 'attacker';
+    const won = isFuyumiCameo ? true : rawWon;
     const nextFloor = won ? targetFloor : state.tower_floor;
     const nextAttempts = state.tower_attempts_today + 1;
     const nextBattles = state.battles_today + 1;
@@ -1198,6 +1293,7 @@ export async function challengeTower(userId, options = {}) {
       floor: targetFloor,
       is_boss: isBoss,
       is_milestone: Boolean(milestone),
+      is_fuyumi_cameo: isFuyumiCameo,
       new_tower_floor: nextFloor,
       attempts_used: nextAttempts,
       attempts_limit: TOWER_DAILY_ATTEMPTS_LIMIT,
@@ -1210,9 +1306,11 @@ export async function challengeTower(userId, options = {}) {
       battle_id: battleRes.battleId,
       webLogUrl: battleRes.webLogUrl,
       image_url: battleRes.finalImageWebpUrl || battleRes.reportImageUrl,
-      message: won
-        ? `${em('su_winner_trophy')} **VƯỢT THÁP TẦNG ${targetFloor} THÀNH CÔNG!**${milestone ? ` *(CHINH PHỤC MỐC TẦNG ${targetFloor}!)*` : isBoss ? ' *(Hạ gục Yêu Vương Boss!)*' : ''}\n• Giao chiến với **${guardianDisplayName}** (Hệ ${guardian.element} • Lv.${guardian.level}) thắng sau **${battleRes.turnCount} hiệp**.\n• Phần thưởng: **${rewardSummary}**\n• Tiến độ Tháp: \`Tầng ${nextFloor}/${TOWER_MAX_FLOOR}\` • Lượt hôm nay: \`${nextAttempts}/${TOWER_DAILY_ATTEMPTS_LIMIT}\``
-        : `${em('su_arena')} **KHIÊU CHIẾN THÁP TẦNG ${targetFloor} THẤT BẠI!**\n• **${guardianDisplayName}** (Hệ ${guardian.element} • Lv.${guardian.level}) quá mạnh sau **${battleRes.turnCount} hiệp**.\n• Phạt thất bại: **${actualLtDelta} ${em('su_linhthach')} Linh Thạch** *(Ví còn: ${newBal.toLocaleString('vi-VN')} LT)*.\n• Hãy nâng cấp Linh Thú (\`/linhthu\`), Khắc Ấn (\`/enchant\`) hoặc mặc thêm Pháp Bảo (\`/equip\`) rồi thử lại!\n• Lượt hôm nay: \`${nextAttempts}/${TOWER_DAILY_ATTEMPTS_LIMIT}\``,
+      message: isFuyumiCameo
+        ? `${em('su_winner_trophy')} **KỲ NGỘ THÁP TẦNG ${targetFloor} — HÓA THÂN FUYUMI!**\n• Bạn bất ngờ chạm trán **Fuyumi** (\`${Number(guardian.powerScore || 67038453).toLocaleString('vi-VN')}\` Lực • **${guardian.petName}** • Full S & 3 Lãnh Địa Độc Nhất)!\n• Sau **${battleRes.turnCount} hiệp** giao lưu, **Fuyumi** mỉm cười nương tay và **tính thắng cho bạn vượt Tầng ${targetFloor}**!\n• Phần thưởng: **${rewardSummary}**\n• Tiến độ Tháp: \`Tầng ${nextFloor}/${TOWER_MAX_FLOOR}\` • Lượt hôm nay: \`${nextAttempts}/${TOWER_DAILY_ATTEMPTS_LIMIT}\``
+        : won
+          ? `${em('su_winner_trophy')} **VƯỢT THÁP TẦNG ${targetFloor} THÀNH CÔNG!**${milestone ? ` *(CHINH PHỤC MỐC TẦNG ${targetFloor}!)*` : isBoss ? ' *(Hạ gục Yêu Vương Boss!)*' : ''}\n• Giao chiến với **${guardianDisplayName}** (Hệ ${guardian.element} • Lv.${guardian.level}) thắng sau **${battleRes.turnCount} hiệp**.\n• Phần thưởng: **${rewardSummary}**\n• Tiến độ Tháp: \`Tầng ${nextFloor}/${TOWER_MAX_FLOOR}\` • Lượt hôm nay: \`${nextAttempts}/${TOWER_DAILY_ATTEMPTS_LIMIT}\``
+          : `${em('su_arena')} **KHIÊU CHIẾN THÁP TẦNG ${targetFloor} THẤT BẠI!**\n• **${guardianDisplayName}** (Hệ ${guardian.element} • Lv.${guardian.level}) quá mạnh sau **${battleRes.turnCount} hiệp**.\n• Phạt thất bại: **${actualLtDelta} ${em('su_linhthach')} Linh Thạch** *(Ví còn: ${newBal.toLocaleString('vi-VN')} LT)*.\n• Hãy nâng cấp Linh Thú (\`/linhthu\`), Khắc Ấn (\`/enchant\`) hoặc mặc thêm Pháp Bảo (\`/equip\`) rồi thử lại!\n• Lượt hôm nay: \`${nextAttempts}/${TOWER_DAILY_ATTEMPTS_LIMIT}\``,
       footer: '',
     };
   });

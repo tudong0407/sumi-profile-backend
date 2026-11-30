@@ -243,3 +243,30 @@ test('Ver 1.9.2 /dungeon terminal result idempotency against double-click', asyn
 
   __resetDungeonTestStore(null);
 });
+
+test('Tower floor >=150 secret 1% Fuyumi 67M cameo excludes %5/%10 floors & stays omitted from /updates', async () => {
+  const {
+    shouldSpawnFuyumiTowerCameo,
+    buildFuyumiTowerCameoGuardian,
+  } = await import('../../src/services/questService.js');
+
+  assert.equal(shouldSpawnFuyumiTowerCameo(149, () => 0), false);
+  for (const f of [150, 155, 160, 165, 200, 250, 300, 500]) {
+    assert.equal(shouldSpawnFuyumiTowerCameo(f, () => 0), false, `Floor ${f} must never spawn cameo`);
+  }
+  for (const f of [151, 154, 159, 499]) {
+    assert.equal(shouldSpawnFuyumiTowerCameo(f, () => 0.005), true, `Floor ${f} should spawn at 0.5% roll`);
+    assert.equal(shouldSpawnFuyumiTowerCameo(f, () => 0.01), false, `Floor ${f} must not spawn at >= 1%`);
+  }
+
+  const g = await buildFuyumiTowerCameoGuardian(151);
+  assert.equal(g.petType, 'cuu_vi_hong_ho');
+  assert.ok(g.powerScore >= 67000000);
+  assert.equal(g.equipment.weapon.item_id, 'weapon_mythic_1');
+  assert.equal(g.equipment.gem.item_id, 'gem_mythic_3');
+  assert.equal(g.equipment.soul.item_id, 'soul_mythic_1');
+  assert.equal(g.domainLoadout.domain.domain_id, 'domain_fuyumi_cuu_vi_hong_mong');
+
+  const logJoined = JSON.stringify(V19_CHANGELOG);
+  assert.equal(logJoined.includes('Fuyumi') || logJoined.includes('67m'), false);
+});
