@@ -222,3 +222,24 @@ test('Ver 1.9.2 uiEm(ui_sparkle) fallback & /wiki glossary completeness', async 
   assert.ok(combined.includes('Xuyên Giảm ST'), 'Glossary must document Xuyên Giảm ST');
   assert.ok(combined.includes('/dungeon'), 'Glossary must document /dungeon rules');
 });
+
+test('Ver 1.9.2 /dungeon terminal result idempotency against double-click', async () => {
+  __resetDungeonTestStore({
+    users: { u1: { user_id: 'u1', linh_thach: 0 } },
+    combatPowerByUser: { u1: 120000 },
+  });
+  await startDungeonRun('u1');
+  const ret = await retreatDungeonRun('u1');
+  assert.equal(ret.status, 'retreated');
+
+  // Immediate duplicate click on door or retreat within 25s must return cached terminal result instead of "Chưa vào Bí Cảnh"
+  const dupDoor = await chooseDungeonDoor('u1', 0);
+  assert.equal(dupDoor.status, 'retreated');
+  assert.equal(dupDoor.success, true);
+
+  const dupRet = await retreatDungeonRun('u1');
+  assert.equal(dupRet.status, 'retreated');
+  assert.equal(dupRet.success, true);
+
+  __resetDungeonTestStore(null);
+});

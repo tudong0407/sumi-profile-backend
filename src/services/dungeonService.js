@@ -27,11 +27,39 @@ import { em, uiEm } from '../config/emojiHelper.js';
 
 const PUBLIC_BASE_URL = 'https://sumi-profile-backend.onrender.com';
 const PLAYER_PROFILE_CACHE_TTL_MS = 3 * 60 * 1000;
+const TERMINAL_RESULT_TTL_MS = 25 * 1000;
 const _playerProfileCache = new Map();
+const _inFlightDoorActions = new Map();
+const _recentTerminalRunResults = new Map();
 
 let _memStore = null;
 
+function rememberTerminalResult(uid, payload) {
+  if (!uid || !payload) return payload;
+  if (_recentTerminalRunResults.size >= 128) {
+    const firstKey = _recentTerminalRunResults.keys().next().value;
+    _recentTerminalRunResults.delete(firstKey);
+  }
+  _recentTerminalRunResults.set(String(uid), {
+    payload,
+    expiresAt: Date.now() + TERMINAL_RESULT_TTL_MS,
+  });
+  return payload;
+}
+
+function getRecentTerminalResult(uid) {
+  const entry = _recentTerminalRunResults.get(String(uid));
+  if (!entry) return null;
+  if (Date.now() >= entry.expiresAt) {
+    _recentTerminalRunResults.delete(String(uid));
+    return null;
+  }
+  return entry.payload;
+}
+
 export function __resetDungeonTestStore(seed = null) {
+  _inFlightDoorActions.clear();
+  _recentTerminalRunResults.clear();
   if (!seed) {
     _memStore = null;
     return;
@@ -545,6 +573,7 @@ export async function startDungeonRun(userId) {
   }
 
   const uid = String(userId);
+  _recentTerminalRunResults.delete(uid);
   const { cp, stats } = await getPlayerCombatProfile(uid);
   const maxLtCap = computeDungeonLtCap(cp);
   const maxHp = Math.max(2000, Number(stats.hp || 10000));
@@ -612,8 +641,32 @@ async function saveRun(run) {
 }
 
 export async function chooseDungeonDoor(userId, doorIdx = 0) {
+  const uid = String(userId || '');
+  if (_inFlightDoorActions.has(uid)) {
+    return _inFlightDoorActions.get(uid);
+  }
+  const task = (async () => {
+    const res = await executeChooseDungeonDoor(userId, doorIdx);
+    if (res && (res.status === 'cleared' || res.status === 'defeated')) {
+      rememberTerminalResult(uid, res);
+    }
+    return res;
+  })();
+  _inFlightDoorActions.set(uid, task);
+  try {
+    return await task;
+  } finally {
+    if (_inFlightDoorActions.get(uid) === task) {
+      _inFlightDoorActions.delete(uid);
+    }
+  }
+}
+
+async function executeChooseDungeonDoor(userId, doorIdx = 0) {
   const { active: run } = await getRunsTodayAndActive(userId);
   if (!run) {
+    const recent = getRecentTerminalResult(userId);
+    if (recent) return recent;
     return {
       success: false,
       status: 'ended',
@@ -872,6 +925,8 @@ export async function chooseDungeonDoor(userId, doorIdx = 0) {
 export async function retreatDungeonRun(userId) {
   const { active: run } = await getRunsTodayAndActive(userId);
   if (!run) {
+    const recent = getRecentTerminalResult(userId);
+    if (recent) return recent;
     return {
       success: false,
       status: 'ended',
@@ -899,7 +954,7 @@ export async function retreatDungeonRun(userId) {
     `• **Linh Thạch nhận:** \`+${Number(run.bag_lt || 0).toLocaleString('vi-VN')}\` LT\n` +
     `• **Vật phẩm nhận:** ${items.length ? items.map((id) => em(id)).join(' ') : 'Không có'}`;
 
-  return {
+  return rememberTerminalResult(userId, {
     success: true,
     status: 'retreated',
     ui_state: 'ended',
@@ -911,5 +966,5 @@ export async function retreatDungeonRun(userId) {
     image_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
     web_log_url: '',
     has_web_log: 'false',
-  };
+  });
 }
