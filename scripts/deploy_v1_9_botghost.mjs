@@ -743,50 +743,29 @@ function buildUseCommand() {
   });
   gb.option('so_luong', 'string', 'Số lượng muốn dùng (mặc định 1)', { required: false, x: 420, y: 160 });
 
-  const ackMsg = embedMsg(gb, 'use_ack', {
-    title: '🎒 Đang xử lý vật phẩm...',
-    description: 'Vui lòng chờ giây lát...',
-    color: '#f59e0b',
-    action_id: 'use_ack',
-  }, { x: 0, y: 90 });
-
-  const { condId: useCond, yes: useYes, no: useNo } = gb.cmp('use_has_item', '{option_vat_pham}', '', 'not_equal_to', {}, { x: 0, y: 200 });
-  gb.chain([root, ackMsg, useCond]);
-
   const itemApi = apiAction(gb, 'use_item_api', 'use_res', 'POST', `${BACKEND_BASE}/api/use/item`, JSON.stringify({
     userId: '{user_id}', itemId: '{option_vat_pham}', category: '{option_nhom}', quantity: '{option_so_luong}',
-  }), { x: -240, y: 340 });
-  const { condId: hasImgCond, yes: hasImgYes, no: hasImgNo } = gb.cmp('use_item_has_img', '{use_res.response.has_image}', 'true', 'equal_to', {}, { x: -240, y: 540 });
+  }), { x: 0, y: 140 });
+  const { condId: hasImgCond, yes: hasImgYes, no: hasImgNo } = gb.cmp('use_item_has_img', '{use_res.response.has_image}', 'true', 'equal_to', {}, { x: 0, y: 360 });
   const itemMsgImg = embedMsg(gb, 'use_item_msg_img', {
     title: '{use_res.response.title}',
     description: '{use_res.response.description}',
     imageUrl: '{use_res.response.image_url}',
     color: '#f59e0b',
-    editId: 'use_ack',
-  }, { x: -420, y: 700 });
+    target: { reply: true },
+  }, { x: -200, y: 560 });
   const itemMsg = embedMsg(gb, 'use_item_msg', {
     title: '{use_res.response.title}',
     description: '{use_res.response.description}',
     color: '#f59e0b',
-    editId: 'use_ack',
-  }, { x: -80, y: 700 });
-  gb.chain([useYes, itemApi]);
-  const noAckUi = attachUpdateAckBranch(gb, 'use_i', itemApi, 'use_res', { x: -240, y: 440 });
+    target: { reply: true },
+  }, { x: 200, y: 560 });
+
+  gb.link(root, itemApi);
+  const noAckUi = attachUpdateAckBranch(gb, 'use_i', itemApi, 'use_res', { x: 0, y: 240 });
   gb.link(noAckUi, hasImgCond);
   gb.link(hasImgYes, itemMsgImg);
   gb.link(hasImgNo, itemMsg);
-
-  const hubApi = apiAction(gb, 'use_hub_api', 'use_hub', 'GET', `${BACKEND_BASE}/api/use/hub/{user_id}`, '', { x: 240, y: 340 });
-  const hubMsg = embedMsg(gb, 'use_hub_msg', {
-    title: '{use_hub.response.title}',
-    description: '{use_hub.response.description}',
-    imageUrl: '{use_hub.response.image_url}',
-    color: '#f59e0b',
-    editId: 'use_ack',
-  }, { x: 240, y: 540 });
-  gb.chain([useNo, hubApi]);
-  const noAckUh = attachUpdateAckBranch(gb, 'use_h', hubApi, 'use_hub', { x: 240, y: 440 });
-  gb.link(noAckUh, hubMsg);
 
   return { name: 'use', kind: 'slash', groupId: PROFILE_GROUP_ID, enabled: true, elements: gb.elements() };
 }
