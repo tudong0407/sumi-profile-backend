@@ -70,7 +70,7 @@ function pickByRng(arr, rng) {
   return arr[Math.floor(rng() * arr.length)];
 }
 
-function buildFullBotLoadout(seed, tier = 'even', sideTag = 'A') {
+function buildFullBotLoadout(seed, opts = {}, sideTag = 'A') {
   const rng = seededRand(seed);
   const petsPublic = PET_CATALOG.filter((p) => !p.is_exclusive_fuyumi);
   const pickPetPool = (rarities) => {
@@ -86,28 +86,12 @@ function buildFullBotLoadout(seed, tier = 'even', sideTag = 'A') {
     return pool.length ? pool : list.filter((d) => !d.is_exclusive_fuyumi);
   };
 
-  let level = 78 + Math.floor(rng() * 8);
-  let star = 6 + Math.floor(rng() * 3);
-  let grade = rng() < 0.4 ? 'A' : 'B';
-  let petRarities = ['mythic', 'epic'];
-  let eqRarities = ['mythic', 'epic'];
-  let domRarities = ['mythic', 'epic'];
-
-  if (tier === 'strong') {
-    level = 92 + Math.floor(rng() * 7);
-    star = 9;
-    grade = 'S';
-    petRarities = ['mythic'];
-    eqRarities = ['mythic'];
-    domRarities = ['mythic'];
-  } else if (tier === 'weak') {
-    level = 65 + Math.floor(rng() * 8);
-    star = 5;
-    grade = 'C';
-    petRarities = ['epic', 'rare'];
-    eqRarities = ['epic', 'rare'];
-    domRarities = ['epic', 'rare'];
-  }
+  const level = Number.isFinite(opts.level) ? opts.level : (80 + Math.floor(rng() * 6));
+  const star = Number.isFinite(opts.star) ? opts.star : (7 + Math.floor(rng() * 2));
+  const grade = opts.grade || (rng() < 0.5 ? 'A' : 'B');
+  const petRarities = opts.rarities || ['mythic'];
+  const eqRarities = opts.rarities || ['mythic'];
+  const domRarities = opts.rarities || ['mythic'];
 
   const pet = pickByRng(pickPetPool(petRarities), rng);
   const weapon = { ...pickByRng(pickEquipPool('weapon', eqRarities), rng), enchant_grade: grade };
@@ -174,26 +158,42 @@ function buildFullBotLoadout(seed, tier = 'even', sideTag = 'A') {
 
 export function computeBetMatchup(epoch) {
   const rng = seededRand(epoch * 7919 + 131);
-  const isMismatch = rng() < 0.05;
+  const isMismatch = false;
 
-  let botA;
-  let botB;
-  let winProbA = 50;
+  const sharedLevel = 80 + Math.floor(rng() * 6);
+  const sharedStar = 7 + Math.floor(rng() * 2);
+  const sharedGrade = rng() < 0.5 ? 'A' : 'B';
+  const sharedRarities = ['mythic'];
 
-  if (isMismatch) {
-    const strongOnA = rng() < 0.5;
-    botA = buildFullBotLoadout(epoch * 101 + 1, strongOnA ? 'strong' : 'weak', 'A');
-    botB = buildFullBotLoadout(epoch * 101 + 2, strongOnA ? 'weak' : 'strong', 'B');
-    winProbA = strongOnA ? 88 : 12;
-  } else {
-    botA = buildFullBotLoadout(epoch * 101 + 1, 'even', 'A');
-    botB = buildFullBotLoadout(epoch * 101 + 2, 'even', 'B');
-    if (botB.profile.pet.pet_type === botA.profile.pet.pet_type) {
-      botB = buildFullBotLoadout(epoch * 101 + 3, 'even', 'B');
-    }
-    const diff = (botA.basePower - botB.basePower) / 6000;
-    winProbA = Math.max(44, Math.min(56, Math.round(50 + diff)));
+  const botA = buildFullBotLoadout(epoch * 101 + 1, {
+    level: sharedLevel,
+    star: sharedStar,
+    grade: sharedGrade,
+    rarities: sharedRarities,
+  }, 'A');
+
+  let bSeedOffset = 2;
+  let botB = buildFullBotLoadout(epoch * 101 + bSeedOffset, {
+    level: sharedLevel + (rng() < 0.35 ? 1 : 0),
+    star: sharedStar,
+    grade: sharedGrade,
+    rarities: sharedRarities,
+  }, 'B');
+  while (
+    bSeedOffset < 12 &&
+    (botB.profile.pet.pet_type === botA.profile.pet.pet_type || botB.domainName === botA.domainName)
+  ) {
+    bSeedOffset += 1;
+    botB = buildFullBotLoadout(epoch * 101 + bSeedOffset, {
+      level: sharedLevel + (rng() < 0.35 ? 1 : 0),
+      star: sharedStar,
+      grade: sharedGrade,
+      rarities: sharedRarities,
+    }, 'B');
   }
+
+  const diff = (botA.basePower - botB.basePower) / 6000;
+  const winProbA = Math.max(44, Math.min(56, Math.round(50 + diff)));
 
   const winnerSide = rng() * 100 < winProbA ? 'A' : 'B';
   const rounds = 4 + Math.floor(rng() * 5);
@@ -201,7 +201,7 @@ export function computeBetMatchup(epoch) {
   return {
     epoch,
     isMismatch,
-    modeLabel: isMismatch ? 'Kèo Lệch Cảnh Giới (5%)' : 'Kèo Cân Tài Cân Sức (95%)',
+    modeLabel: '100% Cân Sức',
     botA,
     botB,
     winProbA,

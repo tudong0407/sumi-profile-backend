@@ -330,4 +330,14 @@ test('Ver 1.9.4 /bet Modals, 1.0x card render & spoiler-free Pre-Battle Web HAX 
   assert.equal(/user_inventory['"]\)\.insert\(\{[^}]*\bcategory\s*:/.test(betSrc), false, 'betService.js must use item_category, never category');
   assert.equal(/user_inventory['"]\)\.insert\(\{[^}]*\bcategory\s*:/.test(dungeonSrc), false, 'dungeonService.js must use item_category, never category');
   assert.ok(petBondSrc.includes("'pet_bond_card'"), 'petBondService.js fetchUserAndActivePet must query pet_bond_card');
+
+  const { computeBetMatchup } = await import('../../src/services/betService.js');
+  for (let ep = 1000; ep < 1050; ep += 1) {
+    const m = computeBetMatchup(ep);
+    assert.equal(m.isMismatch, false, `epoch ${ep} must not be mismatch`);
+    assert.equal(m.modeLabel, '100% Cân Sức');
+    assert.equal(m.botA.star, m.botB.star);
+    assert.equal(m.botA.grade, m.botB.grade);
+    assert.ok(Math.abs(m.botA.level - m.botB.level) <= 1);
+  }
 });
