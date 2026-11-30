@@ -19,6 +19,7 @@ import {
   DIVINE_REALM_CATALOG,
 } from '../data/catalog.js';
 import { simulateBattle } from './battleEngine/battleService.js';
+import { getElementalAdvantage } from './battleEngine/elementalMatrix.js';
 import { renderBattleCard } from '../canvas/battleRenderer.js';
 import { em, uiEm } from '../config/emojiHelper.js';
 import { invalidateInventoryCache } from './inventoryService.js';
@@ -26,6 +27,7 @@ import { invalidateInventoryCache } from './inventoryService.js';
 export const BET_LOCK_SECONDS = BET_RESULT_COOLDOWN_SECONDS;
 const PUBLIC_BASE_URL = 'https://sumi-profile-backend.onrender.com';
 const _betBattleCache = new Map();
+const _betMatchupCache = new Map();
 const _betCardBufferCache = new Map();
 
 let _memStore = null;
@@ -49,12 +51,16 @@ function nowMs() {
 }
 
 function seededRand(seed) {
-  let x = (Number(seed) ^ 0x9e3779b9) >>> 0;
+  let h = (Math.imul(Number(seed) ^ 0x9e3779b9, 0x85ebca6b) >>> 0);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35) >>> 0;
+  h ^= h >>> 16;
+  let a = (h || 1) >>> 0;
   return () => {
-    x ^= x << 13;
-    x ^= x >>> 17;
-    x ^= x << 5;
-    return (x >>> 0) / 4294967296;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
 
@@ -68,41 +74,58 @@ export function getBetEpochInfo(ts = nowMs()) {
   return { epoch, startMs, endMs, remainingSec, bettingRemainingSec, cooldownRemainingSec };
 }
 
-function pickByRng(arr, rng) {
+function pickByRng(arr, rng, excludeSet = null) {
   if (!Array.isArray(arr) || arr.length === 0) return null;
-  return arr[Math.floor(rng() * arr.length)];
+  const filtered = excludeSet && excludeSet.size > 0 ? arr.filter((x) => !excludeSet.has(x)) : arr;
+  const pool = filtered.length > 0 ? filtered : arr;
+  return pool[Math.floor(rng() * pool.length)];
 }
 
 function buildFullBotLoadout(seed, opts = {}, sideTag = 'A') {
   const rng = seededRand(seed);
+  const isUniqueTier = Boolean(opts.isUniqueTier);
+  const exclude = opts.exclude || {};
+
   const petsPublic = PET_CATALOG.filter((p) => !p.is_exclusive_fuyumi);
-  const pickPetPool = (rarities) => {
-    const pool = petsPublic.filter((p) => rarities.includes(p.rarity_key));
-    return pool.length ? pool : petsPublic;
-  };
-  const pickEquipPool = (slot, rarities) => {
-    const pool = EQUIPMENT_CATALOG.filter((e) => e.item_type === slot && rarities.includes(e.rarity_key));
-    return pool.length ? pool : EQUIPMENT_CATALOG.filter((e) => e.item_type === slot);
-  };
-  const pickDomPool = (list, rarities) => {
-    const pool = list.filter((d) => !d.is_exclusive_fuyumi && rarities.includes(d.rarity_key));
-    return pool.length ? pool : list.filter((d) => !d.is_exclusive_fuyumi);
+  const petTierPool = petsPublic.filter((p) => (isUniqueTier ? Boolean(p.is_unique) : (p.rarity_key === 'mythic' && !p.is_unique)));
+  const petPool = petTierPool.length ? petTierPool : petsPublic;
+
+  const pickEquip = (slot, exId) => {
+    const base = EQUIPMENT_CATALOG.filter((e) => e.item_type === slot && !e.is_exclusive_fuyumi);
+    const tierPool = base.filter((e) => (isUniqueTier ? Boolean(e.is_unique) : (e.rarity_key === 'mythic' && !e.is_unique)));
+    const pool = tierPool.length ? tierPool : base;
+    const filtered = exId ? pool.filter((e) => e.item_id !== exId) : pool;
+    return pickByRng(filtered.length ? filtered : pool, rng);
   };
 
-  const level = Number.isFinite(opts.level) ? opts.level : (80 + Math.floor(rng() * 6));
+  const pickDom = (list, idKey, exId) => {
+    const base = list.filter((d) => !d.is_exclusive_fuyumi);
+    const tierPool = base.filter((d) => (isUniqueTier ? Boolean(d.is_unique) : (d.rarity_key === 'mythic' && !d.is_unique)));
+    const pool = tierPool.length ? tierPool : base;
+    const filtered = exId ? pool.filter((d) => d[idKey] !== exId) : pool;
+    return pickByRng(filtered.length ? filtered : pool, rng);
+  };
+
+  const level = Number.isFinite(opts.level) ? opts.level : (82 + Math.floor(rng() * 7));
   const star = Number.isFinite(opts.star) ? opts.star : (7 + Math.floor(rng() * 2));
-  const grade = opts.grade || (rng() < 0.5 ? 'A' : 'B');
-  const petRarities = opts.rarities || ['mythic'];
-  const eqRarities = opts.rarities || ['mythic'];
-  const domRarities = opts.rarities || ['mythic'];
+  const grade = opts.grade || (rng() < 0.5 ? 'A' : 'S');
 
-  const pet = pickByRng(pickPetPool(petRarities), rng);
-  const weapon = { ...pickByRng(pickEquipPool('weapon', eqRarities), rng), enchant_grade: grade };
-  const gem = { ...pickByRng(pickEquipPool('gem', eqRarities), rng), enchant_grade: grade };
-  const soul = { ...pickByRng(pickEquipPool('soul', eqRarities), rng), enchant_grade: grade };
-  const domain = pickByRng(pickDomPool(DOMAIN_CATALOG, domRarities), rng);
-  const sense = pickByRng(pickDomPool(DIVINE_SENSE_CATALOG, domRarities), rng);
-  const realm = pickByRng(pickDomPool(DIVINE_REALM_CATALOG, domRarities), rng);
+  let pet = null;
+  if (opts.forcedPetType) {
+    pet = petsPublic.find((p) => p.pet_type === opts.forcedPetType) || null;
+  }
+  if (!pet) {
+    const exPets = exclude.petType ? new Set([exclude.petType]) : null;
+    const filteredPets = exPets ? petPool.filter((p) => !exPets.has(p.pet_type)) : petPool;
+    pet = pickByRng(filteredPets.length ? filteredPets : petPool, rng);
+  }
+
+  const weapon = { ...pickEquip('weapon', exclude.weaponId), enchant_grade: grade };
+  const gem = { ...pickEquip('gem', exclude.gemId), enchant_grade: grade };
+  const soul = { ...pickEquip('soul', exclude.soulId), enchant_grade: grade };
+  const domain = pickDom(DOMAIN_CATALOG, 'domain_id', exclude.domainId);
+  const sense = pickDom(DIVINE_SENSE_CATALOG, 'sense_id', exclude.senseId);
+  const realm = pickDom(DIVINE_REALM_CATALOG, 'realm_id', exclude.realmId);
 
   const realmLabel = level >= 90 ? 'Đại Thừa Vô Cực' : (level >= 80 ? 'Hóa Thần Hậu Kỳ' : (level >= 70 ? 'Hóa Thần Sơ Kỳ' : 'Nguyên Anh Chân Quân'));
   const icon = em(pet.pet_type, em('su_pet_paw'));
@@ -139,16 +162,35 @@ function buildFullBotLoadout(seed, opts = {}, sideTag = 'A') {
     domain_loadout: { domain, sense, realm },
   };
 
+  const gradeMult = grade === 'S' ? 1.35 : (grade === 'A' ? 1.2 : 1.0);
+  const scaleMult = (1 + level * 0.055) * (1 + star * 0.14);
+  const eqSum = (k) => [weapon, gem, soul].reduce((s, e) => s + Number(e?.[k] || 0), 0);
+  const estAtk = Math.round(Number(pet.base_atk || 150) * scaleMult + eqSum('bonus_atk') * gradeMult);
+  const estDef = Math.round(Number(pet.base_def || 120) * scaleMult + eqSum('bonus_def') * gradeMult);
+  const estSpd = Math.round(Number(pet.base_spd || 110) * scaleMult + eqSum('bonus_spd') * gradeMult);
+  const estHp = Math.round(estDef * 18 + eqSum('bonus_hp') * gradeMult + 12000);
+  const domainEnergy = Number(domain?.base_energy || 0) + Number(sense?.bonus_energy || 0);
+
   return {
     id: profile.user_id,
     name,
+    petType: pet.pet_type,
+    isUniqueTier,
     realm: realmLabel,
     element: pet.element,
     level,
     star,
     grade,
-    basePower: Math.round((pet.base_power || 3000) * (1 + level * 0.055) * (1 + star * 0.14)),
+    basePower: Math.round((pet.base_power || 3000) * scaleMult + eqSum('bonus_atk') + eqSum('bonus_def') + eqSum('bonus_spd')),
+    estStats: { hp: estHp, atk: estAtk, def: estDef, spd: estSpd },
+    domainEnergy,
     icon,
+    weaponId: weapon?.item_id || '',
+    gemId: gem?.item_id || '',
+    soulId: soul?.item_id || '',
+    domainId: domain?.domain_id || '',
+    senseId: sense?.sense_id || '',
+    realmId: realm?.realm_id || '',
     weaponName: weapon?.item_name?.replace(/[«»]/g, '').trim() || 'Không có',
     gemName: gem?.item_name?.replace(/[«»]/g, '').trim() || 'Không có',
     soulName: soul?.item_name?.replace(/[«»]/g, '').trim() || 'Không có',
@@ -159,50 +201,87 @@ function buildFullBotLoadout(seed, opts = {}, sideTag = 'A') {
   };
 }
 
+function scoreBetTension(botA, botB) {
+  const cA = botA.estStats || {};
+  const cB = botB.estStats || {};
+  const relDiff = (a, b) => Math.abs(Number(a || 1) - Number(b || 1)) / Math.max(1, Number(a || 1), Number(b || 1));
+
+  const hpDiff = relDiff(cA.hp, cB.hp);
+  const atkDiff = relDiff(cA.atk, cB.atk);
+  const defDiff = relDiff(cA.def, cB.def);
+  const spdDiff = relDiff(cA.spd, cB.spd);
+  const pwrDiff = relDiff(botA.basePower, botB.basePower);
+  const domDiff = Math.abs((botA.domainEnergy || 0) - (botB.domainEnergy || 0));
+
+  const advAB = getElementalAdvantage(botA.element, botB.element);
+  const advBA = getElementalAdvantage(botB.element, botA.element);
+  const elBias = Math.abs((advAB?.atkBonusPct || 0) - (advBA?.atkBonusPct || 0))
+    + Math.abs((advAB?.armorPiercePct || 0) - (advBA?.armorPiercePct || 0));
+
+  // Phạt nặng nếu một bên vừa khắc hệ vừa trội Linh Mạch hoặc HP/ATK
+  const domDir = (botA.domainEnergy || 0) - (botB.domainEnergy || 0);
+  const elDir = (advAB?.atkBonusPct || 0) - (advBA?.atkBonusPct || 0);
+  const oneSidedPenalty = (domDir * elDir > 0) ? 1.5 : 0;
+
+  return hpDiff * 4.5 + atkDiff * 3.5 + defDiff * 2.0 + spdDiff * 2.5 + pwrDiff * 4.0 + domDiff * 0.28 + elBias * 0.03 + oneSidedPenalty;
+}
+
 export function computeBetMatchup(epoch) {
-  const rng = seededRand(epoch * 7919 + 131);
+  const ep = Number(epoch);
+  if (_betMatchupCache.has(ep)) return _betMatchupCache.get(ep);
+
+  const rng = seededRand(ep * 1000003 + 7919);
   const isMismatch = false;
 
-  const sharedLevel = 80 + Math.floor(rng() * 6);
+  const isUniqueTier = rng() < 0.40;
+  const sharedLevel = 82 + Math.floor(rng() * 7);
   const sharedStar = 7 + Math.floor(rng() * 2);
-  const sharedGrade = rng() < 0.5 ? 'A' : 'B';
-  const sharedRarities = ['mythic'];
+  const sharedGrade = rng() < 0.5 ? 'A' : 'S';
+  const allowMirrorPet = rng() < 0.025; // Hiếm (~2.5%) mới trùng Pet
 
-  const botA = buildFullBotLoadout(epoch * 101 + 1, {
+  const botA = buildFullBotLoadout(ep * 2654435761 + 17, {
+    isUniqueTier,
     level: sharedLevel,
     star: sharedStar,
     grade: sharedGrade,
-    rarities: sharedRarities,
   }, 'A');
 
-  let bSeedOffset = 2;
-  let botB = buildFullBotLoadout(epoch * 101 + bSeedOffset, {
-    level: sharedLevel + (rng() < 0.35 ? 1 : 0),
-    star: sharedStar,
-    grade: sharedGrade,
-    rarities: sharedRarities,
-  }, 'B');
-  while (
-    bSeedOffset < 12 &&
-    (botB.profile.pet.pet_type === botA.profile.pet.pet_type || botB.domainName === botA.domainName)
-  ) {
-    bSeedOffset += 1;
-    botB = buildFullBotLoadout(epoch * 101 + bSeedOffset, {
-      level: sharedLevel + (rng() < 0.35 ? 1 : 0),
+  const excludeForB = {
+    petType: allowMirrorPet ? null : botA.petType,
+    weaponId: botA.weaponId,
+    gemId: botA.gemId,
+    soulId: botA.soulId,
+    domainId: botA.domainId,
+    senseId: botA.senseId,
+    realmId: botA.realmId,
+  };
+
+  let bestB = null;
+  let bestScore = Infinity;
+  for (let i = 0; i < 12; i += 1) {
+    const candB = buildFullBotLoadout(ep * 2654435761 + 97 + i * 104729, {
+      isUniqueTier,
+      level: sharedLevel,
       star: sharedStar,
       grade: sharedGrade,
-      rarities: sharedRarities,
+      forcedPetType: allowMirrorPet ? botA.petType : null,
+      exclude: excludeForB,
     }, 'B');
+    const score = scoreBetTension(botA, candB);
+    if (score < bestScore) {
+      bestScore = score;
+      bestB = candB;
+    }
   }
 
+  const botB = bestB;
   const diff = (botA.basePower - botB.basePower) / 6000;
-  const winProbA = Math.max(44, Math.min(56, Math.round(50 + diff)));
-
+  const winProbA = Math.max(46, Math.min(54, Math.round(50 + diff)));
   const winnerSide = rng() * 100 < winProbA ? 'A' : 'B';
-  const rounds = 4 + Math.floor(rng() * 5);
+  const rounds = 5 + Math.floor(rng() * 6);
 
-  return {
-    epoch,
+  const out = {
+    epoch: ep,
     isMismatch,
     modeLabel: '100% Cân Sức',
     botA,
@@ -213,6 +292,13 @@ export function computeBetMatchup(epoch) {
     winnerBot: winnerSide === 'A' ? botA : botB,
     rounds,
   };
+
+  if (_betMatchupCache.size >= 64) {
+    const firstKey = _betMatchupCache.keys().next().value;
+    _betMatchupCache.delete(firstKey);
+  }
+  _betMatchupCache.set(ep, out);
+  return out;
 }
 
 export async function resolveBetBattle(epoch) {

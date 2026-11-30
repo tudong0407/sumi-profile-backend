@@ -338,12 +338,22 @@ test('Ver 1.9.4 /bet Modals, 1.0x card render & spoiler-free Pre-Battle Web HAX 
   assert.ok(petBondSrc.includes("'pet_bond_card'"), 'petBondService.js fetchUserAndActivePet must query pet_bond_card');
 
   const { computeBetMatchup } = await import('../../src/services/betService.js');
-  for (let ep = 1000; ep < 1050; ep += 1) {
+  let mirrorPets = 0;
+  let dupEquips = 0;
+  let dupDoms = 0;
+  for (let ep = 1000; ep < 1100; ep += 1) {
     const m = computeBetMatchup(ep);
     assert.equal(m.isMismatch, false, `epoch ${ep} must not be mismatch`);
     assert.equal(m.modeLabel, '100% Cân Sức');
+    assert.equal(m.botA.level, m.botB.level);
     assert.equal(m.botA.star, m.botB.star);
     assert.equal(m.botA.grade, m.botB.grade);
-    assert.ok(Math.abs(m.botA.level - m.botB.level) <= 1);
+    assert.equal(m.botA.isUniqueTier, m.botB.isUniqueTier);
+    if (m.botA.petType === m.botB.petType) mirrorPets += 1;
+    if (m.botA.weaponId === m.botB.weaponId || m.botA.gemId === m.botB.gemId || m.botA.soulId === m.botB.soulId) dupEquips += 1;
+    if (m.botA.domainId === m.botB.domainId || m.botA.senseId === m.botB.senseId || m.botA.realmId === m.botB.realmId) dupDoms += 1;
   }
+  assert.ok(mirrorPets <= 8, `mirrorPets across 100 epochs must be rare (got ${mirrorPets})`);
+  assert.equal(dupEquips, 0, 'equipment must never duplicate between A & B');
+  assert.equal(dupDoms, 0, 'domain/sense/realm must never duplicate between A & B');
 });
