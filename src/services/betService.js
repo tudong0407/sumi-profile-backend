@@ -18,11 +18,13 @@ import {
   DIVINE_REALM_CATALOG,
 } from '../data/catalog.js';
 import { simulateBattle } from './battleEngine/battleService.js';
+import { renderBattleCard } from '../canvas/battleRenderer.js';
 import { em, uiEm } from '../config/emojiHelper.js';
 
 export const BET_LOCK_SECONDS = 15;
 const PUBLIC_BASE_URL = 'https://sumi-profile-backend.onrender.com';
 const _betBattleCache = new Map();
+const _betCardBufferCache = new Map();
 
 let _memStore = null;
 
@@ -241,6 +243,36 @@ export async function resolveBetBattle(epoch) {
   return resolved;
 }
 
+export async function getBetCardBuffer(epoch, isPreview, format = 'webp') {
+  const ep = Number(epoch);
+  const fmt = format === 'png' ? 'png' : 'webp';
+  const cacheKey = `${ep}:${isPreview ? 'preview' : 'final'}:${fmt}`;
+  if (_betCardBufferCache.has(cacheKey)) return _betCardBufferCache.get(cacheKey);
+  const resolved = await resolveBetBattle(ep);
+  const frameOpt = isPreview
+    ? {
+      isFinal: false,
+      currentTurn: 0,
+      attackerHp: resolved.battleResult.initialHp.attacker,
+      defenderHp: resolved.battleResult.initialHp.defender,
+      statusText: 'CHUẨN BỊ ĐẤU',
+      turnHeadline: 'ĐANG MỞ CƯỢC',
+      turnLabel: 'Soi trang bị & chọn cửa A hoặc B',
+    }
+    : null;
+  const buf = await renderBattleCard(resolved.battleResult, {
+    format: fmt,
+    scale: 1.5,
+    frame: frameOpt,
+  });
+  if (_betCardBufferCache.size >= 16) {
+    const firstKey = _betCardBufferCache.keys().next().value;
+    _betCardBufferCache.delete(firstKey);
+  }
+  _betCardBufferCache.set(cacheKey, buf);
+  return buf;
+}
+
 function getTodayKey() {
   return new Date(nowMs() + 7 * 3600 * 1000).toISOString().slice(0, 10);
 }
@@ -300,23 +332,56 @@ async function updateUserRow(userId, patch) {
   }
   const { error } = await supabase.from('users').update(patch).eq('user_id', uid);
   if (error) throw error;
-  return getUserRow(uid);
+  return { user_id: uid, ...patch };
 }
 
-async function settlePastWagers(userId) {
-  const { epoch: currentEpoch } = getBetEpochInfo();
-  const uid = String(userId);
+async function fetchUserAndWagers(uid, currentEpoch) {
   const wk = getIsoWeekKey();
+  if (_memStore) {
+    const user = await getUserRow(uid);
+    const pending = _memStore.wagers.filter((w) => w.user_id === uid && w.status === 'open' && w.round_id < currentEpoch);
+    const currentWager = _memStore.wagers.find((w) => w.user_id === uid && w.round_id === currentEpoch) || null;
+    return { user, pending, currentWager };
+  }
+  const [{ data: uData, error: uErr }, { data: wRows }] = await Promise.all([
+    supabase
+      .from('users')
+      .select('user_id, linh_thach, bet_chips, bet_win_streak, bet_weekly_profit, bet_weekly_key')
+      .eq('user_id', uid)
+      .maybeSingle(),
+    supabase
+      .from('bet_wagers')
+      .select('id, round_id, side, amount, status')
+      .eq('user_id', uid)
+      .or(`status.eq.open,round_id.eq.${currentEpoch}`)
+      .order('round_id', { ascending: true }),
+  ]);
+  if (uErr) throw uErr;
+  const user = uData
+    ? { ...uData }
+    : { user_id: uid, linh_thach: 0, bet_chips: 0, bet_win_streak: 0, bet_weekly_profit: 0, bet_weekly_key: wk };
+  if (user.bet_weekly_key !== wk) {
+    user.bet_weekly_profit = 0;
+    user.bet_weekly_key = wk;
+    if (uData) {
+      supabase.from('users').update({ bet_weekly_profit: 0, bet_weekly_key: wk }).eq('user_id', uid).then(() => {}).catch(() => {});
+    }
+  }
+  const allRows = wRows || [];
+  const pending = allRows.filter((w) => w.status === 'open' && Number(w.round_id) < currentEpoch);
+  const currentWager = allRows.find((w) => Number(w.round_id) === currentEpoch) || null;
+  return { user, pending, currentWager };
+}
+
+async function settlePreloadedWagers(uid, user, pending) {
+  if (!pending || pending.length === 0) return { user, settledLogs: [] };
+  const wk = getIsoWeekKey();
+  let chips = Number(user.bet_chips || 0);
+  let streak = Number(user.bet_win_streak || 0);
+  let weeklyProfit = Number(user.bet_weekly_profit || 0);
+  const settledLogs = [];
 
   if (_memStore) {
-    const pending = _memStore.wagers.filter((w) => w.user_id === uid && w.status === 'open' && w.round_id < currentEpoch);
-    if (pending.length === 0) return [];
-    const user = await getUserRow(uid);
-    let chips = Number(user.bet_chips || 0);
-    let streak = Number(user.bet_win_streak || 0);
-    let weeklyProfit = Number(user.bet_weekly_profit || 0);
-    const settledLogs = [];
-
     for (const w of pending) {
       const match = computeBetMatchup(w.round_id);
       const won = w.side === match.winnerSide;
@@ -335,25 +400,11 @@ async function settlePastWagers(userId) {
       w.payout = payout;
       settledLogs.push({ epoch: w.round_id, side: w.side, winnerSide: match.winnerSide, amount: w.amount, won, payout });
     }
-    await updateUserRow(uid, { bet_chips: chips, bet_win_streak: streak, bet_weekly_profit: weeklyProfit, bet_weekly_key: wk });
-    return settledLogs;
+    const nextUser = await updateUserRow(uid, { bet_chips: chips, bet_win_streak: streak, bet_weekly_profit: weeklyProfit, bet_weekly_key: wk });
+    return { user: nextUser, settledLogs };
   }
 
-  const { data: pending, error } = await supabase
-    .from('bet_wagers')
-    .select('id, round_id, side, amount, status')
-    .eq('user_id', uid)
-    .eq('status', 'open')
-    .lt('round_id', currentEpoch)
-    .order('round_id', { ascending: true });
-  if (error || !pending || pending.length === 0) return [];
-
-  const user = await getUserRow(uid);
-  let chips = Number(user.bet_chips || 0);
-  let streak = Number(user.bet_win_streak || 0);
-  let weeklyProfit = Number(user.bet_weekly_profit || 0);
-  const settledLogs = [];
-
+  const updateTasks = [];
   for (const w of pending) {
     const resolved = await resolveBetBattle(w.round_id);
     const won = w.side === resolved.winnerSide;
@@ -368,14 +419,21 @@ async function settlePastWagers(userId) {
       streak = 0;
       weeklyProfit -= w.amount;
     }
-    await supabase
-      .from('bet_wagers')
-      .update({ status: won ? 'won' : 'lost', payout })
-      .eq('id', w.id);
+    updateTasks.push(
+      supabase.from('bet_wagers').update({ status: won ? 'won' : 'lost', payout }).eq('id', w.id),
+    );
     settledLogs.push({ epoch: w.round_id, side: w.side, winnerSide: resolved.winnerSide, amount: w.amount, won, payout });
   }
+  const nextPatch = { bet_chips: chips, bet_win_streak: streak, bet_weekly_profit: weeklyProfit, bet_weekly_key: wk };
+  await Promise.all([...updateTasks, supabase.from('users').update(nextPatch).eq('user_id', uid)]);
+  return { user: { ...user, ...nextPatch }, settledLogs };
+}
 
-  await updateUserRow(uid, { bet_chips: chips, bet_win_streak: streak, bet_weekly_profit: weeklyProfit, bet_weekly_key: wk });
+async function settlePastWagers(userId) {
+  const { epoch: currentEpoch } = getBetEpochInfo();
+  const uid = String(userId);
+  const { user, pending } = await fetchUserAndWagers(uid, currentEpoch);
+  const { settledLogs } = await settlePreloadedWagers(uid, user, pending);
   return settledLogs;
 }
 
@@ -388,26 +446,32 @@ function formatBotLoadoutText(side, bot) {
   );
 }
 
-export async function getBetHub(userId, actionNote = '') {
-  const settledLogs = await settlePastWagers(userId);
-  const user = await getUserRow(userId);
-  const { epoch, remainingSec } = getBetEpochInfo();
-  const match = computeBetMatchup(epoch);
+export async function getBetHub(userId, actionNote = '', preloaded = null) {
   const uid = String(userId);
-  const phase = remainingSec <= BET_LOCK_SECONDS ? 'fighting' : 'betting';
+  const { epoch, remainingSec } = preloaded?.epochInfo || getBetEpochInfo();
+  let user;
+  let currentWager;
+  let settledLogs;
 
-  let currentWager = null;
-  if (_memStore) {
-    currentWager = _memStore.wagers.find((w) => w.user_id === uid && w.round_id === epoch) || null;
+  if (preloaded) {
+    user = preloaded.user;
+    currentWager = preloaded.currentWager || null;
+    settledLogs = preloaded.settledLogs || [];
   } else {
-    const { data } = await supabase
-      .from('bet_wagers')
-      .select('side, amount')
-      .eq('user_id', uid)
-      .eq('round_id', epoch)
-      .maybeSingle();
-    currentWager = data || null;
+    const fetched = await fetchUserAndWagers(uid, epoch);
+    currentWager = fetched.currentWager;
+    if (fetched.pending.length > 0) {
+      const settled = await settlePreloadedWagers(uid, fetched.user, fetched.pending);
+      user = settled.user;
+      settledLogs = settled.settledLogs;
+    } else {
+      user = fetched.user;
+      settledLogs = [];
+    }
   }
+
+  const match = computeBetMatchup(epoch);
+  const phase = remainingSec <= BET_LOCK_SECONDS ? 'fighting' : 'betting';
 
   const mm = String(Math.floor(remainingSec / 60)).padStart(2, '0');
   const ss = String(remainingSec % 60).padStart(2, '0');
@@ -486,13 +550,22 @@ function betErrorPayload(title, description) {
 }
 
 export async function convertBetChips(userId, direction, rawAmount) {
-  await settlePastWagers(userId);
   const amount = Math.floor(Number(rawAmount || 0));
   if (!Number.isFinite(amount) || amount <= 0) {
     return betErrorPayload('Số lượng không hợp lệ', 'Vui lòng nhập số lượng dương (> 0).');
   }
 
-  const user = await getUserRow(userId);
+  const uid = String(userId);
+  const epochInfo = getBetEpochInfo();
+  const fetched = await fetchUserAndWagers(uid, epochInfo.epoch);
+  let user = fetched.user;
+  let settledLogs = [];
+  if (fetched.pending.length > 0) {
+    const settled = await settlePreloadedWagers(uid, user, fetched.pending);
+    user = settled.user;
+    settledLogs = settled.settledLogs;
+  }
+
   const lt = Number(user.linh_thach || 0);
   const chips = Number(user.bet_chips || 0);
   const chipEm = em('bet_chip', em('su_coin'));
@@ -503,9 +576,10 @@ export async function convertBetChips(userId, direction, rawAmount) {
     }
     const nextLt = lt - amount;
     const nextChips = chips + amount;
-    await updateUserRow(userId, { linh_thach: nextLt, bet_chips: nextChips });
+    await updateUserRow(uid, { linh_thach: nextLt, bet_chips: nextChips });
+    const nextUser = { ...user, linh_thach: nextLt, bet_chips: nextChips };
     const note = `${uiEm('ui_check')} **Quy đổi thành công:** \`-${amount.toLocaleString('vi-VN')}\` LT → \`+${amount.toLocaleString('vi-VN')}\` ${chipEm} *(1:1)*.`;
-    const hub = await getBetHub(userId, note);
+    const hub = await getBetHub(uid, note, { user: nextUser, currentWager: fetched.currentWager, settledLogs, epochInfo });
     return {
       ...hub,
       success: true,
@@ -523,9 +597,10 @@ export async function convertBetChips(userId, direction, rawAmount) {
     const ltGain = Math.max(0, amount - fee);
     const nextLt = lt + ltGain;
     const nextChips = chips - amount;
-    await updateUserRow(userId, { linh_thach: nextLt, bet_chips: nextChips });
+    await updateUserRow(uid, { linh_thach: nextLt, bet_chips: nextChips });
+    const nextUser = { ...user, linh_thach: nextLt, bet_chips: nextChips };
     const note = `${uiEm('ui_check')} **Rút Chip thành công:** \`-${amount.toLocaleString('vi-VN')}\` ${chipEm} → \`+${ltGain.toLocaleString('vi-VN')}\` LT *(phí 2%: ${fee.toLocaleString('vi-VN')})*.`;
-    const hub = await getBetHub(userId, note);
+    const hub = await getBetHub(uid, note, { user: nextUser, currentWager: fetched.currentWager, settledLogs, epochInfo });
     return {
       ...hub,
       success: true,
@@ -541,7 +616,6 @@ export async function convertBetChips(userId, direction, rawAmount) {
 }
 
 export async function placeBetWager(userId, side, rawAmount) {
-  await settlePastWagers(userId);
   const normSide = String(side || '').trim().toUpperCase();
   if (normSide !== 'A' && normSide !== 'B') {
     return betErrorPayload('Cửa cược không hợp lệ', 'Chỉ được chọn Cửa `A` hoặc Cửa `B`.');
@@ -555,7 +629,8 @@ export async function placeBetWager(userId, side, rawAmount) {
     );
   }
 
-  const { epoch, remainingSec } = getBetEpochInfo();
+  const epochInfo = getBetEpochInfo();
+  const { epoch, remainingSec } = epochInfo;
   if (remainingSec <= BET_LOCK_SECONDS) {
     return betErrorPayload(
       'Đã Khóa Sổ Cược Phiên Này',
@@ -563,7 +638,15 @@ export async function placeBetWager(userId, side, rawAmount) {
     );
   }
   const uid = String(userId);
-  const user = await getUserRow(uid);
+  const fetched = await fetchUserAndWagers(uid, epoch);
+  let user = fetched.user;
+  let settledLogs = [];
+  if (fetched.pending.length > 0) {
+    const settled = await settlePreloadedWagers(uid, user, fetched.pending);
+    user = settled.user;
+    settledLogs = settled.settledLogs;
+  }
+
   const chips = Number(user.bet_chips || 0);
   const chipEm = em('bet_chip', em('su_coin'));
 
@@ -600,32 +683,23 @@ export async function placeBetWager(userId, side, rawAmount) {
     };
   }
 
-  const { data: existing } = await supabase
-    .from('bet_wagers')
-    .select('side, amount')
-    .eq('user_id', uid)
-    .eq('round_id', epoch)
-    .maybeSingle();
-
-  if (existing) {
-    return betErrorPayload('Đã đặt cược phiên này', `Mỗi phiên chỉ được cược 1 cửa (đã cược Cửa **${existing.side}** \`${existing.amount}\` Chip).`);
+  if (fetched.currentWager) {
+    return betErrorPayload('Đã đặt cược phiên này', `Mỗi phiên chỉ được cược 1 cửa (đã cược Cửa **${fetched.currentWager.side}** \`${fetched.currentWager.amount}\` Chip).`);
   }
 
   const nextChips = chips - amount;
-  const { error: insErr } = await supabase.from('bet_wagers').insert({
-    user_id: uid,
-    round_id: epoch,
-    side: normSide,
-    amount,
-    status: 'open',
-  });
+  const newWager = { user_id: uid, round_id: epoch, side: normSide, amount, status: 'open' };
+  const [{ error: insErr }] = await Promise.all([
+    supabase.from('bet_wagers').insert(newWager),
+    updateUserRow(uid, { bet_chips: nextChips }),
+  ]);
   if (insErr) throw insErr;
 
-  await updateUserRow(uid, { bet_chips: nextChips });
+  const nextUser = { ...user, bet_chips: nextChips };
   const match = computeBetMatchup(epoch);
   const chosen = normSide === 'A' ? match.botA : match.botB;
   const note = `${uiEm('ui_check')} **Đã đặt cược:** \`${amount.toLocaleString('vi-VN')}\` ${chipEm} vào **Cửa ${normSide}** (${chosen.icon} **${chosen.name}**).`;
-  const hub = await getBetHub(uid, note);
+  const hub = await getBetHub(uid, note, { user: nextUser, currentWager: { side: normSide, amount }, settledLogs, epochInfo });
   return {
     ...hub,
     success: true,

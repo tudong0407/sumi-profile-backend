@@ -210,19 +210,23 @@ class V19GraphBuilder extends GraphBuilder {
       throw new Error(`V2 message "${id}" exceeds 40 components (${v2Components.length})`);
     }
 
+    const isEdit = Boolean(editId);
+    const resolvedActionId = isEdit ? editId : undefined;
+    const resolvedEditId = !isEdit && action_id ? action_id : undefined;
+
     const msgData = {
       type: 'advanced_message',
       useComponentsV2: true,
       ephemeral: Boolean(ephemeral),
-      target: editId ? { editId } : target,
+      target: isEdit ? { editId } : target,
       messageType: 'basic',
       message: { content: '', embeds: [] },
       components: [],
       componentsV2Data: { version: 2, components: v2Components },
       reactions: '',
     };
-    if (editId) msgData.editId = editId;
-    if (action_id) msgData.action_id = action_id;
+    if (resolvedEditId) msgData.editId = resolvedEditId;
+    if (resolvedActionId) msgData.action_id = resolvedActionId;
 
     this.act(id, 'advanced_message', msgData, { x, y });
     return { msgId: id, children: createdChildren };
@@ -270,13 +274,16 @@ function embedMsg(gb, id, {
   action_id = '',
   editId = '',
 } = {}, pos = { x: 0, y: 0 }) {
+  const isEdit = Boolean(editId);
+  const resolvedActionId = isEdit ? editId : undefined;
+  const resolvedEditId = !isEdit && action_id ? action_id : undefined;
   return gb.act(id, 'advanced_message', {
     messageType: 'basic',
     useComponentsV2: false,
     ephemeral,
-    ...(action_id ? { action_id } : {}),
-    ...(editId ? { editId } : {}),
-    target: editId ? { editId } : target,
+    ...(resolvedActionId ? { action_id: resolvedActionId } : {}),
+    ...(resolvedEditId ? { editId: resolvedEditId } : {}),
+    target: isEdit ? { editId } : target,
     message: {
       content: '',
       embeds: [{
@@ -387,13 +394,13 @@ function buildBetCommand() {
   gb.link(noAckH, hubMsg.msgId);
 
   const actSpecs = [
-    { id: 'bet_btn_conv500', method: 'POST', url: '/api/bet/convert', body: { userId: '{user_id}', direction: 'lt_to_chip', amount: 500 }, eph: false },
-    { id: 'bet_btn_conv2k', method: 'POST', url: '/api/bet/convert', body: { userId: '{user_id}', direction: 'lt_to_chip', amount: 2000 }, eph: false },
-    { id: 'bet_btn_cash500', method: 'POST', url: '/api/bet/convert', body: { userId: '{user_id}', direction: 'chip_to_lt', amount: 500 }, eph: false },
-    { id: 'bet_btn_a500', method: 'POST', url: '/api/bet/wager', body: { userId: '{user_id}', side: 'A', amount: 500 }, eph: false },
-    { id: 'bet_btn_b500', method: 'POST', url: '/api/bet/wager', body: { userId: '{user_id}', side: 'B', amount: 500 }, eph: false },
-    { id: 'bet_btn_ref', method: 'GET', url: '/api/bet/hub/{user_id}', eph: false },
-    { id: 'bet_btn_hist', method: 'GET', url: '/api/bet/history/{user_id}', eph: true },
+    { id: 'bet_btn_conv500', method: 'POST', url: '/api/bet/convert', body: { userId: '{user_id}', direction: 'lt_to_chip', amount: 500 }, eph: false, showImg: false },
+    { id: 'bet_btn_conv2k', method: 'POST', url: '/api/bet/convert', body: { userId: '{user_id}', direction: 'lt_to_chip', amount: 2000 }, eph: false, showImg: false },
+    { id: 'bet_btn_cash500', method: 'POST', url: '/api/bet/convert', body: { userId: '{user_id}', direction: 'chip_to_lt', amount: 500 }, eph: false, showImg: false },
+    { id: 'bet_btn_a500', method: 'POST', url: '/api/bet/wager', body: { userId: '{user_id}', side: 'A', amount: 500 }, eph: false, showImg: false },
+    { id: 'bet_btn_b500', method: 'POST', url: '/api/bet/wager', body: { userId: '{user_id}', side: 'B', amount: 500 }, eph: false, showImg: false },
+    { id: 'bet_btn_ref', method: 'GET', url: '/api/bet/hub/{user_id}', eph: false, showImg: true },
+    { id: 'bet_btn_hist', method: 'GET', url: '/api/bet/history/{user_id}', eph: true, showImg: false },
   ];
 
   actSpecs.forEach((bs, i) => {
@@ -414,7 +421,7 @@ function buildBetCommand() {
         topText: `{${varName}.response.top_text}`,
         thumbnailUrl: `{${varName}.response.thumbnail_url}`,
         bodyText: `{${varName}.response.body_text}`,
-        imageUrl: `{${varName}.response.image_url}`,
+        ...(bs.showImg ? { imageUrl: `{${varName}.response.image_url}` } : {}),
         actionRows: [[
           { kind: 'button', label: 'Xem Trận Gần Nhất (Web)', style: 'LINK', URL: `{${varName}.response.web_log_url}`, emoji_id: uidId('su_realm_star', 'su_sparkle') },
         ]],
@@ -536,13 +543,23 @@ function buildDungeonCommand() {
   }, { x: 750, y: 520 });
   gb.link(bEnded, endedStaticMsg.msgId);
 
-  // 2. Floor 1..11 Sequential Hops (1 unique API `dg_s{k}` + Select Menu Cửa 1/2/3 + Rút Lui)
+  // 2. Floor 1..11 Sequential Hops (1 unique API `dg_s{k}` + 1-click Cửa 1/2/3 buttons + Rút Lui)
   const MAX_HOPS = 11;
-  const doorOptions = (k) => ([
-    { label: 'Cửa 1 — Tiến vào cánh cửa thứ nhất', value: '0', description: 'Chọn Cửa 1 theo manh mối Tầng', emoji_id: uidId('dungeon_chest_buff', 'su_sparkle') },
-    { label: 'Cửa 2 — Tiến vào cánh cửa thứ hai', value: '1', description: 'Chọn Cửa 2 theo manh mối Tầng', emoji_id: uidId('dungeon_miniboss_sigil', 'su_sparkle') },
-    { label: 'Cửa 3 — Tiến vào cánh cửa thứ ba', value: '2', description: 'Chọn Cửa 3 theo manh mối Tầng', emoji_id: uidId('dungeon_portal', 'su_sparkle') },
+  const doorActionRow = (prefix) => ([
+    { kind: 'button', nodeId: `${prefix}_d0`, label: 'Cửa 1', style: 'PRIMARY', emoji_id: uidId('dungeon_chest_buff', 'su_sparkle'), showReplies: 'hide', who_can_press: 'user' },
+    { kind: 'button', nodeId: `${prefix}_d1`, label: 'Cửa 2', style: 'PRIMARY', emoji_id: uidId('dungeon_miniboss_sigil', 'su_sparkle'), showReplies: 'hide', who_can_press: 'user' },
+    { kind: 'button', nodeId: `${prefix}_d2`, label: 'Cửa 3', style: 'PRIMARY', emoji_id: uidId('dungeon_portal', 'su_sparkle'), showReplies: 'hide', who_can_press: 'user' },
+    { kind: 'button', nodeId: `${prefix}_ret`, label: 'Rút Lui (Giữ 100%)', style: 'DANGER', emoji_id: uidId('su_shield', 'su_sparkle'), showReplies: 'hide', who_can_press: 'user' },
   ]);
+  const wireDoorButtons = (prefix, targetApiId, baseX, baseY) => {
+    for (let idx = 0; idx < 3; idx++) {
+      const setId = `${prefix}_set_${idx}`;
+      gb.act(setId, 'set_unique_variable', { reference: 'dg_door_pick', value: String(idx), success_handles: false }, { x: baseX + (idx - 1) * 160, y: baseY });
+      gb.link(`${prefix}_d${idx}`, setId);
+      gb.link(setId, targetApiId);
+    }
+    gb.link(`${prefix}_ret`, retApi);
+  };
 
   // Hop 0 from initial 'doors' (reads dg_hub) & from 'start' (reads dg_start), both converge onto dg_s0
   const initDoorsMsg = gb.v2CardMessage('dg_init_doors_msg', {
@@ -551,14 +568,10 @@ function buildDungeonCommand() {
     thumbnailUrl: '{dg_hub.response.thumbnail_url}',
     bodyText: '{dg_hub.response.body_text}',
     imageUrl: '{dg_hub.response.image_url}',
-    actionRows: [
-      [{ kind: 'select', nodeId: 'dg_sel_init', placeholder: 'Chọn 1 trong 3 Cửa để tiến bước...', customVariableName: 'dg_pick_0', basic_options: doorOptions('init'), showReplies: 'hide', who_can_press: 'user' }],
-      [{ kind: 'button', nodeId: 'dg_ret_init', label: 'Rút Lui (Giữ 100%)', style: 'DANGER', emoji_id: uidId('su_shield', 'su_sparkle'), showReplies: 'hide', who_can_press: 'user' }],
-    ],
+    actionRows: [doorActionRow('dg_init')],
     action_id: 'dg_main_msg_id',
   }, { x: 0, y: 520 });
   gb.link(bDoors, initDoorsMsg.msgId);
-  gb.link('dg_ret_init', retApi);
 
   const startDoorsMsg = gb.v2CardMessage('dg_start_doors_msg', {
     accentColor: '#6366f1',
@@ -566,13 +579,9 @@ function buildDungeonCommand() {
     thumbnailUrl: '{dg_start.response.thumbnail_url}',
     bodyText: '{dg_start.response.body_text}',
     imageUrl: '{dg_start.response.image_url}',
-    actionRows: [
-      [{ kind: 'select', nodeId: 'dg_sel_start', placeholder: 'Chọn 1 trong 3 Cửa để tiến bước...', customVariableName: 'dg_pick_0', basic_options: doorOptions('start'), showReplies: 'hide', who_can_press: 'user' }],
-      [{ kind: 'button', nodeId: 'dg_ret_start', label: 'Rút Lui (Giữ 100%)', style: 'DANGER', emoji_id: uidId('su_shield', 'su_sparkle'), showReplies: 'hide', who_can_press: 'user' }],
-    ],
+    actionRows: [doorActionRow('dg_start')],
     editId: 'dg_main_msg_id',
   }, { x: -450, y: 980 });
-  gb.link('dg_ret_start', retApi);
 
   const startBossMsg = gb.v2CardMessage('dg_start_boss_msg', {
     accentColor: '#dc2626',
@@ -608,16 +617,15 @@ function buildDungeonCommand() {
   gb.link(sEnd, startEndMsg.msgId);
 
   // Chain Hops 0..10: dg_s{k} -> dg_h{k}_cnd -> (doors: hop k+1 | boss: boss_s{k} | ended: end_s{k})
-  let prevSelIds = ['dg_sel_init', 'dg_sel_start'];
-  let prevPickVar = 'dg_pick_0';
+  let prevDoorPrefixes = ['dg_init', 'dg_start'];
 
   for (let k = 0; k < MAX_HOPS; k++) {
     const yBase = 1150 + k * 460;
     const varName = `dg_s${k}`;
     const api = apiAction(gb, `dg_s${k}_api`, varName, 'POST', `${BACKEND_BASE}/api/dungeon/door`, JSON.stringify({
-      userId: '{user_id}', doorIdx: `{${prevPickVar}}`,
+      userId: '{user_id}', doorIdx: '{dg_door_pick}',
     }), { x: 0, y: yBase });
-    prevSelIds.forEach((sid) => gb.link(sid, api));
+    prevDoorPrefixes.forEach((pfx, idx) => wireDoorButtons(pfx, api, -220 + idx * 440, yBase - 80));
 
     const cnd = gb.cond(`dg_h${k}_cnd`, 'comparison', { base_value: `{${varName}.response.ui_state}`, target: { self: true } }, { x: 0, y: yBase + 130 });
     gb.link(api, cnd);
@@ -656,23 +664,18 @@ function buildDungeonCommand() {
     gb.link(brEnd, endLogM.msgId);
 
     if (k < MAX_HOPS - 1) {
-      const nextPick = `dg_pick_${k + 1}`;
+      const nextPrefix = `dg_h${k + 1}`;
       const nextMsg = gb.v2CardMessage(`dg_hop_${k + 1}_msg`, {
         accentColor: '#6366f1',
         topText: `{${varName}.response.top_text}`,
         thumbnailUrl: `{${varName}.response.thumbnail_url}`,
         bodyText: `{${varName}.response.body_text}`,
         imageUrl: `{${varName}.response.image_url}`,
-        actionRows: [
-          [{ kind: 'select', nodeId: `dg_sel_${k + 1}`, placeholder: 'Chọn 1 trong 3 Cửa để tiến bước...', customVariableName: nextPick, basic_options: doorOptions(k + 1), showReplies: 'hide', who_can_press: 'user' }],
-          [{ kind: 'button', nodeId: `dg_ret_h${k + 1}`, label: 'Rút Lui (Giữ 100%)', style: 'DANGER', emoji_id: uidId('su_shield', 'su_sparkle'), showReplies: 'hide', who_can_press: 'user' }],
-        ],
+        actionRows: [doorActionRow(nextPrefix)],
         editId: 'dg_main_msg_id',
       }, { x: -240, y: yBase + 330 });
       gb.link(brDoors, nextMsg.msgId);
-      gb.link(`dg_ret_h${k + 1}`, retApi);
-      prevSelIds = [`dg_sel_${k + 1}`];
-      prevPickVar = nextPick;
+      prevDoorPrefixes = [nextPrefix];
     } else {
       gb.link(brDoors, bossM.msgId);
     }

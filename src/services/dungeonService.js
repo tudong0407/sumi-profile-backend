@@ -26,6 +26,8 @@ import { simulateBattle } from './battleEngine/battleService.js';
 import { em, uiEm } from '../config/emojiHelper.js';
 
 const PUBLIC_BASE_URL = 'https://sumi-profile-backend.onrender.com';
+const PLAYER_PROFILE_CACHE_TTL_MS = 3 * 60 * 1000;
+const _playerProfileCache = new Map();
 
 let _memStore = null;
 
@@ -94,6 +96,11 @@ async function getPlayerCombatProfile(userId) {
     };
     return { cp, stats };
   }
+  const now = Date.now();
+  const cached = _playerProfileCache.get(uid);
+  if (cached && now < cached.expiresAt) {
+    return cached.value;
+  }
   const compiled = await compileCombatant(uid, 'attacker').catch(() => null);
   const s = compiled?.stats || compiled || {};
   const stats = {
@@ -103,7 +110,13 @@ async function getPlayerCombatProfile(userId) {
     crit: Number(s.crit_chance || s.crit || 0.15),
   };
   const cp = Number(compiled?.power || compiled?.combat_power || Math.round(stats.hp * 0.4 + stats.atk * 6 + stats.def * 4));
-  return { cp, stats };
+  const value = { cp, stats };
+  if (_playerProfileCache.size >= 64) {
+    const firstKey = _playerProfileCache.keys().next().value;
+    _playerProfileCache.delete(firstKey);
+  }
+  _playerProfileCache.set(uid, { value, expiresAt: now + PLAYER_PROFILE_CACHE_TTL_MS });
+  return value;
 }
 
 export function simulateDungeonCombat(playerState, enemyConfig) {
@@ -157,29 +170,45 @@ async function grantDungeonRewards(userId, ltAmount, items = []) {
     return;
   }
 
-  if (lt > 0) {
-    const { data: u } = await supabase.from('users').select('linh_thach').eq('user_id', uid).maybeSingle();
-    await supabase.from('users').update({ linh_thach: Number(u?.linh_thach || 0) + lt }).eq('user_id', uid);
-  }
+  const itemCounts = new Map();
   for (const itemId of items) {
-    const { data: ex } = await supabase
-      .from('user_inventory')
-      .select('id, quantity')
-      .eq('user_id', uid)
-      .eq('item_id', itemId)
-      .maybeSingle();
+    itemCounts.set(itemId, (itemCounts.get(itemId) || 0) + 1);
+  }
+  const uniqueItems = [...itemCounts.keys()];
+
+  const [uRes, invRes, qRes] = await Promise.all([
+    lt > 0 ? supabase.from('users').select('linh_thach').eq('user_id', uid).maybeSingle() : Promise.resolve({ data: null }),
+    uniqueItems.length > 0
+      ? supabase.from('user_inventory').select('id, item_id, quantity').eq('user_id', uid).in('item_id', uniqueItems)
+      : Promise.resolve({ data: [] }),
+    supabase.from('user_quests').select('weekly_dungeon_explorer_done').eq('user_id', uid).maybeSingle(),
+  ]);
+
+  const tasks = [];
+  if (lt > 0) {
+    tasks.push(
+      supabase.from('users').update({ linh_thach: Number(uRes?.data?.linh_thach || 0) + lt }).eq('user_id', uid),
+    );
+  }
+  const existingInvMap = new Map((invRes?.data || []).map((row) => [row.item_id, row]));
+  for (const [itemId, count] of itemCounts.entries()) {
+    const ex = existingInvMap.get(itemId);
     if (ex) {
-      await supabase.from('user_inventory').update({ quantity: Number(ex.quantity || 0) + 1 }).eq('id', ex.id);
+      tasks.push(supabase.from('user_inventory').update({ quantity: Number(ex.quantity || 0) + count }).eq('id', ex.id));
     } else {
-      await supabase.from('user_inventory').insert({ user_id: uid, item_id: itemId, category: 'consumable', quantity: 1 });
+      tasks.push(supabase.from('user_inventory').insert({ user_id: uid, item_id: itemId, category: 'consumable', quantity: count }));
     }
   }
-  const { data: q } = await supabase.from('user_quests').select('weekly_dungeon_explorer_done').eq('user_id', uid).maybeSingle();
-  if (q) {
-    await supabase
-      .from('user_quests')
-      .update({ weekly_dungeon_explorer_done: Number(q.weekly_dungeon_explorer_done || 0) + 1 })
-      .eq('user_id', uid);
+  if (qRes?.data) {
+    tasks.push(
+      supabase
+        .from('user_quests')
+        .update({ weekly_dungeon_explorer_done: Number(qRes.data.weekly_dungeon_explorer_done || 0) + 1 })
+        .eq('user_id', uid),
+    );
+  }
+  if (tasks.length > 0) {
+    await Promise.all(tasks);
   }
 }
 

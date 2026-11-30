@@ -44,6 +44,7 @@ import {
   BET_LOCK_SECONDS,
   getBetEpochInfo,
   resolveBetBattle,
+  getBetCardBuffer,
   getBetHub,
   convertBetChips,
   placeBetWager,
@@ -3330,25 +3331,9 @@ app.get('/api/bet/card/:epochSpec', async (req, res) => {
     if (!Number.isFinite(ep) || ep <= 0) {
       return res.status(400).json({ success: false, message: 'Invalid bet epoch' });
     }
-    const resolved = await resolveBetBattle(ep);
     const { epoch: curEp, remainingSec } = getBetEpochInfo();
     const isPreview = ep > curEp || (ep === curEp && remainingSec > BET_LOCK_SECONDS);
-    const frameOpt = isPreview
-      ? {
-        isFinal: false,
-        currentTurn: 0,
-        attackerHp: resolved.battleResult.initialHp.attacker,
-        defenderHp: resolved.battleResult.initialHp.defender,
-        statusText: 'CHUẨN BỊ ĐẤU',
-        turnHeadline: 'ĐANG MỞ CƯỢC',
-        turnLabel: 'Soi trang bị & chọn cửa A hoặc B',
-      }
-      : null;
-    const buf = await renderBattleCard(resolved.battleResult, {
-      format: isPng ? 'png' : 'webp',
-      scale: 1.5,
-      frame: frameOpt,
-    });
+    const buf = await getBetCardBuffer(ep, isPreview, isPng ? 'png' : 'webp');
     res.setHeader('Content-Type', isPng ? 'image/png' : 'image/webp');
     res.setHeader('Content-Length', buf.length);
     res.setHeader('Cache-Control', 'no-cache');
