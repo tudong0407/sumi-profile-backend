@@ -279,5 +279,7 @@ test('Ver 1.9.3 /bet V2 ACK + ^[AB]$ + flat choices & /dungeon ?q=fast render', 
   assert.ok(deployScript.includes('bet_ack_msg'), '/bet must emit instant V2 ACK bet_ack_msg');
   assert.ok(deployScript.includes('^[AB]$'), '/bet quick condition must match ^[AB]$');
   assert.equal(/choices:\s*\[\s*\{/.test(deployScript), false, 'BotGhost option choices must be flat string arrays');
+  assert.equal(/style:\s*'LINK'/.test(deployScript), false, 'Components V2 messages must NOT include style: LINK buttons');
   assert.ok(dungeonSrc.includes('?q=fast'), '/dungeon battle card URL must use ?q=fast');
+  assert.ok(dungeonSrc.includes('scale: 0.6'), '/dungeon fast render must use scale: 0.6');
 });

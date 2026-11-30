@@ -498,16 +498,17 @@ export async function getBetHub(userId, actionNote = '', preloaded = null) {
     `• **Số dư:** \`${Number(user.linh_thach || 0).toLocaleString('vi-VN')}\` LT • \`${Number(user.bet_chips || 0).toLocaleString('vi-VN')}\` ${chipEm} *(Chuỗi thắng: ${Number(user.bet_win_streak || 0)})*\n` +
     `• **Trạng thái:** \`${mm}:${ss}\` • ${phase === 'fighting' ? '**Đang giao chiến (Khóa cược)**' : '**Đang mở cược**'} • **${match.modeLabel}**`;
 
+  const webLogUrl = phase === 'fighting'
+    ? `${PUBLIC_BASE_URL}/battle/logs/bet_${epoch}`
+    : `${PUBLIC_BASE_URL}/battle/logs/bet_${Math.max(1, epoch - 1)}`;
+
   const bodyText =
     `${actionNote ? `${actionNote}\n\n` : ''}` +
     `**Thông Số Trang Bị & Lãnh Địa 2 Cửa:**\n` +
     `${formatBotLoadoutText('A', match.botA)}\n` +
     `${formatBotLoadoutText('B', match.botB)}\n\n` +
-    `${wagerLine}${liveOutcomeNote}${settledNote}`;
-
-  const webLogUrl = phase === 'fighting'
-    ? `${PUBLIC_BASE_URL}/battle/logs/bet_${epoch}`
-    : `${PUBLIC_BASE_URL}/battle/logs/bet_${Math.max(1, epoch - 1)}`;
+    `${wagerLine}${liveOutcomeNote}${settledNote}\n` +
+    `• ${uiEm('ui_sparkle')} [Xem Trận Gần Nhất (Web)](${webLogUrl})`;
 
   const imageUrl = `${PUBLIC_BASE_URL}/api/bet/card/${epoch}.webp?p=${phase}&t=${Math.floor(nowMs() / 10000)}`;
   const thumbnailUrl = `${V19_CDN_BASE}/banner_bet_arena.webp`;

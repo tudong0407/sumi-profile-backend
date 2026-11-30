@@ -364,7 +364,6 @@ function buildBetCommand() {
     [
       { kind: 'button', nodeId: 'bet_btn_a500', label: 'Cược Cửa A (500)', style: 'PRIMARY', emoji_id: uidId('su_crossed_swords', 'su_sparkle'), showReplies: 'show', who_can_press: 'user' },
       { kind: 'button', nodeId: 'bet_btn_b500', label: 'Cược Cửa B (500)', style: 'PRIMARY', emoji_id: uidId('su_crossed_swords', 'su_sparkle'), showReplies: 'show', who_can_press: 'user' },
-      { kind: 'button', label: 'Xem Trận Gần Nhất (Web)', style: 'LINK', URL: '{bet_hub.response.web_log_url}', emoji_id: uidId('su_realm_star', 'su_sparkle') },
     ],
     [
       {
@@ -430,9 +429,6 @@ function buildBetCommand() {
         thumbnailUrl: `{${varName}.response.thumbnail_url}`,
         bodyText: `{${varName}.response.body_text}`,
         ...(bs.showImg ? { imageUrl: `{${varName}.response.image_url}` } : {}),
-        actionRows: [[
-          { kind: 'button', label: 'Xem Trận Gần Nhất (Web)', style: 'LINK', URL: `{${varName}.response.web_log_url}`, emoji_id: uidId('su_realm_star', 'su_sparkle') },
-        ]],
         ephemeral: true,
       }, { x, y: 880 });
       gb.chain([bs.id, api, msg.msgId]);
@@ -483,29 +479,15 @@ function buildDungeonCommand() {
   gb.link(retApi, retMsg.msgId);
 
   const bossFightApi = apiAction(gb, 'dg_boss_fight_api', 'dg_boss_res', 'POST', `${BACKEND_BASE}/api/dungeon/door`, JSON.stringify({ userId: '{user_id}', doorIdx: 0 }), { x: 1050, y: 400 });
-  const bossEndLogCmp = gb.cmp('dg_boss_end_has_log', '{dg_boss_res.response.has_web_log}', 'true', 'equal_to', { ignoreCase: true }, { x: 1050, y: 540 });
-  gb.link(bossFightApi, bossEndLogCmp.condId);
-  const bossEndLogMsg = gb.v2CardMessage('dg_boss_end_log_msg', {
-    accentColor: '#ef4444',
-    topText: '{dg_boss_res.response.top_text}',
-    thumbnailUrl: '{dg_boss_res.response.thumbnail_url}',
-    bodyText: '{dg_boss_res.response.body_text}',
-    imageUrl: '{dg_boss_res.response.image_url}',
-    actionRows: [[
-      { kind: 'button', label: 'Xem Diễn Biến (Web)', style: 'LINK', URL: '{dg_boss_res.response.web_log_url}', emoji_id: uidId('su_realm_star', 'su_sparkle') },
-    ]],
-    editId: 'dg_main_msg_id',
-  }, { x: 900, y: 700 });
-  const bossEndPlainMsg = gb.v2CardMessage('dg_boss_end_plain_msg', {
+  const bossEndMsg = gb.v2CardMessage('dg_boss_end_msg', {
     accentColor: '#6366f1',
     topText: '{dg_boss_res.response.top_text}',
     thumbnailUrl: '{dg_boss_res.response.thumbnail_url}',
     bodyText: '{dg_boss_res.response.body_text}',
     imageUrl: '{dg_boss_res.response.image_url}',
     editId: 'dg_main_msg_id',
-  }, { x: 1200, y: 700 });
-  gb.link(bossEndLogCmp.yes, bossEndLogMsg.msgId);
-  gb.link(bossEndLogCmp.no, bossEndPlainMsg.msgId);
+  }, { x: 1050, y: 580 });
+  gb.link(bossFightApi, bossEndMsg.msgId);
 
   // 1. Hub Screen (idle): ONLY 1 button "Tiến Vào Bí Cảnh"
   const hubMsg = gb.v2CardMessage('dg_hub_msg', {
@@ -664,9 +646,6 @@ function buildDungeonCommand() {
       thumbnailUrl: `{${varName}.response.thumbnail_url}`,
       bodyText: `{${varName}.response.body_text}`,
       imageUrl: `{${varName}.response.image_url}`,
-      actionRows: [[
-        { kind: 'button', label: 'Xem Diễn Biến (Web)', style: 'LINK', URL: `{${varName}.response.web_log_url}`, emoji_id: uidId('su_realm_star', 'su_sparkle') },
-      ]],
       editId: 'dg_main_msg_id',
     }, { x: 560, y: yBase + 330 });
     gb.link(brEnd, endLogM.msgId);

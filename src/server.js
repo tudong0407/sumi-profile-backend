@@ -1083,8 +1083,8 @@ app.get('/api/battle/report/:battleId', async (req, res) => {
     }
 
     const imgBuffer = await renderBattleCardQueued(`battle:${cleanId}:${isFast ? 'fast' : 'default'}:${isWebp ? 'webp' : 'png'}`, cached, {
-      scale: isFast ? 0.78 : 1.25,
-      webpQuality: isFast ? 68 : 75,
+      scale: isFast ? 0.6 : 1.25,
+      webpQuality: isFast ? 62 : 75,
       format: isWebp ? 'webp' : 'png',
     });
     if (isFast && isWebp && imgBuffer) {
