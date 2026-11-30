@@ -390,9 +390,13 @@ export async function getInventory(userId, options = {}) {
 
   const includeRaw = Boolean(options.includeRaw);
   const bannerText = String(options.bannerText || '').trim();
-  if (!includeRaw && !bannerText) {
+  if (!includeRaw) {
     const cached = getCachedInventory(cleanId);
-    if (cached) return cached;
+    if (cached) {
+      return bannerText
+        ? { ...cached, description: `${bannerText}\n\n${cached.description || ''}` }
+        : cached;
+    }
   }
 
   const [userRes, petsRes, itemsRes, invRes, domainsRes, luckInfo] = await Promise.all([
@@ -1105,6 +1109,14 @@ export async function equipTarget(userId, payload = {}) {
     if (emojiNormalized === 'farm_yield_starch' || normEmoji.includes('bottangsanluong')) {
       const { useFarmYieldStarch } = await import('./farmService.js');
       return { ...(await useFarmYieldStarch(cleanId)), category: 'consumable' };
+    }
+    if (emojiNormalized === 'unique_selector_card' || normEmoji.includes('thetrieuhoidocnhat')) {
+      const { openUniqueSelectorCard } = await import('./specialShopService.js');
+      return { ...(await openUniqueSelectorCard(cleanId, payload.extra_text || 'pet', payload.quantity || 1)), category: 'consumable' };
+    }
+    if (emojiNormalized === 'pet_bond_card' || normEmoji.includes('thethiencamlinhthu')) {
+      const { usePetBondCard } = await import('./petBondService.js');
+      return { ...(await usePetBondCard(cleanId, payload.quantity || 1)), category: 'consumable' };
     }
   }
 

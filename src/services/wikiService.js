@@ -92,8 +92,8 @@ const CATEGORY_ALIASES = {
 
 export const WIKI_METADATA = {
   title: 'Cẩm Nang Tu Tiên SuMi Family',
-  subtitle: 'Cẩm nang v1.8 • 10 Chuyên Mục • 150 Linh Thú (Thiện Cảm /pet • /upgrade • 40 Tiến Hóa) • 264 Pháp Bảo • 161 Lãnh Địa • Trà Đạo Quán • Linh Mạch SS–SSS+',
-  version: '1.8',
+  subtitle: 'Cẩm nang v1.9 • /bet • /dungeon 12 Tầng • /use • /autofarm • 150 Linh Thú • 264 Pháp Bảo • 161 Lãnh Địa • Linh Mạch SS–SSS+',
+  version: '1.9',
   guild: 'SuMi Family (1026096141273661450)',
   guild_id: '1026096141273661450',
   bot: 'Nhiễm Nhiễm (916469360401453067)',
@@ -135,7 +135,7 @@ export const WIKI_CATEGORIES = {
               '\u00A0\u00A0↳ `/thuongtra` *(3 điểm/ngày, pha ấm hoặc Ké Chén nhận thêm LT theo % Luck)*',
               '• **Nông Trại, Luyện Đan & Pet:**',
               '\u00A0\u00A0↳ `/farm` *(gieo/tưới `-30p`/thu hoạch)* • `/luyendan` *(6 mẻ/ngày)* • `/pet` *(6 lượt chăm sóc + Quà Đồng Hành)*',
-              '• **Chiến Đấu & Khám Phá:** `/nhiemvu` *(5 NV ngày + Tháp 500 tầng)* • `/battle` • `/party` & `/linhmach` • `/explorer`',
+              '• **Chiến Đấu & Khám Phá:** `/nhiemvu` *(7 NV ngày + 4 HĐ tuần + Tháp 500 tầng)* • `/dungeon` *(Bí Cảnh 12 tầng)* • `/battle` *(40–50 LT)* • `/party` & `/linhmach` • `/explorer`',
             ].join('\n'),
             inline: false,
           },
@@ -180,7 +180,7 @@ export const WIKI_CATEGORIES = {
       },
     ],
     fields: [],
-    content: 'Hệ thống Tu Tiên SuMi Family v1.8: Thiện Cảm /pet + AI Chat + 41 Khung Chân Thần, Thanh EXP & /upgrade 4 phương án, Shop Modal số lượng, Tiến Hóa Chân Thần (/tienhoa 2 Hồng Mông) & 40 Ultimate, Linh Mạch 4 Mỏ (SS–SSS+, trần 90%), Trà Đạo Quán (/thuongtra), Giờ Hoàng Đạo (+10% Luck), /thaplinhhuong, /daily ×2 + chuỗi Luck, Gacha 0.60%, Tháp +15% LT & Boss T10 +10% LT.',
+    content: 'Hệ thống Tu Tiên SuMi Family v1.9: Đấu Trường Cá Cược (/bet), Bí Cảnh 12 Tầng (/dungeon), /use & Thẻ Độc Nhất, /autofarm trồng nhanh & tự gieo lại, Thiện Cảm /pet + AI Chat + 41 Khung Chân Thần, /upgrade, /doiqua 1000->100 LT, /job +15%, /nhiemvu 7/4, PvP 40-50 LT & /dothach -10% rỗng / +30% Khắc Ấn.',
   },
 
   realms: {
@@ -552,7 +552,7 @@ export const WIKI_CATEGORIES = {
           {
             name: `${em('su_gacha_dice')} Gacha /roll loai:domain, Trang Bị & Chế Hồng Mông`,
             value: [
-              '• **Gacha (`/roll loai:domain`):** `50 LT/lượt` • Phàm `60.40%` • Linh `25%` • Tiên `14%` • Thần Thoại+ `0.60%` *(Pity `350` riêng)*.',
+              '• **Gacha (`/roll loai:domain`):** `90 LT/lượt` (`810/10`) • Phàm `60.40%` • Linh `25%` • Tiên `14%` • Thần Thoại+ `0.60%` *(Pity `350` riêng)*.',
               '• **Trang Bị & Xem Kho:** Dùng `/linhvuc` hoặc `/inv` Bộ `1/2/3`; bấm 3 nút **Linh Vực / Thần Thức / Thần Cảnh** bên dưới để xem thẻ chi tiết.',
               '• **Hiến Chế Hồng Mông (`/tienhoa` Tab 2):** Dùng **Linh Vực / Thần Thức / Thần Cảnh Thần Thoại thường** làm phôi chế `Hồng Mông Tiến Hóa Tinh`.',
             ].join('\n'),
@@ -680,7 +680,7 @@ export const WIKI_CATEGORIES = {
 
   economy: {
     id: 'economy',
-    title: `${em('su_linhthach')} Kinh Tế, Trà Đạo Quán, Thiện Cảm & Tháp 500 (v1.8)`,
+    title: `${em('su_linhthach')} Kinh Tế, /bet, /dungeon, Trà Đạo Quán & Tháp 500 (v1.9)`,
     icon: em('su_linhthach'),
     description: '/daily (110–160 LT + Chuỗi Luck), /thuongtra, /thaplinhhuong, Giờ Hoàng Đạo (+10% Luck), /roll (0.60%), Tháp +15% & Boss T10 (+10%).',
     image_url: '',
@@ -703,7 +703,7 @@ export const WIKI_CATEGORIES = {
             name: `${em('su_sparkle')} Tổng Luck 5 Nguồn & Gacha / Đổ Thạch / Shop Chủ Nhật`,
             value: [
               '• **5 Nguồn Luck Đồng Bộ (`/buff`):** `Bùa Linh Lộ` + `/gieoque` + `Chuỗi /daily` + **Giờ Hoàng Đạo (`11h • 17h • 21h` +10%)** + **`/thaplinhhuong`** *(`600–800 LT` → `+5..+15% Luck`)*.',
-              '• **Gacha (`/roll`):** `50 LT/lượt` (`450/10`) • **`0.60%` Thần Thoại+** *(tách cố định `0.03%` Độc Nhất)* • **Pity `350`**.',
+              '• **Gacha (`/roll`):** `80 LT/lượt` (`720/10`) • **`0.60%` Thần Thoại+** *(tách cố định `0.03%` Độc Nhất)* • **Pity `350`** *(chú ý **Tay Hắc Ám** nếu spam <3s)*.',
               '• **Đổ Thạch & Shop Đặc Biệt:** `/dothach` *(-10% tỉ lệ xịt)* • `/shop_dacbiet` Chủ Nhật *(`750 LT = 1 TT`)*.',
             ].join('\n'),
             inline: false,
@@ -715,7 +715,7 @@ export const WIKI_CATEGORIES = {
         subtitle: 'Trang 2/3 — Nhiệm Vụ (+30%), Tháp 500 Tầng & Đua Top Ngày',
         fields: [
           {
-            name: `${em('su_wiki_scroll')} 5 Nhiệm Vụ Ngày & 4 Hợp Đồng Tuần (/nhiemvu)`,
+            name: `${em('su_wiki_scroll')} 7 Nhiệm Vụ Ngày & 4 Hợp Đồng Tuần (/nhiemvu)`,
             value: [
               '• **5 Nhiệm Vụ Ngày:** Thưởng LT tăng **`+30%`**, hoàn thành `5/5` nhận thêm **`+170 LT` + quà**.',
               '• **4 Hợp Đồng Tuần:** Mốc thưởng **`450 / 550 / 500 / 700 LT`** cùng Đá Khắc Ấn & nguyên liệu hiếm.',

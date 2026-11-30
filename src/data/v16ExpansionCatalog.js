@@ -63,11 +63,11 @@ export const STONE_TIERS = [
     price: 150,
     reroll_cost: 30,
     supreme_rate: 0.0001, // 0.01%
-    empty_rate: 0.38,
-    low_rate: 0.33,
+    empty_rate: 0.28,
+    low_rate: 0.4255,
     mid_rate: 0.21,
     high_rate: 0.065,
-    epic_rate: 0.0149,
+    epic_rate: 0.0194,
     payouts: {
       low: { ltMin: 80, ltMax: 130 },
       mid: { ltMin: 160, ltMax: 220 },
@@ -84,11 +84,11 @@ export const STONE_TIERS = [
     price: 450,
     reroll_cost: 80,
     supreme_rate: 0.0002, // 0.02%
-    empty_rate: 0.34,
-    low_rate: 0.34,
+    empty_rate: 0.24,
+    low_rate: 0.4347,
     mid_rate: 0.23,
     high_rate: 0.072,
-    epic_rate: 0.0178,
+    epic_rate: 0.0231,
     payouts: {
       low: { ltMin: 230, ltMax: 360 },
       mid: { ltMin: 470, ltMax: 660 },
@@ -105,11 +105,11 @@ export const STONE_TIERS = [
     price: 1200,
     reroll_cost: 200,
     supreme_rate: 0.0004, // 0.04%
-    empty_rate: 0.32,
-    low_rate: 0.34,
+    empty_rate: 0.22,
+    low_rate: 0.4335,
     mid_rate: 0.24,
     high_rate: 0.078,
-    epic_rate: 0.0216,
+    epic_rate: 0.0281,
     payouts: {
       low: { ltMin: 650, ltMax: 960 },
       mid: { ltMin: 1280, ltMax: 1820 },
@@ -126,11 +126,11 @@ export const STONE_TIERS = [
     price: 3000,
     reroll_cost: 500,
     supreme_rate: 0.0005, // 0.05%
-    empty_rate: 0.30,
-    low_rate: 0.34,
+    empty_rate: 0.20,
+    low_rate: 0.4323,
     mid_rate: 0.25,
     high_rate: 0.084,
-    epic_rate: 0.0255,
+    epic_rate: 0.0332,
     payouts: {
       low: { ltMin: 1700, ltMax: 2400 },
       mid: { ltMin: 3200, ltMax: 4600 },

@@ -7548,6 +7548,25 @@ export function buildV17SpecialConsumables() {
       icon: em('abs_enchant_charm', em('enchant_stone_absolute')),
       description: 'Tăng +20% tỉ lệ rơi Thiên Đạo Tuyệt Ấn Thạch (5% -> 25%) cho 5 chuyến /explorer tiếp theo.',
     },
+    {
+      item_id: 'unique_selector_card',
+      name: 'Thẻ Triệu Hồi Độc Nhất',
+      category: 'consumable',
+      price: 0,
+      admin_only: true,
+      max_stack: 10,
+      icon: em('unique_selector_card', em('su_winner_trophy')),
+      description: 'Thẻ đặc quyền Admin: chọn 1 trong 7 nhóm (Pet / Vũ Khí / Bảo Ngọc / Chiến Hồn / Linh Vực / Thần Thức / Thần Cảnh) để nhận ngẫu nhiên 1 vật phẩm Độc Nhất chưa sở hữu qua /use hoặc /equip.',
+    },
+    {
+      item_id: 'pet_bond_card',
+      name: 'Thẻ Thiện Cảm Linh Thú',
+      category: 'consumable',
+      price: 0,
+      max_stack: 20,
+      icon: em('pet_bond_card', em('su_heart')),
+      description: 'Cộng trực tiếp +250đ Thiện Cảm cho Linh Thú đang xuất chiến, KHÔNG tính vào giới hạn 300đ/ngày. Sử dụng qua /use.',
+    },
   ];
 }
 

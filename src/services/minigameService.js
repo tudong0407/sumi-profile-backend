@@ -256,8 +256,8 @@ export async function playSlots(userId, rawBet, options = {}) {
       reels = shuffleArr([mainSym, mainSym, mainSym, filler], rng);
       multiplier = 2.5;
       tierLabel = 'TAM LIÊN HỢP BẢO (1:2.5)';
-    } else if (roll < 0.35) {
-      // 33.4%: Two pairs = 1:2 (Tổng winrate 35%)
+    } else if (roll < 0.45) {
+      // 43.4%: Two pairs = 1:2 (Tổng winrate 45%)
       const [symA, symB] = pickDistinctSymbols(2, rng);
       reels = shuffleArr([symA, symA, symB, symB], rng);
       multiplier = 2.0;
@@ -383,11 +383,11 @@ function formatHand(cards, hideSecond = false) {
 
 function drawBiasedCard(deck, rng, biasMode = 'normal') {
   if (deck.length === 0) return { rank: '7', suit: `${uiEm('ui_suit_spade')}`, val: 7, label: `7${uiEm('ui_suit_spade')}` };
-  if (biasMode === 'dealer_strong' && rng() < 0.08) {
+  if (biasMode === 'dealer_strong' && rng() < 0.02) {
     const idx = deck.findIndex((c) => c.val >= 9);
     if (idx !== -1) return deck.splice(idx, 1)[0];
   }
-  if (biasMode === 'player_stiff' && rng() < 0.06) {
+  if (biasMode === 'player_stiff' && rng() < 0.02) {
     const idx = deck.findIndex((c) => c.val >= 4 && c.val <= 7);
     if (idx !== -1) return deck.splice(idx, 1)[0];
   }

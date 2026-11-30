@@ -1,0 +1,162 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  LATEST_VERSION,
+  V19_CHANGELOG,
+  getUpdateAckBundle,
+} from '../../src/data/changelogs.js';
+import { getWikiData } from '../../src/services/wikiService.js';
+import {
+  SHOP_CONSUMABLE_BY_ID,
+  JOBS_CATALOG,
+  WEEKLY_CONTRACTS_CONFIG,
+} from '../../src/data/catalog.js';
+import { buildV17SpecialConsumables } from '../../src/data/v17ExpansionCatalog.js';
+import {
+  DOIQUA_EXP_UNIT,
+  DOIQUA_LINH_THACH_PER_UNIT,
+  ROLL_SINGLE_COST,
+  ROLL_TEN_COST,
+} from '../../src/services/economyService.js';
+import {
+  BATTLE_WIN_LT_MIN,
+  BATTLE_WIN_LT_MAX,
+} from '../../src/services/battleEngine/battleService.js';
+import { selectDailyQuestIds } from '../../src/services/questService.js';
+import { STONE_TIERS } from '../../src/data/v16ExpansionCatalog.js';
+import { TOTAL_DUNGEON_CLUES, generateDoorClue } from '../../src/data/v19DungeonClueBank.js';
+import {
+  __resetBetTestStore,
+  convertBetChips,
+  placeBetWager,
+  buyBetShopItem,
+  getBetHub,
+} from '../../src/services/betService.js';
+import {
+  __resetDungeonTestStore,
+  computeDungeonLtCap,
+  getDungeonHub,
+  startDungeonRun,
+  chooseDungeonDoor,
+  retreatDungeonRun,
+} from '../../src/services/dungeonService.js';
+import { PET_BOND_GIFT_CATALOG } from '../../src/data/v18PetBondCatalog.js';
+
+test('Ver 1.9 Changelog & Wiki: version 1.9, bundle 1500 LT / 200 LQ / 5 TT, and STRICTLY omit secret minigame 45%/55%', () => {
+  assert.equal(LATEST_VERSION, '1.9');
+  assert.equal(V19_CHANGELOG.version, '1.9');
+  const bundle = getUpdateAckBundle('1.9');
+  assert.equal(bundle.linh_thach, 1500);
+  assert.equal(bundle.farm_essence, 200);
+  assert.equal(bundle.red_gold_crystals, 5);
+
+  const fullChangelogText = JSON.stringify(V19_CHANGELOG);
+  assert.doesNotMatch(fullChangelogText, /45%\s*\/\s*55%|coinflip|blackjack|slots|crash/i);
+
+  const wikiText = JSON.stringify(getWikiData('kinh_te', 1));
+  assert.doesNotMatch(wikiText, /45%\s*\/\s*55%/i);
+});
+
+test('Ver 1.9 Catalog & Economy constants: tickets 80/90, roll 80/90, doiqua 100, battle 40-50, dothach, jobs +15%, 7 daily / 4 weekly', () => {
+  assert.equal(SHOP_CONSUMABLE_BY_ID.gacha_ticket_equip.price, 80);
+  assert.equal(SHOP_CONSUMABLE_BY_ID.gacha_ticket_pet.price, 80);
+  assert.equal(SHOP_CONSUMABLE_BY_ID.gacha_ticket_domain.price, 90);
+  const specialById = Object.fromEntries(buildV17SpecialConsumables().map((c) => [c.item_id, c]));
+  assert.equal(specialById.unique_selector_card.admin_only, true);
+  assert.equal(specialById.pet_bond_card.item_id, 'pet_bond_card');
+  assert.equal(PET_BOND_GIFT_CATALOG.pet_bond_card.points, 250);
+  assert.equal(PET_BOND_GIFT_CATALOG.pet_bond_card.capped, false);
+
+  assert.equal(DOIQUA_EXP_UNIT, 1000);
+  assert.equal(DOIQUA_LINH_THACH_PER_UNIT, 100);
+  assert.equal(ROLL_SINGLE_COST, 80);
+  assert.equal(ROLL_TEN_COST, 720);
+  assert.equal(BATTLE_WIN_LT_MIN, 40);
+  assert.equal(BATTLE_WIN_LT_MAX, 50);
+
+  for (const job of JOBS_CATALOG) {
+    assert.equal(job.ltMin % 10, 0);
+    assert.equal(job.ltMax % 10, 0);
+  }
+  assert.ok(WEEKLY_CONTRACTS_CONFIG.dungeon_explorer);
+  assert.equal(selectDailyQuestIds('757091869183311872', '2026-11-30').length, 7);
+
+  // Stone cutting empty_rate -10pp (0.28, 0.24, 0.22, 0.20)
+  assert.deepEqual(
+    STONE_TIERS.map((t) => t.empty_rate),
+    [0.28, 0.24, 0.22, 0.20]
+  );
+});
+
+test('Ver 1.9 /bet flow: convert, wager, shop -10% & pet_bond_card 1/day cap', async () => {
+  __resetBetTestStore({
+    users: {
+      u1: { user_id: 'u1', linh_thach: 10000, bet_chips: 0, bet_win_streak: 0, bet_weekly_profit: 0 },
+    },
+    nowMs: 1796000000000,
+  });
+
+  const hub0 = await getBetHub('u1');
+  assert.equal(hub0.success, true);
+
+  const conv1 = await convertBetChips('u1', 'lt_to_chip', 5000);
+  assert.equal(conv1.success, true);
+  assert.equal(conv1.linh_thach, 5000);
+  assert.equal(conv1.bet_chips, 5000);
+
+  const wager = await placeBetWager('u1', 'A', 500);
+  assert.equal(wager.success, true);
+  assert.equal(wager.bet_chips, 4500);
+
+  const dupWager = await placeBetWager('u1', 'B', 100);
+  assert.equal(dupWager.success, false);
+
+  const buyCard = await buyBetShopItem('u1', 'pet_bond_card', 1);
+  assert.equal(buyCard.success, true);
+  assert.equal(buyCard.bet_chips, 1000);
+
+  const buyCardAgain = await buyBetShopItem('u1', 'pet_bond_card', 1);
+  assert.equal(buyCardAgain.success, false);
+
+  const cashout = await convertBetChips('u1', 'chip_to_lt', 1000);
+  assert.equal(cashout.success, true);
+  assert.equal(cashout.fee, 20);
+  assert.equal(cashout.ltGain, 980);
+
+  __resetBetTestStore(null);
+});
+
+test('Ver 1.9 /dungeon flow: >2800 clues, CP scaling 1k-4k, doors, retreat 100%', async () => {
+  assert.ok(TOTAL_DUNGEON_CLUES >= 2800, `Expected >= 2800 clues, got ${TOTAL_DUNGEON_CLUES}`);
+  assert.equal(computeDungeonLtCap(0), 1000);
+  assert.equal(computeDungeonLtCap(200000), 4000);
+
+  const clue = generateDoorClue('chest_buff');
+  assert.ok(typeof clue.text === 'string' && clue.text.length > 10);
+
+  __resetDungeonTestStore({
+    users: { u1: { user_id: 'u1', linh_thach: 0 } },
+    combatPowerByUser: { u1: 200000 },
+  });
+
+  const hub = await getDungeonHub('u1');
+  assert.equal(hub.success, true);
+  assert.equal(hub.status, 'idle');
+
+  const started = await startDungeonRun('u1');
+  assert.equal(started.success, true);
+  assert.equal(started.floor, 1);
+  assert.equal(started.doors.length, 3);
+
+  const step1 = await chooseDungeonDoor('u1', 0);
+  assert.equal(step1.success, true);
+
+  if (step1.status === 'active') {
+    const ret = await retreatDungeonRun('u1');
+    assert.equal(ret.success, true);
+    assert.equal(ret.status, 'retreated');
+  }
+
+  __resetDungeonTestStore(null);
+});

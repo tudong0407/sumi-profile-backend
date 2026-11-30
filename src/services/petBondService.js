@@ -917,6 +917,10 @@ export async function giftToPet(userId, rawGiftItemId, rawQuantity = 1, opts = {
  * - 'tower_vein': +3/trận, trần 15/ngày
  * - 'explorer': +10..25 khi sống sót nhận quà
  */
+export async function usePetBondCard(userId, rawQuantity = 1, opts = {}) {
+  return giftToPet(userId, 'pet_bond_card', rawQuantity, opts);
+}
+
 export async function grantCombatBondPoints(userId, sourceType = 'battle', rawAmount = 2, opts = {}) {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId) return { gainedPoints: 0, frameUnlocked: null };

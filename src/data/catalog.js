@@ -363,9 +363,9 @@ export const SHOP_EQUIPMENT = EQUIPMENT_CATALOG
  * Vật phẩm tiêu hao / nâng cấp bán thẳng trong /shop
  */
 export const SHOP_CONSUMABLES = [
-  { item_id: 'gacha_ticket_equip', name: 'Vé Rèn Pháp Bảo', category: 'consumable', price: 50, icon: em('gacha_ticket_equip'), description: 'Dùng thay 50 Linh Thạch khi quay Gacha Pháp Bảo (/roll).' },
-  { item_id: 'gacha_ticket_pet', name: 'Vé Triệu Hồi Linh Thú', category: 'consumable', price: 50, icon: em('gacha_ticket_pet'), description: 'Dùng thay 50 Linh Thạch khi quay Gacha Linh Thú (/roll).' },
-  { item_id: 'gacha_ticket_domain', name: 'Vé Khai Mở Linh Vực', category: 'consumable', price: 60, icon: em('gacha_ticket_domain', em('su_gacha_dice')), description: 'Dùng thay 60 Linh Thạch khi quay Gacha Linh Vực • Thần Thức • Thần Cảnh (/roll loai:domain).' },
+  { item_id: 'gacha_ticket_equip', name: 'Vé Rèn Pháp Bảo', category: 'consumable', price: 80, icon: em('gacha_ticket_equip'), description: 'Dùng thay 80 Linh Thạch khi quay Gacha Pháp Bảo (/roll).' },
+  { item_id: 'gacha_ticket_pet', name: 'Vé Triệu Hồi Linh Thú', category: 'consumable', price: 80, icon: em('gacha_ticket_pet'), description: 'Dùng thay 80 Linh Thạch khi quay Gacha Linh Thú (/roll).' },
+  { item_id: 'gacha_ticket_domain', name: 'Vé Khai Mở Linh Vực', category: 'consumable', price: 90, icon: em('gacha_ticket_domain', em('su_gacha_dice')), description: 'Dùng thay 90 Linh Thạch khi quay Gacha Linh Vực • Thần Thức • Thần Cảnh (/roll loai:domain).' },
   { item_id: 'pet_star_stone', name: 'Tinh Thạch Nâng Sao', category: 'consumable', price: 100, icon: em('pet_star_stone'), description: 'Nguyên liệu đột phá cấp Sao (1 -> 10 Sao) cho Linh Thú (/linhthu).' },
   { item_id: 'tower_reset_card', name: 'Thẻ Reset Lượt Đi Tháp', category: 'consumable', price: 200, daily_limit: 5, max_stack: 15, icon: em('tower_reset_card'), description: 'Hồi ngay 5/5 lượt khiêu chiến Tháp Thí Luyện trong ngày (/nhiemvu hanh_dong:reset). Giới hạn mua 5/ngày, tối đa 15 thẻ trong túi.' },
   { item_id: 'enchant_stone', name: 'Đá Khắc Ấn', category: 'consumable', price: 150, daily_limit: 5, max_stack: 99, icon: em('enchant_stone'), description: 'Đá Khắc Ấn dùng để cường hóa Phẩm Chất D→C→B→A→S cho Linh Thú & Pháp Bảo (/enchant). Giới hạn mua 5/ngày trong Shop; săn thêm tại Boss Tháp mỗi 5 tầng.' },
@@ -851,8 +851,8 @@ export const JOBS_CATALOG = [
     job_id: 'quet_san',
     name: 'Quét Dọn Sân Tiên Điện',
     icon: `${uiEm('ui_refresh')}`,
-    ltMin: 55,
-    ltMax: 80,
+    ltMin: 60,
+    ltMax: 90,
     exp: 30,
     summary: 'Nhẹ nhàng, sạch sẽ, không bỏ sót góc khuất.',
     stories: [
@@ -864,8 +864,8 @@ export const JOBS_CATALOG = [
     job_id: 'rua_bat',
     name: 'Rửa Bát Yến Tiệc',
     icon: `${em('su_sprout')}`,
-    ltMin: 60,
-    ltMax: 80,
+    ltMin: 70,
+    ltMax: 90,
     exp: 30,
     summary: 'Phụ bếp Tiên Điện dọn dẹp sau đại tiệc.',
     stories: [
@@ -877,8 +877,8 @@ export const JOBS_CATALOG = [
     job_id: 'tuoi_cay',
     name: 'Tưới Cây Thảo Dược',
     icon: `${em('su_sprout')}`,
-    ltMin: 65,
-    ltMax: 90,
+    ltMin: 70,
+    ltMax: 100,
     exp: 35,
     summary: 'Chăm sóc vườn Linh Dược quý của Tiểu thư Fuyumi.',
     stories: [
@@ -890,8 +890,8 @@ export const JOBS_CATALOG = [
     job_id: 'giao_trasua',
     name: 'Giao Trà Sữa SuMi',
     icon: `${em('su_el_thuy')}`,
-    ltMin: 70,
-    ltMax: 95,
+    ltMin: 80,
+    ltMax: 110,
     exp: 40,
     summary: 'Shipper tốc độ cao khắp các sảnh SuMi.',
     stories: [
@@ -903,8 +903,8 @@ export const JOBS_CATALOG = [
     job_id: 'cau_ca',
     name: 'Câu Cá Linh Trì',
     icon: `${em('su_sprout')}`,
-    ltMin: 75,
-    ltMax: 105,
+    ltMin: 90,
+    ltMax: 120,
     exp: 45,
     summary: 'Thả cần bên hồ Nguyệt Ảnh săn Cá Chép Vàng.',
     stories: [
@@ -916,8 +916,8 @@ export const JOBS_CATALOG = [
     job_id: 'tuan_tra',
     name: 'Tuần Tra Đêm Sơn Môn',
     icon: `${em('daily_shop_emblem')}`,
-    ltMin: 85,
-    ltMax: 120,
+    ltMin: 100,
+    ltMax: 140,
     exp: 50,
     summary: 'Canh giữ kết giới Sơn Môn suốt đêm thanh vắng.',
     stories: [
@@ -933,7 +933,8 @@ export const WEEKLY_CONTRACTS_CONFIG = {
   jobs: { target: 15, rewardLt: 450, rewardStones: 2, label: 'Hoàn thành 15 ca Làm Việc (/job)' },
   wins: { target: 25, rewardLt: 550, rewardStones: 3, label: 'Thắng 25 trận Battle / Tháp' },
   exp: { target: 10000, rewardLt: 500, rewardStones: 2, label: 'Tích lũy 10.000 EXP trong tuần' },
-  bonus: { rewardLt: 700, rewardStones: 5, label: 'Thưởng Hoàn Tất 3/3 Hợp Đồng Tuần' },
+  dungeon_explorer: { target: 6, rewardLt: 650, rewardStones: 3, label: 'Hoàn thành 6 lượt Bí Cảnh (/dungeon) hoặc Thám Hiểm (/explorer)' },
+  bonus: { rewardLt: 900, rewardStones: 6, label: 'Thưởng Hoàn Tất 4/4 Hợp Đồng Tuần' },
 };
 
 // =========================================================================

@@ -216,9 +216,92 @@ export function computeDailyLongStreakLtPct(streak = 0) {
   return Math.min(DAILY_STREAK_LT_MAX_PCT, Math.floor(s / DAILY_STREAK_LT_STEP_DAYS) * DAILY_STREAK_LT_STEP_PCT);
 }
 export const DOIQUA_EXP_UNIT = 1000;
-export const DOIQUA_LINH_THACH_PER_UNIT = 10;
-export const ROLL_SINGLE_COST = 50;
-export const ROLL_TEN_COST = 450;
+export const DOIQUA_LINH_THACH_PER_UNIT = 100;
+export const ROLL_SINGLE_COST = 80;
+export const ROLL_TEN_COST = 720;
+
+const rollSpamTracker = new Map();
+const darkHandEscrow = new Map();
+
+export function __resetRollSpamTracker() {
+  rollSpamTracker.clear();
+  darkHandEscrow.clear();
+}
+
+async function revokeDarkHandRollLoot(entry) {
+  if (!supabase || !entry) return;
+  const uid = entry.userId;
+  const deductLt = Number(entry.autoSellLinhThach || 0) + Number(entry.refundLinhThach || 0);
+  if (deductLt > 0) {
+    const { data: u } = await supabase.from('users').select('linh_thach').eq('user_id', uid).maybeSingle();
+    if (u) {
+      await supabase.from('users').update({ linh_thach: Math.max(0, Number(u.linh_thach || 0) - deductLt) }).eq('user_id', uid);
+    }
+  }
+  if (Number(entry.bonusStarStones || 0) > 0) {
+    const { data: st } = await supabase.from('user_inventory').select('id, quantity').eq('user_id', uid).eq('item_id', 'pet_star_stone').maybeSingle();
+    if (st) {
+      await supabase.from('user_inventory').update({ quantity: Math.max(0, Number(st.quantity || 0) - Number(entry.bonusStarStones)) }).eq('id', st.id);
+    }
+  }
+  for (const r of entry.results || []) {
+    if ((r.kind === 'new_item' || r.kind === 'duplicate_item') && r.item_id) {
+      const { data: row } = await supabase.from('user_pet_items').select('id, quantity, equipped_to_pet').eq('user_id', uid).eq('item_id', r.item_id).maybeSingle();
+      if (row) {
+        if (r.kind === 'new_item' && !row.equipped_to_pet) {
+          await supabase.from('user_pet_items').delete().eq('id', row.id);
+        } else if (Number(row.quantity || 1) > 1) {
+          await supabase.from('user_pet_items').update({ quantity: Number(row.quantity) - 1 }).eq('id', row.id);
+        }
+      }
+    } else if ((r.kind === 'new_pet' || r.kind === 'duplicate_pet') && r.pet_type) {
+      const { data: row } = await supabase.from('user_pets').select('pet_id, quantity, is_active').eq('user_id', uid).eq('pet_type', r.pet_type).maybeSingle();
+      if (row) {
+        if (r.kind === 'new_pet' && !row.is_active) {
+          await supabase.from('user_pets').delete().eq('pet_id', row.pet_id);
+        } else if (Number(row.quantity || 1) > 1) {
+          await supabase.from('user_pets').update({ quantity: Number(row.quantity) - 1 }).eq('pet_id', row.pet_id);
+        }
+      }
+    } else if ((r.kind === 'new_domain' || r.kind === 'duplicate_domain') && r.domain_id) {
+      const { data: row } = await supabase.from('user_domains').select('id, quantity, is_equipped').eq('user_id', uid).eq('entity_id', r.domain_id).maybeSingle();
+      if (row) {
+        if (r.kind === 'new_domain' && !row.is_equipped) {
+          await supabase.from('user_domains').delete().eq('id', row.id);
+        } else if (Number(row.quantity || 1) > 1) {
+          await supabase.from('user_domains').update({ quantity: Number(row.quantity) - 1 }).eq('id', row.id);
+        }
+      }
+    }
+  }
+}
+
+export async function claimDarkHandRoll(userId, escrowId) {
+  const cleanId = sanitizeUserId(userId);
+  const entry = darkHandEscrow.get(String(escrowId || '').trim());
+  if (!entry || entry.userId !== cleanId) {
+    return {
+      success: false,
+      title: `${em('dark_hand_curse')} Quá Muộn!`,
+      description: 'Tay Hắc Ám đã nuốt chửng chiến lợi phẩm lượt roll này hoặc phiên đã hết hạn.',
+    };
+  }
+  if (Date.now() > entry.expiresAtMs) {
+    darkHandEscrow.delete(escrowId);
+    return {
+      success: false,
+      title: `${em('dark_hand_curse')} Hết 7 Giây!`,
+      description: 'Bạn đã bấm chậm tay — toàn bộ chiến lợi phẩm lượt roll này đã bị Tay Hắc Ám cướp mất!',
+    };
+  }
+  entry.claimed = true;
+  darkHandEscrow.delete(escrowId);
+  return {
+    success: true,
+    title: `${uiEm('ui_check')} Đẩy Lùi Tay Hắc Ám Thành Công!`,
+    description: `• Bạn đã kịp thời bảo vệ toàn bộ chiến lợi phẩm của lượt quay \`${entry.count}×\`!\n• *Mẹo: Hãy đợi >3 giây giữa các lần \`/roll\` để tránh kích hoạt Tay Hắc Ám.*`,
+  };
+}
 export const GIFT_MAX_LT_PER_DAY = 5000;
 export const GIFT_TAX_RATE = 0.05;
 export const GIFT_MAX_ITEMS_PER_DAY = 5;
@@ -632,8 +715,8 @@ export async function rollGacha(userId, options = {}) {
           : null;
     const roleBuffs = await computeRoleBuffTotals(cleanId, Number(user.level) || 1);
     const gachaDiscountPct = Number(roleBuffs?.gachaDiscountPct || 0);
-    const baseSingleCost = pool === 'domain' ? 60 : ROLL_SINGLE_COST;
-    const baseTenCost = pool === 'domain' ? 540 : ROLL_TEN_COST;
+    const baseSingleCost = pool === 'domain' ? 90 : ROLL_SINGLE_COST;
+    const baseTenCost = pool === 'domain' ? 810 : ROLL_TEN_COST;
     const baseCost = count === 10 ? baseTenCost : baseSingleCost;
     let paidWith = 'linh_thach';
     let cost = gachaDiscountPct > 0
@@ -1467,6 +1550,50 @@ export async function rollGacha(userId, options = {}) {
       ? `${uiEm('ui_coin_gold')} **AutoSell tự bán (\`/autosell\`)**: \`${autoSellCount}\` món → **+${autoSellLinhThach.toLocaleString('vi-VN')}** ${em('su_linhthach')} **Linh Thạch**`
       : null;
     const luckLine = fortuneInfo ? formatLuckSummaryLines(fortuneInfo, { compact: true }) : null;
+
+    // Tay Hắc Ám anti-spam: roll liên tiếp trong 3s sau lần trước -> 35% (tối đa 60%)
+    const nowEpochMs = Date.now();
+    const prevSpam = rollSpamTracker.get(cleanId);
+    let spamStreak = 0;
+    let triggerProb = 0;
+    if (prevSpam && nowEpochMs - prevSpam.lastRollMs <= 3000) {
+      spamStreak = prevSpam.spamStreak + 1;
+      triggerProb = Math.min(0.60, 0.35 + (spamStreak - 1) * 0.125);
+    }
+    rollSpamTracker.set(cleanId, { lastRollMs: nowEpochMs, spamStreak });
+
+    let darkHandTriggered = false;
+    let darkHandEscrowId = '';
+    if (triggerProb > 0 && !options.skipDarkHand && rng() < triggerProb) {
+      darkHandTriggered = true;
+      darkHandEscrowId = `dh_${cleanId}_${nowEpochMs}_${Math.random().toString(36).slice(2, 6)}`;
+      darkHandEscrow.set(darkHandEscrowId, {
+        userId: cleanId,
+        expiresAtMs: nowEpochMs + 9000,
+        claimed: false,
+        pool,
+        count,
+        results,
+        autoSellLinhThach,
+        refundLinhThach,
+        bonusStarStones,
+      });
+      setTimeout(() => {
+        const entry = darkHandEscrow.get(darkHandEscrowId);
+        if (!entry || entry.claimed) {
+          darkHandEscrow.delete(darkHandEscrowId);
+          return;
+        }
+        darkHandEscrow.delete(darkHandEscrowId);
+        // Thu hồi chiến lợi phẩm của lượt roll bị Tay Hắc Ám nuốt chửng
+        void revokeDarkHandRollLoot(entry).catch(() => {});
+      }, 9200);
+    }
+
+    const darkHandLine = darkHandTriggered
+      ? `${em('dark_hand_curse')} **Tay Hắc Ám (${Math.round(triggerProb * 100)}%) đang vươn tới cướp chiến lợi phẩm! Bấm nút đỏ trong 7s để giữ lại!**`
+      : null;
+
     const fullMessage = [
       `${em('su_gacha_dice')} **Bể quay**: \`${poolLabel}\` (\`${count}\` lượt • Chi phí ${costLabel})`,
       `${em('su_linhthach')} **Số dư còn lại**: \`${finalBalance.toLocaleString('vi-VN')}\` Linh Thạch`,
@@ -1477,6 +1604,7 @@ export async function rollGacha(userId, options = {}) {
       `${em('su_sparkle')} **Kết quả**:`,
       summaryResults,
       footerNote,
+      darkHandLine,
     ].filter(Boolean).join('\n');
 
     void trackQuestActivity(cleanId, { rollDelta: count });
@@ -1501,6 +1629,9 @@ export async function rollGacha(userId, options = {}) {
       add_role_ids: roleIdsList,
       add_role_csv: roleIdsList.join(','),
       has_roles: roleIdsList.length > 0 ? 'true' : 'false',
+      dark_hand_triggered: darkHandTriggered,
+      has_dark_hand: darkHandTriggered ? 'true' : 'false',
+      dark_hand_escrow_id: darkHandEscrowId,
       results,
       summary_results: summaryResults,
       message: fullMessage,

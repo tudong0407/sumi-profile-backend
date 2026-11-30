@@ -331,7 +331,7 @@ export async function getFarmStatus(userId, options = {}) {
   }
 
   const formatSeedLine = (s) =>
-    `• ${s.icon} **${s.name}** (\`${s.seed_id}\`) — Giá \`${s.cost_lt} LT\` → Thu \`${s.reward_lt} LT + ${s.reward_essence}\` ${essenceIcon} *(${s.care_window})*`;
+    `• ${s.icon} **${s.name}** (\`${s.seed_id}\`) — \`${s.cost_lt} LT\` → \`${s.reward_lt} LT + ${s.reward_essence}\` ${essenceIcon}`;
   const linhDienSeeds = FARM_SEEDS.filter((s) => s.plot_type !== 'linh_cac').map(formatSeedLine);
   const linhCacSeeds = FARM_SEEDS.filter((s) => s.plot_type === 'linh_cac').map(formatSeedLine);
 
@@ -373,8 +373,9 @@ export async function getFarmStatus(userId, options = {}) {
       `**${farmEmoji('egg_linh_thu')} KHU LINH THÚ CÁC (${linhCacPlots.length}/4 ô):**`,
       ...linhCacLines,
       '────────────────────────',
-      '**Bảng Giống & Trứng Thời Gian Thực (Chọn menu bên dưới hoặc \`/farm hanh_dong:plant\` — tự chọn ô trống):**',
+      `**${farmEmoji('seed_linh_thao')} Cửa Hàng Hạt Giống (Linh Điền):**`,
       ...linhDienSeeds,
+      `**${farmEmoji('egg_linh_thu')} Cửa Hàng Trứng (Linh Các):**`,
       ...linhCacSeeds,
     ].join('\n'),
     footer: '',
@@ -413,13 +414,14 @@ export async function plantFarmPlot(userId, rawSeedId, options = {}) {
 
     const { plots } = await loadAndSyncPlots(cleanId, user.farm_slots_unlocked, now);
     const reqSlot = Number(options.slotIndex) || null;
-    const targetPlot = plots.find((p) =>
+    const plantAll = Boolean(options.plantAll);
+    const matchingEmpty = plots.filter((p) =>
       p.computed_status === 'empty'
       && p.plot_type === seed.plot_type
       && (!reqSlot || p.slot_index === reqSlot),
     );
 
-    if (!targetPlot) {
+    if (matchingEmpty.length === 0) {
       return {
         success: false,
         status: 400,
@@ -428,7 +430,20 @@ export async function plantFarmPlot(userId, rawSeedId, options = {}) {
       };
     }
 
-    const nextBal = bal - seed.cost_lt;
+    const targets = plantAll
+      ? matchingEmpty.slice(0, Math.max(1, Math.floor(bal / seed.cost_lt)))
+      : [matchingEmpty[0]];
+    const totalCost = seed.cost_lt * targets.length;
+    if (bal < totalCost) {
+      return {
+        success: false,
+        status: 400,
+        error: 'INSUFFICIENT_LINH_THACH',
+        message: `Cần **${totalCost.toLocaleString('vi-VN')}** ${em('su_linhthach')} để trồng **${targets.length}× ${seed.name}** (hiện có **${bal.toLocaleString('vi-VN')}**).`,
+      };
+    }
+
+    const nextBal = bal - totalCost;
     const nowIso = now.toISOString();
     const growthMedActive = Boolean(user.farm_growth_med_active);
     const medShiftMs = growthMedActive ? Math.round(seed.growth_hours * 3600000 * FARM_GROWTH_MED_REDUCTION_RATE) : 0;
@@ -439,6 +454,7 @@ export async function plantFarmPlot(userId, rawSeedId, options = {}) {
       updated_at: nowIso,
     };
 
+    const targetIds = targets.map((t) => t.id);
     await Promise.all([
       supabase.from('users').update(userPatch).eq('user_id', cleanId),
       supabase.from('user_farm_plots').update({
@@ -451,19 +467,21 @@ export async function plantFarmPlot(userId, rawSeedId, options = {}) {
         dm_wilt_stage: 0,
         protected_this_cycle: false,
         updated_at: nowIso,
-      }).eq('id', targetPlot.id),
-      trackQuestActivity(cleanId, { farmDelta: 1, now }),
+      }).in('id', targetIds),
+      trackQuestActivity(cleanId, { farmDelta: targets.length, now }),
     ]);
 
     const medNote = growthMedActive ? ` *(Đã tiêu hao ${em('farm_growth_med')} Thuốc Kích Thích -25% thời gian chín!)*` : '';
+    const slotText = targets.length === 1 ? `**Ô #${targets[0].slot_index}**` : `**${targets.length} ô** (${targets.map((t) => `#${t.slot_index}`).join(', ')})`;
     return {
       success: true,
-      slot_index: targetPlot.slot_index,
+      slot_index: targets[0].slot_index,
+      planted_count: targets.length,
       seed_id: seed.seed_id,
       seed_name: seed.name,
-      cost_lt: seed.cost_lt,
+      cost_lt: totalCost,
       linh_thach: nextBal,
-      message: `${seed.icon} Đã đặt **${seed.name}** vào **Ô #${targetPlot.slot_index} (${seed.plot_label})**!${medNote}\n• Thời gian trưởng thành: **${growthMedActive ? (seed.growth_hours * (1 - FARM_GROWTH_MED_REDUCTION_RATE)).toFixed(1) : seed.growth_hours} giờ** • Nhắc chăm sóc: **${seed.care_window}**\n• Số dư còn lại: **${nextBal.toLocaleString('vi-VN')}** ${em('su_linhthach')}`,
+      message: `${seed.icon} Đã đặt **${seed.name}** vào ${slotText} (${seed.plot_label})!${medNote}\n• Thời gian trưởng thành: **${growthMedActive ? (seed.growth_hours * (1 - FARM_GROWTH_MED_REDUCTION_RATE)).toFixed(1) : seed.growth_hours} giờ** • Tổng chi: **-${totalCost.toLocaleString('vi-VN')}** ${em('su_linhthach')}\n• Số dư còn lại: **${nextBal.toLocaleString('vi-VN')}** ${em('su_linhthach')}`,
     };
   });
 }
@@ -1218,8 +1236,8 @@ async function runFarmAutoProtectAndAutomation({ now = new Date(), userIds = nul
   const alchemyRescue = await runAlchemyAutoProtect({ now, userIds }).catch(() => null);
   if (alchemyRescue?.has_notification) return alchemyRescue;
 
-  // 3. Thẻ Tự Động Chăm Farm 24h (auto-tưới -30p & auto-thu hoạch, KHÔNG tự trồng lại)
-  let autoQ = supabase.from('users').select('user_id, linh_thach, farm_essence, farm_slots_unlocked, farm_auto_until, farm_yield_starch_active').gt('farm_auto_until', nowIso);
+  // 3. Thẻ Tự Động Chăm Farm 24h (auto-tưới -30p, auto-thu hoạch & tự trồng lại nếu bật /autofarm)
+  let autoQ = supabase.from('users').select('user_id, linh_thach, farm_essence, farm_slots_unlocked, farm_auto_until, farm_yield_starch_active, autofarm_enabled, autofarm_seed_id, autofarm_egg_id').gt('farm_auto_until', nowIso);
   if (scopedSet) autoQ = autoQ.in('user_id', [...scopedSet]);
   const { data: autoUsers } = await autoQ;
 
@@ -1246,13 +1264,44 @@ async function runFarmAutoProtectAndAutomation({ now = new Date(), userIds = nul
         }));
       }
 
+      let replantedCount = 0;
+      let replantCost = 0;
+      if (readyPlots.length > 0 && au.autofarm_enabled) {
+        let curBal = Number(au.linh_thach || 0) + gainLt;
+        const replantIds = [];
+        for (const rp of readyPlots) {
+          const targetSeedId = rp.plot_type === 'linh_cac' ? au.autofarm_egg_id : au.autofarm_seed_id;
+          const sMeta = targetSeedId ? resolveSeedQuery(targetSeedId) : null;
+          if (!sMeta || curBal < sMeta.cost_lt) continue;
+          curBal -= sMeta.cost_lt;
+          replantCost += sMeta.cost_lt;
+          replantedCount += 1;
+          replantIds.push({ id: rp.id, seed_id: sMeta.seed_id });
+        }
+        if (replantIds.length > 0) {
+          await supabase.from('users').update({ linh_thach: curBal, updated_at: nowIso }).eq('user_id', au.user_id);
+          await Promise.all(replantIds.map((r) => supabase.from('user_farm_plots').update({
+            seed_id: r.seed_id,
+            status: 'growing',
+            planted_at: nowIso,
+            last_cared_at: nowIso,
+            care_count: 0,
+            dm_care_notified: false,
+            dm_wilt_stage: 0,
+            protected_this_cycle: false,
+            updated_at: nowIso,
+          }).eq('id', r.id)));
+        }
+      }
+
       if (wateredSlots.length === 0 && readyPlots.length === 0) return null;
       const lines = [];
       if (wateredSlots.length > 0) {
         lines.push(`• ${em('su_el_thuy')} **Đã tự tưới/cho ăn (-30p):** Ô ${wateredSlots.join(', ')}`);
       }
       if (readyPlots.length > 0) {
-        lines.push(`• ${farmEmoji('farm_essence')} **Đã tự thu hoạch (${readyPlots.length} ô):** **+${gainLt.toLocaleString('vi-VN')}** ${em('su_linhthach')} • **+${gainEss.toLocaleString('vi-VN')}** Linh Quả *(Vào \`/farm\` để gieo vụ mới)*`);
+        const replantNote = replantedCount > 0 ? ` • Tự trồng lại **${replantedCount} ô** (-\`${replantCost}\` LT)` : ` *(Vào \`/farm\` để gieo vụ mới)*`;
+        lines.push(`• ${farmEmoji('farm_essence')} **Đã tự thu hoạch (${readyPlots.length} ô):** **+${gainLt.toLocaleString('vi-VN')}** ${em('su_linhthach')} • **+${gainEss.toLocaleString('vi-VN')}** Linh Quả${replantNote}`);
       }
       return {
         success: true,
@@ -1522,4 +1571,62 @@ export async function claimNextFarmDmNotification(options = {}) {
   const nextRun = dmClaimQueue.then(runTask, runTask);
   dmClaimQueue = nextRun.catch(() => null);
   return nextRun;
+}
+
+export async function getAutoFarmSettings(userId) {
+  const cleanId = sanitizeUserId(userId);
+  if (!cleanId || !supabase) {
+    return { success: false, title: 'Lỗi', description: 'Không thể tải cấu hình AutoFarm.' };
+  }
+  const { data: u } = await supabase
+    .from('users')
+    .select('farm_auto_until, autofarm_enabled, autofarm_seed_id, autofarm_egg_id')
+    .eq('user_id', cleanId)
+    .maybeSingle();
+  const autoMs = u?.farm_auto_until ? new Date(u.farm_auto_until).getTime() : 0;
+  const remainMs = Math.max(0, autoMs - Date.now());
+  const enabled = Boolean(u?.autofarm_enabled);
+  const seedMeta = u?.autofarm_seed_id ? resolveSeedQuery(u.autofarm_seed_id) : null;
+  const eggMeta = u?.autofarm_egg_id ? resolveSeedQuery(u.autofarm_egg_id) : null;
+
+  return {
+    success: true,
+    autofarm_enabled: enabled,
+    autofarm_seed_id: u?.autofarm_seed_id || null,
+    autofarm_egg_id: u?.autofarm_egg_id || null,
+    auto_card_active: remainMs > 0,
+    title: `${em('farm_auto_card')} Cài Đặt Tự Động Trồng Lại (/autofarm)`,
+    description:
+      `• **Thẻ Tự Động Chăm Farm 24h:** ${remainMs > 0 ? `Đang bật *(còn ${formatRemainShort(remainMs)})*` : 'Chưa kích hoạt *(dùng `/use` hoặc `/equip` thẻ 24h)*'}\n` +
+      `• **Tự Trồng Lại Sau Thu Hoạch:** ${enabled ? 'Đang BẬT' : 'Đang TẮT'}\n` +
+      `• **Giống Linh Điền Mặc Định:** ${seedMeta ? `${seedMeta.icon} **${seedMeta.name}**` : '*Chưa chọn*'}\n` +
+      `• **Trứng Linh Các Mặc Định:** ${eggMeta ? `${eggMeta.icon} **${eggMeta.name}**` : '*Chưa chọn*'}\n\n` +
+      `*Khi Thẻ 24h còn hạn và Tự Trồng Lại đang BẬT, Quản Gia sẽ tự động trừ LT mua đúng loại giống/trứng đã chọn để gieo lại ngay sau khi thu hoạch!*`,
+  };
+}
+
+export async function updateAutoFarmSettings(userId, { enabled, seedId, eggId } = {}) {
+  const cleanId = sanitizeUserId(userId);
+  if (!cleanId || !supabase) {
+    return { success: false, title: 'Lỗi', description: 'Không thể cập nhật AutoFarm.' };
+  }
+  const patch = { updated_at: new Date().toISOString() };
+  if (typeof enabled === 'boolean') patch.autofarm_enabled = enabled;
+  if (seedId !== undefined) {
+    const s = seedId ? resolveSeedQuery(seedId) : null;
+    if (seedId && (!s || s.plot_type === 'linh_cac')) {
+      return { success: false, title: 'Giống không hợp lệ', description: 'Vui lòng chọn Hạt Giống thuộc khu Linh Điền.' };
+    }
+    patch.autofarm_seed_id = s ? s.seed_id : null;
+  }
+  if (eggId !== undefined) {
+    const e = eggId ? resolveSeedQuery(eggId) : null;
+    if (eggId && (!e || e.plot_type !== 'linh_cac')) {
+      return { success: false, title: 'Trứng không hợp lệ', description: 'Vui lòng chọn Trứng thuộc khu Linh Thú Các.' };
+    }
+    patch.autofarm_egg_id = e ? e.seed_id : null;
+  }
+  const { error } = await supabase.from('users').update(patch).eq('user_id', cleanId);
+  if (error) return { success: false, title: 'Lỗi lưu cấu hình', description: error.message };
+  return getAutoFarmSettings(cleanId);
 }

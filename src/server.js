@@ -34,11 +34,33 @@ import {
   claimDaily,
   convertExpToLinhThach,
   rollGacha,
+  claimDarkHandRoll,
   sendGift,
   cleanupExpiredRoles,
   getAutoSellConfig,
   updateAutoSellConfig,
 } from './services/economyService.js';
+import {
+  getBetHub,
+  convertBetChips,
+  placeBetWager,
+  buyBetShopItem,
+  getBetHistoryAndLeaderboard,
+} from './services/betService.js';
+import {
+  getDungeonHub,
+  startDungeonRun,
+  chooseDungeonDoor,
+  retreatDungeonRun,
+} from './services/dungeonService.js';
+import {
+  getUseHub,
+  useConsumableItem,
+} from './services/useService.js';
+import {
+  getAutoFarmSettings,
+  updateAutoFarmSettings,
+} from './services/farmService.js';
 import { getServerLeaderboard, settleWeeklyPowerLeaderboard, settleDailyActivityLeaderboard } from './services/leaderboardService.js';
 import {
   getQuestStatus,
@@ -2202,12 +2224,13 @@ app.post('/api/farm/plant', requireBackendApiKey, requireUpdateAck, async (req, 
     const body = req.body || {};
     const result = await plantFarmPlot(body.userId, getCleanParam(body.seedId, body.targetId), {
       slotIndex: body.slotIndex,
+      plantAll: body.plantAll === true || body.plantAll === 'true' || body.plant_all === true || body.plant_all === 'true',
       username: getCleanParam(body.username),
     });
-    return res.status(result.status || (result.success ? 200 : 400)).json(result);
+    return res.status(200).json(result);
   } catch (err) {
     console.error('[Server] /api/farm/plant error:', err);
-    return res.status(500).json({ success: false, error: 'FARM_PLANT_FAILED', message: err.message });
+    return res.status(200).json({ success: false, error: 'FARM_PLANT_FAILED', title: 'Lỗi Nông Trại', description: err.message, message: err.message });
   }
 });
 
@@ -3226,6 +3249,151 @@ app.post('/api/admin/invalidate-cache', requireBackendApiKey, async (req, res) =
     return res.status(200).json({ success: true, cleared_users: userIds.length });
   } catch (err) {
     return res.status(500).json({ success: false, error: 'INVALIDATE_CACHE_FAILED', message: err.message });
+  }
+});
+
+// =========================================================================
+// VER 1.9 ROUTES: /bet, /dungeon, /use, /autofarm, Tay Hắc Ám
+// =========================================================================
+function respondSafe200(res, result, fallbackTitle = 'Thông Báo') {
+  const payload = result && typeof result === 'object' ? result : { success: false, message: 'Lỗi không xác định' };
+  const msg = payload.message || payload.description || '';
+  return res.status(200).json({
+    ...payload,
+    title: payload.title || fallbackTitle,
+    description: payload.description || msg,
+    message: msg,
+  });
+}
+
+app.get('/api/bet/hub/:userId', requireUpdateAck, async (req, res) => {
+  try {
+    return respondSafe200(res, await getBetHub(req.params.userId), 'Đấu Trường Cá Cược');
+  } catch (err) {
+    return respondSafe200(res, { success: false, message: err.message }, 'Lỗi Cá Cược');
+  }
+});
+
+app.post('/api/bet/convert', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    return respondSafe200(res, await convertBetChips(b.userId, getCleanParam(b.direction, b.mode), b.amount), 'Quy Đổi Chip');
+  } catch (err) {
+    return respondSafe200(res, { success: false, message: err.message }, 'Lỗi Quy Đổi Chip');
+  }
+});
+
+app.post('/api/bet/wager', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    return respondSafe200(res, await placeBetWager(b.userId, getCleanParam(b.side), b.amount), 'Đặt Cược');
+  } catch (err) {
+    return respondSafe200(res, { success: false, message: err.message }, 'Lỗi Đặt Cược');
+  }
+});
+
+app.post('/api/bet/shop', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    return respondSafe200(res, await buyBetShopItem(b.userId, getCleanParam(b.itemId, b.item_id), b.quantity || 1), 'Quầy Đổi Chip');
+  } catch (err) {
+    return respondSafe200(res, { success: false, message: err.message }, 'Lỗi Quầy Đổi Chip');
+  }
+});
+
+app.get('/api/bet/history/:userId', requireUpdateAck, async (req, res) => {
+  try {
+    return respondSafe200(res, await getBetHistoryAndLeaderboard(req.params.userId), 'BXH Cá Cược');
+  } catch (err) {
+    return respondSafe200(res, { success: false, message: err.message }, 'Lỗi BXH Cá Cược');
+  }
+});
+
+app.get('/api/dungeon/hub/:userId', requireUpdateAck, async (req, res) => {
+  try {
+    return respondSafe200(res, await getDungeonHub(req.params.userId), 'Bí Cảnh Cổ Mộ');
+  } catch (err) {
+    return respondSafe200(res, { success: false, message: err.message }, 'Lỗi Bí Cảnh');
+  }
+});
+
+app.post('/api/dungeon/start', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    return respondSafe200(res, await startDungeonRun(b.userId), 'Bắt Đầu Bí Cảnh');
+  } catch (err) {
+    return respondSafe200(res, { success: false, message: err.message }, 'Lỗi Bí Cảnh');
+  }
+});
+
+app.post('/api/dungeon/door', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    return respondSafe200(res, await chooseDungeonDoor(b.userId, Number(b.doorIdx ?? b.door_idx ?? 0)), 'Bí Cảnh Cổ Mộ');
+  } catch (err) {
+    return respondSafe200(res, { success: false, message: err.message }, 'Lỗi Bí Cảnh');
+  }
+});
+
+app.post('/api/dungeon/retreat', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    return respondSafe200(res, await retreatDungeonRun(b.userId), 'Rút Lui Bí Cảnh');
+  } catch (err) {
+    return respondSafe200(res, { success: false, message: err.message }, 'Lỗi Bí Cảnh');
+  }
+});
+
+app.get('/api/use/hub/:userId', requireUpdateAck, async (req, res) => {
+  try {
+    return respondSafe200(res, await getUseHub(req.params.userId), 'Vật Phẩm Tiêu Hao');
+  } catch (err) {
+    return respondSafe200(res, { success: false, message: err.message }, 'Lỗi /use');
+  }
+});
+
+app.post('/api/use/item', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    return respondSafe200(res, await useConsumableItem(b.userId, {
+      itemId: getCleanParam(b.itemId, b.item_id, b.targetId),
+      category: getCleanParam(b.category, b.nhom) || 'pet',
+      quantity: b.quantity || 1,
+      extraText: getCleanParam(b.extraText, b.extra_text),
+    }), 'Sử Dụng Vật Phẩm');
+  } catch (err) {
+    return respondSafe200(res, { success: false, message: err.message }, 'Lỗi /use');
+  }
+});
+
+app.get('/api/farm/autofarm/:userId', requireUpdateAck, async (req, res) => {
+  try {
+    return respondSafe200(res, await getAutoFarmSettings(req.params.userId), 'AutoFarm');
+  } catch (err) {
+    return respondSafe200(res, { success: false, message: err.message }, 'Lỗi AutoFarm');
+  }
+});
+
+app.post('/api/farm/autofarm', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const enabled = b.enabled === true || b.enabled === 'true' ? true : (b.enabled === false || b.enabled === 'false' ? false : undefined);
+    return respondSafe200(res, await updateAutoFarmSettings(b.userId, {
+      enabled,
+      seedId: b.seedId !== undefined ? getCleanParam(b.seedId) : undefined,
+      eggId: b.eggId !== undefined ? getCleanParam(b.eggId) : undefined,
+    }), 'Cập Nhật AutoFarm');
+  } catch (err) {
+    return respondSafe200(res, { success: false, message: err.message }, 'Lỗi AutoFarm');
+  }
+});
+
+app.post('/api/roll/dark-hand/claim', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    return respondSafe200(res, await claimDarkHandRoll(b.userId, getCleanParam(b.escrowId, b.escrow_id)), 'Đẩy Lùi Tay Hắc Ám');
+  } catch (err) {
+    return respondSafe200(res, { success: false, message: err.message }, 'Lỗi Tay Hắc Ám');
   }
 });
 

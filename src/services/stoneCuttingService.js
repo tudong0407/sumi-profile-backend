@@ -387,7 +387,7 @@ export function resolveStoneCutOutcome(tier, hiddenBand, luckMultiplier, rng = M
   const effMult = Math.max(0.5, luckMultiplier * bandBias);
 
   const supremeProb = Math.min(0.01, tier.supreme_rate * effMult);
-  const epicProb = Math.min(0.08, tier.epic_rate * effMult);
+  const epicProb = Math.min(0.104, tier.epic_rate * effMult);
   const highProb = Math.min(0.16, tier.high_rate * (1 + (effMult - 1) * 0.45));
   const midProb = tier.mid_rate;
   const lowProb = tier.low_rate;

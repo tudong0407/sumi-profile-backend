@@ -662,6 +662,12 @@ export async function buySpecialShopItem(userId, rawItemId, rawQty = 1, options 
 export const MAX_SELECTOR_OPEN_QTY = 10;
 export const SELECTOR_UNIQUE_CHANCE = 0.03;
 
+export async function openUniqueSelectorCard(userId, pickCategory = 'pet', qtyOrOptions = 1, maybeOptions = {}) {
+  const opts = qtyOrOptions && typeof qtyOrOptions === 'object' ? { ...qtyOrOptions, forceUnique: true } : { ...maybeOptions, forceUnique: true };
+  const qty = qtyOrOptions && typeof qtyOrOptions === 'object' ? 1 : qtyOrOptions;
+  return openMythicSelectorCard(userId, pickCategory, qty, opts);
+}
+
 export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOrOptions = 1, maybeOptions = {}) {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
@@ -672,6 +678,9 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
     options = qtyOrOptions;
     rawQty = 1;
   }
+  const forceUnique = Boolean(options?.forceUnique);
+  const selectorItemId = forceUnique ? 'unique_selector_card' : 'mythic_selector_card';
+  const selectorName = forceUnique ? 'Thẻ Triệu Hồi Độc Nhất' : 'Thẻ Chọn Thần Thoại';
   const qtyStr = rawQty === null || rawQty === undefined ? '' : String(rawQty).trim();
   const qty = qtyStr === '' ? 1 : (/^\d+$/.test(qtyStr) ? Number(qtyStr) : NaN);
   if (!Number.isInteger(qty) || qty < 1 || qty > MAX_SELECTOR_OPEN_QTY) {
@@ -700,11 +709,11 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
         .from('user_inventory')
         .select('quantity')
         .eq('user_id', cleanId)
-        .eq('item_id', 'mythic_selector_card')
+        .eq('item_id', selectorItemId)
         .maybeSingle();
       cardQty = Number(cardRow?.quantity || 0);
     } else {
-      cardQty = Number((memSpecialStore.inventory.get(cleanId) || {}).mythic_selector_card || 0);
+      cardQty = Number((memSpecialStore.inventory.get(cleanId) || {})[selectorItemId] || 0);
     }
 
     if (cardQty <= 0) {
@@ -712,7 +721,9 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
         success: false,
         status: 400,
         error: 'NO_SELECTOR_CARD',
-        message: `Bạn chưa có ${em('mythic_selector_card')} **Thẻ Chọn Thần Thoại** trong túi! Hãy mua tại \`/shop_dacbiet\` (55 TT).`,
+        message: forceUnique
+          ? `Bạn chưa có ${em('unique_selector_card')} **${selectorName}** trong túi! (Vật phẩm đặc quyền từ Admin)`
+          : `Bạn chưa có ${em('mythic_selector_card')} **${selectorName}** trong túi! Hãy mua tại \`/shop_dacbiet\` (55 TT).`,
       };
     }
 
@@ -721,7 +732,7 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
         success: false,
         status: 400,
         error: 'INSUFFICIENT_SELECTOR_CARD',
-        message: `Bạn chỉ có **${cardQty}** ${em('mythic_selector_card')} **Thẻ Chọn Thần Thoại**, không đủ để mở **${qty}** thẻ! Hãy nhập số từ **1** đến **${Math.min(MAX_SELECTOR_OPEN_QTY, cardQty)}**.`,
+        message: `Bạn chỉ có **${cardQty}** ${em(selectorItemId)} **${selectorName}**, không đủ để mở **${qty}** thẻ! Hãy nhập số từ **1** đến **${Math.min(MAX_SELECTOR_OPEN_QTY, cardQty)}**.`,
       };
     }
 
@@ -850,10 +861,19 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
     let uniqueTotal = 0;
 
     for (let i = 0; i < qty; i++) {
-      const hitUniqueRoll = rng() < SELECTOR_UNIQUE_CHANCE;
+      const hitUniqueRoll = forceUnique ? true : (rng() < SELECTOR_UNIQUE_CHANCE);
       const availUniquePool = uniquePool.filter((x) => !takenUniqueSet.has(getEntityId(x)));
       let picked = null;
       let isUniquePick = false;
+
+      if (forceUnique && availUniquePool.length === 0) {
+        return {
+          success: false,
+          status: 400,
+          error: 'NO_AVAILABLE_UNIQUE_IN_GROUP',
+          message: `Toàn bộ vật phẩm **Độc Nhất** trong nhóm **${catMeta.label}** đã có chủ! Hãy chọn nhóm khác để không lãng phí ${em('unique_selector_card')} **Thẻ Triệu Hồi Độc Nhất**.`,
+        };
+      }
 
       if (hitUniqueRoll && availUniquePool.length > 0) {
         picked = availUniquePool[Math.floor(rng() * availUniquePool.length) % availUniquePool.length];
@@ -1084,10 +1104,10 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
         .from('user_inventory')
         .update({ quantity: remainingCards, updated_at: nowIso })
         .eq('user_id', cleanId)
-        .eq('item_id', 'mythic_selector_card');
+        .eq('item_id', selectorItemId);
       invalidateInventoryCache(cleanId);
     } else {
-      memSpecialStore.inventory.get(cleanId).mythic_selector_card = remainingCards;
+      memSpecialStore.inventory.get(cleanId)[selectorItemId] = remainingCards;
     }
 
     const first = entries[0];
@@ -1105,10 +1125,10 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
     if (qty === 1) {
       const wasUnowned = first.newCount > 0;
       const titleText = first.isUnique
-        ? `${em('mythic_selector_card')} NỔ HŨ ĐỘC NHẤT TỪ THẺ CHỌN THẦN THOẠI!`
-        : `${em('mythic_selector_card')} MỞ THẺ CHỌN THẦN THOẠI THÀNH CÔNG!`;
+        ? `${em(selectorItemId)} NỔ HŨ ĐỘC NHẤT TỪ ${selectorName.toUpperCase()}!`
+        : `${em(selectorItemId)} MỞ ${selectorName.toUpperCase()} THÀNH CÔNG!`;
       const descText = first.isUnique
-        ? `${tierEmoji('mythic')} **CHÚC MỪNG ĐỘC NHẤT (3%)!** Nhận được ${first.label} *(Thần Thoại Độc Nhất Toàn Server)*!`
+        ? `${tierEmoji('mythic')} **CHÚC MỪNG ĐỘC NHẤT (${forceUnique ? '100%' : '3%'})!** Nhận được ${first.label} *(Thần Thoại Độc Nhất Toàn Server)*!`
         : `${tierEmoji('mythic')} Nhận được ${first.label} *(Thần Thoại • ${wasUnowned ? 'Món Mới Chưa Sở Hữu' : 'Đã full nhóm → cộng dồn'})*!`;
       return {
         success: true,
@@ -1125,7 +1145,7 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
         remaining_cards: remainingCards,
         title: titleText,
         description: descText,
-        message: `${descText}\n• ${em('mythic_selector_card')} Thẻ Chọn Thần Thoại còn lại: **${remainingCards}**`,
+        message: `${descText}\n• ${em(selectorItemId)} ${selectorName} còn lại: **${remainingCards}**`,
         image_url: first.imageUrl,
         color: '#f59e0b',
         footer: '',

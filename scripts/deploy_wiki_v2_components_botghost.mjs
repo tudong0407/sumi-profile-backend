@@ -314,7 +314,7 @@ class WikiV2GraphBuilder extends GraphBuilder {
       },
       reactions: '',
     };
-    if (editId) msgData.edit_id = editId;
+    if (editId) msgData.editId = editId;
     if (action_id) msgData.action_id = action_id;
 
     this.act(id, 'advanced_message', msgData, { x, y });

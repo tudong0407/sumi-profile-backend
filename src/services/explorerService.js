@@ -911,12 +911,14 @@ export async function selectExplorerPlanStep(userId, step, rawValue) {
   if (!cleanId) return explorerError(400, 'INVALID_USER_ID', `${uiEm('ui_warn')} LỖI KHÁM PHÁ`, 'ID không hợp lệ.');
   if (!supabase) return explorerError(503, 'DB_UNAVAILABLE', `${uiEm('ui_warn')} LỖI HỆ THỐNG`, 'Supabase chưa sẵn sàng.');
 
-  const details = await resolveUserLoadoutDetails(cleanId);
-  const { data: availDrops } = await supabase
-    .from('explorer_map_drops')
-    .select('map_id, min_duration_hours')
-    .eq('status', 'available')
-    .neq('dropped_by_user_id', cleanId);
+  const [details, { data: availDrops }] = await Promise.all([
+    resolveUserLoadoutDetails(cleanId),
+    supabase
+      .from('explorer_map_drops')
+      .select('map_id, min_duration_hours')
+      .eq('status', 'available')
+      .neq('dropped_by_user_id', cleanId),
+  ]);
 
   if (step === 'duration') {
     const hrs = parseInt(String(rawValue || '2'), 10);
@@ -1004,8 +1006,8 @@ export async function selectExplorerPlanStep(userId, step, rawValue) {
     const ownedQty = Number(invRow?.quantity || 0);
 
     if (ownedQty < 1) {
-      // Tuyệt đối không cho dùng miễn phí nếu chưa có trong túi!
-      const ui = await saveUiState(cleanId, { selected_food_id: null });
+      // Tuyệt đối không cho dùng miễn phí nếu chưa có trong túi! Lưu pending_food_id để nút Mua & Dùng Ngay dùng lại
+      const ui = await saveUiState(cleanId, { selected_food_id: null, pending_food_id: foodId });
       const mapDef = V14_EXPLORER_MAP_BY_ID[ui.selected_map_id] || V14_EXPLORER_MAPS[0];
       const { foodDef, finalPrice, discountPct, userLt } = await getFoodShopPrice(cleanId, foodId);
       const ltIcon = em('su_linhthach');
@@ -1095,7 +1097,12 @@ export async function buyAndSelectExplorerFood(userId, rawFoodId) {
   if (!cleanId) return explorerError(400, 'INVALID_USER_ID', `${uiEm('ui_warn')} LỖI MUA THỨC ĂN`, 'ID không hợp lệ.');
   if (!supabase) return explorerError(503, 'DB_UNAVAILABLE', `${uiEm('ui_warn')} LỖI HỆ THỐNG`, 'Supabase chưa sẵn sàng.');
 
-  const foodId = String(rawFoodId || '').trim();
+  let foodId = String(rawFoodId || '').trim();
+  if (!EXPLORER_FOOD_EFFECTS[foodId]) {
+    const { data: uRow } = await supabase.from('users').select('explorer_ui_state').eq('user_id', cleanId).maybeSingle();
+    const pendingId = String(uRow?.explorer_ui_state?.pending_food_id || '').trim();
+    if (EXPLORER_FOOD_EFFECTS[pendingId]) foodId = pendingId;
+  }
   if (!EXPLORER_FOOD_EFFECTS[foodId]) {
     return explorerError(400, 'INVALID_FOOD', `${uiEm('ui_warn')} THỨC ĂN KHÔNG HỢP LỆ`, 'Vui lòng chọn đúng loại thức ăn khám phá trước khi mua.');
   }

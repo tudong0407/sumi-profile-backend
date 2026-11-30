@@ -177,7 +177,8 @@ export async function doJob(userId, rawJobId = '', options = {}) {
     const bondExpPct = Number(bondInfo?.buffs?.userExpPct || 0);
     const baseLt = job.ltMin + Math.floor(rng() * (job.ltMax - job.ltMin + 1));
     const bonusLtPct = Math.min(100, Math.round(Number(roleBuffs?.dailyLtBonusPct || 0) * 0.25) + Number(cosmeticBuffs.dailyJobLtPct ?? cosmeticBuffs.ltPct ?? 0)) + Number(fortuneInfo?.fortuneLtPct || 0) + bondLtPct;
-    const rewardLt = Math.round(baseLt * Math.max(0.5, 1 + bonusLtPct / 100));
+    const rawRewardLt = baseLt * Math.max(0.5, 1 + bonusLtPct / 100);
+    const rewardLt = Math.max(10, Math.round(rawRewardLt / 10) * 10);
     const rewardExp = Math.round(job.exp * Math.max(0.5, 1 + (Number(roleBuffs?.expBonusPct || 0) + Number(cosmeticBuffs.expPct || 0) + Number(fortuneInfo?.fortuneExpPct || 0) + bondExpPct) / 100));
 
     const prevBal = Number(user.linh_thach || 0);

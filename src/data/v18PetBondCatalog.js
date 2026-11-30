@@ -141,6 +141,15 @@ export const PET_BOND_GIFT_CATALOG = {
     emoji_key: 'pill_ess_2',
     desc: '+100 Thiện Cảm/viên',
   },
+  pet_bond_card: {
+    item_id: 'pet_bond_card',
+    name: 'Thẻ Thiện Cảm Linh Thú',
+    points: 250,
+    capped: false,
+    storage: 'user_inventory',
+    emoji_key: 'pet_bond_card',
+    desc: '+250 Thiện Cảm/thẻ (không trần ngày)',
+  },
   chaos_essence_shard: {
     item_id: 'chaos_essence_shard',
     name: 'Mảnh Linh Hoa Hỗn Độn',

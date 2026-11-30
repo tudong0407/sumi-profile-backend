@@ -6243,5 +6243,101 @@
     "name": "upgrade_star_burst",
     "animated": false,
     "tag": "<:upgrade_star_burst:1576226867848159375>"
+  },
+  "unique_selector_card": {
+    "id": "1576786976915464205",
+    "name": "unique_selector_card",
+    "animated": false,
+    "tag": "<:unique_selector_card:1576786976915464205>"
+  },
+  "pet_bond_card": {
+    "id": "1576786991264309278",
+    "name": "pet_bond_card",
+    "animated": false,
+    "tag": "<:pet_bond_card:1576786991264309278>"
+  },
+  "bet_chip": {
+    "id": "1576787004845326420",
+    "name": "bet_chip",
+    "animated": false,
+    "tag": "<:bet_chip:1576787004845326420>"
+  },
+  "dark_hand_curse": {
+    "id": "1576787016082006117",
+    "name": "dark_hand_curse",
+    "animated": false,
+    "tag": "<:dark_hand_curse:1576787016082006117>"
+  },
+  "dungeon_portal": {
+    "id": "1576787028257800384",
+    "name": "dungeon_portal",
+    "animated": false,
+    "tag": "<:dungeon_portal:1576787028257800384>"
+  },
+  "dungeon_chest_buff": {
+    "id": "1576787039712575591",
+    "name": "dungeon_chest_buff",
+    "animated": false,
+    "tag": "<:dungeon_chest_buff:1576787039712575591>"
+  },
+  "dungeon_trap": {
+    "id": "1576787057693429841",
+    "name": "dungeon_trap",
+    "animated": false,
+    "tag": "<:dungeon_trap:1576787057693429841>"
+  },
+  "dungeon_miniboss_sigil": {
+    "id": "1576787069349396620",
+    "name": "dungeon_miniboss_sigil",
+    "animated": false,
+    "tag": "<:dungeon_miniboss_sigil:1576787069349396620>"
+  },
+  "dungeon_merchant_npc": {
+    "id": "1576787079860461618",
+    "name": "dungeon_merchant_npc",
+    "animated": false,
+    "tag": "<:dungeon_merchant_npc:1576787079860461618>"
+  },
+  "dg_miniboss_1": {
+    "id": "1576787090895544560",
+    "name": "dg_miniboss_1",
+    "animated": false,
+    "tag": "<:dg_miniboss_1:1576787090895544560>"
+  },
+  "dg_miniboss_2": {
+    "id": "1576787101964439664",
+    "name": "dg_miniboss_2",
+    "animated": false,
+    "tag": "<:dg_miniboss_2:1576787101964439664>"
+  },
+  "dg_miniboss_3": {
+    "id": "1576787112165118023",
+    "name": "dg_miniboss_3",
+    "animated": false,
+    "tag": "<:dg_miniboss_3:1576787112165118023>"
+  },
+  "dg_miniboss_4": {
+    "id": "1576790026681851994",
+    "name": "dg_miniboss_4",
+    "animated": false,
+    "tag": "<:dg_miniboss_4:1576790026681851994>"
+  },
+  "dg_boss_1": {
+    "id": "1576787133996335164",
+    "name": "dg_boss_1",
+    "animated": false,
+    "tag": "<:dg_boss_1:1576787133996335164>"
+  },
+  "dg_boss_2": {
+    "id": "1576787145945915552",
+    "name": "dg_boss_2",
+    "animated": false,
+    "tag": "<:dg_boss_2:1576787145945915552>"
+  },
+  "dg_boss_3": {
+    "id": "1576787158180827196",
+    "name": "dg_boss_3",
+    "animated": false,
+    "tag": "<:dg_boss_3:1576787158180827196>"
   }
 }

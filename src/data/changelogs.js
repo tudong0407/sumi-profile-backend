@@ -5,9 +5,79 @@
 
 import { em, gradeEmoji } from '../config/emojiHelper.js';
 
-export const LATEST_VERSION = '1.8';
+export const LATEST_VERSION = '1.9';
 export const DEFAULT_UPDATE_ACK_REWARD_LT = 800;
 export const BIG_UPDATE_ACK_REWARD_LT = 3000;
+
+/**
+ * Đại Cập Nhật v1.9 — Đấu Trường Cá Cược (/bet), Bí Cảnh Cổ Mộ (/dungeon), /use, /autofarm & Tối Ưu Toàn Diện:
+ */
+export const V19_CHANGELOG = {
+  version: '1.9',
+  title: 'ĐẠI CẬP NHẬT v1.9 — CÁ CƯỢC /BET, BÍ CẢNH /DUNGEON, /USE, /AUTOFARM & TỐI ƯU TOÀN DIỆN',
+  released_at: '2026-11-30',
+  color: '#8b5cf6',
+  is_big_update: true,
+  ack_reward_lt: 1500,
+  ack_reward_bundle: {
+    linh_thach: 1500,
+    red_gold_crystals: 5,
+    farm_essence: 200,
+    items: [],
+  },
+  ack_reward_summary: '+1.500 LT • +200 Linh Quả • +5 Tinh Thạch Hồng Kim',
+  summary: 'Ra mắt Đấu Trường Cá Cược (/bet), Bí Cảnh Cổ Mộ 12 Tầng (/dungeon), Lệnh /use & Thẻ Độc Nhất, /autofarm Trồng Nhanh & Tự Gieo Lại, cùng cân bằng kinh tế PvP/Battle, /doiqua, /job, /nhiemvu, /dothach & Tay Hắc Ám chống spam /roll!',
+  pages: [
+    {
+      page: 1,
+      subtitle: 'Trang 1/2 — Tính Năng Mới: /bet, /dungeon, /use & /autofarm',
+      sections: [
+        {
+          heading: `${em('bet_chip', em('su_coin'))} 1. Đấu Trường Cá Cược Huyền Vũ (/bet)`,
+          bullets: [
+            '**Phiên Đấu Bot Tự Động Mỗi 5 Phút:** Đổi **LT ↔ Chip** *(vào 1:1, rút phí 2%)* rồi đặt cược `50–5.000 Chip` vào **Cửa A** hoặc **Cửa B** *(95% kèo cân tài cân sức • 5% kèo lệch cảnh giới)*. Thắng nhận **x2 Chip** kèm **Thưởng Chuỗi Thắng** *(tối đa +25%)*!',
+            '**Quầy Đổi Chip (-10%) & Thẻ Thiện Cảm:** Dùng Chip đổi **Tinh Thạch Nâng Sao**, **Đá Khắc Ấn**, **Vé Gacha**, **Thức Ăn Khám Phá** & **Thẻ Reset Tháp** rẻ hơn **10%** so với Shop LT, cùng **`Thẻ Thiện Cảm Linh Thú`** (`+250đ` không trần ngày, tối đa `1 thẻ/ngày`)!',
+          ],
+        },
+        {
+          heading: `${em('dungeon_portal', em('su_portal'))} 2. Bí Cảnh Cổ Mộ 12 Tầng (/dungeon)`,
+          bullets: [
+            '**2 Lượt/Ngày • Scale 1.000–4.000 LT theo Lực Chiến:** Tầng `1–11` chọn **1 trong 3 cánh cửa** dựa trên **>2.800 câu manh mối thần thức** *(90% chuẩn • 5% nhiễu • 5% bẫy lừa)* dẫn tới Rương Buff, Tinh Anh, Lữ Khách hoặc Bẫy Độc; Tầng `12` đối đầu **Trùm Cuối**!',
+            '**Luật Khắc Nghiệt & Chiến Thuật:** Vô hiệu hóa toàn bộ **Hax Hồi Máu / Hồi Sinh / Bất Tử**, **Khiên giảm 50%**, máu mang xuyên suốt các tầng *(chỉ Rương Buff mới hồi 15–25% HP)*. Muốn chạm trần `3.600–4.000 LT` phải hạ **3–4 Tinh Anh** *(né giao tranh tối đa `2.000 LT`)*. Rút lui giữ **100%**, bại trận giữ **50% LT & 100% Đá** *(tỉ lệ rơi Đá Sao/Khắc Ấn dễ hơn)*!',
+          ],
+        },
+        {
+          heading: `${em('unique_selector_card', em('su_chest'))} 3. Lệnh /use, Thẻ Triệu Hồi Độc Nhất & /autofarm`,
+          bullets: [
+            '**Lệnh `/use` & `Thẻ Triệu Hồi Độc Nhất`:** Kho tiêu hao chuyên dụng cho **Thẻ Triệu Hồi Độc Nhất** *(Admin phát — chọn 1/7 nhóm nhận ngẫu nhiên 1 Độc Nhất chưa có chủ)*, **Thẻ Thiện Cảm Linh Thú**, đan dược & thuốc tăng lực *(vẫn tương thích `/equip`)*.',
+            '**/farm Gọn Đẹp & `/autofarm`:** Shop Giống/Trứng xếp 1 dòng gọn gàng, Dropdown **Trồng Nhanh Toàn Bộ Ô Trống** (`plantAll`), và lệnh **`/autofarm`** cài đặt tự mua & gieo lại đúng loại giống/trứng sau thu hoạch khi đang bật **Thẻ Tự Động 24h**!',
+          ],
+        },
+      ],
+    },
+    {
+      page: 2,
+      subtitle: 'Trang 2/2 — Cân Bằng Kinh Tế, Tay Hắc Ám & Sửa Lỗi Tốc Độ',
+      sections: [
+        {
+          heading: `${em('su_linhthach')} 4. Cân Bằng Kinh Tế, PvP/Battle & Nhiệm Vụ`,
+          bullets: [
+            '**PvP / PvE Battle (`/battle`):** Thưởng thắng tăng từ `10` lên **`40–50 LT/trận`**; người **bị thách đấu (Defender)** thua **không bị trừ LT** *(chỉ người chủ động đánh thua mới trừ `-5 LT`)*.',
+            '**/doiqua, /job & /nhiemvu:** Phế tu vi **`1.000 EXP → 100 LT`** *(gấp 10 lần)*; **`/job`** tăng **`+15%`** LT làm tròn bội số `10 LT`; **`/nhiemvu`** mở rộng lên **7 Nhiệm Vụ Ngày** & **4 Hợp Đồng Tuần** *(thêm Hợp Đồng Bí Cảnh/Thám Hiểm)*.',
+            '**/dothach & /roll:** Đổ Thạch giảm **-10%** tỉ lệ Đá Rỗng và tăng **+30%** tỉ lệ nổ Đá Khắc Ấn! Giá **`/roll`** điều chỉnh thành **`80 LT`** *(Đồ/Pet)* & **`90 LT`** *(Linh Vực)*, kèm cơ chế **`Tay Hắc Ám`** chống spam roll dưới `3 giây` *(35% → 60%, bấm nút đỏ trong `7s` để giữ đồ)*.',
+          ],
+        },
+        {
+          heading: `${em('su_sparkle')} 5. Sửa Lỗi & Tối Ưu Tốc Độ (/inv, /explorer, /wiki)`,
+          bullets: [
+            '**`/inv` & `/explorer`:** Tối ưu **Bộ 1/2/3** nhanh gấp nhiều lần, giữ nguyên thanh nút bấm khi chuyển bộ liên tiếp, sửa lỗi mất biến `{ex_food_res}` khi mua thức ăn tại `/explorer`, cập nhật mốc lực **3.5k–112k** và sửa lỗi chuyển trang `/wiki` công khai.',
+            '**Quà Mở Bản v1.9:** Bấm **[Nhận Quà Cập Nhật]** nhận ngay **`+1.500 LT • +200 Linh Quả • +5 Tinh Thạch Hồng Kim`**!',
+          ],
+        },
+      ],
+    },
+  ],
+};
 
 /**
  * Đại Cập Nhật v1.8 — Thiện Cảm Linh Thú (/pet), AI Tâm Tình, 41 Viền Chân Thần, Thanh EXP & /upgrade:
@@ -394,6 +464,7 @@ export const V15_DRAFT_CHANGELOG = {
 };
 
 export const CHANGELOGS = [
+  V19_CHANGELOG,
   V18_CHANGELOG,
   V171_CHANGELOG,
   V17_CHANGELOG,

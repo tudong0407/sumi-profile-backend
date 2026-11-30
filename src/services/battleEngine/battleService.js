@@ -64,8 +64,14 @@ import {
 
 export const PVP_DAILY_LT_LIMIT = 15;
 export const PVE_FREE_DAILY_LT_LIMIT = 25;
-export const BATTLE_WIN_LT = 10;
+export const BATTLE_WIN_LT = 45;
+export const BATTLE_WIN_LT_MIN = 40;
+export const BATTLE_WIN_LT_MAX = 50;
 export const BATTLE_LOSS_LT = 5;
+
+function rollBattleWinLt() {
+  return BATTLE_WIN_LT_MIN + Math.floor(Math.random() * (BATTLE_WIN_LT_MAX - BATTLE_WIN_LT_MIN + 1));
+}
 export const BATTLE_COOLDOWN_MS = 15000;
 
 const BATTLE_CACHE_MAX = 30;
@@ -1018,7 +1024,8 @@ export async function applyBattleLinhThachReward({
       updated_at: now.toISOString(),
     }, { onConflict: 'user_id' });
 
-    const rawDelta = attackerWon ? (await applyAllSourceLtBonus(attackerId, BATTLE_WIN_LT)).finalLt : -BATTLE_LOSS_LT;
+    const winLt = rollBattleWinLt();
+    const rawDelta = attackerWon ? (await applyAllSourceLtBonus(attackerId, winLt)).finalLt : -BATTLE_LOSS_LT;
     const bal = await adjustUserLinhThach(attackerId, rawDelta);
     const actualDelta = bal ? bal.delta : rawDelta;
     const signStr = actualDelta >= 0 ? `+${actualDelta}` : `${actualDelta}`;
@@ -1052,10 +1059,11 @@ export async function applyBattleLinhThachReward({
       updated_at: now.toISOString(),
     }, { onConflict: 'user_id' });
 
-    const atkDeltaRaw = attackerWon ? (await applyAllSourceLtBonus(attackerId, BATTLE_WIN_LT)).finalLt : -BATTLE_LOSS_LT;
+    const winLt = rollBattleWinLt();
+    const atkDeltaRaw = attackerWon ? (await applyAllSourceLtBonus(attackerId, winLt)).finalLt : -BATTLE_LOSS_LT;
     const defDeltaRaw = attackerWon
-      ? -BATTLE_LOSS_LT
-      : (/^[0-9]{17,20}$/.test(String(defenderId || '')) ? (await applyAllSourceLtBonus(defenderId, BATTLE_WIN_LT)).finalLt : BATTLE_WIN_LT);
+      ? 0
+      : (/^[0-9]{17,20}$/.test(String(defenderId || '')) ? (await applyAllSourceLtBonus(defenderId, winLt)).finalLt : winLt);
 
     const atkBal = await adjustUserLinhThach(attackerId, atkDeltaRaw);
     const defBal = /^[0-9]{17,20}$/.test(String(defenderId || '')) && defenderId !== attackerId

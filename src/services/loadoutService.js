@@ -194,8 +194,6 @@ export async function switchLoadout(userId, rawSlot, opts = {}) {
       : 1;
 
     if (currentSlot === targetSlot) {
-      await syncActiveLoadoutFromCurrentGear(cleanId, targetSlot).catch(() => {});
-      invalidateInventoryCache(cleanId);
       return getInventory(cleanId, {
         ...opts,
         bannerText: `Đang dùng sẵn **Bộ ${targetSlot}**.`,
