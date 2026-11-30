@@ -758,3 +758,261 @@ export function renderInteractiveBattleLogPage({
 </body>
 </html>`;
 }
+
+/**
+ * Render trang Web Soi Full HAX & Trang Bị trước trận (KHÔNG có kết quả/lịch sử hiệp đấu).
+ * Dùng cho /bet (phiên đang mở cược) và /dungeon (Tầng 12 Boss).
+ */
+export function renderPreBattleLoadoutPage({
+  title = 'Soi Trang Bị & HAX Trước Trận',
+  subtitle = '',
+  badgeText = 'Chế Độ Soi HAX (Chưa Đánh)',
+  statusBanner = 'Bảng soi trước thông số, Pet HAX, Pháp Bảo và Lãnh Địa. Kết quả trận đấu được bảo mật hoàn toàn!',
+  previewImageUrl = '',
+  rosterStructured = null,
+  countdownSec = null,
+  themeAccent = '#8b5cf6',
+} = {}) {
+  const hasCountdown = Number.isFinite(Number(countdownSec)) && Number(countdownSec) > 0;
+  const initSec = hasCountdown ? Math.max(0, Math.floor(Number(countdownSec))) : 0;
+  const rosterHtml = renderStructuredRosterHtml(rosterStructured);
+
+  return `<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>${escapeHtml(title)}</title>
+  <style>
+    :root { color-scheme: dark; --accent: ${escapeHtml(themeAccent)}; }
+    * { box-sizing: border-box; }
+    body {
+      background: radial-gradient(circle at top, #23133d 0%, #0b0716 75%);
+      color: #f3e8ff;
+      font-family: 'Be Vietnam Pro', 'Segoe UI', system-ui, -apple-system, sans-serif;
+      margin: 0;
+      padding: 18px 12px 44px;
+      line-height: 1.55;
+    }
+    .container {
+      max-width: 1020px;
+      margin: 0 auto;
+      background: rgba(20, 14, 38, 0.94);
+      border: 1px solid rgba(139, 92, 246, 0.42);
+      border-radius: 18px;
+      padding: 20px 22px;
+      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.72);
+    }
+    .header-bar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      border-bottom: 1px solid rgba(139, 92, 246, 0.28);
+      padding-bottom: 12px;
+      margin-bottom: 14px;
+    }
+    h1 { font-size: 1.22rem; margin: 0; color: #f9a8d4; }
+    .sub-txt { font-size: 0.85rem; color: #cbd5e1; margin-top: 4px; }
+    .meta-badges { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .badge {
+      background: rgba(139, 92, 246, 0.18);
+      border: 1px solid rgba(167, 139, 250, 0.45);
+      color: #ede9fe;
+      padding: 4px 11px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 600;
+    }
+    .ttl-badge {
+      background: rgba(56, 189, 248, 0.12);
+      border-color: rgba(56, 189, 248, 0.35);
+      color: #bae6fd;
+    }
+    .render-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: rgba(15, 23, 42, 0.78);
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      border-radius: 12px;
+      padding: 10px 14px;
+      margin-bottom: 14px;
+      font-size: 0.88rem;
+      color: #e2e8f0;
+    }
+    .reload-btn {
+      background: linear-gradient(135deg, #8b5cf6, #ec4899);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 0.82rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .stage-wrap {
+      position: relative;
+      text-align: center;
+      background: #090512;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 14px;
+      padding: 8px;
+      margin-bottom: 14px;
+    }
+    .stage-wrap img {
+      max-width: 100%;
+      height: auto;
+      border-radius: 10px;
+      display: block;
+      margin: 0 auto;
+    }
+    details.roster-details {
+      background: rgba(15, 23, 42, 0.58);
+      border: 1px solid rgba(148, 163, 184, 0.24);
+      border-radius: 14px;
+      padding: 12px 16px;
+      font-size: 0.87rem;
+    }
+    details.roster-details summary { cursor: pointer; font-weight: 700; color: #f1f5f9; padding: 2px 0; }
+    .roster-grid-2col {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 2px minmax(0, 1fr);
+      gap: 16px;
+      margin-top: 12px;
+      align-items: start;
+    }
+    .roster-divider {
+      width: 2px;
+      min-height: 100%;
+      background: linear-gradient(180deg, rgba(236, 72, 153, 0.55), rgba(56, 189, 248, 0.55));
+      border-radius: 2px;
+    }
+    .roster-col {
+      background: rgba(12, 9, 24, 0.7);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 12px;
+      padding: 12px;
+    }
+    .roster-col.side-a { border-color: rgba(236, 72, 153, 0.35); }
+    .roster-col.side-b { border-color: rgba(56, 189, 248, 0.35); }
+    .roster-side-head { font-weight: 800; font-size: 0.96rem; margin-bottom: 10px; padding-bottom: 6px; border-bottom: 1px solid rgba(148, 163, 184, 0.2); }
+    .roster-side-head.side-a { color: #f9a8d4; }
+    .roster-side-head.side-b { color: #7dd3fc; }
+    .unit-block { margin-bottom: 16px; }
+    .unit-block:last-child { margin-bottom: 0; }
+    .unit-head { margin-bottom: 10px; }
+    .unit-player { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 0.94rem; color: #f8fafc; margin-bottom: 3px; }
+    .unit-pet { font-size: 0.95rem; color: #fde68a; margin-bottom: 2px; }
+    .unit-meta { font-size: 0.8rem; color: #94a3b8; }
+    .role-badge {
+      background: rgba(251, 191, 36, 0.16);
+      border: 1px solid rgba(251, 191, 36, 0.42);
+      color: #fde68a;
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 1px 7px;
+      border-radius: 999px;
+    }
+    .fatigue-pill {
+      background: rgba(244, 63, 94, 0.16);
+      border: 1px solid rgba(244, 63, 94, 0.42);
+      color: #fda4af;
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 1px 7px;
+      border-radius: 999px;
+    }
+    .stat-pills { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-bottom: 10px; }
+    .stat-pill {
+      background: rgba(15, 11, 28, 0.88);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 8px;
+      padding: 5px 6px;
+      text-align: center;
+    }
+    .stat-pill span { display: block; font-size: 0.68rem; color: #94a3b8; font-weight: 700; letter-spacing: 0.03em; }
+    .stat-pill strong { display: block; font-size: 0.84rem; color: #fde047; }
+    .section-card {
+      background: rgba(15, 11, 28, 0.76);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 10px;
+      padding: 9px 11px;
+      margin-top: 10px;
+    }
+    .section-card.domain-card { border-color: rgba(168, 85, 247, 0.36); }
+    .section-card.hax-card { border-color: rgba(236, 72, 153, 0.3); }
+    .section-label { font-size: 0.74rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; color: #cbd5e1; margin-bottom: 5px; }
+    .hax-body { font-size: 0.85rem; color: #f8fafc; line-height: 1.5; }
+    .sub-desc { color: #cbd5e1; font-weight: 400; }
+    .dom-title { font-size: 0.88rem; color: #f8fafc; line-height: 1.45; }
+    .dom-meta { color: #c4b5fd; font-size: 0.8rem; }
+    .dom-sub-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding-top: 7px; border-top: 1px dashed rgba(148, 163, 184, 0.22); }
+    .dom-row { font-size: 0.82rem; color: #e2e8f0; line-height: 1.45; }
+    .equip-list { display: flex; flex-direction: column; gap: 6px; }
+    .equip-item { font-size: 0.82rem; color: #e2e8f0; background: rgba(255, 255, 255, 0.03); border-radius: 7px; padding: 6px 8px; }
+    .equip-head { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-bottom: 2px; }
+    .equip-slot { color: #93c5fd; font-weight: 700; font-size: 0.75rem; }
+    .equip-desc { color: #cbd5e1; font-size: 0.8rem; }
+    .roster-opening-box { margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(148, 163, 184, 0.24); }
+    .matchup-line { margin-bottom: 10px; font-size: 0.88rem; color: #fde68a; }
+    .opening-title { font-size: 0.84rem; font-weight: 800; color: #f9a8d4; margin-bottom: 6px; }
+    .opening-list { display: flex; flex-direction: column; gap: 5px; }
+    .opening-item { background: rgba(255, 255, 255, 0.03); border-left: 3px solid rgba(168, 85, 247, 0.6); border-radius: 6px; padding: 5px 9px; font-size: 0.83rem; color: #e2e8f0; }
+    @media (max-width: 780px) {
+      .roster-grid-2col { grid-template-columns: 1fr; gap: 14px; }
+      .roster-divider { height: 1px; min-height: 1px; width: 100%; background: linear-gradient(90deg, rgba(236, 72, 153, 0.5), rgba(56, 189, 248, 0.5)); }
+      .stat-pills { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    .d-emoji { width: 1.15em; height: 1.15em; vertical-align: -0.2em; object-fit: contain; }
+    code { background: rgba(255,255,255,0.08); padding: 1px 5px; border-radius: 5px; color: #fde68a; }
+    a { color: #93c5fd; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header-bar">
+      <div>
+        <h1>🔍 ${escapeHtml(title)}</h1>
+        ${subtitle ? `<div class="sub-txt">${escapeHtml(subtitle)}</div>` : ''}
+      </div>
+      <div class="meta-badges">
+        <span class="badge">${escapeHtml(badgeText)}</span>
+        ${hasCountdown ? `<span class="badge ttl-badge" id="bet-countdown">Mở kết quả sau: ${initSec}s</span>` : ''}
+      </div>
+    </div>
+
+    <div class="render-bar">
+      <span>🛡️ ${escapeHtml(statusBanner)}</span>
+      <button type="button" class="reload-btn" onclick="location.reload()">↻ Tải Lại</button>
+    </div>
+
+    ${previewImageUrl ? `<div class="stage-wrap"><img src="${escapeHtml(previewImageUrl)}" alt="Preview Loadout"></div>` : ''}
+
+    <details class="roster-details" open>
+      <summary>📋 Bảng Soi Full Chỉ Số, Pet HAX, Pháp Bảo &amp; Lãnh Địa</summary>
+      ${rosterHtml || '<div class="sub-txt" style="margin-top:8px;">Chưa có dữ liệu đội hình.</div>'}
+    </details>
+  </div>
+  ${hasCountdown ? `<script>
+    (function () {
+      let rem = ${initSec};
+      const el = document.getElementById('bet-countdown');
+      if (!el) return;
+      const timer = setInterval(function () {
+        rem = Math.max(0, rem - 1);
+        if (rem <= 0) {
+          clearInterval(timer);
+          el.textContent = 'Đã đóng sổ! Bấm Tải Lại để xem kết quả';
+        } else {
+          el.textContent = 'Mở kết quả sau: ' + rem + 's';
+        }
+      }, 1000);
+    })();
+  </script>` : ''}
+</body>
+</html>`;
+}

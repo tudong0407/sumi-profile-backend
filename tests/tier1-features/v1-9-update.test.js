@@ -283,3 +283,37 @@ test('Ver 1.9.3 /bet V2 ACK + ^[AB]$ + flat choices & /dungeon ?q=fast render', 
   assert.ok(dungeonSrc.includes('?q=fast'), '/dungeon battle card URL must use ?q=fast');
   assert.ok(dungeonSrc.includes('scale: 0.6'), '/dungeon fast render must use scale: 0.6');
 });
+
+test('Ver 1.9.4 /bet Modals, 1.0x card render & spoiler-free Pre-Battle Web HAX Inspector', async () => {
+  const fs = await import('node:fs');
+  const { renderPreBattleLoadoutHtml } = await import('../../src/services/battleService.js');
+  const { resolveBetBattle } = await import('../../src/services/betService.js');
+  const deployScript = fs.readFileSync('scripts/deploy_v1_9_botghost.mjs', 'utf8');
+  const betSrc = fs.readFileSync('src/services/betService.js', 'utf8');
+  const dungeonSrc = fs.readFileSync('src/services/dungeonService.js', 'utf8');
+
+  for (const modalId of ['bet_m_conv_lt', 'bet_m_cash_lt', 'bet_m_a', 'bet_m_b', 'bet_m_shop']) {
+    assert.ok(deployScript.includes(modalId), `deploy script must include modal ${modalId}`);
+  }
+  assert.equal(deployScript.includes('Đổi 500'), false, 'fixed 500 convert button must be removed');
+  assert.equal(deployScript.includes('Cược Cửa A (500)'), false, 'fixed 500 wager button must be removed');
+  assert.ok(betSrc.includes('scale: 1.0'), '/bet card render must use scale: 1.0');
+  assert.ok(betSrc.includes('Soi Full HAX & Trang Bị Phiên'), '/bet hub must link to pre-battle HAX inspector');
+  assert.ok(betSrc.includes('Xem Kết Quả Phiên Trước'), '/bet hub must link to previous epoch result');
+  assert.ok(dungeonSrc.includes('/dungeon/boss-loadout/'), '/dungeon Floor 12 must link to boss-loadout');
+
+  const resolved = await resolveBetBattle(999);
+  const sim = resolved.battleResult;
+  const html = renderPreBattleLoadoutHtml(sim, {
+    title: 'Soi Cửa Phiên Cược #999',
+    countdownSec: 120,
+  });
+
+  assert.ok(html.includes('roster-details') && html.includes('<details class="roster-details" open>'));
+  assert.ok(html.includes(sim.combatants.attacker.name) && html.includes(sim.combatants.defender.name));
+  assert.ok(html.includes('Mở kết quả sau: 120s'));
+  assert.equal(html.includes('winner-box'), false, 'Pre-Battle HTML must NOT contain winner-box');
+  assert.equal(html.includes('turnLogEvents'), false, 'Pre-Battle HTML must NOT contain turnLogEvents');
+  assert.equal(html.includes('renderAllUrl'), false, 'Pre-Battle HTML must NOT contain renderAllUrl');
+  assert.equal(html.includes('Khai Trận HAX'), false, 'Pre-Battle HTML must NOT leak opening battle events');
+});

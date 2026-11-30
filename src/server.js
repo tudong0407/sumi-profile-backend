@@ -22,6 +22,7 @@ import {
   getBattleFrameMeta,
   getBattleLogPayload,
   renderBattleLogHtml,
+  renderPreBattleLoadoutHtml,
   renderSingleBattleTurnOnDemand,
   renderAllBattleTurnsOnDemand,
   renderBattleCardQueued,
@@ -987,7 +988,26 @@ app.get(['/api/battle/logs/:battleId/view', '/api/battle/logs/:battleId', '/batt
       const ep = Number(betMatch[1]);
       const { epoch: curEp, remainingSec } = getBetEpochInfo();
       if (ep > curEp || (ep === curEp && remainingSec > BET_LOCK_SECONDS)) {
-        return res.status(200).send('<html><body style="background:#0f172a;color:#e2e8f0;font-family:sans-serif;padding:32px;text-align:center;"><h2>Phiên cược #' + ep + ' đang mở cược!</h2><p>Kết quả và diễn biến trận đấu sẽ được mở khóa khi phiên đóng sổ (15 giây cuối).</p></body></html>');
+        if (String(req.query.format || '').toLowerCase() === 'json') {
+          return res.status(200).json({ success: true, locked: true, phase: 'betting', epoch: ep, remainingSec });
+        }
+        if (ep > curEp) {
+          return res.status(200).send('<html><body style="background:#0f172a;color:#e2e8f0;font-family:sans-serif;padding:32px;text-align:center;"><h2>Phiên cược #' + ep + ' chưa mở!</h2><p>Vui lòng quay lại khi phiên bắt đầu.</p></body></html>');
+        }
+        const resolved = await resolveBetBattle(ep);
+        const lockInSec = Math.max(0, remainingSec - BET_LOCK_SECONDS);
+        const html = renderPreBattleLoadoutHtml(resolved?.battleResult, {
+          title: `Soi Cửa Phiên Cược #${ep}`,
+          subtitle: `${resolved?.battleResult?.combatants?.attacker?.name || 'Cửa A'} vs ${resolved?.battleResult?.combatants?.defender?.name || 'Cửa B'}`,
+          badgeText: `Phiên #${ep} • Đang Mở Cược`,
+          statusBanner: 'Chế độ soi Full HAX & Trang Bị trước trận. Kết quả và diễn biến trận đấu được khóa hoàn toàn cho tới 15 giây cuối!',
+          previewImageUrl: `/api/bet/card/${ep}.webp?t=${Date.now()}`,
+          countdownSec: lockInSec,
+          themeAccent: '#8b5cf6',
+        });
+        res.set('Content-Type', 'text/html; charset=utf-8');
+        res.set('Cache-Control', 'no-cache');
+        return res.status(200).send(html);
       }
       await resolveBetBattle(ep);
     }
@@ -3386,6 +3406,30 @@ app.get('/api/dungeon/boss-preview/:runIdSpec', async (req, res) => {
   } catch (err) {
     console.error('[Server] Lỗi render /api/dungeon/boss-preview:', err);
     return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.get('/dungeon/boss-loadout/:runId', async (req, res) => {
+  try {
+    const runId = String(req.params.runId || '').trim();
+    const battleResult = await getDungeonBossPreviewBattle(runId);
+    if (!battleResult) {
+      return res.status(404).send('<html><body style="background:#0f172a;color:#e2e8f0;font-family:sans-serif;padding:32px;text-align:center;"><h2>Không tìm thấy lượt Bí Cảnh!</h2><p>Lượt Bí Cảnh này đã kết thúc hoặc không tồn tại.</p></body></html>');
+    }
+    const html = renderPreBattleLoadoutHtml(battleResult, {
+      title: `Soi Trùm Cuối Bí Cảnh — ${battleResult?.combatants?.defender?.name || 'Boss'}`,
+      subtitle: `${battleResult?.combatants?.attacker?.name || 'Tu Sĩ'} vs ${battleResult?.combatants?.defender?.name || 'Boss Tầng 12'}`,
+      badgeText: 'Bí Cảnh Tầng 12 • Trùm Cuối',
+      statusBanner: 'Soi trước chỉ số, Pet HAX, Pháp Bảo & Lãnh Địa của Trùm Cuối trước khi quyết định Khiêu Chiến hoặc Rút Lui.',
+      previewImageUrl: `/api/dungeon/boss-preview/${encodeURIComponent(runId)}.webp`,
+      themeAccent: '#f59e0b',
+    });
+    res.set('Content-Type', 'text/html; charset=utf-8');
+    res.set('Cache-Control', 'no-cache');
+    return res.status(200).send(html);
+  } catch (err) {
+    console.error('[Server] Lỗi render /dungeon/boss-loadout:', err);
+    return res.status(500).send('Lỗi hiển thị thông tin Trùm Cuối.');
   }
 });
 

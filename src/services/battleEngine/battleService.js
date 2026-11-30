@@ -30,6 +30,7 @@ import {
 import {
   renderExpiredBattleLogHtml,
   renderInteractiveBattleLogPage,
+  renderPreBattleLoadoutPage,
   stripDiscordTagsToHtml,
 } from './webBattleLogHtml.js';
 
@@ -466,26 +467,7 @@ export async function renderBattleLogHtml(battleId) {
         },
       ];
 
-  const headerEndIdx = (r.untruncatedLogLines || []).findIndex((l) => l.startsWith('**Diễn Biến'));
-  const rosterHtmlLines = headerEndIdx > 0 ? r.untruncatedLogLines.slice(0, headerEndIdx) : [];
-  const openingIdx = rosterHtmlLines.findIndex((l) => l.includes('Khai Trận HAX'));
-  const openingEvents = openingIdx >= 0 ? rosterHtmlLines.slice(openingIdx + 1).filter((l) => l.trim()) : [];
-  const matchupLineRaw = rosterHtmlLines.find((l) => l.includes('Tương khắc:')) || '';
-  const matchupNote = matchupLineRaw
-    ? matchupLineRaw.replace(/^•\s*Tương khắc:\s*/i, '').replace(/\*\*/g, '').trim()
-    : '';
-  const leftUnit = buildStructuredUnitForWeb(r.combatants?.attacker, r.initialHp?.attacker, r.domainSummary?.attacker);
-  const rightUnit = buildStructuredUnitForWeb(r.combatants?.defender, r.initialHp?.defender, r.domainSummary?.defender);
-  const rosterStructured = (leftUnit && rightUnit)
-    ? {
-        leftTitle: 'Phe Công',
-        rightTitle: 'Phe Thủ',
-        leftUnits: [leftUnit],
-        rightUnits: [rightUnit],
-        matchupNote,
-        openingEvents,
-      }
-    : null;
+  const { rosterHtmlLines, rosterStructured } = buildStructuredRosterFromBattle(r, { includeOpeningEvents: true });
   const winnerSummaryHtml = stripDiscordTagsToHtml(
     `${em('su_winner_trophy')} **KẾT QUẢ:** **${r.winner?.name}** (${r.winner?.pet}) chiến thắng **${r.loser?.name}** (${r.loser?.pet}) sau **${r.turnCount} hiệp**!${r.reward_summary ? ` • ${r.reward_summary}` : ''}`,
   );
@@ -506,6 +488,48 @@ export async function renderBattleLogHtml(battleId) {
   });
 
   return { found: true, html };
+}
+
+function buildStructuredRosterFromBattle(r, { includeOpeningEvents = true } = {}) {
+  const headerEndIdx = (r.untruncatedLogLines || []).findIndex((l) => l.startsWith('**Diễn Biến'));
+  const rosterHtmlLines = headerEndIdx > 0 ? r.untruncatedLogLines.slice(0, headerEndIdx) : [];
+  const openingIdx = rosterHtmlLines.findIndex((l) => l.includes('Khai Trận HAX'));
+  const openingEvents = includeOpeningEvents && openingIdx >= 0
+    ? rosterHtmlLines.slice(openingIdx + 1).filter((l) => l.trim())
+    : [];
+  const matchupLineRaw = rosterHtmlLines.find((l) => l.includes('Tương khắc:')) || '';
+  const matchupNote = matchupLineRaw
+    ? matchupLineRaw.replace(/^•\s*Tương khắc:\s*/i, '').replace(/\*\*/g, '').trim()
+    : '';
+  const leftUnit = buildStructuredUnitForWeb(r.combatants?.attacker, r.initialHp?.attacker, r.domainSummary?.attacker);
+  const rightUnit = buildStructuredUnitForWeb(r.combatants?.defender, r.initialHp?.defender, r.domainSummary?.defender);
+  const rosterStructured = (leftUnit && rightUnit)
+    ? {
+        leftTitle: 'Phe Công',
+        rightTitle: 'Phe Thủ',
+        leftUnits: [leftUnit],
+        rightUnits: [rightUnit],
+        matchupNote,
+        openingEvents,
+      }
+    : null;
+  return { rosterHtmlLines, rosterStructured };
+}
+
+export function renderPreBattleLoadoutHtml(r, opts = {}) {
+  if (!r) return null;
+  // Tuyệt đối không gửi openingEvents để tránh lộ diễn biến/kết quả; chỉ giữ tương khắc + loadout 2 bên
+  const { rosterStructured } = buildStructuredRosterFromBattle(r, { includeOpeningEvents: false });
+  return renderPreBattleLoadoutPage({
+    title: opts.title || `${r.combatants?.attacker?.name || 'Phe Công'} vs ${r.combatants?.defender?.name || 'Phe Thủ'}`,
+    subtitle: opts.subtitle || `${r.combatants?.attacker?.petName || ''} vs ${r.combatants?.defender?.petName || ''}`,
+    badgeText: opts.badgeText || 'Soi HAX Trước Trận',
+    statusBanner: opts.statusBanner,
+    previewImageUrl: opts.previewImageUrl || '',
+    rosterStructured,
+    countdownSec: opts.countdownSec ?? null,
+    themeAccent: opts.themeAccent || '#8b5cf6',
+  });
 }
 
 export function buildAdaptiveFrames(turns, turnCount, initialHp, finalHp, headline) {

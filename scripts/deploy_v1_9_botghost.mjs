@@ -316,6 +316,38 @@ function btnCfg(label, style, emojiKey, row = '1', weight = '1', showReplies = '
   };
 }
 
+function modalAct(gb, id, {
+  modalId,
+  title,
+  label,
+  variable = 'amt',
+  placeholder = 'Nhập số lượng...',
+  defaultValue = '1',
+  minLength = '1',
+  maxLength = '6',
+}, pos = { x: 0, y: 0 }) {
+  return gb.act(id, 'modal', {
+    modal_id: modalId,
+    modal_settings: {
+      title: String(title).slice(0, 45),
+      components: [{
+        label: String(label).slice(0, 45),
+        variable,
+        maxLength: String(maxLength),
+        minLength: String(minLength),
+        placeholder: String(placeholder).slice(0, 100),
+        required: true,
+        inputStyle: 'SHORT',
+        defaultValue: String(defaultValue),
+        hidden: '',
+      }],
+    },
+    ephemeral: false,
+    validated: true,
+    linked: true,
+  }, pos);
+}
+
 function buildBetCommand() {
   const gb = new V19GraphBuilder();
   const root = gb.rootSlash('bet', 'Đấu Trường Cá Cược Huyền Vũ (/bet) — Cược Bot 5p/phiên & Đổi Chip -10%', { ephemeral: false });
@@ -355,15 +387,14 @@ function buildBetCommand() {
   const hubApi = apiAction(gb, 'bet_hub_api', 'bet_hub', 'GET', `${BACKEND_BASE}/api/bet/hub/{user_id}`, '', { x: 260, y: 340 });
   const betRows = [
     [
-      { kind: 'button', nodeId: 'bet_btn_conv500', label: 'Đổi 500 LT→Chip', style: 'SUCCESS', emoji_id: uidId('bet_chip', 'su_coin'), showReplies: 'show', who_can_press: 'user' },
-      { kind: 'button', nodeId: 'bet_btn_conv2k', label: 'Đổi 2000 LT→Chip', style: 'SUCCESS', emoji_id: uidId('bet_chip', 'su_coin'), showReplies: 'show', who_can_press: 'user' },
-      { kind: 'button', nodeId: 'bet_btn_cash500', label: 'Rút 500 Chip→LT', style: 'SECONDARY', emoji_id: uidId('su_linhthach', 'su_coin'), showReplies: 'show', who_can_press: 'user' },
+      { kind: 'button', nodeId: 'bet_btn_conv_lt', label: 'Đổi LT → Chip', style: 'SUCCESS', emoji_id: uidId('bet_chip', 'su_coin'), showReplies: 'show', who_can_press: 'user' },
+      { kind: 'button', nodeId: 'bet_btn_cash_lt', label: 'Rút Chip → LT', style: 'SECONDARY', emoji_id: uidId('su_linhthach', 'su_coin'), showReplies: 'show', who_can_press: 'user' },
       { kind: 'button', nodeId: 'bet_btn_hist', label: 'Lịch Sử Cược', style: 'SECONDARY', emoji_id: uidId('su_wiki_scroll', 'su_sparkle'), showReplies: 'show', who_can_press: 'user' },
       { kind: 'button', nodeId: 'bet_btn_ref', label: 'Làm Mới Phiên', style: 'SECONDARY', emoji_id: uidId('su_arena', 'su_sparkle'), showReplies: 'show', who_can_press: 'user' },
     ],
     [
-      { kind: 'button', nodeId: 'bet_btn_a500', label: 'Cược Cửa A (500)', style: 'PRIMARY', emoji_id: uidId('su_crossed_swords', 'su_sparkle'), showReplies: 'show', who_can_press: 'user' },
-      { kind: 'button', nodeId: 'bet_btn_b500', label: 'Cược Cửa B (500)', style: 'PRIMARY', emoji_id: uidId('su_crossed_swords', 'su_sparkle'), showReplies: 'show', who_can_press: 'user' },
+      { kind: 'button', nodeId: 'bet_btn_a', label: 'Cược Cửa A', style: 'PRIMARY', emoji_id: uidId('su_crossed_swords', 'su_sparkle'), showReplies: 'show', who_can_press: 'user' },
+      { kind: 'button', nodeId: 'bet_btn_b', label: 'Cược Cửa B', style: 'PRIMARY', emoji_id: uidId('su_crossed_swords', 'su_sparkle'), showReplies: 'show', who_can_press: 'user' },
     ],
     [
       {
@@ -401,50 +432,79 @@ function buildBetCommand() {
   gb.link(noAckH, hubMsg.msgId);
 
   const actSpecs = [
-    { id: 'bet_btn_conv500', method: 'POST', url: '/api/bet/convert', body: { userId: '{user_id}', direction: 'lt_to_chip', amount: 500 }, eph: false, showImg: false },
-    { id: 'bet_btn_conv2k', method: 'POST', url: '/api/bet/convert', body: { userId: '{user_id}', direction: 'lt_to_chip', amount: 2000 }, eph: false, showImg: false },
-    { id: 'bet_btn_cash500', method: 'POST', url: '/api/bet/convert', body: { userId: '{user_id}', direction: 'chip_to_lt', amount: 500 }, eph: false, showImg: false },
-    { id: 'bet_btn_a500', method: 'POST', url: '/api/bet/wager', body: { userId: '{user_id}', side: 'A', amount: 500 }, eph: false, showImg: false },
-    { id: 'bet_btn_b500', method: 'POST', url: '/api/bet/wager', body: { userId: '{user_id}', side: 'B', amount: 500 }, eph: false, showImg: false },
+    {
+      id: 'bet_btn_conv_lt',
+      modal: { modalId: 'bet_m_conv_lt', title: 'Đổi Linh Thạch → Chip', label: 'Số Linh Thạch muốn đổi (tối thiểu 10)', variable: 'amt', placeholder: 'Ví dụ: 500, 2000, 10000', defaultValue: '500', minLength: '2', maxLength: '7' },
+      method: 'POST', url: '/api/bet/convert', body: { userId: '{user_id}', direction: 'lt_to_chip', amount: '{bet_m_conv_lt.amt}' }, eph: false, showImg: false,
+    },
+    {
+      id: 'bet_btn_cash_lt',
+      modal: { modalId: 'bet_m_cash_lt', title: 'Rút Chip → Linh Thạch', label: 'Số Chip muốn rút về LT (tối thiểu 10)', variable: 'amt', placeholder: 'Ví dụ: 500, 2000, 5000', defaultValue: '500', minLength: '2', maxLength: '7' },
+      method: 'POST', url: '/api/bet/convert', body: { userId: '{user_id}', direction: 'chip_to_lt', amount: '{bet_m_cash_lt.amt}' }, eph: false, showImg: false,
+    },
+    {
+      id: 'bet_btn_a',
+      modal: { modalId: 'bet_m_a', title: 'Đặt Cược Cửa A', label: 'Số Chip đặt Cửa A (50 - 5000)', variable: 'amt', placeholder: 'Min: 50 • Max: 5000', defaultValue: '500', minLength: '2', maxLength: '4' },
+      method: 'POST', url: '/api/bet/wager', body: { userId: '{user_id}', side: 'A', amount: '{bet_m_a.amt}' }, eph: false, showImg: false,
+    },
+    {
+      id: 'bet_btn_b',
+      modal: { modalId: 'bet_m_b', title: 'Đặt Cược Cửa B', label: 'Số Chip đặt Cửa B (50 - 5000)', variable: 'amt', placeholder: 'Min: 50 • Max: 5000', defaultValue: '500', minLength: '2', maxLength: '4' },
+      method: 'POST', url: '/api/bet/wager', body: { userId: '{user_id}', side: 'B', amount: '{bet_m_b.amt}' }, eph: false, showImg: false,
+    },
     { id: 'bet_btn_ref', method: 'GET', url: '/api/bet/hub/{user_id}', eph: false, showImg: true },
     { id: 'bet_btn_hist', method: 'GET', url: '/api/bet/history/{user_id}', eph: true, showImg: false },
   ];
 
   actSpecs.forEach((bs, i) => {
-    const x = -300 + i * 190;
+    const x = -300 + i * 210;
     const varName = `bet_act_${i}`;
-    const api = apiAction(gb, `${bs.id}_api`, varName, bs.method, `${BACKEND_BASE}${bs.url}`, bs.body ? JSON.stringify(bs.body) : '', { x, y: 740 });
-    if (bs.eph) {
-      const msg = gb.v2CardMessage(`${bs.id}_msg`, {
-        accentColor: '#8b5cf6',
-        topText: `{${varName}.response.top_text}`,
-        thumbnailUrl: `{${varName}.response.thumbnail_url}`,
-        ephemeral: true,
-      }, { x, y: 880 });
-      gb.chain([bs.id, api, msg.msgId]);
+    const api = apiAction(gb, `${bs.id}_api`, varName, bs.method, `${BACKEND_BASE}${bs.url}`, bs.body ? JSON.stringify(bs.body) : '', { x, y: 800 });
+    const msg = bs.eph
+      ? gb.v2CardMessage(`${bs.id}_msg`, {
+          accentColor: '#8b5cf6',
+          topText: `{${varName}.response.top_text}`,
+          thumbnailUrl: `{${varName}.response.thumbnail_url}`,
+          ephemeral: true,
+        }, { x, y: 950 })
+      : gb.v2CardMessage(`${bs.id}_msg`, {
+          accentColor: '#8b5cf6',
+          topText: `{${varName}.response.top_text}`,
+          thumbnailUrl: `{${varName}.response.thumbnail_url}`,
+          bodyText: `{${varName}.response.body_text}`,
+          ...(bs.showImg ? { imageUrl: `{${varName}.response.image_url}` } : {}),
+          ephemeral: true,
+        }, { x, y: 950 });
+
+    if (bs.modal) {
+      modalAct(gb, bs.modal.modalId, bs.modal, { x, y: 680 });
+      gb.chain([bs.id, bs.modal.modalId, api, msg.msgId]);
     } else {
-      const msg = gb.v2CardMessage(`${bs.id}_msg`, {
-        accentColor: '#8b5cf6',
-        topText: `{${varName}.response.top_text}`,
-        thumbnailUrl: `{${varName}.response.thumbnail_url}`,
-        bodyText: `{${varName}.response.body_text}`,
-        ...(bs.showImg ? { imageUrl: `{${varName}.response.image_url}` } : {}),
-        ephemeral: true,
-      }, { x, y: 880 });
       gb.chain([bs.id, api, msg.msgId]);
     }
   });
 
+  modalAct(gb, 'bet_m_shop', {
+    modalId: 'bet_m_shop',
+    title: 'Quầy Đổi Chip Huyền Vũ',
+    label: 'Số lượng vật phẩm muốn đổi (1 - 10)',
+    variable: 'qty',
+    placeholder: 'Min: 1 • Max: 10',
+    defaultValue: '1',
+    minLength: '1',
+    maxLength: '2',
+  }, { x: 1020, y: 680 });
+
   const shopApi = apiAction(gb, 'bet_shop_api', 'bet_shop_res', 'POST', `${BACKEND_BASE}/api/bet/shop`, JSON.stringify({
-    userId: '{user_id}', itemId: '{bet_shop_item}', quantity: 1,
-  }), { x: 1120, y: 740 });
+    userId: '{user_id}', itemId: '{bet_shop_item}', quantity: '{bet_m_shop.qty}',
+  }), { x: 1020, y: 800 });
   const shopMsg = embedMsg(gb, 'bet_shop_msg', {
     title: '{bet_shop_res.response.title}',
     description: '{bet_shop_res.response.description}',
     color: '#10b981',
     ephemeral: true,
-  }, { x: 1120, y: 880 });
-  gb.chain(['bet_shop_sel', shopApi, shopMsg]);
+  }, { x: 1020, y: 950 });
+  gb.chain(['bet_shop_sel', 'bet_m_shop', shopApi, shopMsg]);
 
   return { name: 'bet', kind: 'slash', groupId: PROFILE_GROUP_ID, enabled: true, elements: gb.elements() };
 }

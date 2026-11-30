@@ -12,6 +12,7 @@ export {
   getBattleFrameMeta,
   getBattleLogPayload,
   renderBattleLogHtml,
+  renderPreBattleLoadoutHtml,
   renderSingleBattleTurnOnDemand,
   renderAllBattleTurnsOnDemand,
   buildAdaptiveFrames,

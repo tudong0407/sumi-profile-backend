@@ -556,6 +556,7 @@ function buildFloorResponse(run, extraNote = '', combatMeta = null) {
     const bodyText =
       `${extraNote ? `${extraNote}\n\n` : ''}` +
       `**Trang Bị & Lãnh Địa Trùm Cuối:**\n${formatEnemyLoadoutSummary(boss)}\n\n` +
+      `• ${uiEm('ui_sparkle')} [Soi Full HAX Trùm Cuối (Web)](${PUBLIC_BASE_URL}/dungeon/boss-loadout/${run.id})\n` +
       `• Bấm **Khiêu Chiến Trùm Cuối** để đoạt phần thưởng lớn, hoặc **Rút Lui** để bảo toàn 100% LT hiện có.`;
     const previewUrl = `${PUBLIC_BASE_URL}/api/dungeon/boss-preview/${run.id}.webp?t=${Date.now()}`;
     if (!_memStore) {
