@@ -13,8 +13,19 @@ import {
   DUNGEON_TRAPS,
 } from '../data/v19DungeonCatalog.js';
 import { generateDoorClue } from '../data/v19DungeonClueBank.js';
+import {
+  PET_CATALOG,
+  PET_BY_TYPE,
+  EQUIPMENT_BY_ID,
+  DOMAIN_BY_ID,
+  DIVINE_SENSE_BY_ID,
+  DIVINE_REALM_BY_ID,
+} from '../data/catalog.js';
 import { compileCombatant } from './battleEngine/statsCompiler.js';
+import { simulateBattle } from './battleEngine/battleService.js';
 import { em, uiEm } from '../config/emojiHelper.js';
+
+const PUBLIC_BASE_URL = 'https://sumi-profile-backend.onrender.com';
 
 let _memStore = null;
 
@@ -198,7 +209,138 @@ function unpackRun(run) {
   return { state, buffs, debuffs, maxHp, currentHp, maxLtCap, items };
 }
 
-function buildFloorResponse(run, extraNote = '') {
+function formatEnemyLoadoutSummary(enemyCfg) {
+  const lo = enemyCfg?.loadout || {};
+  const pet = PET_BY_TYPE[lo.petType];
+  const w = EQUIPMENT_BY_ID[lo.weaponId];
+  const g = EQUIPMENT_BY_ID[lo.gemId];
+  const s = EQUIPMENT_BY_ID[lo.soulId];
+  const d = DOMAIN_BY_ID[lo.domainId];
+  const se = DIVINE_SENSE_BY_ID[lo.senseId];
+  const r = DIVINE_REALM_BY_ID[lo.realmId];
+  const clean = (x) => String(x || 'Không có').replace(/[«»]/g, '').trim();
+  return (
+    `• **Linh Thú:** ${pet ? `${clean(pet.pet_name)} (${pet.element})` : enemyCfg.name}\n` +
+    `• **Pháp Bảo [${lo.grade || 'A'}]:** ${clean(w?.item_name)} • ${clean(g?.item_name)} • ${clean(s?.item_name)}\n` +
+    `• **Lãnh Địa:** ${[d?.name, se?.name, r?.name].filter(Boolean).join(' • ') || 'Không có'}`
+  );
+}
+
+function buildDungeonEnemyProfile(enemyCfg, playerStats, isBoss = false) {
+  const lo = enemyCfg?.loadout || {};
+  const pet = PET_BY_TYPE[lo.petType] || PET_CATALOG[0];
+  const grade = lo.grade || (isBoss ? 'S' : 'A');
+  const weapon = EQUIPMENT_BY_ID[lo.weaponId] ? { ...EQUIPMENT_BY_ID[lo.weaponId], enchant_grade: grade } : null;
+  const gem = EQUIPMENT_BY_ID[lo.gemId] ? { ...EQUIPMENT_BY_ID[lo.gemId], enchant_grade: grade } : null;
+  const soul = EQUIPMENT_BY_ID[lo.soulId] ? { ...EQUIPMENT_BY_ID[lo.soulId], enchant_grade: grade } : null;
+  const domain = DOMAIN_BY_ID[lo.domainId] || null;
+  const sense = DIVINE_SENSE_BY_ID[lo.senseId] || null;
+  const realm = DIVINE_REALM_BY_ID[lo.realmId] || null;
+
+  const pRatio = Number(enemyCfg.powerRatio || (isBoss ? 1.08 : 0.78));
+  const hRatio = Number(enemyCfg.hpRatio || (isBoss ? 1.3 : 0.9));
+  const targetAtk = Math.max(300, Math.round(Number(playerStats.atk || 1500) * pRatio));
+  const targetDef = Math.max(150, Math.round(Number(playerStats.def || 800) * pRatio));
+  const targetHp = Math.max(1500, Math.round(Number(playerStats.maxHp || 10000) * hRatio));
+
+  return {
+    user_id: `dg_${enemyCfg.id || 'enemy'}`,
+    username: enemyCfg.name,
+    level: isBoss ? 92 : 76,
+    avatar_frame: 'default',
+    avatar_url: enemyCfg.imageUrl,
+    pet: {
+      name: enemyCfg.name,
+      pet_type: pet.pet_type,
+      rarity: pet.rarity,
+      element: enemyCfg.element || pet.element,
+      hax_skill: pet.hax_skill,
+      hax_desc: pet.hax_description,
+      level: isBoss ? 90 : 72,
+      star: isBoss ? 8 : 6,
+      enchant_grade: grade,
+      atk: Math.max(100, Math.round(targetAtk * 0.16)),
+      def: Math.max(80, Math.round(targetDef * 0.16)),
+      spd: Math.max(120, Math.round((pet.base_spd || 300) * (isBoss ? 1.15 : 0.95))),
+      base_atk: pet.base_atk,
+      base_def: pet.base_def,
+      base_spd: pet.base_spd,
+      bonus_atk: 0,
+      bonus_def: 0,
+      bonus_spd: 0,
+      bonus_hp: Math.max(500, Math.round(targetHp * 0.45)),
+      equipment: { weapon, gem, soul },
+    },
+    domain_loadout: { domain, sense, realm },
+  };
+}
+
+async function resolveDungeonPlayerInput(userId, combatState) {
+  const uid = String(userId || '');
+  if (!_memStore && /^[0-9]{15,22}$/.test(uid)) {
+    return uid;
+  }
+  const pet = PET_BY_TYPE.bach_ho || PET_CATALOG[0];
+  return {
+    user_id: uid || 'dg_player',
+    username: 'Tu Sĩ Thử Thách',
+    level: 70,
+    avatar_frame: 'default',
+    pet: {
+      name: pet.pet_name,
+      pet_type: pet.pet_type,
+      rarity: pet.rarity,
+      element: pet.element,
+      level: 70,
+      star: 5,
+      atk: Math.max(100, Math.round((combatState.atk || 1500) * 0.25)),
+      def: Math.max(80, Math.round((combatState.def || 800) * 0.25)),
+      spd: 350,
+      base_atk: pet.base_atk,
+      base_def: pet.base_def,
+      base_spd: pet.base_spd,
+      bonus_atk: 0,
+      bonus_def: 0,
+      bonus_spd: 0,
+      bonus_hp: Math.max(500, Math.round((combatState.maxHp || 10000) * 0.5)),
+      equipment: {},
+    },
+  };
+}
+
+export async function getDungeonBossPreviewBattle(runId) {
+  let run = null;
+  if (_memStore) {
+    run = _memStore.runs.find((r) => String(r.id) === String(runId)) || null;
+  } else {
+    const { data } = await supabase.from('dungeon_runs').select('*').eq('id', runId).maybeSingle();
+    run = data || null;
+  }
+  if (!run) return null;
+  const { state, buffs, debuffs, maxHp, currentHp } = unpackRun(run);
+  const boss = state.boss || DUNGEON_BOSSES[0];
+  const playerIn = await resolveDungeonPlayerInput(run.user_id, { maxHp, atk: buffs.atk, def: buffs.def });
+  const bossProfile = buildDungeonEnemyProfile(boss, { maxHp, atk: buffs.atk || 1500, def: buffs.def || 800 }, true);
+  return simulateBattle(playerIn, bossProfile, {
+    seed: Number(run.id || 1) * 991 + 12,
+    mode: 'dungeon',
+    dungeonRules: true,
+    playerInitialHp: currentHp,
+    playerFloorBuffs: {
+      atkMult: (buffs.atkBuff || 0) - (debuffs.atkDebuff || 0),
+      defMult: (buffs.defBuff || 0) - (debuffs.defDebuff || 0),
+      critAdd: buffs.critBuff || 0,
+    },
+    applyRewards: false,
+    enforceCooldown: false,
+    skipExplorerPetCheck: true,
+    preRender: false,
+    saveBattleLog: false,
+    maxTurns: 2,
+  });
+}
+
+function buildFloorResponse(run, extraNote = '', combatMeta = null) {
   const { state, buffs, debuffs, maxHp, currentHp, maxLtCap } = unpackRun(run);
   const hpPct = Math.max(0, Math.round(Number(run.hp_pct ?? 100)));
   const portalEm = em('dungeon_portal', em('su_portal'));
@@ -208,21 +350,32 @@ function buildFloorResponse(run, extraNote = '') {
 
   if (run.floor >= DUNGEON_TOTAL_FLOORS) {
     const boss = state.boss || DUNGEON_BOSSES[0];
+    const topText =
+      `## ${boss.icon} Tầng ${run.floor}/${DUNGEON_TOTAL_FLOORS} — TRÙM CUỐI: ${boss.name}\n` +
+      `• **Sinh Lực Còn Lại:** \`${currentHp.toLocaleString('vi-VN')}/${maxHp.toLocaleString('vi-VN')}\` (${hpPct}%)\n` +
+      `• **LT Đang Tích Lũy:** \`${Number(run.bag_lt || 0).toLocaleString('vi-VN')}/${maxLtCap.toLocaleString('vi-VN')}\` LT • **Tinh Anh đã hạ:** \`${run.miniboss_kills}\`\n` +
+      `• **Luật Bí Cảnh:** Cấm mọi Hax Hồi Máu / Hồi Sinh / Bất Tử • Khiên giảm 50%.`;
+    const bodyText =
+      `${extraNote ? `${extraNote}\n\n` : ''}` +
+      `**Trang Bị & Lãnh Địa Trùm Cuối:**\n${formatEnemyLoadoutSummary(boss)}\n\n` +
+      `• Bấm **Khiêu Chiến Trùm Cuối** để đoạt phần thưởng lớn, hoặc **Rút Lui** để bảo toàn 100% LT hiện có.`;
+    const previewUrl = `${PUBLIC_BASE_URL}/api/dungeon/boss-preview/${run.id}.webp?t=${Date.now()}`;
+
     return {
       success: true,
       status: 'active',
+      ui_state: 'boss',
       floor: run.floor,
       isBossFloor: true,
       runId: run.id,
       title: `${boss.icon} Tầng ${run.floor}/${DUNGEON_TOTAL_FLOORS} — TRÙM CUỐI: ${boss.name}`,
-      description:
-        `${extraNote ? `${extraNote}\n\n` : ''}` +
-        `• **Sinh Lực Còn Lại:** \`${currentHp.toLocaleString('vi-VN')}/${maxHp.toLocaleString('vi-VN')}\` (${hpPct}%)\n` +
-        `• **LT Đang Tích Lũy:** \`${Number(run.bag_lt || 0).toLocaleString('vi-VN')}/${maxLtCap.toLocaleString('vi-VN')}\` LT • **Tinh Anh đã hạ:** \`${run.miniboss_kills}\`\n` +
-        `• **Luật Bí Cảnh:** Cấm mọi Hax Hồi Máu / Hồi Sinh / Bất Tử • Khiên giảm 50%.\n\n` +
-        `${boss.icon} **${boss.name}** *(${boss.title} • Hệ ${boss.element})* đang chặn cửa cuối!\n` +
-        `• Bấm **Khiêu Chiến Trùm Cuối** để đoạt phần thưởng lớn, hoặc **Rút Lui** để bảo toàn 100% LT hiện có.`,
-      image_url: boss.imageUrl,
+      description: `${topText.replace(/^## [^\n]+\n/, '')}\n\n${bodyText}`,
+      top_text: topText,
+      body_text: bodyText,
+      thumbnail_url: boss.imageUrl,
+      image_url: previewUrl,
+      web_log_url: combatMeta?.webLogUrl || '',
+      has_web_log: combatMeta?.webLogUrl ? 'true' : 'false',
       canRetreat: true,
       isBoss: true,
     };
@@ -230,21 +383,31 @@ function buildFloorResponse(run, extraNote = '') {
 
   const doors = state.doors || [];
   const doorLines = doors.map((d, i) => `• **Cửa ${i + 1}:** *${d.clue}*`).join('\n');
+  const topText =
+    `## ${portalEm} Bí Cảnh Cổ Mộ — Tầng ${run.floor}/${DUNGEON_TOTAL_FLOORS}\n` +
+    `• **Sinh Lực:** \`${currentHp.toLocaleString('vi-VN')}/${maxHp.toLocaleString('vi-VN')}\` (${hpPct}%) • **LT Tích Lũy:** \`${Number(run.bag_lt || 0).toLocaleString('vi-VN')}/${maxLtCap.toLocaleString('vi-VN')}\` LT\n` +
+    `• **Tinh Anh đã hạ:** \`${run.miniboss_kills}\` *(Hạ 3–4 Tinh Anh để mở trần 4.000 LT)*\n` +
+    `• **Buff/Debuff:** Công \`${atkPct}%\` • Thủ \`${defPct}%\` • Bạo \`+${critPct}%\``;
+  const webNote = combatMeta?.webLogUrl ? `\n• ${uiEm('ui_sparkle')} [Xem Diễn Biến Trận Đấu (Web)](${combatMeta.webLogUrl})` : '';
+  const bodyText =
+    `${extraNote ? `${extraNote}${webNote}\n\n` : ''}` +
+    `**3 Cánh Cửa Phía Trước (Manh Mối Thần Thức):**\n${doorLines}`;
 
   return {
     success: true,
     status: 'active',
+    ui_state: 'doors',
     floor: run.floor,
     isBossFloor: false,
     runId: run.id,
     title: `${portalEm} Bí Cảnh Cổ Mộ — Tầng ${run.floor}/${DUNGEON_TOTAL_FLOORS}`,
-    description:
-      `${extraNote ? `${extraNote}\n\n` : ''}` +
-      `• **Sinh Lực:** \`${currentHp.toLocaleString('vi-VN')}/${maxHp.toLocaleString('vi-VN')}\` (${hpPct}%) • **LT Tích Lũy:** \`${Number(run.bag_lt || 0).toLocaleString('vi-VN')}/${maxLtCap.toLocaleString('vi-VN')}\` LT\n` +
-      `• **Tinh Anh đã hạ:** \`${run.miniboss_kills}\` *(Hạ 3–4 Tinh Anh để mở trần 4.000 LT)*\n` +
-      `• **Buff/Debuff:** Công \`${atkPct}%\` • Thủ \`${defPct}%\` • Bạo \`+${critPct}%\`\n\n` +
-      `**3 Cánh Cửa Phía Trước (Manh Mối Thần Thức):**\n${doorLines}`,
-    image_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
+    description: `${topText.replace(/^## [^\n]+\n/, '')}\n\n${bodyText}`,
+    top_text: topText,
+    body_text: bodyText,
+    thumbnail_url: combatMeta?.thumbnailUrl || `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
+    image_url: combatMeta?.imageUrl || `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
+    web_log_url: combatMeta?.webLogUrl || '',
+    has_web_log: combatMeta?.webLogUrl ? 'true' : 'false',
     doors,
     canRetreat: true,
   };
@@ -258,33 +421,53 @@ export async function getDungeonHub(userId) {
   const { cp } = await getPlayerCombatProfile(userId);
   const ltCap = computeDungeonLtCap(cp);
   const portalEm = em('dungeon_portal', em('su_portal'));
+  const remaining = Math.max(0, DUNGEON_DAILY_LIMIT - runsToday);
+
+  const topText =
+    `## ${portalEm} Bí Cảnh Cổ Mộ (/dungeon)\n` +
+    `• **Lượt hôm nay:** \`${remaining}/${DUNGEON_DAILY_LIMIT}\` lượt còn lại\n` +
+    `• **Lực Chiến của bạn:** \`${cp.toLocaleString('vi-VN')}\` → Trần thưởng: \`${ltCap.toLocaleString('vi-VN')}\` LT/lượt`;
+  const bodyText =
+    `• **Cơ chế 12 tầng:** Tầng 1–11 chọn 1/3 cửa theo manh mối (90% chuẩn • 5% nhiễu • 5% bẫy lừa). Hạ Tinh Anh để chạm trần \`3.600–4.000\` LT; né giao tranh chỉ tích được tối đa \`2.000\` LT.\n` +
+    `• **Luật Khắc Nghiệt:** Vô hiệu hóa toàn bộ Hax Hồi Máu / Hồi Sinh / Bất Tử, Khiên giảm 50%. Chỉ Rương Buff mới hồi 15–25% HP.\n` +
+    `• **Bảo Toàn:** Rút lui giữ **100%** LT & đá; Thua trận giữ **50%** LT & **100%** đá.`;
 
   return {
     success: true,
     status: 'idle',
+    ui_state: remaining > 0 ? 'hub' : 'ended',
     runsToday,
     maxRuns: DUNGEON_DAILY_LIMIT,
     title: `${portalEm} Bí Cảnh Cổ Mộ (/dungeon)`,
-    description:
-      `• **Lượt hôm nay:** \`${Math.max(0, DUNGEON_DAILY_LIMIT - runsToday)}/${DUNGEON_DAILY_LIMIT}\` lượt còn lại\n` +
-      `• **Lực Chiến của bạn:** \`${cp.toLocaleString('vi-VN')}\` → Trần thưởng: \`${ltCap.toLocaleString('vi-VN')}\` LT/lượt\n` +
-      `• **Cơ chế 12 tầng:** Tầng 1–11 chọn 1/3 cửa theo manh mối (90% chuẩn • 5% nhiễu • 5% bẫy lừa). Hạ Tinh Anh để chạm trần \`3.600–4.000\` LT; né giao tranh chỉ tích được tối đa \`2.000\` LT.\n` +
-      `• **Luật Khắc Nghiệt:** Vô hiệu hóa toàn bộ Hax Hồi Máu / Hồi Sinh / Bất Tử, Khiên giảm 50%. Chỉ Rương Buff mới hồi 15–25% HP.\n` +
-      `• **Bảo Toàn:** Rút lui giữ **100%** LT & đá; Thua trận giữ **50%** LT & **100%** đá.`,
+    description: `${topText.replace(/^## [^\n]+\n/, '')}\n\n${bodyText}`,
+    top_text: topText,
+    body_text: bodyText,
+    thumbnail_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
     image_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
+    web_log_url: '',
+    has_web_log: 'false',
   };
 }
 
 export async function startDungeonRun(userId) {
   const { runsToday, active } = await getRunsTodayAndActive(userId);
   if (active) {
-    return buildFloorResponse(active, `${uiEm('ui_info')} Bạn đang có 1 lượt Bí Cảnh chưa hoàn tất!`);
+    return buildFloorResponse(active, `${uiEm('ui_sparkle')} Bạn đang có 1 lượt Bí Cảnh chưa hoàn tất!`);
   }
   if (runsToday >= DUNGEON_DAILY_LIMIT) {
+    const topText = `## ${em('dungeon_portal', em('su_portal'))} Hết lượt Bí Cảnh hôm nay\n• Bạn đã đi đủ \`${DUNGEON_DAILY_LIMIT}/${DUNGEON_DAILY_LIMIT}\` lượt Bí Cảnh trong ngày.`;
     return {
       success: false,
+      status: 'ended',
+      ui_state: 'ended',
       title: 'Hết lượt Bí Cảnh hôm nay',
       description: `Bạn đã đi đủ \`${DUNGEON_DAILY_LIMIT}/${DUNGEON_DAILY_LIMIT}\` lượt Bí Cảnh trong ngày. Hãy quay lại vào ngày mai!`,
+      top_text: topText,
+      body_text: 'Hãy quay lại vào ngày mai để tiếp tục chinh phục Bí Cảnh Cổ Mộ!',
+      thumbnail_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
+      image_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
+      web_log_url: '',
+      has_web_log: 'false',
     };
   }
 
@@ -358,7 +541,19 @@ async function saveRun(run) {
 export async function chooseDungeonDoor(userId, doorIdx = 0) {
   const { active: run } = await getRunsTodayAndActive(userId);
   if (!run) {
-    return { success: false, title: 'Chưa vào Bí Cảnh', description: 'Hãy bấm **Tiến Vào Bí Cảnh** để bắt đầu lượt mới.' };
+    return {
+      success: false,
+      status: 'ended',
+      ui_state: 'ended',
+      title: 'Chưa vào Bí Cảnh',
+      description: 'Hãy bấm **Tiến Vào Bí Cảnh** để bắt đầu lượt mới.',
+      top_text: '## Chưa vào Bí Cảnh\n• Bạn hiện chưa có lượt Bí Cảnh đang mở.',
+      body_text: 'Bấm **Về Sảnh Bí Cảnh** để bắt đầu lượt mới.',
+      thumbnail_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
+      image_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
+      web_log_url: `${PUBLIC_BASE_URL}/health`,
+      has_web_log: 'false',
+    };
   }
 
   const { state, buffs, debuffs, maxHp, currentHp, maxLtCap, items } = unpackRun(run);
@@ -374,10 +569,33 @@ export async function chooseDungeonDoor(userId, doorIdx = 0) {
     critBuff: buffs.critBuff || 0,
   };
 
+  let combatMeta = null;
   if (run.floor >= DUNGEON_TOTAL_FLOORS) {
     const boss = state.boss || DUNGEON_BOSSES[0];
-    const sim = simulateDungeonCombat(combatState, boss);
-    if (sim.won) {
+    const playerIn = await resolveDungeonPlayerInput(userId, combatState);
+    const bossProfile = buildDungeonEnemyProfile(boss, combatState, true);
+    const battleResult = await simulateBattle(playerIn, bossProfile, {
+      mode: 'dungeon',
+      dungeonRules: true,
+      playerInitialHp: currentHp,
+      playerFloorBuffs: {
+        atkMult: combatState.atkBuff,
+        defMult: combatState.defBuff,
+        critAdd: combatState.critBuff,
+      },
+      applyRewards: false,
+      enforceCooldown: false,
+      skipExplorerPetCheck: true,
+      preRender: false,
+      saveBattleLog: !_memStore,
+    });
+    const won = battleResult?.winner?.side === 'attacker' || battleResult?.winner?.id === String(userId) || battleResult?.winner?.id === playerIn?.user_id;
+    const remHp = Math.max(0, Number(battleResult?.finalHp?.attacker ?? 0));
+    const battleId = battleResult?.battleId || '';
+    const battleCardUrl = battleId ? `${PUBLIC_BASE_URL}/api/battle/report/${battleId}.webp` : boss.imageUrl;
+    const webLogUrl = battleId ? `${PUBLIC_BASE_URL}/battle/logs/${battleId}` : '';
+
+    if (won) {
       const ltGain = Math.round(randInt(boss.ltBonusMin, boss.ltBonusMax) * scaleFactor);
       const passiveCap = run.miniboss_kills === 0 ? Math.min(maxLtCap, 2000) : maxLtCap;
       const nextLt = Math.min(passiveCap, Number(run.bag_lt || 0) + ltGain);
@@ -385,23 +603,36 @@ export async function chooseDungeonDoor(userId, doorIdx = 0) {
         items.push(Math.random() < 0.55 ? 'enchant_stone' : 'pet_star_stone');
       }
       run.bag_lt = nextLt;
-      run.hp_pct = Math.max(1, Math.round((sim.remainingHp / maxHp) * 100));
+      run.hp_pct = Math.max(1, Math.round((remHp / maxHp) * 100));
       run.status = 'cleared';
       run.bag_items_json = { list: items };
       run.last_event_text = `Hạ gục Trùm Cuối ${boss.name}`;
       await saveRun(run);
       await grantDungeonRewards(userId, nextLt, items);
 
+      const topText =
+        `## ${boss.icon} CHINH PHỤC BÍ CẢNH THÀNH CÔNG!\n` +
+        `• Hạ gục **${boss.name}** sau \`${battleResult?.totalTurns || 1}\` hiệp!\n` +
+        `• **Tổng Linh Thạch nhận:** \`+${nextLt.toLocaleString('vi-VN')}\` LT *(100%)*`;
+      const bodyText =
+        `• **Vật phẩm rơi:** ${items.length ? items.map((id) => em(id)).join(' ') + ` (\`${items.length}\` đá)` : 'Không có'}\n` +
+        `• **Tinh Anh đã hạ:** \`${run.miniboss_kills}\`\n` +
+        `${formatEnemyLoadoutSummary(boss)}` +
+        (webLogUrl ? `\n• ${uiEm('ui_sparkle')} [Xem Diễn Biến Trận Đấu (Web)](${webLogUrl})` : '');
+
       return {
         success: true,
         status: 'cleared',
+        ui_state: 'ended',
+        battle_id: battleId,
         title: `${boss.icon} CHINH PHỤC BÍ CẢNH THÀNH CÔNG!`,
-        description:
-          `• Hạ gục **${boss.name}** sau \`${sim.turns}\` hiệp!\n` +
-          `• **Tổng Linh Thạch nhận:** \`+${nextLt.toLocaleString('vi-VN')}\` LT *(100%)*\n` +
-          `• **Vật phẩm rơi:** ${items.length ? items.map((id) => em(id)).join(' ') + ` (\`${items.length}\` đá)` : 'Không có'}\n` +
-          `• **Tinh Anh đã hạ:** \`${run.miniboss_kills}\``,
-        image_url: boss.imageUrl,
+        description: `${topText.replace(/^## [^\n]+\n/, '')}\n\n${bodyText}`,
+        top_text: topText,
+        body_text: bodyText,
+        thumbnail_url: boss.imageUrl,
+        image_url: battleCardUrl,
+        web_log_url: webLogUrl,
+        has_web_log: webLogUrl ? 'true' : 'false',
       };
     }
 
@@ -412,15 +643,28 @@ export async function chooseDungeonDoor(userId, doorIdx = 0) {
     await saveRun(run);
     await grantDungeonRewards(userId, keptLt, items);
 
+    const topText =
+      `## ${em('dungeon_trap', em('su_boss_skull'))} BẠI TRẬN TRƯỚC TRÙM CUỐI\n` +
+      `• Bạn đã ngã xuống trước **${boss.name}** sau \`${battleResult?.totalTurns || 1}\` hiệp.\n` +
+      `• **Bảo toàn 50% LT:** \`+${keptLt.toLocaleString('vi-VN')}\` LT`;
+    const bodyText =
+      `• **Bảo toàn 100% vật phẩm:** ${items.length ? items.map((id) => em(id)).join(' ') : 'Không có'}\n` +
+      `${formatEnemyLoadoutSummary(boss)}` +
+      (webLogUrl ? `\n• ${uiEm('ui_sparkle')} [Xem Diễn Biến Trận Đấu (Web)](${webLogUrl})` : '');
+
     return {
       success: true,
       status: 'defeated',
+      ui_state: 'ended',
+      battle_id: battleId,
       title: `${em('dungeon_trap', em('su_boss_skull'))} BẠI TRẬN TRƯỚC TRÙM CUỐI`,
-      description:
-        `• Bạn đã ngã xuống trước **${boss.name}**.\n` +
-        `• **Bảo toàn 50% LT:** \`+${keptLt.toLocaleString('vi-VN')}\` LT\n` +
-        `• **Bảo toàn 100% vật phẩm:** ${items.length ? items.map((id) => em(id)).join(' ') : 'Không có'}`,
-      image_url: boss.imageUrl,
+      description: `${topText.replace(/^## [^\n]+\n/, '')}\n\n${bodyText}`,
+      top_text: topText,
+      body_text: bodyText,
+      thumbnail_url: boss.imageUrl,
+      image_url: battleCardUrl,
+      web_log_url: webLogUrl,
+      has_web_log: webLogUrl ? 'true' : 'false',
     };
   }
 
@@ -448,8 +692,30 @@ export async function chooseDungeonDoor(userId, doorIdx = 0) {
     eventSummary = `${em('dungeon_chest_buff', em('su_chest'))} **${chest.label}:** ${chest.desc} • \`+${ltGain}\` LT${dropTxt}`;
   } else if (chosen.type === 'miniboss') {
     const mb = pickRandom(DUNGEON_MINIBOSSES);
-    const sim = simulateDungeonCombat(combatState, mb);
-    if (!sim.won) {
+    const playerIn = await resolveDungeonPlayerInput(userId, combatState);
+    const mbProfile = buildDungeonEnemyProfile(mb, combatState, false);
+    const battleResult = await simulateBattle(playerIn, mbProfile, {
+      mode: 'dungeon',
+      dungeonRules: true,
+      playerInitialHp: currentHp,
+      playerFloorBuffs: {
+        atkMult: combatState.atkBuff,
+        defMult: combatState.defBuff,
+        critAdd: combatState.critBuff,
+      },
+      applyRewards: false,
+      enforceCooldown: false,
+      skipExplorerPetCheck: true,
+      preRender: false,
+      saveBattleLog: !_memStore,
+    });
+    const won = battleResult?.winner?.side === 'attacker' || battleResult?.winner?.id === String(userId) || battleResult?.winner?.id === playerIn?.user_id;
+    const remHp = Math.max(0, Number(battleResult?.finalHp?.attacker ?? 0));
+    const battleId = battleResult?.battleId || '';
+    const battleCardUrl = battleId ? `${PUBLIC_BASE_URL}/api/battle/report/${battleId}.webp` : mb.imageUrl;
+    const webLogUrl = battleId ? `${PUBLIC_BASE_URL}/battle/logs/${battleId}` : '';
+
+    if (!won) {
       const keptLt = Math.floor(Number(run.bag_lt || 0) * 0.5);
       run.hp_pct = 0;
       run.status = 'defeated';
@@ -457,19 +723,32 @@ export async function chooseDungeonDoor(userId, doorIdx = 0) {
       run.last_event_text = `Bại trận trước ${mb.name}`;
       await saveRun(run);
       await grantDungeonRewards(userId, keptLt, items);
+      const topText =
+        `## ${mb.icon} BẠI TRẬN TRƯỚC TINH ANH ${mb.name.toUpperCase()}\n` +
+        `• Bạn đã kiệt sức tại Tầng ${run.floor} sau \`${battleResult?.totalTurns || 1}\` hiệp.\n` +
+        `• **Bảo toàn 50% LT:** \`+${keptLt.toLocaleString('vi-VN')}\` LT`;
+      const bodyText =
+        `• **Bảo toàn 100% vật phẩm:** ${items.length ? items.map((id) => em(id)).join(' ') : 'Không có'}\n` +
+        `${formatEnemyLoadoutSummary(mb)}` +
+        (webLogUrl ? `\n• ${uiEm('ui_sparkle')} [Xem Diễn Biến Trận Đấu (Web)](${webLogUrl})` : '');
       return {
         success: true,
         status: 'defeated',
+        ui_state: 'ended',
+        battle_id: battleId,
         title: `${mb.icon} BẠI TRẬN TRƯỚC TINH ANH ${mb.name.toUpperCase()}`,
-        description:
-          `• Bạn đã kiệt sức tại Tầng ${run.floor}.\n` +
-          `• **Bảo toàn 50% LT:** \`+${keptLt.toLocaleString('vi-VN')}\` LT\n` +
-          `• **Bảo toàn 100% vật phẩm:** ${items.length ? items.map((id) => em(id)).join(' ') : 'Không có'}`,
-        image_url: mb.imageUrl,
+        description: `${topText.replace(/^## [^\n]+\n/, '')}\n\n${bodyText}`,
+        top_text: topText,
+        body_text: bodyText,
+        thumbnail_url: mb.imageUrl,
+        image_url: battleCardUrl,
+        web_log_url: webLogUrl,
+        has_web_log: webLogUrl ? 'true' : 'false',
       };
     }
     run.miniboss_kills += 1;
-    nextHp = Math.max(1, sim.remainingHp);
+    nextHp = Math.max(1, remHp);
+    const dmgTaken = Math.max(0, currentHp - nextHp);
     const ltGain = Math.round(randInt(mb.ltBonusMin, mb.ltBonusMax) * scaleFactor);
     run.bag_lt = Math.min(maxLtCap, Number(run.bag_lt || 0) + ltGain);
     let dropTxt = '';
@@ -478,7 +757,8 @@ export async function chooseDungeonDoor(userId, doorIdx = 0) {
       items.push(stone);
       dropTxt = ` • Rơi ${em(stone)}`;
     }
-    eventSummary = `${mb.icon} Hạ gục Tinh Anh **${mb.name}** (${sim.turns} hiệp, mất \`${sim.damageTaken}\` HP) → \`+${ltGain}\` LT${dropTxt}`;
+    eventSummary = `${mb.icon} Hạ gục Tinh Anh **${mb.name}** (${battleResult?.totalTurns || 1} hiệp, mất \`${dmgTaken.toLocaleString('vi-VN')}\` HP) → \`+${ltGain}\` LT${dropTxt}`;
+    combatMeta = { imageUrl: battleCardUrl, webLogUrl, thumbnailUrl: mb.imageUrl };
   } else if (chosen.type === 'npc') {
     const npc = pickRandom(DUNGEON_NPC_EVENTS);
     const hpCost = Math.round(maxHp * npc.hpCostPct);
@@ -512,13 +792,25 @@ export async function chooseDungeonDoor(userId, doorIdx = 0) {
   }
   run.current_doors_json = state;
   await saveRun(run);
-  return buildFloorResponse(run, eventSummary);
+  return buildFloorResponse(run, eventSummary, combatMeta);
 }
 
 export async function retreatDungeonRun(userId) {
   const { active: run } = await getRunsTodayAndActive(userId);
   if (!run) {
-    return { success: false, title: 'Không có lượt đang chạy', description: 'Bạn hiện không ở trong Bí Cảnh.' };
+    return {
+      success: false,
+      status: 'ended',
+      ui_state: 'ended',
+      title: 'Không có lượt đang chạy',
+      description: 'Bạn hiện không ở trong Bí Cảnh.',
+      top_text: '## Không có lượt đang chạy\n• Bạn hiện không ở trong Bí Cảnh.',
+      body_text: 'Bấm **Về Sảnh Bí Cảnh** để bắt đầu lượt mới.',
+      thumbnail_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
+      image_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
+      web_log_url: '',
+      has_web_log: 'false',
+    };
   }
   const { items } = unpackRun(run);
   run.status = 'retreated';
@@ -526,13 +818,24 @@ export async function retreatDungeonRun(userId) {
   await saveRun(run);
   await grantDungeonRewards(userId, run.bag_lt, items);
 
+  const topText =
+    `## ${em('dungeon_portal', em('su_portal'))} RÚT LUI AN TOÀN KHỎI BÍ CẢNH\n` +
+    `• Dừng chân tại Tầng ${run.floor}/${DUNGEON_TOTAL_FLOORS} và bảo toàn **100%** chiến lợi phẩm.`;
+  const bodyText =
+    `• **Linh Thạch nhận:** \`+${Number(run.bag_lt || 0).toLocaleString('vi-VN')}\` LT\n` +
+    `• **Vật phẩm nhận:** ${items.length ? items.map((id) => em(id)).join(' ') : 'Không có'}`;
+
   return {
     success: true,
     status: 'retreated',
+    ui_state: 'ended',
     title: `${em('dungeon_portal', em('su_portal'))} RÚT LUI AN TOÀN KHỎI BÍ CẢNH`,
-    description:
-      `• Dừng chân tại Tầng ${run.floor}/${DUNGEON_TOTAL_FLOORS} và bảo toàn **100%** chiến lợi phẩm.\n` +
-      `• **Linh Thạch nhận:** \`+${Number(run.bag_lt || 0).toLocaleString('vi-VN')}\` LT\n` +
-      `• **Vật phẩm nhận:** ${items.length ? items.map((id) => em(id)).join(' ') : 'Không có'}`,
+    description: `${topText.replace(/^## [^\n]+\n/, '')}\n\n${bodyText}`,
+    top_text: topText,
+    body_text: bodyText,
+    thumbnail_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
+    image_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
+    web_log_url: '',
+    has_web_log: 'false',
   };
 }

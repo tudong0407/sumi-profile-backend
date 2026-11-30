@@ -474,6 +474,7 @@ export function getDotResistance(target) {
 
 export function applyHeal(combatant, rawHeal) {
   if (!combatant || combatant.currentHp <= 0) return 0;
+  if (combatant.state?.dungeonNoHeal) return 0;
   const healBonus = 1 + sumV13Prop(getActiveV13List(combatant), 'healBonusPct');
   let heal = Math.max(0, Math.floor(rawHeal * healBonus));
   const stateRed = (combatant.state?.healReductionTurns > 0 && combatant.state?.healReductionPct > 0)
@@ -519,10 +520,11 @@ export function hasHax(combatant, keyword) {
 
 export function addShield(target, amount) {
   if (!target || (target.state?.antiShieldTurns || 0) > 0) return 0;
+  const rawAmt = target.state?.dungeonHalfShield ? Number(amount || 0) * 0.5 : Number(amount || 0);
   const passiveBonus = sumV13Prop(getActiveV13List(target), 'shieldBonusPct');
   const domBonus = 1 + Number(getDomainOwnBuffs(target).shieldStrengthBonusPct || 0) + passiveBonus;
   const domCut = Math.max(0.25, 1 - Number(getDomainIncomingDebuffs(target).enemyShieldCapReductionPct || 0));
-  const val = Math.max(0, Math.floor(amount * domBonus * domCut));
+  const val = Math.max(0, Math.floor(rawAmt * domBonus * domCut));
   target.shield = (target.shield || 0) + val;
   if (val > 0 && target.state?.ultimate?.active) {
     target.state.ultimate.shieldEvents = (target.state.ultimate.shieldEvents || 0) + 1;
@@ -2192,6 +2194,7 @@ export function triggerPostDamage(target, attacker, opts = {}) {
  * Giai đoạn 5: Kích hoạt khi chịu đòn chí mạng (onLethalDamage, currentHp <= 0)
  */
 export function triggerLethalInterception(target, attacker, rng, turnNumber = 1) {
+  if (target?.state?.dungeonNoRevive) return { survived: false, skill: null };
   const markReviveMetric = () => {
     if (target?.state?.ultimate?.active) {
       target.state.ultimate.reviveTriggered = true;

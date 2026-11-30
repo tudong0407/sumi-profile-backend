@@ -571,7 +571,7 @@ export async function renderBattleCard(battleResult, options = {}) {
     });
 
     // Badge Trạng thái
-    const statusText = !isFinal ? 'ĐANG GIAO CHIẾN' : (isWinner ? 'CHIẾN THẮNG' : 'THẤT BẠI');
+    const statusText = frame?.statusText || (!isFinal ? 'ĐANG GIAO CHIẾN' : (isWinner ? 'CHIẾN THẮNG' : 'THẤT BẠI'));
     ctx.font = `bold 9.8px ${FONT_FAMILY}`;
     const stW = Math.min(nameMaxW, ctx.measureText(statusText).width + 16);
     drawRoundRect(ctx, x + 74, y + 40, stW, 19, 6);
@@ -1110,9 +1110,9 @@ export async function renderBattleCard(battleResult, options = {}) {
     ctx.fillStyle = '#fde047';
     ctx.fillText('ĐANG GIAO CHIẾN', midCx, winY + 24);
 
-    const turnHeadline = frame?.currentTurn > 0
+    const turnHeadline = frame?.turnHeadline || (frame?.currentTurn > 0
       ? `HIỆP ${frame.currentTurn} / ${frame.totalTurns || frame.currentTurn}`
-      : 'KHAI TRẬN';
+      : 'KHAI TRẬN');
     ctx.font = `bold 18px ${FONT_FAMILY}`;
     ctx.fillStyle = '#ffffff';
     ctx.fillText(turnHeadline, midCx, winY + 54);

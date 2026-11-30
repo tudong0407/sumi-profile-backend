@@ -1361,6 +1361,19 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
     defender = await compileCombatant(defenderUserOrId, 'defender');
   }
 
+  if (safeOptions.dungeonRules) {
+    attacker.state.dungeonNoHeal = true;
+    attacker.state.dungeonHalfShield = true;
+    attacker.state.dungeonNoRevive = true;
+    const fb = safeOptions.playerFloorBuffs || {};
+    if (fb.atkMult) attacker.atk = Math.max(100, Math.round(attacker.atk * (1 + Number(fb.atkMult))));
+    if (fb.defMult) attacker.def = Math.max(50, Math.round(attacker.def * (1 + Number(fb.defMult))));
+    if (fb.critAdd) attacker.critRate = Math.min(0.85, Math.max(0.05, Number(attacker.critRate || 0.05) + Number(fb.critAdd)));
+    if (Number.isFinite(Number(safeOptions.playerInitialHp)) && Number(safeOptions.playerInitialHp) > 0) {
+      attacker.currentHp = Math.max(1, Math.min(attacker.maxHp, Math.round(Number(safeOptions.playerInitialHp))));
+    }
+  }
+
   const initialHp = {
     attacker: attacker.maxHp,
     defender: defender.maxHp,
@@ -1786,7 +1799,7 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
     hax: c.hax,
   });
 
-  const battleId = crypto.randomBytes(6).toString('hex');
+  const battleId = safeOptions.forcedBattleId ? String(safeOptions.forcedBattleId) : crypto.randomBytes(6).toString('hex');
   const reportImagePath = `/api/battle/report/${battleId}.png`;
   const reportImageUrl = `${PUBLIC_BASE_URL}${reportImagePath}`;
 

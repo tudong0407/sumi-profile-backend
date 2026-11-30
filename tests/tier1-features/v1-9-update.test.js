@@ -156,7 +156,47 @@ test('Ver 1.9 /dungeon flow: >2800 clues, CP scaling 1k-4k, doors, retreat 100%'
     const ret = await retreatDungeonRun('u1');
     assert.equal(ret.success, true);
     assert.equal(ret.status, 'retreated');
+    assert.equal(ret.ui_state, 'ended');
   }
 
+  __resetDungeonTestStore(null);
+});
+
+test('Ver 1.9.1 /bet loadouts + 15s lock + /dungeon ui_state + BotGhost {user_id} parity', async () => {
+  const fs = await import('node:fs');
+  const deployScript = fs.readFileSync('scripts/deploy_v1_9_botghost.mjs', 'utf8');
+  assert.equal(/userId[^}\n]*\{user\.id\}/.test(deployScript), false, 'deploy_v1_9_botghost.mjs must NEVER pass {user.id} as userId');
+  assert.equal(deployScript.includes('/hub/{user.id}'), false, 'deploy_v1_9_botghost.mjs must NEVER pass {user.id} in URLs');
+
+  __resetBetTestStore({
+    users: { u1: { user_id: 'u1', linh_thach: 0, bet_chips: 2000, bet_win_streak: 0, bet_weekly_profit: 0 } },
+    nowMs: 1795900000000,
+  });
+  const hub = await getBetHub('u1');
+  assert.equal(hub.success, true);
+  assert.ok(hub.match.botA.weaponName && hub.match.botA.domainName, 'Bet botA must have full weapon + domain loadout');
+  assert.ok(hub.match.botB.weaponName && hub.match.botB.domainName, 'Bet botB must have full weapon + domain loadout');
+  assert.equal(hub.description.includes('Quầy Đổi Chip'), false, 'Bet hub text must NOT clutter with Quầy Đổi Chip list');
+  assert.equal(hub.description.includes('[ui_info]'), false, 'Bet hub must NEVER render literal [ui_info]');
+  assert.ok(String(hub.image_url).includes('/api/bet/card/'), 'Bet hub must use /api/bet/card/ Battle Preview Card');
+
+  // Test 15s lock before epoch ends (300s epoch -> at 295s, remaining = 5s <= 15s)
+  __resetBetTestStore({
+    users: { u1: { user_id: 'u1', linh_thach: 0, bet_chips: 2000, bet_win_streak: 0, bet_weekly_profit: 0 } },
+    nowMs: Math.floor(1795900000000 / 300000) * 300000 + 295000,
+  });
+  const locked = await placeBetWager('u1', 'A', 500);
+  assert.equal(locked.success, false, 'Wager must be locked in last 15s of 5-min round');
+  __resetBetTestStore(null);
+
+  __resetDungeonTestStore({
+    users: { u1: { user_id: 'u1', linh_thach: 0 } },
+    combatPowerByUser: { u1: 120000 },
+  });
+  const dgHub = await getDungeonHub('u1');
+  assert.equal(dgHub.ui_state, 'hub');
+  assert.equal(dgHub.description.includes('[ui_info]'), false);
+  const dgStart = await startDungeonRun('u1');
+  assert.equal(dgStart.ui_state, 'doors');
   __resetDungeonTestStore(null);
 });

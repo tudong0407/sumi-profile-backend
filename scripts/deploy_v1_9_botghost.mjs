@@ -1,9 +1,9 @@
 /**
  * scripts/deploy_v1_9_botghost.mjs
  * Triển khai SuMi Family Ver 1.9 lên BotGhost Dashboard qua Edge CDP (9222):
- *   1. Lệnh mới: /bet, /dungeon, /use, /autofarm
+ *   1. Lệnh mới (Components V2 + {user_id} + {option_*} + attachUpdateAckBranch): /bet, /dungeon, /use, /autofarm
  *   2. Cập nhật: /updates (v1.9 • +1.500 LT • +200 LQ • +5 TT), /farm (plantAll),
- *      /roll (Tay Hắc Ám nút đỏ), /explorer (.success guard & map power), /inv (giữ nút Bộ 1/2/3),
+ *      /roll (Tay Hắc Ám nút đỏ dùng {user_id}), /explorer (.success guard & map power), /inv (giữ nút Bộ 1/2/3),
  *      AI Mention (v1.9 — KHÔNG nhắc minigame 45%/55%), Global Sweep ACK button -> Xác Nhận v1.9 (+Quà).
  */
 import WebSocket from 'ws';
@@ -17,6 +17,7 @@ import {
   deployViaCDP,
   validateGraph,
   validateRegexSafety,
+  attachUpdateAckBranch,
 } from './ga_builder_lib.mjs';
 import { emId } from '../src/config/emojiHelper.js';
 
@@ -36,63 +37,195 @@ function uidId(name, fallbackKey = 'su_sparkle') {
 }
 
 class V19GraphBuilder extends GraphBuilder {
-  advSelectMenu(id, parentMsgId, {
-    placeholder,
-    customVariableName,
-    basic_options,
-    row = '1',
-    weight = '1',
-    showReplies = 'show',
-    who_can_press = 'user',
-    who_can_press_message = AUTHOR_ONLY_MSG,
+  constructor() {
+    super();
+    this._v2Seq = 0;
+  }
+
+  _nextCompId(prefix) {
+    this._v2Seq += 1;
+    return `comp_v19_${prefix}_${this._v2Seq}`;
+  }
+
+  v2CardMessage(id, {
+    accentColor = '#8b5cf6',
+    topText = '',
+    thumbnailUrl = '',
+    bodyText = '',
+    imageUrl = '',
+    actionRows = [],
+    target = { reply: true },
+    editId = null,
+    action_id = null,
+    ephemeral = false,
   }, { x = 0, y = 0 } = {}) {
-    if (!Array.isArray(basic_options) || basic_options.length === 0 || basic_options.length > 25) {
-      throw new Error(`Select menu "${id}" must have 1..25 options`);
-    }
-    this._addNode({
-      id,
-      type: 'advMessageSelectMenu',
-      draggable: true,
-      position: { x, y },
-      width: 280,
-      height: 90,
-      data: {
-        node_options: {},
-        data: {
-          type: 'adv_select_menu',
-          menu_type: 'basic',
-          placeholder: String(placeholder || 'Chọn một mục...').slice(0, 140),
-          multiselect: false,
-          minOptions: '1',
-          maxOptions: '1',
-          basic_options: basic_options.map((opt) => ({
-            label: String(opt.label).slice(0, 95),
-            description: String(opt.description || '').slice(0, 95),
-            emoji_id: opt.emoji_id ? String(opt.emoji_id) : '',
-            value: String(opt.value).slice(0, 95),
-          })),
-          type_options: {},
-          options: [],
-          orderComponent: true,
-          row: String(row),
-          weight: String(weight),
-          showReplies,
-          ...(who_can_press ? { who_can_press, who_can_press_message } : {}),
-          validated: true,
-          customVariableName,
-        },
+    const containerId = this._nextCompId('cnt');
+    const v2Components = [
+      {
+        id: containerId,
+        type: 'container',
+        parent_id: null,
+        data: { accent_color: accentColor || '', spoiler: false },
       },
+    ];
+
+    if (thumbnailUrl && String(thumbnailUrl).trim()) {
+      const secId = this._nextCompId('sec');
+      v2Components.push(
+        { id: secId, type: 'section', parent_id: containerId, data: {} },
+        { id: this._nextCompId('txt'), type: 'text', parent_id: secId, data: { content: String(topText || 'SuMi Family'), allowed_mentions: [] } },
+        { id: this._nextCompId('thm'), type: 'thumbnail', parent_id: secId, data: { url: String(thumbnailUrl).trim(), description: '', spoiler: false } },
+      );
+    } else {
+      v2Components.push({
+        id: this._nextCompId('txt'),
+        type: 'text',
+        parent_id: containerId,
+        data: { content: String(topText || 'SuMi Family'), allowed_mentions: [] },
+      });
+    }
+
+    if (bodyText && String(bodyText).trim()) {
+      v2Components.push(
+        { id: this._nextCompId('sep'), type: 'separator', parent_id: containerId, data: { spacing: 'SMALL', divider: 'true' } },
+        { id: this._nextCompId('txt'), type: 'text', parent_id: containerId, data: { content: String(bodyText), allowed_mentions: [] } },
+      );
+    }
+
+    if (imageUrl && String(imageUrl).trim()) {
+      v2Components.push(
+        { id: this._nextCompId('sep'), type: 'separator', parent_id: containerId, data: { spacing: 'SMALL', divider: 'true' } },
+        {
+          id: this._nextCompId('gal'),
+          type: 'media_gallery',
+          parent_id: containerId,
+          data: { items: [{ url: String(imageUrl).trim(), description: '', spoiler: false }] },
+        },
+      );
+    }
+
+    const createdChildren = [];
+    actionRows.forEach((rowItems, rowIdx) => {
+      if (!Array.isArray(rowItems) || rowItems.length === 0) return;
+      const rowId = this._nextCompId(`row${rowIdx}`);
+      v2Components.push({ id: rowId, type: 'action_row', parent_id: null, data: { components: [] } });
+
+      rowItems.forEach((item, colIdx) => {
+        const compId = item.v2ComponentId || this._nextCompId(item.kind === 'select' ? 'sel' : 'btn');
+        if (item.kind === 'select') {
+          if (!Array.isArray(item.basic_options) || item.basic_options.length === 0 || item.basic_options.length > 25) {
+            throw new Error(`V2 select "${item.nodeId}" must have 1..25 options`);
+          }
+          const selData = {
+            type: 'adv_select_menu',
+            menu_type: 'basic',
+            multiselect: false,
+            minOptions: '1',
+            maxOptions: '1',
+            basic_options: item.basic_options.map((o) => ({
+              label: String(o.label).slice(0, 95),
+              description: String(o.description || '').slice(0, 95),
+              emoji_id: o.emoji_id ? String(o.emoji_id) : '',
+              value: String(o.value).slice(0, 95),
+            })),
+            type_options: {},
+            validated: true,
+            customVariableName: item.customVariableName,
+            v2ComponentId: compId,
+            placeholder: String(item.placeholder || 'Chọn một mục...').slice(0, 140),
+            showReplies: item.showReplies || 'hide',
+            ...(item.who_can_press ? {
+              who_can_press: item.who_can_press,
+              ...(item.who_can_press === 'user' ? { who_can_press_message: item.who_can_press_message || AUTHOR_ONLY_MSG } : {}),
+            } : {}),
+          };
+          const nodeOpts = { title: 'Select Menu', description: 'ComponentsV2 select_menu', v2ComponentId: compId, v2ParentId: rowId };
+          v2Components.push({ id: compId, type: 'select_menu', parent_id: rowId, data: { node_options: nodeOpts, data: selData, __selected: false } });
+          const childNodeId = item.nodeId || `v2_sel_${compId}`;
+          this._addNode({
+            id: childNodeId,
+            type: 'advMessageSelectMenu',
+            draggable: true,
+            position: { x: x + colIdx * 240, y: y + 160 + rowIdx * 90 },
+            width: 260,
+            height: 82,
+            data: { node_options: nodeOpts, data: selData, __selected: false },
+          });
+          this._addEdge({
+            source: id,
+            sourceHandle: 'components_source',
+            target: childNodeId,
+            type: 'step',
+            animated: false,
+            arrowHeadType: 'arrowclosed',
+            id: `reactflow__edge-${id}components_source-${childNodeId}`,
+          });
+          createdChildren.push({ kind: 'select', nodeId: childNodeId, compId });
+        } else {
+          const isLink = item.style === 'LINK' || Boolean(item.URL);
+          const btnData = {
+            type: 'button',
+            label: String(item.label).slice(0, 80),
+            style: isLink ? 'LINK' : (item.style || 'SECONDARY'),
+            v2ComponentId: compId,
+            validated: true,
+            ...(isLink ? { URL: String(item.URL) } : {
+              showReplies: item.showReplies || 'hide',
+              ...(item.who_can_press ? {
+                who_can_press: item.who_can_press,
+                ...(item.who_can_press === 'user' ? { who_can_press_message: item.who_can_press_message || AUTHOR_ONLY_MSG } : {}),
+              } : {}),
+            }),
+            ...(item.emoji_id ? { emoji_id: String(item.emoji_id) } : {}),
+          };
+          const nodeOpts = { title: 'Button', description: 'ComponentsV2 button', v2ComponentId: compId, v2ParentId: rowId };
+          v2Components.push({ id: compId, type: 'button', parent_id: rowId, data: { node_options: nodeOpts, data: btnData, __selected: false } });
+          if (!isLink) {
+            const childNodeId = item.nodeId || `v2_btn_${compId}`;
+            this._addNode({
+              id: childNodeId,
+              type: 'advMessageButton',
+              draggable: true,
+              position: { x: x + (colIdx - 1) * 230, y: y + 160 + rowIdx * 90 },
+              width: 240,
+              height: 80,
+              data: { node_options: nodeOpts, data: btnData, __selected: false },
+            });
+            this._addEdge({
+              source: id,
+              sourceHandle: 'components_source',
+              target: childNodeId,
+              type: 'step',
+              animated: false,
+              arrowHeadType: 'arrowclosed',
+              id: `reactflow__edge-${id}components_source-${childNodeId}`,
+            });
+            createdChildren.push({ kind: 'button', nodeId: childNodeId, compId, item });
+          }
+        }
+      });
     });
-    this._addEdge({
-      source: parentMsgId,
-      sourceHandle: 'components_source',
-      target: id,
-      animated: false,
-      arrowHeadType: 'arrowclosed',
-      type: 'step',
-      id: `reactflow__edge-${parentMsgId}components_source-${id}`,
-    });
-    return id;
+
+    if (v2Components.length > 40) {
+      throw new Error(`V2 message "${id}" exceeds 40 components (${v2Components.length})`);
+    }
+
+    const msgData = {
+      type: 'advanced_message',
+      useComponentsV2: true,
+      ephemeral: Boolean(ephemeral),
+      target: editId ? { editId } : target,
+      messageType: 'basic',
+      message: { content: '', embeds: [] },
+      components: [],
+      componentsV2Data: { version: 2, components: v2Components },
+      reactions: '',
+    };
+    if (editId) msgData.editId = editId;
+    if (action_id) msgData.action_id = action_id;
+
+    this.act(id, 'advanced_message', msgData, { x, y });
+    return { msgId: id, children: createdChildren };
   }
 }
 
@@ -143,7 +276,7 @@ function embedMsg(gb, id, {
     ephemeral,
     ...(action_id ? { action_id } : {}),
     ...(editId ? { editId } : {}),
-    target,
+    target: editId ? { editId } : target,
     message: {
       content: '',
       embeds: [{
@@ -179,6 +312,7 @@ function btnCfg(label, style, emojiKey, row = '1', weight = '1', showReplies = '
 function buildBetCommand() {
   const gb = new V19GraphBuilder();
   const root = gb.rootSlash('bet', 'Đấu Trường Cá Cược Huyền Vũ (/bet) — Cược Bot 5p/phiên & Đổi Chip -10%', { ephemeral: false });
+  gb.errorHandlerWait();
   gb.option('cua', 'string', 'Cửa cược nhanh (A hoặc B)', {
     required: false,
     choices: [{ name: 'Cửa A', value: 'A' }, { name: 'Cửa B', value: 'B' }],
@@ -186,78 +320,120 @@ function buildBetCommand() {
   });
   gb.option('so_chip', 'string', 'Số Chip cược nhanh (50–5000)', { required: false, x: 420, y: 60 });
 
-  const { condId: condQuick, yes: yesQuick, no: noQuick } = gb.cmp('bet_cond_quick', '{cua}', '', 'not_equal_to', {}, { x: 0, y: 120 });
+  const { condId: condQuick, yes: yesQuick, no: noQuick } = gb.cmp('bet_cond_quick', '{option_cua}', '', 'not_equal_to', {}, { x: 0, y: 120 });
   gb.link(root, condQuick);
 
   const quickApi = apiAction(gb, 'bet_quick_api', 'bet_res', 'POST', `${BACKEND_BASE}/api/bet/wager`, JSON.stringify({
-    userId: '{user.id}', side: '{cua}', amount: '{so_chip}',
-  }), { x: -260, y: 260 });
-  const quickMsg = embedMsg(gb, 'bet_quick_msg', {
-    title: '{bet_res.response.title}',
-    description: '{bet_res.response.description}',
-    color: '#8b5cf6',
-  }, { x: -260, y: 380 });
-  gb.chain([yesQuick, quickApi, quickMsg]);
+    userId: '{user_id}', side: '{option_cua}', amount: '{option_so_chip}',
+  }), { x: -320, y: 260 });
+  const quickMsg = gb.v2CardMessage('bet_quick_msg', {
+    accentColor: '#8b5cf6',
+    topText: '{bet_res.response.top_text}',
+    thumbnailUrl: '{bet_res.response.thumbnail_url}',
+    bodyText: '{bet_res.response.body_text}',
+    imageUrl: '{bet_res.response.image_url}',
+  }, { x: -320, y: 400 });
+  gb.chain([yesQuick, quickApi]);
+  const noAckQ = attachUpdateAckBranch(gb, 'bet_q', quickApi, 'bet_res', { x: -320, y: 330 });
+  gb.link(noAckQ, quickMsg.msgId);
 
-  const hubApi = apiAction(gb, 'bet_hub_api', 'bet_hub', 'GET', `${BACKEND_BASE}/api/bet/hub/{user.id}`, '', { x: 220, y: 260 });
-  const hubMsg = embedMsg(gb, 'bet_hub_msg', {
-    title: '{bet_hub.response.title}',
-    description: '{bet_hub.response.description}',
-    imageUrl: '{bet_hub.response.image_url}',
-    color: '#8b5cf6',
-    action_id: 'bet_hub_msg_id',
-  }, { x: 220, y: 380 });
-  gb.chain([noQuick, hubApi, hubMsg]);
-
-  const btnSpecs = [
-    { id: 'bet_btn_conv500', label: 'Đổi 500 LT→Chip', style: '3', row: '1', weight: '1', method: 'POST', url: '/api/bet/convert', body: { userId: '{user.id}', direction: 'lt_to_chip', amount: 500 } },
-    { id: 'bet_btn_conv2k', label: 'Đổi 2000 LT→Chip', style: '3', row: '1', weight: '2', method: 'POST', url: '/api/bet/convert', body: { userId: '{user.id}', direction: 'lt_to_chip', amount: 2000 } },
-    { id: 'bet_btn_cash500', label: 'Rút 500 Chip→LT', style: '2', row: '1', weight: '3', method: 'POST', url: '/api/bet/convert', body: { userId: '{user.id}', direction: 'chip_to_lt', amount: 500 } },
-    { id: 'bet_btn_a500', label: 'Cược Cửa A (500)', style: '1', row: '2', weight: '1', method: 'POST', url: '/api/bet/wager', body: { userId: '{user.id}', side: 'A', amount: 500 } },
-    { id: 'bet_btn_b500', label: 'Cược Cửa B (500)', style: '1', row: '2', weight: '2', method: 'POST', url: '/api/bet/wager', body: { userId: '{user.id}', side: 'B', amount: 500 } },
-    { id: 'bet_btn_hist', label: 'Lịch Sử & BXH', style: '2', row: '2', weight: '3', method: 'GET', url: '/api/bet/history/{user.id}' },
-    { id: 'bet_btn_ref', label: 'Làm Mới Phiên', style: '2', row: '2', weight: '4', method: 'GET', url: '/api/bet/hub/{user.id}' },
+  const hubApi = apiAction(gb, 'bet_hub_api', 'bet_hub', 'GET', `${BACKEND_BASE}/api/bet/hub/{user_id}`, '', { x: 260, y: 260 });
+  const betRows = [
+    [
+      { kind: 'button', nodeId: 'bet_btn_conv500', label: 'Đổi 500 LT→Chip', style: 'SUCCESS', emoji_id: uidId('bet_chip', 'su_coin'), showReplies: 'show', who_can_press: 'user' },
+      { kind: 'button', nodeId: 'bet_btn_conv2k', label: 'Đổi 2000 LT→Chip', style: 'SUCCESS', emoji_id: uidId('bet_chip', 'su_coin'), showReplies: 'show', who_can_press: 'user' },
+      { kind: 'button', nodeId: 'bet_btn_cash500', label: 'Rút 500 Chip→LT', style: 'SECONDARY', emoji_id: uidId('su_linhthach', 'su_coin'), showReplies: 'show', who_can_press: 'user' },
+      { kind: 'button', nodeId: 'bet_btn_hist', label: 'Lịch Sử Cược', style: 'SECONDARY', emoji_id: uidId('su_wiki_scroll', 'su_sparkle'), showReplies: 'show', who_can_press: 'user' },
+      { kind: 'button', nodeId: 'bet_btn_ref', label: 'Làm Mới Phiên', style: 'SECONDARY', emoji_id: uidId('su_arena', 'su_sparkle'), showReplies: 'show', who_can_press: 'user' },
+    ],
+    [
+      { kind: 'button', nodeId: 'bet_btn_a500', label: 'Cược Cửa A (500)', style: 'PRIMARY', emoji_id: uidId('su_crossed_swords', 'su_sparkle'), showReplies: 'show', who_can_press: 'user' },
+      { kind: 'button', nodeId: 'bet_btn_b500', label: 'Cược Cửa B (500)', style: 'PRIMARY', emoji_id: uidId('su_crossed_swords', 'su_sparkle'), showReplies: 'show', who_can_press: 'user' },
+      { kind: 'button', label: 'Xem Trận Gần Nhất (Web)', style: 'LINK', URL: '{bet_hub.response.web_log_url}', emoji_id: uidId('su_realm_star', 'su_sparkle') },
+    ],
+    [
+      {
+        kind: 'select',
+        nodeId: 'bet_shop_sel',
+        placeholder: 'Quầy Đổi Chip (-10% & Thẻ Thiện Cảm)',
+        customVariableName: 'bet_shop_item',
+        showReplies: 'show',
+        who_can_press: 'user',
+        basic_options: [
+          { label: 'Thẻ Thiện Cảm Linh Thú (3500 Chip)', value: 'pet_bond_card', description: '+250đ Thiện Cảm không trần ngày (1/ngày)', emoji_id: uidId('pet_bond_card') },
+          { label: 'Tinh Thạch Nâng Sao (-10% = 90 Chip)', value: 'pet_star_stone', description: 'Giới hạn 5/ngày', emoji_id: uidId('pet_star_stone') },
+          { label: 'Đá Khắc Ấn (-10% = 135 Chip)', value: 'enchant_stone', description: 'Giới hạn 5/ngày', emoji_id: uidId('enchant_stone') },
+          { label: 'Vé Rèn Pháp Bảo (-10% = 72 Chip)', value: 'gacha_ticket_equip', description: 'Giới hạn 5/ngày', emoji_id: uidId('gacha_ticket_equip') },
+          { label: 'Vé Triệu Hồi Linh Thú (-10% = 72 Chip)', value: 'gacha_ticket_pet', description: 'Giới hạn 5/ngày', emoji_id: uidId('gacha_ticket_pet') },
+          { label: 'Vé Khai Mở Linh Vực (-10% = 81 Chip)', value: 'gacha_ticket_domain', description: 'Giới hạn 5/ngày', emoji_id: uidId('gacha_ticket_domain') },
+          { label: 'Thẻ Reset Lượt Tháp (-10% = 180 Chip)', value: 'tower_reset_card', description: 'Giới hạn 2/ngày', emoji_id: uidId('tower_reset_card') },
+        ],
+      },
+    ],
   ];
 
-  btnSpecs.forEach((bs, i) => {
-    const x = -240 + i * 160;
+  const hubMsg = gb.v2CardMessage('bet_hub_msg', {
+    accentColor: '#8b5cf6',
+    topText: '{bet_hub.response.top_text}',
+    thumbnailUrl: '{bet_hub.response.thumbnail_url}',
+    bodyText: '{bet_hub.response.body_text}',
+    imageUrl: '{bet_hub.response.image_url}',
+    actionRows: betRows,
+    action_id: 'bet_hub_msg_id',
+  }, { x: 260, y: 400 });
+
+  gb.chain([noQuick, hubApi]);
+  const noAckH = attachUpdateAckBranch(gb, 'bet_h', hubApi, 'bet_hub', { x: 260, y: 330 });
+  gb.link(noAckH, hubMsg.msgId);
+
+  const actSpecs = [
+    { id: 'bet_btn_conv500', method: 'POST', url: '/api/bet/convert', body: { userId: '{user_id}', direction: 'lt_to_chip', amount: 500 }, eph: false },
+    { id: 'bet_btn_conv2k', method: 'POST', url: '/api/bet/convert', body: { userId: '{user_id}', direction: 'lt_to_chip', amount: 2000 }, eph: false },
+    { id: 'bet_btn_cash500', method: 'POST', url: '/api/bet/convert', body: { userId: '{user_id}', direction: 'chip_to_lt', amount: 500 }, eph: false },
+    { id: 'bet_btn_a500', method: 'POST', url: '/api/bet/wager', body: { userId: '{user_id}', side: 'A', amount: 500 }, eph: false },
+    { id: 'bet_btn_b500', method: 'POST', url: '/api/bet/wager', body: { userId: '{user_id}', side: 'B', amount: 500 }, eph: false },
+    { id: 'bet_btn_ref', method: 'GET', url: '/api/bet/hub/{user_id}', eph: false },
+    { id: 'bet_btn_hist', method: 'GET', url: '/api/bet/history/{user_id}', eph: true },
+  ];
+
+  actSpecs.forEach((bs, i) => {
+    const x = -300 + i * 190;
     const varName = `bet_act_${i}`;
-    const bid = gb.advBtn(bs.id, hubMsg, btnCfg(bs.label, bs.style, 'bet_chip', bs.row, bs.weight, 'hide', 'user'), { x, y: 500 });
-    const api = apiAction(gb, `${bs.id}_api`, varName, bs.method, `${BACKEND_BASE}${bs.url}`, bs.body ? JSON.stringify(bs.body) : '', { x, y: 620 });
-    const msg = embedMsg(gb, `${bs.id}_msg`, {
-      title: `{${varName}.response.title}`,
-      description: `{${varName}.response.description}`,
-      color: '#8b5cf6',
-      editId: 'bet_hub_msg_id',
-    }, { x, y: 740 });
-    gb.chain([bid, api, msg]);
+    const api = apiAction(gb, `${bs.id}_api`, varName, bs.method, `${BACKEND_BASE}${bs.url}`, bs.body ? JSON.stringify(bs.body) : '', { x, y: 740 });
+    if (bs.eph) {
+      const msg = gb.v2CardMessage(`${bs.id}_msg`, {
+        accentColor: '#8b5cf6',
+        topText: `{${varName}.response.top_text}`,
+        thumbnailUrl: `{${varName}.response.thumbnail_url}`,
+        ephemeral: true,
+      }, { x, y: 880 });
+      gb.chain([bs.id, api, msg.msgId]);
+    } else {
+      const msg = gb.v2CardMessage(`${bs.id}_msg`, {
+        accentColor: '#8b5cf6',
+        topText: `{${varName}.response.top_text}`,
+        thumbnailUrl: `{${varName}.response.thumbnail_url}`,
+        bodyText: `{${varName}.response.body_text}`,
+        imageUrl: `{${varName}.response.image_url}`,
+        actionRows: [[
+          { kind: 'button', label: 'Xem Trận Gần Nhất (Web)', style: 'LINK', URL: `{${varName}.response.web_log_url}`, emoji_id: uidId('su_realm_star', 'su_sparkle') },
+        ]],
+        ephemeral: true,
+      }, { x, y: 880 });
+      gb.chain([bs.id, api, msg.msgId]);
+    }
   });
 
-  const shopSel = gb.advSelectMenu('bet_shop_sel', hubMsg, {
-    placeholder: 'Quầy Đổi Chip (-10% & Thẻ Thiện Cảm)',
-    customVariableName: 'bet_shop_item',
-    row: '3',
-    weight: '1',
-    basic_options: [
-      { label: 'Thẻ Thiện Cảm Linh Thú (3500 Chip)', value: 'pet_bond_card', description: '+250đ Thiện Cảm không trần ngày (1/ngày)', emoji_id: uidId('pet_bond_card') },
-      { label: 'Tinh Thạch Nâng Sao (-10% = 90 Chip)', value: 'pet_star_stone', description: 'Giới hạn 5/ngày', emoji_id: uidId('pet_star_stone') },
-      { label: 'Đá Khắc Ấn (-10% = 135 Chip)', value: 'enchant_stone', description: 'Giới hạn 5/ngày', emoji_id: uidId('enchant_stone') },
-      { label: 'Vé Rèn Pháp Bảo (-10% = 72 Chip)', value: 'gacha_ticket_equip', description: 'Giới hạn 5/ngày', emoji_id: uidId('gacha_ticket_equip') },
-      { label: 'Vé Triệu Hồi Linh Thú (-10% = 72 Chip)', value: 'gacha_ticket_pet', description: 'Giới hạn 5/ngày', emoji_id: uidId('gacha_ticket_pet') },
-      { label: 'Vé Khai Mở Linh Vực (-10% = 81 Chip)', value: 'gacha_ticket_domain', description: 'Giới hạn 5/ngày', emoji_id: uidId('gacha_ticket_domain') },
-      { label: 'Thẻ Reset Lượt Tháp (-10% = 180 Chip)', value: 'tower_reset_card', description: 'Giới hạn 2/ngày', emoji_id: uidId('tower_reset_card') },
-    ],
-  }, { x: 900, y: 500 });
   const shopApi = apiAction(gb, 'bet_shop_api', 'bet_shop_res', 'POST', `${BACKEND_BASE}/api/bet/shop`, JSON.stringify({
-    userId: '{user.id}', itemId: '{bet_shop_item}', quantity: 1,
-  }), { x: 900, y: 620 });
+    userId: '{user_id}', itemId: '{bet_shop_item}', quantity: 1,
+  }), { x: 1120, y: 740 });
   const shopMsg = embedMsg(gb, 'bet_shop_msg', {
     title: '{bet_shop_res.response.title}',
     description: '{bet_shop_res.response.description}',
     color: '#10b981',
     ephemeral: true,
-  }, { x: 900, y: 740 });
-  gb.chain([shopSel, shopApi, shopMsg]);
+  }, { x: 1120, y: 880 });
+  gb.chain(['bet_shop_sel', shopApi, shopMsg]);
 
   return { name: 'bet', kind: 'slash', groupId: PROFILE_GROUP_ID, enabled: true, elements: gb.elements() };
 }
@@ -265,38 +441,242 @@ function buildBetCommand() {
 function buildDungeonCommand() {
   const gb = new V19GraphBuilder();
   const root = gb.rootSlash('dungeon', 'Bí Cảnh Cổ Mộ 12 Tầng (/dungeon) — 2 lượt/ngày, săn 1.000–4.000 LT & Đá Sao/Khắc Ấn', { ephemeral: false });
-  const hubApi = apiAction(gb, 'dg_hub_api', 'dg_res', 'GET', `${BACKEND_BASE}/api/dungeon/hub/{user.id}`, '', { x: 0, y: 140 });
-  const hubMsg = embedMsg(gb, 'dg_hub_msg', {
-    title: '{dg_res.response.title}',
-    description: '{dg_res.response.description}',
-    imageUrl: '{dg_res.response.image_url}',
-    color: '#6366f1',
-    action_id: 'dg_hub_msg_id',
-  }, { x: 0, y: 260 });
-  gb.chain([root, hubApi, hubMsg]);
+  gb.errorHandlerWait();
+  const hubApi = apiAction(gb, 'dg_hub_api', 'dg_hub', 'GET', `${BACKEND_BASE}/api/dungeon/hub/{user_id}`, '', { x: 0, y: 120 });
+  gb.link(root, hubApi);
 
-  const actions = [
-    { id: 'dg_btn_start', label: 'Tiến Vào / Tiếp Tục', style: '3', weight: '1', emoji: 'dungeon_portal', url: '/api/dungeon/start', body: { userId: '{user.id}' } },
-    { id: 'dg_btn_d0', label: 'Cửa 1', style: '1', weight: '2', emoji: 'dungeon_chest_buff', url: '/api/dungeon/door', body: { userId: '{user.id}', doorIdx: 0 } },
-    { id: 'dg_btn_d1', label: 'Cửa 2', style: '1', weight: '3', emoji: 'dungeon_miniboss_sigil', url: '/api/dungeon/door', body: { userId: '{user.id}', doorIdx: 1 } },
-    { id: 'dg_btn_d2', label: 'Cửa 3 / Đánh Boss', style: '1', weight: '4', emoji: 'dg_boss_1', url: '/api/dungeon/door', body: { userId: '{user.id}', doorIdx: 2 } },
-    { id: 'dg_btn_retreat', label: 'Rút Lui (Giữ 100%)', style: '4', weight: '5', emoji: 'su_shield', url: '/api/dungeon/retreat', body: { userId: '{user.id}' } },
-  ];
+  const hubCond = gb.cond('dg_init_state', 'comparison', { base_value: '{dg_hub.response.ui_state}', target: { self: true } }, { x: 0, y: 260 });
+  const noAckDg = attachUpdateAckBranch(gb, 'dg_ack', hubApi, 'dg_hub', { x: 0, y: 190 });
+  gb.link(noAckDg, hubCond);
 
-  actions.forEach((act, i) => {
-    const x = -320 + i * 160;
-    const varName = `dg_step_${i}`;
-    const bid = gb.advBtn(act.id, hubMsg, btnCfg(act.label, act.style, act.emoji, '1', act.weight, 'hide', 'user'), { x, y: 420 });
-    const api = apiAction(gb, `${act.id}_api`, varName, 'POST', `${BACKEND_BASE}${act.url}`, JSON.stringify(act.body), { x, y: 540 });
-    const msg = embedMsg(gb, `${act.id}_msg`, {
-      title: `{${varName}.response.title}`,
-      description: `{${varName}.response.description}`,
+  const bHub = gb.branch(hubCond, 'dg_b_hub', 'comparison', { type: 'equal_to', comparison_value: 'hub', ignoreCase: true, option: '', not: false }, { x: -450, y: 390 });
+  const bDoors = gb.branch(hubCond, 'dg_b_doors', 'comparison', { type: 'equal_to', comparison_value: 'doors', ignoreCase: true, option: '', not: false }, { x: 0, y: 390 });
+  const bBoss = gb.branch(hubCond, 'dg_b_boss', 'comparison', { type: 'equal_to', comparison_value: 'boss', ignoreCase: true, option: '', not: false }, { x: 450, y: 390 });
+  const bEnded = gb.elseBranch(hubCond, 'dg_b_ended', 'comparison', { x: 850, y: 390 });
+
+  // Helper: 1 unique Retreat + 1 unique Back-to-Hub API shared safely via unique branch-specific calls?
+  // Note: BotGhost requires each api_action name to be unique, so we create 1 Retreat API (`dg_ret`) and 1 Boss Fight API (`dg_boss_fight`) and 1 Back API (`dg_back`).
+  const retApi = apiAction(gb, 'dg_ret_api', 'dg_ret', 'POST', `${BACKEND_BASE}/api/dungeon/retreat`, JSON.stringify({ userId: '{user_id}' }), { x: 1400, y: 400 });
+  const retMsg = gb.v2CardMessage('dg_ret_msg', {
+    accentColor: '#6366f1',
+    topText: '{dg_ret.response.top_text}',
+    thumbnailUrl: '{dg_ret.response.thumbnail_url}',
+    bodyText: '{dg_ret.response.body_text}',
+    imageUrl: '{dg_ret.response.image_url}',
+    editId: 'dg_main_msg_id',
+  }, { x: 1400, y: 560 });
+  gb.link(retApi, retMsg.msgId);
+
+  const bossFightApi = apiAction(gb, 'dg_boss_fight_api', 'dg_boss_res', 'POST', `${BACKEND_BASE}/api/dungeon/door`, JSON.stringify({ userId: '{user_id}', doorIdx: 0 }), { x: 1050, y: 400 });
+  const bossEndLogCmp = gb.cmp('dg_boss_end_has_log', '{dg_boss_res.response.has_web_log}', 'true', 'equal_to', { ignoreCase: true }, { x: 1050, y: 540 });
+  gb.link(bossFightApi, bossEndLogCmp.condId);
+  const bossEndLogMsg = gb.v2CardMessage('dg_boss_end_log_msg', {
+    accentColor: '#ef4444',
+    topText: '{dg_boss_res.response.top_text}',
+    thumbnailUrl: '{dg_boss_res.response.thumbnail_url}',
+    bodyText: '{dg_boss_res.response.body_text}',
+    imageUrl: '{dg_boss_res.response.image_url}',
+    actionRows: [[
+      { kind: 'button', label: 'Xem Diễn Biến (Web)', style: 'LINK', URL: '{dg_boss_res.response.web_log_url}', emoji_id: uidId('su_realm_star', 'su_sparkle') },
+    ]],
+    editId: 'dg_main_msg_id',
+  }, { x: 900, y: 700 });
+  const bossEndPlainMsg = gb.v2CardMessage('dg_boss_end_plain_msg', {
+    accentColor: '#6366f1',
+    topText: '{dg_boss_res.response.top_text}',
+    thumbnailUrl: '{dg_boss_res.response.thumbnail_url}',
+    bodyText: '{dg_boss_res.response.body_text}',
+    imageUrl: '{dg_boss_res.response.image_url}',
+    editId: 'dg_main_msg_id',
+  }, { x: 1200, y: 700 });
+  gb.link(bossEndLogCmp.yes, bossEndLogMsg.msgId);
+  gb.link(bossEndLogCmp.no, bossEndPlainMsg.msgId);
+
+  // 1. Hub Screen (idle): ONLY 1 button "Tiến Vào Bí Cảnh"
+  const hubMsg = gb.v2CardMessage('dg_hub_msg', {
+    accentColor: '#6366f1',
+    topText: '{dg_hub.response.top_text}',
+    thumbnailUrl: '{dg_hub.response.thumbnail_url}',
+    bodyText: '{dg_hub.response.body_text}',
+    imageUrl: '{dg_hub.response.image_url}',
+    actionRows: [[
+      { kind: 'button', nodeId: 'dg_btn_enter', label: 'Tiến Vào Bí Cảnh', style: 'SUCCESS', emoji_id: uidId('dungeon_portal', 'su_portal'), showReplies: 'hide', who_can_press: 'user' },
+    ]],
+    action_id: 'dg_main_msg_id',
+  }, { x: -450, y: 520 });
+  gb.link(bHub, hubMsg.msgId);
+
+  const startApi = apiAction(gb, 'dg_start_api', 'dg_start', 'POST', `${BACKEND_BASE}/api/dungeon/start`, JSON.stringify({ userId: '{user_id}' }), { x: -450, y: 720 });
+  gb.link('dg_btn_enter', startApi);
+
+  // Initial Boss & Ended screens (direct reply with action_id)
+  const initBossMsg = gb.v2CardMessage('dg_init_boss_msg', {
+    accentColor: '#dc2626',
+    topText: '{dg_hub.response.top_text}',
+    thumbnailUrl: '{dg_hub.response.thumbnail_url}',
+    bodyText: '{dg_hub.response.body_text}',
+    imageUrl: '{dg_hub.response.image_url}',
+    actionRows: [[
+      { kind: 'button', nodeId: 'dg_btn_fight_init', label: 'Khiêu Chiến Trùm Cuối', style: 'DANGER', emoji_id: uidId('dg_boss_1', 'su_crossed_swords'), showReplies: 'hide', who_can_press: 'user' },
+      { kind: 'button', nodeId: 'dg_btn_ret_init_boss', label: 'Rút Lui (Giữ 100%)', style: 'SECONDARY', emoji_id: uidId('su_shield', 'su_sparkle'), showReplies: 'hide', who_can_press: 'user' },
+    ]],
+    action_id: 'dg_main_msg_id',
+  }, { x: 450, y: 520 });
+  gb.link(bBoss, initBossMsg.msgId);
+  gb.link('dg_btn_fight_init', bossFightApi);
+  gb.link('dg_btn_ret_init_boss', retApi);
+
+  const endedStaticMsg = gb.v2CardMessage('dg_ended_init_msg', {
+    accentColor: '#6366f1',
+    topText: '{dg_hub.response.top_text}',
+    thumbnailUrl: '{dg_hub.response.thumbnail_url}',
+    bodyText: '{dg_hub.response.body_text}',
+    imageUrl: '{dg_hub.response.image_url}',
+    action_id: 'dg_main_msg_id',
+  }, { x: 750, y: 520 });
+  gb.link(bEnded, endedStaticMsg.msgId);
+
+  // 2. Floor 1..11 Sequential Hops (1 unique API `dg_s{k}` + Select Menu Cửa 1/2/3 + Rút Lui)
+  const MAX_HOPS = 11;
+  const doorOptions = (k) => ([
+    { label: 'Cửa 1 — Tiến vào cánh cửa thứ nhất', value: '0', description: 'Chọn Cửa 1 theo manh mối Tầng', emoji_id: uidId('dungeon_chest_buff', 'su_sparkle') },
+    { label: 'Cửa 2 — Tiến vào cánh cửa thứ hai', value: '1', description: 'Chọn Cửa 2 theo manh mối Tầng', emoji_id: uidId('dungeon_miniboss_sigil', 'su_sparkle') },
+    { label: 'Cửa 3 — Tiến vào cánh cửa thứ ba', value: '2', description: 'Chọn Cửa 3 theo manh mối Tầng', emoji_id: uidId('dungeon_portal', 'su_sparkle') },
+  ]);
+
+  // Hop 0 from initial 'doors' (reads dg_hub) & from 'start' (reads dg_start), both converge onto dg_s0
+  const initDoorsMsg = gb.v2CardMessage('dg_init_doors_msg', {
+    accentColor: '#6366f1',
+    topText: '{dg_hub.response.top_text}',
+    thumbnailUrl: '{dg_hub.response.thumbnail_url}',
+    bodyText: '{dg_hub.response.body_text}',
+    imageUrl: '{dg_hub.response.image_url}',
+    actionRows: [
+      [{ kind: 'select', nodeId: 'dg_sel_init', placeholder: 'Chọn 1 trong 3 Cửa để tiến bước...', customVariableName: 'dg_pick_0', basic_options: doorOptions('init'), showReplies: 'hide', who_can_press: 'user' }],
+      [{ kind: 'button', nodeId: 'dg_ret_init', label: 'Rút Lui (Giữ 100%)', style: 'DANGER', emoji_id: uidId('su_shield', 'su_sparkle'), showReplies: 'hide', who_can_press: 'user' }],
+    ],
+    action_id: 'dg_main_msg_id',
+  }, { x: 0, y: 520 });
+  gb.link(bDoors, initDoorsMsg.msgId);
+  gb.link('dg_ret_init', retApi);
+
+  const startDoorsMsg = gb.v2CardMessage('dg_start_doors_msg', {
+    accentColor: '#6366f1',
+    topText: '{dg_start.response.top_text}',
+    thumbnailUrl: '{dg_start.response.thumbnail_url}',
+    bodyText: '{dg_start.response.body_text}',
+    imageUrl: '{dg_start.response.image_url}',
+    actionRows: [
+      [{ kind: 'select', nodeId: 'dg_sel_start', placeholder: 'Chọn 1 trong 3 Cửa để tiến bước...', customVariableName: 'dg_pick_0', basic_options: doorOptions('start'), showReplies: 'hide', who_can_press: 'user' }],
+      [{ kind: 'button', nodeId: 'dg_ret_start', label: 'Rút Lui (Giữ 100%)', style: 'DANGER', emoji_id: uidId('su_shield', 'su_sparkle'), showReplies: 'hide', who_can_press: 'user' }],
+    ],
+    editId: 'dg_main_msg_id',
+  }, { x: -450, y: 980 });
+  gb.link('dg_ret_start', retApi);
+
+  const startBossMsg = gb.v2CardMessage('dg_start_boss_msg', {
+    accentColor: '#dc2626',
+    topText: '{dg_start.response.top_text}',
+    thumbnailUrl: '{dg_start.response.thumbnail_url}',
+    bodyText: '{dg_start.response.body_text}',
+    imageUrl: '{dg_start.response.image_url}',
+    actionRows: [[
+      { kind: 'button', nodeId: 'dg_btn_fight_st', label: 'Khiêu Chiến Trùm Cuối', style: 'DANGER', emoji_id: uidId('dg_boss_1', 'su_crossed_swords'), showReplies: 'hide', who_can_press: 'user' },
+      { kind: 'button', nodeId: 'dg_btn_ret_st_boss', label: 'Rút Lui (Giữ 100%)', style: 'SECONDARY', emoji_id: uidId('su_shield', 'su_sparkle'), showReplies: 'hide', who_can_press: 'user' },
+    ]],
+    editId: 'dg_main_msg_id',
+  }, { x: -200, y: 980 });
+  gb.link('dg_btn_fight_st', bossFightApi);
+  gb.link('dg_btn_ret_st_boss', retApi);
+
+  const startEndMsg = gb.v2CardMessage('dg_start_end_msg', {
+    accentColor: '#6366f1',
+    topText: '{dg_start.response.top_text}',
+    thumbnailUrl: '{dg_start.response.thumbnail_url}',
+    bodyText: '{dg_start.response.body_text}',
+    imageUrl: '{dg_start.response.image_url}',
+    editId: 'dg_main_msg_id',
+  }, { x: 40, y: 980 });
+
+  const startCond = gb.cond('dg_start_cnd', 'comparison', { base_value: '{dg_start.response.ui_state}', target: { self: true } }, { x: -450, y: 840 });
+  const sDoors = gb.branch(startCond, 'dg_s_doors', 'comparison', { type: 'equal_to', comparison_value: 'doors', ignoreCase: true, option: '', not: false }, { x: -580, y: 900 });
+  const sBoss = gb.branch(startCond, 'dg_s_boss', 'comparison', { type: 'equal_to', comparison_value: 'boss', ignoreCase: true, option: '', not: false }, { x: -320, y: 900 });
+  const sEnd = gb.elseBranch(startCond, 'dg_s_end', 'comparison', { x: -100, y: 900 });
+  gb.link(startApi, startCond);
+  gb.link(sDoors, startDoorsMsg.msgId);
+  gb.link(sBoss, startBossMsg.msgId);
+  gb.link(sEnd, startEndMsg.msgId);
+
+  // Chain Hops 0..10: dg_s{k} -> dg_h{k}_cnd -> (doors: hop k+1 | boss: boss_s{k} | ended: end_s{k})
+  let prevSelIds = ['dg_sel_init', 'dg_sel_start'];
+  let prevPickVar = 'dg_pick_0';
+
+  for (let k = 0; k < MAX_HOPS; k++) {
+    const yBase = 1150 + k * 460;
+    const varName = `dg_s${k}`;
+    const api = apiAction(gb, `dg_s${k}_api`, varName, 'POST', `${BACKEND_BASE}/api/dungeon/door`, JSON.stringify({
+      userId: '{user_id}', doorIdx: `{${prevPickVar}}`,
+    }), { x: 0, y: yBase });
+    prevSelIds.forEach((sid) => gb.link(sid, api));
+
+    const cnd = gb.cond(`dg_h${k}_cnd`, 'comparison', { base_value: `{${varName}.response.ui_state}`, target: { self: true } }, { x: 0, y: yBase + 130 });
+    gb.link(api, cnd);
+
+    const brDoors = gb.branch(cnd, `dg_h${k}_to_doors`, 'comparison', { type: 'equal_to', comparison_value: 'doors', ignoreCase: true, option: '', not: false }, { x: -240, y: yBase + 220 });
+    const brBoss = gb.branch(cnd, `dg_h${k}_to_boss`, 'comparison', { type: 'equal_to', comparison_value: 'boss', ignoreCase: true, option: '', not: false }, { x: 240, y: yBase + 220 });
+    const brEnd = gb.elseBranch(cnd, `dg_h${k}_to_end`, 'comparison', { x: 560, y: yBase + 220 });
+
+    const bossM = gb.v2CardMessage(`dg_boss_s${k}_msg`, {
+      accentColor: '#dc2626',
+      topText: `{${varName}.response.top_text}`,
+      thumbnailUrl: `{${varName}.response.thumbnail_url}`,
+      bodyText: `{${varName}.response.body_text}`,
       imageUrl: `{${varName}.response.image_url}`,
-      color: '#6366f1',
-      editId: 'dg_hub_msg_id',
-    }, { x, y: 660 });
-    gb.chain([bid, api, msg]);
-  });
+      actionRows: [[
+        { kind: 'button', nodeId: `dg_fight_s${k}`, label: 'Khiêu Chiến Trùm Cuối', style: 'DANGER', emoji_id: uidId('dg_boss_1', 'su_crossed_swords'), showReplies: 'hide', who_can_press: 'user' },
+        { kind: 'button', nodeId: `dg_ret_boss_s${k}`, label: 'Rút Lui (Giữ 100%)', style: 'SECONDARY', emoji_id: uidId('su_shield', 'su_sparkle'), showReplies: 'hide', who_can_press: 'user' },
+      ]],
+      editId: 'dg_main_msg_id',
+    }, { x: 240, y: yBase + 330 });
+    gb.link(brBoss, bossM.msgId);
+    gb.link(`dg_fight_s${k}`, bossFightApi);
+    gb.link(`dg_ret_boss_s${k}`, retApi);
+
+    const endLogM = gb.v2CardMessage(`dg_end_s${k}_msg`, {
+      accentColor: '#ef4444',
+      topText: `{${varName}.response.top_text}`,
+      thumbnailUrl: `{${varName}.response.thumbnail_url}`,
+      bodyText: `{${varName}.response.body_text}`,
+      imageUrl: `{${varName}.response.image_url}`,
+      actionRows: [[
+        { kind: 'button', label: 'Xem Diễn Biến (Web)', style: 'LINK', URL: `{${varName}.response.web_log_url}`, emoji_id: uidId('su_realm_star', 'su_sparkle') },
+      ]],
+      editId: 'dg_main_msg_id',
+    }, { x: 560, y: yBase + 330 });
+    gb.link(brEnd, endLogM.msgId);
+
+    if (k < MAX_HOPS - 1) {
+      const nextPick = `dg_pick_${k + 1}`;
+      const nextMsg = gb.v2CardMessage(`dg_hop_${k + 1}_msg`, {
+        accentColor: '#6366f1',
+        topText: `{${varName}.response.top_text}`,
+        thumbnailUrl: `{${varName}.response.thumbnail_url}`,
+        bodyText: `{${varName}.response.body_text}`,
+        imageUrl: `{${varName}.response.image_url}`,
+        actionRows: [
+          [{ kind: 'select', nodeId: `dg_sel_${k + 1}`, placeholder: 'Chọn 1 trong 3 Cửa để tiến bước...', customVariableName: nextPick, basic_options: doorOptions(k + 1), showReplies: 'hide', who_can_press: 'user' }],
+          [{ kind: 'button', nodeId: `dg_ret_h${k + 1}`, label: 'Rút Lui (Giữ 100%)', style: 'DANGER', emoji_id: uidId('su_shield', 'su_sparkle'), showReplies: 'hide', who_can_press: 'user' }],
+        ],
+        editId: 'dg_main_msg_id',
+      }, { x: -240, y: yBase + 330 });
+      gb.link(brDoors, nextMsg.msgId);
+      gb.link(`dg_ret_h${k + 1}`, retApi);
+      prevSelIds = [`dg_sel_${k + 1}`];
+      prevPickVar = nextPick;
+    } else {
+      gb.link(brDoors, bossM.msgId);
+    }
+  }
 
   return { name: 'dungeon', kind: 'slash', groupId: PROFILE_GROUP_ID, enabled: true, elements: gb.elements() };
 }
@@ -304,6 +684,7 @@ function buildDungeonCommand() {
 function buildUseCommand() {
   const gb = new V19GraphBuilder();
   const root = gb.rootSlash('use', 'Sử dụng vật phẩm tiêu hao, Thẻ Triệu Hồi Độc Nhất & Thẻ Thiện Cảm (/use)', { ephemeral: false });
+  gb.errorHandlerWait();
   gb.option('vat_pham', 'string', 'Mã hoặc tên vật phẩm (vd: unique_selector_card, pet_bond_card)', { required: false, x: 420, y: -40 });
   gb.option('nhom', 'string', 'Nhóm nhận (dành cho Thẻ Độc Nhất / Thẻ Chọn Thần Thoại)', {
     required: false,
@@ -320,28 +701,32 @@ function buildUseCommand() {
   });
   gb.option('so_luong', 'string', 'Số lượng muốn dùng (mặc định 1)', { required: false, x: 420, y: 160 });
 
-  const { condId: useCond, yes: useYes, no: useNo } = gb.cmp('use_has_item', '{vat_pham}', '', 'not_equal_to', {}, { x: 0, y: 120 });
+  const { condId: useCond, yes: useYes, no: useNo } = gb.cmp('use_has_item', '{option_vat_pham}', '', 'not_equal_to', {}, { x: 0, y: 120 });
   gb.link(root, useCond);
 
   const itemApi = apiAction(gb, 'use_item_api', 'use_res', 'POST', `${BACKEND_BASE}/api/use/item`, JSON.stringify({
-    userId: '{user.id}', itemId: '{vat_pham}', category: '{nhom}', quantity: '{so_luong}',
-  }), { x: -200, y: 260 });
+    userId: '{user_id}', itemId: '{option_vat_pham}', category: '{option_nhom}', quantity: '{option_so_luong}',
+  }), { x: -220, y: 260 });
   const itemMsg = embedMsg(gb, 'use_item_msg', {
     title: '{use_res.response.title}',
     description: '{use_res.response.description}',
     imageUrl: '{use_res.response.image_url}',
     color: '#f59e0b',
-  }, { x: -200, y: 380 });
-  gb.chain([useYes, itemApi, itemMsg]);
+  }, { x: -220, y: 460 });
+  gb.chain([useYes, itemApi]);
+  const noAckUi = attachUpdateAckBranch(gb, 'use_i', itemApi, 'use_res', { x: -220, y: 360 });
+  gb.link(noAckUi, itemMsg);
 
-  const hubApi = apiAction(gb, 'use_hub_api', 'use_hub', 'GET', `${BACKEND_BASE}/api/use/hub/{user.id}`, '', { x: 200, y: 260 });
+  const hubApi = apiAction(gb, 'use_hub_api', 'use_hub', 'GET', `${BACKEND_BASE}/api/use/hub/{user_id}`, '', { x: 220, y: 260 });
   const hubMsg = embedMsg(gb, 'use_hub_msg', {
     title: '{use_hub.response.title}',
     description: '{use_hub.response.description}',
     imageUrl: '{use_hub.response.image_url}',
     color: '#f59e0b',
-  }, { x: 200, y: 380 });
-  gb.chain([useNo, hubApi, hubMsg]);
+  }, { x: 220, y: 460 });
+  gb.chain([useNo, hubApi]);
+  const noAckUh = attachUpdateAckBranch(gb, 'use_h', hubApi, 'use_hub', { x: 220, y: 360 });
+  gb.link(noAckUh, hubMsg);
 
   return { name: 'use', kind: 'slash', groupId: PROFILE_GROUP_ID, enabled: true, elements: gb.elements() };
 }
@@ -349,6 +734,7 @@ function buildUseCommand() {
 function buildAutofarmCommand() {
   const gb = new V19GraphBuilder();
   const root = gb.rootSlash('autofarm', 'Cấu hình tự động trồng lại hạt giống & trứng sau thu hoạch (/autofarm)', { ephemeral: false });
+  gb.errorHandlerWait();
   gb.option('trang_thai', 'string', 'Bật hoặc Tắt tự động trồng lại', {
     required: false,
     choices: [{ name: 'BẬT Tự Trồng Lại', value: 'true' }, { name: 'TẮT Tự Trồng Lại', value: 'false' }],
@@ -373,26 +759,30 @@ function buildAutofarmCommand() {
     x: 420, y: 160,
   });
 
-  const { condId: afCond, yes: afYes, no: afNo } = gb.cmp('af_has_param', '{trang_thai}{hat_giong}{trung}', '', 'not_equal_to', {}, { x: 0, y: 120 });
+  const { condId: afCond, yes: afYes, no: afNo } = gb.cmp('af_has_param', '{option_trang_thai}{option_hat_giong}{option_trung}', '', 'not_equal_to', {}, { x: 0, y: 120 });
   gb.link(root, afCond);
 
   const setApi = apiAction(gb, 'af_set_api', 'af_res', 'POST', `${BACKEND_BASE}/api/farm/autofarm`, JSON.stringify({
-    userId: '{user.id}', enabled: '{trang_thai}', seedId: '{hat_giong}', eggId: '{trung}',
-  }), { x: -200, y: 260 });
+    userId: '{user_id}', enabled: '{option_trang_thai}', seedId: '{option_hat_giong}', eggId: '{option_trung}',
+  }), { x: -220, y: 260 });
   const setMsg = embedMsg(gb, 'af_set_msg', {
     title: '{af_res.response.title}',
     description: '{af_res.response.description}',
     color: '#10b981',
-  }, { x: -200, y: 380 });
-  gb.chain([afYes, setApi, setMsg]);
+  }, { x: -220, y: 460 });
+  gb.chain([afYes, setApi]);
+  const noAckAs = attachUpdateAckBranch(gb, 'af_s', setApi, 'af_res', { x: -220, y: 360 });
+  gb.link(noAckAs, setMsg);
 
-  const getApi = apiAction(gb, 'af_get_api', 'af_view', 'GET', `${BACKEND_BASE}/api/farm/autofarm/{user.id}`, '', { x: 200, y: 260 });
+  const getApi = apiAction(gb, 'af_get_api', 'af_view', 'GET', `${BACKEND_BASE}/api/farm/autofarm/{user_id}`, '', { x: 220, y: 260 });
   const getMsg = embedMsg(gb, 'af_get_msg', {
     title: '{af_view.response.title}',
     description: '{af_view.response.description}',
     color: '#10b981',
-  }, { x: 200, y: 380 });
-  gb.chain([afNo, getApi, getMsg]);
+  }, { x: 220, y: 460 });
+  gb.chain([afNo, getApi]);
+  const noAckAg = attachUpdateAckBranch(gb, 'af_g', getApi, 'af_view', { x: 220, y: 360 });
+  gb.link(noAckAg, getMsg);
 
   return { name: 'autofarm', kind: 'slash', groupId: PROFILE_GROUP_ID, enabled: true, elements: gb.elements() };
 }
@@ -415,7 +805,7 @@ function patchUpdatesTreeV19(elements) {
       const updated = JSON.parse(
         raw
           .split('version=1.8').join('version=1.9')
-          .split('Xác Nhận v1.8 (+Quà)').join(ACK_BTN_V19)
+          .split('Xác Nhận v1.8 (+Quà)').join(ACK_BTN_V19),
       );
       Object.assign(el, updated);
     }
@@ -439,10 +829,12 @@ function patchFarmTreeV19(elements) {
 }
 
 function patchRollTreeV19(elements) {
-  const cloned = JSON.parse(JSON.stringify(elements));
-  const alreadyHas = cloned.some((el) => el.id === 'roll_dark_hand_btn');
-  if (alreadyHas) return cloned;
+  const rawOld = JSON.stringify(elements);
+  if (rawOld.includes('roll_dark_hand_btn')) {
+    return JSON.parse(rawOld.split('{user.id}').join('{user_id}'));
+  }
 
+  const cloned = JSON.parse(rawOld);
   const rollMsg = cloned.find((el) => el.type === 'action' && el.data?.data?.type === 'advanced_message' && JSON.stringify(el).includes('roll_res.response.summary_results'))
     || cloned.find((el) => el.type === 'action' && el.data?.data?.type === 'advanced_message' && JSON.stringify(el).includes('roll_res.response.message'));
   if (!rollMsg) return cloned;
@@ -460,7 +852,7 @@ function patchRollTreeV19(elements) {
   }, { x: baseX, y: baseY + 120 });
   const btn = gb.advBtn('roll_dark_hand_btn', alertMsg, btnCfg('Đẩy Lùi Tay Hắc Ám (7s)!', '4', 'dark_hand_curse', '1', '1', 'hide', 'user'), { x: baseX, y: baseY + 240 });
   const api = apiAction(gb, 'roll_dark_hand_api', 'dh_res', 'POST', `${BACKEND_BASE}/api/roll/dark-hand/claim`, JSON.stringify({
-    userId: '{user.id}', escrowId: '{roll_res.response.dark_hand_escrow_id}',
+    userId: '{user_id}', escrowId: '{roll_res.response.dark_hand_escrow_id}',
   }), { x: baseX, y: baseY + 360 });
   const msg = embedMsg(gb, 'roll_dark_hand_msg', {
     title: '{dh_res.response.title}',
@@ -533,13 +925,17 @@ async function main() {
   ];
 
   for (const sp of specs) {
+    const raw = JSON.stringify(sp.elements);
+    if (raw.includes('{user.id}')) {
+      throw new Error(`slash:${sp.name} contains invalid {user.id}! Must use {user_id}.`);
+    }
     validateGraph(sp.elements);
     validateRegexSafety(sp.elements);
     console.log(`[VALIDATED] slash:${sp.name} (${sp.elements.length} els)`);
   }
 
   if (DRY_RUN) {
-    console.log('[DRY-RUN OK] All 4 new Ver 1.9 commands validated cleanly.');
+    console.log('[DRY-RUN OK] All 4 Ver 1.9 V2 commands validated cleanly with zero {user.id}.');
     return;
   }
 
@@ -563,7 +959,6 @@ async function main() {
     specs.push({ name: 'explorer', kind: 'slash', groupId: cmdMap.get('explorer').groupId || PROFILE_GROUP_ID, enabled: cmdMap.get('explorer').enabled ?? true, elements: patchExplorerTreeV19(oldExp) });
   }
 
-  // AI Mention
   const aiEv = liveState.events.find((e) => e.id === AI_MENTION_INT_ID || e.int_id === AI_MENTION_INT_ID);
   if (aiEv) {
     const aiTree = JSON.parse(LZString.decompressFromBase64(aiEv.compressed_tree));
@@ -585,7 +980,6 @@ async function main() {
     }
   }
 
-  // Global Sweep ACK buttons across all other commands
   const handled = new Set(specs.map((s) => `${s.kind}:${s.name}`));
   for (const c of liveState.cmds) {
     if (handled.has(`slash:${c.name}`) || !c.compressed_tree) continue;
@@ -612,7 +1006,7 @@ async function main() {
     console.log(`  [OK ${i + 1}/${specs.length}] ${sp.kind}:${sp.name} | prob=${res.probText} | canSave=${res.canSave} | builderSaveRequired=${res.builderSaveRequired} | nodes=${res.savedSummary?.decompressedCount}`);
     if (i + 1 < specs.length) await new Promise((r) => setTimeout(r, 600));
   }
-  console.log('\n[DONE] Ver 1.9 BotGhost deployed & verified cleanly!');
+  console.log('\n[DONE] Ver 1.9 BotGhost V2 deployed & verified cleanly!');
 }
 
 main().catch((err) => {

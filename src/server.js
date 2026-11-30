@@ -41,6 +41,9 @@ import {
   updateAutoSellConfig,
 } from './services/economyService.js';
 import {
+  BET_LOCK_SECONDS,
+  getBetEpochInfo,
+  resolveBetBattle,
   getBetHub,
   convertBetChips,
   placeBetWager,
@@ -52,6 +55,7 @@ import {
   startDungeonRun,
   chooseDungeonDoor,
   retreatDungeonRun,
+  getDungeonBossPreviewBattle,
 } from './services/dungeonService.js';
 import {
   getUseHub,
@@ -976,6 +980,15 @@ app.get('/api/battle/logs/:battleId/turn/:turnSpec', async (req, res) => {
 app.get(['/api/battle/logs/:battleId/view', '/api/battle/logs/:battleId', '/battle/logs/:battleId'], async (req, res) => {
   try {
     const battleId = String(req.params.battleId || '').trim();
+    const betMatch = /^bet_(\d+)$/.exec(battleId);
+    if (betMatch) {
+      const ep = Number(betMatch[1]);
+      const { epoch: curEp, remainingSec } = getBetEpochInfo();
+      if (ep > curEp || (ep === curEp && remainingSec > BET_LOCK_SECONDS)) {
+        return res.status(200).send('<html><body style="background:#0f172a;color:#e2e8f0;font-family:sans-serif;padding:32px;text-align:center;"><h2>Phiên cược #' + ep + ' đang mở cược!</h2><p>Kết quả và diễn biến trận đấu sẽ được mở khóa khi phiên đóng sổ (15 giây cuối).</p></body></html>');
+      }
+      await resolveBetBattle(ep);
+    }
     if (String(req.query.format || '').toLowerCase() === 'json') {
       const payload = await getBattleLogPayload({ battleId });
       return res.status(200).json(payload);
@@ -3306,6 +3319,75 @@ app.get('/api/bet/history/:userId', requireUpdateAck, async (req, res) => {
     return respondSafe200(res, await getBetHistoryAndLeaderboard(req.params.userId), 'BXH Cá Cược');
   } catch (err) {
     return respondSafe200(res, { success: false, message: err.message }, 'Lỗi BXH Cá Cược');
+  }
+});
+
+app.get('/api/bet/card/:epochSpec', async (req, res) => {
+  try {
+    const raw = String(req.params.epochSpec || '').trim();
+    const isPng = raw.toLowerCase().endsWith('.png');
+    const ep = Number(raw.replace(/\.(webp|png)$/i, ''));
+    if (!Number.isFinite(ep) || ep <= 0) {
+      return res.status(400).json({ success: false, message: 'Invalid bet epoch' });
+    }
+    const resolved = await resolveBetBattle(ep);
+    const { epoch: curEp, remainingSec } = getBetEpochInfo();
+    const isPreview = ep > curEp || (ep === curEp && remainingSec > BET_LOCK_SECONDS);
+    const frameOpt = isPreview
+      ? {
+        isFinal: false,
+        currentTurn: 0,
+        attackerHp: resolved.battleResult.initialHp.attacker,
+        defenderHp: resolved.battleResult.initialHp.defender,
+        statusText: 'CHUẨN BỊ ĐẤU',
+        turnHeadline: 'ĐANG MỞ CƯỢC',
+        turnLabel: 'Soi trang bị & chọn cửa A hoặc B',
+      }
+      : null;
+    const buf = await renderBattleCard(resolved.battleResult, {
+      format: isPng ? 'png' : 'webp',
+      scale: 1.5,
+      frame: frameOpt,
+    });
+    res.setHeader('Content-Type', isPng ? 'image/png' : 'image/webp');
+    res.setHeader('Content-Length', buf.length);
+    res.setHeader('Cache-Control', 'no-cache');
+    return res.end(buf);
+  } catch (err) {
+    console.error('[Server] Lỗi render /api/bet/card:', err);
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.get('/api/dungeon/boss-preview/:runIdSpec', async (req, res) => {
+  try {
+    const raw = String(req.params.runIdSpec || '').trim();
+    const isPng = raw.toLowerCase().endsWith('.png');
+    const runId = raw.replace(/\.(webp|png)$/i, '');
+    const battleResult = await getDungeonBossPreviewBattle(runId);
+    if (!battleResult) {
+      return res.status(404).json({ success: false, message: 'Không tìm thấy lượt Bí Cảnh.' });
+    }
+    const buf = await renderBattleCard(battleResult, {
+      format: isPng ? 'png' : 'webp',
+      scale: 1.5,
+      frame: {
+        isFinal: false,
+        currentTurn: 0,
+        attackerHp: battleResult.initialHp.attacker,
+        defenderHp: battleResult.initialHp.defender,
+        statusText: 'CHUẨN BỊ CHIẾN',
+        turnHeadline: 'TẦNG 12 • TRÙM CUỐI',
+        turnLabel: 'Soi trang bị Trùm Cuối trước khi đánh',
+      },
+    });
+    res.setHeader('Content-Type', isPng ? 'image/png' : 'image/webp');
+    res.setHeader('Content-Length', buf.length);
+    res.setHeader('Cache-Control', 'no-cache');
+    return res.end(buf);
+  } catch (err) {
+    console.error('[Server] Lỗi render /api/dungeon/boss-preview:', err);
+    return res.status(500).json({ success: false, message: err.message });
   }
 });
 

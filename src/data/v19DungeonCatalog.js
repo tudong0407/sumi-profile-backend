@@ -29,6 +29,7 @@ export const DUNGEON_MINIBOSSES = [
     icon: em('dg_miniboss_1', em('dungeon_miniboss_sigil')),
     imageUrl: `${V19_CDN_BASE}/dg_miniboss_1.webp`,
     title: 'Thủ Vệ Lò Luyện Huyết Khí',
+    loadout: { petType: 'chu_tuoc_au_dieu', weaponId: 'weapon_mythic_4', gemId: 'gem_mythic_10', soulId: 'soul_mythic_7', domainId: 'domain_epic_1', senseId: 'sense_epic_1', realmId: 'realm_epic_1', grade: 'B' },
   },
   {
     id: 'dg_miniboss_2',
@@ -42,6 +43,7 @@ export const DUNGEON_MINIBOSSES = [
     icon: em('dg_miniboss_2', em('dungeon_miniboss_sigil')),
     imageUrl: `${V19_CDN_BASE}/dg_miniboss_2.webp`,
     title: 'U Linh Sương Tuyết Ngàn Năm',
+    loadout: { petType: 'han_bang_ky_lan', weaponId: 'weapon_mythic_8', gemId: 'gem_mythic_4', soulId: 'soul_mythic_9', domainId: 'domain_epic_2', senseId: 'sense_epic_2', realmId: 'realm_epic_2', grade: 'B' },
   },
   {
     id: 'dg_miniboss_3',
@@ -55,6 +57,7 @@ export const DUNGEON_MINIBOSSES = [
     icon: em('dg_miniboss_3', em('dungeon_miniboss_sigil')),
     imageUrl: `${V19_CDN_BASE}/dg_miniboss_3.webp`,
     title: 'Ác Tướng Trấn Giữ Lôi Trì',
+    loadout: { petType: 'loi_dinh_kim_ho', weaponId: 'weapon_mythic_2', gemId: 'gem_mythic_12', soulId: 'soul_mythic_10', domainId: 'domain_epic_3', senseId: 'sense_epic_3', realmId: 'realm_epic_3', grade: 'A' },
   },
   {
     id: 'dg_miniboss_4',
@@ -68,6 +71,7 @@ export const DUNGEON_MINIBOSSES = [
     icon: em('dg_miniboss_4', em('dungeon_miniboss_sigil')),
     imageUrl: `${V19_CDN_BASE}/dg_miniboss_4.webp`,
     title: 'Chủ Nhân Mê Cung Ánh Trăng',
+    loadout: { petType: 'u_minh_lang_vuong', weaponId: 'weapon_mythic_5', gemId: 'gem_mythic_11', soulId: 'soul_mythic_12', domainId: 'domain_epic_4', senseId: 'sense_epic_4', realmId: 'realm_epic_4', grade: 'A' },
   },
 ];
 
@@ -84,6 +88,7 @@ export const DUNGEON_BOSSES = [
     icon: em('dg_boss_1', em('su_boss_skull')),
     imageUrl: `${V19_CDN_BASE}/dg_boss_1.webp`,
     title: 'Chúa Tể Bí Cảnh Tầng Cuối',
+    loadout: { petType: 'u_minh_man_chau_ho', weaponId: 'weapon_mythic_5', gemId: 'gem_mythic_11', soulId: 'soul_mythic_12', domainId: 'domain_mythic_1', senseId: 'sense_mythic_1', realmId: 'realm_mythic_1', grade: 'S' },
   },
   {
     id: 'dg_boss_2',
@@ -97,6 +102,7 @@ export const DUNGEON_BOSSES = [
     icon: em('dg_boss_2', em('su_boss_skull')),
     imageUrl: `${V19_CDN_BASE}/dg_boss_2.webp`,
     title: 'Long Đế Viễn Cổ Thủ Hộ',
+    loadout: { petType: 'tu_tieu_thien_loi_long', weaponId: 'weapon_mythic_2', gemId: 'gem_mythic_12', soulId: 'soul_mythic_10', domainId: 'domain_mythic_2', senseId: 'sense_mythic_2', realmId: 'realm_mythic_2', grade: 'S' },
   },
   {
     id: 'dg_boss_3',
@@ -110,6 +116,7 @@ export const DUNGEON_BOSSES = [
     icon: em('dg_boss_3', em('su_boss_skull')),
     imageUrl: `${V19_CDN_BASE}/dg_boss_3.webp`,
     title: 'Tôn Giả Tuyệt Vọng Bí Cảnh',
+    loadout: { petType: 'nhat_nguyet_thien_ma_de', weaponId: 'weapon_mythic_12', gemId: 'gem_mythic_2', soulId: 'soul_mythic_5', domainId: 'domain_mythic_3', senseId: 'sense_mythic_3', realmId: 'realm_mythic_3', grade: 'S' },
   },
 ];
 
