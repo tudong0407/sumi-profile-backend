@@ -55,29 +55,74 @@ export async function getUseHub(userId) {
   };
 }
 
+function foldUseText(raw) {
+  return String(raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'd')
+    .toLowerCase()
+    .trim();
+}
+
+export function normalizeUseItemId(raw) {
+  const cleaned = String(raw || '').replace(/`/g, '').trim();
+  const folded = foldUseText(cleaned);
+  if (!folded) return '';
+  if (folded === 'pet_bond_card' || folded.includes('the thien cam')) return 'pet_bond_card';
+  if (folded === 'unique_selector_card' || folded.includes('the trieu hoi doc nhat')) return 'unique_selector_card';
+  if (folded === 'mythic_selector_card' || folded.includes('the chon than thoai')) return 'mythic_selector_card';
+  return cleaned.toLowerCase();
+}
+
+export function normalizeUseCategory(raw) {
+  const folded = foldUseText(raw);
+  if (!folded) return 'pet';
+  if (folded === 'pet' || folded.includes('linh thu')) return 'pet';
+  if (folded === 'weapon' || folded.includes('vu khi')) return 'weapon';
+  if (folded === 'gem' || folded.includes('ngoc')) return 'gem';
+  if (folded === 'soul' || folded.includes('linh hon')) return 'soul';
+  if (folded === 'domain' || folded.includes('linh vuc')) return 'domain';
+  if (folded === 'sense' || folded.includes('than thuc')) return 'sense';
+  if (folded === 'realm' || folded.includes('than canh')) return 'realm';
+  return folded;
+}
+
 export async function useConsumableItem(userId, { itemId, category = 'pet', quantity = 1, extraText = '' } = {}) {
   const uid = String(userId);
-  const cleanItem = String(itemId || '').trim();
-  const qty = Math.max(1, Math.floor(Number(quantity || 1)));
+  const cleanItem = normalizeUseItemId(itemId);
+  const normCategory = normalizeUseCategory(category);
+  const parsedQty = Number(String(quantity ?? '').trim());
+  const qty = Number.isFinite(parsedQty) && parsedQty >= 1 ? Math.floor(parsedQty) : 1;
+
+  const finalize = (res) => {
+    const payload = res && typeof res === 'object' ? res : { success: false, message: 'Không thể sử dụng vật phẩm.' };
+    const imageUrl = typeof payload.image_url === 'string' ? payload.image_url.trim() : '';
+    return {
+      ...payload,
+      image_url: imageUrl,
+      has_image: imageUrl ? 'true' : 'false',
+    };
+  };
 
   if (!cleanItem) {
-    return getUseHub(uid);
+    return finalize(await getUseHub(uid));
   }
 
   if (cleanItem === 'unique_selector_card') {
-    return openUniqueSelectorCard(uid, category || 'pet', qty);
+    return finalize(await openUniqueSelectorCard(uid, normCategory, qty));
   }
   if (cleanItem === 'mythic_selector_card') {
-    return openMythicSelectorCard(uid, category || 'pet', qty);
+    return finalize(await openMythicSelectorCard(uid, normCategory, qty));
   }
   if (cleanItem === 'pet_bond_card') {
-    return usePetBondCard(uid, qty);
+    return finalize(await usePetBondCard(uid, qty));
   }
 
-  return equipTarget(uid, {
+  return finalize(await equipTarget(uid, {
     target_id: cleanItem,
     category: 'consumable',
     quantity: qty,
     extra_text: extraText,
-  });
+  }));
 }

@@ -416,3 +416,23 @@ test('Ver 1.9.5 Instant pre-lock Tay Hắc Ám anti-spam interception & claim va
 
   __resetRollSpamTracker();
 });
+
+test('Ver 1.9.5 /use item & category normalization + safe image_url/has_image + NaN quantity guard', async () => {
+  const { normalizeUseItemId, normalizeUseCategory, useConsumableItem } = await import('../../src/services/useService.js');
+  assert.equal(normalizeUseItemId('pet_bond_card'), 'pet_bond_card');
+  assert.equal(normalizeUseItemId('  `pet_bond_card`  '), 'pet_bond_card');
+  assert.equal(normalizeUseItemId('Thẻ Thiện Cảm Linh Thú'), 'pet_bond_card');
+  assert.equal(normalizeUseItemId('Thẻ Triệu Hồi Độc Nhất'), 'unique_selector_card');
+  assert.equal(normalizeUseCategory('Linh Thú (Pet)'), 'pet');
+  assert.equal(normalizeUseCategory('Vũ Khí'), 'weapon');
+  assert.equal(normalizeUseCategory(''), 'pet');
+
+  const res = await useConsumableItem('invalid_uid_test', {
+    itemId: 'pet_bond_card',
+    category: 'Linh Thú (Pet)',
+    quantity: '{option_so_luong}',
+  });
+  assert.equal(res.image_url, '');
+  assert.equal(res.has_image, 'false');
+  assert.notEqual(res.error, 'INVALID_QUANTITY');
+});

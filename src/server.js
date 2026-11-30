@@ -3335,11 +3335,14 @@ app.post('/api/admin/invalidate-cache', requireBackendApiKey, async (req, res) =
 function respondSafe200(res, result, fallbackTitle = 'Thông Báo') {
   const payload = result && typeof result === 'object' ? result : { success: false, message: 'Lỗi không xác định' };
   const msg = payload.message || payload.description || '';
+  const imageUrl = typeof payload.image_url === 'string' ? payload.image_url.trim() : '';
   return res.status(200).json({
     ...payload,
     title: payload.title || fallbackTitle,
     description: payload.description || msg,
     message: msg,
+    image_url: imageUrl,
+    has_image: imageUrl ? 'true' : 'false',
   });
 }
 
@@ -3548,9 +3551,9 @@ app.post('/api/use/item', requireBackendApiKey, requireUpdateAck, async (req, re
   try {
     const b = req.body || {};
     return respondSafe200(res, await useConsumableItem(b.userId, {
-      itemId: getCleanParam(b.itemId, b.item_id, b.targetId),
+      itemId: getCleanParam(b.itemId, b.item_id) || getCleanParam(b.targetId),
       category: getCleanParam(b.category, b.nhom) || 'pet',
-      quantity: b.quantity || 1,
+      quantity: getCleanParam(String(b.quantity ?? '')) || 1,
       extraText: getCleanParam(b.extraText, b.extra_text),
     }), 'Sử Dụng Vật Phẩm');
   } catch (err) {
