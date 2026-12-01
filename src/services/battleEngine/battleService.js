@@ -298,6 +298,13 @@ export async function renderAllBattleTurnsOnDemand(battleId) {
   };
 }
 
+export function clearBattleReportCache() {
+  for (const entry of battleReportCache.values()) {
+    entry?.frameBuffers?.clear?.();
+  }
+  battleReportCache.clear();
+}
+
 export function getBattleCacheStats() {
   return {
     reports: battleReportCache.size,

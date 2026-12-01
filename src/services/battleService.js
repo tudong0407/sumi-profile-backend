@@ -19,6 +19,7 @@ export {
   buildAdaptiveFrames,
   withCanvasRenderSlot,
   renderBattleCardQueued,
+  clearBattleReportCache,
   getBattleCacheStats,
 } from './battleEngine/battleService.js';
 export { compileCombatant } from './battleEngine/statsCompiler.js';

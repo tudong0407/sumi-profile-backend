@@ -26,11 +26,27 @@ import {
   renderSingleBattleTurnOnDemand,
   renderAllBattleTurnsOnDemand,
   renderBattleCardQueued,
+  clearBattleReportCache,
   getBattleCacheStats,
 } from './services/battleService.js';
-import { cleanupExpiredBattleLogs, getBattleLogStoreStats } from './services/battleEngine/battleLogStore.js';
+import {
+  cleanupExpiredBattleLogs,
+  clearBattleLogStoreMemory,
+  getBattleLogStoreStats,
+} from './services/battleEngine/battleLogStore.js';
 import { getImageCacheStats, renderFramePreviewBuffer } from './canvas/drawUtils.js';
-import { getRuntimeConfigRevision } from './services/runtimeConfigService.js';
+import {
+  RUNTIME_CONFIG_SCHEMA,
+  RUNTIME_CONFIG_PRESETS,
+  CANVAS_RENDER_DEFAULTS,
+  getRuntimeConfig,
+  getRuntimeConfigRevision,
+  warmRuntimeConfigCache,
+  invalidateRuntimeConfigCache,
+  updateRuntimeConfig,
+  rollbackRuntimeConfig,
+  computeMinigameRtp,
+} from './services/runtimeConfigService.js';
 import { grantChatExp, handleVoiceExp, processVoiceHeartbeat, getUserExpBoostSummary } from './services/expService.js';
 import {
   claimDaily,
@@ -48,6 +64,7 @@ import {
   buildBetPreviewResult,
   resolveBetBattle,
   getBetCardBuffer,
+  clearBetCardCache,
   getBetHub,
   convertBetChips,
   placeBetWager,
@@ -61,6 +78,7 @@ import {
   retreatDungeonRun,
   getDungeonBossPreviewBattle,
   getDungeonBossPreviewBuffer,
+  clearDungeonPreviewCache,
 } from './services/dungeonService.js';
 import {
   getUseHub,
@@ -149,6 +167,7 @@ import {
   getOrRenderDynamicCard,
   invalidateUniqueItemCard,
   invalidateUniquePetCard,
+  clearAllRenderCaches,
 } from './services/staticAssetCacheService.js';
 import {
   getShopCatalog,
@@ -275,6 +294,119 @@ const PORT = process.env.PORT || 3000;
 app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+
+const CANVAS_IMAGE_URL_RE = /\/api\/(?:profile|rank|battle\/report|vein\/battle|bet\/card|dungeon\/boss-preview|wiki|shop\/frame-preview)(?:[/?#.]|$)/i;
+const IMAGE_URL_FIELD_KEYS = new Set([
+  'image_url',
+  'imageUrl',
+  'previewImageUrl',
+  'report_image_url',
+  'avatar_frame_preview',
+]);
+const IMAGE_URL_ARRAY_KEYS = new Set(['frames', 'turnUrls']);
+
+/**
+ * Gắn query `rc=<rev>` vào các URL ảnh Canvas để tự động bust Discord CDN cache khi cấu hình canvas_render thay đổi.
+ * Giữ nguyên placeholder dạng `{turn}` và không đụng các URL ngoài 8 nhóm route ảnh Canvas.
+ */
+export function appendRenderRevisionToUrl(urlStr, rev = getRuntimeConfigRevision('canvas_render')) {
+  if (typeof urlStr !== 'string') return urlStr;
+  const trimmed = urlStr.trim();
+  if (!trimmed) return urlStr;
+
+  const hashIdx = trimmed.indexOf('#');
+  const baseAndQuery = hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed;
+  const hashPart = hashIdx >= 0 ? trimmed.slice(hashIdx) : '';
+
+  const qIdx = baseAndQuery.indexOf('?');
+  const pathPart = qIdx >= 0 ? baseAndQuery.slice(0, qIdx) : baseAndQuery;
+  const queryPart = qIdx >= 0 ? baseAndQuery.slice(qIdx + 1) : '';
+
+  if (!CANVAS_IMAGE_URL_RE.test(pathPart)) {
+    return urlStr;
+  }
+
+  const revVal = Number.isFinite(Number(rev)) && Number(rev) >= 0
+    ? Math.floor(Number(rev))
+    : getRuntimeConfigRevision('canvas_render');
+  const nextParams = queryPart
+    ? queryPart.split('&').filter((part) => part.length > 0 && !/^rc=/i.test(part))
+    : [];
+  nextParams.push(`rc=${revVal}`);
+
+  return `${pathPart}?${nextParams.join('&')}${hashPart}`;
+}
+
+function attachRenderRevisionToPayload(value, rev, visiting = new WeakSet()) {
+  if (!value || typeof value !== 'object') return value;
+  if (Buffer.isBuffer(value) || value instanceof Date || value instanceof RegExp) return value;
+  if (visiting.has(value)) return value;
+
+  if (Array.isArray(value)) {
+    visiting.add(value);
+    let changed = false;
+    const mapped = value.map((item) => {
+      const next = attachRenderRevisionToPayload(item, rev, visiting);
+      if (next !== item) changed = true;
+      return next;
+    });
+    visiting.delete(value);
+    return changed ? mapped : value;
+  }
+
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== null && proto !== Object.prototype) return value;
+
+  visiting.add(value);
+  let changed = false;
+  const out = {};
+  for (const [key, val] of Object.entries(value)) {
+    let nextVal = val;
+    if (IMAGE_URL_FIELD_KEYS.has(key) && typeof val === 'string') {
+      nextVal = appendRenderRevisionToUrl(val, rev);
+    } else if (IMAGE_URL_ARRAY_KEYS.has(key) && Array.isArray(val)) {
+      let arrChanged = false;
+      const nextArr = val.map((item) => {
+        if (typeof item === 'string') {
+          const updated = appendRenderRevisionToUrl(item, rev);
+          if (updated !== item) arrChanged = true;
+          return updated;
+        }
+        const updated = attachRenderRevisionToPayload(item, rev, visiting);
+        if (updated !== item) arrChanged = true;
+        return updated;
+      });
+      nextVal = arrChanged ? nextArr : val;
+    } else if (val && typeof val === 'object') {
+      nextVal = attachRenderRevisionToPayload(val, rev, visiting);
+    }
+    if (nextVal !== val) changed = true;
+    out[key] = nextVal;
+  }
+  visiting.delete(value);
+  return changed ? out : value;
+}
+
+function clearAllImageAndRenderCaches() {
+  clearAllRenderCaches();
+  clearBetCardCache();
+  clearDungeonPreviewCache();
+  clearBattleLogStoreMemory();
+  clearBattleReportCache();
+}
+
+app.use((req, res, next) => {
+  if (req.path && req.path.startsWith('/api/admin')) {
+    return next();
+  }
+  const origJson = res.json.bind(res);
+  res.json = (body) => {
+    const rev = getRuntimeConfigRevision('canvas_render');
+    const patched = attachRenderRevisionToPayload(body, rev);
+    return origJson(patched);
+  };
+  return next();
+});
 const ASSETS_PUBLIC_DIR = path.join(PROJECT_ROOT, 'assets');
 const PUBLIC_ASSET_EXT_FALLBACK = ['.webp', '.gif', '.png', '.jpg', '.jpeg'];
 
@@ -1209,12 +1341,15 @@ app.get('/api/profile/:userId', async (req, res) => {
 
     const isWebp = rawUserId.toLowerCase().endsWith('.webp') || format === 'webp';
     const fmt = isWebp ? 'webp' : 'png';
+    const scaleRaw = req.query.scale !== undefined && req.query.scale !== null && req.query.scale !== '' ? Number(req.query.scale) : undefined;
+    const scaleOverride = Number.isFinite(scaleRaw) && scaleRaw > 0 ? scaleRaw : undefined;
     const canvasRev = getRuntimeConfigRevision('canvas_render');
-    const cardHash = computeDynamicDataHash({ fmt, canvasRev, v: '1.6', ...profileData });
+    const cardHash = computeDynamicDataHash({ fmt, canvasRev, scale: scaleOverride ?? null, v: '1.6', ...profileData });
+    const renderOptions = { format: fmt, ...(scaleOverride !== undefined ? { scale: scaleOverride } : {}) };
     const imgBuffer = await getOrRenderDynamicCard(
-      `profile:${cleanUserId}:${fmt}`,
+      `profile:${cleanUserId}:${fmt}:${scaleOverride ?? 'cfg'}`,
       cardHash,
-      () => renderProfileCard(profileData, { format: fmt }),
+      () => renderProfileCard(profileData, renderOptions),
     );
 
     res.setHeader('Content-Type', isWebp ? 'image/webp' : 'image/png');
@@ -1281,10 +1416,13 @@ app.get('/api/rank/:userId', async (req, res) => {
 
     const isWebp = rawUserId.toLowerCase().endsWith('.webp') || format === 'webp';
     const fmt = isWebp ? 'webp' : 'png';
+    const scaleRaw = req.query.scale !== undefined && req.query.scale !== null && req.query.scale !== '' ? Number(req.query.scale) : undefined;
+    const scaleOverride = Number.isFinite(scaleRaw) && scaleRaw > 0 ? scaleRaw : undefined;
     const canvasRev = getRuntimeConfigRevision('canvas_render');
     const cardHash = computeDynamicDataHash({
       fmt,
       canvasRev,
+      scale: scaleOverride ?? null,
       v: '1.2',
       user_id: profileData.user_id,
       username: profileData.username,
@@ -1300,10 +1438,11 @@ app.get('/api/rank/:userId', async (req, res) => {
       frame_id: profileData.frame_id,
       background_url: profileData.background_url,
     });
+    const renderOptions = { format: fmt, ...(scaleOverride !== undefined ? { scale: scaleOverride } : {}) };
     const imgBuffer = await getOrRenderDynamicCard(
-      `rank:${cleanUserId}:${fmt}`,
+      `rank:${cleanUserId}:${fmt}:${scaleOverride ?? 'cfg'}`,
       cardHash,
-      () => renderRankCard(profileData, { format: fmt }),
+      () => renderRankCard(profileData, renderOptions),
     );
 
     res.setHeader('Content-Type', isWebp ? 'image/webp' : 'image/png');
@@ -1748,7 +1887,12 @@ app.post('/api/job/work', requireBackendApiKey, requireUpdateAck, async (req, re
 app.get('/api/shop/frame-preview/:frameId.png', async (req, res) => {
   try {
     const cleanFrameId = String(req.params.frameId || 'default').replace(/[^a-z0-9_]/gi, '').slice(0, 64);
-    const buf = await renderFramePreviewBuffer(cleanFrameId);
+    const scaleRaw = req.query.scale !== undefined && req.query.scale !== null && req.query.scale !== '' ? Number(req.query.scale) : undefined;
+    const scaleOverride = Number.isFinite(scaleRaw) && scaleRaw > 0 ? scaleRaw : undefined;
+    const buf = await renderFramePreviewBuffer(
+      cleanFrameId,
+      scaleOverride !== undefined ? { scale: scaleOverride } : {},
+    );
     res.setHeader('Content-Type', 'image/png');
     res.setHeader('Cache-Control', 'public, max-age=3600');
     return res.send(buf);
@@ -3303,6 +3447,150 @@ app.post('/api/pet/chat/save', requireBackendApiKey, requireUpdateAck, async (re
   }
 });
 
+app.get('/api/admin/runtime-config', requireBackendApiKey, async (req, res) => {
+  try {
+    const configs = {};
+    const revisions = {};
+    for (const moduleKey of Object.keys(RUNTIME_CONFIG_SCHEMA)) {
+      configs[moduleKey] = getRuntimeConfig(moduleKey);
+      revisions[moduleKey] = getRuntimeConfigRevision(moduleKey);
+    }
+    return res.status(200).json({
+      ok: true,
+      schema: RUNTIME_CONFIG_SCHEMA,
+      presets: RUNTIME_CONFIG_PRESETS,
+      renderDefaults: CANVAS_RENDER_DEFAULTS,
+      configs,
+      revisions,
+      rtp: computeMinigameRtp(configs.minigames),
+    });
+  } catch (err) {
+    return res.status(500).json({
+      ok: false,
+      error: 'RUNTIME_CONFIG_READ_FAILED',
+      message: `Lỗi đọc cấu hình runtime: ${err.message}`,
+    });
+  }
+});
+
+app.get('/api/admin/runtime-config/audit', requireBackendApiKey, async (req, res) => {
+  try {
+    if (!supabase) {
+      return res.status(200).json({ ok: true, audit: [] });
+    }
+    const rawLimit = Number(req.query.limit);
+    const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, Math.floor(rawLimit))) : 50;
+    const moduleKey = String(req.query.moduleKey || req.query.config_key || '').trim();
+    let query = supabase
+      .from('server_runtime_config_audit')
+      .select('*')
+      .order('changed_at', { ascending: false })
+      .limit(limit);
+    if (moduleKey) {
+      query = query.eq('config_key', moduleKey);
+    }
+    const { data: rows, error } = await query;
+    if (error) {
+      return res.status(500).json({
+        ok: false,
+        error: 'RUNTIME_CONFIG_AUDIT_FAILED',
+        message: `Lỗi truy vấn lịch sử chỉnh sửa cấu hình: ${error.message}`,
+      });
+    }
+    return res.status(200).json({ ok: true, audit: rows || [] });
+  } catch (err) {
+    return res.status(500).json({
+      ok: false,
+      error: 'RUNTIME_CONFIG_AUDIT_FAILED',
+      message: `Lỗi truy vấn lịch sử chỉnh sửa cấu hình: ${err.message}`,
+    });
+  }
+});
+
+app.put('/api/admin/runtime-config/:moduleKey', requireBackendApiKey, async (req, res) => {
+  try {
+    const moduleKey = String(req.params.moduleKey || '').trim();
+    if (!RUNTIME_CONFIG_SCHEMA[moduleKey]) {
+      return res.status(404).json({
+        ok: false,
+        error: 'UNKNOWN_MODULE',
+        message: `Không tìm thấy nhóm cấu hình '${moduleKey}'.`,
+      });
+    }
+    const patch = req.body?.patch ?? req.body ?? {};
+    const changedBy = req.body?.changedBy || 'admin-api';
+    const result = await updateRuntimeConfig(moduleKey, patch, changedBy);
+    if (!result.ok) {
+      const details = Array.isArray(result.errors) && result.errors.length > 0
+        ? result.errors.join('; ')
+        : (result.message || result.error || 'Dữ liệu cấu hình không hợp lệ.');
+      return res.status(400).json({
+        ok: false,
+        error: result.error || 'VALIDATION_FAILED',
+        errors: result.errors || [details],
+        message: result.message || `Cấu hình '${moduleKey}' không hợp lệ: ${details}`,
+      });
+    }
+    if (moduleKey === 'canvas_render') {
+      clearAllImageAndRenderCaches();
+    }
+    return res.status(200).json({
+      ok: true,
+      moduleKey,
+      revision: result.revision,
+      config: result.config,
+      ...(moduleKey === 'minigames' ? { rtp: computeMinigameRtp(result.config) } : {}),
+    });
+  } catch (err) {
+    return res.status(500).json({
+      ok: false,
+      error: 'RUNTIME_CONFIG_UPDATE_FAILED',
+      message: `Lỗi cập nhật cấu hình runtime: ${err.message}`,
+    });
+  }
+});
+
+app.post('/api/admin/runtime-config/:moduleKey/rollback', requireBackendApiKey, async (req, res) => {
+  try {
+    const moduleKey = String(req.params.moduleKey || '').trim();
+    if (!RUNTIME_CONFIG_SCHEMA[moduleKey]) {
+      return res.status(404).json({
+        ok: false,
+        error: 'UNKNOWN_MODULE',
+        message: `Không tìm thấy nhóm cấu hình '${moduleKey}'.`,
+      });
+    }
+    const changedBy = req.body?.changedBy || 'admin-api';
+    const result = await rollbackRuntimeConfig(moduleKey, changedBy);
+    if (!result.ok) {
+      const fallbackMsg = result.error === 'NO_AUDIT_HISTORY'
+        ? `Chưa có lịch sử chỉnh sửa cho '${moduleKey}' để khôi phục.`
+        : (result.message || `Khôi phục cấu hình '${moduleKey}' thất bại.`);
+      return res.status(400).json({
+        ok: false,
+        error: result.error || 'ROLLBACK_FAILED',
+        errors: result.errors,
+        message: fallbackMsg,
+      });
+    }
+    if (moduleKey === 'canvas_render') {
+      clearAllImageAndRenderCaches();
+    }
+    return res.status(200).json({
+      ok: true,
+      moduleKey,
+      revision: result.revision,
+      config: result.config,
+    });
+  } catch (err) {
+    return res.status(500).json({
+      ok: false,
+      error: 'RUNTIME_CONFIG_ROLLBACK_FAILED',
+      message: `Lỗi khôi phục cấu hình runtime: ${err.message}`,
+    });
+  }
+});
+
 app.post('/api/admin/invalidate-cache', requireBackendApiKey, async (req, res) => {
   try {
     const body = req.body || {};
@@ -3321,7 +3609,28 @@ app.post('/api/admin/invalidate-cache', requireBackendApiKey, async (req, res) =
         if (pt) invalidateUniquePetCard(String(pt));
       }
     }
-    return res.status(200).json({ success: true, cleared_users: userIds.length });
+
+    const shouldClearRuntimeConfig = Boolean(body.clearRuntimeConfig) || Array.isArray(body.configKeys);
+    const shouldClearRenderCaches = Boolean(body.clearRenderCaches)
+      || (Array.isArray(body.configKeys) && body.configKeys.includes('canvas_render'));
+
+    if (shouldClearRuntimeConfig) {
+      await invalidateRuntimeConfigCache(Array.isArray(body.configKeys) ? body.configKeys : null);
+    }
+    if (shouldClearRenderCaches) {
+      clearAllImageAndRenderCaches();
+    }
+    if (shouldClearRuntimeConfig || shouldClearRenderCaches) {
+      await warmRuntimeConfigCache().catch(() => null);
+    }
+
+    return res.status(200).json({
+      success: true,
+      cleared_users: userIds.length,
+      cleared_runtime_config: shouldClearRuntimeConfig,
+      cleared_render_caches: Boolean(body.clearRenderCaches),
+      render_revision: getRuntimeConfigRevision('canvas_render'),
+    });
   } catch (err) {
     return res.status(500).json({ success: false, error: 'INVALIDATE_CACHE_FAILED', message: err.message });
   }
@@ -3333,7 +3642,8 @@ app.post('/api/admin/invalidate-cache', requireBackendApiKey, async (req, res) =
 function respondSafe200(res, result, fallbackTitle = 'Thông Báo') {
   const payload = result && typeof result === 'object' ? result : { success: false, message: 'Lỗi không xác định' };
   const msg = payload.message || payload.description || '';
-  const imageUrl = typeof payload.image_url === 'string' ? payload.image_url.trim() : '';
+  const rawImageUrl = typeof payload.image_url === 'string' ? payload.image_url.trim() : '';
+  const imageUrl = rawImageUrl ? appendRenderRevisionToUrl(rawImageUrl) : '';
   return res.status(200).json({
     ...payload,
     title: payload.title || fallbackTitle,
@@ -3599,6 +3909,9 @@ if (isMain) {
     console.log(`👉 Fuyumi Profile Card (2000x1000): http://localhost:${PORT}/api/profile/757091869183311872`);
     console.log(`====================================================`);
     setTimeout(() => {
+      warmRuntimeConfigCache().catch((err) => {
+        console.warn('[RuntimeConfig] Boot warm error:', err.message);
+      });
       warmStaticAssetsInBackground().catch((err) => {
         console.warn('[StaticCache] Boot warm error:', err.message);
       });
