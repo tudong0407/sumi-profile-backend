@@ -471,15 +471,15 @@ export function withCanvasRenderSlot(dedupKeyOrFn, maybeFn) {
   if (typeof fn !== 'function') {
     throw new TypeError('withCanvasRenderSlot requires a render function');
   }
-  if (key && inFlightCanvasRenders.has(key)) {
-    return inFlightCanvasRenders.get(key);
-  }
   if (renderSlotStorage.getStore()) {
     return Promise.resolve().then(fn);
   }
+  if (key && inFlightCanvasRenders.has(key)) {
+    return inFlightCanvasRenders.get(key);
+  }
 
   const exec = (async () => {
-    if (activeCanvasRenders >= CANVAS_SAFETY_CAPS.MAX_CONCURRENT) {
+    while (activeCanvasRenders >= CANVAS_SAFETY_CAPS.MAX_CONCURRENT) {
       await new Promise((resolve) => canvasWaitQueue.push(resolve));
     }
     activeCanvasRenders += 1;

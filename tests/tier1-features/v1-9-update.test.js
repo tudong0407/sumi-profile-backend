@@ -285,7 +285,7 @@ test('Ver 1.9.3 /bet V2 ACK + ^[AB]$ + flat choices & /dungeon ?q=fast render', 
   assert.equal(/choices:\s*\[\s*\{/.test(deployScript), false, 'BotGhost option choices must be flat string arrays');
   assert.equal(/style:\s*'LINK'/.test(deployScript), false, 'Components V2 messages must NOT include style: LINK buttons');
   assert.ok(dungeonSrc.includes('?q=fast'), '/dungeon battle card URL must use ?q=fast');
-  assert.ok(dungeonSrc.includes('scale: 0.6'), '/dungeon fast render must use scale: 0.6');
+  assert.ok(dungeonSrc.includes("renderTarget: 'dungeon_card'"), '/dungeon fast render must route via renderTarget dungeon_card');
 });
 
 test('Ver 1.9.4 /bet Modals, 1.0x card render & spoiler-free Pre-Battle Web HAX Inspector', async () => {
@@ -301,7 +301,7 @@ test('Ver 1.9.4 /bet Modals, 1.0x card render & spoiler-free Pre-Battle Web HAX 
   }
   assert.equal(deployScript.includes('Đổi 500'), false, 'fixed 500 convert button must be removed');
   assert.equal(deployScript.includes('Cược Cửa A (500)'), false, 'fixed 500 wager button must be removed');
-  assert.ok(betSrc.includes('scale: 1.0'), '/bet card render must use scale: 1.0');
+  assert.ok(betSrc.includes("renderTarget: 'bet_card'"), '/bet card render must route via renderTarget bet_card');
   assert.ok(betSrc.includes('Soi Full HAX & Trang Bị Phiên'), '/bet hub must link to pre-battle HAX inspector');
   assert.ok(betSrc.includes('Xem Kết Quả Phiên Trước'), '/bet hub must link to previous epoch result');
   assert.ok(dungeonSrc.includes('/dungeon/boss-loadout/'), '/dungeon Floor 12 must link to boss-loadout');

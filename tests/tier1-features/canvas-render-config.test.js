@@ -273,21 +273,26 @@ describe('Tier 1 - Unified Canvas Render Config & 10-Target Wiring', () => {
     assert.equal(frameImg.height, 240);
   });
 
-  it('8. withCanvasRenderSlot enforces MAX_CONCURRENT = 2 globally', async () => {
+  it('8. withCanvasRenderSlot enforces MAX_CONCURRENT = 2 globally under contention & nested re-entrancy', async () => {
     let active = 0;
-    let maxSeen = 0;
-    const tasks = Array.from({ length: 5 }, (_, idx) =>
-      withCanvasRenderSlot(async () => {
-        active += 1;
-        maxSeen = Math.max(maxSeen, active);
-        await new Promise((r) => setTimeout(r, 15));
-        active -= 1;
-        return idx;
-      }),
+    let peakConcurrent = 0;
+    const tasks = Array.from({ length: 6 }, (_, idx) =>
+      Promise.resolve().then(() =>
+        withCanvasRenderSlot(`slot-test-${idx}`, async () => {
+          active += 1;
+          peakConcurrent = Math.max(peakConcurrent, active);
+          await Promise.resolve();
+          const nested = await withCanvasRenderSlot(`slot-test-${idx}`, async () => idx * 10);
+          await new Promise((r) => setTimeout(r, 15));
+          active -= 1;
+          return nested;
+        }),
+      ),
     );
     const out = await Promise.all(tasks);
-    assert.deepEqual(out, [0, 1, 2, 3, 4]);
-    assert.equal(maxSeen, 2);
+    assert.deepEqual(out, [0, 10, 20, 30, 40, 50]);
+    assert.ok(peakConcurrent <= 2, `Expected peakConcurrent <= 2, got ${peakConcurrent}`);
+    assert.equal(peakConcurrent, 2);
   });
 
   it('9. Byte-budgeted 40MB cache, version revision suffix, and clear hooks work cleanly', async () => {

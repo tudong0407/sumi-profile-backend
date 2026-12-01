@@ -186,8 +186,8 @@ function setStaticRam(key, buf) {
 
 async function getOrBuildStaticFile(ramKey, filenameBase, format, renderFn) {
   const fmt = format === 'png' ? 'png' : 'webp';
-  const fullKey = `${ramKey}:${fmt}`;
   const cacheVersion = getStaticCacheVersion();
+  const fullKey = `${ramKey}:${fmt}:${cacheVersion}`;
 
   const ramHit = staticRamCache.get(fullKey);
   if (ramHit?.buffer) {
@@ -271,7 +271,8 @@ export async function getStaticNonUniqueItemCardBuffer(itemData, format = 'webp'
 export async function getCachedUniqueItemCard(itemData, format = 'webp') {
   const fmt = format === 'png' ? 'png' : 'webp';
   const itemId = String(itemData?.item_id || '').trim();
-  const cacheKey = `${itemId}:${fmt}`;
+  const cacheVersion = getStaticCacheVersion();
+  const cacheKey = `${itemId}:${fmt}:${cacheVersion}`;
   const ownerKey = itemData?.current_owner?.user_id
     ? `${itemData.current_owner.user_id}:${itemData.current_owner.username || ''}`
     : 'unowned';
@@ -316,7 +317,8 @@ export async function getCachedUniquePetCard(petData, format = 'webp') {
   const fmt = format === 'png' ? 'png' : 'webp';
   const petType = String(petData?.pet_type || '').trim();
   const isEv = Boolean(petData?.is_evolved || petData?.current_owner?.is_evolved) ? 'evo' : 'base';
-  const cacheKey = `pet:${petType}:${isEv}:${fmt}`;
+  const cacheVersion = getStaticCacheVersion();
+  const cacheKey = `pet:${petType}:${isEv}:${fmt}:${cacheVersion}`;
   const ownerKey = petData?.current_owner?.user_id
     ? `${petData.current_owner.user_id}:${petData.current_owner.username || ''}:${isEv}`
     : `unowned:${isEv}`;
@@ -360,8 +362,9 @@ export async function getCachedUniquePetCard(petData, format = 'webp') {
 export function invalidateUniqueItemCard(itemId) {
   const clean = String(itemId || '').trim();
   if (!clean || !MYTHIC_UNIQUE_ITEM_IDS.has(clean)) return false;
-  uniqueRamCache.delete(`${clean}:webp`);
-  uniqueRamCache.delete(`${clean}:png`);
+  for (const k of uniqueRamCache.keys()) {
+    if (k.startsWith(`${clean}:`)) uniqueRamCache.delete(k);
+  }
   bumpUniqueCardRevision('item', clean);
   return true;
 }
@@ -369,12 +372,9 @@ export function invalidateUniqueItemCard(itemId) {
 export function invalidateUniquePetCard(petType) {
   const clean = String(petType || '').trim();
   if (!clean) return false;
-  for (const form of ['base', 'evo']) {
-    uniqueRamCache.delete(`pet:${clean}:${form}:webp`);
-    uniqueRamCache.delete(`pet:${clean}:${form}:png`);
+  for (const k of uniqueRamCache.keys()) {
+    if (k.startsWith(`pet:${clean}:`)) uniqueRamCache.delete(k);
   }
-  uniqueRamCache.delete(`pet:${clean}:webp`);
-  uniqueRamCache.delete(`pet:${clean}:png`);
   bumpUniqueCardRevision('pet', clean);
   return true;
 }
@@ -444,7 +444,7 @@ export async function prerenderAllStaticAssets(options = {}) {
       } else {
         const buf = await renderElementalChart({ format: fmt });
         fs.writeFileSync(chartPath, buf);
-        setStaticRam(`element_chart:${fmt}`, buf);
+        setStaticRam(`element_chart:${fmt}:${cacheVersion}`, buf);
         renderedCount += 1;
       }
       if (fmt === formats[0]) prerenderState.ready = renderedCount;
@@ -455,7 +455,7 @@ export async function prerenderAllStaticAssets(options = {}) {
         if (force || readManifest()?.version !== cacheVersion || !fs.existsSync(pPath)) {
           const buf = await renderWikiPetCard(pEntry.pet, { format: fmt });
           fs.writeFileSync(pPath, buf);
-          setStaticRam(`pet:${pEntry.pet_type}:${fmt}`, buf);
+          setStaticRam(`pet:${pEntry.pet_type}:${fmt}:${cacheVersion}`, buf);
         }
         if (fmt === formats[0]) {
           renderedCount = Math.min(entries.total, renderedCount + 1);
@@ -469,7 +469,7 @@ export async function prerenderAllStaticAssets(options = {}) {
         if (force || readManifest()?.version !== cacheVersion || !fs.existsSync(iPath)) {
           const buf = await renderWikiItemCard(iEntry.item, { format: fmt });
           fs.writeFileSync(iPath, buf);
-          setStaticRam(`item:${iEntry.item_id}:${fmt}`, buf);
+          setStaticRam(`item:${iEntry.item_id}:${fmt}:${cacheVersion}`, buf);
         }
         if (fmt === formats[0]) {
           renderedCount = Math.min(entries.total, renderedCount + 1);
