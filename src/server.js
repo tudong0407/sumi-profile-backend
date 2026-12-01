@@ -326,7 +326,14 @@ export function appendRenderRevisionToUrl(urlStr, rev = getRuntimeConfigRevision
     return urlStr;
   }
 
-  const revVal = Number.isFinite(Number(rev)) && Number(rev) >= 0
+  const hasExplicitRev =
+    rev !== null &&
+    rev !== undefined &&
+    typeof rev !== 'boolean' &&
+    String(rev).trim() !== '' &&
+    Number.isFinite(Number(rev)) &&
+    Number(rev) >= 0;
+  const revVal = hasExplicitRev
     ? Math.floor(Number(rev))
     : getRuntimeConfigRevision('canvas_render');
   const nextParams = queryPart
@@ -3628,7 +3635,7 @@ app.post('/api/admin/invalidate-cache', requireBackendApiKey, async (req, res) =
       success: true,
       cleared_users: userIds.length,
       cleared_runtime_config: shouldClearRuntimeConfig,
-      cleared_render_caches: Boolean(body.clearRenderCaches),
+      cleared_render_caches: shouldClearRenderCaches,
       render_revision: getRuntimeConfigRevision('canvas_render'),
     });
   } catch (err) {

@@ -534,9 +534,10 @@ function clampNum(val, min, max, isInt = false) {
   return isInt ? Math.round(clamped) : Number(clamped.toFixed(6));
 }
 
-function sanitizeCanvasTarget(targetKey, rawTarget, defTarget, rawPatchTarget = null) {
+export function sanitizeCanvasTarget(targetKey, rawTarget, defTarget, rawPatchTarget = null) {
+  const resolvedDef = defTarget || CANVAS_RENDER_DEFAULTS[targetKey] || CANVAS_RENDER_DEFAULTS.profile;
   const merged = {
-    ...defTarget,
+    ...resolvedDef,
     ...(rawTarget && typeof rawTarget === 'object' ? rawTarget : {}),
   };
 
@@ -544,15 +545,15 @@ function sanitizeCanvasTarget(targetKey, rawTarget, defTarget, rawPatchTarget = 
   const lockAspect = merged.lockAspect !== false;
   const fitMode = ['contain', 'cover', 'stretch'].includes(merged.fitMode)
     ? merged.fitMode
-    : defTarget.fitMode;
+    : resolvedDef.fitMode;
   const webpQuality = clampNum(
-    Number.isFinite(merged.webpQuality) ? merged.webpQuality : defTarget.webpQuality,
+    Number.isFinite(merged.webpQuality) ? merged.webpQuality : resolvedDef.webpQuality,
     CANVAS_MIN_WEBP_QUALITY,
     CANVAS_MAX_WEBP_QUALITY,
     true
   );
   const scale = clampNum(
-    Number.isFinite(merged.scale) ? merged.scale : defTarget.scale,
+    Number.isFinite(merged.scale) ? merged.scale : resolvedDef.scale,
     CANVAS_MIN_SCALE,
     CANVAS_MAX_SCALE,
     false
@@ -561,21 +562,26 @@ function sanitizeCanvasTarget(targetKey, rawTarget, defTarget, rawPatchTarget = 
   let width;
   let height;
   if (mode === 'scale') {
-    width = Math.round(defTarget.baseW * scale);
-    height = Math.round(defTarget.baseH * scale);
+    width = Math.round(resolvedDef.baseW * scale);
+    height = Math.round(resolvedDef.baseH * scale);
   } else {
-    width = Math.round(Number.isFinite(merged.width) ? merged.width : defTarget.width);
-    height = Math.round(Number.isFinite(merged.height) ? merged.height : defTarget.height);
+    width = Math.round(Number.isFinite(merged.width) ? merged.width : resolvedDef.width);
+    height = Math.round(Number.isFinite(merged.height) ? merged.height : resolvedDef.height);
+    if (width <= 0) width = resolvedDef.width;
+    if (height <= 0) height = resolvedDef.height;
     if (lockAspect && rawPatchTarget && typeof rawPatchTarget === 'object') {
       const hasW = 'width' in rawPatchTarget;
       const hasH = 'height' in rawPatchTarget;
       if (hasW && !hasH) {
-        height = Math.round((width * defTarget.baseH) / defTarget.baseW);
+        height = Math.round((width * resolvedDef.baseH) / resolvedDef.baseW);
       } else if (hasH && !hasW) {
-        width = Math.round((height * defTarget.baseW) / defTarget.baseH);
+        width = Math.round((height * resolvedDef.baseW) / resolvedDef.baseH);
       }
     }
   }
+
+  if (!Number.isFinite(width) || width <= 0) width = resolvedDef.width;
+  if (!Number.isFinite(height) || height <= 0) height = resolvedDef.height;
 
   // Proportional aspect-preserving clamp for MIN_DIM and MAX_W/MAX_H/MAX_PIXELS
   if (width < CANVAS_MIN_DIM || height < CANVAS_MIN_DIM) {
@@ -607,20 +613,20 @@ function sanitizeCanvasTarget(targetKey, rawTarget, defTarget, rawPatchTarget = 
   // Final hard pixel guard
   while (width * height > CANVAS_MAX_PIXELS && width > CANVAS_MIN_DIM && height > CANVAS_MIN_DIM) {
     width = Math.max(CANVAS_MIN_DIM, width - 1);
-    height = Math.max(CANVAS_MIN_DIM, Math.floor((width * defTarget.baseH) / defTarget.baseW));
+    height = Math.max(CANVAS_MIN_DIM, Math.floor((width * resolvedDef.baseH) / resolvedDef.baseW));
   }
 
   return {
-    baseW: defTarget.baseW,
-    baseH: defTarget.baseH,
+    baseW: resolvedDef.baseW,
+    baseH: resolvedDef.baseH,
     mode,
-    scale: mode === 'scale' ? Number((width / defTarget.baseW).toFixed(4)) : scale,
+    scale: mode === 'scale' ? Number((width / resolvedDef.baseW).toFixed(4)) : scale,
     width,
     height,
     lockAspect,
     fitMode,
     webpQuality,
-    label: defTarget.label,
+    label: resolvedDef.label,
   };
 }
 

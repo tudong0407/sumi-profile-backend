@@ -576,11 +576,13 @@ export function resolveCanvasDimensions(baseW, baseH, cfgOrTargetKey = {}) {
 
   const effScaleX = outW / safeBaseW;
   const effScaleY = outH / safeBaseH;
-  const fitMode = cfg.fitMode === 'stretch' ? 'stretch' : 'contain';
+  const fitMode = ['contain', 'cover', 'stretch'].includes(cfg.fitMode)
+    ? cfg.fitMode
+    : 'contain';
   const rawQuality = Number(cfg.webpQuality);
   const webpQuality = Math.min(98, Math.max(50, Math.round(Number.isFinite(rawQuality) && rawQuality > 0 ? rawQuality : 80)));
   const shouldSharpen = (outW * outH <= CANVAS_SAFETY_CAPS.SHARPEN_MAX_PIXELS)
-    && (Math.min(effScaleX, effScaleY) > CANVAS_SAFETY_CAPS.SHARPEN_MIN_SCALE);
+    && (Math.min(effScaleX, effScaleY) >= CANVAS_SAFETY_CAPS.SHARPEN_MIN_SCALE);
 
   return {
     outW,
@@ -628,6 +630,28 @@ export function extractCanvasOverrides(options = {}, { honorScale = true, honorD
   return out;
 }
 
+function applyCanvasFitTransform(ctx, baseW, baseH, dims, lockAspect) {
+  const safeBaseW = Math.max(1, Number(baseW) || 1000);
+  const safeBaseH = Math.max(1, Number(baseH) || 500);
+  if (lockAspect === false && (dims.fitMode === 'contain' || dims.fitMode === 'cover')) {
+    if (dims.fitMode === 'contain') {
+      ctx.fillStyle = '#0a0716';
+      ctx.fillRect(0, 0, dims.outW, dims.outH);
+    } else {
+      ctx.beginPath();
+      ctx.rect(0, 0, dims.outW, dims.outH);
+      ctx.clip();
+    }
+    const s = dims.fitMode === 'cover'
+      ? Math.max(dims.outW / safeBaseW, dims.outH / safeBaseH)
+      : Math.min(dims.outW / safeBaseW, dims.outH / safeBaseH);
+    ctx.translate((dims.outW - safeBaseW * s) / 2, (dims.outH - safeBaseH * s) / 2);
+    ctx.scale(s, s);
+    return;
+  }
+  ctx.scale(dims.outW / safeBaseW, dims.outH / safeBaseH);
+}
+
 /**
  * Create a @napi-rs/canvas instance configured from runtime canvas_render target + overrides.
  */
@@ -659,15 +683,7 @@ export function createConfiguredCanvas(baseW, baseH, targetKeyOrCfg, overrides =
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
 
-  if (merged.lockAspect === false && dims.fitMode === 'contain') {
-    ctx.fillStyle = '#0a0716';
-    ctx.fillRect(0, 0, dims.outW, dims.outH);
-    const s = Math.min(dims.outW / baseW, dims.outH / baseH);
-    ctx.translate((dims.outW - baseW * s) / 2, (dims.outH - baseH * s) / 2);
-    ctx.scale(s, s);
-  } else {
-    ctx.scale(dims.outW / baseW, dims.outH / baseH);
-  }
+  applyCanvasFitTransform(ctx, baseW, baseH, dims, merged.lockAspect);
 
   return { canvas, ctx, dims };
 }

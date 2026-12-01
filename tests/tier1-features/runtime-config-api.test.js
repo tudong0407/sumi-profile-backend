@@ -171,6 +171,25 @@ describe('Task 4 - Admin Runtime-Config API Routes & Cache-Busting', () => {
       appendRenderRevisionToUrl('/assets/domains/hoa.webp?v=1.5', 5),
       '/assets/domains/hoa.webp?v=1.5'
     );
+
+    const fallbackRev = getRuntimeConfigRevision('canvas_render');
+    assert.ok(fallbackRev >= 1);
+    assert.equal(
+      appendRenderRevisionToUrl('/api/bet/card/123.webp', null),
+      `/api/bet/card/123.webp?rc=${fallbackRev}`
+    );
+    assert.equal(
+      appendRenderRevisionToUrl('/api/wiki/pet/fox.webp?v=1.7-s8', ''),
+      `/api/wiki/pet/fox.webp?v=1.7-s8&rc=${fallbackRev}`
+    );
+    assert.equal(
+      appendRenderRevisionToUrl('/api/bet/card/123.webp', '   '),
+      `/api/bet/card/123.webp?rc=${fallbackRev}`
+    );
+    assert.equal(
+      appendRenderRevisionToUrl('/api/bet/card/123.webp', 0),
+      '/api/bet/card/123.webp?rc=0'
+    );
   });
 
   it('7. Non-admin JSON responses auto-attach &rc=<rev> to canvas image URL fields cleanly', async () => {
@@ -208,6 +227,23 @@ describe('Task 4 - Admin Runtime-Config API Routes & Cache-Busting', () => {
     assert.equal(resInv.status, 200);
     const invJson = await resInv.json();
     assert.equal(invJson.cleared_render_caches, true);
+    assert.equal(getBattleCacheStats().reports, 0);
+
+    cacheBattleReport('task4_canvas_key_battle', { battleId: 'task4_canvas_key_battle', summary: 'ok' });
+    assert.ok(getBattleCacheStats().reports >= 1);
+    const resCanvasKey = await fetch(`${baseUrl}/api/admin/invalidate-cache`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-api-key': TEST_API_KEY,
+      },
+      body: JSON.stringify({ configKeys: ['canvas_render'] }),
+    });
+    assert.equal(resCanvasKey.status, 200);
+    const canvasKeyJson = await resCanvasKey.json();
+    assert.equal(canvasKeyJson.success, true);
+    assert.equal(canvasKeyJson.cleared_runtime_config, true);
+    assert.equal(canvasKeyJson.cleared_render_caches, true);
     assert.equal(getBattleCacheStats().reports, 0);
   });
 

@@ -17,7 +17,11 @@ import {
   renderWikiItemCard,
   renderWikiPetCard,
 } from '../../src/canvas/wikiRenderer.js';
-import { __setRuntimeConfigForTest } from '../../src/services/runtimeConfigService.js';
+import {
+  __setRuntimeConfigForTest,
+  CANVAS_RENDER_DEFAULTS,
+  sanitizeCanvasTarget,
+} from '../../src/services/runtimeConfigService.js';
 import {
   getStaticCacheVersion,
   getOrRenderDynamicCard,
@@ -315,5 +319,106 @@ describe('Tier 1 - Unified Canvas Render Config & 10-Target Wiring', () => {
     assert.equal(typeof clearDungeonPreviewCache, 'function');
     clearBetCardCache();
     clearDungeonPreviewCache();
+  });
+
+  it('10. resolveCanvasDimensions sharpens at exact boundary effScale === 0.85', () => {
+    const dims = resolveCanvasDimensions(1000, 500, { mode: 'scale', scale: 0.85 });
+    assert.equal(dims.outW, 850);
+    assert.equal(dims.outH, 425);
+    assert.equal(dims.effScaleX, 0.85);
+    assert.equal(dims.effScaleY, 0.85);
+    assert.equal(dims.shouldSharpen, true);
+  });
+
+  it('11. fitMode cover is preserved without downgrade and crops/centers cleanly to outW x outH', () => {
+    const dims = resolveCanvasDimensions(1000, 500, {
+      mode: 'custom',
+      width: 1200,
+      height: 1200,
+      lockAspect: false,
+      fitMode: 'cover',
+    });
+    assert.equal(dims.outW, 1200);
+    assert.equal(dims.outH, 1200);
+    assert.equal(dims.fitMode, 'cover');
+
+    const { canvas, ctx, dims: cDims } = createConfiguredCanvas(1000, 500, {
+      mode: 'custom',
+      width: 1200,
+      height: 1200,
+      lockAspect: false,
+      fitMode: 'cover',
+    });
+    assert.equal(cDims.fitMode, 'cover');
+    const m = ctx.getTransform();
+    assert.ok(Math.abs(m.a - 2.4) < 1e-6, `Expected scaleX 2.4, got ${m.a}`);
+    assert.ok(Math.abs(m.d - 2.4) < 1e-6, `Expected scaleY 2.4, got ${m.d}`);
+    assert.ok(Math.abs(m.e - (-600)) < 1e-6, `Expected translateX -600, got ${m.e}`);
+    assert.ok(Math.abs(m.f - 0) < 1e-6, `Expected translateY 0, got ${m.f}`);
+
+    // Draw outer red regions (x: 0..250 & 750..1000) and center green region (x: 250..750)
+    ctx.fillStyle = '#ff0000';
+    ctx.fillRect(0, 0, 250, 500);
+    ctx.fillRect(750, 0, 250, 500);
+    ctx.fillStyle = '#00ff00';
+    ctx.fillRect(250, 0, 500, 500);
+
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const leftEdge = ctx.getImageData(0, 600, 1, 1).data;
+    const rightEdge = ctx.getImageData(1199, 600, 1, 1).data;
+    ctx.restore();
+    assert.equal(canvas.width, 1200);
+    assert.equal(canvas.height, 1200);
+    assert.ok(leftEdge[1] > 200 && leftEdge[0] < 20, `Expected green at left edge, got [${leftEdge}]`);
+    assert.ok(rightEdge[1] > 200 && rightEdge[0] < 20, `Expected green at right edge, got [${rightEdge}]`);
+
+    // Wide target (1000x500 -> 1200x300) centers vertically and clips top/bottom cleanly
+    const wide = createConfiguredCanvas(1000, 500, {
+      mode: 'custom',
+      width: 1200,
+      height: 300,
+      lockAspect: false,
+      fitMode: 'cover',
+    });
+    const wm = wide.ctx.getTransform();
+    assert.ok(Math.abs(wm.a - 1.2) < 1e-6, `Expected wide scaleX 1.2, got ${wm.a}`);
+    assert.ok(Math.abs(wm.d - 1.2) < 1e-6, `Expected wide scaleY 1.2, got ${wm.d}`);
+    assert.ok(Math.abs(wm.e - 0) < 1e-6, `Expected wide translateX 0, got ${wm.e}`);
+    assert.ok(Math.abs(wm.f - (-150)) < 1e-6, `Expected wide translateY -150, got ${wm.f}`);
+  });
+
+  it('12. sanitizeCanvasTarget guards width/height <= 0 by falling back to defTarget before upFactor', () => {
+    const bothZero = sanitizeCanvasTarget(
+      'profile',
+      { mode: 'custom', width: 0, height: 0, lockAspect: true },
+      CANVAS_RENDER_DEFAULTS.profile
+    );
+    assert.equal(bothZero.width, CANVAS_RENDER_DEFAULTS.profile.width);
+    assert.equal(bothZero.height, CANVAS_RENDER_DEFAULTS.profile.height);
+
+    const zeroWidth = sanitizeCanvasTarget(
+      'profile',
+      { mode: 'custom', width: 0, height: 500, lockAspect: true },
+      CANVAS_RENDER_DEFAULTS.profile
+    );
+    assert.equal(zeroWidth.width, CANVAS_RENDER_DEFAULTS.profile.width);
+    assert.equal(zeroWidth.height, 500);
+
+    const zeroHeight = sanitizeCanvasTarget(
+      'profile',
+      { mode: 'custom', width: 500, height: 0, lockAspect: true },
+      CANVAS_RENDER_DEFAULTS.profile
+    );
+    assert.equal(zeroHeight.width, 500);
+    assert.equal(zeroHeight.height, CANVAS_RENDER_DEFAULTS.profile.height);
+
+    const tinyDerivedZero = sanitizeCanvasTarget(
+      'rank',
+      { mode: 'custom', width: 1, lockAspect: true },
+      CANVAS_RENDER_DEFAULTS.rank,
+      { mode: 'custom', width: 1, lockAspect: true }
+    );
+    assert.ok(tinyDerivedZero.width >= 200 && tinyDerivedZero.height >= 200);
   });
 });
