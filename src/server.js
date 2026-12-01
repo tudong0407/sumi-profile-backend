@@ -95,6 +95,7 @@ import {
   claimWeeklyQuests,
   challengeTower,
   resetTowerAttempts,
+  claimTower500VeteranBonus,
 } from './services/questService.js';
 import {
   getEffectiveLuckAndFortune,
@@ -154,7 +155,7 @@ import {
 import { checkUpdateGate, acknowledgeUpdate } from './services/updateGateService.js';
 import { lookupInfo, lookupInfoWithLiveOwner } from './services/infoService.js';
 import { getChangelogPayload, LATEST_VERSION } from './data/changelogs.js';
-import { PET_BY_TYPE, V17_PET_EVOLUTIONS, FUYUMI_SUPREME_EVOLUTION } from './data/catalog.js';
+import { PET_BY_TYPE, ALL_PET_EVOLUTIONS, FUYUMI_SUPREME_EVOLUTION, ALL_V20_HON_NGUYEN_BY_PET } from './data/catalog.js';
 import {
   getStaticElementChartBuffer,
   getStaticPetCardBuffer,
@@ -269,6 +270,9 @@ import {
   getEvolutionHub,
   evolveUniquePet,
   craftEvoCrystal,
+  evolveWeapon,
+  craftChanThanBinhTinh,
+  evolveHonNguyen,
 } from './services/evolutionService.js';
 import {
   getSpecialShopCatalog,
@@ -698,10 +702,31 @@ app.post('/api/update/ack', requireBackendApiKey, async (req, res) => {
 });
 
 function buildPetFormRenderData(pet, form = 'base') {
-  const cleanForm = String(form || 'base').toLowerCase() === 'evo' ? 'evo' : 'base';
+  const cleanForm = String(form || 'base').toLowerCase();
   const evoMeta = pet?.pet_type === 'cuu_vi_hong_ho'
     ? FUYUMI_SUPREME_EVOLUTION
-    : (V17_PET_EVOLUTIONS?.[pet?.pet_type] || null);
+    : (ALL_PET_EVOLUTIONS?.[pet?.pet_type] || null);
+  const hnMeta = ALL_V20_HON_NGUYEN_BY_PET?.[pet?.pet_type] || null;
+  if (cleanForm === 'hn' && hnMeta) {
+    const baseAtk = Math.round(Number(pet.base_atk || 0) * Number(evoMeta?.stat_mult?.atk || 1) * Number(hnMeta.stat_mult?.atk || 1));
+    const baseDef = Math.round(Number(pet.base_def || 0) * Number(evoMeta?.stat_mult?.def || 1) * Number(hnMeta.stat_mult?.def || 1));
+    const baseSpd = Math.round(Number(pet.base_spd || 0) * Number(evoMeta?.stat_mult?.spd || 1) * Number(hnMeta.stat_mult?.spd || 1));
+    const baseHp = Math.round(Number(pet.base_hp || 0) * Number(evoMeta.stat_mult?.hp || 1) * Number(hnMeta.hp_mult || 1));
+    return {
+      ...pet,
+      is_evolved: true,
+      is_hon_nguyen: true,
+      pet_name: hnMeta.hon_nguyen_name,
+      rarity: 'Tối Thượng Hồn Nguyên',
+      display_rarity_key: 'supreme',
+      evo_data: evoMeta,
+      image_file: hnMeta.hn_image_file || evoMeta?.evo_image_file || pet.image_file,
+      base_atk: baseAtk,
+      base_def: baseDef,
+      base_spd: baseSpd,
+      base_hp: baseHp,
+    };
+  }
   if (cleanForm === 'evo' && evoMeta) {
     const baseAtk = Math.round(Number(pet.base_atk || 0) * Number(evoMeta.stat_mult?.atk || 1));
     const baseDef = Math.round(Number(pet.base_def || 0) * Number(evoMeta.stat_mult?.def || 1));
@@ -3305,6 +3330,65 @@ app.post('/api/tienhoa/craft-crystal', requireBackendApiKey, requireUpdateAck, a
   } catch (err) {
     console.error('[Server] /api/tienhoa/craft-crystal error:', err);
     return res.status(500).json(normalizeEvolutionEndpointPayload({ success: false, error: 'EVO_CRAFT_FAILED', message: err.message }));
+  }
+});
+
+// ==================== VER 2.0 TIẾN HÓA VŨ KHÍ & HỒN NGUYÊN & THÁP TẦNG 500 ====================
+app.post('/api/evolution/weapon', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const itemRef = getCleanParam(body.itemId ?? body.weaponId ?? body.id);
+    const result = await evolveWeapon(body.userId, itemRef, {
+      sacrificeItemId: getCleanParam(body.sacrificeItemId),
+      ltCost: body.ltCost,
+    });
+    const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : 200;
+    return res.status(httpStatus).json(normalizeEvolutionEndpointPayload(result));
+  } catch (err) {
+    console.error('[Server] /api/evolution/weapon error:', err);
+    return res.status(500).json(normalizeEvolutionEndpointPayload({ success: false, error: 'EVO_WEAPON_FAILED', message: err.message }));
+  }
+});
+
+app.post('/api/evolution/craft-binh-tinh', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await craftChanThanBinhTinh(body.userId, {
+      sacrificeItemId: getCleanParam(body.sacrificeItemId),
+      targetAsset: getCleanParam(body.targetAsset),
+    });
+    const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : 200;
+    return res.status(httpStatus).json(normalizeEvolutionEndpointPayload(result));
+  } catch (err) {
+    console.error('[Server] /api/evolution/craft-binh-tinh error:', err);
+    return res.status(500).json(normalizeEvolutionEndpointPayload({ success: false, error: 'CRAFT_BINH_TINH_FAILED', message: err.message }));
+  }
+});
+
+app.post('/api/evolution/hon-nguyen', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await evolveHonNguyen(body.userId, body.petId, {
+      petType: getCleanParam(body.petType),
+      ltCost: body.ltCost,
+    });
+    const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : 200;
+    return res.status(httpStatus).json(normalizeEvolutionEndpointPayload(result));
+  } catch (err) {
+    console.error('[Server] /api/evolution/hon-nguyen error:', err);
+    return res.status(500).json(normalizeEvolutionEndpointPayload({ success: false, error: 'EVO_HON_NGUYEN_FAILED', message: err.message }));
+  }
+});
+
+app.post('/api/quest/tower500-claim', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await claimTower500VeteranBonus(body.userId);
+    const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : 200;
+    return res.status(httpStatus).json(normalizeEvolutionEndpointPayload(result));
+  } catch (err) {
+    console.error('[Server] /api/quest/tower500-claim error:', err);
+    return res.status(500).json(normalizeEvolutionEndpointPayload({ success: false, error: 'TOWER500_CLAIM_FAILED', message: err.message }));
   }
 });
 

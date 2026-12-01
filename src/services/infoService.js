@@ -30,7 +30,7 @@ import {
   PUBLIC_BASE_URL,
   FUYUMI_USER_ID,
   getCosmeticBuffByRarity,
-  V17_PET_EVOLUTIONS,
+  ALL_PET_EVOLUTIONS,
   FUYUMI_SUPREME_EVOLUTION,
 } from '../data/catalog.js';
 import {
@@ -130,7 +130,7 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
     if (!matchedPet) {
       const evoEntries = [
         ...(isFuyumi ? [[FUYUMI_SUPREME_EVOLUTION.base_pet_type, FUYUMI_SUPREME_EVOLUTION]] : []),
-        ...Object.entries(V17_PET_EVOLUTIONS),
+        ...Object.entries(ALL_PET_EVOLUTIONS),
       ];
       const hitEvo = evoEntries.find(([, ev]) => normText(ev.evolved_name) === qNorm)
         || evoEntries.find(([, ev]) => normText(ev.evolved_name).includes(qNorm));
@@ -199,7 +199,7 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
     const p = matchedPet;
     const evoMeta = p.pet_type === 'cuu_vi_hong_ho'
       ? FUYUMI_SUPREME_EVOLUTION
-      : (V17_PET_EVOLUTIONS?.[p.pet_type] || null);
+      : (ALL_PET_EVOLUTIONS?.[p.pet_type] || null);
     const canToggleForm = Boolean(evoMeta);
     const reqForm = String(form || '').trim().toLowerCase();
     const activeForm = canToggleForm && (reqForm === 'evo' || (!reqForm && matchedByEvolvedName)) ? 'evo' : 'base';

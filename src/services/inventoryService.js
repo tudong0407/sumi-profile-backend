@@ -10,8 +10,10 @@ import {
   EQUIPMENT_BY_ID,
   PET_CATALOG,
   PET_BY_TYPE,
-  V17_PET_EVOLUTIONS,
+  ALL_PET_EVOLUTIONS,
   FUYUMI_SUPREME_EVOLUTION,
+  ALL_V20_HON_NGUYEN_BY_PET,
+  V20_WEAPON_EVOLUTIONS,
   PUBLIC_BASE_URL,
   SHOP_EQUIPMENT,
   SHOP_PETS,
@@ -400,22 +402,34 @@ export async function getInventory(userId, options = {}) {
     }
   }
 
-  const [userRes, petsRes, itemsRes, invRes, domainsRes, luckInfo] = await Promise.all([
+  const [userRes, petsRes, itemsRes, evoItemsRes, invRes, domainsRes, luckInfo] = await Promise.all([
     supabase.from('users').select('user_id, username, level, linh_thach, farm_essence, red_gold_crystals, active_loadout_slot').eq('user_id', cleanId).maybeSingle(),
-    supabase.from('user_pets').select('pet_id, pet_type, pet_name, pet_rarity, element, level, star, power_score, enchant_grade, is_active, status, quantity').eq('user_id', cleanId).order('is_active', { ascending: false }).order('power_score', { ascending: false }),
+    supabase.from('user_pets').select('pet_id, pet_type, pet_name, pet_rarity, element, level, star, power_score, enchant_grade, is_active, is_evolved, is_hon_nguyen, status, quantity').eq('user_id', cleanId).order('is_active', { ascending: false }).order('power_score', { ascending: false }),
     supabase.from('v_user_equipped_items').select('item_id, item_type, enchant_grade, equipped_to_pet, slot, quantity').eq('user_id', cleanId),
+    supabase.from('user_pet_items').select('item_id, is_evolved, evolved_at').eq('user_id', cleanId).eq('is_evolved', true),
     supabase.from('user_inventory').select('item_id, item_category, quantity').eq('user_id', cleanId).gt('quantity', 0),
     supabase.from('user_domains').select('entity_kind, entity_id, is_equipped').eq('user_id', cleanId).eq('is_equipped', true),
     getEffectiveLuckAndFortune(cleanId).catch(() => null),
   ]);
 
   let user = userRes?.data || null;
+  let petsData = petsRes?.data || [];
+  let itemsData = itemsRes?.data || [];
   if (!user) {
     const initRes = await ensureUserInitialized(cleanId, {
       username: pickCleanDisplayValue(options.username, options.fallbackUsername),
       avatarUrl: pickCleanDisplayValue(options.avatarUrl),
     });
     user = initRes?.user || null;
+    if (user && petsData.length === 0) {
+      const refetchPets = await supabase
+        .from('user_pets')
+        .select('pet_id, pet_type, pet_name, pet_rarity, element, level, star, power_score, enchant_grade, is_active, is_evolved, is_hon_nguyen, status, quantity')
+        .eq('user_id', cleanId)
+        .order('is_active', { ascending: false })
+        .order('power_score', { ascending: false });
+      petsData = refetchPets?.data || [];
+    }
   }
   if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ.' };
 
@@ -425,29 +439,41 @@ export async function getInventory(userId, options = {}) {
 
   const equippedDomainsRaw = (domainsRes?.data || []).filter((d) => d && d.is_equipped !== false);
   const ALL_CONS_BY_ID = Object.fromEntries([...SHOP_CONSUMABLES, ...SPECIAL_CONSUMABLES].map((c) => [c.item_id, c]));
+  const evolvedItemMap = new Map((evoItemsRes?.data || []).map((r) => [r.item_id, r]));
 
-  const pets = sortPetList((petsRes?.data || []).map((p) => {
+  const pets = sortPetList(petsData.map((p) => {
     const petMeta = PET_BY_TYPE[p.pet_type] || {};
     const grade = normalizeEnchantGrade(p.enchant_grade || 'D');
     return {
       ...p,
       enchant_grade: grade,
       grade_icon: gradeEmoji(grade),
-      icon: petEmoji(p.pet_type, em('cuu_vi_hong_ho'), Boolean(p.is_evolved)),
+      icon: petEmoji(p.pet_type, em('cuu_vi_hong_ho'), Boolean(p.is_evolved), Boolean(p.is_hon_nguyen)),
       tier_icon: tierEmoji(petMeta.rarity_key || 'common'),
     };
   }), options.petSort || 'power_desc');
 
-  const items = (itemsRes?.data || []).map((row) => {
+  const items = itemsData.map((row) => {
     const catMeta = EQUIPMENT_BY_ID[row.item_id] || {};
     const grade = normalizeEnchantGrade(row.enchant_grade || 'D');
+    const evolvedRow = evolvedItemMap.get(row.item_id) || null;
+    const isEvoWeapon = Boolean((row.is_evolved || evolvedRow?.is_evolved) && V20_WEAPON_EVOLUTIONS[row.item_id]);
+    const wEvo = isEvoWeapon ? V20_WEAPON_EVOLUTIONS[row.item_id] : null;
     return {
       ...row,
       ...catMeta,
+      is_evolved: isEvoWeapon,
+      evolved_at: row.evolved_at || evolvedRow?.evolved_at || null,
+      ...(wEvo ? {
+        item_name: wEvo.evolved_name,
+        display_rarity_key: 'evolved_supreme',
+        hax_skill: wEvo.hax_skill || catMeta.hax_skill,
+        hax_description: wEvo.hax_description || catMeta.hax_description,
+      } : {}),
       enchant_grade: grade,
       grade_icon: gradeEmoji(grade),
-      icon: itemEmoji(row.item_id, em('su_crossed_swords')),
-      tier_icon: tierEmoji(catMeta.rarity_key || 'common'),
+      icon: itemEmoji(row.item_id, em('su_crossed_swords'), isEvoWeapon),
+      tier_icon: tierEmoji(isEvoWeapon ? 'evolved_supreme' : (catMeta.rarity_key || 'common')),
     };
   });
 
@@ -2508,22 +2534,23 @@ export function __getPetUpgradeTestState(userId) {
   };
 }
 
-export function computeScaledPetBaseStats(baseMeta = {}, level = 1, star = 1, isEvolved = false) {
+export function computeScaledPetBaseStats(baseMeta = {}, level = 1, star = 1, isEvolved = false, isHonNguyen = false) {
   const lvl = Math.min(100, Math.max(1, Number(level) || 1));
   const st = Math.min(10, Math.max(1, Number(star) || 1));
   const baseAtk = Math.max(10, Number(baseMeta.base_atk ?? baseMeta.atk ?? 100));
   const baseDef = Math.max(10, Number(baseMeta.base_def ?? baseMeta.def ?? 100));
   const baseSpd = Math.max(10, Number(baseMeta.base_spd ?? baseMeta.spd ?? 100));
   const mult = 1 + (lvl - 1) * PET_LEVEL_GROWTH_STEP + (st - 1) * PET_STAR_GROWTH_STEP;
-  const evo = isEvolved && baseMeta?.pet_type ? V17_PET_EVOLUTIONS[baseMeta.pet_type] : null;
-  const evoAtkMult = evo ? Number(evo.stat_mult?.atk || 1) : 1;
-  const evoDefMult = evo ? Number(evo.stat_mult?.def || 1) : 1;
-  const evoSpdMult = evo ? Number(evo.stat_mult?.spd || 1) : 1;
+  const evo = isEvolved && baseMeta?.pet_type ? ALL_PET_EVOLUTIONS[baseMeta.pet_type] : null;
+  const hn = isHonNguyen && baseMeta?.pet_type ? ALL_V20_HON_NGUYEN_BY_PET[baseMeta.pet_type] : null;
+  const evoAtkMult = (evo ? Number(evo.stat_mult?.atk || 1) : 1) * (hn ? Number(hn.stat_mult?.atk || 1) : 1);
+  const evoDefMult = (evo ? Number(evo.stat_mult?.def || 1) : 1) * (hn ? Number(hn.stat_mult?.def || 1) : 1);
+  const evoSpdMult = (evo ? Number(evo.stat_mult?.spd || 1) : 1) * (hn ? Number(hn.stat_mult?.spd || 1) : 1);
   const atk = Math.round(Math.max(baseAtk + (lvl - 1) * 5, Math.round(baseAtk * mult)) * evoAtkMult);
   const def = Math.round(Math.max(baseDef + (lvl - 1) * 5, Math.round(baseDef * mult)) * evoDefMult);
   const spd = Math.round(Math.max(baseSpd + (lvl - 1) * 4, Math.round(baseSpd * mult)) * evoSpdMult);
   const power_score = atk * 3 + def * 2 + spd * 2 + lvl * 50;
-  return { atk, def, spd, power_score, multiplier: mult, is_evolved: Boolean(evo) };
+  return { atk, def, spd, power_score, multiplier: mult, is_evolved: Boolean(evo), is_hon_nguyen: Boolean(hn) };
 }
 
 export async function upgradePet(userId, petIdentifier, mode = 'level', targetGoal = null) {
@@ -2569,8 +2596,8 @@ export async function upgradePet(userId, petIdentifier, mode = 'level', targetGo
       stoneCost += s;
       ltCost += s * 200;
     }
-    const curScaled = computeScaledPetBaseStats(baseMeta, currentLvl, currentStar, Boolean(target.is_evolved));
-    const nextScaled = computeScaledPetBaseStats(baseMeta, currentLvl, nextStar, Boolean(target.is_evolved));
+    const curScaled = computeScaledPetBaseStats(baseMeta, currentLvl, currentStar, Boolean(target.is_evolved), Boolean(target.is_hon_nguyen));
+    const nextScaled = computeScaledPetBaseStats(baseMeta, currentLvl, nextStar, Boolean(target.is_evolved), Boolean(target.is_hon_nguyen));
     const newAtk = Math.max(nextScaled.atk, Number(target.atk || 0) + Math.max(0, nextScaled.atk - curScaled.atk));
     const newDef = Math.max(nextScaled.def, Number(target.def || 0) + Math.max(0, nextScaled.def - curScaled.def));
     const newSpd = Math.max(nextScaled.spd, Number(target.spd || 0) + Math.max(0, nextScaled.spd - curScaled.spd));
@@ -2804,8 +2831,8 @@ export async function previewPetUpgrade(userId, opts = {}) {
       stoneCost += s;
       ltCost += s * 200;
     }
-    const curScaled = computeScaledPetBaseStats(baseMeta, currentLvl, currentStar, Boolean(target.is_evolved));
-    const nextScaled = computeScaledPetBaseStats(baseMeta, currentLvl, nextStar, Boolean(target.is_evolved));
+    const curScaled = computeScaledPetBaseStats(baseMeta, currentLvl, currentStar, Boolean(target.is_evolved), Boolean(target.is_hon_nguyen));
+    const nextScaled = computeScaledPetBaseStats(baseMeta, currentLvl, nextStar, Boolean(target.is_evolved), Boolean(target.is_hon_nguyen));
     const newAtk = Math.max(nextScaled.atk, Number(target.atk || 0) + Math.max(0, nextScaled.atk - curScaled.atk));
     const newDef = Math.max(nextScaled.def, Number(target.def || 0) + Math.max(0, nextScaled.def - curScaled.def));
     const newSpd = Math.max(nextScaled.spd, Number(target.spd || 0) + Math.max(0, nextScaled.spd - curScaled.spd));
@@ -2986,8 +3013,8 @@ export async function executePetUpgrade(userId, opts = {}) {
         color: '#ef4444',
       };
     }
-    const curScaled = computeScaledPetBaseStats(baseMeta, currentLvl, currentStar, Boolean(target.is_evolved));
-    const nextScaled = computeScaledPetBaseStats(baseMeta, currentLvl, nextStar, Boolean(target.is_evolved));
+    const curScaled = computeScaledPetBaseStats(baseMeta, currentLvl, currentStar, Boolean(target.is_evolved), Boolean(target.is_hon_nguyen));
+    const nextScaled = computeScaledPetBaseStats(baseMeta, currentLvl, nextStar, Boolean(target.is_evolved), Boolean(target.is_hon_nguyen));
     const newAtk = Math.max(nextScaled.atk, Number(target.atk || 0) + Math.max(0, nextScaled.atk - curScaled.atk));
     const newDef = Math.max(nextScaled.def, Number(target.def || 0) + Math.max(0, nextScaled.def - curScaled.def));
     const newSpd = Math.max(nextScaled.spd, Number(target.spd || 0) + Math.max(0, nextScaled.spd - curScaled.spd));
@@ -3050,8 +3077,8 @@ export async function executePetUpgrade(userId, opts = {}) {
         color: '#ef4444',
       };
     }
-    const curScaled = computeScaledPetBaseStats(baseMeta, currentLvl, currentStar, Boolean(target.is_evolved));
-    const nextScaled = computeScaledPetBaseStats(baseMeta, nextLvl, currentStar, Boolean(target.is_evolved));
+    const curScaled = computeScaledPetBaseStats(baseMeta, currentLvl, currentStar, Boolean(target.is_evolved), Boolean(target.is_hon_nguyen));
+    const nextScaled = computeScaledPetBaseStats(baseMeta, nextLvl, currentStar, Boolean(target.is_evolved), Boolean(target.is_hon_nguyen));
     const newAtk = Math.max(nextScaled.atk, Number(target.atk || 0) + Math.max(0, nextScaled.atk - curScaled.atk));
     const newDef = Math.max(nextScaled.def, Number(target.def || 0) + Math.max(0, nextScaled.def - curScaled.def));
     const newSpd = Math.max(nextScaled.spd, Number(target.spd || 0) + Math.max(0, nextScaled.spd - curScaled.spd));
@@ -3122,8 +3149,8 @@ export async function executePetUpgrade(userId, opts = {}) {
   const gainedExp = usedUnits * cfg.expPerUnit;
   const sim = simulatePetExpGain(currentLvl, currentExp, gainedExp);
 
-  const curScaled = computeScaledPetBaseStats(baseMeta, currentLvl, currentStar, Boolean(target.is_evolved));
-  const nextScaled = computeScaledPetBaseStats(baseMeta, sim.newLevel, currentStar, Boolean(target.is_evolved));
+  const curScaled = computeScaledPetBaseStats(baseMeta, currentLvl, currentStar, Boolean(target.is_evolved), Boolean(target.is_hon_nguyen));
+  const nextScaled = computeScaledPetBaseStats(baseMeta, sim.newLevel, currentStar, Boolean(target.is_evolved), Boolean(target.is_hon_nguyen));
   const newAtk = Math.max(nextScaled.atk, Number(target.atk || 0) + Math.max(0, nextScaled.atk - curScaled.atk));
   const newDef = Math.max(nextScaled.def, Number(target.def || 0) + Math.max(0, nextScaled.def - curScaled.def));
   const newSpd = Math.max(nextScaled.spd, Number(target.spd || 0) + Math.max(0, nextScaled.spd - curScaled.spd));
@@ -3788,7 +3815,7 @@ export async function previewPetBondFrame(rawQuery, options = {}) {
   if (!matchedPet) {
     const strippedFrame = qNorm.replace(/^frame_bond_/, '').replace(/^frame_/, '');
     const evoMap = {
-      ...V17_PET_EVOLUTIONS,
+      ...ALL_PET_EVOLUTIONS,
       ...(isFuyumi ? { [FUYUMI_SUPREME_EVOLUTION.base_pet_type]: FUYUMI_SUPREME_EVOLUTION } : {}),
     };
 
@@ -3839,7 +3866,7 @@ export async function previewPetBondFrame(rawQuery, options = {}) {
       status: 200,
       error: 'NO_BOND_FRAME_FOR_PET',
       pet_type: matchedPet.pet_type,
-      message: `${pEm} **${matchedPet.pet_name}** *(${matchedPet.rarity})* chưa có Viền Chân Thần Bậc 10!\n• Chỉ **40 Linh Thú Độc Nhất (Tiến Hóa Chân Thần)** *(+ Cửu Vĩ Hồng Hồ)* mới sở hữu Khung Avatar Bậc 10/10 riêng.`,
+      message: `${pEm} **${matchedPet.pet_name}** *(${matchedPet.rarity})* chưa có Viền Chân Thần Bậc 10!\n• Chỉ **90 Linh Thú Độc Nhất (Tiến Hóa Chân Thần)** *(+ Cửu Vĩ Hồng Hồ)* mới sở hữu Khung Avatar Bậc 10/10 riêng.`,
     };
   }
 
@@ -3881,7 +3908,7 @@ export async function previewPetBondFrame(rawQuery, options = {}) {
 
   const evoInfo = matchedPet.pet_type === FUYUMI_SUPREME_EVOLUTION.base_pet_type
     ? FUYUMI_SUPREME_EVOLUTION
-    : V17_PET_EVOLUTIONS[matchedPet.pet_type];
+    : ALL_PET_EVOLUTIONS[matchedPet.pet_type];
   const cleanTitle = String(matchedPet.pet_name || matchedPet.pet_type).replace(/[«»]/g, '').trim();
 
   const statusLine = userOwnedFrame

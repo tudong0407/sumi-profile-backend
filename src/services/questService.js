@@ -7,17 +7,19 @@
  * - Tháp Thí Luyện PvE 500 Tầng: đường cong lực chiến 1k → ~225k, Chân Thần + Ultimate (thử lửa F150, F200+ 20–60%, Boss F400+ 100%), Linh Vực F45+, Thần Thức F90+, Thần Cảnh F160+, random ±8% (Boss 0.96–1.08x).
  */
 
-import { supabase } from '../config/supabase.js';
+import { supabase as _supabase } from '../config/supabase.js';
+let supabase = _supabase;
 import {
   PET_CATALOG,
   EQUIPMENT_CATALOG,
   DOMAIN_CATALOG,
   DIVINE_SENSE_CATALOG,
   DIVINE_REALM_CATALOG,
-  V17_PET_EVOLUTIONS,
+  ALL_PET_EVOLUTIONS,
   WEEKLY_CONTRACTS_CONFIG,
   computeCosmeticBuffTotals,
 } from '../data/catalog.js';
+import { invalidateInventoryCache } from './inventoryService.js';
 import { em, uiEm } from '../config/emojiHelper.js';
 import { sanitizeUserId, ensureUserInitialized, pickCleanDisplayValue } from './profileService.js';
 import { compileCombatant } from './battleEngine/statsCompiler.js';
@@ -140,7 +142,7 @@ export const TOWER_MILESTONE_BONUSES = {
   350: { lt: 9775, enchantStones: 40, tickets: 6 },
   400: { lt: 12075, enchantStones: 46, tickets: 7, chaosShards: 1 },
   450: { lt: 14375, enchantStones: 52, tickets: 8 },
-  500: { lt: 17250, enchantStones: 60, tickets: 10, absoluteStones: 1, chaosShards: 1 },
+  500: { lt: 17250, enchantStones: 60, tickets: 10, absoluteStones: 1, chaosShards: 1, honNguyenDaoTinh: 1 },
 };
 
 const TOWER_BOSS_NAMES = [
@@ -159,7 +161,7 @@ const PUBLIC_TOWER_PETS_BY_RARITY = {
   mythic: PET_CATALOG.filter((p) => !p.is_exclusive_fuyumi && p.rarity_key === 'mythic'),
   mythic_free: PET_CATALOG.filter((p) => !p.is_exclusive_fuyumi && p.rarity_key === 'mythic' && !p.is_unique),
   mythic_unique: PET_CATALOG.filter((p) => !p.is_exclusive_fuyumi && p.rarity_key === 'mythic' && p.is_unique),
-  mythic_unique_evo: PET_CATALOG.filter((p) => !p.is_exclusive_fuyumi && p.rarity_key === 'mythic' && p.is_unique && Boolean(V17_PET_EVOLUTIONS[p.pet_type])),
+  mythic_unique_evo: PET_CATALOG.filter((p) => !p.is_exclusive_fuyumi && p.rarity_key === 'mythic' && p.is_unique && Boolean(ALL_PET_EVOLUTIONS[p.pet_type])),
 };
 
 const TOWER_EQUIP_BY_TIER_SLOT = {
@@ -215,6 +217,31 @@ const TOWER_REALM_POOLS = {
 };
 
 const questLocks = new Map();
+let _memQuestStore = null;
+
+export function __resetQuestTestStore(seed = null) {
+  if (!seed) {
+    supabase = _supabase;
+    _memQuestStore = null;
+    return;
+  }
+  supabase = null;
+  _memQuestStore = {
+    quests: new Map(Object.entries(seed.quests || {})),
+    inventory: new Map(Object.entries(seed.inventory || {})),
+    pityClaims: new Map(Object.entries(seed.pityClaims || {})),
+  };
+}
+
+export function __getQuestTestState(userId) {
+  if (!_memQuestStore) return null;
+  const uid = String(userId);
+  return {
+    quest: _memQuestStore.quests.get(uid) || null,
+    inventory: _memQuestStore.inventory.get(uid) || {},
+    pityClaims: _memQuestStore.pityClaims.get(uid) || { hon_nguyen_tower500_claimed: false },
+  };
+}
 
 async function withQuestLock(userId, fn) {
   const prev = questLocks.get(userId) || Promise.resolve();
@@ -248,6 +275,14 @@ export function getVnWeekKey(date = new Date()) {
 }
 
 export async function addInventoryItem(userId, itemId, category, delta) {
+  if (_memQuestStore) {
+    const uid = String(userId);
+    const inv = _memQuestStore.inventory.get(uid) || {};
+    const nextQty = Math.max(0, Number(inv[itemId] || 0) + delta);
+    inv[itemId] = nextQty;
+    _memQuestStore.inventory.set(uid, inv);
+    return nextQty;
+  }
   const { data: ex } = await supabase
     .from('user_inventory')
     .select('quantity')
@@ -977,7 +1012,7 @@ export async function buildTowerGuardian(floor, rng = Math.random) {
   const baseDef = Math.round(pickedPet.base_def * statScale);
   const baseSpd = Math.round(pickedPet.base_spd * statScale);
 
-  const evoMeta = isEvolvedPet ? V17_PET_EVOLUTIONS[pickedPet.pet_type] : null;
+  const evoMeta = isEvolvedPet ? ALL_PET_EVOLUTIONS[pickedPet.pet_type] : null;
   const npcProfile = {
     user_id: `tower_guardian_${f}`,
     username: isBoss ? `Boss Tầng ${f} • ${bossTitle}` : `Hộ Tháp Tầng ${f}`,
@@ -1247,6 +1282,18 @@ export async function challengeTower(userId, options = {}) {
       }
     }
 
+    let rewardHonNguyenDaoTinh = 0;
+    if (won && milestone?.honNguyenDaoTinh > 0) {
+      const { data: pityRow } = await supabase
+        .from('v20_pity_claims')
+        .select('hon_nguyen_tower500_claimed')
+        .eq('user_id', cleanId)
+        .maybeSingle();
+      if (!pityRow?.hon_nguyen_tower500_claimed) {
+        rewardHonNguyenDaoTinh = Number(milestone.honNguyenDaoTinh || 1);
+      }
+    }
+
     const nowIso = now.toISOString();
     const currentBal = Number(user.linh_thach || 0);
     const newBal = won ? currentBal + rewardLt : Math.max(0, currentBal - towerLossLt);
@@ -1284,6 +1331,14 @@ export async function challengeTower(userId, options = {}) {
     if (rewardChaosShards > 0) {
       dbTasks.push(addInventoryItem(cleanId, 'chaos_essence_shard', 'consumable', rewardChaosShards));
     }
+    if (rewardHonNguyenDaoTinh > 0) {
+      dbTasks.push(addInventoryItem(cleanId, 'hon_nguyen_dao_tinh', 'consumable', rewardHonNguyenDaoTinh));
+      dbTasks.push(
+        supabase
+          .from('v20_pity_claims')
+          .upsert({ user_id: cleanId, hon_nguyen_tower500_claimed: true, updated_at: nowIso }, { onConflict: 'user_id' }),
+      );
+    }
     await Promise.all(dbTasks);
     await grantCombatBondPoints(cleanId, 'tower_vein', 3, { now }).catch(() => null);
 
@@ -1294,6 +1349,7 @@ export async function challengeTower(userId, options = {}) {
       rewardTickets > 0 ? `+${rewardTickets} ${em('gacha_ticket_pet')}` : '',
       rewardAbsoluteStones > 0 ? `+${rewardAbsoluteStones} ${em('enchant_stone_absolute')}` : '',
       rewardChaosShards > 0 ? `+${rewardChaosShards} ${em('chaos_essence_shard')} **Mảnh Tinh Hoa Hỗn Độn**` : '',
+      rewardHonNguyenDaoTinh > 0 ? `+${rewardHonNguyenDaoTinh} ${em('hon_nguyen_dao_tinh', em('su_tier_honnguyen'))} **Hồn Nguyên Đạo Tinh**` : '',
     ].filter(Boolean).join(' • ');
 
     const guardianDisplayName = `${isBoss && !String(guardian.petName || '').startsWith('[BOSS]') ? '[BOSS] ' : ''}${guardian.petName}${guardian.isEvolved ? ' *(Chân Thần)*' : ''}`;
@@ -1313,6 +1369,7 @@ export async function challengeTower(userId, options = {}) {
       reward_enchant_stones: rewardEnchantStones,
       reward_tickets: rewardTickets,
       reward_absolute_stones: rewardAbsoluteStones,
+      reward_hon_nguyen_dao_tinh: rewardHonNguyenDaoTinh,
       linh_thach: newBal,
       battle_id: battleRes.battleId,
       webLogUrl: battleRes.webLogUrl,
@@ -1509,6 +1566,83 @@ export async function resetTowerAttempts(userId, options = {}) {
       remaining_cards: remainingCards,
       message: `${em('tower_reset_card')} Đã tiêu **1 Thẻ Reset Lượt Đi Tháp**!\n• Lượt khiêu chiến Tháp hôm nay đã hồi đầy **0/${towerDailyAttempts}** *(sẵn sàng đánh tiếp ${towerDailyAttempts} lượt)*.\n• Thẻ còn lại trong túi: **${remainingCards}/15**`,
       footer: '',
+    };
+  });
+}
+
+export async function claimTower500VeteranBonus(userId, options = {}) {
+  const cleanId = sanitizeUserId(userId);
+  if (!cleanId) {
+    return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
+  }
+  if (!supabase && !_memQuestStore) {
+    return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
+  }
+
+  return withQuestLock(cleanId, async () => {
+    const now = options.now instanceof Date ? options.now : new Date();
+    const nowIso = now.toISOString();
+
+    let towerFloor = 0;
+    let alreadyClaimed = false;
+    if (_memQuestStore) {
+      towerFloor = Number(_memQuestStore.quests.get(cleanId)?.tower_floor || 0);
+      alreadyClaimed = Boolean(_memQuestStore.pityClaims.get(cleanId)?.hon_nguyen_tower500_claimed);
+    } else {
+      const [{ data: qRow }, { data: pRow }] = await Promise.all([
+        supabase.from('user_quests').select('tower_floor').eq('user_id', cleanId).maybeSingle(),
+        supabase.from('v20_pity_claims').select('hon_nguyen_tower500_claimed').eq('user_id', cleanId).maybeSingle(),
+      ]);
+      towerFloor = Number(qRow?.tower_floor || 0);
+      alreadyClaimed = Boolean(pRow?.hon_nguyen_tower500_claimed);
+    }
+
+    if (towerFloor < TOWER_MAX_FLOOR) {
+      return {
+        success: false,
+        status: 200,
+        error: 'TOWER_NOT_CLEARED_500',
+        tower_floor: towerFloor,
+        title: `${uiEm('ui_warn')} CHƯA ĐỦ ĐIỀU KIỆN NHẬN QUÀ TẦNG 500`,
+        description: `Bạn cần chinh phục **Tầng ${TOWER_MAX_FLOOR}/${TOWER_MAX_FLOOR}** của Tháp Thí Luyện mới có thể nhận **Hồn Nguyên Đạo Tinh** *(Hiện tại: **Tầng ${towerFloor}**)*!`,
+        message: `Chưa vượt Tháp Tầng ${TOWER_MAX_FLOOR} (hiện Tầng ${towerFloor}).`,
+      };
+    }
+
+    if (alreadyClaimed) {
+      return {
+        success: false,
+        status: 200,
+        error: 'ALREADY_CLAIMED',
+        tower_floor: towerFloor,
+        title: `${uiEm('ui_warn')} ĐÃ NHẬN QUÀ THÁP TẦNG 500`,
+        description: `Bạn đã nhận **1 ${em('hon_nguyen_dao_tinh', em('su_tier_honnguyen'))} Hồn Nguyên Đạo Tinh** mốc Tháp Tầng 500 trước đó rồi!`,
+        message: 'Đã nhận quà Tháp Tầng 500 trước đó rồi.',
+      };
+    }
+
+    const nextQty = await addInventoryItem(cleanId, 'hon_nguyen_dao_tinh', 'consumable', 1);
+    if (_memQuestStore) {
+      const prev = _memQuestStore.pityClaims.get(cleanId) || {};
+      _memQuestStore.pityClaims.set(cleanId, { ...prev, hon_nguyen_tower500_claimed: true });
+    } else {
+      await supabase
+        .from('v20_pity_claims')
+        .upsert({ user_id: cleanId, hon_nguyen_tower500_claimed: true, updated_at: nowIso }, { onConflict: 'user_id' });
+      invalidateInventoryCache(cleanId);
+    }
+
+    const msg = `Chúc mừng Đạo Hữu kỳ cựu! Bạn đã nhận thành công **+1 ${em('hon_nguyen_dao_tinh', em('su_tier_honnguyen'))} Hồn Nguyên Đạo Tinh** *(Tổng hiện có: \`${nextQty}\`)*!`;
+    return {
+      success: true,
+      status: 200,
+      claimed: true,
+      reward_hon_nguyen_dao_tinh: 1,
+      hon_nguyen_dao_tinh: nextQty,
+      title: `${em('hon_nguyen_dao_tinh', em('su_tier_honnguyen'))} NHẬN QUÀ THÁP TẦNG 500 THÀNH CÔNG!`,
+      description: msg,
+      message: msg,
+      color: '#ec4899',
     };
   });
 }

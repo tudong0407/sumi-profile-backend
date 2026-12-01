@@ -30,8 +30,62 @@ import {
   buildV17ShopConsumables,
   buildV17SpecialConsumables,
 } from './v17ExpansionCatalog.js';
+import {
+  V20_UNIQUE_KEMO_PETS,
+  V20_UNIQUE_BEAST_PETS,
+  V20_UNIQUE_PETS,
+  V20_MYTHIC_PETS,
+  V20_PET_HAX,
+  V20_PET_ULTIMATES,
+  V20_PET_EVOLUTIONS,
+  V20_MYTHIC_WEAPONS,
+  V20_NEW_CHAN_THAN_WEAPONS,
+  V20_NEW_EQUIPMENT,
+  V20_EQUIP_HAX,
+  V20_WEAPON_EVOLUTIONS,
+  V20_EVOLVED_WEAPON_HAX,
+  V20_DOMAINS,
+  V20_DIVINE_SENSES,
+  V20_DIVINE_REALMS,
+  V20_HON_NGUYEN_EVOLUTIONS,
+  FUYUMI_HON_NGUYEN_EVOLUTION,
+  ALL_V20_HON_NGUYEN_BY_PET,
+  upgradeHonNguyenUltimateDef,
+  V20_STONES,
+  buildV20SpecialConsumables,
+} from './v20ExpansionCatalog.js';
 
-export { V17_PET_EVOLUTIONS, FUYUMI_SUPREME_ULTIMATE, FUYUMI_SUPREME_EVOLUTION };
+export const ALL_PET_EVOLUTIONS = {
+  ...V17_PET_EVOLUTIONS,
+  ...V20_PET_EVOLUTIONS,
+};
+
+export {
+  V17_PET_EVOLUTIONS,
+  FUYUMI_SUPREME_ULTIMATE,
+  FUYUMI_SUPREME_EVOLUTION,
+  V20_UNIQUE_KEMO_PETS,
+  V20_UNIQUE_BEAST_PETS,
+  V20_UNIQUE_PETS,
+  V20_MYTHIC_PETS,
+  V20_PET_HAX,
+  V20_PET_ULTIMATES,
+  V20_PET_EVOLUTIONS,
+  V20_MYTHIC_WEAPONS,
+  V20_NEW_CHAN_THAN_WEAPONS,
+  V20_NEW_EQUIPMENT,
+  V20_EQUIP_HAX,
+  V20_WEAPON_EVOLUTIONS,
+  V20_EVOLVED_WEAPON_HAX,
+  V20_DOMAINS,
+  V20_DIVINE_SENSES,
+  V20_DIVINE_REALMS,
+  V20_HON_NGUYEN_EVOLUTIONS,
+  FUYUMI_HON_NGUYEN_EVOLUTION,
+  ALL_V20_HON_NGUYEN_BY_PET,
+  upgradeHonNguyenUltimateDef,
+  V20_STONES,
+};
 
 export const FUYUMI_USER_ID = '757091869183311872';
 export const NHIEM_NHIEM_BOT_ID = '916469360401453067';
@@ -52,7 +106,7 @@ export function normalizeRarityKey(raw) {
   const s = String(raw).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').trim();
   if (s === 'evolved_supreme' || s.includes('chan than') || s.includes('evolved')) return 'evolved_supreme';
   if (s === 'unique_supreme') return 'unique_supreme';
-  if (s === 'supreme' || (s.includes('toi thuong') && s.includes('than thoai'))) return 'supreme';
+  if (s === 'supreme' || (s.includes('toi thuong') && s.includes('than thoai')) || s.includes('hon nguyen')) return 'supreme';
   if (s.includes('toi thuong')) return 'unique_supreme';
   if (s.includes('than thoai') || s.includes('mythic')) return 'mythic';
   if (s.includes('tien pham') || s.includes('cuc pham') || s.includes('epic')) return 'epic';
@@ -94,26 +148,31 @@ export const MYTHIC_UNIQUE_ITEM_IDS = new Set([
   'soul_mythic_1', 'soul_mythic_2', 'soul_mythic_3',
   ...V13_NEW_EQUIPMENT.filter((it) => it.is_unique).map((it) => it.item_id),
   ...V17_NEW_EQUIPMENT.filter((it) => it.is_unique).map((it) => it.item_id),
+  ...V20_NEW_EQUIPMENT.filter((it) => it.is_unique).map((it) => it.item_id),
 ]);
 
 export const MYTHIC_UNIQUE_PET_TYPES = new Set([
   ...V13_NEW_PETS.filter((p) => p.is_unique).map((p) => p.pet_type),
   ...V17_NEW_PETS.filter((p) => p.is_unique).map((p) => p.pet_type),
+  ...V20_UNIQUE_PETS.filter((p) => p.is_unique).map((p) => p.pet_type),
 ]);
 
 export const MYTHIC_UNIQUE_DOMAIN_IDS = new Set([
   ...V13_DOMAINS.filter((d) => d.is_unique && !d.is_exclusive_fuyumi).map((d) => d.domain_id),
   ...V17_DOMAINS.filter((d) => d.is_unique && !d.is_exclusive_fuyumi).map((d) => d.domain_id),
+  ...V20_DOMAINS.filter((d) => d.is_unique && !d.is_exclusive_fuyumi).map((d) => d.domain_id),
 ]);
 
 export const MYTHIC_UNIQUE_SENSE_IDS = new Set([
   ...V13_DIVINE_SENSES.filter((s) => s.is_unique && !s.is_exclusive_fuyumi).map((s) => s.sense_id),
   ...V17_DIVINE_SENSES.filter((s) => s.is_unique && !s.is_exclusive_fuyumi).map((s) => s.sense_id),
+  ...V20_DIVINE_SENSES.filter((s) => s.is_unique && !s.is_exclusive_fuyumi).map((s) => s.sense_id),
 ]);
 
 export const MYTHIC_UNIQUE_REALM_IDS = new Set([
   ...V13_DIVINE_REALMS.filter((r) => r.is_unique && !r.is_exclusive_fuyumi).map((r) => r.realm_id),
   ...V17_DIVINE_REALMS.filter((r) => r.is_unique && !r.is_exclusive_fuyumi).map((r) => r.realm_id),
+  ...V20_DIVINE_REALMS.filter((r) => r.is_unique && !r.is_exclusive_fuyumi).map((r) => r.realm_id),
 ]);
 
 /**
@@ -202,6 +261,7 @@ export const EQUIPMENT_CATALOG = [
   { item_id: 'soul_mythic_5', item_name: '« Tinh Tú Huyền Nữ Hồn »', item_type: 'soul', rarity: 'Thần Thoại', rarity_key: 'mythic', element: 'Quang', bonus_atk: 310, bonus_def: 360, bonus_spd: 460, bonus_hp: 0, bonus_crit: 0.0, hax_skill: 'Tinh Quang Chúc Phúc', hax_description: 'Miễn nhiễm Choáng/Đóng Băng/Mị Hoặc & hồi 10% HP tối đa/hiệp.', drop_rate: 1.0, is_unique: false },
   ...V13_NEW_EQUIPMENT,
   ...V17_NEW_EQUIPMENT,
+  ...V20_NEW_EQUIPMENT,
 ].map((item) => ({
   ...item,
   is_unique: Boolean(item.is_unique || MYTHIC_UNIQUE_ITEM_IDS.has(item.item_id)),
@@ -268,6 +328,8 @@ export const PET_CATALOG = [
   { pet_type: 'nguyet_than_cuu_vy_bach', pet_name: 'Nguyệt Thần Bạch Vĩ Hồ', element: 'Hư Không', rarity: 'Thần Thoại', rarity_key: 'mythic', base_atk: 530, base_def: 470, base_spd: 560, hax_skill: 'Thời Không Hoán Ảnh', hax_description: '1 lần/trận khi HP < 35%, giải hiệu ứng xấu, hồi 30% HP & thêm 1 lượt.', image_file: 'pets/nguyet_than_cuu_vy_bach.png', is_starter: false, is_exclusive_fuyumi: false },
   ...V13_NEW_PETS,
   ...V17_NEW_PETS,
+  ...V20_UNIQUE_PETS,
+  ...V20_MYTHIC_PETS,
 
   // Bộ Tối Thượng Thần Thoại Độc Nhất
   { pet_type: 'cuu_vi_hong_ho', pet_name: 'Cửu Vĩ Hồng Hồ', element: 'Hỗn Độn', rarity: 'Tối Thượng Thần Thoại', rarity_key: 'supreme', base_atk: 99999, base_def: 99999, base_spd: 99999, hax_skill: 'Cửu Vĩ Hộ Thể (HAX Bất Tử)', hax_description: 'Bất tử trước 3 đòn đầu và phản lại 100% sát thương gốc (thẳng máu, bỏ qua khiên).', image_file: 'pets/cuu_vi_hong_ho_transparent.png', is_starter: false, is_exclusive_fuyumi: true },
@@ -387,6 +449,7 @@ export const SPECIAL_CONSUMABLES = [
   { item_id: 'pill_ess_2', name: 'Hồng Mông Tạo Hóa Đan', category: 'consumable', price: 0, max_stack: 999, icon: em('pill_ess_2', em('su_level_up')), is_pet_exp_pill: true, pet_exp: 3000, description: 'Đan dược thượng cổ luyện từ /luyendan (56 Linh Quả + 84 LT): Tăng +3.000 EXP trực tiếp cho Linh Thú trong /upgrade (không nhận buff EXP từ Role/Cảnh Giới).' },
   { item_id: 'frame_unlock_token', name: 'Lệnh Bài Khung Viền Độc Bản (Cũ)', category: 'consumable', price: 0, max_stack: 10, icon: em('frame_unlock_token'), description: 'Đã nâng cấp thành Khung Viền Độc Bản Hoàng Kim trong Quầy Viền Avatar (/shop).' },
   ...buildV17SpecialConsumables(),
+  ...buildV20SpecialConsumables(),
 ];
 
 export const SHOP_CONSUMABLE_BY_ID = Object.fromEntries(SHOP_CONSUMABLES.map((c) => [c.item_id, c]));
@@ -965,7 +1028,7 @@ export const WEEKLY_CONTRACTS_CONFIG = {
 // =========================================================================
 export const DOMAIN_ELEMENTS = V13_DOMAIN_ELEMENTS;
 
-export const DOMAIN_CATALOG = [...V13_DOMAINS, ...V17_DOMAINS].map((d) => ({
+export const DOMAIN_CATALOG = [...V13_DOMAINS, ...V17_DOMAINS, ...V20_DOMAINS].map((d) => ({
   ...d,
   entity_kind: 'domain',
   id: d.domain_id,
@@ -979,7 +1042,7 @@ export const DOMAIN_CATALOG = [...V13_DOMAINS, ...V17_DOMAINS].map((d) => ({
 
 export const DOMAIN_BY_ID = Object.fromEntries(DOMAIN_CATALOG.map((d) => [d.domain_id, d]));
 
-export const DIVINE_SENSE_CATALOG = [...V13_DIVINE_SENSES, ...V17_DIVINE_SENSES].map((s) => ({
+export const DIVINE_SENSE_CATALOG = [...V13_DIVINE_SENSES, ...V17_DIVINE_SENSES, ...V20_DIVINE_SENSES].map((s) => ({
   ...s,
   entity_kind: 'sense',
   id: s.sense_id,
@@ -993,7 +1056,7 @@ export const DIVINE_SENSE_CATALOG = [...V13_DIVINE_SENSES, ...V17_DIVINE_SENSES]
 
 export const DIVINE_SENSE_BY_ID = Object.fromEntries(DIVINE_SENSE_CATALOG.map((s) => [s.sense_id, s]));
 
-export const DIVINE_REALM_CATALOG = [...V13_DIVINE_REALMS, ...V17_DIVINE_REALMS].map((r) => ({
+export const DIVINE_REALM_CATALOG = [...V13_DIVINE_REALMS, ...V17_DIVINE_REALMS, ...V20_DIVINE_REALMS].map((r) => ({
   ...r,
   entity_kind: 'realm',
   id: r.realm_id,

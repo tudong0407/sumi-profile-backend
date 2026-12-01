@@ -10,8 +10,9 @@ import {
   DOMAIN_BY_ID,
   DIVINE_SENSE_BY_ID,
   DIVINE_REALM_BY_ID,
-  V17_PET_EVOLUTIONS,
+  ALL_PET_EVOLUTIONS,
   FUYUMI_SUPREME_EVOLUTION,
+  upgradeHonNguyenUltimateDef,
 } from '../../data/catalog.js';
 import { em, tierEmoji, petEmoji, itemEmoji, domainEmoji, domainElementEmoji, senseEmoji, realmEmojiById, uiEm } from '../../config/emojiHelper.js';
 import { initDomainBattleState, processTurnDomainPhase, computeEffectiveDomainEnergy } from './domainEngine.js';
@@ -401,9 +402,10 @@ function buildStructuredUnitForWeb(c, initHp, domSummarySide = null) {
     },
     petHax: petHaxName ? { name: petHaxName, desc: petHaxDesc } : null,
     ultimate: (() => {
-      const uDef = c.ultimateDef
+      const rawUDef = c.ultimateDef
         || (c.petType === 'cuu_vi_hong_ho' ? FUYUMI_SUPREME_EVOLUTION.ultimate : null)
-        || (c.isEvolved ? V17_PET_EVOLUTIONS[c.petType]?.ultimate : null);
+        || (c.isEvolved ? ALL_PET_EVOLUTIONS[c.petType]?.ultimate : null);
+      const uDef = !c.ultimateDef && c.isHonNguyen && rawUDef ? upgradeHonNguyenUltimateDef(rawUDef) : rawUDef;
       return uDef && (c.isEvolved || c.petType === 'cuu_vi_hong_ho' || c.state?.ultimate?.enabled)
         ? {
             name: uDef.name,

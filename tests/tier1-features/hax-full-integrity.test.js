@@ -17,8 +17,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import * as cat from '../../src/data/catalog.js';
-import { V13_PET_HAX, V13_EQUIP_HAX } from '../../src/services/battleEngine/v13HaxRegistry.js';
+import { V13_PET_HAX, V13_EQUIP_HAX, V20_EVOLVED_WEAPON_HAX } from '../../src/services/battleEngine/v13HaxRegistry.js';
 import { createInitialCombatState, compileCombatant } from '../../src/services/battleEngine/statsCompiler.js';
+import { DOMAIN_MODIFIER_KEYS } from '../../src/services/battleEngine/domainEngine.js';
 import {
   cleanseCombatantDebuffs,
   triggerBattleStart,
@@ -92,7 +93,9 @@ function makeUnit(overrides = {}) {
   return { ...base, ...overrides, state: { ...st, ...(overrides.state || {}) } };
 }
 
-test('1. 100% Pet (151) & Equipment (264) IDs are wired in V13 registry or engine code', () => {
+test('1. 100% Pet (231) & Equipment (304) IDs are wired in V13/V20 registry or engine code', () => {
+  assert.equal(cat.PET_CATALOG.length, 231, 'Expected 231 pets in PET_CATALOG');
+  assert.equal(cat.EQUIPMENT_CATALOG.length, 304, 'Expected 304 items in EQUIPMENT_CATALOG');
   const src = readEngineFiles();
   const allSrc = `${src.haxEngine}\n${src.statsCompiler}\n${src.domainEngine}\n${src.battleService}\n${src.teamBattleService}\n${src.ultimateEngine}\n${src.genesisEngine}`;
 
@@ -115,18 +118,18 @@ test('1. 100% Pet (151) & Equipment (264) IDs are wired in V13 registry or engin
   assert.deepEqual(missingEq, [], `Unwired equipment IDs: ${missingEq.join(', ')}`);
 });
 
-test('2. Zero unused keys in V13_PET_HAX & V13_EQUIP_HAX', () => {
+test('2. Zero unused keys in V13_PET_HAX, V13_EQUIP_HAX & V20_EVOLVED_WEAPON_HAX', () => {
   const src = readEngineFiles();
   const allSrc = `${src.haxEngine}\n${src.statsCompiler}\n${src.domainEngine}\n${src.battleService}\n${src.teamBattleService}\n${src.ultimateEngine}\n${src.genesisEngine}`;
 
   const allKeys = new Set();
-  for (const entry of [...Object.values(V13_PET_HAX), ...Object.values(V13_EQUIP_HAX)]) {
+  for (const entry of [...Object.values(V13_PET_HAX), ...Object.values(V13_EQUIP_HAX), ...Object.values(V20_EVOLVED_WEAPON_HAX)]) {
     for (const k of Object.keys(entry)) {
       if (k !== 'label') allKeys.add(k);
     }
   }
   const unused = [...allKeys].filter((k) => !new RegExp(`\\b${k}\\b`).test(allSrc));
-  assert.deepEqual(unused, [], `Unused V13 registry keys: ${unused.join(', ')}`);
+  assert.deepEqual(unused, [], `Unused V13/V20 registry keys: ${unused.join(', ')}`);
 });
 
 test('3. Domain equipment synergy bonuses match catalog descriptions', () => {
@@ -442,21 +445,13 @@ test('6. Ver 1.7 Deep Logic, Stacking, Immortality, Ultimate & Battle Log Clarit
   assert.ok(tHtml.html.includes('Skill Ultimate Chân Thần'));
 });
 
-test('7. All 39 Mythic Divine Senses & 39 Mythic Divine Realms have zero duplicate HAX signatures, valid domainEngine keys, balanced ranges & live extra_buffs wiring', () => {
-  const VALID_BUFF_KEYS = new Set([
-    'defPiercePct', 'shieldPiercePct', 'haxProcBonusPct', 'haxDamageBonusPct',
-    'dodgeBonusPct', 'lifestealPct', 'shieldStrengthBonusPct', 'controlResistPct',
-    'trueDmgResistPct', 'critResistPct', 'reflectResistPct', 'cleansePerTurn',
-  ]);
-  const VALID_DEBUFF_KEYS = new Set([
-    'defReductionPct', 'accuracyDownPct', 'healReductionPct', 'dotMaxHpPct',
-    'critTakenBonusPct', 'shieldDecayPct', 'haxFailPct', 'maxHpCutPct',
-    'enemyShieldCapReductionPct',
-  ]);
+test('7. All 49 Mythic Divine Senses & 49 Mythic Divine Realms have zero duplicate HAX signatures, valid domainEngine keys, balanced ranges & live extra_buffs wiring', () => {
+  const VALID_BUFF_KEYS = new Set(DOMAIN_MODIFIER_KEYS.buffs);
+  const VALID_DEBUFF_KEYS = new Set(DOMAIN_MODIFIER_KEYS.debuffs);
   const canonicalSig = (obj) => Object.keys(obj || {}).sort().map((k) => `${k}:${obj[k]}`).join('|');
 
   const mythicSenses = cat.DIVINE_SENSE_CATALOG.filter((s) => s.rarity_key === 'mythic' && !s.is_exclusive_fuyumi);
-  assert.equal(mythicSenses.length, 39, 'Expected 39 public Mythic Senses');
+  assert.equal(mythicSenses.length, 49, 'Expected 49 public Mythic Senses');
   const senseSigs = new Set();
   for (const s of mythicSenses) {
     const eb = s.extra_buffs || {};
@@ -478,7 +473,7 @@ test('7. All 39 Mythic Divine Senses & 39 Mythic Divine Realms have zero duplica
   }
 
   const mythicRealms = cat.DIVINE_REALM_CATALOG.filter((r) => r.rarity_key === 'mythic' && !r.is_exclusive_fuyumi);
-  assert.equal(mythicRealms.length, 39, 'Expected 39 public Mythic Realms');
+  assert.equal(mythicRealms.length, 49, 'Expected 49 public Mythic Realms');
   const realmSigs = new Set();
   for (const r of mythicRealms) {
     const ed = r.extra_debuffs || {};
@@ -517,6 +512,13 @@ test('7. All 39 Mythic Divine Senses & 39 Mythic Divine Realms have zero duplica
   };
   const modCleanse = resolveSideModifiers(sideCleanse, { hasDomain: false });
   assert.equal(modCleanse.buffs.cleansePerTurn, 1, 'sense_mythic_9 must contribute cleansePerTurn: 1');
+
+  const modV20Dot = resolveSideModifiers({ ...side1, sense: cat.DIVINE_SENSE_BY_ID.sense_mythic_34 }, { hasDomain: false });
+  assert.ok(modV20Dot.buffs.dotResistPct > 0, 'sense_mythic_34 must contribute dotResistPct');
+  const modV20Dodge = resolveSideModifiers({ ...side1, sense: cat.DIVINE_SENSE_BY_ID.sense_mythic_33 }, { hasDomain: false });
+  assert.ok(modV20Dodge.buffs.dodgeIgnorePct > 0, 'sense_mythic_33 must contribute dodgeIgnorePct');
+  const modV20DefAtk = resolveSideModifiers({ ...side1, sense: cat.DIVINE_SENSE_BY_ID.sense_mythic_35 }, { hasDomain: false });
+  assert.ok(modV20DefAtk.buffs.defToAtkPct > 0, 'sense_mythic_35 must contribute defToAtkPct');
 });
 
 test('8. HAX Huong A: V17 parity schema & behavioral verification for pets, ultimates, and equipment labels', () => {
@@ -561,12 +563,12 @@ test('8. HAX Huong A: V17 parity schema & behavioral verification for pets, ulti
     'defScalePct', 'restoreMissingHpPct', 'dodgeBuffPct', 'dodgeBuffTurns',
     'addLinhMach', 'drainEnemyCurrHpPct', 'ignoreDmgRed',
   ]);
-  const evoEntries = Object.entries(V17_PET_EVOLUTIONS);
-  assert.equal(evoEntries.length, 40);
+  const evoEntries = Object.entries(cat.ALL_PET_EVOLUTIONS);
+  assert.equal(evoEntries.length, 90, 'Expected 90 total pet evolutions (40 V1.7 + 50 V2.0)');
   for (const [id, evo] of evoEntries) {
     const eff = evo?.ultimate?.effect || {};
     for (const key of Object.keys(eff)) {
-      assert.ok(ALLOWED_ULT_KEYS.has(key), `Unknown/dead V17 ultimate key "${key}" on ${id}`);
+      assert.ok(ALLOWED_ULT_KEYS.has(key), `Unknown/dead ultimate key "${key}" on ${id}`);
     }
   }
 

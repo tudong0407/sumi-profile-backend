@@ -28,6 +28,7 @@ import { renderBattleCardQueued, setCachedBattleFrame } from './battleService.js
 import { renderBattleCard } from '../canvas/battleRenderer.js';
 import { em, uiEm } from '../config/emojiHelper.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
+import { getVnWeekKey } from './specialShopService.js';
 
 const PUBLIC_BASE_URL = 'https://sumi-profile-backend.onrender.com';
 const PLAYER_PROFILE_CACHE_TTL_MS = 3 * 60 * 1000;
@@ -79,7 +80,48 @@ export function __resetDungeonTestStore(seed = null) {
     inventory: new Map(Object.entries(seed.inventory || {})),
     combatPowerByUser: new Map(Object.entries(seed.combatPowerByUser || {})),
     statsByUser: new Map(Object.entries(seed.statsByUser || {})),
+    pityClaims: new Map(Object.entries(seed.pityClaims || {})),
   };
+}
+
+export function __getDungeonTestState(userId) {
+  if (!_memStore) return null;
+  const uid = String(userId);
+  const inv = {};
+  for (const [k, v] of _memStore.inventory.entries()) {
+    if (k.startsWith(`${uid}:`)) inv[k.slice(uid.length + 1)] = v;
+  }
+  return {
+    user: _memStore.users.get(uid) || null,
+    runs: _memStore.runs.filter((r) => String(r.user_id) === uid),
+    inventory: inv,
+    pityClaims: _memStore.pityClaims.get(uid) || { hon_nguyen_dungeon_pity: 0, hon_nguyen_weekly_drop_key: null },
+  };
+}
+
+async function loadDungeonPityClaims(userId) {
+  const uid = String(userId);
+  if (_memStore) {
+    return _memStore.pityClaims.get(uid) || { hon_nguyen_dungeon_pity: 0, hon_nguyen_weekly_drop_key: null };
+  }
+  const { data } = await supabase
+    .from('v20_pity_claims')
+    .select('hon_nguyen_dungeon_pity, hon_nguyen_weekly_drop_key')
+    .eq('user_id', uid)
+    .maybeSingle();
+  return data || { hon_nguyen_dungeon_pity: 0, hon_nguyen_weekly_drop_key: null };
+}
+
+async function saveDungeonPityClaims(userId, patch) {
+  const uid = String(userId);
+  if (_memStore) {
+    const prev = _memStore.pityClaims.get(uid) || { hon_nguyen_dungeon_pity: 0, hon_nguyen_weekly_drop_key: null };
+    _memStore.pityClaims.set(uid, { ...prev, ...patch });
+    return;
+  }
+  await supabase
+    .from('v20_pity_claims')
+    .upsert({ user_id: uid, ...patch, updated_at: new Date().toISOString() }, { onConflict: 'user_id' });
 }
 
 function getTodayKey() {
@@ -776,13 +818,13 @@ async function saveRun(run) {
   if (error) throw error;
 }
 
-export async function chooseDungeonDoor(userId, doorIdx = 0) {
+export async function chooseDungeonDoor(userId, doorIdx = 0, options = {}) {
   const uid = String(userId || '');
   if (_inFlightDoorActions.has(uid)) {
     return _inFlightDoorActions.get(uid);
   }
   const task = (async () => {
-    const res = await executeChooseDungeonDoor(userId, doorIdx);
+    const res = await executeChooseDungeonDoor(userId, doorIdx, options);
     if (res && (res.status === 'cleared' || res.status === 'defeated')) {
       rememberTerminalResult(uid, res);
     }
@@ -798,7 +840,9 @@ export async function chooseDungeonDoor(userId, doorIdx = 0) {
   }
 }
 
-async function executeChooseDungeonDoor(userId, doorIdx = 0) {
+async function executeChooseDungeonDoor(userId, doorIdx = 0, options = {}) {
+  const rng = typeof options.rng === 'function' ? options.rng : Math.random;
+  const now = options.now instanceof Date ? options.now : new Date();
   const run = await getActiveRunFast(userId);
   if (!run) {
     const recent = getRecentTerminalResult(userId);
@@ -862,7 +906,9 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0) {
       preRender: false,
       saveBattleLog: !_memStore,
     });
-    const won = battleResult?.winner?.side === 'attacker' || battleResult?.winner?.id === String(userId) || battleResult?.winner?.id === playerIn?.user_id;
+    const won = options.forceBossWon === true
+      ? true
+      : (battleResult?.winner?.side === 'attacker' || battleResult?.winner?.id === String(userId) || battleResult?.winner?.id === playerIn?.user_id);
     const remHp = Math.max(0, Number(battleResult?.finalHp?.attacker ?? 0));
     const battleId = battleResult?.battleId || '';
     const battleCardUrl = battleId ? `${PUBLIC_BASE_URL}/api/battle/report/${battleId}.webp?q=fast` : boss.imageUrl;
@@ -877,14 +923,41 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0) {
       const ltGain = Math.round(randInt(boss.ltBonusMin, boss.ltBonusMax) * scaleFactor);
       const passiveCap = run.miniboss_kills === 0 ? Math.min(maxLtCap, passiveCapCfg) : maxLtCap;
       const nextLt = Math.min(passiveCap, Number(run.bag_lt || 0) + ltGain);
-      if (Math.random() < boss.stoneChance * bossBaseScale) {
-        items.push(Math.random() < 0.55 ? 'enchant_stone' : 'pet_star_stone');
+      if (rng() < boss.stoneChance * bossBaseScale) {
+        items.push(rng() < 0.55 ? 'enchant_stone' : 'pet_star_stone');
+      }
+      // Ver 2.0 F12 Mảnh Chân Thần Binh Tinh
+      if (rng() < 0.55) {
+        items.push('chan_than_binh_manh');
+      }
+      // Ver 2.0 F12 Hồn Nguyên Đạo Tinh (3%/4%/5% Boss 1/2/3, bắt buộc >= 3 Tinh Anh, tối đa 1/tuần, bảo hiểm 15 lượt)
+      let droppedDaoTinh = false;
+      if (Number(run.miniboss_kills || 0) >= 3) {
+        const bossRate = boss.id === 'dg_boss_3' ? 0.05 : boss.id === 'dg_boss_2' ? 0.04 : 0.03;
+        const weekKey = getVnWeekKey(now);
+        const claims = await loadDungeonPityClaims(userId);
+        if (claims.hon_nguyen_weekly_drop_key !== weekKey) {
+          const nextPity = Number(claims.hon_nguyen_dungeon_pity || 0) + 1;
+          const pityHit = nextPity >= 15;
+          if (pityHit || rng() < bossRate) {
+            items.push('hon_nguyen_dao_tinh');
+            droppedDaoTinh = true;
+            await saveDungeonPityClaims(userId, {
+              hon_nguyen_dungeon_pity: 0,
+              hon_nguyen_weekly_drop_key: weekKey,
+            });
+          } else {
+            await saveDungeonPityClaims(userId, { hon_nguyen_dungeon_pity: nextPity });
+          }
+        }
       }
       run.bag_lt = nextLt;
       run.hp_pct = Math.max(1, Math.round((remHp / maxHp) * 100));
       run.status = 'cleared';
       run.bag_items_json = { list: items };
-      run.last_event_text = `Hạ gục Trùm Cuối ${boss.name}`;
+      run.last_event_text = droppedDaoTinh
+        ? `Hạ gục Trùm Cuối ${boss.name} (Rơi Hồn Nguyên Đạo Tinh!)`
+        : `Hạ gục Trùm Cuối ${boss.name}`;
       await saveRun(run);
       await grantDungeonRewards(userId, nextLt, items);
 
@@ -1064,6 +1137,15 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0) {
     const passiveCap = run.miniboss_kills === 0 ? Math.min(maxLtCap, passiveCapCfg) : maxLtCap;
     run.bag_lt = Math.min(passiveCap, Number(run.bag_lt || 0) + ltGain);
     eventSummary = `${em('dungeon_trap', em('su_warning'))} **${trap.label}:** ${trap.desc} • \`+${ltGain}\` LT`;
+  }
+
+  // Ver 2.0: Tầng 8–12 (trước Boss) có tỷ lệ rơi Mảnh Chân Thần Binh Tinh
+  if (run.floor >= 8 && run.floor < totalFloors) {
+    const manhChance = chosen.type === 'miniboss' ? 0.32 : 0.16;
+    if (rng() < manhChance) {
+      items.push('chan_than_binh_manh');
+      eventSummary = `${eventSummary} • Rơi ${em('chan_than_binh_manh', em('chaos_essence_shard'))} **Mảnh Chân Thần Binh Tinh**`;
+    }
   }
 
   run.floor += 1;

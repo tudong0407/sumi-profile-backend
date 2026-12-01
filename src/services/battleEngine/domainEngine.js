@@ -19,6 +19,37 @@ import {
   isCombatantImmortal,
 } from './haxEngine.js';
 
+export const DOMAIN_MODIFIER_KEYS = Object.freeze({
+  buffs: Object.freeze([
+    'defPiercePct',
+    'shieldPiercePct',
+    'haxProcBonusPct',
+    'haxDamageBonusPct',
+    'dodgeBonusPct',
+    'lifestealPct',
+    'shieldStrengthBonusPct',
+    'controlResistPct',
+    'trueDmgResistPct',
+    'critResistPct',
+    'reflectResistPct',
+    'cleansePerTurn',
+    'dotResistPct',
+    'dodgeIgnorePct',
+    'defToAtkPct',
+  ]),
+  debuffs: Object.freeze([
+    'defReductionPct',
+    'accuracyDownPct',
+    'healReductionPct',
+    'dotMaxHpPct',
+    'critTakenBonusPct',
+    'shieldDecayPct',
+    'haxFailPct',
+    'maxHpCutPct',
+    'enemyShieldCapReductionPct',
+  ]),
+});
+
 function getEquipDomainBonuses(combatantOrEquip) {
   let extraEnergy = 0;
   let buffBonusPct = 0;

@@ -27,7 +27,7 @@ import {
   withCanvasRenderSlot,
   FONT_FAMILY,
 } from './drawUtils.js';
-import { V17_PET_EVOLUTIONS, FUYUMI_SUPREME_EVOLUTION } from '../data/catalog.js';
+import { ALL_PET_EVOLUTIONS, FUYUMI_SUPREME_EVOLUTION } from '../data/catalog.js';
 
 const LOGICAL_W = 1000;
 const LOGICAL_H = 500;
@@ -1053,7 +1053,7 @@ export async function renderWikiPetCard(petData, options = {}) {
 
   // Bộ 4 Chỉ Số (ATK / DEF / SPD / HP) kèm thanh đo trực quan
   const evoMeta = petData.evo_data
-    || (petData.pet_type === 'cuu_vi_hong_ho' ? FUYUMI_SUPREME_EVOLUTION : V17_PET_EVOLUTIONS?.[petData.pet_type])
+    || (petData.pet_type === 'cuu_vi_hong_ho' ? FUYUMI_SUPREME_EVOLUTION : ALL_PET_EVOLUTIONS?.[petData.pet_type])
     || null;
   const cardUlt = (petIsEvolved || petData.show_ultimate) && evoMeta?.ultimate ? evoMeta.ultimate : null;
 

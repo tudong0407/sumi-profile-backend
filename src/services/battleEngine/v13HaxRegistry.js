@@ -1,8 +1,11 @@
 /**
  * src/services/battleEngine/v13HaxRegistry.js
- * Bảng khai báo chuẩn hóa toàn bộ hiệu ứng HAX cho Linh Thú & Pháp Bảo (v1.3 + v1.7).
+ * Bảng khai báo chuẩn hóa toàn bộ hiệu ứng HAX cho Linh Thú & Pháp Bảo (v1.3 + v1.7 + v2.0).
  */
 import { V17_PET_HAX, V17_EQUIP_HAX } from '../../data/v17ExpansionCatalog.js';
+import { V20_PET_HAX, V20_EQUIP_HAX, V20_EVOLVED_WEAPON_HAX } from '../../data/v20ExpansionCatalog.js';
+
+export { V20_EVOLVED_WEAPON_HAX };
 
 // [Phase3-DoT-Convert] 7 sources tagged for Phase 3 conversion to dotResistPct + Anti-DoT Shield (keeping only cuu_vi_hong_ho & quang_minh_thanh_thu immune):
 export const PHASE3_DOT_IMMUNE_CONVERT_IDS = Object.freeze([
@@ -76,6 +79,7 @@ export const V13_PET_HAX = {
   cuu_thien_loi_de_ho: { firstStrike: true, startSpdStealPct: 0.28, ccProc: { chance: 0.26, kind: 'stun', skill: 'Lôi Đế Thần Tốc' } },
   hoang_thien_ban_co_lan: { startShieldPct: 0.72, shieldExplodePct: 0.20, label: 'Bàn Cổ Trấn Thiên' },
   ...V17_PET_HAX,
+  ...V20_PET_HAX,
 };
 
 export const V13_EQUIP_HAX = {
@@ -185,22 +189,35 @@ export const V13_EQUIP_HAX = {
   soul_unique_9: { turnHealPct: 0.14, turnCleanse: 1, dotImmune: true }, // [Phase3-DoT-Convert]
   soul_unique_10: { startShieldPct: 0.72 },
   ...V17_EQUIP_HAX,
+  ...V20_EQUIP_HAX,
 };
 
+export function getEquipV13HaxEntry(piece) {
+  const id = piece?.item_id || '';
+  if (!id) return null;
+  const isEvo = Boolean(piece?.is_evolved || piece?.isEvolved);
+  if (isEvo && V20_EVOLVED_WEAPON_HAX[id]) {
+    return V20_EVOLVED_WEAPON_HAX[id];
+  }
+  return V13_EQUIP_HAX[id] || null;
+}
+
 /**
- * Thu thập tất cả entry HAX v1.3 đang hoạt động trên một Combatant (Pet + Weapon + Gem + Soul).
+ * Thu thập tất cả entry HAX v1.3/v1.7/v2.0 đang hoạt động trên một Combatant (Pet + Weapon + Gem + Soul).
  */
 export function getCombatantV13HaxList(combatant) {
   if (!combatant) return [];
   const pt = combatant.petType || '';
   const eq = combatant.equipment;
   const wId = eq?.weapon?.item_id || '';
+  const wEvo = Boolean(eq?.weapon?.is_evolved || eq?.weapon?.isEvolved);
   const gId = eq?.gem?.item_id || '';
   const sId = eq?.soul?.item_id || '';
   if (
     combatant._v13CacheList
     && combatant._v13Pet === pt
     && combatant._v13W === wId
+    && combatant._v13WEvo === wEvo
     && combatant._v13G === gId
     && combatant._v13S === sId
   ) {
@@ -211,7 +228,7 @@ export function getCombatantV13HaxList(combatant) {
   if (petEff) list.push({ id: pt, source: combatant.petName || pt, ...petEff });
 
   if (wId) {
-    const e = V13_EQUIP_HAX[wId];
+    const e = getEquipV13HaxEntry(eq.weapon);
     if (e) list.push({ id: wId, source: eq.weapon.item_name || wId, ...e });
   }
   if (gId) {
@@ -224,6 +241,7 @@ export function getCombatantV13HaxList(combatant) {
   }
   combatant._v13Pet = pt;
   combatant._v13W = wId;
+  combatant._v13WEvo = wEvo;
   combatant._v13G = gId;
   combatant._v13S = sId;
   combatant._v13CacheList = list;

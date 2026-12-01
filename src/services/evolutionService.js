@@ -20,7 +20,11 @@ import {
   DIVINE_SENSE_BY_ID,
   DIVINE_REALM_BY_ID,
   MYTHIC_UNIQUE_ITEM_IDS,
-  V17_PET_EVOLUTIONS,
+  ALL_PET_EVOLUTIONS,
+  V20_WEAPON_EVOLUTIONS,
+  ALL_V20_HON_NGUYEN_BY_PET,
+  FUYUMI_SUPREME_EVOLUTION,
+  upgradeHonNguyenUltimateDef,
   FUYUMI_USER_ID,
 } from '../data/catalog.js';
 import {
@@ -59,6 +63,16 @@ export const EVOLUTION_MIN_STAR = 8;
 export const EVOLUTION_CRYSTAL_COST = 2;
 export const CRAFT_EVO_CRYSTAL_SHARDS = 3;
 export const CRAFT_EVO_CRYSTAL_LT = 2500;
+export const WEAPON_EVO_MIN_GRADE = 'B';
+export const WEAPON_EVO_STONE_COST = 2;
+export const WEAPON_EVO_LT_COST = 6000;
+export const CRAFT_BINH_TINH_SHARDS = 15;
+export const CRAFT_BINH_TINH_LT = 3000;
+export const HON_NGUYEN_DAO_TINH_COST = 1;
+export const HON_NGUYEN_EVO_CRYSTAL_COST = 5;
+export const HON_NGUYEN_LT_COST = 15000;
+export const HON_NGUYEN_DEFAULT_CHANCE = 0.70;
+const GRADE_RANK = { D: 0, C: 1, B: 2, A: 3, S: 4 };
 
 export const EVOLUTION_LT_TIERS = [
   { tier: 1, lt: 1000, chance: 0.60, label: '1.000 LT (60%)' },
@@ -94,6 +108,7 @@ export function __resetEvolutionTestStore(seedUsers = null) {
       memEvoStore.users.set(id, {
         user_id: id,
         username: data.username || `TuSi_${id}`,
+        level: Number(data.level || 1),
         linh_thach: Number(data.linh_thach ?? data.coins ?? 0),
       });
       memEvoStore.pets.set(id, Array.isArray(data.pets) ? data.pets.map((p) => ({ ...p })) : []);
@@ -163,7 +178,7 @@ function isNormalMythicPet(p) {
   const meta = PET_BY_TYPE[p?.pet_type];
   if (!meta) return false;
   const isFuyumi = p.pet_type === 'cuu_vi_hong_ho' || Boolean(meta.is_exclusive_fuyumi);
-  const isUnique = Boolean(p.is_unique || meta.is_unique || p.is_evolved || V17_PET_EVOLUTIONS[p.pet_type]);
+  const isUnique = Boolean(p.is_unique || meta.is_unique || p.is_evolved || ALL_PET_EVOLUTIONS[p.pet_type]);
   return meta.rarity_key === 'mythic' && !isUnique && !isFuyumi;
 }
 
@@ -216,7 +231,7 @@ async function loadEvolutionContext(cleanId, options = {}) {
       supabase.from('user_pets').select('*').eq('user_id', cleanId).order('power_score', { ascending: false }),
       supabase.from('user_pet_items').select('*').eq('user_id', cleanId),
       supabase.from('user_domains').select('*').eq('user_id', cleanId),
-      supabase.from('user_inventory').select('item_id, quantity').eq('user_id', cleanId).in('item_id', ['evo_crystal', 'chaos_essence_shard']),
+      supabase.from('user_inventory').select('item_id, quantity').eq('user_id', cleanId).in('item_id', ['evo_crystal', 'chaos_essence_shard', 'hon_nguyen_dao_tinh', 'chan_than_binh_tinh', 'chan_than_binh_manh']),
       getUserBusyExplorationAssets(cleanId).catch(() => null),
     ]);
     const inv = Object.fromEntries((invRows || []).map((r) => [r.item_id, Number(r.quantity || 0)]));
@@ -270,7 +285,7 @@ export async function getEvolutionHub(userId, options = {}) {
   const crystals = Number(inv.evo_crystal || 0);
   const shards = Number(inv.chaos_essence_shard || 0);
 
-  const uniquePets = pets.filter((p) => Boolean(V17_PET_EVOLUTIONS[p.pet_type]));
+  const uniquePets = pets.filter((p) => Boolean(ALL_PET_EVOLUTIONS[p.pet_type]));
   const totalOwnedPetRows = pets.filter((p) => Number(p.quantity || 1) >= 1).length;
   const sacrificePetPool = pets.filter((p) => (
     isNormalMythicPet(p)
@@ -305,16 +320,18 @@ export async function getEvolutionHub(userId, options = {}) {
 
   const evoLines = uniquePets.length > 0
     ? uniquePets.map((p) => {
-      const evo = V17_PET_EVOLUTIONS[p.pet_type];
+      const evo = ALL_PET_EVOLUTIONS[p.pet_type];
       const eligible = !p.is_evolved && Number(p.level || 1) >= minLevel && Number(p.star || 1) >= minStar && p.status === 'ready';
-      const statusBadge = p.is_evolved
-        ? `${tierEmoji('evolved_supreme')} **ĐÃ CHÂN THẦN** *(Ult: ${evo.ultimate.name})*`
-        : eligible
-          ? `${uiEm('ui_check')} Sẵn sàng tiến hóa`
-          : `*(Cần Lv.${minLevel} & ${minStar}★ — hiện Lv.${p.level || 1} • ${p.star || 1}★)*`;
-      return `• ${petEmoji(p.pet_type, '', Boolean(p.is_evolved))} \`${p.pet_type}\` **${p.pet_name}**: ${statusBadge}`;
+      const statusBadge = p.is_hon_nguyen
+        ? `${em('su_tier_honnguyen')} **TỐI THƯỢNG HỒN NGUYÊN**`
+        : p.is_evolved
+          ? `${tierEmoji('evolved_supreme')} **ĐÃ CHÂN THẦN** *(Ult: ${evo.ultimate.name})*`
+          : eligible
+            ? `${uiEm('ui_check')} Sẵn sàng tiến hóa`
+            : `*(Cần Lv.${minLevel} & ${minStar}★ — hiện Lv.${p.level || 1} • ${p.star || 1}★)*`;
+      return `• ${petEmoji(p.pet_type, '', Boolean(p.is_evolved), Boolean(p.is_hon_nguyen))} \`${p.pet_type}\` **${p.pet_name}**: ${statusBadge}`;
     })
-    : ['• Bạn chưa sở hữu Linh Thú Độc Nhất nào trong 40 chủng loại có thể Tiến Hóa.'];
+    : ['• Bạn chưa sở hữu Linh Thú Độc Nhất nào trong 90 chủng loại có thể Tiến Hóa.'];
 
   const totalSacrificeCount = sacrificePetPool.length + sacrificeItemPool.length + sacrificeDomainPool.length;
   const readySummary = totalSacrificeCount > 0
@@ -384,13 +401,13 @@ export async function evolveUniquePet(userId, options = {}) {
       }, { defaultTitle: errTitle });
     }
 
-    const evoDef = V17_PET_EVOLUTIONS[target.pet_type];
+    const evoDef = ALL_PET_EVOLUTIONS[target.pet_type];
     if (!evoDef) {
       return withEvolutionBotGhostContract({
         success: false,
         status: 200,
         error: 'PET_NOT_EVOLVABLE',
-        message: `${petEmoji(target.pet_type)} **${target.pet_name}** không nằm trong 40 Linh Thú Độc Nhất có thể Tiến Hóa Chân Thần!`,
+        message: `${petEmoji(target.pet_type)} **${target.pet_name}** không nằm trong 90 Linh Thú Độc Nhất có thể Tiến Hóa Chân Thần!`,
       }, { defaultTitle: errTitle });
     }
 
@@ -973,5 +990,571 @@ export async function craftEvoCrystal(userId, options = {}) {
       message: successMsg,
       color: '#10b981',
     });
+  });
+}
+
+async function consumeInventoryQty(cleanId, inv, itemId, amount, nowIso) {
+  const nextQty = Math.max(0, Number(inv[itemId] || 0) - amount);
+  if (supabase) {
+    await supabase
+      .from('user_inventory')
+      .update({ quantity: nextQty, updated_at: nowIso })
+      .eq('user_id', cleanId)
+      .eq('item_id', itemId);
+  } else {
+    inv[itemId] = nextQty;
+  }
+  return nextQty;
+}
+
+async function addInventoryQty(cleanId, inv, itemId, amount, nowIso) {
+  const nextQty = Number(inv[itemId] || 0) + amount;
+  if (supabase) {
+    const { data: ex } = await supabase
+      .from('user_inventory')
+      .select('quantity')
+      .eq('user_id', cleanId)
+      .eq('item_id', itemId)
+      .maybeSingle();
+    if (ex) {
+      await supabase
+        .from('user_inventory')
+        .update({ quantity: Number(ex.quantity || 0) + amount, updated_at: nowIso })
+        .eq('user_id', cleanId)
+        .eq('item_id', itemId);
+    } else {
+      await supabase.from('user_inventory').insert({
+        user_id: cleanId,
+        item_id: itemId,
+        item_category: 'consumable',
+        quantity: amount,
+        updated_at: nowIso,
+      });
+    }
+  } else {
+    inv[itemId] = nextQty;
+  }
+  return nextQty;
+}
+
+function findSpareMythicWeaponSacrifice(items, busyAssets, { excludeRowId = null, excludeItemId = null, requestedId = null } = {}) {
+  const candidates = (items || []).filter((it) => {
+    const meta = EQUIPMENT_BY_ID[it.item_id];
+    if (!meta || meta.item_type !== 'weapon') return false;
+    if (meta.rarity_key !== 'mythic') return false;
+    if (it.is_unique || meta.is_unique || meta.is_exclusive_fuyumi || MYTHIC_UNIQUE_ITEM_IDS.has(it.item_id)) return false;
+    const qty = Math.max(1, Number(it.quantity || 1));
+    const sameRow = excludeRowId !== null && String(it.id ?? it.item_id) === String(excludeRowId);
+    if (sameRow && qty <= 1) return false;
+    if (excludeItemId && it.item_id === excludeItemId && !it.id && qty <= 1) return false;
+    const isEquipped = Boolean(it.equipped_to_pet || it.slot);
+    if (isEquipped && qty <= 1) return false;
+    if (busyAssets?.isExploring && busyAssets.busyItemIds?.has(it.item_id) && qty <= 1) return false;
+    return true;
+  });
+
+  if (requestedId) {
+    const needle = String(requestedId).trim().toLowerCase();
+    return candidates.find((it) => (
+      String(it.id ?? '').toLowerCase() === needle
+      || String(it.item_id || '').toLowerCase() === needle
+    )) || null;
+  }
+  return candidates[0] || null;
+}
+
+async function consumeOneItemRow(cleanId, targetRow, nowIso) {
+  const prevQty = Math.max(1, Number(targetRow.quantity || 1));
+  if (supabase) {
+    if (prevQty > 1) {
+      await supabase.from('user_pet_items').update({ quantity: prevQty - 1 }).eq('id', targetRow.id);
+    } else {
+      await supabase.from('user_pet_items').delete().eq('id', targetRow.id);
+      await supabase
+        .from('user_loadouts')
+        .update({ weapon_id: null, updated_at: nowIso })
+        .eq('user_id', cleanId)
+        .eq('weapon_id', targetRow.item_id);
+    }
+  } else if (prevQty > 1) {
+    targetRow.quantity = prevQty - 1;
+  } else {
+    const list = memEvoStore.items.get(cleanId) || [];
+    memEvoStore.items.set(
+      cleanId,
+      list.filter((it) => String(it.id ?? it.item_id) !== String(targetRow.id ?? targetRow.item_id)),
+    );
+    for (const lo of memEvoStore.loadouts.get(cleanId) || []) {
+      if (lo.weapon_id === targetRow.item_id) lo.weapon_id = null;
+    }
+  }
+}
+
+export async function craftChanThanBinhTinh(userId, options = {}) {
+  const cleanId = sanitizeUserId(userId);
+  const errTitle = `${uiEm('ui_warn')} KHÔNG THỂ CHẾ TẠO CHÂN THẦN BINH TINH`;
+  if (!cleanId) {
+    return withEvolutionBotGhostContract({
+      success: false,
+      status: 400,
+      error: 'INVALID_USER_ID',
+      message: 'ID người dùng không hợp lệ.',
+    }, { defaultTitle: errTitle });
+  }
+
+  const now = options.now instanceof Date ? options.now : new Date();
+  const nowIso = now.toISOString();
+
+  return withEvoLock(cleanId, async () => {
+    const { user, items, inv, busyAssets } = await loadEvolutionContext(cleanId, options);
+    const manhQty = Number(inv.chan_than_binh_manh || 0);
+    if (manhQty < CRAFT_BINH_TINH_SHARDS) {
+      return withEvolutionBotGhostContract({
+        success: false,
+        status: 200,
+        error: 'MISSING_BINH_MANH',
+        message: `Cần **${CRAFT_BINH_TINH_SHARDS} ${em('chan_than_binh_manh')} Mảnh Chân Thần Binh Tinh** *(Hiện có: \`${manhQty}/${CRAFT_BINH_TINH_SHARDS}\`)*!`,
+      }, { defaultTitle: errTitle });
+    }
+
+    const reqSacrifice = options.sacrificeItemId ?? options.targetAsset ?? null;
+    const sacrifice = findSpareMythicWeaponSacrifice(items, busyAssets, { requestedId: reqSacrifice });
+    if (!sacrifice) {
+      return withEvolutionBotGhostContract({
+        success: false,
+        status: 200,
+        error: 'MISSING_SACRIFICE_WEAPON',
+        message: 'Cần **1 Pháp Bảo Vũ Khí Thần Thoại thường (chưa trang bị)** làm phôi hiến tế để rèn Chân Thần Binh Tinh!',
+      }, { defaultTitle: errTitle });
+    }
+
+    const bal = Number(user?.linh_thach || 0);
+    if (bal < CRAFT_BINH_TINH_LT) {
+      return withEvolutionBotGhostContract({
+        success: false,
+        status: 200,
+        error: 'INSUFFICIENT_FUNDS',
+        message: `Cần **${CRAFT_BINH_TINH_LT.toLocaleString('vi-VN')}** ${em('su_linhthach')} **LT** *(Hiện có: \`${bal.toLocaleString('vi-VN')} LT\`)*!`,
+      }, { defaultTitle: errTitle });
+    }
+
+    const nextBal = bal - CRAFT_BINH_TINH_LT;
+    const nextManh = await consumeInventoryQty(cleanId, inv, 'chan_than_binh_manh', CRAFT_BINH_TINH_SHARDS, nowIso);
+    const nextBinhTinh = await addInventoryQty(cleanId, inv, 'chan_than_binh_tinh', 1, nowIso);
+    await consumeOneItemRow(cleanId, sacrifice, nowIso);
+    if (supabase) {
+      await supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', cleanId);
+      invalidateInventoryCache(cleanId);
+    } else {
+      user.linh_thach = nextBal;
+    }
+
+    const sacMeta = EQUIPMENT_BY_ID[sacrifice.item_id] || {};
+    const msg = [
+      `Đã rèn thành công **1 ${em('chan_than_binh_tinh')} Chân Thần Binh Tinh**!`,
+      `• **Tiêu hao:** \`${CRAFT_BINH_TINH_SHARDS}\` Mảnh Chân Thần Binh Tinh + ${itemEmoji(sacrifice.item_id)} **${sacMeta.item_name || sacrifice.item_id}** + \`${CRAFT_BINH_TINH_LT.toLocaleString('vi-VN')} LT\``,
+      `• **Hiện có:** ${em('chan_than_binh_tinh')} \`${nextBinhTinh}\` • ${em('chan_than_binh_manh')} \`${nextManh}\` • **${nextBal.toLocaleString('vi-VN')} LT**`,
+    ].join('\n');
+
+    return withEvolutionBotGhostContract({
+      success: true,
+      status: 200,
+      crafted: 1,
+      chan_than_binh_tinh: nextBinhTinh,
+      chan_than_binh_manh: nextManh,
+      linh_thach: nextBal,
+      consumed_weapon: { item_id: sacrifice.item_id, item_name: sacMeta.item_name || sacrifice.item_id },
+      title: `${em('chan_than_binh_tinh')} CHẾ TẠO CHÂN THẦN BINH TINH THÀNH CÔNG!`,
+      description: msg,
+      message: msg,
+      color: '#10b981',
+    });
+  });
+}
+
+export async function evolveWeapon(userId, itemIdOrOpts, maybeOpts = {}) {
+  const isObjArg = itemIdOrOpts && typeof itemIdOrOpts === 'object';
+  const options = isObjArg ? itemIdOrOpts : { ...(maybeOpts || {}), itemId: itemIdOrOpts };
+  const cleanId = sanitizeUserId(userId);
+  const errTitle = `${uiEm('ui_warn')} KHÔNG THỂ TIẾN HÓA PHÁP BẢO`;
+  if (!cleanId) {
+    return withEvolutionBotGhostContract({
+      success: false,
+      status: 400,
+      error: 'INVALID_USER_ID',
+      message: 'ID người dùng không hợp lệ.',
+    }, { defaultTitle: errTitle });
+  }
+
+  const now = options.now instanceof Date ? options.now : new Date();
+  const nowIso = now.toISOString();
+
+  return withEvoLock(cleanId, async () => {
+    const { user, items, inv, busyAssets } = await loadEvolutionContext(cleanId, options);
+    const reqNeedle = String(options.itemId ?? options.item_id ?? '').trim().toLowerCase();
+    const target = (items || []).find((it) => (
+      (reqNeedle && (String(it.id ?? '').toLowerCase() === reqNeedle || String(it.item_id || '').toLowerCase() === reqNeedle))
+      || (!reqNeedle && V20_WEAPON_EVOLUTIONS[it.item_id] && !it.is_evolved)
+    ));
+    if (!target) {
+      return withEvolutionBotGhostContract({
+        success: false,
+        status: 200,
+        error: 'WEAPON_NOT_FOUND',
+        message: 'Không tìm thấy Pháp Bảo Độc Nhất cần tiến hóa trong kho của bạn.',
+      }, { defaultTitle: errTitle });
+    }
+
+    const catMeta = EQUIPMENT_BY_ID[target.item_id];
+    const evoDef = V20_WEAPON_EVOLUTIONS[target.item_id];
+    if (!catMeta || !catMeta.is_unique || !evoDef) {
+      return withEvolutionBotGhostContract({
+        success: false,
+        status: 200,
+        error: 'WEAPON_NOT_EVOLVABLE',
+        message: `${itemEmoji(target.item_id)} **${catMeta?.item_name || target.item_id}** không nằm trong 30 Vũ Khí Độc Nhất có thể Tiến Hóa Chân Thần!`,
+      }, { defaultTitle: errTitle });
+    }
+
+    if (target.is_evolved) {
+      return withEvolutionBotGhostContract({
+        success: false,
+        status: 200,
+        error: 'ALREADY_EVOLVED',
+        message: `${tierEmoji('evolved_supreme')} **${evoDef.evolved_name}** đã ở cảnh giới **Chân Thần** rồi!`,
+      }, { defaultTitle: errTitle });
+    }
+
+    const qty = Math.max(1, Number(target.quantity || 1));
+    if (busyAssets?.isExploring && busyAssets.busyItemIds?.has(target.item_id) && qty <= 1) {
+      return withEvolutionBotGhostContract({
+        success: false,
+        status: 200,
+        error: 'WEAPON_BUSY_EXPLORING',
+        message: `Pháp Bảo **${catMeta.item_name}** đang đi Khám Phá, hãy thu hồi trước khi tiến hóa!`,
+      }, { defaultTitle: errTitle });
+    }
+
+    const grade = String(target.enchant_grade || 'D').trim().toUpperCase();
+    if ((GRADE_RANK[grade] ?? 0) < (GRADE_RANK[WEAPON_EVO_MIN_GRADE] ?? 2)) {
+      return withEvolutionBotGhostContract({
+        success: false,
+        status: 200,
+        error: 'GRADE_TOO_LOW',
+        message: `Cần Khắc Ấn tối thiểu bậc **${WEAPON_EVO_MIN_GRADE}** trở lên để tiến hóa Vũ Khí Chân Thần *(Hiện tại: bậc **${grade}**)*!`,
+      }, { defaultTitle: errTitle });
+    }
+
+    const binhTinhQty = Number(inv.chan_than_binh_tinh || 0);
+    if (binhTinhQty < WEAPON_EVO_STONE_COST) {
+      return withEvolutionBotGhostContract({
+        success: false,
+        status: 200,
+        error: 'MISSING_CHAN_THAN_BINH_TINH',
+        message: `Cần **${WEAPON_EVO_STONE_COST} ${em('chan_than_binh_tinh')} Chân Thần Binh Tinh** để tiến hóa Vũ Khí *(Hiện có: \`${binhTinhQty}\`)*!`,
+      }, { defaultTitle: errTitle });
+    }
+
+    const sacrifice = findSpareMythicWeaponSacrifice(items, busyAssets, {
+      excludeRowId: target.id ?? target.item_id,
+      excludeItemId: target.item_id,
+      requestedId: options.sacrificeItemId,
+    });
+    if (!sacrifice) {
+      return withEvolutionBotGhostContract({
+        success: false,
+        status: 200,
+        error: 'MISSING_SACRIFICE_WEAPON',
+        message: 'Cần **1 Pháp Bảo Vũ Khí Thần Thoại thường (chưa trang bị)** làm phôi dung hợp!',
+      }, { defaultTitle: errTitle });
+    }
+
+    const ltCost = Number(options.ltCost ?? WEAPON_EVO_LT_COST);
+    const bal = Number(user?.linh_thach || 0);
+    if (bal < ltCost) {
+      return withEvolutionBotGhostContract({
+        success: false,
+        status: 200,
+        error: 'INSUFFICIENT_FUNDS',
+        message: `Cần **${ltCost.toLocaleString('vi-VN')}** ${em('su_linhthach')} **LT** để tiến hóa Vũ Khí *(Hiện có: \`${bal.toLocaleString('vi-VN')} LT\`)*!`,
+      }, { defaultTitle: errTitle });
+    }
+
+    const nextBal = bal - ltCost;
+    const nextBinhTinh = await consumeInventoryQty(cleanId, inv, 'chan_than_binh_tinh', WEAPON_EVO_STONE_COST, nowIso);
+    await consumeOneItemRow(cleanId, sacrifice, nowIso);
+
+    if (supabase) {
+      await Promise.all([
+        supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', cleanId),
+        supabase.from('user_pet_items').update({ is_evolved: true, evolved_at: nowIso }).eq('id', target.id),
+      ]);
+      invalidateInventoryCache(cleanId);
+      invalidateUniqueItemCard(target.item_id);
+    } else {
+      user.linh_thach = nextBal;
+      target.is_evolved = true;
+      target.evolved_at = nowIso;
+    }
+
+    const evolvedStats = {
+      bonus_atk: Math.round(Number(catMeta.bonus_atk || 0) * Number(evoDef.stat_mult?.atk || 1)),
+      bonus_def: Math.round(Number(catMeta.bonus_def || 0) * Number(evoDef.stat_mult?.def || 1)),
+      bonus_spd: Math.round(Number(catMeta.bonus_spd || 0) * Number(evoDef.stat_mult?.spd || 1)),
+    };
+    const evolvedImageUrl = `${PUBLIC_BASE_URL}/api/wiki/item/${encodeURIComponent(target.item_id)}.webp?form=evo`;
+    const msg = [
+      `${itemEmoji(target.item_id, '', true)} **${evoDef.evolved_name}** chính thức thăng hoa lên **Pháp Bảo Chân Thần**!`,
+      `• **Giữ nguyên:** Khắc Ấn bậc \`${grade}\` • **Chỉ số mới:** ATK **${evolvedStats.bonus_atk.toLocaleString('vi-VN')}** • DEF **${evolvedStats.bonus_def.toLocaleString('vi-VN')}** • SPD **${evolvedStats.bonus_spd.toLocaleString('vi-VN')}**`,
+      `• **HAX Chân Thần:** **${evoDef.hax_skill}** — *${evoDef.hax_description}*`,
+    ].join('\n');
+
+    return withEvolutionBotGhostContract({
+      success: true,
+      status: 200,
+      evolved: true,
+      item_id: target.item_id,
+      evolved_name: evoDef.evolved_name,
+      enchant_grade: grade,
+      new_stats: evolvedStats,
+      hax_skill: evoDef.hax_skill,
+      hax_description: evoDef.hax_description,
+      lt_spent: ltCost,
+      linh_thach: nextBal,
+      chan_than_binh_tinh_remaining: nextBinhTinh,
+      evolved_image_url: evolvedImageUrl,
+      title: `${tierEmoji('evolved_supreme')} TIẾN HÓA VŨ KHÍ CHÂN THẦN THÀNH CÔNG!!`,
+      description: msg,
+      message: msg,
+      color: '#fb7185',
+    }, { evolvedImageUrl });
+  });
+}
+
+export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
+  const isObjArg = petIdOrOpts && typeof petIdOrOpts === 'object';
+  const options = isObjArg ? petIdOrOpts : { ...(maybeOpts || {}), petId: petIdOrOpts };
+  const cleanId = sanitizeUserId(userId);
+  const errTitle = `${uiEm('ui_warn')} KHÔNG THỂ ĐỘT PHÁ HỒN NGUYÊN`;
+  if (!cleanId) {
+    return withEvolutionBotGhostContract({
+      success: false,
+      status: 400,
+      error: 'INVALID_USER_ID',
+      message: 'ID người dùng không hợp lệ.',
+    }, { defaultTitle: errTitle });
+  }
+
+  const rng = typeof options.rng === 'function' ? options.rng : Math.random;
+  const now = options.now instanceof Date ? options.now : new Date();
+  const nowIso = now.toISOString();
+
+  return withEvoLock(cleanId, async () => {
+    const { user, pets, inv } = await loadEvolutionContext(cleanId, options);
+    const reqPetId = options.petId ? String(options.petId).trim() : null;
+    const reqPetType = options.petType ? String(options.petType).trim().toLowerCase() : null;
+    const target = (pets || []).find((p) => (
+      (reqPetId && (String(p.pet_id) === reqPetId || p.pet_type.toLowerCase() === reqPetId.toLowerCase()))
+      || (reqPetType && p.pet_type.toLowerCase() === reqPetType)
+    )) || (!reqPetId && !reqPetType ? (pets.find((p) => p.is_active) || pets[0]) : null);
+
+    if (!target) {
+      return withEvolutionBotGhostContract({
+        success: false,
+        status: 200,
+        error: 'PET_NOT_FOUND',
+        message: 'Không tìm thấy Thú Nhân cần đột phá Hồn Nguyên trong kho của bạn.',
+      }, { defaultTitle: errTitle });
+    }
+
+    const hnEntry = ALL_V20_HON_NGUYEN_BY_PET[target.pet_type];
+    if (!hnEntry) {
+      return withEvolutionBotGhostContract({
+        success: false,
+        status: 200,
+        error: 'NOT_ELIGIBLE_HON_NGUYEN',
+        message: `${petEmoji(target.pet_type)} **${target.pet_name}** chưa mở cảnh giới **Tối Thượng Hồn Nguyên** *(chỉ 31 Thú Nhân)*!`,
+      }, { defaultTitle: errTitle });
+    }
+
+    if (target.is_hon_nguyen) {
+      return withEvolutionBotGhostContract({
+        success: false,
+        status: 200,
+        error: 'ALREADY_HON_NGUYEN',
+        message: `${em('su_tier_honnguyen')} **${target.pet_name}** đã đạt cảnh giới **Tối Thượng Hồn Nguyên** rồi!`,
+      }, { defaultTitle: errTitle });
+    }
+
+    if (!target.is_evolved) {
+      return withEvolutionBotGhostContract({
+        success: false,
+        status: 200,
+        error: 'NOT_CHAN_THAN',
+        message: `Cần tiến hóa **${target.pet_name}** lên **Tối Thượng Chân Thần** trước khi đột phá **Hồn Nguyên**!`,
+      }, { defaultTitle: errTitle });
+    }
+
+    if (target.status === 'exploring' || target.status === 'injured') {
+      return withEvolutionBotGhostContract({
+        success: false,
+        status: 200,
+        error: 'PET_UNAVAILABLE',
+        message: `Thú Nhân **${target.pet_name}** đang ở trạng thái \`${target.status}\`, không thể đột phá lúc này!`,
+      }, { defaultTitle: errTitle });
+    }
+
+    const minLevel = Number(hnEntry.min_level ?? (target.pet_type === 'cuu_vi_hong_ho' ? 99 : 100));
+    const minStar = Number(hnEntry.min_star ?? 10);
+    const minBondTier = Number(hnEntry.min_bond_tier ?? 9);
+    const lvl = Number(target.level || 1);
+    const star = Number(target.star || 1);
+    const bondTier = Math.max(
+      Number(target.affection_tier || 0),
+      computeBondTierState(target.pet_type, Number(target.affection_points || 0), true).tier,
+    );
+
+    if (lvl < minLevel || star < minStar || bondTier < minBondTier) {
+      return withEvolutionBotGhostContract({
+        success: false,
+        status: 200,
+        error: 'REQUIREMENTS_NOT_MET',
+        message: `Cần **Lv.${minLevel} • ${minStar}★ • Thiện Cảm Bậc ${minBondTier}+** để đột phá Hồn Nguyên *(Hiện tại: **Lv.${lvl} • ${star}★ • Bậc ${bondTier}**)*!`,
+      }, { defaultTitle: errTitle });
+    }
+
+    const daoTinhQty = Number(inv.hon_nguyen_dao_tinh || 0);
+    if (daoTinhQty < HON_NGUYEN_DAO_TINH_COST) {
+      return withEvolutionBotGhostContract({
+        success: false,
+        status: 200,
+        error: 'MISSING_HON_NGUYEN_DAO_TINH',
+        message: `Cần **${HON_NGUYEN_DAO_TINH_COST} ${em('hon_nguyen_dao_tinh')} Hồn Nguyên Đạo Tinh** *(Hiện có: \`${daoTinhQty}\`)*!`,
+      }, { defaultTitle: errTitle });
+    }
+
+    const evoCrystalQty = Number(inv.evo_crystal || 0);
+    if (evoCrystalQty < HON_NGUYEN_EVO_CRYSTAL_COST) {
+      return withEvolutionBotGhostContract({
+        success: false,
+        status: 200,
+        error: 'MISSING_EVO_CRYSTAL',
+        message: `Cần **${HON_NGUYEN_EVO_CRYSTAL_COST} ${em('evo_crystal')} Hồng Mông Tiến Hóa Tinh** *(Hiện có: \`${evoCrystalQty}\`)*!`,
+      }, { defaultTitle: errTitle });
+    }
+
+    const ltCost = Number(options.ltCost ?? HON_NGUYEN_LT_COST);
+    const bal = Number(user?.linh_thach || 0);
+    if (bal < ltCost) {
+      return withEvolutionBotGhostContract({
+        success: false,
+        status: 200,
+        error: 'INSUFFICIENT_FUNDS',
+        message: `Cần **${ltCost.toLocaleString('vi-VN')}** ${em('su_linhthach')} **LT** để đột phá Hồn Nguyên *(Hiện có: \`${bal.toLocaleString('vi-VN')} LT\`)*!`,
+      }, { defaultTitle: errTitle });
+    }
+
+    const nextBal = bal - ltCost;
+    const chance = Number(options.chance ?? HON_NGUYEN_DEFAULT_CHANCE);
+    const succeeded = options.forceSuccess === true ? true : options.forceFail === true ? false : rng() < chance;
+
+    if (!succeeded) {
+      // THẤT BẠI: CHỈ trừ Linh Thạch; GIỮ NGUYÊN Hồn Nguyên Đạo Tinh & Hồng Mông Tiến Hóa Tinh!
+      if (supabase) {
+        await supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', cleanId);
+      } else {
+        user.linh_thach = nextBal;
+      }
+
+      const failMsg = `Lôi kiếp Hồn Nguyên chưa ngưng tụ (${Math.round(chance * 100)}%)!\n• Đã tiêu hao **-${ltCost.toLocaleString('vi-VN')} LT** *(còn **${nextBal.toLocaleString('vi-VN')} LT**)*\n• **GIỮ NGUYÊN 100% nguyên liệu:** ${em('hon_nguyen_dao_tinh')} \`${daoTinhQty}\` Đạo Tinh & ${em('evo_crystal')} \`${evoCrystalQty}\` Hồng Mông!`;
+      return withEvolutionBotGhostContract({
+        success: true,
+        status: 200,
+        evolved: false,
+        is_hon_nguyen: false,
+        pet_type: target.pet_type,
+        lt_spent: ltCost,
+        linh_thach: nextBal,
+        hon_nguyen_dao_tinh_remaining: daoTinhQty,
+        evo_crystal_remaining: evoCrystalQty,
+        title: `${uiEm('ui_warn')} ĐỘT PHÁ HỒN NGUYÊN TẠM THẤT BẠI!`,
+        description: failMsg,
+        message: failMsg,
+        color: '#f59e0b',
+      });
+    }
+
+    const baseMeta = PET_BY_TYPE[target.pet_type] || {
+      pet_type: target.pet_type,
+      base_atk: target.atk || 650,
+      base_def: target.def || 650,
+      base_spd: target.spd || 650,
+    };
+    const scaled = computeScaledPetBaseStats(baseMeta, lvl, star, true, true);
+    const baseEvo = target.pet_type === 'cuu_vi_hong_ho' ? FUYUMI_SUPREME_EVOLUTION : ALL_PET_EVOLUTIONS[target.pet_type];
+    const upgradedUlt = baseEvo?.ultimate ? upgradeHonNguyenUltimateDef(baseEvo.ultimate) : null;
+
+    const nextDaoTinh = await consumeInventoryQty(cleanId, inv, 'hon_nguyen_dao_tinh', HON_NGUYEN_DAO_TINH_COST, nowIso);
+    const nextEvoCrystal = await consumeInventoryQty(cleanId, inv, 'evo_crystal', HON_NGUYEN_EVO_CRYSTAL_COST, nowIso);
+
+    if (supabase) {
+      await Promise.all([
+        supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', cleanId),
+        supabase.from('user_pets').update({
+          is_hon_nguyen: true,
+          hon_nguyen_at: nowIso,
+          hon_nguyen_tier: 1,
+          pet_rarity: 'Tối Thượng Hồn Nguyên',
+          pet_name: hnEntry.hon_nguyen_name,
+          atk: scaled.atk,
+          def: scaled.def,
+          spd: scaled.spd,
+          power_score: scaled.power_score,
+        }).eq('pet_id', target.pet_id),
+      ]);
+      invalidateInventoryCache(cleanId);
+      invalidateUniquePetCard(target.pet_type);
+      invalidateUniqueItemCard(target.pet_type);
+    } else {
+      user.linh_thach = nextBal;
+      target.is_hon_nguyen = true;
+      target.hon_nguyen_at = nowIso;
+      target.hon_nguyen_tier = 1;
+      target.pet_rarity = 'Tối Thượng Hồn Nguyên';
+      target.pet_name = hnEntry.hon_nguyen_name;
+      target.atk = scaled.atk;
+      target.def = scaled.def;
+      target.spd = scaled.spd;
+      target.power_score = scaled.power_score;
+    }
+
+    const evolvedImageUrl = `${PUBLIC_BASE_URL}/api/wiki/pet/${encodeURIComponent(target.pet_type)}.webp?form=hn`;
+    const msg = [
+      `${petEmoji(target.pet_type, '', true, true)} **${hnEntry.hon_nguyen_name}** chính thức chứng đạo **TỐI THƯỢNG HỒN NGUYÊN**!`,
+      `• **Chỉ số mới:** ATK **${scaled.atk.toLocaleString('vi-VN')}** • DEF **${scaled.def.toLocaleString('vi-VN')}** • SPD **${scaled.spd.toLocaleString('vi-VN')}** • +28% Trần MaxHP`,
+      upgradedUlt ? `• **Ultimate Hồn Nguyên:** **${upgradedUlt.name}** — *${upgradedUlt.desc}*` : '',
+    ].filter(Boolean).join('\n');
+
+    return withEvolutionBotGhostContract({
+      success: true,
+      status: 200,
+      evolved: true,
+      is_hon_nguyen: true,
+      hon_nguyen_tier: 1,
+      pet_type: target.pet_type,
+      pet_rarity: 'Tối Thượng Hồn Nguyên',
+      hon_nguyen_name: hnEntry.hon_nguyen_name,
+      new_stats: scaled,
+      ultimate: upgradedUlt,
+      lt_spent: ltCost,
+      linh_thach: nextBal,
+      hon_nguyen_dao_tinh_remaining: nextDaoTinh,
+      evo_crystal_remaining: nextEvoCrystal,
+      evolved_image_url: evolvedImageUrl,
+      title: `${em('su_tier_honnguyen')} ĐỘT PHÁ TỐI THƯỢNG HỒN NGUYÊN THÀNH CÔNG!!`,
+      description: msg,
+      message: msg,
+      color: '#ec4899',
+    }, { evolvedImageUrl });
   });
 }

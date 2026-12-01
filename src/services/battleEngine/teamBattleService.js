@@ -46,8 +46,9 @@ import {
   DOMAIN_BY_ID,
   DIVINE_SENSE_BY_ID,
   DIVINE_REALM_BY_ID,
-  V17_PET_EVOLUTIONS,
+  ALL_PET_EVOLUTIONS,
   FUYUMI_SUPREME_EVOLUTION,
+  upgradeHonNguyenUltimateDef,
 } from '../../data/catalog.js';
 import { renderTeamBattleCard } from '../../canvas/teamBattleRenderer.js';
 import { withCanvasRenderSlot } from './battleService.js';
@@ -82,10 +83,13 @@ function normalizeUnitPetAndPower(u) {
   const isEvolved = Boolean(u.isEvolved || p.is_evolved);
   const isHonNguyen = Boolean(u.isHonNguyen || p.is_hon_nguyen || p.isHonNguyen);
   const isFuyumiFox = petType === 'cuu_vi_hong_ho';
-  const ultimateDef = u.ultimateDef
+  const rawUltDef = u.ultimateDef
     || u.state?.ultimate?.ultDef
-    || (isFuyumiFox ? FUYUMI_SUPREME_EVOLUTION.ultimate : (isEvolved ? V17_PET_EVOLUTIONS[petType]?.ultimate : null))
+    || (isFuyumiFox ? FUYUMI_SUPREME_EVOLUTION.ultimate : (isEvolved ? ALL_PET_EVOLUTIONS[petType]?.ultimate : null))
     || null;
+  const ultimateDef = !u.ultimateDef && !u.state?.ultimate?.ultDef && isHonNguyen && rawUltDef
+    ? upgradeHonNguyenUltimateDef(rawUltDef)
+    : rawUltDef;
   const normalizedPet = {
     ...p,
     pet_type: petType,
@@ -1223,9 +1227,12 @@ function buildTeamStructuredUnits(units = [], leaderDomObj = null) {
       fatiguePct: Number(u.fatiguePenaltyPct || 0),
       petHax: catPet?.hax_skill ? { name: catPet.hax_skill, desc: catPet.hax_description || '' } : null,
       ultimate: (() => {
-        const uDef = u.ultimateDef
+        const rawUDef = u.ultimateDef
           || (p.pet_type === 'cuu_vi_hong_ho' ? FUYUMI_SUPREME_EVOLUTION.ultimate : null)
-          || (p.is_evolved ? V17_PET_EVOLUTIONS[p.pet_type]?.ultimate : null);
+          || (p.is_evolved ? ALL_PET_EVOLUTIONS[p.pet_type]?.ultimate : null);
+        const uDef = !u.ultimateDef && (p.is_hon_nguyen || u.isHonNguyen) && rawUDef
+          ? upgradeHonNguyenUltimateDef(rawUDef)
+          : rawUDef;
         return uDef && (p.is_evolved || p.pet_type === 'cuu_vi_hong_ho' || u.state?.ultimate?.enabled)
           ? {
               name: uDef.name,

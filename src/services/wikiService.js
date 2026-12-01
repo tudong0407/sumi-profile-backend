@@ -14,7 +14,7 @@ import {
   DOMAIN_CATALOG,
   DIVINE_SENSE_CATALOG,
   DIVINE_REALM_CATALOG,
-  V17_PET_EVOLUTIONS,
+  ALL_PET_EVOLUTIONS,
   RARITY_TIERS,
   resolveEntityDisplayRarityKey,
   PUBLIC_BASE_URL,
@@ -1436,7 +1436,7 @@ export async function getWikiPetDetail(petType, options = {}) {
 
   const pet = PET_BY_TYPE[cleanType];
   const currentOwner = pet.is_unique ? await resolveMythicPetOwner(pet.pet_type) : null;
-  const evoData = V17_PET_EVOLUTIONS[pet.pet_type] || null;
+  const evoData = ALL_PET_EVOLUTIONS[pet.pet_type] || null;
   const canToggleForm = Boolean(evoData);
   const isEvoForm = canToggleForm && String(options.form || '').toLowerCase() === 'evo';
   const activeForm = isEvoForm ? 'evo' : 'base';

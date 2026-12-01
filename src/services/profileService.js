@@ -3,8 +3,11 @@ import {
   FUYUMI_USER_ID,
   PET_BY_TYPE,
   EQUIPMENT_BY_ID,
-  V17_PET_EVOLUTIONS,
+  ALL_PET_EVOLUTIONS,
   FUYUMI_SUPREME_EVOLUTION,
+  V20_WEAPON_EVOLUTIONS,
+  ALL_V20_HON_NGUYEN_BY_PET,
+  upgradeHonNguyenUltimateDef,
   resolveEntityDisplayRarityKey,
   normalizeRarityKey,
   STARTER_PET,
@@ -599,6 +602,7 @@ export async function getProfileData(userId, overrides = {}) {
         { data: user, error: userErr },
         { data: pet },
         { data: equippedItems, error: equipErr },
+        { data: evolvedWeaponRows },
         { data: roles },
         { data: equippedDomains },
         { data: activeExp },
@@ -606,6 +610,7 @@ export async function getProfileData(userId, overrides = {}) {
         supabase.from('users').select('*').eq('user_id', cleanId).single(),
         supabase.from('user_pets').select('*').eq('user_id', cleanId).eq('is_active', true).limit(1).maybeSingle(),
         supabase.from('v_user_equipped_items').select('*').eq('user_id', cleanId),
+        supabase.from('user_pet_items').select('item_id, is_evolved, evolved_at').eq('user_id', cleanId).eq('is_evolved', true),
         supabase.from('user_roles').select('*').eq('user_id', cleanId).eq('is_equipped', true).order('equipped_slot', { ascending: true }),
         supabase.from('user_domains').select('*').eq('user_id', cleanId).eq('is_equipped', true),
         supabase.from('explorer_expeditions').select('pet_id, pet_type, locked_equip_ids, locked_domain_ids').eq('user_id', cleanId).eq('status', 'active').limit(1).maybeSingle(),
@@ -613,6 +618,7 @@ export async function getProfileData(userId, overrides = {}) {
 
       const busyEquipIds = new Set((Array.isArray(activeExp?.locked_equip_ids) ? activeExp.locked_equip_ids : []).map(String));
       const busyDomainIds = new Set((Array.isArray(activeExp?.locked_domain_ids) ? activeExp.locked_domain_ids : []).map(String));
+      const evolvedItemById = new Map((evolvedWeaponRows || []).map((r) => [r.item_id, r]));
 
       if (!userErr && user) {
         // Lấy Clan nếu có
@@ -654,18 +660,28 @@ export async function getProfileData(userId, overrides = {}) {
             if (['weapon', 'gem', 'soul'].includes(slotKey)) {
               const itemGrade = normalizeEnchantGrade(item.enchant_grade || 'D');
               const itemMult = getEnchantMultiplier(itemGrade);
-              const effAtk = Math.round((Number(item.bonus_atk) || 0) * itemMult);
-              const effDef = Math.round((Number(item.bonus_def) || 0) * itemMult);
-              const effSpd = Math.round((Number(item.bonus_spd) || 0) * itemMult);
+              const evolvedRow = evolvedItemById.get(item.item_id) || null;
+              const isWeaponEvolved = Boolean(item.is_evolved || item.isEvolved || evolvedRow?.is_evolved);
+              const wEvo = isWeaponEvolved ? (V20_WEAPON_EVOLUTIONS[item.item_id] || null) : null;
+              const wAtkMult = wEvo ? Number(wEvo.stat_mult?.atk || 1) : 1;
+              const wDefMult = wEvo ? Number(wEvo.stat_mult?.def || 1) : 1;
+              const wSpdMult = wEvo ? Number(wEvo.stat_mult?.spd || 1) : 1;
+              const effAtk = Math.round((Number(item.bonus_atk) || 0) * wAtkMult * itemMult);
+              const effDef = Math.round((Number(item.bonus_def) || 0) * wDefMult * itemMult);
+              const effSpd = Math.round((Number(item.bonus_spd) || 0) * wSpdMult * itemMult);
               const effHp = Math.round((Number(item.bonus_hp) || 0) * itemMult);
               equipment[slotKey] = {
                 item_id: item.item_id,
-                item_name: item.item_name,
+                item_name: wEvo ? wEvo.evolved_name : item.item_name,
                 item_type: item.item_type,
                 slot: slotKey,
-                rarity: item.rarity,
+                rarity: wEvo ? 'Tối Thượng Chân Thần' : item.rarity,
                 rarity_key: EQUIPMENT_BY_ID[item.item_id]?.rarity_key || normalizeRarityKey(item.rarity),
+                display_rarity_key: wEvo ? 'evolved_supreme' : undefined,
                 element: item.element,
+                is_evolved: isWeaponEvolved,
+                evolved_at: item.evolved_at || evolvedRow?.evolved_at || null,
+                evo_stats_applied: Boolean(wEvo),
                 enchant_grade: itemGrade,
                 enchant_bonus_pct: getEnchantBonusPct(itemGrade),
                 enchant_pity: Number(item.enchant_pity) || 0,
@@ -676,8 +692,8 @@ export async function getProfileData(userId, overrides = {}) {
                 bonus_spd: effSpd,
                 bonus_hp: effHp,
                 bonus_crit: Number(item.bonus_crit) || 0,
-                hax_skill: item.hax_skill || null,
-                hax_description: item.hax_description || null,
+                hax_skill: wEvo?.hax_skill || item.hax_skill || null,
+                hax_description: wEvo?.hax_description || item.hax_description || null,
                 icon: item.icon || (slotKey === 'weapon' ? `${em('su_crossed_swords')}` : slotKey === 'gem' ? `${em('su_linhthach')}` : `${em('cuu_vi_hong_ho')}`),
               };
               bonusAtk += effAtk;
@@ -737,9 +753,13 @@ export async function getProfileData(userId, overrides = {}) {
           const petIsHonNguyen = Boolean(pet.is_hon_nguyen || pet.isHonNguyen);
           const evoMeta = pet.pet_type === 'cuu_vi_hong_ho'
             ? FUYUMI_SUPREME_EVOLUTION
-            : (petIsEvolved ? (V17_PET_EVOLUTIONS[pet.pet_type] || null) : null);
+            : (petIsEvolved ? (ALL_PET_EVOLUTIONS[pet.pet_type] || null) : null);
+          const hnMeta = petIsHonNguyen ? (ALL_V20_HON_NGUYEN_BY_PET[pet.pet_type] || null) : null;
+          const ultDef = evoMeta?.ultimate
+            ? (petIsHonNguyen ? upgradeHonNguyenUltimateDef(evoMeta.ultimate) : evoMeta.ultimate)
+            : null;
           petData = {
-            name: pet.pet_name,
+            name: petIsHonNguyen && hnMeta ? hnMeta.hon_nguyen_name : pet.pet_name,
             type: pet.pet_type,
             pet_type: pet.pet_type,
             is_evolved: petIsEvolved,
@@ -747,12 +767,14 @@ export async function getProfileData(userId, overrides = {}) {
             is_hon_nguyen: petIsHonNguyen,
             hon_nguyen_at: pet.hon_nguyen_at || null,
             hon_nguyen_tier: Number(pet.hon_nguyen_tier || 0),
-            pet_image_file: pet.pet_type === 'cuu_vi_hong_ho'
-              ? (petIsEvolved && evoMeta?.evo_image_file
-                ? evoMeta.evo_image_file
-                : (catalogPet?.image_file || 'pets/cuu_vi_hong_ho_transparent.png'))
-              : (evoMeta?.evo_image_file || catalogPet?.image_file || null),
-            ultimate: evoMeta?.ultimate || null,
+            pet_image_file: petIsHonNguyen && hnMeta?.hn_image_file
+              ? hnMeta.hn_image_file
+              : (pet.pet_type === 'cuu_vi_hong_ho'
+                ? (petIsEvolved && evoMeta?.evo_image_file
+                  ? evoMeta.evo_image_file
+                  : (catalogPet?.image_file || 'pets/cuu_vi_hong_ho_transparent.png'))
+                : (evoMeta?.evo_image_file || catalogPet?.image_file || null)),
+            ultimate: ultDef,
             display_rarity_key: resolveEntityDisplayRarityKey(catalogPet || pet, petIsEvolved),
             rarity: formatRarityLabel(pet.pet_rarity || catalogPet?.rarity || 'Phàm Phẩm'),
             element: pet.element || catalogPet?.element || 'Thổ',
