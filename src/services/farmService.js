@@ -17,14 +17,31 @@ import { claimNextAlchemyDmNotification, runAlchemyAutoProtect } from './alchemy
 import { invalidateInventoryCache } from './inventoryService.js';
 import { computeBondBuffsForTier } from '../data/v18PetBondCatalog.js';
 import { getActivePetBondBuffs, applyAllSourceLtBonus, rollPetCompanionReward } from './petBondService.js';
+import { PET_BY_TYPE } from '../data/catalog.js';
+import { getRuntimeConfig } from './runtimeConfigService.js';
+
+function resolveRuntimeAutoFarmChancePct(tier = 0, petType = null, isEvolved = false) {
+  const baseBuffs = computeBondBuffsForTier(tier, petType, isEvolved);
+  const t = Math.max(0, Math.min(10, Math.floor(Number(tier) || 0)));
+  if (t < 5) return 0;
+  const meta = PET_BY_TYPE[String(petType || '')] || {};
+  const evolved = Boolean(isEvolved);
+  const isFuyumi = petType === 'cuu_vi_hong_ho' || Boolean(meta.is_exclusive_fuyumi);
+  const effectiveTier = t >= 10 && (evolved || isFuyumi) ? 10 : Math.min(9, t);
+  const tiersMap = getRuntimeConfig('farm_bond').bondAutoFarmTiers;
+  const rawProb = tiersMap?.[effectiveTier] ?? tiersMap?.[String(effectiveTier)];
+  if (rawProb !== undefined && rawProb !== null) {
+    return Number((Number(rawProb) * 100).toFixed(2));
+  }
+  return Number(baseBuffs.autoFarmChancePct || 0);
+}
 
 export function getPetCareCycleKey(row) {
   return `care:${row?.last_cared_at || row?.planted_at || ''}`;
 }
 
 export function evaluatePetFarmAutoHarvestCycle({ tier = 0, isEvolved = false, petType = null, rolledAlready = false, rng = Math.random } = {}) {
-  const buffs = computeBondBuffsForTier(tier, petType, isEvolved);
-  const chancePct = Number(buffs.autoFarmChancePct || 0);
+  const chancePct = resolveRuntimeAutoFarmChancePct(tier, petType, isEvolved);
   if (rolledAlready || chancePct <= 0) {
     return { rolled: !rolledAlready, success: false, chancePct };
   }
@@ -45,8 +62,7 @@ export function planPetFarmAutoCycle({
   if (hasActiveAutoCard) {
     return { active: false, reason: 'AUTO_CARD_ACTIVE', dueUnrolled: [], readyUnrolled: [], careChancePct: 0, careSuccess: false, harvestChancePct: 0, harvestSuccess: false };
   }
-  const buffs = computeBondBuffsForTier(tier, petType, isEvolved);
-  const chancePct = Number(buffs.autoFarmChancePct || 0);
+  const chancePct = resolveRuntimeAutoFarmChancePct(tier, petType, isEvolved);
   if (chancePct <= 0) {
     return { active: false, reason: 'TIER_TOO_LOW', dueUnrolled: [], readyUnrolled: [], careChancePct: 0, careSuccess: false, harvestChancePct: 0, harvestSuccess: false };
   }
@@ -138,7 +154,8 @@ function computePlotTimings(row, seed, now) {
   const plantedMs = new Date(row.planted_at || now).getTime();
   const lastCaredMs = new Date(row.last_cared_at || row.planted_at || now).getTime();
   const careCount = Math.max(0, Number(row.care_count || 0));
-  const matureMs = Math.max(plantedMs, plantedMs + seed.growth_hours * 3600000 - careCount * FARM_CARE_SPEEDUP_MS);
+  const careSpeedupMs = Number(getRuntimeConfig('farm_bond').careSpeedupMin ?? 30) * 60000;
+  const matureMs = Math.max(plantedMs, plantedMs + seed.growth_hours * 3600000 - careCount * careSpeedupMs);
   const wiltDeadlineMs = lastCaredMs + seed.wilt_hours * 3600000;
   const careDueMs = lastCaredMs + seed.care_interval_hours * 3600000;
   return { plantedMs, lastCaredMs, careCount, matureMs, wiltDeadlineMs, careDueMs };
@@ -220,7 +237,8 @@ export function computePlotSnapshot(row, now) {
 }
 
 async function loadAndSyncPlots(cleanId, unlockedCount, now) {
-  const cap = Math.max(DEFAULT_FARM_SLOTS, Math.min(MAX_FARM_SLOTS, Number(unlockedCount) || DEFAULT_FARM_SLOTS));
+  const maxSlots = Number(getRuntimeConfig('farm_bond').maxSlots ?? MAX_FARM_SLOTS);
+  const cap = Math.max(DEFAULT_FARM_SLOTS, Math.min(maxSlots, Number(unlockedCount) || DEFAULT_FARM_SLOTS));
   const { data: existing } = await supabase
     .from('user_farm_plots')
     .select('*')
@@ -234,7 +252,7 @@ async function loadAndSyncPlots(cleanId, unlockedCount, now) {
       missing.push({
         user_id: cleanId,
         slot_index: i,
-        plot_type: SLOT_TYPES_BY_INDEX[i] || 'linh_dien',
+        plot_type: SLOT_TYPES_BY_INDEX[i] || (i % 2 === 1 ? 'linh_dien' : 'linh_cac'),
         status: 'empty',
         care_count: 0,
       });
@@ -335,6 +353,7 @@ export async function getFarmStatus(userId, options = {}) {
   const linhDienSeeds = FARM_SEEDS.filter((s) => s.plot_type !== 'linh_cac').map(formatSeedLine);
   const linhCacSeeds = FARM_SEEDS.filter((s) => s.plot_type === 'linh_cac').map(formatSeedLine);
 
+  const maxSlots = Number(getRuntimeConfig('farm_bond').maxSlots ?? MAX_FARM_SLOTS);
   return {
     success: true,
     user_id: cleanId,
@@ -342,7 +361,7 @@ export async function getFarmStatus(userId, options = {}) {
     linh_thach: bal,
     farm_essence: essence,
     slots_unlocked: cap,
-    max_slots: MAX_FARM_SLOTS,
+    max_slots: maxSlots,
     linh_dien_slots: linhDienPlots.length,
     linh_cac_slots: linhCacPlots.length,
     ready_count: readyCount,
@@ -363,7 +382,7 @@ export async function getFarmStatus(userId, options = {}) {
     title: `${essenceIcon} LINH ĐIỀN & LINH THÚ CÁC — ${user.username}`,
     description: [
       `• **Số Dư:** **${bal.toLocaleString('vi-VN')}** ${ltIcon} • **Linh Quả Tiên Giới:** **${essence.toLocaleString('vi-VN')}** ${essenceIcon}`,
-      `• **Linh Điền:** \`${linhDienPlots.length}/4\` • **Linh Các:** \`${linhCacPlots.length}/4\` *(Tổng \`${cap}/${MAX_FARM_SLOTS}\` ô • Tự động DM nhắc tưới & cảnh báo héo 1h/30p/15p)*`,
+      `• **Linh Điền:** \`${linhDienPlots.length}/4\` • **Linh Các:** \`${linhCacPlots.length}/4\` *(Tổng \`${cap}/${maxSlots}\` ô • Tự động DM nhắc tưới & cảnh báo héo 1h/30p/15p)*`,
       `• **Buff /farm:** ${activeBuffLine}`,
       `• **Vật Phẩm Hiện Có:** ${farmBagLine}`,
       '',
@@ -446,7 +465,8 @@ export async function plantFarmPlot(userId, rawSeedId, options = {}) {
     const nextBal = bal - totalCost;
     const nowIso = now.toISOString();
     const growthMedActive = Boolean(user.farm_growth_med_active);
-    const medShiftMs = growthMedActive ? Math.round(seed.growth_hours * 3600000 * FARM_GROWTH_MED_REDUCTION_RATE) : 0;
+    const growthMedReduceRate = Number(getRuntimeConfig('farm_bond').growthMedReducePct ?? FARM_GROWTH_MED_REDUCTION_RATE);
+    const medShiftMs = growthMedActive ? Math.round(seed.growth_hours * 3600000 * growthMedReduceRate) : 0;
     const effectivePlantedIso = new Date(now.getTime() - medShiftMs).toISOString();
     const userPatch = {
       linh_thach: nextBal,
@@ -471,7 +491,7 @@ export async function plantFarmPlot(userId, rawSeedId, options = {}) {
       trackQuestActivity(cleanId, { farmDelta: targets.length, now }),
     ]);
 
-    const medNote = growthMedActive ? ` *(Đã tiêu hao ${em('farm_growth_med')} Thuốc Kích Thích -25% thời gian chín!)*` : '';
+    const medNote = growthMedActive ? ` *(Đã tiêu hao ${em('farm_growth_med')} Thuốc Kích Thích -${Math.round(growthMedReduceRate * 100)}% thời gian chín!)*` : '';
     const slotText = targets.length === 1 ? `**Ô #${targets[0].slot_index}**` : `**${targets.length} ô** (${targets.map((t) => `#${t.slot_index}`).join(', ')})`;
     return {
       success: true,
@@ -481,7 +501,7 @@ export async function plantFarmPlot(userId, rawSeedId, options = {}) {
       seed_name: seed.name,
       cost_lt: totalCost,
       linh_thach: nextBal,
-      message: `${seed.icon} Đã đặt **${seed.name}** vào ${slotText} (${seed.plot_label})!${medNote}\n• Thời gian trưởng thành: **${growthMedActive ? (seed.growth_hours * (1 - FARM_GROWTH_MED_REDUCTION_RATE)).toFixed(1) : seed.growth_hours} giờ** • Tổng chi: **-${totalCost.toLocaleString('vi-VN')}** ${em('su_linhthach')}\n• Số dư còn lại: **${nextBal.toLocaleString('vi-VN')}** ${em('su_linhthach')}`,
+      message: `${seed.icon} Đã đặt **${seed.name}** vào ${slotText} (${seed.plot_label})!${medNote}\n• Thời gian trưởng thành: **${growthMedActive ? (seed.growth_hours * (1 - growthMedReduceRate)).toFixed(1) : seed.growth_hours} giờ** • Tổng chi: **-${totalCost.toLocaleString('vi-VN')}** ${em('su_linhthach')}\n• Số dư còn lại: **${nextBal.toLocaleString('vi-VN')}** ${em('su_linhthach')}`,
     };
   });
 }
@@ -491,13 +511,14 @@ async function waterDuePlotsAndAdvance(duePlots, now, nowIso) {
     return { wateredSlots: [], ripenedNowCount: 0 };
   }
   const nowMs = now.getTime();
+  const careSpeedupMs = Number(getRuntimeConfig('farm_bond').careSpeedupMin ?? 30) * 60000;
   let ripenedNowCount = 0;
   await Promise.all(duePlots.map((p) => {
     const nextCareCount = (Number(p.care_count) || 0) + 1;
     const plantedMs = new Date(p.planted_at || nowIso).getTime();
     const growthHours = Number(p.seed?.growth_hours || 0);
     const nextMatureMs = growthHours > 0
-      ? Math.max(plantedMs, plantedMs + growthHours * 3600000 - nextCareCount * FARM_CARE_SPEEDUP_MS)
+      ? Math.max(plantedMs, plantedMs + growthHours * 3600000 - nextCareCount * careSpeedupMs)
       : Infinity;
     const ripenedNow = nowMs >= nextMatureMs;
     if (ripenedNow) ripenedNowCount += 1;
@@ -524,8 +545,9 @@ async function harvestReadyPlotsAndReset({ userId, userRow, readyPlots, now, now
 
   const starchActive = Boolean(userRow?.farm_yield_starch_active);
   if (starchActive) {
-    gainLt = Math.round(gainLt * (1 + FARM_YIELD_STARCH_BONUS_RATE));
-    gainEssence = Math.round(gainEssence * (1 + FARM_YIELD_STARCH_BONUS_RATE));
+    const yieldBonusRate = Number(getRuntimeConfig('farm_bond').yieldStarchBonusPct ?? FARM_YIELD_STARCH_BONUS_RATE);
+    gainLt = Math.round(gainLt * (1 + yieldBonusRate));
+    gainEssence = Math.round(gainEssence * (1 + yieldBonusRate));
   }
   gainLt = (await applyAllSourceLtBonus(userId, gainLt)).finalLt;
 
@@ -704,15 +726,16 @@ export async function getExchangeCatalog(userId) {
     `• ${it.icon} **${it.name}** (\`${it.exchange_id}\`) — Giá: **${it.cost_essence}** ${essIcon} *(${it.description})*`,
   );
 
+  const maxSlots = Number(getRuntimeConfig('farm_bond').maxSlots ?? MAX_FARM_SLOTS);
   return {
     success: true,
     farm_essence: essence,
     slots_unlocked: slots,
-    max_slots: MAX_FARM_SLOTS,
+    max_slots: maxSlots,
     items: EXCHANGE_ITEMS,
     title: `${essIcon} CỬA HÀNG QUY ĐỔI LINH QUẢ TIÊN GIỚI (/exchange)`,
     description: [
-      `• **Linh Quả Đang Có:** **${essence.toLocaleString('vi-VN')}** ${essIcon} • **Ô Canh Tác:** \`${slots}/${MAX_FARM_SLOTS}\``,
+      `• **Linh Quả Đang Có:** **${essence.toLocaleString('vi-VN')}** ${essIcon} • **Ô Canh Tác:** \`${slots}/${maxSlots}\``,
       '',
       ...lines,
     ].join('\n'),
@@ -758,13 +781,14 @@ export async function buyExchangeItem(userId, rawExchangeId, rawQty = 1, options
     const nextEssence = curEssence - totalCost;
 
     if (item.reward_kind === 'farm_slot') {
+      const maxSlots = Number(getRuntimeConfig('farm_bond').maxSlots ?? MAX_FARM_SLOTS);
       const curSlots = Number(user.farm_slots_unlocked || DEFAULT_FARM_SLOTS);
-      if (curSlots + qty > MAX_FARM_SLOTS) {
+      if (curSlots + qty > maxSlots) {
         return {
           success: false,
           status: 400,
           error: 'MAX_FARM_SLOTS',
-          message: `Bạn đang mở **${curSlots}/${MAX_FARM_SLOTS}** ô canh tác (tối đa ${MAX_FARM_SLOTS} ô)!`,
+          message: `Bạn đang mở **${curSlots}/${maxSlots}** ô canh tác (tối đa ${maxSlots} ô)!`,
         };
       }
       const nextSlots = curSlots + qty;
@@ -781,7 +805,7 @@ export async function buyExchangeItem(userId, rawExchangeId, rawQty = 1, options
         quantity: qty,
         farm_essence: nextEssence,
         slots_unlocked: nextSlots,
-        message: `${item.icon} Đã mở khóa thêm **${qty} Ô Canh Tác** (Tổng: \`${nextSlots}/${MAX_FARM_SLOTS}\` ô) • Linh Quả còn lại: **${nextEssence.toLocaleString('vi-VN')}**!`,
+        message: `${item.icon} Đã mở khóa thêm **${qty} Ô Canh Tác** (Tổng: \`${nextSlots}/${maxSlots}\` ô) • Linh Quả còn lại: **${nextEssence.toLocaleString('vi-VN')}**!`,
       };
     }
 
@@ -1008,7 +1032,8 @@ export function evaluateFarmAutoProtect(row, protectQty, now = new Date()) {
   if (nowMs >= matureMs) return { shouldProtect: false };
   const remWiltMs = wiltDeadlineMs - nowMs;
   if (remWiltMs > FARM_PROTECT_TRIGGER_WINDOW_MS) return { shouldProtect: false };
-  const newLastCaredIso = new Date(new Date(row.last_cared_at || row.planted_at || now).getTime() + FARM_PROTECT_EXTENSION_MS).toISOString();
+  const protectExtHours = Number(getRuntimeConfig('farm_bond').protectExtHours ?? 2);
+  const newLastCaredIso = new Date(new Date(row.last_cared_at || row.planted_at || now).getTime() + protectExtHours * 3600000).toISOString();
   return {
     shouldProtect: true,
     seed,
@@ -1049,7 +1074,8 @@ export async function activateFarmAutoCard(userId, options = {}) {
     const baseMs = user?.farm_auto_until && new Date(user.farm_auto_until).getTime() > now.getTime()
       ? new Date(user.farm_auto_until).getTime()
       : now.getTime();
-    const nextUntil = new Date(baseMs + FARM_AUTO_CARD_DURATION_MS).toISOString();
+    const autoCardHours = Number(getRuntimeConfig('farm_bond').autoCardHours ?? 24);
+    const nextUntil = new Date(baseMs + autoCardHours * 3600000).toISOString();
     await supabase.from('users').update({ farm_auto_until: nextUntil, updated_at: now.toISOString() }).eq('user_id', cleanId);
     const remHours = Math.round((new Date(nextUntil).getTime() - now.getTime()) / 3600000);
     return {
@@ -1088,14 +1114,17 @@ export async function useFarmGrowthMed(userId, options = {}) {
         .eq('item_id', 'farm_growth_med');
     }
 
+    const fbCfg = getRuntimeConfig('farm_bond');
+    const growthMedReduceRate = Number(fbCfg.growthMedReducePct ?? FARM_GROWTH_MED_REDUCTION_RATE);
+    const careSpeedupMs = Number(fbCfg.careSpeedupMin ?? 30) * 60000;
     const { plots } = await loadAndSyncPlots(cleanId, user?.farm_slots_unlocked, now);
     const growing = plots.filter((p) => p.computed_status === 'growing' && p.seed);
     if (growing.length > 0) {
       await Promise.all(growing.map((p) => {
-        const shiftMs = Math.round(p.seed.growth_hours * 3600000 * FARM_GROWTH_MED_REDUCTION_RATE);
+        const shiftMs = Math.round(p.seed.growth_hours * 3600000 * growthMedReduceRate);
         const newPlantedMs = new Date(p.planted_at || nowIso).getTime() - shiftMs;
         const { careCount } = computePlotTimings(p, p.seed, now);
-        const nextMatureMs = newPlantedMs + p.seed.growth_hours * 3600000 - careCount * FARM_CARE_SPEEDUP_MS;
+        const nextMatureMs = newPlantedMs + p.seed.growth_hours * 3600000 - careCount * careSpeedupMs;
         return supabase.from('user_farm_plots').update({
           planted_at: new Date(newPlantedMs).toISOString(),
           status: now.getTime() >= nextMatureMs ? 'ready' : 'growing',

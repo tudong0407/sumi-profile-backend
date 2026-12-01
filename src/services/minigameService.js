@@ -9,10 +9,15 @@ import { supabase } from '../config/supabase.js';
 import { em, minigameEmoji, uiEm } from '../config/emojiHelper.js';
 import { ensureUserInitialized } from './profileService.js';
 import { trackQuestActivity } from './questService.js';
+import { getRuntimeConfig } from './runtimeConfigService.js';
 
 export const MINIGAME_MIN_BET = 10;
 export const MINIGAME_MAX_BET = 10000;
 export const MINIGAME_COOLDOWN_MS = 5000;
+
+export function getMinigameConfig() {
+  return getRuntimeConfig('minigames');
+}
 
 const CRASH_LADDER = [1.00, 1.35, 1.75, 2.00, 2.60, 3.50, 5.00];
 // Survival probability from start through each step index 1..6 (Step 3 = 2.00x)
@@ -70,20 +75,24 @@ async function withMinigameLock(userId, fn) {
 }
 
 function validateBetAndCooldown(userId, rawBet, userBalance, options = {}) {
+  const cfg = getRuntimeConfig('minigames');
+  const minBet = Number(cfg.minBet ?? MINIGAME_MIN_BET);
+  const maxBet = Number(cfg.maxBet ?? MINIGAME_MAX_BET);
+  const cooldownMs = Number(cfg.cooldownMs ?? MINIGAME_COOLDOWN_MS);
   const bet = Math.floor(Number(rawBet) || 0);
-  if (!Number.isFinite(bet) || bet < MINIGAME_MIN_BET || bet > MINIGAME_MAX_BET) {
+  if (!Number.isFinite(bet) || bet < minBet || bet > maxBet) {
     return {
       ok: false,
       status: 400,
       error: 'INVALID_BET_AMOUNT',
-      message: `Số tiền cược phải nằm trong khoảng **${MINIGAME_MIN_BET.toLocaleString('vi-VN')} – ${MINIGAME_MAX_BET.toLocaleString('vi-VN')}** ${em('su_linhthach')} Linh Thạch!`,
+      message: `Số tiền cược phải nằm trong khoảng **${minBet.toLocaleString('vi-VN')} – ${maxBet.toLocaleString('vi-VN')}** ${em('su_linhthach')} Linh Thạch!`,
     };
   }
   if (!options.bypassCooldown) {
     const prevMs = lastPlayMap.get(userId) || 0;
     const elapsed = Date.now() - prevMs;
-    if (elapsed < MINIGAME_COOLDOWN_MS) {
-      const waitSec = Math.ceil((MINIGAME_COOLDOWN_MS - elapsed) / 1000);
+    if (elapsed < cooldownMs) {
+      const waitSec = Math.ceil((cooldownMs - elapsed) / 1000);
       return {
         ok: false,
         status: 429,
@@ -153,9 +162,12 @@ export async function playCoinflip(userId, rawBet, rawChoice = 'heads', options 
     const playerChoice = (choiceNorm === 'tails' || choiceNorm === 'up' || choiceNorm === 'úp' || choiceNorm === 'lien') ? 'tails' : 'heads';
     const oppositeSide = playerChoice === 'heads' ? 'tails' : 'heads';
 
-    const win = rng() < 0.45;
+    const cfg = getRuntimeConfig('minigames');
+    const winRate = Number(cfg.coinflipWinRate ?? 0.45);
+    const payoutMult = Number(cfg.coinflipPayoutMult ?? 2.0);
+    const win = rng() < winRate;
     const outcome = win ? playerChoice : oppositeSide;
-    const payout = win ? check.bet * 2 : 0;
+    const payout = win ? Math.round(check.bet * payoutMult) : 0;
     const netDelta = payout - check.bet;
     const nextBal = Math.max(0, check.bal + netDelta);
 
@@ -190,13 +202,13 @@ export async function playCoinflip(userId, rawBet, rawChoice = 'heads', options 
       },
       result_embed: {
         title: win
-          ? `${minigameEmoji(outcome === 'heads' ? 'coin_heads' : 'coin_tails', `${uiEm('ui_coin_gold')}`)} TUNG XU THẮNG LỚN (1:2)!`
+          ? `${minigameEmoji(outcome === 'heads' ? 'coin_heads' : 'coin_tails', `${uiEm('ui_coin_gold')}`)} TUNG XU THẮNG LỚN (1:${payoutMult})!`
           : `${minigameEmoji(outcome === 'heads' ? 'coin_heads' : 'coin_tails', `${uiEm('ui_coin_gold')}`)} TUNG XU — CHƯA MAY MẮN`,
         description: [
           `• **Tu Sĩ Chọn:** **${sideLabel(playerChoice)}**`,
           `• **Kết Quả Ra:** **${sideLabel(outcome)}**`,
           win
-            ? `• **Nhận Thưởng:** **+${payout.toLocaleString('vi-VN')}** ${lt} *(Lãi ròng +${check.bet.toLocaleString('vi-VN')} LT)*`
+            ? `• **Nhận Thưởng:** **+${payout.toLocaleString('vi-VN')}** ${lt} *(Lãi ròng +${netDelta.toLocaleString('vi-VN')} LT)*`
             : `• **Khấu Trừ:** **-${check.bet.toLocaleString('vi-VN')}** ${lt}`,
           `• **Số Dư Hiện Tại:** **${nextBal.toLocaleString('vi-VN')}** ${lt}`,
         ].join('\n'),
@@ -204,6 +216,47 @@ export async function playCoinflip(userId, rawBet, rawChoice = 'heads', options 
       },
     };
   });
+}
+
+export function evaluateSlotsOutcome(roll, rng = Math.random) {
+  const cfg = getRuntimeConfig('minigames');
+  const t1 = Number(cfg.slotsP1 ?? 0.0015);
+  const t2 = t1 + Number(cfg.slotsP2 ?? 0.0025);
+  const t3 = t2 + Number(cfg.slotsP3 ?? 0.004);
+  const t4 = t3 + Number(cfg.slotsP4 ?? 0.008);
+  const t5 = t4 + Number(cfg.slotsP5 ?? 0.434);
+  const m1 = Number(cfg.slotsM1 ?? 5.0);
+  const m2 = Number(cfg.slotsM2 ?? 4.0);
+  const m3 = Number(cfg.slotsM3 ?? 3.0);
+  const m4 = Number(cfg.slotsM4 ?? 2.5);
+  const m5 = Number(cfg.slotsM5 ?? 2.0);
+
+  if (roll < t1) {
+    const fox = SLOT_SYMBOLS[0];
+    return { reels: [fox, fox, fox, fox], multiplier: m1, tierLabel: `ĐẠI JACKPOT TỨ QUÝ CỬU VĨ (1:${m1})` };
+  }
+  if (roll < t2) {
+    const jade = SLOT_SYMBOLS[1];
+    return { reels: [jade, jade, jade, jade], multiplier: m2, tierLabel: `TỨ QUÝ LINH THẠCH (1:${m2})` };
+  }
+  if (roll < t3) {
+    const midSym = rng() < 0.5 ? SLOT_SYMBOLS[2] : SLOT_SYMBOLS[3];
+    return { reels: [midSym, midSym, midSym, midSym], multiplier: m3, tierLabel: `TỨ QUÝ ${midSym.label.toUpperCase()} (1:${m3})` };
+  }
+  if (roll < t4) {
+    const [mainSym, filler] = pickDistinctSymbols(2, rng);
+    return { reels: shuffleArr([mainSym, mainSym, mainSym, filler], rng), multiplier: m4, tierLabel: `TAM LIÊN HỢP BẢO (1:${m4})` };
+  }
+  if (roll < t5) {
+    const [symA, symB] = pickDistinctSymbols(2, rng);
+    return { reels: shuffleArr([symA, symA, symB, symB], rng), multiplier: m5, tierLabel: `SONG ĐÔI CÁT TƯỜNG (1:${m5})` };
+  }
+  const [s1, s2, s3, s4] = pickDistinctSymbols(4, rng);
+  return {
+    reels: rng() < 0.45 ? shuffleArr([s1, s1, s2, s3], rng) : [s1, s2, s3, s4],
+    multiplier: 0,
+    tierLabel: 'Chưa Trúng Thưởng',
+  };
 }
 
 // =========================================================================
@@ -228,46 +281,7 @@ export async function playSlots(userId, rawBet, options = {}) {
     if (!check.ok) return { success: false, status: check.status, error: check.error, message: check.message };
 
     const roll = rng();
-    let reels = [];
-    let multiplier = 0;
-    let tierLabel = 'Chưa Trúng Thưởng';
-
-    if (roll < 0.0015) {
-      // 0.15%: 4x Jackpot Cửu Vĩ Kim Hồ = 1:5
-      const fox = SLOT_SYMBOLS[0];
-      reels = [fox, fox, fox, fox];
-      multiplier = 5.0;
-      tierLabel = 'ĐẠI JACKPOT TỨ QUÝ CỬU VĨ (1:5)';
-    } else if (roll < 0.004) {
-      // 0.25%: 4x Cực Phẩm Linh Thạch = 1:4
-      const jade = SLOT_SYMBOLS[1];
-      reels = [jade, jade, jade, jade];
-      multiplier = 4.0;
-      tierLabel = 'TỨ QUÝ LINH THẠCH (1:4)';
-    } else if (roll < 0.008) {
-      // 0.4%: 4x Tiên Kiếm / Kim Đan = 1:3
-      const midSym = rng() < 0.5 ? SLOT_SYMBOLS[2] : SLOT_SYMBOLS[3];
-      reels = [midSym, midSym, midSym, midSym];
-      multiplier = 3.0;
-      tierLabel = `TỨ QUÝ ${midSym.label.toUpperCase()} (1:3)`;
-    } else if (roll < 0.016) {
-      // 0.8%: 3-of-a-kind = 1:2.5
-      const [mainSym, filler] = pickDistinctSymbols(2, rng);
-      reels = shuffleArr([mainSym, mainSym, mainSym, filler], rng);
-      multiplier = 2.5;
-      tierLabel = 'TAM LIÊN HỢP BẢO (1:2.5)';
-    } else if (roll < 0.45) {
-      // 43.4%: Two pairs = 1:2 (Tổng winrate 45%)
-      const [symA, symB] = pickDistinctSymbols(2, rng);
-      reels = shuffleArr([symA, symA, symB, symB], rng);
-      multiplier = 2.0;
-      tierLabel = 'SONG ĐÔI CÁT TƯỜNG (1:2)';
-    } else {
-      // 65% Lose: 4 distinct or single pair (AABC / ABCD) - guaranteed zero winning pattern
-      const [s1, s2, s3, s4] = pickDistinctSymbols(4, rng);
-      reels = rng() < 0.45 ? shuffleArr([s1, s1, s2, s3], rng) : [s1, s2, s3, s4];
-      multiplier = 0;
-    }
+    const { reels, multiplier, tierLabel } = evaluateSlotsOutcome(roll, rng);
 
     const won = multiplier > 0;
     const payout = won ? Math.round(check.bet * multiplier) : 0;
@@ -383,11 +397,14 @@ function formatHand(cards, hideSecond = false) {
 
 function drawBiasedCard(deck, rng, biasMode = 'normal') {
   if (deck.length === 0) return { rank: '7', suit: `${uiEm('ui_suit_spade')}`, val: 7, label: `7${uiEm('ui_suit_spade')}` };
-  if (biasMode === 'dealer_strong' && rng() < 0.02) {
+  const cfg = getRuntimeConfig('minigames');
+  const dealerBias = Number(cfg.blackjackDealerStrongBias ?? 0.02);
+  const playerBias = Number(cfg.blackjackPlayerStiffBias ?? 0.02);
+  if (biasMode === 'dealer_strong' && rng() < dealerBias) {
     const idx = deck.findIndex((c) => c.val >= 9);
     if (idx !== -1) return deck.splice(idx, 1)[0];
   }
-  if (biasMode === 'player_stiff' && rng() < 0.02) {
+  if (biasMode === 'player_stiff' && rng() < playerBias) {
     const idx = deck.findIndex((c) => c.val >= 4 && c.val <= 7);
     if (idx !== -1) return deck.splice(idx, 1)[0];
   }
@@ -407,12 +424,14 @@ function settleBlackjackOutcome(playerHand, dealerHand, bet, isDouble = false) {
   const pScore = handValue(playerHand);
   const dScore = handValue(dealerHand);
   const effectiveBet = isDouble ? bet * 2 : bet;
+  const winMult = Number(getRuntimeConfig('minigames').blackjackWinMult ?? 2.0);
 
   if (pScore > 21) {
     return { status: 'bust', won: false, push: false, payout: 0, netDelta: -effectiveBet, pScore, dScore };
   }
   if (dScore > 21 || pScore > dScore) {
-    return { status: 'win', won: true, push: false, payout: effectiveBet * 2, netDelta: effectiveBet, pScore, dScore };
+    const payout = Math.round(effectiveBet * winMult);
+    return { status: 'win', won: true, push: false, payout, netDelta: payout - effectiveBet, pScore, dScore };
   }
   if (pScore === dScore) {
     // Push refunds stake cleanly, keeping netDelta 0
@@ -678,9 +697,12 @@ export async function blackjackAction(userId, rawAction = 'hit', options = {}) {
 // 4. /crash (Phi Kiếm Độ Kiếp • Thang hệ số 1.00x -> 5.00x)
 // =========================================================================
 function sampleMaxSurvivableStepIndex(rng) {
+  const cfg = getRuntimeConfig('minigames');
+  const ladder = Array.isArray(cfg.crashLadder) && cfg.crashLadder.length > 0 ? cfg.crashLadder : CRASH_LADDER;
+  const probs = Array.isArray(cfg.crashStepReachProb) && cfg.crashStepReachProb.length > 0 ? cfg.crashStepReachProb : CRASH_STEP_REACH_PROB;
   const r = rng();
-  for (let idx = CRASH_LADDER.length - 1; idx >= 1; idx -= 1) {
-    if (r < CRASH_STEP_REACH_PROB[idx]) return idx;
+  for (let idx = ladder.length - 1; idx >= 1; idx -= 1) {
+    if (r < (probs[idx] ?? 0)) return idx;
   }
   return 0;
 }
@@ -690,13 +712,14 @@ function buildCrashEmbed(session, username, balance, stateTag = 'flying') {
   const flyGif = minigameEmoji('crash_fly', '[Bay]');
   const boomGif = minigameEmoji('crash_boom', `${em('su_crit_boom')}`);
   const winIcon = minigameEmoji('crash_cashout', `${uiEm('ui_coin_gold')}`);
+  const ladder = session.ladder || getRuntimeConfig('minigames').crashLadder || CRASH_LADDER;
 
-  const curMult = CRASH_LADDER[session.stepIndex];
-  const nextMult = CRASH_LADDER[session.stepIndex + 1] || null;
+  const curMult = ladder[session.stepIndex];
+  const nextMult = ladder[session.stepIndex + 1] || null;
   const curPayout = Math.round(session.bet * curMult);
 
   if (stateTag === 'boom') {
-    const failMult = CRASH_LADDER[Math.min(CRASH_LADDER.length - 1, session.stepIndex + 1)];
+    const failMult = ladder[Math.min(ladder.length - 1, session.stepIndex + 1)];
     return {
       title: `${boomGif} THIÊN LÔI ĐÁNH NỔ PHI KIẾM TẠI ${failMult.toFixed(2)}×!`,
       description: [
@@ -760,8 +783,9 @@ export async function crashGame(userId, rawActionOrBet, rawExtra = null, options
       }
 
       const curBal = Number(user.linh_thach || 0);
+      const ladder = session.ladder || getRuntimeConfig('minigames').crashLadder || CRASH_LADDER;
       if (actStr === 'cashout') {
-        const curMult = CRASH_LADDER[session.stepIndex];
+        const curMult = ladder[session.stepIndex];
         const payout = Math.round(session.bet * curMult);
         session.finished = true;
         activeCrashSessions.delete(cleanId);
@@ -783,7 +807,7 @@ export async function crashGame(userId, rawActionOrBet, rawExtra = null, options
 
       // actStr === 'step': climb 1 step
       const nextIdx = session.stepIndex + 1;
-      if (nextIdx > session.maxSurvivableStep || nextIdx >= CRASH_LADDER.length) {
+      if (nextIdx > session.maxSurvivableStep || nextIdx >= ladder.length) {
         session.finished = true;
         activeCrashSessions.delete(cleanId);
         return {
@@ -801,9 +825,9 @@ export async function crashGame(userId, rawActionOrBet, rawExtra = null, options
       }
 
       session.stepIndex = nextIdx;
-      const curMult = CRASH_LADDER[nextIdx];
-      // Auto cashout cleanly if reached top step 5.00x
-      if (nextIdx === CRASH_LADDER.length - 1) {
+      const curMult = ladder[nextIdx];
+      // Auto cashout cleanly if reached top step
+      if (nextIdx === ladder.length - 1) {
         const payout = Math.round(session.bet * curMult);
         session.finished = true;
         activeCrashSessions.delete(cleanId);
@@ -843,6 +867,8 @@ export async function crashGame(userId, rawActionOrBet, rawExtra = null, options
     if (!check.ok) return { success: false, status: check.status, error: check.error, message: check.message };
 
     const afterBetBal = check.bal - check.bet;
+    const cfg = getRuntimeConfig('minigames');
+    const ladder = Array.isArray(cfg.crashLadder) && cfg.crashLadder.length > 0 ? [...cfg.crashLadder] : [...CRASH_LADDER];
     const maxStep = sampleMaxSurvivableStepIndex(rng);
     const sessionId = crypto.randomBytes(6).toString('hex');
     const session = {
@@ -850,6 +876,7 @@ export async function crashGame(userId, rawActionOrBet, rawExtra = null, options
       userId: cleanId,
       username: user.username,
       bet: check.bet,
+      ladder,
       stepIndex: 0,
       maxSurvivableStep: maxStep,
       finished: false,
@@ -864,13 +891,13 @@ export async function crashGame(userId, rawActionOrBet, rawExtra = null, options
 
     // If auto-cashout multiplier is supplied (e.g. muc_rut: 2.0)
     const autoTarget = Number(options.autoCashout || rawExtra || 0);
-    if (autoTarget >= 1.35) {
-      const targetIdx = CRASH_LADDER.findIndex((m) => m >= autoTarget);
-      const desiredIdx = targetIdx === -1 ? CRASH_LADDER.length - 1 : targetIdx;
+    if (autoTarget >= (ladder[1] ?? 1.35)) {
+      const targetIdx = ladder.findIndex((m) => m >= autoTarget);
+      const desiredIdx = targetIdx === -1 ? ladder.length - 1 : targetIdx;
       const reached = maxStep >= desiredIdx;
       session.stepIndex = reached ? desiredIdx : maxStep;
       session.finished = true;
-      const payout = reached ? Math.round(check.bet * CRASH_LADDER[desiredIdx]) : 0;
+      const payout = reached ? Math.round(check.bet * ladder[desiredIdx]) : 0;
       const finalBal = afterBetBal + payout;
       if (payout > 0) {
         await supabase.from('users').update({ linh_thach: finalBal, updated_at: new Date().toISOString() }).eq('user_id', cleanId);
@@ -881,7 +908,7 @@ export async function crashGame(userId, rawActionOrBet, rawExtra = null, options
         session_id: sessionId,
         finished: true,
         crashed: !reached,
-        multiplier: reached ? CRASH_LADDER[desiredIdx] : 0,
+        multiplier: reached ? ladder[desiredIdx] : 0,
         payout,
         net_delta: payout - check.bet,
         linh_thach: finalBal,
@@ -897,8 +924,8 @@ export async function crashGame(userId, rawActionOrBet, rawExtra = null, options
       finished: false,
       crashed: false,
       step_index: 0,
-      multiplier: 1.00,
-      potential_payout: check.bet,
+      multiplier: ladder[0] ?? 1.00,
+      potential_payout: Math.round(check.bet * (ladder[0] ?? 1.00)),
       linh_thach: afterBetBal,
       embed: buildCrashEmbed(session, user.username, afterBetBal, 'flying'),
     };

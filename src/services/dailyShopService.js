@@ -27,6 +27,7 @@ import {
   computeRoleBuffTotals,
 } from './profileService.js';
 import { trackQuestActivity } from './questService.js';
+import { getRuntimeConfig } from './runtimeConfigService.js';
 
 const dailyShopLocks = new Map();
 const memRotations = new Map();
@@ -191,7 +192,9 @@ export function generateDailyShopSlots(dateKey, customRng = null) {
   }
 
   // Slot 6: Linh Thú Cao Cấp (40% là Thần Thoại KHÔNG Độc Nhất!)
-  const pet2 = (rng() < 0.40 && petsMythicOnly.length > 0) ? pickOne(petsMythicOnly, rng) : pickOne(petsEpicMythic, rng);
+  const econCfg = getRuntimeConfig('economy_misc');
+  const slot6MythicChance = Number(econCfg.dailyShopSlot6MythicPetChance ?? 0.40);
+  const pet2 = (rng() < slot6MythicChance && petsMythicOnly.length > 0) ? pickOne(petsMythicOnly, rng) : pickOne(petsEpicMythic, rng);
   if (pet2) {
     const isMythic = pet2.rarity_key === 'mythic';
     const baseP = isMythic ? 9500 : 2800;
@@ -239,7 +242,8 @@ export function generateDailyShopSlots(dateKey, customRng = null) {
   }
 
   // Slot 9: TÂM ĐIỂM — Vũ Khí / Pháp Bảo Thần Thoại KHÔNG Độc Nhất đã nâng Khắc Ấn sẵn bậc B hoặc A!
-  const mythicPool = equipMythicWeapons.length > 0 && rng() < 0.65 ? equipMythicWeapons : equipMythicAll;
+  const slot9MythicChance = Number(econCfg.dailyShopSlot9MythicEquipChance ?? 0.65);
+  const mythicPool = equipMythicWeapons.length > 0 && rng() < slot9MythicChance ? equipMythicWeapons : equipMythicAll;
   const mythicEq = pickOne(mythicPool, rng);
   if (mythicEq) {
     const gradeRoll = rng();

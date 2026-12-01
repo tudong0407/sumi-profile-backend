@@ -27,11 +27,47 @@ import {
   V18_BOND_FRAME_BY_PET,
   computeBondTierState,
   computeBondBuffsForTier,
+  resolveBondScaleForPet,
   getAiChatDailyLimitForPet,
   getBondFrameIdForPet,
   getPetArchetype,
 } from '../data/v18PetBondCatalog.js';
 import { pickPetInteractionDialogue, ARCHETYPE_STYLE_PROMPTS } from '../data/v18PetDialogueBank.js';
+import { getRuntimeConfig } from './runtimeConfigService.js';
+
+function computeRuntimeBondBuffs(tier, petOrType = null, isEvolved = false) {
+  const base = computeBondBuffsForTier(tier, petOrType, isEvolved);
+  const t = Math.max(0, Math.min(10, Math.floor(Number(tier) || 0)));
+  const cfg = getRuntimeConfig('farm_bond');
+  const petObj = typeof petOrType === 'object' && petOrType ? petOrType : null;
+  const petType = petObj ? petObj.pet_type : String(petOrType || '');
+  const meta = PET_BY_TYPE[petType] || {};
+  const evolved = Boolean(isEvolved || petObj?.is_evolved);
+  const isFuyumi = petType === 'cuu_vi_hong_ho' || Boolean(meta.is_exclusive_fuyumi);
+
+  let autoFarmChancePct = base.autoFarmChancePct;
+  if (t >= 5) {
+    const effectiveTier = t >= 10 && (evolved || isFuyumi) ? 10 : Math.min(9, t);
+    const rawProb = cfg.bondAutoFarmTiers?.[effectiveTier] ?? cfg.bondAutoFarmTiers?.[String(effectiveTier)];
+    if (rawProb !== undefined && rawProb !== null) {
+      autoFarmChancePct = Number((Number(rawProb) * 100).toFixed(2));
+    }
+  }
+
+  let companionEvoChancePct = base.companionEvoChancePct;
+  if (t >= 10 && petType) {
+    const scaleKey = resolveBondScaleForPet(petType, evolved).key;
+    if (scaleKey === 'mythic' || scaleKey === 'supreme') {
+      companionEvoChancePct = Number((Number(cfg.companionEvoT10Chance ?? 0.005) * 100).toFixed(4));
+    }
+  }
+
+  return {
+    ...base,
+    autoFarmChancePct,
+    companionEvoChancePct,
+  };
+}
 
 const bondLocks = new Map();
 
@@ -364,15 +400,19 @@ export async function rollPetCompanionReward({
   const cleanId = sanitizeUserId(userId);
   if (!cleanId || !pet) return null;
 
+  const cfg = getRuntimeConfig('farm_bond');
   const bondState = computeBondTierState(pet);
-  const buffs = computeBondBuffsForTier(bondState.tier, pet);
+  const buffs = computeRuntimeBondBuffs(bondState.tier, pet);
   if (!buffs.companionLtUnlock) return null;
 
-  if (context === 'farm_harvest' && rng() >= 0.25) {
+  const harvestChance = Number(cfg.harvestCompanionChance ?? 0.25);
+  if (context === 'farm_harvest' && rng() >= harvestChance) {
     return null;
   }
 
-  let ltGained = randomInt(100, 400, rng);
+  const ltMin = Number(cfg.companionLtMin ?? 100);
+  const ltMax = Math.max(ltMin, Number(cfg.companionLtMax ?? 400));
+  let ltGained = randomInt(ltMin, ltMax, rng);
   let ttGained = 0;
   let absStoneGained = 0;
   let chaosShardGained = 0;
@@ -452,7 +492,10 @@ export function buildHubResponsePayload({
 }) {
   const todayVn = getVnDateKey(now);
   const bond = computeBondTierState(pet);
-  const buffs = computeBondBuffsForTier(bond.tier, pet);
+  const buffs = computeRuntimeBondBuffs(bond.tier, pet);
+  const fbCfg = getRuntimeConfig('farm_bond');
+  const ltMin = Number(fbCfg.companionLtMin ?? 100);
+  const ltMax = Math.max(ltMin, Number(fbCfg.companionLtMax ?? 400));
   const meta = PET_BY_TYPE[pet.pet_type] || {};
   const petIcon = petEmoji(pet.pet_type, em('su_pet_paw'), Boolean(pet.is_evolved));
   const tierEm = getTierEmote(bond.tier, bond.maxTier);
@@ -494,7 +537,7 @@ export function buildHubResponsePayload({
     : `${em('bond_auto_farm', em('farm_harvest'))} **Tự Chăm & Thu Hoạch Farm:** *Mở khóa ở Bậc 5*`;
 
   const giftDropLine = buffs.companionLtUnlock
-    ? `${em('bond_gift_box', em('su_gift'))} **Quà Đồng Hành:** Đang bật *(100–400 LT${buffs.companionTtChancePct > 0 ? ` • ${buffs.companionTtChancePct}% TT` : ''}${buffs.companionAbsStoneChancePct > 0 ? ` • ${buffs.companionAbsStoneChancePct}% Đá Khắc Ấn Tuyệt Đối` : ''}${buffs.companionChaosChancePct > 0 ? ` • ${buffs.companionChaosChancePct}% Mảnh Hỗn Độn` : ''}${buffs.companionEvoChancePct > 0 ? ` • ${buffs.companionEvoChancePct}% Hồng Mông` : ''})*`
+    ? `${em('bond_gift_box', em('su_gift'))} **Quà Đồng Hành:** Đang bật *(${ltMin}–${ltMax} LT${buffs.companionTtChancePct > 0 ? ` • ${buffs.companionTtChancePct}% TT` : ''}${buffs.companionAbsStoneChancePct > 0 ? ` • ${buffs.companionAbsStoneChancePct}% Đá Khắc Ấn Tuyệt Đối` : ''}${buffs.companionChaosChancePct > 0 ? ` • ${buffs.companionChaosChancePct}% Mảnh Hỗn Độn` : ''}${buffs.companionEvoChancePct > 0 ? ` • ${buffs.companionEvoChancePct}% Hồng Mông` : ''})*`
     : `${em('bond_gift_box', em('su_gift'))} **Quà Đồng Hành:** *Mở khóa từ Bậc 4*`;
 
   let frameLine = '';
@@ -1022,7 +1065,7 @@ export async function getActivePetBondBuffs(userId) {
 
   if (!pet) return empty;
   const bond = computeBondTierState(pet);
-  const buffs = computeBondBuffsForTier(bond.tier, pet);
+  const buffs = computeRuntimeBondBuffs(bond.tier, pet);
   return {
     hasPet: true,
     petId: pet.pet_id,

@@ -20,6 +20,7 @@ import {
   ensureUserInitialized,
   pickCleanDisplayValue,
 } from './profileService.js';
+import { getRuntimeConfig } from './runtimeConfigService.js';
 
 const luckLocks = new Map();
 const memLuckBuffs = new Map();
@@ -98,13 +99,16 @@ export async function activateAbsEnchantCharm(userId, options = {}) {
   const db = absCharmTestMode ? null : supabase;
 
   return withLuckLock(cleanId, async () => {
+    const cfg = getRuntimeConfig('luck');
+    const maxRuns = Number(cfg.absCharmMaxRuns ?? ABS_ENCHANT_CHARM_MAX_RUNS);
+    const runsPerItem = Number(cfg.absCharmPerItem ?? ABS_ENCHANT_CHARM_RUNS_PER_ITEM);
     const curRuns = await getAbsEnchantCharmRuns(cleanId);
-    if (curRuns >= ABS_ENCHANT_CHARM_MAX_RUNS && !options.force) {
+    if (curRuns >= maxRuns && !options.force) {
       return {
         success: false,
         status: 409,
         error: 'CHARM_CAP_REACHED',
-        message: `${em('abs_enchant_charm')} **Bùa Đá Tuyệt Ấn** đã đạt trần tối đa **${ABS_ENCHANT_CHARM_MAX_RUNS} lượt** (/explorer)! Hãy đi Khám Phá tiêu bớt trước khi bật thêm.`,
+        message: `${em('abs_enchant_charm')} **Bùa Đá Tuyệt Ấn** đã đạt trần tối đa **${maxRuns} lượt** (/explorer)! Hãy đi Khám Phá tiêu bớt trước khi bật thêm.`,
       };
     }
 
@@ -131,7 +135,7 @@ export async function activateAbsEnchantCharm(userId, options = {}) {
         .eq('item_id', 'abs_enchant_charm');
     }
 
-    const nextRuns = Math.min(ABS_ENCHANT_CHARM_MAX_RUNS, curRuns + ABS_ENCHANT_CHARM_RUNS_PER_ITEM);
+    const nextRuns = Math.min(maxRuns, curRuns + runsPerItem);
     if (db) {
       await db
         .from('users')
@@ -203,10 +207,11 @@ export function getAuspiciousHourInfo(now = new Date()) {
   const isActive = AUSPICIOUS_HOURS_VN.includes(hour);
   const nextHour = AUSPICIOUS_HOURS_VN.find((h) => h > hour) ?? AUSPICIOUS_HOURS_VN[0];
   const remainingMinutes = isActive ? Math.max(1, 60 - minute) : 0;
+  const auspiciousPct = Number(getRuntimeConfig('luck').auspiciousLuckPct ?? AUSPICIOUS_HOUR_LUCK_PCT);
   return {
     isActive,
     hour,
-    luckPct: isActive ? AUSPICIOUS_HOUR_LUCK_PCT : 0,
+    luckPct: isActive ? auspiciousPct : 0,
     remainingMinutes,
     hoursList: AUSPICIOUS_HOURS_VN,
     nextHourLabel: `${String(nextHour).padStart(2, '0')}:00${nextHour > hour ? ' hôm nay' : ' ngày mai'}`,
@@ -226,15 +231,21 @@ export function isDailyStreakIntact(user, now = new Date()) {
 export function computeDailyStreakLuckPct(user, now = new Date()) {
   if (!isDailyStreakIntact(user, now)) return 0;
   const streak = Math.max(0, Number(user?.streak || 0));
+  const cfg = getRuntimeConfig('luck');
+  const stepPct = Number(cfg.streakLuckStepPct ?? DAILY_STREAK_LUCK_STEP_PCT);
+  const capPct = Number(cfg.streakLuckCapPct ?? DAILY_STREAK_LUCK_MAX_PCT);
   return Math.min(
-    DAILY_STREAK_LUCK_MAX_PCT,
-    Math.floor(streak / DAILY_STREAK_LUCK_STEP_DAYS) * DAILY_STREAK_LUCK_STEP_PCT,
+    capPct,
+    Math.floor(streak / DAILY_STREAK_LUCK_STEP_DAYS) * stepPct,
   );
 }
 
 export function computeSpiritIncenseCostLt(baseLuckPct = 0) {
   const safeLuck = Math.max(0, Number(baseLuckPct) || 0);
-  return Math.max(INCENSE_FEE_MIN_LT, Math.min(INCENSE_FEE_MAX_LT, Math.round(INCENSE_FEE_MAX_LT - safeLuck * 2)));
+  const cfg = getRuntimeConfig('luck');
+  const minFee = Number(cfg.incenseMinFee ?? INCENSE_FEE_MIN_LT);
+  const maxFee = Math.max(minFee, Number(cfg.incenseMaxFee ?? INCENSE_FEE_MAX_LT));
+  return Math.max(minFee, Math.min(maxFee, Math.round(maxFee - safeLuck * 2)));
 }
 
 function getCountdownToMidnightVn(now = new Date()) {
@@ -353,9 +364,15 @@ export async function getEffectiveLuckAndFortune(userId, now = new Date()) {
   );
   const incenseLuckPct = incenseActiveToday ? Number(userRow.incense_luck_pct || 0) : 0;
 
+  const cfg = getRuntimeConfig('luck');
   const nonPotionLuckPct = fortuneLuckPct + dailyStreakLuckPct + auspiciousHourLuckPct + incenseLuckPct;
-  const totalLuckPct = potionLuckPct + nonPotionLuckPct;
-  const luckMultiplier = Math.max(0.5, Number((1 + totalLuckPct / 100).toFixed(4)));
+  let totalLuckPct = potionLuckPct + nonPotionLuckPct;
+  const maxLuckPctCap = Number(cfg.maxLuckPctCap ?? 0);
+  if (maxLuckPctCap > 0) {
+    totalLuckPct = Math.min(maxLuckPctCap, totalLuckPct);
+  }
+  const luckMultFloor = Number(cfg.luckMultFloor ?? 0.5);
+  const luckMultiplier = Math.max(luckMultFloor, Number((1 + totalLuckPct / 100).toFixed(4)));
 
   return {
     potionId: potion?.potion_id || null,
@@ -438,6 +455,15 @@ export async function activateLuckPotion(userId, potionId, options = {}) {
   }
 
   return withLuckLock(cleanId, async () => {
+    const cfg = getRuntimeConfig('luck');
+    const potionPct = potion.item_id === 'potion_luck_minor'
+      ? Number(cfg.potionMinorPct ?? potion.luck_bonus_pct)
+      : potion.item_id === 'potion_luck_major'
+        ? Number(cfg.potionMajorPct ?? potion.luck_bonus_pct)
+        : potion.item_id === 'potion_luck_supreme'
+          ? Number(cfg.potionSupremePct ?? potion.luck_bonus_pct)
+          : Number(potion.luck_bonus_pct);
+    const maxCharges = Number(cfg.potionMaxCharges ?? 200);
     const existing = await getUserLuckBuff(cleanId);
     if (existing && existing.remaining_charges > 0 && existing.potion_id !== potion.item_id && !options.forceReplace) {
       const curMeta = LUCK_POTION_BY_ID[existing.potion_id];
@@ -476,15 +502,15 @@ export async function activateLuckPotion(userId, potionId, options = {}) {
       }
 
       const nextCharges = existing && existing.potion_id === potion.item_id
-        ? Math.min(200, existing.remaining_charges + potion.charges)
-        : potion.charges;
+        ? Math.min(maxCharges, existing.remaining_charges + potion.charges)
+        : Math.min(maxCharges, potion.charges);
 
       await supabase
         .from('user_luck_buffs')
         .upsert({
           user_id: cleanId,
           potion_id: potion.item_id,
-          luck_bonus_pct: potion.luck_bonus_pct,
+          luck_bonus_pct: potionPct,
           remaining_charges: nextCharges,
           updated_at: new Date().toISOString(),
         }, { onConflict: 'user_id' });
@@ -493,29 +519,29 @@ export async function activateLuckPotion(userId, potionId, options = {}) {
         success: true,
         potion_id: potion.item_id,
         potion_name: potion.name,
-        luck_bonus_pct: potion.luck_bonus_pct,
+        luck_bonus_pct: potionPct,
         remaining_charges: nextCharges,
         image_url: `${PUBLIC_BASE_URL}/assets/${potion.image_file}?v=1.6`,
-        message: `${potion.icon} Đã uống **${potion.name}**! Kích hoạt **+${potion.luck_bonus_pct}% Luck** cho **${nextCharges} lượt** \`/roll\` hoặc \`/dothach\` *(cộng dồn với Quẻ \`/gieoque\`)*!`,
+        message: `${potion.icon} Đã uống **${potion.name}**! Kích hoạt **+${potionPct}% Luck** cho **${nextCharges} lượt** \`/roll\` hoặc \`/dothach\` *(cộng dồn với Quẻ \`/gieoque\`)*!`,
       };
     }
 
     const nextCharges = existing && existing.potion_id === potion.item_id
-      ? Math.min(200, existing.remaining_charges + potion.charges)
-      : potion.charges;
+      ? Math.min(maxCharges, existing.remaining_charges + potion.charges)
+      : Math.min(maxCharges, potion.charges);
     memLuckBuffs.set(cleanId, {
       potion_id: potion.item_id,
-      luck_bonus_pct: potion.luck_bonus_pct,
+      luck_bonus_pct: potionPct,
       remaining_charges: nextCharges,
     });
     return {
       success: true,
       potion_id: potion.item_id,
       potion_name: potion.name,
-      luck_bonus_pct: potion.luck_bonus_pct,
+      luck_bonus_pct: potionPct,
       remaining_charges: nextCharges,
       image_url: `${PUBLIC_BASE_URL}/assets/${potion.image_file}?v=1.6`,
-      message: `${potion.icon} Đã uống **${potion.name}**! Kích hoạt **+${potion.luck_bonus_pct}% Luck** cho **${nextCharges} lượt** \`/roll\` hoặc \`/dothach\`!`,
+      message: `${potion.icon} Đã uống **${potion.name}**! Kích hoạt **+${potionPct}% Luck** cho **${nextCharges} lượt** \`/roll\` hoặc \`/dothach\`!`,
     };
   });
 }
@@ -561,6 +587,7 @@ function formatFortunePayload(row, user, { alreadyDrawn = false, rerolledJustNow
   const poems = FORTUNE_POEMS[tier.tier_key] || FORTUNE_POEMS.binh_an;
   const poem = poems[Number(row.poem_idx || 0) % poems.length];
   const fmtPct = (v) => (v > 0 ? `+${v}%` : `${v}%`);
+  const rerollCostLt = Number(getRuntimeConfig('luck').fortuneRerollCostLt ?? FORTUNE_REROLL_COST_LT);
   const canReroll = Boolean(tier.can_reroll) && !row.rerolled;
 
   const lines = [
@@ -577,7 +604,7 @@ function formatFortunePayload(row, user, { alreadyDrawn = false, rerolledJustNow
     rerolledJustNow
       ? `${em('su_sparkle')} **Cầu An Giải Hạn thành công!** Quẻ mới đã ứng nghiệm cho hôm nay.`
       : canReroll
-        ? `${em('su_linhthach')} Dính quẻ **${tier.name}** — có thể bấm **Cầu An Giải Hạn (${FORTUNE_REROLL_COST_LT} LT)** bên dưới *(1 lần/ngày)* để gieo lại!`
+        ? `${em('su_linhthach')} Dính quẻ **${tier.name}** — có thể bấm **Cầu An Giải Hạn (${rerollCostLt} LT)** bên dưới *(1 lần/ngày)* để gieo lại!`
         : alreadyDrawn
           ? `${em('su_realm_star')} Hôm nay bạn đã gieo quẻ rồi • Quẻ mới mở lại sau \`${getCountdownToMidnightVn(now)}\` *(00:00 UTC+7)*.`
           : `${em('su_realm_star')} Chúc đạo hữu một ngày tu hành thuận lợi • Reset lúc \`00:00 UTC+7\`.`,
@@ -588,7 +615,7 @@ function formatFortunePayload(row, user, { alreadyDrawn = false, rerolledJustNow
     already_drawn: alreadyDrawn,
     rerolled_just_now: rerolledJustNow,
     can_reroll: canReroll,
-    reroll_cost_lt: FORTUNE_REROLL_COST_LT,
+    reroll_cost_lt: rerollCostLt,
     fortune_date: row.fortune_date,
     tier_key: tier.tier_key,
     tier_name: tier.name,
@@ -631,9 +658,14 @@ export async function drawDailyFortune(userId, options = {}) {
     }
 
     const todayKey = getVnDateKey(now);
+    const luckCfg = getRuntimeConfig('luck');
+    const weightedTiers = FORTUNE_TIERS.map((t) => ({
+      ...t,
+      weight: Number(luckCfg.fortuneWeights?.[t.tier_key] ?? t.weight),
+    }));
     const tier = options.forceTierKey && FORTUNE_TIER_BY_KEY[options.forceTierKey]
       ? FORTUNE_TIER_BY_KEY[options.forceTierKey]
-      : pickWeightedFortuneTier(FORTUNE_TIERS, 'weight', rng);
+      : pickWeightedFortuneTier(weightedTiers, 'weight', rng);
     const poems = FORTUNE_POEMS[tier.tier_key] || FORTUNE_POEMS.binh_an;
     const poemIdx = Math.floor(rng() * poems.length);
 
@@ -720,9 +752,10 @@ export async function rerollDailyFortune(userId, options = {}) {
       };
     }
 
+    const rerollCostLt = Number(getRuntimeConfig('luck').fortuneRerollCostLt ?? FORTUNE_REROLL_COST_LT);
     const bal = Number(user.linh_thach || 0);
-    if (bal < FORTUNE_REROLL_COST_LT) {
-      const msg = `Cần **${FORTUNE_REROLL_COST_LT} LT** để Cầu An Giải Hạn (Số dư hiện tại: **${bal.toLocaleString('vi-VN')} LT**).`;
+    if (bal < rerollCostLt) {
+      const msg = `Cần **${rerollCostLt} LT** để Cầu An Giải Hạn (Số dư hiện tại: **${bal.toLocaleString('vi-VN')} LT**).`;
       return {
         success: false,
         status: 200,
@@ -743,7 +776,7 @@ export async function rerollDailyFortune(userId, options = {}) {
     if (supabase) {
       await supabase
         .from('users')
-        .update({ linh_thach: bal - FORTUNE_REROLL_COST_LT, updated_at: now.toISOString() })
+        .update({ linh_thach: bal - rerollCostLt, updated_at: now.toISOString() })
         .eq('user_id', cleanId);
       await supabase
         .from('user_daily_fortunes')
@@ -853,8 +886,9 @@ export async function lightSpiritIncense(userId, options = {}) {
       };
     }
 
-    const lo = INCENSE_LUCK_MIN_PCT;
-    const hi = INCENSE_LUCK_MAX_PCT;
+    const cfg = getRuntimeConfig('luck');
+    const lo = Number(cfg.incenseLuckMin ?? INCENSE_LUCK_MIN_PCT);
+    const hi = Math.max(lo, Number(cfg.incenseLuckMax ?? INCENSE_LUCK_MAX_PCT));
     const bonusLuckPct = Number.isFinite(Number(options.forceBonusPct))
       ? Math.max(lo, Math.min(hi, Math.round(Number(options.forceBonusPct))))
       : (Math.floor(rng() * (hi - lo + 1)) + lo);

@@ -25,6 +25,7 @@ import { simulateBattle } from './battleEngine/battleService.js';
 import { doesDomainMatchElement } from './battleEngine/setBonusEngine.js';
 import { getEffectiveLuckAndFortune } from './luckAndFortuneService.js';
 import { getActivePetBondBuffs, applyAllSourceLtBonus, grantCombatBondPoints } from './petBondService.js';
+import { getRuntimeConfig } from './runtimeConfigService.js';
 
 export const DAILY_QUEST_EXP_TARGET = 150;
 export const DAILY_QUEST_WINS_TARGET = 3;
@@ -123,7 +124,8 @@ function markTowerCooldown(userId, nowMs = Date.now()) {
 export function computeTowerFloorRewardLt(floor) {
   const f = Math.max(1, Number(floor) || 1);
   const isBoss = f % 5 === 0;
-  const baseLt = (20 + Math.floor(f * 2)) * (isBoss ? 2 : 1) + TOWER_WIN_BONUS_LT;
+  const towerWinLt = Number(getRuntimeConfig('economy_misc').towerWinLt ?? TOWER_WIN_BONUS_LT);
+  const baseLt = (20 + Math.floor(f * 2)) * (isBoss ? 2 : 1) + towerWinLt;
   const bossDecadeMult = f % 10 === 0 ? 1.10 : 1;
   return Math.round(baseLt * 1.15 * bossDecadeMult);
 }
@@ -602,13 +604,17 @@ export async function getQuestStatus(userId, options = {}) {
     `${mark(weeklyAllDone, state.weekly_bonus_claimed)} **Thưởng Hoàn Tất 4/4:** \`+${WEEKLY_CONTRACTS_CONFIG.bonus.rewardLt}\` ${em('su_linhthach')} • \`+${WEEKLY_CONTRACTS_CONFIG.bonus.rewardStones}\` ${em('enchant_stone')}` + (weeklyClaimable ? ' → Bấm **Nhận Thưởng Tuần**!' : ''),
   ];
 
+  const econCfg = getRuntimeConfig('economy_misc');
+  const towerDailyAttempts = Number(econCfg.towerDailyAttempts ?? TOWER_DAILY_ATTEMPTS_LIMIT);
+  const towerWinLt = Number(econCfg.towerWinLt ?? TOWER_WIN_BONUS_LT);
+  const towerLossLt = Number(econCfg.towerLossLt ?? TOWER_LOSS_PENALTY_LT);
   const towerLines = [
     `**Tháp Thí Luyện ${TOWER_MAX_FLOOR} Tầng (${nextTierName})**`,
-    `${em('su_arena')} **Tầng đã vượt:** \`Tầng ${state.tower_floor}/${TOWER_MAX_FLOOR}\` • **Lượt hôm nay:** \`${state.tower_attempts_today}/${TOWER_DAILY_ATTEMPTS_LIMIT}\``,
-    `> \`▸ Thưởng tầng ${nextFloor}:\` Win \`+${TOWER_WIN_BONUS_LT} LT\` • Lose \`-${TOWER_LOSS_PENALTY_LT} LT\``,
+    `${em('su_arena')} **Tầng đã vượt:** \`Tầng ${state.tower_floor}/${TOWER_MAX_FLOOR}\` • **Lượt hôm nay:** \`${state.tower_attempts_today}/${towerDailyAttempts}\``,
+    `> \`▸ Thưởng tầng ${nextFloor}:\` Win \`+${towerWinLt} LT\` • Lose \`-${towerLossLt} LT\``,
     `> \`▸ Tài nguyên:\` \`${ownedResetCards}/15\` ${em('tower_reset_card')} Thẻ Reset • \`${ownedEnchantStones}\` ${em('enchant_stone')} Đá Khắc Ấn`,
     `• Dùng \`/nhiemvu hanh_dong:tower\` hoặc bấm **Leo Tháp** để khiêu chiến **Tầng ${nextFloor}**!`,
-    state.tower_attempts_today > 0 ? `• Bấm **Hồi Lượt Tháp** hoặc dùng \`/nhiemvu hanh_dong:reset\` để tiêu **1 Thẻ Reset Tháp** hồi ngay \`5/5\` lượt.` : '',
+    state.tower_attempts_today > 0 ? `• Bấm **Hồi Lượt Tháp** hoặc dùng \`/nhiemvu hanh_dong:reset\` để tiêu **1 Thẻ Reset Tháp** hồi ngay \`${towerDailyAttempts}/${towerDailyAttempts}\` lượt.` : '',
   ].filter(Boolean);
 
   const SEP = '────────────────────────';
@@ -646,7 +652,7 @@ export async function getQuestStatus(userId, options = {}) {
     tower_floor: state.tower_floor,
     tower_max_floor: TOWER_MAX_FLOOR,
     tower_attempts_used: state.tower_attempts_today,
-    tower_attempts_limit: TOWER_DAILY_ATTEMPTS_LIMIT,
+    tower_attempts_limit: towerDailyAttempts,
     tower_reset_cards: ownedResetCards,
     enchant_stones: ownedEnchantStones,
     message: lines.join('\n'),
@@ -1022,7 +1028,8 @@ export function shouldSpawnFuyumiTowerCameo(floor, rng = Math.random) {
   const f = Number(floor) || 0;
   if (f < TOWER_FUYUMI_CAMEO_MIN_FLOOR) return false;
   if (f % 5 === 0) return false;
-  return rng() < TOWER_FUYUMI_CAMEO_CHANCE;
+  const chance = Number(getRuntimeConfig('economy_misc').towerFuyumiCameoChance ?? TOWER_FUYUMI_CAMEO_CHANCE);
+  return rng() < chance;
 }
 
 export async function buildFuyumiTowerCameoGuardian(floor) {
@@ -1150,12 +1157,16 @@ export async function challengeTower(userId, options = {}) {
       };
     }
 
-    if (state.tower_attempts_today >= TOWER_DAILY_ATTEMPTS_LIMIT) {
+    const econCfg = getRuntimeConfig('economy_misc');
+    const towerDailyAttempts = Number(econCfg.towerDailyAttempts ?? TOWER_DAILY_ATTEMPTS_LIMIT);
+    const towerWinLt = Number(econCfg.towerWinLt ?? TOWER_WIN_BONUS_LT);
+    const towerLossLt = Number(econCfg.towerLossLt ?? TOWER_LOSS_PENALTY_LT);
+    if (state.tower_attempts_today >= towerDailyAttempts) {
       return {
         success: false,
         status: 400,
         error: 'TOWER_LIMIT_REACHED',
-        message: `Hôm nay đã dùng hết **${TOWER_DAILY_ATTEMPTS_LIMIT}/${TOWER_DAILY_ATTEMPTS_LIMIT}** lượt khiêu chiến Tháp Thí Luyện. Hãy quay lại vào ngày mai (UTC+7)!`,
+        message: `Hôm nay đã dùng hết **${towerDailyAttempts}/${towerDailyAttempts}** lượt khiêu chiến Tháp Thí Luyện. Hãy quay lại vào ngày mai (UTC+7)!`,
       };
     }
 
@@ -1238,7 +1249,7 @@ export async function challengeTower(userId, options = {}) {
 
     const nowIso = now.toISOString();
     const currentBal = Number(user.linh_thach || 0);
-    const newBal = won ? currentBal + rewardLt : Math.max(0, currentBal - TOWER_LOSS_PENALTY_LT);
+    const newBal = won ? currentBal + rewardLt : Math.max(0, currentBal - towerLossLt);
     const actualLtDelta = newBal - currentBal;
 
     const dbTasks = [
@@ -1277,7 +1288,7 @@ export async function challengeTower(userId, options = {}) {
     await grantCombatBondPoints(cleanId, 'tower_vein', 3, { now }).catch(() => null);
 
     const rewardSummary = [
-      rewardLt > 0 ? `+${rewardLt.toLocaleString('vi-VN')} ${em('su_linhthach')} *(gồm +${TOWER_WIN_BONUS_LT} LT thắng trận)*` : '',
+      rewardLt > 0 ? `+${rewardLt.toLocaleString('vi-VN')} ${em('su_linhthach')} *(gồm +${towerWinLt} LT thắng trận)*` : '',
       rewardStarStones > 0 ? `+${rewardStarStones} ${em('pet_star_stone')}` : '',
       rewardEnchantStones > 0 ? `+${rewardEnchantStones} ${em('enchant_stone')}` : '',
       rewardTickets > 0 ? `+${rewardTickets} ${em('gacha_ticket_pet')}` : '',
@@ -1296,7 +1307,7 @@ export async function challengeTower(userId, options = {}) {
       is_fuyumi_cameo: isFuyumiCameo,
       new_tower_floor: nextFloor,
       attempts_used: nextAttempts,
-      attempts_limit: TOWER_DAILY_ATTEMPTS_LIMIT,
+      attempts_limit: towerDailyAttempts,
       reward_linh_thach: won ? rewardLt : actualLtDelta,
       reward_star_stones: rewardStarStones,
       reward_enchant_stones: rewardEnchantStones,
@@ -1307,10 +1318,10 @@ export async function challengeTower(userId, options = {}) {
       webLogUrl: battleRes.webLogUrl,
       image_url: battleRes.finalImageWebpUrl || battleRes.reportImageUrl,
       message: isFuyumiCameo
-        ? `${em('su_winner_trophy')} **KỲ NGỘ THÁP TẦNG ${targetFloor} — HÓA THÂN FUYUMI!**\n• Bạn bất ngờ chạm trán **Fuyumi** (\`${Number(guardian.powerScore || 67038453).toLocaleString('vi-VN')}\` Lực • **${guardian.petName}** • Full S & 3 Lãnh Địa Độc Nhất)!\n• Sau **${battleRes.turnCount} hiệp** giao lưu, **Fuyumi** mỉm cười nương tay và **tính thắng cho bạn vượt Tầng ${targetFloor}**!\n• Phần thưởng: **${rewardSummary}**\n• Tiến độ Tháp: \`Tầng ${nextFloor}/${TOWER_MAX_FLOOR}\` • Lượt hôm nay: \`${nextAttempts}/${TOWER_DAILY_ATTEMPTS_LIMIT}\``
+        ? `${em('su_winner_trophy')} **KỲ NGỘ THÁP TẦNG ${targetFloor} — HÓA THÂN FUYUMI!**\n• Bạn bất ngờ chạm trán **Fuyumi** (\`${Number(guardian.powerScore || 67038453).toLocaleString('vi-VN')}\` Lực • **${guardian.petName}** • Full S & 3 Lãnh Địa Độc Nhất)!\n• Sau **${battleRes.turnCount} hiệp** giao lưu, **Fuyumi** mỉm cười nương tay và **tính thắng cho bạn vượt Tầng ${targetFloor}**!\n• Phần thưởng: **${rewardSummary}**\n• Tiến độ Tháp: \`Tầng ${nextFloor}/${TOWER_MAX_FLOOR}\` • Lượt hôm nay: \`${nextAttempts}/${towerDailyAttempts}\``
         : won
-          ? `${em('su_winner_trophy')} **VƯỢT THÁP TẦNG ${targetFloor} THÀNH CÔNG!**${milestone ? ` *(CHINH PHỤC MỐC TẦNG ${targetFloor}!)*` : isBoss ? ' *(Hạ gục Yêu Vương Boss!)*' : ''}\n• Giao chiến với **${guardianDisplayName}** (Hệ ${guardian.element} • Lv.${guardian.level}) thắng sau **${battleRes.turnCount} hiệp**.\n• Phần thưởng: **${rewardSummary}**\n• Tiến độ Tháp: \`Tầng ${nextFloor}/${TOWER_MAX_FLOOR}\` • Lượt hôm nay: \`${nextAttempts}/${TOWER_DAILY_ATTEMPTS_LIMIT}\``
-          : `${em('su_arena')} **KHIÊU CHIẾN THÁP TẦNG ${targetFloor} THẤT BẠI!**\n• **${guardianDisplayName}** (Hệ ${guardian.element} • Lv.${guardian.level}) quá mạnh sau **${battleRes.turnCount} hiệp**.\n• Phạt thất bại: **${actualLtDelta} ${em('su_linhthach')} Linh Thạch** *(Ví còn: ${newBal.toLocaleString('vi-VN')} LT)*.\n• Hãy nâng cấp Linh Thú (\`/linhthu\`), Khắc Ấn (\`/enchant\`) hoặc mặc thêm Pháp Bảo (\`/equip\`) rồi thử lại!\n• Lượt hôm nay: \`${nextAttempts}/${TOWER_DAILY_ATTEMPTS_LIMIT}\``,
+          ? `${em('su_winner_trophy')} **VƯỢT THÁP TẦNG ${targetFloor} THÀNH CÔNG!**${milestone ? ` *(CHINH PHỤC MỐC TẦNG ${targetFloor}!)*` : isBoss ? ' *(Hạ gục Yêu Vương Boss!)*' : ''}\n• Giao chiến với **${guardianDisplayName}** (Hệ ${guardian.element} • Lv.${guardian.level}) thắng sau **${battleRes.turnCount} hiệp**.\n• Phần thưởng: **${rewardSummary}**\n• Tiến độ Tháp: \`Tầng ${nextFloor}/${TOWER_MAX_FLOOR}\` • Lượt hôm nay: \`${nextAttempts}/${towerDailyAttempts}\``
+          : `${em('su_arena')} **KHIÊU CHIẾN THÁP TẦNG ${targetFloor} THẤT BẠI!**\n• **${guardianDisplayName}** (Hệ ${guardian.element} • Lv.${guardian.level}) quá mạnh sau **${battleRes.turnCount} hiệp**.\n• Phạt thất bại: **${actualLtDelta} ${em('su_linhthach')} Linh Thạch** *(Ví còn: ${newBal.toLocaleString('vi-VN')} LT)*.\n• Hãy nâng cấp Linh Thú (\`/linhthu\`), Khắc Ấn (\`/enchant\`) hoặc mặc thêm Pháp Bảo (\`/equip\`) rồi thử lại!\n• Lượt hôm nay: \`${nextAttempts}/${towerDailyAttempts}\``,
       footer: '',
     };
   });
@@ -1453,13 +1464,14 @@ export async function resetTowerAttempts(userId, options = {}) {
     });
     if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ.' };
 
+    const towerDailyAttempts = Number(getRuntimeConfig('economy_misc').towerDailyAttempts ?? TOWER_DAILY_ATTEMPTS_LIMIT);
     const state = await loadNormalizedQuestRow(cleanId, now);
     if (state.tower_attempts_today <= 0) {
       return {
         success: false,
         status: 400,
         error: 'TOWER_ATTEMPTS_FULL',
-        message: `${em('tower_reset_card')} Lượt đi Tháp hôm nay của bạn đang đầy **${TOWER_DAILY_ATTEMPTS_LIMIT}/${TOWER_DAILY_ATTEMPTS_LIMIT}**, không cần reset *(chưa tiêu hao thẻ)*!`,
+        message: `${em('tower_reset_card')} Lượt đi Tháp hôm nay của bạn đang đầy **${towerDailyAttempts}/${towerDailyAttempts}**, không cần reset *(chưa tiêu hao thẻ)*!`,
       };
     }
 
@@ -1493,9 +1505,9 @@ export async function resetTowerAttempts(userId, options = {}) {
     return {
       success: true,
       attempts_used: 0,
-      attempts_limit: TOWER_DAILY_ATTEMPTS_LIMIT,
+      attempts_limit: towerDailyAttempts,
       remaining_cards: remainingCards,
-      message: `${em('tower_reset_card')} Đã tiêu **1 Thẻ Reset Lượt Đi Tháp**!\n• Lượt khiêu chiến Tháp hôm nay đã hồi đầy **0/${TOWER_DAILY_ATTEMPTS_LIMIT}** *(sẵn sàng đánh tiếp 5 lượt)*.\n• Thẻ còn lại trong túi: **${remainingCards}/15**`,
+      message: `${em('tower_reset_card')} Đã tiêu **1 Thẻ Reset Lượt Đi Tháp**!\n• Lượt khiêu chiến Tháp hôm nay đã hồi đầy **0/${towerDailyAttempts}** *(sẵn sàng đánh tiếp ${towerDailyAttempts} lượt)*.\n• Thẻ còn lại trong túi: **${remainingCards}/15**`,
       footer: '',
     };
   });

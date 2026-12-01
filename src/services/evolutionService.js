@@ -37,6 +37,21 @@ import { computeScaledPetBaseStats, invalidateInventoryCache, normalizeEmojiAwar
 import { getUserBusyExplorationAssets } from './explorerService.js';
 import { invalidateUniqueItemCard, invalidateUniquePetCard } from './staticAssetCacheService.js';
 import { PET_BOND_EVOLUTION_BONUS_POINTS, computeBondTierState, getBondFrameIdForPet, V18_BOND_FRAME_BY_PET } from '../data/v18PetBondCatalog.js';
+import { getRuntimeConfig } from './runtimeConfigService.js';
+
+function getRuntimeEvolutionTiers() {
+  const cfg = getRuntimeConfig('evolution');
+  return [
+    { tier: 1, lt: Number(cfg.tier1Lt ?? 1000), chance: Number(cfg.tier1Prob ?? 0.60) },
+    { tier: 2, lt: Number(cfg.tier2Lt ?? 3000), chance: Number(cfg.tier2Prob ?? 0.70) },
+    { tier: 3, lt: Number(cfg.tier3Lt ?? 5000), chance: Number(cfg.tier3Prob ?? 0.80) },
+    { tier: 4, lt: Number(cfg.tier4Lt ?? 7000), chance: Number(cfg.tier4Prob ?? 0.90) },
+    { tier: 5, lt: Number(cfg.tier5Lt ?? 9000), chance: Number(cfg.tier5Prob ?? 1.00) },
+  ].map((t) => ({
+    ...t,
+    label: `${t.lt.toLocaleString('vi-VN')} LT (${Math.round(t.chance * 100)}%)`,
+  }));
+}
 
 export const EVOLUTION_MIN_LEVEL = 40;
 export const EVOLUTION_MIN_STAR = 8;
@@ -181,11 +196,13 @@ async function withEvoLock(userId, fn) {
 }
 
 export function resolveEvolutionLtTier(rawTierOrLt = 5) {
+  const tiers = getRuntimeEvolutionTiers();
   const num = Number(rawTierOrLt);
   if (num >= 1000) {
-    return EVOLUTION_LT_TIERS.find((t) => t.lt === num) || EVOLUTION_LT_TIERS[4];
+    return tiers.find((t) => t.lt === num) || tiers[4];
   }
-  return EVOLUTION_TIER_BY_KEY[String(Math.floor(num))] || EVOLUTION_LT_TIERS[4];
+  const key = Math.floor(num);
+  return tiers.find((t) => t.tier === key) || tiers[4];
 }
 
 async function loadEvolutionContext(cleanId, options = {}) {
@@ -255,15 +272,23 @@ export async function getEvolutionHub(userId, options = {}) {
     return true;
   });
 
+  const evoCfg = getRuntimeConfig('evolution');
+  const minLevel = Number(evoCfg.minLevel ?? EVOLUTION_MIN_LEVEL);
+  const minStar = Number(evoCfg.minStar ?? EVOLUTION_MIN_STAR);
+  const crystalsReq = Number(evoCfg.crystalsRequired ?? EVOLUTION_CRYSTAL_COST);
+  const craftShards = Number(evoCfg.craftShardCost ?? CRAFT_EVO_CRYSTAL_SHARDS);
+  const craftLt = Number(evoCfg.craftLtCost ?? CRAFT_EVO_CRYSTAL_LT);
+  const ltTiers = getRuntimeEvolutionTiers();
+
   const evoLines = uniquePets.length > 0
     ? uniquePets.map((p) => {
       const evo = V17_PET_EVOLUTIONS[p.pet_type];
-      const eligible = !p.is_evolved && Number(p.level || 1) >= EVOLUTION_MIN_LEVEL && Number(p.star || 1) >= EVOLUTION_MIN_STAR && p.status === 'ready';
+      const eligible = !p.is_evolved && Number(p.level || 1) >= minLevel && Number(p.star || 1) >= minStar && p.status === 'ready';
       const statusBadge = p.is_evolved
         ? `${tierEmoji('evolved_supreme')} **ĐÃ CHÂN THẦN** *(Ult: ${evo.ultimate.name})*`
         : eligible
           ? `${uiEm('ui_check')} Sẵn sàng tiến hóa`
-          : `*(Cần Lv.${EVOLUTION_MIN_LEVEL} & ${EVOLUTION_MIN_STAR}★ — hiện Lv.${p.level || 1} • ${p.star || 1}★)*`;
+          : `*(Cần Lv.${minLevel} & ${minStar}★ — hiện Lv.${p.level || 1} • ${p.star || 1}★)*`;
       return `• ${petEmoji(p.pet_type, '', Boolean(p.is_evolved))} \`${p.pet_type}\` **${p.pet_name}**: ${statusBadge}`;
     })
     : ['• Bạn chưa sở hữu Linh Thú Độc Nhất nào trong 40 chủng loại có thể Tiến Hóa.'];
@@ -285,19 +310,19 @@ export async function getEvolutionHub(userId, options = {}) {
       items: sacrificeItemPool.length,
       domains: sacrificeDomainPool.length,
     },
-    lt_tiers: EVOLUTION_LT_TIERS,
+    lt_tiers: ltTiers,
     title: `${tierEmoji('evolved_supreme')} ĐIỆN TIẾN HÓA CHÂN THẦN (/tienhoa)`,
     description: [
       `• ${em('su_linhthach')} **Linh Thạch:** **${bal.toLocaleString('vi-VN')} LT** • ${em('evo_crystal')} **Hồng Mông Tiến Hóa Tinh:** \`${crystals}\` • ${em('chaos_essence_shard')} **Mảnh Tinh Hoa Hỗn Độn:** \`${shards}\``,
       '',
-      `**Tab 1 — Tiến Hóa Linh Thú Độc Nhất (Cần \`Lv.40 & 8★\` + \`${EVOLUTION_CRYSTAL_COST} Hồng Mông Tiến Hóa Tinh\`):**`,
+      `**Tab 1 — Tiến Hóa Linh Thú Độc Nhất (Cần \`Lv.${minLevel} & ${minStar}★\` + \`${crystalsReq} Hồng Mông Tiến Hóa Tinh\`):**`,
       ...evoLines,
       '',
       `**Mức Phí Linh Thạch (Xịt CHỈ mất LT, GIỮ Hồng Mông):**`,
-      `• \`1.000 LT (60%)\` • \`3.000 LT (70%)\` • \`5.000 LT (80%)\` • \`7.000 LT (90%)\` • \`9.000 LT (100%)\``,
+      `• ${ltTiers.map((t) => `\`${t.label}\``).join(' • ')}`,
       '',
       `**Tab 2 — Chế Tạo Hồng Mông Tiến Hóa Tinh:**`,
-      `• Công thức: **\`3\` Mảnh Tinh Hoa Hỗn Độn + \`1\` Đồ Thần Thoại thường** *(Pet / Vũ Khí / Bảo Ngọc / Chiến Hồn / Linh Vực / Thần Thức / Thần Cảnh)* **+ \`2.500 LT\` = \`1\` Hồng Mông Tiến Hóa Tinh** *(${readySummary})*`,
+      `• Công thức: **\`${craftShards}\` Mảnh Tinh Hoa Hỗn Độn + \`1\` Đồ Thần Thoại thường** *(Pet / Vũ Khí / Bảo Ngọc / Chiến Hồn / Linh Vực / Thần Thức / Thần Cảnh)* **+ \`${craftLt.toLocaleString('vi-VN')} LT\` = \`1\` Hồng Mông Tiến Hóa Tinh** *(${readySummary})*`,
     ].join('\n'),
     color: '#fb7185',
     footer: '',
@@ -351,24 +376,28 @@ export async function evolveUniquePet(userId, options = {}) {
       };
     }
 
+    const evoCfg = getRuntimeConfig('evolution');
+    const minLevel = Number(evoCfg.minLevel ?? EVOLUTION_MIN_LEVEL);
+    const minStar = Number(evoCfg.minStar ?? EVOLUTION_MIN_STAR);
+    const crystalsReq = Number(evoCfg.crystalsRequired ?? EVOLUTION_CRYSTAL_COST);
     const lvl = Number(target.level || 1);
     const star = Number(target.star || 1);
-    if (lvl < EVOLUTION_MIN_LEVEL || star < EVOLUTION_MIN_STAR) {
+    if (lvl < minLevel || star < minStar) {
       return {
         success: false,
         status: 400,
         error: 'REQUIREMENTS_NOT_MET',
-        message: `Cần đạt tối thiểu **Lv.${EVOLUTION_MIN_LEVEL} & ${EVOLUTION_MIN_STAR}★** để tiến hóa *(Hiện tại: **Lv.${lvl} • ${star}★**)*!`,
+        message: `Cần đạt tối thiểu **Lv.${minLevel} & ${minStar}★** để tiến hóa *(Hiện tại: **Lv.${lvl} • ${star}★**)*!`,
       };
     }
 
     const crystalQty = Number(inv.evo_crystal || 0);
-    if (crystalQty < EVOLUTION_CRYSTAL_COST) {
+    if (crystalQty < crystalsReq) {
       return {
         success: false,
         status: 400,
         error: 'MISSING_EVO_CRYSTAL',
-        message: `Cần **${EVOLUTION_CRYSTAL_COST} ${em('evo_crystal')} Hồng Mông Tiến Hóa Tinh** để tiến hóa *(Hiện có: \`${crystalQty}\` — Hãy chế tạo ở Tab 2 hoặc mua ở \`/shop_dacbiet\`)*!`,
+        message: `Cần **${crystalsReq} ${em('evo_crystal')} Hồng Mông Tiến Hóa Tinh** để tiến hóa *(Hiện có: \`${crystalQty}\` — Hãy chế tạo ở Tab 2 hoặc mua ở \`/shop_dacbiet\`)*!`,
       };
     }
 
@@ -415,7 +444,7 @@ export async function evolveUniquePet(userId, options = {}) {
       base_spd: target.spd || 500,
     };
     const scaled = computeScaledPetBaseStats(baseMeta, lvl, star, true);
-    const nextCrystal = crystalQty - EVOLUTION_CRYSTAL_COST;
+    const nextCrystal = crystalQty - crystalsReq;
     const prevAffPts = Number(target.affection_points || 0);
     const nextAffPts = Math.min(12000, prevAffPts + PET_BOND_EVOLUTION_BONUS_POINTS);
     const nextBondState = computeBondTierState(target.pet_type, nextAffPts, true);
@@ -702,22 +731,25 @@ export async function craftEvoCrystal(userId, options = {}) {
       }
     }
 
+    const evoCfg = getRuntimeConfig('evolution');
+    const craftShards = Number(evoCfg.craftShardCost ?? CRAFT_EVO_CRYSTAL_SHARDS);
+    const craftLt = Number(evoCfg.craftLtCost ?? CRAFT_EVO_CRYSTAL_LT);
     const shardQty = Number(inv.chaos_essence_shard || 0);
-    if (shardQty < CRAFT_EVO_CRYSTAL_SHARDS) {
+    if (shardQty < craftShards) {
       return {
         success: false,
         status: 400,
         error: 'INSUFFICIENT_CHAOS_SHARDS',
-        message: `Cần **${CRAFT_EVO_CRYSTAL_SHARDS} ${em('chaos_essence_shard')} Mảnh Tinh Hoa Hỗn Độn** *(hiện có: **${shardQty}**)*!`,
+        message: `Cần **${craftShards} ${em('chaos_essence_shard')} Mảnh Tinh Hoa Hỗn Độn** *(hiện có: **${shardQty}**)*!`,
       };
     }
     const bal = Number(user.linh_thach || 0);
-    if (bal < CRAFT_EVO_CRYSTAL_LT) {
+    if (bal < craftLt) {
       return {
         success: false,
         status: 400,
         error: 'INSUFFICIENT_FUNDS',
-        message: `Cần **${CRAFT_EVO_CRYSTAL_LT.toLocaleString('vi-VN')}** ${em('su_linhthach')} **LT** *(hiện có: ${bal.toLocaleString('vi-VN')} LT)*!`,
+        message: `Cần **${craftLt.toLocaleString('vi-VN')}** ${em('su_linhthach')} **LT** *(hiện có: ${bal.toLocaleString('vi-VN')} LT)*!`,
       };
     }
 
@@ -737,8 +769,8 @@ export async function craftEvoCrystal(userId, options = {}) {
       const previewMsg = [
         `Thao tác này sẽ **TIÊU HAO VĨNH VIỄN** các nguyên liệu sau:`,
         `• **1×** ${matched.icon} **${matched.name}** *(${detailSub})*`,
-        `• **${CRAFT_EVO_CRYSTAL_SHARDS}×** ${em('chaos_essence_shard')} **Mảnh Tinh Hoa Hỗn Độn**`,
-        `• **${CRAFT_EVO_CRYSTAL_LT.toLocaleString('vi-VN')}** ${em('su_linhthach')} **Linh Thạch**`,
+        `• **${craftShards}×** ${em('chaos_essence_shard')} **Mảnh Tinh Hoa Hỗn Độn**`,
+        `• **${craftLt.toLocaleString('vi-VN')}** ${em('su_linhthach')} **Linh Thạch**`,
         '',
         `→ Thu về: **+1 ${em('evo_crystal')} Hồng Mông Tiến Hóa Tinh**. Bấm **Xác Nhận Chế Tạo** để hoàn tất!`,
       ].join('\n');
@@ -758,8 +790,8 @@ export async function craftEvoCrystal(userId, options = {}) {
       };
     }
 
-    const nextBal = bal - CRAFT_EVO_CRYSTAL_LT;
-    const nextShards = shardQty - CRAFT_EVO_CRYSTAL_SHARDS;
+    const nextBal = bal - craftLt;
+    const nextShards = shardQty - craftShards;
     const nextCrystals = Number(inv.evo_crystal || 0) + 1;
 
     if (supabase) {
@@ -856,7 +888,7 @@ export async function craftEvoCrystal(userId, options = {}) {
 
     const successMsg = [
       `Đã dung hợp thành công **1 ${em('evo_crystal')} Hồng Mông Tiến Hóa Tinh**!`,
-      `• **Đã tiêu hao:** \`${CRAFT_EVO_CRYSTAL_SHARDS}\` Mảnh Hỗn Độn + ${matched.icon} **${matched.name}** *(${matched.categoryLabel})* + \`${CRAFT_EVO_CRYSTAL_LT.toLocaleString('vi-VN')} LT\``,
+      `• **Đã tiêu hao:** \`${craftShards}\` Mảnh Hỗn Độn + ${matched.icon} **${matched.name}** *(${matched.categoryLabel})* + \`${craftLt.toLocaleString('vi-VN')} LT\``,
       `• **Hiện có:** ${em('evo_crystal')} \`${nextCrystals}\` • ${em('chaos_essence_shard')} \`${nextShards}\` • **${nextBal.toLocaleString('vi-VN')} LT**`,
     ].join('\n');
 

@@ -17,6 +17,7 @@ import { em, uiEm } from '../config/emojiHelper.js';
 import { sanitizeUserId, ensureUserInitialized, pickCleanDisplayValue } from './profileService.js';
 import { getVnDateKey, getEffectiveLuckAndFortune, formatLuckSummaryLines } from './luckAndFortuneService.js';
 import { applyAllSourceLtBonus } from './petBondService.js';
+import { getRuntimeConfig } from './runtimeConfigService.js';
 
 export const TEA_DAILY_POINTS_MAX = 3;
 export const TEA_MAX_BREWS_PER_DAY = TEA_DAILY_POINTS_MAX;
@@ -155,11 +156,17 @@ function buildTeaSessionEmbedPayload(session, dailyRow, luckInfo, now = new Date
 
   const hostTotalInPot = Number(session.host_brew_lt || 0) + guests.reduce((s, g) => s + Number(g.host_total_lt || 0), 0);
 
+  const econCfg = getRuntimeConfig('economy_misc');
+  const teaDailyPots = Number(econCfg.teaDailyPots ?? TEA_DAILY_POINTS_MAX);
+  const teaLtMin = Number(econCfg.teaBaseLtMin ?? TEA_BASE_LT_MIN);
+  const teaLtMax = Math.max(teaLtMin, Number(econCfg.teaBaseLtMax ?? TEA_BASE_LT_MAX));
+  const teaLuckMult = Number(econCfg.teaLuckMult ?? TEA_LUCK_LT_MULT);
+
   const hostPointsUsed = getDailyTeaPointsUsed(dailyRow);
-  const hostPointsRemaining = Math.max(0, TEA_DAILY_POINTS_MAX - hostPointsUsed);
+  const hostPointsRemaining = Math.max(0, teaDailyPots - hostPointsUsed);
 
   const lines = [
-    `${potEm} **Chủ Ấm:** <@${session.host_user_id}> *(Điểm Trà hôm nay: đã dùng **${hostPointsUsed}/${TEA_DAILY_POINTS_MAX}**, còn **${hostPointsRemaining}** điểm • Pha & Ké đều -1 điểm)*`,
+    `${potEm} **Chủ Ấm:** <@${session.host_user_id}> *(Điểm Trà hôm nay: đã dùng **${hostPointsUsed}/${teaDailyPots}**, còn **${hostPointsRemaining}** điểm • Pha & Ké đều -1 điểm)*`,
     `• **Thưởng Pha Ấm:** **+${Number(session.host_brew_lt).toLocaleString('vi-VN')}** ${lt} *(Tổng ấm hiện thu về: **${hostTotalInPot.toLocaleString('vi-VN')}** ${lt})*`,
     `• ${statusLine}`,
     '',
@@ -167,7 +174,7 @@ function buildTeaSessionEmbedPayload(session, dailyRow, luckInfo, now = new Date
     ...guestLines,
     '',
     luckInfo ? formatLuckSummaryLines(luckInfo) : '',
-    `> *Mỗi lượt Ké Chén trong 2 phút giúp cả Khách & Chủ Ấm nhận thêm \`200–300 LT + (%Luck × 5 LT)\`!*`,
+    `> *Mỗi lượt Ké Chén trong 2 phút giúp cả Khách & Chủ Ấm nhận thêm \`${teaLtMin}–${teaLtMax} LT + (%Luck × ${teaLuckMult} LT)\`!*`,
   ].filter(Boolean);
 
   return {
@@ -191,9 +198,13 @@ export async function brewTea(userId, opts = {}) {
   const nowIso = now.toISOString();
 
   return withTeaLock(`user:${cleanId}`, async () => {
+    const econCfg = getRuntimeConfig('economy_misc');
+    const teaDailyPots = Number(econCfg.teaDailyPots ?? TEA_DAILY_POINTS_MAX);
+    const teaLtMin = Number(econCfg.teaBaseLtMin ?? TEA_BASE_LT_MIN);
+    const teaLtMax = Math.max(teaLtMin, Number(econCfg.teaBaseLtMax ?? TEA_BASE_LT_MAX));
     const daily = await getDailyTeaRecord(cleanId, dateKey);
     const pointsUsed = getDailyTeaPointsUsed(daily);
-    if (pointsUsed >= TEA_DAILY_POINTS_MAX) {
+    if (pointsUsed >= teaDailyPots) {
       return {
         success: false,
         status: 200,
@@ -201,12 +212,12 @@ export async function brewTea(userId, opts = {}) {
         brews_used: daily.brew_count,
         guest_joins_used: daily.guest_join_count,
         points_used: pointsUsed,
-        points_max: TEA_DAILY_POINTS_MAX,
+        points_max: teaDailyPots,
         points_remaining: 0,
         brews_remaining: 0,
-        title: `${em('tea_ceremony_pot', em('su_warn'))} ĐÃ HẾT 3/3 ĐIỂM THƯỞNG TRÀ HÔM NAY`,
-        description: `Hôm nay đạo hữu đã dùng hết **${TEA_DAILY_POINTS_MAX}/${TEA_DAILY_POINTS_MAX} Điểm Thưởng Trà** *(Pha ấm \`${daily.brew_count}\` lần + Ké Chén \`${daily.guest_join_count}\` lần — mỗi lượt đều tốn \`-1 điểm\`)*. Hãy chờ qua \`00:00\` UTC+7 ngày mai nhé!`,
-        message: `Hôm nay đạo hữu đã dùng hết **${TEA_DAILY_POINTS_MAX}/${TEA_DAILY_POINTS_MAX} Điểm Thưởng Trà**!`,
+        title: `${em('tea_ceremony_pot', em('su_warn'))} ĐÃ HẾT ${teaDailyPots}/${teaDailyPots} ĐIỂM THƯỞNG TRÀ HÔM NAY`,
+        description: `Hôm nay đạo hữu đã dùng hết **${teaDailyPots}/${teaDailyPots} Điểm Thưởng Trà** *(Pha ấm \`${daily.brew_count}\` lần + Ké Chén \`${daily.guest_join_count}\` lần — mỗi lượt đều tốn \`-1 điểm\`)*. Hãy chờ qua \`00:00\` UTC+7 ngày mai nhé!`,
+        message: `Hôm nay đạo hữu đã dùng hết **${teaDailyPots}/${teaDailyPots} Điểm Thưởng Trà**!`,
       };
     }
 
@@ -215,7 +226,7 @@ export async function brewTea(userId, opts = {}) {
       avatarUrl: pickCleanDisplayValue(opts.avatarUrl),
     };
     const luckInfo = await getEffectiveLuckAndFortune(cleanId, now);
-    const rawHostBrewLt = randomInt(TEA_BASE_LT_MIN, TEA_BASE_LT_MAX, rng);
+    const rawHostBrewLt = randomInt(teaLtMin, teaLtMax, rng);
     const hostBrewLt = (await applyAllSourceLtBonus(cleanId, rawHostBrewLt)).finalLt;
     const creditRes = await creditUserLt(cleanId, hostBrewLt, nowIso, displayOpts);
 
@@ -226,7 +237,7 @@ export async function brewTea(userId, opts = {}) {
     };
     await upsertDailyTeaRecord(nextDaily, nowIso);
     const nextPointsUsed = getDailyTeaPointsUsed(nextDaily);
-    const nextPointsRemaining = Math.max(0, TEA_DAILY_POINTS_MAX - nextPointsUsed);
+    const nextPointsRemaining = Math.max(0, teaDailyPots - nextPointsUsed);
 
     const sessionKey = `tea_${crypto.randomBytes(6).toString('hex')}`;
     const expiresAt = new Date(now.getTime() + TEA_SESSION_TTL_MS).toISOString();
@@ -268,7 +279,7 @@ export async function brewTea(userId, opts = {}) {
       brews_used: nextDaily.brew_count,
       guest_joins_used: nextDaily.guest_join_count,
       points_used: nextPointsUsed,
-      points_max: TEA_DAILY_POINTS_MAX,
+      points_max: teaDailyPots,
       points_remaining: nextPointsRemaining,
       brews_remaining: nextPointsRemaining,
       expires_at: expiresAt,
@@ -351,17 +362,23 @@ export async function joinTeaPot(sessionKeyOrId, guestUserId, opts = {}) {
       };
     }
 
+    const econCfg = getRuntimeConfig('economy_misc');
+    const teaDailyPots = Number(econCfg.teaDailyPots ?? TEA_DAILY_POINTS_MAX);
+    const teaLtMin = Number(econCfg.teaBaseLtMin ?? TEA_BASE_LT_MIN);
+    const teaLtMax = Math.max(teaLtMin, Number(econCfg.teaBaseLtMax ?? TEA_BASE_LT_MAX));
+    const teaLuckMult = Number(econCfg.teaLuckMult ?? TEA_LUCK_LT_MULT);
+
     const guestDaily = await getDailyTeaRecord(cleanGuestId, dateKey);
     const guestPointsUsed = getDailyTeaPointsUsed(guestDaily);
-    if (guestPointsUsed >= TEA_DAILY_POINTS_MAX) {
+    if (guestPointsUsed >= teaDailyPots) {
       return {
         success: false,
         status: 200,
         error: 'TEA_GUEST_LIMIT_REACHED',
         points_used: guestPointsUsed,
-        points_max: TEA_DAILY_POINTS_MAX,
+        points_max: teaDailyPots,
         points_remaining: 0,
-        message: `${em('tea_cup_cheers', em('su_warn'))} Hôm nay bạn đã dùng hết **${TEA_DAILY_POINTS_MAX}/${TEA_DAILY_POINTS_MAX} Điểm Thưởng Trà** *(Pha ấm \`${guestDaily.brew_count}\` + Ké Chén \`${guestDaily.guest_join_count}\` — mỗi lần đều tốn \`-1 điểm\`)*! Hẹn bạn ngày mai nhé.`,
+        message: `${em('tea_cup_cheers', em('su_warn'))} Hôm nay bạn đã dùng hết **${teaDailyPots}/${teaDailyPots} Điểm Thưởng Trà** *(Pha ấm \`${guestDaily.brew_count}\` + Ké Chén \`${guestDaily.guest_join_count}\` — mỗi lần đều tốn \`-1 điểm\`)*! Hẹn bạn ngày mai nhé.`,
       };
     }
 
@@ -373,12 +390,12 @@ export async function joinTeaPot(sessionKeyOrId, guestUserId, opts = {}) {
     const guestLuckPct = Math.max(0, Math.round(Number(guestLuck.totalLuckPct || 0)));
     const hostLuckPct = Math.max(0, Math.round(Number(hostLuck.totalLuckPct || 0)));
 
-    const guestBaseLt = randomInt(TEA_BASE_LT_MIN, TEA_BASE_LT_MAX, rng);
-    const guestLuckBonusLt = Math.max(0, Math.round(guestLuckPct * TEA_LUCK_LT_MULT));
+    const guestBaseLt = randomInt(teaLtMin, teaLtMax, rng);
+    const guestLuckBonusLt = Math.max(0, Math.round(guestLuckPct * teaLuckMult));
     const guestTotalLt = (await applyAllSourceLtBonus(cleanGuestId, guestBaseLt + guestLuckBonusLt)).finalLt;
 
-    const hostBaseLt = randomInt(TEA_BASE_LT_MIN, TEA_BASE_LT_MAX, rng);
-    const hostLuckBonusLt = Math.max(0, Math.round(hostLuckPct * TEA_LUCK_LT_MULT));
+    const hostBaseLt = randomInt(teaLtMin, teaLtMax, rng);
+    const hostLuckBonusLt = Math.max(0, Math.round(hostLuckPct * teaLuckMult));
     const hostTotalLt = (await applyAllSourceLtBonus(session.host_user_id, hostBaseLt + hostLuckBonusLt)).finalLt;
 
     const displayOpts = {
@@ -436,10 +453,10 @@ export async function joinTeaPot(sessionKeyOrId, guestUserId, opts = {}) {
     const lt = em('su_linhthach');
     const cupEm = em('tea_cup_cheers', em('su_sparkle'));
     const nextGuestPointsUsed = getDailyTeaPointsUsed(nextGuestDaily);
-    const nextGuestPointsRemaining = Math.max(0, TEA_DAILY_POINTS_MAX - nextGuestPointsUsed);
+    const nextGuestPointsRemaining = Math.max(0, teaDailyPots - nextGuestPointsUsed);
     const guestReplyMsg = [
       `${cupEm} <@${cleanGuestId}> vừa **Ké Chén** ấm trà của <@${session.host_user_id}>! *(-1 Điểm Trà)*`,
-      `• **Bạn nhận:** **+${guestTotalLt.toLocaleString('vi-VN')}** ${lt} *(${guestBaseLt} gốc + ${guestLuckBonusLt} từ \`${guestLuckPct}% Luck\` • Còn **${nextGuestPointsRemaining}/${TEA_DAILY_POINTS_MAX}** điểm hôm nay)*`,
+      `• **Bạn nhận:** **+${guestTotalLt.toLocaleString('vi-VN')}** ${lt} *(${guestBaseLt} gốc + ${guestLuckBonusLt} từ \`${guestLuckPct}% Luck\` • Còn **${nextGuestPointsRemaining}/${teaDailyPots}** điểm hôm nay)*`,
       `• **Chủ ấm nhận thêm:** **+${hostTotalLt.toLocaleString('vi-VN')}** ${lt} *(${hostBaseLt} gốc + ${hostLuckBonusLt} từ \`${hostLuckPct}% Luck\`)*`,
     ].join('\n');
 

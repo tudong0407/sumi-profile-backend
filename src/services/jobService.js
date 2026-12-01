@@ -28,6 +28,7 @@ import { computeLevelUpLinhThachReward } from './expService.js';
 import { getVnDateKey, trackQuestActivity } from './questService.js';
 import { getEffectiveLuckAndFortune } from './luckAndFortuneService.js';
 import { getActivePetBondBuffs } from './petBondService.js';
+import { getRuntimeConfig } from './runtimeConfigService.js';
 
 const jobLocks = new Map();
 
@@ -73,6 +74,7 @@ export async function getJobStatus(userId, options = {}) {
     .maybeSingle();
 
   const todayKey = getVnDateKey(now);
+  const jobsDailyLimit = Number(getRuntimeConfig('economy_misc').jobsDailyLimit ?? JOB_DAILY_LIMIT);
   const jobsToday = qRow?.job_date === todayKey ? Number(qRow?.jobs_today || 0) : 0;
   const lastJobMs = qRow?.last_job_at ? new Date(qRow.last_job_at).getTime() : 0;
   const remainingMs = lastJobMs > 0 ? Math.max(0, JOB_COOLDOWN_MS - (now.getTime() - lastJobMs)) : 0;
@@ -81,8 +83,8 @@ export async function getJobStatus(userId, options = {}) {
     `• ${j.icon} **${j.name}** (\`${j.job_id}\`) — \`${j.ltMin}–${j.ltMax}\` ${em('su_linhthach')} • **+${j.exp} EXP**\n  *${j.summary}*`,
   ).join('\n');
 
-  const cooldownLine = jobsToday >= JOB_DAILY_LIMIT
-    ? `• Hôm nay đã làm hết **${JOB_DAILY_LIMIT}/${JOB_DAILY_LIMIT} ca** (reset 00:00 UTC+7).`
+  const cooldownLine = jobsToday >= jobsDailyLimit
+    ? `• Hôm nay đã làm hết **${jobsDailyLimit}/${jobsDailyLimit} ca** (reset 00:00 UTC+7).`
     : remainingMs > 0
       ? `• Đang nghỉ hồi sức: còn **${formatCooldownLeft(remainingMs)}** nữa mới nhận ca tiếp.`
       : `• Sẵn sàng nhận việc! Dùng \`/job nghe:<ten_nghe>\` hoặc chọn bên dưới.`;
@@ -93,14 +95,14 @@ export async function getJobStatus(userId, options = {}) {
     username: user.username,
     job_date: todayKey,
     jobs_today: jobsToday,
-    daily_limit: JOB_DAILY_LIMIT,
-    remaining_shifts: Math.max(0, JOB_DAILY_LIMIT - jobsToday),
+    daily_limit: jobsDailyLimit,
+    remaining_shifts: Math.max(0, jobsDailyLimit - jobsToday),
     cooldown_remaining_ms: remainingMs,
     cooldown_remaining_text: remainingMs > 0 ? formatCooldownLeft(remainingMs) : '',
-    can_work: jobsToday < JOB_DAILY_LIMIT && remainingMs === 0,
+    can_work: jobsToday < jobsDailyLimit && remainingMs === 0,
     jobs: JOBS_CATALOG,
     message: [
-      `${em('su_linhthach')} **BẢNG VIỆC LÀM TIÊN GIỚI (${jobsToday}/${JOB_DAILY_LIMIT} ca hôm nay)**`,
+      `${em('su_linhthach')} **BẢNG VIỆC LÀM TIÊN GIỚI (${jobsToday}/${jobsDailyLimit} ca hôm nay)**`,
       cooldownLine,
       '',
       jobListText,
@@ -140,16 +142,17 @@ export async function doJob(userId, rawJobId = '', options = {}) {
       .maybeSingle();
 
     const todayKey = getVnDateKey(now);
+    const jobsDailyLimit = Number(getRuntimeConfig('economy_misc').jobsDailyLimit ?? JOB_DAILY_LIMIT);
     const jobsToday = qRow?.job_date === todayKey ? Number(qRow?.jobs_today || 0) : 0;
 
-    if (jobsToday >= JOB_DAILY_LIMIT) {
+    if (jobsToday >= jobsDailyLimit) {
       return {
         success: false,
         status: 400,
         error: 'JOB_DAILY_LIMIT_REACHED',
         jobs_today: jobsToday,
-        daily_limit: JOB_DAILY_LIMIT,
-        message: `${job.icon} Bạn đã làm hết **${JOB_DAILY_LIMIT}/${JOB_DAILY_LIMIT} ca** hôm nay rồi! Hãy nghỉ ngơi và quay lại sau **00:00 UTC+7**.`,
+        daily_limit: jobsDailyLimit,
+        message: `${job.icon} Bạn đã làm hết **${jobsDailyLimit}/${jobsDailyLimit} ca** hôm nay rồi! Hãy nghỉ ngơi và quay lại sau **00:00 UTC+7**.`,
       };
     }
 
@@ -164,8 +167,8 @@ export async function doJob(userId, rawJobId = '', options = {}) {
         cooldown_remaining_ms: remMs,
         cooldown_remaining_text: formatCooldownLeft(remMs),
         jobs_today: jobsToday,
-        daily_limit: JOB_DAILY_LIMIT,
-        message: `${job.icon} Bạn vừa hoàn thành ca làm gần đây! Vui lòng chờ **${formatCooldownLeft(remMs)}** nữa để nhận ca tiếp *(hôm nay: ${jobsToday}/${JOB_DAILY_LIMIT})*.`,
+        daily_limit: jobsDailyLimit,
+        message: `${job.icon} Bạn vừa hoàn thành ca làm gần đây! Vui lòng chờ **${formatCooldownLeft(remMs)}** nữa để nhận ca tiếp *(hôm nay: ${jobsToday}/${jobsDailyLimit})*.`,
       };
     }
 
@@ -253,12 +256,12 @@ export async function doJob(userId, rawJobId = '', options = {}) {
       unlocked_level_role_id: unlockedRole?.roleId || '',
       unlocked_level_role_name: unlockedRole?.name || '',
       jobs_today: nextJobsToday,
-      daily_limit: JOB_DAILY_LIMIT,
+      daily_limit: jobsDailyLimit,
       message: [
         `${job.icon} **HOÀN THÀNH CA LÀM: ${job.name.toUpperCase()}!**`,
         `> *${story}*`,
         `• Tiền công: **+${rewardLt}** ${em('su_linhthach')} **Linh Thạch** • Tu vi: **+${rewardExp} EXP**${lvlUpNote}`,
-        `• Số dư ví: **${finalBal.toLocaleString('vi-VN')} LT** • Ca hôm nay: \`${nextJobsToday}/${JOB_DAILY_LIMIT}\` *(Hồi chiêu 1 giờ)*`,
+        `• Số dư ví: **${finalBal.toLocaleString('vi-VN')} LT** • Ca hôm nay: \`${nextJobsToday}/${jobsDailyLimit}\` *(Hồi chiêu 1 giờ)*`,
       ].join('\n'),
     };
   });

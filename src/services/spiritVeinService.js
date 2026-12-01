@@ -18,6 +18,7 @@ import { getUserPartyRecord } from './partyService.js';
 import { compileCombatant } from './battleEngine/statsCompiler.js';
 import { applyFatigueToCombatant, simulateTeamBattle } from './battleEngine/teamBattleService.js';
 import { grantCombatBondPoints, applyAllSourceLtBonus, getActivePetBondBuffs } from './petBondService.js';
+import { getRuntimeConfig } from './runtimeConfigService.js';
 
 export const GOLDEN_HOURS_VN = [8, 12, 18, 20, 21, 22];
 export const VEIN_SLOTS_PER_HOUR = 4;
@@ -102,11 +103,14 @@ export function computeCurrentFatigueInfo(fatRow, now = new Date()) {
   if (!fatRow) {
     return { fatiguePct: 0, remainingPowerPct: 100, nextDecayMinutes: 0, hoursToFullClear: 0 };
   }
+  const econCfg = getRuntimeConfig('economy_misc');
+  const fatiguePerCap = Number(econCfg.veinFatiguePerCap ?? FATIGUE_GAIN_PER_CAPTURE);
+  const fatigueMax = Number(econCfg.veinFatigueMax ?? FATIGUE_MAX_PCT);
   const hasStoredPct = fatRow.fatigue_pct !== undefined && fatRow.fatigue_pct !== null;
   const rawStored = hasStoredPct
     ? Number(fatRow.fatigue_pct)
-    : Number(fatRow.consecutive_wins || 0) * FATIGUE_GAIN_PER_CAPTURE;
-  const storedPct = Math.max(0, Math.min(FATIGUE_MAX_PCT, Math.round(Number(rawStored) || 0)));
+    : Number(fatRow.consecutive_wins || 0) * fatiguePerCap;
+  const storedPct = Math.max(0, Math.min(fatigueMax, Math.round(Number(rawStored) || 0)));
   if (storedPct <= 0) {
     return { fatiguePct: 0, remainingPowerPct: 100, nextDecayMinutes: 0, hoursToFullClear: 0 };
   }
@@ -446,8 +450,11 @@ export async function getSpiritVeinsOverview(userId = null, opts = {}) {
       .maybeSingle();
     userFatigueInfo = computeCurrentFatigueInfo(fat, now);
   }
+  const econCfg = getRuntimeConfig('economy_misc');
+  const fatiguePerCap = Number(econCfg.veinFatiguePerCap ?? FATIGUE_GAIN_PER_CAPTURE);
+  const fatigueMax = Number(econCfg.veinFatigueMax ?? FATIGUE_MAX_PCT);
   const userFatiguePct = userFatigueInfo.fatiguePct;
-  const userFatigueStacks = userFatiguePct > 0 ? Math.min(4, Math.ceil(userFatiguePct / FATIGUE_GAIN_PER_CAPTURE)) : 0;
+  const userFatigueStacks = userFatiguePct > 0 ? Math.min(4, Math.ceil(userFatiguePct / Math.max(1, fatiguePerCap))) : 0;
 
   const lt = em('su_linhthach');
   if (!canOpen) {
@@ -468,7 +475,7 @@ export async function getSpiritVeinsOverview(userId = null, opts = {}) {
         `• **Đợt tiếp theo:** **${info.nextGoldenHourLabel}**`,
         `• **Tỉ lệ ra mỏ:** F \`17%\` • E \`16%\` • D \`15%\` • C \`13%\` • B \`10%\` • A \`8%\` • S \`6%\` • S+ \`5%\` • SS \`4%\` • SS+ \`3%\` • SSS \`2%\` • SSS+ \`1%\``,
         userFatiguePct > 0
-          ? `• ${uiEm('ui_warn')} **Mệt mỏi hiện tại:** **-${userFatiguePct}%** *(tối đa **90%**, giảm **-10%/giờ**, giảm tiếp sau **${userFatigueInfo.nextDecayMinutes} phút**, hồi sạch sau ~**${userFatigueInfo.hoursToFullClear} giờ**)*.`
+          ? `• ${uiEm('ui_warn')} **Mệt mỏi hiện tại:** **-${userFatiguePct}%** *(tối đa **${fatigueMax}%**, giảm **-10%/giờ**, giảm tiếp sau **${userFatigueInfo.nextDecayMinutes} phút**, hồi sạch sau ~**${userFatigueInfo.hoursToFullClear} giờ**)*.`
           : `• Hãy tranh thủ lập Tổ Đội 3 người bằng \`/party\` trước giờ mở mỏ nhé!`,
       ].join('\n'),
     };
@@ -541,8 +548,8 @@ export async function getSpiritVeinsOverview(userId = null, opts = {}) {
     : null;
 
   const fatigueLine = userFatiguePct > 0
-    ? `${uiEm('ui_warn')} **Mệt Mỏi Hiện Tại:** **-${userFatiguePct}% Chiến Lực** *(Còn **${userFatigueInfo.remainingPowerPct}%** sức mạnh • Trần **90%**, tự giảm **-10%/giờ**, giảm tiếp sau **${userFatigueInfo.nextDecayMinutes} phút**, hồi sạch sau ~**${userFatigueInfo.hoursToFullClear} giờ**)*`
-    : `${em('su_sparkle')} **Trạng Thái Chiến Đấu:** Sung mãn (**100% Chiến Lực**, 0% Mệt Mỏi • mỗi mỏ thắng **+25%**, trần **90%**, giảm **-10%/giờ**).`;
+    ? `${uiEm('ui_warn')} **Mệt Mỏi Hiện Tại:** **-${userFatiguePct}% Chiến Lực** *(Còn **${userFatigueInfo.remainingPowerPct}%** sức mạnh • Trần **${fatigueMax}%**, tự giảm **-10%/giờ**, giảm tiếp sau **${userFatigueInfo.nextDecayMinutes} phút**, hồi sạch sau ~**${userFatigueInfo.hoursToFullClear} giờ**)*`
+    : `${em('su_sparkle')} **Trạng Thái Chiến Đấu:** Sung mãn (**100% Chiến Lực**, 0% Mệt Mỏi • mỗi mỏ thắng **+${fatiguePerCap}%**, trần **${fatigueMax}%**, giảm **-10%/giờ**).`;
 
   const description = [
     `${uiEm('ui_clock_timer')} **Khung Giờ Vàng:** \`${String(info.hour).padStart(2, '0')}:00 – ${closeHourStr}\` *(Còn **${info.remainingMinutes} phút** • 4 Mỏ/đợt • Tỉ lệ SSS+ **1%**)*`,
@@ -726,6 +733,9 @@ export async function challengeSpiritVein(userId, rawSlotOrGroup = 1, opts = {})
     let robbedFatigueHealApplied = false;
 
     if (won) {
+      const econCfg = getRuntimeConfig('economy_misc');
+      const fatiguePerCap = Number(econCfg.veinFatiguePerCap ?? FATIGUE_GAIN_PER_CAPTURE);
+      const fatigueMax = Number(econCfg.veinFatigueMax ?? FATIGUE_MAX_PCT);
       // Nếu cướp từ đội khác -> tất toán phần LT đội cũ đã tích lũy & hồi -15% Mệt Mỏi (25% -> còn 10%) cho đội bị cướp
       if (vein.holder_leader_id) {
         oldHolderSettlement = await settleVeinIncomeSegment(vein, now, false);
@@ -749,7 +759,7 @@ export async function challengeSpiritVein(userId, rawSlotOrGroup = 1, opts = {})
               user_id: oid,
               fatigue_pct: healedPct,
               fatigue_updated_at: healNowIso,
-              consecutive_wins: healedPct > 0 ? Math.min(4, Math.ceil(healedPct / FATIGUE_GAIN_PER_CAPTURE)) : 0,
+              consecutive_wins: healedPct > 0 ? Math.min(4, Math.ceil(healedPct / Math.max(1, fatiguePerCap))) : 0,
               last_slot_hour: oRow?.last_slot_hour || info.hourKey,
               last_hour_key: oRow?.last_hour_key || info.hourKey,
               updated_at: healNowIso,
@@ -791,16 +801,16 @@ export async function challengeSpiritVein(userId, rawSlotOrGroup = 1, opts = {})
         })
         .eq('session_id', vein.session_id);
 
-      // Cộng +25% Mệt Mỏi (trần 90%) cho MỌI MỎ chiếm thành công (kể cả chiếm nhiều mỏ trong cùng 1 giờ), tự giảm -10%/giờ
+      // Cộng Mệt Mỏi cho MỌI MỎ chiếm thành công (kể cả chiếm nhiều mỏ trong cùng 1 giờ), tự giảm -10%/giờ
       for (const uid of memberIds) {
         const fRow = fatMap.get(uid);
         const curInfo = computeCurrentFatigueInfo(fRow, now);
-        const nextPct = Math.min(FATIGUE_MAX_PCT, curInfo.fatiguePct + FATIGUE_GAIN_PER_CAPTURE);
+        const nextPct = Math.min(fatigueMax, curInfo.fatiguePct + fatiguePerCap);
         await supabase.from('spirit_vein_fatigue').upsert({
           user_id: uid,
           fatigue_pct: nextPct,
           fatigue_updated_at: nowIso,
-          consecutive_wins: nextPct > 0 ? Math.min(4, Math.ceil(nextPct / FATIGUE_GAIN_PER_CAPTURE)) : 0,
+          consecutive_wins: nextPct > 0 ? Math.min(4, Math.ceil(nextPct / Math.max(1, fatiguePerCap))) : 0,
           last_slot_hour: info.hourKey,
           last_hour_key: info.hourKey,
           updated_at: nowIso,

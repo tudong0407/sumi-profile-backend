@@ -7,6 +7,7 @@
 import { em, tierEmoji, tierEmojiKey, roleTierEmoji, roleTierEmojiKey, itemEmoji, itemEmojiKey, petEmoji, petEmojiKey, ringEmoji, elementEmoji, gradeEmoji, gradeEmojiKey, domainEmoji, domainEmojiKey, senseEmoji, senseEmojiKey, realmEmojiById, realmEmojiKeyById, farmEmoji, uiEm } from '../config/emojiHelper.js';
 import { V15_AVATAR_FRAME_SPECS } from './v15AssetsCatalog.js';
 import { buildV18BondAvatarFrames } from './v18BondFrameCatalog.js';
+import { getRuntimeConfig } from '../services/runtimeConfigService.js';
 import {
   V13_DOMAIN_ELEMENTS,
   V13_DOMAINS,
@@ -804,38 +805,60 @@ export function normalizeEnchantGrade(raw) {
   return ENCHANT_GRADES[g] ? g : 'D';
 }
 
-export function getEnchantMultiplier(rawGrade) {
-  const g = normalizeEnchantGrade(rawGrade);
-  return ENCHANT_GRADES[g]?.multiplier || 1.0;
-}
-
 export function getEnchantBonusPct(rawGrade) {
   const g = normalizeEnchantGrade(rawGrade);
-  return ENCHANT_GRADES[g]?.bonusPct || 0;
+  const cfg = getRuntimeConfig('enchant');
+  if (g === 'C') return Number(cfg.multC ?? ENCHANT_GRADES.C.bonusPct);
+  if (g === 'B') return Number(cfg.multB ?? ENCHANT_GRADES.B.bonusPct);
+  if (g === 'A') return Number(cfg.multA ?? ENCHANT_GRADES.A.bonusPct);
+  if (g === 'S') return Number(cfg.multS ?? ENCHANT_GRADES.S.bonusPct);
+  return 0;
+}
+
+export function getEnchantMultiplier(rawGrade) {
+  const pct = getEnchantBonusPct(rawGrade);
+  return Number((1 + pct / 100).toFixed(4));
 }
 
 export function rollDefaultEnchantGrade(rng = Math.random) {
-  const r = rng() * 100;
-  if (r < 40) return 'D';
-  if (r < 72) return 'C';
-  if (r < 92) return 'B';
-  return 'A';
+  const cfg = getRuntimeConfig('enchant');
+  const wD = Number(cfg.initD ?? 40);
+  const wC = Number(cfg.initC ?? 32);
+  const wB = Number(cfg.initB ?? 20);
+  const wA = Number(cfg.initA ?? 8);
+  const wS = Number(cfg.initS ?? 0);
+  const total = Math.max(1e-9, wD + wC + wB + wA + wS);
+  const r = rng() * total;
+  if (r < wD) return 'D';
+  if (r < wD + wC) return 'C';
+  if (r < wD + wC + wB) return 'B';
+  if (r < wD + wC + wB + wA) return 'A';
+  return 'S';
 }
 
 export function getEnchantUpgradeQuote(currentGrade, pityCount = 0) {
   const g = normalizeEnchantGrade(currentGrade);
   const cfg = ENCHANT_UPGRADE_CONFIG[g];
   if (!cfg) return null;
+  const rt = getRuntimeConfig('enchant');
+  const baseRate = g === 'D'
+    ? Number(rt.upDC ?? cfg.baseRate)
+    : g === 'C'
+      ? Number(rt.upCB ?? cfg.baseRate)
+      : g === 'B'
+        ? Number(rt.upBA ?? cfg.baseRate)
+        : Number(rt.upAS ?? cfg.baseRate);
+  const pityStep = Number(rt.pityStepPct ?? cfg.pityStep);
   const pity = Math.max(0, Number(pityCount) || 0);
-  const effectiveRate = Math.min(100, cfg.baseRate + pity * cfg.pityStep);
+  const effectiveRate = Math.min(100, baseRate + pity * pityStep);
   return {
     from: g,
     to: cfg.next,
     stones: cfg.stones,
     lt: cfg.lt,
-    baseRate: cfg.baseRate,
+    baseRate,
     pityCount: pity,
-    pityBonusPct: pity * cfg.pityStep,
+    pityBonusPct: pity * pityStep,
     effectiveRate,
   };
 }

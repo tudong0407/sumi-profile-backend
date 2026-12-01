@@ -47,6 +47,36 @@ import {
   formatLuckSummaryLines,
 } from './luckAndFortuneService.js';
 import { addInventoryItem, trackQuestActivity } from './questService.js';
+import { getRuntimeConfig } from './runtimeConfigService.js';
+
+export function getEffectiveStoneTier(tierKey) {
+  const base = STONE_TIER_BY_KEY[tierKey] || STONE_TIER_BY_KEY.common;
+  const cfg = getRuntimeConfig('stone_cutting');
+  const rt = cfg.tiers?.[base.tier_key];
+  const baseEpic = base.payouts?.epic || {};
+  const patchedEpic = { ...baseEpic };
+  if (base.tier_key === 'epic') {
+    patchedEpic.absStoneChance = Number(cfg.epicAbsChance ?? baseEpic.absStoneChance ?? 0.18);
+  } else if (base.tier_key === 'mythic') {
+    patchedEpic.absStoneChance = Number(cfg.mythicAbsChance ?? baseEpic.absStoneChance ?? 0.35);
+    patchedEpic.doubleAbsChance = Number(cfg.mythicDoubleAbsChance ?? baseEpic.doubleAbsChance ?? 0.08);
+  }
+  return {
+    ...base,
+    price: Number(rt?.price ?? base.price),
+    reroll_cost: Number(rt?.rerollCost ?? base.reroll_cost),
+    supreme_rate: Number(rt?.supreme ?? base.supreme_rate),
+    epic_rate: Number(rt?.epic ?? base.epic_rate),
+    high_rate: Number(rt?.high ?? base.high_rate),
+    mid_rate: Number(rt?.mid ?? base.mid_rate),
+    low_rate: Number(rt?.low ?? base.low_rate),
+    empty_rate: Number(rt?.empty ?? base.empty_rate),
+    payouts: {
+      ...base.payouts,
+      epic: patchedEpic,
+    },
+  };
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const STONES_ASSET_DIR = path.resolve(__dirname, '../../assets/stones');
@@ -133,13 +163,17 @@ export function generateStallStones(tierKey, rng = Math.random) {
   const speciesPool = getAvailableStonesForTier(tierKey);
   const shuffled = [...speciesPool].sort(() => rng() - 0.5).slice(0, 3);
   const usedClues = new Set();
+  const cfg = getRuntimeConfig('stone_cutting');
+  const dimCut = Number(cfg.dimBandProb ?? 0.44);
+  const neutralCut = dimCut + Number(cfg.neutralBandProb ?? 0.34);
+  const clueTruthProb = Number(cfg.clueTruthProb ?? 0.65);
 
   return shuffled.map((sp, idx) => {
     const bandRoll = rng();
-    const hiddenBand = bandRoll < 0.44 ? 'dim' : bandRoll < 0.78 ? 'neutral' : 'radiant';
+    const hiddenBand = bandRoll < dimCut ? 'dim' : bandRoll < neutralCut ? 'neutral' : 'radiant';
 
     // 65% manh mối khớp sắc thái thật, 35% nhiễu/bẫy ngược
-    const truthful = rng() < 0.65;
+    const truthful = rng() < clueTruthProb;
     let clueBucket = hiddenBand;
     if (!truthful) {
       const alt = ['dim', 'neutral', 'radiant'].filter((b) => b !== hiddenBand);
@@ -230,7 +264,7 @@ export async function getStoneStall(userId, rawTier = 'common', options = {}) {
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
 
   const tierKey = STONE_TIER_BY_KEY[String(rawTier || 'common').trim().toLowerCase()] ? String(rawTier).trim().toLowerCase() : 'common';
-  const tier = STONE_TIER_BY_KEY[tierKey];
+  const tier = getEffectiveStoneTier(tierKey);
   const rng = typeof options.rng === 'function' ? options.rng : Math.random;
 
   return withStoneLock(cleanId, async () => {
@@ -293,7 +327,7 @@ export async function previewStallStone(userId, rawTier = 'common', slotIndex = 
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
 
   const tierKey = STONE_TIER_BY_KEY[String(rawTier || 'common').trim().toLowerCase()] ? String(rawTier).trim().toLowerCase() : 'common';
-  const tier = STONE_TIER_BY_KEY[tierKey];
+  const tier = getEffectiveStoneTier(tierKey);
   const slot = Math.min(3, Math.max(1, Math.floor(Number(slotIndex) || 1)));
 
   return withStoneLock(cleanId, async () => {
@@ -339,7 +373,7 @@ export async function rerollStoneStall(userId, rawTier = 'common', options = {})
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
 
   const tierKey = STONE_TIER_BY_KEY[String(rawTier || 'common').trim().toLowerCase()] ? String(rawTier).trim().toLowerCase() : 'common';
-  const tier = STONE_TIER_BY_KEY[tierKey];
+  const tier = getEffectiveStoneTier(tierKey);
   const rng = typeof options.rng === 'function' ? options.rng : Math.random;
 
   return withStoneLock(cleanId, async () => {
@@ -382,15 +416,26 @@ export async function rerollStoneStall(userId, rawTier = 'common', options = {})
 export function resolveStoneCutOutcome(tier, hiddenBand, luckMultiplier, rng = Math.random, forceOutcome = null) {
   if (forceOutcome) return forceOutcome;
 
+  const cfg = getRuntimeConfig('stone_cutting');
+  const rtTier = tier?.tier_key ? cfg.tiers?.[tier.tier_key] : null;
+  const supremeRate = Number(rtTier?.supreme ?? tier.supreme_rate);
+  const epicRate = Number(rtTier?.epic ?? tier.epic_rate);
+  const highRate = Number(rtTier?.high ?? tier.high_rate);
+  const midRate = Number(rtTier?.mid ?? tier.mid_rate);
+  const lowRate = Number(rtTier?.low ?? tier.low_rate);
+
   // Hệ số nhẹ từ hidden_band (tổng kỳ vọng giữ cân bằng vì 44% dim, 34% neutral, 22% radiant)
-  const bandBias = hiddenBand === 'radiant' ? 1.12 : hiddenBand === 'dim' ? 0.90 : 1.00;
+  const radiantBias = Number(cfg.radiantBias ?? 1.12);
+  const dimBias = Number(cfg.dimBias ?? 0.90);
+  const neutralBias = Number(cfg.neutralBias ?? 1.00);
+  const bandBias = hiddenBand === 'radiant' ? radiantBias : hiddenBand === 'dim' ? dimBias : neutralBias;
   const effMult = Math.max(0.5, luckMultiplier * bandBias);
 
-  const supremeProb = Math.min(0.01, tier.supreme_rate * effMult);
-  const epicProb = Math.min(0.104, tier.epic_rate * effMult);
-  const highProb = Math.min(0.16, tier.high_rate * (1 + (effMult - 1) * 0.45));
-  const midProb = tier.mid_rate;
-  const lowProb = tier.low_rate;
+  const supremeProb = Math.min(Number(cfg.supremeCap ?? 0.01), supremeRate * effMult);
+  const epicProb = Math.min(Number(cfg.epicCap ?? 0.104), epicRate * effMult);
+  const highProb = Math.min(Number(cfg.highCap ?? 0.16), highRate * (1 + (effMult - 1) * Number(cfg.highLuckDamp ?? 0.45)));
+  const midProb = midRate;
+  const lowProb = lowRate;
 
   const r = rng();
   if (r < supremeProb) return 'supreme';
@@ -406,7 +451,7 @@ export async function cutStallStone(userId, rawTier = 'common', slotIndex = 1, o
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
 
   const tierKey = STONE_TIER_BY_KEY[String(rawTier || 'common').trim().toLowerCase()] ? String(rawTier).trim().toLowerCase() : 'common';
-  const tier = STONE_TIER_BY_KEY[tierKey];
+  const tier = getEffectiveStoneTier(tierKey);
   const slot = Math.min(3, Math.max(1, Math.floor(Number(slotIndex) || 1)));
   const rng = typeof options.rng === 'function' ? options.rng : Math.random;
 

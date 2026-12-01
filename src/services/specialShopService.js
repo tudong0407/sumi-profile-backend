@@ -26,6 +26,7 @@ import { SUPREME_PICK_CATEGORIES } from '../data/v16ExpansionCatalog.js';
 import { em, uiEm, petEmoji, itemEmoji, domainEmoji, tierEmoji } from '../config/emojiHelper.js';
 import { sanitizeUserId, ensureUserInitialized, pickCleanDisplayValue } from './profileService.js';
 import { invalidateInventoryCache } from './inventoryService.js';
+import { getRuntimeConfig } from './runtimeConfigService.js';
 
 export const SPECIAL_SHOP_EXCHANGE_RATE = 750;
 export const SPECIAL_SHOP_MIN_TT = 5;
@@ -381,10 +382,14 @@ export async function getSpecialShopCatalog(userId, options = {}) {
     ? `${em('su_sparkle')} **ĐANG MỞ CỬA** *(Chủ Nhật 08:00–24:00 UTC+7)*`
     : `${uiEm('ui_clock_timer')} **CHƯA TỚI GIỜ MỞ CỬA** — Chỉ mở **Chủ Nhật \`08:00–24:00\` (UTC+7)**!`;
 
+  const econCfg = getRuntimeConfig('economy_misc');
+  const exchangeRate = Number(econCfg.specialShopLtPerTt ?? SPECIAL_SHOP_EXCHANGE_RATE);
+  const weeklyCap = Number(econCfg.specialShopWeeklyTtCap ?? SPECIAL_SHOP_WEEKLY_TT_CAP);
+
   const lines = [
     statusBanner,
     `• ${ttIcon} **Xích Kim Tinh Thạch (TT):** **${crystals.toLocaleString('vi-VN')} TT** • ${ltIcon} **Linh Thạch:** **${balance.toLocaleString('vi-VN')} LT**`,
-    `• ${uiEm('ui_refresh')} **Quy Đổi Tuần Này:** \`${convertedThisWeek}/${SPECIAL_SHOP_WEEKLY_TT_CAP} TT\` *(Tỷ giá: \`${SPECIAL_SHOP_EXCHANGE_RATE} LT = 1 TT\`, tối thiểu \`${SPECIAL_SHOP_MIN_TT} TT\`, 1 chiều)*`,
+    `• ${uiEm('ui_refresh')} **Quy Đổi Tuần Này:** \`${convertedThisWeek}/${weeklyCap} TT\` *(Tỷ giá: \`${exchangeRate} LT = 1 TT\`, tối thiểu \`${SPECIAL_SHOP_MIN_TT} TT\`, 1 chiều)*`,
     selectorQty > 0 ? `• ${em('mythic_selector_card')} **Bạn đang có \`${selectorQty}\` Thẻ Chọn Thần Thoại chờ mở!**` : '',
     '',
     '**Danh Sách Hàng Đặc Biệt:**',
@@ -403,8 +408,8 @@ export async function getSpecialShopCatalog(userId, options = {}) {
     crystals,
     linh_thach: balance,
     converted_this_week: convertedThisWeek,
-    weekly_cap: SPECIAL_SHOP_WEEKLY_TT_CAP,
-    exchange_rate: SPECIAL_SHOP_EXCHANGE_RATE,
+    weekly_cap: weeklyCap,
+    exchange_rate: exchangeRate,
     min_exchange_tt: SPECIAL_SHOP_MIN_TT,
     selector_card_qty: selectorQty,
     items,
@@ -430,29 +435,32 @@ export async function convertLtToCrystals(userId, rawTtAmount, options = {}) {
     };
   }
 
+  const econCfg = getRuntimeConfig('economy_misc');
+  const exchangeRate = Number(econCfg.specialShopLtPerTt ?? SPECIAL_SHOP_EXCHANGE_RATE);
+  const weeklyCap = Number(econCfg.specialShopWeeklyTtCap ?? SPECIAL_SHOP_WEEKLY_TT_CAP);
   const ttAmount = Math.floor(Number(rawTtAmount) || 0);
   if (!Number.isFinite(ttAmount) || ttAmount < SPECIAL_SHOP_MIN_TT) {
     return {
       success: false,
       status: 400,
       error: 'BELOW_MIN_EXCHANGE',
-      message: `Mỗi lần quy đổi cần tối thiểu **${SPECIAL_SHOP_MIN_TT} TT** (**${(SPECIAL_SHOP_MIN_TT * SPECIAL_SHOP_EXCHANGE_RATE).toLocaleString('vi-VN')} LT**).`,
+      message: `Mỗi lần quy đổi cần tối thiểu **${SPECIAL_SHOP_MIN_TT} TT** (**${(SPECIAL_SHOP_MIN_TT * exchangeRate).toLocaleString('vi-VN')} LT**).`,
     };
   }
 
   return withSpecialShopLock(cleanId, async () => {
     const user = await loadUserRecord(cleanId, options);
     const convertedThisWeek = user.weekly_tt_week_key === schedule.week_key ? Number(user.weekly_tt_converted || 0) : 0;
-    if (convertedThisWeek + ttAmount > SPECIAL_SHOP_WEEKLY_TT_CAP) {
+    if (convertedThisWeek + ttAmount > weeklyCap) {
       return {
         success: false,
         status: 400,
         error: 'WEEKLY_EXCHANGE_CAP_EXCEEDED',
-        message: `Vượt quá giới hạn quy đổi tuần! Bạn đã đổi **${convertedThisWeek}/${SPECIAL_SHOP_WEEKLY_TT_CAP} TT** tuần này *(tối đa còn **${Math.max(0, SPECIAL_SHOP_WEEKLY_TT_CAP - convertedThisWeek)} TT**)*!`,
+        message: `Vượt quá giới hạn quy đổi tuần! Bạn đã đổi **${convertedThisWeek}/${weeklyCap} TT** tuần này *(tối đa còn **${Math.max(0, weeklyCap - convertedThisWeek)} TT**)*!`,
       };
     }
 
-    const ltCost = ttAmount * SPECIAL_SHOP_EXCHANGE_RATE;
+    const ltCost = ttAmount * exchangeRate;
     const bal = Number(user.linh_thach || 0);
     if (bal < ltCost) {
       return {
@@ -494,8 +502,8 @@ export async function convertLtToCrystals(userId, rawTtAmount, options = {}) {
       red_gold_crystals: nextCrystals,
       linh_thach: nextBal,
       converted_this_week: nextConverted,
-      weekly_cap: SPECIAL_SHOP_WEEKLY_TT_CAP,
-      message: `${em('red_gold_crystal')} Quy đổi thành công **+${ttAmount} TT** *(trừ **-${ltCost.toLocaleString('vi-VN')} LT**)*!\n• Số dư: **${nextCrystals.toLocaleString('vi-VN')} TT** • **${nextBal.toLocaleString('vi-VN')} LT** • Hạn mức tuần: \`${nextConverted}/${SPECIAL_SHOP_WEEKLY_TT_CAP} TT\``,
+      weekly_cap: weeklyCap,
+      message: `${em('red_gold_crystal')} Quy đổi thành công **+${ttAmount} TT** *(trừ **-${ltCost.toLocaleString('vi-VN')} LT**)*!\n• Số dư: **${nextCrystals.toLocaleString('vi-VN')} TT** • **${nextBal.toLocaleString('vi-VN')} LT** • Hạn mức tuần: \`${nextConverted}/${weeklyCap} TT\``,
     };
   });
 }
@@ -860,8 +868,9 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
     let dupTotal = 0;
     let uniqueTotal = 0;
 
+    const selectorUniqueChance = Number(getRuntimeConfig('economy_misc').selectorUniqueChance ?? SELECTOR_UNIQUE_CHANCE);
     for (let i = 0; i < qty; i++) {
-      const hitUniqueRoll = forceUnique ? true : (rng() < SELECTOR_UNIQUE_CHANCE);
+      const hitUniqueRoll = forceUnique ? true : (rng() < selectorUniqueChance);
       const availUniquePool = uniquePool.filter((x) => !takenUniqueSet.has(getEntityId(x)));
       let picked = null;
       let isUniquePick = false;

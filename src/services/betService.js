@@ -25,6 +25,7 @@ import { getElementalAdvantage } from './battleEngine/elementalMatrix.js';
 import { renderBattleCard } from '../canvas/battleRenderer.js';
 import { em, uiEm } from '../config/emojiHelper.js';
 import { invalidateInventoryCache, computeScaledPetBaseStats } from './inventoryService.js';
+import { getRuntimeConfig } from './runtimeConfigService.js';
 
 export const BET_LOCK_SECONDS = BET_RESULT_COOLDOWN_SECONDS;
 const PUBLIC_BASE_URL = 'https://sumi-profile-backend.onrender.com';
@@ -97,12 +98,16 @@ function seededRand(seed) {
 }
 
 export function getBetEpochInfo(ts = nowMs()) {
-  const epoch = Math.floor(ts / BET_EPOCH_MS);
-  const startMs = epoch * BET_EPOCH_MS;
-  const endMs = startMs + BET_EPOCH_MS;
+  const cfg = getRuntimeConfig('bet');
+  const bettingSec = Number(cfg.bettingSeconds ?? 180);
+  const lockSeconds = Number(cfg.cooldownSeconds ?? BET_RESULT_COOLDOWN_SECONDS);
+  const epochMs = Math.max(1000, (bettingSec + lockSeconds) * 1000);
+  const epoch = Math.floor(ts / epochMs);
+  const startMs = epoch * epochMs;
+  const endMs = startMs + epochMs;
   const remainingSec = Math.max(0, Math.ceil((endMs - ts) / 1000));
-  const bettingRemainingSec = Math.max(0, remainingSec - BET_LOCK_SECONDS);
-  const cooldownRemainingSec = remainingSec <= BET_LOCK_SECONDS ? remainingSec : 0;
+  const bettingRemainingSec = Math.max(0, remainingSec - lockSeconds);
+  const cooldownRemainingSec = remainingSec <= lockSeconds ? remainingSec : 0;
   return { epoch, startMs, endMs, remainingSec, bettingRemainingSec, cooldownRemainingSec };
 }
 
@@ -278,14 +283,15 @@ export function computeBetMatchup(epoch) {
   const ep = Number(epoch);
   if (_betMatchupCache.has(ep)) return _betMatchupCache.get(ep);
 
+  const cfg = getRuntimeConfig('bet');
   const rng = seededRand(ep * 1000003 + 7919);
   const isMismatch = false;
 
-  const isUniqueTier = rng() < 0.40;
+  const isUniqueTier = rng() < Number(cfg.botUniqueChance ?? 0.40);
   const sharedLevel = 82 + Math.floor(rng() * 7);
   const sharedStar = 7 + Math.floor(rng() * 2);
   const sharedGrade = rng() < 0.5 ? 'A' : 'S';
-  const allowMirrorPet = rng() < 0.025; // Hiếm (~2.5%) mới trùng Pet
+  const allowMirrorPet = rng() < Number(cfg.mirrorPetChance ?? 0.025); // Hiếm (~2.5%) mới trùng Pet
 
   const botA = buildFullBotLoadout(ep * 2654435761 + 17, {
     isUniqueTier,
@@ -324,7 +330,9 @@ export function computeBetMatchup(epoch) {
 
   const botB = bestB;
   const diff = (botA.basePower - botB.basePower) / 6000;
-  const winProbA = Math.max(46, Math.min(54, Math.round(50 + diff)));
+  const minOdds = Number(cfg.offlineFallbackMinOdds ?? 46);
+  const maxOdds = Math.max(minOdds, Number(cfg.offlineFallbackMaxOdds ?? 54));
+  const winProbA = Math.max(minOdds, Math.min(maxOdds, Math.round(50 + diff)));
   const winnerSide = rng() * 100 < winProbA ? 'A' : 'B';
   const rounds = 5 + Math.floor(rng() * 6);
 
@@ -350,13 +358,14 @@ export function computeBetMatchup(epoch) {
 }
 
 function buildMatchCandidates(epoch, attemptOffset = 0) {
+  const cfg = getRuntimeConfig('bet');
   const ep = Number(epoch);
   const rng = seededRand(ep * 1000003 + 7919 + attemptOffset * 49999);
-  const isUniqueTier = rng() < 0.40;
+  const isUniqueTier = rng() < Number(cfg.botUniqueChance ?? 0.40);
   const sharedLevel = 82 + Math.floor(rng() * 7);
   const sharedStar = 7 + Math.floor(rng() * 2);
   const sharedGrade = rng() < 0.5 ? 'A' : 'S';
-  const allowMirrorPet = rng() < 0.025;
+  const allowMirrorPet = rng() < Number(cfg.mirrorPetChance ?? 0.025);
 
   const botA = buildFullBotLoadout(ep * 2654435761 + 17 + attemptOffset * 65537, {
     isUniqueTier,
@@ -773,6 +782,11 @@ async function settlePreloadedWagers(uid, user, pending) {
   let weeklyProfit = Number(user.bet_weekly_profit || 0);
   let dailyWonChips = user.bet_daily_won_date === today ? Number(user.bet_daily_won_chips || 0) : 0;
   const settledLogs = [];
+  const cfg = getRuntimeConfig('bet');
+  const payoutMult = Number(cfg.payoutMultiplier ?? BET_PAYOUT_MULTIPLIER);
+  const streakStepPct = Number(cfg.streakStepPct ?? 0.05);
+  const streakCapPct = Number(cfg.streakCapPct ?? 0.25);
+  const dailyWinChipCap = Number(cfg.dailyWinChipCap ?? BET_DAILY_WIN_CHIP_CAP);
 
   if (_memStore) {
     for (const w of pending) {
@@ -781,10 +795,10 @@ async function settlePreloadedWagers(uid, user, pending) {
       let payout = 0;
       if (won) {
         streak += 1;
-        const streakBonusRate = streak >= 3 ? Math.min(0.25, (streak - 2) * 0.05) : 0;
-        const rawPayout = Math.round(w.amount * BET_PAYOUT_MULTIPLIER * (1 + streakBonusRate));
+        const streakBonusRate = streak >= 3 ? Math.min(streakCapPct, (streak - 2) * streakStepPct) : 0;
+        const rawPayout = Math.round(w.amount * payoutMult * (1 + streakBonusRate));
         const rawProfit = Math.max(0, rawPayout - w.amount);
-        const capLeft = Math.max(0, BET_DAILY_WIN_CHIP_CAP - dailyWonChips);
+        const capLeft = Math.max(0, dailyWinChipCap - dailyWonChips);
         const allowedProfit = Math.min(rawProfit, capLeft);
         payout = w.amount + allowedProfit;
         dailyWonChips += allowedProfit;
@@ -816,10 +830,10 @@ async function settlePreloadedWagers(uid, user, pending) {
     let allowedProfit = 0;
     if (won) {
       const nextStreak = streak + 1;
-      const streakBonusRate = nextStreak >= 3 ? Math.min(0.25, (nextStreak - 2) * 0.05) : 0;
-      const rawPayout = Math.round(w.amount * BET_PAYOUT_MULTIPLIER * (1 + streakBonusRate));
+      const streakBonusRate = nextStreak >= 3 ? Math.min(streakCapPct, (nextStreak - 2) * streakStepPct) : 0;
+      const rawPayout = Math.round(w.amount * payoutMult * (1 + streakBonusRate));
       const rawProfit = Math.max(0, rawPayout - w.amount);
-      const capLeft = Math.max(0, BET_DAILY_WIN_CHIP_CAP - dailyWonChips);
+      const capLeft = Math.max(0, dailyWinChipCap - dailyWonChips);
       allowedProfit = Math.min(rawProfit, capLeft);
       payout = w.amount + allowedProfit;
     }
@@ -877,13 +891,17 @@ function formatBotLoadoutText(side, bot) {
 }
 
 export async function getBetHub(userId, actionNote = '', preloaded = null) {
+  const cfg = getRuntimeConfig('bet');
+  const lockSeconds = Number(cfg.cooldownSeconds ?? BET_LOCK_SECONDS);
+  const dailyWinChipCap = Number(cfg.dailyWinChipCap ?? BET_DAILY_WIN_CHIP_CAP);
+  const cashoutFeeRate = Number(cfg.cashoutFeeRate ?? BET_CASHOUT_FEE_RATE);
   const uid = String(userId);
   const epochInfo = preloaded?.epochInfo || getBetEpochInfo();
   const { epoch, remainingSec } = epochInfo;
   const bettingRemainingSec = Number.isFinite(epochInfo.bettingRemainingSec)
     ? epochInfo.bettingRemainingSec
-    : Math.max(0, remainingSec - BET_LOCK_SECONDS);
-  const phase = remainingSec <= BET_LOCK_SECONDS ? 'fighting' : 'betting';
+    : Math.max(0, remainingSec - lockSeconds);
+  const phase = remainingSec <= lockSeconds ? 'fighting' : 'betting';
   let user;
   let currentWager;
   let settledLogs;
@@ -931,7 +949,7 @@ export async function getBetHub(userId, actionNote = '', preloaded = null) {
   const topText =
     `## ${chipEm} Đấu Trường Cá Cược Huyền Vũ — Phiên #${epoch}\n` +
     `• **Số dư:** \`${Number(user.linh_thach || 0).toLocaleString('vi-VN')}\` LT • \`${Number(user.bet_chips || 0).toLocaleString('vi-VN')}\` ${chipEm} *(Chuỗi thắng: ${Number(user.bet_win_streak || 0)})*\n` +
-    `• **Nhận hôm nay:** \`${dailyWonChips.toLocaleString('vi-VN')}/${BET_DAILY_WIN_CHIP_CAP.toLocaleString('vi-VN')}\` ${chipEm} • **Thuế rút:** \`${Math.round(BET_CASHOUT_FEE_RATE * 100)}%\`\n` +
+    `• **Nhận hôm nay:** \`${dailyWonChips.toLocaleString('vi-VN')}/${dailyWinChipCap.toLocaleString('vi-VN')}\` ${chipEm} • **Thuế rút:** \`${Math.round(cashoutFeeRate * 100)}%\`\n` +
     `• **Trạng thái:** \`${mm}:${ss}\` • ${phase === 'fighting' ? `**Đã công bố kết quả • Đợi ${remainingSec}s sang phiên mới**` : '**Đang mở cược**'} • **${match.modeLabel}**`;
 
   const prevEpoch = Math.max(1, epoch - 1);
@@ -1038,13 +1056,14 @@ export async function convertBetChips(userId, direction, rawAmount) {
     if (chips < amount) {
       return betErrorPayload('Không đủ Chip', `Bạn chỉ có \`${chips.toLocaleString('vi-VN')}\` ${chipEm}.`);
     }
-    const fee = Math.max(1, Math.floor(amount * BET_CASHOUT_FEE_RATE));
+    const cashoutFeeRate = Number(getRuntimeConfig('bet').cashoutFeeRate ?? BET_CASHOUT_FEE_RATE);
+    const fee = cashoutFeeRate <= 0 ? 0 : Math.max(1, Math.floor(amount * cashoutFeeRate));
     const ltGain = Math.max(0, amount - fee);
     const nextLt = lt + ltGain;
     const nextChips = chips - amount;
     await updateUserRow(uid, { linh_thach: nextLt, bet_chips: nextChips });
     const nextUser = { ...user, linh_thach: nextLt, bet_chips: nextChips };
-    const note = `${uiEm('ui_check')} **Rút Chip thành công:** \`-${amount.toLocaleString('vi-VN')}\` ${chipEm} → \`+${ltGain.toLocaleString('vi-VN')}\` LT *(thuế ${Math.round(BET_CASHOUT_FEE_RATE * 100)}%: ${fee.toLocaleString('vi-VN')})*.`;
+    const note = `${uiEm('ui_check')} **Rút Chip thành công:** \`-${amount.toLocaleString('vi-VN')}\` ${chipEm} → \`+${ltGain.toLocaleString('vi-VN')}\` LT *(thuế ${Math.round(cashoutFeeRate * 100)}%: ${fee.toLocaleString('vi-VN')})*.`;
     const hub = await getBetHub(uid, note, { user: nextUser, currentWager: fetched.currentWager, settledLogs, epochInfo });
     return {
       ...hub,
@@ -1067,11 +1086,16 @@ export async function placeBetWager(userId, side, rawAmount) {
     return betErrorPayload('Cửa cược không hợp lệ', 'Chỉ được chọn Cửa `A` hoặc Cửa `B`.');
   }
 
+  const cfg = getRuntimeConfig('bet');
+  const minWager = Number(cfg.minWager ?? BET_MIN_WAGER);
+  const maxWager = Number(cfg.maxWager ?? BET_MAX_WAGER);
+  const lockSeconds = Number(cfg.cooldownSeconds ?? BET_LOCK_SECONDS);
+  const dailyWinChipCap = Number(cfg.dailyWinChipCap ?? BET_DAILY_WIN_CHIP_CAP);
   const amount = Math.floor(Number(rawAmount || 0));
-  if (!Number.isFinite(amount) || amount < BET_MIN_WAGER || amount > BET_MAX_WAGER) {
+  if (!Number.isFinite(amount) || amount < minWager || amount > maxWager) {
     return betErrorPayload(
       'Mức cược ngoài giới hạn',
-      `Mỗi phiên chỉ được cược từ \`${BET_MIN_WAGER}\` đến \`${BET_MAX_WAGER.toLocaleString('vi-VN')}\` Chip.`,
+      `Mỗi phiên chỉ được cược từ \`${minWager}\` đến \`${maxWager.toLocaleString('vi-VN')}\` Chip.`,
     );
   }
 
@@ -1079,7 +1103,7 @@ export async function placeBetWager(userId, side, rawAmount) {
   return withBetUserLock(uid, async () => {
   const epochInfo = getBetEpochInfo();
   const { epoch, remainingSec } = epochInfo;
-  if (remainingSec <= BET_LOCK_SECONDS) {
+  if (remainingSec <= lockSeconds) {
     return betErrorPayload(
       'Đã Khóa Sổ Cược Phiên Này',
       `Phiên #${epoch} đã đóng sổ & công bố kết quả! Vui lòng đợi \`${remainingSec}s\` để sang phiên #${epoch + 1}.`,
@@ -1098,10 +1122,10 @@ export async function placeBetWager(userId, side, rawAmount) {
   const dailyWonChips = user.bet_daily_won_date === getTodayKey() ? Number(user.bet_daily_won_chips || 0) : 0;
   const chipEm = em('bet_chip', em('su_coin'));
 
-  if (dailyWonChips >= BET_DAILY_WIN_CHIP_CAP) {
+  if (dailyWonChips >= dailyWinChipCap) {
     return betErrorPayload(
       'Đạt giới hạn nhận Chip hôm nay',
-      `Bạn đã nhận đủ \`${BET_DAILY_WIN_CHIP_CAP.toLocaleString('vi-VN')}/${BET_DAILY_WIN_CHIP_CAP.toLocaleString('vi-VN')}\` ${chipEm} thắng trong ngày! Vui lòng quay lại sau \`00:00 UTC+7\` hoặc đổi thưởng tại **Quầy Đổi Chip**.`,
+      `Bạn đã nhận đủ \`${dailyWinChipCap.toLocaleString('vi-VN')}/${dailyWinChipCap.toLocaleString('vi-VN')}\` ${chipEm} thắng trong ngày! Vui lòng quay lại sau \`00:00 UTC+7\` hoặc đổi thưởng tại **Quầy Đổi Chip**.`,
     );
   }
 
@@ -1143,7 +1167,7 @@ export async function placeBetWager(userId, side, rawAmount) {
   }
 
   const latestEpochInfo = getBetEpochInfo();
-  if (latestEpochInfo.epoch !== epoch || latestEpochInfo.remainingSec <= BET_LOCK_SECONDS) {
+  if (latestEpochInfo.epoch !== epoch || latestEpochInfo.remainingSec <= lockSeconds) {
     return betErrorPayload(
       'Đã Khóa Sổ Cược Phiên Này',
       `Phiên #${epoch} vừa đóng sổ cược! Vui lòng đợi \`${latestEpochInfo.remainingSec}s\` để cược phiên tiếp theo.`,
@@ -1294,7 +1318,8 @@ export async function getBetHistoryAndLeaderboard(userId) {
   await settlePastWagers(userId);
   const uid = String(userId);
   const { epoch: currentEpoch, remainingSec } = getBetEpochInfo();
-  const canViewRoundLog = (ep) => Number(ep) < currentEpoch || (Number(ep) === currentEpoch && remainingSec <= BET_LOCK_SECONDS);
+  const lockSeconds = Number(getRuntimeConfig('bet').cooldownSeconds ?? BET_LOCK_SECONDS);
+  const canViewRoundLog = (ep) => Number(ep) < currentEpoch || (Number(ep) === currentEpoch && remainingSec <= lockSeconds);
   const formatHistRow = (h) => {
     const statusTxt = h.status !== 'open'
       ? (h.status === 'won' ? `**THẮNG** \`+${Number(h.payout || 0).toLocaleString('vi-VN')}\`` : `**THUA** \`-${Number(h.amount || 0).toLocaleString('vi-VN')}\``)

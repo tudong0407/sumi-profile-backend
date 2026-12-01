@@ -27,6 +27,7 @@ import { invalidateInventoryCache } from './inventoryService.js';
 import { renderBattleCardQueued, setCachedBattleFrame } from './battleService.js';
 import { renderBattleCard } from '../canvas/battleRenderer.js';
 import { em, uiEm } from '../config/emojiHelper.js';
+import { getRuntimeConfig } from './runtimeConfigService.js';
 
 const PUBLIC_BASE_URL = 'https://sumi-profile-backend.onrender.com';
 const PLAYER_PROFILE_CACHE_TTL_MS = 3 * 60 * 1000;
@@ -94,11 +95,19 @@ function pickRandom(arr) {
 }
 
 export function computeDungeonLtCap(combatPower) {
+  const cfg = getRuntimeConfig('dungeon');
+  const minCap = Number(cfg.minCpLtCap ?? DUNGEON_MIN_CP_LT_CAP);
+  const maxCap = Math.max(minCap, Number(cfg.maxCpLtCap ?? DUNGEON_MAX_CP_LT_CAP));
   const ratio = Math.max(0, Math.min(1, Number(combatPower || 0) / DUNGEON_MAX_CP_REF));
-  return Math.round(DUNGEON_MIN_CP_LT_CAP + ratio * (DUNGEON_MAX_CP_LT_CAP - DUNGEON_MIN_CP_LT_CAP));
+  return Math.round(minCap + ratio * (maxCap - minCap));
 }
 
 function generateFloorDoors(floor) {
+  const cfg = getRuntimeConfig('dungeon');
+  const clueProbs = {
+    accurateProb: Number(cfg.clueAccurateProb ?? 0.90),
+    noisyProb: Number(cfg.clueNoisyProb ?? 0.05),
+  };
   const typesPool = floor <= 2
     ? ['chest_buff', 'miniboss', 'npc', 'chest_buff']
     : ['chest_buff', 'miniboss', 'npc', 'trap'];
@@ -110,7 +119,7 @@ function generateFloorDoors(floor) {
     chosenTypes[randInt(0, 2)] = 'miniboss';
   }
   return chosenTypes.map((type, idx) => {
-    const clueObj = generateDoorClue(type);
+    const clueObj = generateDoorClue(type, clueProbs);
     return {
       idx,
       type,
@@ -178,7 +187,8 @@ export function simulateDungeonCombat(playerState, enemyConfig) {
   const pAtk = Math.max(200, Number(playerState.atk || 1500) * (1 + Number(playerState.atkBuff || 0)));
   const pDef = Math.max(100, Number(playerState.def || 800) * (1 + Number(playerState.defBuff || 0)));
   const pCrit = Math.min(0.85, Math.max(0.05, Number(playerState.crit || 0.18) + Number(playerState.critBuff || 0)));
-  let pShield = Math.round(Number(playerState.baseShield || 0) * 0.5);
+  const shieldMult = Number(getRuntimeConfig('dungeon').shieldMult ?? 0.5);
+  let pShield = Math.round(Number(playerState.baseShield || 0) * shieldMult);
 
   let eHp = Math.round(pMaxHp * Number(enemyConfig.hpRatio || 0.9));
   const eAtk = Math.round(pAtk * Number(enemyConfig.powerRatio || 0.78));
@@ -551,13 +561,18 @@ function buildFloorResponse(run, extraNote = '', combatMeta = null) {
   const defPct = Math.round(((buffs.defBuff || 0) - (debuffs.defDebuff || 0)) * 100);
   const critPct = Math.round((buffs.critBuff || 0) * 100);
 
-  if (run.floor >= DUNGEON_TOTAL_FLOORS) {
+  const cfg = getRuntimeConfig('dungeon');
+  const totalFloors = Number(cfg.totalFloors ?? DUNGEON_TOTAL_FLOORS);
+  const shieldPct = Math.round(Number(cfg.shieldMult ?? 0.5) * 100);
+  const maxCpCap = Number(cfg.maxCpLtCap ?? DUNGEON_MAX_CP_LT_CAP);
+
+  if (run.floor >= totalFloors) {
     const boss = state.boss || DUNGEON_BOSSES[0];
     const topText =
-      `## ${boss.icon} Tầng ${run.floor}/${DUNGEON_TOTAL_FLOORS} — TRÙM CUỐI: ${boss.name}\n` +
+      `## ${boss.icon} Tầng ${run.floor}/${totalFloors} — TRÙM CUỐI: ${boss.name}\n` +
       `• **Sinh Lực Còn Lại:** \`${currentHp.toLocaleString('vi-VN')}/${maxHp.toLocaleString('vi-VN')}\` (${hpPct}%)\n` +
       `• **LT Đang Tích Lũy:** \`${Number(run.bag_lt || 0).toLocaleString('vi-VN')}/${maxLtCap.toLocaleString('vi-VN')}\` LT • **Tinh Anh đã hạ:** \`${run.miniboss_kills}\`\n` +
-      `• **Luật Bí Cảnh:** Cấm mọi Hax Hồi Máu / Hồi Sinh / Bất Tử • Khiên giảm 50%.`;
+      `• **Luật Bí Cảnh:** Cấm mọi Hax Hồi Máu / Hồi Sinh / Bất Tử • Khiên còn ${shieldPct}%.`;
     const bodyText =
       `${extraNote ? `${extraNote}\n\n` : ''}` +
       `**Trang Bị & Lãnh Địa Trùm Cuối:**\n${formatEnemyLoadoutSummary(boss)}\n\n` +
@@ -575,7 +590,7 @@ function buildFloorResponse(run, extraNote = '', combatMeta = null) {
       floor: run.floor,
       isBossFloor: true,
       runId: run.id,
-      title: `${boss.icon} Tầng ${run.floor}/${DUNGEON_TOTAL_FLOORS} — TRÙM CUỐI: ${boss.name}`,
+      title: `${boss.icon} Tầng ${run.floor}/${totalFloors} — TRÙM CUỐI: ${boss.name}`,
       description: `${topText.replace(/^## [^\n]+\n/, '')}\n\n${bodyText}`,
       top_text: topText,
       body_text: bodyText,
@@ -591,9 +606,9 @@ function buildFloorResponse(run, extraNote = '', combatMeta = null) {
   const doors = state.doors || [];
   const doorLines = doors.map((d, i) => `• **Cửa ${i + 1}:** *${d.clue}*`).join('\n');
   const topText =
-    `## ${portalEm} Bí Cảnh Cổ Mộ — Tầng ${run.floor}/${DUNGEON_TOTAL_FLOORS}\n` +
+    `## ${portalEm} Bí Cảnh Cổ Mộ — Tầng ${run.floor}/${totalFloors}\n` +
     `• **Sinh Lực:** \`${currentHp.toLocaleString('vi-VN')}/${maxHp.toLocaleString('vi-VN')}\` (${hpPct}%) • **LT Tích Lũy:** \`${Number(run.bag_lt || 0).toLocaleString('vi-VN')}/${maxLtCap.toLocaleString('vi-VN')}\` LT\n` +
-    `• **Tinh Anh đã hạ:** \`${run.miniboss_kills}\` *(Hạ 3–4 Tinh Anh để mở trần 4.000 LT)*\n` +
+    `• **Tinh Anh đã hạ:** \`${run.miniboss_kills}\` *(Hạ 3–4 Tinh Anh để mở trần ${maxCpCap.toLocaleString('vi-VN')} LT)*\n` +
     `• **Buff/Debuff:** Công \`${atkPct}%\` • Thủ \`${defPct}%\` • Bạo \`+${critPct}%\``;
   const webNote = combatMeta?.webLogUrl ? `\n• ${uiEm('ui_sparkle')} [Xem Diễn Biến Trận Đấu (Web)](${combatMeta.webLogUrl})` : '';
   const bodyText =
@@ -607,7 +622,7 @@ function buildFloorResponse(run, extraNote = '', combatMeta = null) {
     floor: run.floor,
     isBossFloor: false,
     runId: run.id,
-    title: `${portalEm} Bí Cảnh Cổ Mộ — Tầng ${run.floor}/${DUNGEON_TOTAL_FLOORS}`,
+    title: `${portalEm} Bí Cảnh Cổ Mộ — Tầng ${run.floor}/${totalFloors}`,
     description: `${topText.replace(/^## [^\n]+\n/, '')}\n\n${bodyText}`,
     top_text: topText,
     body_text: bodyText,
@@ -626,26 +641,31 @@ export async function getDungeonHub(userId) {
     await reconcileLegacyRunStats(active, userId);
     return buildFloorResponse(active);
   }
+  const cfg = getRuntimeConfig('dungeon');
+  const dailyLimit = Number(cfg.dailyLimit ?? DUNGEON_DAILY_LIMIT);
+  const totalFloors = Number(cfg.totalFloors ?? DUNGEON_TOTAL_FLOORS);
+  const passiveCap = Number(cfg.passiveLtCap ?? 2000);
+  const defeatKeepPct = Math.round(Number(cfg.defeatKeepPct ?? 0.5) * 100);
   const { cp } = await getPlayerCombatProfile(userId);
   const ltCap = computeDungeonLtCap(cp);
   const portalEm = em('dungeon_portal', em('su_portal'));
-  const remaining = Math.max(0, DUNGEON_DAILY_LIMIT - runsToday);
+  const remaining = Math.max(0, dailyLimit - runsToday);
 
   const topText =
     `## ${portalEm} Bí Cảnh Cổ Mộ (/dungeon)\n` +
-    `• **Lượt hôm nay:** \`${remaining}/${DUNGEON_DAILY_LIMIT}\` lượt còn lại\n` +
+    `• **Lượt hôm nay:** \`${remaining}/${dailyLimit}\` lượt còn lại\n` +
     `• **Lực Chiến của bạn:** \`${cp.toLocaleString('vi-VN')}\` → Trần thưởng: \`${ltCap.toLocaleString('vi-VN')}\` LT/lượt`;
   const bodyText =
-    `• **Cơ chế 12 tầng:** Tầng 1–11 chọn 1/3 cửa theo manh mối (90% chuẩn • 5% nhiễu • 5% bẫy lừa). Hạ Tinh Anh để chạm trần \`3.600–4.000\` LT; né giao tranh chỉ tích được tối đa \`2.000\` LT.\n` +
-    `• **Luật Khắc Nghiệt:** Vô hiệu hóa toàn bộ Hax Hồi Máu / Hồi Sinh / Bất Tử, Khiên giảm 50%. Chỉ Rương Buff mới hồi 15–25% HP.\n` +
-    `• **Bảo Toàn:** Rút lui giữ **100%** LT & đá; Thua trận giữ **50%** LT & **100%** đá.`;
+    `• **Cơ chế ${totalFloors} tầng:** Tầng 1–${Math.max(1, totalFloors - 1)} chọn 1/3 cửa theo manh mối (${Math.round(Number(cfg.clueAccurateProb ?? 0.9) * 100)}% chuẩn • ${Math.round(Number(cfg.clueNoisyProb ?? 0.05) * 100)}% nhiễu • ${Math.round(Number(cfg.clueMisleadProb ?? 0.05) * 100)}% bẫy lừa). Hạ Tinh Anh để chạm trần \`${ltCap.toLocaleString('vi-VN')}\` LT; né giao tranh chỉ tích được tối đa \`${passiveCap.toLocaleString('vi-VN')}\` LT.\n` +
+    `• **Luật Khắc Nghiệt:** Vô hiệu hóa toàn bộ Hax Hồi Máu / Hồi Sinh / Bất Tử, Khiên còn ${Math.round(Number(cfg.shieldMult ?? 0.5) * 100)}%. Chỉ Rương Buff mới hồi 15–25% HP.\n` +
+    `• **Bảo Toàn:** Rút lui giữ **100%** LT & đá; Thua trận giữ **${defeatKeepPct}%** LT & **100%** đá.`;
 
   return {
     success: true,
     status: 'idle',
     ui_state: remaining > 0 ? 'hub' : 'ended',
     runsToday,
-    maxRuns: DUNGEON_DAILY_LIMIT,
+    maxRuns: dailyLimit,
     title: `${portalEm} Bí Cảnh Cổ Mộ (/dungeon)`,
     description: `${topText.replace(/^## [^\n]+\n/, '')}\n\n${bodyText}`,
     top_text: topText,
@@ -662,14 +682,17 @@ export async function startDungeonRun(userId) {
   if (active) {
     return buildFloorResponse(active, `${uiEm('ui_sparkle')} Bạn đang có 1 lượt Bí Cảnh chưa hoàn tất!`);
   }
-  if (runsToday >= DUNGEON_DAILY_LIMIT) {
-    const topText = `## ${em('dungeon_portal', em('su_portal'))} Hết lượt Bí Cảnh hôm nay\n• Bạn đã đi đủ \`${DUNGEON_DAILY_LIMIT}/${DUNGEON_DAILY_LIMIT}\` lượt Bí Cảnh trong ngày.`;
+  const cfg = getRuntimeConfig('dungeon');
+  const dailyLimit = Number(cfg.dailyLimit ?? DUNGEON_DAILY_LIMIT);
+  const totalFloors = Number(cfg.totalFloors ?? DUNGEON_TOTAL_FLOORS);
+  if (runsToday >= dailyLimit) {
+    const topText = `## ${em('dungeon_portal', em('su_portal'))} Hết lượt Bí Cảnh hôm nay\n• Bạn đã đi đủ \`${dailyLimit}/${dailyLimit}\` lượt Bí Cảnh trong ngày.`;
     return {
       success: false,
       status: 'ended',
       ui_state: 'ended',
       title: 'Hết lượt Bí Cảnh hôm nay',
-      description: `Bạn đã đi đủ \`${DUNGEON_DAILY_LIMIT}/${DUNGEON_DAILY_LIMIT}\` lượt Bí Cảnh trong ngày. Hãy quay lại vào ngày mai!`,
+      description: `Bạn đã đi đủ \`${dailyLimit}/${dailyLimit}\` lượt Bí Cảnh trong ngày. Hãy quay lại vào ngày mai!`,
       top_text: topText,
       body_text: 'Hãy quay lại vào ngày mai để tiếp tục chinh phục Bí Cảnh Cổ Mộ!',
       thumbnail_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
@@ -693,7 +716,7 @@ export async function startDungeonRun(userId) {
     run_number: runsToday + 1,
     status: 'active',
     floor: 1,
-    max_floors: DUNGEON_TOTAL_FLOORS,
+    max_floors: totalFloors,
     hp_pct: 100,
     player_power: Math.round(cp),
     bag_lt: 0,
@@ -793,7 +816,15 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0) {
 
   await reconcileLegacyRunStats(run, userId);
   const { state, buffs, debuffs, maxHp, currentHp, maxLtCap, items } = unpackRun(run);
-  const scaleFactor = maxLtCap / DUNGEON_MAX_CP_LT_CAP;
+  const cfg = getRuntimeConfig('dungeon');
+  const totalFloors = Number(cfg.totalFloors ?? DUNGEON_TOTAL_FLOORS);
+  const maxCpCapRef = Number(cfg.maxCpLtCap ?? DUNGEON_MAX_CP_LT_CAP);
+  const passiveCapCfg = Number(cfg.passiveLtCap ?? 2000);
+  const defeatKeepRate = Number(cfg.defeatKeepPct ?? 0.5);
+  const chestStoneChance = Number(cfg.chestStoneChance ?? 0.14);
+  const mbBaseScale = Number(cfg.minibossStoneBaseChance ?? 0.24) / 0.24;
+  const bossBaseScale = Number(cfg.bossStoneBaseChance ?? 0.48) / 0.48;
+  const scaleFactor = maxLtCap / Math.max(1, maxCpCapRef);
   const combatState = {
     maxHp,
     currentHp,
@@ -806,7 +837,7 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0) {
   };
 
   let combatMeta = null;
-  if (run.floor >= DUNGEON_TOTAL_FLOORS) {
+  if (run.floor >= totalFloors) {
     const boss = state.boss || DUNGEON_BOSSES[0];
     const playerIn = await resolveDungeonPlayerInput(userId, combatState);
     const bossCompiled = await buildCompiledDungeonEnemy(boss, combatState, true);
@@ -840,9 +871,9 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0) {
 
     if (won) {
       const ltGain = Math.round(randInt(boss.ltBonusMin, boss.ltBonusMax) * scaleFactor);
-      const passiveCap = run.miniboss_kills === 0 ? Math.min(maxLtCap, 2000) : maxLtCap;
+      const passiveCap = run.miniboss_kills === 0 ? Math.min(maxLtCap, passiveCapCfg) : maxLtCap;
       const nextLt = Math.min(passiveCap, Number(run.bag_lt || 0) + ltGain);
-      if (Math.random() < boss.stoneChance) {
+      if (Math.random() < boss.stoneChance * bossBaseScale) {
         items.push(Math.random() < 0.55 ? 'enchant_stone' : 'pet_star_stone');
       }
       run.bag_lt = nextLt;
@@ -879,7 +910,7 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0) {
       };
     }
 
-    const keptLt = Math.floor(Number(run.bag_lt || 0) * 0.5);
+    const keptLt = Math.floor(Number(run.bag_lt || 0) * defeatKeepRate);
     run.hp_pct = 0;
     run.status = 'defeated';
     run.last_event_text = `Bại trận trước ${boss.name}`;
@@ -889,7 +920,7 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0) {
     const topText =
       `## ${em('dungeon_trap', em('su_boss_skull'))} BẠI TRẬN TRƯỚC TRÙM CUỐI\n` +
       `• Bạn đã ngã xuống trước **${boss.name}** sau \`${battleResult?.totalTurns || 1}\` hiệp.\n` +
-      `• **Bảo toàn 50% LT:** \`+${keptLt.toLocaleString('vi-VN')}\` LT`;
+      `• **Bảo toàn ${Math.round(defeatKeepRate * 100)}% LT:** \`+${keptLt.toLocaleString('vi-VN')}\` LT`;
     const bodyText =
       `• **Bảo toàn 100% vật phẩm:** ${items.length ? items.map((id) => em(id)).join(' ') : 'Không có'}\n` +
       `${formatEnemyLoadoutSummary(boss)}` +
@@ -924,10 +955,10 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0) {
     buffs.defBuff = (buffs.defBuff || 0) + chest.defPct;
     buffs.critBuff = (buffs.critBuff || 0) + chest.critPct;
     const ltGain = Math.round(randInt(chest.ltMin, chest.ltMax) * scaleFactor);
-    const passiveCap = run.miniboss_kills === 0 ? Math.min(maxLtCap, 2000) : maxLtCap;
+    const passiveCap = run.miniboss_kills === 0 ? Math.min(maxLtCap, passiveCapCfg) : maxLtCap;
     run.bag_lt = Math.min(passiveCap, Number(run.bag_lt || 0) + ltGain);
     let dropTxt = '';
-    if (Math.random() < 0.14) {
+    if (Math.random() < chestStoneChance) {
       const stone = Math.random() < 0.5 ? 'pet_star_stone' : 'enchant_stone';
       items.push(stone);
       dropTxt = ` • Nhặt thêm ${em(stone)}`;
@@ -966,7 +997,7 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0) {
     const webLogUrl = battleId ? `${PUBLIC_BASE_URL}/battle/logs/${battleId}` : '';
 
     if (!won) {
-      const keptLt = Math.floor(Number(run.bag_lt || 0) * 0.5);
+      const keptLt = Math.floor(Number(run.bag_lt || 0) * defeatKeepRate);
       run.hp_pct = 0;
       run.status = 'defeated';
       run.bag_items_json = { list: items };
@@ -976,7 +1007,7 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0) {
       const topText =
         `## ${mb.icon} BẠI TRẬN TRƯỚC TINH ANH ${mb.name.toUpperCase()}\n` +
         `• Bạn đã kiệt sức tại Tầng ${run.floor} sau \`${battleResult?.totalTurns || 1}\` hiệp.\n` +
-        `• **Bảo toàn 50% LT:** \`+${keptLt.toLocaleString('vi-VN')}\` LT`;
+        `• **Bảo toàn ${Math.round(defeatKeepRate * 100)}% LT:** \`+${keptLt.toLocaleString('vi-VN')}\` LT`;
       const bodyText =
         `• **Bảo toàn 100% vật phẩm:** ${items.length ? items.map((id) => em(id)).join(' ') : 'Không có'}\n` +
         `${formatEnemyLoadoutSummary(mb)}` +
@@ -1002,7 +1033,7 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0) {
     const ltGain = Math.round(randInt(mb.ltBonusMin, mb.ltBonusMax) * scaleFactor);
     run.bag_lt = Math.min(maxLtCap, Number(run.bag_lt || 0) + ltGain);
     let dropTxt = '';
-    if (Math.random() < mb.stoneChance) {
+    if (Math.random() < mb.stoneChance * mbBaseScale) {
       const stone = Math.random() < 0.5 ? 'enchant_stone' : 'pet_star_stone';
       items.push(stone);
       dropTxt = ` • Rơi ${em(stone)}`;
@@ -1016,7 +1047,7 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0) {
     debuffs.atkDebuff = (debuffs.atkDebuff || 0) + (npc.atkDebuffPct || 0);
     debuffs.defDebuff = (debuffs.defDebuff || 0) + (npc.defDebuffPct || 0);
     const ltGain = Math.round(randInt(npc.ltMin, npc.ltMax) * scaleFactor);
-    const passiveCap = run.miniboss_kills === 0 ? Math.min(maxLtCap, 2000) : maxLtCap;
+    const passiveCap = run.miniboss_kills === 0 ? Math.min(maxLtCap, passiveCapCfg) : maxLtCap;
     run.bag_lt = Math.min(passiveCap, Number(run.bag_lt || 0) + ltGain);
     eventSummary = `${em('dungeon_merchant_npc', em('su_merchant'))} **${npc.label}:** ${npc.desc} • \`+${ltGain}\` LT`;
   } else {
@@ -1026,7 +1057,7 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0) {
     debuffs.atkDebuff = (debuffs.atkDebuff || 0) + (trap.atkDebuffPct || 0);
     debuffs.defDebuff = (debuffs.defDebuff || 0) + (trap.defDebuffPct || 0);
     const ltGain = Math.round(randInt(trap.ltMin, trap.ltMax) * scaleFactor);
-    const passiveCap = run.miniboss_kills === 0 ? Math.min(maxLtCap, 2000) : maxLtCap;
+    const passiveCap = run.miniboss_kills === 0 ? Math.min(maxLtCap, passiveCapCfg) : maxLtCap;
     run.bag_lt = Math.min(passiveCap, Number(run.bag_lt || 0) + ltGain);
     eventSummary = `${em('dungeon_trap', em('su_warning'))} **${trap.label}:** ${trap.desc} • \`+${ltGain}\` LT`;
   }
@@ -1037,7 +1068,7 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0) {
   run.debuffs_json = debuffs;
   run.bag_items_json = { list: items };
   run.last_event_text = eventSummary;
-  if (run.floor < DUNGEON_TOTAL_FLOORS) {
+  if (run.floor < totalFloors) {
     state.doors = generateFloorDoors(run.floor);
   }
   run.current_doors_json = state;
@@ -1070,9 +1101,10 @@ export async function retreatDungeonRun(userId) {
   await saveRun(run);
   await grantDungeonRewards(userId, run.bag_lt, items);
 
+  const totalFloors = Number(getRuntimeConfig('dungeon').totalFloors ?? DUNGEON_TOTAL_FLOORS);
   const topText =
     `## ${em('dungeon_portal', em('su_portal'))} RÚT LUI AN TOÀN KHỎI BÍ CẢNH\n` +
-    `• Dừng chân tại Tầng ${run.floor}/${DUNGEON_TOTAL_FLOORS} và bảo toàn **100%** chiến lợi phẩm.`;
+    `• Dừng chân tại Tầng ${run.floor}/${totalFloors} và bảo toàn **100%** chiến lợi phẩm.`;
   const bodyText =
     `• **Linh Thạch nhận:** \`+${Number(run.bag_lt || 0).toLocaleString('vi-VN')}\` LT\n` +
     `• **Vật phẩm nhận:** ${items.length ? items.map((id) => em(id)).join(' ') : 'Không có'}`;

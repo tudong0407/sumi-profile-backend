@@ -22,6 +22,37 @@ import { getVnDateKey, getEffectiveLuckAndFortune } from './luckAndFortuneServic
 import { trackQuestActivity } from './questService.js';
 import { invalidateInventoryCache } from './inventoryService.js';
 import { applyAllSourceLtBonus } from './petBondService.js';
+import { getRuntimeConfig } from './runtimeConfigService.js';
+
+function getRuntimeFurnaceTier(level) {
+  const base = getFurnaceTier(level);
+  const cfg = getRuntimeConfig('alchemy');
+  const idx = Math.max(0, Math.min(4, Number(base.level || 1) - 1));
+  return {
+    ...base,
+    superiorPct: Number(cfg.superiorPctByLevel?.[idx] ?? base.superiorPct),
+    cloudPct: Number(cfg.cloudPctByLevel?.[idx] ?? base.cloudPct),
+    ltBonusPct: Number(cfg.ltBonusPctByLevel?.[idx] ?? base.ltBonusPct),
+  };
+}
+
+export function computeAlchemyQualityChances(furnaceLevel = 1, fortuneLuckPct = 0) {
+  const cfg = getRuntimeConfig('alchemy');
+  const idx = Math.max(0, Math.min(4, Math.floor(Number(furnaceLevel) || 1) - 1));
+  const baseTier = getFurnaceTier(idx + 1);
+  const baseSup = Number(cfg.superiorPctByLevel?.[idx] ?? baseTier.superiorPct ?? 10);
+  const baseCloud = Number(cfg.cloudPctByLevel?.[idx] ?? baseTier.cloudPct ?? 3);
+  const fLuck = Number(fortuneLuckPct || 0);
+  const extraCloud = fLuck > 0
+    ? Math.min(Number(cfg.fortuneCloudCapPct ?? 5), Math.round(fLuck * Number(cfg.fortuneCloudMult ?? 0.25)))
+    : 0;
+  const extraSup = fLuck > 0
+    ? Math.min(Number(cfg.fortuneSupCapPct ?? 6), Math.round(fLuck * Number(cfg.fortuneSupMult ?? 0.3)))
+    : 0;
+  const cloudPct = Math.max(0, Math.min(100, baseCloud + extraCloud));
+  const superiorPct = Math.max(0, Math.min(100 - cloudPct, baseSup + extraSup));
+  return { superiorPct, cloudPct };
+}
 import {
   ALCHEMY_DAILY_LIMIT,
   ALCHEMY_SLOT2_FREE_LEVEL,
@@ -192,7 +223,8 @@ async function updateUserRow(userId, patch) {
 async function loadOrInitAlchemyState(userId, userLevel, now = new Date()) {
   const todayKey = getVnDateKey(now);
   const nowIso = now.toISOString();
-  const autoSlot2 = Number(userLevel || 1) >= ALCHEMY_SLOT2_FREE_LEVEL;
+  const slot2FreeLevel = Number(getRuntimeConfig('alchemy').slot2FreeLevel ?? ALCHEMY_SLOT2_FREE_LEVEL);
+  const autoSlot2 = Number(userLevel || 1) >= slot2FreeLevel;
 
   if (!supabase) {
     let prof = memProfiles.get(userId);
@@ -375,10 +407,16 @@ function buildFurnaceField(slot, tier, slot2Unlocked, now) {
     : alchemyIcon(tier.emojiKey || tier.badgeEm);
   const name = `${slotIcon} Lò #${idx}`.trim().slice(0, 250) || `Lò #${idx}`;
 
+  const cfg = getRuntimeConfig('alchemy');
+  const slot2FreeLevel = Number(cfg.slot2FreeLevel ?? ALCHEMY_SLOT2_FREE_LEVEL);
+  const slot2UnlockCost = Number(cfg.slot2UnlockCost ?? ALCHEMY_SLOT2_UNLOCK_COST);
+  const instantRepairCost = Number(cfg.instantRepairCost ?? ALCHEMY_INSTANT_REPAIR_COST);
+  const burnPayoutLt = Number(cfg.burnPayoutLt ?? ALCHEMY_BURN_PAYOUT_LT);
+
   if (idx === 2 && !slot2Unlocked) {
     return {
       name,
-      value: `**Đã khóa**\n*Tự mở ở Lv.${ALCHEMY_SLOT2_FREE_LEVEL} hoặc bấm Mở Lò #2 (${ALCHEMY_SLOT2_UNLOCK_COST.toLocaleString('vi-VN')} LT)*`,
+      value: `**Đã khóa**\n*Tự mở ở Lv.${slot2FreeLevel} hoặc bấm Mở Lò #2 (${slot2UnlockCost.toLocaleString('vi-VN')} LT)*`,
     };
   }
 
@@ -386,7 +424,7 @@ function buildFurnaceField(slot, tier, slot2Unlocked, now) {
     const repairSec = Math.floor(new Date(slot.repair_until).getTime() / 1000);
     return {
       name,
-      value: `**ĐÃ NỔ LÒ**\nMở lại <t:${repairSec}:R>\n*Bấm Sửa Lò (${ALCHEMY_INSTANT_REPAIR_COST} LT)*`,
+      value: `**ĐÃ NỔ LÒ**\nMở lại <t:${repairSec}:R>\n*Bấm Sửa Lò (${instantRepairCost} LT)*`,
     };
   }
 
@@ -402,7 +440,7 @@ function buildFurnaceField(slot, tier, slot2Unlocked, now) {
     if (nowMs >= burnMs) {
       return {
         name,
-        value: `${pillIcon} **${rName}**\n**ĐÃ CHÁY PHẾ ĐAN**\n*Bấm Thu Đan / Dọn Lò (${ALCHEMY_BURN_PAYOUT_LT} LT)*`,
+        value: `${pillIcon} **${rName}**\n**ĐÃ CHÁY PHẾ ĐAN**\n*Bấm Thu Đan / Dọn Lò (${burnPayoutLt} LT)*`,
       };
     }
     if (nowMs >= readyMs) {
@@ -433,8 +471,9 @@ function buildAlchemyEmbed({
   success = true,
   harvestPayload = null,
 }) {
-  const tier = getFurnaceTier(profile.furnace_level);
-  const nextTier = getFurnaceTier(profile.furnace_level + 1);
+  const tier = getRuntimeFurnaceTier(profile.furnace_level);
+  const nextTier = getRuntimeFurnaceTier(profile.furnace_level + 1);
+  const dailyLimit = Number(getRuntimeConfig('alchemy').dailyLimit ?? ALCHEMY_DAILY_LIMIT);
   const hasNextTier = profile.furnace_level < 5;
   const ltEm = em('su_linhthach') || '';
   const essEm = farmEmoji('farm_essence') || em('su_sprout');
@@ -466,7 +505,7 @@ function buildAlchemyEmbed({
   }
   descParts.push(
     `**Tu Sĩ:** **${displayName}** *(Lv.${userLevel})* | ${ltEm} **\`${coins.toLocaleString('vi-VN')}\` LT** | ${essEm} **\`${essence.toLocaleString('vi-VN')}\` Linh Quả**`,
-    `**Lượt hôm nay:** \`${profile.batches_today}/${ALCHEMY_DAILY_LIMIT} mẻ\` *(Reset sau ${getMidnightResetCountdown(now)})*`,
+    `**Lượt hôm nay:** \`${profile.batches_today}/${dailyLimit} mẻ\` *(Reset sau ${getMidnightResetCountdown(now)})*`,
     `**Chỉ Số Lò:** \`+${tier.ltBonusPct}% LT\` | \`-${tier.timeReducePct}% Giờ\` | \`Ân hạn ${tier.graceMin}p\` | \`TP ${tier.superiorPct}% / ĐV ${tier.cloudPct}%\``,
     upgradeLine,
   );
@@ -498,7 +537,7 @@ function buildAlchemyEmbed({
       slot2_unlocked: slot2Unlocked,
       total_batches_completed: Number(profile.total_batches_completed || 0),
       batches_today: Number(profile.batches_today || 0),
-      daily_limit: ALCHEMY_DAILY_LIMIT,
+      daily_limit: dailyLimit,
       coins,
       farm_essence: essence,
       slots,
@@ -554,9 +593,14 @@ export async function startBrew(userId, recipeId, opts = {}) {
       return buildFriendlyRejection('Công thức đan dược không tồn tại.', { user, profile, slots }, now);
     }
 
-    if (Number(profile.batches_today || 0) >= ALCHEMY_DAILY_LIMIT) {
+    const cfg = getRuntimeConfig('alchemy');
+    const dailyLimit = Number(cfg.dailyLimit ?? ALCHEMY_DAILY_LIMIT);
+    const slot2FreeLevel = Number(cfg.slot2FreeLevel ?? ALCHEMY_SLOT2_FREE_LEVEL);
+    const slot2UnlockCost = Number(cfg.slot2UnlockCost ?? ALCHEMY_SLOT2_UNLOCK_COST);
+
+    if (Number(profile.batches_today || 0) >= dailyLimit) {
       return buildFriendlyRejection(
-        `Đạo hữu đã luyện đủ **${ALCHEMY_DAILY_LIMIT}/${ALCHEMY_DAILY_LIMIT} mẻ** trong ngày hôm nay. Quay lại sau \`${getMidnightResetCountdown(now)}\` nhé!`,
+        `Đạo hữu đã luyện đủ **${dailyLimit}/${dailyLimit} mẻ** trong ngày hôm nay. Quay lại sau \`${getMidnightResetCountdown(now)}\` nhé!`,
         { user, profile, slots },
         now,
       );
@@ -576,7 +620,7 @@ export async function startBrew(userId, recipeId, opts = {}) {
     if (reqSlot === 1 || reqSlot === 2) {
       if (reqSlot === 2 && !profile.slot2_unlocked) {
         return buildFriendlyRejection(
-          `**Lò #2** chưa mở khóa! Đạt **Lv.${ALCHEMY_SLOT2_FREE_LEVEL}** hoặc bấm **Mở Lò #2 (${ALCHEMY_SLOT2_UNLOCK_COST.toLocaleString('vi-VN')} LT)**.`,
+          `**Lò #2** chưa mở khóa! Đạt **Lv.${slot2FreeLevel}** hoặc bấm **Mở Lò #2 (${slot2UnlockCost.toLocaleString('vi-VN')} LT)**.`,
           { user, profile, slots },
           now,
         );
@@ -701,13 +745,10 @@ export async function startBrew(userId, recipeId, opts = {}) {
   });
 }
 
-function rollQuality(furnaceTier, fortune, rng) {
-  const fortuneLuck = Number(fortune?.luck_pct || 0);
-  const extraCloud = fortuneLuck > 0 ? Math.min(5, Math.round(fortuneLuck * 0.25)) : 0;
-  const extraSup = fortuneLuck > 0 ? Math.min(6, Math.round(fortuneLuck * 0.3)) : 0;
-
-  const cloudChance = (Number(furnaceTier.cloudPct || 3) + extraCloud) / 100;
-  const supChance = (Number(furnaceTier.superiorPct || 10) + extraSup) / 100;
+function rollQuality(furnaceTier, fortuneLuckPct, rng) {
+  const { superiorPct, cloudPct } = computeAlchemyQualityChances(furnaceTier?.level || 1, fortuneLuckPct);
+  const cloudChance = cloudPct / 100;
+  const supChance = superiorPct / 100;
   const roll = rng();
   if (roll < cloudChance) return PILL_QUALITIES.cloud;
   if (roll < cloudChance + supChance) return PILL_QUALITIES.superior;
@@ -726,7 +767,11 @@ export async function harvestBatch(userId, opts = {}) {
     const user = await loadUserRow(cleanId, opts);
     const { profile, slots } = await loadOrInitAlchemyState(cleanId, user.level, now);
     const nowMs = now.getTime();
-    const tier = getFurnaceTier(profile.furnace_level);
+    const cfg = getRuntimeConfig('alchemy');
+    const burnPayoutLt = Number(cfg.burnPayoutLt ?? ALCHEMY_BURN_PAYOUT_LT);
+    const explodeLockHours = Number(cfg.explodeLockHours ?? ALCHEMY_EXPLODE_LOCK_HOURS);
+    const instantRepairCost = Number(cfg.instantRepairCost ?? ALCHEMY_INSTANT_REPAIR_COST);
+    const tier = getRuntimeFurnaceTier(profile.furnace_level);
 
     const readyOrBurned = slots.filter((s) => (
       s.status === 'brewing' && s.recipe_id && new Date(s.ready_at).getTime() <= nowMs
@@ -741,7 +786,7 @@ export async function harvestBatch(userId, opts = {}) {
     }
 
     const eff = await getEffectiveLuckAndFortune(cleanId, now).catch(() => null);
-    const fortune = eff?.fortune || null;
+    const fortuneLuckPct = Number(eff?.fortuneLuckPct || 0);
 
     let totalGainLt = 0;
     let totalGainExp = 0;
@@ -760,8 +805,8 @@ export async function harvestBatch(userId, opts = {}) {
 
       if (nowMs >= burnMs) {
         burnedCount += 1;
-        totalGainLt += ALCHEMY_BURN_PAYOUT_LT;
-        const lockUntilMs = burnMs + ALCHEMY_EXPLODE_LOCK_HOURS * 3600000;
+        totalGainLt += burnPayoutLt;
+        const lockUntilMs = burnMs + explodeLockHours * 3600000;
         const stillLocked = lockUntilMs > nowMs;
         if (stillLocked) anyExplodedNow = true;
 
@@ -790,12 +835,12 @@ export async function harvestBatch(userId, opts = {}) {
         if (pos >= 0) nextSlots[pos] = patched;
 
         const lockNote = stillLocked
-          ? `Lò #${idx} phát nổ khóa đến <t:${Math.floor(lockUntilMs / 1000)}:R> *(Sửa nhanh: ${ALCHEMY_INSTANT_REPAIR_COST} LT)*`
+          ? `Lò #${idx} phát nổ khóa đến <t:${Math.floor(lockUntilMs / 1000)}:R> *(Sửa nhanh: ${instantRepairCost} LT)*`
           : `Đã dọn sạch tro Lò #${idx}`;
-        resultLines.push(`${uiEm('ui_warn') || ''} **Lò #${idx} CHÁY ĐAN (${recipe.name}):** Thu **+${ALCHEMY_BURN_PAYOUT_LT} LT** phế đan • ${lockNote}`);
+        resultLines.push(`${uiEm('ui_warn') || ''} **Lò #${idx} CHÁY ĐAN (${recipe.name}):** Thu **+${burnPayoutLt} LT** phế đan • ${lockNote}`);
       } else {
         completedCount += 1;
-        const quality = rollQuality(tier, fortune, rng);
+        const quality = rollQuality(tier, fortuneLuckPct, rng);
         const baseRoll = recipe.minLt + rng() * (recipe.maxLt - recipe.minLt);
         const furnaceMult = 1 + Number(tier.ltBonusPct || 0) / 100;
         let ltEarned = Math.max(1, Math.round(baseRoll * furnaceMult * quality.multiplier));
@@ -910,7 +955,7 @@ export async function upgradeFurnace(userId, opts = {}) {
       );
     }
 
-    const nextTier = getFurnaceTier(profile.furnace_level + 1);
+    const nextTier = getRuntimeFurnaceTier(profile.furnace_level + 1);
     const completed = Number(profile.total_batches_completed || 0);
     if (completed < nextTier.minBatches) {
       return buildFriendlyRejection(
@@ -964,13 +1009,16 @@ export async function unlockSecondFurnace(userId, opts = {}) {
       return buildFriendlyRejection('**Lò #2** đã được mở khóa từ trước rồi!', { user, profile, slots }, now);
     }
 
-    const isFree = Number(user.level || 1) >= ALCHEMY_SLOT2_FREE_LEVEL;
-    const cost = isFree ? 0 : ALCHEMY_SLOT2_UNLOCK_COST;
+    const cfg = getRuntimeConfig('alchemy');
+    const slot2FreeLevel = Number(cfg.slot2FreeLevel ?? ALCHEMY_SLOT2_FREE_LEVEL);
+    const slot2UnlockCost = Number(cfg.slot2UnlockCost ?? ALCHEMY_SLOT2_UNLOCK_COST);
+    const isFree = Number(user.level || 1) >= slot2FreeLevel;
+    const cost = isFree ? 0 : slot2UnlockCost;
     const coins = Number(user.linh_thach ?? user.coins ?? 0);
 
     if (coins < cost) {
       return buildFriendlyRejection(
-        `Chưa đủ **${cost.toLocaleString('vi-VN')} LT** để mở sớm **Lò #2** *(hoặc đạt **Lv.${ALCHEMY_SLOT2_FREE_LEVEL}** để tự mở miễn phí!)*`,
+        `Chưa đủ **${cost.toLocaleString('vi-VN')} LT** để mở sớm **Lò #2** *(hoặc đạt **Lv.${slot2FreeLevel}** để tự mở miễn phí!)*`,
         { user, profile, slots },
         now,
       );
@@ -1012,9 +1060,12 @@ export async function repairFurnace(userId, opts = {}) {
       return buildFriendlyRejection('Hiện không có lò nào bị nổ hay cần sửa chữa!', { user, profile, slots }, now);
     }
 
+    const cfg = getRuntimeConfig('alchemy');
+    const burnPayoutLt = Number(cfg.burnPayoutLt ?? ALCHEMY_BURN_PAYOUT_LT);
+    const instantRepairCost = Number(cfg.instantRepairCost ?? ALCHEMY_INSTANT_REPAIR_COST);
     const overdueAshCount = brokenSlots.filter((s) => s.status === 'brewing').length;
-    const ashGainLt = overdueAshCount * ALCHEMY_BURN_PAYOUT_LT;
-    const repairCostLt = brokenSlots.length * ALCHEMY_INSTANT_REPAIR_COST;
+    const ashGainLt = overdueAshCount * burnPayoutLt;
+    const repairCostLt = brokenSlots.length * instantRepairCost;
     const coins = Number(user.linh_thach ?? user.coins ?? 0);
 
     if (coins + ashGainLt < repairCostLt) {
@@ -1046,7 +1097,7 @@ export async function repairFurnace(userId, opts = {}) {
       linh_thach: coins + ashGainLt - repairCostLt,
     });
     invalidateInventoryCache(cleanId);
-    const tier = getFurnaceTier(profile.furnace_level);
+    const tier = getRuntimeFurnaceTier(profile.furnace_level);
 
     return buildAlchemyEmbed({
       user: nextUser,
@@ -1148,7 +1199,8 @@ export function evaluateAlchemyAutoProtect(slot, protectQty, now = new Date()) {
     return { shouldProtect: false };
   }
   const recipe = ALCHEMY_RECIPE_BY_ID[slot.recipe_id] || { name: slot.recipe_id };
-  const nextBurnIso = new Date(burnMs + ALCHEMY_PROTECT_EXTENSION_MS).toISOString();
+  const protectHours = Number(getRuntimeConfig('alchemy').protectExtensionHours ?? 2);
+  const nextBurnIso = new Date(burnMs + protectHours * 3600000).toISOString();
   return {
     shouldProtect: true,
     recipeName: recipe.name,

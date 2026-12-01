@@ -21,6 +21,7 @@ import { recordClanWarScore } from './clanService.js';
 import { trackQuestActivity } from './questService.js';
 import { getEffectiveLuckAndFortune, getAbsEnchantCharmRuns } from './luckAndFortuneService.js';
 import { getActivePetBondBuffs } from './petBondService.js';
+import { getRuntimeConfig } from './runtimeConfigService.js';
 import {
   sanitizeUserId,
   getRealmByLevel,
@@ -430,8 +431,11 @@ export async function grantChatExp(params = {}, opts = {}) {
       }
     }
 
+    const econCfg = getRuntimeConfig('economy_misc');
+    const chatMin = Number(econCfg.chatExpMin ?? CHAT_EXP_MIN);
+    const chatMax = Math.max(chatMin, Number(econCfg.chatExpMax ?? CHAT_EXP_MAX));
     const multiplier = await computeExpMultiplier(cleanId, roleIdSet, user, new Date(nowMs));
-    const rawGain = randomInt(CHAT_EXP_MIN, CHAT_EXP_MAX, rng);
+    const rawGain = randomInt(chatMin, chatMax, rng);
     const expGained = Math.max(1, Math.round(rawGain * multiplier));
 
     const prog = computeLevelProgression(currentLevel, currentExp, expGained);
@@ -607,9 +611,12 @@ export async function handleVoiceExp(params = {}, opts = {}) {
     let expGained = 0;
     const multiplier = blocks > 0 ? await computeExpMultiplier(cleanId, roleIdSet, user, new Date(nowMs)) : 1;
     if (blocks > 0) {
+      const econCfg = getRuntimeConfig('economy_misc');
+      const vMin = Number(econCfg.voiceExpMin ?? VOICE_EXP_MIN);
+      const vMax = Math.max(vMin, Number(econCfg.voiceExpMax ?? VOICE_EXP_MAX));
       let rawTotal = 0;
       for (let i = 0; i < blocks; i++) {
-        rawTotal += randomInt(VOICE_EXP_MIN, VOICE_EXP_MAX, rng);
+        rawTotal += randomInt(vMin, vMax, rng);
       }
       expGained = Math.max(1, Math.round(rawTotal * multiplier));
     }
@@ -911,13 +918,18 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
   const chatMultiplier = Number((1 + totalChatBoostPct / 100).toFixed(2));
   const voiceMultiplier = Number((1 + totalVoiceBoostPct / 100).toFixed(2));
 
-  const baseChatAvg = (CHAT_EXP_MIN + CHAT_EXP_MAX) / 2;
-  const baseVoiceAvg = (VOICE_EXP_MIN + VOICE_EXP_MAX) / 2;
-  const chatMin = Math.round(CHAT_EXP_MIN * chatMultiplier);
-  const chatMax = Math.round(CHAT_EXP_MAX * chatMultiplier);
+  const econCfg = getRuntimeConfig('economy_misc');
+  const rawChatMin = Number(econCfg.chatExpMin ?? CHAT_EXP_MIN);
+  const rawChatMax = Math.max(rawChatMin, Number(econCfg.chatExpMax ?? CHAT_EXP_MAX));
+  const rawVoiceMin = Number(econCfg.voiceExpMin ?? VOICE_EXP_MIN);
+  const rawVoiceMax = Math.max(rawVoiceMin, Number(econCfg.voiceExpMax ?? VOICE_EXP_MAX));
+  const baseChatAvg = (rawChatMin + rawChatMax) / 2;
+  const baseVoiceAvg = (rawVoiceMin + rawVoiceMax) / 2;
+  const chatMin = Math.round(rawChatMin * chatMultiplier);
+  const chatMax = Math.round(rawChatMax * chatMultiplier);
   const chatAvg = Number((baseChatAvg * chatMultiplier).toFixed(1));
-  const voiceMin = Math.round(VOICE_EXP_MIN * voiceMultiplier);
-  const voiceMax = Math.round(VOICE_EXP_MAX * voiceMultiplier);
+  const voiceMin = Math.round(rawVoiceMin * voiceMultiplier);
+  const voiceMax = Math.round(rawVoiceMax * voiceMultiplier);
   const voiceAvg = Number((baseVoiceAvg * voiceMultiplier).toFixed(1));
   const voiceHourAvg = Math.round(voiceAvg * (60 / VOICE_BLOCK_MINUTES));
 
@@ -928,7 +940,8 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
 
   const totalPetPowerPct = levelPetPowerPct + equippedRolesPetPowerPct + marriagePetPowerPct + bondPetPowerPct;
   const dailyStreak = Math.max(0, Number(fortuneInfo?.dailyStreak ?? user.streak ?? 0));
-  const longStreakDailyLtPct = Math.min(200, Math.floor(dailyStreak / 10) * 5);
+  const longStreakCapPct = Number(econCfg.dailyLongStreakCapPct ?? 200);
+  const longStreakDailyLtPct = Math.min(longStreakCapPct, Math.floor(dailyStreak / 10) * 5);
   const totalDailyLtPct = longStreakDailyLtPct + levelDailyLtPct + equippedRolesDailyLtPct + clanLtPct + cosmeticDailyJobLtPct + fortuneLtPct + bondAllSourceLtPct;
 
   const autoFarmUntilMs = user.farm_auto_until ? new Date(user.farm_auto_until).getTime() : 0;

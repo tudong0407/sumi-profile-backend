@@ -51,6 +51,7 @@ import { dismantleDomainEntity } from './domainService.js';
 import { trackQuestActivity } from './questService.js';
 import { computeRoleBuffTotalsFromList } from './profileService.js';
 import { computeBondTierState, computeBondBuffsForTier, V18_BOND_FRAME_BY_PET } from '../data/v18PetBondCatalog.js';
+import { getRuntimeConfig } from './runtimeConfigService.js';
 
 const RARITY_RANK = { supreme: 5, mythic: 4, epic: 3, rare: 2, common: 1 };
 
@@ -3422,7 +3423,7 @@ export async function enchantTarget(userId, rawTypeOrPayload, rawTargetArg = '',
       : [
           `${em('enchant_stone')} **Khắc Ấn Thất Bại — Không Tụt Hạng!**`,
           `• ${targetIcon} **${targetName}** giữ nguyên ${gradeEmoji(currentGrade)} **Hạng ${currentGrade}** *(tỉ lệ vừa quay: ${quote.effectiveRate}%)*`,
-          `• Tích lũy **Pity +5%** → Tỉ lệ lần kế (${quote.from} → ${quote.to}): **${nextQuote?.effectiveRate || quote.effectiveRate}%** *(Pity ×${newPity})*`,
+          `• Tích lũy **Pity +${Number(getRuntimeConfig('enchant').pityStepPct ?? 5)}%** → Tỉ lệ lần kế (${quote.from} → ${quote.to}): **${nextQuote?.effectiveRate || quote.effectiveRate}%** *(Pity ×${newPity})*`,
           `• Tiêu hao: **-${quote.stones}** ${em('enchant_stone')} (${remainingStones} còn lại) • **-${quote.lt.toLocaleString('vi-VN')}** ${em('su_linhthach')} (${remainingLt.toLocaleString('vi-VN')} LT)`,
         ].join('\n');
 

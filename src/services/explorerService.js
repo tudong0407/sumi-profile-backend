@@ -49,6 +49,7 @@ import { getEffectiveLuckAndFortune, getAbsEnchantCharmRuns, consumeAbsEnchantCh
 import { evaluateSetBonus, DOMAIN_TO_PET_ELEMENTS } from './battleEngine/setBonusEngine.js';
 import { computeBondTierState, computeBondBuffsForTier } from '../data/v18PetBondCatalog.js';
 import { getActivePetBondBuffs, applyAllSourceLtBonus, grantCombatBondPoints } from './petBondService.js';
+import { getRuntimeConfig } from './runtimeConfigService.js';
 
 export const VALID_EXPLORER_DURATIONS = [2, 3, 6, 12];
 export const EXPLORER_FOOD_EFFECTS = {
@@ -99,10 +100,11 @@ export function evaluateExplorerTerrainBonus(mapDef, petOrType = null, domainOrI
   }
 
   const active = matched.size > 0;
+  const cfg = getRuntimeConfig('explorer');
   return {
     active,
-    survivalBonus: active ? EXPLORER_TERRAIN_SURVIVAL_BONUS : 0,
-    yieldBonus: active ? EXPLORER_TERRAIN_YIELD_BONUS : 0,
+    survivalBonus: active ? Number(cfg.terrainSurvivalBonus ?? EXPLORER_TERRAIN_SURVIVAL_BONUS) : 0,
+    yieldBonus: active ? Number(cfg.terrainYieldBonus ?? EXPLORER_TERRAIN_YIELD_BONUS) : 0,
     matchedElements: Array.from(matched),
     favoredElements: favored,
   };
@@ -133,17 +135,22 @@ async function withExplorerLock(userId, fn) {
  * - Lực <= 50% Map (thua >= 2x lực chiến): Chắc chắn 0% sống sót (100% tử vong), Hộ Mệnh Linh Đan không thể cứu.
  */
 export function computeExplorerSurvival(petPowerRaw, mapPowerRaw, foodId = null, terrainBonus = 0, bondBonus = 0) {
+  const cfg = getRuntimeConfig('explorer');
   const petPower = Math.max(0, Number(petPowerRaw) || 0);
   const mapPower = Math.max(1, Number(mapPowerRaw) || 10000);
-  const foodCfg = foodId ? EXPLORER_FOOD_EFFECTS[foodId] : null;
-  const foodBonus = Number(foodCfg?.survivalBonus || 0);
+  const foodCfg = typeof foodId === 'string' ? EXPLORER_FOOD_EFFECTS[foodId] : null;
+  const foodBonus = foodId === 'food_survival_pill'
+    ? Number(cfg.foodSurvivalBonus ?? foodCfg?.survivalBonus ?? 0.08)
+    : Number(foodCfg?.survivalBonus || 0);
   const tBonus = Math.max(0, Number(terrainBonus) || 0);
   const bBonus = Math.max(0, Number(bondBonus) || 0);
 
   if (petPower >= mapPower) {
+    const baseAbove = Number(cfg.survivalBaseAbove ?? 0.90);
+    const stepAbove = Number(cfg.survivalStepAbove ?? 0.05);
     const diffRatio = (petPower - mapPower) / mapPower;
     const diffSteps = Math.floor(diffRatio / 0.10 + 1e-9);
-    const survivalRate = Math.min(1.0, Math.max(0.05, 0.90 + diffSteps * 0.05 + foodBonus + tBonus + bBonus));
+    const survivalRate = Math.min(1.0, Math.max(0.05, baseAbove + diffSteps * stepAbove + foodBonus + tBonus + bBonus));
     return {
       survivalRate: Number(survivalRate.toFixed(4)),
       deathRate: Number((1 - survivalRate).toFixed(4)),
@@ -158,8 +165,9 @@ export function computeExplorerSurvival(petPowerRaw, mapPowerRaw, foodId = null,
   const ratio = petPower / mapPower;
   const deficitRatio = (mapPower - petPower) / mapPower;
   const diffSteps = Math.floor(deficitRatio / 0.10 + 1e-9);
+  const killRatio = Math.min(0.99, Math.max(0.01, Number(cfg.killPowerRatio ?? 0.50)));
 
-  if (ratio <= 0.50 + 1e-9) {
+  if (ratio <= killRatio + 1e-9) {
     return {
       survivalRate: 0,
       deathRate: 1,
@@ -171,8 +179,9 @@ export function computeExplorerSurvival(petPowerRaw, mapPowerRaw, foodId = null,
     };
   }
 
-  const baseSurvival = Math.max(0.01, 0.80 * ((ratio - 0.50) / 0.50));
-  const maxCap = Math.min(0.98, 0.88 + tBonus + bBonus);
+  const baseSurvival = Math.max(0.01, 0.80 * ((ratio - killRatio) / Math.max(0.01, 1 - killRatio)));
+  const belowCap = Number(cfg.belowPowerMaxCap ?? 0.88);
+  const maxCap = Math.min(0.98, belowCap + tBonus + bBonus);
   const survivalRate = Math.min(maxCap, Math.max(0.01, baseSurvival + foodBonus + tBonus + bBonus));
   const deathRate = Math.max(0.0, 1.0 - survivalRate);
   return {
@@ -935,6 +944,10 @@ export async function selectExplorerPlanStep(userId, step, rawValue) {
       return `• **#${m.order} ${m.name}** *(${m.difficulty} • ${(m.recommended_power / 1000).toLocaleString('vi-VN')}k • Hệ ${m.favored_elements.join('/')})* — ${survLabel}${terrainHint}${dropHint}`;
     });
 
+    const cfg = getRuntimeConfig('explorer');
+    const minLtHr = Number(cfg.baseLtPerHourMin ?? EXPLORER_BASE_LT_PER_HOUR_MIN);
+    const maxLtHr = Math.max(minLtHr, Number(cfg.baseLtPerHourMax ?? EXPLORER_BASE_LT_PER_HOUR_MAX));
+    const absBasePct = Number((Number(cfg.absStoneBaseChance ?? 0.05) * 100).toFixed(2));
     return {
       success: true,
       step: 'choose_map',
@@ -943,7 +956,7 @@ export async function selectExplorerPlanStep(userId, step, rawValue) {
       title: `${em('explorer_world_map_v14')} BƯỚC 2/3 — CHỌN ĐỊA DANH KHÁM PHÁ (MỐC ${validHrs} GIỜ)`,
       description: [
         `• **Đội Hình:** ${details.chosenPet ? `${petEmoji(details.chosenPet.pet_type)} **${details.chosenPet.pet_name}**` : '*Chưa chọn*'} — **${details.power.toLocaleString('vi-VN')} Lực**`,
-        `• Chọn 1 trong **12 Địa Danh** ở Dropdown bên dưới *(quà cơ bản ~${(validHrs * EXPLORER_BASE_LT_PER_HOUR_MIN).toLocaleString('vi-VN')}–${(validHrs * EXPLORER_BASE_LT_PER_HOUR_MAX).toLocaleString('vi-VN')} LT × hệ số map + cơ hội rơi ${em('enchant_stone_absolute')} 0.5%)*:`,
+        `• Chọn 1 trong **12 Địa Danh** ở Dropdown bên dưới *(quà cơ bản ~${(validHrs * minLtHr).toLocaleString('vi-VN')}–${(validHrs * maxLtHr).toLocaleString('vi-VN')} LT × hệ số map + cơ hội rơi ${em('enchant_stone_absolute')} ${absBasePct}%)*:`,
         '',
         ...mapLines,
       ].join('\n'),
@@ -1230,7 +1243,10 @@ export async function startExpedition(userId, opts = {}) {
     }
 
     const now = opts.now instanceof Date ? opts.now : new Date();
-    const timeReduction = foodId ? Number(EXPLORER_FOOD_EFFECTS[foodId].timeReduction || 0) : 0;
+    const cfg = getRuntimeConfig('explorer');
+    const timeReduction = foodId === 'food_speed_fruit'
+      ? Number(cfg.foodSpeedReduce ?? EXPLORER_FOOD_EFFECTS[foodId].timeReduction ?? 0.25)
+      : (foodId ? Number(EXPLORER_FOOD_EFFECTS[foodId].timeReduction || 0) : 0);
     const effectiveSeconds = Math.max(60, Math.round(durationHours * 3600 * (1 - timeReduction)));
     const endsAtIso = new Date(now.getTime() + effectiveSeconds * 1000).toISOString();
 
@@ -1420,6 +1436,7 @@ export async function claimExpedition(userId, opts = {}) {
     const lockedEquipIds = Array.isArray(exp.locked_equip_ids) ? exp.locked_equip_ids : [];
 
     if (survived) {
+      const cfg = getRuntimeConfig('explorer');
       // 1. Trả Pet về trạng thái 'ready'
       await supabase.from('user_pets').update({ status: 'ready' }).eq('pet_id', exp.pet_id);
 
@@ -1427,8 +1444,12 @@ export async function claimExpedition(userId, opts = {}) {
       const { data: uRow } = await supabase.from('users').select('linh_thach, avatar_frame, background_url').eq('user_id', cleanId).maybeSingle();
       const cosmeticBuffs = computeCosmeticBuffTotals(uRow?.avatar_frame, uRow?.background_url);
       const fortuneInfo = await getEffectiveLuckAndFortune(cleanId);
-      const foodYieldBonus = exp.food_item_id ? Number(EXPLORER_FOOD_EFFECTS[exp.food_item_id]?.yieldBonus || 0) : 0;
-      const basePerHour = (200 + rng() * 100) * 1.05;
+      const foodYieldBonus = exp.food_item_id === 'food_yield_tea'
+        ? Number(cfg.foodYieldBonus ?? EXPLORER_FOOD_EFFECTS.food_yield_tea.yieldBonus ?? 0.18)
+        : (exp.food_item_id ? Number(EXPLORER_FOOD_EFFECTS[exp.food_item_id]?.yieldBonus || 0) : 0);
+      const minLtHr = Number(cfg.baseLtPerHourMin ?? EXPLORER_BASE_LT_PER_HOUR_MIN);
+      const maxLtHr = Math.max(minLtHr, Number(cfg.baseLtPerHourMax ?? EXPLORER_BASE_LT_PER_HOUR_MAX));
+      const basePerHour = minLtHr + rng() * (maxLtHr - minLtHr);
       const bondLtPct = Number(activeBond?.buffs?.allSourceLtPct || 0);
       const naturalEarnedLt = Math.round(exp.duration_hours * basePerHour * mapDef.reward_multiplier * Math.max(0.5, 1 + foodYieldBonus + terrain.yieldBonus + (cosmeticBuffs.ltPct || 0) / 100 + Number(fortuneInfo?.fortuneLtPct || 0) / 100 + bondLtPct / 100));
       const hasCustomLt = adminOv?.custom_lt !== undefined && adminOv?.custom_lt !== null && adminOv?.custom_lt !== '' && Number.isFinite(Number(adminOv.custom_lt));
@@ -1451,10 +1472,11 @@ export async function claimExpedition(userId, opts = {}) {
       const lootPool = ['enchant_stone', 'pet_star_stone', 'gacha_ticket_equip', 'gacha_ticket_pet', 'gacha_ticket_domain', 'tower_reset_card', 'food_survival_pill', 'food_yield_tea', 'food_speed_fruit'];
       const gainedItems = new Map();
       const replaceLoot = Boolean(adminOv?.replace_loot);
+      const bonusLootHitChance = Number(cfg.bonusLootHitChance ?? 0.65);
 
       if (!replaceLoot) {
         for (let i = 0; i < bonusRollCount; i += 1) {
-          if (rng() < 0.65) {
+          if (rng() < bonusLootHitChance) {
             const picked = lootPool[Math.floor(rng() * lootPool.length) % lootPool.length];
             gainedItems.set(picked, (gainedItems.get(picked) || 0) + 1);
           }
@@ -1463,24 +1485,29 @@ export async function claimExpedition(userId, opts = {}) {
 
       // 4. Đá Khắc Ấn Tuyệt Đối (5% thường, 25% khi bật Bùa Đá Tuyệt Ấn)
       const charmRes = await consumeAbsEnchantCharmRun(cleanId);
-      const absChance = charmRes.used ? 0.25 : 0.05;
+      const absBaseChance = Number(cfg.absStoneBaseChance ?? 0.05);
+      const absCharmChance = Number(cfg.absStoneCharmChance ?? 0.25);
+      const absChance = charmRes.used ? absCharmChance : absBaseChance;
       let gotAbsoluteStone = !replaceLoot && (opts.forceAbsoluteStone === true || rng() < absChance);
       if (gotAbsoluteStone) {
         gainedItems.set('enchant_stone_absolute', (gainedItems.get('enchant_stone_absolute') || 0) + 1);
       }
 
       // 4b. Mảnh Tinh Hoa Hỗn Độn (0.5% CỐ ĐỊNH — MIỄN NHIỄM hoàn toàn Luck Potion & /gieoque; KHÔNG rơi evo_crystal)
-      let gotChaosShard = !replaceLoot && (opts.forceChaosShard === true || rng() < 0.005);
+      const chaosShardChance = Number(cfg.chaosShardChance ?? 0.005);
+      let gotChaosShard = !replaceLoot && (opts.forceChaosShard === true || rng() < chaosShardChance);
       if (gotChaosShard) {
         gainedItems.set('chaos_essence_shard', (gainedItems.get('chaos_essence_shard') || 0) + 1);
       }
 
       // 4c. Thẻ Tự Động Chăm Farm 24h (5%) & Thuốc Nông Trại (55% rơi 1–2 gói)
-      let gotFarmAutoCard = !replaceLoot && (opts.forceFarmAutoCard === true || rng() < 0.05);
+      const farmAutoCardChance = Number(cfg.farmAutoCardChance ?? 0.05);
+      const farmPackChance = Number(cfg.farmPackChance ?? 0.55);
+      let gotFarmAutoCard = !replaceLoot && (opts.forceFarmAutoCard === true || rng() < farmAutoCardChance);
       if (gotFarmAutoCard) {
         gainedItems.set('farm_auto_card', (gainedItems.get('farm_auto_card') || 0) + 1);
       }
-      if (!replaceLoot && (opts.forceFarmPack === true || rng() < 0.55)) {
+      if (!replaceLoot && (opts.forceFarmPack === true || rng() < farmPackChance)) {
         const packId = rng() < 0.5 ? 'farm_growth_med' : 'farm_yield_starch';
         const packQty = 1 + Math.floor(rng() * 2);
         gainedItems.set(packId, (gainedItems.get(packId) || 0) + packQty);
@@ -1506,6 +1533,7 @@ export async function claimExpedition(userId, opts = {}) {
       let mythicWeaponDrop = null;
       const grantedCustomEquips = [];
       const customEquipList = Array.isArray(adminOv?.grant_equip_ids) ? adminOv.grant_equip_ids : [];
+      const mythicWeaponDropChance = Number(cfg.mythicWeaponDropChance ?? 0.0001);
       if (customEquipList.length > 0) {
         for (const ge of customEquipList) {
           const itemDef = EQUIPMENT_BY_ID[ge?.item_id];
@@ -1515,7 +1543,7 @@ export async function claimExpedition(userId, opts = {}) {
           grantedCustomEquips.push({ item_id: itemDef.item_id, item_name: itemDef.item_name, enchant_grade: cleanGr });
           if (!mythicWeaponDrop) mythicWeaponDrop = itemDef;
         }
-      } else if (!replaceLoot && (opts.forceMythicWeapon === true || rng() < 0.0001)) {
+      } else if (!replaceLoot && (opts.forceMythicWeapon === true || rng() < mythicWeaponDropChance)) {
         const mythicWeapons = EQUIPMENT_CATALOG.filter((e) => e.item_type === 'weapon' && e.rarity_key === 'mythic' && !e.is_unique && !e.is_exclusive_fuyumi);
         if (mythicWeapons.length > 0) {
           const w = mythicWeapons[Math.floor(rng() * mythicWeapons.length) % mythicWeapons.length];
@@ -1580,7 +1608,8 @@ export async function claimExpedition(userId, opts = {}) {
         .order('dropped_at', { ascending: true })
         .limit(5) : { data: [] };
 
-      if (!salvagedDrop && candidates && candidates.length > 0 && (opts.forceSalvage === true || rng() < 0.60)) {
+      const salvageMatchChance = Number(cfg.salvageMatchChance ?? 0.60);
+      if (!salvagedDrop && candidates && candidates.length > 0 && (opts.forceSalvage === true || rng() < salvageMatchChance)) {
         for (const cand of candidates) {
           // Atomic conditional update chống 2 người nhặt trùng 1 món!
           const { data: claimedRow } = await supabase
@@ -1628,7 +1657,7 @@ export async function claimExpedition(userId, opts = {}) {
         terrain.active ? `• **Thuận Hệ Địa Hình (${terrain.matchedElements.join('/')}):** **+6% Sống Sót • +10% Linh Thạch**` : '',
         `• **Linh Thạch Thu Hoạch:** **+${earnedLt.toLocaleString('vi-VN')}** ${ltIcon}`,
         lootText ? `• **Vật Phẩm Nhặt Được:** ${lootText}` : '',
-        gotAbsoluteStone ? `• ${em('su_sparkle')} **CỰC PHẨM ${charmRes.used ? '25%' : '5%'}:** Nhặt được ${em('enchant_stone_absolute')} **Thiên Đạo Tuyệt Ấn Thạch** *(100% Khắc Ấn)*!` : '',
+        gotAbsoluteStone ? `• ${em('su_sparkle')} **CỰC PHẨM ${charmRes.used ? `${Number((absCharmChance * 100).toFixed(2))}%` : `${Number((absBaseChance * 100).toFixed(2))}%`}:** Nhặt được ${em('enchant_stone_absolute')} **Thiên Đạo Tuyệt Ấn Thạch** *(100% Khắc Ấn)*!` : '',
         gotChaosShard ? `• ${em('chaos_essence_shard')} **HỖN ĐỘN KỲ NGỘ (0.5%):** Nhặt được **Mảnh Tinh Hoa Hỗn Độn** *(dùng cho \`/tienhoa\`)*!` : '',
         gotFarmAutoCard ? `• ${em('farm_auto_card')} **NÔNG TRẠI (5%):** Nhặt được **Thẻ Tự Động Chăm Farm 24h**!` : '',
         charmRes.used ? `• ${em('abs_enchant_charm')} *Đã dùng 1 lượt Bùa Đá Tuyệt Ấn (còn **${charmRes.remaining}** chuyến).*` : '',
@@ -1872,12 +1901,18 @@ export async function getExplorerMapBoard(userId = null) {
     return `• **#${m.order} ${m.name}** *(${m.difficulty} • ${m.recommended_power.toLocaleString('vi-VN')} Lực • ×${m.reward_multiplier})*${countHere > 0 ? ` — ${em('su_linhthach')} **${countHere} bảo vật đang rơi!**` : ''}`;
   });
 
+  const cfg = getRuntimeConfig('explorer');
+  const minLtHr = Number(cfg.baseLtPerHourMin ?? EXPLORER_BASE_LT_PER_HOUR_MIN);
+  const maxLtHr = Math.max(minLtHr, Number(cfg.baseLtPerHourMax ?? EXPLORER_BASE_LT_PER_HOUR_MAX));
+  const absBasePct = Number((Number(cfg.absStoneBaseChance ?? 0.05) * 100).toFixed(2));
+  const mythicDropPct = Number((Number(cfg.mythicWeaponDropChance ?? 0.0001) * 100).toFixed(4));
+  const salvagePct = Math.round(Number(cfg.salvageMatchChance ?? 0.6) * 100);
   const summary = [
     '',
     `**${em('su_wiki_scroll')} Quy Tắc & Phần Thưởng (/explorer):**`,
-    `• **Mốc Thời Gian:** \`2 / 3 / 6 / 12 giờ\` • Thu hoạch \`200–300 LT/giờ × hệ số map\` + quà shop + **0.5%** ${em('enchant_stone_absolute')} **Thiên Đạo Tuyệt Ấn Thạch** *(100% Khắc Ấn)* + **0.01%** Vũ Khí Thần Thoại + **60%** nhặt Pháp Bảo rơi của người đi trước *(cùng địa danh & mốc ≥ giờ rơi)*.`,
-    `• **Sinh Tử & Rớt Đồ:** Vượt lực map từ \`90% → 100%\` sống sót; yếu hơn map tử vong tăng dần về \`100%\` *(thua từ 2× lực chiến = **0% sống sót**, Hộ Mệnh Đan không thể cứu)*. Pet thường tử nạn mất vĩnh viễn; Pet Độc Nhất trọng thương hồi sinh bằng ${em('explorer_revive_elixir')} **Cửu Chuyển Hoàn Hồn Lộ**; Pháp Bảo Độc Nhất & Linh Vực an toàn tuyệt đối.`,
-    `• **Thức Ăn Khám Phá (mua tại \`/shop\` hoặc ngay khi xuất phát):** ${em('food_survival_pill')} **Hộ Mệnh Linh Đan** *(+8% sống sót • 180 LT)* • ${em('food_yield_tea')} **Tụ Bảo Tiên Trà** *(+18% LT • 220 LT)* • ${em('food_speed_fruit')} **Ngự Phong Tốc Quả** *(-25% thời gian • 250 LT)*.`,
+    `• **Mốc Thời Gian:** \`2 / 3 / 6 / 12 giờ\` • Thu hoạch \`${minLtHr}–${maxLtHr} LT/giờ × hệ số map\` + quà shop + **${absBasePct}%** ${em('enchant_stone_absolute')} **Thiên Đạo Tuyệt Ấn Thạch** *(100% Khắc Ấn)* + **${mythicDropPct}%** Vũ Khí Thần Thoại + **${salvagePct}%** nhặt Pháp Bảo rơi của người đi trước *(cùng địa danh & mốc ≥ giờ rơi)*.`,
+    `• **Sinh Tử & Rớt Đồ:** Vượt lực map từ \`${Math.round(Number(cfg.survivalBaseAbove ?? 0.9) * 100)}% → 100%\` sống sót; yếu hơn map tử vong tăng dần về \`100%\` *(thua từ ${Math.round(1 / Math.max(0.05, Number(cfg.killPowerRatio ?? 0.5)) * 10) / 10}× lực chiến = **0% sống sót**, Hộ Mệnh Đan không thể cứu)*. Pet thường tử nạn mất vĩnh viễn; Pet Độc Nhất trọng thương hồi sinh bằng ${em('explorer_revive_elixir')} **Cửu Chuyển Hoàn Hồn Lộ**; Pháp Bảo Độc Nhất & Linh Vực an toàn tuyệt đối.`,
+    `• **Thức Ăn Khám Phá (mua tại \`/shop\` hoặc ngay khi xuất phát):** ${em('food_survival_pill')} **Hộ Mệnh Linh Đan** *(+${Math.round(Number(cfg.foodSurvivalBonus ?? 0.08) * 100)}% sống sót • 180 LT)* • ${em('food_yield_tea')} **Tụ Bảo Tiên Trà** *(+${Math.round(Number(cfg.foodYieldBonus ?? 0.18) * 100)}% LT • 220 LT)* • ${em('food_speed_fruit')} **Ngự Phong Tốc Quả** *(-${Math.round(Number(cfg.foodSpeedReduce ?? 0.25) * 100)}% thời gian • 250 LT)*.`,
   ];
 
   return {

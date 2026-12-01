@@ -62,6 +62,7 @@ import { invalidateUniqueItemCard } from './staticAssetCacheService.js';
 import { getGachaDismantleValue } from './inventoryService.js';
 import { DOMAIN_DISMANTLE_VALUES } from './domainService.js';
 import { trackQuestActivity } from './questService.js';
+import { getRuntimeConfig } from './runtimeConfigService.js';
 
 export const DEFAULT_AUTOSELL_CONFIG = {
   common: false,
@@ -92,10 +93,13 @@ export function advanceMythicPityStep(pityObj, pool, naturalRarityKey, rng = Mat
   if (!PITY_ENABLED_POOLS.includes(pool)) {
     return { nextPity, rarityKey: naturalRarityKey, pityTriggered: false, wantUnique: null };
   }
+  const gachaCfg = getRuntimeConfig('gacha');
+  const pityThreshold = Number(gachaCfg.pityThreshold ?? MYTHIC_PITY_THRESHOLD);
+  const pityUniqueChance = Number(gachaCfg.pityUniqueChance ?? PITY_UNIQUE_CHANCE);
   nextPity[pool] += 1;
-  if (nextPity[pool] >= MYTHIC_PITY_THRESHOLD) {
+  if (nextPity[pool] >= pityThreshold) {
     nextPity[pool] = 0;
-    const wantUnique = rng() < PITY_UNIQUE_CHANCE;
+    const wantUnique = rng() < pityUniqueChance;
     return { nextPity, rarityKey: 'mythic', pityTriggered: true, wantUnique };
   }
   if (naturalRarityKey === 'mythic' || naturalRarityKey === 'supreme') {
@@ -213,7 +217,8 @@ export const DAILY_STREAK_LT_MAX_PCT = 200;
 
 export function computeDailyLongStreakLtPct(streak = 0) {
   const s = Math.max(0, Number(streak) || 0);
-  return Math.min(DAILY_STREAK_LT_MAX_PCT, Math.floor(s / DAILY_STREAK_LT_STEP_DAYS) * DAILY_STREAK_LT_STEP_PCT);
+  const maxPct = Number(getRuntimeConfig('economy_misc').dailyLongStreakCapPct ?? DAILY_STREAK_LT_MAX_PCT);
+  return Math.min(maxPct, Math.floor(s / DAILY_STREAK_LT_STEP_DAYS) * DAILY_STREAK_LT_STEP_PCT);
 }
 export const DOIQUA_EXP_UNIT = 1000;
 export const DOIQUA_LINH_THACH_PER_UNIT = 100;
@@ -223,6 +228,18 @@ export const ROLL_TEN_COST = 720;
 export const DARK_HAND_WINDOW_MS = 7000;
 export const DARK_HAND_GRACE_MS = 500;
 export const DARK_HAND_SPAM_INTERVAL_MS = 3500;
+
+export function getDarkHandConfig() {
+  const cfg = getRuntimeConfig('gacha');
+  return {
+    spamIntervalMs: Number(cfg.darkHandSpamIntervalMs ?? DARK_HAND_SPAM_INTERVAL_MS),
+    windowMs: Number(cfg.darkHandWindowMs ?? DARK_HAND_WINDOW_MS),
+    graceMs: Number(cfg.darkHandGraceMs ?? DARK_HAND_GRACE_MS),
+    baseProb: Number(cfg.darkHandBaseProb ?? 0.35),
+    stepProb: Number(cfg.darkHandStepProb ?? 0.125),
+    maxProb: Number(cfg.darkHandMaxProb ?? 0.6),
+  };
+}
 
 const rollSpamTracker = new Map();
 const darkHandEscrow = new Map();
@@ -271,10 +288,15 @@ async function chargeDarkHandForfeit(entry) {
         return;
       }
     }
+    const gachaCfg = getRuntimeConfig('gacha');
     const roleBuffs = await computeRoleBuffTotals(cleanId, Number(user.level) || 1);
     const gachaDiscountPct = Number(roleBuffs?.gachaDiscountPct || 0);
-    const baseSingleCost = pool === 'domain' ? 90 : ROLL_SINGLE_COST;
-    const baseTenCost = pool === 'domain' ? 810 : ROLL_TEN_COST;
+    const baseSingleCost = pool === 'domain'
+      ? Number(gachaCfg.domainSingleCost ?? 90)
+      : Number(gachaCfg.rollSingleCost ?? ROLL_SINGLE_COST);
+    const baseTenCost = pool === 'domain'
+      ? Number(gachaCfg.domainTenCost ?? 810)
+      : Number(gachaCfg.rollTenCost ?? ROLL_TEN_COST);
     const baseCost = count === 10 ? baseTenCost : baseSingleCost;
     const cost = gachaDiscountPct > 0
       ? Math.max(1, Math.round(baseCost * (1 - gachaDiscountPct / 100)))
@@ -559,7 +581,10 @@ export async function claimDaily(userId, options = {}) {
 
     const newStreak = lastKey === yesterdayKey ? (Number(user.streak || 0) + 1) : 1;
     const cycleDay = ((newStreak - 1) % 7) + 1;
-    const baseReward = randomInt(DAILY_BASE_MIN, DAILY_BASE_MAX, rng);
+    const econCfg = getRuntimeConfig('economy_misc');
+    const dailyMin = Number(econCfg.dailyBaseMin ?? DAILY_BASE_MIN);
+    const dailyMax = Math.max(dailyMin, Number(econCfg.dailyBaseMax ?? DAILY_BASE_MAX));
+    const baseReward = randomInt(dailyMin, dailyMax, rng);
     const cycleBonusPct = cycleDay === 7 ? 0.5 : (cycleDay - 1) * 0.05;
     const longStreakLtPct = computeDailyLongStreakLtPct(newStreak);
     const streakLuckPct = computeDailyStreakLuckPct({ streak: newStreak, last_daily: now.toISOString() }, now);
@@ -656,6 +681,7 @@ export async function convertExpToLinhThach(userId, amountExp, options = {}) {
     const oldExp = Number(user.exp || 0);
     const totalAvailable = computeTotalAccumulatedExp(oldLevel, oldExp);
 
+    const ltPerUnit = Number(getRuntimeConfig('economy_misc').doiquaLtPer1000Exp ?? DOIQUA_LINH_THACH_PER_UNIT);
     if (parsedAmount > totalAvailable) {
       const maxConvertible = Math.floor(totalAvailable / DOIQUA_EXP_UNIT) * DOIQUA_EXP_UNIT;
       return {
@@ -664,13 +690,13 @@ export async function convertExpToLinhThach(userId, amountExp, options = {}) {
         error: 'INSUFFICIENT_EXP',
         total_available_exp: totalAvailable,
         max_convertible_exp: maxConvertible,
-        message: `Tu vi tích lũy không đủ! Bạn chỉ có thể phế tối đa **${maxConvertible.toLocaleString('vi-VN')} EXP** (đổi được **${(maxConvertible / DOIQUA_EXP_UNIT) * DOIQUA_LINH_THACH_PER_UNIT} Linh Thạch**).`,
+        message: `Tu vi tích lũy không đủ! Bạn chỉ có thể phế tối đa **${maxConvertible.toLocaleString('vi-VN')} EXP** (đổi được **${(maxConvertible / DOIQUA_EXP_UNIT) * ltPerUnit} Linh Thạch**).`,
       };
     }
 
     const afterTotal = totalAvailable - parsedAmount;
     const nextState = decomposeTotalExp(afterTotal);
-    const gainedLinhThach = (parsedAmount / DOIQUA_EXP_UNIT) * DOIQUA_LINH_THACH_PER_UNIT;
+    const gainedLinhThach = (parsedAmount / DOIQUA_EXP_UNIT) * ltPerUnit;
     const newBalance = Number(user.linh_thach || 0) + gainedLinhThach;
     const demoted = nextState.level < oldLevel;
 
@@ -727,11 +753,14 @@ function rollRarityByRate(rng = Math.random, luckMult = 1) {
 
 export function rollRarityWithUniqueSplit(rng = Math.random, luckMult = 1) {
   const safeMult = Math.max(0.5, Number(luckMult) || 1);
+  const gachaCfg = getRuntimeConfig('gacha');
   // 0.03% Tối Thượng Độc Nhất CỐ ĐỊNH 100%, MIỄN NHIỄM với mọi nguồn Luck
-  const uniqueCut = ROLL_FIXED_UNIQUE_PCT;
-  const mythicCut = uniqueCut + ROLL_BASE_NON_UNIQUE_MYTHIC_PCT * safeMult;
-  const epicCut = mythicCut + 14.0 * Math.min(1.5, Math.max(0.85, safeMult));
-  const rareCut = epicCut + 25.0;
+  const uniqueCut = Number(gachaCfg.fixedUniquePct ?? ROLL_FIXED_UNIQUE_PCT);
+  const mythicCut = uniqueCut + Number(gachaCfg.nonUniqueMythicBasePct ?? ROLL_BASE_NON_UNIQUE_MYTHIC_PCT) * safeMult;
+  const epicCap = Number(gachaCfg.epicLuckCap ?? 1.5);
+  const epicBase = Number(gachaCfg.epicBasePct ?? 14.0);
+  const epicCut = mythicCut + epicBase * Math.min(epicCap, Math.max(0.85, safeMult));
+  const rareCut = epicCut + Number(gachaCfg.rarePct ?? 25.0);
   const r = rng() * 100;
   if (r < uniqueCut) return { rarityKey: 'mythic', naturalWantUnique: true };
   if (r < mythicCut) return { rarityKey: 'mythic', naturalWantUnique: false };
@@ -797,22 +826,27 @@ export async function rollGacha(userId, options = {}) {
   const useTicket = Boolean(options.useTicket);
   const rng = typeof options.rng === 'function' ? options.rng : Math.random;
 
+  const gachaCfg = getRuntimeConfig('gacha');
+  const pityMax = Number(gachaCfg.pityThreshold ?? MYTHIC_PITY_THRESHOLD);
+  const uniqueExhaustLt = Number(gachaCfg.uniqueExhaustLt ?? 300);
+
   if (!options.skipDarkHand) {
+    const dhCfg = getDarkHandConfig();
     const arrivalMs = Date.now();
     const prevSpam = rollSpamTracker.get(cleanId);
     const hasInFlightRoll = userLocks.has(cleanId);
     let spamStreak = 0;
     let triggerProb = 0;
-    if ((prevSpam && arrivalMs - prevSpam.lastArrivalMs <= DARK_HAND_SPAM_INTERVAL_MS) || hasInFlightRoll) {
+    if ((prevSpam && arrivalMs - prevSpam.lastArrivalMs <= dhCfg.spamIntervalMs) || hasInFlightRoll) {
       spamStreak = (prevSpam?.spamStreak || 0) + 1;
-      triggerProb = Math.min(0.60, 0.35 + (spamStreak - 1) * 0.125);
+      triggerProb = Math.min(dhCfg.maxProb, dhCfg.baseProb + (spamStreak - 1) * dhCfg.stepProb);
     }
     rollSpamTracker.set(cleanId, { lastArrivalMs: arrivalMs, spamStreak });
 
     if (triggerProb > 0 && rng() < triggerProb) {
       const escrowStartMs = Date.now();
-      const expiresAtMs = escrowStartMs + DARK_HAND_WINDOW_MS + DARK_HAND_GRACE_MS;
-      const expiresUnix = Math.ceil((escrowStartMs + DARK_HAND_WINDOW_MS) / 1000);
+      const expiresAtMs = escrowStartMs + dhCfg.windowMs + dhCfg.graceMs;
+      const expiresUnix = Math.ceil((escrowStartMs + dhCfg.windowMs) / 1000);
       const darkHandEscrowId = `dh_${cleanId}_${escrowStartMs}_${Math.random().toString(36).slice(2, 6)}`;
       const entry = {
         mode: 'intercept',
@@ -841,12 +875,13 @@ export async function rollGacha(userId, options = {}) {
         cur.forfeited = true;
         darkHandEscrow.delete(darkHandEscrowId);
         void chargeDarkHandForfeit(cur).catch(() => {});
-      }, DARK_HAND_WINDOW_MS + DARK_HAND_GRACE_MS + 200);
+      }, dhCfg.windowMs + dhCfg.graceMs + 200);
       timer.unref?.();
       entry.timerId = timer;
       darkHandEscrow.set(darkHandEscrowId, entry);
 
-      const alertDesc = `${em('dark_hand_curse')} **Tay Hắc Ám (${Math.round(triggerProb * 100)}%) đã chặn lượt quay \`${count}×\` vì spam liên tiếp!**\n• Bấm nút đỏ ngay trong **7 giây** *(cố định 7s ngay từ lúc hiện)* để đẩy lùi Tay Hắc Ám và nhận toàn bộ chiến lợi phẩm!\n• *Quá 7 giây, Tay Hắc Ám sẽ nuốt chửng chi phí lượt quay này.*`;
+      const windowSec = Math.round(dhCfg.windowMs / 1000);
+      const alertDesc = `${em('dark_hand_curse')} **Tay Hắc Ám (${Math.round(triggerProb * 100)}%) đã chặn lượt quay \`${count}×\` vì spam liên tiếp!**\n• Bấm nút đỏ ngay trong **${windowSec} giây** *(cố định ${windowSec}s ngay từ lúc hiện)* để đẩy lùi Tay Hắc Ám và nhận toàn bộ chiến lợi phẩm!\n• *Quá ${windowSec} giây, Tay Hắc Ám sẽ nuốt chửng chi phí lượt quay này.*`;
 
       return {
         success: true,
@@ -860,7 +895,7 @@ export async function rollGacha(userId, options = {}) {
         autosell_linh_thach: 0,
         bonus_star_stones: 0,
         pity_current: 0,
-        pity_max: MYTHIC_PITY_THRESHOLD,
+        pity_max: pityMax,
         pity_triggered: false,
         linh_thach: 0,
         linh_thach_fmt: '0',
@@ -873,7 +908,7 @@ export async function rollGacha(userId, options = {}) {
         dark_hand_expires_unix: expiresUnix,
         dark_hand_alert_desc: alertDesc,
         results: [],
-        summary_results: `• ${em('dark_hand_curse')} Lượt quay đang bị Tay Hắc Ám giữ lại — bấm nút đỏ trong **7 giây**!`,
+        summary_results: `• ${em('dark_hand_curse')} Lượt quay đang bị Tay Hắc Ám giữ lại — bấm nút đỏ trong **${windowSec} giây**!`,
         message: alertDesc,
         footer: '',
       };
@@ -930,10 +965,15 @@ export async function rollGacha(userId, options = {}) {
         : pool === 'domain'
           ? 'gacha_ticket_domain'
           : null;
+    const gachaCfg = getRuntimeConfig('gacha');
     const roleBuffs = await computeRoleBuffTotals(cleanId, Number(user.level) || 1);
     const gachaDiscountPct = Number(roleBuffs?.gachaDiscountPct || 0);
-    const baseSingleCost = pool === 'domain' ? 90 : ROLL_SINGLE_COST;
-    const baseTenCost = pool === 'domain' ? 810 : ROLL_TEN_COST;
+    const baseSingleCost = pool === 'domain'
+      ? Number(gachaCfg.domainSingleCost ?? 90)
+      : Number(gachaCfg.rollSingleCost ?? ROLL_SINGLE_COST);
+    const baseTenCost = pool === 'domain'
+      ? Number(gachaCfg.domainTenCost ?? 810)
+      : Number(gachaCfg.rollTenCost ?? ROLL_TEN_COST);
     const baseCost = count === 10 ? baseTenCost : baseSingleCost;
     let paidWith = 'linh_thach';
     let cost = gachaDiscountPct > 0
@@ -1170,21 +1210,21 @@ export async function rollGacha(userId, options = {}) {
               candidates = availUniques;
             } else if (nonUniques.length > 0) {
               candidates = nonUniques;
-              exhaustionCompLt = 300;
-              refundLinhThach += 300;
+              exhaustionCompLt = uniqueExhaustLt;
+              refundLinhThach += uniqueExhaustLt;
             }
           } else if (nonUniques.length > 0) {
             candidates = nonUniques;
           }
           if (candidates.length === 0) {
-            refundLinhThach += 300;
+            refundLinhThach += uniqueExhaustLt;
             bonusStarStones += 5;
             results.push({
               kind: 'refund',
               emoji: tierEmoji('mythic'),
               rarity: 'Thần Thoại',
               name: 'Thần Thoại Độc Nhất Đã Hết — Hoàn Quà Bồi Thường',
-              compensation: '+300 Linh Thạch & +5 Tinh Thạch Nâng Sao',
+              compensation: `+${uniqueExhaustLt} Linh Thạch & +5 Tinh Thạch Nâng Sao`,
             });
             continue;
           }
@@ -1279,8 +1319,8 @@ export async function rollGacha(userId, options = {}) {
               const fallbackPool = EQUIPMENT_CATALOG.filter((it) => it.rarity_key === 'mythic' && !it.is_unique);
               if (picked.is_unique && fallbackPool.length > 0) {
                 picked = fallbackPool[Math.floor(rng() * fallbackPool.length)];
-                refundLinhThach += 300;
-                exhaustionCompLt += 300;
+                refundLinhThach += uniqueExhaustLt;
+                exhaustionCompLt += uniqueExhaustLt;
                 const { data: exFb } = await supabase
                   .from('user_pet_items')
                   .select('id, quantity, enchant_grade')
@@ -1336,7 +1376,9 @@ export async function rollGacha(userId, options = {}) {
         }
       } else if (pool === 'domain') {
         const subRoll = rng();
-        const entityKind = subRoll < 0.34 ? 'domain' : subRoll < 0.67 ? 'sense' : 'realm';
+        const splitDom = Number(gachaCfg.domainSplitDomain ?? 0.34);
+        const splitSense = Number(gachaCfg.domainSplitSense ?? 0.33);
+        const entityKind = subRoll < splitDom ? 'domain' : subRoll < splitDom + splitSense ? 'sense' : 'realm';
         const fullPool = entityKind === 'domain' ? DOMAIN_CATALOG : entityKind === 'sense' ? DIVINE_SENSE_CATALOG : DIVINE_REALM_CATALOG;
         const uniqueSet = entityKind === 'domain' ? MYTHIC_UNIQUE_DOMAIN_IDS : entityKind === 'sense' ? MYTHIC_UNIQUE_SENSE_IDS : MYTHIC_UNIQUE_REALM_IDS;
 
@@ -1357,21 +1399,21 @@ export async function rollGacha(userId, options = {}) {
               candidates = availUniques;
             } else if (nonUniques.length > 0) {
               candidates = nonUniques;
-              exhaustionCompLt = 300;
-              refundLinhThach += 300;
+              exhaustionCompLt = uniqueExhaustLt;
+              refundLinhThach += uniqueExhaustLt;
             }
           } else if (nonUniques.length > 0) {
             candidates = nonUniques;
           }
           if (candidates.length === 0) {
-            refundLinhThach += 300;
+            refundLinhThach += uniqueExhaustLt;
             bonusStarStones += 5;
             results.push({
               kind: 'refund',
               emoji: tierEmoji('mythic'),
               rarity: 'Thần Thoại',
               name: 'Linh Vực Thần Thoại Độc Nhất Đã Hết — Hoàn Quà Bồi Thường',
-              compensation: '+300 Linh Thạch & +5 Tinh Thạch Nâng Sao',
+              compensation: `+${uniqueExhaustLt} Linh Thạch & +5 Tinh Thạch Nâng Sao`,
             });
             continue;
           }
@@ -1438,8 +1480,8 @@ export async function rollGacha(userId, options = {}) {
               const fallbackPool = fullPool.filter((x) => !x.is_exclusive_fuyumi && x.rarity_key === 'mythic' && !x.is_unique);
               if (picked.is_unique && fallbackPool.length > 0) {
                 picked = fallbackPool[Math.floor(rng() * fallbackPool.length)];
-                refundLinhThach += 300;
-                exhaustionCompLt += 300;
+                refundLinhThach += uniqueExhaustLt;
+                exhaustionCompLt += uniqueExhaustLt;
                 const { data: exFb } = await supabase
                   .from('user_domains')
                   .select('id, quantity')
@@ -1505,21 +1547,21 @@ export async function rollGacha(userId, options = {}) {
               candidates = availUniques;
             } else if (nonUniques.length > 0) {
               candidates = nonUniques;
-              exhaustionCompLt = 300;
-              refundLinhThach += 300;
+              exhaustionCompLt = uniqueExhaustLt;
+              refundLinhThach += uniqueExhaustLt;
             }
           } else if (nonUniques.length > 0) {
             candidates = nonUniques;
           }
           if (candidates.length === 0) {
-            refundLinhThach += 300;
+            refundLinhThach += uniqueExhaustLt;
             bonusStarStones += 5;
             results.push({
               kind: 'refund',
               emoji: tierEmoji('mythic'),
               rarity: 'Thần Thoại',
               name: 'Linh Thú Thần Thoại Độc Nhất Đã Hết — Hoàn Quà Bồi Thường',
-              compensation: '+300 Linh Thạch & +5 Tinh Thạch Nâng Sao',
+              compensation: `+${uniqueExhaustLt} Linh Thạch & +5 Tinh Thạch Nâng Sao`,
             });
             continue;
           }
@@ -1621,8 +1663,8 @@ export async function rollGacha(userId, options = {}) {
               const fallbackPool = standardPets.filter((p) => p.rarity_key === 'mythic' && !p.is_unique);
               if (picked.is_unique && fallbackPool.length > 0) {
                 picked = fallbackPool[Math.floor(rng() * fallbackPool.length)];
-                refundLinhThach += 300;
-                exhaustionCompLt += 300;
+                refundLinhThach += uniqueExhaustLt;
+                exhaustionCompLt += uniqueExhaustLt;
                 const { data: exFb } = await supabase
                   .from('user_pets')
                   .select('pet_id, quantity')
@@ -1755,7 +1797,7 @@ export async function rollGacha(userId, options = {}) {
       : `\`${count}\` Vé Gacha (\`0\` ${em('su_linhthach')})`;
     const pityCur = PITY_ENABLED_POOLS.includes(pool) ? pityState[pool] : null;
     const pityLine = PITY_ENABLED_POOLS.includes(pool)
-      ? `${em('su_realm_star')} **Pity Thần Thoại (${poolLabel})**: \`${pityCur}/${MYTHIC_PITY_THRESHOLD}\`${anyPityTriggered ? ` — ${em('su_sparkle')} **KÍCH HOẠT BẢO HIỂM THẦN THOẠI 350!**` : ''}`
+      ? `${em('su_realm_star')} **Pity Thần Thoại (${poolLabel})**: \`${pityCur}/${pityMax}\`${anyPityTriggered ? ` — ${em('su_sparkle')} **KÍCH HOẠT BẢO HIỂM THẦN THOẠI ${pityMax}!**` : ''}`
       : null;
     const footerNote = roleIdsList.length > 0
       ? `${em('su_sparkle')} Đã gắn **${roleIdsList.length} Role** vào hồ sơ Discord.`
@@ -1794,7 +1836,7 @@ export async function rollGacha(userId, options = {}) {
       autosell_linh_thach: autoSellLinhThach,
       bonus_star_stones: bonusStarStones,
       pity_current: pityCur,
-      pity_max: MYTHIC_PITY_THRESHOLD,
+      pity_max: pityMax,
       pity_triggered: anyPityTriggered,
       gacha_pity: pityState,
       linh_thach: finalBalance,
@@ -1886,14 +1928,19 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
       return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ tu sĩ.' };
     }
 
-    if (Number(sender.level || 1) < GIFT_MIN_SENDER_LEVEL) {
+    const econCfg = getRuntimeConfig('economy_misc');
+    const giftMinLevel = Number(econCfg.giftMinLevel ?? GIFT_MIN_SENDER_LEVEL);
+    const giftTaxRate = Number(econCfg.giftTaxRate ?? GIFT_TAX_RATE);
+    const giftDailyItemCap = Number(econCfg.giftDailyItemCap ?? GIFT_MAX_ITEMS_PER_DAY);
+
+    if (Number(sender.level || 1) < giftMinLevel) {
       return {
         success: false,
         status: 400,
         error: 'LEVEL_TOO_LOW',
-        required_level: GIFT_MIN_SENDER_LEVEL,
+        required_level: giftMinLevel,
         current_level: Number(sender.level || 1),
-        message: `Cần đạt tối thiểu **Lv.${GIFT_MIN_SENDER_LEVEL}** (hiện Lv.${Number(sender.level || 1)}) mới có thể sử dụng \`/tangqua\`!`,
+        message: `Cần đạt tối thiểu **Lv.${giftMinLevel}** (hiện Lv.${Number(sender.level || 1)}) mới có thể sử dụng \`/tangqua\`!`,
       };
     }
 
@@ -1936,7 +1983,7 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
         };
       }
 
-      const taxAmount = Math.floor(amount * GIFT_TAX_RATE);
+      const taxAmount = Math.floor(amount * giftTaxRate);
       const netReceived = amount - taxAmount;
       const nowIso = now.toISOString();
       const newSenderBal = senderBal - amount;
@@ -1965,7 +2012,7 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
         receiver_balance: newReceiverBal,
         sent_today: sentLtToday + amount,
         daily_limit: dailyLtLimit,
-        message: `${em('su_sparkle')} **${sender.username}** đã tặng **${amount.toLocaleString('vi-VN')}** ${em('su_linhthach')} **Linh Thạch** cho **${receiver.username}**!\n• Thuế chuyển giao Tiên Giới (5%): **-${taxAmount.toLocaleString('vi-VN')}** • Thực nhận: **+${netReceived.toLocaleString('vi-VN')}** ${em('su_linhthach')}\n• Số dư còn lại: **${newSenderBal.toLocaleString('vi-VN')}** • Hạn mức ngày (Lv.${senderLevel}): \`${(sentLtToday + amount).toLocaleString('vi-VN')}/${dailyLtLimit.toLocaleString('vi-VN')}\``,
+        message: `${em('su_sparkle')} **${sender.username}** đã tặng **${amount.toLocaleString('vi-VN')}** ${em('su_linhthach')} **Linh Thạch** cho **${receiver.username}**!\n• Thuế chuyển giao Tiên Giới (${Math.round(giftTaxRate * 100)}%): **-${taxAmount.toLocaleString('vi-VN')}** • Thực nhận: **+${netReceived.toLocaleString('vi-VN')}** ${em('su_linhthach')}\n• Số dư còn lại: **${newSenderBal.toLocaleString('vi-VN')}** • Hạn mức ngày (Lv.${senderLevel}): \`${(sentLtToday + amount).toLocaleString('vi-VN')}/${dailyLtLimit.toLocaleString('vi-VN')}\``,
       };
     }
 
@@ -1973,16 +2020,16 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
       .filter((l) => l.gift_type !== 'linh_thach')
       .reduce((sum, l) => sum + Number(l.amount || 0), 0);
 
-    if (sentItemsToday + amount > GIFT_MAX_ITEMS_PER_DAY) {
-      const remaining = Math.max(0, GIFT_MAX_ITEMS_PER_DAY - sentItemsToday);
+    if (sentItemsToday + amount > giftDailyItemCap) {
+      const remaining = Math.max(0, giftDailyItemCap - sentItemsToday);
       return {
         success: false,
         status: 400,
         error: 'DAILY_ITEM_GIFT_LIMIT',
         sent_today: sentItemsToday,
-        daily_limit: GIFT_MAX_ITEMS_PER_DAY,
+        daily_limit: giftDailyItemCap,
         remaining,
-        message: `Vượt hạn mức tặng Vật Phẩm hôm nay! Đã tặng **${sentItemsToday}/${GIFT_MAX_ITEMS_PER_DAY}** món, còn lại **${remaining}** lượt.`,
+        message: `Vượt hạn mức tặng Vật Phẩm hôm nay! Đã tặng **${sentItemsToday}/${giftDailyItemCap}** món, còn lại **${remaining}** lượt.`,
       };
     }
 
@@ -2025,8 +2072,8 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
       sender_qty: nextSenderQty,
       receiver_qty: nextReceiverQty,
       sent_today: sentItemsToday + amount,
-      daily_limit: GIFT_MAX_ITEMS_PER_DAY,
-      message: `${em('su_sparkle')} **${sender.username}** đã tặng **×${amount} ${GIFT_LABELS[giftType]}** cho **${receiver.username}**!\n• Trong túi còn lại: **${nextSenderQty}** • Hạn mức vật phẩm ngày: \`${sentItemsToday + amount}/${GIFT_MAX_ITEMS_PER_DAY}\``,
+      daily_limit: giftDailyItemCap,
+      message: `${em('su_sparkle')} **${sender.username}** đã tặng **×${amount} ${GIFT_LABELS[giftType]}** cho **${receiver.username}**!\n• Trong túi còn lại: **${nextSenderQty}** • Hạn mức vật phẩm ngày: \`${sentItemsToday + amount}/${giftDailyItemCap}\``,
     };
   }));
 }
