@@ -134,7 +134,18 @@ export function computeCurrentFatigueInfo(fatRow, now = new Date()) {
   };
 }
 
-function buildBossCombatant(tier) {
+export function resolveBossRarityKey(tierCode) {
+  const code = String(tierCode || '').toUpperCase().trim();
+  if (code === 'F') return 'common';
+  if (code === 'E') return 'rare';
+  if (code === 'D' || code === 'C') return 'epic';
+  if (code === 'B' || code === 'A') return 'mythic';
+  if (code === 'S' || code === 'S+') return 'unique_supreme';
+  if (code === 'SS' || code === 'SS+' || code === 'SSS' || code === 'SSS+') return 'evolved_supreme';
+  return 'mythic';
+}
+
+export function buildBossCombatant(tier) {
   const bossDomain = tier.domain_id ? DOMAIN_BY_ID[tier.domain_id] : null;
   const bossSense = tier.sense_id ? DIVINE_SENSE_BY_ID[tier.sense_id] : null;
   const bossRealm = tier.realm_id ? DIVINE_REALM_BY_ID[tier.realm_id] : null;
@@ -145,18 +156,23 @@ function buildBossCombatant(tier) {
     initialState.damageReductionPct = dmgRedPct;
     initialState.damageReductionTurns = 99;
   }
+  const bossRarityKey = tier.rarity_key || resolveBossRarityKey(tier.tier_code);
 
   return {
     id: `boss_${tier.boss_id}`,
     name: `[BOSS ${tier.tier_code}] ${tier.boss_name}`,
     avatarUrl: null,
     isBoss: true,
+    bossTierCode: tier.tier_code,
     bossImageFile: `veins/${tier.boss_id}.png`,
+    petType: tier.boss_id,
+    petRarityKey: bossRarityKey,
     pet: {
       pet_type: tier.boss_id,
       pet_name: tier.boss_name,
       element: tier.element,
       rarity: tier.tier_group === 'high' ? 'Thần Thoại' : 'Tiên Phẩm',
+      rarity_key: bossRarityKey,
       level: tier.tier_group === 'high' ? 100 : 60,
       star: tier.tier_group === 'high' ? 10 : 5,
     },
@@ -774,9 +790,28 @@ export async function challengeSpiritVein(userId, rawSlotOrGroup = 1, opts = {})
         id: u.id,
         name: u.name,
         avatarUrl: u.avatarUrl || null,
-        pet: u.pet,
+        petType: u.petType || u.pet?.pet_type || 'hoa_thach_nham_nham',
+        isEvolved: Boolean(u.isEvolved || u.pet?.is_evolved),
+        isHonNguyen: Boolean(u.isHonNguyen || u.pet?.is_hon_nguyen || u.pet?.isHonNguyen),
+        petRarity: u.petRarity || u.pet?.rarity || 'Phàm Phẩm',
+        petRarityKey: u.petRarityKey || u.pet?.rarity_key || 'common',
+        ultimateDef: u.ultimateDef || u.state?.ultimate?.ultDef || null,
+        ultimateActive: Boolean(u.state?.ultimate?.active),
+        setBonus: u.setBonus || null,
+        pet: {
+          ...(u.pet || {}),
+          pet_type: u.pet?.pet_type || u.petType || 'hoa_thach_nham_nham',
+          is_evolved: Boolean(u.isEvolved || u.pet?.is_evolved),
+          evolved_at: u.pet?.evolved_at || u.evolved_at || null,
+          is_hon_nguyen: Boolean(u.isHonNguyen || u.pet?.is_hon_nguyen || u.pet?.isHonNguyen),
+          hon_nguyen_at: u.pet?.hon_nguyen_at || u.hon_nguyen_at || null,
+          rarity_key: u.pet?.rarity_key || u.petRarityKey || 'common',
+        },
         equipment: u.equipment || {},
         domainLoadout: u.slotIndex === 0 || u.id === challengerUnits[0].id ? (u.domainLoadout || {}) : {},
+        baseAtk: u.baseAtk ?? u.atk,
+        baseDef: u.baseDef ?? u.def,
+        baseSpd: u.baseSpd ?? u.spd,
         atk: u.atk,
         def: u.def,
         spd: u.spd,

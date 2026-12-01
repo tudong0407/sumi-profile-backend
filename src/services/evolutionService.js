@@ -13,6 +13,7 @@
 import { supabase as _supabase } from '../config/supabase.js';
 let supabase = _supabase;
 import {
+  PUBLIC_BASE_URL,
   PET_BY_TYPE,
   EQUIPMENT_BY_ID,
   DOMAIN_BY_ID,
@@ -238,9 +239,31 @@ async function loadEvolutionContext(cleanId, options = {}) {
   };
 }
 
+export function withEvolutionBotGhostContract(
+  payload = {},
+  { defaultTitle = `${tierEmoji('evolved_supreme')} TIẾN HÓA CHÂN THẦN`, evolvedImageUrl = '' } = {},
+) {
+  const description = String(payload.description || payload.message || '');
+  const message = String(payload.message || payload.description || '');
+  return {
+    ...payload,
+    title: payload.title || defaultTitle,
+    description,
+    message,
+    evolved_image_url: payload.evolved_image_url ?? evolvedImageUrl ?? '',
+  };
+}
+
 export async function getEvolutionHub(userId, options = {}) {
   const cleanId = sanitizeUserId(userId);
-  if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
+  if (!cleanId) {
+    return withEvolutionBotGhostContract({
+      success: false,
+      status: 400,
+      error: 'INVALID_USER_ID',
+      message: 'ID người dùng không hợp lệ.',
+    }, { defaultTitle: `${uiEm('ui_warn')} LỖI ĐỊNH DANH NGƯỜI DÙNG` });
+  }
 
   const { user, pets, items, domains, inv, busyAssets } = await loadEvolutionContext(cleanId, options);
   const bal = Number(user?.linh_thach || 0);
@@ -298,7 +321,7 @@ export async function getEvolutionHub(userId, options = {}) {
     ? `${sacrificePetPool.length} Pet • ${sacrificeItemPool.length} Pháp Bảo • ${sacrificeDomainPool.length} Vực/Thức/Cảnh`
     : '0 món sẵn sàng';
 
-  return {
+  return withEvolutionBotGhostContract({
     success: true,
     linh_thach: bal,
     evo_crystal: crystals,
@@ -326,17 +349,25 @@ export async function getEvolutionHub(userId, options = {}) {
     ].join('\n'),
     color: '#fb7185',
     footer: '',
-  };
+  });
 }
 
 export async function evolveUniquePet(userId, options = {}) {
   const cleanId = sanitizeUserId(userId);
-  if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
+  if (!cleanId) {
+    return withEvolutionBotGhostContract({
+      success: false,
+      status: 400,
+      error: 'INVALID_USER_ID',
+      message: 'ID người dùng không hợp lệ.',
+    }, { defaultTitle: `${uiEm('ui_warn')} LỖI ĐỊNH DANH NGƯỜI DÙNG` });
+  }
 
   const rng = typeof options.rng === 'function' ? options.rng : Math.random;
   const now = options.now instanceof Date ? options.now : new Date();
   const nowIso = now.toISOString();
   const ltTier = resolveEvolutionLtTier(options.ltTier ?? options.ltAmount ?? 5);
+  const errTitle = `${uiEm('ui_warn')} KHÔNG THỂ TIẾN HÓA CHÂN THẦN`;
 
   return withEvoLock(cleanId, async () => {
     const { user, pets, inv } = await loadEvolutionContext(cleanId, options);
@@ -345,35 +376,40 @@ export async function evolveUniquePet(userId, options = {}) {
 
     const target = pets.find((p) => (reqPetId && String(p.pet_id) === reqPetId) || (reqPetType && p.pet_type === reqPetType));
     if (!target) {
-      return { success: false, status: 404, error: 'PET_NOT_FOUND', message: 'Không tìm thấy Linh Thú cần tiến hóa trong kho của bạn.' };
+      return withEvolutionBotGhostContract({
+        success: false,
+        status: 200,
+        error: 'PET_NOT_FOUND',
+        message: 'Không tìm thấy Linh Thú cần tiến hóa trong kho của bạn.',
+      }, { defaultTitle: errTitle });
     }
 
     const evoDef = V17_PET_EVOLUTIONS[target.pet_type];
     if (!evoDef) {
-      return {
+      return withEvolutionBotGhostContract({
         success: false,
-        status: 400,
+        status: 200,
         error: 'PET_NOT_EVOLVABLE',
         message: `${petEmoji(target.pet_type)} **${target.pet_name}** không nằm trong 40 Linh Thú Độc Nhất có thể Tiến Hóa Chân Thần!`,
-      };
+      }, { defaultTitle: errTitle });
     }
 
     if (target.is_evolved) {
-      return {
+      return withEvolutionBotGhostContract({
         success: false,
-        status: 409,
+        status: 200,
         error: 'ALREADY_EVOLVED',
         message: `${tierEmoji('evolved_supreme')} **${target.pet_name}** đã tiến hóa lên **Tối Thượng Chân Thần** rồi!`,
-      };
+      }, { defaultTitle: errTitle });
     }
 
     if (target.status === 'exploring' || target.status === 'injured') {
-      return {
+      return withEvolutionBotGhostContract({
         success: false,
-        status: 400,
+        status: 200,
         error: 'PET_UNAVAILABLE',
         message: `Linh Thú **${target.pet_name}** đang ở trạng thái \`${target.status}\`, không thể tiến hóa lúc này!`,
-      };
+      }, { defaultTitle: errTitle });
     }
 
     const evoCfg = getRuntimeConfig('evolution');
@@ -383,32 +419,32 @@ export async function evolveUniquePet(userId, options = {}) {
     const lvl = Number(target.level || 1);
     const star = Number(target.star || 1);
     if (lvl < minLevel || star < minStar) {
-      return {
+      return withEvolutionBotGhostContract({
         success: false,
-        status: 400,
+        status: 200,
         error: 'REQUIREMENTS_NOT_MET',
         message: `Cần đạt tối thiểu **Lv.${minLevel} & ${minStar}★** để tiến hóa *(Hiện tại: **Lv.${lvl} • ${star}★**)*!`,
-      };
+      }, { defaultTitle: errTitle });
     }
 
     const crystalQty = Number(inv.evo_crystal || 0);
     if (crystalQty < crystalsReq) {
-      return {
+      return withEvolutionBotGhostContract({
         success: false,
-        status: 400,
+        status: 200,
         error: 'MISSING_EVO_CRYSTAL',
         message: `Cần **${crystalsReq} ${em('evo_crystal')} Hồng Mông Tiến Hóa Tinh** để tiến hóa *(Hiện có: \`${crystalQty}\` — Hãy chế tạo ở Tab 2 hoặc mua ở \`/shop_dacbiet\`)*!`,
-      };
+      }, { defaultTitle: errTitle });
     }
 
     const bal = Number(user.linh_thach || 0);
     if (bal < ltTier.lt) {
-      return {
+      return withEvolutionBotGhostContract({
         success: false,
-        status: 400,
+        status: 200,
         error: 'INSUFFICIENT_FUNDS',
         message: `Cần **${ltTier.lt.toLocaleString('vi-VN')}** ${em('su_linhthach')} **LT** cho gói **${ltTier.label}** *(Hiện có: ${bal.toLocaleString('vi-VN')} LT)*!`,
-      };
+      }, { defaultTitle: errTitle });
     }
 
     const nextBal = bal - ltTier.lt;
@@ -422,8 +458,9 @@ export async function evolveUniquePet(userId, options = {}) {
         user.linh_thach = nextBal;
       }
 
-      return {
+      return withEvolutionBotGhostContract({
         success: true,
+        status: 200,
         evolved: false,
         pet_type: target.pet_type,
         lt_spent: ltTier.lt,
@@ -433,7 +470,7 @@ export async function evolveUniquePet(userId, options = {}) {
         title: `${uiEm('ui_warn')} TIẾN HÓA TẠM THỜI THẤT BẠI!`,
         description: `Ngọn lửa Hồng Mông chưa đủ ngưng tụ (${Math.round(ltTier.chance * 100)}%)!\n• Đã tiêu hao **-${ltTier.lt.toLocaleString('vi-VN')} LT** *(còn **${nextBal.toLocaleString('vi-VN')} LT**)*\n• ${em('evo_crystal')} **Hồng Mông Tiến Hóa Tinh ĐƯỢC GIỮ NGUYÊN (${crystalQty})!**`,
         color: '#f59e0b',
-      };
+      });
     }
 
     // THÀNH CÔNG: Trừ LT + 1 evo_crystal, nâng cấp is_evolved = true, tăng stats + +15% (+1800) Thiện Cảm & mở khóa Viền nếu đạt 10/10
@@ -505,8 +542,21 @@ export async function evolveUniquePet(userId, options = {}) {
       }
     }
 
-    return {
+    const evolvedImageUrl = `${PUBLIC_BASE_URL}/api/wiki/pet/${encodeURIComponent(target.pet_type)}.webp?form=evo`;
+    const successDescription = [
+      `${petEmoji(target.pet_type, '', true)} **${evoDef.evolved_name}** chính thức bước vào cảnh giới **Tối Thượng Chân Thần**!`,
+      `• **Giữ nguyên:** \`Lv.${lvl}\` • \`${star}★\` • Khắc Ấn \`${target.enchant_grade || 'D'}\``,
+      `• **Chỉ số mới:** ATK **${scaled.atk.toLocaleString('vi-VN')}** • DEF **${scaled.def.toLocaleString('vi-VN')}** • SPD **${scaled.spd.toLocaleString('vi-VN')}** • Lực **${scaled.power_score.toLocaleString('vi-VN')}**`,
+      `• **Mở khóa Skill Ultimate Tái Kích Hoạt:** **${evoDef.ultimate.name}** — *${evoDef.ultimate.desc}*`,
+      `• ${em('bond_tier_high', em('su_sparkle'))} **Thiện Cảm Tiến Hóa:** **+${bondPtsGained.toLocaleString('vi-VN')} điểm** → **Bậc ${nextBondState.tier}/${nextBondState.maxTier} (${nextBondState.tierLabel})**`,
+      unlockedBondFrameNow && bondFrameMeta
+        ? `• ${em('bond_tier_max', em('su_sparkle'))} **Mở khóa Viền Độc Quyền:** **${bondFrameMeta.name}** *(+50% LT Điểm danh/Nghề & +50% EXP Chat/Voice)*!`
+        : '',
+    ].filter(Boolean).join('\n');
+
+    return withEvolutionBotGhostContract({
       success: true,
+      status: 200,
       evolved: true,
       pet_type: target.pet_type,
       evolved_name: evoDef.evolved_name,
@@ -522,25 +572,26 @@ export async function evolveUniquePet(userId, options = {}) {
       affection_points: nextAffPts,
       affection_tier: nextBondState.tier,
       bond_frame_unlocked: unlockedBondFrameNow ? bondFrameId : null,
+      evolved_image_url: evolvedImageUrl,
       title: `${tierEmoji('evolved_supreme')} TIẾN HÓA CHÂN THẦN THÀNH CÔNG!!`,
-      description: [
-        `${petEmoji(target.pet_type, '', true)} **${evoDef.evolved_name}** chính thức bước vào cảnh giới **Tối Thượng Chân Thần**!`,
-        `• **Giữ nguyên:** \`Lv.${lvl}\` • \`${star}★\` • Khắc Ấn \`${target.enchant_grade || 'D'}\``,
-        `• **Chỉ số mới:** ATK **${scaled.atk.toLocaleString('vi-VN')}** • DEF **${scaled.def.toLocaleString('vi-VN')}** • SPD **${scaled.spd.toLocaleString('vi-VN')}** • Lực **${scaled.power_score.toLocaleString('vi-VN')}**`,
-        `• **Mở khóa Skill Ultimate Tái Kích Hoạt:** **${evoDef.ultimate.name}** — *${evoDef.ultimate.desc}*`,
-        `• ${em('bond_tier_high', em('su_sparkle'))} **Thiện Cảm Tiến Hóa:** **+${bondPtsGained.toLocaleString('vi-VN')} điểm** → **Bậc ${nextBondState.tier}/${nextBondState.maxTier} (${nextBondState.tierLabel})**`,
-        unlockedBondFrameNow && bondFrameMeta
-          ? `• ${em('bond_tier_max', em('su_sparkle'))} **Mở khóa Viền Độc Quyền:** **${bondFrameMeta.name}** *(+50% LT Điểm danh/Nghề & +50% EXP Chat/Voice)*!`
-          : '',
-      ].filter(Boolean).join('\n'),
+      description: successDescription,
+      message: successDescription,
       color: '#fb7185',
-    };
+    }, { evolvedImageUrl });
   });
 }
 
 export async function craftEvoCrystal(userId, options = {}) {
   const cleanId = sanitizeUserId(userId);
-  if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
+  const craftErrTitle = `${uiEm('ui_warn')} KHÔNG THỂ CHẾ TẠO TINH HÓA`;
+  if (!cleanId) {
+    return withEvolutionBotGhostContract({
+      success: false,
+      status: 400,
+      error: 'INVALID_USER_ID',
+      message: 'ID người dùng không hợp lệ.',
+    }, { defaultTitle: craftErrTitle });
+  }
 
   const now = options.now instanceof Date ? options.now : new Date();
   const nowIso = now.toISOString();
@@ -616,12 +667,12 @@ export async function craftEvoCrystal(userId, options = {}) {
     }
 
     if (!matched) {
-      return {
+      return withEvolutionBotGhostContract({
         success: false,
-        status: 404,
+        status: 200,
         error: 'SACRIFICE_PET_NOT_FOUND',
         message: 'Không tìm thấy **Đồ Thần Thoại thường** *(Pet / Vũ Khí / Bảo Ngọc / Chiến Hồn / Linh Vực / Thần Thức / Thần Cảnh)* hợp lệ trong kho của bạn! Hãy nhập đúng mã ID hoặc tên món đồ ở tham số `linh_thu`.',
-      };
+      }, { defaultTitle: craftErrTitle });
     }
 
     // Kiểm tra bảo vệ từng loại
@@ -630,104 +681,119 @@ export async function craftEvoCrystal(userId, options = {}) {
       const meta = PET_BY_TYPE[target.pet_type];
       const isFuyumiPet = target.pet_type === 'cuu_vi_hong_ho' || Boolean(meta?.is_exclusive_fuyumi);
       if (isFuyumiPet || (cleanId === FUYUMI_USER_ID && target.pet_type === 'cuu_vi_hong_ho')) {
-        return { success: false, status: 403, error: 'PROTECTED_FUYUMI_PET', message: 'Không thể dùng Linh Thú độc quyền Tiểu thư làm nguyên liệu!' };
+        return withEvolutionBotGhostContract({
+          success: false,
+          status: 200,
+          error: 'PROTECTED_FUYUMI_PET',
+          message: 'Không thể dùng Linh Thú độc quyền Tiểu thư làm nguyên liệu!',
+        }, { defaultTitle: craftErrTitle });
       }
       if (!isNormalMythicPet(target)) {
-        return {
+        return withEvolutionBotGhostContract({
           success: false,
-          status: 400,
+          status: 200,
           error: 'INVALID_SACRIFICE_RARITY',
           message: 'Chỉ được dùng **Đồ Thần Thoại thường (KHÔNG Độc Nhất, chưa Tiến Hóa)** — gồm Pet, Pháp Bảo hoặc Linh Vực / Thần Thức / Thần Cảnh — để chế tạo Hồng Mông Tiến Hóa Tinh!',
-        };
+        }, { defaultTitle: craftErrTitle });
       }
       if (target.is_active) {
-        return {
+        return withEvolutionBotGhostContract({
           success: false,
-          status: 400,
+          status: 200,
           error: 'PET_IS_ACTIVE',
           message: `Không thể dùng **${matched.name}** khi đang đặt làm **Pet Chính**! Hãy đổi Pet Chính khác trước.`,
-        };
+        }, { defaultTitle: craftErrTitle });
       }
       const qty = Math.max(1, Number(target.quantity || 1));
       if (target.status === 'exploring' || target.status === 'injured' || (busyAssets?.isExploring && busyAssets.busyPetIds?.has(String(target.pet_id)) && qty <= 1)) {
-        return {
+        return withEvolutionBotGhostContract({
           success: false,
-          status: 400,
+          status: 200,
           error: 'PET_BUSY',
           message: `Linh Thú **${matched.name}** đang bận Khám Phá / Bị Thương (\`${target.status}\`), không thể dùng làm nguyên liệu!`,
-        };
+        }, { defaultTitle: craftErrTitle });
       }
       const totalOwnedRows = pets.filter((p) => Number(p.quantity || 1) >= 1).length;
       if (totalOwnedRows <= 1 && qty <= 1) {
-        return {
+        return withEvolutionBotGhostContract({
           success: false,
-          status: 400,
+          status: 200,
           error: 'CANNOT_SACRIFICE_LAST_PET',
           message: 'Không thể tiêu hao con Linh Thú duy nhất còn lại trong kho!',
-        };
+        }, { defaultTitle: craftErrTitle });
       }
     } else if (matched.kind === 'item') {
       const target = matched.row;
       const meta = EQUIPMENT_BY_ID[target.item_id];
       if (meta?.is_exclusive_fuyumi) {
-        return { success: false, status: 403, error: 'PROTECTED_FUYUMI_ASSET', message: 'Không thể dùng Pháp Bảo độc quyền Tiểu thư làm nguyên liệu!' };
+        return withEvolutionBotGhostContract({
+          success: false,
+          status: 200,
+          error: 'PROTECTED_FUYUMI_ASSET',
+          message: 'Không thể dùng Pháp Bảo độc quyền Tiểu thư làm nguyên liệu!',
+        }, { defaultTitle: craftErrTitle });
       }
       if (!isNormalMythicItem(target)) {
-        return {
+        return withEvolutionBotGhostContract({
           success: false,
-          status: 400,
+          status: 200,
           error: 'INVALID_SACRIFICE_RARITY',
           message: 'Chỉ được dùng **Đồ Thần Thoại thường (KHÔNG Độc Nhất)** — gồm Pet, Pháp Bảo hoặc Linh Vực / Thần Thức / Thần Cảnh — để chế tạo Hồng Mông Tiến Hóa Tinh!',
-        };
+        }, { defaultTitle: craftErrTitle });
       }
       const qty = Math.max(1, Number(target.quantity || 1));
       const isEq = Boolean(target.equipped_to_pet || target.slot);
       if (isEq && qty <= 1) {
-        return {
+        return withEvolutionBotGhostContract({
           success: false,
-          status: 400,
+          status: 200,
           error: 'ITEM_EQUIPPED',
           message: `Pháp Bảo **${matched.name}** hiện đang được trang bị! Hãy tháo ra bằng \`/unequip loai:item ma_id:${target.item_id}\` trước khi dùng chế tạo.`,
-        };
+        }, { defaultTitle: craftErrTitle });
       }
       if (busyAssets?.isExploring && busyAssets.busyItemIds?.has(target.item_id) && qty <= 1) {
-        return {
+        return withEvolutionBotGhostContract({
           success: false,
-          status: 400,
+          status: 200,
           error: 'ITEM_BUSY',
           message: `Pháp Bảo **${matched.name}** đang khóa trong chuyến Khám Phá (\`/explorer\`), không thể dùng lúc này!`,
-        };
+        }, { defaultTitle: craftErrTitle });
       }
     } else if (matched.kind === 'domain') {
       const target = matched.row;
       const meta = getDomainMetaByRow(target);
       if (meta?.is_exclusive_fuyumi) {
-        return { success: false, status: 403, error: 'PROTECTED_FUYUMI_ASSET', message: 'Không thể dùng bảo vật Độc Tôn làm nguyên liệu!' };
+        return withEvolutionBotGhostContract({
+          success: false,
+          status: 200,
+          error: 'PROTECTED_FUYUMI_ASSET',
+          message: 'Không thể dùng bảo vật Độc Tôn làm nguyên liệu!',
+        }, { defaultTitle: craftErrTitle });
       }
       if (!isNormalMythicDomain(target)) {
-        return {
+        return withEvolutionBotGhostContract({
           success: false,
-          status: 400,
+          status: 200,
           error: 'INVALID_SACRIFICE_RARITY',
           message: 'Chỉ được dùng **Đồ Thần Thoại thường (KHÔNG Độc Nhất)** — gồm Pet, Pháp Bảo hoặc Linh Vực / Thần Thức / Thần Cảnh — để chế tạo Hồng Mông Tiến Hóa Tinh!',
-        };
+        }, { defaultTitle: craftErrTitle });
       }
       const qty = Math.max(1, Number(target.quantity || 1));
       if (target.is_equipped && qty <= 1) {
-        return {
+        return withEvolutionBotGhostContract({
           success: false,
-          status: 400,
+          status: 200,
           error: 'DOMAIN_EQUIPPED',
           message: `**${matched.name}** hiện đang được trang bị ở \`/linhvuc\`! Hãy tháo ra trước khi dùng chế tạo.`,
-        };
+        }, { defaultTitle: craftErrTitle });
       }
       if (busyAssets?.isExploring && busyAssets.busyDomainIds?.has(target.entity_id) && qty <= 1) {
-        return {
+        return withEvolutionBotGhostContract({
           success: false,
-          status: 400,
+          status: 200,
           error: 'DOMAIN_BUSY',
           message: `**${matched.name}** đang khóa trong chuyến Khám Phá (\`/explorer\`), không thể dùng lúc này!`,
-        };
+        }, { defaultTitle: craftErrTitle });
       }
     }
 
@@ -736,21 +802,21 @@ export async function craftEvoCrystal(userId, options = {}) {
     const craftLt = Number(evoCfg.craftLtCost ?? CRAFT_EVO_CRYSTAL_LT);
     const shardQty = Number(inv.chaos_essence_shard || 0);
     if (shardQty < craftShards) {
-      return {
+      return withEvolutionBotGhostContract({
         success: false,
-        status: 400,
+        status: 200,
         error: 'INSUFFICIENT_CHAOS_SHARDS',
         message: `Cần **${craftShards} ${em('chaos_essence_shard')} Mảnh Tinh Hoa Hỗn Độn** *(hiện có: **${shardQty}**)*!`,
-      };
+      }, { defaultTitle: craftErrTitle });
     }
     const bal = Number(user.linh_thach || 0);
     if (bal < craftLt) {
-      return {
+      return withEvolutionBotGhostContract({
         success: false,
-        status: 400,
+        status: 200,
         error: 'INSUFFICIENT_FUNDS',
         message: `Cần **${craftLt.toLocaleString('vi-VN')}** ${em('su_linhthach')} **LT** *(hiện có: ${bal.toLocaleString('vi-VN')} LT)*!`,
-      };
+      }, { defaultTitle: craftErrTitle });
     }
 
     const targetRow = matched.row;
@@ -774,8 +840,9 @@ export async function craftEvoCrystal(userId, options = {}) {
         '',
         `→ Thu về: **+1 ${em('evo_crystal')} Hồng Mông Tiến Hóa Tinh**. Bấm **Xác Nhận Chế Tạo** để hoàn tất!`,
       ].join('\n');
-      return {
+      return withEvolutionBotGhostContract({
         success: true,
+        status: 200,
         requires_confirmation: true,
         target_pet_id: encodedTargetId,
         target_kind: matched.kind,
@@ -787,7 +854,7 @@ export async function craftEvoCrystal(userId, options = {}) {
         description: previewMsg,
         message: previewMsg,
         color: '#f59e0b',
-      };
+      });
     }
 
     const nextBal = bal - craftLt;
@@ -892,8 +959,9 @@ export async function craftEvoCrystal(userId, options = {}) {
       `• **Hiện có:** ${em('evo_crystal')} \`${nextCrystals}\` • ${em('chaos_essence_shard')} \`${nextShards}\` • **${nextBal.toLocaleString('vi-VN')} LT**`,
     ].join('\n');
 
-    return {
+    return withEvolutionBotGhostContract({
       success: true,
+      status: 200,
       crafted: 1,
       evo_crystal: nextCrystals,
       chaos_essence_shard: nextShards,
@@ -904,6 +972,6 @@ export async function craftEvoCrystal(userId, options = {}) {
       description: successMsg,
       message: successMsg,
       color: '#10b981',
-    };
+    });
   });
 }

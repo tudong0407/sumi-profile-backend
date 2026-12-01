@@ -734,6 +734,7 @@ export async function getProfileData(userId, overrides = {}) {
           const couplePowerBonus = couplePowerPct > 0 ? Math.round(rawTotalPower * (couplePowerPct / 100)) : 0;
 
           const petIsEvolved = Boolean(pet.is_evolved);
+          const petIsHonNguyen = Boolean(pet.is_hon_nguyen || pet.isHonNguyen);
           const evoMeta = pet.pet_type === 'cuu_vi_hong_ho'
             ? FUYUMI_SUPREME_EVOLUTION
             : (petIsEvolved ? (V17_PET_EVOLUTIONS[pet.pet_type] || null) : null);
@@ -743,6 +744,9 @@ export async function getProfileData(userId, overrides = {}) {
             pet_type: pet.pet_type,
             is_evolved: petIsEvolved,
             evolved_at: pet.evolved_at || null,
+            is_hon_nguyen: petIsHonNguyen,
+            hon_nguyen_at: pet.hon_nguyen_at || null,
+            hon_nguyen_tier: Number(pet.hon_nguyen_tier || 0),
             pet_image_file: pet.pet_type === 'cuu_vi_hong_ho'
               ? (petIsEvolved && evoMeta?.evo_image_file
                 ? evoMeta.evo_image_file

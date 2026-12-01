@@ -67,6 +67,7 @@ function enrichEquipItem(rawItem, slot) {
 export async function compileCombatant(userOrId, role = 'attacker') {
   if (userOrId?.currentHp !== undefined && userOrId?.maxHp !== undefined && userOrId?.petName !== undefined) {
     const isEv = Boolean(userOrId.isEvolved || userOrId.pet?.is_evolved);
+    const isHn = Boolean(userOrId.isHonNguyen || userOrId.pet?.is_hon_nguyen || userOrId.pet?.isHonNguyen);
     const isFuyumiFox = userOrId.petType === 'cuu_vi_hong_ho' || userOrId.pet?.pet_type === 'cuu_vi_hong_ho';
     const evoMeta = isFuyumiFox
       ? FUYUMI_SUPREME_EVOLUTION
@@ -74,6 +75,7 @@ export async function compileCombatant(userOrId, role = 'attacker') {
     const ultDef = userOrId.ultimateDef || evoMeta?.ultimate || null;
     const ultActive = Boolean(ultDef && (isEv || isFuyumiFox || userOrId.ultimateActive));
     userOrId.isEvolved = isEv;
+    userOrId.isHonNguyen = isHn;
     userOrId.ultimateDef = ultDef;
     userOrId.state = {
       ...createInitialCombatState(ultDef, ultActive),
@@ -109,6 +111,8 @@ export async function compileCombatant(userOrId, role = 'attacker') {
   const catalogPet = PET_BY_TYPE[petType] || null;
   const isFuyumiFox = petType === 'cuu_vi_hong_ho';
   const isEvolved = Boolean(pet.is_evolved || pet.isEvolved);
+  const isHonNguyen = Boolean(pet.is_hon_nguyen || pet.isHonNguyen);
+  const honNguyenAt = pet.hon_nguyen_at || null;
   const evoEntry = isEvolved
     ? (isFuyumiFox ? FUYUMI_SUPREME_EVOLUTION : (V17_PET_EVOLUTIONS[petType] || null))
     : null;
@@ -169,9 +173,11 @@ export async function compileCombatant(userOrId, role = 'attacker') {
   }
 
   const needEvoScale = Boolean(isEvolved && evoEntry && !pet.evolved_at && !pet.evo_stats_applied && (pet.base_atk !== undefined || pet.atk === undefined));
-  const evoAtkMult = needEvoScale ? Number(evoEntry.stat_mult?.atk || 1) : 1;
-  const evoDefMult = needEvoScale ? Number(evoEntry.stat_mult?.def || 1) : 1;
-  const evoSpdMult = needEvoScale ? Number(evoEntry.stat_mult?.spd || 1) : 1;
+  const hnStatMult = pet.hn_stat_mult || evoEntry?.hon_nguyen_stat_mult || null;
+  const needHnScale = Boolean(isHonNguyen && hnStatMult && !honNguyenAt && !pet.hn_stats_applied);
+  const evoAtkMult = (needEvoScale ? Number(evoEntry.stat_mult?.atk || 1) : 1) * (needHnScale ? Number(hnStatMult.atk || 1) : 1);
+  const evoDefMult = (needEvoScale ? Number(evoEntry.stat_mult?.def || 1) : 1) * (needHnScale ? Number(hnStatMult.def || 1) : 1);
+  const evoSpdMult = (needEvoScale ? Number(evoEntry.stat_mult?.spd || 1) : 1) * (needHnScale ? Number(hnStatMult.spd || 1) : 1);
 
   const rawBaseAtk = Math.round((pet.base_atk !== undefined ? Number(pet.base_atk) : (Number(pet.atk) || (catalogPet ? catalogPet.base_atk : 200))) * evoAtkMult);
   const rawBaseDef = Math.round((pet.base_def !== undefined ? Number(pet.base_def) : (Number(pet.def) || (catalogPet ? catalogPet.base_def : 100))) * evoDefMult);
@@ -205,12 +211,18 @@ export async function compileCombatant(userOrId, role = 'attacker') {
   if (permDefBonus > 0) finalDef = Math.round(finalDef * (1 + permDefBonus));
   if (permSpdBonus > 0) finalSpd = Math.round(finalSpd * (1 + permSpdBonus));
 
-  const maxHp = Math.max(500, (level * 1000) + (finalDef * 5) + bonusHp);
+  const hnHpMult = Number(pet.hn_hp_mult ?? (isHonNguyen ? (evoEntry?.hn_hp_mult ?? evoEntry?.hon_nguyen_stat_mult?.hp ?? 1) : 1)) || 1;
+  const rawMaxHp = Math.max(500, (level * 1000) + (finalDef * 5) + bonusHp);
+  const maxHp = Math.max(500, Math.round(rawMaxHp * hnHpMult));
+  const normCritPct = (v) => {
+    const n = Number(v) || 0;
+    return n > 1 ? n / 100 : n;
+  };
   const legacyPetCrit = petType === 'loi_dinh_kim_ho' ? 0.15 : petType === 'nguyet_anh_thao_tho' ? 0.08 : petType === 'tu_kim_bach_trach' ? 0.20 : 0;
-  const v13PetCrit = petV13?.flatCritPct || 0;
+  const v13PetCrit = normCritPct(petV13?.flatCritPct);
   const petCritBonus = legacyPetCrit + v13PetCrit;
   const v13EquipCrit = [weapon, gem, soul].reduce(
-    (sum, p) => sum + (p?.item_id ? (V13_EQUIP_HAX[p.item_id]?.flatCritPct || 0) : 0),
+    (sum, p) => sum + normCritPct(p?.item_id ? V13_EQUIP_HAX[p.item_id]?.flatCritPct : 0),
     0,
   );
   const itemCritBonus = (bonusCrit / 100) + v13EquipCrit + (soul?.item_id === 'soul_common_3' ? 0.04 : soul?.item_id === 'soul_common_5' ? 0.05 : 0);
@@ -275,6 +287,7 @@ export async function compileCombatant(userOrId, role = 'attacker') {
     petName,
     petType,
     isEvolved,
+    isHonNguyen,
     petRarity,
     petRarityKey,
     ultimateDef: effectiveUltDef,
@@ -291,6 +304,9 @@ export async function compileCombatant(userOrId, role = 'attacker') {
       pet_type: petType,
       pet_name: petName,
       is_evolved: isEvolved,
+      evolved_at: pet.evolved_at || null,
+      is_hon_nguyen: isHonNguyen,
+      hon_nguyen_at: honNguyenAt,
       element,
       rarity: petRarity,
       rarity_key: petRarityKey,
@@ -371,6 +387,8 @@ export function createInitialCombatState(ultimateDef = null, isEvolved = false) 
     defDebuffTotalPct: 0,
     atkStealStacks: 0,
     atkStealStacksBySource: {},
+    dodgeStealStacks: [],
+    dodgeStealLastTurn: 0,
     spdDebuffTurns: 0,
     spdDebuffPct: 0,
     healReductionTurns: 0,
@@ -391,6 +409,7 @@ export function createInitialCombatState(ultimateDef = null, isEvolved = false) 
     poisonActive: false,
     poisonPct: 0,
     poisonTurns: 0,
+    poisonIgnoresShield: true,
     poisonSources: {},
     nextHitBonusPct: 0,
     damageReductionTurns: 0,

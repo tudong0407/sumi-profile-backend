@@ -838,7 +838,7 @@ export const V17_NEW_PETS = [
     "hax_config": {
       "label": "Phong Nhận Trảm",
       "defPiercePct": 0.25,
-      "flatCritPct": 15
+      "flatCritPct": 0.15
     }
   },
   {
@@ -1252,7 +1252,7 @@ export const V17_NEW_PETS = [
     "hax_config": {
       "label": "Tật Lôi Đột Kích",
       "earlySpdBonusPct": 0.18,
-      "flatCritPct": 15
+      "flatCritPct": 0.15
     }
   },
   {
@@ -1435,7 +1435,7 @@ export const V17_NEW_PETS = [
     "base_power": 3986,
     "hax_config": {
       "label": "Ám Dạ Thích Sát",
-      "flatCritPct": 20,
+      "flatCritPct": 0.20,
       "lowEnemyHpThreshold": 0.5,
       "lowEnemyHpBonusDmgPct": 0.2
     }
@@ -4590,7 +4590,7 @@ export const V17_EQUIP_HAX = {
   "gem_unique_12": {
     "ccResistPct": 0.85,
     "turnCleanse": 1,
-    "dotImmune": true
+    "dotImmune": true // [Phase3-DoT-Convert] gem_unique_12 -> dotResistPct + Anti-DoT shield in Phase 3
   },
   "gem_unique_13": {
     "reflectPct": 0.72,
@@ -4609,7 +4609,7 @@ export const V17_EQUIP_HAX = {
   "gem_unique_16": {
     "ccResistPct": 0.85,
     "turnCleanse": 1,
-    "dotImmune": true
+    "dotImmune": true // [Phase3-DoT-Convert] gem_unique_16 -> dotResistPct + Anti-DoT shield in Phase 3
   },
   "gem_unique_17": {
     "reflectPct": 0.72,

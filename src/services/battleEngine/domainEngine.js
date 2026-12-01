@@ -12,7 +12,12 @@
 import { V13_DOMAIN_ELEMENTS } from '../../data/v13ExpansionCatalog.js';
 import { V14_DAO_AP_CONFIG } from '../../data/v14ExpansionCatalog.js';
 import { em, domainElementEmoji, senseEmoji, realmEmojiById } from '../../config/emojiHelper.js';
-import { cleanseCombatantDebuffs, getDotResistance, isCombatantImmortal } from './haxEngine.js';
+import {
+  absorbDamageWithShield,
+  cleanseCombatantDebuffs,
+  getDotResistance,
+  isCombatantImmortal,
+} from './haxEngine.js';
 
 function getEquipDomainBonuses(combatantOrEquip) {
   let extraEnergy = 0;
@@ -252,6 +257,9 @@ function combineModifierMaps(baseMap = {}, extraMap = {}, scale = 1.0, daoApBase
   if (out.trueDmgResistPct) out.trueDmgResistPct = Math.min(0.65, out.trueDmgResistPct);
   if (out.critResistPct) out.critResistPct = Math.min(0.65, out.critResistPct);
   if (out.reflectResistPct) out.reflectResistPct = Math.min(0.80, out.reflectResistPct);
+  if (out.dotResistPct) out.dotResistPct = Math.min(0.85, out.dotResistPct);
+  if (out.dodgeIgnorePct) out.dodgeIgnorePct = Math.min(0.90, out.dodgeIgnorePct);
+  if (out.defToAtkPct) out.defToAtkPct = Math.min(0.65, out.defToAtkPct);
 
   if (out.defReductionPct) out.defReductionPct = Math.min(0.75, out.defReductionPct);
   if (out.accuracyDownPct) out.accuracyDownPct = Math.min(0.48, out.accuracyDownPct);
@@ -571,20 +579,29 @@ export function processTurnDomainPhase(turnNumber, attacker, defender, domainSta
       } else {
         const dotRes = getDotResistance(enemyOwner);
         if (dotRes < 1) {
-          const dotDmg = Math.max(1, Math.floor(enemyOwner.maxHp * dotPct * (1 - dotRes)));
-          enemyOwner.currentHp = Math.max(1, enemyOwner.currentHp - dotDmg);
-          if (enemyOwner.state?.ultimate?.active) enemyOwner.state.ultimate.dmgTaken += dotDmg;
-          if (owner.state?.ultimate?.active) owner.state.ultimate.dmgDealt += dotDmg;
+          const rawDotDmg = Math.max(1, Math.floor(enemyOwner.maxHp * dotPct * (1 - dotRes)));
+          const dotPierce = Number(mods.debuffsOnEnemy?.dotPierceRatio ?? 1);
+          const dotResAbs = absorbDamageWithShield(enemyOwner, rawDotDmg, {
+            damageType: 'domain_dot',
+            pierceRatio: dotPierce,
+            ignoresShield: dotPierce >= 1,
+            minHp: 1,
+          });
+          const dotDmg = dotResAbs.hpLoss;
+          const totalDomDot = dotResAbs.hpLoss + dotResAbs.absorbed;
+          if (enemyOwner.state?.ultimate?.active) enemyOwner.state.ultimate.dmgTaken += totalDomDot;
+          if (owner.state?.ultimate?.active) owner.state.ultimate.dmgDealt += totalDomDot;
           if (!fastMode) {
             const hasBaseDomainDot = Number(mySide.domain?.debuffs?.dotMaxHpPct || 0) > 0;
             const dotTitle = (mods.daoApActive && hasBaseDomainDot)
               ? `${em('dao_ap_crest')} Đạo Áp Phệ Hồn`
               : (hasBaseDomainDot ? 'Linh Vực Phệ Hồn' : 'Thần Cảnh Phệ Hồn');
             const resNote = dotRes > 0 ? `, đã kháng ${Math.round(dotRes * 100)}%` : '';
+            const shNote = dotResAbs.absorbed > 0 ? `, khiên chặn ${dotResAbs.absorbed.toLocaleString('vi-VN')}` : '';
             events.push({
               actor: owner.id,
               action: 'domain_dot',
-              skill: `${dotTitle} → ${enemyOwner.petName || enemyOwner.name} (-${dotDmg.toLocaleString('vi-VN')} HP${resNote})`,
+              skill: `${dotTitle} → ${enemyOwner.petName || enemyOwner.name} (-${dotDmg.toLocaleString('vi-VN')} HP${shNote}${resNote})`,
             });
           }
         }

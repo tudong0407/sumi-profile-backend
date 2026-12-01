@@ -118,26 +118,45 @@ function pickByRng(arr, rng, excludeSet = null) {
   return pool[Math.floor(rng() * pool.length)];
 }
 
-function buildFullBotLoadout(seed, opts = {}, sideTag = 'A') {
+export function isGenesisPet(x) {
+  if (!x || typeof x !== 'object') return false;
+  return Boolean(
+    x.is_hon_nguyen
+    || x.isHonNguyen
+    || x.is_hon_nguyen_only
+    || x.rarity_key === 'hon_nguyen'
+    || x.display_rarity_key === 'hon_nguyen'
+    || x.pet?.is_hon_nguyen
+    || x.pet?.rarity_key === 'hon_nguyen',
+  );
+}
+
+export function buildFullBotLoadout(seed, opts = {}, sideTag = 'A') {
   const rng = seededRand(seed);
   const isUniqueTier = Boolean(opts.isUniqueTier);
   const exclude = opts.exclude || {};
 
-  const petsPublic = PET_CATALOG.filter((p) => !p.is_exclusive_fuyumi);
-  const petTierPool = petsPublic.filter((p) => (isUniqueTier ? Boolean(p.is_unique) : (p.rarity_key === 'mythic' && !p.is_unique)));
+  const petsPublic = PET_CATALOG.filter((p) => !p.is_exclusive_fuyumi && !p.is_hon_nguyen_only && !isGenesisPet(p));
+  const petTierPool = petsPublic.filter((p) => (isUniqueTier
+    ? (p.rarity_key === 'mythic' && Boolean(p.is_unique) && !isGenesisPet(p))
+    : (p.rarity_key === 'mythic' && !p.is_unique)));
   const petPool = petTierPool.length ? petTierPool : petsPublic;
 
   const pickEquip = (slot, exId) => {
-    const base = EQUIPMENT_CATALOG.filter((e) => e.item_type === slot && !e.is_exclusive_fuyumi);
-    const tierPool = base.filter((e) => (isUniqueTier ? Boolean(e.is_unique) : (e.rarity_key === 'mythic' && !e.is_unique)));
+    const base = EQUIPMENT_CATALOG.filter((e) => e.item_type === slot && !e.is_exclusive_fuyumi && !e.is_hon_nguyen_only && !isGenesisPet(e));
+    const tierPool = base.filter((e) => (isUniqueTier
+      ? (e.rarity_key === 'mythic' && Boolean(e.is_unique) && !isGenesisPet(e))
+      : (e.rarity_key === 'mythic' && !e.is_unique)));
     const pool = tierPool.length ? tierPool : base;
     const filtered = exId ? pool.filter((e) => e.item_id !== exId) : pool;
     return pickByRng(filtered.length ? filtered : pool, rng);
   };
 
   const pickDom = (list, idKey, exId) => {
-    const base = list.filter((d) => !d.is_exclusive_fuyumi);
-    const tierPool = base.filter((d) => (isUniqueTier ? Boolean(d.is_unique) : (d.rarity_key === 'mythic' && !d.is_unique)));
+    const base = list.filter((d) => !d.is_exclusive_fuyumi && !d.is_hon_nguyen_only && !isGenesisPet(d));
+    const tierPool = base.filter((d) => (isUniqueTier
+      ? (d.rarity_key === 'mythic' && Boolean(d.is_unique) && !isGenesisPet(d))
+      : (d.rarity_key === 'mythic' && !d.is_unique)));
     const pool = tierPool.length ? tierPool : base;
     const filtered = exId ? pool.filter((d) => d[idKey] !== exId) : pool;
     return pickByRng(filtered.length ? filtered : pool, rng);

@@ -268,14 +268,21 @@ export async function getStaticNonUniqueItemCardBuffer(itemData, format = 'webp'
   );
 }
 
-export async function getCachedUniqueItemCard(itemData, format = 'webp') {
+export function buildUniqueItemCacheKeys(itemData, format = 'webp') {
   const fmt = format === 'png' ? 'png' : 'webp';
   const itemId = String(itemData?.item_id || '').trim();
+  const isEv = itemData?.is_evolved || itemData?.isEvolved || itemData?.display_rarity_key === 'evolved_supreme' ? 1 : 0;
   const cacheVersion = getStaticCacheVersion();
-  const cacheKey = `${itemId}:${fmt}:${cacheVersion}`;
-  const ownerKey = itemData?.current_owner?.user_id
+  const cacheKey = `${itemId}:${isEv}:${fmt}:${cacheVersion}`;
+  const baseOwner = itemData?.current_owner?.user_id
     ? `${itemData.current_owner.user_id}:${itemData.current_owner.username || ''}`
     : 'unowned';
+  const ownerKey = `${baseOwner}:${isEv}`;
+  return { fmt, cacheKey, ownerKey, isEv };
+}
+
+export async function getCachedUniqueItemCard(itemData, format = 'webp') {
+  const { fmt, cacheKey, ownerKey } = buildUniqueItemCacheKeys(itemData, format);
 
   const hit = uniqueRamCache.get(cacheKey);
   if (hit && hit.ownerKey === ownerKey && hit.buffer) {

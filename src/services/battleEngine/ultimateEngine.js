@@ -265,6 +265,108 @@ function mergeSovereignAndStolenEffect(baseEffect = {}, enemyUltDef = null) {
   return merged;
 }
 
+function copyActiveDebuffsOntoTarget(actor, target, rng = Math.random) {
+  const st = actor?.state;
+  if (!st || !target?.state) return 0;
+  let copiedCount = 0;
+
+  if (st.isStunned) {
+    const res = rollControlResist(target, rng, 'stun');
+    if (!res.resisted) target.state.isStunned = true;
+    copiedCount += 1;
+  }
+  if ((st.blindTurns || 0) > 0) {
+    if (!isControlImmune(target, 'blind')) {
+      target.state.blindTurns = Math.max(target.state.blindTurns || 0, Number(st.blindTurns));
+    }
+    copiedCount += 1;
+  }
+  const pKeys = Object.keys(st.poisonSources || {});
+  if (pKeys.length > 0) {
+    if (getDotResistance(target) < 1) {
+      for (const k of pKeys) {
+        const src = st.poisonSources[k];
+        if (!src) continue;
+        applyPoisonSource(target, `ult_reflect_${k}`, {
+          pct: Number(src.pct || 0),
+          scaling: src.scaling || null,
+          turns: src.turns ?? 2,
+          ignoresShield: src.ignoresShield !== false,
+          label: src.label || k,
+        });
+      }
+    }
+    copiedCount += 1;
+  } else if (st.poisonActive && (st.poisonPct > 0 || st.poisonScaling)) {
+    if (getDotResistance(target) < 1) {
+      applyPoisonSource(target, 'ult_reflect_poison', {
+        pct: Number(st.poisonPct || 0),
+        scaling: st.poisonScaling || null,
+        turns: st.poisonTurns || 2,
+        ignoresShield: st.poisonIgnoresShield !== false,
+      });
+    }
+    copiedCount += 1;
+  }
+
+  const bKeys = Object.keys(st.burnSources || {});
+  if (bKeys.length > 0) {
+    if (getDotResistance(target) < 1) {
+      for (const k of bKeys) {
+        const src = st.burnSources[k];
+        if (!src || src.turns <= 0 || src.pct <= 0) continue;
+        applyBurnSource(target, `ult_reflect_${k}`, {
+          pct: Number(src.pct),
+          turns: Number(src.turns),
+          mode: src.mode || 'max',
+          ignoresShield: Boolean(src.ignoresShield),
+          label: src.label || k,
+        });
+      }
+    }
+    copiedCount += 1;
+  } else if ((st.burnTurns || 0) > 0 && (st.burnPct || 0) > 0) {
+    if (getDotResistance(target) < 1) {
+      applyBurnSource(target, 'ult_reflect_burn', {
+        pct: Number(st.burnPct),
+        turns: Number(st.burnTurns),
+        mode: st.burnMode || 'max',
+        ignoresShield: Boolean(st.burnIgnoresShield),
+      });
+    }
+    copiedCount += 1;
+  }
+
+  const bucketMeta = [
+    { key: 'atk', pctKey: 'atkDebuffPct', turnsKey: 'atkDebuffTurns', immuneKind: 'debuff' },
+    { key: 'def', pctKey: 'defDebuffPct', turnsKey: 'defDebuffTurns', immuneKind: 'debuff' },
+    { key: 'spd', pctKey: 'spdDebuffPct', turnsKey: 'spdDebuffTurns', immuneKind: 'slow' },
+    { key: 'healRed', pctKey: 'healReductionPct', turnsKey: 'healReductionTurns', immuneKind: 'debuff' },
+    { key: 'enemyDmg', pctKey: 'enemyDmgDebuffPct', turnsKey: 'enemyDmgDebuffTurns', immuneKind: 'debuff' },
+    { key: 'enemyAcc', pctKey: 'enemyAccDebuffPct', turnsKey: 'enemyAccDebuffTurns', immuneKind: 'blind' },
+  ];
+  for (const bm of bucketMeta) {
+    const map = st.debuffSources?.[bm.key];
+    const mKeys = map ? Object.keys(map) : [];
+    if (mKeys.length > 0) {
+      if (!isControlImmune(target, bm.immuneKind)) {
+        for (const k of mKeys) {
+          const entry = map[k];
+          if (!entry || entry.turns <= 0 || entry.pct <= 0) continue;
+          applyDebuffSource(target, bm.key, `ult_reflect_${k}`, entry.pct, entry.turns);
+        }
+      }
+      copiedCount += 1;
+    } else if ((st[bm.turnsKey] || 0) > 0 && (st[bm.pctKey] || 0) > 0) {
+      if (!isControlImmune(target, bm.immuneKind)) {
+        applyDebuffSource(target, bm.key, `ult_reflect_${bm.key}`, Number(st[bm.pctKey]), Number(st[bm.turnsKey]));
+      }
+      copiedCount += 1;
+    }
+  }
+  return copiedCount;
+}
+
 function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMode = false } = {}) {
   const ef = def?.effect || {};
   const logs = fastMode ? null : [];
@@ -274,15 +376,15 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
   let totalHeal = 0;
   const targetImmortal = isCombatantImmortal(target);
 
-  // Phần tấn công lên mục tiêu (tôn trọng Bất Tử của mục tiêu!)
-  if (ef.destroyEnemyShield && target.currentHp > 0) {
-    target.shield = 0;
-    if (!fastMode) pushLog('Phá Sạch Khiên Địch');
-  }
-
-  if (targetImmortal && (ef.trueMaxHpDmgPct > 0 || ef.atkDmgPct > 0 || ef.drainEnemyCurrHpPct > 0)) {
+  // Phần tấn công lên mục tiêu (tôn trọng Bất Tử của mục tiêu trước cả phá khiên!)
+  if (targetImmortal && (ef.destroyEnemyShield || ef.trueMaxHpDmgPct > 0 || ef.atkDmgPct > 0 || ef.drainEnemyCurrHpPct > 0)) {
     if (!fastMode) pushLog('Kim Thân Miễn Nhiễm ST');
   } else {
+    if (ef.destroyEnemyShield && target.currentHp > 0) {
+      target.shield = 0;
+      if (!fastMode) pushLog('Phá Sạch Khiên Địch');
+    }
+
     // 1. Sát thương chuẩn theo % MaxHP địch (bỏ qua DEF/Khiên)
     if (ef.trueMaxHpDmgPct > 0) {
       const resist = getTrueDamageResistPct(target);
@@ -300,10 +402,11 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
       } else {
         const atkWithDef = Number(actor.atk || 500) + (ef.defScalePct ? Math.floor(Number(actor.def || 0) * Number(ef.defScalePct)) : 0);
         let baseDmg = Math.floor(atkWithDef * Number(ef.atkDmgPct));
-        if (ef.defPierce > 0) {
-          const effTargetDef = Math.floor(Number(target.def || 0) * (1 - Math.min(1, Number(ef.defPierce))));
-          baseDmg = Math.max(120, baseDmg - Math.floor(effTargetDef * 0.4));
-        }
+        const defPierce = Math.min(1, Math.max(0, Number(ef.defPierce || 0)));
+        const totalDefRed = Math.min(0.75, (target.state?.defDebuffPct || 0) + Number(target.domainRuntime?.incomingDebuffs?.defReductionPct || 0));
+        const baseTargetDef = Math.max(0, Math.round(Number(target.def || 0) * (1 - totalDefRed)));
+        const effTargetDef = Math.floor(baseTargetDef * (1 - defPierce));
+        baseDmg = Math.max(120, baseDmg - Math.floor(effTargetDef * 0.4));
         if (ef.guaranteeCrit) {
           baseDmg = Math.floor(baseDmg * 1.5);
         }
@@ -367,9 +470,11 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
     }
   }
 
-  // 6. Thanh tẩy toàn bộ debuff bản thân
-  if (ef.cleanseAll && actor.currentHp > 0) {
+  // 6. Thanh tẩy toàn bộ debuff bản thân (nếu có reflectAllDebuffs thì giữ debuff tới Bước 10 để phản trước khi cleanse!)
+  let cleansedSelf = false;
+  if (ef.cleanseAll && !ef.reflectAllDebuffs && actor.currentHp > 0) {
     cleanseCombatantDebuffs(actor, 99);
+    cleansedSelf = true;
     if (!fastMode) pushLog('Thanh Tẩy Toàn Bộ Debuff');
   }
 
@@ -457,7 +562,7 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
         pct: Number(ef.burnPct),
         turns: Number(ef.burnTurns || 2),
         mode: 'max',
-        ignoresShield: true,
+        ignoresShield: ef.burnIgnoresShield !== undefined ? Boolean(ef.burnIgnoresShield) : true,
         label: def.name,
       });
       if (!fastMode) pushLog(`Thiêu Đốt ${Math.round(ef.burnPct * 100)}% MaxHP`);
@@ -511,7 +616,9 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
       if (!fastMode) pushLog(`Giảm ${Math.round(ef.enemyDmgDebuffPct * 100)}% ST Địch`);
     }
     if (ef.reflectAllDebuffs) {
+      copyActiveDebuffsOntoTarget(actor, target, rng);
       const cl = cleanseCombatantDebuffs(actor, 99);
+      cleansedSelf = true;
       if (cl.length > 0 && !fastMode) pushLog(`Phản Ngược ${cl.length} Debuff`);
     }
     if (ef.stripBuffCount > 0) {
@@ -520,6 +627,10 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
       if (left > 0 && target.state.damageReductionTurns > 0) { target.state.damageReductionTurns = 0; target.state.damageReductionPct = 0; left -= 1; }
       if (!fastMode) pushLog(`Xóa ${ef.stripBuffCount} Buff Địch`);
     }
+  }
+  if (ef.cleanseAll && !cleansedSelf && actor.currentHp > 0) {
+    cleanseCombatantDebuffs(actor, 99);
+    if (!fastMode) pushLog('Thanh Tẩy Toàn Bộ Debuff');
   }
 
   // 11. Buff bản thân thêm của Ultimate (Né, ATK/DEF/SPD, Kháng ST chuẩn, Khiên Phản, Hút máu Ult)

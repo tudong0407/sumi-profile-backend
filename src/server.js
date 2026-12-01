@@ -3251,13 +3251,26 @@ app.post('/api/alchemy/notifications/next', requireBackendApiKey, async (req, re
 });
 
 // ==================== TIẾN HÓA CHÂN THẦN (/tienhoa — Ver 1.7) ====================
+function normalizeEvolutionEndpointPayload(result = {}) {
+  const description = String(result?.description || result?.message || '');
+  const message = String(result?.message || result?.description || '');
+  return {
+    ...result,
+    title: result?.title || 'TIẾN HÓA CHÂN THẦN',
+    description,
+    message,
+    evolved_image_url: result?.evolved_image_url ?? '',
+  };
+}
+
 app.get('/api/tienhoa/hub/:userId', requireUpdateAck, async (req, res) => {
   try {
     const result = await getEvolutionHub(req.params.userId);
-    return res.status(result.status || 200).json(result);
+    const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : (result.status || 200);
+    return res.status(httpStatus).json(normalizeEvolutionEndpointPayload(result));
   } catch (err) {
     console.error('[Server] /api/tienhoa/hub error:', err);
-    return res.status(500).json({ success: false, error: 'EVO_HUB_FAILED', message: err.message });
+    return res.status(500).json(normalizeEvolutionEndpointPayload({ success: false, error: 'EVO_HUB_FAILED', message: err.message }));
   }
 });
 
@@ -3270,10 +3283,11 @@ app.post('/api/tienhoa/evolve', requireBackendApiKey, requireUpdateAck, async (r
       ltTier: body.ltTier,
       ltAmount: body.ltAmount,
     });
-    return res.status(result.status || 200).json(result);
+    const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : 200;
+    return res.status(httpStatus).json(normalizeEvolutionEndpointPayload(result));
   } catch (err) {
     console.error('[Server] /api/tienhoa/evolve error:', err);
-    return res.status(500).json({ success: false, error: 'EVO_EVOLVE_FAILED', message: err.message });
+    return res.status(500).json(normalizeEvolutionEndpointPayload({ success: false, error: 'EVO_EVOLVE_FAILED', message: err.message }));
   }
 });
 
@@ -3286,10 +3300,11 @@ app.post('/api/tienhoa/craft-crystal', requireBackendApiKey, requireUpdateAck, a
       targetAsset: getCleanParam(body.targetAsset || body.targetPetType),
       confirmed: Boolean(body.confirmed),
     });
-    return res.status(result.status || 200).json(result);
+    const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : 200;
+    return res.status(httpStatus).json(normalizeEvolutionEndpointPayload(result));
   } catch (err) {
     console.error('[Server] /api/tienhoa/craft-crystal error:', err);
-    return res.status(500).json({ success: false, error: 'EVO_CRAFT_FAILED', message: err.message });
+    return res.status(500).json(normalizeEvolutionEndpointPayload({ success: false, error: 'EVO_CRAFT_FAILED', message: err.message }));
   }
 });
 

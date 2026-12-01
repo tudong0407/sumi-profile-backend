@@ -50,12 +50,15 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ENGINE_DIR = path.resolve(__dirname, '../../src/services/battleEngine');
 
 function readEngineFiles() {
+  const genesisPath = path.join(ENGINE_DIR, 'genesisEngine.js');
   return {
     haxEngine: fs.readFileSync(path.join(ENGINE_DIR, 'haxEngine.js'), 'utf8'),
     statsCompiler: fs.readFileSync(path.join(ENGINE_DIR, 'statsCompiler.js'), 'utf8'),
     domainEngine: fs.readFileSync(path.join(ENGINE_DIR, 'domainEngine.js'), 'utf8'),
     battleService: fs.readFileSync(path.join(ENGINE_DIR, 'battleService.js'), 'utf8'),
     teamBattleService: fs.readFileSync(path.join(ENGINE_DIR, 'teamBattleService.js'), 'utf8'),
+    ultimateEngine: fs.readFileSync(path.join(ENGINE_DIR, 'ultimateEngine.js'), 'utf8'),
+    genesisEngine: fs.existsSync(genesisPath) ? fs.readFileSync(genesisPath, 'utf8') : '',
   };
 }
 
@@ -91,7 +94,7 @@ function makeUnit(overrides = {}) {
 
 test('1. 100% Pet (151) & Equipment (264) IDs are wired in V13 registry or engine code', () => {
   const src = readEngineFiles();
-  const allSrc = `${src.haxEngine}\n${src.statsCompiler}\n${src.domainEngine}\n${src.battleService}`;
+  const allSrc = `${src.haxEngine}\n${src.statsCompiler}\n${src.domainEngine}\n${src.battleService}\n${src.teamBattleService}\n${src.ultimateEngine}\n${src.genesisEngine}`;
 
   const missingPets = [];
   for (const p of cat.PET_CATALOG) {
@@ -114,7 +117,7 @@ test('1. 100% Pet (151) & Equipment (264) IDs are wired in V13 registry or engin
 
 test('2. Zero unused keys in V13_PET_HAX & V13_EQUIP_HAX', () => {
   const src = readEngineFiles();
-  const allSrc = `${src.haxEngine}\n${src.statsCompiler}\n${src.domainEngine}\n${src.battleService}\n${src.teamBattleService}`;
+  const allSrc = `${src.haxEngine}\n${src.statsCompiler}\n${src.domainEngine}\n${src.battleService}\n${src.teamBattleService}\n${src.ultimateEngine}\n${src.genesisEngine}`;
 
   const allKeys = new Set();
   for (const entry of [...Object.values(V13_PET_HAX), ...Object.values(V13_EQUIP_HAX)]) {

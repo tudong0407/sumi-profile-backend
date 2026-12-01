@@ -57,7 +57,18 @@ import {
   isCombatantImmortal,
   tickEndOfTurnImmortality,
   getHaxProcMultiplier,
+  absorbDamageWithShield,
+  clearDodgeAtkSteals,
 } from './haxEngine.js';
+
+function resolveBattleWinnerIsAttacker(attacker, defender) {
+  if (attacker.currentHp > 0 && defender.currentHp <= 0) return true;
+  if (defender.currentHp > 0 && attacker.currentHp <= 0) return false;
+  if (attacker.currentHp <= 0 && defender.currentHp <= 0) return false;
+  const atkPct = attacker.currentHp / Math.max(1, attacker.maxHp || 1);
+  const defPct = defender.currentHp / Math.max(1, defender.maxHp || 1);
+  return atkPct >= defPct;
+}
 import {
   tickUltimateTurn,
   recordUltimateCombatMetrics,
@@ -1126,13 +1137,14 @@ function executeHit({
     const baseDefTarget = elemData.isTrueDamage ? 0 : Math.max(0, Math.round(target.def * (1 - totalDefRed)));
     const effDef = forcedDefPiercePct >= 1.0 ? 0 : Math.floor(baseDefTarget * Math.max(0, 1 - forcedDefPiercePct));
     const calc = Math.max(50, Math.floor((forcedDamage - effDef * 0.4) * (elemData.multiplier || 1)));
+    const actorDomShieldPierce = Number(actor.domainRuntime?.own?.buffs?.shieldPiercePct || 0);
     attackPhase = {
       damage: calc,
       isCrit: false,
       isMiss: false,
       isDodged: false,
       triggerCounter: false,
-      shieldPiercePct: forcedShieldPiercePct,
+      shieldPiercePct: Math.min(1, Math.max(0, Number(forcedShieldPiercePct || 0) + actorDomShieldPierce)),
       shieldDamageMult: 1.0,
       bonusTrueOnShieldBreakPct: 0,
       ignoreEnemyDmgRedPct: 0,
@@ -1144,7 +1156,7 @@ function executeHit({
       haxTriggered: fastMode ? null : label,
     };
   } else {
-    attackPhase = triggerAttackPhase(actor, target, rawBaseDamage, rng, elemData, { deferOnHitEffects: true, fastMode });
+    attackPhase = triggerAttackPhase(actor, target, rawBaseDamage, rng, elemData, { deferOnHitEffects: true, fastMode, turnNumber });
   }
 
   const notes = fastMode ? null : [...extraEvents];
@@ -1258,6 +1270,28 @@ function executeHit({
         if (actor.state?.ultimate?.active) actor.state.ultimate.dmgTaken += damageRecv.reflectedDamage;
         if (target.state?.ultimate?.active) target.state.ultimate.dmgDealt += damageRecv.reflectedDamage;
         if (notes) notes.push(`Phản Đòn -${damageRecv.reflectedDamage.toLocaleString('vi-VN')} ST (thẳng máu, bỏ qua khiên)`);
+        if (actor.currentHp <= 0) {
+          const li = triggerLethalInterception(actor, target, rng, turnNumber);
+          if (li.survived && li.skill) pushNote(li.skill);
+        }
+      }
+    }
+
+    if (damageRecv.counterStrikeDamage > 0 && actor.currentHp > 0 && !selfHit) {
+      if (isCombatantImmortal(actor)) {
+        pushNote('Kim Thân Miễn Nhiễm Phản Trảm');
+      } else {
+        const ctrRes = absorbDamageWithShield(actor, damageRecv.counterStrikeDamage, {
+          damageType: 'counter_strike',
+          pierceRatio: damageRecv.counterStrikeShieldPierce ?? 0.25,
+          minHp: 0,
+        });
+        if (actor.state?.ultimate?.active) actor.state.ultimate.dmgTaken += ctrRes.hpLoss + ctrRes.absorbed;
+        if (target.state?.ultimate?.active) target.state.ultimate.dmgDealt += ctrRes.hpLoss + ctrRes.absorbed;
+        if (notes) {
+          const shTag = ctrRes.absorbed > 0 ? ` *(khiên chặn ${ctrRes.absorbed.toLocaleString('vi-VN')})*` : '';
+          notes.push(`Phản Trảm -${ctrRes.hpLoss.toLocaleString('vi-VN')} ST${shTag}`);
+        }
         if (actor.currentHp <= 0) {
           const li = triggerLethalInterception(actor, target, rng, turnNumber);
           if (li.survived && li.skill) pushNote(li.skill);
@@ -1785,11 +1819,14 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
     });
   }
 
+  clearDodgeAtkSteals(attacker);
+  clearDodgeAtkSteals(defender);
+
   if (turnSnapshots.length > 0) {
     turnSnapshots[turnSnapshots.length - 1].isFinal = true;
   }
 
-  const attackerWon = attacker.currentHp > defender.currentHp;
+  const attackerWon = resolveBattleWinnerIsAttacker(attacker, defender);
   const winnerCombatant = attackerWon ? attacker : defender;
   const loserCombatant = attackerWon ? defender : attacker;
   const winner = { id: winnerCombatant.id, name: winnerCombatant.name, pet: winnerCombatant.petName };
@@ -2287,8 +2324,11 @@ export function simulateBattleFast(attacker, defender, options = {}) {
     tickEndOfTurnImmortality(defender, turnNumber);
   }
 
+  clearDodgeAtkSteals(attacker);
+  clearDodgeAtkSteals(defender);
+
   return {
-    attackerWon: attacker.currentHp > defender.currentHp,
+    attackerWon: resolveBattleWinnerIsAttacker(attacker, defender),
     turnCount: turnNumber,
     attackerHp: attacker.currentHp,
     defenderHp: defender.currentHp,

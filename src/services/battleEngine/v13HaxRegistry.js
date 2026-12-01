@@ -4,6 +4,17 @@
  */
 import { V17_PET_HAX, V17_EQUIP_HAX } from '../../data/v17ExpansionCatalog.js';
 
+// [Phase3-DoT-Convert] 7 sources tagged for Phase 3 conversion to dotResistPct + Anti-DoT Shield (keeping only cuu_vi_hong_ho & quang_minh_thanh_thu immune):
+export const PHASE3_DOT_IMMUNE_CONVERT_IDS = Object.freeze([
+  'gem_unique_5',
+  'gem_unique_12',
+  'gem_unique_16',
+  'gem_mythic_17',
+  'soul_unique_9',
+  'thanh_de_van_co_long',
+  'thanh_de_moc_long',
+]);
+
 export const V13_PET_HAX = {
   // 3 Phàm Phẩm
   linh_ho_tieu_bach: { startShieldPct: 0.18, flatAccuracyBonus: 0.08, label: 'Bạch Quang Hộ Thể' },
@@ -61,7 +72,7 @@ export const V13_PET_HAX = {
   thoi_khong_than_tinh_ho: { phaseShift: { hpRatio: 0.35, healPct: 0.32, doubleTurn: true, label: 'Thời Không Nghịch Chuyển' } },
   thai_cuc_thanh_quang_thu: { ccImmuneAll: true, turnHealPct: 0.08, turnCleanse: 1, label: 'Vạn Pháp Quy Tông' },
   cuu_u_do_than_diem_lang: { lifestealPct: 0.28, executeHpPct: 0.24, executeChance: 0.45, label: 'Đoạn Hồn Huyết Sát' },
-  thanh_de_van_co_long: { turnHealPct: 0.09, dotImmune: true, startShieldPct: 0.35, label: 'Thần Mộc Bất Diệt' },
+  thanh_de_van_co_long: { turnHealPct: 0.09, dotImmune: true, startShieldPct: 0.35, label: 'Thần Mộc Bất Diệt' }, // [Phase3-DoT-Convert]
   cuu_thien_loi_de_ho: { firstStrike: true, startSpdStealPct: 0.28, ccProc: { chance: 0.26, kind: 'stun', skill: 'Lôi Đế Thần Tốc' } },
   hoang_thien_ban_co_lan: { startShieldPct: 0.72, shieldExplodePct: 0.20, label: 'Bàn Cổ Trấn Thiên' },
   ...V17_PET_HAX,
@@ -122,7 +133,7 @@ export const V13_EQUIP_HAX = {
   gem_mythic_14: { dodgePct: 0.24, startShieldPct: 0.55 },
   gem_mythic_15: { ccResistPct: 0.75, turnCleanse: 1 },
   gem_mythic_16: { dmgRedPct: 0.28, turnHealPct: 0.09 },
-  gem_mythic_17: { dotImmune: true, reflectPct: 0.35 },
+  gem_mythic_17: { dotImmune: true, reflectPct: 0.35 }, // [Phase3-DoT-Convert]
   gem_mythic_18: { startShieldPct: 0.75, shieldActiveAtkBonusPct: 0.18, reflectPct: 0.30 },
   gem_mythic_19: { absorbDmgAsShieldPct: 0.30 },
   gem_mythic_20: { emergencyHealPct: 0.40, emergencyThreshold: 0.40, emergencyDefBonusPct: 0.20 },
@@ -132,7 +143,7 @@ export const V13_EQUIP_HAX = {
   gem_unique_2: { ccResistPct: 0.85, trueDmgResistPct: 0.30, turnHealPct: 0.08 },
   gem_unique_3: { dmgRedPct: 0.34, reflectFreezeChance: 0.30 },
   gem_unique_4: { reviveHpPct: 0.60, reviveShieldPct: 0.40 },
-  gem_unique_5: { turnHealPct: 0.14, dotImmune: true, turnCleanse: 1 },
+  gem_unique_5: { turnHealPct: 0.14, dotImmune: true, turnCleanse: 1 }, // [Phase3-DoT-Convert]
   gem_unique_6: { startShieldPct: 1.05, executeBlock: true },
   gem_unique_7: { reflectPct: 0.78, dodgePct: 0.20 },
   gem_unique_8: { cheatDeathMinHp1ImmortalTurns: 2, reflectStunChance: 0.30 },
@@ -171,7 +182,7 @@ export const V13_EQUIP_HAX = {
   soul_unique_6: { startSpdStealPct: 0.36, ccProc: { chance: 0.30, kind: 'stun', skill: 'Cửu Lôi Chấn Tốc' } },
   soul_unique_7: { charmPct: 0.42, ccImmuneBasic: true },
   soul_unique_8: { lifestealPct: 0.32, enemyHealRedPct: 0.55, executeHpPct: 0.22, executeChance: 0.35 },
-  soul_unique_9: { turnHealPct: 0.14, turnCleanse: 1, dotImmune: true },
+  soul_unique_9: { turnHealPct: 0.14, turnCleanse: 1, dotImmune: true }, // [Phase3-DoT-Convert]
   soul_unique_10: { startShieldPct: 0.72 },
   ...V17_EQUIP_HAX,
 };
