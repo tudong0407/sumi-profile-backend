@@ -534,8 +534,7 @@ export async function getDungeonBossPreviewBuffer(runId, format = 'webp') {
   if (!battleResult) return null;
   const buf = await renderBattleCard(battleResult, {
     format: fmt,
-    scale: 0.6,
-    webpQuality: 62,
+    renderTarget: 'dungeon_card',
     frame: {
       isFinal: false,
       currentTurn: 0,
@@ -552,6 +551,10 @@ export async function getDungeonBossPreviewBuffer(runId, format = 'webp') {
   }
   _bossPreviewBufCache.set(cacheKey, buf);
   return buf;
+}
+
+export function clearDungeonPreviewCache() {
+  _bossPreviewBufCache.clear();
 }
 
 function buildFloorResponse(run, extraNote = '', combatMeta = null) {
@@ -864,7 +867,7 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0) {
     const battleId = battleResult?.battleId || '';
     const battleCardUrl = battleId ? `${PUBLIC_BASE_URL}/api/battle/report/${battleId}.webp?q=fast` : boss.imageUrl;
     if (battleId && !_memStore) {
-      void renderBattleCardQueued(`battle:${battleId}:fast:webp`, battleResult, { scale: 0.6, webpQuality: 62, format: 'webp' })
+      void renderBattleCardQueued(`battle:${battleId}:fast:webp`, battleResult, { renderTarget: 'dungeon_card', format: 'webp' })
         .then((buf) => { if (buf) setCachedBattleFrame(battleId, 'fast', buf); })
         .catch(() => {});
     }
@@ -991,7 +994,7 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0) {
     const battleId = battleResult?.battleId || '';
     const battleCardUrl = battleId ? `${PUBLIC_BASE_URL}/api/battle/report/${battleId}.webp?q=fast` : mb.imageUrl;
     if (battleId && !_memStore) {
-      void renderBattleCardQueued(`battle:${battleId}:fast:webp`, battleResult, { scale: 0.6, webpQuality: 62, format: 'webp' })
+      void renderBattleCardQueued(`battle:${battleId}:fast:webp`, battleResult, { renderTarget: 'dungeon_card', format: 'webp' })
         .then((buf) => { if (buf) setCachedBattleFrame(battleId, 'fast', buf); })
         .catch(() => {});
     }

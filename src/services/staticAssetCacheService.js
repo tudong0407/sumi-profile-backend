@@ -20,10 +20,16 @@ import {
   renderWikiItemCard,
   renderWikiPetCard,
 } from '../canvas/wikiRenderer.js';
+import { getRuntimeConfigRevision } from './runtimeConfigService.js';
 
 export const STATIC_CACHE_VERSION = `${LATEST_VERSION}-v170-s8`;
+export const RAM_CACHE_BYTE_BUDGET = 40 * 1024 * 1024;
 export const CACHE_DIR = path.resolve('cache', 'prerendered');
 export const MANIFEST_PATH = path.join(CACHE_DIR, 'manifest.json');
+
+export function getStaticCacheVersion() {
+  return `${STATIC_CACHE_VERSION}-rc${getRuntimeConfigRevision('canvas_render')}`;
+}
 
 const staticRamCache = new Map();
 const inFlightStatic = new Map();
@@ -35,9 +41,10 @@ const STATIC_RAM_CACHE_MAX = 450;
 const UNIQUE_RAM_CACHE_MAX = 100;
 const DYNAMIC_CACHE_MAX = 15;
 const DYNAMIC_CACHE_TTL_MS = 15000;
+let accessSeq = 0;
 
 let prerenderState = {
-  version: STATIC_CACHE_VERSION,
+  version: getStaticCacheVersion(),
   total: 1 + PET_CATALOG.length + EQUIPMENT_CATALOG.filter((i) => !i.is_unique).length,
   ready: 0,
   uniqueWarmed: 0,
@@ -45,6 +52,65 @@ let prerenderState = {
   lastCompletedAt: null,
   lastError: null,
 };
+
+function getEntryByteLength(entry) {
+  const buf = Buffer.isBuffer(entry) ? entry : entry?.buffer;
+  return Buffer.isBuffer(buf) ? buf.byteLength : 0;
+}
+
+function getTotalRamCacheBytes() {
+  let total = 0;
+  for (const v of staticRamCache.values()) total += getEntryByteLength(v);
+  for (const v of uniqueRamCache.values()) total += getEntryByteLength(v);
+  for (const v of dynamicRamCache.values()) total += getEntryByteLength(v);
+  return total;
+}
+
+export function evictRamCachesToBudget(budgetBytes = RAM_CACHE_BYTE_BUDGET) {
+  const budget = Math.max(0, Number(budgetBytes) || 0);
+  let total = getTotalRamCacheBytes();
+  while (total > budget) {
+    const candidates = [
+      { map: staticRamCache, head: staticRamCache.entries().next().value },
+      { map: uniqueRamCache, head: uniqueRamCache.entries().next().value },
+      { map: dynamicRamCache, head: dynamicRamCache.entries().next().value },
+    ].filter((c) => Boolean(c.head));
+
+    if (candidates.length === 0) break;
+    candidates.sort((a, b) => (a.head[1]?.seq ?? 0) - (b.head[1]?.seq ?? 0));
+    const victim = candidates[0];
+    const [victimKey, victimVal] = victim.head;
+    victim.map.delete(victimKey);
+    total = Math.max(0, total - getEntryByteLength(victimVal));
+  }
+  return total;
+}
+
+export function clearAllRenderCaches() {
+  staticRamCache.clear();
+  uniqueRamCache.clear();
+  dynamicRamCache.clear();
+  inFlightStatic.clear();
+  inFlightUnique.clear();
+  prerenderState.ready = 0;
+  prerenderState.uniqueWarmed = 0;
+  prerenderState.version = getStaticCacheVersion();
+  try {
+    if (fs.existsSync(CACHE_DIR)) {
+      for (const file of fs.readdirSync(CACHE_DIR)) {
+        if (file.endsWith('.webp') || file.endsWith('.png') || file === 'manifest.json') {
+          try {
+            fs.unlinkSync(path.join(CACHE_DIR, file));
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
 
 function ensureCacheDir() {
   if (!fs.existsSync(CACHE_DIR)) {
@@ -69,7 +135,7 @@ function writeManifest(meta) {
 function clearDiskCacheIfStale(force = false) {
   ensureCacheDir();
   const manifest = readManifest();
-  if (!force && manifest?.version === STATIC_CACHE_VERSION) {
+  if (!force && manifest?.version === getStaticCacheVersion()) {
     return false;
   }
   for (const file of fs.readdirSync(CACHE_DIR)) {
@@ -109,26 +175,31 @@ export function getStaticAssetManifestEntries() {
 function setStaticRam(key, buf) {
   if (!buf) return;
   if (staticRamCache.has(key)) staticRamCache.delete(key);
-  staticRamCache.set(key, buf);
+  staticRamCache.set(key, { buffer: buf, seq: ++accessSeq });
   while (staticRamCache.size > STATIC_RAM_CACHE_MAX) {
     const oldest = staticRamCache.keys().next().value;
     if (!oldest) break;
     staticRamCache.delete(oldest);
   }
+  evictRamCachesToBudget();
 }
 
 async function getOrBuildStaticFile(ramKey, filenameBase, format, renderFn) {
   const fmt = format === 'png' ? 'png' : 'webp';
   const fullKey = `${ramKey}:${fmt}`;
+  const cacheVersion = getStaticCacheVersion();
 
-  if (staticRamCache.has(fullKey)) {
-    return staticRamCache.get(fullKey);
+  const ramHit = staticRamCache.get(fullKey);
+  if (ramHit?.buffer) {
+    staticRamCache.delete(fullKey);
+    staticRamCache.set(fullKey, { buffer: ramHit.buffer, seq: ++accessSeq });
+    return ramHit.buffer;
   }
 
   ensureCacheDir();
   const filePath = path.join(CACHE_DIR, `${filenameBase}.${fmt}`);
   const manifest = readManifest();
-  if (manifest?.version === STATIC_CACHE_VERSION && fs.existsSync(filePath)) {
+  if (manifest?.version === cacheVersion && fs.existsSync(filePath)) {
     try {
       const diskBuf = fs.readFileSync(filePath);
       if (diskBuf?.length > 100) {
@@ -149,9 +220,9 @@ async function getOrBuildStaticFile(ramKey, filenameBase, format, renderFn) {
     try {
       ensureCacheDir();
       fs.writeFileSync(filePath, buf);
-      if (readManifest()?.version !== STATIC_CACHE_VERSION) {
+      if (readManifest()?.version !== cacheVersion) {
         writeManifest({
-          version: STATIC_CACHE_VERSION,
+          version: cacheVersion,
           updatedAt: new Date().toISOString(),
         });
       }
@@ -207,6 +278,8 @@ export async function getCachedUniqueItemCard(itemData, format = 'webp') {
 
   const hit = uniqueRamCache.get(cacheKey);
   if (hit && hit.ownerKey === ownerKey && hit.buffer) {
+    uniqueRamCache.delete(cacheKey);
+    uniqueRamCache.set(cacheKey, { ...hit, seq: ++accessSeq });
     return hit.buffer;
   }
 
@@ -222,12 +295,14 @@ export async function getCachedUniqueItemCard(itemData, format = 'webp') {
       ownerKey,
       buffer: buf,
       updatedAt: Date.now(),
+      seq: ++accessSeq,
     });
     while (uniqueRamCache.size > UNIQUE_RAM_CACHE_MAX) {
       const oldest = uniqueRamCache.keys().next().value;
       if (!oldest) break;
       uniqueRamCache.delete(oldest);
     }
+    evictRamCachesToBudget();
     return buf;
   })().finally(() => {
     inFlightUnique.delete(flightKey);
@@ -248,6 +323,8 @@ export async function getCachedUniquePetCard(petData, format = 'webp') {
 
   const hit = uniqueRamCache.get(cacheKey);
   if (hit && hit.ownerKey === ownerKey && hit.buffer) {
+    uniqueRamCache.delete(cacheKey);
+    uniqueRamCache.set(cacheKey, { ...hit, seq: ++accessSeq });
     return hit.buffer;
   }
 
@@ -263,12 +340,14 @@ export async function getCachedUniquePetCard(petData, format = 'webp') {
       ownerKey,
       buffer: buf,
       updatedAt: Date.now(),
+      seq: ++accessSeq,
     });
     while (uniqueRamCache.size > UNIQUE_RAM_CACHE_MAX) {
       const oldest = uniqueRamCache.keys().next().value;
       if (!oldest) break;
       uniqueRamCache.delete(oldest);
     }
+    evictRamCachesToBudget();
     return buf;
   })().finally(() => {
     inFlightUnique.delete(flightKey);
@@ -317,18 +396,19 @@ export async function getOrRenderDynamicCard(cacheKey, dataHash, renderFn, ttlMs
   const existing = dynamicRamCache.get(cacheKey);
   if (existing && existing.hash === dataHash && (now - existing.createdAt) < ttlMs) {
     dynamicRamCache.delete(cacheKey);
-    dynamicRamCache.set(cacheKey, existing);
+    dynamicRamCache.set(cacheKey, { ...existing, seq: ++accessSeq });
     return existing.buffer;
   }
 
   const buffer = await renderFn();
   if (dynamicRamCache.has(cacheKey)) dynamicRamCache.delete(cacheKey);
-  dynamicRamCache.set(cacheKey, { hash: dataHash, buffer, createdAt: Date.now() });
+  dynamicRamCache.set(cacheKey, { hash: dataHash, buffer, createdAt: Date.now(), seq: ++accessSeq });
   while (dynamicRamCache.size > DYNAMIC_CACHE_MAX) {
     const oldest = dynamicRamCache.keys().next().value;
     if (!oldest) break;
     dynamicRamCache.delete(oldest);
   }
+  evictRamCachesToBudget();
   return buffer;
 }
 
@@ -340,14 +420,15 @@ export async function prerenderAllStaticAssets(options = {}) {
   const formats = Array.isArray(options.formats) && options.formats.length ? options.formats : ['webp'];
   const force = Boolean(options.force);
   const log = typeof options.logger === 'function' ? options.logger : () => {};
+  const cacheVersion = getStaticCacheVersion();
 
   const cleared = clearDiskCacheIfStale(force);
-  if (cleared) log(`[StaticCache] Cleared stale disk cache for v${STATIC_CACHE_VERSION}`);
+  if (cleared) log(`[StaticCache] Cleared stale disk cache for v${cacheVersion}`);
 
   const entries = getStaticAssetManifestEntries();
   prerenderState = {
     ...prerenderState,
-    version: STATIC_CACHE_VERSION,
+    version: cacheVersion,
     total: entries.total,
     ready: 0,
     running: true,
@@ -358,7 +439,7 @@ export async function prerenderAllStaticAssets(options = {}) {
   try {
     for (const fmt of formats) {
       const chartPath = path.join(CACHE_DIR, `${entries.chart.filenameBase}.${fmt}`);
-      if (!force && readManifest()?.version === STATIC_CACHE_VERSION && fs.existsSync(chartPath)) {
+      if (!force && readManifest()?.version === cacheVersion && fs.existsSync(chartPath)) {
         renderedCount += 1;
       } else {
         const buf = await renderElementalChart({ format: fmt });
@@ -371,7 +452,7 @@ export async function prerenderAllStaticAssets(options = {}) {
 
       for (const pEntry of entries.pets) {
         const pPath = path.join(CACHE_DIR, `${pEntry.filenameBase}.${fmt}`);
-        if (force || readManifest()?.version !== STATIC_CACHE_VERSION || !fs.existsSync(pPath)) {
+        if (force || readManifest()?.version !== cacheVersion || !fs.existsSync(pPath)) {
           const buf = await renderWikiPetCard(pEntry.pet, { format: fmt });
           fs.writeFileSync(pPath, buf);
           setStaticRam(`pet:${pEntry.pet_type}:${fmt}`, buf);
@@ -385,7 +466,7 @@ export async function prerenderAllStaticAssets(options = {}) {
 
       for (const iEntry of entries.items) {
         const iPath = path.join(CACHE_DIR, `${iEntry.filenameBase}.${fmt}`);
-        if (force || readManifest()?.version !== STATIC_CACHE_VERSION || !fs.existsSync(iPath)) {
+        if (force || readManifest()?.version !== cacheVersion || !fs.existsSync(iPath)) {
           const buf = await renderWikiItemCard(iEntry.item, { format: fmt });
           fs.writeFileSync(iPath, buf);
           setStaticRam(`item:${iEntry.item_id}:${fmt}`, buf);
@@ -399,17 +480,17 @@ export async function prerenderAllStaticAssets(options = {}) {
     }
 
     writeManifest({
-      version: STATIC_CACHE_VERSION,
+      version: cacheVersion,
       total: entries.total,
       formats,
       generatedAt: new Date().toISOString(),
     });
     prerenderState.ready = entries.total;
     prerenderState.lastCompletedAt = new Date().toISOString();
-    log(`[StaticCache] Prerendered ${entries.total} static cards (${formats.join(',')}) for v${STATIC_CACHE_VERSION}`);
+    log(`[StaticCache] Prerendered ${entries.total} static cards (${formats.join(',')}) for v${cacheVersion}`);
     return {
       success: true,
-      version: STATIC_CACHE_VERSION,
+      version: cacheVersion,
       total: entries.total,
       formats,
       cacheDir: CACHE_DIR,
@@ -481,13 +562,15 @@ export function getPrerenderStatus() {
     diskWebpCount = 0;
   }
   return {
-    version: STATIC_CACHE_VERSION,
+    version: getStaticCacheVersion(),
     manifestVersion: readManifest()?.version || null,
     totalStaticCards: entries.total,
     diskWebpCount,
     staticRamEntries: staticRamCache.size,
     uniqueRamEntries: uniqueRamCache.size,
     dynamicRamEntries: dynamicRamCache.size,
+    ramCacheBytes: getTotalRamCacheBytes(),
+    ramCacheBudgetBytes: RAM_CACHE_BYTE_BUDGET,
     running: prerenderState.running,
     ready: prerenderState.ready,
     uniqueWarmed: prerenderState.uniqueWarmed,

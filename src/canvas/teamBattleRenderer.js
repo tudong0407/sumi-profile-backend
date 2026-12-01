@@ -6,7 +6,6 @@
  * - Hiển thị góc Linh Vực của Đội Trưởng kèm 2 icon nhỏ Thần Thức & Thần Cảnh (chuẩn bố cục v1.3.1!).
  */
 
-import { createCanvas, loadImage } from '@napi-rs/canvas';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -19,6 +18,10 @@ import {
   drawAntiAliasedAvatarWithBorder,
   preloadAvatarFrameOverlay,
   drawElementalPetBorderFX,
+  encodeCanvas,
+  createConfiguredCanvas,
+  extractCanvasOverrides,
+  withCanvasRenderSlot,
 } from './drawUtils.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -584,16 +587,16 @@ async function drawGrandBossPanel(ctx, boss, x, y, w, h) {
 
 export async function renderTeamBattleCard(battleResult, options = {}) {
   const format = options.format === 'png' ? 'png' : 'webp';
-  const rawScale = Number(options.scale);
-  const scale = Number.isFinite(rawScale) && rawScale >= 0.45 && rawScale <= 1.2 ? rawScale : 0.9;
-  const webpQuality = options.webpQuality ?? 76;
   const frame = options.frame || null;
   const isFinal = frame ? frame.isFinal !== false : true;
-  const canvasW = Math.round(WIDTH * scale);
-  const canvasH = Math.round(HEIGHT * scale);
-  const canvas = createCanvas(canvasW, canvasH);
-  const ctx = canvas.getContext('2d');
-  ctx.scale(scale, scale);
+  const targetKey = options.renderTarget || 'team_battle';
+
+  return withCanvasRenderSlot(async () => {
+    const canvasOverrides = extractCanvasOverrides(options, {
+      honorScale: !options.renderTarget,
+      honorExplicitScale: true,
+    });
+    const { canvas, ctx, dims } = createConfiguredCanvas(WIDTH, HEIGHT, targetKey, canvasOverrides);
 
   // Clone đội hình với HP & Linh Mạch tại đúng hiệp (nếu render theo frame trên Web Logs)
   const teamAListRaw = (battleResult.teamA || []).slice(0, 3).map((u, idx) => ({
@@ -758,5 +761,6 @@ export async function renderTeamBattleCard(battleResult, options = {}) {
     ctx.fillText(modeTxt, midX, boxY + 164);
   }
 
-  return format === 'png' ? canvas.toBuffer('image/png') : canvas.toBuffer('image/webp', webpQuality);
+    return encodeCanvas(canvas, format, options.webpQuality ?? dims.webpQuality);
+  });
 }

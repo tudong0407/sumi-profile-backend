@@ -5,7 +5,6 @@
  * mũi tên xung khắc Ngũ Hành, 3 chỉ số ngang ATK|DEF|SPD lục giác, thanh HP hồng & icon Pet WINNER.
  */
 
-import { createCanvas } from '@napi-rs/canvas';
 import {
   loadImageSafe,
   loadBadgeImage,
@@ -21,6 +20,9 @@ import {
   resolveAssetPath,
   resolvePetSplashAsset,
   encodeCanvas,
+  createConfiguredCanvas,
+  extractCanvasOverrides,
+  withCanvasRenderSlot,
   FONT_FAMILY,
 } from './drawUtils.js';
 import {
@@ -381,20 +383,17 @@ function drawCounterArrow(ctx, cx, cy, dir, color) {
  * @returns {Promise<Buffer>} PNG hoặc WebP Buffer
  */
 export async function renderBattleCard(battleResult, options = {}) {
-  const rawScale = Number(options.scale);
-  const scale = Number.isFinite(rawScale) && rawScale >= 0.5 && rawScale <= 2.5 ? rawScale : 1.8;
-  const canvasW = Math.round(LOGICAL_W * scale);
-  const canvasH = Math.round(LOGICAL_H * scale);
   const format = options.format || 'png';
-  const webpQuality = options.webpQuality ?? 75;
   const frame = options.frame || null;
   const isFinal = frame ? frame.isFinal !== false : true;
+  const targetKey = options.renderTarget || (isFinal ? 'battle_final' : 'battle_mid');
 
-  const canvas = createCanvas(canvasW, canvasH);
-  const ctx = canvas.getContext('2d');
-  ctx.scale(scale, scale);
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
+  return withCanvasRenderSlot(async () => {
+    const canvasOverrides = extractCanvasOverrides(options, {
+      honorScale: !options.renderTarget,
+      honorExplicitScale: true,
+    });
+    const { canvas, ctx, dims } = createConfiguredCanvas(LOGICAL_W, LOGICAL_H, targetKey, canvasOverrides);
 
   const atkRaw = battleResult?.combatants?.attacker || {
     id: battleResult?.winner?.id || '1',
@@ -1167,7 +1166,8 @@ export async function renderBattleCard(battleResult, options = {}) {
   }
   ctx.restore();
 
-  return encodeCanvas(canvas, format, webpQuality);
+    return encodeCanvas(canvas, format, options.webpQuality ?? dims.webpQuality);
+  });
 }
 
 export default renderBattleCard;

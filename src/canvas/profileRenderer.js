@@ -1,4 +1,3 @@
-import { createCanvas } from '@napi-rs/canvas';
 import {
   loadImageSafe,
   drawRoundRect,
@@ -16,6 +15,9 @@ import {
   drawAutoFitIconText,
   sharpenCanvas,
   encodeCanvas,
+  createConfiguredCanvas,
+  extractCanvasOverrides,
+  withCanvasRenderSlot,
   FONT_FAMILY,
 } from './drawUtils.js';
 import {
@@ -26,8 +28,6 @@ import {
   DIVINE_REALM_BY_ID,
 } from '../data/catalog.js';
 import { computeEffectiveDomainEnergy } from '../services/battleEngine/domainEngine.js';
-
-const RENDER_SCALE = 2;
 
 function drawProfileGradeBadge(ctx, gradeBadges, rawGrade, x, y, size = 18) {
   const grade = normalizeEnchantGrade(rawGrade || 'D');
@@ -136,12 +136,9 @@ function getProfileSlotColors(rarity) {
 export async function renderProfileCard(data, options = {}) {
   const width = 1000;
   const height = 500;
-  const scale = Math.max(1, Number(options.dpiScale) || RENDER_SCALE);
-  const canvas = createCanvas(Math.round(width * scale), Math.round(height * scale));
-  const ctx = canvas.getContext('2d');
-  ctx.scale(scale, scale);
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
+  return withCanvasRenderSlot(async () => {
+    const canvasOverrides = extractCanvasOverrides(options, { honorScale: true, honorDpiScale: true });
+    const { canvas, ctx, dims } = createConfiguredCanvas(width, height, 'profile', canvasOverrides);
 
   // Chuẩn hóa dữ liệu hồ sơ
   const profile = {
@@ -1351,9 +1348,12 @@ export async function renderProfileCard(data, options = {}) {
   });
   ctx.restore();
 
-  // Xuất ra PNG hoặc WebP Buffer (tăng độ sắc nét + chất lượng WebP 96)
-  sharpenCanvas(canvas, 0.22);
-  return encodeCanvas(canvas, options.format || 'png', options.webpQuality ?? 96);
+    // Xuất ra PNG hoặc WebP Buffer (chỉ sharpen khi dims.shouldSharpen = true)
+    if (dims.shouldSharpen) {
+      sharpenCanvas(canvas, 0.22);
+    }
+    return encodeCanvas(canvas, options.format || 'png', options.webpQuality ?? dims.webpQuality);
+  });
 }
 
 export default renderProfileCard;

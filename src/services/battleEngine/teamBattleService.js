@@ -1043,8 +1043,7 @@ export async function renderSingleTeamBattleTurnOnDemand(battleId, rawTurn) {
   };
   const buf = await withCanvasRenderSlot(`vein:${cleanId}:${cacheKey}`, () => renderTeamBattleCard(r, {
     format: 'webp',
-    scale: 0.78,
-    webpQuality: 74,
+    renderTarget: 'team_battle_turn',
     frame: frameObj,
   }));
   if (buf) setCachedTurnBuffer(cleanId, cacheKey, buf);

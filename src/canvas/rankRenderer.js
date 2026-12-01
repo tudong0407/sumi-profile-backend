@@ -1,4 +1,3 @@
-import { createCanvas } from '@napi-rs/canvas';
 import {
   loadImageSafe,
   drawRoundRect,
@@ -11,10 +10,11 @@ import {
   drawIconText,
   drawAutoFitSingleLineText,
   encodeCanvas,
+  createConfiguredCanvas,
+  extractCanvasOverrides,
+  withCanvasRenderSlot,
   FONT_FAMILY,
 } from './drawUtils.js';
-
-const RENDER_SCALE = 2;
 
 /**
  * Render thẻ Rank Mini Tiên Giới SuMi Family Full HD+ (2000 x 410 px, 2x High-DPI)
@@ -26,11 +26,9 @@ const RENDER_SCALE = 2;
 export async function renderRankCard(data, options = {}) {
   const width = 1000;
   const height = 205;
-  const canvas = createCanvas(width * RENDER_SCALE, height * RENDER_SCALE);
-  const ctx = canvas.getContext('2d');
-  ctx.scale(RENDER_SCALE, RENDER_SCALE);
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
+  return withCanvasRenderSlot(async () => {
+    const canvasOverrides = extractCanvasOverrides(options, { honorScale: true, honorDpiScale: true });
+    const { canvas, ctx, dims } = createConfiguredCanvas(width, height, 'rank', canvasOverrides);
 
   // Chuẩn hóa dữ liệu hồ sơ
   const profile = {
@@ -441,8 +439,9 @@ export async function renderRankCard(data, options = {}) {
   ctx.fillText(expText, expBarX + expBarW / 2, expBarY + expBarH / 2);
   ctx.restore();
 
-  // Xuất ra PNG hoặc WebP Buffer
-  return encodeCanvas(canvas, options.format || 'png', options.webpQuality ?? 86);
+    // Xuất ra PNG hoặc WebP Buffer
+    return encodeCanvas(canvas, options.format || 'png', options.webpQuality ?? dims.webpQuality);
+  });
 }
 
 export default renderRankCard;

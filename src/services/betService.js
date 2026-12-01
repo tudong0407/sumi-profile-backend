@@ -632,8 +632,7 @@ export async function getBetCardBuffer(epoch, isPreview, format = 'webp') {
     : null;
   const buf = await renderBattleCard(source.battleResult, {
     format: fmt,
-    scale: 1.0,
-    webpQuality: 75,
+    renderTarget: 'bet_card',
     frame: frameOpt,
   });
   if (_betCardBufferCache.size >= 16) {
@@ -642,6 +641,10 @@ export async function getBetCardBuffer(epoch, isPreview, format = 'webp') {
   }
   _betCardBufferCache.set(cacheKey, buf);
   return buf;
+}
+
+export function clearBetCardCache() {
+  _betCardBufferCache.clear();
 }
 
 function getTodayKey() {

@@ -1,8 +1,10 @@
 import { createCanvas, loadImage, GlobalFonts } from '@napi-rs/canvas';
+import { AsyncLocalStorage } from 'async_hooks';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { AVATAR_FRAME_BY_ID } from '../data/catalog.js';
+import { getRuntimeConfig } from '../services/runtimeConfigService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -441,6 +443,233 @@ export function encodeCanvas(canvas, format = 'png', webpQuality = 85) {
     return canvas.toBuffer('image/webp', webpQuality);
   }
   return canvas.toBuffer('image/png');
+}
+
+export const CANVAS_SAFETY_CAPS = Object.freeze({
+  MIN_DIM: 200,
+  MAX_W: 2560,
+  MAX_H: 1600,
+  MAX_PIXELS: 3_200_000,
+  SHARPEN_MAX_PIXELS: 2_500_000,
+  SHARPEN_MIN_SCALE: 0.85,
+  MAX_CONCURRENT: 2,
+});
+
+const renderSlotStorage = new AsyncLocalStorage();
+const inFlightCanvasRenders = new Map();
+const canvasWaitQueue = [];
+let activeCanvasRenders = 0;
+
+/**
+ * Global concurrency limiter (MAX_CONCURRENT = 2) with optional dedupKey and
+ * re-entrancy guard via AsyncLocalStorage to avoid nested-slot deadlocks.
+ */
+export function withCanvasRenderSlot(dedupKeyOrFn, maybeFn) {
+  const isDirectFn = typeof dedupKeyOrFn === 'function';
+  const key = isDirectFn ? '' : (dedupKeyOrFn ? String(dedupKeyOrFn) : '');
+  const fn = isDirectFn ? dedupKeyOrFn : maybeFn;
+  if (typeof fn !== 'function') {
+    throw new TypeError('withCanvasRenderSlot requires a render function');
+  }
+  if (key && inFlightCanvasRenders.has(key)) {
+    return inFlightCanvasRenders.get(key);
+  }
+  if (renderSlotStorage.getStore()) {
+    return Promise.resolve().then(fn);
+  }
+
+  const exec = (async () => {
+    if (activeCanvasRenders >= CANVAS_SAFETY_CAPS.MAX_CONCURRENT) {
+      await new Promise((resolve) => canvasWaitQueue.push(resolve));
+    }
+    activeCanvasRenders += 1;
+    try {
+      return await renderSlotStorage.run(true, fn);
+    } finally {
+      activeCanvasRenders = Math.max(0, activeCanvasRenders - 1);
+      const next = canvasWaitQueue.shift();
+      if (next) next();
+      if (key && inFlightCanvasRenders.get(key) === exec) {
+        inFlightCanvasRenders.delete(key);
+      }
+    }
+  })();
+
+  if (key) {
+    inFlightCanvasRenders.set(key, exec);
+  }
+  return exec;
+}
+
+function resolveTargetConfigObject(cfgOrTargetKey) {
+  if (typeof cfgOrTargetKey === 'string') {
+    const targets = getRuntimeConfig('canvas_render')?.targets || {};
+    return targets[cfgOrTargetKey] || {};
+  }
+  return cfgOrTargetKey && typeof cfgOrTargetKey === 'object' ? cfgOrTargetKey : {};
+}
+
+/**
+ * Resolve final clamped canvas dimensions, effective scale, fitMode, sharpen gate & webpQuality.
+ */
+export function resolveCanvasDimensions(baseW, baseH, cfgOrTargetKey = {}) {
+  const cfg = resolveTargetConfigObject(cfgOrTargetKey);
+  const safeBaseW = Math.max(1, Number(baseW) || 1000);
+  const safeBaseH = Math.max(1, Number(baseH) || 500);
+  const mode = cfg.mode === 'custom' ? 'custom' : 'scale';
+  const lockAspect = cfg.lockAspect !== false;
+
+  let outW;
+  let outH;
+  if (mode === 'custom') {
+    const rawW = Number(cfg.width);
+    const rawH = Number(cfg.height);
+    const hasW = Number.isFinite(rawW) && rawW > 0;
+    const hasH = Number.isFinite(rawH) && rawH > 0;
+
+    if (lockAspect) {
+      if (hasW) {
+        outW = Math.round(rawW);
+        outH = Math.round((outW * safeBaseH) / safeBaseW);
+      } else if (hasH) {
+        outH = Math.round(rawH);
+        outW = Math.round((outH * safeBaseW) / safeBaseH);
+      } else {
+        outW = Math.round(safeBaseW);
+        outH = Math.round(safeBaseH);
+      }
+    } else {
+      outW = Math.round(hasW ? rawW : safeBaseW);
+      outH = Math.round(hasH ? rawH : safeBaseH);
+    }
+  } else {
+    const rawScale = Number(cfg.scale);
+    const s = Math.max(0.4, Math.min(2.5, Number.isFinite(rawScale) && rawScale > 0 ? rawScale : 1.0));
+    outW = Math.round(safeBaseW * s);
+    outH = Math.round(safeBaseH * s);
+  }
+
+  let clamped = false;
+  if (outW < CANVAS_SAFETY_CAPS.MIN_DIM) {
+    outW = CANVAS_SAFETY_CAPS.MIN_DIM;
+    clamped = true;
+  }
+  if (outH < CANVAS_SAFETY_CAPS.MIN_DIM) {
+    outH = CANVAS_SAFETY_CAPS.MIN_DIM;
+    clamped = true;
+  }
+
+  if (
+    outW > CANVAS_SAFETY_CAPS.MAX_W
+    || outH > CANVAS_SAFETY_CAPS.MAX_H
+    || outW * outH > CANVAS_SAFETY_CAPS.MAX_PIXELS
+  ) {
+    clamped = true;
+    const factor = Math.min(
+      CANVAS_SAFETY_CAPS.MAX_W / outW,
+      CANVAS_SAFETY_CAPS.MAX_H / outH,
+      Math.sqrt(CANVAS_SAFETY_CAPS.MAX_PIXELS / (outW * outH)),
+    );
+    outW = Math.max(CANVAS_SAFETY_CAPS.MIN_DIM, Math.floor(outW * factor));
+    outH = Math.max(CANVAS_SAFETY_CAPS.MIN_DIM, Math.floor(outH * factor));
+  }
+
+  const effScaleX = outW / safeBaseW;
+  const effScaleY = outH / safeBaseH;
+  const fitMode = cfg.fitMode === 'stretch' ? 'stretch' : 'contain';
+  const rawQuality = Number(cfg.webpQuality);
+  const webpQuality = Math.min(98, Math.max(50, Math.round(Number.isFinite(rawQuality) && rawQuality > 0 ? rawQuality : 80)));
+  const shouldSharpen = (outW * outH <= CANVAS_SAFETY_CAPS.SHARPEN_MAX_PIXELS)
+    && (Math.min(effScaleX, effScaleY) > CANVAS_SAFETY_CAPS.SHARPEN_MIN_SCALE);
+
+  return {
+    outW,
+    outH,
+    effScaleX,
+    effScaleY,
+    fitMode,
+    shouldSharpen,
+    clamped,
+    megapixels: Number(((outW * outH) / 1_000_000).toFixed(2)),
+    webpQuality,
+  };
+}
+
+/**
+ * Extract explicit canvas override fields from renderer options without letting
+ * missing/undefined options clobber runtime canvas_render config.
+ */
+export function extractCanvasOverrides(options = {}, { honorScale = true, honorDpiScale = false, honorExplicitScale = true } = {}) {
+  const out = {};
+  if (!options || typeof options !== 'object') return out;
+
+  let forcedScale;
+  if (honorExplicitScale && options.explicitScale !== undefined && options.explicitScale !== null) {
+    forcedScale = options.explicitScale;
+  } else if (honorDpiScale && options.dpiScale !== undefined && options.dpiScale !== null) {
+    forcedScale = options.dpiScale;
+  } else if (honorScale && options.scale !== undefined && options.scale !== null) {
+    forcedScale = options.scale;
+  }
+
+  if (forcedScale !== undefined && forcedScale !== null && Number.isFinite(Number(forcedScale)) && Number(forcedScale) > 0) {
+    out.scale = Number(forcedScale);
+  }
+  if (options.mode === 'custom' || options.mode === 'scale') {
+    out.mode = options.mode;
+  }
+  if (options.width !== undefined && options.width !== null) out.width = options.width;
+  if (options.height !== undefined && options.height !== null) out.height = options.height;
+  if (options.lockAspect !== undefined) out.lockAspect = options.lockAspect;
+  if (options.fitMode !== undefined) out.fitMode = options.fitMode;
+  if (options.webpQuality !== undefined && options.webpQuality !== null && Number.isFinite(Number(options.webpQuality))) {
+    out.webpQuality = Number(options.webpQuality);
+  }
+  return out;
+}
+
+/**
+ * Create a @napi-rs/canvas instance configured from runtime canvas_render target + overrides.
+ */
+export function createConfiguredCanvas(baseW, baseH, targetKeyOrCfg, overrides = {}) {
+  const baseCfg = resolveTargetConfigObject(targetKeyOrCfg);
+  const merged = { ...baseCfg };
+
+  if (overrides && typeof overrides === 'object') {
+    const scaleOverride = overrides.explicitScale ?? overrides.dpiScale ?? overrides.scale;
+    if (scaleOverride !== undefined && scaleOverride !== null && Number.isFinite(Number(scaleOverride)) && Number(scaleOverride) > 0) {
+      merged.mode = 'scale';
+      merged.scale = Number(scaleOverride);
+    } else if (overrides.mode === 'custom' || overrides.mode === 'scale') {
+      merged.mode = overrides.mode;
+    }
+
+    if (overrides.width !== undefined && overrides.width !== null) merged.width = overrides.width;
+    if (overrides.height !== undefined && overrides.height !== null) merged.height = overrides.height;
+    if (overrides.lockAspect !== undefined) merged.lockAspect = overrides.lockAspect;
+    if (overrides.fitMode !== undefined) merged.fitMode = overrides.fitMode;
+    if (overrides.webpQuality !== undefined && overrides.webpQuality !== null && Number.isFinite(Number(overrides.webpQuality))) {
+      merged.webpQuality = Number(overrides.webpQuality);
+    }
+  }
+
+  const dims = resolveCanvasDimensions(baseW, baseH, merged);
+  const canvas = createCanvas(dims.outW, dims.outH);
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+
+  if (merged.lockAspect === false && dims.fitMode === 'contain') {
+    ctx.fillStyle = '#0a0716';
+    ctx.fillRect(0, 0, dims.outW, dims.outH);
+    const s = Math.min(dims.outW / baseW, dims.outH / baseH);
+    ctx.translate((dims.outW - baseW * s) / 2, (dims.outH - baseH * s) / 2);
+    ctx.scale(s, s);
+  } else {
+    ctx.scale(dims.outW / baseW, dims.outH / baseH);
+  }
+
+  return { canvas, ctx, dims };
 }
 
 /**
@@ -1403,60 +1632,62 @@ export function drawCenteredAutoFitIconText(ctx, iconImg, text, centerX, centerY
 }
 
 /**
- * Render thẻ xem trước Viền Avatar 320x320 PNG cho /shop Quầy Viền Avatar
+ * Render thẻ xem trước Viền Avatar 320x320 PNG/WebP cho /shop Quầy Viền Avatar
  */
-export async function renderFramePreviewBuffer(frameId) {
+export async function renderFramePreviewBuffer(frameId, options = {}) {
   const fid = String(frameId || 'default').trim();
   const meta = AVATAR_FRAME_BY_ID[fid] || AVATAR_FRAME_BY_ID.default;
   const overlayImg = await preloadAvatarFrameOverlay(fid);
 
   const w = 320;
   const h = 320;
-  const canvas = createCanvas(w, h);
-  const ctx = canvas.getContext('2d');
+  return withCanvasRenderSlot(async () => {
+    const canvasOverrides = extractCanvasOverrides(options, { honorScale: true });
+    const { canvas, ctx, dims } = createConfiguredCanvas(w, h, 'frame_preview', canvasOverrides);
 
-  // Nền tiên giới tối sang trọng
-  const bg = ctx.createLinearGradient(0, 0, w, h);
-  bg.addColorStop(0, '#0f0a1e');
-  bg.addColorStop(0.55, '#1e1136');
-  bg.addColorStop(1, '#2b1038');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, w, h);
+    // Nền tiên giới tối sang trọng
+    const bg = ctx.createLinearGradient(0, 0, w, h);
+    bg.addColorStop(0, '#0f0a1e');
+    bg.addColorStop(0.55, '#1e1136');
+    bg.addColorStop(1, '#2b1038');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
 
-  // Vòng trang trí mờ
-  ctx.strokeStyle = 'rgba(246, 213, 122, 0.22)';
-  ctx.lineWidth = 1.5;
-  ctx.strokeRect(10, 10, w - 20, h - 20);
+    // Vòng trang trí mờ
+    ctx.strokeStyle = 'rgba(246, 213, 122, 0.22)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(10, 10, w - 20, h - 20);
 
-  // Avatar mẫu + Viền Avatar đang xem trước
-  drawAntiAliasedAvatarWithBorder(ctx, null, w / 2, 130, 66, {
-    isOwner: false,
-    level: 60,
-    username: 'SuMi',
-    avatarFrame: fid,
-    frameOverlayImg: overlayImg,
-    supersampleFactor: 2,
-    showAura: true,
+    // Avatar mẫu + Viền Avatar đang xem trước
+    drawAntiAliasedAvatarWithBorder(ctx, null, w / 2, 130, 66, {
+      isOwner: false,
+      level: 60,
+      username: 'SuMi',
+      avatarFrame: fid,
+      frameOverlayImg: overlayImg,
+      supersampleFactor: 2,
+      showAura: true,
+    });
+
+    // Tên viền & giá
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#fde68a';
+    ctx.font = `bold 16px ${FONT_FAMILY}`;
+    ctx.fillText(sanitizeText(meta?.name || fid), w / 2, 248, 280);
+
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = `12px ${FONT_FAMILY}`;
+    const priceTxt = meta?.is_bond_exclusive
+      ? 'Chân Thần Bậc 10/10 • +50% LT & EXP'
+      : (meta?.price > 0 ? `${meta.price.toLocaleString('vi-VN')} Linh Thạch` : 'Mặc Định');
+    ctx.fillText(priceTxt, w / 2, 274, 280);
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = `11px ${FONT_FAMILY}`;
+    ctx.fillText(`/equip ma_id:${fid}`, w / 2, 296, 280);
+
+    return encodeCanvas(canvas, options.format || 'png', options.webpQuality ?? dims.webpQuality);
   });
-
-  // Tên viền & giá
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#fde68a';
-  ctx.font = `bold 16px ${FONT_FAMILY}`;
-  ctx.fillText(sanitizeText(meta?.name || fid), w / 2, 248, 280);
-
-  ctx.fillStyle = '#cbd5e1';
-  ctx.font = `12px ${FONT_FAMILY}`;
-  const priceTxt = meta?.is_bond_exclusive
-    ? 'Chân Thần Bậc 10/10 • +50% LT & EXP'
-    : (meta?.price > 0 ? `${meta.price.toLocaleString('vi-VN')} Linh Thạch` : 'Mặc Định');
-  ctx.fillText(priceTxt, w / 2, 274, 280);
-
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = `11px ${FONT_FAMILY}`;
-  ctx.fillText(`/equip ma_id:${fid}`, w / 2, 296, 280);
-
-  return canvas.toBuffer('image/png');
 }
 
 const ELEMENT_BORDER_PALETTES = {

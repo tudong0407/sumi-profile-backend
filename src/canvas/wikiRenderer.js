@@ -6,7 +6,6 @@
  * 3. Thẻ Chi Tiết Linh Thú Tiên Giới
  */
 
-import { createCanvas } from '@napi-rs/canvas';
 import {
   loadImageSafe,
   drawRoundRect,
@@ -23,11 +22,13 @@ import {
   resolvePetSplashAsset,
   sharpenCanvas,
   encodeCanvas,
+  createConfiguredCanvas,
+  extractCanvasOverrides,
+  withCanvasRenderSlot,
   FONT_FAMILY,
 } from './drawUtils.js';
 import { V17_PET_EVOLUTIONS, FUYUMI_SUPREME_EVOLUTION } from '../data/catalog.js';
 
-const RENDER_SCALE = 2.0; // 2000x1000 Full HD+ 2x High-DPI cho Discord Embed
 const LOGICAL_W = 1000;
 const LOGICAL_H = 500;
 
@@ -185,11 +186,9 @@ function drawCurvedArrow(ctx, x1, y1, x2, y2, cx, cy, color = '#fbbf24') {
  * 1. Render Sơ Đồ Vòng Xoay Tương Khắc Ngũ Hành & Tứ Đại Dị Tố Đặc Thù (2000 x 1000 px)
  */
 export async function renderElementalChart(options = {}) {
-  const canvas = createCanvas(LOGICAL_W * RENDER_SCALE, LOGICAL_H * RENDER_SCALE);
-  const ctx = canvas.getContext('2d');
-  ctx.scale(RENDER_SCALE, RENDER_SCALE);
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
+  return withCanvasRenderSlot(async () => {
+    const canvasOverrides = extractCanvasOverrides(options, { honorScale: true });
+    const { canvas, ctx, dims } = createConfiguredCanvas(LOGICAL_W, LOGICAL_H, 'wiki_cards', canvasOverrides);
 
   const [
     kiemImg, huyenImg, tranImg, minhImg, thanhImg, honDonImg, senseImg, realmImg,
@@ -624,19 +623,20 @@ export async function renderElementalChart(options = {}) {
   });
   ctx.restore();
 
-  sharpenCanvas(canvas, 0.2);
-  return encodeCanvas(canvas, options.format || 'png', options.webpQuality ?? 98);
+    if (dims.shouldSharpen) {
+      sharpenCanvas(canvas, 0.2);
+    }
+    return encodeCanvas(canvas, options.format || 'png', options.webpQuality ?? dims.webpQuality);
+  });
 }
 
 /**
  * 2. Render Thẻ Chi Tiết Pháp Bảo Loadout Full HD+ (2000 x 1000 px)
  */
 export async function renderWikiItemCard(itemData, options = {}) {
-  const canvas = createCanvas(LOGICAL_W * RENDER_SCALE, LOGICAL_H * RENDER_SCALE);
-  const ctx = canvas.getContext('2d');
-  ctx.scale(RENDER_SCALE, RENDER_SCALE);
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
+  return withCanvasRenderSlot(async () => {
+    const canvasOverrides = extractCanvasOverrides(options, { honorScale: true });
+    const { canvas, ctx, dims } = createConfiguredCanvas(LOGICAL_W, LOGICAL_H, 'wiki_cards', canvasOverrides);
 
   const rarityStyle = RARITY_STYLES[itemData.rarity_key] || RARITY_STYLES.common;
   const elemMeta = ELEMENT_COLORS[itemData.element] || { color: '#94a3b8', icon: '✨' };
@@ -885,19 +885,20 @@ export async function renderWikiItemCard(itemData, options = {}) {
   }
   ctx.restore();
 
-  sharpenCanvas(canvas, 0.22);
-  return encodeCanvas(canvas, options.format || 'png', options.webpQuality ?? 98);
+    if (dims.shouldSharpen) {
+      sharpenCanvas(canvas, 0.22);
+    }
+    return encodeCanvas(canvas, options.format || 'png', options.webpQuality ?? dims.webpQuality);
+  });
 }
 
 /**
  * 3. Render Thẻ Chi Tiết Linh Thú Full HD+ (2000 x 1000 px)
  */
 export async function renderWikiPetCard(petData, options = {}) {
-  const canvas = createCanvas(LOGICAL_W * RENDER_SCALE, LOGICAL_H * RENDER_SCALE);
-  const ctx = canvas.getContext('2d');
-  ctx.scale(RENDER_SCALE, RENDER_SCALE);
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
+  return withCanvasRenderSlot(async () => {
+    const canvasOverrides = extractCanvasOverrides(options, { honorScale: true });
+    const { canvas, ctx, dims } = createConfiguredCanvas(LOGICAL_W, LOGICAL_H, 'wiki_cards', canvasOverrides);
 
   const petIsEvolved = Boolean(petData.is_evolved || petData.current_owner?.is_evolved);
   const dispRarity = petData.display_rarity_key || (petData.is_exclusive_fuyumi ? 'supreme' : petIsEvolved ? 'evolved_supreme' : petData.is_unique ? 'unique_supreme' : petData.rarity_key);
@@ -1197,6 +1198,9 @@ export async function renderWikiPetCard(petData, options = {}) {
   }
   ctx.restore();
 
-  sharpenCanvas(canvas, 0.25);
-  return encodeCanvas(canvas, options.format || 'png', options.webpQuality ?? 98);
+    if (dims.shouldSharpen) {
+      sharpenCanvas(canvas, 0.25);
+    }
+    return encodeCanvas(canvas, options.format || 'png', options.webpQuality ?? dims.webpQuality);
+  });
 }

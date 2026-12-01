@@ -30,6 +30,7 @@ import {
 } from './services/battleService.js';
 import { cleanupExpiredBattleLogs, getBattleLogStoreStats } from './services/battleEngine/battleLogStore.js';
 import { getImageCacheStats, renderFramePreviewBuffer } from './canvas/drawUtils.js';
+import { getRuntimeConfigRevision } from './services/runtimeConfigService.js';
 import { grantChatExp, handleVoiceExp, processVoiceHeartbeat, getUserExpBoostSummary } from './services/expService.js';
 import {
   claimDaily,
@@ -910,7 +911,7 @@ app.get(['/api/battle/report.png', '/api/battle/report.webp'], async (req, res) 
     const seed = req.query.seed !== undefined ? Number(req.query.seed) : undefined;
     const isWebp = req.path.toLowerCase().endsWith('.webp') || req.query.format === 'webp';
     const battleResult = await simulateBattle(actId, defId, { maxTurns, ...(Number.isFinite(seed) ? { seed } : {}), preRender: false });
-    const imgBuffer = await renderBattleCard(battleResult, { format: isWebp ? 'webp' : 'png' });
+    const imgBuffer = await renderBattleCard(battleResult, { format: isWebp ? 'webp' : 'png', explicitScale: 1.8 });
     res.setHeader('Content-Type', isWebp ? 'image/webp' : 'image/png');
     res.setHeader('Content-Length', imgBuffer.length);
     res.setHeader('Cache-Control', 'no-cache');
@@ -1088,11 +1089,10 @@ app.get('/api/battle/report/:battleId/:frameSpec', async (req, res) => {
     }
 
     const frameMeta = getBattleFrameMeta(cleanId, frameIndex, cached);
-    const scale = frameMeta ? frameMeta.scale : 1.8;
+    const frameTarget = frameMeta && !frameMeta.isFinal ? 'battle_mid' : 'battle_final';
     const imgBuffer = await renderBattleCardQueued(`battle:${cleanId}:${frameIndex}:${isWebp ? 'webp' : 'png'}`, cached, {
-      scale,
+      renderTarget: frameTarget,
       format: isWebp ? 'webp' : 'png',
-      webpQuality: scale <= 1 ? 72 : 75,
       frame: frameMeta,
     });
     if (isWebp) {
@@ -1138,8 +1138,7 @@ app.get('/api/battle/report/:battleId', async (req, res) => {
     }
 
     const imgBuffer = await renderBattleCardQueued(`battle:${cleanId}:${isFast ? 'fast' : 'default'}:${isWebp ? 'webp' : 'png'}`, cached, {
-      scale: isFast ? 0.6 : 1.25,
-      webpQuality: isFast ? 62 : 75,
+      renderTarget: isFast ? 'dungeon_card' : 'battle_final',
       format: isWebp ? 'webp' : 'png',
     });
     if (isFast && isWebp && imgBuffer) {
@@ -1210,15 +1209,12 @@ app.get('/api/profile/:userId', async (req, res) => {
 
     const isWebp = rawUserId.toLowerCase().endsWith('.webp') || format === 'webp';
     const fmt = isWebp ? 'webp' : 'png';
-    const cardHash = computeDynamicDataHash({ fmt, v: '1.6', ...profileData });
+    const canvasRev = getRuntimeConfigRevision('canvas_render');
+    const cardHash = computeDynamicDataHash({ fmt, canvasRev, v: '1.6', ...profileData });
     const imgBuffer = await getOrRenderDynamicCard(
       `profile:${cleanUserId}:${fmt}`,
       cardHash,
-      () => renderProfileCard(profileData, {
-        format: fmt,
-        dpiScale: isWebp ? 2.5 : 2,
-        webpQuality: 96,
-      }),
+      () => renderProfileCard(profileData, { format: fmt }),
     );
 
     res.setHeader('Content-Type', isWebp ? 'image/webp' : 'image/png');
@@ -1285,8 +1281,10 @@ app.get('/api/rank/:userId', async (req, res) => {
 
     const isWebp = rawUserId.toLowerCase().endsWith('.webp') || format === 'webp';
     const fmt = isWebp ? 'webp' : 'png';
+    const canvasRev = getRuntimeConfigRevision('canvas_render');
     const cardHash = computeDynamicDataHash({
       fmt,
+      canvasRev,
       v: '1.2',
       user_id: profileData.user_id,
       username: profileData.username,
@@ -2675,7 +2673,7 @@ app.get('/api/vein/battle/:battleId', async (req, res) => {
     if (!report) {
       return res.status(404).json({ success: false, error: 'TEAM_BATTLE_NOT_FOUND', message: 'Chiến báo tổ đội đã hết hạn lưu trữ (tối đa 2 ngày).' });
     }
-    const buf = await renderTeamBattleCard(report, { format: isPng ? 'png' : 'webp', scale: 0.9, webpQuality: 76 });
+    const buf = await renderTeamBattleCard(report, { format: isPng ? 'png' : 'webp', renderTarget: 'team_battle' });
     res.setHeader('Content-Type', isPng ? 'image/png' : 'image/webp');
     res.setHeader('Cache-Control', 'public, max-age=1800');
     return res.send(buf);

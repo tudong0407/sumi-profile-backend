@@ -40,6 +40,7 @@ function getVietnamDateKey(date = new Date()) {
 }
 import { ensureUserInitialized } from '../profileService.js';
 import { renderBattleCard } from '../../canvas/battleRenderer.js';
+import { withCanvasRenderSlot } from '../../canvas/drawUtils.js';
 import {
   triggerBattleStart,
   triggerTurnStart,
@@ -77,43 +78,12 @@ export const BATTLE_COOLDOWN_MS = 15000;
 
 const BATTLE_CACHE_MAX = 30;
 const BATTLE_CACHE_TTL_MS = BATTLE_LOG_TTL_MS;
-const MAX_CANVAS_CONCURRENT = 2;
 const battleReportCache = new Map();
 const latestBattleByChannel = new Map();
 const latestBattleByUser = new Map();
 const battleCooldowns = new Map();
-const inFlightCanvasRenders = new Map();
-const canvasWaitQueue = [];
-let activeCanvasRenders = 0;
 
-export function withCanvasRenderSlot(dedupKey, fn) {
-  const key = dedupKey ? String(dedupKey) : '';
-  if (key && inFlightCanvasRenders.has(key)) {
-    return inFlightCanvasRenders.get(key);
-  }
-
-  const exec = (async () => {
-    if (activeCanvasRenders >= MAX_CANVAS_CONCURRENT) {
-      await new Promise((resolve) => canvasWaitQueue.push(resolve));
-    }
-    activeCanvasRenders += 1;
-    try {
-      return await fn();
-    } finally {
-      activeCanvasRenders = Math.max(0, activeCanvasRenders - 1);
-      const next = canvasWaitQueue.shift();
-      if (next) next();
-      if (key && inFlightCanvasRenders.get(key) === exec) {
-        inFlightCanvasRenders.delete(key);
-      }
-    }
-  })();
-
-  if (key) {
-    inFlightCanvasRenders.set(key, exec);
-  }
-  return exec;
-}
+export { withCanvasRenderSlot };
 
 export function renderBattleCardQueued(dedupKey, battleResult, options = {}) {
   return withCanvasRenderSlot(dedupKey, () => renderBattleCard(battleResult, options));
@@ -295,9 +265,8 @@ export async function renderSingleBattleTurnOnDemand(battleId, rawTurn) {
   const snap = snaps.find((s) => Number(s.turn) === targetTurn) || snaps[snaps.length - 1];
   const frameObj = buildFrameFromTurnSnapshot(r, snap);
   const buf = await renderBattleCardQueued(`battle:${cleanId}:${cacheKey}:webp`, r, {
-    scale: 0.9,
+    renderTarget: 'battle_mid',
     format: 'webp',
-    webpQuality: 74,
     frame: frameObj,
   });
   if (buf) setCachedTurnBuffer(cleanId, cacheKey, buf);
@@ -2051,9 +2020,8 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
       framesToPreRender.map(async (f) => {
         try {
           const buf = await renderBattleCardQueued(`battle:${battleId}:${f.index}:webp`, finalResult, {
-            scale: f.scale,
+            renderTarget: f.isFinal ? 'battle_final' : 'battle_mid',
             format: 'webp',
-            webpQuality: f.scale <= 1 ? 72 : 75,
             frame: f,
           });
           if (buf) {
