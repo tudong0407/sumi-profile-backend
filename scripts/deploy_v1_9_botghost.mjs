@@ -1025,15 +1025,26 @@ function patchRollTreeV19(elements) {
   }
 
   const btn = gb.advBtn('roll_dark_hand_btn', alertMsg, btnCfg('Đẩy Lùi Tay Hắc Ám (7s)!', '4', 'dark_hand_curse', '1', '1', 'hide', 'user'), { x: baseX, y: baseY + 260 });
+  const dhAckMsg = embedMsg(gb, 'roll_dark_hand_ack_msg', {
+    title: '🛡️ Đang Đẩy Lùi Tay Hắc Ám...',
+    description: 'Đang xác nhận và mở chiến lợi phẩm lượt quay...',
+    color: '#f59e0b',
+    editId: 'rl_ack',
+  }, { x: baseX, y: baseY + 340 });
+  const dhAckNode = gb.nodes.find((n) => n.id === dhAckMsg);
+  if (dhAckNode?.data?.data) {
+    dhAckNode.data.data.editId = 'rl_ack';
+    dhAckNode.data.data.action_id = 'rl_ack';
+  }
   const api = apiAction(gb, 'roll_dark_hand_api', 'dh_res', 'POST', `${BACKEND_BASE}/api/roll/dark-hand/claim`, JSON.stringify({
     userId: '{user_id}', escrowId: '{roll_res.response.dark_hand_escrow_id}',
-  }), { x: baseX, y: baseY + 400 });
+  }), { x: baseX, y: baseY + 460 });
   const msg = embedMsg(gb, 'roll_dark_hand_msg', {
     title: '{dh_res.response.title}',
     description: '{dh_res.response.description}',
     color: '#10b981',
     editId: 'rl_ack',
-  }, { x: baseX, y: baseY + 540 });
+  }, { x: baseX, y: baseY + 600 });
   const msgNode = gb.nodes.find((n) => n.id === msg);
   if (msgNode?.data?.data) {
     msgNode.data.data.editId = 'rl_ack';
@@ -1047,7 +1058,7 @@ function patchRollTreeV19(elements) {
     gb.link(rollMsg.id, dhCond);
   }
   gb.chain([dhYes, alertMsg]);
-  gb.chain([btn, api, msg]);
+  gb.chain([btn, dhAckMsg, api, msg]);
 
   return [...cloned, ...gb.elements()];
 }

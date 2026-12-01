@@ -340,9 +340,14 @@ export async function claimDarkHandRoll(userId, escrowId) {
       description: 'Tay Hắc Ám đã nuốt chửng chiến lợi phẩm lượt roll này hoặc phiên đã hết hạn.',
     };
   }
+  if (entry.timerId) {
+    clearTimeout(entry.timerId);
+    entry.timerId = null;
+  }
   if (Date.now() > entry.expiresAtMs) {
     darkHandEscrow.delete(key);
-    if (entry.mode === 'intercept') {
+    if (entry.mode === 'intercept' && !entry.forfeited) {
+      entry.forfeited = true;
       void chargeDarkHandForfeit(entry).catch(() => {});
     }
     return {
@@ -360,6 +365,7 @@ export async function claimDarkHandRoll(userId, escrowId) {
       count: entry.count,
       useTicket: entry.useTicket,
       skipDarkHand: true,
+      priorityLock: true,
     });
     if (!rollRes?.success) {
       return {
@@ -399,18 +405,35 @@ export function getDailyLtGiftLimitByLevel(level) {
 
 const userLocks = new Map();
 
-async function withLock(userId, fn) {
-  const prev = userLocks.get(userId) || Promise.resolve();
-  let release;
-  const current = new Promise((res) => { release = res; });
-  const queued = prev.then(() => current);
-  userLocks.set(userId, queued);
-  await prev;
+async function withLock(userId, fn, opts = {}) {
+  let state = userLocks.get(userId);
+  if (!state) {
+    state = { active: false, queue: [] };
+    userLocks.set(userId, state);
+  }
+  if (state.active) {
+    await new Promise((resolve) => {
+      const waiter = { priority: Boolean(opts.priority), resolve };
+      if (waiter.priority) {
+        const firstNormalIdx = state.queue.findIndex((w) => !w.priority);
+        if (firstNormalIdx === -1) state.queue.push(waiter);
+        else state.queue.splice(firstNormalIdx, 0, waiter);
+      } else {
+        state.queue.push(waiter);
+      }
+    });
+  }
+  state.active = true;
   try {
     return await fn();
   } finally {
-    release();
-    if (userLocks.get(userId) === queued) userLocks.delete(userId);
+    const next = state.queue.shift();
+    if (next) {
+      next.resolve();
+    } else {
+      state.active = false;
+      if (userLocks.get(userId) === state) userLocks.delete(userId);
+    }
   }
 }
 
@@ -763,11 +786,12 @@ export async function rollGacha(userId, options = {}) {
       const expiresAtMs = escrowStartMs + DARK_HAND_WINDOW_MS + DARK_HAND_GRACE_MS;
       const expiresUnix = Math.ceil((escrowStartMs + DARK_HAND_WINDOW_MS) / 1000);
       const darkHandEscrowId = `dh_${cleanId}_${escrowStartMs}_${Math.random().toString(36).slice(2, 6)}`;
-      darkHandEscrow.set(darkHandEscrowId, {
+      const entry = {
         mode: 'intercept',
         userId: cleanId,
         expiresAtMs,
         claimed: false,
+        forfeited: false,
         pool,
         count,
         useTicket,
@@ -778,19 +802,23 @@ export async function rollGacha(userId, options = {}) {
           avatarUrl: options.avatarUrl,
           autosellOverride: options.autosellOverride,
         },
-      });
+        timerId: null,
+      };
       const timer = setTimeout(() => {
-        const entry = darkHandEscrow.get(darkHandEscrowId);
-        if (!entry || entry.claimed) {
+        const cur = darkHandEscrow.get(darkHandEscrowId);
+        if (!cur || cur.claimed || cur.forfeited) {
           darkHandEscrow.delete(darkHandEscrowId);
           return;
         }
+        cur.forfeited = true;
         darkHandEscrow.delete(darkHandEscrowId);
-        void chargeDarkHandForfeit(entry).catch(() => {});
+        void chargeDarkHandForfeit(cur).catch(() => {});
       }, DARK_HAND_WINDOW_MS + DARK_HAND_GRACE_MS + 200);
       timer.unref?.();
+      entry.timerId = timer;
+      darkHandEscrow.set(darkHandEscrowId, entry);
 
-      const alertDesc = `${em('dark_hand_curse')} **Tay Hắc Ám (${Math.round(triggerProb * 100)}%) đã chặn lượt quay \`${count}×\` vì spam liên tiếp!**\n• Bấm nút đỏ trước **<t:${expiresUnix}:R>** (7 giây) để đẩy lùi Tay Hắc Ám và nhận toàn bộ chiến lợi phẩm!\n• *Quá 7 giây, Tay Hắc Ám sẽ nuốt chửng chi phí lượt quay này.*`;
+      const alertDesc = `${em('dark_hand_curse')} **Tay Hắc Ám (${Math.round(triggerProb * 100)}%) đã chặn lượt quay \`${count}×\` vì spam liên tiếp!**\n• Bấm nút đỏ ngay trong **7 giây** *(cố định 7s ngay từ lúc hiện)* để đẩy lùi Tay Hắc Ám và nhận toàn bộ chiến lợi phẩm!\n• *Quá 7 giây, Tay Hắc Ám sẽ nuốt chửng chi phí lượt quay này.*`;
 
       return {
         success: true,
@@ -1756,7 +1784,7 @@ export async function rollGacha(userId, options = {}) {
       message: fullMessage,
       footer: '',
     };
-  });
+  }, { priority: Boolean(options.priorityLock) });
 }
 
 function normalizeGiftType(rawType) {

@@ -393,9 +393,13 @@ test('Ver 1.9.4 /bet Modals, 1.0x card render & spoiler-free Pre-Battle Web HAX 
   assert.ok(serverSrc.includes('buildBetPreviewResult'), 'server.js must use buildBetPreviewResult during betting phase');
 });
 
-test('Ver 1.9.5 Instant pre-lock Tay Hắc Ám anti-spam interception & claim validation', async () => {
-  const { rollGacha, claimDarkHandRoll, __resetRollSpamTracker } = await import('../../src/services/economyService.js');
+test('Ver 1.9.5 Instant pre-lock Tay Hắc Ám fixed 7s interception, button ACK & claim validation', async () => {
+  const fs = await import('node:fs');
+  const { rollGacha, claimDarkHandRoll, DARK_HAND_WINDOW_MS, DARK_HAND_GRACE_MS, __resetRollSpamTracker } = await import('../../src/services/economyService.js');
   __resetRollSpamTracker();
+
+  assert.equal(DARK_HAND_WINDOW_MS, 7000);
+  assert.equal(DARK_HAND_GRACE_MS, 500);
 
   // First roll primes the spam tracker (fails fast on null supabase after setting rollSpamTracker)
   await rollGacha('888000111222333444', { pool: 'equipment', count: 1, rng: () => 0 });
@@ -406,13 +410,18 @@ test('Ver 1.9.5 Instant pre-lock Tay Hắc Ám anti-spam interception & claim va
   assert.equal(spamRes.has_dark_hand, 'true');
   assert.ok(spamRes.dark_hand_escrow_id.startsWith('dh_888000111222333444_'));
   assert.ok(spamRes.dark_hand_expires_unix > 0);
-  assert.ok(spamRes.dark_hand_alert_desc.includes('<t:') && spamRes.dark_hand_alert_desc.includes(':R>'));
+  assert.equal(spamRes.dark_hand_alert_desc.includes('<t:'), false, 'must NOT emit client-clock <t:UNIX:R> that drifts to 20s');
+  assert.ok(spamRes.dark_hand_alert_desc.includes('7 giây'));
 
   // Wrong user or unknown escrow must be rejected
   const wrongUser = await claimDarkHandRoll('999000111222333444', spamRes.dark_hand_escrow_id);
   assert.equal(wrongUser.success, false);
   const missingEscrow = await claimDarkHandRoll('888000111222333444', 'dh_nonexistent');
   assert.equal(missingEscrow.success, false);
+
+  // BotGhost /roll deploy script must send immediate ACK on red button click before calling claim API
+  const deploySrc = fs.readFileSync('scripts/deploy_v1_9_botghost.mjs', 'utf8');
+  assert.ok(deploySrc.includes('roll_dark_hand_ack_msg'), 'slash:roll must acknowledge dark hand button click immediately before claim API');
 
   __resetRollSpamTracker();
 });
