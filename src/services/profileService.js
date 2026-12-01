@@ -27,7 +27,7 @@ import {
 import { LATEST_VERSION } from '../data/changelogs.js';
 import { computeMarriageBuffs } from './marryService.js';
 import { evaluateSetBonus } from './battleEngine/setBonusEngine.js';
-import { em, uiEm, petEmoji } from '../config/emojiHelper.js';
+import { em, uiEm, petEmoji, itemEmoji } from '../config/emojiHelper.js';
 import { computeBondTierState, computeBondBuffsForTier } from '../data/v18PetBondCatalog.js';
 
 export const ROLE_PERKS_MAP = {
@@ -694,7 +694,7 @@ export async function getProfileData(userId, overrides = {}) {
                 bonus_crit: Number(item.bonus_crit) || 0,
                 hax_skill: wEvo?.hax_skill || item.hax_skill || null,
                 hax_description: wEvo?.hax_description || item.hax_description || null,
-                icon: item.icon || (slotKey === 'weapon' ? `${em('su_crossed_swords')}` : slotKey === 'gem' ? `${em('su_linhthach')}` : `${em('cuu_vi_hong_ho')}`),
+                icon: item.icon || itemEmoji(item.item_id, slotKey === 'weapon' ? `${em('su_crossed_swords')}` : slotKey === 'gem' ? `${em('su_linhthach')}` : `${em('cuu_vi_hong_ho')}`, isWeaponEvolved),
               };
               bonusAtk += effAtk;
               bonusDef += effDef;
@@ -775,7 +775,7 @@ export async function getProfileData(userId, overrides = {}) {
                   : (catalogPet?.image_file || 'pets/cuu_vi_hong_ho_transparent.png'))
                 : (evoMeta?.evo_image_file || catalogPet?.image_file || null)),
             ultimate: ultDef,
-            display_rarity_key: resolveEntityDisplayRarityKey(catalogPet || pet, petIsEvolved),
+            display_rarity_key: resolveEntityDisplayRarityKey(catalogPet || pet, petIsEvolved, petIsHonNguyen),
             rarity: formatRarityLabel(pet.pet_rarity || catalogPet?.rarity || 'Phàm Phẩm'),
             element: pet.element || catalogPet?.element || 'Thổ',
             enchant_grade: petGrade,
@@ -799,7 +799,7 @@ export async function getProfileData(userId, overrides = {}) {
             bonus_spd: bonusSpd,
             bonus_hp: bonusHp,
             equipment,
-            icon: petEmoji(pet.pet_type, catalogPet?.icon || pet.icon || em('su_pet_paw'), petIsEvolved),
+            icon: petEmoji(pet.pet_type, catalogPet?.icon || pet.icon || em('su_pet_paw'), petIsEvolved, petIsHonNguyen),
           };
         } else if (cleanId !== FUYUMI_USER_ID) {
           // Mọi tu sĩ chưa có pet active đều mặc định xuất trận với Pet Phàm Phẩm khởi đầu

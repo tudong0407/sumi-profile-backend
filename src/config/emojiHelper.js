@@ -100,6 +100,7 @@ export function emId(name) {
 
 export function tierEmojiKey(rarityKey) {
   switch (String(rarityKey || '').toLowerCase()) {
+    case 'hon_nguyen': return getEmojiEntry('su_tier_honnguyen') ? 'su_tier_honnguyen' : 'su_tier_toithuong';
     case 'evolved_supreme':
     case 'unique_supreme':
     case 'supreme': return 'su_tier_toithuong';
@@ -116,6 +117,7 @@ export function tierEmoji(rarityKey, fallback = '') {
 
 export function roleTierEmojiKey(rarityKey) {
   switch (String(rarityKey || '').toLowerCase()) {
+    case 'hon_nguyen':
     case 'evolved_supreme':
     case 'unique_supreme':
     case 'mythic':

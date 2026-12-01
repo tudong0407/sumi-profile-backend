@@ -148,9 +148,15 @@ export function resolveAssetPath(filePathOrName, exts = ASSET_EXT_PRIORITY) {
  * Riêng `cuu_vi_hong_ho` ưu tiên `pets/cuu_vi_hong_ho_evo.{webp,png}` (Nữ Cáo Thú Nhân) -> `pets/cuu_vi_hong_ho_transparent.png`,
  * tách biệt hoàn toàn với Discord Emoji Hồng Hồ.
  */
-export function resolvePetSplashAsset(petType, isEvolved = false, fallback = 'pets/hoa_thach_nham_nham.png') {
+export function resolvePetSplashAsset(petType, isEvolved = false, fallback = 'pets/hoa_thach_nham_nham.png', isHonNguyen = false) {
   if (!petType) return fallback;
   const clean = String(petType).trim();
+  if (isHonNguyen) {
+    for (const ext of ['.webp', '.png']) {
+      const hnPath = `pets/${clean}_hn${ext}`;
+      if (resolveAssetPath(hnPath)) return hnPath;
+    }
+  }
   if (clean === 'cuu_vi_hong_ho') {
     for (const ext of ['.webp', '.png']) {
       const evoPath = `pets/cuu_vi_hong_ho_evo${ext}`;
@@ -158,7 +164,7 @@ export function resolvePetSplashAsset(petType, isEvolved = false, fallback = 'pe
     }
     return 'pets/cuu_vi_hong_ho_transparent.png';
   }
-  if (isEvolved) {
+  if (isEvolved || isHonNguyen) {
     for (const ext of ['.webp', '.png']) {
       const evoPath = `pets/${clean}_evo${ext}`;
       if (resolveAssetPath(evoPath)) return evoPath;

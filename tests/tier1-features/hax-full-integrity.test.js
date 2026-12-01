@@ -1,7 +1,7 @@
 /**
  * tests/tier1-features/hax-full-integrity.test.js
  * Permanent HAX Full-Integrity Gate:
- * 1. 100% Pet (91) & Equipment (165) ID wiring in engine/registry
+ * 1. 100% Pet (231) & Equipment (304) ID wiring in engine/registry
  * 2. 0 unused keys in V13_PET_HAX & V13_EQUIP_HAX
  * 3. Domain Synergy Equipment parity (gem_mythic_22, gem_unique_10, weapon_mythic_18, weapon_unique_10, soul_mythic_20, soul_unique_10)
  * 4. Cleanse clears all 10 debuff states (including poison, healReduction, spdDebuff, enemyDmgDebuff, enemyAccDebuff)

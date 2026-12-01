@@ -16,6 +16,9 @@ import fs from 'node:fs';
 import * as cat from '../../src/data/catalog.js';
 import { V13_PET_HAX, V13_EQUIP_HAX, V20_EVOLVED_WEAPON_HAX, getCombatantV13HaxList } from '../../src/services/battleEngine/v13HaxRegistry.js';
 import { compileCombatant } from '../../src/services/battleEngine/statsCompiler.js';
+import { evaluateTargetDodgePhase } from '../../src/services/battleEngine/haxEngine.js';
+import { simulateBattle } from '../../src/services/battleEngine/battleService.js';
+import { simulateTeamBattle } from '../../src/services/battleEngine/teamBattleService.js';
 import { DOMAIN_MODIFIER_KEYS } from '../../src/services/battleEngine/domainEngine.js';
 import { equipEmojiKey, petEmojiKey } from '../../src/config/emojiHelper.js';
 import {
@@ -171,6 +174,74 @@ test('1. Ver 2.0 Catalog Totals, Element/Role Splits, Power Bands, Species Tags 
   }
   assert.deepEqual(domByEl, { 'Trận Vực': 5, 'Kiếm Vực': 5, 'Thánh Vực': 4, 'Huyễn Vực': 3, 'Minh Vực': 3 });
 
+  // Kemo 4/5/4/4/3 & Mythic Weapon 8/8/6/4/4 role splits
+  const kemoRoleCounts = {};
+  for (const k of cat.V20_UNIQUE_KEMO_PETS) {
+    kemoRoleCounts[k.role] = (kemoRoleCounts[k.role] || 0) + 1;
+  }
+  assert.deepEqual(kemoRoleCounts, {
+    elite_dot: 4,
+    shield_def: 5,
+    pure_dmg_crit: 4,
+    evasion_reflect: 4,
+    effect: 3,
+  });
+
+  const wpnRoleCounts = {};
+  for (const w of cat.V20_MYTHIC_WEAPONS) {
+    wpnRoleCounts[w.role] = (wpnRoleCounts[w.role] || 0) + 1;
+  }
+  assert.deepEqual(wpnRoleCounts, {
+    def_shield: 8,
+    pure_crit: 8,
+    effect: 6,
+    evasion_spd: 4,
+    normal_dot: 4,
+  });
+
+  // V20_WEAPON_EVOLUTIONS & V20_HON_NGUYEN_EVOLUTIONS stat bounds + 0 duplicate domain signatures
+  for (const [id, ev] of Object.entries(cat.V20_WEAPON_EVOLUTIONS)) {
+    assert.ok(ev.stat_mult.atk >= 1.24 && ev.stat_mult.atk <= 1.30, `${id} atk mult ${ev.stat_mult.atk}`);
+    assert.ok(ev.stat_mult.def >= 1.25 && ev.stat_mult.def <= 1.35, `${id} def mult ${ev.stat_mult.def}`);
+    assert.ok(ev.stat_mult.spd >= 1.18 && ev.stat_mult.spd <= 1.25, `${id} spd mult ${ev.stat_mult.spd}`);
+  }
+  for (const [pt, hn] of Object.entries(cat.V20_HON_NGUYEN_EVOLUTIONS)) {
+    for (const axis of ['atk', 'def', 'spd']) {
+      assert.ok(hn.stat_mult[axis] >= 1.42 && hn.stat_mult[axis] <= 1.48, `${pt} hn.${axis} mult ${hn.stat_mult[axis]}`);
+    }
+    assert.equal(hn.hp_mult, 1.28, `${pt} hn hp_mult`);
+  }
+
+  const domSig = (x) => JSON.stringify({
+    b: Object.entries(x.buffs || x.extra_buffs || {}).sort(),
+    d: Object.entries(x.debuffs || x.extra_debuffs || {}).sort(),
+    bp: x.buff_boost_pct || 0,
+    dp: x.debuff_boost_pct || 0,
+  });
+  const allNewDomains = [...cat.V20_DOMAINS, ...cat.V20_DIVINE_SENSES, ...cat.V20_DIVINE_REALMS];
+  const newDomainIds = new Set(allNewDomains.map((x) => x.domain_id || x.sense_id || x.realm_id));
+  assert.equal(new Set(allNewDomains.map(domSig)).size, 40, 'All 40 new domains/senses/realms must have unique signatures');
+  const preDomainSigs = new Set(
+    [...cat.DOMAIN_CATALOG, ...cat.DIVINE_SENSE_CATALOG, ...cat.DIVINE_REALM_CATALOG]
+      .filter((x) => !newDomainIds.has(x.domain_id || x.sense_id || x.realm_id))
+      .map(domSig),
+  );
+  for (const d of allNewDomains) {
+    assert.equal(preDomainSigs.has(domSig(d)), false, `Duplicate domain signature with pre-V2.0: ${d.domain_id || d.sense_id || d.realm_id}`);
+  }
+
+  // CRAFT_BINH_TINH_SHARDS = 3 & description consistency fixes
+  assert.equal(CRAFT_BINH_TINH_SHARDS, 3);
+  assert.ok(cat.ALL_CONSUMABLE_BY_ID.chan_than_binh_tinh.description.includes('3 Mảnh'));
+  assert.ok(cat.ALL_CONSUMABLE_BY_ID.chan_than_binh_manh.description.includes('3 Mảnh'));
+  assert.equal(V13_PET_HAX.luu_ly_tinh_nga_co.onDodgeAtkBuffMax, 0.36);
+  assert.ok(cat.PET_BY_TYPE.luu_ly_tinh_nga_co.hax_description.includes('+36% ATK'));
+  assert.ok(cat.PET_BY_TYPE.xich_nhat_kim_o_nu.hax_description.includes('+25% Kháng DoT'));
+  assert.ok(cat.EQUIPMENT_BY_ID.weapon_v20_ct_hondon.hax_description.includes('10% ATK ST Chuẩn'));
+  assert.equal(cat.RARITY_TIERS.hon_nguyen.label, 'Tối Thượng Hồn Nguyên');
+  assert.equal(cat.formatRarityLabel('Tối Thượng Hồn Nguyên'), 'Tối Thượng Hồn Nguyên');
+  assert.equal(cat.resolveEntityDisplayRarityKey(cat.PET_BY_TYPE.linh_tieu_ngan_hac_co, true, true), 'hon_nguyen');
+
   // Zero Windows Unicode emojis in v20ExpansionCatalog.js
   const raw = fs.readFileSync(new URL('../../src/data/v20ExpansionCatalog.js', import.meta.url), 'utf8');
   assert.equal(EMOJI_RE.test(raw), false, 'v20ExpansionCatalog.js must contain zero Unicode emojis');
@@ -228,6 +299,102 @@ test('2. upgradeHonNguyenUltimateDef purity, CD >= 3, softened trigger, capped p
   assert.equal(petEmojiKey('cuu_vi_hong_ho', false), 'cuu_vi_hong_ho_evo');
   assert.equal(petEmojiKey('cuu_vi_hong_ho', true), 'cuu_vi_hong_ho_evo');
   assert.ok(petEmojiKey('cuu_vi_hong_ho', true, true).length > 0);
+  assert.equal(cat.upgradeHonNguyenUltimateDef(up), up, 'upgradeHonNguyenUltimateDef must be idempotent');
+
+  // Live combat smoke checks: luu_ly_tinh_nga_co 0.36 cumulative dodge ATK cap & weapon_v20_ct_loi dodgeIgnore in 1v1 and 3v3
+  const dodgeTarget = await compileCombatant({
+    user_id: 'u_dodge_moth',
+    username: 'DodgeMoth',
+    level: 100,
+    pet: { pet_type: 'luu_ly_tinh_nga_co', level: 100, star: 10, atk: 10000, def: 4000, spd: 5000 },
+  });
+  const dummyActor = await compileCombatant({
+    user_id: 'u_dummy_atk',
+    username: 'DummyAtk',
+    level: 100,
+    pet: { pet_type: 'linh_tieu_ngan_hac_co', level: 100, star: 10, atk: 10000, def: 4000, spd: 4000 },
+  });
+  const baseMothAtk = dodgeTarget.atk;
+  for (let i = 0; i < 6; i += 1) {
+    const dRes = evaluateTargetDodgePhase(dummyActor, dodgeTarget, () => 0.05, { turnNumber: i + 1, checkGuaranteedDodge: false });
+    assert.equal(dRes?.isDodged, true, 'luu_ly_tinh_nga_co must dodge at rng=0.05');
+  }
+  assert.ok(dodgeTarget.state._dodgeAtkSum <= 0.36 + 1e-9, `onDodgeAtkBuffMax must cap at 0.36 (got ${dodgeTarget.state._dodgeAtkSum})`);
+  assert.ok(dodgeTarget.atk <= Math.round(baseMothAtk * 1.45), `ATK growth must stop at 4 stacks (got ${dodgeTarget.atk} vs ${baseMothAtk})`);
+
+  const loiAttacker = await compileCombatant({
+    user_id: 'u_loi_1v1',
+    username: 'LoiEvo',
+    level: 100,
+    pet: { pet_type: 'linh_tieu_ngan_hac_co', level: 100, star: 10, atk: 12000, def: 4000, spd: 6000 },
+    equipment: { weapon: { item_id: 'weapon_v20_ct_loi', enchant_grade: 'S', is_evolved: true } },
+  });
+  // luu_ly_tinh_nga_co has 22% dodge: with 0.50 dodgeIgnore => 11% effective dodge -> rng=0.14 must NOT dodge!
+  const ignoredRes = evaluateTargetDodgePhase(loiAttacker, dodgeTarget, () => 0.14, { extraDodgeIgnorePct: 0.50, turnNumber: 1 });
+  assert.equal(ignoredRes, null, 'extraStrike dodgeIgnore 0.50 cuts 22% dodge to 11%, so rng=0.14 hits');
+  const unignoredRes = evaluateTargetDodgePhase(dummyActor, dodgeTarget, () => 0.14, { extraDodgeIgnorePct: 0, turnNumber: 1 });
+  assert.equal(unignoredRes?.isDodged, true, '0 dodgeIgnore keeps 22% dodge, so rng=0.14 dodges');
+
+  const sim1v1 = await simulateBattle(
+    {
+      user_id: 'u_sim_loi_1',
+      username: 'LoiEvo1',
+      level: 100,
+      pet: { pet_type: 'linh_tieu_ngan_hac_co', level: 100, star: 10 },
+      equipment: { weapon: { item_id: 'weapon_v20_ct_loi', enchant_grade: 'S', is_evolved: true } },
+    },
+    {
+      user_id: 'u_sim_moth_1',
+      username: 'Moth1',
+      level: 100,
+      pet: { pet_type: 'luu_ly_tinh_nga_co', level: 100, star: 10 },
+    },
+    { seed: 'v20-loi-seed-1', maxTurns: 20, saveLog: false },
+  );
+  assert.equal(sim1v1.success, true);
+  assert.ok(
+    sim1v1.turns.some((t) => t.action === 'attack' && t.damage > 0 && String(t.haxTriggered || '').includes('Tử Tiêu Thần Lôi Đế Tiễn')),
+    '1v1 must trigger evolved weapon_v20_ct_loi extraStrike',
+  );
+
+  const unitLoi = await compileCombatant({
+    user_id: 'u_sim_loi_3',
+    username: 'LoiEvo3',
+    level: 100,
+    pet: { pet_type: 'linh_tieu_ngan_hac_co', level: 100, star: 10 },
+    equipment: { weapon: { item_id: 'weapon_v20_ct_loi', enchant_grade: 'S', is_evolved: true } },
+  });
+  const unitMoth = await compileCombatant({
+    user_id: 'u_sim_moth_3',
+    username: 'Moth3',
+    level: 100,
+    pet: { pet_type: 'luu_ly_tinh_nga_co', level: 100, star: 10 },
+  });
+  const sim3v3 = await simulateTeamBattle([unitLoi], [unitMoth], { rng: () => 0.14, maxTurns: 10 });
+  assert.ok(sim3v3.turnCount >= 1);
+  assert.ok(
+    (sim3v3.untruncatedLogLines || []).some((l) => l.includes('Tử Tiêu Thần Lôi Đế Tiễn') && l.includes('ST**')),
+    '3v3 must trigger evolved weapon_v20_ct_loi extraStrike and land through dodgeIgnore',
+  );
+  // Contrast: base weapon_v20_ct_loi has 0 dodgeIgnore, so at rng=0.14 its extraStrike (32% trigger, vs 22% dodge) is dodged!
+  const unitLoiBase = await compileCombatant({
+    user_id: 'u_sim_loibase_3',
+    username: 'LoiBase3',
+    level: 100,
+    pet: { pet_type: 'linh_tieu_ngan_hac_co', level: 100, star: 10 },
+    equipment: { weapon: { item_id: 'weapon_v20_ct_loi', enchant_grade: 'S', is_evolved: false } },
+  });
+  const unitMothBase = await compileCombatant({
+    user_id: 'u_sim_mothbase_3',
+    username: 'MothBase3',
+    level: 100,
+    pet: { pet_type: 'luu_ly_tinh_nga_co', level: 100, star: 10 },
+  });
+  const sim3v3Base = await simulateTeamBattle([unitLoiBase], [unitMothBase], { rng: () => 0.14, maxTurns: 3 });
+  assert.ok(
+    (sim3v3Base.untruncatedLogLines || []).some((l) => l.includes('Né') && l.includes('0 ST')),
+    'Base weapon without extraStrike.dodgeIgnore must be dodged at rng=0.14 vs 22% dodge target',
+  );
 });
 
 test('3. evolutionService: craftChanThanBinhTinh, evolveWeapon & evolveHonNguyen (gates, fail keeps stones, Fuyumi Lv.99)', async () => {
@@ -271,7 +438,7 @@ test('3. evolutionService: craftChanThanBinhTinh, evolveWeapon & evolveHonNguyen
           { id: 3, item_id: 'weapon_mythic_50', enchant_grade: 'D', is_unique: false, equipped_to_pet: null, slot: null, quantity: 2 },
         ],
         inventory: {
-          chan_than_binh_manh: 15,
+          chan_than_binh_manh: 3,
           chan_than_binh_tinh: 1,
           hon_nguyen_dao_tinh: 1,
           evo_crystal: 5,
@@ -358,6 +525,27 @@ test('3. evolutionService: craftChanThanBinhTinh, evolveWeapon & evolveHonNguyen
     assert.equal(fuyumiOk.evolved, true);
     assert.equal(fuyumiOk.hon_nguyen_name, '« Hồng - Nguyên Sơ Thánh Nữ »');
     assert.equal(100000 - CRAFT_BINH_TINH_LT - WEAPON_EVO_LT_COST - HON_NGUYEN_LT_COST * 2, hnOk.linh_thach);
+
+    // Guard edge cases: quantity > 1 blocks evolveWeapon, and user_loadouts protects quantity=1 weapon sacrifice
+    __resetEvolutionTestStore({
+      [uid]: {
+        username: 'GuardTester',
+        level: 100,
+        linh_thach: 50000,
+        items: [
+          { id: 1, item_id: 'weapon_v20_ct_kim', enchant_grade: 'B', is_unique: true, is_evolved: false, quantity: 2 },
+          { id: 2, item_id: 'weapon_mythic_50', enchant_grade: 'D', is_unique: false, equipped_to_pet: null, slot: null, quantity: 1 },
+        ],
+        loadouts: [{ loadout_id: 1, weapon_id: 'weapon_mythic_50' }],
+        inventory: { chan_than_binh_manh: 3, chan_than_binh_tinh: 1 },
+      },
+    });
+    const blockedCraft = await craftChanThanBinhTinh(uid);
+    assert.equal(blockedCraft.success, false);
+    assert.equal(blockedCraft.error, 'MISSING_SACRIFICE_WEAPON', 'user_loadouts weapon with qty=1 must not be sacrificed');
+    const blockedQtyWpn = await evolveWeapon(uid, 1);
+    assert.equal(blockedQtyWpn.success, false);
+    assert.equal(blockedQtyWpn.error, 'INVALID_UNIQUE_QUANTITY', 'unique weapon qty !== 1 must be rejected');
   } finally {
     __resetEvolutionTestStore(null);
   }
@@ -537,7 +725,7 @@ test('5. HTTP Endpoints registered & BotGhost HTTP 200 contract verified', async
           { id: 10, item_id: 'weapon_v20_ct_kim', enchant_grade: 'A', is_unique: true, is_evolved: false, quantity: 1 },
           { id: 11, item_id: 'weapon_mythic_49', enchant_grade: 'D', is_unique: false, quantity: 2 },
         ],
-        inventory: { chan_than_binh_manh: 15, chan_than_binh_tinh: 1, hon_nguyen_dao_tinh: 1, evo_crystal: 5 },
+        inventory: { chan_than_binh_manh: 3, chan_than_binh_tinh: 1, hon_nguyen_dao_tinh: 1, evo_crystal: 5 },
       },
     });
     __resetQuestTestStore({ quests: { [uid]: { tower_floor: 500 } } });
@@ -565,6 +753,57 @@ test('5. HTTP Endpoints registered & BotGhost HTTP 200 contract verified', async
     const jT500 = await rT500.json();
     assert.equal(jT500.success, true);
     assert.equal(jT500.claimed, true);
+
+    // Wiki & Info card endpoints for ?form=evo (weapon) and ?form=hn (pet + cuu_vi_hong_ho)
+    const rItemEvoJson = await srv.fetch('/api/wiki/item/weapon_v20_ct_kim?form=evo');
+    assert.equal(rItemEvoJson.status, 200);
+    const jItemEvo = await rItemEvoJson.json();
+    assert.equal(jItemEvo.data.is_evolved, true);
+    assert.equal(jItemEvo.data.display_rarity_key, 'evolved_supreme');
+    assert.ok(jItemEvo.data.item_name.includes('Chân Thần'));
+    assert.ok(jItemEvo.data.image_url.includes('form=evo'));
+
+    const rItemEvoWebp = await srv.fetch('/api/wiki/item/weapon_v20_ct_kim.webp?form=evo');
+    assert.equal(rItemEvoWebp.status, 200);
+    const itemEvoBuf = Buffer.from(await rItemEvoWebp.arrayBuffer());
+    assert.equal(itemEvoBuf.subarray(0, 4).toString('ascii'), 'RIFF');
+    assert.equal(itemEvoBuf.subarray(8, 12).toString('ascii'), 'WEBP');
+
+    const rPetHnJson = await srv.fetch('/api/wiki/pet/linh_tieu_ngan_hac_co?form=hn');
+    assert.equal(rPetHnJson.status, 200);
+    const jPetHn = await rPetHnJson.json();
+    assert.equal(jPetHn.data.is_hon_nguyen, true);
+    assert.equal(jPetHn.data.display_rarity_key, 'hon_nguyen');
+    assert.ok(jPetHn.data.evo_data.ultimate.name.includes('(Hồn Nguyên)'));
+    assert.ok(jPetHn.data.image_url.includes('form=hn'));
+
+    const rPetHnWebp = await srv.fetch('/api/wiki/pet/linh_tieu_ngan_hac_co.webp?form=hn');
+    assert.equal(rPetHnWebp.status, 200);
+    const petHnBuf = Buffer.from(await rPetHnWebp.arrayBuffer());
+    assert.equal(petHnBuf.subarray(0, 4).toString('ascii'), 'RIFF');
+    assert.equal(petHnBuf.subarray(8, 12).toString('ascii'), 'WEBP');
+
+    // Public /api/wiki/pet/cuu_vi_hong_ho remains 404, while ?form=hn & /api/info/pet/cuu_vi_hong_ho?form=hn return 200
+    const rFoxWikiBase = await srv.fetch('/api/wiki/pet/cuu_vi_hong_ho');
+    assert.equal(rFoxWikiBase.status, 404);
+    const rFoxWikiHn = await srv.fetch('/api/wiki/pet/cuu_vi_hong_ho?form=hn');
+    assert.equal(rFoxWikiHn.status, 200);
+    const jFoxWikiHn = await rFoxWikiHn.json();
+    assert.equal(jFoxWikiHn.data.is_hon_nguyen, true);
+    assert.equal(jFoxWikiHn.data.display_rarity_key, 'hon_nguyen');
+
+    const rFoxWikiHnWebp = await srv.fetch('/api/wiki/pet/cuu_vi_hong_ho.webp?form=hn');
+    assert.equal(rFoxWikiHnWebp.status, 200);
+
+    const rFoxInfoHnJson = await srv.fetch('/api/info/pet/cuu_vi_hong_ho?form=hn&format=json');
+    assert.equal(rFoxInfoHnJson.status, 200);
+    const jFoxInfoHn = await rFoxInfoHnJson.json();
+    assert.equal(jFoxInfoHn.form, 'hn');
+    assert.equal(jFoxInfoHn.data.display_rarity_key, 'hon_nguyen');
+    assert.ok(jFoxInfoHn.data.evo_data.ultimate.name.includes('(Hồn Nguyên)'));
+
+    const rFoxInfoHnWebp = await srv.fetch('/api/info/pet/cuu_vi_hong_ho.webp?form=hn');
+    assert.equal(rFoxInfoHnWebp.status, 200);
   } finally {
     __resetEvolutionTestStore(null);
     __resetQuestTestStore(null);

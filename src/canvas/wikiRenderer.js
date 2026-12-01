@@ -27,7 +27,7 @@ import {
   withCanvasRenderSlot,
   FONT_FAMILY,
 } from './drawUtils.js';
-import { ALL_PET_EVOLUTIONS, FUYUMI_SUPREME_EVOLUTION } from '../data/catalog.js';
+import { ALL_PET_EVOLUTIONS, FUYUMI_SUPREME_EVOLUTION, upgradeHonNguyenUltimateDef } from '../data/catalog.js';
 
 const LOGICAL_W = 1000;
 const LOGICAL_H = 500;
@@ -79,6 +79,14 @@ const RARITY_STYLES = {
     secondary: '#fde047',
     glow: 'rgba(244, 63, 94, 0.78)',
     bgTint: 'rgba(190, 24, 93, 0.36)',
+    badgeBg: 'rgba(190, 24, 93, 0.94)',
+  },
+  hon_nguyen: {
+    label: 'TỐI THƯỢNG HỒN NGUYÊN',
+    primary: '#ec4899',
+    secondary: '#fde047',
+    glow: 'rgba(236, 72, 153, 0.84)',
+    bgTint: 'rgba(190, 24, 93, 0.40)',
     badgeBg: 'rgba(190, 24, 93, 0.94)',
   },
   supreme: {
@@ -638,9 +646,12 @@ export async function renderWikiItemCard(itemData, options = {}) {
     const canvasOverrides = extractCanvasOverrides(options, { honorScale: true });
     const { canvas, ctx, dims } = createConfiguredCanvas(LOGICAL_W, LOGICAL_H, 'wiki_cards', canvasOverrides);
 
-  const rarityStyle = RARITY_STYLES[itemData.rarity_key] || RARITY_STYLES.common;
+  const rarityStyle = RARITY_STYLES[itemData.display_rarity_key || itemData.rarity_key] || RARITY_STYLES.common;
   const elemMeta = ELEMENT_COLORS[itemData.element] || { color: '#94a3b8', icon: '✨' };
-  const itemImg = await loadImageSafe(itemData.asset_path || `items/${itemData.item_id}.png`, 2500, null);
+  const resolvedItemImgPath = itemData.asset_path && resolveAssetPath(itemData.asset_path)
+    ? itemData.asset_path
+    : (itemData.file && resolveAssetPath(itemData.file) ? itemData.file : `items/${itemData.item_id}.png`);
+  const itemImg = await loadImageSafe(resolvedItemImgPath, 2500, null);
 
   drawCelestialBackground(ctx, rarityStyle.bgTint);
 
@@ -900,15 +911,18 @@ export async function renderWikiPetCard(petData, options = {}) {
     const canvasOverrides = extractCanvasOverrides(options, { honorScale: true });
     const { canvas, ctx, dims } = createConfiguredCanvas(LOGICAL_W, LOGICAL_H, 'wiki_cards', canvasOverrides);
 
-  const petIsEvolved = Boolean(petData.is_evolved || petData.current_owner?.is_evolved);
-  const dispRarity = petData.display_rarity_key || (petData.is_exclusive_fuyumi ? 'supreme' : petIsEvolved ? 'evolved_supreme' : petData.is_unique ? 'unique_supreme' : petData.rarity_key);
+  const petIsHonNguyen = Boolean(petData.is_hon_nguyen || petData.current_owner?.is_hon_nguyen);
+  const petIsEvolved = Boolean(petData.is_evolved || petData.current_owner?.is_evolved || petIsHonNguyen);
+  const dispRarity = petData.display_rarity_key || (petIsHonNguyen ? 'hon_nguyen' : petData.is_exclusive_fuyumi ? 'supreme' : petIsEvolved ? 'evolved_supreme' : petData.is_unique ? 'unique_supreme' : petData.rarity_key);
   const rarityStyle = RARITY_STYLES[dispRarity] || RARITY_STYLES.common;
   const elemMeta = ELEMENT_COLORS[petData.element] || { color: '#94a3b8', icon: '✨' };
   const petImgPath = petData.force_base_image && petData.image_file
     ? petData.image_file
-    : (petIsEvolved && petData.evo_data?.evo_image_file && resolveAssetPath(petData.evo_data.evo_image_file)
-      ? petData.evo_data.evo_image_file
-      : resolvePetSplashAsset(petData.pet_type, petIsEvolved, petData.image_file || `pets/${petData.pet_type}.png`));
+    : (petIsHonNguyen && petData.image_file && resolveAssetPath(petData.image_file)
+      ? petData.image_file
+      : (petIsEvolved && petData.evo_data?.evo_image_file && resolveAssetPath(petData.evo_data.evo_image_file)
+        ? petData.evo_data.evo_image_file
+        : resolvePetSplashAsset(petData.pet_type, petIsEvolved, petData.image_file || `pets/${petData.pet_type}.png`, petIsHonNguyen)));
   const petImg = await loadImageSafe(petImgPath, 2500, 'pets/hoa_thach_nham_nham.png');
 
   drawCelestialBackground(ctx, rarityStyle.bgTint);
@@ -1055,7 +1069,8 @@ export async function renderWikiPetCard(petData, options = {}) {
   const evoMeta = petData.evo_data
     || (petData.pet_type === 'cuu_vi_hong_ho' ? FUYUMI_SUPREME_EVOLUTION : ALL_PET_EVOLUTIONS?.[petData.pet_type])
     || null;
-  const cardUlt = (petIsEvolved || petData.show_ultimate) && evoMeta?.ultimate ? evoMeta.ultimate : null;
+  const rawCardUlt = (petIsEvolved || petData.show_ultimate) && evoMeta?.ultimate ? evoMeta.ultimate : null;
+  const cardUlt = rawCardUlt && petIsHonNguyen ? upgradeHonNguyenUltimateDef(rawCardUlt) : rawCardUlt;
 
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';

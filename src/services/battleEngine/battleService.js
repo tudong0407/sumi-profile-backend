@@ -46,6 +46,7 @@ import {
   triggerBattleStart,
   triggerTurnStart,
   triggerAttackPhase,
+  evaluateTargetDodgePhase,
   triggerDamageReceived,
   triggerPostDamage,
   triggerLethalInterception,
@@ -382,7 +383,7 @@ function buildStructuredUnitForWeb(c, initHp, domSummarySide = null) {
     const cat = rawItem.item_id ? (EQUIPMENT_BY_ID[rawItem.item_id] || rawItem) : rawItem;
     return {
       slotLabel,
-      iconTag: itemEmoji(rawItem.item_id || cat.item_id, fallbackIcon),
+      iconTag: itemEmoji(rawItem.item_id || cat.item_id, fallbackIcon, Boolean(rawItem.is_evolved)),
       name: rawItem.item_name || cat.item_name || rawItem.item_id || '',
       grade: rawItem.enchant_grade || rawItem.enchantGrade || '',
       haxName: rawItem.hax_skill || cat.hax_skill || '',
@@ -391,7 +392,7 @@ function buildStructuredUnitForWeb(c, initHp, domSummarySide = null) {
   };
   return {
     playerName: c.name || 'Tu Sĩ',
-    petIconTag: c.petIcon || petEmoji(c.petType, em('su_pet_paw')),
+    petIconTag: c.petIcon || petEmoji(c.petType, em('su_pet_paw'), Boolean(c.isEvolved), Boolean(c.isHonNguyen)),
     petName: c.petName || catPet?.pet_name || 'Linh Thú',
     metaLine: `${c.petRarity || catPet?.rarity || 'Phàm Phẩm'} • Hệ ${c.element || catPet?.element || 'Thổ'} • Lv.${c.level || 1} • ${c.star || 1}★`,
     stats: {
@@ -1135,34 +1136,48 @@ function executeHit({
   forcedDamage = null,
   forcedDefPiercePct = 0,
   forcedShieldPiercePct = 0,
+  forcedDodgeIgnorePct = 0,
+  rollForcedDodge = false,
   extraEvents = [],
   selfHit = false,
   fastMode = false,
 }) {
   let attackPhase;
   if (forcedDamage !== null) {
-    const totalDefRed = Math.min(0.75, (target.state?.defDebuffPct || 0) + Number(target.domainRuntime?.incomingDebuffs?.defReductionPct || 0));
-    const baseDefTarget = elemData.isTrueDamage ? 0 : Math.max(0, Math.round(target.def * (1 - totalDefRed)));
-    const effDef = forcedDefPiercePct >= 1.0 ? 0 : Math.floor(baseDefTarget * Math.max(0, 1 - forcedDefPiercePct));
-    const calc = Math.max(50, Math.floor((forcedDamage - effDef * 0.4) * (elemData.multiplier || 1)));
-    const actorDomShieldPierce = Number(actor.domainRuntime?.own?.buffs?.shieldPiercePct || 0);
-    attackPhase = {
-      damage: calc,
-      isCrit: false,
-      isMiss: false,
-      isDodged: false,
-      triggerCounter: false,
-      shieldPiercePct: Math.min(1, Math.max(0, Number(forcedShieldPiercePct || 0) + actorDomShieldPierce)),
-      shieldDamageMult: 1.0,
-      bonusTrueOnShieldBreakPct: 0,
-      ignoreEnemyDmgRedPct: 0,
-      isTrueDamage: Boolean(elemData.isTrueDamage),
-      lifestealPct: 0,
-      onHitMaxHpHealPct: 0,
-      applyOnHitEffects: null,
-      instantExecute: false,
-      haxTriggered: fastMode ? null : label,
-    };
+    const dodgeRes = rollForcedDodge && !selfHit && !elemData.isTrueDamage
+      ? evaluateTargetDodgePhase(actor, target, rng, {
+        extraDodgeIgnorePct: forcedDodgeIgnorePct,
+        turnNumber,
+        fastMode,
+        checkGuaranteedDodge: true,
+      })
+      : null;
+    if (dodgeRes) {
+      attackPhase = dodgeRes;
+    } else {
+      const totalDefRed = Math.min(0.75, (target.state?.defDebuffPct || 0) + Number(target.domainRuntime?.incomingDebuffs?.defReductionPct || 0));
+      const baseDefTarget = elemData.isTrueDamage ? 0 : Math.max(0, Math.round(target.def * (1 - totalDefRed)));
+      const effDef = forcedDefPiercePct >= 1.0 ? 0 : Math.floor(baseDefTarget * Math.max(0, 1 - forcedDefPiercePct));
+      const calc = Math.max(50, Math.floor((forcedDamage - effDef * 0.4) * (elemData.multiplier || 1)));
+      const actorDomShieldPierce = Number(actor.domainRuntime?.own?.buffs?.shieldPiercePct || 0);
+      attackPhase = {
+        damage: calc,
+        isCrit: false,
+        isMiss: false,
+        isDodged: false,
+        triggerCounter: false,
+        shieldPiercePct: Math.min(1, Math.max(0, Number(forcedShieldPiercePct || 0) + actorDomShieldPierce)),
+        shieldDamageMult: 1.0,
+        bonusTrueOnShieldBreakPct: 0,
+        ignoreEnemyDmgRedPct: 0,
+        isTrueDamage: Boolean(elemData.isTrueDamage),
+        lifestealPct: 0,
+        onHitMaxHpHealPct: 0,
+        applyOnHitEffects: null,
+        instantExecute: false,
+        haxTriggered: fastMode ? null : label,
+      };
+    }
   } else {
     attackPhase = triggerAttackPhase(actor, target, rawBaseDamage, rng, elemData, { deferOnHitEffects: true, fastMode, turnNumber });
   }
@@ -1714,6 +1729,8 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
                   forcedDamage: Math.floor(actor.atk * h.extraStrike.atkRatio),
                   forcedDefPiercePct: h.extraStrike.defPierce || 0,
                   forcedShieldPiercePct: h.extraStrike.shieldPierce || 0,
+                  forcedDodgeIgnorePct: h.extraStrike.dodgeIgnore || 0,
+                  rollForcedDodge: true,
                 });
               }
             }
@@ -2278,6 +2295,8 @@ export function simulateBattleFast(attacker, defender, options = {}) {
                   forcedDamage: Math.floor(actor.atk * h.extraStrike.atkRatio),
                   forcedDefPiercePct: h.extraStrike.defPierce || 0,
                   forcedShieldPiercePct: h.extraStrike.shieldPierce || 0,
+                  forcedDodgeIgnorePct: h.extraStrike.dodgeIgnore || 0,
+                  rollForcedDodge: true,
                   fastMode: true,
                 });
               }

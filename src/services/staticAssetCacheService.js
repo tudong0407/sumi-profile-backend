@@ -323,7 +323,8 @@ export async function getCachedUniqueItemCard(itemData, format = 'webp') {
 export async function getCachedUniquePetCard(petData, format = 'webp') {
   const fmt = format === 'png' ? 'png' : 'webp';
   const petType = String(petData?.pet_type || '').trim();
-  const isEv = Boolean(petData?.is_evolved || petData?.current_owner?.is_evolved) ? 'evo' : 'base';
+  const isHn = Boolean(petData?.is_hon_nguyen || petData?.display_rarity_key === 'hon_nguyen');
+  const isEv = isHn ? 'hn' : (Boolean(petData?.is_evolved || petData?.current_owner?.is_evolved) ? 'evo' : 'base');
   const cacheVersion = getStaticCacheVersion();
   const cacheKey = `pet:${petType}:${isEv}:${fmt}:${cacheVersion}`;
   const ownerKey = petData?.current_owner?.user_id

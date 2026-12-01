@@ -155,7 +155,7 @@ import {
 import { checkUpdateGate, acknowledgeUpdate } from './services/updateGateService.js';
 import { lookupInfo, lookupInfoWithLiveOwner } from './services/infoService.js';
 import { getChangelogPayload, LATEST_VERSION } from './data/changelogs.js';
-import { PET_BY_TYPE, ALL_PET_EVOLUTIONS, FUYUMI_SUPREME_EVOLUTION, ALL_V20_HON_NGUYEN_BY_PET } from './data/catalog.js';
+import { PET_BY_TYPE, ALL_PET_EVOLUTIONS, FUYUMI_SUPREME_EVOLUTION, ALL_V20_HON_NGUYEN_BY_PET, upgradeHonNguyenUltimateDef } from './data/catalog.js';
 import {
   getStaticElementChartBuffer,
   getStaticPetCardBuffer,
@@ -712,14 +712,17 @@ function buildPetFormRenderData(pet, form = 'base') {
     const baseDef = Math.round(Number(pet.base_def || 0) * Number(evoMeta?.stat_mult?.def || 1) * Number(hnMeta.stat_mult?.def || 1));
     const baseSpd = Math.round(Number(pet.base_spd || 0) * Number(evoMeta?.stat_mult?.spd || 1) * Number(hnMeta.stat_mult?.spd || 1));
     const baseHp = Math.round(Number(pet.base_hp || 0) * Number(evoMeta.stat_mult?.hp || 1) * Number(hnMeta.hp_mult || 1));
+    const upgradedEvoMeta = evoMeta
+      ? { ...evoMeta, ultimate: evoMeta.ultimate ? upgradeHonNguyenUltimateDef(evoMeta.ultimate) : null }
+      : null;
     return {
       ...pet,
       is_evolved: true,
       is_hon_nguyen: true,
       pet_name: hnMeta.hon_nguyen_name,
       rarity: 'Tối Thượng Hồn Nguyên',
-      display_rarity_key: 'supreme',
-      evo_data: evoMeta,
+      display_rarity_key: 'hon_nguyen',
+      evo_data: upgradedEvoMeta,
       image_file: hnMeta.hn_image_file || evoMeta?.evo_image_file || pet.image_file,
       base_atk: baseAtk,
       base_def: baseDef,
@@ -766,7 +769,8 @@ app.get('/api/info/pet/:petType', async (req, res) => {
       });
     }
 
-    const form = String(req.query.form || 'base').toLowerCase() === 'evo' ? 'evo' : 'base';
+    const rawForm = String(req.query.form || 'base').toLowerCase();
+    const form = (rawForm === 'evo' || rawForm === 'hn') ? rawForm : 'base';
     const pet = PET_BY_TYPE[cleanType];
     if (wantJson) {
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -776,7 +780,7 @@ app.get('/api/info/pet/:petType', async (req, res) => {
 
     const fmt = wantPng ? 'png' : 'webp';
     const renderPet = buildPetFormRenderData(pet, form);
-    const useDynamicCache = form === 'evo' || Boolean(pet.is_exclusive_fuyumi);
+    const useDynamicCache = form === 'evo' || form === 'hn' || Boolean(pet.is_exclusive_fuyumi);
     const imgBuffer = useDynamicCache
       ? await getCachedUniquePetCard(renderPet, fmt)
       : await getStaticPetCardBuffer(renderPet, fmt);
@@ -872,7 +876,7 @@ app.get('/api/wiki/item/:itemId', async (req, res) => {
     const wantWebp = rawParam.toLowerCase().endsWith('.webp') || req.query.format === 'webp';
     const wantPng = rawParam.toLowerCase().endsWith('.png') || req.query.format === 'png';
     const wantImg = wantWebp || wantPng;
-    const detail = await getWikiItemDetail(rawParam);
+    const detail = await getWikiItemDetail(rawParam, { form: req.query.form });
 
     if (!detail.success) {
       return res.status(404).json(detail);
@@ -880,17 +884,18 @@ app.get('/api/wiki/item/:itemId', async (req, res) => {
 
     if (wantImg) {
       const fmt = wantWebp ? 'webp' : 'png';
-      const imgBuffer = detail.data?.is_unique
+      const isUniqueOrEvo = Boolean(detail.data?.is_unique || detail.data?.is_evolved);
+      const imgBuffer = isUniqueOrEvo
         ? await getCachedUniqueItemCard(detail.data, fmt)
         : await getStaticNonUniqueItemCardBuffer(detail.data, fmt);
       res.setHeader('Content-Type', wantWebp ? 'image/webp' : 'image/png');
       res.setHeader('Content-Length', imgBuffer.length);
-      res.setHeader('Cache-Control', detail.data?.is_unique ? 'no-cache, max-age=0, must-revalidate' : 'public, max-age=604800, immutable');
+      res.setHeader('Cache-Control', isUniqueOrEvo ? 'no-cache, max-age=0, must-revalidate' : 'public, max-age=604800, immutable');
       return res.end(imgBuffer);
     }
 
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Cache-Control', detail.data?.is_unique ? 'no-cache, max-age=0, must-revalidate' : 'public, max-age=300');
+    res.setHeader('Cache-Control', (detail.data?.is_unique || detail.data?.is_evolved) ? 'no-cache, max-age=0, must-revalidate' : 'public, max-age=300');
     return res.status(200).json(detail);
   } catch (err) {
     console.error('[Server] Lỗi tra cứu Wiki Trang Bị:', err);
@@ -913,12 +918,14 @@ app.get('/api/wiki/pet/:petType', async (req, res) => {
     if (wantImg) {
       const fmt = wantWebp ? 'webp' : 'png';
       const reqForm = String(req.query.form || '').toLowerCase();
-      const petRenderData = reqForm === 'evo'
-        ? buildPetFormRenderData(detail.data, 'evo')
-        : reqForm === 'base'
-          ? buildPetFormRenderData(detail.data, 'base')
-          : detail.data;
-      const isUniquePet = Boolean(petRenderData?.is_unique || petRenderData?.is_exclusive_fuyumi || reqForm === 'evo');
+      const petRenderData = reqForm === 'hn'
+        ? buildPetFormRenderData(detail.data, 'hn')
+        : reqForm === 'evo'
+          ? buildPetFormRenderData(detail.data, 'evo')
+          : reqForm === 'base'
+            ? buildPetFormRenderData(detail.data, 'base')
+            : detail.data;
+      const isUniquePet = Boolean(petRenderData?.is_unique || petRenderData?.is_exclusive_fuyumi || reqForm === 'evo' || reqForm === 'hn');
       const imgBuffer = isUniquePet
         ? await getCachedUniquePetCard(petRenderData, fmt)
         : await getStaticPetCardBuffer(petRenderData, fmt);

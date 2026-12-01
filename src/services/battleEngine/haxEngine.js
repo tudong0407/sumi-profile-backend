@@ -1524,6 +1524,126 @@ export function triggerTurnStart(actor, target, rng, turnNumber = 1, opts = {}) 
 }
 
 /**
+ * Tính toán Né Tránh (kèm Xuyên Né chủ động / Bạo / extraStrike.dodgeIgnore / Linh Vực) & hiệu ứng khi Né.
+ */
+export function evaluateTargetDodgePhase(actor, target, rng, opts = {}) {
+  const fastMode = Boolean(opts?.fastMode);
+  const checkGuaranteed = opts?.checkGuaranteedDodge !== false;
+  const actorV13 = getActiveV13List(actor);
+  const targetV13 = getActiveV13List(target);
+  const actorDomOwn = getDomainOwnBuffs(actor);
+  const targetDomOwn = getDomainOwnBuffs(target);
+
+  if (checkGuaranteed && !opts?.forcedDodgeIgnore && (target.state?.guaranteedDodgeHits || 0) > 0) {
+    target.state.guaranteedDodgeHits -= 1;
+    return {
+      damage: 0, isCrit: false, isMiss: true, isDodged: true,
+      shieldPiercePct: 0, lifestealPct: 0, onHitMaxHpHealPct: 0,
+      applyOnHitEffects: null, instantExecute: false,
+      haxTriggered: fastMode ? null : 'Thân Pháp Tuyệt Đối (Né 100%)',
+    };
+  }
+
+  let dodgeChance = sumV13Prop(targetV13, 'dodgePct')
+    + Number(targetDomOwn.dodgeBonusPct || 0)
+    + (target.state?.ultDodgeBuffTurns > 0 ? Number(target.state.ultDodgeBuffPct || 0) : 0);
+  if (hasPet(target, 'thai_am_ngoc_tho')) dodgeChance += 0.30;
+  if (hasPet(target, 'phong_vu_tieu_tuoc')) dodgeChance += 0.12;
+  if (hasItem(target, 'soul_epic_5')) dodgeChance += 0.25;
+  if (hasItem(target, 'weapon_rare_4')) dodgeChance += 0.10;
+  if (hasItem(target, 'soul_common_2')) dodgeChance += 0.05;
+  dodgeChance = Math.min(0.65, dodgeChance);
+
+  const anyDodgeIgnore = maxV13Prop(actorV13, 'dodgeIgnorePct');
+  const critDodgeIgnore = opts?.isCrit ? maxV13Prop(actorV13, 'critDodgeIgnorePct') : 0;
+  const strikeDodgeIgnore = Math.min(1, Math.max(0, Number(opts?.extraDodgeIgnorePct || 0)));
+  const domDodgeIgnore = Number(actorDomOwn.dodgeIgnorePct || 0);
+  const totalDodgeIgnore = Math.min(0.90, Math.max(anyDodgeIgnore, critDodgeIgnore, strikeDodgeIgnore) + domDodgeIgnore);
+  if (totalDodgeIgnore > 0) dodgeChance *= Math.max(0.10, 1 - totalDodgeIgnore);
+  if (opts?.forcedDodgeIgnore) dodgeChance = 0;
+
+  if (dodgeChance <= 0 || rng() >= dodgeChance) return null;
+
+  const currentTurn = Number(opts?.turnNumber || target.state?.turnCount || actor.state?.turnCount || 1);
+  for (const e of targetV13) {
+    if (e.onDodgeStealAtkPct) {
+      if (!Array.isArray(target.state.dodgeStealStacks)) target.state.dodgeStealStacks = [];
+      const maxStacks = Number(e.onDodgeStealMaxStacks || 3);
+      const duration = Number(e.onDodgeStealTurns || 3);
+      const alreadyTriggeredThisTurn = target.state.dodgeStealLastTurn === currentTurn;
+      if (!alreadyTriggeredThisTurn && target.state.dodgeStealStacks.length < maxStacks) {
+        const rawStolen = Math.floor(actor.atk * e.onDodgeStealAtkPct);
+        const prevVictimAtk = actor.atk;
+        actor.atk = Math.max(50, actor.atk - rawStolen);
+        const actualStolen = Math.max(0, prevVictimAtk - actor.atk);
+        if (actualStolen > 0) {
+          target.atk += actualStolen;
+          target.state.dodgeStealLastTurn = currentTurn;
+          target.state.dodgeStealStacks.push({
+            sourceId: e.id || 'dodge_steal',
+            amount: actualStolen,
+            turns: duration,
+            victim: actor,
+            thief: target,
+          });
+        }
+      }
+    }
+    if (e.onDodgeHealPct) {
+      applyHeal(target, target.maxHp * e.onDodgeHealPct);
+    }
+    if (e.onDodgeAtkBuffPct) {
+      const cap = e.onDodgeAtkBuffMax || 0.36;
+      target.state._dodgeAtkSum = target.state._dodgeAtkSum || 0;
+      if (target.state._dodgeAtkSum < cap) {
+        const addRate = Math.min(e.onDodgeAtkBuffPct, cap - target.state._dodgeAtkSum);
+        target.state._dodgeAtkSum += addRate;
+        target.atk += Math.floor(target.atk * addRate);
+      }
+    }
+  }
+
+  let bestCounter = null;
+  if (hasPet(target, 'thai_am_ngoc_tho')) {
+    bestCounter = { ratio: 0.80, pierce: 0, label: 'Nguyệt Hoa Phản Công (80% ATK)' };
+  }
+  for (const e of targetV13) {
+    if (e.dodgeCounterAtkRatio > 0) {
+      const better = !bestCounter
+        || e.dodgeCounterAtkRatio > bestCounter.ratio
+        || (e.dodgeCounterAtkRatio === bestCounter.ratio && (e.dodgeCounterDefPierce || 0) > bestCounter.pierce);
+      if (better) {
+        bestCounter = {
+          ratio: e.dodgeCounterAtkRatio,
+          pierce: e.dodgeCounterDefPierce || 0,
+          label: e.dodgeCounterLabel || e.label || e.source,
+        };
+      }
+    }
+  }
+  if (hasItem(target, 'soul_epic_5')) target.state.nextHitBonusPct += 15;
+  const triggerCounter = Boolean(bestCounter);
+  return {
+    damage: 0,
+    isCrit: false,
+    isMiss: true,
+    isDodged: true,
+    triggerCounter,
+    counterAtkRatio: bestCounter?.ratio || 0,
+    counterDefPierce: bestCounter?.pierce || 0,
+    counterLabel: bestCounter?.label || null,
+    shieldPiercePct: 0,
+    lifestealPct: 0,
+    onHitMaxHpHealPct: 0,
+    applyOnHitEffects: null,
+    instantExecute: false,
+    haxTriggered: fastMode
+      ? null
+      : (bestCounter ? `${bestCounter.label} (Né & Phản Công)` : 'Thân Pháp Né Đòn'),
+  };
+}
+
+/**
  * Giai đoạn 3: Tính toán ra đòn (onAttack)
  */
 export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { multiplier: 1, isTrueDamage: false }, opts = {}) {
@@ -1601,103 +1721,15 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
   const isCrit = rng() < effCritRate;
 
   // 2. Tính tổng Né Tránh của target
-  let dodgeChance = sumV13Prop(targetV13, 'dodgePct')
-    + Number(targetDomOwn.dodgeBonusPct || 0)
-    + (target.state?.ultDodgeBuffTurns > 0 ? Number(target.state.ultDodgeBuffPct || 0) : 0);
-  if (hasPet(target, 'thai_am_ngoc_tho')) dodgeChance += 0.30;
-  if (hasPet(target, 'phong_vu_tieu_tuoc')) dodgeChance += 0.12;
-  if (hasItem(target, 'soul_epic_5')) dodgeChance += 0.25;
-  if (hasItem(target, 'weapon_rare_4')) dodgeChance += 0.10;
-  if (hasItem(target, 'soul_common_2')) dodgeChance += 0.05;
-  dodgeChance = Math.min(0.65, dodgeChance);
-
-  const anyDodgeIgnore = maxV13Prop(actorV13, 'dodgeIgnorePct');
-  const critDodgeIgnore = isCrit ? maxV13Prop(actorV13, 'critDodgeIgnorePct') : 0;
-  const domDodgeIgnore = Number(actorDomOwn.dodgeIgnorePct || 0);
-  const totalDodgeIgnore = Math.min(0.90, Math.max(anyDodgeIgnore, critDodgeIgnore) + domDodgeIgnore);
-  if (totalDodgeIgnore > 0) dodgeChance *= Math.max(0.10, 1 - totalDodgeIgnore);
-  if (opts?.forcedDodgeIgnore) dodgeChance = 0;
-
-  if (dodgeChance > 0 && rng() < dodgeChance) {
-    // Kích hoạt nội tại khi Né (cướp ATK có thời hạn 3 hiệp, tối đa 1 lần/hiệp & 3 tầng / hồi HP / tích ATK)
-    const currentTurn = Number(opts?.turnNumber || target.state?.turnCount || actor.state?.turnCount || 1);
-    for (const e of targetV13) {
-      if (e.onDodgeStealAtkPct) {
-        if (!Array.isArray(target.state.dodgeStealStacks)) target.state.dodgeStealStacks = [];
-        const maxStacks = Number(e.onDodgeStealMaxStacks || 3);
-        const duration = Number(e.onDodgeStealTurns || 3);
-        const alreadyTriggeredThisTurn = target.state.dodgeStealLastTurn === currentTurn;
-        if (!alreadyTriggeredThisTurn && target.state.dodgeStealStacks.length < maxStacks) {
-          const rawStolen = Math.floor(actor.atk * e.onDodgeStealAtkPct);
-          const prevVictimAtk = actor.atk;
-          actor.atk = Math.max(50, actor.atk - rawStolen);
-          const actualStolen = Math.max(0, prevVictimAtk - actor.atk);
-          if (actualStolen > 0) {
-            target.atk += actualStolen;
-            target.state.dodgeStealLastTurn = currentTurn;
-            target.state.dodgeStealStacks.push({
-              sourceId: e.id || 'dodge_steal',
-              amount: actualStolen,
-              turns: duration,
-              victim: actor,
-              thief: target,
-            });
-          }
-        }
-      }
-      if (e.onDodgeHealPct) {
-        applyHeal(target, target.maxHp * e.onDodgeHealPct);
-      }
-      if (e.onDodgeAtkBuffPct) {
-        const cap = e.onDodgeAtkBuffMax || 0.36;
-        target.state._dodgeAtkSum = target.state._dodgeAtkSum || 0;
-        if (target.state._dodgeAtkSum < cap) {
-          const addRate = Math.min(e.onDodgeAtkBuffPct, cap - target.state._dodgeAtkSum);
-          target.state._dodgeAtkSum += addRate;
-          target.atk += Math.floor(target.atk * addRate);
-        }
-      }
-    }
-    // Chọn nguồn phản công khi né MẠNH NHẤT (không để weapon 70% ghi đè legacy 80% hay Pet 90%!)
-    let bestCounter = null;
-    if (hasPet(target, 'thai_am_ngoc_tho')) {
-      bestCounter = { ratio: 0.80, pierce: 0, label: 'Nguyệt Hoa Phản Công (80% ATK)' };
-    }
-    for (const e of targetV13) {
-      if (e.dodgeCounterAtkRatio > 0) {
-        const better = !bestCounter
-          || e.dodgeCounterAtkRatio > bestCounter.ratio
-          || (e.dodgeCounterAtkRatio === bestCounter.ratio && (e.dodgeCounterDefPierce || 0) > bestCounter.pierce);
-        if (better) {
-          bestCounter = {
-            ratio: e.dodgeCounterAtkRatio,
-            pierce: e.dodgeCounterDefPierce || 0,
-            label: e.dodgeCounterLabel || e.label || e.source,
-          };
-        }
-      }
-    }
-    if (hasItem(target, 'soul_epic_5')) target.state.nextHitBonusPct += 15;
-    const triggerCounter = Boolean(bestCounter);
-    return {
-      damage: 0,
-      isCrit: false,
-      isMiss: true,
-      isDodged: true,
-      triggerCounter,
-      counterAtkRatio: bestCounter?.ratio || 0,
-      counterDefPierce: bestCounter?.pierce || 0,
-      counterLabel: bestCounter?.label || null,
-      shieldPiercePct: 0,
-      lifestealPct: 0,
-      onHitMaxHpHealPct: 0,
-      applyOnHitEffects: null,
-      instantExecute: false,
-      haxTriggered: fastMode
-        ? null
-        : (bestCounter ? `${bestCounter.label} (Né & Phản Công)` : 'Thân Pháp Né Đòn'),
-    };
-  }
+  const dodgeRes = evaluateTargetDodgePhase(actor, target, rng, {
+    isCrit,
+    extraDodgeIgnorePct: opts?.extraDodgeIgnorePct || 0,
+    forcedDodgeIgnore: Boolean(opts?.forcedDodgeIgnore),
+    turnNumber: opts?.turnNumber,
+    fastMode,
+    checkGuaranteedDodge: false,
+  });
+  if (dodgeRes) return dodgeRes;
 
   // 3. Áp dụng debuff ATK/DEF & Xuyên Giáp tích hợp từ Pet + Vũ Khí + Linh Vực
   const defToAtk = Math.floor((actor.def || 0) * (sumV13Prop(actorV13, 'defToAtkPct') + Number(actorDomOwn.defToAtkPct || 0)));

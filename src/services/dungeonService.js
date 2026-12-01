@@ -104,11 +104,14 @@ async function loadDungeonPityClaims(userId) {
   if (_memStore) {
     return _memStore.pityClaims.get(uid) || { hon_nguyen_dungeon_pity: 0, hon_nguyen_weekly_drop_key: null };
   }
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('v20_pity_claims')
     .select('hon_nguyen_dungeon_pity, hon_nguyen_weekly_drop_key')
     .eq('user_id', uid)
     .maybeSingle();
+  if (error) {
+    throw new Error(`[DungeonService:loadDungeonPityClaims] ${error.message || JSON.stringify(error)}`);
+  }
   return data || { hon_nguyen_dungeon_pity: 0, hon_nguyen_weekly_drop_key: null };
 }
 
@@ -119,9 +122,12 @@ async function saveDungeonPityClaims(userId, patch) {
     _memStore.pityClaims.set(uid, { ...prev, ...patch });
     return;
   }
-  await supabase
+  const { error } = await supabase
     .from('v20_pity_claims')
     .upsert({ user_id: uid, ...patch, updated_at: new Date().toISOString() }, { onConflict: 'user_id' });
+  if (error) {
+    throw new Error(`[DungeonService:saveDungeonPityClaims] ${error.message || JSON.stringify(error)}`);
+  }
 }
 
 function getTodayKey() {
@@ -283,12 +289,17 @@ async function grantDungeonRewards(userId, ltAmount, items = []) {
   const uniqueItems = [...itemCounts.keys()];
 
   const [uRes, invRes, qRes] = await Promise.all([
-    lt > 0 ? supabase.from('users').select('linh_thach').eq('user_id', uid).maybeSingle() : Promise.resolve({ data: null }),
+    lt > 0 ? supabase.from('users').select('linh_thach').eq('user_id', uid).maybeSingle() : Promise.resolve({ data: null, error: null }),
     uniqueItems.length > 0
       ? supabase.from('user_inventory').select('id, item_id, quantity').eq('user_id', uid).in('item_id', uniqueItems)
-      : Promise.resolve({ data: [] }),
+      : Promise.resolve({ data: [], error: null }),
     supabase.from('user_quests').select('weekly_dungeon_explorer_done').eq('user_id', uid).maybeSingle(),
   ]);
+  for (const r of [uRes, invRes, qRes]) {
+    if (r?.error) {
+      throw new Error(`[DungeonService:grantDungeonRewards:read] ${r.error.message || JSON.stringify(r.error)}`);
+    }
+  }
 
   const tasks = [];
   if (lt > 0) {
@@ -315,7 +326,12 @@ async function grantDungeonRewards(userId, ltAmount, items = []) {
     );
   }
   if (tasks.length > 0) {
-    await Promise.all(tasks);
+    const writeRes = await Promise.all(tasks);
+    for (const r of writeRes) {
+      if (r?.error) {
+        throw new Error(`[DungeonService:grantDungeonRewards:write] ${r.error.message || JSON.stringify(r.error)}`);
+      }
+    }
   }
   if (itemCounts.size > 0) {
     invalidateInventoryCache(uid);

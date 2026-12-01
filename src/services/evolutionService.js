@@ -66,7 +66,7 @@ export const CRAFT_EVO_CRYSTAL_LT = 2500;
 export const WEAPON_EVO_MIN_GRADE = 'B';
 export const WEAPON_EVO_STONE_COST = 2;
 export const WEAPON_EVO_LT_COST = 6000;
-export const CRAFT_BINH_TINH_SHARDS = 15;
+export const CRAFT_BINH_TINH_SHARDS = 3;
 export const CRAFT_BINH_TINH_LT = 3000;
 export const HON_NGUYEN_DAO_TINH_COST = 1;
 export const HON_NGUYEN_EVO_CRYSTAL_COST = 5;
@@ -221,9 +221,16 @@ export function resolveEvolutionLtTier(rawTierOrLt = 5) {
   return tiers.find((t) => t.tier === key) || tiers[4];
 }
 
+function assertEvoDbOk(res, ctx = 'DB') {
+  if (res?.error) {
+    throw new Error(`[EvolutionService:${ctx}] ${res.error.message || JSON.stringify(res.error)}`);
+  }
+  return res;
+}
+
 async function loadEvolutionContext(cleanId, options = {}) {
   if (supabase) {
-    const [{ user }, { data: pets }, { data: items }, { data: domains }, { data: invRows }, busyAssets] = await Promise.all([
+    const [{ user }, petsRes, itemsRes, domainsRes, invRes, loadoutsRes, busyAssets] = await Promise.all([
       ensureUserInitialized(cleanId, {
         username: pickCleanDisplayValue(options.username, options.fallbackUsername),
         avatarUrl: pickCleanDisplayValue(options.avatarUrl),
@@ -232,24 +239,41 @@ async function loadEvolutionContext(cleanId, options = {}) {
       supabase.from('user_pet_items').select('*').eq('user_id', cleanId),
       supabase.from('user_domains').select('*').eq('user_id', cleanId),
       supabase.from('user_inventory').select('item_id, quantity').eq('user_id', cleanId).in('item_id', ['evo_crystal', 'chaos_essence_shard', 'hon_nguyen_dao_tinh', 'chan_than_binh_tinh', 'chan_than_binh_manh']),
+      supabase.from('user_loadouts').select('weapon_id, gem_id, soul_id').eq('user_id', cleanId),
       getUserBusyExplorationAssets(cleanId).catch(() => null),
     ]);
-    const inv = Object.fromEntries((invRows || []).map((r) => [r.item_id, Number(r.quantity || 0)]));
+    assertEvoDbOk(petsRes, 'loadEvolutionContext:user_pets');
+    assertEvoDbOk(itemsRes, 'loadEvolutionContext:user_pet_items');
+    assertEvoDbOk(domainsRes, 'loadEvolutionContext:user_domains');
+    assertEvoDbOk(invRes, 'loadEvolutionContext:user_inventory');
+    assertEvoDbOk(loadoutsRes, 'loadEvolutionContext:user_loadouts');
+    const pets = petsRes.data || [];
+    const items = itemsRes.data || [];
+    const domains = domainsRes.data || [];
+    const invRows = invRes.data || [];
+    const loadouts = loadoutsRes.data || [];
+    const inv = Object.fromEntries(invRows.map((r) => [r.item_id, Number(r.quantity || 0)]));
+    const loadoutWeaponIds = new Set(loadouts.map((l) => l?.weapon_id).filter(Boolean).map(String));
     return {
       user,
-      pets: pets || [],
-      items: items || [],
-      domains: domains || [],
+      pets,
+      items,
+      domains,
       inv,
+      loadouts,
+      loadoutWeaponIds,
       busyAssets: busyAssets || { isExploring: false, busyPetIds: new Set(), busyItemIds: new Set(), busyDomainIds: new Set() },
     };
   }
+  const loadouts = memEvoStore.loadouts.get(cleanId) || [];
   return {
     user: memEvoStore.users.get(cleanId) || { user_id: cleanId, linh_thach: 0 },
     pets: memEvoStore.pets.get(cleanId) || [],
     items: memEvoStore.items.get(cleanId) || [],
     domains: memEvoStore.domains.get(cleanId) || [],
     inv: memEvoStore.inventory.get(cleanId) || {},
+    loadouts,
+    loadoutWeaponIds: new Set(loadouts.map((l) => l?.weapon_id).filter(Boolean).map(String)),
     busyAssets: { isExploring: false, busyPetIds: new Set(), busyItemIds: new Set(), busyDomainIds: new Set() },
   };
 }
@@ -280,7 +304,7 @@ export async function getEvolutionHub(userId, options = {}) {
     }, { defaultTitle: `${uiEm('ui_warn')} LỖI ĐỊNH DANH NGƯỜI DÙNG` });
   }
 
-  const { user, pets, items, domains, inv, busyAssets } = await loadEvolutionContext(cleanId, options);
+  const { user, pets, items, domains, inv, loadoutWeaponIds, busyAssets } = await loadEvolutionContext(cleanId, options);
   const bal = Number(user?.linh_thach || 0);
   const crystals = Number(inv.evo_crystal || 0);
   const shards = Number(inv.chaos_essence_shard || 0);
@@ -299,6 +323,7 @@ export async function getEvolutionHub(userId, options = {}) {
     const qty = Math.max(1, Number(it.quantity || 1));
     const isEq = Boolean(it.equipped_to_pet || it.slot);
     if (isEq && qty <= 1) return false;
+    if (loadoutWeaponIds?.has(String(it.item_id)) && qty <= 1) return false;
     if (busyAssets?.isExploring && busyAssets.busyItemIds?.has(it.item_id) && qty <= 1) return false;
     return true;
   });
@@ -996,11 +1021,14 @@ export async function craftEvoCrystal(userId, options = {}) {
 async function consumeInventoryQty(cleanId, inv, itemId, amount, nowIso) {
   const nextQty = Math.max(0, Number(inv[itemId] || 0) - amount);
   if (supabase) {
-    await supabase
-      .from('user_inventory')
-      .update({ quantity: nextQty, updated_at: nowIso })
-      .eq('user_id', cleanId)
-      .eq('item_id', itemId);
+    assertEvoDbOk(
+      await supabase
+        .from('user_inventory')
+        .update({ quantity: nextQty, updated_at: nowIso })
+        .eq('user_id', cleanId)
+        .eq('item_id', itemId),
+      `consumeInventoryQty:${itemId}`,
+    );
   } else {
     inv[itemId] = nextQty;
   }
@@ -1010,26 +1038,36 @@ async function consumeInventoryQty(cleanId, inv, itemId, amount, nowIso) {
 async function addInventoryQty(cleanId, inv, itemId, amount, nowIso) {
   const nextQty = Number(inv[itemId] || 0) + amount;
   if (supabase) {
-    const { data: ex } = await supabase
-      .from('user_inventory')
-      .select('quantity')
-      .eq('user_id', cleanId)
-      .eq('item_id', itemId)
-      .maybeSingle();
-    if (ex) {
+    const exRes = assertEvoDbOk(
       await supabase
         .from('user_inventory')
-        .update({ quantity: Number(ex.quantity || 0) + amount, updated_at: nowIso })
+        .select('quantity')
         .eq('user_id', cleanId)
-        .eq('item_id', itemId);
+        .eq('item_id', itemId)
+        .maybeSingle(),
+      `addInventoryQty:select:${itemId}`,
+    );
+    const ex = exRes?.data;
+    if (ex) {
+      assertEvoDbOk(
+        await supabase
+          .from('user_inventory')
+          .update({ quantity: Number(ex.quantity || 0) + amount, updated_at: nowIso })
+          .eq('user_id', cleanId)
+          .eq('item_id', itemId),
+        `addInventoryQty:update:${itemId}`,
+      );
     } else {
-      await supabase.from('user_inventory').insert({
-        user_id: cleanId,
-        item_id: itemId,
-        item_category: 'consumable',
-        quantity: amount,
-        updated_at: nowIso,
-      });
+      assertEvoDbOk(
+        await supabase.from('user_inventory').insert({
+          user_id: cleanId,
+          item_id: itemId,
+          item_category: 'consumable',
+          quantity: amount,
+          updated_at: nowIso,
+        }),
+        `addInventoryQty:insert:${itemId}`,
+      );
     }
   } else {
     inv[itemId] = nextQty;
@@ -1037,7 +1075,7 @@ async function addInventoryQty(cleanId, inv, itemId, amount, nowIso) {
   return nextQty;
 }
 
-function findSpareMythicWeaponSacrifice(items, busyAssets, { excludeRowId = null, excludeItemId = null, requestedId = null } = {}) {
+function findSpareMythicWeaponSacrifice(items, busyAssets, { excludeRowId = null, excludeItemId = null, requestedId = null, loadoutWeaponIds = null } = {}) {
   const candidates = (items || []).filter((it) => {
     const meta = EQUIPMENT_BY_ID[it.item_id];
     if (!meta || meta.item_type !== 'weapon') return false;
@@ -1049,6 +1087,7 @@ function findSpareMythicWeaponSacrifice(items, busyAssets, { excludeRowId = null
     if (excludeItemId && it.item_id === excludeItemId && !it.id && qty <= 1) return false;
     const isEquipped = Boolean(it.equipped_to_pet || it.slot);
     if (isEquipped && qty <= 1) return false;
+    if (loadoutWeaponIds?.has(String(it.item_id)) && qty <= 1) return false;
     if (busyAssets?.isExploring && busyAssets.busyItemIds?.has(it.item_id) && qty <= 1) return false;
     return true;
   });
@@ -1067,14 +1106,23 @@ async function consumeOneItemRow(cleanId, targetRow, nowIso) {
   const prevQty = Math.max(1, Number(targetRow.quantity || 1));
   if (supabase) {
     if (prevQty > 1) {
-      await supabase.from('user_pet_items').update({ quantity: prevQty - 1 }).eq('id', targetRow.id);
+      assertEvoDbOk(
+        await supabase.from('user_pet_items').update({ quantity: prevQty - 1 }).eq('id', targetRow.id),
+        'consumeOneItemRow:update',
+      );
     } else {
-      await supabase.from('user_pet_items').delete().eq('id', targetRow.id);
-      await supabase
-        .from('user_loadouts')
-        .update({ weapon_id: null, updated_at: nowIso })
-        .eq('user_id', cleanId)
-        .eq('weapon_id', targetRow.item_id);
+      assertEvoDbOk(
+        await supabase.from('user_pet_items').delete().eq('id', targetRow.id),
+        'consumeOneItemRow:delete',
+      );
+      assertEvoDbOk(
+        await supabase
+          .from('user_loadouts')
+          .update({ weapon_id: null, updated_at: nowIso })
+          .eq('user_id', cleanId)
+          .eq('weapon_id', targetRow.item_id),
+        'consumeOneItemRow:loadoutClear',
+      );
     }
   } else if (prevQty > 1) {
     targetRow.quantity = prevQty - 1;
@@ -1106,7 +1154,7 @@ export async function craftChanThanBinhTinh(userId, options = {}) {
   const nowIso = now.toISOString();
 
   return withEvoLock(cleanId, async () => {
-    const { user, items, inv, busyAssets } = await loadEvolutionContext(cleanId, options);
+    const { user, items, inv, loadoutWeaponIds, busyAssets } = await loadEvolutionContext(cleanId, options);
     const manhQty = Number(inv.chan_than_binh_manh || 0);
     if (manhQty < CRAFT_BINH_TINH_SHARDS) {
       return withEvolutionBotGhostContract({
@@ -1118,7 +1166,7 @@ export async function craftChanThanBinhTinh(userId, options = {}) {
     }
 
     const reqSacrifice = options.sacrificeItemId ?? options.targetAsset ?? null;
-    const sacrifice = findSpareMythicWeaponSacrifice(items, busyAssets, { requestedId: reqSacrifice });
+    const sacrifice = findSpareMythicWeaponSacrifice(items, busyAssets, { requestedId: reqSacrifice, loadoutWeaponIds });
     if (!sacrifice) {
       return withEvolutionBotGhostContract({
         success: false,
@@ -1143,7 +1191,10 @@ export async function craftChanThanBinhTinh(userId, options = {}) {
     const nextBinhTinh = await addInventoryQty(cleanId, inv, 'chan_than_binh_tinh', 1, nowIso);
     await consumeOneItemRow(cleanId, sacrifice, nowIso);
     if (supabase) {
-      await supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', cleanId);
+      assertEvoDbOk(
+        await supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', cleanId),
+        'craftChanThanBinhTinh:user',
+      );
       invalidateInventoryCache(cleanId);
     } else {
       user.linh_thach = nextBal;
@@ -1190,7 +1241,7 @@ export async function evolveWeapon(userId, itemIdOrOpts, maybeOpts = {}) {
   const nowIso = now.toISOString();
 
   return withEvoLock(cleanId, async () => {
-    const { user, items, inv, busyAssets } = await loadEvolutionContext(cleanId, options);
+    const { user, items, inv, loadoutWeaponIds, busyAssets } = await loadEvolutionContext(cleanId, options);
     const reqNeedle = String(options.itemId ?? options.item_id ?? '').trim().toLowerCase();
     const target = (items || []).find((it) => (
       (reqNeedle && (String(it.id ?? '').toLowerCase() === reqNeedle || String(it.item_id || '').toLowerCase() === reqNeedle))
@@ -1226,6 +1277,14 @@ export async function evolveWeapon(userId, itemIdOrOpts, maybeOpts = {}) {
     }
 
     const qty = Math.max(1, Number(target.quantity || 1));
+    if (qty !== 1) {
+      return withEvolutionBotGhostContract({
+        success: false,
+        status: 200,
+        error: 'INVALID_UNIQUE_QUANTITY',
+        message: 'Pháp Bảo Độc Nhất phải có số lượng duy nhất (`quantity = 1`) mới có thể Tiến Hóa Chân Thần!',
+      }, { defaultTitle: errTitle });
+    }
     if (busyAssets?.isExploring && busyAssets.busyItemIds?.has(target.item_id) && qty <= 1) {
       return withEvolutionBotGhostContract({
         success: false,
@@ -1259,6 +1318,7 @@ export async function evolveWeapon(userId, itemIdOrOpts, maybeOpts = {}) {
       excludeRowId: target.id ?? target.item_id,
       excludeItemId: target.item_id,
       requestedId: options.sacrificeItemId,
+      loadoutWeaponIds,
     });
     if (!sacrifice) {
       return withEvolutionBotGhostContract({
@@ -1285,10 +1345,12 @@ export async function evolveWeapon(userId, itemIdOrOpts, maybeOpts = {}) {
     await consumeOneItemRow(cleanId, sacrifice, nowIso);
 
     if (supabase) {
-      await Promise.all([
+      const [uRes, itRes] = await Promise.all([
         supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', cleanId),
         supabase.from('user_pet_items').update({ is_evolved: true, evolved_at: nowIso }).eq('id', target.id),
       ]);
+      assertEvoDbOk(uRes, 'evolveWeapon:user');
+      assertEvoDbOk(itRes, 'evolveWeapon:item');
       invalidateInventoryCache(cleanId);
       invalidateUniqueItemCard(target.item_id);
     } else {
@@ -1382,7 +1444,7 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
         success: false,
         status: 200,
         error: 'ALREADY_HON_NGUYEN',
-        message: `${em('su_tier_honnguyen')} **${target.pet_name}** đã đạt cảnh giới **Tối Thượng Hồn Nguyên** rồi!`,
+        message: `${em('su_tier_honnguyen', em('su_tier_toithuong'))} **${target.pet_name}** đã đạt cảnh giới **Tối Thượng Hồn Nguyên** rồi!`,
       }, { defaultTitle: errTitle });
     }
 
@@ -1461,7 +1523,10 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
     if (!succeeded) {
       // THẤT BẠI: CHỈ trừ Linh Thạch; GIỮ NGUYÊN Hồn Nguyên Đạo Tinh & Hồng Mông Tiến Hóa Tinh!
       if (supabase) {
-        await supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', cleanId);
+        assertEvoDbOk(
+          await supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', cleanId),
+          'evolveHonNguyen:failUser',
+        );
       } else {
         user.linh_thach = nextBal;
       }
@@ -1498,7 +1563,7 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
     const nextEvoCrystal = await consumeInventoryQty(cleanId, inv, 'evo_crystal', HON_NGUYEN_EVO_CRYSTAL_COST, nowIso);
 
     if (supabase) {
-      await Promise.all([
+      const [uRes, petRes] = await Promise.all([
         supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', cleanId),
         supabase.from('user_pets').update({
           is_hon_nguyen: true,
@@ -1512,9 +1577,10 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
           power_score: scaled.power_score,
         }).eq('pet_id', target.pet_id),
       ]);
+      assertEvoDbOk(uRes, 'evolveHonNguyen:user');
+      assertEvoDbOk(petRes, 'evolveHonNguyen:pet');
       invalidateInventoryCache(cleanId);
       invalidateUniquePetCard(target.pet_type);
-      invalidateUniqueItemCard(target.pet_type);
     } else {
       user.linh_thach = nextBal;
       target.is_hon_nguyen = true;
@@ -1551,7 +1617,7 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
       hon_nguyen_dao_tinh_remaining: nextDaoTinh,
       evo_crystal_remaining: nextEvoCrystal,
       evolved_image_url: evolvedImageUrl,
-      title: `${em('su_tier_honnguyen')} ĐỘT PHÁ TỐI THƯỢNG HỒN NGUYÊN THÀNH CÔNG!!`,
+      title: `${em('su_tier_honnguyen', em('su_tier_toithuong'))} ĐỘT PHÁ TỐI THƯỢNG HỒN NGUYÊN THÀNH CÔNG!!`,
       description: msg,
       message: msg,
       color: '#ec4899',

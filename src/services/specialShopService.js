@@ -187,7 +187,7 @@ export const SPECIAL_SHOP_CATALOG = [
     weekly_limit: 5,
     lifetime_limit: null,
     icon: em('chan_than_binh_manh', em('chaos_essence_shard')),
-    description: ALL_CONSUMABLE_BY_ID.chan_than_binh_manh?.description || '15 mảnh + 1 Vũ Khí Thần Thoại thường + 3.000 LT chế thành 1 Chân Thần Binh Tinh.',
+    description: ALL_CONSUMABLE_BY_ID.chan_than_binh_manh?.description || '3 mảnh + 1 Vũ Khí Thần Thoại thường + 3.000 LT chế thành 1 Chân Thần Binh Tinh.',
   },
   {
     item_id: 'mythic_selector_card',
@@ -340,10 +340,13 @@ async function loadPurchaseMap(cleanId, weekKey) {
   if (!supabase) {
     return memSpecialStore.purchases.get(cleanId) || {};
   }
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('special_shop_purchases')
     .select('item_id, week_key, quantity')
     .eq('user_id', cleanId);
+  if (error) {
+    throw new Error(`[SpecialShopService:loadPurchaseMap] ${error.message || JSON.stringify(error)}`);
+  }
   const weekly = {};
   const lifetime = {};
   for (const row of data || []) {
@@ -364,10 +367,18 @@ async function loadShopV20State(cleanId) {
       honNguyenLastBuy: pity.hon_nguyen_shop_last_buy || null,
     };
   }
-  const [{ data: evPets }, { data: pityRow }] = await Promise.all([
+  const [petsRes, pityRes] = await Promise.all([
     supabase.from('user_pets').select('pet_id').eq('user_id', cleanId).eq('is_evolved', true).limit(1),
     supabase.from('v20_pity_claims').select('hon_nguyen_shop_last_buy').eq('user_id', cleanId).maybeSingle(),
   ]);
+  if (petsRes?.error) {
+    throw new Error(`[SpecialShopService:loadShopV20State:pets] ${petsRes.error.message || JSON.stringify(petsRes.error)}`);
+  }
+  if (pityRes?.error) {
+    throw new Error(`[SpecialShopService:loadShopV20State:pity] ${pityRes.error.message || JSON.stringify(pityRes.error)}`);
+  }
+  const evPets = petsRes?.data;
+  const pityRow = pityRes?.data;
   return {
     hasEvolvedPet: Boolean(Array.isArray(evPets) && evPets.length > 0),
     honNguyenLastBuy: pityRow?.hon_nguyen_shop_last_buy || null,
@@ -599,12 +610,15 @@ export async function buySpecialShopItem(userId, rawItemId, rawQty = 1, options 
       boughtWeek = Number(pMap.weekly[itemId] || 0);
       boughtLifetime = Number(pMap.lifetime[itemId] || 0);
       if (item.category === 'frame') {
-        const { data: fRow } = await supabase
+        const { data: fRow, error: frameReadErr } = await supabase
           .from('user_frames')
           .select('frame_id')
           .eq('user_id', cleanId)
           .eq('frame_id', itemId)
           .maybeSingle();
+        if (frameReadErr) {
+          throw new Error(`[SpecialShopService:buySpecialShopItem:readFrame] ${frameReadErr.message || JSON.stringify(frameReadErr)}`);
+        }
         frameAlreadyOwned = Boolean(fRow);
       }
     } else {
@@ -691,52 +705,59 @@ export async function buySpecialShopItem(userId, rawItemId, rawQty = 1, options 
 
     const nextCrystals = crystals - totalCostTt;
     if (supabase) {
-      await supabase
+      const { error: uErr } = await supabase
         .from('users')
         .update({ red_gold_crystals: nextCrystals, updated_at: nowIso })
         .eq('user_id', cleanId);
+      if (uErr) throw new Error(`[SpecialShopService:buySpecialShopItem:users] ${uErr.message || JSON.stringify(uErr)}`);
 
-      await supabase.from('special_shop_purchases').upsert({
+      const { error: pUpErr } = await supabase.from('special_shop_purchases').upsert({
         user_id: cleanId,
         item_id: itemId,
         week_key: schedule.week_key,
         quantity: boughtWeek + qty,
         updated_at: nowIso,
       }, { onConflict: 'user_id,item_id,week_key' });
+      if (pUpErr) throw new Error(`[SpecialShopService:buySpecialShopItem:purchases] ${pUpErr.message || JSON.stringify(pUpErr)}`);
 
       if (item.category === 'frame') {
-        await supabase.from('user_frames').upsert({
+        const { error: fUpErr } = await supabase.from('user_frames').upsert({
           user_id: cleanId,
           frame_id: itemId,
           purchased_at: nowIso,
         }, { onConflict: 'user_id,frame_id' });
+        if (fUpErr) throw new Error(`[SpecialShopService:buySpecialShopItem:frame] ${fUpErr.message || JSON.stringify(fUpErr)}`);
       } else {
-        const { data: invRow } = await supabase
+        const { data: invRow, error: invReadErr } = await supabase
           .from('user_inventory')
           .select('quantity')
           .eq('user_id', cleanId)
           .eq('item_id', itemId)
           .maybeSingle();
+        if (invReadErr) throw new Error(`[SpecialShopService:buySpecialShopItem:invRead] ${invReadErr.message || JSON.stringify(invReadErr)}`);
         if (invRow) {
-          await supabase
+          const { error: invUpdErr } = await supabase
             .from('user_inventory')
             .update({ quantity: Number(invRow.quantity || 0) + qty, updated_at: nowIso })
             .eq('user_id', cleanId)
             .eq('item_id', itemId);
+          if (invUpdErr) throw new Error(`[SpecialShopService:buySpecialShopItem:invUpdate] ${invUpdErr.message || JSON.stringify(invUpdErr)}`);
         } else {
-          await supabase.from('user_inventory').insert({
+          const { error: invInsErr } = await supabase.from('user_inventory').insert({
             user_id: cleanId,
             item_id: itemId,
             item_category: 'consumable',
             quantity: qty,
             updated_at: nowIso,
           });
+          if (invInsErr) throw new Error(`[SpecialShopService:buySpecialShopItem:invInsert] ${invInsErr.message || JSON.stringify(invInsErr)}`);
         }
       }
       if (item.cooldown_days && itemId === 'hon_nguyen_dao_tinh') {
-        await supabase
+        const { error: hnUpErr } = await supabase
           .from('v20_pity_claims')
           .upsert({ user_id: cleanId, hon_nguyen_shop_last_buy: nowIso, updated_at: nowIso }, { onConflict: 'user_id' });
+        if (hnUpErr) throw new Error(`[SpecialShopService:buySpecialShopItem:pity] ${hnUpErr.message || JSON.stringify(hnUpErr)}`);
       }
       invalidateInventoryCache(cleanId);
     } else {

@@ -145,8 +145,8 @@ export async function compileCombatant(userOrId, role = 'attacker') {
   const petRarity = isHonNguyen
     ? 'Tối Thượng Hồn Nguyên'
     : (isEvolved && evoEntry && !isFuyumiFox ? 'Tối Thượng Chân Thần' : (pet.rarity || pet.pet_rarity || catalogPet?.rarity || 'Phàm Phẩm'));
-  const petRarityKey = resolveEntityDisplayRarityKey(catalogPet || pet, isEvolved);
-  const petIcon = pet.icon || petEmoji(petType, em('su_pet_paw'));
+  const petRarityKey = resolveEntityDisplayRarityKey(catalogPet || pet, isEvolved, isHonNguyen);
+  const petIcon = pet.icon || petEmoji(petType, em('su_pet_paw'), isEvolved, isHonNguyen);
   const element = pet.element || catalogPet?.element || 'Thổ';
   const level = Math.max(1, Number(pet.level) || 1);
   const star = Math.max(1, Number(pet.star) || 1);

@@ -98,15 +98,17 @@ export const RARITY_TIERS = {
   mythic: { key: 'mythic', label: 'Thần Thoại', dbKey: 'Than Thoai', dropRate: 0.6, color: '#f59e0b', colorDec: 16096779, emoji: tierEmoji('mythic'), emoji_key: tierEmojiKey('mythic') },
   unique_supreme: { key: 'unique_supreme', label: 'Tối Thượng', dbKey: 'Tối Thượng', dropRate: 0.03, color: '#f43f5e', colorDec: 16007006, emoji: tierEmoji('unique_supreme'), emoji_key: tierEmojiKey('unique_supreme') },
   evolved_supreme: { key: 'evolved_supreme', label: 'Tối Thượng Chân Thần', dbKey: 'Tối Thượng Chân Thần', dropRate: 0.0, color: '#fb7185', colorDec: 16478597, emoji: tierEmoji('evolved_supreme'), emoji_key: tierEmojiKey('evolved_supreme') },
+  hon_nguyen: { key: 'hon_nguyen', label: 'Tối Thượng Hồn Nguyên', dbKey: 'Tối Thượng Hồn Nguyên', dropRate: 0.0, color: '#ec4899', colorDec: 15485081, emoji: tierEmoji('hon_nguyen'), emoji_key: tierEmojiKey('hon_nguyen') },
   supreme: { key: 'supreme', label: 'Tối Thượng Thần Thoại', dbKey: 'Tối Thượng Thần Thoại', dropRate: 0.0, color: '#ec4899', colorDec: 15485081, emoji: tierEmoji('supreme'), emoji_key: tierEmojiKey('supreme') },
 };
 
 export function normalizeRarityKey(raw) {
   if (!raw) return 'common';
   const s = String(raw).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').trim();
+  if (s === 'hon_nguyen' || s.includes('hon nguyen')) return 'hon_nguyen';
   if (s === 'evolved_supreme' || s.includes('chan than') || s.includes('evolved')) return 'evolved_supreme';
   if (s === 'unique_supreme') return 'unique_supreme';
-  if (s === 'supreme' || (s.includes('toi thuong') && s.includes('than thoai')) || s.includes('hon nguyen')) return 'supreme';
+  if (s === 'supreme' || (s.includes('toi thuong') && s.includes('than thoai'))) return 'supreme';
   if (s.includes('toi thuong')) return 'unique_supreme';
   if (s.includes('than thoai') || s.includes('mythic')) return 'mythic';
   if (s.includes('tien pham') || s.includes('cuc pham') || s.includes('epic')) return 'epic';
@@ -116,10 +118,11 @@ export function normalizeRarityKey(raw) {
 
 export function isMythicBandRarity(raw) {
   const rk = normalizeRarityKey(raw);
-  return rk === 'mythic' || rk === 'unique_supreme' || rk === 'evolved_supreme' || rk === 'supreme';
+  return rk === 'mythic' || rk === 'unique_supreme' || rk === 'evolved_supreme' || rk === 'hon_nguyen' || rk === 'supreme';
 }
 
-export function resolveEntityDisplayRarityKey(entity = {}, isEvolved = false) {
+export function resolveEntityDisplayRarityKey(entity = {}, isEvolved = false, isHonNguyen = false) {
+  if (isHonNguyen || entity?.is_hon_nguyen) return 'hon_nguyen';
   if (entity?.is_exclusive_fuyumi || entity?.rarity_key === 'supreme') return 'supreme';
   if (isEvolved || entity?.is_evolved) return 'evolved_supreme';
   if (entity?.is_unique) return 'unique_supreme';

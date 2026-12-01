@@ -283,26 +283,35 @@ export async function addInventoryItem(userId, itemId, category, delta) {
     _memQuestStore.inventory.set(uid, inv);
     return nextQty;
   }
-  const { data: ex } = await supabase
+  const { data: ex, error: selErr } = await supabase
     .from('user_inventory')
     .select('quantity')
     .eq('user_id', userId)
     .eq('item_id', itemId)
     .maybeSingle();
+  if (selErr) {
+    throw new Error(`[QuestService:addInventoryItem:select:${itemId}] ${selErr.message || JSON.stringify(selErr)}`);
+  }
   const nextQty = Math.max(0, Number(ex?.quantity || 0) + delta);
   if (ex) {
-    await supabase
+    const { error: updErr } = await supabase
       .from('user_inventory')
       .update({ quantity: nextQty, updated_at: new Date().toISOString() })
       .eq('user_id', userId)
       .eq('item_id', itemId);
+    if (updErr) {
+      throw new Error(`[QuestService:addInventoryItem:update:${itemId}] ${updErr.message || JSON.stringify(updErr)}`);
+    }
   } else if (nextQty > 0) {
-    await supabase.from('user_inventory').insert({
+    const { error: insErr } = await supabase.from('user_inventory').insert({
       user_id: userId,
       item_id: itemId,
       item_category: category,
       quantity: nextQty,
     });
+    if (insErr) {
+      throw new Error(`[QuestService:addInventoryItem:insert:${itemId}] ${insErr.message || JSON.stringify(insErr)}`);
+    }
   }
   return nextQty;
 }
@@ -786,7 +795,12 @@ export async function claimDailyQuests(userId, options = {}) {
       dbTasks.push(addInventoryItem(cleanId, 'pet_star_stone', 'consumable', 1));
       dbTasks.push(addInventoryItem(cleanId, 'enchant_stone', 'consumable', 1));
     }
-    await Promise.all(dbTasks);
+    const dbResults = await Promise.all(dbTasks);
+    for (const r of dbResults) {
+      if (r && typeof r === 'object' && r.error) {
+        throw new Error(`[QuestService:challengeTower:write] ${r.error.message || JSON.stringify(r.error)}`);
+      }
+    }
     await grantCombatBondPoints(cleanId, 'tower_vein', 3, { now }).catch(() => null);
 
     const summaryLines = [
@@ -1284,11 +1298,14 @@ export async function challengeTower(userId, options = {}) {
 
     let rewardHonNguyenDaoTinh = 0;
     if (won && milestone?.honNguyenDaoTinh > 0) {
-      const { data: pityRow } = await supabase
+      const { data: pityRow, error: pityReadErr } = await supabase
         .from('v20_pity_claims')
         .select('hon_nguyen_tower500_claimed')
         .eq('user_id', cleanId)
         .maybeSingle();
+      if (pityReadErr) {
+        throw new Error(`[QuestService:challengeTower:readPity] ${pityReadErr.message || JSON.stringify(pityReadErr)}`);
+      }
       if (!pityRow?.hon_nguyen_tower500_claimed) {
         rewardHonNguyenDaoTinh = Number(milestone.honNguyenDaoTinh || 1);
       }
@@ -1339,7 +1356,12 @@ export async function challengeTower(userId, options = {}) {
           .upsert({ user_id: cleanId, hon_nguyen_tower500_claimed: true, updated_at: nowIso }, { onConflict: 'user_id' }),
       );
     }
-    await Promise.all(dbTasks);
+    const dbResults = await Promise.all(dbTasks);
+    for (const r of dbResults) {
+      if (r && typeof r === 'object' && r.error) {
+        throw new Error(`[QuestService:challengeTower:write] ${r.error.message || JSON.stringify(r.error)}`);
+      }
+    }
     await grantCombatBondPoints(cleanId, 'tower_vein', 3, { now }).catch(() => null);
 
     const rewardSummary = [
@@ -1589,12 +1611,18 @@ export async function claimTower500VeteranBonus(userId, options = {}) {
       towerFloor = Number(_memQuestStore.quests.get(cleanId)?.tower_floor || 0);
       alreadyClaimed = Boolean(_memQuestStore.pityClaims.get(cleanId)?.hon_nguyen_tower500_claimed);
     } else {
-      const [{ data: qRow }, { data: pRow }] = await Promise.all([
+      const [qRes, pRes] = await Promise.all([
         supabase.from('user_quests').select('tower_floor').eq('user_id', cleanId).maybeSingle(),
         supabase.from('v20_pity_claims').select('hon_nguyen_tower500_claimed').eq('user_id', cleanId).maybeSingle(),
       ]);
-      towerFloor = Number(qRow?.tower_floor || 0);
-      alreadyClaimed = Boolean(pRow?.hon_nguyen_tower500_claimed);
+      if (qRes?.error) {
+        throw new Error(`[QuestService:claimTower500VeteranBonus:quests] ${qRes.error.message || JSON.stringify(qRes.error)}`);
+      }
+      if (pRes?.error) {
+        throw new Error(`[QuestService:claimTower500VeteranBonus:pity] ${pRes.error.message || JSON.stringify(pRes.error)}`);
+      }
+      towerFloor = Number(qRes?.data?.tower_floor || 0);
+      alreadyClaimed = Boolean(pRes?.data?.hon_nguyen_tower500_claimed);
     }
 
     if (towerFloor < TOWER_MAX_FLOOR) {
@@ -1626,9 +1654,12 @@ export async function claimTower500VeteranBonus(userId, options = {}) {
       const prev = _memQuestStore.pityClaims.get(cleanId) || {};
       _memQuestStore.pityClaims.set(cleanId, { ...prev, hon_nguyen_tower500_claimed: true });
     } else {
-      await supabase
+      const { error: claimUpErr } = await supabase
         .from('v20_pity_claims')
         .upsert({ user_id: cleanId, hon_nguyen_tower500_claimed: true, updated_at: nowIso }, { onConflict: 'user_id' });
+      if (claimUpErr) {
+        throw new Error(`[QuestService:claimTower500VeteranBonus:upsert] ${claimUpErr.message || JSON.stringify(claimUpErr)}`);
+      }
       invalidateInventoryCache(cleanId);
     }
 

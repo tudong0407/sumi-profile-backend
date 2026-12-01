@@ -221,7 +221,7 @@ const KEMO_SPECS = [
     stat_mult: { atk: 1.37, def: 1.34, spd: 1.36, hp: 1.35 },
     hn_mult: { atk: 1.47, def: 1.42, spd: 1.45 },
     hax_skill: 'Thái Dương Chân Hỏa',
-    hax_description: 'Thiêu Đốt 6.5% MaxHP xuyên Khiên mỗi đòn, +25% Hấp Thụ DoT & Xuyên 35% DEF.',
+    hax_description: 'Thiêu Đốt 6.5% MaxHP xuyên Khiên mỗi đòn, +25% Kháng DoT & Xuyên 35% DEF.',
     hax: {
       label: 'Thái Dương Chân Hỏa',
       burnOnHitPct: 0.065,
@@ -548,12 +548,12 @@ const KEMO_SPECS = [
     stat_mult: { atk: 1.36, def: 1.35, spd: 1.38, hp: 1.35 },
     hn_mult: { atk: 1.44, def: 1.44, spd: 1.48 },
     hax_skill: 'Lưu Ly Tinh Kính',
-    hax_description: '+22% Né tránh, khi né tăng +9% ATK (tối đa 4 tầng) & phản 22% ST nhận vào.',
+    hax_description: '+22% Né tránh, khi né tăng +9% ATK (tối đa +36% ATK) & phản 22% ST nhận vào.',
     hax: {
       label: 'Lưu Ly Tinh Kính',
       dodgePct: 0.22,
       onDodgeAtkBuffPct: 0.09,
-      onDodgeAtkBuffMax: 4,
+      onDodgeAtkBuffMax: 0.36,
       reflectPct: 0.22,
     },
     ult: {
@@ -1436,6 +1436,7 @@ export const V20_UNIQUE_KEMO_PETS = KEMO_SPECS.map((s) => ({
   pet_type: s.pet_type,
   pet_name: s.pet_name,
   element: s.element,
+  role: s.role,
   species_tag: s.species_tag,
   archetype: s.archetype,
   rarity: 'Tối Thượng',
@@ -1784,6 +1785,7 @@ export const V20_MYTHIC_WEAPONS = MYTHIC_WEAPON_DATA.map((w) => ({
   rarity: 'Thần Thoại',
   rarity_key: 'mythic',
   element: w.el,
+  role: w.role,
   bonus_atk: w.atk,
   bonus_def: w.def,
   bonus_spd: w.spd,
@@ -1929,7 +1931,7 @@ const NEW_CT_WEAPON_DATA = [
     id: 'weapon_v20_ct_hondon', name: '« Hồng Mông Khai Thiên Cổ Cầm »', el: 'Hỗn Độn',
     atk: 865, def: 210, spd: 338, crit: 18,
     hax_skill: 'Hồng Mông Cầm Vận',
-    hax_description: 'Chuyển 16% ST thành Khiên, giảm 18% ATK địch đầu trận & +20% ST Kỹ Năng.',
+    hax_description: 'Chuyển 16% ST thành Khiên, giảm 18% ATK địch đầu trận & gây thêm 10% ATK ST Chuẩn.',
     hax: { dmgDealtToShieldPct: 0.16, startAtkDebuffPct: 0.18, startAtkDebuffTurns: 2, bonusTrueAtkPct: 0.10 },
     evo: {
       evolved_name: '« Chân Thần • Hồng Mông Khai Thiên Cổ Cầm »',
@@ -2504,6 +2506,7 @@ export const V20_DIVINE_REALMS = V20_REALM_DEFS.map((r) => ({
 // =========================================================================
 export function upgradeHonNguyenUltimateDef(ultDef) {
   if (!ultDef || typeof ultDef !== 'object') return null;
+  if (ultDef.hon_nguyen_upgraded) return ultDef;
 
   const round4 = (n) => Math.round(Number(n) * 10000) / 10000;
   const round2 = (n) => Math.round(Number(n) * 100) / 100;
@@ -2563,6 +2566,7 @@ export function upgradeHonNguyenUltimateDef(ultDef) {
 
   return {
     ...ultDef,
+    hon_nguyen_upgraded: true,
     name: `${ultDef.name} (Hồn Nguyên)`,
     cooldownTurns: nextCd,
     trigger: srcTr,
@@ -2711,7 +2715,7 @@ export const V20_STONES = [
     max_stack: 99,
     icon: em('chan_than_binh_tinh', em('evo_crystal')),
     file: 'shop/chan_than_binh_tinh.webp',
-    description: 'Tinh thể rèn luyện nâng cấp 30 Pháp Bảo Độc Nhất lên Pháp Bảo Chân Thần (/tienhoa). Ghép từ 15 Mảnh Chân Thần Binh Tinh + 1 Pháp Bảo Thần Thoại thường + 3.000 LT.',
+    description: 'Tinh thể rèn luyện nâng cấp 30 Pháp Bảo Độc Nhất lên Pháp Bảo Chân Thần (/tienhoa). Ghép từ 3 Mảnh Chân Thần Binh Tinh + 1 Pháp Bảo Thần Thoại thường + 3.000 LT.',
   },
   {
     item_id: 'chan_than_binh_manh',
@@ -2723,7 +2727,7 @@ export const V20_STONES = [
     max_stack: 200,
     icon: em('chan_than_binh_manh', em('chaos_essence_shard')),
     file: 'shop/chan_than_binh_manh.webp',
-    description: 'Mảnh nguyên liệu dùng để rèn Chân Thần Binh Tinh (15 Mảnh + 1 Pháp Bảo Thần Thoại thường + 3.000 LT = 1 Chân Thần Binh Tinh). Rơi tại Bí Cảnh Tầng 8-12 & Shop Đặc Biệt.',
+    description: 'Mảnh nguyên liệu dùng để rèn Chân Thần Binh Tinh (3 Mảnh + 1 Pháp Bảo Thần Thoại thường + 3.000 LT = 1 Chân Thần Binh Tinh). Rơi tại Bí Cảnh Tầng 8-12 & Shop Đặc Biệt.',
   },
 ];
 

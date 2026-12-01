@@ -14,6 +14,7 @@ import {
   triggerBattleStart,
   triggerTurnStart,
   triggerAttackPhase,
+  evaluateTargetDodgePhase,
   triggerDamageReceived,
   triggerPostDamage,
   triggerLethalInterception,
@@ -510,6 +511,8 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
         forcedDamage = null,
         forcedDefPiercePct = 0,
         forcedShieldPiercePct = 0,
+        forcedDodgeIgnorePct = 0,
+        rollForcedDodge = false,
         extraLabel = null,
         allowAoe = true,
       }) => {
@@ -521,26 +524,38 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
 
         let attackPhase;
         if (forcedDamage !== null) {
-          const totalDefRed = Math.min(0.75, (defender.state?.defDebuffPct || 0) + Number(defender.domainRuntime?.incomingDebuffs?.defReductionPct || 0));
-          const baseDef = elemAdv.isTrueDamage
-            ? 0
-            : Math.max(0, Math.round(defender.def * (1 - totalDefRed)));
-          const effDef = (forcedDefPiercePct || 0) >= 1.0 ? 0 : Math.floor(baseDef * (1 - Math.min(1, Math.max(0, forcedDefPiercePct || 0))));
-          const computedForcedDmg = Math.max(50, Math.floor((forcedDamage - effDef * 0.35) * (elemAdv.multiplier || 1)));
-          attackPhase = {
-            damage: computedForcedDmg,
-            isCrit: false,
-            isMiss: false,
-            shieldPiercePct: Math.min(1, Math.max(0, Number(forcedShieldPiercePct || 0) + Number(strikerOwnBuffs.shieldPiercePct || 0))),
-            shieldDamageMult: 1.0,
-            lifestealPct: 0,
-            onHitMaxHpHealPct: 0,
-            applyOnHitEffects: null,
-            ignoreEnemyDmgRedPct: 0,
-            isTrueDamage: Boolean(elemAdv.isTrueDamage),
-            bonusTrueOnShieldBreakPct: 0,
-            haxTriggered: extraLabel || null,
-          };
+          const dodgeRes = rollForcedDodge && !elemAdv.isTrueDamage
+            ? evaluateTargetDodgePhase(striker, defender, rng, {
+              extraDodgeIgnorePct: forcedDodgeIgnorePct,
+              turnNumber: turn,
+              fastMode: false,
+              checkGuaranteedDodge: true,
+            })
+            : null;
+          if (dodgeRes) {
+            attackPhase = dodgeRes;
+          } else {
+            const totalDefRed = Math.min(0.75, (defender.state?.defDebuffPct || 0) + Number(defender.domainRuntime?.incomingDebuffs?.defReductionPct || 0));
+            const baseDef = elemAdv.isTrueDamage
+              ? 0
+              : Math.max(0, Math.round(defender.def * (1 - totalDefRed)));
+            const effDef = (forcedDefPiercePct || 0) >= 1.0 ? 0 : Math.floor(baseDef * (1 - Math.min(1, Math.max(0, forcedDefPiercePct || 0))));
+            const computedForcedDmg = Math.max(50, Math.floor((forcedDamage - effDef * 0.35) * (elemAdv.multiplier || 1)));
+            attackPhase = {
+              damage: computedForcedDmg,
+              isCrit: false,
+              isMiss: false,
+              shieldPiercePct: Math.min(1, Math.max(0, Number(forcedShieldPiercePct || 0) + Number(strikerOwnBuffs.shieldPiercePct || 0))),
+              shieldDamageMult: 1.0,
+              lifestealPct: 0,
+              onHitMaxHpHealPct: 0,
+              applyOnHitEffects: null,
+              ignoreEnemyDmgRedPct: 0,
+              isTrueDamage: Boolean(elemAdv.isTrueDamage),
+              bonusTrueOnShieldBreakPct: 0,
+              haxTriggered: extraLabel || null,
+            };
+          }
         } else {
           const rawBaseDamage = Math.max(20, Math.round(striker.atk * (1.25 + rng() * 0.25)));
           attackPhase = triggerAttackPhase(striker, defender, rawBaseDamage, rng, {
@@ -822,6 +837,8 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
                   forcedDamage: Math.floor(actor.atk * h.extraStrike.atkRatio),
                   forcedDefPiercePct: h.extraStrike.defPierce || 0,
                   forcedShieldPiercePct: h.extraStrike.shieldPierce || 0,
+                  forcedDodgeIgnorePct: h.extraStrike.dodgeIgnore || 0,
+                  rollForcedDodge: true,
                   extraLabel: h.extraStrike.label,
                   allowAoe: false,
                 });
@@ -1210,7 +1227,7 @@ function buildTeamStructuredUnits(units = [], leaderDomObj = null) {
       const cat = rawItem.item_id ? (EQUIPMENT_BY_ID[rawItem.item_id] || rawItem) : rawItem;
       return {
         slotLabel,
-        iconTag: itemEmoji(rawItem.item_id || cat.item_id, fallbackIcon),
+        iconTag: itemEmoji(rawItem.item_id || cat.item_id, fallbackIcon, Boolean(rawItem.is_evolved)),
         name: rawItem.item_name || cat.item_name || rawItem.item_id || '',
         grade: rawItem.enchant_grade || rawItem.enchantGrade || '',
         haxName: rawItem.hax_skill || cat.hax_skill || '',
@@ -1220,7 +1237,7 @@ function buildTeamStructuredUnits(units = [], leaderDomObj = null) {
     return {
       roleBadge: u.isBoss ? 'BOSS' : (idx === 0 ? `${uiEm('ui_crown_king')} Đội Trưởng` : `Thành Viên #${idx + 1}`),
       playerName: u.name || 'Tu Sĩ',
-      petIconTag: petEmoji(p.pet_type, em('su_pet_paw')),
+      petIconTag: petEmoji(p.pet_type, em('su_pet_paw'), Boolean(p.is_evolved || u.isEvolved), Boolean(p.is_hon_nguyen || u.isHonNguyen)),
       petName: p.pet_name || catPet?.pet_name || 'Linh Thú',
       metaLine: `${p.rarity || catPet?.rarity || 'Phàm Phẩm'} • Hệ ${p.element || catPet?.element || 'Thổ'} • Lv.${p.level || 1} • ${p.star || 1}★`,
       stats: { atk: u.atk || 0, def: u.def || 0, spd: u.spd || 0, hp: u.maxHp || 0 },
