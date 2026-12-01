@@ -164,8 +164,12 @@ export function generateStallStones(tierKey, rng = Math.random) {
   const shuffled = [...speciesPool].sort(() => rng() - 0.5).slice(0, 3);
   const usedClues = new Set();
   const cfg = getRuntimeConfig('stone_cutting');
-  const dimCut = Number(cfg.dimBandProb ?? 0.44);
-  const neutralCut = dimCut + Number(cfg.neutralBandProb ?? 0.34);
+  const dim = Math.max(0, Number(cfg.dimBandProb ?? 0.44));
+  const neutral = Math.max(0, Number(cfg.neutralBandProb ?? 0.34));
+  const radiant = Math.max(0, Number(cfg.radiantBandProb ?? 0.22));
+  const bandTotal = Math.max(1e-9, dim + neutral + radiant);
+  const dimCut = dim / bandTotal;
+  const neutralCut = (dim + neutral) / bandTotal;
   const clueTruthProb = Number(cfg.clueTruthProb ?? 0.65);
 
   return shuffled.map((sp, idx) => {

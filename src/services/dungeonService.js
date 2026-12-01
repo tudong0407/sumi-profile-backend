@@ -102,11 +102,12 @@ export function computeDungeonLtCap(combatPower) {
   return Math.round(minCap + ratio * (maxCap - minCap));
 }
 
-function generateFloorDoors(floor) {
+export function generateFloorDoors(floor) {
   const cfg = getRuntimeConfig('dungeon');
   const clueProbs = {
     accurateProb: Number(cfg.clueAccurateProb ?? 0.90),
     noisyProb: Number(cfg.clueNoisyProb ?? 0.05),
+    misleadProb: Number(cfg.clueMisleadProb ?? 0.05),
   };
   const typesPool = floor <= 2
     ? ['chest_buff', 'miniboss', 'npc', 'chest_buff']

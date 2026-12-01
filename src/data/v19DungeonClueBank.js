@@ -170,14 +170,16 @@ function pickRandom(arr) {
  * - 5% nhiễu (mơ hồ)
  * - 5% sai lệch (gợi ý nhầm sang loại khác)
  */
-export function generateDoorClue(actualType, probs = null) {
-  const accurateProb = Number(probs?.accurateProb ?? 0.90);
-  const noisyProb = Number(probs?.noisyProb ?? 0.05);
-  const roll = Math.random();
-  if (roll < accurateProb) {
+export function generateDoorClue(actualType, probs = null, rng = Math.random) {
+  const acc = Math.max(0, Number(probs?.accurateProb ?? 0.90));
+  const noisy = Math.max(0, Number(probs?.noisyProb ?? 0.05));
+  const mislead = Math.max(0, Number(probs?.misleadProb ?? 0.05));
+  const total = Math.max(1e-9, acc + noisy + mislead);
+  const roll = rng();
+  if (roll < acc / total) {
     return { text: pickRandom(CLUE_POOLS[actualType] || CLUE_POOLS.chest_buff), fidelity: 'accurate' };
   }
-  if (roll < accurateProb + noisyProb) {
+  if (roll < (acc + noisy) / total) {
     return { text: pickRandom(CLUE_POOLS.noise), fidelity: 'noisy' };
   }
   const wrongTypes = ALL_REAL_TYPES.filter((t) => t !== actualType);

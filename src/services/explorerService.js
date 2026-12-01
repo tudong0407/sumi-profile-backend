@@ -612,8 +612,9 @@ export async function getExplorerHub(userId, opts = {}) {
     ? `\n${uiEm('ui_heal_band')} **Linh Thú Độc Nhất Trọng Thương (${injuredPets.length}):** ${injuredPets.map((p) => `${petEmoji(p.pet_type)} **${p.pet_name}**`).join(', ')} — dùng ${em('explorer_revive_elixir')} **Cửu Chuyển Hoàn Hồn Lộ** *(đang có ×${foodCounts.explorer_revive_elixir || 0})* để hồi sinh!`
     : '';
 
+  const absCharmPct = Number((Number(getRuntimeConfig('explorer').absStoneCharmChance ?? 0.25) * 100).toFixed(2));
   const charmLine = absCharmRuns > 0
-    ? `• ${em('abs_enchant_charm')} **Bùa Đá Tuyệt Ấn Đang Bật:** \`25%\` rơi Đá Tuyệt Ấn *(còn **${absCharmRuns}** chuyến)*`
+    ? `• ${em('abs_enchant_charm')} **Bùa Đá Tuyệt Ấn Đang Bật:** \`${absCharmPct}%\` rơi Đá Tuyệt Ấn *(còn **${absCharmRuns}** chuyến)*`
     : '';
 
   const foodBlock = [
@@ -939,7 +940,9 @@ export async function selectExplorerPlanStep(userId, step, rawValue) {
       const surv = computeExplorerSurvival(details.power, m.recommended_power, null, terrain.survivalBonus, (details.buffContext?.bondSurvivePct || 0) / 100);
       const dropCnt = (availDrops || []).filter((d) => d.map_id === m.map_id && Number(d.min_duration_hours) <= validHrs).length;
       const dropHint = dropCnt > 0 ? ` • ${uiEm('ui_gift_box')} **${dropCnt} đồ rơi!**` : '';
-      const terrainHint = terrain.active ? ` • ${em('su_sparkle')} **Thuận Hệ (${terrain.matchedElements.join('/')}: +6% sống/+10% LT)**` : '';
+      const terrainSurvPct = Number((terrain.survivalBonus * 100).toFixed(2));
+      const terrainYieldPct = Number((terrain.yieldBonus * 100).toFixed(2));
+      const terrainHint = terrain.active ? ` • ${em('su_sparkle')} **Thuận Hệ (${terrain.matchedElements.join('/')}: +${terrainSurvPct}% sống/+${terrainYieldPct}% LT)**` : '';
       const survLabel = surv.tooWeak ? `Sống: **0%** ${uiEm('ui_skull_ko')}` : `Sống: **${surv.survivalPct}%**`;
       return `• **#${m.order} ${m.name}** *(${m.difficulty} • ${(m.recommended_power / 1000).toLocaleString('vi-VN')}k • Hệ ${m.favored_elements.join('/')})* — ${survLabel}${terrainHint}${dropHint}`;
     });
@@ -1651,22 +1654,29 @@ export async function claimExpedition(userId, opts = {}) {
         .map(([iid, qty]) => `${em(iid)} ×${qty}`)
         .join('  ');
 
+      const terrainSurvPct = Number((terrain.survivalBonus * 100).toFixed(2));
+      const terrainYieldPct = Number((terrain.yieldBonus * 100).toFixed(2));
+      const chaosShardPct = Number((chaosShardChance * 100).toFixed(2));
+      const farmAutoCardPct = Number((farmAutoCardChance * 100).toFixed(2));
+      const mythicWeaponPct = Number((mythicWeaponDropChance * 100).toFixed(4));
+      const salvagePct = Number((salvageMatchChance * 100).toFixed(2));
+
       const lines = [
         `${uiEm('ui_party_celebrate')} **KHÁM PHÁ THÀNH CÔNG — TRỞ VỀ AN TOÀN!**`,
         `• **Địa Danh:** **#${mapDef.order} ${mapDef.name}** *(Mốc ${exp.duration_hours}h • Sống sót ${surv.survivalPct}%)*`,
-        terrain.active ? `• **Thuận Hệ Địa Hình (${terrain.matchedElements.join('/')}):** **+6% Sống Sót • +10% Linh Thạch**` : '',
+        terrain.active ? `• **Thuận Hệ Địa Hình (${terrain.matchedElements.join('/')}):** **+${terrainSurvPct}% Sống Sót • +${terrainYieldPct}% Linh Thạch**` : '',
         `• **Linh Thạch Thu Hoạch:** **+${earnedLt.toLocaleString('vi-VN')}** ${ltIcon}`,
         lootText ? `• **Vật Phẩm Nhặt Được:** ${lootText}` : '',
         gotAbsoluteStone ? `• ${em('su_sparkle')} **CỰC PHẨM ${charmRes.used ? `${Number((absCharmChance * 100).toFixed(2))}%` : `${Number((absBaseChance * 100).toFixed(2))}%`}:** Nhặt được ${em('enchant_stone_absolute')} **Thiên Đạo Tuyệt Ấn Thạch** *(100% Khắc Ấn)*!` : '',
-        gotChaosShard ? `• ${em('chaos_essence_shard')} **HỖN ĐỘN KỲ NGỘ (0.5%):** Nhặt được **Mảnh Tinh Hoa Hỗn Độn** *(dùng cho \`/tienhoa\`)*!` : '',
-        gotFarmAutoCard ? `• ${em('farm_auto_card')} **NÔNG TRẠI (5%):** Nhặt được **Thẻ Tự Động Chăm Farm 24h**!` : '',
+        gotChaosShard ? `• ${em('chaos_essence_shard')} **HỖN ĐỘN KỲ NGỘ (${chaosShardPct}%):** Nhặt được **Mảnh Tinh Hoa Hỗn Độn** *(dùng cho \`/tienhoa\`)*!` : '',
+        gotFarmAutoCard ? `• ${em('farm_auto_card')} **NÔNG TRẠI (${farmAutoCardPct}%):** Nhặt được **Thẻ Tự Động Chăm Farm 24h**!` : '',
         charmRes.used ? `• ${em('abs_enchant_charm')} *Đã dùng 1 lượt Bùa Đá Tuyệt Ấn (còn **${charmRes.remaining}** chuyến).*` : '',
         grantedCustomEquips.length > 0
           ? `• ${em('su_crossed_swords')} **KỲ NGỘ BẢO VẬT:** Nhặt được ${grantedCustomEquips.map((e) => `${itemEmoji(e.item_id)} **${e.item_name}** (${e.enchant_grade})`).join(', ')}!`
-          : mythicWeaponDrop ? `• ${em('su_crossed_swords')} **KỲ NGỘ 0.01%:** Nhặt được ${itemEmoji(mythicWeaponDrop.item_id)} **${mythicWeaponDrop.item_name}**!` : '',
+          : mythicWeaponDrop ? `• ${em('su_crossed_swords')} **KỲ NGỘ ${mythicWeaponPct}%:** Nhặt được ${itemEmoji(mythicWeaponDrop.item_id)} **${mythicWeaponDrop.item_name}**!` : '',
         grantedDomainNames.length > 0 ? `• ${em('su_realm_star')} **KỲ NGỘ LÃNH ĐỊA:** Nhặt được **${grantedDomainNames.join(', ')}**!` : '',
         salvagedDrop
-          ? `• ${em('su_linhthach')} **NHẶT BẢO VẬT RƠI TRÊN BẢN ĐỒ (60%):** Nhặt được ${itemEmoji(salvagedDrop.item_id)} ${gradeEmoji(salvagedDrop.enchant_grade)} **${EQUIPMENT_BY_ID[salvagedDrop.item_id]?.item_name || salvagedDrop.item_id}** *(Bậc ${salvagedDrop.enchant_grade} — của tu sĩ đi trước bỏ lại)*!`
+          ? `• ${em('su_linhthach')} **NHẶT BẢO VẬT RƠI TRÊN BẢN ĐỒ (${salvagePct}%):** Nhặt được ${itemEmoji(salvagedDrop.item_id)} ${gradeEmoji(salvagedDrop.enchant_grade)} **${EQUIPMENT_BY_ID[salvagedDrop.item_id]?.item_name || salvagedDrop.item_id}** *(Bậc ${salvagedDrop.enchant_grade} — của tu sĩ đi trước bỏ lại)*!`
           : '',
       ].filter(Boolean);
 

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { __setRuntimeConfigForTest } from '../../src/services/runtimeConfigService.js';
-import { getDarkHandConfig, computeDailyLongStreakLtPct } from '../../src/services/economyService.js';
+import { getDarkHandConfig, computeDailyLongStreakLtPct, pickDomainEntityKind } from '../../src/services/economyService.js';
 import {
   computeAlchemyQualityChances,
   startBrew,
@@ -11,7 +11,8 @@ import {
 } from '../../src/services/alchemyService.js';
 import { computeExplorerSurvival, getExplorerMapBoard } from '../../src/services/explorerService.js';
 import { getBetEpochInfo } from '../../src/services/betService.js';
-import { computeDungeonLtCap } from '../../src/services/dungeonService.js';
+import { computeDungeonLtCap, generateFloorDoors } from '../../src/services/dungeonService.js';
+import { generateDoorClue } from '../../src/data/v19DungeonClueBank.js';
 import { resolveEvolutionLtTier } from '../../src/services/evolutionService.js';
 import { getMinigameConfig, evaluateSlotsOutcome } from '../../src/services/minigameService.js';
 import {
@@ -20,7 +21,7 @@ import {
   getVnDateKey,
   __setLuckTestStore,
 } from '../../src/services/luckAndFortuneService.js';
-import { getEffectiveStoneTier, resolveStoneCutOutcome } from '../../src/services/stoneCuttingService.js';
+import { getEffectiveStoneTier, resolveStoneCutOutcome, generateStallStones } from '../../src/services/stoneCuttingService.js';
 import {
   getEnchantUpgradeQuote,
   getEnchantBonusPct,
@@ -212,4 +213,36 @@ test('8. luck, stone_cutting, enchant, farm_bond & economy_misc helpers react to
   const farmCycle = evaluatePetFarmAutoHarvestCycle({ tier: 5, rng: () => 0.5 });
   assert.equal(farmCycle.chancePct, 90);
   assert.equal(farmCycle.success, true);
+});
+
+test('9. 3-way normalized probability splits react to 3rd weight changes (stone_cutting, dungeon, gacha)', () => {
+  // stone_cutting: sum <= 1.0 (0.20 + 0.20 + 0.40 = 0.80) => dimCut=0.25, neutralCut=0.50
+  // Without normalization, 0.45 >= 0.40 would be 'radiant', but normalized it is 'neutral'!
+  __setRuntimeConfigForTest('stone_cutting', { dimBandProb: 0.20, neutralBandProb: 0.20, radiantBandProb: 0.40 });
+  assert.equal(generateStallStones('common', () => 0.45)[0].hidden_band, 'neutral');
+  assert.equal(generateStallStones('common', () => 0.60)[0].hidden_band, 'radiant');
+
+  // Changing ONLY 3rd weight radiantBandProb: 0.40 -> 0.10 (sum=0.50) shifts neutralCut to 0.80 => 0.60 becomes 'neutral'!
+  __setRuntimeConfigForTest('stone_cutting', { dimBandProb: 0.20, neutralBandProb: 0.20, radiantBandProb: 0.10 });
+  assert.equal(generateStallStones('common', () => 0.60)[0].hidden_band, 'neutral');
+
+  // dungeon: acc=0.40, noisy=0.20, mislead=0.20 => sum=0.80, accCut=0.50, noisyCut=0.75
+  // roll=0.70 would be 'misleading' (>0.60) without normalization, but normalized 0.70 < 0.75 => 'noisy'!
+  assert.equal(generateDoorClue('chest_buff', { accurateProb: 0.40, noisyProb: 0.20, misleadProb: 0.20 }, () => 0.70).fidelity, 'noisy');
+  // Changing ONLY misleadProb 0.20 -> 0.40 (sum=1.0) shifts noisyCut to 0.60 => 0.70 becomes 'misleading'!
+  assert.equal(generateDoorClue('chest_buff', { accurateProb: 0.40, noisyProb: 0.20, misleadProb: 0.40 }, () => 0.70).fidelity, 'misleading');
+
+  // Also verify dungeonService.generateFloorDoors reads clueMisleadProb from runtime config
+  __setRuntimeConfigForTest('dungeon', { clueAccurateProb: 0, clueNoisyProb: 0, clueMisleadProb: 1.0 });
+  const doors = generateFloorDoors(1);
+  assert.equal(doors.length, 3);
+  assert.ok(doors.every((d) => d.fidelity === 'misleading'));
+
+  // gacha domain split: d=0.20, s=0.20, rl=0.40 => sum=0.80, dCut=0.25, sCut=0.50
+  __setRuntimeConfigForTest('gacha', { domainSplitDomain: 0.20, domainSplitSense: 0.20, domainSplitRealm: 0.40 });
+  assert.equal(pickDomainEntityKind(() => 0.45), 'sense');
+  assert.equal(pickDomainEntityKind(() => 0.60), 'realm');
+  // Changing ONLY domainSplitRealm 0.40 -> 0.10 (sum=0.50) shifts sCut to 0.80 => 0.60 becomes 'sense'!
+  __setRuntimeConfigForTest('gacha', { domainSplitDomain: 0.20, domainSplitSense: 0.20, domainSplitRealm: 0.10 });
+  assert.equal(pickDomainEntityKind(() => 0.60), 'sense');
 });

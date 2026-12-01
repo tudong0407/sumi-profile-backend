@@ -751,6 +751,18 @@ function rollRarityByRate(rng = Math.random, luckMult = 1) {
   return rollRarityWithUniqueSplit(rng, luckMult).rarityKey;
 }
 
+export function pickDomainEntityKind(rng = Math.random) {
+  const gachaCfg = getRuntimeConfig('gacha');
+  const d = Math.max(0, Number(gachaCfg.domainSplitDomain ?? 0.34));
+  const s = Math.max(0, Number(gachaCfg.domainSplitSense ?? 0.33));
+  const rl = Math.max(0, Number(gachaCfg.domainSplitRealm ?? 0.33));
+  const total = Math.max(1e-9, d + s + rl);
+  const subRoll = rng();
+  if (subRoll < d / total) return 'domain';
+  if (subRoll < (d + s) / total) return 'sense';
+  return 'realm';
+}
+
 export function rollRarityWithUniqueSplit(rng = Math.random, luckMult = 1) {
   const safeMult = Math.max(0.5, Number(luckMult) || 1);
   const gachaCfg = getRuntimeConfig('gacha');
@@ -1375,10 +1387,7 @@ export async function rollGacha(userId, options = {}) {
           });
         }
       } else if (pool === 'domain') {
-        const subRoll = rng();
-        const splitDom = Number(gachaCfg.domainSplitDomain ?? 0.34);
-        const splitSense = Number(gachaCfg.domainSplitSense ?? 0.33);
-        const entityKind = subRoll < splitDom ? 'domain' : subRoll < splitDom + splitSense ? 'sense' : 'realm';
+        const entityKind = pickDomainEntityKind(rng);
         const fullPool = entityKind === 'domain' ? DOMAIN_CATALOG : entityKind === 'sense' ? DIVINE_SENSE_CATALOG : DIVINE_REALM_CATALOG;
         const uniqueSet = entityKind === 'domain' ? MYTHIC_UNIQUE_DOMAIN_IDS : entityKind === 'sense' ? MYTHIC_UNIQUE_SENSE_IDS : MYTHIC_UNIQUE_REALM_IDS;
 
