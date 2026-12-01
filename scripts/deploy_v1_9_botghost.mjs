@@ -10,6 +10,7 @@ import WebSocket from 'ws';
 globalThis.WebSocket = WebSocket;
 
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import LZString from 'lz-string';
 import {
   GraphBuilder,
@@ -983,7 +984,7 @@ function patchFarmTreeV19(elements) {
   return cloned;
 }
 
-function patchRollTreeV19(elements) {
+export function patchRollTreeV19(elements) {
   const rawOld = JSON.stringify(elements).split('{user.id}').join('{user_id}');
   const parsed = JSON.parse(rawOld);
   const cloned = parsed.filter((el) => {
@@ -1039,16 +1040,28 @@ function patchRollTreeV19(elements) {
   const api = apiAction(gb, 'roll_dark_hand_api', 'dh_res', 'POST', `${BACKEND_BASE}/api/roll/dark-hand/claim`, JSON.stringify({
     userId: '{user_id}', escrowId: '{roll_res.response.dark_hand_escrow_id}',
   }), { x: baseX, y: baseY + 460 });
+  const { condId: dhOkCond, yes: dhOkYes, no: dhOkNo } = gb.cmp('roll_dark_hand_has_ok', '{dh_res.response.success}', '^(true|false)$', 'matches_pattern', {}, { x: baseX, y: baseY + 580 });
   const msg = embedMsg(gb, 'roll_dark_hand_msg', {
     title: '{dh_res.response.title}',
     description: '{dh_res.response.description}',
     color: '#10b981',
     editId: 'rl_ack',
-  }, { x: baseX, y: baseY + 600 });
+  }, { x: baseX - 180, y: baseY + 740 });
   const msgNode = gb.nodes.find((n) => n.id === msg);
   if (msgNode?.data?.data) {
     msgNode.data.data.editId = 'rl_ack';
     msgNode.data.data.action_id = 'rl_ack';
+  }
+  const errMsg = embedMsg(gb, 'roll_dark_hand_err_msg', {
+    title: '⚠️ Kết Nối Gián Đoạn',
+    description: 'Máy chủ phản hồi chậm hoặc tạm bận khi đẩy lùi Tay Hắc Ám. Vui lòng thử `/roll` lại sau vài giây!',
+    color: '#ef4444',
+    editId: 'rl_ack',
+  }, { x: baseX + 180, y: baseY + 740 });
+  const errMsgNode = gb.nodes.find((n) => n.id === errMsg);
+  if (errMsgNode?.data?.data) {
+    errMsgNode.data.data.editId = 'rl_ack';
+    errMsgNode.data.data.action_id = 'rl_ack';
   }
 
   if (rlGateNo) {
@@ -1058,7 +1071,9 @@ function patchRollTreeV19(elements) {
     gb.link(rollMsg.id, dhCond);
   }
   gb.chain([dhYes, alertMsg]);
-  gb.chain([btn, dhAckMsg, api, msg]);
+  gb.chain([btn, dhAckMsg, api, dhOkCond]);
+  gb.link(dhOkYes, msg);
+  gb.link(dhOkNo, errMsg);
 
   return [...cloned, ...gb.elements()];
 }
@@ -1220,7 +1235,10 @@ async function main() {
   console.log('\n[DONE] Ver 1.9 BotGhost V2 deployed & verified cleanly!');
 }
 
-main().catch((err) => {
-  console.error('[deploy_v1_9_botghost] FAILED:', err);
-  process.exit(1);
-});
+const isMain = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+if (isMain) {
+  main().catch((err) => {
+    console.error('[deploy_v1_9_botghost] FAILED:', err);
+    process.exit(1);
+  });
+}

@@ -393,17 +393,24 @@ test('Ver 1.9.4 /bet Modals, 1.0x card render & spoiler-free Pre-Battle Web HAX 
   assert.ok(serverSrc.includes('buildBetPreviewResult'), 'server.js must use buildBetPreviewResult during betting phase');
 });
 
-test('Ver 1.9.5 Instant pre-lock Tay Hắc Ám fixed 7s interception, button ACK & claim validation', async () => {
-  const fs = await import('node:fs');
-  const { rollGacha, claimDarkHandRoll, DARK_HAND_WINDOW_MS, DARK_HAND_GRACE_MS, __resetRollSpamTracker } = await import('../../src/services/economyService.js');
+test('Ver 1.9.5 Instant pre-lock Tay Hắc Ám fixed 7s interception, double-click coalescing, priority lock & graph validation', async () => {
+  const {
+    rollGacha,
+    claimDarkHandRoll,
+    DARK_HAND_WINDOW_MS,
+    DARK_HAND_GRACE_MS,
+    __resetRollSpamTracker,
+    __runWithUserLockForTest,
+  } = await import('../../src/services/economyService.js');
+  const { patchRollTreeV19 } = await import('../../scripts/deploy_v1_9_botghost.mjs');
+  const { GraphBuilder, validateGraph } = await import('../../scripts/ga_builder_lib.mjs');
   __resetRollSpamTracker();
 
   assert.equal(DARK_HAND_WINDOW_MS, 7000);
   assert.equal(DARK_HAND_GRACE_MS, 500);
 
-  // First roll primes the spam tracker (fails fast on null supabase after setting rollSpamTracker)
+  // 1. Pre-lock instant interception + zero client-clock drift (<t:UNIX:R>)
   await rollGacha('888000111222333444', { pool: 'equipment', count: 1, rng: () => 0 });
-  // Second roll within 3.5s with rng=0 must be intercepted immediately pre-lock without touching DB
   const spamRes = await rollGacha('888000111222333444', { pool: 'equipment', count: 1, rng: () => 0 });
   assert.equal(spamRes.success, true);
   assert.equal(spamRes.dark_hand_triggered, true);
@@ -413,15 +420,54 @@ test('Ver 1.9.5 Instant pre-lock Tay Hắc Ám fixed 7s interception, button ACK
   assert.equal(spamRes.dark_hand_alert_desc.includes('<t:'), false, 'must NOT emit client-clock <t:UNIX:R> that drifts to 20s');
   assert.ok(spamRes.dark_hand_alert_desc.includes('7 giây'));
 
-  // Wrong user or unknown escrow must be rejected
+  // 2. Wrong user & unknown escrow rejected; rapid double-click on same escrow coalesces cleanly
   const wrongUser = await claimDarkHandRoll('999000111222333444', spamRes.dark_hand_escrow_id);
   assert.equal(wrongUser.success, false);
   const missingEscrow = await claimDarkHandRoll('888000111222333444', 'dh_nonexistent');
   assert.equal(missingEscrow.success, false);
 
-  // BotGhost /roll deploy script must send immediate ACK on red button click before calling claim API
-  const deploySrc = fs.readFileSync('scripts/deploy_v1_9_botghost.mjs', 'utf8');
-  assert.ok(deploySrc.includes('roll_dark_hand_ack_msg'), 'slash:roll must acknowledge dark hand button click immediately before claim API');
+  const [claimA, claimB] = await Promise.all([
+    claimDarkHandRoll('888000111222333444', spamRes.dark_hand_escrow_id),
+    claimDarkHandRoll('888000111222333444', spamRes.dark_hand_escrow_id),
+  ]);
+  assert.strictEqual(claimA.title, claimB.title, 'double-click must coalesce onto same claim result');
+  assert.notEqual(claimB.title.includes('Quá Muộn'), true, 'second click must NOT flash Quá Muộn over rl_ack');
+
+  // 3. Priority mutex ordering: priority=true jumps ahead of queued normal tasks
+  const order = [];
+  const p1 = __runWithUserLockForTest('777000111222333444', async () => {
+    order.push('first');
+    await new Promise((r) => setTimeout(r, 25));
+  });
+  const p2 = __runWithUserLockForTest('777000111222333444', async () => {
+    order.push('normal_queued');
+  });
+  const p3 = __runWithUserLockForTest('777000111222333444', async () => {
+    order.push('priority_claim');
+  }, { priority: true });
+  await Promise.all([p1, p2, p3]);
+  assert.deepEqual(order, ['first', 'priority_claim', 'normal_queued']);
+
+  // 4. BotGhost /roll patch validation: exact ack + error fallback chain, zero {user.id}
+  const gb = new GraphBuilder();
+  const root = gb.rootSlash('roll', 'test');
+  gb.errorHandlerWait();
+  const ack = gb.act('rl_ack', 'advanced_message', { action_id: 'rl_ack', target: { reply: true }, message: { content: '', embeds: [{ title: 'ack' }] } });
+  const api = gb.act('rl_api', 'api_action', { name: 'roll_res', request_options: { method: 'POST', url: 'https://example.com' } });
+  const { condId: gateId, no: gateNo } = gb.cmp('rl_gate', '{roll_res.response.needs_update_ack}', 'true', 'equal_to');
+  const edit = gb.act('rl_edit', 'advanced_message', { editId: 'rl_ack', target: { editId: 'rl_ack' }, message: { content: '', embeds: [{ title: '{roll_res.response.message}' }] } });
+  gb.chain([root, ack, api, gateId]);
+  gb.link(gateNo, edit);
+  const patched = patchRollTreeV19(gb.elements());
+  assert.deepEqual(validateGraph(patched), []);
+  assert.equal(JSON.stringify(patched).includes('{user.id}'), false);
+  const edgePairs = new Set(patched.filter((e) => e.source).map((e) => `${e.source}->${e.target}`));
+  assert.ok(edgePairs.has('rl_gate_no->roll_dark_hand_cond'));
+  assert.ok(edgePairs.has('roll_dark_hand_btn->roll_dark_hand_ack_msg'));
+  assert.ok(edgePairs.has('roll_dark_hand_ack_msg->roll_dark_hand_api'));
+  assert.ok(edgePairs.has('roll_dark_hand_api->roll_dark_hand_has_ok'));
+  assert.ok(edgePairs.has('roll_dark_hand_has_ok_yes->roll_dark_hand_msg'));
+  assert.ok(edgePairs.has('roll_dark_hand_has_ok_no->roll_dark_hand_err_msg'));
 
   __resetRollSpamTracker();
 });

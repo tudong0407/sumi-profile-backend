@@ -226,10 +226,18 @@ export const DARK_HAND_SPAM_INTERVAL_MS = 3500;
 
 const rollSpamTracker = new Map();
 const darkHandEscrow = new Map();
+const darkHandClaimCache = new Map(); // escrowId -> { userId, promise }
 
 export function __resetRollSpamTracker() {
   rollSpamTracker.clear();
+  for (const entry of darkHandEscrow.values()) {
+    if (entry?.timerId) clearTimeout(entry.timerId);
+  }
   darkHandEscrow.clear();
+  for (const item of darkHandClaimCache.values()) {
+    if (item?.timerId) clearTimeout(item.timerId);
+  }
+  darkHandClaimCache.clear();
 }
 
 async function chargeDarkHandForfeit(entry) {
@@ -332,6 +340,11 @@ async function revokeDarkHandRollLoot(entry) {
 export async function claimDarkHandRoll(userId, escrowId) {
   const cleanId = sanitizeUserId(userId);
   const key = String(escrowId || '').trim();
+  const cachedClaim = darkHandClaimCache.get(key);
+  if (cachedClaim && cachedClaim.userId === cleanId) {
+    return cachedClaim.promise;
+  }
+
   const entry = darkHandEscrow.get(key);
   if (!entry || entry.userId !== cleanId) {
     return {
@@ -358,38 +371,49 @@ export async function claimDarkHandRoll(userId, escrowId) {
   }
   entry.claimed = true;
   darkHandEscrow.delete(key);
-  if (entry.mode === 'intercept') {
-    const rollRes = await rollGacha(cleanId, {
-      ...(entry.rollOptions || {}),
-      pool: entry.pool,
-      count: entry.count,
-      useTicket: entry.useTicket,
-      skipDarkHand: true,
-      priorityLock: true,
-    });
-    if (!rollRes?.success) {
+
+  const claimPromise = (async () => {
+    if (entry.mode === 'intercept') {
+      const rollRes = await rollGacha(cleanId, {
+        ...(entry.rollOptions || {}),
+        pool: entry.pool,
+        count: entry.count,
+        useTicket: entry.useTicket,
+        skipDarkHand: true,
+        priorityLock: true,
+      });
+      if (!rollRes?.success) {
+        return {
+          success: false,
+          title: `${uiEm('ui_warn')} Đẩy Lùi Tay Hắc Ám — Chưa Thể Quay`,
+          description: rollRes?.message || 'Không thể thực hiện lượt quay.',
+        };
+      }
+      const roleNote = rollRes.has_roles === 'true'
+        ? '\n• *Nếu Discord chưa tự gắn Role mới, dùng `/roles` để trang bị ngay.*'
+        : '';
       return {
-        success: false,
-        title: `${uiEm('ui_warn')} Đẩy Lùi Tay Hắc Ám — Chưa Thể Quay`,
-        description: rollRes?.message || 'Không thể thực hiện lượt quay.',
+        success: true,
+        title: `${uiEm('ui_check')} Đẩy Lùi Tay Hắc Ám Thành Công!`,
+        description: `${rollRes.message}${roleNote}\n• *Mẹo: Đợi >3.5 giây giữa các lần \`/roll\` để tránh kích hoạt Tay Hắc Ám.*`,
+        has_roles: rollRes.has_roles || 'false',
+        add_role_csv: rollRes.add_role_csv || '',
       };
     }
-    const roleNote = rollRes.has_roles === 'true'
-      ? '\n• *Nếu Discord chưa tự gắn Role mới, dùng `/roles` để trang bị ngay.*'
-      : '';
     return {
       success: true,
       title: `${uiEm('ui_check')} Đẩy Lùi Tay Hắc Ám Thành Công!`,
-      description: `${rollRes.message}${roleNote}\n• *Mẹo: Đợi >3.5 giây giữa các lần \`/roll\` để tránh kích hoạt Tay Hắc Ám.*`,
-      has_roles: rollRes.has_roles || 'false',
-      add_role_csv: rollRes.add_role_csv || '',
+      description: `• Bạn đã kịp thời bảo vệ toàn bộ chiến lợi phẩm của lượt quay \`${entry.count}×\`!\n• *Mẹo: Hãy đợi >3.5 giây giữa các lần \`/roll\` để tránh kích hoạt Tay Hắc Ám.*`,
     };
-  }
-  return {
-    success: true,
-    title: `${uiEm('ui_check')} Đẩy Lùi Tay Hắc Ám Thành Công!`,
-    description: `• Bạn đã kịp thời bảo vệ toàn bộ chiến lợi phẩm của lượt quay \`${entry.count}×\`!\n• *Mẹo: Hãy đợi >3.5 giây giữa các lần \`/roll\` để tránh kích hoạt Tay Hắc Ám.*`,
-  };
+  })();
+
+  const cacheTimer = setTimeout(() => {
+    darkHandClaimCache.delete(key);
+  }, 15000);
+  cacheTimer.unref?.();
+  darkHandClaimCache.set(key, { userId: cleanId, promise: claimPromise, timerId: cacheTimer });
+
+  return claimPromise;
 }
 export const GIFT_MAX_LT_PER_DAY = 5000;
 export const GIFT_TAX_RATE = 0.05;
@@ -401,6 +425,10 @@ export function getDailyLtGiftLimitByLevel(level) {
   const lvl = Math.max(0, Math.floor(Number(level) || 0));
   if (lvl < GIFT_MIN_SENDER_LEVEL) return 0;
   return Math.floor(lvl / 10) * GIFT_MAX_LT_PER_DAY;
+}
+
+export async function __runWithUserLockForTest(userId, fn, opts = {}) {
+  return withLock(sanitizeUserId(userId), fn, opts);
 }
 
 const userLocks = new Map();
