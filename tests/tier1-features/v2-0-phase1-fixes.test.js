@@ -140,13 +140,32 @@ test('Fix #2: healRedOnHitPct works on V1.7 Pets in both 1v1 and 3v3', () => {
   simulateBattleFast(p1, p2, { maxTurns: 1, rng: () => 0.99 });
   assert.ok(p2.state.healReductionPct >= 0.20, '1v1 must apply V1.7 pet healRedOnHitPct');
 
-  // 3v3 team battle applies healRedOnHitPct
+  // 3v3 team battle applies healRedOnHitPct and actually reduces enemy healing
+  const makeTeamDefender = () => makeUnit({
+    id: 't2',
+    petType: 'hoa_thach_nham_nham',
+    element: 'Ám',
+    spd: 200,
+    atk: 100,
+    def: 500,
+    maxHp: 30000,
+    currentHp: 20000,
+    equipment: { weapon: null, gem: null, soul: cat.EQUIPMENT_BY_ID.soul_rare_7 }, // turnHealPct: 0.05 (1.500 HP)
+  });
+  const ctrlRes = simulateTeamBattle(
+    [makeUnit({ id: 't1_ctrl', petType: 'hoa_thach_nham_nham', element: 'Ám', atk: 800, spd: 900, maxHp: 30000, currentHp: 30000 })],
+    [makeTeamDefender()],
+    { maxTurns: 1, rng: () => 0.99 },
+  );
   const tRes = simulateTeamBattle(
-    [makeUnit({ id: 't1', petType: 'xich_hoa_linh_ho', spd: 900, maxHp: 30000, currentHp: 30000 })],
-    [makeUnit({ id: 't2', petType: 'hoa_thach_nham_nham', spd: 200, maxHp: 30000, currentHp: 30000 })],
+    [makeUnit({ id: 't1', petType: 'huyet_nguyet_u_lang', element: 'Ám', atk: 800, spd: 900, maxHp: 30000, currentHp: 30000 })],
+    [makeTeamDefender()],
     { maxTurns: 1, rng: () => 0.99 },
   );
   assert.equal(tRes.turnCount, 1);
+  assert.ok(ctrlRes.untruncatedLogLines.some((l) => l.includes('1.500 HP')), 'Control 3v3 defender should heal 1.500 HP');
+  assert.ok(tRes.untruncatedLogLines.some((l) => l.includes('1.200 HP')), '3v3 healRedOnHitPct (20%) must reduce Turn 1 heal to 1.200 HP');
+  assert.equal(ctrlRes.teamB[0].currentHp - tRes.teamB[0].currentHp, 300, '3v3 teamB[0].currentHp must reflect 300 HP reduced healing');
 });
 
 test('Fix #3: onDodgeStealAtkPct has 3-turn expiry, max 1/turn, max 3 stacks, and clean end-of-battle restore', () => {
@@ -291,6 +310,19 @@ test('Fix #7: ultimateEngine checks targetImmortal before destroyEnemyShield, ap
   tryTriggerUltimate(actor, immTarget, { rng: () => 0.99, turnNumber: 1 });
   assert.equal(immTarget.shield, 5000, 'targetImmortal must block destroyEnemyShield');
 
+  actor.state.ultimate = {
+    ...createUltimateState({
+      id: 'ult_test_strip',
+      name: 'Test Strip',
+      cooldownTurns: 3,
+      trigger: { kind: 'turnsOrDodges', turns: 1 },
+      effect: { stripAllBuffs: true, stripBuffCount: 2, atkDmgPct: 1.0 },
+    }, true),
+    turnsLived: 2,
+  };
+  tryTriggerUltimate(actor, immTarget, { rng: () => 0.99, turnNumber: 1 });
+  assert.equal(immTarget.shield, 5000, 'targetImmortal must block stripAllBuffs & stripBuffCount shield removal');
+
   // 7b. defPierce === 0 still applies DEF mitigation
   const ultAtk = makeUnit({ id: 'ud_a', atk: 2000 });
   const zeroDefTarget = makeUnit({ id: 'ud_0', def: 0, maxHp: 50000, currentHp: 50000 });
@@ -386,6 +418,29 @@ test('Fix #9: 1v1 vs 3v3 & /linhmach parity (fatigue ultimate, domainRuntime clo
   assert.equal(fatigued.state.ultimate.active, true);
   assert.ok(fatigued.state.ultimate.ultDef);
 
+  // Evolved pet carrying fresh createInitialCombatState() (ultimate.active === false) must still activate ultimate
+  const freshEvolved = makeUnit({
+    id: 'ev_fresh',
+    petType: 'phan_thien_kim_o_de',
+    isEvolved: true,
+    ultimateDef: cat.V17_PET_EVOLUTIONS.phan_thien_kim_o_de.ultimate,
+    state: createInitialCombatState(),
+  });
+  const fatiguedFresh = applyFatigueToCombatant(freshEvolved, 0);
+  assert.equal(fatiguedFresh.state.ultimate.active, true, 'Fresh createInitialCombatState() must not suppress evolved ultimate');
+  const teamUltRes = simulateTeamBattle(
+    [makeUnit({
+      id: 'ev_team',
+      petType: 'phan_thien_kim_o_de',
+      isEvolved: true,
+      ultimateDef: { id: 'ult_test_ev', name: 'Test Ev Ult', cooldownTurns: 2, trigger: { kind: 'turnsOrDodges', turns: 1 }, effect: { atkDmgPct: 1.0 } },
+      state: createInitialCombatState(),
+    })],
+    [makeUnit({ id: 'ev_opp', maxHp: 50000, currentHp: 50000 })],
+    { maxTurns: 2, rng: () => 0.99 },
+  );
+  assert.ok(teamUltRes.teamA[0].ultCount >= 1, 'prepareTeamUnit must activate evolved ultimate even with fresh createInitialCombatState()');
+
   // 9b. domainRuntime cloned per 3v3 ally (no shared mutable reference) + ally gets leader domain buffs
   const sharedRt = { own: { active: true, buffs: { shieldPiercePct: 0.40 } }, incomingDebuffs: { defReductionPct: 0.15 }, side: { energy: 5 } };
   const clonedRt = cloneDomainRuntime(sharedRt);
@@ -467,8 +522,10 @@ test('Fix #11: Gacha/Stone-Cutting/Bet pool guards & dungeonNoHeal blocks hpSwap
   // Verify economyService & stoneCuttingService source filters exclude both is_exclusive_fuyumi and is_hon_nguyen_only
   const ecoSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/services/economyService.js'), 'utf8');
   const stoneSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/services/stoneCuttingService.js'), 'utf8');
+  const battleSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/services/battleEngine/battleService.js'), 'utf8');
   assert.ok(ecoSrc.includes('!it.is_exclusive_fuyumi && !it.is_hon_nguyen_only'), 'economyService must guard pools');
   assert.ok(stoneSrc.includes('!e.is_exclusive_fuyumi && !e.is_hon_nguyen_only'), 'stoneCuttingService must guard pools');
+  assert.ok(battleSrc.includes('!p.is_exclusive_fuyumi && !p.is_hon_nguyen_only'), 'resolveFreePveOpponent must exclude is_hon_nguyen_only pets');
 
   // dungeonNoHeal blocks soul_mythic_3 & soul_mythic_21 hpSwap
   const dPlayer3 = makeUnit({

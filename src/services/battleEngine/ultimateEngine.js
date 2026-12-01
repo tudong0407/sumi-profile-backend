@@ -485,8 +485,8 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
     if (!fastMode) pushLog(`Giảm ${Math.round(ef.dmgRedPct * 100)}% ST (${ef.dmgRedTurns || 2}h)`);
   }
 
-  // 8. Xóa buff địch (Strip all enemy buffs / shield — hoàn trả chính xác ATK/DEF đã cộng từ stack!)
-  if (ef.stripAllBuffs && target.currentHp > 0) {
+  // 8. Xóa buff địch (Strip all enemy buffs / shield — tôn trọng Bất Tử!)
+  if (ef.stripAllBuffs && target.currentHp > 0 && !targetImmortal) {
     target.shield = 0;
     if (target.state) {
       if ((target.state.atkBonusApplied || 0) > 0) {
@@ -621,9 +621,9 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
       cleansedSelf = true;
       if (cl.length > 0 && !fastMode) pushLog(`Phản Ngược ${cl.length} Debuff`);
     }
-    if (ef.stripBuffCount > 0) {
+    if (ef.stripBuffCount > 0 && !targetImmortal) {
       let left = Number(ef.stripBuffCount);
-      if (left > 0 && target.shield > 0) { target.shield = 0; left -= 1; }
+      if (left > 0 && !targetImmortal && target.shield > 0) { target.shield = 0; left -= 1; }
       if (left > 0 && target.state.damageReductionTurns > 0) { target.state.damageReductionTurns = 0; target.state.damageReductionPct = 0; left -= 1; }
       if (!fastMode) pushLog(`Xóa ${ef.stripBuffCount} Buff Địch`);
     }

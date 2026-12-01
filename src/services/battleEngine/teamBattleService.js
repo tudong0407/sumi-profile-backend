@@ -177,7 +177,7 @@ export function applyFatigueToCombatant(combatant, fatigueInput = 0) {
   const ultDef = baseUnit.ultimateDef || baseUnit.state?.ultimate?.ultDef || null;
   const ultActive = Boolean(
     baseUnit.state?.ultimate?.active
-    ?? (ultDef && (baseUnit.isEvolved || baseUnit.petType === 'cuu_vi_hong_ho' || baseUnit.ultimateActive)),
+    || (ultDef && (baseUnit.isEvolved || baseUnit.petType === 'cuu_vi_hong_ho' || baseUnit.ultimateActive)),
   );
   const preservedState = createInitialCombatState(ultDef, ultActive);
   if (baseUnit.state?.ultimate) {
@@ -246,7 +246,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
     const ultDef = u.ultimateDef || u.state?.ultimate?.ultDef || null;
     const ultActive = Boolean(
       u.state?.ultimate?.active
-      ?? (ultDef && (u.isEvolved || u.petType === 'cuu_vi_hong_ho' || u.ultimateActive)),
+      || (ultDef && (u.isEvolved || u.petType === 'cuu_vi_hong_ho' || u.ultimateActive)),
     );
     const baseState = createInitialCombatState(ultDef, ultActive);
     const mergedUltimate = u.state?.ultimate

@@ -901,7 +901,13 @@ export async function resolveFreePveOpponent(attackerCombatant, rng = Math.rando
   };
 
   const pickItem = (slot, rKeys) => {
-    const items = EQUIPMENT_CATALOG.filter((i) => i.item_type === slot && rKeys.includes(i.rarity_key) && !i.is_unique);
+    const items = EQUIPMENT_CATALOG.filter((i) => (
+      i.item_type === slot
+      && rKeys.includes(i.rarity_key)
+      && !i.is_unique
+      && !i.is_exclusive_fuyumi
+      && !i.is_hon_nguyen_only
+    ));
     return items.length ? items[Math.floor(rng() * items.length)] : null;
   };
   const equipTiers = band.key === 'weaker' ? ['common', 'rare'] : band.key === 'even' ? ['rare', 'epic'] : ['epic', 'mythic'];
@@ -945,7 +951,7 @@ export async function resolveFreePveOpponent(attackerCombatant, rng = Math.rando
     }
   }
 
-  const publicPets = PET_CATALOG.filter((p) => !p.is_exclusive_fuyumi);
+  const publicPets = PET_CATALOG.filter((p) => !p.is_exclusive_fuyumi && !p.is_hon_nguyen_only);
   const preferredRarity = band.key === 'weaker'
     ? ['common', 'rare']
     : band.key === 'even'
