@@ -1499,6 +1499,9 @@ export async function getWikiPetDetail(petType, options = {}) {
     : isEvoForm
       ? Math.round(Number(pet.base_hp || 0) * Number(evoData?.stat_mult?.hp || 1))
       : pet.base_hp;
+  const dispPower = (isEvoForm || isHnForm)
+    ? (dispAtk * 3 + dispDef * 2 + dispSpd * 2 + 50)
+    : pet.base_power;
   const dispName = isHnForm ? hnData.hon_nguyen_name : (isEvoForm && evoData ? evoData.evolved_name : pet.pet_name);
   const dispRarity = isHnForm ? 'Tối Thượng Hồn Nguyên' : (isEvoForm ? 'Tối Thượng Chân Thần' : pet.rarity);
   const effectiveEvoData = isHnForm && evoData
@@ -1544,6 +1547,7 @@ export async function getWikiPetDetail(petType, options = {}) {
       base_def: dispDef,
       base_spd: dispSpd,
       base_hp: dispHp,
+      base_power: dispPower,
       image_file: isHnForm
         ? (hnData?.hn_image_file || evoData?.evo_image_file || pet.image_file)
         : (isEvoForm ? (evoData?.evo_image_file || pet.image_file) : pet.image_file),

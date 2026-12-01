@@ -798,7 +798,7 @@ export async function claimDailyQuests(userId, options = {}) {
     const dbResults = await Promise.all(dbTasks);
     for (const r of dbResults) {
       if (r && typeof r === 'object' && r.error) {
-        throw new Error(`[QuestService:challengeTower:write] ${r.error.message || JSON.stringify(r.error)}`);
+        throw new Error(`[QuestService:claimDailyQuests:write] ${r.error.message || JSON.stringify(r.error)}`);
       }
     }
     await grantCombatBondPoints(cleanId, 'tower_vein', 3, { now }).catch(() => null);

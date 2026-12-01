@@ -776,6 +776,14 @@ test('5. HTTP Endpoints registered & BotGhost HTTP 200 contract verified', async
     assert.equal(jPetHn.data.display_rarity_key, 'hon_nguyen');
     assert.ok(jPetHn.data.evo_data.ultimate.name.includes('(Hồn Nguyên)'));
     assert.ok(jPetHn.data.image_url.includes('form=hn'));
+    const rawHac = cat.PET_BY_TYPE.linh_tieu_ngan_hac_co;
+    const evoHac = cat.ALL_PET_EVOLUTIONS.linh_tieu_ngan_hac_co;
+    const hnHac = cat.ALL_V20_HON_NGUYEN_BY_PET.linh_tieu_ngan_hac_co;
+    const expectedHnAtk = Math.round(rawHac.base_atk * evoHac.stat_mult.atk * hnHac.stat_mult.atk);
+    const expectedHnPower = expectedHnAtk * 3 + jPetHn.data.base_def * 2 + jPetHn.data.base_spd * 2 + 50;
+    assert.equal(jPetHn.data.base_atk, expectedHnAtk, 'getWikiPetDetail ?form=hn must apply single-scaled stats, not squared');
+    assert.equal(jPetHn.data.base_power, expectedHnPower, 'getWikiPetDetail ?form=hn must recompute Hồn Nguyên base_power');
+    assert.ok(jPetHn.data.base_power > rawHac.base_power);
 
     const rPetHnWebp = await srv.fetch('/api/wiki/pet/linh_tieu_ngan_hac_co.webp?form=hn');
     assert.equal(rPetHnWebp.status, 200);
@@ -801,6 +809,14 @@ test('5. HTTP Endpoints registered & BotGhost HTTP 200 contract verified', async
     assert.equal(jFoxInfoHn.form, 'hn');
     assert.equal(jFoxInfoHn.data.display_rarity_key, 'hon_nguyen');
     assert.ok(jFoxInfoHn.data.evo_data.ultimate.name.includes('(Hồn Nguyên)'));
+    const rawFox = cat.PET_BY_TYPE.cuu_vi_hong_ho;
+    const evoFox = cat.FUYUMI_SUPREME_EVOLUTION;
+    const hnFox = cat.ALL_V20_HON_NGUYEN_BY_PET.cuu_vi_hong_ho;
+    const expFoxHnAtk = Math.round(rawFox.base_atk * Number(evoFox.stat_mult?.atk || 1) * hnFox.stat_mult.atk);
+    const expFoxHnPower = expFoxHnAtk * 3 + jFoxInfoHn.data.base_def * 2 + jFoxInfoHn.data.base_spd * 2 + 50;
+    assert.equal(jFoxInfoHn.data.base_atk, expFoxHnAtk, 'buildPetFormRenderData ?form=hn must single-scale cuu_vi_hong_ho stats');
+    assert.equal(jFoxInfoHn.data.base_power, expFoxHnPower, 'buildPetFormRenderData ?form=hn must recompute base_power');
+    assert.equal(jFoxWikiHn.data.base_power, expFoxHnPower);
 
     const rFoxInfoHnWebp = await srv.fetch('/api/info/pet/cuu_vi_hong_ho.webp?form=hn');
     assert.equal(rFoxInfoHnWebp.status, 200);

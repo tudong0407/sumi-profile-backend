@@ -728,6 +728,7 @@ function buildPetFormRenderData(pet, form = 'base') {
       base_def: baseDef,
       base_spd: baseSpd,
       base_hp: baseHp,
+      base_power: baseAtk * 3 + baseDef * 2 + baseSpd * 2 + 50,
     };
   }
   if (cleanForm === 'evo' && evoMeta) {
@@ -918,13 +919,9 @@ app.get('/api/wiki/pet/:petType', async (req, res) => {
     if (wantImg) {
       const fmt = wantWebp ? 'webp' : 'png';
       const reqForm = String(req.query.form || '').toLowerCase();
-      const petRenderData = reqForm === 'hn'
-        ? buildPetFormRenderData(detail.data, 'hn')
-        : reqForm === 'evo'
-          ? buildPetFormRenderData(detail.data, 'evo')
-          : reqForm === 'base'
-            ? buildPetFormRenderData(detail.data, 'base')
-            : detail.data;
+      const petRenderData = reqForm === 'base'
+        ? { ...detail.data, is_evolved: false, is_hon_nguyen: false, force_base_image: true }
+        : detail.data;
       const isUniquePet = Boolean(petRenderData?.is_unique || petRenderData?.is_exclusive_fuyumi || reqForm === 'evo' || reqForm === 'hn');
       const imgBuffer = isUniquePet
         ? await getCachedUniquePetCard(petRenderData, fmt)
