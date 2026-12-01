@@ -273,3 +273,33 @@ test('Additional cross-field invariants and unknown module rejections', () => {
   // Enchant init grade sum > 100
   assert.equal(validateAndClampModulePatch('enchant', { initD: 90, initC: 20 }).ok, false);
 });
+
+test('Round 1 regressions: non-object patch.targets rejected cleanly & single-axis lockAspect recalculates', () => {
+  for (const badTargets of [null, [], 'bad', 123]) {
+    const res = validateAndClampModulePatch('canvas_render', { targets: badTargets });
+    assert.equal(res.ok, false);
+    assert.ok(Array.isArray(res.errors) && res.errors.length > 0);
+  }
+
+  // Single-axis custom width with lockAspect: true derives height proportionally (1500 -> 750 for 1000x500 base)
+  const wOnly = validateAndClampModulePatch('canvas_render', {
+    targets: { profile: { mode: 'custom', width: 1500, lockAspect: true } },
+  });
+  assert.equal(wOnly.ok, true);
+  assert.equal(wOnly.value.targets.profile.width, 1500);
+  assert.equal(wOnly.value.targets.profile.height, 750);
+
+  // Single-axis custom height with lockAspect: true derives width proportionally (400 -> 800 for 1000x500 base)
+  const hOnly = validateAndClampModulePatch('canvas_render', {
+    targets: { profile: { mode: 'custom', height: 400, lockAspect: true } },
+  });
+  assert.equal(hOnly.ok, true);
+  assert.equal(hOnly.value.targets.profile.width, 800);
+  assert.equal(hOnly.value.targets.profile.height, 400);
+
+  // Single-axis height that derives width > MAX_W (2560) / pixels > 3.2M rejects
+  const hTooBig = validateAndClampModulePatch('canvas_render', {
+    targets: { profile: { mode: 'custom', height: 1500, lockAspect: true } },
+  });
+  assert.equal(hTooBig.ok, false);
+});

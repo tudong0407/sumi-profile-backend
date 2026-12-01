@@ -534,7 +534,7 @@ function clampNum(val, min, max, isInt = false) {
   return isInt ? Math.round(clamped) : Number(clamped.toFixed(6));
 }
 
-function sanitizeCanvasTarget(targetKey, rawTarget, defTarget) {
+function sanitizeCanvasTarget(targetKey, rawTarget, defTarget, rawPatchTarget = null) {
   const merged = {
     ...defTarget,
     ...(rawTarget && typeof rawTarget === 'object' ? rawTarget : {}),
@@ -566,9 +566,9 @@ function sanitizeCanvasTarget(targetKey, rawTarget, defTarget) {
   } else {
     width = Math.round(Number.isFinite(merged.width) ? merged.width : defTarget.width);
     height = Math.round(Number.isFinite(merged.height) ? merged.height : defTarget.height);
-    if (lockAspect && rawTarget && typeof rawTarget === 'object') {
-      const hasW = 'width' in rawTarget;
-      const hasH = 'height' in rawTarget;
+    if (lockAspect && rawPatchTarget && typeof rawPatchTarget === 'object') {
+      const hasW = 'width' in rawPatchTarget;
+      const hasH = 'height' in rawPatchTarget;
       if (hasW && !hasH) {
         height = Math.round((width * defTarget.baseH) / defTarget.baseW);
       } else if (hasH && !hasW) {
@@ -632,25 +632,26 @@ function mergeModuleObjects(moduleKey, base, patch) {
   for (const [k, v] of Object.entries(patch)) {
     if (!schema.fields[k]) continue;
     const fieldType = schema.fields[k].type;
-    if (fieldType === 'stone_tiers' && v && typeof v === 'object' && !Array.isArray(v)) {
-      for (const tierKey of Object.keys(STONE_TIER_DEFAULTS)) {
-        if (v[tierKey] && typeof v[tierKey] === 'object') {
-          out[k][tierKey] = { ...out[k][tierKey], ...v[tierKey] };
+    if (fieldType === 'stone_tiers') {
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        for (const tierKey of Object.keys(STONE_TIER_DEFAULTS)) {
+          if (v[tierKey] && typeof v[tierKey] === 'object' && !Array.isArray(v[tierKey])) {
+            out[k][tierKey] = { ...out[k][tierKey], ...v[tierKey] };
+          }
         }
       }
-    } else if (fieldType === 'canvas_targets' && v && typeof v === 'object' && !Array.isArray(v)) {
-      for (const targetKey of Object.keys(CANVAS_RENDER_DEFAULTS)) {
-        if (v[targetKey] && typeof v[targetKey] === 'object') {
-          out[k][targetKey] = { ...out[k][targetKey], ...v[targetKey] };
+    } else if (fieldType === 'canvas_targets') {
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        for (const targetKey of Object.keys(CANVAS_RENDER_DEFAULTS)) {
+          if (v[targetKey] && typeof v[targetKey] === 'object' && !Array.isArray(v[targetKey])) {
+            out[k][targetKey] = { ...out[k][targetKey], ...v[targetKey] };
+          }
         }
       }
-    } else if (
-      (fieldType === 'fortune_weights' || fieldType === 'tier_prob_map') &&
-      v &&
-      typeof v === 'object' &&
-      !Array.isArray(v)
-    ) {
-      out[k] = { ...out[k], ...v };
+    } else if (fieldType === 'fortune_weights' || fieldType === 'tier_prob_map') {
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        out[k] = { ...out[k], ...v };
+      }
     } else {
       out[k] = deepClone(v);
     }
@@ -825,7 +826,8 @@ export function validateAndClampModulePatch(moduleKey, patch, baseOverride = nul
         validateScalarNumber(`${pathLabel}[${idx}]`, item, meta, errors, clampedFields)
       );
     } else if (meta.type === 'fortune_weights') {
-      if (!val || typeof val !== 'object' || Array.isArray(val)) {
+      const rawMap = fieldKey in patch ? patch[fieldKey] : val;
+      if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap) || !val || typeof val !== 'object' || Array.isArray(val)) {
         errors.push(`${pathLabel} must be a weight map object`);
         continue;
       }
@@ -841,7 +843,8 @@ export function validateAndClampModulePatch(moduleKey, patch, baseOverride = nul
       }
       candidate[fieldKey] = nextMap;
     } else if (meta.type === 'tier_prob_map') {
-      if (!val || typeof val !== 'object' || Array.isArray(val)) {
+      const rawMap = fieldKey in patch ? patch[fieldKey] : val;
+      if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap) || !val || typeof val !== 'object' || Array.isArray(val)) {
         errors.push(`${pathLabel} must be a tier map object`);
         continue;
       }
@@ -851,7 +854,8 @@ export function validateAndClampModulePatch(moduleKey, patch, baseOverride = nul
       }
       candidate[fieldKey] = nextMap;
     } else if (meta.type === 'stone_tiers') {
-      if (!val || typeof val !== 'object' || Array.isArray(val)) {
+      const rawTiers = fieldKey in patch ? patch[fieldKey] : val;
+      if (!rawTiers || typeof rawTiers !== 'object' || Array.isArray(rawTiers) || !val || typeof val !== 'object' || Array.isArray(val)) {
         errors.push(`${pathLabel} must be a stone tier object`);
         continue;
       }
@@ -872,6 +876,14 @@ export function validateAndClampModulePatch(moduleKey, patch, baseOverride = nul
         }
       }
     } else if (meta.type === 'canvas_targets') {
+      if (fieldKey in patch && (patch.targets === null || typeof patch.targets !== 'object' || Array.isArray(patch.targets))) {
+        errors.push(`${pathLabel} must be a targets object`);
+        continue;
+      }
+      if (val === null || typeof val !== 'object' || Array.isArray(val)) {
+        errors.push(`${pathLabel} must be a targets object`);
+        continue;
+      }
       const rawTargets = patch.targets && typeof patch.targets === 'object' ? patch.targets : {};
       for (const [targetKey, rawTarget] of Object.entries(rawTargets)) {
         const defTarget = CANVAS_RENDER_DEFAULTS[targetKey];
@@ -900,22 +912,39 @@ export function validateAndClampModulePatch(moduleKey, patch, baseOverride = nul
             }
           }
         }
-        if ('width' in rawTarget && Number.isFinite(rawTarget.width) && rawTarget.width < CANVAS_MIN_DIM) {
-          errors.push(`canvas_render.targets.${targetKey}.width (${rawTarget.width}) < ${CANVAS_MIN_DIM}`);
-        }
-        if ('height' in rawTarget && Number.isFinite(rawTarget.height) && rawTarget.height < CANVAS_MIN_DIM) {
-          errors.push(`canvas_render.targets.${targetKey}.height (${rawTarget.height}) < ${CANVAS_MIN_DIM}`);
-        }
-        if ('width' in rawTarget && Number.isFinite(rawTarget.width) && rawTarget.width > CANVAS_MAX_W) {
-          errors.push(`canvas_render.targets.${targetKey}.width (${rawTarget.width}) > ${CANVAS_MAX_W}`);
-        }
-        if ('height' in rawTarget && Number.isFinite(rawTarget.height) && rawTarget.height > CANVAS_MAX_H) {
-          errors.push(`canvas_render.targets.${targetKey}.height (${rawTarget.height}) > ${CANVAS_MAX_H}`);
-        }
-        if ('width' in rawTarget || 'height' in rawTarget) {
-          const effW = Number.isFinite(rawTarget.width) ? rawTarget.width : candidate.targets[targetKey].width;
-          const effH = Number.isFinite(rawTarget.height) ? rawTarget.height : candidate.targets[targetKey].height;
-          if (effW * effH > CANVAS_MAX_PIXELS) {
+
+        const hasW = 'width' in rawTarget;
+        const hasH = 'height' in rawTarget;
+        if (hasW || hasH) {
+          const effMode = 'mode' in rawTarget ? rawTarget.mode : candidate.targets[targetKey].mode;
+          const effLockAspect = 'lockAspect' in rawTarget
+            ? rawTarget.lockAspect !== false
+            : candidate.targets[targetKey].lockAspect !== false;
+
+          let effW = hasW ? rawTarget.width : candidate.targets[targetKey].width;
+          let effH = hasH ? rawTarget.height : candidate.targets[targetKey].height;
+
+          if (effMode === 'custom' && effLockAspect) {
+            if (hasW && !hasH && Number.isFinite(effW)) {
+              effH = Math.round((effW * defTarget.baseH) / defTarget.baseW);
+            } else if (hasH && !hasW && Number.isFinite(effH)) {
+              effW = Math.round((effH * defTarget.baseW) / defTarget.baseH);
+            }
+          }
+
+          if (Number.isFinite(effW) && effW < CANVAS_MIN_DIM) {
+            errors.push(`canvas_render.targets.${targetKey}.width (${effW}) < ${CANVAS_MIN_DIM}`);
+          }
+          if (Number.isFinite(effH) && effH < CANVAS_MIN_DIM) {
+            errors.push(`canvas_render.targets.${targetKey}.height (${effH}) < ${CANVAS_MIN_DIM}`);
+          }
+          if (Number.isFinite(effW) && effW > CANVAS_MAX_W) {
+            errors.push(`canvas_render.targets.${targetKey}.width (${effW}) > ${CANVAS_MAX_W}`);
+          }
+          if (Number.isFinite(effH) && effH > CANVAS_MAX_H) {
+            errors.push(`canvas_render.targets.${targetKey}.height (${effH}) > ${CANVAS_MAX_H}`);
+          }
+          if (Number.isFinite(effW) && Number.isFinite(effH) && effW * effH > CANVAS_MAX_PIXELS) {
             errors.push(
               `canvas_render.targets.${targetKey} pixels (${effW * effH}) exceeds ${CANVAS_MAX_PIXELS}`
             );
@@ -929,7 +958,8 @@ export function validateAndClampModulePatch(moduleKey, patch, baseOverride = nul
           sanitizedTargets[targetKey] = sanitizeCanvasTarget(
             targetKey,
             candidate.targets[targetKey],
-            defTarget
+            defTarget,
+            rawTargets[targetKey] || null
           );
         }
         candidate.targets = sanitizedTargets;
@@ -1062,13 +1092,21 @@ export async function warmRuntimeConfigCache() {
       return { ok: false, fallback: true, loaded: 0, reason: error.message };
     }
 
+    const seenKeys = new Set();
     let loaded = 0;
     for (const row of data || []) {
       if (!RUNTIME_CONFIG_SCHEMA[row.config_key]) continue;
+      seenKeys.add(row.config_key);
       const sanitized = sanitizeForRead(row.config_key, row.config_json || {});
       cachedConfigMap.set(row.config_key, sanitized);
       cachedRevisionMap.set(row.config_key, Number(row.revision) || 1);
       loaded += 1;
+    }
+    for (const existingKey of Array.from(cachedConfigMap.keys())) {
+      if (!seenKeys.has(existingKey)) {
+        cachedConfigMap.delete(existingKey);
+        cachedRevisionMap.delete(existingKey);
+      }
     }
     return { ok: true, fallback: false, loaded };
   } catch (err) {
@@ -1190,11 +1228,15 @@ export async function rollbackRuntimeConfig(moduleKey, changedBy = 'system') {
     ? sanitizeForRead(moduleKey, latestAudit.prev_json)
     : buildModuleDefaults(moduleKey);
 
-  const { data: existing } = await supabase
+  const { data: existing, error: existingErr } = await supabase
     .from('server_runtime_config')
     .select('config_json, revision')
     .eq('config_key', moduleKey)
     .maybeSingle();
+
+  if (existingErr) {
+    return { ok: false, error: 'DB_READ_FAILED', message: existingErr.message };
+  }
 
   const prevJson = existing?.config_json || null;
   const nextRevision = (Number(existing?.revision) || 1) + 1;
@@ -1217,13 +1259,17 @@ export async function rollbackRuntimeConfig(moduleKey, changedBy = 'system') {
     return { ok: false, error: 'DB_WRITE_FAILED', message: upsertErr.message };
   }
 
-  await supabase.from('server_runtime_config_audit').insert({
+  const { error: auditErr } = await supabase.from('server_runtime_config_audit').insert({
     config_key: moduleKey,
     prev_json: prevJson,
     next_json: rollbackTarget,
     changed_by: String(changedBy || 'system'),
     changed_at: nowIso,
   });
+
+  if (auditErr) {
+    console.warn('[runtimeConfigService] Rollback audit insert failed:', auditErr.message);
+  }
 
   cachedConfigMap.set(moduleKey, rollbackTarget);
   cachedRevisionMap.set(moduleKey, nextRevision);
