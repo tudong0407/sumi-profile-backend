@@ -2675,7 +2675,7 @@ export const FUYUMI_HON_NGUYEN_EVOLUTION = {
   base_pet_type: 'cuu_vi_hong_ho',
   hon_nguyen_name: '« Hồng - Nguyên Sơ Thánh Nữ »',
   element: 'Hỗn Độn',
-  hn_image_file: 'pets/cuu_vi_hong_ho_hn.webp',
+  hn_image_file: 'pets/cuu_vi_hong_ho_hon_nguyen.webp',
   hn_emoji_key: 'cuu_vi_hong_ho_hn',
   stat_mult: { atk: 1.48, def: 1.48, spd: 1.48 },
   hp_mult: 1.28,

@@ -97,6 +97,7 @@ function embedMsg(gb, id, { title = '', description = '', color = '#8b5cf6', edi
     data.editId = editId;
     data.action_id = editId;
   } else if (actionId) {
+    data.editId = actionId;
     data.action_id = actionId;
   }
   return gb.act(id, 'advanced_message', data, pos);

@@ -5,11 +5,46 @@ const NODES = {
 };
 
 export const MODE_CHAINS = {
+  HYBRID: ['render', 'tuf', 'legacy'],
   AUTO: ['tuf', 'legacy', 'render'],
   GAMING_MODE: ['legacy', 'render'],
   LEGACY_ONLY: ['legacy', 'render'],
   RENDER_ONLY: ['render'],
 };
+
+const HEAVY_HOME_PREFIXES = [
+  '/api/profile/',
+  '/api/rank/',
+  '/api/battle',
+  '/battle/',
+  '/api/vein/',
+  '/api/bet/card/',
+  '/api/dungeon/boss-preview/',
+  '/dungeon/boss-loadout/',
+  '/api/wiki/pet/',
+  '/api/wiki/item/',
+  '/api/wiki/domain/',
+  '/api/wiki/chart/',
+  '/api/frames/bond-preview',
+  '/api/shop/frame-preview/',
+  '/api/explorer/map',
+  '/assets/',
+];
+
+export function isHeavyHomeRoute(pathname = '') {
+  return HEAVY_HOME_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+}
+
+export function resolveRouteChain(mode, pathname = '') {
+  const heavy = isHeavyHomeRoute(pathname);
+  if (mode === 'HYBRID') {
+    return heavy ? ['tuf', 'legacy', 'render'] : ['render', 'tuf', 'legacy'];
+  }
+  if ((mode === 'GAMING_MODE' || mode === 'LEGACY_ONLY') && !heavy) {
+    return ['render', 'legacy'];
+  }
+  return MODE_CHAINS[mode] || MODE_CHAINS.HYBRID;
+}
 
 const FAILOVER_STATUSES = new Set([502, 503, 521, 522, 523, 524, 530]);
 
@@ -25,8 +60,8 @@ async function fetchWithTimeout(url, init, timeoutMs = 600) {
 
 export async function handleRouterRequest(request, env) {
   const url = new URL(request.url);
-  const mode = (await env.SUMI_ROUTER_KV?.get('ROUTING_MODE', { cacheTtl: 30 })) || env.DEFAULT_MODE || 'AUTO';
-  const chain = MODE_CHAINS[mode] || MODE_CHAINS.AUTO;
+  const mode = (await env.SUMI_ROUTER_KV?.get('ROUTING_MODE', { cacheTtl: 30 })) || env.DEFAULT_MODE || 'HYBRID';
+  const chain = resolveRouteChain(mode, url.pathname);
 
   if (url.pathname === '/_router/health') {
     const checks = await Promise.all(Object.entries(NODES).map(async ([k, base]) => {
