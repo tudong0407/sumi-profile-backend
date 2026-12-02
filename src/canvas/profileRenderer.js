@@ -169,11 +169,12 @@ export async function renderProfileCard(data, options = {}) {
   // Ưu tiên file assets/pets/<pet_type>.png và fallback sang cuu_vi_hong_ho_transparent.png
   const petType = profile.pet?.pet_type || profile.pet?.type;
   const petIsEvolved = Boolean(profile.pet?.is_evolved);
+  const petIsHonNguyen = Boolean(profile.pet?.is_hon_nguyen || String(profile.pet?.rarity || '').includes('Hồn Nguyên'));
   let petAsset = null;
   if (petType) {
-    petAsset = resolvePetSplashAsset(petType, petIsEvolved, 'pets/cuu_vi_hong_ho_transparent.png');
+    petAsset = resolvePetSplashAsset(petType, petIsEvolved, 'pets/cuu_vi_hong_ho_transparent.png', petIsHonNguyen);
   } else if (isOwner) {
-    petAsset = resolvePetSplashAsset('cuu_vi_hong_ho', true, 'pets/cuu_vi_hong_ho_transparent.png');
+    petAsset = resolvePetSplashAsset('cuu_vi_hong_ho', true, 'pets/cuu_vi_hong_ho_transparent.png', true);
   }
   const equipWeapon = profile.pet?.equipment?.weapon;
   const equipGem = profile.pet?.equipment?.gem;
@@ -193,7 +194,7 @@ export async function renderProfileCard(data, options = {}) {
   const realmAsset = dl.realm?.realm_id ? `domains/${dl.realm.realm_id}.png` : null;
 
   const petIconRel = petType === 'cuu_vi_hong_ho'
-    ? resolvePetSplashAsset('cuu_vi_hong_ho', true, 'badges/su_fox_mascot.png')
+    ? resolvePetSplashAsset('cuu_vi_hong_ho', true, 'badges/su_fox_mascot.png', petIsHonNguyen || isOwner)
     : (petType && resolveAssetPath(`pets/icons/${petType}.png`) ? `pets/icons/${petType}.png` : 'badges/su_fox_mascot.png');
 
   const ringFile = (() => {
@@ -754,8 +755,9 @@ export async function renderProfileCard(data, options = {}) {
     ctx.textAlign = 'left';
 
     const discPct = Number(profile.pet?.discontent || 0);
-    if (discPct >= 40) {
-      const discText = `-${discPct}% BM`;
+    const discPenaltyPct = Number(profile.pet?.discontent_penalty_pct ?? (discPct >= 80 ? 0.25 : discPct >= 40 ? 0.10 : 0));
+    if (discPenaltyPct > 0) {
+      const discText = `-${Math.round(discPenaltyPct * 100)}% BM`;
       ctx.font = 'bold 9.5px "Segoe UI", Arial, sans-serif';
       const dw = ctx.measureText(discText).width + 10;
       drawRoundRect(ctx, petFrameX + petFrameW - dw, petFrameY + petFrameH - 16, dw, 16, 4);

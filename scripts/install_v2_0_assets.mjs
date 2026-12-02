@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const DEFAULT_CODEX_DIR = path.resolve(ROOT, '..', 'Ver2_0_Codex_Art_Pack', 'output');
-const MANIFEST_FILE = path.join(ROOT, 'manifests', 'ver2_0_art_manifest.json');
+const MANIFEST_FILE = path.resolve(ROOT, '..', 'Ver2_0_Codex_Art_Pack', 'manifests', 'ver2_0_art_manifest.json');
 
 function main() {
   const dryRun = process.argv.includes('--dry-run') || !process.argv.includes('--apply');
@@ -28,8 +28,10 @@ function main() {
     const walk = (d) => {
       for (const ent of fs.readdirSync(d, { withFileTypes: true })) {
         const p = path.join(d, ent.name);
-        if (ent.isDirectory()) walk(p);
-        else if (/\.(webp|png|jpg|jpeg)$/i.test(ent.name)) foundFiles.push(p);
+        if (ent.isDirectory()) {
+          if (ent.name === 'qa_sheets' || ent.name === 'emojis') continue;
+          walk(p);
+        } else if (/\.(webp|png|jpg|jpeg)$/i.test(ent.name)) foundFiles.push(p);
       }
     };
     walk(sourceDir);

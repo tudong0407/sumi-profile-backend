@@ -1990,7 +1990,7 @@ export async function emergencyReliefDiscontent(userId, petId = null, options = 
       if (uErr) return { success: false, status: 200, error: 'RELIEF_FAILED', message: 'Không thể trừ Linh Thạch khi bồi thường khẩn.' };
       const { error: pErr } = await supabase.from('user_pets').update({ discontent: nextDiscontent }).eq('pet_id', pet.pet_id);
       if (pErr) {
-        await supabase.from('users').update({ linh_thach: Number(user.linh_thach || 0), updated_at: nowIso }).eq('user_id', uid).catch(() => {});
+        try { await supabase.from('users').update({ linh_thach: Number(user.linh_thach || 0), updated_at: nowIso }).eq('user_id', uid); } catch {}
         return { success: false, status: 200, error: 'RELIEF_FAILED', message: 'Không thể cập nhật Độ Khó Chịu.' };
       }
       pet.discontent = nextDiscontent;
@@ -2021,13 +2021,15 @@ export function getEffectiveBudgetWithPeakGuard(pet, profile, dateKey) {
   if (peakRank <= curRank) return baseBudget;
 
   // Peak rarity swap guard: enforce the higher tier's min/max floor
+  const peakKey = String(profile.peak_active_rarity_key || 'common');
+  const peakBaseRarity = ['common', 'rare', 'epic', 'mythic', 'hon_nguyen'].includes(peakKey) ? peakKey : 'mythic';
   const syntheticPeakPet = {
     pet_type: pet?.pet_type,
-    rarity_key: profile.peak_active_rarity_key === 'hon_nguyen' ? 'hon_nguyen' : 'mythic',
-    is_unique: profile.peak_active_rarity_key === 'unique_supreme',
-    is_evolved: profile.peak_active_rarity_key === 'evolved_supreme',
-    is_hon_nguyen: profile.peak_active_rarity_key === 'hon_nguyen',
-    hon_nguyen_at: profile.peak_active_rarity_key === 'hon_nguyen' ? '2026-01-01' : null,
+    rarity_key: peakBaseRarity,
+    is_unique: peakKey === 'unique_supreme',
+    is_evolved: peakKey === 'evolved_supreme',
+    is_hon_nguyen: peakKey === 'hon_nguyen',
+    hon_nguyen_at: peakKey === 'hon_nguyen' ? '2026-01-01' : null,
     is_kemonomimi: Boolean(pet?.is_kemonomimi),
     base_power: Number(pet?.base_power || pet?.power_score || 0),
     power_score: Number(pet?.power_score || pet?.base_power || 0),
@@ -2302,7 +2304,7 @@ export async function settleActivePetShoppingAndDiscontent(userId, options = {})
       const resD = resolveEffectiveDiscontent(nextDiscontent, pet, user.level);
       nextDiscontent = resD.effectiveDiscontent;
 
-      // 4. Daily Spoiled Bonus (paid > min -> +300..+400 bond once/day/account & 12%..20% cashback capped at 20% * max)
+      // 4. Daily Spoiled Bonus (paid > min -> +300..+600 bond once/day/account & 12%..20% cashback capped at 20% * max)
       let bondDelta = 0;
       let cashbackLt = 0;
       let souvenirPayload = null;
@@ -2311,7 +2313,7 @@ export async function settleActivePetShoppingAndDiscontent(userId, options = {})
           ? Math.min(1, Math.max(0, (paidTotal - budget.min) / (budget.max - budget.min)))
           : 1;
         if (profile.last_quanli_bond_date !== dayKey) {
-          bondDelta = Math.round(300 + 100 * spoilRatio);
+          bondDelta = Math.round(300 + 300 * spoilRatio);
           profile.last_quanli_bond_date = dayKey;
         }
         const cashbackRate = 0.12 + 0.08 * spoilRatio;

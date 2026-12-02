@@ -1207,18 +1207,20 @@ function executeHit({
       const totalDefRed = Math.min(0.75, (target.state?.defDebuffPct || 0) + Number(target.domainRuntime?.incomingDebuffs?.defReductionPct || 0));
       const baseDefTarget = elemData.isTrueDamage ? 0 : Math.max(0, Math.round(target.def * (1 - totalDefRed)));
       const targetAntiPierceCut = getGenesisAntiPierceCut(target, actor, turnNumber, gCtxOpts);
-      let effDefPierce = Math.min(1.0, Math.max(forcedDefPiercePct, Number(genHitCtx.defPiercePct || 0)));
+      let effDefPierce = Math.min(1.0, Math.max(forcedDefPiercePct, Number(elemData.defPiercePct || 0), Number(genHitCtx.defPiercePct || 0)));
       if (targetAntiPierceCut > 0) effDefPierce = Math.max(0, effDefPierce * (1 - targetAntiPierceCut));
       const effDef = effDefPierce >= 1.0 ? 0 : Math.floor(baseDefTarget * Math.max(0, 1 - effDefPierce));
       const effElemMult = Math.max(Number(elemData.multiplier || 1), Number(genHitCtx.minElemMultiplier || 0));
       const targetTrueRes = getTrueDamageResistPct(target, actor, turnNumber, gCtxOpts);
-      let calc = Math.max(50, Math.floor((forcedDamage - effDef * 0.4) * effElemMult * Number(genHitCtx.dmgMult || 1)))
+      const forcedDefMit = effDef / (effDef + 10000);
+      let calc = Math.max(50, Math.floor(forcedDamage * 2.00 * (1 - forcedDefMit) * effElemMult * Number(genHitCtx.dmgMult || 1)))
         + Math.floor(Number(genHitCtx.bonusTrueDmg || 0) * Math.max(0, 1 - targetTrueRes));
       if (dodgeRes?.isGraze) {
         calc = Math.max(1, Math.floor(calc * Number(dodgeRes.grazeMult || 0.5)));
       }
       const actorDomShieldPierce = Number(actor.domainRuntime?.own?.buffs?.shieldPiercePct || 0);
-      let effShieldPierce = Math.min(1, Math.max(0, Number(forcedShieldPiercePct || 0) + actorDomShieldPierce + Number(genHitCtx.shieldPiercePct || 0)));
+      const nonGenSp = 1 - (1 - Math.max(0, Number(forcedShieldPiercePct || 0))) * (1 - Math.max(0, actorDomShieldPierce));
+      let effShieldPierce = Math.min(1, Math.min(0.65, nonGenSp) + Number(genHitCtx.shieldPiercePct || 0));
       if (targetAntiPierceCut > 0) effShieldPierce = Math.max(0, effShieldPierce * (1 - targetAntiPierceCut));
       const mergedLabel = !fastMode
         ? [label, dodgeRes?.isGraze ? dodgeRes.haxTriggered : null, ...(Array.isArray(genHitCtx.notes) ? genHitCtx.notes : [])].filter(Boolean).join(' + ') || null
@@ -2410,6 +2412,7 @@ export function simulateBattleFast(attacker, defender, options = {}) {
       });
 
       if (!isSelfHit && mainRes.attackPhase.triggerCounter && actualTarget.currentHp > 0 && actor.currentHp > 0) {
+        recordUltimateCombatMetrics(actor, actualTarget, { targetCounterTriggered: true });
         const counterElem = isAtkStep ? elemDtoA : elemAtoD;
         executeHit({
           actor: actualTarget,

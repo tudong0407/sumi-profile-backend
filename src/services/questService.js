@@ -136,15 +136,15 @@ export function computeTowerFloorRewardLt(floor) {
 
 export const TOWER_MILESTONE_BONUSES = {
   50: { lt: 575, enchantStones: 5, tickets: 0 },
-  100: { lt: 1150, enchantStones: 10, tickets: 1, chaosShards: 1 },
+  100: { lt: 1150, enchantStones: 10, tickets: 1, chaosShards: 2 },
   150: { lt: 2300, enchantStones: 15, tickets: 2 },
-  200: { lt: 4600, enchantStones: 22, tickets: 3, chaosShards: 1 },
+  200: { lt: 4600, enchantStones: 22, tickets: 3, chaosShards: 2 },
   250: { lt: 6325, enchantStones: 28, tickets: 4 },
-  300: { lt: 8050, enchantStones: 35, tickets: 5, chaosShards: 1 },
+  300: { lt: 8050, enchantStones: 35, tickets: 5, chaosShards: 2 },
   350: { lt: 9775, enchantStones: 40, tickets: 6 },
-  400: { lt: 12075, enchantStones: 46, tickets: 7, chaosShards: 1 },
+  400: { lt: 12075, enchantStones: 46, tickets: 7, chaosShards: 2, evoCrystals: 1 },
   450: { lt: 14375, enchantStones: 52, tickets: 8 },
-  500: { lt: 17250, enchantStones: 60, tickets: 10, absoluteStones: 1, chaosShards: 1, honNguyenDaoTinh: 1 },
+  500: { lt: 17250, enchantStones: 60, tickets: 10, absoluteStones: 1, chaosShards: 2, honNguyenDaoTinh: 1 },
 };
 
 const TOWER_BOSS_NAMES = [
@@ -1346,6 +1346,7 @@ export async function challengeTower(userId, options = {}) {
     let rewardTickets = 0;
     let rewardAbsoluteStones = 0;
     let rewardChaosShards = 0;
+    let rewardEvoCrystals = 0;
 
     if (won) {
       const cosmeticBuffs = computeCosmeticBuffTotals(user.avatar_frame, user.background_url);
@@ -1365,6 +1366,7 @@ export async function challengeTower(userId, options = {}) {
         rewardTickets += milestone.tickets;
         rewardAbsoluteStones += Number(milestone.absoluteStones || 0);
         rewardChaosShards += Number(milestone.chaosShards || 0);
+        rewardEvoCrystals += Number(milestone.evoCrystals || 0);
       }
     }
 
@@ -1420,6 +1422,9 @@ export async function challengeTower(userId, options = {}) {
     if (rewardChaosShards > 0) {
       dbTasks.push(addInventoryItem(cleanId, 'chaos_essence_shard', 'consumable', rewardChaosShards));
     }
+    if (rewardEvoCrystals > 0) {
+      dbTasks.push(addInventoryItem(cleanId, 'evo_crystal', 'consumable', rewardEvoCrystals));
+    }
     if (rewardHonNguyenDaoTinh > 0) {
       dbTasks.push(addInventoryItem(cleanId, 'hon_nguyen_dao_tinh', 'consumable', rewardHonNguyenDaoTinh));
       dbTasks.push(
@@ -1434,6 +1439,9 @@ export async function challengeTower(userId, options = {}) {
         throw new Error(`[QuestService:challengeTower:write] ${r.error.message || JSON.stringify(r.error)}`);
       }
     }
+    if (rewardStarStones > 0 || rewardEnchantStones > 0 || rewardTickets > 0 || rewardAbsoluteStones > 0 || rewardChaosShards > 0 || rewardEvoCrystals > 0 || rewardHonNguyenDaoTinh > 0) {
+      invalidateInventoryCache(cleanId);
+    }
     await grantCombatBondPoints(cleanId, 'tower_vein', 3, { now }).catch(() => null);
 
     const rewardSummary = [
@@ -1443,6 +1451,7 @@ export async function challengeTower(userId, options = {}) {
       rewardTickets > 0 ? `+${rewardTickets} ${em('gacha_ticket_pet')}` : '',
       rewardAbsoluteStones > 0 ? `+${rewardAbsoluteStones} ${em('enchant_stone_absolute')}` : '',
       rewardChaosShards > 0 ? `+${rewardChaosShards} ${em('chaos_essence_shard')} **Mảnh Tinh Hoa Hỗn Độn**` : '',
+      rewardEvoCrystals > 0 ? `+${rewardEvoCrystals} ${em('evo_crystal')} **Hồng Mông Tiến Hóa Tinh**` : '',
       rewardHonNguyenDaoTinh > 0 ? `+${rewardHonNguyenDaoTinh} ${em('hon_nguyen_dao_tinh', em('su_tier_honnguyen'))} **Hồn Nguyên Đạo Tinh**` : '',
     ].filter(Boolean).join(' • ');
 
@@ -1463,6 +1472,8 @@ export async function challengeTower(userId, options = {}) {
       reward_enchant_stones: rewardEnchantStones,
       reward_tickets: rewardTickets,
       reward_absolute_stones: rewardAbsoluteStones,
+      reward_chaos_shards: rewardChaosShards,
+      reward_evo_crystals: rewardEvoCrystals,
       reward_hon_nguyen_dao_tinh: rewardHonNguyenDaoTinh,
       linh_thach: newBal,
       battle_id: battleRes.battleId,

@@ -54,7 +54,7 @@ export async function checkAndTripBreaker(env, metrics) {
   const accountId = env.CF_ACCOUNT_ID || '39f85db850afe3235c904178afe7ca4e';
   const bucket = env.R2_BUCKET || 'sumi-static-assets';
   const domain = env.R2_CUSTOM_DOMAIN || 'cdn.thodong.com';
-  await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/r2/buckets/${bucket}/domains/custom/${domain}`, {
+  const disableRes = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/r2/buckets/${bucket}/domains/custom/${domain}`, {
     method: 'PUT',
     headers: {
       'Content-Type': 'application/json',
@@ -62,16 +62,18 @@ export async function checkAndTripBreaker(env, metrics) {
     },
     body: JSON.stringify({ enabled: false }),
   });
+  const disableOk = Boolean(disableRes?.ok);
   if (env.DISCORD_ALERT_WEBHOOK) {
+    const alertMsg = disableOk
+      ? `[R2 GUARD BREAKER] Disabled ${domain}! ClassB=${metrics.classB}, ClassA=${metrics.classA}, StorageBytes=${metrics.storageBytes}`
+      : `[R2 GUARD BREAKER] FAILED (HTTP ${disableRes?.status || 0}) to disable ${domain}! ClassB=${metrics.classB}, ClassA=${metrics.classA}, StorageBytes=${metrics.storageBytes}`;
     await fetch(env.DISCORD_ALERT_WEBHOOK, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        content: `[R2 GUARD BREAKER] Disabled ${domain}! ClassB=${metrics.classB}, ClassA=${metrics.classA}, StorageBytes=${metrics.storageBytes}`,
-      }),
+      body: JSON.stringify({ content: alertMsg }),
     }).catch(() => {});
   }
-  return { tripped: true, domain, metrics };
+  return { tripped: true, disableOk, disableStatus: disableRes?.status || 0, domain, metrics };
 }
 
 export default {

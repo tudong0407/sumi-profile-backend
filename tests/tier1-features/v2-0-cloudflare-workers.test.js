@@ -33,6 +33,7 @@ test('sumi-api-router fails over 530 from tuf.thodong.com to legacy.thodong.com 
   const origFetch = globalThis.fetch;
   const kvStore = new Map([['ROUTING_MODE', 'AUTO']]);
   const env = {
+    ROUTER_ADMIN_SECRET: 'test-secret',
     SUMI_ROUTER_KV: {
       get: async (k) => kvStore.get(k),
       put: async (k, v) => kvStore.set(k, v),
@@ -52,13 +53,41 @@ test('sumi-api-router fails over 530 from tuf.thodong.com to legacy.thodong.com 
     assert.equal(r1.status, 200);
     assert.equal(r1.headers.get('X-Sumi-Active-Node'), 'legacy');
 
+    // Fail-closed auth checks on /_router/mode
+    const rUnauth = await handleRouterRequest(new Request('https://api.thodong.com/_router/mode', {
+      method: 'POST',
+      body: JSON.stringify({ mode: 'GAMING_MODE' }),
+    }), env);
+    assert.equal(rUnauth.status, 401);
+    const rNoSecretEnv = await handleRouterRequest(new Request('https://api.thodong.com/_router/mode', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer test-secret' },
+      body: JSON.stringify({ mode: 'GAMING_MODE' }),
+    }), { SUMI_ROUTER_KV: env.SUMI_ROUTER_KV });
+    assert.equal(rNoSecretEnv.status, 401);
+
     const rMode = await handleRouterRequest(new Request('https://api.thodong.com/_router/mode', {
       method: 'POST',
+      headers: { Authorization: 'Bearer test-secret' },
       body: JSON.stringify({ mode: 'GAMING_MODE' }),
     }), env);
     assert.equal(rMode.status, 200);
     assert.equal(kvStore.get('ROUTING_MODE'), 'GAMING_MODE');
 
+    // Non-idempotent POST timeout must NOT retry next node
+    let postCalls = 0;
+    globalThis.fetch = async () => {
+      postCalls += 1;
+      throw new Error('AbortError');
+    };
+    const rPostTimeout = await handleRouterRequest(new Request('https://api.thodong.com/api/shop/buy', {
+      method: 'POST',
+      body: '{}',
+    }), env);
+    assert.equal(rPostTimeout.status, 504);
+    assert.equal(postCalls, 1);
+
+    globalThis.fetch = async () => new Response(JSON.stringify({ ok: true }), { status: 200 });
     const rFan = await handleRouterRequest(new Request('https://api.thodong.com/api/admin/invalidate-cache', {
       method: 'POST',
       body: '{}',

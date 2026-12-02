@@ -12,16 +12,31 @@ export const QUANLI_COMMAND_SPEC = {
 export function buildQuanliGraph() {
   const gb = new GraphBuilder();
   const rootId = gb.rootSlash('quanli', QUANLI_COMMAND_SPEC.description, { ephemeral: false });
+  const ackId = gb.act('msg_ack', 'advanced_message', {
+    ephemeral: false,
+    editId: 'ql_hub_msg',
+    content: 'Dang mo Pho Thuong Nghiep /quanli...',
+  }, { x: 0, y: 180 });
+  gb.link(rootId, ackId);
+
   const hubId = gb.act('api_hub', 'api_action', {
     url: `${QUANLI_COMMAND_SPEC.backendBase}/api/quanli/hub`,
     method: 'POST',
+    headers: { 'x-api-key': '{env_backend_api_key}', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId: '{user_id}', action: 'hub' }),
     response_variable: 'ql_res',
-  }, { x: 0, y: 260 });
-  gb.link(rootId, hubId);
+  }, { x: 0, y: 360 });
+  gb.link(ackId, hubId);
+
   const msgId = gb.act('msg_hub', 'advanced_message', {
     ephemeral: false,
+    editId: 'ql_hub_msg',
+    components_v2: true,
     content: '{ql_res.response.embed_text}',
-  }, { x: 0, y: 520 });
+    link_buttons: [
+      { label: 'Mo Web Wiki /quanli', url: QUANLI_COMMAND_SPEC.wikiUrl },
+    ],
+  }, { x: 0, y: 540 });
   gb.link(hubId, msgId);
   return gb.toElements ? gb.toElements() : [...gb.nodes, ...gb.edges];
 }

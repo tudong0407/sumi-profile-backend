@@ -726,7 +726,7 @@ export const QUANLI_UPGRADE_STEP_COSTS = [350, 600, 900, 1250, 1650, 2100, 2650,
 
 export const QUANLI_AXIS_META = {
   eff: { key: 'eff', field: 'eff_level', name: 'Hiệu Suất (E)', max_level: 10, desc: 'Tăng lượng khách 12 -> 16 lượt/ngày (+33.3%) & đóng góp 40% điểm Spawn Hạng Quán.' },
-  rep: { key: 'rep', field: 'rep_level', name: 'Danh Tiếng (R)', max_level: 10, desc: 'Tăng giá đơn trung bình 84 -> 150.6 LT (+79.3%) & đóng góp 60% điểm Spawn mở Hạng Quán cao.' },
+  rep: { key: 'rep', field: 'rep_level', name: 'Danh Tiếng (R)', max_level: 10, desc: 'Tăng giá đơn trung bình 92.4 -> 165.6 LT (+79.2%) & đóng góp 60% điểm Spawn mở Hạng Quán cao.' },
   cap: { key: 'cap', field: 'cap_level', name: 'Sức Chứa (C)', max_level: 10, desc: 'Mở rộng trần tích lũy offline 8h -> 24h (36h với Hồn Nguyên) & 4 -> 12 slot Khách VIP.' },
 };
 
@@ -768,12 +768,12 @@ export function computeShopEconomyMetrics(shop = {}, options = {}) {
   const totalLevelBonusPct = bonusMax * Math.pow(totalLvFrac, bonusExp);
 
   const visitorsPerDay = 12 + (4 * (eff - 1)) / 9;
-  const avgTicket = 84 + (66.55 * (rep - 1)) / 9;
+  const avgTicket = Number((92.4 + (73.205 * (rep - 1)) / 9).toFixed(6));
   const capHoursBase = 8 + (16 * (cap - 1)) / 9;
   const capHours = options.isHonNguyenActive ? capHoursBase * 1.5 : capHoursBase;
   const maxVipSlots = Math.round(4 + (8 * (cap - 1)) / 9);
   const spawnScore = (0.4 * (eff - 1) + 0.6 * (rep - 1)) / 9;
-  const baseDailyLt = visitorsPerDay * avgTicket * (1 + totalLevelBonusPct);
+  const baseDailyLt = Number((visitorsPerDay * avgTicket * (1 + totalLevelBonusPct)).toFixed(2));
 
   return {
     eff,

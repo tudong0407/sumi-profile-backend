@@ -638,8 +638,12 @@ test('4. Economy Sources: Dungeon F8-F12 & F12 Boss Pity/Weekly Cap, Tower F500 
     __resetDungeonTestStore(null);
   }
 
-  // B. Tower F500 + claimTower500VeteranBonus
+  // B. Tower F100..500 (+2 chaosShards, F400 +1 evoCrystal) & F500 claimTower500VeteranBonus
   try {
+    for (const f of [100, 200, 300, 400, 500]) {
+      assert.equal(TOWER_MILESTONE_BONUSES[f].chaosShards, 2);
+    }
+    assert.equal(TOWER_MILESTONE_BONUSES[400].evoCrystals, 1);
     assert.equal(TOWER_MILESTONE_BONUSES[500].honNguyenDaoTinh, 1);
     __resetQuestTestStore({
       quests: {

@@ -1347,7 +1347,8 @@ export async function evolveWeapon(userId, itemIdOrOpts, maybeOpts = {}) {
       }, { defaultTitle: errTitle });
     }
 
-    const ltCost = Number(options.ltCost ?? WEAPON_EVO_LT_COST);
+    const rawLtOverride = Number(options.ltCost);
+    const ltCost = (Number.isFinite(rawLtOverride) && rawLtOverride > 0) ? Math.floor(rawLtOverride) : WEAPON_EVO_LT_COST;
     const bal = Number(user?.linh_thach || 0);
     if (bal < ltCost) {
       return withEvolutionBotGhostContract({
@@ -1523,7 +1524,8 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
       }, { defaultTitle: errTitle });
     }
 
-    const ltCost = Number(options.ltCost ?? HON_NGUYEN_LT_COST);
+    const rawLtOverride = Number(options.ltCost);
+    const ltCost = (Number.isFinite(rawLtOverride) && rawLtOverride > 0) ? Math.floor(rawLtOverride) : HON_NGUYEN_LT_COST;
     const bal = Number(user?.linh_thach || 0);
     if (bal < ltCost) {
       return withEvolutionBotGhostContract({

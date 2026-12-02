@@ -39,6 +39,7 @@ async function main() {
   const files = [];
   for (const d of SCAN_DIRS) walkFiles(path.join(ROOT, d), files);
 
+  const prevManifest = fs.existsSync(MANIFEST_OUT) ? JSON.parse(fs.readFileSync(MANIFEST_OUT, 'utf8')) : {};
   const manifest = {};
   for (const f of files) {
     const rel = path.relative(ROOT, f).replace(/\\/g, '/');
@@ -63,9 +64,14 @@ async function main() {
 
   const client = new AwsClient({ accessKeyId, secretAccessKey, service: 's3', region: 'auto' });
   let uploaded = 0;
+  let skipped = 0;
   for (const f of files) {
     const rel = path.relative(ROOT, f).replace(/\\/g, '/');
     const key = manifest[rel];
+    if (prevManifest[rel] === key) {
+      skipped += 1;
+      continue;
+    }
     const buf = fs.readFileSync(f);
     const url = `${endpoint}/${bucket}/${key}`;
     const res = await client.fetch(url, {
@@ -79,7 +85,7 @@ async function main() {
     if (!res.ok) throw new Error(`R2 upload failed (${res.status}) for ${key}`);
     uploaded += 1;
   }
-  console.log(JSON.stringify({ ok: true, mode: 'uploaded', uploaded, bucket, cdnBase: 'https://cdn.thodong.com' }));
+  console.log(JSON.stringify({ ok: true, mode: 'uploaded', uploaded, skipped, bucket, cdnBase: 'https://cdn.thodong.com' }));
 }
 
 main().catch((err) => {

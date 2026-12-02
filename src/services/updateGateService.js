@@ -320,14 +320,6 @@ export async function acknowledgeUpdate(userId) {
       };
     }
 
-    // Grant locked_pet_wallet_lt BEFORE flipping last_seen_update_version so retries remain possible if wallet grant fails
-    if (rewardLockedWalletLt > 0) {
-      const lockRes = await grantLockedPetWalletLt(cleanId, rewardLockedWalletLt);
-      if (!lockRes?.success) {
-        throw new Error('Grant locked_pet_wallet_lt failed');
-      }
-    }
-
     const nextBal = currentBal + rewardLt;
     const nextTt = Number(user?.red_gold_crystals || 0) + rewardTt;
     const nextEssence = Number(user?.farm_essence || 0) + rewardEssence;
@@ -365,6 +357,14 @@ export async function acknowledgeUpdate(userId) {
         linh_thach: currentBal,
         message: `${em('su_sparkle')} Bạn đã xác nhận bản cập nhật **v${LATEST_VERSION}** trước đó rồi!`,
       };
+    }
+
+    // Cấp locked_pet_wallet_lt & vật phẩm quà tặng SAU khi CAS last_seen_update_version thành công (tránh double-grant race)
+    if (rewardLockedWalletLt > 0) {
+      const lockRes = await grantLockedPetWalletLt(cleanId, rewardLockedWalletLt);
+      if (!lockRes?.success) {
+        console.warn('[UpdateGate] Grant locked_pet_wallet_lt failed after CAS:', cleanId);
+      }
     }
 
     // Cấp vật phẩm quà tặng — BỎ QUA GIỚI HẠN TRẦN (ví dụ +5 Thẻ Reset Tháp đẩy thẳng lên bất kể túi đang có 15/15!)

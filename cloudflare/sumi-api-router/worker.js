@@ -45,8 +45,11 @@ export async function handleRouterRequest(request, env) {
 
   if (url.pathname === '/_router/mode' && request.method === 'POST') {
     const auth = request.headers.get('Authorization') || '';
-    if (env.ROUTER_ADMIN_SECRET && auth !== `Bearer ${env.ROUTER_ADMIN_SECRET}`) {
-      return new Response(JSON.stringify({ ok: false, error: 'UNAUTHORIZED' }), { status: 401 });
+    if (!env.ROUTER_ADMIN_SECRET || auth !== `Bearer ${env.ROUTER_ADMIN_SECRET}`) {
+      return new Response(JSON.stringify({ ok: false, error: 'UNAUTHORIZED' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      });
     }
     const body = await request.json().catch(() => ({}));
     const nextMode = String(body.mode || '').toUpperCase();
@@ -67,35 +70,44 @@ export async function handleRouterRequest(request, env) {
         method: 'POST',
         headers: request.headers,
         body: bodyText,
-      }, 2000);
+      }, 3000);
       return { node: k, status: r.status, ok: r.ok };
     }));
-    return new Response(JSON.stringify({ ok: true, fanOut: fanOut.map((x) => (x.status === 'fulfilled' ? x.value : { ok: false, error: x.reason?.message })) }), {
+    const results = fanOut.map((x) => (x.status === 'fulfilled' ? x.value : { ok: false, status: 502, error: x.reason?.message }));
+    const allUnauthorized = results.length > 0 && results.every((r) => r.status === 401 || r.status === 403);
+    if (allUnauthorized) {
+      return new Response(JSON.stringify({ ok: false, error: 'UNAUTHORIZED', fanOut: results }), {
+        status: results[0].status,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify({ ok: true, fanOut: results }), {
       headers: { 'Content-Type': 'application/json' },
     });
   }
 
-  // Active-Passive Single-Active-Node failover
+  // Active-Passive Single-Active-Node failover (never retry timed-out non-idempotent mutations)
+  const isIdempotent = ['GET', 'HEAD', 'OPTIONS'].includes(request.method);
   const bodyBuf = ['GET', 'HEAD'].includes(request.method) ? null : await request.arrayBuffer();
   for (let i = 0; i < chain.length; i += 1) {
     const nodeKey = chain[i];
     const targetUrl = `${NODES[nodeKey]}${url.pathname}${url.search}`;
+    const isLast = i === chain.length - 1;
     try {
-      const isLast = i === chain.length - 1;
       const res = await fetchWithTimeout(targetUrl, {
         method: request.method,
         headers: request.headers,
         body: bodyBuf,
-      }, isLast ? 8000 : 600);
+      }, isLast ? 10000 : 5000);
       if (!isLast && FAILOVER_STATUSES.has(res.status)) continue;
       const outHeaders = new Headers(res.headers);
       outHeaders.set('X-Sumi-Active-Node', nodeKey);
       outHeaders.set('X-Sumi-Routing-Mode', mode);
       return new Response(res.body, { status: res.status, headers: outHeaders });
     } catch {
-      if (i === chain.length - 1) {
-        return new Response(JSON.stringify({ ok: false, error: 'ALL_NODES_UNREACHABLE', mode }), {
-          status: 502,
+      if (isLast || !isIdempotent) {
+        return new Response(JSON.stringify({ ok: false, error: isLast ? 'ALL_NODES_UNREACHABLE' : 'UPSTREAM_TIMEOUT_NO_RETRY', mode, node: nodeKey }), {
+          status: 504,
           headers: { 'Content-Type': 'application/json' },
         });
       }

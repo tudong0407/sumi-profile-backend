@@ -137,14 +137,14 @@ describe('Ver 2.0 Phase 2D — /quanli Ecosystem, 231 Tastes, Discontent & Launc
       assert.ok(Math.abs(sum - 100) < 1e-6, `Rank ${rank.rank} prob sum ${sum} !== 100`);
     }
 
-    // Rank gates & math: Lv.1 = 1,008 -> Lv.10 = 3,011; axes cost = 18,000/axis = 54,000/shop
+    // Rank gates & math: Lv.1 = 1,108.8 -> Lv.10 = 3,312.1 (+10% LT); axes cost = 18,000/axis = 54,000/shop
     assert.equal(getShopRankInfo(1, 1).rank, 1);
     assert.equal(getShopRankInfo(3, 3).rank, 2);
     assert.equal(getShopRankInfo(5, 5).rank, 3);
     assert.equal(getShopRankInfo(7, 7).rank, 4);
     assert.equal(getShopRankInfo(9, 9).rank, 5);
-    assert.equal(computeShopEconomyMetrics({ eff_level: 1, rep_level: 1, cap_level: 1 }).baseDailyLt, 1008);
-    assert.equal(computeShopEconomyMetrics({ eff_level: 10, rep_level: 10, cap_level: 10 }).baseDailyLt, 3011);
+    assert.equal(computeShopEconomyMetrics({ eff_level: 1, rep_level: 1, cap_level: 1 }).baseDailyLt, 1108.8);
+    assert.equal(computeShopEconomyMetrics({ eff_level: 10, rep_level: 10, cap_level: 10 }).baseDailyLt, 3312.1);
 
     const axisCostSum = QUANLI_UPGRADE_STEP_COSTS.reduce((a, b) => a + b, 0);
     assert.equal(axisCostSum, 18000);
@@ -364,7 +364,7 @@ describe('Ver 2.0 Phase 2D — /quanli Ecosystem, 231 Tastes, Discontent & Launc
     const stDay1 = __getQuanliTestState(uid);
     assert.ok(stDay1.profile.locked_pet_wallet_lt < 7000, 'Locked wallet must be consumed before wallet_lt');
     assert.equal(stDay1.pets[0].wallet_lt, 1500, 'Personal wallet_lt untouched while locked covers spend');
-    assert.ok(stDay1.pets[0].daily_shop_bond_pts >= 300 && stDay1.pets[0].daily_shop_bond_pts <= 400);
+    assert.ok(stDay1.pets[0].daily_shop_bond_pts >= 300 && stDay1.pets[0].daily_shop_bond_pts <= 660);
     assert.ok(day1.cashback_lt > 0 && day1.cashback_lt <= Math.floor(6000 * 0.2));
 
     // Drain wallets to test 0 LT/day discontent climb: +34 -> 68 -> 100

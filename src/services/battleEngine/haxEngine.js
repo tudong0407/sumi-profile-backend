@@ -945,7 +945,7 @@ export function triggerBattleStart(attacker, defender, rng, opts = {}) {
       if (!fastMode) pushEv({ actor: actor.id, action: 'hax_start', skill: 'Hàn Băng Thần Châm (-10% SPD 2 Hiệp)' });
     }
     if (hasItem(actor, 'soul_epic_2') && getDotResistance(target) < 1) {
-      applyPoisonSource(target, 'soul_epic_2', { pct: 0.08, turns: null, label: 'Cửu U Minh Xà Hồn' });
+      applyPoisonSource(target, 'soul_epic_2', { pct: 0.08, turns: null, ignoresShield: false, label: 'Cửu U Minh Xà Hồn' });
       if (!fastMode) pushEv({ actor: actor.id, action: 'hax_start', skill: 'Cửu U Minh Xà Hồn (Độc 8% HP/Hiệp)' });
     }
   }
@@ -1002,11 +1002,11 @@ export function triggerBattleStart(attacker, defender, rng, opts = {}) {
         applyDebuffSource(target, 'atk', h.id, h.startAtkDebuffPct, h.startAtkDebuffTurns || 3);
       }
       if (h.poisonPct && getDotResistance(target) < 1) {
-        applyPoisonSource(target, h.id, { pct: h.poisonPct, turns: null, ignoresShield: h.poisonIgnoresShield !== false, label: h.label || h.source });
+        applyPoisonSource(target, h.id, { pct: h.poisonPct, turns: null, ignoresShield: Boolean(h.poisonIgnoresShield), label: h.label || h.source });
         if (!fastMode) pushEv({ actor: actor.id, action: 'hax_start', skill: `${h.source} (Độc ${Math.round(h.poisonPct * 100)}%/Hiệp)` });
       }
       if (h.poisonScaling && getDotResistance(target) < 1) {
-        applyPoisonSource(target, h.id, { pct: h.poisonScaling.base, scaling: h.poisonScaling, turns: null, ignoresShield: h.poisonIgnoresShield !== false, label: h.label || h.source });
+        applyPoisonSource(target, h.id, { pct: h.poisonScaling.base, scaling: h.poisonScaling, turns: null, ignoresShield: Boolean(h.poisonIgnoresShield), label: h.label || h.source });
         if (!fastMode) pushEv({ actor: actor.id, action: 'hax_start', skill: `${h.label || h.source} (Kịch Độc Tích Lũy)` });
       }
       if (h.doubleTurnOnce && !actor.state.doubleTurnUsed) {
@@ -1119,7 +1119,7 @@ export function triggerTurnStart(actor, target, rng, turnNumber = 1, opts = {}) 
           absorbedTotal = r.absorbed;
         } else if (cappedPiercePct > 0 && cappedShieldPct === 0) {
           const dmg = Math.max(1, Math.floor(actor.maxHp * actor.state.poisonPct * (1 - dotRes)));
-          const r = absorbDamageWithShield(actor, dmg, { damageType: 'dot', pierceRatio: 1, ignoresShield: true, minHp: 1, turnNumber, attacker: target, mode: opts?.mode, dungeonRules: opts?.dungeonRules });
+          const r = absorbDamageWithShield(actor, dmg, { damageType: 'dot', pierceRatio: 1, ignoresShield: true, isEliteDot: true, minHp: 1, turnNumber, attacker: target, mode: opts?.mode, dungeonRules: opts?.dungeonRules });
           hpLossTotal = r.hpLoss;
           absorbedTotal = r.absorbed;
         } else {
@@ -1131,7 +1131,7 @@ export function triggerTurnStart(actor, target, rng, turnNumber = 1, opts = {}) 
           }
           if (cappedPiercePct > 0) {
             const pDmg = Math.max(1, Math.floor(actor.maxHp * cappedPiercePct * (1 - dotRes)));
-            const rP = absorbDamageWithShield(actor, pDmg, { damageType: 'dot', pierceRatio: 1, ignoresShield: true, minHp: 1, turnNumber, attacker: target, mode: opts?.mode, dungeonRules: opts?.dungeonRules });
+            const rP = absorbDamageWithShield(actor, pDmg, { damageType: 'dot', pierceRatio: 1, ignoresShield: true, isEliteDot: true, minHp: 1, turnNumber, attacker: target, mode: opts?.mode, dungeonRules: opts?.dungeonRules });
             hpLossTotal += rP.hpLoss;
             absorbedTotal += rP.absorbed;
           }
@@ -1202,11 +1202,12 @@ export function triggerTurnStart(actor, target, rng, turnNumber = 1, opts = {}) 
           actor.state.poisonPct = Math.min(sc.max, sc.base + (turnNumber - 1) * sc.step);
         }
         const dmg = Math.floor(actor.maxHp * actor.state.poisonPct * (1 - dotRes));
-        const pIgnores = actor.state.poisonIgnoresShield !== false;
+        const pIgnores = actor.state.poisonIgnoresShield === true;
         const pRes = absorbDamageWithShield(actor, dmg, {
           damageType: 'dot',
           pierceRatio: pIgnores ? 1 : 0,
           ignoresShield: pIgnores,
+          isEliteDot: pIgnores,
           minHp: 1,
           turnNumber,
           attacker: target,
@@ -1452,12 +1453,6 @@ export function triggerTurnStart(actor, target, rng, turnNumber = 1, opts = {}) 
         if (!fastMode) pushEv({ actor: actor.id, action: 'shield', skill: `${h.label || h.source} (+${gained.toLocaleString('vi-VN')} Khiên)` });
       }
     }
-    if (h.turnHealInterval && h.turnHealPct && (turnNumber % h.turnHealInterval === 0)) {
-      const healed = applyHeal(actor, actor.maxHp * h.turnHealPct);
-      if (healed > 0 && !fastMode) {
-        pushEv({ actor: actor.id, action: 'heal', skill: `${h.label || h.source} (+${healed.toLocaleString('vi-VN')} HP)` });
-      }
-    }
     if (h.turnDefBuffInterval && h.turnDefBuffPct && (turnNumber % h.turnDefBuffInterval === 0)) {
       actor.def += Math.floor(actor.def * h.turnDefBuffPct);
       if (!fastMode) pushEv({ actor: actor.id, action: 'buff', skill: `${h.label || h.source} (+${Math.round(h.turnDefBuffPct * 100)}% DEF)` });
@@ -1530,7 +1525,7 @@ export function triggerTurnStart(actor, target, rng, turnNumber = 1, opts = {}) 
     if (healSources) healSources.push(`Linh Mạch ${Math.round(bp * 100)}%`);
   }
   for (const h of activeV13) {
-    if (typeof h.turnHealPct === 'number' && h.turnHealPct > 0) {
+    if (typeof h.turnHealPct === 'number' && h.turnHealPct > 0 && (!h.turnHealInterval || turnNumber % h.turnHealInterval === 0)) {
       totalHealPct += h.turnHealPct;
       if (healSources) healSources.push(`${h.label || h.source} ${Math.round(h.turnHealPct * 100)}%`);
     }
@@ -1548,8 +1543,6 @@ export function triggerTurnStart(actor, target, rng, turnNumber = 1, opts = {}) 
   }
   if (hasPet(actor, 'bach_ngoc_thien_nga')) { totalHealPct += 0.06; if (healSources) healSources.push('Thiên Nga 6%'); }
   if (hasPet(actor, 'thanh_de_moc_long')) {
-    totalHealPct += 0.14;
-    if (healSources) healSources.push('Thái Cổ 14%');
     if (!actor.state.atkStacksBySource) actor.state.atkStacksBySource = {};
     const curS = actor.state.atkStacksBySource.thanh_de_moc_long || 0;
     if (curS < 5) {
@@ -2582,7 +2575,8 @@ export function triggerDamageReceived(target, incomingDamage, attacker, rng, dmg
         const totalAttackerDefRed = Math.min(0.75, (attacker?.state?.defDebuffPct || 0) + Number(getDomainIncomingDebuffs(attacker).defReductionPct || 0));
         const baseAttackerDef = Math.max(0, Math.round((attacker?.def || 0) * (1 - totalAttackerDefRed)));
         const effAtkDef = Math.floor(baseAttackerDef * (1 - Math.min(0.90, h.counterOnHitDefPierce || 0)));
-        const rawCtr = Math.max(80, Math.floor((effCounterAtk * h.counterOnHitAtkRatio) - effAtkDef * 0.4));
+        const ctrDefMit = effAtkDef / (effAtkDef + 10000);
+        const rawCtr = Math.max(80, Math.floor((effCounterAtk * h.counterOnHitAtkRatio) * 2.00 * (1 - ctrDefMit)));
         counterStrikeDamage += rawCtr;
         counterStrikeShieldPierce = Math.max(counterStrikeShieldPierce, Number(h.counterOnHitShieldPierce ?? 0.25));
         if (!fastMode) {
@@ -2694,7 +2688,7 @@ export function applyPostShieldReflect(target, attacker, damageRecv, actualHpLos
 
   const res = absorbDamageWithShield(attacker, rawReflect, {
     damageType: 'reflect',
-    pierceRatio: 0.30,
+    pierceRatio: damageRecv.reflectMeta?.isMythic3 ? 0.50 : 0.30,
     minHp: 0,
     turnNumber,
     attacker: target,
@@ -2817,6 +2811,7 @@ export function triggerPostDamage(target, attacker, opts = {}) {
           const k = Object.keys(m)[0];
           const entry = m[k];
           delete m[k];
+          syncDebuffBucket(target, kind);
           applyDebuffSource(attacker, kind, 'reflect', entry.pct || 0.15, entry.turns || 2);
           reflectedName = kind.toUpperCase();
           break;

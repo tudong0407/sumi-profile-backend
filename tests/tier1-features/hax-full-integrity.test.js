@@ -984,6 +984,10 @@ test('14. /quanli 231-Pet Species/Taste coverage (0 orphan), 5-Rank Spawn Sum = 
     { user_id: 'boss_shadow', level: 50, pet: { pet_type: 'bach_ho', level: 50, star: 5, base_atk: 1000, base_def: 500, base_spd: 500, discontent: 0 } },
     { ignoreDiscontent: true },
   );
+  for (const haxKey of Object.keys(V13_PET_HAX || {})) {
+    const entryStr = JSON.stringify(V13_PET_HAX[haxKey]);
+    assert.ok(!entryStr.includes('favoriteShops') && !entryStr.includes('stapleShop'), `V13_PET_HAX.${haxKey} must not contain /quanli taste keys`);
+  }
   assert.equal(compiledNpc.effectiveReportedPower, compiledClean.effectiveReportedPower, 'ignoreDiscontent: true must bypass discontent penalty');
 });
 

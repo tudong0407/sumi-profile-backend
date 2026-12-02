@@ -392,6 +392,25 @@ async function loadRemoteImageCached(url, timeoutMs, maxDim = REMOTE_AVATAR_MAX_
             if (buf.length < 4 * 1024 * 1024) {
               await fs.promises.mkdir(R2_DISK_CACHE_DIR, { recursive: true });
               await fs.promises.writeFile(diskPath, buf);
+              // Enforce R2_DISK_CACHE_MAX_BYTES LRU eviction asynchronously
+              fs.promises.readdir(R2_DISK_CACHE_DIR, { withFileTypes: true }).then(async (ents) => {
+                const stats = [];
+                let total = 0;
+                for (const ent of ents) {
+                  if (!ent.isFile()) continue;
+                  const fp = path.join(R2_DISK_CACHE_DIR, ent.name);
+                  const st = await fs.promises.stat(fp).catch(() => null);
+                  if (st) { total += st.size; stats.push({ fp, mtimeMs: st.mtimeMs, size: st.size }); }
+                }
+                if (total > R2_DISK_CACHE_MAX_BYTES) {
+                  stats.sort((a, b) => a.mtimeMs - b.mtimeMs);
+                  for (const s of stats) {
+                    if (total <= R2_DISK_CACHE_MAX_BYTES * 0.85) break;
+                    await fs.promises.unlink(s.fp).catch(() => {});
+                    total -= s.size;
+                  }
+                }
+              }).catch(() => {});
             }
           } catch {
             // ignore disk cache write failure on read-only FS
@@ -432,7 +451,13 @@ export async function loadImageSafe(urlOrPath, timeoutMs = 1200, fallbackAssetNa
       }
 
       if (urlOrPath.startsWith('http://') || urlOrPath.startsWith('https://')) {
-        const remoteImg = await loadRemoteImageCached(urlOrPath, timeoutMs);
+        const lower = urlOrPath.toLowerCase();
+        const remoteMaxDim = lower.includes('bg_') || lower.includes('/backgrounds/')
+          ? BG_MAX_DIM
+          : lower.includes('battle_border') || lower.includes('/borders/')
+            ? BORDER_MAX_DIM
+            : REMOTE_AVATAR_MAX_DIM;
+        const remoteImg = await loadRemoteImageCached(urlOrPath, timeoutMs, remoteMaxDim);
         if (remoteImg) return remoteImg;
       }
     } catch {

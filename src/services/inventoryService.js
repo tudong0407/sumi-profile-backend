@@ -2193,7 +2193,7 @@ export async function dismantleTarget(userId, payload = {}) {
 
         for (const p of matchedPets) {
           const qty = Math.max(1, Number(p.quantity) || 1);
-          const staffCheck = qty <= 1 ? await assertPetNotStaffBeforeDismantle(cleanId, p.pet_id).catch(() => ({ blocked: false })) : { blocked: false };
+          const staffCheck = await assertPetNotStaffBeforeDismantle(cleanId, p.pet_id).catch(() => ({ blocked: false }));
           const isBaseProtected = Boolean(p.is_active || p.status === 'exploring' || p.status === 'injured' || p.pet_type === 'hoa_thach_nham_nham' || p.pet_type === 'cuu_vi_hong_ho' || staffCheck.blocked);
           if (isAllDup || isBaseProtected || remainingPetRows <= 1) {
             const extraCopies = Math.max(0, qty - 1);
@@ -2283,12 +2283,14 @@ export async function dismantleTarget(userId, payload = {}) {
 
       if (matchedPet) {
         const qty = Math.max(1, Number(matchedPet.quantity) || 1);
+        const staffCheckSingle = await assertPetNotStaffBeforeDismantle(cleanId, matchedPet.pet_id).catch(() => ({ blocked: false }));
         const isBaseProtected = Boolean(
           matchedPet.pet_type === 'hoa_thach_nham_nham'
           || matchedPet.pet_type === 'cuu_vi_hong_ho'
           || matchedPet.is_active
           || matchedPet.status === 'exploring'
           || matchedPet.status === 'injured'
+          || staffCheckSingle.blocked
           || allUserPets.length <= 1
         );
 

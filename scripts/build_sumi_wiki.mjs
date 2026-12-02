@@ -2,9 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as cat from '../src/data/catalog.js';
-import { V17_PET_EVOLUTIONS } from '../src/data/v17ExpansionCatalog.js';
 import { V20_WEAPON_EVOLUTIONS, V20_HON_NGUYEN_EVOLUTIONS } from '../src/data/v20ExpansionCatalog.js';
-import { V20_SHOPS, V20_SEASONS, V20_SHOP_RANKS, resolvePetSpeciesTag } from '../src/data/v20ShopCatalog.js';
+import { V20_SHOPS, V20_SEASONS, V20_SHOP_RANKS, resolvePetSpeciesTag, getPetShopAffinity } from '../src/data/v20ShopCatalog.js';
 import { GENESIS_SKILL_REGISTRY } from '../src/services/battleEngine/genesisEngine.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -16,18 +15,20 @@ function main() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   fs.mkdirSync(path.join(WIKI_DIR, 'quanli'), { recursive: true });
 
+  const allEvo = cat.ALL_PET_EVOLUTIONS || {};
   const petList = (Array.isArray(cat.PET_CATALOG) ? cat.PET_CATALOG : Object.values(cat.PET_CATALOG || {})).map((p) => ({
     pet_type: p.pet_type,
     pet_name: p.pet_name,
     element: p.element,
     rarity_key: p.rarity_key || p.rarity,
+    is_unique: Boolean(p.is_unique),
     role: p.role || 'dps',
     base_atk: p.base_atk,
     base_def: p.base_def,
     base_spd: p.base_spd,
     hax_skill: p.hax_skill || '',
     hax_description: p.hax_description || '',
-    is_evolved_avail: Boolean(V17_PET_EVOLUTIONS[p.pet_type]),
+    is_evolved_avail: Boolean(allEvo[p.pet_type]),
     is_hon_nguyen_avail: Boolean(V20_HON_NGUYEN_EVOLUTIONS[p.pet_type] || p.pet_type === 'cuu_vi_hong_ho'),
     genesis_skill: GENESIS_SKILL_REGISTRY[p.pet_type]?.name || null,
     species_tag: resolvePetSpeciesTag(p),
@@ -52,8 +53,22 @@ function main() {
   const meta200m = fs.existsSync(metaPath) ? JSON.parse(fs.readFileSync(metaPath, 'utf8')) : { totalMatches: 0, archetypes: [], topPets: [] };
 
   const tastes = petList.map((p) => {
-    const favs = V20_SHOPS.filter((s) => (s.fav_species || []).includes(p.species_tag)).map((s) => s.shop_id);
-    return { pet_type: p.pet_type, pet_name: p.pet_name, rarity_key: p.rarity_key, speciesTag: p.species_tag, stapleShop: favs[0] || V20_SHOPS[0]?.shop_id, favoriteShops: favs.slice(0, 3) };
+    const scored = V20_SHOPS.map((s) => {
+      const aff = getPetShopAffinity(p, s, 'spring');
+      return { shop_id: s.shop_id, name: s.name, mult: aff.mult, tier: aff.tier };
+    }).sort((a, b) => b.mult - a.mult);
+    const favs = scored.filter((x) => x.mult >= 1.25).map((x) => x.shop_id);
+    const hated = scored.filter((x) => x.mult <= 0.75).map((x) => x.shop_id);
+    const staple = scored.find((x) => x.tier === 'staple')?.shop_id || favs[0] || scored[0]?.shop_id || 'milk_tea';
+    return {
+      pet_type: p.pet_type,
+      pet_name: p.pet_name,
+      rarity_key: p.rarity_key,
+      speciesTag: p.species_tag,
+      stapleShop: staple,
+      favoriteShops: (favs.length > 0 ? favs : scored.slice(0, 2).map((x) => x.shop_id)).slice(0, 3),
+      hatedShops: hated.slice(0, 2),
+    };
   });
 
   fs.writeFileSync(path.join(DATA_DIR, 'catalogs.json'), JSON.stringify({ pets: petList, equipment: equipList, domains: domainList }));
@@ -93,14 +108,38 @@ async function boot(){
   if (document.getElementById('quanli-app')) renderQuanli();
 }
 function esc(s){return String(s??'').replace(/[&<>]/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[x]))}
+function matchRar(p, rar){
+  if(!rar)return true;
+  if(rar==='hon_nguyen')return Boolean(p.is_hon_nguyen_avail);
+  if(rar==='unique_supreme')return Boolean(p.is_unique||p.rarity_key==='supreme');
+  return p.rarity_key===rar;
+}
 function renderWiki(){
   const qEl=document.getElementById('q'), elEl=document.getElementById('el'), rarEl=document.getElementById('rar'), listEl=document.getElementById('list');
+  const eqQ=document.getElementById('eq-q'), eqList=document.getElementById('eq-list');
+  const domQ=document.getElementById('dom-q'), domList=document.getElementById('dom-list');
   const draw=()=>{
     const q=(qEl.value||'').toLowerCase(), el=elEl.value, rar=rarEl.value;
-    const rows=CAT.pets.filter(p=>(!q||p.pet_name.toLowerCase().includes(q)||p.pet_type.includes(q))&&(!el||p.element===el)&&(!rar||p.rarity_key===rar));
-    listEl.innerHTML=rows.slice(0,60).map(p=>'<div class="card"><span class="badge">'+esc(p.element)+'</span><span class="badge">'+esc(p.rarity_key)+'</span><h3>'+esc(p.pet_name)+'</h3><p>ATK '+p.base_atk+' | DEF '+p.base_def+' | SPD '+p.base_spd+'</p><p><small>'+esc(p.hax_skill)+': '+esc(p.hax_description)+'</small></p>'+(p.genesis_skill?'<p><span class="badge">Hon Nguyen: '+esc(p.genesis_skill)+'</span></p>':'')+'</div>').join('');
+    const rows=CAT.pets.filter(p=>(!q||p.pet_name.toLowerCase().includes(q)||p.pet_type.includes(q))&&(!el||p.element===el)&&matchRar(p,rar));
+    listEl.innerHTML=rows.slice(0,80).map(p=>'<div class="card"><span class="badge">'+esc(p.element)+'</span><span class="badge">'+esc(p.rarity_key)+'</span>'+(p.is_evolved_avail?'<span class="badge">Chan Than</span>':'')+'<h3>'+esc(p.pet_name)+'</h3><p>ATK '+p.base_atk+' | DEF '+p.base_def+' | SPD '+p.base_spd+'</p><p><small>'+esc(p.hax_skill)+': '+esc(p.hax_description)+'</small></p>'+(p.genesis_skill?'<p><span class="badge">Hon Nguyen: '+esc(p.genesis_skill)+'</span></p>':'')+'</div>').join('');
   };
   qEl.oninput=draw; elEl.onchange=draw; rarEl.onchange=draw; draw();
+  if(eqQ&&eqList){
+    const drawEq=()=>{
+      const q=(eqQ.value||'').toLowerCase();
+      const rows=CAT.equipment.filter(e=>!q||e.item_name.toLowerCase().includes(q)||e.item_id.includes(q)).slice(0,60);
+      eqList.innerHTML=rows.map(e=>'<div class="card"><span class="badge">'+esc(e.slot)+'</span><span class="badge">'+esc(e.rarity_key)+'</span><h4>'+esc(e.item_name)+'</h4>'+(e.evolved_name?'<p><span class="badge">Tien Hoa: '+esc(e.evolved_name)+'</span></p>':'')+'<p><small>'+esc(e.description)+'</small></p></div>').join('');
+    };
+    eqQ.oninput=drawEq; drawEq();
+  }
+  if(domQ&&domList){
+    const drawDom=()=>{
+      const q=(domQ.value||'').toLowerCase();
+      const rows=CAT.domains.filter(d=>!q||(d.name||'').toLowerCase().includes(q)||(d.id||'').includes(q)).slice(0,60);
+      domList.innerHTML=rows.map(d=>'<div class="card"><span class="badge">'+esc(d.kind)+'</span><span class="badge">'+esc(d.rarity_key||d.rarity||'')+'</span><h4>'+esc(d.name||d.id)+'</h4><p><small>'+esc(d.description||'')+'</small></p></div>').join('');
+    };
+    domQ.oninput=drawDom; drawDom();
+  }
   const metaEl=document.getElementById('meta-table');
   if(metaEl&&META.archetypes){
     metaEl.innerHTML='<table><thead><tr><th>Archetype</th><th>Tran</th><th>Winrate</th><th>Power Index</th></tr></thead><tbody>'+META.archetypes.map(a=>'<tr><td><strong>'+esc(a.id)+'</strong></td><td>'+a.matches.toLocaleString()+'</td><td>'+a.winRatePct+'%</td><td>'+a.powerIndexPct+'%</td></tr>').join('')+'</tbody></table>';
@@ -119,19 +158,19 @@ function renderWiki(){
 }
 function renderQuanli(){
   const shopsEl=document.getElementById('ql-shops');
-  if(shopsEl) shopsEl.innerHTML=SHOPS.shops.map(s=>'<div class="card"><span class="badge">'+esc(s.shop_id)+'</span><h3>'+esc(s.name)+'</h3><p><small>'+esc(s.description||'')+'</small></p></div>').join('');
+  if(shopsEl) shopsEl.innerHTML=SHOPS.shops.map(s=>'<div class="card"><span class="badge">'+esc(s.shop_id)+'</span><h3>'+esc(s.name)+'</h3><p><small>Thuan: '+esc(s.strong_desc||'')+'</small></p><p><small>Ky: '+esc(s.weak_desc||'')+'</small></p></div>').join('');
   const tQ=document.getElementById('ql-taste-q'), tOut=document.getElementById('ql-taste-out');
   const drawT=()=>{
     const q=(tQ.value||'').toLowerCase();
     const rows=TASTES.filter(t=>!q||t.pet_name.toLowerCase().includes(q)||t.pet_type.includes(q)).slice(0,24);
-    tOut.innerHTML=rows.map(t=>'<div class="card"><span class="badge">'+esc(t.speciesTag||'')+'</span><h4>'+esc(t.pet_name)+'</h4><p>Staple: <strong>'+esc(t.stapleShop||'')+'</strong></p></div>').join('');
+    tOut.innerHTML=rows.map(t=>'<div class="card"><span class="badge">'+esc(t.speciesTag||'')+'</span><h4>'+esc(t.pet_name)+'</h4><p>Chinh: <strong>'+esc(t.stapleShop||'')+'</strong></p><p><small>Ua: '+esc((t.favoriteShops||[]).join(', '))+'</small></p></div>').join('');
   };
   if(tQ){ tQ.oninput=drawT; drawT(); }
   const lvEl=document.getElementById('roi-lv'), multEl=document.getElementById('roi-mult'), outEl=document.getElementById('roi-out');
   const calc=()=>{
     const lv=Number(lvEl.value||10), m=Number(multEl.value||1.55);
     const mult=1+(lv-3)*(0.25/27);
-    const day=Math.round(1008*(1+(lv-3)*(2.0/27))*m*mult);
+    const day=Math.round(1108.8*(1+(lv-3)*(1.387/27))*m*mult);
     outEl.textContent='Thu nhap uoc tinh 4 quan: '+ (day*4).toLocaleString() +' LT/ngay (Lv.'+lv+')';
   };
   if(lvEl&&multEl){ lvEl.oninput=calc; multEl.onchange=calc; calc(); }
@@ -143,8 +182,14 @@ boot();`;
 <main class="wrap" id="wiki-app">
   <h2>Bang Xep Hang Meta 200,000,000 Tran Dau</h2><div id="meta-table"></div>
   <h2>Thu Vien 231 Linh Thu</h2>
-  <div class="filters"><input id="q" placeholder="Tim ten / ID Linh Thu..."><select id="el"><option value="">Tat ca He</option><option>Kim</option><option>Moc</option><option>Thuy</option><option>Hoa</option><option>Tho</option><option>Loi</option><option>Quang</option><option>Am</option><option>Hon Don</option><option>Hu Khong</option></select><select id="rar"><option value="">Tat ca Pham</option><option value="hon_nguyen">Hon Nguyen</option><option value="unique_supreme">Toi Thuong</option><option value="mythic">Than Thoai</option><option value="epic">Tien Pham</option><option value="rare">Linh Pham</option><option value="common">Pham Pham</option></select></div>
+  <div class="filters"><input id="q" placeholder="Tim ten / ID Linh Thu..."><select id="el"><option value="">Tat ca He</option><option value="Kim">Kim</option><option value="Mộc">Moc</option><option value="Thủy">Thuy</option><option value="Hỏa">Hoa</option><option value="Thổ">Tho</option><option value="Lôi">Loi</option><option value="Quang">Quang</option><option value="Ám">Am</option><option value="Hỗn Độn">Hon Don</option><option value="Hư Không">Hu Khong</option></select><select id="rar"><option value="">Tat ca Pham</option><option value="hon_nguyen">Hon Nguyen</option><option value="unique_supreme">Toi Thuong</option><option value="mythic">Than Thoai</option><option value="epic">Tien Pham</option><option value="rare">Linh Pham</option><option value="common">Pham Pham</option></select></div>
   <div id="list" class="grid"></div>
+  <h2>Thu Vien 304 Phap Bao</h2>
+  <div class="filters"><input id="eq-q" placeholder="Tim ten / ID Phap Bao..."></div>
+  <div id="eq-list" class="grid"></div>
+  <h2>Thu Vien 204 Linh Vuc / Than Thuc / Than Canh</h2>
+  <div class="filters"><input id="dom-q" placeholder="Tim ten / ID Linh Vuc..."></div>
+  <div id="dom-list" class="grid"></div>
   <h2>So Sanh 2 Linh Thu</h2>
   <div class="filters"><select id="cmpA"></select><select id="cmpB"></select></div>
   <div id="cmpOut" class="grid"></div>

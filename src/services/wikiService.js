@@ -731,7 +731,7 @@ export const WIKI_CATEGORIES = {
             name: `${em('su_tower_boss')} Tháp 500 Tầng & Top Chat / Voice (00:00 UTC+7)`,
             value: [
               '• **Tháp 500 Tầng (`1k → ~205k` Lực):** Thưởng LT tăng **`+15%`** mỗi tầng.',
-              '\u00A0\u00A0↳ Các **Boss T10 / T20 / … / T500** thưởng thêm **`+10% LT`** • Mốc **`T100 / T200 / T300 / T400 / T500`** tặng **`+1 Mảnh Hỗn Độn`**.',
+              '\u00A0\u00A0↳ Các **Boss T10 / T20 / … / T500** thưởng thêm **`+10% LT`** • Mốc **`T100 / T200 / T300 / T400 / T500`** tặng **`+2 Mảnh Hỗn Độn`** *(T400 tặng thêm `+1 Hồng Mông Tiến Hóa Tinh`, T500 tặng thêm `+1 Hồn Nguyên Đạo Tinh`)*.',
               '• **Đua Top Ngày (`00:00`):** `/top loai:chat` & `/top loai:voice` thưởng **`500 / 400 / 300 LT`** cho Top 1/2/3.',
             ].join('\n'),
             inline: false,
@@ -770,7 +770,7 @@ export const WIKI_CATEGORIES = {
       },
       {
         heading: '2. Nhiệm Vụ (+30%), Tháp 500 Tầng, Nông Trại (-30p) & Lò Luyện Đan',
-        content: '• /nhiemvu (+30%): Ngày 5/5 (+170 LT), Hợp Đồng Tuần (450/550/500/700 LT), Tháp 500 tầng (+15% LT/tầng, Boss tầng chia hết 10 thêm +10%, mốc T100..500 +1 Mảnh Hỗn Độn).\n• /farm 8 ô (4 Linh Điền + 4 Linh Các): Tưới/cho ăn -30 phút • /luyendan: 6 mẻ/ngày trên 2 Lò • /inv 3 Loadout (Bộ 1/2/3) đồng bộ với /explorer.',
+        content: '• /nhiemvu (+30%): Ngày 5/5 (+170 LT), Hợp Đồng Tuần (450/550/500/700 LT), Tháp 500 tầng (+15% LT/tầng, Boss tầng chia hết 10 thêm +10%, mốc T100..500 +2 Mảnh Hỗn Độn, T400 +1 Hồng Mông Tiến Hóa Tinh, T500 +1 Hồn Nguyên Đạo Tinh).\n• /farm 8 ô (4 Linh Điền + 4 Linh Các): Tưới/cho ăn -30 phút • /luyendan: 6 mẻ/ngày trên 2 Lò • /inv 3 Loadout (Bộ 1/2/3) đồng bộ với /explorer.',
       },
     ],
     fields: [],

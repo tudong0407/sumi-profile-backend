@@ -58,8 +58,8 @@ export const V20_CHANGELOG = {
         {
           heading: `${em('shop_milk_tea', em('su_sparkle'))} 3. Phố Thương Mại /quanli — 12 Quán & 231 Khẩu Vị`,
           bullets: [
-            '**Phố Thương Mại 4 Ô Quán & 4 Mùa (7 ngày/mùa):** Mở quán từ `Lv.5/20/45/70`, nâng 3 trục **Hiệu Suất / Danh Tiếng / Sức Chứa** đạt **5 Hạng Quán**, xếp Pet dư làm **Nhân Viên**, tiếp tế **`/farm` & `/luyendan`**, và sưu tầm **Sổ Khách Quý** mở **3 Khung Avatar & Danh Hiệu Thương Hội**!',
-            '**Ví Tiêu Vặt & Độ Khó Chịu Pet Chính:** Nhận ngay **30.000 LT Quỹ Ví Pet Khóa** để bé tự dạo phố hằng ngày *(không rút được về ví chính; ví nạp riêng hoàn lại nếu phân rã/tử nạn)*. Cho ăn đủ Max nhận **`+300..+400` Thiện Cảm/ngày + Hoàn 12–20% LT + 5 Quà Mang Về Non-P2W**!',
+            '**Phố Thương Mại 4 Ô Quán & 4 Mùa (7 ngày/mùa):** Mở quán từ `Lv.5/20/45/70`, nâng 3 trục **Hiệu Suất / Danh Tiếng / Sức Chứa** đạt **5 Hạng Quán** *(đã tăng **`+10%` toàn bộ sản lượng LT `/quanli`**)*, xếp Pet dư làm **Nhân Viên**, tiếp tế **`/farm` & `/luyendan`**, và sưu tầm **Sổ Khách Quý** mở **3 Khung Avatar & Danh Hiệu Thương Hội**!',
+            '**Ví Tiêu Vặt & Độ Khó Chịu Pet Chính:** Nhận ngay **30.000 LT Quỹ Ví Pet Khóa** để bé tự dạo phố hằng ngày *(không rút được về ví chính; ví nạp riêng hoàn lại nếu phân rã/tử nạn)*. Cho ăn đủ Max nhận **`+300..+600` Thiện Cảm/ngày + Hoàn 12–20% LT + 5 Quà Mang Về Non-P2W**! Tháp mỗi **100 tầng** tăng lên **`+2 Tinh Hoa Hỗn Độn`**, mốc **Tầng 400** tặng thêm **`+1 Hồng Mông Tiến Hóa Tinh`** *(có bù người chơi cũ)*.',
           ],
         },
         {

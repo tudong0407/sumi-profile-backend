@@ -866,9 +866,16 @@ app.get('/api/wiki/live-owners', async (_req, res) => {
     const { data: topUsers } = await supabase
       .from('users')
       .select('user_id, username, level, power_score')
+      .not('user_id', 'in', `(${[...EXCLUDED_LEADERBOARD_IDS].join(',')})`)
       .order('power_score', { ascending: false })
       .limit(50);
-    const payload = { ok: true, cachedAt: new Date().toISOString(), top50: topUsers || [] };
+    const [{ data: uPets }, { data: uEquips }] = await Promise.all([
+      supabase.from('user_pets').select('pet_type, user_id').eq('is_unique', true),
+      supabase.from('user_pet_items').select('item_id, user_id').eq('is_unique', true),
+    ]);
+    const uniquePetOwners = Object.fromEntries((uPets || []).map((r) => [r.pet_type, r.user_id]));
+    const uniqueEquipOwners = Object.fromEntries((uEquips || []).map((r) => [r.item_id, r.user_id]));
+    const payload = { ok: true, cachedAt: new Date().toISOString(), top50: topUsers || [], uniquePetOwners, uniqueEquipOwners };
     liveOwnersCache = { expiresAt: Date.now() + 5 * 60 * 1000, payload };
     res.setHeader('Cache-Control', 'public, max-age=300');
     return res.status(200).json(payload);
@@ -3383,7 +3390,6 @@ app.post('/api/evolution/weapon', requireBackendApiKey, requireUpdateAck, async 
     const itemRef = getCleanParam(body.itemId ?? body.weaponId ?? body.id);
     const result = await evolveWeapon(body.userId, itemRef, {
       sacrificeItemId: getCleanParam(body.sacrificeItemId),
-      ltCost: body.ltCost,
     });
     const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : 200;
     return res.status(httpStatus).json(normalizeEvolutionEndpointPayload(result));
@@ -3413,7 +3419,6 @@ app.post('/api/evolution/hon-nguyen', requireBackendApiKey, requireUpdateAck, as
     const body = req.body || {};
     const result = await evolveHonNguyen(body.userId, body.petId, {
       petType: getCleanParam(body.petType),
-      ltCost: body.ltCost,
     });
     const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : 200;
     return res.status(httpStatus).json(normalizeEvolutionEndpointPayload(result));

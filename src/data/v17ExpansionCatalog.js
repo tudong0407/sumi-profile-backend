@@ -7275,7 +7275,7 @@ export function buildV17SpecialConsumables() {
       weekly_limit: 3,
       max_stack: 99,
       icon: em('chaos_essence_shard', em('su_realm_star')),
-      description: 'Nguyên liệu chế tạo Hồng Mông Tiến Hóa Tinh (3 Tinh Hoa Hỗn Độn + 1 Đồ Thần Thoại thường: Pet / Vũ Khí / Bảo Ngọc / Chiến Hồn / Linh Vực / Thần Thức / Thần Cảnh + 2.500 LT = 1 Hồng Mông). Rơi cố định 0.5% tại /explorer & +1 mỗi 100 tầng Tháp.',
+      description: 'Nguyên liệu chế tạo Hồng Mông Tiến Hóa Tinh (3 Tinh Hoa Hỗn Độn + 1 Đồ Thần Thoại thường: Pet / Vũ Khí / Bảo Ngọc / Chiến Hồn / Linh Vực / Thần Thức / Thần Cảnh + 2.500 LT = 1 Hồng Mông). Rơi cố định 0.5% tại /explorer & +2 mỗi 100 tầng Tháp.',
     },
     {
       item_id: 'evo_crystal',
@@ -7286,7 +7286,7 @@ export function buildV17SpecialConsumables() {
       weekly_limit: 1,
       max_stack: 20,
       icon: em('evo_crystal', em('dao_ap_crest')),
-      description: 'Vật phẩm tối quý để tiến hóa Pet Tối Thượng (Lv.40 & 8★ + 2 viên) lên Tối Thượng Chân Thần (/tienhoa). Chỉ có từ chế tạo 3 Tinh Hoa Hỗn Độn hoặc Shop Đặc Biệt (120 TT, max 1/tuần).',
+      description: 'Vật phẩm tối quý để tiến hóa Pet Tối Thượng (Lv.40 & 8★ + 2 viên) lên Tối Thượng Chân Thần (/tienhoa). Có từ chế tạo 3 Tinh Hoa Hỗn Độn, mốc Tháp Tầng 400 (+1) hoặc Shop Đặc Biệt (120 TT, max 1/tuần).',
     },
     {
       item_id: 'mythic_selector_card',
