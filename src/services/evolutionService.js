@@ -43,6 +43,7 @@ import { getUserBusyExplorationAssets } from './explorerService.js';
 import { invalidateUniqueItemCard, invalidateUniquePetCard } from './staticAssetCacheService.js';
 import { PET_BOND_EVOLUTION_BONUS_POINTS, computeBondTierState, getBondFrameIdForPet, V18_BOND_FRAME_BY_PET } from '../data/v18PetBondCatalog.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
+import { assertPetNotStaffBeforeDismantle, onActivePetOrPowerChanged } from './quanliService.js';
 
 function getRuntimeEvolutionTiers() {
   const cfg = getRuntimeConfig('evolution');
@@ -583,6 +584,9 @@ export async function evolveUniquePet(userId, options = {}) {
         unlockedBondFrameNow = true;
       }
     }
+    if (target.is_active && supabase) {
+      await onActivePetOrPowerChanged(cleanId, { now });
+    }
 
     const evolvedImageUrl = `${PUBLIC_BASE_URL}/api/wiki/pet/${encodeURIComponent(target.pet_type)}.webp?form=evo`;
     const successDescription = [
@@ -764,6 +768,17 @@ export async function craftEvoCrystal(userId, options = {}) {
           message: 'Không thể tiêu hao con Linh Thú duy nhất còn lại trong kho!',
         }, { defaultTitle: craftErrTitle });
       }
+      if (qty <= 1) {
+        const staffCheck = await assertPetNotStaffBeforeDismantle(cleanId, target.pet_id);
+        if (staffCheck.blocked) {
+          return withEvolutionBotGhostContract({
+            success: false,
+            status: 200,
+            error: 'PET_STAFF_PROTECTED',
+            message: staffCheck.message,
+          }, { defaultTitle: craftErrTitle });
+        }
+      }
     } else if (matched.kind === 'item') {
       const target = matched.row;
       const meta = EQUIPMENT_BY_ID[target.item_id];
@@ -899,7 +914,10 @@ export async function craftEvoCrystal(userId, options = {}) {
       });
     }
 
-    const nextBal = bal - craftLt;
+    const sacrificedPetWalletRefund = (matched.kind === 'pet' && prevQty <= 1)
+      ? Math.max(0, Math.floor(Number(targetRow.wallet_lt || 0)))
+      : 0;
+    const nextBal = bal - craftLt + sacrificedPetWalletRefund;
     const nextShards = shardQty - craftShards;
     const nextCrystals = Number(inv.evo_crystal || 0) + 1;
 
@@ -1592,6 +1610,9 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
       target.def = scaled.def;
       target.spd = scaled.spd;
       target.power_score = scaled.power_score;
+    }
+    if (target.is_active && supabase) {
+      await onActivePetOrPowerChanged(cleanId, { now });
     }
 
     const evolvedImageUrl = `${PUBLIC_BASE_URL}/api/wiki/pet/${encodeURIComponent(target.pet_type)}.webp?form=hn`;

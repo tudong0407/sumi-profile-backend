@@ -63,7 +63,8 @@ test('1. Ver 2.0 Catalog Totals, Element/Role Splits, Power Bands, Species Tags 
   assert.equal(cat.V20_MYTHIC_PETS.length, 30);
 
   assert.equal(cat.V18_BOND_AVATAR_FRAMES.length, 91);
-  assert.equal(cat.AVATAR_FRAMES.length, 121);
+  assert.equal(cat.V20_MERCHANT_AVATAR_FRAMES.length, 3);
+  assert.equal(cat.AVATAR_FRAMES.length, 124);
 
   assert.equal(cat.EQUIPMENT_CATALOG.length, 304);
   assert.equal(cat.V20_MYTHIC_WEAPONS.length, 30);

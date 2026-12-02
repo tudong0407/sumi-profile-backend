@@ -6,7 +6,7 @@
 
 import { em, tierEmoji, tierEmojiKey, roleTierEmoji, roleTierEmojiKey, itemEmoji, itemEmojiKey, petEmoji, petEmojiKey, ringEmoji, elementEmoji, gradeEmoji, gradeEmojiKey, domainEmoji, domainEmojiKey, senseEmoji, senseEmojiKey, realmEmojiById, realmEmojiKeyById, farmEmoji, uiEm } from '../config/emojiHelper.js';
 import { V15_AVATAR_FRAME_SPECS } from './v15AssetsCatalog.js';
-import { buildV18BondAvatarFrames } from './v18BondFrameCatalog.js';
+import { buildV18BondAvatarFrames, V20_MERCHANT_AVATAR_FRAMES } from './v18BondFrameCatalog.js';
 import { getRuntimeConfig } from '../services/runtimeConfigService.js';
 import {
   V13_DOMAIN_ELEMENTS,
@@ -463,6 +463,7 @@ export const ALL_CONSUMABLE_BY_ID = Object.fromEntries(ALL_CONSUMABLES.map((c) =
  * Danh mục 29 Khung Viền Avatar (/shop Quầy Viền Avatar + Shop Đặc Biệt + /equip)
  */
 export const V18_BOND_AVATAR_FRAMES = buildV18BondAvatarFrames(PET_BY_TYPE);
+export { V20_MERCHANT_AVATAR_FRAMES };
 
 export const AVATAR_FRAMES = [
   { frame_id: 'default', name: 'Khung Mặc Định (Theo Cảnh Giới)', rarity: 'Mặc Định', rarity_key: 'common', price: 0, token_required: false, description: 'Tự động nâng cấp khung theo cảnh giới tu luyện (hoặc Hồ Hoàng Kim cho Tiểu thư).' },
@@ -475,6 +476,7 @@ export const AVATAR_FRAMES = [
     token_required: true,
   })),
   ...V18_BOND_AVATAR_FRAMES,
+  ...V20_MERCHANT_AVATAR_FRAMES,
 ];
 
 export const AVATAR_FRAME_BY_ID = Object.fromEntries(AVATAR_FRAMES.map((f) => [f.frame_id, f]));
@@ -792,6 +794,12 @@ export function computeCosmeticBuffTotals(avatarFrame = 'default', backgroundUrl
       frameLtPct = 0;
       frameName = fMeta.name;
       frameRarity = fMeta.rarity || 'Chân Thần';
+    } else if (fMeta?.is_merchant_exclusive) {
+      const b = fMeta.buffs || getCosmeticBuffByRarity(fMeta.rarity_key, true);
+      frameExpPct = Number(b.expPct || 0);
+      frameLtPct = Number(b.ltPct || 0);
+      frameName = fMeta.name;
+      frameRarity = fMeta.rarity || 'Thương Hội';
     } else if (fMeta && Number(fMeta.price || 0) > 0) {
       const b = getCosmeticBuffByRarity(fMeta.rarity_key, true);
       frameExpPct = b.expPct;

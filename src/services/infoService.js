@@ -576,7 +576,8 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
   if (matchedFrame) {
     const f = matchedFrame;
     const isBond = Boolean(f.is_bond_exclusive);
-    const frBuff = getCosmeticBuffByRarity(f.rarity_key, f.price > 0);
+    const isMerchant = Boolean(f.is_merchant_exclusive);
+    const frBuff = getCosmeticBuffByRarity(f.rarity_key, f.price > 0 || isMerchant);
     return {
       success: true,
       category: 'frame',
@@ -587,17 +588,19 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
         `• **Mã UID:** \`${f.frame_id}\` • ${tierEmoji(isBond ? 'supreme' : f.rarity_key)} **${f.rarity}**`,
         isBond
           ? `• **Buff khi trang bị:** **${f.buff_desc || '+50% LT (Điểm danh & Nghề) • +50% EXP (Chat & Voice)'}**`
-          : f.price > 0
+          : (f.price > 0 || isMerchant)
             ? `• **Buff khi trang bị:** **+${frBuff.expPct}% EXP & +${frBuff.ltPct}% Linh Thạch** *(Áp dụng cho /daily, /job, /explorer & Tháp; cộng dồn với Ảnh Nền)*`
             : '• **Buff khi trang bị:** Không có (Mặc định)',
-        isBond
+        (isBond || isMerchant)
           ? `• **Điều kiện mở khóa:** ${f.unlock_desc || 'Tiến hóa Chân Thần & đạt Thiện Cảm Bậc 10/10 ở `/pet`.'}`
           : (f.price > 0 ? `• **Giá bán (\`/shop\`):** **${f.price.toLocaleString('vi-VN')}** ${lt}` : '• **Nguồn:** Mở khóa mặc định.'),
         `• **Mô tả:** ${f.description}`,
         `• **Cách dùng:** \`/equip loai:frame ma_id:${f.frame_id}\``,
       ].join('\n'),
-      color: isBond ? '#f43f5e' : '#a855f7',
-      image_url: (isBond || f.price > 0) ? `${PUBLIC_BASE_URL}/api/shop/frame-preview/${f.frame_id}.png?v=1.8c` : '',
+      color: isBond ? '#f43f5e' : isMerchant ? '#f59e0b' : '#a855f7',
+      image_url: isMerchant
+        ? `${PUBLIC_BASE_URL}/assets/frames/${f.frame_id}.png`
+        : (isBond || f.price > 0) ? `${PUBLIC_BASE_URL}/api/shop/frame-preview/${f.frame_id}.png?v=1.8c` : '',
       footer: '',
     };
   }

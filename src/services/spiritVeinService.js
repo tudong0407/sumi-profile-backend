@@ -19,6 +19,7 @@ import { compileCombatant } from './battleEngine/statsCompiler.js';
 import { applyFatigueToCombatant, simulateTeamBattle } from './battleEngine/teamBattleService.js';
 import { grantCombatBondPoints, applyAllSourceLtBonus, getActivePetBondBuffs } from './petBondService.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
+import { getActivePetDiscontentState, consumeSouvenirBuff } from './quanliService.js';
 
 export const GOLDEN_HOURS_VN = [8, 12, 18, 20, 21, 22];
 export const VEIN_SLOTS_PER_HOUR = 4;
@@ -602,7 +603,7 @@ export async function getSpiritVeinsOverview(userId = null, opts = {}) {
 async function checkTeamPetsReady(memberIds) {
   const { data: activePets } = await supabase
     .from('user_pets')
-    .select('user_id, pet_name, status')
+    .select('user_id, pet_name, status, discontent, pet_rarity')
     .in('user_id', memberIds)
     .eq('is_active', true);
 
@@ -622,6 +623,15 @@ async function checkTeamPetsReady(memberIds) {
         ok: false,
         error: 'PET_INJURED',
         message: `Linh Thú chính **${p.pet_name}** của <@${uid}> đang bị **Trọng Thương**! Hãy dùng **Cửu Chuyển Hoàn Hồn Lộ** trong \`/explorer\` hoặc đổi Linh Thú khác.`,
+      };
+    }
+    const discState = await getActivePetDiscontentState(uid).catch(() => null);
+    if (discState?.isStrike) {
+      return {
+        ok: false,
+        error: 'PET_DISCONTENT_STRIKE',
+        discontent: discState.discontent,
+        message: `Linh Thú chính **${p.pet_name}** của <@${uid}> đang **Đình Công (100% Khó Chịu)**! Hãy mở \`/quanli\` dùng **Bồi Thường Khẩn** để hạ \`100% -> 65%\` trước khi đi Địa Mạch.`,
       };
     }
   }
@@ -840,7 +850,9 @@ export async function challengeSpiritVein(userId, rawSlotOrGroup = 1, opts = {})
       for (const uid of memberIds) {
         const fRow = fatMap.get(uid);
         const curInfo = computeCurrentFatigueInfo(fRow, now);
-        const nextPct = Math.min(fatigueMax, curInfo.fatiguePct + fatiguePerCap);
+        const onsenCharm = await consumeSouvenirBuff(uid, 'souvenir_onsen_charm', now).catch(() => null);
+        const effFatigueAdd = Math.max(0, fatiguePerCap - Number(onsenCharm?.fatigue_reduce_pct || 0));
+        const nextPct = Math.min(fatigueMax, curInfo.fatiguePct + effFatigueAdd);
         await supabase.from('spirit_vein_fatigue').upsert({
           user_id: uid,
           fatigue_pct: nextPct,

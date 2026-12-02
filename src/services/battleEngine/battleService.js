@@ -21,6 +21,7 @@ import { supabase } from '../../config/supabase.js';
 import { recordClanWarScore } from '../clanService.js';
 import { trackQuestActivity } from '../questService.js';
 import { applyAllSourceLtBonus, grantCombatBondPoints } from '../petBondService.js';
+import { getActivePetDiscontentState } from '../quanliService.js';
 import {
   BATTLE_LOG_TTL_MS,
   getCachedTurnBuffer,
@@ -949,7 +950,7 @@ export async function resolveFreePveOpponent(attackerCombatant, rng = Math.rando
 
       if (candidates && candidates.length > 0) {
         const pickedUser = candidates[Math.floor(rng() * candidates.length)];
-        const shadowCombatant = await compileCombatant(pickedUser.user_id, 'defender');
+        const shadowCombatant = await compileCombatant(pickedUser.user_id, 'defender', { ignoreDiscontent: true });
         shadowCombatant.id = `pve_shadow_${pickedUser.user_id}`;
         shadowCombatant.name = `${shadowCombatant.name} (Huyễn Ảnh • ${band.label})`;
         shadowCombatant.isShadow = true;
@@ -1471,9 +1472,10 @@ function executeHit({
  * & Web Soi HAX trước trận mà tuyệt đối không rò rỉ chỉ số sau trận hay lưu battle_logs.
  */
 export async function buildPreBattleSnapshotResult(attackerInput, defenderInput, opts = {}) {
+  const ignoreDiscontent = Boolean(opts.ignoreDiscontent || opts.mode === 'bet_arena');
   const [attacker, defender] = await Promise.all([
-    compileCombatant(attackerInput, 'attacker'),
-    compileCombatant(defenderInput, 'defender'),
+    compileCombatant(attackerInput, 'attacker', ignoreDiscontent ? { ignoreDiscontent: true } : {}),
+    compileCombatant(defenderInput, 'defender', ignoreDiscontent ? { ignoreDiscontent: true } : {}),
   ]);
   const elAdv = getElementalAdvantage(attacker.element, defender.element);
   const domainState = initDomainBattleState(attacker, defender);
@@ -1566,6 +1568,20 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
     }
   }
 
+  // Chặn 100% Đình Công CHỈ cho attacker (KHÔNG chặn defender), đặt TRƯỚC markBattleCooldown!
+  if (mode !== 'bet_arena' && /^[0-9]{15,22}$/.test(String(rawAttackerId)) && !safeOptions.ignoreDiscontent) {
+    const discState = await getActivePetDiscontentState(rawAttackerId).catch(() => null);
+    if (discState?.isStrike) {
+      return {
+        success: false,
+        status: 400,
+        error: 'PET_DISCONTENT_STRIKE',
+        discontent: discState.discontent,
+        message: `${em('pet_wallet_pouch', uiEm('ui_warn'))} Linh Thú chính **${discState.pet?.pet_name || 'Linh Thú'}** đang **Đình Công (100% Khó Chịu)** vì thiếu tiêu vặt!\n• Hãy mở \`/quanli\` dùng **Bồi Thường Khẩn (1x ngân sách min)** để hạ ngay \`100% -> 65%\` hoặc cấp ví tiêu vặt cho bé.`,
+      };
+    }
+  }
+
   if (safeOptions.enforceCooldown === true) {
     const rawCdUid = typeof attackerUserOrId === 'string'
       ? attackerUserOrId
@@ -1584,7 +1600,8 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
     markBattleCooldown(rawCdUid);
   }
 
-  const attacker = await compileCombatant(attackerUserOrId, 'attacker');
+  const combatantOpts = (mode === 'bet_arena' || safeOptions.ignoreDiscontent) ? { ignoreDiscontent: true } : {};
+  const attacker = await compileCombatant(attackerUserOrId, 'attacker', combatantOpts);
   let defender = null;
   let opponentBand = null;
 
@@ -1593,7 +1610,7 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
     defender = pve.combatant;
     opponentBand = pve.band;
   } else {
-    defender = await compileCombatant(defenderUserOrId, 'defender');
+    defender = await compileCombatant(defenderUserOrId, 'defender', combatantOpts);
   }
 
   if (safeOptions.dungeonRules) {

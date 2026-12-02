@@ -129,3 +129,57 @@ export function buildV18BondAvatarFrames(petByType = {}) {
     };
   });
 }
+
+export const V20_MERCHANT_AVATAR_FRAMES = [
+  {
+    frame_id: 'frame_merchant_bronze',
+    name: 'Viền Tiểu Thương Khởi Nghiệp',
+    price: 0,
+    rarity: 'Linh Phẩm',
+    rarity_key: 'rare',
+    category: 'merchant_exclusive',
+    is_merchant_exclusive: true,
+    token_required: false,
+    guestbook_milestone: 8,
+    unlock_desc: 'Sưu tầm ít nhất 8 Khách Quý khác nhau trong Sổ Khách Quý (/quanli).',
+    description: 'Khung Thương Hội Phố Tiên Giới mở khóa khi Sổ Khách Quý đạt 8 Khách Quý (+4% EXP & +4% Linh Thạch).',
+    buffs: { expPct: 4, ltPct: 4 },
+    buff_desc: '+4% EXP & +4% LT',
+    image_path: 'frames/frame_merchant_bronze.png',
+  },
+  {
+    frame_id: 'frame_merchant_jade',
+    name: 'Viền Chưởng Quỹ Tiên Thành',
+    price: 0,
+    rarity: 'Tiên Phẩm',
+    rarity_key: 'epic',
+    category: 'merchant_exclusive',
+    is_merchant_exclusive: true,
+    token_required: false,
+    guestbook_milestone: 20,
+    unlock_desc: 'Sưu tầm ít nhất 20 Khách Quý khác nhau trong Sổ Khách Quý (/quanli).',
+    description: 'Khung Chưởng Quỹ danh giá mở khóa khi Sổ Khách Quý đạt 20 Khách Quý (+7% EXP & +7% Linh Thạch).',
+    buffs: { expPct: 7, ltPct: 7 },
+    buff_desc: '+7% EXP & +7% LT',
+    image_path: 'frames/frame_merchant_jade.png',
+  },
+  {
+    frame_id: 'frame_merchant_sovereign',
+    name: 'Viền Thánh Chủ Ngự Quán',
+    price: 0,
+    rarity: 'Thần Thoại',
+    rarity_key: 'mythic',
+    category: 'merchant_exclusive',
+    is_merchant_exclusive: true,
+    token_required: false,
+    guestbook_milestone: 35,
+    unlock_desc: 'Sưu tầm 35 Khách Quý hoặc đón Cameo Tiểu Thư Fuyumi trong Sổ Khách Quý (/quanli).',
+    description: 'Khung Đế Tôn Thương Hội tối cao mở khóa khi Sổ Khách Quý đạt 35 Khách Quý hoặc đón Cameo Fuyumi (+10% EXP & +10% Linh Thạch).',
+    buffs: { expPct: 10, ltPct: 10 },
+    buff_desc: '+10% EXP & +10% LT',
+    image_path: 'frames/frame_merchant_sovereign.png',
+  },
+];
+
+export const MERCHANT_AVATAR_FRAMES = V20_MERCHANT_AVATAR_FRAMES;
+

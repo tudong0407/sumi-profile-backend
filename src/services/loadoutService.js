@@ -11,6 +11,7 @@ import { uiEm } from '../config/emojiHelper.js';
 import { sanitizeUserId, ensureUserInitialized } from './profileService.js';
 import { getUserBusyExplorationAssets } from './explorerService.js';
 import { getInventory, invalidateInventoryCache } from './inventoryService.js';
+import { onActivePetOrPowerChanged } from './quanliService.js';
 
 const loadoutLocks = new Map();
 
@@ -249,6 +250,7 @@ export async function switchLoadout(userId, rawSlot, opts = {}) {
         const freePet = pickStrongestFreePet();
         if (freePet) {
           await supabase.from('user_pets').update({ is_active: true }).eq('pet_id', freePet.pet_id);
+          await onActivePetOrPowerChanged(cleanId, { newActivePetId: freePet.pet_id });
           petNote = `tự chọn Linh Thú rảnh **${freePet.pet_name}**`;
         } else {
           petNote = 'tạm trống Linh Thú (Pet đang đi `/explorer`)';
@@ -269,6 +271,7 @@ export async function switchLoadout(userId, rawSlot, opts = {}) {
           matchedValidPet = matchedPet;
           await supabase.from('user_pets').update({ is_active: false }).eq('user_id', cleanId);
           await supabase.from('user_pets').update({ is_active: true }).eq('pet_id', matchedPet.pet_id);
+          await onActivePetOrPowerChanged(cleanId, { newActivePetId: matchedPet.pet_id });
           activePetType = matchedPet.pet_type;
         } else if (targetRow.pet_type) {
           notes.push('Linh Thú cũ đang bận/không còn');
@@ -287,6 +290,7 @@ export async function switchLoadout(userId, rawSlot, opts = {}) {
           const freePet = pickStrongestFreePet();
           if (freePet) {
             await supabase.from('user_pets').update({ is_active: true }).eq('pet_id', freePet.pet_id);
+            await onActivePetOrPowerChanged(cleanId, { newActivePetId: freePet.pet_id });
             activePetType = freePet.pet_type;
           }
         }

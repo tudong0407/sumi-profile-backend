@@ -508,6 +508,108 @@ export const RUNTIME_CONFIG_SCHEMA = {
       },
     },
   },
+
+  shop_street: {
+    label: 'Phố Thương Mại (/quanli & Ví Pet)',
+    group: 'economy',
+    fields: {
+      seasonOverride: {
+        type: 'enum',
+        options: ['auto', 'spring', 'summer', 'autumn', 'winter'],
+        default: 'auto',
+        min: 0,
+        max: 0,
+        step: 0,
+        visibility: 'public',
+        label: 'Ghi Đè Mùa Phố (/quanli)',
+      },
+      slotUnlockCosts: {
+        type: 'number_array',
+        length: 4,
+        integer: true,
+        default: [1000, 2500, 5000, 8000],
+        min: 0,
+        max: 500000,
+        step: 100,
+        visibility: 'public',
+        label: 'Giá Mở 4 Ô Quán (LT)',
+        unit: 'LT',
+      },
+      upgradeCostMult: {
+        type: 'number',
+        default: 1.0,
+        min: 0.1,
+        max: 10.0,
+        step: 0.05,
+        visibility: 'public',
+        label: 'Hệ Số Giá Nâng Cấp Trục Quán',
+      },
+      totalLevelBonusMax: {
+        type: 'number',
+        default: 0.25,
+        min: 0.0,
+        max: 2.0,
+        step: 0.01,
+        visibility: 'public',
+        label: 'Bonus Tối Đa Tổng Cấp Quán',
+      },
+      totalLevelBonusExponent: {
+        type: 'number',
+        default: 1.0,
+        min: 0.25,
+        max: 3.0,
+        step: 0.05,
+        visibility: 'public',
+        label: 'Số Mũ Đường Cong Tổng Cấp Quán',
+      },
+      rankSpawnWeights: {
+        type: 'fortune_weights',
+        default: { rank_1: 1.0, rank_2: 1.0, rank_3: 1.0, rank_4: 1.0, rank_5: 1.0 },
+        min: 0.05,
+        max: 10.0,
+        step: 0.05,
+        visibility: 'public',
+        label: 'Trọng Số Spawn VIP Theo 5 Hạng Quán',
+      },
+      discontentDailyGain: {
+        type: 'integer',
+        default: 34,
+        min: 1,
+        max: 100,
+        step: 1,
+        visibility: 'public',
+        label: 'Độ Khó Chịu Tăng Mỗi Ngày (0 LT)',
+        unit: '%',
+      },
+      kemoBudgetMult: {
+        type: 'number',
+        default: 1.25,
+        min: 0.5,
+        max: 5.0,
+        step: 0.05,
+        visibility: 'public',
+        label: 'Hệ Số Ngân Sách Thú Nhân',
+      },
+      kemoShopTipMult: {
+        type: 'number',
+        default: 1.35,
+        min: 0.5,
+        max: 5.0,
+        step: 0.05,
+        visibility: 'public',
+        label: 'Hệ Số Tip Khách VIP Thú Nhân',
+      },
+      vipDailyCapPct: {
+        type: 'number',
+        default: 0.2,
+        min: 0.0,
+        max: 2.0,
+        step: 0.01,
+        visibility: 'public',
+        label: 'Trần Thưởng VIP Hybrid Pool / Ngày',
+      },
+    },
+  },
 };
 
 function deepClone(val) {
@@ -824,6 +926,10 @@ export function validateAndClampModulePatch(moduleKey, patch, baseOverride = nul
 
     if (meta.type === 'integer' || meta.type === 'number') {
       candidate[fieldKey] = validateScalarNumber(pathLabel, val, meta, errors, clampedFields);
+    } else if (meta.type === 'enum') {
+      if (typeof val !== 'string' || !Array.isArray(meta.options) || !meta.options.includes(val)) {
+        errors.push(`${pathLabel} must be one of: ${(meta.options || []).join(', ')}`);
+      }
     } else if (meta.type === 'number_array') {
       if (!Array.isArray(val) || val.length !== meta.length) {
         errors.push(`${pathLabel} must be an array of length ${meta.length}`);
@@ -1002,6 +1108,7 @@ export const RUNTIME_CONFIG_PRESETS = {
       farm_bond: buildModuleDefaults('farm_bond'),
       economy_misc: buildModuleDefaults('economy_misc'),
       canvas_render: buildModuleDefaults('canvas_render'),
+      shop_street: buildModuleDefaults('shop_street'),
     },
   },
   event_x2: {

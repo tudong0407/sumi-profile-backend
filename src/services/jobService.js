@@ -29,6 +29,7 @@ import { getVnDateKey, trackQuestActivity } from './questService.js';
 import { getEffectiveLuckAndFortune } from './luckAndFortuneService.js';
 import { getActivePetBondBuffs } from './petBondService.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
+import { consumeSouvenirBuff } from './quanliService.js';
 
 const jobLocks = new Map();
 
@@ -178,8 +179,10 @@ export async function doJob(userId, rawJobId = '', options = {}) {
     const bondInfo = await getActivePetBondBuffs(cleanId).catch(() => null);
     const bondLtPct = Number(bondInfo?.buffs?.allSourceLtPct || 0);
     const bondExpPct = Number(bondInfo?.buffs?.userExpPct || 0);
+    const snowBuff = await consumeSouvenirBuff(cleanId, 'souvenir_snow_cream', now).catch(() => null);
+    const snowBonusPct = snowBuff ? Number(snowBuff.discount_pct || 10) : 0;
     const baseLt = job.ltMin + Math.floor(rng() * (job.ltMax - job.ltMin + 1));
-    const bonusLtPct = Math.min(100, Math.round(Number(roleBuffs?.dailyLtBonusPct || 0) * 0.25) + Number(cosmeticBuffs.dailyJobLtPct ?? cosmeticBuffs.ltPct ?? 0)) + Number(fortuneInfo?.fortuneLtPct || 0) + bondLtPct;
+    const bonusLtPct = Math.min(100, Math.round(Number(roleBuffs?.dailyLtBonusPct || 0) * 0.25) + Number(cosmeticBuffs.dailyJobLtPct ?? cosmeticBuffs.ltPct ?? 0)) + Number(fortuneInfo?.fortuneLtPct || 0) + bondLtPct + snowBonusPct;
     const rawRewardLt = baseLt * Math.max(0.5, 1 + bonusLtPct / 100);
     const rewardLt = Math.max(10, Math.round(rawRewardLt / 10) * 10);
     const rewardExp = Math.round(job.exp * Math.max(0.5, 1 + (Number(roleBuffs?.expBonusPct || 0) + Number(cosmeticBuffs.expPct || 0) + Number(fortuneInfo?.fortuneExpPct || 0) + bondExpPct) / 100));

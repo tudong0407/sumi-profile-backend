@@ -29,6 +29,11 @@ import { computeMarriageBuffs } from './marryService.js';
 import { evaluateSetBonus } from './battleEngine/setBonusEngine.js';
 import { em, uiEm, petEmoji, itemEmoji } from '../config/emojiHelper.js';
 import { computeBondTierState, computeBondBuffsForTier } from '../data/v18PetBondCatalog.js';
+import {
+  DISCONTENT_PENALTY_THRESHOLDS,
+  NEWBIE_SHIELD_MAX_LEVEL,
+  NEWBIE_SHIELD_CAP_DISCONTENT,
+} from '../data/v20ShopCatalog.js';
 
 export const ROLE_PERKS_MAP = {
   ...Object.fromEntries(GACHA_ROLE_CATALOG.map((r) => [r.role_id, r.perk])),
@@ -798,6 +803,8 @@ export async function getProfileData(userId, overrides = {}) {
             bonus_def: bonusDef,
             bonus_spd: bonusSpd,
             bonus_hp: bonusHp,
+            discontent: Number(pet.discontent || 0),
+            wallet_lt: Number(pet.wallet_lt || 0),
             equipment,
             icon: petEmoji(pet.pet_type, catalogPet?.icon || pet.icon || em('su_pet_paw'), petIsEvolved, petIsHonNguyen),
           };
@@ -837,6 +844,19 @@ export async function getProfileData(userId, overrides = {}) {
             petData.role_power_bonus_pct = roleBuffs.petPowerBonusPct;
             petData.power = Math.round(rawTotalPower * (1 + (couplePowerPct + roleBuffs.petPowerBonusPct + bondPowerPct) / 100));
           }
+          const rkForD = petData.display_rarity_key || catalogPet?.rarity_key || 'common';
+          const shieldD = userLvlNum < NEWBIE_SHIELD_MAX_LEVEL || rkForD === 'common';
+          const effD = shieldD ? Math.min(NEWBIE_SHIELD_CAP_DISCONTENT, Number(petData.discontent || 0)) : Math.min(100, Math.max(0, Number(petData.discontent || 0)));
+          const frozenD = pet.status === 'exploring' || pet.status === 'injured';
+          let discPenPct = 0;
+          if (!frozenD) {
+            for (const tier of DISCONTENT_PENALTY_THRESHOLDS) {
+              if (effD >= tier.minDiscontent) { discPenPct = tier.penaltyPct; break; }
+            }
+          }
+          petData.base_power = petData.power;
+          petData.discontent = effD;
+          petData.discontent_penalty_pct = discPenPct;
         }
 
         const isBusyDomain = (row) => busyDomainIds.has(String(row?.entity_id)) && Number(row?.quantity || 1) <= 1;

@@ -28,6 +28,7 @@ import { doesDomainMatchElement } from './battleEngine/setBonusEngine.js';
 import { getEffectiveLuckAndFortune } from './luckAndFortuneService.js';
 import { getActivePetBondBuffs, applyAllSourceLtBonus, grantCombatBondPoints } from './petBondService.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
+import { getActivePetDiscontentState } from './quanliService.js';
 
 export const DAILY_QUEST_EXP_TARGET = 150;
 export const DAILY_QUEST_WINS_TARGET = 3;
@@ -1057,7 +1058,7 @@ export async function buildTowerGuardian(floor, rng = Math.random) {
     },
   };
 
-  const combatant = await compileCombatant(npcProfile, 'defender');
+  const combatant = await compileCombatant(npcProfile, 'defender', { ignoreDiscontent: true });
   if (isBoss) {
     combatant.critRate = Math.max(combatant.critRate, 0.14);
   }
@@ -1085,7 +1086,7 @@ export async function buildFuyumiTowerCameoGuardian(floor) {
   const f = Math.min(TOWER_MAX_FLOOR, Math.max(1, Number(floor) || 151));
   const now = Date.now();
   if (!_fuyumiCameoMetaCache || now >= _fuyumiCameoMetaCache.expiresAt) {
-    const liveFuyumi = await compileCombatant(FUYUMI_USER_ID, 'defender').catch(() => null);
+    const liveFuyumi = await compileCombatant(FUYUMI_USER_ID, 'defender', { ignoreDiscontent: true }).catch(() => null);
     _fuyumiCameoMetaCache = {
       avatarUrl: liveFuyumi?.avatarUrl || 'assets/default_avatar.png',
       avatarFrame: liveFuyumi?.avatarFrame || 'frame_v17_09_celestial_lotus',
@@ -1135,7 +1136,7 @@ export async function buildFuyumiTowerCameoGuardian(floor) {
     },
   };
 
-  const combatant = await compileCombatant(cameoProfile, 'defender');
+  const combatant = await compileCombatant(cameoProfile, 'defender', { ignoreDiscontent: true });
   combatant.id = `tower_fuyumi_cameo_${f}`;
   combatant.name = 'Fuyumi';
   combatant.petName = 'Hồng Mông Đế Nữ';
@@ -1193,6 +1194,18 @@ export async function challengeTower(userId, options = {}) {
         status: 400,
         error: 'PET_INJURED',
         message: `${uiEm('ui_heal_band')} Linh Thú chính **${activePetRow.pet_name}** đang bị **Trọng Thương** — hãy dùng **Cửu Chuyển Hoàn Hồn Lộ** trong \`/explorer\` hoặc đổi Linh Thú khác.`,
+      };
+    }
+
+    // Chặn 100% Đình Công TRƯỚC khi trừ lượt / cooldown / chìa khóa Tháp
+    const discState = await getActivePetDiscontentState(cleanId, { now }).catch(() => null);
+    if (discState?.isStrike) {
+      return {
+        success: false,
+        status: 400,
+        error: 'PET_DISCONTENT_STRIKE',
+        discontent: discState.discontent,
+        message: `${em('pet_wallet_pouch', uiEm('ui_warn'))} Linh Thú chính **${discState.pet?.pet_name || 'Linh Thú'}** đang **Đình Công (100% Khó Chịu)**! Hãy mở \`/quanli\` dùng **Bồi Thường Khẩn** để hạ \`100% -> 65%\` rồi mới leo Tháp.`,
       };
     }
 

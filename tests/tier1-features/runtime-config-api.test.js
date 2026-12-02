@@ -60,7 +60,7 @@ describe('Task 4 - Admin Runtime-Config API Routes & Cache-Busting', () => {
     assert.ok([401, 403].includes(resRollbackNoKey.status), `Expected 401/403 on rollback without key, got ${resRollbackNoKey.status}`);
   });
 
-  it('2. GET /api/admin/runtime-config with valid x-api-key returns all 13 modules, presets, 10 renderDefaults, and rtp', async () => {
+  it('2. GET /api/admin/runtime-config with valid x-api-key returns all 14 modules, presets, 10 renderDefaults, and rtp', async () => {
     const res = await fetch(`${baseUrl}/api/admin/runtime-config`, {
       headers: { 'x-api-key': TEST_API_KEY },
     });
@@ -75,7 +75,7 @@ describe('Task 4 - Admin Runtime-Config API Routes & Cache-Busting', () => {
     assert.ok(json.rtp && typeof json.rtp === 'object');
 
     const schemaKeys = Object.keys(RUNTIME_CONFIG_SCHEMA);
-    assert.equal(schemaKeys.length, 13);
+    assert.equal(schemaKeys.length, 14);
     for (const k of schemaKeys) {
       assert.ok(k in json.configs, `Missing configs.${k}`);
       assert.ok(k in json.revisions, `Missing revisions.${k}`);

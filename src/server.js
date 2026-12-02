@@ -280,6 +280,18 @@ import {
   buySpecialShopItem,
   openMythicSelectorCard,
 } from './services/specialShopService.js';
+import {
+  getQuanliHub,
+  performQuanliAction,
+  getQuanliLogs,
+  getQuanliWiki,
+  depositPetWallet,
+  withdrawPetWallet,
+  togglePetAllowance,
+  getPetShoppingLogs,
+  getAdminQuanliOverview,
+  adminUpdateQuanliUser,
+} from './services/quanliService.js';
 import { renderProfileCard } from './canvas/profileRenderer.js';
 import { renderRankCard } from './canvas/rankRenderer.js';
 import { renderBattleCard } from './canvas/battleRenderer.js';
@@ -577,7 +589,7 @@ app.get('/', (req, res) => {
       economy_autosell: 'GET /api/economy/autosell/:userId | POST /api/economy/autosell',
       economy_gift: 'POST /api/economy/gift',
       roles_cleanup_expired: 'POST /api/roles/cleanup-expired',
-      leaderboard: 'GET /api/leaderboard[?type=level|power|wealth|marry&limit=10]',
+      leaderboard: 'GET /api/leaderboard[?type=level|power|wealth|marry|chat|voice|merchant&limit=10]',
       quest_status: 'GET /api/quest/status/:userId',
       quest_claim: 'POST /api/quest/claim',
       quest_claim_weekly: 'POST /api/quest/claim-weekly',
@@ -4007,6 +4019,121 @@ app.post('/api/roll/dark-hand/claim', requireBackendApiKey, requireUpdateAck, as
     return respondSafe200(res, await claimDarkHandRoll(b.userId, getCleanParam(b.escrowId, b.escrow_id)), 'Đẩy Lùi Tay Hắc Ám');
   } catch (err) {
     return respondSafe200(res, { success: false, message: err.message }, 'Lỗi Tay Hắc Ám');
+  }
+});
+
+// =========================================================================
+// VER 2.0 ROUTES: /quanli, Ví Tiêu Vặt Pet & fuyumi-admin /quanli Sync
+// =========================================================================
+app.post('/api/quanli/hub', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id);
+    const result = await getQuanliHub(uid, {
+      username: getCleanParam(b.username),
+      fallbackUsername: getCleanParam(b.fallbackUsername),
+      avatarUrl: getCleanParam(b.avatarUrl),
+    });
+    return respondSafe200(res, result, 'Phố Thương Mại Tiên Giới');
+  } catch (err) {
+    return respondSafe200(res, { success: false, error: 'QUANLI_HUB_FAILED', message: err.message }, 'Lỗi /quanli');
+  }
+});
+
+app.post('/api/quanli/action', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id);
+    const result = await performQuanliAction(uid, {
+      action: getCleanParam(b.action, b.hanh_dong),
+      shop_id: b.shopId ?? b.shop_id,
+      slot_index: b.slotIndex ?? b.slot_index,
+      shop_type: getCleanParam(b.shopType, b.shop_type),
+      new_shop_type: getCleanParam(b.newShopType, b.new_shop_type),
+      axis: getCleanParam(b.axis, b.truc),
+      steps: b.steps ?? b.so_cap ?? 1,
+      pet_id: b.petId ?? b.pet_id,
+      slot_pos: b.slotPos ?? b.slot_pos ?? 1,
+      tier: b.tier ?? b.goi ?? 1,
+      payment_method: getCleanParam(b.paymentMethod, b.payment_method) || 'essence',
+      amount_lt: b.amountLt ?? b.amount_lt ?? b.amount,
+      vacation_mode: b.vacationMode ?? b.vacation_mode,
+    });
+    return respondSafe200(res, result, 'Phố Thương Mại Tiên Giới');
+  } catch (err) {
+    return respondSafe200(res, { success: false, error: 'QUANLI_ACTION_FAILED', message: err.message }, 'Lỗi Thao Tác /quanli');
+  }
+});
+
+app.post('/api/quanli/logs', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id);
+    return respondSafe200(res, await getQuanliLogs(uid), 'Sổ Khách Quý & Nhật Ký');
+  } catch (err) {
+    return respondSafe200(res, { success: false, error: 'QUANLI_LOGS_FAILED', message: err.message }, 'Lỗi Sổ Khách Quý');
+  }
+});
+
+app.post('/api/quanli/wiki', requireBackendApiKey, async (req, res) => {
+  try {
+    return respondSafe200(res, await getQuanliWiki(), 'Cẩm Nang /quanli');
+  } catch (err) {
+    return respondSafe200(res, { success: false, error: 'QUANLI_WIKI_FAILED', message: err.message }, 'Lỗi Cẩm Nang /quanli');
+  }
+});
+
+app.post('/api/pet/allowance/deposit', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id);
+    const amount = Number(b.amountLt ?? b.amount_lt ?? b.amount ?? b.so_luong ?? 0);
+    const petId = b.petId ?? b.pet_id ?? null;
+    const mode = getCleanParam(b.mode, b.action) || 'deposit';
+    const result = mode === 'withdraw'
+      ? await withdrawPetWallet(uid, amount, petId)
+      : await depositPetWallet(uid, amount, petId);
+    return respondSafe200(res, result, 'Ví Tiêu Vặt Linh Thú');
+  } catch (err) {
+    return respondSafe200(res, { success: false, error: 'PET_ALLOWANCE_DEPOSIT_FAILED', message: err.message }, 'Lỗi Ví Tiêu Vặt');
+  }
+});
+
+app.post('/api/pet/allowance/toggle', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id);
+    const mode = getCleanParam(b.mode, b.che_do) || 'off';
+    const petId = b.petId ?? b.pet_id ?? null;
+    return respondSafe200(res, await togglePetAllowance(uid, mode, petId), 'Tự Động Cấp Tiêu Vặt');
+  } catch (err) {
+    return respondSafe200(res, { success: false, error: 'PET_ALLOWANCE_TOGGLE_FAILED', message: err.message }, 'Lỗi Tự Động Cấp Tiêu Vặt');
+  }
+});
+
+app.get('/api/pet/shopping-logs/:userId', requireUpdateAck, async (req, res) => {
+  try {
+    return respondSafe200(res, await getPetShoppingLogs(req.params.userId), 'Nhật Ký Dạo Phố Pet');
+  } catch (err) {
+    return respondSafe200(res, { success: false, error: 'PET_SHOPPING_LOGS_FAILED', message: err.message }, 'Lỗi Nhật Ký Dạo Phố');
+  }
+});
+
+app.get('/api/admin/quanli/overview', requireBackendApiKey, async (req, res) => {
+  try {
+    const result = await getAdminQuanliOverview();
+    return res.status(200).json(result);
+  } catch (err) {
+    return res.status(500).json({ ok: false, success: false, error: 'ADMIN_QUANLI_OVERVIEW_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/admin/quanli/user/:userId', requireBackendApiKey, async (req, res) => {
+  try {
+    const result = await adminUpdateQuanliUser(req.params.userId, req.body || {});
+    return res.status(result.status || 200).json(result);
+  } catch (err) {
+    return res.status(500).json({ ok: false, success: false, error: 'ADMIN_QUANLI_UPDATE_FAILED', message: err.message });
   }
 });
 

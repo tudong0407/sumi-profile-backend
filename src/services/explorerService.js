@@ -50,6 +50,13 @@ import { evaluateSetBonus, DOMAIN_TO_PET_ELEMENTS } from './battleEngine/setBonu
 import { computeBondTierState, computeBondBuffsForTier } from '../data/v18PetBondCatalog.js';
 import { getActivePetBondBuffs, applyAllSourceLtBonus, grantCombatBondPoints } from './petBondService.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
+import {
+  getActivePetDiscontentState,
+  onActivePetOrPowerChanged,
+  unassignPetFromStaffIfNeeded,
+  refundPetWalletBeforeDelete,
+  consumeSouvenirBuff,
+} from './quanliService.js';
 
 export const VALID_EXPLORER_DURATIONS = [2, 3, 6, 12];
 export const EXPLORER_FOOD_EFFECTS = {
@@ -843,6 +850,7 @@ export async function saveExplorerLoadout(userId, patch = {}) {
     if (pickedPetObj) {
       await supabase.from('user_pets').update({ is_active: false }).eq('user_id', cleanId);
       await supabase.from('user_pets').update({ is_active: true }).eq('pet_id', pickedPetObj.pet_id);
+      await onActivePetOrPowerChanged(cleanId, { newActivePetId: pickedPetObj.pet_id });
     }
     const targetPetType = pickedPetObj?.pet_type || details.chosenPet?.pet_type || 'hoa_thach_nham_nham';
     await supabase.from('user_pet_items').update({ equipped_to_pet: null, slot: null }).eq('user_id', cleanId);
@@ -1222,6 +1230,17 @@ export async function startExpedition(userId, opts = {}) {
       );
     }
 
+    // Chặn 100% Đình Công trước khi tiêu thức ăn / khởi hành /explorer
+    const discState = await getActivePetDiscontentState(cleanId).catch(() => null);
+    if (pet.is_active && discState?.isStrike) {
+      return explorerError(
+        400,
+        'PET_DISCONTENT_STRIKE',
+        `${em('pet_wallet_pouch', uiEm('ui_warn'))} LINH THÚ ĐANG ĐÌNH CÔNG (100%)`,
+        `Linh Thú chính **${pet.pet_name}** đang **Đình Công (100% Khó Chịu)**! Hãy mở \`/quanli\` dùng **Bồi Thường Khẩn** để hạ \`100% -> 65%\` rồi mới khởi hành.`,
+      );
+    }
+
     // Kiểm tra và trừ Thức Ăn nếu người chơi chọn
     if (foodId) {
       const { data: foodRow } = await supabase
@@ -1247,9 +1266,12 @@ export async function startExpedition(userId, opts = {}) {
 
     const now = opts.now instanceof Date ? opts.now : new Date();
     const cfg = getRuntimeConfig('explorer');
-    const timeReduction = foodId === 'food_speed_fruit'
+    const baseTimeReduction = foodId === 'food_speed_fruit'
       ? Number(cfg.foodSpeedReduce ?? EXPLORER_FOOD_EFFECTS[foodId].timeReduction ?? 0.25)
       : (foodId ? Number(EXPLORER_FOOD_EFFECTS[foodId].timeReduction || 0) : 0);
+    const snowCreamBuff = await consumeSouvenirBuff(cleanId, 'souvenir_snow_cream', now).catch(() => null);
+    const souvReduction = snowCreamBuff ? (Number(snowCreamBuff.discount_pct || 10) / 100) : 0;
+    const timeReduction = Math.min(0.8, baseTimeReduction + souvReduction);
     const effectiveSeconds = Math.max(60, Math.round(durationHours * 3600 * (1 - timeReduction)));
     const endsAtIso = new Date(now.getTime() + effectiveSeconds * 1000).toISOString();
 
@@ -1257,9 +1279,10 @@ export async function startExpedition(userId, opts = {}) {
     const lockedDomainIds = [details.domain?.entity_id, details.sense?.entity_id, details.realm?.entity_id].filter(Boolean);
     const isUniquePet = Boolean(pet.is_unique || MYTHIC_UNIQUE_PET_TYPES.has(pet.pet_type) || pet.pet_type === 'cuu_vi_hong_ho');
 
-    // Lưu snapshot Loadout hiện tại trước khi khóa Pet sang trạng thái 'exploring'
+    // Lưu snapshot Loadout hiện tại trước khi khóa Pet sang trạng thái 'exploring'; auto-unassign khỏi quầy /quanli nếu có
     const { syncActiveLoadoutFromCurrentGear } = await import('./loadoutService.js');
     await syncActiveLoadoutFromCurrentGear(cleanId).catch(() => {});
+    await unassignPetFromStaffIfNeeded(cleanId, pet.pet_id).catch(() => {});
     await supabase.from('user_pets').update({ status: 'exploring' }).eq('pet_id', pet.pet_id);
     const { invalidateInventoryCache } = await import('./inventoryService.js');
     invalidateInventoryCache(cleanId);
@@ -1703,10 +1726,12 @@ export async function claimExpedition(userId, opts = {}) {
       await supabase.from('user_pets').update({ status: 'injured', is_active: false }).eq('pet_id', exp.pet_id);
       petDeathNote = `${uiEm('ui_heal_band')} Linh Thú Độc Nhất ${petEmoji(exp.pet_type)} **${exp.pet_name}** bị **Trọng Thương Hôn Mê**! Hãy dùng ${em('explorer_revive_elixir')} **Cửu Chuyển Hoàn Hồn Lộ** để hồi sinh.`;
     } else {
-      const { data: petRow } = await supabase.from('user_pets').select('pet_id, quantity').eq('pet_id', exp.pet_id).maybeSingle();
+      const { data: petRow } = await supabase.from('user_pets').select('pet_id, quantity, wallet_lt').eq('pet_id', exp.pet_id).maybeSingle();
       if (petRow && Number(petRow.quantity || 1) > 1) {
         await supabase.from('user_pets').update({ quantity: Number(petRow.quantity) - 1, status: 'ready' }).eq('pet_id', exp.pet_id);
       } else {
+        await unassignPetFromStaffIfNeeded(cleanId, exp.pet_id).catch(() => {});
+        await refundPetWalletBeforeDelete(cleanId, petRow || exp.pet_id).catch(() => {});
         await supabase.from('user_pets').delete().eq('pet_id', exp.pet_id);
       }
       petDeathNote = `${uiEm('ui_skull_ko')} Linh Thú ${petEmoji(exp.pet_type)} **${exp.pet_name}** đã **tử nạn vĩnh viễn** nơi hiểm địa!`;

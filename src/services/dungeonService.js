@@ -29,6 +29,7 @@ import { renderBattleCard } from '../canvas/battleRenderer.js';
 import { em, uiEm } from '../config/emojiHelper.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
 import { getVnWeekKey } from './specialShopService.js';
+import { getActivePetDiscontentState, registerDungeonCacheInvalidator } from './quanliService.js';
 
 const PUBLIC_BASE_URL = 'https://sumi-profile-backend.onrender.com';
 const PLAYER_PROFILE_CACHE_TTL_MS = 3 * 60 * 1000;
@@ -39,6 +40,15 @@ const _activeRunCache = new Map();
 const _bossPreviewBufCache = new Map();
 const _inFlightDoorActions = new Map();
 const _recentTerminalRunResults = new Map();
+
+export function invalidateDungeonProfileCache(userId) {
+  if (!userId) {
+    _playerProfileCache.clear();
+    return;
+  }
+  _playerProfileCache.delete(String(userId));
+}
+registerDungeonCacheInvalidator(invalidateDungeonProfileCache);
 
 let _memStore = null;
 
@@ -204,7 +214,13 @@ async function getPlayerCombatProfile(userId) {
     crit: Number(s.critRate || s.crit_chance || s.crit || 0.15),
   };
   const cp = Number(compiled?.powerScore || compiled?.power || compiled?.combat_power || Math.round(stats.hp * 0.4 + stats.atk * 6 + stats.def * 4));
-  const value = { cp, stats, compiled };
+  const value = {
+    cp,
+    stats,
+    compiled,
+    discontent: Number(compiled?.discontent || 0),
+    discontent_penalty_pct: Number(compiled?.discontent_penalty_pct || 0),
+  };
   if (_playerProfileCache.size >= 64) {
     const firstKey = _playerProfileCache.keys().next().value;
     _playerProfileCache.delete(firstKey);
@@ -765,12 +781,35 @@ export async function startDungeonRun(userId) {
   }
 
   const uid = String(userId);
+  const discState = await getActivePetDiscontentState(uid).catch(() => null);
+  if (discState?.isStrike) {
+    const strikeTitle = 'Linh Thú đang Đình Công (100%)';
+    const strikeMsg = `Linh Thú chính **${discState.pet?.pet_name || 'Linh Thú'}** đang **Đình Công (100% Khó Chịu)** vì thiếu tiêu vặt!\n• Hãy vào \`/quanli\` dùng **Bồi Thường Khẩn** để hạ ngay \`100% -> 65%\` trước khi mở Bí Cảnh.`;
+    return {
+      success: false,
+      status: 'blocked',
+      ui_state: 'error',
+      error: 'PET_DISCONTENT_STRIKE',
+      discontent: discState.discontent,
+      title: strikeTitle,
+      description: strikeMsg,
+      top_text: `## ${em('pet_wallet_pouch', uiEm('ui_warn'))} ${strikeTitle}`,
+      body_text: strikeMsg,
+      thumbnail_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
+      image_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
+      web_log_url: '',
+      has_web_log: 'false',
+    };
+  }
+
   _recentTerminalRunResults.delete(uid);
-  const { cp, stats } = await getPlayerCombatProfile(uid);
+  const profileRes = await getPlayerCombatProfile(uid);
+  const { cp, stats } = profileRes;
   const maxLtCap = computeDungeonLtCap(cp);
   const maxHp = Math.max(2000, Number(stats.hp || 10000));
   const doors = generateFloorDoors(1);
   const boss = pickRandom(DUNGEON_BOSSES);
+  const snapDiscontentPct = Number(profileRes?.discontent_penalty_pct ?? discState?.penaltyPct ?? 0);
 
   const row = {
     user_id: uid,
@@ -792,6 +831,7 @@ export async function startDungeonRun(userId) {
       atkBuff: 0,
       defBuff: 0,
       critBuff: 0,
+      discontent_penalty_pct: snapDiscontentPct,
     },
     debuffs_json: { atkDebuff: 0, defDebuff: 0 },
     miniboss_kills: 0,

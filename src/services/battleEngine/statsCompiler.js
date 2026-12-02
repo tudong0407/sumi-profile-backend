@@ -23,6 +23,13 @@ import { evaluateSetBonus } from './setBonusEngine.js';
 import { createUltimateState } from './ultimateEngine.js';
 import { getGenesisSkillMeta, getTierRank } from './genesisEngine.js';
 import { computeBondTierState, computeBondBuffsForTier } from '../../data/v18PetBondCatalog.js';
+import {
+  getActivePetDiscontentState,
+  computeDiscontentPenaltyPct,
+  resolveEffectiveDiscontent,
+  isActivePetFrozenFromDiscontent,
+  __isQuanliTestMode,
+} from '../quanliService.js';
 
 function resolveDomainLoadout(profile) {
   const raw = profile?.domain_loadout || profile?.domainLoadout || {};
@@ -80,7 +87,7 @@ function enrichEquipItem(rawItem, slot) {
  * Trình biên dịch chỉ số chiến đấu (Stats Compiler)
  * Hợp nhất chỉ số gốc của Pet và 3 món trang bị loadout (Vũ khí, Bảo ngọc, Linh hồn)
  */
-export async function compileCombatant(userOrId, role = 'attacker') {
+export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
   if (userOrId?.currentHp !== undefined && userOrId?.maxHp !== undefined && userOrId?.petName !== undefined) {
     const isEv = Boolean(userOrId.isEvolved || userOrId.pet?.is_evolved);
     const isHn = Boolean(userOrId.isHonNguyen || userOrId.pet?.is_hon_nguyen || userOrId.pet?.isHonNguyen);
@@ -288,20 +295,60 @@ export async function compileCombatant(userOrId, role = 'attacker') {
     finalMaxHp = Math.max(finalMaxHp, 120000);
   }
 
-  const computedPower = finalAtk * 3 + finalDef * 2 + finalSpd * 2 + level * 50;
+  // Hệ thống /quanli Độ Khó Chịu (Active-Pet-Only, miễn trừ NPC/Boss/Bet/Shadow/Cameo/Non-snowflake ID)
+  const isSnowflakeId = /^[0-9]{15,22}$/.test(id);
+  const shouldApplyDiscontent = (
+    !opts?.ignoreDiscontent
+    && isSnowflakeId
+    && id !== NHIEM_NHIEM_BOT_ID
+    && !profile?.isNpc
+    && !profile?.isBoss
+    && !profile?.pet?.ignoreDiscontent
+  );
+
+  let effectiveDiscontent = 0;
+  let discontentPenaltyPct = 0;
+  if (shouldApplyDiscontent) {
+    let rawD = pet.discontent;
+    let frozen = isActivePetFrozenFromDiscontent(pet, profile?.quanli_profile || null);
+    if (rawD === undefined || __isQuanliTestMode()) {
+      const qState = await getActivePetDiscontentState(id).catch(() => null);
+      if (qState?.hasPet) {
+        if (rawD === undefined) rawD = qState.rawDiscontent ?? qState.discontent ?? 0;
+        if (qState.isFrozen) frozen = true;
+      }
+    }
+    const resolvedD = resolveEffectiveDiscontent(rawD ?? 0, { rarity_key: petRarityKey }, userLevel);
+    effectiveDiscontent = resolvedD.effectiveDiscontent;
+    discontentPenaltyPct = computeDiscontentPenaltyPct(rawD ?? 0, { rarity_key: petRarityKey }, userLevel, frozen);
+  }
+
+  const baseComputedPower = finalAtk * 3 + finalDef * 2 + finalSpd * 2 + level * 50;
   const rawReportedPower = Number(
     pet.set_bonus_applied && pet.power_before_set_bonus !== undefined
       ? pet.power_before_set_bonus
-      : (pet.power || pet.power_score || 0),
+      : (pet.base_power || pet.power || pet.power_score || 0),
   );
-  const effectiveReportedPower = strippedBusyEquip
-    ? computedPower
-    : (pet.set_bonus_applied && Number(pet.power || 0) > 0
-        ? Number(pet.power)
+  const rawEffectiveReportedPower = strippedBusyEquip
+    ? baseComputedPower
+    : (pet.set_bonus_applied && Number(pet.base_power || pet.power || 0) > 0
+        ? Number(pet.base_power || pet.power)
         : (rawReportedPower > 0
             ? Math.round(rawReportedPower * (1 + (setBonus.statBonusPct || 0) / 100))
-            : computedPower));
-  const powerScore = Math.max(100, Math.max(computedPower, effectiveReportedPower));
+            : baseComputedPower));
+  const basePower = Math.max(100, Math.max(baseComputedPower, rawEffectiveReportedPower));
+
+  const discontentScale = Math.max(0, 1 - discontentPenaltyPct / 100);
+  if (discontentPenaltyPct > 0) {
+    finalAtk = Math.max(1, Math.round(finalAtk * discontentScale));
+    finalDef = Math.max(1, Math.round(finalDef * discontentScale));
+    finalSpd = Math.max(1, Math.round(finalSpd * discontentScale));
+    finalMaxHp = Math.max(1, Math.round(finalMaxHp * discontentScale));
+  }
+
+  const computedPower = finalAtk * 3 + finalDef * 2 + finalSpd * 2 + level * 50;
+  const penalizedReportedPower = Math.round(rawEffectiveReportedPower * discontentScale);
+  const powerScore = Math.max(100, Math.max(computedPower, penalizedReportedPower));
 
   return {
     id,
@@ -327,6 +374,9 @@ export async function compileCombatant(userOrId, role = 'attacker') {
     enchantGrade,
     enchant_grade: enchantGrade,
     powerScore,
+    base_power: basePower,
+    discontent: effectiveDiscontent,
+    discontent_penalty_pct: discontentPenaltyPct,
     pet: {
       pet_type: petType,
       pet_name: petName,

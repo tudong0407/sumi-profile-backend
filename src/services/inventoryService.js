@@ -54,6 +54,7 @@ import { trackQuestActivity } from './questService.js';
 import { computeRoleBuffTotalsFromList } from './profileService.js';
 import { computeBondTierState, computeBondBuffsForTier, V18_BOND_FRAME_BY_PET } from '../data/v18PetBondCatalog.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
+import { assertPetNotStaffBeforeDismantle, onActivePetOrPowerChanged } from './quanliService.js';
 
 const RARITY_RANK = { supreme: 5, mythic: 4, epic: 3, rare: 2, common: 1 };
 
@@ -1454,7 +1455,9 @@ export async function equipTarget(userId, payload = {}) {
       if (!hasAccess) {
         const notOwnedMsg = frameMeta.is_bond_exclusive
           ? `Bạn chưa mở khóa **${frameMeta.name}**! Hãy Tiến Hóa Chân Thần & đạt **Thiện Cảm Bậc 10/10** trong \`/pet\` để nhận vĩnh viễn khung này.`
-          : `Bạn chưa sở hữu Viền Avatar **${frameMeta.name}**! Hãy vào \`/shop\` → **Quầy Viền Avatar** để mua (${Number(frameMeta.price || 0).toLocaleString('vi-VN')} ${em('su_linhthach')}).`;
+          : frameMeta.is_merchant_exclusive
+            ? `Bạn chưa mở khóa **${frameMeta.name}**! Hãy sưu tầm đủ Khách Quý trong Sổ Khách Quý của \`/quanli\` để mở khóa khung này.`
+            : `Bạn chưa sở hữu Viền Avatar **${frameMeta.name}**! Hãy vào \`/shop\` → **Quầy Viền Avatar** để mua (${Number(frameMeta.price || 0).toLocaleString('vi-VN')} ${em('su_linhthach')}).`;
         return {
           success: false,
           status: 403,
@@ -2190,7 +2193,8 @@ export async function dismantleTarget(userId, payload = {}) {
 
         for (const p of matchedPets) {
           const qty = Math.max(1, Number(p.quantity) || 1);
-          const isBaseProtected = Boolean(p.is_active || p.status === 'exploring' || p.status === 'injured' || p.pet_type === 'hoa_thach_nham_nham' || p.pet_type === 'cuu_vi_hong_ho');
+          const staffCheck = qty <= 1 ? await assertPetNotStaffBeforeDismantle(cleanId, p.pet_id).catch(() => ({ blocked: false })) : { blocked: false };
+          const isBaseProtected = Boolean(p.is_active || p.status === 'exploring' || p.status === 'injured' || p.pet_type === 'hoa_thach_nham_nham' || p.pet_type === 'cuu_vi_hong_ho' || staffCheck.blocked);
           if (isAllDup || isBaseProtected || remainingPetRows <= 1) {
             const extraCopies = Math.max(0, qty - 1);
             if (extraCopies > 0) {
@@ -2218,6 +2222,7 @@ export async function dismantleTarget(userId, payload = {}) {
         }
 
         let totalRefund = 0;
+        let totalWalletRefund = 0;
         let totalCopies = 0;
         let shopCount = 0;
         let gachaCount = 0;
@@ -2229,8 +2234,11 @@ export async function dismantleTarget(userId, payload = {}) {
           if (q.isShop) shopCount += copies;
           else gachaCount += copies;
         }
+        for (const { row } of deleteEntries) {
+          totalWalletRefund += Math.max(0, Math.floor(Number(row.wallet_lt || 0)));
+        }
 
-        const newBalance = Number(user.linh_thach || 0) + totalRefund;
+        const newBalance = Number(user.linh_thach || 0) + totalRefund + totalWalletRefund;
         const dbPromises = [
           supabase.from('users').update({ linh_thach: newBalance, updated_at: now.toISOString() }).eq('user_id', cleanId),
         ];
@@ -2303,6 +2311,10 @@ export async function dismantleTarget(userId, payload = {}) {
           if (allUserPets.length <= 1) {
             return { success: false, status: 400, error: 'LAST_PET_PROTECTED', remove_role_id: '', remove_role_csv: '', message: 'Không thể phân rã Linh Thú cuối cùng trong kho!' };
           }
+          const staffCheck = await assertPetNotStaffBeforeDismantle(cleanId, matchedPet.pet_id);
+          if (staffCheck.blocked) {
+            return { success: false, status: 400, error: 'PET_STAFF_PROTECTED', remove_role_id: '', remove_role_csv: '', message: staffCheck.message };
+          }
         }
 
         const copiesToDismantle = isBaseProtected ? (qty - 1) : qty;
@@ -2310,7 +2322,8 @@ export async function dismantleTarget(userId, payload = {}) {
         const quote = getDismantleQuote('pet', matchedPet, petMeta, now);
         const baseValue = quote.baseValue;
         const refundLinhThach = quote.refund * copiesToDismantle;
-        const newBalance = Number(user.linh_thach || 0) + refundLinhThach;
+        const petWalletRefund = !isBaseProtected ? Math.max(0, Math.floor(Number(matchedPet.wallet_lt || 0))) : 0;
+        const newBalance = Number(user.linh_thach || 0) + refundLinhThach + petWalletRefund;
 
         const dbOps = [
           supabase.from('users').update({ linh_thach: newBalance, updated_at: now.toISOString() }).eq('user_id', cleanId),
@@ -2395,6 +2408,7 @@ export async function setActivePet(userId, petIdentifier) {
     await supabase.from('user_pets').update({ is_active: false }).eq('user_id', cleanId);
     await supabase.from('user_pets').update({ is_active: true }).eq('pet_id', target.pet_id);
 
+    await onActivePetOrPowerChanged(cleanId, { newActivePetId: target.pet_id });
     await syncActiveLoadoutFromCurrentGear(cleanId).catch(() => {});
     invalidateInventoryCache(cleanId);
 
@@ -2632,6 +2646,7 @@ export async function upgradePet(userId, petIdentifier, mode = 'level', targetGo
       supabase.from('users').update({ linh_thach: currentBal - ltCost }).eq('user_id', cleanId),
       supabase.from('user_pets').update({ star: nextStar, atk: newAtk, def: newDef, spd: newSpd, power_score: newPower }).eq('pet_id', target.pet_id),
     ]);
+    if (target.is_active) await onActivePetOrPowerChanged(cleanId);
 
     return {
       success: true,
@@ -2691,6 +2706,7 @@ export async function upgradePet(userId, petIdentifier, mode = 'level', targetGo
     supabase.from('users').update({ linh_thach: currentBal - ltCost }).eq('user_id', cleanId),
     supabase.from('user_pets').update({ level: nextLvl, exp: 0, atk: newAtk, def: newDef, spd: newSpd, power_score: newPower }).eq('pet_id', target.pet_id),
   ]);
+  if (target.is_active) await onActivePetOrPowerChanged(cleanId);
 
   return {
     success: true,
@@ -3036,6 +3052,7 @@ export async function executePetUpgrade(userId, opts = {}) {
       ]);
       invalidateInventoryCache(cleanId);
     }
+    if (target.is_active && !isMock) await onActivePetOrPowerChanged(cleanId);
 
     return {
       success: true,
@@ -3097,6 +3114,7 @@ export async function executePetUpgrade(userId, opts = {}) {
       ]);
       invalidateInventoryCache(cleanId);
     }
+    if (target.is_active && !isMock) await onActivePetOrPowerChanged(cleanId);
 
     return {
       success: true,
@@ -3180,6 +3198,7 @@ export async function executePetUpgrade(userId, opts = {}) {
     await Promise.all(tasks);
     invalidateInventoryCache(cleanId);
   }
+  if (target.is_active && !isMock) await onActivePetOrPowerChanged(cleanId);
 
   const bar = buildPetExpProgressBar(sim.newExp, sim.needNext, 10);
   const expText = sim.newLevel >= 100
@@ -3511,6 +3530,7 @@ function getCosmeticRarityScore(item) {
 function getCosmeticBuffTag(item) {
   if (!item) return '';
   if (item.is_bond_exclusive) return '+50% LT & EXP';
+  if (item.is_merchant_exclusive) return item.buff_desc || '+4%..+10% EXP & LT';
   const rk = String(item.rarity_key || '').toLowerCase();
   const map = { common: '+2% EXP & LT', rare: '+4% EXP & LT', epic: '+7% EXP & LT', mythic: '+10% EXP & LT' };
   return Number(item.price || 0) > 0 ? (map[rk] || '') : 'Mặc định';
