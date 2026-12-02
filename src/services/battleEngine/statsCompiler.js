@@ -244,7 +244,7 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
   if (permSpdBonus > 0) finalSpd = Math.round(finalSpd * (1 + permSpdBonus));
 
   const hnHpMult = Number(pet.hn_hp_mult ?? (isHonNguyen ? (hnEntry?.hp_mult ?? evoEntry?.hn_hp_mult ?? evoEntry?.hon_nguyen_stat_mult?.hp ?? 1) : 1)) || 1;
-  const rawMaxHp = Math.max(500, (level * 1000) + (finalDef * 5) + bonusHp);
+  const rawMaxHp = Math.max(500, (level * 1000) + (finalDef * 7) + bonusHp);
   const maxHp = Math.max(500, Math.round(rawMaxHp * hnHpMult));
   const normCritPct = (v) => {
     const n = Number(v) || 0;

@@ -16,6 +16,7 @@ import {
   applyHeal,
   triggerLethalInterception,
   addShield,
+  absorbDamageWithShield,
   applyBurnSource,
   applyPoisonSource,
   applyDebuffSource,
@@ -152,6 +153,8 @@ export function isUltimateReadyToFire(actor, target) {
       return u.dmgTaken >= maxHp * Number(tr.pctMaxHp || 1.2);
     case 'turnsOrDodges':
       return u.turnsLived >= Number(tr.turns || 3) || u.dodges >= Number(tr.dodges || 2);
+    case 'dodgesOrHitsTaken':
+      return u.dodges >= Number(tr.dodges || 3) || (u.hitsTaken || 0) >= Number(tr.hitsTaken || 3);
     case 'healsOrCleanses':
       return (u.healEvents + u.cleanses) >= Number(tr.count || tr.cleanses || 3)
         || u.healsPctAccum >= Number(tr.pctMaxHp || 0.5);
@@ -390,8 +393,17 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
     if (!fastMode) pushLog('Kim Thân Miễn Nhiễm ST');
   } else {
     if (ef.destroyEnemyShield && target.currentHp > 0 && !isLaw2Superior(target, actor, lawOpts)) {
-      target.shield = 0;
-      if (!fastMode) pushLog('Phá Sạch Khiên Địch');
+      const shBefore = Number(target.shield || 0);
+      if (shBefore > 0) {
+        if (shBefore < (Number(target.maxHp || 1000) * 0.40)) {
+          target.shield = 0;
+          if (!fastMode) pushLog('Phá Sạch Khiên Địch');
+        } else {
+          const cut = Math.floor(shBefore * 0.60);
+          target.shield = Math.max(0, shBefore - cut);
+          if (!fastMode) pushLog('Phá 60% Khiên Địch');
+        }
+      }
     }
 
     // 1. Sát thương chuẩn theo % MaxHP địch (bỏ qua DEF/Khiên)
@@ -417,41 +429,31 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
         if (!fastMode) pushLog('Địch Né Tránh Đòn ATK');
       } else {
         const atkWithDef = Number(actor.atk || 500) + (ef.defScalePct ? Math.floor(Number(actor.def || 0) * Number(ef.defScalePct)) : 0);
-        let baseDmg = Math.floor(atkWithDef * Number(ef.atkDmgPct));
         const defPierce = Math.min(1, Math.max(0, Number(ef.defPierce || 0), lawSup.lawPen));
         const totalDefRed = Math.min(0.75, (target.state?.defDebuffPct || 0) + Number(target.domainRuntime?.incomingDebuffs?.defReductionPct || 0));
         const baseTargetDef = Math.max(0, Math.round(Number(target.def || 0) * (1 - totalDefRed)));
         const effTargetDef = Math.floor(baseTargetDef * (1 - defPierce));
-        baseDmg = Math.max(120, baseDmg - Math.floor(effTargetDef * 0.4));
+        const defMit = effTargetDef / (effTargetDef + 10000);
+        let baseDmg = Math.max(120, Math.floor(atkWithDef * 2.00 * Number(ef.atkDmgPct) * (1 - defMit)));
         if (ef.guaranteeCrit) {
-          baseDmg = Math.floor(baseDmg * 1.5);
+          baseDmg = Math.floor(baseDmg * 1.75);
         }
         const rawDmgRed = (ef.ignoreDmgRed || lawSup.ignoreDmgRed) ? 0 : Math.min(0.65, Number(target.state?.damageReductionPct || 0));
-        const dmgRed = rawDmgRed * (1 - lawSup.lawPen);
+        const effectiveIgnoreRed = ef.guaranteeCrit ? Math.max(0.25, ef.ignoreDmgRed ? 1 : 0) : (ef.ignoreDmgRed ? 1 : 0);
+        const dmgRed = rawDmgRed * (1 - Math.max(effectiveIgnoreRed, lawSup.lawPen));
         const finalRaw = Math.max(120, Math.floor(baseDmg * (1 - dmgRed)));
         const pierce = Math.min(1, Math.max(0, Number(ef.shieldPierce || 0), lawSup.shieldPiercePct));
-        const bypass = Math.floor(finalRaw * pierce);
-        const shieldPart = Math.max(0, finalRaw - bypass);
-        let absorbed = 0;
-        let intoHp = bypass;
-        if (shieldPart > 0) {
-          if (Number(target.shield || 0) >= shieldPart) {
-            target.shield -= shieldPart;
-            absorbed = shieldPart;
-          } else {
-            absorbed = Math.max(0, Number(target.shield || 0));
-            intoHp += shieldPart - absorbed;
-            target.shield = 0;
-          }
-        }
-        const gRes = guardGenesisIncomingHpChange(target, intoHp, turnNumber, {
-          attacker: actor,
+        const ultAbs = absorbDamageWithShield(target, finalRaw, {
+          damageType: 'skill',
+          pierceRatio: pierce,
           minHp: 0,
-          channel: 'ultimate_atk',
+          turnNumber,
+          attacker: actor,
           mode,
           dungeonRules,
         });
-        intoHp = gRes.appliedLoss;
+        const absorbed = ultAbs.absorbed;
+        const intoHp = ultAbs.hpLoss;
         totalDamage += intoHp;
         totalShieldAbsorbed += absorbed;
         if (!fastMode) pushLog(`-${intoHp.toLocaleString('vi-VN')} HP${absorbed > 0 ? ` *(khiên chặn ${absorbed.toLocaleString('vi-VN')})*` : ''}`);

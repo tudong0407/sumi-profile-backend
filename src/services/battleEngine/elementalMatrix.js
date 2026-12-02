@@ -72,36 +72,38 @@ export function getElementalAdvantage(attackerElem, defenderElem) {
   let elementAdvantage = null;
   let isTrueDamage = false;
   let defenderDamageReduction = 0;
+  let defPiercePct = 0;
 
   // 1. Bên thủ là Hỗn Độn: Giảm 15% sát thương nhận vào từ mọi hệ
   if (normDef === 'HonDon') {
     defenderDamageReduction = 0.15;
   }
 
-  // 2. Bên công là Hỗn Độn: Sát thương chuẩn xuyên giáp x1.20
+  // 2. Bên công là Hỗn Độn: x1.20 + Xuyên 60% DEF (Ver 2.0 Meta: không bỏ qua 100% DEF)
   if (normAtk === 'HonDon') {
     multiplier = 1.20;
-    isTrueDamage = true;
+    isTrueDamage = false;
+    defPiercePct = 0.60;
     elementAdvantage = 'HonDon_XuyenGiap';
-    return { multiplier, elementAdvantage, isTrueDamage, defenderDamageReduction };
+    return { multiplier, elementAdvantage, isTrueDamage, defenderDamageReduction, defPiercePct };
   }
 
   // 3. Hệ Lôi (Thunder)
   if (normAtk === 'Loi' && (normDef === 'Thuy' || normDef === 'Kim')) {
     multiplier = 1.30;
     elementAdvantage = `Loi_KHAC_${normDef}`;
-    return { multiplier, elementAdvantage, isTrueDamage, defenderDamageReduction };
+    return { multiplier, elementAdvantage, isTrueDamage, defenderDamageReduction, defPiercePct };
   }
   if ((normAtk === 'Thuy' || normAtk === 'Kim') && normDef === 'Loi') {
     multiplier = 0.80;
-    return { multiplier, elementAdvantage: null, isTrueDamage, defenderDamageReduction };
+    return { multiplier, elementAdvantage: null, isTrueDamage, defenderDamageReduction, defPiercePct };
   }
 
   // 4. Ám & Quang đối lập tương khắc
   if ((normAtk === 'Am' && normDef === 'Quang') || (normAtk === 'Quang' && normDef === 'Am')) {
     multiplier = 1.25;
     elementAdvantage = `${normAtk}_KHAC_${normDef}`;
-    return { multiplier, elementAdvantage, isTrueDamage, defenderDamageReduction };
+    return { multiplier, elementAdvantage, isTrueDamage, defenderDamageReduction, defPiercePct };
   }
 
   // 5. Chu kỳ Ngũ Hành (Kim > Mộc > Thổ > Thủy > Hỏa > Kim)
@@ -111,13 +113,13 @@ export function getElementalAdvantage(attackerElem, defenderElem) {
     const dispAtk = attackerElem || normAtk;
     const dispDef = defenderElem || normDef;
     elementAdvantage = `${dispAtk}_KHAC_${dispDef}`;
-    return { multiplier, elementAdvantage, isTrueDamage, defenderDamageReduction };
+    return { multiplier, elementAdvantage, isTrueDamage, defenderDamageReduction, defPiercePct };
   }
 
   if (NGU_HANH_CYCLE[normDef] === normAtk) {
     multiplier = 0.80;
-    return { multiplier, elementAdvantage: null, isTrueDamage, defenderDamageReduction };
+    return { multiplier, elementAdvantage: null, isTrueDamage, defenderDamageReduction, defPiercePct };
   }
 
-  return { multiplier: 1.0, elementAdvantage: null, isTrueDamage: false, defenderDamageReduction };
+  return { multiplier: 1.0, elementAdvantage: null, isTrueDamage: false, defenderDamageReduction, defPiercePct };
 }

@@ -49,6 +49,7 @@ import {
   triggerAttackPhase,
   evaluateTargetDodgePhase,
   triggerDamageReceived,
+  applyPostShieldReflect,
   triggerPostDamage,
   triggerLethalInterception,
   hasHax,
@@ -1291,60 +1292,50 @@ function executeHit({
       || (target.state?.ultShieldReflectTurns || 0) > 0
       || Boolean(target.domainRuntime?.own?.active);
 
-    if (hadShield > 0) {
-      const piercePct = Math.min(1, Math.max(0, Number(attackPhase.shieldPiercePct) || 0));
-      const shieldMult = Math.max(1.0, Number(attackPhase.shieldDamageMult) || 1.0);
-      const bypassDmg = Math.floor(dmgToApply * piercePct);
-      let shieldableDmg = dmgToApply - bypassDmg;
+    const hitDmgType = attackPhase.isTrueDamage ? 'true' : (attackPhase.isCrit ? 'crit' : 'phys');
+    const hitAbs = absorbDamageWithShield(target, dmgToApply, {
+      damageType: hitDmgType,
+      pierceRatio: Number(attackPhase.shieldPiercePct) || 0,
+      shieldDamageMult: Number(attackPhase.shieldDamageMult) || 1.0,
+      minHp: 0,
+      turnNumber,
+      attacker: actor,
+      ...gCtxOpts,
+    });
+    absorbedByShield = hitAbs.absorbed;
+    actualDamageDealt = hitAbs.hpLoss;
 
-      const shieldCost = Math.ceil(shieldableDmg * shieldMult);
-      if (target.shield >= shieldCost) {
-        target.shield -= shieldCost;
-        absorbedByShield = shieldableDmg;
-        shieldableDmg = 0;
-      } else {
-        absorbedByShield = Math.floor(target.shield / shieldMult);
-        shieldableDmg = Math.max(0, shieldableDmg - absorbedByShield);
-        target.shield = 0;
+    if (hadShield > 0 && target.shield === 0) {
+      if (attackPhase.bonusTrueOnShieldBreakPct > 0) {
+        const breakBonus = Math.floor(target.maxHp * attackPhase.bonusTrueOnShieldBreakPct * (1 - getTrueDamageResistPct(target, actor, turnNumber, gCtxOpts)));
+        const brRes = guardGenesisIncomingHpChange(target, breakBonus, turnNumber, { attacker: actor, minHp: 0, channel: 'true_damage', ...gCtxOpts });
+        actualDamageDealt += brRes.appliedLoss;
+        if (notes) notes.push(`Vỡ Khiên +${brRes.appliedLoss.toLocaleString('vi-VN')} ST Chuẩn`);
       }
-      dmgToApply = bypassDmg + shieldableDmg;
-
-      if (target.shield === 0) {
-        if (attackPhase.bonusTrueOnShieldBreakPct > 0) {
-          const breakBonus = Math.floor(target.maxHp * attackPhase.bonusTrueOnShieldBreakPct * (1 - getTrueDamageResistPct(target, actor, turnNumber, gCtxOpts)));
-          dmgToApply += breakBonus;
-          if (notes) notes.push(`Vỡ Khiên +${breakBonus.toLocaleString('vi-VN')} ST Chuẩn`);
-        }
-        if (target.state.shieldExplodePct > 0) {
-          const pct = target.state.shieldExplodePct;
-          target.state.shieldExplodePct = 0;
-          if (!isCombatantImmortal(actor)) {
-            const explodeDmg = Math.floor(target.maxHp * pct * (1 - getTrueDamageResistPct(actor, target, turnNumber, gCtxOpts)));
-            const exRes = guardGenesisIncomingHpChange(actor, explodeDmg, turnNumber, {
-              attacker: target,
-              minHp: 0,
-              channel: 'shield_explode',
-              ...gCtxOpts,
-            });
-            if (notes && exRes.appliedLoss > 0) notes.push(`Nổ Hộ Thuẫn (-${exRes.appliedLoss.toLocaleString('vi-VN')} ST chuẩn, bỏ qua khiên)`);
-            if (actor.currentHp <= 0) {
-              const li = triggerLethalInterception(actor, target, rng, turnNumber, gCtxOpts);
-              if (li.survived && li.skill) pushNote(li.skill);
-            }
-          } else {
-            pushNote('Kim Thân Miễn Nhiễm Nổ Hộ Thuẫn');
+      if (target.state.shieldExplodePct > 0) {
+        const pct = target.state.shieldExplodePct;
+        target.state.shieldExplodePct = 0;
+        if (!isCombatantImmortal(actor)) {
+          const explodeDmg = Math.floor(target.maxHp * pct * (1 - getTrueDamageResistPct(actor, target, turnNumber, gCtxOpts)));
+          const exRes = guardGenesisIncomingHpChange(actor, explodeDmg, turnNumber, {
+            attacker: target,
+            minHp: 0,
+            channel: 'shield_explode',
+            ...gCtxOpts,
+          });
+          if (notes && exRes.appliedLoss > 0) notes.push(`Nổ Hộ Thuẫn (-${exRes.appliedLoss.toLocaleString('vi-VN')} ST chuẩn, bỏ qua khiên)`);
+          if (actor.currentHp <= 0) {
+            const li = triggerLethalInterception(actor, target, rng, turnNumber, gCtxOpts);
+            if (li.survived && li.skill) pushNote(li.skill);
           }
+        } else {
+          pushNote('Kim Thân Miễn Nhiễm Nổ Hộ Thuẫn');
         }
       }
     }
-
-    const gHitRes = guardGenesisIncomingHpChange(target, dmgToApply, turnNumber, {
-      attacker: actor,
-      minHp: 0,
-      channel: attackPhase.isTrueDamage ? 'true_damage' : 'direct_hit',
-      ...gCtxOpts,
-    });
-    actualDamageDealt = gHitRes.appliedLoss;
+    if (notes && absorbedByShield > 0) {
+      notes.push(`*(khiên chặn ${absorbedByShield.toLocaleString('vi-VN')})*`);
+    }
     recordUltimateCombatMetrics(actor, target, {
       damageDealt: actualDamageDealt + absorbedByShield,
       isCrit: attackPhase.isCrit,
@@ -1364,21 +1355,20 @@ function executeHit({
       if (healed > 0 && notes) notes.push(`Hồi Đòn Đánh +${healed.toLocaleString('vi-VN')} HP`);
     }
 
-    if (damageRecv.reflectedDamage > 0 && actor.currentHp > 0 && !selfHit) {
+    if ((damageRecv.reflectedDamage > 0 || target._lastReflectMeta?.cappedReflectPct > 0) && actor.currentHp > 0 && !selfHit) {
       if (isCombatantImmortal(actor)) {
+        target._lastReflectMeta = null;
         pushNote('Kim Thân Miễn Nhiễm Phản Đòn');
       } else {
-        const refRes = guardGenesisIncomingHpChange(actor, damageRecv.reflectedDamage, turnNumber, {
-          attacker: target,
-          minHp: 0,
-          isReflect: true,
-          channel: 'reflect',
-          ...gCtxOpts,
-        });
-        if (refRes.appliedLoss > 0) {
-          if (actor.state?.ultimate?.active) actor.state.ultimate.dmgTaken += refRes.appliedLoss;
-          if (target.state?.ultimate?.active) target.state.ultimate.dmgDealt += refRes.appliedLoss;
-          if (notes) notes.push(`Phản Đòn -${refRes.appliedLoss.toLocaleString('vi-VN')} ST (thẳng máu, bỏ qua khiên)`);
+        const refRes = applyPostShieldReflect(target, actor, damageRecv, actualDamageDealt, absorbedByShield, { turnNumber, ...gCtxOpts });
+        const totalRefOut = refRes.hpLoss + refRes.absorbed;
+        if (totalRefOut > 0) {
+          if (actor.state?.ultimate?.active) actor.state.ultimate.dmgTaken += totalRefOut;
+          if (target.state?.ultimate?.active) target.state.ultimate.dmgDealt += totalRefOut;
+          if (notes) {
+            const shTag = refRes.absorbed > 0 ? ` *(khiên chặn ${refRes.absorbed.toLocaleString('vi-VN')})*` : '';
+            notes.push(`Phản Đòn -${refRes.hpLoss.toLocaleString('vi-VN')} ST${shTag}`);
+          }
         }
         if (actor.currentHp <= 0) {
           const li = triggerLethalInterception(actor, target, rng, turnNumber, gCtxOpts);

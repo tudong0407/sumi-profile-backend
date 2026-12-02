@@ -78,43 +78,43 @@ test('Fix #1: absorbDamageWithShield & burnIgnoresShield / 4 DoT paths', () => {
   const r0 = absorbDamageWithShield(u1, 1000, { damageType: 'dot', pierceRatio: 0, minHp: 1 });
   assert.equal(r0.absorbed, 1000);
   assert.equal(r0.hpLoss, 0);
-  assert.equal(u1.shield, 500);
+  assert.equal(u1.shield, 513);
   assert.equal(u1.currentHp, 10000);
 
   const r1 = absorbDamageWithShield(u1, 1000, { damageType: 'dot', pierceRatio: 1, isEliteDot: true, minHp: 1 });
-  assert.equal(r1.absorbed, 0);
-  assert.equal(r1.hpLoss, 1000);
-  assert.equal(u1.shield, 500);
-  assert.equal(u1.currentHp, 9000);
+  assert.equal(r1.absorbed, 300);
+  assert.equal(r1.hpLoss, 700);
+  assert.equal(u1.shield, 217);
+  assert.equal(u1.currentHp, 9300);
 
-  // 1b. Burn respects burnIgnoresShield: false (shield absorbs) vs true (bypasses shield)
+  // 1b. Burn respects burnIgnoresShield: false (100% shield) vs true (Phase 3 Elite 70% HP / 30% Shield)
   const victimNormalBurn = makeUnit({ id: 'vb1', maxHp: 20000, currentHp: 20000, shield: 5000 });
   applyBurnSource(victimNormalBurn, 'normal_burn', { pct: 0.08, turns: 2, ignoresShield: false });
   const tsNormal = triggerTurnStart(victimNormalBurn, makeUnit({ id: 'att' }), () => 0.99, 1);
-  assert.equal(victimNormalBurn.shield, 5000 - 1600, 'Non-piercing burn must be absorbed by shield');
+  assert.equal(victimNormalBurn.shield, 3420, 'Non-piercing burn must be absorbed by shield (with DEF-to-Shield-DR)');
   assert.equal(victimNormalBurn.currentHp, 20000, 'Non-piercing burn must not hit HP when shield covers it');
   assert.ok(tsNormal.events.some((e) => e.action === 'dot' && e.skill.includes('khiên chặn 1.600')));
 
   const victimPierceBurn = makeUnit({ id: 'vb2', maxHp: 20000, currentHp: 20000, shield: 5000 });
   applyBurnSource(victimPierceBurn, 'elite_burn', { pct: 0.09, turns: 2, ignoresShield: true });
   const tsPierce = triggerTurnStart(victimPierceBurn, makeUnit({ id: 'att' }), () => 0.99, 1);
-  assert.equal(victimPierceBurn.shield, 5000, 'burnIgnoresShield: true must preserve shield');
-  assert.equal(victimPierceBurn.currentHp, 20000 - 1800, 'burnIgnoresShield: true must deal damage straight to HP');
-  assert.ok(tsPierce.events.some((e) => e.action === 'dot' && e.skill.includes('bỏ qua khiên')));
+  assert.equal(victimPierceBurn.shield, 4467, 'Phase 3 Elite burn deals 70% HP / 30% Shield');
+  assert.equal(victimPierceBurn.currentHp, 20000 - 1260, 'Phase 3 Elite burn deals 70% damage to HP');
+  assert.ok(tsPierce.events.some((e) => e.action === 'dot' && e.skill.includes('khiên chặn 540')));
 
-  // 1c. Poison respects explicit ignoresShield: false vs default true
+  // 1c. Poison respects explicit ignoresShield: false
   const poisonShielded = makeUnit({ id: 'vp1', maxHp: 20000, currentHp: 20000, shield: 3000 });
   applyPoisonSource(poisonShielded, 'p_shield', { pct: 0.05, turns: 2, ignoresShield: false });
   triggerTurnStart(poisonShielded, makeUnit({ id: 'att' }), () => 0.99, 1);
-  assert.equal(poisonShielded.shield, 2000);
+  assert.equal(poisonShielded.shield, 2013);
   assert.equal(poisonShielded.currentHp, 20000);
 
-  // 1d. Legacy Pet DoT (thai_duong_kim_o / xich_xa_hoa_long) routes via absorbDamageWithShield
+  // 1d. Legacy Pet DoT (thai_duong_kim_o / xich_xa_hoa_long) routes via absorbDamageWithShield (pierceRatio: 0 in Phase 3)
   const sunCrow = makeUnit({ id: 'sun', petType: 'thai_duong_kim_o' });
   const legacyVictim = makeUnit({ id: 'lv', maxHp: 10000, currentHp: 10000, shield: 2000 });
   triggerTurnStart(sunCrow, legacyVictim, () => 0.99, 1);
-  assert.equal(legacyVictim.currentHp, 9000);
-  assert.equal(legacyVictim.shield, 2000);
+  assert.equal(legacyVictim.currentHp, 10000);
+  assert.equal(legacyVictim.shield, 1013);
 
   // 1e. Domain DoT routes via absorbDamageWithShield (domainEngine)
   const domCaster = makeUnit({
@@ -398,7 +398,7 @@ test('Fix #8: hn_hp_mult applied outside hon_nguyen_at guard without double-scal
   assert.equal(hnUnit.pet.is_hon_nguyen, true);
   assert.equal(hnUnit.pet.hon_nguyen_at, '2026-12-01T00:00:00Z');
   assert.equal(hnUnit.atk, 1450, 'hon_nguyen_at guard must prevent double-scaling ATK by 1.45^2');
-  const expectedBaseHp = 100 * 1000 + 1450 * 5;
+  const expectedBaseHp = 100 * 1000 + 1450 * 7;
   assert.equal(hnUnit.maxHp, Math.round(expectedBaseHp * 1.28), 'hn_hp_mult must still scale MaxHP outside hon_nguyen_at guard');
   assert.ok(baseUnit.maxHp < hnUnit.maxHp);
 });

@@ -239,15 +239,15 @@ test('5. Behavioral & Log Regressions: u_linh_tieu_mieu, weapon_rare_5, gem_uniq
   // 5e. thien_co_ngoc_ho dodge counter ignores 100% DEF
   assert.equal(V13_PET_HAX.thien_co_ngoc_ho.dodgeCounterDefPierce, 1.0);
 
-  // 5f. gem_mythic_2 (75%) + huyen_vu_linh_quy (35%) additive reflect capped at 85%
+  // 5f. gem_mythic_2 (75%) + huyen_vu_linh_quy (35%) additive reflect capped at 65% (Phase 3 R1)
   const reflectUnit = makeUnit({
     petType: 'huyen_vu_linh_quy',
     equipment: { weapon: null, gem: cat.EQUIPMENT_BY_ID.gem_mythic_2, soul: null },
   });
   const reflectRes = triggerDamageReceived(reflectUnit, 1000, makeUnit({ id: 'unit_b' }), () => 0.99);
-  // 25% dmgRed -> 750 finalDamage; 85% reflect cap -> 637
+  // 25% dmgRed -> 750 finalDamage; 65% reflect cap -> 487
   assert.equal(reflectRes.finalDamage, 750);
-  assert.equal(reflectRes.reflectedDamage, 637);
+  assert.equal(reflectRes.reflectedDamage, 487);
 
   // 5g. Immortal blocks deferred on-hit debuffs & multi-source turnHealPct logs all sources
   const healUnit = makeUnit({
@@ -356,13 +356,13 @@ test('6. Ver 1.7 Deep Logic, Stacking, Immortality, Ultimate & Battle Log Clarit
     currentHp: 20000,
     equipment: { weapon: null, gem: cat.EQUIPMENT_BY_ID.gem_epic_5, soul: null },
   });
-  assert.equal(getDotResistance(resistVictim), 0.35);
+  assert.equal(getDotResistance(resistVictim), 0.25);
   const dState = initDomainBattleState(fireDomUnit, resistVictim);
   processTurnDomainPhase(2, fireDomUnit, resistVictim, dState, () => 0.99);
   const dmgTakenWithResist = resistVictim.maxHp - resistVictim.currentHp;
   const dotPct = Number(fireDomUnit.domainRuntime.own.debuffsOnEnemy.dotMaxHpPct || 0);
   const rawExpected = Math.floor(resistVictim.maxHp * dotPct);
-  const expectedWithResist = Math.max(1, Math.floor(resistVictim.maxHp * dotPct * (1 - 0.35)));
+  const expectedWithResist = Math.max(1, Math.floor(resistVictim.maxHp * dotPct * (1 - 0.25)));
   assert.equal(dmgTakenWithResist, expectedWithResist, `domain_dot (${dmgTakenWithResist}) must equal 65% of raw ${rawExpected}`);
 
   // 6e. isImmortalTurns = 1 protects FULL round against attacks, DoT, domain_dot & reflect, then expires after that round
@@ -382,13 +382,13 @@ test('6. Ver 1.7 Deep Logic, Stacking, Immortality, Ultimate & Battle Log Clarit
   tickEndOfTurnImmortality(immTarget, 6);
   assert.equal(immTarget.state.isImmortalTurns, 0, 'Immortality expires cleanly at end of protected round 6');
 
-  // 6f. weapon_mythic_1 pierces 100% shield via target.state.antiShieldTurns (was checking actor!)
+  // 6f. weapon_mythic_1 pierces 75% shield (Phase 3 cap) via target.state.antiShieldTurns (was checking actor!)
   const ttActor = makeUnit({ id: 'tt_a', equipment: { weapon: cat.EQUIPMENT_BY_ID.weapon_mythic_1, gem: null, soul: null } });
   const ttTarget = makeUnit({ id: 'tt_b', shield: 5000 });
   triggerBattleStart(ttActor, ttTarget, () => 0.99);
   assert.equal(ttTarget.state.antiShieldTurns, 3);
   const ttAtk = triggerAttackPhase(ttActor, ttTarget, 1000, () => 0.99);
-  assert.equal(ttAtk.shieldPiercePct, 1.0);
+  assert.equal(ttAtk.shieldPiercePct, 0.75);
 
   // 6g. vo_cuc_nguyet_anh_diep passiveBlindChance & huyen_minh_co_long_vuong periodic Turn-2 shield
   const moth = makeUnit({ id: 'moth_a', petType: 'vo_cuc_nguyet_anh_diep' });
@@ -540,6 +540,7 @@ test('8. HAX Huong A: V17 parity schema & behavioral verification for pets, ulti
     'startShieldPct', 'healBonusPct', 'lowHpThreshold', 'lowHpBonusDmgPct',
     'startSpdDebuffPct', 'turnDefBuffInterval', 'turnDefBuffPct',
     'vsElements', 'vsElementBonusDmgPct', 'lowEnemyHpThreshold', 'lowEnemyHpBonusDmgPct',
+    'dodgeCapBonus', 'dotShieldResistPct', 'shieldMitigateType', 'shieldMitigatePct',
   ]);
   assert.equal(V17_NEW_PETS.length, 60);
   for (const pet of V17_NEW_PETS) {
@@ -687,7 +688,7 @@ test('8. HAX Huong A: V17 parity schema & behavioral verification for pets, ulti
     const enemy = makeUnit('u2', 'bach_ho', { shield: 4000 });
     actor.state.ultimate = mkUlt(V17_PET_EVOLUTIONS.hong_mong_nguyen_phuong.ultimate);
     tryTriggerUltimate(actor, enemy, () => 0.5, { fastMode: true });
-    assert.equal(enemy.shield, 0, 'destroyEnemyShield must wipe enemy shield before trueMaxHpDmgPct');
+    assert.equal(enemy.shield, 1600, 'destroyEnemyShield must wipe 60% of enemy shield when shield >= 40% MaxHP before trueMaxHpDmgPct');
     assert.ok(actor.currentHp > 5000, 'healMaxHpPct must heal actor');
 
     const a2 = makeUnit('a2', 'u_minh_man_chau_ho', { evoPetType: 'u_minh_man_chau_ho' });
@@ -717,7 +718,7 @@ test('8. HAX Huong A: V17 parity schema & behavioral verification for pets, ulti
     'burnStacksOrDmg', 'hitsOnBuffedOrShielded', 'critsOrDefShred', 'countersOrDmg',
     'debuffsOrDmgTaken', 'shieldsOrCleanses', 'healsOrShields', 'debuffsOrHealPct',
     'debuffsOrLowEnemyHp', 'shieldBreakOrDmg', 'shieldTurnsOrDmg', 'shieldsOrDmgTaken',
-    'healsOrDodges', 'dmgTakenOrOwnShieldBreak',
+    'healsOrDodges', 'dmgTakenOrOwnShieldBreak', 'dodgesOrHitsTaken',
   ]);
   for (const [id, evo] of evoEntries) {
     const ult = evo.ultimate;

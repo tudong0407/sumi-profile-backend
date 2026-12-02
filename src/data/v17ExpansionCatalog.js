@@ -241,6 +241,9 @@ export const V17_NEW_PETS = [
     "hax_config": {
       "label": "Tinh Dịch Xuyên Vực",
       "dodgePct": 0.25,
+      "dodgeCapBonus": 0.08,
+      "dotResistPct": 0.35,
+      "dmgRedPct": 0.12,
       "onDodgeStealAtkPct": 0.12,
       "onDodgeHealPct": 0.08
     }
@@ -1669,7 +1672,7 @@ export const V17_PET_EVOLUTIONS = {
       "cooldownTurns": 5,
       "trigger": {
         "kind": "critsOrDmgDealt",
-        "crits": 4,
+        "crits": 3,
         "pctMaxHp": 2.4
       },
       "effect": {
@@ -2000,7 +2003,7 @@ export const V17_PET_EVOLUTIONS = {
       "name": "Thiên Hình Vạn Nhận Trảm",
       "difficulty": "extreme",
       "cooldownTurns": 5,
-      "trigger": {"kind":"critsOrDefShred","crits":4,"defShredPct":0.24},
+      "trigger": {"kind":"critsOrDefShred","crits":3,"defShredPct":0.24},
       "effect": {"atkDmgPct":2.4,"defPierce":1,"shieldPierce":1,"bleedPct":0.07,"bleedTurns":2},
       "desc": "Thiên Hình Vạn Nhận Trảm (Cực Khó): Tích 4 Bạo Kích hoặc cắt đủ 24% DEF địch → Chém liên kích 240% ATK xuyên 100% DEF & Khiên + gây Chảy Máu 7% MaxHP (CD 5)."
     }
@@ -2082,10 +2085,10 @@ export const V17_PET_EVOLUTIONS = {
     "evo_emoji_key": "tinh_ha_hu_khong_long_evo",
     "is_kemonomimi": false,
     "stat_mult": {
-      "atk": 1.36,
-      "def": 1.34,
-      "spd": 1.4,
-      "hp": 1.34
+      "atk": 1.50,
+      "def": 1.48,
+      "spd": 1.52,
+      "hp": 1.48
     },
     "ultimate": {
       "id": "ult_tinh_ha_hu_khong_long",
@@ -2093,12 +2096,12 @@ export const V17_PET_EVOLUTIONS = {
       "difficulty": "extreme",
       "cooldownTurns": 6,
       "trigger": {
-        "kind": "turnsOrDodges",
-        "turns": 5,
-        "dodges": 3
+        "kind": "dodgesOrHitsTaken",
+        "dodges": 3,
+        "hitsTaken": 3
       },
-      "effect": {"trueMaxHpDmgPct":0.35,"shieldPierce":1,"guaranteeDodgeNextHit":true},
-      "desc": "Tinh Hà Vẫn Lạc Vực (Cực Khó): Né 3 lần hoặc tích 5 hiệp sinh tồn → Xé không gian giáng 35% MaxHP ST chuẩn bỏ qua Khiên + Né 100% đòn kế tiếp (CD 6)."
+      "effect": {"trueMaxHpDmgPct":0.38,"shieldPierce":1,"guaranteeDodgeNextHit":true,"ignoreDodge":true},
+      "desc": "Tinh Hà Vẫn Lạc Vực (Cực Khó): Né 3 lần hoặc chịu 3 đòn đánh → Xé không gian giáng 38% MaxHP ST chuẩn bỏ qua Khiên + Né 100% đòn kế tiếp (CD 6)."
     }
   },
   "vo_cuc_nguyet_anh_diep": {
@@ -2458,7 +2461,7 @@ export const V17_PET_EVOLUTIONS = {
       "cooldownTurns": 5,
       "trigger": {
         "kind": "critsOrDmgDealt",
-        "crits": 4,
+        "crits": 3,
         "pctMaxHp": 2.3
       },
       "effect": {"atkDmgPct":2.35,"defPierce":1,"shieldPierce":1,"defDebuffPct":0.3,"defDebuffTurns":2},
@@ -4410,7 +4413,7 @@ export const V17_EQUIP_HAX = {
   "weapon_unique_12": {
     "defPiercePct": 0.58,
     "burnOnHitPct": 0.105,
-    "burnIgnoresShield": true
+    "antiShieldDmgBonusPct": 0.25
   },
   "weapon_unique_13": {
     "extraStrike": {
@@ -4435,7 +4438,7 @@ export const V17_EQUIP_HAX = {
   "weapon_unique_16": {
     "defPiercePct": 0.58,
     "burnOnHitPct": 0.105,
-    "burnIgnoresShield": true
+    "antiShieldDmgBonusPct": 0.25
   },
   "weapon_unique_17": {
     "extraStrike": {
@@ -4590,7 +4593,8 @@ export const V17_EQUIP_HAX = {
   "gem_unique_12": {
     "ccResistPct": 0.85,
     "turnCleanse": 1,
-    "dotImmune": true // [Phase3-DoT-Convert] gem_unique_12 -> dotResistPct + Anti-DoT shield in Phase 3
+    "dotResistPct": 0.45,
+    "dotShieldResistPct": 0.50
   },
   "gem_unique_13": {
     "reflectPct": 0.72,
@@ -4609,7 +4613,8 @@ export const V17_EQUIP_HAX = {
   "gem_unique_16": {
     "ccResistPct": 0.85,
     "turnCleanse": 1,
-    "dotImmune": true // [Phase3-DoT-Convert] gem_unique_16 -> dotResistPct + Anti-DoT shield in Phase 3
+    "dotResistPct": 0.45,
+    "dotShieldResistPct": 0.50
   },
   "gem_unique_17": {
     "reflectPct": 0.72,
@@ -4732,7 +4737,7 @@ export const V17_EQUIP_HAX = {
   "soul_unique_12": {
     "reviveHpPct": 0.58,
     "burnOnHitPct": 0.1,
-    "burnIgnoresShield": true
+    "antiShieldDmgBonusPct": 0.25
   },
   "soul_unique_13": {
     "every2TurnStrike": {
@@ -4757,7 +4762,7 @@ export const V17_EQUIP_HAX = {
   "soul_unique_16": {
     "reviveHpPct": 0.58,
     "burnOnHitPct": 0.1,
-    "burnIgnoresShield": true
+    "antiShieldDmgBonusPct": 0.25
   },
   "soul_mythic_22": {
     "atkStackPct": 0.06,

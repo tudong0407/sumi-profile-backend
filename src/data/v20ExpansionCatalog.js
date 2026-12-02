@@ -2007,7 +2007,7 @@ const OLD_WEAPON_EVOS = {
     stat_mult: { atk: 1.29, def: 1.26, spd: 1.23 },
     hax_skill: 'Cửu Nhật Phần Thế Thần Diệm',
     hax_description: 'Xuyên 66% DEF & thiêu đốt 12.5% MaxHP/hiệp xuyên Khiên.',
-    evoHax: { defPiercePct: 0.66, burnOnHitPct: 0.125, burnIgnoresShield: true },
+    evoHax: { defPiercePct: 0.66, burnOnHitPct: 0.125, antiShieldDmgBonusPct: 0.30 },
   },
   weapon_unique_3: {
     evolved_name: '« Chân Thần • Thái Thủy Tuyệt Đống Thần Kích »',
@@ -2077,7 +2077,7 @@ const OLD_WEAPON_EVOS = {
     stat_mult: { atk: 1.29, def: 1.27, spd: 1.22 },
     hax_skill: 'Chu Tước Phần Thần Đế Diệm',
     hax_description: 'Xuyên 66% DEF & thiêu đốt 12% MaxHP/hiệp xuyên Khiên.',
-    evoHax: { defPiercePct: 0.66, burnOnHitPct: 0.12, burnIgnoresShield: true },
+    evoHax: { defPiercePct: 0.66, burnOnHitPct: 0.12, antiShieldDmgBonusPct: 0.30 },
   },
   weapon_unique_13: {
     evolved_name: '« Chân Thần • Vạn Kiếp Bạch Đế Long Thương »',
@@ -2107,7 +2107,7 @@ const OLD_WEAPON_EVOS = {
     stat_mult: { atk: 1.29, def: 1.27, spd: 1.22 },
     hax_skill: 'Cửu Tiêu Lôi Đình Trảm',
     hax_description: 'Xuyên 66% DEF & thiêu đốt 12% MaxHP/hiệp xuyên Khiên.',
-    evoHax: { defPiercePct: 0.66, burnOnHitPct: 0.12, burnIgnoresShield: true },
+    evoHax: { defPiercePct: 0.66, burnOnHitPct: 0.12, antiShieldDmgBonusPct: 0.30 },
   },
   weapon_unique_17: {
     evolved_name: '« Chân Thần • Vĩnh Dạ Huyết Nguyệt Ma Liêm »',

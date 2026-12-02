@@ -272,7 +272,7 @@ function combineModifierMaps(baseMap = {}, extraMap = {}, scale = 1.0, daoApBase
     const n = Number(val) || 0;
     if (n <= 0) return;
     if (k === 'cleansePerTurn') {
-      out[k] = (out[k] || 0) + Math.max(1, Math.round(n));
+      out[k] = Math.min(1, (out[k] || 0) + Math.max(1, Math.round(n)));
     } else {
       out[k] = (out[k] || 0) + n * mult;
     }
@@ -280,9 +280,9 @@ function combineModifierMaps(baseMap = {}, extraMap = {}, scale = 1.0, daoApBase
   for (const [k, v] of Object.entries(baseMap || {})) addEntry(k, v, scale * daoApBaseScale);
   for (const [k, v] of Object.entries(extraMap || {})) addEntry(k, v, scale);
 
-  // An toàn biên độ thực chiến (nới trần nhẹ để Đạo Áp +20..30% thể hiện rõ nhưng không vỡ game)
+  // An toàn biên độ thực chiến (Ver 2.0 Meta Rebalance)
   if (out.defPiercePct) out.defPiercePct = Math.min(0.75, out.defPiercePct);
-  if (out.shieldPiercePct) out.shieldPiercePct = Math.min(0.80, out.shieldPiercePct);
+  if (out.shieldPiercePct) out.shieldPiercePct = Math.min(0.42, out.shieldPiercePct);
   if (out.haxProcBonusPct) out.haxProcBonusPct = Math.min(0.55, out.haxProcBonusPct);
   if (out.haxDamageBonusPct) out.haxDamageBonusPct = Math.min(0.50, out.haxDamageBonusPct);
   if (out.dodgeBonusPct) out.dodgeBonusPct = Math.min(0.28, out.dodgeBonusPct);
@@ -291,15 +291,15 @@ function combineModifierMaps(baseMap = {}, extraMap = {}, scale = 1.0, daoApBase
   if (out.controlResistPct) out.controlResistPct = Math.min(0.75, out.controlResistPct);
   if (out.trueDmgResistPct) out.trueDmgResistPct = Math.min(0.65, out.trueDmgResistPct);
   if (out.critResistPct) out.critResistPct = Math.min(0.65, out.critResistPct);
-  if (out.reflectResistPct) out.reflectResistPct = Math.min(0.80, out.reflectResistPct);
-  if (out.dotResistPct) out.dotResistPct = Math.min(0.85, out.dotResistPct);
+  if (out.reflectResistPct) out.reflectResistPct = Math.min(0.55, out.reflectResistPct);
+  if (out.dotResistPct) out.dotResistPct = Math.min(0.55, out.dotResistPct);
   if (out.dodgeIgnorePct) out.dodgeIgnorePct = Math.min(0.90, out.dodgeIgnorePct);
   if (out.defToAtkPct) out.defToAtkPct = Math.min(0.65, out.defToAtkPct);
 
   if (out.defReductionPct) out.defReductionPct = Math.min(0.75, out.defReductionPct);
   if (out.accuracyDownPct) out.accuracyDownPct = Math.min(0.48, out.accuracyDownPct);
   if (out.healReductionPct) out.healReductionPct = Math.min(0.90, out.healReductionPct);
-  if (out.dotMaxHpPct) out.dotMaxHpPct = Math.min(0.22, out.dotMaxHpPct);
+  if (out.dotMaxHpPct) out.dotMaxHpPct = Math.min(0.16, out.dotMaxHpPct);
   if (out.critTakenBonusPct) out.critTakenBonusPct = Math.min(0.58, out.critTakenBonusPct);
   if (out.shieldDecayPct) out.shieldDecayPct = Math.min(0.58, out.shieldDecayPct);
   if (out.haxFailPct) out.haxFailPct = Math.min(0.42, out.haxFailPct);
@@ -624,7 +624,7 @@ export function processTurnDomainPhase(turnNumber, attacker, defender, domainSta
         const dotRes = getDotResistance(enemyOwner);
         if (dotRes < 1) {
           const rawDotDmg = Math.max(1, Math.floor(enemyOwner.maxHp * dotPct * (1 - dotRes)));
-          const dotPierce = Number(mods.debuffsOnEnemy?.dotPierceRatio ?? 1);
+          const dotPierce = Number(mods.debuffsOnEnemy?.dotPierceRatio ?? 0);
           const dotResAbs = absorbDamageWithShield(enemyOwner, rawDotDmg, {
             damageType: 'domain_dot',
             pierceRatio: dotPierce,

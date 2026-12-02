@@ -16,6 +16,7 @@ import {
   triggerAttackPhase,
   evaluateTargetDodgePhase,
   triggerDamageReceived,
+  applyPostShieldReflect,
   triggerPostDamage,
   triggerLethalInterception,
   applyHeal,
@@ -695,60 +696,52 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
           || (defender.state?.ultShieldReflectTurns || 0) > 0
           || Boolean(defender.domainRuntime?.own?.active);
 
-        if ((defender.shield || 0) > 0) {
-          const piercePct = Math.min(1, Math.max(0, Number(attackPhase.shieldPiercePct || 0), Number(strikerOwnBuffs.shieldPiercePct || 0)));
-          const shieldMult = Math.max(1.0, Number(attackPhase.shieldDamageMult) || 1.0);
-          const bypassDmg = Math.floor(dmgToApply * piercePct);
-          let shieldableDmg = dmgToApply - bypassDmg;
+        const hadShield = (defender.shield || 0) > 0;
+        const hitDmgType = attackPhase.isTrueDamage ? 'true' : (attackPhase.isCrit ? 'crit' : 'phys');
+        const piercePct = Math.min(0.75, Math.max(0, Number(attackPhase.shieldPiercePct || 0), Number(strikerOwnBuffs.shieldPiercePct || 0)));
+        const hitAbs = absorbDamageWithShield(defender, dmgToApply, {
+          damageType: hitDmgType,
+          pierceRatio: piercePct,
+          shieldDamageMult: Number(attackPhase.shieldDamageMult) || 1.0,
+          minHp: 0,
+          turnNumber: turn,
+          attacker: striker,
+          ...gCtxOpts,
+        });
+        absorbedByShield = hitAbs.absorbed;
+        dmgToApply = hitAbs.hpLoss;
 
-          const shieldCost = Math.ceil(shieldableDmg * shieldMult);
-          if (defender.shield >= shieldCost) {
-            defender.shield -= shieldCost;
-            absorbedByShield = shieldableDmg;
-            shieldableDmg = 0;
-          } else {
-            absorbedByShield = Math.floor(defender.shield / shieldMult);
-            shieldableDmg = Math.max(0, shieldableDmg - absorbedByShield);
-            defender.shield = 0;
+        if (hadShield && defender.shield === 0) {
+          if (attackPhase.bonusTrueOnShieldBreakPct > 0) {
+            const breakBonus = Math.floor(defender.maxHp * attackPhase.bonusTrueOnShieldBreakPct * (1 - getTrueDamageResistPct(defender, striker, turn, gCtxOpts)));
+            const brRes = guardGenesisIncomingHpChange(defender, breakBonus, turn, { attacker: striker, minHp: 0, channel: 'true_damage', ...gCtxOpts });
+            dmgToApply += brRes.appliedLoss;
+            notes.push(`Vỡ Khiên +${brRes.appliedLoss.toLocaleString('vi-VN')} ST Chuẩn`);
           }
-          dmgToApply = bypassDmg + shieldableDmg;
-
-          if (defender.shield === 0) {
-            if (attackPhase.bonusTrueOnShieldBreakPct > 0) {
-              const breakBonus = Math.floor(defender.maxHp * attackPhase.bonusTrueOnShieldBreakPct * (1 - getTrueDamageResistPct(defender, striker, turn, gCtxOpts)));
-              dmgToApply += breakBonus;
-              notes.push(`Vỡ Khiên +${breakBonus.toLocaleString('vi-VN')} ST Chuẩn`);
-            }
-            if (defender.state?.shieldExplodePct > 0) {
-              const pct = defender.state.shieldExplodePct;
-              defender.state.shieldExplodePct = 0;
-              if (!isCombatantImmortal(striker)) {
-                const explodeDmg = Math.floor(defender.maxHp * pct * (1 - getTrueDamageResistPct(striker, defender, turn, gCtxOpts)));
-                const exRes = guardGenesisIncomingHpChange(striker, explodeDmg, turn, {
-                  attacker: defender,
-                  minHp: 0,
-                  channel: 'shield_explode',
-                  ...gCtxOpts,
-                });
-                if (exRes.appliedLoss > 0) notes.push(`Nổ Hộ Thuẫn (-${exRes.appliedLoss.toLocaleString('vi-VN')} ST chuẩn, bỏ qua khiên)`);
-                if (striker.currentHp <= 0) {
-                  const li = triggerLethalInterception(striker, defender, rng, turn, gCtxOpts);
-                  if (li.survived && li.skill) notes.push(li.skill);
-                }
-              } else {
-                notes.push('Kim Thân Miễn Nhiễm Nổ Hộ Thuẫn');
+          if (defender.state?.shieldExplodePct > 0) {
+            const pct = defender.state.shieldExplodePct;
+            defender.state.shieldExplodePct = 0;
+            if (!isCombatantImmortal(striker)) {
+              const explodeDmg = Math.floor(defender.maxHp * pct * (1 - getTrueDamageResistPct(striker, defender, turn, gCtxOpts)));
+              const exRes = guardGenesisIncomingHpChange(striker, explodeDmg, turn, {
+                attacker: defender,
+                minHp: 0,
+                channel: 'shield_explode',
+                ...gCtxOpts,
+              });
+              if (exRes.appliedLoss > 0) notes.push(`Nổ Hộ Thuẫn (-${exRes.appliedLoss.toLocaleString('vi-VN')} ST chuẩn, bỏ qua khiên)`);
+              if (striker.currentHp <= 0) {
+                const li = triggerLethalInterception(striker, defender, rng, turn, gCtxOpts);
+                if (li.survived && li.skill) notes.push(li.skill);
               }
+            } else {
+              notes.push('Kim Thân Miễn Nhiễm Nổ Hộ Thuẫn');
             }
           }
         }
-
-        const gHitRes = guardGenesisIncomingHpChange(defender, dmgToApply, turn, {
-          attacker: striker,
-          minHp: 0,
-          channel: attackPhase.isTrueDamage ? 'true_damage' : 'direct_hit',
-          ...gCtxOpts,
-        });
-        dmgToApply = gHitRes.appliedLoss;
+        if (absorbedByShield > 0) {
+          notes.push(`*(khiên chặn ${absorbedByShield.toLocaleString('vi-VN')})*`);
+        }
         recordUltimateCombatMetrics(striker, defender, {
           damageDealt: dmgToApply + absorbedByShield,
           isCrit: attackPhase.isCrit,
@@ -769,20 +762,17 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
           if (healAmt > 0) notes.push(`Hồi Đòn Đánh +${healAmt.toLocaleString('vi-VN')} HP`);
         }
 
-        // Phản sát thương (tôn trọng Bất Tử + Guard!)
-        if (damageRecv.reflectedDamage > 0 && striker.currentHp > 0 && striker.id !== defender.id) {
+        // Phản sát thương (R1 post-shield 70/30 + tôn trọng Bất Tử + Guard!)
+        if ((damageRecv.reflectedDamage > 0 || defender._lastReflectMeta?.cappedReflectPct > 0) && striker.currentHp > 0 && striker.id !== defender.id) {
           if (isCombatantImmortal(striker)) {
+            defender._lastReflectMeta = null;
             notes.push('Kim Thân Miễn Nhiễm Phản Đòn');
           } else {
-            const refRes = guardGenesisIncomingHpChange(striker, damageRecv.reflectedDamage, turn, {
-              attacker: defender,
-              minHp: 0,
-              isReflect: true,
-              channel: 'reflect',
-              ...gCtxOpts,
-            });
-            if (refRes.appliedLoss > 0) {
-              notes.push(`Phản Đòn -${refRes.appliedLoss.toLocaleString('vi-VN')} ST (thẳng máu, bỏ qua khiên)`);
+            const refRes = applyPostShieldReflect(defender, striker, damageRecv, dmgToApply, absorbedByShield, { turnNumber: turn, ...gCtxOpts });
+            const totalRefOut = refRes.hpLoss + refRes.absorbed;
+            if (totalRefOut > 0) {
+              const shTag = refRes.absorbed > 0 ? ` *(khiên chặn ${refRes.absorbed.toLocaleString('vi-VN')})*` : '';
+              notes.push(`Phản Đòn -${refRes.hpLoss.toLocaleString('vi-VN')} ST${shTag}`);
             }
             if (striker.currentHp <= 0) {
               const liActor = triggerLethalInterception(striker, defender, rng, turn, gCtxOpts);
