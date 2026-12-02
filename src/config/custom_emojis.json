@@ -8122,5 +8122,17 @@
     "name": "xich_tieu_huynh_hoa_co_hn",
     "animated": false,
     "tag": "<:xich_tieu_huynh_hoa_co_hn:1577628626705190943>"
+  },
+  "cuu_vi_hong_ho_hn": {
+    "id": "1577743529420001402",
+    "name": "cuu_vi_hong_ho_hn",
+    "animated": false,
+    "tag": "<:cuu_vi_hong_ho_hn:1577743529420001402>"
+  },
+  "su_tier_honnguyen": {
+    "id": "1577743549745729609",
+    "name": "su_tier_honnguyen",
+    "animated": false,
+    "tag": "<:su_tier_honnguyen:1577743549745729609>"
   }
 }

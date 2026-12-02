@@ -125,7 +125,7 @@ function buildMetaIcons(resolveR2) {
       mythic: must('tier mythic', 'assets/badges/su_tier_thanthoai.webp'),
       unique_supreme: must('tier unique_supreme', 'assets/badges/su_tier_toithuong.webp'),
       evolved_supreme: must('tier evolved_supreme', 'assets/badges/su_realm_star.webp'),
-      hon_nguyen: must('tier hon_nguyen', 'assets/badges/su_realm_7_hondondao.webp'),
+      hon_nguyen: must('tier hon_nguyen', 'assets/badges/su_tier_honnguyen.webp'),
       supreme: must('tier supreme', 'assets/badges/su_fox_mascot.webp'),
     },
     elements: {
