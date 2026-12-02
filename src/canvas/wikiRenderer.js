@@ -916,19 +916,24 @@ export async function renderWikiPetCard(petData, options = {}) {
   const dispRarity = petData.display_rarity_key || (petIsHonNguyen ? 'hon_nguyen' : petData.is_exclusive_fuyumi ? 'supreme' : petIsEvolved ? 'evolved_supreme' : petData.is_unique ? 'unique_supreme' : petData.rarity_key);
   const rarityStyle = RARITY_STYLES[dispRarity] || RARITY_STYLES.common;
   const elemMeta = ELEMENT_COLORS[petData.element] || { color: '#94a3b8', icon: '✨' };
+  const preferWebpAsset = (p) => {
+    if (!p) return null;
+    const w = String(p).replace(/\.png$/i, '.webp');
+    return resolveAssetPath(w) ? w : (resolveAssetPath(p) ? p : null);
+  };
   const petImgPath = petData.force_base_image && petData.image_file
-    ? petData.image_file
-    : (petIsHonNguyen && petData.image_file && resolveAssetPath(petData.image_file)
-      ? petData.image_file
-      : (petIsEvolved && petData.evo_data?.evo_image_file && resolveAssetPath(petData.evo_data.evo_image_file)
-        ? petData.evo_data.evo_image_file
-        : resolvePetSplashAsset(petData.pet_type, petIsEvolved, petData.image_file || `pets/${petData.pet_type}.png`, petIsHonNguyen)));
+    ? (preferWebpAsset(petData.image_file) || petData.image_file)
+    : (petIsHonNguyen
+      ? resolvePetSplashAsset(petData.pet_type, true, petData.image_file || `pets/${petData.pet_type}.webp`, true)
+      : (petIsEvolved && petData.evo_data?.evo_image_file && preferWebpAsset(petData.evo_data.evo_image_file)
+        ? preferWebpAsset(petData.evo_data.evo_image_file)
+        : resolvePetSplashAsset(petData.pet_type, petIsEvolved, petData.image_file || `pets/${petData.pet_type}.webp`, false)));
   const petImg = await loadImageSafe(petImgPath, 2500, 'pets/hoa_thach_nham_nham.png');
 
   drawCelestialBackground(ctx, rarityStyle.bgTint);
 
   // ============================================================================
-  // BÊN TRÁI: KHUNG LINH THÚ LỚN (512x512 TRANSPARENT ART)
+  // BÊN TRÁI: KHUNG LINH THÚ LỚN (1024x1024 / 1254x1254 TRANSPARENT ART)
   // ============================================================================
   const leftX = 42;
   const leftY = 42;

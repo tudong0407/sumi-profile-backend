@@ -733,6 +733,8 @@ export async function renderProfileCard(data, options = {}) {
       const petDrawY = petFrameY + (petFrameH - drawH) / 2 + 2;
 
       ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(petImg, petDrawX, petDrawY, drawW, drawH);
       ctx.restore();
     }

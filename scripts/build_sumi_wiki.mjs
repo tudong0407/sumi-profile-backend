@@ -16,23 +16,39 @@ function main() {
   fs.mkdirSync(path.join(WIKI_DIR, 'quanli'), { recursive: true });
 
   const allEvo = cat.ALL_PET_EVOLUTIONS || {};
-  const petList = (Array.isArray(cat.PET_CATALOG) ? cat.PET_CATALOG : Object.values(cat.PET_CATALOG || {})).map((p) => ({
-    pet_type: p.pet_type,
-    pet_name: p.pet_name,
-    element: p.element,
-    rarity_key: p.rarity_key || p.rarity,
-    is_unique: Boolean(p.is_unique),
-    role: p.role || 'dps',
-    base_atk: p.base_atk,
-    base_def: p.base_def,
-    base_spd: p.base_spd,
-    hax_skill: p.hax_skill || '',
-    hax_description: p.hax_description || '',
-    is_evolved_avail: Boolean(allEvo[p.pet_type]),
-    is_hon_nguyen_avail: Boolean(V20_HON_NGUYEN_EVOLUTIONS[p.pet_type] || p.pet_type === 'cuu_vi_hong_ho'),
-    genesis_skill: GENESIS_SKILL_REGISTRY[p.pet_type]?.name || null,
-    species_tag: resolvePetSpeciesTag(p),
-  }));
+  const cdnBase = (cat.R2_PUBLIC_BASE_URL || 'https://cdn.thodong.com').replace(/\/+$/, '');
+  const resolveExistingPetUrl = (stem) => {
+    for (const ext of ['.webp', '.png']) {
+      if (fs.existsSync(path.join(ROOT, 'assets', 'pets', `${stem}${ext}`))) {
+        return `${cdnBase}/assets/pets/${stem}${ext}`;
+      }
+    }
+    return `${cdnBase}/assets/pets/${stem}.webp`;
+  };
+  const petList = (Array.isArray(cat.PET_CATALOG) ? cat.PET_CATALOG : Object.values(cat.PET_CATALOG || {})).map((p) => {
+    const isEvo = Boolean(allEvo[p.pet_type]);
+    const isHn = Boolean(V20_HON_NGUYEN_EVOLUTIONS[p.pet_type] || p.pet_type === 'cuu_vi_hong_ho');
+    return {
+      pet_type: p.pet_type,
+      pet_name: p.pet_name,
+      element: p.element,
+      rarity_key: p.rarity_key || p.rarity,
+      is_unique: Boolean(p.is_unique),
+      role: p.role || 'dps',
+      base_atk: p.base_atk,
+      base_def: p.base_def,
+      base_spd: p.base_spd,
+      hax_skill: p.hax_skill || '',
+      hax_description: p.hax_description || '',
+      is_evolved_avail: isEvo,
+      is_hon_nguyen_avail: isHn,
+      genesis_skill: GENESIS_SKILL_REGISTRY[p.pet_type]?.name || null,
+      species_tag: resolvePetSpeciesTag(p),
+      image_url: resolveExistingPetUrl(p.pet_type),
+      evo_image_url: isEvo ? resolveExistingPetUrl(`${p.pet_type}_evo`) : null,
+      hn_image_url: isHn ? resolveExistingPetUrl(`${p.pet_type}_hon_nguyen`) : null,
+    };
+  });
 
   const equipList = Object.values(cat.EQUIPMENT_BY_ID || {}).map((e) => ({
     item_id: e.item_id,
@@ -92,7 +108,11 @@ input,select{background:var(--card);color:var(--text);border:1px solid var(--bor
 table{width:100%;border-collapse:collapse;background:var(--card);border-radius:10px;overflow:hidden}
 th,td{padding:8px 10px;border-bottom:1px solid var(--border);text-align:left;font-size:13px}
 th{background:#241242;color:var(--gold)}
-.hidden{display:none}`;
+.hidden{display:none}
+.pet-thumb{width:100%;height:170px;object-fit:contain;display:block;margin:6px auto;cursor:zoom-in;border-radius:8px;background:radial-gradient(circle,rgba(168,85,247,.16),transparent 70%)}
+.modal-bg{position:fixed;inset:0;background:rgba(8,5,16,.88);display:flex;align-items:center;justify-content:center;z-index:99;padding:20px}
+.modal-bg.hidden{display:none}.modal-box{max-width:760px;width:100%;background:var(--card);border:1px solid var(--border);border-radius:14px;padding:16px;text-align:center}
+.modal-box img{max-width:100%;max-height:74vh;object-fit:contain;border-radius:10px}`;
 
   const appJs = `let CAT={pets:[],equipment:[],domains:[]},META={},SHOPS={shops:[],seasons:[],ranks:[]},TASTES=[];
 async function boot(){
@@ -121,7 +141,10 @@ function renderWiki(){
   const draw=()=>{
     const q=(qEl.value||'').toLowerCase(), el=elEl.value, rar=rarEl.value;
     const rows=CAT.pets.filter(p=>(!q||p.pet_name.toLowerCase().includes(q)||p.pet_type.includes(q))&&(!el||p.element===el)&&matchRar(p,rar));
-    listEl.innerHTML=rows.slice(0,80).map(p=>'<div class="card"><span class="badge">'+esc(p.element)+'</span><span class="badge">'+esc(p.rarity_key)+'</span>'+(p.is_evolved_avail?'<span class="badge">Chan Than</span>':'')+'<h3>'+esc(p.pet_name)+'</h3><p>ATK '+p.base_atk+' | DEF '+p.base_def+' | SPD '+p.base_spd+'</p><p><small>'+esc(p.hax_skill)+': '+esc(p.hax_description)+'</small></p>'+(p.genesis_skill?'<p><span class="badge">Hon Nguyen: '+esc(p.genesis_skill)+'</span></p>':'')+'</div>').join('');
+    listEl.innerHTML=rows.slice(0,80).map(p=>{
+      const imgUrl=rar==='hon_nguyen'&&p.hn_image_url?p.hn_image_url:(p.evo_image_url||p.image_url);
+      return '<div class="card"><span class="badge">'+esc(p.element)+'</span><span class="badge">'+esc(p.rarity_key)+'</span>'+(p.is_evolved_avail?'<span class="badge">Chan Than</span>':'')+'<img class="pet-thumb" loading="lazy" src="'+esc(imgUrl)+'" alt="'+esc(p.pet_name)+'" data-full="'+esc(imgUrl)+'" data-title="'+esc(p.pet_name)+'"><h3>'+esc(p.pet_name)+'</h3><p>ATK '+p.base_atk+' | DEF '+p.base_def+' | SPD '+p.base_spd+'</p><p><small>'+esc(p.hax_skill)+': '+esc(p.hax_description)+'</small></p>'+(p.genesis_skill?'<p><span class="badge">Hon Nguyen: '+esc(p.genesis_skill)+'</span></p>':'')+'</div>';
+    }).join('');
   };
   qEl.oninput=draw; elEl.onchange=draw; rarEl.onchange=draw; draw();
   if(eqQ&&eqList){
@@ -151,9 +174,17 @@ function renderWiki(){
     const drawCmp=()=>{
       const a=CAT.pets.find(x=>x.pet_type===cmpA.value)||CAT.pets[0], b=CAT.pets.find(x=>x.pet_type===cmpB.value)||CAT.pets[1];
       if(!a||!b)return;
-      cmpOut.innerHTML='<div class="card"><h4>'+esc(a.pet_name)+'</h4>ATK '+a.base_atk+' | DEF '+a.base_def+' | SPD '+a.base_spd+'</div><div class="card"><h4>'+esc(b.pet_name)+'</h4>ATK '+b.base_atk+' | DEF '+b.base_def+' | SPD '+b.base_spd+'</div>';
+      cmpOut.innerHTML='<div class="card"><img class="pet-thumb" loading="lazy" src="'+esc(a.evo_image_url||a.image_url)+'" data-full="'+esc(a.evo_image_url||a.image_url)+'" data-title="'+esc(a.pet_name)+'"><h4>'+esc(a.pet_name)+'</h4>ATK '+a.base_atk+' | DEF '+a.base_def+' | SPD '+a.base_spd+'</div><div class="card"><img class="pet-thumb" loading="lazy" src="'+esc(b.evo_image_url||b.image_url)+'" data-full="'+esc(b.evo_image_url||b.image_url)+'" data-title="'+esc(b.pet_name)+'"><h4>'+esc(b.pet_name)+'</h4>ATK '+b.base_atk+' | DEF '+b.base_def+' | SPD '+b.base_spd+'</div>';
     };
     cmpA.onchange=drawCmp; cmpB.onchange=drawCmp; drawCmp();
+  }
+  const lb=document.getElementById('lightbox'), lbImg=document.getElementById('lb-img'), lbTitle=document.getElementById('lb-title');
+  if(lb&&lbImg){
+    document.addEventListener('click',(ev)=>{
+      const im=ev.target.closest('img.pet-thumb');
+      if(im){ lbImg.src=im.dataset.full||im.src; lbTitle.textContent=im.dataset.title||''; lb.classList.remove('hidden'); }
+      else if(ev.target===lb||ev.target.id==='lb-close'){ lb.classList.add('hidden'); }
+    });
   }
 }
 function renderQuanli(){
@@ -193,6 +224,7 @@ boot();`;
   <h2>So Sanh 2 Linh Thu</h2>
   <div class="filters"><select id="cmpA"></select><select id="cmpB"></select></div>
   <div id="cmpOut" class="grid"></div>
+  <div id="lightbox" class="modal-bg hidden"><div class="modal-box"><h3 id="lb-title"></h3><img id="lb-img" alt="Preview HD 1254x1254"><p><button id="lb-close" class="tab">Dong</button></p></div></div>
 </main><script src="./app.js"></script></body></html>`;
 
   const quanliHtml = `<!DOCTYPE html><html lang="vi"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SuMi /quanli Pho Thuong Nghiep</title><link rel="stylesheet" href="../styles.css"></head><body>

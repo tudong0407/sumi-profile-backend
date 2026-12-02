@@ -155,8 +155,10 @@ export function resolvePetSplashAsset(petType, isEvolved = false, fallback = 'pe
   const clean = String(petType).trim();
   if (isHonNguyen) {
     for (const ext of ['.webp', '.png']) {
-      const hnPath = `pets/${clean}_hn${ext}`;
-      if (resolveAssetPath(hnPath)) return hnPath;
+      for (const suffix of ['_hon_nguyen', '_hn']) {
+        const hnPath = `pets/${clean}${suffix}${ext}`;
+        if (resolveAssetPath(hnPath)) return hnPath;
+      }
     }
   }
   if (clean === 'cuu_vi_hong_ho') {
@@ -172,10 +174,10 @@ export function resolvePetSplashAsset(petType, isEvolved = false, fallback = 'pe
       if (resolveAssetPath(evoPath)) return evoPath;
     }
   }
-  const pngCandidate = `pets/${clean}.png`;
-  if (resolveAssetPath(pngCandidate)) return pngCandidate;
   const webpCandidate = `pets/${clean}.webp`;
   if (resolveAssetPath(webpCandidate)) return webpCandidate;
+  const pngCandidate = `pets/${clean}.png`;
+  if (resolveAssetPath(pngCandidate)) return pngCandidate;
   return fallback;
 }
 
@@ -230,14 +232,14 @@ export function drawCoverBackground(ctx, img, width, height, overlayAlpha = 0.56
  */
 const BG_CACHE_MAX = 10;
 const BORDER_CACHE_MAX = 8;
-const PET_CACHE_MAX = 80;
+const PET_CACHE_MAX = process.env.IS_HOME_NODE === 'true' ? 60 : 20;
 const ICON_CACHE_MAX = 240;
 const LOCAL_ASSET_CACHE_MAX = ICON_CACHE_MAX;
 const REMOTE_IMAGE_CACHE_MAX = 60;
 const REMOTE_IMAGE_TTL_MS = 15 * 60 * 1000;
 const BG_MAX_DIM = { w: 1024, h: 512 };
 const BORDER_MAX_DIM = { w: 1250, h: 625 };
-const PET_MAX_DIM = { w: 256, h: 256 };
+const PET_MAX_DIM = { w: 1254, h: 1254 };
 const ICON_MAX_DIM = { w: 128, h: 128 };
 const REMOTE_AVATAR_MAX_DIM = { w: 256, h: 256 };
 const R2_DISK_CACHE_DIR = path.join(process.cwd(), 'cache', 'r2_cache');
@@ -456,7 +458,9 @@ export async function loadImageSafe(urlOrPath, timeoutMs = 1200, fallbackAssetNa
           ? BG_MAX_DIM
           : lower.includes('battle_border') || lower.includes('/borders/')
             ? BORDER_MAX_DIM
-            : REMOTE_AVATAR_MAX_DIM;
+            : lower.includes('/pets/')
+              ? PET_MAX_DIM
+              : REMOTE_AVATAR_MAX_DIM;
         const remoteImg = await loadRemoteImageCached(urlOrPath, timeoutMs, remoteMaxDim);
         if (remoteImg) return remoteImg;
       }

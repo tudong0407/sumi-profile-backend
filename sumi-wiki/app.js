@@ -25,7 +25,10 @@ function renderWiki(){
   const draw=()=>{
     const q=(qEl.value||'').toLowerCase(), el=elEl.value, rar=rarEl.value;
     const rows=CAT.pets.filter(p=>(!q||p.pet_name.toLowerCase().includes(q)||p.pet_type.includes(q))&&(!el||p.element===el)&&matchRar(p,rar));
-    listEl.innerHTML=rows.slice(0,80).map(p=>'<div class="card"><span class="badge">'+esc(p.element)+'</span><span class="badge">'+esc(p.rarity_key)+'</span>'+(p.is_evolved_avail?'<span class="badge">Chan Than</span>':'')+'<h3>'+esc(p.pet_name)+'</h3><p>ATK '+p.base_atk+' | DEF '+p.base_def+' | SPD '+p.base_spd+'</p><p><small>'+esc(p.hax_skill)+': '+esc(p.hax_description)+'</small></p>'+(p.genesis_skill?'<p><span class="badge">Hon Nguyen: '+esc(p.genesis_skill)+'</span></p>':'')+'</div>').join('');
+    listEl.innerHTML=rows.slice(0,80).map(p=>{
+      const imgUrl=rar==='hon_nguyen'&&p.hn_image_url?p.hn_image_url:(p.evo_image_url||p.image_url);
+      return '<div class="card"><span class="badge">'+esc(p.element)+'</span><span class="badge">'+esc(p.rarity_key)+'</span>'+(p.is_evolved_avail?'<span class="badge">Chan Than</span>':'')+'<img class="pet-thumb" loading="lazy" src="'+esc(imgUrl)+'" alt="'+esc(p.pet_name)+'" data-full="'+esc(imgUrl)+'" data-title="'+esc(p.pet_name)+'"><h3>'+esc(p.pet_name)+'</h3><p>ATK '+p.base_atk+' | DEF '+p.base_def+' | SPD '+p.base_spd+'</p><p><small>'+esc(p.hax_skill)+': '+esc(p.hax_description)+'</small></p>'+(p.genesis_skill?'<p><span class="badge">Hon Nguyen: '+esc(p.genesis_skill)+'</span></p>':'')+'</div>';
+    }).join('');
   };
   qEl.oninput=draw; elEl.onchange=draw; rarEl.onchange=draw; draw();
   if(eqQ&&eqList){
@@ -55,9 +58,17 @@ function renderWiki(){
     const drawCmp=()=>{
       const a=CAT.pets.find(x=>x.pet_type===cmpA.value)||CAT.pets[0], b=CAT.pets.find(x=>x.pet_type===cmpB.value)||CAT.pets[1];
       if(!a||!b)return;
-      cmpOut.innerHTML='<div class="card"><h4>'+esc(a.pet_name)+'</h4>ATK '+a.base_atk+' | DEF '+a.base_def+' | SPD '+a.base_spd+'</div><div class="card"><h4>'+esc(b.pet_name)+'</h4>ATK '+b.base_atk+' | DEF '+b.base_def+' | SPD '+b.base_spd+'</div>';
+      cmpOut.innerHTML='<div class="card"><img class="pet-thumb" loading="lazy" src="'+esc(a.evo_image_url||a.image_url)+'" data-full="'+esc(a.evo_image_url||a.image_url)+'" data-title="'+esc(a.pet_name)+'"><h4>'+esc(a.pet_name)+'</h4>ATK '+a.base_atk+' | DEF '+a.base_def+' | SPD '+a.base_spd+'</div><div class="card"><img class="pet-thumb" loading="lazy" src="'+esc(b.evo_image_url||b.image_url)+'" data-full="'+esc(b.evo_image_url||b.image_url)+'" data-title="'+esc(b.pet_name)+'"><h4>'+esc(b.pet_name)+'</h4>ATK '+b.base_atk+' | DEF '+b.base_def+' | SPD '+b.base_spd+'</div>';
     };
     cmpA.onchange=drawCmp; cmpB.onchange=drawCmp; drawCmp();
+  }
+  const lb=document.getElementById('lightbox'), lbImg=document.getElementById('lb-img'), lbTitle=document.getElementById('lb-title');
+  if(lb&&lbImg){
+    document.addEventListener('click',(ev)=>{
+      const im=ev.target.closest('img.pet-thumb');
+      if(im){ lbImg.src=im.dataset.full||im.src; lbTitle.textContent=im.dataset.title||''; lb.classList.remove('hidden'); }
+      else if(ev.target===lb||ev.target.id==='lb-close'){ lb.classList.add('hidden'); }
+    });
   }
 }
 function renderQuanli(){
