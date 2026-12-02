@@ -20,6 +20,8 @@ import {
   applyBurnSource,
   applyPoisonSource,
   applyDebuffSource,
+  syncPoisonState,
+  syncBurnState,
   cleanseCombatantDebuffs,
   getTrueDamageResistPct,
   getDotResistance,
@@ -252,7 +254,9 @@ function getOrCreateGenesisState(unit) {
       trueDmgResistBonus: 0,
       dotResistBonus: 0,
       reflectResistBonus: 0,
+      critResistBonus: 0,
       cleanseWardTurns: 0,
+      cleanseWardGrantedTurn: -1,
       sakuraSeals: 0,
       cleanseTrapCount: 0,
       soulSeveredTurns: 0,
@@ -533,7 +537,7 @@ function buildSkillCtx({
       return res;
     },
     cleanse: (unit, count, label) => {
-      const cl = cleanseCombatantDebuffs(unit, count);
+      const cl = cleanseCombatantDebuffs(unit, count, turnNumber);
       if (cl.length > 0 && label) log(`${label} (${cl.join(' + ')})`);
       return cl;
     },
@@ -947,39 +951,41 @@ const RAW_GENESIS_SKILLS = [
     onTurnStart(ctx) {
       const { actor, target, turnNumber, rng, log } = ctx;
       const isMirror = ctx.pairCtx.hasEnemyGenesis;
-      // R-H3 & Task Brief: 1 charge / 3 turns = 33.3% in Mirror (vs 2 charges / 2t in non-mirror)
-      const cycleInterval = isMirror ? 3 : 2;
-      if (turnNumber % cycleInterval === 0) {
-        const addCharges = isMirror ? 1 : 2;
-        actor.state.guaranteedDodgeHits = Math.max(actor.state.guaranteedDodgeHits || 0, addCharges);
-        log(`Nguyệt Ảnh Tái Tạo (${addCharges} Né)`);
-        if (isMirror) {
-          if (rng() < 1 / 3) {
-            actor.state.isDoubleTurn = true;
-            log('Thực Nguyệt Gia Tốc (1/3)');
-          }
-        } else {
+      // R-H3 & Task Brief: 1/3 (33.3%) per-turn proc in Mirror (NO double cycle gate!); 2-turn full cycle outside Mirror
+      if (isMirror) {
+        const procChance = compressTurnLockToProc(1, 1 / 3).chance;
+        if (rng() < procChance) {
+          actor.state.guaranteedDodgeHits = Math.max(actor.state.guaranteedDodgeHits || 0, 1);
+          log('Nguyệt Ảnh Tái Tạo (1 Né • 33.3%)');
+        }
+        if (rng() < procChance) {
           actor.state.isDoubleTurn = true;
-          log('Thực Nguyệt Ngưng Thời (Thêm Lượt)');
+          log('Thực Nguyệt Gia Tốc (33.3%)');
         }
-      }
-      if (target && target.currentHp > 0 && turnNumber % cycleInterval === 0) {
-        const stasisProc = isMirror ? compressTurnLockToProc(1, 1 / 3) : { turns: 1, chance: 1.0 };
-        if (rng() < stasisProc.chance) {
-          if (isMirror) {
-            const res = rollControlResist(target, rng, 'freeze');
-            if (!res.resisted) {
-              target.state.isStunned = true;
-              log('Thực Nguyệt Ngưng Thời (33.3%)');
-            }
-          } else {
+        if (target && target.currentHp > 0 && rng() < procChance) {
+          const res = rollControlResist(target, rng, 'freeze');
+          if (!res.resisted) {
             target.state.isStunned = true;
-            log('Ngưng Đọng Thời Không');
+            log('Thực Nguyệt Ngưng Thời (33.3%)');
           }
         }
-        ctx.applyDebuff(target, 'enemyAcc', 'gen_lunar_eclipse', 0.45, 2);
-        const crescent = actor.atk * ctx.scale(2.10, 'enemyDmg') + target.maxHp * ctx.scale(0.18, 'enemyDmg');
-        ctx.dealGenesisDmg(target, crescent, 'true', 'Nguyệt Luân Xuyên Không');
+        if (target && target.currentHp > 0 && turnNumber % 3 === 0) {
+          ctx.applyDebuff(target, 'enemyAcc', 'gen_lunar_eclipse', 0.45, 2);
+          const crescent = actor.atk * ctx.scale(2.10, 'enemyDmg') + target.maxHp * ctx.scale(0.18, 'enemyDmg');
+          ctx.dealGenesisDmg(target, crescent, 'true', 'Nguyệt Luân Xuyên Không');
+        }
+      } else if (turnNumber % 2 === 0) {
+        actor.state.guaranteedDodgeHits = Math.max(actor.state.guaranteedDodgeHits || 0, 2);
+        log('Nguyệt Ảnh Tái Tạo (2 Né)');
+        actor.state.isDoubleTurn = true;
+        log('Thực Nguyệt Ngưng Thời (Thêm Lượt)');
+        if (target && target.currentHp > 0) {
+          target.state.isStunned = true;
+          log('Ngưng Đọng Thời Không');
+          ctx.applyDebuff(target, 'enemyAcc', 'gen_lunar_eclipse', 0.45, 2);
+          const crescent = actor.atk * ctx.scale(2.10, 'enemyDmg') + target.maxHp * ctx.scale(0.18, 'enemyDmg');
+          ctx.dealGenesisDmg(target, crescent, 'true', 'Nguyệt Luân Xuyên Không');
+        }
       }
     },
   },
@@ -1058,6 +1064,7 @@ const RAW_GENESIS_SKILLS = [
       log('Đế Tôn Địa Mạch Hộ Thể');
     },
     onPostDamage(ctx, postCtx) {
+      if (!postCtx?.isDefenderCounterCheck) return;
       const { actor, target, scale, log } = ctx;
       const g = getOrCreateGenesisState(actor);
       const absorbedPlusTaken = Number(postCtx.damageDealt || 0) + Number(postCtx.absorbedByShield || 0);
@@ -1096,7 +1103,8 @@ const RAW_GENESIS_SKILLS = [
       g.flags.silverQuills = 1;
       addCombatantStatPct(ctx.actor, 'spd', ctx.scale(0.30, 'selfStat'));
     },
-    onPostDamage(ctx) {
+    onPostDamage(ctx, postCtx) {
+      if (!postCtx?.isDefenderCounterCheck) return;
       const g = getOrCreateGenesisState(ctx.actor);
       g.flags.silverQuills = (g.flags.silverQuills || 0) + 1;
     },
@@ -1188,7 +1196,7 @@ const RAW_GENESIS_SKILLS = [
       tg.healGainReductionPct = Math.max(tg.healGainReductionPct || 0, cutPct);
       tg.shieldGainReductionPct = Math.max(tg.shieldGainReductionPct || 0, cutPct);
 
-      // Extend all active DoT durations on target by +1 turn (capped at 4 turns)
+      // Extend all active DoT durations on target by +1 turn (capped at 4 turns) & sync state
       const ext = ctx.pairCtx.isMirrorEnemy ? (ctx.rng() < 0.45 ? 1 : 0) : 1;
       if (ext > 0 && target.state) {
         for (const src of Object.values(target.state.poisonSources || {})) {
@@ -1197,6 +1205,8 @@ const RAW_GENESIS_SKILLS = [
         for (const src of Object.values(target.state.burnSources || {})) {
           if (Number.isFinite(src.turns)) src.turns = Math.min(4, src.turns + ext);
         }
+        syncPoisonState(target, ctx.turnNumber);
+        syncBurnState(target);
       }
       // Siphon 8% enemy DEF into ATK & SPD
       const siphAmt = Math.floor(target.def * scale(0.08, 'enemyDrain'));
@@ -1294,16 +1304,18 @@ const RAW_GENESIS_SKILLS = [
     mechanicTag: 'abyssal_pressure_sleep_and_shield_crush',
     mirrorEnemyFactor: 0.15,
     mirrorSelfFactor: 0.35,
-    desc: 'Mỗi hiệp tích 1 tầng Uyên Áp (tối đa 6 tầng: +5% Kháng Bạo & Xuyên Khiên); mỗi 3 đòn nghiền 30% Khiên địch, ru Ngủ 1 hiệp & giáng Áp Suất.',
+    desc: 'Mỗi hiệp tích 1 tầng Uyên Áp (tối đa 6 tầng: +5% Kháng Bạo & Xuyên Khiên); mỗi 3 đòn nghiền 30% Khiên địch, trễ +1h/giảm 20% tích lũy Ult, -15% Tỷ lệ HAX & ru Ngủ 1 hiệp.',
     onBattleStart(ctx) {
       const g = getOrCreateGenesisState(ctx.actor);
       g.flags.abyssStacks = 1;
       g.flags.hitsTaken = 0;
+      g.critResistBonus = ctx.scale(0.05, 'selfDr');
       ctx.log('Uyên Hải Áp Suất');
     },
     onTurnStart(ctx) {
       const g = getOrCreateGenesisState(ctx.actor);
       g.flags.abyssStacks = Math.min(6, (g.flags.abyssStacks || 0) + 1);
+      g.critResistBonus = g.flags.abyssStacks * ctx.scale(0.05, 'selfDr');
     },
     onPreAttack(ctx, hitCtx) {
       const g = getOrCreateGenesisState(ctx.actor);
@@ -1319,12 +1331,32 @@ const RAW_GENESIS_SKILLS = [
           const crush = Math.floor(target.shield * scale(0.30, 'enemyDrain'));
           target.shield = Math.max(0, target.shield - crush);
         }
+        if (!isLaw2Superior(target, actor, ctx)) {
+          const tg = getOrCreateGenesisState(target);
+          const haxCut = scale(0.15, 'enemyDebuff');
+          tg.haxProcPenalty = Math.min(0.60, Math.max(tg.haxProcPenalty || 0, haxCut));
+          const u = target.state?.ultimate;
+          if (u?.active) {
+            const delayTurns = ctx.pairCtx.isMirrorEnemy ? (rng() < 0.15 ? 1 : 0) : 1;
+            if (delayTurns > 0) {
+              if ((u.cooldown || 0) > 0) {
+                u.cooldown += delayTurns;
+              } else {
+                tg.ultCooldownDelay = Math.min(2, (tg.ultCooldownDelay || 0) + delayTurns);
+              }
+            }
+            const accumCut = ctx.pairCtx.isMirrorEnemy ? scale(0.20, 'enemyDebuff') : 0.20;
+            u.dmgDealt = Math.floor(Number(u.dmgDealt || 0) * (1 - accumCut));
+            u.dmgTaken = Math.floor(Number(u.dmgTaken || 0) * (1 - accumCut));
+            u.hitsLanded = Math.floor(Number(u.hitsLanded || 0) * (1 - accumCut));
+          }
+        }
         const sleepProc = ctx.pairCtx.isMirrorEnemy ? scale(0.80, 'enemyLock') : 0.70;
         if (rng() < sleepProc) {
           const res = rollControlResist(target, rng, 'sleep');
           if (!res.resisted) {
             target.state.isStunned = true;
-            log('Uyên Hải Ru Ngủ');
+            log('Uyên Hải Ru Ngủ & Trễ Ult');
           }
         }
         ctx.dealGenesisDmg(target, actor.maxHp * scale(0.12, 'enemyDmg'), 'true', 'Áp Suất Biển Sâu');
@@ -1354,10 +1386,12 @@ const RAW_GENESIS_SKILLS = [
       ctx.applyDebuff(target, 'healRed', 'gen_solar_melt', 0.65, 2);
       if (target.shield > 0) {
         const melt = Math.floor(target.shield * scale(0.35, 'enemyDrain'));
-        target.shield = Math.max(0, target.shield - melt);
-        const meltDmg = Math.max(100, Math.floor(melt * scale(0.45, 'enemyDmg')));
-        ctx.dealGenesisDmg(target, meltDmg, 'true', 'Thiêu Chảy Khiên');
-        log(`Đốt -${melt.toLocaleString('vi-VN')} Khiên`);
+        if (melt > 0) {
+          target.shield = Math.max(0, target.shield - melt);
+          const meltDmg = Math.max(100, Math.floor(melt * scale(0.45, 'enemyDmg')));
+          ctx.dealGenesisDmg(target, meltDmg, 'true', 'Thiêu Chảy Khiên');
+          log(`Đốt -${melt.toLocaleString('vi-VN')} Khiên`);
+        }
       }
     },
   },
@@ -1573,6 +1607,7 @@ const RAW_GENESIS_SKILLS = [
       ctx.log('Dao Trì Thánh Vũ Khai Mở');
     },
     onPostDamage(ctx, postCtx) {
+      if (!postCtx?.isDefenderCounterCheck) return;
       const { actor, target, scale } = ctx;
       if (!target || target.currentHp <= 0 || postCtx.isExtraStrike) return;
       const g = getOrCreateGenesisState(actor);
@@ -1643,17 +1678,27 @@ const RAW_GENESIS_SKILLS = [
       g.flags.venomHits = (g.flags.venomHits || 0) + 1;
       if (g.flags.venomHits >= 2 || ctx.turnNumber === 1) {
         g.flags.venomHits = 0;
-        if (!ctx.pairCtx.isMirrorEnemy) {
-          tg.cleanseTrapCount = Math.min(2, (tg.cleanseTrapCount || 0) + 1);
-        }
-        const erodePct = scale(0.12, 'enemyDrain');
-        const origMax = tg.baseMaxHp || target.maxHp;
-        const maxErodeFloor = Math.max(200, Math.floor(origMax * (1 - scale(0.30, 'enemyDrain'))));
-        const nextMax = Math.max(maxErodeFloor, Math.floor(target.maxHp * (1 - erodePct)));
-        if (nextMax < target.maxHp) {
-          target.maxHp = nextMax;
-          if (target.currentHp > nextMax) target.currentHp = nextMax;
-          log(`Ăn Mòn MaxHP (${nextMax.toLocaleString('vi-VN')})`);
+        if (!isLaw2Superior(target, actor, ctx)) {
+          if (!ctx.pairCtx.isMirrorEnemy) {
+            tg.cleanseTrapCount = Math.min(2, (tg.cleanseTrapCount || 0) + 1);
+          }
+          const erodePct = scale(0.12, 'enemyDrain');
+          const origMax = tg.baseMaxHp || target.maxHp;
+          const maxErodeFloor = Math.max(200, Math.floor(origMax * (1 - scale(0.30, 'enemyDrain'))));
+          const nextMax = Math.max(maxErodeFloor, Math.floor(target.maxHp * (1 - erodePct)));
+          if (nextMax < target.maxHp) {
+            target.maxHp = nextMax;
+            if (target.currentHp > nextMax) {
+              guardGenesisIncomingHpChange(target, target.currentHp - nextMax, ctx.turnNumber, {
+                attacker: actor,
+                minHp: 1,
+                channel: 'genesis_maxhp_erode',
+                mode: ctx.mode,
+                dungeonRules: ctx.dungeonRules,
+              });
+            }
+            log(`Ăn Mòn MaxHP (${nextMax.toLocaleString('vi-VN')})`);
+          }
         }
         ctx.applyPoison(target, 'gen_anchor_venom', { pct: 0.08, turns: 3, ignoresShield: true, label: 'Cổ Độc Ngân Xà' });
         ctx.applyDebuff(target, 'healRed', 'gen_anchor_venom', 0.50, 2);
@@ -1717,6 +1762,7 @@ const RAW_GENESIS_SKILLS = [
     onBattleStart(ctx) {
       const g = getOrCreateGenesisState(ctx.actor);
       g.flags.antiPierceTurns = 3;
+      g.flags.antiPierceCutPct = ctx.scale(0.70, 'selfDr');
       ctx.shield(ctx.actor, ctx.actor.maxHp * ctx.scale(0.45, 'selfShield'), 'Tinh Hải Trọng Lực Thuẫn');
     },
     onReceiveDamage(ctx, dmgCtx) {
@@ -1746,6 +1792,7 @@ const RAW_GENESIS_SKILLS = [
       if ((g.flags.antiPierceTurns || 0) > 0) g.flags.antiPierceTurns -= 1;
       if (ctx.turnNumber % 3 === 0) {
         g.flags.antiPierceTurns = 3;
+        g.flags.antiPierceCutPct = ctx.scale(0.70, 'selfDr');
         ctx.shield(ctx.actor, ctx.actor.maxHp * ctx.scale(0.35, 'selfShield'), 'Tinh Hải Hộ Thuẫn');
       }
     },
@@ -1786,12 +1833,36 @@ const RAW_GENESIS_SKILLS = [
     onReceiveDamage(ctx, dmgCtx) {
       const { actor, target, scale, rng, log } = ctx;
       const g = getOrCreateGenesisState(actor);
-      // Shear -1 turn off enemy buffs
+      // Shear -1 turn off enemy buffs (properly clean up stat amounts if sheared down to 0)
       if (target?.state && (!ctx.pairCtx.isMirrorEnemy || rng() < 0.15)) {
-        if ((target.state.damageReductionTurns || 0) > 0) target.state.damageReductionTurns -= 1;
-        if ((target.state.earlySpdBonusTurns || 0) > 0) target.state.earlySpdBonusTurns -= 1;
-        if (target.state.ultAtkBuff?.turns > 0) target.state.ultAtkBuff.turns -= 1;
-        if (target.state.ultDefBuff?.turns > 0) target.state.ultDefBuff.turns -= 1;
+        if ((target.state.damageReductionTurns || 0) > 0) {
+          target.state.damageReductionTurns -= 1;
+          if (target.state.damageReductionTurns <= 0) {
+            target.state.damageReductionTurns = 0;
+            target.state.damageReductionPct = 0;
+          }
+        }
+        if ((target.state.earlySpdBonusTurns || 0) > 0) {
+          target.state.earlySpdBonusTurns -= 1;
+          if (target.state.earlySpdBonusTurns <= 0) {
+            target.state.earlySpdBonusTurns = 0;
+            target.state.earlySpdBonusPct = 0;
+          }
+        }
+        if (target.state.ultAtkBuff?.turns > 0) {
+          target.state.ultAtkBuff.turns -= 1;
+          if (target.state.ultAtkBuff.turns <= 0) {
+            target.atk = Math.max(50, Number(target.atk || 50) - Number(target.state.ultAtkBuff.amount || 0));
+            target.state.ultAtkBuff = null;
+          }
+        }
+        if (target.state.ultDefBuff?.turns > 0) {
+          target.state.ultDefBuff.turns -= 1;
+          if (target.state.ultDefBuff.turns <= 0) {
+            target.def = Math.max(50, Number(target.def || 50) - Number(target.state.ultDefBuff.amount || 0));
+            target.state.ultDefBuff = null;
+          }
+        }
       }
       // 1x Crystal Mirage halving heavy hit & inflicting Blind
       if (!g.mirageUsed && dmgCtx.incomingDamage > actor.maxHp * 0.10) {
@@ -1957,6 +2028,7 @@ export function initGenesisBattleState(sideA = [], sideB = [], opts = {}) {
       g.skillIds = skills.map((s) => s.genesisId);
       g.entryHp = Math.max(1, Number(u.currentHp || u.maxHp || 1));
       g.baseMaxHp = Math.max(1, Number(u.maxHp || 1));
+      g.mode = opts?.mode || null;
       g.exemptMode = exemptBattle;
       g.opposingMaxRank = oppMax;
       g.hasEnemyPeerOrHigher = !exemptBattle && oppMax >= 5;
@@ -2033,13 +2105,29 @@ export function triggerGenesisBattleStart(sideA = [], sideB = [], rng = Math.ran
   return events;
 }
 
+const STUNNED_PASSIVE_TICK_PETS = new Set([
+  'cuu_tran_ngoc_quy_co',
+  'ngan_ha_tinh_kinh_co',
+  'u_lam_hai_mau_co',
+  'hong_mong_dao_lien_co',
+  'hoang_thien_ky_lan_quan',
+  'thien_quang_huyen_diep_tien',
+  'lac_anh_dao_linh_tien',
+  'thuong_hai_long_nu',
+  'hong_lien_cam_ly_tien',
+]);
+
 export function triggerGenesisTurnStart(actor, target, rng = Math.random, turnNumber = 1, opts = {}) {
   const fastMode = Boolean(opts?.fastMode);
+  const onlyPassiveTicks = Boolean(opts?.onlyPassiveTicks);
   const events = [];
   if (!actor || actor.currentHp <= 0) return { events, skipTurn: false };
 
   const g = getOrCreateGenesisState(actor);
-  if ((g.cleanseWardTurns || 0) > 0) g.cleanseWardTurns -= 1;
+  const tNum = Number(turnNumber || actor.state?.turnCount || 1);
+  if ((g.cleanseWardTurns || 0) > 0 && tNum > (g.cleanseWardGrantedTurn ?? -1)) {
+    g.cleanseWardTurns -= 1;
+  }
   if ((g.soulSeveredTurns || 0) > 0) g.soulSeveredTurns -= 1;
 
   const allies = opts.allies || [actor];
@@ -2062,6 +2150,7 @@ export function triggerGenesisTurnStart(actor, target, rng = Math.random, turnNu
   const icon = tierEmoji('hon_nguyen', em('su_realm_star'));
   for (const skill of skills) {
     if (typeof skill.onTurnStart !== 'function') continue;
+    if (onlyPassiveTicks && !STUNNED_PASSIVE_TICK_PETS.has(skill.petType)) continue;
     const tags = fastMode ? null : [];
     const ctx = buildSkillCtx({
       actor,
@@ -2168,6 +2257,12 @@ export function triggerGenesisReceiveDamage(target, attacker, dmgCtx = {}, rng =
   return dmgCtx;
 }
 
+const DEFENDER_REACTIVE_POST_PETS = new Set([
+  'hoang_thien_ky_lan_quan',
+  'dao_tri_bach_nga_co',
+  'linh_tieu_ngan_hac_co',
+]);
+
 export function triggerGenesisPostDamage(target, attacker, postCtx = {}, rng = Math.random, opts = {}) {
   const fastMode = Boolean(opts?.fastMode);
   const events = [];
@@ -2176,9 +2271,11 @@ export function triggerGenesisPostDamage(target, attacker, postCtx = {}, rng = M
   const turnNumber = Number(opts?.turnNumber || target.state?.turnCount || attacker.state?.turnCount || 1);
   const icon = tierEmoji('hon_nguyen', em('su_realm_star'));
 
-  // Attacker offensive Genesis post-damage hooks
+  // Attacker offensive Genesis post-damage hooks (excludes defender-only reactive hooks)
   if (attacker.currentHp > 0) {
+    const offPostCtx = { ...postCtx, isDefenderCounterCheck: false };
     for (const skill of resolveCombatantGenesisSkills(attacker)) {
+      if (DEFENDER_REACTIVE_POST_PETS.has(skill.petType)) continue;
       if (typeof skill.onPostDamage !== 'function') continue;
       const tags = fastMode ? null : [];
       const ctx = buildSkillCtx({
@@ -2194,17 +2291,18 @@ export function triggerGenesisPostDamage(target, attacker, postCtx = {}, rng = M
         skill,
         tags,
       });
-      skill.onPostDamage(ctx, postCtx);
+      skill.onPostDamage(ctx, offPostCtx);
       if (!fastMode && tags.length > 0) {
         events.push({ actor: attacker.id, action: 'genesis_post', skill: `${icon} ${tags.join(' • ')}` });
       }
     }
   }
 
-  // Defender reactive Genesis post-damage hooks (e.g., Hoàng Thiên Bảo Lũy tectonic counter, Bạch Nga light counter)
+  // Defender reactive Genesis post-damage hooks (Hoàng Thiên Bảo Lũy tectonic counter, Bạch Nga light counter, Ngân Hạc quill stack)
   if (target.currentHp > 0 && attacker.id !== target.id) {
+    const defPostCtx = { ...postCtx, isDefenderCounterCheck: true };
     for (const skill of resolveCombatantGenesisSkills(target)) {
-      if (skill.petType !== 'hoang_thien_ky_lan_quan' && skill.petType !== 'dao_tri_bach_nga_co') continue;
+      if (!DEFENDER_REACTIVE_POST_PETS.has(skill.petType)) continue;
       if (typeof skill.onPostDamage !== 'function') continue;
       const tags = fastMode ? null : [];
       const ctx = buildSkillCtx({
@@ -2220,7 +2318,7 @@ export function triggerGenesisPostDamage(target, attacker, postCtx = {}, rng = M
         skill,
         tags,
       });
-      skill.onPostDamage(ctx, postCtx);
+      skill.onPostDamage(ctx, defPostCtx);
       if (!fastMode && tags.length > 0) {
         events.push({ actor: target.id, action: 'genesis_post', skill: `${icon} ${tags.join(' • ')}` });
       }
@@ -2407,7 +2505,7 @@ export function triggerGenesisTurnEnd(sideA = [], sideB = [], rng = Math.random,
 // =========================================================================
 // REACTIVE EVENT ADAPTERS CALLED FROM haxEngine / battleService / teamBattleService
 // =========================================================================
-export function onGenesisHealApplied(combatant, rawHeal, actualHeal, overheal, enemyTeam = null) {
+export function onGenesisHealApplied(combatant, rawHeal, actualHeal, overheal, enemyTeam = null, opts = {}) {
   if (!combatant || combatant.currentHp <= 0) return;
   const g = getOrCreateGenesisState(combatant);
   const oppList = Array.isArray(enemyTeam) ? enemyTeam : (_oppTeamMap.get(combatant) || null);
@@ -2436,7 +2534,8 @@ export function onGenesisHealApplied(combatant, rawHeal, actualHeal, overheal, e
       if (!foe || foe.currentHp <= 0) continue;
       if (String(foe.petType || foe.pet?.pet_type) === 'hong_lien_cam_ly_tien' && isCombatantGenesisSkillUnlocked(foe)) {
         const fg = getOrCreateGenesisState(foe);
-        const factor = (getTierRank(combatant) >= 5 && !isGenesisExemptBattle(foe, combatant)) ? 0.15 : 1.0;
+        const exempt = Boolean(g.exemptMode || fg.exemptMode || isGenesisExemptBattle(foe, combatant, opts));
+        const factor = (getTierRank(combatant) >= 5 && !exempt) ? 0.15 : 1.0;
         fg.karmicEchoStored = (fg.karmicEchoStored || 0) + Math.floor(actualHeal * 0.45 * factor);
         fg.karmicMarks = Math.min(3, (fg.karmicMarks || 0) + 1);
       }
@@ -2444,27 +2543,79 @@ export function onGenesisHealApplied(combatant, rawHeal, actualHeal, overheal, e
   }
 }
 
-export function onGenesisShieldGained(combatant, gained, enemyTeam = null) {
+export function onGenesisShieldGained(combatant, gained, enemyTeam = null, opts = {}) {
   const oppList = Array.isArray(enemyTeam) ? enemyTeam : (_oppTeamMap.get(combatant) || null);
   if (!combatant || gained <= 0 || !Array.isArray(oppList)) return;
+  const g = combatant?.state?.genesis;
   for (const foe of oppList) {
     if (!foe || foe.currentHp <= 0) continue;
     if (String(foe.petType || foe.pet?.pet_type) === 'hong_lien_cam_ly_tien' && isCombatantGenesisSkillUnlocked(foe)) {
       const fg = getOrCreateGenesisState(foe);
-      const factor = (getTierRank(combatant) >= 5 && !isGenesisExemptBattle(foe, combatant)) ? 0.15 : 1.0;
+      const exempt = Boolean(g?.exemptMode || fg.exemptMode || isGenesisExemptBattle(foe, combatant, opts));
+      const factor = (getTierRank(combatant) >= 5 && !exempt) ? 0.15 : 1.0;
       fg.karmicEchoStored = (fg.karmicEchoStored || 0) + Math.floor(gained * 0.45 * factor);
       fg.karmicMarks = Math.min(3, (fg.karmicMarks || 0) + 1);
     }
   }
 }
 
-export function onGenesisCleanseApplied(combatant, cleansedCount) {
+export function onGenesisCleanseApplied(combatant, cleansedCount, turnNumber = null) {
   if (!combatant || cleansedCount <= 0) return;
   if (String(combatant.petType || combatant.pet?.pet_type) === 'dao_tri_bach_nga_co' && isCombatantGenesisSkillUnlocked(combatant)) {
     const g = getOrCreateGenesisState(combatant);
+    const t = Number(turnNumber ?? combatant.state?.turnCount ?? 0);
     g.cleanseWardTurns = Math.max(g.cleanseWardTurns || 0, 1);
+    g.cleanseWardGrantedTurn = t;
     g.flags.lightCounterArmed = true;
   }
+}
+
+export function onGenesisDodgeSuccess(combatant) {
+  if (!combatant || combatant.currentHp <= 0) return;
+  if (String(combatant.petType || combatant.pet?.pet_type) === 'linh_tieu_ngan_hac_co' && isCombatantGenesisSkillUnlocked(combatant)) {
+    const g = getOrCreateGenesisState(combatant);
+    g.flags.silverQuills = (g.flags.silverQuills || 0) + 1;
+  }
+}
+
+export function getGenesisDodgeBonus(target, attacker = null, opts = {}) {
+  if (!target || !isCombatantGenesisSkillUnlocked(target)) return 0;
+  const skills = resolveCombatantGenesisSkills(target);
+  if (skills.length === 0) return 0;
+  const g = target.state?.genesis;
+  const exempt = isGenesisExemptBattle(target, attacker, opts);
+  const hasEnemyPeer = !exempt && (Boolean(g?.hasEnemyPeerOrHigher) || (attacker ? getTierRank(attacker) >= 5 : false));
+  let bonus = 0;
+  for (const sk of skills) {
+    const mult = hasEnemyPeer ? getLaw1MirrorDamping(sk, 'selfStat') : 1.0;
+    if (sk.petType === 'cuu_sac_linh_duong_co') {
+      bonus += 0.25 * mult;
+    } else if (sk.petType === 'luu_ly_tinh_nga_co') {
+      let distinctDebuffs = 0;
+      for (const u of [target, attacker]) {
+        if (!u?.state) continue;
+        if (u.state.poisonActive) distinctDebuffs += 1;
+        if ((u.state.burnTurns || 0) > 0) distinctDebuffs += 1;
+        if ((u.state.atkDebuffTurns || 0) > 0) distinctDebuffs += 1;
+        if ((u.state.defDebuffTurns || 0) > 0) distinctDebuffs += 1;
+        if ((u.state.spdDebuffTurns || 0) > 0) distinctDebuffs += 1;
+      }
+      const stacks = Math.min(4, distinctDebuffs);
+      if (stacks > 0) {
+        bonus += stacks * 0.10 * mult;
+      }
+    }
+  }
+  return bonus;
+}
+
+export function getGenesisAntiPierceCut(target, attacker = null, turnNumber = 1, opts = {}) {
+  const g = target?.state?.genesis;
+  if (!g || (g.flags?.antiPierceTurns || 0) <= 0) return 0;
+  if (attacker && isLaw2Superior(attacker, target, opts) && Number(turnNumber || 1) >= 6) {
+    return 0;
+  }
+  return Math.min(0.85, Math.max(0, Number(g.flags.antiPierceCutPct ?? 0.70)));
 }
 
 export function checkGenesisCleanseTrap(combatant) {

@@ -14,10 +14,19 @@ import {
   guardGenesisIncomingHpChange,
   resetTurnGenesisBudgets,
   initGenesisBattleState,
+  triggerGenesisBattleStart,
+  triggerGenesisTurnStart,
+  triggerGenesisPostDamage,
+  getGenesisDodgeBonus,
+  getGenesisAntiPierceCut,
 } from '../../src/services/battleEngine/genesisEngine.js';
 import { createInitialCombatState, compileCombatant } from '../../src/services/battleEngine/statsCompiler.js';
 import {
   absorbDamageWithShield,
+  cleanseCombatantDebuffs,
+  evaluateTargetDodgePhase,
+  getHaxProcMultiplier,
+  isControlImmune,
   triggerBattleStart,
   triggerTurnStart,
   triggerAttackPhase,
@@ -603,4 +612,248 @@ test('6. Boss Raid (SS..SSS+) & Dungeon Exemptions + Bet Hồn Nguyên Mirror-On
   } finally {
     __setRuntimeConfigForTest(null);
   }
+});
+
+test('7. Review Fixes: Tuyet Da vs Fuyumi, Ult Dungeon Lethal, Ky Lan Defender-Only, Anti-Pierce, Quills, Dodge/CleanseWard & Stun/Charm Early Returns', async () => {
+  // 7a. #26 tuyet_da_ngan_xa_co cannot erode Rank 6 Fuyumi's maxHp or plant cleanseTrap
+  const snakeR5 = await compileCombatant(makeRawProfile({
+    id: 'r5_snake',
+    name: 'SnakeR5',
+    petType: 'tuyet_da_ngan_xa_co',
+    isEvolved: true,
+    isHonNguyen: true,
+  }));
+  const fuyumiR6 = await compileCombatant(makeRawProfile({
+    id: cat.FUYUMI_USER_ID,
+    name: 'FuyumiR6',
+    petType: 'cuu_vi_hong_ho',
+    rarity: 'Tối Thượng Thần Thoại',
+    rarityKey: 'supreme',
+    isEvolved: true,
+    isHonNguyen: true,
+  }));
+  initGenesisBattleState([snakeR5], [fuyumiR6], {});
+  const fuyumiMaxBefore = fuyumiR6.maxHp;
+  const fuyumiHpBefore = fuyumiR6.currentHp;
+  triggerGenesisPostDamage(fuyumiR6, snakeR5, { damageDealt: 1000, absorbedByShield: 0, isCrit: false }, () => 0.1, { turnNumber: 1 });
+  assert.equal(fuyumiR6.maxHp, fuyumiMaxBefore, 'Rank 5 tuyet_da_ngan_xa_co must NOT reduce Fuyumi Rank 6 maxHp');
+  assert.equal(fuyumiR6.currentHp, fuyumiHpBefore, 'Rank 5 tuyet_da_ngan_xa_co must NOT drop Fuyumi Rank 6 currentHp');
+  assert.equal(fuyumiR6.state.genesis.cleanseTrapCount, 0, 'Rank 5 must NOT plant cleanseTrap on Fuyumi Rank 6');
+
+  // 7b. ultimateEngine passes lawOpts to triggerLethalInterception in dungeon mode (Rank 5 dies cleanly at 0 HP)
+  const dunLower = await compileCombatant(makeRawProfile({
+    id: 'dun_ult_lower',
+    name: 'DunLower',
+    petType: 'cuu_thien_loi_de_ho',
+    isEvolved: true,
+    atk: 999999,
+  }));
+  const dunHn = await compileCombatant(makeRawProfile({
+    id: 'dun_ult_hn',
+    name: 'DunHN',
+    petType: 'hoang_thien_ky_lan_quan',
+    isEvolved: true,
+    isHonNguyen: true,
+  }));
+  dunHn.currentHp = 1000;
+  initGenesisBattleState([dunLower], [dunHn], { mode: 'dungeon', dungeonRules: true });
+  Object.assign(dunLower.state.ultimate, {
+    cooldown: 0,
+    dmgDealt: 9999999,
+    dmgTaken: 9999999,
+    crits: 20,
+    dodges: 20,
+    burnTicksApplied: 20,
+    healsPctAccum: 5,
+    healEvents: 10,
+    cleanses: 10,
+    turnsLived: 10,
+    shieldTurns: 10,
+    firstStrikes: 10,
+    stunsApplied: 10,
+    reviveTriggered: true,
+  });
+  tryTriggerUltimate(dunLower, dunHn, { rng: () => 0.1, turnNumber: 2, mode: 'dungeon', dungeonRules: true });
+  assert.equal(dunHn.currentHp, 0, 'Under dungeon mode, lethal Ultimate must kill Rank 5 without Law 2 25% life floor');
+
+  // 7c. #10 hoang_thien_ky_lan_quan only triggers on defense (never when Ky Lan is the attacker)
+  const kyLan = await compileCombatant(makeRawProfile({
+    id: 'kylan_att',
+    name: 'KyLan',
+    petType: 'hoang_thien_ky_lan_quan',
+    isEvolved: true,
+    isHonNguyen: true,
+  }));
+  const dummyFoe = await compileCombatant(makeRawProfile({
+    id: 'dummy_r4',
+    name: 'Dummy',
+    petType: 'hoa_diem_ho',
+  }));
+  initGenesisBattleState([kyLan], [dummyFoe], {});
+  kyLan.state.genesis.flags.tectonicPool = 0;
+  const foeHpStart = dummyFoe.currentHp;
+  triggerGenesisPostDamage(dummyFoe, kyLan, { damageDealt: 50000, absorbedByShield: 0 }, () => 0.1, { turnNumber: 2 });
+  assert.equal(kyLan.state.genesis.flags.tectonicPool, 0, 'Ky Lan as ATTACKER must NOT store dealt damage into tectonicPool');
+  assert.equal(dummyFoe.currentHp, foeHpStart, 'Ky Lan as ATTACKER must NOT fire defensive Tectonic Quake');
+
+  triggerGenesisPostDamage(kyLan, dummyFoe, { damageDealt: 20000, absorbedByShield: 5000 }, () => 0.1, { turnNumber: 2 });
+  assert.ok(dummyFoe.currentHp < foeHpStart, 'Ky Lan as DEFENDER must release stored Tectonic Quake back onto attacker');
+
+  // 7d. #28 ngan_ha_tinh_kinh_co antiPierceTurns cuts enemy defPierce & shieldPierce by 70%
+  const whaleDef = await compileCombatant(makeRawProfile({
+    id: 'whale_def',
+    name: 'Whale',
+    petType: 'ngan_ha_tinh_kinh_co',
+    isEvolved: true,
+    isHonNguyen: true,
+  }));
+  const piercerAtk = await compileCombatant(makeRawProfile({
+    id: 'piercer_r4',
+    name: 'Piercer',
+    petType: 'hoa_diem_ho',
+    weapon: 'weapon_epic_5',
+  }));
+  initGenesisBattleState([piercerAtk], [whaleDef], {});
+  triggerGenesisBattleStart([piercerAtk], [whaleDef], () => 0.5, {});
+  assert.equal(whaleDef.state.genesis.flags.antiPierceTurns, 3);
+  assert.ok(Math.abs(getGenesisAntiPierceCut(whaleDef, piercerAtk, 1) - 0.70) < 1e-6);
+  const atkRes = triggerAttackPhase(piercerAtk, whaleDef, 2000, () => 0.99, { multiplier: 1, isTrueDamage: false }, { turnNumber: 1 });
+  assert.ok(Math.abs(atkRes.shieldPiercePct - (0.25 * 0.30)) < 1e-6, `Expected 70% antiPierce cut on shieldPiercePct (got ${atkRes.shieldPiercePct})`);
+
+  // 7e. #12 linh_tieu_ngan_hac_co gains silverQuills on dodge & defense, never when attacking
+  const crane = await compileCombatant(makeRawProfile({
+    id: 'crane_r5',
+    name: 'Crane',
+    petType: 'linh_tieu_ngan_hac_co',
+    isEvolved: true,
+    isHonNguyen: true,
+  }));
+  initGenesisBattleState([crane], [dummyFoe], {});
+  triggerGenesisBattleStart([crane], [dummyFoe], () => 0.5, {});
+  assert.equal(crane.state.genesis.flags.silverQuills, 1);
+  // Attacking dummyFoe must NOT increment crane's quills
+  triggerGenesisPostDamage(dummyFoe, crane, { damageDealt: 1000 }, () => 0.5, { turnNumber: 1 });
+  assert.equal(crane.state.genesis.flags.silverQuills, 1, 'Crane must not gain silverQuills when attacking');
+  // Dodging via guaranteedDodgeHits increments silverQuills
+  crane.state.guaranteedDodgeHits = 1;
+  const dodgeRes = evaluateTargetDodgePhase(dummyFoe, crane, () => 0.5, { turnNumber: 1 });
+  assert.equal(dodgeRes?.isDodged, true);
+  assert.equal(crane.state.genesis.flags.silverQuills, 2, 'Crane must gain +1 silverQuill on dodge');
+  // Defending against hit increments silverQuills
+  triggerGenesisPostDamage(crane, dummyFoe, { damageDealt: 1000 }, () => 0.5, { turnNumber: 1 });
+  assert.equal(crane.state.genesis.flags.silverQuills, 3, 'Crane must gain +1 silverQuill when defending');
+
+  // 7f. #21 cuu_sac_linh_duong_co & #29 luu_ly_tinh_nga_co dodge bonuses + #29 buff shear stat cleanup
+  const goat = await compileCombatant(makeRawProfile({
+    id: 'goat_r5',
+    name: 'Goat',
+    petType: 'cuu_sac_linh_duong_co',
+    isEvolved: true,
+    isHonNguyen: true,
+  }));
+  initGenesisBattleState([goat], [dummyFoe], {});
+  assert.ok(Math.abs(getGenesisDodgeBonus(goat, dummyFoe) - 0.25) < 1e-6);
+
+  const moth = await compileCombatant(makeRawProfile({
+    id: 'moth_r5',
+    name: 'Moth',
+    petType: 'luu_ly_tinh_nga_co',
+    isEvolved: true,
+    isHonNguyen: true,
+  }));
+  const freshMothFoe = await compileCombatant(makeRawProfile({
+    id: 'fresh_moth_foe',
+    name: 'FreshFoe',
+    petType: 'hoa_diem_ho',
+  }));
+  initGenesisBattleState([moth], [freshMothFoe], {});
+  moth.state.burnTurns = 2;
+  freshMothFoe.state.poisonActive = true;
+  assert.ok(Math.abs(getGenesisDodgeBonus(moth, freshMothFoe) - 0.20) < 1e-6);
+
+  // Buff shear cleanup on ultAtkBuff when turns reaches 0
+  const baseFoeAtk = freshMothFoe.atk;
+  freshMothFoe.atk += 500;
+  freshMothFoe.state.ultAtkBuff = { amount: 500, turns: 1 };
+  freshMothFoe.state.damageReductionPct = 0.25;
+  freshMothFoe.state.damageReductionTurns = 1;
+  triggerDamageReceived(moth, 1000, freshMothFoe, () => 0.99, { turnNumber: 2 });
+  assert.equal(freshMothFoe.state.ultAtkBuff, null, 'Sheared ultAtkBuff must clear at 0 turns');
+  assert.equal(freshMothFoe.atk, baseFoeAtk, 'Sheared ultAtkBuff must subtract added ATK');
+  assert.equal(freshMothFoe.state.damageReductionPct, 0, 'Sheared damageReductionPct must reset at 0 turns');
+
+  // 7g. #24 dao_tri_bach_nga_co cleanseWardTurns persists through same-turn TurnStart and blocks CC in Turn 2
+  const goose = await compileCombatant(makeRawProfile({
+    id: 'goose_r5',
+    name: 'Goose',
+    petType: 'dao_tri_bach_nga_co',
+    soul: 'soul_epic_3',
+    isEvolved: true,
+    isHonNguyen: true,
+  }));
+  initGenesisBattleState([goose], [dummyFoe], {});
+  goose.state.atkDebuffTurns = 2;
+  const tsWard = triggerTurnStart(goose, dummyFoe, () => 0.99, 2);
+  assert.ok(tsWard);
+  assert.equal(goose.state.genesis.cleanseWardTurns, 1, 'Cleanse granted on turn 2 must stay active throughout turn 2');
+  assert.equal(isControlImmune(goose, 'cc'), true, 'Cleanse ward must protect Goose throughout the same turn');
+  // Next turn without debuffs: ward cleanly expires on turn 3
+  const tsWardNext = triggerTurnStart(goose, dummyFoe, () => 0.99, 3);
+  assert.ok(tsWardNext);
+  assert.equal(goose.state.genesis.cleanseWardTurns, 0, 'Cleanse ward must expire cleanly on next turn when not refreshed');
+
+  // 7h. thai_am_ngoc_tho_tien Mirror per-turn 1/3 proc (triggers on Turn 1 when rng < 1/3)
+  const rabbitA = await compileCombatant(makeRawProfile({
+    id: 'rab_a',
+    name: 'RabA',
+    petType: 'thai_am_ngoc_tho_tien',
+    isEvolved: true,
+    isHonNguyen: true,
+  }));
+  const peerB = await compileCombatant(makeRawProfile({
+    id: 'peer_b',
+    name: 'PeerB',
+    petType: 'bach_de_kiem_ho_quan',
+    isEvolved: true,
+    isHonNguyen: true,
+  }));
+  initGenesisBattleState([rabbitA], [peerB], {});
+  triggerGenesisTurnStart(rabbitA, peerB, () => 0.10, 1);
+  assert.equal(rabbitA.state.guaranteedDodgeHits, 1);
+  assert.equal(rabbitA.state.isDoubleTurn, true);
+  assert.equal(peerB.state.isStunned, true);
+
+  // 7i. Stunned early return in triggerTurnStart still runs passive Genesis ticks & #17 u_lam_hai_mau_co applies HAX penalty / Crit Resist / Ult CD delay
+  const jelly = await compileCombatant(makeRawProfile({
+    id: 'jelly_r5',
+    name: 'Jelly',
+    petType: 'u_lam_hai_mau_co',
+    isEvolved: true,
+    isHonNguyen: true,
+  }));
+  const tortoise = await compileCombatant(makeRawProfile({
+    id: 'tortoise_r5',
+    name: 'Tortoise',
+    petType: 'cuu_tran_ngoc_quy_co',
+    isEvolved: true,
+    isHonNguyen: true,
+  }));
+  initGenesisBattleState([tortoise], [jelly], {});
+  triggerGenesisBattleStart([tortoise], [jelly], () => 0.5, {});
+  tortoise.state.genesis.deferredEarthPool = 3000;
+  tortoise.state.genesis.deferredEarthTurns = 3;
+  tortoise.state.genesis.soulSeveredTurns = 2;
+  tortoise.state.isStunned = true;
+  const stunnedTs = triggerTurnStart(tortoise, jelly, () => 0.5, 2);
+  assert.equal(stunnedTs.skipTurn, true);
+  assert.equal(tortoise.state.genesis.soulSeveredTurns, 1, 'Stunned early return must still tick soulSeveredTurns');
+  assert.equal(tortoise.state.genesis.deferredEarthTurns, 2, 'Stunned early return must still tick deferredEarthPool');
+
+  assert.ok(jelly.state.genesis.critResistBonus > 0, '#17 u_lam_hai_mau_co must set critResistBonus');
+  tortoise.state.genesis.hitsTaken = 0;
+  jelly.state.genesis.flags.hitsTaken = 2;
+  tortoise.state.ultimate = { ...(tortoise.state.ultimate || {}), active: true, cooldown: 2, dmgDealt: 10000 };
+  triggerDamageReceived(jelly, 1000, tortoise, () => 0.99, { turnNumber: 2 });
+  assert.ok(tortoise.state.genesis.haxProcPenalty > 0, '#17 discharge must apply haxProcPenalty');
+  assert.ok(getHaxProcMultiplier(tortoise) < 1, 'getHaxProcMultiplier must reflect haxProcPenalty');
 });

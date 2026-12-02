@@ -44,6 +44,7 @@ import {
   triggerGenesisTurnEnd,
   consumeGenesisExtraHits,
   getGenesisFirstStrikeTier,
+  getGenesisAntiPierceCut,
   hasGenesisActiveUnit,
 } from './genesisEngine.js';
 import {
@@ -611,18 +612,22 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
             const baseDef = elemAdv.isTrueDamage
               ? 0
               : Math.max(0, Math.round(defender.def * (1 - totalDefRed)));
-            const effDefPierce = Math.min(1.0, Math.max(forcedDefPiercePct || 0, Number(genHitCtx.defPiercePct || 0)));
+            const targetAntiPierceCut = getGenesisAntiPierceCut(defender, striker, turn, gCtxOpts);
+            let effDefPierce = Math.min(1.0, Math.max(forcedDefPiercePct || 0, Number(genHitCtx.defPiercePct || 0)));
+            if (targetAntiPierceCut > 0) effDefPierce = Math.max(0, effDefPierce * (1 - targetAntiPierceCut));
             const effDef = effDefPierce >= 1.0 ? 0 : Math.floor(baseDef * (1 - effDefPierce));
             const effElemMult = Math.max(Number(elemAdv.multiplier || 1), Number(genHitCtx.minElemMultiplier || 0));
             const targetTrueRes = getTrueDamageResistPct(defender, striker, turn, gCtxOpts);
             const computedForcedDmg = Math.max(50, Math.floor((forcedDamage - effDef * 0.35) * effElemMult * Number(genHitCtx.dmgMult || 1)))
               + Math.floor(Number(genHitCtx.bonusTrueDmg || 0) * Math.max(0, 1 - targetTrueRes));
+            let effShieldPierce = Math.min(1, Math.max(0, Number(forcedShieldPiercePct || 0) + Number(strikerOwnBuffs.shieldPiercePct || 0) + Number(genHitCtx.shieldPiercePct || 0)));
+            if (targetAntiPierceCut > 0) effShieldPierce = Math.max(0, effShieldPierce * (1 - targetAntiPierceCut));
             const mergedLabel = [extraLabel, ...(Array.isArray(genHitCtx.notes) ? genHitCtx.notes : [])].filter(Boolean).join(' + ') || null;
             attackPhase = {
               damage: computedForcedDmg,
               isCrit: false,
               isMiss: false,
-              shieldPiercePct: Math.min(1, Math.max(0, Number(forcedShieldPiercePct || 0) + Number(strikerOwnBuffs.shieldPiercePct || 0) + Number(genHitCtx.shieldPiercePct || 0))),
+              shieldPiercePct: effShieldPierce,
               shieldDamageMult: Math.max(1.0, Number(forcedShieldDamageMult || 1.0), Number(genHitCtx.shieldDamageMult || 1.0)),
               lifestealPct: Math.min(0.65, Number(genHitCtx.lifestealPct || 0)),
               onHitMaxHpHealPct: 0,
@@ -808,6 +813,11 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
               if (liActor.survived && liActor.skill) notes.push(liActor.skill);
             }
           }
+        }
+
+        if (striker.currentHp <= 0 && striker.id !== defender.id) {
+          const liRecv = triggerLethalInterception(striker, defender, rng, turn, gCtxOpts);
+          if (liRecv.survived && liRecv.skill) notes.push(liRecv.skill);
         }
 
         // Chặn Đòn Chí Tử (Bất Tử / Kim Thân Hộ Mệnh) hoặc Hậu Sát Thương

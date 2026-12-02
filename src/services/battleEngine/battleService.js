@@ -73,6 +73,7 @@ import {
   triggerGenesisTurnEnd,
   consumeGenesisExtraHits,
   getGenesisFirstStrikeTier,
+  getGenesisAntiPierceCut,
   hasGenesisActiveUnit,
 } from './genesisEngine.js';
 
@@ -1203,13 +1204,17 @@ function executeHit({
     } else {
       const totalDefRed = Math.min(0.75, (target.state?.defDebuffPct || 0) + Number(target.domainRuntime?.incomingDebuffs?.defReductionPct || 0));
       const baseDefTarget = elemData.isTrueDamage ? 0 : Math.max(0, Math.round(target.def * (1 - totalDefRed)));
-      const effDefPierce = Math.min(1.0, Math.max(forcedDefPiercePct, Number(genHitCtx.defPiercePct || 0)));
+      const targetAntiPierceCut = getGenesisAntiPierceCut(target, actor, turnNumber, gCtxOpts);
+      let effDefPierce = Math.min(1.0, Math.max(forcedDefPiercePct, Number(genHitCtx.defPiercePct || 0)));
+      if (targetAntiPierceCut > 0) effDefPierce = Math.max(0, effDefPierce * (1 - targetAntiPierceCut));
       const effDef = effDefPierce >= 1.0 ? 0 : Math.floor(baseDefTarget * Math.max(0, 1 - effDefPierce));
       const effElemMult = Math.max(Number(elemData.multiplier || 1), Number(genHitCtx.minElemMultiplier || 0));
       const targetTrueRes = getTrueDamageResistPct(target, actor, turnNumber, gCtxOpts);
       const calc = Math.max(50, Math.floor((forcedDamage - effDef * 0.4) * effElemMult * Number(genHitCtx.dmgMult || 1)))
         + Math.floor(Number(genHitCtx.bonusTrueDmg || 0) * Math.max(0, 1 - targetTrueRes));
       const actorDomShieldPierce = Number(actor.domainRuntime?.own?.buffs?.shieldPiercePct || 0);
+      let effShieldPierce = Math.min(1, Math.max(0, Number(forcedShieldPiercePct || 0) + actorDomShieldPierce + Number(genHitCtx.shieldPiercePct || 0)));
+      if (targetAntiPierceCut > 0) effShieldPierce = Math.max(0, effShieldPierce * (1 - targetAntiPierceCut));
       const mergedLabel = !fastMode
         ? [label, ...(Array.isArray(genHitCtx.notes) ? genHitCtx.notes : [])].filter(Boolean).join(' + ') || null
         : null;
@@ -1219,7 +1224,7 @@ function executeHit({
         isMiss: false,
         isDodged: false,
         triggerCounter: false,
-        shieldPiercePct: Math.min(1, Math.max(0, Number(forcedShieldPiercePct || 0) + actorDomShieldPierce + Number(genHitCtx.shieldPiercePct || 0))),
+        shieldPiercePct: effShieldPierce,
         shieldDamageMult: Math.max(1.0, Number(forcedShieldDamageMult || 1.0), Number(genHitCtx.shieldDamageMult || 1.0)),
         bonusTrueOnShieldBreakPct: 0,
         ignoreEnemyDmgRedPct: Math.min(1.0, Number(genHitCtx.ignoreEnemyDmgRedPct || 0)),
@@ -1404,6 +1409,11 @@ function executeHit({
           if (li.survived && li.skill) pushNote(li.skill);
         }
       }
+    }
+
+    if (actor.currentHp <= 0 && !selfHit) {
+      const liRecv = triggerLethalInterception(actor, target, rng, turnNumber, gCtxOpts);
+      if (liRecv.survived && liRecv.skill) pushNote(liRecv.skill);
     }
 
     if (target.currentHp > 0) {

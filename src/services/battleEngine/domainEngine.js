@@ -595,7 +595,7 @@ export function processTurnDomainPhase(turnNumber, attacker, defender, domainSta
 
     const cleanCount = Number(mods.buffs?.cleansePerTurn || 0);
     if (cleanCount > 0) {
-      const cleansed = cleanseCombatantDebuffs(owner, cleanCount);
+      const cleansed = cleanseCombatantDebuffs(owner, cleanCount, turnNumber);
       if (cleansed.length > 0) {
         events.push({
           actor: owner.id,

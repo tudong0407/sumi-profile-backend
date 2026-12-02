@@ -504,7 +504,7 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
   // 6. Thanh tẩy toàn bộ debuff bản thân (nếu có reflectAllDebuffs thì giữ debuff tới Bước 10 để phản trước khi cleanse!)
   let cleansedSelf = false;
   if (ef.cleanseAll && !ef.reflectAllDebuffs && actor.currentHp > 0) {
-    cleanseCombatantDebuffs(actor, 99);
+    cleanseCombatantDebuffs(actor, 99, turnNumber);
     cleansedSelf = true;
     if (!fastMode) pushLog('Thanh Tẩy Toàn Bộ Debuff');
   }
@@ -648,7 +648,7 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
     }
     if (ef.reflectAllDebuffs) {
       copyActiveDebuffsOntoTarget(actor, target, rng);
-      const cl = cleanseCombatantDebuffs(actor, 99);
+      const cl = cleanseCombatantDebuffs(actor, 99, turnNumber);
       cleansedSelf = true;
       if (cl.length > 0 && !fastMode) pushLog(`Phản Ngược ${cl.length} Debuff`);
     }
@@ -660,7 +660,7 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
     }
   }
   if (ef.cleanseAll && !cleansedSelf && actor.currentHp > 0) {
-    cleanseCombatantDebuffs(actor, 99);
+    cleanseCombatantDebuffs(actor, 99, turnNumber);
     if (!fastMode) pushLog('Thanh Tẩy Toàn Bộ Debuff');
   }
 
@@ -718,7 +718,7 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
 
   // Check Lethal Interception nếu target về 0 HP sau Ultimate
   if (target.currentHp <= 0) {
-    const li = triggerLethalInterception(target, actor, rng, turnNumber);
+    const li = triggerLethalInterception(target, actor, rng, turnNumber, lawOpts);
     if (li?.survived && li.skill) {
       if (!fastMode) pushLog(li.skill);
     }
@@ -766,7 +766,9 @@ export function tryTriggerUltimate(actor, target, options = {}) {
       name: `Cướp Đạo • ${def.name}`,
       effect: amplifyStolenEffect(ef, targetUlt.ultDef.effect.stolenAmpMult || 1.25),
     };
-    u.cooldown = Math.max(1, Number(def.cooldownTurns || 4));
+    const genUltDelay = Math.max(0, Number(actor.state?.genesis?.ultCooldownDelay || 0));
+    if (actor.state?.genesis) actor.state.genesis.ultCooldownDelay = 0;
+    u.cooldown = Math.max(1, Number(def.cooldownTurns || 4)) + genUltDelay;
     u.nullifiedCount = Number(u.nullifiedCount || 0) + 1;
     resetAccumulators(u);
 
@@ -822,7 +824,9 @@ export function tryTriggerUltimate(actor, target, options = {}) {
 
   const res = applyUltimateEffects(actor, target, activeDef, { rng, turnNumber, fastMode, mode, dungeonRules });
   u.triggerCount += 1;
-  u.cooldown = Math.max(1, Number(activeDef.cooldownTurns || 4));
+  const genOwnDelay = Math.max(0, Number(actor.state?.genesis?.ultCooldownDelay || 0));
+  if (actor.state?.genesis) actor.state.genesis.ultCooldownDelay = 0;
+  u.cooldown = Math.max(1, Number(activeDef.cooldownTurns || 4)) + genOwnDelay;
   resetAccumulators(u);
 
   return {
