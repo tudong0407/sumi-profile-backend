@@ -1395,15 +1395,24 @@ export async function equipTarget(userId, payload = {}) {
     const bg = BACKGROUND_BY_ID[targetId];
     if (!bg) return { success: false, status: 404, error: 'BG_NOT_FOUND', message: `Không tìm thấy Background '${targetId}'.` };
 
-    if (bg.price > 0) {
-      const { data: ownBg } = await supabase
-        .from('user_inventory')
-        .select('quantity')
-        .eq('user_id', cleanId)
-        .eq('item_id', bg.bg_id)
-        .maybeSingle();
-      if (!ownBg || ownBg.quantity < 1) {
-        return { success: false, status: 403, error: 'BG_NOT_OWNED', message: `Bạn chưa mở khóa nền **${bg.name}**. Hãy mua trong \`/shop\`!` };
+    if (bg.price > 0 || bg.is_hon_nguyen_exclusive) {
+      if (cleanId !== FUYUMI_USER_ID) {
+        const { data: ownBg } = await supabase
+          .from('user_inventory')
+          .select('quantity')
+          .eq('user_id', cleanId)
+          .eq('item_id', bg.bg_id)
+          .maybeSingle();
+        if (!ownBg || ownBg.quantity < 1) {
+          return {
+            success: false,
+            status: 403,
+            error: 'BG_NOT_OWNED',
+            message: bg.is_hon_nguyen_exclusive
+              ? `Bạn chưa mở khóa nền **${bg.name}**. Hãy đột phá **Tối Thượng Hồn Nguyên** trong \`/tienhoa\` để nhận vĩnh viễn!`
+              : `Bạn chưa mở khóa nền **${bg.name}**. Hãy mua trong \`/shop\`!`,
+          };
+        }
       }
     }
 
@@ -3529,18 +3538,20 @@ function resolveFramesTabAndSort(options = {}) {
 
 function getCosmeticRarityScore(item) {
   if (!item) return 0;
+  if (item.is_hon_nguyen_exclusive) return 7;
   if (item.is_bond_exclusive) return 6;
   const rk = String(item.rarity_key || '').trim().toLowerCase();
-  const map = { supreme: 5, mythic: 4, epic: 3, rare: 2, common: 1 };
+  const map = { hon_nguyen: 7, supreme: 5, mythic: 4, epic: 3, rare: 2, common: 1 };
   return map[rk] || (Number(item.price || 0) > 0 ? 1 : 0);
 }
 
 function getCosmeticBuffTag(item) {
   if (!item) return '';
+  if (item.is_hon_nguyen_exclusive) return item.file ? '+12% EXP & LT' : '+55% LT & EXP';
   if (item.is_bond_exclusive) return '+50% LT & EXP';
   if (item.is_merchant_exclusive) return item.buff_desc || '+4%..+10% EXP & LT';
   const rk = String(item.rarity_key || '').toLowerCase();
-  const map = { common: '+2% EXP & LT', rare: '+4% EXP & LT', epic: '+7% EXP & LT', mythic: '+10% EXP & LT' };
+  const map = { common: '+2% EXP & LT', rare: '+4% EXP & LT', epic: '+7% EXP & LT', mythic: '+10% EXP & LT', hon_nguyen: '+12% EXP & LT' };
   return Number(item.price || 0) > 0 ? (map[rk] || '') : 'Mặc định';
 }
 
@@ -3706,9 +3717,9 @@ export async function getFramesOverview(userId, options = {}) {
     const paged = paginateFormattedLines(ownedFramesList, (f) => {
       const isEquipped = f.frame_id === equippedFrameId;
       const activeTag = isEquipped ? ` ${uiEm('ui_check')} **Đang đeo**` : '';
-      const tierTxt = f.is_bond_exclusive ? 'Chân Thần' : (f.rarity || 'Thường');
+      const tierTxt = f.is_hon_nguyen_exclusive ? 'Hồn Nguyên' : f.is_bond_exclusive ? 'Chân Thần' : (f.rarity || 'Thường');
       const buffTag = getCosmeticBuffTag(f);
-      const tEm = f.is_bond_exclusive ? tierEmoji('supreme') : tierEmoji(f.rarity_key || 'common');
+      const tEm = f.is_hon_nguyen_exclusive ? tierEmoji('hon_nguyen') : f.is_bond_exclusive ? tierEmoji('supreme') : tierEmoji(f.rarity_key || 'common');
       return `• ${tEm} **${f.name}**${activeTag} *(Hạng ${tierTxt} • ${buffTag})*\n\u00A0\u00A0↳ ID: \`${f.frame_id}\``;
     }, { page: reqPage, pageSize: 12, maxChars: 2900 });
     page = paged.page;

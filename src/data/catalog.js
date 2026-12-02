@@ -8,7 +8,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { em, tierEmoji, tierEmojiKey, roleTierEmoji, roleTierEmojiKey, itemEmoji, itemEmojiKey, petEmoji, petEmojiKey, ringEmoji, elementEmoji, gradeEmoji, gradeEmojiKey, domainEmoji, domainEmojiKey, senseEmoji, senseEmojiKey, realmEmojiById, realmEmojiKeyById, farmEmoji, uiEm } from '../config/emojiHelper.js';
 import { V15_AVATAR_FRAME_SPECS } from './v15AssetsCatalog.js';
-import { buildV18BondAvatarFrames, V20_MERCHANT_AVATAR_FRAMES } from './v18BondFrameCatalog.js';
+import {
+  buildV18BondAvatarFrames,
+  buildV20HonNguyenAvatarFrames,
+  buildV20HonNguyenBackgrounds,
+  V20_MERCHANT_AVATAR_FRAMES,
+} from './v18BondFrameCatalog.js';
 import { getRuntimeConfig } from '../services/runtimeConfigService.js';
 import {
   V13_DOMAIN_ELEMENTS,
@@ -488,6 +493,7 @@ export const ALL_CONSUMABLE_BY_ID = Object.fromEntries(ALL_CONSUMABLES.map((c) =
  * Danh mục 29 Khung Viền Avatar (/shop Quầy Viền Avatar + Shop Đặc Biệt + /equip)
  */
 export const V18_BOND_AVATAR_FRAMES = buildV18BondAvatarFrames(PET_BY_TYPE);
+export const V20_HON_NGUYEN_AVATAR_FRAMES = buildV20HonNguyenAvatarFrames(ALL_V20_HON_NGUYEN_BY_PET, PET_BY_TYPE);
 export { V20_MERCHANT_AVATAR_FRAMES };
 
 export const AVATAR_FRAMES = [
@@ -501,6 +507,7 @@ export const AVATAR_FRAMES = [
     token_required: true,
   })),
   ...V18_BOND_AVATAR_FRAMES,
+  ...V20_HON_NGUYEN_AVATAR_FRAMES,
   ...V20_MERCHANT_AVATAR_FRAMES,
 ];
 
@@ -776,8 +783,10 @@ export const BACKGROUND_CATALOG = [
   { bg_id: 'bg_pin_3_celestial_moon.jpg', name: 'Ngân Hà Trăng Sáng Pastel', rarity: 'Tiên Phẩm', rarity_key: 'epic', price: 1500, file: 'backgrounds/bg_pin_3_celestial_moon.jpg', available: true },
   { bg_id: 'bg_pin_4_lantern_blossom.jpg', name: 'Hoa Đăng Tiên Cảnh Ấm Áp', rarity: 'Linh Phẩm', rarity_key: 'rare', price: 800, file: 'backgrounds/bg_pin_4_lantern_blossom.jpg', available: true },
   { bg_id: 'bg_pin_5_witch_spirit.jpg', name: 'Linh Hồn Ma Nhỏ Bí Ngô', rarity: 'Linh Phẩm', rarity_key: 'rare', price: 700, file: 'backgrounds/bg_pin_5_witch_spirit.jpg', available: true },
+  ...buildV20HonNguyenBackgrounds(ALL_V20_HON_NGUYEN_BY_PET, PET_BY_TYPE),
 ];
 
+export const V20_HON_NGUYEN_BACKGROUNDS = BACKGROUND_CATALOG.filter((b) => b.is_hon_nguyen_exclusive);
 export const BACKGROUND_BY_ID = Object.fromEntries(BACKGROUND_CATALOG.map((b) => [b.bg_id, b]));
 
 /**
@@ -790,6 +799,7 @@ export const COSMETIC_BUFF_BY_RARITY = {
   rare: { expPct: 4, ltPct: 4 },
   epic: { expPct: 7, ltPct: 7 },
   mythic: { expPct: 10, ltPct: 10 },
+  hon_nguyen: { expPct: 12, ltPct: 12 },
 };
 
 export function getCosmeticBuffByRarity(rarityKey, isPaid = true) {
@@ -813,7 +823,13 @@ export function computeCosmeticBuffTotals(avatarFrame = 'default', backgroundUrl
     frameRarity = 'Thần Thoại';
   } else if (fId && fId !== 'default') {
     const fMeta = AVATAR_FRAME_BY_ID[fId];
-    if (fMeta?.is_bond_exclusive) {
+    if (fMeta?.is_hon_nguyen_exclusive) {
+      frameExpPct = 55;
+      bondFrameDailyJobLtPct = 55;
+      frameLtPct = 0;
+      frameName = fMeta.name;
+      frameRarity = fMeta.rarity || 'Tối Thượng Hồn Nguyên';
+    } else if (fMeta?.is_bond_exclusive) {
       frameExpPct = 50;
       bondFrameDailyJobLtPct = 50;
       frameLtPct = 0;
@@ -850,7 +866,7 @@ export function computeCosmeticBuffTotals(avatarFrame = 'default', backgroundUrl
     const bgMeta = BACKGROUND_BY_ID[rawBg]
       || BACKGROUND_BY_ID[strippedBg]
       || BACKGROUND_CATALOG.find((b) => b.file === rawBg || `assets/${b.file}` === rawBg);
-    if (bgMeta && Number(bgMeta.price || 0) > 0) {
+    if (bgMeta && (Number(bgMeta.price || 0) > 0 || bgMeta.is_hon_nguyen_exclusive)) {
       const b = getCosmeticBuffByRarity(bgMeta.rarity_key, true);
       bgExpPct = b.expPct;
       bgLtPct = b.ltPct;

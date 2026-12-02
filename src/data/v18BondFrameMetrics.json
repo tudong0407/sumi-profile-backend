@@ -244,5 +244,191 @@
     "cy": 261,
     "rTuck": 180,
     "rUnder": 196
+  },
+  "frame_hon_nguyen_bach_de_kiem_ho_quan": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 184,
+    "rUnder": 196
+  },
+  "frame_hon_nguyen_cuu_sac_linh_duong_co": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 185,
+    "rUnder": 197
+  },
+  "frame_hon_nguyen_cuu_thien_long_phuong_co": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 185,
+    "rUnder": 197
+  },
+  "frame_hon_nguyen_cuu_tran_ngoc_quy_co": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 184,
+    "rUnder": 196
+  },
+  "frame_hon_nguyen_cuu_vi_hong_ho": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 183,
+    "rUnder": 195
+  },
+  "frame_hon_nguyen_da_uyen_huyen_nha_co": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 185,
+    "rUnder": 197
+  },
+  "frame_hon_nguyen_dao_tri_bach_nga_co": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 185,
+    "rUnder": 197
+  },
+  "frame_hon_nguyen_han_kim_tuyet_bao_co": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 185,
+    "rUnder": 197
+  },
+  "frame_hon_nguyen_hoang_thien_ky_lan_quan": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 184,
+    "rUnder": 196
+  },
+  "frame_hon_nguyen_hong_lien_cam_ly_tien": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 184,
+    "rUnder": 196
+  },
+  "frame_hon_nguyen_hong_mong_cuu_vy_tien": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 185,
+    "rUnder": 197
+  },
+  "frame_hon_nguyen_hong_mong_dao_lien_co": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 185,
+    "rUnder": 197
+  },
+  "frame_hon_nguyen_huyet_nguyet_thien_lang_nu": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 187,
+    "rUnder": 199
+  },
+  "frame_hon_nguyen_kinh_loi_tu_yen_co": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 185,
+    "rUnder": 197
+  },
+  "frame_hon_nguyen_lac_anh_dao_linh_tien": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 185,
+    "rUnder": 197
+  },
+  "frame_hon_nguyen_linh_tieu_ngan_hac_co": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 184,
+    "rUnder": 196
+  },
+  "frame_hon_nguyen_luc_anh_khong_tuoc_co": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 185,
+    "rUnder": 197
+  },
+  "frame_hon_nguyen_luu_ly_tinh_nga_co": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 184,
+    "rUnder": 196
+  },
+  "frame_hon_nguyen_ngan_ha_tinh_kinh_co": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 185,
+    "rUnder": 197
+  },
+  "frame_hon_nguyen_thai_am_ngoc_tho_tien": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 185,
+    "rUnder": 197
+  },
+  "frame_hon_nguyen_thien_am_loi_thien_co": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 185,
+    "rUnder": 197
+  },
+  "frame_hon_nguyen_thien_quang_huyen_diep_tien": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 186,
+    "rUnder": 198
+  },
+  "frame_hon_nguyen_thuong_hai_long_nu": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 186,
+    "rUnder": 198
+  },
+  "frame_hon_nguyen_tinh_ha_nguyet_mieu_co": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 185,
+    "rUnder": 197
+  },
+  "frame_hon_nguyen_tu_tieu_loi_ho_quan": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 185,
+    "rUnder": 197
+  },
+  "frame_hon_nguyen_tuyet_da_ngan_xa_co": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 185,
+    "rUnder": 197
+  },
+  "frame_hon_nguyen_u_lam_hai_mau_co": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 185,
+    "rUnder": 197
+  },
+  "frame_hon_nguyen_van_hoa_linh_loc_co": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 186,
+    "rUnder": 198
+  },
+  "frame_hon_nguyen_xich_diem_phuong_hoang_co": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 184,
+    "rUnder": 196
+  },
+  "frame_hon_nguyen_xich_nhat_kim_o_nu": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 184,
+    "rUnder": 196
+  },
+  "frame_hon_nguyen_xich_tieu_huynh_hoa_co": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 185,
+    "rUnder": 197
   }
 }

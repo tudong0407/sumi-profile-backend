@@ -191,9 +191,9 @@ describe('Ver 2.0 Phase 2D — /quanli Ecosystem, 231 Tastes, Discontent & Launc
       assert.ok(fb.target >= 8750 && fb.target <= 15000);
     }
 
-    // 3 Merchant Avatar Frames
+    // 3 Merchant Avatar Frames + 31 Hon Nguyen Avatar Frames
     assert.equal(V20_MERCHANT_AVATAR_FRAMES.length, 3);
-    assert.equal(AVATAR_FRAMES.length, 124);
+    assert.equal(AVATAR_FRAMES.length, 155);
     for (const fId of ['frame_merchant_bronze', 'frame_merchant_jade', 'frame_merchant_sovereign']) {
       const fm = AVATAR_FRAME_BY_ID[fId];
       assert.ok(fm && fm.price === 0 && fm.is_merchant_exclusive === true);

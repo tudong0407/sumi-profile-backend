@@ -1584,6 +1584,9 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
     const nextDaoTinh = await consumeInventoryQty(cleanId, inv, 'hon_nguyen_dao_tinh', HON_NGUYEN_DAO_TINH_COST, nowIso);
     const nextEvoCrystal = await consumeInventoryQty(cleanId, inv, 'evo_crystal', HON_NGUYEN_EVO_CRYSTAL_COST, nowIso);
 
+    const hnFrameId = `frame_hon_nguyen_${target.pet_type}`;
+    const hnBgId = `bg_hon_nguyen_${target.pet_type}.webp`;
+
     if (supabase) {
       const [uRes, petRes] = await Promise.all([
         supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', cleanId),
@@ -1598,6 +1601,14 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
           spd: scaled.spd,
           power_score: nextPowerScore,
         }).eq('pet_id', target.pet_id),
+        supabase.from('user_frames').upsert(
+          { user_id: cleanId, frame_id: hnFrameId, purchased_at: nowIso },
+          { onConflict: 'user_id,frame_id' },
+        ),
+        supabase.from('user_inventory').upsert(
+          { user_id: cleanId, item_id: hnBgId, item_category: 'background', quantity: 1, updated_at: nowIso },
+          { onConflict: 'user_id,item_id' },
+        ),
       ]);
       assertEvoDbOk(uRes, 'evolveHonNguyen:user');
       assertEvoDbOk(petRes, 'evolveHonNguyen:pet');
@@ -1614,6 +1625,9 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
       target.def = scaled.def;
       target.spd = scaled.spd;
       target.power_score = nextPowerScore;
+      user.owned_frames = Array.isArray(user.owned_frames) ? user.owned_frames : [];
+      if (!user.owned_frames.includes(hnFrameId)) user.owned_frames.push(hnFrameId);
+      inv[hnBgId] = Math.max(1, Number(inv[hnBgId] || 0));
     }
     if (target.is_active && supabase) {
       await onActivePetOrPowerChanged(cleanId, { now });
@@ -1624,6 +1638,7 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
       `${petEmoji(target.pet_type, '', true, true)} **${hnEntry.hon_nguyen_name}** chính thức chứng đạo **TỐI THƯỢNG HỒN NGUYÊN**!`,
       `• **Chỉ số mới:** ATK **${scaled.atk.toLocaleString('vi-VN')}** • DEF **${scaled.def.toLocaleString('vi-VN')}** • SPD **${scaled.spd.toLocaleString('vi-VN')}** • +28% Trần MaxHP`,
       upgradedUlt ? `• **Ultimate Hồn Nguyên:** **${upgradedUlt.name}** — *${upgradedUlt.desc}*` : '',
+      `• **Quà Độc Quyền Hồn Nguyên:** Mở khóa **\`${hnFrameId}\`** *(Khung Avatar +55%)* & **\`${hnBgId}\`** *(Ảnh Nền +12%)* — trang bị ngay tại \`/frames\`!`,
     ].filter(Boolean).join('\n');
 
     return withEvolutionBotGhostContract({
@@ -1637,6 +1652,8 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
       hon_nguyen_name: hnEntry.hon_nguyen_name,
       new_stats: scaled,
       ultimate: upgradedUlt,
+      unlocked_frame_id: hnFrameId,
+      unlocked_bg_id: hnBgId,
       lt_spent: ltCost,
       linh_thach: nextBal,
       hon_nguyen_dao_tinh_remaining: nextDaoTinh,

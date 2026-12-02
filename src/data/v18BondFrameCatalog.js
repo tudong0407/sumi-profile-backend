@@ -183,3 +183,56 @@ export const V20_MERCHANT_AVATAR_FRAMES = [
 
 export const MERCHANT_AVATAR_FRAMES = V20_MERCHANT_AVATAR_FRAMES;
 
+export function buildV20HonNguyenAvatarFrames(honNguyenByPet = {}, petByType = {}) {
+  return Object.entries(honNguyenByPet).map(([petType, hnMeta]) => {
+    const isFuyumi = petType === 'cuu_vi_hong_ho';
+    const hnName = String(hnMeta?.hon_nguyen_name || petByType[petType]?.pet_name || petType).replace(/[«»]/g, '').trim();
+    return {
+      frame_id: `frame_hon_nguyen_${petType}`,
+      pet_type: petType,
+      name: isFuyumi
+        ? 'Hồng - Nguyên Sơ Thánh Nữ • Hồn Nguyên Khung'
+        : `Khung Hồn Nguyên • ${hnName}`,
+      price: 0,
+      rarity: 'Tối Thượng Hồn Nguyên',
+      rarity_key: 'hon_nguyen',
+      category: 'hon_nguyen_exclusive',
+      is_hon_nguyen_exclusive: true,
+      token_required: false,
+      unlock_desc: isFuyumi
+        ? 'Đột phá Tối Thượng Hồn Nguyên cùng « Hồng - Nguyên Sơ Thánh Nữ » (/tienhoa).'
+        : `Đột phá Tối Thượng Hồn Nguyên cùng ${hnName} (/tienhoa).`,
+      description: isFuyumi
+        ? 'Khung Hồn Nguyên độc tôn mở khóa khi Cửu Vĩ Hồng Hồ chứng đạo Tối Thượng Hồn Nguyên (+55% LT Điểm danh/Nghề & +55% EXP Chat/Voice).'
+        : `Khung Hồn Nguyên độc quyền mở khóa khi ${hnName} chứng đạo Tối Thượng Hồn Nguyên (+55% LT Điểm danh/Nghề & +55% EXP Chat/Voice).`,
+      buffs: { ltPct: 55, expPct: 55 },
+      buff_desc: '+55% LT (Điểm danh & Nghề) • +55% EXP (Chat & Voice)',
+      image_path: `frames/frame_hon_nguyen_${petType}.png`,
+    };
+  });
+}
+
+export function buildV20HonNguyenBackgrounds(honNguyenByPet = {}, petByType = {}) {
+  return Object.entries(honNguyenByPet).map(([petType, hnMeta]) => {
+    const isFuyumi = petType === 'cuu_vi_hong_ho';
+    const hnName = String(hnMeta?.hon_nguyen_name || petByType[petType]?.pet_name || petType).replace(/[«»]/g, '').trim();
+    return {
+      bg_id: `bg_hon_nguyen_${petType}.webp`,
+      pet_type: petType,
+      name: isFuyumi
+        ? 'Hồng Mông Cửu Vĩ Tiên Điện • Hồn Nguyên Cảnh'
+        : `Thánh Cảnh Hồn Nguyên • ${hnName}`,
+      rarity: 'Tối Thượng Hồn Nguyên',
+      rarity_key: 'hon_nguyen',
+      price: 0,
+      is_hon_nguyen_exclusive: true,
+      file: `backgrounds/bg_hon_nguyen_${petType}.webp`,
+      available: true,
+      unlock_desc: isFuyumi
+        ? 'Đột phá Tối Thượng Hồn Nguyên cùng « Hồng - Nguyên Sơ Thánh Nữ » (/tienhoa).'
+        : `Đột phá Tối Thượng Hồn Nguyên cùng ${hnName} (/tienhoa).`,
+    };
+  });
+}
+
+
