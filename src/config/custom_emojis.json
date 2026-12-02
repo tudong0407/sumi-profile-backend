@@ -408,10 +408,10 @@
     "tag": "<:domain_unique_2:1574150177504362687>"
   },
   "domain_unique_3": {
-    "id": "1574150198966493385",
+    "id": "1577679080420024431",
     "name": "domain_unique_3",
     "animated": false,
-    "tag": "<:domain_unique_3:1574150198966493385>"
+    "tag": "<:domain_unique_3:1577679080420024431>"
   },
   "domain_unique_4": {
     "id": "1574150218654683196",
@@ -2208,16 +2208,16 @@
     "tag": "<:realm_common_3:1574151920464040107>"
   },
   "realm_epic_1": {
-    "id": "1574151938746884290",
+    "id": "1577679229494239242",
     "name": "realm_epic_1",
     "animated": false,
-    "tag": "<:realm_epic_1:1574151938746884290>"
+    "tag": "<:realm_epic_1:1577679229494239242>"
   },
   "realm_epic_2": {
-    "id": "1574151957269184638",
+    "id": "1577679266529681438",
     "name": "realm_epic_2",
     "animated": false,
-    "tag": "<:realm_epic_2:1574151957269184638>"
+    "tag": "<:realm_epic_2:1577679266529681438>"
   },
   "realm_epic_3": {
     "id": "1574151974998249684",
@@ -2250,10 +2250,10 @@
     "tag": "<:realm_mythic_3:1574152050680397965>"
   },
   "realm_mythic_4": {
-    "id": "1574152081831366746",
+    "id": "1577679393663357070",
     "name": "realm_mythic_4",
     "animated": false,
-    "tag": "<:realm_mythic_4:1574152081831366746>"
+    "tag": "<:realm_mythic_4:1577679393663357070>"
   },
   "realm_rare_1": {
     "id": "1574152109924810924",
@@ -2412,10 +2412,10 @@
     "tag": "<:sense_rare_3:1574152620996690070>"
   },
   "sense_unique_1": {
-    "id": "1574152641385074739",
+    "id": "1577679425221173308",
     "name": "sense_unique_1",
     "animated": false,
-    "tag": "<:sense_unique_1:1574152641385074739>"
+    "tag": "<:sense_unique_1:1577679425221173308>"
   },
   "sense_unique_2": {
     "id": "1574152659500269719",
@@ -3252,10 +3252,10 @@
     "tag": "<:thai_duong_than_su:1574153627214286938>"
   },
   "thai_so_cuu_phuong_hoang": {
-    "id": "1574153644654198875",
+    "id": "1577679547761959033",
     "name": "thai_so_cuu_phuong_hoang",
     "animated": false,
-    "tag": "<:thai_so_cuu_phuong_hoang:1574153644654198875>"
+    "tag": "<:thai_so_cuu_phuong_hoang:1577679547761959033>"
   },
   "thanh_bang_hai_hoang": {
     "id": "1574153668222132306",
@@ -3408,10 +3408,10 @@
     "tag": "<:u_lam_linh_diep:1574153935038578708>"
   },
   "u_linh_kiem_ma": {
-    "id": "1574153955804577793",
+    "id": "1577679605572051054",
     "name": "u_linh_kiem_ma",
     "animated": false,
-    "tag": "<:u_linh_kiem_ma:1574153955804577793>"
+    "tag": "<:u_linh_kiem_ma:1577679605572051054>"
   },
   "u_linh_tieu_mieu": {
     "id": "1573660266619478026",
@@ -5718,10 +5718,10 @@
     "tag": "<:sense_unique_4:1575805444755161169>"
   },
   "sense_unique_5": {
-    "id": "1575805456457404416",
+    "id": "1577679472428318720",
     "name": "sense_unique_5",
     "animated": false,
-    "tag": "<:sense_unique_5:1575805456457404416>"
+    "tag": "<:sense_unique_5:1577679472428318720>"
   },
   "sense_unique_6": {
     "id": "1575805467463123065",
@@ -6036,10 +6036,10 @@
     "tag": "<:realm_mythic_21:1575806172735344742>"
   },
   "realm_mythic_22": {
-    "id": "1575806185204883588",
+    "id": "1577679304815280351",
     "name": "realm_mythic_22",
     "animated": false,
-    "tag": "<:realm_mythic_22:1575806185204883588>"
+    "tag": "<:realm_mythic_22:1577679304815280351>"
   },
   "realm_mythic_23": {
     "id": "1575806195485245520",
@@ -6768,16 +6768,16 @@
     "tag": "<:hong_mong_cuu_vy_tien_hn:1577626348950786171>"
   },
   "hong_mong_dao_lien_co": {
-    "id": "1577626359478489150",
+    "id": "1577679107452571648",
     "name": "hong_mong_dao_lien_co",
     "animated": false,
-    "tag": "<:hong_mong_dao_lien_co:1577626359478489150>"
+    "tag": "<:hong_mong_dao_lien_co:1577679107452571648>"
   },
   "hong_mong_dao_lien_co_evo": {
-    "id": "1577626368211157002",
+    "id": "1577679132337111128",
     "name": "hong_mong_dao_lien_co_evo",
     "animated": false,
-    "tag": "<:hong_mong_dao_lien_co_evo:1577626368211157002>"
+    "tag": "<:hong_mong_dao_lien_co_evo:1577679132337111128>"
   },
   "hong_mong_dao_lien_co_hn": {
     "id": "1577626377606402068",
@@ -6786,10 +6786,10 @@
     "tag": "<:hong_mong_dao_lien_co_hn:1577626377606402068>"
   },
   "hong_mong_huyen_lang": {
-    "id": "1577626384740909097",
+    "id": "1577679157360459787",
     "name": "hong_mong_huyen_lang",
     "animated": false,
-    "tag": "<:hong_mong_huyen_lang:1577626384740909097>"
+    "tag": "<:hong_mong_huyen_lang:1577679157360459787>"
   },
   "hong_mong_to_long_de": {
     "id": "1577626413433884745",
@@ -6900,10 +6900,10 @@
     "tag": "<:linh_tieu_ngan_hac_co_evo:1577626609500823682>"
   },
   "linh_tieu_ngan_hac_co_hn": {
-    "id": "1577626617818382438",
+    "id": "1577679181100089395",
     "name": "linh_tieu_ngan_hac_co_hn",
     "animated": false,
-    "tag": "<:linh_tieu_ngan_hac_co_hn:1577626617818382438>"
+    "tag": "<:linh_tieu_ngan_hac_co_hn:1577679181100089395>"
   },
   "loi_nguc_chien_su": {
     "id": "1577626631822909510",
@@ -6924,10 +6924,10 @@
     "tag": "<:luc_anh_khong_tuoc_co_evo:1577626650726633582>"
   },
   "luc_anh_khong_tuoc_co_hn": {
-    "id": "1577626661719904257",
+    "id": "1577679206668570784",
     "name": "luc_anh_khong_tuoc_co_hn",
     "animated": false,
-    "tag": "<:luc_anh_khong_tuoc_co_hn:1577626661719904257>"
+    "tag": "<:luc_anh_khong_tuoc_co_hn:1577679206668570784>"
   },
   "luu_ly_tinh_nga_co": {
     "id": "1577626673593983086",
@@ -7542,10 +7542,10 @@
     "tag": "<:tinh_van_huyen_mieu_de_evo:1577627666608029817>"
   },
   "tu_dien_loi_ho_linh": {
-    "id": "1577627676703858688",
+    "id": "1577679579311771720",
     "name": "tu_dien_loi_ho_linh",
     "animated": false,
-    "tag": "<:tu_dien_loi_ho_linh:1577627676703858688>"
+    "tag": "<:tu_dien_loi_ho_linh:1577679579311771720>"
   },
   "tu_tieu_loi_dieu_vuong": {
     "id": "1577627684920500254",
