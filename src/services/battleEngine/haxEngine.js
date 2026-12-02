@@ -2144,12 +2144,14 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
   }
   if (Number(actorDomOwn.shieldPiercePct || 0) > 0) shieldPierceFactors.push(Math.min(0.42, Number(actorDomOwn.shieldPiercePct)));
   if (Number(actor.bossConfig?.shieldPiercePct || 0) > 0) shieldPierceFactors.push(Math.min(0.42, Number(actor.bossConfig.shieldPiercePct)));
-  if (Number(genHitCtx.shieldPiercePct || 0) > 0) shieldPierceFactors.push(Math.min(0.42, Number(genHitCtx.shieldPiercePct)));
   if (hasItem(actor, 'weapon_epic_5')) shieldPierceFactors.push(0.25);
 
   let shieldPiercePct = shieldPierceFactors.length > 0
     ? Math.min(0.65, 1 - shieldPierceFactors.reduce((acc, p) => acc * (1 - p), 1))
     : 0;
+  if (Number(genHitCtx.shieldPiercePct || 0) > 0) {
+    shieldPiercePct = Math.max(shieldPiercePct, Math.min(1.0, Number(genHitCtx.shieldPiercePct)));
+  }
   const truTienActive = (target.state?.antiShieldTurns || 0) > 0 && hasItem(actor, 'weapon_mythic_1');
   if (truTienActive) {
     shieldPiercePct = Math.max(shieldPiercePct, 0.75);

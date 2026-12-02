@@ -669,8 +669,8 @@ function buildFullBattleLog({
   const elemNote = (() => {
     const a2d = elementMatchup?.attackerToDefender;
     const d2a = elementMatchup?.defenderToAttacker;
-    if (a2d?.isTrueDamage && !d2a?.isTrueDamage) return 'Hỗn Độn xuyên giáp (+20% DMG)';
-    if (d2a?.isTrueDamage && !a2d?.isTrueDamage) return 'Hỗn Độn xuyên giáp (+20% DMG)';
+    if ((a2d?.isTrueDamage || a2d?.defPiercePct > 0) && !(d2a?.isTrueDamage || d2a?.defPiercePct > 0)) return 'Hỗn Độn xuyên giáp (+20% DMG)';
+    if ((d2a?.isTrueDamage || d2a?.defPiercePct > 0) && !(a2d?.isTrueDamage || a2d?.defPiercePct > 0)) return 'Hỗn Độn xuyên giáp (+20% DMG)';
     if (a2d?.multiplier >= 1.25 && d2a?.multiplier >= 1.25) return `Ám <-> Quang Tương Sát (+25% DMG)`;
     if (a2d?.multiplier > 1.0) return `${attacker.element} khắc ${defender.element} (+${Math.round((a2d.multiplier - 1) * 100)}% DMG)`;
     if (d2a?.multiplier > 1.0) return `${defender.element} khắc ${attacker.element} (+${Math.round((d2a.multiplier - 1) * 100)}% DMG)`;
@@ -1201,7 +1201,7 @@ function executeHit({
         checkGuaranteedDodge: !(lawSup.bypassGuaranteedDodge || genHitCtx.bypassGuaranteedDodge),
       })
       : null;
-    if (dodgeRes) {
+    if (dodgeRes && !dodgeRes.isGraze) {
       attackPhase = dodgeRes;
     } else {
       const totalDefRed = Math.min(0.75, (target.state?.defDebuffPct || 0) + Number(target.domainRuntime?.incomingDebuffs?.defReductionPct || 0));
@@ -1212,18 +1212,22 @@ function executeHit({
       const effDef = effDefPierce >= 1.0 ? 0 : Math.floor(baseDefTarget * Math.max(0, 1 - effDefPierce));
       const effElemMult = Math.max(Number(elemData.multiplier || 1), Number(genHitCtx.minElemMultiplier || 0));
       const targetTrueRes = getTrueDamageResistPct(target, actor, turnNumber, gCtxOpts);
-      const calc = Math.max(50, Math.floor((forcedDamage - effDef * 0.4) * effElemMult * Number(genHitCtx.dmgMult || 1)))
+      let calc = Math.max(50, Math.floor((forcedDamage - effDef * 0.4) * effElemMult * Number(genHitCtx.dmgMult || 1)))
         + Math.floor(Number(genHitCtx.bonusTrueDmg || 0) * Math.max(0, 1 - targetTrueRes));
+      if (dodgeRes?.isGraze) {
+        calc = Math.max(1, Math.floor(calc * Number(dodgeRes.grazeMult || 0.5)));
+      }
       const actorDomShieldPierce = Number(actor.domainRuntime?.own?.buffs?.shieldPiercePct || 0);
       let effShieldPierce = Math.min(1, Math.max(0, Number(forcedShieldPiercePct || 0) + actorDomShieldPierce + Number(genHitCtx.shieldPiercePct || 0)));
       if (targetAntiPierceCut > 0) effShieldPierce = Math.max(0, effShieldPierce * (1 - targetAntiPierceCut));
       const mergedLabel = !fastMode
-        ? [label, ...(Array.isArray(genHitCtx.notes) ? genHitCtx.notes : [])].filter(Boolean).join(' + ') || null
+        ? [label, dodgeRes?.isGraze ? dodgeRes.haxTriggered : null, ...(Array.isArray(genHitCtx.notes) ? genHitCtx.notes : [])].filter(Boolean).join(' + ') || null
         : null;
       attackPhase = {
         damage: calc,
         isCrit: false,
         isMiss: false,
+        isGraze: Boolean(dodgeRes?.isGraze),
         isDodged: false,
         triggerCounter: false,
         shieldPiercePct: effShieldPierce,
@@ -1498,8 +1502,8 @@ export async function buildPreBattleSnapshotResult(attackerInput, defenderInput,
     hax: c.hax,
   });
 
-  const matchupText = elAdv?.description || (elAdv?.isTrueDamage
-    ? 'Hệ Hỗn Độn: +20% Sát Thương Chuẩn xuyên giáp'
+  const matchupText = elAdv?.description || ((elAdv?.isTrueDamage || elAdv?.defPiercePct > 0)
+    ? 'Hệ Hỗn Độn: +20% Sát Thương xuyên giáp'
     : 'Ngũ Hành Cân Bằng');
 
   return {

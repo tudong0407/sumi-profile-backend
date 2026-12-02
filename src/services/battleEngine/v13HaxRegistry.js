@@ -153,7 +153,7 @@ export const V13_EQUIP_HAX = {
   gem_unique_7: { reflectPct: 0.78, dodgePct: 0.20 },
   gem_unique_8: { cheatDeathMinHp1ImmortalTurns: 2, reflectStunChance: 0.30 },
   gem_unique_9: { absorbDmgAsShieldPct: 0.35, reflectBurnPct: 0.08 },
-  gem_unique_10: { startShieldPct: 0.90 },
+  gem_unique_10: { startShieldPct: 0.90, shieldMitigateType: 'true', shieldMitigatePct: 0.42 },
 
   // ---- 33 CHIẾN HỒN MỚI ----
   soul_common_6: { lowHpThreshold: 0.45, lowHpBonusDmgPct: 0.12 },

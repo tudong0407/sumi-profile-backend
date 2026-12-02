@@ -606,7 +606,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
               checkGuaranteedDodge: !(lawSup.bypassGuaranteedDodge || genHitCtx.bypassGuaranteedDodge),
             })
             : null;
-          if (dodgeRes) {
+          if (dodgeRes && !dodgeRes.isGraze) {
             attackPhase = dodgeRes;
           } else {
             const totalDefRed = Math.min(0.75, (defender.state?.defDebuffPct || 0) + Number(defender.domainRuntime?.incomingDebuffs?.defReductionPct || 0));
@@ -619,15 +619,19 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
             const effDef = effDefPierce >= 1.0 ? 0 : Math.floor(baseDef * (1 - effDefPierce));
             const effElemMult = Math.max(Number(elemAdv.multiplier || 1), Number(genHitCtx.minElemMultiplier || 0));
             const targetTrueRes = getTrueDamageResistPct(defender, striker, turn, gCtxOpts);
-            const computedForcedDmg = Math.max(50, Math.floor((forcedDamage - effDef * 0.35) * effElemMult * Number(genHitCtx.dmgMult || 1)))
+            let computedForcedDmg = Math.max(50, Math.floor((forcedDamage - effDef * 0.35) * effElemMult * Number(genHitCtx.dmgMult || 1)))
               + Math.floor(Number(genHitCtx.bonusTrueDmg || 0) * Math.max(0, 1 - targetTrueRes));
+            if (dodgeRes?.isGraze) {
+              computedForcedDmg = Math.max(1, Math.floor(computedForcedDmg * Number(dodgeRes.grazeMult || 0.5)));
+            }
             let effShieldPierce = Math.min(1, Math.max(0, Number(forcedShieldPiercePct || 0) + Number(strikerOwnBuffs.shieldPiercePct || 0) + Number(genHitCtx.shieldPiercePct || 0)));
             if (targetAntiPierceCut > 0) effShieldPierce = Math.max(0, effShieldPierce * (1 - targetAntiPierceCut));
-            const mergedLabel = [extraLabel, ...(Array.isArray(genHitCtx.notes) ? genHitCtx.notes : [])].filter(Boolean).join(' + ') || null;
+            const mergedLabel = [extraLabel, dodgeRes?.isGraze ? dodgeRes.haxTriggered : null, ...(Array.isArray(genHitCtx.notes) ? genHitCtx.notes : [])].filter(Boolean).join(' + ') || null;
             attackPhase = {
               damage: computedForcedDmg,
               isCrit: false,
               isMiss: false,
+              isGraze: Boolean(dodgeRes?.isGraze),
               shieldPiercePct: effShieldPierce,
               shieldDamageMult: Math.max(1.0, Number(forcedShieldDamageMult || 1.0), Number(genHitCtx.shieldDamageMult || 1.0)),
               lifestealPct: Math.min(0.65, Number(genHitCtx.lifestealPct || 0)),
@@ -644,7 +648,8 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
           attackPhase = triggerAttackPhase(striker, defender, rawBaseDamage, rng, {
             multiplier: Number(elemAdv.multiplier || 1.0),
             isTrueDamage: Boolean(elemAdv.isTrueDamage),
-            elementAdvantage: elemAdv.label,
+            defPiercePct: Number(elemAdv.defPiercePct || 0),
+            elementAdvantage: elemAdv.elementAdvantage || elemAdv.label || null,
           }, {
             deferOnHitEffects: true,
             turnNumber: turn,
@@ -698,7 +703,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
 
         const hadShield = (defender.shield || 0) > 0;
         const hitDmgType = attackPhase.isTrueDamage ? 'true' : (attackPhase.isCrit ? 'crit' : 'phys');
-        const piercePct = Math.min(0.75, Math.max(0, Number(attackPhase.shieldPiercePct || 0), Number(strikerOwnBuffs.shieldPiercePct || 0)));
+        const piercePct = Math.min(1, Math.max(0, Number(attackPhase.shieldPiercePct || 0), Number(strikerOwnBuffs.shieldPiercePct || 0)));
         const hitAbs = absorbDamageWithShield(defender, dmgToApply, {
           damageType: hitDmgType,
           pierceRatio: piercePct,
@@ -847,7 +852,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
         });
 
         const critTag = attackPhase.isCrit ? `${em('su_crit_boom')} **BẠO KÍCH!** ` : `${em('su_crossed_swords')} `;
-        const elemTag = elemAdv?.label ? ` *(${elemAdv.label})*` : '';
+        const elemTag = elemAdv?.description ? ` *(${elemAdv.description})*` : (elemAdv?.label ? ` *(${elemAdv.label})*` : '');
         const shieldTag = absorbedByShield > 0 ? ` *(khiên chặn ${absorbedByShield.toLocaleString('vi-VN')})*` : '';
         const haxTag = notes.length > 0 ? ` • *[${notes.join(' | ')}]*` : '';
         const koTag = defender.currentHp === 0 ? ` — ${uiEm('ui_skull_ko')} **HẠ GỤC!**` : ` *(HP còn ${defender.currentHp.toLocaleString('vi-VN')}/${defender.maxHp.toLocaleString('vi-VN')})*`;
@@ -871,16 +876,15 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
                 turnNumber: turn,
                 ...gCtxOpts,
               });
-              let splashApply = Math.max(0, Number(splashRecv.finalDamage || 0));
-              if ((ally.shield || 0) > 0 && splashApply > 0) {
-                if (ally.shield >= splashApply) {
-                  ally.shield -= splashApply;
-                  splashApply = 0;
-                } else {
-                  splashApply -= ally.shield;
-                  ally.shield = 0;
-                }
-              }
+              const splashAbs = absorbDamageWithShield(ally, Math.max(0, Number(splashRecv.finalDamage || 0)), {
+                damageType: 'skill',
+                pierceRatio: 0,
+                minHp: 0,
+                turnNumber: turn,
+                attacker: striker,
+                ...gCtxOpts,
+              });
+              let splashApply = splashAbs.hpLoss;
               const spRes = guardGenesisIncomingHpChange(ally, splashApply, turn, {
                 attacker: striker,
                 minHp: 0,

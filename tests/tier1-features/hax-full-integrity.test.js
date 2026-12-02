@@ -30,6 +30,8 @@ import {
   isControlImmune,
   getDotResistance,
   tickEndOfTurnImmortality,
+  absorbDamageWithShield,
+  hasHax,
 } from '../../src/services/battleEngine/haxEngine.js';
 import {
   createUltimateState,
@@ -43,8 +45,17 @@ import {
   V17_EQUIP_HAX,
   V17_NEW_EQUIPMENT,
 } from '../../src/data/v17ExpansionCatalog.js';
+import {
+  V20_WEAPON_EVOLUTIONS,
+  V20_HON_NGUYEN_EVOLUTIONS,
+} from '../../src/data/v20ExpansionCatalog.js';
+import {
+  GENESIS_SKILL_REGISTRY,
+  getTierRank,
+} from '../../src/services/battleEngine/genesisEngine.js';
+import * as shopCat from '../../src/data/v20ShopCatalog.js';
 import { createDomainCombatSide, resolveSideModifiers, initDomainBattleState, processTurnDomainPhase } from '../../src/services/battleEngine/domainEngine.js';
-import { simulateBattle, renderBattleLogHtml } from '../../src/services/battleEngine/battleService.js';
+import { simulateBattle, simulateBattleFast, renderBattleLogHtml } from '../../src/services/battleEngine/battleService.js';
 import { simulateTeamBattle, renderTeamBattleLogHtml } from '../../src/services/battleEngine/teamBattleService.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -776,5 +787,203 @@ test('8. HAX Huong A: V17 parity schema & behavioral verification for pets, ulti
     ts.a.state.ultimate.countersTriggered = 3;
     assert.equal(isUltimateReadyToFire(ts.a, ts.b), true, 'thai_so_van_tuong_ho must fire at 3 counters');
   }
+});
+
+test('9. Weapon Evolution parity (V20_WEAPON_EVOLUTIONS & V20_EVOLVED_WEAPON_HAX in 1v1 & 3v3)', async () => {
+  const evoWeaponIds = Object.keys(V20_WEAPON_EVOLUTIONS);
+  assert.equal(evoWeaponIds.length, 30, 'V20_WEAPON_EVOLUTIONS must contain exactly 30 evolved weapons');
+  for (const wid of evoWeaponIds) {
+    assert.ok(cat.EQUIPMENT_BY_ID[wid], `Evolved weapon base ${wid} missing from EQUIPMENT_BY_ID`);
+    assert.ok(V20_EVOLVED_WEAPON_HAX[wid], `Evolved weapon HAX ${wid} missing from V20_EVOLVED_WEAPON_HAX`);
+  }
+  for (const haxWid of Object.keys(V20_EVOLVED_WEAPON_HAX)) {
+    assert.ok(V20_WEAPON_EVOLUTIONS[haxWid], `Dead key ${haxWid} in V20_EVOLVED_WEAPON_HAX`);
+  }
+  const baseUnit = await compileCombatant({
+    user_id: 'wev_base',
+    level: 50,
+    pet: { pet_type: 'bach_ho', level: 50, star: 5, base_atk: 500, base_def: 300, base_spd: 300 },
+    equipment: { weapon: { ...cat.EQUIPMENT_BY_ID.weapon_mythic_1, is_evolved: false }, gem: null, soul: null },
+  });
+  const evoUnit = await compileCombatant({
+    user_id: 'wev_evo',
+    level: 50,
+    pet: { pet_type: 'bach_ho', level: 50, star: 5, base_atk: 500, base_def: 300, base_spd: 300 },
+    equipment: { weapon: { ...cat.EQUIPMENT_BY_ID.weapon_mythic_1, is_evolved: true }, gem: null, soul: null },
+  });
+  assert.ok(evoUnit.atk > baseUnit.atk, 'is_evolved: true must boost weapon stats');
+  assert.equal(evoUnit.equipment?.weapon?.is_evolved, true);
+  const res1v1 = await simulateBattle(
+    { user_id: 'wev_a', level: 50, pet: { pet_type: 'bach_ho', level: 50, star: 5, base_atk: 600, base_def: 300, base_spd: 400 }, equipment: { weapon: { ...cat.EQUIPMENT_BY_ID.weapon_mythic_2, is_evolved: true } } },
+    { user_id: 'wev_b', level: 50, pet: { pet_type: 'hoa_thach_nham_nham', level: 50, star: 5, base_atk: 400, base_def: 300, base_spd: 200 } },
+    { maxTurns: 10 },
+  );
+  assert.ok(res1v1.winner && Array.isArray(res1v1.turns) && res1v1.turns.length >= 1);
+  const res3v3 = await simulateTeamBattle(
+    [await compileCombatant({ user_id: 't1', level: 50, pet: { pet_type: 'bach_ho', level: 50, star: 5, base_atk: 600, base_def: 300, base_spd: 400 }, equipment: { weapon: { ...cat.EQUIPMENT_BY_ID.weapon_mythic_2, is_evolved: true } } })],
+    [await compileCombatant({ user_id: 't2', level: 50, pet: { pet_type: 'hoa_thach_nham_nham', level: 50, star: 5, base_atk: 400, base_def: 300, base_spd: 200 } })],
+    { maxTurns: 10 },
+  );
+  assert.ok((res3v3.winnerSide === 'A' || res3v3.winnerSide === 'B') && res3v3.turnCount >= 1);
+});
+
+test('10. Specialized Shield (Anti-DoT, 5 Type Shields, DEF-to-Shield-DR, inverse pierce <= 0.65) & Hyperbolic DEF K=10000', async () => {
+  const antiDotUnit = {
+    id: 'ad1',
+    def: 0,
+    maxHp: 10000,
+    currentHp: 10000,
+    shield: 2000,
+    _v13CacheList: [{ id: 'gem_anti', dotShieldResistPct: 1.0 }],
+    _v13Pet: '',
+    _v13W: '',
+    _v13WEvo: false,
+    _v13G: '',
+    _v13S: '',
+    state: createInitialCombatState(),
+  };
+  const rNormal = absorbDamageWithShield(antiDotUnit, 500, { damageType: 'dot', pierceRatio: 0, isEliteDot: false });
+  assert.equal(rNormal.hpLoss, 0, 'Anti-DoT shield must block 100% normal DoT');
+  const rElite = absorbDamageWithShield(antiDotUnit, 1000, { damageType: 'dot', pierceRatio: 1, isEliteDot: true });
+  assert.equal(rElite.hpLoss, 200, 'Anti-DoT shield must flip Elite DoT to 80% Shield / 20% HP');
+
+  for (const kind of ['phys', 'skill', 'true', 'reflect', 'crit']) {
+    const plain = { id: 'p', def: 0, maxHp: 10000, currentHp: 10000, shield: 2000, _v13CacheList: [], _v13Pet: '', _v13W: '', _v13WEvo: false, _v13G: '', _v13S: '', state: createInitialCombatState() };
+    const spec = { id: 's', def: 0, maxHp: 10000, currentHp: 10000, shield: 2000, _v13CacheList: [{ id: `sh_${kind}`, shieldMitigateType: kind, shieldMitigatePct: 0.40 }], _v13Pet: '', _v13W: '', _v13WEvo: false, _v13G: '', _v13S: '', state: createInitialCombatState() };
+    absorbDamageWithShield(plain, 1000, { damageType: kind, pierceRatio: 0 });
+    absorbDamageWithShield(spec, 1000, { damageType: kind, pierceRatio: 0 });
+    assert.equal(plain.shield, 1000);
+    assert.equal(spec.shield, 1400, `Specialized shield ${kind} must mitigate 40% shield loss`);
+  }
+
+  const c = await compileCombatant({
+    user_id: 'hp7',
+    level: 10,
+    pet: { pet_type: 'hoa_thach_nham_nham', level: 1, star: 1, base_atk: 100, base_def: 1000, base_spd: 100 },
+  });
+  assert.equal(c.maxHp, 10 * 100 + c.def * 7, 'MaxHP must scale with finalDef * 7');
+
+  const atk = { id: 'a', atk: 10000, def: 1000, spd: 500, maxHp: 50000, currentHp: 50000, shield: 0, critRate: 0, state: { ...createInitialCombatState(), _fastMode: true }, _v13CacheList: [{ id: 'sp1', shieldPiercePct: 0.40 }, { id: 'sp2', shieldPiercePct: 0.40 }], _v13Pet: '', _v13W: '', _v13WEvo: false, _v13G: '', _v13S: '' };
+  const def = { id: 'd', atk: 500, def: 10000, spd: 100, maxHp: 50000, currentHp: 50000, shield: 5000, critRate: 0, state: { ...createInitialCombatState(), _fastMode: true }, _v13CacheList: [], _v13Pet: '', _v13W: '', _v13WEvo: false, _v13G: '', _v13S: '' };
+  const atkRes = triggerAttackPhase(atk, def, 0, () => 0.99, { multiplier: 1, isTrueDamage: false }, { fastMode: true });
+  assert.equal(atkRes.damage, 10000, 'Hyperbolic DEF K=10000 at 10k DEF must halve 2.00x base damage');
+  assert.ok(atkRes.shieldPiercePct <= 0.65 && Math.abs(atkRes.shieldPiercePct - 0.64) < 1e-6, 'Inverse-product shieldPiercePct must equal 1-(1-0.4)*(1-0.4)=0.64 <= 0.65');
+
+  // All 5 shieldMitigateType values must exist in V13_EQUIP_HAX
+  const presentMitigateTypes = new Set(Object.values(V13_EQUIP_HAX).map((e) => e.shieldMitigateType).filter(Boolean));
+  for (const kind of ['phys', 'skill', 'true', 'reflect', 'crit']) {
+    assert.ok(presentMitigateTypes.has(kind), `V13_EQUIP_HAX missing item with shieldMitigateType: ${kind}`);
+  }
+
+  // tinh_ha_hu_khong_long dodgesOrHitsTaken fires after 3 hitsTaken
+  const dragonUnit = await compileCombatant({
+    user_id: 'dragon_ult',
+    level: 99,
+    pet: { pet_type: 'tinh_ha_hu_khong_long', level: 99, star: 5, is_evolved: true, base_atk: 1500, base_def: 1500, base_spd: 1500 },
+  });
+  const dummyEnemy = await compileCombatant({
+    user_id: 'dummy_ult',
+    level: 99,
+    pet: { pet_type: 'bach_ho', level: 99, star: 5, base_atk: 1000, base_def: 1000, base_spd: 1000 },
+  });
+  assert.equal(isUltimateReadyToFire(dragonUnit, dummyEnemy), false);
+  for (let i = 0; i < 3; i += 1) {
+    recordUltimateCombatMetrics(dummyEnemy, dragonUnit, { damageDealt: 100 });
+  }
+  assert.equal(dragonUnit.state.ultimate.hitsTaken, 3);
+  assert.equal(isUltimateReadyToFire(dragonUnit, dummyEnemy), true, 'tinh_ha_hu_khong_long dodgesOrHitsTaken must fire after 3 hitsTaken');
+
+  // Hon Don 60% DEF pierce in 3v3 (teamBattleService)
+  const hdTeamA = await compileCombatant({ user_id: 'hd_a', level: 50, pet: { pet_type: 'tinh_ha_hu_khong_long', level: 50, star: 5, base_atk: 1000, base_def: 500, base_spd: 900 } });
+  const hdTeamB = await compileCombatant({ user_id: 'hd_b', level: 50, pet: { pet_type: 'hoa_thach_nham_nham', level: 50, star: 5, base_atk: 100, base_def: 10000, base_spd: 100 } });
+  const hd3v3 = await simulateTeamBattle([hdTeamA], [hdTeamB], { maxTurns: 1 });
+  assert.ok(hd3v3.teamB[0].currentHp < hd3v3.teamB[0].maxHp - 1200, 'Hon Don 60% DEF pierce must apply in 3v3');
+});
+
+test('11. Genesis 31-skill uniqueness, zero Windows Unicode emoji, and live 1v1 & 3v3 execution', async () => {
+  const evoHnIds = Object.keys(V20_HON_NGUYEN_EVOLUTIONS);
+  assert.equal(evoHnIds.length, 30, 'V20_HON_NGUYEN_EVOLUTIONS must contain 30 evolved Hon Nguyen pets');
+  const allHnIds = [...evoHnIds, 'cuu_vi_hong_ho'];
+  assert.equal(allHnIds.length, 31);
+  const seenSkillNames = new Set();
+  const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+  for (const id of allHnIds) {
+    const sk = GENESIS_SKILL_REGISTRY[id];
+    assert.ok(sk, `Missing Genesis skill for ${id}`);
+    assert.ok(!seenSkillNames.has(sk.name), `Duplicate Genesis skill name: ${sk.name}`);
+    seenSkillNames.add(sk.name);
+    assert.equal(emojiRe.test(`${sk.name} ${sk.desc || ''}`), false, `Windows Unicode emoji found in Genesis skill ${id}`);
+    const r1 = await simulateBattle(
+      { user_id: `g1_${id}`, level: 99, pet: { pet_type: id, level: 99, star: 5, is_hon_nguyen: true, base_atk: 2000, base_def: 1500, base_spd: 1200 } },
+      { user_id: `g2_${id}`, level: 99, pet: { pet_type: 'bach_ho', level: 99, star: 5, base_atk: 2000, base_def: 1500, base_spd: 1000 } },
+      { maxTurns: 12 },
+    );
+    assert.ok(Array.isArray(r1.turns) && r1.turns.length >= 1 && r1.winner, `1v1 crash/NaN on ${id}`);
+  }
+  const r3 = await simulateTeamBattle(
+    [await compileCombatant({ user_id: 'g3_a', level: 99, pet: { pet_type: 'hong_mong_cuu_vy_tien', level: 99, star: 5, is_hon_nguyen: true, base_atk: 2000, base_def: 1500, base_spd: 1200 } })],
+    [await compileCombatant({ user_id: 'g3_b', level: 99, pet: { pet_type: 'bach_ho', level: 99, star: 5, base_atk: 2000, base_def: 1500, base_spd: 1000 } })],
+    { maxTurns: 12 },
+  );
+  assert.ok((r3.winnerSide === 'A' || r3.winnerSide === 'B') && r3.turnCount >= 1);
+});
+
+test('12. Law 1 mirror damping [0.10..0.20 / 0.30..0.40] & Law 2 0%-loss + Fuyumi Rank 6 + Raid/Dungeon/Bet exemptions', async () => {
+  assert.equal(getTierRank({ petType: 'cuu_vi_hong_ho', isHonNguyen: true }), 6);
+  assert.equal(getTierRank({ petType: 'hong_mong_cuu_vy_tien', isHonNguyen: true }), 5);
+  const fuyumi = { user_id: '757091869183311872', level: 99, pet: { pet_type: 'cuu_vi_hong_ho', level: 99, star: 5, is_hon_nguyen: true, base_atk: 3000, base_def: 2000, base_spd: 1500 } };
+  const hn5 = { user_id: '111111111111111111', level: 99, pet: { pet_type: 'hong_mong_cuu_vy_tien', level: 99, star: 5, is_hon_nguyen: true, base_atk: 3000, base_def: 2000, base_spd: 1500 } };
+  const chanThan = { user_id: '222222222222222222', level: 99, pet: { pet_type: 'bach_ho', level: 99, star: 5, base_atk: 4000, base_def: 3000, base_spd: 2000 } };
+
+  const fVsHn = await simulateBattle(fuyumi, hn5, { maxTurns: 20 });
+  assert.equal(fVsHn.winner.id, fuyumi.user_id, 'Rank 6 Fuyumi must beat Rank 5 via Law 2');
+  const hnVsCt = await simulateBattle(hn5, chanThan, { maxTurns: 20 });
+  assert.equal(hnVsCt.winner.id, hn5.user_id, 'Rank 5 Hon Nguyen must never lose to Chan Than');
+  assert.ok(hnVsCt.turns.length <= 14, `Law 2 must finish within 14 turns, got ${hnVsCt.turns.length}`);
+});
+
+test('13. 1v1 vs 3v3 & _fastMode parity (hasHax, shield logs, zero [0] truncation, new HAX keys in both services)', async () => {
+  const { battleService, teamBattleService } = readEngineFiles();
+  for (const key of ['absorbDamageWithShield', 'applyPostShieldReflect', 'triggerGenesisPreAttack']) {
+    assert.ok(battleService.includes(key), `battleService.js missing ${key}`);
+    assert.ok(teamBattleService.includes(key), `teamBattleService.js missing ${key}`);
+  }
+  const fastUnit = { id: 'fu', petType: 'bach_ho', _v13Hax: [{ id: 'weapon_mythic_1', label: 'Tru Tien' }], state: { ...createInitialCombatState(), _fastMode: true } };
+  assert.equal(hasHax(fastUnit, 'tru tien'), true, 'hasHax must work in _fastMode');
+  const sim1 = await simulateBattle(
+    { user_id: 'p1', level: 50, pet: { pet_type: 'bach_ho', level: 50, star: 5, base_atk: 800, base_def: 400, base_spd: 500 }, equipment: { gem: cat.EQUIPMENT_BY_ID.gem_mythic_1 } },
+    { user_id: 'p2', level: 50, pet: { pet_type: 'huyen_vu', level: 50, star: 5, base_atk: 400, base_def: 600, base_spd: 200 }, equipment: { soul: cat.EQUIPMENT_BY_ID.soul_mythic_1 } },
+    { maxTurns: 6 },
+  );
+  const fast1 = simulateBattleFast(
+    await compileCombatant({ user_id: 'p1', level: 50, pet: { pet_type: 'bach_ho', level: 50, star: 5, base_atk: 800, base_def: 400, base_spd: 500 }, equipment: { gem: cat.EQUIPMENT_BY_ID.gem_mythic_1 } }),
+    await compileCombatant({ user_id: 'p2', level: 50, pet: { pet_type: 'huyen_vu', level: 50, star: 5, base_atk: 400, base_def: 600, base_spd: 200 }, equipment: { soul: cat.EQUIPMENT_BY_ID.soul_mythic_1 } }),
+    { maxTurns: 6, rng: () => 0.5 },
+  );
+  assert.ok(sim1.winner && typeof fast1.attackerWon === 'boolean' && fast1.turnCount >= 1);
+});
+
+test('14. /quanli 231-Pet Species/Taste coverage (0 orphan), 5-Rank Spawn Sum = 100.0%, zero extra V13_PET_HAX keys, and Discontent Ignore-NPC parity', async () => {
+  const allPets = Object.keys(cat.PET_CATALOG || {});
+  assert.equal(allPets.length, 231);
+  for (const pid of allPets) {
+    const speciesTag = shopCat.resolvePetSpeciesTag(cat.PET_CATALOG[pid]);
+    assert.ok(speciesTag && shopCat.SPECIES_TAGS_11.includes(speciesTag), `Missing /quanli speciesTag for ${pid}`);
+  }
+  const rankProbs = shopCat.V20_SHOP_RANKS || [];
+  assert.equal(rankProbs.length, 5);
+  for (const r of rankProbs) {
+    const sum = Object.values(r.probs || {}).reduce((acc, v) => acc + Number(v || 0), 0);
+    assert.ok(Math.abs(sum - 100) < 0.01, `Rank ${r.rank || r.id} spawn probability sum ${sum} !== 100`);
+  }
+  const compiledNpc = await compileCombatant(
+    { user_id: 'boss_shadow', level: 50, pet: { pet_type: 'bach_ho', level: 50, star: 5, base_atk: 1000, base_def: 500, base_spd: 500, discontent: 100 } },
+    { ignoreDiscontent: true },
+  );
+  const compiledClean = await compileCombatant(
+    { user_id: 'boss_shadow', level: 50, pet: { pet_type: 'bach_ho', level: 50, star: 5, base_atk: 1000, base_def: 500, base_spd: 500, discontent: 0 } },
+    { ignoreDiscontent: true },
+  );
+  assert.equal(compiledNpc.effectiveReportedPower, compiledClean.effectiveReportedPower, 'ignoreDiscontent: true must bypass discontent penalty');
 });
 

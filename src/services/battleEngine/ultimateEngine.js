@@ -44,6 +44,7 @@ export function createUltimateState(ultimateDef = null, isEvolved = false) {
     dmgTaken: 0,
     crits: 0,
     dodges: 0,
+    hitsTaken: 0,
     burnTicksApplied: 0,
     poisonTicksApplied: 0,
     reviveTriggered: false,
@@ -70,6 +71,7 @@ function resetAccumulators(u) {
   u.dmgTaken = 0;
   u.crits = 0;
   u.dodges = 0;
+  u.hitsTaken = 0;
   u.burnTicksApplied = 0;
   u.poisonTicksApplied = 0;
   u.reviveTriggered = false;
@@ -125,6 +127,7 @@ export function recordUltimateCombatMetrics(actor, target, metrics = {}) {
   }
   if (tu && tu.active) {
     if (metrics.damageDealt > 0) tu.dmgTaken += Number(metrics.damageDealt);
+    if (metrics.damageDealt > 0 || metrics.shieldAbsorbed > 0) tu.hitsTaken = (tu.hitsTaken || 0) + 1;
     if (metrics.shieldAbsorbed > 0) tu.shieldAbsorbed += Number(metrics.shieldAbsorbed);
     if (metrics.ownShieldBroken) tu.ownShieldBroken = true;
     if (metrics.dodgedByTarget || metrics.missedByActor || metrics.controlResisted) tu.dodges += 1;

@@ -1580,7 +1580,7 @@ const RAW_GENESIS_SKILLS = [
             target.state.ultimate.cooldown = (target.state.ultimate.cooldown || 0) + 1;
           }
           log('Lôi Âm Câm Lặng HAX & Trì Hoãn Ult (+1h)');
-        } else {
+        } else if (!isLaw2Superior(target, actor, ctx)) {
           const tg = getOrCreateGenesisState(target);
           tg.haxProcPenalty = Math.max(tg.haxProcPenalty || 0, scale(1.0, 'enemyLock'));
           log('Lôi Âm Nhiễu Tỷ Lệ HAX');
