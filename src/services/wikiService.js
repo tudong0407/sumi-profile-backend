@@ -115,7 +115,7 @@ export const WIKI_CATEGORIES = {
     id: 'overview',
     title: `${em('su_wiki_scroll')} Tổng Quan Tu Tiên`,
     icon: em('su_wiki_scroll'),
-    description: 'Khởi đầu tu hành, lộ trình hằng ngày & toàn bộ lệnh Tu Tiên SuMi Family (v1.8).',
+    description: 'Khởi đầu tu hành, lộ trình hằng ngày & toàn bộ lệnh Tu Tiên SuMi Family (v2.0) — Web Codex: [wiki.thodong.com](https://wiki.thodong.com/) • [Phố /quanli](https://wiki.thodong.com/quanli/).',
     image_url: '',
     pages: [
       {

@@ -155,7 +155,16 @@ import {
 import { checkUpdateGate, acknowledgeUpdate } from './services/updateGateService.js';
 import { lookupInfo, lookupInfoWithLiveOwner } from './services/infoService.js';
 import { getChangelogPayload, LATEST_VERSION } from './data/changelogs.js';
-import { PET_BY_TYPE, ALL_PET_EVOLUTIONS, FUYUMI_SUPREME_EVOLUTION, ALL_V20_HON_NGUYEN_BY_PET, upgradeHonNguyenUltimateDef } from './data/catalog.js';
+import {
+  PET_BY_TYPE,
+  ALL_PET_EVOLUTIONS,
+  FUYUMI_SUPREME_EVOLUTION,
+  ALL_V20_HON_NGUYEN_BY_PET,
+  upgradeHonNguyenUltimateDef,
+  ENABLE_R2_CDN,
+  R2_PUBLIC_BASE_URL,
+  publicAssetUrl,
+} from './data/catalog.js';
 import {
   getStaticElementChartBuffer,
   getStaticPetCardBuffer,
@@ -668,8 +677,8 @@ app.get('/health', (req, res) => {
     update_version: LATEST_VERSION,
     prerender,
     r2: {
-      enabled: Boolean(cat.ENABLE_R2_CDN),
-      cdnBase: cat.R2_PUBLIC_BASE_URL,
+      enabled: Boolean(ENABLE_R2_CDN),
+      cdnBase: R2_PUBLIC_BASE_URL,
     },
     memory: {
       rss_mb: toMb(mem.rss),
@@ -2908,8 +2917,8 @@ app.get('/api/vein/battle/:battleId', async (req, res) => {
 
 // Explorer Map Exploration (/explorer)
 app.get('/api/explorer/map.webp', (req, res) => {
-  if (cat.ENABLE_R2_CDN) {
-    return res.redirect(302, cat.publicAssetUrl('assets/maps/explorer_world_map_v14.webp'));
+  if (ENABLE_R2_CDN) {
+    return res.redirect(302, publicAssetUrl('assets/maps/explorer_world_map_v14.webp'));
   }
   const mapPath = path.join(PROJECT_ROOT, 'assets', 'maps', 'explorer_world_map_v14.webp');
   res.setHeader('Content-Type', 'image/webp');
@@ -4089,6 +4098,7 @@ app.post('/api/quanli/action', requireBackendApiKey, requireUpdateAck, async (re
       tier: b.tier ?? b.goi ?? 1,
       payment_method: getCleanParam(b.paymentMethod, b.payment_method) || 'essence',
       amount_lt: b.amountLt ?? b.amount_lt ?? b.amount,
+      mode: getCleanParam(b.mode, b.allowance_mode, b.che_do),
       vacation_mode: b.vacationMode ?? b.vacation_mode,
     });
     return respondSafe200(res, result, 'Phố Thương Mại Tiên Giới');

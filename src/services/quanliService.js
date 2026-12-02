@@ -2942,8 +2942,18 @@ export async function performQuanliAction(userId, payload = {}) {
     case 'relief':
     case 'emergency_relief':
       return emergencyReliefDiscontent(uid, payload.pet_id, payload);
+    case 'deposit':
+    case 'deposit_wallet':
+      return depositPetWallet(uid, payload.amount_lt ?? payload.amount, payload.pet_id, payload);
     case 'withdraw':
-      return withdrawPetWallet(uid, payload.amount_lt, payload.pet_id, payload);
+      return withdrawPetWallet(uid, payload.amount_lt ?? payload.amount, payload.pet_id, payload);
+    case 'allowance':
+    case 'toggle_allowance':
+      return togglePetAllowance(uid, payload.mode ?? payload.allowance_mode ?? payload.axis ?? 'off', payload.pet_id, payload);
+    case 'logs':
+    case 'wallet_logs':
+    case 'shopping_logs':
+      return getPetShoppingLogs(uid, payload);
     case 'vacation_toggle':
     case 'vacation': {
       return withQuanliLock(uid, async () => {

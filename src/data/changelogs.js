@@ -63,9 +63,10 @@ export const V20_CHANGELOG = {
           ],
         },
         {
-          heading: `${em('su_gift')} 4. Gói Quà Mở Bản Ver 2.0 Siêu Khủng`,
+          heading: `${em('su_gift')} 4. Gói Quà Mở Bản Ver 2.0 & Web Codex Chính Thức`,
           bullets: [
             '**Quà Xác Nhận v2.0:** Nhận ngay **`+5.000 LT`**, **`+30.000 LT Quỹ Ví Pet (Khóa V2.0)`**, **`+20 TT`**, **`+200 Linh Quả`** và **`+1 Thẻ Chọn Thần Thoại`** *(bỏ qua giới hạn trần túi)*!',
+            '**Web Codex Ver 2.0:** Tra cứu full Pet Hồn Nguyên, Pháp Bảo, Lãnh Địa & ROI `/quanli` tại **[wiki.thodong.com](https://wiki.thodong.com/)** • **[wiki.thodong.com/quanli](https://wiki.thodong.com/quanli/)**.',
           ],
         },
       ],
