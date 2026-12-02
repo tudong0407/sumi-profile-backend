@@ -1,7 +1,142 @@
-<!DOCTYPE html><html lang="vi"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SuMi /quanli Pho Thuong Nghiep</title><link rel="stylesheet" href="../styles.css"></head><body>
-<header><h1>Pho Thuong Nghiep /quanli — SuMi Ver 2.0</h1><nav><a href="../">Wiki Tong Hop</a><a class="active" href="./">Pho Thuong Nghiep /quanli</a></nav></header>
-<main class="wrap" id="quanli-app">
-  <h2>1. Thu Vien 12 Quan</h2><div id="ql-shops" class="grid"></div>
-  <h2>2. Tra Cuu Khau Vi 231 Linh Thu</h2><div class="filters"><input id="ql-taste-q" placeholder="Tim khau vi Linh Thu..."></div><div id="ql-taste-out" class="grid"></div>
-  <h2>3. May Tinh Loi Nhuan &amp; Hoan Von (ROI)</h2><div class="filters"><label>Tong Cap Quan (3-30): <input id="roi-lv" type="range" min="3" max="30" value="15"></label><select id="roi-mult"><option value="1.0">Pham Pham (1.00x)</option><option value="1.55" selected>Than Thoai (1.55x)</option><option value="2.15">Chan Than (2.15x)</option><option value="2.45">Hon Nguyen (2.45x)</option></select></div><div class="card"><strong id="roi-out"></strong></div>
-</main><script src="../app.js"></script></body></html>
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="sumi-wiki-v" content="1b17ccb6">
+  <title>Phố Thương Nghiệp /quanli — SuMi Codex Ver 2.0 Pro</title>
+  <meta name="description" content="Cẩm nang 4 Mùa, 12 Quán Thương Mại, 5 Hạng Quán, Khẩu Vị 231 Linh Thú và Máy Tính Lợi Nhuận Hoàn Vốn (ROI) SuMi Ver 2.0.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Playfair+Display:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../styles.css?v=3b99d271">
+</head>
+<body>
+  <canvas id="fx-cursor-trail" aria-hidden="true"></canvas>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="../">
+        <span class="brand-crest" id="brand-crest-slot" aria-hidden="true"></span>
+        <span class="brand-text">
+          <strong>SuMi Codex</strong>
+          <small>Phố Thương Nghiệp</small>
+        </span>
+      </a>
+      <nav class="main-nav" aria-label="Điều hướng chính">
+        <a class="nav-link" href="../">Thư Viện Tổng Hợp</a>
+        <a class="nav-link active" href="./">Phố Thương Nghiệp /quanli</a>
+      </nav>
+      <div class="header-actions">
+        <button type="button" id="fx-toggle-btn" class="btn-ghost btn-sm" aria-pressed="true" title="Bật/tắt dải sáng theo chuột">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z"/></svg>
+          <span class="hide-xs">Ánh sáng chuột</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap" id="quanli-app">
+    <section class="hero-strip">
+      <div class="hero-copy">
+        <h1>Phố Thương Nghiệp Tiên Giới</h1>
+        <p>Hệ thống 12 Quán theo 4 Mùa, 5 Hạng Quán NPC, Khẩu Vị 231 Linh Thú và Công Cụ Tính Lợi Nhuận &amp; Hoàn Vốn (ROI).</p>
+      </div>
+    </section>
+
+    <section class="ql-section">
+      <div class="section-head">
+        <h2>1. Bốn Mùa Thương Mại &amp; Quán Đắt Khách</h2>
+        <div id="ql-season-tabs" class="kind-pills"></div>
+      </div>
+      <div id="ql-season-banner"></div>
+    </section>
+
+    <section class="ql-section">
+      <div class="section-head">
+        <h2>2. Thư Viện 12 Quán Thương Mại</h2>
+      </div>
+      <div id="ql-shops" class="codex-grid ql-shops-grid"></div>
+    </section>
+
+    <section class="ql-section">
+      <div class="section-head">
+        <h2>3. Năm Hạng Quán &amp; Tỉ Lệ Khách NPC</h2>
+      </div>
+      <div id="ql-ranks" class="ranks-grid"></div>
+    </section>
+
+    <section class="ql-section" id="ql-taste-section">
+      <div class="section-head">
+        <h2>4. Tra Cứu Khẩu Vị 231 Linh Thú</h2>
+      </div>
+      <div class="filter-bar">
+        <div class="search-wrap">
+          <svg class="ic search-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <input id="ql-taste-q" type="search" placeholder="Tìm tên Linh Thú hoặc tên Quán (không cần dấu)...">
+        </div>
+        <select id="ql-taste-shop" aria-label="Lọc theo Quán ưa thích">
+          <option value="">Tất cả 12 Quán</option>
+        </select>
+        <select id="ql-taste-species" aria-label="Lọc theo Chủng Loài">
+          <option value="">Tất cả Chủng Loài</option>
+        </select>
+      </div>
+      <div class="filter-summary" id="ql-taste-summary"></div>
+      <div id="ql-taste-out" class="codex-grid"></div>
+      <div class="pager" id="ql-taste-pager"></div>
+    </section>
+
+    <section class="ql-section">
+      <div class="section-head">
+        <h2>5. Máy Tính Lợi Nhuận &amp; Hoàn Vốn (ROI) Ver 2.0</h2>
+      </div>
+      <div class="roi-panel">
+        <div class="roi-controls">
+          <div class="roi-field">
+            <label for="roi-e">Hiệu Suất (E): <strong id="roi-e-val">5</strong>/10</label>
+            <input id="roi-e" type="range" min="1" max="10" value="5">
+          </div>
+          <div class="roi-field">
+            <label for="roi-r">Danh Tiếng (R): <strong id="roi-r-val">5</strong>/10</label>
+            <input id="roi-r" type="range" min="1" max="10" value="5">
+          </div>
+          <div class="roi-field">
+            <label for="roi-c">Sức Chứa (C): <strong id="roi-c-val">5</strong>/10</label>
+            <input id="roi-c" type="range" min="1" max="10" value="5">
+          </div>
+          <div class="roi-field">
+            <label for="roi-slots">Số Ô Quán (1–4)</label>
+            <select id="roi-slots">
+              <option value="1">1 Quán</option>
+              <option value="2">2 Quán</option>
+              <option value="3">3 Quán</option>
+              <option value="4" selected>4 Quán (Tối đa)</option>
+            </select>
+          </div>
+          <div class="roi-field">
+            <label for="roi-mult">Linh Thú Đại Diện</label>
+            <select id="roi-mult"></select>
+          </div>
+          <div class="roi-field">
+            <label for="roi-rank">Hạng Quán</label>
+            <select id="roi-rank"></select>
+          </div>
+          <div class="roi-field">
+            <label for="roi-season">Mùa Hoạt Động</label>
+            <select id="roi-season">
+              <option value="1.0">Mùa Bình Thường (1.00x)</option>
+              <option value="1.25">Đúng Mùa Thuận (1.25x)</option>
+              <option value="1.40">Đỉnh Mùa + Hợp Quán (1.40x)</option>
+            </select>
+          </div>
+        </div>
+        <div class="roi-results" id="roi-out"></div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <script src="../app.js?v=53b9f4e1"></script>
+</body>
+</html>

@@ -1,18 +1,305 @@
-<!DOCTYPE html><html lang="vi"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SuMi Wiki Ver 2.0</title><link rel="stylesheet" href="./styles.css"></head><body>
-<header><h1>SuMi Wiki Ver 2.0</h1><nav><a class="active" href="./">Wiki Tong Hop</a><a href="./quanli/">Pho Thuong Nghiep /quanli</a></nav></header>
-<main class="wrap" id="wiki-app">
-  <h2>Bang Xep Hang Meta 200,000,000 Tran Dau</h2><div id="meta-table"></div>
-  <h2>Thu Vien 231 Linh Thu</h2>
-  <div class="filters"><input id="q" placeholder="Tim ten / ID Linh Thu..."><select id="el"><option value="">Tat ca He</option><option value="Kim">Kim</option><option value="Mộc">Moc</option><option value="Thủy">Thuy</option><option value="Hỏa">Hoa</option><option value="Thổ">Tho</option><option value="Lôi">Loi</option><option value="Quang">Quang</option><option value="Ám">Am</option><option value="Hỗn Độn">Hon Don</option><option value="Hư Không">Hu Khong</option></select><select id="rar"><option value="">Tat ca Pham</option><option value="hon_nguyen">Hon Nguyen</option><option value="unique_supreme">Toi Thuong</option><option value="mythic">Than Thoai</option><option value="epic">Tien Pham</option><option value="rare">Linh Pham</option><option value="common">Pham Pham</option></select></div>
-  <div id="list" class="grid"></div>
-  <h2>Thu Vien 304 Phap Bao</h2>
-  <div class="filters"><input id="eq-q" placeholder="Tim ten / ID Phap Bao..."></div>
-  <div id="eq-list" class="grid"></div>
-  <h2>Thu Vien 204 Linh Vuc / Than Thuc / Than Canh</h2>
-  <div class="filters"><input id="dom-q" placeholder="Tim ten / ID Linh Vuc..."></div>
-  <div id="dom-list" class="grid"></div>
-  <h2>So Sanh 2 Linh Thu</h2>
-  <div class="filters"><select id="cmpA"></select><select id="cmpB"></select></div>
-  <div id="cmpOut" class="grid"></div>
-  <div id="lightbox" class="modal-bg hidden"><div class="modal-box"><h3 id="lb-title"></h3><img id="lb-img" alt="Preview HD 1254x1254"><p><button id="lb-close" class="tab">Dong</button></p></div></div>
-</main><script src="./app.js"></script></body></html>
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="sumi-wiki-v" content="1b17ccb6">
+  <title>SuMi Codex Ver 2.0 Pro — Thư Viện Linh Thú, Pháp Bảo &amp; Lãnh Địa</title>
+  <meta name="description" content="Từ điển tra cứu toàn diện 231 Linh Thú, 304 Pháp Bảo, 204 Linh Vực / Thần Thức / Thần Cảnh và Phố Thương Nghiệp /quanli của SuMi Ver 2.0.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Playfair+Display:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css?v=3b99d271">
+</head>
+<body>
+  <canvas id="fx-cursor-trail" aria-hidden="true"></canvas>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="./">
+        <span class="brand-crest" id="brand-crest-slot" aria-hidden="true"></span>
+        <span class="brand-text">
+          <strong>SuMi Codex</strong>
+          <small>Ver 2.0 Pro</small>
+        </span>
+      </a>
+      <nav class="main-nav" aria-label="Điều hướng chính">
+        <a class="nav-link active" href="./">Thư Viện Tổng Hợp</a>
+        <a class="nav-link" href="./quanli/">Phố Thương Nghiệp /quanli</a>
+      </nav>
+      <div class="header-actions">
+        <button type="button" id="fx-toggle-btn" class="btn-ghost btn-sm" aria-pressed="true" title="Bật/tắt dải sáng theo chuột">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z"/></svg>
+          <span class="hide-xs">Ánh sáng chuột</span>
+        </button>
+        <button type="button" id="quick-search-btn" class="btn-ghost btn-sm" title="Tìm nhanh (Ctrl+K)">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <span class="hide-xs">Tìm nhanh</span>
+          <kbd class="kbd hide-sm">Ctrl+K</kbd>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap" id="wiki-app">
+    <section class="hero-strip">
+      <div class="hero-copy">
+        <h1>Từ Điển Bách Khoa Tiên Giới</h1>
+        <p>Tra cứu trực quan chi tiết chỉ số, kỹ năng nội tại, Tuyệt Kỹ Chân Thần, Thần Kỹ Hồn Nguyên và Pháp Bảo đồng hệ.</p>
+      </div>
+      <div class="hero-pills" id="hero-pills">
+        <button type="button" class="hero-pill" data-jump-tab="pets"><strong>231</strong><span>Linh Thú</span></button>
+        <button type="button" class="hero-pill" data-jump-tab="equipment"><strong>304</strong><span>Pháp Bảo</span></button>
+        <button type="button" class="hero-pill" data-jump-tab="domains"><strong>204</strong><span>Lãnh Địa</span></button>
+        <a class="hero-pill" href="./quanli/"><strong>12 Quán</strong><span>Phố /quanli</span></a>
+      </div>
+    </section>
+
+    <div class="tab-bar" role="tablist" aria-label="Danh mục thư viện">
+      <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="pets">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 13c-3 0-5 2-5 4.5S9 21 12 21s5-1 5-3.5S15 13 12 13z"/><circle cx="7" cy="9" r="1.8"/><circle cx="17" cy="9" r="1.8"/><circle cx="10" cy="5.5" r="1.8"/><circle cx="14" cy="5.5" r="1.8"/></svg>
+        <span>Linh Thú</span>
+        <span class="tab-count" id="cnt-tab-pets">231</span>
+      </button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="equipment">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4.5l5 5-9.5 9.5H5v-5l9.5-9.5z"/><path d="M12 7l5 5"/></svg>
+        <span>Pháp Bảo</span>
+        <span class="tab-count" id="cnt-tab-equipment">304</span>
+      </button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="domains">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 20 7 20 17 12 22 4 17 4 7"/><circle cx="12" cy="12" r="3"/></svg>
+        <span>Linh Vực • Thần Thức • Thần Cảnh</span>
+        <span class="tab-count" id="cnt-tab-domains">204</span>
+      </button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="compare">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7H3m0 0l3-3M3 7l3 3"/><path d="M16 17h5m0 0l-3-3m3 3l-3 3"/><path d="M12 4v16"/></svg>
+        <span>So Sánh Linh Thú</span>
+      </button>
+    </div>
+
+    <!-- TAB 1: LINH THÚ -->
+    <section id="panel-pets" class="tab-panel active">
+      <div class="filter-bar">
+        <div class="search-wrap">
+          <svg class="ic search-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <input id="pet-q" type="search" placeholder="Tìm tên, UID, kỹ năng HAX, Ultimate, Hồn Nguyên (không cần dấu)...">
+        </div>
+        <select id="pet-el" aria-label="Lọc theo Nguyên Tố">
+          <option value="">Tất cả Nguyên Tố</option>
+          <option value="Kim">Kim</option>
+          <option value="Mộc">Mộc</option>
+          <option value="Thủy">Thủy</option>
+          <option value="Hỏa">Hỏa</option>
+          <option value="Thổ">Thổ</option>
+          <option value="Lôi">Lôi</option>
+          <option value="Quang">Quang</option>
+          <option value="Ám">Ám</option>
+          <option value="Hư Không">Hư Không</option>
+          <option value="Hỗn Độn">Hỗn Độn</option>
+        </select>
+        <select id="pet-rar" aria-label="Lọc theo Phẩm Cấp">
+          <option value="">Tất cả Phẩm Cấp</option>
+          <option value="supreme">Độc Bản Fuyumi</option>
+          <option value="unique_supreme">Tối Thượng</option>
+          <option value="mythic">Thần Thoại</option>
+          <option value="epic">Tiên Phẩm</option>
+          <option value="rare">Linh Phẩm</option>
+          <option value="common">Phàm Phẩm</option>
+        </select>
+        <select id="pet-evo" aria-label="Lọc theo Cảnh Giới Tiến Hóa">
+          <option value="">Tất cả Cảnh Giới</option>
+          <option value="hn">Có Hồn Nguyên (31)</option>
+          <option value="evo">Có Chân Thần (91)</option>
+          <option value="base_only">Chỉ Bản Gốc (140)</option>
+          <option value="kemo">Thú Nhân / Kemonomimi</option>
+          <option value="starter">Khởi Đầu</option>
+        </select>
+        <select id="pet-species" aria-label="Lọc theo Chủng Loài">
+          <option value="">Tất cả Chủng Loài</option>
+        </select>
+        <select id="pet-sort" aria-label="Sắp xếp Linh Thú">
+          <option value="rarity">Sắp xếp: Phẩm Cấp</option>
+          <option value="power">Sắp xếp: Lực Chiến</option>
+          <option value="atk">Sắp xếp: ATK Cao</option>
+          <option value="def">Sắp xếp: DEF Cao</option>
+          <option value="spd">Sắp xếp: SPD Cao</option>
+          <option value="hp">Sắp xếp: HP Cao</option>
+          <option value="name">Sắp xếp: Tên A–Z</option>
+        </select>
+      </div>
+      <div class="filter-summary" id="pet-summary"></div>
+      <div id="pet-grid" class="codex-grid"></div>
+      <div class="pager" id="pet-pager"></div>
+    </section>
+
+    <!-- TAB 2: PHÁP BẢO -->
+    <section id="panel-equipment" class="tab-panel hidden">
+      <div class="filter-bar">
+        <div class="search-wrap">
+          <svg class="ic search-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <input id="eq-q" type="search" placeholder="Tìm tên Pháp Bảo, UID, hiệu ứng HAX, Chân Thần...">
+        </div>
+        <select id="eq-slot" aria-label="Lọc theo Ô Trang Bị">
+          <option value="">Tất cả Ô Trang Bị</option>
+          <option value="weapon">Vũ Khí (130)</option>
+          <option value="gem">Bảo Ngọc (87)</option>
+          <option value="soul">Chiến Hồn (87)</option>
+        </select>
+        <select id="eq-el" aria-label="Lọc theo Nguyên Tố">
+          <option value="">Tất cả Nguyên Tố</option>
+          <option value="Kim">Kim</option>
+          <option value="Mộc">Mộc</option>
+          <option value="Thủy">Thủy</option>
+          <option value="Hỏa">Hỏa</option>
+          <option value="Thổ">Thổ</option>
+          <option value="Lôi">Lôi</option>
+          <option value="Quang">Quang</option>
+          <option value="Ám">Ám</option>
+          <option value="Hư Không">Hư Không</option>
+          <option value="Hỗn Độn">Hỗn Độn</option>
+          <option value="Không Gian">Không Gian</option>
+          <option value="Luân Hồi">Luân Hồi</option>
+        </select>
+        <select id="eq-rar" aria-label="Lọc theo Phẩm Cấp">
+          <option value="">Tất cả Phẩm Cấp</option>
+          <option value="unique_supreme">Tối Thượng</option>
+          <option value="mythic">Thần Thoại</option>
+          <option value="epic">Tiên Phẩm</option>
+          <option value="rare">Linh Phẩm</option>
+          <option value="common">Phàm Phẩm</option>
+        </select>
+        <select id="eq-evo" aria-label="Lọc Tiến Hóa">
+          <option value="">Tất cả Pháp Bảo</option>
+          <option value="evo">Có Tiến Hóa Chân Thần (30)</option>
+        </select>
+        <select id="eq-sort" aria-label="Sắp xếp Pháp Bảo">
+          <option value="rarity">Sắp xếp: Phẩm Cấp</option>
+          <option value="atk">Sắp xếp: ATK Cộng</option>
+          <option value="def">Sắp xếp: DEF Cộng</option>
+          <option value="spd">Sắp xếp: SPD Cộng</option>
+          <option value="hp">Sắp xếp: HP Cộng</option>
+          <option value="crit">Sắp xếp: Bạo Kích</option>
+          <option value="name">Sắp xếp: Tên A–Z</option>
+        </select>
+      </div>
+      <div class="filter-summary" id="eq-summary"></div>
+      <div id="eq-grid" class="codex-grid"></div>
+      <div class="pager" id="eq-pager"></div>
+    </section>
+
+    <!-- TAB 3: LÃNH ĐỊA (LINH VỰC / THẦN THỨC / THẦN CẢNH) -->
+    <section id="panel-domains" class="tab-panel hidden">
+      <div class="kind-pills" id="dom-kind-pills">
+        <button type="button" class="kind-pill active" data-kind="">Tất cả (204)</button>
+        <button type="button" class="kind-pill" data-kind="domain">Linh Vực (86)</button>
+        <button type="button" class="kind-pill" data-kind="sense">Thần Thức (59)</button>
+        <button type="button" class="kind-pill" data-kind="realm">Thần Cảnh (59)</button>
+      </div>
+      <div class="filter-bar">
+        <div class="search-wrap">
+          <svg class="ic search-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <input id="dom-q" type="search" placeholder="Tìm tên, UID, hiệu ứng Buff / Debuff / Đạo Áp...">
+        </div>
+        <select id="dom-el" aria-label="Lọc theo Hệ Vực">
+          <option value="">Tất cả Hệ Vực</option>
+          <option value="Kiếm Vực">Kiếm Vực</option>
+          <option value="Huyễn Vực">Huyễn Vực</option>
+          <option value="Trận Vực">Trận Vực</option>
+          <option value="Minh Vực">Minh Vực</option>
+          <option value="Thánh Vực">Thánh Vực</option>
+          <option value="Hỗn Độn Vực">Hỗn Độn Vực</option>
+        </select>
+        <select id="dom-rar" aria-label="Lọc theo Phẩm Cấp">
+          <option value="">Tất cả Phẩm Cấp</option>
+          <option value="supreme">Độc Bản Fuyumi</option>
+          <option value="unique_supreme">Tối Thượng</option>
+          <option value="mythic">Thần Thoại</option>
+          <option value="epic">Tiên Phẩm</option>
+          <option value="rare">Linh Phẩm</option>
+          <option value="common">Phàm Phẩm</option>
+        </select>
+        <select id="dom-feat" aria-label="Lọc Đặc Tính">
+          <option value="">Tất cả Đặc Tính</option>
+          <option value="dao_ap">Có Đạo Áp</option>
+          <option value="pierce">Xuyên Kháng Vực</option>
+          <option value="suppress">Áp Chế Buff Địch</option>
+        </select>
+        <select id="dom-sort" aria-label="Sắp xếp Lãnh Địa">
+          <option value="rarity">Sắp xếp: Phẩm Cấp</option>
+          <option value="energy">Sắp xếp: Linh Mạch</option>
+          <option value="name">Sắp xếp: Tên A–Z</option>
+        </select>
+      </div>
+      <div class="filter-summary" id="dom-summary"></div>
+      <div id="dom-grid" class="codex-grid"></div>
+      <div class="pager" id="dom-pager"></div>
+    </section>
+
+    <!-- TAB 4: SO SÁNH LINH THÚ -->
+    <section id="panel-compare" class="tab-panel hidden">
+      <div class="compare-controls">
+        <div class="compare-picker">
+          <label for="cmpA-search">Linh Thú A</label>
+          <input id="cmpA-search" type="search" placeholder="Gõ tên để lọc danh sách A...">
+          <select id="cmpA"></select>
+          <div class="cmp-form-row" id="cmpA-forms"></div>
+        </div>
+        <div class="compare-swap-col">
+          <button type="button" id="cmp-swap" class="btn-ghost" title="Đảo vị trí A và B">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10h14l-4-4"/><path d="M17 14H3l4 4"/></svg>
+            <span>Đảo</span>
+          </button>
+        </div>
+        <div class="compare-picker">
+          <label for="cmpB-search">Linh Thú B</label>
+          <input id="cmpB-search" type="search" placeholder="Gõ tên để lọc danh sách B...">
+          <select id="cmpB"></select>
+          <div class="cmp-form-row" id="cmpB-forms"></div>
+        </div>
+      </div>
+      <div id="cmp-out" class="compare-board"></div>
+    </section>
+  </main>
+
+  <!-- /info 2-COLUMN DETAIL MODAL (PURE HTML/CSS) -->
+  <div id="info-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-entity-title">
+    <div class="modal-shell">
+      <div class="modal-topbar">
+        <div class="modal-nav-group">
+          <button type="button" id="modal-prev" class="icon-btn" title="Mục trước (Phím mũi tên trái)">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+          </button>
+          <button type="button" id="modal-next" class="icon-btn" title="Mục tiếp theo (Phím mũi tên phải)">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+          </button>
+          <span class="modal-crumb" id="modal-crumb">Tra cứu /info</span>
+        </div>
+        <div class="modal-top-actions">
+          <button type="button" id="modal-share" class="btn-ghost btn-sm" title="Sao chép liên kết trực tiếp">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+            <span>Chia sẻ</span>
+          </button>
+          <button type="button" id="modal-close" class="icon-btn" title="Đóng (Esc)">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="modal-columns" id="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- HD ZOOM OVERLAY -->
+  <div id="hd-zoom-modal" class="zoom-backdrop hidden" role="dialog" aria-modal="true" aria-label="Xem ảnh HD gốc">
+    <div class="zoom-card">
+      <div class="zoom-head">
+        <span id="zoom-title">Ảnh Độ Nét Cao</span>
+        <button type="button" id="zoom-close" class="btn-ghost btn-sm">Đóng (Esc)</button>
+      </div>
+      <img id="zoom-img" alt="Splash Art HD">
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <script src="./app.js?v=53b9f4e1"></script>
+</body>
+</html>
