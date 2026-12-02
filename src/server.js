@@ -853,6 +853,26 @@ app.get('/api/wiki/catalog', (req, res) => {
   return res.status(200).json(getWikiCatalogSummary());
 });
 
+let liveOwnersCache = { expiresAt: 0, payload: null };
+app.get('/api/wiki/live-owners', async (_req, res) => {
+  try {
+    if (liveOwnersCache.payload && liveOwnersCache.expiresAt > Date.now()) {
+      return res.status(200).json(liveOwnersCache.payload);
+    }
+    const { data: topUsers } = await supabase
+      .from('users')
+      .select('user_id, username, level, power_score')
+      .order('power_score', { ascending: false })
+      .limit(50);
+    const payload = { ok: true, cachedAt: new Date().toISOString(), top50: topUsers || [] };
+    liveOwnersCache = { expiresAt: Date.now() + 5 * 60 * 1000, payload };
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    return res.status(200).json(payload);
+  } catch (err) {
+    return res.status(200).json({ ok: false, top50: [], error: err.message });
+  }
+});
+
 app.get('/api/wiki/domain/:entityId', async (req, res) => {
   try {
     const rawParam = String(req.params.entityId || '');
