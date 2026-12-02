@@ -194,9 +194,18 @@ export async function renderProfileCard(data, options = {}) {
   const senseAsset = dl.sense?.sense_id ? `domains/${dl.sense.sense_id}.png` : null;
   const realmAsset = dl.realm?.realm_id ? `domains/${dl.realm.realm_id}.png` : null;
 
-  const petIconRel = (petType && resolveAssetPath(`pets/icons/${petType}.png`))
-    ? `pets/icons/${petType}.png`
-    : 'badges/su_fox_mascot.png';
+  const petIconCandidates = [];
+  if (petType) {
+    if (petIsHonNguyen) {
+      petIconCandidates.push(`pets/icons/${petType}_hon_nguyen.webp`, `pets/${petType}_hon_nguyen_icon.webp`);
+    }
+    if (petIsEvolved) {
+      petIconCandidates.push(`pets/icons/${petType}_evo.webp`);
+    }
+    petIconCandidates.push(`pets/icons/${petType}.png`);
+  }
+  const petIconRel = petIconCandidates.find((rel) => Boolean(resolveAssetPath(rel)))
+    || (petType ? resolvePetSplashAsset(petType, petIsEvolved, 'badges/su_fox_mascot.webp', petIsHonNguyen) : 'badges/su_fox_mascot.webp');
 
   const ringFile = (() => {
     const rId = String(data.marry_ring_id || data.married?.ring_id || '').toLowerCase();
