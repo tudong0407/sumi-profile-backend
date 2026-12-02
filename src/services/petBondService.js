@@ -34,6 +34,12 @@ import {
 } from '../data/v18PetBondCatalog.js';
 import { pickPetInteractionDialogue, ARCHETYPE_STYLE_PROMPTS } from '../data/v18PetDialogueBank.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
+import {
+  getActivePetDiscontentState,
+  computeDiscontentPenaltyPct,
+  resolveEffectiveDiscontent,
+  __isQuanliTestMode,
+} from './quanliService.js';
 
 function computeRuntimeBondBuffs(tier, petOrType = null, isEvolved = false) {
   const base = computeBondBuffsForTier(tier, petOrType, isEvolved);
@@ -268,19 +274,35 @@ export async function fetchUserAndActivePet(userId, displayOpts = {}) {
   return { user, pet: activePet, pets: list, inventory, ownedFrames };
 }
 
-async function persistPetPatch(pet, patch) {
+async function persistPetPatch(pet, patch, atomicBondOpts = null) {
   if (!pet) return null;
-  const merged = { ...pet, ...patch };
   if (!supabase) {
     Object.assign(pet, patch);
     return pet;
   }
+  const safePatch = { ...patch };
+  if (atomicBondOpts && Number(atomicBondOpts.delta || 0) > 0) {
+    const { data: rpcPts, error: rpcErr } = await supabase.rpc('rpc_quanli_atomic_bond_add', {
+      p_pet_id: Number(pet.pet_id),
+      p_delta: Math.floor(Number(atomicBondOpts.delta)),
+      p_max_pts: Math.floor(Number(atomicBondOpts.maxPoints || 12000)),
+    });
+    if (rpcErr) throw new Error(`Atomic bond add failed: ${rpcErr.message}`);
+    const nextPts = Number(rpcPts ?? safePatch.affection_points ?? pet.affection_points ?? 0);
+    delete safePatch.affection_points;
+    safePatch.affection_tier = computeBondTierState(pet, nextPts).tier;
+    if (Object.keys(safePatch).length > 0) {
+      const { error } = await supabase.from('user_pets').update(safePatch).eq('pet_id', pet.pet_id);
+      if (error) throw new Error(`Update user_pets affection failed: ${error.message}`);
+    }
+    return { ...pet, ...safePatch, affection_points: nextPts };
+  }
   const { error } = await supabase
     .from('user_pets')
-    .update(patch)
+    .update(safePatch)
     .eq('pet_id', pet.pet_id);
   if (error) throw new Error(`Update user_pets affection failed: ${error.message}`);
-  return merged;
+  return { ...pet, ...safePatch };
 }
 
 async function persistUserPatch(userId, userObj, patch) {
@@ -489,6 +511,7 @@ export function buildHubResponsePayload({
   dailyCapReached = false,
   now = new Date(),
   aiOverrides = null,
+  quanliState = null,
 }) {
   const todayVn = getVnDateKey(now);
   const bond = computeBondTierState(pet);
@@ -568,6 +591,21 @@ export function buildHubResponsePayload({
     `\u00A0\u00A0↳ Chiến đấu cộng thêm: Battle **${battlePtsToday}/${PET_BOND_COMBAT_BATTLE_DAILY_CAP}** • Tháp/Mạch **${towerVeinPtsToday}/${PET_BOND_COMBAT_TOWER_VEIN_DAILY_CAP}**`,
     `• **Quyền Lợi Đang Kích Hoạt:**`,
     ...buffLines,
+    `• **Ví Tiêu Vặt & Tâm Trạng (\`/quanli\`):**`,
+    ...(() => {
+      const qRawD = quanliState?.rawDiscontent ?? pet.discontent ?? 0;
+      const uLvl = Number(user?.level || 1);
+      const qFrozen = Boolean(quanliState?.isFrozen || pet.status === 'exploring' || pet.status === 'injured');
+      const rD = resolveEffectiveDiscontent(qRawD, pet, uLvl);
+      const pPct = computeDiscontentPenaltyPct(qRawD, pet, uLvl, qFrozen);
+      const wLt = Number(quanliState?.walletLt ?? pet.wallet_lt ?? 0);
+      const lLt = Number(quanliState?.lockedWalletLt ?? 0);
+      const aMode = String(pet.auto_allowance_mode || 'off').toUpperCase();
+      return [
+        `\u00A0\u00A0↳ Độ Khó Chịu: **${rD.effectiveDiscontent}%** *(${qFrozen ? 'Đang đóng băng' : pPct >= 100 ? 'Đình Công — chặn chiến đấu' : pPct > 0 ? `Phạt -${pPct}% Lực Chiến` : 'Tâm trạng tốt'})*`,
+        `\u00A0\u00A0↳ Ví Bé: **${wLt.toLocaleString('vi-VN')} LT**${lLt > 0 ? ` • Quỹ Khóa V2.0: **${lLt.toLocaleString('vi-VN')} LT**` : ''} • Tự động: **${aMode}**`,
+      ];
+    })(),
     farmLine,
     giftDropLine,
     frameLine,
@@ -582,7 +620,8 @@ export function buildHubResponsePayload({
   const description = lines.join('\n').trim();
   const displayName = user?.username || pickCleanDisplayValue(pet.pet_name) || 'Tu Sĩ';
 
-  return {
+  const qState = quanliState;
+  const resPayload = {
     success: true,
     status: 200,
     has_pet: true,
@@ -646,7 +685,15 @@ export function buildHubResponsePayload({
     description,
     message: description,
     color: bond.tier >= bond.maxTier ? '#f59e0b' : (bond.tier >= 5 ? '#ec4899' : '#38bdf8'),
+    quanli: {
+      discontent: resolveEffectiveDiscontent(qState?.rawDiscontent ?? pet.discontent ?? 0, pet, user?.level || 1).effectiveDiscontent,
+      penalty_pct: computeDiscontentPenaltyPct(qState?.rawDiscontent ?? pet.discontent ?? 0, pet, user?.level || 1, Boolean(qState?.isFrozen)),
+      wallet_lt: Number(qState?.walletLt ?? pet.wallet_lt ?? 0),
+      locked_wallet_lt: Number(qState?.lockedWalletLt ?? 0),
+      auto_allowance_mode: pet.auto_allowance_mode || 'off',
+    },
   };
+  return resPayload;
 }
 
 export async function getPetBondHub(userId, opts = {}) {
@@ -678,12 +725,14 @@ export async function getPetBondHub(userId, opts = {}) {
     maxTier: computeBondTierState(pet).maxTier,
   });
 
+  const quanliState = await getActivePetDiscontentState(cleanId, { now }).catch(() => null);
   return buildHubResponsePayload({
     user,
     pet,
     inventory,
     dialogueObj: greeting,
     frameUnlocked: frameUnlocked.unlockedNow ? frameUnlocked : null,
+    quanliState,
     now,
   });
 }
@@ -760,8 +809,8 @@ export async function interactWithPet(userId, actionKey = 'pat', opts = {}) {
         patch.daily_companion_reward_date = todayVn;
       }
 
-      await persistPetPatch(pet, patch);
-      Object.assign(pet, patch);
+      const savedInteract = await persistPetPatch(pet, patch, { delta: gainedPoints, maxPoints: beforeBond.maxPoints });
+      Object.assign(pet, savedInteract || patch);
 
       const postTasks = [];
       if (patch.daily_companion_reward_date === todayVn) {
@@ -801,6 +850,7 @@ export async function interactWithPet(userId, actionKey = 'pat', opts = {}) {
       seed: opts.seed !== undefined ? opts.seed : `${cleanId}:${now.getTime()}`,
     });
 
+    const quanliState = await getActivePetDiscontentState(cleanId, { now }).catch(() => null);
     return buildHubResponsePayload({
       user,
       pet,
@@ -813,6 +863,7 @@ export async function interactWithPet(userId, actionKey = 'pat', opts = {}) {
       cooldownActive: onCooldown,
       cooldownSeconds: cdSec,
       dailyCapReached,
+      quanliState,
       now,
     });
   });
@@ -914,8 +965,9 @@ export async function giftToPet(userId, rawGiftItemId, rawQuantity = 1, opts = {
       inventory[gift.item_id] = Math.max(0, ownedQty - actualQty);
     }
 
+    let savedGift = null;
     try {
-      await persistPetPatch(pet, patch);
+      savedGift = await persistPetPatch(pet, patch, { delta: gainedPoints, maxPoints: beforeBond.maxPoints });
     } catch (petUpdateErr) {
       if (gift.storage === 'user_farm_essence') {
         await persistUserPatch(cleanId, user, { farm_essence: ownedQty }).catch(() => {});
@@ -927,7 +979,7 @@ export async function giftToPet(userId, rawGiftItemId, rawQuantity = 1, opts = {
       }
       throw petUpdateErr;
     }
-    Object.assign(pet, patch);
+    Object.assign(pet, savedGift || patch);
 
     const frameUnlocked = await maybeUnlockBondFrameForPet({ userId: cleanId, user, pet });
     const dialogueObj = pickPetInteractionDialogue({
@@ -945,6 +997,7 @@ export async function giftToPet(userId, rawGiftItemId, rawQuantity = 1, opts = {
     const giftEm = em(gift.emoji_key, em('bond_gift_box'));
     const bannerText = `${giftEm} Đã tặng **${actualQty}× ${gift.name}**: **+${gainedPoints.toLocaleString('vi-VN')} Thiện Cảm**${tierUpTxt}`;
 
+    const quanliState = await getActivePetDiscontentState(cleanId, { now }).catch(() => null);
     const res = buildHubResponsePayload({
       user,
       pet,
@@ -953,6 +1006,7 @@ export async function giftToPet(userId, rawGiftItemId, rawQuantity = 1, opts = {
       bannerText,
       frameUnlocked: frameUnlocked.unlockedNow ? frameUnlocked : null,
       gainedPoints,
+      quanliState,
       now,
     });
     res.gifted_item_id = gift.item_id;
@@ -1013,8 +1067,8 @@ export async function grantCombatBondPoints(userId, sourceType = 'battle', rawAm
       daily_battle_bond_pts: battleUsed,
       daily_tower_vein_bond_pts: towerVeinUsed,
     };
-    await persistPetPatch(pet, patch);
-    Object.assign(pet, patch);
+    const savedCombat = await persistPetPatch(pet, patch, { delta: gainedPoints, maxPoints: bond.maxPoints });
+    Object.assign(pet, savedCombat || patch);
 
     const frameUnlocked = await maybeUnlockBondFrameForPet({ userId: cleanId, user, pet });
     return {

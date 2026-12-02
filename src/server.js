@@ -95,6 +95,7 @@ import {
   claimWeeklyQuests,
   challengeTower,
   resetTowerAttempts,
+  claimTower500VeteranBonus,
 } from './services/questService.js';
 import {
   getEffectiveLuckAndFortune,
@@ -154,7 +155,7 @@ import {
 import { checkUpdateGate, acknowledgeUpdate } from './services/updateGateService.js';
 import { lookupInfo, lookupInfoWithLiveOwner } from './services/infoService.js';
 import { getChangelogPayload, LATEST_VERSION } from './data/changelogs.js';
-import { PET_BY_TYPE, V17_PET_EVOLUTIONS, FUYUMI_SUPREME_EVOLUTION } from './data/catalog.js';
+import { PET_BY_TYPE, ALL_PET_EVOLUTIONS, FUYUMI_SUPREME_EVOLUTION, ALL_V20_HON_NGUYEN_BY_PET, upgradeHonNguyenUltimateDef } from './data/catalog.js';
 import {
   getStaticElementChartBuffer,
   getStaticPetCardBuffer,
@@ -269,6 +270,9 @@ import {
   getEvolutionHub,
   evolveUniquePet,
   craftEvoCrystal,
+  evolveWeapon,
+  craftChanThanBinhTinh,
+  evolveHonNguyen,
 } from './services/evolutionService.js';
 import {
   getSpecialShopCatalog,
@@ -276,6 +280,18 @@ import {
   buySpecialShopItem,
   openMythicSelectorCard,
 } from './services/specialShopService.js';
+import {
+  getQuanliHub,
+  performQuanliAction,
+  getQuanliLogs,
+  getQuanliWiki,
+  depositPetWallet,
+  withdrawPetWallet,
+  togglePetAllowance,
+  getPetShoppingLogs,
+  getAdminQuanliOverview,
+  adminUpdateQuanliUser,
+} from './services/quanliService.js';
 import { renderProfileCard } from './canvas/profileRenderer.js';
 import { renderRankCard } from './canvas/rankRenderer.js';
 import { renderBattleCard } from './canvas/battleRenderer.js';
@@ -573,7 +589,7 @@ app.get('/', (req, res) => {
       economy_autosell: 'GET /api/economy/autosell/:userId | POST /api/economy/autosell',
       economy_gift: 'POST /api/economy/gift',
       roles_cleanup_expired: 'POST /api/roles/cleanup-expired',
-      leaderboard: 'GET /api/leaderboard[?type=level|power|wealth|marry&limit=10]',
+      leaderboard: 'GET /api/leaderboard[?type=level|power|wealth|marry|chat|voice|merchant&limit=10]',
       quest_status: 'GET /api/quest/status/:userId',
       quest_claim: 'POST /api/quest/claim',
       quest_claim_weekly: 'POST /api/quest/claim-weekly',
@@ -651,6 +667,10 @@ app.get('/health', (req, res) => {
     version: '1.0.0',
     update_version: LATEST_VERSION,
     prerender,
+    r2: {
+      enabled: Boolean(cat.ENABLE_R2_CDN),
+      cdnBase: cat.R2_PUBLIC_BASE_URL,
+    },
     memory: {
       rss_mb: toMb(mem.rss),
       heap_used_mb: toMb(mem.heapUsed),
@@ -698,10 +718,35 @@ app.post('/api/update/ack', requireBackendApiKey, async (req, res) => {
 });
 
 function buildPetFormRenderData(pet, form = 'base') {
-  const cleanForm = String(form || 'base').toLowerCase() === 'evo' ? 'evo' : 'base';
+  const cleanForm = String(form || 'base').toLowerCase();
   const evoMeta = pet?.pet_type === 'cuu_vi_hong_ho'
     ? FUYUMI_SUPREME_EVOLUTION
-    : (V17_PET_EVOLUTIONS?.[pet?.pet_type] || null);
+    : (ALL_PET_EVOLUTIONS?.[pet?.pet_type] || null);
+  const hnMeta = ALL_V20_HON_NGUYEN_BY_PET?.[pet?.pet_type] || null;
+  if (cleanForm === 'hn' && hnMeta) {
+    const baseAtk = Math.round(Number(pet.base_atk || 0) * Number(evoMeta?.stat_mult?.atk || 1) * Number(hnMeta.stat_mult?.atk || 1));
+    const baseDef = Math.round(Number(pet.base_def || 0) * Number(evoMeta?.stat_mult?.def || 1) * Number(hnMeta.stat_mult?.def || 1));
+    const baseSpd = Math.round(Number(pet.base_spd || 0) * Number(evoMeta?.stat_mult?.spd || 1) * Number(hnMeta.stat_mult?.spd || 1));
+    const baseHp = Math.round(Number(pet.base_hp || 0) * Number(evoMeta.stat_mult?.hp || 1) * Number(hnMeta.hp_mult || 1));
+    const upgradedEvoMeta = evoMeta
+      ? { ...evoMeta, ultimate: evoMeta.ultimate ? upgradeHonNguyenUltimateDef(evoMeta.ultimate) : null }
+      : null;
+    return {
+      ...pet,
+      is_evolved: true,
+      is_hon_nguyen: true,
+      pet_name: hnMeta.hon_nguyen_name,
+      rarity: 'Tối Thượng Hồn Nguyên',
+      display_rarity_key: 'hon_nguyen',
+      evo_data: upgradedEvoMeta,
+      image_file: hnMeta.hn_image_file || evoMeta?.evo_image_file || pet.image_file,
+      base_atk: baseAtk,
+      base_def: baseDef,
+      base_spd: baseSpd,
+      base_hp: baseHp,
+      base_power: baseAtk * 3 + baseDef * 2 + baseSpd * 2 + 50,
+    };
+  }
   if (cleanForm === 'evo' && evoMeta) {
     const baseAtk = Math.round(Number(pet.base_atk || 0) * Number(evoMeta.stat_mult?.atk || 1));
     const baseDef = Math.round(Number(pet.base_def || 0) * Number(evoMeta.stat_mult?.def || 1));
@@ -741,7 +786,8 @@ app.get('/api/info/pet/:petType', async (req, res) => {
       });
     }
 
-    const form = String(req.query.form || 'base').toLowerCase() === 'evo' ? 'evo' : 'base';
+    const rawForm = String(req.query.form || 'base').toLowerCase();
+    const form = (rawForm === 'evo' || rawForm === 'hn') ? rawForm : 'base';
     const pet = PET_BY_TYPE[cleanType];
     if (wantJson) {
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -751,7 +797,7 @@ app.get('/api/info/pet/:petType', async (req, res) => {
 
     const fmt = wantPng ? 'png' : 'webp';
     const renderPet = buildPetFormRenderData(pet, form);
-    const useDynamicCache = form === 'evo' || Boolean(pet.is_exclusive_fuyumi);
+    const useDynamicCache = form === 'evo' || form === 'hn' || Boolean(pet.is_exclusive_fuyumi);
     const imgBuffer = useDynamicCache
       ? await getCachedUniquePetCard(renderPet, fmt)
       : await getStaticPetCardBuffer(renderPet, fmt);
@@ -811,6 +857,33 @@ app.get('/api/wiki/catalog', (req, res) => {
   return res.status(200).json(getWikiCatalogSummary());
 });
 
+let liveOwnersCache = { expiresAt: 0, payload: null };
+app.get('/api/wiki/live-owners', async (_req, res) => {
+  try {
+    if (liveOwnersCache.payload && liveOwnersCache.expiresAt > Date.now()) {
+      return res.status(200).json(liveOwnersCache.payload);
+    }
+    const { data: topUsers } = await supabase
+      .from('users')
+      .select('user_id, username, level, power_score')
+      .not('user_id', 'in', `(${[...EXCLUDED_LEADERBOARD_IDS].join(',')})`)
+      .order('power_score', { ascending: false })
+      .limit(50);
+    const [{ data: uPets }, { data: uEquips }] = await Promise.all([
+      supabase.from('user_pets').select('pet_type, user_id').eq('is_unique', true),
+      supabase.from('user_pet_items').select('item_id, user_id').eq('is_unique', true),
+    ]);
+    const uniquePetOwners = Object.fromEntries((uPets || []).map((r) => [r.pet_type, r.user_id]));
+    const uniqueEquipOwners = Object.fromEntries((uEquips || []).map((r) => [r.item_id, r.user_id]));
+    const payload = { ok: true, cachedAt: new Date().toISOString(), top50: topUsers || [], uniquePetOwners, uniqueEquipOwners };
+    liveOwnersCache = { expiresAt: Date.now() + 5 * 60 * 1000, payload };
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    return res.status(200).json(payload);
+  } catch (err) {
+    return res.status(200).json({ ok: false, top50: [], error: err.message });
+  }
+});
+
 app.get('/api/wiki/domain/:entityId', async (req, res) => {
   try {
     const rawParam = String(req.params.entityId || '');
@@ -847,7 +920,7 @@ app.get('/api/wiki/item/:itemId', async (req, res) => {
     const wantWebp = rawParam.toLowerCase().endsWith('.webp') || req.query.format === 'webp';
     const wantPng = rawParam.toLowerCase().endsWith('.png') || req.query.format === 'png';
     const wantImg = wantWebp || wantPng;
-    const detail = await getWikiItemDetail(rawParam);
+    const detail = await getWikiItemDetail(rawParam, { form: req.query.form });
 
     if (!detail.success) {
       return res.status(404).json(detail);
@@ -855,17 +928,18 @@ app.get('/api/wiki/item/:itemId', async (req, res) => {
 
     if (wantImg) {
       const fmt = wantWebp ? 'webp' : 'png';
-      const imgBuffer = detail.data?.is_unique
+      const isUniqueOrEvo = Boolean(detail.data?.is_unique || detail.data?.is_evolved);
+      const imgBuffer = isUniqueOrEvo
         ? await getCachedUniqueItemCard(detail.data, fmt)
         : await getStaticNonUniqueItemCardBuffer(detail.data, fmt);
       res.setHeader('Content-Type', wantWebp ? 'image/webp' : 'image/png');
       res.setHeader('Content-Length', imgBuffer.length);
-      res.setHeader('Cache-Control', detail.data?.is_unique ? 'no-cache, max-age=0, must-revalidate' : 'public, max-age=604800, immutable');
+      res.setHeader('Cache-Control', isUniqueOrEvo ? 'no-cache, max-age=0, must-revalidate' : 'public, max-age=604800, immutable');
       return res.end(imgBuffer);
     }
 
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Cache-Control', detail.data?.is_unique ? 'no-cache, max-age=0, must-revalidate' : 'public, max-age=300');
+    res.setHeader('Cache-Control', (detail.data?.is_unique || detail.data?.is_evolved) ? 'no-cache, max-age=0, must-revalidate' : 'public, max-age=300');
     return res.status(200).json(detail);
   } catch (err) {
     console.error('[Server] Lỗi tra cứu Wiki Trang Bị:', err);
@@ -888,12 +962,10 @@ app.get('/api/wiki/pet/:petType', async (req, res) => {
     if (wantImg) {
       const fmt = wantWebp ? 'webp' : 'png';
       const reqForm = String(req.query.form || '').toLowerCase();
-      const petRenderData = reqForm === 'evo'
-        ? buildPetFormRenderData(detail.data, 'evo')
-        : reqForm === 'base'
-          ? buildPetFormRenderData(detail.data, 'base')
-          : detail.data;
-      const isUniquePet = Boolean(petRenderData?.is_unique || petRenderData?.is_exclusive_fuyumi || reqForm === 'evo');
+      const petRenderData = reqForm === 'base'
+        ? { ...detail.data, is_evolved: false, is_hon_nguyen: false, force_base_image: true }
+        : detail.data;
+      const isUniquePet = Boolean(petRenderData?.is_unique || petRenderData?.is_exclusive_fuyumi || reqForm === 'evo' || reqForm === 'hn');
       const imgBuffer = isUniquePet
         ? await getCachedUniquePetCard(petRenderData, fmt)
         : await getStaticPetCardBuffer(petRenderData, fmt);
@@ -2824,7 +2896,7 @@ app.get('/api/vein/battle/:battleId', async (req, res) => {
     if (!report) {
       return res.status(404).json({ success: false, error: 'TEAM_BATTLE_NOT_FOUND', message: 'Chiến báo tổ đội đã hết hạn lưu trữ (tối đa 2 ngày).' });
     }
-    const buf = await renderTeamBattleCard(report, { format: isPng ? 'png' : 'webp', renderTarget: 'team_battle' });
+    const buf = await withCanvasRenderSlot(`vein:${cleanBid}:${isPng ? 'png' : 'webp'}`, () => renderTeamBattleCard(report, { format: isPng ? 'png' : 'webp', renderTarget: 'team_battle' }));
     res.setHeader('Content-Type', isPng ? 'image/png' : 'image/webp');
     res.setHeader('Cache-Control', 'public, max-age=1800');
     return res.send(buf);
@@ -2836,6 +2908,9 @@ app.get('/api/vein/battle/:battleId', async (req, res) => {
 
 // Explorer Map Exploration (/explorer)
 app.get('/api/explorer/map.webp', (req, res) => {
+  if (cat.ENABLE_R2_CDN) {
+    return res.redirect(302, cat.publicAssetUrl('assets/maps/explorer_world_map_v14.webp'));
+  }
   const mapPath = path.join(PROJECT_ROOT, 'assets', 'maps', 'explorer_world_map_v14.webp');
   res.setHeader('Content-Type', 'image/webp');
   res.setHeader('Cache-Control', 'public, max-age=86400');
@@ -3251,13 +3326,26 @@ app.post('/api/alchemy/notifications/next', requireBackendApiKey, async (req, re
 });
 
 // ==================== TIẾN HÓA CHÂN THẦN (/tienhoa — Ver 1.7) ====================
+function normalizeEvolutionEndpointPayload(result = {}) {
+  const description = String(result?.description || result?.message || '');
+  const message = String(result?.message || result?.description || '');
+  return {
+    ...result,
+    title: result?.title || 'TIẾN HÓA CHÂN THẦN',
+    description,
+    message,
+    evolved_image_url: result?.evolved_image_url ?? '',
+  };
+}
+
 app.get('/api/tienhoa/hub/:userId', requireUpdateAck, async (req, res) => {
   try {
     const result = await getEvolutionHub(req.params.userId);
-    return res.status(result.status || 200).json(result);
+    const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : (result.status || 200);
+    return res.status(httpStatus).json(normalizeEvolutionEndpointPayload(result));
   } catch (err) {
     console.error('[Server] /api/tienhoa/hub error:', err);
-    return res.status(500).json({ success: false, error: 'EVO_HUB_FAILED', message: err.message });
+    return res.status(500).json(normalizeEvolutionEndpointPayload({ success: false, error: 'EVO_HUB_FAILED', message: err.message }));
   }
 });
 
@@ -3270,10 +3358,11 @@ app.post('/api/tienhoa/evolve', requireBackendApiKey, requireUpdateAck, async (r
       ltTier: body.ltTier,
       ltAmount: body.ltAmount,
     });
-    return res.status(result.status || 200).json(result);
+    const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : 200;
+    return res.status(httpStatus).json(normalizeEvolutionEndpointPayload(result));
   } catch (err) {
     console.error('[Server] /api/tienhoa/evolve error:', err);
-    return res.status(500).json({ success: false, error: 'EVO_EVOLVE_FAILED', message: err.message });
+    return res.status(500).json(normalizeEvolutionEndpointPayload({ success: false, error: 'EVO_EVOLVE_FAILED', message: err.message }));
   }
 });
 
@@ -3286,10 +3375,68 @@ app.post('/api/tienhoa/craft-crystal', requireBackendApiKey, requireUpdateAck, a
       targetAsset: getCleanParam(body.targetAsset || body.targetPetType),
       confirmed: Boolean(body.confirmed),
     });
-    return res.status(result.status || 200).json(result);
+    const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : 200;
+    return res.status(httpStatus).json(normalizeEvolutionEndpointPayload(result));
   } catch (err) {
     console.error('[Server] /api/tienhoa/craft-crystal error:', err);
-    return res.status(500).json({ success: false, error: 'EVO_CRAFT_FAILED', message: err.message });
+    return res.status(500).json(normalizeEvolutionEndpointPayload({ success: false, error: 'EVO_CRAFT_FAILED', message: err.message }));
+  }
+});
+
+// ==================== VER 2.0 TIẾN HÓA VŨ KHÍ & HỒN NGUYÊN & THÁP TẦNG 500 ====================
+app.post('/api/evolution/weapon', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const itemRef = getCleanParam(body.itemId ?? body.weaponId ?? body.id);
+    const result = await evolveWeapon(body.userId, itemRef, {
+      sacrificeItemId: getCleanParam(body.sacrificeItemId),
+    });
+    const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : 200;
+    return res.status(httpStatus).json(normalizeEvolutionEndpointPayload(result));
+  } catch (err) {
+    console.error('[Server] /api/evolution/weapon error:', err);
+    return res.status(500).json(normalizeEvolutionEndpointPayload({ success: false, error: 'EVO_WEAPON_FAILED', message: err.message }));
+  }
+});
+
+app.post('/api/evolution/craft-binh-tinh', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await craftChanThanBinhTinh(body.userId, {
+      sacrificeItemId: getCleanParam(body.sacrificeItemId),
+      targetAsset: getCleanParam(body.targetAsset),
+    });
+    const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : 200;
+    return res.status(httpStatus).json(normalizeEvolutionEndpointPayload(result));
+  } catch (err) {
+    console.error('[Server] /api/evolution/craft-binh-tinh error:', err);
+    return res.status(500).json(normalizeEvolutionEndpointPayload({ success: false, error: 'CRAFT_BINH_TINH_FAILED', message: err.message }));
+  }
+});
+
+app.post('/api/evolution/hon-nguyen', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await evolveHonNguyen(body.userId, body.petId, {
+      petType: getCleanParam(body.petType),
+    });
+    const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : 200;
+    return res.status(httpStatus).json(normalizeEvolutionEndpointPayload(result));
+  } catch (err) {
+    console.error('[Server] /api/evolution/hon-nguyen error:', err);
+    return res.status(500).json(normalizeEvolutionEndpointPayload({ success: false, error: 'EVO_HON_NGUYEN_FAILED', message: err.message }));
+  }
+});
+
+app.post('/api/quest/tower500-claim', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await claimTower500VeteranBonus(body.userId);
+    const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : 200;
+    return res.status(httpStatus).json(normalizeEvolutionEndpointPayload(result));
+  } catch (err) {
+    console.error('[Server] /api/quest/tower500-claim error:', err);
+    return res.status(500).json(normalizeEvolutionEndpointPayload({ success: false, error: 'TOWER500_CLAIM_FAILED', message: err.message }));
   }
 });
 
@@ -3904,6 +4051,122 @@ app.post('/api/roll/dark-hand/claim', requireBackendApiKey, requireUpdateAck, as
     return respondSafe200(res, await claimDarkHandRoll(b.userId, getCleanParam(b.escrowId, b.escrow_id)), 'Đẩy Lùi Tay Hắc Ám');
   } catch (err) {
     return respondSafe200(res, { success: false, message: err.message }, 'Lỗi Tay Hắc Ám');
+  }
+});
+
+// =========================================================================
+// VER 2.0 ROUTES: /quanli, Ví Tiêu Vặt Pet & fuyumi-admin /quanli Sync
+// =========================================================================
+app.post('/api/quanli/hub', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id);
+    const result = await getQuanliHub(uid, {
+      username: getCleanParam(b.username),
+      fallbackUsername: getCleanParam(b.fallbackUsername),
+      avatarUrl: getCleanParam(b.avatarUrl),
+    });
+    return respondSafe200(res, result, 'Phố Thương Mại Tiên Giới');
+  } catch (err) {
+    return respondSafe200(res, { success: false, error: 'QUANLI_HUB_FAILED', message: err.message }, 'Lỗi /quanli');
+  }
+});
+
+app.post('/api/quanli/action', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id);
+    const result = await performQuanliAction(uid, {
+      action: getCleanParam(b.action, b.hanh_dong),
+      shop_id: b.shopId ?? b.shop_id,
+      slot_index: b.slotIndex ?? b.slot_index,
+      shop_type: getCleanParam(b.shopType, b.shop_type),
+      new_shop_type: getCleanParam(b.newShopType, b.new_shop_type),
+      axis: getCleanParam(b.axis, b.truc),
+      steps: b.steps ?? b.so_cap ?? 1,
+      pet_id: b.petId ?? b.pet_id,
+      slot_pos: b.slotPos ?? b.slot_pos ?? 1,
+      tier: b.tier ?? b.goi ?? 1,
+      payment_method: getCleanParam(b.paymentMethod, b.payment_method) || 'essence',
+      amount_lt: b.amountLt ?? b.amount_lt ?? b.amount,
+      vacation_mode: b.vacationMode ?? b.vacation_mode,
+    });
+    return respondSafe200(res, result, 'Phố Thương Mại Tiên Giới');
+  } catch (err) {
+    return respondSafe200(res, { success: false, error: 'QUANLI_ACTION_FAILED', message: err.message }, 'Lỗi Thao Tác /quanli');
+  }
+});
+
+app.post('/api/quanli/logs', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id);
+    return respondSafe200(res, await getQuanliLogs(uid), 'Sổ Khách Quý & Nhật Ký');
+  } catch (err) {
+    return respondSafe200(res, { success: false, error: 'QUANLI_LOGS_FAILED', message: err.message }, 'Lỗi Sổ Khách Quý');
+  }
+});
+
+app.post('/api/quanli/wiki', requireBackendApiKey, async (req, res) => {
+  try {
+    return respondSafe200(res, await getQuanliWiki(), 'Cẩm Nang /quanli');
+  } catch (err) {
+    return respondSafe200(res, { success: false, error: 'QUANLI_WIKI_FAILED', message: err.message }, 'Lỗi Cẩm Nang /quanli');
+  }
+});
+
+app.post('/api/pet/allowance/deposit', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id);
+    const amount = Number(b.amountLt ?? b.amount_lt ?? b.amount ?? b.so_luong ?? 0);
+    const petId = b.petId ?? b.pet_id ?? null;
+    const rawMode = String(getCleanParam(b.mode, b.action) || 'deposit').trim().toLowerCase();
+    const isWithdraw = ['withdraw', 'withdraw_free', 'withdraw_emergency'].includes(rawMode);
+    const result = isWithdraw
+      ? await withdrawPetWallet(uid, amount, petId)
+      : await depositPetWallet(uid, amount, petId);
+    return respondSafe200(res, result, 'Ví Tiêu Vặt Linh Thú');
+  } catch (err) {
+    return respondSafe200(res, { success: false, error: 'PET_ALLOWANCE_DEPOSIT_FAILED', message: err.message }, 'Lỗi Ví Tiêu Vặt');
+  }
+});
+
+app.post('/api/pet/allowance/toggle', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id);
+    const mode = getCleanParam(b.mode, b.che_do) || 'off';
+    const petId = b.petId ?? b.pet_id ?? null;
+    return respondSafe200(res, await togglePetAllowance(uid, mode, petId), 'Tự Động Cấp Tiêu Vặt');
+  } catch (err) {
+    return respondSafe200(res, { success: false, error: 'PET_ALLOWANCE_TOGGLE_FAILED', message: err.message }, 'Lỗi Tự Động Cấp Tiêu Vặt');
+  }
+});
+
+app.get('/api/pet/shopping-logs/:userId', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    return respondSafe200(res, await getPetShoppingLogs(req.params.userId), 'Nhật Ký Dạo Phố Pet');
+  } catch (err) {
+    return respondSafe200(res, { success: false, error: 'PET_SHOPPING_LOGS_FAILED', message: err.message }, 'Lỗi Nhật Ký Dạo Phố');
+  }
+});
+
+app.get('/api/admin/quanli/overview', requireBackendApiKey, async (req, res) => {
+  try {
+    const result = await getAdminQuanliOverview();
+    return res.status(200).json(result);
+  } catch (err) {
+    return res.status(500).json({ ok: false, success: false, error: 'ADMIN_QUANLI_OVERVIEW_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/admin/quanli/user/:userId', requireBackendApiKey, async (req, res) => {
+  try {
+    const result = await adminUpdateQuanliUser(req.params.userId, req.body || {});
+    return res.status(result.status || 200).json(result);
+  } catch (err) {
+    return res.status(500).json({ ok: false, success: false, error: 'ADMIN_QUANLI_UPDATE_FAILED', message: err.message });
   }
 });
 

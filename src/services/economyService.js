@@ -1038,7 +1038,7 @@ export async function rollGacha(userId, options = {}) {
       user.linh_thach = currentBal - cost;
     }
 
-    const standardPets = PET_CATALOG.filter((p) => !p.is_exclusive_fuyumi);
+    const standardPets = PET_CATALOG.filter((p) => !p.is_exclusive_fuyumi && !p.is_hon_nguyen_only);
     const autoSellCfg = normalizeAutoSellConfig(options.autosellOverride !== undefined ? options.autosellOverride : user.autosell_config);
     const shouldAutoSellRarity = (rk) => {
       const key = String(rk || '').toLowerCase();
@@ -1206,7 +1206,7 @@ export async function rollGacha(userId, options = {}) {
       }
 
       if (pool === 'equipment') {
-        let candidates = EQUIPMENT_CATALOG.filter((it) => it.rarity_key === rarityKey);
+        let candidates = EQUIPMENT_CATALOG.filter((it) => !it.is_exclusive_fuyumi && !it.is_hon_nguyen_only && it.rarity_key === rarityKey);
         let exhaustionCompLt = 0;
         if (rarityKey === 'mythic') {
           const { data: ownedMythics } = await supabase
@@ -1328,7 +1328,7 @@ export async function rollGacha(userId, options = {}) {
           });
           if (insertItemErr) {
             if (String(insertItemErr.code) === '23505') {
-              const fallbackPool = EQUIPMENT_CATALOG.filter((it) => it.rarity_key === 'mythic' && !it.is_unique);
+              const fallbackPool = EQUIPMENT_CATALOG.filter((it) => !it.is_exclusive_fuyumi && !it.is_hon_nguyen_only && it.rarity_key === 'mythic' && !it.is_unique);
               if (picked.is_unique && fallbackPool.length > 0) {
                 picked = fallbackPool[Math.floor(rng() * fallbackPool.length)];
                 refundLinhThach += uniqueExhaustLt;
@@ -1391,7 +1391,7 @@ export async function rollGacha(userId, options = {}) {
         const fullPool = entityKind === 'domain' ? DOMAIN_CATALOG : entityKind === 'sense' ? DIVINE_SENSE_CATALOG : DIVINE_REALM_CATALOG;
         const uniqueSet = entityKind === 'domain' ? MYTHIC_UNIQUE_DOMAIN_IDS : entityKind === 'sense' ? MYTHIC_UNIQUE_SENSE_IDS : MYTHIC_UNIQUE_REALM_IDS;
 
-        let candidates = fullPool.filter((x) => !x.is_exclusive_fuyumi && x.rarity_key === rarityKey);
+        let candidates = fullPool.filter((x) => !x.is_exclusive_fuyumi && !x.is_hon_nguyen_only && x.rarity_key === rarityKey);
         let exhaustionCompLt = 0;
         if (rarityKey === 'mythic') {
           const { data: takenUniqueRows } = await supabase
@@ -1486,7 +1486,7 @@ export async function rollGacha(userId, options = {}) {
           });
           if (insertDomErr) {
             if (String(insertDomErr.code) === '23505') {
-              const fallbackPool = fullPool.filter((x) => !x.is_exclusive_fuyumi && x.rarity_key === 'mythic' && !x.is_unique);
+              const fallbackPool = fullPool.filter((x) => !x.is_exclusive_fuyumi && !x.is_hon_nguyen_only && x.rarity_key === 'mythic' && !x.is_unique);
               if (picked.is_unique && fallbackPool.length > 0) {
                 picked = fallbackPool[Math.floor(rng() * fallbackPool.length)];
                 refundLinhThach += uniqueExhaustLt;

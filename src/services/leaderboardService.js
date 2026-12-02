@@ -13,8 +13,9 @@ import { em, uiEm, ringEmoji, realmEmoji, petEmoji } from '../config/emojiHelper
 import { getRealmByLevel } from './profileService.js';
 import { computeMarriageBuffs } from './marryService.js';
 import { getVnDateKey, memoryDailyActivityStats } from './expService.js';
+import { getQuanliLeaderboardRows, __isQuanliTestMode } from './quanliService.js';
 
-export const VALID_LEADERBOARD_TYPES = ['level', 'power', 'wealth', 'marry', 'chat', 'voice'];
+export const VALID_LEADERBOARD_TYPES = ['level', 'power', 'wealth', 'marry', 'chat', 'voice', 'merchant'];
 export const DAILY_ACTIVITY_REWARDS = [500, 400, 300];
 export const WEEKLY_ANNOUNCEMENT_CHANNEL_ID = '1033227438735507488';
 
@@ -156,7 +157,7 @@ export async function getServerLeaderboard(rawType = 'level', limitRaw = 10, opt
     }
   }
 
-  if (!supabase && type !== 'chat' && type !== 'voice') {
+  if (!supabase && type !== 'chat' && type !== 'voice' && !(type === 'merchant' && __isQuanliTestMode())) {
     return {
       success: false,
       status: 503,
@@ -315,6 +316,20 @@ export async function getServerLeaderboard(rawType = 'level', limitRaw = 10, opt
           line: `${rankBadge(idx)} **${r.username}** — **${expVal.toLocaleString('vi-VN')} EXP** *(${unitTxt})*`,
         };
       });
+  } else if (type === 'merchant') {
+    title = `${em('shop_milk_tea', em('su_sparkle'))} BẢNG XẾP HẠNG • ĐẠI THƯƠNG TIÊN GIỚI (TOP ${limit})`;
+    const mRows = await getQuanliLeaderboardRows(EXCLUDED_LEADERBOARD_IDS);
+    entries = mRows
+      .filter((r) => !EXCLUDED_LEADERBOARD_IDS.has(String(r.user_id)))
+      .slice(0, limit)
+      .map((r, idx) => ({
+        rank: idx + 1,
+        user_id: r.user_id,
+        username: r.username,
+        level: Number(r.level || 1),
+        merchant_score: Number(r.merchant_score || 0),
+        line: `${rankBadge(idx)} **${r.username}** *(Lv.${Number(r.level || 1)})* — **${Number(r.merchant_score || 0).toLocaleString('vi-VN')} Điểm Thương Hội**`,
+      }));
   } else {
     title = `${em('ring_mythic')} BẢNG XẾP HẠNG • TIÊN LỮ VĨNH KẾT (TOP ${limit})`;
     const { data: marriedUsers, error } = await supabase

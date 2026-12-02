@@ -14,7 +14,11 @@ import {
   DOMAIN_CATALOG,
   DIVINE_SENSE_CATALOG,
   DIVINE_REALM_CATALOG,
-  V17_PET_EVOLUTIONS,
+  ALL_PET_EVOLUTIONS,
+  FUYUMI_SUPREME_EVOLUTION,
+  V20_WEAPON_EVOLUTIONS,
+  ALL_V20_HON_NGUYEN_BY_PET,
+  upgradeHonNguyenUltimateDef,
   RARITY_TIERS,
   resolveEntityDisplayRarityKey,
   PUBLIC_BASE_URL,
@@ -727,7 +731,7 @@ export const WIKI_CATEGORIES = {
             name: `${em('su_tower_boss')} Tháp 500 Tầng & Top Chat / Voice (00:00 UTC+7)`,
             value: [
               '• **Tháp 500 Tầng (`1k → ~205k` Lực):** Thưởng LT tăng **`+15%`** mỗi tầng.',
-              '\u00A0\u00A0↳ Các **Boss T10 / T20 / … / T500** thưởng thêm **`+10% LT`** • Mốc **`T100 / T200 / T300 / T400 / T500`** tặng **`+1 Mảnh Hỗn Độn`**.',
+              '\u00A0\u00A0↳ Các **Boss T10 / T20 / … / T500** thưởng thêm **`+10% LT`** • Mốc **`T100 / T200 / T300 / T400 / T500`** tặng **`+2 Mảnh Hỗn Độn`** *(T400 tặng thêm `+1 Hồng Mông Tiến Hóa Tinh`, T500 tặng thêm `+1 Hồn Nguyên Đạo Tinh`)*.',
               '• **Đua Top Ngày (`00:00`):** `/top loai:chat` & `/top loai:voice` thưởng **`500 / 400 / 300 LT`** cho Top 1/2/3.',
             ].join('\n'),
             inline: false,
@@ -766,7 +770,7 @@ export const WIKI_CATEGORIES = {
       },
       {
         heading: '2. Nhiệm Vụ (+30%), Tháp 500 Tầng, Nông Trại (-30p) & Lò Luyện Đan',
-        content: '• /nhiemvu (+30%): Ngày 5/5 (+170 LT), Hợp Đồng Tuần (450/550/500/700 LT), Tháp 500 tầng (+15% LT/tầng, Boss tầng chia hết 10 thêm +10%, mốc T100..500 +1 Mảnh Hỗn Độn).\n• /farm 8 ô (4 Linh Điền + 4 Linh Các): Tưới/cho ăn -30 phút • /luyendan: 6 mẻ/ngày trên 2 Lò • /inv 3 Loadout (Bộ 1/2/3) đồng bộ với /explorer.',
+        content: '• /nhiemvu (+30%): Ngày 5/5 (+170 LT), Hợp Đồng Tuần (450/550/500/700 LT), Tháp 500 tầng (+15% LT/tầng, Boss tầng chia hết 10 thêm +10%, mốc T100..500 +2 Mảnh Hỗn Độn, T400 +1 Hồng Mông Tiến Hóa Tinh, T500 +1 Hồn Nguyên Đạo Tinh).\n• /farm 8 ô (4 Linh Điền + 4 Linh Các): Tưới/cho ăn -30 phút • /luyendan: 6 mẻ/ngày trên 2 Lò • /inv 3 Loadout (Bộ 1/2/3) đồng bộ với /explorer.',
       },
     ],
     fields: [],
@@ -1314,7 +1318,7 @@ export async function resolveMythicItemOwner(itemId) {
 /**
  * Tra cứu chi tiết 1 Pháp Bảo Loadout (kèm Chủ Sở Hữu thời gian thực cho 39 món Thần Thoại Độc Nhất)
  */
-export async function getWikiItemDetail(itemId) {
+export async function getWikiItemDetail(itemId, options = {}) {
   if (!itemId || typeof itemId !== 'string') {
     return { success: false, error: 'Item not found', message: 'Thiếu mã trang bị.' };
   }
@@ -1329,47 +1333,68 @@ export async function getWikiItemDetail(itemId) {
   }
 
   const item = EQUIPMENT_BY_ID[cleanId];
-  const tier = RARITY_TIERS[item.rarity_key] || RARITY_TIERS.common;
+  const evoData = V20_WEAPON_EVOLUTIONS[item.item_id] || null;
+  const isEvoForm = Boolean(evoData && String(options.form || '').toLowerCase() === 'evo');
+  const dispRarityKey = isEvoForm ? 'evolved_supreme' : item.rarity_key;
+  const dispRarity = isEvoForm ? 'Tối Thượng Chân Thần' : item.rarity;
+  const dispName = isEvoForm ? evoData.evolved_name : item.item_name;
+  const dispAtk = isEvoForm ? Math.round(Number(item.bonus_atk || 0) * Number(evoData.stat_mult?.atk || 1)) : item.bonus_atk;
+  const dispDef = isEvoForm ? Math.round(Number(item.bonus_def || 0) * Number(evoData.stat_mult?.def || 1)) : item.bonus_def;
+  const dispSpd = isEvoForm ? Math.round(Number(item.bonus_spd || 0) * Number(evoData.stat_mult?.spd || 1)) : item.bonus_spd;
+  const dispHaxSkill = isEvoForm ? evoData.hax_skill : item.hax_skill;
+  const dispHaxDesc = isEvoForm ? evoData.hax_description : item.hax_description;
+  const dispAssetPath = isEvoForm && evoData.evo_image_file ? evoData.evo_image_file : (item.file || `items/${item.item_id}.png`);
+
+  const tier = RARITY_TIERS[dispRarityKey] || RARITY_TIERS[item.rarity_key] || RARITY_TIERS.common;
   const slotLabel = item.item_type === 'weapon' ? 'Vũ Khí' : item.item_type === 'gem' ? 'Bảo Ngọc' : 'Chiến Hồn';
   const currentOwner = item.is_unique ? await resolveMythicItemOwner(item.item_id) : null;
 
   const statParts = [];
-  if (item.bonus_atk) statParts.push(`ATK ${item.bonus_atk > 0 ? '+' : ''}${item.bonus_atk}`);
-  if (item.bonus_def) statParts.push(`DEF ${item.bonus_def > 0 ? '+' : ''}${item.bonus_def}`);
-  if (item.bonus_spd) statParts.push(`SPD ${item.bonus_spd > 0 ? '+' : ''}${item.bonus_spd}`);
+  if (dispAtk) statParts.push(`ATK ${dispAtk > 0 ? '+' : ''}${dispAtk}`);
+  if (dispDef) statParts.push(`DEF ${dispDef > 0 ? '+' : ''}${dispDef}`);
+  if (dispSpd) statParts.push(`SPD ${dispSpd > 0 ? '+' : ''}${dispSpd}`);
   if (item.bonus_hp) statParts.push(`HP +${item.bonus_hp.toLocaleString('vi-VN')}`);
   if (item.bonus_crit) statParts.push(`CRIT +${item.bonus_crit}%`);
-
-  const ownerLine = item.is_unique
-    ? (currentOwner
-      ? `${tierEmoji('supreme')} **Độc Nhất Toàn Server** — Chủ sở hữu: **${currentOwner.username}** (<@${currentOwner.user_id}>)`
-      : `${tierEmoji('supreme')} **Độc Nhất Toàn Server** — Chưa có chủ sở hữu`)
-    : null;
 
   const descriptionLines = [
     `• **Mã ID:** \`${item.item_id}\` • **Trang bị:** \`/equip loai:item ma_id:${item.item_id}\``,
   ];
+  if (isEvoForm && evoData) {
+    descriptionLines.push(`${tierEmoji('evolved_supreme')} **Cảnh giới:** **Pháp Bảo Chân Thần** • ${statParts.join(' • ')}`);
+  }
   if (item.is_unique && currentOwner) {
     descriptionLines.push(`${tierEmoji('supreme')} **Chủ sở hữu:** **${currentOwner.username}** (<@${currentOwner.user_id}>)`);
   }
 
-  const rawImageUrl = `${PUBLIC_BASE_URL}/api/wiki/item/${item.item_id}.webp?v=1.7-s8`;
+  const rawImageUrl = isEvoForm
+    ? `${PUBLIC_BASE_URL}/api/wiki/item/${item.item_id}.webp?v=1.7-s8&form=evo`
+    : `${PUBLIC_BASE_URL}/api/wiki/item/${item.item_id}.webp?v=1.7-s8`;
   const imageUrl = item.is_unique
     ? appendUniqueCacheParams(rawImageUrl, { owner: currentOwner, kind: 'item', id: item.item_id })
     : rawImageUrl;
 
-  const itemTitle = `${itemEmoji(item.item_id, item.icon)} ${item.item_name}`.trim();
+  const itemTitle = `${itemEmoji(item.item_id, item.icon, isEvoForm)} ${dispName}`.trim();
   return {
     success: true,
     data: {
       ...item,
+      item_name: dispName,
+      rarity: dispRarity,
+      display_rarity_key: dispRarityKey,
+      is_evolved: isEvoForm,
+      bonus_atk: dispAtk,
+      bonus_def: dispDef,
+      bonus_spd: dispSpd,
+      hax_skill: dispHaxSkill,
+      hax_description: dispHaxDesc,
+      evo_data: evoData,
       slot_label: slotLabel,
       current_owner: currentOwner,
       owner_label: item.is_unique
         ? (currentOwner ? currentOwner.username : 'Chưa có chủ sở hữu')
         : null,
       image_url: imageUrl,
-      asset_path: `items/${item.item_id}.png`,
+      asset_path: dispAssetPath,
     },
     embed: {
       title: itemTitle,
@@ -1380,7 +1405,7 @@ export async function getWikiItemDetail(itemId) {
       footer: '',
     },
     v2: {
-      header: `## ${itemTitle}\n-# ${item.rarity} • ${slotLabel} • Hệ ${item.element}`,
+      header: `## ${itemTitle}\n-# ${dispRarity} • ${slotLabel} • Hệ ${item.element}`,
       body: descriptionLines.join('\n'),
       image_url: imageUrl,
       footer: `-# Tra cứu kho Pháp Bảo SuMi Family • Đeo nhanh với /equip`,
@@ -1426,7 +1451,10 @@ export async function getWikiPetDetail(petType, options = {}) {
   }
 
   const cleanType = petType.trim().toLowerCase().replace(/\.(png|webp)$/i, '');
-  if (!Object.prototype.hasOwnProperty.call(PET_BY_TYPE, cleanType) || PET_BY_TYPE[cleanType].is_exclusive_fuyumi) {
+  const reqForm = String(options.form || '').toLowerCase();
+  const rawPet = Object.prototype.hasOwnProperty.call(PET_BY_TYPE, cleanType) ? PET_BY_TYPE[cleanType] : null;
+  const allowExclusiveHnCard = Boolean(rawPet?.is_exclusive_fuyumi && reqForm === 'hn' && ALL_V20_HON_NGUYEN_BY_PET[cleanType]);
+  if (!rawPet || (rawPet.is_exclusive_fuyumi && !allowExclusiveHnCard)) {
     return {
       success: false,
       error: 'Pet not found',
@@ -1434,25 +1462,53 @@ export async function getWikiPetDetail(petType, options = {}) {
     };
   }
 
-  const pet = PET_BY_TYPE[cleanType];
+  const pet = rawPet;
   const currentOwner = pet.is_unique ? await resolveMythicPetOwner(pet.pet_type) : null;
-  const evoData = V17_PET_EVOLUTIONS[pet.pet_type] || null;
-  const canToggleForm = Boolean(evoData);
-  const isEvoForm = canToggleForm && String(options.form || '').toLowerCase() === 'evo';
-  const activeForm = isEvoForm ? 'evo' : 'base';
-  const nextForm = isEvoForm ? 'base' : 'evo';
+  const evoData = pet.pet_type === 'cuu_vi_hong_ho'
+    ? FUYUMI_SUPREME_EVOLUTION
+    : (ALL_PET_EVOLUTIONS[pet.pet_type] || null);
+  const hnData = ALL_V20_HON_NGUYEN_BY_PET[pet.pet_type] || null;
+  const canToggleForm = Boolean(evoData || hnData);
+  const isHnForm = Boolean(hnData && reqForm === 'hn');
+  const isEvoForm = !isHnForm && Boolean(evoData && reqForm === 'evo');
+  const activeForm = isHnForm ? 'hn' : isEvoForm ? 'evo' : 'base';
+  const nextForm = isHnForm ? 'base' : isEvoForm ? 'base' : 'evo';
 
-  const dispKey = isEvoForm ? 'evolved_supreme' : resolveEntityDisplayRarityKey(pet, false);
+  const dispKey = isHnForm
+    ? 'hon_nguyen'
+    : (isEvoForm ? 'evolved_supreme' : resolveEntityDisplayRarityKey(pet, false, false));
   const tier = RARITY_TIERS[dispKey] || RARITY_TIERS[pet.rarity_key] || RARITY_TIERS.common;
 
-  const dispAtk = isEvoForm ? Math.round(Number(pet.base_atk || 0) * Number(evoData?.stat_mult?.atk || 1)) : pet.base_atk;
-  const dispDef = isEvoForm ? Math.round(Number(pet.base_def || 0) * Number(evoData?.stat_mult?.def || 1)) : pet.base_def;
-  const dispSpd = isEvoForm ? Math.round(Number(pet.base_spd || 0) * Number(evoData?.stat_mult?.spd || 1)) : pet.base_spd;
-  const dispHp = isEvoForm ? Math.round(Number(pet.base_hp || 0) * Number(evoData?.stat_mult?.hp || 1)) : pet.base_hp;
-  const dispName = isEvoForm && evoData ? evoData.evolved_name : pet.pet_name;
-  const dispRarity = isEvoForm ? 'Tối Thượng Chân Thần' : pet.rarity;
+  const dispAtk = isHnForm
+    ? Math.round(Number(pet.base_atk || 0) * Number(evoData?.stat_mult?.atk || 1) * Number(hnData.stat_mult?.atk || 1))
+    : isEvoForm
+      ? Math.round(Number(pet.base_atk || 0) * Number(evoData?.stat_mult?.atk || 1))
+      : pet.base_atk;
+  const dispDef = isHnForm
+    ? Math.round(Number(pet.base_def || 0) * Number(evoData?.stat_mult?.def || 1) * Number(hnData.stat_mult?.def || 1))
+    : isEvoForm
+      ? Math.round(Number(pet.base_def || 0) * Number(evoData?.stat_mult?.def || 1))
+      : pet.base_def;
+  const dispSpd = isHnForm
+    ? Math.round(Number(pet.base_spd || 0) * Number(evoData?.stat_mult?.spd || 1) * Number(hnData.stat_mult?.spd || 1))
+    : isEvoForm
+      ? Math.round(Number(pet.base_spd || 0) * Number(evoData?.stat_mult?.spd || 1))
+      : pet.base_spd;
+  const dispHp = isHnForm
+    ? Math.round(Number(pet.base_hp || 0) * Number(evoData?.stat_mult?.hp || 1) * Number(hnData.hp_mult || 1))
+    : isEvoForm
+      ? Math.round(Number(pet.base_hp || 0) * Number(evoData?.stat_mult?.hp || 1))
+      : pet.base_hp;
+  const dispPower = (isEvoForm || isHnForm)
+    ? (dispAtk * 3 + dispDef * 2 + dispSpd * 2 + 50)
+    : pet.base_power;
+  const dispName = isHnForm ? hnData.hon_nguyen_name : (isEvoForm && evoData ? evoData.evolved_name : pet.pet_name);
+  const dispRarity = isHnForm ? 'Tối Thượng Hồn Nguyên' : (isEvoForm ? 'Tối Thượng Chân Thần' : pet.rarity);
+  const effectiveEvoData = isHnForm && evoData
+    ? { ...evoData, ultimate: evoData.ultimate ? upgradeHonNguyenUltimateDef(evoData.ultimate) : null }
+    : evoData;
 
-  const evoHint = canToggleForm && !isEvoForm && evoData
+  const evoHint = canToggleForm && !isEvoForm && !isHnForm && evoData
     ? `${tierEmoji('evolved_supreme')} **Tiến Hóa (\`/tienhoa\`):** **${evoData.evolved_name}** *(Bấm nút bên dưới để xem Splash & Ultimate)*`
     : null;
 
@@ -1473,7 +1529,7 @@ export async function getWikiPetDetail(petType, options = {}) {
     ? appendUniqueCacheParams(rawImageUrl, { owner: currentOwner, kind: 'pet', id: pet.pet_type })
     : rawImageUrl;
 
-  const petTitle = `${petEmoji(pet.pet_type, pet.icon, isEvoForm || Boolean(currentOwner?.is_evolved))} ${dispName}`.trim();
+  const petTitle = `${petEmoji(pet.pet_type, pet.icon, isEvoForm || isHnForm || Boolean(currentOwner?.is_evolved), isHnForm || Boolean(currentOwner?.is_hon_nguyen))} ${dispName}`.trim();
   return {
     success: true,
     can_toggle_form: String(canToggleForm),
@@ -1482,9 +1538,22 @@ export async function getWikiPetDetail(petType, options = {}) {
     entity_id: pet.pet_type,
     data: {
       ...pet,
+      is_evolved: isEvoForm || isHnForm,
+      is_hon_nguyen: isHnForm,
+      pet_name: dispName,
+      rarity: dispRarity,
+      display_rarity_key: dispKey,
+      base_atk: dispAtk,
+      base_def: dispDef,
+      base_spd: dispSpd,
+      base_hp: dispHp,
+      base_power: dispPower,
+      image_file: isHnForm
+        ? (hnData?.hn_image_file || evoData?.evo_image_file || pet.image_file)
+        : (isEvoForm ? (evoData?.evo_image_file || pet.image_file) : pet.image_file),
       current_owner: currentOwner,
       owner_label: pet.is_unique ? (currentOwner ? currentOwner.username : 'Chưa có chủ sở hữu') : null,
-      evo_data: evoData,
+      evo_data: effectiveEvoData,
       image_url: imageUrl,
     },
     embed: {

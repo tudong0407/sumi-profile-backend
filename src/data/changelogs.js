@@ -5,9 +5,73 @@
 
 import { em, gradeEmoji } from '../config/emojiHelper.js';
 
-export const LATEST_VERSION = '1.9';
+export const LATEST_VERSION = '2.0';
+export const CURRENT_UPDATE_VERSION = LATEST_VERSION;
 export const DEFAULT_UPDATE_ACK_REWARD_LT = 800;
 export const BIG_UPDATE_ACK_REWARD_LT = 3000;
+
+/**
+ * Đại Cập Nhật Ver 2.0 — Khai Nguyên Hồn Nguyên, Phố Thương Mại /quanli, Vũ Khí Chân Thần & Tái Cân Bằng Meta:
+ */
+export const V20_CHANGELOG = {
+  version: '2.0',
+  title: 'ĐẠI CẬP NHẬT v2.0 — KHAI NGUYÊN HỒN NGUYÊN, PHỐ /QUANLI & VŨ KHÍ CHÂN THẦN',
+  released_at: '2026-12-02',
+  color: '#f43f5e',
+  is_big_update: true,
+  ack_reward_lt: 5000,
+  ack_reward_bundle: {
+    linh_thach: 5000,
+    locked_pet_wallet_lt: 30000,
+    red_gold_crystals: 20,
+    farm_essence: 200,
+    items: [
+      { item_id: 'mythic_selector_card', item_category: 'consumable', quantity: 1, ignore_cap: true, label: 'Thẻ Chọn Thần Thoại' },
+    ],
+  },
+  ack_reward_summary: '+5.000 LT • +30.000 LT Quỹ Ví Pet (Khóa V2.0) • +20 TT • +200 Linh Quả • +1 Thẻ Chọn Thần Thoại',
+  summary: 'Khai mở tầng tối cao Hồn Nguyên (30 Thú Nhân + 1 Độc Tôn Fuyumi), Hệ sinh thái Phố Thương Mại /quanli 12 Quán & Ví Tiêu Vặt Pet (231 khẩu vị), Vũ Khí Chân Thần (+30 vũ khí tiến hóa), 50 Pet Độc Nhất & 40 Linh Vực mới!',
+  pages: [
+    {
+      page: 1,
+      subtitle: 'Trang 1/2 — Khai Nguyên Hồn Nguyên, Vũ Khí Chân Thần & Kho V2.0',
+      sections: [
+        {
+          heading: `${em('su_realm_star')} 1. Đột Phá Hồn Nguyên (30 Thú Nhân + 1 Fuyumi)`,
+          bullets: [
+            '**Tầng Cao Nhất Tiên Giới:** Khi **30 Thú Nhân** *(10 V1.7 + 20 Nữ Thú Nhân V2.0)* hoặc **Cửu Vĩ Hồng Hồ** đạt Chân Thần `Lv.100` (`10★ • Bậc 9`), dùng **`1× Hồn Nguyên Đạo Tinh` + `5× Hồng Mông Tinh`** để đột phá với **31 Kỹ Năng Genesis Độc Bản** & **Đạo Uy Hồn Nguyên**!',
+            '**3 Nguồn Kiếm Hồn Nguyên Đạo Tinh:** Rớt tại **Bí Cảnh Tầng 12** *(Pity 15 lượt >= 3 Tinh Anh, tối đa 1 viên/tuần)*, **Tháp Tầng 500** *(có nhận bù 1 lần cho kỳ cựu)*, và **Shop Đặc Biệt Chủ Nhật (`180 TT` • Lv.80+ • chu kỳ 14 ngày)**.',
+          ],
+        },
+        {
+          heading: `${em('su_crossed_swords')} 2. Vũ Khí Chân Thần & 200+ Thực Thể Ver 2.0`,
+          bullets: [
+            '**Tiến Hóa Vũ Khí Chân Thần:** **20 Vũ Khí Độc Nhất cũ** & **10 Vũ Khí Chân Thần mới** tiến hóa bằng **`Chân Thần Binh Tinh`** *(ghép từ Mảnh tại `/explorer` & Bí Cảnh)* kèm **50 Pet Độc Nhất mới**, **30 Pet Thần Thoại**, **30 Vũ Khí Thần Thoại**, và **40 Linh Vực • Thần Thức • Thần Cảnh** mới!',
+          ],
+        },
+      ],
+    },
+    {
+      page: 2,
+      subtitle: 'Trang 2/2 — Hệ Sinh Thái /quanli, Ví Tiêu Vặt Pet & Quà Mở Bản Ver 2.0',
+      sections: [
+        {
+          heading: `${em('shop_milk_tea', em('su_sparkle'))} 3. Phố Thương Mại /quanli — 12 Quán & 231 Khẩu Vị`,
+          bullets: [
+            '**Phố Thương Mại 4 Ô Quán & 4 Mùa (7 ngày/mùa):** Mở quán từ `Lv.5/20/45/70`, nâng 3 trục **Hiệu Suất / Danh Tiếng / Sức Chứa** đạt **5 Hạng Quán** *(đã tăng **`+10%` toàn bộ sản lượng LT `/quanli`**)*, xếp Pet dư làm **Nhân Viên**, tiếp tế **`/farm` & `/luyendan`**, và sưu tầm **Sổ Khách Quý** mở **3 Khung Avatar & Danh Hiệu Thương Hội**!',
+            '**Ví Tiêu Vặt & Độ Khó Chịu Pet Chính:** Nhận ngay **30.000 LT Quỹ Ví Pet Khóa** để bé tự dạo phố hằng ngày *(không rút được về ví chính; ví nạp riêng hoàn lại nếu phân rã/tử nạn)*. Cho ăn đủ Max nhận **`+300..+600` Thiện Cảm/ngày + Hoàn 12–20% LT + 5 Quà Mang Về Non-P2W**! Tháp mỗi **100 tầng** tăng lên **`+2 Tinh Hoa Hỗn Độn`**, mốc **Tầng 400** tặng thêm **`+1 Hồng Mông Tiến Hóa Tinh`** *(có bù người chơi cũ)*.',
+          ],
+        },
+        {
+          heading: `${em('su_gift')} 4. Gói Quà Mở Bản Ver 2.0 Siêu Khủng`,
+          bullets: [
+            '**Quà Xác Nhận v2.0:** Nhận ngay **`+5.000 LT`**, **`+30.000 LT Quỹ Ví Pet (Khóa V2.0)`**, **`+20 TT`**, **`+200 Linh Quả`** và **`+1 Thẻ Chọn Thần Thoại`** *(bỏ qua giới hạn trần túi)*!',
+          ],
+        },
+      ],
+    },
+  ],
+};
 
 /**
  * Đại Cập Nhật v1.9 — Đấu Trường Cá Cược (/bet), Bí Cảnh Cổ Mộ (/dungeon), /use, /autofarm & Tối Ưu Toàn Diện:
@@ -464,6 +528,7 @@ export const V15_DRAFT_CHANGELOG = {
 };
 
 export const CHANGELOGS = [
+  V20_CHANGELOG,
   V19_CHANGELOG,
   V18_CHANGELOG,
   V171_CHANGELOG,
@@ -624,6 +689,7 @@ export function getUpdateAckBundle(version = LATEST_VERSION) {
   if (entry?.ack_reward_bundle) {
     return {
       linh_thach: Number(entry.ack_reward_bundle.linh_thach ?? lt),
+      locked_pet_wallet_lt: Number(entry.ack_reward_bundle.locked_pet_wallet_lt || 0),
       red_gold_crystals: Number(entry.ack_reward_bundle.red_gold_crystals || 0),
       farm_essence: Number(entry.ack_reward_bundle.farm_essence || 0),
       items: Array.isArray(entry.ack_reward_bundle.items) ? entry.ack_reward_bundle.items : [],
@@ -632,6 +698,7 @@ export function getUpdateAckBundle(version = LATEST_VERSION) {
   }
   return {
     linh_thach: lt,
+    locked_pet_wallet_lt: 0,
     red_gold_crystals: 0,
     farm_essence: 0,
     items: [],

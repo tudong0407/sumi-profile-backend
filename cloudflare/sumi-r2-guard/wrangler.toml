@@ -1,0 +1,11 @@
+name = "sumi-r2-guard"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+[triggers]
+crons = ["*/10 * * * *"]
+
+[vars]
+CF_ACCOUNT_ID = "39f85db850afe3235c904178afe7ca4e"
+R2_BUCKET = "sumi-static-assets"
+R2_CUSTOM_DOMAIN = "cdn.thodong.com"

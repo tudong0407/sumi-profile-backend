@@ -6,18 +6,30 @@ import {
   DOMAIN_BY_ID,
   DIVINE_SENSE_BY_ID,
   DIVINE_REALM_BY_ID,
+  ALL_PET_EVOLUTIONS,
   V17_PET_EVOLUTIONS,
   FUYUMI_SUPREME_EVOLUTION,
+  V20_WEAPON_EVOLUTIONS,
+  ALL_V20_HON_NGUYEN_BY_PET,
+  upgradeHonNguyenUltimateDef,
   NHIEM_NHIEM_BOT_ID,
   resolveEntityDisplayRarityKey,
   normalizeEnchantGrade,
   getEnchantMultiplier,
 } from '../../data/catalog.js';
 import { em, petEmoji } from '../../config/emojiHelper.js';
-import { V13_PET_HAX, V13_EQUIP_HAX } from './v13HaxRegistry.js';
+import { V13_PET_HAX, V13_EQUIP_HAX, getEquipV13HaxEntry } from './v13HaxRegistry.js';
 import { evaluateSetBonus } from './setBonusEngine.js';
 import { createUltimateState } from './ultimateEngine.js';
+import { getGenesisSkillMeta, getTierRank } from './genesisEngine.js';
 import { computeBondTierState, computeBondBuffsForTier } from '../../data/v18PetBondCatalog.js';
+import {
+  getActivePetDiscontentState,
+  computeDiscontentPenaltyPct,
+  resolveEffectiveDiscontent,
+  isActivePetFrozenFromDiscontent,
+  __isQuanliTestMode,
+} from '../quanliService.js';
 
 function resolveDomainLoadout(profile) {
   const raw = profile?.domain_loadout || profile?.domainLoadout || {};
@@ -43,6 +55,13 @@ function enrichEquipItem(rawItem, slot) {
   const grade = normalizeEnchantGrade(rawItem.enchant_grade || 'D');
   const alreadyApplied = Boolean(rawItem.enchant_applied);
   const mult = alreadyApplied ? 1.0 : getEnchantMultiplier(grade);
+  const isWeaponEvolved = Boolean(rawItem.is_evolved || rawItem.isEvolved);
+  const weaponEvoEntry = isWeaponEvolved && rawItem.item_id ? (V20_WEAPON_EVOLUTIONS[rawItem.item_id] || null) : null;
+  const evoAlreadyApplied = Boolean(rawItem.evo_stats_applied);
+  const wAtkMult = weaponEvoEntry && !evoAlreadyApplied ? Number(weaponEvoEntry.stat_mult?.atk || 1) : 1;
+  const wDefMult = weaponEvoEntry && !evoAlreadyApplied ? Number(weaponEvoEntry.stat_mult?.def || 1) : 1;
+  const wSpdMult = weaponEvoEntry && !evoAlreadyApplied ? Number(weaponEvoEntry.stat_mult?.spd || 1) : 1;
+
   const merged = {
     ...(cat || {}),
     ...rawItem,
@@ -50,12 +69,16 @@ function enrichEquipItem(rawItem, slot) {
     rarity_key: rawItem.rarity_key || cat?.rarity_key || 'common',
     enchant_grade: grade,
     enchant_applied: true,
-    hax_skill: rawItem.hax_skill ?? cat?.hax_skill ?? null,
-    hax_description: rawItem.hax_description || cat?.hax_description || null,
+    is_evolved: isWeaponEvolved,
+    evo_stats_applied: Boolean(weaponEvoEntry || evoAlreadyApplied),
+    item_name: weaponEvoEntry ? weaponEvoEntry.evolved_name : (rawItem.item_name || cat?.item_name),
+    hax_skill: weaponEvoEntry?.hax_skill ?? rawItem.hax_skill ?? cat?.hax_skill ?? null,
+    hax_description: weaponEvoEntry?.hax_description || rawItem.hax_description || cat?.hax_description || null,
+    ...(weaponEvoEntry ? { display_rarity_key: 'evolved_supreme' } : {}),
   };
-  merged.bonus_atk = Math.round((Number(merged.bonus_atk) || 0) * mult);
-  merged.bonus_def = Math.round((Number(merged.bonus_def) || 0) * mult);
-  merged.bonus_spd = Math.round((Number(merged.bonus_spd) || 0) * mult);
+  merged.bonus_atk = Math.round((Number(merged.bonus_atk) || 0) * wAtkMult * mult);
+  merged.bonus_def = Math.round((Number(merged.bonus_def) || 0) * wDefMult * mult);
+  merged.bonus_spd = Math.round((Number(merged.bonus_spd) || 0) * wSpdMult * mult);
   merged.bonus_hp = Math.round((Number(merged.bonus_hp) || 0) * mult);
   return merged;
 }
@@ -64,16 +87,21 @@ function enrichEquipItem(rawItem, slot) {
  * Trình biên dịch chỉ số chiến đấu (Stats Compiler)
  * Hợp nhất chỉ số gốc của Pet và 3 món trang bị loadout (Vũ khí, Bảo ngọc, Linh hồn)
  */
-export async function compileCombatant(userOrId, role = 'attacker') {
+export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
   if (userOrId?.currentHp !== undefined && userOrId?.maxHp !== undefined && userOrId?.petName !== undefined) {
     const isEv = Boolean(userOrId.isEvolved || userOrId.pet?.is_evolved);
+    const isHn = Boolean(userOrId.isHonNguyen || userOrId.pet?.is_hon_nguyen || userOrId.pet?.isHonNguyen);
     const isFuyumiFox = userOrId.petType === 'cuu_vi_hong_ho' || userOrId.pet?.pet_type === 'cuu_vi_hong_ho';
     const evoMeta = isFuyumiFox
       ? FUYUMI_SUPREME_EVOLUTION
-      : (isEv && userOrId.petType ? V17_PET_EVOLUTIONS[userOrId.petType] : null);
-    const ultDef = userOrId.ultimateDef || evoMeta?.ultimate || null;
+      : (isEv && userOrId.petType ? ALL_PET_EVOLUTIONS[userOrId.petType] : null);
+    const rawUltDef = userOrId.ultimateDef || evoMeta?.ultimate || null;
+    const ultDef = isHn && rawUltDef && !userOrId.ultimateDef ? upgradeHonNguyenUltimateDef(rawUltDef) : rawUltDef;
     const ultActive = Boolean(ultDef && (isEv || isFuyumiFox || userOrId.ultimateActive));
     userOrId.isEvolved = isEv;
+    userOrId.isHonNguyen = isHn;
+    userOrId.tierRank = getTierRank(userOrId);
+    userOrId.genesisSkill = userOrId.genesisSkill || getGenesisSkillMeta(userOrId);
     userOrId.ultimateDef = ultDef;
     userOrId.state = {
       ...createInitialCombatState(ultDef, ultActive),
@@ -109,18 +137,26 @@ export async function compileCombatant(userOrId, role = 'attacker') {
   const catalogPet = PET_BY_TYPE[petType] || null;
   const isFuyumiFox = petType === 'cuu_vi_hong_ho';
   const isEvolved = Boolean(pet.is_evolved || pet.isEvolved);
+  const isHonNguyen = Boolean(pet.is_hon_nguyen || pet.isHonNguyen);
+  const honNguyenAt = pet.hon_nguyen_at || null;
   const evoEntry = isEvolved
-    ? (isFuyumiFox ? FUYUMI_SUPREME_EVOLUTION : (V17_PET_EVOLUTIONS[petType] || null))
+    ? (isFuyumiFox ? FUYUMI_SUPREME_EVOLUTION : (ALL_PET_EVOLUTIONS[petType] || null))
     : null;
-  const effectiveUltDef = evoEntry?.ultimate
+  const hnEntry = isHonNguyen ? (ALL_V20_HON_NGUYEN_BY_PET[petType] || null) : null;
+  const rawUltDef = evoEntry?.ultimate
     || (isFuyumiFox ? FUYUMI_SUPREME_EVOLUTION.ultimate : null)
-    || (id === NHIEM_NHIEM_BOT_ID ? V17_PET_EVOLUTIONS.thoi_khong_than_tinh_ho?.ultimate : null)
+    || (id === NHIEM_NHIEM_BOT_ID ? ALL_PET_EVOLUTIONS.thoi_khong_than_tinh_ho?.ultimate : null)
     || null;
+  const effectiveUltDef = isHonNguyen && rawUltDef ? upgradeHonNguyenUltimateDef(rawUltDef) : rawUltDef;
   const ultActive = Boolean(effectiveUltDef && (isEvolved || isFuyumiFox || id === NHIEM_NHIEM_BOT_ID));
-  const petName = isEvolved && evoEntry ? evoEntry.evolved_name : (pet.name || pet.pet_name || catalogPet?.pet_name || 'Hóa Thạch Nham Nham Thú');
-  const petRarity = isEvolved && evoEntry && !isFuyumiFox ? 'Tối Thượng Chân Thần' : (pet.rarity || pet.pet_rarity || catalogPet?.rarity || 'Phàm Phẩm');
-  const petRarityKey = resolveEntityDisplayRarityKey(catalogPet || pet, isEvolved);
-  const petIcon = pet.icon || petEmoji(petType, em('su_pet_paw'));
+  const petName = isHonNguyen && hnEntry
+    ? hnEntry.hon_nguyen_name
+    : (isEvolved && evoEntry ? evoEntry.evolved_name : (pet.name || pet.pet_name || catalogPet?.pet_name || 'Hóa Thạch Nham Nham Thú'));
+  const petRarity = isHonNguyen
+    ? 'Tối Thượng Hồn Nguyên'
+    : (isEvolved && evoEntry && !isFuyumiFox ? 'Tối Thượng Chân Thần' : (pet.rarity || pet.pet_rarity || catalogPet?.rarity || 'Phàm Phẩm'));
+  const petRarityKey = resolveEntityDisplayRarityKey(catalogPet || pet, isEvolved, isHonNguyen);
+  const petIcon = pet.icon || petEmoji(petType, em('su_pet_paw'), isEvolved, isHonNguyen);
   const element = pet.element || catalogPet?.element || 'Thổ';
   const level = Math.max(1, Number(pet.level) || 1);
   const star = Math.max(1, Number(pet.star) || 1);
@@ -169,9 +205,11 @@ export async function compileCombatant(userOrId, role = 'attacker') {
   }
 
   const needEvoScale = Boolean(isEvolved && evoEntry && !pet.evolved_at && !pet.evo_stats_applied && (pet.base_atk !== undefined || pet.atk === undefined));
-  const evoAtkMult = needEvoScale ? Number(evoEntry.stat_mult?.atk || 1) : 1;
-  const evoDefMult = needEvoScale ? Number(evoEntry.stat_mult?.def || 1) : 1;
-  const evoSpdMult = needEvoScale ? Number(evoEntry.stat_mult?.spd || 1) : 1;
+  const hnStatMult = pet.hn_stat_mult || hnEntry?.stat_mult || evoEntry?.hon_nguyen_stat_mult || null;
+  const needHnScale = Boolean(isHonNguyen && hnStatMult && !honNguyenAt && !pet.hn_stats_applied);
+  const evoAtkMult = (needEvoScale ? Number(evoEntry.stat_mult?.atk || 1) : 1) * (needHnScale ? Number(hnStatMult.atk || 1) : 1);
+  const evoDefMult = (needEvoScale ? Number(evoEntry.stat_mult?.def || 1) : 1) * (needHnScale ? Number(hnStatMult.def || 1) : 1);
+  const evoSpdMult = (needEvoScale ? Number(evoEntry.stat_mult?.spd || 1) : 1) * (needHnScale ? Number(hnStatMult.spd || 1) : 1);
 
   const rawBaseAtk = Math.round((pet.base_atk !== undefined ? Number(pet.base_atk) : (Number(pet.atk) || (catalogPet ? catalogPet.base_atk : 200))) * evoAtkMult);
   const rawBaseDef = Math.round((pet.base_def !== undefined ? Number(pet.base_def) : (Number(pet.def) || (catalogPet ? catalogPet.base_def : 100))) * evoDefMult);
@@ -199,18 +237,24 @@ export async function compileCombatant(userOrId, role = 'attacker') {
   }
 
   const petV13 = V13_PET_HAX[petType] || {};
-  const equipV13List = [weapon, gem, soul].map((p) => (p?.item_id ? V13_EQUIP_HAX[p.item_id] : null)).filter(Boolean);
+  const equipV13List = [weapon, gem, soul].map((p) => getEquipV13HaxEntry(p)).filter(Boolean);
   const permDefBonus = Number(petV13.permanentDefBonusPct || 0) + equipV13List.reduce((s, c) => s + Number(c.permanentDefBonusPct || 0), 0);
   const permSpdBonus = Number(petV13.permanentSpdBonusPct || 0) + equipV13List.reduce((s, c) => s + Number(c.permanentSpdBonusPct || 0), 0);
   if (permDefBonus > 0) finalDef = Math.round(finalDef * (1 + permDefBonus));
   if (permSpdBonus > 0) finalSpd = Math.round(finalSpd * (1 + permSpdBonus));
 
-  const maxHp = Math.max(500, (level * 1000) + (finalDef * 5) + bonusHp);
+  const hnHpMult = Number(pet.hn_hp_mult ?? (isHonNguyen ? (hnEntry?.hp_mult ?? evoEntry?.hn_hp_mult ?? evoEntry?.hon_nguyen_stat_mult?.hp ?? 1) : 1)) || 1;
+  const rawMaxHp = Math.max(500, (level * 1000) + (finalDef * 7) + bonusHp);
+  const maxHp = Math.max(500, Math.round(rawMaxHp * hnHpMult));
+  const normCritPct = (v) => {
+    const n = Number(v) || 0;
+    return n > 1 ? n / 100 : n;
+  };
   const legacyPetCrit = petType === 'loi_dinh_kim_ho' ? 0.15 : petType === 'nguyet_anh_thao_tho' ? 0.08 : petType === 'tu_kim_bach_trach' ? 0.20 : 0;
-  const v13PetCrit = petV13?.flatCritPct || 0;
+  const v13PetCrit = normCritPct(petV13?.flatCritPct);
   const petCritBonus = legacyPetCrit + v13PetCrit;
   const v13EquipCrit = [weapon, gem, soul].reduce(
-    (sum, p) => sum + (p?.item_id ? (V13_EQUIP_HAX[p.item_id]?.flatCritPct || 0) : 0),
+    (sum, p) => sum + normCritPct(getEquipV13HaxEntry(p)?.flatCritPct),
     0,
   );
   const itemCritBonus = (bonusCrit / 100) + v13EquipCrit + (soul?.item_id === 'soul_common_3' ? 0.04 : soul?.item_id === 'soul_common_5' ? 0.05 : 0);
@@ -251,20 +295,60 @@ export async function compileCombatant(userOrId, role = 'attacker') {
     finalMaxHp = Math.max(finalMaxHp, 120000);
   }
 
-  const computedPower = finalAtk * 3 + finalDef * 2 + finalSpd * 2 + level * 50;
+  // Hệ thống /quanli Độ Khó Chịu (Active-Pet-Only, miễn trừ NPC/Boss/Bet/Shadow/Cameo/Non-snowflake ID)
+  const isSnowflakeId = /^[0-9]{15,22}$/.test(id);
+  const shouldApplyDiscontent = (
+    !opts?.ignoreDiscontent
+    && isSnowflakeId
+    && id !== NHIEM_NHIEM_BOT_ID
+    && !profile?.isNpc
+    && !profile?.isBoss
+    && !profile?.pet?.ignoreDiscontent
+  );
+
+  let effectiveDiscontent = 0;
+  let discontentPenaltyPct = 0;
+  if (shouldApplyDiscontent) {
+    let rawD = pet.discontent;
+    let frozen = isActivePetFrozenFromDiscontent(pet, profile?.quanli_profile || null);
+    if (rawD === undefined || profile?.quanli_profile === undefined || __isQuanliTestMode()) {
+      const qState = await getActivePetDiscontentState(id).catch(() => null);
+      if (qState?.hasPet) {
+        if (rawD === undefined) rawD = qState.rawDiscontent ?? qState.discontent ?? 0;
+        if (qState.isFrozen || qState.vacationMode) frozen = true;
+      }
+    }
+    const resolvedD = resolveEffectiveDiscontent(rawD ?? 0, { rarity_key: petRarityKey }, userLevel);
+    effectiveDiscontent = resolvedD.effectiveDiscontent;
+    discontentPenaltyPct = computeDiscontentPenaltyPct(rawD ?? 0, { rarity_key: petRarityKey }, userLevel, frozen);
+  }
+
+  const baseComputedPower = finalAtk * 3 + finalDef * 2 + finalSpd * 2 + level * 50;
   const rawReportedPower = Number(
     pet.set_bonus_applied && pet.power_before_set_bonus !== undefined
       ? pet.power_before_set_bonus
-      : (pet.power || pet.power_score || 0),
+      : (pet.base_power || pet.power || pet.power_score || 0),
   );
-  const effectiveReportedPower = strippedBusyEquip
-    ? computedPower
-    : (pet.set_bonus_applied && Number(pet.power || 0) > 0
-        ? Number(pet.power)
+  const rawEffectiveReportedPower = strippedBusyEquip
+    ? baseComputedPower
+    : (pet.set_bonus_applied && Number(pet.power || pet.base_power || 0) > 0
+        ? Number(pet.power || pet.base_power)
         : (rawReportedPower > 0
             ? Math.round(rawReportedPower * (1 + (setBonus.statBonusPct || 0) / 100))
-            : computedPower));
-  const powerScore = Math.max(100, Math.max(computedPower, effectiveReportedPower));
+            : baseComputedPower));
+  const basePower = Math.max(100, Math.max(baseComputedPower, rawEffectiveReportedPower));
+
+  const discontentScale = Math.max(0, 1 - discontentPenaltyPct / 100);
+  if (discontentPenaltyPct > 0) {
+    finalAtk = Math.max(1, Math.round(finalAtk * discontentScale));
+    finalDef = Math.max(1, Math.round(finalDef * discontentScale));
+    finalSpd = Math.max(1, Math.round(finalSpd * discontentScale));
+    finalMaxHp = Math.max(1, Math.round(finalMaxHp * discontentScale));
+  }
+
+  const computedPower = finalAtk * 3 + finalDef * 2 + finalSpd * 2 + level * 50;
+  const penalizedReportedPower = Math.round(rawEffectiveReportedPower * discontentScale);
+  const powerScore = Math.max(100, Math.max(computedPower, penalizedReportedPower));
 
   return {
     id,
@@ -275,8 +359,11 @@ export async function compileCombatant(userOrId, role = 'attacker') {
     petName,
     petType,
     isEvolved,
+    isHonNguyen,
     petRarity,
     petRarityKey,
+    tierRank: getTierRank({ petType, petRarityKey, isEvolved, isHonNguyen, pet }),
+    genesisSkill: isHonNguyen ? getGenesisSkillMeta({ petType, petRarityKey, isHonNguyen, pet }) : null,
     ultimateDef: effectiveUltDef,
     petIcon,
     petHaxName,
@@ -287,10 +374,16 @@ export async function compileCombatant(userOrId, role = 'attacker') {
     enchantGrade,
     enchant_grade: enchantGrade,
     powerScore,
+    base_power: basePower,
+    discontent: effectiveDiscontent,
+    discontent_penalty_pct: discontentPenaltyPct,
     pet: {
       pet_type: petType,
       pet_name: petName,
       is_evolved: isEvolved,
+      evolved_at: pet.evolved_at || null,
+      is_hon_nguyen: isHonNguyen,
+      hon_nguyen_at: honNguyenAt,
       element,
       rarity: petRarity,
       rarity_key: petRarityKey,
@@ -371,6 +464,8 @@ export function createInitialCombatState(ultimateDef = null, isEvolved = false) 
     defDebuffTotalPct: 0,
     atkStealStacks: 0,
     atkStealStacksBySource: {},
+    dodgeStealStacks: [],
+    dodgeStealLastTurn: 0,
     spdDebuffTurns: 0,
     spdDebuffPct: 0,
     healReductionTurns: 0,
@@ -391,6 +486,7 @@ export function createInitialCombatState(ultimateDef = null, isEvolved = false) 
     poisonActive: false,
     poisonPct: 0,
     poisonTurns: 0,
+    poisonIgnoresShield: true,
     poisonSources: {},
     nextHitBonusPct: 0,
     damageReductionTurns: 0,
@@ -399,5 +495,7 @@ export function createInitialCombatState(ultimateDef = null, isEvolved = false) 
     enemyDmgDebuffPct: 0,
     shieldExplodePct: 0,
     shieldActiveAtkBonusApplied: false,
+    genesis: null,
+    genesisTurnHpLoss: null,
   };
 }

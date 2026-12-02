@@ -1,0 +1,10 @@
+name = "sumi-api-router"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+DEFAULT_MODE = "AUTO"
+
+[[kv_namespaces]]
+binding = "SUMI_ROUTER_KV"
+id = "b246d7f711014a96a8ef27468b8f0a49"

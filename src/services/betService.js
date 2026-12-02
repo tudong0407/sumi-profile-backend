@@ -19,11 +19,12 @@ import {
   DOMAIN_CATALOG,
   DIVINE_SENSE_CATALOG,
   DIVINE_REALM_CATALOG,
+  ALL_V20_HON_NGUYEN_BY_PET,
 } from '../data/catalog.js';
 import { simulateBattle, buildPreBattleSnapshotResult } from './battleEngine/battleService.js';
 import { getElementalAdvantage } from './battleEngine/elementalMatrix.js';
 import { renderBattleCard } from '../canvas/battleRenderer.js';
-import { em, uiEm } from '../config/emojiHelper.js';
+import { em, uiEm, petEmoji } from '../config/emojiHelper.js';
 import { invalidateInventoryCache, computeScaledPetBaseStats } from './inventoryService.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
 
@@ -118,33 +119,65 @@ function pickByRng(arr, rng, excludeSet = null) {
   return pool[Math.floor(rng() * pool.length)];
 }
 
-function buildFullBotLoadout(seed, opts = {}, sideTag = 'A') {
+export function isGenesisPet(x) {
+  if (!x || typeof x !== 'object') return false;
+  return Boolean(
+    x.is_hon_nguyen
+    || x.isHonNguyen
+    || x.is_hon_nguyen_only
+    || x.rarity_key === 'hon_nguyen'
+    || x.display_rarity_key === 'hon_nguyen'
+    || x.pet?.is_hon_nguyen
+    || x.pet?.rarity_key === 'hon_nguyen',
+  );
+}
+
+export function buildFullBotLoadout(seed, opts = {}, sideTag = 'A') {
   const rng = seededRand(seed);
-  const isUniqueTier = Boolean(opts.isUniqueTier);
+  const isGenesisTier = Boolean(opts.isGenesisTier);
+  const isUniqueTier = !isGenesisTier && Boolean(opts.isUniqueTier);
   const exclude = opts.exclude || {};
 
-  const petsPublic = PET_CATALOG.filter((p) => !p.is_exclusive_fuyumi);
-  const petTierPool = petsPublic.filter((p) => (isUniqueTier ? Boolean(p.is_unique) : (p.rarity_key === 'mythic' && !p.is_unique)));
+  const petsPublic = isGenesisTier
+    ? PET_CATALOG.filter((p) => !p.is_exclusive_fuyumi && Boolean(ALL_V20_HON_NGUYEN_BY_PET[p.pet_type]))
+    : PET_CATALOG.filter((p) => !p.is_exclusive_fuyumi && !p.is_hon_nguyen_only && !isGenesisPet(p));
+  const petTierPool = isGenesisTier
+    ? petsPublic
+    : petsPublic.filter((p) => (isUniqueTier
+      ? (p.rarity_key === 'mythic' && Boolean(p.is_unique) && !isGenesisPet(p))
+      : (p.rarity_key === 'mythic' && !p.is_unique)));
   const petPool = petTierPool.length ? petTierPool : petsPublic;
 
   const pickEquip = (slot, exId) => {
-    const base = EQUIPMENT_CATALOG.filter((e) => e.item_type === slot && !e.is_exclusive_fuyumi);
-    const tierPool = base.filter((e) => (isUniqueTier ? Boolean(e.is_unique) : (e.rarity_key === 'mythic' && !e.is_unique)));
+    const allSlot = EQUIPMENT_CATALOG.filter((e) => e.item_type === slot && !e.is_exclusive_fuyumi);
+    const hnPool = isGenesisTier ? allSlot.filter((e) => isGenesisPet(e) || e.rarity_key === 'hon_nguyen') : [];
+    const base = hnPool.length ? hnPool : allSlot.filter((e) => !e.is_hon_nguyen_only && !isGenesisPet(e));
+    const tierPool = isGenesisTier
+      ? base
+      : base.filter((e) => (isUniqueTier
+        ? (e.rarity_key === 'mythic' && Boolean(e.is_unique) && !isGenesisPet(e))
+        : (e.rarity_key === 'mythic' && !e.is_unique)));
     const pool = tierPool.length ? tierPool : base;
     const filtered = exId ? pool.filter((e) => e.item_id !== exId) : pool;
     return pickByRng(filtered.length ? filtered : pool, rng);
   };
 
   const pickDom = (list, idKey, exId) => {
-    const base = list.filter((d) => !d.is_exclusive_fuyumi);
-    const tierPool = base.filter((d) => (isUniqueTier ? Boolean(d.is_unique) : (d.rarity_key === 'mythic' && !d.is_unique)));
+    const allItems = list.filter((d) => !d.is_exclusive_fuyumi);
+    const hnPool = isGenesisTier ? allItems.filter((d) => isGenesisPet(d) || d.rarity_key === 'hon_nguyen') : [];
+    const base = hnPool.length ? hnPool : allItems.filter((d) => !d.is_hon_nguyen_only && !isGenesisPet(d));
+    const tierPool = isGenesisTier
+      ? base
+      : base.filter((d) => (isUniqueTier
+        ? (d.rarity_key === 'mythic' && Boolean(d.is_unique) && !isGenesisPet(d))
+        : (d.rarity_key === 'mythic' && !d.is_unique)));
     const pool = tierPool.length ? tierPool : base;
     const filtered = exId ? pool.filter((d) => d[idKey] !== exId) : pool;
     return pickByRng(filtered.length ? filtered : pool, rng);
   };
 
-  const level = Number.isFinite(opts.level) ? opts.level : (82 + Math.floor(rng() * 7));
-  const star = Number.isFinite(opts.star) ? opts.star : (7 + Math.floor(rng() * 2));
+  const level = Number.isFinite(opts.level) ? opts.level : (isGenesisTier ? 100 : (82 + Math.floor(rng() * 7)));
+  const star = Number.isFinite(opts.star) ? opts.star : (isGenesisTier ? 10 : (7 + Math.floor(rng() * 2)));
   const grade = opts.grade || (rng() < 0.5 ? 'A' : 'S');
 
   let pet = null;
@@ -157,6 +190,7 @@ function buildFullBotLoadout(seed, opts = {}, sideTag = 'A') {
     pet = pickByRng(filteredPets.length ? filteredPets : petPool, rng);
   }
 
+  const hnDef = isGenesisTier ? ALL_V20_HON_NGUYEN_BY_PET[pet.pet_type] : null;
   const weapon = { ...pickEquip('weapon', exclude.weaponId), enchant_grade: grade };
   const gem = { ...pickEquip('gem', exclude.gemId), enchant_grade: grade };
   const soul = { ...pickEquip('soul', exclude.soulId), enchant_grade: grade };
@@ -164,10 +198,13 @@ function buildFullBotLoadout(seed, opts = {}, sideTag = 'A') {
   const sense = pickDom(DIVINE_SENSE_CATALOG, 'sense_id', exclude.senseId);
   const realm = pickDom(DIVINE_REALM_CATALOG, 'realm_id', exclude.realmId);
 
-  const scaled = computeScaledPetBaseStats(pet, level, star, false);
-  const realmLabel = level >= 90 ? 'Đại Thừa Vô Cực' : (level >= 80 ? 'Hóa Thần Hậu Kỳ' : (level >= 70 ? 'Hóa Thần Sơ Kỳ' : 'Nguyên Anh Chân Quân'));
-  const icon = em(pet.pet_type, em('su_pet_paw'));
-  const name = pet.pet_name.replace(/[«»]/g, '').trim();
+  const scaled = computeScaledPetBaseStats(pet, level, star, isGenesisTier, isGenesisTier);
+  const realmLabel = isGenesisTier
+    ? 'Hồn Nguyên Vô Thượng'
+    : (level >= 90 ? 'Đại Thừa Vô Cực' : (level >= 80 ? 'Hóa Thần Hậu Kỳ' : (level >= 70 ? 'Hóa Thần Sơ Kỳ' : 'Nguyên Anh Chân Quân')));
+  const icon = petEmoji(pet.pet_type, em('su_pet_paw'), isGenesisTier, isGenesisTier);
+  const displayPetName = (isGenesisTier && hnDef?.hon_nguyen_name) ? hnDef.hon_nguyen_name : pet.pet_name;
+  const name = displayPetName.replace(/[«»]/g, '').trim();
 
   const profile = {
     user_id: `bet_bot_${sideTag}_${seed}`,
@@ -176,9 +213,16 @@ function buildFullBotLoadout(seed, opts = {}, sideTag = 'A') {
     avatar_frame: 'default',
     avatar_url: `${PUBLIC_BASE_URL}/assets/${pet.image_file || 'pets/bach_ho.webp'}`,
     pet: {
-      name: pet.pet_name,
+      name: displayPetName,
       pet_type: pet.pet_type,
-      rarity: pet.rarity,
+      rarity: isGenesisTier ? 'Hồn Nguyên Thái Cổ' : pet.rarity,
+      rarity_key: isGenesisTier ? 'hon_nguyen' : (pet.rarity_key || 'mythic'),
+      is_evolved: isGenesisTier,
+      evolved_at: isGenesisTier ? 'bet_sim' : null,
+      evo_stats_applied: isGenesisTier,
+      is_hon_nguyen: isGenesisTier,
+      hon_nguyen_at: isGenesisTier ? 'bet_sim' : null,
+      hn_stats_applied: isGenesisTier,
       element: pet.element,
       hax_skill: pet.hax_skill,
       hax_desc: pet.hax_description,
@@ -214,6 +258,7 @@ function buildFullBotLoadout(seed, opts = {}, sideTag = 'A') {
     name,
     petType: pet.pet_type,
     isUniqueTier,
+    isHonNguyen: isGenesisTier,
     realm: realmLabel,
     element: pet.element,
     level,
@@ -287,13 +332,15 @@ export function computeBetMatchup(epoch) {
   const rng = seededRand(ep * 1000003 + 7919);
   const isMismatch = false;
 
-  const isUniqueTier = rng() < Number(cfg.botUniqueChance ?? 0.40);
-  const sharedLevel = 82 + Math.floor(rng() * 7);
-  const sharedStar = 7 + Math.floor(rng() * 2);
+  const isGenesisTier = rng() < Number(cfg.botGenesisChance ?? 0.02);
+  const isUniqueTier = !isGenesisTier && (rng() < Number(cfg.botUniqueChance ?? 0.40));
+  const sharedLevel = isGenesisTier ? 100 : (82 + Math.floor(rng() * 7));
+  const sharedStar = isGenesisTier ? 10 : (7 + Math.floor(rng() * 2));
   const sharedGrade = rng() < 0.5 ? 'A' : 'S';
   const allowMirrorPet = rng() < Number(cfg.mirrorPetChance ?? 0.025); // Hiếm (~2.5%) mới trùng Pet
 
   const botA = buildFullBotLoadout(ep * 2654435761 + 17, {
+    isGenesisTier,
     isUniqueTier,
     level: sharedLevel,
     star: sharedStar,
@@ -314,6 +361,7 @@ export function computeBetMatchup(epoch) {
   let bestScore = Infinity;
   for (let i = 0; i < 12; i += 1) {
     const candB = buildFullBotLoadout(ep * 2654435761 + 97 + i * 104729, {
+      isGenesisTier,
       isUniqueTier,
       level: sharedLevel,
       star: sharedStar,
@@ -361,13 +409,15 @@ function buildMatchCandidates(epoch, attemptOffset = 0) {
   const cfg = getRuntimeConfig('bet');
   const ep = Number(epoch);
   const rng = seededRand(ep * 1000003 + 7919 + attemptOffset * 49999);
-  const isUniqueTier = rng() < Number(cfg.botUniqueChance ?? 0.40);
-  const sharedLevel = 82 + Math.floor(rng() * 7);
-  const sharedStar = 7 + Math.floor(rng() * 2);
+  const isGenesisTier = rng() < Number(cfg.botGenesisChance ?? 0.02);
+  const isUniqueTier = !isGenesisTier && (rng() < Number(cfg.botUniqueChance ?? 0.40));
+  const sharedLevel = isGenesisTier ? 100 : (82 + Math.floor(rng() * 7));
+  const sharedStar = isGenesisTier ? 10 : (7 + Math.floor(rng() * 2));
   const sharedGrade = rng() < 0.5 ? 'A' : 'S';
   const allowMirrorPet = rng() < Number(cfg.mirrorPetChance ?? 0.025);
 
   const botA = buildFullBotLoadout(ep * 2654435761 + 17 + attemptOffset * 65537, {
+    isGenesisTier,
     isUniqueTier,
     level: sharedLevel,
     star: sharedStar,
@@ -387,6 +437,7 @@ function buildMatchCandidates(epoch, attemptOffset = 0) {
   const cands = [];
   for (let i = 0; i < 20; i += 1) {
     const candB = buildFullBotLoadout(ep * 2654435761 + 97 + attemptOffset * 131071 + i * 104729, {
+      isGenesisTier,
       isUniqueTier,
       level: sharedLevel,
       star: sharedStar,

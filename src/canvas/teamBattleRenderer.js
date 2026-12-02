@@ -152,13 +152,13 @@ function getNormalizedUnitDisplay(unit) {
   const def = Number(unit.def || 0);
   const spd = Number(unit.spd || 0);
   const power = Number(unit.powerScore || unit.power || 0) || (atk * 3 + def * 2 + spd * 2 + level * 50);
-  return { petType, petName, isEvolved, element, level, star, grade, power };
+  return { petType, petName, isEvolved, isHonNguyen: Boolean(unit.isHonNguyen || unit.is_hon_nguyen), element, level, star, grade, power };
 }
 
-async function loadPetSprite(petType, isEvolved = false) {
+async function loadPetSprite(petType, isEvolved = false, isHonNguyen = false) {
   if (!petType) return null;
-  if (petType === 'cuu_vi_hong_ho' || isEvolved) {
-    const preferred = resolvePetSplashAsset(petType, isEvolved, '');
+  if (petType === 'cuu_vi_hong_ho' || isEvolved || isHonNguyen) {
+    const preferred = resolvePetSplashAsset(petType, isEvolved, '', isHonNguyen);
     if (preferred) {
       const img = await safeLoadImage(preferred);
       if (img) return img;
@@ -201,7 +201,7 @@ async function drawFighterStrip(ctx, unit, x, y, w, h, sideColor) {
   ctx.stroke();
 
   // Pet sprite bên trái (contain để giữ nền trong suốt đẹp)
-  const petImg = await loadPetSprite(meta.petType, meta.isEvolved);
+  const petImg = await loadPetSprite(meta.petType, meta.isEvolved, meta.isHonNguyen);
   const spX = x + 16;
   const spY = y + (h - spriteBox) / 2;
   drawRoundRect(ctx, spX, spY, spriteBox, spriteBox, 16);
@@ -406,7 +406,7 @@ async function drawSoloFighterPanel(ctx, unit, x, y, w, h, sideColor) {
     });
   }
 
-  const petImg = await loadPetSprite(meta.petType, meta.isEvolved);
+  const petImg = await loadPetSprite(meta.petType, meta.isEvolved, meta.isHonNguyen);
   if (petImg) {
     ctx.save();
     drawRoundRect(ctx, imgX, imgY, imgSize, imgSize, 20);

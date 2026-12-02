@@ -7,17 +7,19 @@
  * - Tháp Thí Luyện PvE 500 Tầng: đường cong lực chiến 1k → ~225k, Chân Thần + Ultimate (thử lửa F150, F200+ 20–60%, Boss F400+ 100%), Linh Vực F45+, Thần Thức F90+, Thần Cảnh F160+, random ±8% (Boss 0.96–1.08x).
  */
 
-import { supabase } from '../config/supabase.js';
+import { supabase as _supabase } from '../config/supabase.js';
+let supabase = _supabase;
 import {
   PET_CATALOG,
   EQUIPMENT_CATALOG,
   DOMAIN_CATALOG,
   DIVINE_SENSE_CATALOG,
   DIVINE_REALM_CATALOG,
-  V17_PET_EVOLUTIONS,
+  ALL_PET_EVOLUTIONS,
   WEEKLY_CONTRACTS_CONFIG,
   computeCosmeticBuffTotals,
 } from '../data/catalog.js';
+import { invalidateInventoryCache } from './inventoryService.js';
 import { em, uiEm } from '../config/emojiHelper.js';
 import { sanitizeUserId, ensureUserInitialized, pickCleanDisplayValue } from './profileService.js';
 import { compileCombatant } from './battleEngine/statsCompiler.js';
@@ -26,6 +28,7 @@ import { doesDomainMatchElement } from './battleEngine/setBonusEngine.js';
 import { getEffectiveLuckAndFortune } from './luckAndFortuneService.js';
 import { getActivePetBondBuffs, applyAllSourceLtBonus, grantCombatBondPoints } from './petBondService.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
+import { getActivePetDiscontentState } from './quanliService.js';
 
 export const DAILY_QUEST_EXP_TARGET = 150;
 export const DAILY_QUEST_WINS_TARGET = 3;
@@ -50,6 +53,7 @@ export const ROTATING_DAILY_QUEST_POOL = [
   { id: 'craft', name: 'Thực hiện 1 lần /enchant hoặc /dismantle', target: 1, rewardLt: 30 },
   { id: 'shop', name: 'Mua 1 vật phẩm tại /shop (hoặc Shop Ngày)', target: 1, rewardLt: 30 },
   { id: 'battles', name: 'Tham gia 3 trận /battle bất kỳ', target: 3, rewardLt: 30 },
+  { id: 'quanli', name: 'Quản lý Phố Thương Mại hoặc cấp Ví Pet (/quanli)', target: 1, rewardLt: 35 },
 ];
 
 export const ALL_DAILY_QUESTS_BY_ID = Object.fromEntries([
@@ -132,15 +136,15 @@ export function computeTowerFloorRewardLt(floor) {
 
 export const TOWER_MILESTONE_BONUSES = {
   50: { lt: 575, enchantStones: 5, tickets: 0 },
-  100: { lt: 1150, enchantStones: 10, tickets: 1, chaosShards: 1 },
+  100: { lt: 1150, enchantStones: 10, tickets: 1, chaosShards: 2 },
   150: { lt: 2300, enchantStones: 15, tickets: 2 },
-  200: { lt: 4600, enchantStones: 22, tickets: 3, chaosShards: 1 },
+  200: { lt: 4600, enchantStones: 22, tickets: 3, chaosShards: 2 },
   250: { lt: 6325, enchantStones: 28, tickets: 4 },
-  300: { lt: 8050, enchantStones: 35, tickets: 5, chaosShards: 1 },
+  300: { lt: 8050, enchantStones: 35, tickets: 5, chaosShards: 2 },
   350: { lt: 9775, enchantStones: 40, tickets: 6 },
-  400: { lt: 12075, enchantStones: 46, tickets: 7, chaosShards: 1 },
+  400: { lt: 12075, enchantStones: 46, tickets: 7, chaosShards: 2, evoCrystals: 1 },
   450: { lt: 14375, enchantStones: 52, tickets: 8 },
-  500: { lt: 17250, enchantStones: 60, tickets: 10, absoluteStones: 1, chaosShards: 1 },
+  500: { lt: 17250, enchantStones: 60, tickets: 10, absoluteStones: 1, chaosShards: 2, honNguyenDaoTinh: 1 },
 };
 
 const TOWER_BOSS_NAMES = [
@@ -159,7 +163,7 @@ const PUBLIC_TOWER_PETS_BY_RARITY = {
   mythic: PET_CATALOG.filter((p) => !p.is_exclusive_fuyumi && p.rarity_key === 'mythic'),
   mythic_free: PET_CATALOG.filter((p) => !p.is_exclusive_fuyumi && p.rarity_key === 'mythic' && !p.is_unique),
   mythic_unique: PET_CATALOG.filter((p) => !p.is_exclusive_fuyumi && p.rarity_key === 'mythic' && p.is_unique),
-  mythic_unique_evo: PET_CATALOG.filter((p) => !p.is_exclusive_fuyumi && p.rarity_key === 'mythic' && p.is_unique && Boolean(V17_PET_EVOLUTIONS[p.pet_type])),
+  mythic_unique_evo: PET_CATALOG.filter((p) => !p.is_exclusive_fuyumi && p.rarity_key === 'mythic' && p.is_unique && Boolean(ALL_PET_EVOLUTIONS[p.pet_type])),
 };
 
 const TOWER_EQUIP_BY_TIER_SLOT = {
@@ -215,6 +219,32 @@ const TOWER_REALM_POOLS = {
 };
 
 const questLocks = new Map();
+let _memQuestStore = null;
+
+export function __resetQuestTestStore(seed = null) {
+  if (!seed) {
+    supabase = _supabase;
+    _memQuestStore = null;
+    return;
+  }
+  supabase = null;
+  _memQuestStore = {
+    users: new Map(Object.entries(seed.users || {})),
+    quests: new Map(Object.entries(seed.quests || {})),
+    inventory: new Map(Object.entries(seed.inventory || {})),
+    pityClaims: new Map(Object.entries(seed.pityClaims || {})),
+  };
+}
+
+export function __getQuestTestState(userId) {
+  if (!_memQuestStore) return null;
+  const uid = String(userId);
+  return {
+    quest: _memQuestStore.quests.get(uid) || null,
+    inventory: _memQuestStore.inventory.get(uid) || {},
+    pityClaims: _memQuestStore.pityClaims.get(uid) || { hon_nguyen_tower500_claimed: false },
+  };
+}
 
 async function withQuestLock(userId, fn) {
   const prev = questLocks.get(userId) || Promise.resolve();
@@ -248,26 +278,43 @@ export function getVnWeekKey(date = new Date()) {
 }
 
 export async function addInventoryItem(userId, itemId, category, delta) {
-  const { data: ex } = await supabase
+  if (_memQuestStore) {
+    const uid = String(userId);
+    const inv = _memQuestStore.inventory.get(uid) || {};
+    const nextQty = Math.max(0, Number(inv[itemId] || 0) + delta);
+    inv[itemId] = nextQty;
+    _memQuestStore.inventory.set(uid, inv);
+    return nextQty;
+  }
+  const { data: ex, error: selErr } = await supabase
     .from('user_inventory')
     .select('quantity')
     .eq('user_id', userId)
     .eq('item_id', itemId)
     .maybeSingle();
+  if (selErr) {
+    throw new Error(`[QuestService:addInventoryItem:select:${itemId}] ${selErr.message || JSON.stringify(selErr)}`);
+  }
   const nextQty = Math.max(0, Number(ex?.quantity || 0) + delta);
   if (ex) {
-    await supabase
+    const { error: updErr } = await supabase
       .from('user_inventory')
       .update({ quantity: nextQty, updated_at: new Date().toISOString() })
       .eq('user_id', userId)
       .eq('item_id', itemId);
+    if (updErr) {
+      throw new Error(`[QuestService:addInventoryItem:update:${itemId}] ${updErr.message || JSON.stringify(updErr)}`);
+    }
   } else if (nextQty > 0) {
-    await supabase.from('user_inventory').insert({
+    const { error: insErr } = await supabase.from('user_inventory').insert({
       user_id: userId,
       item_id: itemId,
       item_category: category,
       quantity: nextQty,
     });
+    if (insErr) {
+      throw new Error(`[QuestService:addInventoryItem:insert:${itemId}] ${insErr.message || JSON.stringify(insErr)}`);
+    }
   }
   return nextQty;
 }
@@ -275,23 +322,30 @@ export async function addInventoryItem(userId, itemId, category, delta) {
 async function loadNormalizedQuestRow(cleanId, now = new Date()) {
   const todayKey = getVnDateKey(now);
   const weekKey = getVnWeekKey(now);
-  const { data: row } = await supabase
-    .from('user_quests')
-    .select('*')
-    .eq('user_id', cleanId)
-    .maybeSingle();
+  let row = null;
+  if (_memQuestStore) {
+    row = _memQuestStore.quests.get(cleanId) || null;
+  } else {
+    const { data } = await supabase
+      .from('user_quests')
+      .select('*')
+      .eq('user_id', cleanId)
+      .maybeSingle();
+    row = data || null;
+  }
 
   const sameQuestDay = row?.quest_date === todayKey;
   const sameJobDay = row?.job_date === todayKey;
   const sameTowerDay = row?.tower_attempts_date === todayKey;
   const sameWeek = row?.weekly_week_key === weekKey;
 
-  const activeIds = (sameQuestDay && Array.isArray(row?.daily_quest_ids) && row.daily_quest_ids.length === 5)
+  const activeIds = (sameQuestDay && Array.isArray(row?.daily_quest_ids) && row.daily_quest_ids.length >= 5)
     ? row.daily_quest_ids.map((x) => String(x))
     : selectDailyQuestIds(cleanId, todayKey);
-  const rawProg = (sameQuestDay && row?.daily_progress && typeof row.daily_progress === 'object')
+  const rawJson = (row?.daily_progress && typeof row.daily_progress === 'object')
     ? row.daily_progress
     : {};
+  const rawProg = sameQuestDay ? rawJson : {};
 
   return {
     exists: Boolean(row),
@@ -306,6 +360,7 @@ async function loadNormalizedQuestRow(cleanId, now = new Date()) {
       explorer: Number(rawProg.explorer || 0),
       craft: Number(rawProg.craft || 0),
       shop: Number(rawProg.shop || 0),
+      quanli: Number(rawProg.quanli || 0),
     },
     chat_exp_today: sameQuestDay ? Number(row?.chat_exp_today || 0) : 0,
     battles_today: sameQuestDay ? Number(row?.battles_today || 0) : 0,
@@ -327,21 +382,35 @@ async function loadNormalizedQuestRow(cleanId, now = new Date()) {
     weekly_battle_wins: sameWeek ? Number(row?.weekly_battle_wins || 0) : 0,
     weekly_exp_earned: sameWeek ? Number(row?.weekly_exp_earned || 0) : 0,
     weekly_dungeon_explorer_done: sameWeek ? Number(row?.weekly_dungeon_explorer_done || 0) : 0,
+    weekly_quanli_done: sameWeek ? Number(rawJson._weekly_quanli_done ?? row?.weekly_quanli_done ?? 0) : 0,
     weekly_claimed_jobs: sameWeek ? Boolean(row?.weekly_claimed_jobs) : false,
     weekly_claimed_wins: sameWeek ? Boolean(row?.weekly_claimed_wins) : false,
     weekly_claimed_exp: sameWeek ? Boolean(row?.weekly_claimed_exp) : false,
     weekly_claimed_dungeon_explorer: sameWeek ? Boolean(row?.weekly_claimed_dungeon_explorer) : false,
+    weekly_claimed_quanli: sameWeek ? Boolean(rawJson._weekly_claimed_quanli ?? row?.weekly_claimed_quanli) : false,
     weekly_bonus_claimed: sameWeek ? Boolean(row?.weekly_bonus_claimed) : false,
   };
 }
 
 function buildQuestUpsertPayload(cleanId, state, overrides = {}, nowIso = new Date().toISOString()) {
+  const cleanOverrides = { ...overrides };
+  const nextWeeklyQuanliDone = Number(cleanOverrides.weekly_quanli_done ?? state.weekly_quanli_done ?? 0);
+  const nextWeeklyClaimedQuanli = Boolean(cleanOverrides.weekly_claimed_quanli ?? state.weekly_claimed_quanli ?? false);
+  delete cleanOverrides.weekly_quanli_done;
+  delete cleanOverrides.weekly_claimed_quanli;
+  const baseProg = cleanOverrides.daily_progress || state.daily_progress || {};
+  cleanOverrides.daily_progress = {
+    ...baseProg,
+    _weekly_quanli_done: nextWeeklyQuanliDone,
+    _weekly_claimed_quanli: nextWeeklyClaimedQuanli,
+  };
+
   return {
     user_id: cleanId,
     quest_date: state.quest_date,
     daily_claimed_at: state.daily_claimed_at,
     daily_quest_ids: state.daily_quest_ids,
-    daily_progress: state.daily_progress,
+    daily_progress: cleanOverrides.daily_progress,
     chat_exp_today: state.chat_exp_today,
     battles_today: state.battles_today,
     wins_today: state.wins_today,
@@ -367,7 +436,7 @@ function buildQuestUpsertPayload(cleanId, state, overrides = {}, nowIso = new Da
     weekly_claimed_dungeon_explorer: state.weekly_claimed_dungeon_explorer,
     weekly_bonus_claimed: state.weekly_bonus_claimed,
     updated_at: nowIso,
-    ...overrides,
+    ...cleanOverrides,
   };
 }
 
@@ -401,11 +470,12 @@ export async function trackQuestActivity(
     explorerDelta = 0,
     craftDelta = 0,
     shopDelta = 0,
+    quanliDelta = 0,
     now = new Date(),
   } = {},
 ) {
   const cleanId = sanitizeUserId(userId);
-  if (!cleanId || !/^[0-9]{17,20}$/.test(cleanId) || !supabase) return null;
+  if (!cleanId || !/^[0-9]{15,22}$/.test(cleanId) || (!supabase && !_memQuestStore)) return null;
 
   try {
     return await withQuestLock(cleanId, async () => {
@@ -415,6 +485,7 @@ export async function trackQuestActivity(
       const addWin = Math.max(0, Number(winDelta) || 0);
       const addJob = Math.max(0, Number(jobDelta) || 0);
       const addAct = Math.max(0, Number(activityDelta) || 0);
+      const addQuanli = Math.max(0, Number(quanliDelta) || 0);
 
       const nextProg = {
         tower: state.daily_progress.tower + Math.max(0, Number(towerDelta) || 0),
@@ -424,6 +495,7 @@ export async function trackQuestActivity(
         explorer: state.daily_progress.explorer + Math.max(0, Number(explorerDelta) || 0),
         craft: state.daily_progress.craft + Math.max(0, Number(craftDelta) || 0),
         shop: state.daily_progress.shop + Math.max(0, Number(shopDelta) || 0),
+        quanli: state.daily_progress.quanli + addQuanli,
       };
 
       const nextExp = state.chat_exp_today + addExp;
@@ -434,22 +506,27 @@ export async function trackQuestActivity(
       const nextWeeklyWins = state.weekly_battle_wins + addWin;
       const nextWeeklyJobs = state.weekly_jobs_done + addJob;
       const nextWeeklyDungeonExp = state.weekly_dungeon_explorer_done + Math.max(0, Number(explorerDelta) || 0);
+      const nextWeeklyQuanli = state.weekly_quanli_done + addQuanli;
       const nowIso = now.toISOString();
 
-      await supabase.from('user_quests').upsert(
-        buildQuestUpsertPayload(cleanId, state, {
-          daily_progress: nextProg,
-          chat_exp_today: nextExp,
-          battles_today: nextBattles,
-          wins_today: nextWins,
-          farm_or_mg_today: nextAct,
-          weekly_jobs_done: nextWeeklyJobs,
-          weekly_battle_wins: nextWeeklyWins,
-          weekly_exp_earned: nextWeeklyExp,
-          weekly_dungeon_explorer_done: nextWeeklyDungeonExp,
-        }, nowIso),
-        { onConflict: 'user_id' },
-      );
+      const payload = buildQuestUpsertPayload(cleanId, state, {
+        daily_progress: nextProg,
+        chat_exp_today: nextExp,
+        battles_today: nextBattles,
+        wins_today: nextWins,
+        farm_or_mg_today: nextAct,
+        weekly_jobs_done: nextWeeklyJobs,
+        weekly_battle_wins: nextWeeklyWins,
+        weekly_exp_earned: nextWeeklyExp,
+        weekly_dungeon_explorer_done: nextWeeklyDungeonExp,
+        weekly_quanli_done: nextWeeklyQuanli,
+      }, nowIso);
+
+      if (_memQuestStore) {
+        _memQuestStore.quests.set(cleanId, payload);
+      } else {
+        await supabase.from('user_quests').upsert(payload, { onConflict: 'user_id' });
+      }
 
       return {
         daily_progress: nextProg,
@@ -460,6 +537,8 @@ export async function trackQuestActivity(
         weekly_jobs_done: nextWeeklyJobs,
         weekly_battle_wins: nextWeeklyWins,
         weekly_exp_earned: nextWeeklyExp,
+        weekly_dungeon_explorer_done: nextWeeklyDungeonExp,
+        weekly_quanli_done: nextWeeklyQuanli,
       };
     });
   } catch {
@@ -470,22 +549,37 @@ export async function trackQuestActivity(
 export async function getQuestStatus(userId, options = {}) {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
-  if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
+  if (!supabase && !_memQuestStore) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
 
   const now = options.now instanceof Date ? options.now : new Date();
-  const { user } = await ensureUserInitialized(cleanId, {
-    username: pickCleanDisplayValue(options.username, options.fallbackUsername),
-    avatarUrl: pickCleanDisplayValue(options.avatarUrl),
-  });
-  if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ.' };
+  let user = null;
+  let state;
+  let ownedResetCards = 0;
+  let ownedEnchantStones = 0;
 
-  const [state, resetCardRes, stoneRes] = await Promise.all([
-    loadNormalizedQuestRow(cleanId, now),
-    supabase.from('user_inventory').select('quantity').eq('user_id', cleanId).eq('item_id', 'tower_reset_card').maybeSingle(),
-    supabase.from('user_inventory').select('quantity').eq('user_id', cleanId).eq('item_id', 'enchant_stone').maybeSingle(),
-  ]);
-  const ownedResetCards = Number(resetCardRes?.data?.quantity || 0);
-  const ownedEnchantStones = Number(stoneRes?.data?.quantity || 0);
+  if (_memQuestStore) {
+    user = _memQuestStore.users.get(cleanId) || { user_id: cleanId, username: `TuSi_${cleanId.slice(-4)}`, linh_thach: 0, last_daily: null };
+    state = await loadNormalizedQuestRow(cleanId, now);
+    const inv = _memQuestStore.inventory.get(cleanId) || {};
+    ownedResetCards = Number(inv.tower_reset_card || 0);
+    ownedEnchantStones = Number(inv.enchant_stone || 0);
+  } else {
+    const initRes = await ensureUserInitialized(cleanId, {
+      username: pickCleanDisplayValue(options.username, options.fallbackUsername),
+      avatarUrl: pickCleanDisplayValue(options.avatarUrl),
+    });
+    user = initRes?.user;
+    if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ.' };
+
+    const [st, resetCardRes, stoneRes] = await Promise.all([
+      loadNormalizedQuestRow(cleanId, now),
+      supabase.from('user_inventory').select('quantity').eq('user_id', cleanId).eq('item_id', 'tower_reset_card').maybeSingle(),
+      supabase.from('user_inventory').select('quantity').eq('user_id', cleanId).eq('item_id', 'enchant_stone').maybeSingle(),
+    ]);
+    state = st;
+    ownedResetCards = Number(resetCardRes?.data?.quantity || 0);
+    ownedEnchantStones = Number(stoneRes?.data?.quantity || 0);
+  }
   const dailyDone = Boolean(user.last_daily && getVnDateKey(new Date(user.last_daily)) === state.quest_date);
   const claimedCols = ['daily_claimed_q1', 'daily_claimed_q2', 'daily_claimed_q3', 'daily_claimed_q4', 'daily_claimed_q5', 'daily_claimed_q6', 'daily_claimed_q7'];
   const quests = state.daily_quest_ids.map((qid, idx) => {
@@ -551,6 +645,16 @@ export async function getQuestStatus(userId, options = {}) {
       rewardLt: WEEKLY_CONTRACTS_CONFIG.dungeon_explorer.rewardLt,
       rewardStones: WEEKLY_CONTRACTS_CONFIG.dungeon_explorer.rewardStones,
     },
+    {
+      id: 'quanli',
+      label: WEEKLY_CONTRACTS_CONFIG.quanli.label,
+      progress: Math.min(state.weekly_quanli_done, WEEKLY_CONTRACTS_CONFIG.quanli.target),
+      target: WEEKLY_CONTRACTS_CONFIG.quanli.target,
+      done: state.weekly_quanli_done >= WEEKLY_CONTRACTS_CONFIG.quanli.target,
+      claimed: state.weekly_claimed_quanli,
+      rewardLt: WEEKLY_CONTRACTS_CONFIG.quanli.rewardLt,
+      rewardStones: WEEKLY_CONTRACTS_CONFIG.quanli.rewardStones,
+    },
   ];
   const weeklyAllDone = weeklyContracts.every((c) => c.done);
   const weeklyClaimable = weeklyContracts.some((c) => c.done && !c.claimed) || (weeklyAllDone && !state.weekly_bonus_claimed);
@@ -601,7 +705,7 @@ export async function getQuestStatus(userId, options = {}) {
     ...weeklyContracts.map((c, idx) =>
       `${idx + 1}. ${mark(c.done, c.claimed)} **${c.label}**\n> \`▸ Thưởng:\` \`+${c.rewardLt}\` ${em('su_linhthach')} • \`+${c.rewardStones}\` ${em('enchant_stone')}  •  \`▸ Tiến độ:\` \`[${c.progress.toLocaleString('vi-VN')}/${c.target.toLocaleString('vi-VN')}]\`${c.claimed ? ' — *Đã nhận*' : c.done ? ' — *Sẵn sàng nhận!*' : ''}`,
     ),
-    `${mark(weeklyAllDone, state.weekly_bonus_claimed)} **Thưởng Hoàn Tất 4/4:** \`+${WEEKLY_CONTRACTS_CONFIG.bonus.rewardLt}\` ${em('su_linhthach')} • \`+${WEEKLY_CONTRACTS_CONFIG.bonus.rewardStones}\` ${em('enchant_stone')}` + (weeklyClaimable ? ' → Bấm **Nhận Thưởng Tuần**!' : ''),
+    `${mark(weeklyAllDone, state.weekly_bonus_claimed)} **Thưởng Hoàn Tất 5/5:** \`+${WEEKLY_CONTRACTS_CONFIG.bonus.rewardLt}\` ${em('su_linhthach')} • \`+${WEEKLY_CONTRACTS_CONFIG.bonus.rewardStones}\` ${em('enchant_stone')}` + (weeklyClaimable ? ' → Bấm **Nhận Thưởng Tuần**!' : ''),
   ];
 
   const econCfg = getRuntimeConfig('economy_misc');
@@ -751,7 +855,12 @@ export async function claimDailyQuests(userId, options = {}) {
       dbTasks.push(addInventoryItem(cleanId, 'pet_star_stone', 'consumable', 1));
       dbTasks.push(addInventoryItem(cleanId, 'enchant_stone', 'consumable', 1));
     }
-    await Promise.all(dbTasks);
+    const dbResults = await Promise.all(dbTasks);
+    for (const r of dbResults) {
+      if (r && typeof r === 'object' && r.error) {
+        throw new Error(`[QuestService:claimDailyQuests:write] ${r.error.message || JSON.stringify(r.error)}`);
+      }
+    }
     await grantCombatBondPoints(cleanId, 'tower_vein', 3, { now }).catch(() => null);
 
     const summaryLines = [
@@ -977,7 +1086,7 @@ export async function buildTowerGuardian(floor, rng = Math.random) {
   const baseDef = Math.round(pickedPet.base_def * statScale);
   const baseSpd = Math.round(pickedPet.base_spd * statScale);
 
-  const evoMeta = isEvolvedPet ? V17_PET_EVOLUTIONS[pickedPet.pet_type] : null;
+  const evoMeta = isEvolvedPet ? ALL_PET_EVOLUTIONS[pickedPet.pet_type] : null;
   const npcProfile = {
     user_id: `tower_guardian_${f}`,
     username: isBoss ? `Boss Tầng ${f} • ${bossTitle}` : `Hộ Tháp Tầng ${f}`,
@@ -1008,7 +1117,7 @@ export async function buildTowerGuardian(floor, rng = Math.random) {
     },
   };
 
-  const combatant = await compileCombatant(npcProfile, 'defender');
+  const combatant = await compileCombatant(npcProfile, 'defender', { ignoreDiscontent: true });
   if (isBoss) {
     combatant.critRate = Math.max(combatant.critRate, 0.14);
   }
@@ -1036,7 +1145,7 @@ export async function buildFuyumiTowerCameoGuardian(floor) {
   const f = Math.min(TOWER_MAX_FLOOR, Math.max(1, Number(floor) || 151));
   const now = Date.now();
   if (!_fuyumiCameoMetaCache || now >= _fuyumiCameoMetaCache.expiresAt) {
-    const liveFuyumi = await compileCombatant(FUYUMI_USER_ID, 'defender').catch(() => null);
+    const liveFuyumi = await compileCombatant(FUYUMI_USER_ID, 'defender', { ignoreDiscontent: true }).catch(() => null);
     _fuyumiCameoMetaCache = {
       avatarUrl: liveFuyumi?.avatarUrl || 'assets/default_avatar.png',
       avatarFrame: liveFuyumi?.avatarFrame || 'frame_v17_09_celestial_lotus',
@@ -1086,7 +1195,7 @@ export async function buildFuyumiTowerCameoGuardian(floor) {
     },
   };
 
-  const combatant = await compileCombatant(cameoProfile, 'defender');
+  const combatant = await compileCombatant(cameoProfile, 'defender', { ignoreDiscontent: true });
   combatant.id = `tower_fuyumi_cameo_${f}`;
   combatant.name = 'Fuyumi';
   combatant.petName = 'Hồng Mông Đế Nữ';
@@ -1144,6 +1253,18 @@ export async function challengeTower(userId, options = {}) {
         status: 400,
         error: 'PET_INJURED',
         message: `${uiEm('ui_heal_band')} Linh Thú chính **${activePetRow.pet_name}** đang bị **Trọng Thương** — hãy dùng **Cửu Chuyển Hoàn Hồn Lộ** trong \`/explorer\` hoặc đổi Linh Thú khác.`,
+      };
+    }
+
+    // Chặn 100% Đình Công TRƯỚC khi trừ lượt / cooldown / chìa khóa Tháp
+    const discState = await getActivePetDiscontentState(cleanId, { now }).catch(() => null);
+    if (discState?.isStrike) {
+      return {
+        success: false,
+        status: 400,
+        error: 'PET_DISCONTENT_STRIKE',
+        discontent: discState.discontent,
+        message: `${em('pet_wallet_pouch', uiEm('ui_warn'))} Linh Thú chính **${discState.pet?.pet_name || 'Linh Thú'}** đang **Đình Công (100% Khó Chịu)**! Hãy mở \`/quanli\` dùng **Bồi Thường Khẩn** để hạ \`100% -> 65%\` rồi mới leo Tháp.`,
       };
     }
 
@@ -1225,6 +1346,7 @@ export async function challengeTower(userId, options = {}) {
     let rewardTickets = 0;
     let rewardAbsoluteStones = 0;
     let rewardChaosShards = 0;
+    let rewardEvoCrystals = 0;
 
     if (won) {
       const cosmeticBuffs = computeCosmeticBuffTotals(user.avatar_frame, user.background_url);
@@ -1244,6 +1366,22 @@ export async function challengeTower(userId, options = {}) {
         rewardTickets += milestone.tickets;
         rewardAbsoluteStones += Number(milestone.absoluteStones || 0);
         rewardChaosShards += Number(milestone.chaosShards || 0);
+        rewardEvoCrystals += Number(milestone.evoCrystals || 0);
+      }
+    }
+
+    let rewardHonNguyenDaoTinh = 0;
+    if (won && milestone?.honNguyenDaoTinh > 0) {
+      const { data: pityRow, error: pityReadErr } = await supabase
+        .from('v20_pity_claims')
+        .select('hon_nguyen_tower500_claimed')
+        .eq('user_id', cleanId)
+        .maybeSingle();
+      if (pityReadErr) {
+        throw new Error(`[QuestService:challengeTower:readPity] ${pityReadErr.message || JSON.stringify(pityReadErr)}`);
+      }
+      if (!pityRow?.hon_nguyen_tower500_claimed) {
+        rewardHonNguyenDaoTinh = Number(milestone.honNguyenDaoTinh || 1);
       }
     }
 
@@ -1284,7 +1422,26 @@ export async function challengeTower(userId, options = {}) {
     if (rewardChaosShards > 0) {
       dbTasks.push(addInventoryItem(cleanId, 'chaos_essence_shard', 'consumable', rewardChaosShards));
     }
-    await Promise.all(dbTasks);
+    if (rewardEvoCrystals > 0) {
+      dbTasks.push(addInventoryItem(cleanId, 'evo_crystal', 'consumable', rewardEvoCrystals));
+    }
+    if (rewardHonNguyenDaoTinh > 0) {
+      dbTasks.push(addInventoryItem(cleanId, 'hon_nguyen_dao_tinh', 'consumable', rewardHonNguyenDaoTinh));
+      dbTasks.push(
+        supabase
+          .from('v20_pity_claims')
+          .upsert({ user_id: cleanId, hon_nguyen_tower500_claimed: true, updated_at: nowIso }, { onConflict: 'user_id' }),
+      );
+    }
+    const dbResults = await Promise.all(dbTasks);
+    for (const r of dbResults) {
+      if (r && typeof r === 'object' && r.error) {
+        throw new Error(`[QuestService:challengeTower:write] ${r.error.message || JSON.stringify(r.error)}`);
+      }
+    }
+    if (rewardStarStones > 0 || rewardEnchantStones > 0 || rewardTickets > 0 || rewardAbsoluteStones > 0 || rewardChaosShards > 0 || rewardEvoCrystals > 0 || rewardHonNguyenDaoTinh > 0) {
+      invalidateInventoryCache(cleanId);
+    }
     await grantCombatBondPoints(cleanId, 'tower_vein', 3, { now }).catch(() => null);
 
     const rewardSummary = [
@@ -1294,6 +1451,8 @@ export async function challengeTower(userId, options = {}) {
       rewardTickets > 0 ? `+${rewardTickets} ${em('gacha_ticket_pet')}` : '',
       rewardAbsoluteStones > 0 ? `+${rewardAbsoluteStones} ${em('enchant_stone_absolute')}` : '',
       rewardChaosShards > 0 ? `+${rewardChaosShards} ${em('chaos_essence_shard')} **Mảnh Tinh Hoa Hỗn Độn**` : '',
+      rewardEvoCrystals > 0 ? `+${rewardEvoCrystals} ${em('evo_crystal')} **Hồng Mông Tiến Hóa Tinh**` : '',
+      rewardHonNguyenDaoTinh > 0 ? `+${rewardHonNguyenDaoTinh} ${em('hon_nguyen_dao_tinh', em('su_tier_honnguyen'))} **Hồn Nguyên Đạo Tinh**` : '',
     ].filter(Boolean).join(' • ');
 
     const guardianDisplayName = `${isBoss && !String(guardian.petName || '').startsWith('[BOSS]') ? '[BOSS] ' : ''}${guardian.petName}${guardian.isEvolved ? ' *(Chân Thần)*' : ''}`;
@@ -1313,6 +1472,9 @@ export async function challengeTower(userId, options = {}) {
       reward_enchant_stones: rewardEnchantStones,
       reward_tickets: rewardTickets,
       reward_absolute_stones: rewardAbsoluteStones,
+      reward_chaos_shards: rewardChaosShards,
+      reward_evo_crystals: rewardEvoCrystals,
+      reward_hon_nguyen_dao_tinh: rewardHonNguyenDaoTinh,
       linh_thach: newBal,
       battle_id: battleRes.battleId,
       webLogUrl: battleRes.webLogUrl,
@@ -1345,7 +1507,8 @@ export async function claimWeeklyQuests(userId, options = {}) {
     const winsDone = state.weekly_battle_wins >= WEEKLY_CONTRACTS_CONFIG.wins.target;
     const expDone = state.weekly_exp_earned >= WEEKLY_CONTRACTS_CONFIG.exp.target;
     const dungeonDone = state.weekly_dungeon_explorer_done >= WEEKLY_CONTRACTS_CONFIG.dungeon_explorer.target;
-    const allDone = jobsDone && winsDone && expDone && dungeonDone;
+    const quanliDone = state.weekly_quanli_done >= WEEKLY_CONTRACTS_CONFIG.quanli.target;
+    const allDone = jobsDone && winsDone && expDone && dungeonDone && quanliDone;
 
     let totalLt = 0;
     let totalStones = 0;
@@ -1355,6 +1518,7 @@ export async function claimWeeklyQuests(userId, options = {}) {
     let nextClaimedWins = state.weekly_claimed_wins;
     let nextClaimedExp = state.weekly_claimed_exp;
     let nextClaimedDungeon = state.weekly_claimed_dungeon_explorer;
+    let nextClaimedQuanli = state.weekly_claimed_quanli;
     let nextBonusClaimed = state.weekly_bonus_claimed;
 
     if (jobsDone && !nextClaimedJobs) {
@@ -1381,6 +1545,12 @@ export async function claimWeeklyQuests(userId, options = {}) {
       totalStones += WEEKLY_CONTRACTS_CONFIG.dungeon_explorer.rewardStones;
       claimedLabels.push(WEEKLY_CONTRACTS_CONFIG.dungeon_explorer.label);
     }
+    if (quanliDone && !nextClaimedQuanli) {
+      nextClaimedQuanli = true;
+      totalLt += WEEKLY_CONTRACTS_CONFIG.quanli.rewardLt;
+      totalStones += WEEKLY_CONTRACTS_CONFIG.quanli.rewardStones;
+      claimedLabels.push(WEEKLY_CONTRACTS_CONFIG.quanli.label);
+    }
     if (allDone && !nextBonusClaimed) {
       nextBonusClaimed = true;
       totalLt += WEEKLY_CONTRACTS_CONFIG.bonus.rewardLt;
@@ -1389,7 +1559,7 @@ export async function claimWeeklyQuests(userId, options = {}) {
     }
 
     if (claimedLabels.length === 0) {
-      if (nextClaimedJobs && nextClaimedWins && nextClaimedExp && nextClaimedDungeon && nextBonusClaimed) {
+      if (nextClaimedJobs && nextClaimedWins && nextClaimedExp && nextClaimedDungeon && nextClaimedQuanli && nextBonusClaimed) {
         return {
           success: false,
           status: 400,
@@ -1407,6 +1577,7 @@ export async function claimWeeklyQuests(userId, options = {}) {
           `• Thắng trận: \`${state.weekly_battle_wins}/${WEEKLY_CONTRACTS_CONFIG.wins.target}\` ${nextClaimedWins ? '(Đã nhận)' : ''}`,
           `• EXP Tuần: \`${state.weekly_exp_earned.toLocaleString('vi-VN')}/${WEEKLY_CONTRACTS_CONFIG.exp.target.toLocaleString('vi-VN')}\` ${nextClaimedExp ? '(Đã nhận)' : ''}`,
           `• Bí Cảnh / Thám Hiểm: \`${state.weekly_dungeon_explorer_done}/${WEEKLY_CONTRACTS_CONFIG.dungeon_explorer.target}\` ${nextClaimedDungeon ? '(Đã nhận)' : ''}`,
+          `• Phố Thương Mại (/quanli): \`${state.weekly_quanli_done}/${WEEKLY_CONTRACTS_CONFIG.quanli.target}\` ${nextClaimedQuanli ? '(Đã nhận)' : ''}`,
         ].join('\n'),
       };
     }
@@ -1423,6 +1594,7 @@ export async function claimWeeklyQuests(userId, options = {}) {
           weekly_claimed_wins: nextClaimedWins,
           weekly_claimed_exp: nextClaimedExp,
           weekly_claimed_dungeon_explorer: nextClaimedDungeon,
+          weekly_claimed_quanli: nextClaimedQuanli,
           weekly_bonus_claimed: nextBonusClaimed,
         }, nowIso),
         { onConflict: 'user_id' },
@@ -1509,6 +1681,92 @@ export async function resetTowerAttempts(userId, options = {}) {
       remaining_cards: remainingCards,
       message: `${em('tower_reset_card')} Đã tiêu **1 Thẻ Reset Lượt Đi Tháp**!\n• Lượt khiêu chiến Tháp hôm nay đã hồi đầy **0/${towerDailyAttempts}** *(sẵn sàng đánh tiếp ${towerDailyAttempts} lượt)*.\n• Thẻ còn lại trong túi: **${remainingCards}/15**`,
       footer: '',
+    };
+  });
+}
+
+export async function claimTower500VeteranBonus(userId, options = {}) {
+  const cleanId = sanitizeUserId(userId);
+  if (!cleanId) {
+    return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
+  }
+  if (!supabase && !_memQuestStore) {
+    return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
+  }
+
+  return withQuestLock(cleanId, async () => {
+    const now = options.now instanceof Date ? options.now : new Date();
+    const nowIso = now.toISOString();
+
+    let towerFloor = 0;
+    let alreadyClaimed = false;
+    if (_memQuestStore) {
+      towerFloor = Number(_memQuestStore.quests.get(cleanId)?.tower_floor || 0);
+      alreadyClaimed = Boolean(_memQuestStore.pityClaims.get(cleanId)?.hon_nguyen_tower500_claimed);
+    } else {
+      const [qRes, pRes] = await Promise.all([
+        supabase.from('user_quests').select('tower_floor').eq('user_id', cleanId).maybeSingle(),
+        supabase.from('v20_pity_claims').select('hon_nguyen_tower500_claimed').eq('user_id', cleanId).maybeSingle(),
+      ]);
+      if (qRes?.error) {
+        throw new Error(`[QuestService:claimTower500VeteranBonus:quests] ${qRes.error.message || JSON.stringify(qRes.error)}`);
+      }
+      if (pRes?.error) {
+        throw new Error(`[QuestService:claimTower500VeteranBonus:pity] ${pRes.error.message || JSON.stringify(pRes.error)}`);
+      }
+      towerFloor = Number(qRes?.data?.tower_floor || 0);
+      alreadyClaimed = Boolean(pRes?.data?.hon_nguyen_tower500_claimed);
+    }
+
+    if (towerFloor < TOWER_MAX_FLOOR) {
+      return {
+        success: false,
+        status: 200,
+        error: 'TOWER_NOT_CLEARED_500',
+        tower_floor: towerFloor,
+        title: `${uiEm('ui_warn')} CHƯA ĐỦ ĐIỀU KIỆN NHẬN QUÀ TẦNG 500`,
+        description: `Bạn cần chinh phục **Tầng ${TOWER_MAX_FLOOR}/${TOWER_MAX_FLOOR}** của Tháp Thí Luyện mới có thể nhận **Hồn Nguyên Đạo Tinh** *(Hiện tại: **Tầng ${towerFloor}**)*!`,
+        message: `Chưa vượt Tháp Tầng ${TOWER_MAX_FLOOR} (hiện Tầng ${towerFloor}).`,
+      };
+    }
+
+    if (alreadyClaimed) {
+      return {
+        success: false,
+        status: 200,
+        error: 'ALREADY_CLAIMED',
+        tower_floor: towerFloor,
+        title: `${uiEm('ui_warn')} ĐÃ NHẬN QUÀ THÁP TẦNG 500`,
+        description: `Bạn đã nhận **1 ${em('hon_nguyen_dao_tinh', em('su_tier_honnguyen'))} Hồn Nguyên Đạo Tinh** mốc Tháp Tầng 500 trước đó rồi!`,
+        message: 'Đã nhận quà Tháp Tầng 500 trước đó rồi.',
+      };
+    }
+
+    const nextQty = await addInventoryItem(cleanId, 'hon_nguyen_dao_tinh', 'consumable', 1);
+    if (_memQuestStore) {
+      const prev = _memQuestStore.pityClaims.get(cleanId) || {};
+      _memQuestStore.pityClaims.set(cleanId, { ...prev, hon_nguyen_tower500_claimed: true });
+    } else {
+      const { error: claimUpErr } = await supabase
+        .from('v20_pity_claims')
+        .upsert({ user_id: cleanId, hon_nguyen_tower500_claimed: true, updated_at: nowIso }, { onConflict: 'user_id' });
+      if (claimUpErr) {
+        throw new Error(`[QuestService:claimTower500VeteranBonus:upsert] ${claimUpErr.message || JSON.stringify(claimUpErr)}`);
+      }
+      invalidateInventoryCache(cleanId);
+    }
+
+    const msg = `Chúc mừng Đạo Hữu kỳ cựu! Bạn đã nhận thành công **+1 ${em('hon_nguyen_dao_tinh', em('su_tier_honnguyen'))} Hồn Nguyên Đạo Tinh** *(Tổng hiện có: \`${nextQty}\`)*!`;
+    return {
+      success: true,
+      status: 200,
+      claimed: true,
+      reward_hon_nguyen_dao_tinh: 1,
+      hon_nguyen_dao_tinh: nextQty,
+      title: `${em('hon_nguyen_dao_tinh', em('su_tier_honnguyen'))} NHẬN QUÀ THÁP TẦNG 500 THÀNH CÔNG!`,
+      description: msg,
+      message: msg,
+      color: '#ec4899',
     };
   });
 }

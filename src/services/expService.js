@@ -22,6 +22,7 @@ import { trackQuestActivity } from './questService.js';
 import { getEffectiveLuckAndFortune, getAbsEnchantCharmRuns } from './luckAndFortuneService.js';
 import { getActivePetBondBuffs } from './petBondService.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
+import { getActiveSouvenirBuffsForUser } from './quanliService.js';
 import {
   sanitizeUserId,
   getRealmByLevel,
@@ -296,6 +297,10 @@ async function computeExpMultiplier(userId, roleIdSet, userRow = null, now = new
   // Thiện Cảm Linh Thú Chính (+5%/Bậc, tối đa +50% EXP Tu Sĩ Chat/Voice/Nghề)
   const bondInfo = await getActivePetBondBuffs(userId).catch(() => null);
   bonus += Number(bondInfo?.buffs?.userExpPct || 0) / 100;
+
+  // Quà Mang Về Phố Thương Mại (/quanli): Trà Sữa Full Topping (+8% EXP Chat/Voice trong 2h)
+  const souvenirBuffs = await getActiveSouvenirBuffsForUser(userId, now).catch(() => null);
+  bonus += Number(souvenirBuffs?.expPct || 0) / 100;
 
   return Number(Math.max(0.5, 1 + bonus).toFixed(2));
 }
@@ -913,7 +918,9 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
   const totalLuckPct = Number(fortuneInfo?.totalLuckPct || 0);
   const luckMultiplier = Number(fortuneInfo?.luckMultiplier || 1);
 
-  const totalChatBoostPct = levelExpPct + equippedRolesExpPct + marriageExpPct + clanExpPct + cosmeticExpPct + fortuneExpPct + bondExpPct;
+  const souvenirBuffs = await getActiveSouvenirBuffsForUser(cleanId, now).catch(() => null);
+  const souvenirExpPct = Number(souvenirBuffs?.expPct || 0);
+  const totalChatBoostPct = levelExpPct + equippedRolesExpPct + marriageExpPct + clanExpPct + cosmeticExpPct + fortuneExpPct + bondExpPct + souvenirExpPct;
   const totalVoiceBoostPct = totalChatBoostPct;
   const chatMultiplier = Number((1 + totalChatBoostPct / 100).toFixed(2));
   const voiceMultiplier = Number((1 + totalVoiceBoostPct / 100).toFixed(2));
@@ -995,6 +1002,9 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
     ...expRoleLines,
     `• **Tiên Lữ Song Tu:** **+${marriageExpPct}%** *(${marriageDetail})*`,
     `• **Gia Tộc:** **+${clanExpPct}%** *(${cleanClanDetail})*`,
+    souvenirExpPct > 0
+      ? `• **Quà Mang Về (\`/quanli\`):** **+${souvenirExpPct}% EXP** *(${souvenirBuffs?.teaBuff?.name || 'Trà Sữa Full Topping'})*`
+      : null,
     '',
     `**${em('su_linhthach')} 3. LINH THẠCH, CHIẾN LỰC & GIẢM GIÁ**`,
     `• **LT Toàn Nguồn (\`/pet\`):** **+${bondAllSourceLtPct}%**`,
@@ -1011,7 +1021,7 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
     level >= 100
       ? `${em('su_sparkle')} **Đã đạt Cảnh Giới tối cao Lv.100!**`
       : `${uiEm('ui_clock_timer')} **Lên Lv.${level + 1}:** Còn **${remainingExp.toLocaleString('vi-VN')} EXP** *(≈ **${estMessages.toLocaleString('vi-VN')} tin** hoặc **${estVoiceMinutes.toLocaleString('vi-VN')}p Voice**)*`,
-  ].join('\n').slice(0, 3950);
+  ].filter((x, idx, arr) => x !== null && !(x === '' && arr[idx - 1] === '')).join('\n').slice(0, 3950);
 
   return {
     success: true,
@@ -1038,6 +1048,7 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
       total_luck_pct: totalLuckPct,
       luck_multiplier: luckMultiplier,
       total_exp_pct: totalChatBoostPct,
+      souvenir_exp_pct: souvenirExpPct,
       all_source_lt_pct: bondAllSourceLtPct,
       daily_lt_pct: totalDailyLtPct,
       pet_power_pct: totalPetPowerPct,
@@ -1061,6 +1072,7 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
       cosmetic_lt_pct: cosmeticLtPct,
       frame_exp_pct: cosmeticBuffs.frameExpPct,
       bg_exp_pct: cosmeticBuffs.bgExpPct,
+      souvenir_exp_pct: souvenirExpPct,
     },
     title: `${em('su_sparkle')} TỔNG BUFF ĐANG KÍCH HOẠT — ${displayName.toUpperCase()}`,
     description: desc,

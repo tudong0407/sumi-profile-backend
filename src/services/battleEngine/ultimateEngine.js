@@ -16,6 +16,7 @@ import {
   applyHeal,
   triggerLethalInterception,
   addShield,
+  absorbDamageWithShield,
   applyBurnSource,
   applyPoisonSource,
   applyDebuffSource,
@@ -26,6 +27,11 @@ import {
   hasPet,
   hasItem,
 } from './haxEngine.js';
+import {
+  getLaw2OffensiveSuppression,
+  guardGenesisIncomingHpChange,
+  isLaw2Superior,
+} from './genesisEngine.js';
 import { getCombatantV13HaxList } from './v13HaxRegistry.js';
 
 export function createUltimateState(ultimateDef = null, isEvolved = false) {
@@ -38,6 +44,7 @@ export function createUltimateState(ultimateDef = null, isEvolved = false) {
     dmgTaken: 0,
     crits: 0,
     dodges: 0,
+    hitsTaken: 0,
     burnTicksApplied: 0,
     poisonTicksApplied: 0,
     reviveTriggered: false,
@@ -64,6 +71,7 @@ function resetAccumulators(u) {
   u.dmgTaken = 0;
   u.crits = 0;
   u.dodges = 0;
+  u.hitsTaken = 0;
   u.burnTicksApplied = 0;
   u.poisonTicksApplied = 0;
   u.reviveTriggered = false;
@@ -119,6 +127,7 @@ export function recordUltimateCombatMetrics(actor, target, metrics = {}) {
   }
   if (tu && tu.active) {
     if (metrics.damageDealt > 0) tu.dmgTaken += Number(metrics.damageDealt);
+    if (metrics.damageDealt > 0 || metrics.shieldAbsorbed > 0) tu.hitsTaken = (tu.hitsTaken || 0) + 1;
     if (metrics.shieldAbsorbed > 0) tu.shieldAbsorbed += Number(metrics.shieldAbsorbed);
     if (metrics.ownShieldBroken) tu.ownShieldBroken = true;
     if (metrics.dodgedByTarget || metrics.missedByActor || metrics.controlResisted) tu.dodges += 1;
@@ -147,6 +156,8 @@ export function isUltimateReadyToFire(actor, target) {
       return u.dmgTaken >= maxHp * Number(tr.pctMaxHp || 1.2);
     case 'turnsOrDodges':
       return u.turnsLived >= Number(tr.turns || 3) || u.dodges >= Number(tr.dodges || 2);
+    case 'dodgesOrHitsTaken':
+      return u.dodges >= Number(tr.dodges || 3) || (u.hitsTaken || 0) >= Number(tr.hitsTaken || 3);
     case 'healsOrCleanses':
       return (u.healEvents + u.cleanses) >= Number(tr.count || tr.cleanses || 3)
         || u.healsPctAccum >= Number(tr.pctMaxHp || 0.5);
@@ -208,7 +219,9 @@ export function isUltimateReadyToFire(actor, target) {
   }
 }
 
-function getTargetDodgeForUltimate(target) {
+function getTargetDodgeForUltimate(target, actor = null, turnNumber = 1, opts = {}) {
+  const lawSup = actor ? getLaw2OffensiveSuppression(actor, target, turnNumber, opts) : null;
+  if (lawSup?.ignoreDodge) return 0;
   const targetV13 = (target?.state?.haxLockedTurns || 0) > 0 ? [] : getCombatantV13HaxList(target);
   let dodge = Number(target?.domainRuntime?.own?.buffs?.dodgeBonusPct || 0);
   for (const e of targetV13) {
@@ -220,7 +233,7 @@ function getTargetDodgeForUltimate(target) {
   if (hasItem(target, 'weapon_rare_4')) dodge += 0.10;
   if (hasItem(target, 'soul_common_2')) dodge += 0.05;
   // Ultimate giảm một nửa khả năng né thường trừ khi có ignoreDodge (né = 0)
-  return Math.min(0.35, dodge * 0.5);
+  return Math.min(0.35, dodge * 0.5) * (lawSup?.dodgeMult ?? 1);
 }
 
 function amplifyStolenEffect(rawEffect = {}, amp = 1.25) {
@@ -265,66 +278,185 @@ function mergeSovereignAndStolenEffect(baseEffect = {}, enemyUltDef = null) {
   return merged;
 }
 
-function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMode = false } = {}) {
+function copyActiveDebuffsOntoTarget(actor, target, rng = Math.random) {
+  const st = actor?.state;
+  if (!st || !target?.state) return 0;
+  let copiedCount = 0;
+
+  if (st.isStunned) {
+    const res = rollControlResist(target, rng, 'stun');
+    if (!res.resisted) target.state.isStunned = true;
+    copiedCount += 1;
+  }
+  if ((st.blindTurns || 0) > 0) {
+    if (!isControlImmune(target, 'blind')) {
+      target.state.blindTurns = Math.max(target.state.blindTurns || 0, Number(st.blindTurns));
+    }
+    copiedCount += 1;
+  }
+  const pKeys = Object.keys(st.poisonSources || {});
+  if (pKeys.length > 0) {
+    if (getDotResistance(target) < 1) {
+      for (const k of pKeys) {
+        const src = st.poisonSources[k];
+        if (!src) continue;
+        applyPoisonSource(target, `ult_reflect_${k}`, {
+          pct: Number(src.pct || 0),
+          scaling: src.scaling || null,
+          turns: src.turns ?? 2,
+          ignoresShield: src.ignoresShield !== false,
+          label: src.label || k,
+        });
+      }
+    }
+    copiedCount += 1;
+  } else if (st.poisonActive && (st.poisonPct > 0 || st.poisonScaling)) {
+    if (getDotResistance(target) < 1) {
+      applyPoisonSource(target, 'ult_reflect_poison', {
+        pct: Number(st.poisonPct || 0),
+        scaling: st.poisonScaling || null,
+        turns: st.poisonTurns || 2,
+        ignoresShield: st.poisonIgnoresShield !== false,
+      });
+    }
+    copiedCount += 1;
+  }
+
+  const bKeys = Object.keys(st.burnSources || {});
+  if (bKeys.length > 0) {
+    if (getDotResistance(target) < 1) {
+      for (const k of bKeys) {
+        const src = st.burnSources[k];
+        if (!src || src.turns <= 0 || src.pct <= 0) continue;
+        applyBurnSource(target, `ult_reflect_${k}`, {
+          pct: Number(src.pct),
+          turns: Number(src.turns),
+          mode: src.mode || 'max',
+          ignoresShield: Boolean(src.ignoresShield),
+          label: src.label || k,
+        });
+      }
+    }
+    copiedCount += 1;
+  } else if ((st.burnTurns || 0) > 0 && (st.burnPct || 0) > 0) {
+    if (getDotResistance(target) < 1) {
+      applyBurnSource(target, 'ult_reflect_burn', {
+        pct: Number(st.burnPct),
+        turns: Number(st.burnTurns),
+        mode: st.burnMode || 'max',
+        ignoresShield: Boolean(st.burnIgnoresShield),
+      });
+    }
+    copiedCount += 1;
+  }
+
+  const bucketMeta = [
+    { key: 'atk', pctKey: 'atkDebuffPct', turnsKey: 'atkDebuffTurns', immuneKind: 'debuff' },
+    { key: 'def', pctKey: 'defDebuffPct', turnsKey: 'defDebuffTurns', immuneKind: 'debuff' },
+    { key: 'spd', pctKey: 'spdDebuffPct', turnsKey: 'spdDebuffTurns', immuneKind: 'slow' },
+    { key: 'healRed', pctKey: 'healReductionPct', turnsKey: 'healReductionTurns', immuneKind: 'debuff' },
+    { key: 'enemyDmg', pctKey: 'enemyDmgDebuffPct', turnsKey: 'enemyDmgDebuffTurns', immuneKind: 'debuff' },
+    { key: 'enemyAcc', pctKey: 'enemyAccDebuffPct', turnsKey: 'enemyAccDebuffTurns', immuneKind: 'blind' },
+  ];
+  for (const bm of bucketMeta) {
+    const map = st.debuffSources?.[bm.key];
+    const mKeys = map ? Object.keys(map) : [];
+    if (mKeys.length > 0) {
+      if (!isControlImmune(target, bm.immuneKind)) {
+        for (const k of mKeys) {
+          const entry = map[k];
+          if (!entry || entry.turns <= 0 || entry.pct <= 0) continue;
+          applyDebuffSource(target, bm.key, `ult_reflect_${k}`, entry.pct, entry.turns);
+        }
+      }
+      copiedCount += 1;
+    } else if ((st[bm.turnsKey] || 0) > 0 && (st[bm.pctKey] || 0) > 0) {
+      if (!isControlImmune(target, bm.immuneKind)) {
+        applyDebuffSource(target, bm.key, `ult_reflect_${bm.key}`, Number(st[bm.pctKey]), Number(st[bm.turnsKey]));
+      }
+      copiedCount += 1;
+    }
+  }
+  return copiedCount;
+}
+
+function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMode = false, mode = null, dungeonRules = false } = {}) {
   const ef = def?.effect || {};
   const logs = fastMode ? null : [];
   const pushLog = (s) => { if (logs) logs.push(s); };
   let totalDamage = 0;
   let totalShieldAbsorbed = 0;
   let totalHeal = 0;
-  const targetImmortal = isCombatantImmortal(target);
+  const lawOpts = { mode, dungeonRules };
+  const lawSup = getLaw2OffensiveSuppression(actor, target, turnNumber, lawOpts);
+  const targetImmortal = lawSup.suppressImmortal ? false : isCombatantImmortal(target);
 
-  // Phần tấn công lên mục tiêu (tôn trọng Bất Tử của mục tiêu!)
-  if (ef.destroyEnemyShield && target.currentHp > 0) {
-    target.shield = 0;
-    if (!fastMode) pushLog('Phá Sạch Khiên Địch');
-  }
-
-  if (targetImmortal && (ef.trueMaxHpDmgPct > 0 || ef.atkDmgPct > 0 || ef.drainEnemyCurrHpPct > 0)) {
+  // Phần tấn công lên mục tiêu (tôn trọng Bất Tử của mục tiêu trước cả phá khiên!)
+  if (targetImmortal && (ef.destroyEnemyShield || ef.trueMaxHpDmgPct > 0 || ef.atkDmgPct > 0 || ef.drainEnemyCurrHpPct > 0)) {
     if (!fastMode) pushLog('Kim Thân Miễn Nhiễm ST');
   } else {
+    if (ef.destroyEnemyShield && target.currentHp > 0 && !isLaw2Superior(target, actor, lawOpts)) {
+      const shBefore = Number(target.shield || 0);
+      if (shBefore > 0) {
+        if (shBefore < (Number(target.maxHp || 1000) * 0.40)) {
+          target.shield = 0;
+          if (!fastMode) pushLog('Phá Sạch Khiên Địch');
+        } else {
+          const cut = Math.floor(shBefore * 0.60);
+          target.shield = Math.max(0, shBefore - cut);
+          if (!fastMode) pushLog('Phá 60% Khiên Địch');
+        }
+      }
+    }
+
     // 1. Sát thương chuẩn theo % MaxHP địch (bỏ qua DEF/Khiên)
     if (ef.trueMaxHpDmgPct > 0) {
-      const resist = getTrueDamageResistPct(target);
-      const dmg = Math.max(100, Math.floor(target.maxHp * Number(ef.trueMaxHpDmgPct) * (1 - resist)));
-      target.currentHp = Math.max(0, target.currentHp - dmg);
+      const resist = lawSup.ignoreTrueDmgResist ? 0 : getTrueDamageResistPct(target, actor);
+      const rawDmg = Math.max(100, Math.floor(target.maxHp * Number(ef.trueMaxHpDmgPct) * (1 - resist)));
+      const gRes = guardGenesisIncomingHpChange(target, rawDmg, turnNumber, {
+        attacker: actor,
+        minHp: 0,
+        channel: 'ultimate_true',
+        mode,
+        dungeonRules,
+      });
+      const dmg = gRes.appliedLoss;
       totalDamage += dmg;
       if (!fastMode) pushLog(`ST Chuẩn -${dmg.toLocaleString('vi-VN')} HP`);
     }
 
     // 2. Sát thương theo % ATK (hỗ trợ defScalePct + guaranteeCrit + defPierce + ignoreDodge + shieldPierce + ignoreDmgRed)
     if (ef.atkDmgPct > 0 && target.currentHp > 0) {
-      const dodged = !ef.ignoreDodge && rng() < getTargetDodgeForUltimate(target);
+      const dodged = !ef.ignoreDodge && !lawSup.ignoreDodge && rng() < getTargetDodgeForUltimate(target, actor, turnNumber, lawOpts);
       if (dodged) {
         if (!fastMode) pushLog('Địch Né Tránh Đòn ATK');
       } else {
         const atkWithDef = Number(actor.atk || 500) + (ef.defScalePct ? Math.floor(Number(actor.def || 0) * Number(ef.defScalePct)) : 0);
-        let baseDmg = Math.floor(atkWithDef * Number(ef.atkDmgPct));
-        if (ef.defPierce > 0) {
-          const effTargetDef = Math.floor(Number(target.def || 0) * (1 - Math.min(1, Number(ef.defPierce))));
-          baseDmg = Math.max(120, baseDmg - Math.floor(effTargetDef * 0.4));
-        }
+        const defPierce = Math.min(1, Math.max(0, Number(ef.defPierce || 0), lawSup.lawPen));
+        const totalDefRed = Math.min(0.75, (target.state?.defDebuffPct || 0) + Number(target.domainRuntime?.incomingDebuffs?.defReductionPct || 0));
+        const baseTargetDef = Math.max(0, Math.round(Number(target.def || 0) * (1 - totalDefRed)));
+        const effTargetDef = Math.floor(baseTargetDef * (1 - defPierce));
+        const defMit = effTargetDef / (effTargetDef + 10000);
+        let baseDmg = Math.max(120, Math.floor(atkWithDef * 2.00 * Number(ef.atkDmgPct) * (1 - defMit)));
         if (ef.guaranteeCrit) {
-          baseDmg = Math.floor(baseDmg * 1.5);
+          baseDmg = Math.floor(baseDmg * 1.75);
         }
-        const dmgRed = ef.ignoreDmgRed ? 0 : Math.min(0.65, Number(target.state?.damageReductionPct || 0));
+        const rawDmgRed = (ef.ignoreDmgRed || lawSup.ignoreDmgRed) ? 0 : Math.min(0.65, Number(target.state?.damageReductionPct || 0));
+        const effectiveIgnoreRed = ef.guaranteeCrit ? Math.max(0.25, ef.ignoreDmgRed ? 1 : 0) : (ef.ignoreDmgRed ? 1 : 0);
+        const dmgRed = rawDmgRed * (1 - Math.max(effectiveIgnoreRed, lawSup.lawPen));
         const finalRaw = Math.max(120, Math.floor(baseDmg * (1 - dmgRed)));
-        const pierce = Math.min(1, Math.max(0, Number(ef.shieldPierce || 0)));
-        const bypass = Math.floor(finalRaw * pierce);
-        const shieldPart = Math.max(0, finalRaw - bypass);
-        let absorbed = 0;
-        let intoHp = bypass;
-        if (shieldPart > 0) {
-          if (Number(target.shield || 0) >= shieldPart) {
-            target.shield -= shieldPart;
-            absorbed = shieldPart;
-          } else {
-            absorbed = Math.max(0, Number(target.shield || 0));
-            intoHp += shieldPart - absorbed;
-            target.shield = 0;
-          }
-        }
-        target.currentHp = Math.max(0, target.currentHp - intoHp);
+        const pierce = Math.min(1, Math.max(0, Number(ef.shieldPierce || 0), lawSup.shieldPiercePct));
+        const ultAbs = absorbDamageWithShield(target, finalRaw, {
+          damageType: 'skill',
+          pierceRatio: pierce,
+          minHp: 0,
+          turnNumber,
+          attacker: actor,
+          mode,
+          dungeonRules,
+        });
+        const absorbed = ultAbs.absorbed;
+        const intoHp = ultAbs.hpLoss;
         totalDamage += intoHp;
         totalShieldAbsorbed += absorbed;
         if (!fastMode) pushLog(`-${intoHp.toLocaleString('vi-VN')} HP${absorbed > 0 ? ` *(khiên chặn ${absorbed.toLocaleString('vi-VN')})*` : ''}`);
@@ -333,8 +465,15 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
 
     // 3. Rút % HP hiện tại của địch (hút máu)
     if (ef.drainEnemyCurrHpPct > 0 && target.currentHp > 0) {
-      const drain = Math.max(80, Math.floor(target.currentHp * Number(ef.drainEnemyCurrHpPct)));
-      target.currentHp = Math.max(0, target.currentHp - drain);
+      const rawDrain = Math.max(80, Math.floor(target.currentHp * Number(ef.drainEnemyCurrHpPct)));
+      const gRes = guardGenesisIncomingHpChange(target, rawDrain, turnNumber, {
+        attacker: actor,
+        minHp: 0,
+        channel: 'ultimate_drain',
+        mode,
+        dungeonRules,
+      });
+      const drain = gRes.appliedLoss;
       totalDamage += drain;
       const healed = applyHeal(actor, drain);
       totalHeal += healed;
@@ -367,9 +506,11 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
     }
   }
 
-  // 6. Thanh tẩy toàn bộ debuff bản thân
-  if (ef.cleanseAll && actor.currentHp > 0) {
-    cleanseCombatantDebuffs(actor, 99);
+  // 6. Thanh tẩy toàn bộ debuff bản thân (nếu có reflectAllDebuffs thì giữ debuff tới Bước 10 để phản trước khi cleanse!)
+  let cleansedSelf = false;
+  if (ef.cleanseAll && !ef.reflectAllDebuffs && actor.currentHp > 0) {
+    cleanseCombatantDebuffs(actor, 99, turnNumber);
+    cleansedSelf = true;
     if (!fastMode) pushLog('Thanh Tẩy Toàn Bộ Debuff');
   }
 
@@ -380,8 +521,8 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
     if (!fastMode) pushLog(`Giảm ${Math.round(ef.dmgRedPct * 100)}% ST (${ef.dmgRedTurns || 2}h)`);
   }
 
-  // 8. Xóa buff địch (Strip all enemy buffs / shield — hoàn trả chính xác ATK/DEF đã cộng từ stack!)
-  if (ef.stripAllBuffs && target.currentHp > 0) {
+  // 8. Xóa buff địch (Strip all enemy buffs / shield — tôn trọng Bất Tử!)
+  if (ef.stripAllBuffs && target.currentHp > 0 && !targetImmortal) {
     target.shield = 0;
     if (target.state) {
       if ((target.state.atkBonusApplied || 0) > 0) {
@@ -457,7 +598,7 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
         pct: Number(ef.burnPct),
         turns: Number(ef.burnTurns || 2),
         mode: 'max',
-        ignoresShield: true,
+        ignoresShield: ef.burnIgnoresShield !== undefined ? Boolean(ef.burnIgnoresShield) : true,
         label: def.name,
       });
       if (!fastMode) pushLog(`Thiêu Đốt ${Math.round(ef.burnPct * 100)}% MaxHP`);
@@ -511,15 +652,21 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
       if (!fastMode) pushLog(`Giảm ${Math.round(ef.enemyDmgDebuffPct * 100)}% ST Địch`);
     }
     if (ef.reflectAllDebuffs) {
-      const cl = cleanseCombatantDebuffs(actor, 99);
+      copyActiveDebuffsOntoTarget(actor, target, rng);
+      const cl = cleanseCombatantDebuffs(actor, 99, turnNumber);
+      cleansedSelf = true;
       if (cl.length > 0 && !fastMode) pushLog(`Phản Ngược ${cl.length} Debuff`);
     }
-    if (ef.stripBuffCount > 0) {
+    if (ef.stripBuffCount > 0 && !targetImmortal) {
       let left = Number(ef.stripBuffCount);
-      if (left > 0 && target.shield > 0) { target.shield = 0; left -= 1; }
+      if (left > 0 && !targetImmortal && target.shield > 0) { target.shield = 0; left -= 1; }
       if (left > 0 && target.state.damageReductionTurns > 0) { target.state.damageReductionTurns = 0; target.state.damageReductionPct = 0; left -= 1; }
       if (!fastMode) pushLog(`Xóa ${ef.stripBuffCount} Buff Địch`);
     }
+  }
+  if (ef.cleanseAll && !cleansedSelf && actor.currentHp > 0) {
+    cleanseCombatantDebuffs(actor, 99, turnNumber);
+    if (!fastMode) pushLog('Thanh Tẩy Toàn Bộ Debuff');
   }
 
   // 11. Buff bản thân thêm của Ultimate (Né, ATK/DEF/SPD, Kháng ST chuẩn, Khiên Phản, Hút máu Ult)
@@ -576,7 +723,7 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
 
   // Check Lethal Interception nếu target về 0 HP sau Ultimate
   if (target.currentHp <= 0) {
-    const li = triggerLethalInterception(target, actor, rng, turnNumber);
+    const li = triggerLethalInterception(target, actor, rng, turnNumber, lawOpts);
     if (li?.survived && li.skill) {
       if (!fastMode) pushLog(li.skill);
     }
@@ -602,6 +749,8 @@ export function tryTriggerUltimate(actor, target, options = {}) {
   const rng = typeof options.rng === 'function' ? options.rng : Math.random;
   const turnNumber = Number(options.turnNumber || 1);
   const fastMode = Boolean(options.fastMode);
+  const mode = options.mode || null;
+  const dungeonRules = Boolean(options.dungeonRules);
   const u = actor.state.ultimate;
   const def = u.ultDef;
   const ef = def.effect || {};
@@ -622,11 +771,13 @@ export function tryTriggerUltimate(actor, target, options = {}) {
       name: `Cướp Đạo • ${def.name}`,
       effect: amplifyStolenEffect(ef, targetUlt.ultDef.effect.stolenAmpMult || 1.25),
     };
-    u.cooldown = Math.max(1, Number(def.cooldownTurns || 4));
+    const genUltDelay = Math.max(0, Number(actor.state?.genesis?.ultCooldownDelay || 0));
+    if (actor.state?.genesis) actor.state.genesis.ultCooldownDelay = 0;
+    u.cooldown = Math.max(1, Number(def.cooldownTurns || 4)) + genUltDelay;
     u.nullifiedCount = Number(u.nullifiedCount || 0) + 1;
     resetAccumulators(u);
 
-    const res = applyUltimateEffects(target, actor, stolenDef, { rng, turnNumber, fastMode });
+    const res = applyUltimateEffects(target, actor, stolenDef, { rng, turnNumber, fastMode, mode, dungeonRules });
     targetUlt.triggerCount += 1;
 
     return {
@@ -676,9 +827,11 @@ export function tryTriggerUltimate(actor, target, options = {}) {
     }
   }
 
-  const res = applyUltimateEffects(actor, target, activeDef, { rng, turnNumber, fastMode });
+  const res = applyUltimateEffects(actor, target, activeDef, { rng, turnNumber, fastMode, mode, dungeonRules });
   u.triggerCount += 1;
-  u.cooldown = Math.max(1, Number(activeDef.cooldownTurns || 4));
+  const genOwnDelay = Math.max(0, Number(actor.state?.genesis?.ultCooldownDelay || 0));
+  if (actor.state?.genesis) actor.state.genesis.ultCooldownDelay = 0;
+  u.cooldown = Math.max(1, Number(activeDef.cooldownTurns || 4)) + genOwnDelay;
   resetAccumulators(u);
 
   return {

@@ -30,7 +30,7 @@ import {
   PUBLIC_BASE_URL,
   FUYUMI_USER_ID,
   getCosmeticBuffByRarity,
-  V17_PET_EVOLUTIONS,
+  ALL_PET_EVOLUTIONS,
   FUYUMI_SUPREME_EVOLUTION,
 } from '../data/catalog.js';
 import {
@@ -130,7 +130,7 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
     if (!matchedPet) {
       const evoEntries = [
         ...(isFuyumi ? [[FUYUMI_SUPREME_EVOLUTION.base_pet_type, FUYUMI_SUPREME_EVOLUTION]] : []),
-        ...Object.entries(V17_PET_EVOLUTIONS),
+        ...Object.entries(ALL_PET_EVOLUTIONS),
       ];
       const hitEvo = evoEntries.find(([, ev]) => normText(ev.evolved_name) === qNorm)
         || evoEntries.find(([, ev]) => normText(ev.evolved_name).includes(qNorm));
@@ -199,7 +199,7 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
     const p = matchedPet;
     const evoMeta = p.pet_type === 'cuu_vi_hong_ho'
       ? FUYUMI_SUPREME_EVOLUTION
-      : (V17_PET_EVOLUTIONS?.[p.pet_type] || null);
+      : (ALL_PET_EVOLUTIONS?.[p.pet_type] || null);
     const canToggleForm = Boolean(evoMeta);
     const reqForm = String(form || '').trim().toLowerCase();
     const activeForm = canToggleForm && (reqForm === 'evo' || (!reqForm && matchedByEvolvedName)) ? 'evo' : 'base';
@@ -576,7 +576,8 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
   if (matchedFrame) {
     const f = matchedFrame;
     const isBond = Boolean(f.is_bond_exclusive);
-    const frBuff = getCosmeticBuffByRarity(f.rarity_key, f.price > 0);
+    const isMerchant = Boolean(f.is_merchant_exclusive);
+    const frBuff = getCosmeticBuffByRarity(f.rarity_key, f.price > 0 || isMerchant);
     return {
       success: true,
       category: 'frame',
@@ -587,17 +588,19 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
         `• **Mã UID:** \`${f.frame_id}\` • ${tierEmoji(isBond ? 'supreme' : f.rarity_key)} **${f.rarity}**`,
         isBond
           ? `• **Buff khi trang bị:** **${f.buff_desc || '+50% LT (Điểm danh & Nghề) • +50% EXP (Chat & Voice)'}**`
-          : f.price > 0
+          : (f.price > 0 || isMerchant)
             ? `• **Buff khi trang bị:** **+${frBuff.expPct}% EXP & +${frBuff.ltPct}% Linh Thạch** *(Áp dụng cho /daily, /job, /explorer & Tháp; cộng dồn với Ảnh Nền)*`
             : '• **Buff khi trang bị:** Không có (Mặc định)',
-        isBond
+        (isBond || isMerchant)
           ? `• **Điều kiện mở khóa:** ${f.unlock_desc || 'Tiến hóa Chân Thần & đạt Thiện Cảm Bậc 10/10 ở `/pet`.'}`
           : (f.price > 0 ? `• **Giá bán (\`/shop\`):** **${f.price.toLocaleString('vi-VN')}** ${lt}` : '• **Nguồn:** Mở khóa mặc định.'),
         `• **Mô tả:** ${f.description}`,
         `• **Cách dùng:** \`/equip loai:frame ma_id:${f.frame_id}\``,
       ].join('\n'),
-      color: isBond ? '#f43f5e' : '#a855f7',
-      image_url: (isBond || f.price > 0) ? `${PUBLIC_BASE_URL}/api/shop/frame-preview/${f.frame_id}.png?v=1.8c` : '',
+      color: isBond ? '#f43f5e' : isMerchant ? '#f59e0b' : '#a855f7',
+      image_url: isMerchant
+        ? `${PUBLIC_BASE_URL}/assets/${resolvePublicAssetPath(f.image_path || `frames/${f.frame_id}.png`)}`
+        : (isBond || f.price > 0) ? `${PUBLIC_BASE_URL}/api/shop/frame-preview/${f.frame_id}.png?v=1.8c` : '',
       footer: '',
     };
   }

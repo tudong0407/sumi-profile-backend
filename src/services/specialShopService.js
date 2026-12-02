@@ -42,6 +42,7 @@ const memSpecialStore = {
   pets: new Map(),
   items: new Map(),
   domains: new Map(),
+  pityClaims: new Map(),
 };
 
 export function __resetSpecialShopTestStore(seedUsers = null) {
@@ -53,17 +54,26 @@ export function __resetSpecialShopTestStore(seedUsers = null) {
   memSpecialStore.pets.clear();
   memSpecialStore.items.clear();
   memSpecialStore.domains.clear();
+  memSpecialStore.pityClaims.clear();
   if (seedUsers && typeof seedUsers === 'object') {
     for (const [uid, data] of Object.entries(seedUsers)) {
-      memSpecialStore.users.set(String(uid), {
-        user_id: String(uid),
+      const k = String(uid);
+      memSpecialStore.users.set(k, {
+        user_id: k,
         username: data.username || `TuSi_${uid}`,
+        level: Number(data.level || 1),
         linh_thach: Number(data.linh_thach ?? data.coins ?? 0),
         red_gold_crystals: Number(data.red_gold_crystals || 0),
         weekly_tt_converted: Number(data.weekly_tt_converted || 0),
         weekly_tt_week_key: data.weekly_tt_week_key || null,
         ...data,
       });
+      if (Array.isArray(data.pets)) {
+        memSpecialStore.pets.set(k, data.pets.map((p) => ({ ...p })));
+      }
+      if (data.pityClaims && typeof data.pityClaims === 'object') {
+        memSpecialStore.pityClaims.set(k, { ...data.pityClaims });
+      }
     }
   }
 }
@@ -78,6 +88,7 @@ export function __getSpecialShopTestState(userId) {
     pets: memSpecialStore.pets.get(uid) || [],
     items: memSpecialStore.items.get(uid) || [],
     domains: memSpecialStore.domains.get(uid) || [],
+    pityClaims: memSpecialStore.pityClaims.get(uid) || {},
   };
 }
 
@@ -146,6 +157,19 @@ export function getSpecialShopScheduleStatus(now = new Date()) {
 
 export const SPECIAL_SHOP_CATALOG = [
   {
+    item_id: 'hon_nguyen_dao_tinh',
+    name: 'Hồn Nguyên Đạo Tinh',
+    category: 'consumable',
+    price_tt: 180,
+    weekly_limit: null,
+    lifetime_limit: null,
+    cooldown_days: 14,
+    min_level: 80,
+    require_evolved_pet: true,
+    icon: em('hon_nguyen_dao_tinh', em('su_tier_honnguyen')),
+    description: ALL_CONSUMABLE_BY_ID.hon_nguyen_dao_tinh?.description || 'Đá đột phá 31 Thú Nhân Chân Thần lên Hồn Nguyên (180 TT, CD 14 ngày, yêu cầu Lv.80 & >= 1 Pet Chân Thần).',
+  },
+  {
     item_id: 'evo_crystal',
     name: 'Hồng Mông Tiến Hóa Tinh',
     category: 'consumable',
@@ -153,7 +177,17 @@ export const SPECIAL_SHOP_CATALOG = [
     weekly_limit: 1,
     lifetime_limit: null,
     icon: em('evo_crystal'),
-    description: ALL_CONSUMABLE_BY_ID.evo_crystal?.description || 'Tinh thể tiến hóa 40 Pet Độc Nhất lên Tối Thượng Chân Thần (/tienhoa).',
+    description: ALL_CONSUMABLE_BY_ID.evo_crystal?.description || 'Tinh thể tiến hóa 90 Pet Độc Nhất lên Tối Thượng Chân Thần (/tienhoa).',
+  },
+  {
+    item_id: 'chan_than_binh_manh',
+    name: 'Mảnh Chân Thần Binh Tinh',
+    category: 'consumable',
+    price_tt: 14,
+    weekly_limit: 5,
+    lifetime_limit: null,
+    icon: em('chan_than_binh_manh', em('chaos_essence_shard')),
+    description: ALL_CONSUMABLE_BY_ID.chan_than_binh_manh?.description || '3 mảnh + 1 Vũ Khí Thần Thoại thường + 3.000 LT chế thành 1 Chân Thần Binh Tinh.',
   },
   {
     item_id: 'mythic_selector_card',
@@ -306,10 +340,13 @@ async function loadPurchaseMap(cleanId, weekKey) {
   if (!supabase) {
     return memSpecialStore.purchases.get(cleanId) || {};
   }
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('special_shop_purchases')
     .select('item_id, week_key, quantity')
     .eq('user_id', cleanId);
+  if (error) {
+    throw new Error(`[SpecialShopService:loadPurchaseMap] ${error.message || JSON.stringify(error)}`);
+  }
   const weekly = {};
   const lifetime = {};
   for (const row of data || []) {
@@ -319,6 +356,33 @@ async function loadPurchaseMap(cleanId, weekKey) {
     }
   }
   return { weekly, lifetime };
+}
+
+async function loadShopV20State(cleanId) {
+  if (!supabase) {
+    const pets = memSpecialStore.pets.get(cleanId) || [];
+    const pity = memSpecialStore.pityClaims.get(cleanId) || {};
+    return {
+      hasEvolvedPet: pets.some((p) => Boolean(p?.is_evolved)),
+      honNguyenLastBuy: pity.hon_nguyen_shop_last_buy || null,
+    };
+  }
+  const [petsRes, pityRes] = await Promise.all([
+    supabase.from('user_pets').select('pet_id').eq('user_id', cleanId).eq('is_evolved', true).limit(1),
+    supabase.from('v20_pity_claims').select('hon_nguyen_shop_last_buy').eq('user_id', cleanId).maybeSingle(),
+  ]);
+  if (petsRes?.error) {
+    throw new Error(`[SpecialShopService:loadShopV20State:pets] ${petsRes.error.message || JSON.stringify(petsRes.error)}`);
+  }
+  if (pityRes?.error) {
+    throw new Error(`[SpecialShopService:loadShopV20State:pity] ${pityRes.error.message || JSON.stringify(pityRes.error)}`);
+  }
+  const evPets = petsRes?.data;
+  const pityRow = pityRes?.data;
+  return {
+    hasEvolvedPet: Boolean(Array.isArray(evPets) && evPets.length > 0),
+    honNguyenLastBuy: pityRow?.hon_nguyen_shop_last_buy || null,
+  };
 }
 
 export async function getSpecialShopCatalog(userId, options = {}) {
@@ -396,7 +460,9 @@ export async function getSpecialShopCatalog(userId, options = {}) {
     ...items.map((it) => {
       const limitTxt = it.category === 'frame'
         ? (it.owned ? '**[ĐÃ SỞ HỮU]**' : '*(Giới hạn: 1 lần)*')
-        : `*(Còn tuần: \`${it.remaining_week}/${it.weekly_limit}\`)*`;
+        : it.cooldown_days
+          ? `*(CD \`${it.cooldown_days} ngày\` • Yêu cầu \`Lv.${it.min_level || 80}+\` & Pet Chân Thần)*`
+          : `*(Còn tuần: \`${it.remaining_week}/${it.weekly_limit}\`)*`;
       return `• ${it.icon} \`${it.item_id}\` — **${it.name}**: **${it.price_tt} TT** ${limitTxt}`;
     }),
   ].filter(Boolean);
@@ -544,12 +610,15 @@ export async function buySpecialShopItem(userId, rawItemId, rawQty = 1, options 
       boughtWeek = Number(pMap.weekly[itemId] || 0);
       boughtLifetime = Number(pMap.lifetime[itemId] || 0);
       if (item.category === 'frame') {
-        const { data: fRow } = await supabase
+        const { data: fRow, error: frameReadErr } = await supabase
           .from('user_frames')
           .select('frame_id')
           .eq('user_id', cleanId)
           .eq('frame_id', itemId)
           .maybeSingle();
+        if (frameReadErr) {
+          throw new Error(`[SpecialShopService:buySpecialShopItem:readFrame] ${frameReadErr.message || JSON.stringify(frameReadErr)}`);
+        }
         frameAlreadyOwned = Boolean(fRow);
       }
     } else {
@@ -577,6 +646,52 @@ export async function buySpecialShopItem(userId, rawItemId, rawQty = 1, options 
       };
     }
 
+    if (item.min_level && Number(user.level || 1) < item.min_level) {
+      return {
+        success: false,
+        status: 400,
+        error: 'MIN_LEVEL_REQUIRED',
+        message: `${item.icon} Cần đạt tối thiểu **Lv.${item.min_level}** mới có thể mua **${item.name}** *(Hiện tại: **Lv.${Number(user.level || 1)}**)*!`,
+      };
+    }
+
+    if (item.require_evolved_pet || item.cooldown_days) {
+      const v20State = await loadShopV20State(cleanId);
+      if (item.require_evolved_pet && !v20State.hasEvolvedPet) {
+        return {
+          success: false,
+          status: 400,
+          error: 'REQUIRE_EVOLVED_PET',
+          message: `${item.icon} Cần sở hữu ít nhất **1 Linh Thú đã Tiến Hóa Chân Thần** mới có thể mua **${item.name}**!`,
+        };
+      }
+      if (item.cooldown_days) {
+        if (qty > 1) {
+          return {
+            success: false,
+            status: 400,
+            error: 'COOLDOWN_SINGLE_QTY',
+            message: `${item.icon} **${item.name}** chỉ được mua tối đa **1 viên** mỗi chu kỳ **${item.cooldown_days} ngày**!`,
+          };
+        }
+        if (v20State.honNguyenLastBuy) {
+          const lastMs = new Date(v20State.honNguyenLastBuy).getTime();
+          const cdMs = item.cooldown_days * 24 * 3600 * 1000;
+          const remMs = (lastMs + cdMs) - now.getTime();
+          if (Number.isFinite(lastMs) && remMs > 0) {
+            const remDays = Math.ceil(remMs / (24 * 3600 * 1000));
+            return {
+              success: false,
+              status: 400,
+              error: 'COOLDOWN_ACTIVE',
+              retry_after_days: remDays,
+              message: `${item.icon} **${item.name}** đang hồi chiêu **${item.cooldown_days} ngày** *(còn khoảng **${remDays} ngày**)*!`,
+            };
+          }
+        }
+      }
+    }
+
     const totalCostTt = item.price_tt * qty;
     const crystals = Number(user.red_gold_crystals || 0);
     if (crystals < totalCostTt) {
@@ -590,47 +705,59 @@ export async function buySpecialShopItem(userId, rawItemId, rawQty = 1, options 
 
     const nextCrystals = crystals - totalCostTt;
     if (supabase) {
-      await supabase
+      const { error: uErr } = await supabase
         .from('users')
         .update({ red_gold_crystals: nextCrystals, updated_at: nowIso })
         .eq('user_id', cleanId);
+      if (uErr) throw new Error(`[SpecialShopService:buySpecialShopItem:users] ${uErr.message || JSON.stringify(uErr)}`);
 
-      await supabase.from('special_shop_purchases').upsert({
+      const { error: pUpErr } = await supabase.from('special_shop_purchases').upsert({
         user_id: cleanId,
         item_id: itemId,
         week_key: schedule.week_key,
         quantity: boughtWeek + qty,
         updated_at: nowIso,
       }, { onConflict: 'user_id,item_id,week_key' });
+      if (pUpErr) throw new Error(`[SpecialShopService:buySpecialShopItem:purchases] ${pUpErr.message || JSON.stringify(pUpErr)}`);
 
       if (item.category === 'frame') {
-        await supabase.from('user_frames').upsert({
+        const { error: fUpErr } = await supabase.from('user_frames').upsert({
           user_id: cleanId,
           frame_id: itemId,
           purchased_at: nowIso,
         }, { onConflict: 'user_id,frame_id' });
+        if (fUpErr) throw new Error(`[SpecialShopService:buySpecialShopItem:frame] ${fUpErr.message || JSON.stringify(fUpErr)}`);
       } else {
-        const { data: invRow } = await supabase
+        const { data: invRow, error: invReadErr } = await supabase
           .from('user_inventory')
           .select('quantity')
           .eq('user_id', cleanId)
           .eq('item_id', itemId)
           .maybeSingle();
+        if (invReadErr) throw new Error(`[SpecialShopService:buySpecialShopItem:invRead] ${invReadErr.message || JSON.stringify(invReadErr)}`);
         if (invRow) {
-          await supabase
+          const { error: invUpdErr } = await supabase
             .from('user_inventory')
             .update({ quantity: Number(invRow.quantity || 0) + qty, updated_at: nowIso })
             .eq('user_id', cleanId)
             .eq('item_id', itemId);
+          if (invUpdErr) throw new Error(`[SpecialShopService:buySpecialShopItem:invUpdate] ${invUpdErr.message || JSON.stringify(invUpdErr)}`);
         } else {
-          await supabase.from('user_inventory').insert({
+          const { error: invInsErr } = await supabase.from('user_inventory').insert({
             user_id: cleanId,
             item_id: itemId,
             item_category: 'consumable',
             quantity: qty,
             updated_at: nowIso,
           });
+          if (invInsErr) throw new Error(`[SpecialShopService:buySpecialShopItem:invInsert] ${invInsErr.message || JSON.stringify(invInsErr)}`);
         }
+      }
+      if (item.cooldown_days && itemId === 'hon_nguyen_dao_tinh') {
+        const { error: hnUpErr } = await supabase
+          .from('v20_pity_claims')
+          .upsert({ user_id: cleanId, hon_nguyen_shop_last_buy: nowIso, updated_at: nowIso }, { onConflict: 'user_id' });
+        if (hnUpErr) throw new Error(`[SpecialShopService:buySpecialShopItem:pity] ${hnUpErr.message || JSON.stringify(hnUpErr)}`);
       }
       invalidateInventoryCache(cleanId);
     } else {
@@ -639,6 +766,10 @@ export async function buySpecialShopItem(userId, rawItemId, rawQty = 1, options 
       const uP = memSpecialStore.purchases.get(cleanId);
       if (!uP[schedule.week_key]) uP[schedule.week_key] = {};
       uP[schedule.week_key][itemId] = boughtWeek + qty;
+      if (item.cooldown_days && itemId === 'hon_nguyen_dao_tinh') {
+        const prev = memSpecialStore.pityClaims.get(cleanId) || {};
+        memSpecialStore.pityClaims.set(cleanId, { ...prev, hon_nguyen_shop_last_buy: nowIso });
+      }
 
       if (item.category === 'frame') {
         if (!memSpecialStore.ownedFrames.has(cleanId)) memSpecialStore.ownedFrames.set(cleanId, new Set());

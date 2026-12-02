@@ -642,15 +642,15 @@ export async function claimSupremeStonePick(userId, pickCategory = 'pet', option
 
     let pool = [];
     if (catKey === 'pet') {
-      pool = PET_CATALOG.filter((p) => p.rarity_key === 'mythic' && !p.is_unique && !p.is_exclusive_fuyumi);
+      pool = PET_CATALOG.filter((p) => p.rarity_key === 'mythic' && !p.is_unique && !p.is_exclusive_fuyumi && !p.is_hon_nguyen_only);
     } else if (['weapon', 'gem', 'soul'].includes(catKey)) {
-      pool = EQUIPMENT_CATALOG.filter((e) => e.item_type === catKey && e.rarity_key === 'mythic' && !e.is_unique);
+      pool = EQUIPMENT_CATALOG.filter((e) => e.item_type === catKey && e.rarity_key === 'mythic' && !e.is_unique && !e.is_exclusive_fuyumi && !e.is_hon_nguyen_only);
     } else if (catKey === 'domain') {
-      pool = DOMAIN_CATALOG.filter((d) => d.rarity_key === 'mythic' && !d.is_unique && !d.is_exclusive_fuyumi);
+      pool = DOMAIN_CATALOG.filter((d) => d.rarity_key === 'mythic' && !d.is_unique && !d.is_exclusive_fuyumi && !d.is_hon_nguyen_only);
     } else if (catKey === 'sense') {
-      pool = DIVINE_SENSE_CATALOG.filter((s) => s.rarity_key === 'mythic' && !s.is_unique && !s.is_exclusive_fuyumi);
+      pool = DIVINE_SENSE_CATALOG.filter((s) => s.rarity_key === 'mythic' && !s.is_unique && !s.is_exclusive_fuyumi && !s.is_hon_nguyen_only);
     } else if (catKey === 'realm') {
-      pool = DIVINE_REALM_CATALOG.filter((r) => r.rarity_key === 'mythic' && !r.is_unique && !r.is_exclusive_fuyumi);
+      pool = DIVINE_REALM_CATALOG.filter((r) => r.rarity_key === 'mythic' && !r.is_unique && !r.is_exclusive_fuyumi && !r.is_hon_nguyen_only);
     }
 
     if (pool.length === 0) {

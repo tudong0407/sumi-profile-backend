@@ -35,6 +35,7 @@ const EXPECTED_MODULES = [
   'farm_bond',
   'economy_misc',
   'canvas_render',
+  'shop_street',
 ];
 
 const EXPECTED_CANVAS_TARGETS = [
@@ -63,7 +64,7 @@ test('Migration script exports DDL builder and dry-run runner for server_runtime
   assert.equal(dryRun.ddl_count, stmts.length);
 });
 
-test('RUNTIME_CONFIG_SCHEMA defines all 13 modules with complete field metadata', () => {
+test('RUNTIME_CONFIG_SCHEMA defines all 14 modules with complete field metadata', () => {
   assert.deepEqual(Object.keys(RUNTIME_CONFIG_SCHEMA).sort(), [...EXPECTED_MODULES].sort());
 
   for (const modKey of EXPECTED_MODULES) {
@@ -96,8 +97,8 @@ test('CANVAS_RENDER_DEFAULTS defines all 10 targets with exact audited specs', (
   assert.equal(CANVAS_RENDER_DEFAULTS.team_battle.height, 1035);
   assert.equal(CANVAS_RENDER_DEFAULTS.team_battle.webpQuality, 76);
 
-  assert.equal(CANVAS_RENDER_DEFAULTS.profile.width, 2000);
-  assert.equal(CANVAS_RENDER_DEFAULTS.profile.height, 1000);
+  assert.equal(CANVAS_RENDER_DEFAULTS.profile.width, 1500);
+  assert.equal(CANVAS_RENDER_DEFAULTS.profile.height, 750);
   assert.equal(CANVAS_RENDER_DEFAULTS.frame_preview.width, 320);
   assert.equal(CANVAS_RENDER_DEFAULTS.frame_preview.height, 320);
 

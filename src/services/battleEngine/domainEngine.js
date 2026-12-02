@@ -12,7 +12,47 @@
 import { V13_DOMAIN_ELEMENTS } from '../../data/v13ExpansionCatalog.js';
 import { V14_DAO_AP_CONFIG } from '../../data/v14ExpansionCatalog.js';
 import { em, domainElementEmoji, senseEmoji, realmEmojiById } from '../../config/emojiHelper.js';
-import { cleanseCombatantDebuffs, getDotResistance, isCombatantImmortal } from './haxEngine.js';
+import {
+  absorbDamageWithShield,
+  cleanseCombatantDebuffs,
+  getDotResistance,
+  isCombatantImmortal,
+} from './haxEngine.js';
+import {
+  guardGenesisIncomingHpChange,
+  isLaw2Superior,
+} from './genesisEngine.js';
+
+export const DOMAIN_MODIFIER_KEYS = Object.freeze({
+  buffs: Object.freeze([
+    'defPiercePct',
+    'shieldPiercePct',
+    'haxProcBonusPct',
+    'haxDamageBonusPct',
+    'dodgeBonusPct',
+    'lifestealPct',
+    'shieldStrengthBonusPct',
+    'controlResistPct',
+    'trueDmgResistPct',
+    'critResistPct',
+    'reflectResistPct',
+    'cleansePerTurn',
+    'dotResistPct',
+    'dodgeIgnorePct',
+    'defToAtkPct',
+  ]),
+  debuffs: Object.freeze([
+    'defReductionPct',
+    'accuracyDownPct',
+    'healReductionPct',
+    'dotMaxHpPct',
+    'critTakenBonusPct',
+    'shieldDecayPct',
+    'haxFailPct',
+    'maxHpCutPct',
+    'enemyShieldCapReductionPct',
+  ]),
+});
 
 function getEquipDomainBonuses(combatantOrEquip) {
   let extraEnergy = 0;
@@ -232,7 +272,7 @@ function combineModifierMaps(baseMap = {}, extraMap = {}, scale = 1.0, daoApBase
     const n = Number(val) || 0;
     if (n <= 0) return;
     if (k === 'cleansePerTurn') {
-      out[k] = (out[k] || 0) + Math.max(1, Math.round(n));
+      out[k] = Math.min(1, (out[k] || 0) + Math.max(1, Math.round(n)));
     } else {
       out[k] = (out[k] || 0) + n * mult;
     }
@@ -240,9 +280,9 @@ function combineModifierMaps(baseMap = {}, extraMap = {}, scale = 1.0, daoApBase
   for (const [k, v] of Object.entries(baseMap || {})) addEntry(k, v, scale * daoApBaseScale);
   for (const [k, v] of Object.entries(extraMap || {})) addEntry(k, v, scale);
 
-  // An toàn biên độ thực chiến (nới trần nhẹ để Đạo Áp +20..30% thể hiện rõ nhưng không vỡ game)
+  // An toàn biên độ thực chiến (Ver 2.0 Meta Rebalance)
   if (out.defPiercePct) out.defPiercePct = Math.min(0.75, out.defPiercePct);
-  if (out.shieldPiercePct) out.shieldPiercePct = Math.min(0.80, out.shieldPiercePct);
+  if (out.shieldPiercePct) out.shieldPiercePct = Math.min(0.42, out.shieldPiercePct);
   if (out.haxProcBonusPct) out.haxProcBonusPct = Math.min(0.55, out.haxProcBonusPct);
   if (out.haxDamageBonusPct) out.haxDamageBonusPct = Math.min(0.50, out.haxDamageBonusPct);
   if (out.dodgeBonusPct) out.dodgeBonusPct = Math.min(0.28, out.dodgeBonusPct);
@@ -251,12 +291,15 @@ function combineModifierMaps(baseMap = {}, extraMap = {}, scale = 1.0, daoApBase
   if (out.controlResistPct) out.controlResistPct = Math.min(0.75, out.controlResistPct);
   if (out.trueDmgResistPct) out.trueDmgResistPct = Math.min(0.65, out.trueDmgResistPct);
   if (out.critResistPct) out.critResistPct = Math.min(0.65, out.critResistPct);
-  if (out.reflectResistPct) out.reflectResistPct = Math.min(0.80, out.reflectResistPct);
+  if (out.reflectResistPct) out.reflectResistPct = Math.min(0.55, out.reflectResistPct);
+  if (out.dotResistPct) out.dotResistPct = Math.min(0.55, out.dotResistPct);
+  if (out.dodgeIgnorePct) out.dodgeIgnorePct = Math.min(0.90, out.dodgeIgnorePct);
+  if (out.defToAtkPct) out.defToAtkPct = Math.min(0.65, out.defToAtkPct);
 
   if (out.defReductionPct) out.defReductionPct = Math.min(0.75, out.defReductionPct);
   if (out.accuracyDownPct) out.accuracyDownPct = Math.min(0.48, out.accuracyDownPct);
   if (out.healReductionPct) out.healReductionPct = Math.min(0.90, out.healReductionPct);
-  if (out.dotMaxHpPct) out.dotMaxHpPct = Math.min(0.22, out.dotMaxHpPct);
+  if (out.dotMaxHpPct) out.dotMaxHpPct = Math.min(0.16, out.dotMaxHpPct);
   if (out.critTakenBonusPct) out.critTakenBonusPct = Math.min(0.58, out.critTakenBonusPct);
   if (out.shieldDecayPct) out.shieldDecayPct = Math.min(0.58, out.shieldDecayPct);
   if (out.haxFailPct) out.haxFailPct = Math.min(0.42, out.haxFailPct);
@@ -327,7 +370,7 @@ export function resolveSideModifiers(mySide, enemySide) {
   };
 }
 
-function syncDomainModifiersAndMaxHp(attacker, defender, domainState, events) {
+function syncDomainModifiersAndMaxHp(attacker, defender, domainState, events, turnNumber = 1, opts = {}) {
   const atkMod = resolveSideModifiers(domainState.attacker, domainState.defender);
   const defMod = resolveSideModifiers(domainState.defender, domainState.attacker);
 
@@ -342,17 +385,26 @@ function syncDomainModifiersAndMaxHp(attacker, defender, domainState, events) {
     side: domainState.defender,
   };
 
-  for (const [victim, enemyMod, victimSide, casterName] of [
-    [defender, atkMod, domainState.defender, attacker.name],
-    [attacker, defMod, domainState.attacker, defender.name],
+  for (const [victim, caster, enemyMod, victimSide, casterName] of [
+    [defender, attacker, atkMod, domainState.defender, attacker.name],
+    [attacker, defender, defMod, domainState.attacker, defender.name],
   ]) {
+    if (isLaw2Superior(victim, caster, opts)) continue;
     const targetCut = Math.min(0.48, Number(enemyMod.debuffsOnEnemy?.maxHpCutPct || 0));
     if (targetCut > victimSide.appliedMaxHpCutPct && victim.currentHp > 0) {
       victimSide.appliedMaxHpCutPct = targetCut;
       const newMax = Math.max(200, Math.floor(victimSide.originalMaxHp * (1 - targetCut)));
       if (newMax < victim.maxHp) {
         victim.maxHp = newMax;
-        if (victim.currentHp > newMax) victim.currentHp = newMax;
+        if (victim.currentHp > newMax) {
+          guardGenesisIncomingHpChange(victim, victim.currentHp - newMax, turnNumber, {
+            attacker: caster,
+            minHp: 1,
+            channel: 'domain_hp_cut',
+            mode: opts.mode,
+            dungeonRules: opts.dungeonRules,
+          });
+        }
         events.push({
           actor: victim.id,
           action: 'domain_hp_cut',
@@ -518,7 +570,7 @@ export function processTurnDomainPhase(turnNumber, attacker, defender, domainSta
   }
 
   // 3. Đồng bộ Buff/Debuff & áp Debuff giảm trần HP nếu có
-  syncDomainModifiersAndMaxHp(attacker, defender, domainState, events);
+  syncDomainModifiersAndMaxHp(attacker, defender, domainState, events, turnNumber, opts);
 
   // 4. Hiệu ứng đầu hiệp (DoT, Bào Mòn Khiên, Thanh Tẩy Sân Nhà) & Vũ Khí phá Linh Mạch (hook drainEnemyDomainEnergy)
   for (const [mySide, enemySide, owner, enemyOwner] of [
@@ -543,7 +595,7 @@ export function processTurnDomainPhase(turnNumber, attacker, defender, domainSta
 
     const cleanCount = Number(mods.buffs?.cleansePerTurn || 0);
     if (cleanCount > 0) {
-      const cleansed = cleanseCombatantDebuffs(owner, cleanCount);
+      const cleansed = cleanseCombatantDebuffs(owner, cleanCount, turnNumber);
       if (cleansed.length > 0) {
         events.push({
           actor: owner.id,
@@ -571,20 +623,33 @@ export function processTurnDomainPhase(turnNumber, attacker, defender, domainSta
       } else {
         const dotRes = getDotResistance(enemyOwner);
         if (dotRes < 1) {
-          const dotDmg = Math.max(1, Math.floor(enemyOwner.maxHp * dotPct * (1 - dotRes)));
-          enemyOwner.currentHp = Math.max(1, enemyOwner.currentHp - dotDmg);
-          if (enemyOwner.state?.ultimate?.active) enemyOwner.state.ultimate.dmgTaken += dotDmg;
-          if (owner.state?.ultimate?.active) owner.state.ultimate.dmgDealt += dotDmg;
+          const rawDotDmg = Math.max(1, Math.floor(enemyOwner.maxHp * dotPct * (1 - dotRes)));
+          const dotPierce = Number(mods.debuffsOnEnemy?.dotPierceRatio ?? 0);
+          const dotResAbs = absorbDamageWithShield(enemyOwner, rawDotDmg, {
+            damageType: 'domain_dot',
+            pierceRatio: dotPierce,
+            ignoresShield: dotPierce >= 1,
+            minHp: 1,
+            turnNumber,
+            attacker: owner,
+            mode: opts.mode,
+            dungeonRules: opts.dungeonRules,
+          });
+          const dotDmg = dotResAbs.hpLoss;
+          const totalDomDot = dotResAbs.hpLoss + dotResAbs.absorbed;
+          if (enemyOwner.state?.ultimate?.active) enemyOwner.state.ultimate.dmgTaken += totalDomDot;
+          if (owner.state?.ultimate?.active) owner.state.ultimate.dmgDealt += totalDomDot;
           if (!fastMode) {
             const hasBaseDomainDot = Number(mySide.domain?.debuffs?.dotMaxHpPct || 0) > 0;
             const dotTitle = (mods.daoApActive && hasBaseDomainDot)
               ? `${em('dao_ap_crest')} Đạo Áp Phệ Hồn`
               : (hasBaseDomainDot ? 'Linh Vực Phệ Hồn' : 'Thần Cảnh Phệ Hồn');
             const resNote = dotRes > 0 ? `, đã kháng ${Math.round(dotRes * 100)}%` : '';
+            const shNote = dotResAbs.absorbed > 0 ? `, khiên chặn ${dotResAbs.absorbed.toLocaleString('vi-VN')}` : '';
             events.push({
               actor: owner.id,
               action: 'domain_dot',
-              skill: `${dotTitle} → ${enemyOwner.petName || enemyOwner.name} (-${dotDmg.toLocaleString('vi-VN')} HP${resNote})`,
+              skill: `${dotTitle} → ${enemyOwner.petName || enemyOwner.name} (-${dotDmg.toLocaleString('vi-VN')} HP${shNote}${resNote})`,
             });
           }
         }

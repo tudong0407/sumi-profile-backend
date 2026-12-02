@@ -3,8 +3,11 @@ import {
   FUYUMI_USER_ID,
   PET_BY_TYPE,
   EQUIPMENT_BY_ID,
-  V17_PET_EVOLUTIONS,
+  ALL_PET_EVOLUTIONS,
   FUYUMI_SUPREME_EVOLUTION,
+  V20_WEAPON_EVOLUTIONS,
+  ALL_V20_HON_NGUYEN_BY_PET,
+  upgradeHonNguyenUltimateDef,
   resolveEntityDisplayRarityKey,
   normalizeRarityKey,
   STARTER_PET,
@@ -24,8 +27,13 @@ import {
 import { LATEST_VERSION } from '../data/changelogs.js';
 import { computeMarriageBuffs } from './marryService.js';
 import { evaluateSetBonus } from './battleEngine/setBonusEngine.js';
-import { em, uiEm, petEmoji } from '../config/emojiHelper.js';
+import { em, uiEm, petEmoji, itemEmoji } from '../config/emojiHelper.js';
 import { computeBondTierState, computeBondBuffsForTier } from '../data/v18PetBondCatalog.js';
+import {
+  DISCONTENT_PENALTY_THRESHOLDS,
+  NEWBIE_SHIELD_MAX_LEVEL,
+  NEWBIE_SHIELD_CAP_DISCONTENT,
+} from '../data/v20ShopCatalog.js';
 
 export const ROLE_PERKS_MAP = {
   ...Object.fromEntries(GACHA_ROLE_CATALOG.map((r) => [r.role_id, r.perk])),
@@ -599,20 +607,25 @@ export async function getProfileData(userId, overrides = {}) {
         { data: user, error: userErr },
         { data: pet },
         { data: equippedItems, error: equipErr },
+        { data: evolvedWeaponRows },
         { data: roles },
         { data: equippedDomains },
         { data: activeExp },
+        { data: quanliProfile },
       ] = await Promise.all([
         supabase.from('users').select('*').eq('user_id', cleanId).single(),
         supabase.from('user_pets').select('*').eq('user_id', cleanId).eq('is_active', true).limit(1).maybeSingle(),
         supabase.from('v_user_equipped_items').select('*').eq('user_id', cleanId),
+        supabase.from('user_pet_items').select('item_id, is_evolved, evolved_at').eq('user_id', cleanId).eq('is_evolved', true),
         supabase.from('user_roles').select('*').eq('user_id', cleanId).eq('is_equipped', true).order('equipped_slot', { ascending: true }),
         supabase.from('user_domains').select('*').eq('user_id', cleanId).eq('is_equipped', true),
         supabase.from('explorer_expeditions').select('pet_id, pet_type, locked_equip_ids, locked_domain_ids').eq('user_id', cleanId).eq('status', 'active').limit(1).maybeSingle(),
+        supabase.from('user_quanli_profiles').select('user_id, vacation_mode, locked_pet_wallet_lt, merchant_score, unlocked_merchant_titles, peak_active_rarity_key, peak_active_date').eq('user_id', cleanId).maybeSingle(),
       ]);
 
       const busyEquipIds = new Set((Array.isArray(activeExp?.locked_equip_ids) ? activeExp.locked_equip_ids : []).map(String));
       const busyDomainIds = new Set((Array.isArray(activeExp?.locked_domain_ids) ? activeExp.locked_domain_ids : []).map(String));
+      const evolvedItemById = new Map((evolvedWeaponRows || []).map((r) => [r.item_id, r]));
 
       if (!userErr && user) {
         // Lấy Clan nếu có
@@ -654,18 +667,28 @@ export async function getProfileData(userId, overrides = {}) {
             if (['weapon', 'gem', 'soul'].includes(slotKey)) {
               const itemGrade = normalizeEnchantGrade(item.enchant_grade || 'D');
               const itemMult = getEnchantMultiplier(itemGrade);
-              const effAtk = Math.round((Number(item.bonus_atk) || 0) * itemMult);
-              const effDef = Math.round((Number(item.bonus_def) || 0) * itemMult);
-              const effSpd = Math.round((Number(item.bonus_spd) || 0) * itemMult);
+              const evolvedRow = evolvedItemById.get(item.item_id) || null;
+              const isWeaponEvolved = Boolean(item.is_evolved || item.isEvolved || evolvedRow?.is_evolved);
+              const wEvo = isWeaponEvolved ? (V20_WEAPON_EVOLUTIONS[item.item_id] || null) : null;
+              const wAtkMult = wEvo ? Number(wEvo.stat_mult?.atk || 1) : 1;
+              const wDefMult = wEvo ? Number(wEvo.stat_mult?.def || 1) : 1;
+              const wSpdMult = wEvo ? Number(wEvo.stat_mult?.spd || 1) : 1;
+              const effAtk = Math.round((Number(item.bonus_atk) || 0) * wAtkMult * itemMult);
+              const effDef = Math.round((Number(item.bonus_def) || 0) * wDefMult * itemMult);
+              const effSpd = Math.round((Number(item.bonus_spd) || 0) * wSpdMult * itemMult);
               const effHp = Math.round((Number(item.bonus_hp) || 0) * itemMult);
               equipment[slotKey] = {
                 item_id: item.item_id,
-                item_name: item.item_name,
+                item_name: wEvo ? wEvo.evolved_name : item.item_name,
                 item_type: item.item_type,
                 slot: slotKey,
-                rarity: item.rarity,
+                rarity: wEvo ? 'Tối Thượng Chân Thần' : item.rarity,
                 rarity_key: EQUIPMENT_BY_ID[item.item_id]?.rarity_key || normalizeRarityKey(item.rarity),
+                display_rarity_key: wEvo ? 'evolved_supreme' : undefined,
                 element: item.element,
+                is_evolved: isWeaponEvolved,
+                evolved_at: item.evolved_at || evolvedRow?.evolved_at || null,
+                evo_stats_applied: Boolean(wEvo),
                 enchant_grade: itemGrade,
                 enchant_bonus_pct: getEnchantBonusPct(itemGrade),
                 enchant_pity: Number(item.enchant_pity) || 0,
@@ -676,9 +699,9 @@ export async function getProfileData(userId, overrides = {}) {
                 bonus_spd: effSpd,
                 bonus_hp: effHp,
                 bonus_crit: Number(item.bonus_crit) || 0,
-                hax_skill: item.hax_skill || null,
-                hax_description: item.hax_description || null,
-                icon: item.icon || (slotKey === 'weapon' ? `${em('su_crossed_swords')}` : slotKey === 'gem' ? `${em('su_linhthach')}` : `${em('cuu_vi_hong_ho')}`),
+                hax_skill: wEvo?.hax_skill || item.hax_skill || null,
+                hax_description: wEvo?.hax_description || item.hax_description || null,
+                icon: item.icon || itemEmoji(item.item_id, slotKey === 'weapon' ? `${em('su_crossed_swords')}` : slotKey === 'gem' ? `${em('su_linhthach')}` : `${em('cuu_vi_hong_ho')}`, isWeaponEvolved),
               };
               bonusAtk += effAtk;
               bonusDef += effDef;
@@ -734,22 +757,32 @@ export async function getProfileData(userId, overrides = {}) {
           const couplePowerBonus = couplePowerPct > 0 ? Math.round(rawTotalPower * (couplePowerPct / 100)) : 0;
 
           const petIsEvolved = Boolean(pet.is_evolved);
+          const petIsHonNguyen = Boolean(pet.is_hon_nguyen || pet.isHonNguyen);
           const evoMeta = pet.pet_type === 'cuu_vi_hong_ho'
             ? FUYUMI_SUPREME_EVOLUTION
-            : (petIsEvolved ? (V17_PET_EVOLUTIONS[pet.pet_type] || null) : null);
+            : (petIsEvolved ? (ALL_PET_EVOLUTIONS[pet.pet_type] || null) : null);
+          const hnMeta = petIsHonNguyen ? (ALL_V20_HON_NGUYEN_BY_PET[pet.pet_type] || null) : null;
+          const ultDef = evoMeta?.ultimate
+            ? (petIsHonNguyen ? upgradeHonNguyenUltimateDef(evoMeta.ultimate) : evoMeta.ultimate)
+            : null;
           petData = {
-            name: pet.pet_name,
+            name: petIsHonNguyen && hnMeta ? hnMeta.hon_nguyen_name : pet.pet_name,
             type: pet.pet_type,
             pet_type: pet.pet_type,
             is_evolved: petIsEvolved,
             evolved_at: pet.evolved_at || null,
-            pet_image_file: pet.pet_type === 'cuu_vi_hong_ho'
-              ? (petIsEvolved && evoMeta?.evo_image_file
-                ? evoMeta.evo_image_file
-                : (catalogPet?.image_file || 'pets/cuu_vi_hong_ho_transparent.png'))
-              : (evoMeta?.evo_image_file || catalogPet?.image_file || null),
-            ultimate: evoMeta?.ultimate || null,
-            display_rarity_key: resolveEntityDisplayRarityKey(catalogPet || pet, petIsEvolved),
+            is_hon_nguyen: petIsHonNguyen,
+            hon_nguyen_at: pet.hon_nguyen_at || null,
+            hon_nguyen_tier: Number(pet.hon_nguyen_tier || 0),
+            pet_image_file: petIsHonNguyen && hnMeta?.hn_image_file
+              ? hnMeta.hn_image_file
+              : (pet.pet_type === 'cuu_vi_hong_ho'
+                ? (petIsEvolved && evoMeta?.evo_image_file
+                  ? evoMeta.evo_image_file
+                  : (catalogPet?.image_file || 'pets/cuu_vi_hong_ho_transparent.png'))
+                : (evoMeta?.evo_image_file || catalogPet?.image_file || null)),
+            ultimate: ultDef,
+            display_rarity_key: resolveEntityDisplayRarityKey(catalogPet || pet, petIsEvolved, petIsHonNguyen),
             rarity: formatRarityLabel(pet.pet_rarity || catalogPet?.rarity || 'Phàm Phẩm'),
             element: pet.element || catalogPet?.element || 'Thổ',
             enchant_grade: petGrade,
@@ -772,8 +805,10 @@ export async function getProfileData(userId, overrides = {}) {
             bonus_def: bonusDef,
             bonus_spd: bonusSpd,
             bonus_hp: bonusHp,
+            discontent: Number(pet.discontent || 0),
+            wallet_lt: Number(pet.wallet_lt || 0),
             equipment,
-            icon: petEmoji(pet.pet_type, catalogPet?.icon || pet.icon || em('su_pet_paw'), petIsEvolved),
+            icon: petEmoji(pet.pet_type, catalogPet?.icon || pet.icon || em('su_pet_paw'), petIsEvolved, petIsHonNguyen),
           };
         } else if (cleanId !== FUYUMI_USER_ID) {
           // Mọi tu sĩ chưa có pet active đều mặc định xuất trận với Pet Phàm Phẩm khởi đầu
@@ -811,6 +846,19 @@ export async function getProfileData(userId, overrides = {}) {
             petData.role_power_bonus_pct = roleBuffs.petPowerBonusPct;
             petData.power = Math.round(rawTotalPower * (1 + (couplePowerPct + roleBuffs.petPowerBonusPct + bondPowerPct) / 100));
           }
+          const rkForD = petData.display_rarity_key || catalogPet?.rarity_key || 'common';
+          const shieldD = userLvlNum < NEWBIE_SHIELD_MAX_LEVEL || rkForD === 'common';
+          const effD = shieldD ? Math.min(NEWBIE_SHIELD_CAP_DISCONTENT, Number(petData.discontent || 0)) : Math.min(100, Math.max(0, Number(petData.discontent || 0)));
+          const frozenD = pet.status === 'exploring' || pet.status === 'injured' || Boolean(quanliProfile?.vacation_mode);
+          let discPenPct = 0;
+          if (!frozenD) {
+            for (const tier of DISCONTENT_PENALTY_THRESHOLDS) {
+              if (effD >= tier.minDiscontent) { discPenPct = tier.penaltyPct; break; }
+            }
+          }
+          petData.base_power = petData.power;
+          petData.discontent = effD;
+          petData.discontent_penalty_pct = discPenPct;
         }
 
         const isBusyDomain = (row) => busyDomainIds.has(String(row?.entity_id)) && Number(row?.quantity || 1) <= 1;
@@ -853,6 +901,7 @@ export async function getProfileData(userId, overrides = {}) {
           clan: clanData,
           married: marriedData,
           pet: petData,
+          quanli_profile: quanliProfile || { vacation_mode: false },
           equipped_roles: equippedRoles,
           role_pet_power_bonus_pct: roleBuffs.petPowerBonusPct,
           pet_bond_power_bonus_pct: bondPowerPct,
@@ -897,6 +946,7 @@ export async function getProfileData(userId, overrides = {}) {
         baseProfile.pet.power_before_set_bonus * (1 + baseProfile.pet.set_bonus_pct / 100),
       );
     }
+    baseProfile.pet.base_power = baseProfile.pet.power;
   }
 
   if (overrides.username) {

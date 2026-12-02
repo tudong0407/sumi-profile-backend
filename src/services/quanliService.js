@@ -1,0 +1,3232 @@
+/**
+ * src/services/quanliService.js
+ * Hệ Sinh Thái /quanli — Phố Thương Mại Tiên Giới, Server NPC Spawn, Ví Tiêu Vặt & Độ Khó Chịu (Ver 2.0):
+ * - 100% Lazy Catch-Up SHA-256 (vnHourEpoch, zero setInterval) + PostgreSQL FOR UPDATE RPC + Test Store in-memory.
+ * - Hybrid Pool: Chi tiêu Pet đốt 100%, khách VIP người chơi thật vào shop_market_hourly_pool (chia >= 10, trần +20%/d/quán, cấm self-visit).
+ * - Active-Pet-Only Discontent (0..100%): +34%/d khi 0 LT, phạt 40:-10% / 60:-30% / 80:-60% / 90:-80% / 100:Strike,
+ *   Newbie Shield (<Lv.15 hoặc common trần 50%), Emergency Relief (1x min: 100->65%), Vacation freeze, Bench Decay -5%/h.
+ * - Ví khóa locked_pet_wallet_lt luôn trừ TRƯỚC wallet_lt & cấm rút mọi hình thức; hoàn wallet_lt khi phân rã / chết / hiến tế.
+ * - Đủ 6 tính năng Tier B (Nhân viên quán, Tiếp tế /farm & /luyendan 24h, 5 Quà Mang Về Non-P2W, Sổ Khách Quý + 3 Khung + 4 Danh Hiệu,
+ *   Social /marry /giatoc /top /nhiemvu, Đổi Quán giữ 70% + Xu Hướng Tuần).
+ * Tuyệt đối KHÔNG dùng emoji Unicode Windows.
+ */
+
+import crypto from 'node:crypto';
+import { supabase as _supabase } from '../config/supabase.js';
+let supabase = _supabase;
+
+import {
+  PET_CATALOG,
+  PET_BY_TYPE,
+  RARITY_TIERS,
+  AVATAR_FRAME_BY_ID,
+  PUBLIC_BASE_URL,
+} from '../data/catalog.js';
+import {
+  V20_SHOPS,
+  V20_SHOP_BY_ID,
+  V20_SEASONS,
+  V20_SEASON_BY_ID,
+  V20_SHOP_RANKS,
+  V20_SHOP_RANK_BY_NUM,
+  QUANLI_SLOT_UNLOCKS,
+  QUANLI_AXIS_META,
+  QUANLI_SUPPLY_BY_TIER,
+  QUANLI_SOUVENIRS,
+  QUANLI_SOUVENIR_BY_ID,
+  GUESTBOOK_ENTRIES,
+  V20_MERCHANT_TITLES,
+  V20_MERCHANT_FRAME_MILESTONES,
+  RENOVATION_KEEP_RATIO,
+  RENOVATION_COST_PER_LEVEL,
+  RENOVATION_COOLDOWN_HOURS,
+  getCurrentQuanliSeason,
+  getQuanliWeekKey,
+  getQuanliVnDateKey,
+  getShopRankInfo,
+  normalizeRankProbs,
+  getShopAxisUpgradeCost,
+  getShopSlotUnlockCost,
+  computeShopEconomyMetrics,
+  getActivePetShopIncomeMult,
+  computePetDailyBudget,
+  resolvePetBudgetTierKey,
+  DISCONTENT_PENALTY_THRESHOLDS,
+  NEWBIE_SHIELD_MAX_LEVEL,
+  NEWBIE_SHIELD_CAP_DISCONTENT,
+  getPetShopAffinity,
+  PET_TASTE_BY_TYPE,
+  PET_SPECIES_BY_TYPE,
+  SPECIES_LABELS_VI,
+  getWeeklyHotTrend,
+} from '../data/v20ShopCatalog.js';
+import { em, uiEm, petEmoji, tierEmoji } from '../config/emojiHelper.js';
+import { sanitizeUserId, ensureUserInitialized, pickCleanDisplayValue } from './profileService.js';
+import { getRuntimeConfig } from './runtimeConfigService.js';
+import { trackQuestActivity } from './questService.js';
+import { recordClanWarScore } from './clanService.js';
+
+const VN_OFFSET_MS = 7 * 3600000;
+const HOUR_MS = 3600000;
+const DAY_MS = 86400000;
+const GRACE_WITHDRAW_MS = 10 * 60 * 1000;
+const EMERGENCY_DEPOSIT_DELAY_MS = 24 * 3600000;
+const EMERGENCY_WEEKLY_COOLDOWN_MS = 7 * 86400000;
+const RENOVATION_COOLDOWN_MS = RENOVATION_COOLDOWN_HOURS * HOUR_MS;
+const BENCH_DECAY_PCT_PER_HOUR = 5;
+const FUYUMI_USER_ID = '757091869183311872';
+
+const BUDGET_TIER_RANK = {
+  common: 1,
+  rare: 2,
+  epic: 3,
+  mythic: 4,
+  unique_supreme: 5,
+  evolved_supreme: 6,
+  hon_nguyen: 7,
+};
+
+let dungeonInvalidateHook = null;
+export function registerDungeonCacheInvalidator(fn) {
+  dungeonInvalidateHook = typeof fn === 'function' ? fn : null;
+}
+
+async function invalidateDungeonCacheSafe(userId) {
+  if (dungeonInvalidateHook) {
+    try {
+      dungeonInvalidateHook(userId);
+      return;
+    } catch {
+      // ignore
+    }
+  }
+  try {
+    const mod = await import('./dungeonService.js');
+    mod?.invalidateDungeonProfileCache?.(userId);
+  } catch {
+    // ignore circular load errors during bootstrap
+  }
+}
+
+const quanliLocks = new Map();
+async function withQuanliLock(userId, fn) {
+  const key = String(userId || 'global');
+  const prev = quanliLocks.get(key) || Promise.resolve();
+  let release;
+  const cur = new Promise((r) => { release = r; });
+  const queued = prev.then(() => cur);
+  quanliLocks.set(key, queued);
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (quanliLocks.get(key) === queued) quanliLocks.delete(key);
+  }
+}
+
+// =========================================================================
+// IN-MEMORY TEST STORE (khi supabase === null trong unit test)
+// =========================================================================
+let nextMemShopId = 1;
+let nextMemPetId = 1001;
+
+const memQuanliStore = {
+  users: new Map(),
+  profiles: new Map(),
+  pets: new Map(),
+  shops: new Map(),
+  staff: new Map(),
+  inventory: new Map(),
+  frames: new Map(),
+  pools: new Map(),
+  clans: new Map(),
+  questCalls: [],
+  clanWarCalls: [],
+};
+
+function makeDefaultProfile(userId) {
+  return {
+    user_id: String(userId),
+    locked_pet_wallet_lt: 0,
+    vacation_mode: false,
+    vacation_started_at: null,
+    peak_active_pet_id: null,
+    peak_active_rarity_key: null,
+    peak_active_date: null,
+    last_quanli_bond_date: null,
+    guestbook_json: {},
+    unlocked_merchant_titles: [],
+    merchant_score: 0,
+    free_switch_used: false,
+    selected_slot_index: 1,
+  };
+}
+
+export function __resetQuanliTestStore(seedUsers = null) {
+  supabase = seedUsers !== null ? null : _supabase;
+  memQuanliStore.users.clear();
+  memQuanliStore.profiles.clear();
+  memQuanliStore.pets.clear();
+  memQuanliStore.shops.clear();
+  memQuanliStore.staff.clear();
+  memQuanliStore.inventory.clear();
+  memQuanliStore.frames.clear();
+  memQuanliStore.pools.clear();
+  memQuanliStore.clans.clear();
+  memQuanliStore.questCalls.length = 0;
+  memQuanliStore.clanWarCalls.length = 0;
+  nextMemShopId = 1;
+  nextMemPetId = 1001;
+
+  if (seedUsers && typeof seedUsers === 'object') {
+    for (const [uid, data] of Object.entries(seedUsers)) {
+      if (uid === '__clans' && data && typeof data === 'object') {
+        for (const [cid, clanObj] of Object.entries(data)) {
+          memQuanliStore.clans.set(String(cid), { clan_id: String(cid), clan_treasury: 0, ...clanObj });
+        }
+        continue;
+      }
+      if (uid === '__pools' && data && typeof data === 'object') {
+        for (const [pk, poolObj] of Object.entries(data)) {
+          memQuanliStore.pools.set(String(pk), { ...poolObj });
+        }
+        continue;
+      }
+      __seedQuanliTestUser(uid, data);
+    }
+  }
+}
+
+export function __seedQuanliTestUser(userId, data = {}) {
+  const uid = String(userId);
+  memQuanliStore.users.set(uid, {
+    user_id: uid,
+    username: data.username || `TuSi_${uid.slice(-4)}`,
+    level: Number(data.level ?? 25),
+    linh_thach: Number(data.linh_thach ?? data.coins ?? 50000),
+    farm_essence: Number(data.farm_essence ?? 500),
+    red_gold_crystals: Number(data.red_gold_crystals ?? 0),
+    marry_user_id: data.marry_user_id || null,
+    clan_id: data.clan_id || null,
+    avatar_frame: data.avatar_frame || 'default',
+    ...(data.user || {}),
+  });
+
+  memQuanliStore.profiles.set(uid, {
+    ...makeDefaultProfile(uid),
+    ...(data.profile || {}),
+  });
+
+  const seededPets = Array.isArray(data.pets)
+    ? data.pets.map((p) => {
+        const meta = PET_BY_TYPE[p.pet_type] || {};
+        return {
+          pet_id: Number(p.pet_id || nextMemPetId++),
+          user_id: uid,
+          pet_type: p.pet_type || 'hoa_linh_tieu_ho',
+          pet_name: p.pet_name || meta.pet_name || 'Linh Thú',
+          rarity_key: p.rarity_key || meta.rarity_key || 'common',
+          element: p.element || meta.element || 'Hỏa',
+          is_unique: Boolean(p.is_unique ?? meta.is_unique),
+          is_evolved: Boolean(p.is_evolved),
+          is_kemonomimi: Boolean(p.is_kemonomimi ?? meta.is_kemonomimi),
+          hon_nguyen_at: p.hon_nguyen_at || null,
+          level: Number(p.level ?? 1),
+          star: Number(p.star ?? 1),
+          status: p.status || 'ready',
+          is_active: Boolean(p.is_active),
+          base_power: Number(p.base_power ?? p.power ?? meta.base_power ?? 1000),
+          power: Number(p.power ?? p.base_power ?? meta.base_power ?? 1000),
+          power_score: Number(p.power_score ?? p.power ?? meta.base_power ?? 1000),
+          affection_points: Number(p.affection_points ?? 0),
+          affection_tier: Number(p.affection_tier ?? 0),
+          discontent: Number(p.discontent ?? 0),
+          wallet_lt: Number(p.wallet_lt ?? 0),
+          auto_allowance_mode: p.auto_allowance_mode || 'off',
+          auto_allowance_daily: Number(p.auto_allowance_daily ?? 0),
+          auto_allowance_last_date: p.auto_allowance_last_date || null,
+          last_deposit_at: p.last_deposit_at || null,
+          last_withdraw_at: p.last_withdraw_at || null,
+          total_spent_lt: Number(p.total_spent_lt ?? 0),
+          last_shopping_settled_at: p.last_shopping_settled_at || null,
+          last_shop_summary: p.last_shop_summary || {},
+          daily_shop_bond_date: p.daily_shop_bond_date || null,
+          daily_shop_bond_pts: Number(p.daily_shop_bond_pts ?? 0),
+          active_souvenir_buffs: Array.isArray(p.active_souvenir_buffs) ? p.active_souvenir_buffs : [],
+          ...p,
+        };
+      })
+    : [];
+  memQuanliStore.pets.set(uid, seededPets);
+
+  const seededShops = Array.isArray(data.shops)
+    ? data.shops.map((s) => ({
+        shop_id: Number(s.shop_id || nextMemShopId++),
+        user_id: uid,
+        slot_index: Number(s.slot_index || 1),
+        shop_type: s.shop_type || 'milk_tea',
+        eff_level: Number(s.eff_level ?? 1),
+        rep_level: Number(s.rep_level ?? 1),
+        cap_level: Number(s.cap_level ?? 1),
+        pending_lt: Number(s.pending_lt ?? 0),
+        pending_visits_count: Number(s.pending_visits_count ?? 0),
+        total_earned_lt: Number(s.total_earned_lt ?? 0),
+        total_visits: Number(s.total_visits ?? 0),
+        supply_tier: Number(s.supply_tier ?? 0),
+        supply_expires_at: s.supply_expires_at || null,
+        recent_visits: Array.isArray(s.recent_visits) ? s.recent_visits : [],
+        last_switched_at: s.last_switched_at || null,
+        last_settled_at: s.last_settled_at || new Date().toISOString(),
+        last_claimed_at: s.last_claimed_at || null,
+        ...s,
+      }))
+    : [];
+  memQuanliStore.shops.set(uid, seededShops);
+
+  if (Array.isArray(data.staff)) {
+    for (const st of data.staff) {
+      memQuanliStore.staff.set(`${st.shop_id}:${st.slot_pos}`, { ...st });
+    }
+  }
+  memQuanliStore.inventory.set(uid, { ...(data.inventory || {}) });
+  memQuanliStore.frames.set(uid, new Set(Array.isArray(data.frames) ? data.frames : []));
+}
+
+export function __getQuanliTestState(userId = null) {
+  if (!userId) {
+    return {
+      users: Object.fromEntries(memQuanliStore.users.entries()),
+      profiles: Object.fromEntries(memQuanliStore.profiles.entries()),
+      pools: Object.fromEntries(memQuanliStore.pools.entries()),
+      questCalls: [...memQuanliStore.questCalls],
+      clanWarCalls: [...memQuanliStore.clanWarCalls],
+    };
+  }
+  const uid = String(userId);
+  const shops = memQuanliStore.shops.get(uid) || [];
+  const shopIds = new Set(shops.map((s) => Number(s.shop_id)));
+  const staffList = [];
+  for (const st of memQuanliStore.staff.values()) {
+    if (shopIds.has(Number(st.shop_id))) staffList.push({ ...st });
+  }
+  return {
+    user: memQuanliStore.users.get(uid) || null,
+    profile: memQuanliStore.profiles.get(uid) || null,
+    pets: memQuanliStore.pets.get(uid) || [],
+    shops,
+    staff: staffList,
+    inventory: memQuanliStore.inventory.get(uid) || {},
+    frames: Array.from(memQuanliStore.frames.get(uid) || []),
+    pools: Object.fromEntries(memQuanliStore.pools.entries()),
+    questCalls: [...memQuanliStore.questCalls],
+    clanWarCalls: [...memQuanliStore.clanWarCalls],
+  };
+}
+
+export function __setSupabaseMockForQuanli(mockClient) {
+  supabase = mockClient;
+}
+
+export function __isQuanliTestMode() {
+  return !supabase;
+}
+
+// =========================================================================
+// DETERMINISTIC SHA-256 PRNG & EPOCH HELPERS
+// =========================================================================
+export function getVnHourEpoch(now = new Date()) {
+  const d = now instanceof Date ? now : new Date(now);
+  return Math.floor((d.getTime() + VN_OFFSET_MS) / HOUR_MS);
+}
+
+export function deterministicFloat(seed) {
+  const buf = crypto.createHash('sha256').update(String(seed)).digest();
+  const hi = buf.readUInt32BE(0);
+  const lo = buf.readUInt16BE(4);
+  const combined = hi * 65536 + lo;
+  return combined / 281474976710656; // 2^48
+}
+
+export function deterministicInt(seed, min, max) {
+  const lo = Math.floor(min);
+  const hi = Math.floor(max);
+  if (hi <= lo) return lo;
+  return lo + Math.floor(deterministicFloat(seed) * (hi - lo + 1));
+}
+
+function getShopCfgSafe() {
+  try {
+    return getRuntimeConfig('shop_street');
+  } catch {
+    return {
+      seasonOverride: 'auto',
+      slotUnlockCosts: [1000, 2500, 5000, 8000],
+      upgradeCostMult: 1.0,
+      totalLevelBonusMax: 0.25,
+      totalLevelBonusExponent: 1.0,
+      rankSpawnWeights: { rank_1: 1, rank_2: 1, rank_3: 1, rank_4: 1, rank_5: 1 },
+      discontentDailyGain: 34,
+      kemoBudgetMult: 1.25,
+      kemoShopTipMult: 1.35,
+      vipDailyCapPct: 0.2,
+    };
+  }
+}
+
+// =========================================================================
+// DISCONTENT & POWER PENALTY PURE HELPERS
+// =========================================================================
+export function computeDiscontentPenaltyPct(rawDiscontent, pet = null, userLevel = 100, isFrozen = false) {
+  if (isFrozen) return 0;
+  let d = Math.min(100, Math.max(0, Number(rawDiscontent) || 0));
+  const rk = String(pet?.rarity_key || '').trim().toLowerCase();
+  if ((Number(userLevel) || 1) < NEWBIE_SHIELD_MAX_LEVEL || rk === 'common') {
+    d = Math.min(NEWBIE_SHIELD_CAP_DISCONTENT, d);
+  }
+  for (const tier of DISCONTENT_PENALTY_THRESHOLDS) {
+    if (d >= tier.minDiscontent) return tier.penaltyPct;
+  }
+  return 0;
+}
+
+export function resolveEffectiveDiscontent(rawDiscontent, pet = null, userLevel = 100) {
+  const d = Math.min(100, Math.max(0, Math.round(Number(rawDiscontent) || 0)));
+  const rk = String(pet?.rarity_key || '').trim().toLowerCase();
+  const isNewbieShielded = (Number(userLevel) || 1) < NEWBIE_SHIELD_MAX_LEVEL || rk === 'common';
+  return {
+    effectiveDiscontent: isNewbieShielded ? Math.min(NEWBIE_SHIELD_CAP_DISCONTENT, d) : d,
+    rawDiscontent: d,
+    isNewbieShielded,
+  };
+}
+
+export function isActivePetFrozenFromDiscontent(pet, profile = null) {
+  const status = String(pet?.status || 'ready').toLowerCase();
+  if (status === 'exploring' || status === 'injured') return true;
+  if (profile?.vacation_mode) return true;
+  return false;
+}
+
+// =========================================================================
+// LOW-LEVEL DB / MEM STORE ACCESSORS
+// =========================================================================
+async function loadUserRow(userId) {
+  const uid = String(userId);
+  if (!supabase) return memQuanliStore.users.get(uid) || null;
+  const { data } = await supabase
+    .from('users')
+    .select('user_id, username, level, linh_thach, farm_essence, red_gold_crystals, marry_user_id, clan_id, avatar_frame')
+    .eq('user_id', uid)
+    .maybeSingle();
+  return data || null;
+}
+
+async function ensureAndLoadProfile(userId) {
+  const uid = String(userId);
+  if (!supabase) {
+    let p = memQuanliStore.profiles.get(uid);
+    if (!p) {
+      p = makeDefaultProfile(uid);
+      memQuanliStore.profiles.set(uid, p);
+    }
+    return p;
+  }
+  await supabase.from('user_quanli_profiles').upsert({ user_id: uid }, { onConflict: 'user_id', ignoreDuplicates: true });
+  const { data } = await supabase.from('user_quanli_profiles').select('*').eq('user_id', uid).maybeSingle();
+  return data || makeDefaultProfile(uid);
+}
+
+async function updateProfileFields(userId, patch) {
+  const uid = String(userId);
+  if (!supabase) {
+    const p = await ensureAndLoadProfile(uid);
+    Object.assign(p, patch);
+    return p;
+  }
+  await supabase.from('user_quanli_profiles').update({ ...patch, updated_at: new Date().toISOString() }).eq('user_id', uid);
+  return patch;
+}
+
+async function loadUserPets(userId) {
+  const uid = String(userId);
+  if (!supabase) return [...(memQuanliStore.pets.get(uid) || [])];
+  const { data } = await supabase
+    .from('user_pets')
+    .select('*')
+    .eq('user_id', uid)
+    .order('is_active', { ascending: false })
+    .order('pet_id', { ascending: true });
+  return data || [];
+}
+
+async function loadUserShops(userId) {
+  const uid = String(userId);
+  if (!supabase) {
+    return [...(memQuanliStore.shops.get(uid) || [])].sort((a, b) => Number(a.slot_index) - Number(b.slot_index));
+  }
+  const { data } = await supabase
+    .from('user_shops')
+    .select('*')
+    .eq('user_id', uid)
+    .order('slot_index', { ascending: true });
+  return data || [];
+}
+
+async function loadShopStaffMap(shops = [], pets = []) {
+  const petById = new Map(pets.map((p) => [Number(p.pet_id), p]));
+  const shopIds = shops.map((s) => Number(s.shop_id)).filter((id) => id > 0);
+  const byShopId = new Map();
+  for (const id of shopIds) byShopId.set(id, []);
+
+  if (shopIds.length === 0) return byShopId;
+
+  let rows = [];
+  if (!supabase) {
+    for (const st of memQuanliStore.staff.values()) {
+      if (byShopId.has(Number(st.shop_id))) rows.push({ ...st });
+    }
+  } else {
+    const { data } = await supabase
+      .from('user_shop_staff')
+      .select('shop_id, slot_pos, pet_id, assigned_at')
+      .in('shop_id', shopIds)
+      .order('slot_pos', { ascending: true });
+    rows = data || [];
+  }
+
+  for (const r of rows) {
+    const sid = Number(r.shop_id);
+    if (!byShopId.has(sid)) byShopId.set(sid, []);
+    byShopId.get(sid).push({
+      ...r,
+      pet: petById.get(Number(r.pet_id)) || null,
+    });
+  }
+  for (const list of byShopId.values()) {
+    list.sort((a, b) => Number(a.slot_pos) - Number(b.slot_pos));
+  }
+  return byShopId;
+}
+
+// =========================================================================
+// GUESTBOOK & TITLE / AVATAR FRAME PROGRESSION
+// =========================================================================
+export function summarizeGuestbookProgress(guestbookJson = {}) {
+  const gb = guestbookJson && typeof guestbookJson === 'object' ? guestbookJson : {};
+  let uniqueKemoCount = 0;
+  let totalVipVisits = 0;
+  let totalVipTips = 0;
+  let fuyumiVisits = 0;
+  let honNguyenSeenCount = 0;
+
+  for (const entry of GUESTBOOK_ENTRIES) {
+    const rec = gb[entry.pet_type];
+    const visits = typeof rec === 'number' ? rec : Number(rec?.visits || 0);
+    const tips = typeof rec === 'object' && rec ? Number(rec.tip_lt || rec.tips || 0) : 0;
+    if (visits > 0) {
+      uniqueKemoCount += 1;
+      totalVipVisits += visits;
+      totalVipTips += tips;
+      if (entry.is_fuyumi) fuyumiVisits += visits;
+      if (rec?.seen_hon_nguyen) honNguyenSeenCount += 1;
+    }
+  }
+
+  const fuyumiVisited = fuyumiVisits > 0;
+  let permanentRepBonusPct = 0;
+  for (const t of V20_MERCHANT_TITLES) {
+    if (uniqueKemoCount >= t.milestone_unique || (t.id === 'hoang_gia_ngu_quan_chu' && fuyumiVisited)) {
+      permanentRepBonusPct = Math.max(permanentRepBonusPct, t.dt_bonus_pct);
+    }
+  }
+
+  return {
+    unique_count: uniqueKemoCount,
+    total_guestbook_slots: GUESTBOOK_ENTRIES.length,
+    hon_nguyen_seen_count: honNguyenSeenCount,
+    total_vip_visits: totalVipVisits,
+    total_vip_tips: totalVipTips,
+    fuyumi_visited: fuyumiVisited,
+    fuyumi_visits: fuyumiVisits,
+    permanent_rep_bonus_pct: permanentRepBonusPct,
+  };
+}
+
+async function syncGuestbookRewards(userId, guestbookJson, currentTitles = []) {
+  const uid = String(userId);
+  const summary = summarizeGuestbookProgress(guestbookJson);
+  const titleSet = new Set(Array.isArray(currentTitles) ? currentTitles : []);
+  const newlyUnlockedTitles = [];
+  const newlyUnlockedFrames = [];
+
+  for (const t of V20_MERCHANT_TITLES) {
+    const unlocked = summary.unique_count >= t.milestone_unique
+      || (t.id === 'hoang_gia_ngu_quan_chu' && summary.fuyumi_visited);
+    if (unlocked && !titleSet.has(t.id)) {
+      titleSet.add(t.id);
+      newlyUnlockedTitles.push(t);
+    }
+  }
+
+  const nextTitles = Array.from(titleSet);
+  if (newlyUnlockedTitles.length > 0) {
+    await updateProfileFields(uid, { unlocked_merchant_titles: nextTitles });
+  }
+
+  for (const mf of V20_MERCHANT_FRAME_MILESTONES) {
+    const unlocked = summary.unique_count >= mf.milestone_unique
+      || (mf.allow_fuyumi_cameo && summary.fuyumi_visited);
+    if (!unlocked) continue;
+    if (!supabase) {
+      const fSet = memQuanliStore.frames.get(uid) || new Set();
+      if (!fSet.has(mf.frame_id)) {
+        fSet.add(mf.frame_id);
+        memQuanliStore.frames.set(uid, fSet);
+        newlyUnlockedFrames.push(mf);
+      }
+    } else {
+      const { data: existing } = await supabase
+        .from('user_frames')
+        .select('frame_id')
+        .eq('user_id', uid)
+        .eq('frame_id', mf.frame_id)
+        .maybeSingle();
+      if (!existing) {
+        await supabase.from('user_frames').upsert({
+          user_id: uid,
+          frame_id: mf.frame_id,
+          purchased_at: new Date().toISOString(),
+        }, { onConflict: 'user_id,frame_id' });
+        newlyUnlockedFrames.push(mf);
+      }
+    }
+  }
+
+  return {
+    summary,
+    unlocked_merchant_titles: nextTitles,
+    newly_unlocked_titles: newlyUnlockedTitles,
+    newly_unlocked_frames: newlyUnlockedFrames,
+  };
+}
+
+// =========================================================================
+// STAFF BUFF CALCULATION & AUTO-UNASSIGN
+// =========================================================================
+export function computeShopStaffBuffs(shopMeta, staffEntries = []) {
+  if (!shopMeta || !Array.isArray(staffEntries) || staffEntries.length === 0) {
+    return { effBonusPct: 0, repBonusPct: 0, vipChanceAddPct: 0, slots: [] };
+  }
+  let effBonusPct = 0;
+  let repBonusPct = 0;
+  let vipChanceAddPct = 0;
+  const slots = [];
+
+  for (const st of staffEntries.slice(0, 2)) {
+    const pet = st?.pet;
+    if (!pet) continue;
+    const catMeta = PET_BY_TYPE[pet.pet_type] || {};
+    const species = PET_SPECIES_BY_TYPE[pet.pet_type] || 'fox';
+    const element = String(pet.element || catMeta.element || '');
+    const isKemo = Boolean(pet.is_kemonomimi || catMeta.is_kemonomimi || pet.rarity_key === 'supreme');
+    const tierKey = resolvePetBudgetTierKey(pet);
+
+    const elemMatch = Array.isArray(shopMeta.strong_elements) && shopMeta.strong_elements.includes(element);
+    const speciesMatch = (
+      (shopMeta.strong_all_kemo && isKemo)
+      || (Array.isArray(shopMeta.strong_species) && shopMeta.strong_species.includes(species))
+    );
+    const rarityPct = (tierKey === 'unique_supreme' || tierKey === 'evolved_supreme' || tierKey === 'hon_nguyen')
+      ? 5
+      : tierKey === 'mythic'
+        ? 3
+        : tierKey === 'epic'
+          ? 2
+          : 0;
+    const slotPct = Math.min(25, (elemMatch ? 10 : 0) + (speciesMatch ? 10 : 0) + rarityPct);
+    const vipAdd = isKemo ? 5 : 0;
+
+    effBonusPct += slotPct;
+    repBonusPct += slotPct;
+    vipChanceAddPct += vipAdd;
+    slots.push({
+      slot_pos: Number(st.slot_pos),
+      pet_id: Number(pet.pet_id),
+      pet_name: pet.pet_name,
+      pet_type: pet.pet_type,
+      bonus_pct: slotPct,
+      vip_add_pct: vipAdd,
+    });
+  }
+
+  return { effBonusPct, repBonusPct, vipChanceAddPct, slots };
+}
+
+export async function unassignPetFromStaffIfNeeded(userId, petId) {
+  const cleanPetId = Number(petId || 0);
+  if (!cleanPetId) return false;
+
+  if (!supabase) {
+    let removed = false;
+    for (const [k, v] of memQuanliStore.staff.entries()) {
+      if (Number(v.pet_id) === cleanPetId) {
+        memQuanliStore.staff.delete(k);
+        removed = true;
+      }
+    }
+    return removed;
+  }
+
+  const { data } = await supabase
+    .from('user_shop_staff')
+    .select('shop_id, slot_pos')
+    .eq('pet_id', cleanPetId)
+    .maybeSingle();
+  if (!data) return false;
+  await supabase.from('user_shop_staff').delete().eq('pet_id', cleanPetId);
+  return true;
+}
+
+export async function assertPetNotStaffBeforeDismantle(userId, petId) {
+  const cleanPetId = Number(petId || 0);
+  if (!cleanPetId) return { blocked: false };
+
+  if (!supabase) {
+    for (const st of memQuanliStore.staff.values()) {
+      if (Number(st.pet_id) === cleanPetId) {
+        return {
+          blocked: true,
+          shop_id: Number(st.shop_id),
+          slot_pos: Number(st.slot_pos),
+          message: `Linh Thú \`#${cleanPetId}\` đang làm Nhân Viên trong quán \`/quanli\`! Hãy tháo khỏi quầy (\`/quanli\`) trước khi phân rã hoặc hiến tế.`,
+        };
+      }
+    }
+    return { blocked: false };
+  }
+
+  const { data } = await supabase
+    .from('user_shop_staff')
+    .select('shop_id, slot_pos')
+    .eq('pet_id', cleanPetId)
+    .maybeSingle();
+  if (data) {
+    return {
+      blocked: true,
+      shop_id: Number(data.shop_id),
+      slot_pos: Number(data.slot_pos),
+      message: `Linh Thú \`#${cleanPetId}\` đang làm Nhân Viên trong quán \`/quanli\`! Hãy tháo khỏi quầy (\`/quanli\`) trước khi phân rã hoặc hiến tế.`,
+    };
+  }
+  return { blocked: false };
+}
+
+// =========================================================================
+// DETERMINISTIC SERVER NPC SPAWN + HYBRID POOL LAZY CATCH-UP
+// =========================================================================
+const NON_FUYUMI_KEMO_PETS = PET_CATALOG.filter(
+  (p) => Boolean(p.is_kemonomimi) && p.pet_type !== 'cuu_vi_hong_ho',
+);
+const FUYUMI_PET_META = PET_BY_TYPE.cuu_vi_hong_ho;
+
+const PETS_BY_SPAWN_BUCKET = {
+  common: PET_CATALOG.filter((p) => p.rarity_key === 'common'),
+  rare: PET_CATALOG.filter((p) => p.rarity_key === 'rare'),
+  epic: PET_CATALOG.filter((p) => p.rarity_key === 'epic'),
+  mythic: PET_CATALOG.filter((p) => p.rarity_key === 'mythic' && !p.is_unique && !p.is_kemonomimi),
+  unique_supreme: PET_CATALOG.filter((p) => Boolean(p.is_unique) && !p.is_kemonomimi),
+  kemo_vip: NON_FUYUMI_KEMO_PETS,
+  hon_nguyen_vip: NON_FUYUMI_KEMO_PETS,
+};
+
+function pickWeightedPet(pool, shopMeta, seasonId, seedStr) {
+  if (!Array.isArray(pool) || pool.length === 0) return PET_CATALOG[0];
+  let totalW = 0;
+  const weights = pool.map((p) => {
+    const w = getPetShopAffinity(p, shopMeta, seasonId).spawn_weight;
+    totalW += w;
+    return w;
+  });
+  let cursor = deterministicFloat(seedStr) * (totalW || 1);
+  for (let i = 0; i < pool.length; i += 1) {
+    cursor -= weights[i];
+    if (cursor <= 0) return pool[i];
+  }
+  return pool[pool.length - 1];
+}
+
+function rollVisitorBucket(probs, rankInfo, extraVipPct, seedStr) {
+  const fuyumiThreshold = rankInfo.fuyumi_cameo_pct || 0;
+  const r100 = deterministicFloat(`${seedStr}:bucket`) * 100;
+  if (fuyumiThreshold > 0 && r100 < fuyumiThreshold) {
+    return 'fuyumi_cameo';
+  }
+  // Extra VIP chance converts part of common/rare tail into kemo_vip cleanly
+  const adj = { ...probs };
+  if (extraVipPct > 0) {
+    const shift = Math.min(adj.common + adj.rare, extraVipPct);
+    const takeCommon = Math.min(adj.common, shift);
+    adj.common -= takeCommon;
+    const takeRare = Math.min(adj.rare, shift - takeCommon);
+    adj.rare -= takeRare;
+    adj.kemo_vip += takeCommon + takeRare;
+  }
+  let acc = 0;
+  for (const key of ['hon_nguyen_vip', 'kemo_vip', 'unique_supreme', 'mythic', 'epic', 'rare', 'common']) {
+    acc += Number(adj[key] || 0);
+    if (r100 < acc) return key;
+  }
+  return 'common';
+}
+
+async function fetchHourlyPoolMap(hourEpochs, shopTypes) {
+  const map = new Map();
+  if (!hourEpochs.length || !shopTypes.length) return map;
+  if (!supabase) {
+    for (const h of hourEpochs) {
+      for (const st of shopTypes) {
+        const k = `${h}:${st}`;
+        if (memQuanliStore.pools.has(k)) map.set(k, memQuanliStore.pools.get(k));
+      }
+    }
+    return map;
+  }
+  const minH = Math.min(...hourEpochs);
+  const maxH = Math.max(...hourEpochs);
+  const { data } = await supabase
+    .from('shop_market_hourly_pool')
+    .select('*')
+    .in('shop_type', shopTypes)
+    .gte('hour_epoch', minH)
+    .lte('hour_epoch', maxH);
+  for (const row of data || []) {
+    map.set(`${row.hour_epoch}:${row.shop_type}`, row);
+  }
+  return map;
+}
+
+export function simulateShopWindowDeterministic(shop, context) {
+  const {
+    userId,
+    now,
+    activePet,
+    staffEntries = [],
+    guestbookSummary,
+    shopCfg,
+    poolMap = new Map(),
+  } = context;
+  const shopMeta = V20_SHOP_BY_ID[shop.shop_type] || V20_SHOPS[0];
+  const isHnActive = resolvePetBudgetTierKey(activePet || {}) === 'hon_nguyen';
+  const metrics = computeShopEconomyMetrics(shop, { cfg: shopCfg, isHonNguyenActive: isHnActive });
+  const activePetMult = getActivePetShopIncomeMult(activePet);
+  const staffBuff = computeShopStaffBuffs(shopMeta, staffEntries);
+
+  const lastSettledMs = shop.last_settled_at ? new Date(shop.last_settled_at).getTime() : now.getTime();
+  const capMs = metrics.capHours * HOUR_MS;
+  const effectiveElapsedMs = Math.min(capMs, Math.max(0, now.getTime() - lastSettledMs));
+  if (effectiveElapsedMs <= 1000) {
+    return {
+      delta_lt: 0,
+      delta_visits: 0,
+      recent_visits: Array.isArray(shop.recent_visits) ? shop.recent_visits : [],
+      guestbook_patch: {},
+      merchant_delta: 0,
+      hours_settled: 0,
+      metrics,
+      staffBuff,
+    };
+  }
+
+  const startMs = Math.max(lastSettledMs, now.getTime() - capMs);
+  const startEpoch = getVnHourEpoch(new Date(startMs));
+  const endEpoch = getVnHourEpoch(now);
+
+  const supplyActive = Number(shop.supply_tier || 0) > 0
+    && shop.supply_expires_at
+    && new Date(shop.supply_expires_at).getTime() > now.getTime();
+  const supplyMeta = supplyActive ? QUANLI_SUPPLY_BY_TIER[Number(shop.supply_tier)] : null;
+  const weeklyTrend = getWeeklyHotTrend(now);
+  const isTrendShop = weeklyTrend.boosted_shops.includes(shop.shop_type);
+
+  const effMult = 1 + (staffBuff.effBonusPct || 0) / 100 + (isTrendShop ? 0.1 : 0);
+  const repMult = 1
+    + (staffBuff.repBonusPct || 0) / 100
+    + (Number(supplyMeta?.dt_bonus_pct || 0) / 100)
+    + (Number(guestbookSummary?.permanent_rep_bonus_pct || 0) / 100);
+  const ltMult = 1
+    + (Number(supplyMeta?.lt_bonus_pct || 0) / 100)
+    + (isTrendShop ? (weeklyTrend.bonus_pct / 100) : 0);
+  const extraVipPct = (staffBuff.vipChanceAddPct || 0)
+    + (Number(supplyMeta?.vip_bonus_pct || 0) * 0.25)
+    + (isTrendShop ? 3 : 0);
+
+  const normProbs = normalizeRankProbs(metrics.rankInfo.probs, metrics.rankInfo.rank, shopCfg);
+  const baseHourlyLt = (metrics.baseDailyLt / 24) * activePetMult * repMult * ltMult;
+  const vipHourlyCapLt = (metrics.baseDailyLt / 24) * activePetMult * Math.max(0, Number(shopCfg.vipDailyCapPct ?? 0.2));
+  const kemoTipMult = Math.max(1.0, Number(shopCfg.kemoShopTipMult ?? 1.35));
+
+  let totalDeltaLt = 0;
+  let totalDeltaVisits = 0;
+  const newVipVisits = [];
+  const guestbookPatch = {};
+
+  for (let h = startEpoch; h <= endEpoch; h += 1) {
+    const hStartMs = h * HOUR_MS - VN_OFFSET_MS;
+    const hEndMs = hStartMs + HOUR_MS;
+    const overlapMs = Math.max(0, Math.min(now.getTime(), hEndMs) - Math.max(startMs, hStartMs));
+    const hourFrac = overlapMs / HOUR_MS;
+    if (hourFrac <= 0) continue;
+
+    const hourDate = new Date(hStartMs + 1800000);
+    const season = getCurrentQuanliSeason(hourDate, shopCfg?.seasonOverride);
+    const seasonMult = Number(shopMeta.seasons?.[season.season_id] || 1.0);
+    const seedPrefix = `quanli:${userId}:${shop.shop_id}:${shop.shop_type}:${h}`;
+
+    // Fractional accumulator for deterministic visitor count
+    const expectedVisitors = (metrics.visitorsPerDay / 24) * effMult * hourFrac;
+    const wholeVisits = Math.floor(expectedVisitors);
+    const remChance = expectedVisitors - wholeVisits;
+    const rawVisitsThisHour = wholeVisits + (deterministicFloat(`${seedPrefix}:vfrac`) < remChance ? 1 : 0);
+    const visitsThisHour = (supplyMeta?.guarantee_vip && h === endEpoch && newVipVisits.length === 0)
+      ? Math.max(1, rawVisitsThisHour)
+      : rawVisitsThisHour;
+
+    // Core NPC baseline income proportional to hour fraction & seasonal taste
+    let hourLt = baseHourlyLt * seasonMult * hourFrac;
+
+    // Roll individual visitor events for VIP guestbook & recent ring-buffer
+    let vipCount = 0;
+    for (let v = 0; v < visitsThisHour; v += 1) {
+      totalDeltaVisits += 1;
+      const vSeed = `${seedPrefix}:v${v}`;
+      let bucket = rollVisitorBucket(normProbs, metrics.rankInfo, extraVipPct, vSeed);
+      if (supplyMeta?.guarantee_vip && v === 0 && h === endEpoch && vipCount === 0 && bucket !== 'fuyumi_cameo') {
+        bucket = 'kemo_vip';
+      }
+      const isFuyumi = bucket === 'fuyumi_cameo';
+      const isVip = isFuyumi || bucket === 'kemo_vip' || bucket === 'hon_nguyen_vip';
+      if (isVip && vipCount < metrics.maxVipSlots) {
+        vipCount += 1;
+        const petMeta = isFuyumi
+          ? FUYUMI_PET_META
+          : pickWeightedPet(PETS_BY_SPAWN_BUCKET[bucket] || NON_FUYUMI_KEMO_PETS, shopMeta, season.season_id, vSeed);
+        const isHnVisit = bucket === 'hon_nguyen_vip' || isFuyumi;
+        const tipMult = isFuyumi ? 2.5 : isHnVisit ? 1.75 : kemoTipMult;
+        const tipLt = Math.round(metrics.avgTicket * 0.35 * activePetMult * tipMult);
+        hourLt += Math.round(tipLt * 0.25);
+
+        newVipVisits.push({
+          pet_type: petMeta.pet_type,
+          pet_name: petMeta.pet_name,
+          is_vip: true,
+          is_hon_nguyen: isHnVisit,
+          is_fuyumi: isFuyumi,
+          tip_lt: tipLt,
+          shop_type: shop.shop_type,
+          season: season.season_id,
+          hour_epoch: h,
+          visited_at: hourDate.toISOString(),
+        });
+
+        const curGb = guestbookPatch[petMeta.pet_type] || {
+          visits_delta: 0,
+          tip_delta: 0,
+          is_fuyumi: isFuyumi,
+          seen_hon_nguyen: isHnVisit,
+          last_visit_at: hourDate.toISOString(),
+        };
+        curGb.visits_delta += 1;
+        curGb.tip_delta += tipLt;
+        curGb.seen_hon_nguyen = Boolean(curGb.seen_hon_nguyen || isHnVisit);
+        curGb.last_visit_at = hourDate.toISOString();
+        guestbookPatch[petMeta.pet_type] = curGb;
+      }
+    }
+
+    // Hybrid Pool VIP share: Math.max(10, active_shop_count) divisor & strict +20%/day/shop cap
+    const pool = poolMap.get(`${h}:${shop.shop_type}`);
+    if (pool && Number(pool.real_pet_spend_lt || 0) > 0) {
+      const divisor = Math.max(10, Number(pool.active_shop_count || 1));
+      const poolShareLt = Math.floor(Number(pool.real_pet_spend_lt) / divisor);
+      const boundedVipLt = Math.min(Math.round(vipHourlyCapLt * hourFrac), poolShareLt);
+      hourLt += boundedVipLt;
+      if (Array.isArray(pool.top_vip_visitors) && pool.top_vip_visitors.length > 0) {
+        const realVisitor = pool.top_vip_visitors.find((rv) => String(rv.visitor_user_id || '') !== String(userId));
+        if (realVisitor && newVipVisits.length < metrics.maxVipSlots) {
+          newVipVisits.push({
+            ...realVisitor,
+            is_real_player_vip: true,
+            hour_epoch: h,
+          });
+        }
+      }
+    }
+
+    totalDeltaLt += Math.round(hourLt);
+  }
+
+  const prevRecent = Array.isArray(shop.recent_visits) ? shop.recent_visits : [];
+  const mergedRecent = [...newVipVisits.reverse(), ...prevRecent].slice(0, 20);
+  const merchantDelta = Math.max(0, Math.floor(totalDeltaLt / 50) + totalDeltaVisits);
+
+  return {
+    delta_lt: Math.max(0, totalDeltaLt),
+    delta_visits: Math.max(0, totalDeltaVisits),
+    recent_visits: mergedRecent,
+    guestbook_patch: guestbookPatch,
+    merchant_delta: merchantDelta,
+    hours_settled: Number((effectiveElapsedMs / HOUR_MS).toFixed(2)),
+    metrics,
+    staffBuff,
+  };
+}
+
+/**
+ * Settle tất cả quán đang mở của user trước khi upgrade / switch / assignStaff (Anti-Retroactive Upgrade #12)
+ * hoặc trước khi hiển thị / thu hoạch.
+ */
+async function settleUserShopsLazy(userId, now = new Date(), opts = {}) {
+  const uid = String(userId);
+  const profile = opts.profile || await ensureAndLoadProfile(uid);
+  const pets = opts.pets || await loadUserPets(uid);
+  const shops = opts.shops || await loadUserShops(uid);
+  if (!shops.length) {
+    return { shops: [], totalDeltaLt: 0, settledShops: [] };
+  }
+
+  const targetShopIds = opts.shopId ? new Set([Number(opts.shopId)]) : null;
+  const activePet = pets.find((p) => p.is_active) || pets[0] || null;
+  const staffByShop = await loadShopStaffMap(shops, pets);
+  const shopCfg = getShopCfgSafe();
+  const guestbookSummary = summarizeGuestbookProgress(profile.guestbook_json);
+
+  // Vacation mode freezes shop generation cleanly and advances last_settled_at
+  const nowIso = now.toISOString();
+  if (profile.vacation_mode) {
+    for (const s of shops) {
+      if (targetShopIds && !targetShopIds.has(Number(s.shop_id))) continue;
+      if (!supabase) {
+        s.last_settled_at = nowIso;
+      } else {
+        await supabase.from('user_shops').update({ last_settled_at: nowIso }).eq('shop_id', s.shop_id);
+        s.last_settled_at = nowIso;
+      }
+    }
+    return { shops, totalDeltaLt: 0, settledShops: [], frozenByVacation: true };
+  }
+
+  // Fetch hourly pools across window
+  const allEpochs = new Set();
+  const shopTypes = [...new Set(shops.map((s) => s.shop_type))];
+  for (const s of shops) {
+    const startE = getVnHourEpoch(new Date(s.last_settled_at ? new Date(s.last_settled_at).getTime() : now.getTime()));
+    const endE = getVnHourEpoch(now);
+    const boundedStart = Math.max(startE, endE - 40);
+    for (let e = boundedStart; e <= endE; e += 1) allEpochs.add(e);
+  }
+  const poolMap = await fetchHourlyPoolMap([...allEpochs], shopTypes);
+
+  let totalDeltaLt = 0;
+  const settledResults = [];
+
+  for (const s of shops) {
+    if (targetShopIds && !targetShopIds.has(Number(s.shop_id))) continue;
+    const sim = simulateShopWindowDeterministic(s, {
+      userId: uid,
+      now,
+      activePet,
+      staffEntries: staffByShop.get(Number(s.shop_id)) || [],
+      guestbookSummary,
+      shopCfg,
+      poolMap,
+    });
+    totalDeltaLt += sim.delta_lt;
+    settledResults.push({ shop: s, sim });
+
+    if (opts.persist !== false && (sim.delta_lt > 0 || sim.delta_visits > 0 || sim.hours_settled > 0)) {
+      const nextPendingLt = Number(s.pending_lt || 0) + sim.delta_lt;
+      const nextPendingVisits = Number(s.pending_visits_count || 0) + sim.delta_visits;
+      if (!supabase) {
+        s.pending_lt = nextPendingLt;
+        s.pending_visits_count = nextPendingVisits;
+        s.recent_visits = sim.recent_visits;
+        s.last_settled_at = nowIso;
+        if (Object.keys(sim.guestbook_patch).length > 0) {
+          applyGuestbookPatchInMem(profile, sim.guestbook_patch);
+        }
+        profile.merchant_score = Number(profile.merchant_score || 0) + sim.merchant_delta;
+      } else {
+        await supabase
+          .from('user_shops')
+          .update({
+            pending_lt: nextPendingLt,
+            pending_visits_count: nextPendingVisits,
+            recent_visits: sim.recent_visits,
+            last_settled_at: nowIso,
+          })
+          .eq('shop_id', s.shop_id);
+        s.pending_lt = nextPendingLt;
+        s.pending_visits_count = nextPendingVisits;
+        s.recent_visits = sim.recent_visits;
+        s.last_settled_at = nowIso;
+        if (Object.keys(sim.guestbook_patch).length > 0) {
+          const mergedGb = mergeGuestbookJson(profile.guestbook_json, sim.guestbook_patch);
+          profile.guestbook_json = mergedGb;
+          profile.merchant_score = Number(profile.merchant_score || 0) + sim.merchant_delta;
+          await updateProfileFields(uid, {
+            guestbook_json: mergedGb,
+            merchant_score: profile.merchant_score,
+          });
+        }
+      }
+    }
+  }
+
+  return { shops, totalDeltaLt, settledResults, frozenByVacation: false };
+}
+
+function mergeGuestbookJson(curJson = {}, patch = {}) {
+  const next = { ...(curJson && typeof curJson === 'object' ? curJson : {}) };
+  for (const [k, v] of Object.entries(patch || {})) {
+    const prevObj = next[k] && typeof next[k] === 'object' ? next[k] : { visits: Number(next[k] || 0), tip_lt: 0 };
+    next[k] = {
+      ...prevObj,
+      ...v,
+      visits: Number(prevObj.visits || 0) + Number(v.visits_delta || v.visits || 0),
+      tip_lt: Number(prevObj.tip_lt || 0) + Number(v.tip_delta || v.tip_lt || 0),
+      seen_hon_nguyen: Boolean(prevObj.seen_hon_nguyen || v.seen_hon_nguyen),
+    };
+    delete next[k].visits_delta;
+    delete next[k].tip_delta;
+  }
+  return next;
+}
+
+function applyGuestbookPatchInMem(profile, patch) {
+  profile.guestbook_json = mergeGuestbookJson(profile.guestbook_json, patch);
+}
+
+// =========================================================================
+// SHOP ACTIONS: CLAIM, UNLOCK, UPGRADE, RENOVATE, STAFF, SUPPLY
+// =========================================================================
+export async function claimShopRevenue(userId, shopOrSlot = null, options = {}) {
+  const uid = sanitizeUserId(userId);
+  if (!uid) return { success: false, status: 200, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
+
+  return withQuanliLock(uid, async () => {
+    const now = options.now instanceof Date ? options.now : new Date();
+    const user = await loadUserRow(uid);
+    if (!user) return { success: false, status: 200, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ tu sĩ.' };
+    const profile = await ensureAndLoadProfile(uid);
+    const pets = await loadUserPets(uid);
+    const shops = await loadUserShops(uid);
+    if (!shops.length) {
+      return { success: false, status: 200, error: 'NO_SHOPS', message: 'Bạn chưa mở quán nào trong `/quanli`!' };
+    }
+
+    const targets = shopOrSlot
+      ? shops.filter((s) => Number(s.shop_id) === Number(shopOrSlot) || Number(s.slot_index) === Number(shopOrSlot))
+      : shops;
+    if (!targets.length) {
+      return { success: false, status: 200, error: 'SHOP_NOT_FOUND', message: 'Không tìm thấy ô quán yêu cầu.' };
+    }
+
+    const activePet = pets.find((p) => p.is_active) || pets[0] || null;
+    const staffByShop = await loadShopStaffMap(targets, pets);
+    const shopCfg = getShopCfgSafe();
+    const guestbookSummary = summarizeGuestbookProgress(profile.guestbook_json);
+
+    // Pool lookup
+    const epochs = new Set();
+    for (const s of targets) {
+      const startE = getVnHourEpoch(new Date(s.last_settled_at || now));
+      const endE = getVnHourEpoch(now);
+      for (let e = Math.max(startE, endE - 40); e <= endE; e += 1) epochs.add(e);
+    }
+    const poolMap = await fetchHourlyPoolMap([...epochs], targets.map((s) => s.shop_type));
+
+    let totalClaimedLt = 0;
+    let totalClaimedVisits = 0;
+    let staffRewardNotes = [];
+    const nowIso = now.toISOString();
+
+    for (const s of targets) {
+      const staffEntries = staffByShop.get(Number(s.shop_id)) || [];
+      const sim = profile.vacation_mode
+        ? { delta_lt: 0, delta_visits: 0, recent_visits: s.recent_visits || [], guestbook_patch: {}, merchant_delta: 0 }
+        : simulateShopWindowDeterministic(s, {
+            userId: uid,
+            now,
+            activePet,
+            staffEntries,
+            guestbookSummary,
+            shopCfg,
+            poolMap,
+          });
+
+      if (!supabase) {
+        const claimedLt = Number(s.pending_lt || 0) + sim.delta_lt;
+        const claimedVisits = Number(s.pending_visits_count || 0) + sim.delta_visits;
+        user.linh_thach = Number(user.linh_thach || 0) + claimedLt;
+        s.pending_lt = 0;
+        s.pending_visits_count = 0;
+        s.total_earned_lt = Number(s.total_earned_lt || 0) + claimedLt;
+        s.total_visits = Number(s.total_visits || 0) + claimedVisits;
+        s.recent_visits = sim.recent_visits;
+        s.last_settled_at = nowIso;
+        s.last_claimed_at = nowIso;
+        profile.merchant_score = Number(profile.merchant_score || 0) + sim.merchant_delta;
+        applyGuestbookPatchInMem(profile, sim.guestbook_patch);
+        totalClaimedLt += claimedLt;
+        s._claimed_lt_this_call = claimedLt;
+        totalClaimedVisits += claimedVisits;
+      } else {
+        const expectedIso = s.last_settled_at ? new Date(s.last_settled_at).toISOString() : nowIso;
+        const { data: rpcRes, error: rpcErr } = await supabase.rpc('rpc_quanli_claim_shop', {
+          p_user_id: uid,
+          p_shop_id: Number(s.shop_id),
+          p_expected_settled_at: expectedIso,
+          p_new_settled_at: nowIso,
+          p_delta_lt: sim.delta_lt,
+          p_delta_visits: sim.delta_visits,
+          p_recent_visits: sim.recent_visits,
+          p_merchant_delta: sim.merchant_delta,
+          p_guestbook_patch: sim.guestbook_patch,
+        });
+        if (rpcErr || !rpcRes?.ok) {
+          return {
+            success: false,
+            status: 200,
+            error: rpcRes?.error || 'CLAIM_CONFLICT',
+            message: 'Dữ liệu quán vừa được cập nhật, vui lòng thử thu hoạch lại!',
+          };
+        }
+        totalClaimedLt += Number(rpcRes.claimed_lt || 0);
+        s._claimed_lt_this_call = Number(rpcRes.claimed_lt || 0);
+        totalClaimedVisits += Number(rpcRes.claimed_visits || 0);
+        profile.guestbook_json = rpcRes.guestbook_json || profile.guestbook_json;
+        profile.merchant_score = Number(rpcRes.merchant_score ?? profile.merchant_score ?? 0);
+        user.linh_thach = Number(rpcRes.new_user_linh_thach ?? user.linh_thach);
+      }
+
+      // Passive EXP (+80..200) & gentle bond (+5..15) for Staff per shop when claiming >= 100 LT (Tier B #1)
+      const staffRewardedIds = new Set();
+      for (const s of shops) {
+        const claimedThisShop = Number(s._claimed_lt_this_call || 0);
+        if (claimedThisShop < 100) continue;
+        const shopStaff = staffByShop.get(Number(s.shop_id)) || [];
+        for (const st of shopStaff) {
+          const sp = st.pet;
+          if (!sp || staffRewardedIds.has(Number(sp.pet_id))) continue;
+          staffRewardedIds.add(Number(sp.pet_id));
+          const hourEp = getVnHourEpoch(now);
+          const bondDelta = deterministicInt(`staff_bond:${uid}:${sp.pet_id}:${hourEp}`, 5, 15);
+          const expDelta = deterministicInt(`staff_exp:${uid}:${sp.pet_id}:${hourEp}`, 80, 200);
+          await atomicAddPetBondPoints(sp.pet_id, bondDelta, 12000, uid);
+          await atomicAddPetExp(sp.pet_id, expDelta, uid);
+          staffRewardNotes.push(`${sp.pet_name} (+${expDelta} EXP • +${bondDelta} Thiện Cảm)`);
+        }
+      }
+    }
+
+    const gbRewards = await syncGuestbookRewards(uid, profile.guestbook_json, profile.unlocked_merchant_titles);
+
+    return {
+      success: true,
+      status: 200,
+      claimed_lt: totalClaimedLt,
+      claimed_visits: totalClaimedVisits,
+      user_linh_thach: Number(user.linh_thach || 0),
+      merchant_score: Number(profile.merchant_score || 0),
+      newly_unlocked_titles: gbRewards.newly_unlocked_titles,
+      newly_unlocked_frames: gbRewards.newly_unlocked_frames,
+      staff_notes: staffRewardNotes,
+      message: [
+        `${em('shop_milk_tea', em('su_linhthach'))} **THU HOẠCH PHỐ THƯƠNG MẠI!**`,
+        `• **Doanh thu thu về:** **+${totalClaimedLt.toLocaleString('vi-VN')}** ${em('su_linhthach')} • **Tổng khách:** **+${totalClaimedVisits}** lượt`,
+        `• **Ví chính hiện tại:** **${Number(user.linh_thach || 0).toLocaleString('vi-VN')}** ${em('su_linhthach')}`,
+        staffRewardNotes.length ? `• **Nhân viên quán thưởng:** ${staffRewardNotes.join(', ')}` : null,
+        gbRewards.newly_unlocked_titles.length ? `• **Danh hiệu mới:** ${gbRewards.newly_unlocked_titles.map((t) => t.name).join(', ')}` : null,
+        gbRewards.newly_unlocked_frames.length ? `• **Khung Avatar mới:** ${gbRewards.newly_unlocked_frames.map((f) => f.name).join(', ')}` : null,
+      ].filter(Boolean).join('\n'),
+    };
+  });
+}
+
+export async function unlockShopSlot(userId, slotIndex = null, chosenShopType = null, options = {}) {
+  const uid = sanitizeUserId(userId);
+  if (!uid) return { success: false, status: 200, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
+
+  return withQuanliLock(uid, async () => {
+    const now = options.now instanceof Date ? options.now : new Date();
+    const user = await loadUserRow(uid);
+    if (!user) return { success: false, status: 200, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ.' };
+    await ensureAndLoadProfile(uid);
+    const shops = await loadUserShops(uid);
+
+    const nextSlot = slotIndex ? Number(slotIndex) : shops.length + 1;
+    const spec = getShopSlotUnlockCost(nextSlot, getShopCfgSafe());
+    if (!spec) {
+      return { success: false, status: 200, error: 'MAX_SLOTS_REACHED', message: 'Bạn đã mở tối đa 4/4 Ô Quán!' };
+    }
+    if (shops.some((s) => Number(s.slot_index) === spec.slot_index)) {
+      return { success: false, status: 200, error: 'SLOT_ALREADY_UNLOCKED', message: `Ô Quán #${spec.slot_index} đã được mở trước đó!` };
+    }
+    if (Number(user.level || 1) < spec.min_level) {
+      return {
+        success: false,
+        status: 200,
+        error: 'LEVEL_GATE',
+        required_level: spec.min_level,
+        message: `Mở **${spec.label}** yêu cầu tu sĩ đạt tối thiểu **Lv.${spec.min_level}** *(hiện tại: Lv.${user.level || 1})*.`,
+      };
+    }
+
+    const ownedTypes = new Set(shops.map((s) => s.shop_type));
+    const fallbackShop = V20_SHOPS.find((s) => !ownedTypes.has(s.shop_id));
+    const shopType = chosenShopType && V20_SHOP_BY_ID[chosenShopType] && !ownedTypes.has(chosenShopType)
+      ? chosenShopType
+      : (fallbackShop?.shop_id || 'milk_tea');
+    if (chosenShopType && ownedTypes.has(chosenShopType)) {
+      return { success: false, status: 200, error: 'DUPLICATE_SHOP_TYPE', message: `Bạn đã sở hữu quán \`${chosenShopType}\` ở một ô khác rồi!` };
+    }
+
+    if (Number(user.linh_thach || 0) < spec.cost_lt) {
+      return {
+        success: false,
+        status: 200,
+        error: 'INSUFFICIENT_LT',
+        required_lt: spec.cost_lt,
+        message: `Cần **${spec.cost_lt.toLocaleString('vi-VN')} LT** để khai trương **${spec.label}** *(hiện có: ${Number(user.linh_thach || 0).toLocaleString('vi-VN')} LT)*.`,
+      };
+    }
+
+    const nowIso = now.toISOString();
+    const newShopRow = {
+      user_id: uid,
+      slot_index: spec.slot_index,
+      shop_type: shopType,
+      eff_level: 1,
+      rep_level: 1,
+      cap_level: 1,
+      pending_lt: 0,
+      pending_visits_count: 0,
+      total_earned_lt: 0,
+      total_visits: 0,
+      supply_tier: 0,
+      supply_expires_at: null,
+      recent_visits: [],
+      last_switched_at: null,
+      last_settled_at: nowIso,
+      last_claimed_at: null,
+    };
+
+    if (!supabase) {
+      user.linh_thach = Number(user.linh_thach || 0) - spec.cost_lt;
+      const inserted = { shop_id: nextMemShopId++, ...newShopRow };
+      const list = memQuanliStore.shops.get(uid) || [];
+      list.push(inserted);
+      memQuanliStore.shops.set(uid, list);
+      return {
+        success: true,
+        status: 200,
+        shop: inserted,
+        cost_lt: spec.cost_lt,
+        user_linh_thach: user.linh_thach,
+        message: `${em(V20_SHOP_BY_ID[shopType]?.emoji_key, em('su_sparkle'))} Khai trương thành công **${V20_SHOP_BY_ID[shopType]?.name || shopType}** tại **${spec.label}** (-**${spec.cost_lt.toLocaleString('vi-VN')} LT**)!`,
+      };
+    }
+
+    const nextBal = Number(user.linh_thach || 0) - spec.cost_lt;
+    const { error: uErr } = await supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', uid);
+    if (uErr) {
+      return { success: false, status: 200, error: 'UNLOCK_SHOP_FAILED', message: 'Không thể trừ Linh Thạch khi khai trương ô quán.' };
+    }
+    const { data: inserted, error: insErr } = await supabase.from('user_shops').insert(newShopRow).select('*').single();
+    if (insErr) {
+      await supabase.from('users').update({ linh_thach: Number(user.linh_thach || 0), updated_at: nowIso }).eq('user_id', uid).catch(() => {});
+      return { success: false, status: 200, error: 'UNLOCK_SHOP_FAILED', message: 'Không thể khai trương ô quán mới.' };
+    }
+    return {
+      success: true,
+      status: 200,
+      shop: inserted,
+      cost_lt: spec.cost_lt,
+      user_linh_thach: nextBal,
+      message: `${em(V20_SHOP_BY_ID[shopType]?.emoji_key, em('su_sparkle'))} Khai trương thành công **${V20_SHOP_BY_ID[shopType]?.name || shopType}** tại **${spec.label}** (-**${spec.cost_lt.toLocaleString('vi-VN')} LT**)!`,
+    };
+  });
+}
+
+export async function upgradeShopAxis(userId, shopOrSlot, axisKey = 'eff', steps = 1, options = {}) {
+  const uid = sanitizeUserId(userId);
+  if (!uid) return { success: false, status: 200, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
+  const axisMeta = QUANLI_AXIS_META[String(axisKey || '').toLowerCase()];
+  if (!axisMeta) return { success: false, status: 200, error: 'INVALID_AXIS', message: 'Trục nâng cấp không hợp lệ (`eff` / `rep` / `cap`).' };
+
+  return withQuanliLock(uid, async () => {
+    const now = options.now instanceof Date ? options.now : new Date();
+    const user = await loadUserRow(uid);
+    if (!user) return { success: false, status: 200, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ.' };
+    const profile = await ensureAndLoadProfile(uid);
+    const pets = await loadUserPets(uid);
+    const shops = await loadUserShops(uid);
+    const shop = shops.find((s) => Number(s.shop_id) === Number(shopOrSlot) || Number(s.slot_index) === Number(shopOrSlot)) || shops[0];
+    if (!shop) return { success: false, status: 200, error: 'SHOP_NOT_FOUND', message: 'Bạn chưa sở hữu quán nào.' };
+
+    // Anti-retroactive upgrade (#12): settle elapsed hours BEFORE changing shop level!
+    await settleUserShopsLazy(uid, now, { profile, pets, shops, shopId: shop.shop_id, persist: true });
+
+    const curLv = Math.min(10, Math.max(1, Number(shop[axisMeta.field] || 1)));
+    if (curLv >= 10) {
+      return { success: false, status: 200, error: 'MAX_AXIS_LEVEL', message: `**${axisMeta.name}** đã đạt cấp tối đa **Lv.10/10**!` };
+    }
+
+    const reqSteps = Math.max(1, Math.min(10 - curLv, Math.floor(Number(steps) || 1)));
+    const shopCfg = getShopCfgSafe();
+    let totalCost = 0;
+    for (let i = 0; i < reqSteps; i += 1) {
+      totalCost += getShopAxisUpgradeCost(curLv + i, shopCfg) || 0;
+    }
+
+    if (Number(user.linh_thach || 0) < totalCost) {
+      return {
+        success: false,
+        status: 200,
+        error: 'INSUFFICIENT_LT',
+        required_lt: totalCost,
+        message: `Cần **${totalCost.toLocaleString('vi-VN')} LT** để nâng **${axisMeta.name}** lên **Lv.${curLv + reqSteps}** *(hiện có: ${Number(user.linh_thach || 0).toLocaleString('vi-VN')} LT)*.`,
+      };
+    }
+
+    const newLv = curLv + reqSteps;
+    const nextBal = Number(user.linh_thach || 0) - totalCost;
+    const nowIso = now.toISOString();
+
+    if (!supabase) {
+      user.linh_thach = nextBal;
+      shop[axisMeta.field] = newLv;
+    } else {
+      const { error: uErr } = await supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', uid);
+      if (uErr) return { success: false, status: 200, error: 'UPGRADE_SHOP_FAILED', message: 'Không thể trừ Linh Thạch khi nâng cấp quán.' };
+      const { error: sErr } = await supabase.from('user_shops').update({ [axisMeta.field]: newLv }).eq('shop_id', shop.shop_id);
+      if (sErr) {
+        await supabase.from('users').update({ linh_thach: Number(user.linh_thach || 0), updated_at: nowIso }).eq('user_id', uid).catch(() => {});
+        return { success: false, status: 200, error: 'UPGRADE_SHOP_FAILED', message: 'Không thể cập nhật cấp độ quán.' };
+      }
+      shop[axisMeta.field] = newLv;
+    }
+
+    const shopName = V20_SHOP_BY_ID[shop.shop_type]?.name || shop.shop_type;
+    return {
+      success: true,
+      status: 200,
+      shop_id: shop.shop_id,
+      axis: axisMeta.key,
+      old_level: curLv,
+      new_level: newLv,
+      cost_lt: totalCost,
+      user_linh_thach: nextBal,
+      message: `${em(V20_SHOP_BY_ID[shop.shop_type]?.emoji_key, em('su_level_up'))} Nâng cấp **${shopName}** — **${axisMeta.name}**: \`Lv.${curLv}\` -> \`Lv.${newLv}\` (-**${totalCost.toLocaleString('vi-VN')} LT**).`,
+    };
+  });
+}
+
+export async function switchShopType(userId, shopOrSlot, newShopType, options = {}) {
+  const uid = sanitizeUserId(userId);
+  if (!uid) return { success: false, status: 200, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
+  const targetMeta = V20_SHOP_BY_ID[String(newShopType || '').trim()];
+  if (!targetMeta) return { success: false, status: 200, error: 'INVALID_SHOP_TYPE', message: 'Loại quán mới không hợp lệ.' };
+
+  return withQuanliLock(uid, async () => {
+    const now = options.now instanceof Date ? options.now : new Date();
+    const user = await loadUserRow(uid);
+    if (!user) return { success: false, status: 200, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ.' };
+    const profile = await ensureAndLoadProfile(uid);
+    const pets = await loadUserPets(uid);
+    const shops = await loadUserShops(uid);
+    const shop = shops.find((s) => Number(s.shop_id) === Number(shopOrSlot) || Number(s.slot_index) === Number(shopOrSlot)) || shops[0];
+    if (!shop) return { success: false, status: 200, error: 'SHOP_NOT_FOUND', message: 'Không tìm thấy ô quán.' };
+
+    if (shop.shop_type === targetMeta.shop_id) {
+      return { success: false, status: 200, error: 'SAME_SHOP_TYPE', message: 'Ô quán này đang kinh doanh đúng loại hình đó rồi!' };
+    }
+    if (shops.some((s) => Number(s.shop_id) !== Number(shop.shop_id) && s.shop_type === targetMeta.shop_id)) {
+      return { success: false, status: 200, error: 'DUPLICATE_SHOP_TYPE', message: `Bạn đã có quán **${targetMeta.name}** ở một ô khác!` };
+    }
+
+    const lastSwMs = shop.last_switched_at ? new Date(shop.last_switched_at).getTime() : 0;
+    if (lastSwMs > 0 && now.getTime() - lastSwMs < RENOVATION_COOLDOWN_MS) {
+      const remHrs = Math.ceil((RENOVATION_COOLDOWN_MS - (now.getTime() - lastSwMs)) / HOUR_MS);
+      return {
+        success: false,
+        status: 200,
+        error: 'RENOVATION_COOLDOWN',
+        remaining_hours: remHrs,
+        message: `Ô Quán #${shop.slot_index} cần chờ thêm **${remHrs} giờ** nữa mới có thể cải tạo lại *(cooldown 72h)*!`,
+      };
+    }
+
+    // Settle elapsed hours BEFORE renovating
+    await settleUserShopsLazy(uid, now, { profile, pets, shops, shopId: shop.shop_id, persist: true });
+
+    const totalLv = Number(shop.eff_level || 1) + Number(shop.rep_level || 1) + Number(shop.cap_level || 1);
+    const isFreeFirst = !profile.free_switch_used;
+    const costLt = isFreeFirst ? 0 : totalLv * RENOVATION_COST_PER_LEVEL;
+
+    if (Number(user.linh_thach || 0) < costLt) {
+      return {
+        success: false,
+        status: 200,
+        error: 'INSUFFICIENT_LT',
+        required_lt: costLt,
+        message: `Cải tạo sang **${targetMeta.name}** cần **${costLt.toLocaleString('vi-VN')} LT** *(giữ 70% cấp 3 trục)*.`,
+      };
+    }
+
+    const nextEff = Math.max(1, Math.floor(Number(shop.eff_level || 1) * RENOVATION_KEEP_RATIO));
+    const nextRep = Math.max(1, Math.floor(Number(shop.rep_level || 1) * RENOVATION_KEEP_RATIO));
+    const nextCap = Math.max(1, Math.floor(Number(shop.cap_level || 1) * RENOVATION_KEEP_RATIO));
+    const nextBal = Number(user.linh_thach || 0) - costLt;
+    const nowIso = now.toISOString();
+
+    if (!supabase) {
+      user.linh_thach = nextBal;
+      shop.shop_type = targetMeta.shop_id;
+      shop.eff_level = nextEff;
+      shop.rep_level = nextRep;
+      shop.cap_level = nextCap;
+      shop.last_switched_at = nowIso;
+      profile.free_switch_used = true;
+    } else {
+      if (costLt > 0) {
+        const { error: uErr } = await supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', uid);
+        if (uErr) return { success: false, status: 200, error: 'SWITCH_SHOP_FAILED', message: 'Không thể trừ Linh Thạch khi cải tạo quán.' };
+      }
+      const { error: sErr } = await supabase.from('user_shops').update({
+        shop_type: targetMeta.shop_id,
+        eff_level: nextEff,
+        rep_level: nextRep,
+        cap_level: nextCap,
+        last_switched_at: nowIso,
+      }).eq('shop_id', shop.shop_id);
+      if (sErr) {
+        if (costLt > 0) {
+          await supabase.from('users').update({ linh_thach: Number(user.linh_thach || 0), updated_at: nowIso }).eq('user_id', uid).catch(() => {});
+        }
+        return { success: false, status: 200, error: 'SWITCH_SHOP_FAILED', message: 'Không thể cập nhật loại quán mới.' };
+      }
+      await updateProfileFields(uid, { free_switch_used: true });
+      shop.shop_type = targetMeta.shop_id;
+      shop.eff_level = nextEff;
+      shop.rep_level = nextRep;
+      shop.cap_level = nextCap;
+    }
+
+    return {
+      success: true,
+      status: 200,
+      shop_id: shop.shop_id,
+      new_shop_type: targetMeta.shop_id,
+      free_used: isFreeFirst,
+      cost_lt: costLt,
+      levels: { eff: nextEff, rep: nextRep, cap: nextCap },
+      message: `${em(targetMeta.emoji_key, em('su_sparkle'))} Đã cải tạo Ô #${shop.slot_index} thành **${targetMeta.name}** (${isFreeFirst ? 'Miễn phí lần đầu' : `-${costLt.toLocaleString('vi-VN')} LT`}) • Cấp giữ lại (70%): E\`${nextEff}\` R\`${nextRep}\` C\`${nextCap}\`.`,
+    };
+  });
+}
+
+export async function assignShopStaff(userId, shopOrSlot, petId, slotPos = 1, options = {}) {
+  const uid = sanitizeUserId(userId);
+  if (!uid) return { success: false, status: 200, error: 'INVALID_USER_ID', message: 'ID không hợp lệ.' };
+  const pos = Number(slotPos) === 2 ? 2 : 1;
+
+  return withQuanliLock(uid, async () => {
+    const now = options.now instanceof Date ? options.now : new Date();
+    const profile = await ensureAndLoadProfile(uid);
+    const pets = await loadUserPets(uid);
+    const shops = await loadUserShops(uid);
+    const shop = shops.find((s) => Number(s.shop_id) === Number(shopOrSlot) || Number(s.slot_index) === Number(shopOrSlot)) || shops[0];
+    if (!shop) return { success: false, status: 200, error: 'SHOP_NOT_FOUND', message: 'Không tìm thấy ô quán.' };
+
+    const rankInfo = getShopRankInfo(shop.eff_level, shop.rep_level);
+    if (pos === 2 && rankInfo.rank < 3) {
+      return { success: false, status: 200, error: 'STAFF_SLOT_2_LOCKED', message: 'Vị trí Nhân Viên #2 chỉ mở khi quán đạt **Hạng III — Tiên Phủ Danh Tiếng** trở lên!' };
+    }
+
+    const pet = pets.find((p) => Number(p.pet_id) === Number(petId));
+    if (!pet) return { success: false, status: 200, error: 'PET_NOT_FOUND', message: 'Không tìm thấy Linh Thú này.' };
+    if (pet.is_active) return { success: false, status: 200, error: 'CANNOT_STAFF_ACTIVE_PET', message: 'Không thể xếp Pet Chính đang xuất trận làm Nhân Viên Quán!' };
+    if (String(pet.status || 'ready') !== 'ready') return { success: false, status: 200, error: 'PET_BUSY', message: 'Linh Thú đang bận đi `/explorer` hoặc bị trọng thương!' };
+    if (Number(pet.level || 1) < 15) return { success: false, status: 200, error: 'PET_LEVEL_TOO_LOW', message: 'Nhân Viên Quán yêu cầu Linh Thú đạt **Lv.15+**!' };
+
+    // Anti-retroactive settle before staff assignment
+    await settleUserShopsLazy(uid, now, { profile, pets, shops, shopId: shop.shop_id, persist: true });
+
+    const nowIso = now.toISOString();
+    if (!supabase) {
+      for (const [k, st] of memQuanliStore.staff.entries()) {
+        if (Number(st.pet_id) === Number(pet.pet_id)) {
+          return { success: false, status: 200, error: 'PET_ALREADY_STAFF', message: `Linh Thú **${pet.pet_name}** đang đứng quầy khác rồi!` };
+        }
+        if (k === `${shop.shop_id}:${pos}`) memQuanliStore.staff.delete(k);
+      }
+      memQuanliStore.staff.set(`${shop.shop_id}:${pos}`, {
+        shop_id: Number(shop.shop_id),
+        slot_pos: pos,
+        pet_id: Number(pet.pet_id),
+        assigned_at: nowIso,
+      });
+    } else {
+      const { data: dup } = await supabase.from('user_shop_staff').select('shop_id').eq('pet_id', Number(pet.pet_id)).maybeSingle();
+      if (dup) return { success: false, status: 200, error: 'PET_ALREADY_STAFF', message: `Linh Thú **${pet.pet_name}** đang đứng quầy khác rồi!` };
+      await supabase.from('user_shop_staff').upsert({
+        shop_id: Number(shop.shop_id),
+        slot_pos: pos,
+        pet_id: Number(pet.pet_id),
+        assigned_at: nowIso,
+      }, { onConflict: 'shop_id,slot_pos' });
+    }
+
+    const shopMeta = V20_SHOP_BY_ID[shop.shop_type] || V20_SHOPS[0];
+    const sb = computeShopStaffBuffs(shopMeta, [{ slot_pos: pos, pet }]);
+    return {
+      success: true,
+      status: 200,
+      shop_id: shop.shop_id,
+      slot_pos: pos,
+      pet_id: pet.pet_id,
+      bonus_pct: sb.slots[0]?.bonus_pct || 0,
+      message: `${petEmoji(pet.pet_type, em('su_pet_paw'))} Đã phân công **${pet.pet_name}** (\`#${pet.pet_id}\`) vào **Quầy #${pos}** của **${shopMeta.name}** (+${sb.slots[0]?.bonus_pct || 0}% Hiệu Suất & Danh Tiếng)!`,
+    };
+  });
+}
+
+export async function supplyShop(userId, shopOrSlot, tier = 1, paymentMethod = 'essence', options = {}) {
+  const uid = sanitizeUserId(userId);
+  if (!uid) return { success: false, status: 200, error: 'INVALID_USER_ID', message: 'ID không hợp lệ.' };
+  const supplyMeta = QUANLI_SUPPLY_BY_TIER[Number(tier)];
+  if (!supplyMeta) return { success: false, status: 200, error: 'INVALID_SUPPLY_TIER', message: 'Gói tiếp tế không hợp lệ (1..3).' };
+
+  return withQuanliLock(uid, async () => {
+    const now = options.now instanceof Date ? options.now : new Date();
+    const user = await loadUserRow(uid);
+    if (!user) return { success: false, status: 200, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ.' };
+    const profile = await ensureAndLoadProfile(uid);
+    const pets = await loadUserPets(uid);
+    const shops = await loadUserShops(uid);
+    const shop = shops.find((s) => Number(s.shop_id) === Number(shopOrSlot) || Number(s.slot_index) === Number(shopOrSlot)) || shops[0];
+    if (!shop) return { success: false, status: 200, error: 'SHOP_NOT_FOUND', message: 'Không tìm thấy ô quán.' };
+
+    const payOpt = supplyMeta.options.find((o) => o.id === paymentMethod) || supplyMeta.options[0];
+    if (!payOpt) return { success: false, status: 200, error: 'INVALID_SUPPLY_PAYMENT', message: 'Phương thức tiếp tế không hợp lệ.' };
+
+    if (payOpt.essence > 0 && Number(user.farm_essence || 0) < payOpt.essence) {
+      return { success: false, status: 200, error: 'INSUFFICIENT_ESSENCE', message: `Cần **${payOpt.essence} Linh Quả** để tiếp tế **${supplyMeta.name}**!` };
+    }
+    if (payOpt.item_id) {
+      if (!supabase) {
+        const inv = memQuanliStore.inventory.get(uid) || {};
+        if (Number(inv[payOpt.item_id] || 0) < payOpt.item_qty) {
+          return { success: false, status: 200, error: 'INSUFFICIENT_PILL', message: `Cần **${payOpt.label}** để tiếp tế **${supplyMeta.name}**!` };
+        }
+      } else {
+        const { data: inv } = await supabase
+          .from('user_inventory')
+          .select('quantity')
+          .eq('user_id', uid)
+          .eq('item_id', payOpt.item_id)
+          .maybeSingle();
+        if (Number(inv?.quantity || 0) < payOpt.item_qty) {
+          return { success: false, status: 200, error: 'INSUFFICIENT_PILL', message: `Cần **${payOpt.label}** để tiếp tế **${supplyMeta.name}**!` };
+        }
+      }
+    }
+
+    await settleUserShopsLazy(uid, now, { profile, pets, shops, shopId: shop.shop_id, persist: true });
+
+    const expIso = new Date(now.getTime() + supplyMeta.duration_hours * HOUR_MS).toISOString();
+    if (!supabase) {
+      if (payOpt.essence > 0) user.farm_essence = Number(user.farm_essence || 0) - payOpt.essence;
+      if (payOpt.item_id) {
+        const inv = memQuanliStore.inventory.get(uid) || {};
+        inv[payOpt.item_id] = Math.max(0, Number(inv[payOpt.item_id] || 0) - payOpt.item_qty);
+        memQuanliStore.inventory.set(uid, inv);
+      }
+      shop.supply_tier = supplyMeta.tier;
+      shop.supply_expires_at = expIso;
+    } else {
+      if (payOpt.essence > 0) {
+        const { error: eErr } = await supabase.from('users').update({ farm_essence: Number(user.farm_essence || 0) - payOpt.essence }).eq('user_id', uid);
+        if (eErr) return { success: false, status: 200, error: 'SUPPLY_SHOP_FAILED', message: 'Không thể trừ Linh Quả khi tiếp tế.' };
+      }
+      if (payOpt.item_id) {
+        const { data: inv, error: invReadErr } = await supabase.from('user_inventory').select('quantity').eq('user_id', uid).eq('item_id', payOpt.item_id).maybeSingle();
+        if (invReadErr) return { success: false, status: 200, error: 'SUPPLY_SHOP_FAILED', message: 'Không thể kiểm tra kho đan dược.' };
+        const nextQty = Math.max(0, Number(inv?.quantity || 0) - payOpt.item_qty);
+        const { error: invWriteErr } = await supabase.from('user_inventory').update({ quantity: nextQty }).eq('user_id', uid).eq('item_id', payOpt.item_id);
+        if (invWriteErr) return { success: false, status: 200, error: 'SUPPLY_SHOP_FAILED', message: 'Không thể trừ đan dược khi tiếp tế.' };
+      }
+      const { error: sErr } = await supabase.from('user_shops').update({ supply_tier: supplyMeta.tier, supply_expires_at: expIso }).eq('shop_id', shop.shop_id);
+      if (sErr) return { success: false, status: 200, error: 'SUPPLY_SHOP_FAILED', message: 'Không thể kích hoạt tiếp tế cho quán.' };
+      shop.supply_tier = supplyMeta.tier;
+      shop.supply_expires_at = expIso;
+    }
+
+    return {
+      success: true,
+      status: 200,
+      shop_id: shop.shop_id,
+      supply_tier: supplyMeta.tier,
+      supply_expires_at: expIso,
+      message: `${em('shop_supply_crate', em('su_sprout'))} Đã kích hoạt **${supplyMeta.name}** (${payOpt.label}) cho **${V20_SHOP_BY_ID[shop.shop_type]?.name || shop.shop_type}** trong **24 giờ**!`,
+    };
+  });
+}
+
+// =========================================================================
+// PET WALLET, AUTO-ALLOWANCE, LOCKED WALLET, DISCONTENT & HYBRID POOL SETTLE
+// =========================================================================
+async function atomicAddPetBondPoints(petId, delta, maxPts = 12000, userId = null) {
+  const cleanDelta = Math.max(0, Math.floor(Number(delta) || 0));
+  if (!cleanDelta || !petId) return null;
+  if (!supabase) {
+    if (userId) {
+      const p = (memQuanliStore.pets.get(String(userId)) || []).find((x) => Number(x.pet_id) === Number(petId));
+      if (p) {
+        p.affection_points = Math.min(maxPts, Number(p.affection_points || 0) + cleanDelta);
+        return p.affection_points;
+      }
+    }
+    return null;
+  }
+  const { data } = await supabase.rpc('rpc_quanli_atomic_bond_add', {
+    p_pet_id: Number(petId),
+    p_delta: cleanDelta,
+    p_max_pts: maxPts,
+  });
+  return data;
+}
+
+async function atomicAddPetExp(petId, expDelta, userId = null) {
+  const cleanExp = Math.max(0, Math.floor(Number(expDelta) || 0));
+  if (!cleanExp || !petId) return null;
+  if (!supabase) {
+    if (userId) {
+      const p = (memQuanliStore.pets.get(String(userId)) || []).find((x) => Number(x.pet_id) === Number(petId));
+      if (p) {
+        let lv = Math.max(1, Number(p.level || 1));
+        let curExp = Math.max(0, Number(p.exp || 0)) + cleanExp;
+        while (lv < 100 && curExp >= lv * 100) {
+          curExp -= lv * 100;
+          lv += 1;
+        }
+        p.level = lv;
+        p.exp = curExp;
+        return { level: lv, exp: curExp };
+      }
+    }
+    return null;
+  }
+  const { data: pRow, error: readErr } = await supabase
+    .from('user_pets')
+    .select('pet_id, level, exp')
+    .eq('pet_id', Number(petId))
+    .maybeSingle();
+  if (readErr || !pRow) return null;
+  let lv = Math.max(1, Number(pRow.level || 1));
+  let curExp = Math.max(0, Number(pRow.exp || 0)) + cleanExp;
+  while (lv < 100 && curExp >= lv * 100) {
+    curExp -= lv * 100;
+    lv += 1;
+  }
+  await supabase.from('user_pets').update({ level: lv, exp: curExp }).eq('pet_id', Number(petId));
+  return { level: lv, exp: curExp };
+}
+
+export async function grantLockedPetWalletLt(userId, amountLt, options = {}) {
+  const uid = sanitizeUserId(userId);
+  const delta = Math.max(0, Math.floor(Number(amountLt) || 0));
+  if (!uid || delta <= 0) return { success: false, locked_pet_wallet_lt: 0 };
+
+  const exec = async () => {
+    if (!supabase) {
+      const p = await ensureAndLoadProfile(uid);
+      p.locked_pet_wallet_lt = Number(p.locked_pet_wallet_lt || 0) + delta;
+      return { success: true, locked_pet_wallet_lt: p.locked_pet_wallet_lt };
+    }
+    const p = await ensureAndLoadProfile(uid);
+    const next = Number(p.locked_pet_wallet_lt || 0) + delta;
+    const { error } = await supabase
+      .from('user_quanli_profiles')
+      .update({ locked_pet_wallet_lt: next, updated_at: new Date().toISOString() })
+      .eq('user_id', uid);
+    if (error) {
+      return { success: false, error: 'LOCKED_WALLET_GRANT_FAILED', locked_pet_wallet_lt: Number(p.locked_pet_wallet_lt || 0) };
+    }
+    return { success: true, locked_pet_wallet_lt: next };
+  };
+  return options.skipLock ? exec() : withQuanliLock(uid, exec);
+}
+
+export async function depositPetWallet(userId, amountLt, petId = null, options = {}) {
+  const uid = sanitizeUserId(userId);
+  const amt = Math.floor(Number(amountLt) || 0);
+  if (!uid || amt <= 0) {
+    return { success: false, status: 200, error: 'INVALID_AMOUNT', message: 'Số Linh Thạch nạp ví bé phải lớn hơn 0.' };
+  }
+
+  return withQuanliLock(uid, async () => {
+    const user = await loadUserRow(uid);
+    if (!user) return { success: false, status: 200, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ.' };
+    const pets = await loadUserPets(uid);
+    const pet = (petId ? pets.find((p) => Number(p.pet_id) === Number(petId)) : null) || pets.find((p) => p.is_active) || pets[0];
+    if (!pet) return { success: false, status: 200, error: 'PET_NOT_FOUND', message: 'Bạn chưa sở hữu Linh Thú nào!' };
+
+    if (!supabase) {
+      if (Number(user.linh_thach || 0) < amt) {
+        return { success: false, status: 200, error: 'INSUFFICIENT_USER_LT', message: `Không đủ Linh Thạch (${Number(user.linh_thach || 0).toLocaleString('vi-VN')} < ${amt.toLocaleString('vi-VN')}).` };
+      }
+      user.linh_thach = Number(user.linh_thach || 0) - amt;
+      pet.wallet_lt = Number(pet.wallet_lt || 0) + amt;
+      pet.last_deposit_at = (options.now instanceof Date ? options.now : new Date()).toISOString();
+      await invalidateDungeonCacheSafe(uid);
+      return {
+        success: true,
+        status: 200,
+        pet_id: pet.pet_id,
+        pet_name: pet.pet_name,
+        amount_lt: amt,
+        user_linh_thach: user.linh_thach,
+        pet_wallet_lt: pet.wallet_lt,
+        message: `${em('pet_wallet_pouch', em('su_linhthach'))} Đã nạp **+${amt.toLocaleString('vi-VN')} LT** vào ví tiêu vặt của **${pet.pet_name}** (Số dư ví bé: **${pet.wallet_lt.toLocaleString('vi-VN')} LT**).`,
+      };
+    }
+
+    const { data: rpcRes, error: rpcErr } = await supabase.rpc('rpc_quanli_deposit_pet_wallet', {
+      p_user_id: uid,
+      p_pet_id: Number(pet.pet_id),
+      p_amount_lt: amt,
+      p_mode: 'deposit',
+    });
+    if (rpcErr || !rpcRes?.ok) {
+      return {
+        success: false,
+        status: 200,
+        error: rpcRes?.error || 'DEPOSIT_FAILED',
+        message: rpcRes?.error === 'INSUFFICIENT_USER_LT'
+          ? 'Số dư Linh Thạch ví chính không đủ!'
+          : 'Không thể nạp ví tiêu vặt lúc này.',
+      };
+    }
+
+    await invalidateDungeonCacheSafe(uid);
+    return {
+      success: true,
+      status: 200,
+      pet_id: pet.pet_id,
+      pet_name: pet.pet_name,
+      amount_lt: amt,
+      user_linh_thach: Number(rpcRes.user_linh_thach || 0),
+      pet_wallet_lt: Number(rpcRes.pet_wallet_lt || 0),
+      message: `${em('pet_wallet_pouch', em('su_linhthach'))} Đã nạp **+${amt.toLocaleString('vi-VN')} LT** vào ví tiêu vặt của **${pet.pet_name}** (Số dư ví bé: **${Number(rpcRes.pet_wallet_lt || 0).toLocaleString('vi-VN')} LT**).`,
+    };
+  });
+}
+
+export async function withdrawPetWallet(userId, amountLt, petId = null, options = {}) {
+  const uid = sanitizeUserId(userId);
+  const amt = Math.floor(Number(amountLt) || 0);
+  if (!uid || amt <= 0) {
+    return { success: false, status: 200, error: 'INVALID_AMOUNT', message: 'Số Linh Thạch rút phải lớn hơn 0.' };
+  }
+
+  return withQuanliLock(uid, async () => {
+    const now = options.now instanceof Date ? options.now : new Date();
+    const user = await loadUserRow(uid);
+    if (!user) return { success: false, status: 200, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ.' };
+    const profile = await ensureAndLoadProfile(uid);
+    const pets = await loadUserPets(uid);
+    const pet = (petId ? pets.find((p) => Number(p.pet_id) === Number(petId)) : null) || pets.find((p) => p.is_active) || pets[0];
+    if (!pet) return { success: false, status: 200, error: 'PET_NOT_FOUND', message: 'Không tìm thấy Linh Thú.' };
+
+    // locked_pet_wallet_lt is STRICTLY non-withdrawable — NEVER touches it
+    const walletLt = Number(pet.wallet_lt || 0);
+    if (walletLt < amt) {
+      const locked = Number(profile.locked_pet_wallet_lt || 0);
+      return {
+        success: false,
+        status: 200,
+        error: locked > 0 ? 'LOCKED_WALLET_NON_WITHDRAWABLE' : 'INSUFFICIENT_PET_WALLET',
+        message: locked > 0
+          ? `Quỹ tiêu vặt sự kiện (**${locked.toLocaleString('vi-VN')} LT**) chỉ dùng cho Linh Thú đi dạo phố, KHÔNG thể rút về ví chính! Ví cá nhân của bé chỉ có **${walletLt.toLocaleString('vi-VN')} LT**.`
+          : `Ví riêng của bé chỉ có **${walletLt.toLocaleString('vi-VN')} LT**, không đủ để rút **${amt.toLocaleString('vi-VN')} LT**!`,
+      };
+    }
+
+    const lastDepMs = pet.last_deposit_at ? new Date(pet.last_deposit_at).getTime() : 0;
+    const isGraceFree = lastDepMs > 0 && (now.getTime() - lastDepMs) <= GRACE_WITHDRAW_MS;
+    const mode = isGraceFree ? 'withdraw_free' : 'withdraw_emergency';
+
+    if (!isGraceFree) {
+      if (lastDepMs > 0 && (now.getTime() - lastDepMs) < EMERGENCY_DEPOSIT_DELAY_MS && !options.bypass24hDelay) {
+        const remHrs = Math.ceil((EMERGENCY_DEPOSIT_DELAY_MS - (now.getTime() - lastDepMs)) / HOUR_MS);
+        return {
+          success: false,
+          status: 200,
+          error: 'EMERGENCY_WITHDRAW_24H_DELAY',
+          remaining_hours: remHrs,
+          message: `Đã qua 10 phút hoàn miễn phí. Rút khẩn cấp yêu cầu chờ đủ **24 giờ** sau lần nạp gần nhất *(còn ${remHrs} giờ)*!`,
+        };
+      }
+      const lastWdMs = pet.last_withdraw_at ? new Date(pet.last_withdraw_at).getTime() : 0;
+      if (lastWdMs > 0 && (now.getTime() - lastWdMs) < EMERGENCY_WEEKLY_COOLDOWN_MS) {
+        const remDays = Math.ceil((EMERGENCY_WEEKLY_COOLDOWN_MS - (now.getTime() - lastWdMs)) / DAY_MS);
+        return {
+          success: false,
+          status: 200,
+          error: 'EMERGENCY_WITHDRAW_WEEKLY_LIMIT',
+          remaining_days: remDays,
+          message: `Mỗi Linh Thú chỉ được rút khẩn tối đa **1 lần/tuần** *(còn ${remDays} ngày)*!`,
+        };
+      }
+      const budget = computePetDailyBudget(pet, null, getShopCfgSafe());
+      if (walletLt - amt < budget.min) {
+        return {
+          success: false,
+          status: 200,
+          error: 'KEEP_MIN_ALLOWANCE',
+          required_min_lt: budget.min,
+          message: `Rút khẩn cấp bắt buộc phải giữ lại trong ví bé tối thiểu **1 ngày tiêu vặt (${budget.min.toLocaleString('vi-VN')} LT)**!`,
+        };
+      }
+    }
+
+    if (!supabase) {
+      const fee = mode === 'withdraw_emergency' ? Math.min(amt, Math.max(1, Math.floor(amt * 0.05))) : 0;
+      const net = amt - fee;
+      pet.wallet_lt = walletLt - amt;
+      user.linh_thach = Number(user.linh_thach || 0) + net;
+      if (mode === 'withdraw_emergency') pet.last_withdraw_at = now.toISOString();
+      await invalidateDungeonCacheSafe(uid);
+      return {
+        success: true,
+        status: 200,
+        mode,
+        amount_lt: amt,
+        fee_lt: fee,
+        net_lt: net,
+        pet_wallet_lt: pet.wallet_lt,
+        locked_pet_wallet_lt: Number(profile.locked_pet_wallet_lt || 0),
+        user_linh_thach: user.linh_thach,
+        message: `${em('pet_wallet_pouch', em('su_linhthach'))} Rút ${isGraceFree ? 'nhầm miễn phí' : 'khẩn cấp (-5% thuế)'} thành công **+${net.toLocaleString('vi-VN')} LT** về ví chính *(phí: ${fee.toLocaleString('vi-VN')} LT)*.`,
+      };
+    }
+
+    const { data: rpcRes, error: rpcErr } = await supabase.rpc('rpc_quanli_deposit_pet_wallet', {
+      p_user_id: uid,
+      p_pet_id: Number(pet.pet_id),
+      p_amount_lt: amt,
+      p_mode: mode,
+    });
+    if (rpcErr || !rpcRes?.ok) {
+      return { success: false, status: 200, error: rpcRes?.error || 'WITHDRAW_FAILED', message: 'Không thể rút ví tiêu vặt.' };
+    }
+    await invalidateDungeonCacheSafe(uid);
+    return {
+      success: true,
+      status: 200,
+      mode,
+      amount_lt: Number(rpcRes.amount_lt || amt),
+      fee_lt: Number(rpcRes.fee_lt || 0),
+      net_lt: Number(rpcRes.net_lt || amt),
+      pet_wallet_lt: Number(rpcRes.pet_wallet_lt || 0),
+      locked_pet_wallet_lt: Number(profile.locked_pet_wallet_lt || 0),
+      user_linh_thach: Number(rpcRes.user_linh_thach || 0),
+      message: `${em('pet_wallet_pouch', em('su_linhthach'))} Rút ${isGraceFree ? 'nhầm miễn phí' : 'khẩn cấp (-5% thuế)'} thành công **+${Number(rpcRes.net_lt || amt).toLocaleString('vi-VN')} LT** về ví chính *(phí: ${Number(rpcRes.fee_lt || 0).toLocaleString('vi-VN')} LT)*.`,
+    };
+  });
+}
+
+export async function emergencyReliefDiscontent(userId, petId = null, options = {}) {
+  const uid = sanitizeUserId(userId);
+  if (!uid) return { success: false, status: 200, error: 'INVALID_USER_ID', message: 'ID không hợp lệ.' };
+
+  return withQuanliLock(uid, async () => {
+    const user = await loadUserRow(uid);
+    if (!user) return { success: false, status: 200, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ.' };
+    const profile = await ensureAndLoadProfile(uid);
+    const pets = await loadUserPets(uid);
+    const pet = (petId ? pets.find((p) => Number(p.pet_id) === Number(petId)) : null) || pets.find((p) => p.is_active) || pets[0];
+    if (!pet) return { success: false, status: 200, error: 'PET_NOT_FOUND', message: 'Không tìm thấy Linh Thú.' };
+
+    const curDiscontent = Math.min(100, Math.max(0, Number(pet.discontent || 0)));
+    if (curDiscontent <= 65) {
+      return { success: false, status: 200, error: 'NO_RELIEF_NEEDED', message: `Độ Khó Chịu của **${pet.pet_name}** hiện là \`${curDiscontent}%\` (<= 65%), chưa cần Bồi Thường Khẩn.` };
+    }
+
+    const budget = getEffectiveBudgetWithPeakGuard(pet, profile, getQuanliVnDateKey(options.now || new Date()));
+    const reliefCost = budget.min;
+    if (Number(user.linh_thach || 0) < reliefCost) {
+      return {
+        success: false,
+        status: 200,
+        error: 'INSUFFICIENT_LT',
+        required_lt: reliefCost,
+        message: `Bồi Thường Khẩn cho **${pet.pet_name}** cần **${reliefCost.toLocaleString('vi-VN')} LT** *(1x ngân sách ngày tối thiểu)*!`,
+      };
+    }
+
+    const nextDiscontent = curDiscontent >= 100 ? 65 : Math.min(65, Math.max(0, curDiscontent - 35));
+    const nextBal = Number(user.linh_thach || 0) - reliefCost;
+    const nowIso = (options.now instanceof Date ? options.now : new Date()).toISOString();
+
+    if (!supabase) {
+      user.linh_thach = nextBal;
+      pet.discontent = nextDiscontent;
+    } else {
+      const { error: uErr } = await supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', uid);
+      if (uErr) return { success: false, status: 200, error: 'RELIEF_FAILED', message: 'Không thể trừ Linh Thạch khi bồi thường khẩn.' };
+      const { error: pErr } = await supabase.from('user_pets').update({ discontent: nextDiscontent }).eq('pet_id', pet.pet_id);
+      if (pErr) {
+        try { await supabase.from('users').update({ linh_thach: Number(user.linh_thach || 0), updated_at: nowIso }).eq('user_id', uid); } catch {}
+        return { success: false, status: 200, error: 'RELIEF_FAILED', message: 'Không thể cập nhật Độ Khó Chịu.' };
+      }
+      pet.discontent = nextDiscontent;
+    }
+    await invalidateDungeonCacheSafe(uid);
+
+    return {
+      success: true,
+      status: 200,
+      pet_id: pet.pet_id,
+      cost_lt: reliefCost,
+      old_discontent: curDiscontent,
+      new_discontent: nextDiscontent,
+      user_linh_thach: nextBal,
+      message: `${em('pet_wallet_pouch', em('su_sparkle'))} Đã Bồi Thường Khẩn **-${reliefCost.toLocaleString('vi-VN')} LT**! Độ Khó Chịu của **${pet.pet_name}** hạ ngay từ \`${curDiscontent}%\` -> \`${nextDiscontent}%\` (được phép xuất chiến lại!).`,
+    };
+  });
+}
+
+export function getEffectiveBudgetWithPeakGuard(pet, profile, dateKey) {
+  const cfg = getShopCfgSafe();
+  const baseBudget = computePetDailyBudget(pet, null, cfg);
+  if (!profile || profile.peak_active_date !== dateKey || !profile.peak_active_rarity_key) {
+    return baseBudget;
+  }
+  const curRank = BUDGET_TIER_RANK[baseBudget.tier_key] || 1;
+  const peakRank = BUDGET_TIER_RANK[profile.peak_active_rarity_key] || 1;
+  if (peakRank <= curRank) return baseBudget;
+
+  // Peak rarity swap guard: enforce the higher tier's min/max floor
+  const peakKey = String(profile.peak_active_rarity_key || 'common');
+  const peakBaseRarity = ['common', 'rare', 'epic', 'mythic', 'hon_nguyen'].includes(peakKey) ? peakKey : 'mythic';
+  const syntheticPeakPet = {
+    pet_type: pet?.pet_type,
+    rarity_key: peakBaseRarity,
+    is_unique: peakKey === 'unique_supreme',
+    is_evolved: peakKey === 'evolved_supreme',
+    is_hon_nguyen: peakKey === 'hon_nguyen',
+    hon_nguyen_at: peakKey === 'hon_nguyen' ? '2026-01-01' : null,
+    is_kemonomimi: Boolean(pet?.is_kemonomimi),
+    base_power: Number(pet?.base_power || pet?.power_score || 0),
+    power_score: Number(pet?.power_score || pet?.base_power || 0),
+  };
+  const peakBudget = computePetDailyBudget(syntheticPeakPet, null, cfg);
+  return {
+    ...baseBudget,
+    min: Math.max(baseBudget.min, peakBudget.min),
+    max: Math.max(baseBudget.max, peakBudget.max),
+    target: Math.max(baseBudget.target, peakBudget.target),
+    spoiled_threshold: Math.max(baseBudget.spoiled_threshold, peakBudget.spoiled_threshold),
+    peak_guarded: true,
+    peak_rarity_key: profile.peak_active_rarity_key,
+  };
+}
+
+async function updatePeakActiveRarityForDate(uid, profile, pet, dateKey) {
+  if (!pet || !profile) return profile;
+  const tierKey = resolvePetBudgetTierKey(pet);
+  const curRank = BUDGET_TIER_RANK[tierKey] || 1;
+  const prevRank = profile.peak_active_date === dateKey
+    ? (BUDGET_TIER_RANK[profile.peak_active_rarity_key] || 0)
+    : 0;
+  if (curRank >= prevRank || profile.peak_active_date !== dateKey) {
+    const patch = {
+      peak_active_pet_id: Number(pet.pet_id),
+      peak_active_rarity_key: curRank >= prevRank ? tierKey : profile.peak_active_rarity_key,
+      peak_active_date: dateKey,
+    };
+    await updateProfileFields(uid, patch);
+    Object.assign(profile, patch);
+  }
+  return profile;
+}
+
+function rollSouvenirItem(seedStr) {
+  const totalW = QUANLI_SOUVENIRS.reduce((acc, s) => acc + s.weight, 0);
+  let cursor = deterministicFloat(seedStr) * totalW;
+  for (const s of QUANLI_SOUVENIRS) {
+    cursor -= s.weight;
+    if (cursor <= 0) return s;
+  }
+  return QUANLI_SOUVENIRS[0];
+}
+
+function listVnDateKeysBetween(startDate, endDate, maxDays = 14) {
+  const keys = [];
+  const startKey = getQuanliVnDateKey(startDate);
+  const endKey = getQuanliVnDateKey(endDate);
+  if (startKey >= endKey) return keys;
+  const [sy, sm, sd] = startKey.split('-').map(Number);
+  const [ey, emM, ed] = endKey.split('-').map(Number);
+  let curMs = Date.UTC(sy, sm - 1, sd);
+  const endMs = Date.UTC(ey, emM - 1, ed);
+  while (curMs < endMs && keys.length < maxDays) {
+    const d = new Date(curMs);
+    keys.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`);
+    curMs += DAY_MS;
+  }
+  return keys;
+}
+
+async function pickRealVipTargetShop(uid, userRow, activePet, seasonId) {
+  const taste = PET_TASTE_BY_TYPE[activePet?.pet_type];
+  const candidateShopTypes = taste?.favorite_shops?.length ? taste.favorite_shops : ['milk_tea'];
+  const pickedType = candidateShopTypes[0];
+
+  let targetShop = null;
+  let socialTag = null;
+  let tipMult = 1.0;
+
+  if (!supabase) {
+    // Never allow self-visit: visitorUserId !== shopOwnerId
+    for (const [ownerId, sList] of memQuanliStore.shops.entries()) {
+      if (String(ownerId) === String(uid)) continue;
+      for (const s of sList) {
+        if (!targetShop || candidateShopTypes.includes(s.shop_type)) {
+          const ownerIsSpouse = userRow?.marry_user_id && String(userRow.marry_user_id) === String(ownerId);
+          const ownerUser = memQuanliStore.users.get(String(ownerId));
+          const ownerSameClan = userRow?.clan_id && ownerUser?.clan_id === userRow.clan_id;
+          if (ownerIsSpouse) {
+            targetShop = s;
+            socialTag = 'marry';
+            tipMult = 1.2;
+            break;
+          }
+          if (ownerSameClan && socialTag !== 'marry') {
+            targetShop = s;
+            socialTag = 'clan';
+          } else if (!targetShop) {
+            targetShop = s;
+          }
+        }
+      }
+      if (socialTag === 'marry') break;
+    }
+  } else {
+    // Check spouse shops first (x4 weight +20% tip)
+    if (userRow?.marry_user_id && String(userRow.marry_user_id) !== String(uid)) {
+      const { data: spShops } = await supabase
+        .from('user_shops')
+        .select('*')
+        .eq('user_id', String(userRow.marry_user_id))
+        .limit(4);
+      if (spShops?.length) {
+        targetShop = spShops.find((s) => candidateShopTypes.includes(s.shop_type)) || spShops[0];
+        socialTag = 'marry';
+        tipMult = 1.2;
+      }
+    }
+    if (!targetShop) {
+      const { data: pubShops } = await supabase
+        .from('user_shops')
+        .select('*')
+        .neq('user_id', uid)
+        .in('shop_type', candidateShopTypes)
+        .limit(6);
+      if (pubShops?.length) {
+        targetShop = pubShops[0];
+      }
+    }
+  }
+
+  return {
+    shopType: targetShop?.shop_type || pickedType,
+    shopOwnerId: targetShop?.user_id || null,
+    socialTag,
+    tipMult,
+    seasonId,
+  };
+}
+
+/**
+ * Settle chi tiêu, ví khóa, độ khó chịu, auto-allowance, Daily Spoiled Bonus & quà mang về cho Pet Chính.
+ */
+export async function settleActivePetShoppingAndDiscontent(userId, options = {}) {
+  const uid = sanitizeUserId(userId);
+  if (!uid) return null;
+
+  const runSettle = async () => {
+    const now = options.now instanceof Date ? options.now : new Date();
+    const user = await loadUserRow(uid);
+    if (!user) return null;
+    const profile = await ensureAndLoadProfile(uid);
+    const pets = await loadUserPets(uid);
+    const pet = options.targetPetId
+      ? pets.find((p) => Number(p.pet_id) === Number(options.targetPetId)) || null
+      : (pets.find((p) => p.is_active) || null);
+    if (!pet) return null;
+
+    const todayKey = getQuanliVnDateKey(now);
+    await updatePeakActiveRarityForDate(uid, profile, pet, todayKey);
+
+    const hadNullClock = !pet.last_shopping_settled_at;
+    const lastSettledDate = pet.last_shopping_settled_at ? new Date(pet.last_shopping_settled_at) : now;
+    const dayKeysToSettle = Array.isArray(options.forceDayKeys)
+      ? options.forceDayKeys
+      : listVnDateKeysBetween(lastSettledDate, now);
+
+    const isFrozen = isActivePetFrozenFromDiscontent(pet, profile);
+    if (isFrozen) {
+      if (hadNullClock || dayKeysToSettle.length > 0 || options.forceAdvanceFrozen) {
+        const nowIso = now.toISOString();
+        if (!supabase) {
+          pet.last_shopping_settled_at = nowIso;
+        } else {
+          await supabase.from('user_pets').update({ last_shopping_settled_at: nowIso }).eq('pet_id', pet.pet_id);
+          pet.last_shopping_settled_at = nowIso;
+        }
+      }
+      return {
+        settled: false,
+        frozen: true,
+        pet_id: pet.pet_id,
+        discontent: Number(pet.discontent || 0),
+        days_settled: 0,
+      };
+    }
+
+    if (dayKeysToSettle.length === 0) {
+      if (hadNullClock) {
+        const nowIso = now.toISOString();
+        if (!supabase) {
+          pet.last_shopping_settled_at = nowIso;
+        } else {
+          await supabase.from('user_pets').update({ last_shopping_settled_at: nowIso }).eq('pet_id', pet.pet_id);
+          pet.last_shopping_settled_at = nowIso;
+        }
+      }
+      return {
+        settled: false,
+        frozen: false,
+        pet_id: pet.pet_id,
+        discontent: Number(pet.discontent || 0),
+        days_settled: 0,
+      };
+    }
+
+    const shopCfg = getShopCfgSafe();
+    const dailyGain = Math.max(1, Number(shopCfg.discontentDailyGain ?? 34));
+    const currentHourEpoch = getVnHourEpoch(now);
+    const season = getCurrentQuanliSeason(now, shopCfg.seasonOverride);
+
+    let settledDays = 0;
+    let totalSpentAll = 0;
+    let totalCashbackAll = 0;
+    let lastSummary = pet.last_shop_summary || {};
+    const grantedSouvenirs = [];
+
+    for (const dayKey of dayKeysToSettle) {
+      const budget = getEffectiveBudgetWithPeakGuard(pet, profile, dayKey);
+      const mode = String(pet.auto_allowance_mode || 'off');
+
+      // 1. Auto-allowance top-up before pet leaves for street
+      if (mode !== 'off' && pet.auto_allowance_last_date !== dayKey) {
+        const desiredFund = mode === 'max' ? budget.max : mode === 'cp' ? budget.target : budget.min;
+        const currentTotalSpendable = Number(profile.locked_pet_wallet_lt || 0) + Number(pet.wallet_lt || 0);
+        const topUpNeed = Math.max(0, desiredFund - currentTotalSpendable);
+        const userLt = Number(user.linh_thach || 0);
+        const topUpAmt = Math.min(topUpNeed, userLt);
+        if (topUpAmt > 0) {
+          user.linh_thach = userLt - topUpAmt;
+          pet.wallet_lt = Number(pet.wallet_lt || 0) + topUpAmt;
+          if (supabase) {
+            await Promise.all([
+              supabase.from('users').update({ linh_thach: user.linh_thach }).eq('user_id', uid),
+              supabase.from('user_pets').update({
+                wallet_lt: pet.wallet_lt,
+                auto_allowance_last_date: dayKey,
+              }).eq('pet_id', pet.pet_id),
+            ]);
+          } else {
+            pet.auto_allowance_last_date = dayKey;
+          }
+          // Non-soft-lock quest tracking hook (Tier B #5)
+          memQuanliStore.questCalls.push({ userId: uid, dayKey, quanliDelta: 1, topUpAmt });
+          await trackQuestActivity(uid, { quanliDelta: 1, now }).catch(() => {});
+        } else if (supabase) {
+          await supabase.from('user_pets').update({ auto_allowance_last_date: dayKey }).eq('pet_id', pet.pet_id);
+          pet.auto_allowance_last_date = dayKey;
+        } else {
+          pet.auto_allowance_last_date = dayKey;
+        }
+      }
+
+      // 2. Spend priority: locked_pet_wallet_lt ALWAYS before user_pets.wallet_lt
+      const curLocked = Number(profile.locked_pet_wallet_lt || 0);
+      const curWallet = Number(pet.wallet_lt || 0);
+      const spendCap = mode === 'min'
+        ? Math.min(budget.min, curLocked + curWallet)
+        : Math.min(budget.max, curLocked + curWallet);
+
+      const spendLocked = Math.min(curLocked, spendCap);
+      const spendWallet = Math.max(0, spendCap - spendLocked);
+      const paidTotal = spendLocked + spendWallet;
+
+      // 3. Discontent transitions
+      let nextDiscontent = Number(pet.discontent || 0);
+      if (paidTotal >= budget.max) {
+        nextDiscontent = Math.max(0, nextDiscontent - 35);
+      } else if (paidTotal >= budget.min) {
+        nextDiscontent = Math.max(0, nextDiscontent - 20);
+      } else if (paidTotal <= 0) {
+        nextDiscontent = Math.min(100, nextDiscontent + dailyGain);
+      } else {
+        const deficitRatio = Math.max(0, Math.min(1, (budget.min - paidTotal) / Math.max(1, budget.min)));
+        const gain = Math.max(5, Math.ceil(dailyGain * deficitRatio));
+        nextDiscontent = Math.min(100, nextDiscontent + gain);
+      }
+
+      // Newbie shield (<Lv.15 or common caps at 50%)
+      const resD = resolveEffectiveDiscontent(nextDiscontent, pet, user.level);
+      nextDiscontent = resD.effectiveDiscontent;
+
+      // 4. Daily Spoiled Bonus (paid > min -> +300..+600 bond once/day/account & 12%..20% cashback capped at 20% * max)
+      let bondDelta = 0;
+      let cashbackLt = 0;
+      let souvenirPayload = null;
+      if (paidTotal > budget.min) {
+        const spoilRatio = budget.max > budget.min
+          ? Math.min(1, Math.max(0, (paidTotal - budget.min) / (budget.max - budget.min)))
+          : 1;
+        if (profile.last_quanli_bond_date !== dayKey) {
+          bondDelta = Math.round(300 + 300 * spoilRatio);
+          profile.last_quanli_bond_date = dayKey;
+        }
+        const cashbackRate = 0.12 + 0.08 * spoilRatio;
+        const maxCashbackCap = Math.floor(budget.max * 0.2);
+        cashbackLt = Math.min(maxCashbackCap, Math.floor(paidTotal * cashbackRate));
+
+        // Roll Non-P2W Souvenir when paid >= max (once per day)
+        if (paidTotal >= budget.max) {
+          const souv = rollSouvenirItem(`souvenir:${uid}:${pet.pet_id}:${dayKey}`);
+          grantedSouvenirs.push(souv);
+          if (souv.effect_kind === 'exp_buff') {
+            souvenirPayload = {
+              id: souv.id,
+              name: souv.name,
+              exp_pct: souv.exp_pct,
+              granted_at: now.toISOString(),
+              expires_at: new Date(now.getTime() + souv.duration_hours * HOUR_MS).toISOString(),
+            };
+          } else if (souv.effect_kind === 'job_explorer_boost' || souv.effect_kind === 'vein_fatigue_reduce') {
+            souvenirPayload = {
+              id: souv.id,
+              name: souv.name,
+              discount_pct: souv.discount_pct || 0,
+              fatigue_reduce_pct: souv.fatigue_reduce_pct || 0,
+              uses_left: 1,
+              granted_at: now.toISOString(),
+              expires_at: new Date(now.getTime() + souv.duration_hours * HOUR_MS).toISOString(),
+            };
+          } else if (souv.effect_kind === 'instant_essence_stone') {
+            const essGain = deterministicInt(`souv_ess:${uid}:${dayKey}`, souv.essence_min, souv.essence_max);
+            user.farm_essence = Number(user.farm_essence || 0) + essGain;
+            if (supabase) {
+              await supabase.from('users').update({ farm_essence: user.farm_essence }).eq('user_id', uid);
+            }
+          } else if (souv.effect_kind === 'bond_and_clan_exp') {
+            bondDelta += Number(souv.bond_bonus || 60);
+            if (user.clan_id && supabase) {
+              const { data: clanRow } = await supabase.from('clans').select('total_exp').eq('clan_id', user.clan_id).maybeSingle();
+              if (clanRow) {
+                await supabase.from('clans').update({ total_exp: Number(clanRow.total_exp || 0) + Number(souv.clan_exp || 150) }).eq('clan_id', user.clan_id);
+              }
+            } else if (user.clan_id && memQuanliStore.clans.has(String(user.clan_id))) {
+              const c = memQuanliStore.clans.get(String(user.clan_id));
+              c.total_exp = Number(c.total_exp || 0) + Number(souv.clan_exp || 150);
+            }
+          }
+        }
+      }
+
+      // 5. Real VIP Hybrid Pool visit & Social hooks (/marry & /giatoc)
+      const vipDest = await pickRealVipTargetShop(uid, user, pet, season.season_id);
+      let poolVipEntry = {};
+      if (paidTotal > 0) {
+        poolVipEntry = {
+          visitor_user_id: uid,
+          pet_type: pet.pet_type,
+          pet_name: pet.pet_name,
+          spent_lt: paidTotal,
+          social_tag: vipDest.socialTag,
+          day_key: dayKey,
+        };
+        if (user.clan_id) {
+          const treasuryCut = Math.max(1, Math.floor(paidTotal * 0.05));
+          if (!supabase) {
+            const c = memQuanliStore.clans.get(String(user.clan_id));
+            if (c) c.clan_treasury = Number(c.clan_treasury || 0) + treasuryCut;
+            memQuanliStore.clanWarCalls.push({ clanId: user.clan_id, points: 10 });
+          } else {
+            const { data: clanRow } = await supabase.from('clans').select('clan_treasury').eq('clan_id', user.clan_id).maybeSingle();
+            if (clanRow) {
+              await supabase.from('clans').update({ clan_treasury: Number(clanRow.clan_treasury || 0) + treasuryCut }).eq('clan_id', user.clan_id);
+            }
+            await recordClanWarScore(user.clan_id, 10).catch(() => {});
+          }
+        }
+      }
+
+      const settledTimestamp = new Date(now.getTime() - (dayKeysToSettle.length - 1 - settledDays) * 1000).toISOString();
+      const summaryJson = {
+        date: dayKey,
+        shop_type: vipDest.shopType,
+        shop_name: V20_SHOP_BY_ID[vipDest.shopType]?.name || vipDest.shopType,
+        spent_locked: spendLocked,
+        spent_wallet: spendWallet,
+        spent_total: paidTotal,
+        cashback_lt: cashbackLt,
+        bond_delta: bondDelta,
+        discontent_after: nextDiscontent,
+        souvenir: grantedSouvenirs[grantedSouvenirs.length - 1]?.id || null,
+        social_tag: vipDest.socialTag,
+      };
+
+      const validExistingBuffs = (Array.isArray(pet.active_souvenir_buffs) ? pet.active_souvenir_buffs : [])
+        .filter((b) => (!b.expires_at || new Date(b.expires_at).getTime() > now.getTime()) && (b.uses_left === undefined || b.uses_left > 0));
+      const nextSouvenirArr = souvenirPayload ? [...validExistingBuffs, souvenirPayload] : validExistingBuffs;
+
+      if (!supabase) {
+        user.linh_thach = Number(user.linh_thach || 0) + cashbackLt;
+        profile.locked_pet_wallet_lt = Math.max(0, curLocked - spendLocked);
+        pet.wallet_lt = Math.max(0, curWallet - spendWallet);
+        pet.discontent = nextDiscontent;
+        pet.total_spent_lt = Number(pet.total_spent_lt || 0) + paidTotal;
+        pet.last_shopping_settled_at = settledTimestamp;
+        pet.last_shop_summary = summaryJson;
+        pet.daily_shop_bond_date = bondDelta > 0 ? todayKey : pet.daily_shop_bond_date;
+        pet.daily_shop_bond_pts = bondDelta > 0 ? bondDelta : pet.daily_shop_bond_pts;
+        pet.affection_points = Math.min(12000, Number(pet.affection_points || 0) + bondDelta);
+        pet.active_souvenir_buffs = nextSouvenirArr;
+        if (paidTotal > 0) {
+          const pk = `${currentHourEpoch}:${vipDest.shopType}`;
+          const existingPool = memQuanliStore.pools.get(pk) || {
+            hour_epoch: currentHourEpoch,
+            shop_type: vipDest.shopType,
+            real_pet_visits: 0,
+            real_pet_spend_lt: 0,
+            active_shop_count: 1,
+            top_vip_visitors: [],
+          };
+          existingPool.real_pet_visits += 1;
+          existingPool.real_pet_spend_lt += paidTotal;
+          existingPool.top_vip_visitors = [poolVipEntry, ...(existingPool.top_vip_visitors || [])].slice(0, 12);
+          memQuanliStore.pools.set(pk, existingPool);
+        }
+      } else {
+        const { data: rpcRes, error: rpcErr } = await supabase.rpc('rpc_quanli_settle_pet_shopping', {
+          p_user_id: uid,
+          p_pet_id: Number(pet.pet_id),
+          p_spend_locked: spendLocked,
+          p_spend_wallet: spendWallet,
+          p_cashback_lt: cashbackLt,
+          p_bond_delta: bondDelta,
+          p_bond_date: bondDelta > 0 ? todayKey : null,
+          p_new_discontent: nextDiscontent,
+          p_settled_at: settledTimestamp,
+          p_summary_json: summaryJson,
+          p_souvenir_json: nextSouvenirArr,
+          p_pool_hour: paidTotal > 0 ? currentHourEpoch : null,
+          p_pool_shop_type: paidTotal > 0 ? vipDest.shopType : null,
+          p_pool_vip_entry: paidTotal > 0 ? poolVipEntry : null,
+        });
+        if (rpcErr || !rpcRes?.ok) {
+          throw new Error(`rpc_quanli_settle_pet_shopping failed: ${rpcErr?.message || rpcRes?.error || 'UNKNOWN'}`);
+        }
+        user.linh_thach = Number(rpcRes.user_linh_thach ?? user.linh_thach);
+        profile.locked_pet_wallet_lt = Number(rpcRes.locked_pet_wallet_lt ?? profile.locked_pet_wallet_lt);
+        pet.wallet_lt = Number(rpcRes.pet_wallet_lt ?? pet.wallet_lt);
+        pet.discontent = Number(rpcRes.discontent ?? nextDiscontent);
+        pet.affection_points = Number(rpcRes.affection_points ?? pet.affection_points);
+        pet.last_shopping_settled_at = rpcRes.last_shopping_settled_at || settledTimestamp;
+        pet.last_shop_summary = summaryJson;
+        pet.active_souvenir_buffs = rpcRes.active_souvenir_buffs || nextSouvenirArr;
+        if (bondDelta > 0) {
+          await updateProfileFields(uid, { last_quanli_bond_date: profile.last_quanli_bond_date });
+        }
+      }
+
+      settledDays += 1;
+      totalSpentAll += paidTotal;
+      totalCashbackAll += cashbackLt;
+      lastSummary = summaryJson;
+    }
+
+    await invalidateDungeonCacheSafe(uid);
+    return {
+      settled: true,
+      frozen: false,
+      pet_id: pet.pet_id,
+      days_settled: settledDays,
+      spent_lt: totalSpentAll,
+      cashback_lt: totalCashbackAll,
+      discontent: Number(pet.discontent || 0),
+      wallet_lt: Number(pet.wallet_lt || 0),
+      locked_pet_wallet_lt: Number(profile.locked_pet_wallet_lt || 0),
+      souvenirs: grantedSouvenirs,
+      last_summary: lastSummary,
+    };
+  };
+
+  return options.skipLock ? runSettle() : withQuanliLock(uid, runSettle);
+}
+
+/**
+ * Bench Decay (-5%/giờ) cho pet không xuất trận khi lắp lại làm Pet Chính (Hook #11).
+ */
+export async function settleInactivePetBenchDecay(userId, petRow, now = new Date()) {
+  const uid = sanitizeUserId(userId);
+  if (!uid || !petRow) return petRow;
+  const curDiscontent = Math.max(0, Number(petRow.discontent || 0));
+  if (curDiscontent <= 0) {
+    if (!petRow.last_shopping_settled_at) {
+      petRow.last_shopping_settled_at = now.toISOString();
+      if (supabase) {
+        await supabase.from('user_pets').update({ last_shopping_settled_at: petRow.last_shopping_settled_at }).eq('pet_id', petRow.pet_id);
+      }
+    }
+    return petRow;
+  }
+
+  const profile = await ensureAndLoadProfile(uid);
+  if (profile?.vacation_mode || String(petRow.status || 'ready') !== 'ready') {
+    return petRow;
+  }
+
+  const lastMs = petRow.last_shopping_settled_at ? new Date(petRow.last_shopping_settled_at).getTime() : now.getTime();
+  const elapsedHours = Math.max(0, Math.floor((now.getTime() - lastMs) / HOUR_MS));
+  if (elapsedHours <= 0) return petRow;
+
+  const decay = elapsedHours * BENCH_DECAY_PCT_PER_HOUR;
+  const nextDiscontent = Math.max(0, curDiscontent - decay);
+  const nowIso = now.toISOString();
+
+  if (!supabase) {
+    petRow.discontent = nextDiscontent;
+    petRow.last_shopping_settled_at = nowIso;
+  } else {
+    await supabase
+      .from('user_pets')
+      .update({ discontent: nextDiscontent, last_shopping_settled_at: nowIso })
+      .eq('pet_id', petRow.pet_id);
+    petRow.discontent = nextDiscontent;
+    petRow.last_shopping_settled_at = nowIso;
+  }
+  return petRow;
+}
+
+/**
+ * Gọi ở 3 đường đổi pet (setActivePet / switchLoadout / saveExplorerLoadout) & nâng cấp/tiến hóa (#2).
+ */
+export async function onActivePetOrPowerChanged(userId, options = {}) {
+  const uid = sanitizeUserId(userId);
+  if (!uid) return null;
+  const now = options.now instanceof Date ? options.now : new Date();
+  const dateKey = getQuanliVnDateKey(now);
+
+  try {
+    if (options.newActivePetId) {
+      await unassignPetFromStaffIfNeeded(uid, options.newActivePetId);
+    }
+    if (!options.skipOutgoingSettle) {
+      await settleActivePetShoppingAndDiscontent(uid, {
+        now,
+        skipLock: Boolean(options.skipLock),
+        targetPetId: options.previousActivePetId || null,
+      });
+    }
+    const profile = await ensureAndLoadProfile(uid);
+    const pets = await loadUserPets(uid);
+    const active = (options.newActivePetId ? pets.find((p) => Number(p.pet_id) === Number(options.newActivePetId)) : null)
+      || pets.find((p) => p.is_active)
+      || null;
+    if (active) {
+      await settleInactivePetBenchDecay(uid, active, now);
+      await updatePeakActiveRarityForDate(uid, profile, active, dateKey);
+    }
+    await invalidateDungeonCacheSafe(uid);
+    return active;
+  } catch (err) {
+    console.warn('[quanliService.onActivePetOrPowerChanged]', err?.message || err);
+    return null;
+  }
+}
+
+/**
+ * Hoàn ví tiêu vặt riêng (wallet_lt, TUYỆT ĐỐI KHÔNG hoàn locked_pet_wallet_lt) về users.linh_thach
+ * trước khi xóa pet khi chết (/explorer), phân rã (/dismantle), hoặc hiến tế tiến hóa (#6).
+ */
+export async function refundPetWalletBeforeDelete(userId, petOrId, options = {}) {
+  const uid = sanitizeUserId(userId);
+  if (!uid || !petOrId) return { refunded_lt: 0 };
+
+  let petRow = typeof petOrId === 'object' ? petOrId : null;
+  const petId = Number(typeof petOrId === 'object' ? petOrId.pet_id : petOrId);
+  if (!petId) return { refunded_lt: 0 };
+
+  const exec = async () => {
+    if (!supabase) {
+      const user = memQuanliStore.users.get(uid);
+      const pets = memQuanliStore.pets.get(uid) || [];
+      if (!petRow) petRow = pets.find((p) => Number(p.pet_id) === petId) || null;
+      const refund = Math.max(0, Math.floor(Number(petRow?.wallet_lt || 0)));
+      if (refund > 0 && user && petRow) {
+        user.linh_thach = Number(user.linh_thach || 0) + refund;
+        petRow.wallet_lt = 0;
+      }
+      return { refunded_lt: refund, pet_id: petId };
+    }
+
+    if (!petRow || petRow.wallet_lt === undefined) {
+      const { data, error } = await supabase
+        .from('user_pets')
+        .select('pet_id, wallet_lt')
+        .eq('pet_id', petId)
+        .eq('user_id', uid)
+        .maybeSingle();
+      if (error) throw error;
+      petRow = data;
+    }
+    const refund = Math.max(0, Math.floor(Number(petRow?.wallet_lt || 0)));
+    if (refund <= 0) return { refunded_lt: 0, pet_id: petId };
+
+    const { data: userRow, error: uReadErr } = await supabase.from('users').select('linh_thach').eq('user_id', uid).maybeSingle();
+    if (uReadErr) throw uReadErr;
+    if (userRow) {
+      const { error: uErr } = await supabase.from('users').update({ linh_thach: Number(userRow.linh_thach || 0) + refund, updated_at: new Date().toISOString() }).eq('user_id', uid);
+      if (uErr) throw uErr;
+      const { error: pErr } = await supabase.from('user_pets').update({ wallet_lt: 0 }).eq('pet_id', petId);
+      if (pErr) throw pErr;
+    }
+    return { refunded_lt: refund, pet_id: petId };
+  };
+  return options.skipLock ? exec() : withQuanliLock(uid, exec);
+}
+
+// =========================================================================
+// STATE QUERIES FOR STATSCOMPILER, /PET HUB, /BUFF, /JOB, /EXPLORER, /LINHMACH
+// =========================================================================
+export async function getActivePetDiscontentState(userId, options = {}) {
+  const uid = sanitizeUserId(userId);
+  if (!uid) {
+    return { hasPet: false, discontent: 0, penaltyPct: 0, isStrike: false, isFrozen: false, lockedWalletLt: 0, walletLt: 0 };
+  }
+  const user = await loadUserRow(uid);
+  const profile = await ensureAndLoadProfile(uid);
+  const pets = await loadUserPets(uid);
+  const pet = pets.find((p) => p.is_active) || null;
+  if (!pet) {
+    return {
+      hasPet: false,
+      discontent: 0,
+      penaltyPct: 0,
+      isStrike: false,
+      isFrozen: false,
+      lockedWalletLt: Number(profile.locked_pet_wallet_lt || 0),
+      walletLt: 0,
+    };
+  }
+
+  const frozen = isActivePetFrozenFromDiscontent(pet, profile);
+  const resD = resolveEffectiveDiscontent(pet.discontent, pet, user?.level || 1);
+  const penaltyPct = computeDiscontentPenaltyPct(pet.discontent, pet, user?.level || 1, frozen);
+  const todayKey = getQuanliVnDateKey(options.now || new Date());
+  const budget = getEffectiveBudgetWithPeakGuard(pet, profile, todayKey);
+
+  return {
+    hasPet: true,
+    pet,
+    discontent: resD.effectiveDiscontent,
+    rawDiscontent: resD.rawDiscontent,
+    isNewbieShielded: resD.isNewbieShielded,
+    penaltyPct,
+    isStrike: penaltyPct >= 100 && !frozen,
+    isFrozen: frozen,
+    vacationMode: Boolean(profile.vacation_mode),
+    lockedWalletLt: Number(profile.locked_pet_wallet_lt || 0),
+    walletLt: Number(pet.wallet_lt || 0),
+    autoAllowanceMode: pet.auto_allowance_mode || 'off',
+    budget,
+  };
+}
+
+export async function getActiveSouvenirBuffsForUser(userId, now = new Date()) {
+  const uid = sanitizeUserId(userId);
+  if (!uid) return { expPct: 0, activeBuffs: [] };
+  const pets = await loadUserPets(uid);
+  const activePet = pets.find((p) => p.is_active) || pets[0];
+  if (!activePet || !Array.isArray(activePet.active_souvenir_buffs)) {
+    return { expPct: 0, activeBuffs: [] };
+  }
+  const nowMs = now.getTime();
+  const valid = activePet.active_souvenir_buffs.filter((b) => {
+    const notExpired = !b.expires_at || new Date(b.expires_at).getTime() > nowMs;
+    const hasUses = b.uses_left === undefined || Number(b.uses_left) > 0;
+    return notExpired && hasUses;
+  });
+  const teaBuff = valid.find((b) => b.id === 'souvenir_milk_tea');
+  const snowBuff = valid.find((b) => b.id === 'souvenir_snow_cream');
+  const onsenBuff = valid.find((b) => b.id === 'souvenir_onsen_charm');
+
+  return {
+    pet_id: activePet.pet_id,
+    expPct: teaBuff ? Number(teaBuff.exp_pct || 8) : 0,
+    teaBuff: teaBuff || null,
+    snowCreamBuff: snowBuff || null,
+    onsenCharmBuff: onsenBuff || null,
+    activeBuffs: valid,
+  };
+}
+
+export async function consumeSouvenirBuff(userId, souvenirId, now = new Date(), options = {}) {
+  const uid = sanitizeUserId(userId);
+  if (!uid) return null;
+  const exec = async () => {
+    const pets = await loadUserPets(uid);
+    const activePet = pets.find((p) => p.is_active) || pets[0];
+    if (!activePet || !Array.isArray(activePet.active_souvenir_buffs)) return null;
+
+    const nowMs = now.getTime();
+    let consumed = null;
+    const nextList = [];
+    for (const b of activePet.active_souvenir_buffs) {
+      if (b.expires_at && new Date(b.expires_at).getTime() <= nowMs) continue;
+      if (!consumed && b.id === souvenirId && (b.uses_left === undefined || Number(b.uses_left) > 0)) {
+        consumed = { ...b };
+        const rem = b.uses_left === undefined ? 0 : Math.max(0, Number(b.uses_left) - 1);
+        if (rem > 0) nextList.push({ ...b, uses_left: rem });
+        continue;
+      }
+      nextList.push(b);
+    }
+    if (!consumed) return null;
+
+    if (!supabase) {
+      activePet.active_souvenir_buffs = nextList;
+    } else {
+      const { error } = await supabase.from('user_pets').update({ active_souvenir_buffs: nextList }).eq('pet_id', activePet.pet_id);
+      if (error) throw error;
+      activePet.active_souvenir_buffs = nextList;
+    }
+    return consumed;
+  };
+  return options.skipLock ? exec() : withQuanliLock(uid, exec);
+}
+
+export async function getQuanliLeaderboardRows(excludedIds = new Set()) {
+  if (!supabase) {
+    const rows = [];
+    for (const [uid, prof] of memQuanliStore.profiles.entries()) {
+      if (excludedIds.has(uid)) continue;
+      const u = memQuanliStore.users.get(uid);
+      rows.push({
+        user_id: uid,
+        username: u?.username || uid,
+        level: u?.level || 1,
+        merchant_score: Number(prof.merchant_score || 0),
+        unlocked_merchant_titles: prof.unlocked_merchant_titles || [],
+      });
+    }
+    return rows.sort((a, b) => b.merchant_score - a.merchant_score);
+  }
+
+  const { data } = await supabase
+    .from('user_quanli_profiles')
+    .select('user_id, merchant_score, unlocked_merchant_titles')
+    .order('merchant_score', { ascending: false })
+    .limit(40);
+  const filtered = (data || []).filter((r) => !excludedIds.has(String(r.user_id)));
+  if (!filtered.length) return [];
+
+  const { data: uRows } = await supabase
+    .from('users')
+    .select('user_id, username, level, avatar_url')
+    .in('user_id', filtered.map((r) => r.user_id));
+  const uMap = new Map((uRows || []).map((u) => [String(u.user_id), u]));
+
+  return filtered.map((r) => {
+    const u = uMap.get(String(r.user_id)) || {};
+    return {
+      user_id: r.user_id,
+      username: u.username || `Tu Sĩ #${String(r.user_id).slice(-4)}`,
+      level: Number(u.level || 1),
+      avatar_url: u.avatar_url || null,
+      merchant_score: Number(r.merchant_score || 0),
+      unlocked_merchant_titles: Array.isArray(r.unlocked_merchant_titles) ? r.unlocked_merchant_titles : [],
+    };
+  });
+}
+
+// =========================================================================
+// DISCORD COMMAND FORMATTERS & REST API HANDLERS (/quanli, /pet/allowance, Admin)
+// =========================================================================
+function formatSeasonIcon(seasonId) {
+  return em(`quanli_${seasonId}`, em('su_sparkle'));
+}
+
+export async function getQuanliHub(userId, options = {}) {
+  const uid = sanitizeUserId(userId);
+  if (!uid) return { success: false, status: 200, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
+
+  const now = options.now instanceof Date ? options.now : new Date();
+  if (supabase) {
+    await ensureUserInitialized(uid, {
+      username: pickCleanDisplayValue(options.username, options.fallbackUsername),
+      avatarUrl: pickCleanDisplayValue(options.avatarUrl),
+    });
+  }
+  const user = await loadUserRow(uid);
+  if (!user) return { success: false, status: 200, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ tu sĩ.' };
+
+  const profile = await ensureAndLoadProfile(uid);
+  const pets = await loadUserPets(uid);
+  let shops = await loadUserShops(uid);
+
+  // Lazy catch-up for shops and active pet
+  if (!options.skipSettle) {
+    if (shops.length > 0) {
+      await settleUserShopsLazy(uid, now, { profile, pets, shops, persist: true });
+      shops = await loadUserShops(uid);
+    }
+    await settleActivePetShoppingAndDiscontent(uid, { now }).catch(() => {});
+  }
+  const staffByShop = await loadShopStaffMap(shops, pets);
+  const shopCfg = getShopCfgSafe();
+  const season = getCurrentQuanliSeason(now, shopCfg.seasonOverride);
+  const weeklyTrend = getWeeklyHotTrend(now);
+  const gbSummary = summarizeGuestbookProgress(profile.guestbook_json);
+  const activePet = pets.find((p) => p.is_active) || null;
+  const activeState = await getActivePetDiscontentState(uid, { now });
+
+  const totalPendingLt = shops.reduce((acc, s) => acc + Number(s.pending_lt || 0), 0);
+  const shopCards = shops.map((s) => {
+    const meta = V20_SHOP_BY_ID[s.shop_type] || V20_SHOPS[0];
+    const m = computeShopEconomyMetrics(s, { cfg: shopCfg, isHonNguyenActive: resolvePetBudgetTierKey(activePet || {}) === 'hon_nguyen' });
+    const sb = computeShopStaffBuffs(meta, staffByShop.get(Number(s.shop_id)) || []);
+    const sMult = Number(meta.seasons?.[season.season_id] || 1.0);
+    return {
+      shop_id: Number(s.shop_id),
+      slot_index: Number(s.slot_index),
+      shop_type: s.shop_type,
+      name: meta.name,
+      emoji_key: meta.emoji_key,
+      eff_level: Number(s.eff_level),
+      rep_level: Number(s.rep_level),
+      cap_level: Number(s.cap_level),
+      rank: m.rankInfo.rank,
+      rank_name: m.rankInfo.name,
+      pending_lt: Number(s.pending_lt || 0),
+      pending_visits_count: Number(s.pending_visits_count || 0),
+      total_earned_lt: Number(s.total_earned_lt || 0),
+      season_mult: sMult,
+      staff_bonus_pct: sb.effBonusPct,
+      staff_slots: sb.slots,
+      supply_tier: Number(s.supply_tier || 0),
+      supply_active: Boolean(Number(s.supply_tier || 0) > 0 && s.supply_expires_at && new Date(s.supply_expires_at).getTime() > now.getTime()),
+    };
+  });
+
+  const indent1 = '\u00A0\u00A0↳';
+  const shopLines = shopCards.length > 0
+    ? shopCards.map((sc) => [
+        `• ${em(sc.emoji_key, em('su_linhthach'))} **Ô #${sc.slot_index}: ${sc.name}** *(${sc.rank_name})*`,
+        `${indent1} Cấp: \`E${sc.eff_level}/R${sc.rep_level}/C${sc.cap_level}\` • Mùa: \`×${sc.season_mult.toFixed(2)}\` • Chờ thu: **${sc.pending_lt.toLocaleString('vi-VN')} LT** (${sc.pending_visits_count} lượt)`,
+      ].join('\n'))
+    : ['• *Bạn chưa khai trương quán nào! Dùng nút **Mở Ô Quán #1** (Lv.5 • 1.000 LT) để khởi nghiệp.*'];
+
+  const nextSlotSpec = shops.length < 4 ? getShopSlotUnlockCost(shops.length + 1, shopCfg) : null;
+  const activeLines = activeState.hasPet
+    ? [
+        `• **Pet Chính:** ${petEmoji(activeState.pet.pet_type, em('su_pet_paw'))} **${activeState.pet.pet_name}** — Độ Khó Chịu: \`${activeState.discontent}%\`${activeState.penaltyPct > 0 ? ` *(Phạt -${activeState.penaltyPct}%)*` : ''}`,
+        `${indent1} Ví Bé: **${activeState.walletLt.toLocaleString('vi-VN')} LT** • Quỹ Khóa V2.0: **${activeState.lockedWalletLt.toLocaleString('vi-VN')} LT** • Mức ngày: \`${activeState.budget.min.toLocaleString('vi-VN')}–${activeState.budget.max.toLocaleString('vi-VN')} LT\``,
+      ]
+    : ['• *Chưa chọn Linh Thú Chính (`/active`).*'];
+
+  const description = [
+    `• **Tu Sĩ:** **${user.username}** *(Lv.${user.level})* • **Ví Chính:** **${Number(user.linh_thach || 0).toLocaleString('vi-VN')}** ${em('su_linhthach')} • **Linh Quả:** **${Number(user.farm_essence || 0).toLocaleString('vi-VN')}**`,
+    `• **Mùa Phố Hiện Tại:** ${formatSeasonIcon(season.season_id)} **${season.name}** • **Xu Hướng:** ${weeklyTrend.name}`,
+    `• **Thương Hội:** Điểm **${Number(profile.merchant_score || 0).toLocaleString('vi-VN')}** • Sổ Khách Quý: \`${gbSummary.unique_count}/${gbSummary.total_guestbook_slots}\` *(+${gbSummary.permanent_rep_bonus_pct}% Danh Tiếng)*${profile.vacation_mode ? ' • **CHẾ ĐỘ NGHỈ NGƠI ĐANG BẬT**' : ''}`,
+    '',
+    `**PHỐ THƯƠNG MẠI (${shops.length}/4 Ô • Chờ thu ${totalPendingLt.toLocaleString('vi-VN')} LT)**`,
+    ...shopLines,
+    ...(nextSlotSpec ? [`• **Mở khóa tiếp theo:** Ô #${nextSlotSpec.slot_index} (Lv.${nextSlotSpec.min_level}+ • ${nextSlotSpec.cost_lt.toLocaleString('vi-VN')} LT)`] : []),
+    '',
+    '**LINH THÚ & VÍ TIÊU VẶT**',
+    ...activeLines,
+  ].join('\n').slice(0, 3950);
+
+  return {
+    success: true,
+    status: 200,
+    user_id: uid,
+    username: user.username,
+    season,
+    weekly_trend: weeklyTrend,
+    vacation_mode: Boolean(profile.vacation_mode),
+    locked_pet_wallet_lt: Number(profile.locked_pet_wallet_lt || 0),
+    merchant_score: Number(profile.merchant_score || 0),
+    unlocked_merchant_titles: profile.unlocked_merchant_titles || [],
+    guestbook_summary: gbSummary,
+    total_pending_lt: totalPendingLt,
+    shops: shopCards,
+    active_pet_state: activeState.hasPet ? {
+      pet_id: activeState.pet.pet_id,
+      pet_name: activeState.pet.pet_name,
+      discontent: activeState.discontent,
+      penalty_pct: activeState.penaltyPct,
+      is_strike: activeState.isStrike,
+      wallet_lt: activeState.walletLt,
+      locked_wallet_lt: activeState.lockedWalletLt,
+      auto_allowance_mode: activeState.autoAllowanceMode,
+      budget: activeState.budget,
+    } : null,
+    banner_url: `${PUBLIC_BASE_URL}/assets/${season.banner_file}`,
+    title: `${em('shop_milk_tea', em('su_sparkle'))} PHỐ THƯƠNG MẠI TIÊN GIỚI — /quanli`,
+    description,
+    message: description,
+    footer: '',
+  };
+}
+
+export async function performQuanliAction(userId, payload = {}) {
+  const uid = sanitizeUserId(userId);
+  if (!uid) return { success: false, status: 200, error: 'INVALID_USER_ID', message: 'ID không hợp lệ.' };
+  const action = String(payload.action || payload.hanh_dong || '').trim().toLowerCase();
+  const shopTarget = payload.shop_id ?? payload.slot_index ?? null;
+
+  switch (action) {
+    case 'claim':
+    case 'claim_all':
+      return claimShopRevenue(uid, action === 'claim_all' ? null : shopTarget, payload);
+    case 'unlock_slot':
+    case 'unlock':
+      return unlockShopSlot(uid, payload.slot_index, payload.shop_type, payload);
+    case 'upgrade':
+    case 'upgrade_axis':
+      return upgradeShopAxis(uid, shopTarget, payload.axis || 'eff', payload.steps || 1, payload);
+    case 'renovate':
+    case 'switch_shop':
+      return switchShopType(uid, shopTarget, payload.new_shop_type || payload.shop_type, payload);
+    case 'assign_staff':
+      return assignShopStaff(uid, shopTarget, payload.pet_id, payload.slot_pos || 1, payload);
+    case 'unassign_staff':
+      await unassignPetFromStaffIfNeeded(uid, payload.pet_id);
+      return { success: true, status: 200, message: `${em('su_pet_paw')} Đã rút Nhân Viên Quán \`#${payload.pet_id}\` về kho.` };
+    case 'supply':
+    case 'supply_shop':
+      return supplyShop(uid, shopTarget, payload.tier || 1, payload.payment_method || 'essence', payload);
+    case 'relief':
+    case 'emergency_relief':
+      return emergencyReliefDiscontent(uid, payload.pet_id, payload);
+    case 'withdraw':
+      return withdrawPetWallet(uid, payload.amount_lt, payload.pet_id, payload);
+    case 'vacation_toggle':
+    case 'vacation': {
+      return withQuanliLock(uid, async () => {
+        const now = payload.now instanceof Date ? payload.now : new Date();
+        const profile = await ensureAndLoadProfile(uid);
+        const pets = await loadUserPets(uid);
+        const shops = await loadUserShops(uid);
+        if (!profile.vacation_mode) {
+          await settleUserShopsLazy(uid, now, { profile, pets, shops, persist: true });
+          await settleActivePetShoppingAndDiscontent(uid, { now, skipLock: true });
+        }
+        const nextVal = payload.vacation_mode !== undefined ? Boolean(payload.vacation_mode) : !Boolean(profile.vacation_mode);
+        const patch = {
+          vacation_mode: nextVal,
+          vacation_started_at: nextVal ? now.toISOString() : null,
+        };
+        await updateProfileFields(uid, patch);
+        Object.assign(profile, patch);
+        return {
+          success: true,
+          status: 200,
+          vacation_mode: nextVal,
+          message: nextVal
+            ? `${em('shop_onsen', em('su_sparkle'))} Đã **BẬT Chế Độ Nghỉ Ngơi**: Quán Thương Mại & Ví Bé tạm đóng băng (0 lỗ, 0 Độ Khó Chịu).`
+            : `${em('shop_milk_tea', em('su_sparkle'))} Đã **TẮT Chế Độ Nghỉ Ngơi**: Phố Thương Mại & Ví Bé hoạt động trở lại!`,
+        };
+      });
+    }
+    default:
+      return {
+        success: false,
+        status: 200,
+        error: 'UNKNOWN_QUANLI_ACTION',
+        message: `Hành động \`${action || 'empty'}\` không được hỗ trợ.`,
+      };
+  }
+}
+
+export async function getQuanliLogs(userId, options = {}) {
+  const uid = sanitizeUserId(userId);
+  if (!uid) return { success: false, status: 200, error: 'INVALID_USER_ID', message: 'ID không hợp lệ.' };
+  const profile = await ensureAndLoadProfile(uid);
+  const shops = await loadUserShops(uid);
+  const gbSummary = summarizeGuestbookProgress(profile.guestbook_json);
+
+  const recentLines = [];
+  for (const s of shops) {
+    const shopName = V20_SHOP_BY_ID[s.shop_type]?.short_name || s.shop_type;
+    for (const v of (Array.isArray(s.recent_visits) ? s.recent_visits : []).slice(0, 6)) {
+      const tag = v.is_fuyumi ? '[CAMEO FUYUMI]' : v.is_hon_nguyen ? '[HỒN NGUYÊN VIP]' : v.is_real_player_vip ? '[KHÁCH THẬT]' : '[VIP]';
+      recentLines.push(`• **${shopName}** — ${tag} **${v.pet_name || v.pet_type}** (+**${Number(v.tip_lt || v.spent_lt || 0).toLocaleString('vi-VN')} LT**)`);
+    }
+  }
+
+  const titleNameMap = new Map(V20_MERCHANT_TITLES.map((t) => [t.id, t.name]));
+  const unlockedTitleNames = (Array.isArray(profile.unlocked_merchant_titles) ? profile.unlocked_merchant_titles : [])
+    .map((tid) => titleNameMap.get(tid) || tid);
+  const description = [
+    `• **Sổ Khách Quý:** \`${gbSummary.unique_count}/${gbSummary.total_guestbook_slots}\` • **Lượt VIP:** ${gbSummary.total_vip_visits} • **Tip VIP:** ${gbSummary.total_vip_tips.toLocaleString('vi-VN')} LT`,
+    `• **Danh Hiệu Thương Hội đã mở:** ${unlockedTitleNames.length ? unlockedTitleNames.join(', ') : 'Chưa mở'}`,
+    '',
+    '**LƯỢT KHÁCH NỔI BẬT GẦN ĐÂY**',
+    ...(recentLines.length ? recentLines.slice(0, 15) : ['• *Chưa có lượt khách VIP nổi bật nào được ghi nhận.*']),
+  ].join('\n');
+
+  return {
+    success: true,
+    status: 200,
+    user_id: uid,
+    guestbook_summary: gbSummary,
+    guestbook_json: profile.guestbook_json || {},
+    unlocked_merchant_titles: profile.unlocked_merchant_titles || [],
+    recent_visits: recentLines,
+    title: `${em('shop_guestbook', em('su_wiki_scroll'))} SỔ KHÁCH QUÝ & NHẬT KÝ QUÁN`,
+    description,
+    message: description,
+  };
+}
+
+export async function getQuanliWiki(options = {}) {
+  const now = options.now instanceof Date ? options.now : new Date();
+  const season = getCurrentQuanliSeason(now);
+  const trend = getWeeklyHotTrend(now);
+  const indent1 = '\u00A0\u00A0↳';
+
+  const shopLines = V20_SHOPS.map((s) =>
+    `• ${em(s.emoji_key, em('su_sparkle'))} **${s.name}** (\`${s.shop_id}\`) • Mùa này: \`×${Number(s.seasons[season.season_id]).toFixed(2)}\`\n${indent1} Hợp gu: ${s.strong_desc} | Kỵ: ${s.weak_desc}`,
+  );
+  const description = [
+    `• **Mùa Hiện Tại:** **${season.name}** *(xoay mỗi 00:00 Thứ Hai UTC+7)*`,
+    `• **Xu Hướng Tuần:** **${trend.name}** — ${trend.desc}`,
+    `• **Chuỗi Mùa (28 ngày/năm):** Xuân -> Hạ -> Thu -> Đông (7 ngày/mùa)`,
+    '',
+    '**CẨM NANG 12 QUÁN PHỐ THƯƠNG MẠI**',
+    ...shopLines,
+  ].join('\n').slice(0, 3950);
+
+  return {
+    success: true,
+    status: 200,
+    season,
+    weekly_trend: trend,
+    shops: V20_SHOPS,
+    ranks: V20_SHOP_RANKS,
+    species_labels: SPECIES_LABELS_VI,
+    title: `${em('su_wiki_scroll')} CẨM NANG /QUANLI — PHỐ THƯƠNG MẠI TIÊN GIỚI`,
+    description,
+    message: description,
+  };
+}
+
+export async function togglePetAllowance(userId, mode = 'off', petId = null, options = {}) {
+  const uid = sanitizeUserId(userId);
+  if (!uid) return { success: false, status: 200, error: 'INVALID_USER_ID', message: 'ID không hợp lệ.' };
+  const cleanMode = String(mode || 'off').trim().toLowerCase();
+  if (!['off', 'min', 'max', 'cp'].includes(cleanMode)) {
+    return { success: false, status: 200, error: 'INVALID_ALLOWANCE_MODE', message: 'Chế độ tự động chỉ nhận: `off`, `min`, `max`, hoặc `cp`.' };
+  }
+
+  return withQuanliLock(uid, async () => {
+    const pets = await loadUserPets(uid);
+    const pet = (petId ? pets.find((p) => Number(p.pet_id) === Number(petId)) : null) || pets.find((p) => p.is_active) || pets[0];
+    if (!pet) return { success: false, status: 200, error: 'PET_NOT_FOUND', message: 'Không tìm thấy Linh Thú.' };
+
+    const budget = computePetDailyBudget(pet, null, getShopCfgSafe());
+    const dailyVal = cleanMode === 'max' ? budget.max : cleanMode === 'cp' ? budget.target : cleanMode === 'min' ? budget.min : 0;
+
+    if (!supabase) {
+      pet.auto_allowance_mode = cleanMode;
+      pet.auto_allowance_daily = dailyVal;
+    } else {
+      await supabase
+        .from('user_pets')
+        .update({ auto_allowance_mode: cleanMode, auto_allowance_daily: dailyVal })
+        .eq('pet_id', pet.pet_id);
+      pet.auto_allowance_mode = cleanMode;
+      pet.auto_allowance_daily = dailyVal;
+    }
+
+    return {
+      success: true,
+      status: 200,
+      pet_id: pet.pet_id,
+      auto_allowance_mode: cleanMode,
+      auto_allowance_daily: dailyVal,
+      message: `${em('pet_wallet_pouch', em('su_linhthach'))} Đã đặt Tự Động Cấp Ví Tiêu Vặt cho **${pet.pet_name}**: \`${cleanMode.toUpperCase()}\` (${dailyVal > 0 ? `${dailyVal.toLocaleString('vi-VN')} LT/ngày` : 'Tắt'}).`,
+    };
+  });
+}
+
+export async function getPetShoppingLogs(userId, options = {}) {
+  const uid = sanitizeUserId(userId);
+  if (!uid) return { success: false, status: 200, error: 'INVALID_USER_ID', message: 'ID không hợp lệ.' };
+  const profile = await ensureAndLoadProfile(uid);
+  const pets = await loadUserPets(uid);
+  const pet = pets.find((p) => p.is_active) || pets[0] || null;
+  if (!pet) {
+    return { success: true, status: 200, user_id: uid, has_pet: false, message: 'Chưa có Linh Thú nào để xem nhật ký dạo phố.' };
+  }
+  const activeState = await getActivePetDiscontentState(uid, options);
+  const summary = pet.last_shop_summary || {};
+  const indent1 = '\u00A0\u00A0↳';
+  const desc = [
+    `• ${petEmoji(pet.pet_type, em('su_pet_paw'))} **Linh Thú:** **${pet.pet_name}** — Độ Khó Chịu: \`${activeState.discontent}%\``,
+    `${indent1} Ví Bé: **${Number(pet.wallet_lt || 0).toLocaleString('vi-VN')} LT** • Quỹ Khóa V2.0: **${Number(profile.locked_pet_wallet_lt || 0).toLocaleString('vi-VN')} LT** • Tổng đã tiêu: **${Number(pet.total_spent_lt || 0).toLocaleString('vi-VN')} LT**`,
+    summary?.date
+      ? `• **Chuyến gần nhất (${summary.date}):** Ghé **${summary.shop_name || summary.shop_type}** • Tiêu **${Number(summary.spent_total || 0).toLocaleString('vi-VN')} LT** *(Hoàn ${Number(summary.cashback_lt || 0).toLocaleString('vi-VN')} LT • +${summary.bond_delta || 0} Bond)*`
+      : '• **Chuyến gần nhất:** *Chưa có giao dịch dạo phố nào.*',
+  ].join('\n');
+
+  return {
+    success: true,
+    status: 200,
+    user_id: uid,
+    has_pet: true,
+    pet_id: pet.pet_id,
+    discontent: activeState.discontent,
+    penalty_pct: activeState.penaltyPct,
+    wallet_lt: Number(pet.wallet_lt || 0),
+    locked_pet_wallet_lt: Number(profile.locked_pet_wallet_lt || 0),
+    total_spent_lt: Number(pet.total_spent_lt || 0),
+    last_shop_summary: summary,
+    active_souvenir_buffs: pet.active_souvenir_buffs || [],
+    description: desc,
+    message: desc,
+  };
+}
+
+// =========================================================================
+// FU-ADMIN SYNC ENDPOINTS (/api/admin/quanli/*)
+// =========================================================================
+export async function getAdminQuanliOverview(options = {}) {
+  const now = options.now instanceof Date ? options.now : new Date();
+  const season = getCurrentQuanliSeason(now);
+  const trend = getWeeklyHotTrend(now);
+
+  if (!supabase) {
+    let totalShops = 0;
+    let totalLockedLt = 0;
+    for (const sList of memQuanliStore.shops.values()) totalShops += sList.length;
+    for (const p of memQuanliStore.profiles.values()) totalLockedLt += Number(p.locked_pet_wallet_lt || 0);
+    return {
+      ok: true,
+      success: true,
+      status: 200,
+      season,
+      weekly_trend: trend,
+      total_profiles: memQuanliStore.profiles.size,
+      total_shops: totalShops,
+      total_locked_pet_wallet_lt: totalLockedLt,
+      top_merchants: await getQuanliLeaderboardRows(new Set()),
+    };
+  }
+
+  const [{ count: profileCount }, { count: shopCount }, { data: topRows }] = await Promise.all([
+    supabase.from('user_quanli_profiles').select('user_id', { count: 'exact', head: true }),
+    supabase.from('user_shops').select('shop_id', { count: 'exact', head: true }),
+    supabase.from('user_quanli_profiles').select('user_id, merchant_score, locked_pet_wallet_lt, vacation_mode').order('merchant_score', { ascending: false }).limit(20),
+  ]);
+
+  return {
+    ok: true,
+    success: true,
+    status: 200,
+    season,
+    weekly_trend: trend,
+    total_profiles: Number(profileCount || 0),
+    total_shops: Number(shopCount || 0),
+    top_merchants: topRows || [],
+  };
+}
+
+export async function adminUpdateQuanliUser(userId, body = {}) {
+  const uid = sanitizeUserId(userId);
+  if (!uid) return { ok: false, success: false, status: 400, error: 'INVALID_USER_ID', message: 'Invalid user ID' };
+
+  return withQuanliLock(uid, async () => {
+    const profile = await ensureAndLoadProfile(uid);
+    const pets = await loadUserPets(uid);
+    const activePet = pets.find((p) => p.is_active) || pets[0] || null;
+    const patch = {};
+
+    if (body.add_locked_pet_wallet_lt !== undefined) {
+      patch.locked_pet_wallet_lt = Math.max(0, Number(profile.locked_pet_wallet_lt || 0) + Math.floor(Number(body.add_locked_pet_wallet_lt) || 0));
+    }
+    if (body.locked_pet_wallet_lt !== undefined) {
+      patch.locked_pet_wallet_lt = Math.max(0, Math.floor(Number(body.locked_pet_wallet_lt) || 0));
+    }
+    if (body.vacation_mode !== undefined) {
+      patch.vacation_mode = Boolean(body.vacation_mode);
+    }
+    if (Object.keys(patch).length > 0) {
+      await updateProfileFields(uid, patch);
+      Object.assign(profile, patch);
+    }
+
+    if (activePet && (body.discontent !== undefined || body.wallet_lt !== undefined)) {
+      const petPatch = {};
+      if (body.discontent !== undefined) {
+        petPatch.discontent = Math.min(100, Math.max(0, Math.floor(Number(body.discontent) || 0)));
+      }
+      if (body.wallet_lt !== undefined) {
+        petPatch.wallet_lt = Math.max(0, Math.floor(Number(body.wallet_lt) || 0));
+      }
+      if (!supabase) {
+        Object.assign(activePet, petPatch);
+      } else {
+        await supabase.from('user_pets').update(petPatch).eq('pet_id', activePet.pet_id);
+        Object.assign(activePet, petPatch);
+      }
+    }
+
+    await invalidateDungeonCacheSafe(uid);
+    return {
+      ok: true,
+      success: true,
+      status: 200,
+      user_id: uid,
+      profile,
+      active_pet: activePet ? { pet_id: activePet.pet_id, discontent: activePet.discontent, wallet_lt: activePet.wallet_lt } : null,
+      shops: await loadUserShops(uid),
+    };
+  });
+}
+
+export { getCurrentQuanliSeason, getQuanliWeekKey, getQuanliVnDateKey };

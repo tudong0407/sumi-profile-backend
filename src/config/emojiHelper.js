@@ -100,6 +100,7 @@ export function emId(name) {
 
 export function tierEmojiKey(rarityKey) {
   switch (String(rarityKey || '').toLowerCase()) {
+    case 'hon_nguyen': return getEmojiEntry('su_tier_honnguyen') ? 'su_tier_honnguyen' : 'su_tier_toithuong';
     case 'evolved_supreme':
     case 'unique_supreme':
     case 'supreme': return 'su_tier_toithuong';
@@ -116,6 +117,7 @@ export function tierEmoji(rarityKey, fallback = '') {
 
 export function roleTierEmojiKey(rarityKey) {
   switch (String(rarityKey || '').toLowerCase()) {
+    case 'hon_nguyen':
     case 'evolved_supreme':
     case 'unique_supreme':
     case 'mythic':
@@ -147,29 +149,54 @@ export function elementEmoji(element, fallback = '') {
   return em(elementEmojiKey(element), fallback);
 }
 
-export function itemEmojiKey(itemId) {
-  return itemId ? String(itemId).trim() : '';
-}
-
-export function itemEmoji(itemId, fallback = '') {
-  return em(itemEmojiKey(itemId), fallback);
-}
-
-export function petEmojiKey(petType, isEvolved = false) {
-  if (!petType) return '';
-  const clean = String(petType).trim();
-  // Cửu Vĩ Hồng Hồ dùng Thú Nhân icon (cuu_vi_hong_ho_evo) khi đã có emoji
-  if (clean === 'cuu_vi_hong_ho') {
-    return getEmojiEntry('cuu_vi_hong_ho_evo') ? 'cuu_vi_hong_ho_evo' : 'cuu_vi_hong_ho';
-  }
-  if (isEvolved && clean && getEmojiEntry(`${clean}_evo`)) {
+export function equipEmojiKey(itemId, isEvolved = false) {
+  if (!itemId) return '';
+  const clean = String(itemId).trim();
+  if (isEvolved && getEmojiEntry(`${clean}_evo`)) {
     return `${clean}_evo`;
   }
   return clean;
 }
 
-export function petEmoji(petType, fallback = '', isEvolved = false) {
-  return em(petEmojiKey(petType, isEvolved), fallback);
+export function equipEmoji(itemId, fallback = '', isEvolved = false) {
+  return em(equipEmojiKey(itemId, isEvolved), fallback);
+}
+
+export function itemEmojiKey(itemId, isEvolved = false) {
+  return equipEmojiKey(itemId, isEvolved);
+}
+
+export function itemEmoji(itemId, fallback = '', isEvolved = false) {
+  return em(itemEmojiKey(itemId, isEvolved), fallback);
+}
+
+export function petEmojiKey(petType, evolvedOrOpts = false, isHonNguyen = false) {
+  if (!petType) return '';
+  const clean = String(petType).trim();
+  const isOptsObj = evolvedOrOpts && typeof evolvedOrOpts === 'object';
+  const ev = isOptsObj
+    ? Boolean(evolvedOrOpts.isEvolved ?? evolvedOrOpts.is_evolved)
+    : (evolvedOrOpts === 'hon_nguyen' || Boolean(evolvedOrOpts));
+  const hn = isOptsObj
+    ? Boolean(evolvedOrOpts.isHonNguyen ?? evolvedOrOpts.is_hon_nguyen)
+    : (evolvedOrOpts === 'hon_nguyen' || Boolean(isHonNguyen));
+
+  if (hn) {
+    if (getEmojiEntry(`${clean}_hn`)) return `${clean}_hn`;
+    if (getEmojiEntry(`${clean}_evo`)) return `${clean}_evo`;
+  }
+  // Cửu Vĩ Hồng Hồ dùng Thú Nhân icon (cuu_vi_hong_ho_evo) khi đã có emoji
+  if (clean === 'cuu_vi_hong_ho') {
+    return getEmojiEntry('cuu_vi_hong_ho_evo') ? 'cuu_vi_hong_ho_evo' : 'cuu_vi_hong_ho';
+  }
+  if (ev && clean && getEmojiEntry(`${clean}_evo`)) {
+    return `${clean}_evo`;
+  }
+  return clean;
+}
+
+export function petEmoji(petType, fallback = '', evolvedOrOpts = false, isHonNguyen = false) {
+  return em(petEmojiKey(petType, evolvedOrOpts, isHonNguyen), fallback);
 }
 
 export function ringEmojiKey(ringIdOrRarity) {

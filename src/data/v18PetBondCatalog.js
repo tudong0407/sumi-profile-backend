@@ -206,6 +206,23 @@ function classifyPetArchetypeFromMeta(petMeta) {
   if (!petMeta) return 'lion_ape_bear_stone';
   if (EXPLICIT_ARCHETYPE_OVERRIDES[petMeta.pet_type]) return EXPLICIT_ARCHETYPE_OVERRIDES[petMeta.pet_type];
   if (petMeta.is_kemonomimi) return 'kemonomimi';
+  if (petMeta.species_tag) {
+    const TAG_TO_ARCHETYPE = {
+      kemonomimi: 'kemonomimi',
+      fox: 'fox',
+      tiger_lion: 'tiger_leopard',
+      dragon: 'dragon',
+      phoenix_bird: 'phoenix_bird',
+      aquatic_turtle: 'turtle_snake',
+      serpent: 'turtle_snake',
+      wolf_hound: 'wolf',
+      qilin_herbivore: 'qilin_deer_horse',
+      feline_rabbit: 'cat_rabbit_butterfly',
+      flora_insect: 'cat_rabbit_butterfly',
+      titan_ape_bear: 'lion_ape_bear_stone',
+    };
+    if (TAG_TO_ARCHETYPE[petMeta.species_tag]) return TAG_TO_ARCHETYPE[petMeta.species_tag];
+  }
   const name = String(petMeta.pet_name || '');
   // Phân biệt chính xác Hổ (tiger) vs Hồ (fox) bằng chữ có dấu tiếng Việt!
   if (/(Cửu Vĩ|Thiên Hồ|U Hồ|Tiểu Hồ|Linh Hồ|Tuyết Hồ|Diễm Hồ|Ngọc Hồ|Tinh Hồ|Vạn Tượng Hồ|Lôi Đế Hồ|Mạn Châu Hồ|Huyền Hồ|Tuế Hồ|Bạch Vĩ Hồ|Hồng Hồ|Kim Hồ)/.test(name)) {

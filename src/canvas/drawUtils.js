@@ -1,5 +1,6 @@
 import { createCanvas, loadImage, GlobalFonts } from '@napi-rs/canvas';
 import { AsyncLocalStorage } from 'async_hooks';
+import crypto from 'node:crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -116,6 +117,7 @@ export function resolveAssetPath(filePathOrName, exts = ASSET_EXT_PRIORITY) {
   const cacheKey = `${isDefaultExts ? 'd' : exts.join(',')}:${raw}`;
   if (assetPathCache.has(cacheKey)) {
     const cached = assetPathCache.get(cacheKey);
+    if (cached === null) return null;
     if (fs.existsSync(cached)) return cached;
     assetPathCache.delete(cacheKey);
   }
@@ -140,7 +142,7 @@ export function resolveAssetPath(filePathOrName, exts = ASSET_EXT_PRIORITY) {
     if (subFound) return cacheResolvedAssetPath(cacheKey, subFound);
   }
 
-  return null;
+  return cacheResolvedAssetPath(cacheKey, null);
 }
 
 /**
@@ -148,9 +150,17 @@ export function resolveAssetPath(filePathOrName, exts = ASSET_EXT_PRIORITY) {
  * Riêng `cuu_vi_hong_ho` ưu tiên `pets/cuu_vi_hong_ho_evo.{webp,png}` (Nữ Cáo Thú Nhân) -> `pets/cuu_vi_hong_ho_transparent.png`,
  * tách biệt hoàn toàn với Discord Emoji Hồng Hồ.
  */
-export function resolvePetSplashAsset(petType, isEvolved = false, fallback = 'pets/hoa_thach_nham_nham.png') {
+export function resolvePetSplashAsset(petType, isEvolved = false, fallback = 'pets/hoa_thach_nham_nham.png', isHonNguyen = false) {
   if (!petType) return fallback;
   const clean = String(petType).trim();
+  if (isHonNguyen) {
+    for (const ext of ['.webp', '.png']) {
+      for (const suffix of ['_hon_nguyen', '_hn']) {
+        const hnPath = `pets/${clean}${suffix}${ext}`;
+        if (resolveAssetPath(hnPath)) return hnPath;
+      }
+    }
+  }
   if (clean === 'cuu_vi_hong_ho') {
     for (const ext of ['.webp', '.png']) {
       const evoPath = `pets/cuu_vi_hong_ho_evo${ext}`;
@@ -158,16 +168,16 @@ export function resolvePetSplashAsset(petType, isEvolved = false, fallback = 'pe
     }
     return 'pets/cuu_vi_hong_ho_transparent.png';
   }
-  if (isEvolved) {
+  if (isEvolved || isHonNguyen) {
     for (const ext of ['.webp', '.png']) {
       const evoPath = `pets/${clean}_evo${ext}`;
       if (resolveAssetPath(evoPath)) return evoPath;
     }
   }
-  const pngCandidate = `pets/${clean}.png`;
-  if (resolveAssetPath(pngCandidate)) return pngCandidate;
   const webpCandidate = `pets/${clean}.webp`;
   if (resolveAssetPath(webpCandidate)) return webpCandidate;
+  const pngCandidate = `pets/${clean}.png`;
+  if (resolveAssetPath(pngCandidate)) return pngCandidate;
   return fallback;
 }
 
@@ -218,17 +228,26 @@ export function drawCoverBackground(ctx, img, width, height, overlayAlpha = 0.56
 }
 
 /**
- * Bounded LRU cache helpers & decoded image caches (safe for 512MB Render container)
+ * Bounded 4-tier resolution-aware LRU cache helpers (safe for 512MB Render container)
  */
-const BG_CACHE_MAX = 4;
-const LOCAL_ASSET_CACHE_MAX = 40;
-const REMOTE_IMAGE_CACHE_MAX = 40;
+const BG_CACHE_MAX = 10;
+const BORDER_CACHE_MAX = 8;
+const PET_CACHE_MAX = process.env.IS_HOME_NODE === 'true' ? 60 : 20;
+const ICON_CACHE_MAX = 240;
+const LOCAL_ASSET_CACHE_MAX = ICON_CACHE_MAX;
+const REMOTE_IMAGE_CACHE_MAX = 60;
 const REMOTE_IMAGE_TTL_MS = 15 * 60 * 1000;
-const BG_MAX_DIM = { w: 1280, h: 720 };
-const LOCAL_ASSET_MAX_DIM = { w: 512, h: 512 };
+const BG_MAX_DIM = { w: 1024, h: 512 };
+const BORDER_MAX_DIM = { w: 1250, h: 625 };
+const PET_MAX_DIM = { w: 1254, h: 1254 };
+const ICON_MAX_DIM = { w: 128, h: 128 };
 const REMOTE_AVATAR_MAX_DIM = { w: 256, h: 256 };
+const R2_DISK_CACHE_DIR = path.join(process.cwd(), 'cache', 'r2_cache');
+const R2_DISK_CACHE_MAX_BYTES = 180 * 1024 * 1024;
 
 const bgImageCache = new Map();
+const borderImageCache = new Map();
+const petImageCache = new Map();
 const localAssetImageCache = new Map();
 const remoteImageCache = new Map();
 const inFlightLoads = new Map();
@@ -236,11 +255,15 @@ const inFlightLoads = new Map();
 export function getImageCacheStats() {
   return {
     backgrounds: bgImageCache.size,
+    battleBorders: borderImageCache.size,
+    pets: petImageCache.size,
     localAssets: localAssetImageCache.size,
     remoteImages: remoteImageCache.size,
     inFlight: inFlightLoads.size,
     limits: {
       backgrounds: BG_CACHE_MAX,
+      battleBorders: BORDER_CACHE_MAX,
+      pets: PET_CACHE_MAX,
       localAssets: LOCAL_ASSET_CACHE_MAX,
       remoteImages: REMOTE_IMAGE_CACHE_MAX,
     },
@@ -290,10 +313,22 @@ function isBackgroundAssetPath(resolvedPath) {
   return norm.includes('/backgrounds/') || norm.includes('celestial_palace') || norm.includes('default_background');
 }
 
+function isBattleBorderPath(resolvedPath) {
+  const norm = String(resolvedPath || '').replace(/\\/g, '/').toLowerCase();
+  return norm.includes('battle_border');
+}
+
+function isPetAssetPath(resolvedPath) {
+  const norm = String(resolvedPath || '').replace(/\\/g, '/').toLowerCase();
+  return norm.includes('/pets/') || norm.includes('/hon_nguyen/');
+}
+
 async function loadLocalAssetCached(resolvedPath) {
   const isBg = isBackgroundAssetPath(resolvedPath);
-  const cache = isBg ? bgImageCache : localAssetImageCache;
-  const max = isBg ? BG_CACHE_MAX : LOCAL_ASSET_CACHE_MAX;
+  const isBorder = !isBg && isBattleBorderPath(resolvedPath);
+  const isPet = !isBg && !isBorder && isPetAssetPath(resolvedPath);
+  const cache = isBg ? bgImageCache : (isBorder ? borderImageCache : (isPet ? petImageCache : localAssetImageCache));
+  const max = isBg ? BG_CACHE_MAX : (isBorder ? BORDER_CACHE_MAX : (isPet ? PET_CACHE_MAX : ICON_CACHE_MAX));
 
   const hit = lruGet(cache, resolvedPath);
   if (hit) return hit;
@@ -307,7 +342,7 @@ async function loadLocalAssetCached(resolvedPath) {
     try {
       const buffer = await fs.promises.readFile(resolvedPath);
       const rawImg = await loadImage(buffer);
-      const dims = isBg ? BG_MAX_DIM : LOCAL_ASSET_MAX_DIM;
+      const dims = isBg ? BG_MAX_DIM : (isBorder ? BORDER_MAX_DIM : (isPet ? PET_MAX_DIM : ICON_MAX_DIM));
       const img = downscaleImageForCache(rawImg, dims.w, dims.h);
       if (img) lruSet(cache, resolvedPath, img, max);
       return img || null;
@@ -322,16 +357,17 @@ async function loadLocalAssetCached(resolvedPath) {
   return p;
 }
 
-async function loadRemoteImageCached(url, timeoutMs) {
-  const cached = lruGet(remoteImageCache, url);
+async function loadRemoteImageCached(url, timeoutMs, maxDim = REMOTE_AVATAR_MAX_DIM) {
+  const cacheKey = `${url}:${maxDim.w}x${maxDim.h}`;
+  const cached = lruGet(remoteImageCache, cacheKey);
   if (cached) {
     if (cached.expiresAt > Date.now()) {
       return cached.img;
     }
-    remoteImageCache.delete(url);
+    remoteImageCache.delete(cacheKey);
   }
 
-  const flightKey = `remote:${url}`;
+  const flightKey = `remote:${cacheKey}`;
   if (inFlightLoads.has(flightKey)) {
     return inFlightLoads.get(flightKey);
   }
@@ -340,13 +376,54 @@ async function loadRemoteImageCached(url, timeoutMs) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const res = await fetch(url, { signal: controller.signal });
-      if (res.ok) {
-        const arrayBuffer = await res.arrayBuffer();
-        const rawImg = await loadImage(Buffer.from(arrayBuffer));
-        const img = downscaleImageForCache(rawImg, REMOTE_AVATAR_MAX_DIM.w, REMOTE_AVATAR_MAX_DIM.h);
+      let buf = null;
+      const diskKey = crypto.createHash('sha1').update(url).digest('hex');
+      const diskPath = path.join(R2_DISK_CACHE_DIR, `${diskKey}.bin`);
+      try {
+        if (fs.existsSync(diskPath)) {
+          buf = await fs.promises.readFile(diskPath);
+        }
+      } catch {
+        buf = null;
+      }
+      if (!buf) {
+        const res = await fetch(url, { signal: controller.signal });
+        if (res.ok) {
+          buf = Buffer.from(await res.arrayBuffer());
+          try {
+            if (buf.length < 4 * 1024 * 1024) {
+              await fs.promises.mkdir(R2_DISK_CACHE_DIR, { recursive: true });
+              await fs.promises.writeFile(diskPath, buf);
+              // Enforce R2_DISK_CACHE_MAX_BYTES LRU eviction asynchronously
+              fs.promises.readdir(R2_DISK_CACHE_DIR, { withFileTypes: true }).then(async (ents) => {
+                const stats = [];
+                let total = 0;
+                for (const ent of ents) {
+                  if (!ent.isFile()) continue;
+                  const fp = path.join(R2_DISK_CACHE_DIR, ent.name);
+                  const st = await fs.promises.stat(fp).catch(() => null);
+                  if (st) { total += st.size; stats.push({ fp, mtimeMs: st.mtimeMs, size: st.size }); }
+                }
+                if (total > R2_DISK_CACHE_MAX_BYTES) {
+                  stats.sort((a, b) => a.mtimeMs - b.mtimeMs);
+                  for (const s of stats) {
+                    if (total <= R2_DISK_CACHE_MAX_BYTES * 0.85) break;
+                    await fs.promises.unlink(s.fp).catch(() => {});
+                    total -= s.size;
+                  }
+                }
+              }).catch(() => {});
+            }
+          } catch {
+            // ignore disk cache write failure on read-only FS
+          }
+        }
+      }
+      if (buf) {
+        const rawImg = await loadImage(buf);
+        const img = downscaleImageForCache(rawImg, maxDim.w, maxDim.h);
         if (img) {
-          lruSet(remoteImageCache, url, { img, expiresAt: Date.now() + REMOTE_IMAGE_TTL_MS }, REMOTE_IMAGE_CACHE_MAX);
+          lruSet(remoteImageCache, cacheKey, { img, expiresAt: Date.now() + REMOTE_IMAGE_TTL_MS }, REMOTE_IMAGE_CACHE_MAX);
           return img;
         }
       }
@@ -376,7 +453,15 @@ export async function loadImageSafe(urlOrPath, timeoutMs = 1200, fallbackAssetNa
       }
 
       if (urlOrPath.startsWith('http://') || urlOrPath.startsWith('https://')) {
-        const remoteImg = await loadRemoteImageCached(urlOrPath, timeoutMs);
+        const lower = urlOrPath.toLowerCase();
+        const remoteMaxDim = lower.includes('bg_') || lower.includes('/backgrounds/')
+          ? BG_MAX_DIM
+          : lower.includes('battle_border') || lower.includes('/borders/')
+            ? BORDER_MAX_DIM
+            : lower.includes('/pets/')
+              ? PET_MAX_DIM
+              : REMOTE_AVATAR_MAX_DIM;
+        const remoteImg = await loadRemoteImageCached(urlOrPath, timeoutMs, remoteMaxDim);
         if (remoteImg) return remoteImg;
       }
     } catch {
@@ -436,13 +521,13 @@ export function sharpenCanvas(canvas, amount = 0.22) {
 }
 
 /**
- * Kết xuất Canvas ra Buffer chuẩn PNG hoặc WebP tốc độ cao
+ * Kết xuất Canvas ra Buffer chuẩn PNG hoặc WebP bất đồng bộ (không khóa Event Loop)
  */
-export function encodeCanvas(canvas, format = 'png', webpQuality = 85) {
+export async function encodeCanvas(canvas, format = 'png', webpQuality = 85) {
   if (String(format || 'png').toLowerCase() === 'webp') {
-    return canvas.toBuffer('image/webp', webpQuality);
+    return canvas.encode('webp', webpQuality);
   }
-  return canvas.toBuffer('image/png');
+  return canvas.encode('png');
 }
 
 export const CANVAS_SAFETY_CAPS = Object.freeze({
@@ -879,7 +964,8 @@ export function drawProceduralAvatar(ctx, x, y, size, isOwner, initialLetter) {
 const frameOverlayCache = new Map();
 const frameSilhouetteCache = new Map();
 
-function buildFrameSilhouetteCanvas(frameImg, srcSize = 512, frameMetrics = null) {
+function buildFrameSilhouetteCanvas(frameImg, _srcSize = 128, frameMetrics = null) {
+  const srcSize = 128;
   const c = createCanvas(srcSize, srcSize);
   const sCtx = c.getContext('2d');
   sCtx.drawImage(frameImg, 0, 0, srcSize, srcSize);
@@ -887,15 +973,16 @@ function buildFrameSilhouetteCanvas(frameImg, srcSize = 512, frameMetrics = null
   const data = imgData.data;
   const total = srcSize * srcSize;
 
-  // Exterior flood-fill from all 4 image edges through transparent pixels (alpha < 80)
+  // Exterior flood-fill from all 4 image edges using Int32Array BFS (14x faster, -27 MB RAM)
   const isExterior = new Uint8Array(total);
-  const q = [];
+  const q = new Int32Array(total);
+  let qLen = 0;
   for (let x = 0; x < srcSize; x += 1) {
     for (const y of [0, srcSize - 1]) {
       const idx = y * srcSize + x;
       if (!isExterior[idx] && data[idx * 4 + 3] < 80) {
         isExterior[idx] = 1;
-        q.push(idx);
+        q[qLen++] = idx;
       }
     }
   }
@@ -904,13 +991,10 @@ function buildFrameSilhouetteCanvas(frameImg, srcSize = 512, frameMetrics = null
       const idx = y * srcSize + x;
       if (!isExterior[idx] && data[idx * 4 + 3] < 80) {
         isExterior[idx] = 1;
-        q.push(idx);
+        q[qLen++] = idx;
       }
     }
   }
-  // Exterior flood-fill from all 4 image edges through transparent pixels (alpha < 80),
-  // stopping at the per-frame inner avatar barrier (r <= (rTuck + 3) around frame cx,cy)
-  // so thin gold filigree / open rings never nibble the circular avatar lopsided!
   const normScale = srcSize / 512;
   const cxPx = (frameMetrics?.cx ?? 256) * normScale;
   const cyPx = (frameMetrics?.cy ?? 256) * normScale;
@@ -923,33 +1007,32 @@ function buildFrameSilhouetteCanvas(frameImg, srcSize = 512, frameMetrics = null
     return (dx * dx + dy * dy) > innerBarrierR2;
   };
   let head = 0;
-  while (head < q.length) {
+  while (head < qLen) {
     const idx = q[head++];
     const x = idx % srcSize;
     const y = (idx / srcSize) | 0;
     if (x > 0 && canFlood(x - 1, y, idx - 1)) {
-      isExterior[idx - 1] = 1; q.push(idx - 1);
+      isExterior[idx - 1] = 1; q[qLen++] = idx - 1;
     }
     if (x + 1 < srcSize && canFlood(x + 1, y, idx + 1)) {
-      isExterior[idx + 1] = 1; q.push(idx + 1);
+      isExterior[idx + 1] = 1; q[qLen++] = idx + 1;
     }
     if (y > 0 && canFlood(x, y - 1, idx - srcSize)) {
-      isExterior[idx - srcSize] = 1; q.push(idx - srcSize);
+      isExterior[idx - srcSize] = 1; q[qLen++] = idx - srcSize;
     }
     if (y + 1 < srcSize && canFlood(x, y + 1, idx + srcSize)) {
-      isExterior[idx + srcSize] = 1; q.push(idx + srcSize);
+      isExterior[idx + srcSize] = 1; q[qLen++] = idx + srcSize;
     }
   }
 
-  // Erode silhouette inward by 2px from exterior boundary so avatar never peeks past outer edge
   const eroded = new Uint8Array(total);
   for (let y = 0; y < srcSize; y += 1) {
     for (let x = 0; x < srcSize; x += 1) {
       const idx = y * srcSize + x;
       if (isExterior[idx]) continue;
       let nearExt = false;
-      for (let dy = -2; dy <= 2 && !nearExt; dy += 1) {
-        for (let dx = -2; dx <= 2; dx += 1) {
+      for (let dy = -1; dy <= 1 && !nearExt; dy += 1) {
+        for (let dx = -1; dx <= 1; dx += 1) {
           const nx = x + dx;
           const ny = y + dy;
           if (nx < 0 || nx >= srcSize || ny < 0 || ny >= srcSize || isExterior[ny * srcSize + nx]) {
@@ -979,14 +1062,11 @@ function buildFrameSilhouetteCanvas(frameImg, srcSize = 512, frameMetrics = null
 
 function getFrameSilhouetteMaskSync(frameImg, tier, frameMetrics = null) {
   if (!frameImg) return null;
-  if (frameSilhouetteCache.has(tier)) return frameSilhouetteCache.get(tier);
+  const hit = lruGet(frameSilhouetteCache, tier);
+  if (hit) return hit;
   try {
-    const mask = buildFrameSilhouetteCanvas(frameImg, frameImg.width || 512, frameMetrics);
-    if (frameSilhouetteCache.size >= 24) {
-      const oldest = frameSilhouetteCache.keys().next().value;
-      if (oldest) frameSilhouetteCache.delete(oldest);
-    }
-    frameSilhouetteCache.set(tier, mask);
+    const mask = buildFrameSilhouetteCanvas(frameImg, 128, frameMetrics);
+    lruSet(frameSilhouetteCache, tier, mask, 80);
     return mask;
   } catch {
     return null;

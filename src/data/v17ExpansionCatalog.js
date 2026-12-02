@@ -241,6 +241,9 @@ export const V17_NEW_PETS = [
     "hax_config": {
       "label": "Tinh Dịch Xuyên Vực",
       "dodgePct": 0.25,
+      "dodgeCapBonus": 0.08,
+      "dotResistPct": 0.35,
+      "dmgRedPct": 0.12,
       "onDodgeStealAtkPct": 0.12,
       "onDodgeHealPct": 0.08
     }
@@ -838,7 +841,7 @@ export const V17_NEW_PETS = [
     "hax_config": {
       "label": "Phong Nhận Trảm",
       "defPiercePct": 0.25,
-      "flatCritPct": 15
+      "flatCritPct": 0.15
     }
   },
   {
@@ -1252,7 +1255,7 @@ export const V17_NEW_PETS = [
     "hax_config": {
       "label": "Tật Lôi Đột Kích",
       "earlySpdBonusPct": 0.18,
-      "flatCritPct": 15
+      "flatCritPct": 0.15
     }
   },
   {
@@ -1435,7 +1438,7 @@ export const V17_NEW_PETS = [
     "base_power": 3986,
     "hax_config": {
       "label": "Ám Dạ Thích Sát",
-      "flatCritPct": 20,
+      "flatCritPct": 0.20,
       "lowEnemyHpThreshold": 0.5,
       "lowEnemyHpBonusDmgPct": 0.2
     }
@@ -1669,7 +1672,7 @@ export const V17_PET_EVOLUTIONS = {
       "cooldownTurns": 5,
       "trigger": {
         "kind": "critsOrDmgDealt",
-        "crits": 4,
+        "crits": 3,
         "pctMaxHp": 2.4
       },
       "effect": {
@@ -2000,7 +2003,7 @@ export const V17_PET_EVOLUTIONS = {
       "name": "Thiên Hình Vạn Nhận Trảm",
       "difficulty": "extreme",
       "cooldownTurns": 5,
-      "trigger": {"kind":"critsOrDefShred","crits":4,"defShredPct":0.24},
+      "trigger": {"kind":"critsOrDefShred","crits":3,"defShredPct":0.24},
       "effect": {"atkDmgPct":2.4,"defPierce":1,"shieldPierce":1,"bleedPct":0.07,"bleedTurns":2},
       "desc": "Thiên Hình Vạn Nhận Trảm (Cực Khó): Tích 4 Bạo Kích hoặc cắt đủ 24% DEF địch → Chém liên kích 240% ATK xuyên 100% DEF & Khiên + gây Chảy Máu 7% MaxHP (CD 5)."
     }
@@ -2082,10 +2085,10 @@ export const V17_PET_EVOLUTIONS = {
     "evo_emoji_key": "tinh_ha_hu_khong_long_evo",
     "is_kemonomimi": false,
     "stat_mult": {
-      "atk": 1.36,
-      "def": 1.34,
-      "spd": 1.4,
-      "hp": 1.34
+      "atk": 1.50,
+      "def": 1.48,
+      "spd": 1.52,
+      "hp": 1.48
     },
     "ultimate": {
       "id": "ult_tinh_ha_hu_khong_long",
@@ -2093,12 +2096,12 @@ export const V17_PET_EVOLUTIONS = {
       "difficulty": "extreme",
       "cooldownTurns": 6,
       "trigger": {
-        "kind": "turnsOrDodges",
-        "turns": 5,
-        "dodges": 3
+        "kind": "dodgesOrHitsTaken",
+        "dodges": 3,
+        "hitsTaken": 3
       },
-      "effect": {"trueMaxHpDmgPct":0.35,"shieldPierce":1,"guaranteeDodgeNextHit":true},
-      "desc": "Tinh Hà Vẫn Lạc Vực (Cực Khó): Né 3 lần hoặc tích 5 hiệp sinh tồn → Xé không gian giáng 35% MaxHP ST chuẩn bỏ qua Khiên + Né 100% đòn kế tiếp (CD 6)."
+      "effect": {"trueMaxHpDmgPct":0.38,"shieldPierce":1,"guaranteeDodgeNextHit":true,"ignoreDodge":true},
+      "desc": "Tinh Hà Vẫn Lạc Vực (Cực Khó): Né 3 lần hoặc chịu 3 đòn đánh → Xé không gian giáng 38% MaxHP ST chuẩn bỏ qua Khiên + Né 100% đòn kế tiếp (CD 6)."
     }
   },
   "vo_cuc_nguyet_anh_diep": {
@@ -2458,7 +2461,7 @@ export const V17_PET_EVOLUTIONS = {
       "cooldownTurns": 5,
       "trigger": {
         "kind": "critsOrDmgDealt",
-        "crits": 4,
+        "crits": 3,
         "pctMaxHp": 2.3
       },
       "effect": {"atkDmgPct":2.35,"defPierce":1,"shieldPierce":1,"defDebuffPct":0.3,"defDebuffTurns":2},
@@ -2683,7 +2686,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_spd": 335,
     "bonus_hp": 0,
     "bonus_crit": 18,
-    "hax_skill": "Huyết Nguyệt Đoạn Hồi",
+    "hax_skill": "Bắc Hải Đoạn Hồi",
     "hax_description": "Hút 28% ST, giảm 55% Hồi Máu & kết liễu địch <22% HP (38%).",
     "drop_rate": 0.6,
     "is_unique": true,
@@ -2719,7 +2722,7 @@ export const V17_NEW_EQUIPMENT = [
     "bonus_spd": 330,
     "bonus_hp": 0,
     "bonus_crit": 18,
-    "hax_skill": "Chu Tước Phần Thần Diệm",
+    "hax_skill": "Cửu Tiêu Lôi Đình",
     "hax_description": "Xuyên 58% DEF & thiêu đốt 10.5% HP tối đa địch bỏ qua Khiên.",
     "drop_rate": 0.6,
     "is_unique": true,
@@ -4410,7 +4413,7 @@ export const V17_EQUIP_HAX = {
   "weapon_unique_12": {
     "defPiercePct": 0.58,
     "burnOnHitPct": 0.105,
-    "burnIgnoresShield": true
+    "antiShieldDmgBonusPct": 0.25
   },
   "weapon_unique_13": {
     "extraStrike": {
@@ -4435,7 +4438,7 @@ export const V17_EQUIP_HAX = {
   "weapon_unique_16": {
     "defPiercePct": 0.58,
     "burnOnHitPct": 0.105,
-    "burnIgnoresShield": true
+    "antiShieldDmgBonusPct": 0.25
   },
   "weapon_unique_17": {
     "extraStrike": {
@@ -4590,7 +4593,8 @@ export const V17_EQUIP_HAX = {
   "gem_unique_12": {
     "ccResistPct": 0.85,
     "turnCleanse": 1,
-    "dotImmune": true
+    "dotResistPct": 0.45,
+    "dotShieldResistPct": 0.50
   },
   "gem_unique_13": {
     "reflectPct": 0.72,
@@ -4609,7 +4613,8 @@ export const V17_EQUIP_HAX = {
   "gem_unique_16": {
     "ccResistPct": 0.85,
     "turnCleanse": 1,
-    "dotImmune": true
+    "dotResistPct": 0.45,
+    "dotShieldResistPct": 0.50
   },
   "gem_unique_17": {
     "reflectPct": 0.72,
@@ -4732,7 +4737,7 @@ export const V17_EQUIP_HAX = {
   "soul_unique_12": {
     "reviveHpPct": 0.58,
     "burnOnHitPct": 0.1,
-    "burnIgnoresShield": true
+    "antiShieldDmgBonusPct": 0.25
   },
   "soul_unique_13": {
     "every2TurnStrike": {
@@ -4757,7 +4762,7 @@ export const V17_EQUIP_HAX = {
   "soul_unique_16": {
     "reviveHpPct": 0.58,
     "burnOnHitPct": 0.1,
-    "burnIgnoresShield": true
+    "antiShieldDmgBonusPct": 0.25
   },
   "soul_mythic_22": {
     "atkStackPct": 0.06,
@@ -7270,7 +7275,7 @@ export function buildV17SpecialConsumables() {
       weekly_limit: 3,
       max_stack: 99,
       icon: em('chaos_essence_shard', em('su_realm_star')),
-      description: 'Nguyên liệu chế tạo Hồng Mông Tiến Hóa Tinh (3 Tinh Hoa Hỗn Độn + 1 Đồ Thần Thoại thường: Pet / Vũ Khí / Bảo Ngọc / Chiến Hồn / Linh Vực / Thần Thức / Thần Cảnh + 2.500 LT = 1 Hồng Mông). Rơi cố định 0.5% tại /explorer & +1 mỗi 100 tầng Tháp.',
+      description: 'Nguyên liệu chế tạo Hồng Mông Tiến Hóa Tinh (3 Tinh Hoa Hỗn Độn + 1 Đồ Thần Thoại thường: Pet / Vũ Khí / Bảo Ngọc / Chiến Hồn / Linh Vực / Thần Thức / Thần Cảnh + 2.500 LT = 1 Hồng Mông). Rơi cố định 0.5% tại /explorer & +2 mỗi 100 tầng Tháp.',
     },
     {
       item_id: 'evo_crystal',
@@ -7281,7 +7286,7 @@ export function buildV17SpecialConsumables() {
       weekly_limit: 1,
       max_stack: 20,
       icon: em('evo_crystal', em('dao_ap_crest')),
-      description: 'Vật phẩm tối quý để tiến hóa Pet Tối Thượng (Lv.40 & 8★ + 2 viên) lên Tối Thượng Chân Thần (/tienhoa). Chỉ có từ chế tạo 3 Tinh Hoa Hỗn Độn hoặc Shop Đặc Biệt (120 TT, max 1/tuần).',
+      description: 'Vật phẩm tối quý để tiến hóa Pet Tối Thượng (Lv.40 & 8★ + 2 viên) lên Tối Thượng Chân Thần (/tienhoa). Có từ chế tạo 3 Tinh Hoa Hỗn Độn, mốc Tháp Tầng 400 (+1) hoặc Shop Đặc Biệt (120 TT, max 1/tuần).',
     },
     {
       item_id: 'mythic_selector_card',

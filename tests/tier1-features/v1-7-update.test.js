@@ -143,8 +143,9 @@ test('Ver 1.7 -> 1.7.1 Gacha 0.60% split & Stone Cutting -10pp empty + Quest/Tow
   assert.equal(FIXED_DAILY_QUESTS.exp.rewardLt, 30);
   assert.equal(ROTATING_DAILY_QUEST_POOL.find((q) => q.id === 'wins').rewardLt, 40);
   for (const f of [100, 200, 300, 400, 500]) {
-    assert.equal(TOWER_MILESTONE_BONUSES[f].chaosShards, 1);
+    assert.equal(TOWER_MILESTONE_BONUSES[f].chaosShards, 2);
   }
+  assert.equal(TOWER_MILESTONE_BONUSES[400].evoCrystals, 1);
 });
 
 test('Ver 1.7 Farm/Alchemy Auto-Rescue & Abs Enchant Charm', async () => {

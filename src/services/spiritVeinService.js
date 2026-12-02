@@ -19,6 +19,7 @@ import { compileCombatant } from './battleEngine/statsCompiler.js';
 import { applyFatigueToCombatant, simulateTeamBattle } from './battleEngine/teamBattleService.js';
 import { grantCombatBondPoints, applyAllSourceLtBonus, getActivePetBondBuffs } from './petBondService.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
+import { getActivePetDiscontentState, consumeSouvenirBuff } from './quanliService.js';
 
 export const GOLDEN_HOURS_VN = [8, 12, 18, 20, 21, 22];
 export const VEIN_SLOTS_PER_HOUR = 4;
@@ -134,7 +135,18 @@ export function computeCurrentFatigueInfo(fatRow, now = new Date()) {
   };
 }
 
-function buildBossCombatant(tier) {
+export function resolveBossRarityKey(tierCode) {
+  const code = String(tierCode || '').toUpperCase().trim();
+  if (code === 'F') return 'common';
+  if (code === 'E') return 'rare';
+  if (code === 'D' || code === 'C') return 'epic';
+  if (code === 'B' || code === 'A') return 'mythic';
+  if (code === 'S' || code === 'S+') return 'unique_supreme';
+  if (code === 'SS' || code === 'SS+' || code === 'SSS' || code === 'SSS+') return 'evolved_supreme';
+  return 'mythic';
+}
+
+export function buildBossCombatant(tier) {
   const bossDomain = tier.domain_id ? DOMAIN_BY_ID[tier.domain_id] : null;
   const bossSense = tier.sense_id ? DIVINE_SENSE_BY_ID[tier.sense_id] : null;
   const bossRealm = tier.realm_id ? DIVINE_REALM_BY_ID[tier.realm_id] : null;
@@ -145,18 +157,23 @@ function buildBossCombatant(tier) {
     initialState.damageReductionPct = dmgRedPct;
     initialState.damageReductionTurns = 99;
   }
+  const bossRarityKey = tier.rarity_key || resolveBossRarityKey(tier.tier_code);
 
   return {
     id: `boss_${tier.boss_id}`,
     name: `[BOSS ${tier.tier_code}] ${tier.boss_name}`,
     avatarUrl: null,
     isBoss: true,
+    bossTierCode: tier.tier_code,
     bossImageFile: `veins/${tier.boss_id}.png`,
+    petType: tier.boss_id,
+    petRarityKey: bossRarityKey,
     pet: {
       pet_type: tier.boss_id,
       pet_name: tier.boss_name,
       element: tier.element,
       rarity: tier.tier_group === 'high' ? 'Thần Thoại' : 'Tiên Phẩm',
+      rarity_key: bossRarityKey,
       level: tier.tier_group === 'high' ? 100 : 60,
       star: tier.tier_group === 'high' ? 10 : 5,
     },
@@ -586,7 +603,7 @@ export async function getSpiritVeinsOverview(userId = null, opts = {}) {
 async function checkTeamPetsReady(memberIds) {
   const { data: activePets } = await supabase
     .from('user_pets')
-    .select('user_id, pet_name, status')
+    .select('user_id, pet_name, status, discontent, pet_rarity')
     .in('user_id', memberIds)
     .eq('is_active', true);
 
@@ -606,6 +623,15 @@ async function checkTeamPetsReady(memberIds) {
         ok: false,
         error: 'PET_INJURED',
         message: `Linh Thú chính **${p.pet_name}** của <@${uid}> đang bị **Trọng Thương**! Hãy dùng **Cửu Chuyển Hoàn Hồn Lộ** trong \`/explorer\` hoặc đổi Linh Thú khác.`,
+      };
+    }
+    const discState = await getActivePetDiscontentState(uid).catch(() => null);
+    if (discState?.isStrike) {
+      return {
+        ok: false,
+        error: 'PET_DISCONTENT_STRIKE',
+        discontent: discState.discontent,
+        message: `Linh Thú chính **${p.pet_name}** của <@${uid}> đang **Đình Công (100% Khó Chịu)**! Hãy mở \`/quanli\` dùng **Bồi Thường Khẩn** để hạ \`100% -> 65%\` trước khi đi Địa Mạch.`,
       };
     }
   }
@@ -774,9 +800,28 @@ export async function challengeSpiritVein(userId, rawSlotOrGroup = 1, opts = {})
         id: u.id,
         name: u.name,
         avatarUrl: u.avatarUrl || null,
-        pet: u.pet,
+        petType: u.petType || u.pet?.pet_type || 'hoa_thach_nham_nham',
+        isEvolved: Boolean(u.isEvolved || u.pet?.is_evolved),
+        isHonNguyen: Boolean(u.isHonNguyen || u.pet?.is_hon_nguyen || u.pet?.isHonNguyen),
+        petRarity: u.petRarity || u.pet?.rarity || 'Phàm Phẩm',
+        petRarityKey: u.petRarityKey || u.pet?.rarity_key || 'common',
+        ultimateDef: u.ultimateDef || u.state?.ultimate?.ultDef || null,
+        ultimateActive: Boolean(u.state?.ultimate?.active),
+        setBonus: u.setBonus || null,
+        pet: {
+          ...(u.pet || {}),
+          pet_type: u.pet?.pet_type || u.petType || 'hoa_thach_nham_nham',
+          is_evolved: Boolean(u.isEvolved || u.pet?.is_evolved),
+          evolved_at: u.pet?.evolved_at || u.evolved_at || null,
+          is_hon_nguyen: Boolean(u.isHonNguyen || u.pet?.is_hon_nguyen || u.pet?.isHonNguyen),
+          hon_nguyen_at: u.pet?.hon_nguyen_at || u.hon_nguyen_at || null,
+          rarity_key: u.pet?.rarity_key || u.petRarityKey || 'common',
+        },
         equipment: u.equipment || {},
         domainLoadout: u.slotIndex === 0 || u.id === challengerUnits[0].id ? (u.domainLoadout || {}) : {},
+        baseAtk: u.baseAtk ?? u.atk,
+        baseDef: u.baseDef ?? u.def,
+        baseSpd: u.baseSpd ?? u.spd,
         atk: u.atk,
         def: u.def,
         spd: u.spd,
@@ -805,7 +850,9 @@ export async function challengeSpiritVein(userId, rawSlotOrGroup = 1, opts = {})
       for (const uid of memberIds) {
         const fRow = fatMap.get(uid);
         const curInfo = computeCurrentFatigueInfo(fRow, now);
-        const nextPct = Math.min(fatigueMax, curInfo.fatiguePct + fatiguePerCap);
+        const onsenCharm = await consumeSouvenirBuff(uid, 'souvenir_onsen_charm', now).catch(() => null);
+        const effFatigueAdd = Math.max(0, fatiguePerCap - Number(onsenCharm?.fatigue_reduce_pct || 0));
+        const nextPct = Math.min(fatigueMax, curInfo.fatiguePct + effFatigueAdd);
         await supabase.from('spirit_vein_fatigue').upsert({
           user_id: uid,
           fatigue_pct: nextPct,

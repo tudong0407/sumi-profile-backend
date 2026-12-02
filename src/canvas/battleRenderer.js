@@ -121,13 +121,13 @@ const RARITY_ACCENTS = {
   },
 };
 
-function resolvePetAsset(petType, isEvolved = false) {
-  return resolvePetSplashAsset(petType, isEvolved, 'pets/hoa_thach_nham_nham.png');
+function resolvePetAsset(petType, isEvolved = false, isHonNguyen = false) {
+  return resolvePetSplashAsset(petType, isEvolved, 'pets/hoa_thach_nham_nham.png', isHonNguyen);
 }
 
-function resolvePetMiniIconAsset(petType) {
+function resolvePetMiniIconAsset(petType, isHonNguyen = false) {
   if (!petType) return 'badges/su_fox_mascot.png';
-  if (petType === 'cuu_vi_hong_ho') return resolvePetSplashAsset('cuu_vi_hong_ho', true, 'badges/su_fox_mascot.png');
+  if (petType === 'cuu_vi_hong_ho') return resolvePetSplashAsset('cuu_vi_hong_ho', true, 'badges/su_fox_mascot.png', isHonNguyen);
   const candidate = `pets/icons/${petType}.png`;
   return resolveAssetPath(candidate) ? candidate : 'badges/su_fox_mascot.png';
 }
@@ -460,13 +460,13 @@ export async function renderBattleCard(battleResult, options = {}) {
     loadImageSafe(def.avatarUrl, 1200, def.id === FUYUMI_USER_ID ? 'fuyumi_avatar.png' : 'default_avatar.png'),
     preloadAvatarFrameOverlay(atk.avatarFrame),
     preloadAvatarFrameOverlay(def.avatarFrame),
-    loadImageSafe(resolvePetAsset(atk.petType, atk.isEvolved), 1500, 'pets/hoa_thach_nham_nham.png'),
-    loadImageSafe(resolvePetAsset(def.petType, def.isEvolved), 1500, 'pets/hoa_thach_nham_nham.png'),
+    loadImageSafe(resolvePetAsset(atk.petType, atk.isEvolved, Boolean(atk.isHonNguyen)), 1500, 'pets/hoa_thach_nham_nham.png'),
+    loadImageSafe(resolvePetAsset(def.petType, def.isEvolved, Boolean(def.isHonNguyen)), 1500, 'pets/hoa_thach_nham_nham.png'),
     loadEquipIcons(atk.equipment),
     loadEquipIcons(def.equipment),
     loadDomainIcons(atkDomainLoadout),
     loadDomainIcons(defDomainLoadout),
-    loadBadgeImage(resolvePetMiniIconAsset(winnerPetType)),
+    loadBadgeImage(resolvePetMiniIconAsset(winnerPetType, Boolean(winnerCombatant.isHonNguyen))),
     loadBadgeImage('badges/grade_d.png'),
     loadBadgeImage('badges/grade_c.png'),
     loadBadgeImage('badges/grade_b.png'),
@@ -497,17 +497,26 @@ export async function renderBattleCard(battleResult, options = {}) {
   ctx.fillStyle = rightGlow;
   ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
 
-  // Khung viền ngoài thanh lịch
-  ctx.save();
-  drawRoundRect(ctx, 12, 12, LOGICAL_W - 24, LOGICAL_H - 24, 18);
-  const outerGrad = ctx.createLinearGradient(12, 12, LOGICAL_W - 12, LOGICAL_H - 12);
-  outerGrad.addColorStop(0, 'rgba(244, 63, 94, 0.58)');
-  outerGrad.addColorStop(0.5, 'rgba(251, 191, 36, 0.52)');
-  outerGrad.addColorStop(1, 'rgba(56, 189, 248, 0.58)');
-  ctx.strokeStyle = outerGrad;
-  ctx.lineWidth = 1.6;
-  ctx.stroke();
-  ctx.restore();
+  // Khung viền ngoài thanh lịch (vẽ Hồn Nguyên battle_border ở lớp cuối cùng)
+  const hnActor = [atk, def].find((f) => Boolean(f?.isHonNguyen || String(f?.petRarity || '').includes('Hồn Nguyên')));
+  let hnBorderImg = null;
+  if (hnActor) {
+    const petSpecific = hnActor.petType ? `battle_borders/battle_border_hon_nguyen_${hnActor.petType}.webp` : null;
+    hnBorderImg = (petSpecific && resolveAssetPath(petSpecific) ? await loadImageSafe(petSpecific, 800) : null)
+      || (resolveAssetPath('battle_border_hon_nguyen_v2.webp') ? await loadImageSafe('assets/battle_border_hon_nguyen_v2.webp', 800) : null);
+  }
+  if (!hnBorderImg) {
+    ctx.save();
+    drawRoundRect(ctx, 12, 12, LOGICAL_W - 24, LOGICAL_H - 24, 18);
+    const outerGrad = ctx.createLinearGradient(12, 12, LOGICAL_W - 12, LOGICAL_H - 12);
+    outerGrad.addColorStop(0, 'rgba(244, 63, 94, 0.58)');
+    outerGrad.addColorStop(0.5, 'rgba(251, 191, 36, 0.52)');
+    outerGrad.addColorStop(1, 'rgba(56, 189, 248, 0.58)');
+    ctx.strokeStyle = outerGrad;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.restore();
+  }
 
   // ============================================================================
   // LỚP 2: HAI KHUNG ĐẤU SĨ NỚI RỘNG (w=360, h=456)
@@ -1165,6 +1174,9 @@ export async function renderBattleCard(battleResult, options = {}) {
     });
   }
   ctx.restore();
+  if (hnBorderImg) {
+    ctx.drawImage(hnBorderImg, 0, 0, LOGICAL_W, LOGICAL_H);
+  }
 
     return encodeCanvas(canvas, format, options.webpQuality ?? dims.webpQuality);
   });

@@ -68,7 +68,7 @@ describe('Tier 1 - v1.4.7 Daily Quests (+10% & 10-Pool), Chat EXP (+15%), Update
   it('2. Chat EXP base is +15% (23-35) and acknowledgeUpdate awards active version LT once (safe against double-click)', async () => {
     assert.equal(CHAT_EXP_MIN, 23);
     assert.equal(CHAT_EXP_MAX, 35);
-    assert.ok(['1.5', '1.5.1', '1.5.2', '1.6'].includes(LATEST_VERSION));
+    assert.ok(['1.5', '1.5.1', '1.5.2', '1.6', '1.7', '1.8', '1.9', '2.0'].includes(LATEST_VERSION));
     assert.equal(getUpdateAckReward('1.4.7'), 800);
     assert.equal(getUpdateAckReward('1.5'), 2000);
 

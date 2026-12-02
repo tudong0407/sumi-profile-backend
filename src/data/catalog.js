@@ -4,9 +4,11 @@
  * 31 Linh Vực + 16 Thần Thức + 16 Thần Cảnh, Nông Trại (/farm, /exchange), và hệ thống SuMi Family (Update v1.3).
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
 import { em, tierEmoji, tierEmojiKey, roleTierEmoji, roleTierEmojiKey, itemEmoji, itemEmojiKey, petEmoji, petEmojiKey, ringEmoji, elementEmoji, gradeEmoji, gradeEmojiKey, domainEmoji, domainEmojiKey, senseEmoji, senseEmojiKey, realmEmojiById, realmEmojiKeyById, farmEmoji, uiEm } from '../config/emojiHelper.js';
 import { V15_AVATAR_FRAME_SPECS } from './v15AssetsCatalog.js';
-import { buildV18BondAvatarFrames } from './v18BondFrameCatalog.js';
+import { buildV18BondAvatarFrames, V20_MERCHANT_AVATAR_FRAMES } from './v18BondFrameCatalog.js';
 import { getRuntimeConfig } from '../services/runtimeConfigService.js';
 import {
   V13_DOMAIN_ELEMENTS,
@@ -30,12 +32,89 @@ import {
   buildV17ShopConsumables,
   buildV17SpecialConsumables,
 } from './v17ExpansionCatalog.js';
+import {
+  V20_UNIQUE_KEMO_PETS,
+  V20_UNIQUE_BEAST_PETS,
+  V20_UNIQUE_PETS,
+  V20_MYTHIC_PETS,
+  V20_PET_HAX,
+  V20_PET_ULTIMATES,
+  V20_PET_EVOLUTIONS,
+  V20_MYTHIC_WEAPONS,
+  V20_NEW_CHAN_THAN_WEAPONS,
+  V20_NEW_EQUIPMENT,
+  V20_EQUIP_HAX,
+  V20_WEAPON_EVOLUTIONS,
+  V20_EVOLVED_WEAPON_HAX,
+  V20_DOMAINS,
+  V20_DIVINE_SENSES,
+  V20_DIVINE_REALMS,
+  V20_HON_NGUYEN_EVOLUTIONS,
+  FUYUMI_HON_NGUYEN_EVOLUTION,
+  ALL_V20_HON_NGUYEN_BY_PET,
+  upgradeHonNguyenUltimateDef,
+  V20_STONES,
+  buildV20SpecialConsumables,
+} from './v20ExpansionCatalog.js';
 
-export { V17_PET_EVOLUTIONS, FUYUMI_SUPREME_ULTIMATE, FUYUMI_SUPREME_EVOLUTION };
+export const ALL_PET_EVOLUTIONS = {
+  ...V17_PET_EVOLUTIONS,
+  ...V20_PET_EVOLUTIONS,
+};
+
+export {
+  V17_PET_EVOLUTIONS,
+  FUYUMI_SUPREME_ULTIMATE,
+  FUYUMI_SUPREME_EVOLUTION,
+  V20_UNIQUE_KEMO_PETS,
+  V20_UNIQUE_BEAST_PETS,
+  V20_UNIQUE_PETS,
+  V20_MYTHIC_PETS,
+  V20_PET_HAX,
+  V20_PET_ULTIMATES,
+  V20_PET_EVOLUTIONS,
+  V20_MYTHIC_WEAPONS,
+  V20_NEW_CHAN_THAN_WEAPONS,
+  V20_NEW_EQUIPMENT,
+  V20_EQUIP_HAX,
+  V20_WEAPON_EVOLUTIONS,
+  V20_EVOLVED_WEAPON_HAX,
+  V20_DOMAINS,
+  V20_DIVINE_SENSES,
+  V20_DIVINE_REALMS,
+  V20_HON_NGUYEN_EVOLUTIONS,
+  FUYUMI_HON_NGUYEN_EVOLUTION,
+  ALL_V20_HON_NGUYEN_BY_PET,
+  upgradeHonNguyenUltimateDef,
+  V20_STONES,
+};
 
 export const FUYUMI_USER_ID = '757091869183311872';
 export const NHIEM_NHIEM_BOT_ID = '916469360401453067';
 export const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || 'https://sumi-profile-backend.onrender.com').replace(/\/$/, '');
+export const ENABLE_R2_CDN = String(process.env.ENABLE_R2_CDN || 'false').toLowerCase() === 'true';
+export const R2_PUBLIC_BASE_URL = (process.env.R2_PUBLIC_BASE_URL || 'https://cdn.thodong.com').replace(/\/$/, '');
+export const ASSET_CDN_BASE_URL = ENABLE_R2_CDN ? R2_PUBLIC_BASE_URL : PUBLIC_BASE_URL;
+
+let R2_ASSET_MANIFEST = {};
+try {
+  const mPath = path.resolve(process.cwd(), 'src/config/r2_manifest.json');
+  if (fs.existsSync(mPath)) {
+    R2_ASSET_MANIFEST = JSON.parse(fs.readFileSync(mPath, 'utf8')) || {};
+  }
+} catch {
+  R2_ASSET_MANIFEST = {};
+}
+
+export function publicAssetUrl(relPath = '') {
+  const clean = String(relPath || '').replace(/^\/+/, '');
+  if (!clean) return ASSET_CDN_BASE_URL;
+  if (ENABLE_R2_CDN) {
+    const mapped = R2_ASSET_MANIFEST[clean] || clean;
+    return `${R2_PUBLIC_BASE_URL}/${mapped.replace(/^\/+/, '')}`;
+  }
+  return `${PUBLIC_BASE_URL}/${clean}`;
+}
 
 export const RARITY_TIERS = {
   common: { key: 'common', label: 'Phàm Phẩm', dbKey: 'Pham Pham', dropRate: 60.4, color: '#94a3b8', colorDec: 9741496, emoji: tierEmoji('common'), emoji_key: tierEmojiKey('common') },
@@ -44,12 +123,14 @@ export const RARITY_TIERS = {
   mythic: { key: 'mythic', label: 'Thần Thoại', dbKey: 'Than Thoai', dropRate: 0.6, color: '#f59e0b', colorDec: 16096779, emoji: tierEmoji('mythic'), emoji_key: tierEmojiKey('mythic') },
   unique_supreme: { key: 'unique_supreme', label: 'Tối Thượng', dbKey: 'Tối Thượng', dropRate: 0.03, color: '#f43f5e', colorDec: 16007006, emoji: tierEmoji('unique_supreme'), emoji_key: tierEmojiKey('unique_supreme') },
   evolved_supreme: { key: 'evolved_supreme', label: 'Tối Thượng Chân Thần', dbKey: 'Tối Thượng Chân Thần', dropRate: 0.0, color: '#fb7185', colorDec: 16478597, emoji: tierEmoji('evolved_supreme'), emoji_key: tierEmojiKey('evolved_supreme') },
+  hon_nguyen: { key: 'hon_nguyen', label: 'Tối Thượng Hồn Nguyên', dbKey: 'Tối Thượng Hồn Nguyên', dropRate: 0.0, color: '#ec4899', colorDec: 15485081, emoji: tierEmoji('hon_nguyen'), emoji_key: tierEmojiKey('hon_nguyen') },
   supreme: { key: 'supreme', label: 'Tối Thượng Thần Thoại', dbKey: 'Tối Thượng Thần Thoại', dropRate: 0.0, color: '#ec4899', colorDec: 15485081, emoji: tierEmoji('supreme'), emoji_key: tierEmojiKey('supreme') },
 };
 
 export function normalizeRarityKey(raw) {
   if (!raw) return 'common';
   const s = String(raw).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').trim();
+  if (s === 'hon_nguyen' || s.includes('hon nguyen')) return 'hon_nguyen';
   if (s === 'evolved_supreme' || s.includes('chan than') || s.includes('evolved')) return 'evolved_supreme';
   if (s === 'unique_supreme') return 'unique_supreme';
   if (s === 'supreme' || (s.includes('toi thuong') && s.includes('than thoai'))) return 'supreme';
@@ -62,10 +143,11 @@ export function normalizeRarityKey(raw) {
 
 export function isMythicBandRarity(raw) {
   const rk = normalizeRarityKey(raw);
-  return rk === 'mythic' || rk === 'unique_supreme' || rk === 'evolved_supreme' || rk === 'supreme';
+  return rk === 'mythic' || rk === 'unique_supreme' || rk === 'evolved_supreme' || rk === 'hon_nguyen' || rk === 'supreme';
 }
 
-export function resolveEntityDisplayRarityKey(entity = {}, isEvolved = false) {
+export function resolveEntityDisplayRarityKey(entity = {}, isEvolved = false, isHonNguyen = false) {
+  if (isHonNguyen || entity?.is_hon_nguyen) return 'hon_nguyen';
   if (entity?.is_exclusive_fuyumi || entity?.rarity_key === 'supreme') return 'supreme';
   if (isEvolved || entity?.is_evolved) return 'evolved_supreme';
   if (entity?.is_unique) return 'unique_supreme';
@@ -94,26 +176,31 @@ export const MYTHIC_UNIQUE_ITEM_IDS = new Set([
   'soul_mythic_1', 'soul_mythic_2', 'soul_mythic_3',
   ...V13_NEW_EQUIPMENT.filter((it) => it.is_unique).map((it) => it.item_id),
   ...V17_NEW_EQUIPMENT.filter((it) => it.is_unique).map((it) => it.item_id),
+  ...V20_NEW_EQUIPMENT.filter((it) => it.is_unique).map((it) => it.item_id),
 ]);
 
 export const MYTHIC_UNIQUE_PET_TYPES = new Set([
   ...V13_NEW_PETS.filter((p) => p.is_unique).map((p) => p.pet_type),
   ...V17_NEW_PETS.filter((p) => p.is_unique).map((p) => p.pet_type),
+  ...V20_UNIQUE_PETS.filter((p) => p.is_unique).map((p) => p.pet_type),
 ]);
 
 export const MYTHIC_UNIQUE_DOMAIN_IDS = new Set([
   ...V13_DOMAINS.filter((d) => d.is_unique && !d.is_exclusive_fuyumi).map((d) => d.domain_id),
   ...V17_DOMAINS.filter((d) => d.is_unique && !d.is_exclusive_fuyumi).map((d) => d.domain_id),
+  ...V20_DOMAINS.filter((d) => d.is_unique && !d.is_exclusive_fuyumi).map((d) => d.domain_id),
 ]);
 
 export const MYTHIC_UNIQUE_SENSE_IDS = new Set([
   ...V13_DIVINE_SENSES.filter((s) => s.is_unique && !s.is_exclusive_fuyumi).map((s) => s.sense_id),
   ...V17_DIVINE_SENSES.filter((s) => s.is_unique && !s.is_exclusive_fuyumi).map((s) => s.sense_id),
+  ...V20_DIVINE_SENSES.filter((s) => s.is_unique && !s.is_exclusive_fuyumi).map((s) => s.sense_id),
 ]);
 
 export const MYTHIC_UNIQUE_REALM_IDS = new Set([
   ...V13_DIVINE_REALMS.filter((r) => r.is_unique && !r.is_exclusive_fuyumi).map((r) => r.realm_id),
   ...V17_DIVINE_REALMS.filter((r) => r.is_unique && !r.is_exclusive_fuyumi).map((r) => r.realm_id),
+  ...V20_DIVINE_REALMS.filter((r) => r.is_unique && !r.is_exclusive_fuyumi).map((r) => r.realm_id),
 ]);
 
 /**
@@ -145,7 +232,7 @@ export const EQUIPMENT_CATALOG = [
 
   { item_id: 'weapon_mythic_1', item_name: '« Tru Tiên Diệt Thần Kiếm »', item_type: 'weapon', rarity: 'Thần Thoại', rarity_key: 'mythic', element: 'Hỗn Độn', bonus_atk: 720, bonus_def: 0, bonus_spd: 300, bonus_hp: 0, bonus_crit: 18.0, hax_skill: 'Tuyệt Diệt Bất Tử', hax_description: 'Xuyên 100% khiên chắn và vô hiệu hóa cơ chế Bất Tử / Trùng Sinh của đối thủ trong 3 lượt đầu.', drop_rate: 1.0, is_unique: true },
   { item_id: 'weapon_mythic_2', item_name: '« Cửu Thiên Lôi Đình Cổ Thần Thương »', item_type: 'weapon', rarity: 'Thần Thoại', rarity_key: 'mythic', element: 'Lôi', bonus_atk: 740, bonus_def: 280, bonus_spd: 320, bonus_hp: 0, bonus_crit: 0.0, hax_skill: 'Lôi Thần Trấn Áp', hax_description: 'Khai trận cướp 40% SPD của đối thủ chuyển hóa trực tiếp thành ATK suốt trận.', drop_rate: 1.0, is_unique: true },
-  { item_id: 'weapon_mythic_3', item_name: '« Hồng Mông Hỗn Độn Trượng »', item_type: 'weapon', rarity: 'Thần Thoại', rarity_key: 'mythic', element: 'Hỗn Độn', bonus_atk: 750, bonus_def: 350, bonus_spd: 300, bonus_hp: 0, bonus_crit: 0.0, hax_skill: 'Hỗn Độn Nghịch Đảo', hax_description: '35% xác suất biến toàn bộ sát thương nhận vào thành máu hồi phục và phản đòn 100% (thẳng máu, bỏ qua khiên).', drop_rate: 1.0, is_unique: true },
+  { item_id: 'weapon_mythic_3', item_name: '« Hồng Mông Hỗn Độn Trượng »', item_type: 'weapon', rarity: 'Thần Thoại', rarity_key: 'mythic', element: 'Hỗn Độn', bonus_atk: 750, bonus_def: 350, bonus_spd: 300, bonus_hp: 0, bonus_crit: 0.0, hax_skill: 'Hỗn Độn Nghịch Đảo', hax_description: '24% xác suất biến toàn bộ sát thương nhận vào thành máu hồi phục và phản đòn 50% (70% Khiên / 30% HP).', drop_rate: 1.0, is_unique: true },
   { item_id: 'weapon_mythic_4', item_name: '« Thái Cổ Phần Thiên Kiếm »', item_type: 'weapon', rarity: 'Thần Thoại', rarity_key: 'mythic', element: 'Hỏa', bonus_atk: 740, bonus_def: 0, bonus_spd: 280, bonus_hp: 0, bonus_crit: 16.0, hax_skill: 'Phần Thiên Trảm', hax_description: 'Xuyên 55% DEF & thiêu đốt 8% HP tối đa địch mỗi hiệp.', drop_rate: 1.0, is_unique: false },
   { item_id: 'weapon_mythic_5', item_name: '« U Minh Phệ Hồn Liêm »', item_type: 'weapon', rarity: 'Thần Thoại', rarity_key: 'mythic', element: 'Ám', bonus_atk: 730, bonus_def: 160, bonus_spd: 310, bonus_hp: 0, bonus_crit: 14.0, hax_skill: 'Đoạt Hồn Tịch Diệt', hax_description: 'Hút 25% sát thương thành HP; địch dưới 20% HP có 40% tỉ lệ kết liễu tức thì.', drop_rate: 1.0, is_unique: false },
 
@@ -202,6 +289,7 @@ export const EQUIPMENT_CATALOG = [
   { item_id: 'soul_mythic_5', item_name: '« Tinh Tú Huyền Nữ Hồn »', item_type: 'soul', rarity: 'Thần Thoại', rarity_key: 'mythic', element: 'Quang', bonus_atk: 310, bonus_def: 360, bonus_spd: 460, bonus_hp: 0, bonus_crit: 0.0, hax_skill: 'Tinh Quang Chúc Phúc', hax_description: 'Miễn nhiễm Choáng/Đóng Băng/Mị Hoặc & hồi 10% HP tối đa/hiệp.', drop_rate: 1.0, is_unique: false },
   ...V13_NEW_EQUIPMENT,
   ...V17_NEW_EQUIPMENT,
+  ...V20_NEW_EQUIPMENT,
 ].map((item) => ({
   ...item,
   is_unique: Boolean(item.is_unique || MYTHIC_UNIQUE_ITEM_IDS.has(item.item_id)),
@@ -268,6 +356,8 @@ export const PET_CATALOG = [
   { pet_type: 'nguyet_than_cuu_vy_bach', pet_name: 'Nguyệt Thần Bạch Vĩ Hồ', element: 'Hư Không', rarity: 'Thần Thoại', rarity_key: 'mythic', base_atk: 530, base_def: 470, base_spd: 560, hax_skill: 'Thời Không Hoán Ảnh', hax_description: '1 lần/trận khi HP < 35%, giải hiệu ứng xấu, hồi 30% HP & thêm 1 lượt.', image_file: 'pets/nguyet_than_cuu_vy_bach.png', is_starter: false, is_exclusive_fuyumi: false },
   ...V13_NEW_PETS,
   ...V17_NEW_PETS,
+  ...V20_UNIQUE_PETS,
+  ...V20_MYTHIC_PETS,
 
   // Bộ Tối Thượng Thần Thoại Độc Nhất
   { pet_type: 'cuu_vi_hong_ho', pet_name: 'Cửu Vĩ Hồng Hồ', element: 'Hỗn Độn', rarity: 'Tối Thượng Thần Thoại', rarity_key: 'supreme', base_atk: 99999, base_def: 99999, base_spd: 99999, hax_skill: 'Cửu Vĩ Hộ Thể (HAX Bất Tử)', hax_description: 'Bất tử trước 3 đòn đầu và phản lại 100% sát thương gốc (thẳng máu, bỏ qua khiên).', image_file: 'pets/cuu_vi_hong_ho_transparent.png', is_starter: false, is_exclusive_fuyumi: true },
@@ -387,6 +477,7 @@ export const SPECIAL_CONSUMABLES = [
   { item_id: 'pill_ess_2', name: 'Hồng Mông Tạo Hóa Đan', category: 'consumable', price: 0, max_stack: 999, icon: em('pill_ess_2', em('su_level_up')), is_pet_exp_pill: true, pet_exp: 3000, description: 'Đan dược thượng cổ luyện từ /luyendan (56 Linh Quả + 84 LT): Tăng +3.000 EXP trực tiếp cho Linh Thú trong /upgrade (không nhận buff EXP từ Role/Cảnh Giới).' },
   { item_id: 'frame_unlock_token', name: 'Lệnh Bài Khung Viền Độc Bản (Cũ)', category: 'consumable', price: 0, max_stack: 10, icon: em('frame_unlock_token'), description: 'Đã nâng cấp thành Khung Viền Độc Bản Hoàng Kim trong Quầy Viền Avatar (/shop).' },
   ...buildV17SpecialConsumables(),
+  ...buildV20SpecialConsumables(),
 ];
 
 export const SHOP_CONSUMABLE_BY_ID = Object.fromEntries(SHOP_CONSUMABLES.map((c) => [c.item_id, c]));
@@ -397,6 +488,7 @@ export const ALL_CONSUMABLE_BY_ID = Object.fromEntries(ALL_CONSUMABLES.map((c) =
  * Danh mục 29 Khung Viền Avatar (/shop Quầy Viền Avatar + Shop Đặc Biệt + /equip)
  */
 export const V18_BOND_AVATAR_FRAMES = buildV18BondAvatarFrames(PET_BY_TYPE);
+export { V20_MERCHANT_AVATAR_FRAMES };
 
 export const AVATAR_FRAMES = [
   { frame_id: 'default', name: 'Khung Mặc Định (Theo Cảnh Giới)', rarity: 'Mặc Định', rarity_key: 'common', price: 0, token_required: false, description: 'Tự động nâng cấp khung theo cảnh giới tu luyện (hoặc Hồ Hoàng Kim cho Tiểu thư).' },
@@ -409,6 +501,7 @@ export const AVATAR_FRAMES = [
     token_required: true,
   })),
   ...V18_BOND_AVATAR_FRAMES,
+  ...V20_MERCHANT_AVATAR_FRAMES,
 ];
 
 export const AVATAR_FRAME_BY_ID = Object.fromEntries(AVATAR_FRAMES.map((f) => [f.frame_id, f]));
@@ -726,6 +819,12 @@ export function computeCosmeticBuffTotals(avatarFrame = 'default', backgroundUrl
       frameLtPct = 0;
       frameName = fMeta.name;
       frameRarity = fMeta.rarity || 'Chân Thần';
+    } else if (fMeta?.is_merchant_exclusive) {
+      const b = fMeta.buffs || getCosmeticBuffByRarity(fMeta.rarity_key, true);
+      frameExpPct = Number(b.expPct || 0);
+      frameLtPct = Number(b.ltPct || 0);
+      frameName = fMeta.name;
+      frameRarity = fMeta.rarity || 'Thương Hội';
     } else if (fMeta && Number(fMeta.price || 0) > 0) {
       const b = getCosmeticBuffByRarity(fMeta.rarity_key, true);
       frameExpPct = b.expPct;
@@ -957,7 +1056,8 @@ export const WEEKLY_CONTRACTS_CONFIG = {
   wins: { target: 25, rewardLt: 550, rewardStones: 3, label: 'Thắng 25 trận Battle / Tháp' },
   exp: { target: 10000, rewardLt: 500, rewardStones: 2, label: 'Tích lũy 10.000 EXP trong tuần' },
   dungeon_explorer: { target: 6, rewardLt: 650, rewardStones: 3, label: 'Hoàn thành 6 lượt Bí Cảnh (/dungeon) hoặc Thám Hiểm (/explorer)' },
-  bonus: { rewardLt: 900, rewardStones: 6, label: 'Thưởng Hoàn Tất 4/4 Hợp Đồng Tuần' },
+  quanli: { target: 5, rewardLt: 450, rewardStones: 2, label: 'Hoạt động Phố Thương Mại (/quanli) 5 lần trong tuần' },
+  bonus: { rewardLt: 900, rewardStones: 6, label: 'Thưởng Hoàn Tất 5/5 Hợp Đồng Tuần' },
 };
 
 // =========================================================================
@@ -965,7 +1065,7 @@ export const WEEKLY_CONTRACTS_CONFIG = {
 // =========================================================================
 export const DOMAIN_ELEMENTS = V13_DOMAIN_ELEMENTS;
 
-export const DOMAIN_CATALOG = [...V13_DOMAINS, ...V17_DOMAINS].map((d) => ({
+export const DOMAIN_CATALOG = [...V13_DOMAINS, ...V17_DOMAINS, ...V20_DOMAINS].map((d) => ({
   ...d,
   entity_kind: 'domain',
   id: d.domain_id,
@@ -979,7 +1079,7 @@ export const DOMAIN_CATALOG = [...V13_DOMAINS, ...V17_DOMAINS].map((d) => ({
 
 export const DOMAIN_BY_ID = Object.fromEntries(DOMAIN_CATALOG.map((d) => [d.domain_id, d]));
 
-export const DIVINE_SENSE_CATALOG = [...V13_DIVINE_SENSES, ...V17_DIVINE_SENSES].map((s) => ({
+export const DIVINE_SENSE_CATALOG = [...V13_DIVINE_SENSES, ...V17_DIVINE_SENSES, ...V20_DIVINE_SENSES].map((s) => ({
   ...s,
   entity_kind: 'sense',
   id: s.sense_id,
@@ -993,7 +1093,7 @@ export const DIVINE_SENSE_CATALOG = [...V13_DIVINE_SENSES, ...V17_DIVINE_SENSES]
 
 export const DIVINE_SENSE_BY_ID = Object.fromEntries(DIVINE_SENSE_CATALOG.map((s) => [s.sense_id, s]));
 
-export const DIVINE_REALM_CATALOG = [...V13_DIVINE_REALMS, ...V17_DIVINE_REALMS].map((r) => ({
+export const DIVINE_REALM_CATALOG = [...V13_DIVINE_REALMS, ...V17_DIVINE_REALMS, ...V20_DIVINE_REALMS].map((r) => ({
   ...r,
   entity_kind: 'realm',
   id: r.realm_id,
