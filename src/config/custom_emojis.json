@@ -2010,10 +2010,10 @@
     "tag": "<:kim_quang_toan_nghe:1574151727672983552>"
   },
   "kim_si_dieu_hoang": {
-    "id": "1573411271456325735",
+    "id": "1577698771716800624",
     "name": "kim_si_dieu_hoang",
-    "animated": true,
-    "tag": "<a:kim_si_dieu_hoang:1573411271456325735>"
+    "animated": false,
+    "tag": "<:kim_si_dieu_hoang:1577698771716800624>"
   },
   "kim_van_linh_bao": {
     "id": "1574151747268644864",
@@ -4854,10 +4854,10 @@
     "tag": "<:huyet_nguyet_thien_lang_nu_evo:1575803676465831976>"
   },
   "xich_diem_phuong_hoang_co_evo": {
-    "id": "1575803690047242340",
+    "id": "1577698832689406132",
     "name": "xich_diem_phuong_hoang_co_evo",
     "animated": false,
-    "tag": "<:xich_diem_phuong_hoang_co_evo:1575803690047242340>"
+    "tag": "<:xich_diem_phuong_hoang_co_evo:1577698832689406132>"
   },
   "bach_de_kiem_ho_quan_evo": {
     "id": "1575803701728120933",
@@ -6762,10 +6762,10 @@
     "tag": "<:hong_lien_cam_ly_tien_hn:1577626340029374624>"
   },
   "hong_mong_cuu_vy_tien_hn": {
-    "id": "1577626348950786171",
+    "id": "1577698742641885345",
     "name": "hong_mong_cuu_vy_tien_hn",
     "animated": false,
-    "tag": "<:hong_mong_cuu_vy_tien_hn:1577626348950786171>"
+    "tag": "<:hong_mong_cuu_vy_tien_hn:1577698742641885345>"
   },
   "hong_mong_dao_lien_co": {
     "id": "1577679107452571648",
@@ -6882,10 +6882,10 @@
     "tag": "<:lac_anh_dao_linh_tien_evo:1577626581189267487>"
   },
   "lac_anh_dao_linh_tien_hn": {
-    "id": "1577626592346243203",
+    "id": "1577698804784963685",
     "name": "lac_anh_dao_linh_tien_hn",
     "animated": false,
-    "tag": "<:lac_anh_dao_linh_tien_hn:1577626592346243203>"
+    "tag": "<:lac_anh_dao_linh_tien_hn:1577698804784963685>"
   },
   "linh_tieu_ngan_hac_co": {
     "id": "1577626601011548225",
@@ -8100,16 +8100,16 @@
     "tag": "<:xich_nhat_kim_o_nu_evo:1577628587949953085>"
   },
   "xich_nhat_kim_o_nu_hn": {
-    "id": "1577628596267253860",
+    "id": "1577698862783668294",
     "name": "xich_nhat_kim_o_nu_hn",
     "animated": false,
-    "tag": "<:xich_nhat_kim_o_nu_hn:1577628596267253860>"
+    "tag": "<:xich_nhat_kim_o_nu_hn:1577698862783668294>"
   },
   "xich_tieu_huynh_hoa_co": {
-    "id": "1577628606669258752",
+    "id": "1577698885164339320",
     "name": "xich_tieu_huynh_hoa_co",
     "animated": false,
-    "tag": "<:xich_tieu_huynh_hoa_co:1577628606669258752>"
+    "tag": "<:xich_tieu_huynh_hoa_co:1577698885164339320>"
   },
   "xich_tieu_huynh_hoa_co_evo": {
     "id": "1577628617565929472",
