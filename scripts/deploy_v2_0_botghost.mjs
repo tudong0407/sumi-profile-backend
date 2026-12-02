@@ -24,7 +24,7 @@ import {
 import { em, emId } from '../src/config/emojiHelper.js';
 
 const PROFILE_GROUP_ID = '1782127263978';
-const BACKEND_BASE = 'https://sumi-profile-backend.onrender.com';
+const BACKEND_BASE = 'https://api.thodong.com';
 const AI_MENTION_INT_ID = '4cc5db30-029c-4a55-86e6-6e6850012afd';
 const AUTHOR_ONLY_MSG = 'Chỉ người gọi lệnh mới được thao tác trên bảng này! Hãy tự gọi lệnh của bạn nhé.';
 const ACK_BTN_V19 = 'Xác Nhận v1.9 (+Quà)';

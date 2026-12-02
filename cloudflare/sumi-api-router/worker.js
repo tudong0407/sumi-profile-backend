@@ -98,7 +98,7 @@ export async function handleRouterRequest(request, env) {
         method: request.method,
         headers: request.headers,
         body: bodyBuf,
-      }, isLast ? 10000 : 5000);
+      }, isLast ? 15000 : 12000);
       if (!isLast && FAILOVER_STATUSES.has(res.status)) continue;
       const outHeaders = new Headers(res.headers);
       outHeaders.set('X-Sumi-Active-Node', nodeKey);
