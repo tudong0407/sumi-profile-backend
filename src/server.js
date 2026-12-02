@@ -4180,7 +4180,7 @@ app.post('/api/admin/quanli/user/:userId', requireBackendApiKey, async (req, res
   }
 });
 
-const isMain = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+const isMain = (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) || process.env.pm_id !== undefined;
 if (isMain) {
   app.listen(PORT, () => {
     console.log(`====================================================`);
