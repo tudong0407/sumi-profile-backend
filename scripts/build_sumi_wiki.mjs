@@ -746,6 +746,11 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash) {
           <option value="hp">Sắp xếp: HP Cao</option>
           <option value="name">Sắp xếp: Tên A–Z</option>
         </select>
+        <select id="pet-view-form" aria-label="Dạng hiển thị mặc định">
+          <option value="hn" selected>Dạng xem: Hồn Nguyên</option>
+          <option value="evo">Dạng xem: Chân Thần (Evo)</option>
+          <option value="base">Dạng xem: Bản Gốc</option>
+        </select>
       </div>
       <div class="filter-summary" id="pet-summary"></div>
       <div id="pet-grid" class="codex-grid"></div>

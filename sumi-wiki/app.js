@@ -11,7 +11,7 @@ const STATE = {
   limits: { pets: 36, equipment: 36, domains: 36, tastes: 36 },
   filtered: { pets: [], equipment: [], domains: [], tastes: [] },
   modal: { open: false, kind: null, id: null, form: 'base', frameOverlay: true },
-  cmp: { aId: 'hong_mong_cuu_vy_tien', bId: 'hon_don_chi_to_long', aForm: 'evo', bForm: 'evo' },
+  cmp: { aId: 'hong_mong_cuu_vy_tien', bId: 'bach_de_kiem_ho_quan', aForm: 'hn', bForm: 'hn' },
   fetching: {},
 };
 
@@ -583,6 +583,7 @@ function renderPets() {
   const evo = evoEl.value;
   const sp = spEl.value;
   const sort = sortEl.value;
+  const viewForm = document.getElementById('pet-view-form')?.value || 'hn';
 
   const rows = STATE.pets
     .filter((p) => {
@@ -642,20 +643,22 @@ function renderPets() {
   grid.innerHTML = slice
     .map((p) => {
       const hasHnRing = Boolean(p.hn && p.cosmetics?.outer_ring_url);
-      const defaultForm = evo === 'hn' && p.hn
-        ? 'hn'
-        : evo === 'base_only'
-          ? 'base'
-          : p.evo
-            ? 'evo'
-            : 'base';
+      const defaultForm = evo === 'base_only' || viewForm === 'base'
+        ? 'base'
+        : viewForm === 'evo'
+          ? (p.evo ? 'evo' : 'base')
+          : (p.hn ? 'hn' : p.evo ? 'evo' : 'base');
       const st = getPetFormStats(p, defaultForm);
+      const tightCls = p.pet_type === 'cuu_vi_hong_ho' && defaultForm === 'evo' ? 'art-tight-fit' : '';
       const ringHtml = hasHnRing
         ? `<img class="hn-outer-ring" src="${esc(p.cosmetics.outer_ring_url)}" alt="" loading="lazy" aria-hidden="true">`
         : '';
-      const capHtml =
-        (p.evo ? '<span class="cap-pill cap-evo">CT</span>' : '') +
-        (p.hn ? '<span class="cap-pill cap-hn">HN</span>' : '');
+      const capHtml = p.evo && p.hn ? '<span class="cap-pill cap-evo">CT</span>' : '';
+      const stageTag = p.hn
+        ? renderTierPill('hon_nguyen', 'Hồn Nguyên')
+        : p.evo
+          ? renderTierPill('evolved_supreme', 'Chân Thần')
+          : '';
       return `
       <article class="card ${p.hn ? 'card-has-hn' : ''}" data-open-kind="pet" data-open-id="${esc(p.pet_type)}" data-open-form="${defaultForm}" tabindex="0">
         <div class="card-top">
@@ -663,10 +666,10 @@ function renderPets() {
             <div class="card-top-left">${renderElementPill(p.element)}</div>
             <div class="card-top-right">${capHtml}</div>
           </div>
-          <div class="card-top-row2">${renderTierPill(p.display_rarity_key, p.display_rarity_key === 'supreme' ? 'Độc Bản Fuyumi' : p.rarity_label)}</div>
+          <div class="card-top-row2">${renderTierPill(p.display_rarity_key, p.display_rarity_key === 'supreme' ? 'Độc Bản Fuyumi' : p.rarity_label)}${stageTag}</div>
         </div>
         <div class="card-stage is-loading ${hasHnRing ? 'has-hn-ring' : ''}">
-          <img class="card-art" data-stage-img="1" src="${esc(st.img)}" alt="${esc(st.title)}" loading="lazy" decoding="async" width="240" height="240">
+          <img class="card-art ${tightCls}" data-stage-img="1" src="${esc(st.img)}" alt="${esc(st.title)}" loading="lazy" decoding="async" width="240" height="240">
           ${ringHtml}
         </div>
         <h3 class="card-title">${esc(st.title)}</h3>
@@ -708,6 +711,7 @@ function renderEquipment() {
   const rar = rarEl.value;
   const evo = evoEl.value;
   const sort = sortEl.value;
+  const viewForm = document.getElementById('pet-view-form')?.value || 'hn';
 
   const rows = STATE.equipment
     .filter((e) => {
@@ -816,6 +820,7 @@ function renderDomains() {
   const rar = rarEl.value;
   const feat = featEl.value;
   const sort = sortEl.value;
+  const viewForm = document.getElementById('pet-view-form')?.value || 'hn';
 
   const rows = STATE.domains
     .filter((d) => {
@@ -1163,7 +1168,7 @@ function renderPetModal(pet, form) {
           ${renderElementPill(pet.element)}
           ${pet.is_unique ? '<span class="pill rar-unique_supreme">Độc Nhất</span>' : ''}
         </div>
-        <img class="modal-stage-art" src="${esc(st.img)}" alt="${esc(st.title)}">
+        <img class="modal-stage-art ${pet.pet_type === 'cuu_vi_hong_ho' && safeForm === 'evo' ? 'art-tight-fit' : ''}" src="${esc(st.img)}" alt="${esc(st.title)}">
         ${frameLayer}
         <div class="stage-bottom-bar">
           ${frameToggleBtn}
@@ -1484,10 +1489,11 @@ function renderCompareInit() {
   if (!aSel.options.length) {
     fill(aSel, '', STATE.cmp.aId);
     fill(bSel, '', STATE.cmp.bId);
-    aSearch.oninput = () => { fill(aSel, aSearch.value, aSel.value); STATE.cmp.aId = aSel.value; STATE.cmp.aForm = 'base'; renderCompareBoard(); };
-    bSearch.oninput = () => { fill(bSel, bSearch.value, bSel.value); STATE.cmp.bId = bSel.value; STATE.cmp.bForm = 'base'; renderCompareBoard(); };
-    aSel.onchange = () => { STATE.cmp.aId = aSel.value; STATE.cmp.aForm = 'base'; renderCompareBoard(); };
-    bSel.onchange = () => { STATE.cmp.bId = bSel.value; STATE.cmp.bForm = 'base'; renderCompareBoard(); };
+    const pickBest = (id) => { const p = STATE.pets.find((x) => x.pet_type === id); return p?.hn ? 'hn' : p?.evo ? 'evo' : 'base'; };
+    aSearch.oninput = () => { fill(aSel, aSearch.value, aSel.value); STATE.cmp.aId = aSel.value; STATE.cmp.aForm = pickBest(aSel.value); renderCompareBoard(); };
+    bSearch.oninput = () => { fill(bSel, bSearch.value, bSel.value); STATE.cmp.bId = bSel.value; STATE.cmp.bForm = pickBest(bSel.value); renderCompareBoard(); };
+    aSel.onchange = () => { STATE.cmp.aId = aSel.value; STATE.cmp.aForm = pickBest(aSel.value); renderCompareBoard(); };
+    bSel.onchange = () => { STATE.cmp.bId = bSel.value; STATE.cmp.bForm = pickBest(bSel.value); renderCompareBoard(); };
     document.getElementById('cmp-swap').onclick = () => {
       [STATE.cmp.aId, STATE.cmp.bId] = [STATE.cmp.bId, STATE.cmp.aId];
       [STATE.cmp.aForm, STATE.cmp.bForm] = [STATE.cmp.bForm, STATE.cmp.aForm];
@@ -1830,7 +1836,7 @@ async function boot() {
   };
 
   document.getElementById('pet-q')?.addEventListener('input', debounced(() => { STATE.limits.pets = 36; renderPets(); }));
-  ['pet-el', 'pet-rar', 'pet-evo', 'pet-species', 'pet-sort'].forEach((id) => {
+  ['pet-el', 'pet-rar', 'pet-evo', 'pet-species', 'pet-sort', 'pet-view-form'].forEach((id) => {
     document.getElementById(id)?.addEventListener('change', () => { STATE.limits.pets = 36; renderPets(); });
   });
 

@@ -381,6 +381,15 @@ input:focus, select:focus {
 .chip-filter:hover { background: rgba(244, 63, 94, 0.25); border-color: var(--accent-rose); }
 
 /* Badges with Icons BEFORE Text */
+.card .pill {
+  padding: 2.5px 7.5px;
+  font-size: 11px;
+  gap: 4px;
+}
+.card .pill-ic {
+  width: 14px;
+  height: 14px;
+}
 .pill {
   display: inline-flex;
   align-items: center;
@@ -518,8 +527,8 @@ input:focus, select:focus {
 .modal-stage.frame-on::after {
   content: '';
   position: absolute;
-  width: 72%;
-  height: 72%;
+  width: 74%;
+  height: 74%;
   border-radius: 50%;
   background: radial-gradient(circle, rgba(168, 85, 247, 0.22), rgba(9, 5, 18, 0.92) 78%);
   z-index: 1;
@@ -528,13 +537,20 @@ input:focus, select:focus {
 .card-stage.has-hn-ring .card-art {
   position: relative;
   z-index: 2;
-  width: 68%;
-  height: 68%;
+  width: 88%;
+  height: 88%;
   border-radius: 50%;
   object-fit: contain;
   object-position: center;
-  -webkit-mask-image: radial-gradient(circle at 50% 50%, #000 66%, transparent 74%);
-  mask-image: radial-gradient(circle at 50% 50%, #000 66%, transparent 74%);
+  -webkit-mask-image: radial-gradient(circle closest-side at 50% 50%, #000 80%, transparent 88%);
+  mask-image: radial-gradient(circle closest-side at 50% 50%, #000 80%, transparent 88%);
+}
+.card-stage.has-hn-ring .card-art.art-tight-fit,
+.modal-stage.frame-on .modal-stage-art.art-tight-fit {
+  width: 72%;
+  height: 72%;
+  -webkit-mask-image: radial-gradient(circle closest-side at 50% 50%, #000 90%, transparent 98%);
+  mask-image: radial-gradient(circle closest-side at 50% 50%, #000 90%, transparent 98%);
 }
 .hn-outer-ring {
   position: absolute;
@@ -582,13 +598,16 @@ input:focus, select:focus {
 .mini-stat {
   background: rgba(9, 5, 18, 0.55);
   border-radius: 7px;
-  padding: 4px 5px;
+  padding: 4px 2px;
   text-align: center;
+  min-width: 0;
 }
 .mini-stat span { display: block; font-size: 10px; color: var(--text-muted); font-weight: 600; }
 .mini-stat strong {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 10.5px;
+  letter-spacing: -0.03em;
+  white-space: nowrap;
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
 }
@@ -747,13 +766,13 @@ input:focus, select:focus {
   transition: opacity 0.18s ease, transform 0.2s ease;
 }
 .modal-stage.frame-on .modal-stage-art {
-  width: 68%;
-  height: 68%;
+  width: 88%;
+  height: 88%;
   border-radius: 50%;
   object-fit: contain;
   object-position: center;
-  -webkit-mask-image: radial-gradient(circle at 50% 50%, #000 66%, transparent 74%);
-  mask-image: radial-gradient(circle at 50% 50%, #000 66%, transparent 74%);
+  -webkit-mask-image: radial-gradient(circle closest-side at 50% 50%, #000 80%, transparent 88%);
+  mask-image: radial-gradient(circle closest-side at 50% 50%, #000 80%, transparent 88%);
 }
 .modal-stage-frame {
   position: absolute;
