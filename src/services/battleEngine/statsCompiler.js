@@ -311,11 +311,11 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
   if (shouldApplyDiscontent) {
     let rawD = pet.discontent;
     let frozen = isActivePetFrozenFromDiscontent(pet, profile?.quanli_profile || null);
-    if (rawD === undefined || __isQuanliTestMode()) {
+    if (rawD === undefined || profile?.quanli_profile === undefined || __isQuanliTestMode()) {
       const qState = await getActivePetDiscontentState(id).catch(() => null);
       if (qState?.hasPet) {
         if (rawD === undefined) rawD = qState.rawDiscontent ?? qState.discontent ?? 0;
-        if (qState.isFrozen) frozen = true;
+        if (qState.isFrozen || qState.vacationMode) frozen = true;
       }
     }
     const resolvedD = resolveEffectiveDiscontent(rawD ?? 0, { rarity_key: petRarityKey }, userLevel);
@@ -331,8 +331,8 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
   );
   const rawEffectiveReportedPower = strippedBusyEquip
     ? baseComputedPower
-    : (pet.set_bonus_applied && Number(pet.base_power || pet.power || 0) > 0
-        ? Number(pet.base_power || pet.power)
+    : (pet.set_bonus_applied && Number(pet.power || pet.base_power || 0) > 0
+        ? Number(pet.power || pet.base_power)
         : (rawReportedPower > 0
             ? Math.round(rawReportedPower * (1 + (setBonus.statBonusPct || 0) / 100))
             : baseComputedPower));

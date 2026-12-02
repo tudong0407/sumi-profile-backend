@@ -167,27 +167,36 @@ export async function checkUpdateGate(userId) {
 async function grantInventoryItemIgnoreCap(userId, itemId, itemCategory, deltaQty, nowIso) {
   const addQty = Math.max(0, Math.floor(Number(deltaQty || 0)));
   if (!supabase || addQty <= 0) return addQty;
-  const { data: ex } = await supabase
+  const { data: ex, error: selErr } = await supabase
     .from('user_inventory')
     .select('quantity')
     .eq('user_id', userId)
     .eq('item_id', itemId)
     .maybeSingle();
+  if (selErr) {
+    throw new Error(`Update ack inventory select failed (${itemId}): ${selErr.message}`);
+  }
   const nextQty = Number(ex?.quantity || 0) + addQty;
   if (ex) {
-    await supabase
+    const { error: updErr } = await supabase
       .from('user_inventory')
       .update({ quantity: nextQty, item_category: itemCategory || 'consumable', updated_at: nowIso })
       .eq('user_id', userId)
       .eq('item_id', itemId);
+    if (updErr) {
+      throw new Error(`Update ack inventory update failed (${itemId}): ${updErr.message}`);
+    }
   } else {
-    await supabase.from('user_inventory').insert({
+    const { error: insErr } = await supabase.from('user_inventory').insert({
       user_id: userId,
       item_id: itemId,
       item_category: itemCategory || 'consumable',
       quantity: nextQty,
       updated_at: nowIso,
     });
+    if (insErr) {
+      throw new Error(`Update ack inventory insert failed (${itemId}): ${insErr.message}`);
+    }
   }
   return nextQty;
 }
@@ -230,6 +239,12 @@ export async function acknowledgeUpdate(userId) {
             message: `${em('su_sparkle')} Bạn đã xác nhận bản cập nhật **v${LATEST_VERSION}** trước đó rồi! *(Số dư: **${Number(mUser.linh_thach || 0).toLocaleString('vi-VN')}** ${lt})*`,
           };
         }
+        if (rewardLockedWalletLt > 0) {
+          const lockRes = await grantLockedPetWalletLt(cleanId, rewardLockedWalletLt);
+          if (!lockRes?.success) {
+            throw new Error('Grant locked_pet_wallet_lt failed');
+          }
+        }
         mUser.last_seen_update_version = LATEST_VERSION;
         mUser.linh_thach += rewardLt;
         mUser.red_gold_crystals += rewardTt;
@@ -241,9 +256,6 @@ export async function acknowledgeUpdate(userId) {
           grantedItems.push({ item_id: it.item_id, quantity: it.quantity, ignore_cap: Boolean(it.ignore_cap), total_now: mInv[it.item_id], label: it.label });
         }
         memUpdateInventory.set(cleanId, mInv);
-        if (rewardLockedWalletLt > 0) {
-          await grantLockedPetWalletLt(cleanId, rewardLockedWalletLt);
-        }
         setAckCache(cleanId, LATEST_VERSION);
         return {
           success: true,
@@ -280,11 +292,14 @@ export async function acknowledgeUpdate(userId) {
     }
 
     await ensureUserInitialized(cleanId);
-    const { data: user } = await supabase
+    const { data: user, error: selUserErr } = await supabase
       .from('users')
       .select('linh_thach, red_gold_crystals, farm_essence, last_seen_update_version')
       .eq('user_id', cleanId)
       .maybeSingle();
+    if (selUserErr) {
+      throw new Error(`Update ack user query failed: ${selUserErr.message}`);
+    }
 
     const currentVer = String(user?.last_seen_update_version || '').trim();
     const currentBal = Number(user?.linh_thach || 0);
@@ -295,6 +310,7 @@ export async function acknowledgeUpdate(userId) {
         acknowledged_version: LATEST_VERSION,
         needs_update_ack: 'false',
         granted_lt: 0,
+        granted_locked_pet_wallet_lt: 0,
         granted_tt: 0,
         granted_farm_essence: 0,
         granted_items: [],
@@ -302,6 +318,14 @@ export async function acknowledgeUpdate(userId) {
         linh_thach: currentBal,
         message: `${em('su_sparkle')} Bạn đã xác nhận bản cập nhật **v${LATEST_VERSION}** trước đó rồi! *(Số dư: **${currentBal.toLocaleString('vi-VN')}** ${lt})*`,
       };
+    }
+
+    // Grant locked_pet_wallet_lt BEFORE flipping last_seen_update_version so retries remain possible if wallet grant fails
+    if (rewardLockedWalletLt > 0) {
+      const lockRes = await grantLockedPetWalletLt(cleanId, rewardLockedWalletLt);
+      if (!lockRes?.success) {
+        throw new Error('Grant locked_pet_wallet_lt failed');
+      }
     }
 
     const nextBal = currentBal + rewardLt;
@@ -321,19 +345,19 @@ export async function acknowledgeUpdate(userId) {
       .or(`last_seen_update_version.is.null,last_seen_update_version.neq.${LATEST_VERSION}`)
       .select('linh_thach, red_gold_crystals, farm_essence, last_seen_update_version');
 
-    setAckCache(cleanId, LATEST_VERSION);
-
     if (updErr) {
       throw new Error(`Update ack failed: ${updErr.message}`);
     }
 
     const updatedRow = Array.isArray(updatedRows) ? updatedRows[0] : updatedRows;
     if (!updatedRow) {
+      setAckCache(cleanId, LATEST_VERSION);
       return {
         success: true,
         acknowledged_version: LATEST_VERSION,
         needs_update_ack: 'false',
         granted_lt: 0,
+        granted_locked_pet_wallet_lt: 0,
         granted_tt: 0,
         granted_farm_essence: 0,
         granted_items: [],
@@ -349,9 +373,7 @@ export async function acknowledgeUpdate(userId) {
       const nextQty = await grantInventoryItemIgnoreCap(cleanId, it.item_id, it.item_category || 'consumable', it.quantity, nowIso);
       grantedItems.push({ item_id: it.item_id, quantity: it.quantity, total_now: nextQty, label: it.label });
     }
-    if (rewardLockedWalletLt > 0) {
-      await grantLockedPetWalletLt(cleanId, rewardLockedWalletLt);
-    }
+    setAckCache(cleanId, LATEST_VERSION);
     invalidateInventoryCache(cleanId);
 
     const finalBal = Number(updatedRow.linh_thach ?? nextBal);

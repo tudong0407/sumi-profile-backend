@@ -4089,8 +4089,9 @@ app.post('/api/pet/allowance/deposit', requireBackendApiKey, requireUpdateAck, a
     const uid = getCleanParam(b.userId, b.user_id);
     const amount = Number(b.amountLt ?? b.amount_lt ?? b.amount ?? b.so_luong ?? 0);
     const petId = b.petId ?? b.pet_id ?? null;
-    const mode = getCleanParam(b.mode, b.action) || 'deposit';
-    const result = mode === 'withdraw'
+    const rawMode = String(getCleanParam(b.mode, b.action) || 'deposit').trim().toLowerCase();
+    const isWithdraw = ['withdraw', 'withdraw_free', 'withdraw_emergency'].includes(rawMode);
+    const result = isWithdraw
       ? await withdrawPetWallet(uid, amount, petId)
       : await depositPetWallet(uid, amount, petId);
     return respondSafe200(res, result, 'Ví Tiêu Vặt Linh Thú');
@@ -4111,7 +4112,7 @@ app.post('/api/pet/allowance/toggle', requireBackendApiKey, requireUpdateAck, as
   }
 });
 
-app.get('/api/pet/shopping-logs/:userId', requireUpdateAck, async (req, res) => {
+app.get('/api/pet/shopping-logs/:userId', requireBackendApiKey, requireUpdateAck, async (req, res) => {
   try {
     return respondSafe200(res, await getPetShoppingLogs(req.params.userId), 'Nhật Ký Dạo Phố Pet');
   } catch (err) {

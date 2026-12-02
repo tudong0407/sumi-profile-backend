@@ -1031,7 +1031,8 @@ export const WEEKLY_CONTRACTS_CONFIG = {
   wins: { target: 25, rewardLt: 550, rewardStones: 3, label: 'Thắng 25 trận Battle / Tháp' },
   exp: { target: 10000, rewardLt: 500, rewardStones: 2, label: 'Tích lũy 10.000 EXP trong tuần' },
   dungeon_explorer: { target: 6, rewardLt: 650, rewardStones: 3, label: 'Hoàn thành 6 lượt Bí Cảnh (/dungeon) hoặc Thám Hiểm (/explorer)' },
-  bonus: { rewardLt: 900, rewardStones: 6, label: 'Thưởng Hoàn Tất 4/4 Hợp Đồng Tuần' },
+  quanli: { target: 5, rewardLt: 450, rewardStones: 2, label: 'Hoạt động Phố Thương Mại (/quanli) 5 lần trong tuần' },
+  bonus: { rewardLt: 900, rewardStones: 6, label: 'Thưởng Hoàn Tất 5/5 Hợp Đồng Tuần' },
 };
 
 // =========================================================================

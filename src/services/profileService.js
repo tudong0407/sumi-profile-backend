@@ -611,6 +611,7 @@ export async function getProfileData(userId, overrides = {}) {
         { data: roles },
         { data: equippedDomains },
         { data: activeExp },
+        { data: quanliProfile },
       ] = await Promise.all([
         supabase.from('users').select('*').eq('user_id', cleanId).single(),
         supabase.from('user_pets').select('*').eq('user_id', cleanId).eq('is_active', true).limit(1).maybeSingle(),
@@ -619,6 +620,7 @@ export async function getProfileData(userId, overrides = {}) {
         supabase.from('user_roles').select('*').eq('user_id', cleanId).eq('is_equipped', true).order('equipped_slot', { ascending: true }),
         supabase.from('user_domains').select('*').eq('user_id', cleanId).eq('is_equipped', true),
         supabase.from('explorer_expeditions').select('pet_id, pet_type, locked_equip_ids, locked_domain_ids').eq('user_id', cleanId).eq('status', 'active').limit(1).maybeSingle(),
+        supabase.from('user_quanli_profiles').select('user_id, vacation_mode, locked_pet_wallet_lt, merchant_score, unlocked_merchant_titles, peak_active_rarity_key, peak_active_date').eq('user_id', cleanId).maybeSingle(),
       ]);
 
       const busyEquipIds = new Set((Array.isArray(activeExp?.locked_equip_ids) ? activeExp.locked_equip_ids : []).map(String));
@@ -847,7 +849,7 @@ export async function getProfileData(userId, overrides = {}) {
           const rkForD = petData.display_rarity_key || catalogPet?.rarity_key || 'common';
           const shieldD = userLvlNum < NEWBIE_SHIELD_MAX_LEVEL || rkForD === 'common';
           const effD = shieldD ? Math.min(NEWBIE_SHIELD_CAP_DISCONTENT, Number(petData.discontent || 0)) : Math.min(100, Math.max(0, Number(petData.discontent || 0)));
-          const frozenD = pet.status === 'exploring' || pet.status === 'injured';
+          const frozenD = pet.status === 'exploring' || pet.status === 'injured' || Boolean(quanliProfile?.vacation_mode);
           let discPenPct = 0;
           if (!frozenD) {
             for (const tier of DISCONTENT_PENALTY_THRESHOLDS) {
@@ -899,6 +901,7 @@ export async function getProfileData(userId, overrides = {}) {
           clan: clanData,
           married: marriedData,
           pet: petData,
+          quanli_profile: quanliProfile || { vacation_mode: false },
           equipped_roles: equippedRoles,
           role_pet_power_bonus_pct: roleBuffs.petPowerBonusPct,
           pet_bond_power_bonus_pct: bondPowerPct,
@@ -943,6 +946,7 @@ export async function getProfileData(userId, overrides = {}) {
         baseProfile.pet.power_before_set_bonus * (1 + baseProfile.pet.set_bonus_pct / 100),
       );
     }
+    baseProfile.pet.base_power = baseProfile.pet.power;
   }
 
   if (overrides.username) {

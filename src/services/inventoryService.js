@@ -2405,10 +2405,14 @@ export async function setActivePet(userId, petIdentifier) {
       };
     }
 
+    const prevActivePet = (pets || []).find((p) => p.is_active);
+    if (prevActivePet && String(prevActivePet.pet_id) !== String(target.pet_id)) {
+      await onActivePetOrPowerChanged(cleanId, { previousActivePetId: prevActivePet.pet_id });
+    }
     await supabase.from('user_pets').update({ is_active: false }).eq('user_id', cleanId);
     await supabase.from('user_pets').update({ is_active: true }).eq('pet_id', target.pet_id);
 
-    await onActivePetOrPowerChanged(cleanId, { newActivePetId: target.pet_id });
+    await onActivePetOrPowerChanged(cleanId, { newActivePetId: target.pet_id, skipOutgoingSettle: true });
     await syncActiveLoadoutFromCurrentGear(cleanId).catch(() => {});
     invalidateInventoryCache(cleanId);
 

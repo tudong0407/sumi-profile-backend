@@ -1179,6 +1179,7 @@ export async function claimShopRevenue(userId, shopOrSlot = null, options = {}) 
         profile.merchant_score = Number(profile.merchant_score || 0) + sim.merchant_delta;
         applyGuestbookPatchInMem(profile, sim.guestbook_patch);
         totalClaimedLt += claimedLt;
+        s._claimed_lt_this_call = claimedLt;
         totalClaimedVisits += claimedVisits;
       } else {
         const expectedIso = s.last_settled_at ? new Date(s.last_settled_at).toISOString() : nowIso;
@@ -1202,20 +1203,29 @@ export async function claimShopRevenue(userId, shopOrSlot = null, options = {}) 
           };
         }
         totalClaimedLt += Number(rpcRes.claimed_lt || 0);
+        s._claimed_lt_this_call = Number(rpcRes.claimed_lt || 0);
         totalClaimedVisits += Number(rpcRes.claimed_visits || 0);
         profile.guestbook_json = rpcRes.guestbook_json || profile.guestbook_json;
         profile.merchant_score = Number(rpcRes.merchant_score ?? profile.merchant_score ?? 0);
         user.linh_thach = Number(rpcRes.new_user_linh_thach ?? user.linh_thach);
       }
 
-      // Passive EXP & gentle bond for Staff when claiming >= 100 LT (Tier B #1)
-      if (totalClaimedLt > 0 && staffEntries.length > 0) {
-        for (const st of staffEntries) {
+      // Passive EXP (+80..200) & gentle bond (+5..15) for Staff per shop when claiming >= 100 LT (Tier B #1)
+      const staffRewardedIds = new Set();
+      for (const s of shops) {
+        const claimedThisShop = Number(s._claimed_lt_this_call || 0);
+        if (claimedThisShop < 100) continue;
+        const shopStaff = staffByShop.get(Number(s.shop_id)) || [];
+        for (const st of shopStaff) {
           const sp = st.pet;
-          if (!sp) continue;
-          const bondDelta = deterministicInt(`staff_bond:${uid}:${sp.pet_id}:${getVnHourEpoch(now)}`, 5, 15);
+          if (!sp || staffRewardedIds.has(Number(sp.pet_id))) continue;
+          staffRewardedIds.add(Number(sp.pet_id));
+          const hourEp = getVnHourEpoch(now);
+          const bondDelta = deterministicInt(`staff_bond:${uid}:${sp.pet_id}:${hourEp}`, 5, 15);
+          const expDelta = deterministicInt(`staff_exp:${uid}:${sp.pet_id}:${hourEp}`, 80, 200);
           await atomicAddPetBondPoints(sp.pet_id, bondDelta, 12000, uid);
-          staffRewardNotes.push(`${sp.pet_name} (+${bondDelta} Thiện Cảm)`);
+          await atomicAddPetExp(sp.pet_id, expDelta, uid);
+          staffRewardNotes.push(`${sp.pet_name} (+${expDelta} EXP • +${bondDelta} Thiện Cảm)`);
         }
       }
     }
@@ -1329,9 +1339,13 @@ export async function unlockShopSlot(userId, slotIndex = null, chosenShopType = 
     }
 
     const nextBal = Number(user.linh_thach || 0) - spec.cost_lt;
-    await supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', uid);
+    const { error: uErr } = await supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', uid);
+    if (uErr) {
+      return { success: false, status: 200, error: 'UNLOCK_SHOP_FAILED', message: 'Không thể trừ Linh Thạch khi khai trương ô quán.' };
+    }
     const { data: inserted, error: insErr } = await supabase.from('user_shops').insert(newShopRow).select('*').single();
     if (insErr) {
+      await supabase.from('users').update({ linh_thach: Number(user.linh_thach || 0), updated_at: nowIso }).eq('user_id', uid).catch(() => {});
       return { success: false, status: 200, error: 'UNLOCK_SHOP_FAILED', message: 'Không thể khai trương ô quán mới.' };
     }
     return {
@@ -1394,10 +1408,13 @@ export async function upgradeShopAxis(userId, shopOrSlot, axisKey = 'eff', steps
       user.linh_thach = nextBal;
       shop[axisMeta.field] = newLv;
     } else {
-      await Promise.all([
-        supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', uid),
-        supabase.from('user_shops').update({ [axisMeta.field]: newLv }).eq('shop_id', shop.shop_id),
-      ]);
+      const { error: uErr } = await supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', uid);
+      if (uErr) return { success: false, status: 200, error: 'UPGRADE_SHOP_FAILED', message: 'Không thể trừ Linh Thạch khi nâng cấp quán.' };
+      const { error: sErr } = await supabase.from('user_shops').update({ [axisMeta.field]: newLv }).eq('shop_id', shop.shop_id);
+      if (sErr) {
+        await supabase.from('users').update({ linh_thach: Number(user.linh_thach || 0), updated_at: nowIso }).eq('user_id', uid).catch(() => {});
+        return { success: false, status: 200, error: 'UPGRADE_SHOP_FAILED', message: 'Không thể cập nhật cấp độ quán.' };
+      }
       shop[axisMeta.field] = newLv;
     }
 
@@ -1483,17 +1500,24 @@ export async function switchShopType(userId, shopOrSlot, newShopType, options = 
       shop.last_switched_at = nowIso;
       profile.free_switch_used = true;
     } else {
-      await Promise.all([
-        supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', uid),
-        supabase.from('user_shops').update({
-          shop_type: targetMeta.shop_id,
-          eff_level: nextEff,
-          rep_level: nextRep,
-          cap_level: nextCap,
-          last_switched_at: nowIso,
-        }).eq('shop_id', shop.shop_id),
-        updateProfileFields(uid, { free_switch_used: true }),
-      ]);
+      if (costLt > 0) {
+        const { error: uErr } = await supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', uid);
+        if (uErr) return { success: false, status: 200, error: 'SWITCH_SHOP_FAILED', message: 'Không thể trừ Linh Thạch khi cải tạo quán.' };
+      }
+      const { error: sErr } = await supabase.from('user_shops').update({
+        shop_type: targetMeta.shop_id,
+        eff_level: nextEff,
+        rep_level: nextRep,
+        cap_level: nextCap,
+        last_switched_at: nowIso,
+      }).eq('shop_id', shop.shop_id);
+      if (sErr) {
+        if (costLt > 0) {
+          await supabase.from('users').update({ linh_thach: Number(user.linh_thach || 0), updated_at: nowIso }).eq('user_id', uid).catch(() => {});
+        }
+        return { success: false, status: 200, error: 'SWITCH_SHOP_FAILED', message: 'Không thể cập nhật loại quán mới.' };
+      }
+      await updateProfileFields(uid, { free_switch_used: true });
       shop.shop_type = targetMeta.shop_id;
       shop.eff_level = nextEff;
       shop.rep_level = nextRep;
@@ -1634,14 +1658,18 @@ export async function supplyShop(userId, shopOrSlot, tier = 1, paymentMethod = '
       shop.supply_expires_at = expIso;
     } else {
       if (payOpt.essence > 0) {
-        await supabase.from('users').update({ farm_essence: Number(user.farm_essence || 0) - payOpt.essence }).eq('user_id', uid);
+        const { error: eErr } = await supabase.from('users').update({ farm_essence: Number(user.farm_essence || 0) - payOpt.essence }).eq('user_id', uid);
+        if (eErr) return { success: false, status: 200, error: 'SUPPLY_SHOP_FAILED', message: 'Không thể trừ Linh Quả khi tiếp tế.' };
       }
       if (payOpt.item_id) {
-        const { data: inv } = await supabase.from('user_inventory').select('quantity').eq('user_id', uid).eq('item_id', payOpt.item_id).maybeSingle();
+        const { data: inv, error: invReadErr } = await supabase.from('user_inventory').select('quantity').eq('user_id', uid).eq('item_id', payOpt.item_id).maybeSingle();
+        if (invReadErr) return { success: false, status: 200, error: 'SUPPLY_SHOP_FAILED', message: 'Không thể kiểm tra kho đan dược.' };
         const nextQty = Math.max(0, Number(inv?.quantity || 0) - payOpt.item_qty);
-        await supabase.from('user_inventory').update({ quantity: nextQty }).eq('user_id', uid).eq('item_id', payOpt.item_id);
+        const { error: invWriteErr } = await supabase.from('user_inventory').update({ quantity: nextQty }).eq('user_id', uid).eq('item_id', payOpt.item_id);
+        if (invWriteErr) return { success: false, status: 200, error: 'SUPPLY_SHOP_FAILED', message: 'Không thể trừ đan dược khi tiếp tế.' };
       }
-      await supabase.from('user_shops').update({ supply_tier: supplyMeta.tier, supply_expires_at: expIso }).eq('shop_id', shop.shop_id);
+      const { error: sErr } = await supabase.from('user_shops').update({ supply_tier: supplyMeta.tier, supply_expires_at: expIso }).eq('shop_id', shop.shop_id);
+      if (sErr) return { success: false, status: 200, error: 'SUPPLY_SHOP_FAILED', message: 'Không thể kích hoạt tiếp tế cho quán.' };
       shop.supply_tier = supplyMeta.tier;
       shop.supply_expires_at = expIso;
     }
@@ -1681,21 +1709,65 @@ async function atomicAddPetBondPoints(petId, delta, maxPts = 12000, userId = nul
   return data;
 }
 
-export async function grantLockedPetWalletLt(userId, amountLt) {
+async function atomicAddPetExp(petId, expDelta, userId = null) {
+  const cleanExp = Math.max(0, Math.floor(Number(expDelta) || 0));
+  if (!cleanExp || !petId) return null;
+  if (!supabase) {
+    if (userId) {
+      const p = (memQuanliStore.pets.get(String(userId)) || []).find((x) => Number(x.pet_id) === Number(petId));
+      if (p) {
+        let lv = Math.max(1, Number(p.level || 1));
+        let curExp = Math.max(0, Number(p.exp || 0)) + cleanExp;
+        while (lv < 100 && curExp >= lv * 100) {
+          curExp -= lv * 100;
+          lv += 1;
+        }
+        p.level = lv;
+        p.exp = curExp;
+        return { level: lv, exp: curExp };
+      }
+    }
+    return null;
+  }
+  const { data: pRow, error: readErr } = await supabase
+    .from('user_pets')
+    .select('pet_id, level, exp')
+    .eq('pet_id', Number(petId))
+    .maybeSingle();
+  if (readErr || !pRow) return null;
+  let lv = Math.max(1, Number(pRow.level || 1));
+  let curExp = Math.max(0, Number(pRow.exp || 0)) + cleanExp;
+  while (lv < 100 && curExp >= lv * 100) {
+    curExp -= lv * 100;
+    lv += 1;
+  }
+  await supabase.from('user_pets').update({ level: lv, exp: curExp }).eq('pet_id', Number(petId));
+  return { level: lv, exp: curExp };
+}
+
+export async function grantLockedPetWalletLt(userId, amountLt, options = {}) {
   const uid = sanitizeUserId(userId);
   const delta = Math.max(0, Math.floor(Number(amountLt) || 0));
   if (!uid || delta <= 0) return { success: false, locked_pet_wallet_lt: 0 };
 
-  if (!supabase) {
+  const exec = async () => {
+    if (!supabase) {
+      const p = await ensureAndLoadProfile(uid);
+      p.locked_pet_wallet_lt = Number(p.locked_pet_wallet_lt || 0) + delta;
+      return { success: true, locked_pet_wallet_lt: p.locked_pet_wallet_lt };
+    }
     const p = await ensureAndLoadProfile(uid);
-    p.locked_pet_wallet_lt = Number(p.locked_pet_wallet_lt || 0) + delta;
-    return { success: true, locked_pet_wallet_lt: p.locked_pet_wallet_lt };
-  }
-
-  const p = await ensureAndLoadProfile(uid);
-  const next = Number(p.locked_pet_wallet_lt || 0) + delta;
-  await updateProfileFields(uid, { locked_pet_wallet_lt: next });
-  return { success: true, locked_pet_wallet_lt: next };
+    const next = Number(p.locked_pet_wallet_lt || 0) + delta;
+    const { error } = await supabase
+      .from('user_quanli_profiles')
+      .update({ locked_pet_wallet_lt: next, updated_at: new Date().toISOString() })
+      .eq('user_id', uid);
+    if (error) {
+      return { success: false, error: 'LOCKED_WALLET_GRANT_FAILED', locked_pet_wallet_lt: Number(p.locked_pet_wallet_lt || 0) };
+    }
+    return { success: true, locked_pet_wallet_lt: next };
+  };
+  return options.skipLock ? exec() : withQuanliLock(uid, exec);
 }
 
 export async function depositPetWallet(userId, amountLt, petId = null, options = {}) {
@@ -1914,10 +1986,13 @@ export async function emergencyReliefDiscontent(userId, petId = null, options = 
       user.linh_thach = nextBal;
       pet.discontent = nextDiscontent;
     } else {
-      await Promise.all([
-        supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', uid),
-        supabase.from('user_pets').update({ discontent: nextDiscontent }).eq('pet_id', pet.pet_id),
-      ]);
+      const { error: uErr } = await supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', uid);
+      if (uErr) return { success: false, status: 200, error: 'RELIEF_FAILED', message: 'Không thể trừ Linh Thạch khi bồi thường khẩn.' };
+      const { error: pErr } = await supabase.from('user_pets').update({ discontent: nextDiscontent }).eq('pet_id', pet.pet_id);
+      if (pErr) {
+        await supabase.from('users').update({ linh_thach: Number(user.linh_thach || 0), updated_at: nowIso }).eq('user_id', uid).catch(() => {});
+        return { success: false, status: 200, error: 'RELIEF_FAILED', message: 'Không thể cập nhật Độ Khó Chịu.' };
+      }
       pet.discontent = nextDiscontent;
     }
     await invalidateDungeonCacheSafe(uid);
@@ -1948,11 +2023,14 @@ export function getEffectiveBudgetWithPeakGuard(pet, profile, dateKey) {
   // Peak rarity swap guard: enforce the higher tier's min/max floor
   const syntheticPeakPet = {
     pet_type: pet?.pet_type,
-    rarity_key: profile.peak_active_rarity_key === 'hon_nguyen' ? 'supreme' : 'mythic',
+    rarity_key: profile.peak_active_rarity_key === 'hon_nguyen' ? 'hon_nguyen' : 'mythic',
     is_unique: profile.peak_active_rarity_key === 'unique_supreme',
     is_evolved: profile.peak_active_rarity_key === 'evolved_supreme',
+    is_hon_nguyen: profile.peak_active_rarity_key === 'hon_nguyen',
     hon_nguyen_at: profile.peak_active_rarity_key === 'hon_nguyen' ? '2026-01-01' : null,
     is_kemonomimi: Boolean(pet?.is_kemonomimi),
+    base_power: Number(pet?.base_power || pet?.power_score || 0),
+    power_score: Number(pet?.power_score || pet?.base_power || 0),
   };
   const peakBudget = computePetDailyBudget(syntheticPeakPet, null, cfg);
   return {
@@ -2095,12 +2173,15 @@ export async function settleActivePetShoppingAndDiscontent(userId, options = {})
     if (!user) return null;
     const profile = await ensureAndLoadProfile(uid);
     const pets = await loadUserPets(uid);
-    const pet = pets.find((p) => p.is_active) || null;
+    const pet = options.targetPetId
+      ? pets.find((p) => Number(p.pet_id) === Number(options.targetPetId)) || null
+      : (pets.find((p) => p.is_active) || null);
     if (!pet) return null;
 
     const todayKey = getQuanliVnDateKey(now);
     await updatePeakActiveRarityForDate(uid, profile, pet, todayKey);
 
+    const hadNullClock = !pet.last_shopping_settled_at;
     const lastSettledDate = pet.last_shopping_settled_at ? new Date(pet.last_shopping_settled_at) : now;
     const dayKeysToSettle = Array.isArray(options.forceDayKeys)
       ? options.forceDayKeys
@@ -2108,7 +2189,7 @@ export async function settleActivePetShoppingAndDiscontent(userId, options = {})
 
     const isFrozen = isActivePetFrozenFromDiscontent(pet, profile);
     if (isFrozen) {
-      if (dayKeysToSettle.length > 0 || options.forceAdvanceFrozen) {
+      if (hadNullClock || dayKeysToSettle.length > 0 || options.forceAdvanceFrozen) {
         const nowIso = now.toISOString();
         if (!supabase) {
           pet.last_shopping_settled_at = nowIso;
@@ -2127,6 +2208,15 @@ export async function settleActivePetShoppingAndDiscontent(userId, options = {})
     }
 
     if (dayKeysToSettle.length === 0) {
+      if (hadNullClock) {
+        const nowIso = now.toISOString();
+        if (!supabase) {
+          pet.last_shopping_settled_at = nowIso;
+        } else {
+          await supabase.from('user_pets').update({ last_shopping_settled_at: nowIso }).eq('pet_id', pet.pet_id);
+          pet.last_shopping_settled_at = nowIso;
+        }
+      }
       return {
         settled: false,
         frozen: false,
@@ -2173,8 +2263,8 @@ export async function settleActivePetShoppingAndDiscontent(userId, options = {})
             pet.auto_allowance_last_date = dayKey;
           }
           // Non-soft-lock quest tracking hook (Tier B #5)
-          memQuanliStore.questCalls.push({ userId: uid, dayKey, shopDelta: 1, topUpAmt });
-          await trackQuestActivity(uid, { shopDelta: 1, now }).catch(() => {});
+          memQuanliStore.questCalls.push({ userId: uid, dayKey, quanliDelta: 1, topUpAmt });
+          await trackQuestActivity(uid, { quanliDelta: 1, now }).catch(() => {});
         } else if (supabase) {
           await supabase.from('user_pets').update({ auto_allowance_last_date: dayKey }).eq('pet_id', pet.pet_id);
           pet.auto_allowance_last_date = dayKey;
@@ -2346,7 +2436,7 @@ export async function settleActivePetShoppingAndDiscontent(userId, options = {})
           memQuanliStore.pools.set(pk, existingPool);
         }
       } else {
-        const { data: rpcRes } = await supabase.rpc('rpc_quanli_settle_pet_shopping', {
+        const { data: rpcRes, error: rpcErr } = await supabase.rpc('rpc_quanli_settle_pet_shopping', {
           p_user_id: uid,
           p_pet_id: Number(pet.pet_id),
           p_spend_locked: spendLocked,
@@ -2362,17 +2452,20 @@ export async function settleActivePetShoppingAndDiscontent(userId, options = {})
           p_pool_shop_type: paidTotal > 0 ? vipDest.shopType : null,
           p_pool_vip_entry: paidTotal > 0 ? poolVipEntry : null,
         });
-        if (rpcRes?.ok) {
-          user.linh_thach = Number(rpcRes.user_linh_thach ?? user.linh_thach);
-          profile.locked_pet_wallet_lt = Number(rpcRes.locked_pet_wallet_lt ?? profile.locked_pet_wallet_lt);
-          pet.wallet_lt = Number(rpcRes.pet_wallet_lt ?? pet.wallet_lt);
-          pet.discontent = Number(rpcRes.discontent ?? nextDiscontent);
-          pet.affection_points = Number(rpcRes.affection_points ?? pet.affection_points);
-          pet.last_shopping_settled_at = rpcRes.last_shopping_settled_at || settledTimestamp;
-          pet.last_shop_summary = summaryJson;
-          pet.active_souvenir_buffs = rpcRes.active_souvenir_buffs || nextSouvenirArr;
+        if (rpcErr || !rpcRes?.ok) {
+          throw new Error(`rpc_quanli_settle_pet_shopping failed: ${rpcErr?.message || rpcRes?.error || 'UNKNOWN'}`);
         }
-        await updateProfileFields(uid, { last_quanli_bond_date: profile.last_quanli_bond_date });
+        user.linh_thach = Number(rpcRes.user_linh_thach ?? user.linh_thach);
+        profile.locked_pet_wallet_lt = Number(rpcRes.locked_pet_wallet_lt ?? profile.locked_pet_wallet_lt);
+        pet.wallet_lt = Number(rpcRes.pet_wallet_lt ?? pet.wallet_lt);
+        pet.discontent = Number(rpcRes.discontent ?? nextDiscontent);
+        pet.affection_points = Number(rpcRes.affection_points ?? pet.affection_points);
+        pet.last_shopping_settled_at = rpcRes.last_shopping_settled_at || settledTimestamp;
+        pet.last_shop_summary = summaryJson;
+        pet.active_souvenir_buffs = rpcRes.active_souvenir_buffs || nextSouvenirArr;
+        if (bondDelta > 0) {
+          await updateProfileFields(uid, { last_quanli_bond_date: profile.last_quanli_bond_date });
+        }
       }
 
       settledDays += 1;
@@ -2457,17 +2550,26 @@ export async function onActivePetOrPowerChanged(userId, options = {}) {
     if (options.newActivePetId) {
       await unassignPetFromStaffIfNeeded(uid, options.newActivePetId);
     }
-    await settleActivePetShoppingAndDiscontent(uid, { now, skipLock: Boolean(options.skipLock) });
+    if (!options.skipOutgoingSettle) {
+      await settleActivePetShoppingAndDiscontent(uid, {
+        now,
+        skipLock: Boolean(options.skipLock),
+        targetPetId: options.previousActivePetId || null,
+      });
+    }
     const profile = await ensureAndLoadProfile(uid);
     const pets = await loadUserPets(uid);
-    const active = pets.find((p) => p.is_active) || (options.newActivePetId ? pets.find((p) => Number(p.pet_id) === Number(options.newActivePetId)) : null);
+    const active = (options.newActivePetId ? pets.find((p) => Number(p.pet_id) === Number(options.newActivePetId)) : null)
+      || pets.find((p) => p.is_active)
+      || null;
     if (active) {
       await settleInactivePetBenchDecay(uid, active, now);
       await updatePeakActiveRarityForDate(uid, profile, active, dateKey);
     }
     await invalidateDungeonCacheSafe(uid);
     return active;
-  } catch {
+  } catch (err) {
+    console.warn('[quanliService.onActivePetOrPowerChanged]', err?.message || err);
     return null;
   }
 }
@@ -2476,7 +2578,7 @@ export async function onActivePetOrPowerChanged(userId, options = {}) {
  * Hoàn ví tiêu vặt riêng (wallet_lt, TUYỆT ĐỐI KHÔNG hoàn locked_pet_wallet_lt) về users.linh_thach
  * trước khi xóa pet khi chết (/explorer), phân rã (/dismantle), hoặc hiến tế tiến hóa (#6).
  */
-export async function refundPetWalletBeforeDelete(userId, petOrId) {
+export async function refundPetWalletBeforeDelete(userId, petOrId, options = {}) {
   const uid = sanitizeUserId(userId);
   if (!uid || !petOrId) return { refunded_lt: 0 };
 
@@ -2484,38 +2586,43 @@ export async function refundPetWalletBeforeDelete(userId, petOrId) {
   const petId = Number(typeof petOrId === 'object' ? petOrId.pet_id : petOrId);
   if (!petId) return { refunded_lt: 0 };
 
-  if (!supabase) {
-    const user = memQuanliStore.users.get(uid);
-    const pets = memQuanliStore.pets.get(uid) || [];
-    if (!petRow) petRow = pets.find((p) => Number(p.pet_id) === petId) || null;
+  const exec = async () => {
+    if (!supabase) {
+      const user = memQuanliStore.users.get(uid);
+      const pets = memQuanliStore.pets.get(uid) || [];
+      if (!petRow) petRow = pets.find((p) => Number(p.pet_id) === petId) || null;
+      const refund = Math.max(0, Math.floor(Number(petRow?.wallet_lt || 0)));
+      if (refund > 0 && user && petRow) {
+        user.linh_thach = Number(user.linh_thach || 0) + refund;
+        petRow.wallet_lt = 0;
+      }
+      return { refunded_lt: refund, pet_id: petId };
+    }
+
+    if (!petRow || petRow.wallet_lt === undefined) {
+      const { data, error } = await supabase
+        .from('user_pets')
+        .select('pet_id, wallet_lt')
+        .eq('pet_id', petId)
+        .eq('user_id', uid)
+        .maybeSingle();
+      if (error) throw error;
+      petRow = data;
+    }
     const refund = Math.max(0, Math.floor(Number(petRow?.wallet_lt || 0)));
-    if (refund > 0 && user && petRow) {
-      user.linh_thach = Number(user.linh_thach || 0) + refund;
-      petRow.wallet_lt = 0;
+    if (refund <= 0) return { refunded_lt: 0, pet_id: petId };
+
+    const { data: userRow, error: uReadErr } = await supabase.from('users').select('linh_thach').eq('user_id', uid).maybeSingle();
+    if (uReadErr) throw uReadErr;
+    if (userRow) {
+      const { error: uErr } = await supabase.from('users').update({ linh_thach: Number(userRow.linh_thach || 0) + refund, updated_at: new Date().toISOString() }).eq('user_id', uid);
+      if (uErr) throw uErr;
+      const { error: pErr } = await supabase.from('user_pets').update({ wallet_lt: 0 }).eq('pet_id', petId);
+      if (pErr) throw pErr;
     }
     return { refunded_lt: refund, pet_id: petId };
-  }
-
-  if (!petRow || petRow.wallet_lt === undefined) {
-    const { data } = await supabase
-      .from('user_pets')
-      .select('pet_id, wallet_lt')
-      .eq('pet_id', petId)
-      .eq('user_id', uid)
-      .maybeSingle();
-    petRow = data;
-  }
-  const refund = Math.max(0, Math.floor(Number(petRow?.wallet_lt || 0)));
-  if (refund <= 0) return { refunded_lt: 0, pet_id: petId };
-
-  const { data: userRow } = await supabase.from('users').select('linh_thach').eq('user_id', uid).maybeSingle();
-  if (userRow) {
-    await Promise.all([
-      supabase.from('users').update({ linh_thach: Number(userRow.linh_thach || 0) + refund, updated_at: new Date().toISOString() }).eq('user_id', uid),
-      supabase.from('user_pets').update({ wallet_lt: 0 }).eq('pet_id', petId),
-    ]);
-  }
-  return { refunded_lt: refund, pet_id: petId };
+  };
+  return options.skipLock ? exec() : withQuanliLock(uid, exec);
 }
 
 // =========================================================================
@@ -2593,35 +2700,39 @@ export async function getActiveSouvenirBuffsForUser(userId, now = new Date()) {
   };
 }
 
-export async function consumeSouvenirBuff(userId, souvenirId, now = new Date()) {
+export async function consumeSouvenirBuff(userId, souvenirId, now = new Date(), options = {}) {
   const uid = sanitizeUserId(userId);
   if (!uid) return null;
-  const pets = await loadUserPets(uid);
-  const activePet = pets.find((p) => p.is_active) || pets[0];
-  if (!activePet || !Array.isArray(activePet.active_souvenir_buffs)) return null;
+  const exec = async () => {
+    const pets = await loadUserPets(uid);
+    const activePet = pets.find((p) => p.is_active) || pets[0];
+    if (!activePet || !Array.isArray(activePet.active_souvenir_buffs)) return null;
 
-  const nowMs = now.getTime();
-  let consumed = null;
-  const nextList = [];
-  for (const b of activePet.active_souvenir_buffs) {
-    if (b.expires_at && new Date(b.expires_at).getTime() <= nowMs) continue;
-    if (!consumed && b.id === souvenirId && (b.uses_left === undefined || Number(b.uses_left) > 0)) {
-      consumed = { ...b };
-      const rem = b.uses_left === undefined ? 0 : Math.max(0, Number(b.uses_left) - 1);
-      if (rem > 0) nextList.push({ ...b, uses_left: rem });
-      continue;
+    const nowMs = now.getTime();
+    let consumed = null;
+    const nextList = [];
+    for (const b of activePet.active_souvenir_buffs) {
+      if (b.expires_at && new Date(b.expires_at).getTime() <= nowMs) continue;
+      if (!consumed && b.id === souvenirId && (b.uses_left === undefined || Number(b.uses_left) > 0)) {
+        consumed = { ...b };
+        const rem = b.uses_left === undefined ? 0 : Math.max(0, Number(b.uses_left) - 1);
+        if (rem > 0) nextList.push({ ...b, uses_left: rem });
+        continue;
+      }
+      nextList.push(b);
     }
-    nextList.push(b);
-  }
-  if (!consumed) return null;
+    if (!consumed) return null;
 
-  if (!supabase) {
-    activePet.active_souvenir_buffs = nextList;
-  } else {
-    await supabase.from('user_pets').update({ active_souvenir_buffs: nextList }).eq('pet_id', activePet.pet_id);
-    activePet.active_souvenir_buffs = nextList;
-  }
-  return consumed;
+    if (!supabase) {
+      activePet.active_souvenir_buffs = nextList;
+    } else {
+      const { error } = await supabase.from('user_pets').update({ active_souvenir_buffs: nextList }).eq('pet_id', activePet.pet_id);
+      if (error) throw error;
+      activePet.active_souvenir_buffs = nextList;
+    }
+    return consumed;
+  };
+  return options.skipLock ? exec() : withQuanliLock(uid, exec);
 }
 
 export async function getQuanliLeaderboardRows(excludedIds = new Set()) {
@@ -2694,9 +2805,12 @@ export async function getQuanliHub(userId, options = {}) {
   let shops = await loadUserShops(uid);
 
   // Lazy catch-up for shops and active pet
-  if (shops.length > 0 && !options.skipSettle) {
-    await settleUserShopsLazy(uid, now, { profile, pets, shops, persist: true });
-    shops = await loadUserShops(uid);
+  if (!options.skipSettle) {
+    if (shops.length > 0) {
+      await settleUserShopsLazy(uid, now, { profile, pets, shops, persist: true });
+      shops = await loadUserShops(uid);
+    }
+    await settleActivePetShoppingAndDiscontent(uid, { now }).catch(() => {});
   }
   const staffByShop = await loadShopStaffMap(shops, pets);
   const shopCfg = getShopCfgSafe();
@@ -2882,9 +2996,12 @@ export async function getQuanliLogs(userId, options = {}) {
     }
   }
 
+  const titleNameMap = new Map(V20_MERCHANT_TITLES.map((t) => [t.id, t.name]));
+  const unlockedTitleNames = (Array.isArray(profile.unlocked_merchant_titles) ? profile.unlocked_merchant_titles : [])
+    .map((tid) => titleNameMap.get(tid) || tid);
   const description = [
     `• **Sổ Khách Quý:** \`${gbSummary.unique_count}/${gbSummary.total_guestbook_slots}\` • **Lượt VIP:** ${gbSummary.total_vip_visits} • **Tip VIP:** ${gbSummary.total_vip_tips.toLocaleString('vi-VN')} LT`,
-    `• **Danh Hiệu Thương Hội đã mở:** ${profile.unlocked_merchant_titles?.length ? profile.unlocked_merchant_titles.join(', ') : 'Chưa mở'}`,
+    `• **Danh Hiệu Thương Hội đã mở:** ${unlockedTitleNames.length ? unlockedTitleNames.join(', ') : 'Chưa mở'}`,
     '',
     '**LƯỢT KHÁCH NỔI BẬT GẦN ĐÂY**',
     ...(recentLines.length ? recentLines.slice(0, 15) : ['• *Chưa có lượt khách VIP nổi bật nào được ghi nhận.*']),

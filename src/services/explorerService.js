@@ -848,9 +848,13 @@ export async function saveExplorerLoadout(userId, patch = {}) {
 
     // Đồng bộ trực tiếp vào trang bị hiện tại của Bộ đang active để tránh ghi đè ngược khi /inv hoặc /equip lưu bộ
     if (pickedPetObj) {
+      const prevActive = details.allPets.find((p) => p.is_active);
+      if (prevActive && String(prevActive.pet_id) !== String(pickedPetObj.pet_id)) {
+        await onActivePetOrPowerChanged(cleanId, { previousActivePetId: prevActive.pet_id });
+      }
       await supabase.from('user_pets').update({ is_active: false }).eq('user_id', cleanId);
       await supabase.from('user_pets').update({ is_active: true }).eq('pet_id', pickedPetObj.pet_id);
-      await onActivePetOrPowerChanged(cleanId, { newActivePetId: pickedPetObj.pet_id });
+      await onActivePetOrPowerChanged(cleanId, { newActivePetId: pickedPetObj.pet_id, skipOutgoingSettle: true });
     }
     const targetPetType = pickedPetObj?.pet_type || details.chosenPet?.pet_type || 'hoa_thach_nham_nham';
     await supabase.from('user_pet_items').update({ equipped_to_pet: null, slot: null }).eq('user_id', cleanId);
@@ -1283,7 +1287,10 @@ export async function startExpedition(userId, opts = {}) {
     const { syncActiveLoadoutFromCurrentGear } = await import('./loadoutService.js');
     await syncActiveLoadoutFromCurrentGear(cleanId).catch(() => {});
     await unassignPetFromStaffIfNeeded(cleanId, pet.pet_id).catch(() => {});
-    await supabase.from('user_pets').update({ status: 'exploring' }).eq('pet_id', pet.pet_id);
+    if (pet.is_active) {
+      await onActivePetOrPowerChanged(cleanId, { previousActivePetId: pet.pet_id, now }).catch(() => {});
+    }
+    await supabase.from('user_pets').update({ status: 'exploring', last_shopping_settled_at: now.toISOString() }).eq('pet_id', pet.pet_id);
     const { invalidateInventoryCache } = await import('./inventoryService.js');
     invalidateInventoryCache(cleanId);
 
@@ -1463,8 +1470,8 @@ export async function claimExpedition(userId, opts = {}) {
 
     if (survived) {
       const cfg = getRuntimeConfig('explorer');
-      // 1. Trả Pet về trạng thái 'ready'
-      await supabase.from('user_pets').update({ status: 'ready' }).eq('pet_id', exp.pet_id);
+      // 1. Trả Pet về trạng thái 'ready' và đồng bộ lại đồng hồ mua sắm tránh tính bù ngày đi /explorer
+      await supabase.from('user_pets').update({ status: 'ready', last_shopping_settled_at: new Date().toISOString() }).eq('pet_id', exp.pet_id);
 
       // 2. Tính Linh Thạch (+5% mới: 210-315 LT/giờ) * giờ * hệ số map * (1 + thức ăn B + Thuận Hệ +10% + Buff Viền/Nền)
       const { data: uRow } = await supabase.from('users').select('linh_thach, avatar_frame, background_url').eq('user_id', cleanId).maybeSingle();
@@ -1902,7 +1909,7 @@ export async function reviveInjuredUniquePet(userId) {
 
     await Promise.all([
       supabase.from('user_inventory').update({ quantity: Number(elixir.quantity) - 1, updated_at: new Date().toISOString() }).eq('user_id', cleanId).eq('item_id', 'explorer_revive_elixir'),
-      supabase.from('user_pets').update({ status: 'ready' }).eq('pet_id', targetPet.pet_id),
+      supabase.from('user_pets').update({ status: 'ready', last_shopping_settled_at: new Date().toISOString() }).eq('pet_id', targetPet.pet_id),
     ]);
 
     const okMsg = `${em('explorer_revive_elixir')} **HỒI SINH THÀNH CÔNG!** Linh Thú Độc Nhất ${petEmoji(targetPet.pet_type)} **${targetPet.pet_name}** đã bình phục hoàn toàn và sẵn sàng xuất trận!`;

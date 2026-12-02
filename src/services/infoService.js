@@ -599,7 +599,7 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
       ].join('\n'),
       color: isBond ? '#f43f5e' : isMerchant ? '#f59e0b' : '#a855f7',
       image_url: isMerchant
-        ? `${PUBLIC_BASE_URL}/assets/frames/${f.frame_id}.png`
+        ? `${PUBLIC_BASE_URL}/assets/${resolvePublicAssetPath(f.image_path || `frames/${f.frame_id}.png`)}`
         : (isBond || f.price > 0) ? `${PUBLIC_BASE_URL}/api/shop/frame-preview/${f.frame_id}.png?v=1.8c` : '',
       footer: '',
     };

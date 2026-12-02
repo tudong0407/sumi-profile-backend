@@ -183,7 +183,7 @@ describe('Ver 2.0 Phase 2D — /quanli Ecosystem, 231 Tastes, Discontent & Launc
       ],
       [200, 700, 1600, 4000, 5000, 6000, 7000],
     );
-    const fuyumi = PET_BY_TYPE.cuu_vi_hong_ho;
+    const fuyumi = { ...PET_BY_TYPE.cuu_vi_hong_ho, is_hon_nguyen: true };
     for (const cp of [5500000, 6500000, 8000000, 25000000]) {
       const fb = computePetDailyBudget(fuyumi, cp);
       assert.equal(fb.min, 8750);
@@ -713,6 +713,52 @@ describe('Ver 2.0 Phase 2D — /quanli Ecosystem, 231 Tastes, Discontent & Launc
       assert.equal(logsJson.success, true);
       assert.equal(logsJson.wallet_lt, 1000);
       assert.equal(logsJson.locked_pet_wallet_lt, 20000);
+
+      // Verify NULL clock init + getQuanliHub active pet settle + Staff Pet EXP (+80..200) + withdraw_free routing
+      const uidNull = '880000000000000010';
+      const nullShopTime = new Date(Date.now() - 12 * 3600000).toISOString();
+      __resetQuanliTestStore({
+        [uidNull]: {
+          username: 'NullClockTester',
+          level: 40,
+          linh_thach: 50000,
+          profile: { locked_pet_wallet_lt: 0 },
+          pets: [
+            { pet_id: 901, pet_type: 'bach_kim_ho_tu', pet_name: 'Hổ Tử Chính', rarity_key: 'rare', is_active: true, level: 20, exp: 0, wallet_lt: 2000, last_shopping_settled_at: null },
+            { pet_id: 902, pet_type: 'tieu_ho_linh', pet_name: 'Hồ Staff', rarity_key: 'rare', is_active: false, level: 20, exp: 0, affection_points: 10 },
+          ],
+          shops: [
+            { shop_id: 910, slot_index: 1, shop_type: 'milk_tea', eff_level: 10, rep_level: 10, cap_level: 10, last_settled_at: nullShopTime },
+          ],
+          staff: [
+            { shop_id: 910, slot_pos: 1, pet_id: 902 },
+          ],
+        },
+      });
+      const hubInit = await getQuanliHub(uidNull);
+      assert.equal(hubInit.success, true);
+      const stAfterHub = await getActivePetDiscontentState(uidNull);
+      assert.ok(stAfterHub.pet.last_shopping_settled_at, 'NULL shopping clock must initialize on first settle/hub');
+
+      const claimRes = await claimShopRevenue(uidNull);
+      assert.equal(claimRes.success, true);
+      assert.ok(claimRes.claimed_lt >= 100);
+      assert.ok(claimRes.staff_notes.some((n) => n.includes('EXP') && n.includes('Thiện Cảm')));
+
+      // Verify withdraw_free HTTP routing (within 10-min grace window)
+      const depR = await fetch(`${baseUrl}/api/pet/allowance/deposit`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-api-key': TEST_KEY },
+        body: JSON.stringify({ userId: uidNull, amount_lt: 500 }),
+      });
+      assert.equal((await depR.json()).success, true);
+      const wdR = await fetch(`${baseUrl}/api/pet/allowance/deposit`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-api-key': TEST_KEY },
+        body: JSON.stringify({ userId: uidNull, amount_lt: 200, mode: 'withdraw_free' }),
+      });
+      const wdJ = await wdR.json();
+      assert.equal(wdJ.success, true, `Expected withdraw_free success: ${wdJ.message}`);
     });
   });
 });

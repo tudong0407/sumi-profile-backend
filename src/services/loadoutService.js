@@ -246,11 +246,14 @@ export async function switchLoadout(userId, rawSlot, opts = {}) {
 
       let petNote = 'giữ nguyên Linh Thú hiện tại';
       if (curBusy) {
+        if (curActivePet) {
+          await onActivePetOrPowerChanged(cleanId, { previousActivePetId: curActivePet.pet_id });
+        }
         await supabase.from('user_pets').update({ is_active: false }).eq('user_id', cleanId);
         const freePet = pickStrongestFreePet();
         if (freePet) {
           await supabase.from('user_pets').update({ is_active: true }).eq('pet_id', freePet.pet_id);
-          await onActivePetOrPowerChanged(cleanId, { newActivePetId: freePet.pet_id });
+          await onActivePetOrPowerChanged(cleanId, { newActivePetId: freePet.pet_id, skipOutgoingSettle: true });
           petNote = `tự chọn Linh Thú rảnh **${freePet.pet_name}**`;
         } else {
           petNote = 'tạm trống Linh Thú (Pet đang đi `/explorer`)';
@@ -269,9 +272,13 @@ export async function switchLoadout(userId, rawSlot, opts = {}) {
         const matchedPet = pets.find((p) => (targetRow.pet_id && String(p.pet_id) === String(targetRow.pet_id)) || p.pet_type === targetRow.pet_type);
         if (matchedPet && matchedPet.status !== 'exploring' && matchedPet.status !== 'injured' && String(matchedPet.pet_id) !== String(busyExp?.busyPetId || '')) {
           matchedValidPet = matchedPet;
+          const prevActive = pets.find((p) => p.is_active);
+          if (prevActive && String(prevActive.pet_id) !== String(matchedPet.pet_id)) {
+            await onActivePetOrPowerChanged(cleanId, { previousActivePetId: prevActive.pet_id });
+          }
           await supabase.from('user_pets').update({ is_active: false }).eq('user_id', cleanId);
           await supabase.from('user_pets').update({ is_active: true }).eq('pet_id', matchedPet.pet_id);
-          await onActivePetOrPowerChanged(cleanId, { newActivePetId: matchedPet.pet_id });
+          await onActivePetOrPowerChanged(cleanId, { newActivePetId: matchedPet.pet_id, skipOutgoingSettle: true });
           activePetType = matchedPet.pet_type;
         } else if (targetRow.pet_type) {
           notes.push('Linh Thú cũ đang bận/không còn');
@@ -286,11 +293,12 @@ export async function switchLoadout(userId, rawSlot, opts = {}) {
           || (busyExp?.busyPetId && String(curActivePet.pet_id) === String(busyExp.busyPetId))
         );
         if (curBusy) {
+          await onActivePetOrPowerChanged(cleanId, { previousActivePetId: curActivePet.pet_id });
           await supabase.from('user_pets').update({ is_active: false }).eq('user_id', cleanId);
           const freePet = pickStrongestFreePet();
           if (freePet) {
             await supabase.from('user_pets').update({ is_active: true }).eq('pet_id', freePet.pet_id);
-            await onActivePetOrPowerChanged(cleanId, { newActivePetId: freePet.pet_id });
+            await onActivePetOrPowerChanged(cleanId, { newActivePetId: freePet.pet_id, skipOutgoingSettle: true });
             activePetType = freePet.pet_type;
           }
         }

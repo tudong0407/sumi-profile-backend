@@ -53,6 +53,7 @@ export const ROTATING_DAILY_QUEST_POOL = [
   { id: 'craft', name: 'Thực hiện 1 lần /enchant hoặc /dismantle', target: 1, rewardLt: 30 },
   { id: 'shop', name: 'Mua 1 vật phẩm tại /shop (hoặc Shop Ngày)', target: 1, rewardLt: 30 },
   { id: 'battles', name: 'Tham gia 3 trận /battle bất kỳ', target: 3, rewardLt: 30 },
+  { id: 'quanli', name: 'Quản lý Phố Thương Mại hoặc cấp Ví Pet (/quanli)', target: 1, rewardLt: 35 },
 ];
 
 export const ALL_DAILY_QUESTS_BY_ID = Object.fromEntries([
@@ -228,6 +229,7 @@ export function __resetQuestTestStore(seed = null) {
   }
   supabase = null;
   _memQuestStore = {
+    users: new Map(Object.entries(seed.users || {})),
     quests: new Map(Object.entries(seed.quests || {})),
     inventory: new Map(Object.entries(seed.inventory || {})),
     pityClaims: new Map(Object.entries(seed.pityClaims || {})),
@@ -320,23 +322,30 @@ export async function addInventoryItem(userId, itemId, category, delta) {
 async function loadNormalizedQuestRow(cleanId, now = new Date()) {
   const todayKey = getVnDateKey(now);
   const weekKey = getVnWeekKey(now);
-  const { data: row } = await supabase
-    .from('user_quests')
-    .select('*')
-    .eq('user_id', cleanId)
-    .maybeSingle();
+  let row = null;
+  if (_memQuestStore) {
+    row = _memQuestStore.quests.get(cleanId) || null;
+  } else {
+    const { data } = await supabase
+      .from('user_quests')
+      .select('*')
+      .eq('user_id', cleanId)
+      .maybeSingle();
+    row = data || null;
+  }
 
   const sameQuestDay = row?.quest_date === todayKey;
   const sameJobDay = row?.job_date === todayKey;
   const sameTowerDay = row?.tower_attempts_date === todayKey;
   const sameWeek = row?.weekly_week_key === weekKey;
 
-  const activeIds = (sameQuestDay && Array.isArray(row?.daily_quest_ids) && row.daily_quest_ids.length === 5)
+  const activeIds = (sameQuestDay && Array.isArray(row?.daily_quest_ids) && row.daily_quest_ids.length >= 5)
     ? row.daily_quest_ids.map((x) => String(x))
     : selectDailyQuestIds(cleanId, todayKey);
-  const rawProg = (sameQuestDay && row?.daily_progress && typeof row.daily_progress === 'object')
+  const rawJson = (row?.daily_progress && typeof row.daily_progress === 'object')
     ? row.daily_progress
     : {};
+  const rawProg = sameQuestDay ? rawJson : {};
 
   return {
     exists: Boolean(row),
@@ -351,6 +360,7 @@ async function loadNormalizedQuestRow(cleanId, now = new Date()) {
       explorer: Number(rawProg.explorer || 0),
       craft: Number(rawProg.craft || 0),
       shop: Number(rawProg.shop || 0),
+      quanli: Number(rawProg.quanli || 0),
     },
     chat_exp_today: sameQuestDay ? Number(row?.chat_exp_today || 0) : 0,
     battles_today: sameQuestDay ? Number(row?.battles_today || 0) : 0,
@@ -372,21 +382,35 @@ async function loadNormalizedQuestRow(cleanId, now = new Date()) {
     weekly_battle_wins: sameWeek ? Number(row?.weekly_battle_wins || 0) : 0,
     weekly_exp_earned: sameWeek ? Number(row?.weekly_exp_earned || 0) : 0,
     weekly_dungeon_explorer_done: sameWeek ? Number(row?.weekly_dungeon_explorer_done || 0) : 0,
+    weekly_quanli_done: sameWeek ? Number(rawJson._weekly_quanli_done ?? row?.weekly_quanli_done ?? 0) : 0,
     weekly_claimed_jobs: sameWeek ? Boolean(row?.weekly_claimed_jobs) : false,
     weekly_claimed_wins: sameWeek ? Boolean(row?.weekly_claimed_wins) : false,
     weekly_claimed_exp: sameWeek ? Boolean(row?.weekly_claimed_exp) : false,
     weekly_claimed_dungeon_explorer: sameWeek ? Boolean(row?.weekly_claimed_dungeon_explorer) : false,
+    weekly_claimed_quanli: sameWeek ? Boolean(rawJson._weekly_claimed_quanli ?? row?.weekly_claimed_quanli) : false,
     weekly_bonus_claimed: sameWeek ? Boolean(row?.weekly_bonus_claimed) : false,
   };
 }
 
 function buildQuestUpsertPayload(cleanId, state, overrides = {}, nowIso = new Date().toISOString()) {
+  const cleanOverrides = { ...overrides };
+  const nextWeeklyQuanliDone = Number(cleanOverrides.weekly_quanli_done ?? state.weekly_quanli_done ?? 0);
+  const nextWeeklyClaimedQuanli = Boolean(cleanOverrides.weekly_claimed_quanli ?? state.weekly_claimed_quanli ?? false);
+  delete cleanOverrides.weekly_quanli_done;
+  delete cleanOverrides.weekly_claimed_quanli;
+  const baseProg = cleanOverrides.daily_progress || state.daily_progress || {};
+  cleanOverrides.daily_progress = {
+    ...baseProg,
+    _weekly_quanli_done: nextWeeklyQuanliDone,
+    _weekly_claimed_quanli: nextWeeklyClaimedQuanli,
+  };
+
   return {
     user_id: cleanId,
     quest_date: state.quest_date,
     daily_claimed_at: state.daily_claimed_at,
     daily_quest_ids: state.daily_quest_ids,
-    daily_progress: state.daily_progress,
+    daily_progress: cleanOverrides.daily_progress,
     chat_exp_today: state.chat_exp_today,
     battles_today: state.battles_today,
     wins_today: state.wins_today,
@@ -412,7 +436,7 @@ function buildQuestUpsertPayload(cleanId, state, overrides = {}, nowIso = new Da
     weekly_claimed_dungeon_explorer: state.weekly_claimed_dungeon_explorer,
     weekly_bonus_claimed: state.weekly_bonus_claimed,
     updated_at: nowIso,
-    ...overrides,
+    ...cleanOverrides,
   };
 }
 
@@ -446,11 +470,12 @@ export async function trackQuestActivity(
     explorerDelta = 0,
     craftDelta = 0,
     shopDelta = 0,
+    quanliDelta = 0,
     now = new Date(),
   } = {},
 ) {
   const cleanId = sanitizeUserId(userId);
-  if (!cleanId || !/^[0-9]{17,20}$/.test(cleanId) || !supabase) return null;
+  if (!cleanId || !/^[0-9]{15,22}$/.test(cleanId) || (!supabase && !_memQuestStore)) return null;
 
   try {
     return await withQuestLock(cleanId, async () => {
@@ -460,6 +485,7 @@ export async function trackQuestActivity(
       const addWin = Math.max(0, Number(winDelta) || 0);
       const addJob = Math.max(0, Number(jobDelta) || 0);
       const addAct = Math.max(0, Number(activityDelta) || 0);
+      const addQuanli = Math.max(0, Number(quanliDelta) || 0);
 
       const nextProg = {
         tower: state.daily_progress.tower + Math.max(0, Number(towerDelta) || 0),
@@ -469,6 +495,7 @@ export async function trackQuestActivity(
         explorer: state.daily_progress.explorer + Math.max(0, Number(explorerDelta) || 0),
         craft: state.daily_progress.craft + Math.max(0, Number(craftDelta) || 0),
         shop: state.daily_progress.shop + Math.max(0, Number(shopDelta) || 0),
+        quanli: state.daily_progress.quanli + addQuanli,
       };
 
       const nextExp = state.chat_exp_today + addExp;
@@ -479,22 +506,27 @@ export async function trackQuestActivity(
       const nextWeeklyWins = state.weekly_battle_wins + addWin;
       const nextWeeklyJobs = state.weekly_jobs_done + addJob;
       const nextWeeklyDungeonExp = state.weekly_dungeon_explorer_done + Math.max(0, Number(explorerDelta) || 0);
+      const nextWeeklyQuanli = state.weekly_quanli_done + addQuanli;
       const nowIso = now.toISOString();
 
-      await supabase.from('user_quests').upsert(
-        buildQuestUpsertPayload(cleanId, state, {
-          daily_progress: nextProg,
-          chat_exp_today: nextExp,
-          battles_today: nextBattles,
-          wins_today: nextWins,
-          farm_or_mg_today: nextAct,
-          weekly_jobs_done: nextWeeklyJobs,
-          weekly_battle_wins: nextWeeklyWins,
-          weekly_exp_earned: nextWeeklyExp,
-          weekly_dungeon_explorer_done: nextWeeklyDungeonExp,
-        }, nowIso),
-        { onConflict: 'user_id' },
-      );
+      const payload = buildQuestUpsertPayload(cleanId, state, {
+        daily_progress: nextProg,
+        chat_exp_today: nextExp,
+        battles_today: nextBattles,
+        wins_today: nextWins,
+        farm_or_mg_today: nextAct,
+        weekly_jobs_done: nextWeeklyJobs,
+        weekly_battle_wins: nextWeeklyWins,
+        weekly_exp_earned: nextWeeklyExp,
+        weekly_dungeon_explorer_done: nextWeeklyDungeonExp,
+        weekly_quanli_done: nextWeeklyQuanli,
+      }, nowIso);
+
+      if (_memQuestStore) {
+        _memQuestStore.quests.set(cleanId, payload);
+      } else {
+        await supabase.from('user_quests').upsert(payload, { onConflict: 'user_id' });
+      }
 
       return {
         daily_progress: nextProg,
@@ -505,6 +537,8 @@ export async function trackQuestActivity(
         weekly_jobs_done: nextWeeklyJobs,
         weekly_battle_wins: nextWeeklyWins,
         weekly_exp_earned: nextWeeklyExp,
+        weekly_dungeon_explorer_done: nextWeeklyDungeonExp,
+        weekly_quanli_done: nextWeeklyQuanli,
       };
     });
   } catch {
@@ -515,22 +549,37 @@ export async function trackQuestActivity(
 export async function getQuestStatus(userId, options = {}) {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
-  if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
+  if (!supabase && !_memQuestStore) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
 
   const now = options.now instanceof Date ? options.now : new Date();
-  const { user } = await ensureUserInitialized(cleanId, {
-    username: pickCleanDisplayValue(options.username, options.fallbackUsername),
-    avatarUrl: pickCleanDisplayValue(options.avatarUrl),
-  });
-  if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ.' };
+  let user = null;
+  let state;
+  let ownedResetCards = 0;
+  let ownedEnchantStones = 0;
 
-  const [state, resetCardRes, stoneRes] = await Promise.all([
-    loadNormalizedQuestRow(cleanId, now),
-    supabase.from('user_inventory').select('quantity').eq('user_id', cleanId).eq('item_id', 'tower_reset_card').maybeSingle(),
-    supabase.from('user_inventory').select('quantity').eq('user_id', cleanId).eq('item_id', 'enchant_stone').maybeSingle(),
-  ]);
-  const ownedResetCards = Number(resetCardRes?.data?.quantity || 0);
-  const ownedEnchantStones = Number(stoneRes?.data?.quantity || 0);
+  if (_memQuestStore) {
+    user = _memQuestStore.users.get(cleanId) || { user_id: cleanId, username: `TuSi_${cleanId.slice(-4)}`, linh_thach: 0, last_daily: null };
+    state = await loadNormalizedQuestRow(cleanId, now);
+    const inv = _memQuestStore.inventory.get(cleanId) || {};
+    ownedResetCards = Number(inv.tower_reset_card || 0);
+    ownedEnchantStones = Number(inv.enchant_stone || 0);
+  } else {
+    const initRes = await ensureUserInitialized(cleanId, {
+      username: pickCleanDisplayValue(options.username, options.fallbackUsername),
+      avatarUrl: pickCleanDisplayValue(options.avatarUrl),
+    });
+    user = initRes?.user;
+    if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ.' };
+
+    const [st, resetCardRes, stoneRes] = await Promise.all([
+      loadNormalizedQuestRow(cleanId, now),
+      supabase.from('user_inventory').select('quantity').eq('user_id', cleanId).eq('item_id', 'tower_reset_card').maybeSingle(),
+      supabase.from('user_inventory').select('quantity').eq('user_id', cleanId).eq('item_id', 'enchant_stone').maybeSingle(),
+    ]);
+    state = st;
+    ownedResetCards = Number(resetCardRes?.data?.quantity || 0);
+    ownedEnchantStones = Number(stoneRes?.data?.quantity || 0);
+  }
   const dailyDone = Boolean(user.last_daily && getVnDateKey(new Date(user.last_daily)) === state.quest_date);
   const claimedCols = ['daily_claimed_q1', 'daily_claimed_q2', 'daily_claimed_q3', 'daily_claimed_q4', 'daily_claimed_q5', 'daily_claimed_q6', 'daily_claimed_q7'];
   const quests = state.daily_quest_ids.map((qid, idx) => {
@@ -596,6 +645,16 @@ export async function getQuestStatus(userId, options = {}) {
       rewardLt: WEEKLY_CONTRACTS_CONFIG.dungeon_explorer.rewardLt,
       rewardStones: WEEKLY_CONTRACTS_CONFIG.dungeon_explorer.rewardStones,
     },
+    {
+      id: 'quanli',
+      label: WEEKLY_CONTRACTS_CONFIG.quanli.label,
+      progress: Math.min(state.weekly_quanli_done, WEEKLY_CONTRACTS_CONFIG.quanli.target),
+      target: WEEKLY_CONTRACTS_CONFIG.quanli.target,
+      done: state.weekly_quanli_done >= WEEKLY_CONTRACTS_CONFIG.quanli.target,
+      claimed: state.weekly_claimed_quanli,
+      rewardLt: WEEKLY_CONTRACTS_CONFIG.quanli.rewardLt,
+      rewardStones: WEEKLY_CONTRACTS_CONFIG.quanli.rewardStones,
+    },
   ];
   const weeklyAllDone = weeklyContracts.every((c) => c.done);
   const weeklyClaimable = weeklyContracts.some((c) => c.done && !c.claimed) || (weeklyAllDone && !state.weekly_bonus_claimed);
@@ -646,7 +705,7 @@ export async function getQuestStatus(userId, options = {}) {
     ...weeklyContracts.map((c, idx) =>
       `${idx + 1}. ${mark(c.done, c.claimed)} **${c.label}**\n> \`▸ Thưởng:\` \`+${c.rewardLt}\` ${em('su_linhthach')} • \`+${c.rewardStones}\` ${em('enchant_stone')}  •  \`▸ Tiến độ:\` \`[${c.progress.toLocaleString('vi-VN')}/${c.target.toLocaleString('vi-VN')}]\`${c.claimed ? ' — *Đã nhận*' : c.done ? ' — *Sẵn sàng nhận!*' : ''}`,
     ),
-    `${mark(weeklyAllDone, state.weekly_bonus_claimed)} **Thưởng Hoàn Tất 4/4:** \`+${WEEKLY_CONTRACTS_CONFIG.bonus.rewardLt}\` ${em('su_linhthach')} • \`+${WEEKLY_CONTRACTS_CONFIG.bonus.rewardStones}\` ${em('enchant_stone')}` + (weeklyClaimable ? ' → Bấm **Nhận Thưởng Tuần**!' : ''),
+    `${mark(weeklyAllDone, state.weekly_bonus_claimed)} **Thưởng Hoàn Tất 5/5:** \`+${WEEKLY_CONTRACTS_CONFIG.bonus.rewardLt}\` ${em('su_linhthach')} • \`+${WEEKLY_CONTRACTS_CONFIG.bonus.rewardStones}\` ${em('enchant_stone')}` + (weeklyClaimable ? ' → Bấm **Nhận Thưởng Tuần**!' : ''),
   ];
 
   const econCfg = getRuntimeConfig('economy_misc');
@@ -1437,7 +1496,8 @@ export async function claimWeeklyQuests(userId, options = {}) {
     const winsDone = state.weekly_battle_wins >= WEEKLY_CONTRACTS_CONFIG.wins.target;
     const expDone = state.weekly_exp_earned >= WEEKLY_CONTRACTS_CONFIG.exp.target;
     const dungeonDone = state.weekly_dungeon_explorer_done >= WEEKLY_CONTRACTS_CONFIG.dungeon_explorer.target;
-    const allDone = jobsDone && winsDone && expDone && dungeonDone;
+    const quanliDone = state.weekly_quanli_done >= WEEKLY_CONTRACTS_CONFIG.quanli.target;
+    const allDone = jobsDone && winsDone && expDone && dungeonDone && quanliDone;
 
     let totalLt = 0;
     let totalStones = 0;
@@ -1447,6 +1507,7 @@ export async function claimWeeklyQuests(userId, options = {}) {
     let nextClaimedWins = state.weekly_claimed_wins;
     let nextClaimedExp = state.weekly_claimed_exp;
     let nextClaimedDungeon = state.weekly_claimed_dungeon_explorer;
+    let nextClaimedQuanli = state.weekly_claimed_quanli;
     let nextBonusClaimed = state.weekly_bonus_claimed;
 
     if (jobsDone && !nextClaimedJobs) {
@@ -1473,6 +1534,12 @@ export async function claimWeeklyQuests(userId, options = {}) {
       totalStones += WEEKLY_CONTRACTS_CONFIG.dungeon_explorer.rewardStones;
       claimedLabels.push(WEEKLY_CONTRACTS_CONFIG.dungeon_explorer.label);
     }
+    if (quanliDone && !nextClaimedQuanli) {
+      nextClaimedQuanli = true;
+      totalLt += WEEKLY_CONTRACTS_CONFIG.quanli.rewardLt;
+      totalStones += WEEKLY_CONTRACTS_CONFIG.quanli.rewardStones;
+      claimedLabels.push(WEEKLY_CONTRACTS_CONFIG.quanli.label);
+    }
     if (allDone && !nextBonusClaimed) {
       nextBonusClaimed = true;
       totalLt += WEEKLY_CONTRACTS_CONFIG.bonus.rewardLt;
@@ -1481,7 +1548,7 @@ export async function claimWeeklyQuests(userId, options = {}) {
     }
 
     if (claimedLabels.length === 0) {
-      if (nextClaimedJobs && nextClaimedWins && nextClaimedExp && nextClaimedDungeon && nextBonusClaimed) {
+      if (nextClaimedJobs && nextClaimedWins && nextClaimedExp && nextClaimedDungeon && nextClaimedQuanli && nextBonusClaimed) {
         return {
           success: false,
           status: 400,
@@ -1499,6 +1566,7 @@ export async function claimWeeklyQuests(userId, options = {}) {
           `• Thắng trận: \`${state.weekly_battle_wins}/${WEEKLY_CONTRACTS_CONFIG.wins.target}\` ${nextClaimedWins ? '(Đã nhận)' : ''}`,
           `• EXP Tuần: \`${state.weekly_exp_earned.toLocaleString('vi-VN')}/${WEEKLY_CONTRACTS_CONFIG.exp.target.toLocaleString('vi-VN')}\` ${nextClaimedExp ? '(Đã nhận)' : ''}`,
           `• Bí Cảnh / Thám Hiểm: \`${state.weekly_dungeon_explorer_done}/${WEEKLY_CONTRACTS_CONFIG.dungeon_explorer.target}\` ${nextClaimedDungeon ? '(Đã nhận)' : ''}`,
+          `• Phố Thương Mại (/quanli): \`${state.weekly_quanli_done}/${WEEKLY_CONTRACTS_CONFIG.quanli.target}\` ${nextClaimedQuanli ? '(Đã nhận)' : ''}`,
         ].join('\n'),
       };
     }
@@ -1515,6 +1583,7 @@ export async function claimWeeklyQuests(userId, options = {}) {
           weekly_claimed_wins: nextClaimedWins,
           weekly_claimed_exp: nextClaimedExp,
           weekly_claimed_dungeon_explorer: nextClaimedDungeon,
+          weekly_claimed_quanli: nextClaimedQuanli,
           weekly_bonus_claimed: nextBonusClaimed,
         }, nowIso),
         { onConflict: 'user_id' },

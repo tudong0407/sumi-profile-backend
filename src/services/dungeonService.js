@@ -485,16 +485,46 @@ function buildDungeonEnemyProfile(enemyCfg, playerStats, isBoss = false) {
   };
 }
 
+function applyDiscontentSnapshotToCombatant(combatant, snapPenaltyPct = 0) {
+  if (!combatant) return combatant;
+  const pct = Math.min(100, Math.max(0, Number(snapPenaltyPct) || 0));
+  combatant.discontent_penalty_pct = pct;
+  if (pct <= 0) return combatant;
+  const scale = Math.max(0, 1 - pct / 100);
+  combatant.atk = Math.max(1, Math.round(Number(combatant.atk || 0) * scale));
+  combatant.def = Math.max(1, Math.round(Number(combatant.def || 0) * scale));
+  combatant.spd = Math.max(1, Math.round(Number(combatant.spd || 0) * scale));
+  combatant.baseAtk = Math.max(1, Math.round(Number(combatant.baseAtk ?? combatant.atk ?? 0) * scale));
+  combatant.baseDef = Math.max(1, Math.round(Number(combatant.baseDef ?? combatant.def ?? 0) * scale));
+  combatant.baseSpd = Math.max(1, Math.round(Number(combatant.baseSpd ?? combatant.spd ?? 0) * scale));
+  combatant.maxHp = Math.max(1, Math.round(Number(combatant.maxHp || 1000) * scale));
+  combatant.currentHp = combatant.maxHp;
+  if (combatant.powerScore !== undefined) {
+    combatant.powerScore = Math.max(100, Math.round(Number(combatant.powerScore || 0) * scale));
+  }
+  return combatant;
+}
+
 async function resolveDungeonPlayerInput(userId, combatState) {
   const uid = String(userId || '');
+  const snapPct = Math.min(100, Math.max(0, Number(combatState?.discontentPenaltyPct ?? combatState?.discontent_penalty_pct ?? 0)));
+
   if (!_memStore && /^[0-9]{15,22}$/.test(uid)) {
     const profile = await getPlayerCombatProfile(uid).catch(() => null);
     const cloned = cloneCompiledCombatant(profile?.compiled);
+    if (cloned && Number(cloned.discontent_penalty_pct || 0) === snapPct) {
+      return cloned;
+    }
+    const baseCompiled = await compileCombatant(uid, 'attacker', { ignoreDiscontent: true }).catch(() => null);
+    if (baseCompiled) {
+      return applyDiscontentSnapshotToCombatant(baseCompiled, snapPct);
+    }
     if (cloned) return cloned;
     return uid;
   }
+
   const pet = PET_BY_TYPE.bach_ho || PET_CATALOG[0];
-  return {
+  const rawSynthetic = {
     user_id: uid || 'dg_player',
     username: 'Tu Sĩ Thử Thách',
     level: 70,
@@ -519,6 +549,11 @@ async function resolveDungeonPlayerInput(userId, combatState) {
       equipment: {},
     },
   };
+  if (snapPct > 0) {
+    const compiled = await compileCombatant(rawSynthetic, 'attacker', { ignoreDiscontent: true });
+    return applyDiscontentSnapshotToCombatant(compiled, snapPct);
+  }
+  return rawSynthetic;
 }
 
 async function buildCompiledDungeonEnemy(enemyCfg, playerStats, isBoss = false) {
@@ -938,6 +973,7 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0, options = {}) {
     atkBuff: (buffs.atkBuff || 0) - (debuffs.atkDebuff || 0),
     defBuff: (buffs.defBuff || 0) - (debuffs.defDebuff || 0),
     critBuff: buffs.critBuff || 0,
+    discontentPenaltyPct: Number(buffs.discontent_penalty_pct || 0),
   };
 
   let combatMeta = null;
@@ -948,6 +984,7 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0, options = {}) {
     const battleResult = await simulateBattle(playerIn, bossCompiled, {
       mode: 'dungeon',
       dungeonRules: true,
+      ignoreDiscontent: true,
       playerInitialHp: currentHp,
       playerFloorBuffs: {
         atkMult: combatState.atkBuff,
@@ -1104,6 +1141,7 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0, options = {}) {
     const battleResult = await simulateBattle(playerIn, mbCompiled, {
       mode: 'dungeon',
       dungeonRules: true,
+      ignoreDiscontent: true,
       playerInitialHp: currentHp,
       playerFloorBuffs: {
         atkMult: combatState.atkBuff,

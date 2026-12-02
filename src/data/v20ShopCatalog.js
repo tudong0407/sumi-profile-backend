@@ -807,9 +807,9 @@ export const SHOP_ACTIVE_PET_MULTIPLIER_TABLE = {
 
 export function resolvePetBudgetTierKey(pet = {}) {
   const rk = String(pet.rarity_key || 'common').trim().toLowerCase();
-  if (pet.hon_nguyen_at || pet.is_hon_nguyen || rk === 'supreme') return 'hon_nguyen';
+  if (Boolean(pet.is_hon_nguyen || pet.hon_nguyen_at || rk === 'hon_nguyen')) return 'hon_nguyen';
   if (pet.is_evolved) return 'evolved_supreme';
-  if (pet.is_unique || rk === 'unique_supreme') return 'unique_supreme';
+  if (pet.is_unique || rk === 'unique_supreme' || rk === 'supreme') return 'unique_supreme';
   if (rk === 'mythic' || rk === 'epic' || rk === 'rare') return rk;
   return 'common';
 }
