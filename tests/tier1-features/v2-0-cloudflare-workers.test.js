@@ -1,0 +1,72 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { R2_LIMITS, checkAndTripBreaker } from '../../cloudflare/sumi-r2-guard/worker.js';
+import { handleRouterRequest } from '../../cloudflare/sumi-api-router/worker.js';
+
+test('sumi-r2-guard trips breaker at 8M Class B and calls custom domain disable', async () => {
+  const calls = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, method: init?.method, body: init?.body });
+    return new Response(JSON.stringify({ success: true }), { status: 200 });
+  };
+  try {
+    const okRes = await checkAndTripBreaker({ CF_API_TOKEN: 't' }, { classA: 100, classB: 1000, storageBytes: 1000 });
+    assert.equal(okRes.tripped, false);
+    assert.equal(calls.length, 0);
+
+    const tripRes = await checkAndTripBreaker(
+      { CF_API_TOKEN: 't', DISCORD_ALERT_WEBHOOK: 'https://discord.test/wh' },
+      { classA: 100, classB: R2_LIMITS.CLASS_B_MAX, storageBytes: 1000 },
+    );
+    assert.equal(tripRes.tripped, true);
+    assert.equal(tripRes.domain, 'cdn.thodong.com');
+    assert.equal(calls.length, 2);
+    assert.ok(calls[0].url.includes('/domains/custom/cdn.thodong.com'));
+    assert.ok(calls[0].body.includes('"enabled":false'));
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('sumi-api-router fails over 530 from tuf.thodong.com to legacy.thodong.com and handles GAMING_MODE + fan-out', async () => {
+  const origFetch = globalThis.fetch;
+  const kvStore = new Map([['ROUTING_MODE', 'AUTO']]);
+  const env = {
+    SUMI_ROUTER_KV: {
+      get: async (k) => kvStore.get(k),
+      put: async (k, v) => kvStore.set(k, v),
+    },
+  };
+  globalThis.fetch = async (url) => {
+    if (String(url).startsWith('https://tuf.thodong.com')) {
+      return new Response('Tunnel down', { status: 530 });
+    }
+    if (String(url).startsWith('https://legacy.thodong.com')) {
+      return new Response(JSON.stringify({ ok: true, node: 'legacy' }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ ok: true, node: 'render' }), { status: 200 });
+  };
+  try {
+    const r1 = await handleRouterRequest(new Request('https://api.thodong.com/health'), env);
+    assert.equal(r1.status, 200);
+    assert.equal(r1.headers.get('X-Sumi-Active-Node'), 'legacy');
+
+    const rMode = await handleRouterRequest(new Request('https://api.thodong.com/_router/mode', {
+      method: 'POST',
+      body: JSON.stringify({ mode: 'GAMING_MODE' }),
+    }), env);
+    assert.equal(rMode.status, 200);
+    assert.equal(kvStore.get('ROUTING_MODE'), 'GAMING_MODE');
+
+    const rFan = await handleRouterRequest(new Request('https://api.thodong.com/api/admin/invalidate-cache', {
+      method: 'POST',
+      body: '{}',
+    }), env);
+    const fanJson = await rFan.json();
+    assert.equal(fanJson.ok, true);
+    assert.equal(fanJson.fanOut.length, 3);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

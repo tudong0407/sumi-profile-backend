@@ -90,6 +90,29 @@ export {
 export const FUYUMI_USER_ID = '757091869183311872';
 export const NHIEM_NHIEM_BOT_ID = '916469360401453067';
 export const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || 'https://sumi-profile-backend.onrender.com').replace(/\/$/, '');
+export const ENABLE_R2_CDN = String(process.env.ENABLE_R2_CDN || 'false').toLowerCase() === 'true';
+export const R2_PUBLIC_BASE_URL = (process.env.R2_PUBLIC_BASE_URL || 'https://cdn.thodong.com').replace(/\/$/, '');
+export const ASSET_CDN_BASE_URL = ENABLE_R2_CDN ? R2_PUBLIC_BASE_URL : PUBLIC_BASE_URL;
+
+let R2_ASSET_MANIFEST = {};
+try {
+  const mPath = path.resolve(process.cwd(), 'src/config/r2_manifest.json');
+  if (fs.existsSync(mPath)) {
+    R2_ASSET_MANIFEST = JSON.parse(fs.readFileSync(mPath, 'utf8')) || {};
+  }
+} catch {
+  R2_ASSET_MANIFEST = {};
+}
+
+export function publicAssetUrl(relPath = '') {
+  const clean = String(relPath || '').replace(/^\/+/, '');
+  if (!clean) return ASSET_CDN_BASE_URL;
+  if (ENABLE_R2_CDN) {
+    const mapped = R2_ASSET_MANIFEST[clean] || clean;
+    return `${R2_PUBLIC_BASE_URL}/${mapped.replace(/^\/+/, '')}`;
+  }
+  return `${PUBLIC_BASE_URL}/${clean}`;
+}
 
 export const RARITY_TIERS = {
   common: { key: 'common', label: 'Phàm Phẩm', dbKey: 'Pham Pham', dropRate: 60.4, color: '#94a3b8', colorDec: 9741496, emoji: tierEmoji('common'), emoji_key: tierEmojiKey('common') },

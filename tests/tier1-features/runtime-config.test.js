@@ -97,8 +97,8 @@ test('CANVAS_RENDER_DEFAULTS defines all 10 targets with exact audited specs', (
   assert.equal(CANVAS_RENDER_DEFAULTS.team_battle.height, 1035);
   assert.equal(CANVAS_RENDER_DEFAULTS.team_battle.webpQuality, 76);
 
-  assert.equal(CANVAS_RENDER_DEFAULTS.profile.width, 2000);
-  assert.equal(CANVAS_RENDER_DEFAULTS.profile.height, 1000);
+  assert.equal(CANVAS_RENDER_DEFAULTS.profile.width, 1500);
+  assert.equal(CANVAS_RENDER_DEFAULTS.profile.height, 750);
   assert.equal(CANVAS_RENDER_DEFAULTS.frame_preview.width, 320);
   assert.equal(CANVAS_RENDER_DEFAULTS.frame_preview.height, 320);
 

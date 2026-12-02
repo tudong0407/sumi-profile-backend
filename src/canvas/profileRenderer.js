@@ -732,31 +732,41 @@ export async function renderProfileCard(data, options = {}) {
       const petDrawY = petFrameY + (petFrameH - drawH) / 2 + 2;
 
       ctx.save();
-      // Đổ bóng hào quang nhẹ dưới chân Pet
-      ctx.shadowColor = 'rgba(255, 182, 193, 0.45)';
-      ctx.shadowBlur = 8;
       ctx.drawImage(petImg, petDrawX, petDrawY, drawW, drawH);
       ctx.restore();
     }
 
-    // Vẽ Huy hiệu Độ hiếm trên đỉnh Khung Pet
+    // Vẽ Huy hiệu Độ hiếm trên đỉnh Khung Pet (theo màu phẩm chất + cảnh báo Bất Mãn)
+    const rarKey = String(profile.pet?.rarityKey || '').toLowerCase();
+    const rarColor = rarKey === 'hon_nguyen' || rarKey === 'supreme' ? '#fbbf24'
+      : (rarKey === 'evolved_supreme' ? '#fb7185' : (rarKey === 'unique_supreme' ? '#38bdf8' : '#f472b6'));
     drawRoundRect(ctx, rarPillX, rarPillY, rarPillW, rarPillH, 5);
     ctx.fillStyle = 'rgba(24, 14, 36, 0.94)';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(244, 114, 182, 0.8)';
+    ctx.strokeStyle = rarColor;
     ctx.lineWidth = 1.1;
     ctx.stroke();
 
-    ctx.fillStyle = '#f472b6';
+    ctx.fillStyle = rarColor;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(rarityText, rarPillX + rarPillW / 2, rarPillY + rarPillH / 2);
     ctx.textAlign = 'left';
 
-    // Tên Linh Thú (PNG mini icon + chữ trắng phát sáng tự co cỡ chữ, không cắt cụt)
+    const discPct = Number(profile.pet?.discontent || 0);
+    if (discPct >= 40) {
+      const discText = `-${discPct}% BM`;
+      ctx.font = 'bold 9.5px "Segoe UI", Arial, sans-serif';
+      const dw = ctx.measureText(discText).width + 10;
+      drawRoundRect(ctx, petFrameX + petFrameW - dw, petFrameY + petFrameH - 16, dw, 16, 4);
+      ctx.fillStyle = 'rgba(185, 28, 28, 0.92)';
+      ctx.fill();
+      ctx.fillStyle = '#fef2f2';
+      ctx.fillText(discText, petFrameX + petFrameW - dw + 5, petFrameY + petFrameH - 4);
+    }
+
+    // Tên Linh Thú (PNG mini icon + chữ trắng tự co cỡ chữ, không shadowBlur)
     ctx.save();
-    ctx.shadowColor = 'rgba(255, 105, 180, 0.6)';
-    ctx.shadowBlur = 8;
     drawAutoFitIconText(ctx, icoPetMini, profile.pet.name, petX + 20, bottomY + 44, leftTextW, {
       iconSize: 18,
       gap: 6,

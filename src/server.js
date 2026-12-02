@@ -2865,7 +2865,7 @@ app.get('/api/vein/battle/:battleId', async (req, res) => {
     if (!report) {
       return res.status(404).json({ success: false, error: 'TEAM_BATTLE_NOT_FOUND', message: 'Chiến báo tổ đội đã hết hạn lưu trữ (tối đa 2 ngày).' });
     }
-    const buf = await renderTeamBattleCard(report, { format: isPng ? 'png' : 'webp', renderTarget: 'team_battle' });
+    const buf = await withCanvasRenderSlot(`vein:${cleanBid}:${isPng ? 'png' : 'webp'}`, () => renderTeamBattleCard(report, { format: isPng ? 'png' : 'webp', renderTarget: 'team_battle' }));
     res.setHeader('Content-Type', isPng ? 'image/png' : 'image/webp');
     res.setHeader('Cache-Control', 'public, max-age=1800');
     return res.send(buf);
@@ -2877,6 +2877,9 @@ app.get('/api/vein/battle/:battleId', async (req, res) => {
 
 // Explorer Map Exploration (/explorer)
 app.get('/api/explorer/map.webp', (req, res) => {
+  if (cat.ENABLE_R2_CDN) {
+    return res.redirect(302, cat.publicAssetUrl('assets/maps/explorer_world_map_v14.webp'));
+  }
   const mapPath = path.join(PROJECT_ROOT, 'assets', 'maps', 'explorer_world_map_v14.webp');
   res.setHeader('Content-Type', 'image/webp');
   res.setHeader('Cache-Control', 'public, max-age=86400');

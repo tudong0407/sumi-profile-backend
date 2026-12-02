@@ -497,17 +497,23 @@ export async function renderBattleCard(battleResult, options = {}) {
   ctx.fillStyle = rightGlow;
   ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
 
-  // Khung viền ngoài thanh lịch
-  ctx.save();
-  drawRoundRect(ctx, 12, 12, LOGICAL_W - 24, LOGICAL_H - 24, 18);
-  const outerGrad = ctx.createLinearGradient(12, 12, LOGICAL_W - 12, LOGICAL_H - 12);
-  outerGrad.addColorStop(0, 'rgba(244, 63, 94, 0.58)');
-  outerGrad.addColorStop(0.5, 'rgba(251, 191, 36, 0.52)');
-  outerGrad.addColorStop(1, 'rgba(56, 189, 248, 0.58)');
-  ctx.strokeStyle = outerGrad;
-  ctx.lineWidth = 1.6;
-  ctx.stroke();
-  ctx.restore();
+  // Khung viền ngoài thanh lịch (hoặc battle_border_hon_nguyen_* khi có Hồn Nguyên)
+  const hasHonNguyen = Boolean(atk?.isHonNguyen || def?.isHonNguyen || String(atk?.petRarity || '').includes('Hồn Nguyên') || String(def?.petRarity || '').includes('Hồn Nguyên'));
+  const hnBorderImg = hasHonNguyen ? await loadImageSafe('assets/battle_border_hon_nguyen_v2.webp', 800) : null;
+  if (hnBorderImg) {
+    ctx.drawImage(hnBorderImg, 0, 0, LOGICAL_W, LOGICAL_H);
+  } else {
+    ctx.save();
+    drawRoundRect(ctx, 12, 12, LOGICAL_W - 24, LOGICAL_H - 24, 18);
+    const outerGrad = ctx.createLinearGradient(12, 12, LOGICAL_W - 12, LOGICAL_H - 12);
+    outerGrad.addColorStop(0, 'rgba(244, 63, 94, 0.58)');
+    outerGrad.addColorStop(0.5, 'rgba(251, 191, 36, 0.52)');
+    outerGrad.addColorStop(1, 'rgba(56, 189, 248, 0.58)');
+    ctx.strokeStyle = outerGrad;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.restore();
+  }
 
   // ============================================================================
   // LỚP 2: HAI KHUNG ĐẤU SĨ NỚI RỘNG (w=360, h=456)
