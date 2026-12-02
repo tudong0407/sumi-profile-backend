@@ -17,10 +17,14 @@ function main() {
 
   const allEvo = cat.ALL_PET_EVOLUTIONS || {};
   const cdnBase = (cat.R2_PUBLIC_BASE_URL || 'https://cdn.thodong.com').replace(/\/+$/, '');
+  const r2ManifestPath = path.join(ROOT, 'src', 'config', 'r2_manifest.json');
+  const r2Manifest = fs.existsSync(r2ManifestPath) ? JSON.parse(fs.readFileSync(r2ManifestPath, 'utf8')) : {};
   const resolveExistingPetUrl = (stem) => {
     for (const ext of ['.webp', '.png']) {
-      if (fs.existsSync(path.join(ROOT, 'assets', 'pets', `${stem}${ext}`))) {
-        return `${cdnBase}/assets/pets/${stem}${ext}`;
+      const rel = `assets/pets/${stem}${ext}`;
+      if (r2Manifest[rel]) return `${cdnBase}/${r2Manifest[rel]}`;
+      if (fs.existsSync(path.join(ROOT, rel))) {
+        return `${cdnBase}/${rel}`;
       }
     }
     return `${cdnBase}/assets/pets/${stem}.webp`;

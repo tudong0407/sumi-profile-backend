@@ -29,7 +29,7 @@ function main() {
       for (const ent of fs.readdirSync(d, { withFileTypes: true })) {
         const p = path.join(d, ent.name);
         if (ent.isDirectory()) {
-          if (ent.name === 'qa_sheets' || ent.name === 'emojis') continue;
+          if (ent.name === 'qa_sheets' || ent.name === 'emojis' || ent.name === 'pet_nét_gốc') continue;
           walk(p);
         } else if (/\.(webp|png|jpg|jpeg)$/i.test(ent.name)) foundFiles.push(p);
       }

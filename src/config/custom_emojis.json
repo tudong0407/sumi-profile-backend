@@ -134,7 +134,8 @@
   "card_deal": {
     "id": "1574832994093629491",
     "name": "card_deal",
-    "animated": true
+    "animated": true,
+    "tag": "<a:card_deal:1574832994093629491>"
   },
   "card_win": {
     "id": "1574149205260501033",
@@ -157,7 +158,8 @@
   "coin_spin": {
     "id": "1574832943262728192",
     "name": "coin_spin",
-    "animated": true
+    "animated": true,
+    "tag": "<a:coin_spin:1574832943262728192>"
   },
   "coin_tails": {
     "id": "1574149266023129138",
@@ -168,7 +170,8 @@
   "crash_boom": {
     "id": "1574833022673354923",
     "name": "crash_boom",
-    "animated": true
+    "animated": true,
+    "tag": "<a:crash_boom:1574833022673354923>"
   },
   "crash_cashout": {
     "id": "1574149306989019520",
@@ -2453,7 +2456,8 @@
   "slot_spin": {
     "id": "1574832969896558682",
     "name": "slot_spin",
-    "animated": true
+    "animated": true,
+    "tag": "<a:slot_spin:1574832969896558682>"
   },
   "slot_sword": {
     "id": "1574152803671089242",
@@ -4126,17 +4130,20 @@
   "potion_luck_minor": {
     "id": "1574833033792725153",
     "name": "potion_luck_minor",
-    "animated": false
+    "animated": false,
+    "tag": "<:potion_luck_minor:1574833033792725153>"
   },
   "potion_luck_major": {
     "id": "1574833046899920897",
     "name": "potion_luck_major",
-    "animated": false
+    "animated": false,
+    "tag": "<:potion_luck_major:1574833046899920897>"
   },
   "potion_luck_supreme": {
     "id": "1574833059419656302",
     "name": "potion_luck_supreme",
-    "animated": false
+    "animated": false,
+    "tag": "<:potion_luck_supreme:1574833059419656302>"
   },
   "furnace_lv1": {
     "id": "1575068751861121044",
@@ -6339,5 +6346,1781 @@
     "name": "dg_boss_3",
     "animated": false,
     "tag": "<:dg_boss_3:1576787158180827196>"
+  },
+  "bach_de_kiem_ho_quan_hn": {
+    "id": "1577625054341242974",
+    "name": "bach_de_kiem_ho_quan_hn",
+    "animated": false,
+    "tag": "<:bach_de_kiem_ho_quan_hn:1577625054341242974>"
+  },
+  "bach_kim_kiem_ho_linh": {
+    "id": "1577625064218820618",
+    "name": "bach_kim_kiem_ho_linh",
+    "animated": false,
+    "tag": "<:bach_kim_kiem_ho_linh:1577625064218820618>"
+  },
+  "bach_ngoc_thien_loan": {
+    "id": "1577625073991553106",
+    "name": "bach_ngoc_thien_loan",
+    "animated": false,
+    "tag": "<:bach_ngoc_thien_loan:1577625073991553106>"
+  },
+  "bang_tuyet_nguyet_tho_vuong": {
+    "id": "1577625084699475979",
+    "name": "bang_tuyet_nguyet_tho_vuong",
+    "animated": false,
+    "tag": "<:bang_tuyet_nguyet_tho_vuong:1577625084699475979>"
+  },
+  "bang_tuyet_nguyet_tho_vuong_evo": {
+    "id": "1577625100222468207",
+    "name": "bang_tuyet_nguyet_tho_vuong_evo",
+    "animated": false,
+    "tag": "<:bang_tuyet_nguyet_tho_vuong_evo:1577625100222468207>"
+  },
+  "chan_than_binh_manh": {
+    "id": "1577625110855155793",
+    "name": "chan_than_binh_manh",
+    "animated": false,
+    "tag": "<:chan_than_binh_manh:1577625110855155793>"
+  },
+  "chan_than_binh_tinh": {
+    "id": "1577625120082497586",
+    "name": "chan_than_binh_tinh",
+    "animated": false,
+    "tag": "<:chan_than_binh_tinh:1577625120082497586>"
+  },
+  "co_moc_thien_loc": {
+    "id": "1577625127183454429",
+    "name": "co_moc_thien_loc",
+    "animated": false,
+    "tag": "<:co_moc_thien_loc:1577625127183454429>"
+  },
+  "cuong_loi_ma_lang_de": {
+    "id": "1577625136616570911",
+    "name": "cuong_loi_ma_lang_de",
+    "animated": false,
+    "tag": "<:cuong_loi_ma_lang_de:1577625136616570911>"
+  },
+  "cuong_loi_ma_lang_de_evo": {
+    "id": "1577625145617678376",
+    "name": "cuong_loi_ma_lang_de_evo",
+    "animated": false,
+    "tag": "<:cuong_loi_ma_lang_de_evo:1577625145617678376>"
+  },
+  "cuu_chau_kim_ky_lan": {
+    "id": "1577625154882773002",
+    "name": "cuu_chau_kim_ky_lan",
+    "animated": false,
+    "tag": "<:cuu_chau_kim_ky_lan:1577625154882773002>"
+  },
+  "cuu_chau_kim_ky_lan_evo": {
+    "id": "1577625164861022260",
+    "name": "cuu_chau_kim_ky_lan_evo",
+    "animated": false,
+    "tag": "<:cuu_chau_kim_ky_lan_evo:1577625164861022260>"
+  },
+  "cuu_kiem_kim_su_vuong": {
+    "id": "1577625173354610718",
+    "name": "cuu_kiem_kim_su_vuong",
+    "animated": false,
+    "tag": "<:cuu_kiem_kim_su_vuong:1577625173354610718>"
+  },
+  "cuu_kiem_kim_su_vuong_evo": {
+    "id": "1577625183605231706",
+    "name": "cuu_kiem_kim_su_vuong_evo",
+    "animated": false,
+    "tag": "<:cuu_kiem_kim_su_vuong_evo:1577625183605231706>"
+  },
+  "cuu_sac_linh_duong_co": {
+    "id": "1577625193856376982",
+    "name": "cuu_sac_linh_duong_co",
+    "animated": false,
+    "tag": "<:cuu_sac_linh_duong_co:1577625193856376982>"
+  },
+  "cuu_sac_linh_duong_co_evo": {
+    "id": "1577625203947733104",
+    "name": "cuu_sac_linh_duong_co_evo",
+    "animated": false,
+    "tag": "<:cuu_sac_linh_duong_co_evo:1577625203947733104>"
+  },
+  "cuu_sac_linh_duong_co_hn": {
+    "id": "1577625215339339777",
+    "name": "cuu_sac_linh_duong_co_hn",
+    "animated": false,
+    "tag": "<:cuu_sac_linh_duong_co_hn:1577625215339339777>"
+  },
+  "cuu_thien_long_phuong_co": {
+    "id": "1577625228157263952",
+    "name": "cuu_thien_long_phuong_co",
+    "animated": false,
+    "tag": "<:cuu_thien_long_phuong_co:1577625228157263952>"
+  },
+  "cuu_thien_long_phuong_co_evo": {
+    "id": "1577625238131179560",
+    "name": "cuu_thien_long_phuong_co_evo",
+    "animated": false,
+    "tag": "<:cuu_thien_long_phuong_co_evo:1577625238131179560>"
+  },
+  "cuu_thien_long_phuong_co_hn": {
+    "id": "1577625247220371457",
+    "name": "cuu_thien_long_phuong_co_hn",
+    "animated": false,
+    "tag": "<:cuu_thien_long_phuong_co_hn:1577625247220371457>"
+  },
+  "cuu_tran_ngoc_quy_co": {
+    "id": "1577625258649714688",
+    "name": "cuu_tran_ngoc_quy_co",
+    "animated": false,
+    "tag": "<:cuu_tran_ngoc_quy_co:1577625258649714688>"
+  },
+  "cuu_tran_ngoc_quy_co_evo": {
+    "id": "1577625264769335456",
+    "name": "cuu_tran_ngoc_quy_co_evo",
+    "animated": false,
+    "tag": "<:cuu_tran_ngoc_quy_co_evo:1577625264769335456>"
+  },
+  "cuu_tran_ngoc_quy_co_hn": {
+    "id": "1577625274151866388",
+    "name": "cuu_tran_ngoc_quy_co_hn",
+    "animated": false,
+    "tag": "<:cuu_tran_ngoc_quy_co_hn:1577625274151866388>"
+  },
+  "da_nguyet_huyen_bao_de": {
+    "id": "1577625283098312714",
+    "name": "da_nguyet_huyen_bao_de",
+    "animated": false,
+    "tag": "<:da_nguyet_huyen_bao_de:1577625283098312714>"
+  },
+  "da_nguyet_huyen_bao_de_evo": {
+    "id": "1577625291659157526",
+    "name": "da_nguyet_huyen_bao_de_evo",
+    "animated": false,
+    "tag": "<:da_nguyet_huyen_bao_de_evo:1577625291659157526>"
+  },
+  "da_uyen_huyen_nha_co": {
+    "id": "1577625302803284079",
+    "name": "da_uyen_huyen_nha_co",
+    "animated": false,
+    "tag": "<:da_uyen_huyen_nha_co:1577625302803284079>"
+  },
+  "da_uyen_huyen_nha_co_evo": {
+    "id": "1577625313809268736",
+    "name": "da_uyen_huyen_nha_co_evo",
+    "animated": false,
+    "tag": "<:da_uyen_huyen_nha_co_evo:1577625313809268736>"
+  },
+  "da_uyen_huyen_nha_co_hn": {
+    "id": "1577625324626124860",
+    "name": "da_uyen_huyen_nha_co_hn",
+    "animated": false,
+    "tag": "<:da_uyen_huyen_nha_co_hn:1577625324626124860>"
+  },
+  "da_uyen_linh_mieu": {
+    "id": "1577625334298316851",
+    "name": "da_uyen_linh_mieu",
+    "animated": false,
+    "tag": "<:da_uyen_linh_mieu:1577625334298316851>"
+  },
+  "dao_tri_bach_nga_co": {
+    "id": "1577625342271692980",
+    "name": "dao_tri_bach_nga_co",
+    "animated": false,
+    "tag": "<:dao_tri_bach_nga_co:1577625342271692980>"
+  },
+  "dao_tri_bach_nga_co_evo": {
+    "id": "1577625351511867425",
+    "name": "dao_tri_bach_nga_co_evo",
+    "animated": false,
+    "tag": "<:dao_tri_bach_nga_co_evo:1577625351511867425>"
+  },
+  "dao_tri_bach_nga_co_hn": {
+    "id": "1577625363343999006",
+    "name": "dao_tri_bach_nga_co_hn",
+    "animated": false,
+    "tag": "<:dao_tri_bach_nga_co_hn:1577625363343999006>"
+  },
+  "dia_mach_hoang_quy_de": {
+    "id": "1577625373175189624",
+    "name": "dia_mach_hoang_quy_de",
+    "animated": false,
+    "tag": "<:dia_mach_hoang_quy_de:1577625373175189624>"
+  },
+  "dia_mach_hoang_quy_de_evo": {
+    "id": "1577625389042368574",
+    "name": "dia_mach_hoang_quy_de_evo",
+    "animated": false,
+    "tag": "<:dia_mach_hoang_quy_de_evo:1577625389042368574>"
+  },
+  "domain_mythic_36": {
+    "id": "1577625398563446824",
+    "name": "domain_mythic_36",
+    "animated": false,
+    "tag": "<:domain_mythic_36:1577625398563446824>"
+  },
+  "domain_mythic_37": {
+    "id": "1577625407656828940",
+    "name": "domain_mythic_37",
+    "animated": false,
+    "tag": "<:domain_mythic_37:1577625407656828940>"
+  },
+  "domain_mythic_38": {
+    "id": "1577625415827333241",
+    "name": "domain_mythic_38",
+    "animated": false,
+    "tag": "<:domain_mythic_38:1577625415827333241>"
+  },
+  "domain_mythic_39": {
+    "id": "1577625424375193600",
+    "name": "domain_mythic_39",
+    "animated": false,
+    "tag": "<:domain_mythic_39:1577625424375193600>"
+  },
+  "domain_mythic_40": {
+    "id": "1577625435054014644",
+    "name": "domain_mythic_40",
+    "animated": false,
+    "tag": "<:domain_mythic_40:1577625435054014644>"
+  },
+  "domain_mythic_41": {
+    "id": "1577625444814168204",
+    "name": "domain_mythic_41",
+    "animated": false,
+    "tag": "<:domain_mythic_41:1577625444814168204>"
+  },
+  "domain_mythic_42": {
+    "id": "1577625453206704200",
+    "name": "domain_mythic_42",
+    "animated": false,
+    "tag": "<:domain_mythic_42:1577625453206704200>"
+  },
+  "domain_mythic_43": {
+    "id": "1577625461159100591",
+    "name": "domain_mythic_43",
+    "animated": false,
+    "tag": "<:domain_mythic_43:1577625461159100591>"
+  },
+  "domain_mythic_44": {
+    "id": "1577625472127213588",
+    "name": "domain_mythic_44",
+    "animated": false,
+    "tag": "<:domain_mythic_44:1577625472127213588>"
+  },
+  "domain_mythic_45": {
+    "id": "1577625484660052060",
+    "name": "domain_mythic_45",
+    "animated": false,
+    "tag": "<:domain_mythic_45:1577625484660052060>"
+  },
+  "domain_unique_16": {
+    "id": "1577625495464443975",
+    "name": "domain_unique_16",
+    "animated": false,
+    "tag": "<:domain_unique_16:1577625495464443975>"
+  },
+  "domain_unique_17": {
+    "id": "1577625502993219644",
+    "name": "domain_unique_17",
+    "animated": false,
+    "tag": "<:domain_unique_17:1577625502993219644>"
+  },
+  "domain_unique_18": {
+    "id": "1577625511805452338",
+    "name": "domain_unique_18",
+    "animated": false,
+    "tag": "<:domain_unique_18:1577625511805452338>"
+  },
+  "domain_unique_19": {
+    "id": "1577625523302178896",
+    "name": "domain_unique_19",
+    "animated": false,
+    "tag": "<:domain_unique_19:1577625523302178896>"
+  },
+  "domain_unique_20": {
+    "id": "1577625530931486803",
+    "name": "domain_unique_20",
+    "animated": false,
+    "tag": "<:domain_unique_20:1577625530931486803>"
+  },
+  "domain_unique_21": {
+    "id": "1577625540511272980",
+    "name": "domain_unique_21",
+    "animated": false,
+    "tag": "<:domain_unique_21:1577625540511272980>"
+  },
+  "domain_unique_22": {
+    "id": "1577625550850228264",
+    "name": "domain_unique_22",
+    "animated": false,
+    "tag": "<:domain_unique_22:1577625550850228264>"
+  },
+  "domain_unique_23": {
+    "id": "1577625561268887562",
+    "name": "domain_unique_23",
+    "animated": false,
+    "tag": "<:domain_unique_23:1577625561268887562>"
+  },
+  "domain_unique_24": {
+    "id": "1577625570240630854",
+    "name": "domain_unique_24",
+    "animated": false,
+    "tag": "<:domain_unique_24:1577625570240630854>"
+  },
+  "domain_unique_25": {
+    "id": "1577625580189384724",
+    "name": "domain_unique_25",
+    "animated": false,
+    "tag": "<:domain_unique_25:1577625580189384724>"
+  },
+  "han_kim_tuyet_bao_co": {
+    "id": "1577625589819510915",
+    "name": "han_kim_tuyet_bao_co",
+    "animated": false,
+    "tag": "<:han_kim_tuyet_bao_co:1577625589819510915>"
+  },
+  "han_kim_tuyet_bao_co_evo": {
+    "id": "1577625598480744634",
+    "name": "han_kim_tuyet_bao_co_evo",
+    "animated": false,
+    "tag": "<:han_kim_tuyet_bao_co_evo:1577625598480744634>"
+  },
+  "han_kim_tuyet_bao_co_hn": {
+    "id": "1577625608312324176",
+    "name": "han_kim_tuyet_bao_co_hn",
+    "animated": false,
+    "tag": "<:han_kim_tuyet_bao_co_hn:1577625608312324176>"
+  },
+  "hau_tho_tran_nhac_hung": {
+    "id": "1577625618353487933",
+    "name": "hau_tho_tran_nhac_hung",
+    "animated": false,
+    "tag": "<:hau_tho_tran_nhac_hung:1577625618353487933>"
+  },
+  "hau_tho_tran_nhac_hung_evo": {
+    "id": "1577625635013001357",
+    "name": "hau_tho_tran_nhac_hung_evo",
+    "animated": false,
+    "tag": "<:hau_tho_tran_nhac_hung_evo:1577625635013001357>"
+  },
+  "hoa_van_linh_ho_vuong": {
+    "id": "1577625647575203983",
+    "name": "hoa_van_linh_ho_vuong",
+    "animated": false,
+    "tag": "<:hoa_van_linh_ho_vuong:1577625647575203983>"
+  },
+  "hoang_nham_dia_long": {
+    "id": "1577625782015229952",
+    "name": "hoang_nham_dia_long",
+    "animated": false,
+    "tag": "<:hoang_nham_dia_long:1577625782015229952>"
+  },
+  "hoang_thien_ky_lan_quan_hn": {
+    "id": "1577625984142676049",
+    "name": "hoang_thien_ky_lan_quan_hn",
+    "animated": false,
+    "tag": "<:hoang_thien_ky_lan_quan_hn:1577625984142676049>"
+  },
+  "hon_don_bach_ho_linh": {
+    "id": "1577625993500299385",
+    "name": "hon_don_bach_ho_linh",
+    "animated": false,
+    "tag": "<:hon_don_bach_ho_linh:1577625993500299385>"
+  },
+  "hon_don_thai_co_vien": {
+    "id": "1577626006003523740",
+    "name": "hon_don_thai_co_vien",
+    "animated": false,
+    "tag": "<:hon_don_thai_co_vien:1577626006003523740>"
+  },
+  "hon_don_thai_co_vien_evo": {
+    "id": "1577626017101521036",
+    "name": "hon_don_thai_co_vien_evo",
+    "animated": false,
+    "tag": "<:hon_don_thai_co_vien_evo:1577626017101521036>"
+  },
+  "hon_nguyen_dao_tinh": {
+    "id": "1577626138241404948",
+    "name": "hon_nguyen_dao_tinh",
+    "animated": false,
+    "tag": "<:hon_nguyen_dao_tinh:1577626138241404948>"
+  },
+  "hong_lien_cam_ly_tien": {
+    "id": "1577626320802811915",
+    "name": "hong_lien_cam_ly_tien",
+    "animated": false,
+    "tag": "<:hong_lien_cam_ly_tien:1577626320802811915>"
+  },
+  "hong_lien_cam_ly_tien_evo": {
+    "id": "1577626329824764006",
+    "name": "hong_lien_cam_ly_tien_evo",
+    "animated": false,
+    "tag": "<:hong_lien_cam_ly_tien_evo:1577626329824764006>"
+  },
+  "hong_lien_cam_ly_tien_hn": {
+    "id": "1577626340029374624",
+    "name": "hong_lien_cam_ly_tien_hn",
+    "animated": false,
+    "tag": "<:hong_lien_cam_ly_tien_hn:1577626340029374624>"
+  },
+  "hong_mong_cuu_vy_tien_hn": {
+    "id": "1577626348950786171",
+    "name": "hong_mong_cuu_vy_tien_hn",
+    "animated": false,
+    "tag": "<:hong_mong_cuu_vy_tien_hn:1577626348950786171>"
+  },
+  "hong_mong_dao_lien_co": {
+    "id": "1577626359478489150",
+    "name": "hong_mong_dao_lien_co",
+    "animated": false,
+    "tag": "<:hong_mong_dao_lien_co:1577626359478489150>"
+  },
+  "hong_mong_dao_lien_co_evo": {
+    "id": "1577626368211157002",
+    "name": "hong_mong_dao_lien_co_evo",
+    "animated": false,
+    "tag": "<:hong_mong_dao_lien_co_evo:1577626368211157002>"
+  },
+  "hong_mong_dao_lien_co_hn": {
+    "id": "1577626377606402068",
+    "name": "hong_mong_dao_lien_co_hn",
+    "animated": false,
+    "tag": "<:hong_mong_dao_lien_co_hn:1577626377606402068>"
+  },
+  "hong_mong_huyen_lang": {
+    "id": "1577626384740909097",
+    "name": "hong_mong_huyen_lang",
+    "animated": false,
+    "tag": "<:hong_mong_huyen_lang:1577626384740909097>"
+  },
+  "hong_mong_to_long_de": {
+    "id": "1577626413433884745",
+    "name": "hong_mong_to_long_de",
+    "animated": false,
+    "tag": "<:hong_mong_to_long_de:1577626413433884745>"
+  },
+  "hong_mong_to_long_de_evo": {
+    "id": "1577626425572200579",
+    "name": "hong_mong_to_long_de_evo",
+    "animated": false,
+    "tag": "<:hong_mong_to_long_de_evo:1577626425572200579>"
+  },
+  "hu_khong_linh_quy": {
+    "id": "1577626444711067789",
+    "name": "hu_khong_linh_quy",
+    "animated": false,
+    "tag": "<:hu_khong_linh_quy:1577626444711067789>"
+  },
+  "hu_vo_thien_tinh_ho": {
+    "id": "1577626454781599744",
+    "name": "hu_vo_thien_tinh_ho",
+    "animated": false,
+    "tag": "<:hu_vo_thien_tinh_ho:1577626454781599744>"
+  },
+  "hu_vo_thien_tinh_ho_evo": {
+    "id": "1577626473651765389",
+    "name": "hu_vo_thien_tinh_ho_evo",
+    "animated": false,
+    "tag": "<:hu_vo_thien_tinh_ho_evo:1577626473651765389>"
+  },
+  "huyen_bang_hai_long": {
+    "id": "1577626483936202772",
+    "name": "huyen_bang_hai_long",
+    "animated": false,
+    "tag": "<:huyen_bang_hai_long:1577626483936202772>"
+  },
+  "huyet_nguyet_ma_lang": {
+    "id": "1577626492462956625",
+    "name": "huyet_nguyet_ma_lang",
+    "animated": false,
+    "tag": "<:huyet_nguyet_ma_lang:1577626492462956625>"
+  },
+  "huyet_nguyet_thien_lang_nu_hn": {
+    "id": "1577626503414550538",
+    "name": "huyet_nguyet_thien_lang_nu_hn",
+    "animated": false,
+    "tag": "<:huyet_nguyet_thien_lang_nu_hn:1577626503414550538>"
+  },
+  "kim_giap_cu_vien": {
+    "id": "1577626515279978566",
+    "name": "kim_giap_cu_vien",
+    "animated": false,
+    "tag": "<:kim_giap_cu_vien:1577626515279978566>"
+  },
+  "kinh_loi_ngan_xa": {
+    "id": "1577626524771946596",
+    "name": "kinh_loi_ngan_xa",
+    "animated": false,
+    "tag": "<:kinh_loi_ngan_xa:1577626524771946596>"
+  },
+  "kinh_loi_tu_yen_co": {
+    "id": "1577626532678209567",
+    "name": "kinh_loi_tu_yen_co",
+    "animated": false,
+    "tag": "<:kinh_loi_tu_yen_co:1577626532678209567>"
+  },
+  "kinh_loi_tu_yen_co_evo": {
+    "id": "1577626543163973703",
+    "name": "kinh_loi_tu_yen_co_evo",
+    "animated": false,
+    "tag": "<:kinh_loi_tu_yen_co_evo:1577626543163973703>"
+  },
+  "kinh_loi_tu_yen_co_hn": {
+    "id": "1577626552806416545",
+    "name": "kinh_loi_tu_yen_co_hn",
+    "animated": false,
+    "tag": "<:kinh_loi_tu_yen_co_hn:1577626552806416545>"
+  },
+  "lac_anh_dao_linh_tien": {
+    "id": "1577626568245772358",
+    "name": "lac_anh_dao_linh_tien",
+    "animated": false,
+    "tag": "<:lac_anh_dao_linh_tien:1577626568245772358>"
+  },
+  "lac_anh_dao_linh_tien_evo": {
+    "id": "1577626581189267487",
+    "name": "lac_anh_dao_linh_tien_evo",
+    "animated": false,
+    "tag": "<:lac_anh_dao_linh_tien_evo:1577626581189267487>"
+  },
+  "lac_anh_dao_linh_tien_hn": {
+    "id": "1577626592346243203",
+    "name": "lac_anh_dao_linh_tien_hn",
+    "animated": false,
+    "tag": "<:lac_anh_dao_linh_tien_hn:1577626592346243203>"
+  },
+  "linh_tieu_ngan_hac_co": {
+    "id": "1577626601011548225",
+    "name": "linh_tieu_ngan_hac_co",
+    "animated": false,
+    "tag": "<:linh_tieu_ngan_hac_co:1577626601011548225>"
+  },
+  "linh_tieu_ngan_hac_co_evo": {
+    "id": "1577626609500823682",
+    "name": "linh_tieu_ngan_hac_co_evo",
+    "animated": false,
+    "tag": "<:linh_tieu_ngan_hac_co_evo:1577626609500823682>"
+  },
+  "linh_tieu_ngan_hac_co_hn": {
+    "id": "1577626617818382438",
+    "name": "linh_tieu_ngan_hac_co_hn",
+    "animated": false,
+    "tag": "<:linh_tieu_ngan_hac_co_hn:1577626617818382438>"
+  },
+  "loi_nguc_chien_su": {
+    "id": "1577626631822909510",
+    "name": "loi_nguc_chien_su",
+    "animated": false,
+    "tag": "<:loi_nguc_chien_su:1577626631822909510>"
+  },
+  "luc_anh_khong_tuoc_co": {
+    "id": "1577626640664629411",
+    "name": "luc_anh_khong_tuoc_co",
+    "animated": false,
+    "tag": "<:luc_anh_khong_tuoc_co:1577626640664629411>"
+  },
+  "luc_anh_khong_tuoc_co_evo": {
+    "id": "1577626650726633582",
+    "name": "luc_anh_khong_tuoc_co_evo",
+    "animated": false,
+    "tag": "<:luc_anh_khong_tuoc_co_evo:1577626650726633582>"
+  },
+  "luc_anh_khong_tuoc_co_hn": {
+    "id": "1577626661719904257",
+    "name": "luc_anh_khong_tuoc_co_hn",
+    "animated": false,
+    "tag": "<:luc_anh_khong_tuoc_co_hn:1577626661719904257>"
+  },
+  "luu_ly_tinh_nga_co": {
+    "id": "1577626673593983086",
+    "name": "luu_ly_tinh_nga_co",
+    "animated": false,
+    "tag": "<:luu_ly_tinh_nga_co:1577626673593983086>"
+  },
+  "luu_ly_tinh_nga_co_evo": {
+    "id": "1577626684235063358",
+    "name": "luu_ly_tinh_nga_co_evo",
+    "animated": false,
+    "tag": "<:luu_ly_tinh_nga_co_evo:1577626684235063358>"
+  },
+  "luu_ly_tinh_nga_co_hn": {
+    "id": "1577626692774793267",
+    "name": "luu_ly_tinh_nga_co_hn",
+    "animated": false,
+    "tag": "<:luu_ly_tinh_nga_co_hn:1577626692774793267>"
+  },
+  "minh_gioi_am_xa_vuong": {
+    "id": "1577626705051516959",
+    "name": "minh_gioi_am_xa_vuong",
+    "animated": false,
+    "tag": "<:minh_gioi_am_xa_vuong:1577626705051516959>"
+  },
+  "minh_gioi_am_xa_vuong_evo": {
+    "id": "1577626716199845978",
+    "name": "minh_gioi_am_xa_vuong_evo",
+    "animated": false,
+    "tag": "<:minh_gioi_am_xa_vuong_evo:1577626716199845978>"
+  },
+  "ngan_ha_tinh_kinh_co": {
+    "id": "1577626728279318608",
+    "name": "ngan_ha_tinh_kinh_co",
+    "animated": false,
+    "tag": "<:ngan_ha_tinh_kinh_co:1577626728279318608>"
+  },
+  "ngan_ha_tinh_kinh_co_evo": {
+    "id": "1577626737263648879",
+    "name": "ngan_ha_tinh_kinh_co_evo",
+    "animated": false,
+    "tag": "<:ngan_ha_tinh_kinh_co_evo:1577626737263648879>"
+  },
+  "ngan_ha_tinh_kinh_co_hn": {
+    "id": "1577626744477843477",
+    "name": "ngan_ha_tinh_kinh_co_hn",
+    "animated": false,
+    "tag": "<:ngan_ha_tinh_kinh_co_hn:1577626744477843477>"
+  },
+  "ngoc_lo_tien_ly_ngu": {
+    "id": "1577626753520771102",
+    "name": "ngoc_lo_tien_ly_ngu",
+    "animated": false,
+    "tag": "<:ngoc_lo_tien_ly_ngu:1577626753520771102>"
+  },
+  "ngoc_thach_linh_duong": {
+    "id": "1577626762060238858",
+    "name": "ngoc_thach_linh_duong",
+    "animated": false,
+    "tag": "<:ngoc_thach_linh_duong:1577626762060238858>"
+  },
+  "nhat_nguyet_linh_diep_de": {
+    "id": "1577626773254967428",
+    "name": "nhat_nguyet_linh_diep_de",
+    "animated": false,
+    "tag": "<:nhat_nguyet_linh_diep_de:1577626773254967428>"
+  },
+  "nhat_nguyet_linh_diep_de_evo": {
+    "id": "1577626787096039434",
+    "name": "nhat_nguyet_linh_diep_de_evo",
+    "animated": false,
+    "tag": "<:nhat_nguyet_linh_diep_de_evo:1577626787096039434>"
+  },
+  "pet_wallet_pouch": {
+    "id": "1577626796265054351",
+    "name": "pet_wallet_pouch",
+    "animated": false,
+    "tag": "<:pet_wallet_pouch:1577626796265054351>"
+  },
+  "phan_thien_cuu_dau_xa": {
+    "id": "1577626806901805149",
+    "name": "phan_thien_cuu_dau_xa",
+    "animated": false,
+    "tag": "<:phan_thien_cuu_dau_xa:1577626806901805149>"
+  },
+  "phan_thien_cuu_dau_xa_evo": {
+    "id": "1577626816519208970",
+    "name": "phan_thien_cuu_dau_xa_evo",
+    "animated": false,
+    "tag": "<:phan_thien_cuu_dau_xa_evo:1577626816519208970>"
+  },
+  "quang_anh_huynh_diep": {
+    "id": "1577626825172193380",
+    "name": "quang_anh_huynh_diep",
+    "animated": false,
+    "tag": "<:quang_anh_huynh_diep:1577626825172193380>"
+  },
+  "quang_minh_thanh_lan_vuong": {
+    "id": "1577626833116209223",
+    "name": "quang_minh_thanh_lan_vuong",
+    "animated": false,
+    "tag": "<:quang_minh_thanh_lan_vuong:1577626833116209223>"
+  },
+  "quang_minh_thanh_lan_vuong_evo": {
+    "id": "1577626845061455872",
+    "name": "quang_minh_thanh_lan_vuong_evo",
+    "animated": false,
+    "tag": "<:quang_minh_thanh_lan_vuong_evo:1577626845061455872>"
+  },
+  "realm_mythic_33": {
+    "id": "1577626855002083358",
+    "name": "realm_mythic_33",
+    "animated": false,
+    "tag": "<:realm_mythic_33:1577626855002083358>"
+  },
+  "realm_mythic_34": {
+    "id": "1577626863012945971",
+    "name": "realm_mythic_34",
+    "animated": false,
+    "tag": "<:realm_mythic_34:1577626863012945971>"
+  },
+  "realm_mythic_35": {
+    "id": "1577626872232288376",
+    "name": "realm_mythic_35",
+    "animated": false,
+    "tag": "<:realm_mythic_35:1577626872232288376>"
+  },
+  "realm_mythic_36": {
+    "id": "1577626890942939219",
+    "name": "realm_mythic_36",
+    "animated": false,
+    "tag": "<:realm_mythic_36:1577626890942939219>"
+  },
+  "realm_mythic_37": {
+    "id": "1577626902116696076",
+    "name": "realm_mythic_37",
+    "animated": false,
+    "tag": "<:realm_mythic_37:1577626902116696076>"
+  },
+  "realm_unique_10": {
+    "id": "1577626909594882069",
+    "name": "realm_unique_10",
+    "animated": false,
+    "tag": "<:realm_unique_10:1577626909594882069>"
+  },
+  "realm_unique_11": {
+    "id": "1577626920647131197",
+    "name": "realm_unique_11",
+    "animated": false,
+    "tag": "<:realm_unique_11:1577626920647131197>"
+  },
+  "realm_unique_12": {
+    "id": "1577626929006125156",
+    "name": "realm_unique_12",
+    "animated": false,
+    "tag": "<:realm_unique_12:1577626929006125156>"
+  },
+  "realm_unique_8": {
+    "id": "1577626939169054750",
+    "name": "realm_unique_8",
+    "animated": false,
+    "tag": "<:realm_unique_8:1577626939169054750>"
+  },
+  "realm_unique_9": {
+    "id": "1577626948346314852",
+    "name": "realm_unique_9",
+    "animated": false,
+    "tag": "<:realm_unique_9:1577626948346314852>"
+  },
+  "sense_mythic_33": {
+    "id": "1577626958190084106",
+    "name": "sense_mythic_33",
+    "animated": false,
+    "tag": "<:sense_mythic_33:1577626958190084106>"
+  },
+  "sense_mythic_34": {
+    "id": "1577626966616711201",
+    "name": "sense_mythic_34",
+    "animated": false,
+    "tag": "<:sense_mythic_34:1577626966616711201>"
+  },
+  "sense_mythic_35": {
+    "id": "1577626975533535242",
+    "name": "sense_mythic_35",
+    "animated": false,
+    "tag": "<:sense_mythic_35:1577626975533535242>"
+  },
+  "sense_mythic_36": {
+    "id": "1577626983888592946",
+    "name": "sense_mythic_36",
+    "animated": false,
+    "tag": "<:sense_mythic_36:1577626983888592946>"
+  },
+  "sense_mythic_37": {
+    "id": "1577626998316990485",
+    "name": "sense_mythic_37",
+    "animated": false,
+    "tag": "<:sense_mythic_37:1577626998316990485>"
+  },
+  "sense_unique_10": {
+    "id": "1577627007737532537",
+    "name": "sense_unique_10",
+    "animated": false,
+    "tag": "<:sense_unique_10:1577627007737532537>"
+  },
+  "sense_unique_11": {
+    "id": "1577627017602400277",
+    "name": "sense_unique_11",
+    "animated": false,
+    "tag": "<:sense_unique_11:1577627017602400277>"
+  },
+  "sense_unique_12": {
+    "id": "1577627028881018900",
+    "name": "sense_unique_12",
+    "animated": false,
+    "tag": "<:sense_unique_12:1577627028881018900>"
+  },
+  "sense_unique_8": {
+    "id": "1577627037450117150",
+    "name": "sense_unique_8",
+    "animated": false,
+    "tag": "<:sense_unique_8:1577627037450117150>"
+  },
+  "sense_unique_9": {
+    "id": "1577627046589366423",
+    "name": "sense_unique_9",
+    "animated": false,
+    "tag": "<:sense_unique_9:1577627046589366423>"
+  },
+  "shop_bbq": {
+    "id": "1577627056383205386",
+    "name": "shop_bbq",
+    "animated": false,
+    "tag": "<:shop_bbq:1577627056383205386>"
+  },
+  "shop_flower_tea": {
+    "id": "1577627069163245578",
+    "name": "shop_flower_tea",
+    "animated": false,
+    "tag": "<:shop_flower_tea:1577627069163245578>"
+  },
+  "shop_fruit": {
+    "id": "1577627080898904085",
+    "name": "shop_fruit",
+    "animated": false,
+    "tag": "<:shop_fruit:1577627080898904085>"
+  },
+  "shop_grooming": {
+    "id": "1577627090893803662",
+    "name": "shop_grooming",
+    "animated": false,
+    "tag": "<:shop_grooming:1577627090893803662>"
+  },
+  "shop_guestbook": {
+    "id": "1577627101291356200",
+    "name": "shop_guestbook",
+    "animated": false,
+    "tag": "<:shop_guestbook:1577627101291356200>"
+  },
+  "shop_hotpot": {
+    "id": "1577627130856996874",
+    "name": "shop_hotpot",
+    "animated": false,
+    "tag": "<:shop_hotpot:1577627130856996874>"
+  },
+  "shop_ice_cream": {
+    "id": "1577627140315156652",
+    "name": "shop_ice_cream",
+    "animated": false,
+    "tag": "<:shop_ice_cream:1577627140315156652>"
+  },
+  "shop_milk_tea": {
+    "id": "1577627148389326848",
+    "name": "shop_milk_tea",
+    "animated": false,
+    "tag": "<:shop_milk_tea:1577627148389326848>"
+  },
+  "shop_nails": {
+    "id": "1577627157461606400",
+    "name": "shop_nails",
+    "animated": false,
+    "tag": "<:shop_nails:1577627157461606400>"
+  },
+  "shop_night_bazaar": {
+    "id": "1577627167255429225",
+    "name": "shop_night_bazaar",
+    "animated": false,
+    "tag": "<:shop_night_bazaar:1577627167255429225>"
+  },
+  "shop_onsen": {
+    "id": "1577627174741999666",
+    "name": "shop_onsen",
+    "animated": false,
+    "tag": "<:shop_onsen:1577627174741999666>"
+  },
+  "shop_rank_1": {
+    "id": "1577627182975549581",
+    "name": "shop_rank_1",
+    "animated": false,
+    "tag": "<:shop_rank_1:1577627182975549581>"
+  },
+  "shop_rank_2": {
+    "id": "1577627191699841034",
+    "name": "shop_rank_2",
+    "animated": false,
+    "tag": "<:shop_rank_2:1577627191699841034>"
+  },
+  "shop_rank_3": {
+    "id": "1577627201552121909",
+    "name": "shop_rank_3",
+    "animated": false,
+    "tag": "<:shop_rank_3:1577627201552121909>"
+  },
+  "shop_rank_4": {
+    "id": "1577627212834672732",
+    "name": "shop_rank_4",
+    "animated": false,
+    "tag": "<:shop_rank_4:1577627212834672732>"
+  },
+  "shop_rank_5": {
+    "id": "1577627220778811633",
+    "name": "shop_rank_5",
+    "animated": false,
+    "tag": "<:shop_rank_5:1577627220778811633>"
+  },
+  "shop_seafood": {
+    "id": "1577627227649220799",
+    "name": "shop_seafood",
+    "animated": false,
+    "tag": "<:shop_seafood:1577627227649220799>"
+  },
+  "shop_spa": {
+    "id": "1577627233970036826",
+    "name": "shop_spa",
+    "animated": false,
+    "tag": "<:shop_spa:1577627233970036826>"
+  },
+  "shop_supply_crate": {
+    "id": "1577627243557949581",
+    "name": "shop_supply_crate",
+    "animated": false,
+    "tag": "<:shop_supply_crate:1577627243557949581>"
+  },
+  "souvenir_milk_tea": {
+    "id": "1577627251153965127",
+    "name": "souvenir_milk_tea",
+    "animated": false,
+    "tag": "<:souvenir_milk_tea:1577627251153965127>"
+  },
+  "souvenir_onsen_charm": {
+    "id": "1577627259261689987",
+    "name": "souvenir_onsen_charm",
+    "animated": false,
+    "tag": "<:souvenir_onsen_charm:1577627259261689987>"
+  },
+  "souvenir_snow_cream": {
+    "id": "1577627267750953090",
+    "name": "souvenir_snow_cream",
+    "animated": false,
+    "tag": "<:souvenir_snow_cream:1577627267750953090>"
+  },
+  "tan_diem_chu_tuoc": {
+    "id": "1577627274331693119",
+    "name": "tan_diem_chu_tuoc",
+    "animated": false,
+    "tag": "<:tan_diem_chu_tuoc:1577627274331693119>"
+  },
+  "thach_tinh_cu_hung": {
+    "id": "1577627283785515148",
+    "name": "thach_tinh_cu_hung",
+    "animated": false,
+    "tag": "<:thach_tinh_cu_hung:1577627283785515148>"
+  },
+  "thai_am_ngoc_tho_tien_hn": {
+    "id": "1577627291356242015",
+    "name": "thai_am_ngoc_tho_tien_hn",
+    "animated": false,
+    "tag": "<:thai_am_ngoc_tho_tien_hn:1577627291356242015>"
+  },
+  "thai_bach_kim_ho_de": {
+    "id": "1577627304656371813",
+    "name": "thai_bach_kim_ho_de",
+    "animated": false,
+    "tag": "<:thai_bach_kim_ho_de:1577627304656371813>"
+  },
+  "thai_bach_kim_ho_de_evo": {
+    "id": "1577627314076778616",
+    "name": "thai_bach_kim_ho_de_evo",
+    "animated": false,
+    "tag": "<:thai_bach_kim_ho_de_evo:1577627314076778616>"
+  },
+  "thai_duong_tam_tuc_o_de": {
+    "id": "1577627330707202170",
+    "name": "thai_duong_tam_tuc_o_de",
+    "animated": false,
+    "tag": "<:thai_duong_tam_tuc_o_de:1577627330707202170>"
+  },
+  "thai_duong_tam_tuc_o_de_evo": {
+    "id": "1577627339892850800",
+    "name": "thai_duong_tam_tuc_o_de_evo",
+    "animated": false,
+    "tag": "<:thai_duong_tam_tuc_o_de_evo:1577627339892850800>"
+  },
+  "thai_so_huyen_nga_de": {
+    "id": "1577627348906414080",
+    "name": "thai_so_huyen_nga_de",
+    "animated": false,
+    "tag": "<:thai_so_huyen_nga_de:1577627348906414080>"
+  },
+  "thai_so_huyen_nga_de_evo": {
+    "id": "1577627358989520990",
+    "name": "thai_so_huyen_nga_de_evo",
+    "animated": false,
+    "tag": "<:thai_so_huyen_nga_de_evo:1577627358989520990>"
+  },
+  "thai_so_tinh_diep": {
+    "id": "1577627367742906429",
+    "name": "thai_so_tinh_diep",
+    "animated": false,
+    "tag": "<:thai_so_tinh_diep:1577627367742906429>"
+  },
+  "thanh_lam_linh_mieu_vuong": {
+    "id": "1577627376056270943",
+    "name": "thanh_lam_linh_mieu_vuong",
+    "animated": false,
+    "tag": "<:thanh_lam_linh_mieu_vuong:1577627376056270943>"
+  },
+  "thanh_lam_linh_mieu_vuong_evo": {
+    "id": "1577627385082417302",
+    "name": "thanh_lam_linh_mieu_vuong_evo",
+    "animated": false,
+    "tag": "<:thanh_lam_linh_mieu_vuong_evo:1577627385082417302>"
+  },
+  "thanh_lam_moc_xa_linh": {
+    "id": "1577627395643416576",
+    "name": "thanh_lam_moc_xa_linh",
+    "animated": false,
+    "tag": "<:thanh_lam_moc_xa_linh:1577627395643416576>"
+  },
+  "thanh_quang_ky_lan": {
+    "id": "1577627402031341640",
+    "name": "thanh_quang_ky_lan",
+    "animated": false,
+    "tag": "<:thanh_quang_ky_lan:1577627402031341640>"
+  },
+  "thien_am_loi_thien_co": {
+    "id": "1577627410965201028",
+    "name": "thien_am_loi_thien_co",
+    "animated": false,
+    "tag": "<:thien_am_loi_thien_co:1577627410965201028>"
+  },
+  "thien_am_loi_thien_co_evo": {
+    "id": "1577627421618733089",
+    "name": "thien_am_loi_thien_co_evo",
+    "animated": false,
+    "tag": "<:thien_am_loi_thien_co_evo:1577627421618733089>"
+  },
+  "thien_am_loi_thien_co_hn": {
+    "id": "1577627434629734534",
+    "name": "thien_am_loi_thien_co_hn",
+    "animated": false,
+    "tag": "<:thien_am_loi_thien_co_hn:1577627434629734534>"
+  },
+  "thien_canh_kim_diep_vuong": {
+    "id": "1577627445975187457",
+    "name": "thien_canh_kim_diep_vuong",
+    "animated": false,
+    "tag": "<:thien_canh_kim_diep_vuong:1577627445975187457>"
+  },
+  "thien_canh_kim_diep_vuong_evo": {
+    "id": "1577627456314146866",
+    "name": "thien_canh_kim_diep_vuong_evo",
+    "animated": false,
+    "tag": "<:thien_canh_kim_diep_vuong_evo:1577627456314146866>"
+  },
+  "thien_hai_huyen_ngao_de": {
+    "id": "1577627463478018179",
+    "name": "thien_hai_huyen_ngao_de",
+    "animated": false,
+    "tag": "<:thien_hai_huyen_ngao_de:1577627463478018179>"
+  },
+  "thien_hai_huyen_ngao_de_evo": {
+    "id": "1577627471937802311",
+    "name": "thien_hai_huyen_ngao_de_evo",
+    "animated": false,
+    "tag": "<:thien_hai_huyen_ngao_de_evo:1577627471937802311>"
+  },
+  "thien_kiep_loi_ho_vuong": {
+    "id": "1577627480951488642",
+    "name": "thien_kiep_loi_ho_vuong",
+    "animated": false,
+    "tag": "<:thien_kiep_loi_ho_vuong:1577627480951488642>"
+  },
+  "thien_kiep_loi_ho_vuong_evo": {
+    "id": "1577627492611788901",
+    "name": "thien_kiep_loi_ho_vuong_evo",
+    "animated": false,
+    "tag": "<:thien_kiep_loi_ho_vuong_evo:1577627492611788901>"
+  },
+  "thien_moc_linh_loc_de": {
+    "id": "1577627500283174924",
+    "name": "thien_moc_linh_loc_de",
+    "animated": false,
+    "tag": "<:thien_moc_linh_loc_de:1577627500283174924>"
+  },
+  "thien_moc_linh_loc_de_evo": {
+    "id": "1577627508629700611",
+    "name": "thien_moc_linh_loc_de_evo",
+    "animated": false,
+    "tag": "<:thien_moc_linh_loc_de_evo:1577627508629700611>"
+  },
+  "thien_quang_bach_hac_de": {
+    "id": "1577627517731471410",
+    "name": "thien_quang_bach_hac_de",
+    "animated": false,
+    "tag": "<:thien_quang_bach_hac_de:1577627517731471410>"
+  },
+  "thien_quang_bach_hac_de_evo": {
+    "id": "1577627523628404817",
+    "name": "thien_quang_bach_hac_de_evo",
+    "animated": false,
+    "tag": "<:thien_quang_bach_hac_de_evo:1577627523628404817>"
+  },
+  "thien_quang_huyen_diep_tien": {
+    "id": "1577627531291660361",
+    "name": "thien_quang_huyen_diep_tien",
+    "animated": false,
+    "tag": "<:thien_quang_huyen_diep_tien:1577627531291660361>"
+  },
+  "thien_quang_huyen_diep_tien_evo": {
+    "id": "1577627542603563048",
+    "name": "thien_quang_huyen_diep_tien_evo",
+    "animated": false,
+    "tag": "<:thien_quang_huyen_diep_tien_evo:1577627542603563048>"
+  },
+  "thien_quang_huyen_diep_tien_hn": {
+    "id": "1577627552552329297",
+    "name": "thien_quang_huyen_diep_tien_hn",
+    "animated": false,
+    "tag": "<:thien_quang_huyen_diep_tien_hn:1577627552552329297>"
+  },
+  "thiet_vu_kim_ung_hoang": {
+    "id": "1577627560928485426",
+    "name": "thiet_vu_kim_ung_hoang",
+    "animated": false,
+    "tag": "<:thiet_vu_kim_ung_hoang:1577627560928485426>"
+  },
+  "thuong_hai_long_nu_hn": {
+    "id": "1577627570529108021",
+    "name": "thuong_hai_long_nu_hn",
+    "animated": false,
+    "tag": "<:thuong_hai_long_nu_hn:1577627570529108021>"
+  },
+  "thuong_uyen_giao_long_de": {
+    "id": "1577627579412914277",
+    "name": "thuong_uyen_giao_long_de",
+    "animated": false,
+    "tag": "<:thuong_uyen_giao_long_de:1577627579412914277>"
+  },
+  "thuong_uyen_giao_long_de_evo": {
+    "id": "1577627588011229346",
+    "name": "thuong_uyen_giao_long_de_evo",
+    "animated": false,
+    "tag": "<:thuong_uyen_giao_long_de_evo:1577627588011229346>"
+  },
+  "thuy_tinh_linh_mieu": {
+    "id": "1577627600166326272",
+    "name": "thuy_tinh_linh_mieu",
+    "animated": false,
+    "tag": "<:thuy_tinh_linh_mieu:1577627600166326272>"
+  },
+  "tinh_ha_ngan_long": {
+    "id": "1577627609494323311",
+    "name": "tinh_ha_ngan_long",
+    "animated": false,
+    "tag": "<:tinh_ha_ngan_long:1577627609494323311>"
+  },
+  "tinh_ha_nguyet_mieu_co_hn": {
+    "id": "1577627616834355292",
+    "name": "tinh_ha_nguyet_mieu_co_hn",
+    "animated": false,
+    "tag": "<:tinh_ha_nguyet_mieu_co_hn:1577627616834355292>"
+  },
+  "tinh_khong_ngan_kinh_de": {
+    "id": "1577627626376400907",
+    "name": "tinh_khong_ngan_kinh_de",
+    "animated": false,
+    "tag": "<:tinh_khong_ngan_kinh_de:1577627626376400907>"
+  },
+  "tinh_khong_ngan_kinh_de_evo": {
+    "id": "1577627635662585936",
+    "name": "tinh_khong_ngan_kinh_de_evo",
+    "animated": false,
+    "tag": "<:tinh_khong_ngan_kinh_de_evo:1577627635662585936>"
+  },
+  "tinh_tu_huyen_ho": {
+    "id": "1577627645506494616",
+    "name": "tinh_tu_huyen_ho",
+    "animated": false,
+    "tag": "<:tinh_tu_huyen_ho:1577627645506494616>"
+  },
+  "tinh_van_huyen_mieu_de": {
+    "id": "1577627654914572451",
+    "name": "tinh_van_huyen_mieu_de",
+    "animated": false,
+    "tag": "<:tinh_van_huyen_mieu_de:1577627654914572451>"
+  },
+  "tinh_van_huyen_mieu_de_evo": {
+    "id": "1577627666608029817",
+    "name": "tinh_van_huyen_mieu_de_evo",
+    "animated": false,
+    "tag": "<:tinh_van_huyen_mieu_de_evo:1577627666608029817>"
+  },
+  "tu_dien_loi_ho_linh": {
+    "id": "1577627676703858688",
+    "name": "tu_dien_loi_ho_linh",
+    "animated": false,
+    "tag": "<:tu_dien_loi_ho_linh:1577627676703858688>"
+  },
+  "tu_tieu_loi_dieu_vuong": {
+    "id": "1577627684920500254",
+    "name": "tu_tieu_loi_dieu_vuong",
+    "animated": false,
+    "tag": "<:tu_tieu_loi_dieu_vuong:1577627684920500254>"
+  },
+  "tu_tieu_loi_dieu_vuong_evo": {
+    "id": "1577627694416265308",
+    "name": "tu_tieu_loi_dieu_vuong_evo",
+    "animated": false,
+    "tag": "<:tu_tieu_loi_dieu_vuong_evo:1577627694416265308>"
+  },
+  "tu_tieu_loi_ho_quan_hn": {
+    "id": "1577627702264078346",
+    "name": "tu_tieu_loi_ho_quan_hn",
+    "animated": false,
+    "tag": "<:tu_tieu_loi_ho_quan_hn:1577627702264078346>"
+  },
+  "tuyet_da_ngan_xa_co": {
+    "id": "1577627711474499654",
+    "name": "tuyet_da_ngan_xa_co",
+    "animated": false,
+    "tag": "<:tuyet_da_ngan_xa_co:1577627711474499654>"
+  },
+  "tuyet_da_ngan_xa_co_evo": {
+    "id": "1577627722237218888",
+    "name": "tuyet_da_ngan_xa_co_evo",
+    "animated": false,
+    "tag": "<:tuyet_da_ngan_xa_co_evo:1577627722237218888>"
+  },
+  "tuyet_da_ngan_xa_co_hn": {
+    "id": "1577627730789535826",
+    "name": "tuyet_da_ngan_xa_co_hn",
+    "animated": false,
+    "tag": "<:tuyet_da_ngan_xa_co_hn:1577627730789535826>"
+  },
+  "u_lam_hai_mau_co": {
+    "id": "1577627741245669376",
+    "name": "u_lam_hai_mau_co",
+    "animated": false,
+    "tag": "<:u_lam_hai_mau_co:1577627741245669376>"
+  },
+  "u_lam_hai_mau_co_evo": {
+    "id": "1577627751014207538",
+    "name": "u_lam_hai_mau_co_evo",
+    "animated": false,
+    "tag": "<:u_lam_hai_mau_co_evo:1577627751014207538>"
+  },
+  "u_lam_hai_mau_co_hn": {
+    "id": "1577627759767715981",
+    "name": "u_lam_hai_mau_co_hn",
+    "animated": false,
+    "tag": "<:u_lam_hai_mau_co_hn:1577627759767715981>"
+  },
+  "u_minh_doc_xa": {
+    "id": "1577627769280663662",
+    "name": "u_minh_doc_xa",
+    "animated": false,
+    "tag": "<:u_minh_doc_xa:1577627769280663662>"
+  },
+  "u_uyen_huyen_lang_de": {
+    "id": "1577627780173140008",
+    "name": "u_uyen_huyen_lang_de",
+    "animated": false,
+    "tag": "<:u_uyen_huyen_lang_de:1577627780173140008>"
+  },
+  "u_uyen_huyen_lang_de_evo": {
+    "id": "1577627791724122193",
+    "name": "u_uyen_huyen_lang_de_evo",
+    "animated": false,
+    "tag": "<:u_uyen_huyen_lang_de_evo:1577627791724122193>"
+  },
+  "van_diep_linh_tho": {
+    "id": "1577627800091885671",
+    "name": "van_diep_linh_tho",
+    "animated": false,
+    "tag": "<:van_diep_linh_tho:1577627800091885671>"
+  },
+  "van_hoa_linh_loc_co_hn": {
+    "id": "1577627811462652034",
+    "name": "van_hoa_linh_loc_co_hn",
+    "animated": false,
+    "tag": "<:van_hoa_linh_loc_co_hn:1577627811462652034>"
+  },
+  "van_sinh_thanh_long_vuong": {
+    "id": "1577627821423984693",
+    "name": "van_sinh_thanh_long_vuong",
+    "animated": false,
+    "tag": "<:van_sinh_thanh_long_vuong:1577627821423984693>"
+  },
+  "van_sinh_thanh_long_vuong_evo": {
+    "id": "1577627831075213353",
+    "name": "van_sinh_thanh_long_vuong_evo",
+    "animated": false,
+    "tag": "<:van_sinh_thanh_long_vuong_evo:1577627831075213353>"
+  },
+  "weapon_mythic_1_evo": {
+    "id": "1577627841267499079",
+    "name": "weapon_mythic_1_evo",
+    "animated": false,
+    "tag": "<:weapon_mythic_1_evo:1577627841267499079>"
+  },
+  "weapon_mythic_2_evo": {
+    "id": "1577627856224129114",
+    "name": "weapon_mythic_2_evo",
+    "animated": false,
+    "tag": "<:weapon_mythic_2_evo:1577627856224129114>"
+  },
+  "weapon_mythic_3_evo": {
+    "id": "1577627866068291644",
+    "name": "weapon_mythic_3_evo",
+    "animated": false,
+    "tag": "<:weapon_mythic_3_evo:1577627866068291644>"
+  },
+  "weapon_mythic_49": {
+    "id": "1577627875199422514",
+    "name": "weapon_mythic_49",
+    "animated": false,
+    "tag": "<:weapon_mythic_49:1577627875199422514>"
+  },
+  "weapon_mythic_50": {
+    "id": "1577627883411873912",
+    "name": "weapon_mythic_50",
+    "animated": false,
+    "tag": "<:weapon_mythic_50:1577627883411873912>"
+  },
+  "weapon_mythic_51": {
+    "id": "1577627894107086848",
+    "name": "weapon_mythic_51",
+    "animated": false,
+    "tag": "<:weapon_mythic_51:1577627894107086848>"
+  },
+  "weapon_mythic_52": {
+    "id": "1577627903980601355",
+    "name": "weapon_mythic_52",
+    "animated": false,
+    "tag": "<:weapon_mythic_52:1577627903980601355>"
+  },
+  "weapon_mythic_53": {
+    "id": "1577627911220101211",
+    "name": "weapon_mythic_53",
+    "animated": false,
+    "tag": "<:weapon_mythic_53:1577627911220101211>"
+  },
+  "weapon_mythic_54": {
+    "id": "1577627920799633448",
+    "name": "weapon_mythic_54",
+    "animated": false,
+    "tag": "<:weapon_mythic_54:1577627920799633448>"
+  },
+  "weapon_mythic_55": {
+    "id": "1577627931818332211",
+    "name": "weapon_mythic_55",
+    "animated": false,
+    "tag": "<:weapon_mythic_55:1577627931818332211>"
+  },
+  "weapon_mythic_56": {
+    "id": "1577627940949332080",
+    "name": "weapon_mythic_56",
+    "animated": false,
+    "tag": "<:weapon_mythic_56:1577627940949332080>"
+  },
+  "weapon_mythic_57": {
+    "id": "1577627950889701457",
+    "name": "weapon_mythic_57",
+    "animated": false,
+    "tag": "<:weapon_mythic_57:1577627950889701457>"
+  },
+  "weapon_mythic_58": {
+    "id": "1577627968203788409",
+    "name": "weapon_mythic_58",
+    "animated": false,
+    "tag": "<:weapon_mythic_58:1577627968203788409>"
+  },
+  "weapon_mythic_59": {
+    "id": "1577627976898711592",
+    "name": "weapon_mythic_59",
+    "animated": false,
+    "tag": "<:weapon_mythic_59:1577627976898711592>"
+  },
+  "weapon_mythic_60": {
+    "id": "1577627986830692372",
+    "name": "weapon_mythic_60",
+    "animated": false,
+    "tag": "<:weapon_mythic_60:1577627986830692372>"
+  },
+  "weapon_mythic_61": {
+    "id": "1577627995970084977",
+    "name": "weapon_mythic_61",
+    "animated": false,
+    "tag": "<:weapon_mythic_61:1577627995970084977>"
+  },
+  "weapon_mythic_62": {
+    "id": "1577628005822627971",
+    "name": "weapon_mythic_62",
+    "animated": false,
+    "tag": "<:weapon_mythic_62:1577628005822627971>"
+  },
+  "weapon_mythic_63": {
+    "id": "1577628014747979817",
+    "name": "weapon_mythic_63",
+    "animated": false,
+    "tag": "<:weapon_mythic_63:1577628014747979817>"
+  },
+  "weapon_mythic_64": {
+    "id": "1577628026554945639",
+    "name": "weapon_mythic_64",
+    "animated": false,
+    "tag": "<:weapon_mythic_64:1577628026554945639>"
+  },
+  "weapon_mythic_65": {
+    "id": "1577628035677692034",
+    "name": "weapon_mythic_65",
+    "animated": false,
+    "tag": "<:weapon_mythic_65:1577628035677692034>"
+  },
+  "weapon_mythic_66": {
+    "id": "1577628044061839371",
+    "name": "weapon_mythic_66",
+    "animated": false,
+    "tag": "<:weapon_mythic_66:1577628044061839371>"
+  },
+  "weapon_mythic_67": {
+    "id": "1577628050026270803",
+    "name": "weapon_mythic_67",
+    "animated": false,
+    "tag": "<:weapon_mythic_67:1577628050026270803>"
+  },
+  "weapon_mythic_68": {
+    "id": "1577628058595102820",
+    "name": "weapon_mythic_68",
+    "animated": false,
+    "tag": "<:weapon_mythic_68:1577628058595102820>"
+  },
+  "weapon_mythic_69": {
+    "id": "1577628067373912104",
+    "name": "weapon_mythic_69",
+    "animated": false,
+    "tag": "<:weapon_mythic_69:1577628067373912104>"
+  },
+  "weapon_mythic_70": {
+    "id": "1577628075955331154",
+    "name": "weapon_mythic_70",
+    "animated": false,
+    "tag": "<:weapon_mythic_70:1577628075955331154>"
+  },
+  "weapon_mythic_71": {
+    "id": "1577628084197396582",
+    "name": "weapon_mythic_71",
+    "animated": false,
+    "tag": "<:weapon_mythic_71:1577628084197396582>"
+  },
+  "weapon_mythic_72": {
+    "id": "1577628094293086218",
+    "name": "weapon_mythic_72",
+    "animated": false,
+    "tag": "<:weapon_mythic_72:1577628094293086218>"
+  },
+  "weapon_mythic_73": {
+    "id": "1577628103126028288",
+    "name": "weapon_mythic_73",
+    "animated": false,
+    "tag": "<:weapon_mythic_73:1577628103126028288>"
+  },
+  "weapon_mythic_74": {
+    "id": "1577628112898760797",
+    "name": "weapon_mythic_74",
+    "animated": false,
+    "tag": "<:weapon_mythic_74:1577628112898760797>"
+  },
+  "weapon_mythic_75": {
+    "id": "1577628122260701305",
+    "name": "weapon_mythic_75",
+    "animated": false,
+    "tag": "<:weapon_mythic_75:1577628122260701305>"
+  },
+  "weapon_mythic_76": {
+    "id": "1577628130506571836",
+    "name": "weapon_mythic_76",
+    "animated": false,
+    "tag": "<:weapon_mythic_76:1577628130506571836>"
+  },
+  "weapon_mythic_77": {
+    "id": "1577628139452899368",
+    "name": "weapon_mythic_77",
+    "animated": false,
+    "tag": "<:weapon_mythic_77:1577628139452899368>"
+  },
+  "weapon_mythic_78": {
+    "id": "1577628149649379370",
+    "name": "weapon_mythic_78",
+    "animated": false,
+    "tag": "<:weapon_mythic_78:1577628149649379370>"
+  },
+  "weapon_unique_10_evo": {
+    "id": "1577628158704885770",
+    "name": "weapon_unique_10_evo",
+    "animated": false,
+    "tag": "<:weapon_unique_10_evo:1577628158704885770>"
+  },
+  "weapon_unique_11_evo": {
+    "id": "1577628169463398451",
+    "name": "weapon_unique_11_evo",
+    "animated": false,
+    "tag": "<:weapon_unique_11_evo:1577628169463398451>"
+  },
+  "weapon_unique_12_evo": {
+    "id": "1577628179256840232",
+    "name": "weapon_unique_12_evo",
+    "animated": false,
+    "tag": "<:weapon_unique_12_evo:1577628179256840232>"
+  },
+  "weapon_unique_13_evo": {
+    "id": "1577628187423146044",
+    "name": "weapon_unique_13_evo",
+    "animated": false,
+    "tag": "<:weapon_unique_13_evo:1577628187423146044>"
+  },
+  "weapon_unique_14_evo": {
+    "id": "1577628218851070072",
+    "name": "weapon_unique_14_evo",
+    "animated": false,
+    "tag": "<:weapon_unique_14_evo:1577628218851070072>"
+  },
+  "weapon_unique_15_evo": {
+    "id": "1577628229701738596",
+    "name": "weapon_unique_15_evo",
+    "animated": false,
+    "tag": "<:weapon_unique_15_evo:1577628229701738596>"
+  },
+  "weapon_unique_16_evo": {
+    "id": "1577628239961129130",
+    "name": "weapon_unique_16_evo",
+    "animated": false,
+    "tag": "<:weapon_unique_16_evo:1577628239961129130>"
+  },
+  "weapon_unique_17_evo": {
+    "id": "1577628250148962344",
+    "name": "weapon_unique_17_evo",
+    "animated": false,
+    "tag": "<:weapon_unique_17_evo:1577628250148962344>"
+  },
+  "weapon_unique_1_evo": {
+    "id": "1577628261188640889",
+    "name": "weapon_unique_1_evo",
+    "animated": false,
+    "tag": "<:weapon_unique_1_evo:1577628261188640889>"
+  },
+  "weapon_unique_2_evo": {
+    "id": "1577628271691173978",
+    "name": "weapon_unique_2_evo",
+    "animated": false,
+    "tag": "<:weapon_unique_2_evo:1577628271691173978>"
+  },
+  "weapon_unique_3_evo": {
+    "id": "1577628281291677848",
+    "name": "weapon_unique_3_evo",
+    "animated": false,
+    "tag": "<:weapon_unique_3_evo:1577628281291677848>"
+  },
+  "weapon_unique_4_evo": {
+    "id": "1577628290225537176",
+    "name": "weapon_unique_4_evo",
+    "animated": false,
+    "tag": "<:weapon_unique_4_evo:1577628290225537176>"
+  },
+  "weapon_unique_5_evo": {
+    "id": "1577628298987438091",
+    "name": "weapon_unique_5_evo",
+    "animated": false,
+    "tag": "<:weapon_unique_5_evo:1577628298987438091>"
+  },
+  "weapon_unique_6_evo": {
+    "id": "1577628309263745064",
+    "name": "weapon_unique_6_evo",
+    "animated": false,
+    "tag": "<:weapon_unique_6_evo:1577628309263745064>"
+  },
+  "weapon_unique_7_evo": {
+    "id": "1577628318700806245",
+    "name": "weapon_unique_7_evo",
+    "animated": false,
+    "tag": "<:weapon_unique_7_evo:1577628318700806245>"
+  },
+  "weapon_unique_8_evo": {
+    "id": "1577628330008641669",
+    "name": "weapon_unique_8_evo",
+    "animated": false,
+    "tag": "<:weapon_unique_8_evo:1577628330008641669>"
+  },
+  "weapon_unique_9_evo": {
+    "id": "1577628337562460231",
+    "name": "weapon_unique_9_evo",
+    "animated": false,
+    "tag": "<:weapon_unique_9_evo:1577628337562460231>"
+  },
+  "weapon_v20_ct_am": {
+    "id": "1577628343723888640",
+    "name": "weapon_v20_ct_am",
+    "animated": false,
+    "tag": "<:weapon_v20_ct_am:1577628343723888640>"
+  },
+  "weapon_v20_ct_am_evo": {
+    "id": "1577628354130092132",
+    "name": "weapon_v20_ct_am_evo",
+    "animated": false,
+    "tag": "<:weapon_v20_ct_am_evo:1577628354130092132>"
+  },
+  "weapon_v20_ct_hoa": {
+    "id": "1577628363395309618",
+    "name": "weapon_v20_ct_hoa",
+    "animated": false,
+    "tag": "<:weapon_v20_ct_hoa:1577628363395309618>"
+  },
+  "weapon_v20_ct_hoa_evo": {
+    "id": "1577628371314278470",
+    "name": "weapon_v20_ct_hoa_evo",
+    "animated": false,
+    "tag": "<:weapon_v20_ct_hoa_evo:1577628371314278470>"
+  },
+  "weapon_v20_ct_hondon": {
+    "id": "1577628378973085736",
+    "name": "weapon_v20_ct_hondon",
+    "animated": false,
+    "tag": "<:weapon_v20_ct_hondon:1577628378973085736>"
+  },
+  "weapon_v20_ct_hondon_evo": {
+    "id": "1577628386174570537",
+    "name": "weapon_v20_ct_hondon_evo",
+    "animated": false,
+    "tag": "<:weapon_v20_ct_hondon_evo:1577628386174570537>"
+  },
+  "weapon_v20_ct_hukhong": {
+    "id": "1577628396152688700",
+    "name": "weapon_v20_ct_hukhong",
+    "animated": false,
+    "tag": "<:weapon_v20_ct_hukhong:1577628396152688700>"
+  },
+  "weapon_v20_ct_hukhong_evo": {
+    "id": "1577628404981964954",
+    "name": "weapon_v20_ct_hukhong_evo",
+    "animated": false,
+    "tag": "<:weapon_v20_ct_hukhong_evo:1577628404981964954>"
+  },
+  "weapon_v20_ct_kim": {
+    "id": "1577628414704230481",
+    "name": "weapon_v20_ct_kim",
+    "animated": false,
+    "tag": "<:weapon_v20_ct_kim:1577628414704230481>"
+  },
+  "weapon_v20_ct_kim_evo": {
+    "id": "1577628423373717614",
+    "name": "weapon_v20_ct_kim_evo",
+    "animated": false,
+    "tag": "<:weapon_v20_ct_kim_evo:1577628423373717614>"
+  },
+  "weapon_v20_ct_loi": {
+    "id": "1577628434400682044",
+    "name": "weapon_v20_ct_loi",
+    "animated": false,
+    "tag": "<:weapon_v20_ct_loi:1577628434400682044>"
+  },
+  "weapon_v20_ct_loi_evo": {
+    "id": "1577628443699314709",
+    "name": "weapon_v20_ct_loi_evo",
+    "animated": false,
+    "tag": "<:weapon_v20_ct_loi_evo:1577628443699314709>"
+  },
+  "weapon_v20_ct_moc": {
+    "id": "1577628451735732286",
+    "name": "weapon_v20_ct_moc",
+    "animated": false,
+    "tag": "<:weapon_v20_ct_moc:1577628451735732286>"
+  },
+  "weapon_v20_ct_moc_evo": {
+    "id": "1577628463710347355",
+    "name": "weapon_v20_ct_moc_evo",
+    "animated": false,
+    "tag": "<:weapon_v20_ct_moc_evo:1577628463710347355>"
+  },
+  "weapon_v20_ct_quang": {
+    "id": "1577628473730535504",
+    "name": "weapon_v20_ct_quang",
+    "animated": false,
+    "tag": "<:weapon_v20_ct_quang:1577628473730535504>"
+  },
+  "weapon_v20_ct_quang_evo": {
+    "id": "1577628486271631380",
+    "name": "weapon_v20_ct_quang_evo",
+    "animated": false,
+    "tag": "<:weapon_v20_ct_quang_evo:1577628486271631380>"
+  },
+  "weapon_v20_ct_tho": {
+    "id": "1577628498313478144",
+    "name": "weapon_v20_ct_tho",
+    "animated": false,
+    "tag": "<:weapon_v20_ct_tho:1577628498313478144>"
+  },
+  "weapon_v20_ct_tho_evo": {
+    "id": "1577628509193510913",
+    "name": "weapon_v20_ct_tho_evo",
+    "animated": false,
+    "tag": "<:weapon_v20_ct_tho_evo:1577628509193510913>"
+  },
+  "weapon_v20_ct_thuy": {
+    "id": "1577628516982456461",
+    "name": "weapon_v20_ct_thuy",
+    "animated": false,
+    "tag": "<:weapon_v20_ct_thuy:1577628516982456461>"
+  },
+  "weapon_v20_ct_thuy_evo": {
+    "id": "1577628528130785392",
+    "name": "weapon_v20_ct_thuy_evo",
+    "animated": false,
+    "tag": "<:weapon_v20_ct_thuy_evo:1577628528130785392>"
+  },
+  "xich_diem_chien_lang": {
+    "id": "1577628540286013480",
+    "name": "xich_diem_chien_lang",
+    "animated": false,
+    "tag": "<:xich_diem_chien_lang:1577628540286013480>"
+  },
+  "xich_diem_hoa_ho_vuong": {
+    "id": "1577628550729830440",
+    "name": "xich_diem_hoa_ho_vuong",
+    "animated": false,
+    "tag": "<:xich_diem_hoa_ho_vuong:1577628550729830440>"
+  },
+  "xich_diem_hoa_ho_vuong_evo": {
+    "id": "1577628559436939264",
+    "name": "xich_diem_hoa_ho_vuong_evo",
+    "animated": false,
+    "tag": "<:xich_diem_hoa_ho_vuong_evo:1577628559436939264>"
+  },
+  "xich_diem_phuong_hoang_co_hn": {
+    "id": "1577628568781848618",
+    "name": "xich_diem_phuong_hoang_co_hn",
+    "animated": false,
+    "tag": "<:xich_diem_phuong_hoang_co_hn:1577628568781848618>"
+  },
+  "xich_nhat_kim_o_nu": {
+    "id": "1577628578131091598",
+    "name": "xich_nhat_kim_o_nu",
+    "animated": false,
+    "tag": "<:xich_nhat_kim_o_nu:1577628578131091598>"
+  },
+  "xich_nhat_kim_o_nu_evo": {
+    "id": "1577628587949953085",
+    "name": "xich_nhat_kim_o_nu_evo",
+    "animated": false,
+    "tag": "<:xich_nhat_kim_o_nu_evo:1577628587949953085>"
+  },
+  "xich_nhat_kim_o_nu_hn": {
+    "id": "1577628596267253860",
+    "name": "xich_nhat_kim_o_nu_hn",
+    "animated": false,
+    "tag": "<:xich_nhat_kim_o_nu_hn:1577628596267253860>"
+  },
+  "xich_tieu_huynh_hoa_co": {
+    "id": "1577628606669258752",
+    "name": "xich_tieu_huynh_hoa_co",
+    "animated": false,
+    "tag": "<:xich_tieu_huynh_hoa_co:1577628606669258752>"
+  },
+  "xich_tieu_huynh_hoa_co_evo": {
+    "id": "1577628617565929472",
+    "name": "xich_tieu_huynh_hoa_co_evo",
+    "animated": false,
+    "tag": "<:xich_tieu_huynh_hoa_co_evo:1577628617565929472>"
+  },
+  "xich_tieu_huynh_hoa_co_hn": {
+    "id": "1577628626705190943",
+    "name": "xich_tieu_huynh_hoa_co_hn",
+    "animated": false,
+    "tag": "<:xich_tieu_huynh_hoa_co_hn:1577628626705190943>"
   }
 }
