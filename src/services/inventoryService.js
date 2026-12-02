@@ -43,6 +43,7 @@ import {
   getEnchantBonusPct,
   getEnchantUpgradeQuote,
   formatRarityLabel,
+  resolveEntityDisplayRarityKey,
   normalizeRarityKey,
 } from '../data/catalog.js';
 import { em, itemEmoji, petEmoji, tierEmoji, roleTierEmoji, elementEmoji, gradeEmoji, ringEmoji, domainEmoji, senseEmoji, realmEmojiById, farmEmoji, uiEm } from '../config/emojiHelper.js';
@@ -450,7 +451,7 @@ export async function getInventory(userId, options = {}) {
       enchant_grade: grade,
       grade_icon: gradeEmoji(grade),
       icon: petEmoji(p.pet_type, em('cuu_vi_hong_ho'), Boolean(p.is_evolved), Boolean(p.is_hon_nguyen)),
-      tier_icon: tierEmoji(petMeta.rarity_key || 'common'),
+      tier_icon: tierEmoji(resolveEntityDisplayRarityKey(petMeta || p, Boolean(p.is_evolved), Boolean(p.is_hon_nguyen))),
     };
   }), options.petSort || 'power_desc');
 
@@ -778,7 +779,7 @@ export async function getUserPets(userId, options = {}) {
 
   const { data: petRows, error } = await supabase
     .from('user_pets')
-    .select('pet_id, pet_type, pet_name, pet_rarity, element, level, exp, star, power_score, enchant_grade, is_active, status, quantity')
+    .select('pet_id, pet_type, pet_name, pet_rarity, element, level, exp, star, power_score, enchant_grade, is_active, is_evolved, is_hon_nguyen, status, quantity')
     .eq('user_id', cleanId)
     .order('is_active', { ascending: false })
     .order('power_score', { ascending: false });
@@ -807,8 +808,8 @@ export async function getUserPets(userId, options = {}) {
       rarity_label: rarityLabel,
       enchant_grade: grade,
       grade_icon: gradeEmoji(grade),
-      icon: petEmoji(p.pet_type, em('cuu_vi_hong_ho'), Boolean(p.is_evolved)),
-      tier_icon: tierEmoji(petMeta.rarity_key || 'common'),
+      icon: petEmoji(p.pet_type, em('cuu_vi_hong_ho'), Boolean(p.is_evolved), Boolean(p.is_hon_nguyen)),
+      tier_icon: tierEmoji(resolveEntityDisplayRarityKey(petMeta || p, Boolean(p.is_evolved), Boolean(p.is_hon_nguyen))),
     };
   }), sortMode);
 
@@ -2431,7 +2432,7 @@ export async function setActivePet(userId, petIdentifier) {
     return {
       success: true,
       active_pet: { ...target, enchant_grade: grade, is_active: true },
-      message: `${petEmoji(target.pet_type, em('su_pet_paw'), Boolean(target.is_evolved))} ${gradeEmoji(grade)} Đã xuất trận Linh Thú **${target.pet_name}** (Lv.${target.level} • ${target.star} ${em('su_realm_star')})!`,
+      message: `${petEmoji(target.pet_type, em('su_pet_paw'), Boolean(target.is_evolved), Boolean(target.is_hon_nguyen))} ${gradeEmoji(grade)} Đã xuất trận Linh Thú **${target.pet_name}** (Lv.${target.level} • ${target.star} ${em('su_realm_star')})!`,
     };
   });
 }
@@ -2827,7 +2828,7 @@ export async function previewPetUpgrade(userId, opts = {}) {
   }
 
   const baseMeta = PET_BY_TYPE[target.pet_type] || { base_atk: target.atk, base_def: target.def, base_spd: target.spd, pet_type: target.pet_type };
-  const pIcon = petEmoji(target.pet_type, em('su_pet_paw'), Boolean(target.is_evolved));
+  const pIcon = petEmoji(target.pet_type, em('su_pet_paw'), Boolean(target.is_evolved), Boolean(target.is_hon_nguyen));
   const currentLvl = Math.min(100, Math.max(1, Number(target.level || 1)));
   const currentExp = Math.max(0, Number(target.exp || 0));
   const currentStar = Math.min(10, Math.max(1, Number(target.star || 1)));
@@ -3014,7 +3015,7 @@ export async function executePetUpgrade(userId, opts = {}) {
   }
 
   const baseMeta = PET_BY_TYPE[target.pet_type] || { base_atk: target.atk, base_def: target.def, base_spd: target.spd, pet_type: target.pet_type };
-  const pIcon = petEmoji(target.pet_type, em('su_pet_paw'), Boolean(target.is_evolved));
+  const pIcon = petEmoji(target.pet_type, em('su_pet_paw'), Boolean(target.is_evolved), Boolean(target.is_hon_nguyen));
   const currentLvl = Math.min(100, Math.max(1, Number(target.level || 1)));
   const currentExp = Math.max(0, Number(target.exp || 0));
   const currentStar = Math.min(10, Math.max(1, Number(target.star || 1)));

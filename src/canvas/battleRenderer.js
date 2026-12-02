@@ -111,6 +111,14 @@ const RARITY_ACCENTS = {
     slotGlow: 'rgba(251, 113, 133, 0.72)',
     text: '#fef08a',
   },
+  hon_nguyen: {
+    color: '#fef08a',
+    bg: 'rgba(131, 24, 67, 0.90)',
+    slotBorder: ['#fde047', '#ec4899'],
+    slotBg: ['rgba(157, 23, 77, 0.30)', 'rgba(88, 28, 135, 0.24)'],
+    slotGlow: 'rgba(236, 72, 153, 0.80)',
+    text: '#fef08a',
+  },
   supreme: {
     color: '#fde047',
     bg: 'rgba(219, 39, 119, 0.85)',
@@ -126,10 +134,15 @@ function resolvePetAsset(petType, isEvolved = false, isHonNguyen = false) {
 }
 
 function resolvePetMiniIconAsset(petType, isHonNguyen = false) {
-  if (!petType) return 'badges/su_fox_mascot.png';
-  if (petType === 'cuu_vi_hong_ho') return resolvePetSplashAsset('cuu_vi_hong_ho', true, 'badges/su_fox_mascot.png', isHonNguyen);
-  const candidate = `pets/icons/${petType}.png`;
-  return resolveAssetPath(candidate) ? candidate : 'badges/su_fox_mascot.png';
+  if (!petType) return 'badges/su_fox_mascot.webp';
+  const candidates = [];
+  if (isHonNguyen) {
+    candidates.push(`pets/icons/${petType}_hon_nguyen.webp`, `pets/${petType}_hon_nguyen_icon.webp`);
+  }
+  candidates.push(`pets/icons/${petType}.png`);
+  const hit = candidates.find((c) => Boolean(resolveAssetPath(c)));
+  if (hit) return hit;
+  return resolvePetSplashAsset(petType, true, 'badges/su_fox_mascot.webp', isHonNguyen);
 }
 
 function resolveElementMatchupDisplay(matchup) {

@@ -23,6 +23,7 @@ import {
 } from './drawUtils.js';
 import {
   normalizeEnchantGrade,
+  normalizeRarityKey,
   ENCHANT_GRADES,
   DOMAIN_BY_ID,
   DIVINE_SENSE_BY_ID,
@@ -78,6 +79,16 @@ function getProfileSlotColors(rarity) {
     };
   }
   const r = String(rarity).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  if (r.includes('hon nguyen') || r === 'hon_nguyen') {
+    return {
+      borderGrad: ['#f472b6', '#fde047'],
+      glow: '#ec4899',
+      blur: 10,
+      text: '#fef08a',
+      bg1: 'rgba(131, 24, 67, 0.36)',
+      bg2: 'rgba(88, 28, 135, 0.28)',
+    };
+  }
   if (r.includes('toi thuong') || r.includes('supreme')) {
     return {
       borderGrad: ['#ec4899', '#fbbf24'],
@@ -687,9 +698,14 @@ export async function renderProfileCard(data, options = {}) {
 
     // 1. Huy hiệu Độ hiếm (Rarity Badge) căn giữa ngay trên nóc Khung Pet
     const rarityText = profile.pet.rarity || 'Thần Thoại';
-    ctx.font = `bold 9.5px ${FONT_FAMILY}`;
+    let rarFontSz = 9.5;
+    ctx.font = `bold ${rarFontSz}px ${FONT_FAMILY}`;
+    while (rarFontSz > 8.0 && ctx.measureText(rarityText).width + 14 > petFrameW - 2) {
+      rarFontSz -= 0.25;
+      ctx.font = `bold ${rarFontSz}px ${FONT_FAMILY}`;
+    }
     const rarMetrics = ctx.measureText(rarityText);
-    const rarPillW = rarMetrics.width + 14;
+    const rarPillW = Math.min(petFrameW - 2, rarMetrics.width + 14);
     const rarPillH = 18;
     const rarPillX = petFrameX + (petFrameW - rarPillW) / 2;
     const rarPillY = petFrameY - 12;
@@ -745,17 +761,40 @@ export async function renderProfileCard(data, options = {}) {
     }
 
     // Vẽ Huy hiệu Độ hiếm trên đỉnh Khung Pet (theo màu phẩm chất + cảnh báo Bất Mãn)
-    const rarKey = String(profile.pet?.rarityKey || '').toLowerCase();
-    const rarColor = rarKey === 'hon_nguyen' || rarKey === 'supreme' ? '#fbbf24'
-      : (rarKey === 'evolved_supreme' ? '#fb7185' : (rarKey === 'unique_supreme' ? '#38bdf8' : '#f472b6'));
+    const rarKey = String(profile.pet?.display_rarity_key || normalizeRarityKey(profile.pet?.rarity) || '').toLowerCase();
+    const isHnRar = rarKey === 'hon_nguyen';
+    const rarColor = isHnRar ? '#fef08a'
+      : (rarKey === 'supreme' ? '#fbbf24'
+        : (rarKey === 'evolved_supreme' ? '#fb7185'
+          : (rarKey === 'unique_supreme' ? '#38bdf8' : '#f472b6')));
     drawRoundRect(ctx, rarPillX, rarPillY, rarPillW, rarPillH, 5);
-    ctx.fillStyle = 'rgba(24, 14, 36, 0.94)';
-    ctx.fill();
-    ctx.strokeStyle = rarColor;
-    ctx.lineWidth = 1.1;
-    ctx.stroke();
-
-    ctx.fillStyle = rarColor;
+    if (isHnRar) {
+      const hnBg = ctx.createLinearGradient(rarPillX, rarPillY, rarPillX + rarPillW, rarPillY + rarPillH);
+      hnBg.addColorStop(0, 'rgba(76, 29, 149, 0.96)');
+      hnBg.addColorStop(0.55, 'rgba(157, 23, 77, 0.96)');
+      hnBg.addColorStop(1, 'rgba(134, 25, 143, 0.96)');
+      ctx.fillStyle = hnBg;
+      ctx.fill();
+      const hnStroke = ctx.createLinearGradient(rarPillX, rarPillY, rarPillX + rarPillW, rarPillY);
+      hnStroke.addColorStop(0, '#fde047');
+      hnStroke.addColorStop(0.5, '#f472b6');
+      hnStroke.addColorStop(1, '#fde047');
+      ctx.strokeStyle = hnStroke;
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+      const hnTxt = ctx.createLinearGradient(rarPillX, rarPillY, rarPillX + rarPillW, rarPillY);
+      hnTxt.addColorStop(0, '#fef08a');
+      hnTxt.addColorStop(0.5, '#ffffff');
+      hnTxt.addColorStop(1, '#fbcfe8');
+      ctx.fillStyle = hnTxt;
+    } else {
+      ctx.fillStyle = 'rgba(24, 14, 36, 0.94)';
+      ctx.fill();
+      ctx.strokeStyle = rarColor;
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+      ctx.fillStyle = rarColor;
+    }
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(rarityText, rarPillX + rarPillW / 2, rarPillY + rarPillH / 2);

@@ -220,7 +220,7 @@ export async function getServerLeaderboard(rawType = 'level', limitRaw = 10, opt
     title = `${em('su_crossed_swords')} BẢNG XẾP HẠNG • CHIẾN THẦN LINH THÚ (TOP ${limit})`;
     const { data: pets, error } = await supabase
       .from('user_pets')
-      .select('user_id, pet_name, pet_type, level, star, power_score')
+      .select('user_id, pet_name, pet_type, level, star, power_score, is_evolved, is_hon_nguyen')
       .eq('is_active', true)
       .neq('user_id', FUYUMI_USER_ID)
       .neq('user_id', NHIEM_NHIEM_BOT_ID)
@@ -256,7 +256,7 @@ export async function getServerLeaderboard(rawType = 'level', limitRaw = 10, opt
         pet_name: p.pet_name,
         pet_type: p.pet_type,
         power_score: pwr,
-        line: `${rankBadge(idx)} **${ownerName}** — ${petEmoji(p.pet_type, em('su_pet_paw'))} **${p.pet_name}** *(Lv.${p.level} • ${p.star}★)* — **${pwr.toLocaleString('vi-VN')} Lực**`,
+        line: `${rankBadge(idx)} **${ownerName}** — ${petEmoji(p.pet_type, em('su_pet_paw'), Boolean(p.is_evolved), Boolean(p.is_hon_nguyen))} **${p.pet_name}** *(Lv.${p.level} • ${p.star}★)* — **${pwr.toLocaleString('vi-VN')} Lực**`,
       };
     });
   } else if (type === 'chat' || type === 'voice') {
