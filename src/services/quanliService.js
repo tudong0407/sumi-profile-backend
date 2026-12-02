@@ -432,6 +432,8 @@ async function ensureAndLoadProfile(userId) {
     }
     return p;
   }
+  const { data: existing } = await supabase.from('user_quanli_profiles').select('*').eq('user_id', uid).maybeSingle();
+  if (existing) return existing;
   await supabase.from('user_quanli_profiles').upsert({ user_id: uid }, { onConflict: 'user_id', ignoreDuplicates: true });
   const { data } = await supabase.from('user_quanli_profiles').select('*').eq('user_id', uid).maybeSingle();
   return data || makeDefaultProfile(uid);
@@ -1013,7 +1015,7 @@ async function settleUserShopsLazy(userId, now = new Date(), opts = {}) {
         s.last_settled_at = nowIso;
       }
     }
-    return { shops, totalDeltaLt: 0, settledShops: [], frozenByVacation: true };
+    return { shops, totalDeltaLt: 0, settledShops: [], staffByShop, frozenByVacation: true };
   }
 
   // Fetch hourly pools across window
@@ -1083,7 +1085,7 @@ async function settleUserShopsLazy(userId, now = new Date(), opts = {}) {
     }
   }
 
-  return { shops, totalDeltaLt, settledResults, frozenByVacation: false };
+  return { shops, totalDeltaLt, settledResults, staffByShop, frozenByVacation: false };
 }
 
 function mergeGuestbookJson(curJson = {}, patch = {}) {
@@ -2053,7 +2055,7 @@ async function updatePeakActiveRarityForDate(uid, profile, pet, dateKey) {
   const prevRank = profile.peak_active_date === dateKey
     ? (BUDGET_TIER_RANK[profile.peak_active_rarity_key] || 0)
     : 0;
-  if (curRank >= prevRank || profile.peak_active_date !== dateKey) {
+  if (profile.peak_active_date !== dateKey || curRank > prevRank) {
     const patch = {
       peak_active_pet_id: Number(pet.pet_id),
       peak_active_rarity_key: curRank >= prevRank ? tierKey : profile.peak_active_rarity_key,
@@ -2171,10 +2173,12 @@ export async function settleActivePetShoppingAndDiscontent(userId, options = {})
 
   const runSettle = async () => {
     const now = options.now instanceof Date ? options.now : new Date();
-    const user = await loadUserRow(uid);
+    const [user, profile, pets] = await Promise.all([
+      options.user !== undefined ? options.user : loadUserRow(uid),
+      options.profile || ensureAndLoadProfile(uid),
+      options.pets || loadUserPets(uid),
+    ]);
     if (!user) return null;
-    const profile = await ensureAndLoadProfile(uid);
-    const pets = await loadUserPets(uid);
     const pet = options.targetPetId
       ? pets.find((p) => Number(p.pet_id) === Number(options.targetPetId)) || null
       : (pets.find((p) => p.is_active) || null);
@@ -2635,9 +2639,11 @@ export async function getActivePetDiscontentState(userId, options = {}) {
   if (!uid) {
     return { hasPet: false, discontent: 0, penaltyPct: 0, isStrike: false, isFrozen: false, lockedWalletLt: 0, walletLt: 0 };
   }
-  const user = await loadUserRow(uid);
-  const profile = await ensureAndLoadProfile(uid);
-  const pets = await loadUserPets(uid);
+  const [user, profile, pets] = await Promise.all([
+    options.user !== undefined ? options.user : loadUserRow(uid),
+    options.profile || ensureAndLoadProfile(uid),
+    options.pets || loadUserPets(uid),
+  ]);
   const pet = pets.find((p) => p.is_active) || null;
   if (!pet) {
     return {
@@ -2793,34 +2799,41 @@ export async function getQuanliHub(userId, options = {}) {
   if (!uid) return { success: false, status: 200, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
 
   const now = options.now instanceof Date ? options.now : new Date();
-  if (supabase) {
-    await ensureUserInitialized(uid, {
-      username: pickCleanDisplayValue(options.username, options.fallbackUsername),
-      avatarUrl: pickCleanDisplayValue(options.avatarUrl),
-    });
-  }
-  const user = await loadUserRow(uid);
+  const [user, profile, pets, shops] = await Promise.all([
+    supabase
+      ? ensureUserInitialized(uid, {
+          username: pickCleanDisplayValue(options.username, options.fallbackUsername),
+          avatarUrl: pickCleanDisplayValue(options.avatarUrl),
+        }).then((r) => r?.user || loadUserRow(uid))
+      : loadUserRow(uid),
+    ensureAndLoadProfile(uid),
+    loadUserPets(uid),
+    loadUserShops(uid),
+  ]);
   if (!user) return { success: false, status: 200, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ tu sĩ.' };
 
-  const profile = await ensureAndLoadProfile(uid);
-  const pets = await loadUserPets(uid);
-  let shops = await loadUserShops(uid);
-
   // Lazy catch-up for shops and active pet
+  let staffByShop = null;
   if (!options.skipSettle) {
-    if (shops.length > 0) {
-      await settleUserShopsLazy(uid, now, { profile, pets, shops, persist: true });
-      shops = await loadUserShops(uid);
+    const [shopSettleRes] = await Promise.all([
+      shops.length > 0
+        ? settleUserShopsLazy(uid, now, { profile, pets, shops, persist: true })
+        : Promise.resolve(null),
+      settleActivePetShoppingAndDiscontent(uid, { now, user, profile, pets }).catch(() => {}),
+    ]);
+    if (shopSettleRes?.staffByShop) {
+      staffByShop = shopSettleRes.staffByShop;
     }
-    await settleActivePetShoppingAndDiscontent(uid, { now }).catch(() => {});
   }
-  const staffByShop = await loadShopStaffMap(shops, pets);
+  if (!staffByShop) {
+    staffByShop = await loadShopStaffMap(shops, pets);
+  }
   const shopCfg = getShopCfgSafe();
   const season = getCurrentQuanliSeason(now, shopCfg.seasonOverride);
   const weeklyTrend = getWeeklyHotTrend(now);
   const gbSummary = summarizeGuestbookProgress(profile.guestbook_json);
   const activePet = pets.find((p) => p.is_active) || null;
-  const activeState = await getActivePetDiscontentState(uid, { now });
+  const activeState = await getActivePetDiscontentState(uid, { now, user, profile, pets });
 
   const totalPendingLt = shops.reduce((acc, s) => acc + Number(s.pending_lt || 0), 0);
   const shopCards = shops.map((s) => {

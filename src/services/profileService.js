@@ -368,6 +368,7 @@ export function getDefaultUserMock(userId) {
 }
 
 const inFlightInitPromises = new Map();
+const starterPetVerifiedUsers = new Set();
 
 /**
  * Nhận diện đúng biến placeholder chưa được BotGhost thay thế (ví dụ: {event_user_display_name}, {user_displayName[option_user]}, {option_user})
@@ -504,7 +505,7 @@ export async function ensureUserInitialized(userId, meta = {}) {
     }
 
     // Đảm bảo mọi thành viên (trừ Fuyumi đã có Cửu Vĩ Hồng Hồ) đều có ít nhất Pet Phàm Phẩm khởi đầu
-    if (cleanId !== FUYUMI_USER_ID) {
+    if (cleanId !== FUYUMI_USER_ID && !starterPetVerifiedUsers.has(cleanId)) {
       const { data: existingPets } = await supabase
         .from('user_pets')
         .select('pet_id')
@@ -534,7 +535,13 @@ export async function ensureUserInitialized(userId, meta = {}) {
         });
         if (petErr) {
           console.warn(`[ProfileService] Starter pet seed error for ${cleanId}:`, petErr.message);
+        } else {
+          if (starterPetVerifiedUsers.size > 5000) starterPetVerifiedUsers.clear();
+          starterPetVerifiedUsers.add(cleanId);
         }
+      } else {
+        if (starterPetVerifiedUsers.size > 5000) starterPetVerifiedUsers.clear();
+        starterPetVerifiedUsers.add(cleanId);
       }
     }
 

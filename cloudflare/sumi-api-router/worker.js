@@ -25,7 +25,7 @@ async function fetchWithTimeout(url, init, timeoutMs = 600) {
 
 export async function handleRouterRequest(request, env) {
   const url = new URL(request.url);
-  const mode = (await env.SUMI_ROUTER_KV?.get('ROUTING_MODE')) || env.DEFAULT_MODE || 'AUTO';
+  const mode = (await env.SUMI_ROUTER_KV?.get('ROUTING_MODE', { cacheTtl: 30 })) || env.DEFAULT_MODE || 'AUTO';
   const chain = MODE_CHAINS[mode] || MODE_CHAINS.AUTO;
 
   if (url.pathname === '/_router/health') {
