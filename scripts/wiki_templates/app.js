@@ -11,7 +11,7 @@ const STATE = {
   limits: { pets: 36, equipment: 36, domains: 36, tastes: 36 },
   filtered: { pets: [], equipment: [], domains: [], tastes: [] },
   modal: { open: false, kind: null, id: null, form: 'base', frameOverlay: true },
-  cmp: { aId: 'hong_mong_cuu_vy_tien', bId: 'hon_don_chi_to_long', aForm: 'base', bForm: 'base' },
+  cmp: { aId: 'hong_mong_cuu_vy_tien', bId: 'hon_don_chi_to_long', aForm: 'evo', bForm: 'evo' },
   fetching: {},
 };
 
@@ -642,7 +642,14 @@ function renderPets() {
   grid.innerHTML = slice
     .map((p) => {
       const hasHnRing = Boolean(p.hn && p.cosmetics?.outer_ring_url);
-      const showImg = evo === 'hn' && p.hn ? p.hn.image_url : p.image_url;
+      const defaultForm = evo === 'hn' && p.hn
+        ? 'hn'
+        : evo === 'base_only'
+          ? 'base'
+          : p.evo
+            ? 'evo'
+            : 'base';
+      const st = getPetFormStats(p, defaultForm);
       const ringHtml = hasHnRing
         ? `<img class="hn-outer-ring" src="${esc(p.cosmetics.outer_ring_url)}" alt="" loading="lazy" aria-hidden="true">`
         : '';
@@ -650,22 +657,25 @@ function renderPets() {
         (p.evo ? '<span class="cap-pill cap-evo">CT</span>' : '') +
         (p.hn ? '<span class="cap-pill cap-hn">HN</span>' : '');
       return `
-      <article class="card ${p.hn ? 'card-has-hn' : ''}" data-open-kind="pet" data-open-id="${esc(p.pet_type)}" tabindex="0">
+      <article class="card ${p.hn ? 'card-has-hn' : ''}" data-open-kind="pet" data-open-id="${esc(p.pet_type)}" data-open-form="${defaultForm}" tabindex="0">
         <div class="card-top">
-          <div class="card-top-left">${renderElementPill(p.element)}${renderTierPill(p.display_rarity_key, p.rarity_label)}</div>
-          <div class="card-top-right">${capHtml}</div>
+          <div class="card-top-row1">
+            <div class="card-top-left">${renderElementPill(p.element)}</div>
+            <div class="card-top-right">${capHtml}</div>
+          </div>
+          <div class="card-top-row2">${renderTierPill(p.display_rarity_key, p.display_rarity_key === 'supreme' ? 'Độc Bản Fuyumi' : p.rarity_label)}</div>
         </div>
         <div class="card-stage is-loading ${hasHnRing ? 'has-hn-ring' : ''}">
-          <img class="card-art" data-stage-img="1" src="${esc(showImg)}" alt="${esc(p.pet_name)}" loading="lazy" decoding="async" width="240" height="240">
+          <img class="card-art" data-stage-img="1" src="${esc(st.img)}" alt="${esc(st.title)}" loading="lazy" decoding="async" width="240" height="240">
           ${ringHtml}
         </div>
-        <h3 class="card-title">${esc(p.pet_name)}</h3>
+        <h3 class="card-title">${esc(st.title)}</h3>
         <div class="card-sub">${esc(p.species_label)}${p.role_label ? ' &bull; ' + esc(p.role_label) : ''}</div>
         <div class="card-stats">
-          <div class="mini-stat"><span>ATK</span><strong>${fmtNum(p.base_atk)}</strong></div>
-          <div class="mini-stat"><span>DEF</span><strong>${fmtNum(p.base_def)}</strong></div>
-          <div class="mini-stat"><span>SPD</span><strong>${fmtNum(p.base_spd)}</strong></div>
-          <div class="mini-stat"><span>Lực</span><strong>${fmtNum(p.base_power)}</strong></div>
+          <div class="mini-stat"><span>ATK</span><strong>${fmtNum(st.atk)}</strong></div>
+          <div class="mini-stat"><span>DEF</span><strong>${fmtNum(st.def)}</strong></div>
+          <div class="mini-stat"><span>SPD</span><strong>${fmtNum(st.spd)}</strong></div>
+          <div class="mini-stat"><span>Lực</span><strong>${fmtNum(st.power)}</strong></div>
         </div>
         <p class="card-hax-line"><strong>HAX:</strong> ${esc(p.hax_skill)}</p>
       </article>`;
@@ -764,8 +774,11 @@ function renderEquipment() {
       return `
       <article class="card" data-open-kind="equip" data-open-id="${esc(e.item_id)}" tabindex="0">
         <div class="card-top">
-          <div class="card-top-left">${renderElementPill(e.element)}${renderTierPill(e.display_rarity_key, e.rarity_label)}</div>
-          <div class="card-top-right">${e.evo ? '<span class="cap-pill cap-evo">CT</span>' : ''}</div>
+          <div class="card-top-row1">
+            <div class="card-top-left">${renderElementPill(e.element)}</div>
+            <div class="card-top-right">${e.evo ? '<span class="cap-pill cap-evo">CT</span>' : ''}</div>
+          </div>
+          <div class="card-top-row2">${renderTierPill(e.display_rarity_key, e.rarity_label)}</div>
         </div>
         <div class="card-stage is-loading">
           <img class="card-art" data-stage-img="1" src="${esc(e.image_url)}" alt="${esc(e.item_name)}" loading="lazy" decoding="async" width="240" height="240">
@@ -866,8 +879,11 @@ function renderDomains() {
       return `
       <article class="card" data-open-kind="domain" data-open-id="${esc(d.id)}" tabindex="0">
         <div class="card-top">
-          <div class="card-top-left">${d.element ? renderElementPill(d.element) : `<span class="pill">${esc(d.kind_label)}</span>`}${renderTierPill(d.display_rarity_key, d.rarity_label)}</div>
-          <div class="card-top-right">${lm ? `<span class="cap-pill cap-evo">${esc(lm)}</span>` : ''}</div>
+          <div class="card-top-row1">
+            <div class="card-top-left">${d.element ? renderElementPill(d.element) : `<span class="pill">${esc(d.kind_label)}</span>`}</div>
+            <div class="card-top-right">${lm ? `<span class="cap-pill cap-evo">${esc(lm)}</span>` : ''}</div>
+          </div>
+          <div class="card-top-row2">${renderTierPill(d.display_rarity_key, d.display_rarity_key === 'supreme' ? 'Độc Bản Fuyumi' : d.rarity_label)}</div>
         </div>
         <div class="card-stage is-loading">
           <img class="card-art" data-stage-img="1" src="${esc(d.image_url)}" alt="${esc(d.name)}" loading="lazy" decoding="async" width="240" height="240">
@@ -1603,9 +1619,11 @@ function renderQuanli() {
             return `<div class="heat-cell ${cls}"><div>${['Xuân', 'Hạ', 'Thu', 'Đông'][idx]}</div><strong>${m.toFixed(2)}x</strong></div>`;
           }).join('')}
         </div>
-        <p class="card-dom-line"><strong style="color:#34d399">Thuận:</strong> ${esc(s.strong_desc)}</p>
-        <p class="card-dom-line"><strong style="color:#fb7185">Kỵ:</strong> ${esc(s.weak_desc)}</p>
-        <button type="button" class="btn-ghost btn-sm" style="margin-top:10px" data-filter-shop="${esc(s.shop_id)}">Xem khách ưa quán này</button>
+        <div class="shop-desc-group">
+          <p class="card-dom-line"><strong style="color:#34d399">Thuận:</strong> ${esc(s.strong_desc)}</p>
+          <p class="card-dom-line"><strong style="color:#fb7185">Kỵ:</strong> ${esc(s.weak_desc)}</p>
+        </div>
+        <button type="button" class="btn-ghost btn-sm shop-cta-btn" data-filter-shop="${esc(s.shop_id)}">Xem khách ưa quán này</button>
       </article>`)
     .join('');
 

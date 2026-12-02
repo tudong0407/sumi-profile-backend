@@ -20,7 +20,7 @@
   --text-secondary: #d4c9ee;
   --text-muted: #9c8ec0;
 
-  --font-display: 'Playfair Display', Georgia, serif;
+  --font-display: 'Plus Jakarta Sans', 'Be Vietnam Pro', system-ui, sans-serif;
   --font-sans: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, monospace;
 
@@ -111,7 +111,7 @@ body {
   font-family: var(--font-display);
   font-size: 18px;
   font-weight: 700;
-  letter-spacing: 0.01em;
+  letter-spacing: -0.015em;
 }
 .brand-text small {
   font-size: 11px;
@@ -209,6 +209,7 @@ body {
   font-family: var(--font-display);
   font-size: clamp(22px, 2.6vw, 30px);
   font-weight: 700;
+  letter-spacing: -0.015em;
   color: #fff;
 }
 .hero-copy p {
@@ -459,17 +460,25 @@ input:focus, select:focus {
 
 .card-top {
   display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 5px;
+  margin-bottom: 10px;
+  height: 54px;
+}
+.card-top-row1, .card-top-row2 {
+  display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  flex-wrap: wrap;
-  margin-bottom: 10px;
+  height: 24px;
+  overflow: hidden;
 }
 .card-top-left, .card-top-right {
   display: flex;
   align-items: center;
   gap: 5px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .card-stage {
@@ -504,32 +513,48 @@ input:focus, select:focus {
 }
 .card:hover .card-art { transform: scale(1.04); }
 
-/* Hồn Nguyên Outer Ring on Card */
-.card-stage.has-hn-ring .card-art {
-  width: 74%;
-  height: 74%;
+/* Hồn Nguyên Outer Ring on Card & Modal */
+.card-stage.has-hn-ring::after,
+.modal-stage.frame-on::after {
+  content: '';
+  position: absolute;
+  width: 72%;
+  height: 72%;
   border-radius: 50%;
-  object-fit: cover;
-  object-position: center top;
+  background: radial-gradient(circle, rgba(168, 85, 247, 0.22), rgba(9, 5, 18, 0.92) 78%);
   z-index: 1;
+  pointer-events: none;
+}
+.card-stage.has-hn-ring .card-art {
+  position: relative;
+  z-index: 2;
+  width: 68%;
+  height: 68%;
+  border-radius: 50%;
+  object-fit: contain;
+  object-position: center;
+  -webkit-mask-image: radial-gradient(circle at 50% 50%, #000 66%, transparent 74%);
+  mask-image: radial-gradient(circle at 50% 50%, #000 66%, transparent 74%);
 }
 .hn-outer-ring {
   position: absolute;
-  inset: 2%;
-  width: 96%;
-  height: 96%;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   object-fit: contain;
   pointer-events: none;
-  z-index: 2;
-  filter: drop-shadow(0 0 10px rgba(251, 191, 36, 0.32));
+  z-index: 3;
+  filter: drop-shadow(0 0 10px rgba(251, 191, 36, 0.34));
 }
 
 .card-title {
   margin: 0 0 4px;
   font-family: var(--font-display);
-  font-size: 16px;
+  font-size: 15.5px;
   font-weight: 700;
+  letter-spacing: -0.015em;
   line-height: 1.28;
+  height: 41px;
   color: var(--text-primary);
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -540,6 +565,11 @@ input:focus, select:focus {
   font-size: 12px;
   color: var(--text-muted);
   margin-bottom: 8px;
+  height: 18px;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .card-stats {
   display: grid;
@@ -579,6 +609,7 @@ input:focus, select:focus {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  min-height: 36px;
 }
 .neg-stat { color: #fb7185 !important; }
 
@@ -691,6 +722,7 @@ input:focus, select:focus {
 .modal-stage-bg {
   position: absolute;
   inset: 0;
+  z-index: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -702,6 +734,7 @@ input:focus, select:focus {
 .modal-stage-scrim {
   position: absolute;
   inset: 0;
+  z-index: 0;
   background: radial-gradient(circle at 50% 45%, rgba(10, 6, 22, 0.25), rgba(8, 4, 18, 0.78) 80%);
   pointer-events: none;
 }
@@ -714,17 +747,19 @@ input:focus, select:focus {
   transition: opacity 0.18s ease, transform 0.2s ease;
 }
 .modal-stage.frame-on .modal-stage-art {
-  width: 72%;
-  height: 72%;
+  width: 68%;
+  height: 68%;
   border-radius: 50%;
-  object-fit: cover;
-  object-position: center top;
+  object-fit: contain;
+  object-position: center;
+  -webkit-mask-image: radial-gradient(circle at 50% 50%, #000 66%, transparent 74%);
+  mask-image: radial-gradient(circle at 50% 50%, #000 66%, transparent 74%);
 }
 .modal-stage-frame {
   position: absolute;
-  inset: 3%;
-  width: 94%;
-  height: 94%;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   object-fit: contain;
   z-index: 3;
   pointer-events: none;
@@ -829,6 +864,7 @@ input:focus, select:focus {
   font-family: var(--font-display);
   font-size: clamp(21px, 2.2vw, 27px);
   font-weight: 700;
+  letter-spacing: -0.015em;
   line-height: 1.2;
 }
 .modal-subtitle { font-size: 13px; color: var(--text-muted); }
@@ -1111,12 +1147,36 @@ input:focus, select:focus {
   padding: 16px 20px;
   background: linear-gradient(180deg, rgba(13, 8, 26, 0.86), rgba(13, 8, 26, 0.98));
 }
-.ql-shops-grid { grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); }
+.ql-shops-grid { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
 .shop-head {
   display: flex;
   gap: 12px;
-  align-items: center;
+  align-items: flex-start;
   margin-bottom: 10px;
+}
+.ql-shops-grid .shop-head { height: 74px; }
+.ql-shops-grid .shop-head .card-title { height: 41px; }
+#ql-taste-out .card-top {
+  height: 26px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+#ql-taste-out .shop-head { height: 68px; }
+.shop-desc-group {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 12px;
+}
+.shop-cta-btn {
+  margin-top: auto !important;
+  width: 100%;
+  justify-content: center;
 }
 .shop-icon {
   width: 64px;
@@ -1148,7 +1208,7 @@ input:focus, select:focus {
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
   gap: 12px;
 }
-.rank-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.rank-head { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 10px; height: 64px; }
 .rank-crest { width: 50px; height: 50px; object-fit: contain; }
 .prob-bar {
   display: flex;
