@@ -649,7 +649,7 @@ function renderPets() {
           ? (p.evo ? 'evo' : 'base')
           : (p.hn ? 'hn' : p.evo ? 'evo' : 'base');
       const st = getPetFormStats(p, defaultForm);
-      const tightCls = p.pet_type === 'cuu_vi_hong_ho' && defaultForm === 'evo' ? 'art-tight-fit' : '';
+      const tightCls = p.pet_type === 'cuu_vi_hong_ho' && defaultForm !== 'hn' ? 'art-tight-fit' : '';
       const ringHtml = hasHnRing
         ? `<img class="hn-outer-ring" src="${esc(p.cosmetics.outer_ring_url)}" alt="" loading="lazy" aria-hidden="true">`
         : '';
@@ -1168,7 +1168,7 @@ function renderPetModal(pet, form) {
           ${renderElementPill(pet.element)}
           ${pet.is_unique ? '<span class="pill rar-unique_supreme">Độc Nhất</span>' : ''}
         </div>
-        <img class="modal-stage-art ${pet.pet_type === 'cuu_vi_hong_ho' && safeForm === 'evo' ? 'art-tight-fit' : ''}" src="${esc(st.img)}" alt="${esc(st.title)}">
+        <img class="modal-stage-art ${pet.pet_type === 'cuu_vi_hong_ho' && safeForm !== 'hn' ? 'art-tight-fit' : ''}" src="${esc(st.img)}" alt="${esc(st.title)}">
         ${frameLayer}
         <div class="stage-bottom-bar">
           ${frameToggleBtn}
@@ -1548,7 +1548,7 @@ function renderCompareBoard() {
         <button type="button" class="btn-ghost btn-sm" data-open-kind="pet" data-open-id="${esc(pet.pet_type)}" data-open-form="${form}">Mở /info</button>
       </div>
       <div class="card-stage ${pet.hn && pet.cosmetics?.outer_ring_url ? 'has-hn-ring' : ''}" style="max-width:260px;margin:0 auto 12px">
-        <img class="card-art" src="${esc(st.img)}" alt="${esc(st.title)}">
+        <img class="card-art ${pet.pet_type === 'cuu_vi_hong_ho' && form !== 'hn' ? 'art-tight-fit' : ''}" src="${esc(st.img)}" alt="${esc(st.title)}">
         ${pet.hn && pet.cosmetics?.outer_ring_url ? `<img class="hn-outer-ring" src="${esc(pet.cosmetics.outer_ring_url)}" alt="">` : ''}
       </div>
       <h3 class="card-title" style="text-align:center;font-size:19px">${esc(st.title)}</h3>

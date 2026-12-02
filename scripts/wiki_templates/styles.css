@@ -547,8 +547,8 @@ input:focus, select:focus {
 }
 .card-stage.has-hn-ring .card-art.art-tight-fit,
 .modal-stage.frame-on .modal-stage-art.art-tight-fit {
-  width: 72%;
-  height: 72%;
+  width: 68%;
+  height: 68%;
   -webkit-mask-image: radial-gradient(circle closest-side at 50% 50%, #000 90%, transparent 98%);
   mask-image: radial-gradient(circle closest-side at 50% 50%, #000 90%, transparent 98%);
 }
