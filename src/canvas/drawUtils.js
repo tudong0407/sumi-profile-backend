@@ -521,6 +521,41 @@ export function sharpenCanvas(canvas, amount = 0.22) {
 }
 
 /**
+ * Downscale mipmap nhiều bước (giảm 50% mỗi bước) tránh vỡ nét / răng cưa khi vẽ sprite 1024px+ vào ô nhỏ.
+ */
+export function drawImageSmooth(ctx, img, x, y, drawW, drawH, pixelScale = 1) {
+  if (!img || !ctx) return;
+  const scale = Math.max(0.5, Number(pixelScale) || 1);
+  const targetRealW = Math.max(16, drawW * scale);
+  const targetRealH = Math.max(16, drawH * scale);
+  let cur = img;
+  let curW = Number(img.width || 0);
+  let curH = Number(img.height || 0);
+
+  let steps = 0;
+  while (steps < 4 && curW > targetRealW * 1.95 && curH > targetRealH * 1.95) {
+    const nextW = Math.max(Math.round(targetRealW * 1.25), Math.floor(curW * 0.5));
+    const nextH = Math.max(Math.round(targetRealH * 1.25), Math.floor(curH * 0.5));
+    if (nextW >= curW || nextH >= curH) break;
+    const off = createCanvas(nextW, nextH);
+    const octx = off.getContext('2d');
+    octx.imageSmoothingEnabled = true;
+    octx.imageSmoothingQuality = 'high';
+    octx.drawImage(cur, 0, 0, nextW, nextH);
+    cur = off;
+    curW = nextW;
+    curH = nextH;
+    steps += 1;
+  }
+
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(cur, x, y, drawW, drawH);
+  ctx.restore();
+}
+
+/**
  * Kết xuất Canvas ra Buffer chuẩn PNG hoặc WebP bất đồng bộ (không khóa Event Loop)
  */
 export async function encodeCanvas(canvas, format = 'png', webpQuality = 85) {
@@ -564,7 +599,9 @@ export function withCanvasRenderSlot(dedupKeyOrFn, maybeFn) {
   }
 
   const exec = (async () => {
-    while (activeCanvasRenders >= CANVAS_SAFETY_CAPS.MAX_CONCURRENT) {
+    const rawConc = Number(getRuntimeConfig('canvas_render')?.maxConcurrency || CANVAS_SAFETY_CAPS.MAX_CONCURRENT);
+    const maxConcurrent = Number.isFinite(rawConc) ? Math.min(4, Math.max(1, Math.floor(rawConc))) : CANVAS_SAFETY_CAPS.MAX_CONCURRENT;
+    while (activeCanvasRenders >= maxConcurrent) {
       await new Promise((resolve) => canvasWaitQueue.push(resolve));
     }
     activeCanvasRenders += 1;

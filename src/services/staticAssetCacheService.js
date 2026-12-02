@@ -20,10 +20,15 @@ import {
   renderWikiItemCard,
   renderWikiPetCard,
 } from '../canvas/wikiRenderer.js';
-import { getRuntimeConfigRevision } from './runtimeConfigService.js';
+import { getRuntimeConfig, getRuntimeConfigRevision } from './runtimeConfigService.js';
 
 export const STATIC_CACHE_VERSION = `${LATEST_VERSION}-v170-s8`;
 export const RAM_CACHE_BYTE_BUDGET = 40 * 1024 * 1024;
+export function getRamCacheByteBudget() {
+  const mb = Number(getRuntimeConfig('canvas_render')?.ramCacheBudgetMb || 0);
+  if (Number.isFinite(mb) && mb >= 16) return Math.min(256, Math.round(mb)) * 1024 * 1024;
+  return RAM_CACHE_BYTE_BUDGET;
+}
 export const CACHE_DIR = path.resolve('cache', 'prerendered');
 export const MANIFEST_PATH = path.join(CACHE_DIR, 'manifest.json');
 
@@ -66,7 +71,7 @@ function getTotalRamCacheBytes() {
   return total;
 }
 
-export function evictRamCachesToBudget(budgetBytes = RAM_CACHE_BYTE_BUDGET) {
+export function evictRamCachesToBudget(budgetBytes = getRamCacheByteBudget()) {
   const budget = Math.max(0, Number(budgetBytes) || 0);
   let total = getTotalRamCacheBytes();
   while (total > budget) {
@@ -578,7 +583,7 @@ export function getPrerenderStatus() {
     uniqueRamEntries: uniqueRamCache.size,
     dynamicRamEntries: dynamicRamCache.size,
     ramCacheBytes: getTotalRamCacheBytes(),
-    ramCacheBudgetBytes: RAM_CACHE_BYTE_BUDGET,
+    ramCacheBudgetBytes: getRamCacheByteBudget(),
     running: prerenderState.running,
     ready: prerenderState.ready,
     uniqueWarmed: prerenderState.uniqueWarmed,

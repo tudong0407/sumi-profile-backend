@@ -631,8 +631,8 @@ export async function renderElementalChart(options = {}) {
   });
   ctx.restore();
 
-    if (dims.shouldSharpen) {
-      sharpenCanvas(canvas, 0.2);
+    if (dims.shouldSharpen && Math.min(dims.effScaleX || 1, dims.effScaleY || 1) < 1.35) {
+      sharpenCanvas(canvas, 0.06);
     }
     return encodeCanvas(canvas, options.format || 'png', options.webpQuality ?? dims.webpQuality);
   });
@@ -896,8 +896,8 @@ export async function renderWikiItemCard(itemData, options = {}) {
   }
   ctx.restore();
 
-    if (dims.shouldSharpen) {
-      sharpenCanvas(canvas, 0.22);
+    if (dims.shouldSharpen && Math.min(dims.effScaleX || 1, dims.effScaleY || 1) < 1.35) {
+      sharpenCanvas(canvas, 0.06);
     }
     return encodeCanvas(canvas, options.format || 'png', options.webpQuality ?? dims.webpQuality);
   });
@@ -1218,8 +1218,8 @@ export async function renderWikiPetCard(petData, options = {}) {
   }
   ctx.restore();
 
-    if (dims.shouldSharpen) {
-      sharpenCanvas(canvas, 0.25);
+    if (dims.shouldSharpen && Math.min(dims.effScaleX || 1, dims.effScaleY || 1) < 1.35) {
+      sharpenCanvas(canvas, 0.06);
     }
     return encodeCanvas(canvas, options.format || 'png', options.webpQuality ?? dims.webpQuality);
   });

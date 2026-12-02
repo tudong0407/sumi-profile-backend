@@ -2561,7 +2561,9 @@ export function computeScaledPetBaseStats(baseMeta = {}, level = 1, star = 1, is
   const baseDef = Math.max(10, Number(baseMeta.base_def ?? baseMeta.def ?? 100));
   const baseSpd = Math.max(10, Number(baseMeta.base_spd ?? baseMeta.spd ?? 100));
   const mult = 1 + (lvl - 1) * PET_LEVEL_GROWTH_STEP + (st - 1) * PET_STAR_GROWTH_STEP;
-  const evo = isEvolved && baseMeta?.pet_type ? ALL_PET_EVOLUTIONS[baseMeta.pet_type] : null;
+  const evo = isEvolved && baseMeta?.pet_type
+    ? (baseMeta.pet_type === 'cuu_vi_hong_ho' ? FUYUMI_SUPREME_EVOLUTION : ALL_PET_EVOLUTIONS[baseMeta.pet_type])
+    : null;
   const hn = isHonNguyen && baseMeta?.pet_type ? ALL_V20_HON_NGUYEN_BY_PET[baseMeta.pet_type] : null;
   const evoAtkMult = (evo ? Number(evo.stat_mult?.atk || 1) : 1) * (hn ? Number(hn.stat_mult?.atk || 1) : 1);
   const evoDefMult = (evo ? Number(evo.stat_mult?.def || 1) : 1) * (hn ? Number(hn.stat_mult?.def || 1) : 1);

@@ -1576,6 +1576,8 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
       base_spd: target.spd || 650,
     };
     const scaled = computeScaledPetBaseStats(baseMeta, lvl, star, true, true);
+    const hnMultAvg = Number(hnEntry?.stat_mult?.atk || 1.48);
+    const nextPowerScore = Math.max(scaled.power_score, Math.round(Number(target.power_score || 0) * hnMultAvg));
     const baseEvo = target.pet_type === 'cuu_vi_hong_ho' ? FUYUMI_SUPREME_EVOLUTION : ALL_PET_EVOLUTIONS[target.pet_type];
     const upgradedUlt = baseEvo?.ultimate ? upgradeHonNguyenUltimateDef(baseEvo.ultimate) : null;
 
@@ -1594,7 +1596,7 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
           atk: scaled.atk,
           def: scaled.def,
           spd: scaled.spd,
-          power_score: scaled.power_score,
+          power_score: nextPowerScore,
         }).eq('pet_id', target.pet_id),
       ]);
       assertEvoDbOk(uRes, 'evolveHonNguyen:user');
@@ -1611,7 +1613,7 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
       target.atk = scaled.atk;
       target.def = scaled.def;
       target.spd = scaled.spd;
-      target.power_score = scaled.power_score;
+      target.power_score = nextPowerScore;
     }
     if (target.is_active && supabase) {
       await onActivePetOrPowerChanged(cleanId, { now });

@@ -497,6 +497,26 @@ export const RUNTIME_CONFIG_SCHEMA = {
     label: 'Cấu Hình Ảnh & Render WebP',
     group: 'system',
     fields: {
+      maxConcurrency: {
+        type: 'integer',
+        default: 2,
+        min: 1,
+        max: 4,
+        step: 1,
+        visibility: 'public',
+        label: 'Luồng Render Song Song (% CPU)',
+        unit: 'luồng',
+      },
+      ramCacheBudgetMb: {
+        type: 'integer',
+        default: 40,
+        min: 16,
+        max: 256,
+        step: 8,
+        visibility: 'public',
+        label: 'Giới Hạn RAM Cache Ảnh',
+        unit: 'MB',
+      },
       targets: {
         type: 'canvas_targets',
         default: CANVAS_RENDER_DEFAULTS,

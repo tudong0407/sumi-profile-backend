@@ -14,6 +14,7 @@ import {
   drawAutoFitSingleLineText,
   drawAutoFitIconText,
   sharpenCanvas,
+  drawImageSmooth,
   encodeCanvas,
   createConfiguredCanvas,
   extractCanvasOverrides,
@@ -193,9 +194,9 @@ export async function renderProfileCard(data, options = {}) {
   const senseAsset = dl.sense?.sense_id ? `domains/${dl.sense.sense_id}.png` : null;
   const realmAsset = dl.realm?.realm_id ? `domains/${dl.realm.realm_id}.png` : null;
 
-  const petIconRel = petType === 'cuu_vi_hong_ho'
-    ? resolvePetSplashAsset('cuu_vi_hong_ho', true, 'badges/su_fox_mascot.png', petIsHonNguyen || isOwner)
-    : (petType && resolveAssetPath(`pets/icons/${petType}.png`) ? `pets/icons/${petType}.png` : 'badges/su_fox_mascot.png');
+  const petIconRel = (petType && resolveAssetPath(`pets/icons/${petType}.png`))
+    ? `pets/icons/${petType}.png`
+    : 'badges/su_fox_mascot.png';
 
   const ringFile = (() => {
     const rId = String(data.marry_ring_id || data.married?.ring_id || '').toLowerCase();
@@ -715,11 +716,10 @@ export async function renderProfileCard(data, options = {}) {
       });
     }
 
-    // Vẽ Bé Pet Chibi tách nền ngay CHÍNH GIỮA khung
+    // Vẽ Bé Pet Chibi tách nền ngay CHÍNH GIỮA khung (mipmap nhiều bước tránh vỡ nét line-art)
     if (hasPetImg) {
-      // Giữ tỉ lệ khung hình (Aspect Ratio) & phóng to cân đối lấp đầy Khung Linh Thú
-      const maxW = petFrameW - 14;
-      const maxH = petFrameH - 12;
+      const maxW = petFrameW - 8;
+      const maxH = petFrameH - 6;
       const imgAspect = petImg.width / petImg.height;
       let drawW, drawH;
       if (imgAspect > (maxW / maxH)) {
@@ -731,12 +731,8 @@ export async function renderProfileCard(data, options = {}) {
       }
       const petDrawX = petFrameX + (petFrameW - drawW) / 2;
       const petDrawY = petFrameY + (petFrameH - drawH) / 2 + 2;
-
-      ctx.save();
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(petImg, petDrawX, petDrawY, drawW, drawH);
-      ctx.restore();
+      const renderPixelScale = Math.max(dims?.effScaleX || 1, dims?.effScaleY || 1);
+      drawImageSmooth(ctx, petImg, petDrawX, petDrawY, drawW, drawH, renderPixelScale);
     }
 
     // Vẽ Huy hiệu Độ hiếm trên đỉnh Khung Pet (theo màu phẩm chất + cảnh báo Bất Mãn)
@@ -1362,9 +1358,9 @@ export async function renderProfileCard(data, options = {}) {
   });
   ctx.restore();
 
-    // Xuất ra PNG hoặc WebP Buffer (chỉ sharpen khi dims.shouldSharpen = true)
-    if (dims.shouldSharpen) {
-      sharpenCanvas(canvas, 0.22);
+    // Chỉ sharpen cực nhẹ ở scale < 1.35 để không làm rổ / vỡ nét line-art Pet ở High-DPI (2000x1000)
+    if (dims.shouldSharpen && Math.min(dims.effScaleX || 1, dims.effScaleY || 1) < 1.35) {
+      sharpenCanvas(canvas, 0.06);
     }
     return encodeCanvas(canvas, options.format || 'png', options.webpQuality ?? dims.webpQuality);
   });
