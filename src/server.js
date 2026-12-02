@@ -667,6 +667,10 @@ app.get('/health', (req, res) => {
     version: '1.0.0',
     update_version: LATEST_VERSION,
     prerender,
+    r2: {
+      enabled: Boolean(cat.ENABLE_R2_CDN),
+      cdnBase: cat.R2_PUBLIC_BASE_URL,
+    },
     memory: {
       rss_mb: toMb(mem.rss),
       heap_used_mb: toMb(mem.heapUsed),

@@ -4,6 +4,8 @@
  * 31 Linh Vực + 16 Thần Thức + 16 Thần Cảnh, Nông Trại (/farm, /exchange), và hệ thống SuMi Family (Update v1.3).
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
 import { em, tierEmoji, tierEmojiKey, roleTierEmoji, roleTierEmojiKey, itemEmoji, itemEmojiKey, petEmoji, petEmojiKey, ringEmoji, elementEmoji, gradeEmoji, gradeEmojiKey, domainEmoji, domainEmojiKey, senseEmoji, senseEmojiKey, realmEmojiById, realmEmojiKeyById, farmEmoji, uiEm } from '../config/emojiHelper.js';
 import { V15_AVATAR_FRAME_SPECS } from './v15AssetsCatalog.js';
 import { buildV18BondAvatarFrames, V20_MERCHANT_AVATAR_FRAMES } from './v18BondFrameCatalog.js';
