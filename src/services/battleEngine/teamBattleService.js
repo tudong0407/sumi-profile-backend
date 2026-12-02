@@ -33,6 +33,20 @@ import {
   clearDodgeAtkSteals,
 } from './haxEngine.js';
 import {
+  getTierRank,
+  getGenesisSkillMeta,
+  getLaw2OffensiveSuppression,
+  guardGenesisIncomingHpChange,
+  resetTurnGenesisBudgets,
+  initGenesisBattleState,
+  triggerGenesisBattleStart,
+  triggerGenesisPreAttack,
+  triggerGenesisTurnEnd,
+  consumeGenesisExtraHits,
+  getGenesisFirstStrikeTier,
+  hasGenesisActiveUnit,
+} from './genesisEngine.js';
+import {
   createUltimateState,
   tickUltimateTurn,
   recordUltimateCombatMetrics,
@@ -110,7 +124,7 @@ function normalizeUnitPetAndPower(u) {
   };
   const computedPower = Number(u.powerScore || u.power || 0)
     || (Number(u.atk || 0) * 3 + Number(u.def || 0) * 2 + Number(u.spd || 0) * 2 + normalizedPet.level * 50);
-  return {
+  const normalizedOut = {
     ...u,
     petType,
     isEvolved,
@@ -120,6 +134,9 @@ function normalizeUnitPetAndPower(u) {
     pet: normalizedPet,
     powerScore: Math.max(100, Math.round(computedPower)),
   };
+  normalizedOut.tierRank = Number(u.tierRank ?? getTierRank(normalizedOut));
+  normalizedOut.genesisSkill = u.genesisSkill || getGenesisSkillMeta(normalizedOut) || null;
+  return normalizedOut;
 }
 
 export function cacheTeamBattle(battleId, result) {
@@ -292,6 +309,12 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
 
   const leaderA = teamA[0];
   const leaderB = teamB[0];
+  const gCtxOpts = {
+    mode: opts.mode || (teamB.length === 1 && teamB[0]?.isBoss ? '3vBoss' : '3v3'),
+    dungeonRules: Boolean(opts.dungeonRules),
+  };
+
+  initGenesisBattleState(teamA, teamB, gCtxOpts);
 
   // Chỉ sử dụng DUY NHẤT Linh Vực của Đội Trưởng mỗi phe!
   const domainState = initDomainBattleState(leaderA, leaderB);
@@ -317,8 +340,9 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       }
     }
   };
+  pushStartEvents(triggerGenesisBattleStart(teamA, teamB, rng, gCtxOpts));
   if (leaderA && leaderB) {
-    pushStartEvents(triggerBattleStart(leaderA, leaderB, rng));
+    pushStartEvents(triggerBattleStart(leaderA, leaderB, rng, gCtxOpts));
     const bossAntiImm = Number(leaderB.bossConfig?.antiImmortalityStartTurns || 0);
     if (leaderB.isBoss && bossAntiImm > 0) {
       for (const ally of teamA.slice(1)) {
@@ -341,11 +365,17 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       equipment: enemyLeader.equipment || {},
       hax: enemyLeader.hax || {},
       petType: enemyLeader.petType || enemyLeader.pet?.pet_type || '',
+      petRarityKey: enemyLeader.petRarityKey || enemyLeader.pet?.rarity_key || 'common',
+      isEvolved: Boolean(enemyLeader.isEvolved),
+      isHonNguyen: Boolean(enemyLeader.isHonNguyen),
+      isBoss: Boolean(enemyLeader.isBoss),
+      bossTierCode: enemyLeader.bossTierCode || null,
+      pet: enemyLeader.pet || null,
       domainLoadout: enemyLeader.domainLoadout || {},
       domainRuntime: enemyLeader.domainRuntime || { own: null, incomingDebuffs: {} },
       state: createInitialCombatState(),
     };
-    pushStartEvents(triggerBattleStart(unit, dummyEnemy, rng), unit.id);
+    pushStartEvents(triggerBattleStart(unit, dummyEnemy, rng, gCtxOpts), unit.id);
     for (const [srcId, pSrc] of Object.entries(dummyEnemy.state.poisonSources || {})) {
       applyPoisonSource(enemyLeader, `${unit.id}_${srcId}`, pSrc);
     }
@@ -407,6 +437,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
   for (let turn = 1; turn <= maxTurns; turn += 1) {
     if (!isTeamAlive(teamA) || !isTeamAlive(teamB)) break;
     turnCount = turn;
+    resetTurnGenesisBudgets([...teamA, ...teamB], turn);
     const prevAHp = teamA.map((u) => u.currentHp);
     const prevBHp = teamB.map((u) => u.currentHp);
 
@@ -415,7 +446,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
 
     // 1. Pha Linh Vực Đội Trưởng (Hiệp >= 2, bao gồm Đạo Áp!)
     if (turn >= 2) {
-      const domEvents = processTurnDomainPhase(turn, leaderA, leaderB, domainState, rng);
+      const domEvents = processTurnDomainPhase(turn, leaderA, leaderB, domainState, rng, gCtxOpts);
       for (const ev of domEvents) {
         turnEvents.push(ev);
         if (ev.desc || ev.skill) {
@@ -426,9 +457,17 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
         }
       }
 
-      // Đảm bảo currentHp không vượt maxHp sau khi Linh Vực cắt giảm MaxHP
+      // Đảm bảo currentHp không vượt maxHp sau khi Linh Vực cắt giảm MaxHP (qua guardGenesisIncomingHpChange)
       for (const u of [...teamA, ...teamB]) {
-        if (u.currentHp > u.maxHp) u.currentHp = u.maxHp;
+        if (u.currentHp > u.maxHp) {
+          const oppLeader = u.side === 'A' ? leaderB : leaderA;
+          guardGenesisIncomingHpChange(u, u.currentHp - u.maxHp, turn, {
+            attacker: oppLeader,
+            minHp: 1,
+            channel: 'domain_maxhp_clamp',
+            ...gCtxOpts,
+          });
+        }
       }
 
       // Lan tỏa Buff/Debuff Linh Vực Đội Trưởng cho toàn bộ thành viên trong đội (clone riêng để không dùng chung object mutable)
@@ -437,8 +476,8 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       for (const u of teamA) u.domainRuntime = u === leaderA ? runtimeA : cloneDomainRuntime(runtimeA);
       for (const u of teamB) u.domainRuntime = u === leaderB ? runtimeB : cloneDomainRuntime(runtimeB);
 
-      // DoT Linh Vực lên các đồng đội khác ngoài Đội Trưởng (tôn trọng Bất Tử + Kháng DoT + Shield Wrapper!)
-      for (const [allies, enemyRuntime] of [[teamA.slice(1), runtimeB], [teamB.slice(1), runtimeA]]) {
+      // DoT Linh Vực lên các đồng đội khác ngoài Đội Trưởng (tôn trọng Bất Tử + Kháng DoT + Shield Wrapper + Guard!)
+      for (const [allies, enemyRuntime, enemyLeader] of [[teamA.slice(1), runtimeB, leaderB], [teamB.slice(1), runtimeA, leaderA]]) {
         const dotPct = Number(enemyRuntime?.own?.debuffsOnEnemy?.dotMaxHpPct || 0);
         if (dotPct > 0) {
           for (const member of allies) {
@@ -452,6 +491,9 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
                   pierceRatio: dotPierce,
                   ignoresShield: dotPierce >= 1,
                   minHp: 1,
+                  turnNumber: turn,
+                  attacker: enemyLeader,
+                  ...gCtxOpts,
                 });
                 const shTag = dotAbs.absorbed > 0 ? ` *(khiên chặn ${dotAbs.absorbed.toLocaleString('vi-VN')})*` : '';
                 thisTurnLines.push(`  • ${em('su_el_hoa')} **[Thiêu Đốt Vực]** **${member.name}** chịu \`-${dotAbs.hpLoss.toLocaleString('vi-VN')} HP\`${shTag} *(còn ${member.currentHp.toLocaleString('vi-VN')}/${member.maxHp.toLocaleString('vi-VN')})*`);
@@ -462,9 +504,12 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       }
     }
 
-    // 2. Sắp xếp tất cả đấu thủ còn sống theo SPD giảm dần (Lôi Quang Tốc ưu tiên đầu)
+    // 2. Sắp xếp tất cả đấu thủ còn sống theo SPD giảm dần (Tiên Thủ Hồn Nguyên & Lôi Quang Tốc ưu tiên đầu)
     const livingAll = [...teamA, ...teamB].filter((u) => u.currentHp > 0);
     livingAll.sort((u1, u2) => {
+      const g1 = getGenesisFirstStrikeTier(u1, turn);
+      const g2 = getGenesisFirstStrikeTier(u2, turn);
+      if (g1 !== g2) return g2 - g1;
       const p1 = hasThunderFirstStrike(u1) ? 1 : 0;
       const p2 = hasThunderFirstStrike(u2) ? 1 : 0;
       if (p1 !== p2) return p2 - p1;
@@ -478,6 +523,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       const actor = livingAll[actorIdx];
       if (actor.currentHp <= 0) continue;
       const enemies = actor.side === 'A' ? teamB : teamA;
+      const alliesTeam = actor.side === 'A' ? teamA : teamB;
       const target = pickFrontlineTarget(enemies);
       if (!target) break;
 
@@ -486,14 +532,18 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       if (actorIdx === 0) {
         recordUltimateCombatMetrics(actor, target, { firstStrike: true });
       }
-      const turnStartRes = triggerTurnStart(actor, target, rng, turn);
+      const turnStartRes = triggerTurnStart(actor, target, rng, turn, {
+        ...gCtxOpts,
+        allies: alliesTeam,
+        enemies,
+      });
       for (const ev of turnStartRes?.events || []) {
         if (ev?.desc || ev?.skill) {
           thisTurnLines.push(`  • ${em('su_sparkle')} **[Đầu lượt ${actor.name}]** ${ev.desc || ev.skill}`);
         }
       }
       if (actor.currentHp <= 0) {
-        const liSelf = triggerLethalInterception(actor, target, rng, turn);
+        const liSelf = triggerLethalInterception(actor, target, rng, turn, gCtxOpts);
         if (liSelf.survived && liSelf.skill) {
           thisTurnLines.push(`  • ${em('su_shield_def')} **[Bất Tử]** **${actor.name}**: ${liSelf.skill}`);
         }
@@ -511,12 +561,16 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
         forcedDamage = null,
         forcedDefPiercePct = 0,
         forcedShieldPiercePct = 0,
+        forcedShieldDamageMult = 1.0,
         forcedDodgeIgnorePct = 0,
         rollForcedDodge = false,
         extraLabel = null,
         allowAoe = true,
+        isExtraStrike = false,
       }) => {
         const strikerOwnBuffs = striker.domainRuntime?.own?.buffs || {};
+        const strikerAllies = striker.side === 'A' ? teamA : teamB;
+        const strikerEnemies = striker.side === 'A' ? teamB : teamA;
         const elemAdv = getElementalAdvantage(
           striker.pet?.element || striker.element || 'Kim',
           defender.pet?.element || defender.element || 'Kim',
@@ -524,12 +578,30 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
 
         let attackPhase;
         if (forcedDamage !== null) {
-          const dodgeRes = rollForcedDodge && !elemAdv.isTrueDamage
+          const lawSup = getLaw2OffensiveSuppression(striker, defender, turn, gCtxOpts);
+          const genHitCtx = triggerGenesisPreAttack(striker, defender, {
+            critRateAdd: 0,
+            critDmgBonusPct: 0,
+            defPiercePct: 0,
+            shieldPiercePct: 0,
+            ignoreEnemyDmgRedPct: 0,
+            dodgeIgnorePct: 0,
+            forcedDodgeIgnore: false,
+            bypassGuaranteedDodge: false,
+            shieldDamageMult: 1.0,
+            lifestealPct: 0,
+            dmgMult: 1.0,
+            minElemMultiplier: 0,
+            bonusTrueDmg: 0,
+          }, rng, { ...gCtxOpts, turnNumber: turn, allies: strikerAllies, enemies: strikerEnemies });
+          const dodgeRes = rollForcedDodge && !elemAdv.isTrueDamage && !lawSup.ignoreDodge && !genHitCtx.forcedDodgeIgnore
             ? evaluateTargetDodgePhase(striker, defender, rng, {
-              extraDodgeIgnorePct: forcedDodgeIgnorePct,
+              extraDodgeIgnorePct: Math.max(forcedDodgeIgnorePct, Number(genHitCtx.dodgeIgnorePct || 0)),
+              dodgeMult: lawSup.dodgeMult ?? 1,
               turnNumber: turn,
               fastMode: false,
-              checkGuaranteedDodge: true,
+              ...gCtxOpts,
+              checkGuaranteedDodge: !(lawSup.bypassGuaranteedDodge || genHitCtx.bypassGuaranteedDodge),
             })
             : null;
           if (dodgeRes) {
@@ -539,21 +611,26 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
             const baseDef = elemAdv.isTrueDamage
               ? 0
               : Math.max(0, Math.round(defender.def * (1 - totalDefRed)));
-            const effDef = (forcedDefPiercePct || 0) >= 1.0 ? 0 : Math.floor(baseDef * (1 - Math.min(1, Math.max(0, forcedDefPiercePct || 0))));
-            const computedForcedDmg = Math.max(50, Math.floor((forcedDamage - effDef * 0.35) * (elemAdv.multiplier || 1)));
+            const effDefPierce = Math.min(1.0, Math.max(forcedDefPiercePct || 0, Number(genHitCtx.defPiercePct || 0)));
+            const effDef = effDefPierce >= 1.0 ? 0 : Math.floor(baseDef * (1 - effDefPierce));
+            const effElemMult = Math.max(Number(elemAdv.multiplier || 1), Number(genHitCtx.minElemMultiplier || 0));
+            const targetTrueRes = getTrueDamageResistPct(defender, striker, turn, gCtxOpts);
+            const computedForcedDmg = Math.max(50, Math.floor((forcedDamage - effDef * 0.35) * effElemMult * Number(genHitCtx.dmgMult || 1)))
+              + Math.floor(Number(genHitCtx.bonusTrueDmg || 0) * Math.max(0, 1 - targetTrueRes));
+            const mergedLabel = [extraLabel, ...(Array.isArray(genHitCtx.notes) ? genHitCtx.notes : [])].filter(Boolean).join(' + ') || null;
             attackPhase = {
               damage: computedForcedDmg,
               isCrit: false,
               isMiss: false,
-              shieldPiercePct: Math.min(1, Math.max(0, Number(forcedShieldPiercePct || 0) + Number(strikerOwnBuffs.shieldPiercePct || 0))),
-              shieldDamageMult: 1.0,
-              lifestealPct: 0,
+              shieldPiercePct: Math.min(1, Math.max(0, Number(forcedShieldPiercePct || 0) + Number(strikerOwnBuffs.shieldPiercePct || 0) + Number(genHitCtx.shieldPiercePct || 0))),
+              shieldDamageMult: Math.max(1.0, Number(forcedShieldDamageMult || 1.0), Number(genHitCtx.shieldDamageMult || 1.0)),
+              lifestealPct: Math.min(0.65, Number(genHitCtx.lifestealPct || 0)),
               onHitMaxHpHealPct: 0,
               applyOnHitEffects: null,
-              ignoreEnemyDmgRedPct: 0,
+              ignoreEnemyDmgRedPct: Math.min(1.0, Number(genHitCtx.ignoreEnemyDmgRedPct || 0)),
               isTrueDamage: Boolean(elemAdv.isTrueDamage),
               bonusTrueOnShieldBreakPct: 0,
-              haxTriggered: extraLabel || null,
+              haxTriggered: mergedLabel,
             };
           }
         } else {
@@ -562,7 +639,13 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
             multiplier: Number(elemAdv.multiplier || 1.0),
             isTrueDamage: Boolean(elemAdv.isTrueDamage),
             elementAdvantage: elemAdv.label,
-          }, { deferOnHitEffects: true, turnNumber: turn });
+          }, {
+            deferOnHitEffects: true,
+            turnNumber: turn,
+            allies: strikerAllies,
+            enemies: strikerEnemies,
+            ...gCtxOpts,
+          });
         }
 
         if (attackPhase.isMiss) {
@@ -579,6 +662,9 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
         const damageRecv = triggerDamageReceived(defender, attackPhase.damage, striker, rng, {
           ignoreEnemyDmgRedPct: attackPhase.ignoreEnemyDmgRedPct || 0,
           isTrueDamage: Boolean(attackPhase.isTrueDamage),
+          isCrit: Boolean(attackPhase.isCrit),
+          turnNumber: turn,
+          ...gCtxOpts,
         });
 
         const notes = [];
@@ -624,7 +710,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
 
           if (defender.shield === 0) {
             if (attackPhase.bonusTrueOnShieldBreakPct > 0) {
-              const breakBonus = Math.floor(defender.maxHp * attackPhase.bonusTrueOnShieldBreakPct * (1 - getTrueDamageResistPct(defender)));
+              const breakBonus = Math.floor(defender.maxHp * attackPhase.bonusTrueOnShieldBreakPct * (1 - getTrueDamageResistPct(defender, striker, turn, gCtxOpts)));
               dmgToApply += breakBonus;
               notes.push(`Vỡ Khiên +${breakBonus.toLocaleString('vi-VN')} ST Chuẩn`);
             }
@@ -632,11 +718,16 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
               const pct = defender.state.shieldExplodePct;
               defender.state.shieldExplodePct = 0;
               if (!isCombatantImmortal(striker)) {
-                const explodeDmg = Math.floor(defender.maxHp * pct * (1 - getTrueDamageResistPct(striker)));
-                striker.currentHp = Math.max(0, striker.currentHp - explodeDmg);
-                notes.push(`Nổ Hộ Thuẫn (-${explodeDmg.toLocaleString('vi-VN')} ST chuẩn, bỏ qua khiên)`);
+                const explodeDmg = Math.floor(defender.maxHp * pct * (1 - getTrueDamageResistPct(striker, defender, turn, gCtxOpts)));
+                const exRes = guardGenesisIncomingHpChange(striker, explodeDmg, turn, {
+                  attacker: defender,
+                  minHp: 0,
+                  channel: 'shield_explode',
+                  ...gCtxOpts,
+                });
+                if (exRes.appliedLoss > 0) notes.push(`Nổ Hộ Thuẫn (-${exRes.appliedLoss.toLocaleString('vi-VN')} ST chuẩn, bỏ qua khiên)`);
                 if (striker.currentHp <= 0) {
-                  const li = triggerLethalInterception(striker, defender, rng, turn);
+                  const li = triggerLethalInterception(striker, defender, rng, turn, gCtxOpts);
                   if (li.survived && li.skill) notes.push(li.skill);
                 }
               } else {
@@ -646,7 +737,13 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
           }
         }
 
-        defender.currentHp = Math.max(0, defender.currentHp - dmgToApply);
+        const gHitRes = guardGenesisIncomingHpChange(defender, dmgToApply, turn, {
+          attacker: striker,
+          minHp: 0,
+          channel: attackPhase.isTrueDamage ? 'true_damage' : 'direct_hit',
+          ...gCtxOpts,
+        });
+        dmgToApply = gHitRes.appliedLoss;
         recordUltimateCombatMetrics(striker, defender, {
           damageDealt: dmgToApply + absorbedByShield,
           isCrit: attackPhase.isCrit,
@@ -667,15 +764,23 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
           if (healAmt > 0) notes.push(`Hồi Đòn Đánh +${healAmt.toLocaleString('vi-VN')} HP`);
         }
 
-        // Phản sát thương (tôn trọng Bất Tử!)
+        // Phản sát thương (tôn trọng Bất Tử + Guard!)
         if (damageRecv.reflectedDamage > 0 && striker.currentHp > 0 && striker.id !== defender.id) {
           if (isCombatantImmortal(striker)) {
             notes.push('Kim Thân Miễn Nhiễm Phản Đòn');
           } else {
-            striker.currentHp = Math.max(0, striker.currentHp - damageRecv.reflectedDamage);
-            notes.push(`Phản Đòn -${damageRecv.reflectedDamage.toLocaleString('vi-VN')} ST (thẳng máu, bỏ qua khiên)`);
+            const refRes = guardGenesisIncomingHpChange(striker, damageRecv.reflectedDamage, turn, {
+              attacker: defender,
+              minHp: 0,
+              isReflect: true,
+              channel: 'reflect',
+              ...gCtxOpts,
+            });
+            if (refRes.appliedLoss > 0) {
+              notes.push(`Phản Đòn -${refRes.appliedLoss.toLocaleString('vi-VN')} ST (thẳng máu, bỏ qua khiên)`);
+            }
             if (striker.currentHp <= 0) {
-              const liActor = triggerLethalInterception(striker, defender, rng, turn);
+              const liActor = triggerLethalInterception(striker, defender, rng, turn, gCtxOpts);
               if (liActor.survived && liActor.skill) notes.push(liActor.skill);
             }
           }
@@ -690,13 +795,16 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
               damageType: 'counter_strike',
               pierceRatio: damageRecv.counterStrikeShieldPierce ?? 0.25,
               minHp: 0,
+              turnNumber: turn,
+              attacker: defender,
+              ...gCtxOpts,
             });
             if (striker.state?.ultimate?.active) striker.state.ultimate.dmgTaken += ctrRes.hpLoss + ctrRes.absorbed;
             if (defender.state?.ultimate?.active) defender.state.ultimate.dmgDealt += ctrRes.hpLoss + ctrRes.absorbed;
             const shTag = ctrRes.absorbed > 0 ? ` *(khiên chặn ${ctrRes.absorbed.toLocaleString('vi-VN')})*` : '';
             notes.push(`Phản Trảm -${ctrRes.hpLoss.toLocaleString('vi-VN')} ST${shTag}`);
             if (striker.currentHp <= 0) {
-              const liActor = triggerLethalInterception(striker, defender, rng, turn);
+              const liActor = triggerLethalInterception(striker, defender, rng, turn, gCtxOpts);
               if (liActor.survived && liActor.skill) notes.push(liActor.skill);
             }
           }
@@ -706,13 +814,22 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
         if (defender.currentHp > 0) {
           const postEvents = triggerPostDamage(defender, striker, {
             incomingDamage: dmgToApply + absorbedByShield,
+            damageDealt: dmgToApply,
+            absorbedByShield,
+            isCrit: Boolean(attackPhase.isCrit),
+            isExtraStrike: Boolean(isExtraStrike),
+            nullified: Boolean(damageRecv.nullified),
+            turnNumber: turn,
+            allies: strikerAllies,
+            enemies: strikerEnemies,
             rng,
+            ...gCtxOpts,
           }) || [];
           for (const pev of postEvents) {
             if (pev?.skill) notes.push(pev.skill);
           }
         } else {
-          const lethalInterception = triggerLethalInterception(defender, striker, rng, turn);
+          const lethalInterception = triggerLethalInterception(defender, striker, rng, turn, gCtxOpts);
           if (lethalInterception.survived && lethalInterception.skill) {
             notes.push(lethalInterception.skill);
             highlights.push(`**Hiệp ${turn}:** ${defender.name} kích hoạt **${lethalInterception.skill}**!`);
@@ -749,7 +866,11 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
             const splashParts = [];
             for (const ally of backline) {
               const rawSplash = Math.max(1, Math.round(attackPhase.damage * aoeSplashPct));
-              const splashRecv = triggerDamageReceived(ally, rawSplash, striker, rng, { isTrueDamage: false });
+              const splashRecv = triggerDamageReceived(ally, rawSplash, striker, rng, {
+                isTrueDamage: false,
+                turnNumber: turn,
+                ...gCtxOpts,
+              });
               let splashApply = Math.max(0, Number(splashRecv.finalDamage || 0));
               if ((ally.shield || 0) > 0 && splashApply > 0) {
                 if (ally.shield >= splashApply) {
@@ -760,9 +881,15 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
                   ally.shield = 0;
                 }
               }
-              ally.currentHp = Math.max(0, ally.currentHp - splashApply);
+              const spRes = guardGenesisIncomingHpChange(ally, splashApply, turn, {
+                attacker: striker,
+                minHp: 0,
+                channel: 'aoe_splash',
+                ...gCtxOpts,
+              });
+              splashApply = spRes.appliedLoss;
               if (ally.currentHp === 0) {
-                triggerLethalInterception(ally, striker, rng, turn);
+                triggerLethalInterception(ally, striker, rng, turn, gCtxOpts);
               }
               splashParts.push(`**${ally.name}** -${splashApply.toLocaleString('vi-VN')} *(còn ${ally.currentHp.toLocaleString('vi-VN')})*`);
             }
@@ -809,6 +936,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
             forcedDefPiercePct: 0.30,
             extraLabel: 'Lôi Kiếp Liên Hoàn (60% ATK • Xuyên 30% Giáp)',
             allowAoe: false,
+            isExtraStrike: true,
           });
         }
         if (actor.currentHp > 0 && actualTarget.currentHp > 0 && turn % 2 === 0 && hasItem(actor, 'soul_mythic_4')) {
@@ -819,6 +947,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
             forcedDefPiercePct: 0.50,
             extraLabel: 'Vạn Kiếm Quy Tông (70% ATK • Xuyên 50% Giáp)',
             allowAoe: false,
+            isExtraStrike: true,
           });
         }
         if (actor.currentHp > 0 && actualTarget.currentHp > 0 && (actor.state?.haxLockedTurns || 0) === 0) {
@@ -841,6 +970,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
                   rollForcedDodge: true,
                   extraLabel: h.extraStrike.label,
                   allowAoe: false,
+                  isExtraStrike: true,
                 });
               }
             }
@@ -853,15 +983,36 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
                 forcedShieldPiercePct: h.every2TurnStrike.shieldPierce || 0,
                 extraLabel: h.every2TurnStrike.label,
                 allowAoe: false,
+                isExtraStrike: true,
               });
             }
           }
+        }
+        const genExtras = consumeGenesisExtraHits(actor);
+        for (let ei = 0; ei < genExtras.length; ei += 1) {
+          if (actor.currentHp <= 0) break;
+          const gTarget = actualTarget.currentHp > 0 ? actualTarget : pickFrontlineTarget(enemies);
+          if (!gTarget) break;
+          const gh = genExtras[ei];
+          executeTeamStrike({
+            striker: actor,
+            defender: gTarget,
+            forcedDamage: Math.floor(actor.atk * Number(gh.atkRatio || 0.75)),
+            forcedDefPiercePct: Number(gh.defPierce || 0),
+            forcedShieldPiercePct: Number(gh.shieldPierce || 0),
+            forcedShieldDamageMult: Number(gh.shieldDamageMult || 1.0),
+            forcedDodgeIgnorePct: Number(gh.dodgeIgnore || 0),
+            rollForcedDodge: true,
+            extraLabel: gh.label || 'Hồn Nguyên Liên Kích',
+            allowAoe: false,
+            isExtraStrike: true,
+          });
         }
       }
 
       // Skill Ultimate Tái Kích Hoạt (40 Pet Tối Thượng Chân Thần & Cửu Vĩ Hồng Hồ)
       if (!turnStartRes?.attackSelf && actor.currentHp > 0 && actualTarget.currentHp > 0) {
-        const ultRes = tryTriggerUltimate(actor, actualTarget, { rng, turnNumber: turn });
+        const ultRes = tryTriggerUltimate(actor, actualTarget, { rng, turnNumber: turn, ...gCtxOpts });
         if (ultRes.triggered) {
           const ultSource = ultRes.nullifiedAndStolen ? actualTarget : actor;
           const ultVictim = ultRes.nullifiedAndStolen ? actor : actualTarget;
@@ -894,6 +1045,14 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
             });
           }
         }
+      }
+    }
+
+    const genEndEvents = triggerGenesisTurnEnd(teamA, teamB, rng, turn, gCtxOpts) || [];
+    for (const gev of genEndEvents) {
+      if (gev?.skill) {
+        thisTurnLines.push(`  • ${gev.skill}`);
+        turnEvents.push({ actor: gev.actor, action: 'genesis_phase', skill: gev.skill });
       }
     }
 
@@ -935,11 +1094,19 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
 
   const hpPctA = teamA.reduce((s, u) => s + u.currentHp, 0) / Math.max(1, teamA.reduce((s, u) => s + u.maxHp, 0));
   const hpPctB = teamB.reduce((s, u) => s + u.currentHp, 0) / Math.max(1, teamB.reduce((s, u) => s + u.maxHp, 0));
+  const rankAliveA = hasGenesisActiveUnit(teamA, gCtxOpts)
+    ? Math.max(...teamA.filter((u) => u && u.currentHp > 0).map((u) => getTierRank(u)))
+    : 0;
+  const rankAliveB = hasGenesisActiveUnit(teamB, gCtxOpts)
+    ? Math.max(...teamB.filter((u) => u && u.currentHp > 0).map((u) => getTierRank(u)))
+    : 0;
   const winnerSide = isTeamAlive(teamA) && !isTeamAlive(teamB)
     ? 'A'
     : !isTeamAlive(teamA) && isTeamAlive(teamB)
       ? 'B'
-      : hpPctA >= hpPctB ? 'A' : 'B';
+      : rankAliveA !== rankAliveB
+        ? (rankAliveA > rankAliveB ? 'A' : 'B')
+        : (hpPctA >= hpPctB ? 'A' : 'B');
 
   const battleId = crypto.randomBytes(6).toString('hex');
   const webLogUrl = `${PUBLIC_BASE_URL}/api/vein/battle/${battleId}/view`;
@@ -1031,6 +1198,9 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       fatiguePenaltyPct: u.fatiguePenaltyPct || 0,
       isLeader: u.slotIndex === 0,
       isBoss: Boolean(u.isBoss),
+      isHonNguyen: Boolean(u.isHonNguyen),
+      tierRank: Number(u.tierRank ?? getTierRank(u)),
+      genesisSkill: u.genesisSkill || getGenesisSkillMeta(u) || null,
     })),
     teamB: teamB.map((u) => ({
       id: u.id,
@@ -1054,6 +1224,9 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       isLeader: u.slotIndex === 0,
       isBoss: Boolean(u.isBoss),
       bossImageFile: u.bossImageFile || null,
+      isHonNguyen: Boolean(u.isHonNguyen),
+      tierRank: Number(u.tierRank ?? getTierRank(u)),
+      genesisSkill: u.genesisSkill || getGenesisSkillMeta(u) || null,
     })),
     leaderDomainA: leaderDomA
       ? {
@@ -1239,6 +1412,9 @@ function buildTeamStructuredUnits(units = [], leaderDomObj = null) {
       playerName: u.name || 'Tu Sĩ',
       petIconTag: petEmoji(p.pet_type, em('su_pet_paw'), Boolean(p.is_evolved || u.isEvolved), Boolean(p.is_hon_nguyen || u.isHonNguyen)),
       petName: p.pet_name || catPet?.pet_name || 'Linh Thú',
+      isHonNguyen: Boolean(p.is_hon_nguyen || u.isHonNguyen),
+      tierRank: Number(u.tierRank ?? getTierRank(u)),
+      genesisSkill: u.genesisSkill || getGenesisSkillMeta(u) || null,
       metaLine: `${p.rarity || catPet?.rarity || 'Phàm Phẩm'} • Hệ ${p.element || catPet?.element || 'Thổ'} • Lv.${p.level || 1} • ${p.star || 1}★`,
       stats: { atk: u.atk || 0, def: u.def || 0, spd: u.spd || 0, hp: u.maxHp || 0 },
       fatiguePct: Number(u.fatiguePenaltyPct || 0),

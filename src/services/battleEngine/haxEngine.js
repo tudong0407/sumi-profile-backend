@@ -10,6 +10,23 @@
  */
 
 import { getCombatantV13HaxList } from './v13HaxRegistry.js';
+import {
+  getTierRank,
+  isLaw2Superior,
+  getLaw2OffensiveSuppression,
+  guardGenesisIncomingHpChange,
+  triggerGenesisTurnStart,
+  triggerGenesisPreAttack,
+  triggerGenesisReceiveDamage,
+  triggerGenesisPostDamage,
+  triggerGenesisFatalCheck,
+  onGenesisHealApplied,
+  onGenesisShieldGained,
+  onGenesisCleanseApplied,
+  checkGenesisCleanseTrap,
+  checkGenesisSakuraSeal,
+  isLaw2ImmortalitySuppressed,
+} from './genesisEngine.js';
 
 const MAX_STACKED_POISON_PCT = 0.28;
 const MAX_STACKED_BURN_PCT = 0.28;
@@ -100,9 +117,11 @@ function getDomainIncomingDebuffs(combatant) {
 }
 
 export function getHaxProcMultiplier(combatant) {
-  const ownBoost = Number(getDomainOwnBuffs(combatant).haxProcBonusPct || 0);
-  const enemyFail = Number(getDomainIncomingDebuffs(combatant).haxFailPct || 0);
-  return Math.max(0.25, (1 + ownBoost) * (1 - enemyFail));
+  const ownBoost = Number(getDomainOwnBuffs(combatant).haxProcBonusPct || 0)
+    + Number(combatant?.state?.genesis?.haxProcBonus || 0);
+  const enemyFail = Number(getDomainIncomingDebuffs(combatant).haxFailPct || 0)
+    + Number(combatant?.state?.genesis?.haxProcPenalty || 0);
+  return Math.max(0.25, (1 + ownBoost) * Math.max(0.25, 1 - enemyFail));
 }
 
 export function isCombatantImmortal(combatant) {
@@ -120,13 +139,19 @@ export function tickEndOfTurnImmortality(combatant, turnNumber = 1) {
   }
 }
 
-export function getTrueDamageResistPct(combatant) {
+export function getTrueDamageResistPct(combatant, attacker = null, turnNumber = 1, opts = {}) {
   if (!combatant) return 0;
+  if (combatant.state?.genesis?.antiTrueResistSuppressed) return 0;
+  if (attacker && getLaw2OffensiveSuppression(attacker, combatant, turnNumber, opts).ignoreTrueDmgResist) {
+    return 0;
+  }
   const v13TrueRes = sumV13Prop(getActiveV13List(combatant), 'trueDmgResistPct');
   const domTrueRes = Number(getDomainOwnBuffs(combatant).trueDmgResistPct || 0);
   const bossTrueRes = Number(combatant.bossConfig?.trueDamageResistPct || 0);
   const ultTrueRes = combatant.state?.ultTrueDmgResistTurns > 0 ? Number(combatant.state.ultTrueDmgResistPct || 0) : 0;
-  return Math.min(0.65, v13TrueRes + domTrueRes + bossTrueRes + ultTrueRes);
+  const genTrueRes = Number(combatant.state?.genesis?.trueDmgResistBonus || 0);
+  const cap = getTierRank(combatant) >= 5 ? 1.0 : 0.65;
+  return Math.min(cap, v13TrueRes + domTrueRes + bossTrueRes + ultTrueRes + genTrueRes);
 }
 
 export function getEffectiveCombatSpd(combatant) {
@@ -321,6 +346,7 @@ export function applyBurnSource(target, sourceId, { pct = 0, turns = 2, mode = '
 export function cleanseCombatantDebuffs(combatant, maxCount = 1) {
   const st = combatant?.state;
   if (!st || maxCount <= 0) return [];
+  if (checkGenesisCleanseTrap(combatant)) return [];
   const cleansed = [];
   const tryClear = (cond, label, fn) => {
     if (cleansed.length >= maxCount || !cond) return;
@@ -387,6 +413,9 @@ export function cleanseCombatantDebuffs(combatant, maxCount = 1) {
   if (cleansed.length > 0 && st.ultimate?.active) {
     st.ultimate.cleanses = (st.ultimate.cleanses || 0) + cleansed.length;
   }
+  if (cleansed.length > 0) {
+    onGenesisCleanseApplied(combatant, cleansed.length);
+  }
   return cleansed;
 }
 
@@ -400,13 +429,15 @@ export function cleanseCombatantDebuffs(combatant, maxCount = 1) {
 export function isControlImmune(combatant, kind = 'cc') {
   if (!combatant) return false;
   if (
-    hasPet(combatant, 'cuu_vi_hong_ho')
+    String(combatant.petType || '').toLowerCase() === 'cuu_vi_hong_ho'
+    || hasPet(combatant, 'cuu_vi_hong_ho')
     || Boolean(combatant.domainLoadout?.domain?.is_exclusive_fuyumi)
     || String(combatant.id) === '757091869183311872'
   ) {
     return true;
   }
   if (String(combatant.petType || '').toLowerCase() === 'quang_minh_thanh_thu') return true;
+  if ((combatant.state?.genesis?.cleanseWardTurns || 0) > 0 && kind !== 'dot') return true;
   if (combatant.state?.haxLockedTurns > 0) return false;
 
   const eq = combatant.equipment || {};
@@ -446,6 +477,9 @@ export function rollControlResist(target, rng, kind = 'cc') {
       source: target.petType === 'quang_minh_thanh_thu' ? 'Thánh Quang Hóa Giải' : 'Miễn Nhiễm Khống Chế',
     });
   }
+  if (checkGenesisSakuraSeal(target, kind)) {
+    return markResisted({ resisted: true, source: 'Ấn Anh Đào Hộ Mệnh' });
+  }
   if (kind === 'debuff') {
     return { resisted: false, source: null };
   }
@@ -477,14 +511,19 @@ export function getDotResistance(target) {
   if (Number(target.bossConfig?.dotResistPct || 0) > 0) {
     resist += Number(target.bossConfig.dotResistPct);
   }
-  return Math.min(0.95, resist);
+  const genDotRes = Number(target.state?.genesis?.dotResistBonus || 0);
+  if (genDotRes >= 1.0) return 1.0;
+  return Math.min(0.95, resist + genDotRes);
 }
 
 export function applyHeal(combatant, rawHeal) {
   if (!combatant || combatant.currentHp <= 0) return 0;
   if (combatant.state?.dungeonNoHeal) return 0;
+  const g = combatant.state?.genesis;
+  const lawHealMult = Math.max(0, Number(g?.lowerHealMult ?? 1));
+  const peacockCut = Math.max(0.10, 1 - Number(g?.healGainReductionPct || 0));
   const healBonus = 1 + sumV13Prop(getActiveV13List(combatant), 'healBonusPct');
-  let heal = Math.max(0, Math.floor(rawHeal * healBonus));
+  let heal = Math.max(0, Math.floor(rawHeal * healBonus * lawHealMult * peacockCut));
   const stateRed = (combatant.state?.healReductionTurns > 0 && combatant.state?.healReductionPct > 0)
     ? combatant.state.healReductionPct
     : 0;
@@ -494,12 +533,16 @@ export function applyHeal(combatant, rawHeal) {
     heal = Math.floor(heal * Math.max(0.10, 1 - totalRed));
   }
   const before = combatant.currentHp;
+  const overheal = Math.max(0, (before + heal) - combatant.maxHp);
   combatant.currentHp = Math.min(combatant.maxHp, combatant.currentHp + heal);
   const actual = combatant.currentHp - before;
   if (actual > 0 && combatant.state?.ultimate?.active) {
     const u = combatant.state.ultimate;
     u.healsPctAccum = (u.healsPctAccum || 0) + (actual / Math.max(1, combatant.maxHp || 1000));
     u.healEvents = (u.healEvents || 0) + 1;
+  }
+  if (actual > 0 || overheal > 0) {
+    onGenesisHealApplied(combatant, heal, actual, overheal);
   }
   return actual;
 }
@@ -598,10 +641,14 @@ export function absorbDamageWithShield(target, dmg, opts = {}) {
   }
 
   const totalToHp = bypassDmg + shieldableDmg;
-  const prevHp = Number(target.currentHp || 0);
-  const nextHp = Math.max(minHp, prevHp - totalToHp);
-  const hpLoss = Math.max(0, prevHp - nextHp);
-  target.currentHp = nextHp;
+  const gRes = guardGenesisIncomingHpChange(target, totalToHp, opts?.turnNumber || target.state?.turnCount || 1, {
+    attacker: opts?.attacker || null,
+    minHp,
+    channel: damageType,
+    mode: opts?.mode || null,
+    dungeonRules: Boolean(opts?.dungeonRules),
+  });
+  const hpLoss = gRes.appliedLoss;
 
   return {
     damageType,
@@ -659,14 +706,20 @@ export function clearDodgeAtkSteals(combatant) {
 
 export function addShield(target, amount) {
   if (!target || (target.state?.antiShieldTurns || 0) > 0) return 0;
+  const g = target.state?.genesis;
+  const lawShieldMult = Math.max(0, Number(g?.lowerShieldMult ?? 1));
+  const peacockCut = Math.max(0.10, 1 - Number(g?.shieldGainReductionPct || 0));
   const rawAmt = target.state?.dungeonHalfShield ? Number(amount || 0) * 0.5 : Number(amount || 0);
   const passiveBonus = sumV13Prop(getActiveV13List(target), 'shieldBonusPct');
   const domBonus = 1 + Number(getDomainOwnBuffs(target).shieldStrengthBonusPct || 0) + passiveBonus;
   const domCut = Math.max(0.25, 1 - Number(getDomainIncomingDebuffs(target).enemyShieldCapReductionPct || 0));
-  const val = Math.max(0, Math.floor(rawAmt * domBonus * domCut));
+  const val = Math.max(0, Math.floor(rawAmt * domBonus * domCut * lawShieldMult * peacockCut));
   target.shield = (target.shield || 0) + val;
   if (val > 0 && target.state?.ultimate?.active) {
     target.state.ultimate.shieldEvents = (target.state.ultimate.shieldEvents || 0) + 1;
+  }
+  if (val > 0) {
+    onGenesisShieldGained(target, val);
   }
   return val;
 }
@@ -681,7 +734,8 @@ export function triggerBattleStart(attacker, defender, rng, opts = {}) {
 
   // 0. Khóa HAX đầu trận (Linh Miêu Hoa Tiên & v1.3/v1.7 startHaxLockTurns như Vũ Trụ Không Lo)
   for (const [actor, target] of [[attacker, defender], [defender, attacker]]) {
-    if (hasPet(actor, 'linh_mieu_hoa_tien') || hasHax(actor, 'gai mộc trói chân')) {
+    const targetLaw2Sup = isLaw2Superior(target, actor, opts);
+    if (!targetLaw2Sup && (hasPet(actor, 'linh_mieu_hoa_tien') || hasHax(actor, 'gai mộc trói chân'))) {
       const res = rollControlResist(target, rng, 'lock');
       if (res.resisted) {
         if (!fastMode) pushEv({
@@ -700,13 +754,15 @@ export function triggerBattleStart(attacker, defender, rng, opts = {}) {
         });
       }
     }
-    const preV13 = getActiveV13List(actor);
-    for (const h of preV13) {
-      if (h.startHaxLockTurns) {
-        const res = rollControlResist(target, rng, 'lock');
-        if (!res.resisted) {
-          target.state.haxLockedTurns = Math.max(target.state.haxLockedTurns || 0, h.startHaxLockTurns);
-          if (!fastMode) pushEv({ actor: actor.id, action: 'hax_start', skill: `${h.label || h.source} (Khóa HAX ${h.startHaxLockTurns} Hiệp)` });
+    if (!targetLaw2Sup) {
+      const preV13 = getActiveV13List(actor);
+      for (const h of preV13) {
+        if (h.startHaxLockTurns) {
+          const res = rollControlResist(target, rng, 'lock');
+          if (!res.resisted) {
+            target.state.haxLockedTurns = Math.max(target.state.haxLockedTurns || 0, h.startHaxLockTurns);
+            if (!fastMode) pushEv({ actor: actor.id, action: 'hax_start', skill: `${h.label || h.source} (Khóa HAX ${h.startHaxLockTurns} Hiệp)` });
+          }
         }
       }
     }
@@ -714,7 +770,7 @@ export function triggerBattleStart(attacker, defender, rng, opts = {}) {
 
   // 1. « Tru Tiên Diệt Thần Kiếm » & Boss Áp Chế Khai Trận: Khóa bất tử & xuyên khiên đầu trận
   for (const [actor, target] of [[attacker, defender], [defender, attacker]]) {
-    if (hasItem(actor, 'weapon_mythic_1') || hasHax(actor, 'tru tiên')) {
+    if (!isLaw2Superior(target, actor, opts) && (hasItem(actor, 'weapon_mythic_1') || hasHax(actor, 'tru tiên'))) {
       target.state.antiImmortalityTurns = 3;
       target.state.antiShieldTurns = 3;
       target.shield = 0;
@@ -776,14 +832,15 @@ export function triggerBattleStart(attacker, defender, rng, opts = {}) {
     }
   }
 
-  // 3. Cửu Thiên Lôi Đình: Cướp 40% SPD thành ATK
+  // 3. Cửu Thiên Lôi Đình: Cướp 40% SPD thành ATK (giảm còn 20% hiệu lực nếu đánh bậc Hồn Nguyên trở lên)
   for (const [actor, target] of [[attacker, defender], [defender, attacker]]) {
     if (hasItem(actor, 'weapon_mythic_2') || hasHax(actor, 'cửu thiên lôi đình')) {
       const res = rollControlResist(target, rng, 'steal');
       if (res.resisted) {
         if (!fastMode) pushEv({ actor: target.id, action: 'immune', skill: `${res.source} (Chặn Cướp Tốc)`, desc: `${target.name} hóa giải Lôi Thần Trấn Áp!` });
       } else {
-        const stolenSpd = Math.floor(target.spd * 0.40);
+        const lawDamp = isLaw2Superior(target, actor, opts) ? 0.20 : 1.0;
+        const stolenSpd = Math.floor(target.spd * 0.40 * lawDamp);
         target.spd = Math.max(10, target.spd - stolenSpd);
         actor.atk += stolenSpd;
         if (!fastMode) pushEv({ actor: actor.id, action: 'hax_start', skill: '« Cửu Thiên Lôi Đình » Lôi Thần Trấn Áp', desc: `${actor.name} cướp ${stolenSpd} SPD của ${target.name} chuyển thành ATK!` });
@@ -793,7 +850,7 @@ export function triggerBattleStart(attacker, defender, rng, opts = {}) {
 
   // 4. Cửu Vĩ Hồng Hồ: Cửu Vĩ Hộ Thể (Bất tử trước 3 đòn đầu & phản 100%)
   for (const [actor] of [[attacker, defender], [defender, attacker]]) {
-    if (actor.state.antiImmortalityTurns === 0 && (hasPet(actor, 'cuu_vi_hong_ho') || hasHax(actor, 'cửu vĩ hộ thể'))) {
+    if (actor.state.antiImmortalityTurns === 0 && (hasPet(actor, 'cuu_vi_hong_ho') || actor.petType === 'cuu_vi_hong_ho' || hasHax(actor, 'cửu vĩ hộ thể'))) {
       actor.state.immortalHits = 3;
       if (!fastMode) pushEv({ actor: actor.id, action: 'hax_start', skill: 'Cửu Vĩ Hộ Thể (Bất Tử 3 Đòn & Phản 100%)', desc: `${actor.name} kích hoạt Bất Tử trước 3 đòn đầu & phản 100% sát thương!` });
     }
@@ -875,7 +932,8 @@ export function triggerBattleStart(attacker, defender, rng, opts = {}) {
       if (h.startSpdStealPct) {
         const res = rollControlResist(target, rng, 'steal');
         if (!res.resisted) {
-          const stolenSpd = Math.floor(target.spd * h.startSpdStealPct);
+          const lawDamp = isLaw2Superior(target, actor, opts) ? 0.20 : 1.0;
+          const stolenSpd = Math.floor(target.spd * h.startSpdStealPct * lawDamp);
           target.spd = Math.max(10, target.spd - stolenSpd);
           actor.atk += stolenSpd;
           if (!fastMode) pushEv({ actor: actor.id, action: 'hax_start', skill: `${h.source} (Cướp ${stolenSpd} SPD → ATK)` });
@@ -907,7 +965,8 @@ export function triggerBattleStart(attacker, defender, rng, opts = {}) {
           { key: 'spd', val: Number(target.spd || 0) },
         ].sort((a, b) => b.val - a.val);
         const best = candidates[0];
-        const addAmt = Math.max(1, Math.floor(best.val * h.copyEnemyBestStatPct));
+        const lawDamp = isLaw2Superior(target, actor, opts) ? 0.20 : 1.0;
+        const addAmt = Math.max(1, Math.floor(best.val * h.copyEnemyBestStatPct * lawDamp));
         actor[best.key] = (actor[best.key] || 0) + addAmt;
         actor.state.copiedStat = { key: best.key, amount: addAmt, turns: h.copyEnemyBestStatTurns || 3 };
         if (!fastMode) pushEv({ actor: actor.id, action: 'hax_start', skill: `${h.label || h.source} (Sao Chép +${addAmt} ${best.key.toUpperCase()})` });
@@ -997,24 +1056,24 @@ export function triggerTurnStart(actor, target, rng, turnNumber = 1, opts = {}) 
         let absorbedTotal = 0;
         if (cappedShieldPct > 0 && cappedPiercePct === 0) {
           const dmg = Math.max(1, Math.floor(actor.maxHp * actor.state.poisonPct * (1 - dotRes)));
-          const r = absorbDamageWithShield(actor, dmg, { damageType: 'dot', pierceRatio: 0, ignoresShield: false, minHp: 1 });
+          const r = absorbDamageWithShield(actor, dmg, { damageType: 'dot', pierceRatio: 0, ignoresShield: false, minHp: 1, turnNumber, attacker: target, mode: opts?.mode, dungeonRules: opts?.dungeonRules });
           hpLossTotal = r.hpLoss;
           absorbedTotal = r.absorbed;
         } else if (cappedPiercePct > 0 && cappedShieldPct === 0) {
           const dmg = Math.max(1, Math.floor(actor.maxHp * actor.state.poisonPct * (1 - dotRes)));
-          const r = absorbDamageWithShield(actor, dmg, { damageType: 'dot', pierceRatio: 1, ignoresShield: true, minHp: 1 });
+          const r = absorbDamageWithShield(actor, dmg, { damageType: 'dot', pierceRatio: 1, ignoresShield: true, minHp: 1, turnNumber, attacker: target, mode: opts?.mode, dungeonRules: opts?.dungeonRules });
           hpLossTotal = r.hpLoss;
           absorbedTotal = r.absorbed;
         } else {
           if (cappedShieldPct > 0) {
             const sDmg = Math.max(1, Math.floor(actor.maxHp * cappedShieldPct * (1 - dotRes)));
-            const rS = absorbDamageWithShield(actor, sDmg, { damageType: 'dot', pierceRatio: 0, ignoresShield: false, minHp: 1 });
+            const rS = absorbDamageWithShield(actor, sDmg, { damageType: 'dot', pierceRatio: 0, ignoresShield: false, minHp: 1, turnNumber, attacker: target, mode: opts?.mode, dungeonRules: opts?.dungeonRules });
             hpLossTotal += rS.hpLoss;
             absorbedTotal += rS.absorbed;
           }
           if (cappedPiercePct > 0) {
             const pDmg = Math.max(1, Math.floor(actor.maxHp * cappedPiercePct * (1 - dotRes)));
-            const rP = absorbDamageWithShield(actor, pDmg, { damageType: 'dot', pierceRatio: 1, ignoresShield: true, minHp: 1 });
+            const rP = absorbDamageWithShield(actor, pDmg, { damageType: 'dot', pierceRatio: 1, ignoresShield: true, minHp: 1, turnNumber, attacker: target, mode: opts?.mode, dungeonRules: opts?.dungeonRules });
             hpLossTotal += rP.hpLoss;
             absorbedTotal += rP.absorbed;
           }
@@ -1091,6 +1150,10 @@ export function triggerTurnStart(actor, target, rng, turnNumber = 1, opts = {}) 
           pierceRatio: pIgnores ? 1 : 0,
           ignoresShield: pIgnores,
           minHp: 1,
+          turnNumber,
+          attacker: target,
+          mode: opts?.mode,
+          dungeonRules: opts?.dungeonRules,
         });
         if (!fastMode) {
           const detailTag = pRes.absorbed > 0 && pRes.hpLoss === 0
@@ -1138,6 +1201,10 @@ export function triggerTurnStart(actor, target, rng, turnNumber = 1, opts = {}) 
             pierceRatio: 0,
             ignoresShield: false,
             minHp: 1,
+            turnNumber,
+            attacker: target,
+            mode: opts?.mode,
+            dungeonRules: opts?.dungeonRules,
           });
           hpLossTotal += rS.hpLoss;
           absorbedTotal += rS.absorbed;
@@ -1149,6 +1216,10 @@ export function triggerTurnStart(actor, target, rng, turnNumber = 1, opts = {}) 
             ignoresShield: true,
             isEliteDot: true,
             minHp: 1,
+            turnNumber,
+            attacker: target,
+            mode: opts?.mode,
+            dungeonRules: opts?.dungeonRules,
           });
           hpLossTotal += rP.hpLoss;
           absorbedTotal += rP.absorbed;
@@ -1198,6 +1269,10 @@ export function triggerTurnStart(actor, target, rng, turnNumber = 1, opts = {}) 
           ignoresShield: bIgnores,
           isEliteDot: bIgnores,
           minHp: 1,
+          turnNumber,
+          attacker: target,
+          mode: opts?.mode,
+          dungeonRules: opts?.dungeonRules,
         });
         if (target?.state?.ultimate?.active) {
           target.state.ultimate.burnTicksApplied = (target.state.ultimate.burnTicksApplied || 0) + 1;
@@ -1223,10 +1298,15 @@ export function triggerTurnStart(actor, target, rng, turnNumber = 1, opts = {}) 
 
   // Kiểm tra khống chế (Choáng / Đóng Băng / Hóa Đá)
   if (actor.state.isStunned) {
-    if (isControlImmune(actor, 'cc')) {
+    const actorLawSup = isLaw2Superior(actor, target, opts);
+    const ccBlockedByLaw2 = actorLawSup && (turnNumber >= 6 || (actor.state?.genesis?.ccTurnsTakenFromLower || 0) >= 1);
+    if (isControlImmune(actor, 'cc') || ccBlockedByLaw2) {
       actor.state.isStunned = false;
-      if (!fastMode) pushEv({ actor: actor.id, action: 'immune', skill: 'Miễn Khống Chế' });
+      if (!fastMode) pushEv({ actor: actor.id, action: 'immune', skill: ccBlockedByLaw2 ? 'Đạo Uy Kháng Khống Chế' : 'Miễn Khống Chế' });
     } else {
+      if (actorLawSup && actor.state?.genesis) {
+        actor.state.genesis.ccTurnsTakenFromLower = (actor.state.genesis.ccTurnsTakenFromLower || 0) + 1;
+      }
       actor.state.isStunned = false;
       result.skipTurn = true;
       if (!fastMode) pushEv({ actor: actor.id, action: 'turn_skip', skill: 'Bị Khống Chế (Mất Lượt)' });
@@ -1345,12 +1425,20 @@ export function triggerTurnStart(actor, target, rng, turnNumber = 1, opts = {}) 
     if (h.siphonEvery3TurnsPct && (turnNumber === 1 || (turnNumber - 1) % 3 === 0)) {
       if (!targetImmortal) {
         const drained = Math.max(1, Math.floor(target.currentHp * h.siphonEvery3TurnsPct));
-        target.currentHp = Math.max(1, target.currentHp - drained);
-        const healed = applyHeal(actor, drained);
+        const drainedRes = guardGenesisIncomingHpChange(target, drained, turnNumber, {
+          attacker: actor,
+          minHp: 1,
+          channel: 'siphon',
+          mode: opts?.mode,
+          dungeonRules: opts?.dungeonRules,
+        });
+        const healed = drainedRes.appliedLoss > 0 ? applyHeal(actor, drainedRes.appliedLoss) : 0;
         if (h.atkDebuffPct && !isControlImmune(target, 'debuff')) {
           applyDebuffSource(target, 'atk', h.id, h.atkDebuffPct, h.atkDebuffTurns || 2);
         }
-        if (!fastMode) pushEv({ actor: actor.id, action: 'siphon', skill: `${h.label || h.source}${targetNameTag} (Hút +${healed.toLocaleString('vi-VN')} HP thẳng máu, bỏ qua khiên)` });
+        if (!fastMode && (healed > 0 || drainedRes.appliedLoss > 0)) {
+          pushEv({ actor: actor.id, action: 'siphon', skill: `${h.label || h.source}${targetNameTag} (Hút +${healed.toLocaleString('vi-VN')} HP thẳng máu, bỏ qua khiên)` });
+        }
       }
     }
     if (h.stealShieldEvery2TurnsPct && (turnNumber % 2 === 0) && target.shield > 0) {
@@ -1456,20 +1544,22 @@ export function triggerTurnStart(actor, target, rng, turnNumber = 1, opts = {}) 
     if (targetDotRes < 1) {
       if (hasPet(actor, 'xich_xa_hoa_long')) {
         const rawDmg = Math.max(1, Math.floor(target.maxHp * 0.07 * (1 - targetDotRes)));
-        const dRes = absorbDamageWithShield(target, rawDmg, { damageType: 'dot', pierceRatio: 1, ignoresShield: true, isEliteDot: true, minHp: 1 });
+        const dRes = absorbDamageWithShield(target, rawDmg, { damageType: 'dot', pierceRatio: 1, ignoresShield: true, isEliteDot: true, minHp: 1, turnNumber, attacker: actor, mode: opts?.mode, dungeonRules: opts?.dungeonRules });
         if (!fastMode) pushEv({ actor: actor.id, action: 'dot', skill: `Hỏa Độc Huyết${targetNameTag} (-${dRes.hpLoss.toLocaleString('vi-VN')} HP, bỏ qua khiên)` });
       }
       if (hasPet(actor, 'thai_duong_kim_o')) {
         const rawDmg = Math.max(1, Math.floor(target.maxHp * 0.10 * (1 - targetDotRes)));
-        const dRes = absorbDamageWithShield(target, rawDmg, { damageType: 'dot', pierceRatio: 1, ignoresShield: true, isEliteDot: true, minHp: 1 });
+        const dRes = absorbDamageWithShield(target, rawDmg, { damageType: 'dot', pierceRatio: 1, ignoresShield: true, isEliteDot: true, minHp: 1, turnNumber, attacker: actor, mode: opts?.mode, dungeonRules: opts?.dungeonRules });
         if (!fastMode) pushEv({ actor: actor.id, action: 'dot', skill: `Chân Hỏa Phần Thiên${targetNameTag} (-${dRes.hpLoss.toLocaleString('vi-VN')} HP, bỏ qua khiên)` });
       }
     }
   }
 
   // Mị Hoặc / Hỗn Loạn (soul_mythic_1 40%, tinh_khong_da_thao 35% & cộng gộp độc lập v1.3/v1.7 charmPct)
+  // Định Luật 2: Chặn Mị Hoặc cấp thấp lên bậc Hồn Nguyên trở lên
   const targetHaxProc = getHaxProcMultiplier(target);
-  if (hasItem(target, 'soul_mythic_1')) {
+  const blockLowerCharm = isLaw2Superior(actor, target, opts);
+  if (!blockLowerCharm && hasItem(target, 'soul_mythic_1')) {
     const charmChance = Math.min(0.60, 0.40 * targetHaxProc);
     if (rng() < charmChance) {
       const res = rollControlResist(actor, rng, 'charm');
@@ -1480,20 +1570,26 @@ export function triggerTurnStart(actor, target, rng, turnNumber = 1, opts = {}) 
       }
       if (!actorImmortal) {
         const backlashDmg = Math.max(1, Math.floor(actor.maxHp * 0.10));
-        actor.currentHp = Math.max(1, actor.currentHp - backlashDmg);
+        const bkRes = guardGenesisIncomingHpChange(actor, backlashDmg, turnNumber, {
+          attacker: target,
+          minHp: 1,
+          channel: 'charm_backlash',
+          mode: opts?.mode,
+          dungeonRules: opts?.dungeonRules,
+        });
         if (!isControlImmune(actor, 'debuff')) {
           applyDebuffSource(actor, 'atk', 'soul_mythic_1_backlash', 0.20, 2);
         }
-        if (!fastMode) pushEv({
+        if (!fastMode && bkRes.appliedLoss > 0) pushEv({
           actor: actor.id,
           action: 'charm_backlash',
-          skill: `Mị Hoặc Phản Phệ (Kháng Mị → -${backlashDmg.toLocaleString('vi-VN')} HP thẳng máu, bỏ qua khiên & -20% ATK 2 hiệp)`,
+          skill: `Mị Hoặc Phản Phệ (Kháng Mị → -${bkRes.appliedLoss.toLocaleString('vi-VN')} HP thẳng máu, bỏ qua khiên & -20% ATK 2 hiệp)`,
         });
       }
     }
   }
 
-  if (hasPet(target, 'tinh_khong_da_thao')) {
+  if (!blockLowerCharm && hasPet(target, 'tinh_khong_da_thao')) {
     const res = rollControlResist(actor, rng, 'charm');
     if (!res.resisted && rng() < Math.min(0.55, 0.35 * targetHaxProc)) {
       result.attackSelf = true;
@@ -1503,7 +1599,7 @@ export function triggerTurnStart(actor, target, rng, turnNumber = 1, opts = {}) 
   }
 
   const targetV13 = getActiveV13List(target);
-  const v13Charm = combineIndepProbV13(targetV13, 'charmPct');
+  const v13Charm = blockLowerCharm ? 0 : combineIndepProbV13(targetV13, 'charmPct');
   if (v13Charm > 0) {
     const res = rollControlResist(actor, rng, 'charm');
     if (!res.resisted && rng() < Math.min(0.60, v13Charm * targetHaxProc)) {
@@ -1518,6 +1614,11 @@ export function triggerTurnStart(actor, target, rng, turnNumber = 1, opts = {}) 
     actor.state.doubleTurnUsed = true;
     actor.state.isDoubleTurn = true;
     if (!fastMode) pushEv({ actor: actor.id, action: 'double_turn', skill: 'Thời Không Đình Chỉ (2 Lượt Liên Hoàn)' });
+  }
+
+  const genTs = triggerGenesisTurnStart(actor, target, rng, turnNumber, opts);
+  if (genTs.events?.length && !fastMode) {
+    result.events.push(...genTs.events);
   }
 
   return result;
@@ -1560,19 +1661,23 @@ export function evaluateTargetDodgePhase(actor, target, rng, opts = {}) {
   const domDodgeIgnore = Number(actorDomOwn.dodgeIgnorePct || 0);
   const totalDodgeIgnore = Math.min(0.90, Math.max(anyDodgeIgnore, critDodgeIgnore, strikeDodgeIgnore) + domDodgeIgnore);
   if (totalDodgeIgnore > 0) dodgeChance *= Math.max(0.10, 1 - totalDodgeIgnore);
+  dodgeChance *= Math.max(0, Number(opts?.dodgeMult ?? 1));
   if (opts?.forcedDodgeIgnore) dodgeChance = 0;
 
   if (dodgeChance <= 0 || rng() >= dodgeChance) return null;
 
   const currentTurn = Number(opts?.turnNumber || target.state?.turnCount || actor.state?.turnCount || 1);
+  const dodgeStealBlocked = isLaw2Superior(actor, target, opts);
   for (const e of targetV13) {
     if (e.onDodgeStealAtkPct) {
+      if (dodgeStealBlocked && currentTurn >= 3) continue;
       if (!Array.isArray(target.state.dodgeStealStacks)) target.state.dodgeStealStacks = [];
       const maxStacks = Number(e.onDodgeStealMaxStacks || 3);
       const duration = Number(e.onDodgeStealTurns || 3);
       const alreadyTriggeredThisTurn = target.state.dodgeStealLastTurn === currentTurn;
       if (!alreadyTriggeredThisTurn && target.state.dodgeStealStacks.length < maxStacks) {
-        const rawStolen = Math.floor(actor.atk * e.onDodgeStealAtkPct);
+        const damp = dodgeStealBlocked ? 0.20 : 1.0;
+        const rawStolen = Math.floor(actor.atk * e.onDodgeStealAtkPct * damp);
         const prevVictimAtk = actor.atk;
         actor.atk = Math.max(50, actor.atk - rawStolen);
         const actualStolen = Math.max(0, prevVictimAtk - actor.atk);
@@ -1650,6 +1755,27 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
   const fastMode = Boolean(opts?.fastMode);
   const haxNotes = fastMode ? null : [];
   const pushNote = (s) => { if (haxNotes) haxNotes.push(s); };
+  const turnNumber = Number(opts?.turnNumber || actor.state?.turnCount || 1);
+  const lawSup = getLaw2OffensiveSuppression(actor, target, turnNumber, opts);
+  const genHitCtx = triggerGenesisPreAttack(actor, target, {
+    critRateAdd: 0,
+    critDmgBonusPct: 0,
+    defPiercePct: 0,
+    shieldPiercePct: 0,
+    ignoreEnemyDmgRedPct: 0,
+    dodgeIgnorePct: 0,
+    forcedDodgeIgnore: Boolean(opts?.forcedDodgeIgnore),
+    bypassGuaranteedDodge: false,
+    shieldDamageMult: 1.0,
+    lifestealPct: 0,
+    dmgMult: 1.0,
+    minElemMultiplier: 0,
+    bonusTrueDmg: 0,
+  }, rng, { ...opts, turnNumber });
+  if (haxNotes && Array.isArray(genHitCtx.notes) && genHitCtx.notes.length > 0) {
+    haxNotes.push(...genHitCtx.notes);
+  }
+  const effElemMult = Math.max(Number(elemData.multiplier || 1), Number(genHitCtx.minElemMultiplier || 0));
 
   const actorV13 = getActiveV13List(actor);
   const targetV13 = getActiveV13List(target);
@@ -1663,7 +1789,7 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
   // 1. Kiểm tra Mù Lòa Thái Dương & Giảm Chính Xác
   if (actor.state.blindTurns > 0) {
     actor.state.blindTurns -= 1;
-    if (!isControlImmune(actor, 'blind') && rng() < 0.55) {
+    if (!genHitCtx.forcedDodgeIgnore && !lawSup.ignoreDodge && !isControlImmune(actor, 'blind') && rng() < 0.55) {
       return {
         damage: 0,
         isCrit: false,
@@ -1682,7 +1808,7 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
   const accPenalty = (actor.state.enemyAccDebuffPct || 0)
     + Number(actorDomInDeb.accuracyDownPct || 0)
     - sumV13Prop(actorV13, 'flatAccuracyBonus');
-  if (accPenalty > 0 && !isControlImmune(actor, 'blind') && rng() < Math.min(0.45, accPenalty)) {
+  if (!genHitCtx.forcedDodgeIgnore && !lawSup.ignoreDodge && accPenalty > 0 && !isControlImmune(actor, 'blind') && rng() < Math.min(0.45, accPenalty)) {
     return {
       damage: 0,
       isCrit: false,
@@ -1698,7 +1824,7 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
   }
 
   // 1b. Né tuyệt đối (từ Ultimate) & Mù nội tại (passiveBlindChance)
-  if ((target.state?.guaranteedDodgeHits || 0) > 0) {
+  if (!genHitCtx.forcedDodgeIgnore && !genHitCtx.bypassGuaranteedDodge && !lawSup.bypassGuaranteedDodge && (target.state?.guaranteedDodgeHits || 0) > 0) {
     target.state.guaranteedDodgeHits -= 1;
     return {
       damage: 0, isCrit: false, isMiss: true, isDodged: true,
@@ -1707,8 +1833,8 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
       haxTriggered: fastMode ? null : 'Thân Pháp Tuyệt Đối (Né 100%)',
     };
   }
-  const targetPassiveBlind = maxV13Prop(targetV13, 'passiveBlindChance');
-  if (targetPassiveBlind > 0 && !isControlImmune(actor, 'blind') && rng() < targetPassiveBlind) {
+  const targetPassiveBlind = maxV13Prop(targetV13, 'passiveBlindChance') * (lawSup.passiveBlindMult ?? 1);
+  if (!genHitCtx.forcedDodgeIgnore && !lawSup.ignoreDodge && targetPassiveBlind > 0 && !isControlImmune(actor, 'blind') && rng() < targetPassiveBlind) {
     return {
       damage: 0, isCrit: false, isMiss: true, isDodged: false,
       shieldPiercePct: 0, lifestealPct: 0, onHitMaxHpHealPct: 0,
@@ -1717,15 +1843,18 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
     };
   }
 
-  const effCritRate = Math.max(0.01, Math.min(1, (actor.critRate || 0.05) - (actor.state?.critDebuffTurns > 0 ? (actor.state.critDebuffPct || 0) : 0)));
+  const effCritRate = Math.max(0.01, Math.min(1, (actor.critRate || 0.05) + Number(genHitCtx.critRateAdd || 0) - (actor.state?.critDebuffTurns > 0 ? (actor.state.critDebuffPct || 0) : 0)));
   const isCrit = rng() < effCritRate;
 
   // 2. Tính tổng Né Tránh của target
   const dodgeRes = evaluateTargetDodgePhase(actor, target, rng, {
     isCrit,
-    extraDodgeIgnorePct: opts?.extraDodgeIgnorePct || 0,
-    forcedDodgeIgnore: Boolean(opts?.forcedDodgeIgnore),
-    turnNumber: opts?.turnNumber,
+    extraDodgeIgnorePct: Math.max(opts?.extraDodgeIgnorePct || 0, genHitCtx.dodgeIgnorePct || 0),
+    forcedDodgeIgnore: Boolean(opts?.forcedDodgeIgnore || genHitCtx.forcedDodgeIgnore),
+    dodgeMult: lawSup.dodgeMult ?? 1,
+    turnNumber,
+    mode: opts?.mode,
+    dungeonRules: opts?.dungeonRules,
     fastMode,
     checkGuaranteedDodge: false,
   });
@@ -1742,7 +1871,8 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
   let defPiercePct = v13DefPierce
     + bossDefPierce
     + Number(actorDomOwn.defPiercePct || 0)
-    + (Number(actor?.setBonus?.defPiercePct || 0) / 100);
+    + (Number(actor?.setBonus?.defPiercePct || 0) / 100)
+    + Number(genHitCtx.defPiercePct || 0);
   if (v13DefPierce > 0) {
     if (!fastMode) pushNote(`Xuyên ${Math.round(Math.min(0.90, v13DefPierce) * 100)}% DEF`);
   }
@@ -1765,10 +1895,11 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
   if (isCrit) {
     defPiercePct += sumV13Prop(actorV13, 'critDefPiercePct');
   }
-  defPiercePct = Math.min(0.90, defPiercePct);
+  const maxDefPierceCap = Number(genHitCtx.defPiercePct || 0) > 0 ? Math.min(1.0, Math.max(0.90, Number(genHitCtx.defPiercePct))) : 0.90;
+  defPiercePct = Math.min(maxDefPierceCap, defPiercePct);
 
   const effectiveTargetDef = Math.floor(baseDefTarget * (1 - defPiercePct));
-  let damage = Math.max(50, Math.floor(((effectiveAtk * 1.5) - (effectiveTargetDef * 0.5)) * (elemData.multiplier || 1)));
+  let damage = Math.max(50, Math.floor(((effectiveAtk * 1.5) - (effectiveTargetDef * 0.5)) * effElemMult));
 
   // 4. Buff sát thương có điều kiện (cũ + v1.3 + v1.7)
   if (!actor.state.firstStrikeDone && hasItem(actor, 'weapon_common_5')) {
@@ -1795,7 +1926,7 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
     actor.state.nextHitBonusPct = 0;
   }
 
-  const targetTrueRes = getTrueDamageResistPct(target);
+  const targetTrueRes = getTrueDamageResistPct(target, actor, turnNumber, opts);
   for (const h of actorV13) {
     if (h.shieldActiveAtkBonusPct && actor.shield > 0) {
       damage = Math.floor(damage * (1 + h.shieldActiveAtkBonusPct));
@@ -1843,7 +1974,7 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
     damage = Math.floor(damage * 1.20);
     if (!fastMode) pushNote('Cuồng Bạo +20% ST');
   }
-  if (hasPet(actor, 'man_da_la_linh_thu')) {
+  if (hasPet(actor, 'man_da_la_linh_thu') && !isLaw2Superior(target, actor, opts)) {
     const drain = Math.floor(target.currentHp * 0.15);
     damage += drain;
     const healed = applyHeal(actor, drain);
@@ -1853,10 +1984,18 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
   if (actor.state.enemyDmgDebuffTurns > 0 && actor.state.enemyDmgDebuffPct > 0) {
     damage = Math.floor(damage * (1 - actor.state.enemyDmgDebuffPct));
   }
+  if (genHitCtx.dmgMult && genHitCtx.dmgMult !== 1) {
+    damage = Math.max(50, Math.floor(damage * genHitCtx.dmgMult));
+  }
+  if ((genHitCtx.bonusTrueDmg || 0) > 0) {
+    damage += Math.floor(Number(genHitCtx.bonusTrueDmg) * Math.max(0, 1 - targetTrueRes));
+  }
 
   let critLifestealBonus = 0;
   if (isCrit) {
-    const critMultiplier = (hasItem(actor, 'weapon_epic_2') ? 2.2 : 1.5) + sumV13Prop(actorV13, 'critDmgBonusPct');
+    const critMultiplier = (hasItem(actor, 'weapon_epic_2') ? 2.2 : 1.5)
+      + sumV13Prop(actorV13, 'critDmgBonusPct')
+      + Number(genHitCtx.critDmgBonusPct || 0);
     const targetCritRed = (hasPet(target, 'han_bang_ky_lan') ? 0.45 : 0)
       + (hasItem(target, 'gem_rare_1') ? 0.10 : 0)
       + sumV13Prop(targetV13, 'critDmgRedPct')
@@ -1876,7 +2015,8 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
   // 5. Xuyên khiên & Phá khiên (FIX: kiểm tra target.state.antiShieldTurns cho Tru Tiên!)
   let shieldPiercePct = sumV13Prop(actorV13, 'shieldPiercePct')
     + Number(actorDomOwn.shieldPiercePct || 0)
-    + Number(actor.bossConfig?.shieldPiercePct || 0);
+    + Number(actor.bossConfig?.shieldPiercePct || 0)
+    + Number(genHitCtx.shieldPiercePct || 0);
   if (isCrit) shieldPiercePct += sumV13Prop(actorV13, 'critShieldPiercePct');
   const truTienActive = (target.state?.antiShieldTurns || 0) > 0 && hasItem(actor, 'weapon_mythic_1');
   if (truTienActive) {
@@ -1886,7 +2026,7 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
     shieldPiercePct += 0.25;
   }
   shieldPiercePct = Math.min(1.0, shieldPiercePct);
-  const shieldDamageMult = Math.max(1.0, maxV13Prop(actorV13, 'shieldDamageMult') || 1.0);
+  const shieldDamageMult = Math.max(1.0, maxV13Prop(actorV13, 'shieldDamageMult') || 1.0, Number(genHitCtx.shieldDamageMult || 1.0));
   if (target.shield > 0) {
     if (shieldDamageMult > 1.0) if (!fastMode) pushNote(`Phá Khiên ×${shieldDamageMult}`);
     if (shieldPiercePct > 0 && !truTienActive) {
@@ -2021,11 +2161,19 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
       }
     }
     if (appliedStunThisHit) {
-      const ccRefPct = sumV13Prop(getActiveV13List(target), 'ccReflectTruePct');
+      const ccRefPct = (lawSup.stage >= 3 || isLaw2Superior(actor, target, opts))
+        ? 0
+        : sumV13Prop(getActiveV13List(target), 'ccReflectTruePct');
       if (ccRefPct > 0 && actor.currentHp > 0) {
-        const ccRefDmg = Math.max(50, Math.floor(actor.maxHp * ccRefPct * (1 - getTrueDamageResistPct(actor))));
-        actor.currentHp = Math.max(1, actor.currentHp - ccRefDmg);
-        if (!fastMode) pushOnHit(`Phản Chấn Khống Chế -${ccRefDmg.toLocaleString('vi-VN')} HP`);
+        const ccRefDmg = Math.max(50, Math.floor(actor.maxHp * ccRefPct * (1 - getTrueDamageResistPct(actor, target, turnNumber, opts))));
+        const ccRes = guardGenesisIncomingHpChange(actor, ccRefDmg, turnNumber, {
+          attacker: target,
+          minHp: 1,
+          channel: 'cc_reflect',
+          mode: opts?.mode,
+          dungeonRules: opts?.dungeonRules,
+        });
+        if (!fastMode && ccRes.appliedLoss > 0) pushOnHit(`Phản Chấn Khống Chế -${ccRes.appliedLoss.toLocaleString('vi-VN')} HP`);
       }
     }
 
@@ -2092,7 +2240,8 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
   let lifestealPct = sumV13Prop(actorV13, 'lifestealPct')
     + critLifestealBonus
     + Number(actorDomOwn.lifestealPct || 0)
-    + Number(actor.bossConfig?.lifestealPct || 0);
+    + Number(actor.bossConfig?.lifestealPct || 0)
+    + Number(genHitCtx.lifestealPct || 0);
   if (hasPet(actor, 'u_linh_tieu_mieu') || hasPet(actor, 'u_minh_tieu_mieu')) lifestealPct += 0.12;
   if (hasPet(actor, 'minh_gioi_u_ho')) lifestealPct += 0.22;
   if (hasItem(actor, 'weapon_epic_1')) lifestealPct += 0.15;
@@ -2103,18 +2252,21 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
   const onHitMaxHpHealPct = (hasItem(actor, 'weapon_rare_5') ? 0.05 : 0) + sumV13Prop(actorV13, 'onHitMaxHpHealPct');
 
   // 8. Kết Liễu Tức Thì (Execute — roll ĐỘC LẬP từng nguồn, không nuốt món thứ 2 bằng else-if!)
+  // Định Luật 2: Chặn Kết Liễu Tức Thì từ cấp thấp lên bậc Hồn Nguyên trở lên
   let instantExecute = false;
-  if (hasPet(actor, 'u_minh_lang_vuong') && target.currentHp < target.maxHp * 0.25 && rng() < 0.45 * actorHaxProc) {
-    instantExecute = true;
-  }
-  if (!instantExecute && hasItem(actor, 'weapon_mythic_5') && target.currentHp < target.maxHp * 0.20 && rng() < 0.40 * actorHaxProc) {
-    instantExecute = true;
-  }
-  if (!instantExecute) {
-    for (const h of actorV13) {
-      if (h.executeHpPct && h.executeChance && target.currentHp < target.maxHp * h.executeHpPct && rng() < Math.min(0.65, h.executeChance * actorHaxProc)) {
-        instantExecute = true;
-        break;
+  if (!isLaw2Superior(target, actor, opts)) {
+    if (hasPet(actor, 'u_minh_lang_vuong') && target.currentHp < target.maxHp * 0.25 && rng() < 0.45 * actorHaxProc) {
+      instantExecute = true;
+    }
+    if (!instantExecute && hasItem(actor, 'weapon_mythic_5') && target.currentHp < target.maxHp * 0.20 && rng() < 0.40 * actorHaxProc) {
+      instantExecute = true;
+    }
+    if (!instantExecute) {
+      for (const h of actorV13) {
+        if (h.executeHpPct && h.executeChance && target.currentHp < target.maxHp * h.executeHpPct && rng() < Math.min(0.65, h.executeChance * actorHaxProc)) {
+          instantExecute = true;
+          break;
+        }
       }
     }
   }
@@ -2139,7 +2291,7 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
     shieldPiercePct,
     shieldDamageMult,
     bonusTrueOnShieldBreakPct: sumV13Prop(actorV13, 'bonusTrueOnShieldBreakPct'),
-    ignoreEnemyDmgRedPct: sumV13Prop(actorV13, 'ignoreEnemyDmgRedPct'),
+    ignoreEnemyDmgRedPct: Math.min(1.0, sumV13Prop(actorV13, 'ignoreEnemyDmgRedPct') + Number(genHitCtx.ignoreEnemyDmgRedPct || 0)),
     isTrueDamage: Boolean(elemData.isTrueDamage),
     lifestealPct: Math.min(0.65, lifestealPct),
     onHitMaxHpHealPct,
@@ -2161,20 +2313,26 @@ export function triggerDamageReceived(target, incomingDamage, attacker, rng, dmg
   const events = [];
   const pushEv = (ev) => { if (!fastMode) events.push(ev); };
   const isSelfHit = Boolean(attacker?.id && target?.id && String(attacker.id) === String(target.id));
+  const turnNumber = Number(dmgOpts?.turnNumber || target.state?.turnCount || attacker?.state?.turnCount || 1);
+  const atkIsSup = !isSelfHit && isLaw2Superior(attacker, target, dmgOpts);
+  const lawSup = (!isSelfHit && attacker)
+    ? getLaw2OffensiveSuppression(attacker, target, turnNumber, dmgOpts)
+    : { stage: 0, lawPen: 0, ignoreDmgRed: false, suppressImmortal: false };
 
   const targetV13 = getActiveV13List(target);
   const attackerDomOwn = getDomainOwnBuffs(attacker);
 
-  // 1. « Hồng Mông Hỗn Độn Trượng »: 35% đổi dmg thành hồi máu + phản 100%
-  if (!isSelfHit && hasItem(target, 'weapon_mythic_3') && !hasPet(attacker, 'cuu_vi_hong_ho') && rng() < 0.35) {
+  // 1. « Hồng Mông Hỗn Độn Trượng »: 35% đổi dmg thành hồi máu + phản 100% (chặn từ hiệp 3 nếu đánh bậc Hồn Nguyên+, hiệp 1-2 phản <= 5% MaxHP)
+  if (!isSelfHit && !(atkIsSup && turnNumber >= 3) && hasItem(target, 'weapon_mythic_3') && !hasPet(attacker, 'cuu_vi_hong_ho') && rng() < 0.35) {
     const healed = applyHeal(target, finalDamage);
-    reflectedDamage = Math.floor(finalDamage * Math.max(0.20, 1 - Number(attackerDomOwn.reflectResistPct || 0)));
-    if (!fastMode) pushEv({ actor: target.id, action: 'absorb_reflect', skill: `Hỗn Độn Nghịch Đảo (+${healed.toLocaleString('vi-VN')} HP & Phản 100%)` });
+    const baseRef = Math.floor(finalDamage * Math.max(0.20, 1 - Number(attackerDomOwn.reflectResistPct || 0)));
+    reflectedDamage = atkIsSup ? Math.min(baseRef, Math.floor((attacker?.maxHp || 0) * 0.05)) : baseRef;
+    if (!fastMode) pushEv({ actor: target.id, action: 'absorb_reflect', skill: `Hỗn Độn Nghịch Đảo (+${healed.toLocaleString('vi-VN')} HP & Phản ${atkIsSup ? 'Tối Đa 5%' : '100%'})` });
     return { finalDamage: 0, reflectedDamage, counterStrikeDamage: 0, counterStrikeShieldPierce: 0, events, nullified: true };
   }
 
   // 2a. Cửu Vĩ Hộ Thể: Bất tử theo SỐ ĐÒN (3 đòn đầu) & phản 100%
-  if ((target.state.immortalHits || 0) > 0) {
+  if (!lawSup.suppressImmortal && (target.state.immortalHits || 0) > 0) {
     target.state.immortalHits -= 1;
     if (hasPet(target, 'cuu_vi_hong_ho') && !isSelfHit) {
       reflectedDamage += finalDamage;
@@ -2187,7 +2345,7 @@ export function triggerDamageReceived(target, incomingDamage, attacker, rng, dmg
 
   // 2b. Kim Thân Bất Tử THEO HIỆP (tinh_van_cuu_loc 1h, gem_mythic_1 2h, gem_mythic_21 1h, gem_unique_8 2h)
   //     KHÔNG giảm theo từng hit — duy trì xuyên suốt hết hiệp (giảm cuối hiệp bằng tickEndOfTurnImmortality)!
-  if ((target.state.isImmortalTurns || 0) > 0) {
+  if (!lawSup.suppressImmortal && (target.state.isImmortalTurns || 0) > 0) {
     if (hasPet(target, 'cuu_vi_hong_ho') && !isSelfHit) {
       reflectedDamage += finalDamage;
       if (!fastMode) pushEv({ actor: target.id, action: 'reflect', skill: 'Cửu Vĩ Hộ Thể (Bất Tử & Phản 100%)' });
@@ -2198,7 +2356,7 @@ export function triggerDamageReceived(target, incomingDamage, attacker, rng, dmg
   }
 
   // 3. Giảm sát thương nhận vào
-  const ignoreDmgRed = Math.min(0.40, Number(dmgOpts.ignoreEnemyDmgRedPct || 0));
+  const ignoreDmgRed = lawSup.ignoreDmgRed ? 1.0 : Math.min(0.40, Number(dmgOpts.ignoreEnemyDmgRedPct || 0));
   let totalReduction = 0;
   const applyRed = (pct) => {
     const eff = Math.max(0, pct * (1 - ignoreDmgRed));
@@ -2224,8 +2382,11 @@ export function triggerDamageReceived(target, incomingDamage, attacker, rng, dmg
   }
   if (target.element && (target.element.includes('Hỗn Độn') || target.element.includes('Hư Không'))) applyRed(0.15);
   if (dmgOpts.isTrueDamage) {
-    const trueRes = getTrueDamageResistPct(target);
+    const trueRes = getTrueDamageResistPct(target, attacker, turnNumber, dmgOpts);
     if (trueRes > 0) applyRed(trueRes);
+  }
+  if (lawSup.lawPen > 0) {
+    totalReduction = totalReduction * Math.max(0, 1 - lawSup.lawPen);
   }
 
   finalDamage = Math.max(0, Math.floor(finalDamage * Math.max(0.15, 1 - totalReduction)));
@@ -2234,104 +2395,133 @@ export function triggerDamageReceived(target, incomingDamage, attacker, rng, dmg
     return { finalDamage, reflectedDamage: 0, counterStrikeDamage: 0, counterStrikeShieldPierce: 0, events, nullified: false };
   }
 
-  // 4. Phản đòn (cộng dồn đồng nhất & chặn trần tổng 85%)
-  let reflectPctTotal = 0;
-  const reflectLabels = fastMode ? null : [];
-  if (target.state?.ultShieldReflectTurns > 0 && target.state?.ultShieldReflectPct > 0) {
-    reflectPctTotal += target.state.ultShieldReflectPct;
-    if (reflectLabels) reflectLabels.push(`Khiên Hoa ${Math.round(target.state.ultShieldReflectPct * 100)}%`);
-  }
-  if (hasItem(target, 'gem_mythic_2')) { reflectPctTotal += 0.75; if (reflectLabels) reflectLabels.push('Kính Hoa 75%'); }
-  if (hasItem(target, 'gem_epic_2')) { reflectPctTotal += 0.30; if (reflectLabels) reflectLabels.push('Hàn Băng 30%'); }
-  if (hasPet(target, 'huyen_vu_linh_quy')) { reflectPctTotal += 0.35; if (reflectLabels) reflectLabels.push('Huyền Vũ 35%'); }
-  else if (hasPet(target, 'thiet_giap_xich_giac')) { reflectPctTotal += 0.30; if (reflectLabels) reflectLabels.push('Phản Chấn 30%'); }
-  else if (hasPet(target, 'thuy_tinh_huyen_ngao')) { reflectPctTotal += 0.25; if (reflectLabels) reflectLabels.push('Nghịch Lưu 25%'); }
-  const v13Reflect = sumV13Prop(targetV13, 'reflectPct');
-  if (v13Reflect > 0) {
-    reflectPctTotal += v13Reflect;
-    if (reflectLabels) reflectLabels.push(`${Math.round(v13Reflect * 100)}%`);
-  }
-  if (Number(target.bossConfig?.reflectPct || 0) > 0) {
-    const bossRef = Number(target.bossConfig.reflectPct);
-    reflectPctTotal += bossRef;
-    if (reflectLabels) reflectLabels.push(`Hộ Thể ${Math.round(bossRef * 100)}%`);
-  }
-  if (reflectPctTotal > 0) {
-    const cappedReflectPct = Math.min(0.85, reflectPctTotal);
-    const rawReflect = Math.floor(finalDamage * cappedReflectPct);
-    const atkReflectRes = Number(attackerDomOwn.reflectResistPct || 0);
-    reflectedDamage = Math.floor(rawReflect * Math.max(0.20, 1 - atkReflectRes));
-    if (!fastMode) {
-      events.push({ actor: target.id, action: 'reflect', skill: `Phản Đòn (${reflectLabels.join(' + ')})` });
+  const suppressLowerReactions = lawSup.stage >= 3;
+
+  // 4. Phản đòn (cộng dồn đồng nhất & chặn trần tổng 85%; bị Đạo Uy áp chế từ hiệp 6)
+  if (!suppressLowerReactions) {
+    let reflectPctTotal = 0;
+    const reflectLabels = fastMode ? null : [];
+    if (target.state?.ultShieldReflectTurns > 0 && target.state?.ultShieldReflectPct > 0) {
+      reflectPctTotal += target.state.ultShieldReflectPct;
+      if (reflectLabels) reflectLabels.push(`Khiên Hoa ${Math.round(target.state.ultShieldReflectPct * 100)}%`);
     }
-  }
-  for (const h of targetV13) {
-    if (h.counterOnHitAtkRatio > 0 && target.currentHp > 0) {
-      const counterDefBonus = Math.floor((target.def || 0) * (sumV13Prop(targetV13, 'defToAtkPct') + Number(getDomainOwnBuffs(target).defToAtkPct || 0)));
-      const effCounterAtk = (target.atk || 0) + counterDefBonus;
-      const totalAttackerDefRed = Math.min(0.75, (attacker?.state?.defDebuffPct || 0) + Number(getDomainIncomingDebuffs(attacker).defReductionPct || 0));
-      const baseAttackerDef = Math.max(0, Math.round((attacker?.def || 0) * (1 - totalAttackerDefRed)));
-      const effAtkDef = Math.floor(baseAttackerDef * (1 - Math.min(0.90, h.counterOnHitDefPierce || 0)));
-      const rawCtr = Math.max(80, Math.floor((effCounterAtk * h.counterOnHitAtkRatio) - effAtkDef * 0.4));
-      counterStrikeDamage += rawCtr;
-      counterStrikeShieldPierce = Math.max(counterStrikeShieldPierce, Number(h.counterOnHitShieldPierce ?? 0.25));
-      if (!fastMode) {
-        events.push({ actor: target.id, action: 'counter_strike', skill: `${h.label || h.source} (Phản Trảm)` });
+    if (hasItem(target, 'gem_mythic_2')) { reflectPctTotal += 0.75; if (reflectLabels) reflectLabels.push('Kính Hoa 75%'); }
+    if (hasItem(target, 'gem_epic_2')) { reflectPctTotal += 0.30; if (reflectLabels) reflectLabels.push('Hàn Băng 30%'); }
+    if (hasPet(target, 'huyen_vu_linh_quy')) { reflectPctTotal += 0.35; if (reflectLabels) reflectLabels.push('Huyền Vũ 35%'); }
+    else if (hasPet(target, 'thiet_giap_xich_giac')) { reflectPctTotal += 0.30; if (reflectLabels) reflectLabels.push('Phản Chấn 30%'); }
+    else if (hasPet(target, 'thuy_tinh_huyen_ngao')) { reflectPctTotal += 0.25; if (reflectLabels) reflectLabels.push('Nghịch Lưu 25%'); }
+    const v13Reflect = sumV13Prop(targetV13, 'reflectPct');
+    if (v13Reflect > 0) {
+      reflectPctTotal += v13Reflect;
+      if (reflectLabels) reflectLabels.push(`${Math.round(v13Reflect * 100)}%`);
+    }
+    if (Number(target.bossConfig?.reflectPct || 0) > 0) {
+      const bossRef = Number(target.bossConfig.reflectPct);
+      reflectPctTotal += bossRef;
+      if (reflectLabels) reflectLabels.push(`Hộ Thể ${Math.round(bossRef * 100)}%`);
+    }
+    if (reflectPctTotal > 0) {
+      const cappedReflectPct = Math.min(0.85, reflectPctTotal);
+      const rawReflect = Math.floor(finalDamage * cappedReflectPct);
+      const atkReflectRes = Number(attackerDomOwn.reflectResistPct || 0) + Number(attacker?.state?.genesis?.reflectResistBonus || 0);
+      reflectedDamage = Math.floor(rawReflect * Math.max(0.10, 1 - Math.min(0.90, atkReflectRes)));
+      if (atkIsSup) {
+        const capPct = turnNumber <= 2 ? 0.05 : 0.02;
+        reflectedDamage = Math.min(reflectedDamage, Math.floor((attacker?.maxHp || 0) * capPct));
+      }
+      if (!fastMode && reflectedDamage > 0) {
+        events.push({ actor: target.id, action: 'reflect', skill: `Phản Đòn (${reflectLabels.join(' + ')})` });
       }
     }
-  }
+    for (const h of targetV13) {
+      if (h.counterOnHitAtkRatio > 0 && target.currentHp > 0) {
+        const counterDefBonus = Math.floor((target.def || 0) * (sumV13Prop(targetV13, 'defToAtkPct') + Number(getDomainOwnBuffs(target).defToAtkPct || 0)));
+        const effCounterAtk = (target.atk || 0) + counterDefBonus;
+        const totalAttackerDefRed = Math.min(0.75, (attacker?.state?.defDebuffPct || 0) + Number(getDomainIncomingDebuffs(attacker).defReductionPct || 0));
+        const baseAttackerDef = Math.max(0, Math.round((attacker?.def || 0) * (1 - totalAttackerDefRed)));
+        const effAtkDef = Math.floor(baseAttackerDef * (1 - Math.min(0.90, h.counterOnHitDefPierce || 0)));
+        const rawCtr = Math.max(80, Math.floor((effCounterAtk * h.counterOnHitAtkRatio) - effAtkDef * 0.4));
+        counterStrikeDamage += rawCtr;
+        counterStrikeShieldPierce = Math.max(counterStrikeShieldPierce, Number(h.counterOnHitShieldPierce ?? 0.25));
+        if (!fastMode) {
+          events.push({ actor: target.id, action: 'counter_strike', skill: `${h.label || h.source} (Phản Trảm)` });
+        }
+      }
+    }
 
-  if ((reflectedDamage > 0 || counterStrikeDamage > 0) && target.state?.ultimate?.active) {
-    target.state.ultimate.countersTriggered = (target.state.ultimate.countersTriggered || 0) + 1;
-  }
+    if ((reflectedDamage > 0 || counterStrikeDamage > 0) && target.state?.ultimate?.active) {
+      target.state.ultimate.countersTriggered = (target.state.ultimate.countersTriggered || 0) + 1;
+    }
 
-  // 5. Hiệu ứng khống chế / đốt / giảm ATK khi bị tấn công
-  if (hasPet(target, 'hoa_thach_nham_nham') && rng() < 0.20) {
-    const res = rollControlResist(attacker, rng, 'cc');
-    if (!res.resisted) {
-      attacker.state.isStunned = true;
-      if (!fastMode) pushEv({ actor: target.id, action: 'petrify', skill: 'Hóa Đá (20%)' });
-    }
-  }
-  if (hasItem(target, 'gem_mythic_4') && rng() < 0.25) {
-    const res = rollControlResist(attacker, rng, 'freeze');
-    if (!res.resisted) {
-      attacker.state.isStunned = true;
-      if (!fastMode) pushEv({ actor: target.id, action: 'freeze', skill: 'Hàn Băng Tuyệt Vực (Đóng Băng 25%)' });
-    }
-  }
-  if (hasItem(target, 'gem_rare_5') && rng() < 0.15) {
-    const res = rollControlResist(attacker, rng, 'slow');
-    if (!res.resisted) {
-      applyDebuffSource(attacker, 'spd', 'gem_rare_5', 0.15, 2);
-      if (!fastMode) pushEv({ actor: target.id, action: 'slow', skill: 'Lôi Linh Phản Giật (-15% SPD)' });
-    }
-  }
-
-  for (const h of targetV13) {
-    if (h.reflectBurnPct && getDotResistance(attacker) < 1) {
-      applyBurnSource(attacker, `${h.id}_reflect`, { pct: h.reflectBurnPct, turns: 2, mode: 'max', ignoresShield: Boolean(h.burnIgnoresShield), label: h.label || h.source });
-    }
-    if (h.reflectAtkDebuffPct && !isControlImmune(attacker, 'debuff')) {
-      applyDebuffSource(attacker, 'atk', `${h.id}_reflect`, h.reflectAtkDebuffPct, 2);
-    }
-    if (h.reflectStunChance && rng() < h.reflectStunChance) {
-      const res = rollControlResist(attacker, rng, 'stun');
+    // 5. Hiệu ứng khống chế / đốt / giảm ATK khi bị tấn công
+    if (hasPet(target, 'hoa_thach_nham_nham') && rng() < 0.20) {
+      const res = rollControlResist(attacker, rng, 'cc');
       if (!res.resisted) {
         attacker.state.isStunned = true;
-        if (!fastMode) pushEv({ actor: target.id, action: 'stun', skill: 'Phản Giật Choáng' });
+        if (!fastMode) pushEv({ actor: target.id, action: 'petrify', skill: 'Hóa Đá (20%)' });
       }
     }
-    if (h.reflectFreezeChance && rng() < h.reflectFreezeChance) {
+    if (hasItem(target, 'gem_mythic_4') && rng() < 0.25) {
       const res = rollControlResist(attacker, rng, 'freeze');
       if (!res.resisted) {
         attacker.state.isStunned = true;
-        if (!fastMode) pushEv({ actor: target.id, action: 'freeze', skill: 'Phản Đóng Băng' });
+        if (!fastMode) pushEv({ actor: target.id, action: 'freeze', skill: 'Hàn Băng Tuyệt Vực (Đóng Băng 25%)' });
+      }
+    }
+    if (hasItem(target, 'gem_rare_5') && rng() < 0.15) {
+      const res = rollControlResist(attacker, rng, 'slow');
+      if (!res.resisted) {
+        applyDebuffSource(attacker, 'spd', 'gem_rare_5', 0.15, 2);
+        if (!fastMode) pushEv({ actor: target.id, action: 'slow', skill: 'Lôi Linh Phản Giật (-15% SPD)' });
+      }
+    }
+
+    for (const h of targetV13) {
+      if (h.reflectBurnPct && getDotResistance(attacker) < 1) {
+        applyBurnSource(attacker, `${h.id}_reflect`, { pct: h.reflectBurnPct, turns: 2, mode: 'max', ignoresShield: Boolean(h.burnIgnoresShield), label: h.label || h.source });
+      }
+      if (h.reflectAtkDebuffPct && !isControlImmune(attacker, 'debuff')) {
+        applyDebuffSource(attacker, 'atk', `${h.id}_reflect`, h.reflectAtkDebuffPct, 2);
+      }
+      if (h.reflectStunChance && rng() < h.reflectStunChance) {
+        const res = rollControlResist(attacker, rng, 'stun');
+        if (!res.resisted) {
+          attacker.state.isStunned = true;
+          if (!fastMode) pushEv({ actor: target.id, action: 'stun', skill: 'Phản Giật Choáng' });
+        }
+      }
+      if (h.reflectFreezeChance && rng() < h.reflectFreezeChance) {
+        const res = rollControlResist(attacker, rng, 'freeze');
+        if (!res.resisted) {
+          attacker.state.isStunned = true;
+          if (!fastMode) pushEv({ actor: target.id, action: 'freeze', skill: 'Phản Đóng Băng' });
+        }
       }
     }
   }
 
-  return { finalDamage, reflectedDamage, counterStrikeDamage, counterStrikeShieldPierce, events, nullified: false };
+  const genRecvCtx = {
+    incomingDamage: finalDamage,
+    reflectDamage: reflectedDamage,
+    isCrit: Boolean(dmgOpts?.isCrit),
+    events: [],
+    nullified: false,
+  };
+  triggerGenesisReceiveDamage(target, attacker, genRecvCtx, rng, { ...dmgOpts, turnNumber });
+  finalDamage = Math.max(0, Math.floor(genRecvCtx.incomingDamage));
+  reflectedDamage = Math.max(0, Math.floor(genRecvCtx.reflectDamage || 0));
+  if (!fastMode && Array.isArray(genRecvCtx.events) && genRecvCtx.events.length > 0) {
+    events.push(...genRecvCtx.events);
+  }
+
+  return {
+    finalDamage,
+    reflectedDamage,
+    counterStrikeDamage,
+    counterStrikeShieldPierce,
+    events,
+    nullified: Boolean(genRecvCtx.nullified),
+  };
 }
 
 /**
@@ -2345,9 +2535,10 @@ export function triggerPostDamage(target, attacker, opts = {}) {
 
   const hpRatio = target.currentHp / target.maxHp;
   const noDungeonHpSwap = Boolean(target.state?.dungeonNoHeal || attacker?.state?.dungeonNoHeal);
+  const blockLowerHpSwap = isLaw2Superior(attacker, target, opts);
 
-  // « Luân Hồi Bất Diệt Chiến Hồn » (soul_mythic_3): chỉ đổi máu khi đối thủ có % HP cao hơn & không bị khóa hồi máu Bí Cảnh!
-  if (!noDungeonHpSwap && !target.state.hpSwapUsed && hpRatio < 0.20 && hasItem(target, 'soul_mythic_3')) {
+  // « Luân Hồi Bất Diệt Chiến Hồn » (soul_mythic_3): chỉ đổi máu khi đối thủ có % HP cao hơn & không bị khóa hồi máu Bí Cảnh & không phải bậc Hồn Nguyên+!
+  if (!noDungeonHpSwap && !blockLowerHpSwap && !target.state.hpSwapUsed && hpRatio < 0.20 && hasItem(target, 'soul_mythic_3')) {
     const targetPct = target.currentHp / target.maxHp;
     const attackerPct = attacker.currentHp / Math.max(1, attacker.maxHp);
     if (attackerPct > targetPct) {
@@ -2458,7 +2649,7 @@ export function triggerPostDamage(target, attacker, opts = {}) {
   }
   if (!target.state.emergencyHealUsedBySource) target.state.emergencyHealUsedBySource = {};
   for (const h of targetV13) {
-    if (!noDungeonHpSwap && !target.state.hpSwapUsed && h.hpSwapThreshold && (target.currentHp / target.maxHp) < h.hpSwapThreshold) {
+    if (!noDungeonHpSwap && !blockLowerHpSwap && !target.state.hpSwapUsed && h.hpSwapThreshold && (target.currentHp / target.maxHp) < h.hpSwapThreshold) {
       const targetPct = target.currentHp / target.maxHp;
       const attackerPct = attacker.currentHp / Math.max(1, attacker.maxHp);
       if (attackerPct > targetPct) {
@@ -2507,14 +2698,37 @@ export function triggerPostDamage(target, attacker, opts = {}) {
     }
   }
 
+  if (!opts?.nullified) {
+    const genPostEvs = triggerGenesisPostDamage(
+      target,
+      attacker,
+      {
+        incomingDamage: Number(opts?.incomingDamage || 0),
+        damageDealt: Number(opts?.damageDealt ?? opts?.incomingDamage ?? 0),
+        absorbedByShield: Number(opts?.absorbedByShield || 0),
+        isCrit: Boolean(opts?.isCrit),
+        isExtraStrike: Boolean(opts?.isExtraStrike),
+        nullified: Boolean(opts?.nullified),
+      },
+      postRng,
+      opts,
+    );
+    if (!fastMode && genPostEvs.length > 0) events.push(...genPostEvs);
+  }
+
   return events;
 }
 
 /**
  * Giai đoạn 5: Kích hoạt khi chịu đòn chí mạng (onLethalDamage, currentHp <= 0)
  */
-export function triggerLethalInterception(target, attacker, rng, turnNumber = 1) {
+export function triggerLethalInterception(target, attacker, rng, turnNumber = 1, opts = {}) {
   if (target?.state?.dungeonNoRevive) return { survived: false, skill: null };
+  if (isLaw2ImmortalitySuppressed(target, attacker, turnNumber, opts)) {
+    return { survived: false, skill: null, desc: null };
+  }
+  const genFatal = triggerGenesisFatalCheck(target, attacker, rng, turnNumber, opts);
+  if (genFatal?.survived) return genFatal;
   const markReviveMetric = () => {
     if (target?.state?.ultimate?.active) {
       target.state.ultimate.reviveTriggered = true;

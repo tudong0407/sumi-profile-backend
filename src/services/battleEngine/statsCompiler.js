@@ -21,6 +21,7 @@ import { em, petEmoji } from '../../config/emojiHelper.js';
 import { V13_PET_HAX, V13_EQUIP_HAX, getEquipV13HaxEntry } from './v13HaxRegistry.js';
 import { evaluateSetBonus } from './setBonusEngine.js';
 import { createUltimateState } from './ultimateEngine.js';
+import { getGenesisSkillMeta, getTierRank } from './genesisEngine.js';
 import { computeBondTierState, computeBondBuffsForTier } from '../../data/v18PetBondCatalog.js';
 
 function resolveDomainLoadout(profile) {
@@ -92,6 +93,8 @@ export async function compileCombatant(userOrId, role = 'attacker') {
     const ultActive = Boolean(ultDef && (isEv || isFuyumiFox || userOrId.ultimateActive));
     userOrId.isEvolved = isEv;
     userOrId.isHonNguyen = isHn;
+    userOrId.tierRank = getTierRank(userOrId);
+    userOrId.genesisSkill = userOrId.genesisSkill || getGenesisSkillMeta(userOrId);
     userOrId.ultimateDef = ultDef;
     userOrId.state = {
       ...createInitialCombatState(ultDef, ultActive),
@@ -312,6 +315,8 @@ export async function compileCombatant(userOrId, role = 'attacker') {
     isHonNguyen,
     petRarity,
     petRarityKey,
+    tierRank: getTierRank({ petType, petRarityKey, isEvolved, isHonNguyen, pet }),
+    genesisSkill: isHonNguyen ? getGenesisSkillMeta({ petType, petRarityKey, isHonNguyen, pet }) : null,
     ultimateDef: effectiveUltDef,
     petIcon,
     petHaxName,
@@ -440,5 +445,7 @@ export function createInitialCombatState(ultimateDef = null, isEvolved = false) 
     enemyDmgDebuffPct: 0,
     shieldExplodePct: 0,
     shieldActiveAtkBonusApplied: false,
+    genesis: null,
+    genesisTurnHpLoss: null,
   };
 }

@@ -26,6 +26,11 @@ import {
   hasPet,
   hasItem,
 } from './haxEngine.js';
+import {
+  getLaw2OffensiveSuppression,
+  guardGenesisIncomingHpChange,
+  isLaw2Superior,
+} from './genesisEngine.js';
 import { getCombatantV13HaxList } from './v13HaxRegistry.js';
 
 export function createUltimateState(ultimateDef = null, isEvolved = false) {
@@ -208,7 +213,9 @@ export function isUltimateReadyToFire(actor, target) {
   }
 }
 
-function getTargetDodgeForUltimate(target) {
+function getTargetDodgeForUltimate(target, actor = null, turnNumber = 1, opts = {}) {
+  const lawSup = actor ? getLaw2OffensiveSuppression(actor, target, turnNumber, opts) : null;
+  if (lawSup?.ignoreDodge) return 0;
   const targetV13 = (target?.state?.haxLockedTurns || 0) > 0 ? [] : getCombatantV13HaxList(target);
   let dodge = Number(target?.domainRuntime?.own?.buffs?.dodgeBonusPct || 0);
   for (const e of targetV13) {
@@ -220,7 +227,7 @@ function getTargetDodgeForUltimate(target) {
   if (hasItem(target, 'weapon_rare_4')) dodge += 0.10;
   if (hasItem(target, 'soul_common_2')) dodge += 0.05;
   // Ultimate giảm một nửa khả năng né thường trừ khi có ignoreDodge (né = 0)
-  return Math.min(0.35, dodge * 0.5);
+  return Math.min(0.35, dodge * 0.5) * (lawSup?.dodgeMult ?? 1);
 }
 
 function amplifyStolenEffect(rawEffect = {}, amp = 1.25) {
@@ -367,42 +374,51 @@ function copyActiveDebuffsOntoTarget(actor, target, rng = Math.random) {
   return copiedCount;
 }
 
-function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMode = false } = {}) {
+function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMode = false, mode = null, dungeonRules = false } = {}) {
   const ef = def?.effect || {};
   const logs = fastMode ? null : [];
   const pushLog = (s) => { if (logs) logs.push(s); };
   let totalDamage = 0;
   let totalShieldAbsorbed = 0;
   let totalHeal = 0;
-  const targetImmortal = isCombatantImmortal(target);
+  const lawOpts = { mode, dungeonRules };
+  const lawSup = getLaw2OffensiveSuppression(actor, target, turnNumber, lawOpts);
+  const targetImmortal = lawSup.suppressImmortal ? false : isCombatantImmortal(target);
 
   // Phần tấn công lên mục tiêu (tôn trọng Bất Tử của mục tiêu trước cả phá khiên!)
   if (targetImmortal && (ef.destroyEnemyShield || ef.trueMaxHpDmgPct > 0 || ef.atkDmgPct > 0 || ef.drainEnemyCurrHpPct > 0)) {
     if (!fastMode) pushLog('Kim Thân Miễn Nhiễm ST');
   } else {
-    if (ef.destroyEnemyShield && target.currentHp > 0) {
+    if (ef.destroyEnemyShield && target.currentHp > 0 && !isLaw2Superior(target, actor, lawOpts)) {
       target.shield = 0;
       if (!fastMode) pushLog('Phá Sạch Khiên Địch');
     }
 
     // 1. Sát thương chuẩn theo % MaxHP địch (bỏ qua DEF/Khiên)
     if (ef.trueMaxHpDmgPct > 0) {
-      const resist = getTrueDamageResistPct(target);
-      const dmg = Math.max(100, Math.floor(target.maxHp * Number(ef.trueMaxHpDmgPct) * (1 - resist)));
-      target.currentHp = Math.max(0, target.currentHp - dmg);
+      const resist = lawSup.ignoreTrueDmgResist ? 0 : getTrueDamageResistPct(target, actor);
+      const rawDmg = Math.max(100, Math.floor(target.maxHp * Number(ef.trueMaxHpDmgPct) * (1 - resist)));
+      const gRes = guardGenesisIncomingHpChange(target, rawDmg, turnNumber, {
+        attacker: actor,
+        minHp: 0,
+        channel: 'ultimate_true',
+        mode,
+        dungeonRules,
+      });
+      const dmg = gRes.appliedLoss;
       totalDamage += dmg;
       if (!fastMode) pushLog(`ST Chuẩn -${dmg.toLocaleString('vi-VN')} HP`);
     }
 
     // 2. Sát thương theo % ATK (hỗ trợ defScalePct + guaranteeCrit + defPierce + ignoreDodge + shieldPierce + ignoreDmgRed)
     if (ef.atkDmgPct > 0 && target.currentHp > 0) {
-      const dodged = !ef.ignoreDodge && rng() < getTargetDodgeForUltimate(target);
+      const dodged = !ef.ignoreDodge && !lawSup.ignoreDodge && rng() < getTargetDodgeForUltimate(target, actor, turnNumber, lawOpts);
       if (dodged) {
         if (!fastMode) pushLog('Địch Né Tránh Đòn ATK');
       } else {
         const atkWithDef = Number(actor.atk || 500) + (ef.defScalePct ? Math.floor(Number(actor.def || 0) * Number(ef.defScalePct)) : 0);
         let baseDmg = Math.floor(atkWithDef * Number(ef.atkDmgPct));
-        const defPierce = Math.min(1, Math.max(0, Number(ef.defPierce || 0)));
+        const defPierce = Math.min(1, Math.max(0, Number(ef.defPierce || 0), lawSup.lawPen));
         const totalDefRed = Math.min(0.75, (target.state?.defDebuffPct || 0) + Number(target.domainRuntime?.incomingDebuffs?.defReductionPct || 0));
         const baseTargetDef = Math.max(0, Math.round(Number(target.def || 0) * (1 - totalDefRed)));
         const effTargetDef = Math.floor(baseTargetDef * (1 - defPierce));
@@ -410,9 +426,10 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
         if (ef.guaranteeCrit) {
           baseDmg = Math.floor(baseDmg * 1.5);
         }
-        const dmgRed = ef.ignoreDmgRed ? 0 : Math.min(0.65, Number(target.state?.damageReductionPct || 0));
+        const rawDmgRed = (ef.ignoreDmgRed || lawSup.ignoreDmgRed) ? 0 : Math.min(0.65, Number(target.state?.damageReductionPct || 0));
+        const dmgRed = rawDmgRed * (1 - lawSup.lawPen);
         const finalRaw = Math.max(120, Math.floor(baseDmg * (1 - dmgRed)));
-        const pierce = Math.min(1, Math.max(0, Number(ef.shieldPierce || 0)));
+        const pierce = Math.min(1, Math.max(0, Number(ef.shieldPierce || 0), lawSup.shieldPiercePct));
         const bypass = Math.floor(finalRaw * pierce);
         const shieldPart = Math.max(0, finalRaw - bypass);
         let absorbed = 0;
@@ -427,7 +444,14 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
             target.shield = 0;
           }
         }
-        target.currentHp = Math.max(0, target.currentHp - intoHp);
+        const gRes = guardGenesisIncomingHpChange(target, intoHp, turnNumber, {
+          attacker: actor,
+          minHp: 0,
+          channel: 'ultimate_atk',
+          mode,
+          dungeonRules,
+        });
+        intoHp = gRes.appliedLoss;
         totalDamage += intoHp;
         totalShieldAbsorbed += absorbed;
         if (!fastMode) pushLog(`-${intoHp.toLocaleString('vi-VN')} HP${absorbed > 0 ? ` *(khiên chặn ${absorbed.toLocaleString('vi-VN')})*` : ''}`);
@@ -436,8 +460,15 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
 
     // 3. Rút % HP hiện tại của địch (hút máu)
     if (ef.drainEnemyCurrHpPct > 0 && target.currentHp > 0) {
-      const drain = Math.max(80, Math.floor(target.currentHp * Number(ef.drainEnemyCurrHpPct)));
-      target.currentHp = Math.max(0, target.currentHp - drain);
+      const rawDrain = Math.max(80, Math.floor(target.currentHp * Number(ef.drainEnemyCurrHpPct)));
+      const gRes = guardGenesisIncomingHpChange(target, rawDrain, turnNumber, {
+        attacker: actor,
+        minHp: 0,
+        channel: 'ultimate_drain',
+        mode,
+        dungeonRules,
+      });
+      const drain = gRes.appliedLoss;
       totalDamage += drain;
       const healed = applyHeal(actor, drain);
       totalHeal += healed;
@@ -713,6 +744,8 @@ export function tryTriggerUltimate(actor, target, options = {}) {
   const rng = typeof options.rng === 'function' ? options.rng : Math.random;
   const turnNumber = Number(options.turnNumber || 1);
   const fastMode = Boolean(options.fastMode);
+  const mode = options.mode || null;
+  const dungeonRules = Boolean(options.dungeonRules);
   const u = actor.state.ultimate;
   const def = u.ultDef;
   const ef = def.effect || {};
@@ -737,7 +770,7 @@ export function tryTriggerUltimate(actor, target, options = {}) {
     u.nullifiedCount = Number(u.nullifiedCount || 0) + 1;
     resetAccumulators(u);
 
-    const res = applyUltimateEffects(target, actor, stolenDef, { rng, turnNumber, fastMode });
+    const res = applyUltimateEffects(target, actor, stolenDef, { rng, turnNumber, fastMode, mode, dungeonRules });
     targetUlt.triggerCount += 1;
 
     return {
@@ -787,7 +820,7 @@ export function tryTriggerUltimate(actor, target, options = {}) {
     }
   }
 
-  const res = applyUltimateEffects(actor, target, activeDef, { rng, turnNumber, fastMode });
+  const res = applyUltimateEffects(actor, target, activeDef, { rng, turnNumber, fastMode, mode, dungeonRules });
   u.triggerCount += 1;
   u.cooldown = Math.max(1, Number(activeDef.cooldownTurns || 4));
   resetAccumulators(u);

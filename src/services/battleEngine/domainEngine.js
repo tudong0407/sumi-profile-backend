@@ -18,6 +18,10 @@ import {
   getDotResistance,
   isCombatantImmortal,
 } from './haxEngine.js';
+import {
+  guardGenesisIncomingHpChange,
+  isLaw2Superior,
+} from './genesisEngine.js';
 
 export const DOMAIN_MODIFIER_KEYS = Object.freeze({
   buffs: Object.freeze([
@@ -366,7 +370,7 @@ export function resolveSideModifiers(mySide, enemySide) {
   };
 }
 
-function syncDomainModifiersAndMaxHp(attacker, defender, domainState, events) {
+function syncDomainModifiersAndMaxHp(attacker, defender, domainState, events, turnNumber = 1, opts = {}) {
   const atkMod = resolveSideModifiers(domainState.attacker, domainState.defender);
   const defMod = resolveSideModifiers(domainState.defender, domainState.attacker);
 
@@ -381,17 +385,26 @@ function syncDomainModifiersAndMaxHp(attacker, defender, domainState, events) {
     side: domainState.defender,
   };
 
-  for (const [victim, enemyMod, victimSide, casterName] of [
-    [defender, atkMod, domainState.defender, attacker.name],
-    [attacker, defMod, domainState.attacker, defender.name],
+  for (const [victim, caster, enemyMod, victimSide, casterName] of [
+    [defender, attacker, atkMod, domainState.defender, attacker.name],
+    [attacker, defender, defMod, domainState.attacker, defender.name],
   ]) {
+    if (isLaw2Superior(victim, caster, opts)) continue;
     const targetCut = Math.min(0.48, Number(enemyMod.debuffsOnEnemy?.maxHpCutPct || 0));
     if (targetCut > victimSide.appliedMaxHpCutPct && victim.currentHp > 0) {
       victimSide.appliedMaxHpCutPct = targetCut;
       const newMax = Math.max(200, Math.floor(victimSide.originalMaxHp * (1 - targetCut)));
       if (newMax < victim.maxHp) {
         victim.maxHp = newMax;
-        if (victim.currentHp > newMax) victim.currentHp = newMax;
+        if (victim.currentHp > newMax) {
+          guardGenesisIncomingHpChange(victim, victim.currentHp - newMax, turnNumber, {
+            attacker: caster,
+            minHp: 1,
+            channel: 'domain_hp_cut',
+            mode: opts.mode,
+            dungeonRules: opts.dungeonRules,
+          });
+        }
         events.push({
           actor: victim.id,
           action: 'domain_hp_cut',
@@ -557,7 +570,7 @@ export function processTurnDomainPhase(turnNumber, attacker, defender, domainSta
   }
 
   // 3. Đồng bộ Buff/Debuff & áp Debuff giảm trần HP nếu có
-  syncDomainModifiersAndMaxHp(attacker, defender, domainState, events);
+  syncDomainModifiersAndMaxHp(attacker, defender, domainState, events, turnNumber, opts);
 
   // 4. Hiệu ứng đầu hiệp (DoT, Bào Mòn Khiên, Thanh Tẩy Sân Nhà) & Vũ Khí phá Linh Mạch (hook drainEnemyDomainEnergy)
   for (const [mySide, enemySide, owner, enemyOwner] of [
@@ -617,6 +630,10 @@ export function processTurnDomainPhase(turnNumber, attacker, defender, domainSta
             pierceRatio: dotPierce,
             ignoresShield: dotPierce >= 1,
             minHp: 1,
+            turnNumber,
+            attacker: owner,
+            mode: opts.mode,
+            dungeonRules: opts.dungeonRules,
           });
           const dotDmg = dotResAbs.hpLoss;
           const totalDomDot = dotResAbs.hpLoss + dotResAbs.absorbed;

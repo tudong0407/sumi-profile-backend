@@ -234,6 +234,7 @@ export const RUNTIME_CONFIG_SCHEMA = {
       streakStepPct: { type: 'number', default: 0.05, min: 0, max: 0.5, step: 0.01, visibility: 'hidden', label: 'Bước Thưởng Chuỗi Thắng' },
       streakCapPct: { type: 'number', default: 0.25, min: 0, max: 2.0, step: 0.05, visibility: 'hidden', label: 'Trần Thưởng Chuỗi Thắng' },
       botUniqueChance: { type: 'number', default: 0.4, min: 0, max: 1.0, step: 0.05, visibility: 'hidden', label: 'Tỷ Lệ Bot Độc Nhất' },
+      botGenesisChance: { type: 'number', default: 0.02, min: 0, max: 1.0, step: 0.01, visibility: 'hidden', label: 'Tỷ Lệ Bot Hồn Nguyên Mirror' },
       mirrorPetChance: { type: 'number', default: 0.025, min: 0, max: 1.0, step: 0.005, visibility: 'hidden', label: 'Tỷ Lệ Kèo Gương Pet' },
       offlineFallbackMinOdds: { type: 'integer', default: 46, min: 1, max: 99, step: 1, visibility: 'hidden', label: 'Tỷ Lệ Fallback Min', unit: '%' },
       offlineFallbackMaxOdds: { type: 'integer', default: 54, min: 1, max: 99, step: 1, visibility: 'hidden', label: 'Tỷ Lệ Fallback Max', unit: '%' },
