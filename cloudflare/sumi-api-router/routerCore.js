@@ -113,6 +113,58 @@ function cloneState(state) {
   };
 }
 
+function parseNonNegativeWatermark(rawVal) {
+  if (typeof rawVal === 'number') {
+    return Number.isFinite(rawVal) && rawVal >= 0 ? rawVal : null;
+  }
+  if (typeof rawVal === 'string') {
+    const trimmed = rawVal.trim();
+    if (!trimmed) return null;
+    const num = Number(trimmed);
+    return Number.isFinite(num) && num >= 0 ? num : null;
+  }
+  return null;
+}
+
+function applyWatermarkUpdates(targetWatermarks, wmInput) {
+  if (!wmInput || typeof wmInput !== 'object' || Array.isArray(wmInput)) {
+    return false;
+  }
+  for (const src of VALID_DB_SOURCES) {
+    const parsed = parseNonNegativeWatermark(wmInput[src]);
+    if (parsed !== null) {
+      targetWatermarks[src] = parsed;
+    }
+  }
+  return true;
+}
+
+function asPlainObject(val) {
+  return val && typeof val === 'object' && !Array.isArray(val) ? val : {};
+}
+
+export async function parseJsonObjectBody(request) {
+  let rawText;
+  try {
+    rawText = await request.text();
+  } catch {
+    return { ok: false, error: 'INVALID_JSON_BODY' };
+  }
+  if (!rawText || !rawText.trim()) {
+    return { ok: true, body: {} };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return { ok: false, error: 'INVALID_JSON_BODY' };
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, error: 'INVALID_JSON_BODY' };
+  }
+  return { ok: true, body: parsed };
+}
+
 function normalizeControlState(raw, nowMs = Date.now()) {
   const base = createDefaultControlState(nowMs);
   if (!raw || typeof raw !== 'object') return base;
@@ -136,17 +188,15 @@ function normalizeControlState(raw, nowMs = Date.now()) {
         expiresAt: raw.syncLock.expiresAt || new Date(nowMs + MAX_LOCK_TTL_MS).toISOString(),
       }
     : null;
+  const syncWatermarks = { ...base.syncWatermarks };
+  applyWatermarkUpdates(syncWatermarks, raw.syncWatermarks);
   return {
     selectedMode,
     effectiveSource,
     activeWriter,
     writerEpoch,
     syncLock,
-    syncWatermarks: {
-      legacy: Number.isFinite(Number(raw.syncWatermarks?.legacy)) ? Number(raw.syncWatermarks.legacy) : 0,
-      tuf: Number.isFinite(Number(raw.syncWatermarks?.tuf)) ? Number(raw.syncWatermarks.tuf) : 0,
-      supa: Number.isFinite(Number(raw.syncWatermarks?.supa)) ? Number(raw.syncWatermarks.supa) : 0,
-    },
+    syncWatermarks,
     updatedAt: typeof raw.updatedAt === 'string' && raw.updatedAt ? raw.updatedAt : base.updatedAt,
   };
 }
@@ -216,7 +266,8 @@ export function createControlStateEngine(storageAdapter, options = {}) {
     });
   }
 
-  async function setMode(payload = {}) {
+  async function setMode(rawPayload = {}) {
+    const payload = asPlainObject(rawPayload);
     return serialize(async () => {
       const state = await loadState();
       const nextMode = String(payload.mode ?? payload.selectedMode ?? '').toUpperCase();
@@ -250,7 +301,8 @@ export function createControlStateEngine(storageAdapter, options = {}) {
     });
   }
 
-  async function reportFailoverWithMeta(payload = {}) {
+  async function reportFailoverWithMeta(rawPayload = {}) {
+    const payload = asPlainObject(rawPayload);
     return serialize(async () => {
       const state = await loadState();
       const reporter = String(payload.reporter || '').toLowerCase();
@@ -268,19 +320,21 @@ export function createControlStateEngine(storageAdapter, options = {}) {
         return { ok: true, applied: false, reason: 'STALE_OR_NON_ACTIVE_SOURCE', state: cloneState(state) };
       }
 
+      const lockedOwner = state.syncLock?.owner || null;
       const chain = DB_SOURCE_CHAINS[state.selectedMode] || DB_SOURCE_CHAINS.LEGACY;
       const idx = chain.indexOf(failedSource);
-      let nextSource = idx >= 0 && idx + 1 < chain.length ? chain[idx + 1] : null;
-      if (!nextSource) {
-        const defaultOrder = DB_SOURCE_CHAINS.LEGACY;
-        const dIdx = defaultOrder.indexOf(failedSource);
-        nextSource = dIdx >= 0 && dIdx + 1 < defaultOrder.length ? defaultOrder[dIdx + 1] : null;
-      }
+      const afterFailed = idx >= 0 ? chain.slice(idx + 1) : [];
+      const defaultIdx = DB_SOURCE_CHAINS.LEGACY.indexOf(failedSource);
+      const defaultAfter = defaultIdx >= 0 ? DB_SOURCE_CHAINS.LEGACY.slice(defaultIdx + 1) : [];
+      let nextSource = afterFailed.find((s) => s !== lockedOwner)
+        || defaultAfter.find((s) => s !== lockedOwner)
+        || null;
 
       const requestedFallback = String(payload.fallbackSource || payload.targetSource || '').toLowerCase();
       if (
         VALID_DB_SOURCES.has(requestedFallback)
         && requestedFallback !== failedSource
+        && requestedFallback !== lockedOwner
         && (chain.includes(requestedFallback) || state.selectedMode === 'LEGACY')
       ) {
         nextSource = requestedFallback;
@@ -303,7 +357,8 @@ export function createControlStateEngine(storageAdapter, options = {}) {
     return res.state;
   }
 
-  async function acquireLock(payload = {}) {
+  async function acquireLock(rawPayload = {}) {
+    const payload = asPlainObject(rawPayload);
     return serialize(async () => {
       const state = await loadState();
       const owner = String(payload.owner || 'legacy').toLowerCase();
@@ -329,11 +384,15 @@ export function createControlStateEngine(storageAdapter, options = {}) {
     });
   }
 
-  async function releaseLock(payload = {}) {
+  async function releaseLock(rawPayload = {}) {
+    const payload = asPlainObject(rawPayload);
     return serialize(async () => {
       const state = await loadState();
-      const owner = payload.owner ? String(payload.owner).toLowerCase() : null;
-      if (state.syncLock && owner && state.syncLock.owner !== owner && !payload.force) {
+      const owner = typeof payload.owner === 'string' && payload.owner.trim()
+        ? payload.owner.trim().toLowerCase()
+        : null;
+      const isForced = payload.force === true;
+      if (state.syncLock && !isForced && (!owner || state.syncLock.owner !== owner)) {
         return { ok: false, status: 409, error: 'SYNC_LOCK_OWNER_MISMATCH', state: cloneState(state) };
       }
       state.syncLock = null;
@@ -351,12 +410,8 @@ export function createControlStateEngine(storageAdapter, options = {}) {
       }
 
       const wmInput = payload.syncWatermarks || payload.watermarks;
-      if (wmInput && typeof wmInput === 'object') {
-        for (const src of VALID_DB_SOURCES) {
-          if (wmInput[src] !== undefined && Number.isFinite(Number(wmInput[src])) && Number(wmInput[src]) >= 0) {
-            state.syncWatermarks[src] = Number(wmInput[src]);
-          }
-        }
+      if (wmInput !== undefined) {
+        applyWatermarkUpdates(state.syncWatermarks, wmInput);
       }
 
       state.updatedAt = new Date(nowFn()).toISOString();
@@ -364,17 +419,13 @@ export function createControlStateEngine(storageAdapter, options = {}) {
     });
   }
 
-  async function updateWatermarks(payload = {}) {
+  async function updateWatermarks(rawPayload = {}) {
+    const payload = asPlainObject(rawPayload);
     return serialize(async () => {
       const state = await loadState();
-      const wmInput = payload.syncWatermarks || payload.watermarks || payload;
-      if (!wmInput || typeof wmInput !== 'object') {
+      const wmInput = payload.syncWatermarks ?? payload.watermarks ?? payload;
+      if (!applyWatermarkUpdates(state.syncWatermarks, wmInput)) {
         return { ok: false, status: 400, error: 'INVALID_WATERMARKS', state: cloneState(state) };
-      }
-      for (const src of VALID_DB_SOURCES) {
-        if (wmInput[src] !== undefined && Number.isFinite(Number(wmInput[src])) && Number(wmInput[src]) >= 0) {
-          state.syncWatermarks[src] = Number(wmInput[src]);
-        }
       }
       state.updatedAt = new Date(nowFn()).toISOString();
       return { ok: true, state: await saveState(state) };
@@ -654,11 +705,11 @@ async function resolveCurrentRoutingMode(env, control) {
 
 export async function handleRouterRequest(request, env = {}, ctx = undefined) {
   const url = new URL(request.url);
-  const control = getControlClient(env);
-  const mode = await resolveCurrentRoutingMode(env, control);
-  const chain = resolveRouteChain(mode, url.pathname);
 
   if (url.pathname === '/_router/health') {
+    const control = getControlClient(env);
+    const mode = await resolveCurrentRoutingMode(env, control);
+    const chain = resolveRouteChain(mode, url.pathname);
     const checks = await Promise.all(
       Object.entries(NODES).map(async ([k, base]) => {
         const t0 = Date.now();
@@ -699,7 +750,12 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
     if (!(await verifyBearerSecret(request, env?.ROUTER_ADMIN_SECRET))) {
       return jsonResponse({ ok: false, error: 'UNAUTHORIZED' }, 401);
     }
-    const body = await request.json().catch(() => ({}));
+    const parsedBody = await parseJsonObjectBody(request);
+    if (!parsedBody.ok) {
+      return jsonResponse({ ok: false, error: parsedBody.error }, 400);
+    }
+    const body = parsedBody.body;
+    const control = getControlClient(env);
     const res = await control.setRoutingMode(body.mode);
     if (!res.ok) {
       return jsonResponse({ ok: false, error: res.error || 'INVALID_MODE' }, res.status || 400);
@@ -711,11 +767,13 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
   }
 
   if (url.pathname === '/_router/db-state' && request.method === 'GET') {
+    const control = getControlClient(env);
     const state = await control.getDbState();
     return jsonResponse(state);
   }
 
   if (url.pathname === '/_router/db-health' && request.method === 'GET') {
+    const control = getControlClient(env);
     const [state, legacy, tuf, supa] = await Promise.all([
       control.getDbState(),
       probeDbSource('legacy', env),
@@ -736,7 +794,12 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
     if (!(await verifyBearerSecret(request, env?.ROUTER_ADMIN_SECRET))) {
       return jsonResponse({ ok: false, error: 'UNAUTHORIZED' }, 401);
     }
-    const body = await request.json().catch(() => ({}));
+    const parsedBody = await parseJsonObjectBody(request);
+    if (!parsedBody.ok) {
+      return jsonResponse({ ok: false, error: parsedBody.error }, 400);
+    }
+    const body = parsedBody.body;
+    const control = getControlClient(env);
     const action = url.pathname === '/_router/db-failover'
       ? 'reportFailover'
       : String(body.action || (body.mode || body.selectedMode ? 'setMode' : ''));
@@ -804,6 +867,9 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
   }
 
   // Active-Passive Single-Active-Node failover (never retry timed-out non-idempotent mutations)
+  const control = getControlClient(env);
+  const mode = await resolveCurrentRoutingMode(env, control);
+  const chain = resolveRouteChain(mode, url.pathname);
   const isIdempotent = ['GET', 'HEAD', 'OPTIONS'].includes(request.method);
   const bodyBuf = ['GET', 'HEAD'].includes(request.method) ? null : await request.arrayBuffer();
   for (let i = 0; i < chain.length; i += 1) {

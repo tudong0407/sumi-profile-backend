@@ -6,6 +6,7 @@ import {
   DB_SOURCE_CHAINS,
   isHeavyHomeRoute,
   resolveRouteChain,
+  parseJsonObjectBody,
   createDefaultControlState,
   createControlStateEngine,
   createInMemoryControlState,
@@ -20,6 +21,7 @@ export {
   DB_SOURCE_CHAINS,
   isHeavyHomeRoute,
   resolveRouteChain,
+  parseJsonObjectBody,
   createDefaultControlState,
   createControlStateEngine,
   createInMemoryControlState,
@@ -109,13 +111,23 @@ export class SumiControlDO extends DurableObject {
       return Response.json(await this.getRoutingMode());
     }
     if (request.method === 'POST' && url.pathname === '/routing-mode') {
-      const body = await request.json().catch(() => ({}));
-      const res = await this.setRoutingMode(body.mode);
+      const parsed = await parseJsonObjectBody(request);
+      if (!parsed.ok) {
+        return Response.json({ ok: false, error: parsed.error }, { status: 400 });
+      }
+      const res = await this.setRoutingMode(parsed.body.mode);
       return Response.json(res, { status: res.ok ? 200 : 400 });
     }
     if (request.method === 'POST' && url.pathname === '/db-action') {
-      const body = await request.json().catch(() => ({}));
-      const res = await this.applyDbAction(body.action, body.payload || body);
+      const parsed = await parseJsonObjectBody(request);
+      if (!parsed.ok) {
+        return Response.json({ ok: false, error: parsed.error }, { status: 400 });
+      }
+      const rawPayload = parsed.body.payload;
+      const actionPayload = rawPayload && typeof rawPayload === 'object' && !Array.isArray(rawPayload)
+        ? rawPayload
+        : (rawPayload === undefined ? parsed.body : {});
+      const res = await this.applyDbAction(parsed.body.action, actionPayload);
       return Response.json(res, { status: res.status || (res.ok ? 200 : 400) });
     }
     return new Response('Not Found', { status: 404 });

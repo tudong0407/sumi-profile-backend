@@ -499,3 +499,159 @@ test('SUMI_CONTROL_DO binding is invoked via idFromName("global") and routes TUF
     globalThis.fetch = origFetch;
   }
 });
+
+test('Finding 1: unauthenticated POST /_router/db-mode, POST /_router/mode, and GET /_router/db-health skip routing mode DO/KV lookup', async () => {
+  const origFetch = globalThis.fetch;
+  let routingModeCalls = 0;
+  let dbStateCalls = 0;
+  let kvGetCalls = 0;
+  let doGetCalls = 0;
+  const baseControl = createInMemoryControlState();
+
+  const spyStub = {
+    getDbState: async () => {
+      dbStateCalls += 1;
+      return baseControl.getDbState();
+    },
+    getRoutingMode: async () => {
+      routingModeCalls += 1;
+      return baseControl.getRoutingMode();
+    },
+    setRoutingMode: (m) => baseControl.setRoutingMode(m),
+    applyDbAction: (a, p) => baseControl.applyDbAction(a, p),
+  };
+
+  const env = {
+    ROUTER_ADMIN_SECRET: 'secret-1',
+    SUMI_CONTROL_DO: {
+      idFromName: (n) => n,
+      get: () => {
+        doGetCalls += 1;
+        return spyStub;
+      },
+    },
+    SUMI_ROUTER_KV: {
+      get: async () => {
+        kvGetCalls += 1;
+        return 'TUF';
+      },
+      put: async () => {},
+    },
+  };
+
+  globalThis.fetch = async () => new Response('{"ok":true}', { status: 200 });
+  try {
+    const unauthDbMode = await handleRouterRequest(
+      new Request('https://api.thodong.com/_router/db-mode', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'setMode', mode: 'TUF' }),
+      }),
+      env,
+    );
+    assert.equal(unauthDbMode.status, 401);
+
+    const unauthMode = await handleRouterRequest(
+      new Request('https://api.thodong.com/_router/mode', {
+        method: 'POST',
+        body: JSON.stringify({ mode: 'TUF' }),
+      }),
+      env,
+    );
+    assert.equal(unauthMode.status, 401);
+    assert.equal(doGetCalls, 0);
+    assert.equal(routingModeCalls, 0);
+    assert.equal(dbStateCalls, 0);
+    assert.equal(kvGetCalls, 0);
+
+    const dbHealth = await handleRouterRequest(new Request('https://api.thodong.com/_router/db-health'), env);
+    assert.equal(dbHealth.status, 200);
+    assert.equal(routingModeCalls, 0);
+    assert.equal(kvGetCalls, 0);
+    assert.equal(dbStateCalls, 1);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('Finding 2: releaseLock rejects omitted or mismatched owner without force=true', async () => {
+  const store = createInMemoryControlState();
+  await store.acquireLock({ owner: 'legacy', reason: 'CATCHUP_IN_PROGRESS' });
+
+  const omittedOwner = await store.releaseLock({});
+  assert.equal(omittedOwner.ok, false);
+  assert.equal(omittedOwner.status, 409);
+  assert.equal(omittedOwner.error, 'SYNC_LOCK_OWNER_MISMATCH');
+  assert.equal(omittedOwner.state.syncLock?.owner, 'legacy');
+
+  const wrongOwner = await store.releaseLock({ owner: 'tuf' });
+  assert.equal(wrongOwner.ok, false);
+  assert.equal(wrongOwner.status, 409);
+  assert.equal(wrongOwner.state.syncLock?.owner, 'legacy');
+
+  const forced = await store.releaseLock({ force: true });
+  assert.equal(forced.ok, true);
+  assert.equal(forced.state.syncLock, null);
+
+  await store.acquireLock({ owner: 'legacy', reason: 'CATCHUP_IN_PROGRESS' });
+  const matched = await store.releaseLock({ owner: 'legacy' });
+  assert.equal(matched.ok, true);
+  assert.equal(matched.state.syncLock, null);
+});
+
+test('Finding 3: watermark updates ignore null, empty string, and booleans without coercing to 0 or 1', async () => {
+  const store = createInMemoryControlState();
+  await store.updateWatermarks({ syncWatermarks: { legacy: 250, tuf: 240, supa: 200 } });
+
+  const afterInvalid = await store.updateWatermarks({
+    syncWatermarks: { tuf: null, supa: '', legacy: true },
+  });
+  assert.equal(afterInvalid.ok, true);
+  assert.deepEqual(afterInvalid.state.syncWatermarks, { legacy: 250, tuf: 240, supa: 200 });
+
+  const afterRelease = await store.releaseLock({
+    syncWatermarks: { tuf: false, supa: '   ', legacy: null },
+  });
+  assert.equal(afterRelease.ok, true);
+  assert.deepEqual(afterRelease.state.syncWatermarks, { legacy: 250, tuf: 240, supa: 200 });
+
+  const afterValid = await store.updateWatermarks({
+    syncWatermarks: { tuf: '260', supa: 0 },
+  });
+  assert.deepEqual(afterValid.state.syncWatermarks, { legacy: 250, tuf: 260, supa: 0 });
+});
+
+test('Finding 4: non-object JSON bodies (null, [], primitives) return 400 instead of 500 TypeError', async () => {
+  const env = { CONTROL_STATE: createInMemoryControlState(), ROUTER_ADMIN_SECRET: 'secret-1' };
+  for (const endpoint of ['/_router/mode', '/_router/db-mode', '/_router/db-failover']) {
+    for (const rawBody of ['null', '[]', '123', '"hello"', '{bad-json']) {
+      const res = await handleRouterRequest(
+        new Request(`https://api.thodong.com${endpoint}`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer secret-1', 'Content-Type': 'application/json' },
+          body: rawBody,
+        }),
+        env,
+      );
+      assert.equal(res.status, 400, `${endpoint} with body ${rawBody} should return 400`);
+      const json = await res.json();
+      assert.equal(json.ok, false);
+    }
+  }
+});
+
+test('Finding 5: reportFailover rejects fallbackSource targeting a lock-holding source', async () => {
+  const store = createInMemoryControlState();
+  await store.reportFailover({ reporter: 'tuf', failedSource: 'legacy', probeOk: false });
+  await store.acquireLock({ owner: 'legacy', reason: 'CATCHUP_IN_PROGRESS' });
+
+  const res = await store.reportFailoverWithMeta({
+    reporter: 'tuf',
+    failedSource: 'tuf',
+    probeOk: false,
+    fallbackSource: 'legacy',
+  });
+  assert.equal(res.applied, true);
+  assert.equal(res.state.activeWriter, 'supa');
+  assert.equal(res.state.effectiveSource, 'supa');
+  assert.equal(res.state.syncLock?.owner, 'legacy');
+});
