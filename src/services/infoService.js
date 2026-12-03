@@ -32,6 +32,7 @@ import {
   getCosmeticBuffByRarity,
   ALL_PET_EVOLUTIONS,
   FUYUMI_SUPREME_EVOLUTION,
+  ALL_V20_HON_NGUYEN_BY_PET,
 } from '../data/catalog.js';
 import {
   resolveMythicPetOwner,
@@ -122,11 +123,21 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
     || matchedStone || matchedRecipe || matchedFurnace || matchedFortune,
   );
 
-  // 2. Partial name fallback (kể cả tên dạng Tiến Hóa Chân Thần)
+  // 2. Partial name fallback (kể cả tên dạng Tiến Hóa Chân Thần & Tối Thượng Hồn Nguyên)
   let matchedByEvolvedName = false;
+  let matchedByHonNguyenName = false;
   if (!hasExactMatch()) {
     matchedPet = visiblePets.find((p) => normText(p.pet_name) === qNorm)
       || visiblePets.find((p) => normText(p.pet_name).includes(qNorm) || p.pet_type.toLowerCase().includes(qLower));
+    if (!matchedPet) {
+      const hnEntries = Object.entries(ALL_V20_HON_NGUYEN_BY_PET).filter(([pt]) => pt !== 'cuu_vi_hong_ho' || isFuyumi);
+      const hitHn = hnEntries.find(([, hn]) => normText(hn.hon_nguyen_name) === qNorm)
+        || hnEntries.find(([, hn]) => normText(hn.hon_nguyen_name).includes(qNorm));
+      if (hitHn) {
+        matchedPet = visiblePets.find((p) => p.pet_type === hitHn[0]) || null;
+        if (matchedPet) matchedByHonNguyenName = true;
+      }
+    }
     if (!matchedPet) {
       const evoEntries = [
         ...(isFuyumi ? [[FUYUMI_SUPREME_EVOLUTION.base_pet_type, FUYUMI_SUPREME_EVOLUTION]] : []),
@@ -200,22 +211,28 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
     const evoMeta = p.pet_type === 'cuu_vi_hong_ho'
       ? FUYUMI_SUPREME_EVOLUTION
       : (ALL_PET_EVOLUTIONS?.[p.pet_type] || null);
+    const hnMeta = ALL_V20_HON_NGUYEN_BY_PET?.[p.pet_type] || null;
     const canToggleForm = Boolean(evoMeta);
     const reqForm = String(form || '').trim().toLowerCase();
-    const activeForm = canToggleForm && (reqForm === 'evo' || (!reqForm && matchedByEvolvedName)) ? 'evo' : 'base';
+    const activeForm = hnMeta && (reqForm === 'hn' || (!reqForm && matchedByHonNguyenName))
+      ? 'hn'
+      : (canToggleForm && (reqForm === 'evo' || (!reqForm && matchedByEvolvedName)) ? 'evo' : 'base');
+    const isHnForm = activeForm === 'hn' && Boolean(hnMeta);
     const isEvoForm = activeForm === 'evo' && Boolean(evoMeta);
-    const mAtk = isEvoForm ? Number(evoMeta.stat_mult?.atk || 1) : 1;
-    const mDef = isEvoForm ? Number(evoMeta.stat_mult?.def || 1) : 1;
-    const mSpd = isEvoForm ? Number(evoMeta.stat_mult?.spd || 1) : 1;
-    const mHp = isEvoForm ? Number(evoMeta.stat_mult?.hp || 1) : 1;
-    const dispAtk = Math.round(Number(p.base_atk || 0) * mAtk);
-    const dispDef = Math.round(Number(p.base_def || 0) * mDef);
-    const dispSpd = Math.round(Number(p.base_spd || 0) * mSpd);
-    const dispHp = Math.round(Number(p.base_hp || 0) * mHp);
-    const dispPower = isEvoForm ? (dispAtk * 3 + dispDef * 2 + dispSpd * 2 + 50) : Number(p.base_power || 0);
-    const dispRarity = isEvoForm && !p.is_exclusive_fuyumi ? 'Tối Thượng Chân Thần' : p.rarity;
-    const dispRarityKey = isEvoForm ? (p.is_exclusive_fuyumi ? 'supreme' : 'evolved_supreme') : (p.display_rarity_key || p.rarity_key);
-    const dispName = isEvoForm ? evoMeta.evolved_name : p.pet_name;
+    const evoAtk = (isEvoForm || isHnForm) && evoMeta ? Number(evoMeta.stat_mult?.atk || 1) : 1;
+    const evoDef = (isEvoForm || isHnForm) && evoMeta ? Number(evoMeta.stat_mult?.def || 1) : 1;
+    const evoSpd = (isEvoForm || isHnForm) && evoMeta ? Number(evoMeta.stat_mult?.spd || 1) : 1;
+    const evoHp = (isEvoForm || isHnForm) && evoMeta ? Number(evoMeta.stat_mult?.hp || 1) : 1;
+    const hnAtk = isHnForm ? Number(hnMeta.stat_mult?.atk || 1) : 1;
+    const hnDef = isHnForm ? Number(hnMeta.stat_mult?.def || 1) : 1;
+    const hnSpd = isHnForm ? Number(hnMeta.stat_mult?.spd || 1) : 1;
+    const hnHp = isHnForm ? Number(hnMeta.hp_mult || 1.28) : 1;
+    const dispAtk = Math.round(Number(p.base_atk || 0) * evoAtk * hnAtk);
+    const dispDef = Math.round(Number(p.base_def || 0) * evoDef * hnDef);
+    const dispSpd = Math.round(Number(p.base_spd || 0) * evoSpd * hnSpd);
+    const dispHp = Math.round(Number(p.base_hp || 0) * evoHp * hnHp);
+    const dispPower = (isEvoForm || isHnForm) ? (dispAtk * 3 + dispDef * 2 + dispSpd * 2 + 50) : Number(p.base_power || 0);
+    const dispName = isHnForm ? hnMeta.hon_nguyen_name : (isEvoForm ? evoMeta.evolved_name : p.pet_name);
 
     const isShopSold = !p.is_exclusive_fuyumi && (p.rarity_key === 'common' || p.rarity_key === 'rare');
     const shopPrice = isShopSold ? (SHOP_PET_PRICES[p.rarity_key] || 300) : null;
@@ -230,14 +247,30 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
     const evoBoostSummary = evoMeta
       ? `+${Math.round((Number(evoMeta.stat_mult?.atk || 1) - 1) * 100)}% ATK • +${Math.round((Number(evoMeta.stat_mult?.def || 1) - 1) * 100)}% DEF • +${Math.round((Number(evoMeta.stat_mult?.spd || 1) - 1) * 100)}% SPD • +${Math.round((Number(evoMeta.stat_mult?.hp || 1) - 1) * 100)}% HP`
       : '';
+    const hnBoostSummary = hnMeta
+      ? `x${Number(hnMeta.stat_mult?.atk || 1)} ATK • x${Number(hnMeta.stat_mult?.def || 1)} DEF • x${Number(hnMeta.stat_mult?.spd || 1)} SPD • +28% Trần MaxHP`
+      : '';
+
+    const formLabel = isHnForm
+      ? `${tierEmoji('hon_nguyen')} **Tối Thượng Hồn Nguyên**`
+      : (isEvoForm ? `${tierEmoji('evolved_supreme')} **Tiến Hóa Chân Thần**` : '**Bản Gốc**');
+    const nextToggleForm = activeForm === 'base' ? 'evo' : (activeForm === 'evo' && hnMeta ? 'hn' : 'base');
+    const nextToggleLabel = nextToggleForm === 'evo'
+      ? 'Xem Dạng Chân Thần'
+      : (nextToggleForm === 'hn' ? 'Xem Dạng Hồn Nguyên' : 'Xem Bản Thường');
 
     const lines = [
-      `• **Mã UID:** \`${p.pet_type}\`${canToggleForm ? ` • **Dạng:** ${isEvoForm ? `${tierEmoji('evolved_supreme')} **Tiến Hóa Chân Thần**` : '**Bản Gốc**'}` : ''}`,
-      ...(canToggleForm && !isEvoForm
-        ? [`• ${tierEmoji('evolved_supreme')} **Tiến Hóa (\`/tienhoa\`):** **${evoMeta.evolved_name}** *(${evoBoostSummary} — bấm nút dưới để xem Ultimate & Splash)*`]
-        : isEvoForm && evoBoostSummary
-          ? [`• ${tierEmoji('evolved_supreme')} **Bổ Trợ Chân Thần:** *(${evoBoostSummary})*`]
-          : []),
+      `• **Mã UID:** \`${p.pet_type}\`${canToggleForm ? ` • **Dạng:** ${formLabel}` : ''}`,
+      ...(isHnForm && hnBoostSummary
+        ? [`• ${tierEmoji('hon_nguyen')} **Bổ Trợ Hồn Nguyên:** *(${hnBoostSummary})*`]
+        : canToggleForm && !isEvoForm
+          ? [`• ${tierEmoji('evolved_supreme')} **Tiến Hóa (\`/tienhoa\`):** **${evoMeta.evolved_name}** *(${evoBoostSummary} — bấm nút dưới để xem Ultimate & Splash)*`]
+          : isEvoForm && evoBoostSummary
+            ? [
+                `• ${tierEmoji('evolved_supreme')} **Bổ Trợ Chân Thần:** *(${evoBoostSummary})*`,
+                ...(hnMeta ? [`• ${tierEmoji('hon_nguyen')} **Đột Phá Hồn Nguyên (\`/tienhoa\`):** **${hnMeta.hon_nguyen_name}** *(${hnBoostSummary})*`] : []),
+              ]
+            : []),
       `• **Nguồn sở hữu:** ${sourceText}`,
       p.is_exclusive_fuyumi
         ? '• **Phân rã (`/dismantle`):** Không thể phân rã'
@@ -257,11 +290,11 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
       name: dispName,
       current_form: activeForm,
       can_toggle_form: canToggleForm ? 'true' : 'false',
-      toggle_target_form: activeForm === 'evo' ? 'base' : 'evo',
-      toggle_button_label: activeForm === 'evo' ? 'Xem Splash Bản Thường' : 'Xem Splash Tiến Hóa',
-      title: `${petEmoji(p.pet_type, em('su_pet_paw'), isEvoForm)} ${isEvoForm ? 'TIẾN HÓA CHÂN THẦN' : 'LINH THÚ'}: ${dispName}`,
+      toggle_target_form: nextToggleForm,
+      toggle_button_label: nextToggleLabel,
+      title: `${petEmoji(p.pet_type, em('su_pet_paw'), isEvoForm || isHnForm, isHnForm)} ${isHnForm ? `${tierEmoji('hon_nguyen')} TỐI THƯỢNG HỒN NGUYÊN` : isEvoForm ? `${tierEmoji('evolved_supreme')} TIẾN HÓA CHÂN THẦN` : 'LINH THÚ'}: ${dispName}`,
       description: lines.join('\n'),
-      color: p.rarity_key === 'supreme' ? '#ec4899' : p.rarity_key === 'mythic' ? '#f59e0b' : p.rarity_key === 'epic' ? '#a855f7' : p.rarity_key === 'rare' ? '#3b82f6' : '#94a3b8',
+      color: isHnForm || p.rarity_key === 'supreme' ? '#ec4899' : p.rarity_key === 'mythic' ? '#f59e0b' : p.rarity_key === 'epic' ? '#a855f7' : p.rarity_key === 'rare' ? '#3b82f6' : '#94a3b8',
       image_url: imgEndpoint,
       footer: '',
     };

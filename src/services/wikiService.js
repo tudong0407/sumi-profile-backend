@@ -1513,7 +1513,7 @@ export async function getWikiPetDetail(petType, options = {}) {
     : null;
 
   const ownerMentionLine = pet.is_unique && currentOwner
-    ? `${tierEmoji('unique_supreme')} **Chủ sở hữu:** **${currentOwner.username}** (<@${currentOwner.user_id}>)${currentOwner.is_evolved ? ' • *Đã Tiến Hóa Chân Thần*' : ''}`
+    ? `${tierEmoji(currentOwner.is_hon_nguyen ? 'hon_nguyen' : 'unique_supreme')} **Chủ sở hữu:** **${currentOwner.username}** (<@${currentOwner.user_id}>)${currentOwner.is_hon_nguyen ? ' • *Đã Đột Phá Hồn Nguyên*' : currentOwner.is_evolved ? ' • *Đã Tiến Hóa Chân Thần*' : ''}`
     : null;
 
   const descriptionLines = [
