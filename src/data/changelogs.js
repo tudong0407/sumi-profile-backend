@@ -5,10 +5,65 @@
 
 import { em, gradeEmoji } from '../config/emojiHelper.js';
 
-export const LATEST_VERSION = '2.0';
+export const LATEST_VERSION = '2.1';
 export const CURRENT_UPDATE_VERSION = LATEST_VERSION;
 export const DEFAULT_UPDATE_ACK_REWARD_LT = 800;
 export const BIG_UPDATE_ACK_REWARD_LT = 3000;
+
+/**
+ * Cập Nhật Ver 2.1 — Đại Tu /tienhoa & /quanli Tiếng Việt, Bảo Dưỡng Quán, /testbuild, /autoroll & Web Wiki 5 Trang:
+ */
+export const V21_CHANGELOG = {
+  version: '2.1',
+  title: 'CẬP NHẬT v2.1 — /TIENHOA & /QUANLI VIỆT HÓA, BẢO DƯỠNG QUÁN, /TESTBUILD, /AUTOROLL & WEB WIKI TOÀN DIỆN',
+  released_at: '2026-12-03',
+  color: '#a855f7',
+  is_big_update: false,
+  ack_reward_lt: 1500,
+  ack_reward_summary: '+1.500 LT',
+  summary: 'Đại tu /tienhoa 4 tab tiếng Việt dễ hiểu, Việt hóa 100% /quanli + Bảo Dưỡng Quán (25%/ngày), ra mắt /testbuild so kèo Bộ 1/2/3, /autoroll tự quay (+5% phí), chia nút form /info và Web Wiki 5 trang tại wiki.thodong.com.',
+  pages: [
+    {
+      page: 1,
+      subtitle: 'Trang 1/2 — /tienhoa, /info, /quanli Việt Hóa & Bảo Dưỡng Quán',
+      sections: [
+        {
+          heading: `${em('evo_crystal', em('su_sparkle'))} 1. Đại Tu /tienhoa & Nút Form /info`,
+          bullets: [
+            '**/tienhoa 4 Tab Tiếng Việt:** Chia rõ `Tiến Hóa Pet`, `Vũ Khí Chân Thần`, `Đột Phá Hồn Nguyên`, và `Chế Tạo Đá`; hiển thị đủ 6 loại đá & công thức trực quan, form modal hoàn toàn tiếng Việt.',
+            '**/info Chia Nút Trực Tiếp:** Mọi Linh Thú & Vũ Khí có dạng `Chân Thần` hoặc `Hồn Nguyên` đều có nút chuyển form trực tiếp `[Bản Gốc]`, `[Chân Thần]`, `[Hồn Nguyên]`, đồng bộ 100% ảnh Discord & Web Wiki.',
+          ],
+        },
+        {
+          heading: `${em('shop_milk_tea', em('su_sparkle'))} 2. /quanli Việt Hóa & Bảo Dưỡng Quán`,
+          bullets: [
+            '**Việt Hóa 100% Menu `/quanli`:** Đổi toàn bộ nhãn sang tiếng Việt (`Nâng cấp quán`, `Mở quán mới`, `Xếp nhân viên`, `Bảo dưỡng quán`, `Tự động bảo dưỡng`, v.v.).',
+            '**Hệ Thống Bảo Dưỡng Quán:** Quán hao mòn **25% độ bền/ngày** *(đóng băng khi bật Nghỉ Phép)*. Phí bảo dưỡng từ **5% đến 10%** doanh thu ngày theo cấp quán; giữ **100% độ bền** nhận thưởng **`+3% LT` & `+5% Khách Quý`**!',
+          ],
+        },
+      ],
+    },
+    {
+      page: 2,
+      subtitle: 'Trang 2/2 — /testbuild, /autoroll & Web Wiki Portal 5 Trang',
+      sections: [
+        {
+          heading: `${em('su_crossed_swords')} 3. Đấu Thử Bộ Trang Bị (/testbuild) & Auto-Roll (/autoroll)`,
+          bullets: [
+            '**/testbuild:** So kèo giữa **Bộ 1 / Bộ 2 / Bộ 3** với 2 chế độ **1 Trận** *(Battle Card + Web Log)* hoặc **10 Trận** *(thống kê tỷ lệ thắng cân bằng lượt đi trước)* — không tốn thể lực hay LT.',
+            '**/autoroll:** Tự động quay liên tiếp theo mục tiêu (*Tiên Phẩm+*, *Thần Thoại+*, *Độc Nhất*, *Role Vĩnh Viễn*) với phụ phí tiện ích **+5%**, hỗ trợ giới hạn lượt & giữ lại LT.',
+          ],
+        },
+        {
+          heading: `${em('su_wiki_scroll')} 4. Web Wiki Toàn Diện (wiki.thodong.com)`,
+          bullets: [
+            '**5 Chuyên Trang Đầy Đủ:** Từ Điển Codex (Pet, Pháp Bảo, Lãnh Địa, **Roles & Khung Viền**), **Cẩm Nang Chơi** (`/guides/`), **Thuật Ngữ & Ngũ Hành** (`/glossary/`), **Danh Bạ Lệnh** (`/commands/`) và **Phố /quanli** (`/quanli/`).',
+          ],
+        },
+      ],
+    },
+  ],
+};
 
 /**
  * Đại Cập Nhật Ver 2.0 — Khai Nguyên Hồn Nguyên, Phố Thương Mại /quanli, Vũ Khí Chân Thần & Tái Cân Bằng Meta:
@@ -529,6 +584,7 @@ export const V15_DRAFT_CHANGELOG = {
 };
 
 export const CHANGELOGS = [
+  V21_CHANGELOG,
   V20_CHANGELOG,
   V19_CHANGELOG,
   V18_CHANGELOG,

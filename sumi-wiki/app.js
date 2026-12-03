@@ -1912,4 +1912,148 @@ async function boot() {
   });
 }
 
+async function bootPortalExtras() {
+  const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const page = document.body?.dataset?.portalPage || '';
+  const dataBase = page ? '../data' : './data';
+  const loadJson = async (name) => {
+    const res = await fetch(`${dataBase}/${name}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  };
+
+  // Codex Tabs: Roles & Frames on index.html
+  const rolesGrid = document.getElementById('roles-grid');
+  const framesGrid = document.getElementById('frames-grid');
+  if (rolesGrid || framesGrid) {
+    let rcData = null;
+    const ensureRc = async () => {
+      if (!rcData) rcData = await loadJson('roles_cosmetics.json');
+      return rcData;
+    };
+    const renderRoles = async () => {
+      if (!rolesGrid) return;
+      const data = await ensureRc();
+      const q = (document.getElementById('roles-q')?.value || '').trim().toLowerCase();
+      const items = (data.roles || []).filter((r) => !q || `${r.name} ${r.discord_perms} ${r.description}`.toLowerCase().includes(q));
+      rolesGrid.innerHTML = items.map((r) => `
+        <article class="portal-card">
+          <div class="portal-card-head"><h3>${esc(r.name)}</h3><span class="portal-badge">${esc(r.rarity_label || r.rarity_key)}</span></div>
+          <p class="portal-muted">${esc(r.discord_perms)}</p>
+          <div class="portal-tags">
+            ${r.chat_exp_pct ? `<span>Chat EXP +${r.chat_exp_pct}%</span>` : ''}
+            ${r.voice_exp_pct ? `<span>Voice EXP +${r.voice_exp_pct}%</span>` : ''}
+            ${r.lt_bonus_pct ? `<span>LT +${r.lt_bonus_pct}%</span>` : ''}
+            ${r.luck_pct ? `<span>Luck +${r.luck_pct}%</span>` : ''}
+          </div>
+        </article>`).join('') || '<p class="portal-muted">Không tìm thấy Role phù hợp.</p>';
+    };
+    const renderFrames = async () => {
+      if (!framesGrid) return;
+      const data = await ensureRc();
+      const q = (document.getElementById('frames-q')?.value || '').trim().toLowerCase();
+      const items = (data.frames || []).filter((f) => !q || `${f.name} ${f.rarity} ${f.description}`.toLowerCase().includes(q));
+      framesGrid.innerHTML = items.map((f) => `
+        <article class="codex-card">
+          <div class="card-art">${f.image_url ? `<img src="${esc(f.image_url)}" alt="${esc(f.name)}" loading="lazy">` : '<div class="portal-placeholder">Frame</div>'}</div>
+          <div class="card-body">
+            <h3 class="card-title">${esc(f.name)}</h3>
+            <p class="card-sub">${esc(f.rarity)} ${f.price ? `• ${Number(f.price).toLocaleString('vi-VN')} LT` : ''}</p>
+            <p class="portal-muted">${esc(f.description)}</p>
+          </div>
+        </article>`).join('') || '<p class="portal-muted">Không tìm thấy Khung phù hợp.</p>';
+    };
+    document.querySelectorAll('.tab-btn[data-tab="roles"]').forEach((b) => b.addEventListener('click', renderRoles));
+    document.querySelectorAll('.tab-btn[data-tab="frames"]').forEach((b) => b.addEventListener('click', renderFrames));
+    document.getElementById('roles-q')?.addEventListener('input', renderRoles);
+    document.getElementById('frames-q')?.addEventListener('input', renderFrames);
+  }
+
+  if (page === 'guides') {
+    const [guides, changelogs] = await Promise.all([loadJson('guides.json'), loadJson('changelogs.json')]);
+    const root = document.getElementById('guides-root');
+    if (root) {
+      root.innerHTML = (guides.categories || []).map((c) => `
+        <article class="portal-card" id="${esc(c.id)}">
+          <div class="portal-card-head"><h2>${esc(c.title)}</h2><span class="portal-badge">${esc(c.badge)}</span></div>
+          <p>${esc(c.summary)}</p>
+          ${c.image_url ? `<img class="portal-guide-img" src="${esc(c.image_url)}" alt="${esc(c.title)}" loading="lazy">` : ''}
+          ${(c.steps || []).length ? `<div class="portal-steps">${c.steps.map((s) => `<div class="portal-step"><strong>${esc(s.label)}</strong><p>${esc(s.detail)}</p></div>`).join('')}</div>` : ''}
+          ${(c.maps || []).length ? `<div class="portal-grid">${c.maps.map((m) => `<div class="portal-mini-card">${m.image_url ? `<img src="${esc(m.image_url)}" alt="${esc(m.name)}" loading="lazy">` : ''}<strong>${esc(m.name)}</strong><span>Lv.${m.min_level}+ • ${m.duration_hours}h</span></div>`).join('')}</div>` : ''}
+        </article>`).join('');
+    }
+    const clRoot = document.getElementById('changelogs-root');
+    if (clRoot) {
+      clRoot.innerHTML = (changelogs.items || []).map((cl) => `
+        <article class="portal-card">
+          <div class="portal-card-head"><h3>v${esc(cl.version)} — ${esc(cl.title)}</h3><span class="portal-badge">${esc(cl.released_at)}</span></div>
+          <p>${esc(cl.summary)}</p>
+          ${cl.ack_reward_summary ? `<p class="portal-tags"><span>Quà /updates: ${esc(cl.ack_reward_summary)}</span></p>` : ''}
+        </article>`).join('');
+    }
+  } else if (page === 'glossary') {
+    const glossary = await loadJson('glossary.json');
+    const elRoot = document.getElementById('elements-root');
+    if (elRoot) {
+      elRoot.innerHTML = (glossary.elements || []).map((e) => `
+        <article class="portal-card">
+          <div class="portal-card-head"><h3>${esc(e.name)}</h3><span class="portal-badge">${esc(e.group)}</span></div>
+          <p><strong>Khắc chế:</strong> ${esc(e.beats)} • <strong>Yếu trước:</strong> ${esc(e.weak_to)}</p>
+          <p class="portal-muted">${esc(e.note)}</p>
+        </article>`).join('');
+    }
+    const gRoot = document.getElementById('glossary-root');
+    const renderTerms = () => {
+      if (!gRoot) return;
+      const q = (document.getElementById('glossary-search')?.value || '').trim().toLowerCase();
+      const list = (glossary.terms || []).filter((t) => !q || `${t.title} ${t.category} ${t.summary}`.toLowerCase().includes(q));
+      gRoot.innerHTML = list.map((t) => `
+        <article class="portal-card" id="${esc(t.id)}">
+          <div class="portal-card-head"><h3>${esc(t.title)}</h3><span class="portal-badge">${esc(t.category)}</span></div>
+          <p>${esc(t.summary)}</p>
+        </article>`).join('') || '<p class="portal-muted">Không tìm thấy thuật ngữ phù hợp.</p>';
+    };
+    document.getElementById('glossary-search')?.addEventListener('input', renderTerms);
+    renderTerms();
+  } else if (page === 'commands') {
+    const cmdData = await loadJson('commands.json');
+    const cmds = cmdData.commands || [];
+    const sel = document.getElementById('commands-group');
+    if (sel) {
+      const groups = [...new Set(cmds.map((c) => c.group))];
+      groups.forEach((g) => {
+        const opt = document.createElement('option');
+        opt.value = g;
+        opt.textContent = g;
+        sel.appendChild(opt);
+      });
+    }
+    const cRoot = document.getElementById('commands-root');
+    const renderCmds = () => {
+      if (!cRoot) return;
+      const q = (document.getElementById('commands-search')?.value || '').trim().toLowerCase();
+      const g = sel?.value || '';
+      const list = cmds.filter((c) => (!g || c.group === g) && (!q || `${c.name} ${c.usage} ${c.description}`.toLowerCase().includes(q)));
+      cRoot.innerHTML = list.map((c) => `
+        <article class="portal-card">
+          <div class="portal-card-head"><h3><code>${esc(c.name)}</code></h3><span class="portal-badge">${esc(c.group)}</span></div>
+          <p class="portal-code-row"><code>${esc(c.usage)}</code> <button type="button" class="btn-ghost btn-sm portal-copy-btn" data-copy="${esc(c.usage)}">Sao chép</button></p>
+          <p>${esc(c.description)}</p>
+          <a class="portal-link" href="..${esc(c.guide)}">Xem hướng dẫn chi tiết</a>
+        </article>`).join('') || '<p class="portal-muted">Không tìm thấy lệnh phù hợp.</p>';
+      cRoot.querySelectorAll('.portal-copy-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          navigator.clipboard?.writeText(btn.dataset.copy || '');
+          btn.textContent = 'Đã chép';
+          setTimeout(() => { btn.textContent = 'Sao chép'; }, 1200);
+        });
+      });
+    };
+    document.getElementById('commands-search')?.addEventListener('input', renderCmds);
+    sel?.addEventListener('change', renderCmds);
+    renderCmds();
+  }
+}
+
 boot();
+bootPortalExtras().catch(() => {});

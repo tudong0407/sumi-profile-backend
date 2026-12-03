@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css?v=edd136cf">
+  <link rel="stylesheet" href="./styles.css?v=512b65ea">
 </head>
 <body>
   <canvas id="fx-cursor-trail" aria-hidden="true"></canvas>
@@ -24,8 +24,11 @@
         </span>
       </a>
       <nav class="main-nav" aria-label="Điều hướng chính">
-        <a class="nav-link active" href="./">Thư Viện Tổng Hợp</a>
-        <a class="nav-link" href="./quanli/">Phố Thương Nghiệp /quanli</a>
+        <a class="nav-link active" href="./">Từ Điển Codex</a>
+        <a class="nav-link" href="./guides/">Cẩm Nang</a>
+        <a class="nav-link" href="./glossary/">Thuật Ngữ</a>
+        <a class="nav-link" href="./commands/">Danh Bạ Lệnh</a>
+        <a class="nav-link" href="./quanli/">Phố /quanli</a>
       </nav>
       <div class="header-actions">
         <button type="button" id="fx-toggle-btn" class="btn-ghost btn-sm" aria-pressed="true" title="Bật/tắt dải sáng theo chuột">
@@ -74,6 +77,14 @@
       <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="compare">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7H3m0 0l3-3M3 7l3 3"/><path d="M16 17h5m0 0l-3-3m3 3l-3 3"/><path d="M12 4v16"/></svg>
         <span>So Sánh Linh Thú</span>
+      </button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="roles">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l3 6 6 .9-4.5 4.4 1.1 6.2L12 16.5l-5.6 3 1.1-6.2L3 8.9 9 8z"/></svg>
+        <span>Roles Quyền Năng</span>
+      </button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="frames">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="12" cy="12" r="4"/></svg>
+        <span>Khung Viền (/frames)</span>
       </button>
     </div>
 
@@ -264,6 +275,28 @@
       </div>
       <div id="cmp-out" class="compare-board"></div>
     </section>
+
+    <!-- TAB 5: ROLES QUYỀN NĂNG -->
+    <section id="panel-roles" class="tab-panel">
+      <div class="filter-bar">
+        <div class="search-wrap">
+          <svg class="ic search-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <input id="roles-q" type="search" placeholder="Tìm Role Quyền Năng, quyền Discord hoặc buff EXP/Luck...">
+        </div>
+      </div>
+      <div id="roles-grid" class="portal-grid"></div>
+    </section>
+
+    <!-- TAB 6: KHUNG VIỀN (/frames) -->
+    <section id="panel-frames" class="tab-panel">
+      <div class="filter-bar">
+        <div class="search-wrap">
+          <svg class="ic search-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <input id="frames-q" type="search" placeholder="Tìm Khung Avatar (/frames)...">
+        </div>
+      </div>
+      <div id="frames-grid" class="codex-grid"></div>
+    </section>
   </main>
 
   <!-- /info 2-COLUMN DETAIL MODAL (PURE HTML/CSS) -->
@@ -305,6 +338,6 @@
   </div>
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
-  <script src="./app.js?v=cf4286ab"></script>
+  <script src="./app.js?v=0820151d"></script>
 </body>
 </html>

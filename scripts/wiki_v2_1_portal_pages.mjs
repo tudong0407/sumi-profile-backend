@@ -1,0 +1,166 @@
+export function buildSharedHeader({ active = 'codex', base = '.' } = {}) {
+  const navItems = [
+    { key: 'codex', label: 'Từ Điển Codex', href: `${base}/` },
+    { key: 'guides', label: 'Cẩm Nang', href: `${base}/guides/` },
+    { key: 'glossary', label: 'Thuật Ngữ', href: `${base}/glossary/` },
+    { key: 'commands', label: 'Danh Bạ Lệnh', href: `${base}/commands/` },
+    { key: 'quanli', label: 'Phố /quanli', href: `${base}/quanli/` },
+  ];
+  const linksHtml = navItems
+    .map((n) => `<a class="nav-link${n.key === active ? ' active' : ''}" href="${n.href}">${n.label}</a>`)
+    .join('\n        ');
+
+  return `<header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="${base}/">
+        <span class="brand-crest" id="brand-crest-slot" aria-hidden="true"></span>
+        <span class="brand-text">
+          <strong>SuMi Codex</strong>
+          <small>Ver 2.1 Portal</small>
+        </span>
+      </a>
+      <nav class="main-nav" aria-label="Điều hướng chính">
+        ${linksHtml}
+      </nav>
+      <div class="header-actions">
+        <button type="button" id="fx-toggle-btn" class="btn-ghost btn-sm" aria-pressed="true" title="Bật/tắt dải sáng theo chuột">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg>
+          <span class="hide-xs">Ánh sáng chuột</span>
+        </button>
+      </div>
+    </div>
+  </header>`;
+}
+
+export function buildGuidesHtml(cssHash, jsHash, dataHash) {
+  return `<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="sumi-wiki-v" content="${dataHash}">
+  <title>Cẩm Nang Tân Thủ &amp; Hệ Thống — SuMi Wiki Ver 2.1</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../styles.css?v=${cssHash}">
+</head>
+<body data-portal-page="guides">
+  <canvas id="fx-cursor-trail" aria-hidden="true"></canvas>
+  ${buildSharedHeader({ active: 'guides', base: '..' })}
+  <main class="wrap portal-main">
+    <section class="hero-strip">
+      <div class="hero-copy">
+        <h1>Cẩm Nang Tu Tiên &amp; Hướng Dẫn Hệ Thống</h1>
+        <p>Đầy đủ lộ trình tân thủ, Cảnh Giới, Tiến Hóa /tienhoa, Phố /quanli &amp; Bảo Dưỡng Quán, /testbuild, /autoroll, Nông Trại, Luyện Đan và Thám Hiểm 12 Địa Danh.</p>
+      </div>
+    </section>
+    <div id="guides-root" class="portal-stack"><div class="portal-loading">Đang tải dữ liệu cẩm nang...</div></div>
+    <section class="portal-section" id="changelogs">
+      <h2>Nhật Ký Cập Nhật (/updates)</h2>
+      <div id="changelogs-root" class="portal-stack"></div>
+    </section>
+  </main>
+  <script src="../app.js?v=${jsHash}" defer></script>
+</body>
+</html>`;
+}
+
+export function buildGlossaryHtml(cssHash, jsHash, dataHash) {
+  return `<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="sumi-wiki-v" content="${dataHash}">
+  <title>Thuật Ngữ &amp; Cơ Chế Chiến Đấu — SuMi Wiki Ver 2.1</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../styles.css?v=${cssHash}">
+</head>
+<body data-portal-page="glossary">
+  <canvas id="fx-cursor-trail" aria-hidden="true"></canvas>
+  ${buildSharedHeader({ active: 'glossary', base: '..' })}
+  <main class="wrap portal-main">
+    <section class="hero-strip">
+      <div class="hero-copy">
+        <h1>Từ Điển Thuật Ngữ &amp; Cơ Chế Chiến Đấu</h1>
+        <p>Tra cứu Giáp Hyperbolic, 4 loại Sát Thương, Khiên Chuyên Biệt, Ngũ Hành &amp; Tứ Đại Dị Tố, Thanh Tẩy, Đạo Áp và Quy Tắc Hồn Nguyên.</p>
+      </div>
+    </section>
+    <section class="portal-section">
+      <h2>Sơ Đồ Tương Khắc Ngũ Hành &amp; Tứ Đại Dị Tố</h2>
+      <div class="svg-chart-wrap">
+        <svg viewBox="0 0 640 220" class="element-svg" role="img" aria-label="Sơ đồ Ngũ Hành và Tứ Đại Dị Tố">
+          <defs>
+            <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M0,1 L9,5 L0,9 z" fill="#f472b6"/>
+            </marker>
+          </defs>
+          <g font-family="Plus Jakarta Sans, sans-serif" font-size="13" font-weight="700" text-anchor="middle">
+            <circle cx="170" cy="40" r="24" fill="#1e293b" stroke="#fbbf24" stroke-width="2"/><text x="170" y="45" fill="#fde68a">Kim</text>
+            <circle cx="265" cy="95" r="24" fill="#1e293b" stroke="#34d399" stroke-width="2"/><text x="265" y="100" fill="#a7f3d0">Mộc</text>
+            <circle cx="225" cy="180" r="24" fill="#1e293b" stroke="#a16207" stroke-width="2"/><text x="225" y="185" fill="#fde047">Thổ</text>
+            <circle cx="115" cy="180" r="24" fill="#1e293b" stroke="#38bdf8" stroke-width="2"/><text x="115" y="185" fill="#bae6fd">Thủy</text>
+            <circle cx="75" cy="95" r="24" fill="#1e293b" stroke="#fb7185" stroke-width="2"/><text x="75" y="100" fill="#fecdd3">Hỏa</text>
+            <line x1="192" y1="53" x2="241" y2="81" stroke="#f472b6" stroke-width="2" marker-end="url(#arr)"/>
+            <line x1="255" y1="118" x2="235" y2="155" stroke="#f472b6" stroke-width="2" marker-end="url(#arr)"/>
+            <line x1="200" y1="180" x2="142" y2="180" stroke="#f472b6" stroke-width="2" marker-end="url(#arr)"/>
+            <line x1="104" y1="157" x2="85" y2="120" stroke="#f472b6" stroke-width="2" marker-end="url(#arr)"/>
+            <line x1="97" y1="81" x2="145" y2="53" stroke="#f472b6" stroke-width="2" marker-end="url(#arr)"/>
+            <rect x="370" y="32" width="110" height="44" rx="10" fill="#1e293b" stroke="#2dd4bf" stroke-width="2"/><text x="425" y="59" fill="#99f6e4">Phong</text>
+            <rect x="500" y="32" width="110" height="44" rx="10" fill="#1e293b" stroke="#a855f7" stroke-width="2"/><text x="555" y="59" fill="#e9d5ff">Lôi</text>
+            <rect x="370" y="128" width="110" height="44" rx="10" fill="#1e293b" stroke="#fde047" stroke-width="2"/><text x="425" y="155" fill="#fef08a">Quang</text>
+            <rect x="500" y="128" width="110" height="44" rx="10" fill="#1e293b" stroke="#f43f5e" stroke-width="2"/><text x="555" y="155" fill="#fecdd3">Ám</text>
+            <line x1="482" y1="150" x2="498" y2="150" stroke="#f472b6" stroke-width="2"/>
+          </g>
+        </svg>
+      </div>
+      <div id="elements-root" class="portal-grid"></div>
+    </section>
+    <section class="portal-section">
+      <div class="portal-toolbar">
+        <input id="glossary-search" class="portal-input" type="search" placeholder="Tìm thuật ngữ (ví dụ: Giáp, Khiên, Hồn Nguyên, Thanh Tẩy, Đạo Áp)...">
+      </div>
+      <div id="glossary-root" class="portal-grid"></div>
+    </section>
+  </main>
+  <script src="../app.js?v=${jsHash}" defer></script>
+</body>
+</html>`;
+}
+
+export function buildCommandsHtml(cssHash, jsHash, dataHash) {
+  return `<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="sumi-wiki-v" content="${dataHash}">
+  <title>Danh Bạ Lệnh Discord — SuMi Wiki Ver 2.1</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../styles.css?v=${cssHash}">
+</head>
+<body data-portal-page="commands">
+  <canvas id="fx-cursor-trail" aria-hidden="true"></canvas>
+  ${buildSharedHeader({ active: 'commands', base: '..' })}
+  <main class="wrap portal-main">
+    <section class="hero-strip">
+      <div class="hero-copy">
+        <h1>Danh Bạ Toàn Bộ Lệnh Discord</h1>
+        <p>Tìm nhanh theo tên lệnh hoặc nhóm tính năng, xem cú pháp tham số và sao chép 1 chạm.</p>
+      </div>
+    </section>
+    <div class="portal-toolbar">
+      <input id="commands-search" class="portal-input" type="search" placeholder="Tìm lệnh (ví dụ: /tienhoa, /quanli, /testbuild, /autoroll)...">
+      <select id="commands-group" class="portal-select"><option value="">Tất cả nhóm lệnh</option></select>
+    </div>
+    <div id="commands-root" class="portal-grid"></div>
+  </main>
+  <script src="../app.js?v=${jsHash}" defer></script>
+</body>
+</html>`;
+}

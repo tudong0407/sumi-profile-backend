@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="../styles.css?v=edd136cf">
+  <link rel="stylesheet" href="../styles.css?v=512b65ea">
 </head>
 <body>
   <canvas id="fx-cursor-trail" aria-hidden="true"></canvas>
@@ -24,8 +24,11 @@
         </span>
       </a>
       <nav class="main-nav" aria-label="Điều hướng chính">
-        <a class="nav-link" href="../">Thư Viện Tổng Hợp</a>
-        <a class="nav-link active" href="./">Phố Thương Nghiệp /quanli</a>
+        <a class="nav-link" href="../">Từ Điển Codex</a>
+        <a class="nav-link" href="../guides/">Cẩm Nang</a>
+        <a class="nav-link" href="../glossary/">Thuật Ngữ</a>
+        <a class="nav-link" href="../commands/">Danh Bạ Lệnh</a>
+        <a class="nav-link active" href="./">Phố /quanli</a>
       </nav>
       <div class="header-actions">
         <button type="button" id="fx-toggle-btn" class="btn-ghost btn-sm" aria-pressed="true" title="Bật/tắt dải sáng theo chuột">
@@ -40,8 +43,20 @@
     <section class="hero-strip">
       <div class="hero-copy">
         <h1>Phố Thương Nghiệp Tiên Giới</h1>
-        <p>Hệ thống 12 Quán theo 4 Mùa, 5 Hạng Quán NPC, Khẩu Vị 231 Linh Thú và Công Cụ Tính Lợi Nhuận &amp; Hoàn Vốn (ROI).</p>
+        <p>Hệ thống 12 Quán theo 4 Mùa, 5 Hạng Quán NPC, Bảo Dưỡng Quán (Ver 2.1), Khẩu Vị 231 Linh Thú và Công Cụ Tính Lợi Nhuận &amp; Hoàn Vốn (ROI).</p>
       </div>
+    </section>
+
+    <section class="ql-section portal-card">
+      <div class="section-head">
+        <h2>0. Bảo Dưỡng Quán &amp; Độ Bền (Ver 2.1)</h2>
+      </div>
+      <ul class="portal-list">
+        <li><strong>Hao mòn tự nhiên:</strong> Mỗi ngày quán giảm <strong>25% độ bền</strong> (đóng băng hoàn toàn khi bật <strong>Nghỉ Phép Quán</strong>).</li>
+        <li><strong>Phí bảo dưỡng theo cấp:</strong> Tăng dần từ <strong>5%</strong> (Cấp 1) lên <strong>10%</strong> (Cấp tối đa) doanh thu ngày của quán đó, nhân theo tỷ lệ hư hao.</li>
+        <li><strong>Thưởng mốc 100% độ bền:</strong> Duy trì 100% độ bền nhận thưởng <strong>+3% LT</strong> và <strong>+5% tỉ lệ Khách Quý</strong>.</li>
+        <li><strong>Tự Động Bảo Dưỡng:</strong> Có thể bật ngay trong menu tiếng Việt <code>/quanli</code> để tự sửa khi độ bền xuống dưới ngưỡng 70%.</li>
+      </ul>
     </section>
 
     <section class="ql-section">
@@ -137,6 +152,6 @@
   </main>
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
-  <script src="../app.js?v=cf4286ab"></script>
+  <script src="../app.js?v=0820151d"></script>
 </body>
 </html>

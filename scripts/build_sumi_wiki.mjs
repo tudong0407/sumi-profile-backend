@@ -23,6 +23,8 @@ import {
   V20_MERCHANT_TITLES,
 } from '../src/data/v20ShopCatalog.js';
 import { GENESIS_SKILL_REGISTRY } from '../src/services/battleEngine/genesisEngine.js';
+import { buildPortalDatasets } from './wiki_v2_1_portal_data.mjs';
+import { buildGuidesHtml, buildGlossaryHtml, buildCommandsHtml } from './wiki_v2_1_portal_pages.mjs';
 import { GACHA_DISMANTLE_VALUES } from '../src/services/inventoryService.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -644,8 +646,11 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash) {
         </span>
       </a>
       <nav class="main-nav" aria-label="Điều hướng chính">
-        <a class="nav-link active" href="./">Thư Viện Tổng Hợp</a>
-        <a class="nav-link" href="./quanli/">Phố Thương Nghiệp /quanli</a>
+        <a class="nav-link active" href="./">Từ Điển Codex</a>
+        <a class="nav-link" href="./guides/">Cẩm Nang</a>
+        <a class="nav-link" href="./glossary/">Thuật Ngữ</a>
+        <a class="nav-link" href="./commands/">Danh Bạ Lệnh</a>
+        <a class="nav-link" href="./quanli/">Phố /quanli</a>
       </nav>
       <div class="header-actions">
         <button type="button" id="fx-toggle-btn" class="btn-ghost btn-sm" aria-pressed="true" title="Bật/tắt dải sáng theo chuột">
@@ -694,6 +699,14 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash) {
       <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="compare">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7H3m0 0l3-3M3 7l3 3"/><path d="M16 17h5m0 0l-3-3m3 3l-3 3"/><path d="M12 4v16"/></svg>
         <span>So Sánh Linh Thú</span>
+      </button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="roles">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l3 6 6 .9-4.5 4.4 1.1 6.2L12 16.5l-5.6 3 1.1-6.2L3 8.9 9 8z"/></svg>
+        <span>Roles Quyền Năng</span>
+      </button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="frames">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="12" cy="12" r="4"/></svg>
+        <span>Khung Viền (/frames)</span>
       </button>
     </div>
 
@@ -884,6 +897,28 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash) {
       </div>
       <div id="cmp-out" class="compare-board"></div>
     </section>
+
+    <!-- TAB 5: ROLES QUYỀN NĂNG -->
+    <section id="panel-roles" class="tab-panel">
+      <div class="filter-bar">
+        <div class="search-wrap">
+          <svg class="ic search-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <input id="roles-q" type="search" placeholder="Tìm Role Quyền Năng, quyền Discord hoặc buff EXP/Luck...">
+        </div>
+      </div>
+      <div id="roles-grid" class="portal-grid"></div>
+    </section>
+
+    <!-- TAB 6: KHUNG VIỀN (/frames) -->
+    <section id="panel-frames" class="tab-panel">
+      <div class="filter-bar">
+        <div class="search-wrap">
+          <svg class="ic search-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <input id="frames-q" type="search" placeholder="Tìm Khung Avatar (/frames)...">
+        </div>
+      </div>
+      <div id="frames-grid" class="codex-grid"></div>
+    </section>
   </main>
 
   <!-- /info 2-COLUMN DETAIL MODAL (PURE HTML/CSS) -->
@@ -957,8 +992,11 @@ function buildQuanliHtml(cssHash, jsHash, dataHash) {
         </span>
       </a>
       <nav class="main-nav" aria-label="Điều hướng chính">
-        <a class="nav-link" href="../">Thư Viện Tổng Hợp</a>
-        <a class="nav-link active" href="./">Phố Thương Nghiệp /quanli</a>
+        <a class="nav-link" href="../">Từ Điển Codex</a>
+        <a class="nav-link" href="../guides/">Cẩm Nang</a>
+        <a class="nav-link" href="../glossary/">Thuật Ngữ</a>
+        <a class="nav-link" href="../commands/">Danh Bạ Lệnh</a>
+        <a class="nav-link active" href="./">Phố /quanli</a>
       </nav>
       <div class="header-actions">
         <button type="button" id="fx-toggle-btn" class="btn-ghost btn-sm" aria-pressed="true" title="Bật/tắt dải sáng theo chuột">
@@ -973,8 +1011,20 @@ function buildQuanliHtml(cssHash, jsHash, dataHash) {
     <section class="hero-strip">
       <div class="hero-copy">
         <h1>Phố Thương Nghiệp Tiên Giới</h1>
-        <p>Hệ thống 12 Quán theo 4 Mùa, 5 Hạng Quán NPC, Khẩu Vị 231 Linh Thú và Công Cụ Tính Lợi Nhuận &amp; Hoàn Vốn (ROI).</p>
+        <p>Hệ thống 12 Quán theo 4 Mùa, 5 Hạng Quán NPC, Bảo Dưỡng Quán (Ver 2.1), Khẩu Vị 231 Linh Thú và Công Cụ Tính Lợi Nhuận &amp; Hoàn Vốn (ROI).</p>
       </div>
+    </section>
+
+    <section class="ql-section portal-card">
+      <div class="section-head">
+        <h2>0. Bảo Dưỡng Quán &amp; Độ Bền (Ver 2.1)</h2>
+      </div>
+      <ul class="portal-list">
+        <li><strong>Hao mòn tự nhiên:</strong> Mỗi ngày quán giảm <strong>25% độ bền</strong> (đóng băng hoàn toàn khi bật <strong>Nghỉ Phép Quán</strong>).</li>
+        <li><strong>Phí bảo dưỡng theo cấp:</strong> Tăng dần từ <strong>5%</strong> (Cấp 1) lên <strong>10%</strong> (Cấp tối đa) doanh thu ngày của quán đó, nhân theo tỷ lệ hư hao.</li>
+        <li><strong>Thưởng mốc 100% độ bền:</strong> Duy trì 100% độ bền nhận thưởng <strong>+3% LT</strong> và <strong>+5% tỉ lệ Khách Quý</strong>.</li>
+        <li><strong>Tự Động Bảo Dưỡng:</strong> Có thể bật ngay trong menu tiếng Việt <code>/quanli</code> để tự sửa khi độ bền xuống dưới ngưỡng 70%.</li>
+      </ul>
     </section>
 
     <section class="ql-section">
@@ -1078,6 +1128,9 @@ function buildQuanliHtml(cssHash, jsHash, dataHash) {
 function main() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   fs.mkdirSync(path.join(WIKI_DIR, 'quanli'), { recursive: true });
+  fs.mkdirSync(path.join(WIKI_DIR, 'guides'), { recursive: true });
+  fs.mkdirSync(path.join(WIKI_DIR, 'glossary'), { recursive: true });
+  fs.mkdirSync(path.join(WIKI_DIR, 'commands'), { recursive: true });
 
   const r2Manifest = loadR2Manifest();
   const cdnBase = (cat.R2_PUBLIC_BASE_URL || 'https://cdn.thodong.com').replace(/\/+$/, '');
@@ -1088,6 +1141,7 @@ function main() {
   const equipment = buildEquipmentData(resolveR2);
   const domains = buildDomainsData(resolveR2);
   const { quanliBundle, tastes } = buildQuanliData(resolveR2, pets);
+  const portal = buildPortalDatasets(resolveR2, r2Manifest);
 
   fs.writeFileSync(path.join(DATA_DIR, 'meta_icons.json'), JSON.stringify(metaIcons));
   fs.writeFileSync(path.join(DATA_DIR, 'pets.json'), JSON.stringify(pets));
@@ -1095,6 +1149,11 @@ function main() {
   fs.writeFileSync(path.join(DATA_DIR, 'domains.json'), JSON.stringify(domains));
   fs.writeFileSync(path.join(DATA_DIR, 'quanli_shops.json'), JSON.stringify(quanliBundle));
   fs.writeFileSync(path.join(DATA_DIR, 'pets_tastes.json'), JSON.stringify(tastes));
+  fs.writeFileSync(path.join(DATA_DIR, 'guides.json'), JSON.stringify(portal.guidesData));
+  fs.writeFileSync(path.join(DATA_DIR, 'glossary.json'), JSON.stringify(portal.glossaryData));
+  fs.writeFileSync(path.join(DATA_DIR, 'commands.json'), JSON.stringify(portal.commandsData));
+  fs.writeFileSync(path.join(DATA_DIR, 'roles_cosmetics.json'), JSON.stringify(portal.rolesCosmeticsData));
+  fs.writeFileSync(path.join(DATA_DIR, 'changelogs.json'), JSON.stringify(portal.changelogsData));
 
   // Clean up obsolete files from V1 build
   for (const stale of ['catalogs.json', 'meta_200m.json']) {
@@ -1122,10 +1181,13 @@ function main() {
   fs.copyFileSync(appSrc, path.join(WIKI_DIR, 'app.js'));
   fs.writeFileSync(path.join(WIKI_DIR, 'index.html'), buildMainIndexHtml(cssHash, jsHash, dataHash), 'utf8');
   fs.writeFileSync(path.join(WIKI_DIR, 'quanli', 'index.html'), buildQuanliHtml(cssHash, jsHash, dataHash), 'utf8');
+  fs.writeFileSync(path.join(WIKI_DIR, 'guides', 'index.html'), buildGuidesHtml(cssHash, jsHash, dataHash), 'utf8');
+  fs.writeFileSync(path.join(WIKI_DIR, 'glossary', 'index.html'), buildGlossaryHtml(cssHash, jsHash, dataHash), 'utf8');
+  fs.writeFileSync(path.join(WIKI_DIR, 'commands', 'index.html'), buildCommandsHtml(cssHash, jsHash, dataHash), 'utf8');
 
   // Strict Zero-Unicode-Emoji Gate across all generated HTML/CSS/JS
   const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
-  for (const f of ['styles.css', 'app.js', 'index.html', 'quanli/index.html']) {
+  for (const f of ['styles.css', 'app.js', 'index.html', 'quanli/index.html', 'guides/index.html', 'glossary/index.html', 'commands/index.html']) {
     const txt = fs.readFileSync(path.join(WIKI_DIR, f), 'utf8');
     if (emojiRe.test(txt)) {
       throw new Error(`Unicode emoji detected in sumi-wiki/${f}`);
