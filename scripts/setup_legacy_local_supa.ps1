@@ -72,12 +72,12 @@ function Update-EnvFile {
   }
 
   foreach ($key in $SetVars.Keys) {
-    if (-not $seen.ContainsKey($key)) {
+    if (-not $seen.Contains($key)) {
       $outLines.Add("$key=$($SetVars[$key])")
     }
   }
   foreach ($key in $DefaultVars.Keys) {
-    if (-not $seen.ContainsKey($key) -and -not $SetVars.ContainsKey($key)) {
+    if (-not $seen.Contains($key) -and -not $SetVars.Contains($key)) {
       $outLines.Add("$key=$($DefaultVars[$key])")
     }
   }
@@ -244,41 +244,42 @@ END `$`$;
     throw "Khong tim thay file .env tai $EnvPath"
   }
   $CreatedFreshEnvBackup = $false
+  $StartedLocalSupa = $false
   if (-not (Test-Path $BakPath)) {
     Copy-Item -Path $EnvPath -Destination $BakPath
     $CreatedFreshEnvBackup = $true
   }
 
-  if ($NodeRole -eq 'TUF') {
-    $SetEnvVars = [ordered]@{
-      'NODE_ROLE'              = 'tuf'
-      'SUPABASE_URL'           = 'http://127.0.0.1:5435'
-      'SUPABASE_FALLBACK_URL'  = 'https://tuf-supa.thodong.com'
-      'DB_URL_LEGACY'          = 'http://192.168.1.91:5435'
-      'DB_URL_LEGACY_FALLBACK' = 'https://supa.thodong.com'
-      'DB_URL_TUF'             = 'http://127.0.0.1:5435'
-      'DB_URL_SUPA'            = 'https://lfvtysacdoadtvskqgkt.supabase.co'
-    }
-    $DefaultEnvVars = [ordered]@{
-      'DB_URL_TUF_FALLBACK' = 'https://tuf-supa.thodong.com'
-    }
-  } else {
-    $SetEnvVars = [ordered]@{
-      'NODE_ROLE'             = 'legacy'
-      'SUPABASE_URL'          = 'http://127.0.0.1:5435'
-      'SUPABASE_FALLBACK_URL' = 'https://supa.thodong.com'
-      'DB_URL_LEGACY'         = 'http://127.0.0.1:5435'
-    }
-    $DefaultEnvVars = [ordered]@{
-      'DB_URL_LEGACY_FALLBACK' = 'https://supa.thodong.com'
-      'DB_URL_TUF'             = 'https://tuf-supa.thodong.com'
-      'DB_URL_TUF_FALLBACK'    = 'https://tuf-supa.thodong.com'
-      'DB_URL_SUPA'            = 'https://lfvtysacdoadtvskqgkt.supabase.co'
-    }
-  }
-  Update-EnvFile -Path $EnvPath -SetVars $SetEnvVars -DefaultVars $DefaultEnvVars
-
   try {
+    if ($NodeRole -eq 'TUF') {
+      $SetEnvVars = [ordered]@{
+        'NODE_ROLE'              = 'tuf'
+        'SUPABASE_URL'           = 'http://127.0.0.1:5435'
+        'SUPABASE_FALLBACK_URL'  = 'https://tuf-supa.thodong.com'
+        'DB_URL_LEGACY'          = 'http://192.168.1.91:5435'
+        'DB_URL_LEGACY_FALLBACK' = 'https://supa.thodong.com'
+        'DB_URL_TUF'             = 'http://127.0.0.1:5435'
+        'DB_URL_SUPA'            = 'https://lfvtysacdoadtvskqgkt.supabase.co'
+      }
+      $DefaultEnvVars = [ordered]@{
+        'DB_URL_TUF_FALLBACK' = 'https://tuf-supa.thodong.com'
+      }
+    } else {
+      $SetEnvVars = [ordered]@{
+        'NODE_ROLE'             = 'legacy'
+        'SUPABASE_URL'          = 'http://127.0.0.1:5435'
+        'SUPABASE_FALLBACK_URL' = 'https://supa.thodong.com'
+        'DB_URL_LEGACY'         = 'http://127.0.0.1:5435'
+      }
+      $DefaultEnvVars = [ordered]@{
+        'DB_URL_LEGACY_FALLBACK' = 'https://supa.thodong.com'
+        'DB_URL_TUF'             = 'https://tuf-supa.thodong.com'
+        'DB_URL_TUF_FALLBACK'    = 'https://tuf-supa.thodong.com'
+        'DB_URL_SUPA'            = 'https://lfvtysacdoadtvskqgkt.supabase.co'
+      }
+    }
+    Update-EnvFile -Path $EnvPath -SetVars $SetEnvVars -DefaultVars $DefaultEnvVars
+
     Write-Host "=== [5/7] Cau hinh PostgREST (127.0.0.1:5436) & Auth Proxy (0.0.0.0:5435, role=$NodeRoleLower) ===" -ForegroundColor Cyan
     # Stop running postgrest & proxy BEFORE copying DLLs so libcrypto/libpq are unlocked
     Get-Process -Name 'postgrest' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -355,6 +356,7 @@ if (-not `$proxyBusy) {
     $TrigWatchdog = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1) -RepetitionDuration (New-TimeSpan -Days 3650)
     $TaskSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -StartWhenAvailable
     Register-ScheduledTask -TaskName 'SuMi-LocalSupa' -Action $Action -Trigger @($TrigBoot, $TrigWatchdog) -Settings $TaskSettings -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
+    $StartedLocalSupa = $true
     Start-ScheduledTask -TaskName 'SuMi-LocalSupa'
 
     $PgrstReady = $false
@@ -469,10 +471,19 @@ console.log(`[TUF Seed Catchup] Da keo va ap dung ${totalApplied} thay doi tu ${
     Remove-NetFirewallRule -DisplayName 'SuMi-Local-PostgREST-LAN' -ErrorAction SilentlyContinue
     New-NetFirewallRule -DisplayName 'SuMi-Local-PostgREST-LAN' -Direction Inbound -Protocol TCP -LocalPort 5435 -RemoteAddress '192.168.1.0/24' -Action Allow | Out-Null
   } catch {
+    if ($StartedLocalSupa) {
+      try {
+        Stop-ScheduledTask -TaskName 'SuMi-LocalSupa' -ErrorAction SilentlyContinue
+      } catch {}
+      $failedProxyPid = Get-NetTCPConnection -LocalPort 5435 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty OwningProcess
+      if ($failedProxyPid) {
+        Stop-Process -Id $failedProxyPid -Force -ErrorAction SilentlyContinue
+      }
+    }
     if ($CreatedFreshEnvBackup -and (Test-Path $BakPath)) {
       Copy-Item -Path $BakPath -Destination $EnvPath -Force
       Remove-Item -Path $BakPath -Force -ErrorAction SilentlyContinue
-      Write-Warning "Da khoi phuc .env tu backup tam do buoc [5-6/7] that bai."
+      Write-Warning "Da khoi phuc .env tu backup tam do buoc cap nhat .env / [5-6/7] that bai."
     }
     throw
   }
