@@ -46,7 +46,22 @@ const defaultRuntimeState = {
   writerEpoch: 1,
   syncLock: null,
   maintenanceSyncing: false,
+  updatedAt: null,
 };
+
+function cloneRuntimeState(src = defaultRuntimeState) {
+  return {
+    selectedMode: String(src?.selectedMode || 'LEGACY').toUpperCase(),
+    effectiveSource: String(src?.effectiveSource || 'legacy').toLowerCase(),
+    activeWriter: String(src?.activeWriter || 'legacy').toLowerCase(),
+    writerEpoch: Number.isFinite(Number(src?.writerEpoch)) && Number(src.writerEpoch) >= 1
+      ? Math.floor(Number(src.writerEpoch))
+      : 1,
+    syncLock: src?.syncLock && typeof src.syncLock === 'object' ? { ...src.syncLock } : null,
+    maintenanceSyncing: Boolean(src?.maintenanceSyncing),
+    updatedAt: typeof src?.updatedAt === 'string' && src.updatedAt ? src.updatedAt : null,
+  };
+}
 
 function getHeaderCaseInsensitive(headers = {}, targetName = '') {
   if (!headers || typeof headers !== 'object') return '';
@@ -159,14 +174,14 @@ export function setMaintenanceMode(flag, serverInstance = null) {
     return serverInstance.setMaintenanceMode(next);
   }
   defaultRuntimeState.maintenanceSyncing = next;
-  return { ...defaultRuntimeState };
+  return cloneRuntimeState(defaultRuntimeState);
 }
 
 export function getProxyRuntimeState(serverInstance = null) {
   if (serverInstance && typeof serverInstance.getRuntimeState === 'function') {
     return serverInstance.getRuntimeState();
   }
-  return { ...defaultRuntimeState };
+  return cloneRuntimeState(defaultRuntimeState);
 }
 
 function readJsonBody(req, maxBytes = 65_536) {
@@ -204,7 +219,39 @@ function readJsonBody(req, maxBytes = 65_536) {
 }
 
 function applyControlStatePatch(targetState, patch = {}) {
-  if (!patch || typeof patch !== 'object') return;
+  if (!patch || typeof patch !== 'object') return false;
+
+  const hasEpoch =
+    patch.writerEpoch !== undefined &&
+    patch.writerEpoch !== null &&
+    patch.writerEpoch !== '' &&
+    typeof patch.writerEpoch !== 'boolean' &&
+    Number.isFinite(Number(patch.writerEpoch));
+
+  if (hasEpoch) {
+    const patchEpoch = Math.floor(Number(patch.writerEpoch));
+    const currEpoch = Number(targetState.writerEpoch || 0);
+    if (patchEpoch < currEpoch) {
+      return false;
+    }
+    if (
+      patchEpoch === currEpoch &&
+      typeof patch.updatedAt === 'string' &&
+      patch.updatedAt &&
+      typeof targetState.updatedAt === 'string' &&
+      targetState.updatedAt
+    ) {
+      const patchMs = Date.parse(patch.updatedAt);
+      const currMs = Date.parse(targetState.updatedAt);
+      if (Number.isFinite(patchMs) && Number.isFinite(currMs) && patchMs < currMs) {
+        return false;
+      }
+    }
+    if (patchEpoch >= 1) {
+      targetState.writerEpoch = patchEpoch;
+    }
+  }
+
   if (typeof patch.selectedMode === 'string' && patch.selectedMode) {
     targetState.selectedMode = patch.selectedMode.toUpperCase();
   }
@@ -214,12 +261,13 @@ function applyControlStatePatch(targetState, patch = {}) {
   if (typeof patch.activeWriter === 'string' && patch.activeWriter) {
     targetState.activeWriter = patch.activeWriter.toLowerCase();
   }
-  if (Number.isFinite(Number(patch.writerEpoch)) && Number(patch.writerEpoch) >= 1) {
-    targetState.writerEpoch = Math.floor(Number(patch.writerEpoch));
-  }
   if ('syncLock' in patch) {
-    targetState.syncLock = patch.syncLock ? { ...patch.syncLock } : null;
+    targetState.syncLock = patch.syncLock && typeof patch.syncLock === 'object' ? { ...patch.syncLock } : null;
   }
+  if (typeof patch.updatedAt === 'string' && patch.updatedAt) {
+    targetState.updatedAt = patch.updatedAt;
+  }
+  return true;
 }
 
 export function createPostgrestProxyServer({
@@ -230,18 +278,49 @@ export function createPostgrestProxyServer({
   initialState = null,
   onWriteCommitted = null,
   onStateRefreshRequested = null,
+  now = () => Date.now(),
+  stateRefreshThrottleMs = 500,
 } = {}) {
   const cleanRole = String(nodeRole || 'legacy').trim().toLowerCase();
-  const runtimeState = initialState && typeof initialState === 'object'
-    ? {
-        selectedMode: initialState.selectedMode || 'LEGACY',
-        effectiveSource: initialState.effectiveSource || 'legacy',
-        activeWriter: initialState.activeWriter || 'legacy',
-        writerEpoch: Number(initialState.writerEpoch || 1),
-        syncLock: initialState.syncLock ? { ...initialState.syncLock } : null,
-        maintenanceSyncing: Boolean(initialState.maintenanceSyncing),
-      }
-    : defaultRuntimeState;
+  const nowFn = typeof now === 'function' ? now : () => Date.now();
+  const refreshThrottleMs =
+    Number.isFinite(Number(stateRefreshThrottleMs)) && Number(stateRefreshThrottleMs) >= 0
+      ? Number(stateRefreshThrottleMs)
+      : 500;
+  const runtimeState = cloneRuntimeState(
+    initialState && typeof initialState === 'object' ? initialState : defaultRuntimeState,
+  );
+  let inFlightStateRefresh = null;
+  let lastStateRefreshAt = -Infinity;
+
+  const refreshRuntimeStateLive = async ({ bypassThrottle = false, throwOnError = false } = {}) => {
+    if (typeof onStateRefreshRequested !== 'function') return null;
+    if (inFlightStateRefresh && !bypassThrottle) {
+      return inFlightStateRefresh;
+    }
+    const nowMs = nowFn();
+    if (!bypassThrottle && nowMs - lastStateRefreshAt < refreshThrottleMs) {
+      return null;
+    }
+    lastStateRefreshAt = nowMs;
+    const run = Promise.resolve()
+      .then(() => onStateRefreshRequested())
+      .then((refreshed) => {
+        if (refreshed && typeof refreshed === 'object') {
+          applyControlStatePatch(runtimeState, refreshed);
+        }
+        return refreshed;
+      })
+      .finally(() => {
+        lastStateRefreshAt = nowFn();
+        if (inFlightStateRefresh === run) {
+          inFlightStateRefresh = null;
+        }
+      });
+    inFlightStateRefresh = run;
+    if (throwOnError) return run;
+    return run.catch(() => null);
+  };
 
   const server = http.createServer(async (req, res) => {
     const reqUrl = String(req.url || '/');
@@ -282,14 +361,14 @@ export function createPostgrestProxyServer({
         }
         if (body.refreshDbState || body.reloadDbState) {
           const refreshed = onStateRefreshRequested
-            ? await onStateRefreshRequested()
+            ? await refreshRuntimeStateLive({ bypassThrottle: true, throwOnError: true })
             : await refreshDbControlState(true);
-          if (refreshed && typeof refreshed === 'object') {
+          if (!onStateRefreshRequested && refreshed && typeof refreshed === 'object') {
             applyControlStatePatch(runtimeState, refreshed);
           }
         }
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: true, state: { ...runtimeState } }));
+        res.end(JSON.stringify({ ok: true, state: cloneRuntimeState(runtimeState) }));
       } catch (err) {
         const status = err?.status || 400;
         res.writeHead(status, { 'Content-Type': 'application/json' });
@@ -304,7 +383,16 @@ export function createPostgrestProxyServer({
       return;
     }
 
-    const fenceReason = getWriteFenceBlockReason(upperMethod, req.headers, runtimeState, cleanRole);
+    let fenceReason = getWriteFenceBlockReason(upperMethod, req.headers, runtimeState, cleanRole);
+    if (
+      fenceReason?.code === 'NOT_ACTIVE_WRITER' &&
+      !runtimeState.maintenanceSyncing &&
+      !isLockActiveForNode(runtimeState.syncLock, cleanRole) &&
+      typeof onStateRefreshRequested === 'function'
+    ) {
+      await refreshRuntimeStateLive();
+      fenceReason = getWriteFenceBlockReason(upperMethod, req.headers, runtimeState, cleanRole);
+    }
     if (fenceReason) {
       res.writeHead(503, {
         'Content-Type': 'application/json',
@@ -366,13 +454,13 @@ export function createPostgrestProxyServer({
 
   server.setMaintenanceMode = (flag) => {
     runtimeState.maintenanceSyncing = Boolean(flag);
-    return { ...runtimeState };
+    return cloneRuntimeState(runtimeState);
   };
   server.setControlState = (nextState) => {
     applyControlStatePatch(runtimeState, nextState);
-    return { ...runtimeState };
+    return cloneRuntimeState(runtimeState);
   };
-  server.getRuntimeState = () => ({ ...runtimeState });
+  server.getRuntimeState = () => cloneRuntimeState(runtimeState);
 
   return server;
 }

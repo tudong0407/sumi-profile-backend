@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import {
   shouldAllowWriteRequest,
   createPostgrestProxyServer,
@@ -107,6 +108,7 @@ test('planCrashTailRevertAndReplay detects secondary UNIQUE collision (user_shop
 test('postgrest_proxy HTTP server enforces 503 fencing, POST /_sync/control auth, and onWriteCommitted callback', async () => {
   const committed = [];
   let refreshed = 0;
+  let remoteActiveWriter = 'tuf';
   const upstream = http.createServer((req, res) => {
     req.resume();
     req.on('end', () => {
@@ -131,14 +133,18 @@ test('postgrest_proxy HTTP server enforces 503 fencing, POST /_sync/control auth
     onWriteCommitted: (evt) => committed.push(evt),
     onStateRefreshRequested: async () => {
       refreshed += 1;
-      return { activeWriter: 'legacy', writerEpoch: 3, syncLock: null };
+      return {
+        activeWriter: remoteActiveWriter,
+        writerEpoch: remoteActiveWriter === 'legacy' ? 3 : 1,
+        syncLock: null,
+      };
     },
   });
   await new Promise((r) => proxy.listen(0, '127.0.0.1', r));
   const port = proxy.address().port;
 
   try {
-    // 1. Wrong activeWriter rejects POST with 503 NOT_ACTIVE_WRITER
+    // 1. Wrong activeWriter rejects POST with 503 NOT_ACTIVE_WRITER even after live DO confirmation
     const blocked = await fetch(`http://127.0.0.1:${port}/rest/v1/users`, {
       method: 'POST',
       headers: { apikey: 'proxy_secret_key', 'Content-Type': 'application/json' },
@@ -147,6 +153,7 @@ test('postgrest_proxy HTTP server enforces 503 fencing, POST /_sync/control auth
     assert.equal(blocked.status, 503);
     const blockedJson = await blocked.json();
     assert.equal(blockedJson.error, 'NOT_ACTIVE_WRITER');
+    assert.equal(refreshed, 1);
 
     // 2. Internal bypass header succeeds even during wrong activeWriter
     const internalRes = await fetch(`http://127.0.0.1:${port}/rest/v1/rpc/rpc_sumi_sync_apply`, {
@@ -170,13 +177,14 @@ test('postgrest_proxy HTTP server enforces 503 fencing, POST /_sync/control auth
     assert.equal(unauthCtrl.status, 401);
 
     // 4. /_sync/control reloads state -> activeWriter becomes legacy
+    remoteActiveWriter = 'legacy';
     const okCtrl = await fetch(`http://127.0.0.1:${port}/_sync/control`, {
       method: 'POST',
       headers: { apikey: 'proxy_secret_key', 'Content-Type': 'application/json' },
       body: JSON.stringify({ maintenanceSyncing: false, refreshDbState: true }),
     });
     assert.equal(okCtrl.status, 200);
-    assert.equal(refreshed, 1);
+    assert.equal(refreshed, 2);
 
     // 5. Now normal write succeeds and invokes onWriteCommitted; failed 500 write does NOT invoke it
     const okWrite = await fetch(`http://127.0.0.1:${port}/rest/v1/users`, {
@@ -918,4 +926,568 @@ test('scheduleImmediateMirror debounces rapid local writes into a single async r
   });
   assert.equal(runs, 1);
   stopDbSyncLoops();
+});
+
+test('Final Review Critical #1 (JS): TUF->SUPA sends p_record_log + tufMirroredToSupa watermark, Ledger Minor #18, and TUF_UNMIRRORED_TAIL_UNREACHABLE', async () => {
+  // 1. TUF mirror to SUPA passes p_record_log=true, p_origin_node='tuf', and sets tufMirroredToSupa watermark
+  const tufState = { last_push_seq: { supa: 40 }, meta: {} };
+  const tufRows = [
+    { seq: 41, table_name: 'users', op: 'U', pk_json: { user_id: '1' }, row_json: { exp: 999 }, origin_node: 'tuf' },
+  ];
+  const supaPushPayloads = [];
+  const watermarkPayloads = [];
+
+  const tufStore = {
+    async acquireAdvisoryLock() { return true; },
+    async releaseAdvisoryLock() {},
+    async readSyncState() { return JSON.parse(JSON.stringify(tufState)); },
+    async updateSyncState(patch) {
+      if (patch.last_push_seq) tufState.last_push_seq = { ...tufState.last_push_seq, ...patch.last_push_seq };
+    },
+    async pullLocalChanges(afterSeq) {
+      return { rows: tufRows.filter((r) => r.seq > afterSeq), headSeq: 41, sequences: {} };
+    },
+    async close() {},
+  };
+
+  const tufRes = await runImmediateMirror({
+    nodeRole: 'tuf',
+    controlState: { selectedMode: 'LEGACY', activeWriter: 'tuf', effectiveSource: 'tuf' },
+    targetUrls: { supa: 'https://supa.example.co' },
+    supabaseKey: 'k',
+    routerUrl: 'https://api.thodong.com',
+    routerAdminSecret: 'r',
+    localStore: tufStore,
+    fetchImpl: async (url, init = {}) => {
+      const body = JSON.parse(init.body);
+      if (url.includes('/_router/db-mode')) {
+        watermarkPayloads.push(body);
+        return new Response(JSON.stringify({ ok: true, state: { syncWatermarks: body.syncWatermarks } }), { status: 200 });
+      }
+      supaPushPayloads.push(body);
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    },
+  });
+  assert.equal(tufRes.ok, true);
+  assert.equal(supaPushPayloads.length, 1);
+  assert.equal(supaPushPayloads[0].p_record_log, true);
+  assert.equal(supaPushPayloads[0].p_origin_node, 'tuf');
+  assert.equal(watermarkPayloads[0].syncWatermarks.tuf, 41);
+  assert.equal(watermarkPayloads[0].syncWatermarks.tufMirroredToSupa, 41);
+
+  // When TUF -> SUPA fails, tufMirroredToSupa is NOT advanced
+  const tufRowsFail = [
+    ...tufRows,
+    { seq: 42, table_name: 'users', op: 'U', pk_json: { user_id: '1' }, row_json: { exp: 1001 }, origin_node: 'tuf' },
+  ];
+  const watermarkOnFail = [];
+  const tufFailRes = await runImmediateMirror({
+    nodeRole: 'tuf',
+    controlState: { selectedMode: 'LEGACY', activeWriter: 'tuf', effectiveSource: 'tuf' },
+    targetUrls: { supa: 'https://supa.example.co' },
+    supabaseKey: 'k',
+    routerUrl: 'https://api.thodong.com',
+    routerAdminSecret: 'r',
+    localStore: {
+      ...tufStore,
+      async pullLocalChanges(afterSeq) {
+        return { rows: tufRowsFail.filter((r) => r.seq > afterSeq), headSeq: 42, sequences: {} };
+      },
+    },
+    fetchImpl: async (url, init = {}) => {
+      const body = JSON.parse(init.body);
+      if (url.includes('/_router/db-mode')) {
+        watermarkOnFail.push(body);
+        return new Response(JSON.stringify({ ok: true, state: { syncWatermarks: body.syncWatermarks } }), { status: 200 });
+      }
+      return new Response('down', { status: 503 });
+    },
+  });
+  assert.equal(tufFailRes.ok, false);
+  assert.equal(watermarkOnFail[0].syncWatermarks.tuf, 42);
+  assert.equal(watermarkOnFail[0].syncWatermarks.tufMirroredToSupa, undefined);
+
+  // 2. Ledger Minor #18: remoteActiveWriter='supa' but 'supa' omitted from targets -> fail keeping maintenance locked
+  const maintMissingTarget = [];
+  const missingRes = await runLegacyStartupCatchup({
+    targets: { tuf: 'http://tuf.local:5435' },
+    supabaseKey: 'k',
+    routerUrl: 'https://api.thodong.com',
+    routerAdminSecret: 'r',
+    localStore: {
+      async acquireAdvisoryLock() { return true; },
+      async releaseAdvisoryLock() {},
+      async readSyncState() { return { last_push_seq: {}, meta: {} }; },
+    },
+    fetchImpl: async (url) => {
+      if (url.endsWith('/_router/db-state')) {
+        return new Response(JSON.stringify({ selectedMode: 'LEGACY', activeWriter: 'supa', effectiveSource: 'supa' }), { status: 200 });
+      }
+      if (url.endsWith('/_router/db-mode')) {
+        return new Response(JSON.stringify({ ok: true, state: { selectedMode: 'LEGACY', activeWriter: 'supa' } }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ rows: [], maxSeq: 0, headSeq: 0, hasMore: false, sequences: {} }), { status: 200 });
+    },
+    onMaintenanceMode: async (f) => { maintMissingTarget.push(f); },
+  });
+  assert.equal(missingRes.ok, false);
+  assert.equal(missingRes.keepMaintenanceLocked, true);
+  assert.match(missingRes.error, /AUTHORITATIVE_WRITER_SUPA_PULL_FAILED/);
+  assert.deepEqual(maintMissingTarget, [true]);
+
+  // 3. Defense-in-depth: TUF offline while SUPA is activeWriter & tufMirroredToSupa < tufWatermark -> block with TUF_UNMIRRORED_TAIL_UNREACHABLE
+  const maintBlocked = [];
+  const blockedRes = await runLegacyStartupCatchup({
+    targets: { tuf: 'http://tuf.local:5435', supa: 'https://supa.cloud' },
+    supabaseKey: 'k',
+    routerUrl: 'https://api.thodong.com',
+    routerAdminSecret: 'r',
+    localStore: {
+      async acquireAdvisoryLock() { return true; },
+      async releaseAdvisoryLock() {},
+      async readSyncState() { return { last_push_seq: { tuf: 10, supa: 10 }, meta: { remote_cursors: { tuf: 50, supa: 20 } } }; },
+    },
+    fetchImpl: async (url) => {
+      if (url.endsWith('/_router/db-state')) {
+        return new Response(
+          JSON.stringify({
+            selectedMode: 'LEGACY',
+            activeWriter: 'supa',
+            effectiveSource: 'supa',
+            syncWatermarks: { legacy: 10, tuf: 60, supa: 20, tufMirroredToSupa: 55 },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith('/_router/db-mode')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            state: {
+              selectedMode: 'LEGACY',
+              activeWriter: 'supa',
+              syncWatermarks: { legacy: 10, tuf: 60, supa: 20, tufMirroredToSupa: 55 },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith('http://tuf.local:5435')) throw new Error('TUF_OFFLINE');
+      return new Response(JSON.stringify({ rows: [], maxSeq: 20, headSeq: 20, hasMore: false, sequences: {} }), { status: 200 });
+    },
+    onMaintenanceMode: async (f) => { maintBlocked.push(f); },
+  });
+  assert.equal(blockedRes.ok, false);
+  assert.equal(blockedRes.error, 'TUF_UNMIRRORED_TAIL_UNREACHABLE');
+  assert.equal(blockedRes.keepMaintenanceLocked, true);
+  assert.deepEqual(maintBlocked, [true]);
+
+  // When tufMirroredToSupa >= tufWatermark, Legacy catches up cleanly from SUPA even with TUF offline
+  const maintOk = [];
+  const okCatchup = await runLegacyStartupCatchup({
+    targets: { tuf: 'http://tuf.local:5435', supa: 'https://supa.cloud' },
+    supabaseKey: 'k',
+    routerUrl: 'https://api.thodong.com',
+    routerAdminSecret: 'r',
+    localStore: {
+      async acquireAdvisoryLock() { return true; },
+      async releaseAdvisoryLock() {},
+      async readSyncState() { return { last_push_seq: { tuf: 10, supa: 10 }, meta: { remote_cursors: { tuf: 50, supa: 20 } } }; },
+      async pullLocalChanges() { return { rows: [], headSeq: 10, sequences: {} }; },
+      async applyLocalSync() { return { ok: true }; },
+      async updateSyncState() {},
+    },
+    fetchImpl: async (url) => {
+      if (url.endsWith('/_router/db-state')) {
+        return new Response(
+          JSON.stringify({
+            selectedMode: 'LEGACY',
+            activeWriter: 'supa',
+            effectiveSource: 'supa',
+            syncWatermarks: { legacy: 10, tuf: 60, supa: 25, tufMirroredToSupa: 60 },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith('/_router/db-mode')) {
+        return new Response(JSON.stringify({ ok: true, state: { selectedMode: 'LEGACY', activeWriter: 'legacy' } }), { status: 200 });
+      }
+      if (url.startsWith('http://tuf.local:5435')) throw new Error('TUF_OFFLINE');
+      return new Response(JSON.stringify({ rows: [], maxSeq: 25, headSeq: 25, hasMore: false, sequences: {} }), { status: 200 });
+    },
+    onMaintenanceMode: async (f) => { maintOk.push(f); },
+  });
+  assert.equal(okCatchup.ok, true);
+  assert.deepEqual(maintOk, [true, false]);
+});
+
+test('Final Review Critical #2 & Important #4: postgrest_proxy single-flight throttled DO refresh, epoch monotonicity, and isolated default state', async () => {
+  const upstream = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      res.writeHead(201, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true }));
+    });
+  });
+  await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
+  const upPort = upstream.address().port;
+
+  let proxyA;
+  let proxyB;
+  let proxyTuf;
+  let proxyBlocked;
+  try {
+    // 1. Two proxy instances without initialState MUST NOT share defaultRuntimeState
+    proxyA = createPostgrestProxyServer({ expectedKey: 'k', upstreamHost: '127.0.0.1', upstreamPort: upPort, nodeRole: 'legacy' });
+    proxyB = createPostgrestProxyServer({ expectedKey: 'k', upstreamHost: '127.0.0.1', upstreamPort: upPort, nodeRole: 'legacy' });
+    setMaintenanceMode(true, proxyA);
+    assert.equal(proxyA.getRuntimeState().maintenanceSyncing, true);
+    assert.equal(proxyB.getRuntimeState().maintenanceSyncing, false);
+
+    // 2. writerEpoch monotonicity & updatedAt tie-breaker
+    proxyB.setControlState({
+      activeWriter: 'tuf',
+      effectiveSource: 'tuf',
+      writerEpoch: 5,
+      updatedAt: '2026-12-03T12:00:10.000Z',
+    });
+    // Lower epoch rejected
+    proxyB.setControlState({
+      activeWriter: 'legacy',
+      effectiveSource: 'legacy',
+      writerEpoch: 4,
+      updatedAt: '2026-12-03T12:05:00.000Z',
+    });
+    assert.equal(proxyB.getRuntimeState().activeWriter, 'tuf');
+    assert.equal(proxyB.getRuntimeState().writerEpoch, 5);
+    // Same epoch with older updatedAt rejected
+    proxyB.setControlState({
+      activeWriter: 'legacy',
+      effectiveSource: 'legacy',
+      writerEpoch: 5,
+      updatedAt: '2026-12-03T11:59:59.000Z',
+    });
+    assert.equal(proxyB.getRuntimeState().activeWriter, 'tuf');
+
+    // 3. Single-flight refresh allows concurrent TUF failover writes instead of bouncing with 503
+    let tufRefreshCalls = 0;
+    let clockMs = 1000;
+    proxyTuf = createPostgrestProxyServer({
+      expectedKey: 'k',
+      upstreamHost: '127.0.0.1',
+      upstreamPort: upPort,
+      nodeRole: 'tuf',
+      initialState: { activeWriter: 'legacy', writerEpoch: 1, maintenanceSyncing: false },
+      now: () => clockMs,
+      onStateRefreshRequested: async () => {
+        tufRefreshCalls += 1;
+        await new Promise((r) => setTimeout(r, 25));
+        return { activeWriter: 'tuf', effectiveSource: 'tuf', writerEpoch: 2, syncLock: null };
+      },
+    });
+    await new Promise((r) => proxyTuf.listen(0, '127.0.0.1', r));
+    const tufPort = proxyTuf.address().port;
+
+    // 4. Throttled refresh (at most 1 per 500ms) when DO confirms still NOT active writer
+    let legacyRefreshCalls = 0;
+    proxyBlocked = createPostgrestProxyServer({
+      expectedKey: 'k',
+      upstreamHost: '127.0.0.1',
+      upstreamPort: upPort,
+      nodeRole: 'legacy',
+      initialState: { activeWriter: 'tuf', writerEpoch: 2, maintenanceSyncing: false },
+      now: () => clockMs,
+      onStateRefreshRequested: async () => {
+        legacyRefreshCalls += 1;
+        return { activeWriter: 'tuf', effectiveSource: 'tuf', writerEpoch: 2, syncLock: null };
+      },
+    });
+    await new Promise((r) => proxyBlocked.listen(0, '127.0.0.1', r));
+    const blockedPort = proxyBlocked.address().port;
+
+    const [w1, w2] = await Promise.all([
+      fetch(`http://127.0.0.1:${tufPort}/rest/v1/users`, {
+        method: 'POST',
+        headers: { apikey: 'k', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: '1' }),
+      }),
+      fetch(`http://127.0.0.1:${tufPort}/rest/v1/users`, {
+        method: 'POST',
+        headers: { apikey: 'k', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: '2' }),
+      }),
+    ]);
+    assert.equal(w1.status, 201);
+    assert.equal(w2.status, 201);
+    assert.equal(tufRefreshCalls, 1);
+
+    // Burst of blocked requests within <500ms triggers only 1 refresh
+    const b1 = await fetch(`http://127.0.0.1:${blockedPort}/rest/v1/users`, {
+      method: 'POST',
+      headers: { apikey: 'k', 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    clockMs += 100;
+    const b2 = await fetch(`http://127.0.0.1:${blockedPort}/rest/v1/users`, {
+      method: 'POST',
+      headers: { apikey: 'k', 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(b1.status, 503);
+    assert.equal(b2.status, 503);
+    assert.equal(legacyRefreshCalls, 1);
+
+    clockMs += 600;
+    const b3 = await fetch(`http://127.0.0.1:${blockedPort}/rest/v1/users`, {
+      method: 'POST',
+      headers: { apikey: 'k', 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(b3.status, 503);
+    assert.equal(legacyRefreshCalls, 2);
+  } finally {
+    proxyA?.closeAllConnections?.();
+    proxyB?.closeAllConnections?.();
+    proxyTuf?.closeAllConnections?.();
+    proxyBlocked?.closeAllConnections?.();
+    upstream.closeAllConnections?.();
+    proxyA?.close();
+    proxyB?.close();
+    proxyTuf?.close();
+    proxyBlocked?.close();
+    upstream.close();
+  }
+});
+
+test('Final Review Critical #3 & Important #1 & #6: cross-source seq re-indexing, handoff tail pull before unlock, and peer reinstall cursor reset', async () => {
+  // 1. Critical #3 + Important #1: cross-source high-TUF/low-SUPA seq re-indexing + handoff tail window ordering
+  const callTimeline = [];
+  const appliedBatches = [];
+  const crossPushPayloads = [];
+  const localState = {
+    last_push_seq: { tuf: 100, supa: 100 },
+    meta: { remote_cursors: { tuf: 499, supa: 11 } },
+  };
+  let tufPullCalls = 0;
+
+  const mockStore = {
+    async acquireAdvisoryLock() { return true; },
+    async releaseAdvisoryLock() {},
+    async readSyncState() { return JSON.parse(JSON.stringify(localState)); },
+    async updateSyncState(patch) {
+      if (patch.last_push_seq) localState.last_push_seq = { ...localState.last_push_seq, ...patch.last_push_seq };
+      if (patch.meta) localState.meta = { ...localState.meta, ...patch.meta };
+    },
+    async pullLocalChanges() { return { rows: [], headSeq: 100, sequences: {} }; },
+    async applyLocalSync(arg) {
+      callTimeline.push(`applyLocalSync:${arg.changes.length}`);
+      appliedBatches.push(arg);
+      return { ok: true };
+    },
+    async close() {},
+  };
+
+  const res = await runLegacyStartupCatchup({
+    targets: { tuf: 'http://tuf.local:5435', supa: 'https://supa.cloud' },
+    tufAdminUrl: 'https://tuf-admin.local',
+    supabaseKey: 'k',
+    routerUrl: 'https://api.thodong.com',
+    routerAdminSecret: 'r',
+    localStore: mockStore,
+    onMaintenanceMode: async (flag) => {
+      callTimeline.push(`maintenance:${flag}`);
+    },
+    fetchImpl: async (url, init = {}) => {
+      const body = init.body ? JSON.parse(init.body) : {};
+      if (url.endsWith('/_router/db-state')) {
+        return new Response(JSON.stringify({ selectedMode: 'LEGACY', activeWriter: 'tuf', effectiveSource: 'tuf' }), { status: 200 });
+      }
+      if (url.endsWith('/_router/db-mode')) {
+        callTimeline.push(`db-mode:${body.action}`);
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            state: {
+              selectedMode: 'LEGACY',
+              activeWriter: body.action === 'releaseLock' ? 'legacy' : 'tuf',
+              effectiveSource: body.action === 'releaseLock' ? 'legacy' : 'tuf',
+              writerEpoch: body.action === 'releaseLock' ? 3 : 2,
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === 'https://tuf-admin.local/api/admin/db-state-refresh') {
+        callTimeline.push('tufAdminRefresh');
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (url.startsWith('http://tuf.local:5435/rest/v1/rpc/rpc_sumi_sync_pull')) {
+        tufPullCalls += 1;
+        callTimeline.push(`tufPull:${body.p_after_seq}`);
+        if (tufPullCalls === 1) {
+          return new Response(
+            JSON.stringify({
+              rows: [
+                {
+                  seq: 500,
+                  table_name: 'user_shop_staff',
+                  op: 'D',
+                  pk_json: { shop_id: 1, slot_pos: 1 },
+                  row_json: null,
+                  created_at: '2026-12-03T10:00:01.000Z',
+                },
+              ],
+              maxSeq: 500,
+              headSeq: 500,
+              hasMore: false,
+              sequences: {},
+            }),
+            { status: 200 },
+          );
+        }
+        // Tail pull straggler written right before TUF got fenced
+        return new Response(
+          JSON.stringify({
+            rows: [
+              {
+                seq: 501,
+                table_name: 'users',
+                op: 'U',
+                pk_json: { user_id: 'u1' },
+                row_json: { user_id: 'u1', exp: 888 },
+                created_at: '2026-12-03T10:06:00.000Z',
+              },
+            ],
+            maxSeq: 501,
+            headSeq: 501,
+            hasMore: false,
+            sequences: { user_pets_pet_id_seq: 1999 },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith('https://supa.cloud/rest/v1/rpc/rpc_sumi_sync_pull')) {
+        callTimeline.push(`supaPull:${body.p_after_seq}`);
+        if (body.p_after_seq < 12) {
+          return new Response(
+            JSON.stringify({
+              rows: [
+                {
+                  seq: 12,
+                  table_name: 'user_shop_staff',
+                  op: 'I',
+                  pk_json: { shop_id: 1, slot_pos: 2 },
+                  row_json: { shop_id: 1, slot_pos: 2, pet_id: 99 },
+                  created_at: '2026-12-03T10:05:00.000Z',
+                },
+              ],
+              maxSeq: 12,
+              headSeq: 12,
+              hasMore: false,
+              sequences: {},
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ rows: [], maxSeq: 12, headSeq: 12, hasMore: false, sequences: {} }), { status: 200 });
+      }
+      if (url.includes('/rest/v1/rpc/rpc_sumi_sync_apply')) {
+        crossPushPayloads.push({ url, body });
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    },
+  });
+
+  assert.equal(res.ok, true);
+  // Critical #3: Bulk apply re-indexes seq monotonically 1..N (D before I regardless of raw seq 500 vs 12)
+  assert.deepEqual(
+    appliedBatches[0].changes.map((c) => ({ op: c.op, seq: c.seq })),
+    [
+      { op: 'D', seq: 1 },
+      { op: 'I', seq: 2 },
+    ],
+  );
+  // Cross-converge also re-indexes seq monotonically 1..M
+  assert.ok(crossPushPayloads.length >= 2);
+  for (const push of crossPushPayloads) {
+    assert.deepEqual(push.body.p_changes.map((c) => c.seq), push.body.p_changes.map((_, idx) => idx + 1));
+  }
+
+  // Important #1: Tail straggler applied and maintenance=false ONLY happens AFTER tail apply
+  assert.equal(appliedBatches.length, 2);
+  assert.equal(appliedBatches[1].changes[0].seq, 1);
+  assert.equal(appliedBatches[1].changes[0].row_json.exp, 888);
+  assert.equal(appliedBatches[1].sequences.user_pets_pet_id_seq, 1999);
+  assert.equal(localState.meta.remote_cursors.tuf, 501);
+  assert.equal(localState.meta.remote_cursors.supa, 12);
+
+  const releaseIdx = callTimeline.indexOf('db-mode:releaseLock');
+  const notifyIdx = callTimeline.indexOf('tufAdminRefresh');
+  const tailPullIdx = callTimeline.indexOf('tufPull:500');
+  const tailApplyIdx = callTimeline.lastIndexOf('applyLocalSync:1');
+  const unlockIdx = callTimeline.indexOf('maintenance:false');
+  assert.ok(releaseIdx !== -1 && notifyIdx > releaseIdx && tailPullIdx > notifyIdx && tailApplyIdx > tailPullIdx && unlockIdx > tailApplyIdx);
+
+  // 2. Important #6 (JS): When peer headSeq < afterSeq (peer DB reinstalled), pullAllRemoteChanges resets afterSeq to 0
+  const pullSeqArgs = [];
+  const resetState = { last_push_seq: { tuf: 10 }, meta: { remote_cursors: { tuf: 500 } } };
+  const appliedAfterReset = [];
+  const resetRes = await runLegacyStartupCatchup({
+    targets: { tuf: 'http://tuf.local:5435' },
+    supabaseKey: 'k',
+    routerUrl: 'https://api.thodong.com',
+    routerAdminSecret: 'r',
+    localStore: {
+      async acquireAdvisoryLock() { return true; },
+      async releaseAdvisoryLock() {},
+      async readSyncState() { return JSON.parse(JSON.stringify(resetState)); },
+      async updateSyncState(patch) {
+        if (patch.last_push_seq) resetState.last_push_seq = { ...resetState.last_push_seq, ...patch.last_push_seq };
+        if (patch.meta) resetState.meta = { ...resetState.meta, ...patch.meta };
+      },
+      async pullLocalChanges() { return { rows: [], headSeq: 10, sequences: {} }; },
+      async applyLocalSync(arg) { appliedAfterReset.push(arg); return { ok: true }; },
+    },
+    fetchImpl: async (url, init = {}) => {
+      const body = init.body ? JSON.parse(init.body) : {};
+      if (url.endsWith('/_router/db-state')) {
+        return new Response(JSON.stringify({ selectedMode: 'LEGACY', activeWriter: 'tuf', effectiveSource: 'tuf' }), { status: 200 });
+      }
+      if (url.endsWith('/_router/db-mode')) {
+        return new Response(JSON.stringify({ ok: true, state: { selectedMode: 'LEGACY', activeWriter: 'legacy' } }), { status: 200 });
+      }
+      if (url.includes('rpc_sumi_sync_pull')) {
+        pullSeqArgs.push(body.p_after_seq);
+        if (body.p_after_seq === 500) {
+          return new Response(JSON.stringify({ rows: [], maxSeq: 500, headSeq: 12, hasMore: false, sequences: {} }), { status: 200 });
+        }
+        if (body.p_after_seq === 0) {
+          return new Response(
+            JSON.stringify({
+              rows: [{ seq: 12, table_name: 'users', op: 'U', pk_json: { user_id: '1' }, row_json: { exp: 444 } }],
+              maxSeq: 12,
+              headSeq: 12,
+              hasMore: false,
+              sequences: {},
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ rows: [], maxSeq: 12, headSeq: 12, hasMore: false, sequences: {} }), { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    },
+  });
+  assert.equal(resetRes.ok, true);
+  assert.equal(pullSeqArgs[0], 500);
+  assert.equal(pullSeqArgs[1], 0);
+  assert.equal(appliedAfterReset[0].changes[0].row_json.exp, 444);
+  assert.equal(resetState.meta.remote_cursors.tuf, 12);
+
+  // 3. Important #6 (PS1): setup_legacy_local_supa.ps1 gates [6b/7] afterSeq probe on fresh Cloud export
+  const ps1Text = fs.readFileSync('scripts/setup_legacy_local_supa.ps1', 'utf8');
+  assert.match(ps1Text, /\$ExportedFreshCloud\s*=\s*\$false/);
+  assert.match(ps1Text, /SUMI_EXPORTED_FRESH_CLOUD/);
+  assert.match(ps1Text, /last_push_seq\?\.supa/);
 });

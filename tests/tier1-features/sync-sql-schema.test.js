@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import {
   computeTopologicalTableOrder,
   parseSchemaMetaFromSql,
@@ -68,7 +70,7 @@ test('buildSyncSchemaSql handles composite PKs, sumi.sync_applying guard, p_reve
   assert.match(built.functionsSql, /public\.fn_sumi_capture_sync_change\(\)/);
   assert.match(
     built.functionsSql,
-    /public\.rpc_sumi_sync_apply\(\s*p_changes jsonb DEFAULT '\[\]'::jsonb,\s*p_sequences jsonb DEFAULT '\{\}'::jsonb,\s*p_revert_deletes jsonb DEFAULT '\[\]'::jsonb\s*\)/i,
+    /public\.rpc_sumi_sync_apply\(\s*p_changes jsonb DEFAULT '\[\]'::jsonb,\s*p_sequences jsonb DEFAULT '\{\}'::jsonb,\s*p_revert_deletes jsonb DEFAULT '\[\]'::jsonb,\s*p_record_log boolean DEFAULT false,\s*p_origin_node text DEFAULT NULL\s*\)/i,
   );
   assert.match(built.functionsSql, /public\.rpc_sumi_sync_pull\(\s*p_after_seq bigint DEFAULT 0,\s*p_limit integer DEFAULT 500\s*\)/i);
   assert.match(built.functionsSql, /ON CONFLICT \("shop_id", "slot_pos"\) DO UPDATE/i);
@@ -84,11 +86,11 @@ test('buildSyncSchemaSql handles composite PKs, sumi.sync_applying guard, p_reve
   assert.match(built.functionsSql, /jsonb_populate_record\(NULL::public\."user_shop_staff"/);
   assert.match(built.functionsSql, /setval\(/);
   assert.match(built.functionsSql, /GREATEST\(/);
-  assert.match(built.functionsSql, /REVOKE ALL ON FUNCTION public\.rpc_sumi_sync_apply\(jsonb, jsonb, jsonb\) FROM PUBLIC;/i);
-  assert.match(built.functionsSql, /GRANT EXECUTE ON FUNCTION public\.rpc_sumi_sync_apply\(jsonb, jsonb, jsonb\) TO postgres;/i);
+  assert.match(built.functionsSql, /REVOKE ALL ON FUNCTION public\.rpc_sumi_sync_apply\(jsonb, jsonb, jsonb, boolean, text\) FROM PUBLIC;/i);
+  assert.match(built.functionsSql, /GRANT EXECUTE ON FUNCTION public\.rpc_sumi_sync_apply\(jsonb, jsonb, jsonb, boolean, text\) TO postgres;/i);
   assert.match(built.functionsSql, /GRANT EXECUTE ON FUNCTION public\.rpc_sumi_sync_pull\(bigint, integer\) TO postgres;/i);
   assert.match(built.functionsSql, /IF EXISTS \(SELECT 1 FROM pg_roles WHERE rolname = 'service_role'\)/i);
-  assert.match(built.functionsSql, /EXECUTE 'GRANT EXECUTE ON FUNCTION public\.rpc_sumi_sync_apply\(jsonb, jsonb, jsonb\) TO service_role';/i);
+  assert.match(built.functionsSql, /EXECUTE 'GRANT EXECUTE ON FUNCTION public\.rpc_sumi_sync_apply\(jsonb, jsonb, jsonb, boolean, text\) TO service_role';/i);
   assert.match(built.functionsSql, /EXECUTE 'GRANT EXECUTE ON FUNCTION public\.rpc_sumi_sync_pull\(bigint, integer\) TO service_role';/i);
   assert.ok(!built.functionsSql.includes('sumi_sync_log_seq_seq'));
 
@@ -374,7 +376,7 @@ test('Finding 3: REVOKE/GRANT statements guard optional Supabase roles and revok
     assert.match(built.ddlSql, new RegExp(`IF EXISTS \\(SELECT 1 FROM pg_roles WHERE rolname = '${role}'\\)`, 'i'));
     assert.match(built.ddlSql, new RegExp(`REVOKE ALL ON SEQUENCE public\\.sumi_sync_log_seq_seq FROM ${role}`, 'i'));
     assert.match(built.functionsSql, new RegExp(`IF EXISTS \\(SELECT 1 FROM pg_roles WHERE rolname = '${role}'\\)`, 'i'));
-    assert.match(built.functionsSql, new RegExp(`REVOKE ALL ON FUNCTION public\\.rpc_sumi_sync_apply\\(jsonb, jsonb, jsonb\\) FROM ${role}`, 'i'));
+    assert.match(built.functionsSql, new RegExp(`REVOKE ALL ON FUNCTION public\\.rpc_sumi_sync_apply\\(jsonb, jsonb, jsonb, boolean, text\\) FROM ${role}`, 'i'));
   }
   assert.match(built.ddlSql, /IF EXISTS \(SELECT 1 FROM pg_roles WHERE rolname = 'service_role'\)/i);
   assert.match(built.ddlSql, /GRANT USAGE, SELECT, UPDATE ON SEQUENCE public\.sumi_sync_log_seq_seq TO service_role/i);
@@ -386,4 +388,64 @@ test('Finding 3: REVOKE/GRANT statements guard optional Supabase roles and revok
   assert.ok(!/FROM PUBLIC,\s*anon/i.test(built.functionsSql));
   assert.ok(!/TO postgres,\s*service_role/i.test(built.ddlSql));
   assert.ok(!/TO postgres,\s*service_role/i.test(built.functionsSql));
+});
+
+test('Final Review Critical #1 (SQL): p_record_log, sumi.sync_origin override, and old overload drops prevent PGRST203 & TUF->SUPA log loss', () => {
+  const sql = fs.readFileSync('output/supabase_full_backup.sql', 'utf8');
+  const meta = parseSchemaMetaFromSql(sql);
+  const built = buildSyncSchemaSql({ nodeName: 'supa', tableMetaList: meta.tableDetails, sequences: meta.sequences });
+
+  // fn_sumi_capture_sync_change prefers sumi.sync_origin GUC before TG_ARGV[1]
+  const triggerFnSection = built.functionsSql.split('CREATE OR REPLACE FUNCTION public.fn_sumi_capture_sync_change()')[1].split('DROP FUNCTION IF EXISTS')[0];
+  const gucIdx = triggerFnSection.indexOf("current_setting('sumi.sync_origin', true)");
+  const argvIdx = triggerFnSection.indexOf('TG_ARGV[1]');
+  assert.ok(gucIdx !== -1, 'Expected sumi.sync_origin lookup in fn_sumi_capture_sync_change');
+  assert.ok(argvIdx !== -1 && gucIdx < argvIdx, 'Expected sumi.sync_origin to be checked before TG_ARGV[1]');
+
+  // Drops BOTH legacy 2-arg and 3-arg signatures to prevent PostgREST PGRST203 ambiguity
+  assert.match(built.functionsSql, /DROP FUNCTION IF EXISTS public\.rpc_sumi_sync_apply\(jsonb, jsonb\);/i);
+  assert.match(built.functionsSql, /DROP FUNCTION IF EXISTS public\.rpc_sumi_sync_apply\(jsonb, jsonb, jsonb\);/i);
+
+  // Keeps sumi.sync_applying = '1' during STEP 1: REVERT, then sets GUC according to p_record_log & p_origin_node before STEP 2A/2B, and resets on exit
+  const preStep2 = built.functionsSql.split('-- STEP 1: REVERT')[1].split('-- STEP 2A: UPSERT')[0];
+  assert.match(preStep2, /set_config\('sumi\.sync_origin',\s*COALESCE\(NULLIF\(btrim\(COALESCE\(p_origin_node, ''\)\), ''\), ''\),\s*true\)/i);
+  assert.match(preStep2, /set_config\('sumi\.sync_applying',\s*CASE WHEN COALESCE\(p_record_log, false\) THEN '0' ELSE '1' END,\s*true\)/i);
+
+  const postStep3 = built.functionsSql.split('-- STEP 3: SEQUENCES')[1];
+  assert.match(postStep3, /set_config\('sumi\.sync_applying',\s*'0',\s*true\)/i);
+  assert.match(postStep3, /set_config\('sumi\.sync_origin',\s*'',\s*true\)/i);
+});
+
+test('Final Review Important #2: supa PG candidates clean whitespace env vars and support SUPABASE_POOLER_PG_URL', () => {
+  const poolerOnly = resolveTargetPgCandidates('supa', {
+    env: {
+      SUPABASE_DIRECT_PG_URL: '   ',
+      DATABASE_URL: '   ',
+      SUPABASE_POOLER_PG_URL: '  postgresql://postgres.ref:pw@aws-1-ap-southeast-2.pooler.supabase.com:6543/postgres  ',
+      SUPABASE_DB_PASSWORD: '   ',
+      SUPABASE_PROJECT_REF: '   ',
+    },
+  });
+  assert.equal(poolerOnly.length, 1);
+  assert.equal(poolerOnly[0].connectionString, 'postgresql://postgres.ref:pw@aws-1-ap-southeast-2.pooler.supabase.com:6543/postgres');
+  assert.deepEqual(poolerOnly[0].ssl, { rejectUnauthorized: false });
+
+  const trimmedCreds = resolveTargetPgCandidates('supa', {
+    env: {
+      SUPABASE_PROJECT_REF: '  projxyz  ',
+      SUPABASE_DB_PASSWORD: '  p@ss  ',
+    },
+  });
+  assert.equal(trimmedCreds.length, 2);
+  assert.match(trimmedCreds[0].connectionString, /postgres\.projxyz:p%40ss@/);
+
+  // Windows case-insensitive isCli check
+  const scriptPath = path.resolve('scripts/migrate_v2_2_sync_triggers.mjs');
+  const cliTargetPath = process.platform === 'win32' ? scriptPath.toLowerCase() : scriptPath;
+  const stdout = execFileSync(process.execPath, [cliTargetPath, '--target', 'tuf', '--dry-run'], {
+    encoding: 'utf8',
+    timeout: 15_000,
+  });
+  assert.match(stdout, /\[migrate_v2_2_sync_triggers\] OK:/);
+  assert.match(stdout, /"mode":\s*"dry-run"/);
 });

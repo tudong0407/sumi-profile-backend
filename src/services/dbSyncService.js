@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import pg from 'pg';
 import {
   normalizeBaseUrl,
@@ -146,6 +147,13 @@ export function deduplicateSyncChanges(changes = [], options = {}) {
   });
 
   return compacted.map((entry) => entry.record);
+}
+
+function reindexSyncChangesSeq(changes = []) {
+  return (Array.isArray(changes) ? changes : []).map((item, idx) => ({
+    ...item,
+    seq: idx + 1,
+  }));
 }
 
 function buildSecondaryUniqueTupleKey(tableName, cols, rowObj) {
@@ -607,14 +615,19 @@ async function pushPendingToTargets({
       const batchMaxSeq = Math.max(cursor, ...rawRows.map((r) => Number(r.seq || 0)));
 
       try {
+        const applyPayload = {
+          p_changes: compacted,
+          p_sequences: pulled.sequences || {},
+          p_revert_deletes: [],
+        };
+        if (nodeRole === 'tuf' && targetName === 'supa') {
+          applyPayload.p_record_log = true;
+          applyPayload.p_origin_node = 'tuf';
+        }
         await callRemoteRpc(
           candidateUrls,
           'rpc_sumi_sync_apply',
-          {
-            p_changes: compacted,
-            p_sequences: pulled.sequences || {},
-            p_revert_deletes: [],
-          },
+          applyPayload,
           { supabaseKey, fetchImpl },
         );
         cursor = batchMaxSeq;
@@ -650,6 +663,14 @@ async function pushPendingToTargets({
     if (info.ok && Number.isFinite(info.syncedSeq) && info.syncedSeq >= 0) {
       syncWatermarks[targetName] = info.syncedSeq;
     }
+  }
+  if (
+    nodeRole === 'tuf' &&
+    targetResults.supa?.ok &&
+    Number.isFinite(targetResults.supa.syncedSeq) &&
+    targetResults.supa.syncedSeq >= 0
+  ) {
+    syncWatermarks.tufMirroredToSupa = targetResults.supa.syncedSeq;
   }
 
   if (updateRouterWatermarks && routerAdminSecret && Object.keys(syncWatermarks).length > 0) {
@@ -822,6 +843,7 @@ async function pullAllRemoteChanges(candidateUrls, afterSeq, { supabaseKey, fetc
   const collected = [];
   let latestSequences = {};
   let headSeq = cursor;
+  let resetAttempted = false;
 
   for (let page = 0; page < maxPages; page += 1) {
     const res = await callRemoteRpc(
@@ -831,7 +853,23 @@ async function pullAllRemoteChanges(candidateUrls, afterSeq, { supabaseKey, fetc
       { supabaseKey, fetchImpl },
     );
     const payload = res.data || {};
-    const rows = Array.isArray(payload.rows) ? payload.rows : [];
+    const remoteHead = Number(payload.headSeq ?? 0);
+
+    // Important #6: Peer DB reinstalled / sequence reset -> reset afterSeq = 0 and re-pull
+    if (!resetAttempted && cursor > 0 && remoteHead > 0 && remoteHead < cursor) {
+      cursor = 0;
+      headSeq = 0;
+      collected.length = 0;
+      latestSequences = {};
+      resetAttempted = true;
+      continue;
+    }
+
+    const rawRows = Array.isArray(payload.rows) ? payload.rows : [];
+    const rows = rawRows.filter((r) => {
+      const seqNum = Number(r?.seq);
+      return !Number.isFinite(seqNum) || seqNum > cursor;
+    });
     latestSequences = payload.sequences && typeof payload.sequences === 'object'
       ? payload.sequences
       : latestSequences;
@@ -849,20 +887,50 @@ async function pullAllRemoteChanges(candidateUrls, afterSeq, { supabaseKey, fetc
   return { rows: collected, cursor, headSeq, sequences: latestSequences };
 }
 
+function sortAndTagRemoteRows(pulledByTarget) {
+  const allRemoteRows = Object.values(pulledByTarget).flat();
+  allRemoteRows.sort((a, b) => {
+    const ta = a.created_at ? Date.parse(a.created_at) : 0;
+    const tb = b.created_at ? Date.parse(b.created_at) : 0;
+    if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return ta - tb;
+    const sa = Number(a.seq ?? 0);
+    const sb = Number(b.seq ?? 0);
+    return sa - sb;
+  });
+  const winningTargetByPk = new Map();
+  allRemoteRows.forEach((row, idx) => {
+    row._mergeOrder = idx;
+    if (row._sourceTarget) {
+      winningTargetByPk.set(canonicalChangePkKey(row.table_name, row.pk_json), row._sourceTarget);
+    }
+    delete row._sourceTarget;
+  });
+  return { allRemoteRows, winningTargetByPk };
+}
+
+function resolveTufAdminUrl(explicitUrl) {
+  if (explicitUrl === '') return '';
+  return normalizeBaseUrl(
+    explicitUrl ?? process.env.TUF_ADMIN_URL ?? process.env.TUF_BACKEND_URL ?? 'https://tuf.thodong.com',
+  );
+}
+
 /**
  * Legacy startup / manual switch-back reconciliation:
  * 1) Enable local maintenanceSyncing + acquire SumiControlDO syncLock
  * 2) Pull deltas from both TUF and SUPA since last clean sync
  * 3) Sort chronologically, revert un-synced Legacy crash tail rows, replay atomically
- * 4) Release lock & restore activeWriter = 'legacy' (when selectedMode=LEGACY or restoreWriter=true)
+ * 4) Release lock & restore activeWriter = 'legacy', notify TUF admin, pull final handoff tail, then unlock
  */
 export async function runLegacyStartupCatchup({
   localPgUrl = resolveLocalPgUrl({ nodeRole: 'legacy' }),
   targets = null,
+  tufAdminUrl = undefined,
   supabaseKey = String(process.env.SUPABASE_KEY || '').trim(),
   routerUrl = normalizeBaseUrl(process.env.ROUTER_URL || process.env.SUMI_ROUTER_URL || DEFAULT_ROUTER_URL),
   routerAdminSecret = String(process.env.ROUTER_ADMIN_SECRET || '').trim(),
   restoreWriter = true,
+  allowIncompleteTufFallback = false,
   reason = 'startup-catchup',
   localStore = null,
   fetchImpl = globalThis.fetch,
@@ -894,11 +962,11 @@ export async function runLegacyStartupCatchup({
   let remoteActiveWriter = 'legacy';
   let lockStageFailed = false;
 
-  const releaseDoLockSafely = async () => {
+  const releaseDoLockSafely = async (extraPayload = {}) => {
     if (!acquiredDoLock || !routerAdminSecret) return;
     acquiredDoLock = false;
     const rel = await postRouterDbMode(
-      { action: 'releaseLock', owner: 'legacy' },
+      { action: 'releaseLock', owner: 'legacy', ...extraPayload },
       { routerUrl, routerAdminSecret, fetchImpl },
     ).catch(() => null);
     if (rel?.ok && rel.state) {
@@ -985,11 +1053,29 @@ export async function runLegacyStartupCatchup({
       }
     }
 
-    // Critical 1: Fail catch-up whenever remoteActiveWriter !== 'legacy' and pulling from that authoritative writer failed
-    if (remoteActiveWriter !== 'legacy' && Object.prototype.hasOwnProperty.call(targetErrors, remoteActiveWriter)) {
+    // Critical 1 + Ledger Minor #18: Fail catch-up whenever remoteActiveWriter !== 'legacy'
+    // and pulling from that authoritative writer failed or was not configured/pulled
+    if (
+      remoteActiveWriter !== 'legacy' &&
+      (
+        Object.prototype.hasOwnProperty.call(targetErrors, remoteActiveWriter) ||
+        !Object.prototype.hasOwnProperty.call(pulledByTarget, remoteActiveWriter)
+      )
+    ) {
       throw new Error(
-        `AUTHORITATIVE_WRITER_${remoteActiveWriter.toUpperCase()}_PULL_FAILED: ${targetErrors[remoteActiveWriter]}`,
+        `AUTHORITATIVE_WRITER_${remoteActiveWriter.toUpperCase()}_PULL_FAILED: ${targetErrors[remoteActiveWriter] || 'TARGET_NOT_CONFIGURED'}`,
       );
+    }
+
+    // Critical 1 defense-in-depth: if TUF is unreachable while SUPA was activeWriter,
+    // verify SUPA already holds all TUF writes (tufMirroredToSupa >= tufWatermark)
+    if (targetErrors.tuf && remoteActiveWriter === 'supa') {
+      const tufWatermark = Number(controlState?.syncWatermarks?.tuf || 0);
+      const tufMirrored = Number(controlState?.syncWatermarks?.tufMirroredToSupa || 0);
+      const prevTufCursor = Number(prevRemoteCursors.tuf || 0);
+      if (tufWatermark > prevTufCursor && tufMirrored < tufWatermark && !allowIncompleteTufFallback) {
+        throw new Error('TUF_UNMIRRORED_TAIL_UNREACHABLE');
+      }
     }
 
     // If no remote targets could be reached: safe to proceed ONLY if Legacy itself was already the activeWriter
@@ -997,7 +1083,12 @@ export async function runLegacyStartupCatchup({
       if (remoteActiveWriter !== 'legacy') {
         throw new Error(`ALL_REMOTE_TARGETS_UNREACHABLE_DURING_${remoteActiveWriter.toUpperCase()}_TAKEOVER`);
       }
-      await releaseDoLockSafely();
+      const restoreAfterLockShift =
+        String(controlState?.activeWriter || 'legacy').toLowerCase() !== 'legacy' &&
+        String(controlState?.selectedMode || 'LEGACY').toUpperCase() === 'LEGACY';
+      await releaseDoLockSafely(
+        restoreAfterLockShift ? { nextActiveWriter: 'legacy', nextEffectiveSource: 'legacy' } : {},
+      );
       shouldUnlockMaintenanceOnExit = true;
       return {
         ok: true,
@@ -1007,34 +1098,58 @@ export async function runLegacyStartupCatchup({
       };
     }
 
-    const allRemoteRows = Object.values(pulledByTarget).flat();
-    // Sort chronologically across TUF & SUPA before compacting
-    allRemoteRows.sort((a, b) => {
-      const ta = a.created_at ? Date.parse(a.created_at) : 0;
-      const tb = b.created_at ? Date.parse(b.created_at) : 0;
-      if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return ta - tb;
-      const sa = Number(a.seq ?? 0);
-      const sb = Number(b.seq ?? 0);
-      return sa - sb;
-    });
-    const winningTargetByPk = new Map();
-    allRemoteRows.forEach((row, idx) => {
-      row._mergeOrder = idx;
-      if (row._sourceTarget) {
-        winningTargetByPk.set(canonicalChangePkKey(row.table_name, row.pk_json), row._sourceTarget);
-      }
-      delete row._sourceTarget;
-    });
+    const { allRemoteRows, winningTargetByPk } = sortAndTagRemoteRows(pulledByTarget);
 
     const lastCleanSyncedSeq = Math.max(0, ...Object.values(lastPushSeq).map((v) => Number(v || 0)));
     const localTailPull = await store.pullLocalChanges(lastCleanSyncedSeq, 5000);
     const localHeadPull = await store.pullLocalChanges(0, 1);
-    const legacyHeadSeq = Math.max(Number(localHeadPull.headSeq || 0), Number(localTailPull.headSeq || 0));
+    let legacyHeadSeq = Math.max(Number(localHeadPull.headSeq || 0), Number(localTailPull.headSeq || 0));
     const legacyTailRows = Array.isArray(localTailPull.rows) ? localTailPull.rows : [];
 
     let applyResult = null;
     let revertedTailCount = 0;
     let appliedRemoteCount = 0;
+    let appliedBulkSequences = {};
+
+    const crossConvergePeers = async (changes, winningMap, sequences) => {
+      if (reachableTargetCount <= 1 || changes.length === 0) return;
+      for (const [targetName, candidateUrls] of Object.entries(resolvedTargets)) {
+        if (targetErrors[targetName]) continue;
+        const rawCross = changes.filter(
+          (c) => winningMap.get(canonicalChangePkKey(c.table_name, c.pk_json)) !== targetName,
+        );
+        if (rawCross.length > 0) {
+          await callRemoteRpc(
+            candidateUrls,
+            'rpc_sumi_sync_apply',
+            {
+              p_changes: reindexSyncChangesSeq(rawCross),
+              p_sequences: sequences,
+              p_revert_deletes: [],
+            },
+            { supabaseKey, fetchImpl },
+          ).catch(() => null);
+        }
+      }
+    };
+
+    const persistCatchupCursors = async (headSeqToBump) => {
+      const latestStateRow = await store.readSyncState();
+      const basePushSeq = { ...(parseJsonField(latestStateRow?.last_push_seq) || lastPushSeq) };
+      const bumpedPushSeq = { ...basePushSeq };
+      for (const targetName of new Set(['tuf', 'supa', ...Object.keys(resolvedTargets)])) {
+        bumpedPushSeq[targetName] = Math.max(Number(bumpedPushSeq[targetName] || 0), headSeqToBump);
+      }
+      await store.updateSyncState({
+        last_push_seq: bumpedPushSeq,
+        meta: {
+          ...localMeta,
+          remote_cursors: newRemoteCursors,
+          last_catchup_at: new Date().toISOString(),
+          last_catchup_reason: reason,
+        },
+      });
+    };
 
     if (allRemoteRows.length === 0 && remoteActiveWriter === 'legacy') {
       // No failover occurred while Legacy was offline; push any pending unsent local tail forward!
@@ -1059,67 +1174,41 @@ export async function runLegacyStartupCatchup({
         remoteChanges: allRemoteRows,
       });
       const mergedSequences = mergeMaxSequences(remoteSequencesList);
+      appliedBulkSequences = mergedSequences;
       revertedTailCount = plan.revertLocalTailPks.length;
       appliedRemoteCount = plan.applyRemoteChanges.length;
 
       if (revertedTailCount > 0 || appliedRemoteCount > 0 || Object.keys(mergedSequences).length > 0) {
         applyResult = await store.applyLocalSync({
-          changes: plan.applyRemoteChanges,
+          changes: reindexSyncChangesSeq(plan.applyRemoteChanges),
           sequences: mergedSequences,
           revertDeletes: plan.revertLocalTailPks,
         });
       }
 
       // Cross-converge reachable targets (e.g. SUPA-only rows -> TUF and TUF-only rows -> SUPA)
-      if (reachableTargetCount > 1 && appliedRemoteCount > 0) {
-        for (const [targetName, candidateUrls] of Object.entries(resolvedTargets)) {
-          if (targetErrors[targetName]) continue;
-          const crossChanges = plan.applyRemoteChanges.filter(
-            (c) => winningTargetByPk.get(canonicalChangePkKey(c.table_name, c.pk_json)) !== targetName,
-          );
-          if (crossChanges.length > 0) {
-            await callRemoteRpc(
-              candidateUrls,
-              'rpc_sumi_sync_apply',
-              {
-                p_changes: crossChanges,
-                p_sequences: mergedSequences,
-                p_revert_deletes: [],
-              },
-              { supabaseKey, fetchImpl },
-            ).catch(() => null);
-          }
-        }
-      }
+      await crossConvergePeers(plan.applyRemoteChanges, winningTargetByPk, mergedSequences);
 
       // Critical 2: Mark superseded crash-tail local seqs across ALL targets (even errored ones)
       // so reverted crash-tail logs never replay forward when an offline peer recovers.
-      const bumpedPushSeq = { ...lastPushSeq };
-      for (const targetName of new Set(['tuf', 'supa', ...Object.keys(resolvedTargets)])) {
-        bumpedPushSeq[targetName] = Math.max(Number(bumpedPushSeq[targetName] || 0), legacyHeadSeq);
-      }
-      await store.updateSyncState({
-        last_push_seq: bumpedPushSeq,
-        meta: {
-          ...localMeta,
-          remote_cursors: newRemoteCursors,
-          last_catchup_at: new Date().toISOString(),
-          last_catchup_reason: reason,
-        },
-      });
+      await persistCatchupCursors(legacyHeadSeq);
     }
 
-    const finalPushSeq = { ...(parseJsonField((await store.readSyncState())?.last_push_seq) || {}) };
-    const syncWatermarks = { legacy: legacyHeadSeq };
-    if (Number.isFinite(Number(newRemoteCursors.tuf))) syncWatermarks.tuf = Number(newRemoteCursors.tuf);
-    if (Number.isFinite(Number(newRemoteCursors.supa))) syncWatermarks.supa = Number(newRemoteCursors.supa);
+    const buildWatermarks = () => {
+      const wm = { legacy: legacyHeadSeq };
+      if (Number.isFinite(Number(newRemoteCursors.tuf))) wm.tuf = Number(newRemoteCursors.tuf);
+      if (Number.isFinite(Number(newRemoteCursors.supa))) wm.supa = Number(newRemoteCursors.supa);
+      return wm;
+    };
 
+    let syncWatermarks = buildWatermarks();
     const shouldRestore = Boolean(
       restoreWriter && String(controlState?.selectedMode || 'LEGACY').toUpperCase() === 'LEGACY',
     );
 
     // Important 3: Fail catch-up if releaseLock fails when routerAdminSecret is configured
     let releasedOk = !routerAdminSecret;
+    let releasedState = controlState;
     if (acquiredDoLock && routerAdminSecret) {
       const releaseRes = await postRouterDbMode(
         {
@@ -1137,9 +1226,95 @@ export async function runLegacyStartupCatchup({
       releasedOk = true;
       acquiredDoLock = false;
       if (releaseRes.state) {
+        releasedState = releaseRes.state;
         await refreshDbControlState(true, { state: releaseRes.state });
       }
     }
+
+    // Important #1: Close handoff tail window BEFORE unlocking maintenance on Legacy:
+    // notify TUF admin synchronously (best-effort) so TUF fences immediately, then execute 1 quick tail pull.
+    if (shouldRestore && releasedOk && reachableTargetCount > 0) {
+      const resolvedTufAdminUrl = resolveTufAdminUrl(tufAdminUrl);
+      if (resolvedTufAdminUrl && !targetErrors.tuf) {
+        const notifyHeaders = { 'Content-Type': 'application/json' };
+        if (routerAdminSecret) notifyHeaders.Authorization = `Bearer ${routerAdminSecret}`;
+        if (process.env.BACKEND_API_KEY) notifyHeaders['x-api-key'] = process.env.BACKEND_API_KEY;
+        const derivedSyncKey = process.env.SYNC_API_KEY
+          || (supabaseKey ? crypto.createHash('sha256').update(`sumi-sync:${supabaseKey}`).digest('hex') : '');
+        if (derivedSyncKey) notifyHeaders['x-sync-key'] = derivedSyncKey;
+
+        await fetchJsonWithTimeout(
+          fetchImpl,
+          `${resolvedTufAdminUrl}/api/admin/db-state-refresh`,
+          {
+            method: 'POST',
+            headers: notifyHeaders,
+            body: JSON.stringify({ source: 'legacy-catchup-handoff', state: releasedState }),
+          },
+          1500,
+        ).catch(() => null);
+      }
+
+      const tailPulledByTarget = {};
+      const tailSequencesList = [];
+      let tailCursorsChanged = false;
+      for (const [targetName, candidateUrls] of Object.entries(resolvedTargets)) {
+        if (targetErrors[targetName]) continue;
+        const tailAfterSeq = Number(newRemoteCursors[targetName] || 0);
+        try {
+          const tailPulled = await pullAllRemoteChanges(candidateUrls, tailAfterSeq, {
+            supabaseKey,
+            fetchImpl,
+            maxPages: 10,
+          });
+          tailPulledByTarget[targetName] = tailPulled.rows.map((r) => ({ ...r, _sourceTarget: targetName }));
+          if (tailPulled.cursor !== tailAfterSeq) {
+            newRemoteCursors[targetName] = tailPulled.cursor;
+            tailCursorsChanged = true;
+          }
+          tailSequencesList.push(tailPulled.sequences);
+        } catch (err) {
+          targetErrors[targetName] = err?.message || 'TAIL_PULL_FAILED';
+        }
+      }
+
+      const { allRemoteRows: tailRemoteRows, winningTargetByPk: tailWinningTargetByPk } =
+        sortAndTagRemoteRows(tailPulledByTarget);
+      const tailApplyChanges = deduplicateSyncChanges(tailRemoteRows);
+      const tailMergedSequences = mergeMaxSequences(tailSequencesList);
+      const hasNewerTailSequences = Object.entries(tailMergedSequences).some(
+        ([k, val]) => Number(val) > Number(appliedBulkSequences[k] || 0),
+      );
+
+      if (tailApplyChanges.length > 0 || hasNewerTailSequences) {
+        const reindexedTailChanges = reindexSyncChangesSeq(tailApplyChanges);
+        applyResult = await store.applyLocalSync({
+          changes: reindexedTailChanges,
+          sequences: tailMergedSequences,
+          revertDeletes: [],
+        });
+        appliedRemoteCount += reindexedTailChanges.length;
+        await crossConvergePeers(tailApplyChanges, tailWinningTargetByPk, tailMergedSequences);
+
+        if (typeof store.pullLocalChanges === 'function') {
+          const postTailHead = await store.pullLocalChanges(0, 1);
+          legacyHeadSeq = Math.max(legacyHeadSeq, Number(postTailHead.headSeq || 0));
+        }
+        await persistCatchupCursors(legacyHeadSeq);
+        syncWatermarks = buildWatermarks();
+        if (routerAdminSecret) {
+          await postRouterDbMode(
+            { action: 'updateWatermarks', syncWatermarks },
+            { routerUrl, routerAdminSecret, fetchImpl },
+          ).catch(() => null);
+        }
+      } else if (tailCursorsChanged) {
+        await persistCatchupCursors(legacyHeadSeq);
+        syncWatermarks = buildWatermarks();
+      }
+    }
+
+    const finalPushSeq = { ...(parseJsonField((await store.readSyncState())?.last_push_seq) || {}) };
 
     shouldUnlockMaintenanceOnExit = true;
     const summary = {

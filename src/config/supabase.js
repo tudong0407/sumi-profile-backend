@@ -109,6 +109,7 @@ function createDefaultControlState(nowMs = Date.now()) {
       legacy: 0,
       tuf: 0,
       supa: 0,
+      tufMirroredToSupa: 0,
     },
     updatedAt: new Date(nowMs).toISOString(),
   };
@@ -148,10 +149,12 @@ function normalizeControlState(raw, nowMs = Date.now()) {
   }
 
   const wm = raw.syncWatermarks && typeof raw.syncWatermarks === 'object' ? raw.syncWatermarks : {};
+  const readWm = (val) => (val !== null && val !== undefined && val !== '' && typeof val !== 'boolean' && Number.isFinite(Number(val)) && Number(val) >= 0 ? Number(val) : 0);
   const syncWatermarks = {
-    legacy: Number.isFinite(Number(wm.legacy)) && Number(wm.legacy) >= 0 ? Number(wm.legacy) : 0,
-    tuf: Number.isFinite(Number(wm.tuf)) && Number(wm.tuf) >= 0 ? Number(wm.tuf) : 0,
-    supa: Number.isFinite(Number(wm.supa)) && Number(wm.supa) >= 0 ? Number(wm.supa) : 0,
+    legacy: readWm(wm.legacy),
+    tuf: readWm(wm.tuf),
+    supa: readWm(wm.supa),
+    tufMirroredToSupa: readWm(wm.tufMirroredToSupa),
   };
 
   return {
@@ -251,6 +254,8 @@ let cachedControlState = null;
 let lastControlFetchAt = 0;
 let inFlightControlFetch = null;
 let controlPollTimer = null;
+let controlFetchSeq = 0;
+let lastAppliedFetchSeq = 0;
 const failoverReportCooldownBySource = new Map();
 const stateUpdateListeners = new Set();
 const sharedCooldownUntilByUrl = new Map();
@@ -262,7 +267,9 @@ function syncTelemetryControlMeta(state) {
   supabaseTelemetry.activeWriter = state.activeWriter;
   supabaseTelemetry.writerEpoch = state.writerEpoch;
   supabaseTelemetry.syncLock = state.syncLock ? { ...state.syncLock } : null;
-  supabaseTelemetry.syncWatermarks = state.syncWatermarks ? { ...state.syncWatermarks } : { legacy: 0, tuf: 0, supa: 0 };
+  supabaseTelemetry.syncWatermarks = state.syncWatermarks
+    ? { ...state.syncWatermarks }
+    : { legacy: 0, tuf: 0, supa: 0, tufMirroredToSupa: 0 };
   supabaseTelemetry.stateUpdatedAt = state.updatedAt || null;
 }
 
@@ -282,7 +289,9 @@ function applyCachedControlState(nextRaw, nowMs = Date.now(), { force = false } 
     if (
       next.activeWriter !== cachedControlState.activeWriter ||
       next.effectiveSource !== cachedControlState.effectiveSource ||
-      next.selectedMode !== cachedControlState.selectedMode
+      next.selectedMode !== cachedControlState.selectedMode ||
+      Boolean(cachedControlState.syncLock) !== Boolean(next.syncLock) ||
+      cachedControlState.syncLock?.owner !== next.syncLock?.owner
     ) {
       sharedCooldownUntilByUrl.clear();
     }
@@ -323,6 +332,7 @@ export async function refreshDbControlState(force = false, options = {}) {
   const ttlMs = Number(options.ttlMs ?? DEFAULT_DB_STATE_POLL_MS);
 
   if (options.state && typeof options.state === 'object' && !Array.isArray(options.state)) {
+    lastAppliedFetchSeq = ++controlFetchSeq;
     return applyCachedControlState(options.state, nowMs, { force });
   }
 
@@ -330,7 +340,7 @@ export async function refreshDbControlState(force = false, options = {}) {
     return getDbControlState();
   }
 
-  if (inFlightControlFetch && !options.fetchImpl) {
+  if (!force && inFlightControlFetch && !options.fetchImpl) {
     return inFlightControlFetch;
   }
 
@@ -339,6 +349,7 @@ export async function refreshDbControlState(force = false, options = {}) {
   );
   const fetchImpl = options.fetchImpl || globalThis.fetch;
   const timeoutMs = Number(options.timeoutMs ?? DEFAULT_STATE_FETCH_TIMEOUT_MS);
+  const myFetchSeq = ++controlFetchSeq;
 
   const runFetch = async () => {
     const controller = new AbortController();
@@ -356,6 +367,10 @@ export async function refreshDbControlState(force = false, options = {}) {
       }
       const data = await resp.json();
       const payload = data?.state && typeof data.state === 'object' ? data.state : data;
+      if (myFetchSeq < lastAppliedFetchSeq) {
+        return getDbControlState();
+      }
+      lastAppliedFetchSeq = myFetchSeq;
       return applyCachedControlState(payload, nowFn(), { force });
     } catch {
       return getDbControlState();
@@ -477,6 +492,8 @@ export function __resetDbControlPlaneForTests() {
   cachedControlState = null;
   lastControlFetchAt = 0;
   inFlightControlFetch = null;
+  controlFetchSeq = 0;
+  lastAppliedFetchSeq = 0;
   failoverReportCooldownBySource.clear();
   sharedCooldownUntilByUrl.clear();
   stateUpdateListeners.clear();
@@ -627,6 +644,28 @@ export function createResilientSupabaseFetch({
     const fencedSources = new Set();
     let lastError = null;
 
+    const awaitFailoverReportSafely = async (failedSource, fallbackSource) => {
+      let reportTimer = null;
+      try {
+        const reportPromise = Promise.resolve(
+          reportFn({
+            failedSource,
+            fallbackSource,
+            reporter: nodeRole,
+          }),
+        ).catch(() => null);
+        const timeoutPromise = new Promise((resolve) => {
+          reportTimer = setTimeout(resolve, 1500);
+          reportTimer.unref?.();
+        });
+        await Promise.race([reportPromise, timeoutPromise]);
+      } catch {
+        // Non-fatal guard so failover report never blocks next hop
+      } finally {
+        if (reportTimer) clearTimeout(reportTimer);
+      }
+    };
+
     for (let i = 0; i < candidateHops.length; i += 1) {
       const hop = candidateHops[i];
       if (fencedSources.has(hop.source)) continue;
@@ -678,13 +717,7 @@ export function createResilientSupabaseFetch({
           lastError = new Error(`Supabase hop ${hop.source} failed with HTTP_${resp.status}`);
           if (!hasMoreHopsForSameSource && hop.source === state.activeWriter && nodeRole !== 'render') {
             const nextDiff = candidateHops.slice(i + 1).find((n) => n.source !== hop.source);
-            Promise.resolve(
-              reportFn({
-                failedSource: hop.source,
-                fallbackSource: nextDiff?.source,
-                reporter: nodeRole,
-              }),
-            ).catch(() => null);
+            await awaitFailoverReportSafely(hop.source, nextDiff?.source);
           }
           continue;
         }
@@ -693,20 +726,16 @@ export function createResilientSupabaseFetch({
         return resp;
       } catch (err) {
         lastError = err;
-        cooldownUntilByUrl.set(hop.url, now() + cooldownMs);
-
-        if (!hasMoreHopsForSameSource && hop.source === state.activeWriter && nodeRole !== 'render') {
-          const nextDiff = candidateHops.slice(i + 1).find((n) => n.source !== hop.source);
-          Promise.resolve(
-            reportFn({
-              failedSource: hop.source,
-              fallbackSource: nextDiff?.source,
-              reporter: nodeRole,
-            }),
-          ).catch(() => null);
+        const callerAborted = Boolean(init?.signal?.aborted);
+        if (!callerAborted) {
+          cooldownUntilByUrl.set(hop.url, now() + cooldownMs);
+          if (!hasMoreHopsForSameSource && hop.source === state.activeWriter && nodeRole !== 'render') {
+            const nextDiff = candidateHops.slice(i + 1).find((n) => n.source !== hop.source);
+            await awaitFailoverReportSafely(hop.source, nextDiff?.source);
+          }
         }
 
-        if (isLast) {
+        if (callerAborted || isLast) {
           recordResult(hop.url, 0, t0, err?.message || 'NETWORK_ERROR', hop.source);
           throw err;
         }
@@ -736,7 +765,7 @@ const supabaseTelemetry = {
   activeWriter: 'legacy',
   writerEpoch: 1,
   syncLock: null,
-  syncWatermarks: { legacy: 0, tuf: 0, supa: 0 },
+  syncWatermarks: { legacy: 0, tuf: 0, supa: 0, tufMirroredToSupa: 0 },
   stateUpdatedAt: null,
   lastStatus: null,
   lastLatencyMs: null,

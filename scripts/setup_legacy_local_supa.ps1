@@ -195,6 +195,7 @@ if (-not $PgReady) { throw "Windows Service $PgSvcName chua listen port 5432, xe
 
 Push-Location $RepoDir
 try {
+  $ExportedFreshCloud = $false
   if ($RepairServicesOnly) {
     Write-Host "=== [3-4/7] Giu nguyen DB sumi hien co (-RepairServicesOnly) & cap nhat sync triggers ($NodeRoleLower) ===" -ForegroundColor Yellow
     node scripts\migrate_v2_2_sync_triggers.mjs --target $NodeRoleLower --apply
@@ -204,7 +205,9 @@ try {
     $RowCountsPath = Join-Path $RepoDir 'output\supabase_row_counts.json'
     Write-Host "=== [3/7] Xuat snapshot moi nhat tu Supabase Cloud (se keo them delta Legacy LAN neu co) ===" -ForegroundColor Cyan
     node scripts\export_supabase_dump.mjs
-    if ($LASTEXITCODE -ne 0) {
+    if ($LASTEXITCODE -eq 0) {
+      $ExportedFreshCloud = $true
+    } else {
       if ($NodeRole -eq 'TUF' -and (Test-Path $BackupSqlPath) -and (Test-Path $RowCountsPath)) {
         Write-Warning "export_supabase_dump.mjs that bai; TUF dung snapshot san co tai $BackupSqlPath & $RowCountsPath"
       } else {
@@ -383,7 +386,9 @@ if (-not `$proxyBusy) {
 
     if ($NodeRole -eq 'TUF' -and -not $RepairServicesOnly) {
       Write-Host "=== [6b/7] Dong bo delta moi nhat tu Legacy LAN (http://192.168.1.91:5435) -> TUF ===" -ForegroundColor Cyan
-      @'
+      $env:SUMI_EXPORTED_FRESH_CLOUD = if ($ExportedFreshCloud) { '1' } else { '0' }
+      try {
+        @'
 import 'dotenv/config';
 import { deduplicateSyncChanges } from './src/services/dbSyncService.js';
 
@@ -412,7 +417,37 @@ if (!activeLegacy) {
   process.exit(0);
 }
 
+const exportedFreshCloud = process.env.SUMI_EXPORTED_FRESH_CLOUD === '1';
 let afterSeq = 0;
+if (exportedFreshCloud) {
+  const probeRes = await fetch(`${activeLegacy}/rest/v1/rpc/rpc_sumi_sync_pull`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      'x-sumi-sync-internal': '1',
+    },
+    body: JSON.stringify({ p_after_seq: 0, p_limit: 1 }),
+    signal: AbortSignal.timeout(8000),
+  });
+  if (probeRes.status === 404) {
+    console.log(`[TUF Seed Catchup] ${activeLegacy} chua cai rpc_sumi_sync_pull - giu nguyen Cloud snapshot.`);
+    process.exit(0);
+  }
+  if (!probeRes.ok) {
+    console.warn(`[TUF Seed Catchup] Legacy probe HTTP ${probeRes.status} - bo qua delta pull.`);
+    process.exit(0);
+  }
+  const rawProbe = await probeRes.json();
+  const probe = Array.isArray(rawProbe) ? rawProbe[0] : rawProbe;
+  const stateLastPushSupa = Number(probe?.state?.last_push_seq?.supa ?? 0);
+  if (Number.isFinite(stateLastPushSupa) && stateLastPushSupa > 0) {
+    afterSeq = Math.max(0, Math.floor(stateLastPushSupa));
+    console.log(`[TUF Seed Catchup] Fresh Cloud export: bat dau keo delta Legacy tu seq=${afterSeq} (last_push_seq.supa).`);
+  }
+}
+
 let totalApplied = 0;
 for (let batch = 0; batch < 200; batch++) {
   const pullRes = await fetch(`${activeLegacy}/rest/v1/rpc/rpc_sumi_sync_pull`, {
@@ -465,7 +500,10 @@ for (let batch = 0; batch < 200; batch++) {
 
 console.log(`[TUF Seed Catchup] Da keo va ap dung ${totalApplied} thay doi tu ${activeLegacy} (seq=${afterSeq}).`);
 '@ | node --input-type=module -
-      if ($LASTEXITCODE -ne 0) { throw "Dong bo delta tu Legacy sang TUF that bai!" }
+        if ($LASTEXITCODE -ne 0) { throw "Dong bo delta tu Legacy sang TUF that bai!" }
+      } finally {
+        Remove-Item Env:SUMI_EXPORTED_FRESH_CLOUD -ErrorAction SilentlyContinue
+      }
     }
 
     Remove-NetFirewallRule -DisplayName 'SuMi-Local-PostgREST-LAN' -ErrorAction SilentlyContinue

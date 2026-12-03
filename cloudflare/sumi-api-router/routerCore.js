@@ -37,6 +37,7 @@ export const DB_SOURCE_CHAINS = {
 };
 
 const VALID_DB_SOURCES = new Set(['legacy', 'tuf', 'supa']);
+const VALID_WATERMARK_KEYS = ['legacy', 'tuf', 'supa', 'tufMirroredToSupa'];
 const MAX_LOCK_TTL_MS = 45_000;
 const DB_PROBE_TIMEOUT_MS = 1800;
 
@@ -92,6 +93,7 @@ export function createDefaultControlState(nowMs = Date.now()) {
       legacy: 0,
       tuf: 0,
       supa: 0,
+      tufMirroredToSupa: 0,
     },
     updatedAt: new Date(nowMs).toISOString(),
   };
@@ -108,6 +110,7 @@ function cloneState(state) {
       legacy: Number(state.syncWatermarks?.legacy || 0),
       tuf: Number(state.syncWatermarks?.tuf || 0),
       supa: Number(state.syncWatermarks?.supa || 0),
+      tufMirroredToSupa: Number(state.syncWatermarks?.tufMirroredToSupa || 0),
     },
     updatedAt: state.updatedAt,
   };
@@ -130,10 +133,10 @@ function applyWatermarkUpdates(targetWatermarks, wmInput) {
   if (!wmInput || typeof wmInput !== 'object' || Array.isArray(wmInput)) {
     return false;
   }
-  for (const src of VALID_DB_SOURCES) {
-    const parsed = parseNonNegativeWatermark(wmInput[src]);
+  for (const key of VALID_WATERMARK_KEYS) {
+    const parsed = parseNonNegativeWatermark(wmInput[key]);
     if (parsed !== null) {
-      targetWatermarks[src] = parsed;
+      targetWatermarks[key] = parsed;
     }
   }
   return true;
@@ -379,6 +382,14 @@ export function createControlStateEngine(storageAdapter, options = {}) {
         startedAt: state.syncLock?.startedAt || new Date(nowMs).toISOString(),
         expiresAt: new Date(nowMs + ttlMs).toISOString(),
       };
+      if (state.activeWriter === owner) {
+        const nextWriter = owner === 'legacy' ? 'tuf' : 'supa';
+        state.activeWriter = nextWriter;
+        state.effectiveSource = nextWriter;
+        state.writerEpoch += 1;
+      } else if (state.effectiveSource === owner) {
+        state.effectiveSource = state.activeWriter;
+      }
       state.updatedAt = new Date(nowMs).toISOString();
       return { ok: true, state: await saveState(state) };
     });
@@ -597,6 +608,7 @@ async function safeTimedProbe(url, headers = {}, timeoutMs = DB_PROBE_TIMEOUT_MS
   const t0 = Date.now();
   try {
     const res = await fetchWithTimeout(url, { method: 'GET', headers }, timeoutMs);
+    await res.body?.cancel?.().catch(() => {});
     return { ok: res.ok, status: res.status, ms: Date.now() - t0, networkOrTimeout: false };
   } catch (err) {
     return {
@@ -666,13 +678,15 @@ function fanOutDbStateRefresh(env, state) {
   if (env?.ROUTER_ADMIN_SECRET) headers.Authorization = `Bearer ${env.ROUTER_ADMIN_SECRET}`;
 
   return Promise.allSettled(
-    Object.values(NODES).map((base) =>
-      fetchWithTimeout(`${base}/api/admin/db-state-refresh`, {
+    Object.values(NODES).map(async (base) => {
+      const res = await fetchWithTimeout(`${base}/api/admin/db-state-refresh`, {
         method: 'POST',
         headers,
         body: payload,
-      }, 1500),
-    ),
+      }, 1500);
+      await res.body?.cancel?.().catch(() => {});
+      return res;
+    }),
   );
 }
 
@@ -715,6 +729,7 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
         const t0 = Date.now();
         try {
           const r = await fetchWithTimeout(`${base}/health`, { method: 'GET' }, 1200);
+          await r.body?.cancel?.().catch(() => {});
           const warnReason = r.ok ? null : classifyHttpWarnReason(r.status, false, false);
           return [
             k,
@@ -853,6 +868,7 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
           },
           3000,
         );
+        await r.body?.cancel?.().catch(() => {});
         return { node: k, status: r.status, ok: r.ok };
       }),
     );
@@ -887,7 +903,10 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
         },
         hopTimeoutMs,
       );
-      if (!isLast && FAILOVER_STATUSES.has(res.status)) continue;
+      if (!isLast && FAILOVER_STATUSES.has(res.status)) {
+        await res.body?.cancel?.().catch(() => {});
+        continue;
+      }
       const outHeaders = new Headers(res.headers);
       outHeaders.set('X-Sumi-Active-Node', nodeKey);
       outHeaders.set('X-Sumi-Routing-Mode', mode);

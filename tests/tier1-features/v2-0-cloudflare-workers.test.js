@@ -95,6 +95,34 @@ test('sumi-api-router fails over 530 from tuf.thodong.com to legacy.thodong.com 
     const fanJson = await rFan.json();
     assert.equal(fanJson.ok, true);
     assert.equal(fanJson.fanOut.length, 3);
+
+    // Important #3: failover 530 and fan-out responses cancel unused bodies
+    const cancelLog = [];
+    const wrapCancel = (label, res) => {
+      const origBody = res.body;
+      const origCancel = origBody.cancel.bind(origBody);
+      Object.defineProperty(res, 'body', {
+        value: {
+          cancel: async () => {
+            cancelLog.push(label);
+            return origCancel();
+          },
+          getReader: origBody.getReader.bind(origBody),
+        },
+      });
+      return res;
+    };
+    globalThis.fetch = async (url) => {
+      if (String(url).startsWith('https://tuf.thodong.com')) {
+        return wrapCancel('tuf-530', new Response('down', { status: 530 }));
+      }
+      return wrapCancel('legacy-200', new Response('{"ok":true}', { status: 200 }));
+    };
+    await kvStore.set('ROUTING_MODE', 'TUF');
+    const rFailover = await handleRouterRequest(new Request('https://api.thodong.com/health'), env);
+    assert.equal(rFailover.status, 200);
+    assert.equal(cancelLog.includes('tuf-530'), true);
+    assert.equal(cancelLog.includes('legacy-200'), false);
   } finally {
     globalThis.fetch = origFetch;
   }

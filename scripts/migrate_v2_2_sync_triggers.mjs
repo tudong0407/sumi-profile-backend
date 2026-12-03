@@ -5,7 +5,7 @@
  *  - Tables: public.sumi_sync_state, public.sumi_sync_log
  *  - Trigger function: public.fn_sumi_capture_sync_change() across all 59 gameplay tables
  *  - RPCs:
- *      - public.rpc_sumi_sync_apply(p_changes jsonb, p_sequences jsonb, p_revert_deletes jsonb DEFAULT '[]'::jsonb)
+ *      - public.rpc_sumi_sync_apply(p_changes jsonb, p_sequences jsonb, p_revert_deletes jsonb DEFAULT '[]'::jsonb, p_record_log boolean DEFAULT false, p_origin_node text DEFAULT NULL)
  *      - public.rpc_sumi_sync_pull(p_after_seq bigint DEFAULT 0, p_limit integer DEFAULT 500)
  *
  * Usage:
@@ -1148,10 +1148,13 @@ export function buildSyncSchemaSql({
     `  IF TG_NARGS >= 1 THEN`,
     `    v_pk_raw := COALESCE(TG_ARGV[0], '');`,
     `  END IF;`,
-    `  IF TG_NARGS >= 2 AND NULLIF(btrim(COALESCE(TG_ARGV[1], '')), '') IS NOT NULL THEN`,
-    `    v_origin := btrim(TG_ARGV[1]);`,
-    `  ELSE`,
-    `    SELECT COALESCE((SELECT st.node_name FROM public.sumi_sync_state st WHERE st.id = 'default' LIMIT 1), 'unknown') INTO v_origin;`,
+    `  v_origin := NULLIF(btrim(COALESCE(current_setting('sumi.sync_origin', true), '')), '');`,
+    `  IF v_origin IS NULL THEN`,
+    `    IF TG_NARGS >= 2 AND NULLIF(btrim(COALESCE(TG_ARGV[1], '')), '') IS NOT NULL THEN`,
+    `      v_origin := btrim(TG_ARGV[1]);`,
+    `    ELSE`,
+    `      SELECT COALESCE((SELECT st.node_name FROM public.sumi_sync_state st WHERE st.id = 'default' LIMIT 1), 'unknown') INTO v_origin;`,
+    `    END IF;`,
     `  END IF;`,
     '',
     `  IF btrim(v_pk_raw) LIKE '[%' THEN`,
@@ -1207,10 +1210,13 @@ export function buildSyncSchemaSql({
     `$function$;`,
     '',
     `DROP FUNCTION IF EXISTS public.rpc_sumi_sync_apply(jsonb, jsonb);`,
+    `DROP FUNCTION IF EXISTS public.rpc_sumi_sync_apply(jsonb, jsonb, jsonb);`,
     `CREATE OR REPLACE FUNCTION public.rpc_sumi_sync_apply(`,
     `  p_changes jsonb DEFAULT '[]'::jsonb,`,
     `  p_sequences jsonb DEFAULT '{}'::jsonb,`,
-    `  p_revert_deletes jsonb DEFAULT '[]'::jsonb`,
+    `  p_revert_deletes jsonb DEFAULT '[]'::jsonb,`,
+    `  p_record_log boolean DEFAULT false,`,
+    `  p_origin_node text DEFAULT NULL`,
     `)`,
     `RETURNS jsonb`,
     `LANGUAGE plpgsql`,
@@ -1250,6 +1256,7 @@ export function buildSyncSchemaSql({
     `  v_curr_val BIGINT;`,
     `BEGIN`,
     `  PERFORM set_config('sumi.sync_applying', '1', true);`,
+    `  PERFORM set_config('sumi.sync_origin', '', true);`,
     '',
     `  IF jsonb_typeof(v_changes) <> 'array' THEN`,
     `    RAISE EXCEPTION 'INVALID_P_CHANGES_TYPE: expected array, got %', jsonb_typeof(v_changes);`,
@@ -1310,6 +1317,9 @@ export function buildSyncSchemaSql({
     ...revertBlocks,
     `  END IF;`,
     '',
+    `  PERFORM set_config('sumi.sync_origin', COALESCE(NULLIF(btrim(COALESCE(p_origin_node, '')), ''), ''), true);`,
+    `  PERFORM set_config('sumi.sync_applying', CASE WHEN COALESCE(p_record_log, false) THEN '0' ELSE '1' END, true);`,
+    '',
     `  -- STEP 2A: UPSERT (op IN ('I', 'U') in parent-before-child upsertOrder)`,
     `  IF array_length(v_upsert_tables, 1) IS NOT NULL THEN`,
     ...upsertBlocks,
@@ -1325,6 +1335,9 @@ export function buildSyncSchemaSql({
     ...(seqApplyBlocks.length > 0 ? seqApplyBlocks : ['    NULL;']),
     `  END IF;`,
     '',
+    `  PERFORM set_config('sumi.sync_applying', '0', true);`,
+    `  PERFORM set_config('sumi.sync_origin', '', true);`,
+    '',
     `  RETURN jsonb_build_object(`,
     `    'ok', true,`,
     `    'reverted', v_reverted_count,`,
@@ -1332,6 +1345,10 @@ export function buildSyncSchemaSql({
     `    'deleted', v_deleted_count,`,
     `    'sequences_updated', v_seq_updated_count`,
     `  );`,
+    `EXCEPTION WHEN OTHERS THEN`,
+    `  PERFORM set_config('sumi.sync_applying', '0', true);`,
+    `  PERFORM set_config('sumi.sync_origin', '', true);`,
+    `  RAISE;`,
     `END;`,
     `$function$;`,
     '',
@@ -1405,26 +1422,26 @@ export function buildSyncSchemaSql({
     buildRolePrivilegeBlockSql({
       publicAndPostgresStatements: [
         `REVOKE ALL ON FUNCTION public.fn_sumi_capture_sync_change() FROM PUBLIC;`,
-        `REVOKE ALL ON FUNCTION public.rpc_sumi_sync_apply(jsonb, jsonb, jsonb) FROM PUBLIC;`,
+        `REVOKE ALL ON FUNCTION public.rpc_sumi_sync_apply(jsonb, jsonb, jsonb, boolean, text) FROM PUBLIC;`,
         `REVOKE ALL ON FUNCTION public.rpc_sumi_sync_pull(bigint, integer) FROM PUBLIC;`,
         `GRANT EXECUTE ON FUNCTION public.fn_sumi_capture_sync_change() TO postgres;`,
-        `GRANT EXECUTE ON FUNCTION public.rpc_sumi_sync_apply(jsonb, jsonb, jsonb) TO postgres;`,
+        `GRANT EXECUTE ON FUNCTION public.rpc_sumi_sync_apply(jsonb, jsonb, jsonb, boolean, text) TO postgres;`,
         `GRANT EXECUTE ON FUNCTION public.rpc_sumi_sync_pull(bigint, integer) TO postgres;`,
       ],
       roleStatements: {
         anon: [
           `REVOKE ALL ON FUNCTION public.fn_sumi_capture_sync_change() FROM anon`,
-          `REVOKE ALL ON FUNCTION public.rpc_sumi_sync_apply(jsonb, jsonb, jsonb) FROM anon`,
+          `REVOKE ALL ON FUNCTION public.rpc_sumi_sync_apply(jsonb, jsonb, jsonb, boolean, text) FROM anon`,
           `REVOKE ALL ON FUNCTION public.rpc_sumi_sync_pull(bigint, integer) FROM anon`,
         ],
         authenticated: [
           `REVOKE ALL ON FUNCTION public.fn_sumi_capture_sync_change() FROM authenticated`,
-          `REVOKE ALL ON FUNCTION public.rpc_sumi_sync_apply(jsonb, jsonb, jsonb) FROM authenticated`,
+          `REVOKE ALL ON FUNCTION public.rpc_sumi_sync_apply(jsonb, jsonb, jsonb, boolean, text) FROM authenticated`,
           `REVOKE ALL ON FUNCTION public.rpc_sumi_sync_pull(bigint, integer) FROM authenticated`,
         ],
         service_role: [
           `GRANT EXECUTE ON FUNCTION public.fn_sumi_capture_sync_change() TO service_role`,
-          `GRANT EXECUTE ON FUNCTION public.rpc_sumi_sync_apply(jsonb, jsonb, jsonb) TO service_role`,
+          `GRANT EXECUTE ON FUNCTION public.rpc_sumi_sync_apply(jsonb, jsonb, jsonb, boolean, text) TO service_role`,
           `GRANT EXECUTE ON FUNCTION public.rpc_sumi_sync_pull(bigint, integer) TO service_role`,
         ],
       },
@@ -1527,28 +1544,38 @@ export function resolveTargetPgCandidates(target = 'legacy', {
 
   // normTarget === 'supa'
   const candidates = [];
-  if (env.SUPABASE_DIRECT_PG_URL) {
+  const directPgUrl = cleanEnvStr(env.SUPABASE_DIRECT_PG_URL);
+  if (directPgUrl) {
     candidates.push({
-      connectionString: env.SUPABASE_DIRECT_PG_URL,
-      ssl: resolveSslOption(env.SUPABASE_DIRECT_PG_URL, 'supa'),
+      connectionString: directPgUrl,
+      ssl: resolveSslOption(directPgUrl, 'supa'),
     });
   }
-  if (env.DATABASE_URL && /supabase\.(co|com)/i.test(env.DATABASE_URL)) {
+  const poolerPgUrl = cleanEnvStr(env.SUPABASE_POOLER_PG_URL);
+  if (poolerPgUrl) {
     candidates.push({
-      connectionString: env.DATABASE_URL,
-      ssl: resolveSslOption(env.DATABASE_URL, 'supa'),
+      connectionString: poolerPgUrl,
+      ssl: resolveSslOption(poolerPgUrl, 'supa'),
     });
   }
-  if (env.SUPABASE_DB_PASSWORD && env.SUPABASE_PROJECT_REF) {
-    const pw = encodeURIComponent(env.SUPABASE_DB_PASSWORD);
-    const ref = env.SUPABASE_PROJECT_REF;
+  const supaDbUrl = cleanEnvStr(env.DATABASE_URL);
+  if (supaDbUrl && /supabase\.(co|com)/i.test(supaDbUrl)) {
+    candidates.push({
+      connectionString: supaDbUrl,
+      ssl: resolveSslOption(supaDbUrl, 'supa'),
+    });
+  }
+  const rawSupaPw = cleanEnvStr(env.SUPABASE_DB_PASSWORD);
+  const supaRef = cleanEnvStr(env.SUPABASE_PROJECT_REF);
+  if (rawSupaPw && supaRef) {
+    const pw = encodeURIComponent(rawSupaPw);
     candidates.push(
       {
-        connectionString: `postgresql://postgres.${ref}:${pw}@aws-1-ap-southeast-2.pooler.supabase.com:6543/postgres`,
+        connectionString: `postgresql://postgres.${supaRef}:${pw}@aws-1-ap-southeast-2.pooler.supabase.com:6543/postgres`,
         ssl: { rejectUnauthorized: false },
       },
       {
-        connectionString: `postgresql://postgres:${pw}@db.${ref}.supabase.co:5432/postgres`,
+        connectionString: `postgresql://postgres:${pw}@db.${supaRef}.supabase.co:5432/postgres`,
         ssl: { rejectUnauthorized: false },
       },
     );
@@ -1556,16 +1583,17 @@ export function resolveTargetPgCandidates(target = 'legacy', {
   const credPath = path.join(projectRoot, 'supabase_credentials.json');
   if (candidates.length === 0 && fs.existsSync(credPath)) {
     const creds = JSON.parse(fs.readFileSync(credPath, 'utf8'));
-    if (creds.projectId && creds.password) {
-      const pw = encodeURIComponent(creds.password);
-      const ref = creds.projectId;
+    const credRef = cleanEnvStr(creds.projectId);
+    const credPw = cleanEnvStr(creds.password);
+    if (credRef && credPw) {
+      const pw = encodeURIComponent(credPw);
       candidates.push(
         {
-          connectionString: `postgresql://postgres.${ref}:${pw}@aws-1-ap-southeast-2.pooler.supabase.com:6543/postgres`,
+          connectionString: `postgresql://postgres.${credRef}:${pw}@aws-1-ap-southeast-2.pooler.supabase.com:6543/postgres`,
           ssl: { rejectUnauthorized: false },
         },
         {
-          connectionString: `postgresql://postgres:${pw}@db.${ref}.supabase.co:5432/postgres`,
+          connectionString: `postgresql://postgres:${pw}@db.${credRef}.supabase.co:5432/postgres`,
           ssl: { rejectUnauthorized: false },
         },
       );
@@ -1713,9 +1741,13 @@ export async function runMigration(argv = process.argv.slice(2)) {
   }
 }
 
-const isCli =
-  process.argv[1] &&
-  path.resolve(process.argv[1]) === __filename;
+const isCli = (() => {
+  if (!process.argv[1]) return false;
+  const argPath = path.resolve(process.argv[1]);
+  return process.platform === 'win32'
+    ? argPath.toLowerCase() === __filename.toLowerCase()
+    : argPath === __filename;
+})();
 
 if (isCli) {
   runMigration(process.argv.slice(2))

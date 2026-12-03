@@ -87,7 +87,7 @@ test('Control state lock lifecycle caps TTL at 45s, expires stale locks, and res
   assert.equal(released.state.activeWriter, 'legacy');
   assert.equal(released.state.effectiveSource, 'legacy');
   assert.equal(released.state.writerEpoch, 3);
-  assert.deepEqual(released.state.syncWatermarks, { legacy: 150, tuf: 150, supa: 0 });
+  assert.deepEqual(released.state.syncWatermarks, { legacy: 150, tuf: 150, supa: 0, tufMirroredToSupa: 0 });
 
   // Expired lock auto-clears after 45s
   await store.acquireLock({ owner: 'legacy', reason: 'CATCHUP_IN_PROGRESS', ttlMs: 45_000 });
@@ -603,21 +603,21 @@ test('Finding 3: watermark updates ignore null, empty string, and booleans witho
   await store.updateWatermarks({ syncWatermarks: { legacy: 250, tuf: 240, supa: 200 } });
 
   const afterInvalid = await store.updateWatermarks({
-    syncWatermarks: { tuf: null, supa: '', legacy: true },
+    syncWatermarks: { tuf: null, supa: '', legacy: true, tufMirroredToSupa: -5 },
   });
   assert.equal(afterInvalid.ok, true);
-  assert.deepEqual(afterInvalid.state.syncWatermarks, { legacy: 250, tuf: 240, supa: 200 });
+  assert.deepEqual(afterInvalid.state.syncWatermarks, { legacy: 250, tuf: 240, supa: 200, tufMirroredToSupa: 0 });
 
   const afterRelease = await store.releaseLock({
-    syncWatermarks: { tuf: false, supa: '   ', legacy: null },
+    syncWatermarks: { tuf: false, supa: '   ', legacy: null, tufMirroredToSupa: '   ' },
   });
   assert.equal(afterRelease.ok, true);
-  assert.deepEqual(afterRelease.state.syncWatermarks, { legacy: 250, tuf: 240, supa: 200 });
+  assert.deepEqual(afterRelease.state.syncWatermarks, { legacy: 250, tuf: 240, supa: 200, tufMirroredToSupa: 0 });
 
   const afterValid = await store.updateWatermarks({
-    syncWatermarks: { tuf: '260', supa: 0 },
+    syncWatermarks: { tuf: '260', supa: 0, tufMirroredToSupa: 255 },
   });
-  assert.deepEqual(afterValid.state.syncWatermarks, { legacy: 250, tuf: 260, supa: 0 });
+  assert.deepEqual(afterValid.state.syncWatermarks, { legacy: 250, tuf: 260, supa: 0, tufMirroredToSupa: 255 });
 });
 
 test('Finding 4: non-object JSON bodies (null, [], primitives) return 400 instead of 500 TypeError', async () => {
@@ -654,4 +654,112 @@ test('Finding 5: reportFailover rejects fallbackSource targeting a lock-holding 
   assert.equal(res.state.activeWriter, 'supa');
   assert.equal(res.state.effectiveSource, 'supa');
   assert.equal(res.state.syncLock?.owner, 'legacy');
+});
+
+test('Final Review Critical #2: acquireLock moves activeWriter & effectiveSource off lock owner and increments writerEpoch', async () => {
+  const store = createInMemoryControlState();
+  const initial = await store.getDbState();
+  assert.equal(initial.activeWriter, 'legacy');
+  assert.equal(initial.writerEpoch, 1);
+
+  const lockLegacy = await store.acquireLock({ owner: 'legacy', reason: 'CATCHUP_IN_PROGRESS' });
+  assert.equal(lockLegacy.ok, true);
+  assert.equal(lockLegacy.state.syncLock?.owner, 'legacy');
+  assert.equal(lockLegacy.state.activeWriter, 'tuf');
+  assert.equal(lockLegacy.state.effectiveSource, 'tuf');
+  assert.equal(lockLegacy.state.writerEpoch, 2);
+
+  await store.releaseLock({ owner: 'legacy', force: true });
+  await store.setMode({ mode: 'TUF' });
+  const tufBefore = await store.getDbState();
+  assert.equal(tufBefore.activeWriter, 'tuf');
+
+  const lockTuf = await store.acquireLock({ owner: 'tuf', reason: 'TUF_MAINTENANCE' });
+  assert.equal(lockTuf.ok, true);
+  assert.equal(lockTuf.state.activeWriter, 'supa');
+  assert.equal(lockTuf.state.effectiveSource, 'supa');
+  assert.equal(lockTuf.state.writerEpoch, tufBefore.writerEpoch + 1);
+});
+
+test('Final Review Important #3: routerCore cancels all non-returned fetch Response bodies across probes, fan-out, health, invalidate-cache, and failover', async () => {
+  const origFetch = globalThis.fetch;
+  const control = createInMemoryControlState();
+  await control.setRoutingMode('TUF');
+  const env = {
+    CONTROL_STATE: control,
+    ROUTER_ADMIN_SECRET: 'secret-body-cancel',
+    SUPABASE_HEALTH_APIKEY: 'health-key',
+  };
+
+  const tracked = [];
+  const makeTrackedResponse = (label, bodyStr, status = 200) => {
+    let cancelled = false;
+    const res = new Response(bodyStr, { status });
+    const origBody = res.body;
+    const origCancel = origBody.cancel.bind(origBody);
+    Object.defineProperty(res, 'body', {
+      value: {
+        cancel: async (...args) => {
+          cancelled = true;
+          return origCancel(...args);
+        },
+        getReader: origBody.getReader.bind(origBody),
+        locked: origBody.locked,
+      },
+    });
+    tracked.push({ label, get cancelled() { return cancelled; } });
+    return res;
+  };
+
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/_router/') || u.includes('/api/admin/db-state-refresh')) {
+      return makeTrackedResponse(`fanout:${u}`, '{"ok":true}', 200);
+    }
+    if (u.includes('supa.thodong.com') || u.includes('tuf-supa.thodong.com') || u.includes('supabase.co')) {
+      return makeTrackedResponse(`probe:${u}`, '{"ok":true}', 200);
+    }
+    if (u.endsWith('/health')) {
+      return makeTrackedResponse(`health:${u}`, '{"ok":true}', 200);
+    }
+    if (u.includes('/api/admin/invalidate-cache')) {
+      return makeTrackedResponse(`invalidate:${u}`, '{"ok":true}', 200);
+    }
+    if (u.startsWith('https://tuf.thodong.com')) {
+      return makeTrackedResponse(`failover530:${u}`, 'Tunnel down', 530);
+    }
+    return makeTrackedResponse(`final200:${u}`, '{"ok":true}', 200);
+  };
+
+  try {
+    await handleRouterRequest(new Request('https://api.thodong.com/_router/db-health'), env);
+    await handleRouterRequest(new Request('https://api.thodong.com/_router/health'), env);
+    await handleRouterRequest(
+      new Request('https://api.thodong.com/_router/db-mode', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer secret-body-cancel' },
+        body: JSON.stringify({ action: 'setMode', mode: 'TUF' }),
+      }),
+      env,
+    );
+    await handleRouterRequest(
+      new Request('https://api.thodong.com/api/admin/invalidate-cache', {
+        method: 'POST',
+        body: '{}',
+      }),
+      env,
+    );
+    const proxyRes = await handleRouterRequest(new Request('https://api.thodong.com/api/daily'), env);
+    assert.equal(proxyRes.status, 200);
+
+    const nonReturned = tracked.filter((t) => !t.label.startsWith('final200:'));
+    assert.ok(nonReturned.length >= 10);
+    for (const item of nonReturned) {
+      assert.equal(item.cancelled, true, `Expected Response.body.cancel() to be called for ${item.label}`);
+    }
+    const returned = tracked.find((t) => t.label.startsWith('final200:'));
+    assert.equal(returned.cancelled, false, 'Returned upstream Response body must NOT be cancelled');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });
