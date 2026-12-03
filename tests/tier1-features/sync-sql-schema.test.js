@@ -1,0 +1,260 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {
+  computeTopologicalTableOrder,
+  parseSchemaMetaFromSql,
+  introspectSchemaMetaFromDb,
+  buildSyncSchemaSql,
+  resolveTargetPgCandidates,
+  runMigration,
+} from '../../scripts/migrate_v2_2_sync_triggers.mjs';
+
+test('computeTopologicalTableOrder places parents before children for UPSERT & reverse for DELETE (Review Focus #2)', () => {
+  const sql = fs.readFileSync('output/supabase_full_backup.sql', 'utf8');
+  const meta = parseSchemaMetaFromSql(sql);
+  assert.equal(meta.tables.length, 59);
+  assert.equal(meta.fks.length, 31);
+  assert.equal(meta.sequences.length, 16);
+
+  const compositeTables = meta.tableDetails.filter((t) => t.pkColumns.length > 1);
+  const singlePkTables = meta.tableDetails.filter((t) => t.pkColumns.length === 1);
+  assert.equal(compositeTables.length, 10);
+  assert.equal(singlePkTables.length, 49);
+  assert.ok(!meta.tables.includes('sumi_sync_log'));
+  assert.ok(!meta.tables.includes('sumi_sync_state'));
+
+  const { upsertOrder, deleteOrder } = computeTopologicalTableOrder(meta.tables, meta.fks);
+  assert.equal(upsertOrder.length, 59);
+  assert.ok(upsertOrder.indexOf('clans') < upsertOrder.indexOf('users'));
+  assert.ok(upsertOrder.indexOf('users') < upsertOrder.indexOf('user_pets'));
+  assert.ok(upsertOrder.indexOf('users') < upsertOrder.indexOf('user_shops'));
+  assert.ok(upsertOrder.indexOf('user_shops') < upsertOrder.indexOf('user_shop_staff'));
+  assert.ok(upsertOrder.indexOf('user_pets') < upsertOrder.indexOf('user_shop_staff'));
+  assert.ok(upsertOrder.indexOf('parties') < upsertOrder.indexOf('party_members'));
+  assert.deepEqual(deleteOrder, [...upsertOrder].reverse());
+
+  for (const fk of meta.fks) {
+    if (fk.table === fk.refTable) continue;
+    assert.ok(
+      upsertOrder.indexOf(fk.refTable) < upsertOrder.indexOf(fk.table),
+      `Expected parent ${fk.refTable} before child ${fk.table} in upsertOrder`,
+    );
+    assert.ok(
+      deleteOrder.indexOf(fk.table) < deleteOrder.indexOf(fk.refTable),
+      `Expected child ${fk.table} before parent ${fk.refTable} in deleteOrder`,
+    );
+  }
+});
+
+test('buildSyncSchemaSql handles composite PKs, sumi.sync_applying guard, p_revert_deletes, and GREATEST sequence bump', () => {
+  const sql = fs.readFileSync('output/supabase_full_backup.sql', 'utf8');
+  const meta = parseSchemaMetaFromSql(sql);
+  const built = buildSyncSchemaSql({
+    nodeName: 'legacy',
+    tableMetaList: meta.tableDetails,
+    sequences: meta.sequences,
+  });
+
+  // DDL tables & indexes
+  assert.match(built.ddlSql, /CREATE TABLE IF NOT EXISTS public\.sumi_sync_state/i);
+  assert.match(built.ddlSql, /CREATE TABLE IF NOT EXISTS public\.sumi_sync_log/i);
+  assert.match(built.ddlSql, /CREATE INDEX IF NOT EXISTS .* ON public\.sumi_sync_log \(created_at\)/i);
+
+  // Trigger function & RPCs
+  assert.match(built.functionsSql, /current_setting\('sumi\.sync_applying', true\) = '1'/);
+  assert.match(built.functionsSql, /set_config\('sumi\.sync_applying', '1', true\)/);
+  assert.match(built.functionsSql, /public\.fn_sumi_capture_sync_change\(\)/);
+  assert.match(
+    built.functionsSql,
+    /public\.rpc_sumi_sync_apply\(\s*p_changes jsonb DEFAULT '\[\]'::jsonb,\s*p_sequences jsonb DEFAULT '\{\}'::jsonb,\s*p_revert_deletes jsonb DEFAULT '\[\]'::jsonb\s*\)/i,
+  );
+  assert.match(built.functionsSql, /public\.rpc_sumi_sync_pull\(\s*p_after_seq bigint DEFAULT 0,\s*p_limit integer DEFAULT 500\s*\)/i);
+  assert.match(built.functionsSql, /ON CONFLICT \("shop_id", "slot_pos"\) DO UPDATE/i);
+  assert.match(built.functionsSql, /ON CONFLICT \("user_id", "date_key", "item_id"\) DO UPDATE/i);
+  assert.match(built.functionsSql, /ON CONFLICT \("party_id", "user_id"\) DO UPDATE/i);
+  assert.match(built.functionsSql, /ON CONFLICT \("hour_epoch", "shop_type"\) DO UPDATE/i);
+  assert.match(built.functionsSql, /ON CONFLICT \("user_id", "message_id"\) DO UPDATE/i);
+  assert.match(built.functionsSql, /ON CONFLICT \("user_id", "frame_id"\) DO UPDATE/i);
+  assert.match(built.functionsSql, /ON CONFLICT \("user_id", "slot_index"\) DO UPDATE/i);
+  assert.match(built.functionsSql, /ON CONFLICT \("user_id", "tier_key"\) DO UPDATE/i);
+  assert.match(built.functionsSql, /ON CONFLICT \("user_id", "date_key"\) DO UPDATE/i);
+  assert.match(built.functionsSql, /ON CONFLICT \("date_key", "user_id"\) DO UPDATE/i);
+  assert.match(built.functionsSql, /jsonb_populate_record\(NULL::public\."user_shop_staff"/);
+  assert.match(built.functionsSql, /setval\(/);
+  assert.match(built.functionsSql, /GREATEST\(/);
+  assert.match(built.functionsSql, /GRANT EXECUTE ON FUNCTION public\.rpc_sumi_sync_apply\(jsonb, jsonb, jsonb\) TO postgres, service_role;/i);
+  assert.match(built.functionsSql, /GRANT EXECUTE ON FUNCTION public\.rpc_sumi_sync_pull\(bigint, integer\) TO postgres, service_role;/i);
+  assert.ok(!built.functionsSql.includes('sumi_sync_log_seq_seq'));
+
+  // All 16 BIGSERIAL sequences appear in setval & rpc_sumi_sync_pull snapshot
+  for (const seq of meta.sequences) {
+    assert.equal(seq.incrementBy, 1, `Sequence ${seq.seqName} must preserve INCREMENT BY 1`);
+    assert.ok(built.functionsSql.includes(seq.seqName), `Missing sequence ${seq.seqName} in functionsSql`);
+  }
+
+  // Triggers on all 59 tables, excluding sync tables
+  assert.equal(built.triggers.length, 59);
+  assert.ok(!built.triggersSql.includes('ON public."sumi_sync_log"'));
+  assert.ok(!built.triggersSql.includes('ON public."sumi_sync_state"'));
+  assert.match(built.triggersSql, /ON public\."user_shop_staff"[\s\S]*?fn_sumi_capture_sync_change\('shop_id,slot_pos', 'legacy'\)/);
+});
+
+test('rpc_sumi_sync_apply sections preserve topological order for p_revert_deletes, UPSERT, and DELETE', () => {
+  const sql = fs.readFileSync('output/supabase_full_backup.sql', 'utf8');
+  const meta = parseSchemaMetaFromSql(sql);
+  const built = buildSyncSchemaSql({ nodeName: 'tuf', tableMetaList: meta.tableDetails });
+
+  const revertSection = built.functionsSql.split('-- STEP 1: REVERT')[1].split('-- STEP 2A: UPSERT')[0];
+  const upsertSection = built.functionsSql.split('-- STEP 2A: UPSERT')[1].split('-- STEP 2B: DELETE')[0];
+  const deleteSection = built.functionsSql.split('-- STEP 2B: DELETE')[1].split('-- STEP 3: SEQUENCES')[0];
+
+  // Revert deletes: child before parent
+  assert.ok(revertSection.indexOf('"user_shop_staff"') < revertSection.indexOf('"user_pets"'));
+  assert.ok(revertSection.indexOf('"user_pets"') < revertSection.indexOf('"users"'));
+  assert.ok(revertSection.indexOf('"users"') < revertSection.indexOf('"clans"'));
+
+  // Upserts: parent before child
+  assert.ok(upsertSection.indexOf('"clans"') < upsertSection.indexOf('"users"'));
+  assert.ok(upsertSection.indexOf('"users"') < upsertSection.indexOf('"user_pets"'));
+  assert.ok(upsertSection.indexOf('"user_pets"') < upsertSection.indexOf('"user_shop_staff"'));
+
+  // Deletes: child before parent
+  assert.ok(deleteSection.indexOf('"user_shop_staff"') < deleteSection.indexOf('"user_pets"'));
+  assert.ok(deleteSection.indexOf('"user_pets"') < deleteSection.indexOf('"users"'));
+  assert.ok(deleteSection.indexOf('"users"') < deleteSection.indexOf('"clans"'));
+});
+
+test('parseSchemaMetaFromSql extracts jsonb, arrays, timestamptz, and composite PK metadata cleanly', () => {
+  const sql = fs.readFileSync('output/supabase_full_backup.sql', 'utf8');
+  const meta = parseSchemaMetaFromSql(sql);
+  const byName = new Map(meta.tableDetails.map((t) => [t.tableName, t]));
+
+  const battleLogs = byName.get('battle_logs');
+  assert.deepEqual(battleLogs.pkColumns, ['battle_id']);
+  assert.equal(battleLogs.columns.find((c) => c.name === 'participant_ids')?.type, 'text[]');
+  assert.equal(battleLogs.columns.find((c) => c.name === 'payload')?.type, 'jsonb');
+  assert.equal(battleLogs.columns.find((c) => c.name === 'created_at')?.type, 'timestamp with time zone');
+
+  const betShop = byName.get('bet_shop_purchases');
+  assert.deepEqual(betShop.pkColumns, ['user_id', 'date_key', 'item_id']);
+
+  const users = byName.get('users');
+  assert.equal(users.columns.find((c) => c.name === 'autosell_config')?.type, 'jsonb');
+  assert.equal(users.columns.find((c) => c.name === 'farm_auto_until')?.notNull, false);
+  assert.equal(users.columns.find((c) => c.name === 'bet_chips')?.notNull, true);
+});
+
+test('computeTopologicalTableOrder handles self-FKs and rejects cyclic FKs', () => {
+  const selfOk = computeTopologicalTableOrder(['nodes', 'leaves'], [
+    { table: 'nodes', refTable: 'nodes' },
+    { table: 'leaves', refTable: 'nodes' },
+  ]);
+  assert.deepEqual(selfOk.upsertOrder, ['nodes', 'leaves']);
+  assert.deepEqual(selfOk.deleteOrder, ['leaves', 'nodes']);
+
+  assert.throws(
+    () => computeTopologicalTableOrder(['a', 'b'], [
+      { table: 'a', refTable: 'b' },
+      { table: 'b', refTable: 'a' },
+    ]),
+    /cycle/i,
+  );
+});
+
+test('buildSyncSchemaSql uses DO NOTHING for all-PK tables and escapes quotes cleanly', () => {
+  const built = buildSyncSchemaSql({
+    nodeName: 'supa',
+    tableMetaList: [
+      {
+        tableName: 'link_pairs',
+        columns: [
+          { name: 'left_id', type: 'text', notNull: true, defaultExpr: null },
+          { name: 'right_id', type: 'bigint', notNull: true, defaultExpr: null },
+        ],
+        pkColumns: ['left_id', 'right_id'],
+        fks: [],
+      },
+    ],
+    sequences: [],
+  });
+  assert.match(built.functionsSql, /ON CONFLICT \("left_id", "right_id"\) DO NOTHING/);
+  assert.equal(built.triggers.length, 1);
+});
+
+test('introspectSchemaMetaFromDb builds identical tableMetaList shape from mock pg_catalog queries', async () => {
+  const mockClient = {
+    async query(sql) {
+      if (sql.includes('FROM pg_class cls') && sql.includes("cls.relkind = 'r'") && !sql.includes('pg_attribute') && !sql.includes('pg_constraint')) {
+        return { rows: [{ table_name: 'clans' }, { table_name: 'users' }] };
+      }
+      if (sql.includes('FROM pg_attribute a') && !sql.includes('pg_constraint')) {
+        return {
+          rows: [
+            { table_name: 'clans', column_name: 'clan_id', formatted_type: 'character varying(50)', udt_name: 'varchar', not_null: true, default_expr: null },
+            { table_name: 'clans', column_name: 'clan_name', formatted_type: 'character varying(100)', udt_name: 'varchar', not_null: true, default_expr: null },
+            { table_name: 'users', column_name: 'user_id', formatted_type: 'character varying(32)', udt_name: 'varchar', not_null: true, default_expr: null },
+            { table_name: 'users', column_name: 'clan_id', formatted_type: 'character varying(50)', udt_name: 'varchar', not_null: false, default_expr: null },
+          ],
+        };
+      }
+      if (sql.includes("con.contype = 'p'")) {
+        return {
+          rows: [
+            { table_name: 'clans', constraint_name: 'clans_pkey', pk_columns: ['clan_id'] },
+            { table_name: 'users', constraint_name: 'users_pkey', pk_columns: ['user_id'] },
+          ],
+        };
+      }
+      if (sql.includes("con.contype = 'f'")) {
+        return {
+          rows: [
+            { table_name: 'users', constraint_name: 'users_clan_id_fkey', ref_table: 'clans', columns: ['clan_id'], ref_columns: ['clan_id'] },
+          ],
+        };
+      }
+      if (sql.includes("s.relkind = 'S'")) {
+        return { rows: [] };
+      }
+      throw new Error(`Unexpected query: ${sql}`);
+    },
+  };
+
+  const meta = await introspectSchemaMetaFromDb(mockClient);
+  assert.deepEqual(meta.tables, ['clans', 'users']);
+  assert.equal(meta.fks.length, 1);
+  assert.equal(meta.fks[0].refTable, 'clans');
+  assert.deepEqual(meta.tableDetails[0].pkColumns, ['clan_id']);
+});
+
+test('resolveTargetPgCandidates resolves tuf, legacy, and supa targets and runMigration defaults to dry-run', async () => {
+  const tufSpecific = resolveTargetPgCandidates('tuf', {
+    env: { LOCAL_TUF_PG_URL: 'postgresql://postgres@127.0.0.1:5432/sumi_tuf', LOCAL_PG_URL: 'postgresql://postgres@127.0.0.1:5432/sumi' },
+  });
+  assert.equal(tufSpecific[0].connectionString, 'postgresql://postgres@127.0.0.1:5432/sumi_tuf');
+  assert.equal(tufSpecific[0].ssl, false);
+
+  const tufFallback = resolveTargetPgCandidates('tuf', {
+    env: { LOCAL_TUF_PG_URL: '   ', LOCAL_PG_URL: 'postgresql://postgres@127.0.0.1:5432/sumi' },
+  });
+  assert.equal(tufFallback[0].connectionString, 'postgresql://postgres@127.0.0.1:5432/sumi');
+
+  const legacyCands = resolveTargetPgCandidates('legacy', {
+    env: { LOCAL_PG_URL: 'postgresql://postgres@127.0.0.1:5432/sumi' },
+  });
+  assert.equal(legacyCands[0].connectionString, 'postgresql://postgres@127.0.0.1:5432/sumi');
+
+  const supaCands = resolveTargetPgCandidates('supa', {
+    env: { SUPABASE_PROJECT_REF: 'proj123', SUPABASE_DB_PASSWORD: 'pw@1' },
+  });
+  assert.equal(supaCands.length, 2);
+  assert.match(supaCands[0].connectionString, /postgres\.proj123:pw%401@/);
+  assert.deepEqual(supaCands[0].ssl, { rejectUnauthorized: false });
+
+  const dry = await runMigration(['--target', 'tuf']);
+  assert.equal(dry.mode, 'dry-run');
+  assert.equal(dry.target, 'tuf');
+  assert.equal(dry.tableCount, 59);
+  assert.equal(dry.sequenceCount, 16);
+  assert.equal(dry.triggerCount, 59);
+});
