@@ -8,6 +8,7 @@ import {
   buildSyncSchemaSql,
   resolveTargetPgCandidates,
   runMigration,
+  splitIdentList,
 } from '../../scripts/migrate_v2_2_sync_triggers.mjs';
 
 test('computeTopologicalTableOrder places parents before children for UPSERT & reverse for DELETE (Review Focus #2)', () => {
@@ -83,8 +84,12 @@ test('buildSyncSchemaSql handles composite PKs, sumi.sync_applying guard, p_reve
   assert.match(built.functionsSql, /jsonb_populate_record\(NULL::public\."user_shop_staff"/);
   assert.match(built.functionsSql, /setval\(/);
   assert.match(built.functionsSql, /GREATEST\(/);
-  assert.match(built.functionsSql, /GRANT EXECUTE ON FUNCTION public\.rpc_sumi_sync_apply\(jsonb, jsonb, jsonb\) TO postgres, service_role;/i);
-  assert.match(built.functionsSql, /GRANT EXECUTE ON FUNCTION public\.rpc_sumi_sync_pull\(bigint, integer\) TO postgres, service_role;/i);
+  assert.match(built.functionsSql, /REVOKE ALL ON FUNCTION public\.rpc_sumi_sync_apply\(jsonb, jsonb, jsonb\) FROM PUBLIC;/i);
+  assert.match(built.functionsSql, /GRANT EXECUTE ON FUNCTION public\.rpc_sumi_sync_apply\(jsonb, jsonb, jsonb\) TO postgres;/i);
+  assert.match(built.functionsSql, /GRANT EXECUTE ON FUNCTION public\.rpc_sumi_sync_pull\(bigint, integer\) TO postgres;/i);
+  assert.match(built.functionsSql, /IF EXISTS \(SELECT 1 FROM pg_roles WHERE rolname = 'service_role'\)/i);
+  assert.match(built.functionsSql, /EXECUTE 'GRANT EXECUTE ON FUNCTION public\.rpc_sumi_sync_apply\(jsonb, jsonb, jsonb\) TO service_role';/i);
+  assert.match(built.functionsSql, /EXECUTE 'GRANT EXECUTE ON FUNCTION public\.rpc_sumi_sync_pull\(bigint, integer\) TO service_role';/i);
   assert.ok(!built.functionsSql.includes('sumi_sync_log_seq_seq'));
 
   // All 16 BIGSERIAL sequences appear in setval & rpc_sumi_sync_pull snapshot
@@ -257,4 +262,128 @@ test('resolveTargetPgCandidates resolves tuf, legacy, and supa targets and runMi
   assert.equal(dry.tableCount, 59);
   assert.equal(dry.sequenceCount, 16);
   assert.equal(dry.triggerCount, 59);
+});
+
+test('Finding 1: unique_violation retry delete-flush uses (seq, ord) ordering and v_flushed_delete_keys instead of suppressing the table', () => {
+  const sql = fs.readFileSync('output/supabase_full_backup.sql', 'utf8');
+  const meta = parseSchemaMetaFromSql(sql);
+  const built = buildSyncSchemaSql({ nodeName: 'legacy', tableMetaList: meta.tableDetails, sequences: meta.sequences });
+
+  assert.match(built.functionsSql, /v_flushed_delete_keys TEXT\[\] := ARRAY\[\]::TEXT\[\];/);
+  assert.ok(!built.functionsSql.includes('v_flushed_delete_tables'));
+
+  const upsertSection = built.functionsSql.split('-- STEP 2A: UPSERT')[1].split('-- STEP 2B: DELETE')[0];
+  const deleteSection = built.functionsSql.split('-- STEP 2B: DELETE')[1].split('-- STEP 3: SEQUENCES')[0];
+
+  // Step 2A captures e.ord and only flushes strictly earlier D entries with no intervening I/U
+  assert.match(upsertSection, /FOR v_item, v_item_ord IN\s+SELECT e\.value, e\.ord/i);
+  assert.match(
+    upsertSection,
+    /\(COALESCE\(\(d\.value ->> 'seq'\)::bigint, 0\), d\.ord\) < \(COALESCE\(\(v_item ->> 'seq'\)::bigint, 0\), v_item_ord\)/,
+  );
+  assert.match(
+    upsertSection,
+    /\(COALESCE\(\(u\.value ->> 'seq'\)::bigint, 0\), u\.u_ord\) < \(COALESCE\(\(v_item ->> 'seq'\)::bigint, 0\), v_item_ord\)/,
+  );
+  assert.match(upsertSection, /v_flushed_delete_keys := array_append\(v_flushed_delete_keys, \(v_del_seq \|\| ':' \|\| v_del_ord\)\);/);
+
+  // Step 2B skips only individual flushed keys so later D entries still run
+  assert.match(
+    deleteSection,
+    /NOT \(\(COALESCE\(\(d\.value ->> 'seq'\)::bigint, 0\) \|\| ':' \|\| d\.ord\) = ANY\(v_flushed_delete_keys\)\)/,
+  );
+});
+
+test('Finding 2: introspectSchemaMetaFromDb casts attname::text and splitIdentList parses raw PG array literal strings', async () => {
+  assert.deepEqual(splitIdentList('{shop_id,slot_pos}'), ['shop_id', 'slot_pos']);
+  assert.deepEqual(splitIdentList('{"user_id", "date_key", "item_id"}'), ['user_id', 'date_key', 'item_id']);
+  assert.deepEqual(splitIdentList('{}'), []);
+
+  const seenQueries = [];
+  const mockClient = {
+    async query(sql) {
+      seenQueries.push(sql);
+      if (sql.includes('FROM pg_class cls') && sql.includes("cls.relkind = 'r'") && !sql.includes('pg_attribute') && !sql.includes('pg_constraint')) {
+        return { rows: [{ table_name: 'user_shops' }, { table_name: 'user_shop_staff' }] };
+      }
+      if (sql.includes('FROM pg_attribute a') && !sql.includes('pg_constraint')) {
+        return {
+          rows: [
+            { table_name: 'user_shops', column_name: 'shop_id', formatted_type: 'bigint', udt_name: 'int8', not_null: true, default_expr: null },
+            { table_name: 'user_shop_staff', column_name: 'shop_id', formatted_type: 'bigint', udt_name: 'int8', not_null: true, default_expr: null },
+            { table_name: 'user_shop_staff', column_name: 'slot_pos', formatted_type: 'smallint', udt_name: 'int2', not_null: true, default_expr: null },
+          ],
+        };
+      }
+      if (sql.includes("con.contype = 'p'")) {
+        return {
+          rows: [
+            { table_name: 'user_shops', constraint_name: 'user_shops_pkey', pk_columns: '{shop_id}' },
+            { table_name: 'user_shop_staff', constraint_name: 'user_shop_staff_pkey', pk_columns: '{shop_id,slot_pos}' },
+          ],
+        };
+      }
+      if (sql.includes("con.contype = 'f'")) {
+        return {
+          rows: [
+            {
+              table_name: 'user_shop_staff',
+              constraint_name: 'user_shop_staff_shop_id_fkey',
+              ref_table: 'user_shops',
+              columns: '{shop_id}',
+              ref_columns: '{shop_id}',
+            },
+          ],
+        };
+      }
+      if (sql.includes("s.relkind = 'S'")) {
+        return { rows: [] };
+      }
+      throw new Error(`Unexpected query: ${sql}`);
+    },
+  };
+
+  const meta = await introspectSchemaMetaFromDb(mockClient);
+  const pkQuery = seenQueries.find((q) => q.includes("con.contype = 'p'"));
+  const fkQuery = seenQueries.find((q) => q.includes("con.contype = 'f'"));
+  assert.match(pkQuery, /ARRAY_AGG\(a\.attname::text ORDER BY k\.ord\)/);
+  assert.match(fkQuery, /ARRAY_AGG\(a\.attname::text ORDER BY k\.ord\)/);
+  assert.match(fkQuery, /ARRAY_AGG\(ref_a\.attname::text ORDER BY k\.ord\)/);
+
+  const staff = meta.tableDetails.find((t) => t.tableName === 'user_shop_staff');
+  assert.deepEqual(staff.pkColumns, ['shop_id', 'slot_pos']);
+  assert.deepEqual(meta.fks[0].columns, ['shop_id']);
+  assert.deepEqual(meta.fks[0].refColumns, ['shop_id']);
+});
+
+test('Finding 3: REVOKE/GRANT statements guard optional Supabase roles and revoke sequence from PUBLIC/anon/authenticated', () => {
+  const sql = fs.readFileSync('output/supabase_full_backup.sql', 'utf8');
+  const meta = parseSchemaMetaFromSql(sql);
+  const built = buildSyncSchemaSql({ nodeName: 'tuf', tableMetaList: meta.tableDetails, sequences: meta.sequences });
+
+  // Unconditional PUBLIC & postgres statements
+  assert.match(built.ddlSql, /REVOKE ALL ON TABLE public\.sumi_sync_state FROM PUBLIC;/);
+  assert.match(built.ddlSql, /REVOKE ALL ON TABLE public\.sumi_sync_log FROM PUBLIC;/);
+  assert.match(built.ddlSql, /REVOKE ALL ON SEQUENCE public\.sumi_sync_log_seq_seq FROM PUBLIC;/);
+  assert.match(built.ddlSql, /GRANT ALL PRIVILEGES ON TABLE public\.sumi_sync_state TO postgres;/);
+  assert.match(built.ddlSql, /GRANT ALL PRIVILEGES ON TABLE public\.sumi_sync_log TO postgres;/);
+  assert.match(built.ddlSql, /GRANT USAGE, SELECT, UPDATE ON SEQUENCE public\.sumi_sync_log_seq_seq TO postgres;/);
+
+  // Guarded DO $$ blocks for anon, authenticated, and service_role in both ddlSql and functionsSql
+  for (const role of ['anon', 'authenticated']) {
+    assert.match(built.ddlSql, new RegExp(`IF EXISTS \\(SELECT 1 FROM pg_roles WHERE rolname = '${role}'\\)`, 'i'));
+    assert.match(built.ddlSql, new RegExp(`REVOKE ALL ON SEQUENCE public\\.sumi_sync_log_seq_seq FROM ${role}`, 'i'));
+    assert.match(built.functionsSql, new RegExp(`IF EXISTS \\(SELECT 1 FROM pg_roles WHERE rolname = '${role}'\\)`, 'i'));
+    assert.match(built.functionsSql, new RegExp(`REVOKE ALL ON FUNCTION public\\.rpc_sumi_sync_apply\\(jsonb, jsonb, jsonb\\) FROM ${role}`, 'i'));
+  }
+  assert.match(built.ddlSql, /IF EXISTS \(SELECT 1 FROM pg_roles WHERE rolname = 'service_role'\)/i);
+  assert.match(built.ddlSql, /GRANT USAGE, SELECT, UPDATE ON SEQUENCE public\.sumi_sync_log_seq_seq TO service_role/i);
+  assert.match(built.functionsSql, /IF EXISTS \(SELECT 1 FROM pg_roles WHERE rolname = 'service_role'\)/i);
+  assert.match(built.functionsSql, /GRANT EXECUTE ON FUNCTION public\.fn_sumi_capture_sync_change\(\) TO service_role/i);
+
+  // No unguarded multi-role REVOKE/GRANT referencing anon, authenticated, or service_role
+  assert.ok(!/FROM PUBLIC,\s*anon/i.test(built.ddlSql));
+  assert.ok(!/FROM PUBLIC,\s*anon/i.test(built.functionsSql));
+  assert.ok(!/TO postgres,\s*service_role/i.test(built.ddlSql));
+  assert.ok(!/TO postgres,\s*service_role/i.test(built.functionsSql));
 });

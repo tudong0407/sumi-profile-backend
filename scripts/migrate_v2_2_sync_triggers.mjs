@@ -44,8 +44,17 @@ function unquoteIdent(raw) {
   return s;
 }
 
-function splitIdentList(rawList) {
-  return String(rawList || '')
+export function splitIdentList(rawList) {
+  if (Array.isArray(rawList)) {
+    return rawList.map((s) => unquoteIdent(s)).filter(Boolean);
+  }
+  let str = String(rawList || '').trim();
+  if (!str) return [];
+  if (str.startsWith('{') && str.endsWith('}')) {
+    str = str.slice(1, -1).trim();
+    if (!str) return [];
+  }
+  return str
     .split(',')
     .map((s) => unquoteIdent(s))
     .filter(Boolean);
@@ -505,7 +514,7 @@ export async function introspectSchemaMetaFromDb(client) {
     SELECT
       cls.relname AS table_name,
       con.conname AS constraint_name,
-      ARRAY_AGG(a.attname ORDER BY k.ord) AS pk_columns
+      ARRAY_AGG(a.attname::text ORDER BY k.ord) AS pk_columns
     FROM pg_constraint con
     JOIN pg_class cls ON cls.oid = con.conrelid
     JOIN pg_namespace n ON n.oid = cls.relnamespace
@@ -524,8 +533,8 @@ export async function introspectSchemaMetaFromDb(client) {
       cls.relname AS table_name,
       con.conname AS constraint_name,
       ref_cls.relname AS ref_table,
-      ARRAY_AGG(a.attname ORDER BY k.ord) AS columns,
-      ARRAY_AGG(ref_a.attname ORDER BY k.ord) AS ref_columns
+      ARRAY_AGG(a.attname::text ORDER BY k.ord) AS columns,
+      ARRAY_AGG(ref_a.attname::text ORDER BY k.ord) AS ref_columns
     FROM pg_constraint con
     JOIN pg_class cls ON cls.oid = con.conrelid
     JOIN pg_namespace n ON n.oid = cls.relnamespace
@@ -589,7 +598,7 @@ export async function introspectSchemaMetaFromDb(client) {
   for (const pk of pkRes.rows || []) {
     const detail = tableMap.get(pk.table_name);
     if (!detail) continue;
-    detail.pkColumns = Array.isArray(pk.pk_columns) ? [...pk.pk_columns] : splitIdentList(pk.pk_columns);
+    detail.pkColumns = splitIdentList(pk.pk_columns);
   }
 
   const fks = [];
@@ -597,9 +606,9 @@ export async function introspectSchemaMetaFromDb(client) {
     const fk = {
       constraintName: fkRow.constraint_name,
       table: fkRow.table_name,
-      columns: Array.isArray(fkRow.columns) ? [...fkRow.columns] : splitIdentList(fkRow.columns),
+      columns: splitIdentList(fkRow.columns),
       refTable: fkRow.ref_table,
-      refColumns: Array.isArray(fkRow.ref_columns) ? [...fkRow.ref_columns] : splitIdentList(fkRow.ref_columns),
+      refColumns: splitIdentList(fkRow.ref_columns),
     };
     fks.push(fk);
     const detail = tableMap.get(fk.table);
@@ -756,7 +765,7 @@ function buildSingleTableUpsertBlock(tableMeta, indent = '      ') {
 
 function buildPendingTableDeleteLoop(
   tableMeta,
-  { itemVar = 'v_item', pkVar = 'v_pk', indent = '      ', markFlushed = false } = {},
+  { itemVar = 'v_item', pkVar = 'v_pk', indent = '      ', earlyFlush = false } = {},
 ) {
   const { tableName, columns, pkColumns } = tableMeta;
   const colTypeMap = new Map(columns.map((c) => [c.name, c.type]));
@@ -764,18 +773,45 @@ function buildPendingTableDeleteLoop(
   const pkCheck = buildPkCheckSql(tableName, pkColumns, pkVar);
   const pkWhere = buildPkWhereSql(pkColumns, colTypeMap, pkVar);
 
-  const lines = [
-    `${indent}FOR ${itemVar} IN`,
-    `${indent}  SELECT d.value`,
+  const lines = [];
+  if (earlyFlush) {
+    lines.push(`${indent}v_flushed_any := false;`);
+    lines.push(`${indent}FOR ${itemVar}, v_del_seq, v_del_ord IN`);
+    lines.push(`${indent}  SELECT d.value, COALESCE((d.value ->> 'seq')::bigint, 0), d.ord`);
+  } else {
+    lines.push(`${indent}FOR ${itemVar} IN`);
+    lines.push(`${indent}  SELECT d.value`);
+  }
+
+  lines.push(
     `${indent}  FROM jsonb_array_elements(v_changes) WITH ORDINALITY AS d(value, ord)`,
     `${indent}  WHERE d.value ->> 'table_name' = '${escapeSqlLiteral(tableName)}'`,
     `${indent}    AND upper(btrim(COALESCE(d.value ->> 'op', ''))) = 'D'`,
+  );
+
+  if (earlyFlush) {
+    lines.push(
+      `${indent}    AND (COALESCE((d.value ->> 'seq')::bigint, 0), d.ord) < (COALESCE((v_item ->> 'seq')::bigint, 0), v_item_ord)`,
+    );
+  }
+
+  lines.push(
+    `${indent}    AND NOT ((COALESCE((d.value ->> 'seq')::bigint, 0) || ':' || d.ord) = ANY(v_flushed_delete_keys))`,
     `${indent}    AND NOT EXISTS (`,
     `${indent}      SELECT 1 FROM jsonb_array_elements(v_changes) WITH ORDINALITY AS u(value, u_ord)`,
     `${indent}      WHERE u.value ->> 'table_name' = d.value ->> 'table_name'`,
     `${indent}        AND upper(btrim(COALESCE(u.value ->> 'op', ''))) IN ('I', 'U')`,
     `${indent}        AND COALESCE(u.value -> 'pk_json', u.value -> 'pk', '{}'::jsonb) = COALESCE(d.value -> 'pk_json', d.value -> 'pk', '{}'::jsonb)`,
     `${indent}        AND (COALESCE((u.value ->> 'seq')::bigint, 0), u.u_ord) > (COALESCE((d.value ->> 'seq')::bigint, 0), d.ord)`,
+  );
+
+  if (earlyFlush) {
+    lines.push(
+      `${indent}        AND (COALESCE((u.value ->> 'seq')::bigint, 0), u.u_ord) < (COALESCE((v_item ->> 'seq')::bigint, 0), v_item_ord)`,
+    );
+  }
+
+  lines.push(
     `${indent}    )`,
     `${indent}  ORDER BY COALESCE((d.value ->> 'seq')::bigint, 0) ASC, d.ord ASC`,
     `${indent}LOOP`,
@@ -786,10 +822,37 @@ function buildPendingTableDeleteLoop(
     `${indent}  DELETE FROM ${qTable} WHERE ${pkWhere};`,
     `${indent}  GET DIAGNOSTICS v_rc = ROW_COUNT;`,
     `${indent}  v_deleted_count := v_deleted_count + v_rc;`,
-    `${indent}END LOOP;`,
-  ];
-  if (markFlushed) {
-    lines.push(`${indent}v_flushed_delete_tables := array_append(v_flushed_delete_tables, '${escapeSqlLiteral(tableName)}');`);
+  );
+
+  if (earlyFlush) {
+    lines.push(`${indent}  v_flushed_delete_keys := array_append(v_flushed_delete_keys, (v_del_seq || ':' || v_del_ord));`);
+    lines.push(`${indent}  v_flushed_any := true;`);
+  }
+
+  lines.push(`${indent}END LOOP;`);
+  if (earlyFlush) {
+    lines.push(`${indent}IF NOT v_flushed_any THEN`);
+    lines.push(`${indent}  RAISE;`);
+    lines.push(`${indent}END IF;`);
+  }
+  return lines.join('\n');
+}
+
+function buildRolePrivilegeBlockSql({
+  publicAndPostgresStatements = [],
+  roleStatements = {},
+} = {}) {
+  const lines = [...publicAndPostgresStatements];
+  for (const [roleName, stmts] of Object.entries(roleStatements)) {
+    if (!Array.isArray(stmts) || stmts.length === 0) continue;
+    lines.push(`DO $$`);
+    lines.push(`BEGIN`);
+    lines.push(`  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${escapeSqlLiteral(roleName)}') THEN`);
+    for (const stmt of stmts) {
+      lines.push(`    EXECUTE '${escapeSqlLiteral(stmt.replace(/;\s*$/, ''))}';`);
+    }
+    lines.push(`  END IF;`);
+    lines.push(`END $$;`);
   }
   return lines.join('\n');
 }
@@ -885,11 +948,33 @@ export function buildSyncSchemaSql({
     `ON CONFLICT (id) DO UPDATE SET`,
     `  node_name = EXCLUDED.node_name;`,
     '',
-    `REVOKE ALL ON TABLE public.sumi_sync_state FROM PUBLIC, anon, authenticated;`,
-    `REVOKE ALL ON TABLE public.sumi_sync_log FROM PUBLIC, anon, authenticated;`,
-    `GRANT ALL PRIVILEGES ON TABLE public.sumi_sync_state TO postgres, service_role;`,
-    `GRANT ALL PRIVILEGES ON TABLE public.sumi_sync_log TO postgres, service_role;`,
-    `GRANT USAGE, SELECT, UPDATE ON SEQUENCE public.sumi_sync_log_seq_seq TO postgres, service_role;`,
+    buildRolePrivilegeBlockSql({
+      publicAndPostgresStatements: [
+        `REVOKE ALL ON TABLE public.sumi_sync_state FROM PUBLIC;`,
+        `REVOKE ALL ON TABLE public.sumi_sync_log FROM PUBLIC;`,
+        `REVOKE ALL ON SEQUENCE public.sumi_sync_log_seq_seq FROM PUBLIC;`,
+        `GRANT ALL PRIVILEGES ON TABLE public.sumi_sync_state TO postgres;`,
+        `GRANT ALL PRIVILEGES ON TABLE public.sumi_sync_log TO postgres;`,
+        `GRANT USAGE, SELECT, UPDATE ON SEQUENCE public.sumi_sync_log_seq_seq TO postgres;`,
+      ],
+      roleStatements: {
+        anon: [
+          `REVOKE ALL ON TABLE public.sumi_sync_state FROM anon`,
+          `REVOKE ALL ON TABLE public.sumi_sync_log FROM anon`,
+          `REVOKE ALL ON SEQUENCE public.sumi_sync_log_seq_seq FROM anon`,
+        ],
+        authenticated: [
+          `REVOKE ALL ON TABLE public.sumi_sync_state FROM authenticated`,
+          `REVOKE ALL ON TABLE public.sumi_sync_log FROM authenticated`,
+          `REVOKE ALL ON SEQUENCE public.sumi_sync_log_seq_seq FROM authenticated`,
+        ],
+        service_role: [
+          `GRANT ALL PRIVILEGES ON TABLE public.sumi_sync_state TO service_role`,
+          `GRANT ALL PRIVILEGES ON TABLE public.sumi_sync_log TO service_role`,
+          `GRANT USAGE, SELECT, UPDATE ON SEQUENCE public.sumi_sync_log_seq_seq TO service_role`,
+        ],
+      },
+    }),
   ].join('\n');
 
   // 2. Functions & RPCs SQL
@@ -931,13 +1016,13 @@ export function buildSyncSchemaSql({
       itemVar: 'v_del_item',
       pkVar: 'v_del_pk',
       indent: '              ',
-      markFlushed: true,
+      earlyFlush: true,
     });
 
     return [
       `    IF '${escapeSqlLiteral(tableName)}' = ANY(v_upsert_tables) THEN`,
-      `      FOR v_item IN`,
-      `        SELECT e.value`,
+      `      FOR v_item, v_item_ord IN`,
+      `        SELECT e.value, e.ord`,
       `        FROM jsonb_array_elements(v_changes) WITH ORDINALITY AS e(value, ord)`,
       `        WHERE e.value ->> 'table_name' = '${escapeSqlLiteral(tableName)}'`,
       `          AND upper(btrim(COALESCE(e.value ->> 'op', ''))) IN ('I', 'U')`,
@@ -951,8 +1036,7 @@ export function buildSyncSchemaSql({
       `        IF jsonb_typeof(v_pk) = 'object' THEN`,
       `          v_row := v_row || v_pk;`,
       `        END IF;`,
-      `        v_has_table_deletes := ('${escapeSqlLiteral(tableName)}' = ANY(v_delete_tables))`,
-      `                               AND NOT ('${escapeSqlLiteral(tableName)}' = ANY(v_flushed_delete_tables));`,
+      `        v_has_table_deletes := ('${escapeSqlLiteral(tableName)}' = ANY(v_delete_tables));`,
       `        IF v_has_table_deletes THEN`,
       `          v_retried := false;`,
       `          LOOP`,
@@ -962,7 +1046,7 @@ export function buildSyncSchemaSql({
       `              v_upserted_count := v_upserted_count + v_rc;`,
       `              EXIT;`,
       `            EXCEPTION WHEN unique_violation THEN`,
-      `              IF v_retried OR ('${escapeSqlLiteral(tableName)}' = ANY(v_flushed_delete_tables)) THEN`,
+      `              IF v_retried THEN`,
       `                RAISE;`,
       `              END IF;`,
       `              v_retried := true;`,
@@ -986,11 +1070,11 @@ export function buildSyncSchemaSql({
       itemVar: 'v_item',
       pkVar: 'v_pk',
       indent: '      ',
-      markFlushed: false,
+      earlyFlush: false,
     });
 
     return [
-      `    IF '${escapeSqlLiteral(tableName)}' = ANY(v_delete_tables) AND NOT ('${escapeSqlLiteral(tableName)}' = ANY(v_flushed_delete_tables)) THEN`,
+      `    IF '${escapeSqlLiteral(tableName)}' = ANY(v_delete_tables) THEN`,
       deleteLoop,
       `    END IF;`,
     ].join('\n');
@@ -1141,13 +1225,17 @@ export function buildSyncSchemaSql({
     `  v_revert_tables TEXT[] := ARRAY[]::TEXT[];`,
     `  v_upsert_tables TEXT[] := ARRAY[]::TEXT[];`,
     `  v_delete_tables TEXT[] := ARRAY[]::TEXT[];`,
-    `  v_flushed_delete_tables TEXT[] := ARRAY[]::TEXT[];`,
+    `  v_flushed_delete_keys TEXT[] := ARRAY[]::TEXT[];`,
     `  v_has_table_deletes BOOLEAN := false;`,
     `  v_retried BOOLEAN := false;`,
+    `  v_flushed_any BOOLEAN := false;`,
     `  v_unknown_table TEXT;`,
     `  v_bad_op TEXT;`,
     `  v_item JSONB;`,
+    `  v_item_ord BIGINT := 0;`,
     `  v_del_item JSONB;`,
+    `  v_del_seq BIGINT := 0;`,
+    `  v_del_ord BIGINT := 0;`,
     `  v_pk JSONB;`,
     `  v_del_pk JSONB;`,
     `  v_row JSONB;`,
@@ -1314,12 +1402,33 @@ export function buildSyncSchemaSql({
     `END;`,
     `$function$;`,
     '',
-    `REVOKE ALL ON FUNCTION public.fn_sumi_capture_sync_change() FROM PUBLIC, anon, authenticated;`,
-    `REVOKE ALL ON FUNCTION public.rpc_sumi_sync_apply(jsonb, jsonb, jsonb) FROM PUBLIC, anon, authenticated;`,
-    `REVOKE ALL ON FUNCTION public.rpc_sumi_sync_pull(bigint, integer) FROM PUBLIC, anon, authenticated;`,
-    `GRANT EXECUTE ON FUNCTION public.fn_sumi_capture_sync_change() TO postgres, service_role;`,
-    `GRANT EXECUTE ON FUNCTION public.rpc_sumi_sync_apply(jsonb, jsonb, jsonb) TO postgres, service_role;`,
-    `GRANT EXECUTE ON FUNCTION public.rpc_sumi_sync_pull(bigint, integer) TO postgres, service_role;`,
+    buildRolePrivilegeBlockSql({
+      publicAndPostgresStatements: [
+        `REVOKE ALL ON FUNCTION public.fn_sumi_capture_sync_change() FROM PUBLIC;`,
+        `REVOKE ALL ON FUNCTION public.rpc_sumi_sync_apply(jsonb, jsonb, jsonb) FROM PUBLIC;`,
+        `REVOKE ALL ON FUNCTION public.rpc_sumi_sync_pull(bigint, integer) FROM PUBLIC;`,
+        `GRANT EXECUTE ON FUNCTION public.fn_sumi_capture_sync_change() TO postgres;`,
+        `GRANT EXECUTE ON FUNCTION public.rpc_sumi_sync_apply(jsonb, jsonb, jsonb) TO postgres;`,
+        `GRANT EXECUTE ON FUNCTION public.rpc_sumi_sync_pull(bigint, integer) TO postgres;`,
+      ],
+      roleStatements: {
+        anon: [
+          `REVOKE ALL ON FUNCTION public.fn_sumi_capture_sync_change() FROM anon`,
+          `REVOKE ALL ON FUNCTION public.rpc_sumi_sync_apply(jsonb, jsonb, jsonb) FROM anon`,
+          `REVOKE ALL ON FUNCTION public.rpc_sumi_sync_pull(bigint, integer) FROM anon`,
+        ],
+        authenticated: [
+          `REVOKE ALL ON FUNCTION public.fn_sumi_capture_sync_change() FROM authenticated`,
+          `REVOKE ALL ON FUNCTION public.rpc_sumi_sync_apply(jsonb, jsonb, jsonb) FROM authenticated`,
+          `REVOKE ALL ON FUNCTION public.rpc_sumi_sync_pull(bigint, integer) FROM authenticated`,
+        ],
+        service_role: [
+          `GRANT EXECUTE ON FUNCTION public.fn_sumi_capture_sync_change() TO service_role`,
+          `GRANT EXECUTE ON FUNCTION public.rpc_sumi_sync_apply(jsonb, jsonb, jsonb) TO service_role`,
+          `GRANT EXECUTE ON FUNCTION public.rpc_sumi_sync_pull(bigint, integer) TO service_role`,
+        ],
+      },
+    }),
   ].join('\n');
 
   // 3. Triggers on all gameplay tables (in deterministic upsertOrder)
