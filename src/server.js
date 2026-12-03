@@ -54,6 +54,7 @@ import {
   convertExpToLinhThach,
   rollGacha,
   claimDarkHandRoll,
+  autoRollGacha,
   sendGift,
   cleanupExpiredRoles,
   getAutoSellConfig,
@@ -4091,6 +4092,27 @@ app.post('/api/roll/dark-hand/claim', requireBackendApiKey, requireUpdateAck, as
     return respondSafe200(res, await claimDarkHandRoll(b.userId, getCleanParam(b.escrowId, b.escrow_id)), 'Đẩy Lùi Tay Hắc Ám');
   } catch (err) {
     return respondSafe200(res, { success: false, message: err.message }, 'Lỗi Tay Hắc Ám');
+  }
+});
+
+app.post('/api/roll/autoroll', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id);
+    const result = await autoRollGacha(uid, {
+      pool: getCleanParam(b.pool, getCleanParam(b.loai, 'equipment')),
+      target: getCleanParam(b.target, getCleanParam(b.muc_tieu, 'mythic')),
+      maxRolls: getCleanParam(b.maxRolls, getCleanParam(b.toi_da, '350')),
+      reserveLt: getCleanParam(b.reserveLt, getCleanParam(b.giu_lai_lt, '0')),
+      autosellPreset: getCleanParam(b.autosellPreset, getCleanParam(b.tu_ban_rac, 'default')),
+      useTicket: getCleanParam(b.useTicket, getCleanParam(b.dung_ve, 'false')),
+      username: getCleanParam(b.username),
+      fallbackUsername: getCleanParam(b.fallbackUsername),
+      avatarUrl: getCleanParam(b.avatarUrl),
+    });
+    return respondSafe200(res, result, 'Auto-Roll Gacha');
+  } catch (err) {
+    return respondSafe200(res, { success: false, message: err.message }, 'Lỗi Auto-Roll');
   }
 });
 

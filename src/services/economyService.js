@@ -1866,6 +1866,241 @@ export async function rollGacha(userId, options = {}) {
   }, { priority: Boolean(options.priorityLock) });
 }
 
+const AUTO_ROLL_COOLDOWN_MS = 15_000;
+const autoRollCooldowns = new Map();
+
+export function clearAutoRollCooldownForTest() {
+  autoRollCooldowns.clear();
+}
+
+function normalizeAutoRollPool(raw) {
+  const s = String(raw || 'equipment').trim().toLowerCase();
+  if (['pet', 'linh_thu', 'linhthu'].includes(s)) return 'pet';
+  if (['domain', 'linh_vuc', 'linhvuc', 'lanh_dia'].includes(s)) return 'domain';
+  if (['role', 'quyen_nang'].includes(s)) return 'role';
+  return 'equipment';
+}
+
+function normalizeAutoRollTarget(raw) {
+  const s = String(raw || 'mythic').trim().toLowerCase();
+  if (['epic', 'tien_pham'].includes(s)) return 'epic';
+  if (['unique', 'doc_nhat'].includes(s)) return 'unique';
+  if (['permanent_role', 'vinh_vien', 'role_vinh_vien'].includes(s)) return 'permanent_role';
+  return 'mythic';
+}
+
+function normalizeAutoRollMax(raw) {
+  const n = Number(raw);
+  if ([100, 350, 500, 1000].includes(n)) return n;
+  return 350;
+}
+
+function isAutoRollResultHit(item, target) {
+  if (!item) return false;
+  if (target === 'permanent_role') {
+    return Boolean(item.is_permanent) || item.duration_days === null || item.duration_days === 0;
+  }
+  const rk = String(item.rarity_key || '').toLowerCase();
+  if (target === 'epic') return ['epic', 'mythic', 'unique', 'supreme', 'hon_nguyen'].includes(rk);
+  if (target === 'mythic') return ['mythic', 'unique', 'supreme', 'hon_nguyen'].includes(rk);
+  if (target === 'unique') return ['unique', 'supreme', 'hon_nguyen'].includes(rk);
+  return false;
+}
+
+async function countLiveUnownedUnique(cleanId, pool) {
+  if (!supabase) return 0;
+  if (pool === 'equipment') {
+    const uniqueIds = [...(MYTHIC_UNIQUE_ITEM_IDS || [])];
+    const { data } = await supabase.from('user_pet_items').select('item_id').eq('user_id', cleanId).in('item_id', uniqueIds);
+    const owned = new Set((data || []).map((r) => r.item_id));
+    return uniqueIds.filter((id) => !owned.has(id)).length;
+  }
+  if (pool === 'pet') {
+    const uniqueTypes = [...(MYTHIC_UNIQUE_PET_TYPES || [])];
+    const { data } = await supabase.from('user_pets').select('pet_type').eq('user_id', cleanId).in('pet_type', uniqueTypes);
+    const owned = new Set((data || []).map((r) => r.pet_type));
+    return uniqueTypes.filter((t) => !owned.has(t)).length;
+  }
+  if (pool === 'domain') {
+    const uniqueDom = [
+      ...(MYTHIC_UNIQUE_DOMAIN_IDS || []),
+      ...(MYTHIC_UNIQUE_SENSE_IDS || []),
+      ...(MYTHIC_UNIQUE_REALM_IDS || []),
+    ];
+    const { data } = await supabase.from('user_domains').select('entity_id').eq('user_id', cleanId).in('entity_id', uniqueDom);
+    const owned = new Set((data || []).map((r) => r.entity_id));
+    return uniqueDom.filter((id) => !owned.has(id)).length;
+  }
+  return 0;
+}
+
+export async function autoRollGacha(userId, options = {}) {
+  const cleanId = sanitizeUserId(userId);
+  if (!cleanId) {
+    return { success: false, status: 400, total_lt_spent: 0, rolls_executed: 0, message: 'ID người dùng không hợp lệ.' };
+  }
+
+  const pool = normalizeAutoRollPool(options.pool);
+  const target = normalizeAutoRollTarget(options.target);
+  const maxRolls = normalizeAutoRollMax(options.maxRolls);
+  const reserveLt = Math.max(0, Math.floor(Number(options.reserveLt || 0) || 0));
+  const useTicket = Boolean(options.useTicket === true || String(options.useTicket).toLowerCase() === 'true');
+  const autosellPreset = String(options.autosellPreset || 'default').trim().toLowerCase();
+
+  const nowMs = options.now ? new Date(options.now).getTime() : Date.now();
+  if (!options.skipCooldown) {
+    const lastMs = autoRollCooldowns.get(cleanId) || 0;
+    const remMs = AUTO_ROLL_COOLDOWN_MS - (nowMs - lastMs);
+    if (remMs > 0) {
+      return {
+        success: false,
+        status: 429,
+        total_lt_spent: 0,
+        rolls_executed: 0,
+        message: `Auto-Roll đang hồi chiêu — vui lòng chờ **${Math.ceil(remMs / 1000)}s** nữa.`,
+      };
+    }
+    autoRollCooldowns.set(cleanId, nowMs);
+  }
+
+  const testCtx = options.testCtx || null;
+
+  if (target === 'unique') {
+    const unowned = testCtx?.countUnownedUnique
+      ? await testCtx.countUnownedUnique()
+      : await countLiveUnownedUnique(cleanId, pool);
+    if (unowned <= 0) {
+      return {
+        success: false,
+        status: 400,
+        pool,
+        target,
+        target_hit: false,
+        rolls_executed: 0,
+        base_lt_spent: 0,
+        surcharge_lt: 0,
+        total_lt_spent: 0,
+        message: `Bạn đã sở hữu toàn bộ vật phẩm **Độc Nhất** trong kho \`${pool}\` nên Auto-Roll đã dừng ngay (` + '0 LT' + ').',
+      };
+    }
+  }
+
+  const getBalance = testCtx?.getBalance || (async () => {
+    const { user } = await ensureUserInitialized(cleanId, { username: options.username, avatarUrl: options.avatarUrl });
+    return Number(user?.linh_thach || 0);
+  });
+
+  const runBatch = testCtx?.runBatch || ((batchCount) => rollGacha(cleanId, {
+    pool,
+    count: batchCount,
+    useTicket,
+    skipDarkHand: true,
+    autosellOverride: autosellPreset !== 'default' ? autosellPreset : undefined,
+    username: options.username,
+    fallbackUsername: options.fallbackUsername,
+    avatarUrl: options.avatarUrl,
+  }));
+
+  let rollsExecuted = 0;
+  let baseLtSpent = 0;
+  let refundLt = 0;
+  let autosellLt = 0;
+  let targetHit = false;
+  let stopReason = `Đạt giới hạn ${maxRolls} lượt`;
+  let finalBalance = await getBalance();
+  const hitItems = [];
+  const roleIdSet = new Set();
+
+  while (rollsExecuted < maxRolls) {
+    const remaining = maxRolls - rollsExecuted;
+    const batchCount = remaining >= 10 ? 10 : 1;
+    const estBatchLt = useTicket ? 0 : (batchCount === 10 ? 450 : 50);
+
+    if (!useTicket && finalBalance - reserveLt < Math.ceil(estBatchLt * 1.05)) {
+      stopReason = reserveLt > 0
+        ? `Đạt ngưỡng giữ lại ${reserveLt.toLocaleString('vi-VN')} LT`
+        : 'Không đủ Linh Thạch cho lượt kế tiếp';
+      break;
+    }
+
+    const batchRes = await runBatch(batchCount);
+    if (!batchRes?.success) {
+      stopReason = batchRes?.message || 'Dừng sớm';
+      break;
+    }
+
+    rollsExecuted += batchCount;
+    if (batchRes.paid_with === 'linh_thach') {
+      baseLtSpent += Number(batchRes.cost || 0);
+    }
+    refundLt += Number(batchRes.refund_linh_thach || 0);
+    autosellLt += Number(batchRes.autosell_linh_thach || 0);
+    if (batchRes.linh_thach !== undefined) {
+      finalBalance = Number(batchRes.linh_thach);
+    }
+    for (const rid of (batchRes.add_role_ids || [])) {
+      if (rid) roleIdSet.add(String(rid));
+    }
+
+    const matched = (batchRes.results || []).filter((item) => isAutoRollResultHit(item, target));
+    if (matched.length > 0) {
+      targetHit = true;
+      hitItems.push(...matched);
+      stopReason = `Đã trúng mục tiêu (${target})`;
+      break;
+    }
+  }
+
+  const surchargeLt = baseLtSpent > 0 ? Math.ceil(baseLtSpent * 0.05) : 0;
+  if (surchargeLt > 0) {
+    if (testCtx?.deductFee) {
+      finalBalance = await testCtx.deductFee(surchargeLt);
+    } else if (supabase) {
+      const nextBal = Math.max(0, finalBalance - surchargeLt);
+      await supabase
+        .from('users')
+        .update({ linh_thach: nextBal, updated_at: new Date().toISOString() })
+        .eq('user_id', cleanId);
+      finalBalance = nextBal;
+    }
+  }
+
+  const totalLtSpent = baseLtSpent + surchargeLt;
+  const roleIdsList = [...roleIdSet];
+  const hitNames = hitItems.slice(0, 5).map((h) => h.name || h.item_name || h.pet_name || h.domain_name || h.role_name || target).join(', ');
+  const title = `${em('su_sparkle')} KẾT QUẢ AUTO-ROLL (${pool.toUpperCase()})`;
+  const descLines = [
+    `• **Trạng thái:** ${targetHit ? `TRÚNG MỤC TIÊU: **${hitNames}**` : stopReason}`,
+    `• **Số lượt đã quay:** \`${rollsExecuted}/${maxRolls}\` lượt`,
+    `• **Chi phí quay:** \`${baseLtSpent.toLocaleString('vi-VN')} LT\` + **Phụ phí Auto-Roll (+5%):** \`${surchargeLt.toLocaleString('vi-VN')} LT\` = **Tổng:** \`${totalLtSpent.toLocaleString('vi-VN')} LT\``,
+    `• **Tự bán rác / Hoàn trùng:** \`+${(autosellLt + refundLt).toLocaleString('vi-VN')} LT\``,
+    `• **Số dư còn lại:** \`${Number(finalBalance || 0).toLocaleString('vi-VN')} LT\``,
+  ];
+
+  return {
+    success: true,
+    status: 200,
+    pool,
+    target,
+    target_hit: targetHit,
+    stop_reason: stopReason,
+    rolls_executed: rollsExecuted,
+    base_lt_spent: baseLtSpent,
+    surcharge_lt: surchargeLt,
+    total_lt_spent: totalLtSpent,
+    autosell_lt: autosellLt,
+    refund_lt: refundLt,
+    linh_thach: finalBalance,
+    linh_thach_fmt: Number(finalBalance || 0).toLocaleString('vi-VN'),
+    add_role_ids: roleIdsList,
+    add_role_csv: roleIdsList.join(','),
+    has_roles: roleIdsList.length > 0 ? 'true' : 'false',
+    title,
+    description: descLines.join('\n'),
+    message: descLines.join('\n'),
+  };
+}
+
 function normalizeGiftType(rawType) {
   const s = String(rawType || '').trim().toLowerCase();
   if (s === 'linh_thach' || s === 'lt' || s === 'linhthach') return 'linh_thach';

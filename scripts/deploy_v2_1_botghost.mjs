@@ -900,6 +900,110 @@ export function buildWikiPortalV21Command() {
   return { name: 'wiki', kind: 'slash', groupId: GA_GROUP_ID, enabled: true, elements: gb.elements() };
 }
 
+// ============================================================================
+// TASK 10: /autoroll (Hướng A • Tự Động Quay Gacha • Phụ Phí +5%)
+// ============================================================================
+export function buildAutoRollV21Command() {
+  const gb = new GraphBuilder();
+  gb.rootSlash('autoroll', 'Tự động quay Gacha tới khi trúng mục tiêu (+5% phí tiện ích) (/autoroll)', { ephemeral: false });
+  gb.errorHandlerWait();
+
+  gb.option('loai', 'string', 'Chọn kho muốn quay tự động', {
+    required: true,
+    choices: [
+      { name: 'Pháp Bảo', value: 'equipment' },
+      { name: 'Linh Thú', value: 'pet' },
+      { name: 'Lãnh Địa', value: 'domain' },
+      { name: 'Role Quyền Năng', value: 'role' },
+    ],
+  });
+  gb.option('muc_tieu', 'string', 'Mục tiêu dừng Auto-Roll', {
+    required: true,
+    choices: [
+      { name: 'Tiên Phẩm trở lên', value: 'epic' },
+      { name: 'Thần Thoại trở lên', value: 'mythic' },
+      { name: 'Độc Nhất', value: 'unique' },
+      { name: 'Role Vĩnh Viễn', value: 'permanent_role' },
+    ],
+  });
+  gb.option('toi_da', 'string', 'Giới hạn số lượt quay tối đa (mặc định: 350)', {
+    required: false,
+    choices: ['100', '350', '500', '1000'],
+  });
+  gb.option('giu_lai_lt', 'string', 'Số Linh Thạch tối thiểu muốn giữ lại (mặc định: 0)', {
+    required: false,
+  });
+  gb.option('tu_ban_rac', 'string', 'Tự động bán rác tạm thời trong phiên này', {
+    required: false,
+    choices: ['default', 'common_rare', 'common_rare_epic'],
+  });
+  gb.option('dung_ve', 'string', 'Dùng Vé Quay miễn phí nếu có (0% phụ phí)', {
+    required: false,
+    choices: ['false', 'true'],
+  });
+
+  const ackMsg = embedMsg(
+    gb,
+    'ar_ack',
+    {
+      title: `${em('su_sparkle')} Đang chạy Auto-Roll...`,
+      description: 'Đang quay gộp phía server và kiểm tra mục tiêu của bạn...',
+      color: '#a855f7',
+      actionId: 'ar_ack',
+    },
+    { x: 400, y: 120 },
+  );
+
+  const arApi = apiAction(
+    gb,
+    'ar_run_api',
+    'ar_res',
+    'POST',
+    `${BACKEND_BASE}/api/roll/autoroll`,
+    JSON.stringify({
+      userId: '{user_id}',
+      username: '{user_name}',
+      pool: '{option_loai}',
+      target: '{option_muc_tieu}',
+      maxRolls: '{option_toi_da}',
+      reserveLt: '{option_giu_lai_lt}',
+      autosellPreset: '{option_tu_ban_rac}',
+      useTicket: '{option_dung_ve}',
+    }),
+    { x: 400, y: 260 },
+  );
+
+  const cOk = gb.cmp('ar_ok_cond', '{ar_res.response.success}', 'true', 'equal_to', { ignoreCase: true }, { x: 400, y: 400 });
+  const okMsg = embedMsg(
+    gb,
+    'ar_ok_msg',
+    {
+      title: '{ar_res.response.title}',
+      description: '{ar_res.response.description}',
+      color: '#10b981',
+      editId: 'ar_ack',
+    },
+    { x: 240, y: 560 },
+  );
+  const errMsg = embedMsg(
+    gb,
+    'ar_err_msg',
+    {
+      title: `${em('su_sparkle')} KHÔNG THỂ CHẠY AUTO-ROLL`,
+      description: '{ar_res.response.message}',
+      color: '#ef4444',
+      editId: 'ar_ack',
+    },
+    { x: 560, y: 560 },
+  );
+
+  gb.chain(['root', ackMsg, arApi, cOk.condId]);
+  gb.link(cOk.yes, okMsg);
+  gb.link(cOk.no, errMsg);
+
+  return { name: 'autoroll', kind: 'slash', groupId: GA_GROUP_ID, enabled: true, elements: gb.elements() };
+}
+
 async function main() {
   const apply = process.argv.includes('--apply');
   const dryRun = process.argv.includes('--dry-run') || !apply;
@@ -911,6 +1015,7 @@ async function main() {
     quanli: buildQuanliV21Command,
     testbuild: buildTestBuildV21Command,
     wiki: buildWikiPortalV21Command,
+    autoroll: buildAutoRollV21Command,
   };
 
   const targets = only === 'all' ? Object.keys(builders) : [only];
