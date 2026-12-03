@@ -3349,7 +3349,8 @@ function normalizeEvolutionEndpointPayload(result = {}) {
 
 app.get('/api/tienhoa/hub/:userId', requireUpdateAck, async (req, res) => {
   try {
-    const result = await getEvolutionHub(req.params.userId);
+    const tab = getCleanParam(req.query.tab) || 'overview';
+    const result = await getEvolutionHub(req.params.userId, { tab });
     const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : (result.status || 200);
     return res.status(httpStatus).json(normalizeEvolutionEndpointPayload(result));
   } catch (err) {
