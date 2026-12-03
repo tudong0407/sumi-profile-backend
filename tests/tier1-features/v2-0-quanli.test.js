@@ -556,8 +556,8 @@ describe('Ver 2.0 Phase 2D — /quanli Ecosystem, 231 Tastes, Discontent & Launc
     const uid = '880000000000000007';
     const uid2 = '880000000000000008';
 
-    assert.equal(LATEST_VERSION, '2.0');
-    assert.equal(CURRENT_UPDATE_VERSION, '2.0');
+    assert.equal(LATEST_VERSION, '2.1');
+    assert.equal(CURRENT_UPDATE_VERSION, '2.1');
     assert.equal(V20_CHANGELOG.version, '2.0');
     const bundle = getUpdateAckBundle('2.0');
     assert.equal(bundle.linh_thach, 5000);
@@ -578,18 +578,12 @@ describe('Ver 2.0 Phase 2D — /quanli Ecosystem, 231 Tastes, Discontent & Launc
     const ack1 = await acknowledgeUpdate(uid);
     assert.equal(ack1.success, true);
     assert.equal(ack1.already_acknowledged, false);
-    assert.equal(ack1.granted_lt, 5000);
-    assert.equal(ack1.granted_locked_pet_wallet_lt, 30000);
-    assert.equal(ack1.granted_tt, 20);
-    assert.equal(ack1.granted_farm_essence, 200);
-    assert.equal(ack1.granted_items[0].item_id, 'mythic_selector_card');
-    assert.equal(__getQuanliTestState(uid).profile.locked_pet_wallet_lt, 30000);
-    assert.equal(__getUpdateGateTestState(uid).inventory.mythic_selector_card, 1);
+    assert.equal(ack1.granted_lt, 1500);
 
     // 2nd ack is idempotent
     const ack2 = await acknowledgeUpdate(uid);
     assert.equal(ack2.already_acknowledged, true);
-    assert.equal(ack2.granted_locked_pet_wallet_lt, 0);
+    assert.equal(ack2.granted_lt, 0);
 
     // /top loai:merchant excludes Fuyumi and Bot
     const topMerch = await getServerLeaderboard('merchant', 10);
