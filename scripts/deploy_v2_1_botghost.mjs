@@ -696,26 +696,35 @@ export function buildQuanliV21Command() {
     const chainNodes = [];
     if (br.modal) {
       chainNodes.push(
-        multiModalAct(gb, `ql_mod_${br.key}`, `ql_m_${br.key}`, br.modal.title, br.modal.fields, { x: bx, y: 1200 }),
+        multiModalAct(gb, `ql_mod_${br.key}`, `ql_m_${br.key}`, br.modal.title, br.modal.fields, { x: bx, y: 1180 }),
       );
     }
-    const apiNode = apiAction(gb, `ql_api_${br.key}`, `ql_res_${br.key}`, 'POST', `${BACKEND_BASE}/api/quanli/action`, JSON.stringify(br.body), { x: bx, y: 1340 });
+    const ackId = `ql_ack_${br.key}`;
+    const branchAck = embedMsg(gb, ackId, {
+      title: `${em('su_sparkle')} ${br.title}`,
+      description: 'Đang xử lý yêu cầu trên máy chủ...',
+      color: br.color,
+      ephemeral: true,
+      actionId: ackId,
+    }, { x: bx, y: 1300 });
+    const apiNode = apiAction(gb, `ql_api_${br.key}`, `ql_res_${br.key}`, 'POST', `${BACKEND_BASE}/api/quanli/action`, JSON.stringify(br.body), { x: bx, y: 1420 });
     const msgNode = embedMsg(gb, `ql_msg_${br.key}`, {
       title: `${em('su_sparkle')} ${br.title}`,
       description: `{ql_res_${br.key}.response.message}`,
       color: br.color,
+      editId: ackId,
       ephemeral: true,
-    }, { x: bx, y: 1480 });
-    chainNodes.push(apiNode, msgNode);
+    }, { x: bx, y: 1550 });
+    chainNodes.push(branchAck, apiNode, msgNode);
     gb.link(brNode, chainNodes[0]);
     gb.chain(chainNodes);
   });
 
-  // Row 2 quick 1-click buttons + LINK button
-  const bClaim = gb.advBtn('ql_btn_claim', hubMsg, btnCfg('Thu Doanh Thu', '3', 'ql_claim_all', '2', '1', 'hide', 'user', 'su_linhthach'), { x: 150, y: 740 });
-  const bUnlock = gb.advBtn('ql_btn_unlock', hubMsg, btnCfg('Mở Khóa Ô Quán', '1', 'ql_unlock_slot', '2', '2', 'hide', 'user', 'su_sparkle'), { x: 420, y: 740 });
-  const bVac = gb.advBtn('ql_btn_vac', hubMsg, btnCfg('Nghỉ Phép Quán', '2', 'ql_vacation', '2', '3', 'hide', 'user', 'su_pet_paw'), { x: 690, y: 740 });
-  const bLogs = gb.advBtn('ql_btn_logs', hubMsg, btnCfg('Sổ Khách Quý', '2', 'ql_logs', '2', '4', 'hide', 'user', 'shop_guestbook'), { x: 960, y: 740 });
+  // Row 2 quick 1-click buttons + LINK button (immediate defer/ack so Discord never hits 3s timeout)
+  const bClaim = gb.advBtn('ql_btn_claim', hubMsg, btnCfg('Thu Doanh Thu', '3', 'ql_claim_all', '2', '1', 'show', 'user', 'su_linhthach'), { x: 150, y: 740 });
+  const bUnlock = gb.advBtn('ql_btn_unlock', hubMsg, btnCfg('Mở Khóa Ô Quán', '1', 'ql_unlock_slot', '2', '2', 'show', 'user', 'su_sparkle'), { x: 420, y: 740 });
+  const bVac = gb.advBtn('ql_btn_vac', hubMsg, btnCfg('Nghỉ Phép Quán', '2', 'ql_vacation', '2', '3', 'show', 'user', 'su_pet_paw'), { x: 690, y: 740 });
+  const bLogs = gb.advBtn('ql_btn_logs', hubMsg, btnCfg('Sổ Khách Quý', '2', 'ql_logs', '2', '4', 'show', 'user', 'shop_guestbook'), { x: 960, y: 740 });
   const wikiEmoji = uidId('su_wiki_scroll');
   gb.advBtn('ql_btn_web', hubMsg, {
     label: 'Web Wiki /quanli',
@@ -727,21 +736,25 @@ export function buildQuanliV21Command() {
     orderComponent: true,
   }, { x: 1230, y: 740 });
 
-  const claimApi = apiAction(gb, 'ql_claim_api', 'ql_claim_res', 'POST', `${BACKEND_BASE}/api/quanli/action`, JSON.stringify({ userId: '{user_id}', action: 'claim_all' }), { x: 150, y: 900 });
-  const claimMsg = embedMsg(gb, 'ql_claim_msg', { title: `${em('su_linhthach')} THU DOANH THU QUÁN`, description: '{ql_claim_res.response.message}', color: '#10b981', ephemeral: true }, { x: 150, y: 1040 });
-  gb.chain([bClaim, claimApi, claimMsg]);
+  const claimAck = embedMsg(gb, 'ql_claim_ack', { title: `${em('su_linhthach')} ĐANG THU DOANH THU...`, description: 'Đang tổng kết & thu Linh Thạch các quán...', color: '#10b981', ephemeral: true, actionId: 'ql_claim_ack' }, { x: 150, y: 840 });
+  const claimApi = apiAction(gb, 'ql_claim_api', 'ql_claim_res', 'POST', `${BACKEND_BASE}/api/quanli/action`, JSON.stringify({ userId: '{user_id}', action: 'claim_all' }), { x: 150, y: 950 });
+  const claimMsg = embedMsg(gb, 'ql_claim_msg', { title: `${em('su_linhthach')} THU DOANH THU QUÁN`, description: '{ql_claim_res.response.message}', color: '#10b981', editId: 'ql_claim_ack', ephemeral: true }, { x: 150, y: 1080 });
+  gb.chain([bClaim, claimAck, claimApi, claimMsg]);
 
-  const unlockApi = apiAction(gb, 'ql_unlock_api', 'ql_unlock_res', 'POST', `${BACKEND_BASE}/api/quanli/action`, JSON.stringify({ userId: '{user_id}', action: 'unlock_slot' }), { x: 420, y: 900 });
-  const unlockMsg = embedMsg(gb, 'ql_unlock_msg', { title: `${em('su_sparkle')} MỞ KHÓA Ô QUÁN`, description: '{ql_unlock_res.response.message}', color: '#8b5cf6', ephemeral: true }, { x: 420, y: 1040 });
-  gb.chain([bUnlock, unlockApi, unlockMsg]);
+  const unlockAck = embedMsg(gb, 'ql_unlock_ack', { title: `${em('su_sparkle')} ĐANG MỞ KHÓA Ô QUÁN...`, description: 'Đang kiểm tra Level & Linh Thạch...', color: '#8b5cf6', ephemeral: true, actionId: 'ql_unlock_ack' }, { x: 420, y: 840 });
+  const unlockApi = apiAction(gb, 'ql_unlock_api', 'ql_unlock_res', 'POST', `${BACKEND_BASE}/api/quanli/action`, JSON.stringify({ userId: '{user_id}', action: 'unlock_slot' }), { x: 420, y: 950 });
+  const unlockMsg = embedMsg(gb, 'ql_unlock_msg', { title: `${em('su_sparkle')} MỞ KHÓA Ô QUÁN`, description: '{ql_unlock_res.response.message}', color: '#8b5cf6', editId: 'ql_unlock_ack', ephemeral: true }, { x: 420, y: 1080 });
+  gb.chain([bUnlock, unlockAck, unlockApi, unlockMsg]);
 
-  const vacApi = apiAction(gb, 'ql_vac_api', 'ql_vac_res', 'POST', `${BACKEND_BASE}/api/quanli/action`, JSON.stringify({ userId: '{user_id}', action: 'vacation_toggle' }), { x: 690, y: 900 });
-  const vacMsg = embedMsg(gb, 'ql_vac_msg', { title: `${em('su_pet_paw')} CHẾ ĐỘ NGHỈ PHÉP`, description: '{ql_vac_res.response.message}', color: '#f59e0b', ephemeral: true }, { x: 690, y: 1040 });
-  gb.chain([bVac, vacApi, vacMsg]);
+  const vacAck = embedMsg(gb, 'ql_vac_ack', { title: `${em('su_pet_paw')} ĐANG CẬP NHẬT NGHỈ PHÉP...`, description: 'Đang chuyển trạng thái Nghỉ Phép & đóng băng hao mòn...', color: '#f59e0b', ephemeral: true, actionId: 'ql_vac_ack' }, { x: 690, y: 840 });
+  const vacApi = apiAction(gb, 'ql_vac_api', 'ql_vac_res', 'POST', `${BACKEND_BASE}/api/quanli/action`, JSON.stringify({ userId: '{user_id}', action: 'vacation_toggle' }), { x: 690, y: 950 });
+  const vacMsg = embedMsg(gb, 'ql_vac_msg', { title: `${em('su_pet_paw')} CHẾ ĐỘ NGHỈ PHÉP`, description: '{ql_vac_res.response.message}', color: '#f59e0b', editId: 'ql_vac_ack', ephemeral: true }, { x: 690, y: 1080 });
+  gb.chain([bVac, vacAck, vacApi, vacMsg]);
 
-  const logsApi = apiAction(gb, 'ql_logs_api', 'ql_logs_res', 'POST', `${BACKEND_BASE}/api/quanli/logs`, JSON.stringify({ userId: '{user_id}' }), { x: 960, y: 900 });
-  const logsMsg = embedMsg(gb, 'ql_logs_msg', { title: '{ql_logs_res.response.title}', description: '{ql_logs_res.response.message}', color: '#6366f1', ephemeral: true }, { x: 960, y: 1040 });
-  gb.chain([bLogs, logsApi, logsMsg]);
+  const logsAck = embedMsg(gb, 'ql_logs_ack', { title: `${em('shop_guestbook', em('su_wiki_scroll'))} ĐANG MỞ SỔ KHÁCH QUÝ...`, description: 'Đang tải danh sách khách quý & danh hiệu...', color: '#6366f1', ephemeral: true, actionId: 'ql_logs_ack' }, { x: 960, y: 840 });
+  const logsApi = apiAction(gb, 'ql_logs_api', 'ql_logs_res', 'POST', `${BACKEND_BASE}/api/quanli/logs`, JSON.stringify({ userId: '{user_id}' }), { x: 960, y: 950 });
+  const logsMsg = embedMsg(gb, 'ql_logs_msg', { title: '{ql_logs_res.response.title}', description: '{ql_logs_res.response.message}', color: '#6366f1', editId: 'ql_logs_ack', ephemeral: true }, { x: 960, y: 1080 });
+  gb.chain([bLogs, logsAck, logsApi, logsMsg]);
 
   return { name: 'quanli', kind: 'slash', groupId: GA_GROUP_ID, enabled: true, elements: gb.elements() };
 }
