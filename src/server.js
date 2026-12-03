@@ -307,6 +307,12 @@ import { renderProfileCard } from './canvas/profileRenderer.js';
 import { renderRankCard } from './canvas/rankRenderer.js';
 import { renderBattleCard } from './canvas/battleRenderer.js';
 import { supabase } from './config/supabase.js';
+import {
+  getBootGitSha,
+  performSelfUpdate,
+  startAutoSyncPoller,
+  verifySyncToken,
+} from './services/autoSyncService.js';
 
 dotenv.config();
 
@@ -677,6 +683,7 @@ app.get('/health', (req, res) => {
     service: 'sumi-profile-backend',
     version: '1.0.0',
     update_version: LATEST_VERSION,
+    git_sha: getBootGitSha(PROJECT_ROOT),
     prerender,
     r2: {
       enabled: Boolean(ENABLE_R2_CDN),
@@ -3831,6 +3838,24 @@ app.post('/api/admin/invalidate-cache', requireBackendApiKey, async (req, res) =
   }
 });
 
+app.post('/api/admin/self-update', async (req, res) => {
+  const token = req.headers['x-sync-key'] || req.headers['x-api-key'] || '';
+  if (!verifySyncToken(token)) {
+    return res.status(403).json({
+      ok: false,
+      success: false,
+      error: 'FORBIDDEN',
+      message: 'Thiếu hoặc sai khóa đồng bộ x-sync-key.',
+    });
+  }
+  const result = await performSelfUpdate({
+    repoRoot: PROJECT_ROOT,
+    reason: String(req.body?.reason || 'remote-exe'),
+    scheduleExit: !process.env.RENDER,
+  });
+  return res.status(result.ok ? 200 : 500).json(result);
+});
+
 // =========================================================================
 // VER 1.9 ROUTES: /bet, /dungeon, /use, /autofarm, Tay Hắc Ám
 // =========================================================================
@@ -4259,6 +4284,7 @@ if (isMain) {
         console.warn('[StaticCache] Boot warm error:', err.message);
       });
       cleanupExpiredBattleLogs({ force: true }).catch(() => null);
+      startAutoSyncPoller({ repoRoot: PROJECT_ROOT });
     }, 250);
     setInterval(() => {
       cleanupExpiredBattleLogs().catch(() => null);
