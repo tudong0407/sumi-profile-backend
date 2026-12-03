@@ -109,6 +109,11 @@ if ($LASTEXITCODE -ne 0) { Pop-Location; throw "Tao roles Supabase-compatible th
 if ($LASTEXITCODE -ne 0) { Pop-Location; throw "Import SQL vao local PostgreSQL that bai" }
 
 Write-Host "=== [5/7] Cau hinh PostgREST (127.0.0.1:5436) & Auth Proxy (0.0.0.0:5435) ===" -ForegroundColor Cyan
+$PgBin = Join-Path $PgDir 'bin'
+# PostgREST Windows binary dynamically links libpq.dll (+ OpenSSL/intl DLLs from pgsql\bin)
+Copy-Item -Path (Join-Path $PgBin '*.dll') -Destination $PgrstDir -Force
+$env:PATH = "$PgBin;$PgrstDir;$env:PATH"
+
 $PgrstConf = Join-Path $PgrstDir 'postgrest.conf'
 $PgrstConfContent = @"
 db-uri = "postgres://postgres@127.0.0.1:5432/sumi"
@@ -127,13 +132,14 @@ $ProxyErrLog = Join-Path $BaseDir 'logs\postgrest_proxy.err.log'
 $StartLocalSupaPs1 = Join-Path $BaseDir 'start_local_supa.ps1'
 $StartScriptContent = @"
 `$ErrorActionPreference = 'Continue'
+`$env:PATH = "$PgBin;$PgrstDir;`$env:PATH"
 Set-Location '$RepoDir'
 & '$PgCtl' -D '$PgData' status *> `$null
 if (`$LASTEXITCODE -ne 0) {
   & '$PgCtl' -D '$PgData' start -l '$PgLog' -w
 }
 if (-not (Get-Process -Name 'postgrest' -ErrorAction SilentlyContinue)) {
-  Start-Process -FilePath '$PgrstExe' -ArgumentList '$PgrstConf' -WindowStyle Hidden -RedirectStandardOutput '$PgrstOutLog' -RedirectStandardError '$PgrstErrLog'
+  Start-Process -FilePath '$PgrstExe' -ArgumentList '$PgrstConf' -WorkingDirectory '$PgrstDir' -WindowStyle Hidden -RedirectStandardOutput '$PgrstOutLog' -RedirectStandardError '$PgrstErrLog'
   Start-Sleep -Seconds 2
 }
 `$proxyBusy = Get-NetTCPConnection -LocalPort 5435 -State Listen -ErrorAction SilentlyContinue
@@ -149,7 +155,21 @@ $oldProxy = Get-NetTCPConnection -LocalPort 5435 -State Listen -ErrorAction Sile
 if ($oldProxy) { Stop-Process -Id $oldProxy -Force -ErrorAction SilentlyContinue }
 Start-Sleep -Seconds 1
 & $StartLocalSupaPs1
-Start-Sleep -Seconds 2
+
+$PgrstReady = $false
+for ($w = 0; $w -lt 15; $w++) {
+  Start-Sleep -Seconds 1
+  $p5436 = Get-NetTCPConnection -LocalPort 5436 -State Listen -ErrorAction SilentlyContinue
+  $p5435 = Get-NetTCPConnection -LocalPort 5435 -State Listen -ErrorAction SilentlyContinue
+  if ($p5436 -and $p5435) { $PgrstReady = $true; break }
+}
+if (-not $PgrstReady) {
+  if (Test-Path $PgrstErrLog) { Write-Host "--- postgrest.err.log ---"; Get-Content $PgrstErrLog -Tail 25 }
+  if (Test-Path $PgrstOutLog) { Write-Host "--- postgrest.out.log ---"; Get-Content $PgrstOutLog -Tail 25 }
+  if (Test-Path $ProxyErrLog) { Write-Host "--- postgrest_proxy.err.log ---"; Get-Content $ProxyErrLog -Tail 25 }
+  Pop-Location
+  throw "PostgREST (5436) hoac Proxy (5435) chua listen!"
+}
 
 # Register auto-start Scheduled Task on boot
 $Action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$StartLocalSupaPs1`""
