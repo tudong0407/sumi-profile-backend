@@ -307,9 +307,12 @@ async function computeExpMultiplier(userId, roleIdSet, userRow = null, now = new
 
 async function loadOrInitUser(userId, { username, fallbackUsername, avatarUrl }) {
   if (supabase) {
-    const { user, initializedNewUser } = await ensureUserInitialized(userId, { username, fallbackUsername, avatarUrl });
+    const { user, initializedNewUser, error: initErr } = await ensureUserInitialized(userId, { username, fallbackUsername, avatarUrl });
     if (user) {
-      return { user, initializedNewUser, persisted: true };
+      return { user, initializedNewUser, persisted: true, dbUnavailable: false };
+    }
+    if (initErr) {
+      return { user: null, initializedNewUser: false, persisted: false, dbUnavailable: true, error: initErr };
     }
   }
 
@@ -401,11 +404,22 @@ export async function grantChatExp(params = {}, opts = {}) {
   const rng = typeof opts.rng === 'function' ? opts.rng : Math.random;
 
   return withUserLock(cleanId, async () => {
-    const { user, initializedNewUser, persisted } = await loadOrInitUser(cleanId, {
+    const initResult = await loadOrInitUser(cleanId, {
       username: params.username || params.displayName || null,
       fallbackUsername: params.fallbackUsername || params.fallback_username || null,
       avatarUrl: params.avatarUrl || params.avatar_url || null,
     });
+    if (initResult.dbUnavailable || !initResult.user) {
+      return {
+        success: false,
+        status: 503,
+        awarded: false,
+        reason: 'db_unavailable',
+        error: 'DATABASE_UNAVAILABLE',
+        message: 'Cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại sau.',
+      };
+    }
+    const { user, initializedNewUser, persisted } = initResult;
 
     const currentLevel = Number(user.level) || 1;
     const currentExp = Number(user.exp) || 0;
@@ -570,11 +584,22 @@ export async function handleVoiceExp(params = {}, opts = {}) {
   const rng = typeof opts.rng === 'function' ? opts.rng : Math.random;
 
   return withUserLock(cleanId, async () => {
-    const { user, initializedNewUser, persisted } = await loadOrInitUser(cleanId, {
+    const initResult = await loadOrInitUser(cleanId, {
       username: params.username || params.displayName || null,
       fallbackUsername: params.fallbackUsername || params.fallback_username || null,
       avatarUrl: params.avatarUrl || params.avatar_url || null,
     });
+    if (initResult.dbUnavailable || !initResult.user) {
+      return {
+        success: false,
+        status: 503,
+        awarded: false,
+        reason: 'db_unavailable',
+        error: 'DATABASE_UNAVAILABLE',
+        message: 'Cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại sau.',
+      };
+    }
+    const { user, initializedNewUser, persisted } = initResult;
 
     const currentLevel = Number(user.level) || 1;
     const currentExp = Number(user.exp) || 0;
