@@ -1472,7 +1472,7 @@ export async function getWikiPetDetail(petType, options = {}) {
   const isHnForm = Boolean(hnData && reqForm === 'hn');
   const isEvoForm = !isHnForm && Boolean(evoData && reqForm === 'evo');
   const activeForm = isHnForm ? 'hn' : isEvoForm ? 'evo' : 'base';
-  const nextForm = isHnForm ? 'base' : isEvoForm ? 'base' : 'evo';
+  const nextForm = isHnForm ? 'base' : isEvoForm ? (hnData ? 'hn' : 'base') : 'evo';
 
   const dispKey = isHnForm
     ? 'hon_nguyen'

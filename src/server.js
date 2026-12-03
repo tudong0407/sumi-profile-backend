@@ -29,6 +29,7 @@ import {
   clearBattleReportCache,
   getBattleCacheStats,
 } from './services/battleService.js';
+import { runBuildTest } from './services/buildTestService.js';
 import {
   cleanupExpiredBattleLogs,
   clearBattleLogStoreMemory,
@@ -1111,6 +1112,35 @@ app.post('/api/battle/simulate', requireUpdateAck, async (req, res) => {
       success: false,
       error: 'Internal Server Error',
       message: 'Đã xảy ra lỗi nội bộ trong quá trình mô phỏng trận chiến.',
+      details: err.message,
+    });
+  }
+});
+
+app.post('/api/battle/test-build', requireUpdateAck, async (req, res) => {
+  try {
+    const userId = getCleanParam(req.body?.userId || req.body?.user_id, '');
+    const slotA = getCleanParam(req.body?.slotA ?? req.body?.slot_a ?? req.body?.bo_1, '1');
+    const slotB = getCleanParam(req.body?.slotB ?? req.body?.slot_b ?? req.body?.bo_2, '2');
+    const mode = getCleanParam(req.body?.mode || req.body?.che_do, 'single');
+    const channelId = getCleanParam(req.body?.channelId || req.body?.channel_id, null);
+    const username = getCleanParam(req.body?.username, null);
+
+    if (!userId) {
+      return res.status(400).json({
+        success: false,
+        message: 'Thiếu ID người dùng (userId).',
+      });
+    }
+
+    const result = await runBuildTest(userId, { slotA, slotB, mode, channelId, username });
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    return res.status(result.status || 200).json(result);
+  } catch (err) {
+    console.error('[Server] Lỗi /api/battle/test-build:', err);
+    return res.status(500).json({
+      success: false,
+      message: 'Đã xảy ra lỗi khi mô phỏng đấu thử bộ trang bị.',
       details: err.message,
     });
   }

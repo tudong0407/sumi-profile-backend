@@ -57,7 +57,7 @@ import { computeBondTierState, computeBondBuffsForTier, V18_BOND_FRAME_BY_PET } 
 import { getRuntimeConfig } from './runtimeConfigService.js';
 import { assertPetNotStaffBeforeDismantle, onActivePetOrPowerChanged } from './quanliService.js';
 
-const RARITY_RANK = { supreme: 5, mythic: 4, epic: 3, rare: 2, common: 1 };
+const RARITY_RANK = { hon_nguyen: 7, evolved_supreme: 6, supreme: 5, unique_supreme: 5, mythic: 4, epic: 3, rare: 2, common: 1 };
 
 const CONSUMABLE_EMOJI_ALIASES = {
   su_ticket_equip: 'gacha_ticket_equip',
@@ -596,6 +596,7 @@ export async function getInventory(userId, options = {}) {
     `${em('su_linhthach')} \`${balFmt}\` • ${farmEmoji('farm_essence')} \`${farmEssence.toLocaleString('vi-VN')}\` • ${em('red_gold_crystal')} \`${redGoldCrystals.toLocaleString('vi-VN')}\``,
     ...(explorerLockLine ? [explorerLockLine] : []),
     ...(activePotionLine ? [activePotionLine] : []),
+    `${em('su_crossed_swords')} Muốn so kèo 2 bộ trang bị? Dùng \`/testbuild\` (chọn **1 Trận** hoặc **10 Trận**).`,
   ];
 
   const payload = {
@@ -665,23 +666,27 @@ export async function getUserEquipment(userId, options = {}) {
   let list = (rows || []).map((row) => {
     const meta = EQUIPMENT_BY_ID[row.item_id] || {};
     const grade = normalizeEnchantGrade(row.enchant_grade || 'D');
+    const wEvo = row.is_evolved ? (V20_WEAPON_EVOLUTIONS[row.item_id] || null) : null;
+    const isEvoWeapon = Boolean(wEvo);
+    const dispRarityKey = isEvoWeapon ? 'evolved_supreme' : (meta.rarity_key || 'common');
     return {
       ...row,
-      item_name: meta.item_name || row.item_id,
+      item_name: wEvo?.evolved_name || meta.item_name || row.item_id,
       item_type: meta.item_type || row.slot || 'weapon',
-      rarity: meta.rarity || 'Phàm Phẩm',
-      rarity_key: meta.rarity_key || 'common',
+      rarity: isEvoWeapon ? 'Tối Thượng Chân Thần' : (meta.rarity || 'Phàm Phẩm'),
+      rarity_key: dispRarityKey,
+      is_evolved: isEvoWeapon,
       element: meta.element || 'Kim',
       enchant_grade: grade,
       enchant_bonus_pct: getEnchantBonusPct(grade),
       grade_icon: gradeEmoji(grade),
-      bonus_atk: meta.bonus_atk || 0,
-      bonus_def: meta.bonus_def || 0,
-      bonus_spd: meta.bonus_spd || 0,
+      bonus_atk: isEvoWeapon ? Math.round((meta.bonus_atk || 0) * Number(wEvo.stat_mult?.atk || 1)) : (meta.bonus_atk || 0),
+      bonus_def: isEvoWeapon ? Math.round((meta.bonus_def || 0) * Number(wEvo.stat_mult?.def || 1)) : (meta.bonus_def || 0),
+      bonus_spd: isEvoWeapon ? Math.round((meta.bonus_spd || 0) * Number(wEvo.stat_mult?.spd || 1)) : (meta.bonus_spd || 0),
       bonus_hp: meta.bonus_hp || 0,
       is_equipped: Boolean(row.equipped_to_pet || row.slot),
-      icon: itemEmoji(row.item_id, em('su_crossed_swords')),
-      tier_icon: tierEmoji(meta.rarity_key || 'common'),
+      icon: itemEmoji(row.item_id, em('su_crossed_swords'), isEvoWeapon),
+      tier_icon: tierEmoji(dispRarityKey),
     };
   });
 

@@ -746,6 +746,99 @@ export function buildQuanliV21Command() {
   return { name: 'quanli', kind: 'slash', groupId: GA_GROUP_ID, enabled: true, elements: gb.elements() };
 }
 
+// ============================================================================
+// TASK 7: /testbuild (So kèo 2 bộ trang bị — 1 Trận hoặc 10 Trận)
+// ============================================================================
+export function buildTestBuildV21Command() {
+  const gb = new GraphBuilder();
+  gb.rootSlash('testbuild', 'Đấu thử so kèo 2 bộ trang bị (Bộ 1 / Bộ 2 / Bộ 3) (/testbuild)', { ephemeral: false });
+  gb.errorHandlerWait();
+
+  gb.option('bo_1', 'string', 'Chọn bộ trang bị thứ nhất (mặc định: Bộ 1)', {
+    required: false,
+    choices: [
+      { name: 'Bộ 1', value: '1' },
+      { name: 'Bộ 2', value: '2' },
+      { name: 'Bộ 3', value: '3' },
+    ],
+  });
+  gb.option('bo_2', 'string', 'Chọn bộ trang bị thứ hai (mặc định: Bộ 2)', {
+    required: false,
+    choices: [
+      { name: 'Bộ 1', value: '1' },
+      { name: 'Bộ 2', value: '2' },
+      { name: 'Bộ 3', value: '3' },
+    ],
+  });
+  gb.option('che_do', 'string', 'Chế độ đấu thử: 1 Trận hoặc 10 Trận', {
+    required: false,
+    choices: [
+      { name: '1 Trận (Battle Card + Web Log)', value: 'single' },
+      { name: '10 Trận (Thống Kê Tỷ Lệ Thắng)', value: 'series10' },
+    ],
+  });
+
+  const ackMsg = embedMsg(
+    gb,
+    'tb_ack',
+    {
+      title: `${em('su_crossed_swords')} Đang mô phỏng đấu thử...`,
+      description: 'Đang biên dịch chỉ số Bộ 1 / Bộ 2 / Bộ 3 và chạy mô phỏng chiến đấu...',
+      color: '#f59e0b',
+      actionId: 'tb_ack',
+    },
+    { x: 400, y: 120 },
+  );
+
+  const tbApi = apiAction(
+    gb,
+    'tb_run_api',
+    'tb_res',
+    'POST',
+    `${BACKEND_BASE}/api/battle/test-build`,
+    JSON.stringify({
+      userId: '{user_id}',
+      channelId: '{channel_id}',
+      username: '{user_name}',
+      slotA: '{option_bo_1}',
+      slotB: '{option_bo_2}',
+      mode: '{option_che_do}',
+    }),
+    { x: 400, y: 260 },
+  );
+
+  const cOk = gb.cmp('tb_ok_cond', '{tb_res.response.success}', 'true', 'equal_to', { ignoreCase: true }, { x: 400, y: 400 });
+  const okMsg = embedMsg(
+    gb,
+    'tb_ok_msg',
+    {
+      title: '{tb_res.response.title}',
+      description: '{tb_res.response.description}',
+      imageUrl: '{tb_res.response.image_url}',
+      color: '#f59e0b',
+      editId: 'tb_ack',
+    },
+    { x: 240, y: 560 },
+  );
+  const errMsg = embedMsg(
+    gb,
+    'tb_err_msg',
+    {
+      title: `${em('su_crossed_swords')} KHÔNG THỂ ĐẤU THỬ`,
+      description: '{tb_res.response.message}',
+      color: '#ef4444',
+      editId: 'tb_ack',
+    },
+    { x: 560, y: 560 },
+  );
+
+  gb.chain(['root', ackMsg, tbApi, cOk.condId]);
+  gb.link(cOk.yes, okMsg);
+  gb.link(cOk.no, errMsg);
+
+  return { name: 'testbuild', kind: 'slash', groupId: GA_GROUP_ID, enabled: true, elements: gb.elements() };
+}
+
 async function main() {
   const apply = process.argv.includes('--apply');
   const dryRun = process.argv.includes('--dry-run') || !apply;
@@ -755,6 +848,7 @@ async function main() {
   const builders = {
     tienhoa: buildTienHoaV21Command,
     quanli: buildQuanliV21Command,
+    testbuild: buildTestBuildV21Command,
   };
 
   const targets = only === 'all' ? Object.keys(builders) : [only];
