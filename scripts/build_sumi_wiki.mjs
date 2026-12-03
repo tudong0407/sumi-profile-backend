@@ -1027,6 +1027,17 @@ function buildQuanliHtml(cssHash, jsHash, dataHash) {
       </ul>
     </section>
 
+    <section class="ql-section portal-card">
+      <div class="section-head">
+        <h2>0B. Nhập Nguyên Liệu Quán — 3 Gói Tiếp Tế Đặc Sản (24 Giờ)</h2>
+      </div>
+      <ul class="portal-list">
+        <li><strong>Gói 1 — Tiếp Tế Linh Quả Tươi (50 Linh Quả • 24h):</strong> Tăng <strong>+15% Linh Thạch</strong> và <strong>+15% Danh Tiếng</strong> cho ô quán được chọn.</li>
+        <li><strong>Gói 2 — Tiếp Tế Thanh Tâm Đan (1× Linh Quả Thanh Tâm Đan hoặc 120 Linh Quả • 24h):</strong> Tăng <strong>+22% Linh Thạch</strong>, <strong>+15% Danh Tiếng</strong> và <strong>+6.25% tỉ lệ Khách Quý</strong>.</li>
+        <li><strong>Gói 3 — Tiếp Tế Tạo Hóa Thượng Phẩm (1× Hồng Mông Tạo Hóa Đan • 24h):</strong> Tăng <strong>+30% Linh Thạch</strong>, <strong>+40% Danh Tiếng</strong>, <strong>+8.75% tỉ lệ Khách Quý</strong> và <strong>bảo đảm ít nhất 1 Khách Quý</strong> ghé thăm trong kỳ.</li>
+      </ul>
+    </section>
+
     <section class="ql-section">
       <div class="section-head">
         <h2>1. Bốn Mùa Thương Mại &amp; Quán Đắt Khách</h2>

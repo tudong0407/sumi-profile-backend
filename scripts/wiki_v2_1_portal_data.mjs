@@ -186,6 +186,7 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
         steps: [
           { label: 'Bảo Dưỡng Quán', detail: 'Mỗi ngày quán hao mòn 25% độ bền (đóng băng khi bật Nghỉ Phép). Phí sửa tính 5% (Lv.1) đến 10% (Lv.max) doanh thu ngày của quán.' },
           { label: 'Tự Động Bảo Dưỡng & Thưởng 100%', detail: 'Bật Tự Động Bảo Dưỡng để tự sửa khi độ bền xuống <= 70%. Giữ 100% độ bền nhận +3% LT và +5% tỉ lệ Khách Quý.' },
+          { label: 'Nhập Nguyên Liệu Quán (3 Gói 24h)', detail: 'Gói 1 (50 Linh Quả: +15% LT, +15% Danh Tiếng) • Gói 2 (1x Linh Quả Thanh Tâm Đan hoặc 120 Linh Quả: +22% LT, +15% Danh Tiếng, +6.25% VIP) • Gói 3 (1x Hồng Mông Tạo Hóa Đan: +30% LT, +40% Danh Tiếng, +8.75% VIP, bảo đảm >=1 Khách Quý).' },
         ],
       },
     ],
