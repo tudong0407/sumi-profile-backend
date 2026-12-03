@@ -161,25 +161,34 @@ namespace SuMiSyncAll
             };
         }
 
-        static string CheckHealthLine(string label, string url)
+        static string CheckHealthLine(string label, string url, int maxAttempts = 1)
         {
-            var sw = Stopwatch.StartNew();
-            int status;
-            string body = HttpCall("GET", url, null, 8000, out status);
-            sw.Stop();
-            if (status == 200)
+            for (int attempt = 1; attempt <= maxAttempts; attempt++)
             {
-                string st = ExtractJsonStr(body, "status");
-                string ver = ExtractJsonStr(body, "update_version");
-                string sha = ExtractJsonStr(body, "git_sha");
-                string mode = ExtractJsonStr(body, "mode");
-                if (!string.IsNullOrEmpty(mode))
+                var sw = Stopwatch.StartNew();
+                int status;
+                string body = HttpCall("GET", url, null, 8000, out status);
+                sw.Stop();
+                if (status == 200)
                 {
-                    return string.Format("  [OK] {0,-10} | HTTP 200 | {1,4}ms | mode={2}", label, sw.ElapsedMilliseconds, mode);
+                    string st = ExtractJsonStr(body, "status");
+                    string ver = ExtractJsonStr(body, "update_version");
+                    string sha = ExtractJsonStr(body, "git_sha");
+                    string mode = ExtractJsonStr(body, "mode");
+                    if (!string.IsNullOrEmpty(mode))
+                    {
+                        return string.Format("  [OK] {0,-10} | HTTP 200 | {1,4}ms | mode={2}", label, sw.ElapsedMilliseconds, mode);
+                    }
+                    return string.Format("  [OK] {0,-10} | HTTP 200 | {1,4}ms | ver={2} | sha={3} | {4}", label, sw.ElapsedMilliseconds, ver, string.IsNullOrEmpty(sha) ? "-" : sha, st);
                 }
-                return string.Format("  [OK] {0,-10} | HTTP 200 | {1,4}ms | ver={2} | sha={3} | {4}", label, sw.ElapsedMilliseconds, ver, string.IsNullOrEmpty(sha) ? "-" : sha, st);
+                if (attempt < maxAttempts)
+                {
+                    Thread.Sleep(2500);
+                    continue;
+                }
+                return string.Format("  [!!] {0,-10} | HTTP {1} | {2,4}ms | {3}", label, status, sw.ElapsedMilliseconds, (body ?? "").Length > 90 ? body.Substring(0, 90) : body);
             }
-            return string.Format("  [!!] {0,-10} | HTTP {1} | {2,4}ms | {3}", label, status, sw.ElapsedMilliseconds, (body ?? "").Length > 90 ? body.Substring(0, 90) : body);
+            return string.Format("  [!!] {0,-10} | Khong co phan hoi", label);
         }
 
         static void Main(string[] args)
@@ -240,8 +249,8 @@ namespace SuMiSyncAll
 
             if (tufRes.Restarted || legacyRes.Restarted)
             {
-                Console.WriteLine("[2/3] Doi 4 giay cho PM2 (TUF) & run_backend.ps1 (Legacy) khoi dong lai...");
-                Thread.Sleep(4000);
+                Console.WriteLine("[2/3] Doi 5 giay cho PM2 (TUF) & run_backend.ps1 (Legacy) khoi dong lai...");
+                Thread.Sleep(5000);
             }
             else
             {
@@ -249,10 +258,10 @@ namespace SuMiSyncAll
             }
 
             Console.WriteLine("[3/3] Kiem tra suc khoe toan he thong:");
-            Console.WriteLine(CheckHealthLine("TUF", "https://tuf.thodong.com/health"));
-            Console.WriteLine(CheckHealthLine("Legacy", "https://legacy.thodong.com/health"));
-            Console.WriteLine(CheckHealthLine("Render", "https://sumi-profile-backend.onrender.com/health"));
-            Console.WriteLine(CheckHealthLine("Router", "https://api.thodong.com/_router/health"));
+            Console.WriteLine(CheckHealthLine("TUF", "https://tuf.thodong.com/health", 3));
+            Console.WriteLine(CheckHealthLine("Legacy", "https://legacy.thodong.com/health", 3));
+            Console.WriteLine(CheckHealthLine("Render", "https://sumi-profile-backend.onrender.com/health", 2));
+            Console.WriteLine(CheckHealthLine("Router", "https://api.thodong.com/_router/health", 2));
 
             Console.WriteLine("============================================================");
             WaitExit(0);

@@ -36,12 +36,18 @@ test('performSelfUpdate detects no-op when HEAD equals origin/main and skips exi
     throw new Error(`Unexpected git call: ${args.join(' ')}`);
   };
 
-  const res = await performSelfUpdate({ scheduleExit: false, runner: fakeRunner });
+  const res = await performSelfUpdate({ scheduleExit: false, runner: fakeRunner, bootSha: 'aaaaaaa' });
   assert.equal(res.ok, true);
   assert.equal(res.updated, false);
   assert.equal(res.restarting, false);
   assert.equal(res.after_sha, 'aaaaaaa');
   assert.equal(calls.some((c) => c.startsWith('pull')), false);
+
+  const staleRes = await performSelfUpdate({ scheduleExit: false, runner: fakeRunner, bootSha: '0000000' });
+  assert.equal(staleRes.ok, true);
+  assert.equal(staleRes.updated, true);
+  assert.equal(staleRes.before_sha, '0000000');
+  assert.equal(staleRes.after_sha, 'aaaaaaa');
 });
 
 test('performSelfUpdate fast-forwards and triggers npm install only when package.json changed', async () => {

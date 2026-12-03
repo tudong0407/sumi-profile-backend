@@ -112,6 +112,7 @@ export async function performSelfUpdate({
   exitDelayMs = 700,
   runner = runGit,
   npmInstaller = null,
+  bootSha = getBootGitSha(repoRoot),
 } = {}) {
   if (syncInFlight) {
     return {
@@ -127,15 +128,22 @@ export async function performSelfUpdate({
     await runner(['fetch', 'origin', branch, '--quiet'], repoRoot);
     const { stdout: remoteFull } = await runner(['rev-parse', `origin/${branch}`], repoRoot);
 
+    const staleProcess = Boolean(bootSha && bootSha !== 'unknown' && remoteFull.slice(0, 7) !== bootSha);
     if (beforeFull === remoteFull) {
+      if (staleProcess && scheduleExit) {
+        console.log(`[AutoSync] Stale boot SHA (${reason}) ${bootSha} -> ${remoteFull.slice(0, 7)}; restarting process in ${exitDelayMs}ms...`);
+        setTimeout(() => process.exit(0), exitDelayMs).unref();
+      }
       return {
         ok: true,
-        updated: false,
+        updated: staleProcess,
         reason,
-        before_sha: beforeFull.slice(0, 7),
+        before_sha: staleProcess ? bootSha : beforeFull.slice(0, 7),
         after_sha: remoteFull.slice(0, 7),
-        restarting: false,
-        message: 'Đã ở commit mới nhất trên main.',
+        restarting: Boolean(staleProcess && scheduleExit),
+        message: staleProcess
+          ? `Code đã ở ${remoteFull.slice(0, 7)} (process cũ ${bootSha}), đang tự khởi động lại...`
+          : 'Đã ở commit mới nhất trên main.',
       };
     }
 
@@ -217,7 +225,9 @@ export function startAutoSyncPoller({
       const { stdout: localHead } = await runGit(['rev-parse', 'HEAD'], repoRoot);
       const { stdout: lsOut } = await runGit(['ls-remote', 'origin', `refs/heads/${branch}`], repoRoot);
       const remoteSha = (lsOut.split(/\s+/)[0] || '').trim();
-      if (remoteSha && localHead && remoteSha !== localHead) {
+      const bootSha = getBootGitSha(repoRoot);
+      const isStaleBoot = Boolean(bootSha && bootSha !== 'unknown' && remoteSha && remoteSha.slice(0, 7) !== bootSha);
+      if (remoteSha && ((localHead && remoteSha !== localHead) || isStaleBoot)) {
         const res = await performSelfUpdate({ repoRoot, branch, reason: 'auto-poll', scheduleExit: true });
         if (!res.ok) {
           console.warn('[AutoSync] Auto-poll update failed:', res.message);
