@@ -3969,6 +3969,16 @@ app.post('/api/admin/db-sync-now', requireDbAdminAuth, async (req, res) => {
 
 app.post('/api/admin/db-catchup', requireDbAdminAuth, async (req, res) => {
   try {
+    const nodeRole = resolveNodeRole();
+    if (nodeRole !== 'legacy') {
+      return res.status(400).json({
+        ok: false,
+        success: false,
+        error: 'CATCHUP_REQUIRES_LEGACY_ROLE',
+        nodeRole,
+        message: 'Chỉ node LEGACY mới được phép thực hiện db-catchup.',
+      });
+    }
     const result = await runLegacyStartupCatchup({
       reason: String(req.body?.reason || 'manual-catchup'),
       restoreWriter: req.body?.restoreWriter !== false,

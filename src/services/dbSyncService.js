@@ -888,11 +888,37 @@ export async function runLegacyStartupCatchup({
 
   catchupInFlight = true;
   syncTelemetry.catchupInFlight = true;
+  let advisoryHeld = false;
   let acquiredDoLock = false;
   let shouldUnlockMaintenanceOnExit = false;
   let remoteActiveWriter = 'legacy';
+  let lockStageFailed = false;
+
+  const releaseDoLockSafely = async () => {
+    if (!acquiredDoLock || !routerAdminSecret) return;
+    acquiredDoLock = false;
+    const rel = await postRouterDbMode(
+      { action: 'releaseLock', owner: 'legacy' },
+      { routerUrl, routerAdminSecret, fetchImpl },
+    ).catch(() => null);
+    if (rel?.ok && rel.state) {
+      await refreshDbControlState(true, { state: rel.state }).catch(() => null);
+    }
+  };
 
   try {
+    if (typeof store.acquireAdvisoryLock === 'function') {
+      advisoryHeld = await store.acquireAdvisoryLock();
+      if (!advisoryHeld) {
+        return {
+          ok: false,
+          busy: true,
+          error: 'PG_ADVISORY_LOCK_BUSY',
+          keepMaintenanceLocked: true,
+        };
+      }
+    }
+
     if (typeof onMaintenanceMode === 'function') {
       await onMaintenanceMode(true);
     }
@@ -919,13 +945,20 @@ export async function runLegacyStartupCatchup({
         { action: 'acquireLock', owner: 'legacy', reason: 'CATCHUP_IN_PROGRESS', ttlMs: 45_000 },
         { routerUrl, routerAdminSecret, fetchImpl },
       );
-      if (lockRes.status === 409) {
-        return { ok: false, busy: true, error: lockRes.error || 'SYNC_LOCK_HELD' };
+      if (lockRes?.status === 409) {
+        return {
+          ok: false,
+          busy: true,
+          error: lockRes.error || 'SYNC_LOCK_HELD',
+          keepMaintenanceLocked: true,
+        };
       }
-      if (lockRes.ok) {
-        acquiredDoLock = true;
-        if (lockRes.state) controlState = lockRes.state;
+      if (!lockRes?.ok) {
+        lockStageFailed = true;
+        throw new Error(lockRes?.error || `ACQUIRE_LOCK_FAILED_${lockRes?.status || 'UNKNOWN'}`);
       }
+      acquiredDoLock = true;
+      if (lockRes.state) controlState = lockRes.state;
     }
 
     const localStateRow = await store.readSyncState();
@@ -952,11 +985,19 @@ export async function runLegacyStartupCatchup({
       }
     }
 
+    // Critical 1: Fail catch-up whenever remoteActiveWriter !== 'legacy' and pulling from that authoritative writer failed
+    if (remoteActiveWriter !== 'legacy' && Object.prototype.hasOwnProperty.call(targetErrors, remoteActiveWriter)) {
+      throw new Error(
+        `AUTHORITATIVE_WRITER_${remoteActiveWriter.toUpperCase()}_PULL_FAILED: ${targetErrors[remoteActiveWriter]}`,
+      );
+    }
+
     // If no remote targets could be reached: safe to proceed ONLY if Legacy itself was already the activeWriter
     if (Object.keys(resolvedTargets).length > 0 && reachableTargetCount === 0) {
       if (remoteActiveWriter !== 'legacy') {
         throw new Error(`ALL_REMOTE_TARGETS_UNREACHABLE_DURING_${remoteActiveWriter.toUpperCase()}_TAKEOVER`);
       }
+      await releaseDoLockSafely();
       shouldUnlockMaintenanceOnExit = true;
       return {
         ok: true,
@@ -1051,12 +1092,11 @@ export async function runLegacyStartupCatchup({
         }
       }
 
-      // Mark superseded crash-tail local seqs so forward sync never replays reverted rows back out
+      // Critical 2: Mark superseded crash-tail local seqs across ALL targets (even errored ones)
+      // so reverted crash-tail logs never replay forward when an offline peer recovers.
       const bumpedPushSeq = { ...lastPushSeq };
-      for (const targetName of Object.keys(resolvedTargets)) {
-        if (!targetErrors[targetName]) {
-          bumpedPushSeq[targetName] = Math.max(Number(bumpedPushSeq[targetName] || 0), legacyHeadSeq);
-        }
+      for (const targetName of new Set(['tuf', 'supa', ...Object.keys(resolvedTargets)])) {
+        bumpedPushSeq[targetName] = Math.max(Number(bumpedPushSeq[targetName] || 0), legacyHeadSeq);
       }
       await store.updateSyncState({
         last_push_seq: bumpedPushSeq,
@@ -1078,6 +1118,8 @@ export async function runLegacyStartupCatchup({
       restoreWriter && String(controlState?.selectedMode || 'LEGACY').toUpperCase() === 'LEGACY',
     );
 
+    // Important 3: Fail catch-up if releaseLock fails when routerAdminSecret is configured
+    let releasedOk = !routerAdminSecret;
     if (acquiredDoLock && routerAdminSecret) {
       const releaseRes = await postRouterDbMode(
         {
@@ -1088,17 +1130,22 @@ export async function runLegacyStartupCatchup({
         },
         { routerUrl, routerAdminSecret, fetchImpl },
       );
-      if (releaseRes.ok && releaseRes.state) {
+      if (!releaseRes?.ok) {
+        lockStageFailed = true;
+        throw new Error(releaseRes?.error || `RELEASE_LOCK_FAILED_${releaseRes?.status || 'UNKNOWN'}`);
+      }
+      releasedOk = true;
+      acquiredDoLock = false;
+      if (releaseRes.state) {
         await refreshDbControlState(true, { state: releaseRes.state });
       }
-      acquiredDoLock = false;
     }
 
     shouldUnlockMaintenanceOnExit = true;
     const summary = {
       ok: true,
       reason,
-      restoredWriter: shouldRestore,
+      restoredWriter: Boolean(shouldRestore && releasedOk),
       revertedTailCount,
       appliedRemoteCount,
       legacyHeadSeq,
@@ -1113,19 +1160,19 @@ export async function runLegacyStartupCatchup({
     return summary;
   } catch (err) {
     syncTelemetry.lastError = err?.message || 'CATCHUP_FAILED';
-    if (acquiredDoLock && routerAdminSecret) {
-      await postRouterDbMode(
-        { action: 'releaseLock', owner: 'legacy' },
-        { routerUrl, routerAdminSecret, fetchImpl },
-      ).catch(() => null);
-    }
+    await releaseDoLockSafely();
     return {
       ok: false,
       reason,
+      restoredWriter: false,
       error: syncTelemetry.lastError,
-      keepMaintenanceLocked: remoteActiveWriter !== 'legacy',
+      keepMaintenanceLocked: lockStageFailed || remoteActiveWriter !== 'legacy',
     };
   } finally {
+    await releaseDoLockSafely();
+    if (advisoryHeld && typeof store.releaseAdvisoryLock === 'function') {
+      await store.releaseAdvisoryLock().catch(() => null);
+    }
     if (shouldUnlockMaintenanceOnExit && typeof onMaintenanceMode === 'function') {
       await onMaintenanceMode(false).catch(() => null);
     }
@@ -1139,7 +1186,7 @@ export async function runLegacyStartupCatchup({
 
 /**
  * Prunes sumi_sync_log rows older than maxAgeDays (7d) or exceeding maxRows (50,000),
- * strictly capped below the lowest synced target seq so un-synced rows are never deleted.
+ * strictly capped below the lowest synced target seq across ALL expected targets.
  */
 export async function pruneOldSyncLogs({
   localStore = null,
@@ -1160,17 +1207,11 @@ export async function pruneOldSyncLogs({
     const stateRow = await store.readSyncState();
     const lastPush = parseJsonField(stateRow?.last_push_seq) || {};
     const expectedTargets = nodeRole === 'legacy' ? ['tuf', 'supa'] : ['supa'];
-    const syncedSeqs = expectedTargets
-      .map((t) => Number(lastPush[t]))
-      .filter((n) => Number.isFinite(n) && n >= 0);
-
-    // Fallback to any existing keys if expectedTargets weren't in last_push_seq
-    if (syncedSeqs.length === 0) {
-      for (const val of Object.values(lastPush)) {
-        const n = Number(val);
-        if (Number.isFinite(n) && n >= 0) syncedSeqs.push(n);
-      }
-    }
+    // Important 1: Treat missing / non-finite target watermarks as 0 so un-synced targets block pruning
+    const syncedSeqs = expectedTargets.map((t) => {
+      const n = Number(lastPush[t]);
+      return Number.isFinite(n) && n >= 0 ? n : 0;
+    });
 
     const safeCutoffSeq = syncedSeqs.length > 0 ? Math.min(...syncedSeqs) : 0;
     if (safeCutoffSeq <= 0) {

@@ -517,18 +517,268 @@ test('pruneOldSyncLogs only deletes synced rows older than 7 days or beyond 50,0
   assert.equal(queries[0].safeCutoffSeq, 55_000);
   assert.equal(queries[0].maxAgeDays, 7);
   assert.equal(queries[0].maxRows, 50_000);
+
+  // Important 1: missing expected target ('supa' absent while 'tuf' is 60000) clamps safeCutoffSeq to 0
+  const queries2 = [];
+  const partialStore = {
+    async readSyncState() {
+      return { last_push_seq: { tuf: 60_000 } };
+    },
+    async pruneSyncLog(arg) {
+      queries2.push(arg);
+      return { deletedCount: 10 };
+    },
+  };
+  const partialRes = await pruneOldSyncLogs({ localStore: partialStore, nodeRole: 'legacy' });
+  assert.equal(partialRes.ok, true);
+  assert.equal(partialRes.deletedCount, 0);
+  assert.equal(partialRes.safeCutoffSeq, 0);
+  assert.equal(queries2.length, 0);
 });
 
-test('server.js /api/admin/db-* routes fail closed without valid secret and accept Bearer/x-sync-key/x-api-key', async () => {
+test('Fix Round 1 (Critical 1): catchup fails and keeps maintenance locked when authoritative writer (supa) pull fails even if peer (tuf) succeeds', async () => {
+  const routerActions = [];
+  const maintenanceHistory = [];
+  const mockStore = {
+    async acquireAdvisoryLock() { return true; },
+    async releaseAdvisoryLock() {},
+    async readSyncState() { return { last_push_seq: { tuf: 10, supa: 10 }, meta: {} }; },
+    async updateSyncState() { throw new Error('Should not updateSyncState when authoritative pull fails'); },
+    async pullLocalChanges() { return { rows: [], headSeq: 10, sequences: {} }; },
+    async applyLocalSync() { throw new Error('Should not applyLocalSync'); },
+  };
+
+  const mockFetch = async (url, init = {}) => {
+    const body = init.body ? JSON.parse(init.body) : {};
+    if (url.endsWith('/_router/db-state')) {
+      return new Response(JSON.stringify({ selectedMode: 'LEGACY', activeWriter: 'supa', effectiveSource: 'supa' }), { status: 200 });
+    }
+    if (url.endsWith('/_router/db-mode')) {
+      routerActions.push(body);
+      return new Response(JSON.stringify({ ok: true, state: { selectedMode: 'LEGACY', activeWriter: 'supa' } }), { status: 200 });
+    }
+    if (url.startsWith('http://tuf.local:5435')) {
+      return new Response(JSON.stringify({ rows: [], maxSeq: 0, headSeq: 0, hasMore: false, sequences: {} }), { status: 200 });
+    }
+    if (url.startsWith('https://supa.cloud')) {
+      return new Response(JSON.stringify({ error: 'UPSTREAM_503' }), { status: 503 });
+    }
+    return new Response('{}', { status: 200 });
+  };
+
+  const res = await runLegacyStartupCatchup({
+    targets: { tuf: 'http://tuf.local:5435', supa: 'https://supa.cloud' },
+    supabaseKey: 'k',
+    routerUrl: 'https://api.thodong.com',
+    routerAdminSecret: 'r',
+    localStore: mockStore,
+    fetchImpl: mockFetch,
+    onMaintenanceMode: async (flag) => { maintenanceHistory.push(flag); },
+  });
+
+  assert.equal(res.ok, false);
+  assert.equal(res.restoredWriter, false);
+  assert.equal(res.keepMaintenanceLocked, true);
+  assert.match(res.error, /AUTHORITATIVE_WRITER_SUPA_PULL_FAILED/);
+  assert.deepEqual(maintenanceHistory, [true]);
+  const releaseCall = routerActions.find((a) => a.action === 'releaseLock');
+  assert.ok(releaseCall);
+  assert.equal(releaseCall.nextActiveWriter, undefined);
+});
+
+test('Fix Round 1 (Critical 2): catchup bumps last_push_seq across ALL targets including errored peer (tuf) after crash-tail revert', async () => {
+  const localState = {
+    last_push_seq: { tuf: 100, supa: 100 },
+    meta: { remote_cursors: { tuf: 50, supa: 20 } },
+  };
+  const mockStore = {
+    async acquireAdvisoryLock() { return true; },
+    async releaseAdvisoryLock() {},
+    async readSyncState() { return JSON.parse(JSON.stringify(localState)); },
+    async updateSyncState(patch) {
+      if (patch.last_push_seq) localState.last_push_seq = { ...localState.last_push_seq, ...patch.last_push_seq };
+      if (patch.meta) localState.meta = { ...localState.meta, ...patch.meta };
+    },
+    async pullLocalChanges(afterSeq) {
+      const tail = [{ seq: 105, table_name: 'user_pets', op: 'I', pk_json: { pet_id: 1900 } }];
+      return { rows: tail.filter((r) => r.seq > afterSeq), headSeq: 105, sequences: {} };
+    },
+    async applyLocalSync() { return { ok: true }; },
+  };
+
+  const mockFetch = async (url) => {
+    if (url.endsWith('/_router/db-state')) {
+      return new Response(JSON.stringify({ selectedMode: 'LEGACY', activeWriter: 'supa', effectiveSource: 'supa' }), { status: 200 });
+    }
+    if (url.endsWith('/_router/db-mode')) {
+      return new Response(JSON.stringify({ ok: true, state: { selectedMode: 'LEGACY', activeWriter: 'legacy' } }), { status: 200 });
+    }
+    if (url.startsWith('http://tuf.local:5435')) {
+      throw new Error('TUF_TEMPORARILY_OFFLINE');
+    }
+    if (url.startsWith('https://supa.cloud')) {
+      return new Response(
+        JSON.stringify({
+          rows: [{ seq: 21, table_name: 'user_pets', op: 'I', pk_json: { pet_id: 1900 }, row_json: { pet_id: 1900, user_id: 'supa_ok' } }],
+          maxSeq: 21,
+          headSeq: 21,
+          hasMore: false,
+          sequences: { user_pets_pet_id_seq: 1900 },
+        }),
+        { status: 200 },
+      );
+    }
+    return new Response('{}', { status: 200 });
+  };
+
+  const res = await runLegacyStartupCatchup({
+    targets: { tuf: 'http://tuf.local:5435', supa: 'https://supa.cloud' },
+    supabaseKey: 'k',
+    routerUrl: 'https://api.thodong.com',
+    routerAdminSecret: 'r',
+    localStore: mockStore,
+    fetchImpl: mockFetch,
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(localState.last_push_seq.supa, 105);
+  assert.equal(localState.last_push_seq.tuf, 105);
+});
+
+test('Fix Round 1 (Critical 3): catchup releases DO syncLock on offlineFallback early return when all targets unreachable', async () => {
+  const routerActions = [];
+  const maintenanceHistory = [];
+  let lockReleasedPg = false;
+  const mockStore = {
+    async acquireAdvisoryLock() { return true; },
+    async releaseAdvisoryLock() { lockReleasedPg = true; },
+    async readSyncState() { return { last_push_seq: {}, meta: {} }; },
+  };
+  const mockFetch = async (url, init = {}) => {
+    const body = init.body ? JSON.parse(init.body) : {};
+    if (url.endsWith('/_router/db-state')) {
+      return new Response(JSON.stringify({ selectedMode: 'LEGACY', activeWriter: 'legacy', effectiveSource: 'legacy' }), { status: 200 });
+    }
+    if (url.endsWith('/_router/db-mode')) {
+      routerActions.push(body);
+      return new Response(JSON.stringify({ ok: true, state: { selectedMode: 'LEGACY', activeWriter: 'legacy', syncLock: null } }), { status: 200 });
+    }
+    throw new Error('OFFLINE');
+  };
+
+  const res = await runLegacyStartupCatchup({
+    targets: { tuf: 'http://tuf.local:5435', supa: 'https://supa.cloud' },
+    supabaseKey: 'k',
+    routerUrl: 'https://api.thodong.com',
+    routerAdminSecret: 'r',
+    localStore: mockStore,
+    fetchImpl: mockFetch,
+    onMaintenanceMode: async (flag) => { maintenanceHistory.push(flag); },
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(res.offlineFallback, true);
+  assert.equal(lockReleasedPg, true);
+  assert.deepEqual(maintenanceHistory, [true, false]);
+  assert.equal(routerActions[0].action, 'acquireLock');
+  assert.equal(routerActions[1].action, 'releaseLock');
+  assert.equal(routerActions[1].owner, 'legacy');
+  assert.equal(routerActions[1].nextActiveWriter, undefined);
+});
+
+test('Fix Round 1 (Important 2 & 3): catchup respects PG advisory lock and fails cleanly on non-409 acquireLock or releaseLock errors', async () => {
+  // 1. PG advisory lock busy returns busy without calling onMaintenanceMode or DO
+  let routerCalled = false;
+  let maintCalled = false;
+  const busyRes = await runLegacyStartupCatchup({
+    targets: { tuf: 'http://tuf.local:5435' },
+    supabaseKey: 'k',
+    localStore: {
+      async acquireAdvisoryLock() { return false; },
+      async releaseAdvisoryLock() {},
+    },
+    fetchImpl: async () => {
+      routerCalled = true;
+      return new Response('{}', { status: 200 });
+    },
+    onMaintenanceMode: async () => { maintCalled = true; },
+  });
+  assert.equal(busyRes.ok, false);
+  assert.equal(busyRes.busy, true);
+  assert.equal(busyRes.error, 'PG_ADVISORY_LOCK_BUSY');
+  assert.equal(routerCalled, false);
+  assert.equal(maintCalled, false);
+
+  // 2. Non-409 acquireLock failure (e.g. 500) aborts catchup and keeps maintenance locked
+  const maintHistoryAcq = [];
+  const acqFailRes = await runLegacyStartupCatchup({
+    targets: { tuf: 'http://tuf.local:5435' },
+    supabaseKey: 'k',
+    routerUrl: 'https://api.thodong.com',
+    routerAdminSecret: 'r',
+    localStore: { async acquireAdvisoryLock() { return true; }, async releaseAdvisoryLock() {} },
+    fetchImpl: async (url) => {
+      if (url.endsWith('/_router/db-state')) {
+        return new Response(JSON.stringify({ selectedMode: 'LEGACY', activeWriter: 'legacy' }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: false, error: 'DO_INTERNAL_ERROR' }), { status: 500 });
+    },
+    onMaintenanceMode: async (f) => { maintHistoryAcq.push(f); },
+  });
+  assert.equal(acqFailRes.ok, false);
+  assert.equal(acqFailRes.restoredWriter, false);
+  assert.equal(acqFailRes.keepMaintenanceLocked, true);
+  assert.deepEqual(maintHistoryAcq, [true]);
+
+  // 3. releaseLock failure aborts with ok: false and restoredWriter: false
+  const maintHistoryRel = [];
+  let modeCalls = 0;
+  const relFailRes = await runLegacyStartupCatchup({
+    targets: { tuf: 'http://tuf.local:5435' },
+    supabaseKey: 'k',
+    routerUrl: 'https://api.thodong.com',
+    routerAdminSecret: 'r',
+    localStore: {
+      async acquireAdvisoryLock() { return true; },
+      async releaseAdvisoryLock() {},
+      async readSyncState() { return { last_push_seq: { tuf: 5 }, meta: {} }; },
+      async pullLocalChanges() { return { rows: [], headSeq: 5, sequences: {} }; },
+      async updateSyncState() {},
+    },
+    fetchImpl: async (url) => {
+      if (url.endsWith('/_router/db-state')) {
+        return new Response(JSON.stringify({ selectedMode: 'LEGACY', activeWriter: 'legacy' }), { status: 200 });
+      }
+      if (url.endsWith('/_router/db-mode')) {
+        modeCalls += 1;
+        if (modeCalls === 1) {
+          return new Response(JSON.stringify({ ok: true, state: { selectedMode: 'LEGACY', activeWriter: 'legacy' } }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ok: false, error: 'RELEASE_FAILED_500' }), { status: 500 });
+      }
+      return new Response(JSON.stringify({ rows: [], maxSeq: 0, headSeq: 0, hasMore: false, sequences: {} }), { status: 200 });
+    },
+    onMaintenanceMode: async (f) => { maintHistoryRel.push(f); },
+  });
+  assert.equal(relFailRes.ok, false);
+  assert.equal(relFailRes.restoredWriter, false);
+  assert.equal(relFailRes.keepMaintenanceLocked, true);
+  assert.deepEqual(maintHistoryRel, [true]);
+});
+
+test('server.js /api/admin/db-* routes fail closed without valid secret, reject non-legacy catchup, and accept Bearer/x-sync-key/x-api-key', async () => {
   process.env.DISABLE_BG_SYNC = '1';
   const prevApiKey = process.env.BACKEND_API_KEY;
   const prevRouterSecret = process.env.ROUTER_ADMIN_SECRET;
   const prevSyncSecret = process.env.ADMIN_SYNC_SECRET;
+  const prevSyncApiKey = process.env.SYNC_API_KEY;
   const prevSupaKey = process.env.SUPABASE_KEY;
+  const prevNodeRole = process.env.NODE_ROLE;
 
   delete process.env.BACKEND_API_KEY;
   delete process.env.ROUTER_ADMIN_SECRET;
   delete process.env.ADMIN_SYNC_SECRET;
+  delete process.env.SYNC_API_KEY;
   delete process.env.SUPABASE_KEY;
 
   const { default: app } = await import('../../src/server.js');
@@ -537,13 +787,25 @@ test('server.js /api/admin/db-* routes fail closed without valid secret and acce
   const port = server.address().port;
 
   try {
-    // Fail-closed when NO secret env vars are set
+    // Fail-closed when NO secret env vars are set (both empty and non-empty Authorization/headers)
     const failClosed = await fetch(`http://127.0.0.1:${port}/api/admin/db-state-refresh`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({}),
     });
     assert.equal(failClosed.status, 401);
+
+    const failClosedWithBearer = await fetch(`http://127.0.0.1:${port}/api/admin/db-state-refresh`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer some-token',
+        'x-api-key': 'some-token',
+        'x-sync-key': 'some-token',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({}),
+    });
+    assert.equal(failClosedWithBearer.status, 401);
 
     process.env.BACKEND_API_KEY = 'admin_api_key_test';
     process.env.ROUTER_ADMIN_SECRET = 'router_secret_test';
@@ -578,7 +840,7 @@ test('server.js /api/admin/db-* routes fail closed without valid secret and acce
     assert.equal(bearerJson.ok, true);
     assert.equal(bearerJson.state.activeWriter, 'tuf');
 
-    // x-sync-key accepted on /api/admin/db-sync-now & x-api-key accepted
+    // x-sync-key accepted on /api/admin/db-state-refresh & x-api-key accepted
     const syncKeyRes = await fetch(`http://127.0.0.1:${port}/api/admin/db-state-refresh`, {
       method: 'POST',
       headers: { 'x-sync-key': expectedSyncKey, 'Content-Type': 'application/json' },
@@ -599,6 +861,17 @@ test('server.js /api/admin/db-* routes fail closed without valid secret and acce
     const unauthCatchup = await fetch(`http://127.0.0.1:${port}/api/admin/db-catchup`, { method: 'POST' });
     assert.equal(unauthCatchup.status, 401);
 
+    // Important 2: POST /api/admin/db-catchup rejects non-legacy roles with 400
+    process.env.NODE_ROLE = 'tuf';
+    const tufCatchupRes = await fetch(`http://127.0.0.1:${port}/api/admin/db-catchup`, {
+      method: 'POST',
+      headers: { 'x-api-key': 'admin_api_key_test', 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    assert.equal(tufCatchupRes.status, 400);
+    const tufCatchupJson = await tufCatchupRes.json();
+    assert.equal(tufCatchupJson.error, 'CATCHUP_REQUIRES_LEGACY_ROLE');
+
     // /health exposes safe db & db_sync telemetry without leaking secrets
     const healthRes = await fetch(`http://127.0.0.1:${port}/health`);
     assert.equal(healthRes.status, 200);
@@ -616,8 +889,12 @@ test('server.js /api/admin/db-* routes fail closed without valid secret and acce
     else process.env.ROUTER_ADMIN_SECRET = prevRouterSecret;
     if (prevSyncSecret === undefined) delete process.env.ADMIN_SYNC_SECRET;
     else process.env.ADMIN_SYNC_SECRET = prevSyncSecret;
+    if (prevSyncApiKey === undefined) delete process.env.SYNC_API_KEY;
+    else process.env.SYNC_API_KEY = prevSyncApiKey;
     if (prevSupaKey === undefined) delete process.env.SUPABASE_KEY;
     else process.env.SUPABASE_KEY = prevSupaKey;
+    if (prevNodeRole === undefined) delete process.env.NODE_ROLE;
+    else process.env.NODE_ROLE = prevNodeRole;
     server.closeAllConnections?.();
     await new Promise((r) => server.close(r));
   }
