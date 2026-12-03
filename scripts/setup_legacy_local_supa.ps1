@@ -131,9 +131,20 @@ END `$`$;
 }
 
 Write-Host "=== [5/7] Cau hinh PostgREST (127.0.0.1:5436) & Auth Proxy (0.0.0.0:5435) ===" -ForegroundColor Cyan
+# Stop running postgrest & proxy BEFORE copying DLLs so libcrypto/libpq are unlocked
+Get-Process -Name 'postgrest' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+$oldProxy = Get-NetTCPConnection -LocalPort 5435 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty OwningProcess
+if ($oldProxy) { Stop-Process -Id $oldProxy -Force -ErrorAction SilentlyContinue }
+Start-Sleep -Seconds 1
+
 $PgBin = Join-Path $PgDir 'bin'
 # PostgREST Windows binary dynamically links libpq.dll (+ OpenSSL/intl DLLs from pgsql\bin)
-Copy-Item -Path (Join-Path $PgBin '*.dll') -Destination $PgrstDir -Force
+foreach ($dll in (Get-ChildItem -Path (Join-Path $PgBin '*.dll'))) {
+  $destDll = Join-Path $PgrstDir $dll.Name
+  if (-not (Test-Path $destDll) -or ((Get-Item $destDll).Length -ne $dll.Length)) {
+    Copy-Item -Path $dll.FullName -Destination $destDll -Force
+  }
+}
 $env:PATH = "$PgBin;$PgrstDir;$env:PATH"
 
 $PgrstConf = Join-Path $PgrstDir 'postgrest.conf'
@@ -172,12 +183,6 @@ if (-not `$proxyBusy) {
 }
 "@
 Write-Utf8NoBom -Path $StartLocalSupaPs1 -Content "$StartScriptContent`r`n"
-
-# Kill old postgrest / proxy on 5435, register Session-0 SYSTEM Task (AtStartup + 1m watchdog), and launch via Task Scheduler so nothing dies when PowerShell closes!
-Get-Process -Name 'postgrest' -ErrorAction SilentlyContinue | Stop-Process -Force
-$oldProxy = Get-NetTCPConnection -LocalPort 5435 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty OwningProcess
-if ($oldProxy) { Stop-Process -Id $oldProxy -Force -ErrorAction SilentlyContinue }
-Start-Sleep -Seconds 1
 
 $Action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$StartLocalSupaPs1`""
 $TrigBoot = New-ScheduledTaskTrigger -AtStartup
