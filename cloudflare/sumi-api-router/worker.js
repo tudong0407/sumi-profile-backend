@@ -1,157 +1,150 @@
-const NODES = {
-  tuf: 'https://tuf.thodong.com',
-  legacy: 'https://legacy.thodong.com',
-  render: 'https://sumi-profile-backend.onrender.com',
+import { DurableObject } from 'cloudflare:workers';
+import {
+  NODES,
+  DB_HEALTH_SOURCES,
+  MODE_CHAINS,
+  DB_SOURCE_CHAINS,
+  isHeavyHomeRoute,
+  resolveRouteChain,
+  parseJsonObjectBody,
+  createDefaultControlState,
+  createControlStateEngine,
+  createInMemoryControlState,
+  probeDbSource,
+  handleRouterRequest,
+} from './routerCore.js';
+
+export {
+  NODES,
+  DB_HEALTH_SOURCES,
+  MODE_CHAINS,
+  DB_SOURCE_CHAINS,
+  isHeavyHomeRoute,
+  resolveRouteChain,
+  parseJsonObjectBody,
+  createDefaultControlState,
+  createControlStateEngine,
+  createInMemoryControlState,
+  probeDbSource,
+  handleRouterRequest,
 };
 
-export const MODE_CHAINS = {
-  HYBRID: ['render', 'tuf', 'legacy'],
-  AUTO: ['tuf', 'legacy', 'render'],
-  GAMING_MODE: ['legacy', 'render'],
-  LEGACY_ONLY: ['legacy', 'render'],
-  RENDER_ONLY: ['render'],
-};
+export class SumiControlDO extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    ctx.blockConcurrencyWhile(async () => {
+      this.ctx.storage.sql.exec(`
+        CREATE TABLE IF NOT EXISTS control_state (
+          id TEXT PRIMARY KEY,
+          json_val TEXT NOT NULL
+        )
+      `);
+    });
 
-const HEAVY_HOME_PREFIXES = [
-  '/api/profile/',
-  '/api/rank/',
-  '/api/battle',
-  '/battle/',
-  '/api/vein/',
-  '/api/bet/card/',
-  '/api/dungeon/boss-preview/',
-  '/dungeon/boss-loadout/',
-  '/api/wiki/pet/',
-  '/api/wiki/item/',
-  '/api/wiki/domain/',
-  '/api/wiki/chart/',
-  '/api/frames/bond-preview',
-  '/api/shop/frame-preview/',
-  '/api/explorer/map',
-  '/assets/',
-];
+    const sqlStorage = {
+      get: async (id) => {
+        const rows = this.ctx.storage.sql
+          .exec('SELECT json_val FROM control_state WHERE id = ?', id)
+          .toArray();
+        if (!rows.length) return null;
+        try {
+          return JSON.parse(rows[0].json_val);
+        } catch {
+          return null;
+        }
+      },
+      put: async (id, val) => {
+        this.ctx.storage.sql.exec(
+          `INSERT INTO control_state (id, json_val) VALUES (?, ?)
+           ON CONFLICT(id) DO UPDATE SET json_val = excluded.json_val`,
+          id,
+          JSON.stringify(val),
+        );
+      },
+    };
 
-export function isHeavyHomeRoute(pathname = '') {
-  return HEAVY_HOME_PREFIXES.some((prefix) => pathname.startsWith(prefix));
-}
-
-export function resolveRouteChain(mode, pathname = '') {
-  const heavy = isHeavyHomeRoute(pathname);
-  if (mode === 'HYBRID') {
-    return heavy ? ['tuf', 'legacy', 'render'] : ['render', 'tuf', 'legacy'];
+    this.engine = createControlStateEngine(sqlStorage);
   }
-  if ((mode === 'GAMING_MODE' || mode === 'LEGACY_ONLY') && !heavy) {
-    return ['render', 'legacy'];
+
+  async getDbState() {
+    return this.engine.getDbState();
   }
-  return MODE_CHAINS[mode] || MODE_CHAINS.HYBRID;
-}
 
-const FAILOVER_STATUSES = new Set([502, 503, 521, 522, 523, 524, 530]);
-
-async function fetchWithTimeout(url, init, timeoutMs = 600) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, { ...init, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
+  async getRoutingMode() {
+    return this.engine.getRoutingMode();
   }
-}
 
-export async function handleRouterRequest(request, env) {
-  const url = new URL(request.url);
-  const mode = (await env.SUMI_ROUTER_KV?.get('ROUTING_MODE', { cacheTtl: 30 })) || env.DEFAULT_MODE || 'HYBRID';
-  const chain = resolveRouteChain(mode, url.pathname);
+  async setRoutingMode(mode) {
+    return this.engine.setRoutingMode(mode);
+  }
 
-  if (url.pathname === '/_router/health') {
-    const checks = await Promise.all(Object.entries(NODES).map(async ([k, base]) => {
-      const t0 = Date.now();
-      try {
-        const r = await fetchWithTimeout(`${base}/health`, { method: 'GET' }, 1200);
-        return [k, { ok: r.ok, status: r.status, ms: Date.now() - t0, version: r.headers.get('X-Node-Version') || null }];
-      } catch (e) {
-        return [k, { ok: false, error: e.message, ms: Date.now() - t0 }];
+  async setMode(payload) {
+    return this.engine.setMode(payload);
+  }
+
+  async reportFailover(payload) {
+    return this.engine.reportFailover(payload);
+  }
+
+  async acquireLock(payload) {
+    return this.engine.acquireLock(payload);
+  }
+
+  async releaseLock(payload) {
+    return this.engine.releaseLock(payload);
+  }
+
+  async updateWatermarks(payload) {
+    return this.engine.updateWatermarks(payload);
+  }
+
+  async applyDbAction(action, payload) {
+    return this.engine.applyDbAction(action, payload);
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (request.method === 'GET' && url.pathname === '/db-state') {
+      return Response.json(await this.getDbState());
+    }
+    if (request.method === 'GET' && url.pathname === '/routing-mode') {
+      return Response.json(await this.getRoutingMode());
+    }
+    if (request.method === 'POST' && url.pathname === '/routing-mode') {
+      const parsed = await parseJsonObjectBody(request);
+      if (!parsed.ok) {
+        return Response.json({ ok: false, error: parsed.error }, { status: 400 });
       }
-    }));
-    return new Response(JSON.stringify({ ok: true, mode, chain, nodes: Object.fromEntries(checks) }), {
-      headers: { 'Content-Type': 'application/json' },
-    });
-  }
-
-  if (url.pathname === '/_router/mode' && request.method === 'POST') {
-    const auth = request.headers.get('Authorization') || '';
-    if (!env.ROUTER_ADMIN_SECRET || auth !== `Bearer ${env.ROUTER_ADMIN_SECRET}`) {
-      return new Response(JSON.stringify({ ok: false, error: 'UNAUTHORIZED' }), {
-        status: 401,
-        headers: { 'Content-Type': 'application/json' },
-      });
+      const res = await this.setRoutingMode(parsed.body.mode);
+      return Response.json(res, { status: res.ok ? 200 : 400 });
     }
-    const body = await request.json().catch(() => ({}));
-    const nextMode = String(body.mode || '').toUpperCase();
-    if (!MODE_CHAINS[nextMode]) {
-      return new Response(JSON.stringify({ ok: false, error: 'INVALID_MODE' }), { status: 400 });
-    }
-    await env.SUMI_ROUTER_KV?.put('ROUTING_MODE', nextMode);
-    return new Response(JSON.stringify({ ok: true, mode: nextMode, chain: MODE_CHAINS[nextMode] }), {
-      headers: { 'Content-Type': 'application/json' },
-    });
-  }
-
-  // Cache invalidation fan-out across all 3 nodes
-  if (url.pathname === '/api/admin/invalidate-cache' && request.method === 'POST') {
-    const bodyText = await request.text();
-    const fanOut = await Promise.allSettled(Object.entries(NODES).map(async ([k, base]) => {
-      const r = await fetchWithTimeout(`${base}${url.pathname}${url.search}`, {
-        method: 'POST',
-        headers: request.headers,
-        body: bodyText,
-      }, 3000);
-      return { node: k, status: r.status, ok: r.ok };
-    }));
-    const results = fanOut.map((x) => (x.status === 'fulfilled' ? x.value : { ok: false, status: 502, error: x.reason?.message }));
-    const allUnauthorized = results.length > 0 && results.every((r) => r.status === 401 || r.status === 403);
-    if (allUnauthorized) {
-      return new Response(JSON.stringify({ ok: false, error: 'UNAUTHORIZED', fanOut: results }), {
-        status: results[0].status,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    }
-    return new Response(JSON.stringify({ ok: true, fanOut: results }), {
-      headers: { 'Content-Type': 'application/json' },
-    });
-  }
-
-  // Active-Passive Single-Active-Node failover (never retry timed-out non-idempotent mutations)
-  const isIdempotent = ['GET', 'HEAD', 'OPTIONS'].includes(request.method);
-  const bodyBuf = ['GET', 'HEAD'].includes(request.method) ? null : await request.arrayBuffer();
-  for (let i = 0; i < chain.length; i += 1) {
-    const nodeKey = chain[i];
-    const targetUrl = `${NODES[nodeKey]}${url.pathname}${url.search}`;
-    const isLast = i === chain.length - 1;
-    const hopTimeoutMs = isLast ? 14000 : (isIdempotent && !isHeavyHomeRoute(url.pathname) ? 3500 : 6500);
-    try {
-      const res = await fetchWithTimeout(targetUrl, {
-        method: request.method,
-        headers: request.headers,
-        body: bodyBuf,
-      }, hopTimeoutMs);
-      if (!isLast && FAILOVER_STATUSES.has(res.status)) continue;
-      const outHeaders = new Headers(res.headers);
-      outHeaders.set('X-Sumi-Active-Node', nodeKey);
-      outHeaders.set('X-Sumi-Routing-Mode', mode);
-      return new Response(res.body, { status: res.status, headers: outHeaders });
-    } catch {
-      if (isLast || !isIdempotent) {
-        return new Response(JSON.stringify({ ok: false, error: isLast ? 'ALL_NODES_UNREACHABLE' : 'UPSTREAM_TIMEOUT_NO_RETRY', mode, node: nodeKey }), {
-          status: 504,
-          headers: { 'Content-Type': 'application/json' },
-        });
+    if (request.method === 'POST' && url.pathname === '/db-action') {
+      const parsed = await parseJsonObjectBody(request);
+      if (!parsed.ok) {
+        return Response.json({ ok: false, error: parsed.error }, { status: 400 });
       }
+      const rawPayload = parsed.body.payload;
+      const actionPayload = rawPayload && typeof rawPayload === 'object' && !Array.isArray(rawPayload)
+        ? rawPayload
+        : (rawPayload === undefined ? parsed.body : {});
+      const res = await this.applyDbAction(parsed.body.action, actionPayload);
+      return Response.json(res, { status: res.status || (res.ok ? 200 : 400) });
     }
+    return new Response('Not Found', { status: 404 });
   }
-  return new Response('Bad Gateway', { status: 502 });
 }
 
 export default {
-  fetch: handleRouterRequest,
+  async fetch(request, env, ctx) {
+    try {
+      return await handleRouterRequest(request, env, ctx);
+    } catch (err) {
+      console.error(JSON.stringify({
+        event: 'sumi_api_router_error',
+        path: (() => { try { return new URL(request.url).pathname; } catch { return ''; } })(),
+        error: err instanceof Error ? err.message : String(err),
+      }));
+      return Response.json({ ok: false, error: 'INTERNAL_ROUTER_ERROR' }, { status: 500 });
+    }
+  },
 };

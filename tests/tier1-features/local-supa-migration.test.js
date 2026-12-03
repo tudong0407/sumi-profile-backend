@@ -2,7 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { formatSqlLiteral } from '../../scripts/export_supabase_dump.mjs';
-import { createResilientSupabaseFetch, getSupabaseHealthMeta } from '../../src/config/supabase.js';
+import {
+  createResilientSupabaseFetch,
+  getSupabaseHealthMeta,
+  getDbEndpointChain,
+  refreshDbControlState,
+  reportDbFailover,
+  resolveNodeRole,
+  getDbNodeUrlMap,
+  __resetDbControlPlaneForTests,
+} from '../../src/config/supabase.js';
 import {
   isAuthorizedPostgrestRequest,
   rewriteSupabaseRestPath,
@@ -131,4 +140,370 @@ test('createResilientSupabaseFetch records telemetry & getSupabaseHealthMeta exp
   const meta = getSupabaseHealthMeta();
   assert.ok('primaryHost' in meta && 'isLocalOrLan' in meta);
   assert.equal(meta.supabaseKey, undefined);
+  assert.equal(meta.routerAdminSecret, undefined);
+});
+
+test('getDbEndpointChain maps LEGACY/TUF/SUPA modes, excludes legacy during syncLock, and routes via per-node env map', () => {
+  const nodeMap = {
+    DB_URL_LEGACY: 'http://192.168.1.91:5435',
+    DB_URL_LEGACY_FALLBACK: 'https://supa.thodong.com',
+    DB_URL_TUF: 'http://127.0.0.1:5435',
+    DB_URL_TUF_FALLBACK: 'https://tuf-supa.thodong.com',
+    DB_URL_SUPA: 'https://lfvtysacdoadtvskqgkt.supabase.co',
+  };
+
+  const legacyChain = getDbEndpointChain({ selectedMode: 'LEGACY', activeWriter: 'legacy' }, nodeMap);
+  assert.deepEqual(
+    legacyChain.map((e) => `${e.source}:${e.url}`),
+    [
+      'legacy:http://192.168.1.91:5435',
+      'legacy:https://supa.thodong.com',
+      'tuf:http://127.0.0.1:5435',
+      'tuf:https://tuf-supa.thodong.com',
+      'supa:https://lfvtysacdoadtvskqgkt.supabase.co',
+    ],
+  );
+
+  // When Legacy holds syncLock, 'legacy' is filtered out
+  const lockedChain = getDbEndpointChain(
+    { selectedMode: 'LEGACY', activeWriter: 'legacy', syncLock: { owner: 'legacy', reason: 'CATCHUP_IN_PROGRESS' } },
+    nodeMap,
+  );
+  assert.equal(lockedChain.some((e) => e.source === 'legacy'), false);
+  assert.deepEqual(lockedChain.map((e) => e.source), ['tuf', 'tuf', 'supa']);
+
+  // After failover (effectiveSource=tuf), traffic jumps straight to tuf -> supa
+  const failoverChain = getDbEndpointChain(
+    { selectedMode: 'LEGACY', effectiveSource: 'tuf', activeWriter: 'tuf' },
+    nodeMap,
+  );
+  assert.deepEqual(failoverChain.map((e) => e.source), ['tuf', 'tuf', 'supa']);
+
+  const tufChain = getDbEndpointChain({ selectedMode: 'TUF' }, nodeMap);
+  assert.deepEqual(tufChain.map((e) => e.source), ['tuf', 'tuf', 'supa']);
+
+  const supaChain = getDbEndpointChain({ selectedMode: 'SUPA' }, nodeMap);
+  assert.deepEqual(supaChain.map((e) => `${e.source}:${e.url}`), ['supa:https://lfvtysacdoadtvskqgkt.supabase.co']);
+
+  assert.equal(resolveNodeRole({ NODE_ROLE: 'tuf' }), 'tuf');
+  assert.equal(resolveNodeRole({ RENDER: 'true' }), 'render');
+  const renderMap = getDbNodeUrlMap({ NODE_ROLE: 'render' });
+  assert.equal(renderMap.DB_URL_LEGACY, 'https://supa.thodong.com');
+  assert.equal(renderMap.DB_URL_TUF, 'https://tuf-supa.thodong.com');
+});
+
+test('createResilientSupabaseFetch dynamic failover obeys Render block, 3s debounce, and write-fencing 503 skip', async () => {
+  __resetDbControlPlaneForTests();
+  const nodeMap = {
+    DB_URL_LEGACY: 'http://192.168.1.91:5435',
+    DB_URL_LEGACY_FALLBACK: 'https://supa.thodong.com',
+    DB_URL_TUF: 'http://127.0.0.1:5435',
+    DB_URL_SUPA: 'https://lfvtysacdoadtvskqgkt.supabase.co',
+  };
+
+  // 1. Render MUST NEVER report global failover
+  let renderFetchCalls = 0;
+  const renderReportRes = await reportDbFailover({
+    failedSource: 'legacy',
+    reporter: 'render',
+    routerAdminSecret: 'secret',
+    fetchImpl: async () => {
+      renderFetchCalls += 1;
+      return new Response('{}', { status: 200 });
+    },
+  });
+  assert.equal(renderReportRes.skipped, true);
+  assert.equal(renderFetchCalls, 0);
+
+  // 2. Write-fenced 503 on legacy skips legacy fallback tunnel, triggers refreshState, and switches to tuf
+  const calls = [];
+  let refreshedCount = 0;
+  let clock = 10_000;
+  const dynFetch = createResilientSupabaseFetch({
+    baseUrl: 'http://192.168.1.91:5435',
+    dynamic: true,
+    nodeUrlMap: nodeMap,
+    nodeRole: 'tuf',
+    getState: () => ({ selectedMode: 'LEGACY', effectiveSource: 'legacy', activeWriter: 'legacy' }),
+    refreshState: async () => {
+      refreshedCount += 1;
+      return { selectedMode: 'LEGACY', effectiveSource: 'tuf', activeWriter: 'tuf' };
+    },
+    cooldownMap: new Map(),
+    now: () => clock,
+    fetchImpl: async (url) => {
+      calls.push(url);
+      if (url.startsWith('http://192.168.1.91:5435')) {
+        return new Response(JSON.stringify({ error: 'NOT_ACTIVE_WRITER' }), {
+          status: 503,
+          headers: { 'X-Sumi-Write-Fenced': '1' },
+        });
+      }
+      return new Response(JSON.stringify([{ ok: true }]), { status: 200 });
+    },
+  });
+
+  const resp = await dynFetch('http://192.168.1.91:5435/rest/v1/users', { method: 'POST' });
+  assert.equal(resp.status, 200);
+  assert.equal(refreshedCount, 1);
+  // Notice https://supa.thodong.com was skipped because 192.168.1.91:5435 returned X-Sumi-Write-Fenced: 1!
+  assert.deepEqual(calls, [
+    'http://192.168.1.91:5435/rest/v1/users',
+    'http://127.0.0.1:5435/rest/v1/users',
+  ]);
+
+  // 3. TUF physical failover report debounces 3000ms and sends POST /_router/db-mode
+  const modePosts = [];
+  const tufReport1 = await reportDbFailover({
+    failedSource: 'legacy',
+    fallbackSource: 'tuf',
+    reporter: 'tuf',
+    routerUrl: 'https://api.thodong.com',
+    routerAdminSecret: 'router_secret',
+    debounceMs: 3000,
+    now: () => 20_000,
+    fetchImpl: async (url, init) => {
+      modePosts.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+      return new Response(
+        JSON.stringify({ ok: true, state: { selectedMode: 'LEGACY', activeWriter: 'tuf', effectiveSource: 'tuf', writerEpoch: 2 } }),
+        { status: 200 },
+      );
+    },
+  });
+  assert.equal(tufReport1.ok, true);
+  assert.equal(modePosts.length, 1);
+  assert.equal(modePosts[0].body.action, 'reportFailover');
+  assert.equal(modePosts[0].body.reporter, 'tuf');
+
+  const tufReportDebounced = await reportDbFailover({
+    failedSource: 'legacy',
+    reporter: 'tuf',
+    routerAdminSecret: 'router_secret',
+    debounceMs: 3000,
+    now: () => 21_500,
+    fetchImpl: async () => {
+      throw new Error('Should be debounced');
+    },
+  });
+  assert.equal(tufReportDebounced.debounced, true);
+
+  // 4. refreshDbControlState ignores lower writerEpoch stale push
+  const fresh = await refreshDbControlState(true, {
+    state: { selectedMode: 'LEGACY', activeWriter: 'tuf', effectiveSource: 'tuf', writerEpoch: 5 },
+  });
+  assert.equal(fresh.writerEpoch, 5);
+  const stale = await refreshDbControlState(true, {
+    state: { selectedMode: 'LEGACY', activeWriter: 'legacy', effectiveSource: 'legacy', writerEpoch: 3 },
+  });
+  assert.equal(stale.writerEpoch, 5);
+  __resetDbControlPlaneForTests();
+});
+
+test('Final Review Critical #2: dynamic failover awaits reportFailover BEFORE attempting next hop (even if report fails)', async () => {
+  __resetDbControlPlaneForTests();
+  const events = [];
+  const nodeMap = {
+    DB_URL_LEGACY: 'http://192.168.1.91:5435',
+    DB_URL_TUF: 'http://127.0.0.1:5435',
+    DB_URL_SUPA: 'https://lfvtysacdoadtvskqgkt.supabase.co',
+  };
+
+  const dynFetch = createResilientSupabaseFetch({
+    baseUrl: 'http://192.168.1.91:5435',
+    dynamic: true,
+    nodeUrlMap: nodeMap,
+    nodeRole: 'tuf',
+    getState: () => ({ selectedMode: 'LEGACY', effectiveSource: 'legacy', activeWriter: 'legacy' }),
+    cooldownMap: new Map(),
+    reportFailover: async () => {
+      events.push('report_start');
+      await new Promise((r) => setTimeout(r, 25));
+      events.push('report_done');
+      return { ok: true };
+    },
+    fetchImpl: async (url) => {
+      events.push(`fetch:${url}`);
+      if (url.startsWith('http://192.168.1.91:5435')) {
+        return new Response('down', { status: 503 });
+      }
+      return new Response(JSON.stringify([{ ok: true }]), { status: 200 });
+    },
+  });
+
+  const resp = await dynFetch('http://192.168.1.91:5435/rest/v1/users', { method: 'POST' });
+  assert.equal(resp.status, 200);
+  assert.deepEqual(events, [
+    'fetch:http://192.168.1.91:5435/rest/v1/users',
+    'report_start',
+    'report_done',
+    'fetch:http://127.0.0.1:5435/rest/v1/users',
+  ]);
+
+  // Report error must NOT block failover to next hop
+  const dynErr = createResilientSupabaseFetch({
+    baseUrl: 'http://192.168.1.91:5435',
+    dynamic: true,
+    nodeUrlMap: nodeMap,
+    nodeRole: 'tuf',
+    getState: () => ({ selectedMode: 'LEGACY', effectiveSource: 'legacy', activeWriter: 'legacy' }),
+    cooldownMap: new Map(),
+    reportFailover: async () => {
+      throw new Error('ROUTER_TEMPORARILY_DOWN');
+    },
+    fetchImpl: async (url) => {
+      if (url.startsWith('http://192.168.1.91:5435')) throw new Error('ECONNREFUSED');
+      return new Response('[]', { status: 200 });
+    },
+  });
+  const resp2 = await dynErr('http://192.168.1.91:5435/rest/v1/users', { method: 'POST' });
+  assert.equal(resp2.status, 200);
+  __resetDbControlPlaneForTests();
+});
+
+test('Final Review Important #5: force refreshDbControlState bypasses stale inFlight fetch, skips cooldown on caller abort, and clears cooldown on syncLock flip', async () => {
+  __resetDbControlPlaneForTests();
+  const origFetch = globalThis.fetch;
+
+  let resolveSlowFetch;
+  let fetchCount = 0;
+  globalThis.fetch = async (_url, init = {}) => {
+    fetchCount += 1;
+    if (fetchCount === 1) {
+      return new Promise((resolve, reject) => {
+        const finish = () => resolve(
+          new Response(
+            JSON.stringify({ selectedMode: 'LEGACY', activeWriter: 'legacy', effectiveSource: 'legacy', writerEpoch: 2, updatedAt: '2026-12-03T10:00:00.000Z' }),
+            { status: 200 },
+          ),
+        );
+        resolveSlowFetch = finish;
+        if (init?.signal?.aborted) {
+          reject(init.signal.reason || new Error('Aborted'));
+          return;
+        }
+        init?.signal?.addEventListener('abort', () => reject(init.signal.reason || new Error('Aborted')), { once: true });
+      });
+    }
+    return new Response(
+      JSON.stringify({ selectedMode: 'LEGACY', activeWriter: 'tuf', effectiveSource: 'tuf', writerEpoch: 2, updatedAt: '2026-12-03T10:00:01.000Z' }),
+      { status: 200 },
+    );
+  };
+
+  try {
+    const slowPromise = refreshDbControlState(false, { routerUrl: 'https://router.test', timeoutMs: 250 });
+    await new Promise((r) => setTimeout(r, 5));
+    // Forced refresh MUST NOT coalesce onto slow pre-existing in-flight fetch
+    const forcedResult = await refreshDbControlState(true, { routerUrl: 'https://router.test', timeoutMs: 250 });
+    assert.equal(fetchCount, 2);
+    assert.equal(forcedResult.activeWriter, 'tuf');
+
+    // Late resolution of older in-flight fetch MUST NOT overwrite forced state (even with same epoch!)
+    resolveSlowFetch?.();
+    const slowResult = await slowPromise;
+    assert.equal(slowResult.activeWriter, 'tuf');
+  } finally {
+    resolveSlowFetch?.();
+    globalThis.fetch = origFetch;
+  }
+
+  // 2. Caller AbortSignal abort must NOT poison cooldownUntilByUrl
+  let clock = 1000;
+  const cooldownMap = new Map();
+  const seenUrls = [];
+  const fAbort = createResilientSupabaseFetch({
+    baseUrl: 'http://192.168.1.91:5435',
+    dynamic: true,
+    nodeUrlMap: {
+      DB_URL_LEGACY: 'http://192.168.1.91:5435',
+      DB_URL_TUF: 'http://127.0.0.1:5435',
+    },
+    nodeRole: 'legacy',
+    getState: () => ({ selectedMode: 'LEGACY', activeWriter: 'legacy', effectiveSource: 'legacy' }),
+    cooldownMap,
+    now: () => clock,
+    fetchImpl: async (url, init) => {
+      seenUrls.push(url);
+      if (init?.signal?.aborted) {
+        const e = new Error('Caller aborted');
+        e.name = 'AbortError';
+        throw e;
+      }
+      return new Response('[]', { status: 200 });
+    },
+  });
+
+  const ac = new AbortController();
+  ac.abort();
+  await assert.rejects(() => fAbort('http://192.168.1.91:5435/rest/v1/users', { signal: ac.signal }));
+  assert.equal(cooldownMap.size, 0, 'Caller-aborted fetch must not set endpoint cooldown');
+
+  const okAfterAbort = await fAbort('http://192.168.1.91:5435/rest/v1/users');
+  assert.equal(okAfterAbort.status, 200);
+  assert.equal(seenUrls[seenUrls.length - 1], 'http://192.168.1.91:5435/rest/v1/users');
+
+  // 3. sharedCooldownUntilByUrl clears when Boolean(syncLock) flips even if activeWriter/effectiveSource/selectedMode stay identical
+  __resetDbControlPlaneForTests();
+  await refreshDbControlState(true, {
+    state: {
+      selectedMode: 'LEGACY',
+      activeWriter: 'tuf',
+      effectiveSource: 'tuf',
+      writerEpoch: 3,
+      syncLock: { owner: 'legacy', reason: 'CATCHUP' },
+    },
+  });
+  let hitUrlCalls = 0;
+  const sharedDynFetch = createResilientSupabaseFetch({
+    baseUrl: 'http://192.168.1.91:5435',
+    dynamic: true,
+    nodeUrlMap: {
+      DB_URL_LEGACY: 'http://192.168.1.91:5435',
+      DB_URL_TUF: 'http://127.0.0.1:5435',
+      DB_URL_SUPA: 'https://supa.example.co',
+    },
+    nodeRole: 'tuf',
+    cooldownMs: 30_000,
+    now: () => clock,
+    fetchImpl: async (url) => {
+      hitUrlCalls += 1;
+      if (url.startsWith('http://127.0.0.1:5435')) {
+        return hitUrlCalls === 1 ? new Response('busy', { status: 503 }) : new Response('[]', { status: 200 });
+      }
+      return new Response('[]', { status: 200 });
+    },
+  });
+  // First call puts http://127.0.0.1:5435 into sharedCooldownUntilByUrl for 30s
+  await sharedDynFetch('http://192.168.1.91:5435/rest/v1/users');
+  // Now syncLock clears while selectedMode/activeWriter/effectiveSource remain LEGACY/tuf/tuf
+  await refreshDbControlState(true, {
+    state: {
+      selectedMode: 'LEGACY',
+      activeWriter: 'tuf',
+      effectiveSource: 'tuf',
+      writerEpoch: 3,
+      syncLock: null,
+      updatedAt: new Date(Date.now() + 1000).toISOString(),
+    },
+  });
+  const secondCalls = [];
+  const sharedDynFetch2 = createResilientSupabaseFetch({
+    baseUrl: 'http://192.168.1.91:5435',
+    dynamic: true,
+    nodeUrlMap: {
+      DB_URL_LEGACY: 'http://192.168.1.91:5435',
+      DB_URL_TUF: 'http://127.0.0.1:5435',
+      DB_URL_SUPA: 'https://supa.example.co',
+    },
+    nodeRole: 'tuf',
+    cooldownMs: 30_000,
+    now: () => clock,
+    fetchImpl: async (url) => {
+      secondCalls.push(url);
+      return new Response('[]', { status: 200 });
+    },
+  });
+  await sharedDynFetch2('http://192.168.1.91:5435/rest/v1/users');
+  assert.equal(secondCalls[0], 'http://127.0.0.1:5435/rest/v1/users');
+  __resetDbControlPlaneForTests();
 });

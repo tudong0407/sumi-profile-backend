@@ -9,10 +9,24 @@ if (typeof globalThis.WebSocket === 'undefined') {
 }
 
 const TRANSIENT_STATUSES = new Set([502, 503, 521, 522, 523, 524, 530]);
-const DEFAULT_PRIMARY_TIMEOUT_MS = Number(process.env.SUPABASE_PRIMARY_TIMEOUT_MS || 2500);
-const DEFAULT_CIRCUIT_COOLDOWN_MS = Number(process.env.SUPABASE_CIRCUIT_COOLDOWN_MS || 15_000);
+const VALID_MODES = new Set(['LEGACY', 'TUF', 'SUPA']);
+const VALID_SOURCES = new Set(['legacy', 'tuf', 'supa']);
+const DEFAULT_SOURCE_CHAINS = {
+  LEGACY: ['legacy', 'tuf', 'supa'],
+  TUF: ['tuf', 'supa'],
+  SUPA: ['supa'],
+};
 
-function normalizeBaseUrl(raw) {
+const DEFAULT_PRIMARY_TIMEOUT_MS = Number(process.env.SUPABASE_PRIMARY_TIMEOUT_MS || 2500);
+const DEFAULT_CLOUD_TIMEOUT_MS = Number(process.env.SUPABASE_CLOUD_TIMEOUT_MS || 8000);
+const DEFAULT_CIRCUIT_COOLDOWN_MS = Number(process.env.SUPABASE_CIRCUIT_COOLDOWN_MS || 15_000);
+const DEFAULT_DB_STATE_POLL_MS = Number(process.env.DB_STATE_POLL_INTERVAL_MS || 10_000);
+const DEFAULT_STATE_FETCH_TIMEOUT_MS = Number(process.env.DB_STATE_FETCH_TIMEOUT_MS || 1800);
+const DEFAULT_FAILOVER_DEBOUNCE_MS = Number(process.env.DB_FAILOVER_DEBOUNCE_MS || 3000);
+const DEFAULT_CLOUD_SUPA_URL = 'https://lfvtysacdoadtvskqgkt.supabase.co';
+const DEFAULT_ROUTER_URL = 'https://api.thodong.com';
+
+export function normalizeBaseUrl(raw) {
   return String(raw || '').trim().replace(/\/+$/, '');
 }
 
@@ -24,93 +38,735 @@ function extractSafeHost(rawUrl) {
   }
 }
 
-/**
- * Create a resilient fetch wrapper that routes primary traffic to local/LAN PostgREST
- * and automatically fails over to SUPABASE_FALLBACK_URL (e.g. https://supa.thodong.com)
- * if the primary host is unreachable or returns a 502/503/52x gateway error.
- */
-export function createResilientSupabaseFetch({
-  primaryUrl,
-  fallbackUrl = '',
-  timeoutMs = DEFAULT_PRIMARY_TIMEOUT_MS,
-  cooldownMs = DEFAULT_CIRCUIT_COOLDOWN_MS,
-  fetchImpl = globalThis.fetch,
-  telemetry = null,
-} = {}) {
-  const primary = normalizeBaseUrl(primaryUrl);
-  const fallback = normalizeBaseUrl(fallbackUrl);
-  const hasFallback = Boolean(fallback && fallback !== primary);
+export function resolveNodeRole(env = process.env) {
+  const explicit = String(env?.NODE_ROLE || '').trim().toLowerCase();
+  if (explicit === 'legacy' || explicit === 'tuf' || explicit === 'render') {
+    return explicit;
+  }
+  const renderFlag = String(env?.RENDER || '').trim().toLowerCase();
+  if (renderFlag === 'true' || renderFlag === '1') {
+    return 'render';
+  }
+  const supaUrl = normalizeBaseUrl(env?.SUPABASE_URL);
+  if (/^https?:\/\/192\.168\./i.test(supaUrl)) {
+    return 'tuf';
+  }
+  if (/^https?:\/\/supa\.thodong\.com/i.test(supaUrl)) {
+    return 'render';
+  }
+  return 'legacy';
+}
 
-  const recordResult = (targetBase, status, startedAt, errMsg = null) => {
-    if (!telemetry) return;
-    telemetry.activeHost = extractSafeHost(targetBase);
-    telemetry.lastStatus = status;
-    telemetry.lastLatencyMs = Math.max(0, Date.now() - startedAt);
-    telemetry.lastCheckedAt = new Date().toISOString();
-    telemetry.lastError = errMsg || null;
-  };
+export function getDbNodeUrlMap(env = process.env) {
+  const role = resolveNodeRole(env);
+  const rawSupaUrl = normalizeBaseUrl(env?.SUPABASE_URL);
+  const rawSupaFallback = normalizeBaseUrl(env?.SUPABASE_FALLBACK_URL);
+  const isSupaCo = /\.supabase\.co/i.test(rawSupaUrl);
 
-  let fallbackUntil = 0;
+  const legacyPrimary =
+    normalizeBaseUrl(env?.DB_URL_LEGACY) ||
+    (role === 'legacy'
+      ? (rawSupaUrl && !isSupaCo ? rawSupaUrl : 'http://127.0.0.1:5435')
+      : role === 'tuf'
+        ? (rawSupaUrl && /^https?:\/\/192\.168\./i.test(rawSupaUrl) ? rawSupaUrl : 'http://192.168.1.91:5435')
+        : 'https://supa.thodong.com');
 
-  return async (input, init = {}) => {
-    const rawUrl = typeof input === 'string' ? input : input?.url || String(input);
-    const rewriteTo = (base) => (rawUrl.startsWith(primary) ? `${base}${rawUrl.slice(primary.length)}` : rawUrl);
-    const t0 = Date.now();
+  const legacyFallback =
+    normalizeBaseUrl(env?.DB_URL_LEGACY_FALLBACK) ||
+    (role === 'render'
+      ? ''
+      : (rawSupaFallback || 'https://supa.thodong.com'));
 
-    if (!hasFallback) {
-      try {
-        const resp = await fetchImpl(input, init);
-        recordResult(primary, resp.status, t0, resp.ok ? null : `HTTP_${resp.status}`);
-        return resp;
-      } catch (err) {
-        recordResult(primary, 0, t0, err?.message || 'NETWORK_ERROR');
-        throw err;
-      }
-    }
+  const tufPrimary =
+    normalizeBaseUrl(env?.DB_URL_TUF) ||
+    (role === 'tuf' ? 'http://127.0.0.1:5435' : 'https://tuf-supa.thodong.com');
 
-    if (Date.now() < fallbackUntil) {
-      const resp = await fetchImpl(rewriteTo(fallback), init);
-      recordResult(fallback, resp.status, t0, resp.ok ? null : `HTTP_${resp.status}`);
-      return resp;
-    }
+  const tufFallback =
+    normalizeBaseUrl(env?.DB_URL_TUF_FALLBACK) ||
+    (role === 'render' ? '' : 'https://tuf-supa.thodong.com');
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(new Error(`Primary Supabase timeout (${timeoutMs}ms)`)), timeoutMs);
-    if (init.signal) {
-      if (init.signal.aborted) controller.abort(init.signal.reason);
-      else init.signal.addEventListener('abort', () => controller.abort(init.signal.reason), { once: true });
-    }
+  const supaPrimary =
+    normalizeBaseUrl(env?.DB_URL_SUPA || env?.SUPABASE_CLOUD_URL) ||
+    (isSupaCo ? rawSupaUrl : DEFAULT_CLOUD_SUPA_URL);
 
-    try {
-      const resp = await fetchImpl(input, { ...init, signal: controller.signal });
-      if (TRANSIENT_STATUSES.has(resp.status)) {
-        fallbackUntil = Date.now() + cooldownMs;
-        const fbResp = await fetchImpl(rewriteTo(fallback), init);
-        recordResult(fallback, fbResp.status, t0, fbResp.ok ? null : `HTTP_${fbResp.status}`);
-        return fbResp;
-      }
-      recordResult(primary, resp.status, t0, resp.ok ? null : `HTTP_${resp.status}`);
-      return resp;
-    } catch (err) {
-      fallbackUntil = Date.now() + cooldownMs;
-      const fbResp = await fetchImpl(rewriteTo(fallback), init);
-      recordResult(fallback, fbResp.status, t0, fbResp.ok ? null : `HTTP_${fbResp.status}`);
-      return fbResp;
-    } finally {
-      clearTimeout(timer);
-    }
+  return {
+    DB_URL_LEGACY: legacyPrimary,
+    DB_URL_LEGACY_FALLBACK: legacyFallback,
+    DB_URL_TUF: tufPrimary,
+    DB_URL_TUF_FALLBACK: tufFallback,
+    DB_URL_SUPA: supaPrimary,
   };
 }
 
-const supabaseUrl = normalizeBaseUrl(process.env.SUPABASE_URL);
-const supabaseFallbackUrl = normalizeBaseUrl(process.env.SUPABASE_FALLBACK_URL);
+function createDefaultControlState(nowMs = Date.now()) {
+  return {
+    selectedMode: 'LEGACY',
+    effectiveSource: 'legacy',
+    activeWriter: 'legacy',
+    writerEpoch: 1,
+    syncLock: null,
+    syncWatermarks: {
+      legacy: 0,
+      tuf: 0,
+      supa: 0,
+      tufMirroredToSupa: 0,
+    },
+    updatedAt: new Date(nowMs).toISOString(),
+  };
+}
+
+function normalizeControlState(raw, nowMs = Date.now()) {
+  const base = createDefaultControlState(nowMs);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base;
+
+  const rawMode = String(raw.selectedMode || '').trim().toUpperCase();
+  const selectedMode = VALID_MODES.has(rawMode) ? rawMode : base.selectedMode;
+  const modeDefaultSource = selectedMode.toLowerCase();
+
+  const rawWriter = String(raw.activeWriter || '').trim().toLowerCase();
+  const activeWriter = VALID_SOURCES.has(rawWriter) ? rawWriter : modeDefaultSource;
+
+  const rawEffective = String(raw.effectiveSource || '').trim().toLowerCase();
+  const effectiveSource = VALID_SOURCES.has(rawEffective) ? rawEffective : activeWriter;
+
+  const parsedEpoch = Number(raw.writerEpoch);
+  const writerEpoch = Number.isFinite(parsedEpoch) && parsedEpoch >= 1
+    ? Math.floor(parsedEpoch)
+    : base.writerEpoch;
+
+  let syncLock = null;
+  if (raw.syncLock && typeof raw.syncLock === 'object' && !Array.isArray(raw.syncLock)) {
+    const owner = String(raw.syncLock.owner || 'legacy').trim().toLowerCase();
+    const expMs = raw.syncLock.expiresAt ? Date.parse(raw.syncLock.expiresAt) : NaN;
+    if (!Number.isFinite(expMs) || nowMs < expMs) {
+      syncLock = {
+        owner: VALID_SOURCES.has(owner) ? owner : 'legacy',
+        reason: String(raw.syncLock.reason || 'CATCHUP_IN_PROGRESS'),
+        startedAt: raw.syncLock.startedAt || new Date(nowMs).toISOString(),
+        expiresAt: raw.syncLock.expiresAt || null,
+      };
+    }
+  }
+
+  const wm = raw.syncWatermarks && typeof raw.syncWatermarks === 'object' ? raw.syncWatermarks : {};
+  const readWm = (val) => (val !== null && val !== undefined && val !== '' && typeof val !== 'boolean' && Number.isFinite(Number(val)) && Number(val) >= 0 ? Number(val) : 0);
+  const syncWatermarks = {
+    legacy: readWm(wm.legacy),
+    tuf: readWm(wm.tuf),
+    supa: readWm(wm.supa),
+    tufMirroredToSupa: readWm(wm.tufMirroredToSupa),
+  };
+
+  return {
+    selectedMode,
+    effectiveSource,
+    activeWriter,
+    writerEpoch,
+    syncLock,
+    syncWatermarks,
+    updatedAt: typeof raw.updatedAt === 'string' && raw.updatedAt ? raw.updatedAt : base.updatedAt,
+  };
+}
+
+function readUrlsFromNodeMap(nodeUrlMap) {
+  const map = nodeUrlMap && typeof nodeUrlMap === 'object' ? nodeUrlMap : getDbNodeUrlMap();
+  const pickPrimaryAndFallback = (envKey, envFbKey, objKey, objFbKey) => {
+    const objVal = map[objKey];
+    let primary = normalizeBaseUrl(map[envKey]);
+    let fallback = normalizeBaseUrl(map[envFbKey]);
+
+    if (!primary) {
+      if (typeof objVal === 'string') {
+        primary = normalizeBaseUrl(objVal);
+      } else if (Array.isArray(objVal)) {
+        primary = normalizeBaseUrl(objVal[0]);
+        if (!fallback) fallback = normalizeBaseUrl(objVal[1]);
+      } else if (objVal && typeof objVal === 'object') {
+        primary = normalizeBaseUrl(objVal.primary || objVal.url);
+        if (!fallback) fallback = normalizeBaseUrl(objVal.fallback);
+      }
+    }
+    if (!fallback && typeof map[objFbKey] === 'string') {
+      fallback = normalizeBaseUrl(map[objFbKey]);
+    }
+    return { primary, fallback };
+  };
+
+  return {
+    legacy: pickPrimaryAndFallback('DB_URL_LEGACY', 'DB_URL_LEGACY_FALLBACK', 'legacy', 'legacyFallback'),
+    tuf: pickPrimaryAndFallback('DB_URL_TUF', 'DB_URL_TUF_FALLBACK', 'tuf', 'tufFallback'),
+    supa: pickPrimaryAndFallback('DB_URL_SUPA', '', 'supa', 'supaFallback'),
+  };
+}
+
+/**
+ * Resolve ordered endpoint hops `{ source, url, isFallback }` from control state + per-node URL map.
+ */
+export function getDbEndpointChain(state = {}, nodeUrlMap = null, { nowMs = Date.now() } = {}) {
+  const normalized = normalizeControlState(state, nowMs);
+  const baseChain = [...(DEFAULT_SOURCE_CHAINS[normalized.selectedMode] || DEFAULT_SOURCE_CHAINS.LEGACY)];
+
+  let sources = baseChain;
+  if (normalized.syncLock?.owner === 'legacy') {
+    sources = sources.filter((src) => src !== 'legacy');
+  } else if (normalized.syncLock?.owner && VALID_SOURCES.has(normalized.syncLock.owner)) {
+    sources = sources.filter((src) => src !== normalized.syncLock.owner);
+  }
+
+  // After failover (e.g. selectedMode=LEGACY while activeWriter/effectiveSource=tuf), start at the live writer
+  const anchor = VALID_SOURCES.has(normalized.effectiveSource)
+    ? normalized.effectiveSource
+    : normalized.activeWriter;
+  const anchorIdx = sources.indexOf(anchor);
+  if (anchorIdx > 0) {
+    sources = sources.slice(anchorIdx);
+  }
+
+  if (sources.length === 0) {
+    sources = ['supa'];
+  }
+
+  const urls = readUrlsFromNodeMap(nodeUrlMap);
+  const endpoints = [];
+  const seenUrls = new Set();
+
+  const addEndpoint = (source, rawUrl, isFallback) => {
+    const clean = normalizeBaseUrl(rawUrl);
+    if (!clean || seenUrls.has(clean)) return;
+    seenUrls.add(clean);
+    endpoints.push({ source, url: clean, isFallback });
+  };
+
+  for (const src of sources) {
+    const entry = urls[src];
+    if (!entry) continue;
+    addEndpoint(src, entry.primary, false);
+    if (entry.fallback) {
+      addEndpoint(src, entry.fallback, true);
+    }
+  }
+
+  return endpoints;
+}
+
+// Shared runtime control-plane cache
+let cachedControlState = null;
+let lastControlFetchAt = 0;
+let inFlightControlFetch = null;
+let controlPollTimer = null;
+let controlFetchSeq = 0;
+let lastAppliedFetchSeq = 0;
+const failoverReportCooldownBySource = new Map();
+const stateUpdateListeners = new Set();
+const sharedCooldownUntilByUrl = new Map();
+
+function syncTelemetryControlMeta(state) {
+  if (!state) return;
+  supabaseTelemetry.selectedMode = state.selectedMode;
+  supabaseTelemetry.effectiveSource = state.effectiveSource;
+  supabaseTelemetry.activeWriter = state.activeWriter;
+  supabaseTelemetry.writerEpoch = state.writerEpoch;
+  supabaseTelemetry.syncLock = state.syncLock ? { ...state.syncLock } : null;
+  supabaseTelemetry.syncWatermarks = state.syncWatermarks
+    ? { ...state.syncWatermarks }
+    : { legacy: 0, tuf: 0, supa: 0, tufMirroredToSupa: 0 };
+  supabaseTelemetry.stateUpdatedAt = state.updatedAt || null;
+}
+
+function applyCachedControlState(nextRaw, nowMs = Date.now(), { force = false } = {}) {
+  const next = normalizeControlState(nextRaw, nowMs);
+  if (cachedControlState) {
+    if (next.writerEpoch < cachedControlState.writerEpoch) {
+      return cachedControlState;
+    }
+    if (
+      !force &&
+      next.writerEpoch === cachedControlState.writerEpoch &&
+      next.updatedAt < cachedControlState.updatedAt
+    ) {
+      return cachedControlState;
+    }
+    if (
+      next.activeWriter !== cachedControlState.activeWriter ||
+      next.effectiveSource !== cachedControlState.effectiveSource ||
+      next.selectedMode !== cachedControlState.selectedMode ||
+      Boolean(cachedControlState.syncLock) !== Boolean(next.syncLock) ||
+      cachedControlState.syncLock?.owner !== next.syncLock?.owner
+    ) {
+      sharedCooldownUntilByUrl.clear();
+    }
+  }
+  cachedControlState = next;
+  lastControlFetchAt = nowMs;
+  syncTelemetryControlMeta(next);
+  for (const listener of stateUpdateListeners) {
+    try {
+      listener({ ...next });
+    } catch {
+      // Non-fatal listener guard
+    }
+  }
+  return cachedControlState;
+}
+
+export function onDbControlStateChange(listener) {
+  if (typeof listener !== 'function') return () => {};
+  stateUpdateListeners.add(listener);
+  return () => stateUpdateListeners.delete(listener);
+}
+
+export function getDbControlState() {
+  if (!cachedControlState) {
+    return createDefaultControlState();
+  }
+  return {
+    ...cachedControlState,
+    syncLock: cachedControlState.syncLock ? { ...cachedControlState.syncLock } : null,
+    syncWatermarks: { ...cachedControlState.syncWatermarks },
+  };
+}
+
+export async function refreshDbControlState(force = false, options = {}) {
+  const nowFn = typeof options.now === 'function' ? options.now : () => Date.now();
+  const nowMs = nowFn();
+  const ttlMs = Number(options.ttlMs ?? DEFAULT_DB_STATE_POLL_MS);
+
+  if (options.state && typeof options.state === 'object' && !Array.isArray(options.state)) {
+    lastAppliedFetchSeq = ++controlFetchSeq;
+    return applyCachedControlState(options.state, nowMs, { force });
+  }
+
+  if (!force && cachedControlState && nowMs - lastControlFetchAt < ttlMs) {
+    return getDbControlState();
+  }
+
+  if (!force && inFlightControlFetch && !options.fetchImpl) {
+    return inFlightControlFetch;
+  }
+
+  const routerUrl = normalizeBaseUrl(
+    options.routerUrl || process.env.ROUTER_URL || process.env.SUMI_ROUTER_URL || DEFAULT_ROUTER_URL,
+  );
+  const fetchImpl = options.fetchImpl || globalThis.fetch;
+  const timeoutMs = Number(options.timeoutMs ?? DEFAULT_STATE_FETCH_TIMEOUT_MS);
+  const myFetchSeq = ++controlFetchSeq;
+
+  const runFetch = async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error(`db-state timeout (${timeoutMs}ms)`)), timeoutMs);
+    timer.unref?.();
+    try {
+      const resp = await fetchImpl(`${routerUrl}/_router/db-state`, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      if (!resp.ok) {
+        await resp.body?.cancel?.().catch(() => {});
+        return getDbControlState();
+      }
+      const data = await resp.json();
+      const payload = data?.state && typeof data.state === 'object' ? data.state : data;
+      if (myFetchSeq < lastAppliedFetchSeq) {
+        return getDbControlState();
+      }
+      lastAppliedFetchSeq = myFetchSeq;
+      return applyCachedControlState(payload, nowFn(), { force });
+    } catch {
+      return getDbControlState();
+    } finally {
+      clearTimeout(timer);
+      if (inFlightControlFetch === promiseRef) {
+        inFlightControlFetch = null;
+      }
+    }
+  };
+
+  let promiseRef = null;
+  promiseRef = runFetch();
+  if (!options.fetchImpl) {
+    inFlightControlFetch = promiseRef;
+  }
+  return promiseRef;
+}
+
+export async function reportDbFailover({
+  failedSource,
+  fallbackSource = undefined,
+  reporter = resolveNodeRole(),
+  routerUrl = normalizeBaseUrl(process.env.ROUTER_URL || process.env.SUMI_ROUTER_URL || DEFAULT_ROUTER_URL),
+  routerAdminSecret = String(process.env.ROUTER_ADMIN_SECRET || '').trim(),
+  fetchImpl = globalThis.fetch,
+  debounceMs = DEFAULT_FAILOVER_DEBOUNCE_MS,
+  now = () => Date.now(),
+} = {}) {
+  const cleanReporter = String(reporter || '').trim().toLowerCase();
+  const cleanFailed = String(failedSource || '').trim().toLowerCase();
+  if (!VALID_SOURCES.has(cleanFailed)) {
+    return { ok: false, skipped: true, reason: 'INVALID_FAILED_SOURCE' };
+  }
+  // Never report global demotion from Render US edge
+  if (cleanReporter === 'render') {
+    return { ok: false, skipped: true, reason: 'RENDER_NEVER_DEMOTES_GLOBAL' };
+  }
+  if (!routerAdminSecret) {
+    return { ok: false, skipped: true, reason: 'MISSING_ROUTER_ADMIN_SECRET' };
+  }
+
+  const nowMs = now();
+  const lastAt = failoverReportCooldownBySource.get(cleanFailed) || 0;
+  if (nowMs - lastAt < debounceMs) {
+    return { ok: false, debounced: true, reason: 'DEBOUNCED' };
+  }
+  failoverReportCooldownBySource.set(cleanFailed, nowMs);
+
+  const body = {
+    action: 'reportFailover',
+    reporter: cleanReporter,
+    failedSource: cleanFailed,
+    probeOk: false,
+  };
+  if (fallbackSource && VALID_SOURCES.has(String(fallbackSource).toLowerCase())) {
+    body.fallbackSource = String(fallbackSource).toLowerCase();
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2500);
+  timer.unref?.();
+  try {
+    const resp = await fetchImpl(`${normalizeBaseUrl(routerUrl)}/_router/db-mode`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${routerAdminSecret}`,
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    const json = await resp.json().catch(() => ({}));
+    if (resp.ok && json?.state) {
+      applyCachedControlState(json.state, now(), { force: true });
+    }
+    return { ok: resp.ok, status: resp.status, ...json };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'REPORT_FAILOVER_FAILED' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function startDbControlStatePoller({
+  intervalMs = DEFAULT_DB_STATE_POLL_MS,
+  onStateUpdate = null,
+} = {}) {
+  if (typeof onStateUpdate === 'function') {
+    onDbControlStateChange(onStateUpdate);
+  }
+  if (
+    controlPollTimer ||
+    process.env.VERCEL ||
+    process.env.DISABLE_BG_SYNC === '1' ||
+    process.env.NODE_ENV === 'test' ||
+    process.env.DISABLE_DB_CONTROL_PLANE === '1'
+  ) {
+    return controlPollTimer;
+  }
+
+  refreshDbControlState(true).catch(() => null);
+  controlPollTimer = setInterval(() => {
+    refreshDbControlState(true).catch(() => null);
+  }, intervalMs);
+  controlPollTimer.unref?.();
+  return controlPollTimer;
+}
+
+export function stopDbControlStatePoller() {
+  if (controlPollTimer) {
+    clearInterval(controlPollTimer);
+    controlPollTimer = null;
+  }
+}
+
+export function __resetDbControlPlaneForTests() {
+  stopDbControlStatePoller();
+  cachedControlState = null;
+  lastControlFetchAt = 0;
+  inFlightControlFetch = null;
+  controlFetchSeq = 0;
+  lastAppliedFetchSeq = 0;
+  failoverReportCooldownBySource.clear();
+  sharedCooldownUntilByUrl.clear();
+  stateUpdateListeners.clear();
+}
+
+/**
+ * Create a resilient fetch wrapper supporting both:
+ *  - Static primary/fallback URL mode (`primaryUrl`, `fallbackUrl`)
+ *  - Dynamic Control-Plane endpoint chain mode (`dynamic: true` / `getEndpoints`)
+ */
+export function createResilientSupabaseFetch({
+  primaryUrl = '',
+  fallbackUrl = '',
+  baseUrl = '',
+  dynamic = false,
+  getEndpoints = null,
+  getState = null,
+  refreshState = null,
+  reportFailover = null,
+  nodeUrlMap = null,
+  nodeRole = resolveNodeRole(),
+  timeoutMs = DEFAULT_PRIMARY_TIMEOUT_MS,
+  cloudTimeoutMs = DEFAULT_CLOUD_TIMEOUT_MS,
+  cooldownMs = DEFAULT_CIRCUIT_COOLDOWN_MS,
+  fetchImpl = globalThis.fetch,
+  telemetry = null,
+  cooldownMap = null,
+  now = () => Date.now(),
+} = {}) {
+  const primary = normalizeBaseUrl(primaryUrl);
+  const fallback = normalizeBaseUrl(fallbackUrl);
+  const basePrefix = normalizeBaseUrl(baseUrl || primary);
+  const isDynamic = Boolean(dynamic || typeof getEndpoints === 'function');
+  const cooldownUntilByUrl = cooldownMap || (isDynamic ? sharedCooldownUntilByUrl : new Map());
+
+  const recordResult = (targetBase, status, startedAt, errMsg = null, source = null) => {
+    if (!telemetry) return;
+    telemetry.activeHost = extractSafeHost(targetBase);
+    if (source) telemetry.activeSource = source;
+    telemetry.isLocalOrLan = /^https?:\/\/(127\.0\.0\.1|localhost|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.|supa\.thodong\.com|tuf-supa\.thodong\.com)/i.test(
+      targetBase,
+    );
+    telemetry.lastStatus = status;
+    telemetry.lastLatencyMs = Math.max(0, now() - startedAt);
+    telemetry.lastCheckedAt = new Date(now()).toISOString();
+    telemetry.lastError = errMsg || null;
+  };
+
+  const rewriteTo = (rawUrl, targetBase) => {
+    if (basePrefix && rawUrl.startsWith(basePrefix)) {
+      return `${targetBase}${rawUrl.slice(basePrefix.length)}`;
+    }
+    try {
+      const parsed = new URL(rawUrl);
+      return `${targetBase}${parsed.pathname}${parsed.search}`;
+    } catch {
+      return rawUrl;
+    }
+  };
+
+  if (!isDynamic) {
+    const hasFallback = Boolean(fallback && fallback !== primary);
+    let fallbackUntil = 0;
+
+    return async (input, init = {}) => {
+      const rawUrl = typeof input === 'string' ? input : input?.url || String(input);
+      const t0 = now();
+
+      if (!hasFallback) {
+        try {
+          const resp = await fetchImpl(input, init);
+          recordResult(primary, resp.status, t0, resp.ok ? null : `HTTP_${resp.status}`);
+          return resp;
+        } catch (err) {
+          recordResult(primary, 0, t0, err?.message || 'NETWORK_ERROR');
+          throw err;
+        }
+      }
+
+      if (now() < fallbackUntil) {
+        const resp = await fetchImpl(rewriteTo(rawUrl, fallback), init);
+        recordResult(fallback, resp.status, t0, resp.ok ? null : `HTTP_${resp.status}`);
+        return resp;
+      }
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(new Error(`Primary Supabase timeout (${timeoutMs}ms)`)), timeoutMs);
+      timer.unref?.();
+      if (init.signal) {
+        if (init.signal.aborted) controller.abort(init.signal.reason);
+        else init.signal.addEventListener('abort', () => controller.abort(init.signal.reason), { once: true });
+      }
+
+      try {
+        const resp = await fetchImpl(input, { ...init, signal: controller.signal });
+        if (TRANSIENT_STATUSES.has(resp.status)) {
+          await resp.body?.cancel?.().catch(() => {});
+          fallbackUntil = now() + cooldownMs;
+          const fbResp = await fetchImpl(rewriteTo(rawUrl, fallback), init);
+          recordResult(fallback, fbResp.status, t0, fbResp.ok ? null : `HTTP_${fbResp.status}`);
+          return fbResp;
+        }
+        recordResult(primary, resp.status, t0, resp.ok ? null : `HTTP_${resp.status}`);
+        return resp;
+      } catch {
+        fallbackUntil = now() + cooldownMs;
+        const fbResp = await fetchImpl(rewriteTo(rawUrl, fallback), init);
+        recordResult(fallback, fbResp.status, t0, fbResp.ok ? null : `HTTP_${fbResp.status}`);
+        return fbResp;
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+  }
+
+  // Dynamic multi-hop control-plane fetch
+  return async (input, init = {}) => {
+    const rawUrl = typeof input === 'string' ? input : input?.url || String(input);
+    const t0 = now();
+
+    const refreshFn = refreshState || refreshDbControlState;
+    const stateFn = getState || getDbControlState;
+    const reportFn = reportFailover || reportDbFailover;
+
+    if (
+      !getState &&
+      process.env.VERCEL &&
+      process.env.DISABLE_DB_CONTROL_PLANE !== '1' &&
+      process.env.NODE_ENV !== 'test'
+    ) {
+      await refreshFn(false).catch(() => null);
+    }
+
+    const state = stateFn();
+    const resolvedMap = typeof nodeUrlMap === 'function' ? nodeUrlMap() : (nodeUrlMap || getDbNodeUrlMap());
+    const allHops = typeof getEndpoints === 'function'
+      ? getEndpoints(state, resolvedMap)
+      : getDbEndpointChain(state, resolvedMap, { nowMs: now() });
+
+    if (!Array.isArray(allHops) || allHops.length === 0) {
+      return fetchImpl(input, init);
+    }
+
+    const currentMs = now();
+    const activeHops = allHops.filter((h) => (cooldownUntilByUrl.get(h.url) || 0) <= currentMs);
+    const candidateHops = activeHops.length > 0 ? activeHops : allHops;
+
+    const fencedSources = new Set();
+    let lastError = null;
+
+    const awaitFailoverReportSafely = async (failedSource, fallbackSource) => {
+      let reportTimer = null;
+      try {
+        const reportPromise = Promise.resolve(
+          reportFn({
+            failedSource,
+            fallbackSource,
+            reporter: nodeRole,
+          }),
+        ).catch(() => null);
+        const timeoutPromise = new Promise((resolve) => {
+          reportTimer = setTimeout(resolve, 1500);
+          reportTimer.unref?.();
+        });
+        await Promise.race([reportPromise, timeoutPromise]);
+      } catch {
+        // Non-fatal guard so failover report never blocks next hop
+      } finally {
+        if (reportTimer) clearTimeout(reportTimer);
+      }
+    };
+
+    for (let i = 0; i < candidateHops.length; i += 1) {
+      const hop = candidateHops[i];
+      if (fencedSources.has(hop.source)) continue;
+
+      const targetUrl = rewriteTo(rawUrl, hop.url);
+      const isLast = i === candidateHops.length - 1;
+      const hopTimeout = hop.source === 'supa' ? Math.max(timeoutMs, cloudTimeoutMs) : timeoutMs;
+
+      const controller = new AbortController();
+      const timer = setTimeout(
+        () => controller.abort(new Error(`Supabase hop timeout (${hop.source}, ${hopTimeout}ms)`)),
+        hopTimeout,
+      );
+      timer.unref?.();
+      if (init.signal) {
+        if (init.signal.aborted) controller.abort(init.signal.reason);
+        else init.signal.addEventListener('abort', () => controller.abort(init.signal.reason), { once: true });
+      }
+
+      const hasMoreHopsForSameSource = candidateHops
+        .slice(i + 1)
+        .some((nextHop) => nextHop.source === hop.source && !fencedSources.has(nextHop.source));
+
+      try {
+        const resp = await fetchImpl(targetUrl, { ...init, signal: controller.signal });
+        if (!TRANSIENT_STATUSES.has(resp.status)) {
+          recordResult(hop.url, resp.status, t0, resp.ok ? null : `HTTP_${resp.status}`, hop.source);
+          return resp;
+        }
+
+        const writeFenced = resp.status === 503 && resp.headers?.get('x-sumi-write-fenced') === '1';
+        cooldownUntilByUrl.set(hop.url, now() + cooldownMs);
+
+        if (writeFenced) {
+          Promise.resolve(refreshFn(true)).catch(() => null);
+          const hasDifferentNextSource = candidateHops.slice(i + 1).some((n) => n.source !== hop.source);
+          if (isLast || !hasDifferentNextSource) {
+            recordResult(hop.url, resp.status, t0, `HTTP_${resp.status}`, hop.source);
+            return resp;
+          }
+          await resp.body?.cancel?.().catch(() => {});
+          fencedSources.add(hop.source);
+          lastError = new Error(`Supabase hop ${hop.source} write-fenced (HTTP_${resp.status})`);
+          continue;
+        }
+
+        if (!isLast) {
+          await resp.body?.cancel?.().catch(() => {});
+          lastError = new Error(`Supabase hop ${hop.source} failed with HTTP_${resp.status}`);
+          if (!hasMoreHopsForSameSource && hop.source === state.activeWriter && nodeRole !== 'render') {
+            const nextDiff = candidateHops.slice(i + 1).find((n) => n.source !== hop.source);
+            await awaitFailoverReportSafely(hop.source, nextDiff?.source);
+          }
+          continue;
+        }
+
+        recordResult(hop.url, resp.status, t0, `HTTP_${resp.status}`, hop.source);
+        return resp;
+      } catch (err) {
+        lastError = err;
+        const callerAborted = Boolean(init?.signal?.aborted);
+        if (!callerAborted) {
+          cooldownUntilByUrl.set(hop.url, now() + cooldownMs);
+          if (!hasMoreHopsForSameSource && hop.source === state.activeWriter && nodeRole !== 'render') {
+            const nextDiff = candidateHops.slice(i + 1).find((n) => n.source !== hop.source);
+            await awaitFailoverReportSafely(hop.source, nextDiff?.source);
+          }
+        }
+
+        if (callerAborted || isLast) {
+          recordResult(hop.url, 0, t0, err?.message || 'NETWORK_ERROR', hop.source);
+          throw err;
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    throw lastError || new Error('ALL_SUPABASE_ENDPOINTS_FAILED');
+  };
+}
+
+const initialNodeUrlMap = getDbNodeUrlMap(process.env);
+const supabaseUrl = normalizeBaseUrl(process.env.SUPABASE_URL) || initialNodeUrlMap.DB_URL_LEGACY || initialNodeUrlMap.DB_URL_SUPA;
+const supabaseFallbackUrl = normalizeBaseUrl(process.env.SUPABASE_FALLBACK_URL) || initialNodeUrlMap.DB_URL_LEGACY_FALLBACK;
 const supabaseKey = process.env.SUPABASE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 
 const supabaseTelemetry = {
   primaryHost: extractSafeHost(supabaseUrl),
   fallbackHost: extractSafeHost(supabaseFallbackUrl),
   activeHost: extractSafeHost(supabaseUrl),
-  isLocalOrLan: /^https?:\/\/(127\.0\.0\.1|localhost|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.|supa\.thodong\.com)/i.test(supabaseUrl),
+  activeSource: resolveNodeRole() === 'tuf' && /^https?:\/\/127\.0\.0\.1/i.test(supabaseUrl) ? 'tuf' : 'legacy',
+  nodeRole: resolveNodeRole(),
+  isLocalOrLan: /^https?:\/\/(127\.0\.0\.1|localhost|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.|supa\.thodong\.com|tuf-supa\.thodong\.com)/i.test(supabaseUrl),
+  selectedMode: 'LEGACY',
+  effectiveSource: 'legacy',
+  activeWriter: 'legacy',
+  writerEpoch: 1,
+  syncLock: null,
+  syncWatermarks: { legacy: 0, tuf: 0, supa: 0, tufMirroredToSupa: 0 },
+  stateUpdatedAt: null,
   lastStatus: null,
   lastLatencyMs: null,
   lastCheckedAt: null,
@@ -118,7 +774,11 @@ const supabaseTelemetry = {
 };
 
 export function getSupabaseHealthMeta() {
-  return { ...supabaseTelemetry };
+  return {
+    ...supabaseTelemetry,
+    syncLock: supabaseTelemetry.syncLock ? { ...supabaseTelemetry.syncLock } : null,
+    syncWatermarks: { ...supabaseTelemetry.syncWatermarks },
+  };
 }
 
 export let supabase = null;
@@ -126,8 +786,10 @@ export let supabase = null;
 if (supabaseUrl && supabaseKey && supabaseUrl.startsWith('http')) {
   try {
     const customFetch = createResilientSupabaseFetch({
-      primaryUrl: supabaseUrl,
-      fallbackUrl: supabaseFallbackUrl,
+      baseUrl: supabaseUrl,
+      dynamic: true,
+      nodeUrlMap: () => getDbNodeUrlMap(process.env),
+      nodeRole: resolveNodeRole(process.env),
       telemetry: supabaseTelemetry,
     });
     supabase = createClient(supabaseUrl, supabaseKey, {

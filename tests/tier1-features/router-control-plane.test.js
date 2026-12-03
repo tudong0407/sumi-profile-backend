@@ -1,0 +1,765 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  MODE_CHAINS,
+  resolveRouteChain,
+  handleRouterRequest,
+  createInMemoryControlState,
+} from '../../cloudflare/sumi-api-router/routerCore.js';
+
+test('resolveRouteChain routes both heavy & light traffic locally for TUF/LEGACY/RENDER modes', () => {
+  assert.deepEqual(MODE_CHAINS.TUF, ['tuf', 'legacy', 'render']);
+  assert.deepEqual(MODE_CHAINS.LEGACY, ['legacy', 'render']);
+  assert.deepEqual(MODE_CHAINS.RENDER, ['render']);
+
+  assert.deepEqual(resolveRouteChain('TUF', '/api/profile/1'), ['tuf', 'legacy', 'render']);
+  assert.deepEqual(resolveRouteChain('TUF', '/api/daily'), ['tuf', 'legacy', 'render']);
+  assert.deepEqual(resolveRouteChain('LEGACY', '/api/daily'), ['legacy', 'render']);
+  assert.deepEqual(resolveRouteChain('LEGACY', '/api/profile/1'), ['legacy', 'render']);
+  assert.deepEqual(resolveRouteChain('RENDER', '/api/profile/1'), ['render']);
+  assert.deepEqual(resolveRouteChain('RENDER', '/api/daily'), ['render']);
+
+  // Backward-compatible legacy modes preserved
+  assert.deepEqual(resolveRouteChain('HYBRID', '/api/daily'), ['render', 'tuf', 'legacy']);
+  assert.deepEqual(resolveRouteChain('HYBRID', '/api/profile/1'), ['tuf', 'legacy', 'render']);
+  assert.deepEqual(resolveRouteChain('AUTO', '/api/daily'), ['tuf', 'legacy', 'render']);
+  assert.deepEqual(resolveRouteChain('GAMING_MODE', '/api/daily'), ['render', 'legacy']);
+  assert.deepEqual(resolveRouteChain('GAMING_MODE', '/api/profile/1'), ['legacy', 'render']);
+  assert.deepEqual(resolveRouteChain('LEGACY_ONLY', '/api/daily'), ['render', 'legacy']);
+  assert.deepEqual(resolveRouteChain('RENDER_ONLY', '/api/profile/1'), ['render']);
+});
+
+test('Control state rejects lone Render failover report when primary probe succeeds (Review Focus #3)', async () => {
+  const store = createInMemoryControlState();
+  const initial = await store.getDbState();
+  assert.equal(initial.selectedMode, 'LEGACY');
+  assert.equal(initial.effectiveSource, 'legacy');
+  assert.equal(initial.activeWriter, 'legacy');
+  assert.equal(initial.writerEpoch, 1);
+
+  const state1 = await store.reportFailover({ reporter: 'render', failedSource: 'legacy', probeOk: true });
+  assert.equal(state1.activeWriter, 'legacy');
+  assert.equal(state1.writerEpoch, 1);
+
+  const stateUnverifiedRender = await store.reportFailover({ reporter: 'render', failedSource: 'legacy' });
+  assert.equal(stateUnverifiedRender.activeWriter, 'legacy');
+  assert.equal(stateUnverifiedRender.writerEpoch, 1);
+
+  const state2 = await store.reportFailover({ reporter: 'tuf', failedSource: 'legacy', probeOk: false });
+  assert.equal(state2.activeWriter, 'tuf');
+  assert.equal(state2.effectiveSource, 'tuf');
+  assert.equal(state2.writerEpoch, 2);
+
+  // Stale failover report for already-demoted legacy must be idempotent
+  const state3 = await store.reportFailover({ reporter: 'tuf', failedSource: 'legacy', probeOk: false });
+  assert.equal(state3.activeWriter, 'tuf');
+  assert.equal(state3.writerEpoch, 2);
+});
+
+test('Control state lock lifecycle caps TTL at 45s, expires stale locks, and restores writer on catchup completion', async () => {
+  let fakeNow = Date.parse('2026-12-03T16:00:00.000Z');
+  const store = createInMemoryControlState(undefined, { now: () => fakeNow });
+
+  await store.reportFailover({ reporter: 'tuf', failedSource: 'legacy', probeOk: false });
+  const locked = await store.acquireLock({ owner: 'legacy', reason: 'CATCHUP_IN_PROGRESS', ttlMs: 120_000 });
+  assert.equal(locked.ok, true);
+  assert.equal(locked.state.syncLock.owner, 'legacy');
+  assert.equal(Date.parse(locked.state.syncLock.expiresAt) - fakeNow, 45_000);
+
+  // Another owner cannot steal active lock
+  const conflict = await store.acquireLock({ owner: 'tuf', reason: 'OTHER' });
+  assert.equal(conflict.ok, false);
+  assert.equal(conflict.error, 'SYNC_LOCK_HELD');
+
+  // While legacy catchup lock is active, setMode('LEGACY') keeps activeWriter pinned to tuf
+  const pinned = await store.setMode({ mode: 'LEGACY' });
+  assert.equal(pinned.state.selectedMode, 'LEGACY');
+  assert.equal(pinned.state.activeWriter, 'tuf');
+
+  // Release lock with restoreWriter restores legacy and bumps writerEpoch
+  const released = await store.releaseLock({
+    owner: 'legacy',
+    restoreWriter: 'legacy',
+    syncWatermarks: { legacy: 150, tuf: 150 },
+  });
+  assert.equal(released.ok, true);
+  assert.equal(released.state.syncLock, null);
+  assert.equal(released.state.activeWriter, 'legacy');
+  assert.equal(released.state.effectiveSource, 'legacy');
+  assert.equal(released.state.writerEpoch, 3);
+  assert.deepEqual(released.state.syncWatermarks, { legacy: 150, tuf: 150, supa: 0, tufMirroredToSupa: 0 });
+
+  // Expired lock auto-clears after 45s
+  await store.acquireLock({ owner: 'legacy', reason: 'CATCHUP_IN_PROGRESS', ttlMs: 45_000 });
+  fakeNow += 46_000;
+  const afterExpiry = await store.getDbState();
+  assert.equal(afterExpiry.syncLock, null);
+});
+
+test('GET /_router/health resolves activeNodeResolved across fallback chain and classifies offline nodes', async () => {
+  const origFetch = globalThis.fetch;
+  const control = createInMemoryControlState();
+  await control.setRoutingMode('TUF');
+  const env = { CONTROL_STATE: control };
+
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.startsWith('https://tuf.thodong.com')) {
+      return new Response('Tunnel down', { status: 530 });
+    }
+    if (u.startsWith('https://legacy.thodong.com')) {
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'X-Node-Version': 'abc1234' },
+      });
+    }
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  };
+
+  try {
+    const res = await handleRouterRequest(new Request('https://api.thodong.com/_router/health'), env);
+    assert.equal(res.status, 200);
+    const json = await res.json();
+    assert.equal(json.ok, true);
+    assert.equal(json.mode, 'TUF');
+    assert.deepEqual(json.chain, ['tuf', 'legacy', 'render']);
+    assert.equal(json.activeNodeResolved, 'legacy');
+    assert.equal(json.nodes.tuf.ok, false);
+    assert.equal(json.nodes.tuf.status, 530);
+    assert.equal(json.nodes.tuf.warnReason, 'MAY_TAT_KHONG_PHAN_HOI');
+    assert.equal(json.nodes.legacy.ok, true);
+    assert.equal(json.nodes.legacy.version, 'abc1234');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('POST /_router/mode enforces Bearer auth and accepts TUF/LEGACY/RENDER modes', async () => {
+  const control = createInMemoryControlState();
+  const env = { CONTROL_STATE: control, ROUTER_ADMIN_SECRET: 'super-secret-token' };
+
+  const unauth = await handleRouterRequest(
+    new Request('https://api.thodong.com/_router/mode', {
+      method: 'POST',
+      body: JSON.stringify({ mode: 'TUF' }),
+    }),
+    env,
+  );
+  assert.equal(unauth.status, 401);
+
+  const badMode = await handleRouterRequest(
+    new Request('https://api.thodong.com/_router/mode', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer super-secret-token' },
+      body: JSON.stringify({ mode: 'UNKNOWN_MODE' }),
+    }),
+    env,
+  );
+  assert.equal(badMode.status, 400);
+
+  for (const mode of ['TUF', 'LEGACY', 'RENDER']) {
+    const okRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/_router/mode', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer super-secret-token' },
+        body: JSON.stringify({ mode }),
+      }),
+      env,
+    );
+    assert.equal(okRes.status, 200);
+    const body = await okRes.json();
+    assert.equal(body.ok, true);
+    assert.equal(body.mode, mode);
+    assert.deepEqual(body.chain, MODE_CHAINS[mode]);
+  }
+});
+
+test('GET /_router/db-state and /_router/db-health probe all 3 DBs without exposing secrets', async () => {
+  const origFetch = globalThis.fetch;
+  const control = createInMemoryControlState();
+  const env = {
+    CONTROL_STATE: control,
+    ROUTER_ADMIN_SECRET: 'admin-secret-999',
+    SUPABASE_HEALTH_APIKEY: 'sb-health-secret-xyz',
+    SUPABASE_KEY: 'sb-service-secret-abc',
+  };
+
+  const seenAuthHeaders = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    seenAuthHeaders.push({ url: u, apikey: init.headers?.apikey || init.headers?.get?.('apikey') || null });
+    if (u === 'https://supa.thodong.com/health') {
+      return new Response('Tunnel error', { status: 530 });
+    }
+    if (u.startsWith('https://supa.thodong.com/rest/v1/users')) {
+      return new Response('Tunnel error', { status: 530 });
+    }
+    if (u === 'https://tuf-supa.thodong.com/health') {
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+    if (u.startsWith('https://tuf-supa.thodong.com/rest/v1/users')) {
+      return new Response('Postgres stopped', { status: 503 });
+    }
+    if (u.startsWith('https://lfvtysacdoadtvskqgkt.supabase.co/rest/v1/users')) {
+      return new Response(JSON.stringify([{ user_id: '1' }]), { status: 200 });
+    }
+    return new Response('Not Found', { status: 404 });
+  };
+
+  try {
+    const stateRes = await handleRouterRequest(new Request('https://api.thodong.com/_router/db-state'), env);
+    assert.equal(stateRes.status, 200);
+    const stateJson = await stateRes.json();
+    assert.equal(stateJson.selectedMode, 'LEGACY');
+    assert.equal(stateJson.activeWriter, 'legacy');
+    assert.ok('syncWatermarks' in stateJson);
+
+    const healthRes = await handleRouterRequest(new Request('https://api.thodong.com/_router/db-health'), env);
+    assert.equal(healthRes.status, 200);
+    const rawHealthText = await healthRes.text();
+    assert.equal(rawHealthText.includes('sb-health-secret-xyz'), false);
+    assert.equal(rawHealthText.includes('sb-service-secret-abc'), false);
+    assert.equal(rawHealthText.includes('admin-secret-999'), false);
+
+    const healthJson = JSON.parse(rawHealthText);
+    assert.equal(healthJson.ok, true);
+    assert.equal(healthJson.sources.legacy.ok, false);
+    assert.equal(healthJson.sources.legacy.status, 530);
+    assert.equal(healthJson.sources.legacy.warnReason, 'MAY_TAT_KHONG_PHAN_HOI');
+
+    assert.equal(healthJson.sources.tuf.ok, false);
+    assert.equal(healthJson.sources.tuf.status, 503);
+    assert.equal(healthJson.sources.tuf.warnReason, 'POSTGRES_OFF');
+
+    assert.equal(healthJson.sources.supa.ok, true);
+    assert.equal(healthJson.sources.supa.status, 200);
+    assert.equal(healthJson.sources.supa.warnReason, null);
+
+    // Ensure SUPABASE_HEALTH_APIKEY was sent to REST probes
+    const supaRestCall = seenAuthHeaders.find((c) => c.url.includes('lfvtysacdoadtvskqgkt.supabase.co'));
+    assert.equal(supaRestCall?.apikey, 'sb-health-secret-xyz');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('POST /_router/db-mode and /_router/db-failover verify auth, Cloudflare edge probe, and fan-out via waitUntil', async () => {
+  const origFetch = globalThis.fetch;
+  const control = createInMemoryControlState();
+  const env = {
+    CONTROL_STATE: control,
+    ROUTER_ADMIN_SECRET: 'admin-secret-999',
+    SUPABASE_HEALTH_APIKEY: 'sb-health-secret-xyz',
+  };
+
+  const fanoutTargets = [];
+  const bgPromises = [];
+  const ctx = {
+    waitUntil(p) {
+      bgPromises.push(p);
+    },
+  };
+
+  let legacyHealthy = true;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.startsWith('https://supa.thodong.com/')) {
+      return legacyHealthy ? new Response('{"ok":true}', { status: 200 }) : new Response('down', { status: 530 });
+    }
+    if (u.endsWith('/api/admin/db-state-refresh') && init.method === 'POST') {
+      fanoutTargets.push(u);
+      return new Response('{"ok":true}', { status: 200 });
+    }
+    return new Response('{"ok":true}', { status: 200 });
+  };
+
+  try {
+    // Fail-closed auth on /_router/db-mode and /_router/db-failover
+    const unauthMode = await handleRouterRequest(
+      new Request('https://api.thodong.com/_router/db-mode', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'setMode', mode: 'TUF' }),
+      }),
+      env,
+      ctx,
+    );
+    assert.equal(unauthMode.status, 401);
+
+    const unauthFailover = await handleRouterRequest(
+      new Request('https://api.thodong.com/_router/db-failover', {
+        method: 'POST',
+        body: JSON.stringify({ reporter: 'render', failedSource: 'legacy' }),
+      }),
+      env,
+      ctx,
+    );
+    assert.equal(unauthFailover.status, 401);
+
+    // Lone Render failover rejected when Cloudflare edge probe confirms Legacy is healthy
+    const rejectedRender = await handleRouterRequest(
+      new Request('https://api.thodong.com/_router/db-failover', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer admin-secret-999' },
+        body: JSON.stringify({ reporter: 'render', failedSource: 'legacy' }),
+      }),
+      env,
+      ctx,
+    );
+    assert.equal(rejectedRender.status, 200);
+    const rejectedJson = await rejectedRender.json();
+    assert.equal(rejectedJson.state.activeWriter, 'legacy');
+    assert.equal(rejectedJson.state.writerEpoch, 1);
+
+    // When Cloudflare edge probe confirms Legacy is down, Render failover is accepted
+    legacyHealthy = false;
+    const acceptedRender = await handleRouterRequest(
+      new Request('https://api.thodong.com/_router/db-failover', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer admin-secret-999' },
+        body: JSON.stringify({ reporter: 'render', failedSource: 'legacy' }),
+      }),
+      env,
+      ctx,
+    );
+    assert.equal(acceptedRender.status, 200);
+    const acceptedJson = await acceptedRender.json();
+    assert.equal(acceptedJson.state.activeWriter, 'tuf');
+    assert.equal(acceptedJson.state.writerEpoch, 2);
+
+    // setMode fans out /api/admin/db-state-refresh across all 3 NODES via ctx.waitUntil
+    fanoutTargets.length = 0;
+    const setSupa = await handleRouterRequest(
+      new Request('https://api.thodong.com/_router/db-mode', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer admin-secret-999' },
+        body: JSON.stringify({ action: 'setMode', mode: 'SUPA' }),
+      }),
+      env,
+      ctx,
+    );
+    assert.equal(setSupa.status, 200);
+    const setSupaJson = await setSupa.json();
+    assert.equal(setSupaJson.ok, true);
+    assert.equal(setSupaJson.state.selectedMode, 'SUPA');
+    assert.equal(setSupaJson.state.activeWriter, 'supa');
+
+    await Promise.all(bgPromises);
+    assert.equal(fanoutTargets.includes('https://tuf.thodong.com/api/admin/db-state-refresh'), true);
+    assert.equal(fanoutTargets.includes('https://legacy.thodong.com/api/admin/db-state-refresh'), true);
+    assert.equal(fanoutTargets.includes('https://sumi-profile-backend.onrender.com/api/admin/db-state-refresh'), true);
+
+    // acquireLock, conflict 409, updateWatermarks, and releaseLock over HTTP /_router/db-mode
+    const lockRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/_router/db-mode', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer admin-secret-999' },
+        body: JSON.stringify({ action: 'acquireLock', owner: 'legacy', reason: 'BOOT_CATCHUP' }),
+      }),
+      env,
+      ctx,
+    );
+    assert.equal(lockRes.status, 200);
+    const lockConflict = await handleRouterRequest(
+      new Request('https://api.thodong.com/_router/db-mode', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer admin-secret-999' },
+        body: JSON.stringify({ action: 'acquireLock', owner: 'tuf' }),
+      }),
+      env,
+      ctx,
+    );
+    assert.equal(lockConflict.status, 409);
+
+    const wmRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/_router/db-mode', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer admin-secret-999' },
+        body: JSON.stringify({ action: 'updateWatermarks', syncWatermarks: { legacy: 420, tuf: 420 } }),
+      }),
+      env,
+      ctx,
+    );
+    assert.equal(wmRes.status, 200);
+    const wmJson = await wmRes.json();
+    assert.equal(wmJson.state.syncWatermarks.legacy, 420);
+
+    const relRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/_router/db-mode', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer admin-secret-999' },
+        body: JSON.stringify({ action: 'releaseLock', owner: 'legacy', restoreWriter: 'legacy' }),
+      }),
+      env,
+      ctx,
+    );
+    assert.equal(relRes.status, 200);
+    const relJson = await relRes.json();
+    assert.equal(relJson.state.syncLock, null);
+    assert.equal(relJson.state.activeWriter, 'legacy');
+  } finally {
+    await Promise.allSettled(bgPromises);
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('GET /_router/db-health marks timeout and 502 as MAY_TAT_KHONG_PHAN_HOI', async () => {
+  const origFetch = globalThis.fetch;
+  const control = createInMemoryControlState();
+  const env = { CONTROL_STATE: control, SUPABASE_HEALTH_APIKEY: 'secret-k' };
+
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.startsWith('https://supa.thodong.com/')) {
+      const err = new Error('The operation was aborted');
+      err.name = 'AbortError';
+      throw err;
+    }
+    if (u.startsWith('https://tuf-supa.thodong.com/')) {
+      return new Response('Bad Gateway', { status: 502 });
+    }
+    return new Response('[]', { status: 200 });
+  };
+
+  try {
+    const res = await handleRouterRequest(new Request('https://api.thodong.com/_router/db-health'), env);
+    assert.equal(res.status, 200);
+    const json = await res.json();
+    assert.equal(json.sources.legacy.ok, false);
+    assert.equal(json.sources.legacy.warnReason, 'MAY_TAT_KHONG_PHAN_HOI');
+    assert.equal(json.sources.tuf.ok, false);
+    assert.equal(json.sources.tuf.status, 502);
+    assert.equal(json.sources.tuf.warnReason, 'MAY_TAT_KHONG_PHAN_HOI');
+    assert.equal(json.sources.supa.ok, true);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('SUMI_CONTROL_DO binding is invoked via idFromName("global") and routes TUF/LEGACY/RENDER proxy traffic cleanly', async () => {
+  const origFetch = globalThis.fetch;
+  const doEngine = createInMemoryControlState();
+  await doEngine.setRoutingMode('LEGACY');
+
+  let seenDoName = null;
+  const env = {
+    SUMI_CONTROL_DO: {
+      idFromName(name) {
+        seenDoName = name;
+        return `id:${name}`;
+      },
+      get() {
+        return doEngine;
+      },
+    },
+  };
+
+  const upstreamUrls = [];
+  globalThis.fetch = async (url) => {
+    upstreamUrls.push(String(url));
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  };
+
+  try {
+    // Light route /api/daily in LEGACY mode must hit legacy.thodong.com directly (not render)
+    const res = await handleRouterRequest(new Request('https://api.thodong.com/api/daily'), env);
+    assert.equal(res.status, 200);
+    assert.equal(seenDoName, 'global');
+    assert.equal(res.headers.get('X-Sumi-Active-Node'), 'legacy');
+    assert.equal(res.headers.get('X-Sumi-Routing-Mode'), 'LEGACY');
+    assert.equal(upstreamUrls[0], 'https://legacy.thodong.com/api/daily');
+
+    // TUF mode fails over 530 from tuf.thodong.com to legacy.thodong.com even on light route /api/daily
+    await doEngine.setRoutingMode('TUF');
+    upstreamUrls.length = 0;
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      upstreamUrls.push(u);
+      if (u.startsWith('https://tuf.thodong.com')) {
+        return new Response('down', { status: 530 });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    };
+    const tufRes = await handleRouterRequest(new Request('https://api.thodong.com/api/daily'), env);
+    assert.equal(tufRes.status, 200);
+    assert.equal(tufRes.headers.get('X-Sumi-Active-Node'), 'legacy');
+    assert.deepEqual(upstreamUrls, ['https://tuf.thodong.com/api/daily', 'https://legacy.thodong.com/api/daily']);
+
+    // RENDER mode routes only to render without falling back to tuf or legacy
+    await doEngine.setRoutingMode('RENDER');
+    upstreamUrls.length = 0;
+    globalThis.fetch = async (url) => {
+      upstreamUrls.push(String(url));
+      return new Response('Render busy', { status: 503 });
+    };
+    const renderRes = await handleRouterRequest(new Request('https://api.thodong.com/api/profile/1'), env);
+    assert.equal(renderRes.status, 503);
+    assert.equal(renderRes.headers.get('X-Sumi-Active-Node'), 'render');
+    assert.deepEqual(upstreamUrls, ['https://sumi-profile-backend.onrender.com/api/profile/1']);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('Finding 1: unauthenticated POST /_router/db-mode, POST /_router/mode, and GET /_router/db-health skip routing mode DO/KV lookup', async () => {
+  const origFetch = globalThis.fetch;
+  let routingModeCalls = 0;
+  let dbStateCalls = 0;
+  let kvGetCalls = 0;
+  let doGetCalls = 0;
+  const baseControl = createInMemoryControlState();
+
+  const spyStub = {
+    getDbState: async () => {
+      dbStateCalls += 1;
+      return baseControl.getDbState();
+    },
+    getRoutingMode: async () => {
+      routingModeCalls += 1;
+      return baseControl.getRoutingMode();
+    },
+    setRoutingMode: (m) => baseControl.setRoutingMode(m),
+    applyDbAction: (a, p) => baseControl.applyDbAction(a, p),
+  };
+
+  const env = {
+    ROUTER_ADMIN_SECRET: 'secret-1',
+    SUMI_CONTROL_DO: {
+      idFromName: (n) => n,
+      get: () => {
+        doGetCalls += 1;
+        return spyStub;
+      },
+    },
+    SUMI_ROUTER_KV: {
+      get: async () => {
+        kvGetCalls += 1;
+        return 'TUF';
+      },
+      put: async () => {},
+    },
+  };
+
+  globalThis.fetch = async () => new Response('{"ok":true}', { status: 200 });
+  try {
+    const unauthDbMode = await handleRouterRequest(
+      new Request('https://api.thodong.com/_router/db-mode', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'setMode', mode: 'TUF' }),
+      }),
+      env,
+    );
+    assert.equal(unauthDbMode.status, 401);
+
+    const unauthMode = await handleRouterRequest(
+      new Request('https://api.thodong.com/_router/mode', {
+        method: 'POST',
+        body: JSON.stringify({ mode: 'TUF' }),
+      }),
+      env,
+    );
+    assert.equal(unauthMode.status, 401);
+    assert.equal(doGetCalls, 0);
+    assert.equal(routingModeCalls, 0);
+    assert.equal(dbStateCalls, 0);
+    assert.equal(kvGetCalls, 0);
+
+    const dbHealth = await handleRouterRequest(new Request('https://api.thodong.com/_router/db-health'), env);
+    assert.equal(dbHealth.status, 200);
+    assert.equal(routingModeCalls, 0);
+    assert.equal(kvGetCalls, 0);
+    assert.equal(dbStateCalls, 1);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('Finding 2: releaseLock rejects omitted or mismatched owner without force=true', async () => {
+  const store = createInMemoryControlState();
+  await store.acquireLock({ owner: 'legacy', reason: 'CATCHUP_IN_PROGRESS' });
+
+  const omittedOwner = await store.releaseLock({});
+  assert.equal(omittedOwner.ok, false);
+  assert.equal(omittedOwner.status, 409);
+  assert.equal(omittedOwner.error, 'SYNC_LOCK_OWNER_MISMATCH');
+  assert.equal(omittedOwner.state.syncLock?.owner, 'legacy');
+
+  const wrongOwner = await store.releaseLock({ owner: 'tuf' });
+  assert.equal(wrongOwner.ok, false);
+  assert.equal(wrongOwner.status, 409);
+  assert.equal(wrongOwner.state.syncLock?.owner, 'legacy');
+
+  const forced = await store.releaseLock({ force: true });
+  assert.equal(forced.ok, true);
+  assert.equal(forced.state.syncLock, null);
+
+  await store.acquireLock({ owner: 'legacy', reason: 'CATCHUP_IN_PROGRESS' });
+  const matched = await store.releaseLock({ owner: 'legacy' });
+  assert.equal(matched.ok, true);
+  assert.equal(matched.state.syncLock, null);
+});
+
+test('Finding 3: watermark updates ignore null, empty string, and booleans without coercing to 0 or 1', async () => {
+  const store = createInMemoryControlState();
+  await store.updateWatermarks({ syncWatermarks: { legacy: 250, tuf: 240, supa: 200 } });
+
+  const afterInvalid = await store.updateWatermarks({
+    syncWatermarks: { tuf: null, supa: '', legacy: true, tufMirroredToSupa: -5 },
+  });
+  assert.equal(afterInvalid.ok, true);
+  assert.deepEqual(afterInvalid.state.syncWatermarks, { legacy: 250, tuf: 240, supa: 200, tufMirroredToSupa: 0 });
+
+  const afterRelease = await store.releaseLock({
+    syncWatermarks: { tuf: false, supa: '   ', legacy: null, tufMirroredToSupa: '   ' },
+  });
+  assert.equal(afterRelease.ok, true);
+  assert.deepEqual(afterRelease.state.syncWatermarks, { legacy: 250, tuf: 240, supa: 200, tufMirroredToSupa: 0 });
+
+  const afterValid = await store.updateWatermarks({
+    syncWatermarks: { tuf: '260', supa: 0, tufMirroredToSupa: 255 },
+  });
+  assert.deepEqual(afterValid.state.syncWatermarks, { legacy: 250, tuf: 260, supa: 0, tufMirroredToSupa: 255 });
+});
+
+test('Finding 4: non-object JSON bodies (null, [], primitives) return 400 instead of 500 TypeError', async () => {
+  const env = { CONTROL_STATE: createInMemoryControlState(), ROUTER_ADMIN_SECRET: 'secret-1' };
+  for (const endpoint of ['/_router/mode', '/_router/db-mode', '/_router/db-failover']) {
+    for (const rawBody of ['null', '[]', '123', '"hello"', '{bad-json']) {
+      const res = await handleRouterRequest(
+        new Request(`https://api.thodong.com${endpoint}`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer secret-1', 'Content-Type': 'application/json' },
+          body: rawBody,
+        }),
+        env,
+      );
+      assert.equal(res.status, 400, `${endpoint} with body ${rawBody} should return 400`);
+      const json = await res.json();
+      assert.equal(json.ok, false);
+    }
+  }
+});
+
+test('Finding 5: reportFailover rejects fallbackSource targeting a lock-holding source', async () => {
+  const store = createInMemoryControlState();
+  await store.reportFailover({ reporter: 'tuf', failedSource: 'legacy', probeOk: false });
+  await store.acquireLock({ owner: 'legacy', reason: 'CATCHUP_IN_PROGRESS' });
+
+  const res = await store.reportFailoverWithMeta({
+    reporter: 'tuf',
+    failedSource: 'tuf',
+    probeOk: false,
+    fallbackSource: 'legacy',
+  });
+  assert.equal(res.applied, true);
+  assert.equal(res.state.activeWriter, 'supa');
+  assert.equal(res.state.effectiveSource, 'supa');
+  assert.equal(res.state.syncLock?.owner, 'legacy');
+});
+
+test('Final Review Critical #2: acquireLock moves activeWriter & effectiveSource off lock owner and increments writerEpoch', async () => {
+  const store = createInMemoryControlState();
+  const initial = await store.getDbState();
+  assert.equal(initial.activeWriter, 'legacy');
+  assert.equal(initial.writerEpoch, 1);
+
+  const lockLegacy = await store.acquireLock({ owner: 'legacy', reason: 'CATCHUP_IN_PROGRESS' });
+  assert.equal(lockLegacy.ok, true);
+  assert.equal(lockLegacy.state.syncLock?.owner, 'legacy');
+  assert.equal(lockLegacy.state.activeWriter, 'tuf');
+  assert.equal(lockLegacy.state.effectiveSource, 'tuf');
+  assert.equal(lockLegacy.state.writerEpoch, 2);
+
+  await store.releaseLock({ owner: 'legacy', force: true });
+  await store.setMode({ mode: 'TUF' });
+  const tufBefore = await store.getDbState();
+  assert.equal(tufBefore.activeWriter, 'tuf');
+
+  const lockTuf = await store.acquireLock({ owner: 'tuf', reason: 'TUF_MAINTENANCE' });
+  assert.equal(lockTuf.ok, true);
+  assert.equal(lockTuf.state.activeWriter, 'supa');
+  assert.equal(lockTuf.state.effectiveSource, 'supa');
+  assert.equal(lockTuf.state.writerEpoch, tufBefore.writerEpoch + 1);
+});
+
+test('Final Review Important #3: routerCore cancels all non-returned fetch Response bodies across probes, fan-out, health, invalidate-cache, and failover', async () => {
+  const origFetch = globalThis.fetch;
+  const control = createInMemoryControlState();
+  await control.setRoutingMode('TUF');
+  const env = {
+    CONTROL_STATE: control,
+    ROUTER_ADMIN_SECRET: 'secret-body-cancel',
+    SUPABASE_HEALTH_APIKEY: 'health-key',
+  };
+
+  const tracked = [];
+  const makeTrackedResponse = (label, bodyStr, status = 200) => {
+    let cancelled = false;
+    const res = new Response(bodyStr, { status });
+    const origBody = res.body;
+    const origCancel = origBody.cancel.bind(origBody);
+    Object.defineProperty(res, 'body', {
+      value: {
+        cancel: async (...args) => {
+          cancelled = true;
+          return origCancel(...args);
+        },
+        getReader: origBody.getReader.bind(origBody),
+        locked: origBody.locked,
+      },
+    });
+    tracked.push({ label, get cancelled() { return cancelled; } });
+    return res;
+  };
+
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/_router/') || u.includes('/api/admin/db-state-refresh')) {
+      return makeTrackedResponse(`fanout:${u}`, '{"ok":true}', 200);
+    }
+    if (u.includes('supa.thodong.com') || u.includes('tuf-supa.thodong.com') || u.includes('supabase.co')) {
+      return makeTrackedResponse(`probe:${u}`, '{"ok":true}', 200);
+    }
+    if (u.endsWith('/health')) {
+      return makeTrackedResponse(`health:${u}`, '{"ok":true}', 200);
+    }
+    if (u.includes('/api/admin/invalidate-cache')) {
+      return makeTrackedResponse(`invalidate:${u}`, '{"ok":true}', 200);
+    }
+    if (u.startsWith('https://tuf.thodong.com')) {
+      return makeTrackedResponse(`failover530:${u}`, 'Tunnel down', 530);
+    }
+    return makeTrackedResponse(`final200:${u}`, '{"ok":true}', 200);
+  };
+
+  try {
+    await handleRouterRequest(new Request('https://api.thodong.com/_router/db-health'), env);
+    await handleRouterRequest(new Request('https://api.thodong.com/_router/health'), env);
+    await handleRouterRequest(
+      new Request('https://api.thodong.com/_router/db-mode', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer secret-body-cancel' },
+        body: JSON.stringify({ action: 'setMode', mode: 'TUF' }),
+      }),
+      env,
+    );
+    await handleRouterRequest(
+      new Request('https://api.thodong.com/api/admin/invalidate-cache', {
+        method: 'POST',
+        body: '{}',
+      }),
+      env,
+    );
+    const proxyRes = await handleRouterRequest(new Request('https://api.thodong.com/api/daily'), env);
+    assert.equal(proxyRes.status, 200);
+
+    const nonReturned = tracked.filter((t) => !t.label.startsWith('final200:'));
+    assert.ok(nonReturned.length >= 10);
+    for (const item of nonReturned) {
+      assert.equal(item.cancelled, true, `Expected Response.body.cancel() to be called for ${item.label}`);
+    }
+    const returned = tracked.find((t) => t.label.startsWith('final200:'));
+    assert.equal(returned.cancelled, false, 'Returned upstream Response body must NOT be cancelled');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

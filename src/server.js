@@ -306,7 +306,19 @@ import {
 import { renderProfileCard } from './canvas/profileRenderer.js';
 import { renderRankCard } from './canvas/rankRenderer.js';
 import { renderBattleCard } from './canvas/battleRenderer.js';
-import { supabase, getSupabaseHealthMeta } from './config/supabase.js';
+import {
+  supabase,
+  getSupabaseHealthMeta,
+  refreshDbControlState,
+  resolveNodeRole,
+  startDbControlStatePoller,
+} from './config/supabase.js';
+import {
+  runInstantOrPeriodicSync,
+  runLegacyStartupCatchup,
+  startDbSyncLoops,
+  getDbSyncStatus,
+} from './services/dbSyncService.js';
 import {
   getBootGitSha,
   performSelfUpdate,
@@ -710,6 +722,7 @@ app.get('/health', (req, res) => {
     uptime: process.uptime(),
     supabase_connected: !!supabase,
     db: getSupabaseHealthMeta(),
+    db_sync: getDbSyncStatus(),
     timestamp: new Date().toISOString(),
   });
 });
@@ -3826,16 +3839,157 @@ app.post('/api/admin/invalidate-cache', requireBackendApiKey, async (req, res) =
     if (shouldClearRuntimeConfig || shouldClearRenderCaches) {
       await warmRuntimeConfigCache().catch(() => null);
     }
+    const shouldRefreshDbState = Boolean(body.refreshDbState);
+    if (shouldRefreshDbState) {
+      await refreshDbControlState(true).catch(() => null);
+    } else if (process.env.NODE_ENV !== 'test' && process.env.DISABLE_BG_SYNC !== '1') {
+      refreshDbControlState(true).catch(() => null);
+    }
 
     return res.status(200).json({
       success: true,
       cleared_users: userIds.length,
       cleared_runtime_config: shouldClearRuntimeConfig,
       cleared_render_caches: shouldClearRenderCaches,
+      db_state_refreshed: shouldRefreshDbState,
       render_revision: getRuntimeConfigRevision('canvas_render'),
     });
   } catch (err) {
     return res.status(500).json({ success: false, error: 'INVALIDATE_CACHE_FAILED', message: err.message });
+  }
+});
+
+function constantTimeEqualSecret(aStr, bStr) {
+  const aClean = String(aStr || '').trim();
+  const bClean = String(bStr || '').trim();
+  if (!aClean || !bClean) return false;
+  const aBuf = Buffer.from(aClean, 'utf8');
+  const bBuf = Buffer.from(bClean, 'utf8');
+  return aBuf.length === bBuf.length && crypto.timingSafeEqual(aBuf, bBuf);
+}
+
+function requireDbAdminAuth(req, res, next) {
+  const authHeader = String(req.headers['authorization'] || '').trim();
+  const bearer = /^Bearer\s+(.+)$/i.test(authHeader) ? authHeader.replace(/^Bearer\s+/i, '').trim() : '';
+  const syncKey = String(req.headers['x-sync-key'] || '').trim();
+  const apiKey = String(req.headers['x-api-key'] || req.query?.api_key || '').trim();
+
+  const routerSecret = String(process.env.ROUTER_ADMIN_SECRET || '').trim();
+  const backendKey = String(process.env.BACKEND_API_KEY || '').trim();
+  const syncSecret = String(process.env.SYNC_API_KEY || '').trim();
+
+  const candidates = [bearer, syncKey, apiKey].filter(Boolean);
+  if (candidates.length === 0) {
+    return res.status(401).json({
+      ok: false,
+      success: false,
+      error: 'UNAUTHORIZED',
+      message: 'Thiếu khóa xác thực DB Admin/Sync.',
+    });
+  }
+
+  const authorized = candidates.some((tok) =>
+    (routerSecret && constantTimeEqualSecret(tok, routerSecret))
+    || (backendKey && constantTimeEqualSecret(tok, backendKey))
+    || (syncSecret && constantTimeEqualSecret(tok, syncSecret))
+    || verifySyncToken(tok),
+  );
+
+  if (!authorized) {
+    return res.status(401).json({
+      ok: false,
+      success: false,
+      error: 'UNAUTHORIZED',
+      message: 'Sai khóa xác thực DB Admin/Sync.',
+    });
+  }
+  return next();
+}
+
+async function notifyLocalPostgrestProxyControl(payload = {}) {
+  const role = resolveNodeRole();
+  const supaKey = String(process.env.SUPABASE_KEY || '').trim();
+  if (
+    role === 'render' ||
+    !supaKey ||
+    process.env.NODE_ENV === 'test' ||
+    process.env.DISABLE_BG_SYNC === '1'
+  ) {
+    return false;
+  }
+  const proxyPort = Number(process.env.POSTGREST_PROXY_PORT || 5435);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 800);
+  timer.unref?.();
+  try {
+    const resp = await fetch(`http://127.0.0.1:${proxyPort}/_sync/control`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: supaKey,
+        Authorization: `Bearer ${supaKey}`,
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    return resp.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+app.post('/api/admin/db-state-refresh', requireDbAdminAuth, async (req, res) => {
+  try {
+    const pushedState = req.body?.state && typeof req.body.state === 'object' && !Array.isArray(req.body.state)
+      ? req.body.state
+      : null;
+    const state = await refreshDbControlState(true, pushedState ? { state: pushedState } : {});
+    await notifyLocalPostgrestProxyControl(pushedState ? { state } : { refreshDbState: true, state });
+    return res.status(200).json({ ok: true, success: true, state });
+  } catch (err) {
+    return res.status(500).json({ ok: false, success: false, error: 'DB_STATE_REFRESH_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/admin/db-sync-now', requireDbAdminAuth, async (req, res) => {
+  try {
+    const result = await runInstantOrPeriodicSync({
+      force: true,
+      reason: String(req.body?.reason || 'manual-sync-now'),
+      target: req.body?.target ? String(req.body.target).toLowerCase() : null,
+    });
+    const status = result.ok ? 200 : (result.busy ? 409 : 500);
+    return res.status(status).json({ success: Boolean(result.ok), ...result });
+  } catch (err) {
+    return res.status(500).json({ ok: false, success: false, error: 'DB_SYNC_NOW_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/admin/db-catchup', requireDbAdminAuth, async (req, res) => {
+  try {
+    const nodeRole = resolveNodeRole();
+    if (nodeRole !== 'legacy') {
+      return res.status(400).json({
+        ok: false,
+        success: false,
+        error: 'CATCHUP_REQUIRES_LEGACY_ROLE',
+        nodeRole,
+        message: 'Chỉ node LEGACY mới được phép thực hiện db-catchup.',
+      });
+    }
+    const result = await runLegacyStartupCatchup({
+      reason: String(req.body?.reason || 'manual-catchup'),
+      restoreWriter: req.body?.restoreWriter !== false,
+      onMaintenanceMode: async (flag) => {
+        await notifyLocalPostgrestProxyControl({ maintenanceSyncing: Boolean(flag), refreshDbState: !flag });
+      },
+    });
+    const status = result.ok ? 200 : (result.busy ? 409 : 500);
+    return res.status(status).json({ success: Boolean(result.ok), ...result });
+  } catch (err) {
+    return res.status(500).json({ ok: false, success: false, error: 'DB_CATCHUP_FAILED', message: err.message });
   }
 });
 
@@ -4286,6 +4440,10 @@ if (isMain) {
       });
       cleanupExpiredBattleLogs({ force: true }).catch(() => null);
       startAutoSyncPoller({ repoRoot: PROJECT_ROOT });
+      if (!process.env.VERCEL && process.env.DISABLE_BG_SYNC !== '1' && process.env.NODE_ENV !== 'test') {
+        startDbControlStatePoller();
+        startDbSyncLoops();
+      }
     }, 250);
     setInterval(() => {
       cleanupExpiredBattleLogs().catch(() => null);

@@ -8,3 +8,11 @@ DEFAULT_MODE = "HYBRID"
 [[kv_namespaces]]
 binding = "SUMI_ROUTER_KV"
 id = "b246d7f711014a96a8ef27468b8f0a49"
+
+[[durable_objects.bindings]]
+name = "SUMI_CONTROL_DO"
+class_name = "SumiControlDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SumiControlDO"]
