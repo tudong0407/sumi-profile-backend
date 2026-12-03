@@ -775,7 +775,6 @@ export function attachUpdateAckBranch(gb, prefix, sourceNodeId, resVarName, {
     reactions: '',
   };
   if (editId) {
-    msgData.editId = editId;
     msgData.action_id = editId;
   }
 
@@ -1009,7 +1008,7 @@ export async function deployViaCDP({ groupId = GA_GROUP_ID, mode, name, elements
     cb.props.setBuilderMode(
       cfg.mode === 'event'
         ? { mode: 'event', components: { Guild: true, Channel: true, User: true, Member: true, Message: true } }
-        : { mode: 'command', components: { Guild: true, Channel: true, User: true, Member: true, Reply: true } }
+        : { mode: 'command', components: { Guild: true, Channel: true, User: true, Member: true, Interaction: true } }
     );
     cb.props.setBuilderIndex(targetIdx);
     store.dispatch({ type: 'SET_GROUP_ID', payload: cfg.groupId });
