@@ -839,6 +839,67 @@ export function buildTestBuildV21Command() {
   return { name: 'testbuild', kind: 'slash', groupId: GA_GROUP_ID, enabled: true, elements: gb.elements() };
 }
 
+// ============================================================================
+// TASK 9: /wiki (Cổng Link Web Wiki 5 Trang — Siêu Gọn < 20 Blocks)
+// ============================================================================
+export function buildWikiPortalV21Command() {
+  const gb = new GraphBuilder();
+  gb.rootSlash('wiki', 'Cổng tra cứu Cẩm Nang & Từ Điển Tiên Giới (wiki.thodong.com)', { ephemeral: false });
+  gb.errorHandlerWait();
+
+  const msg = embedMsg(
+    gb,
+    'wiki_portal_msg',
+    {
+      title: `${em('su_wiki_scroll')} CẨM NANG & TỪ ĐIỂN TIÊN GIỚI (wiki.thodong.com)`,
+      description: [
+        'Toàn bộ dữ liệu **Linh Thú, Pháp Bảo, Lãnh Địa, Roles, Khung Viền**, hướng dẫn từng bước và máy tính ROI `/quanli` đã được chuyển lên **Web Wiki chính thức**:',
+        '',
+        '• **Từ Điển Codex (`/`):** Tra cứu chỉ số, Tiến Hóa Chân Thần, Hồn Nguyên, So Sánh Pet, 40 Roles & Khung Viền.',
+        '• **Hướng Dẫn Chơi (`/guides/`):** Lộ trình tân thủ, Cảnh Giới, `/tienhoa`, `/farm`, `/alchemy`, `/explorer`, `/testbuild`, `/autoroll`.',
+        '• **Thuật Ngữ & Chiến Đấu (`/glossary/`):** Giáp Hyperbolic, 4 loại Sát Thương, Khiên, Sơ đồ Ngũ Hành & Dị Tố.',
+        '• **Danh Bạ Lệnh (`/commands/`):** Toàn bộ lệnh Discord kèm cú pháp & sao chép 1 chạm.',
+        '• **Phố Thương Mại (`/quanli/`):** 12 Quán, 4 Mùa, Khẩu Vị 231 Pet & Bảo Dưỡng Quán.',
+      ].join('\n'),
+      color: '#ec4899',
+      ephemeral: false,
+    },
+    { x: 400, y: 180 },
+  );
+  gb.link('root', msg);
+
+  const links = [
+    { id: 'wk_b_codex', label: 'Từ Điển Codex', url: 'https://wiki.thodong.com/', row: '1', weight: '1', emoji: 'su_wiki_scroll', x: 80 },
+    { id: 'wk_b_guides', label: 'Hướng Dẫn Chơi', url: 'https://wiki.thodong.com/guides/', row: '1', weight: '2', emoji: 'su_sprout', x: 260 },
+    { id: 'wk_b_glossary', label: 'Thuật Ngữ & Chiến Đấu', url: 'https://wiki.thodong.com/glossary/', row: '1', weight: '3', emoji: 'su_crossed_swords', x: 440 },
+    { id: 'wk_b_commands', label: 'Danh Bạ Lệnh', url: 'https://wiki.thodong.com/commands/', row: '2', weight: '1', emoji: 'su_sparkle', x: 620 },
+    { id: 'wk_b_quanli', label: 'Phố /quanli', url: 'https://wiki.thodong.com/quanli/', row: '2', weight: '2', emoji: 'shop_milk_tea', x: 800 },
+  ];
+
+  for (const lk of links) {
+    const eid = uidId(lk.emoji);
+    gb.advBtn(
+      lk.id,
+      msg,
+      {
+        label: lk.label,
+        style: '5',
+        url: lk.url,
+        emoji: eid ? { id: eid, name: lk.emoji, animated: false } : undefined,
+        emoji_id: eid || undefined,
+        row: lk.row,
+        weight: lk.weight,
+        orderComponent: true,
+        showReplies: 'hide',
+        who_can_press: 'everyone',
+      },
+      { x: lk.x, y: 380 },
+    );
+  }
+
+  return { name: 'wiki', kind: 'slash', groupId: GA_GROUP_ID, enabled: true, elements: gb.elements() };
+}
+
 async function main() {
   const apply = process.argv.includes('--apply');
   const dryRun = process.argv.includes('--dry-run') || !apply;
@@ -849,6 +910,7 @@ async function main() {
     tienhoa: buildTienHoaV21Command,
     quanli: buildQuanliV21Command,
     testbuild: buildTestBuildV21Command,
+    wiki: buildWikiPortalV21Command,
   };
 
   const targets = only === 'all' ? Object.keys(builders) : [only];

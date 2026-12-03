@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifyWikiManifestParity } from '../../scripts/sync_discord_and_wiki.mjs';
+import { buildWikiPortalV21Command } from '../../scripts/deploy_v2_1_botghost.mjs';
+import { validateGraph } from '../../scripts/ga_builder_lib.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -82,4 +84,22 @@ test('Web Wiki JSON datasets match R2 manifest 100%', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'src', 'config', 'r2_manifest.json'), 'utf8'));
   const res = verifyWikiManifestParity(manifest, DATA_DIR);
   assert.equal(res.ok, true, JSON.stringify(res.mismatches.slice(0, 5)));
+});
+
+test('buildWikiPortalV21Command builds lightweight <20-element 5-LINK-button portal with 0 Unicode emojis', () => {
+  const cmd = buildWikiPortalV21Command();
+  const els = cmd.elements || cmd;
+  assert.deepEqual(validateGraph(els), []);
+  assert.ok(els.length < 20, `Expected < 20 elements, got ${els.length}`);
+  const serialized = JSON.stringify(els);
+  assert.equal(/[\u{1F300}-\u{1FAFF}]/u.test(serialized), false);
+  for (const url of [
+    'https://wiki.thodong.com/',
+    'https://wiki.thodong.com/guides/',
+    'https://wiki.thodong.com/glossary/',
+    'https://wiki.thodong.com/commands/',
+    'https://wiki.thodong.com/quanli/',
+  ]) {
+    assert.ok(serialized.includes(url), `Missing LINK url ${url}`);
+  }
 });
