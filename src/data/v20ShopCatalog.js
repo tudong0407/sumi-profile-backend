@@ -792,6 +792,39 @@ export function computeShopEconomyMetrics(shop = {}, options = {}) {
   };
 }
 
+export const MAINTENANCE_DECAY_PCT_PER_DAY = 25;
+export const MAINTENANCE_AUTO_TRIGGER_PCT = 70;
+
+export function computeShopMaintenanceEffects(conditionPct = 100) {
+  const c = Math.max(0, Math.min(100, Number(conditionPct ?? 100)));
+  if (c >= 90) {
+    return { tier: 'pristine', labelVi: 'Khang Trang', ltBonusPct: 3, vipBonusPct: 5, repPenaltyPct: 0 };
+  }
+  if (c >= 70) {
+    return { tier: 'good', labelVi: 'Ổn Định', ltBonusPct: 0, vipBonusPct: 0, repPenaltyPct: 0 };
+  }
+  if (c >= 40) {
+    return { tier: 'worn', labelVi: 'Cũ Kỹ', ltBonusPct: 0, vipBonusPct: 0, repPenaltyPct: 15 };
+  }
+  if (c >= 15) {
+    return { tier: 'degraded', labelVi: 'Xuống Cấp', ltBonusPct: 0, vipBonusPct: 0, repPenaltyPct: 35 };
+  }
+  return { tier: 'critical', labelVi: 'Hư Hỏng Nặng', ltBonusPct: 0, vipBonusPct: 0, repPenaltyPct: 60 };
+}
+
+export function computeShopMaintenanceCostLt(shop = {}, metrics = null, conditionPct = null) {
+  const c = Math.max(0, Math.min(100, Number(conditionPct ?? shop.condition_pct ?? 100)));
+  if (c >= 99.5) return 0;
+  const eff = Math.min(10, Math.max(1, Number(shop.eff_level) || 1));
+  const rep = Math.min(10, Math.max(1, Number(shop.rep_level) || 1));
+  const cap = Math.min(10, Math.max(1, Number(shop.cap_level) || 1));
+  const avgLevel = Math.min(10, Math.max(1, (eff + rep + cap) / 3));
+  const dailyFeeRate = 0.05 + 0.05 * ((avgLevel - 1) / 9);
+  const m = metrics || computeShopEconomyMetrics(shop);
+  const missingDays = Math.max(0, 100 - c) / MAINTENANCE_DECAY_PCT_PER_DAY;
+  return Math.max(10, Math.round(Number(m.baseDailyLt || 1108.8) * dailyFeeRate * missingDays));
+}
+
 /**
  * Hệ số Quán cho Pet Chính (is_active) theo 7 tầng & Thú Nhân.
  */

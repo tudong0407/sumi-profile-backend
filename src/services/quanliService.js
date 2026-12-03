@@ -59,6 +59,10 @@ import {
   PET_SPECIES_BY_TYPE,
   SPECIES_LABELS_VI,
   getWeeklyHotTrend,
+  MAINTENANCE_DECAY_PCT_PER_DAY,
+  MAINTENANCE_AUTO_TRIGGER_PCT,
+  computeShopMaintenanceEffects,
+  computeShopMaintenanceCostLt,
 } from '../data/v20ShopCatalog.js';
 import { em, uiEm, petEmoji, tierEmoji } from '../config/emojiHelper.js';
 import { sanitizeUserId, ensureUserInitialized, pickCleanDisplayValue } from './profileService.js';
@@ -160,6 +164,7 @@ function makeDefaultProfile(userId) {
     merchant_score: 0,
     free_switch_used: false,
     selected_slot_index: 1,
+    auto_maintain: false,
   };
 }
 
@@ -279,6 +284,8 @@ export function __seedQuanliTestUser(userId, data = {}) {
         last_switched_at: s.last_switched_at || null,
         last_settled_at: s.last_settled_at || new Date().toISOString(),
         last_claimed_at: s.last_claimed_at || null,
+        condition_pct: Number(s.condition_pct ?? 100),
+        last_maintained_at: s.last_maintained_at || new Date().toISOString(),
         ...s,
       }))
     : [];
@@ -851,17 +858,24 @@ export function simulateShopWindowDeterministic(shop, context) {
   const weeklyTrend = getWeeklyHotTrend(now);
   const isTrendShop = weeklyTrend.boosted_shops.includes(shop.shop_type);
 
+  const maintEff = computeShopMaintenanceEffects(shop.condition_pct ?? 100);
+
   const effMult = 1 + (staffBuff.effBonusPct || 0) / 100 + (isTrendShop ? 0.1 : 0);
-  const repMult = 1
+  const repMult = (
+    1
     + (staffBuff.repBonusPct || 0) / 100
     + (Number(supplyMeta?.dt_bonus_pct || 0) / 100)
-    + (Number(guestbookSummary?.permanent_rep_bonus_pct || 0) / 100);
-  const ltMult = 1
+    + (Number(guestbookSummary?.permanent_rep_bonus_pct || 0) / 100)
+  ) * Math.max(0.1, 1 - Number(maintEff.repPenaltyPct || 0) / 100);
+  const ltMult = (
+    1
     + (Number(supplyMeta?.lt_bonus_pct || 0) / 100)
-    + (isTrendShop ? (weeklyTrend.bonus_pct / 100) : 0);
+    + (isTrendShop ? (weeklyTrend.bonus_pct / 100) : 0)
+  ) * (1 + Number(maintEff.ltBonusPct || 0) / 100);
   const extraVipPct = (staffBuff.vipChanceAddPct || 0)
     + (Number(supplyMeta?.vip_bonus_pct || 0) * 0.25)
-    + (isTrendShop ? 3 : 0);
+    + (isTrendShop ? 3 : 0)
+    + Number(maintEff.vipBonusPct || 0);
 
   const normProbs = normalizeRankProbs(metrics.rankInfo.probs, metrics.rankInfo.rank, shopCfg);
   const baseHourlyLt = (metrics.baseDailyLt / 24) * activePetMult * repMult * ltMult;
@@ -1034,6 +1048,13 @@ async function settleUserShopsLazy(userId, now = new Date(), opts = {}) {
 
   for (const s of shops) {
     if (targetShopIds && !targetShopIds.has(Number(s.shop_id))) continue;
+    const prevSettledMs = s.last_settled_at ? new Date(s.last_settled_at).getTime() : now.getTime();
+    const rawElapsedHours = Math.max(0, (now.getTime() - prevSettledMs) / HOUR_MS);
+    const prevCond = Math.max(0, Math.min(100, Number(s.condition_pct ?? 100)));
+    const decayAmt = rawElapsedHours * (MAINTENANCE_DECAY_PCT_PER_DAY / 24);
+    let nextCond = Math.max(0, Number((prevCond - decayAmt).toFixed(2)));
+    let nextMaintainedAt = s.last_maintained_at || nowIso;
+
     const sim = simulateShopWindowDeterministic(s, {
       userId: uid,
       now,
@@ -1046,14 +1067,39 @@ async function settleUserShopsLazy(userId, now = new Date(), opts = {}) {
     totalDeltaLt += sim.delta_lt;
     settledResults.push({ shop: s, sim });
 
-    if (opts.persist !== false && (sim.delta_lt > 0 || sim.delta_visits > 0 || sim.hours_settled > 0)) {
-      const nextPendingLt = Number(s.pending_lt || 0) + sim.delta_lt;
-      const nextPendingVisits = Number(s.pending_visits_count || 0) + sim.delta_visits;
+    let nextPendingLt = Number(s.pending_lt || 0) + sim.delta_lt;
+    const nextPendingVisits = Number(s.pending_visits_count || 0) + sim.delta_visits;
+
+    if (opts.persist !== false && profile.auto_maintain && nextCond < MAINTENANCE_AUTO_TRIGGER_PCT) {
+      const fee = computeShopMaintenanceCostLt(s, sim.metrics, nextCond);
+      const userRow = await loadUserRow(uid);
+      const walletBal = Number(userRow?.linh_thach || 0);
+      if (fee > 0 && nextPendingLt + walletBal >= fee) {
+        const fromPending = Math.min(nextPendingLt, fee);
+        const fromWallet = fee - fromPending;
+        nextPendingLt -= fromPending;
+        if (fromWallet > 0 && userRow) {
+          const nextWallet = walletBal - fromWallet;
+          if (!supabase) {
+            userRow.linh_thach = nextWallet;
+          } else {
+            await supabase.from('users').update({ linh_thach: nextWallet, updated_at: nowIso }).eq('user_id', uid);
+          }
+        }
+        nextCond = 100;
+        nextMaintainedAt = nowIso;
+      }
+    }
+
+    const condChanged = Math.abs(nextCond - prevCond) >= 0.01;
+    if (opts.persist !== false && (sim.delta_lt > 0 || sim.delta_visits > 0 || sim.hours_settled > 0 || condChanged)) {
       if (!supabase) {
         s.pending_lt = nextPendingLt;
         s.pending_visits_count = nextPendingVisits;
         s.recent_visits = sim.recent_visits;
         s.last_settled_at = nowIso;
+        s.condition_pct = nextCond;
+        s.last_maintained_at = nextMaintainedAt;
         if (Object.keys(sim.guestbook_patch).length > 0) {
           applyGuestbookPatchInMem(profile, sim.guestbook_patch);
         }
@@ -1066,12 +1112,16 @@ async function settleUserShopsLazy(userId, now = new Date(), opts = {}) {
             pending_visits_count: nextPendingVisits,
             recent_visits: sim.recent_visits,
             last_settled_at: nowIso,
+            condition_pct: nextCond,
+            last_maintained_at: nextMaintainedAt,
           })
           .eq('shop_id', s.shop_id);
         s.pending_lt = nextPendingLt;
         s.pending_visits_count = nextPendingVisits;
         s.recent_visits = sim.recent_visits;
         s.last_settled_at = nowIso;
+        s.condition_pct = nextCond;
+        s.last_maintained_at = nextMaintainedAt;
         if (Object.keys(sim.guestbook_patch).length > 0) {
           const mergedGb = mergeGuestbookJson(profile.guestbook_json, sim.guestbook_patch);
           profile.guestbook_json = mergedGb;
@@ -2841,6 +2891,9 @@ export async function getQuanliHub(userId, options = {}) {
     const m = computeShopEconomyMetrics(s, { cfg: shopCfg, isHonNguyenActive: resolvePetBudgetTierKey(activePet || {}) === 'hon_nguyen' });
     const sb = computeShopStaffBuffs(meta, staffByShop.get(Number(s.shop_id)) || []);
     const sMult = Number(meta.seasons?.[season.season_id] || 1.0);
+    const condPct = Math.max(0, Math.min(100, Number(s.condition_pct ?? 100)));
+    const maintEff = computeShopMaintenanceEffects(condPct);
+    const maintCostLt = computeShopMaintenanceCostLt(s, m, condPct);
     return {
       shop_id: Number(s.shop_id),
       slot_index: Number(s.slot_index),
@@ -2860,6 +2913,10 @@ export async function getQuanliHub(userId, options = {}) {
       staff_slots: sb.slots,
       supply_tier: Number(s.supply_tier || 0),
       supply_active: Boolean(Number(s.supply_tier || 0) > 0 && s.supply_expires_at && new Date(s.supply_expires_at).getTime() > now.getTime()),
+      condition_pct: condPct,
+      condition_label: maintEff.labelVi,
+      condition_tier: maintEff.tier,
+      maintain_cost_lt: maintCostLt,
     };
   });
 
@@ -2900,6 +2957,7 @@ export async function getQuanliHub(userId, options = {}) {
     season,
     weekly_trend: weeklyTrend,
     vacation_mode: Boolean(profile.vacation_mode),
+    auto_maintain: Boolean(profile.auto_maintain),
     locked_pet_wallet_lt: Number(profile.locked_pet_wallet_lt || 0),
     merchant_score: Number(profile.merchant_score || 0),
     unlocked_merchant_titles: profile.unlocked_merchant_titles || [],
@@ -2923,6 +2981,112 @@ export async function getQuanliHub(userId, options = {}) {
     message: description,
     footer: '',
   };
+}
+
+export async function maintainShop(userId, shopOrSlot = null, options = {}) {
+  const uid = sanitizeUserId(userId);
+  if (!uid) return { success: false, status: 200, error: 'INVALID_USER_ID', message: 'ID không hợp lệ.' };
+
+  return withQuanliLock(uid, async () => {
+    const now = options.now instanceof Date ? options.now : new Date();
+    const nowIso = now.toISOString();
+    const user = await loadUserRow(uid);
+    const profile = await ensureAndLoadProfile(uid);
+    const pets = await loadUserPets(uid);
+    const shops = await loadUserShops(uid);
+    if (!user || !shops.length) {
+      return { success: false, status: 200, error: 'NO_SHOPS', message: 'Bạn chưa có quán nào để bảo dưỡng.' };
+    }
+
+    await settleUserShopsLazy(uid, now, { profile, pets, shops, persist: true });
+
+    const reqTarget = String(shopOrSlot ?? '').trim();
+    const targetShops = reqTarget
+      ? shops.filter((s) => String(s.slot_index) === reqTarget || String(s.shop_id) === reqTarget || s.shop_type === reqTarget)
+      : shops;
+    if (!targetShops.length) {
+      return { success: false, status: 200, error: 'SHOP_NOT_FOUND', message: 'Không tìm thấy quán cần bảo dưỡng.' };
+    }
+
+    const activePet = pets.find((p) => p.is_active) || pets[0] || null;
+    const isHn = resolvePetBudgetTierKey(activePet || {}) === 'hon_nguyen';
+    const shopCfg = getShopCfgSafe();
+    const needRepair = targetShops.filter((s) => Number(s.condition_pct ?? 100) < 99.5);
+    if (!needRepair.length) {
+      return {
+        success: true,
+        status: 200,
+        maintained_count: 0,
+        cost_lt: 0,
+        message: `${em('su_sparkle')} Tất cả quán được chọn đều đang ở trạng thái **100% Khang Trang**, chưa cần bảo dưỡng!`,
+      };
+    }
+
+    let totalCost = 0;
+    const details = [];
+    for (const s of needRepair) {
+      const m = computeShopEconomyMetrics(s, { cfg: shopCfg, isHonNguyenActive: isHn });
+      const cost = computeShopMaintenanceCostLt(s, m, s.condition_pct);
+      totalCost += cost;
+      details.push({ shop: s, cost });
+    }
+
+    const bal = Number(user.linh_thach || 0);
+    if (bal < totalCost) {
+      return {
+        success: false,
+        status: 200,
+        error: 'INSUFFICIENT_FUNDS',
+        cost_lt: totalCost,
+        message: `Cần **${totalCost.toLocaleString('vi-VN')} LT** để bảo dưỡng ${needRepair.length} quán *(Hiện có: ${bal.toLocaleString('vi-VN')} LT)*!`,
+      };
+    }
+
+    const nextBal = bal - totalCost;
+    if (!supabase) {
+      user.linh_thach = nextBal;
+      for (const { shop: s } of details) {
+        s.condition_pct = 100;
+        s.last_maintained_at = nowIso;
+      }
+    } else {
+      await supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', uid);
+      for (const { shop: s } of details) {
+        await supabase.from('user_shops').update({ condition_pct: 100, last_maintained_at: nowIso }).eq('shop_id', s.shop_id);
+        s.condition_pct = 100;
+        s.last_maintained_at = nowIso;
+      }
+    }
+
+    return {
+      success: true,
+      status: 200,
+      maintained_count: details.length,
+      cost_lt: totalCost,
+      linh_thach: nextBal,
+      message: `${em('su_enchant_anvil', em('su_sparkle'))} Đã **Bảo Dưỡng ${details.length} quán** về **100% Khang Trang** (+3% LT & +5% Khách Quý)!\n• Chi phí: **-${totalCost.toLocaleString('vi-VN')} LT** *(Còn **${nextBal.toLocaleString('vi-VN')} LT**)*`,
+    };
+  });
+}
+
+export async function toggleAutoMaintain(userId, nextVal = undefined, options = {}) {
+  const uid = sanitizeUserId(userId);
+  if (!uid) return { success: false, status: 200, error: 'INVALID_USER_ID', message: 'ID không hợp lệ.' };
+
+  return withQuanliLock(uid, async () => {
+    const profile = await ensureAndLoadProfile(uid);
+    const val = nextVal !== undefined ? Boolean(nextVal) : !Boolean(profile.auto_maintain);
+    await updateProfileFields(uid, { auto_maintain: val });
+    profile.auto_maintain = val;
+    return {
+      success: true,
+      status: 200,
+      auto_maintain: val,
+      message: val
+        ? `${em('su_sparkle')} Đã **BẬT Tự Động Bảo Dưỡng Quán**: Khi Độ Bền dưới \`70%\`, hệ thống tự trích từ Doanh Thu chờ thu / Ví để sửa về **100%**.`
+        : `${em('ui_warn')} Đã **TẮT Tự Động Bảo Dưỡng Quán**: Bạn cần tự bấm Bảo Dưỡng thủ công khi quán xuống cấp.`,
+    };
+  });
 }
 
 export async function performQuanliAction(userId, payload = {}) {
@@ -2952,6 +3116,12 @@ export async function performQuanliAction(userId, payload = {}) {
     case 'supply':
     case 'supply_shop':
       return supplyShop(uid, shopTarget, payload.tier || 1, payload.payment_method || 'essence', payload);
+    case 'maintain':
+    case 'maintain_all':
+      return maintainShop(uid, action === 'maintain_all' ? null : shopTarget, payload);
+    case 'auto_maintain_toggle':
+    case 'auto_maintain':
+      return toggleAutoMaintain(uid, payload.auto_maintain, payload);
     case 'relief':
     case 'emergency_relief':
       return emergencyReliefDiscontent(uid, payload.pet_id, payload);
