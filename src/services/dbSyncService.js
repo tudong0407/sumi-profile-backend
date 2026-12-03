@@ -1,0 +1,1232 @@
+import pg from 'pg';
+import {
+  normalizeBaseUrl,
+  resolveNodeRole,
+  getDbNodeUrlMap,
+  getDbControlState,
+  refreshDbControlState,
+} from '../config/supabase.js';
+
+const { Pool } = pg;
+
+const DEFAULT_ROUTER_URL = 'https://api.thodong.com';
+const DEFAULT_SWEEP_INTERVAL_MS = Number(process.env.DB_SYNC_SWEEP_INTERVAL_MS || 30_000);
+const DEFAULT_MIRROR_DEBOUNCE_MS = Number(process.env.DB_SYNC_DEBOUNCE_MS || 50);
+const DEFAULT_PRUNE_INTERVAL_MS = 15 * 60 * 1000;
+const DEFAULT_MAX_LOG_AGE_DAYS = 7;
+const DEFAULT_MAX_LOG_ROWS = 50_000;
+const SYNC_ADVISORY_LOCK_KEY = 8842022;
+
+// Tables with secondary UNIQUE constraints outside PK where a crash-tail UPDATE could collide with incoming INSERT/UPDATE
+const SECONDARY_UNIQUE_COLS_BY_TABLE = {
+  user_shop_staff: [['pet_id']],
+  user_shops: [['user_id', 'shop_type'], ['user_id', 'slot_index']],
+  party_members: [['user_id']],
+  parties: [['leader_id']],
+  clans: [['clan_name']],
+  user_domains: [['user_id', 'entity_kind', 'entity_id']],
+  user_inventory: [['user_id', 'item_id']],
+  user_farm_plots: [['user_id', 'slot_index']],
+  user_alchemy_furnaces: [['user_id', 'slot_index']],
+  daily_shop_purchases: [['date_key', 'user_id', 'slot_index']],
+  special_shop_purchases: [['user_id', 'item_id', 'week_key']],
+  bet_wagers: [['round_id', 'user_id']],
+  dungeon_runs: [['user_id', 'date_key', 'run_number']],
+  spirit_vein_sessions: [['slot_key']],
+  tea_sessions: [['session_key']],
+};
+
+const poolByConnectionString = new Map();
+
+let mirrorDebounceTimer = null;
+let sweepIntervalTimer = null;
+let mirrorInFlight = false;
+let mirrorPendingRerun = false;
+let catchupInFlight = false;
+let lastPrunedAt = 0;
+
+const syncTelemetry = {
+  nodeRole: resolveNodeRole(),
+  syncInFlight: false,
+  catchupInFlight: false,
+  lastMirrorAt: null,
+  lastSweepAt: null,
+  lastCatchupAt: null,
+  lastPruneAt: null,
+  lastError: null,
+  lastResult: null,
+};
+
+function parseJsonField(val) {
+  if (val && typeof val === 'object') return val;
+  if (typeof val === 'string') {
+    try {
+      return JSON.parse(val);
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+function canonicalObjectKey(obj) {
+  const parsed = parseJsonField(obj);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return JSON.stringify(parsed ?? {});
+  }
+  const entries = Object.keys(parsed)
+    .sort()
+    .map((k) => [k, parsed[k]]);
+  return JSON.stringify(entries);
+}
+
+export function canonicalChangePkKey(tableName, pkJson) {
+  return `${String(tableName || '').trim()}::${canonicalObjectKey(pkJson)}`;
+}
+
+function cloneChangeRecord(item) {
+  if (!item || typeof item !== 'object') return item;
+  return {
+    ...item,
+    table_name: String(item.table_name || '').trim(),
+    op: String(item.op || '').trim().toUpperCase(),
+    pk_json: item.pk_json && typeof item.pk_json === 'object' ? { ...item.pk_json } : parseJsonField(item.pk_json),
+    row_json: item.row_json === null || item.row_json === undefined
+      ? null
+      : (typeof item.row_json === 'object' ? { ...item.row_json } : parseJsonField(item.row_json)),
+  };
+}
+
+/**
+ * Compacts repeated mutations on the same (table_name, pk_json) in chronological order,
+ * preserving the final op ('I', 'U', or 'D') and sorting cleanly.
+ */
+export function deduplicateSyncChanges(changes = [], options = {}) {
+  if (!Array.isArray(changes) || changes.length === 0) return [];
+
+  const withOrder = changes.map((item, idx) => ({ item, idx }));
+  const hasExplicitMergeOrder = withOrder.some((e) => Number.isFinite(Number(e.item?._mergeOrder)));
+
+  if (!options.preserveInputOrder) {
+    withOrder.sort((a, b) => {
+      if (hasExplicitMergeOrder) {
+        const ma = Number(a.item?._mergeOrder ?? 0);
+        const mb = Number(b.item?._mergeOrder ?? 0);
+        if (ma !== mb) return ma - mb;
+      }
+      const sa = Number(a.item?.seq ?? 0);
+      const sb = Number(b.item?.seq ?? 0);
+      if (sa !== sb) return sa - sb;
+      return a.idx - b.idx;
+    });
+  }
+
+  const latestByKey = new Map();
+  for (const { item, idx } of withOrder) {
+    if (!item || typeof item !== 'object') continue;
+    const tableName = String(item.table_name || '').trim();
+    const op = String(item.op || '').trim().toUpperCase();
+    if (!tableName || !['I', 'U', 'D'].includes(op)) continue;
+    const pkObj = parseJsonField(item.pk_json || item.pk || {});
+    const key = canonicalChangePkKey(tableName, pkObj);
+    const cloned = cloneChangeRecord(item);
+    delete cloned._mergeOrder;
+    latestByKey.set(key, {
+      record: cloned,
+      sortMerge: Number(item._mergeOrder ?? idx),
+      sortSeq: Number(item.seq ?? idx),
+      sortIdx: idx,
+    });
+  }
+
+  const compacted = [...latestByKey.values()].sort((a, b) => {
+    if (hasExplicitMergeOrder && a.sortMerge !== b.sortMerge) return a.sortMerge - b.sortMerge;
+    if (a.sortSeq !== b.sortSeq) return a.sortSeq - b.sortSeq;
+    return a.sortIdx - b.sortIdx;
+  });
+
+  return compacted.map((entry) => entry.record);
+}
+
+function buildSecondaryUniqueTupleKey(tableName, cols, rowObj) {
+  if (!rowObj || typeof rowObj !== 'object') return null;
+  const vals = [];
+  for (const c of cols) {
+    if (rowObj[c] === undefined || rowObj[c] === null) return null;
+    vals.push([c, rowObj[c]]);
+  }
+  return `${tableName}::${JSON.stringify(vals)}`;
+}
+
+/**
+ * Identifies un-synced Legacy crash-tail rows to delete via p_revert_deletes BEFORE
+ * replaying authoritative remote deltas (Review Focus #1).
+ */
+export function planCrashTailRevertAndReplay({
+  legacyTailChanges = [],
+  remoteChanges = [],
+} = {}) {
+  const applyRemoteChanges = deduplicateSyncChanges(remoteChanges);
+
+  const sortedTail = [...(Array.isArray(legacyTailChanges) ? legacyTailChanges : [])]
+    .map((item, idx) => ({ item, idx }))
+    .sort((a, b) => {
+      const sa = Number(a.item?.seq ?? 0);
+      const sb = Number(b.item?.seq ?? 0);
+      return sa !== sb ? sa - sb : a.idx - b.idx;
+    });
+
+  const tailStateByPk = new Map();
+  for (const { item } of sortedTail) {
+    if (!item || typeof item !== 'object') continue;
+    const tableName = String(item.table_name || '').trim();
+    const op = String(item.op || '').trim().toUpperCase();
+    if (!tableName || !['I', 'U', 'D'].includes(op)) continue;
+    const pkObj = parseJsonField(item.pk_json || item.pk || {});
+    const pkKey = canonicalChangePkKey(tableName, pkObj);
+
+    const prev = tailStateByPk.get(pkKey) || {
+      table_name: tableName,
+      pk_json: pkObj,
+      hadInsert: false,
+      lastOp: op,
+      lastRow: null,
+    };
+    if (op === 'I') prev.hadInsert = true;
+    prev.lastOp = op;
+    prev.lastRow = item.row_json ? parseJsonField(item.row_json) : prev.lastRow;
+    tailStateByPk.set(pkKey, prev);
+  }
+
+  // Track remote secondary unique tuples & remote PK operations so crash-tail UPDATE collisions also revert cleanly
+  const remoteUpsertUniqueTuples = new Set();
+  const remoteTouchedPks = new Set();
+  for (const rem of applyRemoteChanges) {
+    const pkKey = canonicalChangePkKey(rem.table_name, rem.pk_json);
+    remoteTouchedPks.add(pkKey);
+    if (rem.op === 'I' || rem.op === 'U') {
+      const uniqueGroups = SECONDARY_UNIQUE_COLS_BY_TABLE[rem.table_name] || [];
+      for (const cols of uniqueGroups) {
+        const tupleKey = buildSecondaryUniqueTupleKey(rem.table_name, cols, rem.row_json);
+        if (tupleKey) remoteUpsertUniqueTuples.add(tupleKey);
+      }
+    }
+  }
+
+  const revertLocalTailPks = [];
+  for (const [pkKey, entry] of tailStateByPk.entries()) {
+    if (entry.lastOp === 'D') continue;
+    if (entry.hadInsert) {
+      revertLocalTailPks.push({
+        table_name: entry.table_name,
+        pk_json: entry.pk_json,
+        op: 'I',
+      });
+      continue;
+    }
+
+    if (entry.lastOp === 'U' && !remoteTouchedPks.has(pkKey) && entry.lastRow) {
+      const uniqueGroups = SECONDARY_UNIQUE_COLS_BY_TABLE[entry.table_name] || [];
+      const collidesSecondaryUnique = uniqueGroups.some((cols) => {
+        const tupleKey = buildSecondaryUniqueTupleKey(entry.table_name, cols, entry.lastRow);
+        return tupleKey && remoteUpsertUniqueTuples.has(tupleKey);
+      });
+      if (collidesSecondaryUnique) {
+        revertLocalTailPks.push({
+          table_name: entry.table_name,
+          pk_json: entry.pk_json,
+          op: 'U',
+        });
+      }
+    }
+  }
+
+  return {
+    revertLocalTailPks,
+    applyRemoteChanges,
+  };
+}
+
+function resolveSslOption(connStr) {
+  if (/sslmode=disable/i.test(connStr)) return false;
+  if (/127\.0\.0\.1|localhost|192\.168\.|10\.\d+\.|172\.(1[6-9]|2\d|3[01])\./i.test(connStr)) {
+    return false;
+  }
+  if (/supabase\.(co|com)/i.test(connStr)) {
+    return { rejectUnauthorized: false };
+  }
+  return false;
+}
+
+export function resolveLocalPgUrl({ nodeRole = resolveNodeRole(), env = process.env } = {}) {
+  const clean = (v) => String(v || '').trim();
+  if (nodeRole === 'render') return null;
+
+  const dbUrl = clean(env.DATABASE_URL);
+  const nonSupaDbUrl = dbUrl && !/supabase\.(co|com)/i.test(dbUrl) ? dbUrl : '';
+
+  if (nodeRole === 'tuf') {
+    return (
+      clean(env.LOCAL_TUF_PG_URL) ||
+      clean(env.LOCAL_PG_URL) ||
+      nonSupaDbUrl ||
+      'postgresql://postgres@127.0.0.1:5432/sumi'
+    );
+  }
+  return (
+    clean(env.LOCAL_LEGACY_PG_URL) ||
+    clean(env.LOCAL_PG_URL) ||
+    nonSupaDbUrl ||
+    'postgresql://postgres@127.0.0.1:5432/sumi'
+  );
+}
+
+function getOrCreatePgPool(connectionString) {
+  if (poolByConnectionString.has(connectionString)) {
+    return poolByConnectionString.get(connectionString);
+  }
+  const ssl = resolveSslOption(connectionString);
+  const pool = new Pool({
+    connectionString,
+    ...(ssl ? { ssl } : {}),
+    max: 3,
+    idleTimeoutMillis: 15_000,
+    connectionTimeoutMillis: 3000,
+  });
+  pool.on('error', () => {});
+  poolByConnectionString.set(connectionString, pool);
+  return pool;
+}
+
+export function createLocalPgStore({
+  localPgUrl = resolveLocalPgUrl(),
+  nodeName = resolveNodeRole(),
+} = {}) {
+  if (!localPgUrl) return null;
+  const pool = getOrCreatePgPool(localPgUrl);
+  let lockClient = null;
+
+  return {
+    async acquireAdvisoryLock() {
+      if (lockClient) return true;
+      const client = await pool.connect();
+      try {
+        const res = await client.query('SELECT pg_try_advisory_lock($1) AS locked;', [SYNC_ADVISORY_LOCK_KEY]);
+        if (res.rows?.[0]?.locked) {
+          lockClient = client;
+          return true;
+        }
+        client.release();
+        return false;
+      } catch (err) {
+        client.release();
+        throw err;
+      }
+    },
+
+    async releaseAdvisoryLock() {
+      if (!lockClient) return;
+      const client = lockClient;
+      lockClient = null;
+      try {
+        await client.query('SELECT pg_advisory_unlock($1);', [SYNC_ADVISORY_LOCK_KEY]);
+      } finally {
+        client.release();
+      }
+    },
+
+    async readSyncState() {
+      const res = await pool.query(
+        `SELECT id, node_name, writer_epoch, last_push_seq, last_synced_at, meta
+         FROM public.sumi_sync_state
+         WHERE id = 'default'
+         LIMIT 1;`,
+      );
+      if (res.rows && res.rows[0]) {
+        return res.rows[0];
+      }
+      const ins = await pool.query(
+        `INSERT INTO public.sumi_sync_state (id, node_name, writer_epoch, last_push_seq, last_synced_at, meta)
+         VALUES ('default', $1, 1, '{}'::jsonb, now(), '{}'::jsonb)
+         ON CONFLICT (id) DO UPDATE SET node_name = EXCLUDED.node_name
+         RETURNING id, node_name, writer_epoch, last_push_seq, last_synced_at, meta;`,
+        [nodeName],
+      );
+      return ins.rows[0];
+    },
+
+    async updateSyncState({ last_push_seq = null, meta = null, writer_epoch = null } = {}) {
+      await pool.query(
+        `UPDATE public.sumi_sync_state
+         SET
+           last_push_seq = CASE WHEN $1::jsonb IS NULL THEN last_push_seq ELSE COALESCE(last_push_seq, '{}'::jsonb) || $1::jsonb END,
+           meta = CASE WHEN $2::jsonb IS NULL THEN meta ELSE COALESCE(meta, '{}'::jsonb) || $2::jsonb END,
+           writer_epoch = COALESCE($3::bigint, writer_epoch),
+           last_synced_at = now()
+         WHERE id = 'default';`,
+        [
+          last_push_seq ? JSON.stringify(last_push_seq) : null,
+          meta ? JSON.stringify(meta) : null,
+          writer_epoch ?? null,
+        ],
+      );
+    },
+
+    async pullLocalChanges(afterSeq = 0, limit = 500) {
+      const res = await pool.query(
+        'SELECT public.rpc_sumi_sync_pull($1::bigint, $2::integer) AS payload;',
+        [Math.max(0, Number(afterSeq || 0)), Math.max(1, Number(limit || 500))],
+      );
+      const payload = res.rows?.[0]?.payload || {};
+      return {
+        rows: Array.isArray(payload.rows) ? payload.rows : [],
+        maxSeq: Number(payload.maxSeq ?? afterSeq),
+        headSeq: Number(payload.headSeq ?? 0),
+        hasMore: Boolean(payload.hasMore),
+        sequences: payload.sequences && typeof payload.sequences === 'object' ? payload.sequences : {},
+        state: payload.state && typeof payload.state === 'object' ? payload.state : {},
+      };
+    },
+
+    async applyLocalSync({ changes = [], sequences = {}, revertDeletes = [] } = {}) {
+      const res = await pool.query(
+        'SELECT public.rpc_sumi_sync_apply($1::jsonb, $2::jsonb, $3::jsonb) AS result;',
+        [
+          JSON.stringify(changes),
+          JSON.stringify(sequences || {}),
+          JSON.stringify(revertDeletes || []),
+        ],
+      );
+      return res.rows?.[0]?.result || { ok: true };
+    },
+
+    async pruneSyncLog({ safeCutoffSeq = 0, maxAgeDays = DEFAULT_MAX_LOG_AGE_DAYS, maxRows = DEFAULT_MAX_LOG_ROWS } = {}) {
+      const res = await pool.query(
+        `WITH bounds AS (
+           SELECT GREATEST(0, COALESCE(MAX(seq), 0) - $3::bigint) AS row_cutoff_seq
+           FROM public.sumi_sync_log
+         )
+         DELETE FROM public.sumi_sync_log l
+         USING bounds b
+         WHERE l.seq <= $1::bigint
+           AND (
+             l.created_at < now() - ($2::int * interval '1 day')
+             OR l.seq <= b.row_cutoff_seq
+           );`,
+        [
+          Math.max(0, Number(safeCutoffSeq || 0)),
+          Math.max(1, Number(maxAgeDays || DEFAULT_MAX_LOG_AGE_DAYS)),
+          Math.max(100, Number(maxRows || DEFAULT_MAX_LOG_ROWS)),
+        ],
+      );
+      return { deletedCount: Number(res.rowCount || 0) };
+    },
+
+    async close() {
+      // Keep shared pool alive across sync ticks; stopped in stopDbSyncLoops()
+    },
+  };
+}
+
+function unwrapRpcJson(raw) {
+  if (Array.isArray(raw)) return raw[0] ?? {};
+  return raw && typeof raw === 'object' ? raw : {};
+}
+
+async function fetchJsonWithTimeout(fetchImpl, url, init, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error(`Sync RPC timeout (${timeoutMs}ms)`)), timeoutMs);
+  timer.unref?.();
+  try {
+    const resp = await fetchImpl(url, { ...init, signal: controller.signal });
+    const text = await resp.text();
+    let data = null;
+    try {
+      data = text ? JSON.parse(text) : {};
+    } catch {
+      data = { raw: text };
+    }
+    return { ok: resp.ok, status: resp.status, data };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function normalizeTargetCandidates(targetValue) {
+  if (!targetValue) return [];
+  if (Array.isArray(targetValue)) return targetValue.map(normalizeBaseUrl).filter(Boolean);
+  if (typeof targetValue === 'string') {
+    const u = normalizeBaseUrl(targetValue);
+    return u ? [u] : [];
+  }
+  if (typeof targetValue === 'object') {
+    return [normalizeBaseUrl(targetValue.primary || targetValue.url), normalizeBaseUrl(targetValue.fallback)].filter(Boolean);
+  }
+  return [];
+}
+
+function resolveMirrorTargets({
+  nodeRole,
+  targetUrls = null,
+  nodeUrlMap = getDbNodeUrlMap(),
+  filterTarget = null,
+} = {}) {
+  const out = {};
+  if (targetUrls && typeof targetUrls === 'object') {
+    for (const [k, v] of Object.entries(targetUrls)) {
+      const cleanKey = String(k).toLowerCase();
+      if (cleanKey === nodeRole) continue;
+      if (filterTarget && cleanKey !== filterTarget) continue;
+      const list = normalizeTargetCandidates(v);
+      if (list.length > 0) out[cleanKey] = list;
+    }
+    return out;
+  }
+
+  if (nodeRole === 'legacy') {
+    const tufUrls = [...new Set([
+      normalizeBaseUrl(nodeUrlMap.DB_URL_TUF),
+      normalizeBaseUrl(nodeUrlMap.DB_URL_TUF_FALLBACK),
+    ].filter(Boolean))];
+    const supaUrls = [normalizeBaseUrl(nodeUrlMap.DB_URL_SUPA)].filter(Boolean);
+    if ((!filterTarget || filterTarget === 'tuf') && tufUrls.length > 0) out.tuf = tufUrls;
+    if ((!filterTarget || filterTarget === 'supa') && supaUrls.length > 0) out.supa = supaUrls;
+  } else if (nodeRole === 'tuf') {
+    const supaUrls = [normalizeBaseUrl(nodeUrlMap.DB_URL_SUPA)].filter(Boolean);
+    if ((!filterTarget || filterTarget === 'supa') && supaUrls.length > 0) out.supa = supaUrls;
+  }
+  return out;
+}
+
+async function callRemoteRpc(candidateUrls, rpcName, payload, { supabaseKey, fetchImpl = globalThis.fetch } = {}) {
+  const urls = [...new Set(normalizeTargetCandidates(candidateUrls))];
+  if (urls.length === 0) {
+    throw new Error(`NO_TARGET_URL_FOR_${rpcName}`);
+  }
+  let lastErr = null;
+  for (const baseUrl of urls) {
+    const isLan = /^https?:\/\/(127\.0\.0\.1|localhost|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(baseUrl);
+    const timeoutMs = isLan ? 4000 : 10_000;
+    try {
+      const res = await fetchJsonWithTimeout(
+        fetchImpl,
+        `${baseUrl}/rest/v1/rpc/${rpcName}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            apikey: supabaseKey,
+            Authorization: `Bearer ${supabaseKey}`,
+            'x-sumi-sync-internal': '1',
+          },
+          body: JSON.stringify(payload || {}),
+        },
+        timeoutMs,
+      );
+      if (!res.ok) {
+        lastErr = new Error(`${rpcName} HTTP_${res.status}: ${JSON.stringify(res.data)}`);
+        continue;
+      }
+      return { ok: true, url: baseUrl, data: unwrapRpcJson(res.data) };
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error(`${rpcName}_FAILED`);
+}
+
+async function postRouterDbMode(actionPayload, {
+  routerUrl = normalizeBaseUrl(process.env.ROUTER_URL || process.env.SUMI_ROUTER_URL || DEFAULT_ROUTER_URL),
+  routerAdminSecret = String(process.env.ROUTER_ADMIN_SECRET || '').trim(),
+  fetchImpl = globalThis.fetch,
+} = {}) {
+  if (!routerAdminSecret) {
+    return { ok: false, skipped: true, reason: 'MISSING_ROUTER_ADMIN_SECRET' };
+  }
+  const res = await fetchJsonWithTimeout(
+    fetchImpl,
+    `${normalizeBaseUrl(routerUrl)}/_router/db-mode`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${routerAdminSecret}`,
+      },
+      body: JSON.stringify(actionPayload),
+    },
+    3500,
+  );
+  return { ok: res.ok, status: res.status, ...res.data };
+}
+
+function mergeMaxSequences(seqList = []) {
+  const merged = {};
+  for (const seqMap of seqList) {
+    if (!seqMap || typeof seqMap !== 'object') continue;
+    for (const [k, rawVal] of Object.entries(seqMap)) {
+      const val = typeof rawVal === 'object' && rawVal !== null
+        ? Number(rawVal.last_value ?? 0)
+        : Number(rawVal ?? 0);
+      if (Number.isFinite(val) && val > 0) {
+        merged[k] = Math.max(Number(merged[k] || 0), Math.floor(val));
+      }
+    }
+  }
+  return merged;
+}
+
+async function pushPendingToTargets({
+  store,
+  nodeRole,
+  targets,
+  supabaseKey,
+  fetchImpl,
+  routerUrl,
+  routerAdminSecret,
+  updateRouterWatermarks = true,
+  batchSize = 500,
+  maxBatches = 100,
+}) {
+  const stateRow = await store.readSyncState();
+  const lastPushSeq = { ...(parseJsonField(stateRow?.last_push_seq) || {}) };
+  let headSeq = 0;
+  const targetResults = {};
+
+  for (const [targetName, candidateUrls] of Object.entries(targets)) {
+    let cursor = Math.max(0, Number(lastPushSeq[targetName] || 0));
+    let pushedCount = 0;
+    let targetErr = null;
+
+    for (let batchIdx = 0; batchIdx < maxBatches; batchIdx += 1) {
+      const pulled = await store.pullLocalChanges(cursor, batchSize);
+      headSeq = Math.max(headSeq, Number(pulled.headSeq || 0));
+      const rawRows = Array.isArray(pulled.rows) ? pulled.rows : [];
+      if (rawRows.length === 0) break;
+
+      const compacted = deduplicateSyncChanges(rawRows);
+      const batchMaxSeq = Math.max(cursor, ...rawRows.map((r) => Number(r.seq || 0)));
+
+      try {
+        await callRemoteRpc(
+          candidateUrls,
+          'rpc_sumi_sync_apply',
+          {
+            p_changes: compacted,
+            p_sequences: pulled.sequences || {},
+            p_revert_deletes: [],
+          },
+          { supabaseKey, fetchImpl },
+        );
+        cursor = batchMaxSeq;
+        lastPushSeq[targetName] = cursor;
+        pushedCount += compacted.length;
+        await store.updateSyncState({ last_push_seq: { [targetName]: cursor } });
+        if (!pulled.hasMore) break;
+      } catch (err) {
+        targetErr = err?.message || 'PUSH_TARGET_FAILED';
+        break;
+      }
+    }
+
+    targetResults[targetName] = {
+      ok: !targetErr,
+      pushed: pushedCount,
+      syncedSeq: cursor,
+      ...(targetErr ? { error: targetErr } : {}),
+    };
+  }
+
+  // Ensure headSeq is known even if all targets had 0 pending rows
+  if (Object.keys(targets).length === 0 || headSeq === 0) {
+    const check = await store.pullLocalChanges(0, 1);
+    headSeq = Math.max(headSeq, Number(check.headSeq || 0));
+  }
+
+  const syncWatermarks = {};
+  if (Number.isFinite(headSeq) && headSeq >= 0) {
+    syncWatermarks[nodeRole] = headSeq;
+  }
+  for (const [targetName, info] of Object.entries(targetResults)) {
+    if (info.ok && Number.isFinite(info.syncedSeq) && info.syncedSeq >= 0) {
+      syncWatermarks[targetName] = info.syncedSeq;
+    }
+  }
+
+  if (updateRouterWatermarks && routerAdminSecret && Object.keys(syncWatermarks).length > 0) {
+    await postRouterDbMode(
+      { action: 'updateWatermarks', syncWatermarks },
+      { routerUrl, routerAdminSecret, fetchImpl },
+    ).catch(() => null);
+  }
+
+  return { headSeq, lastPushSeq, targetResults, syncWatermarks };
+}
+
+/**
+ * Forward delta sync (used by both instant-mirror debounce and 30s sweep).
+ */
+export async function runImmediateMirror(options = {}) {
+  if (syncTelemetry.syncInFlight || mirrorInFlight) {
+    return { ok: false, busy: true, skipped: true, reason: 'SYNC_IN_PROGRESS' };
+  }
+
+  const nodeRole = String(options.nodeRole || resolveNodeRole()).toLowerCase();
+  if (nodeRole === 'render') {
+    return { ok: true, skipped: true, reason: 'RENDER_HAS_NO_LOCAL_DB' };
+  }
+
+  const supabaseKey = String(options.supabaseKey ?? process.env.SUPABASE_KEY ?? '').trim();
+  if (!supabaseKey) {
+    return { ok: false, skipped: true, reason: 'MISSING_SUPABASE_KEY' };
+  }
+
+  const controlState = options.controlState || getDbControlState();
+  const activeWriter = String(controlState?.activeWriter || '').toLowerCase();
+  if (activeWriter && activeWriter !== nodeRole) {
+    return { ok: true, skipped: true, reason: 'NOT_ACTIVE_WRITER', activeWriter, nodeRole };
+  }
+
+  const store = options.localStore || createLocalPgStore({ localPgUrl: options.localPgUrl, nodeName: nodeRole });
+  if (!store) {
+    return { ok: false, skipped: true, reason: 'NO_LOCAL_PG_STORE' };
+  }
+
+  const targets = resolveMirrorTargets({
+    nodeRole,
+    targetUrls: options.targetUrls,
+    nodeUrlMap: options.nodeUrlMap || getDbNodeUrlMap(),
+    filterTarget: options.target || null,
+  });
+
+  mirrorInFlight = true;
+  syncTelemetry.syncInFlight = true;
+  let advisoryHeld = false;
+
+  try {
+    if (typeof store.acquireAdvisoryLock === 'function') {
+      advisoryHeld = await store.acquireAdvisoryLock();
+      if (!advisoryHeld) {
+        return { ok: false, busy: true, skipped: true, reason: 'PG_ADVISORY_LOCK_BUSY' };
+      }
+    }
+
+    const pushSummary = await pushPendingToTargets({
+      store,
+      nodeRole,
+      targets,
+      supabaseKey,
+      fetchImpl: options.fetchImpl || globalThis.fetch,
+      routerUrl: options.routerUrl || process.env.ROUTER_URL || DEFAULT_ROUTER_URL,
+      routerAdminSecret: String(options.routerAdminSecret ?? process.env.ROUTER_ADMIN_SECRET ?? '').trim(),
+      updateRouterWatermarks: options.updateRouterWatermarks !== false,
+    });
+
+    const anyFailed = Object.values(pushSummary.targetResults).some((r) => !r.ok);
+    const result = {
+      ok: !anyFailed,
+      nodeRole,
+      ...pushSummary,
+    };
+    syncTelemetry.lastMirrorAt = new Date().toISOString();
+    syncTelemetry.lastError = anyFailed ? 'PARTIAL_MIRROR_FAILURE' : null;
+    syncTelemetry.lastResult = result;
+    return result;
+  } catch (err) {
+    syncTelemetry.lastError = err?.message || 'MIRROR_FAILED';
+    return { ok: false, error: syncTelemetry.lastError };
+  } finally {
+    if (advisoryHeld && typeof store.releaseAdvisoryLock === 'function') {
+      await store.releaseAdvisoryLock().catch(() => null);
+    }
+    if (!options.localStore && typeof store.close === 'function') {
+      await store.close().catch(() => null);
+    }
+    mirrorInFlight = false;
+    syncTelemetry.syncInFlight = false;
+  }
+}
+
+export async function runInstantOrPeriodicSync(options = {}) {
+  const nodeRole = String(options.nodeRole || resolveNodeRole()).toLowerCase();
+  if (nodeRole === 'render') {
+    return { ok: true, skipped: true, reason: 'RENDER_HAS_NO_LOCAL_DB' };
+  }
+
+  let controlState = options.controlState;
+  if (!controlState) {
+    controlState = options.force
+      ? await refreshDbControlState(true).catch(() => getDbControlState())
+      : getDbControlState();
+  }
+
+  const res = await runImmediateMirror({ ...options, nodeRole, controlState });
+  if (res.ok && !res.skipped) {
+    syncTelemetry.lastSweepAt = new Date().toISOString();
+  }
+
+  if (options.pruneIfDue && Date.now() - lastPrunedAt >= DEFAULT_PRUNE_INTERVAL_MS) {
+    await pruneOldSyncLogs({
+      localStore: options.localStore,
+      localPgUrl: options.localPgUrl,
+      nodeRole,
+    }).catch(() => null);
+    lastPrunedAt = Date.now();
+  }
+
+  return res;
+}
+
+/**
+ * Debounced non-blocking async mirror triggered after local activeWriter mutations.
+ */
+export function scheduleImmediateMirror(options = {}) {
+  if (
+    !options.runFn &&
+    !options.force &&
+    (process.env.VERCEL || process.env.DISABLE_BG_SYNC === '1')
+  ) {
+    return null;
+  }
+
+  if (mirrorDebounceTimer) {
+    clearTimeout(mirrorDebounceTimer);
+    mirrorDebounceTimer = null;
+  }
+
+  const debounceMs = Number(options.debounceMs ?? DEFAULT_MIRROR_DEBOUNCE_MS);
+  const runner = options.runFn || (() => runImmediateMirror(options));
+
+  mirrorDebounceTimer = setTimeout(async () => {
+    mirrorDebounceTimer = null;
+    if (mirrorInFlight) {
+      mirrorPendingRerun = true;
+      return;
+    }
+    try {
+      await runner();
+    } catch (err) {
+      syncTelemetry.lastError = err?.message || 'DEBOUNCED_MIRROR_FAILED';
+    }
+    if (mirrorPendingRerun) {
+      mirrorPendingRerun = false;
+      scheduleImmediateMirror(options);
+    }
+  }, debounceMs);
+
+  mirrorDebounceTimer.unref?.();
+  return mirrorDebounceTimer;
+}
+
+async function pullAllRemoteChanges(candidateUrls, afterSeq, { supabaseKey, fetchImpl, maxPages = 200 }) {
+  let cursor = Math.max(0, Number(afterSeq || 0));
+  const collected = [];
+  let latestSequences = {};
+  let headSeq = cursor;
+
+  for (let page = 0; page < maxPages; page += 1) {
+    const res = await callRemoteRpc(
+      candidateUrls,
+      'rpc_sumi_sync_pull',
+      { p_after_seq: cursor, p_limit: 500 },
+      { supabaseKey, fetchImpl },
+    );
+    const payload = res.data || {};
+    const rows = Array.isArray(payload.rows) ? payload.rows : [];
+    latestSequences = payload.sequences && typeof payload.sequences === 'object'
+      ? payload.sequences
+      : latestSequences;
+    headSeq = Math.max(headSeq, Number(payload.headSeq ?? payload.maxSeq ?? cursor));
+
+    if (rows.length > 0) {
+      collected.push(...rows);
+      const nextCursor = Math.max(cursor, Number(payload.maxSeq ?? rows[rows.length - 1]?.seq ?? cursor));
+      if (nextCursor <= cursor) break;
+      cursor = nextCursor;
+    }
+    if (!payload.hasMore || rows.length === 0) break;
+  }
+
+  return { rows: collected, cursor, headSeq, sequences: latestSequences };
+}
+
+/**
+ * Legacy startup / manual switch-back reconciliation:
+ * 1) Enable local maintenanceSyncing + acquire SumiControlDO syncLock
+ * 2) Pull deltas from both TUF and SUPA since last clean sync
+ * 3) Sort chronologically, revert un-synced Legacy crash tail rows, replay atomically
+ * 4) Release lock & restore activeWriter = 'legacy' (when selectedMode=LEGACY or restoreWriter=true)
+ */
+export async function runLegacyStartupCatchup({
+  localPgUrl = resolveLocalPgUrl({ nodeRole: 'legacy' }),
+  targets = null,
+  supabaseKey = String(process.env.SUPABASE_KEY || '').trim(),
+  routerUrl = normalizeBaseUrl(process.env.ROUTER_URL || process.env.SUMI_ROUTER_URL || DEFAULT_ROUTER_URL),
+  routerAdminSecret = String(process.env.ROUTER_ADMIN_SECRET || '').trim(),
+  restoreWriter = true,
+  reason = 'startup-catchup',
+  localStore = null,
+  fetchImpl = globalThis.fetch,
+  onMaintenanceMode = null,
+} = {}) {
+  if (catchupInFlight) {
+    return { ok: false, busy: true, error: 'CATCHUP_IN_PROGRESS' };
+  }
+  if (!supabaseKey) {
+    return { ok: false, skipped: true, error: 'MISSING_SUPABASE_KEY' };
+  }
+
+  const store = localStore || createLocalPgStore({ localPgUrl, nodeName: 'legacy' });
+  if (!store) {
+    return { ok: false, error: 'NO_LOCAL_PG_STORE' };
+  }
+
+  const resolvedTargets = resolveMirrorTargets({
+    nodeRole: 'legacy',
+    targetUrls: targets,
+    nodeUrlMap: getDbNodeUrlMap(),
+  });
+
+  catchupInFlight = true;
+  syncTelemetry.catchupInFlight = true;
+  let acquiredDoLock = false;
+  let shouldUnlockMaintenanceOnExit = false;
+  let remoteActiveWriter = 'legacy';
+
+  try {
+    if (typeof onMaintenanceMode === 'function') {
+      await onMaintenanceMode(true);
+    }
+
+    // Fetch current DO state before modifying lock
+    let controlState = getDbControlState();
+    try {
+      const stateRes = await fetchJsonWithTimeout(
+        fetchImpl,
+        `${normalizeBaseUrl(routerUrl)}/_router/db-state`,
+        { method: 'GET', headers: { Accept: 'application/json' } },
+        2500,
+      );
+      if (stateRes.ok && stateRes.data) {
+        controlState = stateRes.data.state || stateRes.data;
+      }
+    } catch {
+      // Proceed with cached controlState
+    }
+    remoteActiveWriter = String(controlState?.activeWriter || 'legacy').toLowerCase();
+
+    if (routerAdminSecret) {
+      const lockRes = await postRouterDbMode(
+        { action: 'acquireLock', owner: 'legacy', reason: 'CATCHUP_IN_PROGRESS', ttlMs: 45_000 },
+        { routerUrl, routerAdminSecret, fetchImpl },
+      );
+      if (lockRes.status === 409) {
+        return { ok: false, busy: true, error: lockRes.error || 'SYNC_LOCK_HELD' };
+      }
+      if (lockRes.ok) {
+        acquiredDoLock = true;
+        if (lockRes.state) controlState = lockRes.state;
+      }
+    }
+
+    const localStateRow = await store.readSyncState();
+    const lastPushSeq = { ...(parseJsonField(localStateRow?.last_push_seq) || {}) };
+    const localMeta = { ...(parseJsonField(localStateRow?.meta) || {}) };
+    const prevRemoteCursors = { ...(localMeta.remote_cursors || {}) };
+    const newRemoteCursors = { ...prevRemoteCursors };
+
+    const targetErrors = {};
+    const pulledByTarget = {};
+    const remoteSequencesList = [];
+    let reachableTargetCount = 0;
+
+    for (const [targetName, candidateUrls] of Object.entries(resolvedTargets)) {
+      const afterSeq = Number(prevRemoteCursors[targetName] || 0);
+      try {
+        const pulled = await pullAllRemoteChanges(candidateUrls, afterSeq, { supabaseKey, fetchImpl });
+        reachableTargetCount += 1;
+        pulledByTarget[targetName] = pulled.rows.map((r) => ({ ...r, _sourceTarget: targetName }));
+        newRemoteCursors[targetName] = pulled.cursor;
+        remoteSequencesList.push(pulled.sequences);
+      } catch (err) {
+        targetErrors[targetName] = err?.message || 'PULL_FAILED';
+      }
+    }
+
+    // If no remote targets could be reached: safe to proceed ONLY if Legacy itself was already the activeWriter
+    if (Object.keys(resolvedTargets).length > 0 && reachableTargetCount === 0) {
+      if (remoteActiveWriter !== 'legacy') {
+        throw new Error(`ALL_REMOTE_TARGETS_UNREACHABLE_DURING_${remoteActiveWriter.toUpperCase()}_TAKEOVER`);
+      }
+      shouldUnlockMaintenanceOnExit = true;
+      return {
+        ok: true,
+        offlineFallback: true,
+        reason,
+        targetErrors,
+      };
+    }
+
+    const allRemoteRows = Object.values(pulledByTarget).flat();
+    // Sort chronologically across TUF & SUPA before compacting
+    allRemoteRows.sort((a, b) => {
+      const ta = a.created_at ? Date.parse(a.created_at) : 0;
+      const tb = b.created_at ? Date.parse(b.created_at) : 0;
+      if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return ta - tb;
+      const sa = Number(a.seq ?? 0);
+      const sb = Number(b.seq ?? 0);
+      return sa - sb;
+    });
+    const winningTargetByPk = new Map();
+    allRemoteRows.forEach((row, idx) => {
+      row._mergeOrder = idx;
+      if (row._sourceTarget) {
+        winningTargetByPk.set(canonicalChangePkKey(row.table_name, row.pk_json), row._sourceTarget);
+      }
+      delete row._sourceTarget;
+    });
+
+    const lastCleanSyncedSeq = Math.max(0, ...Object.values(lastPushSeq).map((v) => Number(v || 0)));
+    const localTailPull = await store.pullLocalChanges(lastCleanSyncedSeq, 5000);
+    const localHeadPull = await store.pullLocalChanges(0, 1);
+    const legacyHeadSeq = Math.max(Number(localHeadPull.headSeq || 0), Number(localTailPull.headSeq || 0));
+    const legacyTailRows = Array.isArray(localTailPull.rows) ? localTailPull.rows : [];
+
+    let applyResult = null;
+    let revertedTailCount = 0;
+    let appliedRemoteCount = 0;
+
+    if (allRemoteRows.length === 0 && remoteActiveWriter === 'legacy') {
+      // No failover occurred while Legacy was offline; push any pending unsent local tail forward!
+      if (legacyTailRows.length > 0 && reachableTargetCount > 0) {
+        const reachableOnlyTargets = Object.fromEntries(
+          Object.entries(resolvedTargets).filter(([name]) => !targetErrors[name]),
+        );
+        await pushPendingToTargets({
+          store,
+          nodeRole: 'legacy',
+          targets: reachableOnlyTargets,
+          supabaseKey,
+          fetchImpl,
+          routerUrl,
+          routerAdminSecret,
+          updateRouterWatermarks: false,
+        });
+      }
+    } else {
+      const plan = planCrashTailRevertAndReplay({
+        legacyTailChanges: legacyTailRows,
+        remoteChanges: allRemoteRows,
+      });
+      const mergedSequences = mergeMaxSequences(remoteSequencesList);
+      revertedTailCount = plan.revertLocalTailPks.length;
+      appliedRemoteCount = plan.applyRemoteChanges.length;
+
+      if (revertedTailCount > 0 || appliedRemoteCount > 0 || Object.keys(mergedSequences).length > 0) {
+        applyResult = await store.applyLocalSync({
+          changes: plan.applyRemoteChanges,
+          sequences: mergedSequences,
+          revertDeletes: plan.revertLocalTailPks,
+        });
+      }
+
+      // Cross-converge reachable targets (e.g. SUPA-only rows -> TUF and TUF-only rows -> SUPA)
+      if (reachableTargetCount > 1 && appliedRemoteCount > 0) {
+        for (const [targetName, candidateUrls] of Object.entries(resolvedTargets)) {
+          if (targetErrors[targetName]) continue;
+          const crossChanges = plan.applyRemoteChanges.filter(
+            (c) => winningTargetByPk.get(canonicalChangePkKey(c.table_name, c.pk_json)) !== targetName,
+          );
+          if (crossChanges.length > 0) {
+            await callRemoteRpc(
+              candidateUrls,
+              'rpc_sumi_sync_apply',
+              {
+                p_changes: crossChanges,
+                p_sequences: mergedSequences,
+                p_revert_deletes: [],
+              },
+              { supabaseKey, fetchImpl },
+            ).catch(() => null);
+          }
+        }
+      }
+
+      // Mark superseded crash-tail local seqs so forward sync never replays reverted rows back out
+      const bumpedPushSeq = { ...lastPushSeq };
+      for (const targetName of Object.keys(resolvedTargets)) {
+        if (!targetErrors[targetName]) {
+          bumpedPushSeq[targetName] = Math.max(Number(bumpedPushSeq[targetName] || 0), legacyHeadSeq);
+        }
+      }
+      await store.updateSyncState({
+        last_push_seq: bumpedPushSeq,
+        meta: {
+          ...localMeta,
+          remote_cursors: newRemoteCursors,
+          last_catchup_at: new Date().toISOString(),
+          last_catchup_reason: reason,
+        },
+      });
+    }
+
+    const finalPushSeq = { ...(parseJsonField((await store.readSyncState())?.last_push_seq) || {}) };
+    const syncWatermarks = { legacy: legacyHeadSeq };
+    if (Number.isFinite(Number(newRemoteCursors.tuf))) syncWatermarks.tuf = Number(newRemoteCursors.tuf);
+    if (Number.isFinite(Number(newRemoteCursors.supa))) syncWatermarks.supa = Number(newRemoteCursors.supa);
+
+    const shouldRestore = Boolean(
+      restoreWriter && String(controlState?.selectedMode || 'LEGACY').toUpperCase() === 'LEGACY',
+    );
+
+    if (acquiredDoLock && routerAdminSecret) {
+      const releaseRes = await postRouterDbMode(
+        {
+          action: 'releaseLock',
+          owner: 'legacy',
+          ...(shouldRestore ? { nextActiveWriter: 'legacy', nextEffectiveSource: 'legacy' } : {}),
+          syncWatermarks,
+        },
+        { routerUrl, routerAdminSecret, fetchImpl },
+      );
+      if (releaseRes.ok && releaseRes.state) {
+        await refreshDbControlState(true, { state: releaseRes.state });
+      }
+      acquiredDoLock = false;
+    }
+
+    shouldUnlockMaintenanceOnExit = true;
+    const summary = {
+      ok: true,
+      reason,
+      restoredWriter: shouldRestore,
+      revertedTailCount,
+      appliedRemoteCount,
+      legacyHeadSeq,
+      remoteCursors: newRemoteCursors,
+      lastPushSeq: finalPushSeq,
+      targetErrors,
+      applyResult,
+    };
+    syncTelemetry.lastCatchupAt = new Date().toISOString();
+    syncTelemetry.lastError = null;
+    syncTelemetry.lastResult = summary;
+    return summary;
+  } catch (err) {
+    syncTelemetry.lastError = err?.message || 'CATCHUP_FAILED';
+    if (acquiredDoLock && routerAdminSecret) {
+      await postRouterDbMode(
+        { action: 'releaseLock', owner: 'legacy' },
+        { routerUrl, routerAdminSecret, fetchImpl },
+      ).catch(() => null);
+    }
+    return {
+      ok: false,
+      reason,
+      error: syncTelemetry.lastError,
+      keepMaintenanceLocked: remoteActiveWriter !== 'legacy',
+    };
+  } finally {
+    if (shouldUnlockMaintenanceOnExit && typeof onMaintenanceMode === 'function') {
+      await onMaintenanceMode(false).catch(() => null);
+    }
+    if (!localStore && typeof store.close === 'function') {
+      await store.close().catch(() => null);
+    }
+    catchupInFlight = false;
+    syncTelemetry.catchupInFlight = false;
+  }
+}
+
+/**
+ * Prunes sumi_sync_log rows older than maxAgeDays (7d) or exceeding maxRows (50,000),
+ * strictly capped below the lowest synced target seq so un-synced rows are never deleted.
+ */
+export async function pruneOldSyncLogs({
+  localStore = null,
+  localPgUrl = resolveLocalPgUrl(),
+  nodeRole = resolveNodeRole(),
+  maxAgeDays = DEFAULT_MAX_LOG_AGE_DAYS,
+  maxRows = DEFAULT_MAX_LOG_ROWS,
+} = {}) {
+  if (nodeRole === 'render') {
+    return { ok: true, skipped: true, reason: 'RENDER_HAS_NO_LOCAL_DB', deletedCount: 0 };
+  }
+  const store = localStore || createLocalPgStore({ localPgUrl, nodeName: nodeRole });
+  if (!store || typeof store.pruneSyncLog !== 'function') {
+    return { ok: false, skipped: true, reason: 'NO_LOCAL_PG_STORE', deletedCount: 0 };
+  }
+
+  try {
+    const stateRow = await store.readSyncState();
+    const lastPush = parseJsonField(stateRow?.last_push_seq) || {};
+    const expectedTargets = nodeRole === 'legacy' ? ['tuf', 'supa'] : ['supa'];
+    const syncedSeqs = expectedTargets
+      .map((t) => Number(lastPush[t]))
+      .filter((n) => Number.isFinite(n) && n >= 0);
+
+    // Fallback to any existing keys if expectedTargets weren't in last_push_seq
+    if (syncedSeqs.length === 0) {
+      for (const val of Object.values(lastPush)) {
+        const n = Number(val);
+        if (Number.isFinite(n) && n >= 0) syncedSeqs.push(n);
+      }
+    }
+
+    const safeCutoffSeq = syncedSeqs.length > 0 ? Math.min(...syncedSeqs) : 0;
+    if (safeCutoffSeq <= 0) {
+      return { ok: true, deletedCount: 0, safeCutoffSeq: 0 };
+    }
+
+    const pruned = await store.pruneSyncLog({ safeCutoffSeq, maxAgeDays, maxRows });
+    syncTelemetry.lastPruneAt = new Date().toISOString();
+    return { ok: true, safeCutoffSeq, deletedCount: Number(pruned?.deletedCount || 0) };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'PRUNE_FAILED', deletedCount: 0 };
+  } finally {
+    if (!localStore && typeof store.close === 'function') {
+      await store.close().catch(() => null);
+    }
+  }
+}
+
+export function startDbSyncLoops({
+  intervalMs = DEFAULT_SWEEP_INTERVAL_MS,
+  nodeRole = resolveNodeRole(),
+} = {}) {
+  if (
+    sweepIntervalTimer ||
+    nodeRole === 'render' ||
+    process.env.VERCEL ||
+    process.env.DISABLE_BG_SYNC === '1' ||
+    process.env.NODE_ENV === 'test'
+  ) {
+    return sweepIntervalTimer;
+  }
+
+  sweepIntervalTimer = setInterval(() => {
+    runInstantOrPeriodicSync({ nodeRole, pruneIfDue: true }).catch(() => null);
+  }, intervalMs);
+  sweepIntervalTimer.unref?.();
+  return sweepIntervalTimer;
+}
+
+export function stopDbSyncLoops() {
+  if (mirrorDebounceTimer) {
+    clearTimeout(mirrorDebounceTimer);
+    mirrorDebounceTimer = null;
+  }
+  if (sweepIntervalTimer) {
+    clearInterval(sweepIntervalTimer);
+    sweepIntervalTimer = null;
+  }
+  mirrorPendingRerun = false;
+
+  for (const [key, pool] of poolByConnectionString.entries()) {
+    poolByConnectionString.delete(key);
+    pool.end().catch(() => null);
+  }
+}
+
+export function getDbSyncStatus() {
+  return { ...syncTelemetry };
+}
