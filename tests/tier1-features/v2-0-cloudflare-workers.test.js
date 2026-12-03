@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { R2_LIMITS, checkAndTripBreaker } from '../../cloudflare/sumi-r2-guard/worker.js';
-import { handleRouterRequest } from '../../cloudflare/sumi-api-router/worker.js';
+import { handleRouterRequest } from '../../cloudflare/sumi-api-router/routerCore.js';
 
 test('sumi-r2-guard trips breaker at 8M Class B and calls custom domain disable', async () => {
   const calls = [];
