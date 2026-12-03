@@ -411,25 +411,26 @@ export function isValidLiveRemoteAvatarUrl(rawUrl, expectedUserId = null) {
  * @param {string} userId
  * @param {{ username?: string|null, fallbackUsername?: string|null, avatarUrl?: string|null }} meta
  */
-export async function ensureUserInitialized(userId, meta = {}) {
+export async function ensureUserInitializedWithClient(sbClient, userId, meta = {}) {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId || !/^[0-9]{17,20}$/.test(cleanId)) {
     return { user: null, initializedNewUser: false };
   }
-  if (!supabase) {
+  if (!sbClient) {
     return { user: null, initializedNewUser: false };
   }
 
-  if (inFlightInitPromises.has(cleanId)) {
-    return inFlightInitPromises.get(cleanId);
-  }
-
-  const run = (async () => {
-    const { data: existingUser } = await supabase
+  const run = async () => {
+    const { data: existingUser, error: fetchErr } = await sbClient
       .from('users')
       .select('*')
       .eq('user_id', cleanId)
       .maybeSingle();
+
+    if (fetchErr) {
+      console.warn(`[ProfileService] ensureUserInitialized read error for ${cleanId}:`, fetchErr.message);
+      return { user: null, initializedNewUser: false, error: fetchErr.message };
+    }
 
     let userRow = existingUser;
     let initializedNewUser = false;
@@ -465,7 +466,7 @@ export async function ensureUserInitialized(userId, meta = {}) {
         last_seen_update_version: LATEST_VERSION,
       };
 
-      const { data: created, error: insertErr } = await supabase
+      const { data: created, error: insertErr } = await sbClient
         .from('users')
         .upsert(insertPayload, { onConflict: 'user_id', ignoreDuplicates: true })
         .select('*')
@@ -475,12 +476,24 @@ export async function ensureUserInitialized(userId, meta = {}) {
         console.warn(`[ProfileService] ensureUserInitialized insert error for ${cleanId}:`, insertErr.message);
       }
 
-      if (created) {
+      if (created && !insertErr) {
         userRow = created;
         initializedNewUser = true;
       } else {
-        const { data: refetched } = await supabase.from('users').select('*').eq('user_id', cleanId).maybeSingle();
-        userRow = refetched || insertPayload;
+        const { data: refetched, error: refetchErr } = await sbClient
+          .from('users')
+          .select('*')
+          .eq('user_id', cleanId)
+          .maybeSingle();
+        if (refetchErr || !refetched) {
+          console.warn(`[ProfileService] ensureUserInitialized fail-closed (no refetch row) for ${cleanId}:`, refetchErr?.message || insertErr?.message || 'NOT_FOUND');
+          return {
+            user: null,
+            initializedNewUser: false,
+            error: refetchErr?.message || insertErr?.message || 'USER_INIT_PERSIST_FAILED',
+          };
+        }
+        userRow = refetched;
       }
     } else {
       // Tự động đồng bộ username (khi còn placeholder) và luôn đồng bộ avatar Discord mới nhất (kể cả Fuyumi)
@@ -494,7 +507,7 @@ export async function ensureUserInitialized(userId, meta = {}) {
       }
       if (Object.keys(patch).length > 0) {
         patch.updated_at = new Date().toISOString();
-        const { data: updated } = await supabase
+        const { data: updated } = await sbClient
           .from('users')
           .update(patch)
           .eq('user_id', cleanId)
@@ -506,15 +519,15 @@ export async function ensureUserInitialized(userId, meta = {}) {
 
     // Đảm bảo mọi thành viên (trừ Fuyumi đã có Cửu Vĩ Hồng Hồ) đều có ít nhất Pet Phàm Phẩm khởi đầu
     if (cleanId !== FUYUMI_USER_ID && !starterPetVerifiedUsers.has(cleanId)) {
-      const { data: existingPets } = await supabase
+      const { data: existingPets, error: petsErr } = await sbClient
         .from('user_pets')
         .select('pet_id')
         .eq('user_id', cleanId)
         .eq('is_active', true)
         .limit(1);
 
-      if (!existingPets || existingPets.length === 0) {
-        const { error: petErr } = await supabase.from('user_pets').insert({
+      if (!petsErr && (!existingPets || existingPets.length === 0)) {
+        const { error: petErr } = await sbClient.from('user_pets').insert({
           user_id: cleanId,
           pet_name: STARTER_PET.pet_name,
           pet_type: STARTER_PET.pet_type,
@@ -539,21 +552,32 @@ export async function ensureUserInitialized(userId, meta = {}) {
           if (starterPetVerifiedUsers.size > 5000) starterPetVerifiedUsers.clear();
           starterPetVerifiedUsers.add(cleanId);
         }
-      } else {
+      } else if (!petsErr) {
         if (starterPetVerifiedUsers.size > 5000) starterPetVerifiedUsers.clear();
         starterPetVerifiedUsers.add(cleanId);
       }
     }
 
     return { user: userRow, initializedNewUser };
-  })();
+  };
 
-  inFlightInitPromises.set(cleanId, run);
+  if (sbClient !== supabase) {
+    return run();
+  }
+  if (inFlightInitPromises.has(cleanId)) {
+    return inFlightInitPromises.get(cleanId);
+  }
+  const p = run();
+  inFlightInitPromises.set(cleanId, p);
   try {
-    return await run;
+    return await p;
   } finally {
     inFlightInitPromises.delete(cleanId);
   }
+}
+
+export async function ensureUserInitialized(userId, meta = {}) {
+  return ensureUserInitializedWithClient(supabase, userId, meta);
 }
 
 /**
