@@ -147,6 +147,62 @@ function multiModalAct(gb, id, modalId, title, fields, pos = { x: 0, y: 0 }) {
   }, pos);
 }
 
+function addSelectMenu(gb, id, parentMsgId, {
+  placeholder,
+  customVariableName,
+  basic_options,
+  row = '1',
+  weight = '1',
+  showReplies = 'hide',
+  who_can_press = 'user',
+  who_can_press_message = AUTHOR_ONLY_MSG,
+}, { x = 0, y = 0 } = {}) {
+  gb._addNode({
+    id,
+    type: 'advMessageSelectMenu',
+    draggable: true,
+    position: { x, y },
+    width: 280,
+    height: 90,
+    data: {
+      node_options: {},
+      data: {
+        type: 'adv_select_menu',
+        menu_type: 'basic',
+        placeholder: String(placeholder || 'Chọn thao tác...').slice(0, 140),
+        multiselect: false,
+        minOptions: '1',
+        maxOptions: '1',
+        basic_options: basic_options.map((opt) => ({
+          label: String(opt.label).slice(0, 95),
+          description: String(opt.description || '').slice(0, 95),
+          emoji_id: opt.emoji_id ? String(opt.emoji_id) : '',
+          value: String(opt.value).slice(0, 95),
+        })),
+        type_options: {},
+        options: [],
+        orderComponent: true,
+        row: String(row),
+        weight: String(weight),
+        showReplies,
+        ...(who_can_press ? { who_can_press, who_can_press_message } : {}),
+        validated: true,
+        customVariableName,
+      },
+    },
+  });
+  gb._addEdge({
+    source: parentMsgId,
+    sourceHandle: 'components_source',
+    target: id,
+    animated: false,
+    arrowHeadType: 'arrowclosed',
+    type: 'step',
+    id: `reactflow__edge-${parentMsgId}components_source-${id}`,
+  });
+  return id;
+}
+
 // ============================================================================
 // TASK 4: /tienhoa (Hướng A: Overview + 4 Tabs + Clean Vietnamese Modals)
 // ============================================================================
@@ -430,6 +486,266 @@ export function buildTienHoaV21Command() {
   return { name: 'tienhoa', kind: 'slash', groupId: GA_GROUP_ID, enabled: true, elements: gb.elements() };
 }
 
+// ============================================================================
+// TASK 6: /quanli (100% Tiếng Việt + Bảo Dưỡng Quán)
+// ============================================================================
+export function buildQuanliV21Command() {
+  const gb = new GraphBuilder();
+  const root = gb.rootSlash('quanli', 'Phố Thương Nghiệp Tiên Giới (/quanli) — Mở quán, Bảo dưỡng, Ví Bé & thu Linh Thạch', { ephemeral: false });
+  gb.errorHandlerWait();
+
+  const ack = embedMsg(gb, 'ql_ack', {
+    title: `${em('su_sparkle')} Đang mở Phố Thương Nghiệp /quanli...`,
+    description: 'Đang tải danh sách quán, độ bền bảo dưỡng, mùa hiện tại và doanh thu của bạn...',
+    color: '#ec4899',
+    actionId: 'ql_main',
+  }, { x: 0, y: 120 });
+  gb.link(root, ack);
+
+  const hubApi = apiAction(gb, 'ql_hub_api', 'ql_res', 'POST', `${BACKEND_BASE}/api/quanli/hub`, JSON.stringify({
+    userId: '{user_id}',
+    username: '{user_displayName}',
+    avatarUrl: '{user_icon}',
+  }), { x: 0, y: 260 });
+  gb.link(ack, hubApi);
+
+  const noAck = attachUpdateAckBranch(gb, 'ql_u', hubApi, 'ql_res', { editId: 'ql_main', x: 0, y: 380 });
+
+  const hubMsg = embedMsg(gb, 'ql_hub_msg', {
+    title: '{ql_res.response.title}',
+    description: '{ql_res.response.message}',
+    color: '#ec4899',
+    editId: 'ql_main',
+  }, { x: 0, y: 540 });
+  gb.link(noAck, hubMsg);
+
+  // Row 1: 100% Vietnamese Select Menu (12 options)
+  const menuId = addSelectMenu(gb, 'ql_sel_action', hubMsg, {
+    placeholder: 'Chọn thao tác Phố / Bảo Dưỡng / Ví Bé (Tiếng Việt)...',
+    customVariableName: 'ql_menu_pick',
+    row: '1',
+    weight: '1',
+    showReplies: 'hide',
+    basic_options: [
+      { value: 'maintain', label: 'Bảo Dưỡng Quán (Khôi Phục 100%)', description: 'Sửa độ bền về 100% Khang Trang (+3% LT & +5% VIP)', emoji_id: uidId('su_enchant_anvil', 'su_sparkle') },
+      { value: 'auto_maintain_toggle', label: 'Bật / Tắt Tự Động Bảo Dưỡng', description: 'Tự sửa quán về 100% khi độ bền xuống dưới 70%', emoji_id: uidId('su_sparkle') },
+      { value: 'upgrade', label: 'Nâng Cấp Quán', description: 'Tăng Hiệu suất, Danh tiếng hoặc Sức chứa quán', emoji_id: uidId('su_sparkle') },
+      { value: 'renovate', label: 'Đổi Loại Quán (Cải Tạo)', description: 'Đổi sang loại quán khác hợp mùa & khẩu vị Pet', emoji_id: uidId('shop_milk_tea', 'su_sparkle') },
+      { value: 'supply', label: 'Nhập Nguyên Liệu Quán', description: 'Nhập gói hàng tăng doanh thu & tỉ lệ Khách Quý', emoji_id: uidId('su_linhthach') },
+      { value: 'assign_staff', label: 'Xếp Linh Thú Làm Nhân Viên', description: 'Đặt Pet rảnh vào quán để tăng thưởng phục vụ', emoji_id: uidId('su_pet_paw') },
+      { value: 'unassign_staff', label: 'Rút Nhân Viên Về Kho', description: 'Rút Linh Thú đang đứng quán về lại kho', emoji_id: uidId('su_pet_paw') },
+      { value: 'relief', label: 'Xoa Dịu Độ Khó Chịu Pet', description: 'Bồi thường khẩn giúp Pet hết đình công ngay', emoji_id: uidId('pet_wallet_pouch', 'su_linhthach') },
+      { value: 'deposit', label: 'Nạp Linh Thạch Vào Ví Bé', description: 'Chuyển Linh Thạch từ ví chính sang Ví Bé', emoji_id: uidId('pet_wallet_pouch', 'su_linhthach') },
+      { value: 'withdraw', label: 'Rút Linh Thạch Từ Ví Bé', description: 'Rút Linh Thạch cá nhân từ Ví Bé về ví chính', emoji_id: uidId('su_linhthach') },
+      { value: 'allowance', label: 'Cài Đặt Tiền Tiêu Vặt Tự Động', description: 'Chọn mức cấp tiêu vặt hằng ngày: Tắt/Tối thiểu/Vừa đủ/Tối đa', emoji_id: uidId('pet_wallet_pouch', 'su_linhthach') },
+      { value: 'logs', label: 'Xem Nhật Ký Mua Sắm Của Bé', description: 'Xem các món & quà Pet đã mua khi đi dạo phố', emoji_id: uidId('shop_guestbook', 'su_wiki_scroll') },
+    ],
+  }, { x: -450, y: 740 });
+
+  const condMenu = gb.cond('ql_menu_cond', 'comparison', { base_value: '{ql_menu_pick}', target: { self: true } }, { x: -450, y: 900 });
+  gb.link(menuId, condMenu);
+
+  const MENU_BRANCHES = [
+    {
+      key: 'maintain',
+      title: 'BẢO DƯỠNG QUÁN',
+      color: '#10b981',
+      modal: {
+        title: 'Bảo Dưỡng Quán (Khôi Phục 100%)',
+        fields: [
+          { label: 'Số thứ tự quán (1–4, bỏ trống = tất cả)', variable: 'shop_id', placeholder: 'VD: 1 hoặc bỏ trống để bảo dưỡng mọi quán', required: false, defaultValue: '' },
+        ],
+      },
+      body: { userId: '{user_id}', action: 'maintain', shopId: '{ql_m_maintain.shop_id}' },
+    },
+    {
+      key: 'auto_maintain_toggle',
+      title: 'TỰ ĐỘNG BẢO DƯỠNG QUÁN',
+      color: '#14b8a6',
+      modal: null,
+      body: { userId: '{user_id}', action: 'auto_maintain_toggle' },
+    },
+    {
+      key: 'upgrade',
+      title: 'NÂNG CẤP QUÁN',
+      color: '#8b5cf6',
+      modal: {
+        title: 'Nâng Cấp Quán',
+        fields: [
+          { label: 'Số thứ tự quán (1–4)', variable: 'shop_id', placeholder: '1', required: true, defaultValue: '1' },
+          { label: 'Mục nâng (Hiệu suất / Danh tiếng / Sức chứa)', variable: 'axis', placeholder: 'Hiệu suất | Danh tiếng | Sức chứa', required: true, defaultValue: 'Hiệu suất' },
+        ],
+      },
+      body: { userId: '{user_id}', action: 'upgrade', shopId: '{ql_m_upgrade.shop_id}', axis: '{ql_m_upgrade.axis}' },
+    },
+    {
+      key: 'renovate',
+      title: 'ĐỔI LOẠI QUÁN',
+      color: '#ec4899',
+      modal: {
+        title: 'Đổi Loại Quán (Cải Tạo)',
+        fields: [
+          { label: 'Số thứ tự quán (1–4)', variable: 'shop_id', placeholder: '1', required: true, defaultValue: '1' },
+          { label: 'Tên quán mới (vd: Trà Sữa, Thịt Nướng)', variable: 'shop_type', placeholder: 'Trà Sữa | Thịt Nướng | Suối Nóng | Kem Tuyết', required: true, defaultValue: 'Trà Sữa' },
+        ],
+      },
+      body: { userId: '{user_id}', action: 'renovate', shopId: '{ql_m_renovate.shop_id}', newShopType: '{ql_m_renovate.shop_type}' },
+    },
+    {
+      key: 'supply',
+      title: 'NHẬP NGUYÊN LIỆU QUÁN',
+      color: '#f59e0b',
+      modal: {
+        title: 'Nhập Nguyên Liệu Quán',
+        fields: [
+          { label: 'Số thứ tự quán (1–4)', variable: 'shop_id', placeholder: '1', required: true, defaultValue: '1' },
+          { label: 'Chọn gói nhập hàng (1, 2 hoặc 3)', variable: 'tier', placeholder: '1', required: true, defaultValue: '1' },
+        ],
+      },
+      body: { userId: '{user_id}', action: 'supply', shopId: '{ql_m_supply.shop_id}', tier: '{ql_m_supply.tier}' },
+    },
+    {
+      key: 'assign_staff',
+      title: 'XẾP NHÂN VIÊN QUÁN',
+      color: '#6366f1',
+      modal: {
+        title: 'Xếp Linh Thú Làm Nhân Viên',
+        fields: [
+          { label: 'Số thứ tự quán (1–4)', variable: 'shop_id', placeholder: '1', required: true, defaultValue: '1' },
+          { label: 'UID Linh Thú cần xếp', variable: 'pet_id', placeholder: 'Nhập UID Pet trong /linhthu...', required: true, defaultValue: '' },
+          { label: 'Vị trí ô nhân viên (1 hoặc 2)', variable: 'slot_pos', placeholder: '1', required: false, defaultValue: '1' },
+        ],
+      },
+      body: { userId: '{user_id}', action: 'assign_staff', shopId: '{ql_m_assign_staff.shop_id}', petId: '{ql_m_assign_staff.pet_id}', slotPos: '{ql_m_assign_staff.slot_pos}' },
+    },
+    {
+      key: 'unassign_staff',
+      title: 'RÚT NHÂN VIÊN QUÁN',
+      color: '#64748b',
+      modal: {
+        title: 'Rút Nhân Viên Về Kho',
+        fields: [
+          { label: 'UID Linh Thú cần rút về kho', variable: 'pet_id', placeholder: 'Nhập UID Pet đang đứng quán...', required: true, defaultValue: '' },
+        ],
+      },
+      body: { userId: '{user_id}', action: 'unassign_staff', petId: '{ql_m_unassign_staff.pet_id}' },
+    },
+    {
+      key: 'relief',
+      title: 'XOA DỊU ĐỘ KHÓ CHỊU PET',
+      color: '#f43f5e',
+      modal: null,
+      body: { userId: '{user_id}', action: 'relief' },
+    },
+    {
+      key: 'deposit',
+      title: 'NẠP LINH THẠCH VÍ BÉ',
+      color: '#ec4899',
+      modal: {
+        title: 'Nạp Linh Thạch Vào Ví Bé',
+        fields: [
+          { label: 'Số Linh Thạch cần nạp (vd: 5000)', variable: 'amount', placeholder: '5000', required: true, defaultValue: '5000' },
+          { label: 'UID Pet (bỏ trống = Pet Chính)', variable: 'pet_id', placeholder: 'Bỏ trống nếu dùng Pet Chính', required: false, defaultValue: '' },
+        ],
+      },
+      body: { userId: '{user_id}', action: 'deposit', amount_lt: '{ql_m_deposit.amount}', pet_id: '{ql_m_deposit.pet_id}' },
+    },
+    {
+      key: 'withdraw',
+      title: 'RÚT LINH THẠCH VÍ BÉ',
+      color: '#f59e0b',
+      modal: {
+        title: 'Rút Linh Thạch Từ Ví Bé',
+        fields: [
+          { label: 'Số Linh Thạch cần rút (vd: 5000)', variable: 'amount', placeholder: '5000', required: true, defaultValue: '5000' },
+          { label: 'UID Pet (bỏ trống = Pet Chính)', variable: 'pet_id', placeholder: 'Bỏ trống nếu dùng Pet Chính', required: false, defaultValue: '' },
+        ],
+      },
+      body: { userId: '{user_id}', action: 'withdraw', amount_lt: '{ql_m_withdraw.amount}', pet_id: '{ql_m_withdraw.pet_id}' },
+    },
+    {
+      key: 'allowance',
+      title: 'CÀI ĐẶT TIỀN TIÊU VẶT',
+      color: '#8b5cf6',
+      modal: {
+        title: 'Tiền Tiêu Vặt Tự Động Hằng Ngày',
+        fields: [
+          { label: 'Chế độ (Tắt / Tối thiểu / Vừa đủ / Tối đa)', variable: 'mode', placeholder: 'Tắt | Tối thiểu | Vừa đủ | Tối đa', required: true, defaultValue: 'Vừa đủ' },
+          { label: 'UID Pet (bỏ trống = Pet Chính)', variable: 'pet_id', placeholder: 'Bỏ trống nếu dùng Pet Chính', required: false, defaultValue: '' },
+        ],
+      },
+      body: { userId: '{user_id}', action: 'allowance', mode: '{ql_m_allowance.mode}', pet_id: '{ql_m_allowance.pet_id}' },
+    },
+    {
+      key: 'logs',
+      title: 'NHẬT KÝ MUA SẮM CỦA BÉ',
+      color: '#6366f1',
+      modal: null,
+      body: { userId: '{user_id}', action: 'logs' },
+    },
+  ];
+
+  MENU_BRANCHES.forEach((br, idx) => {
+    const bx = -1650 + idx * 300;
+    const brNode = gb.branch(condMenu, `ql_br_${br.key}`, 'comparison', {
+      type: 'equal_to',
+      comparison_value: br.key,
+      ignoreCase: true,
+    }, { x: bx, y: 1060 });
+
+    const chainNodes = [];
+    if (br.modal) {
+      chainNodes.push(
+        multiModalAct(gb, `ql_mod_${br.key}`, `ql_m_${br.key}`, br.modal.title, br.modal.fields, { x: bx, y: 1200 }),
+      );
+    }
+    const apiNode = apiAction(gb, `ql_api_${br.key}`, `ql_res_${br.key}`, 'POST', `${BACKEND_BASE}/api/quanli/action`, JSON.stringify(br.body), { x: bx, y: 1340 });
+    const msgNode = embedMsg(gb, `ql_msg_${br.key}`, {
+      title: `${em('su_sparkle')} ${br.title}`,
+      description: `{ql_res_${br.key}.response.message}`,
+      color: br.color,
+      ephemeral: true,
+    }, { x: bx, y: 1480 });
+    chainNodes.push(apiNode, msgNode);
+    gb.link(brNode, chainNodes[0]);
+    gb.chain(chainNodes);
+  });
+
+  // Row 2 quick 1-click buttons + LINK button
+  const bClaim = gb.advBtn('ql_btn_claim', hubMsg, btnCfg('Thu Doanh Thu', '3', 'ql_claim_all', '2', '1', 'hide', 'user', 'su_linhthach'), { x: 150, y: 740 });
+  const bUnlock = gb.advBtn('ql_btn_unlock', hubMsg, btnCfg('Mở Khóa Ô Quán', '1', 'ql_unlock_slot', '2', '2', 'hide', 'user', 'su_sparkle'), { x: 420, y: 740 });
+  const bVac = gb.advBtn('ql_btn_vac', hubMsg, btnCfg('Nghỉ Phép Quán', '2', 'ql_vacation', '2', '3', 'hide', 'user', 'su_pet_paw'), { x: 690, y: 740 });
+  const bLogs = gb.advBtn('ql_btn_logs', hubMsg, btnCfg('Sổ Khách Quý', '2', 'ql_logs', '2', '4', 'hide', 'user', 'shop_guestbook'), { x: 960, y: 740 });
+  const wikiEmoji = uidId('su_wiki_scroll');
+  gb.advBtn('ql_btn_web', hubMsg, {
+    label: 'Web Wiki /quanli',
+    style: 'LINK',
+    URL: 'https://wiki.thodong.com/quanli/',
+    ...(wikiEmoji ? { emoji: { id: wikiEmoji, name: 'su_wiki_scroll', animated: false }, emoji_id: wikiEmoji } : {}),
+    row: '2',
+    weight: '5',
+    orderComponent: true,
+  }, { x: 1230, y: 740 });
+
+  const claimApi = apiAction(gb, 'ql_claim_api', 'ql_claim_res', 'POST', `${BACKEND_BASE}/api/quanli/action`, JSON.stringify({ userId: '{user_id}', action: 'claim_all' }), { x: 150, y: 900 });
+  const claimMsg = embedMsg(gb, 'ql_claim_msg', { title: `${em('su_linhthach')} THU DOANH THU QUÁN`, description: '{ql_claim_res.response.message}', color: '#10b981', ephemeral: true }, { x: 150, y: 1040 });
+  gb.chain([bClaim, claimApi, claimMsg]);
+
+  const unlockApi = apiAction(gb, 'ql_unlock_api', 'ql_unlock_res', 'POST', `${BACKEND_BASE}/api/quanli/action`, JSON.stringify({ userId: '{user_id}', action: 'unlock_slot' }), { x: 420, y: 900 });
+  const unlockMsg = embedMsg(gb, 'ql_unlock_msg', { title: `${em('su_sparkle')} MỞ KHÓA Ô QUÁN`, description: '{ql_unlock_res.response.message}', color: '#8b5cf6', ephemeral: true }, { x: 420, y: 1040 });
+  gb.chain([bUnlock, unlockApi, unlockMsg]);
+
+  const vacApi = apiAction(gb, 'ql_vac_api', 'ql_vac_res', 'POST', `${BACKEND_BASE}/api/quanli/action`, JSON.stringify({ userId: '{user_id}', action: 'vacation_toggle' }), { x: 690, y: 900 });
+  const vacMsg = embedMsg(gb, 'ql_vac_msg', { title: `${em('su_pet_paw')} CHẾ ĐỘ NGHỈ PHÉP`, description: '{ql_vac_res.response.message}', color: '#f59e0b', ephemeral: true }, { x: 690, y: 1040 });
+  gb.chain([bVac, vacApi, vacMsg]);
+
+  const logsApi = apiAction(gb, 'ql_logs_api', 'ql_logs_res', 'POST', `${BACKEND_BASE}/api/quanli/logs`, JSON.stringify({ userId: '{user_id}' }), { x: 960, y: 900 });
+  const logsMsg = embedMsg(gb, 'ql_logs_msg', { title: '{ql_logs_res.response.title}', description: '{ql_logs_res.response.message}', color: '#6366f1', ephemeral: true }, { x: 960, y: 1040 });
+  gb.chain([bLogs, logsApi, logsMsg]);
+
+  return { name: 'quanli', kind: 'slash', groupId: GA_GROUP_ID, enabled: true, elements: gb.elements() };
+}
+
 async function main() {
   const apply = process.argv.includes('--apply');
   const dryRun = process.argv.includes('--dry-run') || !apply;
@@ -438,6 +754,7 @@ async function main() {
 
   const builders = {
     tienhoa: buildTienHoaV21Command,
+    quanli: buildQuanliV21Command,
   };
 
   const targets = only === 'all' ? Object.keys(builders) : [only];

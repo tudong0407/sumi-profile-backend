@@ -1411,11 +1411,96 @@ export async function unlockShopSlot(userId, slotIndex = null, chosenShopType = 
   });
 }
 
+export function stripVnForQuanli(raw) {
+  return String(raw ?? '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/[\s_-]+/g, ' ')
+    .trim();
+}
+
+export function normalizeQuanliAction(raw) {
+  const s = stripVnForQuanli(raw);
+  if (!s) return '';
+  if (['bao duong', 'baoduong', 'maintain', 'sua quan', 'repair'].includes(s)) return 'maintain';
+  if (['bao duong tat ca', 'maintain all', 'maintain_all'].includes(s)) return 'maintain_all';
+  if (['tu dong bao duong', 'bat tat tu dong bao duong', 'auto maintain', 'auto maintain toggle'].includes(s)) return 'auto_maintain_toggle';
+  if (['nang cap', 'nangcap', 'upgrade', 'upgrade axis'].includes(s)) return 'upgrade';
+  if (['doi quan', 'doi loai quan', 'cai tao', 'renovate', 'switch shop'].includes(s)) return 'renovate';
+  if (['nhap hang', 'nhap nguyen lieu', 'supply', 'supply shop'].includes(s)) return 'supply';
+  if (['xep nhan vien', 'xep nv', 'assign staff'].includes(s)) return 'assign_staff';
+  if (['rut nhan vien', 'rut nv', 'unassign staff'].includes(s)) return 'unassign_staff';
+  if (['xoa diu', 'boi thuong', 'relief', 'emergency relief'].includes(s)) return 'relief';
+  if (['nap', 'nap vi', 'nap vi be', 'deposit', 'deposit wallet'].includes(s)) return 'deposit';
+  if (['rut', 'rut vi', 'rut vi be', 'withdraw'].includes(s)) return 'withdraw';
+  if (['tieu vat', 'tien tieu vat', 'allowance', 'toggle allowance'].includes(s)) return 'allowance';
+  if (['nhat ky', 'nhat ky mua sam', 'logs', 'wallet logs', 'shopping logs'].includes(s)) return 'logs';
+  if (['thu doanh thu', 'claim', 'claim all'].includes(s)) return s === 'claim' ? 'claim' : 'claim_all';
+  if (['mo khoa', 'mo o quan', 'unlock', 'unlock slot'].includes(s)) return 'unlock_slot';
+  if (['nghi phep', 'vacation', 'vacation toggle'].includes(s)) return 'vacation_toggle';
+  return String(raw ?? '').trim().toLowerCase();
+}
+
+export function normalizeUpgradeAxis(raw) {
+  const s = stripVnForQuanli(raw);
+  if (['1', 'eff', 'hieu suat', 'hieusuat', 'e'].includes(s)) return 'eff';
+  if (['2', 'rep', 'danh tieng', 'danhtieng', 'r'].includes(s)) return 'rep';
+  if (['3', 'cap', 'scale', 'suc chua', 'succhua', 'c'].includes(s)) return 'cap';
+  return String(raw ?? '').trim().toLowerCase();
+}
+
+export function normalizeShopTypeInput(raw) {
+  const rawStr = String(raw ?? '').trim();
+  if (!rawStr) return '';
+  if (V20_SHOP_BY_ID[rawStr]) return rawStr;
+  const s = stripVnForQuanli(rawStr);
+  if (/^\d+$/.test(s)) {
+    const idx = Number(s);
+    const byOrder = V20_SHOPS.find((sh) => sh.order === idx);
+    if (byOrder) return byOrder.shop_id;
+  }
+  const aliasMap = {
+    'shop milk tea': 'milk_tea',
+    'tra sua': 'milk_tea',
+    'shop bbq': 'bbq_meat',
+    'nuong bbq': 'bbq_meat',
+    'thit nuong': 'bbq_meat',
+    'shop onsen': 'hot_spring',
+    'suoi nong': 'hot_spring',
+    'shop grooming': 'fur_grooming',
+    'chai long': 'fur_grooming',
+    'shop ice cream': 'ice_cream',
+    'kem tuyet': 'ice_cream',
+    'shop nails': 'nail_salon',
+    'lam nails': 'nail_salon',
+  };
+  if (aliasMap[s]) return aliasMap[s];
+  const byId = V20_SHOPS.find((sh) => stripVnForQuanli(sh.shop_id) === s || stripVnForQuanli(sh.emoji_key) === s);
+  if (byId) return byId.shop_id;
+  const exactName = V20_SHOPS.find((sh) => stripVnForQuanli(sh.short_name) === s || stripVnForQuanli(sh.name) === s);
+  if (exactName) return exactName.shop_id;
+  const partial = V20_SHOPS.find((sh) => stripVnForQuanli(sh.name).includes(s) || stripVnForQuanli(sh.short_name).includes(s));
+  return partial ? partial.shop_id : rawStr;
+}
+
+export function normalizeAllowanceMode(raw) {
+  const s = stripVnForQuanli(raw);
+  if (['0', 'off', 'tat', 'ngung'].includes(s)) return 'off';
+  if (['1', 'min', 'toi thieu', 'toithieu', 'it'].includes(s)) return 'min';
+  if (['2', 'cp', 'vua du', 'vuadu', 'can bang', 'canbang'].includes(s)) return 'cp';
+  if (['3', 'max', 'toi da', 'toida', 'het muc'].includes(s)) return 'max';
+  return String(raw ?? 'off').trim().toLowerCase();
+}
+
 export async function upgradeShopAxis(userId, shopOrSlot, axisKey = 'eff', steps = 1, options = {}) {
   const uid = sanitizeUserId(userId);
   if (!uid) return { success: false, status: 200, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
-  const axisMeta = QUANLI_AXIS_META[String(axisKey || '').toLowerCase()];
-  if (!axisMeta) return { success: false, status: 200, error: 'INVALID_AXIS', message: 'Trục nâng cấp không hợp lệ (`eff` / `rep` / `cap`).' };
+  const normAxis = normalizeUpgradeAxis(axisKey);
+  const axisMeta = QUANLI_AXIS_META[normAxis];
+  if (!axisMeta) return { success: false, status: 200, error: 'INVALID_AXIS', message: 'Mục nâng cấp không hợp lệ (Hãy nhập: Hiệu suất, Danh tiếng hoặc Sức chứa).' };
 
   return withQuanliLock(uid, async () => {
     const now = options.now instanceof Date ? options.now : new Date();
@@ -1488,7 +1573,8 @@ export async function upgradeShopAxis(userId, shopOrSlot, axisKey = 'eff', steps
 export async function switchShopType(userId, shopOrSlot, newShopType, options = {}) {
   const uid = sanitizeUserId(userId);
   if (!uid) return { success: false, status: 200, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
-  const targetMeta = V20_SHOP_BY_ID[String(newShopType || '').trim()];
+  const normShopId = normalizeShopTypeInput(newShopType);
+  const targetMeta = V20_SHOP_BY_ID[normShopId];
   if (!targetMeta) return { success: false, status: 200, error: 'INVALID_SHOP_TYPE', message: 'Loại quán mới không hợp lệ.' };
 
   return withQuanliLock(uid, async () => {
@@ -2923,10 +3009,10 @@ export async function getQuanliHub(userId, options = {}) {
   const indent1 = '\u00A0\u00A0↳';
   const shopLines = shopCards.length > 0
     ? shopCards.map((sc) => [
-        `• ${em(sc.emoji_key, em('su_linhthach'))} **Ô #${sc.slot_index}: ${sc.name}** *(${sc.rank_name})*`,
-        `${indent1} Cấp: \`E${sc.eff_level}/R${sc.rep_level}/C${sc.cap_level}\` • Mùa: \`×${sc.season_mult.toFixed(2)}\` • Chờ thu: **${sc.pending_lt.toLocaleString('vi-VN')} LT** (${sc.pending_visits_count} lượt)`,
+        `• ${em(sc.emoji_key, em('su_linhthach'))} **Ô #${sc.slot_index}: ${sc.name}** *(${sc.rank_name})* • Độ bền: \`${Math.round(sc.condition_pct)}%\` *(${sc.condition_label})*`,
+        `${indent1} Hiệu suất \`${sc.eff_level}\` • Danh tiếng \`${sc.rep_level}\` • Sức chứa \`${sc.cap_level}\` • Mùa: \`×${sc.season_mult.toFixed(2)}\` • Chờ thu: **${sc.pending_lt.toLocaleString('vi-VN')} LT** (${sc.pending_visits_count} lượt)`,
       ].join('\n'))
-    : ['• *Bạn chưa khai trương quán nào! Dùng nút **Mở Ô Quán #1** (Lv.5 • 1.000 LT) để khởi nghiệp.*'];
+    : ['• *Bạn chưa khai trương quán nào! Dùng nút **Mở Khóa Ô Quán** (Lv.5 • 1.000 LT) để khởi nghiệp.*'];
 
   const nextSlotSpec = shops.length < 4 ? getShopSlotUnlockCost(shops.length + 1, shopCfg) : null;
   const activeLines = activeState.hasPet
@@ -2939,7 +3025,7 @@ export async function getQuanliHub(userId, options = {}) {
   const description = [
     `• **Tu Sĩ:** **${user.username}** *(Lv.${user.level})* • **Ví Chính:** **${Number(user.linh_thach || 0).toLocaleString('vi-VN')}** ${em('su_linhthach')} • **Linh Quả:** **${Number(user.farm_essence || 0).toLocaleString('vi-VN')}**`,
     `• **Mùa Phố Hiện Tại:** ${formatSeasonIcon(season.season_id)} **${season.name}** • **Xu Hướng:** ${weeklyTrend.name}`,
-    `• **Thương Hội:** Điểm **${Number(profile.merchant_score || 0).toLocaleString('vi-VN')}** • Sổ Khách Quý: \`${gbSummary.unique_count}/${gbSummary.total_guestbook_slots}\` *(+${gbSummary.permanent_rep_bonus_pct}% Danh Tiếng)*${profile.vacation_mode ? ' • **CHẾ ĐỘ NGHỈ NGƠI ĐANG BẬT**' : ''}`,
+    `• **Thương Hội:** Điểm **${Number(profile.merchant_score || 0).toLocaleString('vi-VN')}** • Sổ Khách Quý: \`${gbSummary.unique_count}/${gbSummary.total_guestbook_slots}\` *(+${gbSummary.permanent_rep_bonus_pct}% Danh Tiếng)* • **Tự Động Bảo Dưỡng:** ${profile.auto_maintain ? '**BẬT**' : 'Tắt'}${profile.vacation_mode ? ' • **CHẾ ĐỘ NGHỈ NGƠI ĐANG BẬT**' : ''}`,
     '',
     `**PHỐ THƯƠNG MẠI (${shops.length}/4 Ô • Chờ thu ${totalPendingLt.toLocaleString('vi-VN')} LT)**`,
     ...shopLines,
@@ -2947,6 +3033,7 @@ export async function getQuanliHub(userId, options = {}) {
     '',
     '**LINH THÚ & VÍ TIÊU VẶT**',
     ...activeLines,
+    '• *Chọn thao tác tiếng Việt từ menu bên dưới (Bảo dưỡng, Nâng cấp, Đổi quán, Ví Bé...).*',
   ].join('\n').slice(0, 3950);
 
   return {
@@ -3092,7 +3179,7 @@ export async function toggleAutoMaintain(userId, nextVal = undefined, options = 
 export async function performQuanliAction(userId, payload = {}) {
   const uid = sanitizeUserId(userId);
   if (!uid) return { success: false, status: 200, error: 'INVALID_USER_ID', message: 'ID không hợp lệ.' };
-  const action = String(payload.action || payload.hanh_dong || '').trim().toLowerCase();
+  const action = normalizeQuanliAction(payload.action || payload.hanh_dong || '');
   const shopTarget = payload.shop_id ?? payload.slot_index ?? null;
 
   switch (action) {
@@ -3251,9 +3338,9 @@ export async function getQuanliWiki(options = {}) {
 export async function togglePetAllowance(userId, mode = 'off', petId = null, options = {}) {
   const uid = sanitizeUserId(userId);
   if (!uid) return { success: false, status: 200, error: 'INVALID_USER_ID', message: 'ID không hợp lệ.' };
-  const cleanMode = String(mode || 'off').trim().toLowerCase();
+  const cleanMode = normalizeAllowanceMode(mode);
   if (!['off', 'min', 'max', 'cp'].includes(cleanMode)) {
-    return { success: false, status: 200, error: 'INVALID_ALLOWANCE_MODE', message: 'Chế độ tự động chỉ nhận: `off`, `min`, `max`, hoặc `cp`.' };
+    return { success: false, status: 200, error: 'INVALID_ALLOWANCE_MODE', message: 'Chế độ tự động chỉ nhận: `Tắt`, `Tối thiểu`, `Vừa đủ`, hoặc `Tối đa`.' };
   }
 
   return withQuanliLock(uid, async () => {
