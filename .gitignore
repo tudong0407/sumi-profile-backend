@@ -3,6 +3,7 @@ dist/
 output/
 cache/
 tmp/
+.worktrees/
 .env
 *.png
 !assets/**
