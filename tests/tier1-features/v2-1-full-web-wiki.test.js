@@ -102,4 +102,10 @@ test('buildWikiPortalV21Command builds lightweight <20-element 5-LINK-button por
   ]) {
     assert.ok(serialized.includes(url), `Missing LINK url ${url}`);
   }
+  const linkBtns = els.filter((e) => e.type === 'advMessageButton');
+  assert.equal(linkBtns.length, 5);
+  for (const b of linkBtns) {
+    assert.equal(b.data?.data?.style, 'LINK');
+    assert.match(String(b.data?.data?.URL || ''), /^https:\/\/wiki\.thodong\.com\//);
+  }
 });

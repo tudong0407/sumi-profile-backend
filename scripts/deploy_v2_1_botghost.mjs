@@ -883,15 +883,12 @@ export function buildWikiPortalV21Command() {
       msg,
       {
         label: lk.label,
-        style: '5',
-        url: lk.url,
-        emoji: eid ? { id: eid, name: lk.emoji, animated: false } : undefined,
-        emoji_id: eid || undefined,
+        style: 'LINK',
+        URL: lk.url,
+        ...(eid ? { emoji: { id: eid, name: lk.emoji, animated: false }, emoji_id: eid } : {}),
         row: lk.row,
         weight: lk.weight,
         orderComponent: true,
-        showReplies: 'hide',
-        who_can_press: 'everyone',
       },
       { x: lk.x, y: 380 },
     );
