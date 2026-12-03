@@ -4,12 +4,15 @@
   One-Shot Local PostgreSQL 16 + PostgREST Installer & Supabase Migrator for Legacy Server (D:\sumi-server)
 .DESCRIPTION
   1. Downloads official portable PostgreSQL 16.6 + PostgREST v16.6 (if not already present)
-  2. Initializes D:\sumi-server\pgdata (UTF8), configures LAN access + strong DB password
-  3. Exports a fresh snapshot from remote Supabase & imports 100% into local PostgreSQL
-  4. Verifies 1:1 row parity across all 59 tables
-  5. Starts local PostgREST (127.0.0.1:5436) + auth proxy (0.0.0.0:5435) & creates Windows Scheduled Task
+  2. Initializes D:\sumi-server\pgdata (UTF8), installs native Windows Service SuMi-PostgreSQL (auto-start + crash recovery)
+  3. Exports a fresh snapshot from remote Supabase & imports 100% into local PostgreSQL (unless -RepairServicesOnly is set)
+  4. Verifies 1:1 row parity across all 59 tables (or REST smoke when -RepairServicesOnly)
+  5. Starts local PostgREST (127.0.0.1:5436) + auth proxy (0.0.0.0:5435) inside Session 0 SYSTEM Task (AtStartup + 1m watchdog)
   6. Opens Firewall port 5435 for LAN (192.168.1.0/24) ONLY & updates Legacy .env -> http://127.0.0.1:5435
 #>
+param(
+  [switch]$RepairServicesOnly
+)
 $ErrorActionPreference = 'Stop'
 
 function Write-Utf8NoBom {
@@ -59,7 +62,7 @@ if (-not (Test-Path $PgrstExe)) {
   if (-not (Test-Path $PgrstExe)) { throw "Khong tim thay postgrest.exe sau khi giai nen!" }
 }
 
-Write-Host "=== [2/7] Khoi tao PostgreSQL Cluster ===" -ForegroundColor Cyan
+Write-Host "=== [2/7] Khoi tao PostgreSQL Cluster & Windows Service SuMi-PostgreSQL ===" -ForegroundColor Cyan
 $InitDb = Join-Path $PgDir 'bin\initdb.exe'
 $PgCtl = Join-Path $PgDir 'bin\pg_ctl.exe'
 $Psql = Join-Path $PgDir 'bin\psql.exe'
@@ -75,22 +78,40 @@ $PgConf = Join-Path $PgData 'postgresql.conf'
 $PgConfText = ((Get-Content $PgConf) -replace "^#?listen_addresses\s*=.*", "listen_addresses = '127.0.0.1'" -replace "^#?port\s*=.*", "port = 5432" -replace "^#?max_connections\s*=.*", "max_connections = 100") -join "`r`n"
 Write-Utf8NoBom -Path $PgConf -Content "$PgConfText`r`n"
 
-# Stop existing if running, then start cleanly
+# Stop any foreground console-bound postgres.exe first, then install/start persistent Windows Service (Session 0)
+$PgSvcName = 'SuMi-PostgreSQL'
+$svc = Get-Service -Name $PgSvcName -ErrorAction SilentlyContinue
+if ($svc -and $svc.Status -eq 'Running') {
+  Stop-Service -Name $PgSvcName -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Seconds 1
+}
 & $PgCtl -D $PgData status *> $null
 if ($LASTEXITCODE -eq 0) {
-  & $PgCtl -D $PgData restart -l $PgLog -w
-} else {
-  & $PgCtl -D $PgData start -l $PgLog -w
+  & $PgCtl -D $PgData stop -m fast -w *> $null
 }
-if ($LASTEXITCODE -ne 0) { throw "pg_ctl start that bai, xem log tai $PgLog" }
+if (-not $svc) {
+  & $PgCtl register -N $PgSvcName -D $PgData -S auto
+  if ($LASTEXITCODE -ne 0) { throw "pg_ctl register service that bai" }
+}
+sc.exe failure $PgSvcName reset= 86400 actions= restart/5000/restart/5000/restart/5000 | Out-Null
+Start-Service -Name $PgSvcName
+$PgReady = $false
+for ($k = 0; $k -lt 15; $k++) {
+  Start-Sleep -Seconds 1
+  if (Get-NetTCPConnection -LocalPort 5432 -State Listen -ErrorAction SilentlyContinue) { $PgReady = $true; break }
+}
+if (-not $PgReady) { throw "Windows Service $PgSvcName chua listen port 5432, xem log tai $PgLog" }
 
-Write-Host "=== [3/7] Xuat du lieu moi nhat tu Supabase Cloud ===" -ForegroundColor Cyan
 Push-Location $RepoDir
-node scripts\export_supabase_dump.mjs
-if ($LASTEXITCODE -ne 0) { Pop-Location; throw "Export Supabase that bai" }
+if ($RepairServicesOnly) {
+  Write-Host "=== [3-4/7] Giu nguyen DB sumi hien co (-RepairServicesOnly) ===" -ForegroundColor Yellow
+} else {
+  Write-Host "=== [3/7] Xuat du lieu moi nhat tu Supabase Cloud ===" -ForegroundColor Cyan
+  node scripts\export_supabase_dump.mjs
+  if ($LASTEXITCODE -ne 0) { Pop-Location; throw "Export Supabase that bai" }
 
-Write-Host "=== [4/7] Tao roles + DB sumi & Nap toan bo 59 bang + RPC + Views ===" -ForegroundColor Cyan
-$RolesSql = @"
+  Write-Host "=== [4/7] Tao roles + DB sumi & Nap toan bo 59 bang + RPC + Views ===" -ForegroundColor Cyan
+  $RolesSql = @"
 DO `$`$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon NOLOGIN NOINHERIT; END IF;
@@ -99,14 +120,15 @@ BEGIN
   GRANT anon, authenticated, service_role TO postgres;
 END `$`$;
 "@
-& $Psql -h 127.0.0.1 -p 5432 -U postgres -d postgres -v ON_ERROR_STOP=1 -c $RolesSql
-if ($LASTEXITCODE -ne 0) { Pop-Location; throw "Tao roles Supabase-compatible that bai" }
+  & $Psql -h 127.0.0.1 -p 5432 -U postgres -d postgres -v ON_ERROR_STOP=1 -c $RolesSql
+  if ($LASTEXITCODE -ne 0) { Pop-Location; throw "Tao roles Supabase-compatible that bai" }
 
-& $Psql -h 127.0.0.1 -p 5432 -U postgres -d postgres -c "DROP DATABASE IF EXISTS sumi;"
-& $Psql -h 127.0.0.1 -p 5432 -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE sumi WITH ENCODING 'UTF8';"
-& $Psql -h 127.0.0.1 -p 5432 -U postgres -d sumi -v ON_ERROR_STOP=1 -c "GRANT USAGE, CREATE ON SCHEMA public TO anon, authenticated, service_role;"
-& $Psql -h 127.0.0.1 -p 5432 -U postgres -d sumi -v ON_ERROR_STOP=1 -f (Join-Path $RepoDir 'output\supabase_full_backup.sql')
-if ($LASTEXITCODE -ne 0) { Pop-Location; throw "Import SQL vao local PostgreSQL that bai" }
+  & $Psql -h 127.0.0.1 -p 5432 -U postgres -d postgres -c "DROP DATABASE IF EXISTS sumi;"
+  & $Psql -h 127.0.0.1 -p 5432 -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE sumi WITH ENCODING 'UTF8';"
+  & $Psql -h 127.0.0.1 -p 5432 -U postgres -d sumi -v ON_ERROR_STOP=1 -c "GRANT USAGE, CREATE ON SCHEMA public TO anon, authenticated, service_role;"
+  & $Psql -h 127.0.0.1 -p 5432 -U postgres -d sumi -v ON_ERROR_STOP=1 -f (Join-Path $RepoDir 'output\supabase_full_backup.sql')
+  if ($LASTEXITCODE -ne 0) { Pop-Location; throw "Import SQL vao local PostgreSQL that bai" }
+}
 
 Write-Host "=== [5/7] Cau hinh PostgREST (127.0.0.1:5436) & Auth Proxy (0.0.0.0:5435) ===" -ForegroundColor Cyan
 $PgBin = Join-Path $PgDir 'bin'
@@ -134,11 +156,13 @@ $StartScriptContent = @"
 `$ErrorActionPreference = 'Continue'
 `$env:PATH = "$PgBin;$PgrstDir;`$env:PATH"
 Set-Location '$RepoDir'
-& '$PgCtl' -D '$PgData' status *> `$null
-if (`$LASTEXITCODE -ne 0) {
-  & '$PgCtl' -D '$PgData' start -l '$PgLog' -w
+`$pgSvc = Get-Service -Name '$PgSvcName' -ErrorAction SilentlyContinue
+if (`$pgSvc -and `$pgSvc.Status -ne 'Running') {
+  Start-Service -Name '$PgSvcName' -ErrorAction SilentlyContinue
+  Start-Sleep -Seconds 2
 }
-if (-not (Get-Process -Name 'postgrest' -ErrorAction SilentlyContinue)) {
+if (-not (Get-NetTCPConnection -LocalPort 5436 -State Listen -ErrorAction SilentlyContinue)) {
+  Get-Process -Name 'postgrest' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
   Start-Process -FilePath '$PgrstExe' -ArgumentList '$PgrstConf' -WorkingDirectory '$PgrstDir' -WindowStyle Hidden -RedirectStandardOutput '$PgrstOutLog' -RedirectStandardError '$PgrstErrLog'
   Start-Sleep -Seconds 2
 }
@@ -149,15 +173,21 @@ if (-not `$proxyBusy) {
 "@
 Write-Utf8NoBom -Path $StartLocalSupaPs1 -Content "$StartScriptContent`r`n"
 
-# Kill old postgrest / proxy on 5435 if re-running setup, then start fresh
+# Kill old postgrest / proxy on 5435, register Session-0 SYSTEM Task (AtStartup + 1m watchdog), and launch via Task Scheduler so nothing dies when PowerShell closes!
 Get-Process -Name 'postgrest' -ErrorAction SilentlyContinue | Stop-Process -Force
 $oldProxy = Get-NetTCPConnection -LocalPort 5435 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty OwningProcess
 if ($oldProxy) { Stop-Process -Id $oldProxy -Force -ErrorAction SilentlyContinue }
 Start-Sleep -Seconds 1
-& $StartLocalSupaPs1
+
+$Action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$StartLocalSupaPs1`""
+$TrigBoot = New-ScheduledTaskTrigger -AtStartup
+$TrigWatchdog = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1) -RepetitionDuration (New-TimeSpan -Days 3650)
+$TaskSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -StartWhenAvailable
+Register-ScheduledTask -TaskName 'SuMi-LocalSupa' -Action $Action -Trigger @($TrigBoot, $TrigWatchdog) -Settings $TaskSettings -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
+Start-ScheduledTask -TaskName 'SuMi-LocalSupa'
 
 $PgrstReady = $false
-for ($w = 0; $w -lt 15; $w++) {
+for ($w = 0; $w -lt 20; $w++) {
   Start-Sleep -Seconds 1
   $p5436 = Get-NetTCPConnection -LocalPort 5436 -State Listen -ErrorAction SilentlyContinue
   $p5435 = Get-NetTCPConnection -LocalPort 5435 -State Listen -ErrorAction SilentlyContinue
@@ -171,13 +201,12 @@ if (-not $PgrstReady) {
   throw "PostgREST (5436) hoac Proxy (5435) chua listen!"
 }
 
-# Register auto-start Scheduled Task on boot
-$Action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$StartLocalSupaPs1`""
-$Trigger = New-ScheduledTaskTrigger -AtStartup
-Register-ScheduledTask -TaskName 'SuMi-LocalSupa' -Action $Action -Trigger $Trigger -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
-
-Write-Host "=== [6/7] Kiem tra 1:1 Parity & Mo Firewall LAN 192.168.1.0/24 ===" -ForegroundColor Cyan
-node scripts\verify_local_pg_parity.mjs
+Write-Host "=== [6/7] Kiem tra Parity & Mo Firewall LAN 192.168.1.0/24 ===" -ForegroundColor Cyan
+if ($RepairServicesOnly) {
+  node -e "import('dotenv/config').then(async()=>{ const k=process.env.SUPABASE_KEY; const t0=Date.now(); const r=await fetch('http://127.0.0.1:5435/rest/v1/users?select=user_id&limit=1',{headers:{apikey:k,Authorization:'Bearer '+k}}); const d=await r.json(); console.log('[PostgREST Smoke]', r.status, (Date.now()-t0)+'ms', 'rows=', Array.isArray(d)?d.length:0); if(!r.ok) process.exit(1); })"
+} else {
+  node scripts\verify_local_pg_parity.mjs
+}
 if ($LASTEXITCODE -ne 0) { Pop-Location; throw "Verify parity that bai!" }
 
 Remove-NetFirewallRule -DisplayName 'SuMi-Local-PostgREST-LAN' -ErrorAction SilentlyContinue

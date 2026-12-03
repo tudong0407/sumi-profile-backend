@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { formatSqlLiteral } from '../../scripts/export_supabase_dump.mjs';
-import { createResilientSupabaseFetch } from '../../src/config/supabase.js';
+import { createResilientSupabaseFetch, getSupabaseHealthMeta } from '../../src/config/supabase.js';
 import {
   isAuthorizedPostgrestRequest,
   rewriteSupabaseRestPath,
@@ -109,4 +109,26 @@ test('postgrest_proxy auth & /rest/v1/ path rewrite work fail-closed end-to-end'
     proxy.close();
     upstream.close();
   }
+});
+
+test('createResilientSupabaseFetch records telemetry & getSupabaseHealthMeta exposes safe host info', async () => {
+  const telemetry = { activeHost: null, lastStatus: null, lastLatencyMs: null, lastCheckedAt: null, lastError: null };
+  const f = createResilientSupabaseFetch({
+    primaryUrl: 'http://192.168.1.91:5435',
+    fallbackUrl: 'https://supa.thodong.com',
+    telemetry,
+    fetchImpl: async (url) => {
+      if (url.startsWith('http://192.168.1.91:5435')) return new Response('unavailable', { status: 503 });
+      return new Response('[]', { status: 200 });
+    },
+  });
+  const r = await f('http://192.168.1.91:5435/rest/v1/users');
+  assert.equal(r.status, 200);
+  assert.equal(telemetry.activeHost, 'supa.thodong.com');
+  assert.equal(telemetry.lastStatus, 200);
+  assert.equal(typeof telemetry.lastLatencyMs, 'number');
+
+  const meta = getSupabaseHealthMeta();
+  assert.ok('primaryHost' in meta && 'isLocalOrLan' in meta);
+  assert.equal(meta.supabaseKey, undefined);
 });

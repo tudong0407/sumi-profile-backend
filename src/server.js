@@ -306,7 +306,7 @@ import {
 import { renderProfileCard } from './canvas/profileRenderer.js';
 import { renderRankCard } from './canvas/rankRenderer.js';
 import { renderBattleCard } from './canvas/battleRenderer.js';
-import { supabase } from './config/supabase.js';
+import { supabase, getSupabaseHealthMeta } from './config/supabase.js';
 import {
   getBootGitSha,
   performSelfUpdate,
@@ -709,6 +709,7 @@ app.get('/health', (req, res) => {
     },
     uptime: process.uptime(),
     supabase_connected: !!supabase,
+    db: getSupabaseHealthMeta(),
     timestamp: new Date().toISOString(),
   });
 });
