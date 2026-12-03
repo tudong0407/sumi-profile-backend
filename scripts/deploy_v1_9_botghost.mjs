@@ -382,7 +382,7 @@ function buildBetCommand() {
     editId: 'bet_hub_msg_id',
   }, { x: -320, y: 500 });
   gb.chain([yesQuick, quickApi]);
-  const noAckQ = attachUpdateAckBranch(gb, 'bet_q', quickApi, 'bet_res', { editId: 'bet_hub_msg_id', x: -320, y: 420 });
+  const noAckQ = attachUpdateAckBranch(gb, 'bet_q', quickApi, 'bet_res', { ephemeral: true, x: -320, y: 420 });
   gb.link(noAckQ, quickMsg.msgId);
 
   const hubApi = apiAction(gb, 'bet_hub_api', 'bet_hub', 'GET', `${BACKEND_BASE}/api/bet/hub/{user_id}`, '', { x: 260, y: 340 });
@@ -429,7 +429,7 @@ function buildBetCommand() {
   }, { x: 260, y: 500 });
 
   gb.chain([noQuick, hubApi]);
-  const noAckH = attachUpdateAckBranch(gb, 'bet_h', hubApi, 'bet_hub', { editId: 'bet_hub_msg_id', x: 260, y: 420 });
+  const noAckH = attachUpdateAckBranch(gb, 'bet_h', hubApi, 'bet_hub', { ephemeral: true, x: 260, y: 420 });
   gb.link(noAckH, hubMsg.msgId);
 
   const actSpecs = [

@@ -3834,16 +3834,26 @@ app.post('/api/admin/invalidate-cache', requireBackendApiKey, async (req, res) =
 // =========================================================================
 // VER 1.9 ROUTES: /bet, /dungeon, /use, /autofarm, Tay Hắc Ám
 // =========================================================================
+const SAFE_FALLBACK_THUMB = 'https://lfvtysacdoadtvskqgkt.supabase.co/storage/v1/object/public/sumi-static-assets/v1_9/banner_dungeon_hall.webp';
+
 function respondSafe200(res, result, fallbackTitle = 'Thông Báo') {
   const payload = result && typeof result === 'object' ? result : { success: false, message: 'Lỗi không xác định' };
   const msg = payload.message || payload.description || '';
   const rawImageUrl = typeof payload.image_url === 'string' ? payload.image_url.trim() : '';
   const imageUrl = rawImageUrl ? appendRenderRevisionToUrl(rawImageUrl) : '';
+  const rawThumb = typeof payload.thumbnail_url === 'string' ? payload.thumbnail_url.trim() : '';
+  const thumbnailUrl = /^https?:\/\//i.test(rawThumb) ? rawThumb : (imageUrl || SAFE_FALLBACK_THUMB);
+  const safeTitle = payload.title || fallbackTitle;
+  const topText = payload.top_text || `## ${safeTitle}`;
+  const bodyText = payload.body_text || payload.description || msg || safeTitle;
   return res.status(200).json({
     ...payload,
-    title: payload.title || fallbackTitle,
+    title: safeTitle,
     description: payload.description || msg,
     message: msg,
+    top_text: topText,
+    body_text: bodyText,
+    thumbnail_url: thumbnailUrl,
     image_url: imageUrl,
     has_image: imageUrl ? 'true' : 'false',
   });

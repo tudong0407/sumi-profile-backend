@@ -744,7 +744,8 @@ export const SUMI_BACKEND_BASE = 'https://sumi-profile-backend.onrender.com';
  */
 export function attachUpdateAckBranch(gb, prefix, sourceNodeId, resVarName, {
   editId = null,
-  ackUrl = `${SUMI_BACKEND_BASE}/api/update/ack`,
+  ephemeral = false,
+  ackUrl = 'https://api.thodong.com/api/update/ack',
   x = 0,
   y = 0,
 } = {}) {
@@ -754,6 +755,7 @@ export function attachUpdateAckBranch(gb, prefix, sourceNodeId, resVarName, {
   const msgData = {
     messageType: 'basic',
     useComponentsV2: false,
+    ephemeral: Boolean(ephemeral),
     target: editId ? { editId } : { reply: true },
     success_handles: false,
     message: {

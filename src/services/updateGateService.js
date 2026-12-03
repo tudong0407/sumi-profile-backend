@@ -156,6 +156,10 @@ export async function checkUpdateGate(userId) {
         title: `${em('su_sparkle')} CẬP NHẬT MỚI v${LATEST_VERSION} — ĐỌC & NHẬN GÓI QUÀ LỚN!`,
         description: `Tiên Giới đã cập nhật lên **v${LATEST_VERSION}**! Hãy dùng \`/updates\` hoặc bấm **Xác Nhận Cập Nhật** để nhận **${bundle.summary}** và tiếp tục chơi.`,
         message: `Tiên Giới đã cập nhật lên **v${LATEST_VERSION}**! Hãy bấm nút **Tôi Đã Đọc & Xác Nhận Cập Nhật** để nhận **${bundle.summary}** và tiếp tục chơi.`,
+        top_text: `## ${em('su_sparkle')} CẬP NHẬT MỚI v${LATEST_VERSION}\n• Dùng \`/updates\` để nhận **${bundle.summary}** rồi bấm lại lệnh này!`,
+        body_text: `Tiên Giới đã cập nhật lên **v${LATEST_VERSION}**! Hãy chạy \`/updates\` hoặc bấm nút **Tôi Đã Đọc & Xác Nhận** để nhận **${bundle.summary}** và mở khóa tiếp tục tu luyện.`,
+        thumbnail_url: 'https://lfvtysacdoadtvskqgkt.supabase.co/storage/v1/object/public/sumi-static-assets/v1_9/banner_dungeon_hall.webp',
+        image_url: 'https://lfvtysacdoadtvskqgkt.supabase.co/storage/v1/object/public/sumi-static-assets/v1_9/banner_dungeon_hall.webp',
         footer: '',
       },
     };

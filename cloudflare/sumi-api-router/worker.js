@@ -128,12 +128,13 @@ export async function handleRouterRequest(request, env) {
     const nodeKey = chain[i];
     const targetUrl = `${NODES[nodeKey]}${url.pathname}${url.search}`;
     const isLast = i === chain.length - 1;
+    const hopTimeoutMs = isLast ? 14000 : (isIdempotent && !isHeavyHomeRoute(url.pathname) ? 3500 : 6500);
     try {
       const res = await fetchWithTimeout(targetUrl, {
         method: request.method,
         headers: request.headers,
         body: bodyBuf,
-      }, isLast ? 15000 : 12000);
+      }, hopTimeoutMs);
       if (!isLast && FAILOVER_STATUSES.has(res.status)) continue;
       const outHeaders = new Headers(res.headers);
       outHeaders.set('X-Sumi-Active-Node', nodeKey);
