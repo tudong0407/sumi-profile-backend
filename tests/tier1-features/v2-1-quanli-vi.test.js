@@ -96,6 +96,40 @@ test('getQuanliHub and performQuanliAction work end-to-end with 100% Vietnamese 
   }
 });
 
+test('assign_staff & unassign_staff resolve pets by pet_type, Vietnamese name, #ID, and numeric ID', async () => {
+  const uid = '900000000000000067';
+  __resetQuanliTestStore({});
+  __seedQuanliTestUser(uid, {
+    user: { user_id: uid, username: 'StaffTester', level: 100, linh_thach: 100000, farm_essence: 100 },
+    pets: [
+      { pet_id: 1, pet_type: 'cuu_vi_hong_ho', pet_name: '« Hồng - Nguyên Sơ Thánh Nữ »', level: 100, is_active: true, status: 'ready' },
+      { pet_id: 4531, pet_type: 'xich_diem_chuc_long_vuong', pet_name: '« Xích Diễm Chúc Long Vương »', level: 100, is_active: false, status: 'ready' },
+    ],
+    shops: [{ shop_id: 1, user_id: uid, slot_index: 1, shop_type: 'milk_tea', eff_level: 1, rep_level: 1, cap_level: 1, condition_pct: 100 }],
+  });
+
+  try {
+    // 1. By pet_type
+    const byType = await performQuanliAction(uid, { action: 'assign_staff', shop_id: '1', pet_id: 'xich_diem_chuc_long_vuong', slot_pos: '1' });
+    assert.equal(byType.success, true);
+
+    // Unassign by unaccented partial Vietnamese name
+    const unByName = await performQuanliAction(uid, { action: 'unassign_staff', pet_id: 'chuc long vuong' });
+    assert.equal(unByName.success, true);
+
+    // 2. Re-assign by #4531
+    const byHashId = await performQuanliAction(uid, { action: 'assign_staff', shop_id: '1', pet_id: '#4531', slot_pos: '1' });
+    assert.equal(byHashId.success, true);
+
+    // 3. Duplicate guard still blocks double-staffing when queried by Vietnamese name
+    const dup = await performQuanliAction(uid, { action: 'assign_staff', shop_id: '1', pet_id: 'Xích Diễm Chúc Long Vương', slot_pos: '1' });
+    assert.equal(dup.success, false);
+    assert.equal(dup.error, 'PET_ALREADY_STAFF');
+  } finally {
+    __resetQuanliTestStore();
+  }
+});
+
 test('buildQuanliV21Command builds valid 100% Vietnamese menu with unique api_action names', () => {
   const cmd = buildQuanliV21Command();
   const els = cmd.elements || cmd;

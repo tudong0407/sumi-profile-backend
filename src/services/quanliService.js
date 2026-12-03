@@ -1422,6 +1422,70 @@ export function stripVnForQuanli(raw) {
     .trim();
 }
 
+function cleanPetMatchText(raw) {
+  return stripVnForQuanli(String(raw ?? '').replace(/[«»"'`]/g, ' '));
+}
+
+/**
+ * Resolve an owned pet flexibly from numeric pet_id (#4531 / UID: 4531), pet_type, or Vietnamese pet_name.
+ */
+export function resolveUserPet(pets = [], petRef = '', { preferNonActive = false } = {}) {
+  const list = Array.isArray(pets) ? pets : [];
+  const raw = String(petRef ?? '').trim();
+  if (!raw || list.length === 0) return null;
+
+  const numMatch = raw.match(/^(?:#|uid\s*:?|id\s*:?)?\s*(\d+)$/i);
+  if (numMatch) {
+    const targetId = Number(numMatch[1]);
+    const exactId = list.find((p) => Number(p.pet_id) === targetId);
+    if (exactId) return exactId;
+  }
+
+  const rawLower = raw.toLowerCase();
+  const qNorm = cleanPetMatchText(raw);
+  if (!qNorm) return null;
+
+  const sortCandidates = (arr) => [...arr].sort((a, b) => {
+    const activeScoreA = preferNonActive ? (a.is_active ? 0 : 1) : (a.is_active ? 1 : 0);
+    const activeScoreB = preferNonActive ? (b.is_active ? 0 : 1) : (b.is_active ? 1 : 0);
+    if (activeScoreB !== activeScoreA) return activeScoreB - activeScoreA;
+    return Number(b.level || 1) - Number(a.level || 1);
+  });
+
+  const exactMatches = list.filter((p) => {
+    const pType = String(p.pet_type || '').trim().toLowerCase();
+    const pName = cleanPetMatchText(p.pet_name || '');
+    const catName = cleanPetMatchText(PET_BY_TYPE[p.pet_type]?.name || '');
+    return pType === rawLower
+      || stripVnForQuanli(pType) === qNorm
+      || (pName && pName === qNorm)
+      || (catName && catName === qNorm);
+  });
+  if (exactMatches.length > 0) return sortCandidates(exactMatches)[0];
+
+  const partialMatches = list.filter((p) => {
+    const pTypeNorm = stripVnForQuanli(p.pet_type || '');
+    const pName = cleanPetMatchText(p.pet_name || '');
+    const catName = cleanPetMatchText(PET_BY_TYPE[p.pet_type]?.name || '');
+    return (pTypeNorm && pTypeNorm.includes(qNorm))
+      || (pName && pName.includes(qNorm))
+      || (catName && catName.includes(qNorm));
+  });
+  if (partialMatches.length > 0) return sortCandidates(partialMatches)[0];
+
+  return null;
+}
+
+function formatAvailablePetsHint(pets = [], { excludeActive = false } = {}) {
+  const candidates = (Array.isArray(pets) ? pets : []).filter((p) => (!excludeActive || !p.is_active));
+  if (candidates.length === 0) return '';
+  const sample = candidates.slice(0, 5).map((p) => {
+    const name = p.pet_name || PET_BY_TYPE[p.pet_type]?.name || p.pet_type;
+    return `\`${p.pet_type}\` (**${name}** • Lv.${Number(p.level || 1)} • \`#${p.pet_id}\`)`;
+  });
+  return ` Pet hợp lệ của bạn: ${sample.join(', ')}`;
+}
+
 export function normalizeQuanliAction(raw) {
   const s = stripVnForQuanli(raw);
   if (!s) return '';
@@ -1693,8 +1757,15 @@ export async function assignShopStaff(userId, shopOrSlot, petId, slotPos = 1, op
       return { success: false, status: 200, error: 'STAFF_SLOT_2_LOCKED', message: 'Vị trí Nhân Viên #2 chỉ mở khi quán đạt **Hạng III — Tiên Phủ Danh Tiếng** trở lên!' };
     }
 
-    const pet = pets.find((p) => Number(p.pet_id) === Number(petId));
-    if (!pet) return { success: false, status: 200, error: 'PET_NOT_FOUND', message: 'Không tìm thấy Linh Thú này.' };
+    const pet = resolveUserPet(pets, petId, { preferNonActive: true });
+    if (!pet) {
+      return {
+        success: false,
+        status: 200,
+        error: 'PET_NOT_FOUND',
+        message: `Không tìm thấy Linh Thú khớp \`${String(petId ?? '').trim()}\`.${formatAvailablePetsHint(pets, { excludeActive: true })}`,
+      };
+    }
     if (pet.is_active) return { success: false, status: 200, error: 'CANNOT_STAFF_ACTIVE_PET', message: 'Không thể xếp Pet Chính đang xuất trận làm Nhân Viên Quán!' };
     if (String(pet.status || 'ready') !== 'ready') return { success: false, status: 200, error: 'PET_BUSY', message: 'Linh Thú đang bận đi `/explorer` hoặc bị trọng thương!' };
     if (Number(pet.level || 1) < 15) return { success: false, status: 200, error: 'PET_LEVEL_TOO_LOW', message: 'Nhân Viên Quán yêu cầu Linh Thú đạt **Lv.15+**!' };
@@ -1919,8 +1990,11 @@ export async function depositPetWallet(userId, amountLt, petId = null, options =
     const user = await loadUserRow(uid);
     if (!user) return { success: false, status: 200, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ.' };
     const pets = await loadUserPets(uid);
-    const pet = (petId ? pets.find((p) => Number(p.pet_id) === Number(petId)) : null) || pets.find((p) => p.is_active) || pets[0];
-    if (!pet) return { success: false, status: 200, error: 'PET_NOT_FOUND', message: 'Bạn chưa sở hữu Linh Thú nào!' };
+    const trimmedPetId = String(petId ?? '').trim();
+    const pet = trimmedPetId
+      ? resolveUserPet(pets, trimmedPetId)
+      : (pets.find((p) => p.is_active) || pets[0]);
+    if (!pet) return { success: false, status: 200, error: 'PET_NOT_FOUND', message: trimmedPetId ? `Không tìm thấy Linh Thú khớp \`${trimmedPetId}\`.` : 'Bạn chưa sở hữu Linh Thú nào!' };
 
     if (!supabase) {
       if (Number(user.linh_thach || 0) < amt) {
@@ -1986,8 +2060,11 @@ export async function withdrawPetWallet(userId, amountLt, petId = null, options 
     if (!user) return { success: false, status: 200, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ.' };
     const profile = await ensureAndLoadProfile(uid);
     const pets = await loadUserPets(uid);
-    const pet = (petId ? pets.find((p) => Number(p.pet_id) === Number(petId)) : null) || pets.find((p) => p.is_active) || pets[0];
-    if (!pet) return { success: false, status: 200, error: 'PET_NOT_FOUND', message: 'Không tìm thấy Linh Thú.' };
+    const trimmedPetId = String(petId ?? '').trim();
+    const pet = trimmedPetId
+      ? resolveUserPet(pets, trimmedPetId)
+      : (pets.find((p) => p.is_active) || pets[0]);
+    if (!pet) return { success: false, status: 200, error: 'PET_NOT_FOUND', message: trimmedPetId ? `Không tìm thấy Linh Thú khớp \`${trimmedPetId}\`.` : 'Không tìm thấy Linh Thú.' };
 
     // locked_pet_wallet_lt is STRICTLY non-withdrawable — NEVER touches it
     const walletLt = Number(pet.wallet_lt || 0);
@@ -2096,8 +2173,11 @@ export async function emergencyReliefDiscontent(userId, petId = null, options = 
     if (!user) return { success: false, status: 200, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ.' };
     const profile = await ensureAndLoadProfile(uid);
     const pets = await loadUserPets(uid);
-    const pet = (petId ? pets.find((p) => Number(p.pet_id) === Number(petId)) : null) || pets.find((p) => p.is_active) || pets[0];
-    if (!pet) return { success: false, status: 200, error: 'PET_NOT_FOUND', message: 'Không tìm thấy Linh Thú.' };
+    const trimmedPetId = String(petId ?? '').trim();
+    const pet = trimmedPetId
+      ? resolveUserPet(pets, trimmedPetId)
+      : (pets.find((p) => p.is_active) || pets[0]);
+    if (!pet) return { success: false, status: 200, error: 'PET_NOT_FOUND', message: trimmedPetId ? `Không tìm thấy Linh Thú khớp \`${trimmedPetId}\`.` : 'Không tìm thấy Linh Thú.' };
 
     const curDiscontent = Math.min(100, Math.max(0, Number(pet.discontent || 0)));
     if (curDiscontent <= 65) {
@@ -3197,9 +3277,22 @@ export async function performQuanliAction(userId, payload = {}) {
       return switchShopType(uid, shopTarget, payload.new_shop_type || payload.shop_type, payload);
     case 'assign_staff':
       return assignShopStaff(uid, shopTarget, payload.pet_id, payload.slot_pos || 1, payload);
-    case 'unassign_staff':
-      await unassignPetFromStaffIfNeeded(uid, payload.pet_id);
-      return { success: true, status: 200, message: `${em('su_pet_paw')} Đã rút Nhân Viên Quán \`#${payload.pet_id}\` về kho.` };
+    case 'unassign_staff': {
+      const pets = await loadUserPets(uid);
+      const targetPet = resolveUserPet(pets, payload.pet_id, { preferNonActive: true });
+      const resolvedId = targetPet ? targetPet.pet_id : payload.pet_id;
+      const removed = await unassignPetFromStaffIfNeeded(uid, resolvedId);
+      if (!removed) {
+        return {
+          success: false,
+          status: 200,
+          error: 'STAFF_NOT_FOUND',
+          message: `Không tìm thấy Nhân Viên Quán khớp \`${String(payload.pet_id ?? '').trim()}\`.${formatAvailablePetsHint(pets, { excludeActive: true })}`,
+        };
+      }
+      const label = targetPet ? `**${targetPet.pet_name || targetPet.pet_type}** (\`#${targetPet.pet_id}\`)` : `\`#${resolvedId}\``;
+      return { success: true, status: 200, message: `${em('su_pet_paw')} Đã rút Nhân Viên Quán ${label} về kho.` };
+    }
     case 'supply':
     case 'supply_shop':
       return supplyShop(uid, shopTarget, payload.tier || 1, payload.payment_method || 'essence', payload);
@@ -3345,8 +3438,11 @@ export async function togglePetAllowance(userId, mode = 'off', petId = null, opt
 
   return withQuanliLock(uid, async () => {
     const pets = await loadUserPets(uid);
-    const pet = (petId ? pets.find((p) => Number(p.pet_id) === Number(petId)) : null) || pets.find((p) => p.is_active) || pets[0];
-    if (!pet) return { success: false, status: 200, error: 'PET_NOT_FOUND', message: 'Không tìm thấy Linh Thú.' };
+    const trimmedPetId = String(petId ?? '').trim();
+    const pet = trimmedPetId
+      ? resolveUserPet(pets, trimmedPetId)
+      : (pets.find((p) => p.is_active) || pets[0]);
+    if (!pet) return { success: false, status: 200, error: 'PET_NOT_FOUND', message: trimmedPetId ? `Không tìm thấy Linh Thú khớp \`${trimmedPetId}\`.` : 'Không tìm thấy Linh Thú.' };
 
     const budget = computePetDailyBudget(pet, null, getShopCfgSafe());
     const dailyVal = cleanMode === 'max' ? budget.max : cleanMode === 'cp' ? budget.target : cleanMode === 'min' ? budget.min : 0;

@@ -618,7 +618,7 @@ export function buildQuanliV21Command() {
         title: 'Xếp Linh Thú Làm Nhân Viên',
         fields: [
           { label: 'Số thứ tự quán (1–4)', variable: 'shop_id', placeholder: '1', required: true, defaultValue: '1' },
-          { label: 'UID Linh Thú cần xếp', variable: 'pet_id', placeholder: 'Nhập UID Pet trong /linhthu...', required: true, defaultValue: '' },
+          { label: 'Tên hoặc Mã Linh Thú cần xếp', variable: 'pet_id', placeholder: 'VD: xich_diem_chuc_long_vuong hoặc #4531', required: true, defaultValue: '' },
           { label: 'Vị trí ô nhân viên (1 hoặc 2)', variable: 'slot_pos', placeholder: '1', required: false, defaultValue: '1' },
         ],
       },
@@ -631,7 +631,7 @@ export function buildQuanliV21Command() {
       modal: {
         title: 'Rút Nhân Viên Về Kho',
         fields: [
-          { label: 'UID Linh Thú cần rút về kho', variable: 'pet_id', placeholder: 'Nhập UID Pet đang đứng quán...', required: true, defaultValue: '' },
+          { label: 'Tên hoặc Mã Linh Thú cần rút', variable: 'pet_id', placeholder: 'VD: xich_diem_chuc_long_vuong hoặc #4531', required: true, defaultValue: '' },
         ],
       },
       body: { userId: '{user_id}', action: 'unassign_staff', petId: '{ql_m_unassign_staff.pet_id}' },
@@ -651,7 +651,7 @@ export function buildQuanliV21Command() {
         title: 'Nạp Linh Thạch Vào Ví Bé',
         fields: [
           { label: 'Số Linh Thạch cần nạp (vd: 5000)', variable: 'amount', placeholder: '5000', required: true, defaultValue: '5000' },
-          { label: 'UID Pet (bỏ trống = Pet Chính)', variable: 'pet_id', placeholder: 'Bỏ trống nếu dùng Pet Chính', required: false, defaultValue: '' },
+          { label: 'Tên / Mã Pet (bỏ trống = Pet Chính)', variable: 'pet_id', placeholder: 'Bỏ trống nếu dùng Pet Chính', required: false, defaultValue: '' },
         ],
       },
       body: { userId: '{user_id}', action: 'deposit', amount_lt: '{ql_m_deposit.amount}', pet_id: '{ql_m_deposit.pet_id}' },
@@ -664,7 +664,7 @@ export function buildQuanliV21Command() {
         title: 'Rút Linh Thạch Từ Ví Bé',
         fields: [
           { label: 'Số Linh Thạch cần rút (vd: 5000)', variable: 'amount', placeholder: '5000', required: true, defaultValue: '5000' },
-          { label: 'UID Pet (bỏ trống = Pet Chính)', variable: 'pet_id', placeholder: 'Bỏ trống nếu dùng Pet Chính', required: false, defaultValue: '' },
+          { label: 'Tên / Mã Pet (bỏ trống = Pet Chính)', variable: 'pet_id', placeholder: 'Bỏ trống nếu dùng Pet Chính', required: false, defaultValue: '' },
         ],
       },
       body: { userId: '{user_id}', action: 'withdraw', amount_lt: '{ql_m_withdraw.amount}', pet_id: '{ql_m_withdraw.pet_id}' },
@@ -677,7 +677,7 @@ export function buildQuanliV21Command() {
         title: 'Tiền Tiêu Vặt Tự Động Hằng Ngày',
         fields: [
           { label: 'Chế độ (Tắt / Tối thiểu / Vừa đủ / Tối đa)', variable: 'mode', placeholder: 'Tắt | Tối thiểu | Vừa đủ | Tối đa', required: true, defaultValue: 'Vừa đủ' },
-          { label: 'UID Pet (bỏ trống = Pet Chính)', variable: 'pet_id', placeholder: 'Bỏ trống nếu dùng Pet Chính', required: false, defaultValue: '' },
+          { label: 'Tên / Mã Pet (bỏ trống = Pet Chính)', variable: 'pet_id', placeholder: 'Bỏ trống nếu dùng Pet Chính', required: false, defaultValue: '' },
         ],
       },
       body: { userId: '{user_id}', action: 'allowance', mode: '{ql_m_allowance.mode}', pet_id: '{ql_m_allowance.pet_id}' },
