@@ -33,6 +33,7 @@ import {
   ALL_PET_EVOLUTIONS,
   FUYUMI_SUPREME_EVOLUTION,
   ALL_V20_HON_NGUYEN_BY_PET,
+  V20_WEAPON_EVOLUTIONS,
 } from '../data/catalog.js';
 import {
   resolveMythicPetOwner,
@@ -151,9 +152,18 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
       }
     }
   }
+  let matchedByEvolvedItemName = false;
   if (!hasExactMatch()) {
     matchedItem = EQUIPMENT_CATALOG.find((i) => normText(i.item_name) === qNorm)
       || EQUIPMENT_CATALOG.find((i) => normText(i.item_name).includes(qNorm) || i.item_id.toLowerCase().includes(qLower));
+    if (!matchedItem) {
+      const hitItemEvo = Object.entries(V20_WEAPON_EVOLUTIONS).find(([, ev]) => normText(ev.evolved_name) === qNorm)
+        || Object.entries(V20_WEAPON_EVOLUTIONS).find(([, ev]) => normText(ev.evolved_name).includes(qNorm));
+      if (hitItemEvo) {
+        matchedItem = EQUIPMENT_BY_ID[hitItemEvo[0]] || null;
+        if (matchedItem) matchedByEvolvedItemName = true;
+      }
+    }
   }
   if (!hasExactMatch()) {
     matchedDomain = visibleDomains.find((d) => normText(d.name) === qNorm)
@@ -289,6 +299,8 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
       entity_id: p.pet_type,
       name: dispName,
       current_form: activeForm,
+      has_evo: canToggleForm ? 'true' : 'false',
+      has_hon_nguyen: hnMeta ? 'true' : 'false',
       can_toggle_form: canToggleForm ? 'true' : 'false',
       toggle_target_form: nextToggleForm,
       toggle_button_label: nextToggleLabel,
@@ -302,15 +314,25 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
 
   if (matchedItem) {
     const it = matchedItem;
+    const itemEvoMeta = V20_WEAPON_EVOLUTIONS[it.item_id] || null;
+    const reqItemForm = String(form || '').trim().toLowerCase();
+    const canToggleItem = Boolean(itemEvoMeta);
+    const activeItemForm = canToggleItem && (reqItemForm === 'evo' || (!reqItemForm && matchedByEvolvedItemName)) ? 'evo' : 'base';
+    const isItemEvo = activeItemForm === 'evo' && Boolean(itemEvoMeta);
+    const dispItemName = isItemEvo ? itemEvoMeta.evolved_name : it.item_name;
+    const dispAtk = isItemEvo ? Math.round(Number(it.bonus_atk || 0) * Number(itemEvoMeta.stat_mult?.atk || 1)) : Number(it.bonus_atk || 0);
+    const dispDef = isItemEvo ? Math.round(Number(it.bonus_def || 0) * Number(itemEvoMeta.stat_mult?.def || 1)) : Number(it.bonus_def || 0);
+    const dispSpd = isItemEvo ? Math.round(Number(it.bonus_spd || 0) * Number(itemEvoMeta.stat_mult?.spd || 1)) : Number(it.bonus_spd || 0);
+
     const isShopSold = it.rarity_key === 'common' || it.rarity_key === 'rare';
     const shopPrice = isShopSold ? (SHOP_EQUIPMENT_PRICES[it.rarity_key] || 250) : null;
     const shopDismantle = shopPrice ? Math.floor(shopPrice * 0.20) : null;
     const gachaDismantle = GACHA_DISMANTLE_VALUES.item[it.rarity_key] || 3;
     const slotLabel = it.item_type === 'weapon' ? 'Vũ Khí' : it.item_type === 'gem' ? 'Bảo Ngọc' : 'Chiến Hồn';
     const statParts = [
-      it.bonus_atk ? `ATK+${it.bonus_atk}` : '',
-      it.bonus_def ? `DEF+${it.bonus_def}` : '',
-      it.bonus_spd ? `SPD${it.bonus_spd > 0 ? '+' : ''}${it.bonus_spd}` : '',
+      dispAtk ? `ATK+${dispAtk}` : '',
+      dispDef ? `DEF+${dispDef}` : '',
+      dispSpd ? `SPD${dispSpd > 0 ? '+' : ''}${dispSpd}` : '',
       it.bonus_hp ? `HP+${it.bonus_hp.toLocaleString('vi-VN')}` : '',
       it.bonus_crit ? `CRIT+${it.bonus_crit}%` : '',
     ].filter(Boolean).join(' • ');
@@ -320,7 +342,12 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
       : `Độc quyền Gacha \`/roll loai:equipment\` (**${it.drop_rate}%** bậc ${it.rarity})${it.is_unique ? ' • **ĐỘC NHẤT TOÀN SERVER (1 bản)**' : ' • *(Không khóa Unique)*'}`;
 
     const lines = [
-      `• **Mã UID:** \`${it.item_id}\` • **Ô trang bị:** **${slotLabel}**`,
+      `• **Mã UID:** \`${it.item_id}\` • **Ô trang bị:** **${slotLabel}**${canToggleItem ? ` • **Dạng:** ${isItemEvo ? `${tierEmoji('evolved_supreme')} **Chân Thần**` : '**Bản Gốc**'}` : ''}`,
+      ...(canToggleItem && !isItemEvo
+        ? [`• ${tierEmoji('evolved_supreme')} **Chân Thần (\`/tienhoa\`):** **${itemEvoMeta.evolved_name}** *(${itemEvoMeta.hax_skill} — bấm nút dưới để đổi dạng)*`]
+        : isItemEvo
+          ? [`• ${tierEmoji('evolved_supreme')} **Chỉ Số Chân Thần:** ${statParts} • **Tuyệt Kỹ:** **${itemEvoMeta.hax_skill}**`]
+          : []),
       `• **Nguồn sở hữu:** ${sourceText}`,
       '• **Giá thu hồi (`/dismantle`):** ' + (shopDismantle ? `Mua Shop: **${shopDismantle.toLocaleString('vi-VN')}** ${lt} (20%) • ` : '') + `Quay Gacha: **${gachaDismantle.toLocaleString('vi-VN')}** ${lt}`,
       `• *Lệnh nhanh: \`/equip loai:item ma_id:${it.item_id}\` • \`/enchant loai:item muc_tieu:${it.item_id}\`*`,
@@ -330,11 +357,18 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
       success: true,
       category: 'equipment',
       id: it.item_id,
-      name: it.item_name,
-      title: `${itemEmoji(it.item_id, em('su_crossed_swords'))} PHÁP BẢO: ${it.item_name}`,
+      entity_id: it.item_id,
+      name: dispItemName,
+      current_form: activeItemForm,
+      has_evo: canToggleItem ? 'true' : 'false',
+      has_hon_nguyen: 'false',
+      can_toggle_form: canToggleItem ? 'true' : 'false',
+      toggle_target_form: isItemEvo ? 'base' : 'evo',
+      toggle_button_label: isItemEvo ? 'Xem Bản Gốc' : 'Xem Dạng Chân Thần',
+      title: `${itemEmoji(it.item_id, em('su_crossed_swords'), isItemEvo)} ${isItemEvo ? `${tierEmoji('evolved_supreme')} PHÁP BẢO CHÂN THẦN` : 'PHÁP BẢO'}: ${dispItemName}`,
       description: lines.join('\n'),
-      color: it.rarity_key === 'mythic' ? '#f59e0b' : it.rarity_key === 'epic' ? '#a855f7' : it.rarity_key === 'rare' ? '#3b82f6' : '#94a3b8',
-      image_url: `${PUBLIC_BASE_URL}/api/wiki/item/${it.item_id}.webp?v=${LATEST_VERSION}-s8`,
+      color: isItemEvo ? '#ec4899' : (it.rarity_key === 'mythic' ? '#f59e0b' : it.rarity_key === 'epic' ? '#a855f7' : it.rarity_key === 'rare' ? '#3b82f6' : '#94a3b8'),
+      image_url: `${PUBLIC_BASE_URL}/api/wiki/item/${it.item_id}.webp?v=${LATEST_VERSION}-s8${isItemEvo ? '&form=evo' : ''}`,
       footer: '',
     };
   }
