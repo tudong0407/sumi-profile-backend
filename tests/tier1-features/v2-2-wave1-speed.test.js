@@ -34,6 +34,14 @@ import {
   __setRuntimeConfigForTest,
 } from '../../src/services/runtimeConfigService.js';
 import { MOCK_ITEMS } from '../helpers/fixtures.js';
+import { validateGraph } from '../../scripts/ga_builder_lib.mjs';
+import {
+  rewriteRenderUrlsDeep,
+  transformProfileRankCacheUrl,
+  optimizeBattleGraphWaitActions,
+  ensureDungeonImmediateAck,
+  transformCommandTreeForSpeedSweep,
+} from '../../scripts/deploy_v2_2_speed_sweep.mjs';
 
 function makeMockQuanliSupabase({ userRow, profile, pets, shops, delayMs = 0, onBeforeWalletRpc = null }) {
   const calls = {
@@ -695,5 +703,525 @@ describe('Ver 2.2 Wave 1 — Task 4 Backend Speed Optimizations', () => {
     assert.equal(cfg.targets.profile.width, 1500);
     assert.equal(cfg.targets.profile.height, 750);
     assert.equal(cfg.targets.profile.webpQuality, 82);
+  });
+});
+
+describe('Ver 2.2 Wave 1 — Task 5 BotGhost Speed Sweep Graph Transformers', () => {
+  function assertNoDanglingEdgesOrOrphans(elements, { allowRootDisconnected = false } = {}) {
+    const nodes = new Map();
+    const edges = [];
+    for (const el of elements) {
+      if (el.source && el.target) edges.push(el);
+      else nodes.set(el.id, el);
+    }
+    for (const e of edges) {
+      assert.ok(nodes.has(e.source), `Dangling edge ${e.id}: missing source ${e.source}`);
+      assert.ok(nodes.has(e.target), `Dangling edge ${e.id}: missing target ${e.target}`);
+    }
+    if (!allowRootDisconnected) {
+      const incident = new Set();
+      for (const e of edges) {
+        incident.add(e.source);
+        incident.add(e.target);
+      }
+      for (const [id, n] of nodes.entries()) {
+        if (n.type === 'root' || n.type === 'option') continue;
+        assert.ok(incident.has(id), `Orphan node detected: ${id}`);
+      }
+    }
+  }
+
+  function makeProfileRankTree(cmdName, { includeTimestampInText = false } = {}) {
+    const endpoint = cmdName === 'rank' ? 'rank' : 'profile';
+    return [
+      { id: 'root', type: 'root', position: { x: 0, y: 0 }, data: { title: cmdName, data: { command_type: 'slash', validated: true } } },
+      { id: 'error_handler', type: 'error', position: { x: -450, y: 0 }, data: { data: {} } },
+      { id: 'err_wait', type: 'action', position: { x: -450, y: 200 }, data: { data: { type: 'wait_action', seconds: '1', validated: true } } },
+      { id: 'reactflow__edge-error_handler-err_wait', source: 'error_handler', target: 'err_wait', type: 'custom' },
+      {
+        id: `action_${cmdName}_opt`,
+        type: 'action',
+        position: { x: 0, y: 220 },
+        data: {
+          node_options: { title: 'Send or Edit a Message', description: 'Send or edit a message', isActionBlock: false },
+          data: {
+            type: 'advanced_message',
+            useComponentsV2: false,
+            target: { reply: true },
+            validated: true,
+            message: {
+              content: includeTimestampInText ? 'Cập nhật lúc <t:{time_now_unix}:R>' : '',
+              embeds: [{
+                title: `SUMI ${cmdName.toUpperCase()}`,
+                description: includeTimestampInText ? 'Mốc <t:{time_now_unix}:F>' : '',
+                image: { url: `https://sumi-profile-backend.onrender.com/api/${endpoint}/{option_user}.webp?fallback_id={option_user}&t={time_now_unix}` },
+                thumbnail: { url: `https://sumi-profile-backend.onrender.com/api/${endpoint}/{user_id}.webp?t={time_now_unix}&v=2.2` },
+              }],
+            },
+          },
+        },
+      },
+      {
+        id: `action_${cmdName}_v2`,
+        type: 'action',
+        position: { x: 250, y: 220 },
+        data: {
+          node_options: { title: 'Send or Edit a Message', description: 'Send or edit a message', isActionBlock: false },
+          data: {
+            type: 'advanced_message',
+            useComponentsV2: true,
+            target: { reply: true },
+            validated: true,
+            message: { content: '', embeds: [] },
+            componentsV2Data: {
+              version: 2,
+              components: [
+                { id: 'c1', type: 'container', parent_id: null, data: { accent_color: '#ff75b5' } },
+                { id: 't1', type: 'text', parent_id: 'c1', data: { content: 'Rendered <t:{time_now_unix}:R>' } },
+                { id: 'm1', type: 'media_gallery', parent_id: 'c1', data: { items: [{ url: `https://sumi-profile-backend.onrender.com/api/${endpoint}/{user_id}.webp?fallback_id={user_id}&t={time_now_unix}` }] } },
+              ],
+            },
+          },
+        },
+      },
+      { id: `reactflow__edge-root-action_${cmdName}_opt`, source: 'root', target: `action_${cmdName}_opt`, type: 'custom' },
+      { id: `reactflow__edge-action_${cmdName}_opt-action_${cmdName}_v2`, source: `action_${cmdName}_opt`, target: `action_${cmdName}_v2`, type: 'custom' },
+    ];
+  }
+
+  function makeBattleMultiFrameTree() {
+    const els = [
+      { id: 'root', type: 'root', position: { x: 0, y: 0 }, data: { title: 'battle', data: { command_type: 'slash', validated: true } } },
+      { id: 'error_handler', type: 'error', position: { x: -450, y: 0 }, data: { data: {} } },
+      { id: 'err_wait', type: 'action', position: { x: -450, y: 200 }, data: { data: { type: 'wait_action', seconds: '1', success_handles: false, validated: true } } },
+      { id: 'reactflow__edge-error_handler-err_wait', source: 'error_handler', target: 'err_wait', type: 'custom' },
+
+      {
+        id: 'battle_ack',
+        type: 'action',
+        position: { x: 0, y: 150 },
+        data: {
+          node_options: { title: 'Send or Edit a Message', isActionBlock: false },
+          data: {
+            type: 'advanced_message',
+            useComponentsV2: false,
+            target: { reply: true },
+            editId: 'battle_ack',
+            validated: true,
+            message: { content: '', embeds: [{ title: 'ĐANG TRIỆU HỒI...', description: '...' }] },
+          },
+        },
+      },
+      {
+        id: 'battle_api',
+        type: 'action',
+        position: { x: 0, y: 300 },
+        data: {
+          node_options: { title: 'Send an API Request', isActionBlock: true },
+          data: {
+            type: 'api_action',
+            name: 'battle_res',
+            validated: true,
+            request_options: {
+              method: 'POST',
+              url: 'https://sumi-profile-backend.onrender.com/api/battle/simulate',
+              headers: [{ key: 'Content-Type', value: 'application/json' }],
+              rawBody: '{"attackerId":"{user_id}"}',
+            },
+          },
+        },
+      },
+      { id: 'b_is_ok', type: 'condition', position: { x: 0, y: 450 }, data: { data: { type: 'condition', condition_type: 'comparison', base_value: '{battle_res.response.success}', validated: true } } },
+      { id: 'b_is_ok_yes', type: 'conditionChild', position: { x: -160, y: 580 }, data: { data: { type: 'equal_to', comparison_value: 'true', validated: true } } },
+      { id: 'b_is_ok_no', type: 'conditionChild', position: { x: 160, y: 580 }, data: { data: { type: 'else' } } },
+      {
+        id: 'battle_edit_err',
+        type: 'action',
+        position: { x: 260, y: 740 },
+        data: {
+          data: {
+            type: 'advanced_message',
+            useComponentsV2: false,
+            target: { editId: 'battle_ack' },
+            action_id: 'battle_ack',
+            validated: true,
+            message: { content: '', embeds: [{ title: 'LỖI', description: '{battle_res.response.message}' }] },
+          },
+        },
+      },
+      // Intermediate Frame 1 -> Wait 1 -> Cond hasFrame3 -> (yes -> Mid Frame 2 -> Wait 2 -> Final; no -> Final)
+      {
+        id: 'battle_edit_f1',
+        type: 'action',
+        position: { x: -160, y: 740 },
+        data: {
+          data: {
+            type: 'advanced_message',
+            useComponentsV2: false,
+            target: { editId: 'battle_ack' },
+            action_id: 'battle_ack',
+            validated: true,
+            message: { content: '', embeds: [{ title: '{battle_res.response.frame1Title}', image: { url: '{battle_res.response.frame1Url}' } }] },
+          },
+        },
+      },
+      { id: 'battle_wait_1', type: 'action', position: { x: -160, y: 900 }, data: { data: { type: 'wait_action', seconds: '2', success_handles: false, validated: true } } },
+      { id: 'b_has_f3', type: 'condition', position: { x: -160, y: 1060 }, data: { data: { type: 'condition', condition_type: 'comparison', base_value: '{battle_res.response.hasFrame3}', validated: true } } },
+      { id: 'b_has_f3_yes', type: 'conditionChild', position: { x: -280, y: 1200 }, data: { data: { type: 'equal_to', comparison_value: 'true', validated: true } } },
+      { id: 'b_has_f3_no', type: 'conditionChild', position: { x: 0, y: 1200 }, data: { data: { type: 'else' } } },
+      {
+        id: 'battle_edit_f2_mid',
+        type: 'action',
+        position: { x: -280, y: 1360 },
+        data: {
+          data: {
+            type: 'advanced_message',
+            useComponentsV2: false,
+            target: { editId: 'battle_ack' },
+            action_id: 'battle_ack',
+            validated: true,
+            message: { content: '', embeds: [{ title: '{battle_res.response.frame2Title}', image: { url: '{battle_res.response.frame2Url}' } }] },
+          },
+        },
+      },
+      { id: 'battle_wait_2', type: 'action', position: { x: -280, y: 1520 }, data: { data: { type: 'wait_action', seconds: '2', success_handles: false, validated: true } } },
+      {
+        id: 'battle_edit_final',
+        type: 'action',
+        position: { x: 0, y: 1700 },
+        data: {
+          data: {
+            type: 'advanced_message',
+            useComponentsV2: false,
+            target: { editId: 'battle_ack' },
+            action_id: 'battle_ack',
+            validated: true,
+            message: { content: '', embeds: [{ title: '{battle_res.response.headline}', description: '{battle_res.response.reward_summary}', image: { url: '{battle_res.response.finalImageWebpUrl}' } }] },
+          },
+        },
+      },
+      {
+        id: 'btn_battle_logs',
+        type: 'advMessageButton',
+        position: { x: 0, y: 1860 },
+        data: { data: { type: 'button', label: 'Xem Nhật Ký Trận Đấu', style: 'SECONDARY', validated: true } },
+      },
+      {
+        id: 'api_battle_logs',
+        type: 'action',
+        position: { x: 0, y: 2020 },
+        data: {
+          data: {
+            type: 'api_action',
+            name: 'battle_logs_res',
+            validated: true,
+            request_options: { method: 'POST', url: 'https://sumi-profile-backend.onrender.com/api/battle/logs', rawBody: '{}' },
+          },
+        },
+      },
+      {
+        id: 'msg_battle_logs',
+        type: 'action',
+        position: { x: 0, y: 2180 },
+        data: { data: { type: 'advanced_message', useComponentsV2: false, target: { reply: true }, validated: true, message: { content: '', embeds: [{ title: 'Log' }] } } },
+      },
+
+      // Edges
+      { id: 'e1', source: 'root', target: 'battle_ack', type: 'custom' },
+      { id: 'e2', source: 'battle_ack', target: 'battle_api', type: 'custom' },
+      { id: 'e3', source: 'battle_api', target: 'b_is_ok', type: 'custom' },
+      { id: 'e4', source: 'b_is_ok', target: 'b_is_ok_yes', type: 'step' },
+      { id: 'e5', source: 'b_is_ok', target: 'b_is_ok_no', type: 'step' },
+      { id: 'e6', source: 'b_is_ok_no', target: 'battle_edit_err', type: 'custom' },
+      { id: 'e7', source: 'b_is_ok_yes', target: 'battle_edit_f1', type: 'custom' },
+      { id: 'e8', source: 'battle_edit_f1', target: 'battle_wait_1', type: 'custom' },
+      { id: 'e9', source: 'battle_wait_1', target: 'b_has_f3', type: 'custom' },
+      { id: 'e10', source: 'b_has_f3', target: 'b_has_f3_yes', type: 'step' },
+      { id: 'e11', source: 'b_has_f3', target: 'b_has_f3_no', type: 'step' },
+      { id: 'e12', source: 'b_has_f3_yes', target: 'battle_edit_f2_mid', type: 'custom' },
+      { id: 'e13', source: 'battle_edit_f2_mid', target: 'battle_wait_2', type: 'custom' },
+      { id: 'e14', source: 'battle_wait_2', target: 'battle_edit_final', type: 'custom' },
+      { id: 'e15', source: 'b_has_f3_no', target: 'battle_edit_final', type: 'custom' },
+      { id: 'e16', source: 'battle_edit_final', sourceHandle: 'components_source', target: 'btn_battle_logs', type: 'step' },
+      { id: 'e17', source: 'btn_battle_logs', target: 'api_battle_logs', type: 'custom' },
+      { id: 'e18', source: 'api_battle_logs', target: 'msg_battle_logs', type: 'custom' },
+    ];
+    return els;
+  }
+
+  function makeDungeonTree({ withInitialAck = false } = {}) {
+    const els = [
+      { id: 'root', type: 'root', position: { x: 0, y: 0 }, data: { title: 'dungeon', data: { command_type: 'slash', validated: true } } },
+      { id: 'error_handler', type: 'error', position: { x: -450, y: 0 }, data: { data: {} } },
+      { id: 'err_wait', type: 'action', position: { x: -450, y: 200 }, data: { data: { type: 'wait_action', seconds: '1', validated: true } } },
+      { id: 'e_err', source: 'error_handler', target: 'err_wait', type: 'custom' },
+    ];
+
+    if (withInitialAck) {
+      els.push({
+        id: 'dg_existing_ack',
+        type: 'action',
+        position: { x: 0, y: 100 },
+        data: {
+          node_options: { title: 'Send or Edit a Message', isActionBlock: false },
+          data: {
+            type: 'advanced_message',
+            useComponentsV2: true,
+            ephemeral: false,
+            target: { reply: true },
+            editId: 'dg_main_msg_id',
+            validated: true,
+            message: { content: '', embeds: [] },
+            componentsV2Data: { version: 2, components: [{ id: 'c_ack', type: 'container', parent_id: null, data: {} }] },
+          },
+        },
+      });
+      els.push({ id: 'e_root_ack', source: 'root', target: 'dg_existing_ack', type: 'custom' });
+      els.push({ id: 'e_ack_api', source: 'dg_existing_ack', target: 'dg_hub_api', type: 'custom' });
+    } else {
+      els.push({ id: 'e_root_api', source: 'root', target: 'dg_hub_api', type: 'custom' });
+    }
+
+    els.push(
+      {
+        id: 'dg_hub_api',
+        type: 'action',
+        position: { x: 0, y: 200 },
+        data: {
+          node_options: { title: 'Send an API Request', isActionBlock: true },
+          data: {
+            type: 'api_action',
+            name: 'dg_hub',
+            validated: true,
+            request_options: { method: 'GET', url: 'https://sumi-profile-backend.onrender.com/api/dungeon/hub/{user_id}' },
+          },
+        },
+      },
+      { id: 'dg_init_state', type: 'condition', position: { x: 0, y: 340 }, data: { data: { type: 'condition', condition_type: 'comparison', base_value: '{dg_hub.response.ui_state}', validated: true } } },
+      { id: 'dg_b_hub', type: 'conditionChild', position: { x: -200, y: 460 }, data: { data: { type: 'equal_to', comparison_value: 'hub', validated: true } } },
+      { id: 'dg_b_doors', type: 'conditionChild', position: { x: 200, y: 460 }, data: { data: { type: 'else' } } },
+      {
+        id: 'dg_hub_msg',
+        type: 'action',
+        position: { x: -200, y: 600 },
+        data: {
+          node_options: { title: 'Send or Edit a Message', isActionBlock: false },
+          data: {
+            type: 'advanced_message',
+            useComponentsV2: true,
+            ephemeral: false,
+            target: withInitialAck ? { editId: 'dg_main_msg_id' } : { reply: true },
+            ...(withInitialAck ? { action_id: 'dg_main_msg_id' } : { editId: 'dg_main_msg_id' }),
+            validated: true,
+            message: { content: '', embeds: [] },
+            componentsV2Data: { version: 2, components: [{ id: 'c_hub', type: 'container', parent_id: null, data: {} }] },
+          },
+        },
+      },
+      {
+        id: 'dg_init_doors_msg',
+        type: 'action',
+        position: { x: 200, y: 600 },
+        data: {
+          node_options: { title: 'Send or Edit a Message', isActionBlock: false },
+          data: {
+            type: 'advanced_message',
+            useComponentsV2: true,
+            ephemeral: false,
+            target: withInitialAck ? { editId: 'dg_main_msg_id' } : { reply: true },
+            ...(withInitialAck ? { action_id: 'dg_main_msg_id' } : { editId: 'dg_main_msg_id' }),
+            validated: true,
+            message: { content: '', embeds: [] },
+            componentsV2Data: { version: 2, components: [{ id: 'c_doors', type: 'container', parent_id: null, data: {} }] },
+          },
+        },
+      },
+      { id: 'e_api_cnd', source: 'dg_hub_api', target: 'dg_init_state', type: 'custom' },
+      { id: 'e_cnd_hub', source: 'dg_init_state', target: 'dg_b_hub', type: 'step' },
+      { id: 'e_cnd_doors', source: 'dg_init_state', target: 'dg_b_doors', type: 'step' },
+      { id: 'e_hub_msg', source: 'dg_b_hub', target: 'dg_hub_msg', type: 'custom' },
+      { id: 'e_doors_msg', source: 'dg_b_doors', target: 'dg_init_doors_msg', type: 'custom' },
+    );
+
+    return els;
+  }
+
+  it('7. rewriteRenderUrlsDeep replaces nested onrender.com URLs across api_action, embeds, and V2 media without mutating input', () => {
+    const input = {
+      id: 'node_1',
+      data: {
+        data: {
+          request_options: { url: 'https://sumi-profile-backend.onrender.com/api/battle/simulate' },
+          message: {
+            content: 'Keep https://api.thodong.com/health and <t:{time_now_unix}:R>',
+            embeds: [{ image: { url: 'https://sumi-profile-backend.onrender.com/api/profile/123.webp' } }],
+          },
+          componentsV2Data: {
+            version: 2,
+            components: [
+              { type: 'media_gallery', data: { items: [{ url: 'https://sumi-profile-backend.onrender.com/api/bet/card/1.webp' }] } },
+            ],
+          },
+        },
+      },
+      count: 42,
+      flag: true,
+    };
+    const snapshot = JSON.stringify(input);
+    const res = rewriteRenderUrlsDeep(input);
+
+    assert.equal(res.replacedCount, 3);
+    assert.equal(res.value.data.data.request_options.url, 'https://api.thodong.com/api/battle/simulate');
+    assert.equal(res.value.data.data.message.embeds[0].image.url, 'https://api.thodong.com/api/profile/123.webp');
+    assert.equal(res.value.data.data.componentsV2Data.components[0].data.items[0].url, 'https://api.thodong.com/api/bet/card/1.webp');
+    assert.equal(res.value.data.data.message.content, 'Keep https://api.thodong.com/health and <t:{time_now_unix}:R>');
+    assert.equal(JSON.stringify(input), snapshot, 'rewriteRenderUrlsDeep must not mutate input');
+  });
+
+  it('8. transformCommandTreeForSpeedSweep strips &t={time_now_unix} on /profile and /rank URLs only, leaving giveaway_create <t:{time_now_unix}:R> untouched', () => {
+    const profileRes = transformCommandTreeForSpeedSweep('profile', makeProfileRankTree('profile', { includeTimestampInText: true }), 'slash');
+    assert.equal(profileRes.changed, true);
+    const pJson = JSON.stringify(profileRes.elements);
+    assert.ok(!pJson.includes('onrender.com'), '/profile must rewrite onrender.com URLs');
+    const optMsg = profileRes.elements.find((e) => e.id === 'action_profile_opt');
+    assert.equal(optMsg.data.data.message.embeds[0].image.url, 'https://api.thodong.com/api/profile/{option_user}.webp?fallback_id={option_user}');
+    assert.equal(optMsg.data.data.message.embeds[0].thumbnail.url, 'https://api.thodong.com/api/profile/{user_id}.webp?v=2.2');
+    assert.equal(optMsg.data.data.message.content, 'Cập nhật lúc <t:{time_now_unix}:R>');
+    assert.equal(optMsg.data.data.message.embeds[0].description, 'Mốc <t:{time_now_unix}:F>');
+    const v2Msg = profileRes.elements.find((e) => e.id === 'action_profile_v2');
+    assert.equal(v2Msg.data.data.componentsV2Data.components[2].data.items[0].url, 'https://api.thodong.com/api/profile/{user_id}.webp?fallback_id={user_id}');
+    assert.equal(v2Msg.data.data.componentsV2Data.components[1].data.content, 'Rendered <t:{time_now_unix}:R>');
+
+    const rankRes = transformCommandTreeForSpeedSweep('rank', makeProfileRankTree('rank'), 'slash');
+    assert.equal(rankRes.changed, true);
+    const rankOpt = rankRes.elements.find((e) => e.id === 'action_rank_opt');
+    assert.equal(rankOpt.data.data.message.embeds[0].image.url, 'https://api.thodong.com/api/rank/{option_user}.webp?fallback_id={option_user}');
+    assert.equal(rankOpt.data.data.message.embeds[0].thumbnail.url, 'https://api.thodong.com/api/rank/{user_id}.webp?v=2.2');
+
+    // Repeat call on /profile is idempotent
+    const profileAgain = transformCommandTreeForSpeedSweep('profile', profileRes.elements, 'slash');
+    assert.equal(profileAgain.changed, false);
+
+    // giveaway_create with <t:{time_now_unix}:R> and even a query URL must leave <t:{time_now_unix}:R> untouched
+    const giveawayTree = [
+      { id: 'root', type: 'root', position: { x: 0, y: 0 }, data: { title: 'giveaway_create', data: { command_type: 'slash', validated: true } } },
+      {
+        id: 'ga_msg',
+        type: 'action',
+        position: { x: 0, y: 150 },
+        data: {
+          data: {
+            type: 'advanced_message',
+            useComponentsV2: false,
+            validated: true,
+            message: {
+              content: 'Kết thúc sau <t:{time_now_unix}:R>',
+              embeds: [{ title: 'Giveaway', description: 'Đếm ngược <t:{time_now_unix}:R>', image: { url: 'https://cdn.thodong.com/ga.png?t={time_now_unix}' } }],
+            },
+          },
+        },
+      },
+      { id: 'e_ga', source: 'root', target: 'ga_msg', type: 'custom' },
+    ];
+    const gaRes = transformCommandTreeForSpeedSweep('giveaway_create', giveawayTree, 'slash');
+    assert.equal(gaRes.changed, false);
+    const gaMsg = gaRes.elements.find((e) => e.id === 'ga_msg');
+    assert.equal(gaMsg.data.data.message.content, 'Kết thúc sau <t:{time_now_unix}:R>');
+    assert.equal(gaMsg.data.data.message.embeds[0].description, 'Đếm ngược <t:{time_now_unix}:R>');
+    assert.equal(gaMsg.data.data.message.embeds[0].image.url, 'https://cdn.thodong.com/ga.png?t={time_now_unix}');
+  });
+
+  it('9. transformCommandTreeForSpeedSweep("battle", ...) strips intermediate animation waits cleanly, retains ack/err_wait/final/logs, and is idempotent', () => {
+    const battleTree = makeBattleMultiFrameTree();
+    const res = transformCommandTreeForSpeedSweep('battle', battleTree, 'slash');
+
+    assert.equal(res.changed, true);
+    assert.ok(!JSON.stringify(res.elements).includes('onrender.com'));
+    assertNoDanglingEdgesOrOrphans(res.elements);
+    assert.deepEqual(validateGraph(res.elements), []);
+
+    const ids = new Set(res.elements.filter((e) => !e.source).map((e) => e.id));
+    // Preserved core nodes
+    assert.ok(ids.has('battle_ack'), 'Initial ack must be retained');
+    assert.ok(ids.has('battle_api'), 'battle_api must be retained');
+    assert.ok(ids.has('err_wait'), 'error_handler err_wait must NEVER be touched');
+    assert.ok(ids.has('battle_edit_err'), 'Error reply must be retained');
+    assert.ok(ids.has('battle_edit_final'), 'Final result card must be retained');
+    assert.ok(ids.has('btn_battle_logs'), 'Web Battle Log button must be retained');
+    assert.ok(ids.has('api_battle_logs'), 'Battle logs api_action must be retained');
+    assert.ok(ids.has('msg_battle_logs'), 'Battle logs reply must be retained');
+
+    // Removed intermediate animation nodes
+    for (const removed of ['battle_edit_f1', 'battle_wait_1', 'b_has_f3', 'b_has_f3_yes', 'b_has_f3_no', 'battle_edit_f2_mid', 'battle_wait_2']) {
+      assert.ok(!ids.has(removed), `Intermediate node ${removed} must be removed`);
+    }
+
+    // b_is_ok_yes must wire directly to battle_edit_final
+    const directFinalEdge = res.elements.find((e) => e.source === 'b_is_ok_yes' && e.target === 'battle_edit_final');
+    assert.ok(directFinalEdge, 'b_is_ok_yes must connect directly to battle_edit_final');
+
+    // Idempotent on repeat call
+    const repeat = transformCommandTreeForSpeedSweep('battle', res.elements, 'slash');
+    assert.equal(repeat.changed, false);
+    assert.deepEqual(repeat.elements, res.elements);
+  });
+
+  it('10. transformCommandTreeForSpeedSweep("dungeon", ...) is idempotent when ack exists and inserts immediate ack + binds editId when missing', () => {
+    // 10A. Missing ack -> inserts immediate ack before dg_hub_api and binds reply messages to editId
+    const missingAckTree = makeDungeonTree({ withInitialAck: false });
+    const fixed = transformCommandTreeForSpeedSweep('dungeon', missingAckTree, 'slash');
+
+    assert.equal(fixed.changed, true);
+    assert.ok(!JSON.stringify(fixed.elements).includes('onrender.com'));
+    assertNoDanglingEdgesOrOrphans(fixed.elements);
+    assert.deepEqual(validateGraph(fixed.elements), []);
+
+    // Root must hit an immediate ack message BEFORE dg_hub_api
+    const rootOut = fixed.elements.filter((e) => e.source === 'root');
+    assert.equal(rootOut.length, 1);
+    const ackNode = fixed.elements.find((e) => e.id === rootOut[0].target);
+    assert.ok(ackNode && ackNode.data?.data?.type === 'advanced_message', 'First node off root must be immediate ack message');
+    assert.deepEqual(ackNode.data.data.target, { reply: true });
+    assert.equal(ackNode.data.data.editId, 'dg_main_msg_id');
+    assert.equal(ackNode.data.data.useComponentsV2, true, 'Ack must match Components V2 mode of /dungeon');
+
+    const ackToApi = fixed.elements.find((e) => e.source === ackNode.id && e.target === 'dg_hub_api');
+    assert.ok(ackToApi, 'Ack node must link directly into dg_hub_api');
+
+    // Subsequent reply messages must be bound to editId: 'dg_main_msg_id'
+    for (const msgId of ['dg_hub_msg', 'dg_init_doors_msg']) {
+      const m = fixed.elements.find((e) => e.id === msgId);
+      assert.deepEqual(m.data.data.target, { editId: 'dg_main_msg_id' });
+      assert.equal(m.data.data.action_id, 'dg_main_msg_id');
+      assert.equal(m.data.data.editId, undefined);
+    }
+
+    // Idempotent on repeat call
+    const fixedRepeat = transformCommandTreeForSpeedSweep('dungeon', fixed.elements, 'slash');
+    assert.equal(fixedRepeat.changed, false);
+
+    // 10B. Already has ack -> ensureDungeonImmediateAck returns changed: false
+    const withAckTree = makeDungeonTree({ withInitialAck: true });
+    const directAckCheck = ensureDungeonImmediateAck(withAckTree);
+    assert.equal(directAckCheck.changed, false);
+
+    // 10C. Basic embed /dungeon without anchor -> inserts basic embed ack and binds reply editId
+    const basicDungeon = [
+      { id: 'root', type: 'root', position: { x: 0, y: 0 }, data: { title: 'dungeon', data: { command_type: 'slash', validated: true } } },
+      { id: 'dg_api', type: 'action', position: { x: 0, y: 120 }, data: { data: { type: 'api_action', name: 'dg_hub', validated: true, request_options: { method: 'GET', url: 'https://api.thodong.com/api/dungeon/hub/{user_id}' } } } },
+      { id: 'dg_reply', type: 'action', position: { x: 0, y: 260 }, data: { data: { type: 'advanced_message', useComponentsV2: false, ephemeral: false, target: { reply: true }, validated: true, message: { content: '', embeds: [{ title: 'Dungeon' }] } } } },
+      { id: 'e1', source: 'root', target: 'dg_api', type: 'custom' },
+      { id: 'e2', source: 'dg_api', target: 'dg_reply', type: 'custom' },
+    ];
+    const basicFixed = transformCommandTreeForSpeedSweep('dungeon', basicDungeon, 'slash');
+    assert.equal(basicFixed.changed, true);
+    assertNoDanglingEdgesOrOrphans(basicFixed.elements);
+    assert.deepEqual(validateGraph(basicFixed.elements), []);
+    const basicAck = basicFixed.elements.find((e) => e.id === 'dg_ack_msg');
+    assert.equal(basicAck.data.data.useComponentsV2, false);
+    assert.equal(basicAck.data.data.editId, 'dg_main_msg_id');
+    const basicReply = basicFixed.elements.find((e) => e.id === 'dg_reply');
+    assert.deepEqual(basicReply.data.data.target, { editId: 'dg_main_msg_id' });
+    assert.equal(basicReply.data.data.action_id, 'dg_main_msg_id');
   });
 });
