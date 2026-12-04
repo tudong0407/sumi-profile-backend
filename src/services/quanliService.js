@@ -237,7 +237,7 @@ export function __seedQuanliTestUser(userId, data = {}) {
           affection_tier: Number(p.affection_tier ?? 0),
           discontent: Number(p.discontent ?? 0),
           wallet_lt: Number(p.wallet_lt ?? 0),
-          grace_free_lt: Number(p.grace_free_lt ?? (p.last_deposit_at ? (p.wallet_lt ?? 0) : 0)),
+          grace_free_lt: Number(p.grace_free_lt ?? 0),
           auto_allowance_mode: p.auto_allowance_mode || 'off',
           auto_allowance_daily: Number(p.auto_allowance_daily ?? 0),
           auto_allowance_last_date: p.auto_allowance_last_date || null,
@@ -441,8 +441,8 @@ async function updateProfileFields(userId, patch) {
     Object.assign(p, patch);
     return p;
   }
-  await supabase.from('user_quanli_profiles').update({ ...patch, updated_at: new Date().toISOString() }).eq('user_id', uid);
-  return patch;
+  const { error } = await supabase.from('user_quanli_profiles').update({ ...patch, updated_at: new Date().toISOString() }).eq('user_id', uid);
+  return error ? { error } : patch;
 }
 
 async function loadUserPets(userId) {
@@ -1009,9 +1009,10 @@ export async function settleUserShopsLazy(userId, now = new Date(), opts = {}) {
   const nowIso = now.toISOString();
   if (profile.vacation_mode) {
     const vacUpdates = [];
+    const vacTargets = [];
     for (const s of shops) {
       if (targetShopIds && !targetShopIds.has(Number(s.shop_id))) continue;
-      s.last_settled_at = nowIso;
+      vacTargets.push(s);
       if (supabase && opts.persist !== false) {
         vacUpdates.push(
           supabase.from('user_shops').update({ last_settled_at: nowIso }).eq('shop_id', s.shop_id),
@@ -1019,8 +1020,11 @@ export async function settleUserShopsLazy(userId, now = new Date(), opts = {}) {
       }
     }
     if (vacUpdates.length > 0) {
-      await Promise.all(vacUpdates);
+      const vacResults = await Promise.all(vacUpdates);
+      const vacErr = vacResults.find((r) => r?.error)?.error;
+      if (vacErr) throw vacErr;
     }
+    for (const s of vacTargets) s.last_settled_at = nowIso;
     return { shops, totalDeltaLt: 0, settledShops: [], staffByShop, frozenByVacation: true };
   }
 
@@ -1127,12 +1131,17 @@ export async function settleUserShopsLazy(userId, now = new Date(), opts = {}) {
   }
 
   if (shouldPersist) {
+    let chargedWalletLt = 0;
     if (totalFromWallet > 0 && userRow) {
       if (!supabase) {
         userRow.linh_thach = Math.max(0, Number(userRow.linh_thach || 0) - totalFromWallet);
+        chargedWalletLt = totalFromWallet;
       } else {
         const ltRes = await adjustUserLinhThachAtomic(uid, -totalFromWallet, { client: supabase });
-        if (!ltRes?.ok) {
+        if (ltRes?.ok) {
+          chargedWalletLt = totalFromWallet;
+          userRow.linh_thach = Number(ltRes.newBalance ?? Math.max(0, Number(userRow.linh_thach || 0) - totalFromWallet));
+        } else {
           for (const plan of shopPlans) {
             if (plan.fromWallet > 0) {
               plan.maintainApplied = false;
@@ -1149,17 +1158,13 @@ export async function settleUserShopsLazy(userId, now = new Date(), opts = {}) {
     }
 
     const shopWriteOps = [];
+    const appliedPlans = [];
     for (const plan of shopPlans) {
       const condChanged = Math.abs(plan.nextCond - plan.prevCond) >= 0.01;
       if (!(plan.sim.delta_lt > 0 || plan.sim.delta_visits > 0 || plan.sim.hours_settled > 0 || condChanged)) {
         continue;
       }
-      plan.s.pending_lt = plan.nextPendingLt;
-      plan.s.pending_visits_count = plan.nextPendingVisits;
-      plan.s.recent_visits = plan.sim.recent_visits;
-      plan.s.last_settled_at = nowIso;
-      plan.s.condition_pct = plan.nextCond;
-      plan.s.last_maintained_at = plan.nextMaintainedAt;
+      appliedPlans.push(plan);
       if (supabase) {
         shopWriteOps.push(
           supabase
@@ -1170,19 +1175,36 @@ export async function settleUserShopsLazy(userId, now = new Date(), opts = {}) {
       }
     }
 
+    const nextMerchantScore = Number(profile.merchant_score || 0) + totalMerchantDelta;
     if (hasGuestbookChanges || totalMerchantDelta > 0) {
-      if (hasGuestbookChanges) profile.guestbook_json = mergedGuestbook;
-      if (totalMerchantDelta > 0) {
-        profile.merchant_score = Number(profile.merchant_score || 0) + totalMerchantDelta;
-      }
       if (supabase) {
-        const profilePatch = { merchant_score: profile.merchant_score };
+        const profilePatch = { merchant_score: nextMerchantScore };
         if (hasGuestbookChanges) profilePatch.guestbook_json = mergedGuestbook;
         shopWriteOps.push(updateProfileFields(uid, profilePatch));
+      } else {
+        if (hasGuestbookChanges) profile.guestbook_json = mergedGuestbook;
+        if (totalMerchantDelta > 0) profile.merchant_score = nextMerchantScore;
       }
     }
     if (shopWriteOps.length > 0) {
-      await Promise.all(shopWriteOps);
+      const writeResults = await Promise.all(shopWriteOps);
+      const firstErr = writeResults.find((r) => r?.error)?.error;
+      if (firstErr) {
+        if (chargedWalletLt > 0 && supabase) {
+          await adjustUserLinhThachAtomic(uid, chargedWalletLt, { client: supabase }).catch(() => {});
+        }
+        throw firstErr;
+      }
+      if (hasGuestbookChanges) profile.guestbook_json = mergedGuestbook;
+      if (totalMerchantDelta > 0) profile.merchant_score = nextMerchantScore;
+    }
+    for (const plan of appliedPlans) {
+      plan.s.pending_lt = plan.nextPendingLt;
+      plan.s.pending_visits_count = plan.nextPendingVisits;
+      plan.s.recent_visits = plan.sim.recent_visits;
+      plan.s.last_settled_at = nowIso;
+      plan.s.condition_pct = plan.nextCond;
+      plan.s.last_maintained_at = plan.nextMaintainedAt;
     }
   }
 
@@ -1312,24 +1334,24 @@ export async function claimShopRevenue(userId, shopOrSlot = null, options = {}) 
         profile.merchant_score = Number(rpcRes.merchant_score ?? profile.merchant_score ?? 0);
         user.linh_thach = Number(rpcRes.new_user_linh_thach ?? user.linh_thach);
       }
+    }
 
-      // Passive EXP (+80..200) & gentle bond (+5..15) for Staff per shop when claiming >= 100 LT (Tier B #1)
-      const staffRewardedIds = new Set();
-      for (const s of shops) {
-        const claimedThisShop = Number(s._claimed_lt_this_call || 0);
-        if (claimedThisShop < 100) continue;
-        const shopStaff = staffByShop.get(Number(s.shop_id)) || [];
-        for (const st of shopStaff) {
-          const sp = st.pet;
-          if (!sp || staffRewardedIds.has(Number(sp.pet_id))) continue;
-          staffRewardedIds.add(Number(sp.pet_id));
-          const hourEp = getVnHourEpoch(now);
-          const bondDelta = deterministicInt(`staff_bond:${uid}:${sp.pet_id}:${hourEp}`, 5, 15);
-          const expDelta = deterministicInt(`staff_exp:${uid}:${sp.pet_id}:${hourEp}`, 80, 200);
-          await atomicAddPetBondPoints(sp.pet_id, bondDelta, 12000, uid);
-          await atomicAddPetExp(sp.pet_id, expDelta, uid);
-          staffRewardNotes.push(`${sp.pet_name} (+${expDelta} EXP • +${bondDelta} Thiện Cảm)`);
-        }
+    // Passive EXP (+80..200) & gentle bond (+5..15) for Staff per shop when claiming >= 100 LT (Tier B #1)
+    const staffRewardedIds = new Set();
+    for (const s of targets) {
+      const claimedThisShop = Number(s._claimed_lt_this_call || 0);
+      if (claimedThisShop < 100) continue;
+      const shopStaff = staffByShop.get(Number(s.shop_id)) || [];
+      for (const st of shopStaff) {
+        const sp = st.pet;
+        if (!sp || staffRewardedIds.has(Number(sp.pet_id))) continue;
+        staffRewardedIds.add(Number(sp.pet_id));
+        const hourEp = getVnHourEpoch(now);
+        const bondDelta = deterministicInt(`staff_bond:${uid}:${sp.pet_id}:${hourEp}`, 5, 15);
+        const expDelta = deterministicInt(`staff_exp:${uid}:${sp.pet_id}:${hourEp}`, 80, 200);
+        await atomicAddPetBondPoints(sp.pet_id, bondDelta, 12000, uid);
+        await atomicAddPetExp(sp.pet_id, expDelta, uid);
+        staffRewardNotes.push(`${sp.pet_name} (+${expDelta} EXP • +${bondDelta} Thiện Cảm)`);
       }
     }
 
@@ -1616,6 +1638,10 @@ export async function upgradeShopAxis(userId, shopOrSlot, axisKey = 'eff', steps
   const normAxis = normalizeUpgradeAxis(axisKey);
   const axisMeta = QUANLI_AXIS_META[normAxis];
   if (!axisMeta) return { success: false, status: 200, error: 'INVALID_AXIS', message: 'Mục nâng cấp không hợp lệ (Hãy nhập: Hiệu suất, Danh tiếng hoặc Sức chứa).' };
+  const parsedSteps = parsePositiveSafeInt(steps, { min: 1, max: 10 });
+  if (!parsedSteps) {
+    return { success: false, status: 400, error: 'INVALID_STEPS', message: 'Số cấp nâng phải là số nguyên từ 1 đến 10.' };
+  }
 
   return withQuanliLock(uid, async () => {
     const now = options.now instanceof Date ? options.now : new Date();
@@ -1635,7 +1661,7 @@ export async function upgradeShopAxis(userId, shopOrSlot, axisKey = 'eff', steps
       return { success: false, status: 200, error: 'MAX_AXIS_LEVEL', message: `**${axisMeta.name}** đã đạt cấp tối đa **Lv.10/10**!` };
     }
 
-    const reqSteps = Math.max(1, Math.min(10 - curLv, Math.floor(Number(steps) || 1)));
+    const reqSteps = Math.min(10 - curLv, parsedSteps);
     const shopCfg = getShopCfgSafe();
     let totalCost = 0;
     for (let i = 0; i < reqSteps; i += 1) {
@@ -1653,21 +1679,21 @@ export async function upgradeShopAxis(userId, shopOrSlot, axisKey = 'eff', steps
     }
 
     const newLv = curLv + reqSteps;
-    const nextBal = Number(user.linh_thach || 0) - totalCost;
-    const nowIso = now.toISOString();
+    let resolvedNextBal = Number(user.linh_thach || 0) - totalCost;
 
     if (!supabase) {
-      user.linh_thach = nextBal;
+      user.linh_thach = resolvedNextBal;
       shop[axisMeta.field] = newLv;
     } else {
-      const ltRes = await adjustUserLinhThachAtomic(uid, -totalCost);
+      const ltRes = await adjustUserLinhThachAtomic(uid, -totalCost, { client: supabase });
       if (!ltRes.ok) return { success: false, status: 200, error: 'UPGRADE_SHOP_FAILED', message: 'Không thể trừ Linh Thạch khi nâng cấp quán.' };
       const { error: sErr } = await supabase.from('user_shops').update({ [axisMeta.field]: newLv }).eq('shop_id', shop.shop_id);
       if (sErr) {
-        await adjustUserLinhThachAtomic(uid, totalCost).catch(() => {});
+        await adjustUserLinhThachAtomic(uid, totalCost, { client: supabase }).catch(() => {});
         return { success: false, status: 200, error: 'UPGRADE_SHOP_FAILED', message: 'Không thể cập nhật cấp độ quán.' };
       }
       shop[axisMeta.field] = newLv;
+      resolvedNextBal = Number(ltRes.newBalance ?? resolvedNextBal);
     }
 
     const shopName = V20_SHOP_BY_ID[shop.shop_type]?.name || shop.shop_type;
@@ -1679,7 +1705,7 @@ export async function upgradeShopAxis(userId, shopOrSlot, axisKey = 'eff', steps
       old_level: curLv,
       new_level: newLv,
       cost_lt: totalCost,
-      user_linh_thach: nextBal,
+      user_linh_thach: resolvedNextBal,
       message: `${em(V20_SHOP_BY_ID[shop.shop_type]?.emoji_key, em('su_level_up'))} Nâng cấp **${shopName}** — **${axisMeta.name}**: \`Lv.${curLv}\` -> \`Lv.${newLv}\` (-**${totalCost.toLocaleString('vi-VN')} LT**).`,
     };
   });
@@ -2706,6 +2732,7 @@ export async function settleActivePetShoppingAndDiscontent(userId, options = {})
         user.linh_thach = Number(user.linh_thach || 0) + cashbackLt;
         profile.locked_pet_wallet_lt = Math.max(0, curLocked - spendLocked);
         pet.wallet_lt = Math.max(0, curWallet - spendWallet);
+        pet.grace_free_lt = Math.min(Number(pet.grace_free_lt || 0), pet.wallet_lt);
         pet.discontent = nextDiscontent;
         pet.total_spent_lt = Number(pet.total_spent_lt || 0) + paidTotal;
         pet.last_shopping_settled_at = settledTimestamp;
@@ -2840,7 +2867,7 @@ export async function onActivePetOrPowerChanged(userId, options = {}) {
   const now = options.now instanceof Date ? options.now : new Date();
   const dateKey = getQuanliVnDateKey(now);
 
-  try {
+  const exec = async () => {
     await settleUserShopsLazy(uid, now, { persist: true });
     if (options.newActivePetId) {
       await unassignPetFromStaffIfNeeded(uid, options.newActivePetId);
@@ -2848,7 +2875,7 @@ export async function onActivePetOrPowerChanged(userId, options = {}) {
     if (!options.skipOutgoingSettle) {
       await settleActivePetShoppingAndDiscontent(uid, {
         now,
-        skipLock: Boolean(options.skipLock),
+        skipLock: true,
         targetPetId: options.previousActivePetId || null,
       });
     }
@@ -2863,10 +2890,9 @@ export async function onActivePetOrPowerChanged(userId, options = {}) {
     }
     await invalidateDungeonCacheSafe(uid);
     return active;
-  } catch (err) {
-    console.warn('[quanliService.onActivePetOrPowerChanged]', err?.message || err);
-    return null;
-  }
+  };
+
+  return options.skipLock ? exec() : withQuanliLock(uid, exec);
 }
 
 /**
@@ -2907,14 +2933,18 @@ export async function refundPetWalletBeforeDelete(userId, petOrId, options = {})
     const refund = Math.max(0, Math.floor(Number(petRow?.wallet_lt || 0)));
     if (refund <= 0) return { refunded_lt: 0, pet_id: petId };
 
-    const { data: userRow, error: uReadErr } = await supabase.from('users').select('linh_thach').eq('user_id', uid).maybeSingle();
-    if (uReadErr) throw uReadErr;
-    if (userRow) {
-      const { error: uErr } = await supabase.from('users').update({ linh_thach: Number(userRow.linh_thach || 0) + refund, updated_at: new Date().toISOString() }).eq('user_id', uid);
-      if (uErr) throw uErr;
-      const { error: pErr } = await supabase.from('user_pets').update({ wallet_lt: 0 }).eq('pet_id', petId);
-      if (pErr) throw pErr;
+    const { error: pErr } = await supabase
+      .from('user_pets')
+      .update({ wallet_lt: 0, grace_free_lt: 0 })
+      .eq('pet_id', petId)
+      .eq('user_id', uid);
+    if (pErr) throw pErr;
+    const ltRes = await adjustUserLinhThachAtomic(uid, refund, { client: supabase });
+    if (!ltRes?.ok) {
+      await supabase.from('user_pets').update({ wallet_lt: refund }).eq('pet_id', petId).eq('user_id', uid).catch(() => {});
+      throw new Error(ltRes?.error || 'REFUND_PET_WALLET_FAILED');
     }
+    if (typeof petRow === 'object' && petRow) petRow.wallet_lt = 0;
     return { refunded_lt: refund, pet_id: petId };
   };
   return options.skipLock ? exec() : withQuanliLock(uid, exec);
@@ -3087,36 +3117,41 @@ export async function getQuanliHub(userId, options = {}) {
   const uid = sanitizeUserId(userId);
   if (!uid) return { success: false, status: 200, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
 
-  const now = options.now instanceof Date ? options.now : new Date();
-  const [user, profile, pets, shops] = await Promise.all([
-    supabase
-      ? ensureUserInitialized(uid, {
-          username: pickCleanDisplayValue(options.username, options.fallbackUsername),
-          avatarUrl: pickCleanDisplayValue(options.avatarUrl),
-        }).then((r) => r?.user || loadUserRow(uid))
-      : loadUserRow(uid),
-    ensureAndLoadProfile(uid),
-    loadUserPets(uid),
-    loadUserShops(uid),
-  ]);
-  if (!user) return { success: false, status: 200, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ tu sĩ.' };
-
-  // Lazy catch-up for shops and active pet
-  let staffByShop = null;
-  if (!options.skipSettle) {
-    const [shopSettleRes] = await Promise.all([
-      shops.length > 0
-        ? settleUserShopsLazy(uid, now, { profile, pets, shops, persist: true })
-        : Promise.resolve(null),
-      settleActivePetShoppingAndDiscontent(uid, { now, user, profile, pets }).catch(() => {}),
+  const runHub = async () => {
+    const now = options.now instanceof Date ? options.now : new Date();
+    const [user, profile, pets, shops] = await Promise.all([
+      supabase
+        ? ensureUserInitialized(uid, {
+            username: pickCleanDisplayValue(options.username, options.fallbackUsername),
+            avatarUrl: pickCleanDisplayValue(options.avatarUrl),
+          }).then((r) => r?.user || loadUserRow(uid))
+        : loadUserRow(uid),
+      ensureAndLoadProfile(uid),
+      loadUserPets(uid),
+      loadUserShops(uid),
     ]);
-    if (shopSettleRes?.staffByShop) {
-      staffByShop = shopSettleRes.staffByShop;
+    if (!user) return { success: false, status: 200, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ tu sĩ.' };
+
+    // Lazy catch-up for shops and active pet (sequential inside lock)
+    let staffByShop = null;
+    if (!options.skipSettle) {
+      const shopSettleRes = shops.length > 0
+        ? await settleUserShopsLazy(uid, now, { profile, pets, shops, persist: true })
+        : null;
+      await settleActivePetShoppingAndDiscontent(uid, { now, user, profile, pets, skipLock: true }).catch(() => {});
+      if (shopSettleRes?.staffByShop) {
+        staffByShop = shopSettleRes.staffByShop;
+      }
     }
-  }
-  if (!staffByShop) {
-    staffByShop = await loadShopStaffMap(shops, pets);
-  }
+    if (!staffByShop) {
+      staffByShop = await loadShopStaffMap(shops, pets);
+    }
+    return { user, profile, pets, shops, staffByShop, now };
+  };
+
+  const ctx = options.skipSettle ? await runHub() : await withQuanliLock(uid, runHub);
+  if (!ctx?.user) return ctx;
+  const { user, profile, pets, shops, staffByShop, now } = ctx;
   const shopCfg = getShopCfgSafe();
   const season = getCurrentQuanliSeason(now, shopCfg.seasonOverride);
   const weeklyTrend = getWeeklyHotTrend(now);
@@ -3283,6 +3318,7 @@ export async function maintainShop(userId, shopOrSlot = null, options = {}) {
     }
 
     const nextBal = bal - totalCost;
+    let resolvedBal = nextBal;
     if (!supabase) {
       user.linh_thach = nextBal;
       for (const { shop: s } of details) {
@@ -3290,12 +3326,39 @@ export async function maintainShop(userId, shopOrSlot = null, options = {}) {
         s.last_maintained_at = nowIso;
       }
     } else {
-      const ltRes = await adjustUserLinhThachAtomic(uid, -totalCost);
+      const ltRes = await adjustUserLinhThachAtomic(uid, -totalCost, { client: supabase });
       if (!ltRes.ok) {
         return { success: false, status: 200, error: 'INSUFFICIENT_FUNDS', cost_lt: totalCost, message: 'Không đủ Linh Thạch để bảo dưỡng.' };
       }
+      resolvedBal = Number(ltRes.newBalance ?? nextBal);
+      for (let idx = 0; idx < details.length; idx += 1) {
+        const { shop: s } = details[idx];
+        const { error: mErr } = await supabase
+          .from('user_shops')
+          .update({ condition_pct: 100, last_maintained_at: nowIso })
+          .eq('shop_id', s.shop_id);
+        if (mErr) {
+          await adjustUserLinhThachAtomic(uid, totalCost, { client: supabase }).catch(() => {});
+          for (let j = 0; j < idx; j += 1) {
+            const prevShop = details[j].shop;
+            await supabase
+              .from('user_shops')
+              .update({
+                condition_pct: prevShop.condition_pct ?? 100,
+                last_maintained_at: prevShop.last_maintained_at || nowIso,
+              })
+              .eq('shop_id', prevShop.shop_id)
+              .catch(() => {});
+          }
+          return {
+            success: false,
+            status: 500,
+            error: 'MAINTAIN_SHOP_FAILED',
+            message: 'Lỗi cập nhật trạng thái bảo dưỡng quán, đã hoàn lại Linh Thạch.',
+          };
+        }
+      }
       for (const { shop: s } of details) {
-        await supabase.from('user_shops').update({ condition_pct: 100, last_maintained_at: nowIso }).eq('shop_id', s.shop_id);
         s.condition_pct = 100;
         s.last_maintained_at = nowIso;
       }
@@ -3306,8 +3369,8 @@ export async function maintainShop(userId, shopOrSlot = null, options = {}) {
       status: 200,
       maintained_count: details.length,
       cost_lt: totalCost,
-      linh_thach: nextBal,
-      message: `${em('su_enchant_anvil', em('su_sparkle'))} Đã **Bảo Dưỡng ${details.length} quán** về **100% Khang Trang** (+3% LT & +5% Khách Quý)!\n• Chi phí: **-${totalCost.toLocaleString('vi-VN')} LT** *(Còn **${nextBal.toLocaleString('vi-VN')} LT**)*`,
+      linh_thach: resolvedBal,
+      message: `${em('su_enchant_anvil', em('su_sparkle'))} Đã **Bảo Dưỡng ${details.length} quán** về **100% Khang Trang** (+3% LT & +5% Khách Quý)!\n• Chi phí: **-${totalCost.toLocaleString('vi-VN')} LT** *(Còn **${resolvedBal.toLocaleString('vi-VN')} LT**)*`,
     };
   });
 }
@@ -3346,8 +3409,10 @@ export async function performQuanliAction(userId, payload = {}) {
     case 'unlock':
       return unlockShopSlot(uid, payload.slot_index, payload.shop_type, payload);
     case 'upgrade':
-    case 'upgrade_axis':
-      return upgradeShopAxis(uid, shopTarget, payload.axis || 'eff', payload.steps || 1, payload);
+    case 'upgrade_axis': {
+      const rawSteps = (payload.steps !== undefined && payload.steps !== null && payload.steps !== '') ? payload.steps : 1;
+      return upgradeShopAxis(uid, shopTarget, payload.axis || 'eff', rawSteps, payload);
+    }
     case 'renovate':
     case 'switch_shop':
       return switchShopType(uid, shopTarget, payload.new_shop_type || payload.shop_type, payload);

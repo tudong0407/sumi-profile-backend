@@ -37,6 +37,18 @@ export const SECONDARY_UNIQUE_COLS_BY_TABLE = {
   tea_sessions: [['session_key']],
 };
 
+const MYTHIC_OWNER_ITEM_IDS = new Set([
+  'weapon_mythic_1',
+  'weapon_mythic_2',
+  'weapon_mythic_3',
+  'gem_mythic_1',
+  'gem_mythic_2',
+  'gem_mythic_3',
+  'soul_mythic_1',
+  'soul_mythic_2',
+  'soul_mythic_3',
+]);
+
 // Tables with predicate-scoped partial unique indexes outside PK
 export const PARTIAL_UNIQUE_INDEXES_BY_TABLE = {
   explorer_expeditions: [{ cols: ['user_id'], matches: (r) => String(r?.status || '') === 'active' }],
@@ -45,7 +57,12 @@ export const PARTIAL_UNIQUE_INDEXES_BY_TABLE = {
     { cols: ['entity_kind', 'entity_id'], matches: (r) => r?.is_unique === true },
   ],
   user_pets: [{ cols: ['pet_type'], matches: (r) => r?.is_unique === true }],
-  user_pet_items: [{ cols: ['item_id'], matches: (r) => r?.is_unique === true }],
+  user_pet_items: [
+    {
+      cols: ['item_id'],
+      matches: (r) => r?.is_unique === true || MYTHIC_OWNER_ITEM_IDS.has(String(r?.item_id || '')),
+    },
+  ],
   user_roles: [{ cols: ['user_id', 'equipped_slot'], matches: (r) => r?.equipped_slot !== null && r?.equipped_slot !== undefined }],
 };
 
@@ -122,6 +139,16 @@ export function isVacatingRow(_tableName, op, row) {
   if (row.is_active === false) return true;
   if (Object.prototype.hasOwnProperty.call(row, 'equipped_slot') && row.equipped_slot === null) return true;
   if (Object.prototype.hasOwnProperty.call(row, 'equipped_to_pet') && row.equipped_to_pet === null) return true;
+  return false;
+}
+
+function isSlotClaimingRow(row) {
+  if (!row || typeof row !== 'object') return false;
+  if (row.is_equipped === true) return true;
+  if (row.is_active === true) return true;
+  if (row.status === 'active') return true;
+  if (Object.prototype.hasOwnProperty.call(row, 'equipped_slot') && row.equipped_slot !== null && row.equipped_slot !== undefined) return true;
+  if (Object.prototype.hasOwnProperty.call(row, 'equipped_to_pet') && row.equipped_to_pet !== null && row.equipped_to_pet !== undefined) return true;
   return false;
 }
 
@@ -205,12 +232,15 @@ export function deduplicateSyncChanges(changes = [], options = {}) {
       continue;
     }
 
+    const claiming = isSlotClaimingRow(cloned.row_json);
     let firstVacateSeq = prev?.firstVacateSeq ?? null;
-    if (firstVacateSeq === null && vacating) {
+    if (claiming) {
+      firstVacateSeq = null;
+    } else if (firstVacateSeq === null && vacating) {
       firstVacateSeq = entrySeq;
     }
 
-    const preserveEarlySort = prev && prev.firstVacateSeq !== null;
+    const preserveEarlySort = Boolean(prev && firstVacateSeq !== null);
     bucket.latest = {
       record: cloned,
       sortMerge: preserveEarlySort ? Math.min(prev.sortMerge, entryMerge) : entryMerge,
@@ -333,13 +363,9 @@ export function planCrashTailRevertAndReplay({
         const tupleKey = buildSecondaryUniqueTupleKey(entry.table_name, cols, entry.lastRow);
         return tupleKey && remoteUpsertUniqueTuples.has(tupleKey);
       });
-      const partialRules = PARTIAL_UNIQUE_INDEXES_BY_TABLE[entry.table_name] || [];
-      const collidesPartial = partialRules.some((rule, ruleIdx) => {
-        if (!rule.matches(entry.lastRow)) return false;
-        const tupleKey = buildSecondaryUniqueTupleKey(entry.table_name, rule.cols, entry.lastRow, ruleIdx);
-        return tupleKey && remoteUpsertUniqueTuples.has(tupleKey);
-      });
-      if (collidesUnconditional || collidesPartial) {
+      // Only emit destructive DELETE on !hadInsert for unconditional secondary UNIQUE collisions.
+      // Partial-unique collisions on pre-crash updated rows are neutralized in Stage 3 without deleting the row.
+      if (collidesUnconditional) {
         revertLocalTailPks.push({
           table_name: entry.table_name,
           pk_json: entry.pk_json,
@@ -409,9 +435,10 @@ function getOrCreatePgPool(connectionString) {
 export function createLocalPgStore({
   localPgUrl = resolveLocalPgUrl(),
   nodeName = resolveNodeRole(),
+  pool: customPool = null,
 } = {}) {
-  if (!localPgUrl) return null;
-  const pool = getOrCreatePgPool(localPgUrl);
+  if (!customPool && !localPgUrl) return null;
+  const pool = customPool || getOrCreatePgPool(localPgUrl);
   let lockClient = null;
 
   return {
@@ -427,7 +454,7 @@ export function createLocalPgStore({
         client.release();
         return false;
       } catch (err) {
-        client.release();
+        client.release(err);
         throw err;
       }
     },
@@ -436,10 +463,14 @@ export function createLocalPgStore({
       if (!lockClient) return;
       const client = lockClient;
       lockClient = null;
+      let releaseErr = null;
       try {
         await client.query('SELECT pg_advisory_unlock($1);', [SYNC_ADVISORY_LOCK_KEY]);
+      } catch (err) {
+        releaseErr = err;
+        throw err;
       } finally {
-        client.release();
+        client.release(releaseErr || undefined);
       }
     },
 
@@ -701,7 +732,8 @@ async function pushPendingToTargets({
   const targetResults = {};
 
   for (const [targetName, candidateUrls] of Object.entries(targets)) {
-    let cursor = Math.max(0, Number(lastPushSeq[targetName] || 0));
+    const rawCursor = Number(lastPushSeq[targetName]);
+    let cursor = Number.isFinite(rawCursor) && rawCursor >= 0 ? rawCursor : 0;
     let pushedCount = 0;
     let targetErr = null;
 
@@ -715,14 +747,13 @@ async function pushPendingToTargets({
       const batchMaxSeq = Math.max(cursor, ...rawRows.map((r) => Number(r.seq || 0)));
 
       try {
-        const payloadChanges = (nodeRole === 'tuf' && targetName === 'supa')
-          ? compacted.map((r) => ({
-              ...r,
-              origin_node: r.origin_node || 'tuf',
-              origin_seq: r.origin_seq ?? r.seq,
-              ...(r.created_at ? { created_at: r.created_at } : {}),
-            }))
-          : compacted;
+        const enrichedChanges = compacted.map((r) => ({
+          ...r,
+          ...(nodeRole === 'tuf' && targetName === 'supa' ? { origin_node: r.origin_node || 'tuf' } : {}),
+          origin_seq: r.origin_seq ?? r.seq,
+          ...(r.created_at ? { created_at: r.created_at } : {}),
+        }));
+        const payloadChanges = reindexSyncChangesSeq(enrichedChanges);
         const applyPayload = {
           p_changes: payloadChanges,
           p_sequences: pulled.sequences || {},
@@ -964,7 +995,8 @@ async function pullAllRemoteChanges(candidateUrls, afterSeq, { supabaseKey, fetc
     const remoteHead = Number(payload.headSeq ?? 0);
 
     // Important #6: Peer DB reinstalled / sequence reset -> reset afterSeq = 0 and re-pull
-    if (!resetAttempted && cursor > 0 && remoteHead > 0 && remoteHead < cursor) {
+    const hasHeadSeq = payload.headSeq !== undefined && payload.headSeq !== null && Number.isFinite(Number(payload.headSeq));
+    if (!resetAttempted && cursor > 0 && hasHeadSeq && remoteHead >= 0 && remoteHead < cursor) {
       cursor = 0;
       headSeq = 0;
       collected.length = 0;
@@ -995,32 +1027,66 @@ async function pullAllRemoteChanges(candidateUrls, afterSeq, { supabaseKey, fetc
   return { rows: collected, cursor, headSeq, sequences: latestSequences };
 }
 
+function parseUtcMicrosKey(rawTs) {
+  const str = String(rawTs || '').trim();
+  if (!str) return null;
+  const ms = Date.parse(str);
+  if (!Number.isFinite(ms)) return null;
+  const fracMatch = str.match(/\.(\d+)/);
+  const padded = fracMatch ? fracMatch[1].padEnd(6, '0').slice(0, 6) : '000000';
+  const subMsMicros = Number(padded.slice(3, 6)) || 0;
+  return { ms, subMsMicros };
+}
+
+function buildChangeVersionKey(row) {
+  const pkKey = canonicalChangePkKey(row?.table_name, row?.pk_json);
+  const op = String(row?.op || '').trim().toUpperCase();
+  const originNode = String(row?.origin_node || '').trim().toLowerCase();
+  const originSeq = row?.origin_seq ?? '';
+  const rowKey = canonicalObjectKey(row?.row_json ?? null);
+  return `${pkKey}::${op}::${originNode}::${originSeq}::${rowKey}`;
+}
+
 function sortAndTagRemoteRows(pulledByTarget) {
   const allRemoteRows = Object.values(pulledByTarget).flat();
   allRemoteRows.sort((a, b) => {
-    const ca = a.created_at || '';
-    const cb = b.created_at || '';
-    const ta = ca ? Date.parse(ca) : NaN;
-    const tb = cb ? Date.parse(cb) : NaN;
-    if (Number.isFinite(ta) && Number.isFinite(tb)) {
-      if (ta !== tb) return ta - tb;
+    const ka = parseUtcMicrosKey(a.created_at);
+    const kb = parseUtcMicrosKey(b.created_at);
+    if (ka && kb) {
+      if (ka.ms !== kb.ms) return ka.ms - kb.ms;
+      if (ka.subMsMicros !== kb.subMsMicros) return ka.subMsMicros - kb.subMsMicros;
+    } else if (ka || kb) {
+      return ka ? 1 : -1;
+    } else {
+      const ca = String(a.created_at || '');
+      const cb = String(b.created_at || '');
       if (ca !== cb) return ca < cb ? -1 : 1;
-    } else if (ca !== cb) {
-      return ca < cb ? -1 : 1;
     }
+    const oa = String(a.origin_node || '').trim().toLowerCase();
+    const ob = String(b.origin_node || '').trim().toLowerCase();
+    if (oa !== ob) return oa < ob ? -1 : 1;
     const sa = Number(a.origin_seq ?? a.seq ?? 0);
     const sb = Number(b.origin_seq ?? b.seq ?? 0);
-    return sa - sb;
+    if (sa !== sb) return sa - sb;
+    return Number(a.seq ?? 0) - Number(b.seq ?? 0);
   });
   const winningTargetByPk = new Map();
+  const holdingTargetsByVersion = new Map();
   allRemoteRows.forEach((row, idx) => {
     row._mergeOrder = idx;
     if (row._sourceTarget) {
       winningTargetByPk.set(canonicalChangePkKey(row.table_name, row.pk_json), row._sourceTarget);
+      const vKey = buildChangeVersionKey(row);
+      let set = holdingTargetsByVersion.get(vKey);
+      if (!set) {
+        set = new Set();
+        holdingTargetsByVersion.set(vKey, set);
+      }
+      set.add(row._sourceTarget);
     }
     delete row._sourceTarget;
   });
-  return { allRemoteRows, winningTargetByPk };
+  return { allRemoteRows, winningTargetByPk, holdingTargetsByVersion };
 }
 
 function resolveTufAdminUrl(explicitUrl) {
@@ -1156,7 +1222,8 @@ export async function runLegacyStartupCatchup({
     let reachableTargetCount = 0;
 
     for (const [targetName, candidateUrls] of Object.entries(resolvedTargets)) {
-      const afterSeq = Number(prevRemoteCursors[targetName] || 0);
+      const rawAfter = Number(prevRemoteCursors[targetName]);
+      const afterSeq = Number.isFinite(rawAfter) && rawAfter >= 0 ? rawAfter : 0;
       try {
         const pulled = await pullAllRemoteChanges(candidateUrls, afterSeq, { supabaseKey, fetchImpl });
         reachableTargetCount += 1;
@@ -1213,26 +1280,48 @@ export async function runLegacyStartupCatchup({
       };
     }
 
-    const { allRemoteRows, winningTargetByPk } = sortAndTagRemoteRows(pulledByTarget);
+    const { allRemoteRows, winningTargetByPk, holdingTargetsByVersion } = sortAndTagRemoteRows(pulledByTarget);
 
-    const lastCleanSyncedSeq = Math.max(0, ...Object.values(lastPushSeq).map((v) => Number(v || 0)));
-    const localTailPull = await store.pullLocalChanges(lastCleanSyncedSeq, 5000);
+    const validPushSeqs = Object.values(lastPushSeq)
+      .map((v) => Number(v))
+      .filter((n) => Number.isFinite(n) && n >= 0);
+    const lastCleanSyncedSeq = validPushSeqs.length > 0 ? Math.max(0, ...validPushSeqs) : 0;
+    const legacyTailRows = [];
+    let tailCursor = lastCleanSyncedSeq;
+    let legacyHeadSeq = 0;
+    for (let page = 0; page < 100; page += 1) {
+      const pageRes = await store.pullLocalChanges(tailCursor, 5000);
+      legacyHeadSeq = Math.max(legacyHeadSeq, Number(pageRes?.headSeq || 0));
+      const pageRows = Array.isArray(pageRes?.rows) ? pageRes.rows : [];
+      if (pageRows.length === 0) break;
+      legacyTailRows.push(...pageRows);
+      const nextTailCursor = Math.max(
+        tailCursor,
+        Number(pageRes?.maxSeq ?? pageRows[pageRows.length - 1]?.seq ?? tailCursor),
+      );
+      if (!pageRes?.hasMore || nextTailCursor <= tailCursor) break;
+      tailCursor = nextTailCursor;
+    }
     const localHeadPull = await store.pullLocalChanges(0, 1);
-    let legacyHeadSeq = Math.max(Number(localHeadPull.headSeq || 0), Number(localTailPull.headSeq || 0));
-    const legacyTailRows = Array.isArray(localTailPull.rows) ? localTailPull.rows : [];
+    legacyHeadSeq = Math.max(legacyHeadSeq, Number(localHeadPull?.headSeq || 0));
 
     let applyResult = null;
     let revertedTailCount = 0;
     let appliedRemoteCount = 0;
     let appliedBulkSequences = {};
 
-    const crossConvergePeers = async (changes, winningMap, sequences) => {
+    const crossConvergePeers = async (changes, winningMap, holdingMap, sequences) => {
       if (reachableTargetCount <= 1 || changes.length === 0) return;
       for (const [targetName, candidateUrls] of Object.entries(resolvedTargets)) {
         if (targetErrors[targetName]) continue;
-        const rawCross = changes.filter(
-          (c) => winningMap.get(canonicalChangePkKey(c.table_name, c.pk_json)) !== targetName,
-        );
+        const rawCross = changes.filter((c) => {
+          const rowOrigin = String(c.origin_node || '').trim().toLowerCase();
+          if (rowOrigin && rowOrigin === targetName) return false;
+          if (winningMap.get(canonicalChangePkKey(c.table_name, c.pk_json)) === targetName) return false;
+          const holders = holdingMap?.get(buildChangeVersionKey(c));
+          if (holders && holders.has(targetName)) return false;
+          return true;
+        });
         if (rawCross.length > 0) {
           await callRemoteRpc(
             candidateUrls,
@@ -1253,7 +1342,9 @@ export async function runLegacyStartupCatchup({
       const basePushSeq = { ...(parseJsonField(latestStateRow?.last_push_seq) || lastPushSeq) };
       const bumpedPushSeq = { ...basePushSeq };
       for (const targetName of new Set(['tuf', 'supa', ...Object.keys(resolvedTargets)])) {
-        bumpedPushSeq[targetName] = Math.max(Number(bumpedPushSeq[targetName] || 0), headSeqToBump);
+        const prevVal = Number(bumpedPushSeq[targetName]);
+        const safePrev = Number.isFinite(prevVal) && prevVal >= 0 ? prevVal : 0;
+        bumpedPushSeq[targetName] = Math.max(safePrev, headSeqToBump);
       }
       await store.updateSyncState({
         last_push_seq: bumpedPushSeq,
@@ -1266,7 +1357,21 @@ export async function runLegacyStartupCatchup({
       });
     };
 
+    const remoteCursorsChanged = Object.keys(newRemoteCursors).some(
+      (k) => newRemoteCursors[k] !== prevRemoteCursors[k],
+    );
+
     if (allRemoteRows.length === 0 && remoteActiveWriter === 'legacy') {
+      if (remoteCursorsChanged) {
+        await store.updateSyncState({
+          meta: {
+            ...localMeta,
+            remote_cursors: newRemoteCursors,
+            last_catchup_at: new Date().toISOString(),
+            last_catchup_reason: reason,
+          },
+        });
+      }
       // No failover occurred while Legacy was offline; push any pending unsent local tail forward!
       if (legacyTailRows.length > 0 && reachableTargetCount > 0) {
         const reachableOnlyTargets = Object.fromEntries(
@@ -1302,7 +1407,7 @@ export async function runLegacyStartupCatchup({
       }
 
       // Cross-converge reachable targets (e.g. SUPA-only rows -> TUF and TUF-only rows -> SUPA)
-      await crossConvergePeers(plan.applyRemoteChanges, winningTargetByPk, mergedSequences);
+      await crossConvergePeers(plan.applyRemoteChanges, winningTargetByPk, holdingTargetsByVersion, mergedSequences);
 
       // Critical 2: Mark superseded crash-tail local seqs across ALL targets (even errored ones)
       // so reverted crash-tail logs never replay forward when an offline peer recovers.
@@ -1393,7 +1498,7 @@ export async function runLegacyStartupCatchup({
         }
       }
 
-      const { allRemoteRows: tailRemoteRows, winningTargetByPk: tailWinningTargetByPk } =
+      const { allRemoteRows: tailRemoteRows, winningTargetByPk: tailWinningTargetByPk, holdingTargetsByVersion: tailHoldingMap } =
         sortAndTagRemoteRows(tailPulledByTarget);
       const tailApplyChanges = deduplicateSyncChanges(tailRemoteRows);
       const tailMergedSequences = mergeMaxSequences(tailSequencesList);
@@ -1409,7 +1514,7 @@ export async function runLegacyStartupCatchup({
           revertDeletes: [],
         });
         appliedRemoteCount += reindexedTailChanges.length;
-        await crossConvergePeers(tailApplyChanges, tailWinningTargetByPk, tailMergedSequences);
+        await crossConvergePeers(tailApplyChanges, tailWinningTargetByPk, tailHoldingMap, tailMergedSequences);
 
         if (typeof store.pullLocalChanges === 'function') {
           const postTailHead = await store.pullLocalChanges(0, 1);

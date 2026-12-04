@@ -13,6 +13,8 @@
 import crypto from 'node:crypto';
 import { supabase as _supabase } from '../config/supabase.js';
 import { withGlobalUserLock } from '../utils/userMutex.js';
+import { adjustUserLinhThachAtomic } from '../utils/atomicLedger.js';
+import { ASSET_CDN_BASE_URL } from '../data/catalog.js';
 let supabase = _supabase;
 import { em, uiEm } from '../config/emojiHelper.js';
 import { sanitizeUserId, ensureUserInitialized, pickCleanDisplayValue } from './profileService.js';
@@ -32,8 +34,8 @@ export const TEA_BASE_LT_MIN = 200;
 export const TEA_BASE_LT_MAX = 300;
 export const TEA_LUCK_LT_MULT = 5;
 export const TEA_SESSION_TTL_MS = 2 * 60 * 1000;
-export const TEA_POT_IMAGE_URL = 'https://cdn.thodong.com/v1_7_1_mini/tea_ceremony_pot.webp?v=3';
-export const TEA_CHEERS_IMAGE_URL = 'https://cdn.thodong.com/v1_7_1_mini/tea_cup_cheers.webp?v=3';
+export const TEA_POT_IMAGE_URL = `${ASSET_CDN_BASE_URL}/v1_7_1_mini/tea_ceremony_pot.webp?v=3`;
+export const TEA_CHEERS_IMAGE_URL = `${ASSET_CDN_BASE_URL}/v1_7_1_mini/tea_cup_cheers.webp?v=3`;
 
 const memTeaStore = {
   users: new Map(),
@@ -95,9 +97,10 @@ async function getDailyTeaRecord(userId, dateKey) {
 
 async function upsertDailyTeaRecord(record, nowIso) {
   if (supabase) {
-    await supabase
+    const { error } = await supabase
       .from('user_tea_daily')
       .upsert({ ...record, updated_at: nowIso }, { onConflict: 'user_id,date_key' });
+    if (error) throw new Error(`Upsert user_tea_daily failed: ${error.message}`);
     return;
   }
   memTeaStore.daily.set(`${record.user_id}:${record.date_key}`, { ...record, updated_at: nowIso });
@@ -107,12 +110,17 @@ async function creditUserLt(userId, deltaLt, nowIso, displayOpts = {}) {
   const gain = Math.max(0, Math.round(Number(deltaLt) || 0));
   if (supabase) {
     const { user } = await ensureUserInitialized(userId, displayOpts);
-    const nextBal = Number(user?.linh_thach || 0) + gain;
-    await supabase
-      .from('users')
-      .update({ linh_thach: nextBal, updated_at: nowIso })
-      .eq('user_id', userId);
-    return { balance: nextBal, username: user?.username || displayOpts.username || `Tu sĩ ${userId}` };
+    if (gain <= 0) {
+      return { balance: Number(user?.linh_thach || 0), username: user?.username || displayOpts.username || `Tu sĩ ${userId}` };
+    }
+    const ltRes = await adjustUserLinhThachAtomic(userId, gain, { client: supabase });
+    if (!ltRes.ok) {
+      throw new Error(`Tea credit LT failed: ${ltRes.error || 'UNKNOWN'}`);
+    }
+    return {
+      balance: Number(ltRes.newBalance ?? (Number(user?.linh_thach || 0) + gain)),
+      username: user?.username || displayOpts.username || `Tu sĩ ${userId}`,
+    };
   }
   const cur = memTeaStore.users.get(userId) || { user_id: userId, username: displayOpts.username || `TuSi_${userId}`, linh_thach: 0 };
   cur.linh_thach = Number(cur.linh_thach || 0) + gain;
@@ -288,19 +296,30 @@ export async function joinTeaPot(sessionKeyOrId, guestUserId, opts = {}) {
   const dateKey = getVnDateKey(now);
   const nowIso = now.toISOString();
 
-  return withTeaLock([`pot:${rawKey}`, cleanGuestId], async () => {
-    let session = null;
+  async function loadTeaSession(keyStr) {
     if (supabase) {
-      const q = /^\d+$/.test(rawKey)
-        ? supabase.from('tea_sessions').select('*').eq('id', Number(rawKey)).maybeSingle()
-        : supabase.from('tea_sessions').select('*').eq('session_key', rawKey).maybeSingle();
+      const q = /^\d+$/.test(keyStr)
+        ? supabase.from('tea_sessions').select('*').eq('id', Number(keyStr)).maybeSingle()
+        : supabase.from('tea_sessions').select('*').eq('session_key', keyStr).maybeSingle();
       const { data } = await q;
-      session = data || null;
-    } else {
-      session = memTeaStore.sessions.get(rawKey)
-        || Array.from(memTeaStore.sessions.values()).find((s) => String(s.id) === rawKey)
-        || null;
+      return data || null;
     }
+    return memTeaStore.sessions.get(keyStr)
+      || Array.from(memTeaStore.sessions.values()).find((s) => String(s.id) === keyStr)
+      || null;
+  }
+
+  const preSession = await loadTeaSession(rawKey);
+  if (!preSession) {
+    return { success: false, status: 200, error: 'TEA_SESSION_NOT_FOUND', message: 'Không tìm thấy ấm trà này hoặc phiên đã đóng.' };
+  }
+
+  const normalizedPotKey = `pot:${preSession.session_key || rawKey}`;
+  const hostId = String(preSession.host_user_id || '').trim();
+  const lockKeys = hostId ? [cleanGuestId, hostId, normalizedPotKey] : [cleanGuestId, normalizedPotKey];
+
+  return withTeaLock(lockKeys, async () => {
+    const session = await loadTeaSession(preSession.session_key || rawKey);
 
     if (!session) {
       return { success: false, status: 200, error: 'TEA_SESSION_NOT_FOUND', message: 'Không tìm thấy ấm trà này hoặc phiên đã đóng.' };

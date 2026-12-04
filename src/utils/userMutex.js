@@ -40,7 +40,10 @@ async function acquireSingleLock(key, priority = false) {
   }
 
   state.active = true;
+  let released = false;
   return () => {
+    if (released) return;
+    released = true;
     const next = state.queue.shift();
     if (next) {
       next.resolve();
@@ -67,6 +70,13 @@ export async function withGlobalUserLock(userIds, fn, opts = {}) {
   const needed = held ? normalized.filter((id) => !held.has(id)) : normalized;
   if (needed.length === 0) {
     return await fn();
+  }
+  if (held && held.size > 0) {
+    for (const h of held) {
+      if (h > needed[0]) {
+        throw new Error('LOCK_ORDER_VIOLATION');
+      }
+    }
   }
 
   const priority = Boolean(opts?.priority);
@@ -120,5 +130,5 @@ export function parsePositiveSafeInt(raw, { min = 1, max = Number.MAX_SAFE_INTEG
 
   if (!Number.isSafeInteger(n)) return null;
   if (n < min || n > max) return null;
-  return n;
+  return n === 0 ? 0 : n;
 }

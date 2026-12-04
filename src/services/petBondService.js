@@ -15,6 +15,8 @@ import { em, uiEm, petEmoji } from '../config/emojiHelper.js';
 import { getVnDateKey } from './luckAndFortuneService.js';
 import { sanitizeUserId, ensureUserInitialized, pickCleanDisplayValue } from './profileService.js';
 import { invalidateInventoryCache } from './inventoryService.js';
+import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
+import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 import {
   PET_BOND_INTERACT_DAILY_MAX,
   PET_BOND_INTERACT_POINTS,
@@ -74,8 +76,6 @@ function computeRuntimeBondBuffs(tier, petOrType = null, isEvolved = false) {
     companionEvoChancePct,
   };
 }
-
-const bondLocks = new Map();
 
 // Offline in-memory test store (khi chạy unit test với seedUsers)
 const memBondStore = {
@@ -156,22 +156,6 @@ export function __getMemBondStore() {
 
 export function isPetBondTestMode() {
   return !supabase;
-}
-
-async function withBondLock(userId, fn) {
-  const k = String(userId || '');
-  const prev = bondLocks.get(k) || Promise.resolve();
-  let release;
-  const cur = new Promise((r) => { release = r; });
-  const queued = prev.then(() => cur);
-  bondLocks.set(k, queued);
-  await prev;
-  try {
-    return await fn();
-  } finally {
-    release();
-    if (bondLocks.get(k) === queued) bondLocks.delete(k);
-  }
 }
 
 function randomInt(min, max, rng = Math.random) {
@@ -319,8 +303,8 @@ async function persistUserPatch(userId, userObj, patch) {
 }
 
 async function grantInventoryItem(userId, itemId, qtyDelta, itemCategory = 'material') {
-  const delta = Math.floor(Number(qtyDelta) || 0);
-  if (delta === 0 || !itemId) return 0;
+  const delta = Math.trunc(Number(qtyDelta));
+  if (!Number.isSafeInteger(delta) || delta === 0 || !itemId) return 0;
 
   if (!supabase) {
     const bag = memBondStore.inventory.get(userId) || {};
@@ -330,34 +314,14 @@ async function grantInventoryItem(userId, itemId, qtyDelta, itemCategory = 'mate
     return next;
   }
 
-  const nowIso = new Date().toISOString();
-  const { data: ex } = await supabase
-    .from('user_inventory')
-    .select('quantity')
-    .eq('user_id', userId)
-    .eq('item_id', itemId)
-    .maybeSingle();
-
-  const cur = Number(ex?.quantity || 0);
-  const next = Math.max(0, cur + delta);
-  if (next <= 0) {
-    if (ex) {
-      const { error: delErr } = await supabase.from('user_inventory').delete().eq('user_id', userId).eq('item_id', itemId);
-      if (delErr) throw new Error(`Delete user_inventory failed: ${delErr.message}`);
-      invalidateInventoryCache(userId);
-    }
-    return 0;
+  const res = await adjustInventoryQtyAtomic(userId, itemId, itemCategory, delta, null, { client: supabase });
+  if (!res.ok) {
+    const err = new Error(`Adjust user_inventory failed: ${res.error || 'UNKNOWN'}`);
+    err.code = res.error;
+    throw err;
   }
-  const { error: upErr } = await supabase.from('user_inventory').upsert({
-    user_id: userId,
-    item_id: itemId,
-    item_category: itemCategory,
-    quantity: next,
-    updated_at: nowIso,
-  }, { onConflict: 'user_id,item_id' });
-  if (upErr) throw new Error(`Upsert user_inventory failed: ${upErr.message}`);
   invalidateInventoryCache(userId);
-  return next;
+  return res.newQty;
 }
 
 /**
@@ -387,7 +351,9 @@ export async function maybeUnlockBondFrameForPet({ userId, user, pet }) {
       supabase.from('user_frames').upsert(
         { user_id: userId, frame_id: frameId, purchased_at: new Date().toISOString() },
         { onConflict: 'user_id,frame_id' },
-      ),
+      ).then(({ error }) => {
+        if (error) throw new Error(`Upsert user_frames failed: ${error.message}`);
+      }),
     );
   }
   if (!pet.bond_frame_unlocked) {
@@ -461,15 +427,19 @@ export async function rollPetCompanionReward({
     userRow = memBondStore.users.get(cleanId) || null;
   }
 
-  const userPatch = {};
   if (ltGained > 0 && userRow) {
-    userPatch.linh_thach = Number(userRow.linh_thach || 0) + ltGained;
+    if (supabase) {
+      const ltRes = await adjustUserLinhThachAtomic(cleanId, ltGained, { client: supabase });
+      if (!ltRes.ok) throw new Error(`Adjust user LT failed: ${ltRes.error || 'UNKNOWN'}`);
+      if (ltRes.newBalance !== null) userRow.linh_thach = ltRes.newBalance;
+    } else {
+      userRow.linh_thach = Number(userRow.linh_thach || 0) + ltGained;
+    }
   }
   if (ttGained > 0 && userRow) {
-    userPatch.red_gold_crystals = Number(userRow.red_gold_crystals || 0) + ttGained;
-  }
-  if (Object.keys(userPatch).length > 0) {
-    await persistUserPatch(cleanId, userRow, userPatch);
+    await persistUserPatch(cleanId, userRow, {
+      red_gold_crystals: Number(userRow.red_gold_crystals || 0) + ttGained,
+    });
   }
   if (absStoneGained > 0) {
     await grantInventoryItem(cleanId, 'enchant_stone_absolute', absStoneGained, 'consumable');
@@ -745,7 +715,7 @@ export async function interactWithPet(userId, actionKey = 'pat', opts = {}) {
     ? String(actionKey).toLowerCase()
     : 'pat';
 
-  return withBondLock(cleanId, async () => {
+  return withGlobalUserLock(cleanId, async () => {
     const now = opts.now instanceof Date ? opts.now : new Date();
     const rng = typeof opts.rng === 'function' ? opts.rng : Math.random;
     const todayVn = getVnDateKey(now);
@@ -883,12 +853,12 @@ export async function giftToPet(userId, rawGiftItemId, rawQuantity = 1, opts = {
     };
   }
 
-  const reqQty = Math.floor(Number(rawQuantity) || 0);
-  if (!Number.isFinite(reqQty) || reqQty <= 0) {
-    return { success: false, status: 200, error: 'INVALID_QUANTITY', message: 'Số lượng quà tặng phải lớn hơn 0.' };
+  const reqQty = parsePositiveSafeInt(rawQuantity);
+  if (reqQty === null) {
+    return { success: false, status: 400, error: 'INVALID_QUANTITY', message: 'Số lượng quà tặng phải là số nguyên dương hợp lệ.' };
   }
 
-  return withBondLock(cleanId, async () => {
+  return withGlobalUserLock(cleanId, async () => {
     const now = opts.now instanceof Date ? opts.now : new Date();
     const todayVn = getVnDateKey(now);
     const { user, pet, inventory } = await fetchUserAndActivePet(cleanId, opts);
@@ -1032,7 +1002,7 @@ export async function grantCombatBondPoints(userId, sourceType = 'battle', rawAm
   const amt = Math.max(0, Math.floor(Number(rawAmount) || 0));
   if (amt <= 0) return { gainedPoints: 0, frameUnlocked: null };
 
-  return withBondLock(cleanId, async () => {
+  return withGlobalUserLock(cleanId, async () => {
     const now = opts.now instanceof Date ? opts.now : new Date();
     const todayVn = getVnDateKey(now);
     const { user, pet } = await fetchUserAndActivePet(cleanId);

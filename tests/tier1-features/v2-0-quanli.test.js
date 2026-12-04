@@ -307,6 +307,7 @@ describe('Ver 2.0 Phase 2D — /quanli Ecosystem, 231 Tastes, Discontent & Launc
             is_active: true,
             level: 40,
             wallet_lt: 2000,
+            grace_free_lt: 2000,
             discontent: 0,
             last_deposit_at: new Date(baseTime.getTime() - 5 * 60000).toISOString(),
             last_shopping_settled_at: baseTime.toISOString(),

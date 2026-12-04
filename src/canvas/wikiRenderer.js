@@ -1,6 +1,6 @@
 /**
  * src/canvas/wikiRenderer.js
- * Kết xuất 3 loại ảnh Full HD+ (2000 x 1000 px, 2x High-DPI) cho hệ thống /wiki:
+ * Kết xuất 3 loại ảnh (1500 x 750 px mặc định, 1.5x High-DPI trên gốc 1000x500) cho hệ thống /wiki:
  * 1. Sơ đồ Vòng Xoay Tương Khắc Ngũ Hành & Tứ Đại Dị Tố Đặc Thù
  * 2. Thẻ Chi Tiết Trang Bị Loadout (kèm Chủ Sở Hữu hiện tại cho 9 món Thần Thoại Độc Nhất)
  * 3. Thẻ Chi Tiết Linh Thú Tiên Giới
@@ -191,7 +191,7 @@ function drawCurvedArrow(ctx, x1, y1, x2, y2, cx, cy, color = '#fbbf24') {
 }
 
 /**
- * 1. Render Sơ Đồ Vòng Xoay Tương Khắc Ngũ Hành & Tứ Đại Dị Tố Đặc Thù (2000 x 1000 px)
+ * 1. Render Sơ Đồ Vòng Xoay Tương Khắc Ngũ Hành & Tứ Đại Dị Tố Đặc Thù (1500 x 750 px mặc định)
  */
 export async function renderElementalChart(options = {}) {
   return withCanvasRenderSlot(async () => {
@@ -639,7 +639,7 @@ export async function renderElementalChart(options = {}) {
 }
 
 /**
- * 2. Render Thẻ Chi Tiết Pháp Bảo Loadout Full HD+ (2000 x 1000 px)
+ * 2. Render Thẻ Chi Tiết Pháp Bảo Loadout (1500 x 750 px mặc định)
  */
 export async function renderWikiItemCard(itemData, options = {}) {
   return withCanvasRenderSlot(async () => {
@@ -904,7 +904,7 @@ export async function renderWikiItemCard(itemData, options = {}) {
 }
 
 /**
- * 3. Render Thẻ Chi Tiết Linh Thú Full HD+ (2000 x 1000 px)
+ * 3. Render Thẻ Chi Tiết Linh Thú (1500 x 750 px mặc định)
  */
 export async function renderWikiPetCard(petData, options = {}) {
   return withCanvasRenderSlot(async () => {

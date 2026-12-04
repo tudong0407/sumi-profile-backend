@@ -7,12 +7,20 @@ import {
   getBetHub,
   getBetEpochInfo,
   getBetCardBuffer,
+  getBetLockSeconds,
+  placeBetWager,
   isBetCardCached,
   clearBetCardCache,
   startBetEpochPrewarmer,
   stopBetEpochPrewarmer,
   __resetBetTestStore,
 } from '../../src/services/betService.js';
+import {
+  BET_PAYOUT_MULTIPLIER,
+  BET_STREAK_STEP_PCT,
+  BET_STREAK_CAP_PCT,
+  BET_SHOP_BY_ID,
+} from '../../src/data/v19BetCatalog.js';
 import {
   simulateBattle,
   simulateBattleFast,
@@ -33,6 +41,12 @@ import {
   getRuntimeConfig,
   __setRuntimeConfigForTest,
 } from '../../src/services/runtimeConfigService.js';
+import { createTestServer } from '../helpers/testServer.js';
+import {
+  handleRouterRequest,
+  createInMemoryControlState,
+  __resetRoutingModeCacheForTest,
+} from '../../cloudflare/sumi-api-router/routerCore.js';
 import { MOCK_ITEMS } from '../helpers/fixtures.js';
 import { validateGraph } from '../../scripts/ga_builder_lib.mjs';
 import {
@@ -704,6 +718,257 @@ describe('Ver 2.2 Wave 1 — Task 4 Backend Speed Optimizations', () => {
     assert.equal(cfg.targets.profile.height, 750);
     assert.equal(cfg.targets.profile.webpQuality, 82);
   });
+
+  it('11. Prewarmer mid-flight abort & clearBetCardCache revision increment prevent stale cache writes', async () => {
+    clearBetCardCache();
+    stopBetEpochPrewarmer();
+    const baseInfo = getBetEpochInfo(1_900_000_000_000);
+    __resetBetTestStore({ users: {}, nowMs: baseInfo.endMs - 14_000 });
+    const curEpoch = baseInfo.epoch;
+    const nextEpoch = curEpoch + 1;
+
+    try {
+      // Case A: startBetEpochPrewarmer followed immediately by stopBetEpochPrewarmer + clearBetCardCache
+      startBetEpochPrewarmer();
+      stopBetEpochPrewarmer();
+      clearBetCardCache();
+      await new Promise((r) => setTimeout(r, 320));
+      assert.equal(isBetCardCached(curEpoch, true, 'webp'), false, 'aborted curEpoch preview must not persist in RAM cache');
+      assert.equal(isBetCardCached(curEpoch, false, 'webp'), false, 'aborted curEpoch final must not persist in RAM cache');
+      assert.equal(isBetCardCached(nextEpoch, true, 'webp'), false, 'aborted nextEpoch preview must not persist in RAM cache');
+      assert.equal(isBetCardCached(nextEpoch, false, 'webp'), false, 'aborted nextEpoch final must not persist in RAM cache');
+
+      // Case B: direct getBetCardBuffer cleared mid-flight must return valid bytes to caller without writing stale entry to cache
+      const inFlightPromise = getBetCardBuffer(nextEpoch, true, 'webp');
+      clearBetCardCache();
+      const buf = await inFlightPromise;
+      assert.ok(buf && buf.length > 16);
+      assert.equal(isBetCardCached(nextEpoch, true, 'webp'), false, 'mid-flight cache clear must block stale _betCardBufferCache write');
+    } finally {
+      stopBetEpochPrewarmer();
+      clearBetCardCache();
+      __resetBetTestStore(null);
+    }
+  });
+
+  it('12. compileCombatant applies preloadedDiscontentState unconditionally even when real getProfileData fields pet.discontent and quanli_profile exist', async () => {
+    const profileShapedLikeGetProfileData = {
+      user_id: '757091869183311872',
+      username: 'ProfileUser',
+      level: 80,
+      quanli_profile: {
+        user_id: '757091869183311872',
+        vacation_mode: false,
+        discontent_frozen: false,
+      },
+      pet: {
+        name: 'Thanh Trúc Tiên Lộc',
+        type: 'thanh_truc_tien_loc',
+        rarity: 'Tiên Phẩm',
+        element: 'Mộc',
+        level: 60,
+        star: 6,
+        atk: 450,
+        def: 500,
+        spd: 320,
+        discontent: 10,
+      },
+    };
+
+    const overriddenHigh = await compileCombatant(profileShapedLikeGetProfileData, 'attacker', {
+      skipExplorerCheck: true,
+      preloadedDiscontentState: {
+        hasPet: true,
+        rawDiscontent: 85,
+        discontent: 85,
+        isFrozen: false,
+        vacationMode: false,
+      },
+    });
+    assert.equal(overriddenHigh.discontent, 85, 'preloadedDiscontentState must override pet.discontent even when quanli_profile exists');
+    assert.ok(overriddenHigh.discontent_penalty_pct > 0);
+
+    const profileHighRaw = {
+      ...profileShapedLikeGetProfileData,
+      pet: { ...profileShapedLikeGetProfileData.pet, discontent: 90 },
+    };
+    const overriddenFrozen = await compileCombatant(profileHighRaw, 'attacker', {
+      skipExplorerCheck: true,
+      preloadedDiscontentState: {
+        hasPet: true,
+        rawDiscontent: 90,
+        discontent: 90,
+        isFrozen: true,
+        vacationMode: true,
+      },
+    });
+    assert.equal(overriddenFrozen.discontent_penalty_pct, 0, 'preloadedDiscontentState.isFrozen/vacationMode must suppress discontent penalty even when quanli_profile.vacation_mode is false');
+  });
+
+  it('13. 2-account /bet hedging EV is strictly < 0 at 50 & 5000 Chips (p=0.50 & p=0.60), shop prices >= 100% LT parity, and getBetLockSeconds reads runtimeConfig', async () => {
+    assert.equal(BET_PAYOUT_MULTIPLIER, 1.95);
+    assert.equal(BET_STREAK_STEP_PCT, 0.02);
+    assert.equal(BET_STREAK_CAP_PCT, 0.10);
+    assert.equal(getBetLockSeconds(), getRuntimeConfig('bet').cooldownSeconds);
+
+    // Exact Markov steady-state EV per round of 2 accounts betting w on opposite sides with probability p on the stronger side:
+    // Win payout(w, sAfter) = Math.floor(w * 1.95) + (sAfter >= 3 ? Math.floor(w * Math.min(0.10, (sAfter - 2) * 0.02)) : 0)
+    const computeOneAccountEvPerUnit = (w, p) => {
+      // Streak distribution over states {0,1,2,3,4,5,6,7}
+      const pi = Array(8).fill(0);
+      pi[0] = 1 - p;
+      let cur = p;
+      for (let k = 1; k <= 6; k++) {
+        pi[k] = cur * (1 - p);
+        cur *= p;
+      }
+      pi[7] = cur;
+      let expectedPayout = 0;
+      for (let s = 0; s <= 7; s++) {
+        const nextStreak = Math.min(7, s + 1);
+        const basePay = Math.floor(w * BET_PAYOUT_MULTIPLIER);
+        const streakPct = nextStreak >= 3 ? Math.min(BET_STREAK_CAP_PCT, (nextStreak - 2) * BET_STREAK_STEP_PCT) : 0;
+        const streakBonus = Math.floor(w * streakPct);
+        expectedPayout += pi[s] * p * (basePay + streakBonus);
+      }
+      return expectedPayout - w;
+    };
+
+    for (const w of [50, 5000]) {
+      for (const p of [0.5, 0.6]) {
+        const pairEv = computeOneAccountEvPerUnit(w, p) + computeOneAccountEvPerUnit(w, 1 - p);
+        assert.ok(pairEv < 0, `2-account hedging EV must be strictly < 0 for w=${w}, p=${p}, got ${pairEv.toFixed(4)}`);
+      }
+    }
+
+    // Verify BET_SHOP_ITEMS >= 100% LT parity (1 Chip = 1 LT; zero 10% cashout-fee bypass)
+    const expectedMinChipPrices = {
+      pet_star_stone: 100,
+      enchant_stone: 150,
+      gacha_ticket_equip: 80,
+      gacha_ticket_pet: 80,
+      gacha_ticket_domain: 90,
+      tower_reset_card: 200,
+      food_survival_pill: 180,
+      food_yield_tea: 220,
+      food_speed_fruit: 250,
+    };
+    for (const [itemId, minPrice] of Object.entries(expectedMinChipPrices)) {
+      assert.ok(BET_SHOP_BY_ID[itemId], `Missing shop item ${itemId}`);
+      assert.ok(BET_SHOP_BY_ID[itemId].chip_price >= minPrice, `${itemId} chip_price must be >= ${minPrice} LT parity`);
+    }
+
+    // Real _memStore verification for w = 50 and w = 5000 opposite-side wagers using Math.floor payout
+    const baseInfo = getBetEpochInfo(1_910_000_000_000);
+    for (const stake of [50, 5000]) {
+      try {
+        __resetBetTestStore({
+          users: {
+            u_hedge_a: { user_id: 'u_hedge_a', linh_thach: 0, bet_chips: stake, bet_win_streak: 0, bet_weekly_profit: 0 },
+            u_hedge_b: { user_id: 'u_hedge_b', linh_thach: 0, bet_chips: stake, bet_win_streak: 0, bet_weekly_profit: 0 },
+          },
+          nowMs: baseInfo.startMs + 5000,
+        });
+        const wa = await placeBetWager('u_hedge_a', 'A', stake);
+        const wb = await placeBetWager('u_hedge_b', 'B', stake);
+        assert.equal(wa.success, true);
+        assert.equal(wb.success, true);
+
+        // Advance past epoch end so getBetHub settles both accounts
+        __resetBetTestStore({
+          users: Object.fromEntries([...['u_hedge_a', 'u_hedge_b']].map((id) => [
+            id,
+            id === 'u_hedge_a'
+              ? { user_id: id, linh_thach: 0, bet_chips: 0, bet_win_streak: 0, bet_weekly_profit: 0 }
+              : { user_id: id, linh_thach: 0, bet_chips: 0, bet_win_streak: 0, bet_weekly_profit: 0 },
+          ])),
+          wagers: [
+            { id: 1, user_id: 'u_hedge_a', round_id: baseInfo.epoch, side: 'A', amount: stake, status: 'open' },
+            { id: 2, user_id: 'u_hedge_b', round_id: baseInfo.epoch, side: 'B', amount: stake, status: 'open' },
+          ],
+          nowMs: baseInfo.endMs + 5000,
+        });
+        const hubA = await getBetHub('u_hedge_a');
+        const hubB = await getBetHub('u_hedge_b');
+        const totalChips = hubA.user.bet_chips + hubB.user.bet_chips;
+        assert.equal(totalChips, Math.floor(stake * BET_PAYOUT_MULTIPLIER));
+        assert.ok(totalChips < stake * 2, `Settled opposite-side wagers at ${stake} Chips must strictly lose chips (${totalChips} < ${stake * 2})`);
+      } finally {
+        __resetBetTestStore(null);
+      }
+    }
+  });
+
+  it('14. GET /api/battle/report/:battleId.webp serves cached Final WebP directly from RAM', async () => {
+    clearBattleReportCache();
+    const a = {
+      user_id: '920000000000000001',
+      username: 'ReportA',
+      level: 65,
+      pet: { name: 'Thanh Trúc Tiên Lộc', type: 'thanh_truc_tien_loc', rarity: 'Tiên Phẩm', element: 'Mộc', level: 60, star: 6, atk: 450, def: 500, spd: 320 },
+    };
+    const b = {
+      user_id: '920000000000000002',
+      username: 'ReportB',
+      level: 65,
+      pet: { name: 'Thủy Tinh Huyền Ngao', type: 'thuy_tinh_huyen_ngao', rarity: 'Tiên Phẩm', element: 'Thủy', level: 60, star: 6, atk: 420, def: 540, spd: 300 },
+    };
+    const sim = await simulateBattle(a, b, { maxTurns: 6, seed: 11, saveBattleLog: true });
+    assert.equal(sim.success, true);
+    const cachedBuf = getCachedBattleFrame(sim.battleId, sim.frameCount);
+    assert.ok(cachedBuf && cachedBuf.length > 16);
+
+    const server = await createTestServer();
+    try {
+      const t0 = performance.now();
+      const resp = await server.fetch(`/api/battle/report/${encodeURIComponent(sim.battleId)}.webp`);
+      const elapsedMs = performance.now() - t0;
+      assert.equal(resp.status, 200);
+      assert.equal(resp.headers.get('content-type'), 'image/webp');
+      assert.equal(resp.headers.get('cache-control'), 'public, max-age=300');
+      const body = Buffer.from(await resp.arrayBuffer());
+      assert.equal(body.subarray(0, 4).toString('ascii'), 'RIFF');
+      assert.equal(body.subarray(8, 12).toString('ascii'), 'WEBP');
+      assert.equal(body.length, cachedBuf.length);
+      assert.ok(elapsedMs < 250, `Expected RAM-cached battle report fetch < 250ms, got ${elapsedMs.toFixed(1)}ms`);
+    } finally {
+      await server.close();
+      clearBattleReportCache();
+    }
+  });
+
+  it('15. routerCore.js honors Cache-Control: no-cache and does not store render responses in edge cache', async () => {
+    const origFetch = globalThis.fetch;
+    const putCalls = [];
+    const mockEdgeCache = {
+      match: async () => undefined,
+      put: async (req, res) => {
+        putCalls.push({ url: typeof req === 'string' ? req : req.url, cc: res.headers.get('cache-control') });
+      },
+    };
+    const env = {
+      CONTROL_STATE: createInMemoryControlState({ mode: 'HYBRID' }),
+      __EDGE_CACHE: mockEdgeCache,
+    };
+    const sampleWebp = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x01, 0x02, 0x03, 0x04]);
+
+    globalThis.fetch = async () => new Response(sampleWebp, {
+      status: 200,
+      headers: { 'Content-Type': 'image/webp', 'Cache-Control': 'no-cache' },
+    });
+
+    try {
+      __resetRoutingModeCacheForTest();
+      const res = await handleRouterRequest(new Request('https://api.thodong.com/api/battle/report/nocache-test.webp'), env);
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get('X-Sumi-Edge-Cache'), 'BYPASS');
+      assert.equal(res.headers.get('Cache-Control'), 'no-cache');
+      assert.equal(putCalls.length, 0, 'edgeCache.put must NOT be called when upstream returns Cache-Control: no-cache');
+    } finally {
+      __resetRoutingModeCacheForTest();
+      globalThis.fetch = origFetch;
+    }
+  });
 });
 
 describe('Ver 2.2 Wave 1 — Task 5 BotGhost Speed Sweep Graph Transformers', () => {
@@ -1223,5 +1488,67 @@ describe('Ver 2.2 Wave 1 — Task 5 BotGhost Speed Sweep Graph Transformers', ()
     const basicReply = basicFixed.elements.find((e) => e.id === 'dg_reply');
     assert.deepEqual(basicReply.data.data.target, { editId: 'dg_main_msg_id' });
     assert.equal(basicReply.data.data.action_id, 'dg_main_msg_id');
+  });
+
+  it('16. transformCommandTreeForSpeedSweep("dungeon", ...) converts V1 dg_ack_gate_msg (embed + button) to Components V2 when /dungeon uses V2', () => {
+    const els = makeDungeonTree({ withInitialAck: false });
+    els.push(
+      { id: 'dg_b_gate', type: 'conditionChild', position: { x: 450, y: 460 }, data: { data: { type: 'equal_to', comparison_value: 'gate', validated: true } } },
+      {
+        id: 'dg_ack_gate_msg',
+        type: 'action',
+        position: { x: 450, y: 600 },
+        data: {
+          node_options: { title: 'Send or Edit a Message', isActionBlock: false },
+          data: {
+            type: 'advanced_message',
+            useComponentsV2: false,
+            ephemeral: false,
+            target: { reply: true },
+            validated: true,
+            message: {
+              content: '',
+              embeds: [{
+                title: 'Bí Cảnh — Tầng 1',
+                description: 'Chọn cánh cửa phía trước',
+                color: '#8b5cf6',
+                image: { url: 'https://api.thodong.com/assets/gate.webp' },
+              }],
+            },
+          },
+        },
+      },
+      {
+        id: 'dg_btn_gate',
+        type: 'advMessageButton',
+        position: { x: 450, y: 740 },
+        data: {
+          node_options: { title: 'Button' },
+          data: { type: 'button', label: 'Mở Cửa 1', custom_id: 'dg_open_0', style: 1, row: '1', weight: 1, validated: true },
+        },
+      },
+      { id: 'e_cnd_gate', source: 'dg_init_state', target: 'dg_b_gate', type: 'step' },
+      { id: 'e_gate_msg', source: 'dg_b_gate', target: 'dg_ack_gate_msg', type: 'custom' },
+      { id: 'e_gate_btn', source: 'dg_ack_gate_msg', target: 'dg_btn_gate', sourceHandle: 'components_source', type: 'custom' },
+    );
+
+    const res = transformCommandTreeForSpeedSweep('dungeon', els, 'slash');
+    assert.equal(res.changed, true);
+    assertNoDanglingEdgesOrOrphans(res.elements);
+    assert.deepEqual(validateGraph(res.elements), []);
+
+    const gateMsg = res.elements.find((e) => e.id === 'dg_ack_gate_msg');
+    assert.ok(gateMsg, 'dg_ack_gate_msg must exist');
+    assert.equal(gateMsg.data.data.useComponentsV2, true, 'V1 dg_ack_gate_msg must be converted to Components V2');
+    assert.deepEqual(gateMsg.data.data.target, { editId: 'dg_main_msg_id' });
+    assert.equal(gateMsg.data.data.action_id, 'dg_main_msg_id');
+    assert.equal(gateMsg.data.data.componentsV2Data?.version, 2);
+    const v2Comps = gateMsg.data.data.componentsV2Data?.components || [];
+    assert.ok(v2Comps.some((c) => c.type === 'text' && String(c.data?.content || '').includes('Bí Cảnh')));
+    assert.ok(v2Comps.some((c) => c.type === 'media_gallery' && c.data?.items?.[0]?.url === 'https://api.thodong.com/assets/gate.webp'));
+    assert.ok(v2Comps.some((c) => c.type === 'button' && c.data?.data?.custom_id === 'dg_open_0'));
+
+    const idempotent = transformCommandTreeForSpeedSweep('dungeon', res.elements, 'slash');
+    assert.equal(idempotent.changed, false);
   });
 });

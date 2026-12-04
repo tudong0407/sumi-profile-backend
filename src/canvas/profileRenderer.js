@@ -140,7 +140,7 @@ function getProfileSlotColors(rarity) {
 }
 
 /**
- * Render thẻ Profile Tiên Giới SuMi Family Full HD+ (2000 x 1000 px, 2x High-DPI)
+ * Render thẻ Profile Tiên Giới SuMi Family (1500 x 750 px mặc định, 1.5x High-DPI trên gốc 1000x500)
  * @param {Object} data Dữ liệu hồ sơ người dùng
  * @param {{ format?: 'png'|'webp', webpQuality?: number }} options
  * @returns {Promise<Buffer>} Buffer PNG hoặc WebP của ảnh hồ sơ
@@ -1406,7 +1406,7 @@ export async function renderProfileCard(data, options = {}) {
   });
   ctx.restore();
 
-    // Chỉ sharpen cực nhẹ ở scale < 1.35 để không làm rổ / vỡ nét line-art Pet ở High-DPI (2000x1000)
+    // Chỉ sharpen cực nhẹ ở scale < 1.35 để không làm rổ / vỡ nét line-art Pet ở High-DPI (1500x750+)
     if (dims.shouldSharpen && Math.min(dims.effScaleX || 1, dims.effScaleY || 1) < 1.35) {
       sharpenCanvas(canvas, 0.06);
     }

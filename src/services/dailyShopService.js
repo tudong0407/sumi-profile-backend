@@ -28,8 +28,9 @@ import {
 } from './profileService.js';
 import { trackQuestActivity } from './questService.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
-import { withGlobalUserLock } from '../utils/userMutex.js';
+import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
 import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
+import { invalidateInventoryCache } from './inventoryService.js';
 
 const memRotations = new Map();
 
@@ -386,12 +387,15 @@ export async function getDailyShopCatalog(userId = null, opts = {}) {
 export async function buyDailyShopSlot(userId, rawSlotIndex, opts = {}) {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID không hợp lệ.' };
-  if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
 
-  const slotIndex = parseInt(String(rawSlotIndex || '').replace(/^#/, '').trim(), 10);
-  if (!Number.isFinite(slotIndex) || slotIndex < 1 || slotIndex > 10) {
+  const rawSlotClean = (typeof rawSlotIndex === 'string' || typeof rawSlotIndex === 'number')
+    ? String(rawSlotIndex).replace(/^#/, '').trim()
+    : '';
+  const slotIndex = parsePositiveSafeInt(rawSlotClean, { min: 1, max: 10 });
+  if (slotIndex === null) {
     return { success: false, status: 400, error: 'INVALID_SLOT', message: 'Gian hàng Shop Ngày phải từ `#1` đến `#10`.' };
   }
+  if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
 
   return withDailyShopLock(cleanId, async () => {
     const now = opts.now instanceof Date ? opts.now : new Date();
@@ -456,13 +460,47 @@ export async function buyDailyShopSlot(userId, rawSlotIndex, opts = {}) {
       };
     }
     const nextBal = Number(ltRes.newBalance ?? (curBal - finalPrice));
-    await supabase.from('daily_shop_purchases').upsert({
+    const rollbackDailyShopPurchase = async (shouldRevertCount = true) => {
+      await adjustUserLinhThachAtomic(cleanId, finalPrice).catch(() => {});
+      if (shouldRevertCount) {
+        try {
+          if (boughtCount > 0) {
+            await supabase.from('daily_shop_purchases').upsert({
+              date_key: dateKey,
+              user_id: cleanId,
+              slot_index: slotIndex,
+              bought_count: boughtCount,
+              updated_at: nowIso,
+            }, { onConflict: 'date_key,user_id,slot_index' });
+          } else {
+            await supabase.from('daily_shop_purchases')
+              .delete()
+              .eq('date_key', dateKey)
+              .eq('user_id', cleanId)
+              .eq('slot_index', slotIndex);
+          }
+        } catch {
+          // ignore best-effort rollback
+        }
+      }
+    };
+
+    const { error: purchaseLogErr } = await supabase.from('daily_shop_purchases').upsert({
       date_key: dateKey,
       user_id: cleanId,
       slot_index: slotIndex,
       bought_count: boughtCount + 1,
       updated_at: nowIso,
     }, { onConflict: 'date_key,user_id,slot_index' });
+    if (purchaseLogErr) {
+      await rollbackDailyShopPurchase(false);
+      return {
+        success: false,
+        status: 500,
+        error: 'DAILY_SHOP_PURCHASE_LOG_FAILED',
+        message: 'Lỗi ghi nhận lượt mua Shop Ngày, đã hoàn trả Linh Thạch.',
+      };
+    }
 
     // Trao vật phẩm / Pet / Pháp Bảo (giữ nguyên bậc Khắc Ấn sẵn nếu có!)
     const grantQty = Math.max(1, Number(slot.bundle_qty || 1));
@@ -470,90 +508,164 @@ export async function buyDailyShopSlot(userId, rawSlotIndex, opts = {}) {
     let grantNote = '';
     if (slot.kind === 'consumable') {
       const invRes = await adjustInventoryQtyAtomic(cleanId, slot.item_id, 'consumable', grantQty);
-      const nextQty = invRes.ok ? invRes.newQty : grantQty;
+      if (!invRes.ok) {
+        await rollbackDailyShopPurchase(true);
+        return {
+          success: false,
+          status: 500,
+          error: invRes.error || 'INVENTORY_GRANT_FAILED',
+          message: 'Lỗi thêm vật phẩm Shop Ngày vào túi đồ, đã hoàn trả Linh Thạch.',
+        };
+      }
+      const nextQty = invRes.newQty;
       grantNote = `• Đã nhận **×${grantQty} ${slot.name}** (trong túi hiện có ×${nextQty}).`;
     } else if (slot.kind === 'pet') {
       const petDef = PET_CATALOG.find((p) => p.pet_type === slot.item_id);
-      if (petDef) {
-        const grade = normalizeEnchantGrade(slot.enchant_grade || 'C');
-        const { data: exPet } = await supabase
-          .from('user_pets')
-          .select('pet_id, quantity, enchant_grade')
-          .eq('user_id', cleanId)
-          .eq('pet_type', petDef.pet_type)
-          .maybeSingle();
-        if (exPet) {
-          const bestGrade = (gradeOrder[grade] || 1) > (gradeOrder[normalizeEnchantGrade(exPet.enchant_grade)] || 1)
-            ? grade
-            : normalizeEnchantGrade(exPet.enchant_grade);
-          await supabase
-            .from('user_pets')
-            .update({ quantity: Number(exPet.quantity || 1) + 1, enchant_grade: bestGrade })
-            .eq('pet_id', exPet.pet_id);
-        } else {
-          const mult = 1 + getEnchantBonusPct(grade) / 100;
-          const pwr = Math.round(Number(petDef.base_power || ((petDef.base_atk || 100) + (petDef.base_def || 100) + (petDef.base_spd || 100)) * 10) * mult);
-          await supabase.from('user_pets').insert({
-            user_id: cleanId,
-            pet_type: petDef.pet_type,
-            pet_name: petDef.pet_name,
-            pet_rarity: petDef.rarity,
-            element: petDef.element,
-            hax_skill: petDef.hax_skill || null,
-            hax_description: petDef.hax_description || '',
-            level: 1,
-            star: 1,
-            atk: Number(petDef.base_atk || 100),
-            def: Number(petDef.base_def || 100),
-            spd: Number(petDef.base_spd || 100),
-            power_score: pwr,
-            is_active: false,
-            is_unique: false,
-            status: 'ready',
-            source: 'daily_shop',
-            paid_price: finalPrice,
-            enchant_grade: grade,
-            enchant_pity: 0,
-            quantity: 1,
-          });
-        }
-        grantNote = `• Linh Thú ${petEmoji(petDef.pet_type)} **${petDef.pet_name}** (${gradeEmoji(grade)} Bậc **${grade}**) đã gia nhập Kho Linh Thú!`;
+      if (!petDef) {
+        await rollbackDailyShopPurchase(true);
+        return {
+          success: false,
+          status: 500,
+          error: 'INVALID_SHOP_SLOT_ITEM',
+          message: 'Không tìm thấy dữ liệu Linh Thú trong Shop Ngày, đã hoàn trả Linh Thạch.',
+        };
       }
+      const grade = normalizeEnchantGrade(slot.enchant_grade || 'C');
+      const { data: exPet, error: exPetErr } = await supabase
+        .from('user_pets')
+        .select('pet_id, quantity, enchant_grade')
+        .eq('user_id', cleanId)
+        .eq('pet_type', petDef.pet_type)
+        .maybeSingle();
+      if (exPetErr) {
+        await rollbackDailyShopPurchase(true);
+        return {
+          success: false,
+          status: 500,
+          error: 'DAILY_SHOP_GRANT_FAILED',
+          message: 'Lỗi kiểm tra Kho Linh Thú, đã hoàn trả Linh Thạch.',
+        };
+      }
+      let petWriteErr = null;
+      if (exPet) {
+        const bestGrade = (gradeOrder[grade] || 1) > (gradeOrder[normalizeEnchantGrade(exPet.enchant_grade)] || 1)
+          ? grade
+          : normalizeEnchantGrade(exPet.enchant_grade);
+        const { error } = await supabase
+          .from('user_pets')
+          .update({ quantity: Number(exPet.quantity || 1) + 1, enchant_grade: bestGrade })
+          .eq('pet_id', exPet.pet_id);
+        petWriteErr = error;
+      } else {
+        const mult = 1 + getEnchantBonusPct(grade) / 100;
+        const pwr = Math.round(Number(petDef.base_power || ((petDef.base_atk || 100) + (petDef.base_def || 100) + (petDef.base_spd || 100)) * 10) * mult);
+        const { error } = await supabase.from('user_pets').insert({
+          user_id: cleanId,
+          pet_type: petDef.pet_type,
+          pet_name: petDef.pet_name,
+          pet_rarity: petDef.rarity,
+          element: petDef.element,
+          hax_skill: petDef.hax_skill || null,
+          hax_description: petDef.hax_description || '',
+          level: 1,
+          star: 1,
+          atk: Number(petDef.base_atk || 100),
+          def: Number(petDef.base_def || 100),
+          spd: Number(petDef.base_spd || 100),
+          power_score: pwr,
+          is_active: false,
+          is_unique: false,
+          status: 'ready',
+          source: 'daily_shop',
+          paid_price: finalPrice,
+          enchant_grade: grade,
+          enchant_pity: 0,
+          quantity: 1,
+        });
+        petWriteErr = error;
+      }
+      if (petWriteErr) {
+        await rollbackDailyShopPurchase(true);
+        return {
+          success: false,
+          status: 500,
+          error: 'DAILY_SHOP_GRANT_FAILED',
+          message: 'Lỗi lưu Linh Thú Shop Ngày vào Kho, đã hoàn trả Linh Thạch.',
+        };
+      }
+      grantNote = `• Linh Thú ${petEmoji(petDef.pet_type)} **${petDef.pet_name}** (${gradeEmoji(grade)} Bậc **${grade}**) đã gia nhập Kho Linh Thú!`;
     } else if (slot.kind === 'equipment') {
       const eqDef = EQUIPMENT_CATALOG.find((e) => e.item_id === slot.item_id);
-      if (eqDef) {
-        const grade = normalizeEnchantGrade(slot.enchant_grade || 'B');
-        const { data: exEq } = await supabase
-          .from('user_pet_items')
-          .select('id, quantity, enchant_grade')
-          .eq('user_id', cleanId)
-          .eq('item_id', eqDef.item_id)
-          .maybeSingle();
-        if (exEq) {
-          const bestGrade = (gradeOrder[grade] || 1) > (gradeOrder[normalizeEnchantGrade(exEq.enchant_grade)] || 1)
-            ? grade
-            : normalizeEnchantGrade(exEq.enchant_grade);
-          await supabase
-            .from('user_pet_items')
-            .update({ quantity: Number(exEq.quantity || 1) + 1, enchant_grade: bestGrade })
-            .eq('id', exEq.id);
-        } else {
-          await supabase.from('user_pet_items').insert({
-            user_id: cleanId,
-            item_id: eqDef.item_id,
-            equipped_to_pet: null,
-            slot: null,
-            source: 'daily_shop',
-            paid_price: finalPrice,
-            enchant_grade: grade,
-            enchant_pity: 0,
-            quantity: 1,
-          });
-        }
-        grantNote = `• Pháp Bảo ${itemEmoji(eqDef.item_id)} **${eqDef.item_name}** (${gradeEmoji(grade)} Bậc **${grade}** • +${getEnchantBonusPct(grade)}%) đã vào Kho Pháp Bảo!`;
+      if (!eqDef) {
+        await rollbackDailyShopPurchase(true);
+        return {
+          success: false,
+          status: 500,
+          error: 'INVALID_SHOP_SLOT_ITEM',
+          message: 'Không tìm thấy dữ liệu Pháp Bảo trong Shop Ngày, đã hoàn trả Linh Thạch.',
+        };
       }
+      const grade = normalizeEnchantGrade(slot.enchant_grade || 'B');
+      const { data: exEq, error: exEqErr } = await supabase
+        .from('user_pet_items')
+        .select('id, quantity, enchant_grade')
+        .eq('user_id', cleanId)
+        .eq('item_id', eqDef.item_id)
+        .maybeSingle();
+      if (exEqErr) {
+        await rollbackDailyShopPurchase(true);
+        return {
+          success: false,
+          status: 500,
+          error: 'DAILY_SHOP_GRANT_FAILED',
+          message: 'Lỗi kiểm tra Kho Pháp Bảo, đã hoàn trả Linh Thạch.',
+        };
+      }
+      let eqWriteErr = null;
+      if (exEq) {
+        const bestGrade = (gradeOrder[grade] || 1) > (gradeOrder[normalizeEnchantGrade(exEq.enchant_grade)] || 1)
+          ? grade
+          : normalizeEnchantGrade(exEq.enchant_grade);
+        const { error } = await supabase
+          .from('user_pet_items')
+          .update({ quantity: Number(exEq.quantity || 1) + 1, enchant_grade: bestGrade })
+          .eq('id', exEq.id);
+        eqWriteErr = error;
+      } else {
+        const { error } = await supabase.from('user_pet_items').insert({
+          user_id: cleanId,
+          item_id: eqDef.item_id,
+          equipped_to_pet: null,
+          slot: null,
+          source: 'daily_shop',
+          paid_price: finalPrice,
+          enchant_grade: grade,
+          enchant_pity: 0,
+          quantity: 1,
+        });
+        eqWriteErr = error;
+      }
+      if (eqWriteErr) {
+        await rollbackDailyShopPurchase(true);
+        return {
+          success: false,
+          status: 500,
+          error: 'DAILY_SHOP_GRANT_FAILED',
+          message: 'Lỗi lưu Pháp Bảo Shop Ngày vào Kho, đã hoàn trả Linh Thạch.',
+        };
+      }
+      grantNote = `• Pháp Bảo ${itemEmoji(eqDef.item_id)} **${eqDef.item_name}** (${gradeEmoji(grade)} Bậc **${grade}** • +${getEnchantBonusPct(grade)}%) đã vào Kho Pháp Bảo!`;
+    } else {
+      await rollbackDailyShopPurchase(true);
+      return {
+        success: false,
+        status: 500,
+        error: 'INVALID_SHOP_SLOT_ITEM',
+        message: 'Loại vật phẩm Shop Ngày không hợp lệ, đã hoàn trả Linh Thạch.',
+      };
     }
 
+    invalidateInventoryCache(cleanId);
     await trackQuestActivity(cleanId, { shopDelta: 1 });
 
     const lt = em('su_linhthach');

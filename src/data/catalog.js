@@ -6,6 +6,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { em, tierEmoji, tierEmojiKey, roleTierEmoji, roleTierEmojiKey, itemEmoji, itemEmojiKey, petEmoji, petEmojiKey, ringEmoji, elementEmoji, gradeEmoji, gradeEmojiKey, domainEmoji, domainEmojiKey, senseEmoji, senseEmojiKey, realmEmojiById, realmEmojiKeyById, farmEmoji, uiEm } from '../config/emojiHelper.js';
 import { V15_AVATAR_FRAME_SPECS } from './v15AssetsCatalog.js';
 import {
@@ -97,14 +98,20 @@ export {
 export const FUYUMI_USER_ID = '757091869183311872';
 export const NHIEM_NHIEM_BOT_ID = '916469360401453067';
 export const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || 'https://api.thodong.com').replace(/\/$/, '');
-export const ENABLE_R2_CDN = String(process.env.ENABLE_R2_CDN ?? 'true').toLowerCase() !== 'false';
+export const ENABLE_R2_CDN = !['false', '0', 'no', 'off'].includes(
+  String(process.env.ENABLE_R2_CDN ?? 'true').trim().toLowerCase(),
+);
 export const R2_PUBLIC_BASE_URL = (process.env.R2_PUBLIC_BASE_URL || 'https://cdn.thodong.com').replace(/\/$/, '');
 export const ASSET_CDN_BASE_URL = ENABLE_R2_CDN ? R2_PUBLIC_BASE_URL : PUBLIC_BASE_URL;
 
 let R2_ASSET_MANIFEST = {};
 try {
-  const mPath = path.resolve(process.cwd(), 'src/config/r2_manifest.json');
-  if (fs.existsSync(mPath)) {
+  const candidates = [
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../config/r2_manifest.json'),
+    path.resolve(process.cwd(), 'src/config/r2_manifest.json'),
+  ];
+  const mPath = candidates.find((p) => fs.existsSync(p));
+  if (mPath) {
     R2_ASSET_MANIFEST = JSON.parse(fs.readFileSync(mPath, 'utf8')) || {};
   }
 } catch {
@@ -112,13 +119,36 @@ try {
 }
 
 export function publicAssetUrl(relPath = '') {
-  const clean = String(relPath || '').replace(/^\/+/, '');
+  const clean = String(relPath || '').trim().replace(/^\/+/, '');
   if (!clean) return ASSET_CDN_BASE_URL;
+  const matchSuffix = clean.match(/^([^?#]+)([?#].*)?$/);
+  const rawPath = (matchSuffix ? matchSuffix[1] : clean).replace(/^\/+/, '');
+  const suffix = matchSuffix?.[2] || '';
+  if (!rawPath) return ASSET_CDN_BASE_URL;
+
+  const normalized = /^(?:assets|v1_9|v1_7_1_mini)\//i.test(rawPath)
+    ? rawPath
+    : `assets/${rawPath}`;
+
   if (ENABLE_R2_CDN) {
-    const mapped = R2_ASSET_MANIFEST[clean] || clean;
-    return `${R2_PUBLIC_BASE_URL}/${mapped.replace(/^\/+/, '')}`;
+    const candidates = [normalized];
+    if (/\.(webp|gif|png|jpe?g)$/i.test(normalized)) {
+      const stem = normalized.replace(/\.(webp|gif|png|jpe?g)$/i, '');
+      for (const ext of ['.webp', '.gif', '.png', '.jpg', '.jpeg']) {
+        const cand = `${stem}${ext}`;
+        if (!candidates.includes(cand)) candidates.push(cand);
+      }
+    }
+    let mapped = normalized;
+    for (const cand of candidates) {
+      if (R2_ASSET_MANIFEST[cand]) {
+        mapped = R2_ASSET_MANIFEST[cand];
+        break;
+      }
+    }
+    return `${R2_PUBLIC_BASE_URL}/${String(mapped).replace(/^\/+/, '')}${suffix}`;
   }
-  return `${PUBLIC_BASE_URL}/${clean}`;
+  return `${PUBLIC_BASE_URL}/${normalized}${suffix}`;
 }
 
 export const RARITY_TIERS = {

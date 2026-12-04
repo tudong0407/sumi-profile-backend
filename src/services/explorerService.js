@@ -19,6 +19,8 @@ let supabase = _supabase;
 export function __setSupabaseMockForExplorer(mockClient) {
   supabase = mockClient === undefined ? _supabase : mockClient;
 }
+import { withGlobalUserLock } from '../utils/userMutex.js';
+import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 import {
   PET_CATALOG,
   PET_BY_TYPE,
@@ -121,22 +123,10 @@ export function evaluateExplorerTerrainBonus(mapDef, petOrType = null, domainOrI
   };
 }
 
-const explorerLocks = new Map();
 const memUiSelections = new Map();
 
 async function withExplorerLock(userId, fn) {
-  const prev = explorerLocks.get(userId) || Promise.resolve();
-  let release;
-  const cur = new Promise((r) => { release = r; });
-  const queued = prev.then(() => cur);
-  explorerLocks.set(userId, queued);
-  await prev;
-  try {
-    return await fn();
-  } finally {
-    release();
-    if (explorerLocks.get(userId) === queued) explorerLocks.delete(userId);
-  }
+  return withGlobalUserLock(userId || 'global', fn);
 }
 
 /**
@@ -1152,13 +1142,26 @@ export async function buyAndSelectExplorerFood(userId, rawFoodId) {
       );
     }
 
-    const remainingLt = userLt - finalPrice;
-    await supabase
-      .from('users')
-      .update({ linh_thach: remainingLt, updated_at: new Date().toISOString() })
-      .eq('user_id', cleanId);
+    const ltRes = finalPrice > 0
+      ? await adjustUserLinhThachAtomic(cleanId, -finalPrice, { client: supabase })
+      : { ok: true, newBalance: userLt };
+    if (!ltRes.ok) {
+      return explorerError(
+        400,
+        'INSUFFICIENT_LT',
+        `${uiEm('ui_cross')} KHÔNG ĐỦ LINH THẠCH`,
+        `Cần **${finalPrice.toLocaleString('vi-VN')}** ${ltIcon} để mua ${em(foodId)} **${foodDef?.name || foodId}**!`,
+      );
+    }
+    const remainingLt = ltRes.newBalance !== null ? Number(ltRes.newBalance) : Math.max(0, userLt - finalPrice);
 
-    await addInventoryConsumable(cleanId, foodId, 1);
+    const invRes = await adjustInventoryQtyAtomic(cleanId, foodId, 'consumable', 1, null, { client: supabase });
+    if (!invRes.ok) {
+      if (finalPrice > 0) await adjustUserLinhThachAtomic(cleanId, finalPrice, { client: supabase }).catch(() => {});
+      throw new Error(`Không thể thêm thức ăn khám phá: ${invRes.error}`);
+    }
+    const { invalidateInventoryCache } = await import('./inventoryService.js');
+    await invalidateInventoryCache(cleanId);
     const ui = await saveUiState(cleanId, { selected_food_id: foodId });
     const details = await resolveUserLoadoutDetails(cleanId);
     const mapDef = V14_EXPLORER_MAP_BY_ID[ui.selected_map_id] || V14_EXPLORER_MAPS[0];
@@ -1251,13 +1254,8 @@ export async function startExpedition(userId, opts = {}) {
 
     // Kiểm tra và trừ Thức Ăn nếu người chơi chọn
     if (foodId) {
-      const { data: foodRow } = await supabase
-        .from('user_inventory')
-        .select('quantity')
-        .eq('user_id', cleanId)
-        .eq('item_id', foodId)
-        .maybeSingle();
-      if (!foodRow || Number(foodRow.quantity || 0) < 1) {
+      const foodDedRes = await adjustInventoryQtyAtomic(cleanId, foodId, 'consumable', -1, null, { client: supabase });
+      if (!foodDedRes.ok) {
         return explorerError(
           400,
           'INSUFFICIENT_FOOD',
@@ -1265,11 +1263,6 @@ export async function startExpedition(userId, opts = {}) {
           `Bạn không có ${em(foodId)} **${EXPLORER_FOOD_EFFECTS[foodId].label}** trong túi! Hãy mua tại \`/shop\` hoặc bấm **[Mua & Dùng Ngay]** trước.`,
         );
       }
-      await supabase
-        .from('user_inventory')
-        .update({ quantity: Number(foodRow.quantity) - 1, updated_at: new Date().toISOString() })
-        .eq('user_id', cleanId)
-        .eq('item_id', foodId);
     }
 
     const now = opts.now instanceof Date ? opts.now : new Date();
@@ -1328,6 +1321,9 @@ export async function startExpedition(userId, opts = {}) {
 
     if (expErr) {
       await supabase.from('user_pets').update({ status: 'ready' }).eq('pet_id', pet.pet_id);
+      if (foodId) {
+        await adjustInventoryQtyAtomic(cleanId, foodId, 'consumable', 1, null, { client: supabase }).catch(() => {});
+      }
       throw new Error(`Start expedition failed: ${expErr.message}`);
     }
 
@@ -1368,27 +1364,11 @@ export async function startExpedition(userId, opts = {}) {
 
 async function addInventoryConsumable(userId, itemId, qty) {
   if (!supabase || !userId || !itemId || qty <= 0) return;
-  const nowIso = new Date().toISOString();
-  const { data: ex } = await supabase
-    .from('user_inventory')
-    .select('quantity')
-    .eq('user_id', userId)
-    .eq('item_id', itemId)
-    .maybeSingle();
-  if (ex) {
-    await supabase
-      .from('user_inventory')
-      .update({ quantity: Number(ex.quantity || 0) + qty, item_category: 'consumable', updated_at: nowIso })
-      .eq('user_id', userId)
-      .eq('item_id', itemId);
-  } else {
-    await supabase.from('user_inventory').insert({
-      user_id: userId,
-      item_id: itemId,
-      item_category: 'consumable',
-      quantity: qty,
-    });
+  const res = await adjustInventoryQtyAtomic(userId, itemId, 'consumable', qty, null, { client: supabase });
+  if (!res.ok) {
+    throw new Error(`Add inventory consumable failed (${itemId}): ${res.error || 'UNKNOWN'}`);
   }
+  return res.newQty;
 }
 
 async function grantEquipmentPreserveGrade(userId, itemId, grade = 'D', source = 'explorer') {
@@ -1472,405 +1452,464 @@ export async function claimExpedition(userId, opts = {}) {
     const ltIcon = em('su_linhthach');
     const lockedEquipIds = Array.isArray(exp.locked_equip_ids) ? exp.locked_equip_ids : [];
 
-    if (survived) {
-      const cfg = getRuntimeConfig('explorer');
-      // 1. Trả Pet về trạng thái 'ready' và đồng bộ lại đồng hồ mua sắm tránh tính bù ngày đi /explorer
-      await supabase.from('user_pets').update({ status: 'ready', last_shopping_settled_at: new Date().toISOString() }).eq('pet_id', exp.pet_id);
+    // Atomic conditional claim BEFORE payouts to prevent duplicate claim races
+    const { data: claimedRows, error: claimErr } = await supabase
+      .from('explorer_expeditions')
+      .update({ status: 'claimed', updated_at: nowIso })
+      .eq('expedition_id', exp.expedition_id)
+      .eq('status', 'active')
+      .select('expedition_id');
+    if (claimErr) {
+      throw new Error(`Claim expedition failed: ${claimErr.message}`);
+    }
+    if (!Array.isArray(claimedRows) || claimedRows.length === 0) {
+      return explorerError(
+        404,
+        'NO_ACTIVE_EXPEDITION',
+        `${em('explorer_world_map_v14')} CHUYẾN KHÁM PHÁ ĐÃ ĐƯỢC NHẬN THƯỞNG`,
+        'Chuyến khám phá này đã được nhận thưởng trước đó rồi!',
+      );
+    }
 
-      // 2. Tính Linh Thạch (+5% mới: 210-315 LT/giờ) * giờ * hệ số map * (1 + thức ăn B + Thuận Hệ +10% + Buff Viền/Nền)
-      const { data: uRow } = await supabase.from('users').select('linh_thach, avatar_frame, background_url').eq('user_id', cleanId).maybeSingle();
-      const cosmeticBuffs = computeCosmeticBuffTotals(uRow?.avatar_frame, uRow?.background_url);
-      const fortuneInfo = await getEffectiveLuckAndFortune(cleanId);
-      const foodYieldBonus = exp.food_item_id === 'food_yield_tea'
-        ? Number(cfg.foodYieldBonus ?? EXPLORER_FOOD_EFFECTS.food_yield_tea.yieldBonus ?? 0.18)
-        : (exp.food_item_id ? Number(EXPLORER_FOOD_EFFECTS[exp.food_item_id]?.yieldBonus || 0) : 0);
-      const minLtHr = Number(cfg.baseLtPerHourMin ?? EXPLORER_BASE_LT_PER_HOUR_MIN);
-      const maxLtHr = Math.max(minLtHr, Number(cfg.baseLtPerHourMax ?? EXPLORER_BASE_LT_PER_HOUR_MAX));
-      const basePerHour = minLtHr + rng() * (maxLtHr - minLtHr);
-      const bondLtPct = Number(activeBond?.buffs?.allSourceLtPct || 0);
-      const naturalEarnedLt = Math.round(exp.duration_hours * basePerHour * mapDef.reward_multiplier * Math.max(0.5, 1 + foodYieldBonus + terrain.yieldBonus + (cosmeticBuffs.ltPct || 0) / 100 + Number(fortuneInfo?.fortuneLtPct || 0) / 100 + bondLtPct / 100));
-      const hasCustomLt = adminOv?.custom_lt !== undefined && adminOv?.custom_lt !== null && adminOv?.custom_lt !== '' && Number.isFinite(Number(adminOv.custom_lt));
-      const hasBonusLt = adminOv?.bonus_lt !== undefined && adminOv?.bonus_lt !== null && adminOv?.bonus_lt !== '' && Number.isFinite(Number(adminOv.bonus_lt));
-      const earnedLt = hasCustomLt
-        ? Math.max(0, Math.round(Number(adminOv.custom_lt)))
-        : hasBonusLt
-          ? Math.max(0, naturalEarnedLt + Math.round(Number(adminOv.bonus_lt)))
-          : naturalEarnedLt;
+    try {
+      if (survived) {
+        const cfg = getRuntimeConfig('explorer');
 
-      if (uRow) {
-        await supabase
-          .from('users')
-          .update({ linh_thach: Number(uRow.linh_thach || 0) + earnedLt, updated_at: nowIso })
-          .eq('user_id', cleanId);
-      }
+        // 1. Tính Linh Thạch (+5% mới: 210-315 LT/giờ) * giờ * hệ số map * (1 + thức ăn B + Thuận Hệ +10% + Buff Viền/Nền)
+        const { data: uRow, error: uReadErr } = await supabase.from('users').select('linh_thach, avatar_frame, background_url').eq('user_id', cleanId).maybeSingle();
+        if (uReadErr) throw new Error(`Read user failed: ${uReadErr.message}`);
+        const cosmeticBuffs = computeCosmeticBuffTotals(uRow?.avatar_frame, uRow?.background_url);
+        const fortuneInfo = await getEffectiveLuckAndFortune(cleanId);
+        const foodYieldBonus = exp.food_item_id === 'food_yield_tea'
+          ? Number(cfg.foodYieldBonus ?? EXPLORER_FOOD_EFFECTS.food_yield_tea.yieldBonus ?? 0.18)
+          : (exp.food_item_id ? Number(EXPLORER_FOOD_EFFECTS[exp.food_item_id]?.yieldBonus || 0) : 0);
+        const minLtHr = Number(cfg.baseLtPerHourMin ?? EXPLORER_BASE_LT_PER_HOUR_MIN);
+        const maxLtHr = Math.max(minLtHr, Number(cfg.baseLtPerHourMax ?? EXPLORER_BASE_LT_PER_HOUR_MAX));
+        const basePerHour = minLtHr + rng() * (maxLtHr - minLtHr);
+        const bondLtPct = Number(activeBond?.buffs?.allSourceLtPct || 0);
+        const naturalEarnedLt = Math.round(exp.duration_hours * basePerHour * mapDef.reward_multiplier * Math.max(0.5, 1 + foodYieldBonus + terrain.yieldBonus + (cosmeticBuffs.ltPct || 0) / 100 + Number(fortuneInfo?.fortuneLtPct || 0) / 100 + bondLtPct / 100));
+        const hasCustomLt = adminOv?.custom_lt !== undefined && adminOv?.custom_lt !== null && adminOv?.custom_lt !== '' && Number.isFinite(Number(adminOv.custom_lt));
+        const hasBonusLt = adminOv?.bonus_lt !== undefined && adminOv?.bonus_lt !== null && adminOv?.bonus_lt !== '' && Number.isFinite(Number(adminOv.bonus_lt));
+        const earnedLt = hasCustomLt
+          ? Math.max(0, Math.round(Number(adminOv.custom_lt)))
+          : hasBonusLt
+            ? Math.max(0, naturalEarnedLt + Math.round(Number(adminOv.bonus_lt)))
+            : naturalEarnedLt;
 
-      // 3. Quà rớt theo mốc thời gian (hỗ trợ extra_items / replace_loot từ admin_override nếu có)
-      const bonusRollCount = exp.duration_hours >= 12 ? 5 : exp.duration_hours >= 6 ? 3 : exp.duration_hours >= 3 ? 2 : 1;
-      const lootPool = ['enchant_stone', 'pet_star_stone', 'gacha_ticket_equip', 'gacha_ticket_pet', 'gacha_ticket_domain', 'tower_reset_card', 'food_survival_pill', 'food_yield_tea', 'food_speed_fruit'];
-      const gainedItems = new Map();
-      const replaceLoot = Boolean(adminOv?.replace_loot);
-      const bonusLootHitChance = Number(cfg.bonusLootHitChance ?? 0.65);
-
-      if (!replaceLoot) {
-        for (let i = 0; i < bonusRollCount; i += 1) {
-          if (rng() < bonusLootHitChance) {
-            const picked = lootPool[Math.floor(rng() * lootPool.length) % lootPool.length];
-            gainedItems.set(picked, (gainedItems.get(picked) || 0) + 1);
+        if (uRow && earnedLt > 0) {
+          const ltRes = await adjustUserLinhThachAtomic(cleanId, earnedLt, { client: supabase });
+          if (!ltRes.ok) {
+            throw new Error(`Grant explorer LT failed: ${ltRes.error || 'UNKNOWN'}`);
           }
         }
-      }
 
-      // 4. Đá Khắc Ấn Tuyệt Đối (5% thường, 25% khi bật Bùa Đá Tuyệt Ấn)
-      const charmRes = await consumeAbsEnchantCharmRun(cleanId);
-      const absBaseChance = Number(cfg.absStoneBaseChance ?? 0.05);
-      const absCharmChance = Number(cfg.absStoneCharmChance ?? 0.25);
-      const absChance = charmRes.used ? absCharmChance : absBaseChance;
-      let gotAbsoluteStone = !replaceLoot && (opts.forceAbsoluteStone === true || rng() < absChance);
-      if (gotAbsoluteStone) {
-        gainedItems.set('enchant_stone_absolute', (gainedItems.get('enchant_stone_absolute') || 0) + 1);
-      }
+        // 2. Quà rớt theo mốc thời gian (hỗ trợ extra_items / replace_loot từ admin_override nếu có)
+        const bonusRollCount = exp.duration_hours >= 12 ? 5 : exp.duration_hours >= 6 ? 3 : exp.duration_hours >= 3 ? 2 : 1;
+        const lootPool = ['enchant_stone', 'pet_star_stone', 'gacha_ticket_equip', 'gacha_ticket_pet', 'gacha_ticket_domain', 'tower_reset_card', 'food_survival_pill', 'food_yield_tea', 'food_speed_fruit'];
+        const gainedItems = new Map();
+        const replaceLoot = Boolean(adminOv?.replace_loot);
+        const bonusLootHitChance = Number(cfg.bonusLootHitChance ?? 0.65);
 
-      // 4b. Mảnh Tinh Hoa Hỗn Độn (0.5% CỐ ĐỊNH — MIỄN NHIỄM hoàn toàn Luck Potion & /gieoque; KHÔNG rơi evo_crystal)
-      const chaosShardChance = Number(cfg.chaosShardChance ?? 0.005);
-      let gotChaosShard = !replaceLoot && (opts.forceChaosShard === true || rng() < chaosShardChance);
-      if (gotChaosShard) {
-        gainedItems.set('chaos_essence_shard', (gainedItems.get('chaos_essence_shard') || 0) + 1);
-      }
-
-      // 4c. Thẻ Tự Động Chăm Farm 24h (5%) & Thuốc Nông Trại (55% rơi 1–2 gói)
-      const farmAutoCardChance = Number(cfg.farmAutoCardChance ?? 0.05);
-      const farmPackChance = Number(cfg.farmPackChance ?? 0.55);
-      let gotFarmAutoCard = !replaceLoot && (opts.forceFarmAutoCard === true || rng() < farmAutoCardChance);
-      if (gotFarmAutoCard) {
-        gainedItems.set('farm_auto_card', (gainedItems.get('farm_auto_card') || 0) + 1);
-      }
-      if (!replaceLoot && (opts.forceFarmPack === true || rng() < farmPackChance)) {
-        const packId = rng() < 0.5 ? 'farm_growth_med' : 'farm_yield_starch';
-        const packQty = 1 + Math.floor(rng() * 2);
-        gainedItems.set(packId, (gainedItems.get(packId) || 0) + packQty);
-      }
-
-      if (adminOv?.extra_items && typeof adminOv.extra_items === 'object') {
-        for (const [eid, eqtyRaw] of Object.entries(adminOv.extra_items)) {
-          const qty = Math.max(0, Math.floor(Number(eqtyRaw) || 0));
-          if (eid && qty > 0) {
-            gainedItems.set(eid, (gainedItems.get(eid) || 0) + qty);
-            if (eid === 'enchant_stone_absolute') gotAbsoluteStone = true;
-            if (eid === 'chaos_essence_shard') gotChaosShard = true;
-            if (eid === 'farm_auto_card') gotFarmAutoCard = true;
+        if (!replaceLoot) {
+          for (let i = 0; i < bonusRollCount; i += 1) {
+            if (rng() < bonusLootHitChance) {
+              const picked = lootPool[Math.floor(rng() * lootPool.length) % lootPool.length];
+              gainedItems.set(picked, (gainedItems.get(picked) || 0) + 1);
+            }
           }
         }
-      }
 
-      for (const [iid, qty] of gainedItems.entries()) {
-        await addInventoryConsumable(cleanId, iid, qty);
-      }
-
-      // 5. Vũ Khí Thần Thoại KHÔNG Độc Nhất (0.01%) hoặc Pháp Bảo chỉ định từ admin_override
-      let mythicWeaponDrop = null;
-      const grantedCustomEquips = [];
-      const customEquipList = Array.isArray(adminOv?.grant_equip_ids) ? adminOv.grant_equip_ids : [];
-      const mythicWeaponDropChance = Number(cfg.mythicWeaponDropChance ?? 0.0001);
-      if (customEquipList.length > 0) {
-        for (const ge of customEquipList) {
-          const itemDef = EQUIPMENT_BY_ID[ge?.item_id];
-          if (!itemDef) continue;
-          const cleanGr = normalizeEnchantGrade(ge.enchant_grade || 'C');
-          await grantEquipmentPreserveGrade(cleanId, itemDef.item_id, cleanGr, 'explorer_drop');
-          grantedCustomEquips.push({ item_id: itemDef.item_id, item_name: itemDef.item_name, enchant_grade: cleanGr });
-          if (!mythicWeaponDrop) mythicWeaponDrop = itemDef;
+        // 3. Đá Khắc Ấn Tuyệt Đối (5% thường, 25% khi bật Bùa Đá Tuyệt Ấn)
+        const charmRes = await consumeAbsEnchantCharmRun(cleanId);
+        const absBaseChance = Number(cfg.absStoneBaseChance ?? 0.05);
+        const absCharmChance = Number(cfg.absStoneCharmChance ?? 0.25);
+        const absChance = charmRes.used ? absCharmChance : absBaseChance;
+        let gotAbsoluteStone = !replaceLoot && (opts.forceAbsoluteStone === true || rng() < absChance);
+        if (gotAbsoluteStone) {
+          gainedItems.set('enchant_stone_absolute', (gainedItems.get('enchant_stone_absolute') || 0) + 1);
         }
-      } else if (!replaceLoot && (opts.forceMythicWeapon === true || rng() < mythicWeaponDropChance)) {
-        const mythicWeapons = EQUIPMENT_CATALOG.filter((e) => e.item_type === 'weapon' && e.rarity_key === 'mythic' && !e.is_unique && !e.is_exclusive_fuyumi);
-        if (mythicWeapons.length > 0) {
-          const w = mythicWeapons[Math.floor(rng() * mythicWeapons.length) % mythicWeapons.length];
-          await grantEquipmentPreserveGrade(cleanId, w.item_id, 'C', 'explorer_mythic_drop');
-          mythicWeaponDrop = w;
-        }
-      }
 
-      // Cấp Linh Vực / Thần Thức / Thần Cảnh nếu có chỉ định trong admin_override
-      const grantedDomainNames = [];
-      if (Array.isArray(adminOv?.grant_domain_ids)) {
-        for (const gd of adminOv.grant_domain_ids) {
-          const kind = String(gd?.entity_kind || 'domain');
-          const eid = String(gd?.entity_id || '').trim();
-          const def = kind === 'sense' ? DIVINE_SENSE_BY_ID[eid] : kind === 'realm' ? DIVINE_REALM_BY_ID[eid] : DOMAIN_BY_ID[eid];
-          if (!def) continue;
-          const { data: exDom } = await supabase
-            .from('user_domains')
-            .select('id, quantity')
-            .eq('user_id', cleanId)
-            .eq('entity_id', eid)
-            .maybeSingle();
-          if (exDom) {
-            await supabase.from('user_domains').update({ quantity: Number(exDom.quantity || 1) + 1, updated_at: nowIso }).eq('id', exDom.id);
-          } else if (!def.is_unique) {
-            await supabase.from('user_domains').insert({
-              user_id: cleanId,
-              entity_kind: kind,
-              entity_id: eid,
-              quantity: 1,
-              is_equipped: false,
-              is_unique: false,
-              source: 'explorer_drop',
-            });
+        // 3b. Mảnh Tinh Hoa Hỗn Độn (0.5% CỐ ĐỊNH — MIỄN NHIỄM hoàn toàn Luck Potion & /gieoque; KHÔNG rơi evo_crystal)
+        const chaosShardChance = Number(cfg.chaosShardChance ?? 0.005);
+        let gotChaosShard = !replaceLoot && (opts.forceChaosShard === true || rng() < chaosShardChance);
+        if (gotChaosShard) {
+          gainedItems.set('chaos_essence_shard', (gainedItems.get('chaos_essence_shard') || 0) + 1);
+        }
+
+        // 3c. Thẻ Tự Động Chăm Farm 24h (5%) & Thuốc Nông Trại (55% rơi 1–2 gói)
+        const farmAutoCardChance = Number(cfg.farmAutoCardChance ?? 0.05);
+        const farmPackChance = Number(cfg.farmPackChance ?? 0.55);
+        let gotFarmAutoCard = !replaceLoot && (opts.forceFarmAutoCard === true || rng() < farmAutoCardChance);
+        if (gotFarmAutoCard) {
+          gainedItems.set('farm_auto_card', (gainedItems.get('farm_auto_card') || 0) + 1);
+        }
+        if (!replaceLoot && (opts.forceFarmPack === true || rng() < farmPackChance)) {
+          const packId = rng() < 0.5 ? 'farm_growth_med' : 'farm_yield_starch';
+          const packQty = 1 + Math.floor(rng() * 2);
+          gainedItems.set(packId, (gainedItems.get(packId) || 0) + packQty);
+        }
+
+        if (adminOv?.extra_items && typeof adminOv.extra_items === 'object') {
+          for (const [eid, eqtyRaw] of Object.entries(adminOv.extra_items)) {
+            const qty = Math.max(0, Math.floor(Number(eqtyRaw) || 0));
+            if (eid && qty > 0) {
+              gainedItems.set(eid, (gainedItems.get(eid) || 0) + qty);
+              if (eid === 'enchant_stone_absolute') gotAbsoluteStone = true;
+              if (eid === 'chaos_essence_shard') gotChaosShard = true;
+              if (eid === 'farm_auto_card') gotFarmAutoCard = true;
+            }
           }
-          grantedDomainNames.push(def.name || def.domain_name || def.sense_name || def.realm_name || eid);
         }
-      }
 
-      // 6. Cơ chế nhặt đồ rơi của người trước (60% tỉ lệ nếu đúng map & duration >= min_duration_hours!)
-      let salvagedDrop = null;
-      if (adminOv?.salvage_drop_id) {
-        const { data: pickedRow } = await supabase
-          .from('explorer_map_drops')
-          .update({ status: 'claimed', claimed_by_user_id: cleanId, claimed_at: nowIso })
-          .eq('drop_id', adminOv.salvage_drop_id)
-          .eq('status', 'available')
-          .select('*')
-          .maybeSingle();
-        if (pickedRow) {
-          await grantEquipmentPreserveGrade(cleanId, pickedRow.item_id, pickedRow.enchant_grade, 'explorer_salvage');
-          salvagedDrop = pickedRow;
+        for (const [iid, qty] of gainedItems.entries()) {
+          await addInventoryConsumable(cleanId, iid, qty);
         }
-      }
-      const { data: candidates } = !salvagedDrop ? await supabase
-        .from('explorer_map_drops')
-        .select('*')
-        .eq('map_id', exp.map_id)
-        .eq('status', 'available')
-        .lte('min_duration_hours', exp.duration_hours)
-        .neq('dropped_by_user_id', cleanId)
-        .order('dropped_at', { ascending: true })
-        .limit(5) : { data: [] };
 
-      const salvageMatchChance = Number(cfg.salvageMatchChance ?? 0.60);
-      if (!salvagedDrop && candidates && candidates.length > 0 && (opts.forceSalvage === true || rng() < salvageMatchChance)) {
-        for (const cand of candidates) {
-          // Atomic conditional update chống 2 người nhặt trùng 1 món!
-          const { data: claimedRow } = await supabase
+        // 4. Trả Pet về trạng thái 'ready' và đồng bộ lại đồng hồ mua sắm tránh tính bù ngày đi /explorer
+        const { error: petReadyErr } = await supabase
+          .from('user_pets')
+          .update({ status: 'ready', last_shopping_settled_at: new Date().toISOString() })
+          .eq('pet_id', exp.pet_id);
+        if (petReadyErr) {
+          throw new Error(`Restore pet status failed: ${petReadyErr.message}`);
+        }
+
+        // 5. Vũ Khí Thần Thoại KHÔNG Độc Nhất (0.01%) hoặc Pháp Bảo chỉ định từ admin_override
+        let mythicWeaponDrop = null;
+        const grantedCustomEquips = [];
+        const customEquipList = Array.isArray(adminOv?.grant_equip_ids) ? adminOv.grant_equip_ids : [];
+        const mythicWeaponDropChance = Number(cfg.mythicWeaponDropChance ?? 0.0001);
+        if (customEquipList.length > 0) {
+          for (const ge of customEquipList) {
+            const itemDef = EQUIPMENT_BY_ID[ge?.item_id];
+            if (!itemDef) continue;
+            const cleanGr = normalizeEnchantGrade(ge.enchant_grade || 'C');
+            await grantEquipmentPreserveGrade(cleanId, itemDef.item_id, cleanGr, 'explorer_drop');
+            grantedCustomEquips.push({ item_id: itemDef.item_id, item_name: itemDef.item_name, enchant_grade: cleanGr });
+            if (!mythicWeaponDrop) mythicWeaponDrop = itemDef;
+          }
+        } else if (!replaceLoot && (opts.forceMythicWeapon === true || rng() < mythicWeaponDropChance)) {
+          const mythicWeapons = EQUIPMENT_CATALOG.filter((e) => e.item_type === 'weapon' && e.rarity_key === 'mythic' && !e.is_unique && !e.is_exclusive_fuyumi);
+          if (mythicWeapons.length > 0) {
+            const w = mythicWeapons[Math.floor(rng() * mythicWeapons.length) % mythicWeapons.length];
+            await grantEquipmentPreserveGrade(cleanId, w.item_id, 'C', 'explorer_mythic_drop');
+            mythicWeaponDrop = w;
+          }
+        }
+
+        // Cấp Linh Vực / Thần Thức / Thần Cảnh nếu có chỉ định trong admin_override
+        const grantedDomainNames = [];
+        if (Array.isArray(adminOv?.grant_domain_ids)) {
+          for (const gd of adminOv.grant_domain_ids) {
+            const kind = String(gd?.entity_kind || 'domain');
+            const eid = String(gd?.entity_id || '').trim();
+            const def = kind === 'sense' ? DIVINE_SENSE_BY_ID[eid] : kind === 'realm' ? DIVINE_REALM_BY_ID[eid] : DOMAIN_BY_ID[eid];
+            if (!def) continue;
+            const { data: exDom } = await supabase
+              .from('user_domains')
+              .select('id, quantity')
+              .eq('user_id', cleanId)
+              .eq('entity_id', eid)
+              .maybeSingle();
+            if (exDom) {
+              await supabase.from('user_domains').update({ quantity: Number(exDom.quantity || 1) + 1, updated_at: nowIso }).eq('id', exDom.id);
+            } else if (!def.is_unique) {
+              await supabase.from('user_domains').insert({
+                user_id: cleanId,
+                entity_kind: kind,
+                entity_id: eid,
+                quantity: 1,
+                is_equipped: false,
+                is_unique: false,
+                source: 'explorer_drop',
+              });
+            }
+            grantedDomainNames.push(def.name || def.domain_name || def.sense_name || def.realm_name || eid);
+          }
+        }
+
+        // 6. Cơ chế nhặt đồ rơi của người trước (60% tỉ lệ nếu đúng map & duration >= min_duration_hours!)
+        let salvagedDrop = null;
+        if (adminOv?.salvage_drop_id) {
+          const { data: pickedRow } = await supabase
             .from('explorer_map_drops')
             .update({ status: 'claimed', claimed_by_user_id: cleanId, claimed_at: nowIso })
-            .eq('drop_id', cand.drop_id)
+            .eq('drop_id', adminOv.salvage_drop_id)
             .eq('status', 'available')
             .select('*')
             .maybeSingle();
-          if (claimedRow) {
-            await grantEquipmentPreserveGrade(cleanId, claimedRow.item_id, claimedRow.enchant_grade, 'explorer_salvage');
-            salvagedDrop = claimedRow;
-            break;
+          if (pickedRow) {
+            await grantEquipmentPreserveGrade(cleanId, pickedRow.item_id, pickedRow.enchant_grade, 'explorer_salvage');
+            salvagedDrop = pickedRow;
+          }
+        }
+        const { data: candidates } = !salvagedDrop ? await supabase
+          .from('explorer_map_drops')
+          .select('*')
+          .eq('map_id', exp.map_id)
+          .eq('status', 'available')
+          .lte('min_duration_hours', exp.duration_hours)
+          .neq('dropped_by_user_id', cleanId)
+          .order('dropped_at', { ascending: true })
+          .limit(5) : { data: [] };
+
+        const salvageMatchChance = Number(cfg.salvageMatchChance ?? 0.60);
+        if (!salvagedDrop && candidates && candidates.length > 0 && (opts.forceSalvage === true || rng() < salvageMatchChance)) {
+          for (const cand of candidates) {
+            // Atomic conditional update chống 2 người nhặt trùng 1 món!
+            const { data: claimedRow } = await supabase
+              .from('explorer_map_drops')
+              .update({ status: 'claimed', claimed_by_user_id: cleanId, claimed_at: nowIso })
+              .eq('drop_id', cand.drop_id)
+              .eq('status', 'available')
+              .select('*')
+              .maybeSingle();
+            if (claimedRow) {
+              await grantEquipmentPreserveGrade(cleanId, claimedRow.item_id, claimedRow.enchant_grade, 'explorer_salvage');
+              salvagedDrop = claimedRow;
+              break;
+            }
+          }
+        }
+
+        const outcome = {
+          survived: true,
+          survivalPct: surv.survivalPct,
+          earnedLt,
+          gainedItems: Object.fromEntries(gainedItems),
+          gotAbsoluteStone,
+          gotChaosShard,
+          gotFarmAutoCard,
+          absCharmUsed: charmRes.used,
+          absCharmRemaining: charmRes.remaining,
+          mythicWeaponDrop: mythicWeaponDrop ? mythicWeaponDrop.item_id : null,
+          grantedDomains: grantedDomainNames,
+          salvagedDrop: salvagedDrop ? { drop_id: salvagedDrop.drop_id, item_id: salvagedDrop.item_id, enchant_grade: salvagedDrop.enchant_grade } : null,
+        };
+
+        await supabase
+          .from('explorer_expeditions')
+          .update({ outcome_json: outcome, updated_at: nowIso })
+          .eq('expedition_id', exp.expedition_id);
+
+        const { invalidateInventoryCache } = await import('./inventoryService.js');
+        await invalidateInventoryCache(cleanId);
+
+        const lootText = Array.from(gainedItems.entries())
+          .map(([iid, qty]) => `${em(iid)} ×${qty}`)
+          .join('  ');
+
+        const terrainSurvPct = Number((terrain.survivalBonus * 100).toFixed(2));
+        const terrainYieldPct = Number((terrain.yieldBonus * 100).toFixed(2));
+        const chaosShardPct = Number((chaosShardChance * 100).toFixed(2));
+        const farmAutoCardPct = Number((farmAutoCardChance * 100).toFixed(2));
+        const mythicWeaponPct = Number((mythicWeaponDropChance * 100).toFixed(4));
+        const salvagePct = Number((salvageMatchChance * 100).toFixed(2));
+
+        const lines = [
+          `${uiEm('ui_party_celebrate')} **KHÁM PHÁ THÀNH CÔNG — TRỞ VỀ AN TOÀN!**`,
+          `• **Địa Danh:** **#${mapDef.order} ${mapDef.name}** *(Mốc ${exp.duration_hours}h • Sống sót ${surv.survivalPct}%)*`,
+          terrain.active ? `• **Thuận Hệ Địa Hình (${terrain.matchedElements.join('/')}):** **+${terrainSurvPct}% Sống Sót • +${terrainYieldPct}% Linh Thạch**` : '',
+          `• **Linh Thạch Thu Hoạch:** **+${earnedLt.toLocaleString('vi-VN')}** ${ltIcon}`,
+          lootText ? `• **Vật Phẩm Nhặt Được:** ${lootText}` : '',
+          gotAbsoluteStone ? `• ${em('su_sparkle')} **CỰC PHẨM ${charmRes.used ? `${Number((absCharmChance * 100).toFixed(2))}%` : `${Number((absBaseChance * 100).toFixed(2))}%`}:** Nhặt được ${em('enchant_stone_absolute')} **Thiên Đạo Tuyệt Ấn Thạch** *(100% Khắc Ấn)*!` : '',
+          gotChaosShard ? `• ${em('chaos_essence_shard')} **HỖN ĐỘN KỲ NGỘ (${chaosShardPct}%):** Nhặt được **Mảnh Tinh Hoa Hỗn Độn** *(dùng cho \`/tienhoa\`)*!` : '',
+          gotFarmAutoCard ? `• ${em('farm_auto_card')} **NÔNG TRẠI (${farmAutoCardPct}%):** Nhặt được **Thẻ Tự Động Chăm Farm 24h**!` : '',
+          charmRes.used ? `• ${em('abs_enchant_charm')} *Đã dùng 1 lượt Bùa Đá Tuyệt Ấn (còn **${charmRes.remaining}** chuyến).*` : '',
+          grantedCustomEquips.length > 0
+            ? `• ${em('su_crossed_swords')} **KỲ NGỘ BẢO VẬT:** Nhặt được ${grantedCustomEquips.map((e) => `${itemEmoji(e.item_id)} **${e.item_name}** (${e.enchant_grade})`).join(', ')}!`
+            : mythicWeaponDrop ? `• ${em('su_crossed_swords')} **KỲ NGỘ ${mythicWeaponPct}%:** Nhặt được ${itemEmoji(mythicWeaponDrop.item_id)} **${mythicWeaponDrop.item_name}**!` : '',
+          grantedDomainNames.length > 0 ? `• ${em('su_realm_star')} **KỲ NGỘ LÃNH ĐỊA:** Nhặt được **${grantedDomainNames.join(', ')}**!` : '',
+          salvagedDrop
+            ? `• ${em('su_linhthach')} **NHẶT BẢO VẬT RƠI TRÊN BẢN ĐỒ (${salvagePct}%):** Nhặt được ${itemEmoji(salvagedDrop.item_id)} ${gradeEmoji(salvagedDrop.enchant_grade)} **${EQUIPMENT_BY_ID[salvagedDrop.item_id]?.item_name || salvagedDrop.item_id}** *(Bậc ${salvagedDrop.enchant_grade} — của tu sĩ đi trước bỏ lại)*!`
+            : '',
+        ].filter(Boolean);
+
+        await trackQuestActivity(cleanId, { explorerDelta: 1 });
+        const expBondPts = Number(exp.duration_hours) >= 12 ? 25 : Number(exp.duration_hours) >= 6 ? 18 : Number(exp.duration_hours) >= 3 ? 14 : 10;
+        await grantCombatBondPoints(cleanId, 'explorer', expBondPts, { now }).catch(() => null);
+
+        return {
+          success: true,
+          survived: true,
+          outcome,
+          title: `${uiEm('ui_party_celebrate')} KẾT QUẢ KHÁM PHÁ — ${mapDef.name.toUpperCase()}`,
+          description: lines.join('\n'),
+          message: lines.join('\n'),
+        };
+      }
+
+      // ==================== NHÁNH TỬ VONG ====================
+      const petIsUnique = Boolean(exp.pet_is_unique || MYTHIC_UNIQUE_PET_TYPES.has(exp.pet_type) || exp.pet_type === 'cuu_vi_hong_ho');
+      let petDeathNote = '';
+      let starterPetGranted = false;
+      const stalePetIds = [];
+      const staleItemIds = [];
+
+      if (petIsUnique) {
+        const { error: injErr } = await supabase.from('user_pets').update({ status: 'injured', is_active: false }).eq('pet_id', exp.pet_id);
+        if (injErr) throw new Error(`Mark unique pet injured failed: ${injErr.message}`);
+        petDeathNote = `${uiEm('ui_heal_band')} Linh Thú Độc Nhất ${petEmoji(exp.pet_type)} **${exp.pet_name}** bị **Trọng Thương Hôn Mê**! Hãy dùng ${em('explorer_revive_elixir')} **Cửu Chuyển Hoàn Hồn Lộ** để hồi sinh.`;
+      } else {
+        const { data: petRow } = await supabase.from('user_pets').select('pet_id, quantity, wallet_lt').eq('pet_id', exp.pet_id).maybeSingle();
+        if (petRow && Number(petRow.quantity || 1) > 1) {
+          const { error: decErr } = await supabase.from('user_pets').update({ quantity: Number(petRow.quantity) - 1, status: 'ready' }).eq('pet_id', exp.pet_id);
+          if (decErr) throw new Error(`Decrement pet qty failed: ${decErr.message}`);
+        } else {
+          await unassignPetFromStaffIfNeeded(cleanId, exp.pet_id).catch(() => {});
+          await refundPetWalletBeforeDelete(cleanId, petRow || exp.pet_id).catch(() => {});
+          const { error: delPetErr } = await supabase.from('user_pets').delete().eq('pet_id', exp.pet_id);
+          if (delPetErr) throw new Error(`Delete dead pet failed: ${delPetErr.message}`);
+          stalePetIds.push(exp.pet_id);
+        }
+        petDeathNote = `${uiEm('ui_skull_ko')} Linh Thú ${petEmoji(exp.pet_type)} **${exp.pet_name}** đã **tử nạn vĩnh viễn** nơi hiểm địa!`;
+      }
+
+      // Kiểm tra đảm bảo user luôn còn ít nhất 1 Pet active sẵn sàng (nếu mất con cuối -> cấp 1 Pet Phàm khởi đầu Lv.1!)
+      const { data: remainingPets } = await supabase
+        .from('user_pets')
+        .select('pet_id, status, is_active, power_score')
+        .eq('user_id', cleanId)
+        .order('power_score', { ascending: false });
+
+      const readyRem = (remainingPets || []).filter((p) => p.status === 'ready');
+      if ((remainingPets || []).length === 0) {
+        const starter = PET_CATALOG.find((p) => p.rarity_key === 'common' && !p.is_unique) || PET_CATALOG[0];
+        await supabase.from('user_pets').insert({
+          user_id: cleanId,
+          pet_type: starter.pet_type,
+          pet_name: starter.pet_name,
+          pet_rarity: starter.rarity,
+          element: starter.element,
+          hax_skill: starter.hax_skill || null,
+          hax_description: starter.hax_description || '',
+          level: 1,
+          star: 1,
+          atk: Number(starter.base_atk || 100),
+          def: Number(starter.base_def || 100),
+          spd: Number(starter.base_spd || 100),
+          power_score: Number(starter.base_power || 3000),
+          is_active: true,
+          is_unique: false,
+          status: 'ready',
+          source: 'starter_fallback',
+          paid_price: 0,
+          enchant_grade: 'D',
+          enchant_pity: 0,
+          quantity: 1,
+        });
+        starterPetGranted = true;
+      } else if (!readyRem.some((p) => p.is_active) && readyRem.length > 0) {
+        await supabase.from('user_pets').update({ is_active: true }).eq('pet_id', readyRem[0].pet_id);
+      }
+
+      // Xử lý cả 3 Pháp Bảo đang mang theo: Độc Nhất tự bay về kho, KHÔNG Độc Nhất rớt lại đúng tọa độ Map!
+      const droppedItems = [];
+      const returnedUniqueItems = [];
+
+      if (!adminOv?.skip_equip_drop) {
+        for (const eqId of lockedEquipIds) {
+          const eqDef = EQUIPMENT_BY_ID[eqId];
+          if (!eqDef) continue;
+          const isUniqueEq = Boolean(eqDef.is_unique || MYTHIC_UNIQUE_ITEM_IDS.has(eqId) || eqDef.is_exclusive_fuyumi);
+          if (isUniqueEq) {
+            returnedUniqueItems.push(eqDef.item_name);
+            continue;
+          }
+
+          const { data: eqRow } = await supabase
+            .from('user_pet_items')
+            .select('id, item_id, quantity, enchant_grade')
+            .eq('user_id', cleanId)
+            .eq('item_id', eqId)
+            .maybeSingle();
+
+          if (eqRow) {
+            const grade = normalizeEnchantGrade(eqRow.enchant_grade || 'D');
+            if (Number(eqRow.quantity || 1) > 1) {
+              await supabase.from('user_pet_items').update({ quantity: Number(eqRow.quantity) - 1 }).eq('id', eqRow.id);
+            } else {
+              await supabase.from('user_pet_items').delete().eq('id', eqRow.id);
+              staleItemIds.push(eqId);
+            }
+            await supabase.from('explorer_map_drops').insert({
+              map_id: exp.map_id,
+              min_duration_hours: exp.duration_hours,
+              item_id: eqId,
+              item_type: eqDef.item_type,
+              enchant_grade: grade,
+              dropped_by_user_id: cleanId,
+              status: 'available',
+              dropped_at: nowIso,
+            });
+            droppedItems.push({ item_id: eqId, item_name: eqDef.item_name, enchant_grade: grade });
           }
         }
       }
 
+      // Đồng bộ lại Loadout (Bộ hiện tại) & dọn sạch pet_id/item_id đã mất trên cả 3 Bộ user_loadouts
+      const [{ syncActiveLoadoutFromCurrentGear }, { clearStaleLoadoutReferences, invalidateInventoryCache }] = await Promise.all([
+        import('./loadoutService.js'),
+        import('./inventoryService.js'),
+      ]);
+      if (stalePetIds.length > 0 || staleItemIds.length > 0) {
+        await clearStaleLoadoutReferences(cleanId, {
+          petIds: stalePetIds,
+          itemIds: staleItemIds,
+          nowIso,
+        });
+      }
+      await syncActiveLoadoutFromCurrentGear(cleanId).catch(() => {});
+
       const outcome = {
-        survived: true,
+        survived: false,
         survivalPct: surv.survivalPct,
-        earnedLt,
-        gainedItems: Object.fromEntries(gainedItems),
-        gotAbsoluteStone,
-        gotChaosShard,
-        gotFarmAutoCard,
-        absCharmUsed: charmRes.used,
-        absCharmRemaining: charmRes.remaining,
-        mythicWeaponDrop: mythicWeaponDrop ? mythicWeaponDrop.item_id : null,
-        grantedDomains: grantedDomainNames,
-        salvagedDrop: salvagedDrop ? { drop_id: salvagedDrop.drop_id, item_id: salvagedDrop.item_id, enchant_grade: salvagedDrop.enchant_grade } : null,
+        petIsUnique,
+        starterPetGranted,
+        droppedItems,
+        returnedUniqueItems,
       };
 
       await supabase
         .from('explorer_expeditions')
-        .update({ status: 'claimed', outcome_json: outcome, updated_at: nowIso })
+        .update({ outcome_json: outcome, updated_at: nowIso })
         .eq('expedition_id', exp.expedition_id);
 
-      const lootText = Array.from(gainedItems.entries())
-        .map(([iid, qty]) => `${em(iid)} ×${qty}`)
-        .join('  ');
-
-      const terrainSurvPct = Number((terrain.survivalBonus * 100).toFixed(2));
-      const terrainYieldPct = Number((terrain.yieldBonus * 100).toFixed(2));
-      const chaosShardPct = Number((chaosShardChance * 100).toFixed(2));
-      const farmAutoCardPct = Number((farmAutoCardChance * 100).toFixed(2));
-      const mythicWeaponPct = Number((mythicWeaponDropChance * 100).toFixed(4));
-      const salvagePct = Number((salvageMatchChance * 100).toFixed(2));
+      await invalidateInventoryCache(cleanId);
 
       const lines = [
-        `${uiEm('ui_party_celebrate')} **KHÁM PHÁ THÀNH CÔNG — TRỞ VỀ AN TOÀN!**`,
-        `• **Địa Danh:** **#${mapDef.order} ${mapDef.name}** *(Mốc ${exp.duration_hours}h • Sống sót ${surv.survivalPct}%)*`,
-        terrain.active ? `• **Thuận Hệ Địa Hình (${terrain.matchedElements.join('/')}):** **+${terrainSurvPct}% Sống Sót • +${terrainYieldPct}% Linh Thạch**` : '',
-        `• **Linh Thạch Thu Hoạch:** **+${earnedLt.toLocaleString('vi-VN')}** ${ltIcon}`,
-        lootText ? `• **Vật Phẩm Nhặt Được:** ${lootText}` : '',
-        gotAbsoluteStone ? `• ${em('su_sparkle')} **CỰC PHẨM ${charmRes.used ? `${Number((absCharmChance * 100).toFixed(2))}%` : `${Number((absBaseChance * 100).toFixed(2))}%`}:** Nhặt được ${em('enchant_stone_absolute')} **Thiên Đạo Tuyệt Ấn Thạch** *(100% Khắc Ấn)*!` : '',
-        gotChaosShard ? `• ${em('chaos_essence_shard')} **HỖN ĐỘN KỲ NGỘ (${chaosShardPct}%):** Nhặt được **Mảnh Tinh Hoa Hỗn Độn** *(dùng cho \`/tienhoa\`)*!` : '',
-        gotFarmAutoCard ? `• ${em('farm_auto_card')} **NÔNG TRẠI (${farmAutoCardPct}%):** Nhặt được **Thẻ Tự Động Chăm Farm 24h**!` : '',
-        charmRes.used ? `• ${em('abs_enchant_charm')} *Đã dùng 1 lượt Bùa Đá Tuyệt Ấn (còn **${charmRes.remaining}** chuyến).*` : '',
-        grantedCustomEquips.length > 0
-          ? `• ${em('su_crossed_swords')} **KỲ NGỘ BẢO VẬT:** Nhặt được ${grantedCustomEquips.map((e) => `${itemEmoji(e.item_id)} **${e.item_name}** (${e.enchant_grade})`).join(', ')}!`
-          : mythicWeaponDrop ? `• ${em('su_crossed_swords')} **KỲ NGỘ ${mythicWeaponPct}%:** Nhặt được ${itemEmoji(mythicWeaponDrop.item_id)} **${mythicWeaponDrop.item_name}**!` : '',
-        grantedDomainNames.length > 0 ? `• ${em('su_realm_star')} **KỲ NGỘ LÃNH ĐỊA:** Nhặt được **${grantedDomainNames.join(', ')}**!` : '',
-        salvagedDrop
-          ? `• ${em('su_linhthach')} **NHẶT BẢO VẬT RƠI TRÊN BẢN ĐỒ (${salvagePct}%):** Nhặt được ${itemEmoji(salvagedDrop.item_id)} ${gradeEmoji(salvagedDrop.enchant_grade)} **${EQUIPMENT_BY_ID[salvagedDrop.item_id]?.item_name || salvagedDrop.item_id}** *(Bậc ${salvagedDrop.enchant_grade} — của tu sĩ đi trước bỏ lại)*!`
+        `${uiEm('ui_skull_ko')} **KHÁM PHÁ THẤT BẠI — LINH THÚ GẶP NẠN!**`,
+        `• **Địa Danh:** **#${mapDef.order} ${mapDef.name}** *(Sống sót ${surv.survivalPct}%)*`,
+        `• ${petDeathNote}`,
+        starterPetGranted ? `• ${em('su_sprout')} *(Bạn vừa mất con Linh Thú cuối cùng — Tông Môn đã cấp tặng 1 Linh Thú Phàm Phẩm Lv.1 để tiếp tục tu luyện!)*` : '',
+        droppedItems.length > 0
+          ? `• ${uiEm('ui_wind_spd')} **Pháp Bảo Bị Rớt Tại ${mapDef.name}:** ${droppedItems.map((d) => `${itemEmoji(d.item_id)} **${d.item_name}** (${d.enchant_grade})`).join(', ')} *(Tu sĩ khác đi tới đây mốc ≥${exp.duration_hours}h có 60% cơ hội nhặt được!)*`
           : '',
+        returnedUniqueItems.length > 0
+          ? `• ${em('su_sparkle')} **Pháp Bảo Độc Nhất Tự Hộ Chủ Bay Về Kho:** ${returnedUniqueItems.join(', ')}`
+          : '',
+        `• ${em('su_shield_def')} **Linh Vực / Thần Thức / Thần Cảnh:** Hoàn toàn nguyên vẹn, đã thu hồi về kho.`,
       ].filter(Boolean);
 
       await trackQuestActivity(cleanId, { explorerDelta: 1 });
-      const expBondPts = Number(exp.duration_hours) >= 12 ? 25 : Number(exp.duration_hours) >= 6 ? 18 : Number(exp.duration_hours) >= 3 ? 14 : 10;
-      await grantCombatBondPoints(cleanId, 'explorer', expBondPts, { now }).catch(() => null);
 
       return {
         success: true,
-        survived: true,
+        survived: false,
         outcome,
-        title: `${uiEm('ui_party_celebrate')} KẾT QUẢ KHÁM PHÁ — ${mapDef.name.toUpperCase()}`,
+        title: `${uiEm('ui_skull_ko')} BÁO TỬ KHÁM PHÁ — ${mapDef.name.toUpperCase()}`,
         description: lines.join('\n'),
         message: lines.join('\n'),
       };
+    } catch (err) {
+      await supabase
+        .from('explorer_expeditions')
+        .update({ status: 'active', updated_at: new Date().toISOString() })
+        .eq('expedition_id', exp.expedition_id)
+        .eq('status', 'claimed')
+        .catch(() => {});
+      throw err;
     }
-
-    // ==================== NHÁNH TỬ VONG ====================
-    const petIsUnique = Boolean(exp.pet_is_unique || MYTHIC_UNIQUE_PET_TYPES.has(exp.pet_type) || exp.pet_type === 'cuu_vi_hong_ho');
-    let petDeathNote = '';
-    let starterPetGranted = false;
-
-    if (petIsUnique) {
-      await supabase.from('user_pets').update({ status: 'injured', is_active: false }).eq('pet_id', exp.pet_id);
-      petDeathNote = `${uiEm('ui_heal_band')} Linh Thú Độc Nhất ${petEmoji(exp.pet_type)} **${exp.pet_name}** bị **Trọng Thương Hôn Mê**! Hãy dùng ${em('explorer_revive_elixir')} **Cửu Chuyển Hoàn Hồn Lộ** để hồi sinh.`;
-    } else {
-      const { data: petRow } = await supabase.from('user_pets').select('pet_id, quantity, wallet_lt').eq('pet_id', exp.pet_id).maybeSingle();
-      if (petRow && Number(petRow.quantity || 1) > 1) {
-        await supabase.from('user_pets').update({ quantity: Number(petRow.quantity) - 1, status: 'ready' }).eq('pet_id', exp.pet_id);
-      } else {
-        await unassignPetFromStaffIfNeeded(cleanId, exp.pet_id).catch(() => {});
-        await refundPetWalletBeforeDelete(cleanId, petRow || exp.pet_id).catch(() => {});
-        await supabase.from('user_pets').delete().eq('pet_id', exp.pet_id);
-      }
-      petDeathNote = `${uiEm('ui_skull_ko')} Linh Thú ${petEmoji(exp.pet_type)} **${exp.pet_name}** đã **tử nạn vĩnh viễn** nơi hiểm địa!`;
-    }
-
-    // Kiểm tra đảm bảo user luôn còn ít nhất 1 Pet active sẵn sàng (nếu mất con cuối -> cấp 1 Pet Phàm khởi đầu Lv.1!)
-    const { data: remainingPets } = await supabase
-      .from('user_pets')
-      .select('pet_id, status, is_active, power_score')
-      .eq('user_id', cleanId)
-      .order('power_score', { ascending: false });
-
-    const readyRem = (remainingPets || []).filter((p) => p.status === 'ready');
-    if ((remainingPets || []).length === 0) {
-      const starter = PET_CATALOG.find((p) => p.rarity_key === 'common' && !p.is_unique) || PET_CATALOG[0];
-      await supabase.from('user_pets').insert({
-        user_id: cleanId,
-        pet_type: starter.pet_type,
-        pet_name: starter.pet_name,
-        pet_rarity: starter.rarity,
-        element: starter.element,
-        hax_skill: starter.hax_skill || null,
-        hax_description: starter.hax_description || '',
-        level: 1,
-        star: 1,
-        atk: Number(starter.base_atk || 100),
-        def: Number(starter.base_def || 100),
-        spd: Number(starter.base_spd || 100),
-        power_score: Number(starter.base_power || 3000),
-        is_active: true,
-        is_unique: false,
-        status: 'ready',
-        source: 'starter_fallback',
-        paid_price: 0,
-        enchant_grade: 'D',
-        enchant_pity: 0,
-        quantity: 1,
-      });
-      starterPetGranted = true;
-    } else if (!readyRem.some((p) => p.is_active) && readyRem.length > 0) {
-      await supabase.from('user_pets').update({ is_active: true }).eq('pet_id', readyRem[0].pet_id);
-    }
-
-    // Xử lý cả 3 Pháp Bảo đang mang theo: Độc Nhất tự bay về kho, KHÔNG Độc Nhất rớt lại đúng tọa độ Map!
-    const droppedItems = [];
-    const returnedUniqueItems = [];
-
-    if (!adminOv?.skip_equip_drop) {
-      for (const eqId of lockedEquipIds) {
-        const eqDef = EQUIPMENT_BY_ID[eqId];
-        if (!eqDef) continue;
-        const isUniqueEq = Boolean(eqDef.is_unique || MYTHIC_UNIQUE_ITEM_IDS.has(eqId) || eqDef.is_exclusive_fuyumi);
-        if (isUniqueEq) {
-          returnedUniqueItems.push(eqDef.item_name);
-          continue;
-        }
-
-        const { data: eqRow } = await supabase
-          .from('user_pet_items')
-          .select('id, item_id, quantity, enchant_grade')
-          .eq('user_id', cleanId)
-          .eq('item_id', eqId)
-          .maybeSingle();
-
-        if (eqRow) {
-          const grade = normalizeEnchantGrade(eqRow.enchant_grade || 'D');
-          if (Number(eqRow.quantity || 1) > 1) {
-            await supabase.from('user_pet_items').update({ quantity: Number(eqRow.quantity) - 1 }).eq('id', eqRow.id);
-          } else {
-            await supabase.from('user_pet_items').delete().eq('id', eqRow.id);
-          }
-          await supabase.from('explorer_map_drops').insert({
-            map_id: exp.map_id,
-            min_duration_hours: exp.duration_hours,
-            item_id: eqId,
-            item_type: eqDef.item_type,
-            enchant_grade: grade,
-            dropped_by_user_id: cleanId,
-            status: 'available',
-            dropped_at: nowIso,
-          });
-          droppedItems.push({ item_id: eqId, item_name: eqDef.item_name, enchant_grade: grade });
-        }
-      }
-    }
-
-    // Đồng bộ lại Loadout (Bộ hiện tại) để loại bỏ tham chiếu tới pet/item đã mất
-    const { syncActiveLoadoutFromCurrentGear } = await import('./loadoutService.js');
-    await syncActiveLoadoutFromCurrentGear(cleanId).catch(() => {});
-
-    const outcome = {
-      survived: false,
-      survivalPct: surv.survivalPct,
-      petIsUnique,
-      starterPetGranted,
-      droppedItems,
-      returnedUniqueItems,
-    };
-
-    await supabase
-      .from('explorer_expeditions')
-      .update({ status: 'claimed', outcome_json: outcome, updated_at: nowIso })
-      .eq('expedition_id', exp.expedition_id);
-
-    const lines = [
-      `${uiEm('ui_skull_ko')} **KHÁM PHÁ THẤT BẠI — LINH THÚ GẶP NẠN!**`,
-      `• **Địa Danh:** **#${mapDef.order} ${mapDef.name}** *(Sống sót ${surv.survivalPct}%)*`,
-      `• ${petDeathNote}`,
-      starterPetGranted ? `• ${em('su_sprout')} *(Bạn vừa mất con Linh Thú cuối cùng — Tông Môn đã cấp tặng 1 Linh Thú Phàm Phẩm Lv.1 để tiếp tục tu luyện!)*` : '',
-      droppedItems.length > 0
-        ? `• ${uiEm('ui_wind_spd')} **Pháp Bảo Bị Rớt Tại ${mapDef.name}:** ${droppedItems.map((d) => `${itemEmoji(d.item_id)} **${d.item_name}** (${d.enchant_grade})`).join(', ')} *(Tu sĩ khác đi tới đây mốc ≥${exp.duration_hours}h có 60% cơ hội nhặt được!)*`
-        : '',
-      returnedUniqueItems.length > 0
-        ? `• ${em('su_sparkle')} **Pháp Bảo Độc Nhất Tự Hộ Chủ Bay Về Kho:** ${returnedUniqueItems.join(', ')}`
-        : '',
-      `• ${em('su_shield_def')} **Linh Vực / Thần Thức / Thần Cảnh:** Hoàn toàn nguyên vẹn, đã thu hồi về kho.`,
-    ].filter(Boolean);
-
-    await trackQuestActivity(cleanId, { explorerDelta: 1 });
-
-    return {
-      success: true,
-      survived: false,
-      outcome,
-      title: `${uiEm('ui_skull_ko')} BÁO TỬ KHÁM PHÁ — ${mapDef.name.toUpperCase()}`,
-      description: lines.join('\n'),
-      message: lines.join('\n'),
-    };
   });
 }
 
@@ -1911,10 +1950,25 @@ export async function reviveInjuredUniquePet(userId) {
       );
     }
 
-    await Promise.all([
-      supabase.from('user_inventory').update({ quantity: Number(elixir.quantity) - 1, updated_at: new Date().toISOString() }).eq('user_id', cleanId).eq('item_id', 'explorer_revive_elixir'),
-      supabase.from('user_pets').update({ status: 'ready', last_shopping_settled_at: new Date().toISOString() }).eq('pet_id', targetPet.pet_id),
-    ]);
+    const elixRes = await adjustInventoryQtyAtomic(cleanId, 'explorer_revive_elixir', 'consumable', -1, null, { client: supabase });
+    if (!elixRes.ok) {
+      return explorerError(
+        400,
+        'NO_REVIVE_ELIXIR',
+        `${em('explorer_revive_elixir')} THIẾU CỬU CHUYỂN HOÀN HỒN LỘ`,
+        `Cần 1 lọ ${em('explorer_revive_elixir')} **Cửu Chuyển Hoàn Hồn Lộ** (mua trong \`/shop\`) để hồi sinh **${targetPet.pet_name}**!`,
+      );
+    }
+    const { error: revPetErr } = await supabase
+      .from('user_pets')
+      .update({ status: 'ready', last_shopping_settled_at: new Date().toISOString() })
+      .eq('pet_id', targetPet.pet_id);
+    if (revPetErr) {
+      await adjustInventoryQtyAtomic(cleanId, 'explorer_revive_elixir', 'consumable', 1, null, { client: supabase }).catch(() => {});
+      throw new Error(`Revive pet failed: ${revPetErr.message}`);
+    }
+    const { invalidateInventoryCache } = await import('./inventoryService.js');
+    await invalidateInventoryCache(cleanId);
 
     const okMsg = `${em('explorer_revive_elixir')} **HỒI SINH THÀNH CÔNG!** Linh Thú Độc Nhất ${petEmoji(targetPet.pet_type)} **${targetPet.pet_name}** đã bình phục hoàn toàn và sẵn sàng xuất trận!`;
     return {

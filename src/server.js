@@ -73,6 +73,7 @@ import {
   buyBetShopItem,
   getBetHistoryAndLeaderboard,
   startBetEpochPrewarmer,
+  stopBetEpochPrewarmer,
 } from './services/betService.js';
 import {
   getDungeonHub,
@@ -166,6 +167,7 @@ import {
   upgradeHonNguyenUltimateDef,
   ENABLE_R2_CDN,
   R2_PUBLIC_BASE_URL,
+  ASSET_CDN_BASE_URL,
   publicAssetUrl,
 } from './data/catalog.js';
 import {
@@ -318,8 +320,10 @@ import {
   runInstantOrPeriodicSync,
   runLegacyStartupCatchup,
   startDbSyncLoops,
+  stopDbSyncLoops,
   getDbSyncStatus,
 } from './services/dbSyncService.js';
+import { parsePositiveSafeInt } from './utils/userMutex.js';
 import {
   getBootGitSha,
   performSelfUpdate,
@@ -500,16 +504,22 @@ function safeDecodeParam(s) {
   }
 }
 
-function getCleanParam(val, fallback) {
-  if (val && typeof val === 'string') {
+function cleanScalarParam(val) {
+  if (typeof val === 'number') {
+    return Number.isFinite(val) ? String(val) : null;
+  }
+  if (typeof val === 'boolean') {
+    return String(val);
+  }
+  if (typeof val === 'string') {
     const trimmed = safeDecodeParam(val.trim());
     if (trimmed && !isUnresolvedBotGhostVar(trimmed)) return trimmed;
   }
-  if (fallback && typeof fallback === 'string') {
-    const trimmed = safeDecodeParam(fallback.trim());
-    if (trimmed && !isUnresolvedBotGhostVar(trimmed)) return trimmed;
-  }
   return null;
+}
+
+function getCleanParam(val, fallback) {
+  return cleanScalarParam(val) ?? cleanScalarParam(fallback);
 }
 
 /**
@@ -585,10 +595,10 @@ app.get('/', (req, res) => {
     owner: 'Fuyumi (757091869183311872)',
     version: `2.5.0-v${LATEST_VERSION}`,
     resolution: {
-      profile: '2000x1000',
-      rank: '2000x410',
-      battle: '2000x1000 (.png) / 1400x700 final & 800x400 mid (.webp)',
-      wiki: '2000x1000',
+      profile: `${CANVAS_RENDER_DEFAULTS.profile.width}x${CANVAS_RENDER_DEFAULTS.profile.height}`,
+      rank: `${CANVAS_RENDER_DEFAULTS.rank.width}x${CANVAS_RENDER_DEFAULTS.rank.height}`,
+      battle: `${CANVAS_RENDER_DEFAULTS.battle_final.width}x${CANVAS_RENDER_DEFAULTS.battle_final.height} (.png/.webp final) & ${CANVAS_RENDER_DEFAULTS.battle_mid.width}x${CANVAS_RENDER_DEFAULTS.battle_mid.height} mid (.webp)`,
+      wiki: `${CANVAS_RENDER_DEFAULTS.wiki_cards.width}x${CANVAS_RENDER_DEFAULTS.wiki_cards.height}`,
     },
     endpoints: {
       health: 'GET /health',
@@ -1195,12 +1205,19 @@ app.get(['/api/battle/report.png', '/api/battle/report.webp'], async (req, res) 
   }
 });
 
+function getCurrentBetLockSeconds() {
+  const raw = getRuntimeConfig('bet')?.cooldownSeconds;
+  const n = Number(raw);
+  return raw !== null && raw !== undefined && Number.isFinite(n) && n >= 0 ? n : BET_LOCK_SECONDS;
+}
+
 function getBetBattleLockState(battleId) {
   const m = /^bet_(\d+)$/i.exec(String(battleId || '').trim());
   if (!m) return { isBet: false, locked: false, epoch: null, curEp: null, remainingSec: 0 };
   const ep = Number(m[1]);
   const { epoch: curEp, remainingSec } = getBetEpochInfo();
-  const locked = ep > curEp || (ep === curEp && remainingSec > BET_LOCK_SECONDS);
+  const lockSec = getCurrentBetLockSeconds();
+  const locked = ep > curEp || (ep === curEp && remainingSec > lockSec);
   return { isBet: true, locked, epoch: ep, curEp, remainingSec };
 }
 
@@ -1273,7 +1290,7 @@ app.get('/api/battle/logs/:battleId/turn/:turnSpec', async (req, res) => {
     const turnNum = Math.max(0, parseInt(rawTurn, 10) || 0);
     const imgBuffer = await renderSingleBattleTurnOnDemand(battleId, turnNum);
     if (!imgBuffer) {
-      return res.status(404).json({ success: false, error: 'TURN_NOT_FOUND', message: 'Không tìm thấy hiệp đấu hoặc đã hết hạn lưu 48h.' });
+      return res.status(404).json({ success: false, error: 'TURN_NOT_FOUND', message: 'Không tìm thấy hiệp đấu hoặc đã hết hạn lưu 6 giờ.' });
     }
     res.setHeader('Content-Type', 'image/webp');
     res.setHeader('Content-Length', imgBuffer.length);
@@ -1288,11 +1305,12 @@ app.get('/api/battle/logs/:battleId/turn/:turnSpec', async (req, res) => {
 app.get(['/api/battle/logs/:battleId/view', '/api/battle/logs/:battleId', '/battle/logs/:battleId'], async (req, res) => {
   try {
     const battleId = String(req.params.battleId || '').trim();
-    const betMatch = /^bet_(\d+)$/.exec(battleId);
+    const betMatch = /^bet_(\d+)$/i.exec(battleId);
     if (betMatch) {
       const ep = Number(betMatch[1]);
       const { epoch: curEp, remainingSec } = getBetEpochInfo();
-      if (ep > curEp || (ep === curEp && remainingSec > BET_LOCK_SECONDS)) {
+      const lockSec = getCurrentBetLockSeconds();
+      if (ep > curEp || (ep === curEp && remainingSec > lockSec)) {
         if (String(req.query.format || '').toLowerCase() === 'json') {
           return res.status(200).json({ success: true, locked: true, phase: 'betting', epoch: ep, remainingSec });
         }
@@ -1300,13 +1318,13 @@ app.get(['/api/battle/logs/:battleId/view', '/api/battle/logs/:battleId', '/batt
           return res.status(200).send('<html><body style="background:#0f172a;color:#e2e8f0;font-family:sans-serif;padding:32px;text-align:center;"><h2>Phiên cược #' + ep + ' chưa mở!</h2><p>Vui lòng quay lại khi phiên bắt đầu.</p></body></html>');
         }
         const preview = await buildBetPreviewResult(ep);
-        const lockInSec = Math.max(0, remainingSec - BET_LOCK_SECONDS);
+        const lockInSec = Math.max(0, remainingSec - lockSec);
         const html = renderPreBattleLoadoutHtml(preview?.battleResult, {
           title: `Soi Cửa Phiên Cược #${ep}`,
           subtitle: `${preview?.battleResult?.combatants?.attacker?.name || 'Cửa A'} vs ${preview?.battleResult?.combatants?.defender?.name || 'Cửa B'}`,
           badgeText: `Phiên #${ep} • Đang Mở Cược`,
           statusBanner: 'Chế độ soi Full HAX & Trang Bị trước trận. Kết quả và diễn biến trận đấu được mở khóa khi đóng sổ cược (sau đó chờ 30s mới qua trận tiếp theo)!',
-          previewImageUrl: `/api/bet/card/${ep}.webp?t=${Date.now()}`,
+          previewImageUrl: `/api/bet/card/${ep}.webp?p=betting`,
           countdownSec: lockInSec,
           themeAccent: '#8b5cf6',
         });
@@ -1399,8 +1417,9 @@ app.get('/api/battle/report/:battleId', async (req, res) => {
     }
 
     const isFast = req.query.q === 'fast';
-    if (isWebp && (isFast || cached.framesMeta?.length)) {
-      const cacheSlot = isFast ? 'fast' : cached.framesMeta[cached.framesMeta.length - 1].index;
+    const finalMeta = cached.framesMeta?.length ? cached.framesMeta[cached.framesMeta.length - 1] : null;
+    const cacheSlot = isFast ? 'fast' : (finalMeta?.index || 'default');
+    if (isWebp) {
       const ramBuf = getCachedBattleFrame(cleanId, cacheSlot);
       if (ramBuf) {
         res.setHeader('Content-Type', 'image/webp');
@@ -1410,12 +1429,13 @@ app.get('/api/battle/report/:battleId', async (req, res) => {
       }
     }
 
-    const imgBuffer = await renderBattleCardQueued(`battle:${cleanId}:${isFast ? 'fast' : 'default'}:${isWebp ? 'webp' : 'png'}`, cached, {
+    const imgBuffer = await renderBattleCardQueued(`battle:${cleanId}:${cacheSlot}:${isWebp ? 'webp' : 'png'}`, cached, {
       renderTarget: isFast ? 'dungeon_card' : 'battle_final',
       format: isWebp ? 'webp' : 'png',
+      frame: isFast ? null : finalMeta,
     });
-    if (isFast && isWebp && imgBuffer) {
-      setCachedBattleFrame(cleanId, 'fast', imgBuffer);
+    if (isWebp && imgBuffer) {
+      setCachedBattleFrame(cleanId, cacheSlot, imgBuffer);
     }
     res.setHeader('Content-Type', isWebp ? 'image/webp' : 'image/png');
     res.setHeader('Content-Length', imgBuffer.length);
@@ -1440,7 +1460,7 @@ app.post('/api/battle/render', async (req, res) => {
 });
 
 // ============================================================================
-// TRỤ CỘT 4: THẺ /PROFILE (2000x1000) & /RANK (2000x410) FULL HD+
+// TRỤ CỘT 4: THẺ /PROFILE (1500x750) & /RANK (2000x410)
 // ============================================================================
 
 app.get('/api/profile/:userId', async (req, res) => {
@@ -1469,9 +1489,16 @@ app.get('/api/profile/:userId', async (req, res) => {
 
     const profileData = await getProfileData(cleanUserId, overrides);
 
-    const isExplicitJson = rawUserId.toLowerCase().endsWith('.json') ||
+    const lowerRawUserId = rawUserId.toLowerCase();
+    const hasImageExt = lowerRawUserId.endsWith('.webp') || lowerRawUserId.endsWith('.png');
+    const isExtensionless = !hasImageExt && !lowerRawUserId.endsWith('.json');
+    if (isExtensionless) {
+      res.setHeader('Vary', 'Accept');
+    }
+
+    const isExplicitJson = lowerRawUserId.endsWith('.json') ||
                            format === 'json' ||
-                           (format !== 'png' && format !== 'webp' && req.headers.accept?.includes('application/json'));
+                           (!hasImageExt && format !== 'png' && format !== 'webp' && req.headers.accept?.includes('application/json'));
 
     if (isExplicitJson) {
       return res.json({
@@ -1480,7 +1507,7 @@ app.get('/api/profile/:userId', async (req, res) => {
       });
     }
 
-    const isWebp = rawUserId.toLowerCase().endsWith('.webp') || format === 'webp';
+    const isWebp = lowerRawUserId.endsWith('.webp') || format === 'webp';
     const fmt = isWebp ? 'webp' : 'png';
     const scaleRaw = req.query.scale !== undefined && req.query.scale !== null && req.query.scale !== '' ? Number(req.query.scale) : undefined;
     const scaleOverride = Number.isFinite(scaleRaw) && scaleRaw > 0 ? scaleRaw : undefined;
@@ -1533,9 +1560,16 @@ app.get('/api/rank/:userId', async (req, res) => {
 
     const profileData = await getProfileData(cleanUserId, overrides);
 
-    const isExplicitJson = rawUserId.toLowerCase().endsWith('.json') ||
+    const lowerRawUserId = rawUserId.toLowerCase();
+    const hasImageExt = lowerRawUserId.endsWith('.webp') || lowerRawUserId.endsWith('.png');
+    const isExtensionless = !hasImageExt && !lowerRawUserId.endsWith('.json');
+    if (isExtensionless) {
+      res.setHeader('Vary', 'Accept');
+    }
+
+    const isExplicitJson = lowerRawUserId.endsWith('.json') ||
                            format === 'json' ||
-                           (format !== 'png' && format !== 'webp' && req.headers.accept?.includes('application/json'));
+                           (!hasImageExt && format !== 'png' && format !== 'webp' && req.headers.accept?.includes('application/json'));
 
     if (isExplicitJson) {
       return res.json({
@@ -1555,7 +1589,7 @@ app.get('/api/rank/:userId', async (req, res) => {
       });
     }
 
-    const isWebp = rawUserId.toLowerCase().endsWith('.webp') || format === 'webp';
+    const isWebp = lowerRawUserId.endsWith('.webp') || format === 'webp';
     const fmt = isWebp ? 'webp' : 'png';
     const scaleRaw = req.query.scale !== undefined && req.query.scale !== null && req.query.scale !== '' ? Number(req.query.scale) : undefined;
     const scaleOverride = Number.isFinite(scaleRaw) && scaleRaw > 0 ? scaleRaw : undefined;
@@ -1802,6 +1836,8 @@ app.post('/api/equip', requireBackendApiKey, requireUpdateAck, async (req, res) 
       category: body.category,
       targetId: body.targetId,
       slot: body.slot,
+      quantity: body.quantity,
+      extra_text: body.extra_text ?? body.extraText,
     });
     return res.status(result.status || (result.success ? 200 : 400)).json(result);
   } catch (err) {
@@ -2907,7 +2943,7 @@ app.get('/api/vein/battle/:battleId/turn/:turnSpec', async (req, res) => {
     const turnNum = Math.max(0, parseInt(String(req.params.turnSpec || '').replace(/\.(webp|png)$/i, ''), 10) || 0);
     const buf = await renderSingleTeamBattleTurnOnDemand(cleanBid, turnNum);
     if (!buf) {
-      return res.status(404).json({ success: false, error: 'VEIN_TURN_NOT_FOUND', message: 'Không tìm thấy hiệp chiến báo Linh Mạch hoặc đã hết hạn 48h.' });
+      return res.status(404).json({ success: false, error: 'VEIN_TURN_NOT_FOUND', message: 'Không tìm thấy hiệp chiến báo Linh Mạch hoặc đã hết hạn 6 giờ.' });
     }
     res.setHeader('Content-Type', 'image/webp');
     res.setHeader('Content-Length', buf.length);
@@ -2956,7 +2992,7 @@ app.get('/api/vein/battle/:battleId', async (req, res) => {
     const cleanBid = raw.replace(/\.(webp|png)$/i, '');
     const report = await loadTeamBattleReport(cleanBid);
     if (!report) {
-      return res.status(404).json({ success: false, error: 'TEAM_BATTLE_NOT_FOUND', message: 'Chiến báo tổ đội đã hết hạn lưu trữ (tối đa 2 ngày).' });
+      return res.status(404).json({ success: false, error: 'TEAM_BATTLE_NOT_FOUND', message: 'Chiến báo tổ đội đã hết hạn lưu trữ (tối đa 6 giờ).' });
     }
     const buf = await withCanvasRenderSlot(`vein:${cleanBid}:${isPng ? 'png' : 'webp'}`, () => renderTeamBattleCard(report, { format: isPng ? 'png' : 'webp', renderTarget: 'team_battle' }));
     res.setHeader('Content-Type', isPng ? 'image/png' : 'image/webp');
@@ -3920,7 +3956,7 @@ async function notifyLocalPostgrestProxyControl(payload = {}) {
   }
   const proxyPort = Number(process.env.POSTGREST_PROXY_PORT || 5435);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 800);
+  const timer = setTimeout(() => controller.abort(), 2500);
   timer.unref?.();
   try {
     const resp = await fetch(`http://127.0.0.1:${proxyPort}/_sync/control`, {
@@ -4015,7 +4051,7 @@ app.post('/api/admin/self-update', async (req, res) => {
 // =========================================================================
 // VER 1.9 ROUTES: /bet, /dungeon, /use, /autofarm, Tay Hắc Ám
 // =========================================================================
-const SAFE_FALLBACK_THUMB = 'https://cdn.thodong.com/v1_9/banner_dungeon_hall.webp';
+const SAFE_FALLBACK_THUMB = `${ASSET_CDN_BASE_URL}/v1_9/banner_dungeon_hall.webp`;
 
 function respondSafe200(res, result, fallbackTitle = 'Thông Báo') {
   const payload = result && typeof result === 'object' ? result : { success: false, message: 'Lỗi không xác định' };
@@ -4072,6 +4108,7 @@ const BET_FEATURE_ENABLED = String(process.env.BET_FEATURE_ENABLED ?? 'true').to
 
 function respondBetPaused(res) {
   const msg = 'Đấu Trường Cá Cược Huyền Vũ (`/bet`) hiện đang **tạm tắt bảo trì**. Các tính năng khác vẫn hoạt động bình thường!';
+  const bannerUrl = `${ASSET_CDN_BASE_URL}/v1_9/banner_bet_arena.webp`;
   return res.status(200).json({
     success: false,
     paused: true,
@@ -4079,7 +4116,9 @@ function respondBetPaused(res) {
     description: msg,
     top_text: `## Đấu Trường Cá Cược Tạm Bảo Trì\n• ${msg}`,
     body_text: msg,
-    thumbnail_url: 'https://cdn.discordapp.com/emojis/1576787004845326420.webp?size=128',
+    thumbnail_url: bannerUrl,
+    image_url: bannerUrl,
+    has_image: 'true',
   });
 }
 
@@ -4143,17 +4182,37 @@ app.get('/api/bet/card/:epochSpec', async (req, res) => {
     const isPng = raw.toLowerCase().endsWith('.png');
     const ep = Number(raw.replace(/\.(webp|png)$/i, ''));
     if (!Number.isFinite(ep) || ep <= 0) {
+      res.setHeader('Cache-Control', 'no-store');
       return res.status(400).json({ success: false, message: 'Invalid bet epoch' });
     }
     const { epoch: curEp, remainingSec } = getBetEpochInfo();
     if (ep > curEp) {
+      res.setHeader('Cache-Control', 'no-store');
       return res.status(403).json({ success: false, message: 'Phiên cược này chưa mở!' });
     }
-    const isPreview = ep === curEp && remainingSec > BET_LOCK_SECONDS;
+    const lockSec = getCurrentBetLockSeconds();
+    const p = String(req.query.p || '').toLowerCase();
+    if (p === 'fighting' && ep === curEp && remainingSec > lockSec) {
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(403).json({
+        success: false,
+        locked: true,
+        epoch: ep,
+        remainingSec,
+        message: `Phiên cược #${ep} đang mở, kết quả được bảo mật tới khi đóng sổ!`,
+      });
+    }
+    const isPreview = ep === curEp && remainingSec > lockSec;
     const buf = await getBetCardBuffer(ep, isPreview, isPng ? 'png' : 'webp');
     res.setHeader('Content-Type', isPng ? 'image/png' : 'image/webp');
     res.setHeader('Content-Length', buf.length);
-    res.setHeader('Cache-Control', 'no-cache');
+    if (isPreview && p === 'betting') {
+      res.setHeader('Cache-Control', `public, max-age=${Math.max(1, Math.floor(remainingSec - lockSec))}`);
+    } else if (!isPreview) {
+      res.setHeader('Cache-Control', 'public, max-age=300');
+    } else {
+      res.setHeader('Cache-Control', 'no-store');
+    }
     return res.end(buf);
   } catch (err) {
     console.error('[Server] Lỗi render /api/bet/card:', err);
@@ -4297,17 +4356,65 @@ app.post('/api/roll/dark-hand/claim', requireBackendApiKey, requireUpdateAck, as
   }
 });
 
+function stripAutorollPlaceholder(val) {
+  if (val === null || val === undefined) return null;
+  if (typeof val === 'number') return Number.isFinite(val) ? val : NaN;
+  if (typeof val === 'boolean') return val;
+  if (typeof val === 'string') {
+    const trimmed = safeDecodeParam(val.trim());
+    if (!trimmed || /^\{.*\}$/.test(trimmed) || isUnresolvedBotGhostVar(trimmed)) return null;
+    return trimmed;
+  }
+  return val;
+}
+
 app.post('/api/roll/autoroll', requireBackendApiKey, requireUpdateAck, async (req, res) => {
   try {
     const b = req.body || {};
     const uid = getCleanParam(b.userId, b.user_id);
+
+    const rawMaxRolls = stripAutorollPlaceholder(b.maxRolls) ?? stripAutorollPlaceholder(b.toi_da);
+    let maxRolls = 350;
+    if (rawMaxRolls !== null) {
+      const parsedMax = parsePositiveSafeInt(rawMaxRolls, { min: 1 });
+      if (parsedMax === null) {
+        return res.status(400).json({ success: false, status: 400, error: 'INVALID_MAX_ROLLS', message: 'Giá trị số lượt quay tối đa không hợp lệ.' });
+      }
+      maxRolls = parsedMax;
+    }
+
+    const rawReserveLt = stripAutorollPlaceholder(b.reserveLt) ?? stripAutorollPlaceholder(b.giu_lai_lt);
+    let reserveLt = 0;
+    if (rawReserveLt !== null) {
+      const parsedReserve = parsePositiveSafeInt(rawReserveLt, { min: 0 });
+      if (parsedReserve === null) {
+        return res.status(400).json({ success: false, status: 400, error: 'INVALID_RESERVE_LT', message: 'Giá trị giữ lại Linh Thạch không hợp lệ.' });
+      }
+      reserveLt = parsedReserve;
+    }
+
+    const rawUseTicket = stripAutorollPlaceholder(b.useTicket) ?? stripAutorollPlaceholder(b.dung_ve);
+    let useTicket = false;
+    if (typeof rawUseTicket === 'boolean') {
+      useTicket = rawUseTicket;
+    } else if (typeof rawUseTicket === 'number') {
+      useTicket = rawUseTicket === 1;
+    } else if (typeof rawUseTicket === 'string') {
+      const normTicket = rawUseTicket.trim().toLowerCase();
+      useTicket = normTicket === 'true' || normTicket === '1' || normTicket === 'yes' || normTicket === 'on';
+    }
+
+    const poolVal = stripAutorollPlaceholder(b.pool) ?? stripAutorollPlaceholder(b.loai) ?? 'equipment';
+    const targetVal = stripAutorollPlaceholder(b.target) ?? stripAutorollPlaceholder(b.muc_tieu) ?? 'mythic';
+    const autosellVal = stripAutorollPlaceholder(b.autosellPreset) ?? stripAutorollPlaceholder(b.tu_ban_rac) ?? 'default';
+
     const result = await autoRollGacha(uid, {
-      pool: getCleanParam(b.pool, getCleanParam(b.loai, 'equipment')),
-      target: getCleanParam(b.target, getCleanParam(b.muc_tieu, 'mythic')),
-      maxRolls: getCleanParam(b.maxRolls, getCleanParam(b.toi_da, '350')),
-      reserveLt: getCleanParam(b.reserveLt, getCleanParam(b.giu_lai_lt, '0')),
-      autosellPreset: getCleanParam(b.autosellPreset, getCleanParam(b.tu_ban_rac, 'default')),
-      useTicket: getCleanParam(b.useTicket, getCleanParam(b.dung_ve, 'false')),
+      pool: typeof poolVal === 'string' ? poolVal : 'equipment',
+      target: typeof targetVal === 'string' ? targetVal : 'mythic',
+      maxRolls,
+      reserveLt,
+      autosellPreset: typeof autosellVal === 'string' ? autosellVal : 'default',
+      useTicket,
       username: getCleanParam(b.username),
       fallbackUsername: getCleanParam(b.fallbackUsername),
       avatarUrl: getCleanParam(b.avatarUrl),
@@ -4439,11 +4546,11 @@ app.post('/api/admin/quanli/user/:userId', requireBackendApiKey, async (req, res
 
 const isMain = (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) || process.env.pm_id !== undefined;
 if (isMain) {
-  app.listen(PORT, () => {
+  const server = app.listen(PORT, () => {
     console.log(`====================================================`);
-    console.log(`🌸 SuMi Family Profile Backend v${LATEST_VERSION} (Full HD+) running on port ${PORT}`);
+    console.log(`🌸 SuMi Family Profile Backend v${LATEST_VERSION} running on port ${PORT}`);
     console.log(`👉 Health check: http://localhost:${PORT}/health`);
-    console.log(`👉 Fuyumi Profile Card (2000x1000): http://localhost:${PORT}/api/profile/757091869183311872`);
+    console.log(`👉 Fuyumi Profile Card (${CANVAS_RENDER_DEFAULTS.profile.width}x${CANVAS_RENDER_DEFAULTS.profile.height}): http://localhost:${PORT}/api/profile/757091869183311872`);
     console.log(`====================================================`);
     setTimeout(() => {
       warmRuntimeConfigCache().catch((err) => {
@@ -4457,7 +4564,9 @@ if (isMain) {
       if (!process.env.VERCEL && process.env.DISABLE_BG_SYNC !== '1' && process.env.NODE_ENV !== 'test') {
         startDbControlStatePoller();
         startBetEpochPrewarmer();
-        if (String(process.env.DISABLE_BACKEND_SYNC_LOOPS || '').trim() !== '1') {
+        if (String(process.env.DISABLE_BACKEND_SYNC_LOOPS || '').trim() === '1') {
+          console.log('[Server] DISABLE_BACKEND_SYNC_LOOPS=1 — periodic backend DB sync loops disabled (local proxy manages instant mirror).');
+        } else {
           startDbSyncLoops();
         }
       }
@@ -4466,6 +4575,21 @@ if (isMain) {
       cleanupExpiredBattleLogs().catch(() => null);
     }, 60 * 60 * 1000).unref();
   });
+
+  let shuttingDown = false;
+  const shutdownGracefully = (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[Server] Received ${signal}, stopping background prewarmer & DB sync loops...`);
+    try { stopBetEpochPrewarmer(); } catch {}
+    try { stopDbSyncLoops(); } catch {}
+    server.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(0), 3000).unref();
+  };
+  process.on('SIGINT', () => shutdownGracefully('SIGINT'));
+  process.on('SIGTERM', () => shutdownGracefully('SIGTERM'));
 }
 
 export default app;

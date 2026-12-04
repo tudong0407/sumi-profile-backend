@@ -458,17 +458,24 @@ export function parseSchemaMetaFromSql(sql) {
       if (ch === ';') { semiIdx = i; break; }
     }
     const tail = (semiIdx >= 0 ? source.slice(endIdx + 1, semiIdx) : source.slice(endIdx + 1)).trim();
-    const whereMatch = tail.match(/^WHERE\s+([\s\S]+)$/i);
-    if (!whereMatch) continue;
+    const whereMatch = tail.match(/(?:^|\s)WHERE\s+([\s\S]+)$/i);
     const columns = splitIdentList(colsBody)
-      .map((c) => c.replace(/\s+(?:ASC|DESC|NULLS\s+(?:FIRST|LAST))$/i, '').trim())
+      .map((c) => unquoteIdent(c.replace(/\s+(?:ASC|DESC|NULLS\s+(?:FIRST|LAST))$/i, '').trim()))
       .filter(Boolean);
-    const predicate = whereMatch[1].trim();
-    if (columns.length > 0 && predicate) {
-      detail.partialUniqueIndexes.push({
-        indexName,
+    if (columns.length === 0) continue;
+    if (whereMatch) {
+      const predicate = whereMatch[1].trim();
+      if (predicate) {
+        detail.partialUniqueIndexes.push({
+          indexName,
+          columns,
+          predicate,
+        });
+      }
+    } else if (!detail.uniqueConstraints.some((u) => u.constraintName === indexName)) {
+      detail.uniqueConstraints.push({
+        constraintName: indexName,
         columns,
-        predicate,
       });
     }
   }
@@ -638,6 +645,7 @@ export async function introspectSchemaMetaFromDb(client) {
     JOIN pg_class cls ON cls.oid = ix.indrelid
     JOIN pg_class idx_cls ON idx_cls.oid = ix.indexrelid
     JOIN pg_namespace n ON n.oid = cls.relnamespace
+    LEFT JOIN pg_constraint con ON con.conindid = ix.indexrelid
     JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY AS k(attnum, ord) ON true
     JOIN pg_attribute a ON a.attrelid = cls.oid AND a.attnum = k.attnum
     WHERE n.nspname = 'public'
@@ -645,7 +653,8 @@ export async function introspectSchemaMetaFromDb(client) {
       AND cls.relname NOT IN ('sumi_sync_log', 'sumi_sync_state')
       AND ix.indisunique = true
       AND ix.indisprimary = false
-      AND ix.indpred IS NOT NULL
+      AND con.oid IS NULL
+      AND k.ord <= ix.indnkeyatts
       AND idx_cls.relname <> 'uq_explorer_active_user'
     GROUP BY cls.relname, idx_cls.relname, ix.indpred, ix.indrelid
     ORDER BY cls.relname, idx_cls.relname;
@@ -718,11 +727,17 @@ export async function introspectSchemaMetaFromDb(client) {
     if (pIdx.index_name === 'uq_explorer_active_user') continue;
     const cols = splitIdentList(pIdx.columns);
     const predicate = String(pIdx.predicate || '').trim();
-    if (cols.length > 0 && predicate) {
+    if (cols.length === 0) continue;
+    if (predicate) {
       detail.partialUniqueIndexes.push({
         indexName: pIdx.index_name,
         columns: cols,
         predicate,
+      });
+    } else if (!detail.uniqueConstraints.some((u) => u.constraintName === pIdx.index_name)) {
+      detail.uniqueConstraints.push({
+        constraintName: pIdx.index_name,
+        columns: cols,
       });
     }
   }
@@ -893,6 +908,14 @@ function buildSafeBigintFieldExpr(itemExpr, fieldName) {
   return `NULLIF(btrim(COALESCE(${itemExpr} ->> '${escapeSqlLiteral(fieldName)}', '')), '')::bigint`;
 }
 
+function buildSafeBoolFieldExpr(itemExpr, fieldName) {
+  return `NULLIF(btrim(COALESCE(${itemExpr} ->> '${escapeSqlLiteral(fieldName)}', '')), '')::boolean`;
+}
+
+function buildSafeTimestamptzFieldExpr(itemExpr, fieldName) {
+  return `NULLIF(btrim(COALESCE(${itemExpr} ->> '${escapeSqlLiteral(fieldName)}', '')), '')::timestamptz`;
+}
+
 function buildCoalescedSeqExpr(itemExpr, fallback = '0') {
   return `COALESCE(${buildSafeBigintFieldExpr(itemExpr, 'seq')}, ${fallback})`;
 }
@@ -908,7 +931,7 @@ function buildSyncLogInsertSql(tableName, opExpr, pkVar, rowExpr, itemVar, inden
     `${indent}    ${rowExpr},`,
     `${indent}    COALESCE(NULLIF(btrim(COALESCE(p_origin_node, '')), ''), NULLIF(btrim(COALESCE(${itemVar} ->> 'origin_node', '')), ''), 'remote'),`,
     `${indent}    COALESCE(${buildSafeBigintFieldExpr(itemVar, 'origin_seq')}, ${buildSafeBigintFieldExpr(itemVar, 'seq')}),`,
-    `${indent}    COALESCE(NULLIF(${itemVar} ->> 'created_at', '')::timestamptz, now())`,
+    `${indent}    COALESCE(${buildSafeTimestamptzFieldExpr(itemVar, 'created_at')}, now())`,
     `${indent}  );`,
     `${indent}END IF;`,
   ].join('\n');
@@ -992,13 +1015,13 @@ function buildConflictNeutralizationSql(tableMeta, indent = '              ') {
 
     if (colSet.has('is_equipped') && hasPositiveBoolPredicate(predNoStrings, 'is_equipped')) {
       setAssignments.push(`${quoteIdent('is_equipped')} = false`);
-      incomingGuards.push(`COALESCE((v_row ->> 'is_equipped')::boolean, false)`);
+      incomingGuards.push(`COALESCE(${buildSafeBoolFieldExpr('v_row', 'is_equipped')}, false)`);
       handledCols.add('is_equipped');
     }
 
     if (colSet.has('is_active') && hasPositiveBoolPredicate(predNoStrings, 'is_active')) {
       setAssignments.push(`${quoteIdent('is_active')} = false`);
-      incomingGuards.push(`COALESCE((v_row ->> 'is_active')::boolean, false)`);
+      incomingGuards.push(`COALESCE(${buildSafeBoolFieldExpr('v_row', 'is_active')}, false)`);
       handledCols.add('is_active');
     }
 
@@ -1030,7 +1053,7 @@ function buildConflictNeutralizationSql(tableMeta, indent = '              ') {
         : new RegExp(`\\b${escapeRegex(col)}\\b\\s*(?:=\\s*true|IS\\s+TRUE)\\b`, 'i').test(predNoStrings);
       if (!matched) continue;
       setAssignments.push(`${quoteIdent(col)} = false`);
-      incomingGuards.push(`COALESCE((v_row ->> '${escapeSqlLiteral(col)}')::boolean, false)`);
+      incomingGuards.push(`COALESCE(${buildSafeBoolFieldExpr('v_row', col)}, false)`);
       handledCols.add(col);
     }
 
@@ -1053,7 +1076,7 @@ function buildConflictNeutralizationSql(tableMeta, indent = '              ') {
       );
     } else {
       if (colSet.has('is_unique') && hasPositiveBoolPredicate(predNoStrings, 'is_unique')) {
-        incomingGuards.push(`COALESCE((v_row ->> 'is_unique')::boolean, false)`);
+        incomingGuards.push(`COALESCE(${buildSafeBoolFieldExpr('v_row', 'is_unique')}, false)`);
       }
       const guard = [...new Set([pkCheck, ...colsGuards, ...incomingGuards])].join(' AND ');
       blocks.push(
@@ -1069,7 +1092,109 @@ function buildConflictNeutralizationSql(tableMeta, indent = '              ') {
 }
 
 function buildPreApplyUpdatesSql(tableMeta, indent = '              ') {
-  const { tableName } = tableMeta;
+  const {
+    tableName,
+    columns = [],
+    uniqueConstraints = [],
+    partialUniqueIndexes = [],
+  } = tableMeta;
+  const colSet = new Set(columns.map((c) => c.name));
+  const colTypeMap = new Map(columns.map((c) => [c.name, c.type]));
+  const uRow = "(u.value -> 'row_json')";
+  const vacatePredicates = [];
+
+  if (colSet.has('status')) {
+    vacatePredicates.push(`(${uRow} ->> 'status' = 'claimed')`);
+    for (const idx of partialUniqueIndexes) {
+      const pred = String(idx?.predicate || '');
+      const statusMatch = pred.match(/\bstatus\b[^=]*=\s*'([^']+)'/i);
+      if (statusMatch && statusMatch[1] && statusMatch[1] !== 'claimed') {
+        const expectedLit = escapeSqlLiteral(statusMatch[1]);
+        vacatePredicates.push(`(${uRow} ? 'status' AND (${uRow} ->> 'status') IS DISTINCT FROM '${expectedLit}')`);
+      }
+    }
+  }
+  if (colSet.has('is_equipped')) {
+    vacatePredicates.push(`(${uRow} ? 'is_equipped' AND ${buildSafeBoolFieldExpr(uRow, 'is_equipped')} IS FALSE)`);
+  }
+  if (colSet.has('is_active')) {
+    vacatePredicates.push(`(${uRow} ? 'is_active' AND ${buildSafeBoolFieldExpr(uRow, 'is_active')} IS FALSE)`);
+  }
+  if (colSet.has('equipped_slot')) {
+    vacatePredicates.push(`(${uRow} ? 'equipped_slot' AND NULLIF(btrim(COALESCE(${uRow} ->> 'equipped_slot', '')), '') IS NULL)`);
+  }
+  if (colSet.has('equipped_to_pet')) {
+    vacatePredicates.push(`(${uRow} ? 'equipped_to_pet' AND NULLIF(btrim(COALESCE(${uRow} ->> 'equipped_to_pet', '')), '') IS NULL)`);
+  }
+
+  for (const idx of partialUniqueIndexes) {
+    if (!idx || idx.indexName === 'uq_explorer_active_user') continue;
+    const pred = String(idx.predicate || '').trim();
+    if (!pred) continue;
+    const predNoStrings = pred.replace(/'(?:''|[^'])*'/g, "''");
+    for (const col of colSet) {
+      const isBoolCol = /^bool/i.test(colTypeMap.get(col) || '');
+      const matched = isBoolCol
+        ? hasPositiveBoolPredicate(predNoStrings, col)
+        : new RegExp(`\\b${escapeRegex(col)}\\b\\s*(?:=\\s*true|IS\\s+TRUE)\\b`, 'i').test(predNoStrings);
+      if (!matched) continue;
+      vacatePredicates.push(
+        `(${uRow} ? '${escapeSqlLiteral(col)}' AND ${buildSafeBoolFieldExpr(uRow, col)} IS FALSE)`,
+      );
+    }
+    for (const m of predNoStrings.matchAll(/\b([a-zA-Z_][a-zA-Z0-9_]*)\b\s+IS\s+NOT\s+NULL/gi)) {
+      const col = m[1];
+      if (!colSet.has(col)) continue;
+      vacatePredicates.push(
+        `(${uRow} ? '${escapeSqlLiteral(col)}' AND NULLIF(btrim(COALESCE(${uRow} ->> '${escapeSqlLiteral(col)}', '')), '') IS NULL)`,
+      );
+    }
+  }
+
+  // Secondary unconditional unique constraints: allow updates that change unique columns away from v_row,
+  // excluding rows that simultaneously claim a partial unique slot (e.g. is_equipped = true on user_domains).
+  const hasEquippedPartial =
+    colSet.has('is_equipped') &&
+    partialUniqueIndexes.some((idx) =>
+      hasPositiveBoolPredicate(String(idx?.predicate || '').replace(/'(?:''|[^'])*'/g, "''"), 'is_equipped'),
+    );
+
+  for (const uq of uniqueConstraints) {
+    const uqCols = (uq?.columns || []).filter((c) => colSet.has(c));
+    if (uqCols.length === 0) continue;
+    let diffCond;
+    if (uqCols.length === 1) {
+      const colLit = escapeSqlLiteral(uqCols[0]);
+      diffCond = `(${uRow} ? '${colLit}' AND (${uRow} ->> '${colLit}') IS DISTINCT FROM (v_row ->> '${colLit}'))`;
+    } else if (uqCols.includes('user_id')) {
+      const otherCols = uqCols.filter((c) => c !== 'user_id');
+      const otherDiff = otherCols
+        .map((c) => {
+          const colLit = escapeSqlLiteral(c);
+          return `(${uRow} ? '${colLit}' AND (${uRow} ->> '${colLit}') IS DISTINCT FROM (v_row ->> '${colLit}'))`;
+        })
+        .join(' OR ');
+      diffCond = `((${uRow} ? 'user_id' AND (${uRow} ->> 'user_id') = (v_row ->> 'user_id')) AND (${otherDiff}))`;
+    } else {
+      const anyDiff = uqCols
+        .map((c) => {
+          const colLit = escapeSqlLiteral(c);
+          return `(${uRow} ? '${colLit}' AND (${uRow} ->> '${colLit}') IS DISTINCT FROM (v_row ->> '${colLit}'))`;
+        })
+        .join(' OR ');
+      diffCond = `(${anyDiff})`;
+    }
+    if (hasEquippedPartial) {
+      diffCond = `(${diffCond} AND NOT (${uRow} ? 'is_equipped' AND COALESCE(${buildSafeBoolFieldExpr(uRow, 'is_equipped')}, false)))`;
+    }
+    vacatePredicates.push(diffCond);
+  }
+
+  const dedupedVacates = [...new Set(vacatePredicates)];
+  if (dedupedVacates.length === 0) {
+    return `${indent}v_pre_applied_any := false;`;
+  }
+
   const upsertPreStmt = buildSingleTableUpsertBlock(tableMeta, `${indent}      `, 'v_pre_row');
   const logPreStmt = buildSyncLogInsertSql(
     tableName,
@@ -1087,8 +1212,21 @@ function buildPreApplyUpdatesSql(tableMeta, indent = '              ') {
     `${indent}  FROM jsonb_array_elements(v_changes) WITH ORDINALITY AS u(value, ord)`,
     `${indent}  WHERE u.value ->> 'table_name' = '${escapeSqlLiteral(tableName)}'`,
     `${indent}    AND upper(btrim(COALESCE(u.value ->> 'op', ''))) = 'U'`,
+    `${indent}    AND COALESCE(u.value -> 'pk_json', u.value -> 'pk', '{}'::jsonb) IS DISTINCT FROM v_pk`,
     `${indent}    AND (${buildCoalescedSeqExpr('u.value')}, u.ord) > (${buildCoalescedSeqExpr('v_item')}, v_item_ord)`,
     `${indent}    AND NOT (u.ord::integer = ANY(v_applied_upsert_ords))`,
+    `${indent}    AND jsonb_typeof(${uRow}) = 'object'`,
+    `${indent}    AND (${dedupedVacates.join(' OR ')})`,
+    `${indent}    AND NOT EXISTS (`,
+    `${indent}      SELECT 1 FROM jsonb_array_elements(v_changes) WITH ORDINALITY AS mid(value, mid_ord)`,
+    `${indent}      WHERE mid.value ->> 'table_name' = '${escapeSqlLiteral(tableName)}'`,
+    `${indent}        AND upper(btrim(COALESCE(mid.value ->> 'op', ''))) IN ('I', 'U', 'D')`,
+    `${indent}        AND COALESCE(mid.value -> 'pk_json', mid.value -> 'pk', '{}'::jsonb) = COALESCE(u.value -> 'pk_json', u.value -> 'pk', '{}'::jsonb)`,
+    `${indent}        AND (${buildCoalescedSeqExpr('mid.value')}, mid.mid_ord) > (${buildCoalescedSeqExpr('v_item')}, v_item_ord)`,
+    `${indent}        AND (${buildCoalescedSeqExpr('mid.value')}, mid.mid_ord) < (${buildCoalescedSeqExpr('u.value')}, u.ord)`,
+    `${indent}        AND NOT (mid.mid_ord::integer = ANY(v_applied_upsert_ords))`,
+    `${indent}        AND NOT ((${buildCoalescedSeqExpr('mid.value')} || ':' || mid.mid_ord) = ANY(v_flushed_delete_keys))`,
+    `${indent}    )`,
     `${indent}  ORDER BY ${buildCoalescedSeqExpr('u.value')} ASC, u.ord ASC`,
     `${indent}LOOP`,
     `${indent}  v_pre_pk := COALESCE(v_pre_item -> 'pk_json', v_pre_item -> 'pk', '{}'::jsonb);`,
@@ -1344,12 +1482,19 @@ export function buildSyncSchemaSql({
     const qTable = `public.${quoteIdent(tableName)}`;
     const pkCheck = buildPkCheckSql(tableName, t.pkColumns, 'v_pk');
     const pkWhere = buildPkWhereSql(t.pkColumns, colTypeMap, 'v_pk');
+    const hasPartialOnly =
+      Array.isArray(t.partialUniqueIndexes) &&
+      t.partialUniqueIndexes.length > 0 &&
+      !(Array.isArray(t.uniqueConstraints) && t.uniqueConstraints.length > 0);
+    const skipPartialUpdateGuard = hasPartialOnly
+      ? `\n        AND upper(btrim(COALESCE(e.value ->> 'op', ''))) <> 'U'`
+      : '';
     return [
       `    IF '${escapeSqlLiteral(tableName)}' = ANY(v_revert_tables) THEN`,
       `      FOR v_item IN`,
       `        SELECT e.value`,
       `        FROM jsonb_array_elements(v_revert_deletes) WITH ORDINALITY AS e(value, ord)`,
-      `        WHERE e.value ->> 'table_name' = '${escapeSqlLiteral(tableName)}'`,
+      `        WHERE e.value ->> 'table_name' = '${escapeSqlLiteral(tableName)}'${skipPartialUpdateGuard}`,
       `        ORDER BY e.ord ASC`,
       `      LOOP`,
       `        v_pk := COALESCE(v_item -> 'pk_json', v_item -> 'pk', '{}'::jsonb);`,
@@ -1370,76 +1515,73 @@ export function buildSyncSchemaSql({
     const hasUniqueGuards =
       (Array.isArray(t.uniqueConstraints) && t.uniqueConstraints.length > 0) ||
       (Array.isArray(t.partialUniqueIndexes) && t.partialUniqueIndexes.length > 0);
-    const upsertStmtDirect = buildSingleTableUpsertBlock(t, '          ', 'v_row');
-    const upsertStmtGuarded = buildSingleTableUpsertBlock(t, '            ', 'v_row');
-    const logUpsertDirect = buildSyncLogInsertSql(
-      tableName,
-      `upper(btrim(COALESCE(v_item ->> 'op', 'U')))`,
-      'v_pk',
-      'v_row',
-      'v_item',
-      '          ',
-    );
-    const logUpsertGuarded = buildSyncLogInsertSql(
-      tableName,
-      `upper(btrim(COALESCE(v_item ->> 'op', 'U')))`,
-      'v_pk',
-      'v_row',
-      'v_item',
-      '            ',
-    );
-    const flushDeletesStmt = buildPendingTableDeleteLoop(t, {
-      itemVar: 'v_del_item',
-      pkVar: 'v_del_pk',
-      indent: '                ',
-      earlyFlush: true,
-      raiseIfNone: false,
-    });
-    const preApplyUpdatesStmt = buildPreApplyUpdatesSql(t, '                ');
-    const conflictNeutralizeStmt = buildConflictNeutralizationSql(t, '                ');
 
-    const guardedLoopLines = [
-      `          v_retry_stage := 0;`,
-      `          LOOP`,
-      `            BEGIN`,
-      upsertStmtGuarded,
-      `              GET DIAGNOSTICS v_rc = ROW_COUNT;`,
-      `              v_upserted_count := v_upserted_count + v_rc;`,
-      logUpsertGuarded,
-      `              EXIT;`,
-      `            EXCEPTION WHEN unique_violation THEN`,
-      `              IF v_retry_stage >= 2 THEN`,
-      `                RAISE;`,
-      `              ELSIF v_retry_stage = 0 THEN`,
-      `                v_retry_stage := 1;`,
-      flushDeletesStmt,
-      preApplyUpdatesStmt,
-      `                IF NOT v_flushed_any AND NOT v_pre_applied_any THEN`,
-      `                  v_retry_stage := 2;`,
-      `                END IF;`,
-      `              ELSE`,
-      `                v_retry_stage := 2;`,
-      `              END IF;`,
-      ...(conflictNeutralizeStmt
-        ? [`              IF v_retry_stage = 2 THEN`, conflictNeutralizeStmt, `              END IF;`]
-        : []),
-      `            END;`,
-      `          END LOOP;`,
-    ];
+    let bodyLines;
+    if (hasUniqueGuards) {
+      const upsertStmtGuarded = buildSingleTableUpsertBlock(t, '          ', 'v_row');
+      const logUpsertGuarded = buildSyncLogInsertSql(
+        tableName,
+        `upper(btrim(COALESCE(v_item ->> 'op', 'U')))`,
+        'v_pk',
+        'v_row',
+        'v_item',
+        '          ',
+      );
+      const flushDeletesStmt = buildPendingTableDeleteLoop(t, {
+        itemVar: 'v_del_item',
+        pkVar: 'v_del_pk',
+        indent: '              ',
+        earlyFlush: true,
+        raiseIfNone: false,
+      });
+      const preApplyUpdatesStmt = buildPreApplyUpdatesSql(t, '              ');
+      const conflictNeutralizeStmt = buildConflictNeutralizationSql(t, '              ');
 
-    const bodyLines = hasUniqueGuards
-      ? guardedLoopLines.map((l) => l.replace(/^  /, ''))
-      : [
-          `        v_has_table_deletes := ('${escapeSqlLiteral(tableName)}' = ANY(v_delete_tables));`,
-          `        IF v_has_table_deletes THEN`,
-          ...guardedLoopLines,
-          `        ELSE`,
-          upsertStmtDirect,
-          `          GET DIAGNOSTICS v_rc = ROW_COUNT;`,
-          `          v_upserted_count := v_upserted_count + v_rc;`,
-          logUpsertDirect,
-          `        END IF;`,
-        ];
+      bodyLines = [
+        `        v_retry_stage := 0;`,
+        `        LOOP`,
+        `          BEGIN`,
+        upsertStmtGuarded,
+        `            GET DIAGNOSTICS v_rc = ROW_COUNT;`,
+        `            v_upserted_count := v_upserted_count + v_rc;`,
+        logUpsertGuarded,
+        `            EXIT;`,
+        `          EXCEPTION WHEN unique_violation THEN`,
+        `            IF v_retry_stage >= 2 THEN`,
+        `              RAISE;`,
+        `            ELSIF v_retry_stage = 0 THEN`,
+        `              v_retry_stage := 1;`,
+        flushDeletesStmt,
+        preApplyUpdatesStmt,
+        `              IF NOT v_flushed_any AND NOT v_pre_applied_any THEN`,
+        `                v_retry_stage := 2;`,
+        `              END IF;`,
+        `            ELSE`,
+        `              v_retry_stage := 2;`,
+        `            END IF;`,
+        ...(conflictNeutralizeStmt
+          ? [`            IF v_retry_stage = 2 THEN`, conflictNeutralizeStmt, `            END IF;`]
+          : []),
+        `          END;`,
+        `        END LOOP;`,
+      ];
+    } else {
+      const upsertStmtDirect = buildSingleTableUpsertBlock(t, '        ', 'v_row');
+      const logUpsertDirect = buildSyncLogInsertSql(
+        tableName,
+        `upper(btrim(COALESCE(v_item ->> 'op', 'U')))`,
+        'v_pk',
+        'v_row',
+        'v_item',
+        '        ',
+      );
+      bodyLines = [
+        upsertStmtDirect,
+        `        GET DIAGNOSTICS v_rc = ROW_COUNT;`,
+        `        v_upserted_count := v_upserted_count + v_rc;`,
+        logUpsertDirect,
+      ];
+    }
 
     return [
       `    IF '${escapeSqlLiteral(tableName)}' = ANY(v_upsert_tables) THEN`,
@@ -1494,7 +1636,7 @@ export function buildSyncSchemaSql({
       `    IF v_seq_raw IS NOT NULL AND jsonb_typeof(v_seq_raw) <> 'null' THEN`,
       `      IF jsonb_typeof(v_seq_raw) = 'object' THEN`,
       `        v_remote_val := NULLIF(btrim(COALESCE(v_seq_raw ->> 'last_value', '')), '')::bigint;`,
-      `        v_remote_called := COALESCE((v_seq_raw ->> 'is_called')::boolean, true);`,
+      `        v_remote_called := COALESCE(${buildSafeBoolFieldExpr('v_seq_raw', 'is_called')}, true);`,
       `      ELSE`,
       `        v_remote_val := NULLIF(btrim(v_seq_raw #>> '{}'), '')::bigint;`,
       `        v_remote_called := (v_remote_val > 0);`,
@@ -1530,7 +1672,7 @@ export function buildSyncSchemaSql({
     `LANGUAGE plpgsql`,
     `SECURITY DEFINER`,
     `SET search_path = public, pg_temp`,
-    `AS $function$`,
+    `AS $sumi_sync_fn$`,
     `DECLARE`,
     `  v_pk_raw TEXT := '';`,
     `  v_pk_cols TEXT[];`,
@@ -1611,7 +1753,7 @@ export function buildSyncSchemaSql({
     `  VALUES (TG_TABLE_NAME, v_op, v_pk_new, v_new_json, v_origin);`,
     `  RETURN NEW;`,
     `END;`,
-    `$function$;`,
+    `$sumi_sync_fn$;`,
     '',
     `DROP FUNCTION IF EXISTS public.rpc_sumi_sync_apply(jsonb, jsonb);`,
     `DROP FUNCTION IF EXISTS public.rpc_sumi_sync_apply(jsonb, jsonb, jsonb);`,
@@ -1626,7 +1768,7 @@ export function buildSyncSchemaSql({
     `LANGUAGE plpgsql`,
     `SECURITY DEFINER`,
     `SET search_path = public, pg_temp`,
-    `AS $function$`,
+    `AS $sumi_sync_fn$`,
     `DECLARE`,
     `  v_allowed_tables TEXT[] := ARRAY[${allowedTablesLiteral}];`,
     `  v_changes JSONB := CASE WHEN p_changes IS NULL OR jsonb_typeof(p_changes) = 'null' THEN '[]'::jsonb ELSE p_changes END;`,
@@ -1637,7 +1779,6 @@ export function buildSyncSchemaSql({
     `  v_delete_tables TEXT[] := ARRAY[]::TEXT[];`,
     `  v_flushed_delete_keys TEXT[] := ARRAY[]::TEXT[];`,
     `  v_applied_upsert_ords integer[] := ARRAY[]::integer[];`,
-    `  v_has_table_deletes BOOLEAN := false;`,
     `  v_retry_stage INTEGER := 0;`,
     `  v_flushed_any BOOLEAN := false;`,
     `  v_pre_applied_any BOOLEAN := false;`,
@@ -1760,7 +1901,7 @@ export function buildSyncSchemaSql({
     `  PERFORM set_config('sumi.sync_origin', '', true);`,
     `  RAISE;`,
     `END;`,
-    `$function$;`,
+    `$sumi_sync_fn$;`,
     '',
     `CREATE OR REPLACE FUNCTION public.rpc_sumi_sync_pull(`,
     `  p_after_seq bigint DEFAULT 0,`,
@@ -1770,7 +1911,7 @@ export function buildSyncSchemaSql({
     `LANGUAGE plpgsql`,
     `SECURITY DEFINER`,
     `SET search_path = public, pg_temp`,
-    `AS $function$`,
+    `AS $sumi_sync_fn$`,
     `DECLARE`,
     `  v_after_seq BIGINT := GREATEST(0, COALESCE(p_after_seq, 0));`,
     `  v_limit INTEGER := LEAST(5000, GREATEST(1, COALESCE(p_limit, 500)));`,
@@ -1828,7 +1969,7 @@ export function buildSyncSchemaSql({
     `    'state', v_state`,
     `  );`,
     `END;`,
-    `$function$;`,
+    `$sumi_sync_fn$;`,
     '',
     buildRolePrivilegeBlockSql({
       publicAndPostgresStatements: [

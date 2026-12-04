@@ -6,12 +6,31 @@
 
 import { supabase as defaultSupabase } from '../config/supabase.js';
 
+const INT32_MIN = -2147483648;
+const INT32_MAX = 2147483647;
+
+function parseSignedSafeInt(raw) {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw === 'number') {
+    if (!Number.isSafeInteger(raw)) return null;
+    return raw === 0 ? 0 : raw;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!/^-?\d+$/.test(trimmed)) return null;
+    const n = Number(trimmed);
+    if (!Number.isSafeInteger(n)) return null;
+    return n === 0 ? 0 : n;
+  }
+  return null;
+}
+
 export async function adjustUserLinhThachAtomic(userId, delta, options = {}) {
   const client = options.client !== undefined ? options.client : defaultSupabase;
-  const cleanId = String(userId || '').trim();
-  const safeDelta = Math.trunc(Number(delta));
+  const cleanId = (typeof userId === 'string' || typeof userId === 'number') ? String(userId).trim() : '';
+  const safeDelta = parseSignedSafeInt(delta);
 
-  if (!cleanId || !Number.isSafeInteger(safeDelta)) {
+  if (!cleanId || safeDelta === null) {
     return { ok: false, newBalance: null, error: 'INVALID_INPUT' };
   }
   if (!client) {
@@ -70,13 +89,19 @@ export async function adjustUserLinhThachAtomic(userId, delta, options = {}) {
 
 export async function adjustInventoryQtyAtomic(userId, itemId, category = 'consumable', delta, maxStack = null, options = {}) {
   const client = options.client !== undefined ? options.client : defaultSupabase;
-  const cleanId = String(userId || '').trim();
-  const cleanItemId = String(itemId || '').trim();
-  const cleanCat = String(category || 'consumable').trim() || 'consumable';
-  const safeDelta = Math.trunc(Number(delta));
-  const safeMaxStack = maxStack !== null && maxStack !== undefined ? Math.trunc(Number(maxStack)) : null;
+  const cleanId = (typeof userId === 'string' || typeof userId === 'number') ? String(userId).trim() : '';
+  const cleanItemId = (typeof itemId === 'string' || typeof itemId === 'number') ? String(itemId).trim() : '';
+  const cleanCat = (typeof category === 'string' && category.trim()) ? category.trim() : 'consumable';
+  const safeDelta = parseSignedSafeInt(delta);
+  let safeMaxStack = null;
+  if (maxStack !== null && maxStack !== undefined) {
+    safeMaxStack = parseSignedSafeInt(maxStack);
+    if (safeMaxStack === null || safeMaxStack < 0 || safeMaxStack > INT32_MAX) {
+      return { ok: false, newQty: 0, error: 'INVALID_INPUT' };
+    }
+  }
 
-  if (!cleanId || !cleanItemId || !Number.isSafeInteger(safeDelta)) {
+  if (!cleanId || !cleanItemId || safeDelta === null || safeDelta < INT32_MIN || safeDelta > INT32_MAX) {
     return { ok: false, newQty: 0, error: 'INVALID_INPUT' };
   }
   if (!client) {
@@ -159,6 +184,7 @@ export async function adjustInventoryQtyAtomic(userId, itemId, category = 'consu
     item_id: cleanItemId,
     item_category: cleanCat,
     quantity: nextQty,
+    updated_at: new Date().toISOString(),
   });
   if (insErr) {
     return { ok: false, newQty: 0, error: insErr.message || 'INSERT_ERROR' };

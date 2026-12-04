@@ -4,8 +4,9 @@ import { createTestServer } from '../helpers/testServer.js';
 import { assertPngValid } from '../helpers/pngValidator.js';
 import { FIXTURE_USERS } from '../helpers/fixtures.js';
 import { markUserAckedInCache, clearUpdateGateCache } from '../../src/services/updateGateService.js';
+import { getCachedBattleFrame } from '../../src/services/battleService.js';
 
-describe('Tier 1 - Pillar 3 Full HD+ Battle Report Image (2000x1000)', () => {
+describe('Tier 1 - Pillar 3 Battle Report Image (1250x625 / 1800x900)', () => {
   let testServer;
 
   before(async () => {
@@ -20,7 +21,7 @@ describe('Tier 1 - Pillar 3 Full HD+ Battle Report Image (2000x1000)', () => {
     if (testServer) await testServer.close();
   });
 
-  it('1. POST /api/battle/simulate returns battleId, concise headline, reportImagePath, and GET report PNG renders 2000x1000', async () => {
+  it('1. POST /api/battle/simulate returns battleId, concise headline, reportImagePath, and GET report PNG renders 1250x625', async () => {
     const simRes = await testServer.fetch('/api/battle/simulate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -81,5 +82,32 @@ describe('Tier 1 - Pillar 3 Full HD+ Battle Report Image (2000x1000)', () => {
     const imgRes = await testServer.fetch(`/api/battle/report/${json.battleId}.png`);
     assert.equal(imgRes.status, 200);
     assertPngValid(Buffer.from(await imgRes.arrayBuffer()), 1250, 625);
+  });
+
+  it('5. Wave 1 Audit A-I3: GET /api/battle/report/:battleId.webp populates RAM cache under finalMeta index when preRender is false', async () => {
+    const simRes = await testServer.fetch('/api/battle/simulate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        attackerId: FIXTURE_USERS.fuyumi.userId,
+        defenderId: FIXTURE_USERS.hanabiraMei.userId,
+        options: { maxTurns: 10, seed: 77, preRender: false, enforceCooldown: false },
+      }),
+    });
+    assert.equal(simRes.status, 200);
+    const json = await simRes.json();
+    assert.equal(json.success, true);
+    const lastIdx = json.framesMeta[json.framesMeta.length - 1].index;
+    assert.equal(getCachedBattleFrame(json.battleId, lastIdx), null);
+
+    const webpRes = await testServer.fetch(`/api/battle/report/${json.battleId}.webp`);
+    assert.equal(webpRes.status, 200);
+    assert.ok(webpRes.headers.get('content-type')?.includes('image/webp'));
+    const bytes = Buffer.from(await webpRes.arrayBuffer());
+    assert.ok(bytes.length > 16);
+
+    const cachedAfter = getCachedBattleFrame(json.battleId, lastIdx);
+    assert.ok(cachedAfter && Buffer.isBuffer(cachedAfter), 'Final WebP must be cached in RAM under finalMeta index');
+    assert.equal(cachedAfter.length, bytes.length);
   });
 });

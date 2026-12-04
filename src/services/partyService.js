@@ -11,24 +11,9 @@ import {
   ensureUserInitialized,
   pickCleanDisplayValue,
 } from './profileService.js';
+import { withGlobalUserLock } from '../utils/userMutex.js';
 
 export const PARTY_MAX_MEMBERS = 3;
-const partyLocks = new Map();
-
-async function withPartyLock(key, fn) {
-  const prev = partyLocks.get(key) || Promise.resolve();
-  let release;
-  const cur = new Promise((r) => { release = r; });
-  const queued = prev.then(() => cur);
-  partyLocks.set(key, queued);
-  await prev;
-  try {
-    return await fn();
-  } finally {
-    release();
-    if (partyLocks.get(key) === queued) partyLocks.delete(key);
-  }
-}
 
 export async function getUserPartyRecord(userId) {
   const cleanId = sanitizeUserId(userId);
@@ -177,7 +162,7 @@ export async function inviteToParty(inviterId, rawTargetId, opts = {}) {
   }
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', title: `${uiEm('ui_warn')} LỖI HỆ THỐNG`, description: 'Supabase chưa sẵn sàng.', message: 'Supabase chưa sẵn sàng.' };
 
-  return withPartyLock(`party:${cleanInviter}`, async () => {
+  return withGlobalUserLock([cleanInviter, cleanTarget].sort(), async () => {
     await Promise.all([
       ensureUserInitialized(cleanInviter, { username: pickCleanDisplayValue(opts.username, opts.fallbackUsername) }),
       ensureUserInitialized(cleanTarget, {}),
@@ -253,7 +238,7 @@ export async function respondPartyInvite(userId, decision = 'accept', inviteId =
   }
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', title: `${uiEm('ui_warn')} LỖI HỆ THỐNG`, description: 'Supabase chưa sẵn sàng.', message: 'Supabase chưa sẵn sàng.' };
 
-  return withPartyLock(`invite:${cleanId}`, async () => {
+  return withGlobalUserLock(cleanId, async () => {
     const nowIso = new Date().toISOString();
     let q = supabase
       .from('party_invites')
@@ -277,39 +262,41 @@ export async function respondPartyInvite(userId, decision = 'accept', inviteId =
       return { success: true, accepted: false, message: `Đã từ chối lời mời Tổ Đội từ <@${inv.inviter_id}>.` };
     }
 
-    const existingParty = await getUserPartyRecord(cleanId);
-    if (existingParty) {
-      return { success: false, status: 400, error: 'ALREADY_IN_PARTY', message: 'Bạn đang ở trong một Tổ Đội khác rồi! Hãy rời đội cũ trước khi gia nhập đội mới.' };
-    }
+    return withGlobalUserLock(`party:${inv.party_id}`, async () => {
+      const existingParty = await getUserPartyRecord(cleanId);
+      if (existingParty) {
+        return { success: false, status: 400, error: 'ALREADY_IN_PARTY', message: 'Bạn đang ở trong một Tổ Đội khác rồi! Hãy rời đội cũ trước khi gia nhập đội mới.' };
+      }
 
-    const { data: currentMembers } = await supabase
-      .from('party_members')
-      .select('user_id')
-      .eq('party_id', inv.party_id);
+      const { data: currentMembers } = await supabase
+        .from('party_members')
+        .select('user_id')
+        .eq('party_id', inv.party_id);
 
-    if (!currentMembers || currentMembers.length === 0) {
-      await supabase.from('party_invites').update({ status: 'expired' }).eq('invite_id', inv.invite_id);
-      return { success: false, status: 404, error: 'PARTY_DISBANDED', message: 'Tổ Đội này đã giải tán.' };
-    }
-    if (currentMembers.length >= PARTY_MAX_MEMBERS) {
-      await supabase.from('party_invites').update({ status: 'expired' }).eq('invite_id', inv.invite_id);
-      return { success: false, status: 400, error: 'PARTY_FULL', message: `Tổ Đội đã đủ **${PARTY_MAX_MEMBERS}/${PARTY_MAX_MEMBERS}** người!` };
-    }
+      if (!currentMembers || currentMembers.length === 0) {
+        await supabase.from('party_invites').update({ status: 'expired' }).eq('invite_id', inv.invite_id);
+        return { success: false, status: 404, error: 'PARTY_DISBANDED', message: 'Tổ Đội này đã giải tán.' };
+      }
+      if (currentMembers.length >= PARTY_MAX_MEMBERS) {
+        await supabase.from('party_invites').update({ status: 'expired' }).eq('invite_id', inv.invite_id);
+        return { success: false, status: 400, error: 'PARTY_FULL', message: `Tổ Đội đã đủ **${PARTY_MAX_MEMBERS}/${PARTY_MAX_MEMBERS}** người!` };
+      }
 
-    const { error: joinErr } = await supabase.from('party_members').insert({
-      party_id: inv.party_id,
-      user_id: cleanId,
+      const { error: joinErr } = await supabase.from('party_members').insert({
+        party_id: inv.party_id,
+        user_id: cleanId,
+      });
+      if (joinErr) throw new Error(`Join party failed: ${joinErr.message}`);
+
+      await supabase.from('party_invites').update({ status: 'accepted' }).eq('invite_id', inv.invite_id);
+
+      return {
+        success: true,
+        accepted: true,
+        party_id: inv.party_id,
+        message: `${em('su_sparkle')} <@${cleanId}> đã gia nhập Tổ Đội của <@${inv.inviter_id}> (**${currentMembers.length + 1}/${PARTY_MAX_MEMBERS}** thành viên)!`,
+      };
     });
-    if (joinErr) throw new Error(`Join party failed: ${joinErr.message}`);
-
-    await supabase.from('party_invites').update({ status: 'accepted' }).eq('invite_id', inv.invite_id);
-
-    return {
-      success: true,
-      accepted: true,
-      party_id: inv.party_id,
-      message: `${em('su_sparkle')} <@${cleanId}> đã gia nhập Tổ Đội của <@${inv.inviter_id}> (**${currentMembers.length + 1}/${PARTY_MAX_MEMBERS}** thành viên)!`,
-    };
   });
 }
 
@@ -322,25 +309,37 @@ export async function leaveOrDisbandParty(userId, opts = {}) {
   }
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', title: `${uiEm('ui_warn')} LỖI HỆ THỐNG`, description: 'Supabase chưa sẵn sàng.', message: 'Supabase chưa sẵn sàng.' };
 
-  const party = await getUserPartyRecord(cleanId);
-  if (!party) {
-    return { success: false, status: 400, error: 'NOT_IN_PARTY', message: 'Bạn hiện không ở trong Tổ Đội nào.' };
-  }
+  return withGlobalUserLock(cleanId, async () => {
+    const initialParty = await getUserPartyRecord(cleanId);
+    if (!initialParty) {
+      return { success: false, status: 400, error: 'NOT_IN_PARTY', message: 'Bạn hiện không ở trong Tổ Đội nào.' };
+    }
 
-  const remaining = party.member_ids.filter((id) => id !== cleanId);
-  if (remaining.length === 0) {
-    await supabase.from('parties').delete().eq('party_id', party.party_id);
-    return { success: true, disbanded: true, message: `${uiEm('ui_surrender_flag')} Bạn đã giải tán Tổ Đội.` };
-  }
+    return withGlobalUserLock(`party:${initialParty.party_id}`, async () => {
+      const party = await getUserPartyRecord(cleanId);
+      if (!party) {
+        return { success: false, status: 400, error: 'NOT_IN_PARTY', message: 'Bạn hiện không ở trong Tổ Đội nào.' };
+      }
 
-  await supabase.from('party_members').delete().eq('party_id', party.party_id).eq('user_id', cleanId);
-  if (party.leader_id === cleanId) {
-    const newLeader = remaining[0];
-    await supabase.from('parties').update({ leader_id: newLeader, updated_at: new Date().toISOString() }).eq('party_id', party.party_id);
-    return { success: true, disbanded: false, new_leader_id: newLeader, message: `${uiEm('ui_surrender_flag')} Bạn đã rời Tổ Đội. Quyền Đội Trưởng được chuyển cho <@${newLeader}>!` };
-  }
+      const remaining = party.member_ids.filter((id) => id !== cleanId);
+      if (remaining.length === 0) {
+        const { error: delPErr } = await supabase.from('parties').delete().eq('party_id', party.party_id);
+        if (delPErr) throw new Error(`Disband party failed: ${delPErr.message}`);
+        return { success: true, disbanded: true, message: `${uiEm('ui_surrender_flag')} Bạn đã giải tán Tổ Đội.` };
+      }
 
-  return { success: true, disbanded: false, message: `${uiEm('ui_surrender_flag')} Bạn đã rời khỏi Tổ Đội.` };
+      const { error: delMErr } = await supabase.from('party_members').delete().eq('party_id', party.party_id).eq('user_id', cleanId);
+      if (delMErr) throw new Error(`Leave party failed: ${delMErr.message}`);
+      if (party.leader_id === cleanId) {
+        const newLeader = remaining[0];
+        const { error: updErr } = await supabase.from('parties').update({ leader_id: newLeader, updated_at: new Date().toISOString() }).eq('party_id', party.party_id);
+        if (updErr) throw new Error(`Transfer party leader failed: ${updErr.message}`);
+        return { success: true, disbanded: false, new_leader_id: newLeader, message: `${uiEm('ui_surrender_flag')} Bạn đã rời Tổ Đội. Quyền Đội Trưởng được chuyển cho <@${newLeader}>!` };
+      }
+
+      return { success: true, disbanded: false, message: `${uiEm('ui_surrender_flag')} Bạn đã rời khỏi Tổ Đội.` };
+    });
+  });
 }
 
 export async function kickPartyMember(leaderId, rawTargetId, opts = {}) {
@@ -354,16 +353,25 @@ export async function kickPartyMember(leaderId, rawTargetId, opts = {}) {
   if (cleanLeader === cleanTarget) return { success: false, status: 400, error: 'SELF_KICK', message: 'Không thể tự đuổi chính mình — hãy dùng nút Rời Đội!' };
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', title: `${uiEm('ui_warn')} LỖI HỆ THỐNG`, description: 'Supabase chưa sẵn sàng.', message: 'Supabase chưa sẵn sàng.' };
 
-  const party = await getUserPartyRecord(cleanLeader);
-  if (!party || party.leader_id !== cleanLeader) {
-    return { success: false, status: 403, error: 'NOT_PARTY_LEADER', message: 'Chỉ Đội Trưởng mới có quyền đuổi thành viên!' };
-  }
-  if (!party.member_ids.includes(cleanTarget)) {
-    return { success: false, status: 404, error: 'NOT_IN_THIS_PARTY', message: 'Người này không nằm trong Tổ Đội của bạn.' };
-  }
+  return withGlobalUserLock([cleanLeader, cleanTarget].sort(), async () => {
+    const initialParty = await getUserPartyRecord(cleanLeader);
+    if (!initialParty || initialParty.leader_id !== cleanLeader) {
+      return { success: false, status: 403, error: 'NOT_PARTY_LEADER', message: 'Chỉ Đội Trưởng mới có quyền đuổi thành viên!' };
+    }
+    return withGlobalUserLock(`party:${initialParty.party_id}`, async () => {
+      const party = await getUserPartyRecord(cleanLeader);
+      if (!party || party.leader_id !== cleanLeader) {
+        return { success: false, status: 403, error: 'NOT_PARTY_LEADER', message: 'Chỉ Đội Trưởng mới có quyền đuổi thành viên!' };
+      }
+      if (!party.member_ids.includes(cleanTarget)) {
+        return { success: false, status: 404, error: 'NOT_IN_THIS_PARTY', message: 'Người này không nằm trong Tổ Đội của bạn.' };
+      }
 
-  await supabase.from('party_members').delete().eq('party_id', party.party_id).eq('user_id', cleanTarget);
-  return { success: true, kicked_id: cleanTarget, message: `${uiEm('ui_kick_boot')} Đội Trưởng đã mời <@${cleanTarget}> rời khỏi Tổ Đội.` };
+      const { error: kickErr } = await supabase.from('party_members').delete().eq('party_id', party.party_id).eq('user_id', cleanTarget);
+      if (kickErr) throw new Error(`Kick party member failed: ${kickErr.message}`);
+      return { success: true, kicked_id: cleanTarget, message: `${uiEm('ui_kick_boot')} Đội Trưởng đã mời <@${cleanTarget}> rời khỏi Tổ Đội.` };
+    });
+  });
 }
 
 export async function transferPartyLeader(leaderId, rawTargetId, opts = {}) {
@@ -376,14 +384,23 @@ export async function transferPartyLeader(leaderId, rawTargetId, opts = {}) {
   if (!cleanLeader || !cleanTarget) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'Hãy chọn đồng đội bằng `/party duoi_hoac_chuyen:@bạn` trước khi bấm nút Chuyển Đội Trưởng!' };
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', title: `${uiEm('ui_warn')} LỖI HỆ THỐNG`, description: 'Supabase chưa sẵn sàng.', message: 'Supabase chưa sẵn sàng.' };
 
-  const party = await getUserPartyRecord(cleanLeader);
-  if (!party || party.leader_id !== cleanLeader) {
-    return { success: false, status: 403, error: 'NOT_PARTY_LEADER', message: 'Chỉ Đội Trưởng mới có quyền chuyển giao chức Đội Trưởng!' };
-  }
-  if (!party.member_ids.includes(cleanTarget) || cleanTarget === cleanLeader) {
-    return { success: false, status: 400, error: 'INVALID_TARGET', message: 'Hãy chọn một đồng đội hợp lệ trong Tổ Đội của bạn.' };
-  }
+  return withGlobalUserLock([cleanLeader, cleanTarget].sort(), async () => {
+    const initialParty = await getUserPartyRecord(cleanLeader);
+    if (!initialParty || initialParty.leader_id !== cleanLeader) {
+      return { success: false, status: 403, error: 'NOT_PARTY_LEADER', message: 'Chỉ Đội Trưởng mới có quyền chuyển giao chức Đội Trưởng!' };
+    }
+    return withGlobalUserLock(`party:${initialParty.party_id}`, async () => {
+      const party = await getUserPartyRecord(cleanLeader);
+      if (!party || party.leader_id !== cleanLeader) {
+        return { success: false, status: 403, error: 'NOT_PARTY_LEADER', message: 'Chỉ Đội Trưởng mới có quyền chuyển giao chức Đội Trưởng!' };
+      }
+      if (!party.member_ids.includes(cleanTarget) || cleanTarget === cleanLeader) {
+        return { success: false, status: 400, error: 'INVALID_TARGET', message: 'Hãy chọn một đồng đội hợp lệ trong Tổ Đội của bạn.' };
+      }
 
-  await supabase.from('parties').update({ leader_id: cleanTarget, updated_at: new Date().toISOString() }).eq('party_id', party.party_id);
-  return { success: true, new_leader_id: cleanTarget, message: `${uiEm('ui_crown_king')} Đã chuyển quyền Đội Trưởng (cùng Linh Vực chủ lực) sang <@${cleanTarget}>!` };
+      const { error: trErr } = await supabase.from('parties').update({ leader_id: cleanTarget, updated_at: new Date().toISOString() }).eq('party_id', party.party_id);
+      if (trErr) throw new Error(`Transfer party leader failed: ${trErr.message}`);
+      return { success: true, new_leader_id: cleanTarget, message: `${uiEm('ui_crown_king')} Đã chuyển quyền Đội Trưởng (cùng Linh Vực chủ lực) sang <@${cleanTarget}>!` };
+    });
+  });
 }

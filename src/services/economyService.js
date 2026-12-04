@@ -59,7 +59,7 @@ import {
   sanitizeRolePerkForDb,
 } from './profileService.js';
 import { invalidateUniqueItemCard } from './staticAssetCacheService.js';
-import { getGachaDismantleValue } from './inventoryService.js';
+import { getGachaDismantleValue, invalidateInventoryCache } from './inventoryService.js';
 import { DOMAIN_DISMANTLE_VALUES } from './domainService.js';
 import { trackQuestActivity } from './questService.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
@@ -116,16 +116,16 @@ export function normalizeAutoSellConfig(raw) {
     if (!preset || preset === 'default' || /^\{[^{}"]+\}$/.test(preset)) {
       return { ...DEFAULT_AUTOSELL_CONFIG };
     }
-    if (preset === 'off' || preset === 'none') {
+    if (preset === 'off' || preset === 'none' || preset === 'tat') {
       return { common: false, rare: false, epic: false, keep_new: false };
     }
-    if (preset === 'common' || preset === 'pham') {
+    if (preset === 'common' || preset === 'pham' || preset === 'pham_pham') {
       return { common: true, rare: false, epic: false, keep_new: false };
     }
-    if (preset === 'rare' || preset === 'common_rare' || preset === 'linh') {
+    if (preset === 'rare' || preset === 'common_rare' || preset === 'linh' || preset === 'linh_pham') {
       return { common: true, rare: true, epic: false, keep_new: false };
     }
-    if (preset === 'epic' || preset === 'common_rare_epic' || preset === 'tien' || preset === 'all') {
+    if (preset === 'epic' || preset === 'common_rare_epic' || preset === 'tien' || preset === 'tien_pham' || preset === 'all') {
       return { common: true, rare: true, epic: true, keep_new: false };
     }
     if (preset === 'keep_new' || preset === 'giu_mon_moi') {
@@ -149,7 +149,7 @@ function parseAutoSellToggle(val) {
   if (val === undefined || val === null) return undefined;
   if (typeof val === 'boolean') return val;
   const s = String(val).trim().toLowerCase();
-  if (!s || /^\{/.test(s)) return undefined;
+  if (!s || /^\{[^{}"]+\}$/.test(s)) return undefined;
   if (['yes', 'true', '1', 'on', 'bat', 'bật', 'co', 'có'].includes(s)) return true;
   if (['no', 'false', '0', 'off', 'tat', 'tắt', 'khong', 'không'].includes(s)) return false;
   return undefined;
@@ -282,6 +282,7 @@ export function __resetRollSpamTracker() {
 
 async function chargeDarkHandForfeit(entry) {
   if (!supabase || !entry) return;
+  if (entry.escrowedFullyPaid) return;
   const cleanId = entry.userId;
   await withLock(cleanId, async () => {
     const { data: user } = await supabase
@@ -299,7 +300,10 @@ async function chargeDarkHandForfeit(entry) {
         : pool === 'domain'
           ? 'gacha_ticket_domain'
           : null;
-    if (entry.useTicket && ticketId) {
+    if (entry.escrowedTicketCount && Number(entry.escrowedTicketCount) >= count) {
+      return;
+    }
+    if (entry.useTicket && ticketId && !entry.escrowedLt) {
       const { data: invTicket } = await supabase
         .from('user_inventory')
         .select('quantity')
@@ -307,8 +311,11 @@ async function chargeDarkHandForfeit(entry) {
         .eq('item_id', ticketId)
         .maybeSingle();
       if (Number(invTicket?.quantity || 0) >= count) {
-        await addInventoryQuantity(cleanId, ticketId, 'consumable', -count);
-        return;
+        const tkRes = await adjustInventoryQtyAtomic(cleanId, ticketId, 'consumable', -count);
+        if (tkRes.ok) {
+          invalidateInventoryCache(cleanId);
+          return;
+        }
       }
     }
     const gachaCfg = getRuntimeConfig('gacha');
@@ -326,8 +333,9 @@ async function chargeDarkHandForfeit(entry) {
       : baseCost;
     const currentBal = Math.max(0, Number(user.linh_thach || 0));
     const forfeitCharge = Math.min(currentBal, cost);
-    if (forfeitCharge > 0) {
-      await adjustUserLinhThachAtomic(cleanId, -forfeitCharge);
+    const remainingCharge = Math.max(0, forfeitCharge - Number(entry.escrowedLt || 0));
+    if (remainingCharge > 0) {
+      await adjustUserLinhThachAtomic(cleanId, -remainingCharge);
     }
   });
 }
@@ -339,13 +347,19 @@ async function revokeDarkHandRollLoot(entry) {
   if (deductLt > 0) {
     const { data: u } = await supabase.from('users').select('linh_thach').eq('user_id', uid).maybeSingle();
     if (u) {
-      await supabase.from('users').update({ linh_thach: Math.max(0, Number(u.linh_thach || 0) - deductLt) }).eq('user_id', uid);
+      const actualDeduct = Math.min(Math.max(0, Number(u.linh_thach || 0)), deductLt);
+      if (actualDeduct > 0) {
+        await adjustUserLinhThachAtomic(uid, -actualDeduct);
+      }
     }
   }
   if (Number(entry.bonusStarStones || 0) > 0) {
     const { data: st } = await supabase.from('user_inventory').select('id, quantity').eq('user_id', uid).eq('item_id', 'pet_star_stone').maybeSingle();
     if (st) {
-      await supabase.from('user_inventory').update({ quantity: Math.max(0, Number(st.quantity || 0) - Number(entry.bonusStarStones)) }).eq('id', st.id);
+      const actualStoneDeduct = Math.min(Math.max(0, Number(st.quantity || 0)), Number(entry.bonusStarStones));
+      if (actualStoneDeduct > 0) {
+        await adjustInventoryQtyAtomic(uid, 'pet_star_stone', 'consumable', -actualStoneDeduct);
+      }
     }
   }
   for (const r of entry.results || []) {
@@ -367,8 +381,11 @@ async function revokeDarkHandRollLoot(entry) {
           await supabase.from('user_pets').update({ quantity: Number(row.quantity) - 1 }).eq('pet_id', row.pet_id);
         }
       }
-    } else if ((r.kind === 'new_domain' || r.kind === 'duplicate_domain') && r.domain_id) {
-      const { data: row } = await supabase.from('user_domains').select('id, quantity, is_equipped').eq('user_id', uid).eq('entity_id', r.domain_id).maybeSingle();
+    } else if ((r.kind === 'new_domain' || r.kind === 'duplicate_domain') && (r.entity_id || r.domain_id)) {
+      const domId = r.entity_id || r.domain_id;
+      let domQuery = supabase.from('user_domains').select('id, quantity, is_equipped').eq('user_id', uid).eq('entity_id', domId);
+      if (r.entity_kind) domQuery = domQuery.eq('entity_kind', r.entity_kind);
+      const { data: row } = await domQuery.maybeSingle();
       if (row) {
         if (r.kind === 'new_domain' && !row.is_equipped) {
           await supabase.from('user_domains').delete().eq('id', row.id);
@@ -378,6 +395,7 @@ async function revokeDarkHandRollLoot(entry) {
       }
     }
   }
+  invalidateInventoryCache(uid);
 }
 
 export async function claimDarkHandRoll(userId, escrowId) {
@@ -404,7 +422,7 @@ export async function claimDarkHandRoll(userId, escrowId) {
     darkHandEscrow.delete(key);
     if (entry.mode === 'intercept' && !entry.forfeited) {
       entry.forfeited = true;
-      void chargeDarkHandForfeit(entry).catch(() => {});
+      await chargeDarkHandForfeit(entry).catch(() => {});
     }
     return {
       success: false,
@@ -417,6 +435,7 @@ export async function claimDarkHandRoll(userId, escrowId) {
 
   const claimPromise = (async () => {
     if (entry.mode === 'intercept') {
+      const hasEscrow = Boolean(entry.escrowedFullyPaid || Number(entry.escrowedLt || 0) > 0 || Number(entry.escrowedTicketCount || 0) > 0);
       const rollRes = await rollGacha(cleanId, {
         ...(entry.rollOptions || {}),
         pool: entry.pool,
@@ -424,8 +443,26 @@ export async function claimDarkHandRoll(userId, escrowId) {
         useTicket: entry.useTicket,
         skipDarkHand: true,
         priorityLock: true,
+        escrowedPayment: hasEscrow ? {
+          paidWith: entry.escrowedTicketId || 'linh_thach',
+          cost: Number(entry.escrowedCost || entry.escrowedLt || 0),
+          escrowedLt: Number(entry.escrowedLt || 0),
+          escrowedTicketId: entry.escrowedTicketId || null,
+          escrowedTicketCount: Number(entry.escrowedTicketCount || 0),
+          fullyPaid: Boolean(entry.escrowedFullyPaid),
+        } : null,
       });
       if (!rollRes?.success) {
+        if (supabase && hasEscrow && !rollRes?.escrow_refunded) {
+          await withLock(cleanId, async () => {
+            if (entry.escrowedTicketId && Number(entry.escrowedTicketCount || 0) > 0) {
+              await adjustInventoryQtyAtomic(cleanId, entry.escrowedTicketId, 'consumable', Number(entry.escrowedTicketCount));
+              invalidateInventoryCache(cleanId);
+            } else if (Number(entry.escrowedLt || 0) > 0) {
+              await adjustUserLinhThachAtomic(cleanId, Number(entry.escrowedLt));
+            }
+          }, { priority: true }).catch(() => {});
+        }
         return {
           success: false,
           title: `${uiEm('ui_warn')} Đẩy Lùi Tay Hắc Ám — Chưa Thể Quay`,
@@ -699,18 +736,20 @@ export async function convertExpToLinhThach(userId, amountExp, options = {}) {
           revokedRoleIds.push(m.roleId);
         }
       }
-      const { data: excessRoles } = await supabase
+      const { data: excessRoles, error: excessErr } = await supabase
         .from('user_roles')
         .select('id, role_id, equipped_slot')
         .eq('user_id', cleanId)
         .eq('is_equipped', true)
         .gt('equipped_slot', nextState.maxRoleSlots);
+      if (excessErr) throw new Error(`Convert EXP excess roles query failed: ${excessErr.message}`);
       const excessList = excessRoles || [];
       if (excessList.length > 0) {
-        await supabase
+        const { error: excessUpErr } = await supabase
           .from('user_roles')
           .update({ is_equipped: false, equipped_slot: null })
           .in('id', excessList.map((r) => r.id));
+        if (excessUpErr) throw new Error(`Convert EXP excess roles revoke failed: ${excessUpErr.message}`);
         for (const r of excessList) {
           const rid = String(r.role_id || '').trim();
           if (rid) {
@@ -807,11 +846,6 @@ function rollRoleDurationTier(rng = Math.random) {
   return ROLE_GACHA_DURATION_TIERS[ROLE_GACHA_DURATION_TIERS.length - 1];
 }
 
-async function addInventoryQuantity(userId, itemId, category, delta) {
-  const res = await adjustInventoryQtyAtomic(userId, itemId, category, delta);
-  return res.ok ? res.newQty : 0;
-}
-
 /**
  * Quay Gacha Pháp Bảo / Linh Thú (/roll)
  */
@@ -829,9 +863,57 @@ export async function rollGacha(userId, options = {}) {
       : rawPool === 'domain'
         ? 'domain'
         : 'equipment';
-  const count = Number(options.count) === 10 ? 10 : 1;
+  let count = 1;
+  if (options.count !== undefined) {
+    const isBlankCount = typeof options.count === 'string'
+      && (options.count.trim() === '' || /^\{[^{}"]+\}$/.test(options.count.trim()));
+    if (!isBlankCount) {
+      const parsedCount = parsePositiveSafeInt(options.count);
+      if (parsedCount !== 1 && parsedCount !== 10) {
+        return {
+          success: false,
+          status: 400,
+          error: 'INVALID_ROLL_COUNT',
+          pool,
+          count: 0,
+          cost: 0,
+          linh_thach: 0,
+          linh_thach_fmt: '0',
+          refund_linh_thach: 0,
+          bonus_star_stones: 0,
+          has_roles: 'false',
+          add_role_csv: '',
+          results: [],
+          summary_results: '• Số lượt quay chỉ hỗ trợ 1 hoặc 10 lượt.',
+          message: 'Số lượt quay chỉ hỗ trợ **1** hoặc **10** lượt!',
+        };
+      }
+      count = parsedCount;
+    }
+  }
   const useTicket = Boolean(options.useTicket);
+  const ticketOnly = Boolean(options.ticketOnly);
   const rng = typeof options.rng === 'function' ? options.rng : Math.random;
+
+  if (useTicket && ticketOnly && pool === 'role') {
+    return {
+      success: false,
+      status: 400,
+      error: 'TICKET_NOT_SUPPORTED_FOR_POOL',
+      pool,
+      count,
+      cost: 0,
+      linh_thach: 0,
+      linh_thach_fmt: '0',
+      refund_linh_thach: 0,
+      bonus_star_stones: 0,
+      has_roles: 'false',
+      add_role_csv: '',
+      results: [],
+      summary_results: '• Bể Role không hỗ trợ quay bằng Vé Gacha.',
+      message: 'Bể **Role Quyền Năng** không hỗ trợ quay bằng Vé Gacha!',
+    };
+  }
 
   const gachaCfg = getRuntimeConfig('gacha');
   const pityMax = Number(gachaCfg.pityThreshold ?? MYTHIC_PITY_THRESHOLD);
@@ -851,6 +933,90 @@ export async function rollGacha(userId, options = {}) {
     rollSpamTracker.set(cleanId, { lastArrivalMs: arrivalMs, spamStreak });
 
     if (triggerProb > 0 && rng() < triggerProb) {
+      let escrowedLt = 0;
+      let escrowedCost = 0;
+      let escrowedTicketId = null;
+      let escrowedTicketCount = 0;
+      let escrowedFullyPaid = false;
+
+      if (supabase) {
+        const preRes = await withLock(cleanId, async () => {
+          const { user: dhUser } = await ensureUserInitialized(cleanId, {
+            username: pickCleanDisplayValue(options.username, options.fallbackUsername),
+            avatarUrl: pickCleanDisplayValue(options.avatarUrl),
+          });
+          if (!dhUser) return null;
+          const tkId = pool === 'pet'
+            ? 'gacha_ticket_pet'
+            : pool === 'equipment'
+              ? 'gacha_ticket_equip'
+              : pool === 'domain'
+                ? 'gacha_ticket_domain'
+                : null;
+          if (useTicket && tkId) {
+            const { data: invTk } = await supabase
+              .from('user_inventory')
+              .select('quantity')
+              .eq('user_id', cleanId)
+              .eq('item_id', tkId)
+              .maybeSingle();
+            if (Number(invTk?.quantity || 0) >= count) {
+              const tkDed = await adjustInventoryQtyAtomic(cleanId, tkId, 'consumable', -count);
+              if (tkDed.ok) {
+                invalidateInventoryCache(cleanId);
+                escrowedTicketId = tkId;
+                escrowedTicketCount = count;
+                escrowedFullyPaid = true;
+                return null;
+              }
+            }
+            if (ticketOnly) {
+              return {
+                success: false,
+                status: 400,
+                error: 'INSUFFICIENT_TICKETS',
+                pool,
+                count,
+                paid_with: tkId,
+                cost: 0,
+                refund_linh_thach: 0,
+                bonus_star_stones: 0,
+                has_roles: 'false',
+                add_role_csv: '',
+                results: [],
+                summary_results: '• Không đủ Vé Gacha.',
+                message: 'Không đủ Vé Gacha cho lượt quay này!',
+              };
+            }
+          }
+
+          const roleBuffs = await computeRoleBuffTotals(cleanId, Number(dhUser.level) || 1);
+          const gachaDiscountPct = Number(roleBuffs?.gachaDiscountPct || 0);
+          const baseSingleCost = pool === 'domain'
+            ? Number(gachaCfg.domainSingleCost ?? 90)
+            : Number(gachaCfg.rollSingleCost ?? ROLL_SINGLE_COST);
+          const baseTenCost = pool === 'domain'
+            ? Number(gachaCfg.domainTenCost ?? 810)
+            : Number(gachaCfg.rollTenCost ?? ROLL_TEN_COST);
+          const baseCost = count === 10 ? baseTenCost : baseSingleCost;
+          const cost = gachaDiscountPct > 0
+            ? Math.max(1, Math.round(baseCost * (1 - gachaDiscountPct / 100)))
+            : baseCost;
+          const currentBal = Math.max(0, Number(dhUser.linh_thach || 0));
+          const escrowCharge = Math.min(currentBal, cost);
+          escrowedCost = cost;
+          if (escrowCharge > 0) {
+            const ltEsc = await adjustUserLinhThachAtomic(cleanId, -escrowCharge);
+            if (ltEsc.ok) {
+              escrowedLt = escrowCharge;
+              if (escrowCharge >= cost) escrowedFullyPaid = true;
+            }
+          }
+          return null;
+        }, { priority: true });
+        if (preRes) return preRes;
+      }
+
       const escrowStartMs = Date.now();
       const expiresAtMs = escrowStartMs + dhCfg.windowMs + dhCfg.graceMs;
       const expiresUnix = Math.ceil((escrowStartMs + dhCfg.windowMs) / 1000);
@@ -864,12 +1030,19 @@ export async function rollGacha(userId, options = {}) {
         pool,
         count,
         useTicket,
+        ticketOnly,
+        escrowedLt,
+        escrowedCost,
+        escrowedTicketId,
+        escrowedTicketCount,
+        escrowedFullyPaid,
         triggerProb,
         rollOptions: {
           username: options.username,
           fallbackUsername: options.fallbackUsername,
           avatarUrl: options.avatarUrl,
           autosellOverride: options.autosellOverride,
+          ticketOnly,
         },
         timerId: null,
       };
@@ -986,30 +1159,70 @@ export async function rollGacha(userId, options = {}) {
     let cost = gachaDiscountPct > 0
       ? Math.max(1, Math.round(baseCost * (1 - gachaDiscountPct / 100)))
       : baseCost;
+    const escrowedPayment = options.escrowedPayment || null;
 
-    if (useTicket && ticketId) {
-      const { data: invTicket } = await supabase
+    if (escrowedPayment?.fullyPaid) {
+      paidWith = escrowedPayment.paidWith || 'linh_thach';
+      cost = paidWith === 'linh_thach' ? Number(escrowedPayment.cost ?? cost) : 0;
+    } else if (useTicket && ticketId) {
+      const { data: invTicket, error: tkReadErr } = await supabase
         .from('user_inventory')
         .select('quantity')
         .eq('user_id', cleanId)
         .eq('item_id', ticketId)
         .maybeSingle();
+      if (tkReadErr) throw new Error(`Ticket lookup failed: ${tkReadErr.message}`);
+      let ticketCharged = false;
       if (Number(invTicket?.quantity || 0) >= count) {
-        await addInventoryQuantity(cleanId, ticketId, 'consumable', -count);
-        paidWith = ticketId;
-        cost = 0;
+        const tkRes = await adjustInventoryQtyAtomic(cleanId, ticketId, 'consumable', -count);
+        if (tkRes.ok) {
+          paidWith = ticketId;
+          cost = 0;
+          ticketCharged = true;
+          invalidateInventoryCache(cleanId);
+        }
+      }
+      if (!ticketCharged && ticketOnly) {
+        const availTk = Number(invTicket?.quantity || 0);
+        return {
+          success: false,
+          status: 400,
+          error: 'INSUFFICIENT_TICKETS',
+          pool,
+          count,
+          paid_with: ticketId,
+          cost: 0,
+          required: count,
+          available: availTk,
+          refund_linh_thach: 0,
+          bonus_star_stones: 0,
+          has_roles: 'false',
+          add_role_ids: [],
+          add_role_csv: '',
+          results: [],
+          summary_results: `• Không đủ Vé Gacha (${availTk}/${count}).`,
+          message: `Không đủ Vé Gacha! Cần **${count}** vé, hiện có **${availTk}** vé.`,
+        };
       }
     }
 
-    if (paidWith === 'linh_thach') {
+    if (paidWith === 'linh_thach' && !escrowedPayment?.fullyPaid) {
+      const alreadyEscrowedLt = Number(escrowedPayment?.escrowedLt || 0);
+      const remainingCost = Math.max(0, cost - alreadyEscrowedLt);
       const currentBal = Number(user.linh_thach || 0);
-      const ltRes = currentBal >= cost ? await adjustUserLinhThachAtomic(cleanId, -cost) : { ok: false, newBalance: currentBal };
+      const ltRes = remainingCost === 0
+        ? { ok: true, newBalance: currentBal }
+        : (currentBal >= remainingCost ? await adjustUserLinhThachAtomic(cleanId, -remainingCost) : { ok: false, newBalance: currentBal });
       if (!ltRes.ok) {
-        const bal = Number(ltRes.newBalance ?? currentBal);
+        if (alreadyEscrowedLt > 0) {
+          await adjustUserLinhThachAtomic(cleanId, alreadyEscrowedLt).catch(() => {});
+        }
+        const bal = Number(ltRes.newBalance ?? currentBal) + alreadyEscrowedLt;
         return {
           success: false,
           status: 400,
           error: 'INSUFFICIENT_LINH_THACH',
+          escrow_refunded: alreadyEscrowedLt > 0,
           pool,
           count,
           paid_with: paidWith,
@@ -1028,7 +1241,7 @@ export async function rollGacha(userId, options = {}) {
           message: `${em('su_linhthach')} Không đủ Linh Thạch để triệu hồi! Cần **${cost.toLocaleString('vi-VN')} Linh Thạch** (hiện có **${bal.toLocaleString('vi-VN')}**).\n• *Mẹo tân thủ: Dùng \`/daily\` điểm danh, chat/voice tích EXP rồi \`/doiqua\`, hoặc làm \`/nhiemvu\` để nhận Linh Thạch & Vé Gacha!*`,
         };
       }
-      user.linh_thach = ltRes.newBalance !== null ? Number(ltRes.newBalance) : (currentBal - cost);
+      user.linh_thach = ltRes.newBalance !== null ? Number(ltRes.newBalance) : (currentBal - remainingCost);
     }
 
     const standardPets = PET_CATALOG.filter((p) => !p.is_exclusive_fuyumi && !p.is_hon_nguyen_only);
@@ -1139,12 +1352,14 @@ export async function rollGacha(userId, options = {}) {
           const dbPerk = sanitizeRolePerkForDb(perk);
           const maxSlots = getMaxRoleSlotsByLevel(user.level || 1);
           const usedSlots = new Set((userRoles || [])
-            .filter((r) => r.is_equipped && r.equipped_slot && (r.is_permanent || !r.expires_at || new Date(r.expires_at) > nowDate))
+            .filter((r) => r.is_equipped && r.equipped_slot && Number(r.equipped_slot) <= maxSlots && (r.is_permanent || !r.expires_at || new Date(r.expires_at) > nowDate))
             .map((r) => Number(r.equipped_slot)));
 
           let isEquipped = Boolean(existing?.is_equipped);
           let equippedSlot = existing?.equipped_slot || null;
-          if (!isEquipped) {
+          if (!isEquipped || !equippedSlot || Number(equippedSlot) > maxSlots) {
+            isEquipped = false;
+            equippedSlot = null;
             for (let s = 1; s <= maxSlots; s += 1) {
               if (!usedSlots.has(s)) {
                 isEquipped = true;
@@ -1275,10 +1490,11 @@ export async function rollGacha(userId, options = {}) {
             prevGrade = String(ownItem.enchant_grade || 'D').toUpperCase();
             upgradedGrade = (ENCHANT_GRADE_RANK[rolledGrade] ?? 0) > (ENCHANT_GRADE_RANK[prevGrade] ?? 0);
             if (upgradedGrade) {
-              await supabase
+              const { error: ugErr } = await supabase
                 .from('user_pet_items')
                 .update({ enchant_grade: rolledGrade })
                 .eq('id', ownItem.id);
+              if (ugErr) throw new Error(`Item autosell grade upgrade failed: ${ugErr.message}`);
             }
           }
           const sellLt = getGachaDismantleValue('item', picked.rarity_key);
@@ -1309,13 +1525,14 @@ export async function rollGacha(userId, options = {}) {
           const upgradedGrade = (ENCHANT_GRADE_RANK[rolledGrade] ?? 0) > (ENCHANT_GRADE_RANK[prevGrade] ?? 0);
           const bestGrade = upgradedGrade ? rolledGrade : prevGrade;
 
-          await supabase
+          const { error: dupItemErr } = await supabase
             .from('user_pet_items')
             .update({
               quantity: nextQty,
               ...(upgradedGrade ? { enchant_grade: bestGrade } : {}),
             })
             .eq('id', ownItem.id);
+          if (dupItemErr) throw new Error(`Item duplicate update failed: ${dupItemErr.message}`);
 
           results.push({
             kind: 'duplicate_item',
@@ -1384,16 +1601,18 @@ export async function rollGacha(userId, options = {}) {
                   picked = fallbackPool[Math.floor(rng() * fallbackPool.length)];
                   refundLinhThach += uniqueExhaustLt;
                   exhaustionCompLt += uniqueExhaustLt;
-                  const { data: exFb } = await supabase
+                  const { data: exFb, error: exFbReadErr } = await supabase
                     .from('user_pet_items')
                     .select('id, quantity, enchant_grade')
                     .eq('user_id', cleanId)
                     .eq('item_id', picked.item_id)
                     .maybeSingle();
+                  if (exFbReadErr) throw new Error(`Item 23505 fallback lookup failed: ${exFbReadErr.message}`);
                   if (exFb) {
-                    await supabase.from('user_pet_items').update({ quantity: Number(exFb.quantity || 1) + 1 }).eq('id', exFb.id);
+                    const { error: exFbUpErr } = await supabase.from('user_pet_items').update({ quantity: Number(exFb.quantity || 1) + 1 }).eq('id', exFb.id);
+                    if (exFbUpErr) throw new Error(`Item 23505 fallback update failed: ${exFbUpErr.message}`);
                   } else {
-                    await supabase.from('user_pet_items').insert({
+                    const { error: exFbInsErr } = await supabase.from('user_pet_items').insert({
                       user_id: cleanId,
                       item_id: picked.item_id,
                       equipped_to_pet: null,
@@ -1405,16 +1624,19 @@ export async function rollGacha(userId, options = {}) {
                       quantity: 1,
                       is_unique: false,
                     });
+                    if (exFbInsErr) throw new Error(`Item 23505 fallback insert failed: ${exFbInsErr.message}`);
                   }
                 } else {
-                  const { data: exOwn } = await supabase
+                  const { data: exOwn, error: exOwnReadErr } = await supabase
                     .from('user_pet_items')
                     .select('id, quantity')
                     .eq('user_id', cleanId)
                     .eq('item_id', picked.item_id)
                     .maybeSingle();
+                  if (exOwnReadErr) throw new Error(`Item 23505 own lookup failed: ${exOwnReadErr.message}`);
                   if (exOwn) {
-                    await supabase.from('user_pet_items').update({ quantity: Number(exOwn.quantity || 1) + 1 }).eq('id', exOwn.id);
+                    const { error: exOwnUpErr } = await supabase.from('user_pet_items').update({ quantity: Number(exOwn.quantity || 1) + 1 }).eq('id', exOwn.id);
+                    if (exOwnUpErr) throw new Error(`Item 23505 own update failed: ${exOwnUpErr.message}`);
                   }
                 }
               }
@@ -1441,24 +1663,44 @@ export async function rollGacha(userId, options = {}) {
           });
         }
       } else if (pool === 'domain') {
-        const entityKind = pickDomainEntityKind(rng);
-        const fullPool = entityKind === 'domain' ? DOMAIN_CATALOG : entityKind === 'sense' ? DIVINE_SENSE_CATALOG : DIVINE_REALM_CATALOG;
-        const uniqueSet = entityKind === 'domain' ? MYTHIC_UNIQUE_DOMAIN_IDS : entityKind === 'sense' ? MYTHIC_UNIQUE_SENSE_IDS : MYTHIC_UNIQUE_REALM_IDS;
+        const resolveDomainSubPool = async (kind) => {
+          const kPool = kind === 'domain' ? DOMAIN_CATALOG : kind === 'sense' ? DIVINE_SENSE_CATALOG : DIVINE_REALM_CATALOG;
+          const kUniqueSet = kind === 'domain' ? MYTHIC_UNIQUE_DOMAIN_IDS : kind === 'sense' ? MYTHIC_UNIQUE_SENSE_IDS : MYTHIC_UNIQUE_REALM_IDS;
+          let kCands = kPool.filter((x) => !x.is_exclusive_fuyumi && !x.is_hon_nguyen_only && x.rarity_key === rarityKey);
+          const kTaken = new Set();
+          let kAvailUniq = [];
+          if (rarityKey === 'mythic') {
+            const { data: takenRows, error: takenErr } = await supabase
+              .from('user_domains')
+              .select('entity_id')
+              .eq('entity_kind', kind)
+              .in('entity_id', [...kUniqueSet]);
+            if (takenErr) throw new Error(`Domain unique query failed: ${takenErr.message}`);
+            for (const r of takenRows || []) kTaken.add(r.entity_id);
+            kCands = kCands.filter((c) => !(c.is_unique && kTaken.has(c.id)));
+            kAvailUniq = kCands.filter((c) => c.is_unique);
+          }
+          return { entityKind: kind, fullPool: kPool, uniqueSet: kUniqueSet, candidates: kCands, takenSet: kTaken, availUniques: kAvailUniq };
+        };
 
-        let candidates = fullPool.filter((x) => !x.is_exclusive_fuyumi && !x.is_hon_nguyen_only && x.rarity_key === rarityKey);
+        let subState = await resolveDomainSubPool(pickDomainEntityKind(rng));
+        if (rarityKey === 'mythic' && wantUnique === true && subState.availUniques.length === 0) {
+          const altStates = [];
+          for (const altKind of ['domain', 'sense', 'realm']) {
+            if (altKind === subState.entityKind) continue;
+            const altState = await resolveDomainSubPool(altKind);
+            if (altState.availUniques.length > 0) altStates.push(altState);
+          }
+          if (altStates.length > 0) {
+            subState = altStates[Math.floor(rng() * altStates.length)];
+          }
+        }
+
+        const { entityKind, fullPool, takenSet } = subState;
+        let { candidates, availUniques } = subState;
         let exhaustionCompLt = 0;
-        let availUniques = [];
-        const takenSet = new Set();
         if (rarityKey === 'mythic') {
-          const { data: takenUniqueRows } = await supabase
-            .from('user_domains')
-            .select('entity_id')
-            .eq('entity_kind', entityKind)
-            .in('entity_id', [...uniqueSet]);
-          for (const r of takenUniqueRows || []) takenSet.add(r.entity_id);
-          candidates = candidates.filter((c) => !(c.is_unique && takenSet.has(c.id)));
           const nonUniques = candidates.filter((c) => !c.is_unique);
-          availUniques = candidates.filter((c) => c.is_unique);
           if (wantUnique === true) {
             if (availUniques.length > 0) {
               candidates = availUniques;
@@ -1521,10 +1763,11 @@ export async function rollGacha(userId, options = {}) {
 
         if (ownDomain) {
           const nextQty = Math.max(1, Number(ownDomain.quantity) || 1) + 1;
-          await supabase
+          const { error: dupDomErr } = await supabase
             .from('user_domains')
             .update({ quantity: nextQty, updated_at: new Date().toISOString() })
             .eq('id', ownDomain.id);
+          if (dupDomErr) throw new Error(`Domain duplicate update failed: ${dupDomErr.message}`);
           results.push({
             kind: 'duplicate_domain',
             emoji: dIcon,
@@ -1581,17 +1824,19 @@ export async function rollGacha(userId, options = {}) {
                   picked = fallbackPool[Math.floor(rng() * fallbackPool.length)];
                   refundLinhThach += uniqueExhaustLt;
                   exhaustionCompLt += uniqueExhaustLt;
-                  const { data: exFb } = await supabase
+                  const { data: exFb, error: exFbReadErr } = await supabase
                     .from('user_domains')
                     .select('id, quantity')
                     .eq('user_id', cleanId)
                     .eq('entity_kind', entityKind)
                     .eq('entity_id', picked.id)
                     .maybeSingle();
+                  if (exFbReadErr) throw new Error(`Domain 23505 fallback lookup failed: ${exFbReadErr.message}`);
                   if (exFb) {
-                    await supabase.from('user_domains').update({ quantity: Number(exFb.quantity || 1) + 1, updated_at: new Date().toISOString() }).eq('id', exFb.id);
+                    const { error: exFbUpErr } = await supabase.from('user_domains').update({ quantity: Number(exFb.quantity || 1) + 1, updated_at: new Date().toISOString() }).eq('id', exFb.id);
+                    if (exFbUpErr) throw new Error(`Domain 23505 fallback update failed: ${exFbUpErr.message}`);
                   } else {
-                    await supabase.from('user_domains').insert({
+                    const { error: exFbInsErr } = await supabase.from('user_domains').insert({
                       user_id: cleanId,
                       entity_kind: entityKind,
                       entity_id: picked.id,
@@ -1600,17 +1845,20 @@ export async function rollGacha(userId, options = {}) {
                       is_unique: false,
                       source: 'gacha',
                     });
+                    if (exFbInsErr) throw new Error(`Domain 23505 fallback insert failed: ${exFbInsErr.message}`);
                   }
                 } else {
-                  const { data: exOwn } = await supabase
+                  const { data: exOwn, error: exOwnReadErr } = await supabase
                     .from('user_domains')
                     .select('id, quantity')
                     .eq('user_id', cleanId)
                     .eq('entity_kind', entityKind)
                     .eq('entity_id', picked.id)
                     .maybeSingle();
+                  if (exOwnReadErr) throw new Error(`Domain 23505 own lookup failed: ${exOwnReadErr.message}`);
                   if (exOwn) {
-                    await supabase.from('user_domains').update({ quantity: Number(exOwn.quantity || 1) + 1, updated_at: new Date().toISOString() }).eq('id', exOwn.id);
+                    const { error: exOwnUpErr } = await supabase.from('user_domains').update({ quantity: Number(exOwn.quantity || 1) + 1, updated_at: new Date().toISOString() }).eq('id', exOwn.id);
+                    if (exOwnUpErr) throw new Error(`Domain 23505 own update failed: ${exOwnUpErr.message}`);
                   }
                 }
               }
@@ -1693,10 +1941,11 @@ export async function rollGacha(userId, options = {}) {
             prevGrade = String(ownPet.enchant_grade || 'D').toUpperCase();
             upgradedGrade = (ENCHANT_GRADE_RANK[rolledGrade] ?? 0) > (ENCHANT_GRADE_RANK[prevGrade] ?? 0);
             if (upgradedGrade) {
-              await supabase
+              const { error: ugPetErr } = await supabase
                 .from('user_pets')
                 .update({ enchant_grade: rolledGrade })
                 .eq('pet_id', ownPet.pet_id);
+              if (ugPetErr) throw new Error(`Pet autosell grade upgrade failed: ${ugPetErr.message}`);
             }
           }
           const sellLt = getGachaDismantleValue('pet', picked.rarity_key);
@@ -1727,13 +1976,14 @@ export async function rollGacha(userId, options = {}) {
           const upgradedGrade = (ENCHANT_GRADE_RANK[rolledGrade] ?? 0) > (ENCHANT_GRADE_RANK[prevGrade] ?? 0);
           const bestGrade = upgradedGrade ? rolledGrade : prevGrade;
 
-          await supabase
+          const { error: dupPetErr } = await supabase
             .from('user_pets')
             .update({
               quantity: nextQty,
               ...(upgradedGrade ? { enchant_grade: bestGrade } : {}),
             })
             .eq('pet_id', ownPet.pet_id);
+          if (dupPetErr) throw new Error(`Pet duplicate update failed: ${dupPetErr.message}`);
 
           results.push({
             kind: 'duplicate_pet',
@@ -1820,16 +2070,18 @@ export async function rollGacha(userId, options = {}) {
                   picked = fallbackPool[Math.floor(rng() * fallbackPool.length)];
                   refundLinhThach += uniqueExhaustLt;
                   exhaustionCompLt += uniqueExhaustLt;
-                  const { data: exFb } = await supabase
+                  const { data: exFb, error: exFbReadErr } = await supabase
                     .from('user_pets')
                     .select('pet_id, quantity')
                     .eq('user_id', cleanId)
                     .eq('pet_type', picked.pet_type)
                     .maybeSingle();
+                  if (exFbReadErr) throw new Error(`Pet 23505 fallback lookup failed: ${exFbReadErr.message}`);
                   if (exFb) {
-                    await supabase.from('user_pets').update({ quantity: Number(exFb.quantity || 1) + 1 }).eq('pet_id', exFb.pet_id);
+                    const { error: exFbUpErr } = await supabase.from('user_pets').update({ quantity: Number(exFb.quantity || 1) + 1 }).eq('pet_id', exFb.pet_id);
+                    if (exFbUpErr) throw new Error(`Pet 23505 fallback update failed: ${exFbUpErr.message}`);
                   } else {
-                    await supabase.from('user_pets').insert({
+                    const { error: exFbInsErr } = await supabase.from('user_pets').insert({
                       user_id: cleanId,
                       pet_name: picked.pet_name,
                       pet_type: picked.pet_type,
@@ -1850,16 +2102,19 @@ export async function rollGacha(userId, options = {}) {
                       enchant_pity: 0,
                       quantity: 1,
                     });
+                    if (exFbInsErr) throw new Error(`Pet 23505 fallback insert failed: ${exFbInsErr.message}`);
                   }
                 } else {
-                  const { data: exOwn } = await supabase
+                  const { data: exOwn, error: exOwnReadErr } = await supabase
                     .from('user_pets')
                     .select('pet_id, quantity')
                     .eq('user_id', cleanId)
                     .eq('pet_type', picked.pet_type)
                     .maybeSingle();
+                  if (exOwnReadErr) throw new Error(`Pet 23505 own lookup failed: ${exOwnReadErr.message}`);
                   if (exOwn) {
-                    await supabase.from('user_pets').update({ quantity: Number(exOwn.quantity || 1) + 1 }).eq('pet_id', exOwn.pet_id);
+                    const { error: exOwnUpErr } = await supabase.from('user_pets').update({ quantity: Number(exOwn.quantity || 1) + 1 }).eq('pet_id', exOwn.pet_id);
+                    if (exOwnUpErr) throw new Error(`Pet 23505 own update failed: ${exOwnUpErr.message}`);
                   }
                 }
               }
@@ -1893,14 +2148,17 @@ export async function rollGacha(userId, options = {}) {
       finalBalance = bonusRes.ok && bonusRes.newBalance !== null ? Number(bonusRes.newBalance) : (finalBalance + totalBonusLt);
     }
     if (PITY_ENABLED_POOLS.includes(pool)) {
-      await supabase
+      const { error: pityErr } = await supabase
         .from('users')
         .update({ gacha_pity: pityState, updated_at: nowIso })
         .eq('user_id', cleanId);
+      if (pityErr) throw new Error(`Gacha pity update failed: ${pityErr.message}`);
     }
     if (bonusStarStones > 0) {
-      await addInventoryQuantity(cleanId, 'pet_star_stone', 'consumable', bonusStarStones);
+      const stoneRes = await adjustInventoryQtyAtomic(cleanId, 'pet_star_stone', 'consumable', bonusStarStones);
+      if (!stoneRes.ok) throw new Error(`Gacha star stone grant failed: ${stoneRes.error}`);
     }
+    invalidateInventoryCache(cleanId);
 
     const kindLabelMap = {
       new_item: 'Mới',
@@ -2034,7 +2292,12 @@ function normalizeAutoRollTarget(raw) {
 }
 
 function normalizeAutoRollMax(raw) {
-  const n = Number(raw);
+  if (raw === undefined) return 350;
+  if (typeof raw === 'string' && (raw.trim() === '' || /^\{[^{}"]+\}$/.test(raw.trim()))) {
+    return 350;
+  }
+  const n = parsePositiveSafeInt(raw);
+  if (n === null) return null;
   if ([100, 350, 500, 1000].includes(n)) return n;
   return 350;
 }
@@ -2089,10 +2352,56 @@ export async function autoRollGacha(userId, options = {}) {
     const pool = normalizeAutoRollPool(options.pool);
     const target = normalizeAutoRollTarget(options.target);
     const maxRolls = normalizeAutoRollMax(options.maxRolls);
-    const reserveLt = Math.max(0, Math.floor(Number(options.reserveLt || 0) || 0));
+    if (maxRolls === null) {
+      return {
+        success: false,
+        status: 400,
+        error: 'INVALID_MAX_ROLLS',
+        total_lt_spent: 0,
+        rolls_executed: 0,
+        message: 'Giới hạn số lượt Auto-Roll phải là số nguyên dương hợp lệ!',
+      };
+    }
+
+    let reserveLt = 0;
+    if (options.reserveLt !== undefined) {
+      const isBlankReserve = typeof options.reserveLt === 'string'
+        && (options.reserveLt.trim() === '' || /^\{[^{}"]+\}$/.test(options.reserveLt.trim()));
+      if (!isBlankReserve) {
+        const parsedReserve = parsePositiveSafeInt(options.reserveLt, { min: 0 });
+        if (parsedReserve === null) {
+          return {
+            success: false,
+            status: 400,
+            error: 'INVALID_RESERVE_LT',
+            total_lt_spent: 0,
+            rolls_executed: 0,
+            message: 'Số Linh Thạch giữ lại phải là số nguyên không âm hợp lệ!',
+          };
+        }
+        reserveLt = parsedReserve;
+      }
+    }
+
     const useTicket = Boolean(options.useTicket === true || String(options.useTicket).toLowerCase() === 'true');
+    if (pool === 'role' && useTicket) {
+      return {
+        success: false,
+        status: 400,
+        error: 'TICKET_NOT_SUPPORTED_FOR_POOL',
+        pool,
+        target,
+        target_hit: false,
+        rolls_executed: 0,
+        base_lt_spent: 0,
+        surcharge_lt: 0,
+        total_lt_spent: 0,
+        message: 'Bể **Role Quyền Năng** không có Vé Gacha — vui lòng chọn `dung_ve: Tắt` để Auto-Roll bằng Linh Thạch!',
+      };
+    }
+
     const rawPreset = String(options.autosellPreset || 'default').trim().toLowerCase();
-    const autosellPreset = (!rawPreset || rawPreset === 'default' || /^\{.+\}$/.test(rawPreset)) ? 'default' : rawPreset;
+    const autosellPreset = (!rawPreset || rawPreset === 'default' || /^\{[^{}"]+\}$/.test(rawPreset)) ? 'default' : rawPreset;
     const autosellOverrideVal = autosellPreset !== 'default' ? normalizeAutoSellConfig(autosellPreset) : undefined;
 
     const nowMs = options.now ? new Date(options.now).getTime() : Date.now();
@@ -2108,7 +2417,6 @@ export async function autoRollGacha(userId, options = {}) {
           message: `Auto-Roll đang hồi chiêu — vui lòng chờ **${Math.ceil(remMs / 1000)}s** nữa.`,
         };
       }
-      autoRollCooldowns.set(cleanId, nowMs);
     }
 
     const testCtx = options.testCtx || null;
@@ -2133,6 +2441,10 @@ export async function autoRollGacha(userId, options = {}) {
       }
     }
 
+    if (!options.skipCooldown) {
+      autoRollCooldowns.set(cleanId, nowMs);
+    }
+
     const getBalance = testCtx?.getBalance || (async () => {
       const { user } = await ensureUserInitialized(cleanId, { username: options.username, avatarUrl: options.avatarUrl });
       return Number(user?.linh_thach || 0);
@@ -2142,6 +2454,7 @@ export async function autoRollGacha(userId, options = {}) {
       pool,
       count: batchCount,
       useTicket,
+      ticketOnly: useTicket,
       skipDarkHand: true,
       autosellOverride: autosellOverrideVal,
       username: options.username,
@@ -2189,9 +2502,15 @@ export async function autoRollGacha(userId, options = {}) {
         break;
       }
 
-      const batchRes = await runBatch(batchCount);
+      let batchRes = await runBatch(batchCount);
+      if (!batchRes?.success && useTicket && batchCount === 10 && batchRes?.error === 'INSUFFICIENT_TICKETS') {
+        batchCount = 1;
+        batchRes = await runBatch(1);
+      }
       if (!batchRes?.success) {
-        stopReason = batchRes?.message || 'Dừng sớm';
+        stopReason = batchRes?.error === 'INSUFFICIENT_TICKETS'
+          ? 'Đã dùng hết Vé Gacha'
+          : (batchRes?.message || 'Dừng sớm');
         break;
       }
 
@@ -2215,6 +2534,21 @@ export async function autoRollGacha(userId, options = {}) {
         hitItems.push(...matched);
         stopReason = `Đã trúng mục tiêu (${target})`;
         break;
+      }
+
+      if (target === 'unique') {
+        const hadUniqueExhaustRefund = (batchRes.results || []).some(
+          (r) => r.kind === 'refund' || (typeof r.extra_note === 'string' && r.extra_note.includes('hết Độc Nhất')),
+        );
+        if (hadUniqueExhaustRefund) {
+          const liveRemaining = testCtx?.countUnownedUnique
+            ? await testCtx.countUnownedUnique()
+            : await countLiveUnownedUnique(cleanId, pool);
+          if (liveRemaining <= 0) {
+            stopReason = 'Kho Độc Nhất toàn server đã hết — Auto-Roll tự dừng';
+            break;
+          }
+        }
       }
     }
 
@@ -2452,7 +2786,7 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
       const newSenderBal = senderDedRes.newBalance !== null ? Number(senderDedRes.newBalance) : (senderBal - amount);
       const newReceiverBal = recvAddRes.newBalance !== null ? Number(recvAddRes.newBalance) : (Number(receiver.linh_thach || 0) + netReceived);
 
-      await supabase.from('gift_logs').insert({
+      const { error: giftLogErr } = await supabase.from('gift_logs').insert({
         sender_id: cleanSender,
         receiver_id: cleanReceiver,
         gift_type: 'linh_thach',
@@ -2460,6 +2794,11 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
         tax_amount: taxAmount,
         gift_date: giftDate,
       });
+      if (giftLogErr) {
+        await adjustUserLinhThachAtomic(cleanReceiver, -netReceived).catch(() => {});
+        await adjustUserLinhThachAtomic(cleanSender, amount).catch(() => {});
+        throw new Error(`Gift log insert failed: ${giftLogErr.message}`);
+      }
 
       return {
         success: true,
@@ -2527,9 +2866,24 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
       };
     }
 
-    const nextSenderQty = await addInventoryQuantity(cleanSender, giftType, 'consumable', -amount);
-    const nextReceiverQty = await addInventoryQuantity(cleanReceiver, giftType, 'consumable', amount);
-    await supabase.from('gift_logs').insert({
+    const senderInvRes = await adjustInventoryQtyAtomic(cleanSender, giftType, 'consumable', -amount);
+    if (!senderInvRes.ok) {
+      const avail = Number(senderInvRes.newQty ?? senderQty);
+      return {
+        success: false,
+        status: 400,
+        error: 'INSUFFICIENT_ITEM',
+        required: amount,
+        available: avail,
+        message: `Trong túi không đủ **${GIFT_LABELS[giftType]}**! Cần **${amount}**, hiện có **${avail}**.`,
+      };
+    }
+    const recvInvRes = await adjustInventoryQtyAtomic(cleanReceiver, giftType, 'consumable', amount);
+    if (!recvInvRes.ok) {
+      await adjustInventoryQtyAtomic(cleanSender, giftType, 'consumable', amount).catch(() => {});
+      throw new Error(`Gift receiver item credit failed: ${recvInvRes.error}`);
+    }
+    const { error: giftItemLogErr } = await supabase.from('gift_logs').insert({
       sender_id: cleanSender,
       receiver_id: cleanReceiver,
       gift_type: giftType,
@@ -2537,6 +2891,15 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
       tax_amount: 0,
       gift_date: giftDate,
     });
+    if (giftItemLogErr) {
+      await adjustInventoryQtyAtomic(cleanReceiver, giftType, 'consumable', -amount).catch(() => {});
+      await adjustInventoryQtyAtomic(cleanSender, giftType, 'consumable', amount).catch(() => {});
+      throw new Error(`Gift item log insert failed: ${giftItemLogErr.message}`);
+    }
+    const nextSenderQty = senderInvRes.newQty;
+    const nextReceiverQty = recvInvRes.newQty;
+    invalidateInventoryCache(cleanSender);
+    invalidateInventoryCache(cleanReceiver);
 
     return {
       success: true,

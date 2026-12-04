@@ -100,7 +100,7 @@ function walkComponentsV2MediaUrls(node, onUrlProp) {
   }
   if (!isPlainObject(node)) return;
   for (const [k, v] of Object.entries(node)) {
-    if (k === 'url' && typeof v === 'string') {
+    if ((k === 'url' || k === 'icon_url' || k === 'iconURL') && typeof v === 'string') {
       node[k] = onUrlProp(v);
     } else if (v && typeof v === 'object') {
       walkComponentsV2MediaUrls(v, onUrlProp);
@@ -138,11 +138,21 @@ export function transformProfileRankCacheUrl(elements = []) {
         if (emb.thumbnail && typeof emb.thumbnail.url === 'string') {
           emb.thumbnail.url = cleanUrl(emb.thumbnail.url);
         }
-        if (emb.footer && typeof emb.footer.icon_url === 'string') {
-          emb.footer.icon_url = cleanUrl(emb.footer.icon_url);
+        if (emb.footer) {
+          if (typeof emb.footer.icon_url === 'string') {
+            emb.footer.icon_url = cleanUrl(emb.footer.icon_url);
+          }
+          if (typeof emb.footer.iconURL === 'string') {
+            emb.footer.iconURL = cleanUrl(emb.footer.iconURL);
+          }
         }
-        if (emb.author && typeof emb.author.icon_url === 'string') {
-          emb.author.icon_url = cleanUrl(emb.author.icon_url);
+        if (emb.author) {
+          if (typeof emb.author.icon_url === 'string') {
+            emb.author.icon_url = cleanUrl(emb.author.icon_url);
+          }
+          if (typeof emb.author.iconURL === 'string') {
+            emb.author.iconURL = cleanUrl(emb.author.iconURL);
+          }
         }
       }
     }
@@ -619,16 +629,152 @@ export function ensureDungeonImmediateAck(elements = []) {
     arrowHeadType: 'arrowclosed',
   };
 
-  // Rebind downstream initial non-ephemeral reply messages matching V2 mode to edit ackNode
+function convertV1ReplyMessageToV2(msgNode, anchorId, outEdges, nodes) {
+  const d = msgNode.data.data;
+  const firstEmbed = Array.isArray(d.message?.embeds) && d.message.embeds.length > 0 ? d.message.embeds[0] : null;
+  const rawTitle = firstEmbed?.title ? String(firstEmbed.title).trim() : '';
+  const rawDesc = firstEmbed?.description ? String(firstEmbed.description).trim() : '';
+  const rawContent = d.message?.content ? String(d.message.content).trim() : '';
+  const accentColor = firstEmbed?.color || '#ec4899';
+
+  const cntId = `comp_v22_${msgNode.id}_cnt`;
+  const v2Components = [
+    { id: cntId, type: 'container', parent_id: null, data: { accent_color: accentColor, spoiler: false } },
+  ];
+
+  if (rawTitle) {
+    v2Components.push({
+      id: `comp_v22_${msgNode.id}_hdr`,
+      type: 'text',
+      parent_id: cntId,
+      data: { content: rawTitle.startsWith('#') ? rawTitle : `## ${rawTitle}`, allowed_mentions: [] },
+    });
+  }
+
+  const bodyText = [rawContent, rawDesc].filter(Boolean).join('\n');
+  if (bodyText) {
+    if (rawTitle) {
+      v2Components.push({
+        id: `comp_v22_${msgNode.id}_sep`,
+        type: 'separator',
+        parent_id: cntId,
+        data: { spacing: 'SMALL', divider: 'true' },
+      });
+    }
+    v2Components.push({
+      id: `comp_v22_${msgNode.id}_txt`,
+      type: 'text',
+      parent_id: cntId,
+      data: { content: bodyText, allowed_mentions: [] },
+    });
+  } else if (!rawTitle) {
+    v2Components.push({
+      id: `comp_v22_${msgNode.id}_txt`,
+      type: 'text',
+      parent_id: cntId,
+      data: { content: 'Thông báo', allowed_mentions: [] },
+    });
+  }
+
+  if (firstEmbed?.image?.url) {
+    v2Components.push(
+      { id: `comp_v22_${msgNode.id}_img_sep`, type: 'separator', parent_id: cntId, data: { spacing: 'SMALL', divider: 'true' } },
+      {
+        id: `comp_v22_${msgNode.id}_gal`,
+        type: 'media_gallery',
+        parent_id: cntId,
+        data: { items: [{ url: String(firstEmbed.image.url), description: '', spoiler: false }] },
+      },
+    );
+  }
+
+  const attachedChildren = (outEdges.get(msgNode.id) || [])
+    .filter((e) => e.sourceHandle === 'components_source' || ['advMessageButton', 'advMessageSelectMenu'].includes(nodes.get(e.target)?.type))
+    .map((e) => nodes.get(e.target))
+    .filter(Boolean);
+
+  if (attachedChildren.length > 0) {
+    const rowsMap = new Map();
+    for (const child of attachedChildren) {
+      const rowKey = String(child.data?.data?.row || '1');
+      if (!rowsMap.has(rowKey)) rowsMap.set(rowKey, []);
+      rowsMap.get(rowKey).push(child);
+    }
+    const sortedRowKeys = [...rowsMap.keys()].sort((a, b) => Number(a) - Number(b) || a.localeCompare(b));
+    sortedRowKeys.forEach((rowKey, rowIdx) => {
+      const rowItems = rowsMap.get(rowKey).sort((a, b) => Number(a.data?.data?.weight || 0) - Number(b.data?.data?.weight || 0));
+      const rowId = `comp_v22_${msgNode.id}_row${rowIdx}`;
+      v2Components.push({ id: rowId, type: 'action_row', parent_id: null, data: { components: [] } });
+      for (const child of rowItems) {
+        if (child.type === 'advMessageButton') {
+          const compId = child.data?.data?.v2ComponentId || `comp_v22_${child.id}_btn`;
+          child.data.data = { ...(child.data.data || {}), type: 'button', v2ComponentId: compId, validated: true };
+          child.data.node_options = {
+            ...(child.data.node_options || {}),
+            title: 'Button',
+            description: 'ComponentsV2 button',
+            v2ComponentId: compId,
+            v2ParentId: rowId,
+          };
+          v2Components.push({
+            id: compId,
+            type: 'button',
+            parent_id: rowId,
+            data: {
+              node_options: cloneJson(child.data.node_options),
+              data: cloneJson(child.data.data),
+              __selected: false,
+            },
+          });
+        } else if (child.type === 'advMessageSelectMenu') {
+          const compId = child.data?.data?.v2ComponentId || `comp_v22_${child.id}_sel`;
+          child.data.data = { ...(child.data.data || {}), v2ComponentId: compId, validated: true };
+          child.data.node_options = {
+            ...(child.data.node_options || {}),
+            title: 'Select Menu',
+            description: 'ComponentsV2 select_menu',
+            v2ComponentId: compId,
+            v2ParentId: rowId,
+          };
+          v2Components.push({
+            id: compId,
+            type: 'select_menu',
+            parent_id: rowId,
+            data: {
+              node_options: cloneJson(child.data.node_options),
+              data: cloneJson(child.data.data),
+              __selected: false,
+            },
+          });
+        }
+      }
+    });
+  }
+
+  d.useComponentsV2 = true;
+  d.message = { content: '', embeds: [] };
+  d.components = [];
+  d.componentsV2Data = { version: 2, components: v2Components };
+  d.target = { editId: anchorId };
+  d.action_id = anchorId;
+  delete d.editId;
+}
+
+  // Rebind downstream initial non-ephemeral reply messages to edit ackNode (converting V1->V2 when /dungeon uses V2)
   let reboundCount = 0;
   for (const m of downstreamMsgs) {
     const d = m.data?.data;
     if (!d) continue;
-    if (d.type === 'advanced_message' && d.target?.reply === true && !d.ephemeral && Boolean(d.useComponentsV2) === Boolean(usesV2)) {
-      d.target = { editId: anchorId };
-      d.action_id = anchorId;
-      delete d.editId;
-      reboundCount += 1;
+    if (d.type === 'advanced_message' && d.target?.reply === true && !d.ephemeral) {
+      if (usesV2 && !d.useComponentsV2) {
+        convertV1ReplyMessageToV2(m, anchorId, outEdges, nodes);
+        reboundCount += 1;
+      } else if (Boolean(d.useComponentsV2) === Boolean(usesV2)) {
+        d.target = { editId: anchorId };
+        d.action_id = anchorId;
+        delete d.editId;
+        reboundCount += 1;
+      }
     }
   }
 
@@ -732,7 +878,8 @@ function fetchJsonWithTimeout(url, timeoutMs = CDP_TIMEOUT_MS) {
 
 export async function cdpEval20s(expr, timeoutMs = CDP_TIMEOUT_MS) {
   const targets = await fetchJsonWithTimeout(CDP_LIST_URL, timeoutMs);
-  const tab = targets.find((x) => x.type === 'page' && x.url && x.url.includes('botghost.com'));
+  const tab = targets.find((x) => x.type === 'page' && x.url && x.url.includes('dashboard.botghost.com'))
+    || targets.find((x) => x.type === 'page' && x.url && x.url.includes('botghost.com'));
   if (!tab) throw new Error('No BotGhost tab found on Edge CDP 9222');
 
   return new Promise((resolve, reject) => {
@@ -908,8 +1055,14 @@ async function saveItemViaBuilderUI({ kind, index, name, groupId, elements }) {
 
     let targetIdx = cfg.index;
     if (Array.isArray(list)) {
-      const found = list.findIndex(x => x && x.name === cfg.name);
+      const found = list.findIndex(x => x && (x.name === cfg.name || x.title === cfg.name));
       if (found >= 0) targetIdx = found;
+    } else if (list && typeof list === 'object') {
+      const foundEntry = Object.entries(list).find(([, x]) => x && (x.name === cfg.name || x.title === cfg.name));
+      if (foundEntry) {
+        const [k] = foundEntry;
+        targetIdx = Number.isNaN(Number(k)) ? k : Number(k);
+      }
     }
 
     const modeCfg = cfg.kind === 'event'
@@ -920,9 +1073,7 @@ async function saveItemViaBuilderUI({ kind, index, name, groupId, elements }) {
 
     cb.props.setBuilderMode(modeCfg);
     cb.props.setBuilderIndex(targetIdx);
-    if (cfg.groupId) {
-      store.dispatch({ type: 'SET_GROUP_ID', payload: cfg.groupId });
-    }
+    store.dispatch({ type: 'SET_GROUP_ID', payload: cfg.groupId ?? null });
     cb.props.setSelected(null);
     cb.props.setElements(cfg.elements);
     await new Promise(r => setTimeout(r, 350));
@@ -971,7 +1122,7 @@ async function saveItemViaBuilderUI({ kind, index, name, groupId, elements }) {
     }
 
     const findSaveErrorToast = () => {
-      const nodes = [...document.querySelectorAll('[role="alert"], [role="dialog"], .Toastify__toast, [class*="toast"], [class*="alert"], [class*="notification"], [class*="modal"]')];
+      const nodes = [...document.querySelectorAll('[role="alert"], [role="dialog"], .Toastify__toast, [class*="toast"], [class*="alert"], [class*="notification"]')];
       for (const el of nodes) {
         const txt = (el.innerText || '').trim();
         if (/save\s*failed|failed\s*to\s*save|unauthorized|forbidden|permission\s*denied|error\s*saving|someone\s*saved\s*this\s*bot/i.test(txt)) {
@@ -998,7 +1149,7 @@ async function saveItemViaBuilderUI({ kind, index, name, groupId, elements }) {
         };
       }
       const st = store.getState();
-      if (i === 24 && st.data.bot.last_save === beforeSave) {
+      if (i === 48 && st.data.bot.last_save === beforeSave) {
         if (typeof cb.save === 'function') {
           try { cb.save(); } catch {}
         } else {
@@ -1143,7 +1294,7 @@ async function main() {
 
     if (res.changed) {
       const serialized = JSON.stringify(res.elements);
-      if (/https?:\/\/[^"'\s]*onrender\.com/i.test(serialized)) {
+      if (/https?:\/\/[^"'\s]*onrender\.com|sumi-profile-backend\.onrender\.com/i.test(serialized)) {
         throw new Error(`Post-transform ${item.kind}:${item.name} still contains onrender.com URL`);
       }
       const graphErrs = validateGraph(res.elements);

@@ -66,15 +66,15 @@ describe('Tier 1 - Pillar 1 Interactive Wiki (Charts, 45 Items, 20 Standard Pets
     assert.match(realmsJson.embed_flat.description, /78 × Level\^1\.45/);
   });
 
-  it('3. GET /api/wiki/chart/elements.png renders Full HD+ 2000x1000 Ngũ Hành chart PNG', async () => {
+  it('3. GET /api/wiki/chart/elements.png renders 1500x750 Ngũ Hành chart PNG', async () => {
     const res = await testServer.fetch('/api/wiki/chart/elements.png');
     assert.equal(res.status, 200);
     assert.ok(res.headers.get('content-type')?.includes('image/png'));
     const buffer = Buffer.from(await res.arrayBuffer());
-    assertPngValid(buffer, 2000, 1000);
+    assertPngValid(buffer, 1500, 750);
   });
 
-  it('4. GET /api/wiki/item/weapon_mythic_1 reports live server owner Fuyumi 🌸 and renders 2000x1000 PNG card', async () => {
+  it('4. GET /api/wiki/item/weapon_mythic_1 reports live server owner Fuyumi 🌸 and renders 1500x750 PNG card', async () => {
     const resJson = await testServer.fetch('/api/wiki/item/weapon_mythic_1');
     assert.equal(resJson.status, 200);
     const json = await resJson.json();
@@ -87,10 +87,10 @@ describe('Tier 1 - Pillar 1 Interactive Wiki (Charts, 45 Items, 20 Standard Pets
 
     const resPng = await testServer.fetch('/api/wiki/item/weapon_mythic_1.png');
     assert.equal(resPng.status, 200);
-    assertPngValid(Buffer.from(await resPng.arrayBuffer()), 2000, 1000);
+    assertPngValid(Buffer.from(await resPng.arrayBuffer()), 1500, 750);
   });
 
-  it('5. GET /api/wiki/item/:uniqueId reports unowned Mythic item cleanly and renders 2000x1000 PNG', async () => {
+  it('5. GET /api/wiki/item/:uniqueId reports unowned Mythic item cleanly and renders 1500x750 PNG', async () => {
     const candidates = ['weapon_mythic_2', 'weapon_mythic_3', 'gem_mythic_1', 'gem_mythic_2', 'soul_mythic_2', 'soul_mythic_3'];
     let targetId = 'weapon_mythic_2';
     let json = null;
@@ -116,10 +116,10 @@ describe('Tier 1 - Pillar 1 Interactive Wiki (Charts, 45 Items, 20 Standard Pets
 
     const resPng = await testServer.fetch(`/api/wiki/item/${targetId}.png`);
     assert.equal(resPng.status, 200);
-    assertPngValid(Buffer.from(await resPng.arrayBuffer()), 2000, 1000);
+    assertPngValid(Buffer.from(await resPng.arrayBuffer()), 1500, 750);
   });
 
-  it('6. GET /api/wiki/pet/hoa_thach_nham_nham reports starter pet (120/180/100 Phàm Phẩm) and renders 2000x1000 PNG', async () => {
+  it('6. GET /api/wiki/pet/hoa_thach_nham_nham reports starter pet (120/180/100 Phàm Phẩm) and renders 1500x750 PNG', async () => {
     const resJson = await testServer.fetch('/api/wiki/pet/hoa_thach_nham_nham');
     assert.equal(resJson.status, 200);
     const json = await resJson.json();
@@ -134,7 +134,7 @@ describe('Tier 1 - Pillar 1 Interactive Wiki (Charts, 45 Items, 20 Standard Pets
 
     const resPng = await testServer.fetch('/api/wiki/pet/hoa_thach_nham_nham.png');
     assert.equal(resPng.status, 200);
-    assertPngValid(Buffer.from(await resPng.arrayBuffer()), 2000, 1000);
+    assertPngValid(Buffer.from(await resPng.arrayBuffer()), 1500, 750);
   });
 
   it('7. Prototype pollution, invalid IDs, and Fuyumi exclusive pet (cuu_vi_hong_ho) return 404 on /api/wiki/pet while Fuyumi profile keeps it 100%', async () => {

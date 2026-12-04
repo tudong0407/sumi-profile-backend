@@ -26,11 +26,12 @@ import { compileCombatant } from './battleEngine/statsCompiler.js';
 import { simulateBattle } from './battleEngine/battleService.js';
 import { invalidateInventoryCache } from './inventoryService.js';
 import { renderBattleCardQueued, setCachedBattleFrame } from './battleService.js';
-import { renderBattleCard } from '../canvas/battleRenderer.js';
 import { em, uiEm } from '../config/emojiHelper.js';
-import { getRuntimeConfig } from './runtimeConfigService.js';
+import { getRuntimeConfig, getRuntimeConfigRevision } from './runtimeConfigService.js';
 import { getVnWeekKey } from './specialShopService.js';
 import { getActivePetDiscontentState, registerDungeonCacheInvalidator } from './quanliService.js';
+import { withGlobalUserLock } from '../utils/userMutex.js';
+import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 
 const PLAYER_PROFILE_CACHE_TTL_MS = 3 * 60 * 1000;
 const ACTIVE_RUN_CACHE_TTL_MS = 2 * 60 * 1000;
@@ -38,6 +39,8 @@ const TERMINAL_RESULT_TTL_MS = 25 * 1000;
 const _playerProfileCache = new Map();
 const _activeRunCache = new Map();
 const _bossPreviewBufCache = new Map();
+const _inFlightBossPreviews = new Map();
+let _bossPreviewCacheRev = 0;
 const _inFlightDoorActions = new Map();
 const _recentTerminalRunResults = new Map();
 
@@ -76,8 +79,10 @@ function getRecentTerminalResult(uid) {
 }
 
 export function __resetDungeonTestStore(seed = null) {
+  _bossPreviewCacheRev += 1;
   _activeRunCache.clear();
   _bossPreviewBufCache.clear();
+  _inFlightBossPreviews.clear();
   _inFlightDoorActions.clear();
   _recentTerminalRunResults.clear();
   if (!seed) {
@@ -144,12 +149,12 @@ function getTodayKey() {
   return new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
 }
 
-function randInt(min, max) {
-  return Math.floor(min + Math.random() * (max - min + 1));
+function randInt(min, max, rng = Math.random) {
+  return Math.floor(min + rng() * (max - min + 1));
 }
 
-function pickRandom(arr) {
-  return arr[Math.floor(Math.random() * arr.length)];
+function pickRandom(arr, rng = Math.random) {
+  return arr[Math.floor(rng() * arr.length)];
 }
 
 export function computeDungeonLtCap(combatPower) {
@@ -160,7 +165,7 @@ export function computeDungeonLtCap(combatPower) {
   return Math.round(minCap + ratio * (maxCap - minCap));
 }
 
-export function generateFloorDoors(floor) {
+export function generateFloorDoors(floor, rng = Math.random) {
   const cfg = getRuntimeConfig('dungeon');
   const clueProbs = {
     accurateProb: Number(cfg.clueAccurateProb ?? 0.90),
@@ -172,10 +177,10 @@ export function generateFloorDoors(floor) {
     : ['chest_buff', 'miniboss', 'npc', 'trap'];
   const chosenTypes = [];
   for (let i = 0; i < 3; i++) {
-    chosenTypes.push(pickRandom(typesPool));
+    chosenTypes.push(pickRandom(typesPool, rng));
   }
   if (!chosenTypes.includes('miniboss') && floor % 2 === 1) {
-    chosenTypes[randInt(0, 2)] = 'miniboss';
+    chosenTypes[randInt(0, 2, rng)] = 'miniboss';
   }
   return chosenTypes.map((type, idx) => {
     const clueObj = generateDoorClue(type, clueProbs);
@@ -302,54 +307,55 @@ async function grantDungeonRewards(userId, ltAmount, items = []) {
   for (const itemId of items) {
     itemCounts.set(itemId, (itemCounts.get(itemId) || 0) + 1);
   }
-  const uniqueItems = [...itemCounts.keys()];
 
-  const [uRes, invRes, qRes] = await Promise.all([
-    lt > 0 ? supabase.from('users').select('linh_thach').eq('user_id', uid).maybeSingle() : Promise.resolve({ data: null, error: null }),
-    uniqueItems.length > 0
-      ? supabase.from('user_inventory').select('id, item_id, quantity').eq('user_id', uid).in('item_id', uniqueItems)
-      : Promise.resolve({ data: [], error: null }),
-    supabase.from('user_quests').select('weekly_dungeon_explorer_done').eq('user_id', uid).maybeSingle(),
-  ]);
-  for (const r of [uRes, invRes, qRes]) {
-    if (r?.error) {
-      throw new Error(`[DungeonService:grantDungeonRewards:read] ${r.error.message || JSON.stringify(r.error)}`);
-    }
+  const qRes = await supabase.from('user_quests').select('weekly_dungeon_explorer_done').eq('user_id', uid).maybeSingle();
+  if (qRes?.error) {
+    throw new Error(`[DungeonService:grantDungeonRewards:read] ${qRes.error.message || JSON.stringify(qRes.error)}`);
   }
 
-  const tasks = [];
+  let grantedLt = 0;
+  const grantedItems = [];
+  const rollbackGrants = async () => {
+    for (let i = grantedItems.length - 1; i >= 0; i -= 1) {
+      const entry = grantedItems[i];
+      await adjustInventoryQtyAtomic(uid, entry.itemId, 'consumable', -entry.count).catch(() => {});
+    }
+    if (grantedItems.length > 0) {
+      invalidateInventoryCache(uid);
+    }
+    if (grantedLt > 0) {
+      await adjustUserLinhThachAtomic(uid, -grantedLt).catch(() => {});
+    }
+  };
+
   if (lt > 0) {
-    tasks.push(
-      supabase.from('users').update({ linh_thach: Number(uRes?.data?.linh_thach || 0) + lt }).eq('user_id', uid),
-    );
+    const ltRes = await adjustUserLinhThachAtomic(uid, lt);
+    if (!ltRes?.ok) {
+      throw new Error(`[DungeonService:grantDungeonRewards:lt] ${ltRes?.error?.message || ltRes?.error || 'ATOMIC_LT_FAILED'}`);
+    }
+    grantedLt = lt;
   }
-  const nowIso = new Date().toISOString();
-  const existingInvMap = new Map((invRes?.data || []).map((row) => [row.item_id, row]));
+
   for (const [itemId, count] of itemCounts.entries()) {
-    const ex = existingInvMap.get(itemId);
-    if (ex) {
-      tasks.push(supabase.from('user_inventory').update({ quantity: Number(ex.quantity || 0) + count, item_category: 'consumable', updated_at: nowIso }).eq('id', ex.id));
-    } else {
-      tasks.push(supabase.from('user_inventory').insert({ user_id: uid, item_id: itemId, item_category: 'consumable', quantity: count, updated_at: nowIso }));
+    const invRes = await adjustInventoryQtyAtomic(uid, itemId, 'consumable', count);
+    if (!invRes?.ok) {
+      await rollbackGrants();
+      throw new Error(`[DungeonService:grantDungeonRewards:item] ${invRes?.error?.message || invRes?.error || 'ATOMIC_INV_FAILED'}`);
     }
+    grantedItems.push({ itemId, count });
   }
+
   if (qRes?.data) {
-    tasks.push(
-      supabase
-        .from('user_quests')
-        .update({ weekly_dungeon_explorer_done: Number(qRes.data.weekly_dungeon_explorer_done || 0) + 1 })
-        .eq('user_id', uid),
-    );
-  }
-  if (tasks.length > 0) {
-    const writeRes = await Promise.all(tasks);
-    for (const r of writeRes) {
-      if (r?.error) {
-        throw new Error(`[DungeonService:grantDungeonRewards:write] ${r.error.message || JSON.stringify(r.error)}`);
-      }
+    const { error: qErr } = await supabase
+      .from('user_quests')
+      .update({ weekly_dungeon_explorer_done: Number(qRes.data.weekly_dungeon_explorer_done || 0) + 1 })
+      .eq('user_id', uid);
+    if (qErr) {
+      await rollbackGrants();
+      throw new Error(`[DungeonService:grantDungeonRewards:quest] ${qErr.message || JSON.stringify(qErr)}`);
     }
   }
-  if (itemCounts.size > 0) {
+  if (grantedItems.length > 0) {
     invalidateInventoryCache(uid);
   }
 }
@@ -361,7 +367,10 @@ function setActiveRunCache(userId, run) {
     _activeRunCache.delete(uid);
     return;
   }
-  if (_activeRunCache.size >= 128) {
+  if (_activeRunCache.has(uid)) {
+    _activeRunCache.delete(uid);
+  }
+  while (_activeRunCache.size >= 128) {
     const firstKey = _activeRunCache.keys().next().value;
     _activeRunCache.delete(firstKey);
   }
@@ -377,15 +386,21 @@ async function getActiveRunFast(userId) {
   }
   const cached = _activeRunCache.get(uid);
   if (cached && Date.now() < cached.expiresAt && cached.run?.status === 'active') {
+    _activeRunCache.delete(uid);
+    _activeRunCache.set(uid, cached);
     return cached.run;
   }
-  const { data: activeList } = await supabase
+  const { data: activeList, error } = await supabase
     .from('dungeon_runs')
     .select('*')
     .eq('user_id', uid)
     .eq('status', 'active')
     .order('updated_at', { ascending: false })
     .limit(1);
+  if (error) {
+    _activeRunCache.delete(uid);
+    throw error;
+  }
   const active = activeList?.[0] || null;
   setActiveRunCache(uid, active);
   return active;
@@ -399,13 +414,18 @@ async function getRunsTodayAndActive(userId) {
     const active = todayRuns.find((r) => r.status === 'active') || _memStore.runs.find((r) => r.user_id === uid && r.status === 'active') || null;
     return { runsToday: todayRuns.length, active };
   }
-  const [{ data: todayRuns }, { data: activeList }] = await Promise.all([
+  const [todayRes, activeRes] = await Promise.all([
     supabase.from('dungeon_runs').select('id').eq('user_id', uid).eq('date_key', today),
     supabase.from('dungeon_runs').select('*').eq('user_id', uid).eq('status', 'active').order('updated_at', { ascending: false }).limit(1),
   ]);
-  const active = activeList?.[0] || null;
+  if (todayRes.error) throw todayRes.error;
+  if (activeRes.error) {
+    _activeRunCache.delete(uid);
+    throw activeRes.error;
+  }
+  const active = activeRes.data?.[0] || null;
   setActiveRunCache(uid, active);
-  return { runsToday: todayRuns?.length || 0, active };
+  return { runsToday: todayRes.data?.length || 0, active };
 }
 
 function unpackRun(run) {
@@ -598,14 +618,17 @@ async function reconcileLegacyRunStats(run, userId) {
   return run;
 }
 
-export async function getDungeonBossPreviewBattle(runId) {
-  let run = null;
+async function loadDungeonRunById(runId) {
   if (_memStore) {
-    run = _memStore.runs.find((r) => String(r.id) === String(runId)) || null;
-  } else {
-    const { data } = await supabase.from('dungeon_runs').select('*').eq('id', runId).maybeSingle();
-    run = data || null;
+    return _memStore.runs.find((r) => String(r.id) === String(runId)) || null;
   }
+  const { data, error } = await supabase.from('dungeon_runs').select('*').eq('id', runId).maybeSingle();
+  if (error) throw error;
+  return data || null;
+}
+
+export async function getDungeonBossPreviewBattle(runId, preloadedRun = null) {
+  const run = preloadedRun || (await loadDungeonRunById(runId));
   if (!run) return null;
   await reconcileLegacyRunStats(run, run.user_id);
   const { state, buffs, debuffs, maxHp, currentHp } = unpackRun(run);
@@ -633,37 +656,71 @@ export async function getDungeonBossPreviewBattle(runId) {
   });
 }
 
-export async function getDungeonBossPreviewBuffer(runId, format = 'webp') {
+export async function getDungeonBossPreviewBuffer(runId, format = 'webp', options = {}) {
   const fmt = format === 'png' ? 'png' : 'webp';
-  const cacheKey = `${runId}:${fmt}`;
+  const run = options?.run && String(options.run.id) === String(runId)
+    ? options.run
+    : await loadDungeonRunById(runId);
+  if (!run) return null;
+  const hpPct = Math.max(0, Math.round(Number(options?.hpPct ?? run.hp_pct ?? 100)));
+  const renderRev = typeof getRuntimeConfigRevision === 'function' ? getRuntimeConfigRevision('canvas_render') : 0;
+  const cacheKey = `${runId}:${fmt}:hp${hpPct}:rev${renderRev}`;
   if (_bossPreviewBufCache.has(cacheKey)) {
-    return _bossPreviewBufCache.get(cacheKey);
+    const hit = _bossPreviewBufCache.get(cacheKey);
+    _bossPreviewBufCache.delete(cacheKey);
+    _bossPreviewBufCache.set(cacheKey, hit);
+    return hit;
   }
-  const battleResult = await getDungeonBossPreviewBattle(runId);
-  if (!battleResult) return null;
-  const buf = await renderBattleCard(battleResult, {
-    format: fmt,
-    renderTarget: 'dungeon_card',
-    frame: {
-      isFinal: false,
-      currentTurn: 0,
-      attackerHp: battleResult.initialHp.attacker,
-      defenderHp: battleResult.initialHp.defender,
-      statusText: 'CHUẨN BỊ CHIẾN',
-      turnHeadline: 'TẦNG 12 • TRÙM CUỐI',
-      turnLabel: 'Soi trang bị Trùm Cuối trước khi đánh',
-    },
-  });
-  if (_bossPreviewBufCache.size >= 16) {
-    const firstKey = _bossPreviewBufCache.keys().next().value;
-    _bossPreviewBufCache.delete(firstKey);
+  if (_inFlightBossPreviews.has(cacheKey)) {
+    return _inFlightBossPreviews.get(cacheKey);
   }
-  _bossPreviewBufCache.set(cacheKey, buf);
-  return buf;
+  const task = (async () => {
+    const revAtStart = _bossPreviewCacheRev;
+    const battleResult = await getDungeonBossPreviewBattle(runId, run);
+    if (!battleResult) return null;
+    const buf = await renderBattleCardQueued(
+      `dungeon_boss_preview:${cacheKey}`,
+      battleResult,
+      {
+        format: fmt,
+        renderTarget: 'dungeon_card',
+        frame: {
+          isFinal: false,
+          currentTurn: 0,
+          attackerHp: battleResult.initialHp.attacker,
+          defenderHp: battleResult.initialHp.defender,
+          statusText: 'CHUẨN BỊ CHIẾN',
+          turnHeadline: 'TẦNG 12 • TRÙM CUỐI',
+          turnLabel: 'Soi trang bị Trùm Cuối trước khi đánh',
+        },
+      },
+    );
+    if (buf && _bossPreviewCacheRev === revAtStart) {
+      if (_bossPreviewBufCache.has(cacheKey)) {
+        _bossPreviewBufCache.delete(cacheKey);
+      }
+      while (_bossPreviewBufCache.size >= 16) {
+        const firstKey = _bossPreviewBufCache.keys().next().value;
+        _bossPreviewBufCache.delete(firstKey);
+      }
+      _bossPreviewBufCache.set(cacheKey, buf);
+    }
+    return buf;
+  })();
+  _inFlightBossPreviews.set(cacheKey, task);
+  try {
+    return await task;
+  } finally {
+    if (_inFlightBossPreviews.get(cacheKey) === task) {
+      _inFlightBossPreviews.delete(cacheKey);
+    }
+  }
 }
 
 export function clearDungeonPreviewCache() {
+  _bossPreviewCacheRev += 1;
   _bossPreviewBufCache.clear();
+  _inFlightBossPreviews.clear();
 }
 
 function buildFloorResponse(run, extraNote = '', combatMeta = null) {
@@ -691,9 +748,9 @@ function buildFloorResponse(run, extraNote = '', combatMeta = null) {
       `**Trang Bị & Lãnh Địa Trùm Cuối:**\n${formatEnemyLoadoutSummary(boss)}\n\n` +
       `• ${uiEm('ui_sparkle')} [Soi Full HAX Trùm Cuối (Web)](${PUBLIC_BASE_URL}/dungeon/boss-loadout/${run.id})\n` +
       `• Bấm **Khiêu Chiến Trùm Cuối** để đoạt phần thưởng lớn, hoặc **Rút Lui** để bảo toàn 100% LT hiện có.`;
-    const previewUrl = `${PUBLIC_BASE_URL}/api/dungeon/boss-preview/${run.id}.webp?t=${Date.now()}`;
+    const previewUrl = `${PUBLIC_BASE_URL}/api/dungeon/boss-preview/${run.id}.webp?hp=${hpPct}`;
     if (!_memStore) {
-      void getDungeonBossPreviewBuffer(run.id, 'webp').catch(() => {});
+      void getDungeonBossPreviewBuffer(run.id, 'webp', { run, hpPct }).catch(() => {});
     }
 
     return {
@@ -791,105 +848,125 @@ export async function getDungeonHub(userId) {
 }
 
 export async function startDungeonRun(userId) {
-  const { runsToday, active } = await getRunsTodayAndActive(userId);
-  if (active) {
-    return buildFloorResponse(active, `${uiEm('ui_sparkle')} Bạn đang có 1 lượt Bí Cảnh chưa hoàn tất!`);
-  }
-  const cfg = getRuntimeConfig('dungeon');
-  const dailyLimit = Number(cfg.dailyLimit ?? DUNGEON_DAILY_LIMIT);
-  const totalFloors = Number(cfg.totalFloors ?? DUNGEON_TOTAL_FLOORS);
-  if (runsToday >= dailyLimit) {
-    const topText = `## ${em('dungeon_portal', em('su_portal'))} Hết lượt Bí Cảnh hôm nay\n• Bạn đã đi đủ \`${dailyLimit}/${dailyLimit}\` lượt Bí Cảnh trong ngày.`;
-    return {
-      success: false,
-      status: 'ended',
-      ui_state: 'ended',
-      title: 'Hết lượt Bí Cảnh hôm nay',
-      description: `Bạn đã đi đủ \`${dailyLimit}/${dailyLimit}\` lượt Bí Cảnh trong ngày. Hãy quay lại vào ngày mai!`,
-      top_text: topText,
-      body_text: 'Hãy quay lại vào ngày mai để tiếp tục chinh phục Bí Cảnh Cổ Mộ!',
-      thumbnail_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
-      image_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
-      web_log_url: '',
-      has_web_log: 'false',
+  const uid = String(userId || '');
+  return withGlobalUserLock(uid, async () => {
+    const { runsToday, active } = await getRunsTodayAndActive(uid);
+    if (active) {
+      return buildFloorResponse(active, `${uiEm('ui_sparkle')} Bạn đang có 1 lượt Bí Cảnh chưa hoàn tất!`);
+    }
+    const cfg = getRuntimeConfig('dungeon');
+    const dailyLimit = Number(cfg.dailyLimit ?? DUNGEON_DAILY_LIMIT);
+    const totalFloors = Number(cfg.totalFloors ?? DUNGEON_TOTAL_FLOORS);
+    if (runsToday >= dailyLimit) {
+      const topText = `## ${em('dungeon_portal', em('su_portal'))} Hết lượt Bí Cảnh hôm nay\n• Bạn đã đi đủ \`${dailyLimit}/${dailyLimit}\` lượt Bí Cảnh trong ngày.`;
+      return {
+        success: false,
+        status: 'ended',
+        ui_state: 'ended',
+        title: 'Hết lượt Bí Cảnh hôm nay',
+        description: `Bạn đã đi đủ \`${dailyLimit}/${dailyLimit}\` lượt Bí Cảnh trong ngày. Hãy quay lại vào ngày mai!`,
+        top_text: topText,
+        body_text: 'Hãy quay lại vào ngày mai để tiếp tục chinh phục Bí Cảnh Cổ Mộ!',
+        thumbnail_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
+        image_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
+        web_log_url: '',
+        has_web_log: 'false',
+      };
+    }
+
+    const discState = await getActivePetDiscontentState(uid).catch(() => null);
+    if (discState?.isStrike) {
+      const strikeTitle = 'Linh Thú đang Đình Công (100%)';
+      const strikeMsg = `Linh Thú chính **${discState.pet?.pet_name || 'Linh Thú'}** đang **Đình Công (100% Khó Chịu)** vì thiếu tiêu vặt!\n• Hãy vào \`/quanli\` dùng **Bồi Thường Khẩn** để hạ ngay \`100% -> 65%\` trước khi mở Bí Cảnh.`;
+      return {
+        success: false,
+        status: 'blocked',
+        ui_state: 'error',
+        error: 'PET_DISCONTENT_STRIKE',
+        discontent: discState.discontent,
+        title: strikeTitle,
+        description: strikeMsg,
+        top_text: `## ${em('pet_wallet_pouch', uiEm('ui_warn'))} ${strikeTitle}`,
+        body_text: strikeMsg,
+        thumbnail_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
+        image_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
+        web_log_url: '',
+        has_web_log: 'false',
+      };
+    }
+
+    _recentTerminalRunResults.delete(uid);
+    const profileRes = await getPlayerCombatProfile(uid);
+    const { cp, stats } = profileRes;
+    const maxLtCap = computeDungeonLtCap(cp);
+    const maxHp = Math.max(2000, Number(stats.hp || 10000));
+    const doors = generateFloorDoors(1);
+    const boss = pickRandom(DUNGEON_BOSSES);
+    const snapDiscontentPct = Number(profileRes?.discontent_penalty_pct ?? discState?.penaltyPct ?? 0);
+
+    const row = {
+      user_id: uid,
+      date_key: getTodayKey(),
+      run_number: runsToday + 1,
+      status: 'active',
+      floor: 1,
+      max_floors: totalFloors,
+      hp_pct: 100,
+      player_power: Math.round(cp),
+      bag_lt: 0,
+      bag_items_json: { list: [] },
+      buffs_json: {
+        maxHp,
+        maxLtCap,
+        atk: stats.atk || 1500,
+        def: stats.def || 800,
+        crit: stats.crit || 0.18,
+        atkBuff: 0,
+        defBuff: 0,
+        critBuff: 0,
+        discontent_penalty_pct: snapDiscontentPct,
+      },
+      debuffs_json: { atkDebuff: 0, defDebuff: 0 },
+      miniboss_kills: 0,
+      current_doors_json: { doors, boss },
+      last_event_text: 'Khởi hành vào Bí Cảnh Cổ Mộ',
+      updated_at: new Date().toISOString(),
     };
-  }
 
-  const uid = String(userId);
-  const discState = await getActivePetDiscontentState(uid).catch(() => null);
-  if (discState?.isStrike) {
-    const strikeTitle = 'Linh Thú đang Đình Công (100%)';
-    const strikeMsg = `Linh Thú chính **${discState.pet?.pet_name || 'Linh Thú'}** đang **Đình Công (100% Khó Chịu)** vì thiếu tiêu vặt!\n• Hãy vào \`/quanli\` dùng **Bồi Thường Khẩn** để hạ ngay \`100% -> 65%\` trước khi mở Bí Cảnh.`;
-    return {
-      success: false,
-      status: 'blocked',
-      ui_state: 'error',
-      error: 'PET_DISCONTENT_STRIKE',
-      discontent: discState.discontent,
-      title: strikeTitle,
-      description: strikeMsg,
-      top_text: `## ${em('pet_wallet_pouch', uiEm('ui_warn'))} ${strikeTitle}`,
-      body_text: strikeMsg,
-      thumbnail_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
-      image_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
-      web_log_url: '',
-      has_web_log: 'false',
-    };
-  }
+    if (_memStore) {
+      const created = { id: `mem_${_memStore.runs.length + 1}`, ...row };
+      _memStore.runs.push(created);
+      return buildFloorResponse(created, `${uiEm('ui_sparkle')} Đã mở cổng Bí Cảnh! Chúc đạo hữu thượng lộ bình an.`);
+    }
 
-  _recentTerminalRunResults.delete(uid);
-  const profileRes = await getPlayerCombatProfile(uid);
-  const { cp, stats } = profileRes;
-  const maxLtCap = computeDungeonLtCap(cp);
-  const maxHp = Math.max(2000, Number(stats.hp || 10000));
-  const doors = generateFloorDoors(1);
-  const boss = pickRandom(DUNGEON_BOSSES);
-  const snapDiscontentPct = Number(profileRes?.discontent_penalty_pct ?? discState?.penaltyPct ?? 0);
+    const { data, error } = await supabase.from('dungeon_runs').insert(row).select('*').single();
+    if (error) {
+      _activeRunCache.delete(uid);
+      throw error;
+    }
+    setActiveRunCache(uid, data);
+    return buildFloorResponse(data, `${uiEm('ui_sparkle')} Đã mở cổng Bí Cảnh! Chúc đạo hữu thượng lộ bình an.`);
+  });
+}
 
-  const row = {
-    user_id: uid,
-    date_key: getTodayKey(),
-    run_number: runsToday + 1,
-    status: 'active',
-    floor: 1,
-    max_floors: totalFloors,
-    hp_pct: 100,
-    player_power: Math.round(cp),
-    bag_lt: 0,
-    bag_items_json: { list: [] },
-    buffs_json: {
-      maxHp,
-      maxLtCap,
-      atk: stats.atk || 1500,
-      def: stats.def || 800,
-      crit: stats.crit || 0.18,
-      atkBuff: 0,
-      defBuff: 0,
-      critBuff: 0,
-      discontent_penalty_pct: snapDiscontentPct,
-    },
-    debuffs_json: { atkDebuff: 0, defDebuff: 0 },
-    miniboss_kills: 0,
-    current_doors_json: { doors, boss },
-    last_event_text: 'Khởi hành vào Bí Cảnh Cổ Mộ',
-    updated_at: new Date().toISOString(),
+function snapshotRunRow(run) {
+  return {
+    floor: run.floor,
+    status: run.status,
+    hp_pct: run.hp_pct,
+    bag_lt: run.bag_lt,
+    bag_items_json: JSON.parse(JSON.stringify(run.bag_items_json || { list: [] })),
+    buffs_json: JSON.parse(JSON.stringify(run.buffs_json || {})),
+    debuffs_json: JSON.parse(JSON.stringify(run.debuffs_json || {})),
+    miniboss_kills: run.miniboss_kills,
+    current_doors_json: JSON.parse(JSON.stringify(run.current_doors_json || {})),
+    last_event_text: run.last_event_text,
   };
-
-  if (_memStore) {
-    const created = { id: `mem_${_memStore.runs.length + 1}`, ...row };
-    _memStore.runs.push(created);
-    return buildFloorResponse(created, `${uiEm('ui_sparkle')} Đã mở cổng Bí Cảnh! Chúc đạo hữu thượng lộ bình an.`);
-  }
-
-  const { data, error } = await supabase.from('dungeon_runs').insert(row).select('*').single();
-  if (error) throw error;
-  setActiveRunCache(uid, data);
-  return buildFloorResponse(data, `${uiEm('ui_sparkle')} Đã mở cổng Bí Cảnh! Chúc đạo hữu thượng lộ bình an.`);
 }
 
 async function saveRun(run) {
   if (_memStore) return;
-  setActiveRunCache(run.user_id, run);
+  const uid = String(run.user_id || '');
   const { error } = await supabase
     .from('dungeon_runs')
     .update({
@@ -906,7 +983,60 @@ async function saveRun(run) {
       updated_at: new Date().toISOString(),
     })
     .eq('id', run.id);
-  if (error) throw error;
+  if (error) {
+    _activeRunCache.delete(uid);
+    throw error;
+  }
+  setActiveRunCache(uid, run);
+}
+
+async function finalizeTerminalRun(userId, run, prevSnapshot, grantLt, items = []) {
+  const uid = String(userId || '');
+  if (_memStore) {
+    await saveRun(run);
+    await grantDungeonRewards(uid, grantLt, items);
+    return;
+  }
+  const { data: claimedRows, error: claimErr } = await supabase
+    .from('dungeon_runs')
+    .update({
+      floor: run.floor,
+      status: run.status,
+      hp_pct: run.hp_pct,
+      bag_lt: run.bag_lt,
+      bag_items_json: run.bag_items_json,
+      buffs_json: run.buffs_json,
+      debuffs_json: run.debuffs_json,
+      miniboss_kills: run.miniboss_kills,
+      current_doors_json: run.current_doors_json,
+      last_event_text: run.last_event_text,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', run.id)
+    .eq('status', 'active')
+    .select('id');
+  if (claimErr) {
+    _activeRunCache.delete(uid);
+    throw claimErr;
+  }
+  if (!Array.isArray(claimedRows) || claimedRows.length === 0) {
+    _activeRunCache.delete(uid);
+    throw new Error('[DungeonService] Lượt Bí Cảnh đã kết thúc ở tiến trình khác.');
+  }
+  setActiveRunCache(uid, run);
+  try {
+    await grantDungeonRewards(uid, grantLt, items);
+  } catch (grantErr) {
+    _activeRunCache.delete(uid);
+    await supabase
+      .from('dungeon_runs')
+      .update({
+        ...prevSnapshot,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', run.id);
+    throw grantErr;
+  }
 }
 
 export async function chooseDungeonDoor(userId, doorIdx = 0, options = {}) {
@@ -914,13 +1044,13 @@ export async function chooseDungeonDoor(userId, doorIdx = 0, options = {}) {
   if (_inFlightDoorActions.has(uid)) {
     return _inFlightDoorActions.get(uid);
   }
-  const task = (async () => {
+  const task = (async () => withGlobalUserLock(uid, async () => {
     const res = await executeChooseDungeonDoor(userId, doorIdx, options);
     if (res && (res.status === 'cleared' || res.status === 'defeated')) {
       rememberTerminalResult(uid, res);
     }
     return res;
-  })();
+  }))();
   _inFlightDoorActions.set(uid, task);
   try {
     return await task;
@@ -948,11 +1078,12 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0, options = {}) {
       body_text: 'Bấm **Về Sảnh Bí Cảnh** để bắt đầu lượt mới.',
       thumbnail_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
       image_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
-      web_log_url: `${PUBLIC_BASE_URL}/health`,
+      web_log_url: '',
       has_web_log: 'false',
     };
   }
 
+  const prevSnapshot = snapshotRunRow(run);
   await reconcileLegacyRunStats(run, userId);
   const { state, buffs, debuffs, maxHp, currentHp, maxLtCap, items } = unpackRun(run);
   const cfg = getRuntimeConfig('dungeon');
@@ -1013,7 +1144,7 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0, options = {}) {
     const webLogUrl = battleId ? `${PUBLIC_BASE_URL}/battle/logs/${battleId}` : '';
 
     if (won) {
-      const ltGain = Math.round(randInt(boss.ltBonusMin, boss.ltBonusMax) * scaleFactor);
+      const ltGain = Math.round(randInt(boss.ltBonusMin, boss.ltBonusMax, rng) * scaleFactor);
       const passiveCap = run.miniboss_kills === 0 ? Math.min(maxLtCap, passiveCapCfg) : maxLtCap;
       const nextLt = Math.min(passiveCap, Number(run.bag_lt || 0) + ltGain);
       if (rng() < boss.stoneChance * bossBaseScale) {
@@ -1051,8 +1182,7 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0, options = {}) {
       run.last_event_text = droppedDaoTinh
         ? `Hạ gục Trùm Cuối ${boss.name} (Rơi Hồn Nguyên Đạo Tinh!)`
         : `Hạ gục Trùm Cuối ${boss.name}`;
-      await saveRun(run);
-      await grantDungeonRewards(userId, nextLt, items);
+      await finalizeTerminalRun(userId, run, prevSnapshot, nextLt, items);
 
       const topText =
         `## ${boss.icon} CHINH PHỤC BÍ CẢNH THÀNH CÔNG!\n` +
@@ -1084,8 +1214,7 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0, options = {}) {
     run.hp_pct = 0;
     run.status = 'defeated';
     run.last_event_text = `Bại trận trước ${boss.name}`;
-    await saveRun(run);
-    await grantDungeonRewards(userId, keptLt, items);
+    await finalizeTerminalRun(userId, run, prevSnapshot, keptLt, items);
 
     const topText =
       `## ${em('dungeon_trap', em('su_boss_skull'))} BẠI TRẬN TRƯỚC TRÙM CUỐI\n` +
@@ -1118,24 +1247,24 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0, options = {}) {
   let nextHp = currentHp;
 
   if (chosen.type === 'chest_buff') {
-    const chest = pickRandom(DUNGEON_BUFF_CHESTS);
+    const chest = pickRandom(DUNGEON_BUFF_CHESTS, rng);
     const healAmt = Math.round(maxHp * chest.healPct);
     nextHp = Math.min(maxHp, currentHp + healAmt);
     buffs.atkBuff = (buffs.atkBuff || 0) + chest.atkPct;
     buffs.defBuff = (buffs.defBuff || 0) + chest.defPct;
     buffs.critBuff = (buffs.critBuff || 0) + chest.critPct;
-    const ltGain = Math.round(randInt(chest.ltMin, chest.ltMax) * scaleFactor);
+    const ltGain = Math.round(randInt(chest.ltMin, chest.ltMax, rng) * scaleFactor);
     const passiveCap = run.miniboss_kills === 0 ? Math.min(maxLtCap, passiveCapCfg) : maxLtCap;
     run.bag_lt = Math.min(passiveCap, Number(run.bag_lt || 0) + ltGain);
     let dropTxt = '';
-    if (Math.random() < chestStoneChance) {
-      const stone = Math.random() < 0.5 ? 'pet_star_stone' : 'enchant_stone';
+    if (rng() < chestStoneChance) {
+      const stone = rng() < 0.5 ? 'pet_star_stone' : 'enchant_stone';
       items.push(stone);
       dropTxt = ` • Nhặt thêm ${em(stone)}`;
     }
     eventSummary = `${em('dungeon_chest_buff', em('su_chest'))} **${chest.label}:** ${chest.desc} • \`+${ltGain}\` LT${dropTxt}`;
   } else if (chosen.type === 'miniboss') {
-    const mb = pickRandom(DUNGEON_MINIBOSSES);
+    const mb = pickRandom(DUNGEON_MINIBOSSES, rng);
     const playerIn = await resolveDungeonPlayerInput(userId, combatState);
     const mbCompiled = await buildCompiledDungeonEnemy(mb, combatState, false);
     const battleResult = await simulateBattle(playerIn, mbCompiled, {
@@ -1173,8 +1302,7 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0, options = {}) {
       run.status = 'defeated';
       run.bag_items_json = { list: items };
       run.last_event_text = `Bại trận trước ${mb.name}`;
-      await saveRun(run);
-      await grantDungeonRewards(userId, keptLt, items);
+      await finalizeTerminalRun(userId, run, prevSnapshot, keptLt, items);
       const topText =
         `## ${mb.icon} BẠI TRẬN TRƯỚC TINH ANH ${mb.name.toUpperCase()}\n` +
         `• Bạn đã kiệt sức tại Tầng ${run.floor} sau \`${battleResult?.totalTurns || 1}\` hiệp.\n` +
@@ -1201,33 +1329,33 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0, options = {}) {
     run.miniboss_kills += 1;
     nextHp = Math.max(1, remHp);
     const dmgTaken = Math.max(0, currentHp - nextHp);
-    const ltGain = Math.round(randInt(mb.ltBonusMin, mb.ltBonusMax) * scaleFactor);
+    const ltGain = Math.round(randInt(mb.ltBonusMin, mb.ltBonusMax, rng) * scaleFactor);
     run.bag_lt = Math.min(maxLtCap, Number(run.bag_lt || 0) + ltGain);
     let dropTxt = '';
-    if (Math.random() < mb.stoneChance * mbBaseScale) {
-      const stone = Math.random() < 0.5 ? 'enchant_stone' : 'pet_star_stone';
+    if (rng() < mb.stoneChance * mbBaseScale) {
+      const stone = rng() < 0.5 ? 'enchant_stone' : 'pet_star_stone';
       items.push(stone);
       dropTxt = ` • Rơi ${em(stone)}`;
     }
     eventSummary = `${mb.icon} Hạ gục Tinh Anh **${mb.name}** (${battleResult?.totalTurns || 1} hiệp, mất \`${dmgTaken.toLocaleString('vi-VN')}\` HP) → \`+${ltGain}\` LT${dropTxt}`;
     combatMeta = { imageUrl: battleCardUrl, webLogUrl, thumbnailUrl: mb.imageUrl };
   } else if (chosen.type === 'npc') {
-    const npc = pickRandom(DUNGEON_NPC_EVENTS);
+    const npc = pickRandom(DUNGEON_NPC_EVENTS, rng);
     const hpCost = Math.round(maxHp * npc.hpCostPct);
     nextHp = Math.max(1, currentHp - hpCost);
     debuffs.atkDebuff = (debuffs.atkDebuff || 0) + (npc.atkDebuffPct || 0);
     debuffs.defDebuff = (debuffs.defDebuff || 0) + (npc.defDebuffPct || 0);
-    const ltGain = Math.round(randInt(npc.ltMin, npc.ltMax) * scaleFactor);
+    const ltGain = Math.round(randInt(npc.ltMin, npc.ltMax, rng) * scaleFactor);
     const passiveCap = run.miniboss_kills === 0 ? Math.min(maxLtCap, passiveCapCfg) : maxLtCap;
     run.bag_lt = Math.min(passiveCap, Number(run.bag_lt || 0) + ltGain);
     eventSummary = `${em('dungeon_merchant_npc', em('su_merchant'))} **${npc.label}:** ${npc.desc} • \`+${ltGain}\` LT`;
   } else {
-    const trap = pickRandom(DUNGEON_TRAPS);
+    const trap = pickRandom(DUNGEON_TRAPS, rng);
     const hpCost = Math.round(maxHp * trap.hpCostPct);
     nextHp = Math.max(1, currentHp - hpCost);
     debuffs.atkDebuff = (debuffs.atkDebuff || 0) + (trap.atkDebuffPct || 0);
     debuffs.defDebuff = (debuffs.defDebuff || 0) + (trap.defDebuffPct || 0);
-    const ltGain = Math.round(randInt(trap.ltMin, trap.ltMax) * scaleFactor);
+    const ltGain = Math.round(randInt(trap.ltMin, trap.ltMax, rng) * scaleFactor);
     const passiveCap = run.miniboss_kills === 0 ? Math.min(maxLtCap, passiveCapCfg) : maxLtCap;
     run.bag_lt = Math.min(passiveCap, Number(run.bag_lt || 0) + ltGain);
     eventSummary = `${em('dungeon_trap', em('su_warning'))} **${trap.label}:** ${trap.desc} • \`+${ltGain}\` LT`;
@@ -1249,7 +1377,7 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0, options = {}) {
   run.bag_items_json = { list: items };
   run.last_event_text = eventSummary;
   if (run.floor < totalFloors) {
-    state.doors = generateFloorDoors(run.floor);
+    state.doors = generateFloorDoors(run.floor, rng);
   }
   run.current_doors_json = state;
   await saveRun(run);
@@ -1257,49 +1385,52 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0, options = {}) {
 }
 
 export async function retreatDungeonRun(userId) {
-  const run = await getActiveRunFast(userId);
-  if (!run) {
-    const recent = getRecentTerminalResult(userId);
-    if (recent) return recent;
-    return {
-      success: false,
-      status: 'ended',
+  const uid = String(userId || '');
+  return withGlobalUserLock(uid, async () => {
+    const run = await getActiveRunFast(uid);
+    if (!run) {
+      const recent = getRecentTerminalResult(uid);
+      if (recent) return recent;
+      return {
+        success: false,
+        status: 'ended',
+        ui_state: 'ended',
+        title: 'Không có lượt đang chạy',
+        description: 'Bạn hiện không ở trong Bí Cảnh.',
+        top_text: '## Không có lượt đang chạy\n• Bạn hiện không ở trong Bí Cảnh.',
+        body_text: 'Bấm **Về Sảnh Bí Cảnh** để bắt đầu lượt mới.',
+        thumbnail_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
+        image_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
+        web_log_url: '',
+        has_web_log: 'false',
+      };
+    }
+    const prevSnapshot = snapshotRunRow(run);
+    const { items } = unpackRun(run);
+    run.status = 'retreated';
+    run.last_event_text = 'Rút lui an toàn';
+    await finalizeTerminalRun(uid, run, prevSnapshot, run.bag_lt, items);
+
+    const totalFloors = Number(getRuntimeConfig('dungeon').totalFloors ?? DUNGEON_TOTAL_FLOORS);
+    const topText =
+      `## ${em('dungeon_portal', em('su_portal'))} RÚT LUI AN TOÀN KHỎI BÍ CẢNH\n` +
+      `• Dừng chân tại Tầng ${run.floor}/${totalFloors} và bảo toàn **100%** chiến lợi phẩm.`;
+    const bodyText =
+      `• **Linh Thạch nhận:** \`+${Number(run.bag_lt || 0).toLocaleString('vi-VN')}\` LT\n` +
+      `• **Vật phẩm nhận:** ${items.length ? items.map((id) => em(id)).join(' ') : 'Không có'}`;
+
+    return rememberTerminalResult(uid, {
+      success: true,
+      status: 'retreated',
       ui_state: 'ended',
-      title: 'Không có lượt đang chạy',
-      description: 'Bạn hiện không ở trong Bí Cảnh.',
-      top_text: '## Không có lượt đang chạy\n• Bạn hiện không ở trong Bí Cảnh.',
-      body_text: 'Bấm **Về Sảnh Bí Cảnh** để bắt đầu lượt mới.',
+      title: `${em('dungeon_portal', em('su_portal'))} RÚT LUI AN TOÀN KHỎI BÍ CẢNH`,
+      description: `${topText.replace(/^## [^\n]+\n/, '')}\n\n${bodyText}`,
+      top_text: topText,
+      body_text: bodyText,
       thumbnail_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
       image_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
       web_log_url: '',
       has_web_log: 'false',
-    };
-  }
-  const { items } = unpackRun(run);
-  run.status = 'retreated';
-  run.last_event_text = 'Rút lui an toàn';
-  await saveRun(run);
-  await grantDungeonRewards(userId, run.bag_lt, items);
-
-  const totalFloors = Number(getRuntimeConfig('dungeon').totalFloors ?? DUNGEON_TOTAL_FLOORS);
-  const topText =
-    `## ${em('dungeon_portal', em('su_portal'))} RÚT LUI AN TOÀN KHỎI BÍ CẢNH\n` +
-    `• Dừng chân tại Tầng ${run.floor}/${totalFloors} và bảo toàn **100%** chiến lợi phẩm.`;
-  const bodyText =
-    `• **Linh Thạch nhận:** \`+${Number(run.bag_lt || 0).toLocaleString('vi-VN')}\` LT\n` +
-    `• **Vật phẩm nhận:** ${items.length ? items.map((id) => em(id)).join(' ') : 'Không có'}`;
-
-  return rememberTerminalResult(userId, {
-    success: true,
-    status: 'retreated',
-    ui_state: 'ended',
-    title: `${em('dungeon_portal', em('su_portal'))} RÚT LUI AN TOÀN KHỎI BÍ CẢNH`,
-    description: `${topText.replace(/^## [^\n]+\n/, '')}\n\n${bodyText}`,
-    top_text: topText,
-    body_text: bodyText,
-    thumbnail_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
-    image_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
-    web_log_url: '',
-    has_web_log: 'false',
+    });
   });
 }

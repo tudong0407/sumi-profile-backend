@@ -22,6 +22,7 @@ import {
   RARITY_TIERS,
   resolveEntityDisplayRarityKey,
   PUBLIC_BASE_URL,
+  publicAssetUrl,
   FUYUMI_USER_ID,
 } from '../data/catalog.js';
 import { V14_EXPLORER_MAPS } from '../data/v14ExpansionCatalog.js';
@@ -1677,7 +1678,7 @@ export async function getWikiDomainDetail(entityId) {
   lines.push(`${em('su_gacha_dice')} **Nguồn & Lệnh:** \`/roll loai:domain\` • Trang bị: \`/linhvuc hanh_dong:equip ma_id:${cleanId}\``);
   if (ownerLine) lines.push(ownerLine);
 
-  const imageUrl = `${PUBLIC_BASE_URL}/assets/domains/${cleanId}.webp?v=1.5`;
+  const imageUrl = publicAssetUrl(`assets/domains/${cleanId}.webp`);
   const titlePrefix = entityKind === 'domain'
     ? domainElementEmoji(item.element)
     : entityKind === 'sense'

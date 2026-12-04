@@ -498,7 +498,6 @@ if (isCli) {
       maintenanceSyncing: bootWithMaintenance,
     },
     onWriteCommitted: () => {
-      if (disableProxySyncLoops) return;
       scheduleImmediateMirror({
         nodeRole,
         controlState: server.getRuntimeState(),

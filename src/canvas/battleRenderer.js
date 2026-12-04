@@ -1,6 +1,6 @@
 /**
  * src/canvas/battleRenderer.js
- * Kết xuất Ảnh Chiến Báo Đấu Trường Linh Thú 1v1 (2000x1000 Full HD+ hoặc 1000x500 Adaptive Frame).
+ * Kết xuất Ảnh Chiến Báo Đấu Trường Linh Thú 1v1 (1250x625 final / 720x360 mid mặc định trên gốc 1000x500).
  * Hỗ trợ PNG & WebP tốc độ cao cùng giao diện mới không tiêu đề top, chữ VS metallic,
  * mũi tên xung khắc Ngũ Hành, 3 chỉ số ngang ATK|DEF|SPD lục giác, thanh HP hồng & icon Pet WINNER.
  */
@@ -390,7 +390,7 @@ function drawCounterArrow(ctx, cx, cy, dir, color) {
 }
 
 /**
- * Render Ảnh Chiến Báo 1v1 (2000x1000 hoặc 1000x500 WebP/PNG)
+ * Render Ảnh Chiến Báo 1v1 (1250x625 final / 720x360 mid WebP/PNG mặc định)
  * @param {object} battleResult Kết quả từ simulateBattle()
  * @param {{ scale?: 1|2, format?: 'png'|'webp', webpQuality?: number, frame?: object|null }} options
  * @returns {Promise<Buffer>} PNG hoặc WebP Buffer

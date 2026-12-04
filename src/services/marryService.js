@@ -21,24 +21,11 @@ import {
   ensureUserInitialized,
   pickCleanDisplayValue,
 } from './profileService.js';
+import { invalidateInventoryCache } from './inventoryService.js';
+import { withGlobalUserLock } from '../utils/userMutex.js';
+import { adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 
 const PROPOSAL_TTL_MS = 10 * 60 * 1000;
-const marryLocks = new Map();
-
-async function withMarryLock(key, fn) {
-  const prev = marryLocks.get(key) || Promise.resolve();
-  let release;
-  const current = new Promise((res) => { release = res; });
-  const queued = prev.then(() => current);
-  marryLocks.set(key, queued);
-  await prev;
-  try {
-    return await fn();
-  } finally {
-    release();
-    if (marryLocks.get(key) === queued) marryLocks.delete(key);
-  }
-}
 
 export function formatVnDate(dateInput) {
   if (!dateInput) return '';
@@ -220,7 +207,7 @@ export async function proposeMarriage(proposerId, targetId, ringId = 'ring_commo
     return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
   }
 
-  return withMarryLock(cleanProposerId, async () => {
+  return withGlobalUserLock([cleanProposerId, cleanTargetId].sort(), async () => {
     const [{ user: proposer }, { user: target }] = await Promise.all([
       ensureUserInitialized(cleanProposerId, {
         username: pickCleanDisplayValue(opts.proposerName, opts.username),
@@ -373,9 +360,23 @@ export async function respondMarriage(responderId, decision = 'accept', opts = {
     proposal = candidate;
   }
 
-  return withMarryLock(`${proposal.proposer_id}:${proposal.target_id}`, async () => {
+  return withGlobalUserLock([proposal.proposer_id, proposal.target_id].sort(), async () => {
+    const { data: latestProposal } = await supabase
+      .from('marry_proposals')
+      .select('*')
+      .eq('id', proposal.id)
+      .maybeSingle();
+    if (!latestProposal || latestProposal.status !== 'pending') {
+      return { success: false, status: 404, error: 'NO_PENDING_PROPOSAL', message: 'Lời cầu hôn này không còn hiệu lực hoặc đã được xử lý.' };
+    }
+    if (new Date(latestProposal.expires_at).getTime() <= now.getTime()) {
+      await supabase.from('marry_proposals').update({ status: 'expired' }).eq('id', proposal.id);
+      return { success: false, status: 400, error: 'PROPOSAL_EXPIRED', message: 'Lời cầu hôn đã hết hạn 10 phút rồi!' };
+    }
+
     if (normalizedDecision === 'reject') {
-      await supabase.from('marry_proposals').update({ status: 'rejected' }).eq('id', proposal.id);
+      const { error: rejErr } = await supabase.from('marry_proposals').update({ status: 'rejected' }).eq('id', proposal.id);
+      if (rejErr) throw new Error(`Reject proposal failed: ${rejErr.message}`);
       return {
         success: true,
         accepted: false,
@@ -388,10 +389,9 @@ export async function respondMarriage(responderId, decision = 'accept', opts = {
       };
     }
 
-    const [{ data: proposer }, { data: target }, { data: ownRing }] = await Promise.all([
+    const [{ data: proposer }, { data: target }] = await Promise.all([
       supabase.from('users').select('*').eq('user_id', proposal.proposer_id).single(),
       supabase.from('users').select('*').eq('user_id', proposal.target_id).single(),
-      supabase.from('user_inventory').select('quantity').eq('user_id', proposal.proposer_id).eq('item_id', proposal.ring_id).maybeSingle(),
     ]);
 
     if (!proposer || !target) {
@@ -401,20 +401,16 @@ export async function respondMarriage(responderId, decision = 'accept', opts = {
       await supabase.from('marry_proposals').update({ status: 'cancelled' }).eq('id', proposal.id);
       return { success: false, status: 400, error: 'ALREADY_MARRIED', message: 'Một trong hai người đã kết hôn với người khác trước đó!' };
     }
-    if (!ownRing || Number(ownRing.quantity || 0) < 1) {
+
+    const ring = MARRY_RING_BY_ID[proposal.ring_id] || MARRY_RING_BY_ID.ring_common;
+
+    const ringDeduct = await adjustInventoryQtyAtomic(proposal.proposer_id, proposal.ring_id, 'ring', -1, null, { client: supabase });
+    if (!ringDeduct.ok) {
       await supabase.from('marry_proposals').update({ status: 'cancelled' }).eq('id', proposal.id);
       return { success: false, status: 400, error: 'RING_MISSING', message: 'Nhẫn cưới trong túi của người cầu hôn không còn nữa!' };
     }
 
-    const ring = MARRY_RING_BY_ID[proposal.ring_id] || MARRY_RING_BY_ID.ring_common;
-
-    // Tiêu hao 1 nhẫn của người cầu hôn & ghi nhận kết hôn 2 chiều
-    await Promise.all([
-      supabase
-        .from('user_inventory')
-        .update({ quantity: Number(ownRing.quantity) - 1, updated_at: nowIso })
-        .eq('user_id', proposal.proposer_id)
-        .eq('item_id', proposal.ring_id),
+    const [u1Res, u2Res, propRes] = await Promise.all([
       supabase
         .from('users')
         .update({
@@ -437,6 +433,12 @@ export async function respondMarriage(responderId, decision = 'accept', opts = {
         .eq('user_id', target.user_id),
       supabase.from('marry_proposals').update({ status: 'accepted' }).eq('id', proposal.id),
     ]);
+
+    if (u1Res?.error || u2Res?.error || propRes?.error) {
+      await adjustInventoryQtyAtomic(proposal.proposer_id, proposal.ring_id, 'ring', 1, null, { client: supabase }).catch(() => {});
+      throw new Error(`Finalize marriage failed: ${u1Res?.error?.message || u2Res?.error?.message || propRes?.error?.message}`);
+    }
+    invalidateInventoryCache(proposal.proposer_id);
 
     const dateFmt = formatVnDate(nowIso);
     const ringTag = ringEmoji(ring.item_id);
@@ -472,7 +474,12 @@ export async function upgradeMarriageRing(userId, newRingId, opts = {}) {
   }
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
 
-  return withMarryLock(cleanId, async () => {
+  const { data: preUser } = await supabase.from('users').select('marry_user_id').eq('user_id', cleanId).maybeSingle();
+  if (!preUser || !preUser.marry_user_id) {
+    return { success: false, status: 400, error: 'NOT_MARRIED', message: 'Bạn chưa kết hôn nên không thể nâng cấp nhẫn cưới!' };
+  }
+
+  return withGlobalUserLock([cleanId, preUser.marry_user_id].sort(), async () => {
     const { data: user } = await supabase.from('users').select('*').eq('user_id', cleanId).maybeSingle();
     if (!user || !user.marry_user_id) {
       return { success: false, status: 400, error: 'NOT_MARRIED', message: 'Bạn chưa kết hôn nên không thể nâng cấp nhẫn cưới!' };
@@ -492,36 +499,31 @@ export async function upgradeMarriageRing(userId, newRingId, opts = {}) {
       };
     }
 
-    const { data: ownRing } = await supabase
-      .from('user_inventory')
-      .select('quantity')
-      .eq('user_id', cleanId)
-      .eq('item_id', targetRingId)
-      .maybeSingle();
-
-    if (!ownRing || Number(ownRing.quantity || 0) < 1) {
-      return {
-        success: false,
-        status: 400,
-        error: 'RING_NOT_OWNED',
-        message: `Bạn chưa sở hữu ${ringEmoji(targetRingId)} **${nextRing.name}** trong túi đồ! Hãy vào \`/shop\` mua trước.`,
-      };
+    const ringDeduct = await adjustInventoryQtyAtomic(cleanId, targetRingId, 'ring', -1, null, { client: supabase });
+    if (!ringDeduct.ok) {
+      if (ringDeduct.error === 'INSUFFICIENT_QTY') {
+        return {
+          success: false,
+          status: 400,
+          error: 'RING_NOT_OWNED',
+          message: `Bạn chưa sở hữu ${ringEmoji(targetRingId)} **${nextRing.name}** trong túi đồ! Hãy vào \`/shop\` mua trước.`,
+        };
+      }
+      throw new Error(`Consume ring failed: ${ringDeduct.error}`);
     }
 
     const nowIso = (opts.now instanceof Date ? opts.now : new Date()).toISOString();
 
     // Chỉ cập nhật marry_ring_id — GIỮ NGUYÊN marry_date & streak
-    await Promise.all([
-      supabase
-        .from('user_inventory')
-        .update({ quantity: Number(ownRing.quantity) - 1, updated_at: nowIso })
-        .eq('user_id', cleanId)
-        .eq('item_id', targetRingId),
-      supabase
-        .from('users')
-        .update({ marry_ring_id: targetRingId, updated_at: nowIso })
-        .in('user_id', [cleanId, user.marry_user_id]),
-    ]);
+    const { error: ringUpdErr } = await supabase
+      .from('users')
+      .update({ marry_ring_id: targetRingId, updated_at: nowIso })
+      .in('user_id', [cleanId, user.marry_user_id]);
+    if (ringUpdErr) {
+      await adjustInventoryQtyAtomic(cleanId, targetRingId, 'ring', 1, null, { client: supabase }).catch(() => {});
+      throw new Error(`Upgrade marriage ring failed: ${ringUpdErr.message}`);
+    }
+    invalidateInventoryCache(cleanId);
 
     const dateFmt = formatVnDate(user.marry_date);
     return {
@@ -544,7 +546,12 @@ export async function divorceMarriage(userId, opts = {}) {
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
 
-  return withMarryLock(cleanId, async () => {
+  const { data: preUser } = await supabase.from('users').select('marry_user_id').eq('user_id', cleanId).maybeSingle();
+  if (!preUser || !preUser.marry_user_id) {
+    return { success: false, status: 400, error: 'NOT_MARRIED', message: 'Bạn đang độc thân tu đạo, chưa kết hôn với ai.' };
+  }
+
+  return withGlobalUserLock([cleanId, preUser.marry_user_id].sort(), async () => {
     const { data: user } = await supabase.from('users').select('*').eq('user_id', cleanId).maybeSingle();
     if (!user || !user.marry_user_id) {
       return { success: false, status: 400, error: 'NOT_MARRIED', message: 'Bạn đang độc thân tu đạo, chưa kết hôn với ai.' };
@@ -554,7 +561,7 @@ export async function divorceMarriage(userId, opts = {}) {
     const formerSpouseName = user.marry_username || formerSpouseId;
     const nowIso = (opts.now instanceof Date ? opts.now : new Date()).toISOString();
 
-    await supabase
+    const { error: divErr } = await supabase
       .from('users')
       .update({
         marry_user_id: null,
@@ -564,6 +571,7 @@ export async function divorceMarriage(userId, opts = {}) {
         updated_at: nowIso,
       })
       .in('user_id', [cleanId, formerSpouseId]);
+    if (divErr) throw new Error(`Divorce failed: ${divErr.message}`);
 
     return {
       success: true,
