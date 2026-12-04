@@ -18,7 +18,18 @@ import { invalidateInventoryCache } from './inventoryService.js';
 import { withGlobalUserLock } from '../utils/userMutex.js';
 import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 
-export const VALID_LEADERBOARD_TYPES = ['level', 'power', 'wealth', 'marry', 'chat', 'voice', 'merchant'];
+export const VALID_LEADERBOARD_TYPES = ['level', 'power', 'wealth', 'marry', 'chat', 'voice', 'merchant', 'fishing'];
+
+let _fishingCatalogCache = null;
+async function loadFishingCatalogSafe() {
+  if (_fishingCatalogCache) return _fishingCatalogCache;
+  try {
+    _fishingCatalogCache = await import('../data/v22FishingCatalog.js');
+    return _fishingCatalogCache;
+  } catch {
+    return null;
+  }
+}
 export const DAILY_ACTIVITY_REWARDS = [500, 400, 300];
 export const WEEKLY_ANNOUNCEMENT_CHANNEL_ID = '1033227438735507488';
 
@@ -133,8 +144,13 @@ export async function getServerLeaderboard(rawType = 'level', limitRaw = 10, opt
   const cleanType = String(rawType || 'level').trim().toLowerCase();
   const type = VALID_LEADERBOARD_TYPES.includes(cleanType) ? cleanType : 'level';
   const limit = Math.max(1, Math.min(20, Number(limitRaw) || 10));
+  const db = options.supabase !== undefined ? options.supabase : supabase;
 
-  const useCache = process.env.NODE_ENV !== 'test' && !options.noCache && !options.dateKey && !options.now;
+  const useCache = process.env.NODE_ENV !== 'test'
+    && !options.noCache
+    && !options.dateKey
+    && !options.now
+    && options.supabase === undefined;
   const cacheKey = `${type}:${limit}`;
   if (useCache) {
     const cached = leaderboardCache.get(cacheKey);
@@ -143,7 +159,7 @@ export async function getServerLeaderboard(rawType = 'level', limitRaw = 10, opt
     }
   }
 
-  if (!supabase && type !== 'chat' && type !== 'voice' && !(type === 'merchant' && __isQuanliTestMode())) {
+  if (!db && type !== 'chat' && type !== 'voice' && !(type === 'merchant' && __isQuanliTestMode())) {
     return {
       success: false,
       status: 503,
@@ -154,6 +170,7 @@ export async function getServerLeaderboard(rawType = 'level', limitRaw = 10, opt
 
   let title = '';
   let entries = [];
+  let extraFishingRecords = null;
 
   if (type === 'level') {
     title = `${em('su_level_up')} BẢNG XẾP HẠNG • CAO THỦ TU VI (TOP ${limit})`;
@@ -316,6 +333,116 @@ export async function getServerLeaderboard(rawType = 'level', limitRaw = 10, opt
         merchant_score: Number(r.merchant_score || 0),
         line: `${rankBadge(idx)} **${r.username}** *(Lv.${Number(r.level || 1)})* — **${Number(r.merchant_score || 0).toLocaleString('vi-VN')} Điểm Thương Hội**`,
       }));
+  } else if (type === 'fishing') {
+    title = `${em('rod_t6_hon_don', em('su_winner_trophy'))} BẢNG XẾP HẠNG • NGƯ BẢNG TIÊN HỒ (TOP ${limit})`;
+    const [profilesRes, recordsRes, fishCat] = await Promise.all([
+      db
+        .from('user_fishing_profiles')
+        .select('*')
+        .order('total_catches', { ascending: false })
+        .limit(Math.max(50, limit * 3)),
+      Promise.resolve()
+        .then(() => {
+          const tbl = db.from('server_fish_records');
+          return tbl
+            ? tbl.select('*').order('record_weight_kg', { ascending: false }).limit(15)
+            : { data: [], error: null };
+        })
+        .catch(() => ({ data: [], error: null })),
+      loadFishingCatalogSafe(),
+    ]);
+
+    if (profilesRes?.error) {
+      throw new Error(`Leaderboard fishing query failed: ${profilesRes.error.message}`);
+    }
+
+    const fishById = fishCat?.FISH_BY_ID || {};
+    const rankedRows = (profilesRes?.data || [])
+      .filter((r) => {
+        const uid = String(r?.user_id || '');
+        if (!uid || EXCLUDED_LEADERBOARD_IDS.has(uid)) return false;
+        return (
+          Number(r.total_catches || 0) > 0
+          || Number(r.best_weight_kg || 0) > 0
+          || Number(r.total_boss_kills || 0) > 0
+        );
+      })
+      .sort((a, b) => (
+        (Number(b.total_catches || 0) - Number(a.total_catches || 0))
+        || (Number(b.best_weight_kg || 0) - Number(a.best_weight_kg || 0))
+        || (Number(b.total_boss_kills || 0) - Number(a.total_boss_kills || 0))
+      ))
+      .slice(0, limit);
+
+    const rawRecords = Array.isArray(recordsRes?.data) ? recordsRes.data : [];
+    const filteredRecords = rawRecords
+      .filter((rec) => {
+        const holderId = String(rec?.user_id ?? rec?.holder_user_id ?? '');
+        if (holderId && EXCLUDED_LEADERBOARD_IDS.has(holderId)) return false;
+        return Number(rec?.record_weight_kg ?? rec?.weight_kg ?? 0) > 0;
+      })
+      .sort((a, b) => Number(b.record_weight_kg ?? b.weight_kg ?? 0) - Number(a.record_weight_kg ?? a.weight_kg ?? 0))
+      .slice(0, 5);
+
+    const allLookupUids = [
+      ...new Set([
+        ...rankedRows.map((r) => String(r.user_id)).filter(Boolean),
+        ...filteredRecords.map((r) => String(r?.user_id ?? r?.holder_user_id ?? '')).filter(Boolean),
+      ]),
+    ];
+
+    const usersRes = allLookupUids.length > 0
+      ? await db.from('users').select('user_id, username, level').in('user_id', allLookupUids)
+      : { data: [] };
+    const userMap = new Map((usersRes?.data || []).map((u) => [String(u.user_id), u]));
+
+    entries = rankedRows.map((r, idx) => {
+      const uid = String(r.user_id);
+      const owner = userMap.get(uid);
+      const ownerName = owner?.username || `Tu Sĩ #${uid.slice(-4)}`;
+      const ownerLv = Number(owner?.level || 1);
+      const totalCatches = Math.max(0, Math.floor(Number(r.total_catches || 0)));
+      const bestWeightKg = Math.max(0, Number(r.best_weight_kg || 0));
+      const totalBossKills = Math.max(0, Math.floor(Number(r.total_boss_kills || 0)));
+      const rodTier = Math.max(1, Math.floor(Number(r.rod_tier || 1)));
+      return {
+        rank: idx + 1,
+        user_id: uid,
+        username: ownerName,
+        level: ownerLv,
+        rod_tier: rodTier,
+        total_catches: totalCatches,
+        best_weight_kg: Number(bestWeightKg.toFixed(2)),
+        total_boss_kills: totalBossKills,
+        line: `${rankBadge(idx)} **${ownerName}** — **${totalCatches.toLocaleString('vi-VN')} cá** • Kỷ lục **${bestWeightKg.toFixed(2)} kg** • Hạ Boss **${totalBossKills.toLocaleString('vi-VN')}**`,
+      };
+    });
+
+    extraFishingRecords = filteredRecords.map((rec) => {
+      const fishId = String(rec.fish_id || '');
+      const meta = fishById[fishId] || {};
+      const holderId = String(rec.user_id ?? rec.holder_user_id ?? '');
+      const owner = userMap.get(holderId);
+      const holderName = rec.holder_name
+        || rec.username
+        || rec.holder_username
+        || owner?.username
+        || (holderId ? `Tu Sĩ #${holderId.slice(-4)}` : 'Ẩn Danh');
+      const weightKg = Number(Number(rec.record_weight_kg ?? rec.weight_kg ?? 0).toFixed(2));
+      const fishName = rec.fish_name || meta.name || meta.fish_name || fishId;
+      return {
+        fish_id: fishId,
+        fish_name: fishName,
+        user_id: holderId,
+        holder_user_id: holderId,
+        username: holderName,
+        holder_name: holderName,
+        record_weight_kg: weightKg,
+        is_golden: Boolean(rec.is_golden),
+        set_at: rec.set_at || rec.caught_at || rec.updated_at || null,
+        caught_at: rec.set_at || rec.caught_at || rec.updated_at || null,
+      };
+    });
   } else {
     title = `${em('ring_mythic')} BẢNG XẾP HẠNG • TIÊN LỮ VĨNH KẾT (TOP ${limit})`;
     const { data: marriedUsers, error } = await supabase
@@ -359,9 +486,20 @@ export async function getServerLeaderboard(rawType = 'level', limitRaw = 10, opt
     ? `\n\n${uiEm('ui_gift_box')} *Chốt sổ lúc **00:00 (UTC+7)** mỗi ngày: Top 1 **500** • Top 2 **400** • Top 3 **300** ${em('su_linhthach')}!*`
     : '';
 
+  const fishingRecordSuffix = (type === 'fishing' && Array.isArray(extraFishingRecords) && extraFishingRecords.length > 0)
+    ? [
+        '',
+        '',
+        `• ${em('fish_p7_thai_co_con_bang_au', em('su_winner_trophy'))} **Kỷ Lục Đại Ngư Toàn Server:**`,
+        ...extraFishingRecords.map(
+          (rec) => `\u00A0\u00A0↳ ${em(rec.fish_id, em('su_sparkle'))} **${rec.fish_name}:** **${rec.record_weight_kg.toFixed(2)} kg** — *${rec.username}*`,
+        ),
+      ].join('\n')
+    : '';
+
   const summaryLeaderboard = entries.length > 0
-    ? (entries.map((e) => e.line).join('\n') + dailyRewardNote).slice(0, 1900)
-    : `• Chưa có dữ liệu xếp hạng cho mục này.${dailyRewardNote}`;
+    ? (entries.map((e) => e.line).join('\n') + fishingRecordSuffix + dailyRewardNote).slice(0, 1900)
+    : (`• Chưa có dữ liệu xếp hạng cho mục này.${fishingRecordSuffix}${dailyRewardNote}`).slice(0, 1900);
 
   const result = {
     success: true,
@@ -369,7 +507,9 @@ export async function getServerLeaderboard(rawType = 'level', limitRaw = 10, opt
     limit,
     title,
     entries,
+    ...(type === 'fishing' ? { records: extraFishingRecords || [], server_records: extraFishingRecords || [] } : {}),
     summary_leaderboard: summaryLeaderboard,
+    description: summaryLeaderboard,
     message: `${title}\n\n${summaryLeaderboard}`,
   };
   if (useCache) {

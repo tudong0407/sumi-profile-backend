@@ -69,6 +69,7 @@ export const EXPLORER_FOOD_EFFECTS = {
   food_survival_pill: { label: 'Hộ Mệnh Linh Đan (+8% Sống Sót)', survivalBonus: 0.08, yieldBonus: 0, timeReduction: 0 },
   food_yield_tea: { label: 'Tụ Bảo Tiên Trà (+18% Linh Thạch)', survivalBonus: 0, yieldBonus: 0.18, timeReduction: 0 },
   food_speed_fruit: { label: 'Ngự Phong Tốc Quả (-25% Thời Gian)', survivalBonus: 0, yieldBonus: 0, timeReduction: 0.25 },
+  dish_hoang_kim_ca_nuong: { label: 'Cá Nướng Hoàng Kim (+6% Sống Sót & +12% Linh Thạch)', survivalBonus: 0.06, yieldBonus: 0.12, timeReduction: 0, craftOnly: true },
 };
 export const EXPLORER_TERRAIN_SURVIVAL_BONUS = 0.06;
 export const EXPLORER_TERRAIN_YIELD_BONUS = 0.10;
@@ -560,7 +561,7 @@ export async function getExplorerHub(userId, opts = {}) {
       .from('user_inventory')
       .select('item_id, quantity')
       .eq('user_id', cleanId)
-      .in('item_id', ['food_survival_pill', 'food_yield_tea', 'food_speed_fruit', 'explorer_revive_elixir']),
+      .in('item_id', ['food_survival_pill', 'food_yield_tea', 'food_speed_fruit', 'dish_hoang_kim_ca_nuong', 'explorer_revive_elixir']),
   ]);
 
   const foodCounts = Object.fromEntries((invFoods || []).map((r) => [r.item_id, Number(r.quantity || 0)]));
@@ -623,6 +624,7 @@ export async function getExplorerHub(userId, opts = {}) {
     `\u00A0\u00A0↳ ${em('food_survival_pill')} **Đan Hộ Mệnh:** \`×${foodCounts.food_survival_pill || 0}\``,
     `\u00A0\u00A0↳ ${em('food_yield_tea')} **Trà Bội Thu:** \`×${foodCounts.food_yield_tea || 0}\``,
     `\u00A0\u00A0↳ ${em('food_speed_fruit')} **Quả Tốc Hành:** \`×${foodCounts.food_speed_fruit || 0}\``,
+    `\u00A0\u00A0↳ ${em('dish_hoang_kim_ca_nuong')} **Cá Nướng Hoàng Kim:** \`×${foodCounts.dish_hoang_kim_ca_nuong || 0}\` *(Tiên Trù \`/cauca\`)*`,
     `\u00A0\u00A0↳ ${em('explorer_revive_elixir')} **Cửu Chuyển Hoàn Hồn Lộ:** \`×${foodCounts.explorer_revive_elixir || 0}\``,
   ].join('\n');
 
@@ -983,7 +985,7 @@ export async function selectExplorerPlanStep(userId, step, rawValue) {
         .from('user_inventory')
         .select('item_id, quantity')
         .eq('user_id', cleanId)
-        .in('item_id', ['food_survival_pill', 'food_yield_tea', 'food_speed_fruit']),
+        .in('item_id', ['food_survival_pill', 'food_yield_tea', 'food_speed_fruit', 'dish_hoang_kim_ca_nuong']),
     ]);
     const fc = Object.fromEntries((invFoods || []).map((r) => [r.item_id, Number(r.quantity || 0)]));
     const hrs = Number(ui.selected_duration || 2);
@@ -1008,7 +1010,7 @@ export async function selectExplorerPlanStep(userId, step, rawValue) {
         survBase.tooWeak
           ? `• **Tỉ Lệ Sống Sót Dự Kiến:** **0%** ${uiEm('ui_skull_ko')} *(Lực chiến thua từ 2× trở lên — chắc chắn tử nạn, ${em('food_survival_pill')} không thể cứu!)*`
           : `• **Tỉ Lệ Sống Sót Dự Kiến:** **${survBase.survivalPct}%** *(dùng ${em('food_survival_pill')} tăng lên **${survFoodA.survivalPct}%**)*`,
-        `• **Thức Ăn Trong Túi:** ${em('food_survival_pill')}×${fc.food_survival_pill || 0} *(180 LT)* | ${em('food_yield_tea')}×${fc.food_yield_tea || 0} *(220 LT)* | ${em('food_speed_fruit')}×${fc.food_speed_fruit || 0} *(250 LT)*`,
+        `• **Thức Ăn Trong Túi:** ${em('food_survival_pill')}×${fc.food_survival_pill || 0} *(180 LT)* | ${em('food_yield_tea')}×${fc.food_yield_tea || 0} *(220 LT)* | ${em('food_speed_fruit')}×${fc.food_speed_fruit || 0} *(250 LT)* | ${em('dish_hoang_kim_ca_nuong')}×${fc.dish_hoang_kim_ca_nuong || 0} *(/cauca)*`,
         `• **Cảnh Báo Nguy Hiểm:** Nếu tử nạn, Pet không Độc Nhất sẽ **mất vĩnh viễn** và Pháp Bảo không Độc Nhất sẽ **rớt lại trên bản đồ**!`,
         '',
         `Chọn **Thức Ăn Khám Phá** ở Dropdown bên dưới (tùy chọn; nếu chưa có có thể mua trực tiếp!) rồi bấm **[${em('crash_fly')} Xác Nhận Xuất Phát]**!`,
@@ -1028,6 +1030,28 @@ export async function selectExplorerPlanStep(userId, step, rawValue) {
     const ownedQty = Number(invRow?.quantity || 0);
 
     if (ownedQty < 1) {
+      if (EXPLORER_FOOD_EFFECTS[foodId]?.craftOnly) {
+        const ui = await saveUiState(cleanId, { selected_food_id: null, pending_food_id: null });
+        const mapDef = V14_EXPLORER_MAP_BY_ID[ui.selected_map_id] || V14_EXPLORER_MAPS[0];
+        return {
+          success: true,
+          step: 'food_craft_only',
+          needs_buy: false,
+          craft_only: true,
+          has_food: false,
+          selected_food_id: null,
+          selected_map_id: mapDef.map_id,
+          selected_duration: Number(ui.selected_duration || 2),
+          title: `${em(foodId)} CHƯA SỞ HỮU CÁ NƯỚNG HOÀNG KIM`,
+          description: [
+            `• Trong túi của bạn hiện đang có ${em(foodId)} **Cá Nướng Hoàng Kim ×0**!`,
+            `• **Công Dụng:** ${EXPLORER_FOOD_EFFECTS[foodId].label}`,
+            `• **Nguồn Chế Biến:** Chế biến trực tiếp từ cá tươi tại **Tiên Trù \`/cauca\`** *(không bán bằng Linh Thạch)*.`,
+            '',
+            `Hãy ghé \`/cauca\` chế biến hoặc chọn loại lương thảo khác / bấm **[Xuất Phát Không Thức Ăn]**!`,
+          ].join('\n'),
+        };
+      }
       // Tuyệt đối không cho dùng miễn phí nếu chưa có trong túi! Lưu pending_food_id để nút Mua & Dùng Ngay dùng lại
       const ui = await saveUiState(cleanId, { selected_food_id: null, pending_food_id: foodId });
       const mapDef = V14_EXPLORER_MAP_BY_ID[ui.selected_map_id] || V14_EXPLORER_MAPS[0];
@@ -1127,6 +1151,14 @@ export async function buyAndSelectExplorerFood(userId, rawFoodId) {
   }
   if (!EXPLORER_FOOD_EFFECTS[foodId]) {
     return explorerError(400, 'INVALID_FOOD', `${uiEm('ui_warn')} THỨC ĂN KHÔNG HỢP LỆ`, 'Vui lòng chọn đúng loại thức ăn khám phá trước khi mua.');
+  }
+  if (EXPLORER_FOOD_EFFECTS[foodId]?.craftOnly) {
+    return explorerError(
+      400,
+      'CRAFT_ONLY_FOOD',
+      `${em(foodId)} MÓN ĐẶC SẢN TIÊN TRÙ`,
+      `**Cá Nướng Hoàng Kim** chỉ có thể chế biến từ cá tươi tại **Tiên Trù \`/cauca\`**, không bán bằng Linh Thạch!`,
+    );
   }
 
   return withExplorerLock(cleanId, async () => {

@@ -23,11 +23,13 @@ import {
   pickCleanDisplayValue,
 } from './profileService.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
+import { computeAquariumBuffs } from '../data/v22FishingCatalog.js';
 
 const memLuckBuffs = new Map();
 const memDailyFortunes = new Map();
 const memAbsCharmRuns = new Map();
 const memLuckUsers = new Map();
+const memAquariumSlots = new Map();
 let absCharmTestMode = false;
 
 export const AUSPICIOUS_HOURS_VN = [11, 17, 21];
@@ -46,6 +48,7 @@ export function __setLuckTestStore(seedUsers = null) {
   memLuckUsers.clear();
   memLuckBuffs.clear();
   memDailyFortunes.clear();
+  memAquariumSlots.clear();
   if (seedUsers && typeof seedUsers === 'object') {
     for (const [uid, data] of Object.entries(seedUsers)) {
       memLuckUsers.set(String(uid), {
@@ -59,6 +62,9 @@ export function __setLuckTestStore(seedUsers = null) {
       });
       if (data.potion) memLuckBuffs.set(String(uid), { ...data.potion });
       if (data.fortune) memDailyFortunes.set(String(uid), { ...data.fortune });
+      if (Array.isArray(data.aquarium_slots || data.aquariumSlots)) {
+        memAquariumSlots.set(String(uid), [...(data.aquarium_slots || data.aquariumSlots)]);
+      }
     }
   }
 }
@@ -332,14 +338,33 @@ async function getUserLuckProfileFields(userId) {
   return memLuckUsers.get(cleanId) || null;
 }
 
+async function getUserAquariumBuffsSafe(userId) {
+  const cleanId = sanitizeUserId(userId);
+  if (!cleanId) return computeAquariumBuffs([]);
+  if (supabase) {
+    try {
+      const { data } = await supabase
+        .from('user_fishing_profiles')
+        .select('aquarium_slots_json')
+        .eq('user_id', cleanId)
+        .maybeSingle();
+      return computeAquariumBuffs(data?.aquarium_slots_json || []);
+    } catch {
+      return computeAquariumBuffs([]);
+    }
+  }
+  return computeAquariumBuffs(memAquariumSlots.get(cleanId) || []);
+}
+
 /**
- * Tổng hợp Buff Luck & Khí Vận đang có hiệu lực cho 1 user (5 nguồn Luck đồng bộ toàn server)
+ * Tổng hợp Buff Luck & Khí Vận đang có hiệu lực cho 1 user (6 nguồn Luck đồng bộ toàn server, kèm Bể Thủy Cung /cauca)
  */
 export async function getEffectiveLuckAndFortune(userId, now = new Date()) {
-  const [potion, fortune, userRow] = await Promise.all([
+  const [potion, fortune, userRow, aquarium] = await Promise.all([
     getUserLuckBuff(userId),
     getUserDailyFortune(userId, now),
     getUserLuckProfileFields(userId),
+    getUserAquariumBuffsSafe(userId),
   ]);
 
   const todayKey = getVnDateKey(now);
@@ -364,8 +389,13 @@ export async function getEffectiveLuckAndFortune(userId, now = new Date()) {
   );
   const incenseLuckPct = incenseActiveToday ? Number(userRow.incense_luck_pct || 0) : 0;
 
+  const aquariumActiveSlots = Number(aquarium?.activeSlots || 0);
+  const aquariumLuckPct = Number(aquarium?.luckPct || 0);
+  const aquariumExpPct = Number(aquarium?.expPct || 0);
+  const aquariumSeafoodShopPct = Number(aquarium?.seafoodShopPct || 0);
+
   const cfg = getRuntimeConfig('luck');
-  const nonPotionLuckPct = fortuneLuckPct + dailyStreakLuckPct + auspiciousHourLuckPct + incenseLuckPct;
+  const nonPotionLuckPct = fortuneLuckPct + dailyStreakLuckPct + auspiciousHourLuckPct + incenseLuckPct + aquariumLuckPct;
   let totalLuckPct = potionLuckPct + nonPotionLuckPct;
   const maxLuckPctCap = Number(cfg.maxLuckPctCap ?? 0);
   if (maxLuckPctCap > 0) {
@@ -394,6 +424,10 @@ export async function getEffectiveLuckAndFortune(userId, now = new Date()) {
     incenseActiveToday,
     incenseDate: incenseActiveToday ? userRow.incense_date : null,
     incenseLuckPct,
+    aquariumActiveSlots,
+    aquariumLuckPct,
+    aquariumExpPct,
+    aquariumSeafoodShopPct,
     nonPotionLuckPct,
     totalLuckPct,
     luckMultiplier,
@@ -423,6 +457,9 @@ export function formatLuckSummaryLines(luckInfo = {}, { compact = false } = {}) 
   }
   if (Number(luckInfo.incenseLuckPct || 0) > 0) {
     parts.push(`${incense} Linh Hương **+${luckInfo.incenseLuckPct}%**`);
+  }
+  if (Number(luckInfo.aquariumLuckPct || 0) > 0) {
+    parts.push(`${em('fish_p1_nguyet_anh_cam_ly', spark)} Thủy Cung **+${luckInfo.aquariumLuckPct}%** *(${Number(luckInfo.aquariumActiveSlots || luckInfo.aquariumLuckPct)}/6 ô)*`);
   }
 
   if (compact) {

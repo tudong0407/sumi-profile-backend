@@ -1514,21 +1514,21 @@ describe('Wave 2 Track 1 Audit Fixes — Edge Security, CORS, Read-Only Service 
       }]));
       assert.equal(verifyWikiManifestParity(manifest, dataDir).ok, true);
 
-      // Build synthetic 6 HTML routes + 11 JSONs to test verifyLiveWikiPagesDeployment
+      // Build synthetic 7 HTML routes + 12 JSONs to test verifyLiveWikiPagesDeployment
       const dataHash = 'deadbeef';
       const cssHash = '11223344';
       const jsHash = '55667788';
       const jsonFiles = [
         'meta_icons.json', 'pets.json', 'equipment.json', 'domains.json',
         'quanli_shops.json', 'pets_tastes.json', 'guides.json', 'glossary.json',
-        'commands.json', 'roles_cosmetics.json', 'changelogs.json',
+        'commands.json', 'roles_cosmetics.json', 'changelogs.json', 'fishing.json',
       ];
       for (const jf of jsonFiles) {
         fs.writeFileSync(path.join(dataDir, jf), '{}');
       }
       const makeHtml = (rel) => `<meta name="sumi-wiki-v" content="${dataHash}"><link rel="stylesheet" href="${rel}styles.css?v=${cssHash}"><script src="${rel}app.js?v=${jsHash}"></script>`;
       fs.writeFileSync(path.join(tmpDir, 'index.html'), makeHtml('./'));
-      for (const sub of ['guides', 'glossary', 'commands', 'quanli', 'me']) {
+      for (const sub of ['guides', 'glossary', 'commands', 'quanli', 'cauca', 'me']) {
         fs.mkdirSync(path.join(tmpDir, sub), { recursive: true });
         fs.writeFileSync(path.join(tmpDir, sub, 'index.html'), makeHtml('../'));
       }
@@ -1538,7 +1538,7 @@ describe('Wave 2 Track 1 Audit Fixes — Edge Security, CORS, Read-Only Service 
         seenUrls.push(String(u));
         const p = new URL(u).pathname;
         if (p === '/') return new Response(makeHtml('./'), { status: 200 });
-        if (/^\/(guides|glossary|commands|quanli|me)\/$/.test(p)) return new Response(makeHtml('../'), { status: 200 });
+        if (/^\/(guides|glossary|commands|quanli|cauca|me)\/$/.test(p)) return new Response(makeHtml('../'), { status: 200 });
         if (p === '/styles.css' || p === '/app.js' || p.startsWith('/data/')) return new Response('{}', { status: 200 });
         return new Response('404', { status: 404 });
       };
@@ -1549,8 +1549,9 @@ describe('Wave 2 Track 1 Audit Fixes — Edge Security, CORS, Read-Only Service 
         dataDir,
       });
       assert.equal(liveRes.ok, true);
-      assert.equal(liveRes.htmlChecked, 6);
-      assert.equal(liveRes.jsonChecked, 11);
+      assert.equal(liveRes.htmlChecked, 7);
+      assert.equal(liveRes.jsonChecked, 12);
+      assert.ok(seenUrls.includes(`https://wiki.thodong.com/cauca/`));
       assert.ok(seenUrls.includes(`https://wiki.thodong.com/me/`));
       assert.ok(seenUrls.includes(`https://wiki.thodong.com/styles.css?v=${cssHash}`));
       assert.ok(seenUrls.includes(`https://wiki.thodong.com/app.js?v=${jsHash}`));

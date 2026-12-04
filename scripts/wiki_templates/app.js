@@ -8,10 +8,11 @@ const STATE = {
   domains: [],
   quanli: null,
   tastes: [],
+  fishing: null,
   tab: 'pets',
   domKind: '',
-  limits: { pets: 36, equipment: 36, domains: 36, tastes: 36 },
-  filtered: { pets: [], equipment: [], domains: [], tastes: [] },
+  limits: { pets: 36, equipment: 36, domains: 36, tastes: 36, fish: 40 },
+  filtered: { pets: [], equipment: [], domains: [], tastes: [], fish: [] },
   modal: { open: false, kind: null, id: null, form: 'base', frameOverlay: true },
   cmp: { aId: 'hong_mong_cuu_vy_tien', bId: 'bach_de_kiem_ho_quan', aForm: 'hn', bForm: 'hn' },
   fetching: {},
@@ -25,6 +26,7 @@ const STATE = {
   qlLiveMeta: null,
   qlCountdownTimer: null,
   qlRefreshedAtZero: false,
+  userPickedSeasonManually: false,
   meTab: 'farm',
   portalRefreshers: {},
 };
@@ -33,6 +35,7 @@ const RARITY_ORDER = {
   supreme: 7,
   hon_nguyen: 6,
   evolved_supreme: 5,
+  sovereign: 5,
   unique_supreme: 4,
   mythic: 3,
   epic: 2,
@@ -260,16 +263,18 @@ function renderTierPill(rarityKey, labelOverride) {
     epic: 'Tiên Phẩm',
     mythic: 'Thần Thoại',
     unique_supreme: 'Tối Thượng',
+    sovereign: 'Vương Giả',
     evolved_supreme: 'Chân Thần',
     hon_nguyen: 'Hồn Nguyên',
     supreme: 'Độc Bản Fuyumi',
   };
   const label = labelOverride || labels[key] || 'Phàm Phẩm';
-  const url = STATE.icons?.tiers?.[key] || STATE.icons?.tiers?.common;
+  const tierKeyForIcon = key === 'sovereign' ? 'unique_supreme' : key;
+  const url = STATE.icons?.tiers?.[tierKeyForIcon] || STATE.icons?.tiers?.common;
   const icon = url
     ? `<img class="pill-ic" src="${esc(url)}" alt="" loading="lazy">`
     : '';
-  return `<span class="pill rar-${esc(key)}">${icon}<span>${esc(label)}</span></span>`;
+  return `<span class="pill rar-${esc(key === 'sovereign' ? 'unique_supreme' : key)}">${icon}<span>${esc(label)}</span></span>`;
 }
 
 function renderLtIcon() {
@@ -463,7 +468,7 @@ function initCursorLightTrail() {
 
 /* ---------- Data Loading (Split JSON + Idle Prefetch) ---------- */
 function dataBase() {
-  return (document.body?.dataset?.portalPage || location.pathname.includes('/quanli') || location.pathname.includes('/me'))
+  return (document.body?.dataset?.portalPage || location.pathname.includes('/quanli') || location.pathname.includes('/cauca') || location.pathname.includes('/me'))
     ? '../data/'
     : './data/';
 }
@@ -471,6 +476,18 @@ function dataBase() {
 function getOwnBadge(kind, item) {
   const ownedMap = STATE.me?.codex?.owned;
   if (!ownedMap) return null;
+  if (kind === 'fish') {
+    const entry = ownedMap.fish?.[item.fish_id];
+    if (entry?.owned) {
+      const kg = Number(entry.best_weight_kg || 0);
+      return {
+        owned: true,
+        label: kg > 0 ? `[Đã Câu • ${kg.toFixed(2)}kg]` : '[Đã Câu]',
+        cls: 'own-yes',
+      };
+    }
+    return { owned: false, label: '[Chưa Câu]', cls: 'own-no' };
+  }
   if (kind === 'pet') {
     const entry = ownedMap.pets?.[item.pet_type];
     if (entry?.is_hon_nguyen) return { owned: true, label: '[Hồn Nguyên]', cls: 'own-hn' };
@@ -626,6 +643,28 @@ async function ensureQuanli() {
     ...t,
     _blob: normText([t.pet_type, t.pet_name, t.species_label, t.element].join(' ')),
   }));
+}
+
+async function ensureFishing() {
+  if (STATE.fishing) return STATE.fishing;
+  const data = await fetchJsonOnce('fishing', 'fishing.json');
+  data.fish = (data.fish || []).map((f) => ({
+    ...f,
+    _blob: normText(
+      [
+        f.fish_id,
+        f.name,
+        f.ground_name,
+        f.season_label,
+        f.rarity_label,
+        f.preferred_tension_label,
+        (f.taste_labels || []).join(' '),
+        f.desc,
+      ].join(' ')
+    ),
+  }));
+  STATE.fishing = data;
+  return STATE.fishing;
 }
 
 /* ---------- Main Wiki Rendering & Filters ---------- */
@@ -1802,16 +1841,33 @@ function renderQuanli() {
   const merchantFrames = topFrames || STATE.quanli.merchant_frames || [];
   const souvenirs = topSouvenirs || economy.souvenirs || [];
   const weeklyTrends = topTrends || economy.weekly_trends || [];
+  const activeShifts = STATE.quanli.active_shifts || economy.active_shifts || null;
 
-  // 0. Live Current Season + Weekly Trend Banner (+ non-blocking live-meta sync)
+  // 1. Unified Illustrated Season Hero Card (Live Season + Countdown + Weekly Trend + 4-Season Tabs)
+  let userPickedSeasonManually = false;
+  STATE.userPickedSeasonManually = false;
   let activeSeasonId = getCurrentVnSeasonId();
-  let userPickedSeason = false;
-  const liveBannerEl = document.getElementById('ql-live-banner');
-  const drawLiveBanner = (liveMeta = null) => {
-    if (!liveBannerEl) return;
-    const seasonObj = liveMeta?.season
-      || seasons.find((s) => s.season_id === getCurrentVnSeasonId())
-      || seasons[0];
+  const sTabs = document.getElementById('ql-season-tabs');
+  const sBanner = document.getElementById('ql-season-banner');
+
+  const resolveLiveSeasonId = (liveMeta = null) => {
+    const rawOv = liveMeta?.season_override;
+    if (rawOv && rawOv !== 'auto' && seasons.some((x) => x.season_id === rawOv)) {
+      return rawOv;
+    }
+    if (liveMeta?.season?.season_id && seasons.some((x) => x.season_id === liveMeta.season.season_id)) {
+      return liveMeta.season.season_id;
+    }
+    return getCurrentVnSeasonId();
+  };
+
+  const drawSeasonHero = (liveMeta = STATE.qlLiveMeta) => {
+    const liveSeasonId = resolveLiveSeasonId(liveMeta);
+    if (!userPickedSeasonManually) {
+      activeSeasonId = liveSeasonId;
+    }
+    const se = seasons.find((x) => x.season_id === activeSeasonId) || seasons[0];
+    const liveSeasonObj = seasons.find((x) => x.season_id === liveSeasonId) || seasons[0];
     const trendObj = liveMeta?.weekly_hot_trend
       || getCurrentWeeklyTrendClient(weeklyTrends)
       || weeklyTrends[0];
@@ -1825,29 +1881,66 @@ function renderQuanli() {
     const boostedNames = (trendObj?.boosted_shops || [])
       .map((id) => shopNameMap[id]?.short_name || shopNameMap[id]?.name || id)
       .join(', ');
+    const isViewingLiveSeason = se.season_id === liveSeasonId;
 
-    liveBannerEl.innerHTML = `
-      <div class="ql-live-top">
-        <div>
-          <span class="ql-live-badge ${override ? 'is-override' : ''}">${override ? 'Đang kích hoạt Season Override (Admin)' : `Chu kỳ Tuần ISO ${esc(weekKey)} (UTC+7)`}</span>
-          <h2 style="margin:6px 0 2px;font-size:18px;font-family:var(--font-display)">Mùa Hiện Tại: ${esc(seasonObj?.name || activeSeasonId)}</h2>
-        </div>
-        <div class="ql-live-box ql-live-countdown-box">
-          <span>Đổi mùa &amp; Xu hướng tuần sau</span>
-          <strong class="ql-countdown" id="ql-live-countdown">${esc(fmtCountdownMs(deadlineMs - Date.now()))}</strong>
-        </div>
-      </div>
-      <div class="ql-live-grid">
-        <div class="ql-live-box">
-          <strong>Xu Hướng Tuần: ${esc(trendObj?.name || 'Đang cập nhật')}</strong>
-          <div>+18% LT &bull; +10% Khách &bull; +3% VIP cho: <strong>${esc(boostedNames || 'Chợ Phố')}</strong></div>
-        </div>
-        <div class="ql-live-box">
-          <strong>Đặc Quyền Mùa (${esc(seasonObj?.short_name || '')})</strong>
-          <div>${esc(seasonObj?.desc || '')}</div>
-        </div>
-      </div>
-    `;
+    if (sTabs) {
+      sTabs.innerHTML = seasons
+        .map((x) => {
+          const isCurLive = x.season_id === liveSeasonId;
+          return `<button type="button" class="kind-pill ${x.season_id === se.season_id ? 'active' : ''}" data-se="${esc(x.season_id)}">${esc(x.short_name)}${isCurLive ? '<span class="ql-cur-season-pill">Mùa Hiện Tại</span>' : ''}</button>`;
+        })
+        .join('');
+      sTabs.querySelectorAll('button').forEach((b) => {
+        b.onclick = () => {
+          userPickedSeasonManually = true;
+          STATE.userPickedSeasonManually = true;
+          activeSeasonId = b.dataset.se;
+          drawSeasonHero(STATE.qlLiveMeta);
+        };
+      });
+    }
+
+    const hotShops = [...shops]
+      .sort((a, b) => (b.seasons?.[se.season_id] || 1) - (a.seasons?.[se.season_id] || 1))
+      .slice(0, 4);
+
+    if (sBanner) {
+      sBanner.innerHTML = `
+        <div class="season-banner-card is-unified-hero" data-active-season="${esc(se.season_id)}" data-live-season="${esc(liveSeasonId)}">
+          <div class="season-banner-media">
+            <img class="season-banner-img" src="${esc(se.banner_url)}" alt="${esc(se.name)}">
+            <div class="season-hero-float-badges">
+              ${isViewingLiveSeason
+                ? '<span class="ql-hero-gold-badge">Mùa Hiện Tại &bull; Đang diễn ra</span>'
+                : `<span class="ql-live-badge">Đang tra cứu: ${esc(se.short_name)} (Mùa hiện tại: ${esc(liveSeasonObj?.short_name || liveSeasonId)})</span>`}
+              <span class="ql-live-badge ${override ? 'is-override' : ''}">${override ? 'Đang kích hoạt Season Override (Admin)' : `Chu kỳ Tuần ISO ${esc(weekKey)} (UTC+7)`}</span>
+            </div>
+          </div>
+          <div class="season-banner-overlay">
+            <div class="season-hero-head">
+              <div>
+                <h3 style="margin:0 0 6px;font-family:var(--font-display)">${esc(se.name)}</h3>
+                <p style="margin:0;color:var(--text-secondary);font-size:13.5px">${esc(se.desc)}</p>
+              </div>
+              <div class="ql-live-box ql-live-countdown-box">
+                <span>Đổi mùa &amp; Xu hướng tuần sau</span>
+                <strong class="ql-countdown" id="ql-live-countdown">${esc(fmtCountdownMs(deadlineMs - Date.now()))}</strong>
+              </div>
+            </div>
+            <div class="season-hero-trend-strip">
+              <div>
+                <strong>Xu Hướng Tuần Hiện Tại: ${esc(trendObj?.name || 'Đang cập nhật')}</strong>
+                <div style="font-size:13px;color:var(--text-secondary)">+18% LT &bull; +10% Khách &bull; +3% VIP cho: <strong style="color:#fde68a">${esc(boostedNames || 'Chợ Phố')}</strong></div>
+              </div>
+              <span class="pill rar-mythic"><span>Đỉnh Mùa ${esc(se.short_name)}</span></span>
+            </div>
+            <div class="chip-link-row">
+              ${hotShops.map((sh) => `<span class="chip-link"><img src="${esc(sh.icon_url)}" alt=""><span>${esc(sh.name)} (${Number(sh.seasons?.[se.season_id] || 1).toFixed(2)}x)</span></span>`).join('')}
+            </div>
+          </div>
+        </div>`;
+    }
+
     if (STATE.qlCountdownTimer) clearInterval(STATE.qlCountdownTimer);
     STATE.qlCountdownTimer = setInterval(() => {
       const cdEl = document.getElementById('ql-live-countdown');
@@ -1864,17 +1957,43 @@ function renderQuanli() {
           .then((fresh) => {
             if (!fresh?.ok) return;
             STATE.qlLiveMeta = fresh;
-            if (!userPickedSeason && fresh.season?.season_id) {
-              activeSeasonId = fresh.season.season_id;
-              drawSeason();
-            }
-            drawLiveBanner(fresh);
+            drawSeasonHero(fresh);
           })
           .catch(() => {});
       }
     }, 1000);
   };
-  drawLiveBanner(null);
+  drawSeasonHero(null);
+
+  // 1B. « Ca Trực Vàng Chủ Quán » (6 Ca/Ngày • 30p CD) & Tiên Trù /cauca Synergy
+  const shiftsEl = document.getElementById('ql-active-shifts');
+  if (shiftsEl && activeShifts) {
+    const shiftRows = activeShifts.shifts || [];
+    shiftsEl.innerHTML = `
+      <p class="portal-muted" style="margin-top:0">Mỗi ngày Chủ Quán có tối đa <strong>${activeShifts.max_shifts_per_day || 6} Ca Trực Vàng</strong> (hồi chiêu <strong>${activeShifts.cooldown_minutes || 30} phút</strong>/ca, khóa phiên chống tải lại gian lận) ngay tại hàng nút dưới cùng của lệnh <code>/quanli</code>:</p>
+      <div class="ql-shifts-grid">
+        ${shiftRows.map((sh) => `
+          <div class="ql-shift-card">
+            <div class="ql-shift-head">
+              ${sh.icon_url ? `<img class="ql-shift-icon" src="${esc(sh.icon_url)}" alt="${esc(sh.name)}" loading="lazy">` : ''}
+              <div>
+                <strong style="display:block;font-size:15px">${esc(sh.name)}</strong>
+                <span style="font-size:12px;color:#fde68a">${esc(sh.cost_label || '')}</span>
+              </div>
+            </div>
+            <p class="portal-muted" style="margin:0;font-size:13px">${esc(sh.effect_summary || '')}</p>
+          </div>
+        `).join('')}
+      </div>
+      <div class="ql-synergy-callout">
+        ${activeShifts.synergy_dish_url ? `<img src="${esc(activeShifts.synergy_dish_url)}" alt="Hộp Tiếp Tế Tiên Ngư 24h" loading="lazy">` : ''}
+        <div>
+          <strong style="color:#fde68a">Liên Thông Tiên Trù <a class="portal-link" href="../cauca/">/cauca</a> &rarr; Phố Thương Mại /quanli:</strong>
+          <div style="font-size:13px;color:var(--text-secondary);margin-top:3px">${esc(activeShifts.synergy_summary || '')}</div>
+        </div>
+      </div>
+    `;
+  }
 
   // 0A. Maintenance 5-Tier Table & Pet Wallet 10p Free Refund Rules
   const maintEl = document.getElementById('ql-maintenance-table');
@@ -1954,43 +2073,13 @@ function renderQuanli() {
     costsEl.innerHTML = `<div class="ql-costs-grid">${slotsHtml}${upgradeHtml}</div>`;
   }
 
-  // 1. Seasons
-  const sTabs = document.getElementById('ql-season-tabs');
-  const sBanner = document.getElementById('ql-season-banner');
-  const drawSeason = () => {
-    const se = seasons.find((x) => x.season_id === activeSeasonId) || seasons[0];
-    sTabs.innerHTML = seasons
-      .map((x) => `<button type="button" class="kind-pill ${x.season_id === se.season_id ? 'active' : ''}" data-se="${esc(x.season_id)}">${esc(x.short_name)}</button>`)
-      .join('');
-    sTabs.querySelectorAll('button').forEach((b) => {
-      b.onclick = () => { userPickedSeason = true; activeSeasonId = b.dataset.se; drawSeason(); };
-    });
-    const hotShops = [...shops].sort((a, b) => (b.seasons?.[se.season_id] || 1) - (a.seasons?.[se.season_id] || 1)).slice(0, 4);
-    sBanner.innerHTML = `
-      <div class="season-banner-card">
-        <img class="season-banner-img" src="${esc(se.banner_url)}" alt="${esc(se.name)}">
-        <div class="season-banner-overlay">
-          <h3 style="margin:0 0 6px;font-family:var(--font-display)">${esc(se.name)}</h3>
-          <p style="margin:0 0 10px;color:var(--text-secondary);font-size:13.5px">${esc(se.desc)}</p>
-          <div class="chip-link-row">
-            ${hotShops.map((sh) => `<span class="chip-link"><img src="${esc(sh.icon_url)}" alt=""><span>${esc(sh.name)} (${Number(sh.seasons?.[se.season_id] || 1).toFixed(2)}x)</span></span>`).join('')}
-          </div>
-        </div>
-      </div>`;
-  };
-  drawSeason();
-
   // Live API check for /api/quanli/live-meta (graceful offline fallback)
   fetch(`${API_BASE}/api/quanli/live-meta`)
     .then((r) => (r.ok ? r.json() : null))
     .then((live) => {
       if (!live?.ok) return;
       STATE.qlLiveMeta = live;
-      if (!userPickedSeason && live.season?.season_id) {
-        activeSeasonId = live.season.season_id;
-        drawSeason();
-      }
-      drawLiveBanner(live);
+      drawSeasonHero(live);
     })
     .catch(() => {});
 
@@ -2237,9 +2326,317 @@ function renderQuanli() {
   calcRoi();
 }
 
+/* ---------- /cauca/ Page (Tiên Hồ Thùy Điếu) ---------- */
+function getClientFishingGoldenStatus(goldenHours = [11, 17, 21]) {
+  const vnNow = new Date(Date.now() + 7 * 3600000);
+  const h = vnNow.getUTCHours();
+  const m = vnNow.getUTCMinutes();
+  const isActive = goldenHours.includes(h);
+  const nextH = goldenHours.find((x) => x > h) ?? goldenHours[0];
+  return {
+    isActive,
+    hour: h,
+    remainMin: isActive ? Math.max(1, 60 - m) : 0,
+    nextLabel: `${String(nextH).padStart(2, '0')}:00${nextH > h ? ' hôm nay' : ' ngày mai'}`,
+  };
+}
+
+function renderCaucaPage() {
+  const fData = STATE.fishing;
+  if (!fData) return;
+
+  const rules = fData.rules || {};
+  const golden = getClientFishingGoldenStatus(rules.golden_hours_vn || [11, 17, 21]);
+  const heroEl = document.getElementById('cauca-hero');
+  if (heroEl) {
+    heroEl.innerHTML = `
+      <div class="fishing-hero-card">
+        <img class="fishing-hero-img" src="${esc(fData.banner_url)}" alt="Tiên Hồ Thùy Điếu /cauca">
+        <div class="fishing-hero-body">
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+            <span class="ql-hero-gold-badge">Tiên Hồ Thùy Điếu &bull; /cauca (Ver 2.2)</span>
+            <span class="ql-live-badge ${golden.isActive ? 'is-override' : ''}">
+              ${golden.isActive
+                ? `Đang Triều Cường Giờ Hoàng Đạo (${String(golden.hour).padStart(2, '0')}h UTC+7 • còn ${golden.remainMin}p): +15% Cân Nặng & x1.5 Thủy Quái`
+                : `Khung Triều Cường: 11h • 17h • 21h UTC+7 (Kế tiếp: ${esc(golden.nextLabel)})`}
+            </span>
+          </div>
+          <h1 style="margin:4px 0 0;font-family:var(--font-display)">Hệ Sinh Thái Câu Cá, Hải Vương &amp; Tiên Trù</h1>
+          <p style="margin:0;color:var(--text-secondary);font-size:14px">Khám phá 7 Ngư Trường theo Cảnh Giới, sưu tập trọn bộ Ngư Phổ 40 loài cá (28 loài cố định + 12 đặc sản 4 Mùa khớp Phố <a class="portal-link" href="../quanli/">/quanli</a>), khắc lực căng 2 bước, chinh phục 6 Thủy Quái Hải Vương an toàn và chế biến 5 món Tiên Trù.</p>
+          <div class="fishing-kpi-row">
+            <div class="fishing-kpi"><span>Lượt Câu Chủ Động</span><strong>${rules.daily_casts || 15} lượt / ngày (+20% kg khi khắc chuẩn)</strong></div>
+            <div class="fishing-kpi"><span>Ngư Lung Tự Động</span><strong>${rules.daily_traps || 2} lồng / ngày (${rules.trap_duration_hours || 6} giờ / lồng)</strong></div>
+            <div class="fishing-kpi"><span>Trần Cứng Chợ Cá</span><strong>${fmtNum(rules.market_lt_hard_cap || 1200)} LT / ngày (Sau mọi buff)</strong></div>
+            <div class="fishing-kpi"><span>Bể Thủy Cung (6 Ô)</span><strong>+6% EXP &bull; +6% Luck &bull; +6% Hải Sản (0% PvP)</strong></div>
+          </div>
+          <p class="portal-muted" style="margin:0;font-size:12.5px">${esc(rules.market_overflow_rule || '')}</p>
+        </div>
+      </div>
+    `;
+  }
+
+  // 1. 7 Grounds
+  const groundsEl = document.getElementById('cauca-grounds');
+  if (groundsEl) {
+    groundsEl.innerHTML = (fData.grounds || []).map((g) => `
+      <article class="portal-card">
+        <div class="portal-card-head">
+          <h3>Hồ ${g.order}: ${esc(g.name)}</h3>
+          ${renderElementPill(g.element)}
+        </div>
+        <div class="portal-tags" style="margin:6px 0">
+          <span>Yêu cầu: Lv.${g.min_level}+</span>
+          <span>Cần Câu: Bậc ${g.min_rod_tier}+</span>
+          <span>Cá bản địa: ${g.resident_fish_count} loài</span>
+          ${g.boss_name ? `<span>Hải Vương: ${esc(g.boss_name)} (${g.base_boss_chance_pct}%)</span>` : '<span>Hồ An Toàn Tân Thủ</span>'}
+        </div>
+        <p class="portal-muted" style="margin:4px 0 0">${esc(g.desc)}</p>
+      </article>
+    `).join('');
+  }
+
+  // 2. Tools, 6 Rods & 4 Baits
+  const toolsEl = document.getElementById('cauca-tools');
+  if (toolsEl && fData.tools) {
+    const toolItems = [fData.tools.ngu_lung, fData.tools.ngu_phu, fData.frame_reward && {
+      name: `Khung Danh Giá: ${fData.frame_reward.name}`,
+      desc: `Rớt trực tiếp 2.5% khi chiến thắng Thủy Quái Hải Vương (${fData.frame_reward.buff_label}).`,
+      image_url: fData.frame_reward.image_url,
+    }].filter(Boolean);
+    toolsEl.innerHTML = toolItems.map((t) => `
+      <article class="portal-card fishing-gear-card">
+        <img class="fishing-gear-thumb" src="${esc(t.image_url)}" alt="${esc(t.name)}" loading="lazy">
+        <div>
+          <strong style="display:block;font-size:15px">${esc(t.name)}</strong>
+          <p class="portal-muted" style="margin:4px 0 0;font-size:13px">${esc(t.desc)}</p>
+        </div>
+      </article>
+    `).join('');
+  }
+
+  const rodsEl = document.getElementById('cauca-rods');
+  if (rodsEl) {
+    rodsEl.innerHTML = (fData.rods || []).map((r) => {
+      const costText = r.cost_ngu_phu === 0 && r.cost_boss_scales === 0
+        ? 'Tặng miễn phí khởi đầu'
+        : `${fmtNum(r.cost_ngu_phu)} Ngư Phù${r.cost_boss_scales ? ` + ${r.cost_boss_scales} Vảy Hải Vương` : ''}`;
+      return `
+        <article class="portal-card fishing-gear-card">
+          <img class="fishing-gear-thumb" src="${esc(r.image_url)}" alt="${esc(r.name)}" loading="lazy">
+          <div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+              <strong>Bậc ${r.tier}: ${esc(r.name)}</strong>
+              ${renderTierPill(r.rarity_key, r.rarity_label)}
+            </div>
+            <div class="portal-tags" style="margin:5px 0">
+              <span>Chi phí: ${esc(costText)}</span>
+              <span>+${r.weight_bonus_pct}% Cân nặng</span>
+              <span>+${r.rare_bonus_pct}% Cá hiếm</span>
+              <span>+${r.boss_power_bonus_pct}% Uy áp Boss</span>
+            </div>
+            <p class="portal-muted" style="margin:0;font-size:12.5px">${esc(r.desc)}</p>
+          </div>
+        </article>`;
+    }).join('');
+  }
+
+  const baitsEl = document.getElementById('cauca-baits');
+  if (baitsEl) {
+    baitsEl.innerHTML = (fData.baits || []).map((b) => {
+      const costParts = [];
+      if (b.is_free) costParts.push(`Miễn phí ${b.daily_free_casts || 15} lượt/ngày`);
+      if (b.cost_ngu_phu) costParts.push(`${fmtNum(b.cost_ngu_phu)} Ngư Phù`);
+      if (b.cost_farm_essence) costParts.push(`hoặc ${fmtNum(b.cost_farm_essence)} Linh Quả /farm`);
+      return `
+        <article class="portal-card fishing-gear-card">
+          <img class="fishing-gear-thumb" src="${esc(b.image_url)}" alt="${esc(b.name)}" loading="lazy">
+          <div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+              <strong>${esc(b.name)}</strong>
+              ${renderTierPill(b.rarity_key, b.rarity_label)}
+            </div>
+            <div class="portal-tags" style="margin:5px 0">
+              <span>${esc(costParts.join(' '))}</span>
+              ${b.daily_buy_limit ? `<span>Giới hạn: ${b.daily_buy_limit}/ngày</span>` : ''}
+              ${b.rare_bonus_pct ? `<span>+${b.rare_bonus_pct}% Cá hiếm</span>` : ''}
+              ${b.weight_bonus_pct ? `<span>+${b.weight_bonus_pct}% Cân nặng</span>` : ''}
+              ${b.boss_chance_max_pct ? `<span>Dụ Hải Vương: ${b.boss_chance_min_pct}–${b.boss_chance_max_pct}%</span>` : ''}
+            </div>
+            <p class="portal-muted" style="margin:0;font-size:12.5px">${esc(b.desc)}</p>
+          </div>
+        </article>`;
+    }).join('');
+  }
+
+  // 3. 40-Fish Searchable / Filterable Ngư Phổ
+  const qInput = document.getElementById('fish-q');
+  const gSel = document.getElementById('fish-ground');
+  const rSel = document.getElementById('fish-rar');
+  const tSel = document.getElementById('fish-tension');
+  const fishGrid = document.getElementById('fish-grid');
+
+  const drawFishDex = () => {
+    if (!fishGrid) return;
+    const allFish = fData.fish || [];
+    const qTokens = normText(qInput?.value || '').split(' ').filter(Boolean);
+    const gVal = gSel?.value || '';
+    const rVal = rSel?.value || '';
+    const tVal = tSel?.value || '';
+
+    const rows = allFish.filter((f) => {
+      if (qTokens.length && !qTokens.every((tk) => f._blob.includes(tk))) return false;
+      if (gVal) {
+        if (gVal.startsWith('season:')) {
+          if (f.season_id !== gVal.slice(7)) return false;
+        } else if (f.ground_id !== gVal) {
+          return false;
+        }
+      }
+      if (rVal && f.rarity_key !== rVal) return false;
+      if (tVal && f.preferred_tension !== tVal) return false;
+      return true;
+    });
+
+    const chips = [];
+    if (qTokens.length) chips.push({ label: `Tìm: "${qInput.value.trim()}"`, clear: () => { qInput.value = ''; drawFishDex(); } });
+    if (gVal) chips.push({ label: gSel.selectedOptions[0]?.textContent || gVal, clear: () => { gSel.value = ''; drawFishDex(); } });
+    if (rVal) chips.push({ label: rSel.selectedOptions[0]?.textContent || rVal, clear: () => { rSel.value = ''; drawFishDex(); } });
+    if (tVal) chips.push({ label: `Nhịp: ${tSel.selectedOptions[0]?.textContent || tVal}`, clear: () => { tSel.value = ''; drawFishDex(); } });
+
+    renderSummary('fish-summary', rows.length, rows.length, allFish.length, chips, () => {
+      if (qInput) qInput.value = '';
+      if (gSel) gSel.value = '';
+      if (rSel) rSel.value = '';
+      if (tSel) tSel.value = '';
+      drawFishDex();
+    });
+
+    if (!rows.length) {
+      fishGrid.innerHTML = '<div class="empty-state">Không tìm thấy loài cá phù hợp bộ lọc hiện tại.</div>';
+      return;
+    }
+
+    fishGrid.innerHTML = rows.map((f) => {
+      const originLabel = f.is_seasonal
+        ? `Đặc Sản ${f.season_label || f.season_id}`
+        : `Hồ ${f.ground_order || ''}: ${f.ground_name || f.ground_id}`;
+      return `
+        <article class="card" data-zoom-fish="${esc(f.image_url)}" data-zoom-title="${esc(f.name)}">
+          <div class="card-top">
+            <div class="card-top-row1">
+              <div class="card-top-left"><span class="pill"><span>${esc(originLabel)}</span></span></div>
+              <div class="card-top-right"><span class="cap-pill cap-evo">${esc(f.preferred_tension_label)}</span></div>
+            </div>
+            <div class="card-top-row2">${renderTierPill(f.rarity_key, f.rarity_label)}</div>
+          </div>
+          <div class="card-stage is-loading">
+            <img class="card-art" data-stage-img="1" src="${esc(f.image_url)}" alt="${esc(f.name)}" loading="lazy" decoding="async" width="240" height="240">
+          </div>
+          <h3 class="card-title">${esc(f.name)}</h3>
+          <div class="card-sub"><code>${esc(f.fish_id)}</code></div>
+          ${renderOwnBadgeHtml('fish', f)}
+          <div class="card-stats">
+            <div class="mini-stat"><span>Cân nặng</span><strong>${f.min_kg}–${f.max_kg}kg</strong></div>
+            <div class="mini-stat"><span>Giá gốc</span><strong>${fmtNum(f.base_lt)} LT</strong></div>
+            <div class="mini-stat"><span>Ngư Phù</span><strong>+${fmtNum(f.base_ngu_phu)}</strong></div>
+          </div>
+          <p class="card-dom-line">${esc(f.desc)}</p>
+        </article>`;
+    }).join('');
+
+    bindImageFallback(fishGrid);
+    fishGrid.querySelectorAll('[data-zoom-fish]').forEach((card) => {
+      card.onclick = () => openZoom(card.dataset.zoomFish, card.dataset.zoomTitle);
+    });
+  };
+
+  if (qInput && !qInput.dataset.wired) {
+    qInput.dataset.wired = '1';
+    qInput.addEventListener('input', makeDebounced(drawFishDex));
+    gSel?.addEventListener('change', drawFishDex);
+    rSel?.addEventListener('change', drawFishDex);
+    tSel?.addEventListener('change', drawFishDex);
+    document.getElementById('zoom-close')?.addEventListener('click', closeZoom);
+    document.getElementById('hd-zoom-modal')?.addEventListener('click', (ev) => {
+      if (ev.target.id === 'hd-zoom-modal') closeZoom();
+    });
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') closeZoom();
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') {
+        ev.preventDefault();
+        focusActiveSearchInput();
+      }
+    });
+  }
+  drawFishDex();
+
+  // 4. 6 Sea Bosses
+  const bossesEl = document.getElementById('cauca-bosses');
+  if (bossesEl) {
+    bossesEl.innerHTML = (fData.sea_bosses || []).map((b) => `
+      <article class="portal-card">
+        <div class="portal-card-head">
+          <h3>#${b.order}. ${esc(b.name)}</h3>
+          ${renderElementPill(b.element)}
+        </div>
+        <div class="card-stage is-loading" style="max-width:240px;margin:8px auto;cursor:pointer" data-boss-zoom="${esc(b.image_url)}" data-boss-title="${esc(b.name)}">
+          <img class="card-art" data-stage-img="1" src="${esc(b.image_url)}" alt="${esc(b.name)}" loading="lazy" width="240" height="240">
+        </div>
+        <div class="portal-tags" style="margin:6px 0">
+          <span>Ngự trị: ${esc(b.ground_name)}</span>
+          <span>Lv.${b.level} &bull; ${b.star} Sao [${esc(b.enchant_grade)}]</span>
+          <span>HAX: ${esc(b.hax_skill)}</span>
+          <span>Thất bại An Toàn 100%</span>
+        </div>
+        <p class="portal-muted" style="margin:4px 0"><strong>Chiến lợi phẩm:</strong> +${b.scale_drop} Vảy Hải Vương &bull; +${fmtNum(b.lt_bonus)} LT (trong trần 1.200 LT) &bull; +${fmtNum(b.ngu_phu_bonus)} Ngư Phù${b.golden_fish_name ? ` &bull; Cá Hoàng Kim: ${esc(b.golden_fish_name)}` : ''} &bull; <strong>${b.frame_chance_pct}%</strong> Khung Hải Vương Thùy Điếu &bull; <strong>${b.reset_card_chance_pct}%</strong> Thẻ Tẩy Trần Dung Luyện.</p>
+        <p class="portal-muted" style="margin:4px 0 0;font-size:12.5px">${esc(b.desc)}</p>
+      </article>
+    `).join('');
+    bindImageFallback(bossesEl);
+    bossesEl.querySelectorAll('[data-boss-zoom]').forEach((st) => {
+      st.onclick = () => openZoom(st.dataset.bossZoom, st.dataset.bossTitle);
+    });
+  }
+
+  // 5. Aquarium + 5 Tiên Trù Dishes
+  const aqEl = document.getElementById('cauca-aquarium');
+  if (aqEl && fData.aquarium) {
+    const aq = fData.aquarium;
+    aqEl.innerHTML = `
+      <div class="portal-card">
+        <div class="portal-card-head">
+          <h3>Bể Thủy Cung Tiên Phủ (${aq.max_slots} Ô Trưng Bày)</h3>
+          <span class="portal-badge">Trần Cứng +6% Kinh Tế &bull; 0% Chỉ Số PvP</span>
+        </div>
+        <p class="portal-muted" style="margin:6px 0 0">${esc(aq.summary)}</p>
+      </div>
+    `;
+  }
+
+  const dishesEl = document.getElementById('cauca-dishes');
+  if (dishesEl) {
+    dishesEl.innerHTML = (fData.dishes || []).map((d) => `
+      <article class="portal-card fishing-gear-card">
+        <img class="fishing-gear-thumb" src="${esc(d.image_url)}" alt="${esc(d.name)}" loading="lazy">
+        <div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+            <strong>${esc(d.name)}</strong>
+            ${renderTierPill(d.rarity_key, d.rarity_label)}
+          </div>
+          <div class="portal-tags" style="margin:5px 0">
+            <span>Công thức: ${esc(d.recipe?.label || '')}</span>
+            <span>Tối đa túi: x${d.max_stack || 20}</span>
+          </div>
+          <p class="portal-muted" style="margin:0;font-size:12.5px">${esc(d.desc)}</p>
+        </div>
+      </article>
+    `).join('');
+  }
+}
+
 /* ---------- Discord OAuth2 Auth, Codex % Index & /me/ Dashboard ---------- */
 function getMeHref() {
-  return (document.body?.dataset?.portalPage || location.pathname.includes('/quanli') || location.pathname.includes('/me'))
+  return (document.body?.dataset?.portalPage || location.pathname.includes('/quanli') || location.pathname.includes('/cauca') || location.pathname.includes('/me'))
     ? '../me/'
     : './me/';
 }
@@ -2287,6 +2684,11 @@ const FRIENDLY_CONSUMABLE_NAMES = {
   chan_than_binh_tinh: 'Chân Thần Binh Tinh',
   chan_than_binh_manh: 'Mảnh Chân Thần Binh Tinh',
   unique_forge_reset_card: 'Thẻ Tẩy Trần Dung Luyện',
+  dish_tien_ngu_supply_box: 'Hộp Tiếp Tế Tiên Ngư 24h',
+  dish_linh_ngu_sashimi: 'Đĩa Sashimi Linh Ngư',
+  dish_hoang_kim_ca_nuong: 'Cá Nướng Hoàng Kim',
+  dish_tuyet_lien_hai_sam: 'Canh Hải Sâm Tuyết Liên',
+  item_ngu_linh_chau: 'Ngư Linh Châu',
 };
 
 function prettifySlug(rawId) {
@@ -2383,6 +2785,7 @@ function renderCodexIndexBar() {
     { key: 'domains', label: 'Lãnh Địa' },
     { key: 'frames', label: 'Khung Viền' },
     { key: 'roles', label: 'Roles' },
+    ...(stats.fish ? [{ key: 'fish', label: 'Ngư Phổ' }] : []),
   ];
   bar.innerHTML = `
     <div class="codex-index-head">
@@ -2438,9 +2841,11 @@ async function initWikiAuth() {
           STATE.me = mData;
           STATE.meError = null;
           if (document.body?.dataset?.portalPage === 'me') {
-            Promise.allSettled([ensurePets(), ensureEquipment(), ensureDomains()]).then(() => {
+            Promise.allSettled([ensurePets(), ensureEquipment(), ensureDomains(), ensureFishing()]).then(() => {
               if (document.body?.dataset?.portalPage === 'me' && STATE.me?.ok) renderMePage();
             });
+          } else if (document.body?.dataset?.portalPage === 'cauca' && STATE.fishing) {
+            renderCaucaPage();
           }
         } else {
           STATE.me = null;
@@ -2547,6 +2952,7 @@ function renderMePage() {
     { key: 'explorer', label: 'Thám Hiểm' },
     { key: 'alchemy', label: 'Luyện Đan' },
     { key: 'quanli', label: 'Phố /quanli' },
+    { key: 'fishing', label: 'Câu Cá (/cauca)' },
     { key: 'inventory', label: 'Túi Đồ & Bộ' },
     { key: 'codex', label: '% Index Codex' },
     { key: 'tower', label: 'Cố Vấn Tháp' },
@@ -2690,6 +3096,10 @@ function renderMePage() {
       const gb = ql.guestbook_summary || {};
       const gbMet = gb.unique_count ?? gb.unique_met ?? 0;
       const gbTotal = gb.total_guestbook_slots ?? gb.total ?? 32;
+      const ash = ql.active_shifts || {};
+      const shiftStatus = ash.cooldown_remaining_ms > 0
+        ? `Hồi chiêu còn ${fmtRemainMs(ash.cooldown_remaining_ms)}`
+        : (ash.shifts_remaining > 0 ? `Sẵn sàng (${ash.shifts_remaining}/${ash.max_shifts || 6} ca còn lại)` : 'Đã hết ca hôm nay');
       return `
         <article class="portal-card">
           <div class="portal-card-head">
@@ -2697,6 +3107,7 @@ function renderMePage() {
             <span class="portal-badge">${ql.vacation_mode ? 'Đang Nghỉ Phép (Đóng Băng Hao Mòn)' : 'Đang Kinh Doanh'}</span>
           </div>
           <p class="portal-muted">Điểm Thương Hội: <strong>${fmtNum(ql.merchant_score || 0)}</strong> &bull; Ví Bé: <strong>${fmtNum(ql.pet_wallet_lt || 0)} LT</strong> (Ân hạn 10p: <strong>${fmtNum(ql.grace_free_lt || 0)} LT</strong>) &bull; Quỹ Ví Pet Khóa: <strong>${fmtNum(ql.locked_pet_wallet_lt || 0)} LT</strong> &bull; Sổ Khách Quý: <strong>${gbMet}/${gbTotal}</strong>${gb.permanent_rep_bonus_pct ? ` (+${gb.permanent_rep_bonus_pct}% Rep)` : ''}</p>
+          <p class="portal-muted">Ca Trực Vàng hôm nay: <strong>${ash.shifts_used || 0}/${ash.max_shifts || 6}</strong> (${esc(shiftStatus)})${ash.seafood_supply_active ? ' &bull; <strong style="color:#fde68a">Đang bật Hộp Tiếp Tế Tiên Ngư 24h (+25% LT & +25% VIP)</strong>' : ''}</p>
           <div class="portal-grid">
             ${shops.map((sh) => {
               const supplyLine = sh.supply_active
@@ -2718,6 +3129,53 @@ function renderMePage() {
                 ${recentList.length ? `<p class="portal-muted">Khách gần đây (${sh.recent_visits.length}): ${esc(recentNames)}</p>` : ''}
               </div>`;
             }).join('') || '<p class="portal-muted">Bạn chưa mở ô quán nào trong /quanli.</p>'}
+          </div>
+        </article>`;
+    }
+    if (t === 'fishing') {
+      const fs = me.fishing || {};
+      const aq = fs.aquarium || { active_slots: 0, max_slots: 6, slots: [], buffs: {} };
+      const aqBuffs = aq.buffs || {};
+      const traps = Array.isArray(fs.active_traps) ? fs.active_traps : [];
+      const slotCells = Array.from({ length: aq.max_slots || 6 }, (_, idx) => {
+        const sl = (aq.slots || []).find((x) => Number(x.slot_index) === idx + 1) || (aq.slots || [])[idx] || null;
+        return `
+          <div class="aquarium-slot ${sl ? 'is-filled' : ''}">
+            <div style="font-size:11.5px;color:var(--text-secondary)">Ô Thủy Cung #${idx + 1}</div>
+            <strong style="display:block;margin:4px 0">${esc(sl ? sl.fish_name : 'Đang trống')}</strong>
+            <div style="font-size:12px;color:#fde68a">${sl ? '+1% EXP • +1% Luck • +1% Hải Sản' : 'Thả cá tại /cauca'}</div>
+          </div>`;
+      });
+      return `
+        <article class="portal-card">
+          <div class="portal-card-head">
+            <h3>Tiên Hồ Thùy Điếu (/cauca)</h3>
+            <span class="portal-badge">Cần Bậc ${fs.rod_tier || 1}/6: ${esc(fs.rod_name || 'Thanh Trúc Linh Điếu')}</span>
+          </div>
+          <p class="portal-muted">
+            Ngư Trường: <strong>${esc(fs.selected_ground_name || 'Nguyệt Ảnh Linh Trì')}</strong> &bull;
+            Lượt quăng hôm nay: <strong>${fs.casts_used || 0}/${fs.max_casts || 15}</strong> &bull;
+            Ngư Lung hôm nay: <strong>${fs.traps_used || 0}/${fs.max_traps || 2}</strong> &bull;
+            Chợ Cá hôm nay: <strong>${fmtNum(fs.market_lt_today || 0)}/${fmtNum(fs.market_lt_cap || 1200)} LT</strong>
+          </p>
+          <p class="portal-muted">
+            Ngư Phù: <strong>${fmtNum(fs.ngu_phu || 0)}</strong> &bull;
+            Vảy Hải Vương: <strong>${fmtNum(fs.sea_boss_scales || 0)}</strong> &bull;
+            Tổng cá câu được: <strong>${fmtNum(fs.total_catches || 0)}</strong> &bull;
+            Hải Vương hạ gục: <strong>${fmtNum(fs.total_boss_kills || 0)}</strong> &bull;
+            Kỷ lục cá nhân: <strong>${Number(fs.best_weight_kg || 0).toFixed(2)} kg</strong> &bull;
+            Ngư Phổ: <strong>${fs.dex_owned || 0}/${fs.dex_total || 40} (${fs.dex_pct || 0}%)</strong>
+          </p>
+          ${traps.length ? `<div class="portal-tags" style="margin:8px 0">${traps.map((tr) => `<span>Ngư Lung #${tr.slot}: ${tr.ready ? 'Đã đầy cá (Thu ngay!)' : `Còn ${fmtRemainMs(tr.remaining_ms)}`}</span>`).join('')}</div>` : ''}
+          <div style="margin-top:12px">
+            <div class="portal-card-head" style="margin-bottom:8px">
+              <strong>Bể Thủy Cung (${aq.active_slots || 0}/${aq.max_slots || 6} Ô)</strong>
+              <span class="portal-badge">+${aqBuffs.exp_pct || 0}% EXP &bull; +${aqBuffs.luck_pct || 0}% Luck &bull; +${aqBuffs.seafood_shop_pct || 0}% Hải Sản &bull; 0% PvP</span>
+            </div>
+            <div class="aquarium-grid">${slotCells.join('')}</div>
+          </div>
+          <div style="margin-top:12px">
+            <a class="portal-link" href="../cauca/">Mở Cẩm Nang &amp; Ngư Phổ 40 Loài (/cauca) &rarr;</a>
           </div>
         </article>`;
     }
@@ -2757,6 +3215,7 @@ function renderMePage() {
         { k: 'domains', label: 'Lãnh Địa', href: '../#domains' },
         { k: 'frames', label: 'Khung Viền', href: '../#frames' },
         { k: 'roles', label: 'Roles Quyền Năng', href: '../#roles' },
+        { k: 'fish', label: 'Ngư Phổ (/cauca)', href: '../cauca/#cauca-dex-section' },
       ];
       return `
         <article class="portal-card">
@@ -2917,7 +3376,9 @@ function focusActiveSearchInput() {
       ? 'glossary-search'
       : page === 'quanli'
         ? 'ql-taste-q'
-        : STATE.tab === 'equipment'
+        : page === 'cauca'
+          ? 'fish-q'
+          : STATE.tab === 'equipment'
           ? 'eq-q'
           : STATE.tab === 'domains'
             ? 'dom-q'
@@ -2949,6 +3410,12 @@ async function boot() {
     initWikiAuth();
     await ensureQuanli();
     renderQuanli();
+    return;
+  }
+  if (portalPage === 'cauca' || document.getElementById('cauca-app')) {
+    initWikiAuth();
+    await ensureFishing();
+    renderCaucaPage();
     return;
   }
   if (portalPage) {

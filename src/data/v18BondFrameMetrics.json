@@ -436,5 +436,11 @@
     "cy": 256,
     "rTuck": 179,
     "rUnder": 195
+  },
+  "frame_hai_vuong_thuy_dieu": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 179,
+    "rUnder": 195
   }
 }

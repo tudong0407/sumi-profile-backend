@@ -21,16 +21,18 @@ const ALL_HTML_FILES = [
   'glossary/index.html',
   'commands/index.html',
   'quanli/index.html',
+  'cauca/index.html',
   'me/index.html',
 ];
 
-const ALL_ELEVEN_DATA_FILES = [
+const ALL_TWELVE_DATA_FILES = [
   'meta_icons.json',
   'pets.json',
   'equipment.json',
   'domains.json',
   'quanli_shops.json',
   'pets_tastes.json',
+  'fishing.json',
   'commands.json',
   'guides.json',
   'glossary.json',
@@ -109,6 +111,15 @@ function createMiniDom({
         for (const m of this._innerHTML.matchAll(/data-me-tab="([^"]+)"/g)) {
           const b = new FakeEl('button');
           b.dataset.meTab = m[1];
+          res.push(b);
+        }
+        return res;
+      }
+      if (sel === 'button' && this._innerHTML.includes('data-se="')) {
+        const res = [];
+        for (const m of this._innerHTML.matchAll(/data-se="([^"]+)"/g)) {
+          const b = new FakeEl('button');
+          b.dataset.se = m[1];
           res.push(b);
         }
         return res;
@@ -236,22 +247,23 @@ function loadAppInVm({
   ctx.globalThis = ctx;
 
   vm.runInNewContext(
-    `${appCode}\nthis.__exports = { STATE, renderPets, renderEquipment, renderDomains, renderQuanli, initWikiAuth, renderAuthSlot, renderMePage, renderInlineMd, stripDiscordTags, getRelativeReturnTo, getQuanliWeekKeyClient, getCurrentVnSeasonId, getCurrentWeeklyTrendClient, getNextMondayMsClient, fmtCountdownMs, esc };`,
+    `${appCode}\nthis.__exports = { STATE, renderPets, renderEquipment, renderDomains, renderQuanli, renderCaucaPage, initWikiAuth, renderAuthSlot, renderMePage, renderInlineMd, stripDiscordTags, getRelativeReturnTo, getQuanliWeekKeyClient, getCurrentVnSeasonId, getCurrentWeeklyTrendClient, getNextMondayMsClient, fmtCountdownMs, esc };`,
     ctx,
   );
   return { ctx, exports: ctx.__exports, doc, body, byId, locationObj };
 }
 
-test('1. commands.json has 68 commands matching BotGhost parity, unique ids, valid related & guide refs, and full 6-block modal schema', () => {
+test('1. commands.json has 69 commands matching BotGhost parity, unique ids, valid related & guide refs, and full 6-block modal schema', () => {
   const raw = fs.readFileSync(path.join(DATA_DIR, 'commands.json'), 'utf8');
   const parsed = JSON.parse(raw);
   const cmds = parsed.commands || [];
 
-  assert.equal(cmds.length, 68, `Expected 68 commands, got ${cmds.length}`);
+  assert.equal(cmds.length, 69, `Expected 69 commands, got ${cmds.length}`);
 
   const guides = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'guides.json'), 'utf8'));
   const validGuideAnchors = new Set([
     '/quanli/',
+    '/cauca/',
     '/guides/',
     '/guides/#changelogs',
     ...(guides.categories || []).map((c) => `/guides/#${c.id}`),
@@ -402,10 +414,10 @@ test('3. Zero Unicode pictograph emojis across ALL generated HTML/CSS/JS and ALL
   }
 });
 
-test('4. All 6 HTML pages, _headers, meta descriptions, defer scripts, CSS modal/mobile rules, template parity, and 11-dataset dataHash', () => {
+test('4. All 7 HTML pages, _headers, meta descriptions, defer scripts, CSS modal/mobile rules, template parity, and 12-dataset dataHash', () => {
   const expectedHash = crypto
     .createHash('sha256')
-    .update(Buffer.concat(ALL_ELEVEN_DATA_FILES.map((f) => fs.readFileSync(path.join(DATA_DIR, f)))))
+    .update(Buffer.concat(ALL_TWELVE_DATA_FILES.map((f) => fs.readFileSync(path.join(DATA_DIR, f)))))
     .digest('hex')
     .slice(0, 8);
 
@@ -415,6 +427,7 @@ test('4. All 6 HTML pages, _headers, meta descriptions, defer scripts, CSS modal
     'glossary/index.html': 'glossary',
     'commands/index.html': 'commands',
     'quanli/index.html': 'quanli',
+    'cauca/index.html': 'cauca',
     'me/index.html': 'me',
   };
 
@@ -425,6 +438,7 @@ test('4. All 6 HTML pages, _headers, meta descriptions, defer scripts, CSS modal
     assert.equal(metaMatch[1], expectedHash, `dataHash mismatch in ${rel}`);
     assert.ok(html.includes('id="wiki-auth-slot"'), `Missing #wiki-auth-slot in ${rel}`);
     assert.ok(html.includes('/me/'), `Missing /me/ nav link in ${rel}`);
+    assert.ok(html.includes('/cauca/'), `Missing /cauca/ nav link in ${rel}`);
     assert.match(html, /<meta\s+name="description"\s+content="[^"]+"/i, `Missing meta description in ${rel}`);
     assert.match(html, /<script\s+src="[^"]*app\.js\?v=[^"]+"\s+defer>/i, `Missing defer on app.js script in ${rel}`);
 
@@ -527,11 +541,11 @@ test('5. Client getCurrentVnSeasonId, getCurrentWeeklyTrendClient & getNextMonda
   }
 });
 
-test('6. ROI calculator removes fake rankMult, guards season_override="auto", and computes exact ROI outputs in VM', async () => {
+test('6. Unified /quanli/ Season Hero Card removes duplicate banner, guards season_override="auto", renders Ca Truc Vang, and computes exact ROI outputs in VM', async () => {
   const ql = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'quanli_shops.json'), 'utf8'));
   const tastes = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'pets_tastes.json'), 'utf8'));
   const ids = [
-    'ql-live-banner', 'ql-live-countdown', 'ql-maintenance-table', 'ql-wallet-rules',
+    'ql-live-countdown', 'ql-maintenance-table', 'ql-wallet-rules', 'ql-active-shifts',
     'ql-costs-grid', 'ql-season-tabs', 'ql-season-banner', 'ql-shops', 'ql-ranks',
     'ql-titles-frames', 'ql-souvenirs', 'ql-taste-q', 'ql-taste-shop', 'ql-taste-species',
     'ql-taste-summary', 'ql-taste-out', 'ql-taste-pager',
@@ -570,9 +584,12 @@ test('6. ROI calculator removes fake rankMult, guards season_override="auto", an
 
   await new Promise((r) => setTimeout(r, 20));
 
-  const liveHtml = byId.get('ql-live-banner').innerHTML;
-  assert.equal(/Đang kích hoạt Season Override \(Admin\)/.test(liveHtml), false, 'season_override="auto" leaked override banner');
-  assert.match(liveHtml, /Chu kỳ Tuần ISO 2026-12-07/);
+  const heroHtml = byId.get('ql-season-banner').innerHTML;
+  assert.match(heroHtml, /is-unified-hero/);
+  assert.equal(/Đang kích hoạt Season Override \(Admin\)/.test(heroHtml), false, 'season_override="auto" leaked override banner');
+  assert.match(heroHtml, /Chu kỳ Tuần ISO 2026-12-07/);
+  assert.match(heroHtml, /Xu Hướng Tuần Hiện Tại/);
+  assert.match(byId.get('ql-active-shifts').innerHTML, /Ca Trực Vàng/);
 
   const roiDayRank1 = byId.get('roi-out').innerHTML;
   byId.get('roi-rank').value = '5';
@@ -618,7 +635,7 @@ test('7. initWikiAuth + Codex ownership filter filters owned vs missing items cl
               pets: { owned: 1, total: pets.length, pct: 0.43 },
               equipment: { owned: 0, total: 304, pct: 0 },
               domains: { owned: 0, total: 204, pct: 0 },
-              frames: { owned: 0, total: 156, pct: 0 },
+              frames: { owned: 0, total: 157, pct: 0 },
               roles: { owned: 0, total: 40, pct: 0 },
             },
           },

@@ -44,6 +44,16 @@ import {
 } from './wikiService.js';
 import { STONE_SPECIES, STONE_TIER_BY_KEY, FORTUNE_TIERS } from '../data/v16ExpansionCatalog.js';
 import { ALCHEMY_RECIPES, FURNACE_TIERS } from '../data/v161AlchemyCatalog.js';
+import {
+  FISHING_GROUND_BY_ID,
+  FISHING_RODS,
+  FISHING_BAITS,
+  FISH_CATALOG,
+  SEA_BOSSES,
+  TIEN_TRU_DISH_BY_ID,
+  FISHING_TENSION_ACTIONS,
+} from '../data/v22FishingCatalog.js';
+import { V20_SEASON_BY_ID, SPECIES_LABELS_VI } from '../data/v20ShopCatalog.js';
 import { GACHA_DISMANTLE_VALUES, normalizeEmojiAwareQuery } from './inventoryService.js';
 import { LATEST_VERSION } from '../data/changelogs.js';
 import { resolvePublicAssetPath } from '../canvas/drawUtils.js';
@@ -120,12 +130,17 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
   let matchedRecipe = ALCHEMY_RECIPES.find((r) => r.id.toLowerCase() === qLower);
   let matchedFurnace = FURNACE_TIERS.find((f) => `furnace_lv${f.level}` === qLower || `lo_${f.level}` === qLower);
   let matchedFortune = FORTUNE_TIERS.find((f) => f.tier_key.toLowerCase() === qLower);
+  let matchedFish = FISH_CATALOG.find((f) => f.fish_id.toLowerCase() === qLower);
+  let matchedRod = FISHING_RODS.find((r) => r.rod_id.toLowerCase() === qLower || `rod_t${r.tier}` === qLower);
+  let matchedBait = FISHING_BAITS.find((b) => b.bait_id.toLowerCase() === qLower);
+  let matchedSeaBoss = SEA_BOSSES.find((sb) => sb.boss_id.toLowerCase() === qLower || `sea_boss_${sb.order}` === qLower);
 
   const hasExactMatch = () => Boolean(
     matchedPet || matchedItem || matchedDomain || matchedSense || matchedRealm
     || matchedSeed || matchedExchange || matchedRole || matchedLvlRole
     || matchedCons || matchedRing || matchedBg || matchedFrame
-    || matchedStone || matchedRecipe || matchedFurnace || matchedFortune,
+    || matchedStone || matchedRecipe || matchedFurnace || matchedFortune
+    || matchedFish || matchedRod || matchedBait || matchedSeaBoss,
   );
 
   // 2. Partial name fallback (kể cả tên dạng Tiến Hóa Chân Thần & Tối Thượng Hồn Nguyên)
@@ -216,6 +231,22 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
   }
   if (!hasExactMatch()) {
     matchedFortune = FORTUNE_TIERS.find((f) => normText(f.label).includes(qNorm) || f.tier_key.toLowerCase().includes(qLower));
+  }
+  if (!hasExactMatch()) {
+    matchedFish = FISH_CATALOG.find((f) => normText(f.name) === qNorm)
+      || FISH_CATALOG.find((f) => normText(f.name).includes(qNorm) || f.fish_id.toLowerCase().includes(qLower));
+  }
+  if (!hasExactMatch()) {
+    matchedRod = FISHING_RODS.find((r) => normText(r.name) === qNorm)
+      || FISHING_RODS.find((r) => normText(r.name).includes(qNorm) || r.rod_id.toLowerCase().includes(qLower));
+  }
+  if (!hasExactMatch()) {
+    matchedBait = FISHING_BAITS.find((b) => normText(b.name) === qNorm)
+      || FISHING_BAITS.find((b) => normText(b.name).includes(qNorm) || b.bait_id.toLowerCase().includes(qLower));
+  }
+  if (!hasExactMatch()) {
+    matchedSeaBoss = SEA_BOSSES.find((sb) => normText(sb.name) === qNorm)
+      || SEA_BOSSES.find((sb) => normText(sb.name).includes(qNorm) || sb.boss_id.toLowerCase().includes(qLower));
   }
 
   const lt = em('su_linhthach');
@@ -440,6 +471,7 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
 
   if (matchedCons) {
     const c = matchedCons;
+    const tienTru = TIEN_TRU_DISH_BY_ID[c.item_id] || null;
     const isTowerCard = c.item_id === 'tower_reset_card';
     const isEnchantStone = c.item_id === 'enchant_stone';
     const limitParts = [];
@@ -451,6 +483,30 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
       : c.image_file
         ? `${PUBLIC_BASE_URL}/assets/${c.image_file}?v=1.6`
         : `${PUBLIC_BASE_URL}/assets/${resolvePublicAssetPath(`shop/${c.item_id}.png`)}`;
+
+    if (tienTru) {
+      return {
+        success: true,
+        category: 'tien_tru_dish',
+        id: c.item_id,
+        name: c.name,
+        title: `${c.icon || em(c.item_id)} MỸ THỰC TIÊN TRÙ: ${c.name}`,
+        description: [
+          `• **Mã UID:** \`${c.item_id}\` • ${tierEmoji(tienTru.rarity_key === 'sovereign' ? 'unique_supreme' : tienTru.rarity_key)} **${tienTru.rarity}**`,
+          `• **Nguồn chế biến:** Bếp Tiên Trù tại \`/cauca\` *(không bán bằng Linh Thạch)*`,
+          `• **Công thức nguyên liệu:** **${tienTru.recipe.label}**`,
+          `• **Công dụng liên thông:** ${tienTru.desc}`,
+          limitParts.length > 0 ? `• **Giới hạn:** ${limitParts.join(' • ')}` : null,
+          c.item_id === 'dish_hoang_kim_ca_nuong'
+            ? `• **Cách dùng:** Chọn trực tiếp ở bước Thức Ăn trong \`/explorer\`.`
+            : `• **Cách dùng:** \`/use vat_pham:${c.item_id}\`${c.item_id === 'dish_tien_ngu_supply_box' ? ' hoặc nộp tại `/quanli`' : ''}.`,
+        ].filter(Boolean).join('\n'),
+        color: tienTru.rarity_key === 'mythic' ? '#f59e0b' : '#38bdf8',
+        image_url: consImageUrl,
+        footer: '',
+      };
+    }
+
     return {
       success: true,
       category: 'consumable',
@@ -781,6 +837,122 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
       ].join('\n'),
       color: ft.color || '#38bdf8',
       image_url: '',
+      footer: '',
+    };
+  }
+
+  if (matchedFish) {
+    const f = matchedFish;
+    const groundMeta = f.ground_id ? FISHING_GROUND_BY_ID[f.ground_id] : null;
+    const seasonMeta = f.season_id ? V20_SEASON_BY_ID[f.season_id] : null;
+    const habitatText = groundMeta
+      ? `**${groundMeta.name}** *(Hồ #${groundMeta.order} • Lv.${groundMeta.min_level}+ • Cần Bậc ${groundMeta.min_rod_tier}+)*`
+      : `Đặc sản **${seasonMeta?.name || f.season_id}** *(đồng bộ mùa \`/quanli\`, câu tại mọi Ngư Trường mở khóa)*`;
+    const tensionMeta = FISHING_TENSION_ACTIONS[f.preferred_tension] || FISHING_TENSION_ACTIONS.steady_reel;
+    const tasteNames = (Array.isArray(f.taste_tags) ? f.taste_tags : [])
+      .map((t) => SPECIES_LABELS_VI[t] || t)
+      .join(', ');
+    const tierKeyForIcon = f.rarity_key === 'sovereign' ? 'unique_supreme' : f.rarity_key;
+
+    return {
+      success: true,
+      category: 'fish',
+      id: f.fish_id,
+      entity_id: f.fish_id,
+      name: f.name,
+      title: `${em(f.emoji_key, em('su_sparkle'))} LINH NGƯ (/cauca): ${f.name}`,
+      description: [
+        `• **Mã UID:** \`${f.fish_id}\` • ${tierEmoji(tierKeyForIcon)} **${f.rarity}**`,
+        `• **Vùng xuất hiện:** ${habitatText}`,
+        `• **Khung cân nặng:** \`${f.min_kg} – ${f.max_kg} kg\` • **Thế kéo ưa thích:** **${tensionMeta.label}**`,
+        `• **Giá trị gốc:** **${f.base_lt}** ${lt} *(trần Chợ Cá 1.200 LT/ngày)* hoặc **${f.base_ngu_phu}** ${em('fish_token_ngu_phu', em('su_sparkle'))} **Ngư Phù**`,
+        tasteNames ? `• **Khẩu vị Linh Thú ưa thích (\`/pet\`):** ${tasteNames}` : null,
+        `• **Bể Thủy Cung:** Thả vào bể cộng **+1% EXP Chat/Voice • +1% Luck • +1% Quán Hải Sản** *(tối đa 6 ô = +6%, 0% PvP)*`,
+        `• **Mô tả:** ${f.desc}`,
+      ].filter(Boolean).join('\n'),
+      color: f.rarity_key === 'sovereign' ? '#ec4899' : f.rarity_key === 'mythic' ? '#f59e0b' : f.rarity_key === 'epic' ? '#a855f7' : f.rarity_key === 'rare' ? '#38bdf8' : '#94a3b8',
+      image_url: publicAssetUrl(f.file),
+      footer: '',
+    };
+  }
+
+  if (matchedRod) {
+    const r = matchedRod;
+    const costText = r.tier === 1
+      ? 'Mặc định miễn phí khi mở `/cauca`'
+      : [
+          `**${r.cost_ngu_phu.toLocaleString('vi-VN')}** ${em('fish_token_ngu_phu', em('su_sparkle'))} **Ngư Phù**`,
+          r.cost_boss_scales > 0 ? `**${r.cost_boss_scales} Vảy Hải Vương** *(hạ Thủy Quái Boss)*` : null,
+        ].filter(Boolean).join(' + ');
+    const tierKeyForIcon = r.rarity_key === 'sovereign' ? 'unique_supreme' : r.rarity_key;
+    return {
+      success: true,
+      category: 'fishing_rod',
+      id: r.rod_id,
+      entity_id: r.rod_id,
+      name: r.name,
+      title: `${em(r.emoji_key, em('su_sparkle'))} CẦN CÂU BẬC ${r.tier}: ${r.name}`,
+      description: [
+        `• **Mã UID:** \`${r.rod_id}\` • **Cấp Bậc:** Bậc \`${r.tier}/6\` (${tierEmoji(tierKeyForIcon)} **${r.rarity}**)`,
+        `• **Chi phí rèn nâng cấp:** ${costText}`,
+        `• **Chỉ số đạo câu:** **+${r.weight_bonus_pct}% Cân Nặng** • **+${r.rare_bonus_pct}% Tỉ Lệ Cá Hiếm** • **+${r.boss_power_bonus_pct}% Trợ Lực Đấu Thủy Quái**`,
+        `• **Mô tả:** ${r.desc}`,
+      ].join('\n'),
+      color: r.tier >= 6 ? '#ec4899' : r.tier >= 5 ? '#f59e0b' : r.tier >= 3 ? '#a855f7' : '#38bdf8',
+      image_url: publicAssetUrl(r.file),
+      footer: '',
+    };
+  }
+
+  if (matchedBait) {
+    const b = matchedBait;
+    const costParts = [];
+    if (b.is_free) {
+      costParts.push(`Miễn phí **${b.daily_free_casts} lượt/ngày**`);
+    } else {
+      if (b.cost_ngu_phu > 0) costParts.push(`**${b.cost_ngu_phu}** ${em('fish_token_ngu_phu', em('su_sparkle'))} **Ngư Phù**`);
+      if (b.cost_farm_essence > 0) costParts.push(`hoặc **${b.cost_farm_essence}** ${farmEmoji('farm_essence')} **Linh Quả**`);
+    }
+    return {
+      success: true,
+      category: 'fishing_bait',
+      id: b.bait_id,
+      entity_id: b.bait_id,
+      name: b.name,
+      title: `${em(b.emoji_key, em('su_sparkle'))} MỒI CÂU (/cauca): ${b.name}`,
+      description: [
+        `• **Mã UID:** \`${b.bait_id}\` • ${tierEmoji(b.rarity_key)} **${b.rarity}**`,
+        `• **Chi phí đổi (\`/cauca\`):** ${costParts.join(' ')}${b.daily_buy_limit > 0 ? ` *(tối đa **${b.daily_buy_limit}/ngày**)*` : ''}`,
+        `• **Hiệu ứng câu:** **+${b.rare_bonus_pct}% Cá Hiếm** • **+${b.weight_bonus_pct}% Cân Nặng**${b.boss_chance_max > 0 ? ` • **Gọi Thủy Quái ${Math.round(b.boss_chance_min * 100)}–${Math.round(b.boss_chance_max * 100)}%**` : ''}`,
+        `• **Mô tả:** ${b.desc}`,
+      ].join('\n'),
+      color: b.rarity_key === 'mythic' ? '#ef4444' : b.rarity_key === 'epic' ? '#a855f7' : '#22c55e',
+      image_url: publicAssetUrl(b.file),
+      footer: '',
+    };
+  }
+
+  if (matchedSeaBoss) {
+    const sb = matchedSeaBoss;
+    const groundMeta = FISHING_GROUND_BY_ID[sb.ground_id];
+    const goldenFish = FISH_CATALOG.find((f) => f.fish_id === sb.golden_fish_id);
+    return {
+      success: true,
+      category: 'sea_boss',
+      id: sb.boss_id,
+      entity_id: sb.boss_id,
+      name: sb.name,
+      title: `${em('su_crossed_swords', em('su_sparkle'))} THỦY QUÁI HẢI VƯƠNG #${sb.order}: ${sb.name}`,
+      description: [
+        `• **Mã UID:** \`${sb.boss_id}\` • **Hệ:** ${elementEmoji(sb.element)} **${sb.element}**`,
+        `• **Ngư Trường xuất hiện:** **${groundMeta?.name || sb.ground_id}** *(Lv.${groundMeta?.min_level || 20}+ • Cần Bậc ${groundMeta?.min_rod_tier || 1}+)*`,
+        `• **Lực Chiến Ước Tính:** **~${sb.power_score.toLocaleString('vi-VN')}** *(Tuyệt kỹ HAX: **${sb.hax_skill}** — thua không bao giờ chết hay trọng thương Pet!)*`,
+        `• **Chiến lợi phẩm thuần phục:** **+${sb.scale_drop} Vảy Hải Vương** *(rèn Cần Bậc 6)* + Cá Hoàng Kim **${goldenFish?.name || sb.golden_fish_id}** + **${sb.lt_bonus}** ${lt} + **${sb.ngu_phu_bonus} Ngư Phù**`,
+        `• **Rớt Cực Hiếm:** **${(sb.reset_card_chance * 100).toFixed(1)}%** ${em('unique_forge_reset_card')} **Thẻ Tẩy Trần Dung Luyện** • **${(sb.frame_chance * 100).toFixed(1)}%** Khung Avatar **Khung Hải Vương Thùy Điếu** *(+12% EXP & +12% LT)*`,
+        `• **Mô tả:** ${sb.desc}`,
+      ].join('\n'),
+      color: '#ec4899',
+      image_url: publicAssetUrl(sb.file),
       footer: '',
     };
   }

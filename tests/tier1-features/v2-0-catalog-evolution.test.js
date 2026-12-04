@@ -66,7 +66,7 @@ test('1. Ver 2.0 Catalog Totals, Element/Role Splits, Power Bands, Species Tags 
   assert.equal(cat.V20_HON_NGUYEN_AVATAR_FRAMES.length, 31);
   assert.equal(cat.V20_HON_NGUYEN_BACKGROUNDS.length, 31);
   assert.equal(cat.V20_MERCHANT_AVATAR_FRAMES.length, 3);
-  assert.equal(cat.AVATAR_FRAMES.length, 156); // 124 + 31 Hon Nguyen frames + 1 v22 F300 frame
+  assert.equal(cat.AVATAR_FRAMES.length, 157); // 124 + 31 Hon Nguyen frames + 1 v22 F300 + 1 v22 Sea Boss frame
 
   assert.equal(cat.EQUIPMENT_CATALOG.length, 304);
   assert.equal(cat.V20_MYTHIC_WEAPONS.length, 30);

@@ -38,7 +38,9 @@ function getRuntimeFurnaceTier(level) {
   };
 }
 
-export function computeAlchemyQualityChances(furnaceLevel = 1, fortuneLuckPct = 0) {
+export const ALCHEMY_FISH_PEARL_BONUS_PCT = 15;
+
+export function computeAlchemyQualityChances(furnaceLevel = 1, fortuneLuckPct = 0, fishPearlActive = false) {
   const cfg = getRuntimeConfig('alchemy');
   const idx = Math.max(0, Math.min(4, Math.floor(Number(furnaceLevel) || 1) - 1));
   const baseTier = getFurnaceTier(idx + 1);
@@ -51,9 +53,13 @@ export function computeAlchemyQualityChances(furnaceLevel = 1, fortuneLuckPct = 
   const extraSup = fLuck > 0
     ? Math.min(Number(cfg.fortuneSupCapPct ?? 6), Math.round(fLuck * Number(cfg.fortuneSupMult ?? 0.3)))
     : 0;
-  const cloudPct = Math.max(0, Math.min(100, baseCloud + extraCloud));
+  const hasPearl = typeof fishPearlActive === 'object' && fishPearlActive !== null
+    ? Boolean(fishPearlActive.fishPearlActive)
+    : Boolean(fishPearlActive);
+  const pearlBonus = hasPearl ? ALCHEMY_FISH_PEARL_BONUS_PCT : 0;
+  const cloudPct = Math.max(0, Math.min(100, baseCloud + extraCloud + pearlBonus));
   const superiorPct = Math.max(0, Math.min(100 - cloudPct, baseSup + extraSup));
-  return { superiorPct, cloudPct };
+  return { superiorPct, cloudPct, fishPearlBonusPct: pearlBonus };
 }
 import {
   ALCHEMY_DAILY_LIMIT,
@@ -100,6 +106,7 @@ export function __resetAlchemyTestStore(seedUsers = null) {
         exp: Number(data.exp || 0),
         coins: Number(data.coins || 0),
         farm_essence: Number(data.farm_essence || 0),
+        alchemy_fish_pearl_active: Boolean(data.alchemy_fish_pearl_active),
         avatar_url: data.avatar_url || '',
         ...data,
       });
@@ -164,6 +171,7 @@ async function loadUserRow(userId, opts = {}) {
         exp: 0,
         linh_thach: 5000,
         farm_essence: 100,
+        alchemy_fish_pearl_active: false,
         avatar_url: opts.avatarUrl || '',
       });
     }
@@ -477,10 +485,12 @@ function buildAlchemyEmbed({
   if (bannerText) {
     descParts.push(bannerText, '');
   }
+  const pearlActive = Boolean(user.alchemy_fish_pearl_active);
   descParts.push(
     `**Tu Sĩ:** **${displayName}** *(Lv.${userLevel})* | ${ltEm} **\`${coins.toLocaleString('vi-VN')}\` LT** | ${essEm} **\`${essence.toLocaleString('vi-VN')}\` Linh Quả**`,
     `**Lượt hôm nay:** \`${profile.batches_today}/${dailyLimit} mẻ\` *(Reset sau ${getMidnightResetCountdown(now)})*`,
     `**Chỉ Số Lò:** \`+${tier.ltBonusPct}% LT\` | \`-${tier.timeReducePct}% Giờ\` | \`Ân hạn ${tier.graceMin}p\` | \`TP ${tier.superiorPct}% / ĐV ${tier.cloudPct}%\``,
+    ...(pearlActive ? [`${em('item_ngu_linh_chau', em('su_sparkle'))} **Xúc Tác Ngư Linh Châu:** **ĐANG BẬT (+${ALCHEMY_FISH_PEARL_BONUS_PCT}% Đan Vân / Thượng Phẩm cho mẻ thu kế tiếp)**`] : []),
     upgradeLine,
   );
 
@@ -514,6 +524,7 @@ function buildAlchemyEmbed({
       daily_limit: dailyLimit,
       coins,
       farm_essence: essence,
+      alchemy_fish_pearl_active: pearlActive,
       slots,
     },
   };
@@ -758,8 +769,8 @@ export async function startBrew(userId, recipeId, opts = {}) {
   });
 }
 
-function rollQuality(furnaceTier, fortuneLuckPct, rng) {
-  const { superiorPct, cloudPct } = computeAlchemyQualityChances(furnaceTier?.level || 1, fortuneLuckPct);
+function rollQuality(furnaceTier, fortuneLuckPct, rng, fishPearlActive = false) {
+  const { superiorPct, cloudPct } = computeAlchemyQualityChances(furnaceTier?.level || 1, fortuneLuckPct, fishPearlActive);
   const cloudChance = cloudPct / 100;
   const supChance = superiorPct / 100;
   const roll = rng();
@@ -800,6 +811,8 @@ export async function harvestBatch(userId, opts = {}) {
 
     const eff = await getEffectiveLuckAndFortune(cleanId, now).catch(() => null);
     const fortuneLuckPct = Number(eff?.fortuneLuckPct || 0);
+    const hadFishPearl = Boolean(user.alchemy_fish_pearl_active);
+    let consumedFishPearl = false;
 
     let totalGainLt = 0;
     let totalGainExp = 0;
@@ -853,7 +866,11 @@ export async function harvestBatch(userId, opts = {}) {
         resultLines.push(`${uiEm('ui_warn') || ''} **Lò #${idx} CHÁY ĐAN (${recipe.name}):** Thu **+${burnPayoutLt} LT** phế đan • ${lockNote}`);
       } else {
         completedCount += 1;
-        const quality = rollQuality(tier, fortuneLuckPct, rng);
+        const usePearlNow = hadFishPearl && !consumedFishPearl;
+        if (usePearlNow) {
+          consumedFishPearl = true;
+        }
+        const quality = rollQuality(tier, fortuneLuckPct, rng, usePearlNow);
         const baseRoll = recipe.minLt + rng() * (recipe.maxLt - recipe.minLt);
         const furnaceMult = 1 + Number(tier.ltBonusPct || 0) / 100;
         let ltEarned = Math.max(1, Math.round(baseRoll * furnaceMult * quality.multiplier));
@@ -891,7 +908,8 @@ export async function harvestBatch(userId, opts = {}) {
         const pos = nextSlots.findIndex((s) => Number(s.slot_index) === idx);
         if (pos >= 0) nextSlots[pos] = patched;
 
-        resultLines.push(`${alchemyIcon(recipe.iconKey || 'su_level_up')} **Lò #${idx} — ${recipe.name} [${quality.label} ×${quality.multiplier}]:** Thu **+${ltEarned.toLocaleString('vi-VN')} LT** & **+${expEarned} EXP**${pillDropNote}!`);
+        const pearlTag = usePearlNow ? ` *(Ngư Linh Châu +${ALCHEMY_FISH_PEARL_BONUS_PCT}%)*` : '';
+        resultLines.push(`${alchemyIcon(recipe.iconKey || 'su_level_up')} **Lò #${idx} — ${recipe.name} [${quality.label} ×${quality.multiplier}]${pearlTag}:** Thu **+${ltEarned.toLocaleString('vi-VN')} LT** & **+${expEarned} EXP**${pillDropNote}!`);
       }
     }
 
@@ -899,6 +917,7 @@ export async function harvestBatch(userId, opts = {}) {
     if (supabase) {
       nextUser = await updateUserRow(cleanId, {
         exp: Number(user.exp || 0) + totalGainExp,
+        ...(consumedFishPearl ? { alchemy_fish_pearl_active: false } : {}),
       });
       if (totalGainLt > 0) {
         const ltRes = await adjustUserLinhThachAtomic(cleanId, totalGainLt, { client: supabase });
@@ -911,6 +930,7 @@ export async function harvestBatch(userId, opts = {}) {
       nextUser = await updateUserRow(cleanId, {
         linh_thach: Number(user.linh_thach ?? user.coins ?? 0) + totalGainLt,
         exp: Number(user.exp || 0) + totalGainExp,
+        ...(consumedFishPearl ? { alchemy_fish_pearl_active: false } : {}),
       });
     }
     const nextProfile = await saveProfile(cleanId, {
@@ -958,6 +978,7 @@ export async function harvestBatch(userId, opts = {}) {
         total_gain_lt: totalGainLt,
         total_gain_exp: totalGainExp,
         pills_dropped: pillDrops,
+        fish_pearl_consumed: consumedFishPearl,
       },
     };
   });

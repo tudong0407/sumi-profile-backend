@@ -25,6 +25,7 @@ import { getEffectiveLuckAndFortune, getAbsEnchantCharmRuns } from './luckAndFor
 import { getActivePetBondBuffs } from './petBondService.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
 import { getActiveSouvenirBuffsForUser } from './quanliService.js';
+import { computeAquariumBuffs } from '../data/v22FishingCatalog.js';
 import {
   sanitizeUserId,
   getRealmByLevel,
@@ -246,6 +247,29 @@ function computeLevelProgression(startLevel, startExp, gainedExp) {
   };
 }
 
+async function resolveUserAquariumBuffs(userId, fortuneInfo = null) {
+  if (fortuneInfo && typeof fortuneInfo.aquariumExpPct === 'number') {
+    return {
+      activeSlots: Number(fortuneInfo.aquariumActiveSlots || 0),
+      expPct: Math.min(6, Math.max(0, Number(fortuneInfo.aquariumExpPct || 0))),
+      luckPct: Math.min(6, Math.max(0, Number(fortuneInfo.aquariumLuckPct || 0))),
+    };
+  }
+  if (supabase && userId) {
+    try {
+      const { data } = await supabase
+        .from('user_fishing_profiles')
+        .select('aquarium_slots_json')
+        .eq('user_id', userId)
+        .maybeSingle();
+      return computeAquariumBuffs(data?.aquarium_slots_json || []);
+    } catch {
+      return computeAquariumBuffs([]);
+    }
+  }
+  return computeAquariumBuffs([]);
+}
+
 async function computeExpMultiplier(userId, roleIdSet, userRow = null, now = new Date()) {
   // Chống bypass: Khi có Supabase, chỉ tính Buff từ Role do Bot cấp trong bảng user_roles (không đọc roleIdSet tự gắn ngoài Discord)
   const fallbackRoles = supabase ? [] : [...roleIdSet];
@@ -278,9 +302,11 @@ async function computeExpMultiplier(userId, roleIdSet, userRow = null, now = new
   const cosmeticBuffs = computeCosmeticBuffTotals(userRow?.avatar_frame, userRow?.background_url);
   bonus += (cosmeticBuffs.expPct || 0) / 100;
 
-  // Khí Vận /gieoque đầu ngày (-5%..+15%)
+  // Khí Vận /gieoque đầu ngày (-5%..+15%) & Bể Thủy Cung /cauca (+1..6% EXP, 0% PvP)
   const fortuneInfo = await getEffectiveLuckAndFortune(userId, now);
   bonus += Number(fortuneInfo?.fortuneExpPct || 0) / 100;
+  const aquariumInfo = await resolveUserAquariumBuffs(userId, fortuneInfo);
+  bonus += Number(aquariumInfo?.expPct || 0) / 100;
 
   // Thiện Cảm Linh Thú Chính (+5%/Bậc, tối đa +50% EXP Tu Sĩ Chat/Voice/Nghề)
   const bondInfo = await getActivePetBondBuffs(userId).catch(() => null);
@@ -943,9 +969,15 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
   const totalLuckPct = Number(fortuneInfo?.totalLuckPct || 0);
   const luckMultiplier = Number(fortuneInfo?.luckMultiplier || 1);
 
-  const souvenirBuffs = await getActiveSouvenirBuffsForUser(cleanId, now).catch(() => null);
+  const [souvenirBuffs, aquariumInfo] = await Promise.all([
+    getActiveSouvenirBuffsForUser(cleanId, now).catch(() => null),
+    resolveUserAquariumBuffs(cleanId, fortuneInfo),
+  ]);
   const souvenirExpPct = Number(souvenirBuffs?.expPct || 0);
-  const totalChatBoostPct = levelExpPct + equippedRolesExpPct + marriageExpPct + clanExpPct + cosmeticExpPct + fortuneExpPct + bondExpPct + souvenirExpPct;
+  const aquariumSlots = Number(aquariumInfo?.activeSlots || 0);
+  const aquariumExpPct = Number(aquariumInfo?.expPct || 0);
+  const aquariumLuckPct = Number(aquariumInfo?.luckPct || 0);
+  const totalChatBoostPct = levelExpPct + equippedRolesExpPct + marriageExpPct + clanExpPct + cosmeticExpPct + fortuneExpPct + bondExpPct + souvenirExpPct + aquariumExpPct;
   const totalVoiceBoostPct = totalChatBoostPct;
   const chatMultiplier = Number((1 + totalChatBoostPct / 100).toFixed(2));
   const voiceMultiplier = Number((1 + totalVoiceBoostPct / 100).toFixed(2));
@@ -1016,7 +1048,7 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
     `• **Tổng Luck:** **${totalLuckPct >= 0 ? '+' : ''}${totalLuckPct}%** *(×${luckMultiplier} Thần Thoại thường)*`,
     `${indent1} Bùa Linh Lộ: ${potionText}`,
     `${indent1} Gieo Quẻ (\`/gieoque\`): **${fortuneLuckPct >= 0 ? '+' : ''}${fortuneLuckPct}%** • Thắp Hương: **+${fortuneInfo?.incenseLuckPct || 0}%**`,
-    `${indent1} Chuỗi \`/daily\`: **+${fortuneInfo?.dailyStreakLuckPct || 0}%** • Giờ Hoàng Đạo: ${auspiciousText}`,
+    `${indent1} Chuỗi \`/daily\`: **+${fortuneInfo?.dailyStreakLuckPct || 0}%** • Giờ Hoàng Đạo: ${auspiciousText}${aquariumLuckPct > 0 ? ` • Thủy Cung: **+${aquariumLuckPct}%** *(${aquariumSlots}/6 ô)*` : ''}`,
     '',
     `**${em('su_level_up')} 2. BUFF EXP TU SĨ (Chat • Voice • /job)**`,
     `• **Tổng Buff EXP:** **+${totalChatBoostPct}%** *(×${chatMultiplier})*`,
@@ -1027,6 +1059,9 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
     ...expRoleLines,
     `• **Tiên Lữ Song Tu:** **+${marriageExpPct}%** *(${marriageDetail})*`,
     `• **Gia Tộc:** **+${clanExpPct}%** *(${cleanClanDetail})*`,
+    aquariumExpPct > 0
+      ? `• **Bể Thủy Cung (\`/cauca\`):** **+${aquariumExpPct}% EXP** *(${aquariumSlots}/6 ô • 0% PvP)*`
+      : null,
     souvenirExpPct > 0
       ? `• **Quà Mang Về (\`/quanli\`):** **+${souvenirExpPct}% EXP** *(${souvenirBuffs?.teaBuff?.name || 'Trà Sữa Full Topping'})*`
       : null,
@@ -1074,6 +1109,9 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
       luck_multiplier: luckMultiplier,
       total_exp_pct: totalChatBoostPct,
       souvenir_exp_pct: souvenirExpPct,
+      aquarium_exp_pct: aquariumExpPct,
+      aquarium_luck_pct: aquariumLuckPct,
+      aquarium_slots: aquariumSlots,
       all_source_lt_pct: bondAllSourceLtPct,
       daily_lt_pct: totalDailyLtPct,
       pet_power_pct: totalPetPowerPct,
@@ -1098,6 +1136,9 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
       frame_exp_pct: cosmeticBuffs.frameExpPct,
       bg_exp_pct: cosmeticBuffs.bgExpPct,
       souvenir_exp_pct: souvenirExpPct,
+      aquarium_exp_pct: aquariumExpPct,
+      aquarium_luck_pct: aquariumLuckPct,
+      aquarium_slots: aquariumSlots,
     },
     title: `${em('su_sparkle')} TỔNG BUFF ĐANG KÍCH HOẠT — ${displayName.toUpperCase()}`,
     description: desc,

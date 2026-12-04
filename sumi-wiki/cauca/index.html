@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="sumi-wiki-v" content="f762447f">
+  <title>Tiên Hồ Thùy Điếu /cauca — Ngư Phổ 40 Loài, Hải Vương &amp; Tiên Trù | SuMi Wiki Ver 2.2</title>
+  <meta name="description" content="Cẩm nang toàn diện Tiên Hồ Thùy Điếu (/cauca) SuMi Ver 2.2: 7 Ngư Trường, 40 loài cá (28 cố định + 12 đặc sản 4 Mùa), 6 Cần Câu, 4 Mồi Câu, 6 Thủy Quái Hải Vương, 5 Món Tiên Trù và Bể Thủy Cung 6 ô.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../styles.css?v=0562dbc0">
+</head>
+<body data-portal-page="cauca">
+  <canvas id="fx-cursor-trail" aria-hidden="true"></canvas>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="../">
+        <span class="brand-crest" id="brand-crest-slot" aria-hidden="true"></span>
+        <span class="brand-text">
+          <strong>SuMi Codex</strong>
+          <small>Ver 2.2 Portal</small>
+        </span>
+      </a>
+      <nav class="main-nav" aria-label="Điều hướng chính">
+        <a class="nav-link" href="../">Từ Điển Codex</a>
+        <a class="nav-link" href="../guides/">Cẩm Nang</a>
+        <a class="nav-link" href="../glossary/">Thuật Ngữ</a>
+        <a class="nav-link" href="../commands/">Danh Bạ Lệnh</a>
+        <a class="nav-link" href="../quanli/">Phố /quanli</a>
+        <a class="nav-link active" href="../cauca/">Ngư Phổ /cauca</a>
+        <a class="nav-link" href="../me/">Tiên Phủ (/me)</a>
+      </nav>
+      <div class="header-actions">
+        <div id="wiki-auth-slot" class="wiki-auth-slot"></div>
+        <button type="button" id="fx-toggle-btn" class="btn-ghost btn-sm" aria-pressed="true" title="Bật/tắt dải sáng theo chuột">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg>
+          <span class="hide-xs">Ánh sáng chuột</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap" id="cauca-app">
+    <section id="cauca-hero"></section>
+
+    <section class="ql-section" id="cauca-grounds-section">
+      <div class="section-head">
+        <h2>1. Bảy Ngư Trường Tiên Giới &amp; Điều Kiện Mở Khóa</h2>
+      </div>
+      <div id="cauca-grounds" class="portal-grid"></div>
+    </section>
+
+    <section class="ql-section" id="cauca-gear-section">
+      <div class="section-head">
+        <h2>2. Sáu Bậc Cần Câu, Bốn Loại Mồi &amp; Ngư Lung Tự Động 6 Giờ</h2>
+      </div>
+      <div id="cauca-tools" class="portal-grid" style="margin-bottom:16px"></div>
+      <h3 style="margin:0 0 10px;font-size:1rem">6 Bậc Cần Câu (Thanh Trúc -&gt; Hỗn Độn Thần Điếu)</h3>
+      <div id="cauca-rods" class="portal-grid" style="margin-bottom:18px"></div>
+      <h3 style="margin:0 0 10px;font-size:1rem">4 Loại Mồi Câu Tiên Hồ</h3>
+      <div id="cauca-baits" class="portal-grid"></div>
+    </section>
+
+    <section class="ql-section" id="cauca-dex-section">
+      <div class="section-head">
+        <h2>3. Ngư Phổ 40 Loài Cá (28 Cá Theo Hồ + 12 Đặc Sản Bốn Mùa)</h2>
+      </div>
+      <div class="filter-bar">
+        <div class="search-wrap">
+          <svg class="ic search-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <input id="fish-q" type="search" placeholder="Tìm tên cá, mã ID, ngư trường, mùa hoặc nhịp dây (không cần dấu)...">
+        </div>
+        <select id="fish-ground" aria-label="Lọc theo Ngư Trường hoặc Mùa">
+          <option value="">Tất cả Hồ &amp; 4 Mùa (40)</option>
+          <option value="ground_1">Hồ I: Nguyệt Ảnh Linh Trì (4)</option>
+          <option value="ground_2">Hồ II: Thanh Trúc Hàn Đàm (4)</option>
+          <option value="ground_3">Hồ III: Xích Diễm Dung Giang (4)</option>
+          <option value="ground_4">Hồ IV: Bắc Hải Huyền Băng Uyên (4)</option>
+          <option value="ground_5">Hồ V: Tử Tiêu Lôi Trạch (4)</option>
+          <option value="ground_6">Hồ VI: Ngân Hà Tinh Hải (4)</option>
+          <option value="ground_7">Hồ VII: Hồng Mông Quy Khư (4)</option>
+          <option value="season:spring">Đặc Sản Mùa Xuân (3)</option>
+          <option value="season:summer">Đặc Sản Mùa Hạ (3)</option>
+          <option value="season:autumn">Đặc Sản Mùa Thu (3)</option>
+          <option value="season:winter">Đặc Sản Mùa Đông (3)</option>
+        </select>
+        <select id="fish-rar" aria-label="Lọc theo Phẩm Cấp Cá">
+          <option value="">Tất cả Phẩm Cấp</option>
+          <option value="sovereign">Vương Giả</option>
+          <option value="mythic">Thần Thoại</option>
+          <option value="epic">Tiên Phẩm</option>
+          <option value="rare">Linh Phẩm</option>
+          <option value="common">Phàm Phẩm</option>
+        </select>
+        <select id="fish-tension" aria-label="Lọc theo Nhịp Dây Khắc Chế">
+          <option value="">Tất cả Nhịp Dây</option>
+          <option value="pull_hard">Giật Mạnh</option>
+          <option value="slack_line">Thả Dây</option>
+          <option value="steady_reel">Thu Đều</option>
+        </select>
+      </div>
+      <div class="filter-summary" id="fish-summary"></div>
+      <div id="fish-grid" class="codex-grid"></div>
+    </section>
+
+    <section class="ql-section" id="cauca-boss-section">
+      <div class="section-head">
+        <h2>4. Sáu Thủy Quái Hải Vương &amp; Chiến Đấu An Toàn (0.6% Thẻ Tẩy Trần • 2.5% Khung Hải Vương)</h2>
+      </div>
+      <div id="cauca-bosses" class="portal-grid"></div>
+    </section>
+
+    <section class="ql-section" id="cauca-dishes-section">
+      <div class="section-head">
+        <h2>5. Tiên Trù 5 Món Đặc Sản &amp; Bể Thủy Cung 6 Ô (Trần +6% • 0% PvP)</h2>
+      </div>
+      <div id="cauca-aquarium" style="margin-bottom:18px"></div>
+      <div id="cauca-dishes" class="portal-grid"></div>
+    </section>
+  </main>
+
+  <!-- HD ZOOM OVERLAY -->
+  <div id="hd-zoom-modal" class="zoom-backdrop hidden" role="dialog" aria-modal="true" aria-label="Xem ảnh HD gốc">
+    <div class="zoom-card">
+      <div class="zoom-head">
+        <span id="zoom-title">Ảnh Độ Nét Cao</span>
+        <button type="button" id="zoom-close" class="btn-ghost btn-sm">Đóng (Esc)</button>
+      </div>
+      <img id="zoom-img" alt="Splash Art HD">
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <script src="../app.js?v=9e0c7293" defer></script>
+</body>
+</html>

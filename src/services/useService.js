@@ -3,17 +3,21 @@ let supabase = _supabase;
 export function __setSupabaseMockForUse(mockClient) {
   supabase = mockClient === undefined ? _supabase : mockClient;
 }
-import { SHOP_CONSUMABLE_BY_ID } from '../data/catalog.js';
+import { SHOP_CONSUMABLE_BY_ID, ALL_CONSUMABLE_BY_ID } from '../data/catalog.js';
 import { buildV17SpecialConsumables } from '../data/v17ExpansionCatalog.js';
 import { V19_CDN_BASE } from '../data/v19DungeonCatalog.js';
 import { openMythicSelectorCard, openUniqueSelectorCard } from './specialShopService.js';
 import { usePetBondCard } from './petBondService.js';
-import { equipTarget } from './inventoryService.js';
+import { equipTarget, invalidateInventoryCache } from './inventoryService.js';
 import { sanitizeUserId } from './profileService.js';
 import { resetTowerAttempts } from './questService.js';
 import { useUniqueForgeResetCard } from './uniqueForgeService.js';
+import { activateQuanliSeaSupplyBox } from './quanliService.js';
+import { reduceUserVeinFatiguePct } from './spiritVeinService.js';
+import { getVnDateKey } from './luckAndFortuneService.js';
 import { em, uiEm } from '../config/emojiHelper.js';
-import { parsePositiveSafeInt } from '../utils/userMutex.js';
+import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
+import { adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 
 const USABLE_ITEM_IDS = new Set([
   'unique_selector_card',
@@ -29,6 +33,10 @@ const USABLE_ITEM_IDS = new Set([
   'potion_luck_supreme',
   'title_rename_card',
   'tower_reset_card',
+  'dish_tien_ngu_supply_box',
+  'dish_linh_ngu_sashimi',
+  'dish_tuyet_lien_hai_sam',
+  'item_ngu_linh_chau',
 ]);
 
 const BATCH_USABLE_ITEM_IDS = new Set([
@@ -78,7 +86,7 @@ export async function getUseHub(userId) {
   const specialById = Object.fromEntries(buildV17SpecialConsumables().map((c) => [c.item_id, c]));
   const usable = (inv || []).filter((r) => USABLE_ITEM_IDS.has(r.item_id) || r.item_id.startsWith('potion_luck_'));
   const lines = usable.map((r) => {
-    const meta = SHOP_CONSUMABLE_BY_ID[r.item_id] || specialById[r.item_id] || {};
+    const meta = ALL_CONSUMABLE_BY_ID[r.item_id] || SHOP_CONSUMABLE_BY_ID[r.item_id] || specialById[r.item_id] || {};
     return `• ${meta.icon || em(r.item_id)} **${meta.name || r.item_id}** (\`${r.item_id}\`) — \`x${r.quantity}\``;
   });
 
@@ -115,7 +123,244 @@ export function normalizeUseItemId(raw) {
   if (folded === 'unique_selector_card' || folded.includes('the trieu hoi doc nhat')) return 'unique_selector_card';
   if (folded === 'mythic_selector_card' || folded.includes('the chon than thoai')) return 'mythic_selector_card';
   if (folded === 'unique_forge_reset_card' || folded.includes('the tay tran dung luyen') || folded.includes('tay tran dung luyen')) return 'unique_forge_reset_card';
+  if (folded === 'dish_tien_ngu_supply_box' || folded.includes('hop tiep te tien ngu')) return 'dish_tien_ngu_supply_box';
+  if (folded === 'dish_linh_ngu_sashimi' || folded.includes('sashimi linh ngu')) return 'dish_linh_ngu_sashimi';
+  if (folded === 'dish_hoang_kim_ca_nuong' || folded.includes('ca nuong hoang kim')) return 'dish_hoang_kim_ca_nuong';
+  if (folded === 'dish_tuyet_lien_hai_sam' || folded.includes('canh hai sam') || folded.includes('tuyet lien hai sam')) return 'dish_tuyet_lien_hai_sam';
+  if (folded === 'item_ngu_linh_chau' || folded.includes('ngu linh chau')) return 'item_ngu_linh_chau';
   return cleaned.toLowerCase();
+}
+
+async function useLinhNguSashimi(uid, opts = {}) {
+  if (!supabase) {
+    return {
+      success: false,
+      status: 503,
+      error: 'DB_UNAVAILABLE',
+      message: 'Supabase chưa sẵn sàng.',
+    };
+  }
+  const now = opts.now instanceof Date ? opts.now : new Date();
+  const todayKey = getVnDateKey(now);
+  const nowIso = now.toISOString();
+
+  return withGlobalUserLock(uid, async () => {
+    const [{ data: fp }, { data: activePet }] = await Promise.all([
+      supabase.from('user_fishing_profiles').select('user_id, sashimi_used_date').eq('user_id', uid).maybeSingle(),
+      supabase.from('user_pets').select('pet_id, pet_name, pet_type, discontent').eq('user_id', uid).eq('is_active', true).maybeSingle(),
+    ]);
+
+    if (fp?.sashimi_used_date === todayKey) {
+      return {
+        success: false,
+        status: 200,
+        error: 'SASHIMI_DAILY_LIMIT',
+        sashimi_used_date: todayKey,
+        message: `${em('dish_linh_ngu_sashimi')} Hôm nay bạn đã cho Linh Thú thưởng thức **Đĩa Sashimi Linh Ngư** rồi *(giới hạn 1 đĩa/ngày, đặt lại lúc \`00:00 UTC+7\`)*!`,
+      };
+    }
+
+    if (!activePet) {
+      return {
+        success: false,
+        status: 200,
+        error: 'NO_ACTIVE_PET',
+        message: 'Bạn chưa chọn Linh Thú Chính xuất trận để thưởng thức Sashimi!',
+      };
+    }
+
+    const curDiscontent = Math.min(100, Math.max(0, Number(activePet.discontent || 0)));
+    if (curDiscontent <= 0) {
+      return {
+        success: false,
+        status: 200,
+        error: 'PET_ALREADY_HAPPY',
+        discontent: 0,
+        message: `${em('dish_linh_ngu_sashimi')} Linh Thú chính **${activePet.pet_name}** hiện đang rất vui vẻ (\`0%\` Độ Khó Chịu), chưa cần dùng Sashimi Linh Ngư!`,
+      };
+    }
+
+    const invRes = await adjustInventoryQtyAtomic(uid, 'dish_linh_ngu_sashimi', 'consumable', -1, null, { client: supabase });
+    if (!invRes.ok) {
+      return {
+        success: false,
+        status: 200,
+        error: 'NO_SASHIMI_IN_INVENTORY',
+        message: `Bạn chưa có ${em('dish_linh_ngu_sashimi')} **Đĩa Sashimi Linh Ngư** trong túi! Hãy chế biến tại Tiên Trù \`/cauca\`.`,
+      };
+    }
+
+    const nextDiscontent = Math.max(0, curDiscontent - 20);
+    const reduced = curDiscontent - nextDiscontent;
+
+    const { error: petErr } = await supabase
+      .from('user_pets')
+      .update({ discontent: nextDiscontent })
+      .eq('pet_id', activePet.pet_id);
+    if (petErr) {
+      await adjustInventoryQtyAtomic(uid, 'dish_linh_ngu_sashimi', 'consumable', 1, null, { client: supabase }).catch(() => {});
+      return {
+        success: false,
+        status: 500,
+        error: 'PET_UPDATE_FAILED',
+        message: 'Không thể cập nhật Độ Khó Chịu của Linh Thú lúc này.',
+      };
+    }
+
+    const { error: fpErr } = await supabase
+      .from('user_fishing_profiles')
+      .upsert(
+        { user_id: uid, sashimi_used_date: todayKey, updated_at: nowIso },
+        { onConflict: 'user_id' },
+      );
+    if (fpErr) {
+      await supabase.from('user_pets').update({ discontent: curDiscontent }).eq('pet_id', activePet.pet_id).catch(() => {});
+      await adjustInventoryQtyAtomic(uid, 'dish_linh_ngu_sashimi', 'consumable', 1, null, { client: supabase }).catch(() => {});
+      return {
+        success: false,
+        status: 500,
+        error: 'FISHING_PROFILE_UPDATE_FAILED',
+        message: 'Không thể ghi nhận lượt dùng Sashimi hôm nay.',
+      };
+    }
+
+    invalidateInventoryCache(uid);
+    const msg = [
+      `${em('dish_linh_ngu_sashimi', em('su_sparkle'))} **THƯỞNG THỨC ĐĨA SASHIMI LINH NGƯ!**`,
+      `• **Linh Thú Chính:** **${activePet.pet_name}** vô cùng thích thú trước lát cá tươi mát lành!`,
+      `• **Độ Khó Chịu:** \`${curDiscontent}%\` -> **\`${nextDiscontent}%\`** *(Giảm **-${reduced}%** • Đã dùng \`1/1\` lượt hôm nay)*`,
+    ].join('\n');
+
+    return {
+      success: true,
+      status: 200,
+      item_id: 'dish_linh_ngu_sashimi',
+      pet_id: activePet.pet_id,
+      prev_discontent: curDiscontent,
+      new_discontent: nextDiscontent,
+      reduced_discontent: reduced,
+      sashimi_used_date: todayKey,
+      title: `${em('dish_linh_ngu_sashimi', em('su_sparkle'))} MỸ THỰC TIÊN TRÙ — SASHIMI LINH NGƯ`,
+      description: msg,
+      message: msg,
+    };
+  });
+}
+
+async function useTuyetLienHaiSam(uid, opts = {}) {
+  if (!supabase) {
+    return {
+      success: false,
+      status: 503,
+      error: 'DB_UNAVAILABLE',
+      message: 'Supabase chưa sẵn sàng.',
+    };
+  }
+  return withGlobalUserLock(uid, async () => {
+    const invRes = await adjustInventoryQtyAtomic(uid, 'dish_tuyet_lien_hai_sam', 'consumable', -1, null, { client: supabase });
+    if (!invRes.ok) {
+      return {
+        success: false,
+        status: 200,
+        error: 'NO_SOUP_IN_INVENTORY',
+        message: `Bạn chưa có ${em('dish_tuyet_lien_hai_sam')} **Canh Hải Sâm Tuyết Liên** trong túi! Hãy chế biến tại Tiên Trù \`/cauca\`.`,
+      };
+    }
+
+    const veinRes = await reduceUserVeinFatiguePct(uid, 20, { ...opts, skipLock: true });
+    if (!veinRes?.success) {
+      await adjustInventoryQtyAtomic(uid, 'dish_tuyet_lien_hai_sam', 'consumable', 1, null, { client: supabase }).catch(() => {});
+      return veinRes || {
+        success: false,
+        status: 200,
+        error: 'FATIGUE_REDUCE_FAILED',
+        message: 'Không thể dùng Canh Hải Sâm Tuyết Liên lúc này.',
+      };
+    }
+
+    invalidateInventoryCache(uid);
+    return {
+      ...veinRes,
+      item_id: 'dish_tuyet_lien_hai_sam',
+    };
+  });
+}
+
+async function useNguLinhChau(uid) {
+  if (!supabase) {
+    return {
+      success: false,
+      status: 503,
+      error: 'DB_UNAVAILABLE',
+      message: 'Supabase chưa sẵn sàng.',
+    };
+  }
+  return withGlobalUserLock(uid, async () => {
+    const { data: uRow, error: uErr } = await supabase
+      .from('users')
+      .select('user_id, alchemy_fish_pearl_active')
+      .eq('user_id', uid)
+      .maybeSingle();
+    if (uErr || !uRow) {
+      return {
+        success: false,
+        status: 200,
+        error: 'USER_NOT_FOUND',
+        message: 'Không tìm thấy hồ sơ tu sĩ.',
+      };
+    }
+
+    if (uRow.alchemy_fish_pearl_active === true) {
+      return {
+        success: false,
+        status: 200,
+        error: 'FISH_PEARL_ALREADY_ACTIVE',
+        alchemy_fish_pearl_active: true,
+        message: `${em('item_ngu_linh_chau')} Bạn đã kích hoạt sẵn **Ngư Linh Châu** cho mẻ thu đan \`/luyendan\` tiếp theo rồi! Hãy thu hoạch mẻ đan đó trước khi nạp viên mới.`,
+      };
+    }
+
+    const invRes = await adjustInventoryQtyAtomic(uid, 'item_ngu_linh_chau', 'consumable', -1, null, { client: supabase });
+    if (!invRes.ok) {
+      return {
+        success: false,
+        status: 200,
+        error: 'NO_FISH_PEARL_IN_INVENTORY',
+        message: `Bạn chưa có ${em('item_ngu_linh_chau')} **Ngư Linh Châu** trong túi! Hãy chế biến từ cá Thần Thoại / Vương Giả tại Tiên Trù \`/cauca\`.`,
+      };
+    }
+
+    const { error: updErr } = await supabase
+      .from('users')
+      .update({ alchemy_fish_pearl_active: true, updated_at: new Date().toISOString() })
+      .eq('user_id', uid);
+    if (updErr) {
+      await adjustInventoryQtyAtomic(uid, 'item_ngu_linh_chau', 'consumable', 1, null, { client: supabase }).catch(() => {});
+      return {
+        success: false,
+        status: 500,
+        error: 'FISH_PEARL_ACTIVATE_FAILED',
+        message: 'Không thể kích hoạt Ngư Linh Châu lúc này.',
+      };
+    }
+
+    invalidateInventoryCache(uid);
+    const msg = [
+      `${em('item_ngu_linh_chau', em('su_sparkle'))} **ĐÃ KÍCH HOẠT XÚC TÁC NGƯ LINH CHÂU!**`,
+      `• **Hiệu ứng:** Cộng **+15% tỉ lệ Đan Vân / Thượng Phẩm** cho mẻ đan thu hoạch kế tiếp tại \`/luyendan\`!`,
+      `• *Hạt châu sẽ tự động tiêu hao sau khi bạn bấm **Thu Đan** thành công 1 mẻ đan chín.*`,
+    ].join('\n');
+
+    return {
+      success: true,
+      status: 200,
+      item_id: 'item_ngu_linh_chau',
+      alchemy_fish_pearl_active: true,
+      title: `${em('item_ngu_linh_chau', em('su_sparkle'))} ĐAN ĐẠO XÚC TÁC — NGƯ LINH CHÂU`,
+      description: msg,
+      message: msg,
+    };
+  });
 }
 
 export function normalizeUseCategory(raw) {
@@ -199,6 +444,26 @@ export async function useConsumableItem(userId, { itemId, category = 'pet', quan
   }
   if (cleanItem === 'unique_forge_reset_card') {
     return finalize(await useUniqueForgeResetCard(uid, opts));
+  }
+  if (cleanItem === 'dish_tien_ngu_supply_box') {
+    return finalize(await activateQuanliSeaSupplyBox(uid, opts));
+  }
+  if (cleanItem === 'dish_linh_ngu_sashimi') {
+    return finalize(await useLinhNguSashimi(uid, opts));
+  }
+  if (cleanItem === 'dish_tuyet_lien_hai_sam') {
+    return finalize(await useTuyetLienHaiSam(uid, opts));
+  }
+  if (cleanItem === 'item_ngu_linh_chau') {
+    return finalize(await useNguLinhChau(uid));
+  }
+  if (cleanItem === 'dish_hoang_kim_ca_nuong') {
+    return finalize({
+      success: false,
+      status: 200,
+      error: 'USE_IN_EXPLORER',
+      message: `${em('dish_hoang_kim_ca_nuong')} **Cá Nướng Hoàng Kim** là lương thảo thám hiểm (+6% Sống Sót & +12% Linh Thạch) — hãy mở \`/explorer\` và chọn món này ở bước chọn Thức Ăn trước khi xuất phát nhé!`,
+    });
   }
   if (cleanItem === 'tower_reset_card') {
     return finalize(await resetTowerAttempts(uid));

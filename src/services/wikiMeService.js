@@ -63,6 +63,20 @@ import {
   V22_SOLO_TOWER_ARCHETYPES,
   getSoloTowerFloorPreview,
 } from '../data/v22TowerCatalog.js';
+import {
+  FISHING_DAILY_CASTS,
+  FISHING_DAILY_TRAPS,
+  FISHING_TRAP_DURATION_MS,
+  FISHING_MARKET_DAILY_LT_HARD_CAP,
+  AQUARIUM_MAX_SLOTS,
+  FISHING_GROUND_BY_ID,
+  FISHING_ROD_BY_TIER,
+  FISHING_BAIT_BY_ID,
+  FISH_CATALOG,
+  FISH_BY_ID,
+  getFishingGoldenHourInfo,
+  computeAquariumBuffs,
+} from '../data/v22FishingCatalog.js';
 
 const VN_OFFSET_MS = 7 * 3600000;
 const HOUR_MS = 3600000;
@@ -557,6 +571,13 @@ function buildQuanliSection({
   const graceExpiresAt = inGraceWindow && effectiveGraceLt > 0
     ? new Date(lastDepMs + GRACE_WITHDRAW_MS).toISOString()
     : null;
+  const todayKey = getQuanliVnDateKey(now);
+  const shiftsUsedToday = profile.active_shifts_date === todayKey
+    ? Math.max(0, Number(profile.active_shifts_used || 0))
+    : 0;
+  const boostUntilMs = profile.active_boost_until ? new Date(profile.active_boost_until).getTime() : NaN;
+  const promoUntilMs = profile.active_promo_until ? new Date(profile.active_promo_until).getTime() : NaN;
+  const seaSupplyMs = profile.sea_supply_until ? new Date(profile.sea_supply_until).getTime() : NaN;
 
   return {
     shops,
@@ -567,11 +588,184 @@ function buildQuanliSection({
     vacation_mode: vacationMode,
     merchant_score: Number(profile.merchant_score || 0),
     guestbook_summary: guestbookSummary,
+    active_shifts: {
+      used_today: shiftsUsedToday,
+      shifts_used: shiftsUsedToday,
+      shifts_remaining: Math.max(0, 6 - shiftsUsedToday),
+      max_daily: 6,
+      max_shifts: 6,
+      last_shift_at: profile.last_shift_at || null,
+      cooldown_remaining_ms: profile.last_shift_at
+        ? Math.max(0, 30 * 60 * 1000 - (nowMs - new Date(profile.last_shift_at).getTime()))
+        : 0,
+      boost_active: Boolean((Number.isFinite(boostUntilMs) && boostUntilMs > nowMs) || (Number.isFinite(promoUntilMs) && promoUntilMs > nowMs)),
+      boost_lt_pct: Number.isFinite(boostUntilMs) && boostUntilMs > nowMs ? Number(profile.active_boost_lt_pct || 0) : 0,
+      boost_visitors_pct: Number.isFinite(promoUntilMs) && promoUntilMs > nowMs ? Number(profile.active_boost_visitors_pct || 0) : 0,
+      boost_vip_pct: Number.isFinite(promoUntilMs) && promoUntilMs > nowMs ? Number(profile.active_boost_vip_pct || 0) : 0,
+      sea_supply_active: Boolean(Number.isFinite(seaSupplyMs) && seaSupplyMs > nowMs),
+      seafood_supply_active: Boolean(Number.isFinite(seaSupplyMs) && seaSupplyMs > nowMs),
+      sea_supply_until: profile.sea_supply_until || null,
+    },
     live_meta: getQuanliLiveMeta(now),
   };
 }
 
-function buildAlerts({ farm, alchemy, explorer, quanli, activePet, effectiveDiscontent = 0, discontentFrozen = false }) {
+function parseJsonSafe(val, fallback) {
+  if (val === null || val === undefined) return fallback;
+  if (typeof val === 'string') {
+    try {
+      return JSON.parse(val);
+    } catch {
+      return fallback;
+    }
+  }
+  return val;
+}
+
+function buildFishingSection({ fishingProfile, fishDexRows = [], now }) {
+  const nowMs = now.getTime();
+  const todayKey = getQuanliVnDateKey(now);
+  const fp = fishingProfile || {};
+
+  const rodTier = Math.max(1, Math.min(6, Math.floor(Number(fp.rod_tier || 1))));
+  const rodMeta = FISHING_ROD_BY_TIER[rodTier] || FISHING_ROD_BY_TIER[1];
+  const groundId = String(fp.selected_ground_id || 'ground_1');
+  const groundMeta = FISHING_GROUND_BY_ID[groundId] || FISHING_GROUND_BY_ID.ground_1;
+  const baitId = String(fp.selected_bait_id || 'bait_linh_thao');
+  const baitMeta = FISHING_BAIT_BY_ID[baitId] || FISHING_BAIT_BY_ID.bait_linh_thao;
+
+  const castsUsed = fp.casts_date
+    ? (fp.casts_date === todayKey ? Math.max(0, Number(fp.casts_used || 0)) : 0)
+    : Math.max(0, Number(fp.casts_used || 0));
+  const trapsUsed = fp.casts_date
+    ? (fp.casts_date === todayKey ? Math.max(0, Number(fp.traps_used || 0)) : 0)
+    : Math.max(0, Number(fp.traps_used || 0));
+  const marketLtToday = Math.min(
+    FISHING_MARKET_DAILY_LT_HARD_CAP,
+    fp.market_lt_date
+      ? (fp.market_lt_date === todayKey ? Math.max(0, Number(fp.market_lt_today || 0)) : 0)
+      : Math.max(0, Number(fp.market_lt_today || 0)),
+  );
+
+  const rawTraps = parseJsonSafe(fp.active_traps_json, []);
+  const activeTraps = (Array.isArray(rawTraps) ? rawTraps : []).map((tr, idx) => {
+    const startMs = tr?.started_at ? new Date(tr.started_at).getTime() : NaN;
+    const readyMs = tr?.ready_at
+      ? new Date(tr.ready_at).getTime()
+      : (Number.isFinite(startMs) ? startMs + FISHING_TRAP_DURATION_MS : NaN);
+    const ready = Number.isFinite(readyMs) && nowMs >= readyMs;
+    const remainingMs = Number.isFinite(readyMs) ? Math.max(0, readyMs - nowMs) : 0;
+    const grMeta = FISHING_GROUND_BY_ID[tr?.ground_id] || groundMeta;
+    const slotNum = Number(tr?.trap_index ?? tr?.slot ?? idx + 1);
+    return {
+      slot: slotNum,
+      trap_index: slotNum,
+      ground_id: tr?.ground_id || groundId,
+      ground_name: grMeta?.name || tr?.ground_id || 'Tiên Hồ',
+      ready_at: Number.isFinite(readyMs) ? new Date(readyMs).toISOString() : null,
+      ready,
+      remaining_ms: remainingMs,
+    };
+  });
+
+  const dexOwnedMap = {};
+  for (const row of fishDexRows || []) {
+    const fid = String(row?.fish_id || '').trim();
+    if (!fid || !FISH_BY_ID[fid]) continue;
+    const cnt = Number(row?.catch_count ?? 1);
+    if (cnt <= 0) continue;
+    dexOwnedMap[fid] = {
+      owned: true,
+      catch_count: cnt,
+      best_weight_kg: Number(Number(row?.best_weight_kg || 0).toFixed(2)),
+      has_golden: Boolean(row?.has_golden),
+    };
+  }
+  const dexOwnedCount = Object.keys(dexOwnedMap).length;
+  const dexTotal = FISH_CATALOG.length;
+
+  const rawAquarium = parseJsonSafe(fp.aquarium_slots_json ?? fp.aquarium_slots ?? fp.aquarium, []);
+  const aqList = Array.isArray(rawAquarium) ? rawAquarium : [];
+  const aqBuffs = computeAquariumBuffs(aqList);
+  const slots = [];
+  for (let i = 0; i < AQUARIUM_MAX_SLOTS; i += 1) {
+    const entry = aqList[i] || null;
+    const fid = typeof entry === 'string'
+      ? entry.trim()
+      : String(entry?.fish_id || entry?.id || '').trim();
+    const meta = fid ? (FISH_BY_ID[fid] || null) : null;
+    slots.push({
+      slot_index: i + 1,
+      occupied: Boolean(fid),
+      fish_id: fid || null,
+      fish_name: meta?.name || entry?.fish_name || (fid || null),
+      rarity_key: meta?.rarity_key || null,
+      rarity: meta?.rarity || null,
+      is_golden: Boolean(typeof entry === 'object' && entry?.is_golden),
+    });
+  }
+
+  const rawBag = parseJsonSafe(fp.fish_bag_json, {});
+  const fishBagSummary = [];
+  if (rawBag && typeof rawBag === 'object' && !Array.isArray(rawBag)) {
+    for (const [fid, val] of Object.entries(rawBag)) {
+      const qty = typeof val === 'number' ? val : Number(val?.qty ?? val?.count ?? 0);
+      if (qty > 0) {
+        const meta = FISH_BY_ID[fid];
+        fishBagSummary.push({
+          fish_id: fid,
+          fish_name: meta?.name || fid,
+          qty: Math.floor(qty),
+          rarity: meta?.rarity || '',
+        });
+      }
+    }
+  }
+
+  return {
+    rod_tier: rodTier,
+    rod_id: rodMeta?.rod_id || 'rod_t1_thanh_truc',
+    rod_name: rodMeta?.name || 'Thanh Trúc Linh Điếu',
+    selected_ground_id: groundMeta?.ground_id || 'ground_1',
+    selected_ground_name: groundMeta?.name || 'Nguyệt Ảnh Linh Trì',
+    ground_name: groundMeta?.name || 'Nguyệt Ảnh Linh Trì',
+    selected_bait_id: baitMeta?.bait_id || 'bait_linh_thao',
+    bait_name: baitMeta?.name || 'Mồi Trùn Linh Thảo',
+    casts_used: castsUsed,
+    casts_max: FISHING_DAILY_CASTS,
+    max_casts: FISHING_DAILY_CASTS,
+    traps_used: trapsUsed,
+    traps_max: FISHING_DAILY_TRAPS,
+    max_traps: FISHING_DAILY_TRAPS,
+    active_traps: activeTraps,
+    market_lt_today: marketLtToday,
+    market_lt_cap: FISHING_MARKET_DAILY_LT_HARD_CAP,
+    ngu_phu: Math.max(0, Math.floor(Number(fp.ngu_phu || 0))),
+    sea_boss_scales: Math.max(0, Math.floor(Number(fp.sea_boss_scales || 0))),
+    total_catches: Math.max(0, Math.floor(Number(fp.total_catches || 0))),
+    total_boss_kills: Math.max(0, Math.floor(Number(fp.total_boss_kills || 0))),
+    best_weight_kg: Number(Number(fp.best_weight_kg || 0).toFixed(2)),
+    dex_owned: dexOwnedCount,
+    dex_total: dexTotal,
+    dex_pct: roundPct(dexOwnedCount, dexTotal),
+    dex_map: dexOwnedMap,
+    fish_bag: fishBagSummary,
+    aquarium: {
+      active_slots: aqBuffs.activeSlots,
+      max_slots: AQUARIUM_MAX_SLOTS,
+      slots,
+      buffs: {
+        exp_pct: aqBuffs.expPct,
+        luck_pct: aqBuffs.luckPct,
+        seafood_shop_pct: aqBuffs.seafoodShopPct,
+        pvp_stat_pct: 0,
+      },
+    },
+    golden_hour: getFishingGoldenHourInfo(now),
+  };
+}
+
+function buildAlerts({ farm, alchemy, explorer, quanli, fishing, activePet, effectiveDiscontent = 0, discontentFrozen = false }) {
   const alerts = [];
 
   for (const p of farm.plots || []) {
@@ -686,10 +880,21 @@ function buildAlerts({ farm, alchemy, explorer, quanli, activePet, effectiveDisc
     });
   }
 
+  for (const tr of fishing?.active_traps || []) {
+    if (tr.ready) {
+      alerts.push({
+        level: 'info',
+        system: 'fishing',
+        title: `Ngư Lung #${tr.trap_index} tại ${tr.ground_name} đã đầy cá`,
+        detail: `Dùng /cauca để thu mẻ cá tự động 6h.`,
+      });
+    }
+  }
+
   return alerts;
 }
 
-function buildCodexSection({ user, petRows, itemRows, domainRows, frameRows, roleRows, inventoryRows, now }) {
+function buildCodexSection({ user, petRows, itemRows, domainRows, frameRows, roleRows, inventoryRows, fishDexMap = {}, now }) {
   const nowMs = now.getTime();
   const petsOwnedMap = {};
   for (const p of petRows || []) {
@@ -781,15 +986,17 @@ function buildCodexSection({ user, petRows, itemRows, domainRows, frameRows, rol
   const domainOwnedCount = Object.keys(domainsOwnedMap).filter((k) => validDomainIds.has(k)).length;
   const frameOwnedCount = frames.filter((k) => validFrameIds.has(k)).length;
   const roleOwnedCount = roles.filter((k) => validRoleIds.has(k)).length;
+  const fishOwnedCount = Object.keys(fishDexMap || {}).filter((k) => Boolean(FISH_BY_ID[k])).length;
 
   const totalPets = PET_CATALOG.length;
   const totalEquip = EQUIPMENT_CATALOG.length;
   const totalDomains = DOMAIN_CATALOG.length + DIVINE_SENSE_CATALOG.length + DIVINE_REALM_CATALOG.length;
   const totalFrames = AVATAR_FRAMES.length;
   const totalRoles = GACHA_ROLE_CATALOG.length;
+  const totalFish = FISH_CATALOG.length;
 
-  const overallOwned = petOwnedCount + equipOwnedCount + domainOwnedCount + frameOwnedCount + roleOwnedCount;
-  const overallTotal = totalPets + totalEquip + totalDomains + totalFrames + totalRoles;
+  const overallOwned = petOwnedCount + equipOwnedCount + domainOwnedCount + frameOwnedCount + roleOwnedCount + fishOwnedCount;
+  const overallTotal = totalPets + totalEquip + totalDomains + totalFrames + totalRoles + totalFish;
 
   return {
     owned: {
@@ -798,6 +1005,7 @@ function buildCodexSection({ user, petRows, itemRows, domainRows, frameRows, rol
       domains: domainsOwnedMap,
       frames,
       roles,
+      fish: fishDexMap || {},
     },
     index_stats: {
       pets: { owned: petOwnedCount, total: totalPets, pct: roundPct(petOwnedCount, totalPets) },
@@ -805,6 +1013,7 @@ function buildCodexSection({ user, petRows, itemRows, domainRows, frameRows, rol
       domains: { owned: domainOwnedCount, total: totalDomains, pct: roundPct(domainOwnedCount, totalDomains) },
       frames: { owned: frameOwnedCount, total: totalFrames, pct: roundPct(frameOwnedCount, totalFrames) },
       roles: { owned: roleOwnedCount, total: totalRoles, pct: roundPct(roleOwnedCount, totalRoles) },
+      fish: { owned: fishOwnedCount, total: totalFish, pct: roundPct(fishOwnedCount, totalFish) },
       overall: { owned: overallOwned, total: overallTotal, pct: roundPct(overallOwned, overallTotal) },
     },
   };
@@ -1179,6 +1388,8 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
   let qlProfRes = { data: null, error: null };
   let shopsRes = { data: [], error: null };
   let framesRes = { data: [], error: null };
+  let fishProfRes = { data: null, error: null };
+  let fishDexRes = { data: [], error: null };
   let staffRows = [];
   const poolMap = new Map();
 
@@ -1199,6 +1410,8 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
       qlProfRes,
       shopsRes,
       framesRes,
+      fishProfRes,
+      fishDexRes,
     ] = await Promise.all([
       safeSelect(sb.from('users').select('*').eq('user_id', cleanId).maybeSingle()),
       safeSelect(sb.from('user_quests').select('tower_floor').eq('user_id', cleanId).maybeSingle()),
@@ -1215,6 +1428,8 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
       safeSelect(sb.from('user_quanli_profiles').select('*').eq('user_id', cleanId).maybeSingle()),
       safeSelect(sb.from('user_shops').select('*').eq('user_id', cleanId).order('slot_index', { ascending: true })),
       safeSelect(sb.from('user_frames').select('*').eq('user_id', cleanId)),
+      safeSelect(sb.from('user_fishing_profiles').select('*').eq('user_id', cleanId).maybeSingle()),
+      safeSelect(sb.from('user_fish_dex').select('*').eq('user_id', cleanId)),
     ]);
 
     if (userRes.error) {
@@ -1292,6 +1507,8 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
   const qlProfile = qlProfRes.data || null;
   const shopRows = shopsRes.data || [];
   const frameRows = framesRes.data || [];
+  const fishingProfile = fishProfRes.data || null;
+  const fishDexRows = fishDexRes.data || [];
 
   const activePet = petRows.find((p) => Boolean(p.is_active)) || petRows[0] || null;
   const userLevel = Number(user?.level || 1);
@@ -1316,11 +1533,17 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
     activePet,
     poolMap,
   });
+  const fishing = buildFishingSection({
+    fishingProfile,
+    fishDexRows,
+    now,
+  });
   const alerts = buildAlerts({
     farm,
     alchemy,
     explorer,
     quanli,
+    fishing,
     activePet,
     effectiveDiscontent,
     discontentFrozen,
@@ -1333,6 +1556,7 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
     frameRows,
     roleRows,
     inventoryRows,
+    fishDexMap: fishing.dex_map,
     now,
   });
   const towerFloor = Number(questsRes.data?.tower_floor ?? user?.tower_floor ?? 0);
@@ -1420,6 +1644,7 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
     alchemy,
     explorer,
     quanli,
+    fishing,
     codex,
     tower_advisor,
   };

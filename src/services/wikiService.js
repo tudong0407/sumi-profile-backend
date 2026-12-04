@@ -93,11 +93,15 @@ const CATEGORY_ALIASES = {
   roles_1: 'roles',
   roles_2: 'roles',
   roles_3: 'roles',
+  cauca: 'economy',
+  cau_ca: 'economy',
+  fishing: 'economy',
+  quanli: 'economy',
 };
 
 export const WIKI_METADATA = {
   title: 'Cẩm Nang Tu Tiên SuMi Family',
-  subtitle: 'Cẩm nang v2.2 • Dung Luyện Độc Nhất • Tháp 1000 Tầng • Tam Thú F1–F300 • 231 Linh Thú • 304 Pháp Bảo • 204 Lãnh Địa',
+  subtitle: 'Cẩm nang v2.2 • Câu Cá /cauca • Ca Trực Vàng /quanli • Dung Luyện Độc Nhất • Tháp 1000 Tầng • Tam Thú F1–F300 • 231 Linh Thú • 304 Pháp Bảo • 204 Lãnh Địa',
   version: '2.2',
   guild: 'SuMi Family (1026096141273661450)',
   guild_id: '1026096141273661450',
@@ -116,7 +120,7 @@ export const WIKI_CATEGORIES = {
     id: 'overview',
     title: `${em('su_wiki_scroll')} Tổng Quan Tu Tiên`,
     icon: em('su_wiki_scroll'),
-    description: 'Khởi đầu tu hành, lộ trình hằng ngày & toàn bộ lệnh Tu Tiên SuMi Family (v2.2) — Web Codex: [wiki.thodong.com](https://wiki.thodong.com/) • [Phố /quanli](https://wiki.thodong.com/quanli/).',
+    description: 'Khởi đầu tu hành, lộ trình hằng ngày & toàn bộ lệnh Tu Tiên SuMi Family (v2.2) — Web Codex: [wiki.thodong.com](https://wiki.thodong.com/) • [Phố /quanli](https://wiki.thodong.com/quanli/) • [Ngư Phổ /cauca](https://wiki.thodong.com/cauca/).',
     image_url: '',
     pages: [
       {
@@ -164,7 +168,7 @@ export const WIKI_CATEGORIES = {
           {
             name: `${em('su_linhthach')} Lệnh Kinh Tế, Giải Trí & Tiện Ích Server`,
             value: [
-              '• **Kinh Tế & Cộng Đồng:** `/daily` • `/thuongtra` • `/gieoque` • `/thaplinhhuong` • `/job` • `/farm` • `/quanli` • `/exchange` • `/luyendan` • `/explorer`',
+              '• **Kinh Tế & Cộng Đồng:** `/daily` • `/thuongtra` • `/gieoque` • `/thaplinhhuong` • `/job` • `/farm` • `/cauca` *(40 loài cá & Tiên Trù)* • `/quanli` *(Ca Trực Vàng)* • `/exchange` • `/luyendan` • `/explorer`',
               '• **Xã Hội & Bang Hội:** `/tangqua` • `/marry` • `/divorce` • `/giatoc` • `/top`',
               '• **Minigame & Tra Cứu:** `/coinflip` • `/blackjack` • `/slots` • `/crash` • `/wiki` • `/info` • `/updates`',
               '• **Tiện Ích Server:** `/play` • `/queue` • `/music` • `/sound` • `/giveaway_*` • `/sticky-set` • `/sticky-off`',
@@ -181,11 +185,11 @@ export const WIKI_CATEGORIES = {
       },
       {
         heading: '2. Bộ Lệnh Tu Tiên & Tiện Ích Server (v2.2)',
-        content: '• Hồ sơ: /profile, /rank, /frames, /buff, /doiqua.\n• Chiến đấu & Tiến Hóa: /battle, /testbuild, /tienhoa (5 Tab + Dung Luyện Độc Nhất), /linhvuc, /party, /linhmach, /nhiemvu (Tháp 1000 Tầng + Tam Thú F1–F300).\n• Gacha, Pet & Kho: /roll, /autoroll, /autosell, /shop, /shop_dacbiet, /use, /dothach, /gieoque, /thaplinhhuong, /inv, /phapbao, /linhthu, /upgrade, /pet, /pet_role, /roles, /equip, /unequip, /enchant, /dismantle.\n• Kinh tế & Cộng đồng: /daily, /thuongtra, /job, /farm, /quanli, /exchange, /luyendan, /explorer, /tangqua, /marry, /divorce, /giatoc, /top, /coinflip, /blackjack, /slots, /crash.\n• Tra cứu & Tiện ích: /wiki, /info, /updates • /play, /queue, /music, /sound • /giveaway_create, /giveaway_end, /giveaway_list, /giveaway_cancel, /giveaway_check • /sticky-set, /sticky-off.',
+        content: '• Hồ sơ: /profile, /rank, /frames, /buff, /doiqua.\n• Chiến đấu & Tiến Hóa: /battle, /testbuild, /tienhoa (5 Tab + Dung Luyện Độc Nhất), /linhvuc, /party, /linhmach, /nhiemvu (Tháp 1000 Tầng + Tam Thú F1–F300).\n• Gacha, Pet & Kho: /roll, /autoroll, /autosell, /shop, /shop_dacbiet, /use, /dothach, /gieoque, /thaplinhhuong, /inv, /phapbao, /linhthu, /upgrade, /pet, /pet_role, /roles, /equip, /unequip, /enchant, /dismantle.\n• Kinh tế & Cộng đồng: /daily, /thuongtra, /job, /farm, /cauca, /quanli, /exchange, /luyendan, /explorer, /tangqua, /marry, /divorce, /giatoc, /top, /coinflip, /blackjack, /slots, /crash.\n• Tra cứu & Tiện ích: /wiki, /info, /updates • /play, /queue, /music, /sound • /giveaway_create, /giveaway_end, /giveaway_list, /giveaway_cancel, /giveaway_check • /sticky-set, /sticky-off.',
       },
     ],
     fields: [],
-    content: 'Hệ thống Tu Tiên SuMi Family v2.2: /tienhoa Tab 5 Dung Luyện Độc Nhất + Thẻ Tẩy Trần Dung Luyện, Tháp Đơn 1000 Tầng (F501–F1000 cố định + Soi Thủ Tháp + Thiên Đạo Vô Cực), Tam Thú Thần Tháp F1–F300 (viền Vạn Thú Chí Tôn), Đấu Thử /testbuild, /bet, /dungeon 12 Tầng, /use, /autofarm, Phố /quanli & 231 Linh Thú / 304 Pháp Bảo / 204 Lãnh Địa.',
+    content: 'Hệ thống Tu Tiên SuMi Family v2.2: Tiên Hồ Thùy Điếu /cauca (7 Ngư Trường, 40 loài cá, 6 Hải Vương, 5 món Tiên Trù, Thủy Cung +6%), Phố /quanli Ca Trực Vàng Chủ Quán, /tienhoa Tab 5 Dung Luyện Độc Nhất + Thẻ Tẩy Trần Dung Luyện, Tháp Đơn 1000 Tầng, Tam Thú Thần Tháp F1–F300, Đấu Thử /testbuild, /bet, /dungeon 12 Tầng, /use, /autofarm & 231 Linh Thú / 304 Pháp Bảo / 204 Lãnh Địa.',
   },
 
   realms: {
@@ -493,7 +497,7 @@ export const WIKI_CATEGORIES = {
             value: [
               '• **Tự Chăm & Thu Hoạch `/farm` (Bậc 5+):** `25% → 100%` (Chân Thần `10/10`) tự tưới/cho ăn `-30p` **chống héo**, tự thu ô chín & gửi DM khi tắt Auto 24h.',
               '• **Quà Đồng Hành (Bậc 4+):** Pet tự tặng **`100–400 LT`** *(tối đa `12%` TT, `5%` Đá Khắc Ấn Tuyệt Đối, `4%` Mảnh Hỗn Độn, `0.5%` Hồng Mông ở Bậc 10)* tại **`/pet` đầu ngày (`100%`)** & thu **`/farm` (`25%`)**.',
-              '• **Viền Chân Thần & Đỉnh Cao (`/frames`):** Tiến Hóa + Bậc `10/10` mở Viền Chân Thần *(`+50% LT Điểm danh/Nghề & +50% EXP Chat/Voice`)*; Tam Thú F300 mở **Vạn Thú Chí Tôn** *(`+52% EXP/+52% LT`)*.',
+              '• **Viền Chân Thần & Đỉnh Cao (`/frames`):** Tiến Hóa + Bậc `10/10` mở Viền Chân Thần *(`+50% LT Điểm danh/Nghề & +50% EXP Chat/Voice`)*; Tam Thú F300 mở **Vạn Thú Chí Tôn** *(`+52% EXP/+52% LT`)*; hạ Thủy Quái `/cauca` mở **Hải Vương Thùy Điếu** *(`+12% EXP/+12% LT`)*.',
             ].join('\n'),
             inline: false,
           },
@@ -734,7 +738,7 @@ export const WIKI_CATEGORIES = {
             value: [
               '• **Tháp Đơn 1000 Tầng:** `F1–F500` tăng `+15% LT`; `F501–F1000` xoay 10 Hệ Boss cố định *(có Soi Thủ Tháp)*, mốc `650/900` tặng **Thẻ Tẩy Trần Dung Luyện**, `750/1000` tặng **Hồn Nguyên Đạo Tinh**, `F1000` danh hiệu **`Thiên Đạo Vô Cực`**.',
               '• **Tam Thú Thần Tháp (`F1–F300`):** 3 Linh Thú khác loài + 9 Pháp Bảo *(5 lượt/ngày)*, `+2` Thiện Cảm cả 3 Pet, mốc `F300` tặng **Hồn Nguyên Đạo Tinh** + viền **`Vạn Thú Chí Tôn`**.',
-              '• **Đua Top Ngày (`00:00`):** `/top loai:chat` & `/top loai:voice` thưởng **`500 / 400 / 300 LT`** cho Top 1/2/3.',
+              '• **Đua Top Ngày (`00:00`) & Ngư Bảng:** `/top bang_xep_hang:chat` & `voice` thưởng **`500 / 400 / 300 LT`** cho Top 1/2/3; `/top bang_xep_hang:fishing` vinh danh cao thủ `/cauca`.',
             ].join('\n'),
             inline: false,
           },
@@ -758,6 +762,7 @@ export const WIKI_CATEGORIES = {
             value: [
               '• **`/shop` & `/frames`:** Hộp thoại nhập số lượng mua nhiều món (`17` tiêu hao gồm Thẻ Tẩy Trần Dung Luyện); xem ID Khung/Nền sở hữu tại `/frames` & mặc qua `/equip`.',
               '• **`/inv` (Bộ `1/2/3`):** Quản lý 3 bộ trang bị & đồng bộ trực tiếp với `/explorer`.',
+              '• **Câu Cá Tiên Hồ (`/cauca`) & Ca Trực Vàng (`/quanli`):** `15` lượt câu + `2` Ngư Lung 6h *(trần Chợ Cá `1.200 LT/ngày` sau buff, dư đổi Ngư Phù)*, nấu `5` món Tiên Trù, Thủy Cung `6` ô *(`+6% EXP/Luck/Quán Hải Sản`)* & `6` Ca Trực Vàng `/quanli` mỗi ngày.',
               '• **Minigame & Xã Hội:** `/coinflip` • `/blackjack` • `/slots` • `/crash` *(`10–10.000 LT`)* • `/marry` *(4 cấp Nhẫn `+5–20%`)* • `/giatoc` *(Lv.1–10)*.',
             ].join('\n'),
             inline: false,

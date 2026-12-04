@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="sumi-wiki-v" content="1472f9eb">
+  <meta name="sumi-wiki-v" content="f762447f">
   <title>Phố Thương Nghiệp /quanli — SuMi Codex Ver 2.2</title>
-  <meta name="description" content="Cẩm nang 4 Mùa, 12 Quán Thương Mại, 5 Hạng Quán, Khẩu Vị 231 Linh Thú và Máy Tính Lợi Nhuận Hoàn Vốn (ROI) SuMi Ver 2.2.">
+  <meta name="description" content="Cẩm nang 4 Mùa &amp; Xu Hướng Tuần, Ca Trực Vàng Chủ Quán 6 ca/ngày, 12 Quán Thương Mại, 5 Hạng Quán, Khẩu Vị 231 Linh Thú và Máy Tính ROI SuMi Ver 2.2.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="../styles.css?v=b61372f9">
+  <link rel="stylesheet" href="../styles.css?v=0562dbc0">
 </head>
 <body data-portal-page="quanli">
   <canvas id="fx-cursor-trail" aria-hidden="true"></canvas>
@@ -29,6 +29,7 @@
         <a class="nav-link" href="../glossary/">Thuật Ngữ</a>
         <a class="nav-link" href="../commands/">Danh Bạ Lệnh</a>
         <a class="nav-link active" href="../quanli/">Phố /quanli</a>
+        <a class="nav-link" href="../cauca/">Ngư Phổ /cauca</a>
         <a class="nav-link" href="../me/">Tiên Phủ (/me)</a>
       </nav>
       <div class="header-actions">
@@ -45,11 +46,24 @@
     <section class="hero-strip">
       <div class="hero-copy">
         <h1>Phố Thương Nghiệp Tiên Giới</h1>
-        <p>Hệ thống 12 Quán theo 4 Mùa &amp; Xu Hướng Tuần, 5 Hạng Quán NPC, Bảo Dưỡng 5 Bậc, Ví Bé 10p ân hạn, Danh Hiệu, Viền &amp; Quà Lưu Niệm, Khẩu Vị 231 Linh Thú và Máy Tính ROI Ver 2.2.</p>
+        <p>Hệ thống 12 Quán theo 4 Mùa &amp; Xu Hướng Tuần, Ca Trực Vàng Chủ Quán 6 ca/ngày, 5 Hạng Quán NPC, Bảo Dưỡng 5 Bậc, Ví Bé 10p ân hạn, Khẩu Vị 231 Linh Thú và Máy Tính ROI Ver 2.2.</p>
       </div>
     </section>
 
-    <section id="ql-live-banner" class="ql-live-banner"></section>
+    <section class="ql-section" id="ql-season-hero-section">
+      <div class="section-head">
+        <h2>1. Bốn Mùa Thương Mại &amp; Xu Hướng Tuần</h2>
+        <div id="ql-season-tabs" class="kind-pills"></div>
+      </div>
+      <div id="ql-season-banner"></div>
+    </section>
+
+    <section class="ql-section portal-card" id="ql-shifts-section">
+      <div class="section-head">
+        <h2>1B. « Ca Trực Vàng Chủ Quán » (6 Ca/Ngày • 30p CD) &amp; Liên Thông Tiên Trù /cauca</h2>
+      </div>
+      <div id="ql-active-shifts"></div>
+    </section>
 
     <section class="ql-section portal-card">
       <div class="section-head">
@@ -61,12 +75,13 @@
 
     <section class="ql-section portal-card">
       <div class="section-head">
-        <h2>0B. Nhập Nguyên Liệu Quán — 3 Gói Tiếp Tế Đặc Sản (24 Giờ)</h2>
+        <h2>0B. Nhập Nguyên Liệu Quán — 3 Gói Tiếp Tế Đặc Sản &amp; Hộp Tiên Ngư (24 Giờ)</h2>
       </div>
       <ul class="portal-list">
         <li><strong>Gói 1 — Tiếp Tế Linh Quả Tươi (50 Linh Quả • 24h):</strong> Tăng <strong>+15% Linh Thạch</strong> và <strong>+15% Danh Tiếng</strong> cho ô quán được chọn.</li>
         <li><strong>Gói 2 — Tiếp Tế Thanh Tâm Đan (1× Linh Quả Thanh Tâm Đan hoặc 120 Linh Quả • 24h):</strong> Tăng <strong>+22% Linh Thạch</strong>, <strong>+15% Danh Tiếng</strong> và <strong>+6.25% tỉ lệ Khách Quý</strong>.</li>
         <li><strong>Gói 3 — Tiếp Tế Tạo Hóa Thượng Phẩm (1× Hồng Mông Tạo Hóa Đan • 24h):</strong> Tăng <strong>+30% Linh Thạch</strong>, <strong>+40% Danh Tiếng</strong>, <strong>+8.75% tỉ lệ Khách Quý</strong> và <strong>bảo đảm ít nhất 1 Khách Quý</strong> ghé thăm trong kỳ.</li>
+        <li><strong>Hộp Tiếp Tế Tiên Ngư 24h (Tiên Trù /cauca — 5 Cá tươi + 10 Ngư Phù):</strong> Tăng <strong>+25% Linh Thạch</strong> &amp; <strong>+25% tỉ lệ Khách Quý</strong> toàn bộ quán đang mở (cộng thêm <strong>+8% Linh Thạch</strong> cho Quán Hải Sản &amp; quán ẩm thực).</li>
       </ul>
     </section>
 
@@ -75,14 +90,6 @@
         <h2>0C. Bảng Phí Mở 4 Ô Quán &amp; Nâng Trục (54.000 LT / quán)</h2>
       </div>
       <div id="ql-costs-grid"></div>
-    </section>
-
-    <section class="ql-section">
-      <div class="section-head">
-        <h2>1. Bốn Mùa Thương Mại &amp; Quán Đắt Khách</h2>
-        <div id="ql-season-tabs" class="kind-pills"></div>
-      </div>
-      <div id="ql-season-banner"></div>
     </section>
 
     <section class="ql-section">
@@ -185,6 +192,6 @@
   </main>
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
-  <script src="../app.js?v=2ec94c8b" defer></script>
+  <script src="../app.js?v=9e0c7293" defer></script>
 </body>
 </html>

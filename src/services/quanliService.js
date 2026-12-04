@@ -71,6 +71,7 @@ import { sanitizeUserId, ensureUserInitialized, pickCleanDisplayValue } from './
 import { getRuntimeConfig } from './runtimeConfigService.js';
 import { trackQuestActivity } from './questService.js';
 import { recordClanWarScore } from './clanService.js';
+import { FISH_BY_ID, FISH_RARITY_META, computeAquariumBuffs } from '../data/v22FishingCatalog.js';
 
 const VN_OFFSET_MS = 7 * 3600000;
 const HOUR_MS = 3600000;
@@ -81,6 +82,26 @@ const EMERGENCY_WEEKLY_COOLDOWN_MS = 7 * 86400000;
 const RENOVATION_COOLDOWN_MS = RENOVATION_COOLDOWN_HOURS * HOUR_MS;
 const BENCH_DECAY_PCT_PER_HOUR = 5;
 const FUYUMI_USER_ID = '757091869183311872';
+
+export const QUANLI_DAILY_ACTIVE_SHIFTS = 6;
+export const QUANLI_SHIFT_COOLDOWN_MS = 30 * 60 * 1000;
+export const QUANLI_SHIFT_NONCE_TTL_MS = 10 * 60 * 1000;
+export const QUANLI_FESTIVAL_PROMO_ESSENCE_COST = 15;
+export const QUANLI_SHIFT_MAX_STACK_MS = 6 * HOUR_MS;
+export const QUANLI_SHIFT_BUFF_DURATION_MS = 3 * HOUR_MS;
+export const QUANLI_SEA_SUPPLY_DURATION_MS = 24 * HOUR_MS;
+export const QUANLI_SEA_SUPPLY_MAX_STACK_MS = 48 * HOUR_MS;
+
+export const FOOD_AND_SEAFOOD_SHOP_IDS = new Set([
+  'seafood_sushi',
+  'bbq_meat',
+  'hotpot_herbal',
+  'milk_tea',
+  'ice_cream',
+  'fruit_market',
+  'flower_tea',
+  'night_bazaar',
+]);
 
 const BUDGET_TIER_RANK = {
   common: 1,
@@ -134,6 +155,7 @@ const memQuanliStore = {
   frames: new Map(),
   pools: new Map(),
   clans: new Map(),
+  fishingProfiles: new Map(),
   questCalls: [],
   clanWarCalls: [],
 };
@@ -154,6 +176,19 @@ function makeDefaultProfile(userId) {
     free_switch_used: false,
     selected_slot_index: 1,
     auto_maintain: false,
+    active_shifts_date: null,
+    active_shifts_used: 0,
+    free_promo_date: null,
+    last_shift_at: null,
+    active_shift_nonce_json: null,
+    active_boost_until: null,
+    active_boost_lt_pct: 0,
+    active_boost_rep_pct: 0,
+    active_promo_until: null,
+    active_boost_visitors_pct: 0,
+    active_boost_vip_pct: 0,
+    active_guestbook_2x_until: null,
+    sea_supply_until: null,
   };
 }
 
@@ -168,6 +203,7 @@ export function __resetQuanliTestStore(seedUsers = null) {
   memQuanliStore.frames.clear();
   memQuanliStore.pools.clear();
   memQuanliStore.clans.clear();
+  memQuanliStore.fishingProfiles.clear();
   memQuanliStore.questCalls.length = 0;
   memQuanliStore.clanWarCalls.length = 0;
   nextMemShopId = 1;
@@ -288,6 +324,18 @@ export function __seedQuanliTestUser(userId, data = {}) {
   }
   memQuanliStore.inventory.set(uid, { ...(data.inventory || {}) });
   memQuanliStore.frames.set(uid, new Set(Array.isArray(data.frames) ? data.frames : []));
+  if (data.fishing_profile || data.fish_bag || data.aquarium_slots) {
+    memQuanliStore.fishingProfiles.set(uid, {
+      user_id: uid,
+      fish_bag_json: { ...(data.fish_bag || data.fishing_profile?.fish_bag_json || {}) },
+      aquarium_slots_json: Array.isArray(data.aquarium_slots)
+        ? [...data.aquarium_slots]
+        : Array.isArray(data.fishing_profile?.aquarium_slots_json)
+          ? [...data.fishing_profile.aquarium_slots_json]
+          : [],
+      ...(data.fishing_profile || {}),
+    });
+  }
 }
 
 export function __getQuanliTestState(userId = null) {
@@ -314,6 +362,7 @@ export function __getQuanliTestState(userId = null) {
     shops,
     staff: staffList,
     inventory: memQuanliStore.inventory.get(uid) || {},
+    fishing_profile: memQuanliStore.fishingProfiles.get(uid) || null,
     frames: Array.from(memQuanliStore.frames.get(uid) || []),
     pools: Object.fromEntries(memQuanliStore.pools.entries()),
     questCalls: [...memQuanliStore.questCalls],
@@ -737,11 +786,18 @@ const PETS_BY_SPAWN_BUCKET = {
   hon_nguyen_vip: NON_FUYUMI_KEMO_PETS,
 };
 
-function pickWeightedPet(pool, shopMeta, seasonId, seedStr) {
+function pickWeightedPet(pool, shopMeta, seasonId, seedStr, guestbookJson = null, unseenBoostMult = 1) {
   if (!Array.isArray(pool) || pool.length === 0) return PET_CATALOG[0];
   let totalW = 0;
   const weights = pool.map((p) => {
-    const w = getPetShopAffinity(p, shopMeta, seasonId).spawn_weight;
+    let w = getPetShopAffinity(p, shopMeta, seasonId).spawn_weight;
+    if (unseenBoostMult > 1 && guestbookJson && typeof guestbookJson === 'object') {
+      const rec = guestbookJson[p.pet_type];
+      const visits = typeof rec === 'number' ? rec : Number(rec?.visits || 0);
+      if (visits <= 0) {
+        w *= unseenBoostMult;
+      }
+    }
     totalW += w;
     return w;
   });
@@ -753,16 +809,18 @@ function pickWeightedPet(pool, shopMeta, seasonId, seedStr) {
   return pool[pool.length - 1];
 }
 
-function rollVisitorBucket(probs, rankInfo, extraVipPct, seedStr) {
-  const fuyumiThreshold = rankInfo.fuyumi_cameo_pct || 0;
+function rollVisitorBucket(probs, rankInfo, extraVipPct, seedStr, guestbook2x = false) {
+  const fuyumiThreshold = (rankInfo.fuyumi_cameo_pct || 0) * (guestbook2x ? 2 : 1);
   const r100 = deterministicFloat(`${seedStr}:bucket`) * 100;
   if (fuyumiThreshold > 0 && r100 < fuyumiThreshold) {
     return 'fuyumi_cameo';
   }
   // Extra VIP chance converts part of common/rare tail into kemo_vip cleanly
   const adj = { ...probs };
-  if (extraVipPct > 0) {
-    const shift = Math.min(adj.common + adj.rare, extraVipPct);
+  const gbBoostShift = guestbook2x ? (Number(adj.kemo_vip || 0) + Number(adj.hon_nguyen_vip || 0)) : 0;
+  const totalShiftReq = Math.max(0, Number(extraVipPct || 0)) + gbBoostShift;
+  if (totalShiftReq > 0) {
+    const shift = Math.min(adj.common + adj.rare, totalShiftReq);
     const takeCommon = Math.min(adj.common, shift);
     adj.common -= takeCommon;
     const takeRare = Math.min(adj.rare, shift - takeCommon);
@@ -803,6 +861,29 @@ async function fetchHourlyPoolMap(hourEpochs, shopTypes) {
   return map;
 }
 
+async function loadUserFishingProfileSafe(userId) {
+  const uid = String(userId || '');
+  if (!uid) return null;
+  if (!supabase) {
+    return memQuanliStore.fishingProfiles.get(uid) || null;
+  }
+  try {
+    const { data } = await supabase
+      .from('user_fishing_profiles')
+      .select('user_id, fish_bag_json, aquarium_slots_json')
+      .eq('user_id', uid)
+      .maybeSingle();
+    return data || null;
+  } catch {
+    return null;
+  }
+}
+
+async function loadUserAquariumBuffsSafe(userId) {
+  const fp = await loadUserFishingProfileSafe(userId);
+  return computeAquariumBuffs(fp?.aquarium_slots_json || []);
+}
+
 export function simulateShopWindowDeterministic(shop, context) {
   const {
     userId,
@@ -812,6 +893,8 @@ export function simulateShopWindowDeterministic(shop, context) {
     guestbookSummary,
     shopCfg,
     poolMap = new Map(),
+    profile = null,
+    aquariumBuffs = null,
   } = context;
   const shopMeta = V20_SHOP_BY_ID[shop.shop_type] || V20_SHOPS[0];
   const isHnActive = resolvePetBudgetTierKey(activePet || {}) === 'hon_nguyen';
@@ -848,6 +931,21 @@ export function simulateShopWindowDeterministic(shop, context) {
 
   const maintEff = computeShopMaintenanceEffects(shop.condition_pct ?? 100);
 
+  // Wave 4 Active Shifts, Sea Supply 24h & Aquarium Seafood Shop Synergy
+  const boostUntilMs = profile?.active_boost_until ? new Date(profile.active_boost_until).getTime() : 0;
+  const boostLtPctCfg = Math.max(0, Number(profile?.active_boost_lt_pct || 30));
+  const boostRepPctCfg = Math.max(0, Number(profile?.active_boost_rep_pct || 0));
+  const promoUntilMs = profile?.active_promo_until ? new Date(profile.active_promo_until).getTime() : 0;
+  const promoVisitorsPctCfg = Math.max(0, Number(profile?.active_boost_visitors_pct || 35));
+  const promoVipPctCfg = Math.max(0, Number(profile?.active_boost_vip_pct || 10));
+  const guestbook2xUntilMs = profile?.active_guestbook_2x_until ? new Date(profile.active_guestbook_2x_until).getTime() : 0;
+  const seaSupplyUntilMs = profile?.sea_supply_until ? new Date(profile.sea_supply_until).getTime() : 0;
+  const isFoodOrSeafoodShop = FOOD_AND_SEAFOOD_SHOP_IDS.has(shop.shop_type);
+  const seaSupplyLtPctCfg = 25 + (isFoodOrSeafoodShop ? 8 : 0);
+  const aqSeafoodPct = shop.shop_type === 'seafood_sushi'
+    ? Math.min(6, Math.max(0, Number(aquariumBuffs?.seafoodShopPct || 0)))
+    : 0;
+
   const effMult = 1 + (staffBuff.effBonusPct || 0) / 100 + (isTrendShop ? 0.1 : 0);
   const repMult = (
     1
@@ -859,7 +957,7 @@ export function simulateShopWindowDeterministic(shop, context) {
     1
     + (Number(supplyMeta?.lt_bonus_pct || 0) / 100)
     + (isTrendShop ? (weeklyTrend.bonus_pct / 100) : 0)
-  ) * (1 + Number(maintEff.ltBonusPct || 0) / 100);
+  ) * (1 + Number(maintEff.ltBonusPct || 0) / 100) * (1 + aqSeafoodPct / 100);
   const extraVipPct = (staffBuff.vipChanceAddPct || 0)
     + (Number(supplyMeta?.vip_bonus_pct || 0) * 0.25)
     + (isTrendShop ? 3 : 0)
@@ -869,6 +967,7 @@ export function simulateShopWindowDeterministic(shop, context) {
   const baseHourlyLt = (metrics.baseDailyLt / 24) * activePetMult * repMult * ltMult;
   const vipHourlyCapLt = (metrics.baseDailyLt / 24) * activePetMult * Math.max(0, Number(shopCfg.vipDailyCapPct ?? 0.2));
   const kemoTipMult = Math.max(1.0, Number(shopCfg.kemoShopTipMult ?? 1.35));
+  const existingGuestbook = profile?.guestbook_json || null;
 
   let totalDeltaLt = 0;
   let totalDeltaVisits = 0;
@@ -878,9 +977,30 @@ export function simulateShopWindowDeterministic(shop, context) {
   for (let h = startEpoch; h <= endEpoch; h += 1) {
     const hStartMs = h * HOUR_MS - VN_OFFSET_MS;
     const hEndMs = hStartMs + HOUR_MS;
-    const overlapMs = Math.max(0, Math.min(now.getTime(), hEndMs) - Math.max(startMs, hStartMs));
+    const segStartMs = Math.max(startMs, hStartMs);
+    const segEndMs = Math.min(now.getTime(), hEndMs);
+    const overlapMs = Math.max(0, segEndMs - segStartMs);
     const hourFrac = overlapMs / HOUR_MS;
     if (hourFrac <= 0) continue;
+
+    const boostFrac = boostUntilMs > segStartMs
+      ? Math.min(1, Math.max(0, (Math.min(segEndMs, boostUntilMs) - segStartMs) / overlapMs))
+      : 0;
+    const promoFrac = promoUntilMs > segStartMs
+      ? Math.min(1, Math.max(0, (Math.min(segEndMs, promoUntilMs) - segStartMs) / overlapMs))
+      : 0;
+    const seaSupplyFrac = seaSupplyUntilMs > segStartMs
+      ? Math.min(1, Math.max(0, (Math.min(segEndMs, seaSupplyUntilMs) - segStartMs) / overlapMs))
+      : 0;
+    const gb2xActive = guestbook2xUntilMs > segStartMs;
+
+    const effMultHour = effMult * (1 + (promoVisitorsPctCfg / 100) * promoFrac);
+    const wave4LtMultHour = (1 + (boostLtPctCfg / 100) * boostFrac)
+      * (1 + (boostRepPctCfg / 100) * boostFrac)
+      * (1 + (seaSupplyLtPctCfg / 100) * seaSupplyFrac);
+    const extraVipPctHour = extraVipPct
+      + promoVipPctCfg * promoFrac
+      + (25 * 0.25) * seaSupplyFrac;
 
     const hourDate = new Date(hStartMs + 1800000);
     const season = getCurrentQuanliSeason(hourDate, shopCfg?.seasonOverride);
@@ -888,23 +1008,23 @@ export function simulateShopWindowDeterministic(shop, context) {
     const seedPrefix = `quanli:${userId}:${shop.shop_id}:${shop.shop_type}:${h}`;
 
     // Fractional accumulator for deterministic visitor count
-    const expectedVisitors = (metrics.visitorsPerDay / 24) * effMult * hourFrac;
+    const expectedVisitors = (metrics.visitorsPerDay / 24) * effMultHour * hourFrac;
     const wholeVisits = Math.floor(expectedVisitors);
     const remChance = expectedVisitors - wholeVisits;
     const rawVisitsThisHour = wholeVisits + (deterministicFloat(`${seedPrefix}:vfrac`) < remChance ? 1 : 0);
-    const visitsThisHour = (supplyMeta?.guarantee_vip && h === endEpoch && newVipVisits.length === 0)
+    const visitsThisHour = ((supplyMeta?.guarantee_vip || seaSupplyFrac > 0) && h === endEpoch && newVipVisits.length === 0)
       ? Math.max(1, rawVisitsThisHour)
       : rawVisitsThisHour;
 
     // Core NPC baseline income proportional to hour fraction & seasonal taste
-    let hourLt = baseHourlyLt * seasonMult * hourFrac;
+    let hourLt = baseHourlyLt * wave4LtMultHour * seasonMult * hourFrac;
 
     // Roll individual visitor events for VIP guestbook & recent ring-buffer
     let vipCount = 0;
     for (let v = 0; v < visitsThisHour; v += 1) {
       totalDeltaVisits += 1;
       const vSeed = `${seedPrefix}:v${v}`;
-      let bucket = rollVisitorBucket(normProbs, metrics.rankInfo, extraVipPct, vSeed);
+      let bucket = rollVisitorBucket(normProbs, metrics.rankInfo, extraVipPctHour, vSeed, gb2xActive);
       if (supplyMeta?.guarantee_vip && v === 0 && h === endEpoch && vipCount === 0 && bucket !== 'fuyumi_cameo') {
         bucket = 'kemo_vip';
       }
@@ -914,10 +1034,17 @@ export function simulateShopWindowDeterministic(shop, context) {
         vipCount += 1;
         const petMeta = isFuyumi
           ? FUYUMI_PET_META
-          : pickWeightedPet(PETS_BY_SPAWN_BUCKET[bucket] || NON_FUYUMI_KEMO_PETS, shopMeta, season.season_id, vSeed);
+          : pickWeightedPet(
+              PETS_BY_SPAWN_BUCKET[bucket] || NON_FUYUMI_KEMO_PETS,
+              shopMeta,
+              season.season_id,
+              vSeed,
+              existingGuestbook,
+              gb2xActive ? 2.0 : 1.0,
+            );
         const isHnVisit = bucket === 'hon_nguyen_vip' || isFuyumi;
         const tipMult = isFuyumi ? 2.5 : isHnVisit ? 1.75 : kemoTipMult;
-        const tipLt = Math.round(metrics.avgTicket * 0.35 * activePetMult * tipMult);
+        const tipLt = Math.round(metrics.avgTicket * 0.35 * activePetMult * tipMult * wave4LtMultHour);
         hourLt += Math.round(tipLt * 0.25);
 
         newVipVisits.push({
@@ -1001,7 +1128,10 @@ export async function settleUserShopsLazy(userId, now = new Date(), opts = {}) {
 
   const targetShopIds = opts.shopId ? new Set([Number(opts.shopId)]) : null;
   const activePet = pets.find((p) => p.is_active) || pets[0] || null;
-  const staffByShop = await loadShopStaffMap(shops, pets);
+  const [staffByShop, aquariumBuffs] = await Promise.all([
+    loadShopStaffMap(shops, pets),
+    opts.aquariumBuffs ? Promise.resolve(opts.aquariumBuffs) : loadUserAquariumBuffsSafe(uid),
+  ]);
   const shopCfg = getShopCfgSafe();
   const guestbookSummary = summarizeGuestbookProgress(profile.guestbook_json);
 
@@ -1070,6 +1200,8 @@ export async function settleUserShopsLazy(userId, now = new Date(), opts = {}) {
       guestbookSummary,
       shopCfg,
       poolMap,
+      profile,
+      aquariumBuffs,
     });
     totalDeltaLt += sim.delta_lt;
     settledResults.push({ shop: s, sim });
@@ -1258,7 +1390,10 @@ export async function claimShopRevenue(userId, shopOrSlot = null, options = {}) 
     }
 
     const activePet = pets.find((p) => p.is_active) || pets[0] || null;
-    const staffByShop = await loadShopStaffMap(targets, pets);
+    const [staffByShop, aquariumBuffs] = await Promise.all([
+      loadShopStaffMap(targets, pets),
+      loadUserAquariumBuffsSafe(uid),
+    ]);
     const shopCfg = getShopCfgSafe();
     const guestbookSummary = summarizeGuestbookProgress(profile.guestbook_json);
 
@@ -1288,6 +1423,8 @@ export async function claimShopRevenue(userId, shopOrSlot = null, options = {}) 
             guestbookSummary,
             shopCfg,
             poolMap,
+            profile,
+            aquariumBuffs,
           });
 
       if (!supabase) {
@@ -1578,6 +1715,12 @@ export function normalizeQuanliAction(raw) {
   if (['thu doanh thu', 'claim', 'claim all'].includes(s)) return s === 'claim' ? 'claim' : 'claim_all';
   if (['mo khoa', 'mo o quan', 'unlock', 'unlock slot'].includes(s)) return 'unlock_slot';
   if (['nghi phep', 'vacation', 'vacation toggle'].includes(s)) return 'vacation_toggle';
+  if (['dung bep', 'pha che', 'chef', 'ql shift chef', 'start chef'].includes(s)) return 'shift_chef';
+  if (['tiep khach', 'tiep don khach quy', 'vip', 'ql shift vip tea', 'start vip'].includes(s)) return 'shift_vip';
+  if (['quang ba', 'quang ba le hoi', 'festival', 'ql shift festival drum', 'promo'].includes(s)) return 'shift_festival';
+  if (['shift start', 'bat dau ca truc'].includes(s)) return 'shift_start';
+  if (['shift resolve', 'chot ca truc'].includes(s)) return 'shift_resolve';
+  if (['tiep te tien ngu', 'hop tiep te tien ngu', 'sea supply'].includes(s)) return 'sea_supply';
   return String(raw ?? '').trim().toLowerCase();
 }
 
@@ -3157,7 +3300,40 @@ export async function getQuanliHub(userId, options = {}) {
   const weeklyTrend = getWeeklyHotTrend(now);
   const gbSummary = summarizeGuestbookProgress(profile.guestbook_json);
   const activePet = pets.find((p) => p.is_active) || null;
-  const activeState = await getActivePetDiscontentState(uid, { now, user, profile, pets });
+  const [activeState, aquariumBuffs] = await Promise.all([
+    getActivePetDiscontentState(uid, { now, user, profile, pets }),
+    loadUserAquariumBuffsSafe(uid),
+  ]);
+
+  const nowMs = now.getTime();
+  const todayKey = getQuanliVnDateKey(now);
+  const shiftsUsedToday = profile.active_shifts_date === todayKey
+    ? Math.max(0, Number(profile.active_shifts_used || 0))
+    : 0;
+  const lastShiftMs = profile.last_shift_at ? new Date(profile.last_shift_at).getTime() : 0;
+  const shiftCooldownRemMs = lastShiftMs > 0
+    ? Math.max(0, QUANLI_SHIFT_COOLDOWN_MS - (nowMs - lastShiftMs))
+    : 0;
+  const chefBoostRemMs = profile.active_boost_until
+    ? Math.max(0, new Date(profile.active_boost_until).getTime() - nowMs)
+    : 0;
+  const promoBoostRemMs = profile.active_promo_until
+    ? Math.max(0, new Date(profile.active_promo_until).getTime() - nowMs)
+    : 0;
+  const gb2xRemMs = profile.active_guestbook_2x_until
+    ? Math.max(0, new Date(profile.active_guestbook_2x_until).getTime() - nowMs)
+    : 0;
+  const seaSupplyRemMs = profile.sea_supply_until
+    ? Math.max(0, new Date(profile.sea_supply_until).getTime() - nowMs)
+    : 0;
+  const freePromoAvailable = profile.free_promo_date !== todayKey;
+
+  const fmtRemShort = (ms) => {
+    const mins = Math.max(1, Math.ceil(ms / 60000));
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return h > 0 ? `${h}h${m > 0 ? ` ${m}p` : ''}` : `${m}p`;
+  };
 
   const totalPendingLt = shops.reduce((acc, s) => acc + Number(s.pending_lt || 0), 0);
   const shopCards = shops.map((s) => {
@@ -3168,6 +3344,7 @@ export async function getQuanliHub(userId, options = {}) {
     const condPct = Math.max(0, Math.min(100, Number(s.condition_pct ?? 100)));
     const maintEff = computeShopMaintenanceEffects(condPct);
     const maintCostLt = computeShopMaintenanceCostLt(s, m, condPct);
+    const aqPct = s.shop_type === 'seafood_sushi' ? Number(aquariumBuffs?.seafoodShopPct || 0) : 0;
     return {
       shop_id: Number(s.shop_id),
       slot_index: Number(s.slot_index),
@@ -3187,6 +3364,7 @@ export async function getQuanliHub(userId, options = {}) {
       staff_slots: sb.slots,
       supply_tier: Number(s.supply_tier || 0),
       supply_active: Boolean(Number(s.supply_tier || 0) > 0 && s.supply_expires_at && new Date(s.supply_expires_at).getTime() > now.getTime()),
+      aquarium_bonus_pct: aqPct,
       condition_pct: condPct,
       condition_label: maintEff.labelVi,
       condition_tier: maintEff.tier,
@@ -3198,9 +3376,22 @@ export async function getQuanliHub(userId, options = {}) {
   const shopLines = shopCards.length > 0
     ? shopCards.map((sc) => [
         `• ${em(sc.emoji_key, em('su_linhthach'))} **Ô #${sc.slot_index}: ${sc.name}** *(${sc.rank_name})* • Độ bền: \`${Math.round(sc.condition_pct)}%\` *(${sc.condition_label})*`,
-        `${indent1} Hiệu suất \`${sc.eff_level}\` • Danh tiếng \`${sc.rep_level}\` • Sức chứa \`${sc.cap_level}\` • Mùa: \`×${sc.season_mult.toFixed(2)}\` • Chờ thu: **${sc.pending_lt.toLocaleString('vi-VN')} LT** (${sc.pending_visits_count} lượt)`,
+        `${indent1} Hiệu suất \`${sc.eff_level}\` • Danh tiếng \`${sc.rep_level}\` • Sức chứa \`${sc.cap_level}\` • Mùa: \`×${sc.season_mult.toFixed(2)}\`${sc.aquarium_bonus_pct > 0 ? ` • Thủy Cung: \`+${sc.aquarium_bonus_pct}%\`` : ''} • Chờ thu: **${sc.pending_lt.toLocaleString('vi-VN')} LT** (${sc.pending_visits_count} lượt)`,
       ].join('\n'))
     : ['• *Bạn chưa khai trương quán nào! Dùng nút **Mở Khóa Ô Quán** (Lv.5 • 1.000 LT) để khởi nghiệp.*'];
+
+  const shiftBuffBadges = [
+    chefBoostRemMs > 0 ? `${em('ql_shift_chef')} Bếp Trưởng \`+${Number(profile.active_boost_lt_pct || 30)}% LT/h\` *(${fmtRemShort(chefBoostRemMs)})*` : null,
+    promoBoostRemMs > 0 ? `${em('ql_shift_festival_drum')} Lễ Hội \`+${Number(profile.active_boost_visitors_pct || 35)}% Khách & +${Number(profile.active_boost_vip_pct || 10)}% VIP\` *(${fmtRemShort(promoBoostRemMs)})*` : null,
+    gb2xRemMs > 0 ? `${em('ql_shift_vip_tea')} Khách Quý \`2× Sổ VIP\` *(${fmtRemShort(gb2xRemMs)})*` : null,
+    seaSupplyRemMs > 0 ? `${em('dish_tien_ngu_supply_box')} Tiếp Tế Tiên Ngư \`+25% LT & VIP (+8% Ẩm Thực)\` *(${fmtRemShort(seaSupplyRemMs)})*` : null,
+  ].filter(Boolean);
+
+  const shiftStatusText = shiftsUsedToday >= QUANLI_DAILY_ACTIVE_SHIFTS
+    ? `Đã dùng hết \`${shiftsUsedToday}/${QUANLI_DAILY_ACTIVE_SHIFTS}\` ca hôm nay`
+    : shiftCooldownRemMs > 0
+      ? `Đã trực \`${shiftsUsedToday}/${QUANLI_DAILY_ACTIVE_SHIFTS}\` ca • Hồi chiêu còn \`${fmtRemShort(shiftCooldownRemMs)}\``
+      : `Sẵn sàng trực (\`${shiftsUsedToday}/${QUANLI_DAILY_ACTIVE_SHIFTS}\` ca hôm nay • Quảng bá đầu ngày: **${freePromoAvailable ? 'Miễn phí' : '15 Linh Quả'}**)`;
 
   const nextSlotSpec = shops.length < 4 ? getShopSlotUnlockCost(shops.length + 1, shopCfg) : null;
   const activeLines = activeState.hasPet
@@ -3214,6 +3405,8 @@ export async function getQuanliHub(userId, options = {}) {
     `• **Tu Sĩ:** **${user.username}** *(Lv.${user.level})* • **Ví Chính:** **${Number(user.linh_thach || 0).toLocaleString('vi-VN')}** ${em('su_linhthach')} • **Linh Quả:** **${Number(user.farm_essence || 0).toLocaleString('vi-VN')}**`,
     `• **Mùa Phố Hiện Tại:** ${formatSeasonIcon(season.season_id)} **${season.name}** • **Xu Hướng:** ${weeklyTrend.name}`,
     `• **Thương Hội:** Điểm **${Number(profile.merchant_score || 0).toLocaleString('vi-VN')}** • Sổ Khách Quý: \`${gbSummary.unique_count}/${gbSummary.total_guestbook_slots}\` *(+${gbSummary.permanent_rep_bonus_pct}% Danh Tiếng)* • **Tự Động Bảo Dưỡng:** ${profile.auto_maintain ? '**BẬT**' : 'Tắt'}${profile.vacation_mode ? ' • **CHẾ ĐỘ NGHỈ NGƠI ĐANG BẬT**' : ''}`,
+    `• **Ca Trực Chủ Quán:** ${shiftStatusText}`,
+    ...(shiftBuffBadges.length > 0 ? [`${indent1} ${shiftBuffBadges.join(' • ')}`] : []),
     '',
     `**PHỐ THƯƠNG MẠI (${shops.length}/4 Ô • Chờ thu ${totalPendingLt.toLocaleString('vi-VN')} LT)**`,
     ...shopLines,
@@ -3221,7 +3414,7 @@ export async function getQuanliHub(userId, options = {}) {
     '',
     '**LINH THÚ & VÍ TIÊU VẶT**',
     ...activeLines,
-    '• *Chọn thao tác tiếng Việt từ menu bên dưới (Bảo dưỡng, Nâng cấp, Đổi quán, Ví Bé...).*',
+    '• *Chọn thao tác tiếng Việt hoặc bấm Ca Trực Chủ Quán (Đứng Bếp / Tiếp Khách / Quảng Bá) bên dưới.*',
   ].join('\n').slice(0, 3950);
 
   return {
@@ -3239,6 +3432,22 @@ export async function getQuanliHub(userId, options = {}) {
     guestbook_summary: gbSummary,
     total_pending_lt: totalPendingLt,
     shops: shopCards,
+    aquarium_buffs: aquariumBuffs,
+    active_shifts: {
+      used: shiftsUsedToday,
+      limit: QUANLI_DAILY_ACTIVE_SHIFTS,
+      remaining: Math.max(0, QUANLI_DAILY_ACTIVE_SHIFTS - shiftsUsedToday),
+      cooldown_remaining_ms: shiftCooldownRemMs,
+      can_shift: shops.length > 0 && shiftsUsedToday < QUANLI_DAILY_ACTIVE_SHIFTS && shiftCooldownRemMs <= 0,
+      free_promo_available: freePromoAvailable,
+      active_boost_until: profile.active_boost_until || null,
+      active_boost_lt_pct: chefBoostRemMs > 0 ? Number(profile.active_boost_lt_pct || 30) : 0,
+      active_promo_until: profile.active_promo_until || null,
+      active_boost_visitors_pct: promoBoostRemMs > 0 ? Number(profile.active_boost_visitors_pct || 35) : 0,
+      active_boost_vip_pct: promoBoostRemMs > 0 ? Number(profile.active_boost_vip_pct || 10) : 0,
+      active_guestbook_2x_until: profile.active_guestbook_2x_until || null,
+      sea_supply_until: profile.sea_supply_until || null,
+    },
     active_pet_state: activeState.hasPet ? {
       pet_id: activeState.pet.pet_id,
       pet_name: activeState.pet.pet_name,
@@ -3490,6 +3699,18 @@ export async function performQuanliAction(userId, payload = {}) {
         };
       });
     }
+    case 'shift_chef':
+      return startQuanliActiveShift(uid, 'chef', payload);
+    case 'shift_vip':
+      return startQuanliActiveShift(uid, 'vip', payload);
+    case 'shift_festival':
+      return startQuanliActiveShift(uid, 'festival', payload);
+    case 'shift_start':
+      return startQuanliActiveShift(uid, payload.shift_type || payload.shiftType || 'chef', payload);
+    case 'shift_resolve':
+      return resolveQuanliActiveShift(uid, payload.choice_index ?? payload.choiceIndex ?? 0, payload);
+    case 'sea_supply':
+      return activateQuanliSeaSupplyBox(uid, payload);
     default:
       return {
         success: false,
@@ -3498,6 +3719,814 @@ export async function performQuanliAction(userId, payload = {}) {
         message: `Hành động \`${action || 'empty'}\` không được hỗ trợ.`,
       };
   }
+}
+
+// =========================================================================
+// VER 2.2 WAVE 4 — « CA TRỰC VÀNG CHỦ QUÁN » & HỘP TIẾP TẾ TIÊN NGƯ 24H
+// =========================================================================
+const QUANLI_CHEF_SCENARIO_BANK = {
+  spring: [
+    {
+      id: 'chef_spring_1',
+      prompt: 'Tiết Xuân hoa đào nở rộ, đoàn khách Hồ Tộc và Linh Điệp ghé quán gọi món thanh tao thoảng hương hoa sớm.',
+      right: 'Ủ lửa văn hỏa ấm dịu, điểm cánh đào xuân & mật linh thảo giữ trọn hương thanh.',
+      wrongs: [
+        'Thúc đại hỏa cháy khét cùng ớt dung nham cay nồng át sạch hương hoa.',
+        'Đổ đá hàn băng cực lạnh làm đông cứng nước cốt trà hoa.',
+      ],
+    },
+    {
+      id: 'chef_spring_2',
+      prompt: 'Khách Kỳ Lân Mùa Xuân muốn thưởng thức điểm tâm tinh khiết bổ dưỡng linh lực.',
+      right: 'Hấp cách thủy sương mai cùng lá sen non & linh quả tươi vừa hái.',
+      wrongs: [
+        'Chiên ngập mỡ thú béo ngậy khói mù mịt khắp sảnh.',
+        'Muối mặn chát qua đêm không sơ chế nguyên liệu.',
+      ],
+    },
+  ],
+  summer: [
+    {
+      id: 'chef_summer_1',
+      prompt: 'Trưa Hạ oi ả bên kênh đào Tinh Hà, thực khách Miêu Tộc & Thủy Tộc khát khao món giải nhiệt mát lạnh.',
+      right: 'Ướp tinh thể băng tuyết vừa độ kèm thạch linh quả thanh mát sảng khoái.',
+      wrongs: [
+        'Đun sôi sùng sục lẩu cay đặc quánh giữa trưa nắng gắt.',
+        'Nướng than hồng khô khốc không một giọt nước chấm.',
+      ],
+    },
+    {
+      id: 'chef_summer_2',
+      prompt: 'Buổi tối Mùa Hạ tấp nập Chợ Đêm, khách Long Tộc muốn nhắm hải sản tươi ngọt nguyên vị.',
+      right: 'Áp chảo lửa lớn cực nhanh khóa nước ngọt hoặc thái lát ướp đá pha lê tinh khiết.',
+      wrongs: [
+        'Hầm nhừ nát suốt 4 canh giờ làm bay hết vị tươi biển cả.',
+        'Trộn đường mạch nha ngọt gắt lên cá sống.',
+      ],
+    },
+  ],
+  autumn: [
+    {
+      id: 'chef_autumn_1',
+      prompt: 'Đêm Thu gió heo may se lạnh dưới trăng rằm, khách Hổ Tộc & Lang Tộc gọi mâm nướng thơm lừng.',
+      right: 'Quết mật quế hoa Mùa Thu, nướng đều trên than linh mộc cho vỏ vàng giòn mọng nước.',
+      wrongs: [
+        'Ngâm nước đá lạnh buốt làm mỡ đông cứng khó nuốt.',
+        'Bỏ sống nguyên tảng chưa kịp nhóm bếp than.',
+      ],
+    },
+    {
+      id: 'chef_autumn_2',
+      prompt: 'Khách Phượng Tộc thưởng nguyệt Mùa Thu muốn dùng trà bánh ấm áp hậu vị ngọt dịu.',
+      right: 'Châm nước suối sôi 90 độ ủ trà nguyệt quế kèm bánh linh quả nướng mới ra lò.',
+      wrongs: [
+        'Pha bằng nước lã nguội ngắt khiến lá trà không mở hương.',
+        'Đổ giấm chua gắt vào ấm trà ngọc bích.',
+      ],
+    },
+  ],
+  winter: [
+    {
+      id: 'chef_winter_1',
+      prompt: 'Tuyết trắng phủ kín mái hiên Mùa Đông, khách Huyền Quy & Cự Hùng cần nồi lẩu dược thiện giữ ấm kinh mạch.',
+      right: 'Ninh xương linh thú lửa nhỏ nhiều giờ cùng sâm kỷ tử, giữ nồi sôi liu riu nóng hổi tại bàn.',
+      wrongs: [
+        'Bưng kem đá bào lạnh buốt răng ra giữa trời tuyết rơi.',
+        'Tắt bếp sớm để nước lẩu nguội lạnh đóng váng.',
+      ],
+    },
+    {
+      id: 'chef_winter_2',
+      prompt: 'Đoàn khách đường xa ghé quán tránh bão tuyết Mùa Đông, tay chân tê cóng.',
+      right: 'Dâng canh gừng linh thảo ấm nóng khai vị rồi nướng thịt trên bếp hồng rực lửa.',
+      wrongs: [
+        'Mở toang cửa sổ đón gió bấc và dọn gỏi lạnh.',
+        'Pha trà đá bạc hà tê buốt cổ họng.',
+      ],
+    },
+  ],
+};
+
+const QUANLI_VIP_SCENARIO_BANK = [
+  {
+    id: 'vip_tea_1',
+    prompt: 'Một vị Khách Quý Thú Nhân ghé quán lúc đông nghịt người, hơi nhíu mày vì bàn quen cạnh cửa sổ vừa có người ngồi.',
+    right: 'Lịch thiệp mời lên nhã gian yên tĩnh tầng lầu, dâng trước chén trà hoa ấm miễn phí trong lúc chuẩn bị bàn đẹp.',
+    wrongs: [
+      'Để mặc khách đứng chờ ngoài cửa gió lùa không một lời hỏi han.',
+      'Đuổi thẳng bàn khách cũ đang dùng bữa đứng dậy nhường chỗ.',
+    ],
+  },
+  {
+    id: 'vip_tea_2',
+    prompt: 'Khách Quý Hồn Nguyên lần đầu dạo Phố Thương Mại đang phân vân chưa biết chọn đặc sản nào hợp khẩu vị.',
+    right: 'Tinh tế hỏi han hệ nguyên tố & sở thích của khách để gợi ý đúng món tủ theo mùa kèm phần dùng thử nhỏ.',
+    wrongs: [
+      'Ép khách mua toàn bộ món đắt nhất thực đơn bất kể khẩu vị.',
+      'Trả lời qua loa bảo khách tự đọc bảng gỗ treo tường.',
+    ],
+  },
+  {
+    id: 'vip_tea_3',
+    prompt: 'Tiểu Linh Thú đi cùng vị Khách Quý vô tình làm đổ chén trà ra khăn trải bàn lụa.',
+    right: 'Nhẹ nhàng trấn an khách không sao, nhanh tay thay khăn lụa sạch và tặng bé Linh Thú một viên kẹo linh quả.',
+    wrongs: [
+      'Lớn tiếng trách mắng làm tiểu Linh Thú hoảng sợ giữa quán.',
+      'Đòi phạt gấp mười lần giá trị chiếc khăn ngay tại bàn.',
+    ],
+  },
+];
+
+function normalizeShiftTypeInput(raw) {
+  const s = stripVnForQuanli(raw);
+  if (['chef', 'ql shift chef', 'dung bep', 'pha che', 'cook'].includes(s)) return 'chef';
+  if (['vip', 'ql shift vip tea', 'tiep khach', 'tiep don khach quy', 'vip tea'].includes(s)) return 'vip';
+  if (['festival', 'ql shift festival drum', 'quang ba', 'quang ba le hoi', 'promo'].includes(s)) return 'festival';
+  return '';
+}
+
+function countBagTotalFish(fishBagJson) {
+  if (!fishBagJson || typeof fishBagJson !== 'object') return 0;
+  let total = 0;
+  for (const val of Object.values(fishBagJson)) {
+    const qty = typeof val === 'number' ? val : Number(val?.qty ?? val?.count ?? 0);
+    if (Number.isFinite(qty) && qty > 0) total += Math.floor(qty);
+  }
+  return total;
+}
+
+async function consumeOneFreshFishForShift(userId, preferredFishId = null) {
+  const uid = String(userId);
+  const fp = await loadUserFishingProfileSafe(uid);
+  const bag = fp?.fish_bag_json && typeof fp.fish_bag_json === 'object' ? { ...fp.fish_bag_json } : {};
+  const entries = Object.entries(bag)
+    .map(([fid, rawVal]) => {
+      const qty = typeof rawVal === 'number' ? Math.floor(rawVal) : Math.floor(Number(rawVal?.qty ?? rawVal?.count ?? 0));
+      return { fid, rawVal, qty, meta: FISH_BY_ID[fid] || null };
+    })
+    .filter((e) => e.qty > 0);
+
+  if (entries.length === 0) return { ok: false, error: 'NO_FRESH_FISH' };
+
+  let picked = null;
+  if (preferredFishId) {
+    picked = entries.find((e) => e.fid === String(preferredFishId).trim()) || null;
+    if (!picked) return { ok: false, error: 'PREFERRED_FISH_NOT_FOUND' };
+  } else {
+    entries.sort((a, b) => {
+      const wA = FISH_RARITY_META[a.meta?.rarity_key]?.weight_order ?? 1;
+      const wB = FISH_RARITY_META[b.meta?.rarity_key]?.weight_order ?? 1;
+      if (wA !== wB) return wA - wB;
+      return b.qty - a.qty;
+    });
+    picked = entries[0];
+  }
+
+  const nextQty = picked.qty - 1;
+  if (nextQty <= 0) {
+    delete bag[picked.fid];
+  } else if (typeof picked.rawVal === 'object' && picked.rawVal !== null) {
+    bag[picked.fid] = {
+      ...picked.rawVal,
+      ...(picked.rawVal.qty !== undefined ? { qty: nextQty } : {}),
+      ...(picked.rawVal.count !== undefined ? { count: nextQty } : {}),
+      ...(picked.rawVal.golden_qty !== undefined
+        ? { golden_qty: Math.max(0, Math.min(nextQty, Math.floor(Number(picked.rawVal.golden_qty || 0)))) }
+        : {}),
+    };
+  } else {
+    bag[picked.fid] = nextQty;
+  }
+
+  if (!supabase) {
+    const rec = memQuanliStore.fishingProfiles.get(uid) || { user_id: uid, aquarium_slots_json: [] };
+    rec.fish_bag_json = bag;
+    memQuanliStore.fishingProfiles.set(uid, rec);
+  } else {
+    const { error } = await supabase
+      .from('user_fishing_profiles')
+      .update({ fish_bag_json: bag, updated_at: new Date().toISOString() })
+      .eq('user_id', uid);
+    if (error) return { ok: false, error: 'FISH_BAG_UPDATE_FAILED' };
+  }
+
+  return {
+    ok: true,
+    fish_id: picked.fid,
+    fish_name: picked.meta?.name || picked.fid,
+    remaining_total: countBagTotalFish(bag),
+  };
+}
+
+function buildTwoStepShiftScenario(shiftType, seasonId, rngFn) {
+  const bank = shiftType === 'chef'
+    ? (QUANLI_CHEF_SCENARIO_BANK[seasonId] || QUANLI_CHEF_SCENARIO_BANK.spring)
+    : QUANLI_VIP_SCENARIO_BANK;
+  const tpl = bank[Math.floor(rngFn() * bank.length) % bank.length];
+  const correctIdx = Math.min(2, Math.max(0, Math.floor(rngFn() * 3)));
+  const wrongOrder = rngFn() < 0.5 ? [tpl.wrongs[0], tpl.wrongs[1]] : [tpl.wrongs[1], tpl.wrongs[0]];
+  const choices = [];
+  let wCursor = 0;
+  for (let i = 0; i < 3; i += 1) {
+    if (i === correctIdx) choices.push(tpl.right);
+    else choices.push(wrongOrder[wCursor++]);
+  }
+  return {
+    nonce: crypto.randomBytes(8).toString('hex'),
+    shift_type: shiftType,
+    scenario_id: tpl.id,
+    prompt_text: tpl.prompt,
+    choices,
+    correctIdx,
+  };
+}
+
+async function executeFestivalPromoShiftUnlocked(uid, user, profile, pets, shops, now, todayKey, shiftsUsedToday) {
+  const nowMs = now.getTime();
+  const nowIso = now.toISOString();
+  const isFreeToday = profile.free_promo_date !== todayKey;
+  const essenceCost = isFreeToday ? 0 : QUANLI_FESTIVAL_PROMO_ESSENCE_COST;
+
+  if (essenceCost > 0 && Number(user.farm_essence || 0) < essenceCost) {
+    return {
+      success: false,
+      status: 200,
+      error: 'INSUFFICIENT_ESSENCE',
+      required_essence: essenceCost,
+      farm_essence: Number(user.farm_essence || 0),
+      message: `Lượt Quảng Bá miễn phí hôm nay đã dùng! Từ lần thứ 2 cần **${essenceCost} Linh Quả** (\`/farm\`) *(hiện có: **${Number(user.farm_essence || 0)} Linh Quả**)*!`,
+    };
+  }
+
+  await settleUserShopsLazy(uid, now, { profile, pets, shops, persist: true });
+
+  const prevPromoMs = profile.active_promo_until ? new Date(profile.active_promo_until).getTime() : 0;
+  const basePromoMs = prevPromoMs > nowMs ? prevPromoMs : nowMs;
+  const nextPromoMs = Math.min(nowMs + QUANLI_SHIFT_MAX_STACK_MS, basePromoMs + QUANLI_SHIFT_BUFF_DURATION_MS);
+  const nextPromoIso = new Date(nextPromoMs).toISOString();
+  const nextShiftsUsed = shiftsUsedToday + 1;
+
+  const profilePatch = {
+    active_shifts_date: todayKey,
+    active_shifts_used: nextShiftsUsed,
+    free_promo_date: todayKey,
+    last_shift_at: nowIso,
+    active_shift_nonce_json: null,
+    active_promo_until: nextPromoIso,
+    active_boost_visitors_pct: 35,
+    active_boost_vip_pct: 10,
+  };
+
+  if (!supabase) {
+    if (essenceCost > 0) {
+      user.farm_essence = Math.max(0, Number(user.farm_essence || 0) - essenceCost);
+    }
+    Object.assign(profile, profilePatch);
+  } else {
+    if (essenceCost > 0) {
+      const nextEss = Math.max(0, Number(user.farm_essence || 0) - essenceCost);
+      const { error: essErr } = await supabase
+        .from('users')
+        .update({ farm_essence: nextEss, updated_at: nowIso })
+        .eq('user_id', uid)
+        .gte('farm_essence', essenceCost);
+      if (essErr) {
+        return {
+          success: false,
+          status: 200,
+          error: 'INSUFFICIENT_ESSENCE',
+          required_essence: essenceCost,
+          message: `Không thể trừ **${essenceCost} Linh Quả** để Quảng Bá Lễ Hội lúc này.`,
+        };
+      }
+      user.farm_essence = nextEss;
+    }
+    const updRes = await updateProfileFields(uid, profilePatch);
+    if (updRes?.error) {
+      if (essenceCost > 0) {
+        await supabase
+          .from('users')
+          .update({ farm_essence: Number(user.farm_essence || 0) + essenceCost, updated_at: nowIso })
+          .eq('user_id', uid)
+          .catch(() => {});
+      }
+      return {
+        success: false,
+        status: 500,
+        error: 'SHIFT_SAVE_FAILED',
+        message: 'Không thể lưu trạng thái Quảng Bá Lễ Hội lúc này.',
+      };
+    }
+    Object.assign(profile, profilePatch);
+  }
+
+  const totalDurHours = Number(((nextPromoMs - nowMs) / HOUR_MS).toFixed(1));
+  const msg = [
+    `${em('ql_shift_festival_drum', em('su_sparkle'))} **QUẢNG BÁ LỄ HỘI PHỐ THÀNH CÔNG!**`,
+    `• **Hiệu ứng kích hoạt:** **+35% Lượng Khách & +10% Tỉ Lệ VIP** cho toàn bộ quán *(hiệu lực **${totalDurHours}h**, tối đa cộng dồn 6h)*`,
+    `• **Chi phí:** ${isFreeToday ? '**Miễn phí lượt đầu trong ngày**' : `**-${essenceCost} Linh Quả** *(còn ${Number(user.farm_essence || 0).toLocaleString('vi-VN')} Linh Quả)*`}`,
+    `• **Ca trực hôm nay:** \`${nextShiftsUsed}/${QUANLI_DAILY_ACTIVE_SHIFTS}\` *(hồi chiêu ca kế tiếp: 30 phút)*`,
+  ].join('\n');
+
+  return {
+    success: true,
+    status: 200,
+    shift_type: 'festival',
+    step: 'resolved',
+    instant: true,
+    resolved: true,
+    is_correct: true,
+    free_promo_used: isFreeToday,
+    cost_essence: essenceCost,
+    farm_essence: Number(user.farm_essence || 0),
+    shifts_used: nextShiftsUsed,
+    shifts_remaining: Math.max(0, QUANLI_DAILY_ACTIVE_SHIFTS - nextShiftsUsed),
+    active_promo_until: nextPromoIso,
+    active_boost_visitors_pct: 35,
+    active_boost_vip_pct: 10,
+    thumbnail_url: `${PUBLIC_BASE_URL}/assets/cdn_webp/ql_shift_festival_drum.webp`,
+    title: `${em('ql_shift_festival_drum', em('su_sparkle'))} CA TRỰC CHỦ QUÁN — QUẢNG BÁ LỄ HỘI PHỐ`,
+    description: msg,
+    message: msg,
+  };
+}
+
+export async function startQuanliActiveShift(userId, shiftType = 'chef', opts = {}) {
+  const uid = sanitizeUserId(userId);
+  if (!uid) return { success: false, status: 200, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
+  const normType = normalizeShiftTypeInput(shiftType);
+  if (!normType) {
+    return {
+      success: false,
+      status: 400,
+      error: 'INVALID_SHIFT_TYPE',
+      message: 'Loại ca trực chỉ nhận: `chef` (Đứng Bếp), `vip` (Tiếp Đón Khách Quý), hoặc `festival` (Quảng Bá Lễ Hội).',
+    };
+  }
+
+  return withQuanliLock(uid, async () => {
+    const now = opts.now instanceof Date ? opts.now : new Date();
+    const nowMs = now.getTime();
+    const todayKey = getQuanliVnDateKey(now);
+    const rng = typeof opts.rng === 'function' ? opts.rng : Math.random;
+
+    const [user, profile, pets, shops] = await Promise.all([
+      loadUserRow(uid),
+      ensureAndLoadProfile(uid),
+      loadUserPets(uid),
+      loadUserShops(uid),
+    ]);
+    if (!user) return { success: false, status: 200, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ tu sĩ.' };
+    if (!shops.length) {
+      return {
+        success: false,
+        status: 200,
+        error: 'NO_SHOPS',
+        message: 'Bạn cần mở ít nhất **1 Ô Quán** trong `/quanli` trước khi vào Ca Trực Chủ Quán!',
+      };
+    }
+    if (profile.vacation_mode) {
+      return {
+        success: false,
+        status: 200,
+        error: 'VACATION_MODE_ACTIVE',
+        message: 'Phố Thương Mại đang bật **Chế Độ Nghỉ Ngơi** — hãy tắt nghỉ phép trước khi vào ca trực!',
+      };
+    }
+
+    const shiftsUsedToday = profile.active_shifts_date === todayKey
+      ? Math.max(0, Number(profile.active_shifts_used || 0))
+      : 0;
+    if (shiftsUsedToday >= QUANLI_DAILY_ACTIVE_SHIFTS) {
+      return {
+        success: false,
+        status: 200,
+        error: 'DAILY_SHIFT_LIMIT_REACHED',
+        shifts_used: shiftsUsedToday,
+        daily_limit: QUANLI_DAILY_ACTIVE_SHIFTS,
+        message: `Hôm nay bạn đã hoàn thành đủ **${QUANLI_DAILY_ACTIVE_SHIFTS}/${QUANLI_DAILY_ACTIVE_SHIFTS} Ca Trực Chủ Quán**! Hãy nghỉ ngơi và quay lại sau \`00:00 UTC+7\` nhé.`,
+      };
+    }
+
+    const lastShiftMs = profile.last_shift_at ? new Date(profile.last_shift_at).getTime() : 0;
+    if (lastShiftMs > 0 && nowMs - lastShiftMs < QUANLI_SHIFT_COOLDOWN_MS) {
+      const remMs = QUANLI_SHIFT_COOLDOWN_MS - (nowMs - lastShiftMs);
+      const remMin = Math.max(1, Math.ceil(remMs / 60000));
+      return {
+        success: false,
+        status: 200,
+        error: 'SHIFT_COOLDOWN_ACTIVE',
+        cooldown_remaining_ms: remMs,
+        cooldown_remaining_min: remMin,
+        message: `Bạn vừa kết thúc ca trực gần đây — cần nghỉ ngơi thêm **${remMin} phút** trước khi bắt đầu ca tiếp theo!`,
+      };
+    }
+
+    if (normType === 'festival') {
+      return executeFestivalPromoShiftUnlocked(uid, user, profile, pets, shops, now, todayKey, shiftsUsedToday);
+    }
+
+    const season = getCurrentQuanliSeason(now, getShopCfgSafe().seasonOverride);
+    const existingPending = profile.active_shift_nonce_json && typeof profile.active_shift_nonce_json === 'object'
+      ? profile.active_shift_nonce_json
+      : null;
+    const existingValid = existingPending
+      && existingPending.expires_at
+      && new Date(existingPending.expires_at).getTime() > nowMs;
+
+    const cachedByType = existingValid && existingPending.scenarios && typeof existingPending.scenarios === 'object'
+      ? existingPending.scenarios
+      : {};
+
+    let activeScenario = cachedByType[normType] || null;
+    let expiresIso = existingValid ? existingPending.expires_at : new Date(nowMs + QUANLI_SHIFT_NONCE_TTL_MS).toISOString();
+    if (!activeScenario) {
+      activeScenario = buildTwoStepShiftScenario(normType, season.season_id, rng);
+      const nextNonceObj = {
+        ...activeScenario,
+        expires_at: expiresIso,
+        created_at: now.toISOString(),
+        scenarios: {
+          ...cachedByType,
+          [normType]: activeScenario,
+        },
+      };
+      await updateProfileFields(uid, { active_shift_nonce_json: nextNonceObj });
+      profile.active_shift_nonce_json = nextNonceObj;
+    } else if (existingPending.shift_type !== normType) {
+      const switchedObj = {
+        ...activeScenario,
+        expires_at: expiresIso,
+        created_at: existingPending.created_at || now.toISOString(),
+        scenarios: cachedByType,
+      };
+      await updateProfileFields(uid, { active_shift_nonce_json: switchedObj });
+      profile.active_shift_nonce_json = switchedObj;
+    }
+
+    const fp = normType === 'chef' ? await loadUserFishingProfileSafe(uid) : null;
+    const freshFishCount = normType === 'chef' ? countBagTotalFish(fp?.fish_bag_json) : 0;
+    const iconKey = normType === 'chef' ? 'ql_shift_chef' : 'ql_shift_vip_tea';
+    const labelVi = normType === 'chef' ? 'ĐỨNG BẾP / PHA CHẾ' : 'TIẾP ĐÓN KHÁCH QUÝ';
+    const indent1 = '\u00A0\u00A0↳';
+
+    const choiceLines = activeScenario.choices.map((c, idx) => `• **Phương án ${idx + 1}:** ${c}`);
+    const desc = [
+      `• **Tình huống (${season.short_name}):** ${activeScenario.prompt_text}`,
+      '',
+      ...choiceLines,
+      '',
+      normType === 'chef'
+        ? `• **Nguyên liệu tươi (\`/cauca\`):** Đang có **${freshFishCount} con cá** trong giỏ *(tùy chọn kèm 1 Cá Tươi để nhân **1.5×** thưởng Linh Thạch nóng!)*`
+        : `• **Phần thưởng chọn chuẩn:** **200–600 LT** Tiền Tip + **+20đ Thiện Cảm** cho Nhân Viên Quán + **3h ×2 tỉ lệ mở Sổ Khách Quý**`,
+      `${indent1} *Chọn phương án 1 / 2 / 3 bên dưới trong vòng 10 phút (tải lại không đổi đề).*`,
+    ].join('\n');
+
+    return {
+      success: true,
+      status: 200,
+      step: 'choose',
+      resolved: false,
+      shift_type: normType,
+      nonce: activeScenario.nonce,
+      scenario_id: activeScenario.scenario_id,
+      prompt_text: activeScenario.prompt_text,
+      choices: activeScenario.choices,
+      expires_at: expiresIso,
+      fresh_fish_count: freshFishCount,
+      can_use_fresh_fish: freshFishCount > 0,
+      shifts_used: shiftsUsedToday,
+      shifts_remaining: Math.max(0, QUANLI_DAILY_ACTIVE_SHIFTS - shiftsUsedToday),
+      thumbnail_url: `${PUBLIC_BASE_URL}/assets/cdn_webp/${iconKey}.webp`,
+      title: `${em(iconKey, em('su_sparkle'))} CA TRỰC CHỦ QUÁN — ${labelVi}`,
+      description: desc,
+      message: desc,
+    };
+  });
+}
+
+export async function resolveQuanliActiveShift(userId, choiceIndex = 0, opts = {}) {
+  const uid = sanitizeUserId(userId);
+  if (!uid) return { success: false, status: 200, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
+
+  return withQuanliLock(uid, async () => {
+    const now = opts.now instanceof Date ? opts.now : new Date();
+    const nowMs = now.getTime();
+    const nowIso = now.toISOString();
+    const todayKey = getQuanliVnDateKey(now);
+
+    const [user, profile, pets, shops] = await Promise.all([
+      loadUserRow(uid),
+      ensureAndLoadProfile(uid),
+      loadUserPets(uid),
+      loadUserShops(uid),
+    ]);
+    if (!user) return { success: false, status: 200, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ tu sĩ.' };
+    if (!shops.length) {
+      return { success: false, status: 200, error: 'NO_SHOPS', message: 'Bạn chưa mở quán nào trong `/quanli`!' };
+    }
+
+    const shiftsUsedToday = profile.active_shifts_date === todayKey
+      ? Math.max(0, Number(profile.active_shifts_used || 0))
+      : 0;
+    if (shiftsUsedToday >= QUANLI_DAILY_ACTIVE_SHIFTS) {
+      return {
+        success: false,
+        status: 200,
+        error: 'DAILY_SHIFT_LIMIT_REACHED',
+        shifts_used: shiftsUsedToday,
+        daily_limit: QUANLI_DAILY_ACTIVE_SHIFTS,
+        message: `Hôm nay bạn đã dùng hết **${QUANLI_DAILY_ACTIVE_SHIFTS}/${QUANLI_DAILY_ACTIVE_SHIFTS} Ca Trực Chủ Quán**!`,
+      };
+    }
+
+    const lastShiftMs = profile.last_shift_at ? new Date(profile.last_shift_at).getTime() : 0;
+    if (lastShiftMs > 0 && nowMs - lastShiftMs < QUANLI_SHIFT_COOLDOWN_MS) {
+      const remMs = QUANLI_SHIFT_COOLDOWN_MS - (nowMs - lastShiftMs);
+      return {
+        success: false,
+        status: 200,
+        error: 'SHIFT_COOLDOWN_ACTIVE',
+        cooldown_remaining_ms: remMs,
+        cooldown_remaining_min: Math.max(1, Math.ceil(remMs / 60000)),
+        message: `Cần chờ thêm **${Math.max(1, Math.ceil(remMs / 60000))} phút** hồi chiêu trước ca trực tiếp theo!`,
+      };
+    }
+
+    const explicitFestival = normalizeShiftTypeInput(opts.shiftType || opts.shift_type || '') === 'festival';
+    if (explicitFestival) {
+      return executeFestivalPromoShiftUnlocked(uid, user, profile, pets, shops, now, todayKey, shiftsUsedToday);
+    }
+
+    const pending = profile.active_shift_nonce_json && typeof profile.active_shift_nonce_json === 'object'
+      ? profile.active_shift_nonce_json
+      : null;
+    if (!pending || !pending.expires_at || new Date(pending.expires_at).getTime() <= nowMs) {
+      return {
+        success: false,
+        status: 200,
+        error: 'SHIFT_EXPIRED_OR_NOT_STARTED',
+        message: 'Phiên ca trực chưa mở hoặc đã quá hạn 10 phút — hãy bấm chọn lại Ca Trực để nhận tình huống mới!',
+      };
+    }
+    if (opts.nonce && String(opts.nonce).trim() !== String(pending.nonce)) {
+      return {
+        success: false,
+        status: 200,
+        error: 'INVALID_SHIFT_NONCE',
+        message: 'Mã phiên ca trực không khớp hoặc đã được xử lý trước đó!',
+      };
+    }
+
+    const parsedIdx = Number(choiceIndex);
+    if (!Number.isInteger(parsedIdx) || parsedIdx < 0 || parsedIdx > 2) {
+      return {
+        success: false,
+        status: 400,
+        error: 'INVALID_CHOICE_INDEX',
+        message: 'Lựa chọn phương án phải là `0`, `1`, hoặc `2`.',
+      };
+    }
+
+    const shiftType = pending.shift_type === 'vip' ? 'vip' : 'chef';
+    const wantFreshFish = shiftType === 'chef' && Boolean(opts.useFreshFish ?? opts.use_fresh_fish);
+    if (wantFreshFish) {
+      const fpCheck = await loadUserFishingProfileSafe(uid);
+      if (countBagTotalFish(fpCheck?.fish_bag_json) <= 0) {
+        return {
+          success: false,
+          status: 200,
+          error: 'NO_FRESH_FISH',
+          message: 'Giỏ cá `/cauca` hiện đang trống, không thể dùng tùy chọn Cá Tươi `1.5×`! Hãy câu cá trước hoặc chọn nấu thường.',
+        };
+      }
+    }
+
+    await settleUserShopsLazy(uid, now, { profile, pets, shops, persist: true });
+
+    const shopCfg = getShopCfgSafe();
+    const activePet = pets.find((p) => p.is_active) || pets[0] || null;
+    const isHn = resolvePetBudgetTierKey(activePet || {}) === 'hon_nguyen';
+    const totalShopRanks = shops.reduce((sum, s) => {
+      const m = computeShopEconomyMetrics(s, { cfg: shopCfg, isHonNguyenActive: isHn });
+      return sum + Number(m.rankInfo.rank || 1);
+    }, 0);
+    const rankFrac = Math.min(1, Math.max(0, (Math.max(1, totalShopRanks) - 1) / 19));
+
+    const isCorrect = parsedIdx === Number(pending.correctIdx);
+    const nextShiftsUsed = shiftsUsedToday + 1;
+
+    let rewardLt = 0;
+    let consumedFish = null;
+    let staffBondPets = [];
+    const profilePatch = {
+      active_shifts_date: todayKey,
+      active_shifts_used: nextShiftsUsed,
+      last_shift_at: nowIso,
+      active_shift_nonce_json: null,
+    };
+
+    if (wantFreshFish) {
+      const fishRes = await consumeOneFreshFishForShift(uid, opts.fishId || opts.fish_id || null);
+      if (fishRes.ok) {
+        consumedFish = fishRes;
+      }
+    }
+
+    if (isCorrect) {
+      if (shiftType === 'chef') {
+        const baseChefLt = Math.min(450, Math.max(150, Math.round(150 + 300 * rankFrac)));
+        rewardLt = consumedFish ? Math.round(baseChefLt * 1.5) : baseChefLt;
+
+        const prevBoostMs = profile.active_boost_until ? new Date(profile.active_boost_until).getTime() : 0;
+        const baseBoostMs = prevBoostMs > nowMs ? prevBoostMs : nowMs;
+        const nextBoostMs = Math.min(nowMs + QUANLI_SHIFT_MAX_STACK_MS, baseBoostMs + QUANLI_SHIFT_BUFF_DURATION_MS);
+        profilePatch.active_boost_until = new Date(nextBoostMs).toISOString();
+        profilePatch.active_boost_lt_pct = 30;
+      } else {
+        rewardLt = Math.min(600, Math.max(200, Math.round(200 + 400 * rankFrac)));
+
+        const prevGbMs = profile.active_guestbook_2x_until ? new Date(profile.active_guestbook_2x_until).getTime() : 0;
+        const baseGbMs = prevGbMs > nowMs ? prevGbMs : nowMs;
+        const nextGbMs = Math.min(nowMs + QUANLI_SHIFT_MAX_STACK_MS, baseGbMs + QUANLI_SHIFT_BUFF_DURATION_MS);
+        profilePatch.active_guestbook_2x_until = new Date(nextGbMs).toISOString();
+
+        const staffByShop = await loadShopStaffMap(shops, pets);
+        const rewardedPetIds = new Set();
+        for (const list of staffByShop.values()) {
+          for (const st of list) {
+            const sp = st?.pet;
+            if (!sp || rewardedPetIds.has(Number(sp.pet_id))) continue;
+            rewardedPetIds.add(Number(sp.pet_id));
+            await atomicAddPetBondPoints(sp.pet_id, 20, 12000, uid);
+            staffBondPets.push(sp.pet_name || sp.pet_type);
+          }
+        }
+      }
+    }
+
+    let nextUserLt = Number(user.linh_thach || 0);
+    if (!supabase) {
+      if (rewardLt > 0) {
+        user.linh_thach = nextUserLt + rewardLt;
+        nextUserLt = user.linh_thach;
+      }
+      Object.assign(profile, profilePatch);
+    } else {
+      const updRes = await updateProfileFields(uid, profilePatch);
+      if (updRes?.error) {
+        return {
+          success: false,
+          status: 500,
+          error: 'SHIFT_RESOLVE_FAILED',
+          message: 'Không thể chốt kết quả Ca Trực lúc này.',
+        };
+      }
+      Object.assign(profile, profilePatch);
+      if (rewardLt > 0) {
+        const ltRes = await adjustUserLinhThachAtomic(uid, rewardLt, { client: supabase });
+        if (ltRes?.ok && ltRes.newBalance !== null) {
+          nextUserLt = Number(ltRes.newBalance);
+          user.linh_thach = nextUserLt;
+        } else {
+          nextUserLt += rewardLt;
+        }
+      }
+    }
+
+    const iconKey = shiftType === 'chef' ? 'ql_shift_chef' : 'ql_shift_vip_tea';
+    const rightChoiceText = pending.choices?.[pending.correctIdx] || '';
+    const msgLines = isCorrect
+      ? [
+          `${em(iconKey, em('su_sparkle'))} **XỬ LÝ XUẤT SẮC — HOÀN THÀNH CA TRỰC!**`,
+          `• **Thưởng nóng:** **+${rewardLt.toLocaleString('vi-VN')}** ${em('su_linhthach')}${consumedFish ? ` *(đã nhân **1.5×** nhờ Cá Tươi **${consumedFish.fish_name}**)*` : ''}`,
+          shiftType === 'chef'
+            ? `• **Buff kích hoạt:** **Nhiệt Huyết Bếp Trưởng (+30% LT/h)** trong **3 giờ** *(tối đa cộng dồn 6h)*`
+            : `• **Buff kích hoạt:** **2× Tỉ Lệ Mở Sổ Khách Quý** trong **3 giờ**${staffBondPets.length ? ` • **+20đ Thiện Cảm** cho Nhân Viên: ${staffBondPets.join(', ')}` : ''}`,
+          `• **Ca trực hôm nay:** \`${nextShiftsUsed}/${QUANLI_DAILY_ACTIVE_SHIFTS}\` *(hồi chiêu ca kế tiếp: 30 phút)*`,
+        ]
+      : [
+          `${em('ui_warn', em(iconKey))} **CHƯA TRÚNG Ý KHÁCH — KẾT THÚC CA TRỰC**`,
+          `• Đáp án chuẩn cho tình huống vừa rồi: *${rightChoiceText}*`,
+          consumedFish ? `• *(Đã dùng 1× **${consumedFish.fish_name}** nhưng món chưa đạt chuẩn nên không nhận thưởng nóng)*` : null,
+          `• **Ca trực hôm nay:** \`${nextShiftsUsed}/${QUANLI_DAILY_ACTIVE_SHIFTS}\` *(hồi chiêu ca kế tiếp: 30 phút)*`,
+        ].filter(Boolean);
+
+    const msg = msgLines.join('\n');
+    return {
+      success: true,
+      status: 200,
+      step: 'resolved',
+      resolved: true,
+      shift_type: shiftType,
+      choice_index: parsedIdx,
+      correct_index: Number(pending.correctIdx),
+      is_correct: isCorrect,
+      reward_lt: rewardLt,
+      user_linh_thach: nextUserLt,
+      used_fresh_fish: Boolean(consumedFish),
+      consumed_fish: consumedFish,
+      staff_bond_pets: staffBondPets,
+      shifts_used: nextShiftsUsed,
+      shifts_remaining: Math.max(0, QUANLI_DAILY_ACTIVE_SHIFTS - nextShiftsUsed),
+      active_boost_until: profile.active_boost_until || null,
+      active_guestbook_2x_until: profile.active_guestbook_2x_until || null,
+      thumbnail_url: `${PUBLIC_BASE_URL}/assets/cdn_webp/${iconKey}.webp`,
+      title: `${em(iconKey, em('su_sparkle'))} KẾT QUẢ CA TRỰC — ${shiftType === 'chef' ? 'ĐỨNG BẾP' : 'TIẾP ĐÓN KHÁCH QUÝ'}`,
+      description: msg,
+      message: msg,
+    };
+  });
+}
+
+export async function activateQuanliSeaSupplyBox(userId, opts = {}) {
+  const uid = sanitizeUserId(userId);
+  if (!uid) return { success: false, status: 200, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
+
+  return withQuanliLock(uid, async () => {
+    const now = opts.now instanceof Date ? opts.now : new Date();
+    const nowMs = now.getTime();
+    const [user, profile, pets, shops] = await Promise.all([
+      loadUserRow(uid),
+      ensureAndLoadProfile(uid),
+      loadUserPets(uid),
+      loadUserShops(uid),
+    ]);
+    if (!user) return { success: false, status: 200, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ tu sĩ.' };
+
+    const skipInv = Boolean(opts.skipInventoryDeduct);
+    if (!skipInv) {
+      if (!supabase) {
+        const inv = memQuanliStore.inventory.get(uid) || {};
+        if (Number(inv.dish_tien_ngu_supply_box || 0) < 1) {
+          return {
+            success: false,
+            status: 200,
+            error: 'NO_SEA_SUPPLY_BOX',
+            message: `Bạn chưa có ${em('dish_tien_ngu_supply_box')} **Hộp Tiếp Tế Tiên Ngư 24h** trong túi! Hãy chế biến tại Tiên Trù \`/cauca\` trước nhé.`,
+          };
+        }
+        inv.dish_tien_ngu_supply_box = Math.max(0, Number(inv.dish_tien_ngu_supply_box || 0) - 1);
+        memQuanliStore.inventory.set(uid, inv);
+      } else {
+        const invRes = await adjustInventoryQtyAtomic(uid, 'dish_tien_ngu_supply_box', 'consumable', -1, null, { client: supabase });
+        if (!invRes.ok) {
+          return {
+            success: false,
+            status: 200,
+            error: 'NO_SEA_SUPPLY_BOX',
+            message: `Bạn chưa có ${em('dish_tien_ngu_supply_box')} **Hộp Tiếp Tế Tiên Ngư 24h** trong túi! Hãy chế biến tại Tiên Trù \`/cauca\` trước nhé.`,
+          };
+        }
+      }
+    }
+
+    if (shops.length > 0) {
+      await settleUserShopsLazy(uid, now, { profile, pets, shops, persist: true });
+    }
+
+    const prevSeaMs = profile.sea_supply_until ? new Date(profile.sea_supply_until).getTime() : 0;
+    const baseSeaMs = prevSeaMs > nowMs ? prevSeaMs : nowMs;
+    const nextSeaMs = Math.min(nowMs + QUANLI_SEA_SUPPLY_MAX_STACK_MS, baseSeaMs + QUANLI_SEA_SUPPLY_DURATION_MS);
+    const seaSupplyUntilIso = new Date(nextSeaMs).toISOString();
+
+    const updRes = await updateProfileFields(uid, { sea_supply_until: seaSupplyUntilIso });
+    if (updRes?.error) {
+      if (!skipInv && supabase) {
+        await adjustInventoryQtyAtomic(uid, 'dish_tien_ngu_supply_box', 'consumable', 1, null, { client: supabase }).catch(() => {});
+      }
+      return {
+        success: false,
+        status: 500,
+        error: 'SEA_SUPPLY_SAVE_FAILED',
+        message: 'Không thể kích hoạt Hộp Tiếp Tế Tiên Ngư 24h lúc này.',
+      };
+    }
+    profile.sea_supply_until = seaSupplyUntilIso;
+
+    if (supabase && !skipInv) {
+      import('./inventoryService.js').then((m) => m.invalidateInventoryCache?.(uid)).catch(() => {});
+    }
+
+    const totalHrs = Number(((nextSeaMs - nowMs) / HOUR_MS).toFixed(1));
+    const msg = [
+      `${em('dish_tien_ngu_supply_box', em('su_sparkle'))} **ĐÃ MỞ GÓI TIẾP TẾ TIÊN NGƯ 24H!**`,
+      `• **Hiệu ứng toàn phố:** **+25% Doanh Thu LT & +25% Tỉ Lệ VIP** cho mọi quán đang mở`,
+      `• **Ưu đãi Ẩm Thực & Hải Sản:** Cộng thêm **+8% LT** *(tổng **+33% LT**)* cho Quán Hải Sản, Thịt Nướng, Lẩu Dược, Trà Sữa, Kem Tuyết, Linh Quả, Trà Hoa & Chợ Đêm!`,
+      `• **Thời hạn hiệu lực:** Còn **${totalHrs} giờ** *(cộng dồn tối đa 48h)*`,
+    ].join('\n');
+
+    return {
+      success: true,
+      status: 200,
+      item_id: 'dish_tien_ngu_supply_box',
+      sea_supply_until: seaSupplyUntilIso,
+      duration_hours: totalHrs,
+      title: `${em('dish_tien_ngu_supply_box', em('su_sparkle'))} TIẾP TẾ TIÊN NGƯ 24H — /QUANLI`,
+      description: msg,
+      message: msg,
+    };
+  });
 }
 
 export async function getQuanliLogs(userId, options = {}) {

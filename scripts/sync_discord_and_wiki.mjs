@@ -58,9 +58,10 @@ const REQUIRED_WIKI_JSONS = [
   'commands.json',
   'roles_cosmetics.json',
   'changelogs.json',
+  'fishing.json',
 ];
 
-const WIKI_HTML_ROUTES = ['/', '/guides/', '/glossary/', '/commands/', '/quanli/', '/me/'];
+const WIKI_HTML_ROUTES = ['/', '/guides/', '/glossary/', '/commands/', '/quanli/', '/cauca/', '/me/'];
 
 function collectAllHttpUrls(val, out = []) {
   if (typeof val === 'string') {

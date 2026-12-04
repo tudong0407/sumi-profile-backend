@@ -731,7 +731,7 @@ app.get('/', (req, res) => {
       economy_autosell: 'GET /api/economy/autosell/:userId | POST /api/economy/autosell',
       economy_gift: 'POST /api/economy/gift',
       roles_cleanup_expired: 'POST /api/roles/cleanup-expired',
-      leaderboard: 'GET /api/leaderboard[?type=level|power|wealth|marry|chat|voice|merchant&limit=10]',
+      leaderboard: 'GET /api/leaderboard[?type=level|power|wealth|marry|chat|voice|merchant|fishing&limit=10]',
       quest_status: 'GET /api/quest/status/:userId | GET /api/quests/status/:userId',
       quest_claim: 'POST /api/quest/claim',
       quest_claim_weekly: 'POST /api/quest/claim-weekly',
@@ -800,6 +800,20 @@ app.get('/', (req, res) => {
       team_tower_auto_fill: 'POST /api/team-tower/auto-fill',
       team_tower_copy_loadouts: 'POST /api/team-tower/copy-loadouts',
       team_tower_challenge: 'POST /api/team-tower/challenge',
+      quanli_shift_start: 'POST /api/quanli/shift/start',
+      quanli_shift_resolve: 'POST /api/quanli/shift/resolve',
+      fishing_hub: 'GET /api/fishing/hub/:userId',
+      fishing_records: 'GET /api/fishing/records',
+      fishing_gear: 'POST /api/fishing/gear',
+      fishing_cast: 'POST /api/fishing/cast',
+      fishing_reel: 'POST /api/fishing/reel',
+      fishing_boss_fight: 'POST /api/fishing/boss-fight',
+      fishing_traps: 'POST /api/fishing/traps',
+      fishing_sell: 'POST /api/fishing/sell',
+      fishing_shop: 'POST /api/fishing/shop',
+      fishing_cook: 'POST /api/fishing/cook',
+      fishing_gift_pet: 'POST /api/fishing/gift-pet',
+      fishing_aquarium: 'POST /api/fishing/aquarium',
     },
   });
 });
@@ -4939,6 +4953,363 @@ app.post('/api/admin/quanli/user/:userId', requireBackendApiKey, async (req, res
     return res.status(result.status || 200).json(result);
   } catch (err) {
     return res.status(500).json({ ok: false, success: false, error: 'ADMIN_QUANLI_UPDATE_FAILED', message: err.message });
+  }
+});
+
+// =========================================================================
+// VER 2.2 WAVE 4 ROUTES: /quanli Active Shifts & /cauca (Tiên Hồ Thùy Điếu)
+// =========================================================================
+let _quanliWave4Mod = null;
+async function loadQuanliWave4Service() {
+  if (_quanliWave4Mod) return _quanliWave4Mod;
+  _quanliWave4Mod = await import('./services/quanliService.js');
+  return _quanliWave4Mod;
+}
+
+let _fishingServiceMod = null;
+async function loadFishingService() {
+  if (_fishingServiceMod) return _fishingServiceMod;
+  _fishingServiceMod = await import('./services/fishingService.js');
+  return _fishingServiceMod;
+}
+
+function getWave4UserOptsFromQuery(query = {}) {
+  return {
+    username: getCleanParam(query.username),
+    fallbackUsername: getCleanParam(query.fallbackUsername, query.fallback_name),
+    avatarUrl: getCleanParam(query.avatarUrl, query.avatar),
+  };
+}
+
+function getWave4UserOptsFromBody(body = {}) {
+  return {
+    username: getCleanParam(body.username),
+    fallbackUsername: getCleanParam(body.fallbackUsername, body.fallback_name),
+    avatarUrl: getCleanParam(body.avatarUrl, body.avatar),
+  };
+}
+
+function respondWave4Json(res, result, fallbackTitle = 'Tiên Hồ Thùy Điếu') {
+  const payload = result && typeof result === 'object' ? result : { success: false, message: 'Lỗi không xác định' };
+  const statusNum = Number(payload.status);
+  const httpStatus = payload.error === 'INVALID_USER_ID'
+    ? (statusNum >= 400 ? statusNum : 400)
+    : (statusNum >= 500 ? statusNum : (statusNum === 400 ? 400 : 200));
+  const msg = payload.message || payload.description || '';
+  const rawImageUrl = typeof payload.image_url === 'string' ? payload.image_url.trim() : '';
+  const rawBannerUrl = typeof payload.banner_image_url === 'string' ? payload.banner_image_url.trim() : '';
+  const effectiveImg = rawImageUrl || rawBannerUrl;
+  const imageUrl = effectiveImg ? appendRenderRevisionToUrl(effectiveImg) : '';
+  const bannerUrl = rawBannerUrl ? appendRenderRevisionToUrl(rawBannerUrl) : imageUrl;
+  const rawThumb = typeof payload.thumbnail_url === 'string' ? payload.thumbnail_url.trim() : '';
+  const thumbnailUrl = /^https?:\/\//i.test(rawThumb) ? rawThumb : (imageUrl || SAFE_FALLBACK_THUMB);
+  const safeTitle = payload.title || fallbackTitle;
+  const topText = payload.top_text || `## ${safeTitle}`;
+  const bodyText = payload.body_text || payload.description || msg || safeTitle;
+  const rev = getRuntimeConfigRevision('canvas_render');
+  const enriched = attachRenderRevisionToPayload({
+    ...payload,
+    title: safeTitle,
+    description: payload.description || msg,
+    message: msg,
+    top_text: topText,
+    body_text: bodyText,
+    thumbnail_url: thumbnailUrl,
+    banner_image_url: bannerUrl,
+    image_url: imageUrl,
+    has_image: imageUrl ? 'true' : 'false',
+  }, rev);
+  return res.status(httpStatus).json(enriched);
+}
+
+function respondWave4Error(res, err, errorCode, fallbackTitle) {
+  const status = err?.code === 'ERR_MODULE_NOT_FOUND'
+    ? 503
+    : (Number(err?.status) >= 500 ? Number(err.status) : 500);
+  return respondWave4Json(res, {
+    success: false,
+    status,
+    error: errorCode,
+    message: err?.message || 'Lỗi máy chủ nội bộ.',
+  }, fallbackTitle);
+}
+
+app.post('/api/quanli/shift/start', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const mod = await loadQuanliWave4Service();
+    if (typeof mod.startQuanliActiveShift !== 'function') {
+      return respondWave4Json(res, {
+        success: false,
+        status: 503,
+        error: 'QUANLI_SHIFT_UNAVAILABLE',
+        message: 'Tính năng Ca Trực Chủ Động đang khởi tạo.',
+      }, 'Ca Trực Vàng Chủ Quán');
+    }
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id) || '';
+    const shiftType = getCleanParam(b.shiftType, b.shift_type)
+      ?? getCleanParam(b.mode, b.action)
+      ?? getCleanParam(b.type, b.loai_ca)
+      ?? 'chef';
+    const fishId = getCleanParam(b.fishId, b.fish_id) ?? getCleanParam(b.ca_id);
+    const useFreshFish = b.useFreshFish === true
+      || b.use_fresh_fish === true
+      || String(getCleanParam(b.useFreshFish, b.use_fresh_fish) || '').toLowerCase() === 'true'
+      || Boolean(fishId);
+    const shiftOpts = {
+      fishId,
+      fish_id: fishId,
+      useFreshFish,
+      use_fresh_fish: useFreshFish,
+      shopId: getCleanParam(b.shopId, b.shop_id),
+      slotIndex: b.slotIndex ?? b.slot_index,
+      ...getWave4UserOptsFromBody(b),
+    };
+    const result = await mod.startQuanliActiveShift(uid, shiftType, shiftOpts);
+    return respondWave4Json(res, result, 'Ca Trực Vàng Chủ Quán');
+  } catch (err) {
+    console.error('[Server] /api/quanli/shift/start error:', err);
+    return respondWave4Error(res, err, 'QUANLI_SHIFT_START_FAILED', 'Lỗi Ca Trực /quanli');
+  }
+});
+
+app.post('/api/quanli/shift/resolve', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const mod = await loadQuanliWave4Service();
+    if (typeof mod.resolveQuanliActiveShift !== 'function') {
+      return respondWave4Json(res, {
+        success: false,
+        status: 503,
+        error: 'QUANLI_SHIFT_UNAVAILABLE',
+        message: 'Tính năng Ca Trực Chủ Động đang khởi tạo.',
+      }, 'Ca Trực Vàng Chủ Quán');
+    }
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id) || '';
+    const rawChoiceVal = b.choiceIndex
+      ?? b.choice_index
+      ?? getCleanParam(b.choice, b.lua_chon)
+      ?? getCleanParam(b.optionId, b.option_id)
+      ?? 0;
+    let choiceIdxArg = rawChoiceVal;
+    if (typeof rawChoiceVal === 'string') {
+      const mOpt = rawChoiceVal.trim().match(/^(?:option|choice|phuong_an)_?([1-3])$/i);
+      if (mOpt) {
+        choiceIdxArg = Number(mOpt[1]) - 1;
+      } else if (/^-?\d+$/.test(rawChoiceVal.trim())) {
+        choiceIdxArg = Number(rawChoiceVal.trim());
+      }
+    }
+    const shiftNonce = getCleanParam(b.shiftNonce, b.shift_nonce) ?? getCleanParam(b.nonce);
+    const shiftType = getCleanParam(b.shiftType, b.shift_type) ?? getCleanParam(b.mode, b.type);
+    const fishId = getCleanParam(b.fishId, b.fish_id) ?? getCleanParam(b.ca_id);
+    const useFreshFish = b.useFreshFish === true
+      || b.use_fresh_fish === true
+      || String(getCleanParam(b.useFreshFish, b.use_fresh_fish) || '').toLowerCase() === 'true'
+      || Boolean(fishId);
+    const resolveOpts = {
+      nonce: shiftNonce,
+      shiftNonce,
+      shift_nonce: shiftNonce,
+      shiftType,
+      shift_type: shiftType,
+      fishId,
+      fish_id: fishId,
+      useFreshFish,
+      use_fresh_fish: useFreshFish,
+      ...getWave4UserOptsFromBody(b),
+    };
+    const result = await mod.resolveQuanliActiveShift(uid, choiceIdxArg, resolveOpts);
+    return respondWave4Json(res, result, 'Ca Trực Vàng Chủ Quán');
+  } catch (err) {
+    console.error('[Server] /api/quanli/shift/resolve error:', err);
+    return respondWave4Error(res, err, 'QUANLI_SHIFT_RESOLVE_FAILED', 'Lỗi Ca Trực /quanli');
+  }
+});
+
+app.get('/api/fishing/hub/:userId', requireUpdateAck, async (req, res) => {
+  try {
+    const { getFishingHub } = await loadFishingService();
+    const userId = getCleanParam(req.params.userId) || req.params.userId;
+    const result = await getFishingHub(userId, getWave4UserOptsFromQuery(req.query));
+    return respondWave4Json(res, result, 'Tiên Hồ Thùy Điếu');
+  } catch (err) {
+    console.error('[Server] /api/fishing/hub error:', err);
+    return respondWave4Error(res, err, 'FISHING_HUB_FAILED', 'Lỗi Tiên Hồ Thùy Điếu');
+  }
+});
+
+app.get('/api/fishing/records', requireUpdateAck, async (req, res) => {
+  try {
+    const { getFishingRecords } = await loadFishingService();
+    const result = await getFishingRecords({
+      limit: getCleanParam(req.query.limit),
+      fishId: getCleanParam(req.query.fishId, req.query.fish_id),
+      ...getWave4UserOptsFromQuery(req.query),
+    });
+    return respondWave4Json(res, result, 'Kỷ Lục Ngư Phổ Toàn Server');
+  } catch (err) {
+    console.error('[Server] /api/fishing/records error:', err);
+    return respondWave4Error(res, err, 'FISHING_RECORDS_FAILED', 'Lỗi Kỷ Lục Câu Cá');
+  }
+});
+
+app.post('/api/fishing/gear', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const { selectFishingGear } = await loadFishingService();
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id) || '';
+    const groundId = getCleanParam(b.groundId, b.ground_id) ?? getCleanParam(b.ngu_truong, b.pond_id);
+    const baitId = getCleanParam(b.baitId, b.bait_id) ?? getCleanParam(b.moi_cau, b.bait);
+    const result = await selectFishingGear(uid, { groundId, baitId }, getWave4UserOptsFromBody(b));
+    return respondWave4Json(res, result, 'Trang Bị Câu Cá');
+  } catch (err) {
+    console.error('[Server] /api/fishing/gear error:', err);
+    return respondWave4Error(res, err, 'FISHING_GEAR_FAILED', 'Lỗi Chọn Ngư Trường & Mồi');
+  }
+});
+
+app.post('/api/fishing/cast', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const { castFishingLine } = await loadFishingService();
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id) || '';
+    const result = await castFishingLine(uid, {
+      groundId: getCleanParam(b.groundId, b.ground_id),
+      baitId: getCleanParam(b.baitId, b.bait_id),
+      ...getWave4UserOptsFromBody(b),
+    });
+    return respondWave4Json(res, result, 'Quăng Cần Thùy Điếu');
+  } catch (err) {
+    console.error('[Server] /api/fishing/cast error:', err);
+    return respondWave4Error(res, err, 'FISHING_CAST_FAILED', 'Lỗi Quăng Cần');
+  }
+});
+
+app.post('/api/fishing/reel', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const { reelFishingLine } = await loadFishingService();
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id) || '';
+    const action = getCleanParam(b.action, b.hanh_dong) ?? getCleanParam(b.tension, b.the_keo);
+    const castNonce = getCleanParam(b.castNonce, b.cast_nonce) ?? getCleanParam(b.nonce);
+    const result = await reelFishingLine(uid, { action, castNonce }, getWave4UserOptsFromBody(b));
+    return respondWave4Json(res, result, 'Thu Cần Bắt Cá');
+  } catch (err) {
+    console.error('[Server] /api/fishing/reel error:', err);
+    return respondWave4Error(res, err, 'FISHING_REEL_FAILED', 'Lỗi Thu Cần');
+  }
+});
+
+app.post('/api/fishing/boss-fight', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const { fightSeaBoss } = await loadFishingService();
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id) || '';
+    const result = await fightSeaBoss(uid, getWave4UserOptsFromBody(b));
+    return respondWave4Json(res, result, 'Quyết Đấu Thủy Quái Hải Vương');
+  } catch (err) {
+    console.error('[Server] /api/fishing/boss-fight error:', err);
+    return respondWave4Error(res, err, 'FISHING_BOSS_FIGHT_FAILED', 'Lỗi Quyết Đấu Hải Vương');
+  }
+});
+
+app.post('/api/fishing/traps', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const { manageFishTraps } = await loadFishingService();
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id) || '';
+    const mode = getCleanParam(b.mode, b.action) ?? getCleanParam(b.hanh_dong, b.che_do);
+    const result = await manageFishTraps(uid, { mode }, getWave4UserOptsFromBody(b));
+    return respondWave4Json(res, result, 'Ngư Lung Bát Quái');
+  } catch (err) {
+    console.error('[Server] /api/fishing/traps error:', err);
+    return respondWave4Error(res, err, 'FISHING_TRAPS_FAILED', 'Lỗi Ngư Lung');
+  }
+});
+
+app.post('/api/fishing/sell', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const { sellFishMarket } = await loadFishingService();
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id) || '';
+    const fishId = getCleanParam(b.fishId, b.fish_id) ?? getCleanParam(b.ca_id, b.targetId);
+    const sellAllRaw = getCleanParam(b.sellAll, b.sell_all) ?? getCleanParam(b.ban_het, b.mode);
+    const sellAll = b.sellAll === true
+      || b.sell_all === true
+      || ['true', '1', 'all', 'sell_all'].includes(String(sellAllRaw || '').toLowerCase())
+      || String(fishId || '').toLowerCase() === 'all';
+    const qty = b.qty ?? b.quantity ?? b.so_luong;
+    const result = await sellFishMarket(uid, { fishId: sellAll ? null : fishId, sellAll, qty }, getWave4UserOptsFromBody(b));
+    return respondWave4Json(res, result, 'Chợ Linh Ngư');
+  } catch (err) {
+    console.error('[Server] /api/fishing/sell error:', err);
+    return respondWave4Error(res, err, 'FISHING_SELL_FAILED', 'Lỗi Chợ Cá');
+  }
+});
+
+app.post('/api/fishing/shop', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const { fishingShopAction } = await loadFishingService();
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id) || '';
+    const action = getCleanParam(b.action, b.hanh_dong) ?? getCleanParam(b.mode);
+    const targetId = getCleanParam(b.targetId, b.target_id)
+      ?? getCleanParam(b.itemId, b.item_id)
+      ?? getCleanParam(b.rodId, b.baitId);
+    const qty = b.qty ?? b.quantity ?? b.so_luong ?? 1;
+    const paymentMethod = getCleanParam(b.paymentMethod, b.payment_method);
+    const result = await fishingShopAction(uid, { action, targetId, qty, paymentMethod }, getWave4UserOptsFromBody(b));
+    return respondWave4Json(res, result, 'Ngư Cụ Các');
+  } catch (err) {
+    console.error('[Server] /api/fishing/shop error:', err);
+    return respondWave4Error(res, err, 'FISHING_SHOP_FAILED', 'Lỗi Ngư Cụ Các');
+  }
+});
+
+app.post('/api/fishing/cook', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const { cookTienTruDish } = await loadFishingService();
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id) || '';
+    const dishId = getCleanParam(b.dishId, b.dish_id)
+      ?? getCleanParam(b.targetId, b.item_id)
+      ?? getCleanParam(b.mon_an);
+    const result = await cookTienTruDish(uid, { dishId }, getWave4UserOptsFromBody(b));
+    return respondWave4Json(res, result, 'Tiên Trù Linh Thiện');
+  } catch (err) {
+    console.error('[Server] /api/fishing/cook error:', err);
+    return respondWave4Error(res, err, 'FISHING_COOK_FAILED', 'Lỗi Tiên Trù');
+  }
+});
+
+app.post('/api/fishing/gift-pet', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const { giftFishToPet } = await loadFishingService();
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id) || '';
+    const fishId = getCleanParam(b.fishId, b.fish_id) ?? getCleanParam(b.targetId, b.ca_id);
+    const result = await giftFishToPet(uid, { fishId }, getWave4UserOptsFromBody(b));
+    return respondWave4Json(res, result, 'Đút Cá Cho Linh Thú');
+  } catch (err) {
+    console.error('[Server] /api/fishing/gift-pet error:', err);
+    return respondWave4Error(res, err, 'FISHING_GIFT_PET_FAILED', 'Lỗi Đút Cá Linh Thú');
+  }
+});
+
+app.post('/api/fishing/aquarium', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const { manageAquarium } = await loadFishingService();
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id) || '';
+    const action = getCleanParam(b.action, b.hanh_dong) ?? getCleanParam(b.mode);
+    const fishId = getCleanParam(b.fishId, b.fish_id) ?? getCleanParam(b.targetId, b.ca_id);
+    const slotIndex = b.slotIndex ?? b.slot_index ?? b.slot ?? b.o_so;
+    const result = await manageAquarium(uid, { action, fishId, slotIndex }, getWave4UserOptsFromBody(b));
+    return respondWave4Json(res, result, 'Bể Thủy Cung Tiên Phủ');
+  } catch (err) {
+    console.error('[Server] /api/fishing/aquarium error:', err);
+    return respondWave4Error(res, err, 'FISHING_AQUARIUM_FAILED', 'Lỗi Bể Thủy Cung');
   }
 });
 

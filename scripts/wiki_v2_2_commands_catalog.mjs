@@ -1,6 +1,6 @@
 /**
  * scripts/wiki_v2_2_commands_catalog.mjs
- * Danh bạ đầy đủ 68 lệnh Discord thực tế của SuMi Family (Ver 2.2)
+ * Danh bạ đầy đủ 69 lệnh Discord thực tế của SuMi Family (Ver 2.2)
  * Phục vụ trang /commands/ kèm Modal/Bottom-Sheet 6 khối chi tiết (#cmd=<id>).
  * TUYỆT ĐỐI KHÔNG chứa Unicode Emoji ([\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]), KHÔNG tiết lộ 45%/55%.
  */
@@ -211,7 +211,7 @@ export function buildCommandsCatalog() {
       name: '/wiki',
       group: 'Cơ Bản & Hồ Sơ',
       usage: '/wiki',
-      description: 'Mở cổng liên kết Web Wiki chính thức tại wiki.thodong.com với 5 nút Link trực tiếp trên Discord (Từ Điển Codex, Cẩm Nang, Thuật Ngữ, Danh Bạ Lệnh, Phố /quanli); trang Tiên Phủ Cá Nhân (/me) truy cập từ thanh điều hướng trên Web Wiki.',
+      description: 'Mở cổng liên kết Web Wiki chính thức tại wiki.thodong.com với 5 nút Link trực tiếp trên Discord (Từ Điển Codex, Cẩm Nang, Thuật Ngữ, Danh Bạ Lệnh, Phố /quanli); trang Ngư Phổ (/cauca) và Tiên Phủ Cá Nhân (/me) truy cập ngay từ thanh điều hướng trên Web Wiki.',
       guide: '/guides/#overview',
       kpi: {
         cooldown: 'Không khóa',
@@ -242,7 +242,7 @@ export function buildCommandsCatalog() {
       name: '/top',
       group: 'Cơ Bản & Hồ Sơ',
       usage: '/top <bang_xep_hang>',
-      description: 'Xem Bảng Xếp Hạng toàn server SuMi Family theo 6 hạng mục: Tu Vi (Cấp/EXP), Lực Chiến, Phú Hộ Linh Thạch, Tiên Lữ, Top Chat Ngày và Top Voice Ngày.',
+      description: 'Xem Bảng Xếp Hạng toàn server SuMi Family theo 8 hạng mục: Tu Vi (Cấp/EXP), Lực Chiến, Phú Hộ Linh Thạch, Tiên Lữ, Top Chat Ngày, Top Voice Ngày, Thương Hội (/quanli) và Ngư Bảng Tiên Hồ (/cauca).',
       guide: '/guides/#realms',
       kpi: {
         cooldown: 'Không khóa',
@@ -251,18 +251,18 @@ export function buildCommandsCatalog() {
         requirement: 'Mọi Tu Sĩ',
       },
       params: [
-        { name: 'bang_xep_hang', type: 'Chuỗi (Choices)', required: true, desc: 'level (Tu Vi), power (Lực Chiến), wealth (Phú Hộ), marry (Tiên Lữ), chat (Top Chat Ngày), voice (Top Voice Ngày).' },
+        { name: 'bang_xep_hang', type: 'Chuỗi (Choices)', required: true, desc: 'level (Tu Vi), power (Lực Chiến), wealth (Phú Hộ), marry (Tiên Lữ), chat (Top Chat Ngày), voice (Top Voice Ngày), merchant (Thương Hội), fishing (Ngư Bảng Tiên Hồ).' },
       ],
       components: [],
       modals_storage: {
         modal_inputs: [],
-        db_tables: ['public.users', 'public.user_pets', 'public.clans'],
+        db_tables: ['public.users', 'public.user_pets', 'public.clans', 'public.user_fishing_profiles', 'public.server_fish_records'],
         ram_cache: 'Tự động tổng kết Top 10 Lực Chiến tuần vào 19:00 Chủ Nhật UTC+7',
       },
       pitfalls: [
         'Tài khoản có danh hiệu Độc Bản riêng không làm méo bảng xếp hạng công khai của người chơi thường.',
       ],
-      related: ['profile', 'rank', 'giatoc', 'marry'],
+      related: ['profile', 'rank', 'giatoc', 'marry', 'cauca'],
     },
 
     // =========================================================================
@@ -753,16 +753,16 @@ export function buildCommandsCatalog() {
       name: '/use',
       group: 'Linh Thú & Trang Bị',
       usage: '/use [vat_pham] [nhom] [so_luong]',
-      description: 'Sử dụng trực tiếp các vật phẩm tiêu hao: Thẻ Triệu Hồi Độc Nhất, Thẻ Chọn Thần Thoại, Thẻ Tẩy Trần Dung Luyện (xóa hồi chiêu 7 ngày Dung Luyện Độc Nhất), Thẻ Thiện Cảm Linh Thú (+250đ), Đan/Thuốc tăng lực, Thẻ Reset Tháp và Thẻ Auto Farm.',
+      description: 'Sử dụng trực tiếp các vật phẩm tiêu hao: Thẻ Triệu Hồi Độc Nhất, Thẻ Chọn Thần Thoại, Thẻ Tẩy Trần Dung Luyện (xóa hồi chiêu 7 ngày Dung Luyện Độc Nhất), Thẻ Thiện Cảm Linh Thú (+250đ), 5 Món Ăn Tiên Trù từ /cauca (Hộp Tiếp Tế Tiên Ngư 24h, Sashimi Linh Ngư -20% Khó Chịu, Cá Nướng Hoàng Kim, Canh Hải Sâm Tuyết Liên -20% Mệt Mỏi Linh Mạch, Ngư Linh Châu +15% Đan Vân), Đan/Thuốc tăng lực, Thẻ Reset Tháp và Thẻ Auto Farm.',
       guide: '/guides/#economy',
       kpi: {
         cooldown: 'Không khóa',
-        daily_limit: 'Thẻ Thiện Cảm: 1 thẻ/ngày; Thẻ Tẩy Trần Dung Luyện: 1 thẻ/lần xóa hồi chiêu',
+        daily_limit: 'Thẻ Thiện Cảm: 1 thẻ/ngày; Sashimi Linh Ngư: 1 đĩa/ngày; Thẻ Tẩy Trần: 1 thẻ/lần xóa hồi chiêu',
         cost_tax: 'Tiêu hao vật phẩm trong túi',
         requirement: 'Đã xác nhận /updates & có vật phẩm trong túi',
       },
       params: [
-        { name: 'vat_pham', type: 'Chuỗi', required: false, desc: 'Mã item_id hoặc tên thẻ (vd: unique_selector_card, unique_forge_reset_card, pet_bond_card). Bỏ trống để xem túi đồ khả dụng.' },
+        { name: 'vat_pham', type: 'Chuỗi', required: false, desc: 'Mã item_id hoặc tên vật phẩm (vd: unique_selector_card, unique_forge_reset_card, pet_bond_card, dish_linh_ngu_sashimi, dish_tuyet_lien_hai_sam, item_ngu_linh_chau). Bỏ trống để xem túi đồ khả dụng.' },
         { name: 'nhom', type: 'Chuỗi (Choices)', required: false, desc: 'pet, weapon, gem, soul, domain, sense, realm (chỉ dùng cho Thẻ Độc Nhất / Thẻ Chọn Thần Thoại).' },
         { name: 'so_luong', type: 'Chuỗi', required: false, desc: 'Số lượng muốn dùng (mặc định: 1).' },
       ],
@@ -770,13 +770,13 @@ export function buildCommandsCatalog() {
       modals_storage: {
         modal_inputs: [],
         db_tables: ['public.user_inventory', 'public.user_pets', 'public.user_pet_items', 'public.user_domains', 'public.users'],
-        ram_cache: 'withGlobalUserLock(userId); có fallback retry 23505 nếu trúng Độc Nhất vừa có chủ; hỗ trợ xóa unique_forge_next_at',
+        ram_cache: 'withGlobalUserLock(userId); có fallback retry 23505 nếu trúng Độc Nhất vừa có chủ; hỗ trợ xóa unique_forge_next_at & tiêu thụ món ăn Tiên Trù',
       },
       pitfalls: [
         'Bỏ trống vat_pham sẽ mở giao diện xem toàn bộ vật phẩm tiêu hao đang có trong kho.',
         'Dùng unique_forge_reset_card khi lò Dung Luyện Độc Nhất đang sẵn sàng sẽ tự báo lỗi và KHÔNG tiêu hao thẻ.',
       ],
-      related: ['equip', 'tienhoa', 'shop_dacbiet', 'bet', 'pet'],
+      related: ['equip', 'tienhoa', 'shop_dacbiet', 'bet', 'pet', 'cauca'],
     },
     {
       id: 'pet_role',
@@ -1108,22 +1108,23 @@ export function buildCommandsCatalog() {
       name: '/quanli',
       group: 'Kinh Tế & Phố /quanli',
       usage: '/quanli',
-      description: 'Trung tâm Phố Thương Nghiệp Tiên Giới 100% tiếng Việt: mở tới 4 ô trong 12 Quán theo 4 Mùa (7 ngày/mùa), nâng cấp 3 trục E/R/C (18.000 LT/trục = 54.000 LT/quán), Bảo Dưỡng 5 bậc, Tiếp Tế 24h, Xếp Nhân Viên, Sổ Khách Quý và Ví Tiêu Vặt Pet.',
+      description: 'Trung tâm Phố Thương Nghiệp Tiên Giới 100% tiếng Việt: mở tới 4 ô trong 12 Quán theo 4 Mùa (7 ngày/mùa), « Ca Trực Vàng Chủ Quán » (6 ca/ngày: Đứng Bếp, Tiếp Đón VIP, Quảng Bá Lễ Hội), nâng cấp 3 trục E/R/C (18.000 LT/trục = 54.000 LT/quán), Bảo Dưỡng 5 bậc, Tiếp Tế 24h (kèm Hộp Tiên Ngư /cauca), Xếp Nhân Viên, Sổ Khách Quý và Ví Tiêu Vặt Pet.',
       guide: '/quanli/',
       kpi: {
-        cooldown: 'Không khóa (tích lũy offline theo giờ thực UTC+7)',
-        daily_limit: 'Thu tiền bất kỳ lúc nào; Rút khẩn Ví Bé: 1 lần/tuần',
+        cooldown: 'Tích lũy offline UTC+7; Ca Trực Vàng hồi chiêu 30 phút/ca',
+        daily_limit: 'Ca Trực Vàng: 6 ca/ngày (Quảng Bá miễn phí lần đầu, từ lần 2 tốn 15 Linh Quả); Rút khẩn Ví Bé: 1 lần/tuần',
         cost_tax: 'Mở 4 ô: 1k/2.5k/5k/8k LT; Rút khẩn Ví Bé: 5% thuế',
         requirement: 'Đạt Lv.5 để mở Ô Quán #1 (Lv.20/#2, Lv.45/#3, Lv.70/#4)',
       },
       params: [],
       components: [
-        { label: 'Menu 12 Thao Tác Phố / Bảo Dưỡng / Ví Bé', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Bảo dưỡng, Tự động bảo dưỡng, Nâng cấp, Đổi loại quán, Nhập hàng, Xếp/Rút Pet, Xoa dịu, Nạp/Rút Ví Bé, Tiêu vặt tự động, Nhật ký mua sắm.' },
+        { label: 'Menu 12 Thao Tác Phố / Bảo Dưỡng / Ví Bé', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Bảo dưỡng, Tự động bảo dưỡng, Nâng cấp, Đổi loại quán, Nhập hàng (gồm Gói Tiên Ngư 24h), Xếp/Rút Pet, Xoa dịu, Nạp/Rút Ví Bé, Tiêu vặt tự động, Nhật ký mua sắm.' },
         { label: 'Thu Doanh Thu', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Thu toàn bộ Linh Thạch tích lũy đang nằm trong 1-4 quán về ví chính.' },
         { label: 'Mở Khóa Ô Quán', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Mở thêm ô quán mới khi đủ mốc Level (5/20/45/70) và LT.' },
         { label: 'Nghỉ Phép Quán', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Đóng băng 100% hao mòn độ bền 25%/ngày khi bận việc.' },
         { label: 'Sổ Khách Quý', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Xem tiến độ 31 Khách Quý + Danh hiệu (+2%..+10% Rep) + 3 Viền Thương Hội.' },
         { label: 'Web Wiki /quanli', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở trang https://wiki.thodong.com/quanli/ xem mùa live, khẩu vị 231 Pet và tính ROI.' },
+        { label: 'Row 3: Đứng Bếp / Tiếp Đón Khách Quý / Quảng Bá Lễ Hội', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Ca Trực Vàng Chủ Quán (6 ca/ngày, CD 30 phút): chọn đáp án nhận 150-600 LT, +20đ Thiện Cảm Nhân Viên và buff +30% LT/h hoặc +35% Khách & +10% VIP trong 3 giờ.' },
       ],
       modals_storage: {
         modal_inputs: [
@@ -1131,13 +1132,14 @@ export function buildCommandsCatalog() {
           { field: 'Số Linh Thạch Nạp / Rút Ví Bé', format: 'Số nguyên dương', desc: 'Trong 10p đầu hoàn trả miễn phí đúng phần grace_free_lt vừa nạp; rút khẩn giữ lại min 1 ngày tiêu vặt.' },
         ],
         db_tables: ['public.user_quanli_profiles', 'public.user_shops', 'public.user_shop_staff', 'public.user_pets', 'public.users'],
-        ram_cache: 'withGlobalUserLock(userId); settle đồng bộ Promise.all trước khi đổi Pet Chính',
+        ram_cache: 'withGlobalUserLock(userId); pre-rolled shift nonce chống reload chọn lại; settle đồng bộ Promise.all trước khi đổi Pet Chính',
       },
       pitfalls: [
         'Luôn giữ độ bền 100% (hoặc bật Tự Động Bảo Dưỡng < 70%) để ăn trọn thưởng +3% LT và +5% tỉ lệ Khách Quý.',
+        'Ca Trực Vàng dùng chung 6 lượt/ngày và cách nhau 30 phút; Quảng Bá Lễ Hội miễn phí lượt đầu mỗi ngày, từ lượt thứ 2 trong ngày tiêu tốn 15 Linh Quả (farm_essence).',
         'Trong 10 phút đầu sau khi nạp Ví Bé, chỉ hoàn trả miễn phí đúng phần grace_free_lt vừa nạp — số dư cũ vẫn phải đợi đủ 24 giờ sau lần nạp gần nhất & thuế 5%.',
       ],
-      related: ['farm', 'luyendan', 'pet', 'linhthu'],
+      related: ['farm', 'luyendan', 'pet', 'linhthu', 'cauca'],
     },
     {
       id: 'shop',
@@ -1539,6 +1541,39 @@ export function buildCommandsCatalog() {
         'Cả Pha Ấm và Ké Chén đều tiêu tốn 1 Điểm Thưởng Trà trong hạn mức 3 điểm/ngày.',
       ],
       related: ['daily', 'gieoque', 'buff'],
+    },
+    {
+      id: 'cauca',
+      name: '/cauca',
+      group: 'Nông Trại & Thám Hiểm',
+      usage: '/cauca',
+      description: 'Tiên Hồ Thùy Điếu (/cauca): chinh phục 7 Ngư Trường theo Cảnh Giới (Lv.1-100), sưu tầm Ngư Phổ 40 loài (28 loài Ngư Trường + 12 Đặc Sản 4 Mùa đồng bộ /quanli), nâng 6 bậc Cần Câu & 4 loại Mồi, đọc phao 2 bước chiến thuật, Đặt Ngư Lung 6h, Quyết Đấu 6 Thủy Quái Hải Vương (cơ hội rơi 0.6% Thẻ Tẩy Trần Dung Luyện & viền Hải Vương Thùy Điếu), bán Chợ Cá (trần cứng 1.200 LT/ngày sau buff), nấu 5 món Tiên Trù và nuôi Bể Thủy Cung 6 ô (+6% EXP • +6% Luck • +6% Quán Hải Sản, 0% chỉ số PvP).',
+      guide: '/cauca/',
+      kpi: {
+        cooldown: 'Phiên quăng cần: cast_nonce TTL 60 giây; Ngư Lung: 6 giờ/mẻ',
+        daily_limit: '15 lượt câu tay / ngày + 2 lượt Đặt Ngư Lung 6h; Mồi Huyết Long: tối đa 2 viên/ngày; Chợ Cá: trần cứng 1.200 LT/ngày (sau buff)',
+        cost_tax: 'Mồi Trùn Linh Thảo miễn phí 15/ngày; cá vượt trần 1.200 LT tự quy đổi sang Ngư Phù',
+        requirement: 'Đã xác nhận /updates; Ngư Trường I->VII mở theo mốc Lv.1 / 20 / 40 / 60 / 80 / 90 / 100',
+      },
+      params: [],
+      components: [
+        { label: 'Chọn Ngư Trường / Cần Câu / Mồi Câu', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển đổi giữa 7 Ngư Trường, nâng cấp/đổi Cần Câu (Bậc 1->6) và chọn 4 loại Mồi câu.' },
+        { label: 'Quăng Cần -> Giật Mạnh / Thả Dây / Thu Đều', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: '2 bước đọc tín hiệu phao (85% thật / 15% nhử giả): chọn chuẩn thế kéo nhận +15-25% cân nặng & cơ hội nổ Biến Dị Hoàng Kim Vương Giả; Pet Bậc 5+ hoặc hệ Thủy/Rồng/Hồ hỗ trợ 15-30% vớt lại cá sẩy.' },
+        { label: 'Quyết Đấu Thuần Phục (Thủy Quái Boss)', kind: 'button', style: 'danger', permission: 'Chỉ người gọi lệnh', desc: 'Xuất hiện khi câu trúng 1 trong 6 Thủy Quái Hải Vương (thua an toàn 100%, thắng rơi cá Vương Giả + Vảy Hải Vương + 0.6% Thẻ Tẩy Trần + viền Hải Vương Thùy Điếu).' },
+        { label: 'Ngư Lung 6h / Chợ Cá (1.200 LT) / Tiên Trù / Bể Thủy Cung', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Đặt/thu Ngư Lung 6h, bán cá (trần 1.200 LT/ngày sau buff, dư sang Ngư Phù), chế biến 5 món Tiên Trù và trưng bày 6 ô Thủy Cung (+1%/ô, trần +6%).' },
+        { label: 'Web Ngư Phổ /cauca', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở trang https://wiki.thodong.com/cauca/ xem trọn bộ 40 loài cá, 6 Hải Vương, 5 món Tiên Trù và tiến độ sưu tầm.' },
+      ],
+      modals_storage: {
+        modal_inputs: [],
+        db_tables: ['public.user_fishing_profiles', 'public.user_fish_dex', 'public.server_fish_records', 'public.users', 'public.user_inventory', 'public.user_frames'],
+        ram_cache: 'withGlobalUserLock(userId) + server-side cast_nonce TTL 60s chống replay/reload',
+      },
+      pitfalls: [
+        'Trần Chợ Cá 1.200 LT/ngày là trần cứng tuyệt đối SAU KHI đã nhân mọi buff %LT; cá bán vượt trần sẽ tự chuyển thành Ngư Phù để nâng Cần và đổi Mồi (hoặc giữ cá nấu Tiên Trù).',
+        'Triều Cường Giờ Hoàng Đạo (11h, 17h, 21h UTC+7) giúp +15% cân nặng cá và x1.5 tỉ lệ gặp Thủy Quái Hải Vương.',
+        'Bể Thủy Cung 6 ô cộng tối đa +6% EXP Chat/Voice, +6% Luck và +6% doanh thu Quán Hải Sản (hoàn toàn 0% tác động chỉ số PvP).',
+      ],
+      related: ['quanli', 'farm', 'luyendan', 'explorer', 'top', 'use'],
     },
 
     // =========================================================================

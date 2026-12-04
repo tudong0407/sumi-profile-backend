@@ -9,7 +9,19 @@
  */
 
 import crypto from 'crypto';
-import { supabase } from '../config/supabase.js';
+import { supabase as _supabase } from '../config/supabase.js';
+let supabase = _supabase;
+const memVeinFatigue = new Map();
+
+export function __setSpiritVeinTestStore(seedFatigue = null) {
+  supabase = seedFatigue !== null ? null : _supabase;
+  memVeinFatigue.clear();
+  if (seedFatigue && typeof seedFatigue === 'object') {
+    for (const [uid, row] of Object.entries(seedFatigue)) {
+      memVeinFatigue.set(String(uid), { user_id: String(uid), ...row });
+    }
+  }
+}
 import { withGlobalUserLock } from '../utils/userMutex.js';
 import { adjustUserLinhThachAtomic } from '../utils/atomicLedger.js';
 import { V14_SPIRIT_VEIN_TIERS } from '../data/v14ExpansionCatalog.js';
@@ -910,4 +922,106 @@ export async function challengeSpiritVein(userId, rawSlotOrGroup = 1, opts = {})
   }
 
   return challengeResult;
+}
+
+/**
+ * Giảm trực tiếp % Mệt Mỏi /linhmach (dùng bởi Canh Hải Sâm Tuyết Liên `dish_tuyet_lien_hai_sam` -> -20%).
+ */
+export async function reduceUserVeinFatiguePct(userId, reducePct = 20, opts = {}) {
+  const cleanId = sanitizeUserId(userId);
+  if (!cleanId) {
+    return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
+  }
+  const cleanReduce = Math.max(0, Math.round(Number(reducePct) || 0));
+  const now = opts.now instanceof Date ? opts.now : new Date();
+  const nowIso = now.toISOString();
+  const info = getVnHourInfo(now);
+
+  const exec = async () => {
+    let fatRow = null;
+    if (!supabase) {
+      fatRow = memVeinFatigue.get(cleanId) || null;
+    } else {
+      const { data, error } = await supabase
+        .from('spirit_vein_fatigue')
+        .select('user_id, consecutive_wins, fatigue_pct, fatigue_updated_at, last_hour_key, last_slot_hour, updated_at')
+        .eq('user_id', cleanId)
+        .maybeSingle();
+      if (error) {
+        return {
+          success: false,
+          status: 500,
+          error: 'FATIGUE_READ_FAILED',
+          message: 'Không thể kiểm tra trạng thái Mệt Mỏi Linh Mạch lúc này.',
+        };
+      }
+      fatRow = data || null;
+    }
+
+    const curInfo = computeCurrentFatigueInfo(fatRow, now);
+    if (curInfo.fatiguePct <= 0) {
+      return {
+        success: false,
+        status: 200,
+        error: 'NO_FATIGUE_TO_REDUCE',
+        prev_fatigue_pct: 0,
+        new_fatigue_pct: 0,
+        reduced_pct: 0,
+        remaining_power_pct: 100,
+        message: `${em('dish_tuyet_lien_hai_sam', em('su_sparkle'))} Đạo hữu hiện đang sung mãn (**0% Mệt Mỏi** tại \`/linhmach\`), chưa cần dùng **Canh Hải Sâm Tuyết Liên**!`,
+      };
+    }
+
+    const econCfg = getRuntimeConfig('economy_misc');
+    const fatiguePerCap = Number(econCfg.veinFatiguePerCap ?? FATIGUE_GAIN_PER_CAPTURE);
+    const newFatiguePct = Math.max(0, curInfo.fatiguePct - cleanReduce);
+    const reducedPct = curInfo.fatiguePct - newFatiguePct;
+    const nextPayload = {
+      user_id: cleanId,
+      fatigue_pct: newFatiguePct,
+      fatigue_updated_at: nowIso,
+      consecutive_wins: newFatiguePct > 0 ? Math.min(4, Math.ceil(newFatiguePct / Math.max(1, fatiguePerCap))) : 0,
+      last_slot_hour: fatRow?.last_slot_hour || info.hourKey,
+      last_hour_key: fatRow?.last_hour_key || info.hourKey,
+      updated_at: nowIso,
+    };
+
+    if (!supabase) {
+      memVeinFatigue.set(cleanId, nextPayload);
+    } else {
+      const { error: upErr } = await supabase
+        .from('spirit_vein_fatigue')
+        .upsert(nextPayload, { onConflict: 'user_id' });
+      if (upErr) {
+        return {
+          success: false,
+          status: 500,
+          error: 'FATIGUE_UPDATE_FAILED',
+          message: 'Không thể cập nhật giảm Mệt Mỏi Linh Mạch lúc này.',
+        };
+      }
+    }
+
+    const remPower = Math.max(0, 100 - newFatiguePct);
+    const msg = [
+      `${em('dish_tuyet_lien_hai_sam', em('su_sparkle'))} **ĐÃ DÙNG CANH HẢI SÂM TUYẾT LIÊN!**`,
+      `• **Mệt Mỏi \`/linhmach\`:** \`${curInfo.fatiguePct}%\` -> **\`${newFatiguePct}%\`** *(Giảm **-${reducedPct}%**)*`,
+      `• **Chiến Lực Tranh Mỏ Hiện Tại:** **${remPower}%**`,
+    ].join('\n');
+
+    return {
+      success: true,
+      status: 200,
+      user_id: cleanId,
+      prev_fatigue_pct: curInfo.fatiguePct,
+      new_fatigue_pct: newFatiguePct,
+      reduced_pct: reducedPct,
+      remaining_power_pct: remPower,
+      title: `${em('dish_tuyet_lien_hai_sam', em('su_sparkle'))} HỒI PHỤC LINH MẠCH — CANH HẢI SÂM TUYẾT LIÊN`,
+      description: msg,
+      message: msg,
+    };
+  };
+
+  return opts.skipLock ? exec() : withVeinLock(cleanId, exec);
 }

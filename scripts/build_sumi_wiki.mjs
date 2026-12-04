@@ -31,6 +31,24 @@ import {
   RENOVATION_COOLDOWN_HOURS,
 } from '../src/data/v20ShopCatalog.js';
 import { V20_MERCHANT_AVATAR_FRAMES } from '../src/data/v18BondFrameCatalog.js';
+import {
+  FISHING_DAILY_CASTS,
+  FISHING_DAILY_TRAPS,
+  FISHING_TRAP_DURATION_MS,
+  FISHING_MARKET_DAILY_LT_HARD_CAP,
+  AQUARIUM_MAX_SLOTS,
+  FISHING_GOLDEN_HOURS_VN,
+  FISHING_BANNER_FILE,
+  FISHING_TENSION_ACTIONS,
+  FISH_RARITY_META,
+  FISHING_GROUNDS,
+  FISHING_RODS,
+  FISHING_BAITS,
+  FISH_CATALOG,
+  FISH_BY_ID,
+  SEA_BOSSES,
+  TIEN_TRU_DISHES,
+} from '../src/data/v22FishingCatalog.js';
 import { GENESIS_SKILL_REGISTRY } from '../src/services/battleEngine/genesisEngine.js';
 import { buildPortalDatasets } from './wiki_v2_1_portal_data.mjs';
 import {
@@ -582,6 +600,51 @@ function buildQuanliData(resolveR2, pets) {
     souvenir_milk_tea: resolveR2('assets/quanli/icons/souvenir_milk_tea.webp'),
     souvenir_onsen_charm: resolveR2('assets/quanli/icons/souvenir_onsen_charm.webp'),
     souvenir_snow_cream: resolveR2('assets/quanli/icons/souvenir_snow_cream.webp'),
+    ql_shift_chef: resolveR2('assets/cdn_webp/ql_shift_chef.webp', 'assets/quanli/icons/ql_shift_chef.webp'),
+    ql_shift_vip_tea: resolveR2('assets/cdn_webp/ql_shift_vip_tea.webp', 'assets/quanli/icons/ql_shift_vip_tea.webp'),
+    ql_shift_festival_drum: resolveR2('assets/cdn_webp/ql_shift_festival_drum.webp', 'assets/quanli/icons/ql_shift_festival_drum.webp'),
+  };
+  for (const k of ['ql_shift_chef', 'ql_shift_vip_tea', 'ql_shift_festival_drum']) {
+    if (!icons[k]) missingAssets.push(`quanli_icon:${k}`);
+  }
+
+  const active_shifts = {
+    max_shifts_per_day: 6,
+    cooldown_minutes: 30,
+    second_promo_farm_essence_cost: 15,
+    fresh_fish_bonus_pct: 25,
+    synergy_dish_id: 'dish_tien_ngu_supply_box',
+    synergy_dish_url: resolveR2('assets/items/dish_tien_ngu_supply_box.webp') || '',
+    synergy_summary: 'Nộp Hộp Tiếp Tế Tiên Ngư 24h (chế từ 5 Cá tươi + 10 Ngư Phù tại Tiên Trù /cauca) để kích hoạt Gói Hải Sản Tươi 24h: +25% Linh Thạch & +25% tỉ lệ Khách Quý toàn bộ quán (+8% LT thêm cho Quán Hải Sản & quán ẩm thực). Kèm 1 Cá tươi khi vào ca Đứng Bếp nhận thêm +25% thưởng ca trực!',
+    shifts: [
+      {
+        shift_id: 'chef',
+        button_id: 'ql_shift_chef',
+        name: 'Đứng Bếp Điều Vị',
+        emoji_key: 'ql_shift_chef',
+        icon_url: icons.ql_shift_chef,
+        cost_label: 'Miễn phí (tùy chọn kèm 1 Cá tươi /cauca: +25% thưởng)',
+        effect_summary: 'Thưởng trực tiếp Linh Thạch + điểm Danh Tiếng Quán theo cấp trục Hiệu Suất & Danh Tiếng; xử lý tình huống bếp chuẩn xác nhận thưởng Đại Thành.',
+      },
+      {
+        shift_id: 'vip_tea',
+        button_id: 'ql_shift_vip_tea',
+        name: 'Tiếp Đón Khách Quý',
+        emoji_key: 'ql_shift_vip_tea',
+        icon_url: icons.ql_shift_vip_tea,
+        cost_label: 'Miễn phí (trong trần 6 ca/ngày • 30p hồi chiêu)',
+        effect_summary: 'Cộng dồn tỉ lệ xuất hiện Khách Quý (VIP) cho kỳ thu hoạch kế tiếp và mở cơ hội nhận Lưu Bút Vàng tích mốc Danh Hiệu / Viền Thương Hội.',
+      },
+      {
+        shift_id: 'festival_drum',
+        button_id: 'ql_shift_festival_drum',
+        name: 'Quảng Bá Lễ Hội',
+        emoji_key: 'ql_shift_festival_drum',
+        icon_url: icons.ql_shift_festival_drum,
+        cost_label: 'Ca đầu/ngày miễn phí • Từ ca Quảng Bá thứ 2: 15 Linh Quả (/farm)',
+        effect_summary: 'Nổi trống khai hội thu hút thêm lượt khách NPC ghé phố trong kỳ quyết toán kế tiếp kèm điểm Danh Tiếng Thương Hội.',
+      },
+    ],
   };
 
   const frameAssetMap = {
@@ -687,6 +750,7 @@ function buildQuanliData(resolveR2, pets) {
       live_trend_bonuses: { lt_pct: 18, visitor_pct: 10, vip_pct: 3 },
       maintenance_tiers,
       maintenance_rules,
+      active_shifts,
       species_labels: SPECIES_LABELS_VI,
       economy: {
         slot_unlocks: QUANLI_SLOT_UNLOCKS,
@@ -701,11 +765,237 @@ function buildQuanliData(resolveR2, pets) {
         merchant_titles: V20_MERCHANT_TITLES,
         maintenance_tiers,
         maintenance_rules,
+        active_shifts,
         pet_wallet_rules,
         renovation_rules,
       },
     },
     tastes,
+  };
+}
+
+function buildFishingData(resolveR2) {
+  const missingAssets = [];
+  const SEASON_LABELS_VI = {
+    spring: 'Mùa Xuân',
+    summer: 'Mùa Hạ',
+    autumn: 'Mùa Thu',
+    winter: 'Mùa Đông',
+  };
+  const groundMap = Object.fromEntries(FISHING_GROUNDS.map((g) => [g.ground_id, g]));
+
+  const bannerUrl = resolveR2(FISHING_BANNER_FILE, 'assets/cdn_webp/banner_fishing_sanctuary.webp');
+  if (!bannerUrl) missingAssets.push('fishing:banner_fishing_sanctuary');
+
+  const frameUrl = resolveR2('assets/frames/frame_hai_vuong_thuy_dieu.png', 'assets/frames/frame_hai_vuong_thuy_dieu.webp');
+  if (!frameUrl) missingAssets.push('fishing:frame_hai_vuong_thuy_dieu');
+
+  const trapUrl = resolveR2('assets/fishing/fish_trap_ngu_lung.webp');
+  if (!trapUrl) missingAssets.push('fishing:fish_trap_ngu_lung');
+
+  const tokenUrl = resolveR2('assets/fishing/fish_token_ngu_phu.webp');
+  if (!tokenUrl) missingAssets.push('fishing:fish_token_ngu_phu');
+
+  const grounds = FISHING_GROUNDS.map((g) => {
+    const boss = SEA_BOSSES.find((b) => b.ground_id === g.ground_id) || null;
+    const fishCount = FISH_CATALOG.filter((f) => f.ground_id === g.ground_id).length;
+    return {
+      ground_id: g.ground_id,
+      order: g.order,
+      name: g.name,
+      min_level: Number(g.min_level || 1),
+      min_rod_tier: Number(g.min_rod_tier || 1),
+      element: g.element,
+      boss_id: g.boss_id || null,
+      boss_name: boss ? boss.name : null,
+      base_boss_chance_pct: Math.round(Number(g.base_boss_chance || 0) * 100),
+      resident_fish_count: fishCount,
+      desc: g.desc || '',
+    };
+  });
+
+  const rods = FISHING_RODS.map((r) => {
+    const imageUrl = resolveR2(r.file, `assets/fishing/${r.rod_id}.webp`);
+    if (!imageUrl) missingAssets.push(`rod:${r.rod_id}`);
+    return {
+      rod_id: r.rod_id,
+      tier: Number(r.tier),
+      name: r.name,
+      rarity_key: r.rarity_key,
+      rarity_label: r.rarity,
+      cost_ngu_phu: Number(r.cost_ngu_phu || 0),
+      cost_boss_scales: Number(r.cost_boss_scales || 0),
+      weight_bonus_pct: Number(r.weight_bonus_pct || 0),
+      rare_bonus_pct: Number(r.rare_bonus_pct || 0),
+      boss_power_bonus_pct: Number(r.boss_power_bonus_pct || 0),
+      desc: r.desc || '',
+      image_url: imageUrl,
+    };
+  });
+
+  const baits = FISHING_BAITS.map((b) => {
+    const imageUrl = resolveR2(b.file, `assets/fishing/${b.bait_id}.webp`);
+    if (!imageUrl) missingAssets.push(`bait:${b.bait_id}`);
+    return {
+      bait_id: b.bait_id,
+      name: b.name,
+      rarity_key: b.rarity_key,
+      rarity_label: b.rarity,
+      is_free: Boolean(b.is_free),
+      daily_free_casts: Number(b.daily_free_casts || 0),
+      cost_ngu_phu: Number(b.cost_ngu_phu || 0),
+      cost_farm_essence: Number(b.cost_farm_essence || 0),
+      daily_buy_limit: Number(b.daily_buy_limit || 0),
+      rare_bonus_pct: Number(b.rare_bonus_pct || 0),
+      weight_bonus_pct: Number(b.weight_bonus_pct || 0),
+      boss_chance_min_pct: Math.round(Number(b.boss_chance_min || 0) * 100),
+      boss_chance_max_pct: Math.round(Number(b.boss_chance_max || 0) * 100),
+      boss_chance_add_pct: Math.round(Number(b.boss_chance_add || 0) * 100),
+      pearl_bonus_pct: Number(b.pearl_bonus_pct || 0),
+      desc: b.desc || '',
+      image_url: imageUrl,
+    };
+  });
+
+  const fish = FISH_CATALOG.map((f) => {
+    const imageUrl = resolveR2(f.file, `assets/fishing/${f.fish_id}.webp`);
+    if (!imageUrl) missingAssets.push(`fish:${f.fish_id}`);
+    const g = f.ground_id ? groundMap[f.ground_id] : null;
+    const tMeta = FISHING_TENSION_ACTIONS[f.preferred_tension] || null;
+    const rarMeta = FISH_RARITY_META[f.rarity_key] || FISH_RARITY_META.common;
+    return {
+      fish_id: f.fish_id,
+      name: f.name,
+      ground_id: f.ground_id || null,
+      ground_name: g ? g.name : null,
+      ground_order: g ? g.order : null,
+      season_id: f.season_id || null,
+      season_label: f.season_id ? (SEASON_LABELS_VI[f.season_id] || f.season_id) : null,
+      is_seasonal: Boolean(f.is_seasonal),
+      rarity_key: f.rarity_key,
+      rarity_label: f.rarity || rarMeta.label,
+      weight_order: rarMeta.weight_order,
+      golden_mult: rarMeta.golden_mult,
+      base_lt: Number(f.base_lt || 0),
+      base_ngu_phu: Number(f.base_ngu_phu || 0),
+      min_kg: Number(f.min_kg || 0),
+      max_kg: Number(f.max_kg || 0),
+      preferred_tension: f.preferred_tension,
+      preferred_tension_label: tMeta ? tMeta.label : f.preferred_tension,
+      taste_tags: f.taste_tags || [],
+      taste_labels: (f.taste_tags || []).map((tag) => SPECIES_LABELS_VI[tag] || tag),
+      desc: f.desc || '',
+      image_url: imageUrl,
+    };
+  });
+
+  const sea_bosses = SEA_BOSSES.map((b) => {
+    const imageUrl = resolveR2(b.file, `assets/fishing/${b.boss_id}.webp`);
+    if (!imageUrl) missingAssets.push(`sea_boss:${b.boss_id}`);
+    const g = groundMap[b.ground_id] || null;
+    const gf = b.golden_fish_id ? FISH_BY_ID[b.golden_fish_id] : null;
+    return {
+      boss_id: b.boss_id,
+      order: Number(b.order),
+      name: b.name,
+      ground_id: b.ground_id,
+      ground_name: g ? g.name : b.ground_id,
+      element: b.element,
+      hax_skill: b.hax_skill || '',
+      level: Number(b.combat_template?.level || 1),
+      star: Number(b.combat_template?.pet?.star || 1),
+      enchant_grade: b.combat_template?.pet?.enchant_grade || 'C',
+      stats: b.stats,
+      power_score: Number(b.power_score || 0),
+      scale_drop: Number(b.scale_drop || 1),
+      golden_fish_id: b.golden_fish_id || null,
+      golden_fish_name: gf ? gf.name : null,
+      lt_bonus: Number(b.lt_bonus || 0),
+      ngu_phu_bonus: Number(b.ngu_phu_bonus || 0),
+      reset_card_chance_pct: Number((Number(b.reset_card_chance || 0.006) * 100).toFixed(2)),
+      frame_chance_pct: Number((Number(b.frame_chance || 0.025) * 100).toFixed(2)),
+      frame_reward_id: b.frame_reward_id || 'frame_hai_vuong_thuy_dieu',
+      safe_defeat: true,
+      desc: b.desc || '',
+      image_url: imageUrl,
+    };
+  });
+
+  const dishes = TIEN_TRU_DISHES.map((d) => {
+    const imageUrl = resolveR2(d.file, `assets/items/${d.dish_id}.webp`);
+    if (!imageUrl) missingAssets.push(`dish:${d.dish_id}`);
+    return {
+      dish_id: d.dish_id,
+      item_id: d.item_id,
+      name: d.name,
+      rarity_key: d.rarity_key,
+      rarity_label: d.rarity,
+      target_system: d.target_system,
+      max_stack: Number(d.max_stack || 20),
+      recipe: d.recipe,
+      effects: d.effects,
+      desc: d.desc || '',
+      image_url: imageUrl,
+    };
+  });
+
+  if (missingAssets.length > 0) {
+    throw new Error(`Missing R2 /cauca assets: ${missingAssets.join(', ')}`);
+  }
+
+  return {
+    version: '2.2',
+    banner_url: bannerUrl,
+    rules: {
+      daily_casts: FISHING_DAILY_CASTS,
+      daily_traps: FISHING_DAILY_TRAPS,
+      trap_duration_hours: Math.round(FISHING_TRAP_DURATION_MS / 3600000),
+      market_lt_hard_cap: FISHING_MARKET_DAILY_LT_HARD_CAP,
+      market_overflow_rule: 'Sau khi áp dụng mọi hệ số buff, doanh thu Linh Thạch từ Chợ Cá khóa trần cứng 1.200 LT/ngày; toàn bộ phần vượt trần tự động quy đổi 100% sang Ngư Phù.',
+      golden_hours_vn: FISHING_GOLDEN_HOURS_VN,
+      golden_hours_label: '11:00–11:59 • 17:00–17:59 • 21:00–21:59 (UTC+7)',
+      golden_weight_bonus_pct: 15,
+      golden_boss_chance_mult: 1.5,
+      tension_match_weight_bonus_pct: 20,
+      pet_rescue_note: 'Khi chọn lệch nhịp dây câu, Linh Thú Chính có tỉ lệ cứu dây theo Thiện Cảm & Tốc Độ (SPD) để giữ cá không sổng.',
+      safe_boss_combat_note: 'Quyết đấu Thủy Quái Hải Vương an toàn 100%: nếu thất bại chỉ tuột mất quái, KHÔNG trừ độ bền Pháp Bảo và KHÔNG giảm Thiện Cảm Pet.',
+    },
+    tension_actions: Object.values(FISHING_TENSION_ACTIONS),
+    tools: {
+      ngu_lung: {
+        id: 'fish_trap_ngu_lung',
+        name: 'Ngư Lung Tự Động (6 Giờ)',
+        daily_limit: FISHING_DAILY_TRAPS,
+        duration_hours: Math.round(FISHING_TRAP_DURATION_MS / 3600000),
+        desc: 'Đặt tối đa 2 lồng/ngày tại Ngư Trường đã mở khóa; sau 6 giờ thu hoạch cá thụ động không tốn lượt quăng tay.',
+        image_url: trapUrl,
+      },
+      ngu_phu: {
+        id: 'fish_token_ngu_phu',
+        name: 'Ngư Phù Tiên Hồ',
+        desc: 'Tín vật chuyên biệt của Tiên Hồ Thùy Điếu dùng nâng Cần Câu Bậc 2–6, mua Mồi Câu cao cấp và chế 5 món Tiên Trù.',
+        image_url: tokenUrl,
+      },
+    },
+    frame_reward: {
+      frame_id: 'frame_hai_vuong_thuy_dieu',
+      name: 'Hải Vương Thùy Điếu',
+      buff_label: '+5% EXP & +5% Luck',
+      drop_chance_pct: 2.5,
+      image_url: frameUrl,
+    },
+    aquarium: {
+      max_slots: AQUARIUM_MAX_SLOTS,
+      per_slot_pct: { exp: 1, luck: 1, seafood_shop: 1, pvp: 0 },
+      max_cap_pct: { exp: 6, luck: 6, seafood_shop: 6, pvp: 0 },
+      summary: 'Trưng bày tối đa 6 loài cá khác nhau: mỗi ô cộng +1% EXP Chat/Voice, +1% Luck và +1% lợi tức Quán Hải Sản (trần cứng 6 ô = +6%, 0% chỉ số chiến đấu PvP).',
+    },
+    grounds,
+    rods,
+    baits,
+    fish,
+    sea_bosses,
+    dishes,
   };
 }
 
@@ -741,6 +1031,7 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash) {
         <a class="nav-link" href="./glossary/">Thuật Ngữ</a>
         <a class="nav-link" href="./commands/">Danh Bạ Lệnh</a>
         <a class="nav-link" href="./quanli/">Phố /quanli</a>
+        <a class="nav-link" href="./cauca/">Ngư Phổ /cauca</a>
         <a class="nav-link" href="./me/">Tiên Phủ (/me)</a>
       </nav>
       <div class="header-actions">
@@ -769,6 +1060,7 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash) {
         <button type="button" class="hero-pill" data-jump-tab="equipment"><strong>304</strong><span>Pháp Bảo</span></button>
         <button type="button" class="hero-pill" data-jump-tab="domains"><strong>204</strong><span>Lãnh Địa</span></button>
         <a class="hero-pill" href="./quanli/"><strong>12 Quán</strong><span>Phố /quanli</span></a>
+        <a class="hero-pill" href="./cauca/"><strong>40 Cá</strong><span>Tiên Hồ /cauca</span></a>
       </div>
     </section>
 
@@ -1061,7 +1353,20 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash) {
 </html>`;
 }
 
+function injectCaucaNavLink(html, base = '..', isActive = false) {
+  const caucaHref = `${base}/cauca/`;
+  if (html.includes(`href="${caucaHref}"`)) return html;
+  const linkTag = `<a class="nav-link${isActive ? ' active' : ''}" href="${caucaHref}">Ngư Phổ /cauca</a>`;
+  return html
+    .replace(
+      /(<a class="nav-link(?:\s+active)?" href="\.\.\/quanli\/">Phố \/quanli<\/a>)/,
+      `$1\n        ${linkTag}`,
+    )
+    .replace('Danh bạ 68 lệnh Discord', 'Danh bạ 69 lệnh Discord');
+}
+
 function buildQuanliHtml(cssHash, jsHash, dataHash) {
+  const headerHtml = injectCaucaNavLink(buildSharedHeader({ active: 'quanli', base: '..' }), '..', false);
   return `<!DOCTYPE html>
 <html lang="vi">
 <head>
@@ -1069,7 +1374,7 @@ function buildQuanliHtml(cssHash, jsHash, dataHash) {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="sumi-wiki-v" content="${dataHash}">
   <title>Phố Thương Nghiệp /quanli — SuMi Codex Ver 2.2</title>
-  <meta name="description" content="Cẩm nang 4 Mùa, 12 Quán Thương Mại, 5 Hạng Quán, Khẩu Vị 231 Linh Thú và Máy Tính Lợi Nhuận Hoàn Vốn (ROI) SuMi Ver 2.2.">
+  <meta name="description" content="Cẩm nang 4 Mùa &amp; Xu Hướng Tuần, Ca Trực Vàng Chủ Quán 6 ca/ngày, 12 Quán Thương Mại, 5 Hạng Quán, Khẩu Vị 231 Linh Thú và Máy Tính ROI SuMi Ver 2.2.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
@@ -1078,17 +1383,30 @@ function buildQuanliHtml(cssHash, jsHash, dataHash) {
 <body data-portal-page="quanli">
   <canvas id="fx-cursor-trail" aria-hidden="true"></canvas>
 
-  ${buildSharedHeader({ active: 'quanli', base: '..' })}
+  ${headerHtml}
 
   <main class="wrap" id="quanli-app">
     <section class="hero-strip">
       <div class="hero-copy">
         <h1>Phố Thương Nghiệp Tiên Giới</h1>
-        <p>Hệ thống 12 Quán theo 4 Mùa &amp; Xu Hướng Tuần, 5 Hạng Quán NPC, Bảo Dưỡng 5 Bậc, Ví Bé 10p ân hạn, Danh Hiệu, Viền &amp; Quà Lưu Niệm, Khẩu Vị 231 Linh Thú và Máy Tính ROI Ver 2.2.</p>
+        <p>Hệ thống 12 Quán theo 4 Mùa &amp; Xu Hướng Tuần, Ca Trực Vàng Chủ Quán 6 ca/ngày, 5 Hạng Quán NPC, Bảo Dưỡng 5 Bậc, Ví Bé 10p ân hạn, Khẩu Vị 231 Linh Thú và Máy Tính ROI Ver 2.2.</p>
       </div>
     </section>
 
-    <section id="ql-live-banner" class="ql-live-banner"></section>
+    <section class="ql-section" id="ql-season-hero-section">
+      <div class="section-head">
+        <h2>1. Bốn Mùa Thương Mại &amp; Xu Hướng Tuần</h2>
+        <div id="ql-season-tabs" class="kind-pills"></div>
+      </div>
+      <div id="ql-season-banner"></div>
+    </section>
+
+    <section class="ql-section portal-card" id="ql-shifts-section">
+      <div class="section-head">
+        <h2>1B. « Ca Trực Vàng Chủ Quán » (6 Ca/Ngày • 30p CD) &amp; Liên Thông Tiên Trù /cauca</h2>
+      </div>
+      <div id="ql-active-shifts"></div>
+    </section>
 
     <section class="ql-section portal-card">
       <div class="section-head">
@@ -1100,12 +1418,13 @@ function buildQuanliHtml(cssHash, jsHash, dataHash) {
 
     <section class="ql-section portal-card">
       <div class="section-head">
-        <h2>0B. Nhập Nguyên Liệu Quán — 3 Gói Tiếp Tế Đặc Sản (24 Giờ)</h2>
+        <h2>0B. Nhập Nguyên Liệu Quán — 3 Gói Tiếp Tế Đặc Sản &amp; Hộp Tiên Ngư (24 Giờ)</h2>
       </div>
       <ul class="portal-list">
         <li><strong>Gói 1 — Tiếp Tế Linh Quả Tươi (50 Linh Quả • 24h):</strong> Tăng <strong>+15% Linh Thạch</strong> và <strong>+15% Danh Tiếng</strong> cho ô quán được chọn.</li>
         <li><strong>Gói 2 — Tiếp Tế Thanh Tâm Đan (1× Linh Quả Thanh Tâm Đan hoặc 120 Linh Quả • 24h):</strong> Tăng <strong>+22% Linh Thạch</strong>, <strong>+15% Danh Tiếng</strong> và <strong>+6.25% tỉ lệ Khách Quý</strong>.</li>
         <li><strong>Gói 3 — Tiếp Tế Tạo Hóa Thượng Phẩm (1× Hồng Mông Tạo Hóa Đan • 24h):</strong> Tăng <strong>+30% Linh Thạch</strong>, <strong>+40% Danh Tiếng</strong>, <strong>+8.75% tỉ lệ Khách Quý</strong> và <strong>bảo đảm ít nhất 1 Khách Quý</strong> ghé thăm trong kỳ.</li>
+        <li><strong>Hộp Tiếp Tế Tiên Ngư 24h (Tiên Trù /cauca — 5 Cá tươi + 10 Ngư Phù):</strong> Tăng <strong>+25% Linh Thạch</strong> &amp; <strong>+25% tỉ lệ Khách Quý</strong> toàn bộ quán đang mở (cộng thêm <strong>+8% Linh Thạch</strong> cho Quán Hải Sản &amp; quán ẩm thực).</li>
       </ul>
     </section>
 
@@ -1114,14 +1433,6 @@ function buildQuanliHtml(cssHash, jsHash, dataHash) {
         <h2>0C. Bảng Phí Mở 4 Ô Quán &amp; Nâng Trục (54.000 LT / quán)</h2>
       </div>
       <div id="ql-costs-grid"></div>
-    </section>
-
-    <section class="ql-section">
-      <div class="section-head">
-        <h2>1. Bốn Mùa Thương Mại &amp; Quán Đắt Khách</h2>
-        <div id="ql-season-tabs" class="kind-pills"></div>
-      </div>
-      <div id="ql-season-banner"></div>
     </section>
 
     <section class="ql-section">
@@ -1229,9 +1540,126 @@ function buildQuanliHtml(cssHash, jsHash, dataHash) {
 </html>`;
 }
 
+function buildCaucaHtml(cssHash, jsHash, dataHash) {
+  const headerHtml = injectCaucaNavLink(buildSharedHeader({ active: 'cauca', base: '..' }), '..', true);
+  return `<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="sumi-wiki-v" content="${dataHash}">
+  <title>Tiên Hồ Thùy Điếu /cauca — Ngư Phổ 40 Loài, Hải Vương &amp; Tiên Trù | SuMi Wiki Ver 2.2</title>
+  <meta name="description" content="Cẩm nang toàn diện Tiên Hồ Thùy Điếu (/cauca) SuMi Ver 2.2: 7 Ngư Trường, 40 loài cá (28 cố định + 12 đặc sản 4 Mùa), 6 Cần Câu, 4 Mồi Câu, 6 Thủy Quái Hải Vương, 5 Món Tiên Trù và Bể Thủy Cung 6 ô.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../styles.css?v=${cssHash}">
+</head>
+<body data-portal-page="cauca">
+  <canvas id="fx-cursor-trail" aria-hidden="true"></canvas>
+
+  ${headerHtml}
+
+  <main class="wrap" id="cauca-app">
+    <section id="cauca-hero"></section>
+
+    <section class="ql-section" id="cauca-grounds-section">
+      <div class="section-head">
+        <h2>1. Bảy Ngư Trường Tiên Giới &amp; Điều Kiện Mở Khóa</h2>
+      </div>
+      <div id="cauca-grounds" class="portal-grid"></div>
+    </section>
+
+    <section class="ql-section" id="cauca-gear-section">
+      <div class="section-head">
+        <h2>2. Sáu Bậc Cần Câu, Bốn Loại Mồi &amp; Ngư Lung Tự Động 6 Giờ</h2>
+      </div>
+      <div id="cauca-tools" class="portal-grid" style="margin-bottom:16px"></div>
+      <h3 style="margin:0 0 10px;font-size:1rem">6 Bậc Cần Câu (Thanh Trúc -&gt; Hỗn Độn Thần Điếu)</h3>
+      <div id="cauca-rods" class="portal-grid" style="margin-bottom:18px"></div>
+      <h3 style="margin:0 0 10px;font-size:1rem">4 Loại Mồi Câu Tiên Hồ</h3>
+      <div id="cauca-baits" class="portal-grid"></div>
+    </section>
+
+    <section class="ql-section" id="cauca-dex-section">
+      <div class="section-head">
+        <h2>3. Ngư Phổ 40 Loài Cá (28 Cá Theo Hồ + 12 Đặc Sản Bốn Mùa)</h2>
+      </div>
+      <div class="filter-bar">
+        <div class="search-wrap">
+          <svg class="ic search-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <input id="fish-q" type="search" placeholder="Tìm tên cá, mã ID, ngư trường, mùa hoặc nhịp dây (không cần dấu)...">
+        </div>
+        <select id="fish-ground" aria-label="Lọc theo Ngư Trường hoặc Mùa">
+          <option value="">Tất cả Hồ &amp; 4 Mùa (40)</option>
+          <option value="ground_1">Hồ I: Nguyệt Ảnh Linh Trì (4)</option>
+          <option value="ground_2">Hồ II: Thanh Trúc Hàn Đàm (4)</option>
+          <option value="ground_3">Hồ III: Xích Diễm Dung Giang (4)</option>
+          <option value="ground_4">Hồ IV: Bắc Hải Huyền Băng Uyên (4)</option>
+          <option value="ground_5">Hồ V: Tử Tiêu Lôi Trạch (4)</option>
+          <option value="ground_6">Hồ VI: Ngân Hà Tinh Hải (4)</option>
+          <option value="ground_7">Hồ VII: Hồng Mông Quy Khư (4)</option>
+          <option value="season:spring">Đặc Sản Mùa Xuân (3)</option>
+          <option value="season:summer">Đặc Sản Mùa Hạ (3)</option>
+          <option value="season:autumn">Đặc Sản Mùa Thu (3)</option>
+          <option value="season:winter">Đặc Sản Mùa Đông (3)</option>
+        </select>
+        <select id="fish-rar" aria-label="Lọc theo Phẩm Cấp Cá">
+          <option value="">Tất cả Phẩm Cấp</option>
+          <option value="sovereign">Vương Giả</option>
+          <option value="mythic">Thần Thoại</option>
+          <option value="epic">Tiên Phẩm</option>
+          <option value="rare">Linh Phẩm</option>
+          <option value="common">Phàm Phẩm</option>
+        </select>
+        <select id="fish-tension" aria-label="Lọc theo Nhịp Dây Khắc Chế">
+          <option value="">Tất cả Nhịp Dây</option>
+          <option value="pull_hard">Giật Mạnh</option>
+          <option value="slack_line">Thả Dây</option>
+          <option value="steady_reel">Thu Đều</option>
+        </select>
+      </div>
+      <div class="filter-summary" id="fish-summary"></div>
+      <div id="fish-grid" class="codex-grid"></div>
+    </section>
+
+    <section class="ql-section" id="cauca-boss-section">
+      <div class="section-head">
+        <h2>4. Sáu Thủy Quái Hải Vương &amp; Chiến Đấu An Toàn (0.6% Thẻ Tẩy Trần • 2.5% Khung Hải Vương)</h2>
+      </div>
+      <div id="cauca-bosses" class="portal-grid"></div>
+    </section>
+
+    <section class="ql-section" id="cauca-dishes-section">
+      <div class="section-head">
+        <h2>5. Tiên Trù 5 Món Đặc Sản &amp; Bể Thủy Cung 6 Ô (Trần +6% • 0% PvP)</h2>
+      </div>
+      <div id="cauca-aquarium" style="margin-bottom:18px"></div>
+      <div id="cauca-dishes" class="portal-grid"></div>
+    </section>
+  </main>
+
+  <!-- HD ZOOM OVERLAY -->
+  <div id="hd-zoom-modal" class="zoom-backdrop hidden" role="dialog" aria-modal="true" aria-label="Xem ảnh HD gốc">
+    <div class="zoom-card">
+      <div class="zoom-head">
+        <span id="zoom-title">Ảnh Độ Nét Cao</span>
+        <button type="button" id="zoom-close" class="btn-ghost btn-sm">Đóng (Esc)</button>
+      </div>
+      <img id="zoom-img" alt="Splash Art HD">
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <script src="../app.js?v=${jsHash}" defer></script>
+</body>
+</html>`;
+}
+
 function main() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   fs.mkdirSync(path.join(WIKI_DIR, 'quanli'), { recursive: true });
+  fs.mkdirSync(path.join(WIKI_DIR, 'cauca'), { recursive: true });
   fs.mkdirSync(path.join(WIKI_DIR, 'guides'), { recursive: true });
   fs.mkdirSync(path.join(WIKI_DIR, 'glossary'), { recursive: true });
   fs.mkdirSync(path.join(WIKI_DIR, 'commands'), { recursive: true });
@@ -1246,6 +1674,7 @@ function main() {
   const equipment = buildEquipmentData(resolveR2);
   const domains = buildDomainsData(resolveR2);
   const { quanliBundle, tastes } = buildQuanliData(resolveR2, pets);
+  const fishingData = buildFishingData(resolveR2);
   const portal = buildPortalDatasets(resolveR2, r2Manifest);
 
   fs.writeFileSync(path.join(DATA_DIR, 'meta_icons.json'), JSON.stringify(metaIcons));
@@ -1254,6 +1683,7 @@ function main() {
   fs.writeFileSync(path.join(DATA_DIR, 'domains.json'), JSON.stringify(domains));
   fs.writeFileSync(path.join(DATA_DIR, 'quanli_shops.json'), JSON.stringify(quanliBundle));
   fs.writeFileSync(path.join(DATA_DIR, 'pets_tastes.json'), JSON.stringify(tastes));
+  fs.writeFileSync(path.join(DATA_DIR, 'fishing.json'), JSON.stringify(fishingData));
   fs.writeFileSync(path.join(DATA_DIR, 'guides.json'), JSON.stringify(portal.guidesData));
   fs.writeFileSync(path.join(DATA_DIR, 'glossary.json'), JSON.stringify(portal.glossaryData));
   fs.writeFileSync(path.join(DATA_DIR, 'commands.json'), JSON.stringify(portal.commandsData));
@@ -1282,6 +1712,7 @@ function main() {
     'domains.json',
     'quanli_shops.json',
     'pets_tastes.json',
+    'fishing.json',
     'commands.json',
     'guides.json',
     'glossary.json',
@@ -1311,10 +1742,27 @@ function main() {
   fs.writeFileSync(path.join(WIKI_DIR, '_headers'), headersContent, 'utf8');
   fs.writeFileSync(path.join(WIKI_DIR, 'index.html'), buildMainIndexHtml(cssHash, jsHash, dataHash), 'utf8');
   fs.writeFileSync(path.join(WIKI_DIR, 'quanli', 'index.html'), buildQuanliHtml(cssHash, jsHash, dataHash), 'utf8');
-  fs.writeFileSync(path.join(WIKI_DIR, 'guides', 'index.html'), buildGuidesHtml(cssHash, jsHash, dataHash), 'utf8');
-  fs.writeFileSync(path.join(WIKI_DIR, 'glossary', 'index.html'), buildGlossaryHtml(cssHash, jsHash, dataHash), 'utf8');
-  fs.writeFileSync(path.join(WIKI_DIR, 'commands', 'index.html'), buildCommandsHtml(cssHash, jsHash, dataHash), 'utf8');
-  fs.writeFileSync(path.join(WIKI_DIR, 'me', 'index.html'), buildMeHtml(cssHash, jsHash, dataHash), 'utf8');
+  fs.writeFileSync(path.join(WIKI_DIR, 'cauca', 'index.html'), buildCaucaHtml(cssHash, jsHash, dataHash), 'utf8');
+  fs.writeFileSync(
+    path.join(WIKI_DIR, 'guides', 'index.html'),
+    injectCaucaNavLink(buildGuidesHtml(cssHash, jsHash, dataHash), '..', false),
+    'utf8',
+  );
+  fs.writeFileSync(
+    path.join(WIKI_DIR, 'glossary', 'index.html'),
+    injectCaucaNavLink(buildGlossaryHtml(cssHash, jsHash, dataHash), '..', false),
+    'utf8',
+  );
+  fs.writeFileSync(
+    path.join(WIKI_DIR, 'commands', 'index.html'),
+    injectCaucaNavLink(buildCommandsHtml(cssHash, jsHash, dataHash), '..', false),
+    'utf8',
+  );
+  fs.writeFileSync(
+    path.join(WIKI_DIR, 'me', 'index.html'),
+    injectCaucaNavLink(buildMeHtml(cssHash, jsHash, dataHash), '..', false),
+    'utf8',
+  );
 
   // Strict Zero-Unicode-Emoji Gate across ALL generated HTML/CSS/JS + ALL data/*.json
   const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
@@ -1323,6 +1771,7 @@ function main() {
     'app.js',
     'index.html',
     'quanli/index.html',
+    'cauca/index.html',
     'guides/index.html',
     'glossary/index.html',
     'commands/index.html',
@@ -1360,6 +1809,9 @@ function main() {
     domains: domains.length,
     shops: quanliBundle.shops.length,
     tastes: tastes.length,
+    fish: fishingData.fish.length,
+    seaBosses: fishingData.sea_bosses.length,
+    dishes: fishingData.dishes.length,
     uniqueStaples: uniqueStaples.size,
     uniqueFavs: uniqueFavs.size,
   }));
