@@ -13,7 +13,7 @@ import {
   EXCHANGE_ITEM_BY_ID,
 } from '../data/catalog.js';
 import { em, farmEmoji, uiEm } from '../config/emojiHelper.js';
-import { ensureUserInitialized } from './profileService.js';
+import { ensureUserInitialized, ensureUserInitializedWithClient } from './profileService.js';
 import { addInventoryItem, trackQuestActivity } from './questService.js';
 import { claimNextAlchemyDmNotification, runAlchemyAutoProtect } from './alchemyService.js';
 import { invalidateInventoryCache } from './inventoryService.js';
@@ -131,6 +131,13 @@ function formatDurationHm(ms) {
   return `${m}p`;
 }
 
+function formatRemainShort(ms) {
+  const mins = Math.max(1, Math.ceil(ms / 60000));
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return h > 0 ? `${h}h${m > 0 ? `${m}p` : ''}` : `${m}p`;
+}
+
 export function resolveSeedQuery(raw) {
   let s = String(raw || '').trim();
   const emojiM = s.match(/^<a?:([a-zA-Z0-9_]+):\d+>$/) || s.match(/^:([a-zA-Z0-9_]+):$/);
@@ -227,10 +234,10 @@ export function computePlotSnapshot(row, now) {
   };
 }
 
-async function loadAndSyncPlots(cleanId, unlockedCount, now) {
+async function loadAndSyncPlots(cleanId, unlockedCount, now, db = supabase) {
   const maxSlots = Number(getRuntimeConfig('farm_bond').maxSlots ?? MAX_FARM_SLOTS);
   const cap = Math.max(DEFAULT_FARM_SLOTS, Math.min(maxSlots, Number(unlockedCount) || DEFAULT_FARM_SLOTS));
-  const { data: existing } = await supabase
+  const { data: existing } = await db
     .from('user_farm_plots')
     .select('*')
     .eq('user_id', cleanId)
@@ -250,8 +257,8 @@ async function loadAndSyncPlots(cleanId, unlockedCount, now) {
     }
   }
   if (missing.length > 0) {
-    await supabase.from('user_farm_plots').upsert(missing, { onConflict: 'user_id,slot_index' });
-    const { data: reloaded } = await supabase
+    await db.from('user_farm_plots').upsert(missing, { onConflict: 'user_id,slot_index' });
+    const { data: reloaded } = await db
       .from('user_farm_plots')
       .select('*')
       .eq('user_id', cleanId)
@@ -264,7 +271,7 @@ async function loadAndSyncPlots(cleanId, unlockedCount, now) {
   for (const p of plots) {
     if (p.computed_status !== p.status && p.id) {
       statusUpdates.push(
-        supabase.from('user_farm_plots').update({ status: p.computed_status, updated_at: now.toISOString() }).eq('id', p.id),
+        db.from('user_farm_plots').update({ status: p.computed_status, updated_at: now.toISOString() }).eq('id', p.id),
       );
       p.status = p.computed_status;
     }
@@ -296,12 +303,6 @@ export async function getFarmStatus(userId, options = {}) {
     const farmInvMap = new Map((farmInvRows || []).map((r) => [r.item_id, Number(r.quantity || 0)]));
     const autoMs = user.farm_auto_until ? new Date(user.farm_auto_until).getTime() : 0;
     const autoRemainMs = Math.max(0, autoMs - now.getTime());
-    const formatRemainShort = (ms) => {
-      const mins = Math.max(1, Math.ceil(ms / 60000));
-      const h = Math.floor(mins / 60);
-      const m = mins % 60;
-      return h > 0 ? `${h}h${m > 0 ? `${m}p` : ''}` : `${m}p`;
-    };
     const activeBuffParts = [];
     if (autoRemainMs > 0) activeBuffParts.push(`${em('farm_auto_card')} Auto 24h (**còn ${formatRemainShort(autoRemainMs)}**)`);
     if (user.farm_growth_med_active) activeBuffParts.push(`${em('farm_growth_med')} Thuốc -25% Giờ (**đã bật**)`);
@@ -516,7 +517,7 @@ export async function plantFarmPlot(userId, rawSeedId, options = {}) {
   });
 }
 
-async function waterDuePlotsAndAdvance(duePlots, now, nowIso) {
+async function waterDuePlotsAndAdvance(duePlots, now, nowIso, db = supabase) {
   if (!Array.isArray(duePlots) || duePlots.length === 0) {
     return { wateredSlots: [], ripenedNowCount: 0 };
   }
@@ -532,7 +533,7 @@ async function waterDuePlotsAndAdvance(duePlots, now, nowIso) {
       : Infinity;
     const ripenedNow = nowMs >= nextMatureMs;
     if (ripenedNow) ripenedNowCount += 1;
-    return supabase.from('user_farm_plots').update({
+    return db.from('user_farm_plots').update({
       last_cared_at: nowIso,
       care_count: nextCareCount,
       status: ripenedNow ? 'ready' : 'growing',
@@ -545,7 +546,7 @@ async function waterDuePlotsAndAdvance(duePlots, now, nowIso) {
   return { wateredSlots: duePlots.map((p) => `#${p.slot_index}`), ripenedNowCount };
 }
 
-async function harvestReadyPlotsAndReset({ userId, userRow, readyPlots, now, nowIso, trackQuest = false }) {
+async function harvestReadyPlotsAndReset({ userId, userRow, readyPlots, now, nowIso, trackQuest = false, db = supabase }) {
   let gainLt = 0;
   let gainEssence = 0;
   for (const p of readyPlots) {
@@ -565,13 +566,13 @@ async function harvestReadyPlotsAndReset({ userId, userRow, readyPlots, now, now
   const nextEssence = Number(userRow?.farm_essence || 0) + gainEssence;
 
   const ops = [
-    supabase.from('users').update({
+    db.from('users').update({
       farm_essence: nextEssence,
       ...(starchActive ? { farm_yield_starch_active: false } : {}),
       updated_at: nowIso,
     }).eq('user_id', userId),
     ...readyPlots.map((p) =>
-      supabase.from('user_farm_plots').update({
+      db.from('user_farm_plots').update({
         seed_id: null,
         status: 'empty',
         planted_at: null,
@@ -591,7 +592,7 @@ async function harvestReadyPlotsAndReset({ userId, userRow, readyPlots, now, now
     throw new Error(`Farm harvest update failed: ${opErr.message}`);
   }
   if (gainLt > 0) {
-    const ltRes = await adjustUserLinhThachAtomic(userId, gainLt, { client: supabase });
+    const ltRes = await adjustUserLinhThachAtomic(userId, gainLt, { client: db });
     if (!ltRes.ok) {
       throw new Error(`Farm harvest LT credit failed: ${ltRes.error || 'UNKNOWN'}`);
     }
@@ -1238,13 +1239,16 @@ export async function useFarmYieldStarch(userId, options = {}) {
   });
 }
 
-async function runFarmAutoProtectAndAutomation({ now = new Date(), userIds = null } = {}) {
-  if (!supabase) return null;
+export async function runFarmAutoProtectAndAutomation(options = {}) {
+  const db = options?.supabase || supabase;
+  if (!db) return null;
+  const now = options?.now instanceof Date ? options.now : new Date();
+  const userIds = options?.userIds ?? null;
   const nowIso = now.toISOString();
   const scopedSet = Array.isArray(userIds) && userIds.length > 0 ? new Set(userIds) : null;
 
   // 1. Auto-Rescue (Bùa Bảo Vệ Nông Trại +2h, tối đa 1 lần/chu kỳ)
-  let growQ = supabase.from('user_farm_plots').select('*').eq('status', 'growing').eq('protected_this_cycle', false);
+  let growQ = db.from('user_farm_plots').select('*').eq('status', 'growing').eq('protected_this_cycle', false);
   if (scopedSet) growQ = growQ.in('user_id', [...scopedSet]);
   const { data: protectCandidates } = await growQ;
   const nearWiltUsers = [...new Set((protectCandidates || [])
@@ -1253,7 +1257,7 @@ async function runFarmAutoProtectAndAutomation({ now = new Date(), userIds = nul
 
   for (const uid of nearWiltUsers) {
     const rescuedDm = await withFarmLock(uid, async () => {
-      const { data: invRow } = await supabase
+      const { data: invRow } = await db
         .from('user_inventory')
         .select('quantity')
         .eq('user_id', uid)
@@ -1262,7 +1266,7 @@ async function runFarmAutoProtectAndAutomation({ now = new Date(), userIds = nul
       let qty = Number(invRow?.quantity || 0);
       if (qty <= 0) return null;
 
-      const { data: plots } = await supabase
+      const { data: plots } = await db
         .from('user_farm_plots')
         .select('*')
         .eq('user_id', uid)
@@ -1274,18 +1278,18 @@ async function runFarmAutoProtectAndAutomation({ now = new Date(), userIds = nul
       for (const p of plots || []) {
         const res = evaluateFarmAutoProtect(p, remainingQty, now);
         if (!res.shouldProtect) continue;
-        const invRes = await adjustInventoryQtyAtomic(uid, 'farm_protect_card', 'consumable', -1, null, { client: supabase });
+        const invRes = await adjustInventoryQtyAtomic(uid, 'farm_protect_card', 'consumable', -1, null, { client: db });
         if (!invRes.ok) break;
         remainingQty = invRes.newQty;
         rescued.push({ slot_index: p.slot_index, seed: res.seed });
-        const { error: pErr } = await supabase.from('user_farm_plots').update({
+        const { error: pErr } = await db.from('user_farm_plots').update({
           last_cared_at: res.newLastCaredIso,
           protected_this_cycle: true,
           dm_wilt_stage: 0,
           updated_at: nowIso,
         }).eq('id', p.id);
         if (pErr) {
-          await adjustInventoryQtyAtomic(uid, 'farm_protect_card', 'consumable', 1, null, { client: supabase }).catch(() => {});
+          await adjustInventoryQtyAtomic(uid, 'farm_protect_card', 'consumable', 1, null, { client: db }).catch(() => {});
           rescued.pop();
         }
       }
@@ -1315,61 +1319,89 @@ async function runFarmAutoProtectAndAutomation({ now = new Date(), userIds = nul
   if (alchemyRescue?.has_notification) return alchemyRescue;
 
   // 3. Thẻ Tự Động Chăm Farm 24h (auto-tưới -30p, auto-thu hoạch & tự trồng lại nếu bật /autofarm)
-  let autoQ = supabase.from('users').select('user_id, linh_thach, farm_essence, farm_slots_unlocked, farm_auto_until, farm_yield_starch_active, autofarm_enabled, autofarm_seed_id, autofarm_egg_id').gt('farm_auto_until', nowIso);
+  let autoQ = db.from('users').select('user_id, linh_thach, farm_essence, farm_slots_unlocked, farm_auto_until, farm_yield_starch_active, autofarm_enabled, autofarm_seed_id, autofarm_egg_id').gt('farm_auto_until', nowIso);
   if (scopedSet) autoQ = autoQ.in('user_id', [...scopedSet]);
   const { data: autoUsers } = await autoQ;
 
   for (const au of autoUsers || []) {
     const autoDm = await withFarmLock(au.user_id, async () => {
-      const { plots } = await loadAndSyncPlots(au.user_id, au.farm_slots_unlocked, now);
+      const { data: uRow, error: uErr } = await db
+        .from('users')
+        .select('user_id, linh_thach, farm_essence, farm_slots_unlocked, farm_auto_until, farm_yield_starch_active, autofarm_enabled, autofarm_seed_id, autofarm_egg_id')
+        .eq('user_id', au.user_id)
+        .maybeSingle();
+      const autoUntilMs = uRow?.farm_auto_until ? new Date(uRow.farm_auto_until).getTime() : 0;
+      if (uErr || !uRow || !(autoUntilMs > now.getTime())) {
+        return null;
+      }
+
+      const { plots } = await loadAndSyncPlots(uRow.user_id, uRow.farm_slots_unlocked, now, db);
       const duePlots = plots.filter((p) => p.needs_care);
-      const { wateredSlots } = await waterDuePlotsAndAdvance(duePlots, now, nowIso);
+      const { wateredSlots } = await waterDuePlotsAndAdvance(duePlots, now, nowIso, db);
 
       const freshSnap = wateredSlots.length > 0
-        ? await loadAndSyncPlots(au.user_id, au.farm_slots_unlocked, now)
+        ? await loadAndSyncPlots(uRow.user_id, uRow.farm_slots_unlocked, now, db)
         : { plots };
       const readyPlots = freshSnap.plots.filter((p) => p.computed_status === 'ready' && p.seed);
       let gainLt = 0;
       let gainEss = 0;
+      let postHarvestBal = Number(uRow.linh_thach || 0);
       if (readyPlots.length > 0) {
-        ({ gainLt, gainEssence: gainEss } = await harvestReadyPlotsAndReset({
-          userId: au.user_id,
-          userRow: au,
+        const hRes = await harvestReadyPlotsAndReset({
+          userId: uRow.user_id,
+          userRow: uRow,
           readyPlots,
           now,
           nowIso,
           trackQuest: false,
-        }));
+          db,
+        });
+        gainLt = hRes.gainLt;
+        gainEss = hRes.gainEssence;
+        postHarvestBal = Number(hRes.nextBal ?? (Number(uRow.linh_thach || 0) + gainLt));
       }
 
       let replantedCount = 0;
       let replantCost = 0;
-      if (readyPlots.length > 0 && au.autofarm_enabled) {
-        let curBal = Number(au.linh_thach || 0) + gainLt;
+      if (readyPlots.length > 0 && uRow.autofarm_enabled) {
+        let curBal = postHarvestBal;
         const replantIds = [];
         for (const rp of readyPlots) {
-          const targetSeedId = rp.plot_type === 'linh_cac' ? au.autofarm_egg_id : au.autofarm_seed_id;
+          const targetSeedId = rp.plot_type === 'linh_cac' ? uRow.autofarm_egg_id : uRow.autofarm_seed_id;
           const sMeta = targetSeedId ? resolveSeedQuery(targetSeedId) : null;
-          if (!sMeta || curBal < sMeta.cost_lt) continue;
+          if (!sMeta || (sMeta.plot_type === 'linh_cac') !== (rp.plot_type === 'linh_cac') || curBal < sMeta.cost_lt) continue;
           curBal -= sMeta.cost_lt;
           replantCost += sMeta.cost_lt;
           replantedCount += 1;
-          replantIds.push({ id: rp.id, seed_id: sMeta.seed_id });
+          replantIds.push({ id: rp.id, seed_id: sMeta.seed_id, cost_lt: sMeta.cost_lt });
         }
         if (replantIds.length > 0 && replantCost > 0) {
-          const ltRes = await adjustUserLinhThachAtomic(au.user_id, -replantCost, { client: supabase });
+          const ltRes = await adjustUserLinhThachAtomic(uRow.user_id, -replantCost, { client: db });
           if (ltRes.ok) {
-            await Promise.all(replantIds.map((r) => supabase.from('user_farm_plots').update({
-              seed_id: r.seed_id,
-              status: 'growing',
-              planted_at: nowIso,
-              last_cared_at: nowIso,
-              care_count: 0,
-              dm_care_notified: false,
-              dm_wilt_stage: 0,
-              protected_this_cycle: false,
-              updated_at: nowIso,
-            }).eq('id', r.id)));
+            const updResults = await Promise.all(replantIds.map(async (r) => {
+              const res = await db.from('user_farm_plots').update({
+                seed_id: r.seed_id,
+                status: 'growing',
+                planted_at: nowIso,
+                last_cared_at: nowIso,
+                care_count: 0,
+                dm_care_notified: false,
+                dm_wilt_stage: 0,
+                protected_this_cycle: false,
+                pet_auto_rolled_cycle: null,
+                updated_at: nowIso,
+              }).eq('id', r.id);
+              return { item: r, error: res?.error || null };
+            }));
+            const failedUpdates = updResults.filter((x) => x.error);
+            if (failedUpdates.length > 0) {
+              const refundLt = failedUpdates.reduce((sum, x) => sum + Number(x.item.cost_lt || 0), 0);
+              if (refundLt > 0) {
+                await adjustUserLinhThachAtomic(uRow.user_id, refundLt, { client: db }).catch(() => {});
+              }
+              replantedCount = Math.max(0, replantedCount - failedUpdates.length);
+              replantCost = Math.max(0, replantCost - refundLt);
+            }
           } else {
             replantedCount = 0;
             replantCost = 0;
@@ -1390,7 +1422,7 @@ async function runFarmAutoProtectAndAutomation({ now = new Date(), userIds = nul
         success: true,
         has_notification: true,
         source: 'farm_auto_card',
-        user_id: au.user_id,
+        user_id: uRow.user_id,
         dm_title: `${em('farm_auto_card')} QUẢN GIA NÔNG TRẠI TỰ ĐỘNG BÁO CÁO`,
         dm_description: lines.join('\n'),
         dm_color: '#10b981',
@@ -1402,7 +1434,7 @@ async function runFarmAutoProtectAndAutomation({ now = new Date(), userIds = nul
 
   // 4. Linh Thú Tự Chăm Sóc (tưới nước -30p & chống héo) + Tự Thu Hoạch theo Thiện Cảm
   // (Tier 5..9: 25/35/45/60/75%, Chân Thần 10/10: 100%) khi user KHÔNG dùng Thẻ Tự Động 24h
-  let petPlotQ = supabase
+  let petPlotQ = db
     .from('user_farm_plots')
     .select('*')
     .in('status', ['growing', 'ready'])
@@ -1425,7 +1457,7 @@ async function runFarmAutoProtectAndAutomation({ now = new Date(), userIds = nul
 
   for (const uid of petCandidateUserIds) {
     const petDm = await withFarmLock(uid, async () => {
-      const { data: uRow } = await supabase
+      const { data: uRow } = await db
         .from('users')
         .select('user_id, linh_thach, farm_essence, farm_slots_unlocked, farm_auto_until, farm_yield_starch_active')
         .eq('user_id', uid)
@@ -1435,7 +1467,7 @@ async function runFarmAutoProtectAndAutomation({ now = new Date(), userIds = nul
       const bondInfo = await getActivePetBondBuffs(uid).catch(() => null);
       if (!bondInfo?.hasPet || Number(bondInfo?.buffs?.autoFarmChancePct || 0) <= 0) return null;
 
-      const { plots } = await loadAndSyncPlots(uid, uRow.farm_slots_unlocked, now);
+      const { plots } = await loadAndSyncPlots(uid, uRow.farm_slots_unlocked, now, db);
       const dueUnrolled = plots.filter((p) => p.needs_care && p.pet_auto_rolled_cycle !== getPetCareCycleKey(p));
       let wateredSlots = [];
       let careChancePct = Number(bondInfo.buffs.autoFarmChancePct || 0);
@@ -1449,10 +1481,10 @@ async function runFarmAutoProtectAndAutomation({ now = new Date(), userIds = nul
         });
         careChancePct = careRoll.chancePct;
         if (careRoll.success) {
-          ({ wateredSlots } = await waterDuePlotsAndAdvance(dueUnrolled, now, nowIso));
+          ({ wateredSlots } = await waterDuePlotsAndAdvance(dueUnrolled, now, nowIso, db));
         } else {
           await Promise.all(dueUnrolled.map((p) =>
-            supabase.from('user_farm_plots').update({
+            db.from('user_farm_plots').update({
               pet_auto_rolled_cycle: getPetCareCycleKey(p),
               updated_at: nowIso,
             }).eq('id', p.id),
@@ -1461,7 +1493,7 @@ async function runFarmAutoProtectAndAutomation({ now = new Date(), userIds = nul
       }
 
       const freshSnap = wateredSlots.length > 0
-        ? await loadAndSyncPlots(uid, uRow.farm_slots_unlocked, now)
+        ? await loadAndSyncPlots(uid, uRow.farm_slots_unlocked, now, db)
         : { plots };
       const readyUnrolled = freshSnap.plots.filter((p) => p.computed_status === 'ready' && p.seed && p.mature_at_iso && p.pet_auto_rolled_cycle !== p.mature_at_iso);
 
@@ -1485,13 +1517,14 @@ async function runFarmAutoProtectAndAutomation({ now = new Date(), userIds = nul
             now,
             nowIso,
             trackQuest: true,
+            db,
           });
           companionGift = bondInfo.petRow
             ? await rollPetCompanionReward({ userId: uid, pet: bondInfo.petRow, context: 'farm_harvest' }).catch(() => null)
             : null;
         } else {
           await Promise.all(readyUnrolled.map((p) =>
-            supabase.from('user_farm_plots').update({
+            db.from('user_farm_plots').update({
               pet_auto_rolled_cycle: p.mature_at_iso,
               updated_at: nowIso,
             }).eq('id', p.id),
@@ -1542,7 +1575,8 @@ async function runFarmAutoProtectAndAutomation({ now = new Date(), userIds = nul
  */
 export async function claimNextFarmDmNotification(options = {}) {
   const runTask = async () => {
-    if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', has_notification: false };
+    const db = options?.supabase || supabase;
+    if (!db) return { success: false, status: 503, error: 'DB_UNAVAILABLE', has_notification: false };
     const now = options.now instanceof Date ? options.now : new Date();
     const nowIso = now.toISOString();
     const scopedUserIds = Array.isArray(options.userIds)
@@ -1553,12 +1587,12 @@ export async function claimNextFarmDmNotification(options = {}) {
       throw new Error('REFUSED_FUTURE_CLOCK_WITHOUT_USER_SCOPE');
     }
 
-    const preHookDm = await runFarmAutoProtectAndAutomation({ now, userIds: scopedUserIds });
+    const preHookDm = await runFarmAutoProtectAndAutomation({ now, userIds: scopedUserIds, supabase: db });
     if (preHookDm?.has_notification) {
       return preHookDm;
     }
 
-    let query = supabase
+    let query = db
       .from('user_farm_plots')
       .select('*')
       .eq('status', 'growing')
@@ -1589,7 +1623,7 @@ export async function claimNextFarmDmNotification(options = {}) {
     let syncedTransitions = 0;
     for (const tUid of transitionUsers) {
       syncedTransitions += await withFarmLock(tUid, async () => {
-        const { data: userRows } = await supabase
+        const { data: userRows } = await db
           .from('user_farm_plots')
           .select('*')
           .eq('user_id', tUid)
@@ -1599,7 +1633,7 @@ export async function claimNextFarmDmNotification(options = {}) {
         for (const r of userRows || []) {
           const ev = evaluatePlotReminder(r, now);
           if (ev.transitionStatus && r.id) {
-            await supabase
+            await db
               .from('user_farm_plots')
               .update({ status: ev.transitionStatus, updated_at: nowIso })
               .eq('id', r.id);
@@ -1614,7 +1648,7 @@ export async function claimNextFarmDmNotification(options = {}) {
     for (let idx = 0; idx < userIds.length; idx += 1) {
       const targetUid = userIds[idx];
       const claimed = await withFarmLock(targetUid, async () => {
-        const { data: userRows } = await supabase
+        const { data: userRows } = await db
           .from('user_farm_plots')
           .select('*')
           .eq('user_id', targetUid)
@@ -1630,7 +1664,7 @@ export async function claimNextFarmDmNotification(options = {}) {
 
         await Promise.all(
           freshAlerts.map((a) =>
-            supabase
+            db
               .from('user_farm_plots')
               .update({
                 dm_care_notified: a.next_dm_care_notified,
@@ -1671,16 +1705,44 @@ export async function claimNextFarmDmNotification(options = {}) {
   return nextRun;
 }
 
-export async function getAutoFarmSettings(userId) {
+export function normalizeAutofarmBoolInput(raw) {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw === 'boolean') return raw;
+  const trimmed = String(raw).trim();
+  if (!trimmed || /^\{[^{}]+\}$/.test(trimmed)) return undefined;
+  const lower = trimmed.toLowerCase();
+  if (lower === 'true') return true;
+  if (lower === 'false') return false;
+  return 'INVALID';
+}
+
+function normalizeAutofarmSlotInput(raw) {
+  if (raw === undefined || raw === null) return undefined;
+  const trimmed = String(raw).trim();
+  if (!trimmed || /^\{[^{}]+\}$/.test(trimmed)) return undefined;
+  const lower = trimmed.toLowerCase();
+  if (lower === 'clear' || lower === 'none') return null;
+  return trimmed;
+}
+
+export async function getAutoFarmSettings(userId, opts = {}) {
   const cleanId = sanitizeUserId(userId);
-  if (!cleanId || !supabase) {
+  const db = opts?.supabase || supabase;
+  if (!cleanId || !db) {
     return { success: false, title: 'Lỗi', description: 'Không thể tải cấu hình AutoFarm.' };
   }
-  const { data: u } = await supabase
+  const { data: u, error } = await db
     .from('users')
     .select('farm_auto_until, autofarm_enabled, autofarm_seed_id, autofarm_egg_id')
     .eq('user_id', cleanId)
     .maybeSingle();
+  if (error) {
+    return {
+      success: false,
+      title: 'Lỗi tải cấu hình',
+      description: 'Không thể tải cấu hình AutoFarm lúc này. Vui lòng thử lại sau.',
+    };
+  }
   const autoMs = u?.farm_auto_until ? new Date(u.farm_auto_until).getTime() : 0;
   const remainMs = Math.max(0, autoMs - Date.now());
   const enabled = Boolean(u?.autofarm_enabled);
@@ -1703,30 +1765,74 @@ export async function getAutoFarmSettings(userId) {
   };
 }
 
-export async function updateAutoFarmSettings(userId, { enabled, seedId, eggId } = {}) {
+export async function updateAutoFarmSettings(userId, { enabled, seedId, eggId } = {}, opts = {}) {
   const cleanId = sanitizeUserId(userId);
-  if (!cleanId || !supabase) {
+  const db = opts?.supabase || supabase;
+  if (!cleanId || !db) {
     return { success: false, title: 'Lỗi', description: 'Không thể cập nhật AutoFarm.' };
   }
+  const normEnabled = normalizeAutofarmBoolInput(enabled);
+  if (normEnabled === 'INVALID') {
+    return {
+      success: false,
+      title: 'Trạng thái không hợp lệ',
+      description: 'Giá trị `trang_thai` chỉ nhận `true` (Bật) hoặc `false` (Tắt).',
+    };
+  }
+  const cleanSeed = normalizeAutofarmSlotInput(seedId);
+  const cleanEgg = normalizeAutofarmSlotInput(eggId);
+
+  if (typeof normEnabled !== 'boolean' && cleanSeed === undefined && cleanEgg === undefined) {
+    return getAutoFarmSettings(cleanId, opts);
+  }
+
   return withFarmLock(cleanId, async () => {
     const patch = { updated_at: new Date().toISOString() };
-    if (typeof enabled === 'boolean') patch.autofarm_enabled = enabled;
-    if (seedId !== undefined) {
-      const s = seedId ? resolveSeedQuery(seedId) : null;
-      if (seedId && (!s || s.plot_type === 'linh_cac')) {
-        return { success: false, title: 'Giống không hợp lệ', description: 'Vui lòng chọn Hạt Giống thuộc khu Linh Điền.' };
+    if (typeof normEnabled === 'boolean') patch.autofarm_enabled = normEnabled;
+    if (cleanSeed !== undefined) {
+      if (cleanSeed === null) {
+        patch.autofarm_seed_id = null;
+      } else {
+        const s = resolveSeedQuery(cleanSeed);
+        if (!s || s.plot_type === 'linh_cac') {
+          return { success: false, title: 'Giống không hợp lệ', description: 'Vui lòng chọn Hạt Giống thuộc khu Linh Điền.' };
+        }
+        patch.autofarm_seed_id = s.seed_id;
       }
-      patch.autofarm_seed_id = s ? s.seed_id : null;
     }
-    if (eggId !== undefined) {
-      const e = eggId ? resolveSeedQuery(eggId) : null;
-      if (eggId && (!e || e.plot_type !== 'linh_cac')) {
-        return { success: false, title: 'Trứng không hợp lệ', description: 'Vui lòng chọn Trứng thuộc khu Linh Thú Các.' };
+    if (cleanEgg !== undefined) {
+      if (cleanEgg === null) {
+        patch.autofarm_egg_id = null;
+      } else {
+        const e = resolveSeedQuery(cleanEgg);
+        if (!e || e.plot_type !== 'linh_cac') {
+          return { success: false, title: 'Trứng không hợp lệ', description: 'Vui lòng chọn Trứng thuộc khu Linh Thú Các.' };
+        }
+        patch.autofarm_egg_id = e.seed_id;
       }
-      patch.autofarm_egg_id = e ? e.seed_id : null;
     }
-    const { error } = await supabase.from('users').update(patch).eq('user_id', cleanId);
+
+    const { data: existingUser, error: existErr } = await db
+      .from('users')
+      .select('user_id')
+      .eq('user_id', cleanId)
+      .maybeSingle();
+    if (existErr) {
+      return { success: false, title: 'Lỗi lưu cấu hình', description: existErr.message };
+    }
+    if (!existingUser) {
+      const initRes = await ensureUserInitializedWithClient(db, cleanId);
+      if (!initRes?.user) {
+        return {
+          success: false,
+          title: 'Lỗi khởi tạo hồ sơ',
+          description: 'Không thể khởi tạo hồ sơ tu sĩ để lưu cấu hình AutoFarm.',
+        };
+      }
+    }
+
+    const { error } = await db.from('users').update(patch).eq('user_id', cleanId);
     if (error) return { success: false, title: 'Lỗi lưu cấu hình', description: error.message };
-    return getAutoFarmSettings(cleanId);
+    return getAutoFarmSettings(cleanId, opts);
   });
 }

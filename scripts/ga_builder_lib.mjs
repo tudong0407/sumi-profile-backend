@@ -498,6 +498,28 @@ export class GraphBuilder {
   }
 }
 
+export const VALID_CONDITION_CHILD_TYPES = new Set([
+  'equal_to',
+  'not',
+  'greater_than',
+  'greater_than_equal_to',
+  'less_than',
+  'less_than_equal_to',
+  'contains',
+  'not_contains',
+  'starts_with',
+  'not_starts_with',
+  'ends_with',
+  'not_ends_with',
+  'matches_pattern',
+  'not_matches_pattern',
+  'array_contains',
+  'array_not_contain',
+  'time_before',
+  'time_after',
+  'else',
+]);
+
 export function validateRegexSafety(pattern) {
   const errs = [];
   if (typeof pattern !== 'string') return ['Pattern is not a string'];
@@ -610,6 +632,19 @@ export function validateGraph(elements, { forbidAdminOnSuMiCheck = false } = {})
     }
     if (n.type === 'conditionChild') {
       const cd = n.data?.data;
+      const inEdge = edges.find((e) => e.target === id);
+      const parentCondType = inEdge ? nodes.get(inEdge.source)?.data?.data?.condition_type : undefined;
+      const condKind = n.data?.node_options?.type;
+      const resolvedCondKind = (typeof parentCondType === 'string' && parentCondType)
+        ? parentCondType
+        : (typeof condKind === 'string' && condKind ? condKind : undefined);
+      if (!resolvedCondKind || resolvedCondKind === 'comparison') {
+        if (!cd || !cd.type || !VALID_CONDITION_CHILD_TYPES.has(cd.type)) {
+          errs.push(`Branch ${id}: invalid conditionChild operator type "${cd?.type ?? ''}"`);
+        }
+      } else if (resolvedCondKind === 'permissions' && cd?.type && !['has_one', 'all', 'else'].includes(cd.type)) {
+        errs.push(`Branch ${id}: invalid permissions conditionChild type "${cd.type}"`);
+      }
       if (cd && (cd.type === 'matches_pattern' || cd.type === 'not_matches_pattern')) {
         for (const rErr of validateRegexSafety(cd.comparison_value)) {
           errs.push(`Branch ${id}: ${rErr}`);

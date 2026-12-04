@@ -4868,7 +4868,8 @@ app.post('/api/use/item', requireBackendApiKey, requireUpdateAck, async (req, re
 
 app.get('/api/farm/autofarm/:userId', requireUpdateAck, async (req, res) => {
   try {
-    return respondSafe200(res, await getAutoFarmSettings(req.params.userId), 'AutoFarm');
+    const dbOpts = req.app?.locals?.supabase ? { supabase: req.app.locals.supabase } : undefined;
+    return respondSafe200(res, await getAutoFarmSettings(getCleanParam(req.params.userId), dbOpts), 'AutoFarm');
   } catch (err) {
     return respondSafe200(res, { success: false, message: err.message }, 'Lỗi AutoFarm');
   }
@@ -4877,12 +4878,18 @@ app.get('/api/farm/autofarm/:userId', requireUpdateAck, async (req, res) => {
 app.post('/api/farm/autofarm', requireBackendApiKey, requireUpdateAck, async (req, res) => {
   try {
     const b = req.body || {};
-    const enabled = b.enabled === true || b.enabled === 'true' ? true : (b.enabled === false || b.enabled === 'false' ? false : undefined);
-    return respondSafe200(res, await updateAutoFarmSettings(b.userId, {
-      enabled,
-      seedId: b.seedId !== undefined ? getCleanParam(b.seedId) : undefined,
-      eggId: b.eggId !== undefined ? getCleanParam(b.eggId) : undefined,
-    }), 'Cập Nhật AutoFarm');
+    const userId = getCleanParam(b.userId, b.user_id);
+    const rawToggle = typeof b.enabled === 'boolean'
+      ? b.enabled
+      : (b.enabled !== undefined && b.enabled !== null && typeof b.enabled !== 'string'
+          ? 'INVALID'
+          : (getCleanParam(b.enabled, b.trang_thai) ?? undefined));
+    const dbOpts = req.app?.locals?.supabase ? { supabase: req.app.locals.supabase } : undefined;
+    return respondSafe200(res, await updateAutoFarmSettings(userId, {
+      enabled: rawToggle,
+      seedId: getCleanParam(b.seedId, b.hat_giong) ?? undefined,
+      eggId: getCleanParam(b.eggId, b.trung) ?? undefined,
+    }, dbOpts), 'Cập Nhật AutoFarm');
   } catch (err) {
     return respondSafe200(res, { success: false, message: err.message }, 'Lỗi AutoFarm');
   }

@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import LZString from 'lz-string';
 import {
   GraphBuilder,
+  SUMI_BACKEND_BASE,
   cdpEval,
   deployViaCDP,
   validateGraph,
@@ -771,7 +772,7 @@ function buildUseCommand() {
   return { name: 'use', kind: 'slash', groupId: PROFILE_GROUP_ID, enabled: true, elements: gb.elements() };
 }
 
-function buildAutofarmCommand() {
+export function buildAutofarmCommand() {
   const gb = new V19GraphBuilder();
   const root = gb.rootSlash('autofarm', 'Cấu hình tự động trồng lại hạt giống & trứng sau thu hoạch (/autofarm)', { ephemeral: false });
   gb.errorHandlerWait();
@@ -780,41 +781,30 @@ function buildAutofarmCommand() {
     choices: ['true', 'false'],
     x: 420, y: -40,
   });
-  gb.option('hat_giong', 'string', 'Hạt giống Linh Điền mặc định', {
+  gb.option('hat_giong', 'string', 'Hạt giống Linh Điền mặc định (clear = Xóa lựa chọn / Không gieo ô này)', {
     required: false,
-    choices: ['seed_linh_thao', 'seed_tien_thao', 'seed_than_moc'],
+    choices: ['seed_linh_thao', 'seed_tien_thao', 'seed_than_moc', 'clear'],
     x: 420, y: 60,
   });
-  gb.option('trung', 'string', 'Trứng Linh Các mặc định', {
+  gb.option('trung', 'string', 'Trứng Linh Các mặc định (clear = Xóa lựa chọn / Không gieo ô này)', {
     required: false,
-    choices: ['egg_linh_thu', 'egg_tien_thu', 'egg_than_thu'],
+    choices: ['egg_linh_thu', 'egg_tien_thu', 'egg_than_thu', 'clear'],
     x: 420, y: 160,
   });
 
-  const { condId: afCond, yes: afYes, no: afNo } = gb.cmp('af_has_param', '{option_trang_thai}{option_hat_giong}{option_trung}', '', 'not_equal_to', {}, { x: 0, y: 120 });
-  gb.link(root, afCond);
-
-  const setApi = apiAction(gb, 'af_set_api', 'af_res', 'POST', `${BACKEND_BASE}/api/farm/autofarm`, JSON.stringify({
+  const setApi = apiAction(gb, 'af_set_api', 'af_res', 'POST', `${SUMI_BACKEND_BASE}/api/farm/autofarm`, JSON.stringify({
     userId: '{user_id}', enabled: '{option_trang_thai}', seedId: '{option_hat_giong}', eggId: '{option_trung}',
-  }), { x: -220, y: 260 });
+  }), { x: 0, y: 140 });
   const setMsg = embedMsg(gb, 'af_set_msg', {
     title: '{af_res.response.title}',
     description: '{af_res.response.description}',
     color: '#10b981',
-  }, { x: -220, y: 460 });
-  gb.chain([afYes, setApi]);
-  const noAckAs = attachUpdateAckBranch(gb, 'af_s', setApi, 'af_res', { x: -220, y: 360 });
-  gb.link(noAckAs, setMsg);
+    target: { reply: true },
+  }, { x: 0, y: 400 });
 
-  const getApi = apiAction(gb, 'af_get_api', 'af_view', 'GET', `${BACKEND_BASE}/api/farm/autofarm/{user_id}`, '', { x: 220, y: 260 });
-  const getMsg = embedMsg(gb, 'af_get_msg', {
-    title: '{af_view.response.title}',
-    description: '{af_view.response.description}',
-    color: '#10b981',
-  }, { x: 220, y: 460 });
-  gb.chain([afNo, getApi]);
-  const noAckAg = attachUpdateAckBranch(gb, 'af_g', getApi, 'af_view', { x: 220, y: 360 });
-  gb.link(noAckAg, getMsg);
+  gb.link(root, setApi);
+  const noAckAs = attachUpdateAckBranch(gb, 'af_s', setApi, 'af_res', { x: 0, y: 260 });
+  gb.link(noAckAs, setMsg);
 
   return { name: 'autofarm', kind: 'slash', groupId: PROFILE_GROUP_ID, enabled: true, elements: gb.elements() };
 }
