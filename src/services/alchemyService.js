@@ -11,6 +11,7 @@
  */
 
 import { supabase as _supabase } from '../config/supabase.js';
+import { withGlobalUserLock } from '../utils/userMutex.js';
 let supabase = _supabase;
 import { em, uiEm, farmEmoji } from '../config/emojiHelper.js';
 import {
@@ -75,7 +76,6 @@ import {
   alchemyIcon,
 } from '../data/v161AlchemyCatalog.js';
 
-const alchemyLocks = new Map();
 let dmAlchemyQueue = Promise.resolve();
 
 // In-memory store cho unit test offline (khi supabase === null)
@@ -149,18 +149,7 @@ async function grantInventoryItem(userId, itemId, qty, itemCategory = 'consumabl
 }
 
 async function withAlchemyLock(userId, fn) {
-  const prev = alchemyLocks.get(userId) || Promise.resolve();
-  let release;
-  const current = new Promise((res) => { release = res; });
-  const queued = prev.then(() => current);
-  alchemyLocks.set(userId, queued);
-  await prev;
-  try {
-    return await fn();
-  } finally {
-    release();
-    if (alchemyLocks.get(userId) === queued) alchemyLocks.delete(userId);
-  }
+  return withGlobalUserLock(userId || 'global', fn);
 }
 
 function formatDurationShort(ms) {

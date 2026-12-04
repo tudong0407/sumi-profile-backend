@@ -12,6 +12,7 @@
 
 import { supabase as _supabase } from '../config/supabase.js';
 let supabase = _supabase;
+import { withGlobalUserLock } from '../utils/userMutex.js';
 import {
   PUBLIC_BASE_URL,
   PET_BY_TYPE,
@@ -85,7 +86,6 @@ export const EVOLUTION_LT_TIERS = [
 
 export const EVOLUTION_TIER_BY_KEY = Object.fromEntries(EVOLUTION_LT_TIERS.map((t) => [String(t.tier), t]));
 
-const evoLocks = new Map();
 const memEvoStore = {
   users: new Map(),
   pets: new Map(),
@@ -198,18 +198,7 @@ function isNormalMythicDomain(row) {
 }
 
 async function withEvoLock(userId, fn) {
-  const prev = evoLocks.get(userId) || Promise.resolve();
-  let release;
-  const cur = new Promise((r) => { release = r; });
-  const queued = prev.then(() => cur);
-  evoLocks.set(userId, queued);
-  await prev;
-  try {
-    return await fn();
-  } finally {
-    release();
-    if (evoLocks.get(userId) === queued) evoLocks.delete(userId);
-  }
+  return withGlobalUserLock(userId || 'global', fn);
 }
 
 export function resolveEvolutionLtTier(rawTierOrLt = 5) {
@@ -263,7 +252,7 @@ async function loadEvolutionContext(cleanId, options = {}) {
       inv,
       loadouts,
       loadoutWeaponIds,
-      busyAssets: busyAssets || { isExploring: false, busyPetIds: new Set(), busyItemIds: new Set(), busyDomainIds: new Set() },
+      busyAssets: busyAssets || { isExploring: false, busyPetId: null, busyPetType: null, busyEquipIds: new Set(), busyDomainIds: new Set() },
     };
   }
   const loadouts = memEvoStore.loadouts.get(cleanId) || [];
@@ -275,7 +264,7 @@ async function loadEvolutionContext(cleanId, options = {}) {
     inv: memEvoStore.inventory.get(cleanId) || {},
     loadouts,
     loadoutWeaponIds: new Set(loadouts.map((l) => l?.weapon_id).filter(Boolean).map(String)),
-    busyAssets: { isExploring: false, busyPetIds: new Set(), busyItemIds: new Set(), busyDomainIds: new Set() },
+    busyAssets: { isExploring: false, busyPetId: null, busyPetType: null, busyEquipIds: new Set(), busyDomainIds: new Set() },
   };
 }
 
@@ -337,7 +326,7 @@ export async function getEvolutionHub(userId, options = {}) {
     isNormalMythicPet(p)
     && !p.is_active
     && p.status === 'ready'
-    && !(busyAssets?.isExploring && busyAssets.busyPetIds?.has(String(p.pet_id)) && Number(p.quantity || 1) <= 1)
+    && !(busyAssets?.isExploring && busyAssets.busyPetId != null && String(p.pet_id) === String(busyAssets.busyPetId) && Number(p.quantity || 1) <= 1)
     && !(totalOwnedPetRows <= 1 && Number(p.quantity || 1) <= 1)
   ));
   const sacrificeItemPool = items.filter((it) => {
@@ -346,7 +335,7 @@ export async function getEvolutionHub(userId, options = {}) {
     const isEq = Boolean(it.equipped_to_pet || it.slot);
     if (isEq && qty <= 1) return false;
     if (loadoutWeaponIds?.has(String(it.item_id)) && qty <= 1) return false;
-    if (busyAssets?.isExploring && busyAssets.busyItemIds?.has(it.item_id) && qty <= 1) return false;
+    if (busyAssets?.isExploring && busyAssets.busyEquipIds?.has(it.item_id) && qty <= 1) return false;
     return true;
   });
   const spareMythicWeapons = items.filter((it) => {
@@ -357,7 +346,7 @@ export async function getEvolutionHub(userId, options = {}) {
     const isEq = Boolean(it.equipped_to_pet || it.slot);
     if (isEq && qty <= 1) return false;
     if (loadoutWeaponIds?.has(String(it.item_id)) && qty <= 1) return false;
-    if (busyAssets?.isExploring && busyAssets.busyItemIds?.has(it.item_id) && qty <= 1) return false;
+    if (busyAssets?.isExploring && busyAssets.busyEquipIds?.has(it.item_id) && qty <= 1) return false;
     return true;
   });
   const sacrificeDomainPool = domains.filter((d) => {
@@ -888,7 +877,7 @@ export async function craftEvoCrystal(userId, options = {}) {
         }, { defaultTitle: craftErrTitle });
       }
       const qty = Math.max(1, Number(target.quantity || 1));
-      if (target.status === 'exploring' || target.status === 'injured' || (busyAssets?.isExploring && busyAssets.busyPetIds?.has(String(target.pet_id)) && qty <= 1)) {
+      if (target.status === 'exploring' || target.status === 'injured' || (busyAssets?.isExploring && busyAssets.busyPetId != null && String(target.pet_id) === String(busyAssets.busyPetId) && qty <= 1)) {
         return withEvolutionBotGhostContract({
           success: false,
           status: 200,
@@ -945,7 +934,7 @@ export async function craftEvoCrystal(userId, options = {}) {
           message: `Pháp Bảo **${matched.name}** hiện đang được trang bị! Hãy tháo ra bằng \`/unequip loai:item ma_id:${target.item_id}\` trước khi dùng chế tạo.`,
         }, { defaultTitle: craftErrTitle });
       }
-      if (busyAssets?.isExploring && busyAssets.busyItemIds?.has(target.item_id) && qty <= 1) {
+      if (busyAssets?.isExploring && busyAssets.busyEquipIds?.has(target.item_id) && qty <= 1) {
         return withEvolutionBotGhostContract({
           success: false,
           status: 200,
@@ -1243,7 +1232,7 @@ function findSpareMythicWeaponSacrifice(items, busyAssets, { excludeRowId = null
     const isEquipped = Boolean(it.equipped_to_pet || it.slot);
     if (isEquipped && qty <= 1) return false;
     if (loadoutWeaponIds?.has(String(it.item_id)) && qty <= 1) return false;
-    if (busyAssets?.isExploring && busyAssets.busyItemIds?.has(it.item_id) && qty <= 1) return false;
+    if (busyAssets?.isExploring && busyAssets.busyEquipIds?.has(it.item_id) && qty <= 1) return false;
     return true;
   });
 
@@ -1441,7 +1430,7 @@ export async function evolveWeapon(userId, itemIdOrOpts, maybeOpts = {}) {
         message: 'Pháp Bảo Độc Nhất phải có số lượng duy nhất (`quantity = 1`) mới có thể Tiến Hóa Chân Thần!',
       }, { defaultTitle: errTitle });
     }
-    if (busyAssets?.isExploring && busyAssets.busyItemIds?.has(target.item_id) && qty <= 1) {
+    if (busyAssets?.isExploring && busyAssets.busyEquipIds?.has(target.item_id) && qty <= 1) {
       return withEvolutionBotGhostContract({
         success: false,
         status: 200,

@@ -6,6 +6,7 @@
  */
 
 import { supabase as _supabase } from '../config/supabase.js';
+import { withGlobalUserLock } from '../utils/userMutex.js';
 let supabase = _supabase;
 import { LATEST_VERSION, getChangelogPayload, getUpdateAckReward, getUpdateAckBundle } from '../data/changelogs.js';
 import { em, farmEmoji } from '../config/emojiHelper.js';
@@ -50,19 +51,9 @@ export function __getUpdateGateTestState(userId) {
 
 const ackVersionCache = new Map();
 const MAX_ACK_CACHE = 2000;
-const ackLocks = new Map();
 
 async function withAckLock(userId, fn) {
-  const prev = ackLocks.get(userId) || Promise.resolve();
-  let release;
-  const cur = new Promise((res) => { release = res; });
-  ackLocks.set(userId, prev.then(() => cur));
-  await prev;
-  try {
-    return await fn();
-  } finally {
-    release();
-  }
+  return withGlobalUserLock(userId || 'global', fn);
 }
 
 function setAckCache(userId, version) {

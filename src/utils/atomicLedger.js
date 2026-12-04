@@ -1,0 +1,167 @@
+/**
+ * src/utils/atomicLedger.js
+ * Atomic Supabase RPC helpers for Linh Thạch and user_inventory quantity updates,
+ * with clean fallback for minimal test Supabase mocks without `.rpc()`.
+ */
+
+import { supabase as defaultSupabase } from '../config/supabase.js';
+
+export async function adjustUserLinhThachAtomic(userId, delta, options = {}) {
+  const client = options.client !== undefined ? options.client : defaultSupabase;
+  const cleanId = String(userId || '').trim();
+  const safeDelta = Math.trunc(Number(delta));
+
+  if (!cleanId || !Number.isSafeInteger(safeDelta)) {
+    return { ok: false, newBalance: null, error: 'INVALID_INPUT' };
+  }
+  if (!client) {
+    return { ok: false, newBalance: null, error: 'DB_UNAVAILABLE' };
+  }
+
+  if (typeof client.rpc === 'function') {
+    const { data, error } = await client.rpc('rpc_adjust_user_lt', {
+      p_user_id: cleanId,
+      p_delta: safeDelta,
+    });
+    if (error) {
+      return { ok: false, newBalance: null, error: error.message || 'RPC_ERROR' };
+    }
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row) {
+      return { ok: false, newBalance: null, error: 'EMPTY_RPC_RESPONSE' };
+    }
+    return {
+      ok: Boolean(row.ok),
+      newBalance: row.new_balance !== null && row.new_balance !== undefined ? Number(row.new_balance) : null,
+      error: row.error || null,
+    };
+  }
+
+  // Fallback for minimal mock Supabase clients without `.rpc()`
+  const { data: userRow, error: readErr } = await client
+    .from('users')
+    .select('linh_thach')
+    .eq('user_id', cleanId)
+    .maybeSingle();
+
+  if (readErr) {
+    return { ok: false, newBalance: null, error: readErr.message || 'READ_ERROR' };
+  }
+  if (!userRow) {
+    return { ok: false, newBalance: null, error: 'USER_NOT_FOUND' };
+  }
+
+  const cur = Number(userRow.linh_thach || 0);
+  const next = cur + safeDelta;
+  if (safeDelta < 0 && next < 0) {
+    return { ok: false, newBalance: cur, error: 'INSUFFICIENT_LT' };
+  }
+
+  const { error: updErr } = await client
+    .from('users')
+    .update({ linh_thach: next, updated_at: new Date().toISOString() })
+    .eq('user_id', cleanId);
+
+  if (updErr) {
+    return { ok: false, newBalance: null, error: updErr.message || 'UPDATE_ERROR' };
+  }
+  return { ok: true, newBalance: next, error: null };
+}
+
+export async function adjustInventoryQtyAtomic(userId, itemId, category = 'consumable', delta, maxStack = null, options = {}) {
+  const client = options.client !== undefined ? options.client : defaultSupabase;
+  const cleanId = String(userId || '').trim();
+  const cleanItemId = String(itemId || '').trim();
+  const cleanCat = String(category || 'consumable').trim() || 'consumable';
+  const safeDelta = Math.trunc(Number(delta));
+  const safeMaxStack = maxStack !== null && maxStack !== undefined ? Math.trunc(Number(maxStack)) : null;
+
+  if (!cleanId || !cleanItemId || !Number.isSafeInteger(safeDelta)) {
+    return { ok: false, newQty: 0, error: 'INVALID_INPUT' };
+  }
+  if (!client) {
+    return { ok: false, newQty: 0, error: 'DB_UNAVAILABLE' };
+  }
+
+  if (typeof client.rpc === 'function') {
+    const { data, error } = await client.rpc('rpc_adjust_inventory_qty', {
+      p_user_id: cleanId,
+      p_item_id: cleanItemId,
+      p_item_category: cleanCat,
+      p_delta: safeDelta,
+      p_max_stack: safeMaxStack,
+    });
+    if (error) {
+      return { ok: false, newQty: 0, error: error.message || 'RPC_ERROR' };
+    }
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row) {
+      return { ok: false, newQty: 0, error: 'EMPTY_RPC_RESPONSE' };
+    }
+    return {
+      ok: Boolean(row.ok),
+      newQty: row.new_qty !== null && row.new_qty !== undefined ? Number(row.new_qty) : 0,
+      error: row.error || null,
+    };
+  }
+
+  // Fallback for minimal mock Supabase clients without `.rpc()`
+  const { data: existing, error: readErr } = await client
+    .from('user_inventory')
+    .select('quantity')
+    .eq('user_id', cleanId)
+    .eq('item_id', cleanItemId)
+    .maybeSingle();
+
+  if (readErr) {
+    return { ok: false, newQty: 0, error: readErr.message || 'READ_ERROR' };
+  }
+
+  const curQty = Number(existing?.quantity || 0);
+  const nextQty = curQty + safeDelta;
+
+  if (nextQty < 0) {
+    return { ok: false, newQty: curQty, error: 'INSUFFICIENT_QTY' };
+  }
+  if (safeDelta > 0 && safeMaxStack !== null && nextQty > safeMaxStack) {
+    return { ok: false, newQty: curQty, error: 'EXCEEDS_MAX_STACK' };
+  }
+
+  if (existing) {
+    if (nextQty <= 0) {
+      const { error: delErr } = await client
+        .from('user_inventory')
+        .delete()
+        .eq('user_id', cleanId)
+        .eq('item_id', cleanItemId);
+      if (delErr) {
+        return { ok: false, newQty: curQty, error: delErr.message || 'DELETE_ERROR' };
+      }
+      return { ok: true, newQty: 0, error: null };
+    }
+    const { error: updErr } = await client
+      .from('user_inventory')
+      .update({ quantity: nextQty, item_category: cleanCat, updated_at: new Date().toISOString() })
+      .eq('user_id', cleanId)
+      .eq('item_id', cleanItemId);
+    if (updErr) {
+      return { ok: false, newQty: curQty, error: updErr.message || 'UPDATE_ERROR' };
+    }
+    return { ok: true, newQty: nextQty, error: null };
+  }
+
+  if (nextQty <= 0) {
+    return { ok: true, newQty: 0, error: null };
+  }
+
+  const { error: insErr } = await client.from('user_inventory').insert({
+    user_id: cleanId,
+    item_id: cleanItemId,
+    item_category: cleanCat,
+    quantity: nextQty,
+  });
+  if (insErr) {
+    return { ok: false, newQty: 0, error: insErr.message || 'INSERT_ERROR' };
+  }
+  return { ok: true, newQty: nextQty, error: null };
+}

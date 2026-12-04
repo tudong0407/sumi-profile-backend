@@ -14,6 +14,8 @@
 import crypto from 'node:crypto';
 import { supabase as _supabase } from '../config/supabase.js';
 let supabase = _supabase;
+import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
+import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 
 import {
   PET_CATALOG,
@@ -112,21 +114,8 @@ async function invalidateDungeonCacheSafe(userId) {
   }
 }
 
-const quanliLocks = new Map();
 async function withQuanliLock(userId, fn) {
-  const key = String(userId || 'global');
-  const prev = quanliLocks.get(key) || Promise.resolve();
-  let release;
-  const cur = new Promise((r) => { release = r; });
-  const queued = prev.then(() => cur);
-  quanliLocks.set(key, queued);
-  await prev;
-  try {
-    return await fn();
-  } finally {
-    release();
-    if (quanliLocks.get(key) === queued) quanliLocks.delete(key);
-  }
+  return withGlobalUserLock(String(userId || 'global'), fn);
 }
 
 // =========================================================================
@@ -248,6 +237,7 @@ export function __seedQuanliTestUser(userId, data = {}) {
           affection_tier: Number(p.affection_tier ?? 0),
           discontent: Number(p.discontent ?? 0),
           wallet_lt: Number(p.wallet_lt ?? 0),
+          grace_free_lt: Number(p.grace_free_lt ?? (p.last_deposit_at ? (p.wallet_lt ?? 0) : 0)),
           auto_allowance_mode: p.auto_allowance_mode || 'off',
           auto_allowance_daily: Number(p.auto_allowance_daily ?? 0),
           auto_allowance_last_date: p.auto_allowance_last_date || null,
@@ -387,8 +377,7 @@ function getShopCfgSafe() {
 export function computeDiscontentPenaltyPct(rawDiscontent, pet = null, userLevel = 100, isFrozen = false) {
   if (isFrozen) return 0;
   let d = Math.min(100, Math.max(0, Number(rawDiscontent) || 0));
-  const rk = String(pet?.rarity_key || '').trim().toLowerCase();
-  if ((Number(userLevel) || 1) < NEWBIE_SHIELD_MAX_LEVEL || rk === 'common') {
+  if ((Number(userLevel) || 1) < NEWBIE_SHIELD_MAX_LEVEL) {
     d = Math.min(NEWBIE_SHIELD_CAP_DISCONTENT, d);
   }
   for (const tier of DISCONTENT_PENALTY_THRESHOLDS) {
@@ -399,8 +388,7 @@ export function computeDiscontentPenaltyPct(rawDiscontent, pet = null, userLevel
 
 export function resolveEffectiveDiscontent(rawDiscontent, pet = null, userLevel = 100) {
   const d = Math.min(100, Math.max(0, Math.round(Number(rawDiscontent) || 0)));
-  const rk = String(pet?.rarity_key || '').trim().toLowerCase();
-  const isNewbieShielded = (Number(userLevel) || 1) < NEWBIE_SHIELD_MAX_LEVEL || rk === 'common';
+  const isNewbieShielded = (Number(userLevel) || 1) < NEWBIE_SHIELD_MAX_LEVEL;
   return {
     effectiveDiscontent: isNewbieShielded ? Math.min(NEWBIE_SHIELD_CAP_DISCONTENT, d) : d,
     rawDiscontent: d,
@@ -1390,14 +1378,14 @@ export async function unlockShopSlot(userId, slotIndex = null, chosenShopType = 
       };
     }
 
-    const nextBal = Number(user.linh_thach || 0) - spec.cost_lt;
-    const { error: uErr } = await supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', uid);
-    if (uErr) {
+    const ltRes = await adjustUserLinhThachAtomic(uid, -spec.cost_lt);
+    if (!ltRes.ok) {
       return { success: false, status: 200, error: 'UNLOCK_SHOP_FAILED', message: 'Không thể trừ Linh Thạch khi khai trương ô quán.' };
     }
+    const nextBal = ltRes.newBalance !== null ? Number(ltRes.newBalance) : (Number(user.linh_thach || 0) - spec.cost_lt);
     const { data: inserted, error: insErr } = await supabase.from('user_shops').insert(newShopRow).select('*').single();
     if (insErr) {
-      await supabase.from('users').update({ linh_thach: Number(user.linh_thach || 0), updated_at: nowIso }).eq('user_id', uid).catch(() => {});
+      await adjustUserLinhThachAtomic(uid, spec.cost_lt).catch(() => {});
       return { success: false, status: 200, error: 'UNLOCK_SHOP_FAILED', message: 'Không thể khai trương ô quán mới.' };
     }
     return {
@@ -1609,11 +1597,11 @@ export async function upgradeShopAxis(userId, shopOrSlot, axisKey = 'eff', steps
       user.linh_thach = nextBal;
       shop[axisMeta.field] = newLv;
     } else {
-      const { error: uErr } = await supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', uid);
-      if (uErr) return { success: false, status: 200, error: 'UPGRADE_SHOP_FAILED', message: 'Không thể trừ Linh Thạch khi nâng cấp quán.' };
+      const ltRes = await adjustUserLinhThachAtomic(uid, -totalCost);
+      if (!ltRes.ok) return { success: false, status: 200, error: 'UPGRADE_SHOP_FAILED', message: 'Không thể trừ Linh Thạch khi nâng cấp quán.' };
       const { error: sErr } = await supabase.from('user_shops').update({ [axisMeta.field]: newLv }).eq('shop_id', shop.shop_id);
       if (sErr) {
-        await supabase.from('users').update({ linh_thach: Number(user.linh_thach || 0), updated_at: nowIso }).eq('user_id', uid).catch(() => {});
+        await adjustUserLinhThachAtomic(uid, totalCost).catch(() => {});
         return { success: false, status: 200, error: 'UPGRADE_SHOP_FAILED', message: 'Không thể cập nhật cấp độ quán.' };
       }
       shop[axisMeta.field] = newLv;
@@ -1703,8 +1691,8 @@ export async function switchShopType(userId, shopOrSlot, newShopType, options = 
       profile.free_switch_used = true;
     } else {
       if (costLt > 0) {
-        const { error: uErr } = await supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', uid);
-        if (uErr) return { success: false, status: 200, error: 'SWITCH_SHOP_FAILED', message: 'Không thể trừ Linh Thạch khi cải tạo quán.' };
+        const ltRes = await adjustUserLinhThachAtomic(uid, -costLt);
+        if (!ltRes.ok) return { success: false, status: 200, error: 'SWITCH_SHOP_FAILED', message: 'Không thể trừ Linh Thạch khi cải tạo quán.' };
       }
       const { error: sErr } = await supabase.from('user_shops').update({
         shop_type: targetMeta.shop_id,
@@ -1715,7 +1703,7 @@ export async function switchShopType(userId, shopOrSlot, newShopType, options = 
       }).eq('shop_id', shop.shop_id);
       if (sErr) {
         if (costLt > 0) {
-          await supabase.from('users').update({ linh_thach: Number(user.linh_thach || 0), updated_at: nowIso }).eq('user_id', uid).catch(() => {});
+          await adjustUserLinhThachAtomic(uid, costLt).catch(() => {});
         }
         return { success: false, status: 200, error: 'SWITCH_SHOP_FAILED', message: 'Không thể cập nhật loại quán mới.' };
       }
@@ -1871,11 +1859,8 @@ export async function supplyShop(userId, shopOrSlot, tier = 1, paymentMethod = '
         if (eErr) return { success: false, status: 200, error: 'SUPPLY_SHOP_FAILED', message: 'Không thể trừ Linh Quả khi tiếp tế.' };
       }
       if (payOpt.item_id) {
-        const { data: inv, error: invReadErr } = await supabase.from('user_inventory').select('quantity').eq('user_id', uid).eq('item_id', payOpt.item_id).maybeSingle();
-        if (invReadErr) return { success: false, status: 200, error: 'SUPPLY_SHOP_FAILED', message: 'Không thể kiểm tra kho đan dược.' };
-        const nextQty = Math.max(0, Number(inv?.quantity || 0) - payOpt.item_qty);
-        const { error: invWriteErr } = await supabase.from('user_inventory').update({ quantity: nextQty }).eq('user_id', uid).eq('item_id', payOpt.item_id);
-        if (invWriteErr) return { success: false, status: 200, error: 'SUPPLY_SHOP_FAILED', message: 'Không thể trừ đan dược khi tiếp tế.' };
+        const invRes = await adjustInventoryQtyAtomic(uid, payOpt.item_id, 'consumable', -payOpt.item_qty);
+        if (!invRes.ok) return { success: false, status: 200, error: 'SUPPLY_SHOP_FAILED', message: 'Không thể trừ đan dược khi tiếp tế.' };
       }
       const { error: sErr } = await supabase.from('user_shops').update({ supply_tier: supplyMeta.tier, supply_expires_at: expIso }).eq('shop_id', shop.shop_id);
       if (sErr) return { success: false, status: 200, error: 'SUPPLY_SHOP_FAILED', message: 'Không thể kích hoạt tiếp tế cho quán.' };
@@ -1981,12 +1966,13 @@ export async function grantLockedPetWalletLt(userId, amountLt, options = {}) {
 
 export async function depositPetWallet(userId, amountLt, petId = null, options = {}) {
   const uid = sanitizeUserId(userId);
-  const amt = Math.floor(Number(amountLt) || 0);
-  if (!uid || amt <= 0) {
-    return { success: false, status: 200, error: 'INVALID_AMOUNT', message: 'Số Linh Thạch nạp ví bé phải lớn hơn 0.' };
+  const amt = parsePositiveSafeInt(amountLt);
+  if (!uid || amt === null) {
+    return { success: false, status: 400, error: 'INVALID_AMOUNT', message: 'Số Linh Thạch nạp ví bé phải là số nguyên dương hợp lệ.' };
   }
 
   return withQuanliLock(uid, async () => {
+    const now = options.now instanceof Date ? options.now : new Date();
     const user = await loadUserRow(uid);
     if (!user) return { success: false, status: 200, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ.' };
     const pets = await loadUserPets(uid);
@@ -2000,9 +1986,12 @@ export async function depositPetWallet(userId, amountLt, petId = null, options =
       if (Number(user.linh_thach || 0) < amt) {
         return { success: false, status: 200, error: 'INSUFFICIENT_USER_LT', message: `Không đủ Linh Thạch (${Number(user.linh_thach || 0).toLocaleString('vi-VN')} < ${amt.toLocaleString('vi-VN')}).` };
       }
+      const prevDepMs = pet.last_deposit_at ? new Date(pet.last_deposit_at).getTime() : 0;
+      const inGrace = prevDepMs > 0 && (now.getTime() - prevDepMs) <= GRACE_WITHDRAW_MS;
       user.linh_thach = Number(user.linh_thach || 0) - amt;
       pet.wallet_lt = Number(pet.wallet_lt || 0) + amt;
-      pet.last_deposit_at = (options.now instanceof Date ? options.now : new Date()).toISOString();
+      pet.grace_free_lt = inGrace ? (Number(pet.grace_free_lt || 0) + amt) : amt;
+      pet.last_deposit_at = now.toISOString();
       await invalidateDungeonCacheSafe(uid);
       return {
         success: true,
@@ -2012,6 +2001,7 @@ export async function depositPetWallet(userId, amountLt, petId = null, options =
         amount_lt: amt,
         user_linh_thach: user.linh_thach,
         pet_wallet_lt: pet.wallet_lt,
+        grace_free_lt: pet.grace_free_lt,
         message: `${em('pet_wallet_pouch', em('su_linhthach'))} Đã nạp **+${amt.toLocaleString('vi-VN')} LT** vào ví tiêu vặt của **${pet.pet_name}** (Số dư ví bé: **${pet.wallet_lt.toLocaleString('vi-VN')} LT**).`,
       };
     }
@@ -2042,6 +2032,7 @@ export async function depositPetWallet(userId, amountLt, petId = null, options =
       amount_lt: amt,
       user_linh_thach: Number(rpcRes.user_linh_thach || 0),
       pet_wallet_lt: Number(rpcRes.pet_wallet_lt || 0),
+      grace_free_lt: Number(rpcRes.grace_free_lt ?? 0),
       message: `${em('pet_wallet_pouch', em('su_linhthach'))} Đã nạp **+${amt.toLocaleString('vi-VN')} LT** vào ví tiêu vặt của **${pet.pet_name}** (Số dư ví bé: **${Number(rpcRes.pet_wallet_lt || 0).toLocaleString('vi-VN')} LT**).`,
     };
   });
@@ -2049,9 +2040,9 @@ export async function depositPetWallet(userId, amountLt, petId = null, options =
 
 export async function withdrawPetWallet(userId, amountLt, petId = null, options = {}) {
   const uid = sanitizeUserId(userId);
-  const amt = Math.floor(Number(amountLt) || 0);
-  if (!uid || amt <= 0) {
-    return { success: false, status: 200, error: 'INVALID_AMOUNT', message: 'Số Linh Thạch rút phải lớn hơn 0.' };
+  const amt = parsePositiveSafeInt(amountLt);
+  if (!uid || amt === null) {
+    return { success: false, status: 400, error: 'INVALID_AMOUNT', message: 'Số Linh Thạch rút phải là số nguyên dương hợp lệ.' };
   }
 
   return withQuanliLock(uid, async () => {
@@ -2081,7 +2072,18 @@ export async function withdrawPetWallet(userId, amountLt, petId = null, options 
     }
 
     const lastDepMs = pet.last_deposit_at ? new Date(pet.last_deposit_at).getTime() : 0;
-    const isGraceFree = lastDepMs > 0 && (now.getTime() - lastDepMs) <= GRACE_WITHDRAW_MS;
+    const inGraceWindow = lastDepMs > 0 && (now.getTime() - lastDepMs) <= GRACE_WITHDRAW_MS;
+    const graceFreeLt = Math.max(0, Number(pet.grace_free_lt ?? 0));
+    const isGraceFree = inGraceWindow && graceFreeLt >= amt;
+    if (inGraceWindow && !isGraceFree && !options.bypass24hDelay) {
+      return {
+        success: false,
+        status: 200,
+        error: 'GRACE_FREE_LIMIT_EXCEEDED',
+        grace_free_lt: graceFreeLt,
+        message: `Trong 10 phút hoàn miễn phí chỉ rút tối đa số vừa nạp (**${graceFreeLt.toLocaleString('vi-VN')} LT**)! Phần số dư cũ cần chờ đủ **24 giờ** và áp dụng quy tắc rút khẩn (-5% thuế).`,
+      };
+    }
     const mode = isGraceFree ? 'withdraw_free' : 'withdraw_emergency';
 
     if (!isGraceFree) {
@@ -2123,7 +2125,12 @@ export async function withdrawPetWallet(userId, amountLt, petId = null, options 
       const net = amt - fee;
       pet.wallet_lt = walletLt - amt;
       user.linh_thach = Number(user.linh_thach || 0) + net;
-      if (mode === 'withdraw_emergency') pet.last_withdraw_at = now.toISOString();
+      if (mode === 'withdraw_free') {
+        pet.grace_free_lt = Math.max(0, graceFreeLt - amt);
+      } else {
+        pet.grace_free_lt = Math.min(graceFreeLt, pet.wallet_lt);
+        pet.last_withdraw_at = now.toISOString();
+      }
       await invalidateDungeonCacheSafe(uid);
       return {
         success: true,
@@ -2133,6 +2140,7 @@ export async function withdrawPetWallet(userId, amountLt, petId = null, options 
         fee_lt: fee,
         net_lt: net,
         pet_wallet_lt: pet.wallet_lt,
+        grace_free_lt: pet.grace_free_lt,
         locked_pet_wallet_lt: Number(profile.locked_pet_wallet_lt || 0),
         user_linh_thach: user.linh_thach,
         message: `${em('pet_wallet_pouch', em('su_linhthach'))} Rút ${isGraceFree ? 'nhầm miễn phí' : 'khẩn cấp (-5% thuế)'} thành công **+${net.toLocaleString('vi-VN')} LT** về ví chính *(phí: ${fee.toLocaleString('vi-VN')} LT)*.`,
@@ -2157,6 +2165,7 @@ export async function withdrawPetWallet(userId, amountLt, petId = null, options 
       fee_lt: Number(rpcRes.fee_lt || 0),
       net_lt: Number(rpcRes.net_lt || amt),
       pet_wallet_lt: Number(rpcRes.pet_wallet_lt || 0),
+      grace_free_lt: Number(rpcRes.grace_free_lt ?? 0),
       locked_pet_wallet_lt: Number(profile.locked_pet_wallet_lt || 0),
       user_linh_thach: Number(rpcRes.user_linh_thach || 0),
       message: `${em('pet_wallet_pouch', em('su_linhthach'))} Rút ${isGraceFree ? 'nhầm miễn phí' : 'khẩn cấp (-5% thuế)'} thành công **+${Number(rpcRes.net_lt || amt).toLocaleString('vi-VN')} LT** về ví chính *(phí: ${Number(rpcRes.fee_lt || 0).toLocaleString('vi-VN')} LT)*.`,
@@ -2204,11 +2213,11 @@ export async function emergencyReliefDiscontent(userId, petId = null, options = 
       user.linh_thach = nextBal;
       pet.discontent = nextDiscontent;
     } else {
-      const { error: uErr } = await supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', uid);
-      if (uErr) return { success: false, status: 200, error: 'RELIEF_FAILED', message: 'Không thể trừ Linh Thạch khi bồi thường khẩn.' };
+      const ltRes = await adjustUserLinhThachAtomic(uid, -reliefCost);
+      if (!ltRes.ok) return { success: false, status: 200, error: 'RELIEF_FAILED', message: 'Không thể trừ Linh Thạch khi bồi thường khẩn.' };
       const { error: pErr } = await supabase.from('user_pets').update({ discontent: nextDiscontent }).eq('pet_id', pet.pet_id);
       if (pErr) {
-        try { await supabase.from('users').update({ linh_thach: Number(user.linh_thach || 0), updated_at: nowIso }).eq('user_id', uid); } catch {}
+        await adjustUserLinhThachAtomic(uid, reliefCost).catch(() => {});
         return { success: false, status: 200, error: 'RELIEF_FAILED', message: 'Không thể cập nhật Độ Khó Chịu.' };
       }
       pet.discontent = nextDiscontent;
@@ -2769,6 +2778,7 @@ export async function onActivePetOrPowerChanged(userId, options = {}) {
   const dateKey = getQuanliVnDateKey(now);
 
   try {
+    await settleUserShopsLazy(uid, now, { persist: true });
     if (options.newActivePetId) {
       await unassignPetFromStaffIfNeeded(uid, options.newActivePetId);
     }
@@ -3217,7 +3227,10 @@ export async function maintainShop(userId, shopOrSlot = null, options = {}) {
         s.last_maintained_at = nowIso;
       }
     } else {
-      await supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', uid);
+      const ltRes = await adjustUserLinhThachAtomic(uid, -totalCost);
+      if (!ltRes.ok) {
+        return { success: false, status: 200, error: 'INSUFFICIENT_FUNDS', cost_lt: totalCost, message: 'Không đủ Linh Thạch để bảo dưỡng.' };
+      }
       for (const { shop: s } of details) {
         await supabase.from('user_shops').update({ condition_pct: 100, last_maintained_at: nowIso }).eq('shop_id', s.shop_id);
         s.condition_pct = 100;
@@ -3278,20 +3291,24 @@ export async function performQuanliAction(userId, payload = {}) {
     case 'assign_staff':
       return assignShopStaff(uid, shopTarget, payload.pet_id, payload.slot_pos || 1, payload);
     case 'unassign_staff': {
-      const pets = await loadUserPets(uid);
-      const targetPet = resolveUserPet(pets, payload.pet_id, { preferNonActive: true });
-      const resolvedId = targetPet ? targetPet.pet_id : payload.pet_id;
-      const removed = await unassignPetFromStaffIfNeeded(uid, resolvedId);
-      if (!removed) {
-        return {
-          success: false,
-          status: 200,
-          error: 'STAFF_NOT_FOUND',
-          message: `Không tìm thấy Nhân Viên Quán khớp \`${String(payload.pet_id ?? '').trim()}\`.${formatAvailablePetsHint(pets, { excludeActive: true })}`,
-        };
-      }
-      const label = targetPet ? `**${targetPet.pet_name || targetPet.pet_type}** (\`#${targetPet.pet_id}\`)` : `\`#${resolvedId}\``;
-      return { success: true, status: 200, message: `${em('su_pet_paw')} Đã rút Nhân Viên Quán ${label} về kho.` };
+      return withQuanliLock(uid, async () => {
+        const now = payload.now instanceof Date ? payload.now : new Date();
+        await settleUserShopsLazy(uid, now, { persist: true });
+        const pets = await loadUserPets(uid);
+        const targetPet = resolveUserPet(pets, payload.pet_id, { preferNonActive: true });
+        const resolvedId = targetPet ? targetPet.pet_id : payload.pet_id;
+        const removed = await unassignPetFromStaffIfNeeded(uid, resolvedId);
+        if (!removed) {
+          return {
+            success: false,
+            status: 200,
+            error: 'STAFF_NOT_FOUND',
+            message: `Không tìm thấy Nhân Viên Quán khớp \`${String(payload.pet_id ?? '').trim()}\`.${formatAvailablePetsHint(pets, { excludeActive: true })}`,
+          };
+        }
+        const label = targetPet ? `**${targetPet.pet_name || targetPet.pet_type}** (\`#${targetPet.pet_id}\`)` : `\`#${resolvedId}\``;
+        return { success: true, status: 200, message: `${em('su_pet_paw')} Đã rút Nhân Viên Quán ${label} về kho.` };
+      });
     }
     case 'supply':
     case 'supply_shop':

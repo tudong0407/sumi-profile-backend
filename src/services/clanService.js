@@ -7,6 +7,7 @@
  */
 
 import { supabase } from '../config/supabase.js';
+import { withGlobalUserLock } from '../utils/userMutex.js';
 import {
   CLAN_CREATE_MIN_LEVEL,
   CLAN_CREATE_COST,
@@ -21,21 +22,8 @@ import {
   pickCleanDisplayValue,
 } from './profileService.js';
 
-const clanLocks = new Map();
-
 async function withClanLock(key, fn) {
-  const prev = clanLocks.get(key) || Promise.resolve();
-  let release;
-  const current = new Promise((res) => { release = res; });
-  const queued = prev.then(() => current);
-  clanLocks.set(key, queued);
-  await prev;
-  try {
-    return await fn();
-  } finally {
-    release();
-    if (clanLocks.get(key) === queued) clanLocks.delete(key);
-  }
+  return withGlobalUserLock(key || 'global', fn);
 }
 
 function slugifyClanId(name) {
@@ -324,7 +312,7 @@ export async function createClan(userId, { clanName, clanTag, description } = {}
     return { success: false, status: 400, error: 'INVALID_CLAN_TAG', message: 'Tag Gia Tộc phải từ **2 đến 8 ký tự**.' };
   }
 
-  return withClanLock(`create:${cleanId}`, async () => {
+  return withClanLock(cleanId, async () => {
     const { user } = await ensureUserInitialized(cleanId, {
       username: pickCleanDisplayValue(opts.username, opts.fallbackUsername),
       avatarUrl: pickCleanDisplayValue(opts.avatarUrl),
@@ -625,7 +613,7 @@ export async function donateToClan(userId, amount, opts = {}) {
   if (parsed < 100) return { success: false, status: 400, error: 'MIN_DONATE', message: 'Số Linh Thạch cống hiến tối thiểu là **100**.' };
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
 
-  return withClanLock(`donate:${cleanId}`, async () => {
+  return withClanLock(cleanId, async () => {
     const { data: user } = await supabase.from('users').select('user_id, username, linh_thach, clan_id').eq('user_id', cleanId).maybeSingle();
     if (!user || !user.clan_id) return { success: false, status: 400, error: 'NOT_IN_CLAN', message: 'Bạn chưa gia nhập Gia Tộc nào!' };
 

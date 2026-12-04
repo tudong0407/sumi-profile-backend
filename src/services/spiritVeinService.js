@@ -10,6 +10,7 @@
 
 import crypto from 'crypto';
 import { supabase } from '../config/supabase.js';
+import { withGlobalUserLock } from '../utils/userMutex.js';
 import { V14_SPIRIT_VEIN_TIERS } from '../data/v14ExpansionCatalog.js';
 import { DOMAIN_BY_ID, DIVINE_SENSE_BY_ID, DIVINE_REALM_BY_ID } from '../data/catalog.js';
 import { em, uiEm } from '../config/emojiHelper.js';
@@ -28,21 +29,8 @@ export const FATIGUE_PVP_ROBBED_HEAL = 15;
 export const FATIGUE_MAX_PCT = 90;
 export const FATIGUE_DECAY_PER_HOUR = 10;
 
-const veinLocks = new Map();
-
 async function withVeinLock(key, fn) {
-  const prev = veinLocks.get(key) || Promise.resolve();
-  let release;
-  const cur = new Promise((r) => { release = r; });
-  const queued = prev.then(() => cur);
-  veinLocks.set(key, queued);
-  await prev;
-  try {
-    return await fn();
-  } finally {
-    release();
-    if (veinLocks.get(key) === queued) veinLocks.delete(key);
-  }
+  return withGlobalUserLock(key || 'global', fn);
 }
 
 export function getVnHourInfo(date = new Date()) {

@@ -7,7 +7,7 @@ export const BET_MIN_WAGER = 50;
 export const BET_MAX_WAGER = 5000;
 export const BET_CASHOUT_FEE_RATE = 0.05;
 export const BET_DAILY_WIN_CHIP_CAP = 5000;
-export const BET_PAYOUT_MULTIPLIER = 2;
+export const BET_PAYOUT_MULTIPLIER = 1.95;
 
 export const BET_BOT_FIGHTERS = [
   { id: 'bot_hoa_ho', name: 'Xích Diễm Yêu Hồ', realm: 'Hóa Thần Trung Kỳ', element: 'Hỏa', basePower: 42000, style: 'Bộc phát thiêu đốt', icon: em('dg_miniboss_1', em('su_fire')) },

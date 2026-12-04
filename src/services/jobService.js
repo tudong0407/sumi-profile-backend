@@ -6,6 +6,7 @@
  */
 
 import { supabase } from '../config/supabase.js';
+import { withGlobalUserLock } from '../utils/userMutex.js';
 import {
   JOBS_CATALOG,
   JOB_BY_ID,
@@ -31,21 +32,8 @@ import { getActivePetBondBuffs } from './petBondService.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
 import { consumeSouvenirBuff } from './quanliService.js';
 
-const jobLocks = new Map();
-
 async function withJobLock(userId, fn) {
-  const prev = jobLocks.get(userId) || Promise.resolve();
-  let release;
-  const current = new Promise((res) => { release = res; });
-  const queued = prev.then(() => current);
-  jobLocks.set(userId, queued);
-  await prev;
-  try {
-    return await fn();
-  } finally {
-    release();
-    if (jobLocks.get(userId) === queued) jobLocks.delete(userId);
-  }
+  return withGlobalUserLock(userId || 'global', fn);
 }
 
 function formatCooldownLeft(ms) {

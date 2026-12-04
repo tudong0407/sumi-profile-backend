@@ -12,6 +12,7 @@
 
 import crypto from 'node:crypto';
 import { supabase as _supabase } from '../config/supabase.js';
+import { withGlobalUserLock } from '../utils/userMutex.js';
 let supabase = _supabase;
 import { em, uiEm } from '../config/emojiHelper.js';
 import { sanitizeUserId, ensureUserInitialized, pickCleanDisplayValue } from './profileService.js';
@@ -34,7 +35,6 @@ export const TEA_SESSION_TTL_MS = 2 * 60 * 1000;
 export const TEA_POT_IMAGE_URL = 'https://cdn.thodong.com/v1_7_1_mini/tea_ceremony_pot.webp?v=3';
 export const TEA_CHEERS_IMAGE_URL = 'https://cdn.thodong.com/v1_7_1_mini/tea_cup_cheers.webp?v=3';
 
-const teaLocks = new Map();
 const memTeaStore = {
   users: new Map(),
   daily: new Map(),
@@ -70,19 +70,7 @@ export function __getTeaHouseTestState(userId) {
 }
 
 async function withTeaLock(key, fn) {
-  const k = String(key || '');
-  const prev = teaLocks.get(k) || Promise.resolve();
-  let release;
-  const cur = new Promise((r) => { release = r; });
-  const queued = prev.then(() => cur);
-  teaLocks.set(k, queued);
-  await prev;
-  try {
-    return await fn();
-  } finally {
-    release();
-    if (teaLocks.get(k) === queued) teaLocks.delete(k);
-  }
+  return withGlobalUserLock(key || 'global', fn);
 }
 
 function randomInt(min, max, rng = Math.random) {
@@ -197,7 +185,7 @@ export async function brewTea(userId, opts = {}) {
   const dateKey = getVnDateKey(now);
   const nowIso = now.toISOString();
 
-  return withTeaLock(`user:${cleanId}`, async () => {
+  return withTeaLock(cleanId, async () => {
     const econCfg = getRuntimeConfig('economy_misc');
     const teaDailyPots = Number(econCfg.teaDailyPots ?? TEA_DAILY_POINTS_MAX);
     const teaLtMin = Number(econCfg.teaBaseLtMin ?? TEA_BASE_LT_MIN);
@@ -300,7 +288,7 @@ export async function joinTeaPot(sessionKeyOrId, guestUserId, opts = {}) {
   const dateKey = getVnDateKey(now);
   const nowIso = now.toISOString();
 
-  return withTeaLock(`pot:${rawKey}`, async () => {
+  return withTeaLock([`pot:${rawKey}`, cleanGuestId], async () => {
     let session = null;
     if (supabase) {
       const q = /^\d+$/.test(rawKey)

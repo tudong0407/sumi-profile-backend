@@ -4,6 +4,7 @@
  */
 
 import { supabase } from '../config/supabase.js';
+import { withGlobalUserLock } from '../utils/userMutex.js';
 import {
   FARM_SEEDS,
   FARM_SEED_BY_ID,
@@ -110,19 +111,8 @@ const SLOT_TYPES_BY_INDEX = {
   8: 'linh_cac',
 };
 
-const farmLocks = new Map();
 async function withFarmLock(userId, fn) {
-  const prev = farmLocks.get(userId) || Promise.resolve();
-  let release;
-  const cur = new Promise((r) => { release = r; });
-  farmLocks.set(userId, prev.then(() => cur));
-  await prev;
-  try {
-    return await fn();
-  } finally {
-    release();
-    if (farmLocks.get(userId) === cur) farmLocks.delete(userId);
-  }
+  return withGlobalUserLock(userId || 'global', fn);
 }
 
 function sanitizeUserId(id) {

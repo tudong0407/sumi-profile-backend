@@ -8,6 +8,8 @@
  */
 
 import { supabase } from '../config/supabase.js';
+import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
+import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 import {
   MARRY_RINGS,
   MARRY_RING_BY_ID,
@@ -67,7 +69,6 @@ export const SHOP_CATEGORIES = ['rings', 'pets', 'equipment', 'roles', 'consumab
 const SHOP_PETS_BY_ID = Object.fromEntries(SHOP_PETS.map((p) => [p.pet_type, p]));
 const SHOP_EQUIP_BY_ID = Object.fromEntries(SHOP_EQUIPMENT.map((e) => [e.item_id, e]));
 
-const shopLocks = new Map();
 const memSelections = new Map();
 const memMessageSelections = new Map();
 
@@ -78,18 +79,7 @@ function sanitizeShopMessageId(rawId) {
 }
 
 async function withShopLock(userId, fn) {
-  const prev = shopLocks.get(userId) || Promise.resolve();
-  let release;
-  const current = new Promise((res) => { release = res; });
-  const queued = prev.then(() => current);
-  shopLocks.set(userId, queued);
-  await prev;
-  try {
-    return await fn();
-  } finally {
-    release();
-    if (shopLocks.get(userId) === queued) shopLocks.delete(userId);
-  }
+  return withGlobalUserLock(userId || 'global', fn);
 }
 
 function resolveShopEntry(category, itemId) {
@@ -571,6 +561,16 @@ export async function previewShopItem(userId, category, itemId, opts = {}) {
 export async function buyShopItem(userId, payload = {}) {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
+  const rawQtyPre = payload.quantity;
+  const hasRawQtyPre = rawQtyPre !== undefined && rawQtyPre !== null && String(rawQtyPre).trim() !== '' && !/^\{.+\}$/.test(String(rawQtyPre).trim());
+  if (hasRawQtyPre && parsePositiveSafeInt(rawQtyPre, { min: 1, max: 50 }) === null) {
+    return {
+      success: false,
+      status: 400,
+      error: 'INVALID_QUANTITY',
+      message: 'Số lượng mua phải là số nguyên dương từ 1 đến 50!',
+    };
+  }
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
 
   return withShopLock(cleanId, async () => {
@@ -638,7 +638,21 @@ export async function buyShopItem(userId, payload = {}) {
 
     const it = resolved.item;
     const isStackable = resolved.category === 'rings' || resolved.category === 'consumables';
-    const quantity = isStackable ? Math.max(1, Math.min(50, Math.floor(Number(payload.quantity) || 1))) : 1;
+    const rawQty = payload.quantity;
+    const hasRawQty = rawQty !== undefined && rawQty !== null && String(rawQty).trim() !== '' && !/^\{.+\}$/.test(String(rawQty).trim());
+    let quantity = 1;
+    if (hasRawQty) {
+      const parsedQty = parsePositiveSafeInt(rawQty, { min: 1, max: 50 });
+      if (parsedQty === null) {
+        return {
+          success: false,
+          status: 400,
+          error: 'INVALID_QUANTITY',
+          message: 'Số lượng mua phải là số nguyên dương từ 1 đến 50!',
+        };
+      }
+      quantity = isStackable ? parsedQty : 1;
+    }
     const durationRaw = String(payload.duration || '7d').trim().toLowerCase();
     const duration = ['7d', '30d', 'permanent'].includes(durationRaw) ? durationRaw : '7d';
 
@@ -833,13 +847,22 @@ export async function buyShopItem(userId, payload = {}) {
     }
 
     const nowIso = now.toISOString();
-    const nextBalance = currentBal - totalCost;
-
-    const { error: balErr } = await supabase
-      .from('users')
-      .update({ linh_thach: nextBalance, updated_at: nowIso })
-      .eq('user_id', cleanId);
-    if (balErr) throw new Error(`Balance deduction failed: ${balErr.message}`);
+    const ltRes = await adjustUserLinhThachAtomic(cleanId, -totalCost);
+    if (!ltRes.ok) {
+      if (ltRes.error === 'INSUFFICIENT_LT') {
+        const bal = Number(ltRes.newBalance ?? currentBal);
+        return {
+          success: false,
+          status: 400,
+          error: 'INSUFFICIENT_LINH_THACH',
+          required: totalCost,
+          balance: bal,
+          message: `Không đủ Linh Thạch để mua **${displayName}**! Cần **${totalCost.toLocaleString('vi-VN')}**, hiện có **${bal.toLocaleString('vi-VN')}** ${em('su_linhthach')}.`,
+        };
+      }
+      throw new Error(`Balance deduction failed: ${ltRes.error}`);
+    }
+    const nextBalance = Number(ltRes.newBalance ?? (currentBal - totalCost));
 
     let addRoleId = '';
     let extraNote = '';
@@ -847,28 +870,20 @@ export async function buyShopItem(userId, payload = {}) {
 
     if (resolved.category === 'rings' || resolved.category === 'consumables' || resolved.category === 'backgrounds') {
       const invCat = resolved.category === 'rings' ? 'ring' : resolved.category === 'backgrounds' ? 'background' : 'consumable';
-      const { data: ex } = await supabase
-        .from('user_inventory')
-        .select('quantity')
-        .eq('user_id', cleanId)
-        .eq('item_id', resolved.item_id)
-        .maybeSingle();
-
-      const nextQty = Number(ex?.quantity || 0) + quantity;
-      if (ex) {
-        await supabase
-          .from('user_inventory')
-          .update({ quantity: nextQty, item_category: invCat, updated_at: nowIso })
-          .eq('user_id', cleanId)
-          .eq('item_id', resolved.item_id);
-      } else {
-        await supabase.from('user_inventory').insert({
-          user_id: cleanId,
-          item_id: resolved.item_id,
-          item_category: invCat,
-          quantity: nextQty,
-        });
+      const maxStackCap = resolved.category === 'consumables'
+        ? (dailyCapCfg ? Number(it.max_stack || dailyCapCfg.defaultStack) : (it.max_stack ? Number(it.max_stack) : null))
+        : null;
+      const invRes = await adjustInventoryQtyAtomic(cleanId, resolved.item_id, invCat, quantity, maxStackCap);
+      if (!invRes.ok) {
+        await adjustUserLinhThachAtomic(cleanId, totalCost).catch(() => {});
+        return {
+          success: false,
+          status: 400,
+          error: 'INVENTORY_STACK_LIMIT',
+          message: `Không thể thêm **${it.name}** vào túi đồ (${invRes.error})!`,
+        };
       }
+      const nextQty = invRes.newQty;
       if (dailyCapCfg) {
         const nextBuyCount = cappedBoughtToday + quantity;
         const dailyLimit = Number(it.daily_limit || dailyCapCfg.defaultDaily);

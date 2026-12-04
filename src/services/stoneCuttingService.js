@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { supabase } from '../config/supabase.js';
+import { withGlobalUserLock } from '../utils/userMutex.js';
 import {
   PET_CATALOG,
   EQUIPMENT_CATALOG,
@@ -81,7 +82,6 @@ export function getEffectiveStoneTier(tierKey) {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const STONES_ASSET_DIR = path.resolve(__dirname, '../../assets/stones');
 
-const stoneLocks = new Map();
 const memStalls = new Map();
 const memRewards = new Map();
 
@@ -124,18 +124,7 @@ export function getAvailableStonesForTier(tierKey) {
 }
 
 async function withStoneLock(userId, fn) {
-  const prev = stoneLocks.get(userId) || Promise.resolve();
-  let release;
-  const current = new Promise((res) => { release = res; });
-  const queued = prev.then(() => current);
-  stoneLocks.set(userId, queued);
-  await prev;
-  try {
-    return await fn();
-  } finally {
-    release();
-    if (stoneLocks.get(userId) === queued) stoneLocks.delete(userId);
-  }
+  return withGlobalUserLock(userId || 'global', fn);
 }
 
 function randomInt(min, max, rng = Math.random) {

@@ -4,6 +4,7 @@
  */
 
 import { supabase } from '../config/supabase.js';
+import { withGlobalUserLock } from '../utils/userMutex.js';
 import { getUserBusyExplorationAssets } from './explorerService.js';
 import {
   DOMAIN_CATALOG,
@@ -47,19 +48,8 @@ function sanitizeUserId(id) {
   return /^[0-9]{15,22}$/.test(s) ? s : null;
 }
 
-const domainLocks = new Map();
 async function withDomainLock(userId, fn) {
-  const prev = domainLocks.get(userId) || Promise.resolve();
-  let release;
-  const current = new Promise((r) => { release = r; });
-  domainLocks.set(userId, prev.then(() => current));
-  await prev;
-  try {
-    return await fn();
-  } finally {
-    release();
-    if (domainLocks.get(userId) === current) domainLocks.delete(userId);
-  }
+  return withGlobalUserLock(userId || 'global', fn);
 }
 
 export function getDomainEntityMeta(kind, entityId) {
@@ -551,9 +541,18 @@ export async function dismantleDomainEntity(userId, rawTarget) {
       ops.push(supabase.from('user_domains').update({ quantity: 1, updated_at: nowIso }).eq('id', row.id));
     } else {
       ops.push(supabase.from('user_domains').delete().eq('id', row.id));
+      const slotCol = resolved.kind === 'domain' ? 'domain_id' : resolved.kind === 'sense' ? 'sense_id' : 'realm_id';
+      ops.push(
+        supabase
+          .from('user_loadouts')
+          .update({ [slotCol]: null, updated_at: nowIso })
+          .eq('user_id', cleanId)
+          .eq(slotCol, resolved.meta.id),
+      );
     }
     ops.push(trackQuestActivity(cleanId, { craftDelta: 1 }));
     await Promise.all(ops);
+    invalidateInventoryCache(cleanId);
 
     return {
       success: true,

@@ -5,6 +5,7 @@
  */
 
 import { supabase } from '../config/supabase.js';
+import { withGlobalUserLock } from '../utils/userMutex.js';
 import {
   FUYUMI_USER_ID,
   LEVEL_ROLE_MILESTONES,
@@ -72,8 +73,7 @@ const LOCKED_XP_ROLES = new Set([
 // In-memory fallback store used ONLY when Supabase is unavailable
 const memoryUsers = new Map();
 export const memoryDailyActivityStats = new Map();
-// Per-user async queue lock to prevent burst-message cooldown / starter-pet race conditions
-const userLocks = new Map();
+// Per-user async queue lock delegated to global userMutex
 
 export function getVnDateKey(date = new Date()) {
   const vn = new Date(date.getTime() + 7 * 3600 * 1000);
@@ -162,20 +162,7 @@ export async function recordDailyActivityStat(userId, {
 }
 
 async function withUserLock(userId, fn) {
-  const prev = userLocks.get(userId) || Promise.resolve();
-  let release;
-  const current = new Promise((res) => { release = res; });
-  const queued = prev.then(() => current);
-  userLocks.set(userId, queued);
-  await prev;
-  try {
-    return await fn();
-  } finally {
-    release();
-    if (userLocks.get(userId) === queued) {
-      userLocks.delete(userId);
-    }
-  }
+  return withGlobalUserLock(userId || 'global', fn);
 }
 
 export function resetMemoryExpStore() {
