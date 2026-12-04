@@ -33,11 +33,117 @@ const UPSTREAM_PORT = Number(process.env.POSTGREST_UPSTREAM_PORT || 5436);
 const READ_ONLY_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const WRITE_METHODS = new Set(['POST', 'PATCH', 'PUT', 'DELETE']);
 
-const keepAliveAgent = new http.Agent({
-  keepAlive: true,
-  keepAliveMsecs: 30_000,
+export const UPSTREAM_AGENT_OPTIONS = Object.freeze({
+  keepAlive: false,
   maxSockets: 64,
 });
+
+const upstreamAgent = new http.Agent(UPSTREAM_AGENT_OPTIONS);
+const DEFAULT_MAX_PROXY_BODY_BYTES = 16 * 1024 * 1024;
+
+export function isRetryableUpstreamSocketError(err) {
+  if (!err) return false;
+  const code = String(err.code || '').toUpperCase();
+  if (code === 'ECONNRESET' || code === 'EPIPE' || code === 'ECONNABORTED') {
+    return true;
+  }
+  const msg = String(err.message || '');
+  return /socket hang up|econnreset|read econnreset|write epipe/i.test(msg);
+}
+
+export function bufferProxyRequestBody(req, maxBytes = DEFAULT_MAX_PROXY_BODY_BYTES) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        reject(Object.assign(new Error('PAYLOAD_TOO_LARGE'), { status: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      resolve(chunks.length > 0 ? Buffer.concat(chunks, total) : Buffer.alloc(0));
+    });
+    req.on('error', reject);
+  });
+}
+
+export function forwardBufferedPostgrestRequest({
+  upstreamHost = UPSTREAM_HOST,
+  upstreamPort = UPSTREAM_PORT,
+  upstreamPath = '/',
+  method = 'GET',
+  headers = {},
+  bodyBuffer = Buffer.alloc(0),
+  agent = upstreamAgent,
+  maxRetries = 1,
+  res,
+  onWriteCommitted = null,
+  isWriteRequest = false,
+  isInternalSync = false,
+  onRetry = null,
+} = {}) {
+  const reqHeaders = { ...headers };
+  if (bodyBuffer && bodyBuffer.length > 0) {
+    reqHeaders['content-length'] = String(bodyBuffer.length);
+    delete reqHeaders['transfer-encoding'];
+  }
+
+  const attemptForward = (attempt) => {
+    let responseReceived = false;
+    const proxyReq = http.request(
+      {
+        hostname: upstreamHost,
+        port: upstreamPort,
+        path: upstreamPath,
+        method,
+        headers: reqHeaders,
+        agent,
+      },
+      (proxyRes) => {
+        responseReceived = true;
+        const statusCode = proxyRes.statusCode || 502;
+        if (!res.headersSent) {
+          res.writeHead(statusCode, proxyRes.headers);
+        }
+        proxyRes.pipe(res);
+
+        if (isWriteRequest && !isInternalSync && statusCode >= 200 && statusCode < 300 && typeof onWriteCommitted === 'function') {
+          proxyRes.on('end', () => {
+            Promise.resolve(onWriteCommitted({ method, path: upstreamPath, statusCode })).catch(() => null);
+          });
+        }
+      },
+    );
+
+    proxyReq.on('error', (err) => {
+      if (!responseReceived && !res.headersSent && attempt < maxRetries && isRetryableUpstreamSocketError(err)) {
+        if (typeof onRetry === 'function') {
+          try { onRetry({ attempt: attempt + 1, error: err, method, path: upstreamPath }); } catch {}
+        }
+        attemptForward(attempt + 1);
+        return;
+      }
+      if (!res.headersSent) {
+        res.writeHead(502, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ message: `PostgREST upstream unavailable: ${err.message}` }));
+      } else {
+        res.destroy?.();
+      }
+    });
+
+    if (bodyBuffer && bodyBuffer.length > 0) {
+      proxyReq.end(bodyBuffer);
+    } else {
+      proxyReq.end();
+    }
+  };
+
+  attemptForward(0);
+}
 
 const defaultRuntimeState = {
   selectedMode: 'LEGACY',
@@ -420,37 +526,35 @@ export function createPostgrestProxyServer({
     delete headers['apikey'];
     delete headers['x-sumi-sync-internal'];
 
-    const proxyReq = http.request(
-      {
-        hostname: upstreamHost,
-        port: upstreamPort,
-        path: upstreamPath,
-        method: upperMethod,
-        headers,
-        agent: keepAliveAgent,
-      },
-      (proxyRes) => {
-        const statusCode = proxyRes.statusCode || 502;
-        res.writeHead(statusCode, proxyRes.headers);
-        proxyRes.pipe(res);
-
-        if (isWriteRequest && !isInternalSync && statusCode >= 200 && statusCode < 300 && typeof onWriteCommitted === 'function') {
-          proxyRes.on('end', () => {
-            Promise.resolve(onWriteCommitted({ method: upperMethod, path: upstreamPath, statusCode })).catch(() => null);
-          });
-        }
-      },
-    );
-
-    proxyReq.on('error', (err) => {
+    let bodyBuffer;
+    try {
+      bodyBuffer = await bufferProxyRequestBody(req);
+    } catch (err) {
       if (!res.headersSent) {
-        res.writeHead(502, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ message: `PostgREST upstream unavailable: ${err.message}` }));
+        const status = err?.status || 400;
+        res.writeHead(status, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: err?.message || 'REQUEST_BODY_ERROR' }));
       }
-    });
+      return;
+    }
 
-    req.pipe(proxyReq);
+    forwardBufferedPostgrestRequest({
+      upstreamHost,
+      upstreamPort,
+      upstreamPath,
+      method: upperMethod,
+      headers,
+      bodyBuffer,
+      agent: upstreamAgent,
+      maxRetries: 1,
+      res,
+      onWriteCommitted,
+      isWriteRequest,
+      isInternalSync,
+    });
   });
+
+  server.upstreamAgent = upstreamAgent;
 
   server.setMaintenanceMode = (flag) => {
     runtimeState.maintenanceSyncing = Boolean(flag);

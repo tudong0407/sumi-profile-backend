@@ -362,9 +362,14 @@ export async function getUserBusyExplorationAssets(userId) {
   };
 }
 
+let uiTableSupportsPendingCol = true;
+
 async function saveUiState(userId, patch) {
   const cur = await loadUiState(userId);
-  const next = {
+  const pendingFoodId = patch.pending_food_id !== undefined
+    ? patch.pending_food_id
+    : (cur.pending_food_id ?? null);
+  const dbRow = {
     user_id: userId,
     selected_duration: patch.selected_duration ?? cur.selected_duration ?? 2,
     selected_map_id: patch.selected_map_id !== undefined ? patch.selected_map_id : (cur.selected_map_id ?? null),
@@ -376,23 +381,38 @@ async function saveUiState(userId, patch) {
     draft_domain_id: patch.draft_domain_id !== undefined ? patch.draft_domain_id : (cur.draft_domain_id ?? null),
     updated_at: new Date().toISOString(),
   };
+  const next = {
+    ...dbRow,
+    pending_food_id: pendingFoodId,
+  };
   memUiSelections.set(userId, next);
   if (supabase) {
     try {
-      await supabase.from('explorer_ui_selections').upsert(next, { onConflict: 'user_id' });
+      const payloadToUpsert = uiTableSupportsPendingCol ? next : dbRow;
+      const res = await supabase.from('explorer_ui_selections').upsert(payloadToUpsert, { onConflict: 'user_id' });
+      if (res?.error && uiTableSupportsPendingCol) {
+        uiTableSupportsPendingCol = false;
+        await supabase.from('explorer_ui_selections').upsert(dbRow, { onConflict: 'user_id' });
+      }
     } catch { /* fallback to mem */ }
   }
   return next;
 }
 
 async function loadUiState(userId) {
+  const mem = memUiSelections.get(userId) || null;
   if (supabase) {
     try {
       const { data } = await supabase.from('explorer_ui_selections').select('*').eq('user_id', userId).maybeSingle();
-      if (data) return data;
+      if (data) {
+        return {
+          ...data,
+          pending_food_id: data.pending_food_id !== undefined ? data.pending_food_id : (mem?.pending_food_id ?? null),
+        };
+      }
     } catch { /* fallback */ }
   }
-  return memUiSelections.get(userId) || { selected_duration: 2, selected_map_id: null, selected_food_id: null };
+  return mem || { selected_duration: 2, selected_map_id: null, selected_food_id: null, pending_food_id: null };
 }
 
 function formatDurationLeft(endsAtIso, now = new Date()) {
@@ -424,8 +444,10 @@ async function resolveUserLoadoutDetails(userId) {
     const mBuffs = computeMarriageBuffs(userRow.marry_ring_id || 'ring_common', userRow.marry_date);
     couplePowerPct = Number(mBuffs?.total_power_bonus_pct || 0);
   }
-  const roleBuffs = await computeRoleBuffTotals(userId, userLevel);
-  const activeBond = await getActivePetBondBuffs(userId).catch(() => null);
+  const [roleBuffs, activeBond] = await Promise.all([
+    computeRoleBuffTotals(userId, userLevel),
+    getActivePetBondBuffs(userId).catch(() => null),
+  ]);
   const buffContext = {
     couplePowerPct,
     rolePetPowerPct: Number(roleBuffs?.petPowerBonusPct || 0),
@@ -1145,9 +1167,15 @@ export async function buyAndSelectExplorerFood(userId, rawFoodId) {
 
   let foodId = String(rawFoodId || '').trim();
   if (!EXPLORER_FOOD_EFFECTS[foodId]) {
-    const { data: uRow } = await supabase.from('users').select('explorer_ui_state').eq('user_id', cleanId).maybeSingle();
-    const pendingId = String(uRow?.explorer_ui_state?.pending_food_id || '').trim();
-    if (EXPLORER_FOOD_EFFECTS[pendingId]) foodId = pendingId;
+    const uiCur = await loadUiState(cleanId);
+    const uiPending = String(uiCur?.pending_food_id || '').trim();
+    if (EXPLORER_FOOD_EFFECTS[uiPending]) {
+      foodId = uiPending;
+    } else {
+      const { data: uRow } = await supabase.from('users').select('explorer_ui_state').eq('user_id', cleanId).maybeSingle();
+      const pendingId = String(uRow?.explorer_ui_state?.pending_food_id || '').trim();
+      if (EXPLORER_FOOD_EFFECTS[pendingId]) foodId = pendingId;
+    }
   }
   if (!EXPLORER_FOOD_EFFECTS[foodId]) {
     return explorerError(400, 'INVALID_FOOD', `${uiEm('ui_warn')} THỨC ĂN KHÔNG HỢP LỆ`, 'Vui lòng chọn đúng loại thức ăn khám phá trước khi mua.');
@@ -1194,8 +1222,10 @@ export async function buyAndSelectExplorerFood(userId, rawFoodId) {
     }
     const { invalidateInventoryCache } = await import('./inventoryService.js');
     await invalidateInventoryCache(cleanId);
-    const ui = await saveUiState(cleanId, { selected_food_id: foodId });
-    const details = await resolveUserLoadoutDetails(cleanId);
+    const [ui, details] = await Promise.all([
+      saveUiState(cleanId, { selected_food_id: foodId, pending_food_id: null }),
+      resolveUserLoadoutDetails(cleanId),
+    ]);
     const mapDef = V14_EXPLORER_MAP_BY_ID[ui.selected_map_id] || V14_EXPLORER_MAPS[0];
     const hrs = Number(ui.selected_duration || 2);
     const terrain = evaluateExplorerTerrainBonus(mapDef, details.chosenPet, details.domain);
@@ -1235,7 +1265,10 @@ export async function startExpedition(userId, opts = {}) {
   if (!supabase) return explorerError(503, 'DB_UNAVAILABLE', `${uiEm('ui_warn')} LỖI HỆ THỐNG`, 'Supabase chưa sẵn sàng.');
 
   return withExplorerLock(cleanId, async () => {
-    const busy = await getUserBusyExplorationAssets(cleanId);
+    const [busy, ui] = await Promise.all([
+      getUserBusyExplorationAssets(cleanId),
+      loadUiState(cleanId),
+    ]);
     if (busy.isExploring) {
       return explorerError(
         400,
@@ -1245,7 +1278,6 @@ export async function startExpedition(userId, opts = {}) {
       );
     }
 
-    const ui = await loadUiState(cleanId);
     const durationHours = VALID_EXPLORER_DURATIONS.includes(Number(opts.durationHours))
       ? Number(opts.durationHours)
       : (VALID_EXPLORER_DURATIONS.includes(Number(ui.selected_duration)) ? Number(ui.selected_duration) : 2);
@@ -1256,7 +1288,10 @@ export async function startExpedition(userId, opts = {}) {
     const foodIdRaw = opts.foodId !== undefined ? opts.foodId : ui.selected_food_id;
     const foodId = foodIdRaw && foodIdRaw !== 'none' && EXPLORER_FOOD_EFFECTS[foodIdRaw] ? foodIdRaw : null;
 
-    const details = await resolveUserLoadoutDetails(cleanId);
+    const [details, discState] = await Promise.all([
+      resolveUserLoadoutDetails(cleanId),
+      getActivePetDiscontentState(cleanId).catch(() => null),
+    ]);
     const pet = details.chosenPet;
     if (!pet) {
       return explorerError(400, 'NO_PET_FOR_EXPLORER', `${uiEm('ui_warn')} CHƯA CÓ LINH THÚ`, 'Bạn chưa có Linh Thú nào trong kho để đi khám phá!');
@@ -1274,7 +1309,6 @@ export async function startExpedition(userId, opts = {}) {
     }
 
     // Chặn 100% Đình Công trước khi tiêu thức ăn / khởi hành /explorer
-    const discState = await getActivePetDiscontentState(cleanId).catch(() => null);
     if (pet.is_active && discState?.isStrike) {
       return explorerError(
         400,
@@ -1312,20 +1346,25 @@ export async function startExpedition(userId, opts = {}) {
     const lockedDomainIds = [details.domain?.entity_id, details.sense?.entity_id, details.realm?.entity_id].filter(Boolean);
     const isUniquePet = Boolean(pet.is_unique || MYTHIC_UNIQUE_PET_TYPES.has(pet.pet_type) || pet.pet_type === 'cuu_vi_hong_ho');
 
-    // Lưu snapshot Loadout hiện tại trước khi khóa Pet sang trạng thái 'exploring'; auto-unassign khỏi quầy /quanli nếu có
-    const { syncActiveLoadoutFromCurrentGear } = await import('./loadoutService.js');
-    await syncActiveLoadoutFromCurrentGear(cleanId).catch(() => {});
-    await unassignPetFromStaffIfNeeded(cleanId, pet.pet_id).catch(() => {});
-    if (pet.is_active) {
-      await onActivePetOrPowerChanged(cleanId, { previousActivePetId: pet.pet_id, now }).catch(() => {});
-    }
+    // Lưu snapshot Loadout, xử lý nhân viên/dạo phố /quanli và hủy trấn giữ Linh Mạch song song trước khi khóa Pet
+    const [{ syncActiveLoadoutFromCurrentGear }, { invalidateInventoryCache }, { forfeitUserSpiritVeinsForExplorer }] = await Promise.all([
+      import('./loadoutService.js'),
+      import('./inventoryService.js'),
+      import('./spiritVeinService.js'),
+    ]);
+    const settlePetForExpedition = async () => {
+      if (pet.is_active) {
+        await onActivePetOrPowerChanged(cleanId, { previousActivePetId: pet.pet_id, now }).catch(() => {});
+      }
+      await unassignPetFromStaffIfNeeded(cleanId, pet.pet_id).catch(() => {});
+    };
+    const [, , cancelledVeins] = await Promise.all([
+      syncActiveLoadoutFromCurrentGear(cleanId).catch(() => {}),
+      settlePetForExpedition(),
+      forfeitUserSpiritVeinsForExplorer(cleanId, now).catch(() => []),
+    ]);
     await supabase.from('user_pets').update({ status: 'exploring', last_shopping_settled_at: now.toISOString() }).eq('pet_id', pet.pet_id);
-    const { invalidateInventoryCache } = await import('./inventoryService.js');
     invalidateInventoryCache(cleanId);
-
-    // Nếu người chơi đang giữ Linh Mạch khi xuất phát /explorer -> hủy trấn giữ mỏ nhưng VẪN giữ nguyên Mệt Mỏi
-    const { forfeitUserSpiritVeinsForExplorer } = await import('./spiritVeinService.js');
-    const cancelledVeins = await forfeitUserSpiritVeinsForExplorer(cleanId, now).catch(() => []);
 
     const { data: exp, error: expErr } = await supabase
       .from('explorer_expeditions')

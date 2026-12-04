@@ -253,12 +253,12 @@ function loadAppInVm({
   return { ctx, exports: ctx.__exports, doc, body, byId, locationObj };
 }
 
-test('1. commands.json has 69 commands matching BotGhost parity, unique ids, valid related & guide refs, and full 6-block modal schema', () => {
+test('1. commands.json has 70 commands matching BotGhost parity, unique ids, valid related & guide refs, and full 6-block modal schema', () => {
   const raw = fs.readFileSync(path.join(DATA_DIR, 'commands.json'), 'utf8');
   const parsed = JSON.parse(raw);
   const cmds = parsed.commands || [];
 
-  assert.equal(cmds.length, 69, `Expected 69 commands, got ${cmds.length}`);
+  assert.equal(cmds.length, 70, `Expected 70 commands, got ${cmds.length}`);
 
   const guides = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'guides.json'), 'utf8'));
   const validGuideAnchors = new Set([

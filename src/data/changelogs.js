@@ -5,10 +5,73 @@
 
 import { em, gradeEmoji } from '../config/emojiHelper.js';
 
-export const LATEST_VERSION = '2.1';
+export const LATEST_VERSION = '2.2';
 export const CURRENT_UPDATE_VERSION = LATEST_VERSION;
 export const DEFAULT_UPDATE_ACK_REWARD_LT = 800;
 export const BIG_UPDATE_ACK_REWARD_LT = 3000;
+
+/**
+ * Đại Cập Nhật Ver 2.2 — « Vạn Giới Thí Luyện & Tiên Hồ Thùy Điếu »:
+ */
+export const V22_CHANGELOG = {
+  version: '2.2',
+  title: 'ĐẠI CẬP NHẬT v2.2 — « VẠN GIỚI THÍ LUYỆN & TIÊN HỒ THÙY ĐIẾU »',
+  released_at: '2026-12-04',
+  color: '#f59e0b',
+  is_big_update: true,
+  ack_reward_lt: 1500,
+  ack_reward_summary: '+1.500 LT',
+  summary: 'Tối ưu tốc độ phản hồi < 2s & đồng bộ 3-Node, nâng cấp Wiki /me (OAuth2 Read-Only) & 70 lệnh, mở Độc Bản Luyện Đỉnh (/tienhoa Tab 5 + Thẻ Tẩy Trần), Tháp Đơn F501–F1000, Tam Thú Thần Tháp F1–F300, Ca Trực Vàng /quanli, Tiên Hồ Thùy Điếu /cauca 40 loài cá và Đấu Trường Roguelike /tournament 30 Ải!',
+  pages: [
+    {
+      page: 1,
+      subtitle: 'Trang 1/2 — Hạ Tầng < 2s, Wiki /me, Luyện Đỉnh Độc Nhất & Tháp F1000 / Tam Thú F300',
+      sections: [
+        {
+          heading: `${em('su_thunder_hax', em('su_sparkle'))} 1. Tối Ưu Tốc Độ < 2s, Đồng Bộ 3-Node & Bảo Mật Toàn Diện`,
+          bullets: [
+            '**Tốc Độ Phản Hồi `< 2s` & Đồng Bộ 3-Node:** Nâng cấp định tuyến biên Cloudflare, bộ nhớ đệm ảnh R2 CDN và đồng bộ 3 chiều `Legacy <-> TUF <-> Cloud` không độ trễ, rút gọn toàn diện thời gian xử lý `/battle`, `/bet`, `/profile`, `/inv`, `/explorer` và `/luyendan`.',
+            '**Vá Bảo Mật & Chống Kẹt Toàn Diện:** Khóa giao dịch nguyên tử toàn cục chống trùng lặp tài nguyên, tự động bảo vệ hiển thị khi đường truyền bận và siết quyền bấm nút chính chủ trên `/inv` & `/luyendan`.',
+          ],
+        },
+        {
+          heading: `${em('su_wiki_scroll', em('su_sparkle'))} 2. Cổng Web Wiki Nâng Cấp (wiki.thodong.com & /me)`,
+          bullets: [
+            '**Tiên Phủ Cá Nhân `/me` (Discord OAuth2 Chỉ Đọc):** Đăng nhập an toàn `100% Read-Only` để theo dõi Nông Trại, Luyện Đan, Thám Hiểm, Phố `/quanli`, Câu Cá `/cauca`, Giải Đấu `/tournament`, `% Hoàn Thành Đồ Giám` trực tiếp trên từng thẻ Codex và Cố Vấn Tháp.',
+            '**Danh Bạ `70` Lệnh & Giao Diện Vàng Kim:** Bổ sung Modal chi tiết 6 khối cho đủ **70 lệnh**, mở chuyên trang Ngư Phổ `/cauca/`, hợp nhất thẻ Bốn Mùa & Xu Hướng Tuần tại `/quanli/` cùng thanh cuộn vàng kim đồng bộ.',
+          ],
+        },
+        {
+          heading: `${em('v22_unique_forge_cauldron', em('evo_crystal'))} 3. Độc Bản Luyện Đỉnh (/tienhoa Tab 5), Tháp Đơn F1000 & Tam Thú Thần Tháp`,
+          bullets: [
+            '**Độc Bản Luyện Đỉnh (`/tienhoa` Tab 5 + Thẻ Tẩy Trần):** Hiến `20` phôi Thần Thoại thường hợp lệ + `25.000 LT` tại cửa **Linh Thú** hoặc **Vạn Bảo** để luyện `1` món Độc Nhất chưa có chủ *(hồi chiêu `7 ngày`, xóa ngay bằng `Thẻ Tẩy Trần Dung Luyện` mua ở `/shop` hoặc săn Boss hiếm)*!',
+            '**Tháp Đơn `F501–F1000` & Tam Thú Thần Tháp `F1–F300`:**\n\u00A0\u00A0↳ **Tháp Thí Luyện Đơn `F501–F1000`:** Xoay vòng `10` Hệ Thủ Tháp cố định có xem trước khắc hệ, thưởng `Hồn Nguyên Đạo Tinh` (`F750/F1000`), `Thẻ Tẩy Trần` (`F650/F900`) & danh hiệu **« Thiên Đạo Vô Cực »** tại `F1000`.\n\u00A0\u00A0↳ **Tam Thú Thần Tháp `F1–F300`:** Xuất trận cùng lúc `3` Linh Thú khác loài + `9` Pháp Bảo riêng (`5 lượt/ngày`), nuôi `+2đ Thiện Cảm` cả đội và mở khóa khung **« Vạn Thú Chí Tôn »** (`+52% EXP & +52% LT`) tại `F300`!',
+          ],
+        },
+      ],
+    },
+    {
+      page: 2,
+      subtitle: 'Trang 2/2 — Ca Trực Vàng /quanli, Tiên Hồ Thùy Điếu /cauca & Đấu Trường /tournament',
+      sections: [
+        {
+          heading: `${em('rod_t6_hon_don', em('ql_shift_chef'))} 4. Ca Trực Vàng (/quanli) & Tiên Hồ Thùy Điếu (/cauca)`,
+          bullets: [
+            '**Ca Trực Vàng Chủ Quán (`/quanli` `6 ca/ngày`):** Trực tiếp điều hành **Đứng Bếp Điều Vị** *(`+30% LT/h` • dùng kèm Cá Tươi nhân `1.5x` thưởng nóng)*, **Tiếp Đón Khách Quý** *(`+20đ Thiện Cảm` Nhân Viên & `2x` Sổ Khách Quý)* và **Quảng Bá Lễ Hội** *(`+35% Lượng Khách & +10% VIP`, hồi chiêu `30p/ca`)*.',
+            '**Tiên Hồ Thùy Điếu (`/cauca` — `40` Loài Cá & Bể Thủy Cung `6` Ô):**\n\u00A0\u00A0↳ Khám phá `7` Ngư Trường, `40` loài cá (`28` theo hồ + `12` đặc sản Bốn Mùa), `6` bậc Cần Câu, `4` loại Mồi, `2` lồng Ngư Lung `6h` và Chợ Cá *(trần cứng `1.200 LT/ngày`, phần dư đổi sang `Ngư Phù`)*.\n\u00A0\u00A0↳ Quyết đấu `6` **Thủy Quái Hải Vương** săn khung **« Hải Vương Thùy Điếu »** (`+12% EXP & +12% LT`), chế `5` món **Tiên Trù** liên thông và thả **Bể Thủy Cung `6` ô** nhận tối đa `+6% EXP • +6% Luck • +6% Quán Hải Sản`.',
+          ],
+        },
+        {
+          heading: `${em('tourn_crest_emblem', em('su_arena'))} 5. Đấu Trường Roguelike Đội Hình Ảo (/tournament — 30 Ải)`,
+          bullets: [
+            '**Chinh Phục `30 Ải` Solo & Party `1–3` Người (`2 lượt/ngày`):** Khởi đầu rút `1/3` Linh Thú tinh anh ảo (`Lv.50 • 5 Sao • Ấn C`), qua mỗi ải mở **Bộ Thẻ Cơ Duyên Cá Nhân** *(`1 lần Đổi Lại Thẻ/Chương`, hạn chọn `90s`, đầu mỗi ải hồi `100% MaxHP`)* để ghép trang bị, Lãnh Địa, Chân Thần & Hồn Nguyên ảo **cô lập `100%`** khỏi túi đồ thật.',
+            '**Trùm Chương & Trần Thưởng `15.000 LT/người/lượt`:** Các ải Trùm (`5, 10, 15, 20, 25, 30`) xuất thẻ chiến báo Canvas + Web Battle Log `6h`; tổng kết trao tối đa **`15.000 LT/người/lượt`** *(trần cứng sau mọi buff)* kèm `Mảnh Hỗn Độn`, `Mảnh Chân Thần Binh` và cơ hội rơi `Thẻ Tẩy Trần Dung Luyện` (`0.4%` Ải `25` • `1.0%` Ải `30`). Xác nhận bản cập nhật v2.2 nhận ngay **`+1.500 LT`**!',
+          ],
+        },
+      ],
+    },
+  ],
+};
 
 /**
  * Cập Nhật Ver 2.1 — Đại Tu /tienhoa & /quanli Tiếng Việt, Bảo Dưỡng Quán, /testbuild, /autoroll & Web Wiki 5 Trang:
@@ -584,6 +647,7 @@ export const V15_DRAFT_CHANGELOG = {
 };
 
 export const CHANGELOGS = [
+  V22_CHANGELOG,
   V21_CHANGELOG,
   V20_CHANGELOG,
   V19_CHANGELOG,

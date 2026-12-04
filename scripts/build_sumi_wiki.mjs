@@ -49,6 +49,14 @@ import {
   SEA_BOSSES,
   TIEN_TRU_DISHES,
 } from '../src/data/v22FishingCatalog.js';
+import {
+  TOURNAMENT_BANNER_FILE,
+  TOURNAMENT_CREST_FILE,
+  TOURNAMENT_GRAND_CHEST_FILE,
+  TOURNAMENT_CARD_ICONS,
+  TOURNAMENT_CHAPTERS,
+  TOURNAMENT_STAGE_SPECS,
+} from '../src/data/v22TournamentCatalog.js';
 import { GENESIS_SKILL_REGISTRY } from '../src/services/battleEngine/genesisEngine.js';
 import { buildPortalDatasets } from './wiki_v2_1_portal_data.mjs';
 import {
@@ -982,7 +990,7 @@ function buildFishingData(resolveR2) {
     frame_reward: {
       frame_id: 'frame_hai_vuong_thuy_dieu',
       name: 'Hải Vương Thùy Điếu',
-      buff_label: '+5% EXP & +5% Luck',
+      buff_label: '+12% EXP Chat/Voice & +12% LT /daily + /job',
       drop_chance_pct: 2.5,
       image_url: frameUrl,
     },
@@ -1063,6 +1071,7 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash) {
         <button type="button" class="hero-pill" data-jump-tab="domains"><strong>204</strong><span>Lãnh Địa</span></button>
         <a class="hero-pill" href="./quanli/"><strong>12 Quán</strong><span>Phố /quanli</span></a>
         <a class="hero-pill" href="./cauca/"><strong>40 Cá</strong><span>Tiên Hồ /cauca</span></a>
+        <a class="hero-pill" href="./guides/#tournament"><strong>30 Ải</strong><span>Giải Đấu /tournament</span></a>
       </div>
     </section>
 
@@ -1364,7 +1373,7 @@ function injectCaucaNavLink(html, base = '..', isActive = false) {
       /(<a class="nav-link(?:\s+active)?" href="\.\.\/quanli\/">Phố \/quanli<\/a>)/,
       `$1\n        ${linkTag}`,
     )
-    .replace('Danh bạ 68 lệnh Discord', 'Danh bạ 69 lệnh Discord');
+    .replace('Danh bạ 68 lệnh Discord', 'Danh bạ 70 lệnh Discord');
 }
 
 function buildQuanliHtml(cssHash, jsHash, dataHash) {
@@ -1678,6 +1687,19 @@ function main() {
   const { quanliBundle, tastes } = buildQuanliData(resolveR2, pets);
   const fishingData = buildFishingData(resolveR2);
   const portal = buildPortalDatasets(resolveR2, r2Manifest);
+  const requiredTournAssets = [
+    TOURNAMENT_BANNER_FILE,
+    TOURNAMENT_CREST_FILE,
+    TOURNAMENT_GRAND_CHEST_FILE,
+    TOURNAMENT_CARD_ICONS.weapon,
+    TOURNAMENT_CARD_ICONS.blessing,
+    TOURNAMENT_CARD_ICONS.ascension,
+  ];
+  for (const tf of requiredTournAssets) {
+    if (!resolveR2(tf)) {
+      throw new Error(`Missing R2 /tournament asset: ${tf}`);
+    }
+  }
 
   fs.writeFileSync(path.join(DATA_DIR, 'meta_icons.json'), JSON.stringify(metaIcons));
   fs.writeFileSync(path.join(DATA_DIR, 'pets.json'), JSON.stringify(pets));
@@ -1814,6 +1836,9 @@ function main() {
     fish: fishingData.fish.length,
     seaBosses: fishingData.sea_bosses.length,
     dishes: fishingData.dishes.length,
+    commands: portal.commandsData.total,
+    tournamentStages: TOURNAMENT_STAGE_SPECS.length,
+    tournamentChapters: TOURNAMENT_CHAPTERS.length,
     uniqueStaples: uniqueStaples.size,
     uniqueFavs: uniqueFavs.size,
   }));

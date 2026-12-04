@@ -2470,18 +2470,36 @@ export async function autoRollGacha(userId, options = {}) {
       ? Number(gachaCfg.domainTenCost ?? 810)
       : Number(gachaCfg.rollTenCost ?? ROLL_TEN_COST);
 
+    const rawMaxWallMs = Number(options.maxWallMs || 11500);
+    const maxWallMs = Math.max(1000, Number.isFinite(rawMaxWallMs) ? rawMaxWallMs : 11500);
+    const clockFn = typeof options.clockMs === 'function' ? options.clockMs : () => Date.now();
+    const loopStartMs = clockFn();
+    const abortSignal = options.signal || null;
+
     let rollsExecuted = 0;
     let baseLtSpent = 0;
     let accruedSurcharge = 0;
     let refundLt = 0;
     let autosellLt = 0;
     let targetHit = false;
+    let stoppedCode = null;
     let stopReason = `Đạt giới hạn ${maxRolls} lượt`;
     let finalBalance = await getBalance();
     const hitItems = [];
     const roleIdSet = new Set();
 
     while (rollsExecuted < maxRolls) {
+      if (abortSignal?.aborted) {
+        stoppedCode = 'aborted';
+        stopReason = `Đã dừng sớm sau ${rollsExecuted}/${maxRolls} lượt do kết nối đã đóng (vật phẩm đã lưu an toàn)`;
+        break;
+      }
+      if (rollsExecuted > 0 && (clockFn() - loopStartMs) >= maxWallMs) {
+        stoppedCode = 'time_budget';
+        stopReason = `Tạm dừng an toàn sau ${rollsExecuted}/${maxRolls} lượt để tránh trễ mạng (hãy bấm Auto-Roll tiếp)`;
+        break;
+      }
+
       const remaining = maxRolls - rollsExecuted;
       const canAffordBatch = (batchLt) => {
         const nextTotalBase = baseLtSpent + batchLt;
@@ -2536,6 +2554,19 @@ export async function autoRollGacha(userId, options = {}) {
         break;
       }
 
+      if (rollsExecuted < maxRolls) {
+        if (abortSignal?.aborted) {
+          stoppedCode = 'aborted';
+          stopReason = `Đã dừng sớm sau ${rollsExecuted}/${maxRolls} lượt do kết nối đã đóng (vật phẩm đã lưu an toàn)`;
+          break;
+        }
+        if ((clockFn() - loopStartMs) >= maxWallMs) {
+          stoppedCode = 'time_budget';
+          stopReason = `Tạm dừng an toàn sau ${rollsExecuted}/${maxRolls} lượt để tránh trễ mạng (hãy bấm Auto-Roll tiếp)`;
+          break;
+        }
+      }
+
       if (target === 'unique') {
         const hadUniqueExhaustRefund = (batchRes.results || []).some(
           (r) => r.kind === 'refund' || (typeof r.extra_note === 'string' && r.extra_note.includes('hết Độc Nhất')),
@@ -2571,9 +2602,10 @@ export async function autoRollGacha(userId, options = {}) {
     const roleIdsList = [...roleIdSet];
     const hitNames = hitItems.slice(0, 5).map((h) => h.name || h.item_name || h.pet_name || h.domain_name || h.role_name || target).join(', ');
     const title = `${em('su_sparkle')} KẾT QUẢ AUTO-ROLL (${pool.toUpperCase()})`;
+    const partialCompletion = stoppedCode === 'time_budget' || (stoppedCode === 'aborted' && rollsExecuted > 0);
     const descLines = [
       `• **Trạng thái:** ${targetHit ? `TRÚNG MỤC TIÊU: **${hitNames}**` : stopReason}`,
-      `• **Số lượt đã quay:** \`${rollsExecuted}/${maxRolls}\` lượt`,
+      `• **Số lượt đã quay:** \`${rollsExecuted}/${maxRolls}\` lượt${partialCompletion ? ' *(hoàn thành một phần)*' : ''}`,
       `• **Chi phí quay:** \`${baseLtSpent.toLocaleString('vi-VN')} LT\` + **Phụ phí Auto-Roll (+5%):** \`${surchargeLt.toLocaleString('vi-VN')} LT\` = **Tổng:** \`${totalLtSpent.toLocaleString('vi-VN')} LT\``,
       `• **Tự bán rác / Hoàn trùng:** \`+${(autosellLt + refundLt).toLocaleString('vi-VN')} LT\``,
       `• **Số dư còn lại:** \`${Number(finalBalance || 0).toLocaleString('vi-VN')} LT\``,
@@ -2586,6 +2618,8 @@ export async function autoRollGacha(userId, options = {}) {
       target,
       target_hit: targetHit,
       stop_reason: stopReason,
+      stopped_reason: stoppedCode,
+      partial_completion: partialCompletion,
       rolls_executed: rollsExecuted,
       base_lt_spent: baseLtSpent,
       surcharge_lt: surchargeLt,

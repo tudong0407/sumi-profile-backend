@@ -5,14 +5,25 @@
  * - Lần đầu chuyển sang Bộ 2 hoặc Bộ 3 chưa khởi tạo: giữ nguyên Linh Thú xuất trận, tháo sạch Pháp Bảo & Lãnh Địa để tự phối bộ mới.
  */
 
-import { supabase } from '../config/supabase.js';
+import { supabase as _supabase } from '../config/supabase.js';
 import { withGlobalUserLock } from '../utils/userMutex.js';
 import { EQUIPMENT_BY_ID } from '../data/catalog.js';
 import { uiEm } from '../config/emojiHelper.js';
-import { sanitizeUserId, ensureUserInitialized } from './profileService.js';
+import { sanitizeUserId, ensureUserInitializedWithClient } from './profileService.js';
 import { getUserBusyExplorationAssets } from './explorerService.js';
 import { getInventory, invalidateInventoryCache } from './inventoryService.js';
 import { onActivePetOrPowerChanged } from './quanliService.js';
+
+let supabase = _supabase;
+let activePetChangedHook = onActivePetOrPowerChanged;
+
+export function __setSupabaseMockForLoadout(mockClient) {
+  supabase = mockClient === undefined ? _supabase : mockClient;
+}
+
+export function __setQuanliHookForLoadoutTest(fn) {
+  activePetChangedHook = typeof fn === 'function' ? fn : onActivePetOrPowerChanged;
+}
 
 export async function withLoadoutLock(userId, fn) {
   return withGlobalUserLock(userId || 'global', fn);
@@ -66,6 +77,77 @@ export async function checkActiveLoadoutExplorerLock(userId) {
   });
 }
 
+function buildLoadoutSnapshotPayload({
+  cleanId,
+  slotIndex,
+  activePet = null,
+  equippedItems = [],
+  equippedDomains = [],
+  busyExp = null,
+  existingRow = null,
+  nowIso = new Date().toISOString(),
+}) {
+  let weaponId = null;
+  let gemId = null;
+  let soulId = null;
+  for (const row of equippedItems || []) {
+    const slot = String(row.slot || EQUIPMENT_BY_ID[row.item_id]?.item_type || '').toLowerCase();
+    if (!row.equipped_to_pet && !row.slot) continue;
+    if (slot === 'weapon' && !weaponId) weaponId = row.item_id;
+    else if (slot === 'gem' && !gemId) gemId = row.item_id;
+    else if (slot === 'soul' && !soulId) soulId = row.item_id;
+  }
+
+  let domainId = null;
+  let senseId = null;
+  let realmId = null;
+  for (const d of equippedDomains || []) {
+    if (d.is_equipped === false) continue;
+    if (d.entity_kind === 'domain' && !domainId) domainId = d.entity_id;
+    else if (d.entity_kind === 'sense' && !senseId) senseId = d.entity_id;
+    else if (d.entity_kind === 'realm' && !realmId) realmId = d.entity_id;
+  }
+
+  // Không ghi đè snapshot của Bộ đang có Linh Thú đi /explorer nếu người chơi tạm đổi pet bằng /linhthu
+  if (
+    busyExp?.isExploring
+    && existingRow?.pet_id
+    && String(existingRow.pet_id) === String(busyExp.busyPetId)
+    && activePet?.pet_id
+    && String(activePet.pet_id) !== String(busyExp.busyPetId)
+  ) {
+    return { skipped: true, row: existingRow };
+  }
+
+  // Bảo toàn snapshot nếu món cũ trong Bộ này tạm trống chỉ vì đang bận /explorer
+  if (busyExp?.isExploring && existingRow) {
+    if (!weaponId && existingRow.weapon_id && busyExp.busyEquipIds?.has(existingRow.weapon_id)) weaponId = existingRow.weapon_id;
+    if (!gemId && existingRow.gem_id && busyExp.busyEquipIds?.has(existingRow.gem_id)) gemId = existingRow.gem_id;
+    if (!soulId && existingRow.soul_id && busyExp.busyEquipIds?.has(existingRow.soul_id)) soulId = existingRow.soul_id;
+    if (!domainId && existingRow.domain_id && busyExp.busyDomainIds?.has(existingRow.domain_id)) domainId = existingRow.domain_id;
+    if (!senseId && existingRow.sense_id && busyExp.busyDomainIds?.has(existingRow.sense_id)) senseId = existingRow.sense_id;
+    if (!realmId && existingRow.realm_id && busyExp.busyDomainIds?.has(existingRow.realm_id)) realmId = existingRow.realm_id;
+  }
+
+  return {
+    skipped: false,
+    row: {
+      user_id: cleanId,
+      slot_index: slotIndex,
+      pet_id: activePet?.pet_id ? String(activePet.pet_id) : (existingRow?.pet_id || null),
+      pet_type: activePet?.pet_type || (existingRow?.pet_type || null),
+      weapon_id: weaponId,
+      gem_id: gemId,
+      soul_id: soulId,
+      domain_id: domainId,
+      sense_id: senseId,
+      realm_id: realmId,
+      is_initialized: true,
+      updated_at: nowIso,
+    },
+  };
+}
+
 export async function syncActiveLoadoutFromCurrentGear(userId, explicitSlotIndex = null) {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId || !supabase) return null;
@@ -92,65 +174,20 @@ export async function syncActiveLoadoutFromCurrentGear(userId, explicitSlotIndex
     .eq('slot_index', slotIndex)
     .maybeSingle();
 
-  let weaponId = null;
-  let gemId = null;
-  let soulId = null;
-  for (const row of equippedItems || []) {
-    const slot = String(row.slot || EQUIPMENT_BY_ID[row.item_id]?.item_type || '').toLowerCase();
-    if (!row.equipped_to_pet && !row.slot) continue;
-    if (slot === 'weapon' && !weaponId) weaponId = row.item_id;
-    else if (slot === 'gem' && !gemId) gemId = row.item_id;
-    else if (slot === 'soul' && !soulId) soulId = row.item_id;
+  const snap = buildLoadoutSnapshotPayload({
+    cleanId,
+    slotIndex,
+    activePet,
+    equippedItems,
+    equippedDomains,
+    busyExp,
+    existingRow,
+  });
+  if (snap.skipped) {
+    return snap.row;
   }
-
-  let domainId = null;
-  let senseId = null;
-  let realmId = null;
-  for (const d of equippedDomains || []) {
-    if (d.entity_kind === 'domain' && !domainId) domainId = d.entity_id;
-    else if (d.entity_kind === 'sense' && !senseId) senseId = d.entity_id;
-    else if (d.entity_kind === 'realm' && !realmId) realmId = d.entity_id;
-  }
-
-  // Không ghi đè snapshot của Bộ đang có Linh Thú đi /explorer nếu người chơi tạm đổi pet bằng /linhthu
-  if (
-    busyExp?.isExploring
-    && existingRow?.pet_id
-    && String(existingRow.pet_id) === String(busyExp.busyPetId)
-    && activePet?.pet_id
-    && String(activePet.pet_id) !== String(busyExp.busyPetId)
-  ) {
-    return existingRow;
-  }
-
-  // Bảo toàn snapshot nếu món cũ trong Bộ này tạm trống chỉ vì đang bận /explorer
-  if (busyExp?.isExploring && existingRow) {
-    if (!weaponId && existingRow.weapon_id && busyExp.busyEquipIds?.has(existingRow.weapon_id)) weaponId = existingRow.weapon_id;
-    if (!gemId && existingRow.gem_id && busyExp.busyEquipIds?.has(existingRow.gem_id)) gemId = existingRow.gem_id;
-    if (!soulId && existingRow.soul_id && busyExp.busyEquipIds?.has(existingRow.soul_id)) soulId = existingRow.soul_id;
-    if (!domainId && existingRow.domain_id && busyExp.busyDomainIds?.has(existingRow.domain_id)) domainId = existingRow.domain_id;
-    if (!senseId && existingRow.sense_id && busyExp.busyDomainIds?.has(existingRow.sense_id)) senseId = existingRow.sense_id;
-    if (!realmId && existingRow.realm_id && busyExp.busyDomainIds?.has(existingRow.realm_id)) realmId = existingRow.realm_id;
-  }
-
-  const nowIso = new Date().toISOString();
-  const payload = {
-    user_id: cleanId,
-    slot_index: slotIndex,
-    pet_id: activePet?.pet_id ? String(activePet.pet_id) : (existingRow?.pet_id || null),
-    pet_type: activePet?.pet_type || (existingRow?.pet_type || null),
-    weapon_id: weaponId,
-    gem_id: gemId,
-    soul_id: soulId,
-    domain_id: domainId,
-    sense_id: senseId,
-    realm_id: realmId,
-    is_initialized: true,
-    updated_at: nowIso,
-  };
-
-  await supabase.from('user_loadouts').upsert(payload, { onConflict: 'user_id,slot_index' });
-  return payload;
+  await supabase.from('user_loadouts').upsert(snap.row, { onConflict: 'user_id,slot_index' });
+  return snap.row;
 }
 
 export async function switchLoadout(userId, rawSlot, opts = {}) {
@@ -168,7 +205,7 @@ export async function switchLoadout(userId, rawSlot, opts = {}) {
   }
 
   return withLoadoutLock(cleanId, async () => {
-    const { user } = await ensureUserInitialized(cleanId, {
+    const { user } = await ensureUserInitializedWithClient(supabase, cleanId, {
       username: opts.username,
       fallbackUsername: opts.fallbackUsername,
       avatarUrl: opts.avatarUrl,
@@ -188,116 +225,113 @@ export async function switchLoadout(userId, rawSlot, opts = {}) {
       });
     }
 
-    const [busyExp, targetRowRes, petsRes, itemsRes, domainsRes] = await Promise.all([
+    const [busyExp, loadoutsRes, petsRes, itemsRes, domainsRes] = await Promise.all([
       getUserBusyExplorationAssets(cleanId).catch(() => null),
-      supabase.from('user_loadouts').select('*').eq('user_id', cleanId).eq('slot_index', targetSlot).maybeSingle(),
+      supabase.from('user_loadouts').select('*').eq('user_id', cleanId),
       supabase.from('user_pets').select('*').eq('user_id', cleanId),
       supabase.from('user_pet_items').select('*').eq('user_id', cleanId),
       supabase.from('user_domains').select('*').eq('user_id', cleanId),
     ]);
 
-    const targetRow = targetRowRes.data || null;
-    const pets = petsRes.data || [];
-    const ownedItems = itemsRes.data || [];
-    const ownedDomains = domainsRes.data || [];
-
-    // 1. Lưu trạng thái bộ cũ trước khi chuyển (bảo toàn món bận /explorer nếu bộ cũ đang dùng)
-    await syncActiveLoadoutFromCurrentGear(cleanId, currentSlot).catch(() => {});
+    const loadoutRows = Array.isArray(loadoutsRes?.data)
+      ? loadoutsRes.data
+      : (loadoutsRes?.data ? [loadoutsRes.data] : []);
+    const currentRow = loadoutRows.find((r) => Number(r.slot_index) === currentSlot) || null;
+    const targetRow = loadoutRows.find((r) => Number(r.slot_index) === targetSlot) || null;
+    const pets = petsRes?.data || [];
+    const ownedItems = itemsRes?.data || [];
+    const ownedDomains = domainsRes?.data || [];
 
     const nowIso = new Date().toISOString();
-    // 2. Chuyển active_loadout_slot sang targetSlot
-    await supabase
-      .from('users')
-      .update({ active_loadout_slot: targetSlot, updated_at: nowIso })
-      .eq('user_id', cleanId);
-
+    const curActivePet = pets.find((p) => p.is_active) || null;
+    const isPetBusy = (p) => Boolean(
+      p && (
+        p.status === 'exploring'
+        || p.status === 'injured'
+        || (busyExp?.busyPetId && String(p.pet_id) === String(busyExp.busyPetId))
+      ),
+    );
     const pickStrongestFreePet = () => pets
-      .filter((p) => p.status !== 'exploring' && p.status !== 'injured' && String(p.pet_id) !== String(busyExp?.busyPetId || ''))
+      .filter((p) => !isPetBusy(p))
       .sort((a, b) => (Number(b.power_score || 0) - Number(a.power_score || 0)) || (Number(b.level || 0) - Number(a.level || 0)))[0] || null;
 
+    // 1. Tính snapshot bộ cũ từ state hiện có (không cần query lại 6 bảng)
+    const currentSnap = buildLoadoutSnapshotPayload({
+      cleanId,
+      slotIndex: currentSlot,
+      activePet: curActivePet,
+      equippedItems: ownedItems,
+      equippedDomains: ownedDomains.filter((d) => d.is_equipped),
+      busyExp,
+      existingRow: currentRow,
+      nowIso,
+    });
+
     let bannerText = '';
+    let shouldUpdateGear = false;
+    let shouldChangePet = false;
+    let nextActivePet = curActivePet;
+    let activePetType = curActivePet?.pet_type || 'hoa_thach_nham_nham';
+    const equipItemEntries = [];
+    const equipDomainRows = [];
+    let targetSnap = null;
 
     if (targetSlot > 1 && !targetRow?.is_initialized) {
-      // Lần đầu mở Bộ 2 hoặc Bộ 3: tháo hết Pháp Bảo & Lãnh Địa; nếu Pet hiện tại đang bận /explorer thì tự chuyển sang Pet rảnh mạnh nhất
-      await Promise.all([
-        supabase.from('user_pet_items').update({ equipped_to_pet: null, slot: null }).eq('user_id', cleanId),
-        supabase.from('user_domains').update({ is_equipped: false, updated_at: nowIso }).eq('user_id', cleanId).eq('is_equipped', true),
-      ]);
-
-      const curActivePet = pets.find((p) => p.is_active);
-      const curBusy = curActivePet && (
-        curActivePet.status === 'exploring'
-        || curActivePet.status === 'injured'
-        || (busyExp?.busyPetId && String(curActivePet.pet_id) === String(busyExp.busyPetId))
-      );
-
+      shouldUpdateGear = true;
       let petNote = 'giữ nguyên Linh Thú hiện tại';
-      if (curBusy) {
-        if (curActivePet) {
-          await onActivePetOrPowerChanged(cleanId, { previousActivePetId: curActivePet.pet_id });
-        }
-        await supabase.from('user_pets').update({ is_active: false }).eq('user_id', cleanId);
+      if (curActivePet && isPetBusy(curActivePet)) {
+        shouldChangePet = true;
         const freePet = pickStrongestFreePet();
+        nextActivePet = freePet || null;
         if (freePet) {
-          await supabase.from('user_pets').update({ is_active: true }).eq('pet_id', freePet.pet_id);
-          await onActivePetOrPowerChanged(cleanId, { newActivePetId: freePet.pet_id, skipOutgoingSettle: true });
+          activePetType = freePet.pet_type;
           petNote = `tự chọn Linh Thú rảnh **${freePet.pet_name}**`;
         } else {
           petNote = 'tạm trống Linh Thú (Pet đang đi `/explorer`)';
         }
       }
-
-      await syncActiveLoadoutFromCurrentGear(cleanId, targetSlot).catch(() => {});
+      targetSnap = buildLoadoutSnapshotPayload({
+        cleanId,
+        slotIndex: targetSlot,
+        activePet: nextActivePet,
+        equippedItems: [],
+        equippedDomains: [],
+        busyExp,
+        existingRow: targetRow,
+        nowIso,
+      });
       bannerText = `Đã mở mới **Bộ ${targetSlot}** — ${petNote}, tháo Pháp Bảo & Lãnh Địa để bạn tự phối bộ!`;
     } else if (targetRow) {
+      shouldUpdateGear = true;
       const notes = [];
-
-      // Áp dụng Linh Thú đã lưu
-      let activePetType = pets.find((p) => p.is_active)?.pet_type || 'hoa_thach_nham_nham';
       let matchedValidPet = null;
+
       if (targetRow.pet_id || targetRow.pet_type) {
-        const matchedPet = pets.find((p) => (targetRow.pet_id && String(p.pet_id) === String(targetRow.pet_id)) || p.pet_type === targetRow.pet_type);
-        if (matchedPet && matchedPet.status !== 'exploring' && matchedPet.status !== 'injured' && String(matchedPet.pet_id) !== String(busyExp?.busyPetId || '')) {
+        const matchedPet = pets.find((p) => (
+          (targetRow.pet_id && String(p.pet_id) === String(targetRow.pet_id))
+          || p.pet_type === targetRow.pet_type
+        ));
+        if (matchedPet && !isPetBusy(matchedPet)) {
           matchedValidPet = matchedPet;
-          const prevActive = pets.find((p) => p.is_active);
-          if (prevActive && String(prevActive.pet_id) !== String(matchedPet.pet_id)) {
-            await onActivePetOrPowerChanged(cleanId, { previousActivePetId: prevActive.pet_id });
-          }
-          await supabase.from('user_pets').update({ is_active: false }).eq('user_id', cleanId);
-          await supabase.from('user_pets').update({ is_active: true }).eq('pet_id', matchedPet.pet_id);
-          await onActivePetOrPowerChanged(cleanId, { newActivePetId: matchedPet.pet_id, skipOutgoingSettle: true });
+          nextActivePet = matchedPet;
           activePetType = matchedPet.pet_type;
+          if (!curActivePet || String(curActivePet.pet_id) !== String(matchedPet.pet_id)) {
+            shouldChangePet = true;
+          }
         } else if (targetRow.pet_type) {
           notes.push('Linh Thú cũ đang bận/không còn');
         }
       }
 
-      if (!matchedValidPet) {
-        const curActivePet = pets.find((p) => p.is_active);
-        const curBusy = curActivePet && (
-          curActivePet.status === 'exploring'
-          || curActivePet.status === 'injured'
-          || (busyExp?.busyPetId && String(curActivePet.pet_id) === String(busyExp.busyPetId))
-        );
-        if (curBusy) {
-          await onActivePetOrPowerChanged(cleanId, { previousActivePetId: curActivePet.pet_id });
-          await supabase.from('user_pets').update({ is_active: false }).eq('user_id', cleanId);
-          const freePet = pickStrongestFreePet();
-          if (freePet) {
-            await supabase.from('user_pets').update({ is_active: true }).eq('pet_id', freePet.pet_id);
-            await onActivePetOrPowerChanged(cleanId, { newActivePetId: freePet.pet_id, skipOutgoingSettle: true });
-            activePetType = freePet.pet_type;
-          }
+      if (!matchedValidPet && curActivePet && isPetBusy(curActivePet)) {
+        shouldChangePet = true;
+        const freePet = pickStrongestFreePet();
+        nextActivePet = freePet || null;
+        if (freePet) {
+          activePetType = freePet.pet_type;
         }
       }
 
-      // Tháo sạch Pháp Bảo & Lãnh Địa cũ rồi lắp lại theo Loadout đích
-      await Promise.all([
-        supabase.from('user_pet_items').update({ equipped_to_pet: null, slot: null }).eq('user_id', cleanId),
-        supabase.from('user_domains').update({ is_equipped: false, updated_at: nowIso }).eq('user_id', cleanId).eq('is_equipped', true),
-      ]);
-
-      const equipItemPromises = [];
       for (const [slotName, itemId] of [
         ['weapon', targetRow.weapon_id],
         ['gem', targetRow.gem_id],
@@ -307,15 +341,12 @@ export async function switchLoadout(userId, rawSlot, opts = {}) {
         const own = ownedItems.find((it) => it.item_id === itemId);
         const busy = busyExp?.isExploring && busyExp.busyEquipIds?.has(itemId) && Number(own?.quantity || 1) <= 1;
         if (own && !busy) {
-          equipItemPromises.push(
-            supabase.from('user_pet_items').update({ equipped_to_pet: activePetType, slot: slotName }).eq('id', own.id),
-          );
+          equipItemEntries.push({ slotName, own });
         } else {
           notes.push(`thiếu/bận ${itemId}`);
         }
       }
 
-      const equipDomPromises = [];
       for (const [kind, entId] of [
         ['domain', targetRow.domain_id],
         ['sense', targetRow.sense_id],
@@ -325,21 +356,172 @@ export async function switchLoadout(userId, rawSlot, opts = {}) {
         const own = ownedDomains.find((d) => d.entity_kind === kind && d.entity_id === entId);
         const busy = busyExp?.isExploring && busyExp.busyDomainIds?.has(entId) && Number(own?.quantity || 1) <= 1;
         if (own && !busy) {
-          equipDomPromises.push(
-            supabase.from('user_domains').update({ is_equipped: true, updated_at: nowIso }).eq('id', own.id),
-          );
+          equipDomainRows.push(own);
         } else {
           notes.push(`thiếu/bận ${entId}`);
         }
       }
 
-      await Promise.all([...equipItemPromises, ...equipDomPromises]);
       if (notes.length === 0) {
-        await syncActiveLoadoutFromCurrentGear(cleanId, targetSlot).catch(() => {});
+        targetSnap = buildLoadoutSnapshotPayload({
+          cleanId,
+          slotIndex: targetSlot,
+          activePet: nextActivePet,
+          equippedItems: equipItemEntries.map(({ slotName, own }) => ({
+            ...own,
+            equipped_to_pet: activePetType,
+            slot: slotName,
+          })),
+          equippedDomains: equipDomainRows.map((d) => ({ ...d, is_equipped: true })),
+          busyExp,
+          existingRow: targetRow,
+          nowIso,
+        });
       }
+
       bannerText = notes.length > 0
         ? `Đã chuyển sang **Bộ ${targetSlot}** *(bỏ qua món đang bận/đã phân rã: ${notes.slice(0, 3).join(', ')})*.`
         : `Đã chuyển sang **Bộ ${targetSlot}** và tự động trang bị đầy đủ!`;
+    }
+
+    // 2. Chốt doanh thu quán & trạng thái dạo phố đúng 1 lần trước khi đổi is_active
+    if (shouldChangePet && (curActivePet || nextActivePet)) {
+      if (nextActivePet) {
+        await activePetChangedHook(cleanId, {
+          previousActivePetId: curActivePet?.pet_id || null,
+          newActivePetId: nextActivePet.pet_id,
+          skipOutgoingSettle: !curActivePet,
+        });
+      } else if (curActivePet) {
+        await activePetChangedHook(cleanId, {
+          previousActivePetId: curActivePet.pet_id,
+        });
+      }
+    }
+
+    // 3. Đợt ghi 1 (song song): cập nhật active_loadout_slot, upsert user_loadouts, và tháo món/pet cũ theo lô (.in)
+    const wave1Ops = [
+      supabase.from('users').update({ active_loadout_slot: targetSlot, updated_at: nowIso }).eq('user_id', cleanId),
+    ];
+
+    const loadoutsToUpsert = [
+      !currentSnap.skipped ? currentSnap.row : null,
+      targetSnap && !targetSnap.skipped ? targetSnap.row : null,
+    ].filter(Boolean);
+    if (loadoutsToUpsert.length > 0) {
+      wave1Ops.push(
+        Promise.resolve(
+          supabase
+            .from('user_loadouts')
+            .upsert(loadoutsToUpsert.length === 1 ? loadoutsToUpsert[0] : loadoutsToUpsert, { onConflict: 'user_id,slot_index' }),
+        ).catch(() => {}),
+      );
+    }
+
+    if (shouldChangePet) {
+      const deactivatePets = pets.filter(
+        (p) => p.is_active && (!nextActivePet || String(p.pet_id) !== String(nextActivePet.pet_id)),
+      );
+      if (deactivatePets.length > 0) {
+        const petIds = deactivatePets.map((p) => p.pet_id).filter((id) => id !== undefined && id !== null);
+        if (petIds.length === deactivatePets.length) {
+          wave1Ops.push(
+            supabase.from('user_pets').update({ is_active: false }).eq('user_id', cleanId).in('pet_id', petIds),
+          );
+        } else {
+          wave1Ops.push(
+            supabase.from('user_pets').update({ is_active: false }).eq('user_id', cleanId),
+          );
+        }
+      }
+    }
+
+    if (shouldUpdateGear) {
+      const equipItemIdSet = new Set(
+        equipItemEntries.map((e) => e.own.id).filter((id) => id !== undefined && id !== null),
+      );
+      const unequipItems = ownedItems.filter(
+        (it) => (it.equipped_to_pet || it.slot) && (it.id === undefined || it.id === null || !equipItemIdSet.has(it.id)),
+      );
+      if (unequipItems.length > 0) {
+        const itemRowIds = unequipItems.map((it) => it.id).filter((id) => id !== undefined && id !== null);
+        if (itemRowIds.length === unequipItems.length) {
+          wave1Ops.push(
+            supabase.from('user_pet_items').update({ equipped_to_pet: null, slot: null }).eq('user_id', cleanId).in('id', itemRowIds),
+          );
+        } else {
+          wave1Ops.push(
+            supabase.from('user_pet_items').update({ equipped_to_pet: null, slot: null }).eq('user_id', cleanId),
+          );
+        }
+      }
+
+      const equipDomainIdSet = new Set(
+        equipDomainRows.map((d) => d.id).filter((id) => id !== undefined && id !== null),
+      );
+      const unequipDomains = ownedDomains.filter(
+        (d) => d.is_equipped && (d.id === undefined || d.id === null || !equipDomainIdSet.has(d.id)),
+      );
+      if (unequipDomains.length > 0) {
+        const domRowIds = unequipDomains.map((d) => d.id).filter((id) => id !== undefined && id !== null);
+        if (domRowIds.length === unequipDomains.length) {
+          wave1Ops.push(
+            supabase.from('user_domains').update({ is_equipped: false, updated_at: nowIso }).eq('user_id', cleanId).in('id', domRowIds),
+          );
+        } else {
+          wave1Ops.push(
+            supabase.from('user_domains').update({ is_equipped: false, updated_at: nowIso }).eq('user_id', cleanId).eq('is_equipped', true),
+          );
+        }
+      }
+    }
+
+    await Promise.all(wave1Ops);
+
+    // 4. Đợt ghi 2 (song song sau khi đã tháo sạch để tránh xung đột unique index user_domains): lắp Pet & trang bị mới
+    const wave2Ops = [];
+    if (shouldChangePet && nextActivePet && !nextActivePet.is_active) {
+      wave2Ops.push(
+        supabase.from('user_pets').update({ is_active: true }).eq('user_id', cleanId).eq('pet_id', nextActivePet.pet_id),
+      );
+    }
+
+    if (shouldUpdateGear) {
+      for (const { slotName, own } of equipItemEntries) {
+        if (own.equipped_to_pet === activePetType && own.slot === slotName) continue;
+        wave2Ops.push(
+          supabase
+            .from('user_pet_items')
+            .update({ equipped_to_pet: activePetType, slot: slotName })
+            .eq('user_id', cleanId)
+            .eq('id', own.id),
+        );
+      }
+
+      const domainsToEquip = equipDomainRows.filter((d) => !d.is_equipped);
+      if (domainsToEquip.length > 0) {
+        const domIds = domainsToEquip.map((d) => d.id).filter((id) => id !== undefined && id !== null);
+        if (domIds.length === domainsToEquip.length) {
+          wave2Ops.push(
+            supabase.from('user_domains').update({ is_equipped: true, updated_at: nowIso }).eq('user_id', cleanId).in('id', domIds),
+          );
+        } else {
+          for (const d of domainsToEquip) {
+            wave2Ops.push(
+              supabase
+                .from('user_domains')
+                .update({ is_equipped: true, updated_at: nowIso })
+                .eq('user_id', cleanId)
+                .eq('entity_kind', d.entity_kind)
+                .eq('entity_id', d.entity_id),
+            );
+          }
+        }
+      }
+    }
+
+    if (wave2Ops.length > 0) {
+      await Promise.all(wave2Ops);
     }
 
     invalidateInventoryCache(cleanId);

@@ -2061,6 +2061,8 @@ export function resolveTargetPgCandidates(target = 'legacy', {
   env = process.env,
   projectRoot = PROJECT_ROOT,
   pgUrl = null,
+  apply = undefined,
+  argv = process.argv.slice(2),
 } = {}) {
   const normTarget = String(target || 'legacy').trim().toLowerCase();
   if (!['legacy', 'tuf', 'supa'].includes(normTarget)) {
@@ -2085,9 +2087,19 @@ export function resolveTargetPgCandidates(target = 'legacy', {
   }
 
   if (normTarget === 'legacy') {
+    const isApplyActive = apply !== undefined
+      ? Boolean(apply)
+      : (Array.isArray(argv) && argv.includes('--apply') && !argv.includes('--dry-run'));
+    const nodeRole = cleanEnvStr(env.NODE_ROLE).toLowerCase();
+    const explicitLegacyUrl = cleanEnvStr(env.LOCAL_LEGACY_PG_URL);
+    if (isApplyActive && nodeRole === 'tuf' && !explicitLegacyUrl) {
+      throw new Error(
+        'Refusing to apply --target legacy on NODE_ROLE=tuf without LOCAL_LEGACY_PG_URL or explicit --pg-url (would target TUF localhost 127.0.0.1:5432 instead of Legacy)!',
+      );
+    }
     const dbUrl = cleanEnvStr(env.DATABASE_URL);
     const raw =
-      cleanEnvStr(env.LOCAL_LEGACY_PG_URL) ||
+      explicitLegacyUrl ||
       cleanEnvStr(env.LOCAL_PG_URL) ||
       (dbUrl && !/supabase\.(co|com)/i.test(dbUrl) ? dbUrl : '') ||
       'postgresql://postgres@127.0.0.1:5432/sumi';
@@ -2233,7 +2245,7 @@ export async function runMigration(argv = process.argv.slice(2)) {
     return result;
   }
 
-  const candidates = resolveTargetPgCandidates(opts.target, { pgUrl: opts.pgUrl });
+  const candidates = resolveTargetPgCandidates(opts.target, { pgUrl: opts.pgUrl, apply: opts.apply, argv });
   const client = await connectPgWithFallback(candidates);
   try {
     const meta = await introspectSchemaMetaFromDb(client);

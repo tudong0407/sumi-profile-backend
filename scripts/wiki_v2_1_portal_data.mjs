@@ -1,6 +1,19 @@
 import * as cat from '../src/data/catalog.js';
 import { V14_EXPLORER_MAPS } from '../src/data/v14ExpansionCatalog.js';
 import { CHANGELOGS } from '../src/data/changelogs.js';
+import {
+  TOURNAMENT_DAILY_RUNS,
+  TOURNAMENT_MAX_STAGE,
+  TOURNAMENT_BOSS_STAGES,
+  TOURNAMENT_REWARD_LT_HARD_CAP,
+  TOURNAMENT_BANNER_FILE,
+  TOURNAMENT_CREST_FILE,
+  TOURNAMENT_GRAND_CHEST_FILE,
+  TOURNAMENT_CARD_ICONS,
+  TOURNAMENT_CHAPTERS,
+  TOURNAMENT_STAGE_SPECS,
+  computeTournamentStageRewardSpec,
+} from '../src/data/v22TournamentCatalog.js';
 import { buildCommandsCatalog } from './wiki_v2_2_commands_catalog.mjs';
 
 function stripDiscordTags(text = '') {
@@ -82,6 +95,69 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
     stamina_cost: Number(m.stamina_cost || 0),
     image_url: safeR2(`assets/maps/${m.map_id}.webp`) || safeR2(`assets/maps/${m.map_id}.jpg`) || '',
   }));
+
+  const tournamentChapters = (TOURNAMENT_CHAPTERS || []).map((ch) => {
+    const bossSpec = TOURNAMENT_STAGE_SPECS?.[ch.bossStage - 1] || null;
+    const rewardSpec = computeTournamentStageRewardSpec(ch.bossStage);
+    const minPower = TOURNAMENT_STAGE_SPECS?.[ch.minStage - 1]?.target_power || 0;
+    const maxPower = bossSpec?.target_power || 0;
+    const tierNote = ch.cardTier === 'tier1'
+      ? 'Thẻ Pháp Bảo Linh/Tiên/Thần Thoại thường, Linh Vực + Thần Thức, Đá Thức Tỉnh (+10 Lv, +1 Sao, Ấn C->B->A)'
+      : ch.cardTier === 'tier2'
+        ? 'Thẻ Đồ Độc Nhất ảo, Thần Cảnh, Ấn S, Đột Phá Chân Thần Pet & Vũ Khí Chân Thần'
+        : 'Đột Phá Hồn Nguyên Đỉnh Phong ảo, Bộ Chân Thần Full Set, Tam Vị Lãnh Địa Độc Nhất & Ấn Thần Thoại cộng dồn';
+    return {
+      chapter: ch.chapter,
+      roman: ch.roman,
+      title: `Chương ${ch.roman}: ${ch.name}`,
+      stage_range: `Ải ${ch.minStage}–${ch.maxStage}`,
+      boss_stage: ch.bossStage,
+      boss_title: ch.bossTitle,
+      boss_pet_name: stripDiscordTags(bossSpec?.primary_enemy?.pet?.pet_name || ch.bossTitle),
+      power_range_solo: `${Math.round(minPower / 1000)}k -> ${Math.round(maxPower / 1000)}k`,
+      boss_base_lt: rewardSpec.base_lt,
+      card_tier: ch.cardTier,
+      summary: `Lực Solo ~${Math.round(minPower / 1000)}k -> ${Math.round(maxPower / 1000)}k • Trùm Ải ${ch.bossStage}: ${ch.bossTitle} (${stripDiscordTags(bossSpec?.primary_enemy?.pet?.pet_name || '')}) • Thưởng mốc gốc ${Number(rewardSpec.base_lt || 0).toLocaleString('vi-VN')} LT • Bể thẻ: ${tierNote}.`,
+    };
+  });
+
+  const tournamentShowcase = {
+    max_stage: TOURNAMENT_MAX_STAGE,
+    daily_runs: TOURNAMENT_DAILY_RUNS,
+    boss_stages: [...TOURNAMENT_BOSS_STAGES],
+    lt_hard_cap: TOURNAMENT_REWARD_LT_HARD_CAP,
+    banner_url: safeR2(TOURNAMENT_BANNER_FILE),
+    crest_url: safeR2(TOURNAMENT_CREST_FILE),
+    grand_chest_url: safeR2(TOURNAMENT_GRAND_CHEST_FILE),
+    card_icons: {
+      weapon: safeR2(TOURNAMENT_CARD_ICONS.weapon),
+      blessing: safeR2(TOURNAMENT_CARD_ICONS.blessing),
+      ascension: safeR2(TOURNAMENT_CARD_ICONS.ascension),
+    },
+    party_scaling: [
+      { mode: 'Solo 1v1 / 1vBoss', party_size: 1, hp_mult: 1.0, atk_mult: 1.0, aoe_splash_pct: 0 },
+      { mode: 'Party 2p (2v2 / 2vBoss)', party_size: 2, hp_mult: 1.85, atk_mult: 1.15, aoe_splash_pct: 0 },
+      { mode: 'Party 3p (3v3 / 3vBoss)', party_size: 3, hp_mult: 2.65, atk_mult: 1.28, aoe_splash_pct: 30 },
+    ],
+    chapters: tournamentChapters,
+    stages: (TOURNAMENT_STAGE_SPECS || []).map((st) => {
+      const rw = computeTournamentStageRewardSpec(st.stage);
+      return {
+        stage: st.stage,
+        chapter: st.chapter,
+        chapter_roman: st.chapter_roman,
+        chapter_name: st.chapter_name,
+        is_boss: Boolean(st.is_boss),
+        target_power: st.target_power,
+        guardian_title: stripDiscordTags(st.guardian_title),
+        enemy_pet_type: st.primary_enemy?.pet?.pet_type || '',
+        enemy_pet_name: stripDiscordTags(st.primary_enemy?.pet?.pet_name || ''),
+        enemy_element: st.primary_enemy?.pet?.element || '',
+        base_lt: rw.base_lt,
+        forge_reset_chance_pct: Number(((rw.unique_forge_reset_card_chance || 0) * 100).toFixed(2)),
+      };
+    }),
+  };
 
   const guidesData = {
     version: '2.2',
@@ -224,7 +300,22 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
           { label: 'Tiên Trù 5 Món & Bể Thủy Cung 6 Ô', detail: 'Chế biến Hộp Tiếp Tế Tiên Ngư (/quanli), Sashimi Linh Ngư (-20% Khó Chịu Pet), Cá Nướng Hoàng Kim (/explorer), Canh Hải Sâm Tuyết Liên (/linhmach) và Ngư Linh Châu (+15% Đan Vân /luyendan). Thả tối đa 6 loài cá khác nhau vào Bể Thủy Cung nhận +1% EXP Chat/Voice, +1% Luck và +1% lợi tức Quán Hải Sản mỗi ô (trần +6%, 0% chỉ số PvP).' },
         ],
       },
+      {
+        id: 'tournament',
+        title: 'Đấu Trường Vạn Giới Thí Luyện (/tournament) — Roguelike 30 Ải Đội Hình Ảo',
+        badge: 'Ver 2.2',
+        summary: 'Chế độ Roguelike 30 Ải (6 Chương x 5 Ải) dành cho Solo 1v1 và Tổ Đội /party 1-3 người: 2 lượt/ngày, rút 3 Pet khởi đầu tinh anh ảo, bốc Bộ Thẻ Cơ Duyên cá nhân mỗi ải, hồi 100% MaxHP đầu mỗi ải, cô lập 100% khỏi túi đồ thật và săn tối đa 15.000 LT/người/lượt.',
+        image_url: tournamentShowcase.banner_url || tournamentShowcase.crest_url,
+        chapters: tournamentChapters,
+        steps: [
+          { label: 'Luật Tham Chiến (2 Lượt/Ngày) & Khởi Đầu Ải 0', detail: 'Mỗi Tu Sĩ có 2 lượt/ngày (reset 00:00 UTC+7; lượt trừ ngay khoảnh khắc rút 3 Pet khởi đầu chống bỏ phòng reroll miễn phí; phiên mở trước 00:00 UTC+7 vẫn đánh tiếp qua nửa đêm). Ải 0 chia cho mỗi người 3 Linh Thú hoàn toàn khác nhau ở ngưỡng tinh anh ảo (Lv.50, 5 Sao, Khắc Ấn C + bộ trang bị cơ bản) để chọn 1 con đồng hành suốt 30 ải.' },
+          { label: 'Sảnh Công Khai + Bộ Thẻ Cơ Duyên Ephemeral & Luật Chống AFK (90s)', detail: 'Từng thành viên tự bấm [Bốc Bộ Thẻ Cơ Duyên Cá Nhân] nhận thẻ Ephemeral riêng ([Chọn #1], [Chọn #2], [Chọn #3] + 1 lần [Đổi Lại Thẻ] mỗi Chương 5 ải). Hạn chọn thẻ mỗi ải là 90 giây: quá 90s khi Đội Trưởng bấm [Sang Ải Tiếp] sẽ tự chọn Thẻ #1; nếu bị auto-pick >= 5 ải liên tiếp, thưởng cá nhân bị đóng băng ở mốc thao tác tay cuối cùng.' },
+          { label: 'Hồi 100% MaxHP Đầu Ải, Tỉ Lệ Party & Trùm Chương 5..30', detail: 'Đầu mỗi ải mới hồi 100% MaxHP và hồi sinh đồng đội gục ở ải vừa thắng (chỉ dừng khi cả đội bị quét sạch hoặc bấm [Dừng Giải Chốt Quà]). Địch co giãn cân bằng: Solo 1v1 (1.0x HP, 1.0x ATK) • Party 2p (1.85x HP, 1.15x ATK) • Party 3p (2.65x HP, 1.28x ATK + 30% AoE); Ải 15 khớp ngưỡng Tháp F500, Ải 25-30 đối đầu Hồn Nguyên + Vũ Khí Chân Thần + Lãnh Địa. Các ải Trùm (5, 10, 15, 20, 25, 30) xuất Canvas Battle Card + Web Battle Log 6 giờ.' },
+          { label: 'Trần Thưởng 15.000 LT/Người/Lượt & Cô Lập 100% Túi Đồ', detail: 'Toàn bộ Pet/Pháp Bảo/Lãnh Địa/Chân Thần/Hồn Nguyên trong giải chỉ nằm trong JSONB của tournament_runs (user_id = "tourn_" + uid), tuyệt đối không chạm user_pets/user_pet_items/user_domains. Thưởng chốt 1 lần an toàn (rewards_claimed) tối đa 15.000 LT/người/lượt sau mọi buff, kèm Đá Sao/Khắc Ấn (Ải 15+), Mảnh Hỗn Độn + Mảnh Chân Thần Binh (Ải 19+), 0.4% Thẻ Tẩy Trần Dung Luyện ở Ải 25+ và 1.0% Thẻ Tẩy Trần + 15% Tuyệt Ấn Thạch khi phá đảo Ải 30!' },
+        ],
+      },
     ],
+    tournament_showcase: tournamentShowcase,
   };
 
   // 3. Glossary Data (Thuật ngữ & Cơ chế chiến đấu)
@@ -256,6 +347,8 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
       { id: 'quanli_active_shifts', category: 'Phố /quanli', title: 'Ca Trực Vàng Chủ Quán (6 Ca/Ngày • 30p CD)', summary: 'Điều hành trực tiếp tại /quanli: Đứng Bếp (150–450 LT, kèm 1 Cá Tươi nhân 1.5× thưởng nóng + +30% LT/h 3h, max 6h), Tiếp Đón Khách Quý (200–600 LT + +20đ Thiện Cảm Pet Nhân Viên + 2× Sổ Khách Quý 3h, max 6h) và Quảng Bá Lễ Hội (+35% Lượng Khách & +10% VIP 3h, max 6h; ca đầu miễn phí, ca 2+ tốn 15 Linh Quả). Kết quả khóa phiên chống tải lại gian lận.' },
       { id: 'tien_ho_thuy_dieu', category: 'Câu Cá /cauca', title: 'Tiên Hồ Thùy Điếu & Lực Căng 2 Bước', summary: 'Hệ thống 7 Ngư Trường, 40 loài cá và 6 Thủy Quái Hải Vương. Đọc nhịp phao để bấm Giật Mạnh / Thả Dây / Thu Đều (+15–25% cân nặng khi khắc chuẩn; Pet Chính có cơ hội cứu dây khi lệch nhịp).' },
       { id: 'be_thuy_cung', category: 'Câu Cá /cauca', title: 'Bể Thủy Cung 6 Ô & Trần Cứng Chợ Cá 1.200 LT', summary: 'Trưng bày tối đa 6 loài cá nhận tối đa +6% EXP Chat/Voice, +6% Luck và +6% lợi tức Quán Hải Sản (0% chỉ số chiến đấu PvP). Chợ Cá giới hạn 1.200 LT/ngày sau mọi buff, phần dư chuyển sang Ngư Phù.' },
+      { id: 'van_gioi_thi_luyen', category: 'Giải Đấu /tournament', title: 'Đấu Trường Roguelike Đội Hình Ảo (30 Ải • Solo & Party 1-3)', summary: 'Mỗi ngày 2 lượt (trừ ngay khi chia 3 Pet khởi đầu). Qua 6 Chương x 5 Ải, đầu mỗi ải hồi 100% MaxHP toàn đội, bốc 3 Thẻ Cơ Duyên cá nhân (hạn 90s, 1 lần đổi thẻ/Chương; >= 5 ải liên tiếp auto-pick khóa mốc thưởng chống AFK). Trần cứng 15.000 LT/người/lượt sau mọi buff.' },
+      { id: 'co_duyen_ao_co_lap', category: 'Giải Đấu /tournament', title: 'Cô Lập 100% Đội Hình Ảo (tourn_<uid>)', summary: 'Mọi Linh Thú, Pháp Bảo, Lãnh Địa, Chân Thần & Hồn Nguyên bốc được trong /tournament chỉ biên dịch tạm trong bộ nhớ trận từ tournament_runs, tuyệt đối không ghi vào kho thật (/inv, /info) hay bảng chủ sở hữu Độc Nhất.' },
     ],
   };
 

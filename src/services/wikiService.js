@@ -97,11 +97,14 @@ const CATEGORY_ALIASES = {
   cau_ca: 'economy',
   fishing: 'economy',
   quanli: 'economy',
+  tournament: 'battle',
+  giaidau: 'battle',
+  giai_dau: 'battle',
 };
 
 export const WIKI_METADATA = {
   title: 'Cẩm Nang Tu Tiên SuMi Family',
-  subtitle: 'Cẩm nang v2.2 • Câu Cá /cauca • Ca Trực Vàng /quanli • Dung Luyện Độc Nhất • Tháp 1000 Tầng • Tam Thú F1–F300 • 231 Linh Thú • 304 Pháp Bảo • 204 Lãnh Địa',
+  subtitle: 'Cẩm nang v2.2 • Giải Đấu /tournament 30 Ải • Câu Cá /cauca • Ca Trực Vàng /quanli • Dung Luyện Độc Nhất • Tháp 1000 Tầng • Tam Thú F1–F300 • 231 Linh Thú • 304 Pháp Bảo • 204 Lãnh Địa',
   version: '2.2',
   guild: 'SuMi Family (1026096141273661450)',
   guild_id: '1026096141273661450',
@@ -144,7 +147,7 @@ export const WIKI_CATEGORIES = {
               '\u00A0\u00A0↳ `/thuongtra` *(3 điểm/ngày, pha ấm hoặc Ké Chén nhận thêm LT theo % Luck)*',
               '• **Nông Trại, Luyện Đan & Pet:**',
               '\u00A0\u00A0↳ `/farm` *(gieo/tưới `-30p`/thu hoạch)* • `/luyendan` *(6 mẻ/ngày)* • `/pet` *(8 lượt chăm sóc + Quà Đồng Hành)*',
-              '• **Chiến Đấu & Khám Phá:** `/nhiemvu` *(7 NV ngày + 5 HĐ tuần + Tháp Đơn 1000 Tầng + Tam Thú F1–F300)* • `/dungeon` *(Bí Cảnh 12 tầng)* • `/battle` & `/testbuild` • `/party` & `/linhmach` • `/explorer`',
+              '• **Chiến Đấu & Khám Phá:** `/nhiemvu` *(7 NV ngày + 5 HĐ tuần + Tháp Đơn 1000 Tầng + Tam Thú F1–F300)* • `/tournament` *(30 Ải Solo/Party)* • `/dungeon` *(Bí Cảnh 12 tầng)* • `/battle` & `/testbuild` • `/party` & `/linhmach` • `/explorer`',
             ].join('\n'),
             inline: false,
           },
@@ -158,7 +161,7 @@ export const WIKI_CATEGORIES = {
             name: `${em('su_pin_sigil')} Lệnh Tu Tiên, Chiến Đấu & Kho Đồ`,
             value: [
               '• **Hồ Sơ & Khung:** `/profile` • `/rank` • `/frames` *(Khung/Ảnh Nền)* • `/buff` • `/doiqua` *(đổi EXP → LT)*',
-              '• **Chiến Đấu & Lãnh Địa:** `/battle` • `/testbuild` • `/tienhoa` *(5 Tab: Chân Thần, Hồn Nguyên & Dung Luyện Độc Nhất)* • `/linhvuc` • `/party` • `/linhmach` • `/nhiemvu`',
+              '• **Chiến Đấu & Lãnh Địa:** `/battle` • `/testbuild` • `/tournament` *(30 Ải)* • `/dungeon` • `/bet` • `/tienhoa` *(5 Tab: Chân Thần, Hồn Nguyên & Dung Luyện Độc Nhất)* • `/linhvuc` • `/party` • `/linhmach` • `/nhiemvu`',
               '• **Gacha, Kho & Cường Hóa:**',
               '\u00A0\u00A0↳ `/roll` • `/autoroll` • `/dothach` • `/autosell` • `/shop` *(17 Tiêu Hao)* • `/shop_dacbiet` *(Chủ Nhật)* • `/use`',
               '\u00A0\u00A0↳ `/inv` • `/phapbao` • `/linhthu` • `/upgrade` • `/pet` • `/pet_role` • `/roles` • `/equip` • `/unequip` • `/enchant` • `/dismantle`',
@@ -185,11 +188,11 @@ export const WIKI_CATEGORIES = {
       },
       {
         heading: '2. Bộ Lệnh Tu Tiên & Tiện Ích Server (v2.2)',
-        content: '• Hồ sơ: /profile, /rank, /frames, /buff, /doiqua.\n• Chiến đấu & Tiến Hóa: /battle, /testbuild, /tienhoa (5 Tab + Dung Luyện Độc Nhất), /linhvuc, /party, /linhmach, /nhiemvu (Tháp 1000 Tầng + Tam Thú F1–F300).\n• Gacha, Pet & Kho: /roll, /autoroll, /autosell, /shop, /shop_dacbiet, /use, /dothach, /gieoque, /thaplinhhuong, /inv, /phapbao, /linhthu, /upgrade, /pet, /pet_role, /roles, /equip, /unequip, /enchant, /dismantle.\n• Kinh tế & Cộng đồng: /daily, /thuongtra, /job, /farm, /cauca, /quanli, /exchange, /luyendan, /explorer, /tangqua, /marry, /divorce, /giatoc, /top, /coinflip, /blackjack, /slots, /crash.\n• Tra cứu & Tiện ích: /wiki, /info, /updates • /play, /queue, /music, /sound • /giveaway_create, /giveaway_end, /giveaway_list, /giveaway_cancel, /giveaway_check • /sticky-set, /sticky-off.',
+        content: '• Hồ sơ: /profile, /rank, /frames, /buff, /doiqua.\n• Chiến đấu & Tiến Hóa: /battle, /testbuild, /tournament (30 Ải Solo/Party), /dungeon, /bet, /tienhoa (5 Tab + Dung Luyện Độc Nhất), /linhvuc, /party, /linhmach, /nhiemvu (Tháp 1000 Tầng + Tam Thú F1–F300).\n• Gacha, Pet & Kho: /roll, /autoroll, /autosell, /shop, /shop_dacbiet, /use, /dothach, /gieoque, /thaplinhhuong, /inv, /phapbao, /linhthu, /upgrade, /pet, /pet_role, /roles, /equip, /unequip, /enchant, /dismantle.\n• Kinh tế & Cộng đồng: /daily, /thuongtra, /job, /farm, /cauca, /quanli, /exchange, /luyendan, /explorer, /tangqua, /marry, /divorce, /giatoc, /top, /coinflip, /blackjack, /slots, /crash.\n• Tra cứu & Tiện ích: /wiki, /info, /updates • /play, /queue, /music, /sound • /giveaway_create, /giveaway_end, /giveaway_list, /giveaway_cancel, /giveaway_check • /sticky-set, /sticky-off.',
       },
     ],
     fields: [],
-    content: 'Hệ thống Tu Tiên SuMi Family v2.2: Tiên Hồ Thùy Điếu /cauca (7 Ngư Trường, 40 loài cá, 6 Hải Vương, 5 món Tiên Trù, Thủy Cung +6%), Phố /quanli Ca Trực Vàng Chủ Quán, /tienhoa Tab 5 Dung Luyện Độc Nhất + Thẻ Tẩy Trần Dung Luyện, Tháp Đơn 1000 Tầng, Tam Thú Thần Tháp F1–F300, Đấu Thử /testbuild, /bet, /dungeon 12 Tầng, /use, /autofarm & 231 Linh Thú / 304 Pháp Bảo / 204 Lãnh Địa.',
+    content: 'Hệ thống Tu Tiên SuMi Family v2.2: Đấu Trường Roguelike /tournament (30 Ải Solo & Party 1–3 người, trần 15.000 LT/người/lượt), Tiên Hồ Thùy Điếu /cauca (7 Ngư Trường, 40 loài cá, 6 Hải Vương, 5 món Tiên Trù, Thủy Cung +6%), Phố /quanli Ca Trực Vàng Chủ Quán, /tienhoa Tab 5 Dung Luyện Độc Nhất + Thẻ Tẩy Trần Dung Luyện, Tháp Đơn 1000 Tầng, Tam Thú Thần Tháp F1–F300, Đấu Thử /testbuild, /bet, /dungeon 12 Tầng, /use, /autofarm & 231 Linh Thú / 304 Pháp Bảo / 204 Lãnh Địa.',
   },
 
   realms: {
@@ -273,7 +276,7 @@ export const WIKI_CATEGORIES = {
     id: 'battle',
     title: `${em('su_arena')} Đấu Trường, Ngũ Hành & Linh Vực`,
     icon: em('su_arena'),
-    description: 'Ngũ Hành • Tứ Đại Dị Tố, Luật 1v1 /battle, /testbuild, Linh Vực (Hiệp 2+), Buff SET 2 Tầng, Tháp 1000 Tầng, Tam Thú F1–F300 & Linh Mạch.',
+    description: 'Ngũ Hành • Tứ Đại Dị Tố, Luật 1v1 /battle, /testbuild, Giải Đấu /tournament 30 Ải, Linh Vực (Hiệp 2+), Buff SET 2 Tầng, Tháp 1000 Tầng, Tam Thú F1–F300 & Linh Mạch.',
     image_url: `${PUBLIC_BASE_URL}/api/wiki/chart/elements.webp?v=2.2`,
     pages: [
       {
@@ -354,6 +357,7 @@ export const WIKI_CATEGORIES = {
               '• **Phân Hạng Mỏ (`F → SSS+`):** Lực Boss `8.4k → 850k` • Thu nhập `6–125 LT/phút` *(`+15%` Clan, mỏ `SSS+` xuất hiện `1%`)*.',
               '• **Cơ Chế Boss & HAX:** Từ `A → SSS+` có **Dư Chấn AoE `35–55%`**; từ `S+` trở lên có HAX chống cấu máu & DoT mạnh.',
               '• **Độ Mệt Mỏi:** Thắng `+25%` *(trần `90%`, tự hồi `-10%/giờ`)* • Bị cướp mỏ hồi `-15%` *(giữ tối thiểu `10%`)* • Vào `/explorer` khi đang giữ mỏ sẽ hủy mỏ nhưng giữ Mệt Mỏi.',
+              '• **Đấu Trường `/tournament` (30 Ải Solo & Party `1–3` người):** `2 lượt/ngày`, đội hình ảo cô lập `100%`, hồi `100% MaxHP` đầu ải, Trùm Chương `5..30` có Battle Card + Web Log `6h`, trần cứng **`15.000 LT/người/lượt`**.',
             ].join('\n'),
             inline: false,
           },
@@ -366,12 +370,12 @@ export const WIKI_CATEGORIES = {
         content: `• Kim → Mộc → Thổ → Thủy → Hỏa → Kim (+30% / -20%).\n• Lôi khắc Thủy & Kim (+30% / -20%); Ám <-> Quang (+25% hai chiều); Hỗn Độn/Hư Không (+20% xuyên giáp, -15% ST nhận).`,
       },
       {
-        heading: '2. Đấu Trường 1v1, Web Logs 6 giờ, Tháp 1000 Tầng & Tam Thú F300',
-        content: '• Thứ tự: Lôi Quang Tốc > Final SPD; HP = (Lv × 1.000) + (Final DEF × 5) + Bonus HP; max 30 hiệp.\n• Sát thương thường đánh vào Khiên trước; Bạo kích ×1.75; Sát thương kỹ năng trừ DEF × 0.4 và đánh vào Khiên trước. Sát thương chuẩn trừ thẳng HP, bỏ qua DEF & Khiên (Phản Đòn trần tổng 85%, Nổ Hộ Thuẫn, DoT 28%, Hút Sinh Lực, Mị Hoặc Phản Phệ). Phản Công khi né đòn vẫn đánh vào Khiên trước.\n• Discord hiện Hiệp 1/5/10/15/20 & Kết; bấm Xem Nhật Ký Trận Đấu để xem đủ từng hiệp trên Web (lưu 6 giờ).\n• Linh Vực (/linhvuc) vào trận từ Hiệp 2 (Kiếm → Huyễn → Trận → Minh → Thánh → Kiếm); Thần Thoại có Đạo Áp Cấp 2.\n• /nhiemvu: Tháp Đơn 1000 Tầng (F501–F1000 cố định kèm Soi Thủ Tháp) & Tam Thú Thần Tháp F1–F300 (3v3 / 3vBoss AoE 25–55%, F300 mở khóa viền Vạn Thú Chí Tôn).\n• /party & /linhmach: Mở 6 khung giờ vàng (08/12/18/20/21/22h), spawn 4 mỏ/đợt (F→SSS+: 8.4k→850k Lực, 6–125 LT/phút, tỉ lệ SSS+ 1%), thắng +25% Mệt Mỏi (trần 90%), bị cướp mỏ hồi -15% (còn 10%), đi /explorer hủy giữ mỏ nhưng giữ Mệt Mỏi.',
+        heading: '2. Đấu Trường 1v1, Web Logs 6 giờ, /tournament 30 Ải, Tháp 1000 Tầng & Tam Thú F300',
+        content: '• Thứ tự: Lôi Quang Tốc > Final SPD; HP = (Lv × 1.000) + (Final DEF × 5) + Bonus HP; max 30 hiệp.\n• Sát thương thường đánh vào Khiên trước; Bạo kích ×1.75; Sát thương kỹ năng trừ DEF × 0.4 và đánh vào Khiên trước. Sát thương chuẩn trừ thẳng HP, bỏ qua DEF & Khiên (Phản Đòn trần tổng 85%, Nổ Hộ Thuẫn, DoT 28%, Hút Sinh Lực, Mị Hoặc Phản Phệ). Phản Công khi né đòn vẫn đánh vào Khiên trước.\n• Discord hiện Hiệp 1/5/10/15/20 & Kết; bấm Xem Nhật Ký Trận Đấu để xem đủ từng hiệp trên Web (lưu 6 giờ).\n• Linh Vực (/linhvuc) vào trận từ Hiệp 2 (Kiếm → Huyễn → Trận → Minh → Thánh → Kiếm); Thần Thoại có Đạo Áp Cấp 2.\n• /tournament: Roguelike 30 Ải (Solo 1v1 & Party 1–3 người), 2 lượt/ngày, đội hình ảo cô lập 100%, hồi 100% MaxHP đầu mỗi ải, trần cứng 15.000 LT/người/lượt.\n• /nhiemvu: Tháp Đơn 1000 Tầng (F501–F1000 cố định kèm Soi Thủ Tháp) & Tam Thú Thần Tháp F1–F300 (3v3 / 3vBoss AoE 25–55%, F300 mở khóa viền Vạn Thú Chí Tôn).\n• /party & /linhmach: Mở 6 khung giờ vàng (08/12/18/20/21/22h), spawn 4 mỏ/đợt (F→SSS+: 8.4k→850k Lực, 6–125 LT/phút, tỉ lệ SSS+ 1%), thắng +25% Mệt Mỏi (trần 90%), bị cướp mỏ hồi -15% (còn 10%), đi /explorer hủy giữ mỏ nhưng giữ Mệt Mỏi.',
       },
     ],
     fields: [],
-    content: 'Đấu Trường /battle kết hợp Ngũ Hành, HAX & Linh Vực (Hiệp 2+), cùng Tháp Đơn 1000 Tầng & Tam Thú F1–F300. Discord hiện các hiệp mốc 1/5/10/15/20 & Kết; xem từng hiệp chi tiết trên Web Logs (lưu 6 giờ).',
+    content: 'Đấu Trường /battle kết hợp Ngũ Hành, HAX & Linh Vực (Hiệp 2+), cùng Giải Đấu Roguelike /tournament 30 Ải, Tháp Đơn 1000 Tầng & Tam Thú F1–F300. Discord hiện các hiệp mốc 1/5/10/15/20 & Kết; xem từng hiệp chi tiết trên Web Logs (lưu 6 giờ).',
   },
 
   equipment: {
@@ -781,7 +785,7 @@ export const WIKI_CATEGORIES = {
       },
     ],
     fields: [],
-    content: 'Kinh tế v2.2: /daily 110–160 LT, /thuongtra 3 điểm/ngày, /thaplinhhuong, /tienhoa Tab 5 Dung Luyện Độc Nhất + Thẻ Tẩy Trần (30.000 LT, 2/tuần), Tháp Đơn 1000 Tầng, Tam Thú F1–F300, /pet Thiện Cảm, /quanli & /updates v2.2.',
+    content: 'Kinh tế v2.2: /daily 110–160 LT, /thuongtra 3 điểm/ngày, /thaplinhhuong, /cauca (Chợ Cá trần 1.200 LT/ngày, 5 món Tiên Trù, Thủy Cung +6%), /tournament (30 Ải, trần 15.000 LT/người/lượt), /tienhoa Tab 5 Dung Luyện Độc Nhất + Thẻ Tẩy Trần (30.000 LT, 2/tuần), Tháp Đơn 1000 Tầng, Tam Thú F1–F300, /pet Thiện Cảm, /quanli & /updates v2.2.',
   },
 
   explorer: {

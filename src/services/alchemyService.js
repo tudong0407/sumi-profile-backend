@@ -14,6 +14,9 @@ import { supabase as _supabase } from '../config/supabase.js';
 import { withGlobalUserLock } from '../utils/userMutex.js';
 import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 let supabase = _supabase;
+export function __setSupabaseMockForAlchemy(mockClient) {
+  supabase = mockClient === undefined ? _supabase : mockClient;
+}
 import { em, uiEm, farmEmoji } from '../config/emojiHelper.js';
 import {
   sanitizeUserId,
@@ -202,7 +205,7 @@ async function updateUserRow(userId, patch) {
   return data;
 }
 
-async function loadOrInitAlchemyState(userId, userLevel, now = new Date()) {
+async function loadOrInitAlchemyState(userId, userLevel, now = new Date(), preloaded = null) {
   const todayKey = getVnDateKey(now);
   const nowIso = now.toISOString();
   const slot2FreeLevel = Number(getRuntimeConfig('alchemy').slot2FreeLevel ?? ALCHEMY_SLOT2_FREE_LEVEL);
@@ -247,28 +250,49 @@ async function loadOrInitAlchemyState(userId, userLevel, now = new Date()) {
     return { profile: prof, slots };
   }
 
-  let { data: prof } = await supabase
-    .from('user_alchemy_profiles')
-    .select('*')
-    .eq('user_id', userId)
-    .maybeSingle();
+  let prof;
+  let slots;
+  if (preloaded && typeof preloaded === 'object') {
+    prof = preloaded.prof ?? null;
+    slots = preloaded.slots ?? [];
+  } else {
+    const [profRes, slotsRes] = await Promise.all([
+      supabase
+        .from('user_alchemy_profiles')
+        .select('*')
+        .eq('user_id', userId)
+        .maybeSingle(),
+      supabase
+        .from('user_alchemy_furnaces')
+        .select('*')
+        .eq('user_id', userId)
+        .order('slot_index', { ascending: true }),
+    ]);
+    prof = profRes.data;
+    slots = slotsRes.data;
+  }
 
+  const initWriteOps = [];
   if (!prof) {
-    const { data: inserted, error } = await supabase
-      .from('user_alchemy_profiles')
-      .insert({
-        user_id: userId,
-        furnace_level: 1,
-        slot2_unlocked: autoSlot2,
-        total_batches_completed: 0,
-        daily_date: todayKey,
-        batches_today: 0,
-        updated_at: nowIso,
-      })
-      .select('*')
-      .single();
-    if (error) throw new Error(error.message);
-    prof = inserted;
+    initWriteOps.push(
+      supabase
+        .from('user_alchemy_profiles')
+        .insert({
+          user_id: userId,
+          furnace_level: 1,
+          slot2_unlocked: autoSlot2,
+          total_batches_completed: 0,
+          daily_date: todayKey,
+          batches_today: 0,
+          updated_at: nowIso,
+        })
+        .select('*')
+        .single()
+        .then(({ data: inserted, error }) => {
+          if (error) throw new Error(error.message);
+          prof = inserted;
+        }),
+    );
   } else {
     const patch = {};
     if (prof.daily_date !== todayKey) {
@@ -280,42 +304,49 @@ async function loadOrInitAlchemyState(userId, userLevel, now = new Date()) {
     }
     if (Object.keys(patch).length > 0) {
       patch.updated_at = nowIso;
-      const { data: updated } = await supabase
-        .from('user_alchemy_profiles')
-        .update(patch)
-        .eq('user_id', userId)
-        .select('*')
-        .single();
-      if (updated) prof = updated;
+      initWriteOps.push(
+        supabase
+          .from('user_alchemy_profiles')
+          .update(patch)
+          .eq('user_id', userId)
+          .select('*')
+          .single()
+          .then(({ data: updated }) => {
+            if (updated) prof = updated;
+          }),
+      );
     }
   }
-
-  let { data: slots } = await supabase
-    .from('user_alchemy_furnaces')
-    .select('*')
-    .eq('user_id', userId)
-    .order('slot_index', { ascending: true });
 
   const existingIndices = new Set((slots || []).map((s) => Number(s.slot_index)));
   const missing = [1, 2].filter((idx) => !existingIndices.has(idx));
   if (missing.length > 0) {
-    await supabase.from('user_alchemy_furnaces').insert(
-      missing.map((idx) => ({
-        user_id: userId,
-        slot_index: idx,
-        status: 'idle',
-        updated_at: nowIso,
-      })),
+    initWriteOps.push(
+      (async () => {
+        await supabase.from('user_alchemy_furnaces').insert(
+          missing.map((idx) => ({
+            user_id: userId,
+            slot_index: idx,
+            status: 'idle',
+            updated_at: nowIso,
+          })),
+        );
+        const reloaded = await supabase
+          .from('user_alchemy_furnaces')
+          .select('*')
+          .eq('user_id', userId)
+          .order('slot_index', { ascending: true });
+        slots = reloaded.data || [];
+      })(),
     );
-    const reloaded = await supabase
-      .from('user_alchemy_furnaces')
-      .select('*')
-      .eq('user_id', userId)
-      .order('slot_index', { ascending: true });
-    slots = reloaded.data || [];
+  }
+
+  if (initWriteOps.length > 0) {
+    await Promise.all(initWriteOps);
   }
 
   const normalizedSlots = [];
+  const expireSlotOps = [];
   for (const s of slots || []) {
     if (s.status === 'exploded' && s.repair_until && new Date(s.repair_until).getTime() <= now.getTime()) {
       const cleanPatch = {
@@ -329,15 +360,20 @@ async function loadOrInitAlchemyState(userId, userLevel, now = new Date()) {
         dm_warn10_sent: false,
         updated_at: nowIso,
       };
-      await supabase
-        .from('user_alchemy_furnaces')
-        .update(cleanPatch)
-        .eq('user_id', userId)
-        .eq('slot_index', s.slot_index);
+      expireSlotOps.push(
+        supabase
+          .from('user_alchemy_furnaces')
+          .update(cleanPatch)
+          .eq('user_id', userId)
+          .eq('slot_index', s.slot_index),
+      );
       normalizedSlots.push({ ...s, ...cleanPatch });
     } else {
       normalizedSlots.push(s);
     }
+  }
+  if (expireSlotOps.length > 0) {
+    await Promise.all(expireSlotOps);
   }
 
   return { profile: prof, slots: normalizedSlots };
@@ -556,8 +592,32 @@ export async function getAlchemyStatus(userId, opts = {}) {
   }
   const now = opts.now instanceof Date ? opts.now : new Date();
   return withAlchemyLock(cleanId, async () => {
-    const user = await loadUserRow(cleanId, opts);
-    const { profile, slots } = await loadOrInitAlchemyState(cleanId, user.level, now);
+    let user;
+    let profile;
+    let slots;
+    if (supabase) {
+      const [loadedUser, profRes, slotsRes] = await Promise.all([
+        loadUserRow(cleanId, opts),
+        supabase
+          .from('user_alchemy_profiles')
+          .select('*')
+          .eq('user_id', cleanId)
+          .maybeSingle(),
+        supabase
+          .from('user_alchemy_furnaces')
+          .select('*')
+          .eq('user_id', cleanId)
+          .order('slot_index', { ascending: true }),
+      ]);
+      user = loadedUser;
+      ({ profile, slots } = await loadOrInitAlchemyState(cleanId, user.level, now, {
+        prof: profRes.data,
+        slots: slotsRes.data,
+      }));
+    } else {
+      user = await loadUserRow(cleanId, opts);
+      ({ profile, slots } = await loadOrInitAlchemyState(cleanId, user.level, now));
+    }
     return buildAlchemyEmbed({ user, profile, slots, now });
   });
 }
@@ -571,8 +631,32 @@ export async function startBrew(userId, recipeId, opts = {}) {
   const now = opts.now instanceof Date ? opts.now : new Date();
 
   return withAlchemyLock(cleanId, async () => {
-    const user = await loadUserRow(cleanId, opts);
-    const { profile, slots } = await loadOrInitAlchemyState(cleanId, user.level, now);
+    let user;
+    let profile;
+    let slots;
+    if (supabase) {
+      const [loadedUser, profRes, slotsRes] = await Promise.all([
+        loadUserRow(cleanId, opts),
+        supabase
+          .from('user_alchemy_profiles')
+          .select('*')
+          .eq('user_id', cleanId)
+          .maybeSingle(),
+        supabase
+          .from('user_alchemy_furnaces')
+          .select('*')
+          .eq('user_id', cleanId)
+          .order('slot_index', { ascending: true }),
+      ]);
+      user = loadedUser;
+      ({ profile, slots } = await loadOrInitAlchemyState(cleanId, user.level, now, {
+        prof: profRes.data,
+        slots: slotsRes.data,
+      }));
+    } else {
+      user = await loadUserRow(cleanId, opts);
+      ({ profile, slots } = await loadOrInitAlchemyState(cleanId, user.level, now));
+    }
     const recipe = ALCHEMY_RECIPE_BY_ID[cleanRecipeId];
     if (!recipe) {
       return buildFriendlyRejection('Công thức đan dược không tồn tại.', { user, profile, slots }, now);
@@ -722,20 +806,32 @@ export async function startBrew(userId, recipeId, opts = {}) {
         } else {
           nextUser = { ...user };
         }
+        const postChargeOps = [
+          saveProfile(cleanId, {
+            batches_today: Number(profile.batches_today || 0) + 1,
+          }),
+        ];
         if (recipe.costEssence > 0) {
-          nextUser = await updateUserRow(cleanId, {
-            farm_essence: essence - recipe.costEssence,
-          });
+          postChargeOps.push(
+            updateUserRow(cleanId, {
+              farm_essence: essence - recipe.costEssence,
+            }),
+          );
+        }
+        const [savedProf, essUser] = await Promise.all(postChargeOps);
+        nextProfile = savedProf;
+        if (essUser) {
+          nextUser = { ...essUser, linh_thach: nextUser.linh_thach };
         }
       } else {
         nextUser = await updateUserRow(cleanId, {
           linh_thach: coins - recipe.costLt,
           farm_essence: essence - recipe.costEssence,
         });
+        nextProfile = await saveProfile(cleanId, {
+          batches_today: Number(profile.batches_today || 0) + 1,
+        });
       }
-      nextProfile = await saveProfile(cleanId, {
-        batches_today: Number(profile.batches_today || 0) + 1,
-      });
     } catch (err) {
       if (ltDeducted && supabase) {
         await adjustUserLinhThachAtomic(cleanId, recipe.costLt, { client: supabase }).catch(() => {});
@@ -788,8 +884,32 @@ export async function harvestBatch(userId, opts = {}) {
   const rng = typeof opts.rng === 'function' ? opts.rng : Math.random;
 
   return withAlchemyLock(cleanId, async () => {
-    const user = await loadUserRow(cleanId, opts);
-    const { profile, slots } = await loadOrInitAlchemyState(cleanId, user.level, now);
+    let user;
+    let profile;
+    let slots;
+    if (supabase) {
+      const [loadedUser, profRes, slotsRes] = await Promise.all([
+        loadUserRow(cleanId, opts),
+        supabase
+          .from('user_alchemy_profiles')
+          .select('*')
+          .eq('user_id', cleanId)
+          .maybeSingle(),
+        supabase
+          .from('user_alchemy_furnaces')
+          .select('*')
+          .eq('user_id', cleanId)
+          .order('slot_index', { ascending: true }),
+      ]);
+      user = loadedUser;
+      ({ profile, slots } = await loadOrInitAlchemyState(cleanId, user.level, now, {
+        prof: profRes.data,
+        slots: slotsRes.data,
+      }));
+    } else {
+      user = await loadUserRow(cleanId, opts);
+      ({ profile, slots } = await loadOrInitAlchemyState(cleanId, user.level, now));
+    }
     const nowMs = now.getTime();
     const cfg = getRuntimeConfig('alchemy');
     const burnPayoutLt = Number(cfg.burnPayoutLt ?? ALCHEMY_BURN_PAYOUT_LT);
@@ -992,8 +1112,32 @@ export async function upgradeFurnace(userId, opts = {}) {
   const now = opts.now instanceof Date ? opts.now : new Date();
 
   return withAlchemyLock(cleanId, async () => {
-    const user = await loadUserRow(cleanId, opts);
-    const { profile, slots } = await loadOrInitAlchemyState(cleanId, user.level, now);
+    let user;
+    let profile;
+    let slots;
+    if (supabase) {
+      const [loadedUser, profRes, slotsRes] = await Promise.all([
+        loadUserRow(cleanId, opts),
+        supabase
+          .from('user_alchemy_profiles')
+          .select('*')
+          .eq('user_id', cleanId)
+          .maybeSingle(),
+        supabase
+          .from('user_alchemy_furnaces')
+          .select('*')
+          .eq('user_id', cleanId)
+          .order('slot_index', { ascending: true }),
+      ]);
+      user = loadedUser;
+      ({ profile, slots } = await loadOrInitAlchemyState(cleanId, user.level, now, {
+        prof: profRes.data,
+        slots: slotsRes.data,
+      }));
+    } else {
+      user = await loadUserRow(cleanId, opts);
+      ({ profile, slots } = await loadOrInitAlchemyState(cleanId, user.level, now));
+    }
 
     if (profile.furnace_level >= 5) {
       return buildFriendlyRejection(
@@ -1075,8 +1219,32 @@ export async function unlockSecondFurnace(userId, opts = {}) {
   const now = opts.now instanceof Date ? opts.now : new Date();
 
   return withAlchemyLock(cleanId, async () => {
-    const user = await loadUserRow(cleanId, opts);
-    const { profile, slots } = await loadOrInitAlchemyState(cleanId, user.level, now);
+    let user;
+    let profile;
+    let slots;
+    if (supabase) {
+      const [loadedUser, profRes, slotsRes] = await Promise.all([
+        loadUserRow(cleanId, opts),
+        supabase
+          .from('user_alchemy_profiles')
+          .select('*')
+          .eq('user_id', cleanId)
+          .maybeSingle(),
+        supabase
+          .from('user_alchemy_furnaces')
+          .select('*')
+          .eq('user_id', cleanId)
+          .order('slot_index', { ascending: true }),
+      ]);
+      user = loadedUser;
+      ({ profile, slots } = await loadOrInitAlchemyState(cleanId, user.level, now, {
+        prof: profRes.data,
+        slots: slotsRes.data,
+      }));
+    } else {
+      user = await loadUserRow(cleanId, opts);
+      ({ profile, slots } = await loadOrInitAlchemyState(cleanId, user.level, now));
+    }
 
     if (profile.slot2_unlocked) {
       return buildFriendlyRejection('**Lò #2** đã được mở khóa từ trước rồi!', { user, profile, slots }, now);
@@ -1148,8 +1316,32 @@ export async function repairFurnace(userId, opts = {}) {
   const nowMs = now.getTime();
 
   return withAlchemyLock(cleanId, async () => {
-    const user = await loadUserRow(cleanId, opts);
-    const { profile, slots } = await loadOrInitAlchemyState(cleanId, user.level, now);
+    let user;
+    let profile;
+    let slots;
+    if (supabase) {
+      const [loadedUser, profRes, slotsRes] = await Promise.all([
+        loadUserRow(cleanId, opts),
+        supabase
+          .from('user_alchemy_profiles')
+          .select('*')
+          .eq('user_id', cleanId)
+          .maybeSingle(),
+        supabase
+          .from('user_alchemy_furnaces')
+          .select('*')
+          .eq('user_id', cleanId)
+          .order('slot_index', { ascending: true }),
+      ]);
+      user = loadedUser;
+      ({ profile, slots } = await loadOrInitAlchemyState(cleanId, user.level, now, {
+        prof: profRes.data,
+        slots: slotsRes.data,
+      }));
+    } else {
+      user = await loadUserRow(cleanId, opts);
+      ({ profile, slots } = await loadOrInitAlchemyState(cleanId, user.level, now));
+    }
 
     const brokenSlots = slots.filter((s) => (
       s.status === 'exploded'

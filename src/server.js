@@ -553,14 +553,118 @@ function clearAllImageAndRenderCaches() {
   clearBattleReportCache();
 }
 
+export function isBotGhostExpressApiPath(rawPath = '/') {
+  const normLower = normalizeExpressPathnameLower(rawPath) || String(rawPath || '').toLowerCase();
+  if (!normLower.startsWith('/api/')) return false;
+  if (
+    normLower === '/api/wiki' || normLower.startsWith('/api/wiki/')
+    || normLower === '/api/auth' || normLower.startsWith('/api/auth/')
+    || normLower === '/api/admin' || normLower.startsWith('/api/admin/')
+    || normLower === '/_router' || normLower.startsWith('/_router/')
+    || normLower === '/health'
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function backfillBotGhostErrorFields(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body) || Buffer.isBuffer(body)) {
+    return body;
+  }
+  const proto = Object.getPrototypeOf(body);
+  if (proto !== null && proto !== Object.prototype) {
+    return body;
+  }
+
+  const pickNonEmptyStr = (...vals) => {
+    for (const v of vals) {
+      if (typeof v === 'string' && v.trim()) return v.trim();
+    }
+    return '';
+  };
+
+  const fallbackTitle = pickNonEmptyStr(
+    body.title,
+    body.view_title,
+    body.embed_title,
+    body.error_title,
+    'Thông Báo Hệ Thống',
+  );
+  const fallbackMsg = pickNonEmptyStr(
+    body.message,
+    body.description,
+    body.view_description,
+    body.embed,
+    body.error_message,
+    body.error,
+    'Không thể thực hiện thao tác lúc này, vui lòng thử lại.',
+  );
+
+  const out = { ...body };
+  const defaults = {
+    title: fallbackTitle,
+    description: fallbackMsg,
+    message: fallbackMsg,
+    view_title: fallbackTitle,
+    view_description: fallbackMsg,
+    embed_title: fallbackTitle,
+    embed: fallbackMsg,
+    error_title: fallbackTitle,
+    error_message: fallbackMsg,
+    harvest_title: '',
+    harvest_description: '',
+    top_text: fallbackMsg,
+    body_text: fallbackMsg,
+    f1_name: '\u200b',
+    f1_value: '\u200b',
+    f2_name: '\u200b',
+    f2_value: '\u200b',
+    f3_name: '\u200b',
+    f3_value: '\u200b',
+    f4_name: '\u200b',
+    f4_value: '\u200b',
+    f5_name: '\u200b',
+    f5_value: '\u200b',
+    f6_name: '\u200b',
+    f6_value: '\u200b',
+    footer: '',
+    summary: fallbackMsg,
+    summary_pets: fallbackMsg,
+    summary_equipment: fallbackMsg,
+    summary_leaderboard: fallbackMsg,
+    filter_summary: '',
+    user: '',
+    web_log_url: '',
+  };
+
+  for (const [key, defVal] of Object.entries(defaults)) {
+    if (out[key] === undefined) {
+      out[key] = defVal;
+    }
+  }
+  return out;
+}
+
 app.use((req, res, next) => {
   if (req.path && req.path.startsWith('/api/admin')) {
     return next();
   }
+  const isBotGhostPath = isBotGhostExpressApiPath(req.path);
   const origJson = res.json.bind(res);
   res.json = (body) => {
     const rev = getRuntimeConfigRevision('canvas_render');
-    const patched = attachRenderRevisionToPayload(body, rev);
+    let patched = attachRenderRevisionToPayload(body, rev);
+    if (
+      isBotGhostPath
+      && patched
+      && typeof patched === 'object'
+      && !Array.isArray(patched)
+      && !Buffer.isBuffer(patched)
+      && (patched.success === false || res.statusCode >= 400)
+    ) {
+      patched = backfillBotGhostErrorFields(patched);
+    }
     return origJson(patched);
   };
   return next();
@@ -814,6 +918,13 @@ app.get('/', (req, res) => {
       fishing_cook: 'POST /api/fishing/cook',
       fishing_gift_pet: 'POST /api/fishing/gift-pet',
       fishing_aquarium: 'POST /api/fishing/aquarium',
+      tournament_hub: 'GET /api/tournament/hub/:userId',
+      tournament_start: 'POST /api/tournament/start',
+      tournament_deck: 'POST /api/tournament/deck',
+      tournament_pick: 'POST /api/tournament/pick',
+      tournament_reroll: 'POST /api/tournament/reroll',
+      tournament_advance: 'POST /api/tournament/advance',
+      tournament_cashout: 'POST /api/tournament/cashout',
     },
   });
 });
@@ -4485,6 +4596,7 @@ const SAFE_FALLBACK_THUMB = `${ASSET_CDN_BASE_URL}/v1_9/banner_dungeon_hall.webp
 function respondSafe200(res, result, fallbackTitle = 'Thông Báo') {
   const payload = result && typeof result === 'object' ? result : { success: false, message: 'Lỗi không xác định' };
   const msg = payload.message || payload.description || '';
+  const desc = payload.description || payload.message || '';
   const rawImageUrl = typeof payload.image_url === 'string' ? payload.image_url.trim() : '';
   const imageUrl = rawImageUrl ? appendRenderRevisionToUrl(rawImageUrl) : '';
   const rawThumb = typeof payload.thumbnail_url === 'string' ? payload.thumbnail_url.trim() : '';
@@ -4798,6 +4910,21 @@ function stripAutorollPlaceholder(val) {
 }
 
 app.post('/api/roll/autoroll', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  const abortController = new AbortController();
+  const onPrematureClose = () => {
+    if (!res.writableEnded) {
+      abortController.abort();
+    }
+  };
+  const onReqClose = () => {
+    if (!res.writableEnded && (!req.complete || req.aborted || req.socket?.destroyed)) {
+      abortController.abort();
+    }
+  };
+  req.on('aborted', onPrematureClose);
+  req.on('close', onReqClose);
+  res.on('close', onPrematureClose);
+
   try {
     const b = req.body || {};
     const uid = getCleanParam(b.userId, b.user_id);
@@ -4847,10 +4974,15 @@ app.post('/api/roll/autoroll', requireBackendApiKey, requireUpdateAck, async (re
       username: getCleanParam(b.username),
       fallbackUsername: getCleanParam(b.fallbackUsername),
       avatarUrl: getCleanParam(b.avatarUrl),
+      signal: abortController.signal,
     });
     return respondSafe200(res, result, 'Auto-Roll Gacha');
   } catch (err) {
     return respondSafe200(res, { success: false, message: err.message }, 'Lỗi Auto-Roll');
+  } finally {
+    req.off?.('aborted', onPrematureClose);
+    req.off?.('close', onReqClose);
+    res.off?.('close', onPrematureClose);
   }
 });
 
@@ -5328,6 +5460,258 @@ app.post('/api/fishing/aquarium', requireBackendApiKey, requireUpdateAck, async 
   } catch (err) {
     console.error('[Server] /api/fishing/aquarium error:', err);
     return respondWave4Error(res, err, 'FISHING_AQUARIUM_FAILED', 'Lỗi Bể Thủy Cung');
+  }
+});
+
+// =========================================================================
+// VER 2.2 WAVE 5 ROUTES: /Tournament (Đấu Trường Roguelike 30 Ải Đội Hình Ảo)
+// =========================================================================
+let _tournamentServiceMod = null;
+async function loadTournamentService() {
+  if (_tournamentServiceMod) return _tournamentServiceMod;
+  _tournamentServiceMod = await import('./services/tournamentService.js');
+  return _tournamentServiceMod;
+}
+
+function respondTournamentJson(res, result, fallbackTitle = 'Đấu Trường Luân Hồi (/tournament)') {
+  const payload = result && typeof result === 'object' ? result : { success: false, message: 'Lỗi không xác định' };
+  const statusNum = Number(payload.status);
+  const httpStatus = payload.error === 'INVALID_USER_ID'
+    ? 400
+    : (statusNum >= 500 ? statusNum : 200);
+  const msg = payload.message || payload.description || '';
+  const desc = payload.description || payload.message || '';
+  const rawImageUrl = typeof payload.image_url === 'string' ? payload.image_url.trim() : '';
+  const rawBattleUrl = typeof payload.battle_image_url === 'string' ? payload.battle_image_url.trim() : '';
+  const rawBannerUrl = typeof payload.banner_image_url === 'string' ? payload.banner_image_url.trim() : '';
+  const effectiveImg = rawImageUrl || rawBattleUrl || rawBannerUrl;
+  const imageUrl = effectiveImg ? appendRenderRevisionToUrl(effectiveImg) : '';
+  const bannerUrl = rawBannerUrl ? appendRenderRevisionToUrl(rawBannerUrl) : imageUrl;
+  const battleImageUrl = rawBattleUrl ? appendRenderRevisionToUrl(rawBattleUrl) : imageUrl;
+  const rawThumb = typeof payload.thumbnail_url === 'string' ? payload.thumbnail_url.trim() : '';
+  const thumbnailUrl = /^https?:\/\//i.test(rawThumb) ? rawThumb : (imageUrl || SAFE_FALLBACK_THUMB);
+  const safeTitle = payload.title || fallbackTitle;
+  const topText = payload.top_text || `## ${safeTitle}`;
+  const bodyText = payload.body_text || payload.description || msg || safeTitle;
+  const rev = getRuntimeConfigRevision('canvas_render');
+  const enriched = attachRenderRevisionToPayload({
+    ...payload,
+    title: safeTitle,
+    description: desc,
+    message: msg || desc,
+    top_text: topText,
+    body_text: bodyText,
+    thumbnail_url: thumbnailUrl,
+    banner_image_url: bannerUrl,
+    battle_image_url: battleImageUrl,
+    image_url: imageUrl,
+    has_image: imageUrl ? 'true' : 'false',
+    web_log_url: typeof payload.web_log_url === 'string' ? payload.web_log_url : '',
+  }, rev);
+  return res.status(httpStatus).json(enriched);
+}
+
+function respondTournamentError(res, err, errorCode, fallbackTitle) {
+  const status = err?.code === 'ERR_MODULE_NOT_FOUND'
+    ? 503
+    : (Number(err?.status) >= 500 ? Number(err.status) : 500);
+  return respondTournamentJson(res, {
+    success: false,
+    status,
+    error: errorCode,
+    message: err?.message || 'Lỗi máy chủ nội bộ.',
+  }, fallbackTitle);
+}
+
+app.get('/api/tournament/hub/:userId', requireUpdateAck, async (req, res) => {
+  try {
+    const { getOrResumeTournamentHub } = await loadTournamentService();
+    const userId = getCleanParam(req.params.userId) || req.params.userId || '';
+    const userOpts = getWave4UserOptsFromQuery(req.query);
+    const result = await getOrResumeTournamentHub(userId, {
+      runId: getCleanParam(req.query.runId, req.query.run_id),
+      ...userOpts,
+    });
+    return respondTournamentJson(res, result, 'Đấu Trường Luân Hồi');
+  } catch (err) {
+    console.error('[Server] /api/tournament/hub error:', err);
+    return respondTournamentError(res, err, 'TOURNAMENT_HUB_FAILED', 'Lỗi Đấu Trường Luân Hồi');
+  }
+});
+
+app.post('/api/tournament/start', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const { startTournamentRun } = await loadTournamentService();
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id) || '';
+    const userOpts = getWave4UserOptsFromBody(b);
+    const mode = getCleanParam(b.mode, b.che_do) ?? getCleanParam(b.type);
+    const partyId = getCleanParam(b.partyId, b.party_id);
+    const memberIds = Array.isArray(b.memberIds)
+      ? b.memberIds
+      : (Array.isArray(b.member_ids) ? b.member_ids : undefined);
+    const startOpts = {
+      mode,
+      partyId,
+      party_id: partyId,
+      partyMode: b.partyMode ?? b.party_mode,
+      useParty: b.useParty ?? b.use_party,
+      memberIds,
+      member_ids: memberIds,
+      forceRestart: b.forceRestart === true || b.force_restart === true,
+      ...userOpts,
+    };
+    const result = await startTournamentRun(uid, startOpts, userOpts);
+    return respondTournamentJson(res, result, 'Khởi Tạo Đấu Trường Luân Hồi');
+  } catch (err) {
+    console.error('[Server] /api/tournament/start error:', err);
+    return respondTournamentError(res, err, 'TOURNAMENT_START_FAILED', 'Lỗi Bắt Đầu Đấu Trường');
+  }
+});
+
+app.post('/api/tournament/deck', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const { openTournamentPersonalDeck } = await loadTournamentService();
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id) || '';
+    const userOpts = getWave4UserOptsFromBody(b);
+    const runId = getCleanParam(b.runId, b.run_id);
+    const tab = getCleanParam(b.tab, b.view);
+    const deckOpts = {
+      runId,
+      run_id: runId,
+      tab,
+      ...userOpts,
+    };
+    const result = await openTournamentPersonalDeck(uid, deckOpts, userOpts);
+    return respondTournamentJson(res, result, 'Bộ Thẻ Cá Nhân (/tournament)');
+  } catch (err) {
+    console.error('[Server] /api/tournament/deck error:', err);
+    return respondTournamentError(res, err, 'TOURNAMENT_DECK_FAILED', 'Lỗi Mở Bộ Thẻ');
+  }
+});
+
+app.post('/api/tournament/pick', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const { pickTournamentCard } = await loadTournamentService();
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id) || '';
+    const userOpts = getWave4UserOptsFromBody(b);
+    const rawIdx = b.cardIndex ?? b.card_index ?? b.choiceIndex ?? b.choice_index ?? b.pickIndex ?? b.pick_index ?? b.index ?? b.idx;
+    let cardIndex = rawIdx;
+    if (typeof rawIdx === 'string' && /^-?\d+$/.test(rawIdx.trim())) {
+      cardIndex = Number(rawIdx.trim());
+    }
+    const rawSlotNum = b.slot ?? b.slot_num;
+    const slotNum = typeof rawSlotNum === 'string' && /^-?\d+$/.test(rawSlotNum.trim())
+      ? Number(rawSlotNum.trim())
+      : rawSlotNum;
+    const cardId = getCleanParam(b.cardId, b.card_id)
+      ?? getCleanParam(b.optionId, b.option_id)
+      ?? getCleanParam(b.targetId, b.target_id);
+    const choice = getCleanParam(b.choice, b.lua_chon) ?? cardId;
+    const replaceSlot = getCleanParam(b.replaceSlot, b.replace_slot)
+      ?? getCleanParam(b.equipSlot, b.equip_slot)
+      ?? getCleanParam(b.slotType, b.slot_type);
+    const petSlot = b.petSlot ?? b.pet_slot ?? b.targetPetIndex ?? b.target_pet_index;
+    const runId = getCleanParam(b.runId, b.run_id);
+    const deckNonce = getCleanParam(b.deckNonce, b.deck_nonce) ?? getCleanParam(b.nonce);
+    const pickPayload = {
+      cardIndex,
+      card_index: cardIndex,
+      choiceIndex: cardIndex,
+      choice_index: cardIndex,
+      pickIndex: cardIndex,
+      pick_index: cardIndex,
+      slot: slotNum,
+      cardId,
+      card_id: cardId,
+      optionId: cardId,
+      option_id: cardId,
+      choice,
+      replaceSlot,
+      replace_slot: replaceSlot,
+      slotType: replaceSlot,
+      petSlot,
+      pet_slot: petSlot,
+      runId,
+      run_id: runId,
+      deckNonce,
+      deck_nonce: deckNonce,
+      nonce: deckNonce,
+      ...userOpts,
+    };
+    const result = await pickTournamentCard(uid, pickPayload, userOpts);
+    return respondTournamentJson(res, result, 'Chọn Thẻ Đấu Trường');
+  } catch (err) {
+    console.error('[Server] /api/tournament/pick error:', err);
+    return respondTournamentError(res, err, 'TOURNAMENT_PICK_FAILED', 'Lỗi Chọn Thẻ');
+  }
+});
+
+app.post('/api/tournament/reroll', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const { rerollTournamentDeck } = await loadTournamentService();
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id) || '';
+    const userOpts = getWave4UserOptsFromBody(b);
+    const runId = getCleanParam(b.runId, b.run_id);
+    const deckNonce = getCleanParam(b.deckNonce, b.deck_nonce) ?? getCleanParam(b.nonce);
+    const rerollOpts = {
+      runId,
+      run_id: runId,
+      deckNonce,
+      deck_nonce: deckNonce,
+      nonce: deckNonce,
+      ...userOpts,
+    };
+    const result = await rerollTournamentDeck(uid, rerollOpts, userOpts);
+    return respondTournamentJson(res, result, 'Đổi Thẻ Đấu Trường');
+  } catch (err) {
+    console.error('[Server] /api/tournament/reroll error:', err);
+    return respondTournamentError(res, err, 'TOURNAMENT_REROLL_FAILED', 'Lỗi Đổi Thẻ');
+  }
+});
+
+app.post('/api/tournament/advance', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const { advanceTournamentStage } = await loadTournamentService();
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id) || '';
+    const userOpts = getWave4UserOptsFromBody(b);
+    const runId = getCleanParam(b.runId, b.run_id);
+    const advanceOpts = {
+      runId,
+      run_id: runId,
+      autoPickExpired: b.autoPickExpired === true || b.auto_pick_expired === true,
+      ...userOpts,
+    };
+    const result = await advanceTournamentStage(uid, advanceOpts, userOpts);
+    return respondTournamentJson(res, result, 'Khiêu Chiến Ải Đấu Trường');
+  } catch (err) {
+    console.error('[Server] /api/tournament/advance error:', err);
+    return respondTournamentError(res, err, 'TOURNAMENT_ADVANCE_FAILED', 'Lỗi Khiêu Chiến Ải');
+  }
+});
+
+app.post('/api/tournament/cashout', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const { cashoutTournamentRun } = await loadTournamentService();
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id) || '';
+    const userOpts = getWave4UserOptsFromBody(b);
+    const runId = getCleanParam(b.runId, b.run_id);
+    const cashoutOpts = {
+      runId,
+      run_id: runId,
+      confirm: b.confirm !== false,
+      ...userOpts,
+    };
+    const result = await cashoutTournamentRun(uid, cashoutOpts, userOpts);
+    return respondTournamentJson(res, result, 'Tổng Kết Đấu Trường Luân Hồi');
+  } catch (err) {
+    console.error('[Server] /api/tournament/cashout error:', err);
+    return respondTournamentError(res, err, 'TOURNAMENT_CASHOUT_FAILED', 'Lỗi Chốt Thưởng Đấu Trường');
   }
 });
 

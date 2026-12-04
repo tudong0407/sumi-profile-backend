@@ -1,6 +1,6 @@
 /**
  * scripts/wiki_v2_2_commands_catalog.mjs
- * Danh bạ đầy đủ 69 lệnh Discord thực tế của SuMi Family (Ver 2.2)
+ * Danh bạ đầy đủ 70 lệnh Discord thực tế của SuMi Family (Ver 2.2)
  * Phục vụ trang /commands/ kèm Modal/Bottom-Sheet 6 khối chi tiết (#cmd=<id>).
  * TUYỆT ĐỐI KHÔNG chứa Unicode Emoji ([\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]), KHÔNG tiết lộ 45%/55%.
  */
@@ -181,7 +181,7 @@ export function buildCommandsCatalog() {
       name: '/updates',
       group: 'Cơ Bản & Hồ Sơ',
       usage: '/updates',
-      description: 'Xem nhật ký cập nhật các phiên bản SuMi Family, lật từng trang chi tiết tính năng, chọn lại lịch sử các bản cũ và bấm nhận Gói Quà Mở Bản.',
+      description: 'Xem nhật ký cập nhật các phiên bản SuMi Family (mới nhất v2.2 — Vạn Giới Thí Luyện & Tiên Hồ Thùy Điếu • +1.500 LT), lật từng trang chi tiết tính năng, chọn lại lịch sử từ v1.1 đến v2.2 và bấm nhận Quà Cập Nhật.',
       guide: '/guides/#changelogs',
       kpi: {
         cooldown: 'Không khóa',
@@ -191,10 +191,10 @@ export function buildCommandsCatalog() {
       },
       params: [],
       components: [
-        { label: 'Trang 1/2 / Trang 2/2', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển trang trong các bản cập nhật lớn chia nhiều phần.' },
-        { label: 'Nhận Quà Mở Bản', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Nhận trọn bộ quà mở bản và mở khóa cổng Update Ack Gate cho các lệnh gameplay.' },
+        { label: 'Xác Nhận Đã Đọc & Nhận Quà v2.2', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Nhận quà cập nhật v2.2 (+1.500 LT) và mở khóa cổng Update Ack Gate cho toàn bộ lệnh gameplay.' },
+        { label: 'Trang 1/2 / Trang 2/2', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển trang trong bản cập nhật v2.2 chia 2 phần.' },
         { label: 'Mở Web Wiki SuMi', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở nhanh https://wiki.thodong.com/ trên trình duyệt.' },
-        { label: 'Xem lại lịch sử các phiên bản...', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chọn xem lại nhật ký các phiên bản từ v1.1 đến bản mới nhất.' },
+        { label: 'Xem lại lịch sử các phiên bản (v2.2 .. v1.1)...', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chọn xem lại nhật ký các phiên bản từ v1.1 đến v2.2.' },
       ],
       modals_storage: {
         modal_inputs: [],
@@ -202,9 +202,9 @@ export function buildCommandsCatalog() {
         ram_cache: 'CAS trên users.last_seen_update_version chống nhận quà đúp',
       },
       pitfalls: [
-        'Khi ra bản mới, các lệnh gameplay sẽ hiện nút Xác Nhận Cập Nhật trước 1 lần để đảm bảo bạn không bỏ lỡ quà.',
+        'Khi ra bản mới (v2.2), các lệnh gameplay sẽ hiện nút Xác Nhận Đã Đọc & Nhận Quà v2.2 trước 1 lần để đảm bảo bạn không bỏ lỡ phần thưởng.',
       ],
-      related: ['wiki', 'profile', 'daily'],
+      related: ['wiki', 'profile', 'daily', 'tournament'],
     },
     {
       id: 'wiki',
@@ -809,7 +809,7 @@ export function buildCommandsCatalog() {
     },
 
     // =========================================================================
-    // 3. CHIẾN ĐẤU & THÍ LUYỆN (7)
+    // 3. CHIẾN ĐẤU & THÍ LUYỆN (8)
     // =========================================================================
     {
       id: 'battle',
@@ -1008,7 +1008,7 @@ export function buildCommandsCatalog() {
       name: '/party',
       group: 'Chiến Đấu & Thí Luyện',
       usage: '/party [moi_dong_doi] [duoi_hoac_chuyen]',
-      description: 'Lập và quản lý Tổ Đội tối đa 3 người (tăng +5% đến +10% Cộng Hưởng Tổ Đội) để tham gia Chiếm Đoạt Linh Mạch (/linhmach).',
+      description: 'Lập và quản lý Tổ Đội tối đa 3 người (tăng +5% đến +10% Cộng Hưởng Tổ Đội) để tham gia Chiếm Đoạt Linh Mạch (/linhmach) và Đấu Trường Roguelike 30 Ải (/tournament).',
       guide: '/guides/#battle',
       kpi: {
         cooldown: 'Không khóa',
@@ -1032,7 +1032,44 @@ export function buildCommandsCatalog() {
       pitfalls: [
         'Cả 3 thành viên cần mở sẵn Pet Chính không Đình Công để không bị kẹt khi đánh Mỏ Linh Mạch.',
       ],
-      related: ['linhmach', 'giatoc', 'battle'],
+      related: ['linhmach', 'tournament', 'giatoc', 'battle'],
+    },
+    {
+      id: 'tournament',
+      name: '/tournament',
+      group: 'Chiến Đấu & Thí Luyện',
+      usage: '/tournament',
+      description: 'Đấu Trường Vạn Giới Thí Luyện (Roguelike Đội Hình Ảo 30 Ải — 6 Chương x 5 Ải): tham chiến Solo 1v1 hoặc Party 1-3 người (/party), rút 1/3 Linh Thú tinh anh ảo (Lv.50, 5 Sao, Ấn C), bốc 3 Thẻ Cơ Duyên cá nhân mỗi ải (1 lần Đổi Lại Thẻ/Chương), hồi 100% MaxHP đầu mỗi ải, đánh Trùm Chương (Ải 5/10/15/20/25/30 kèm Battle Card + Web Log 6h) săn tối đa 15.000 LT/người/lượt và Thẻ Tẩy Trần Dung Luyện.',
+      guide: '/guides/#tournament',
+      kpi: {
+        cooldown: 'Hạn chọn thẻ 90 giây/ải (quá giờ Đội Trưởng sang ải tự chọn Thẻ #1; >= 5 ải liên tiếp auto-pick đóng băng thưởng cá nhân)',
+        daily_limit: '2 lượt / ngày / người (trừ ngay khi rút 3 Pet khởi đầu; phiên mở trước 00:00 UTC+7 vẫn đánh tiếp qua nửa đêm)',
+        cost_tax: 'Miễn phí (trần cứng 15.000 LT/người/lượt sau mọi buff; 100% cô lập khỏi túi đồ thật)',
+        requirement: 'Đã xác nhận /updates v2.2',
+      },
+      params: [],
+      components: [
+        { label: 'Khai Mở Giải Đấu (Solo / Party)', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh (Đội Trưởng)', desc: 'Mở lượt chạy mới cho Solo hoặc Tổ Đội /party 1-3 người (trừ ngay 1 lượt ngày khi chia 3 Pet khởi đầu).' },
+        { label: 'Bốc Bộ Thẻ Cơ Duyên Cá Nhân', kind: 'button', style: 'success', permission: 'Mọi thành viên trong giải đấu', desc: 'Mở bộ thẻ Ephemeral riêng của từng người (chọn Pet khởi đầu ở Ải 0 hoặc 3 Thẻ Cơ Duyên mỗi ải).' },
+        { label: 'Chọn #1 / Chọn #2 / Chọn #3', kind: 'button', style: 'primary', permission: 'Chủ sở hữu bộ thẻ Ephemeral', desc: 'Nhận ngay Linh Thú, Pháp Bảo, Lãnh Địa, Đá Thức Tỉnh, Chân Thần hoặc Hồn Nguyên ảo cho giải đấu.' },
+        { label: 'Đổi Lại Thẻ (1/Chương)', kind: 'button', style: 'secondary', permission: 'Chủ sở hữu bộ thẻ Ephemeral', desc: 'Quay lại bộ 3 Thẻ Cơ Duyên khác (mỗi Chương 5 ải được đổi lại 1 lần).' },
+        { label: 'Sang Ải Tiếp (Đội Trưởng)', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh (Đội Trưởng)', desc: 'Tiến đánh ải kế tiếp (hồi 100% MaxHP đầu ải; ải thường mô phỏng nhanh, ải Trùm Chương 5/10/15/20/25/30 xuất Canvas Battle Card + Web Log 6h).' },
+        { label: 'Dừng Giải Chốt Quà', kind: 'button', style: 'danger', permission: 'Chỉ người gọi lệnh (Đội Trưởng)', desc: 'Chốt kết quả sớm và xuất Bảng Tổng Kết Vinh Danh trao quà an toàn (idempotent rewards_claimed).' },
+        { label: 'Làm Mới Sảnh', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Xem nhanh trạng thái tiến độ chọn thẻ của các thành viên trong giải.' },
+        { label: 'Xem Nhật Ký Trận Đấu (Web 6h) / Cẩm Nang /tournament', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở chiến báo chi tiết ải Trùm Chương trên Web Battle Log (TTL 6 giờ) hoặc mở Cẩm Nang 30 Ải trên Wiki.' },
+      ],
+      modals_storage: {
+        modal_inputs: [],
+        db_tables: ['public.tournament_runs', 'public.tournament_participants', 'public.user_tournament_daily', 'public.parties', 'public.party_members', 'public.users', 'public.user_inventory', 'public.battle_logs'],
+        ram_cache: 'withGlobalUserLock; biên dịch đội hình ảo user_id = "tourn_" + uid cô lập 100% (0 ghi vào user_pets / user_pet_items / user_domains) + battleLogStore (TTL 6 giờ ở ải Boss)',
+      },
+      pitfalls: [
+        'Lượt tham gia (2 lượt/ngày) bị trừ ngay khoảnh khắc rút 3 Linh Thú khởi đầu để chống thoát phòng reroll miễn phí.',
+        'Toàn bộ Linh Thú, Pháp Bảo, Lãnh Địa, Chân Thần & Hồn Nguyên nhặt trong giải chỉ tồn tại ảo trong phiên đó, không bao giờ cộng vào /inv hay /info.',
+        'Trong Party 2-3 người, mỗi thành viên phải tự bấm [Bốc Bộ Thẻ Cơ Duyên Cá Nhân]; nếu để hệ thống auto-pick >= 5 ải liên tiếp sẽ bị đóng băng mốc thưởng chống kéo AFK.',
+        'Nếu quá hạn tương tác nút bấm 15 phút của Discord, chỉ cần gõ lại /tournament để khôi phục nguyên trạng ải đang dở.',
+      ],
+      related: ['party', 'dungeon', 'nhiemvu', 'battle', 'tienhoa'],
     },
 
     // =========================================================================

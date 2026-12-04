@@ -57,6 +57,14 @@ const HEAVY_HOME_PREFIXES = [
   '/api/frames/bond-preview',
   '/api/shop/frame-preview/',
   '/api/explorer/map',
+  '/api/explorer/',
+  '/api/inv/',
+  '/api/alchemy/',
+  '/api/quanli/',
+  '/api/fishing/',
+  '/api/tournament/',
+  '/api/team-tower/',
+  '/api/tienhoa/',
   '/assets/',
 ];
 
@@ -908,6 +916,74 @@ async function fetchWithTimeoutUsing(fetchImpl, url, init = {}, timeoutMs = OAUT
   }
 }
 
+export function isBotGhostRouterApiPath(pathname = '') {
+  const lower = String(pathname || '').toLowerCase();
+  if (!lower.startsWith('/api/')) return false;
+  if (
+    lower === '/api/wiki' || lower.startsWith('/api/wiki/')
+    || lower === '/api/auth' || lower.startsWith('/api/auth/')
+    || lower === '/api/admin' || lower.startsWith('/api/admin/')
+    || lower.startsWith('/_router/')
+    || lower === '/health'
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function buildBotGhostSafeRouterErrorPayload({ error, mode = null, node = null, message } = {}) {
+  const msg = typeof message === 'string' && message.trim()
+    ? message.trim()
+    : 'Hệ thống đang đồng bộ dữ liệu Tiên Giới, vui lòng thử lại sau vài giây.';
+  return {
+    ok: false,
+    success: false,
+    error: error || 'ROUTER_ERROR',
+    mode,
+    node,
+    title: 'HỆ THỐNG ĐANG ĐỒNG BỘ DỮ LIỆU',
+    description: msg,
+    message: msg,
+    view_title: 'HỆ THỐNG ĐANG ĐỒNG BỘ DỮ LIỆU',
+    view_description: msg,
+    embed_title: 'HỆ THỐNG ĐANG ĐỒNG BỘ DỮ LIỆU',
+    embed: msg,
+    error_title: 'Hệ Thống Đang Bận',
+    error_message: msg,
+    harvest_title: '',
+    harvest_description: '',
+    top_text: msg,
+    body_text: msg,
+    summary: msg,
+    summary_pets: msg,
+    summary_equipment: msg,
+    summary_leaderboard: msg,
+    filter_summary: '',
+    user: '',
+    footer: 'Vui lòng thử lại sau vài giây',
+    f1_name: '\u200b',
+    f1_value: '\u200b',
+    f2_name: '\u200b',
+    f2_value: '\u200b',
+    f3_name: '\u200b',
+    f3_value: '\u200b',
+    f4_name: '\u200b',
+    f4_value: '\u200b',
+    f5_name: '\u200b',
+    f5_value: '\u200b',
+    f6_name: '\u200b',
+    f6_value: '\u200b',
+    has_image: 'false',
+    image_url: '',
+    thumbnail_url: '',
+    map_image_url: '',
+    evolved_image_url: '',
+    battle_image_url: '',
+    banner_image_url: '',
+    web_log_url: '',
+  };
+}
+
 export function buildInternalRouterErrorResponse(request, _err = null) {
   let rawPath = '';
   try {
@@ -922,7 +998,10 @@ export function buildInternalRouterErrorResponse(request, _err = null) {
     applyWikiCorsHeaders(headers, request, { allowMethods });
     headers.set('Cache-Control', 'no-store');
   }
-  return new Response(JSON.stringify({ ok: false, error: 'INTERNAL_ROUTER_ERROR' }), {
+  const payload = norm.ok && isBotGhostRouterApiPath(norm.lower)
+    ? buildBotGhostSafeRouterErrorPayload({ error: 'INTERNAL_ROUTER_ERROR', mode: null, node: null })
+    : { ok: false, error: 'INTERNAL_ROUTER_ERROR' };
+  return new Response(JSON.stringify(payload), {
     status: 500,
     headers,
   });
@@ -1724,11 +1803,15 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
   const bodyBuf = ['GET', 'HEAD'].includes(request.method) ? null : await request.arrayBuffer();
   const safeNormPath = encodeURI(normPath.pathname).replace(/\?/g, '%3F').replace(/#/g, '%23');
 
+  const isBotGhostApi = isBotGhostRouterApiPath(normPath.lower);
+
   for (let i = 0; i < chain.length; i += 1) {
     const nodeKey = chain[i];
     const targetUrl = `${NODES[nodeKey]}${safeNormPath}${url.search}`;
     const isLast = i === chain.length - 1;
-    const hopTimeoutMs = isLast ? 14000 : (isIdempotent && !isHeavyHomeRoute(normPath.lower) ? 3500 : 6500);
+    const hopTimeoutMs = !isIdempotent
+      ? 18000
+      : (isLast || isHeavyHomeRoute(normPath.lower) ? 14000 : 10000);
     try {
       const res = await fetchWithTimeout(
         targetUrl,
@@ -1753,6 +1836,23 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
         }
       }
       const contentType = String(res.headers.get('content-type') || '').toLowerCase();
+      if (
+        isBotGhostApi
+        && !isEdgeCacheableImageRoute(normPath.lower)
+        && !/\.(webp|png|gif|jpe?g)$/i.test(normPath.lower)
+        && (res.status === 500 || res.status === 502 || res.status === 504)
+        && !contentType.includes('application/json')
+      ) {
+        await res.body?.cancel?.().catch(() => {});
+        const upstreamErrCode = res.status === 504
+          ? 'UPSTREAM_GATEWAY_TIMEOUT'
+          : (res.status === 502 ? 'BAD_GATEWAY' : 'UPSTREAM_INTERNAL_ERROR');
+        return jsonResponse(
+          buildBotGhostSafeRouterErrorPayload({ error: upstreamErrCode, mode, node: nodeKey }),
+          res.status,
+          outHeaders,
+        );
+      }
       if (isEdgeCacheableImageRequest && cacheKey && res.status === 200 && contentType.startsWith('image/')) {
         const upstreamCacheControl = String(res.headers.get('cache-control') || '').trim();
         if (/\b(no-store|no-cache|private|max-age=0)\b/i.test(upstreamCacheControl)) {
@@ -1783,11 +1883,11 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
           applyWikiCorsHeaders(errHeaders, request, { allowMethods: 'GET, OPTIONS' });
           if (isWikiMeRoute) errHeaders.set('Cache-Control', 'no-store');
         }
-        return jsonResponse(
-          { ok: false, error: isLast ? 'ALL_NODES_UNREACHABLE' : 'UPSTREAM_TIMEOUT_NO_RETRY', mode, node: nodeKey },
-          504,
-          errHeaders,
-        );
+        const errCode = isLast ? 'ALL_NODES_UNREACHABLE' : 'UPSTREAM_TIMEOUT_NO_RETRY';
+        const errPayload = isBotGhostApi
+          ? buildBotGhostSafeRouterErrorPayload({ error: errCode, mode, node: nodeKey })
+          : { ok: false, error: errCode, mode, node: nodeKey };
+        return jsonResponse(errPayload, 504, errHeaders);
       }
     }
   }
@@ -1795,6 +1895,17 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
   if (isWikiMeRoute || isLiveMetaRoute) {
     applyWikiCorsHeaders(gwHeaders, request, { allowMethods: 'GET, OPTIONS' });
     if (isWikiMeRoute) gwHeaders.set('Cache-Control', 'no-store');
+  }
+  if (isBotGhostApi) {
+    return jsonResponse(
+      buildBotGhostSafeRouterErrorPayload({
+        error: 'BAD_GATEWAY',
+        mode,
+        node: chain[chain.length - 1] || null,
+      }),
+      502,
+      gwHeaders,
+    );
   }
   return new Response('Bad Gateway', { status: 502, headers: gwHeaders });
 }

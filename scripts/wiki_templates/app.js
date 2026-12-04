@@ -2958,6 +2958,7 @@ function renderMePage() {
     { key: 'alchemy', label: 'Luyện Đan' },
     { key: 'quanli', label: 'Phố /quanli' },
     { key: 'fishing', label: 'Câu Cá (/cauca)' },
+    { key: 'tournament', label: 'Giải Đấu (/tournament)' },
     { key: 'inventory', label: 'Túi Đồ & Bộ' },
     { key: 'codex', label: '% Index Codex' },
     { key: 'tower', label: 'Cố Vấn Tháp' },
@@ -3191,6 +3192,48 @@ function renderMePage() {
           </div>
         </article>`;
     }
+    if (t === 'tournament') {
+      const tn = me.tournament || {};
+      const ar = tn.active_run || null;
+      const runsUsed = Number(tn.runs_used || 0);
+      const runsMax = Number(tn.runs_max || tn.max_runs || 2);
+      const bestStage = Number(tn.best_stage || 0);
+      const maxStage = Number(tn.max_stage || 30);
+      const activeStage = ar ? Number(ar.current_stage ?? tn.active_run_stage ?? 0) : null;
+      const partyLabel = ar
+        ? (Number(ar.party_size || 1) > 1 ? `Party ${ar.party_size} người` : 'Solo 1v1')
+        : 'Chưa mở phiên';
+      return `
+        <article class="portal-card">
+          <div class="portal-card-head">
+            <h3>Vạn Giới Thí Luyện (/tournament — 30 Ải)</h3>
+            <span class="portal-badge">Hôm nay: ${runsUsed}/${runsMax} lượt &bull; Kỷ lục: Ải ${bestStage}/${maxStage}</span>
+          </div>
+          <p class="portal-muted">
+            Lượt tham gia hôm nay: <strong>${runsUsed}/${runsMax}</strong> (Còn <strong>${Math.max(0, runsMax - runsUsed)}</strong> lượt) &bull;
+            Ải cao nhất đạt được: <strong>${bestStage}/${maxStage}</strong> &bull;
+            Trần thưởng cứng: <strong>${fmtNum(tn.lt_cap_per_run || 15000)} LT / người / lượt</strong> &bull;
+            Chế độ: <strong>100% Đội Hình Ảo Cô Lập</strong>
+          </p>
+          ${ar ? `
+            <div class="portal-step" style="margin-top:10px;border-color:rgba(245,158,11,0.4)">
+              <div class="portal-card-head">
+                <strong>Phiên Đang Diễn Ra: Ải ${activeStage}/${maxStage} (${esc(partyLabel)})</strong>
+                <span class="me-status-tag me-st-ready">${esc(ar.status || 'active')}</span>
+              </div>
+              <p class="portal-muted" style="margin:6px 0 0">
+                Linh Thú ảo đã chọn: <strong>${esc(ar.picked_pet_name || ar.picked_pet_type || 'Đang chọn 1/3 Pet khởi đầu')}</strong> &bull;
+                Tổng sát thương tích lũy: <strong>${fmtNum(ar.total_damage_dealt || 0)}</strong>
+                ${ar.deadline_remaining_ms != null && ar.deadline_remaining_ms > 0 ? ` &bull; Hạn chọn thẻ: <strong>${esc(fmtRemainMs(ar.deadline_remaining_ms))}</strong>` : ''}
+                ${ar.frozen_reward_stage != null ? ` &bull; <strong style="color:#fca5a5">Đóng băng thưởng AFK tại Ải ${ar.frozen_reward_stage}</strong>` : ''}
+              </p>
+            </div>
+          ` : '<p class="portal-muted" style="margin-top:8px">Hiện không có phiên giải đấu nào đang dở — gõ <code>/tournament</code> trên Discord để khai mở chuyến chinh phục 30 Ải!</p>'}
+          <div style="margin-top:12px">
+            <a class="portal-link" href="../guides/#tournament">Mở Cẩm Nang 30 Ải &amp; 6 Chương Vạn Giới Thí Luyện (/tournament) &rarr;</a>
+          </div>
+        </article>`;
+    }
     if (t === 'inventory') {
       const loadouts = Array.isArray(p.loadouts) ? p.loadouts : [];
       const activeSlot = Number(p.active_loadout_slot || 1);
@@ -3309,6 +3352,8 @@ function renderMePage() {
   const brandNewBanner = p.exists === false
     ? '<div class="me-empty-notice">Tài khoản Discord của bạn chưa khởi tạo hồ sơ Tu Sĩ trên SuMi Family — hãy nhắn tin, vào kênh Voice hoặc gõ <code>/profile</code> trong server Discord để tạo nhân vật Lv.1!</div>'
     : '';
+  const tnTop = me.tournament || {};
+  const tnSummaryBit = ` &bull; Giải Đấu: ${Number(tnTop.runs_used || 0)}/${Number(tnTop.runs_max || 2)} lượt (Đỉnh ${Number(tnTop.best_stage || 0)}/${Number(tnTop.max_stage || 30)}${tnTop.active_run ? `, Đang Ải ${Number(tnTop.active_run.current_stage ?? tnTop.active_run_stage ?? 0)}/30` : ''})`;
   root.innerHTML = `
     <section class="me-profile-card">
       <div class="me-profile-id">
@@ -3316,7 +3361,7 @@ function renderMePage() {
         <div>
           <span class="me-readonly-badge">Chỉ Đọc &bull; Đồng Bộ Discord</span>
           <h2 style="margin:6px 0 2px;font-family:var(--font-display)">${esc(displayName)}</h2>
-          <p class="portal-muted">Bộ ${p.active_loadout_slot || 1} &bull; Tháp Đơn: Tầng ${fmtNum(p.tower_floor || 0)} &bull; Lực Chiến: ${fmtNum(p.power_score || 0)}</p>
+          <p class="portal-muted">Bộ ${p.active_loadout_slot || 1} &bull; Tháp Đơn: Tầng ${fmtNum(p.tower_floor || 0)} &bull; Lực Chiến: ${fmtNum(p.power_score || 0)}${tnSummaryBit}</p>
         </div>
       </div>
       <div class="me-profile-stats">
@@ -3636,6 +3681,7 @@ async function bootPortalExtras() {
           <p>${esc(c.summary)}</p>
           ${c.image_url ? `<img class="portal-guide-img" src="${esc(c.image_url)}" alt="${esc(c.title)}" loading="lazy">` : ''}
           ${(c.steps || []).length ? `<div class="portal-steps">${c.steps.map((s) => `<div class="portal-step"><strong>${esc(s.label)}</strong><p>${esc(s.detail)}</p></div>`).join('')}</div>` : ''}
+          ${(c.chapters || []).length ? `<div class="portal-grid" style="margin-top:12px">${c.chapters.map((ch) => `<div class="portal-step"><div class="portal-card-head"><strong>${esc(ch.title)}</strong><span class="portal-badge">${esc(ch.stage_range)}</span></div><p class="portal-muted" style="margin:4px 0 0">${esc(ch.summary)}</p></div>`).join('')}</div>` : ''}
           ${(c.maps || []).length ? `<div class="portal-grid">${c.maps.map((m) => `<div class="portal-mini-card">${m.image_url ? `<img src="${esc(m.image_url)}" alt="${esc(m.name)}" loading="lazy">` : ''}<strong>${esc(m.name)}</strong><span>Lv.${m.min_level}+ &bull; ${m.duration_hours}h</span></div>`).join('')}</div>` : ''}
         </article>`).join('');
     }

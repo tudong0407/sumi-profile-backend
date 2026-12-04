@@ -861,6 +861,111 @@ function buildFishingSection({ fishingProfile, fishDexRows = [], now }) {
   };
 }
 
+const TOURNAMENT_DAILY_MAX_RUNS = 2;
+const TOURNAMENT_MAX_STAGE = 30;
+const TOURNAMENT_LT_HARD_CAP = 15000;
+const ENDED_TOURNAMENT_STATUSES = new Set([
+  'completed',
+  'cashed_out',
+  'wiped',
+  'defeated',
+  'failed',
+  'ended',
+  'abandoned',
+  'cancelled',
+]);
+
+function buildTournamentSection({ dailyRows = [], participantRows = [], runRows = [], cleanId, now }) {
+  const nowMs = now.getTime();
+  const todayKey = getQuanliVnDateKey(now);
+
+  let runsUsedToday = 0;
+  let todayBestStage = 0;
+  let bestStageAllTime = 0;
+
+  for (const row of dailyRows || []) {
+    if (!row || typeof row !== 'object') continue;
+    const bs = Math.max(0, Math.min(TOURNAMENT_MAX_STAGE, Math.floor(Number(row.best_stage || 0))));
+    if (bs > bestStageAllTime) bestStageAllTime = bs;
+    if (String(row.date_key || '') === todayKey) {
+      runsUsedToday = Math.max(0, Math.floor(Number(row.runs_used || 0)));
+      todayBestStage = Math.max(todayBestStage, bs);
+    }
+  }
+
+  const partByRunId = new Map();
+  for (const p of participantRows || []) {
+    if (!p?.run_id) continue;
+    if (p.user_id && String(p.user_id) !== String(cleanId)) continue;
+    partByRunId.set(String(p.run_id), p);
+  }
+
+  const activeCandidates = (runRows || [])
+    .filter((r) => {
+      if (!r?.run_id) return false;
+      const st = String(r.status || '').trim().toLowerCase();
+      if (!st || ENDED_TOURNAMENT_STATUSES.has(st)) return false;
+      return String(r.leader_user_id || '') === String(cleanId) || partByRunId.has(String(r.run_id));
+    })
+    .sort((a, b) => {
+      const ta = a.updated_at ? new Date(a.updated_at).getTime() : 0;
+      const tb = b.updated_at ? new Date(b.updated_at).getTime() : 0;
+      return tb - ta;
+    });
+
+  for (const r of runRows || []) {
+    const stg = Math.max(0, Math.min(TOURNAMENT_MAX_STAGE, Math.floor(Number(r?.current_stage || 0))));
+    if (stg > bestStageAllTime && (partByRunId.has(String(r?.run_id)) || String(r?.leader_user_id || '') === String(cleanId))) {
+      bestStageAllTime = stg;
+    }
+  }
+
+  const activeRunRow = activeCandidates[0] || null;
+  const myPart = activeRunRow ? (partByRunId.get(String(activeRunRow.run_id)) || null) : null;
+  const pickedType = myPart?.picked_pet_type || null;
+  const pickedMeta = pickedType ? (PET_BY_TYPE[pickedType] || null) : null;
+  const deadlineMs = activeRunRow?.stage_deadline_at
+    ? new Date(activeRunRow.stage_deadline_at).getTime()
+    : NaN;
+  const deadlineRemainingMs = Number.isFinite(deadlineMs) ? Math.max(0, deadlineMs - nowMs) : null;
+  const activeStage = activeRunRow
+    ? Math.max(0, Math.min(TOURNAMENT_MAX_STAGE, Math.floor(Number(activeRunRow.current_stage || 0))))
+    : null;
+
+  return {
+    date_key: todayKey,
+    runs_used: runsUsedToday,
+    runs_max: TOURNAMENT_DAILY_MAX_RUNS,
+    max_runs: TOURNAMENT_DAILY_MAX_RUNS,
+    runs_remaining: Math.max(0, TOURNAMENT_DAILY_MAX_RUNS - runsUsedToday),
+    best_stage: bestStageAllTime,
+    today_best_stage: todayBestStage,
+    max_stage: TOURNAMENT_MAX_STAGE,
+    lt_cap_per_run: TOURNAMENT_LT_HARD_CAP,
+    active_run_stage: activeStage,
+    active_run: activeRunRow
+      ? {
+          run_id: String(activeRunRow.run_id),
+          status: String(activeRunRow.status || 'active'),
+          current_stage: activeStage,
+          max_stage: TOURNAMENT_MAX_STAGE,
+          party_size: Math.max(1, Math.floor(Number(activeRunRow.party_size || 1))),
+          leader_user_id: activeRunRow.leader_user_id || null,
+          started_date: activeRunRow.started_date || null,
+          stage_deadline_at: activeRunRow.stage_deadline_at || null,
+          deadline_remaining_ms: deadlineRemainingMs,
+          picked_pet_type: pickedType,
+          picked_pet_name: pickedMeta?.pet_name || pickedType || null,
+          auto_pick_streak: Math.max(0, Math.floor(Number(myPart?.auto_pick_streak || 0))),
+          frozen_reward_stage: myPart?.frozen_reward_stage !== null && myPart?.frozen_reward_stage !== undefined
+            ? Number(myPart.frozen_reward_stage)
+            : null,
+          total_damage_dealt: Math.max(0, Number(myPart?.total_damage_dealt || 0)),
+        }
+      : null,
+  };
+}
+
 function buildAlerts({ farm, alchemy, explorer, quanli, fishing, activePet, effectiveDiscontent = 0, discontentFrozen = false }) {
   const alerts = [];
 
@@ -1489,6 +1594,10 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
   let framesRes = { data: [], error: null };
   let fishProfRes = { data: null, error: null };
   let fishDexRes = { data: [], error: null };
+  let tournDailyRes = { data: [], error: null };
+  let tournPartRes = { data: [], error: null };
+  let tournLeaderRunsRes = { data: [], error: null };
+  let extraTournRuns = [];
   let staffRows = [];
   const poolMap = new Map();
 
@@ -1511,6 +1620,9 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
       framesRes,
       fishProfRes,
       fishDexRes,
+      tournDailyRes,
+      tournPartRes,
+      tournLeaderRunsRes,
     ] = await Promise.all([
       safeSelect(sb.from('users').select('*').eq('user_id', cleanId).maybeSingle()),
       safeSelect(sb.from('user_quests').select('tower_floor').eq('user_id', cleanId).maybeSingle()),
@@ -1529,7 +1641,29 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
       safeSelect(sb.from('user_frames').select('*').eq('user_id', cleanId)),
       safeSelect(sb.from('user_fishing_profiles').select('*').eq('user_id', cleanId).maybeSingle()),
       safeSelect(sb.from('user_fish_dex').select('*').eq('user_id', cleanId)),
+      safeSelect(sb.from('user_tournament_daily').select('*').eq('user_id', cleanId)),
+      safeSelect(sb.from('tournament_participants').select('*').eq('user_id', cleanId)),
+      safeSelect(sb.from('tournament_runs').select('*').eq('leader_user_id', cleanId)),
     ]);
+
+    const knownRunIds = new Set((tournLeaderRunsRes.data || []).map((r) => String(r?.run_id || '')).filter(Boolean));
+    const missingPartRunIds = [...new Set(
+      (tournPartRes.data || [])
+        .map((p) => String(p?.run_id || ''))
+        .filter((rid) => rid && !knownRunIds.has(rid)),
+    )];
+    if (missingPartRunIds.length > 0) {
+      let runQ = sb.from('tournament_runs').select('*');
+      if (typeof runQ?.in === 'function') {
+        const extraRes = await safeSelect(runQ.in('run_id', missingPartRunIds));
+        extraTournRuns = extraRes.data || [];
+      } else if (typeof runQ?.eq === 'function') {
+        const extraArr = await Promise.all(
+          missingPartRunIds.map((rid) => safeSelect(sb.from('tournament_runs').select('*').eq('run_id', rid).maybeSingle())),
+        );
+        extraTournRuns = extraArr.map((x) => x.data).filter(Boolean);
+      }
+    }
 
     if (userRes.error) {
       return {
@@ -1625,6 +1759,16 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
   const fishing = buildFishingSection({
     fishingProfile,
     fishDexRows,
+    now,
+  });
+  const tournament = buildTournamentSection({
+    dailyRows: Array.isArray(tournDailyRes.data) ? tournDailyRes.data : (tournDailyRes.data ? [tournDailyRes.data] : []),
+    participantRows: Array.isArray(tournPartRes.data) ? tournPartRes.data : (tournPartRes.data ? [tournPartRes.data] : []),
+    runRows: [
+      ...(Array.isArray(tournLeaderRunsRes.data) ? tournLeaderRunsRes.data : (tournLeaderRunsRes.data ? [tournLeaderRunsRes.data] : [])),
+      ...extraTournRuns,
+    ],
+    cleanId,
     now,
   });
   const aquariumBuffs = {
@@ -1751,6 +1895,7 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
     explorer,
     quanli,
     fishing,
+    tournament,
     codex,
     tower_advisor,
   };
