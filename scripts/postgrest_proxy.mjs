@@ -465,6 +465,10 @@ export function createPostgrestProxyServer({
   return server;
 }
 
+export function isProxySyncLoopsDisabled(env = process.env) {
+  return String(env?.DISABLE_PROXY_SYNC_LOOPS || '').trim() === '1';
+}
+
 const isCli = (() => {
   if (!process.argv[1]) return false;
   const argPath = path.resolve(process.argv[1]);
@@ -484,6 +488,7 @@ if (isCli) {
   const nodeRole = resolveNodeRole();
   const initialControl = getDbControlState();
   const bootWithMaintenance = nodeRole === 'legacy' && process.env.DISABLE_STARTUP_CATCHUP !== '1';
+  const disableProxySyncLoops = String(process.env.DISABLE_PROXY_SYNC_LOOPS || '').trim() === '1';
 
   const server = createPostgrestProxyServer({
     expectedKey: key,
@@ -493,6 +498,7 @@ if (isCli) {
       maintenanceSyncing: bootWithMaintenance,
     },
     onWriteCommitted: () => {
+      if (disableProxySyncLoops) return;
       scheduleImmediateMirror({
         nodeRole,
         controlState: server.getRuntimeState(),
@@ -506,7 +512,11 @@ if (isCli) {
       startDbControlStatePoller({
         onStateUpdate: (nextState) => server.setControlState(nextState),
       });
-      startDbSyncLoops({ nodeRole });
+      if (disableProxySyncLoops) {
+        console.log('[PostgREST Proxy] Sync loops delegated to backend (DISABLE_PROXY_SYNC_LOOPS=1)');
+      } else {
+        startDbSyncLoops({ nodeRole });
+      }
     };
 
     if (!bootWithMaintenance) {

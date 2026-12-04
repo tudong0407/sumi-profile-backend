@@ -4442,7 +4442,9 @@ if (isMain) {
       startAutoSyncPoller({ repoRoot: PROJECT_ROOT });
       if (!process.env.VERCEL && process.env.DISABLE_BG_SYNC !== '1' && process.env.NODE_ENV !== 'test') {
         startDbControlStatePoller();
-        startDbSyncLoops();
+        if (String(process.env.DISABLE_BACKEND_SYNC_LOOPS || '').trim() !== '1') {
+          startDbSyncLoops();
+        }
       }
     }, 250);
     setInterval(() => {

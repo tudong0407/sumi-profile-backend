@@ -9,6 +9,7 @@ import {
   setMaintenanceMode,
 } from '../../scripts/postgrest_proxy.mjs';
 import {
+  SECONDARY_UNIQUE_COLS_BY_TABLE,
   deduplicateSyncChanges,
   planCrashTailRevertAndReplay,
   runImmediateMirror,
@@ -42,15 +43,15 @@ test('deduplicateSyncChanges compacts repeated updates on same PK and preserves 
   assert.equal(out[1].op, 'D');
 });
 
-test('deduplicateSyncChanges keeps I -> D -> I final insert and preserves composite PK order independence', () => {
+test('deduplicateSyncChanges keeps I -> D -> I final insert on non-unique tables and preserves composite PK order independence', () => {
   const out = deduplicateSyncChanges([
-    { seq: 10, table_name: 'user_shop_staff', op: 'I', pk_json: { shop_id: 5, slot_pos: 1 }, row_json: { pet_id: 11 } },
-    { seq: 11, table_name: 'user_shop_staff', op: 'D', pk_json: { slot_pos: 1, shop_id: 5 }, row_json: null },
-    { seq: 12, table_name: 'user_shop_staff', op: 'I', pk_json: { shop_id: 5, slot_pos: 1 }, row_json: { pet_id: 22 } },
+    { seq: 10, table_name: 'user_frames', op: 'I', pk_json: { user_id: '5', frame_id: 'gold' }, row_json: { source: 'shop' } },
+    { seq: 11, table_name: 'user_frames', op: 'D', pk_json: { frame_id: 'gold', user_id: '5' }, row_json: null },
+    { seq: 12, table_name: 'user_frames', op: 'I', pk_json: { user_id: '5', frame_id: 'gold' }, row_json: { source: 'event' } },
   ]);
   assert.equal(out.length, 1);
   assert.equal(out[0].op, 'I');
-  assert.equal(out[0].row_json.pet_id, 22);
+  assert.equal(out[0].row_json.source, 'event');
 });
 
 test('planCrashTailRevertAndReplay identifies un-synced Legacy crash tail rows to revert before replay (Review Focus #1)', () => {
@@ -289,6 +290,7 @@ test('runImmediateMirror & runInstantOrPeriodicSync push compacted deltas + sequ
   // When activeWriter !== nodeRole, periodic sync skips pushing
   const skipped = await runInstantOrPeriodicSync({
     nodeRole: 'legacy',
+    supabaseKey: 'test_supa_key',
     controlState: { selectedMode: 'TUF', activeWriter: 'tuf', effectiveSource: 'tuf' },
     localStore: mockStore,
     fetchImpl: mockFetch,
@@ -1490,4 +1492,66 @@ test('Final Review Critical #3 & Important #1 & #6: cross-source seq re-indexing
   assert.match(ps1Text, /\$ExportedFreshCloud\s*=\s*\$false/);
   assert.match(ps1Text, /SUMI_EXPORTED_FRESH_CLOUD/);
   assert.match(ps1Text, /last_push_seq\?\.supa/);
+});
+
+test('Task 2: SECONDARY_UNIQUE_COLS_BY_TABLE includes 5 partial-unique tables, deduplicateSyncChanges preserves D->I and firstVacateSeq ordering, and TUF->SUPA enriches origin_seq/created_at', async () => {
+  // 1. 5 partial-unique tables registered in SECONDARY_UNIQUE_COLS_BY_TABLE
+  assert.deepEqual(SECONDARY_UNIQUE_COLS_BY_TABLE.explorer_expeditions, [['user_id']]);
+  assert.deepEqual(SECONDARY_UNIQUE_COLS_BY_TABLE.user_domains, [['user_id', 'entity_kind', 'entity_id'], ['user_id', 'entity_kind']]);
+  assert.deepEqual(SECONDARY_UNIQUE_COLS_BY_TABLE.user_roles, [['user_id', 'equipped_slot'], ['user_id', 'role_id']]);
+  assert.deepEqual(SECONDARY_UNIQUE_COLS_BY_TABLE.user_pets, [['user_id']]);
+  assert.deepEqual(SECONDARY_UNIQUE_COLS_BY_TABLE.user_pet_items, [['equipped_to_pet', 'slot']]);
+
+  // 2. D -> I on unique table keeps BOTH D and I in chronological order
+  const dThenI = deduplicateSyncChanges([
+    { seq: 10, table_name: 'user_shop_staff', op: 'D', pk_json: { shop_id: 5, slot_pos: 1 }, row_json: null },
+    { seq: 11, table_name: 'user_shop_staff', op: 'I', pk_json: { shop_id: 5, slot_pos: 2 }, row_json: { pet_id: 11 } },
+    { seq: 12, table_name: 'user_shop_staff', op: 'I', pk_json: { shop_id: 5, slot_pos: 1 }, row_json: { pet_id: 22 } },
+  ]);
+  assert.equal(dThenI.length, 3);
+  assert.deepEqual(
+    dThenI.map((r) => `${r.op}:${r.pk_json.slot_pos}`),
+    ['D:1', 'I:2', 'I:1'],
+  );
+
+  // 3. firstVacateSeq keeps vacating row ordered BEFORE subsequent slot-claiming row even after later non-vacating updates
+  const vacateOrdered = deduplicateSyncChanges([
+    { seq: 101, table_name: 'user_domains', op: 'U', pk_json: { id: 'dom-old' }, row_json: { id: 'dom-old', user_id: 'u1', entity_kind: 'domain', is_equipped: false } },
+    { seq: 102, table_name: 'user_domains', op: 'I', pk_json: { id: 'dom-new' }, row_json: { id: 'dom-new', user_id: 'u1', entity_kind: 'domain', is_equipped: true } },
+    { seq: 103, table_name: 'user_domains', op: 'U', pk_json: { id: 'dom-old' }, row_json: { id: 'dom-old', user_id: 'u1', entity_kind: 'domain', quantity: 2 } },
+  ]);
+  assert.equal(vacateOrdered.length, 2);
+  assert.deepEqual(
+    vacateOrdered.map((r) => r.pk_json.id),
+    ['dom-old', 'dom-new'],
+  );
+  assert.equal(vacateOrdered[0].row_json.quantity, 2);
+
+  // 4. TUF -> SUPA push enriches origin_node, origin_seq, and preserves created_at
+  const tufState = { last_push_seq: { supa: 0 }, meta: {} };
+  const tufRows = [
+    { seq: 77, table_name: 'users', op: 'U', pk_json: { user_id: '1' }, row_json: { exp: 50 }, created_at: '2026-12-04T08:00:00.000Z' },
+  ];
+  const pushed = [];
+  await runImmediateMirror({
+    nodeRole: 'tuf',
+    controlState: { selectedMode: 'TUF', activeWriter: 'tuf', effectiveSource: 'tuf' },
+    targetUrls: { supa: 'https://supa.example.co' },
+    supabaseKey: 'k',
+    routerAdminSecret: '',
+    localStore: {
+      async acquireAdvisoryLock() { return true; },
+      async releaseAdvisoryLock() {},
+      async readSyncState() { return JSON.parse(JSON.stringify(tufState)); },
+      async updateSyncState(p) { if (p.last_push_seq) tufState.last_push_seq = { ...tufState.last_push_seq, ...p.last_push_seq }; },
+      async pullLocalChanges(afterSeq) { return { rows: tufRows.filter((r) => r.seq > afterSeq), headSeq: 77, sequences: {} }; },
+    },
+    fetchImpl: async (_url, init) => {
+      pushed.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    },
+  });
+  assert.equal(pushed[0].p_changes[0].origin_node, 'tuf');
+  assert.equal(pushed[0].p_changes[0].origin_seq, 77);
+  assert.equal(pushed[0].p_changes[0].created_at, '2026-12-04T08:00:00.000Z');
 });

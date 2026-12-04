@@ -1,3 +1,4 @@
+import os from 'node:os';
 import { createClient } from '@supabase/supabase-js';
 import WebSocket from 'ws';
 import dotenv from 'dotenv';
@@ -38,6 +39,86 @@ function extractSafeHost(rawUrl) {
   }
 }
 
+const SUBNET_CACHE_TTL_MS = 60_000;
+let cachedSubnetPrefixes = null;
+let cachedSubnetAt = 0;
+
+export function __resetSubnetCacheForTest() {
+  cachedSubnetPrefixes = null;
+  cachedSubnetAt = 0;
+}
+
+function parseIpv4Octets(host) {
+  const m = String(host || '').match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return null;
+  const octets = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+  if (octets.some((o) => !Number.isInteger(o) || o < 0 || o > 255)) return null;
+  return octets;
+}
+
+function isPrivateRfc1918Ipv4(octets) {
+  if (!octets) return false;
+  const [a, b] = octets;
+  if (a === 10) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  return false;
+}
+
+function collectLocalIpv4Prefixes(ifacesObj) {
+  const prefixes = new Set();
+  if (!ifacesObj || typeof ifacesObj !== 'object') return prefixes;
+  for (const entries of Object.values(ifacesObj)) {
+    if (!Array.isArray(entries)) continue;
+    for (const entry of entries) {
+      if (!entry || entry.internal) continue;
+      if (entry.family !== 'IPv4' && entry.family !== 4) continue;
+      const octets = parseIpv4Octets(entry.address);
+      if (!octets || octets[0] === 127) continue;
+      prefixes.add(`${octets[0]}.${octets[1]}.${octets[2]}`);
+    }
+  }
+  return prefixes;
+}
+
+/**
+ * Checks whether a URL targeting a private RFC1918 LAN IPv4 shares a /24 subnet
+ * with a non-internal local interface. Loopback and public hostnames always return true.
+ */
+export function isLanUrlReachableOnLocalSubnet(rawUrl, { nowMs = Date.now(), interfaces = null } = {}) {
+  const clean = normalizeBaseUrl(rawUrl);
+  if (!clean) return false;
+  let hostname = '';
+  try {
+    hostname = new URL(clean).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  } catch {
+    return false;
+  }
+  if (!hostname || hostname === 'localhost' || hostname === '::1') {
+    return true;
+  }
+  const octets = parseIpv4Octets(hostname);
+  if (!octets) {
+    return true;
+  }
+  if (octets[0] === 127 || !isPrivateRfc1918Ipv4(octets)) {
+    return true;
+  }
+
+  let prefixes;
+  if (interfaces !== null && interfaces !== undefined) {
+    prefixes = collectLocalIpv4Prefixes(interfaces);
+  } else {
+    if (!cachedSubnetPrefixes || nowMs - cachedSubnetAt >= SUBNET_CACHE_TTL_MS) {
+      cachedSubnetPrefixes = collectLocalIpv4Prefixes(os.networkInterfaces());
+      cachedSubnetAt = nowMs;
+    }
+    prefixes = cachedSubnetPrefixes;
+  }
+
+  return prefixes.has(`${octets[0]}.${octets[1]}.${octets[2]}`);
+}
+
 export function resolveNodeRole(env = process.env) {
   const explicit = String(env?.NODE_ROLE || '').trim().toLowerCase();
   if (explicit === 'legacy' || explicit === 'tuf' || explicit === 'render') {
@@ -73,7 +154,7 @@ export function getDbNodeUrlMap(env = process.env) {
 
   const legacyFallback =
     normalizeBaseUrl(env?.DB_URL_LEGACY_FALLBACK) ||
-    (role === 'render'
+    (role === 'render' || role === 'legacy'
       ? ''
       : (rawSupaFallback || 'https://supa.thodong.com'));
 
@@ -202,7 +283,7 @@ function readUrlsFromNodeMap(nodeUrlMap) {
 /**
  * Resolve ordered endpoint hops `{ source, url, isFallback }` from control state + per-node URL map.
  */
-export function getDbEndpointChain(state = {}, nodeUrlMap = null, { nowMs = Date.now() } = {}) {
+export function getDbEndpointChain(state = {}, nodeUrlMap = null, { nowMs = Date.now(), interfaces = null } = {}) {
   const normalized = normalizeControlState(state, nowMs);
   const baseChain = [...(DEFAULT_SOURCE_CHAINS[normalized.selectedMode] || DEFAULT_SOURCE_CHAINS.LEGACY)];
 
@@ -240,9 +321,18 @@ export function getDbEndpointChain(state = {}, nodeUrlMap = null, { nowMs = Date
   for (const src of sources) {
     const entry = urls[src];
     if (!entry) continue;
-    addEndpoint(src, entry.primary, false);
-    if (entry.fallback) {
-      addEndpoint(src, entry.fallback, true);
+    const cleanPrimary = normalizeBaseUrl(entry.primary);
+    const cleanFallback = normalizeBaseUrl(entry.fallback);
+    const hasFallback = Boolean(cleanFallback && cleanFallback !== cleanPrimary);
+    const skipUnreachableLan =
+      Boolean(cleanPrimary) &&
+      hasFallback &&
+      isLanUrlReachableOnLocalSubnet(cleanPrimary, { nowMs, interfaces }) === false;
+    if (!skipUnreachableLan) {
+      addEndpoint(src, cleanPrimary, false);
+    }
+    if (cleanFallback) {
+      addEndpoint(src, cleanFallback, true);
     }
   }
 
@@ -489,6 +579,7 @@ export function stopDbControlStatePoller() {
 
 export function __resetDbControlPlaneForTests() {
   stopDbControlStatePoller();
+  __resetSubnetCacheForTest();
   cachedControlState = null;
   lastControlFetchAt = 0;
   inFlightControlFetch = null;
@@ -515,6 +606,7 @@ export function createResilientSupabaseFetch({
   reportFailover = null,
   nodeUrlMap = null,
   nodeRole = resolveNodeRole(),
+  interfaces = null,
   timeoutMs = DEFAULT_PRIMARY_TIMEOUT_MS,
   cloudTimeoutMs = DEFAULT_CLOUD_TIMEOUT_MS,
   cooldownMs = DEFAULT_CIRCUIT_COOLDOWN_MS,
@@ -631,7 +723,7 @@ export function createResilientSupabaseFetch({
     const resolvedMap = typeof nodeUrlMap === 'function' ? nodeUrlMap() : (nodeUrlMap || getDbNodeUrlMap());
     const allHops = typeof getEndpoints === 'function'
       ? getEndpoints(state, resolvedMap)
-      : getDbEndpointChain(state, resolvedMap, { nowMs: now() });
+      : getDbEndpointChain(state, resolvedMap, { nowMs: now(), interfaces });
 
     if (!Array.isArray(allHops) || allHops.length === 0) {
       return fetchImpl(input, init);
