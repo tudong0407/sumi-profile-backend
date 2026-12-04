@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="sumi-wiki-v" content="5c1f8e33">
-  <title>SuMi Codex Ver 2.0 Pro — Thư Viện Linh Thú, Pháp Bảo &amp; Lãnh Địa</title>
-  <meta name="description" content="Từ điển tra cứu toàn diện 231 Linh Thú, 304 Pháp Bảo, 204 Linh Vực / Thần Thức / Thần Cảnh và Phố Thương Nghiệp /quanli của SuMi Ver 2.0.">
+  <meta name="sumi-wiki-v" content="091a8aac">
+  <title>SuMi Codex Ver 2.2 — Thư Viện Linh Thú, Pháp Bảo &amp; Lãnh Địa</title>
+  <meta name="description" content="Từ điển tra cứu toàn diện 231 Linh Thú, 304 Pháp Bảo, 204 Linh Vực / Thần Thức / Thần Cảnh, Tiên Phủ Cá Nhân /me và Phố Thương Nghiệp /quanli của SuMi Ver 2.2.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css?v=512b65ea">
+  <link rel="stylesheet" href="./styles.css?v=b61372f9">
 </head>
 <body>
   <canvas id="fx-cursor-trail" aria-hidden="true"></canvas>
@@ -20,7 +20,7 @@
         <span class="brand-crest" id="brand-crest-slot" aria-hidden="true"></span>
         <span class="brand-text">
           <strong>SuMi Codex</strong>
-          <small>Ver 2.0 Pro</small>
+          <small>Ver 2.2 Portal</small>
         </span>
       </a>
       <nav class="main-nav" aria-label="Điều hướng chính">
@@ -29,8 +29,10 @@
         <a class="nav-link" href="./glossary/">Thuật Ngữ</a>
         <a class="nav-link" href="./commands/">Danh Bạ Lệnh</a>
         <a class="nav-link" href="./quanli/">Phố /quanli</a>
+        <a class="nav-link" href="./me/">Tiên Phủ (/me)</a>
       </nav>
       <div class="header-actions">
+        <div id="wiki-auth-slot" class="wiki-auth-slot"></div>
         <button type="button" id="fx-toggle-btn" class="btn-ghost btn-sm" aria-pressed="true" title="Bật/tắt dải sáng theo chuột">
           <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z"/></svg>
           <span class="hide-xs">Ánh sáng chuột</span>
@@ -57,6 +59,8 @@
         <a class="hero-pill" href="./quanli/"><strong>12 Quán</strong><span>Phố /quanli</span></a>
       </div>
     </section>
+
+    <section id="codex-index-bar" class="codex-index-bar hidden" aria-label="Tiến độ sưu tập Codex"></section>
 
     <div class="tab-bar" role="tablist" aria-label="Danh mục thư viện">
       <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="pets">
@@ -277,24 +281,26 @@
     </section>
 
     <!-- TAB 5: ROLES QUYỀN NĂNG -->
-    <section id="panel-roles" class="tab-panel">
+    <section id="panel-roles" class="tab-panel hidden">
       <div class="filter-bar">
         <div class="search-wrap">
           <svg class="ic search-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
           <input id="roles-q" type="search" placeholder="Tìm Role Quyền Năng, quyền Discord hoặc buff EXP/Luck...">
         </div>
       </div>
+      <div class="filter-summary" id="roles-summary"></div>
       <div id="roles-grid" class="portal-grid"></div>
     </section>
 
     <!-- TAB 6: KHUNG VIỀN (/frames) -->
-    <section id="panel-frames" class="tab-panel">
+    <section id="panel-frames" class="tab-panel hidden">
       <div class="filter-bar">
         <div class="search-wrap">
           <svg class="ic search-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
           <input id="frames-q" type="search" placeholder="Tìm Khung Avatar (/frames)...">
         </div>
       </div>
+      <div class="filter-summary" id="frames-summary"></div>
       <div id="frames-grid" class="codex-grid"></div>
     </section>
   </main>
@@ -338,6 +344,6 @@
   </div>
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
-  <script src="./app.js?v=0820151d"></script>
+  <script src="./app.js?v=7da8f7a8" defer></script>
 </body>
 </html>

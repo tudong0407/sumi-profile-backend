@@ -12,6 +12,7 @@ import {
   createInMemoryControlState,
   probeDbSource,
   handleRouterRequest,
+  buildInternalRouterErrorResponse,
 } from './routerCore.js';
 
 export {
@@ -27,6 +28,7 @@ export {
   createInMemoryControlState,
   probeDbSource,
   handleRouterRequest,
+  buildInternalRouterErrorResponse,
 };
 
 export class SumiControlDO extends DurableObject {
@@ -144,7 +146,7 @@ export default {
         path: (() => { try { return new URL(request.url).pathname; } catch { return ''; } })(),
         error: err instanceof Error ? err.message : String(err),
       }));
-      return Response.json({ ok: false, error: 'INTERNAL_ROUTER_ERROR' }, { status: 500 });
+      return buildInternalRouterErrorResponse(request, err);
     }
   },
 };

@@ -16,15 +16,30 @@ import {
   PET_TASTE_BY_TYPE,
   QUANLI_SLOT_UNLOCKS,
   QUANLI_UPGRADE_STEP_COSTS,
+  QUANLI_AXIS_META,
+  MAINTENANCE_DECAY_PCT_PER_DAY,
+  MAINTENANCE_AUTO_TRIGGER_PCT,
+  NEWBIE_SHIELD_MAX_LEVEL,
+  NEWBIE_SHIELD_CAP_DISCONTENT,
   SHOP_ACTIVE_PET_MULTIPLIER_TABLE,
   QUANLI_SUPPLY_TIERS,
   V20_WEEKLY_HOT_TRENDS,
   QUANLI_SOUVENIRS,
   V20_MERCHANT_TITLES,
+  RENOVATION_KEEP_RATIO,
+  RENOVATION_COST_PER_LEVEL,
+  RENOVATION_COOLDOWN_HOURS,
 } from '../src/data/v20ShopCatalog.js';
+import { V20_MERCHANT_AVATAR_FRAMES } from '../src/data/v18BondFrameCatalog.js';
 import { GENESIS_SKILL_REGISTRY } from '../src/services/battleEngine/genesisEngine.js';
 import { buildPortalDatasets } from './wiki_v2_1_portal_data.mjs';
-import { buildGuidesHtml, buildGlossaryHtml, buildCommandsHtml } from './wiki_v2_1_portal_pages.mjs';
+import {
+  buildSharedHeader,
+  buildGuidesHtml,
+  buildGlossaryHtml,
+  buildCommandsHtml,
+  buildMeHtml,
+} from './wiki_v2_1_portal_pages.mjs';
 import { GACHA_DISMANTLE_VALUES } from '../src/services/inventoryService.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -569,11 +584,72 @@ function buildQuanliData(resolveR2, pets) {
     souvenir_snow_cream: resolveR2('assets/quanli/icons/souvenir_snow_cream.webp'),
   };
 
-  const merchant_frames = [
-    { id: 'bronze', name: 'Khung Thương Nhân Đồng', url: resolveR2('assets/quanli/frames/frame_merchant_bronze.png') },
-    { id: 'jade', name: 'Khung Thương Nhân Ngọc', url: resolveR2('assets/quanli/frames/frame_merchant_jade.png') },
-    { id: 'sovereign', name: 'Khung Chí Tôn Thương Chủ', url: resolveR2('assets/quanli/frames/frame_merchant_sovereign.png') },
+  const frameAssetMap = {
+    frame_merchant_bronze: { short_id: 'bronze', file: 'assets/quanli/frames/frame_merchant_bronze.png', buff_label: '+4% EXP & +4% Linh Thạch' },
+    frame_merchant_jade: { short_id: 'jade', file: 'assets/quanli/frames/frame_merchant_jade.png', buff_label: '+7% EXP & +7% Linh Thạch' },
+    frame_merchant_sovereign: { short_id: 'sovereign', file: 'assets/quanli/frames/frame_merchant_sovereign.png', buff_label: '+10% EXP & +10% Linh Thạch' },
+  };
+  const frames = V20_MERCHANT_AVATAR_FRAMES.map((f) => {
+    const meta = frameAssetMap[f.frame_id] || {};
+    const url = meta.file ? resolveR2(meta.file) : '';
+    if (!url) missingAssets.push(`merchant_frame:${f.frame_id}`);
+    return {
+      id: meta.short_id || f.frame_id,
+      frame_id: f.frame_id,
+      name: f.name,
+      rarity_label: f.rarity_label || 'Thương Hội',
+      guestbook_milestone: Number(f.guestbook_milestone || 0),
+      buff_label: meta.buff_label || '',
+      description: f.description || '',
+      url,
+      image_url: url,
+    };
+  });
+  const merchant_frames = frames.map((f) => ({ id: f.id, name: f.name, url: f.url }));
+
+  const souvenirs = QUANLI_SOUVENIRS.map((sv) => {
+    const iconUrl = icons[sv.emoji_key] || '';
+    return {
+      ...sv,
+      icon_url: iconUrl,
+    };
+  });
+
+  const maintenance_tiers = [
+    { tier: 'pristine', range: '90% - 100%', min_pct: 90, max_pct: 100, label: 'Khang Trang', lt_bonus_pct: 3, vip_bonus_pct: 5, rep_penalty_pct: 0, note: 'Thưởng +3% Linh Thạch và +5% tỉ lệ Khách Quý.' },
+    { tier: 'good', range: '70% - 89%', min_pct: 70, max_pct: 89, label: 'Ổn Định', lt_bonus_pct: 0, vip_bonus_pct: 0, rep_penalty_pct: 0, note: 'Hoạt động bình thường, không thưởng không phạt (Tự động sửa kích hoạt ở < 70%).' },
+    { tier: 'worn', range: '40% - 69%', min_pct: 40, max_pct: 69, label: 'Cũ Kỹ', lt_bonus_pct: 0, vip_bonus_pct: 0, rep_penalty_pct: 15, note: 'Giảm 15% điểm Danh Tiếng thu được từ khách.' },
+    { tier: 'degraded', range: '15% - 39%', min_pct: 15, max_pct: 39, label: 'Xuống Cấp', lt_bonus_pct: 0, vip_bonus_pct: 0, rep_penalty_pct: 35, note: 'Giảm 35% điểm Danh Tiếng, cần bảo dưỡng sớm.' },
+    { tier: 'critical', range: '0% - 14%', min_pct: 0, max_pct: 14, label: 'Hư Hỏng Nặng', lt_bonus_pct: 0, vip_bonus_pct: 0, rep_penalty_pct: 60, note: 'Giảm 60% điểm Danh Tiếng, quán xuống cấp nghiêm trọng.' },
   ];
+
+  const maintenance_rules = {
+    decay_pct_per_day: MAINTENANCE_DECAY_PCT_PER_DAY,
+    auto_trigger_pct: MAINTENANCE_AUTO_TRIGGER_PCT,
+    fee_min_pct: 5,
+    fee_max_pct: 10,
+    vacation_freezes_decay: true,
+    newbie_shield_max_level: NEWBIE_SHIELD_MAX_LEVEL,
+    newbie_shield_cap_discontent: NEWBIE_SHIELD_CAP_DISCONTENT,
+  };
+
+  const perAxisTotalLt = QUANLI_UPGRADE_STEP_COSTS.reduce((acc, v) => acc + Number(v || 0), 0);
+  const perShopMaxUpgradeLt = perAxisTotalLt * 3;
+  const pet_wallet_rules = {
+    grace_window_minutes: 10,
+    grace_free_lt_note: 'Trong vòng 10 phút kể từ khi nạp vào Ví Bé, có thể rút hoàn trả miễn phí đúng phần grace_free_lt vừa nạp.',
+    grace_free_lt_rule: 'Trong vòng 10 phút kể từ khi nạp vào Ví Bé, có thể rút hoàn trả miễn phí đúng phần grace_free_lt vừa nạp.',
+    emergency_cooldown_days: 7,
+    emergency_cooldown_hours: 24,
+    emergency_fee_pct: 5,
+    min_keep_days: 1,
+    summary: 'Hoàn trả miễn phí 100% đúng phần grace_free_lt trong 10 phút đầu. Sau 10 phút: rút khẩn cấp tối đa 1 lần/7 ngày, phí 5%, giữ tối thiểu 1 ngày ngân sách và chờ đủ 24 giờ sau lần nạp gần nhất.',
+  };
+  const renovation_rules = {
+    keep_ratio_pct: Math.round(RENOVATION_KEEP_RATIO * 100),
+    cost_per_level: RENOVATION_COST_PER_LEVEL,
+    cooldown_hours: RENOVATION_COOLDOWN_HOURS,
+  };
 
   if (missingAssets.length > 0) {
     throw new Error(`Missing R2 /quanli assets: ${missingAssets.join(', ')}`);
@@ -604,15 +680,29 @@ function buildQuanliData(resolveR2, pets) {
       ranks,
       icons,
       merchant_frames,
+      frames,
+      merchant_titles: V20_MERCHANT_TITLES,
+      souvenirs,
+      weekly_trends: V20_WEEKLY_HOT_TRENDS,
+      live_trend_bonuses: { lt_pct: 18, visitor_pct: 10, vip_pct: 3 },
+      maintenance_tiers,
+      maintenance_rules,
       species_labels: SPECIES_LABELS_VI,
       economy: {
         slot_unlocks: QUANLI_SLOT_UNLOCKS,
         upgrade_step_costs: QUANLI_UPGRADE_STEP_COSTS,
+        per_axis_total_lt: perAxisTotalLt,
+        per_shop_max_upgrade_lt: perShopMaxUpgradeLt,
+        axis_meta: QUANLI_AXIS_META,
         active_pet_mults: SHOP_ACTIVE_PET_MULTIPLIER_TABLE,
         supply_tiers: QUANLI_SUPPLY_TIERS,
         weekly_trends: V20_WEEKLY_HOT_TRENDS,
-        souvenirs: QUANLI_SOUVENIRS,
+        souvenirs,
         merchant_titles: V20_MERCHANT_TITLES,
+        maintenance_tiers,
+        maintenance_rules,
+        pet_wallet_rules,
+        renovation_rules,
       },
     },
     tastes,
@@ -626,8 +716,8 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash) {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="sumi-wiki-v" content="${dataHash}">
-  <title>SuMi Codex Ver 2.0 Pro — Thư Viện Linh Thú, Pháp Bảo &amp; Lãnh Địa</title>
-  <meta name="description" content="Từ điển tra cứu toàn diện 231 Linh Thú, 304 Pháp Bảo, 204 Linh Vực / Thần Thức / Thần Cảnh và Phố Thương Nghiệp /quanli của SuMi Ver 2.0.">
+  <title>SuMi Codex Ver 2.2 — Thư Viện Linh Thú, Pháp Bảo &amp; Lãnh Địa</title>
+  <meta name="description" content="Từ điển tra cứu toàn diện 231 Linh Thú, 304 Pháp Bảo, 204 Linh Vực / Thần Thức / Thần Cảnh, Tiên Phủ Cá Nhân /me và Phố Thương Nghiệp /quanli của SuMi Ver 2.2.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
@@ -642,7 +732,7 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash) {
         <span class="brand-crest" id="brand-crest-slot" aria-hidden="true"></span>
         <span class="brand-text">
           <strong>SuMi Codex</strong>
-          <small>Ver 2.0 Pro</small>
+          <small>Ver 2.2 Portal</small>
         </span>
       </a>
       <nav class="main-nav" aria-label="Điều hướng chính">
@@ -651,8 +741,10 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash) {
         <a class="nav-link" href="./glossary/">Thuật Ngữ</a>
         <a class="nav-link" href="./commands/">Danh Bạ Lệnh</a>
         <a class="nav-link" href="./quanli/">Phố /quanli</a>
+        <a class="nav-link" href="./me/">Tiên Phủ (/me)</a>
       </nav>
       <div class="header-actions">
+        <div id="wiki-auth-slot" class="wiki-auth-slot"></div>
         <button type="button" id="fx-toggle-btn" class="btn-ghost btn-sm" aria-pressed="true" title="Bật/tắt dải sáng theo chuột">
           <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z"/></svg>
           <span class="hide-xs">Ánh sáng chuột</span>
@@ -679,6 +771,8 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash) {
         <a class="hero-pill" href="./quanli/"><strong>12 Quán</strong><span>Phố /quanli</span></a>
       </div>
     </section>
+
+    <section id="codex-index-bar" class="codex-index-bar hidden" aria-label="Tiến độ sưu tập Codex"></section>
 
     <div class="tab-bar" role="tablist" aria-label="Danh mục thư viện">
       <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="pets">
@@ -899,24 +993,26 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash) {
     </section>
 
     <!-- TAB 5: ROLES QUYỀN NĂNG -->
-    <section id="panel-roles" class="tab-panel">
+    <section id="panel-roles" class="tab-panel hidden">
       <div class="filter-bar">
         <div class="search-wrap">
           <svg class="ic search-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
           <input id="roles-q" type="search" placeholder="Tìm Role Quyền Năng, quyền Discord hoặc buff EXP/Luck...">
         </div>
       </div>
+      <div class="filter-summary" id="roles-summary"></div>
       <div id="roles-grid" class="portal-grid"></div>
     </section>
 
     <!-- TAB 6: KHUNG VIỀN (/frames) -->
-    <section id="panel-frames" class="tab-panel">
+    <section id="panel-frames" class="tab-panel hidden">
       <div class="filter-bar">
         <div class="search-wrap">
           <svg class="ic search-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
           <input id="frames-q" type="search" placeholder="Tìm Khung Avatar (/frames)...">
         </div>
       </div>
+      <div class="filter-summary" id="frames-summary"></div>
       <div id="frames-grid" class="codex-grid"></div>
     </section>
   </main>
@@ -960,7 +1056,7 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash) {
   </div>
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
-  <script src="./app.js?v=${jsHash}"></script>
+  <script src="./app.js?v=${jsHash}" defer></script>
 </body>
 </html>`;
 }
@@ -972,59 +1068,34 @@ function buildQuanliHtml(cssHash, jsHash, dataHash) {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="sumi-wiki-v" content="${dataHash}">
-  <title>Phố Thương Nghiệp /quanli — SuMi Codex Ver 2.0 Pro</title>
-  <meta name="description" content="Cẩm nang 4 Mùa, 12 Quán Thương Mại, 5 Hạng Quán, Khẩu Vị 231 Linh Thú và Máy Tính Lợi Nhuận Hoàn Vốn (ROI) SuMi Ver 2.0.">
+  <title>Phố Thương Nghiệp /quanli — SuMi Codex Ver 2.2</title>
+  <meta name="description" content="Cẩm nang 4 Mùa, 12 Quán Thương Mại, 5 Hạng Quán, Khẩu Vị 231 Linh Thú và Máy Tính Lợi Nhuận Hoàn Vốn (ROI) SuMi Ver 2.2.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../styles.css?v=${cssHash}">
 </head>
-<body>
+<body data-portal-page="quanli">
   <canvas id="fx-cursor-trail" aria-hidden="true"></canvas>
 
-  <header class="site-header">
-    <div class="header-inner">
-      <a class="brand" href="../">
-        <span class="brand-crest" id="brand-crest-slot" aria-hidden="true"></span>
-        <span class="brand-text">
-          <strong>SuMi Codex</strong>
-          <small>Phố Thương Nghiệp</small>
-        </span>
-      </a>
-      <nav class="main-nav" aria-label="Điều hướng chính">
-        <a class="nav-link" href="../">Từ Điển Codex</a>
-        <a class="nav-link" href="../guides/">Cẩm Nang</a>
-        <a class="nav-link" href="../glossary/">Thuật Ngữ</a>
-        <a class="nav-link" href="../commands/">Danh Bạ Lệnh</a>
-        <a class="nav-link active" href="./">Phố /quanli</a>
-      </nav>
-      <div class="header-actions">
-        <button type="button" id="fx-toggle-btn" class="btn-ghost btn-sm" aria-pressed="true" title="Bật/tắt dải sáng theo chuột">
-          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z"/></svg>
-          <span class="hide-xs">Ánh sáng chuột</span>
-        </button>
-      </div>
-    </div>
-  </header>
+  ${buildSharedHeader({ active: 'quanli', base: '..' })}
 
   <main class="wrap" id="quanli-app">
     <section class="hero-strip">
       <div class="hero-copy">
         <h1>Phố Thương Nghiệp Tiên Giới</h1>
-        <p>Hệ thống 12 Quán theo 4 Mùa, 5 Hạng Quán NPC, Bảo Dưỡng Quán (Ver 2.1), Khẩu Vị 231 Linh Thú và Công Cụ Tính Lợi Nhuận &amp; Hoàn Vốn (ROI).</p>
+        <p>Hệ thống 12 Quán theo 4 Mùa &amp; Xu Hướng Tuần, 5 Hạng Quán NPC, Bảo Dưỡng 5 Bậc, Ví Bé 10p ân hạn, Danh Hiệu, Viền &amp; Quà Lưu Niệm, Khẩu Vị 231 Linh Thú và Máy Tính ROI Ver 2.2.</p>
       </div>
     </section>
 
+    <section id="ql-live-banner" class="ql-live-banner"></section>
+
     <section class="ql-section portal-card">
       <div class="section-head">
-        <h2>0. Bảo Dưỡng Quán &amp; Độ Bền (Ver 2.1)</h2>
+        <h2>0. Bảo Dưỡng Quán 5 Bậc, Ví Bé &amp; 10p Hoàn Trả Miễn Phí (Ver 2.2)</h2>
       </div>
-      <ul class="portal-list">
-        <li><strong>Hao mòn tự nhiên:</strong> Mỗi ngày quán giảm <strong>25% độ bền</strong> (đóng băng hoàn toàn khi bật <strong>Nghỉ Phép Quán</strong>).</li>
-        <li><strong>Phí bảo dưỡng theo cấp:</strong> Tăng dần từ <strong>5%</strong> (Cấp 1) lên <strong>10%</strong> (Cấp tối đa) doanh thu ngày của quán đó, nhân theo tỷ lệ hư hao.</li>
-        <li><strong>Thưởng mốc 100% độ bền:</strong> Duy trì 100% độ bền nhận thưởng <strong>+3% LT</strong> và <strong>+5% tỉ lệ Khách Quý</strong>.</li>
-        <li><strong>Tự Động Bảo Dưỡng:</strong> Có thể bật ngay trong menu tiếng Việt <code>/quanli</code> để tự sửa khi độ bền xuống dưới ngưỡng 70%.</li>
-      </ul>
+      <div id="ql-maintenance-table"></div>
+      <div id="ql-wallet-rules"></div>
     </section>
 
     <section class="ql-section portal-card">
@@ -1036,6 +1107,13 @@ function buildQuanliHtml(cssHash, jsHash, dataHash) {
         <li><strong>Gói 2 — Tiếp Tế Thanh Tâm Đan (1× Linh Quả Thanh Tâm Đan hoặc 120 Linh Quả • 24h):</strong> Tăng <strong>+22% Linh Thạch</strong>, <strong>+15% Danh Tiếng</strong> và <strong>+6.25% tỉ lệ Khách Quý</strong>.</li>
         <li><strong>Gói 3 — Tiếp Tế Tạo Hóa Thượng Phẩm (1× Hồng Mông Tạo Hóa Đan • 24h):</strong> Tăng <strong>+30% Linh Thạch</strong>, <strong>+40% Danh Tiếng</strong>, <strong>+8.75% tỉ lệ Khách Quý</strong> và <strong>bảo đảm ít nhất 1 Khách Quý</strong> ghé thăm trong kỳ.</li>
       </ul>
+    </section>
+
+    <section class="ql-section">
+      <div class="section-head">
+        <h2>0C. Bảng Phí Mở 4 Ô Quán &amp; Nâng Trục (54.000 LT / quán)</h2>
+      </div>
+      <div id="ql-costs-grid"></div>
     </section>
 
     <section class="ql-section">
@@ -1058,6 +1136,20 @@ function buildQuanliHtml(cssHash, jsHash, dataHash) {
         <h2>3. Năm Hạng Quán &amp; Tỉ Lệ Khách NPC</h2>
       </div>
       <div id="ql-ranks" class="ranks-grid"></div>
+    </section>
+
+    <section class="ql-section">
+      <div class="section-head">
+        <h2>3B. Danh Hiệu Thương Nhân (+2% đến +10% Rep) &amp; 3 Viền Thương Hội</h2>
+      </div>
+      <div id="ql-titles-frames"></div>
+    </section>
+
+    <section class="ql-section">
+      <div class="section-head">
+        <h2>3C. 5 Quà Lưu Niệm Pet Chính Mang Về</h2>
+      </div>
+      <div id="ql-souvenirs" class="portal-grid"></div>
     </section>
 
     <section class="ql-section" id="ql-taste-section">
@@ -1083,7 +1175,7 @@ function buildQuanliHtml(cssHash, jsHash, dataHash) {
 
     <section class="ql-section">
       <div class="section-head">
-        <h2>5. Máy Tính Lợi Nhuận &amp; Hoàn Vốn (ROI) Ver 2.0</h2>
+        <h2>5. Máy Tính Lợi Nhuận &amp; Hoàn Vốn (ROI) Ver 2.2</h2>
       </div>
       <div class="roi-panel">
         <div class="roi-controls">
@@ -1113,7 +1205,7 @@ function buildQuanliHtml(cssHash, jsHash, dataHash) {
             <select id="roi-mult"></select>
           </div>
           <div class="roi-field">
-            <label for="roi-rank">Hạng Quán</label>
+            <label for="roi-rank">Hạng Quán (Tăng Tỉ Lệ VIP%)</label>
             <select id="roi-rank"></select>
           </div>
           <div class="roi-field">
@@ -1126,12 +1218,13 @@ function buildQuanliHtml(cssHash, jsHash, dataHash) {
           </div>
         </div>
         <div class="roi-results" id="roi-out"></div>
+        <div class="roi-rank-note" id="roi-rank-note"></div>
       </div>
     </section>
   </main>
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
-  <script src="../app.js?v=${jsHash}"></script>
+  <script src="../app.js?v=${jsHash}" defer></script>
 </body>
 </html>`;
 }
@@ -1142,6 +1235,7 @@ function main() {
   fs.mkdirSync(path.join(WIKI_DIR, 'guides'), { recursive: true });
   fs.mkdirSync(path.join(WIKI_DIR, 'glossary'), { recursive: true });
   fs.mkdirSync(path.join(WIKI_DIR, 'commands'), { recursive: true });
+  fs.mkdirSync(path.join(WIKI_DIR, 'me'), { recursive: true });
 
   const r2Manifest = loadR2Manifest();
   const cdnBase = (cat.R2_PUBLIC_BASE_URL || 'https://cdn.thodong.com').replace(/\/+$/, '');
@@ -1181,27 +1275,70 @@ function main() {
   const shortHash = (buf) => crypto.createHash('sha256').update(buf).digest('hex').slice(0, 8);
   const cssHash = shortHash(fs.readFileSync(cssSrc));
   const jsHash = shortHash(fs.readFileSync(appSrc));
-  const dataHash = shortHash(Buffer.concat([
-    fs.readFileSync(path.join(DATA_DIR, 'pets.json')),
-    fs.readFileSync(path.join(DATA_DIR, 'equipment.json')),
-    fs.readFileSync(path.join(DATA_DIR, 'domains.json')),
-    fs.readFileSync(path.join(DATA_DIR, 'quanli_shops.json')),
-  ]));
+  const dataHashFiles = [
+    'meta_icons.json',
+    'pets.json',
+    'equipment.json',
+    'domains.json',
+    'quanli_shops.json',
+    'pets_tastes.json',
+    'commands.json',
+    'guides.json',
+    'glossary.json',
+    'roles_cosmetics.json',
+    'changelogs.json',
+  ];
+  const dataHash = shortHash(Buffer.concat(
+    dataHashFiles.map((f) => fs.readFileSync(path.join(DATA_DIR, f))),
+  ));
+
+  const headersContent = [
+    '/',
+    '  Cache-Control: public, max-age=0, must-revalidate',
+    '/*.html',
+    '  Cache-Control: public, max-age=0, must-revalidate',
+    '/*/',
+    '  Cache-Control: public, max-age=0, must-revalidate',
+    '/styles.css',
+    '  Cache-Control: public, max-age=31536000, immutable',
+    '/app.js',
+    '  Cache-Control: public, max-age=31536000, immutable',
+    '',
+  ].join('\n');
 
   fs.copyFileSync(cssSrc, path.join(WIKI_DIR, 'styles.css'));
   fs.copyFileSync(appSrc, path.join(WIKI_DIR, 'app.js'));
+  fs.writeFileSync(path.join(WIKI_DIR, '_headers'), headersContent, 'utf8');
   fs.writeFileSync(path.join(WIKI_DIR, 'index.html'), buildMainIndexHtml(cssHash, jsHash, dataHash), 'utf8');
   fs.writeFileSync(path.join(WIKI_DIR, 'quanli', 'index.html'), buildQuanliHtml(cssHash, jsHash, dataHash), 'utf8');
   fs.writeFileSync(path.join(WIKI_DIR, 'guides', 'index.html'), buildGuidesHtml(cssHash, jsHash, dataHash), 'utf8');
   fs.writeFileSync(path.join(WIKI_DIR, 'glossary', 'index.html'), buildGlossaryHtml(cssHash, jsHash, dataHash), 'utf8');
   fs.writeFileSync(path.join(WIKI_DIR, 'commands', 'index.html'), buildCommandsHtml(cssHash, jsHash, dataHash), 'utf8');
+  fs.writeFileSync(path.join(WIKI_DIR, 'me', 'index.html'), buildMeHtml(cssHash, jsHash, dataHash), 'utf8');
 
-  // Strict Zero-Unicode-Emoji Gate across all generated HTML/CSS/JS
+  // Strict Zero-Unicode-Emoji Gate across ALL generated HTML/CSS/JS + ALL data/*.json
   const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
-  for (const f of ['styles.css', 'app.js', 'index.html', 'quanli/index.html', 'guides/index.html', 'glossary/index.html', 'commands/index.html']) {
+  const staticChecks = [
+    'styles.css',
+    'app.js',
+    'index.html',
+    'quanli/index.html',
+    'guides/index.html',
+    'glossary/index.html',
+    'commands/index.html',
+    'me/index.html',
+  ];
+  for (const f of staticChecks) {
     const txt = fs.readFileSync(path.join(WIKI_DIR, f), 'utf8');
     if (emojiRe.test(txt)) {
       throw new Error(`Unicode emoji detected in sumi-wiki/${f}`);
+    }
+  }
+  const jsonFiles = fs.readdirSync(DATA_DIR).filter((f) => f.endsWith('.json'));
+  for (const jf of jsonFiles) {
+    const txt = fs.readFileSync(path.join(DATA_DIR, jf), 'utf8');
+    if (emojiRe.test(txt)) {
+      throw new Error(`Unicode emoji detected in sumi-wiki/data/${jf}`);
     }
   }
 

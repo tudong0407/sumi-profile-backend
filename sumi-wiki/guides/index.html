@@ -3,12 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="sumi-wiki-v" content="5c1f8e33">
-  <title>Cẩm Nang Tân Thủ &amp; Hệ Thống — SuMi Wiki Ver 2.1</title>
+  <meta name="sumi-wiki-v" content="091a8aac">
+  <title>Cẩm Nang Tân Thủ &amp; Hệ Thống — SuMi Wiki Ver 2.2</title>
+  <meta name="description" content="Cẩm nang tu tiên SuMi Ver 2.2: lộ trình tân thủ, Cảnh Giới, Tiến Hóa /tienhoa, Phố /quanli &amp; Bảo Dưỡng, /testbuild, /autoroll, Nông Trại, Luyện Đan và Thám Hiểm.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="../styles.css?v=512b65ea">
+  <link rel="stylesheet" href="../styles.css?v=b61372f9">
 </head>
 <body data-portal-page="guides">
   <canvas id="fx-cursor-trail" aria-hidden="true"></canvas>
@@ -18,7 +19,7 @@
         <span class="brand-crest" id="brand-crest-slot" aria-hidden="true"></span>
         <span class="brand-text">
           <strong>SuMi Codex</strong>
-          <small>Ver 2.1 Portal</small>
+          <small>Ver 2.2 Portal</small>
         </span>
       </a>
       <nav class="main-nav" aria-label="Điều hướng chính">
@@ -27,8 +28,10 @@
         <a class="nav-link" href="../glossary/">Thuật Ngữ</a>
         <a class="nav-link" href="../commands/">Danh Bạ Lệnh</a>
         <a class="nav-link" href="../quanli/">Phố /quanli</a>
+        <a class="nav-link" href="../me/">Tiên Phủ (/me)</a>
       </nav>
       <div class="header-actions">
+        <div id="wiki-auth-slot" class="wiki-auth-slot"></div>
         <button type="button" id="fx-toggle-btn" class="btn-ghost btn-sm" aria-pressed="true" title="Bật/tắt dải sáng theo chuột">
           <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg>
           <span class="hide-xs">Ánh sáng chuột</span>
@@ -49,6 +52,7 @@
       <div id="changelogs-root" class="portal-stack"></div>
     </section>
   </main>
-  <script src="../app.js?v=0820151d" defer></script>
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <script src="../app.js?v=7da8f7a8" defer></script>
 </body>
 </html>
