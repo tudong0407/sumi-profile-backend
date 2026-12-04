@@ -175,7 +175,7 @@ function buildV22Milestones() {
     out[f] = {
       lt: 0,
       chaosShards: 2,
-      enchantStones: 25 + step * 4,
+      enchantStones: Math.min(60, 25 + step * 4),
       tickets: totalTickets,
       petTickets,
       equipTickets,
@@ -721,11 +721,13 @@ export async function getQuestStatus(userId, options = {}) {
     : null;
   const bandStart = Math.floor((nextFloor - 1) / 100) * 100 + 1;
   const bandEnd = Math.min(TOWER_MAX_FLOOR, bandStart + 99);
-  const nextTierName = towerNextPreview
-    ? towerNextPreview.band_label
-    : nextFloor < 100
-      ? 'Luyện Tháp Sơ Đỉnh (1–99)'
-      : `Thần Cảnh Tầng ${bandStart}–${bandEnd}`;
+  const nextTierName = towerMaxed
+    ? 'Hồn Nguyên Chung Cực (951–1000)'
+    : towerNextPreview
+      ? towerNextPreview.band_label
+      : nextFloor < 100
+        ? 'Luyện Tháp Sơ Đỉnh (1–99)'
+        : `Thần Cảnh Tầng ${bandStart}–${bandEnd}`;
 
   const dailyLines = [
     `**1. Nhiệm Vụ Hàng Ngày (${state.quest_date} • Làm mới sau \`${dailyResetIn}\`)**`,
@@ -761,14 +763,24 @@ export async function getQuestStatus(userId, options = {}) {
       : `> \`▸ Thưởng tầng ${nextFloor}:\` Win \`+${nextFloorRewardLt.toLocaleString('vi-VN')} LT\` • Lose \`-${towerLossLt} LT\``,
     `> \`▸ Tài nguyên:\` \`${ownedResetCards}/15\` ${em('tower_reset_card')} Thẻ Reset • \`${ownedEnchantStones}\` ${em('enchant_stone')} Đá Khắc Ấn`,
     ...(towerNextPreview
-      ? [
-          `• **Soi Thủ Tháp Tầng ${nextFloor}** (${towerNextPreview.archetype_name} • ~${towerNextPreview.target_power_fmt} Lực):`,
-          `\u00A0\u00A0↳ **Linh Thú:** ${towerNextPreview.pet_name}${towerNextPreview.is_hon_nguyen ? ' *(Hồn Nguyên)*' : ' *(Chân Thần)*'} • Hệ **${towerNextPreview.element}**`,
-          `\u00A0\u00A0↳ **Vũ Khí & Linh Vực:** ${towerNextPreview.weapon_name}${towerNextPreview.weapon_evolved ? ' *(Chân Thần)*' : ''} • ${towerNextPreview.domain_name}`,
-          `\u00A0\u00A0↳ **Mẹo Khắc Chế:** ${towerNextPreview.counter_tip}`,
-        ]
+      ? (() => {
+          const nextPetName = String(towerNextPreview.pet_name || '');
+          const nextPetTierBadge = (!nextPetName.includes('Chân Thần') && !nextPetName.includes('Hồn Nguyên'))
+            ? (towerNextPreview.is_hon_nguyen ? ' *(Hồn Nguyên)*' : ' *(Chân Thần)*')
+            : '';
+          const nextWeaponName = String(towerNextPreview.weapon_name || '');
+          const nextWeaponTierBadge = (towerNextPreview.weapon_evolved && !nextWeaponName.includes('Chân Thần'))
+            ? ' *(Chân Thần)*'
+            : '';
+          return [
+            `• **Soi Thủ Tháp Tầng ${nextFloor}** (${towerNextPreview.archetype_name} • ~${towerNextPreview.target_power_fmt} Lực):`,
+            `\u00A0\u00A0↳ **Linh Thú:** ${nextPetName}${nextPetTierBadge} • Hệ **${towerNextPreview.element}**`,
+            `\u00A0\u00A0↳ **Vũ Khí & Linh Vực:** ${nextWeaponName}${nextWeaponTierBadge} • ${towerNextPreview.domain_name}`,
+            `\u00A0\u00A0↳ **Mẹo Khắc Chế:** ${towerNextPreview.counter_tip}`,
+          ];
+        })()
       : []),
-    !towerMaxed ? `• Dùng \`/nhiemvu hanh_dong:tower\` hoặc bấm **Leo Tháp** để khiêu chiến **Tầng ${nextFloor}**!` : '',
+    !towerMaxed ? `• Dùng \`/nhiemvu hanh_dong:tower\` để khiêu chiến **Tầng ${nextFloor}**!` : '',
     state.tower_attempts_today > 0 ? `• Bấm **Hồi Lượt Tháp** hoặc dùng \`/nhiemvu hanh_dong:reset\` để tiêu **1 Thẻ Reset Tháp** hồi ngay \`${towerDailyAttempts}/${towerDailyAttempts}\` lượt.` : '',
   ].filter(Boolean);
   const towerText = towerLines.join('\n');
@@ -1092,7 +1104,7 @@ export async function buildFixedTowerGuardian(floor) {
     realmName: spec.realm.name,
     enchantGrade: 'S',
     hasDomain: Boolean(domainObj),
-    isEvolved: Boolean(evoMeta || true),
+    isEvolved: true,
     isHonNguyen: Boolean(spec.pet.is_hon_nguyen),
     ultimateName: combatant.ultimateDef?.name || evoMeta?.ultimate?.name || null,
     genesisSkillName: hnMeta ? (combatant.genesisSkill?.name || null) : null,
@@ -1481,15 +1493,7 @@ async function markTowerPityClaimsBeforeGrant(cleanId, claimKeysToMark = [], exi
       ...Object.fromEntries(claimKeysToMark.map((k) => [k, true])),
     };
     state._tower_claims = nextTowerClaims;
-    const { error: fallbackQuestErr } = await supabase
-      .from('user_quests')
-      .upsert(
-        buildQuestUpsertPayload(cleanId, state, { ...questOverrides, _tower_claims: nextTowerClaims }, nowIso),
-        { onConflict: 'user_id' },
-      );
-    if (fallbackQuestErr) {
-      throw new Error(`[QuestService:challengeTower:upsertPityFallback] ${fallbackQuestErr.message || JSON.stringify(fallbackQuestErr)}`);
-    }
+    questOverrides._tower_claims = nextTowerClaims;
   }
 }
 
@@ -1727,8 +1731,13 @@ export async function challengeTower(userId, options = {}) {
     let actualLtDelta = newBal - currentBal;
 
     const nextUnlockedTitles = [...(state._unlocked_titles || [])];
+    const shouldUpdateActiveTitle = Boolean(won && targetFloor === TOWER_MAX_FLOOR && String(cleanId) !== FUYUMI_USER_ID);
     if (won && targetFloor === TOWER_MAX_FLOOR) {
       awardedTitle = `« ${TOWER_F1000_TITLE} »`;
+      const prevTitle = String(user?.custom_title || '').trim();
+      if (prevTitle && !nextUnlockedTitles.includes(prevTitle)) {
+        nextUnlockedTitles.push(prevTitle);
+      }
       if (!nextUnlockedTitles.includes(TOWER_F1000_TITLE)) {
         nextUnlockedTitles.push(TOWER_F1000_TITLE);
       }
@@ -1741,8 +1750,14 @@ export async function challengeTower(userId, options = {}) {
       tower_floor: nextFloor,
       tower_attempts_today: nextAttempts,
       weekly_battle_wins: nextWeeklyWins,
+      _tower_claims: { ...(state._tower_claims || {}) },
       _unlocked_titles: nextUnlockedTitles,
     };
+
+    // Guard 1-time milestone claims in v20_pity_claims BEFORE mutating user_quests, LT, title, or inventory items
+    if (claimKeysToMark.length > 0) {
+      await markTowerPityClaimsBeforeGrant(cleanId, claimKeysToMark, pityRow, state, questOverrides, nowIso);
+    }
 
     if (_memQuestStore) {
       const payload = buildQuestUpsertPayload(cleanId, state, questOverrides, nowIso);
@@ -1757,7 +1772,7 @@ export async function challengeTower(userId, options = {}) {
         newBal = user.linh_thach;
         actualLtDelta = -lossAmt;
       }
-      if (awardedTitle) {
+      if (shouldUpdateActiveTitle) {
         user.custom_title = TOWER_F1000_TITLE;
       }
       _memQuestStore.users.set(cleanId, user);
@@ -1803,17 +1818,15 @@ export async function challengeTower(userId, options = {}) {
         }
       }
 
-      if (awardedTitle) {
-        await supabase
+      if (shouldUpdateActiveTitle) {
+        const { error: titleErr } = await supabase
           .from('users')
           .update({ custom_title: TOWER_F1000_TITLE, updated_at: nowIso })
           .eq('user_id', cleanId);
+        if (titleErr) {
+          throw new Error(`[QuestService:challengeTower:title] ${titleErr.message || JSON.stringify(titleErr)}`);
+        }
       }
-    }
-
-    // Guard 1-time milestone claims in v20_pity_claims BEFORE granting inventory items
-    if (claimKeysToMark.length > 0) {
-      await markTowerPityClaimsBeforeGrant(cleanId, claimKeysToMark, pityRow, state, questOverrides, nowIso);
     }
 
     const itemTasks = [];
@@ -1916,9 +1929,9 @@ export async function challengeTower(userId, options = {}) {
       webLogUrl: battleRes.webLogUrl,
       image_url: battleRes.finalImageWebpUrl || battleRes.reportImageUrl,
       message: isFuyumiCameo
-        ? `${em('su_winner_trophy')} **KỲ NGỘ THÁP TẦNG ${targetFloor} — HÓA THÂN FUYUMI!**\n• Bạn bất ngờ chạm trán **Fuyumi** (\`${Number(guardian.powerScore || 67038453).toLocaleString('vi-VN')}\` Lực • **${guardian.petName}** • Full S & 3 Lãnh Địa Độc Nhất)!\n• Sau **${battleRes.turnCount} hiệp** giao lưu, **Fuyumi** mỉm cười nương tay và **tính thắng cho bạn vượt Tầng ${targetFloor}**!\n• Phần thưởng: **${rewardSummary}**\n• Tiến độ Tháp: \`Tầng ${nextFloor}/${TOWER_MAX_FLOOR}\` • Lượt hôm nay: \`${nextAttempts}/${towerDailyAttempts}\``
+        ? `${em('su_winner_trophy')} **KỲ NGỘ THÁP TẦNG ${targetFloor} — HÓA THÂN FUYUMI!**\n• Bạn bất ngờ chạm trán **Fuyumi** (\`${Number(guardian.powerScore || 67038453).toLocaleString('vi-VN')}\` Lực • **${guardian.petName}** • Full S & 3 Lãnh Địa Độc Nhất)!\n• Sau **${battleRes.turnCount} hiệp** giao lưu, **Fuyumi** mỉm cười nương tay và **tính thắng cho bạn vượt Tầng ${targetFloor}**!\n• **Phần thưởng:** ${rewardSummary}\n• Tiến độ Tháp: \`Tầng ${nextFloor}/${TOWER_MAX_FLOOR}\` • Lượt hôm nay: \`${nextAttempts}/${towerDailyAttempts}\``
         : won
-          ? `${em('su_winner_trophy')} **VƯỢT THÁP TẦNG ${targetFloor} THÀNH CÔNG!**${milestone ? ` *(CHINH PHỤC MỐC TẦNG ${targetFloor}!)*` : isBoss ? ' *(Hạ gục Yêu Vương Boss!)*' : ''}\n• Giao chiến với **${guardianDisplayName}** (Hệ ${guardian.element} • Lv.${guardian.level}) thắng sau **${battleRes.turnCount} hiệp**.\n• Phần thưởng: **${rewardSummary}**\n• Tiến độ Tháp: \`Tầng ${nextFloor}/${TOWER_MAX_FLOOR}\` • Lượt hôm nay: \`${nextAttempts}/${towerDailyAttempts}\``
+          ? `${em('su_winner_trophy')} **VƯỢT THÁP TẦNG ${targetFloor} THÀNH CÔNG!**${milestone ? ` *(CHINH PHỤC MỐC TẦNG ${targetFloor}!)*` : isBoss ? ' *(Hạ gục Yêu Vương Boss!)*' : ''}\n• Giao chiến với **${guardianDisplayName}** (Hệ ${guardian.element} • Lv.${guardian.level}) thắng sau **${battleRes.turnCount} hiệp**.\n• **Phần thưởng:** ${rewardSummary}\n• Tiến độ Tháp: \`Tầng ${nextFloor}/${TOWER_MAX_FLOOR}\` • Lượt hôm nay: \`${nextAttempts}/${towerDailyAttempts}\``
           : `${em('su_arena')} **KHIÊU CHIẾN THÁP TẦNG ${targetFloor} THẤT BẠI!**\n• **${guardianDisplayName}** (Hệ ${guardian.element} • Lv.${guardian.level}) quá mạnh sau **${battleRes.turnCount} hiệp**.\n• Phạt thất bại: **${actualLtDelta} ${em('su_linhthach')} Linh Thạch** *(Ví còn: ${newBal.toLocaleString('vi-VN')} LT)*.\n• Hãy nâng cấp Linh Thú (\`/linhthu\`), Khắc Ấn (\`/enchant\`) hoặc mặc thêm Pháp Bảo (\`/equip\`) rồi thử lại!\n• Lượt hôm nay: \`${nextAttempts}/${towerDailyAttempts}\``,
       footer: '',
     };

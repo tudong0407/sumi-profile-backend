@@ -229,7 +229,6 @@ export async function runBuildTest(userId, opts = {}) {
         message: `Đang hồi chiêu đấu thử — vui lòng chờ **${remSec}s** nữa.`,
       };
     }
-    buildTestCooldowns.set(cleanId, nowMs);
   }
 
   const data = await loadBuildTestSourceData(cleanId, opts);
@@ -282,6 +281,13 @@ export async function runBuildTest(userId, opts = {}) {
     return { success: false, status: 400, message: `**Bộ ${slotB}** chưa có Linh Thú hợp lệ để xuất trận.` };
   }
 
+  if (!opts.skipCooldown) {
+    for (const [uid, ts] of buildTestCooldowns.entries()) {
+      if (nowMs - ts > 60_000) buildTestCooldowns.delete(uid);
+    }
+    buildTestCooldowns.set(cleanId, nowMs);
+  }
+
   const simOptions = {
     mode: 'build_test',
     applyRewards: false,
@@ -302,8 +308,8 @@ export async function runBuildTest(userId, opts = {}) {
     const title = `${em('su_crossed_swords')} ĐẤU THỬ BỘ TRANG BỊ — Bộ ${slotA} vs Bộ ${slotB}`;
     const descLines = [
       `• **Kết quả (1 Trận):** **Bộ ${winnerSlot}** chiến thắng **Bộ ${loserSlot}** sau **${sim.turnCount} lượt**!`,
-      `• **Bộ ${slotA}:** ${profileA.pet.pet_name || profileA.pet.pet_type} (HP cuối: ${Number(sim.finalHp?.attacker || 0).toLocaleString('vi-VN')})`,
-      `• **Bộ ${slotB}:** ${profileB.pet.pet_name || profileB.pet.pet_type} (HP cuối: ${Number(sim.finalHp?.defender || 0).toLocaleString('vi-VN')})`,
+      `• **Bộ ${slotA}:** ${sim.combatants?.attacker?.petName || profileA.pet.pet_name || profileA.pet.pet_type} (HP cuối: ${Number(sim.finalHp?.attacker || 0).toLocaleString('vi-VN')})`,
+      `• **Bộ ${slotB}:** ${sim.combatants?.defender?.petName || profileB.pet.pet_name || profileB.pet.pet_type} (HP cuối: ${Number(sim.finalHp?.defender || 0).toLocaleString('vi-VN')})`,
       webLogUrl ? `• **Nhật ký chi tiết:** [Mở Web Log](${webLogUrl})` : null,
       '• *Lưu ý: Đấu thử không tốn thể lực và không ảnh hưởng Linh Thạch, Nhiệm Vụ hay Gia Tộc.*',
     ].filter(Boolean);
@@ -338,17 +344,23 @@ export async function runBuildTest(userId, opts = {}) {
     const def = await compileCombatant(aFirst ? profileB : profileA, 'defender');
     const fastRes = simulateBattleFast(atk, def, { maxTurns: 30, mode: 'build_test' });
     totalTurns += Number(fastRes.turnCount || 0);
-    const dmgToDef = Math.max(0, Number(def.maxHp || 0) - Math.max(0, Number(def.currentHp || 0)));
-    const dmgToAtk = Math.max(0, Number(atk.maxHp || 0) - Math.max(0, Number(atk.currentHp || 0)));
+    const dmgToDef = Number(
+      fastRes.attackerDmgDealt
+      ?? Math.max(0, Number(def.maxHp || 0) - Math.max(0, Number(def.currentHp || 0))),
+    );
+    const dmgToAtk = Number(
+      fastRes.defenderDmgDealt
+      ?? Math.max(0, Number(atk.maxHp || 0) - Math.max(0, Number(atk.currentHp || 0))),
+    );
     if (aFirst) {
       totalDmgA += dmgToDef;
       totalDmgB += dmgToAtk;
-      if (fastRes.winnerRole === 'attacker') winsA += 1;
+      if (fastRes.attackerWon) winsA += 1;
       else winsB += 1;
     } else {
       totalDmgB += dmgToDef;
       totalDmgA += dmgToAtk;
-      if (fastRes.winnerRole === 'attacker') winsB += 1;
+      if (fastRes.attackerWon) winsB += 1;
       else winsA += 1;
     }
   }

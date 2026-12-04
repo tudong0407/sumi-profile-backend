@@ -5,8 +5,9 @@
  *  - Adds non_gacha_qty INTEGER NOT NULL DEFAULT 0 to user_pets, user_pet_items, user_domains
  *  - Backfills non_gacha_qty for historical daily_shop / explorer_salvage rows idempotently
  *  - Adds unique_forge_next_at TIMESTAMPTZ to public.users
- *  - Creates public.shop_weekly_claims (with explicit composite PRIMARY KEY)
- *  - Creates public.user_team_tower (with explicit PRIMARY KEY)
+ *  - Creates public.shop_weekly_claims (with explicit composite PRIMARY KEY & FK -> users)
+ *  - Creates public.user_team_tower (with explicit PRIMARY KEY & FK -> users)
+ *  - Adds 5 one-time milestone claim columns on public.v20_pity_claims
  *
  * Usage:
  *   node scripts/migrate_v2_2_wave3.mjs --target legacy --dry-run
@@ -40,7 +41,7 @@ export function buildWave3Sql() {
     `ALTER TABLE public.users ADD COLUMN IF NOT EXISTS unique_forge_next_at TIMESTAMPTZ;`,
 
     `CREATE TABLE IF NOT EXISTS public.shop_weekly_claims (
-  user_id TEXT NOT NULL,
+  user_id TEXT NOT NULL REFERENCES public.users(user_id) ON DELETE CASCADE,
   item_id TEXT NOT NULL,
   week_key TEXT NOT NULL,
   purchased_qty INTEGER NOT NULL DEFAULT 0,
@@ -49,17 +50,14 @@ export function buildWave3Sql() {
 );`,
 
     `CREATE TABLE IF NOT EXISTS public.user_team_tower (
-  user_id TEXT PRIMARY KEY,
+  user_id TEXT PRIMARY KEY REFERENCES public.users(user_id) ON DELETE CASCADE,
   team_tower_floor INTEGER NOT NULL DEFAULT 0,
   team_tower_attempts_today INTEGER NOT NULL DEFAULT 0,
-  attempts_date TEXT,
+  team_tower_attempts_date TEXT,
   slot1_pet_id BIGINT,
   slot1_weapon_id TEXT,
   slot1_gem_id TEXT,
   slot1_soul_id TEXT,
-  slot1_domain_id TEXT,
-  slot1_sense_id TEXT,
-  slot1_realm_id TEXT,
   slot2_pet_id BIGINT,
   slot2_weapon_id TEXT,
   slot2_gem_id TEXT,
@@ -68,9 +66,69 @@ export function buildWave3Sql() {
   slot3_weapon_id TEXT,
   slot3_gem_id TEXT,
   slot3_soul_id TEXT,
+  domain_id TEXT,
+  sense_id TEXT,
+  realm_id TEXT,
   total_clears INTEGER NOT NULL DEFAULT 0,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );`,
+
+    `ALTER TABLE public.user_team_tower
+  ADD COLUMN IF NOT EXISTS team_tower_attempts_date TEXT,
+  ADD COLUMN IF NOT EXISTS domain_id TEXT,
+  ADD COLUMN IF NOT EXISTS sense_id TEXT,
+  ADD COLUMN IF NOT EXISTS realm_id TEXT;`,
+
+    `DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'user_team_tower' AND column_name = 'attempts_date'
+  ) THEN
+    EXECUTE 'UPDATE public.user_team_tower SET team_tower_attempts_date = COALESCE(team_tower_attempts_date, attempts_date) WHERE team_tower_attempts_date IS NULL AND attempts_date IS NOT NULL';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'user_team_tower' AND column_name = 'slot1_domain_id'
+  ) THEN
+    EXECUTE 'UPDATE public.user_team_tower SET domain_id = COALESCE(domain_id, slot1_domain_id) WHERE domain_id IS NULL AND slot1_domain_id IS NOT NULL';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'user_team_tower' AND column_name = 'slot1_sense_id'
+  ) THEN
+    EXECUTE 'UPDATE public.user_team_tower SET sense_id = COALESCE(sense_id, slot1_sense_id) WHERE sense_id IS NULL AND slot1_sense_id IS NOT NULL';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'user_team_tower' AND column_name = 'slot1_realm_id'
+  ) THEN
+    EXECUTE 'UPDATE public.user_team_tower SET realm_id = COALESCE(realm_id, slot1_realm_id) WHERE realm_id IS NULL AND slot1_realm_id IS NOT NULL';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'public.shop_weekly_claims'::regclass AND contype = 'f'
+  ) THEN
+    ALTER TABLE public.shop_weekly_claims
+      ADD CONSTRAINT shop_weekly_claims_user_id_fkey
+      FOREIGN KEY (user_id) REFERENCES public.users(user_id) ON DELETE CASCADE;
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'public.user_team_tower'::regclass AND contype = 'f'
+  ) THEN
+    ALTER TABLE public.user_team_tower
+      ADD CONSTRAINT user_team_tower_user_id_fkey
+      FOREIGN KEY (user_id) REFERENCES public.users(user_id) ON DELETE CASCADE;
+  END IF;
+END $$;`,
+
+    `ALTER TABLE public.v20_pity_claims
+  ADD COLUMN IF NOT EXISTS team_tower_300_hn BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS tower_750_hn BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS tower_1000_hn BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS tower_650_forge_reset BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS tower_900_forge_reset BOOLEAN NOT NULL DEFAULT FALSE;`,
   ].join('\n\n');
 }
 

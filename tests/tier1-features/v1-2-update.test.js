@@ -131,16 +131,16 @@ describe('Tier 1 - Update v1.2 Comprehensive Suite', () => {
     assert.equal(bA.length, bB.length);
   });
 
-  it('2. Pha 1B & 1C: 0.5% Mythic rates, Mức A dismantle tables, Shop 20%/25%, and Pet/Role batch dismantle', async () => {
-    assert.equal(RARITY_TIERS.common.dropRate, 60.5);
+  it('2. Pha 1B & 1C: 0.6% Mythic rates, Mức A dismantle tables, Shop 20%/25%, and Pet/Role batch dismantle', async () => {
+    assert.equal(RARITY_TIERS.common.dropRate, 60.4);
     assert.equal(RARITY_TIERS.rare.dropRate, 25);
     assert.equal(RARITY_TIERS.epic.dropRate, 14);
-    assert.equal(RARITY_TIERS.mythic.dropRate, 0.5);
+    assert.equal(RARITY_TIERS.mythic.dropRate, 0.6);
 
     const mythicItems = EQUIPMENT_CATALOG.filter((i) => i.rarity_key === 'mythic');
     const mythicPets = PET_CATALOG.filter((p) => p.rarity_key === 'mythic' && !p.is_exclusive_fuyumi);
-    assert.ok(mythicItems.every((i) => Math.abs(Number(i.drop_rate) - 0.5) < 1e-6));
-    assert.ok(mythicPets.every((p) => Math.abs(Number(p.drop_rate) - 0.5) < 1e-6));
+    assert.ok(mythicItems.every((i) => Math.abs(Number(i.drop_rate) - 0.6) < 1e-6));
+    assert.ok(mythicPets.every((p) => Math.abs(Number(p.drop_rate) - 0.6) < 1e-6));
 
     // Verify Mức A table values
     assert.deepEqual(
@@ -279,8 +279,8 @@ describe('Tier 1 - Update v1.2 Comprehensive Suite', () => {
     assert.equal((await infoEmojiRes.json()).id, 'hoa_thach_nham_nham');
   });
 
-  it('5. Pha 2C & 3B: 500-floor Tower with 3 Pháp Bảo + HAX, 6 Jobs cooldown/limit, Weekly contracts claim', async () => {
-    assert.equal(TOWER_MAX_FLOOR, 500);
+  it('5. Pha 2C & 3B: 1000-floor Tower with 3 Pháp Bảo + HAX, 6 Jobs cooldown/limit, Weekly contracts claim', async () => {
+    assert.equal(TOWER_MAX_FLOOR, 1000);
     assert.equal(JOBS_CATALOG.length, 6);
 
     const g199 = await buildTowerGuardian(199);
@@ -388,7 +388,7 @@ describe('Tier 1 - Update v1.2 Comprehensive Suite', () => {
     // Pre-render /health + exclusive /info/pet/cuu_vi_hong_ho vs /wiki 404
     const healthJson = await (await testServer.fetch('/health')).json();
     assert.equal(healthJson.update_version, LATEST_VERSION);
-    assert.equal(healthJson.prerender.totalStaticCards, 218);
+    assert.equal(healthJson.prerender.totalStaticCards, 467);
 
     const exclusiveInfoRes = await testServer.fetch('/api/info/pet/cuu_vi_hong_ho.webp');
     assert.equal(exclusiveInfoRes.status, 200);
@@ -401,7 +401,7 @@ describe('Tier 1 - Update v1.2 Comprehensive Suite', () => {
     assert.equal(fuyumiLookup.success, true);
     assert.match(
       fuyumiLookup.image_url,
-      new RegExp(`/api/info/pet/cuu_vi_hong_ho\\.webp\\?v=${LATEST_VERSION.replace(/\./g, '\\.')}$`),
+      new RegExp(`/api/info/pet/cuu_vi_hong_ho\\.webp\\?v=${LATEST_VERSION.replace(/\./g, '\\.')}(?:-s\\d+)?(?:&form=base)?$`),
     );
 
     const strangerLookup = lookupInfo('cuu_vi_hong_ho', { requesterId: USER_V12_A });

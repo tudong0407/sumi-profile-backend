@@ -15,19 +15,20 @@ function makeSeededRng(seed = 123456) {
   };
 }
 
-describe('Tier 1 - v1.4.7 Tower 500 Floors, Probabilities & Domain Unlock', () => {
-  it('1. Constants: max floor 500, tower_reset_card 5/day & max_stack 15, and 10 milestones 50..500', () => {
-    assert.equal(TOWER_MAX_FLOOR, 500);
+describe('Tier 1 - Tower 1000 Floors, Probabilities & Domain Unlock', () => {
+  it('1. Constants: max floor 1000, tower_reset_card 5/day & max_stack 15, and 20 milestones 50..1000', () => {
+    assert.equal(TOWER_MAX_FLOOR, 1000);
     const card = SHOP_CONSUMABLE_BY_ID.tower_reset_card;
     assert.equal(card.daily_limit, 5);
     assert.equal(card.max_stack, 15);
-    for (let m = 50; m <= 500; m += 50) {
+    for (let m = 50; m <= 1000; m += 50) {
       assert.ok(TOWER_MILESTONE_BONUSES[m], `Missing milestone at floor ${m}`);
     }
     assert.equal(TOWER_MILESTONE_BONUSES[500].absoluteStones, 1);
+    assert.equal(TOWER_MILESTONE_BONUSES[1000].honNguyenDaoTinh, 1);
   });
 
-  it('2. Mythic Pet 0% at F1, +10%/10f to 100% at F100+, escalating Unique Pet F100+, never spawns Fuyumi pet', async () => {
+  it('2. Mythic Pet 0% at F1, escalating to ~81% at F50 and 100% at F100+, never spawns Fuyumi pet', async () => {
     const rng = makeSeededRng(77);
     for (let i = 0; i < 20; i += 1) {
       const g1 = await buildTowerGuardian(1, rng);
@@ -43,42 +44,49 @@ describe('Tier 1 - v1.4.7 Tower 500 Floors, Probabilities & Domain Unlock', () =
       if (g50.petRarityKey === 'mythic') f50Mythic += 1;
     }
     const f50Pct = f50Mythic / f50Runs;
-    assert.ok(f50Pct >= 0.30 && f50Pct <= 0.70, `Expected ~50% mythic pet at F50, got ${(f50Pct * 100).toFixed(1)}%`);
+    assert.ok(f50Pct >= 0.65 && f50Pct <= 0.95, `Expected ~81% mythic pet at F50, got ${(f50Pct * 100).toFixed(1)}%`);
 
-    for (const f of [100, 150, 300, 500]) {
+    for (const f of [100, 150, 300, 500, 750, 1000]) {
       for (let i = 0; i < 15; i += 1) {
         const gf = await buildTowerGuardian(f, rng);
         assert.notEqual(gf.petType, 'cuu_vi_hong_ho', 'Must never spawn exclusive Fuyumi pet in Tower');
-        assert.equal(gf.petRarityKey, 'mythic', `Floor ${f} must always spawn a Mythic pet (100%)`);
+        assert.ok(
+          ['mythic', 'unique_supreme', 'evolved_supreme', 'hon_nguyen'].includes(gf.petRarityKey),
+          `Floor ${f} must always spawn Mythic+ pet, got ${gf.petRarityKey}`,
+        );
       }
     }
 
-    // Domain unlocks at F70+, Sense F150+, Realm F250+
-    const g69 = await buildTowerGuardian(69, () => 0.5);
-    assert.equal(g69.domainLoadout?.domain, null, 'F69 must NOT have Domain');
-    const g70 = await buildTowerGuardian(70, () => 0.5);
-    assert.ok(g70.domainLoadout?.domain, 'F70+ must unlock Linh Vực');
-    assert.equal(g70.domainLoadout?.sense, null);
+    // Domain unlocks at F45+, Sense F90+, Realm F160+
+    const g44 = await buildTowerGuardian(44, () => 0.5);
+    assert.equal(g44.domainLoadout?.domain, null, 'F44 must NOT have Domain');
+    const g45 = await buildTowerGuardian(45, () => 0.5);
+    assert.ok(g45.domainLoadout?.domain, 'F45+ must unlock Linh Vực');
+    assert.equal(g45.domainLoadout?.sense, null);
 
-    const g150 = await buildTowerGuardian(150, () => 0.5);
-    assert.ok(g150.domainLoadout?.domain && g150.domainLoadout?.sense, 'F150+ must have Domain + Thần Thức');
-    assert.equal(g150.domainLoadout?.realm, null);
+    const g90 = await buildTowerGuardian(90, () => 0.5);
+    assert.ok(g90.domainLoadout?.domain && g90.domainLoadout?.sense, 'F90+ must have Domain + Thần Thức');
+    assert.equal(g90.domainLoadout?.realm, null);
 
-    const g250 = await buildTowerGuardian(250, () => 0.5);
-    assert.ok(g250.domainLoadout?.domain && g250.domainLoadout?.sense && g250.domainLoadout?.realm, 'F250+ must have Domain + Sense + Realm');
+    const g160 = await buildTowerGuardian(160, () => 0.5);
+    assert.ok(g160.domainLoadout?.domain && g160.domainLoadout?.sense && g160.domainLoadout?.realm, 'F160+ must have Domain + Sense + Realm');
   });
 
-  it('3. Equipment Mythic count tiers, D->S Enchant grade progression, and ±12% random power variance', async () => {
+  it('3. Equipment Mythic count tiers, D->S Enchant grade progression, and ±8% / Boss [0.96..1.08] variance', async () => {
     const g50 = await buildTowerGuardian(50, () => 0.5);
     assert.ok(['D', 'C'].includes(g50.enchantGrade), `F50 grade should be D/C, got ${g50.enchantGrade}`);
 
     const g450 = await buildTowerGuardian(450, () => 0.5);
     assert.equal(g450.enchantGrade, 'S', 'F450+ should consistently have Grade S');
 
-    // Verify random variance ±12% produces distinct power scores across calls on same floor
-    const lowRoll = await buildTowerGuardian(120, () => 0.01);
-    const highRoll = await buildTowerGuardian(120, () => 0.99);
-    assert.notEqual(lowRoll.towerMeta.randomVariance, highRoll.towerMeta.randomVariance);
-    assert.ok(lowRoll.towerMeta.randomVariance < 0.90 && highRoll.towerMeta.randomVariance > 1.10);
+    // Verify random variance: regular floor [0.92..1.08], boss floor [0.96..1.08]
+    const lowReg = await buildTowerGuardian(121, () => 0.01);
+    const highReg = await buildTowerGuardian(121, () => 0.99);
+    assert.notEqual(lowReg.towerMeta.randomVariance, highReg.towerMeta.randomVariance);
+    assert.ok(lowReg.towerMeta.randomVariance <= 0.93 && highReg.towerMeta.randomVariance >= 1.07);
+
+    const lowBoss = await buildTowerGuardian(120, () => 0.01);
+    const highBoss = await buildTowerGuardian(120, () => 0.99);
+    assert.ok(lowBoss.towerMeta.randomVariance >= 0.96 && highBoss.towerMeta.randomVariance <= 1.08);
   });
 });

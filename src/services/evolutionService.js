@@ -1080,6 +1080,13 @@ export async function craftEvoCrystal(userId, options = {}) {
 
     const targetRow = matched.row;
     const prevQty = Math.max(1, Number(targetRow.quantity || 1));
+    const prevNonGachaQty = Math.max(0, Number(targetRow.non_gacha_qty || 0));
+    const clampNonGachaPatch = prevNonGachaQty > (prevQty - 1)
+      ? { non_gacha_qty: Math.max(0, prevQty - 1) }
+      : {};
+    const restoreNonGachaPatch = prevNonGachaQty > (prevQty - 1)
+      ? { non_gacha_qty: prevNonGachaQty }
+      : {};
     const encodedTargetId = matched.kind === 'pet'
       ? `pet:${targetRow.pet_id}`
       : matched.kind === 'item'
@@ -1150,21 +1157,21 @@ export async function craftEvoCrystal(userId, options = {}) {
       const restoreConsumedSacrifice = async () => {
         if (matched.kind === 'pet') {
           if (prevQty > 1) {
-            await supabase.from('user_pets').update({ quantity: prevQty }).eq('pet_id', targetRow.pet_id).catch(() => {});
+            await supabase.from('user_pets').update({ quantity: prevQty, ...restoreNonGachaPatch }).eq('pet_id', targetRow.pet_id).catch(() => {});
           } else {
             const { pet_id: _pid, ...petCopy } = targetRow;
             await supabase.from('user_pets').insert(petCopy).catch(() => {});
           }
         } else if (matched.kind === 'item') {
           if (prevQty > 1) {
-            await supabase.from('user_pet_items').update({ quantity: prevQty }).eq('id', targetRow.id).catch(() => {});
+            await supabase.from('user_pet_items').update({ quantity: prevQty, ...restoreNonGachaPatch }).eq('id', targetRow.id).catch(() => {});
           } else {
             const { id: _id, ...itemCopy } = targetRow;
             await supabase.from('user_pet_items').insert(itemCopy).catch(() => {});
           }
         } else if (matched.kind === 'domain') {
           if (prevQty > 1) {
-            await supabase.from('user_domains').update({ quantity: prevQty, updated_at: nowIso }).eq('id', targetRow.id).catch(() => {});
+            await supabase.from('user_domains').update({ quantity: prevQty, ...restoreNonGachaPatch, updated_at: nowIso }).eq('id', targetRow.id).catch(() => {});
           } else {
             const { id: _id, ...domCopy } = targetRow;
             await supabase.from('user_domains').insert(domCopy).catch(() => {});
@@ -1176,7 +1183,7 @@ export async function craftEvoCrystal(userId, options = {}) {
         if (matched.kind === 'pet') {
           if (prevQty > 1) {
             assertEvoDbOk(
-              await supabase.from('user_pets').update({ quantity: prevQty - 1 }).eq('pet_id', targetRow.pet_id),
+              await supabase.from('user_pets').update({ quantity: prevQty - 1, ...clampNonGachaPatch }).eq('pet_id', targetRow.pet_id),
               'craftEvoCrystal:pet:update',
             );
           } else {
@@ -1196,7 +1203,7 @@ export async function craftEvoCrystal(userId, options = {}) {
         } else if (matched.kind === 'item') {
           if (prevQty > 1) {
             assertEvoDbOk(
-              await supabase.from('user_pet_items').update({ quantity: prevQty - 1 }).eq('id', targetRow.id),
+              await supabase.from('user_pet_items').update({ quantity: prevQty - 1, ...clampNonGachaPatch }).eq('id', targetRow.id),
               'craftEvoCrystal:item:update',
             );
           } else {
@@ -1217,7 +1224,7 @@ export async function craftEvoCrystal(userId, options = {}) {
         } else if (matched.kind === 'domain') {
           if (prevQty > 1) {
             assertEvoDbOk(
-              await supabase.from('user_domains').update({ quantity: prevQty - 1, updated_at: nowIso }).eq('id', targetRow.id),
+              await supabase.from('user_domains').update({ quantity: prevQty - 1, ...clampNonGachaPatch, updated_at: nowIso }).eq('id', targetRow.id),
               'craftEvoCrystal:domain:update',
             );
           } else {
@@ -1267,6 +1274,7 @@ export async function craftEvoCrystal(userId, options = {}) {
       if (matched.kind === 'pet') {
         if (prevQty > 1) {
           targetRow.quantity = prevQty - 1;
+          if (prevNonGachaQty > (prevQty - 1)) targetRow.non_gacha_qty = Math.max(0, prevQty - 1);
         } else {
           const list = memEvoStore.pets.get(cleanId) || [];
           memEvoStore.pets.set(cleanId, list.filter((p) => String(p.pet_id) !== String(targetRow.pet_id)));
@@ -1280,6 +1288,7 @@ export async function craftEvoCrystal(userId, options = {}) {
       } else if (matched.kind === 'item') {
         if (prevQty > 1) {
           targetRow.quantity = prevQty - 1;
+          if (prevNonGachaQty > (prevQty - 1)) targetRow.non_gacha_qty = Math.max(0, prevQty - 1);
         } else {
           const list = memEvoStore.items.get(cleanId) || [];
           memEvoStore.items.set(cleanId, list.filter((it) => String(it.id ?? it.item_id) !== String(targetRow.id ?? targetRow.item_id)));
@@ -1291,6 +1300,7 @@ export async function craftEvoCrystal(userId, options = {}) {
       } else if (matched.kind === 'domain') {
         if (prevQty > 1) {
           targetRow.quantity = prevQty - 1;
+          if (prevNonGachaQty > (prevQty - 1)) targetRow.non_gacha_qty = Math.max(0, prevQty - 1);
         } else {
           const list = memEvoStore.domains.get(cleanId) || [];
           memEvoStore.domains.set(cleanId, list.filter((d) => String(d.id ?? d.entity_id) !== String(targetRow.id ?? targetRow.entity_id)));
@@ -1382,10 +1392,14 @@ function findSpareMythicWeaponSacrifice(items, busyAssets, { excludeRowId = null
 
 async function consumeOneItemRow(cleanId, targetRow, nowIso) {
   const prevQty = Math.max(1, Number(targetRow.quantity || 1));
+  const prevNonGachaQty = Math.max(0, Number(targetRow.non_gacha_qty || 0));
+  const clampNonGachaPatch = prevNonGachaQty > (prevQty - 1)
+    ? { non_gacha_qty: Math.max(0, prevQty - 1) }
+    : {};
   if (supabase) {
     if (prevQty > 1) {
       assertEvoDbOk(
-        await supabase.from('user_pet_items').update({ quantity: prevQty - 1 }).eq('id', targetRow.id),
+        await supabase.from('user_pet_items').update({ quantity: prevQty - 1, ...clampNonGachaPatch }).eq('id', targetRow.id),
         'consumeOneItemRow:update',
       );
     } else {
@@ -1404,6 +1418,7 @@ async function consumeOneItemRow(cleanId, targetRow, nowIso) {
     }
   } else if (prevQty > 1) {
     targetRow.quantity = prevQty - 1;
+    if (prevNonGachaQty > (prevQty - 1)) targetRow.non_gacha_qty = Math.max(0, prevQty - 1);
   } else {
     const list = memEvoStore.items.get(cleanId) || [];
     memEvoStore.items.set(
@@ -1498,8 +1513,13 @@ export async function craftChanThanBinhTinh(userId, options = {}) {
         nextBinhTinh = await addInventoryQty(cleanId, inv, 'chan_than_binh_tinh', 1, nowIso);
       } catch (err) {
         const sacPrevQty = Math.max(1, Number(sacrifice.quantity || 1));
+        const sacPrevNonGachaQty = Math.max(0, Number(sacrifice.non_gacha_qty || 0));
         if (sacPrevQty > 1) {
-          await supabase.from('user_pet_items').update({ quantity: sacPrevQty }).eq('id', sacrifice.id).catch(() => {});
+          const restorePatch = {
+            quantity: sacPrevQty,
+            ...(sacPrevNonGachaQty > (sacPrevQty - 1) ? { non_gacha_qty: sacPrevNonGachaQty } : {}),
+          };
+          await supabase.from('user_pet_items').update(restorePatch).eq('id', sacrifice.id).catch(() => {});
         } else {
           const { id: _id, ...sacCopy } = sacrifice;
           await supabase.from('user_pet_items').insert(sacCopy).catch(() => {});
@@ -1693,8 +1713,13 @@ export async function evolveWeapon(userId, itemIdOrOpts, maybeOpts = {}) {
         assertEvoDbOk(itRes, 'evolveWeapon:item');
       } catch (err) {
         const sacPrevQty = Math.max(1, Number(sacrifice.quantity || 1));
+        const sacPrevNonGachaQty = Math.max(0, Number(sacrifice.non_gacha_qty || 0));
         if (sacPrevQty > 1) {
-          await supabase.from('user_pet_items').update({ quantity: sacPrevQty }).eq('id', sacrifice.id).catch(() => {});
+          const restorePatch = {
+            quantity: sacPrevQty,
+            ...(sacPrevNonGachaQty > (sacPrevQty - 1) ? { non_gacha_qty: sacPrevNonGachaQty } : {}),
+          };
+          await supabase.from('user_pet_items').update(restorePatch).eq('id', sacrifice.id).catch(() => {});
         } else {
           const { id: _id, ...sacCopy } = sacrifice;
           await supabase.from('user_pet_items').insert(sacCopy).catch(() => {});

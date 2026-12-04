@@ -75,7 +75,7 @@ const ROOT = path.resolve('.');
 
 test('1. 41 Bond Avatar Frames catalog, /shop exclusion, cosmetic buff (+50% Daily/Job LT & +50% EXP) & clean PNG edge alpha', async () => {
   assert.equal(PET_BOND_FRAME_PET_TYPES.length, 91); // 41 v18 + 50 v20
-  assert.equal(AVATAR_FRAMES.length, 155); // 1 default + 20 v15 + 9 v17 + 41 v18 + 50 v20 bond + 31 v20 HN + 3 v20 merchant
+  assert.equal(AVATAR_FRAMES.length, 156); // 1 default + 20 v15 + 9 v17 + 41 v18 + 50 v20 bond + 31 v20 HN + 3 v20 merchant + 1 v22 F300 frame
 
   const paidShopFrames = AVATAR_FRAMES.filter((f) => f.price > 0);
   assert.equal(paidShopFrames.some((f) => f.is_bond_exclusive), false, 'Bond frames must NEVER appear in /shop');

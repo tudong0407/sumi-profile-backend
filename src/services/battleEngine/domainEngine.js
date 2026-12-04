@@ -391,7 +391,7 @@ function syncDomainModifiersAndMaxHp(attacker, defender, domainState, events, tu
   ]) {
     if (isLaw2Superior(victim, caster, opts)) continue;
     const targetCut = Math.min(0.48, Number(enemyMod.debuffsOnEnemy?.maxHpCutPct || 0));
-    if (targetCut > victimSide.appliedMaxHpCutPct && victim.currentHp > 0) {
+    if ((caster?.currentHp || 0) > 0 && targetCut > victimSide.appliedMaxHpCutPct && (victim?.currentHp || 0) > 0) {
       victimSide.appliedMaxHpCutPct = targetCut;
       const newMax = Math.max(200, Math.floor(victimSide.originalMaxHp * (1 - targetCut)));
       if (newMax < victim.maxHp) {
@@ -449,7 +449,7 @@ export function processTurnDomainPhase(turnNumber, attacker, defender, domainSta
       }
     }
 
-    if (side.daoApArmed && side.hasDomain && side.energy > 0 && (!enemySide.hasDomain || enemySide.energy === 0)) {
+    if ((owner?.currentHp || 0) > 0 && side.daoApArmed && side.hasDomain && side.energy > 0 && (!enemySide.hasDomain || enemySide.energy === 0)) {
       const cfg = getDaoApConfigForDomain(side.domain);
       side.daoApArmed = false;
       side.daoApUsed = true;
@@ -470,7 +470,7 @@ export function processTurnDomainPhase(turnNumber, attacker, defender, domainSta
   if (turnNumber === 2 && !domainState.activatedAtTurn2) {
     domainState.activatedAtTurn2 = true;
     for (const [side, owner] of [[sideA, attacker], [sideB, defender]]) {
-      if (!side.hasDomain) continue;
+      if (!side.hasDomain || (owner?.currentHp || 0) <= 0) continue;
       side.activated = true;
       if (fastMode) continue;
       const eLabel = side.indestructible ? '∞' : side.maxEnergy;
@@ -595,7 +595,7 @@ export function processTurnDomainPhase(turnNumber, attacker, defender, domainSta
     if (!mods?.active) continue;
 
     const cleanCount = Number(mods.buffs?.cleansePerTurn || 0);
-    if (owner?.currentHp > 0 && cleanCount > 0) {
+    if ((owner?.currentHp || 0) > 0 && cleanCount > 0) {
       const cleansed = cleanseCombatantDebuffs(owner, cleanCount, turnNumber);
       if (cleansed.length > 0) {
         events.push({
@@ -607,12 +607,12 @@ export function processTurnDomainPhase(turnNumber, attacker, defender, domainSta
     }
 
     const shieldDecayPct = Number(mods.debuffsOnEnemy?.shieldDecayPct || 0);
-    if (shieldDecayPct > 0 && enemyOwner.shield > 0) {
+    if ((owner?.currentHp || 0) > 0 && shieldDecayPct > 0 && (enemyOwner?.currentHp || 0) > 0 && enemyOwner.shield > 0) {
       enemyOwner.shield = Math.max(0, Math.floor(enemyOwner.shield * (1 - shieldDecayPct)));
     }
 
     const dotPct = Number(mods.debuffsOnEnemy?.dotMaxHpPct || 0);
-    if (dotPct > 0 && enemyOwner.currentHp > 1) {
+    if ((owner?.currentHp || 0) > 0 && dotPct > 0 && (enemyOwner?.currentHp || 0) > 1) {
       if (isCombatantImmortal(enemyOwner)) {
         if (!fastMode) {
           events.push({

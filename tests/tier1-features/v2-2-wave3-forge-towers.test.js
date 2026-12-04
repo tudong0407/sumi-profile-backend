@@ -14,6 +14,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import LZString from 'lz-string';
 
@@ -50,6 +51,7 @@ function createMockSupabase(initial = {}) {
     user_frames: (initial.user_frames || []).map((r) => ({ ...r })),
     user_quests: (initial.user_quests || []).map((r) => ({ ...r })),
     battle_logs: (initial.battle_logs || []).map((r) => ({ ...r })),
+    shop_weekly_claims: (initial.shop_weekly_claims || []).map((r) => ({ ...r })),
   };
 
   const conflictMap = {
@@ -62,6 +64,7 @@ function createMockSupabase(initial = {}) {
     user_frames: ['user_id', 'frame_id'],
     user_loadouts: ['user_id', 'slot_index'],
     battle_logs: ['battle_id'],
+    shop_weekly_claims: ['user_id', 'item_id', 'week_key'],
   };
 
   function makeBuilder(table) {
@@ -130,6 +133,11 @@ function createMockSupabase(initial = {}) {
             out.push({ ...existing });
           } else {
             const inserted = { ...item };
+            if (table === 'user_pets' && (inserted.pet_id === undefined || inserted.pet_id === null)) {
+              inserted.pet_id = rows.reduce((m, r) => Math.max(m, Number(r.pet_id || 0)), 0) + 1;
+            } else if ((table === 'user_pet_items' || table === 'user_domains') && (inserted.id === undefined || inserted.id === null)) {
+              inserted.id = rows.reduce((m, r) => Math.max(m, Number(r.id || 0)), 0) + 1;
+            }
             rows.push(inserted);
             out.push({ ...inserted });
           }
@@ -197,6 +205,9 @@ function createMockSupabase(initial = {}) {
         const cur = Number(row?.quantity || 0);
         const next = cur + delta;
         if (next < 0) return { data: [{ ok: false, new_qty: cur, error: 'INSUFFICIENT_QTY' }], error: null };
+        if (params.p_max_stack !== null && params.p_max_stack !== undefined && delta > 0 && next > Number(params.p_max_stack)) {
+          return { data: [{ ok: false, new_qty: cur, error: 'EXCEEDS_MAX_STACK' }], error: null };
+        }
         if (next === 0 && row) {
           state.user_inventory = state.user_inventory.filter((r) => !(String(r.user_id) === uid && String(r.item_id) === iid));
         } else if (!row && next > 0) {
@@ -724,6 +735,124 @@ test('4. deploy_v2_2_wave3_botghost.mjs: offline graph validation (validateGraph
   assert.ok(nvStr.includes('Chép Từ Bộ 1•2•3'));
   assert.ok(nvStr.includes('Khiêu Chiến Tầng Tiếp'));
   assert.ok(nvStr.includes('1000'));
+
+  // Wave 3 Track C BotGhost graph parity assertions
+  const thModalBtns = th.elements.filter(
+    (e) => e.type === 'advMessageButton' && /_(pet_evo_b_pet|weapon_evo_b_wep|hon_nguyen_b_hn|craft_b_hm|craft_b_bt)$/.test(e.id),
+  );
+  assert.ok(thModalBtns.length >= 10, `Expected at least 10 /tienhoa modal trigger buttons (c0 + c1 tabs), got ${thModalBtns.length}`);
+  for (const btn of thModalBtns) {
+    assert.equal(btn.data.data.showReplies, 'show', `Modal button ${btn.id} must use showReplies='show'`);
+  }
+  const thNonModalEditBtns = th.elements.filter(
+    (e) => e.type === 'advMessageButton' && (/_btn_|_back_|unique_forge_b_(pet|vault|ufr)(_ok)?$/.test(e.id)),
+  );
+  assert.ok(thNonModalEditBtns.length >= 10);
+  for (const btn of thNonModalEditBtns) {
+    assert.equal(btn.data.data.showReplies, 'hide', `In-place button ${btn.id} should keep showReplies='hide'`);
+  }
+  // Tab 5 unique-forge actions & ack branches
+  for (const ackPfx of ['thp_c0_unique_forge_pet', 'the_c0_unique_forge_pet', 'thufr_c0_unique_forge']) {
+    assert.ok(
+      th.elements.some((e) => String(e.id || '').startsWith(ackPfx)),
+      `/tienhoa Tab 5 missing attachUpdateAckBranch prefix ${ackPfx}`,
+    );
+  }
+
+  // /nhiemvu: nv_msg_tw & nv_msg_tw_noimg have title === ''
+  const nvMsgTw = nv.elements.find((e) => e.id === 'nv_msg_tw');
+  const nvMsgTwNoImg = nv.elements.find((e) => e.id === 'nv_msg_tw_noimg');
+  assert.equal(nvMsgTw?.data?.data?.message?.embeds?.[0]?.title, '', 'nv_msg_tw must have empty title');
+  assert.equal(nvMsgTwNoImg?.data?.data?.message?.embeds?.[0]?.title, '', 'nv_msg_tw_noimg must have empty title');
+
+  // /nhiemvu: weekly slash option + ?tab=weekly branch + explicit LINK emoji objects
+  const nvOpt = nv.elements.find((e) => e.type === 'option');
+  const nvChoices = (nvOpt?.data?.data?.choices || []).map((c) => (typeof c === 'string' ? c : (c?.value || c?.name)));
+  assert.ok(nvChoices.includes('weekly'), 'nhiemvu slash option must include weekly');
+  assert.ok(nvStr.includes('?tab=weekly'), 'nhiemvu must wire GET /api/quest/status/{user_id}?tab=weekly');
+  const linkBtns = nv.elements.filter((e) => e.type === 'advMessageButton' && e.data?.data?.style === 'LINK');
+  assert.ok(linkBtns.length >= 2);
+  for (const lb of linkBtns) {
+    assert.equal(typeof lb.data.data.emoji?.id, 'string', `LINK button ${lb.id} missing emoji.id`);
+    assert.equal(lb.data.data.emoji?.name, 'su_realm_star');
+    assert.equal(lb.data.data.emoji?.animated, false);
+  }
+
+  // /nhiemvu Tab 3 Thap 1000 Tang: Hồi Lượt Tháp + Ngày & Hợp Đồng Tuần up to depth <= 2
+  const nvNodeById = new Map(nv.elements.filter((e) => e.id && !('source' in e)).map((e) => [e.id, e]));
+  const nvButtonsByParent = new Map();
+  const nvEdgesFrom = new Map();
+  for (const e of nv.elements) {
+    if (e.source && e.target) {
+      if (!nvEdgesFrom.has(e.source)) nvEdgesFrom.set(e.source, []);
+      nvEdgesFrom.get(e.source).push(e.target);
+      const tgt = nvNodeById.get(e.target);
+      if (tgt?.type === 'advMessageButton') {
+        if (!nvButtonsByParent.has(e.source)) nvButtonsByParent.set(e.source, []);
+        nvButtonsByParent.get(e.source).push(tgt);
+      }
+    }
+  }
+  const hasLabel = (msgId, lbl) => (nvButtonsByParent.get(msgId) || []).some((b) => b.data.data.label === lbl);
+  assert.equal(hasLabel('nv_tv_msg', 'Hồi Lượt Tháp'), true);
+  assert.equal(hasLabel('nv_tv_msg', 'Ngày & Hợp Đồng Tuần'), true);
+
+  // Reach Claim Daily -> Claim Weekly -> Thap 1000 Tang (depth=2) & verify reset + back
+  const bfsReach = (startId, maxSteps = 5) => {
+    const visited = new Set([startId]);
+    let frontier = [startId];
+    for (let s = 0; s < maxSteps; s++) {
+      const next = [];
+      for (const cur of frontier) {
+        for (const nb of (nvEdgesFrom.get(cur) || [])) {
+          if (!visited.has(nb)) {
+            visited.add(nb);
+            next.push(nb);
+          }
+        }
+      }
+      frontier = next;
+    }
+    return visited;
+  };
+
+  // Every Tam Thu edit msg after auto-fill/copy-loadouts (including depth=3 reachable from Daily->Weekly->Tam Thu!) MUST still keep Khieu Chien Tang Tiep
+  const ttAutoEditMsgs = nv.elements.filter((e) => e.type === 'action' && /^msg_ttauto_\d+$/.test(e.id));
+  const ttCopyEditMsgs = nv.elements.filter((e) => e.type === 'action' && /^msg_ttcopy_\d+$/.test(e.id));
+  assert.ok(ttAutoEditMsgs.length > 0 && ttCopyEditMsgs.length > 0);
+  for (const m of [...ttAutoEditMsgs, ...ttCopyEditMsgs]) {
+    assert.equal(hasLabel(m.id, 'Khiêu Chiến Tầng Tiếp'), true, `${m.id} must preserve Khiêu Chiến Tầng Tiếp even at depth=3`);
+  }
+  // Verify exact path boardMsg -> Daily -> Weekly -> Tam Thu Hub -> Auto-Fill has Khieu Chien Tang Tiep
+  const boardClaimDailyBtn = (nvButtonsByParent.get('nv_board_msg') || []).find((b) => b.data.data.label === 'Nhận Thưởng Ngày');
+  assert.ok(boardClaimDailyBtn);
+  const dailyDoneMsg = [...bfsReach(boardClaimDailyBtn.id, 4)].find((id) => /^msg_nvcd_/.test(id));
+  assert.ok(dailyDoneMsg);
+  const weeklyBtnAtD1 = (nvButtonsByParent.get(dailyDoneMsg) || []).find((b) => b.data.data.label === 'Nhận Thưởng Tuần');
+  assert.ok(weeklyBtnAtD1);
+  const weeklyDoneMsg = [...bfsReach(weeklyBtnAtD1.id, 4)].find((id) => /^msg_nvcw_/.test(id));
+  assert.ok(weeklyDoneMsg);
+  assert.equal(hasLabel(weeklyDoneMsg, 'Tam Thú Thần Tháp'), true, 'Weekly claim at depth=2 must still show Tam Thú Thần Tháp');
+  assert.equal(hasLabel(weeklyDoneMsg, 'Tháp 1000 Tầng'), true, 'Weekly claim at depth=2 must still show Tháp 1000 Tầng');
+  const ttHubBtnAtD2 = (nvButtonsByParent.get(weeklyDoneMsg) || []).find((b) => b.data.data.label === 'Tam Thú Thần Tháp');
+  const ttHubMsgAtD2 = [...bfsReach(ttHubBtnAtD2.id, 4)].find((id) => /^msg_nvteam_\d+_hub$/.test(id));
+  assert.ok(ttHubMsgAtD2);
+  const autoAtD2 = (nvButtonsByParent.get(ttHubMsgAtD2) || []).find((b) => b.data.data.label === '1-Click Tự Xếp Tối Ưu');
+  assert.ok(autoAtD2);
+  const ttAutoMsgAtD3 = [...bfsReach(autoAtD2.id, 6)].find((id) => /^msg_ttauto_\d+$/.test(id));
+  assert.ok(ttAutoMsgAtD3, 'Expected auto-fill edit node at depth=3');
+  assert.equal(hasLabel(ttAutoMsgAtD3, 'Khiêu Chiến Tầng Tiếp'), true, 'After Daily->Weekly->TamThu->1-Click, Khiêu Chiến Tầng Tiếp must remain clickable!');
+  const towerTabBtnAtD2 = (nvButtonsByParent.get(weeklyDoneMsg) || []).find((b) => b.data.data.label === 'Tháp 1000 Tầng');
+  const towerTabMsgAtD2 = [...bfsReach(towerTabBtnAtD2.id, 4)].find((id) => /^msg_nvtw_\d+$/.test(id));
+  assert.ok(towerTabMsgAtD2);
+  assert.equal(hasLabel(towerTabMsgAtD2, 'Hồi Lượt Tháp'), true, 'Tháp 1000 Tầng at depth=2 must show Hồi Lượt Tháp');
+  assert.equal(hasLabel(towerTabMsgAtD2, 'Ngày & Hợp Đồng Tuần'), true, 'Tháp 1000 Tầng at depth=2 must show Ngày & Hợp Đồng Tuần');
+
+  // Verify Tam Thu actions carry attachUpdateAckBranch & success=='true' condition on auto-fill/copy
+  assert.ok(nv.elements.some((e) => String(e.id || '').startsWith('ttfight_')));
+  assert.ok(nv.elements.some((e) => String(e.id || '').includes('_ack_')));
+  assert.ok(nv.elements.some((e) => /^cmp_ttauto_\d+_ok$/.test(e.id) && e.data?.data?.base_value?.includes('.response.success')));
+  assert.ok(nv.elements.some((e) => /^cmp_ttcopy_\d+_ok$/.test(e.id) && e.data?.data?.base_value?.includes('.response.success')));
 });
 
 test('5. Express routes mounted in src/server.js & Integration checks for Track 1 & Track 2 (when present)', async () => {
@@ -751,55 +880,780 @@ test('5. Express routes mounted in src/server.js & Integration checks for Track 
       assert.ok(serverSrc.includes(route), `server.js missing route ${route}`);
     }
 
-    // Smoke test team-tower routes respond cleanly (400 on invalid id, not 404!)
+    // Smoke test team-tower & plural quests alias routes respond cleanly (not 404!)
+    const questSingularRes = await srv.fetch('/api/quest/status/not_a_discord_id');
+    const questPluralRes = await srv.fetch('/api/quests/status/not_a_discord_id');
+    assert.notEqual(questPluralRes.status, 404, 'GET /api/quests/status/:userId alias must be mounted');
+    assert.equal(questPluralRes.status, questSingularRes.status, 'Plural /api/quests/status/:userId must match singular handler');
+    const questBadPluralRes = await srv.fetch('/api/quests/status/%7Boption_user%7D');
+    assert.equal(questBadPluralRes.status, 400);
+
     const hubInvalid = await srv.fetch('/api/team-tower/hub/not_a_discord_id');
-    assert.notEqual(hubInvalid.status, 404, 'GET /api/team-tower/hub/:userId must be mounted');
+    assert.equal(hubInvalid.status, 400, 'GET /api/team-tower/hub/:userId invalid ID must return 400');
 
     for (const ep of ['/api/team-tower/setup', '/api/team-tower/auto-fill', '/api/team-tower/copy-loadouts', '/api/team-tower/challenge']) {
       const r = await srv.fetch(ep, { method: 'POST', headers, body: JSON.stringify({ userId: 'invalid' }) });
-      assert.notEqual(r.status, 404, `POST ${ep} must be mounted`);
+      assert.equal(r.status, 400, `POST ${ep} with invalid userId must return 400`);
+      const r2 = await srv.fetch(ep, { method: 'POST', headers, body: JSON.stringify({ user_id: 'invalid' }) });
+      assert.equal(r2.status, 400, `POST ${ep} must also sanitize user_id alias`);
     }
 
-    // Track 1 integration checks (only if uniqueForgeService.js has landed)
-    const forgePath = path.join(ROOT_DIR, 'src/services/uniqueForgeService.js');
-    if (fs.existsSync(forgePath)) {
-      const forgeMod = await import('../../src/services/uniqueForgeService.js');
-      assert.equal(typeof forgeMod.getUniqueForgeHub, 'function');
-      assert.equal(typeof forgeMod.executeUniqueForge, 'function');
-      assert.equal(typeof forgeMod.useUniqueForgeResetCard, 'function');
+    // Track 1 integration checks
+    const ufHub = await srv.fetch(`/api/tienhoa/unique-forge/hub/${uid}`);
+    assert.notEqual(ufHub.status, 404);
+    assert.equal(ufHub.status, 503, 'Standalone server without Supabase must propagate 503 DB_UNAVAILABLE');
+    const ufExecInvalid = await srv.fetch('/api/tienhoa/unique-forge/execute', { method: 'POST', headers, body: JSON.stringify({ userId: '{user_id}' }) });
+    assert.equal(ufExecInvalid.status, 400);
+    const ufExecDoor = await srv.fetch('/api/tienhoa/unique-forge/execute', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ user_id: uid, door: 'pet', confirmedHighValue: true }),
+    });
+    assert.equal(ufExecDoor.status, 503);
+    const ufExecDoorJson = await ufExecDoor.json();
+    assert.notEqual(ufExecDoorJson.error, 'INVALID_FORGE_DOOR', 'server.js must clean user_id and pass door string as 2nd arg to executeUniqueForge');
+    const ufReset = await srv.fetch('/api/tienhoa/unique-forge/reset-card', { method: 'POST', headers, body: JSON.stringify({ userId: '{user_id}' }) });
+    assert.equal(ufReset.status, 400);
 
-      const ufHub = await srv.fetch(`/api/tienhoa/unique-forge/hub/${uid}`);
-      assert.notEqual(ufHub.status, 404);
-      const ufExecInvalid = await srv.fetch('/api/tienhoa/unique-forge/execute', { method: 'POST', headers, body: JSON.stringify({ userId: 'invalid' }) });
-      assert.notEqual(ufExecInvalid.status, 404);
-      const ufExecDoor = await srv.fetch('/api/tienhoa/unique-forge/execute', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ userId: uid, door: 'pet', confirmedHighValue: true }),
-      });
-      const ufExecDoorJson = await ufExecDoor.json();
-      assert.notEqual(ufExecDoorJson.error, 'INVALID_FORGE_DOOR', 'server.js must pass door string as 2nd arg to executeUniqueForge');
-      const ufReset = await srv.fetch('/api/tienhoa/unique-forge/reset-card', { method: 'POST', headers, body: JSON.stringify({ userId: 'invalid' }) });
-      assert.notEqual(ufReset.status, 404);
-    }
+    // Server Wave 3 helper exports: IMAGE_URL_FIELD_KEYS, resolveWave3HttpStatus, sanitizeTeamTowerSelection
+    const serverMod = await import('../../src/server.js');
+    assert.equal(serverMod.IMAGE_URL_FIELD_KEYS.has('evolved_image_url'), true);
+    assert.equal(serverMod.IMAGE_URL_FIELD_KEYS.has('battle_image_url'), true);
+    const revPayload = serverMod.attachRenderRevisionToPayload({
+      evolved_image_url: 'https://api.thodong.com/api/wiki/pet/hon_don_chi_to_long.webp',
+      battle_image_url: 'https://api.thodong.com/api/vein/battle/tt_123.webp',
+    }, 9);
+    assert.equal(revPayload.evolved_image_url, 'https://api.thodong.com/api/wiki/pet/hon_don_chi_to_long.webp?rc=9');
+    assert.equal(revPayload.battle_image_url, 'https://api.thodong.com/api/vein/battle/tt_123.webp?rc=9');
 
-    // Track 2 integration checks (if F1000 questService updates landed)
+    assert.equal(serverMod.resolveWave3HttpStatus({ success: false, status: 400, error: 'INVALID_USER_ID' }), 400);
+    assert.equal(serverMod.resolveWave3HttpStatus({ success: false, status: 503, error: 'DB_UNAVAILABLE' }), 503);
+    assert.equal(serverMod.resolveWave3HttpStatus({ success: false, status: 500, error: 'CRASH' }), 500);
+    assert.equal(serverMod.resolveWave3HttpStatus({ success: false, status: 400, error: 'INSUFFICIENT_FODDER' }), 200);
+    assert.equal(serverMod.resolveWave3HttpStatus({ success: false, status: 409, error: 'UNIQUE_POOL_EXHAUSTED' }), 200);
+
+    const sanitizedSlots = serverMod.sanitizeTeamTowerSelection({
+      slot1_pet_id: '11',
+      slot1_weapon_id: '{option_vukhi1}',
+      slot2_pet_id: '12',
+      slot2_domain_id: 'domain_mythic_1',
+      domain_id: 'domain_mythic_2',
+      sense_id: '{option_than_thuc}',
+      realm_id: 'realm_mythic_1',
+    });
+    assert.equal(sanitizedSlots.slot1_pet_id, '11');
+    assert.equal(sanitizedSlots.slot1_weapon_id, null);
+    assert.equal(sanitizedSlots.slot2_pet_id, '12');
+    assert.equal(sanitizedSlots.domain_id, 'domain_mythic_2');
+    assert.equal(sanitizedSlots.sense_id, null);
+    assert.equal(sanitizedSlots.realm_id, 'realm_mythic_1');
+    const sanitizedArr = serverMod.sanitizeTeamTowerSelection({
+      slots: [
+        { pet_id: 1, weapon_id: '{option_vukhi1}', domain_id: 'domain_mythic_1' },
+        { pet_id: 2, weapon_id: 'weapon_mythic_2', domain_id: 'domain_mythic_3' },
+      ],
+      domain_id: '{tt_modal.domain_id}',
+    });
+    assert.equal(sanitizedArr.slots[0].weapon_id, null);
+    assert.equal(sanitizedArr.slots[1].domain_id, 'domain_mythic_3');
+    assert.equal(sanitizedArr.domain_id, null);
+
+    // Track 2 questService & buildTestService integration check
     const questMod = await import('../../src/services/questService.js');
-    if (questMod.TOWER_MAX_FLOOR === 1000 && typeof questMod.buildFixedTowerGuardian === 'function') {
-      const g501 = await questMod.buildFixedTowerGuardian(501);
-      const g1000 = await questMod.buildFixedTowerGuardian(1000);
-      assert.ok(g501 && g501.powerScore > 0);
-      assert.ok(g1000 && g1000.isHonNguyen === true);
-    }
+    assert.equal(questMod.TOWER_MAX_FLOOR, 1000);
+    const g501 = await questMod.buildFixedTowerGuardian(501);
+    const g1000 = await questMod.buildFixedTowerGuardian(1000);
+    assert.ok(g501 && g501.powerScore > 0);
+    assert.ok(g1000 && g1000.isHonNguyen === true);
 
-    // Track 2 buildTestService integration check
     const btMod = await import('../../src/services/buildTestService.js');
-    if (typeof btMod.runBuildTest === 'function') {
-      const btSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/services/buildTestService.js'), 'utf8');
-      assert.equal(typeof btSrc, 'string');
-    }
+    assert.equal(typeof btMod.runBuildTest, 'function');
   } finally {
     clearUpdateGateCache(uid);
     await srv.close();
+  }
+});
+
+test('6. Track 1 — uniqueForgeService: 20 mixed fodder, non_gacha_qty partial stack burn, locks, needs_confirm, 100% wallet_lt refund, cooldown/reset, pool exhausted & 23505 retry/rollback', async () => {
+  const uf = await import('../../src/services/uniqueForgeService.js');
+  assert.equal(uf.UNIQUE_FORGE_FODDER_REQUIRED, 20);
+  assert.equal(uf.UNIQUE_FORGE_COST_LT, 25000);
+  assert.equal(uf.computeUsableFodderQty({ quantity: 5, non_gacha_qty: 2 }), 3);
+  assert.equal(uf.computeUsableFodderQty({ quantity: 2, non_gacha_qty: 2 }), 0);
+
+  const uid = '900000000000004444';
+  const t0 = new Date('2026-12-04T06:00:00.000Z');
+  const mkMixedAssets = () => ({
+    users: [{ user_id: uid, username: 'ForgeMaster', level: 80, linh_thach: 120000, unique_forge_next_at: null }],
+    user_pets: [
+      // Locks: active, exploring, injured, explorer_expeditions(busyPetId=904), staff(905), team_tower(906), loadouts(907)
+      { pet_id: 901, user_id: uid, pet_type: 'chu_tuoc_au_dieu', pet_name: 'LockActive', is_active: true, status: 'ready', quantity: 1, non_gacha_qty: 0, level: 1, star: 1, enchant_grade: 'D', wallet_lt: 0 },
+      { pet_id: 902, user_id: uid, pet_type: 'chu_tuoc_au_dieu', pet_name: 'LockExpStatus', is_active: false, status: 'exploring', quantity: 1, non_gacha_qty: 0, level: 1, star: 1, enchant_grade: 'D', wallet_lt: 0 },
+      { pet_id: 903, user_id: uid, pet_type: 'chu_tuoc_au_dieu', pet_name: 'LockInjured', is_active: false, status: 'injured', quantity: 1, non_gacha_qty: 0, level: 1, star: 1, enchant_grade: 'D', wallet_lt: 0 },
+      { pet_id: 904, user_id: uid, pet_type: 'chu_tuoc_au_dieu', pet_name: 'LockBusyExp', is_active: false, status: 'ready', quantity: 1, non_gacha_qty: 0, level: 1, star: 1, enchant_grade: 'D', wallet_lt: 0 },
+      { pet_id: 905, user_id: uid, pet_type: 'chu_tuoc_au_dieu', pet_name: 'LockStaff', is_active: false, status: 'ready', quantity: 1, non_gacha_qty: 0, level: 1, star: 1, enchant_grade: 'D', wallet_lt: 0 },
+      { pet_id: 906, user_id: uid, pet_type: 'chu_tuoc_au_dieu', pet_name: 'LockTeamTower', is_active: false, status: 'ready', quantity: 1, non_gacha_qty: 0, level: 1, star: 1, enchant_grade: 'D', wallet_lt: 0 },
+      { pet_id: 907, user_id: uid, pet_type: 'chu_tuoc_au_dieu', pet_name: 'LockLoadout', is_active: false, status: 'ready', quantity: 1, non_gacha_qty: 0, level: 1, star: 1, enchant_grade: 'D', wallet_lt: 0 },
+      // Pure non-gacha stack (all blocked)
+      { pet_id: 908, user_id: uid, pet_type: 'han_bang_ky_lan', pet_name: 'PureNonGacha', is_active: false, status: 'ready', quantity: 4, non_gacha_qty: 4, level: 1, star: 1, enchant_grade: 'D', wallet_lt: 0 },
+      // Partial stack: qty=5, non_gacha_qty=2 -> 3 usable (must decrement to qty=2, keep non_gacha_qty=2!)
+      { pet_id: 909, user_id: uid, pet_type: 'loi_dinh_kim_ho', pet_name: 'PartialStack', is_active: false, status: 'ready', quantity: 5, non_gacha_qty: 2, level: 1, star: 1, enchant_grade: 'D', wallet_lt: 0 },
+      // High-value fodder pet with wallet_lt=12345 (will be deleted & 100% refunded)
+      { pet_id: 910, user_id: uid, pet_type: 'u_minh_lang_vuong', pet_name: 'WalletPet', is_active: false, status: 'ready', quantity: 1, non_gacha_qty: 0, level: 1, star: 1, enchant_grade: 'D', wallet_lt: 12345 },
+    ],
+    user_pet_items: [
+      { id: 921, user_id: uid, item_id: 'weapon_mythic_4', item_type: 'weapon', quantity: 1, non_gacha_qty: 0, enchant_grade: 'D' }, // busyEquipIds
+      { id: 922, user_id: uid, item_id: 'weapon_mythic_5', item_type: 'weapon', quantity: 1, non_gacha_qty: 0, enchant_grade: 'D' }, // team_tower
+      { id: 923, user_id: uid, item_id: 'gem_mythic_4', item_type: 'gem', quantity: 1, non_gacha_qty: 0, enchant_grade: 'D' },       // loadout
+      // 7 clean low-value items (D) + 1 enchanted high-value item (A) -> triggers needs_confirm without Lv./Sao
+      { id: 924, user_id: uid, item_id: 'gem_mythic_5', item_type: 'gem', quantity: 6, non_gacha_qty: 0, enchant_grade: 'D' },
+      { id: 925, user_id: uid, item_id: 'soul_mythic_4', item_type: 'soul', quantity: 1, non_gacha_qty: 0, enchant_grade: 'A' },
+    ],
+    user_domains: [
+      { id: 931, user_id: uid, entity_kind: 'domain', entity_id: 'domain_mythic_1', quantity: 1, non_gacha_qty: 0, is_equipped: false }, // locked via canonical team_tower.domain_id
+      { id: 932, user_id: uid, entity_kind: 'domain', entity_id: 'domain_mythic_2', quantity: 1, non_gacha_qty: 0, is_equipped: false }, // locked via legacy team_tower.slot1_domain_id or loadout
+      { id: 933, user_id: uid, entity_kind: 'domain', entity_id: 'domain_mythic_3', quantity: 1, non_gacha_qty: 0, is_equipped: false }, // locked via explorer
+      // 9 clean usable domains + senses + realms (total clean D-grade = 3 partial pet + 6 items + 9 domains = 18; plus high-value: 1 wallet pet + 1 A-grade item = 20 exact!)
+      { id: 934, user_id: uid, entity_kind: 'domain', entity_id: 'domain_mythic_4', quantity: 4, non_gacha_qty: 0, is_equipped: false },
+      { id: 935, user_id: uid, entity_kind: 'sense', entity_id: 'sense_mythic_1', quantity: 3, non_gacha_qty: 0, is_equipped: false },
+      { id: 936, user_id: uid, entity_kind: 'realm', entity_id: 'realm_mythic_1', quantity: 2, non_gacha_qty: 0, is_equipped: false },
+    ],
+    user_inventory: [{ user_id: uid, item_id: 'unique_forge_reset_card', item_category: 'consumable', quantity: 2 }],
+    explorer_expeditions: [{ user_id: uid, status: 'active', pet_id: 904, locked_equip_ids: ['weapon_mythic_4'], locked_domain_ids: ['domain_mythic_3'] }],
+    user_shop_staff: [{ shop_id: 1, slot_pos: 1, pet_id: 905 }],
+    user_team_tower: [{ user_id: uid, slot1_pet_id: 906, slot1_weapon_id: 'weapon_mythic_5', domain_id: 'domain_mythic_1' }],
+    user_loadouts: [{ user_id: uid, slot_index: 1, is_initialized: true, pet_id: 907, gem_id: 'gem_mythic_4', domain_id: 'domain_mythic_2' }],
+  });
+
+  // 6a. Hub accounting & legacy slot1_domain_id lock support
+  const sbLegacyLock = createMockSupabase({
+    ...mkMixedAssets(),
+    user_team_tower: [{ user_id: uid, slot1_domain_id: 'domain_mythic_1' }],
+    user_loadouts: [],
+  });
+  const hubLegacy = await uf.getUniqueForgeHub(uid, { supabase: sbLegacyLock, now: t0 });
+  assert.equal(hubLegacy.success, true);
+  assert.equal(hubLegacy.locked_excluded >= 2, true, 'Legacy slot1_domain_id in user_team_tower must exclude domain_mythic_1');
+
+  // 6b. Full mixed fodder + locks + needs_confirm + 100% wallet_lt refund + partial non_gacha_qty preservation
+  const sb = createMockSupabase(mkMixedAssets());
+  const hub = await uf.getUniqueForgeHub(uid, { supabase: sb, now: t0 });
+  assert.equal(hub.usable_fodder_total, 20);
+  assert.equal(hub.non_gacha_excluded, 6);
+  assert.equal(hub.can_forge_pet, true);
+
+  // Use reset card while NO cooldown -> NO_ACTIVE_COOLDOWN & 0 cards consumed
+  const noCdReset = await uf.useUniqueForgeResetCard(uid, { supabase: sb, now: t0 });
+  assert.equal(noCdReset.success, false);
+  assert.equal(noCdReset.error, 'NO_ACTIVE_COOLDOWN');
+  assert.equal(sb.state.user_inventory.find((r) => r.item_id === 'unique_forge_reset_card').quantity, 2);
+
+  // Execute without confirmedHighValue -> needs_confirm
+  const needConf = await uf.executeUniqueForge(uid, 'pet', { supabase: sb, now: t0, rng: () => 0 });
+  assert.equal(needConf.success, false);
+  assert.equal(needConf.needs_confirm, true);
+  assert.equal(needConf.high_value_fodder.some((h) => h.kind === 'pet' && h.wallet_lt === 12345), true);
+  assert.equal(needConf.high_value_fodder.some((h) => h.kind === 'item' && h.enchant_grade === 'A'), true);
+  assert.equal(needConf.description.includes('★'), false, 'needs_confirm must not contain Unicode star');
+  const itemWarnLine = needConf.description.split('\n').find((l) => l.includes('Ấn A') && !l.includes('Ví Bé'));
+  assert.ok(itemWarnLine && !itemWarnLine.includes('Lv.') && !itemWarnLine.includes('Sao'), 'Item warning line must omit Lv./Sao');
+  assert.equal(sb.state.users[0].linh_thach, 120000, 'needs_confirm must consume 0 LT');
+
+  // Confirm execution
+  const execOk = await uf.executeUniqueForge(uid, 'pet', { supabase: sb, now: t0, confirmedHighValue: true, rng: () => 0 });
+  assert.equal(execOk.success, true);
+  assert.equal(execOk.result_kind, 'pet');
+  assert.equal(execOk.fodder_consumed, 20);
+  assert.equal(execOk.wallet_refunded_lt, 12345);
+  assert.equal(execOk.linh_thach, 120000 - 25000 + 12345);
+  assert.equal(sb.state.users[0].linh_thach, 107345);
+  // Partial stack preserved at quantity=2, non_gacha_qty=2
+  const partialAfter = sb.state.user_pets.find((p) => p.pet_id === 909);
+  assert.equal(partialAfter.quantity, 2);
+  assert.equal(partialAfter.non_gacha_qty, 2);
+  // Locked rows ALL preserved untouched
+  for (const lockedPid of [901, 902, 903, 904, 905, 906, 907, 908]) {
+    assert.ok(sb.state.user_pets.some((p) => p.pet_id === lockedPid), `Locked/non-gacha pet ${lockedPid} must NOT be consumed`);
+  }
+  for (const lockedItemId of [921, 922, 923]) {
+    assert.ok(sb.state.user_pet_items.some((i) => i.id === lockedItemId), `Locked item ${lockedItemId} must NOT be consumed`);
+  }
+  for (const lockedDomId of [931, 932, 933]) {
+    assert.ok(sb.state.user_domains.some((d) => d.id === lockedDomId), `Locked domain ${lockedDomId} must NOT be consumed`);
+  }
+
+  // 6c. 7d Cooldown enforcement + natural expiry + reset card
+  const tDuringCd = new Date(t0.getTime() + 6 * 86400 * 1000);
+  const blockedCd = await uf.executeUniqueForge(uid, 'vault', { supabase: sb, now: tDuringCd });
+  assert.equal(blockedCd.success, false);
+  assert.equal(blockedCd.error, 'FORGE_COOLDOWN_ACTIVE');
+
+  const rstOk = await uf.useUniqueForgeResetCard(uid, { supabase: sb, now: tDuringCd });
+  assert.equal(rstOk.success, true);
+  assert.equal(rstOk.remaining_cards, 1);
+  assert.equal(sb.state.users[0].unique_forge_next_at, null);
+
+  // Add 20 clean fodder for vault forge and verify vault forge + natural >7d cooldown expiry
+  sb.state.user_domains.push({ id: 940, user_id: uid, entity_kind: 'domain', entity_id: 'domain_mythic_5', quantity: 20, non_gacha_qty: 0, is_equipped: false });
+  const vaultOk = await uf.executeUniqueForge(uid, 'vault', { supabase: sb, now: tDuringCd, confirmedHighValue: true, rng: () => 0 });
+  assert.equal(vaultOk.success, true);
+  assert.ok(['item', 'domain', 'sense', 'realm'].includes(vaultOk.result_kind));
+
+  const tAfter7d = new Date(tDuringCd.getTime() + 7 * 86400 * 1000 + 1000);
+  sb.state.user_domains.push({ id: 941, user_id: uid, entity_kind: 'domain', entity_id: 'domain_mythic_6', quantity: 20, non_gacha_qty: 0, is_equipped: false });
+  const afterExpiryOk = await uf.executeUniqueForge(uid, 'pet', { supabase: sb, now: tAfter7d, confirmedHighValue: true, rng: () => 0 });
+  assert.equal(afterExpiryOk.success, true);
+
+  // 6d. UNIQUE_POOL_EXHAUSTED zero-consume
+  const uniquePets = cat.PET_CATALOG.filter((p) => p.rarity_key === 'mythic' && p.is_unique && !p.is_exclusive_fuyumi && p.pet_type !== 'cuu_vi_hong_ho');
+  const sbExh = createMockSupabase({
+    users: [{ user_id: uid, username: 'Exh', level: 80, linh_thach: 80000 }],
+    user_pets: uniquePets.map((p, idx) => ({ pet_id: idx + 1, user_id: uid, pet_type: p.pet_type, is_unique: true, quantity: 1 })),
+    user_domains: [{ id: 500, user_id: uid, entity_kind: 'domain', entity_id: 'domain_mythic_1', quantity: 25, non_gacha_qty: 0 }],
+  });
+  const exhRes = await uf.executeUniqueForge(uid, 'pet', { supabase: sbExh, now: t0, confirmedHighValue: true });
+  assert.equal(exhRes.success, false);
+  assert.equal(exhRes.error, 'UNIQUE_POOL_EXHAUSTED');
+  assert.equal(sbExh.state.users[0].linh_thach, 80000);
+  assert.equal(sbExh.state.user_domains[0].quantity, 25);
+
+  // 6e. Postgres 23505 race: 2 failures then succeed on 3rd attempt
+  const makeRaceMock = (failInsertCount) => {
+    const base = createMockSupabase({
+      users: [{ user_id: uid, username: 'Race', level: 80, linh_thach: 60000 }],
+      user_pets: [{ pet_id: 701, user_id: uid, pet_type: 'chu_tuoc_au_dieu', is_active: false, status: 'ready', quantity: 10, non_gacha_qty: 0, level: 1, star: 1, enchant_grade: 'D', wallet_lt: 0 }],
+      user_domains: [{ id: 702, user_id: uid, entity_kind: 'domain', entity_id: 'domain_mythic_1', quantity: 10, non_gacha_qty: 0 }],
+    });
+    let uniqueInsertsSeen = 0;
+    const origFrom = base.from.bind(base);
+    base.from = (tbl) => {
+      const b = origFrom(tbl);
+      if (tbl === 'user_pets') {
+        const origIns = b.insert.bind(b);
+        b.insert = (row) => {
+          if (row && row.source === 'unique_forge' && row.is_unique && uniqueInsertsSeen < failInsertCount) {
+            uniqueInsertsSeen += 1;
+            return { error: { code: '23505', message: 'duplicate key value violates unique constraint' } };
+          }
+          return origIns(row);
+        };
+      }
+      return b;
+    };
+    return base;
+  };
+
+  const sbRetryOk = makeRaceMock(2);
+  const raceSuccess = await uf.executeUniqueForge(uid, 'pet', { supabase: sbRetryOk, now: t0, confirmedHighValue: true, rng: () => 0 });
+  assert.equal(raceSuccess.success, true, '23505 on first 2 tries must succeed on 3rd retry');
+  assert.equal(sbRetryOk.state.users[0].linh_thach, 35000);
+
+  // 6f. Postgres 23505 on ALL 3 retries -> full rollback (deleted pet row + updated domain qty + 25k LT refund, no cooldown)
+  const sbFullRb = makeRaceMock(5);
+  const raceFail = await uf.executeUniqueForge(uid, 'pet', { supabase: sbFullRb, now: t0, confirmedHighValue: true, rng: () => 0 });
+  assert.equal(raceFail.success, false);
+  assert.equal(raceFail.status, 409);
+  assert.equal(raceFail.error, 'UNIQUE_POOL_EXHAUSTED');
+  assert.equal(raceFail.rolled_back, true);
+  assert.equal(raceFail.lt_refunded, true);
+  assert.equal(sbFullRb.state.users[0].linh_thach, 60000);
+  assert.equal(sbFullRb.state.users[0].unique_forge_next_at ?? null, null);
+  assert.equal(sbFullRb.state.user_pets.find((p) => p.pet_id === 701)?.quantity, 10, 'Deleted pet stack must be restored on full rollback');
+  assert.equal(sbFullRb.state.user_domains.find((d) => d.id === 702)?.quantity, 10, 'Deleted/updated domain must be restored on full rollback');
+});
+
+test('7. Track 1 — shopService weekly_limit=2, evolutionService craftEvoCrystal non_gacha_qty clamp & domainService tower lock contract', async () => {
+  const shop = await import('../../src/services/shopService.js');
+  const evo = await import('../../src/services/evolutionService.js');
+  const dom = await import('../../src/services/domainService.js');
+
+  assert.equal(cat.SHOP_CONSUMABLE_BY_ID.unique_forge_reset_card.price, 30000);
+  assert.equal(cat.SHOP_CONSUMABLE_BY_ID.unique_forge_reset_card.weekly_limit, 2);
+  assert.equal(cat.SHOP_CONSUMABLE_BY_ID.unique_forge_reset_card.max_stack, 10);
+
+  // 7a. shopService weekly_limit = 2 via __setSupabaseMockForShop
+  const uid = '900000000000005555';
+  const mondayNoon = new Date('2026-12-07T05:00:00.000Z');
+  const sbShop = createMockSupabase({
+    users: [{ user_id: uid, username: 'Shopper', level: 50, linh_thach: 120000 }],
+    user_roles: [],
+    user_inventory: [],
+    shop_weekly_claims: [],
+  });
+  shop.__setSupabaseMockForShop(sbShop);
+  try {
+    const buy1 = await shop.buyShopItem(uid, { category: 'consumables', itemId: 'unique_forge_reset_card', quantity: 1, duration: '7d', now: mondayNoon });
+    assert.equal(buy1.success, true);
+    const buy2 = await shop.buyShopItem(uid, { category: 'consumables', itemId: 'unique_forge_reset_card', quantity: 1, duration: '7d', now: mondayNoon });
+    assert.equal(buy2.success, true);
+    assert.equal(sbShop.state.shop_weekly_claims[0].purchased_qty, 2);
+    assert.equal(sbShop.state.user_inventory.find((r) => r.item_id === 'unique_forge_reset_card').quantity, 2);
+
+    const balBeforeCap = sbShop.state.users[0].linh_thach;
+    const buy3Blocked = await shop.buyShopItem(uid, { category: 'consumables', itemId: 'unique_forge_reset_card', quantity: 1, duration: '7d', now: mondayNoon });
+    assert.equal(buy3Blocked.success, false);
+    assert.equal(buy3Blocked.error, 'WEEKLY_BUY_LIMIT');
+    assert.equal(sbShop.state.users[0].linh_thach, balBeforeCap, 'WEEKLY_BUY_LIMIT must not deduct LT');
+  } finally {
+    shop.__setSupabaseMockForShop();
+  }
+
+  // 7b. evolutionService.craftEvoCrystal clamps non_gacha_qty <= quantity - 1 across pet/item/domain stacks
+  try {
+    evo.__resetEvolutionTestStore({
+      [uid]: {
+        username: 'EvoCrafter',
+        level: 60,
+        linh_thach: 50000,
+        inventory: { chaos_essence_shard: 20, evo_crystal: 0 },
+        pets: [
+          { pet_id: 1, pet_type: 'hoa_thach_nham_nham', is_active: true, status: 'ready', quantity: 1 },
+          { pet_id: 2, pet_type: 'chu_tuoc_au_dieu', is_active: false, status: 'ready', quantity: 3, non_gacha_qty: 3 },
+        ],
+        items: [
+          { id: 11, item_id: 'weapon_mythic_4', item_type: 'weapon', quantity: 3, non_gacha_qty: 3 },
+        ],
+        domains: [
+          { id: 21, entity_kind: 'domain', entity_id: 'domain_mythic_1', quantity: 3, non_gacha_qty: 3, is_equipped: false },
+        ],
+      },
+    });
+    await evo.craftEvoCrystal(uid, { targetPetId: 'pet:2', confirmed: true });
+    await evo.craftEvoCrystal(uid, { targetPetId: 'item:11', confirmed: true });
+    await evo.craftEvoCrystal(uid, { targetPetId: 'domain:21', confirmed: true });
+    const evoAfter = evo.__getEvolutionTestState(uid);
+    assert.equal(evoAfter.pets.find((p) => p.pet_id === 2).quantity, 2);
+    assert.equal(evoAfter.pets.find((p) => p.pet_id === 2).non_gacha_qty, 2, 'Pet non_gacha_qty must clamp to 2 when qty 3 -> 2');
+    assert.equal(evoAfter.items.find((i) => i.id === 11).quantity, 2);
+    assert.equal(evoAfter.items.find((i) => i.id === 11).non_gacha_qty, 2, 'Item non_gacha_qty must clamp to 2 when qty 3 -> 2');
+    assert.equal(evoAfter.domains.find((d) => d.id === 21).quantity, 2);
+    assert.equal(evoAfter.domains.find((d) => d.id === 21).non_gacha_qty, 2, 'Domain non_gacha_qty must clamp to 2 when qty 3 -> 2');
+  } finally {
+    evo.__resetEvolutionTestStore();
+  }
+
+  // 7c. domainService Team Tower dismantle lock & non_gacha_qty keepOne clamp contract
+  assert.equal(typeof dom.dismantleDomainEntity, 'function');
+  const invalidDom = await dom.dismantleDomainEntity('bad_id', 'domain_mythic_1');
+  assert.equal(invalidDom.error, 'INVALID_USER_ID');
+  const domSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/services/domainService.js'), 'utf8');
+  assert.ok(domSrc.includes('DOMAIN_LOCKED_TEAM_TOWER'));
+  assert.ok(domSrc.includes("from('user_team_tower')"));
+  assert.ok(domSrc.includes('non_gacha_qty: 1'));
+});
+
+test('8. Track 2 — questService: F501-F1000 milestones (650/750/900/1000), v20_pity_claims 1-time & pre-mutation order, F1000 title + Fuyumi preserve, getQuestStatus preview zero duplicate', async () => {
+  const qs = await import('../../src/services/questService.js');
+  const uid = '900000000000006666';
+  const FUYUMI_ID = '757091869183311872';
+  const strongAttacker = (id, title = 'Tân Thủ') => ({
+    user_id: id,
+    username: id === FUYUMI_ID ? 'Fuyumi' : 'Climber',
+    level: 100,
+    custom_title: title,
+    pet: {
+      pet_type: 'hon_don_chi_to_long',
+      pet_name: 'Hỗn Độn Tổ Long',
+      element: 'Hỗn Độn',
+      rarity_key: 'hon_nguyen',
+      level: 100,
+      star: 10,
+      enchant_grade: 'S',
+      is_evolved: true,
+      is_hon_nguyen: true,
+      evo_stats_applied: true,
+      hn_stats_applied: true,
+      base_atk: 9000000,
+      base_def: 5000000,
+      base_spd: 9000000,
+      equipment: {
+        weapon: { ...cat.EQUIPMENT_BY_ID.weapon_mythic_1, enchant_grade: 'S' },
+        gem: { ...cat.EQUIPMENT_BY_ID.gem_mythic_1, enchant_grade: 'S' },
+        soul: { ...cat.EQUIPMENT_BY_ID.soul_mythic_1, enchant_grade: 'S' },
+      },
+    },
+    domain_loadout: {
+      domain: cat.DOMAIN_BY_ID.domain_mythic_1,
+      sense: cat.DIVINE_SENSE_BY_ID.sense_mythic_1,
+      realm: cat.DIVINE_REALM_BY_ID.realm_mythic_1,
+    },
+  });
+
+  try {
+    // 8a. getQuestStatus preview at floor=500 -> F501 preview must NOT duplicate *(Chân Thần)*
+    qs.__resetQuestTestStore({
+      users: { [uid]: { user_id: uid, username: 'Climber', linh_thach: 1000, custom_title: 'Tân Thủ Nhập Đạo' } },
+      quests: { [uid]: { user_id: uid, tower_floor: 500, tower_attempts_today: 0 } },
+      inventory: { [uid]: {} },
+      pityClaims: { [uid]: { hon_nguyen_tower500_claimed: false } },
+      profiles: { [uid]: strongAttacker(uid), [FUYUMI_ID]: strongAttacker(FUYUMI_ID, '« Hồng Mông Đế Nữ »') },
+    });
+
+    const status500 = await qs.getQuestStatus(uid, { tab: 'tower', now: new Date('2026-12-04T06:00:00.000Z') });
+    assert.equal(status500.success, true);
+    assert.equal(status500.tower_next_preview?.floor, 501);
+    assert.equal(/\*\(Chân Thần\)\*[\s\S]{0,16}\*\(Chân Thần\)\*/.test(status500.tower_summary), false, 'Preview must have zero duplicate *(Chân Thần)*');
+
+    // 8b. F650 -> unique_forge_reset_card + tower_650_forge_reset 1-time guard
+    let mem = qs.__getQuestTestState(uid);
+    qs.__resetQuestTestStore({
+      users: { [uid]: { user_id: uid, username: 'Climber', linh_thach: 1000, custom_title: 'Tân Thủ Nhập Đạo' }, [FUYUMI_ID]: { user_id: FUYUMI_ID, username: 'Fuyumi', linh_thach: 1000, custom_title: '« Hồng Mông Đế Nữ »' } },
+      quests: { [uid]: { user_id: uid, tower_floor: 649, tower_attempts_today: 0 }, [FUYUMI_ID]: { user_id: FUYUMI_ID, tower_floor: 999, tower_attempts_today: 0 } },
+      inventory: { [uid]: {}, [FUYUMI_ID]: {} },
+      pityClaims: { [uid]: {}, [FUYUMI_ID]: {} },
+      profiles: { [uid]: strongAttacker(uid), [FUYUMI_ID]: strongAttacker(FUYUMI_ID, '« Hồng Mông Đế Nữ »') },
+    });
+
+    const f650 = await qs.challengeTower(uid, { enforceCooldown: false, disableFuyumiCameo: true, preRender: false, rng: () => 0.99 });
+    assert.equal(f650.won, true);
+    assert.equal(f650.floor, 650);
+    assert.equal(f650.reward_unique_forge_reset_cards, 1);
+    assert.equal(qs.__getQuestTestState(uid).pityClaims.tower_650_forge_reset, true);
+    assert.equal(qs.__getQuestTestState(uid).inventory.unique_forge_reset_card, 1);
+
+    // Re-running F650 with pity already marked grants 0 cards
+    qs.__getQuestTestState(uid).quest.tower_floor = 649;
+    const f650Again = await qs.challengeTower(uid, { enforceCooldown: false, disableFuyumiCameo: true, preRender: false, rng: () => 0.99 });
+    assert.equal(f650Again.reward_unique_forge_reset_cards, 0);
+
+    // 8c. F750 -> hon_nguyen_dao_tinh + tower_750_hn 1-time guard
+    qs.__getQuestTestState(uid).quest.tower_floor = 749;
+    const f750 = await qs.challengeTower(uid, { enforceCooldown: false, disableFuyumiCameo: true, preRender: false, rng: () => 0.99 });
+    assert.equal(f750.floor, 750);
+    assert.equal(f750.reward_hon_nguyen_dao_tinh, 1);
+    assert.equal(qs.__getQuestTestState(uid).pityClaims.tower_750_hn, true);
+    qs.__getQuestTestState(uid).quest.tower_floor = 749;
+    const f750Again = await qs.challengeTower(uid, { enforceCooldown: false, disableFuyumiCameo: true, preRender: false, rng: () => 0.99 });
+    assert.equal(f750Again.reward_hon_nguyen_dao_tinh, 0);
+
+    // 8d. F900 -> unique_forge_reset_card + tower_900_forge_reset 1-time guard
+    qs.__getQuestTestState(uid).quest.tower_attempts_today = 0;
+    qs.__getQuestTestState(uid).quest.tower_floor = 899;
+    const f900 = await qs.challengeTower(uid, { enforceCooldown: false, disableFuyumiCameo: true, preRender: false, rng: () => 0.99 });
+    assert.equal(f900.floor, 900);
+    assert.equal(f900.reward_unique_forge_reset_cards, 1);
+    assert.equal(qs.__getQuestTestState(uid).pityClaims.tower_900_forge_reset, true);
+    qs.__getQuestTestState(uid).quest.tower_attempts_today = 0;
+    qs.__getQuestTestState(uid).quest.tower_floor = 899;
+    const f900Again = await qs.challengeTower(uid, { enforceCooldown: false, disableFuyumiCameo: true, preRender: false, rng: () => 0.99 });
+    assert.equal(f900Again.reward_unique_forge_reset_cards, 0);
+
+    // 8e. F1000 -> hon_nguyen_dao_tinh + Thiên Đạo Vô Cực title + Fuyumi title preservation
+    qs.__getQuestTestState(uid).quest.tower_attempts_today = 0;
+    qs.__getQuestTestState(uid).quest.tower_floor = 999;
+    const f1000 = await qs.challengeTower(uid, { enforceCooldown: false, disableFuyumiCameo: true, preRender: false, rng: () => 0.99 });
+    assert.equal(f1000.floor, 1000);
+    assert.equal(f1000.reward_hon_nguyen_dao_tinh, 1);
+    assert.equal(f1000.awarded_title, '« Thiên Đạo Vô Cực »');
+    mem = qs.__getQuestTestState(uid);
+    assert.equal(mem.pityClaims.tower_1000_hn, true);
+    assert.equal(mem.user.custom_title, 'Thiên Đạo Vô Cực');
+
+    // Fuyumi at F1000 preserves her exclusive title
+    const fuyumiF1000 = await qs.challengeTower(FUYUMI_ID, { enforceCooldown: false, disableFuyumiCameo: true, preRender: false, rng: () => 0.99 });
+    assert.equal(fuyumiF1000.won, true);
+    assert.equal(qs.__getQuestTestState(FUYUMI_ID).user.custom_title, '« Hồng Mông Đế Nữ »');
+
+    // Verify pre-mutation ordering in questService.js challengeTower
+    const qSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/services/questService.js'), 'utf8');
+    const cTowerSrc = qSrc.slice(qSrc.indexOf('export async function challengeTower('));
+    const idxMark = cTowerSrc.indexOf('markTowerPityClaimsBeforeGrant(');
+    const idxQuestWrite = cTowerSrc.indexOf("from('user_quests').upsert(");
+    const idxTitleWrite = cTowerSrc.indexOf('custom_title: TOWER_F1000_TITLE');
+    const idxItemGrant = cTowerSrc.indexOf('if (rewardHonNguyenDaoTinh > 0)');
+    assert.ok(idxMark > 0 && idxMark < idxQuestWrite && idxMark < idxTitleWrite && idxMark < idxItemGrant, 'markTowerPityClaimsBeforeGrant must run before quest/title/item writes');
+  } finally {
+    qs.__resetQuestTestStore();
+  }
+});
+
+test('9. Track 2 & C3 — wikiMeService.buildTowerAdvisor (quantity=0 filter, 10 archetypes) & sumi-wiki /me/ VM rendering parity', () => {
+  const meSvc = fs.existsSync(path.join(ROOT_DIR, 'src/services/wikiMeService.js'));
+  assert.equal(meSvc, true);
+  return import('../../src/services/wikiMeService.js').then(({ buildTowerAdvisor }) => {
+    const advisor = buildTowerAdvisor({
+      towerFloor: 500,
+      petRows: [
+        { pet_id: 1, pet_type: 'hon_don_chi_to_long', element: 'Hỗn Độn', level: 100, star: 10, enchant_grade: 'S', power_score: 999999, quantity: 0 },
+        { pet_id: 2, pet_type: 'hoa_thach_nham_nham', element: 'Thổ', level: 20, star: 2, enchant_grade: 'C', power_score: 5000, quantity: 1 },
+      ],
+      itemRows: [
+        { id: 10, item_id: 'weapon_mythic_1', slot: 'weapon', enchant_grade: 'S', quantity: 0 },
+        { id: 11, item_id: 'weapon_mythic_4', slot: 'weapon', enchant_grade: 'A', quantity: 1 },
+      ],
+      domainRows: [
+        { id: 20, entity_kind: 'domain', entity_id: 'domain_mythic_1', quantity: 0 },
+        { id: 21, entity_kind: 'domain', entity_id: 'domain_mythic_5', quantity: 1 },
+      ],
+    });
+
+    assert.equal(advisor.all_archetypes.length, 10);
+    assert.equal(advisor.archetype_count, 10);
+    assert.ok(advisor.next_floor_preview && advisor.next_floor_preview.floor === 501);
+    for (const ar of advisor.all_archetypes) {
+      assert.equal(ar.recommended.pet?.pet_type, 'hoa_thach_nham_nham', 'quantity=0 pet must be filtered out');
+      assert.equal(ar.recommended.weapon?.item_id, 'weapon_mythic_4', 'quantity=0 weapon must be filtered out');
+      assert.equal(ar.recommended.domain?.entity_id, 'domain_mythic_5', 'quantity=0 domain must be filtered out');
+    }
+
+    // Run /me/ Tower Advisor template rendering in Node VM with XSS payload
+    const appCode = fs.readFileSync(path.join(ROOT_DIR, 'sumi-wiki/app.js'), 'utf8')
+      .replace(/\bboot\(\);\s*bootPortalExtras\(\)\.catch\([\s\S]*?\);\s*$/, '');
+    const byId = new Map();
+    const mkEl = (tag = 'div', id = '') => ({
+      tagName: tag,
+      id,
+      innerHTML: '',
+      textContent: '',
+      value: '',
+      dataset: { portalPage: 'me' },
+      style: {},
+      classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+      setAttribute() {},
+      addEventListener() {},
+      querySelectorAll: () => [],
+      querySelector: () => null,
+      appendChild() {},
+    });
+    const doc = {
+      body: mkEl('body'),
+      getElementById: (id) => byId.get(id) || null,
+      ensureEl: (id) => { if (!byId.has(id)) byId.set(id, mkEl('div', id)); return byId.get(id); },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      createElement: (t) => mkEl(t),
+      addEventListener() {},
+    };
+    for (const id of ['me-auth-notice', 'me-root', 'me-tab-panel']) byId.set(id, mkEl('div', id));
+    const ctx = {
+      window: { matchMedia: () => ({ matches: true }), addEventListener() {}, innerWidth: 1280, innerHeight: 800, requestIdleCallback: (f) => f() },
+      document: doc,
+      location: { pathname: '/me/', search: '', hash: '', href: 'https://wiki.thodong.com/me/' },
+      history: { replaceState() {} },
+      localStorage: { getItem: () => '0', setItem() {} },
+      navigator: { clipboard: { writeText: async () => {} } },
+      fetch: async () => ({ ok: true, status: 200, json: async () => ({}) }),
+      Image: class {},
+      requestAnimationFrame: (f) => f(),
+      setTimeout: () => 0,
+      clearTimeout() {},
+      setInterval: () => 1,
+      clearInterval() {},
+      performance: { now: () => 1000 },
+      URLSearchParams, Date, Math, Number, String, Boolean, Array, Object, Map, Set, RegExp, JSON, Promise, Error, encodeURIComponent, decodeURIComponent,
+    };
+    ctx.globalThis = ctx;
+    vm.runInNewContext(`${appCode}\nthis.__meTest = { STATE, renderMePage, FRIENDLY_CONSUMABLE_NAMES };`, ctx);
+
+    assert.equal(ctx.__meTest.FRIENDLY_CONSUMABLE_NAMES.unique_forge_reset_card, 'Thẻ Tẩy Trần Dung Luyện');
+    const xss = '<script>alert(1)</script>';
+    ctx.__meTest.STATE.auth = { ok: true, configured: true, authenticated: true, user: { id: '123456789012345678', global_name: 'Tester' } };
+    ctx.__meTest.STATE.meTab = 'tower';
+    ctx.__meTest.STATE.me = {
+      ok: true,
+      discord: { id: '123456789012345678', global_name: 'Tester' },
+      profile: {
+        exists: true, level: 80, exp: 1000, linh_thach: 5000, tower_floor: 500, power_score: 50000, active_loadout_slot: 1,
+        inventory_summary: { unique_forge_reset_card: 2 },
+      },
+      alerts: [],
+      tower_advisor: {
+        ...advisor,
+        next_floor_preview: { ...advisor.next_floor_preview, threat: `${advisor.next_floor_preview.threat} ${xss}` },
+      },
+    };
+    ctx.__meTest.renderMePage();
+    const towerHtml = byId.get('me-root').innerHTML;
+    assert.match(towerHtml, /10 Hệ Boss \/ Archetype/);
+    assert.match(towerHtml, /Soi Thủ Tháp Kế Tiếp: Tầng 501/);
+    assert.equal(/<script>/i.test(towerHtml), false, 'XSS payload must be escaped in next_floor_preview');
+    assert.equal(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0F]/u.test(towerHtml), false, '/me advisor HTML must have zero Unicode emojis');
+  });
+});
+
+test('10. Track 3 — F10 0.25 & F300 0.55 splash in simulateTeamBattle, petBond 15/day cap per petId, raw DB enchant_applied, hon_nguyen 5/5 Set Bonus & Fuyumi #2/#3 immune', async () => {
+  const tt = await import('../../src/services/teamTowerService.js');
+  const bond = await import('../../src/services/petBondService.js');
+  const { evaluateSetBonus } = await import('../../src/services/battleEngine/setBonusEngine.js');
+  const { isControlImmune } = await import('../../src/services/battleEngine/haxEngine.js');
+
+  // 10a. F10 aoeSplashPct=0.25 & F300 aoeSplashPct=0.55 BOTH actually splash backline in simulateTeamBattle
+  const g10 = await tt.buildTeamTowerGuardianUnits(10);
+  const g300 = await tt.buildTeamTowerGuardianUnits(300);
+  assert.equal(g10.bossAoeSplashPct, 0.25);
+  assert.equal(g300.bossAoeSplashPct, 0.55);
+  assert.equal(g10.units[0].aoeSplashPct, 0.25);
+  assert.equal(g300.units[0].aoeSplashPct, 0.55);
+
+  const mkTankTeam = (hp) => [1, 2, 3].map((i) => makeUnit({
+    id: `900000000000007777#${i}`,
+    ownerUserId: '900000000000007777',
+    name: `Tank#${i}`,
+    atk: 100,
+    def: 10,
+    spd: 1,
+    maxHp: hp,
+    currentHp: hp,
+  }));
+  const boss10Clone = { ...g10.units[0], atk: Math.max(g10.units[0].atk, 8000), spd: 999999 };
+  const sim10 = simulateTeamBattle(mkTankTeam(500000), [boss10Clone], { mode: '3vBoss', maxTurns: 1, rng: () => 0.99 });
+  assert.ok(sim10.teamA[1].currentHp < 500000 && sim10.teamA[2].currentHp < 500000, 'F10 Boss 0.25 aoeSplashPct must splash backline #2/#3');
+
+  const boss300Clone = { ...g300.units[0], spd: 999999 };
+  const sim300 = simulateTeamBattle(mkTankTeam(50000000), [boss300Clone], { mode: '3vBoss', maxTurns: 1, rng: () => 0.99 });
+  assert.ok(sim300.teamA[1].currentHp < 50000000 && sim300.teamA[2].currentHp < 50000000, 'F300 Boss 0.55 aoeSplashPct must splash backline #2/#3');
+
+  // 10b. petBondService grantCombatBondPoints per petId & 15/day cap
+  const bondUid = '900000000000008888';
+  const nowBond = new Date('2026-12-04T06:00:00.000Z');
+  try {
+    bond.__resetPetBondTestStore({
+      [bondUid]: {
+        username: 'BondTester',
+        pets: [
+          { pet_id: 101, pet_type: 'hoa_linh_tieu_ho', is_active: true, affection_points: 0, affection_tier: 0 },
+          { pet_id: 102, pet_type: 'bang_tuyet_ho', is_active: false, affection_points: 0, affection_tier: 0 },
+          { pet_id: 103, pet_type: 'cuu_tieu_kim_long', is_active: false, affection_points: 0, affection_tier: 0 },
+        ],
+      },
+    });
+    for (const pid of [101, 102, 103]) {
+      const r = await bond.grantCombatBondPoints(bondUid, 'team_tower', 2, { petId: pid, now: nowBond });
+      assert.equal(r.gainedPoints, 2);
+    }
+    let bState = bond.__getPetBondTestState(bondUid);
+    assert.deepEqual(bState.pets.map((p) => p.affection_points), [2, 2, 2]);
+    for (let i = 0; i < 8; i++) {
+      await bond.grantCombatBondPoints(bondUid, 'team_tower', 2, { petId: 101, now: nowBond });
+    }
+    bState = bond.__getPetBondTestState(bondUid);
+    assert.equal(bState.pets[0].affection_points, 15, 'team_tower combat bond must cap at 15/day per pet');
+    const capped = await bond.grantCombatBondPoints(bondUid, 'team_tower', 2, { petId: 101, now: nowBond });
+    assert.equal(capped.gainedPoints, 0);
+  } finally {
+    bond.__resetPetBondTestStore();
+  }
+
+  // 10c. Raw DB pet enchant_applied: false vs true multiplier in compileCombatant
+  const rawUnscaled = await compileCombatant({
+    user_id: '900000000000008899',
+    username: 'RawEnchant',
+    level: 50,
+    pet: { pet_type: 'hoa_thach_nham_nham', element: 'Thổ', level: 50, star: 5, base_atk: 1000, base_def: 500, base_spd: 500, enchant_grade: 'S', enchant_applied: false },
+  });
+  const preApplied = await compileCombatant({
+    user_id: '900000000000008899',
+    username: 'PreEnchant',
+    level: 50,
+    pet: { pet_type: 'hoa_thach_nham_nham', element: 'Thổ', level: 50, star: 5, base_atk: 1000, base_def: 500, base_spd: 500, enchant_grade: 'S', enchant_applied: true },
+  });
+  assert.ok(rawUnscaled.atk > preApplied.atk, 'enchant_applied=false must apply enchant_grade multiplier while enchant_applied=true preserves pre-scaled ATK');
+
+  // 10d. setBonusEngine with 'hon_nguyen' rarity reaching 5/5 Set Than Thoai (+25% + 10% DEF Pierce + 1 LM)
+  const hnSet = evaluateSetBonus({
+    pet: { pet_type: 'bach_de_kiem_ho_quan', element: 'Kim', rarity_key: 'hon_nguyen' },
+    equipment: {
+      weapon: cat.EQUIPMENT_BY_ID.weapon_mythic_6,
+      gem: cat.EQUIPMENT_BY_ID.gem_mythic_6,
+      soul: cat.EQUIPMENT_BY_ID.soul_mythic_4,
+    },
+    domainLoadout: { domain: cat.DOMAIN_BY_ID.domain_mythic_1 },
+  });
+  assert.equal(hnSet.count, 5);
+  assert.equal(hnSet.statBonusPct, 25);
+  assert.equal(hnSet.defPiercePct, 10);
+  assert.equal(hnSet.bonusStartingLinhMach, 1);
+
+  // 10e. haxEngine.isControlImmune treats Fuyumi's #2/#3 (ownerUserId: 757091869183311872) as immune
+  const fuyumiSlot2 = makeUnit({ id: '757091869183311872#2', ownerUserId: '757091869183311872', petType: 'hoa_thach_nham_nham' });
+  const fuyumiSlot3 = makeUnit({ id: '757091869183311872#3', ownerUserId: '757091869183311872', petType: 'thanh_lam_tieu_dieu' });
+  const regularUnit = makeUnit({ id: '123456789012345678#2', ownerUserId: '123456789012345678', petType: 'hoa_thach_nham_nham' });
+  assert.equal(isControlImmune(fuyumiSlot2, 'stun'), true);
+  assert.equal(isControlImmune(fuyumiSlot3, 'dot'), true);
+  assert.equal(isControlImmune(regularUnit, 'stun'), false);
+});
+
+test('11. Track 3 — domainEngine dead-owner T2/DoT/shieldDecay guards, F300 team_tower_300_hn abort guard & migrate_v2_2_wave3 DDL parity', async () => {
+  // 11a. Dead owner (currentHp=0) at Turn 2 must NOT open domain, drain shieldDecayPct, apply dotMaxHpPct, or cut maxHp
+  const deadCaster = makeUnit({
+    id: 'dead_caster',
+    currentHp: 0,
+    domainLoadout: {
+      domain: cat.DOMAIN_BY_ID.domain_mythic_1,
+      sense: cat.DIVINE_SENSE_BY_ID.sense_mythic_1,
+      realm: {
+        realm_id: 'test_dead_guard',
+        name: 'Test Dead Realm',
+        rarity_key: 'mythic',
+        debuff_boost_pct: 0,
+        extra_debuffs: { dotMaxHpPct: 0.12, shieldDecayPct: 0.50, maxHpCutPct: 0.25 },
+      },
+    },
+  });
+  const healthyTarget = makeUnit({
+    id: 'healthy_target',
+    maxHp: 20000,
+    currentHp: 20000,
+    shield: 5000,
+  });
+  const dSt = initDomainBattleState(deadCaster, healthyTarget);
+  const evT2 = processTurnDomainPhase(2, deadCaster, healthyTarget, dSt, () => 0.99);
+  assert.equal(evT2.some((e) => e.actor === 'dead_caster' && e.action === 'domain_open'), false, 'Dead owner must NOT open domain on Turn 2');
+  assert.equal(healthyTarget.shield, 5000, 'Dead owner must NOT trigger shieldDecayPct');
+  assert.equal(healthyTarget.currentHp, 20000, 'Dead owner must NOT deal dotMaxHpPct');
+  assert.equal(healthyTarget.maxHp, 20000, 'Dead owner must NOT cut enemy maxHp');
+
+  // 11b. teamTowerService F300 team_tower_300_hn error abort guard
+  const tt = await import('../../src/services/teamTowerService.js');
+  const uid = '900000000000009999';
+  const sbPityErr = createMockSupabase({
+    users: [{ user_id: uid, username: 'AbortTest', level: 100, linh_thach: 10000, farm_essence: 10, avatar_frame: 'default' }],
+    user_pets: [
+      { pet_id: 1, user_id: uid, pet_type: 'hon_don_chi_to_long', element: 'Hỗn Độn', level: 100, star: 10, atk: 500000, def: 300000, spd: 300000, is_evolved: true, is_hon_nguyen: true, enchant_grade: 'S', status: 'ready', quantity: 1 },
+      { pet_id: 2, user_id: uid, pet_type: 'thai_so_cuu_phuong_hoang', element: 'Hỏa', level: 100, star: 10, atk: 500000, def: 300000, spd: 300000, is_evolved: true, is_hon_nguyen: true, enchant_grade: 'S', status: 'ready', quantity: 1 },
+      { pet_id: 3, user_id: uid, pet_type: 'van_kiem_de_ton_ho', element: 'Kim', level: 100, star: 10, atk: 500000, def: 300000, spd: 300000, is_evolved: true, is_hon_nguyen: true, enchant_grade: 'S', status: 'ready', quantity: 1 },
+    ],
+    user_team_tower: [{ user_id: uid, team_tower_floor: 299, team_tower_attempts_today: 0, slot1_pet_id: 1, slot2_pet_id: 2, slot3_pet_id: 3 }],
+  });
+  const origFromTT = sbPityErr.from.bind(sbPityErr);
+  sbPityErr.from = (tbl) => {
+    const b = origFromTT(tbl);
+    if (tbl === 'v20_pity_claims') {
+      b.upsert = async () => ({ data: null, error: { code: '42501', message: 'simulated v20_pity_claims write error' } });
+    }
+    return b;
+  };
+  await assert.rejects(
+    () => tt.challengeTeamTower(uid, { supabase: sbPityErr, now: new Date('2026-12-04T05:00:00.000Z'), preRender: false, rng: () => 0.99 }),
+    /f300UpsertPity|simulated v20_pity_claims write error/,
+  );
+  assert.equal(
+    sbPityErr.state.user_inventory.some((r) => r.item_id === 'hon_nguyen_dao_tinh'),
+    false,
+    'Aborted F300 pity upsert MUST NOT grant hon_nguyen_dao_tinh',
+  );
+
+  // 11c. DDL column parity check against scripts/migrate_v2_2_wave3.mjs
+  const { buildWave3Sql } = await import('../../scripts/migrate_v2_2_wave3.mjs');
+  const sql = buildWave3Sql();
+  for (const snippet of [
+    'ALTER TABLE public.user_pets ADD COLUMN IF NOT EXISTS non_gacha_qty',
+    'ALTER TABLE public.user_pet_items ADD COLUMN IF NOT EXISTS non_gacha_qty',
+    'ALTER TABLE public.user_domains ADD COLUMN IF NOT EXISTS non_gacha_qty',
+    'ALTER TABLE public.users ADD COLUMN IF NOT EXISTS unique_forge_next_at',
+    'CREATE TABLE IF NOT EXISTS public.shop_weekly_claims',
+    'PRIMARY KEY (user_id, item_id, week_key)',
+    'CREATE TABLE IF NOT EXISTS public.user_team_tower',
+    'team_tower_attempts_date TEXT',
+    'domain_id TEXT',
+    'sense_id TEXT',
+    'realm_id TEXT',
+    'team_tower_300_hn BOOLEAN NOT NULL DEFAULT FALSE',
+    'tower_750_hn BOOLEAN NOT NULL DEFAULT FALSE',
+    'tower_1000_hn BOOLEAN NOT NULL DEFAULT FALSE',
+    'tower_650_forge_reset BOOLEAN NOT NULL DEFAULT FALSE',
+    'tower_900_forge_reset BOOLEAN NOT NULL DEFAULT FALSE',
+  ]) {
+    assert.ok(sql.includes(snippet), `migrate_v2_2_wave3 DDL missing expected snippet: ${snippet}`);
   }
 });

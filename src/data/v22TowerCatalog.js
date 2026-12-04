@@ -357,10 +357,6 @@ export function resolveFixedTowerSpec(floor) {
   if (weaponCandidates.length === 0) weaponCandidates = baseWeaponPool;
   const roleMatchedWeapons = weaponCandidates.filter((w) => matchesWeaponRoles(w, archetype.preferred_weapon_roles));
   if (roleMatchedWeapons.length > 0) weaponCandidates = roleMatchedWeapons;
-  if (!isWeaponEvolved && preferUnique) {
-    const uniqueOnly = weaponCandidates.filter((w) => w.is_unique);
-    if (uniqueOnly.length > 0) weaponCandidates = uniqueOnly;
-  }
   const weaponMeta = pickSeeded(weaponCandidates, f, 'weapon') || baseWeaponPool[0];
   const weaponEvo = isWeaponEvolved ? (V20_WEAPON_EVOLUTIONS[weaponMeta.item_id] || null) : null;
   const weaponDisplayName = weaponEvo ? weaponEvo.evolved_name : weaponMeta.item_name;
@@ -498,13 +494,19 @@ export function getSoloTowerFloorPreview(floor) {
     return null;
   }
   const spec = resolveFixedTowerSpec(n);
+  const petName = String(spec.pet.pet_name || '');
+  const weaponName = String(spec.weapon.item_name || '');
   const tierTag = spec.pet.is_hon_nguyen ? 'Hồn Nguyên' : 'Chân Thần';
-  const weaponTag = spec.weapon.is_evolved ? ' (Vũ Khí Chân Thần)' : '';
+  const showPetTierTag = !petName.includes('Chân Thần') && !petName.includes('Hồn Nguyên');
+  const petTierPrefix = showPetTierTag ? `${tierTag} • ` : '';
+  const weaponTag = (spec.weapon.is_evolved && !weaponName.includes('Chân Thần'))
+    ? ' (Vũ Khí Chân Thần)'
+    : '';
   const targetPowerFmt = spec.target_power.toLocaleString('vi-VN');
   const summary = [
     `Tầng ${spec.floor} [${spec.band_short_label}] • ${spec.archetype.name} • ~${targetPowerFmt} Lực`,
-    `Thủ Tháp: ${spec.pet.pet_name} (${tierTag} • Hệ ${spec.pet.element})`,
-    `Trang Bị: ${spec.weapon.item_name}${weaponTag} • Vực: ${spec.domain.name}`,
+    `Thủ Tháp: ${petName} (${petTierPrefix}Hệ ${spec.pet.element})`,
+    `Trang Bị: ${weaponName}${weaponTag} • Vực: ${spec.domain.name}`,
     `Khắc Chế: ${spec.archetype.counter_tip}`,
   ].join('\n');
 

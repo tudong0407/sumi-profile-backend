@@ -437,7 +437,7 @@ export function isControlImmune(combatant, kind = 'cc') {
     String(combatant.petType || '').toLowerCase() === 'cuu_vi_hong_ho'
     || hasPet(combatant, 'cuu_vi_hong_ho')
     || Boolean(combatant.domainLoadout?.domain?.is_exclusive_fuyumi)
-    || String(combatant.id) === '757091869183311872'
+    || String(combatant.ownerUserId || combatant.id) === '757091869183311872'
   ) {
     return true;
   }
@@ -701,6 +701,9 @@ export function absorbDamageWithShield(target, dmg, opts = {}) {
     dungeonRules: Boolean(opts?.dungeonRules),
   });
   const hpLoss = gRes.appliedLoss;
+  if (opts?.attacker && opts.attacker !== target && opts.attacker.state && absorbed > 0) {
+    opts.attacker.state._totalDmgDealt = Number(opts.attacker.state._totalDmgDealt || 0) + absorbed;
+  }
 
   return {
     damageType,

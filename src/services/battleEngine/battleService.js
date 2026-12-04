@@ -2499,6 +2499,9 @@ export function simulateBattleFast(attacker, defender, options = {}) {
   const dungeonRules = Boolean(options.dungeonRules);
   const gFastOpts = { fastMode: true, mode, dungeonRules };
 
+  if (attacker.state) attacker.state._totalDmgDealt = 0;
+  if (defender.state) defender.state._totalDmgDealt = 0;
+
   initGenesisBattleState([attacker], [defender], gFastOpts);
   triggerBattleStart(attacker, defender, rng, gFastOpts);
   triggerGenesisBattleStart([attacker], [defender], rng, gFastOpts);
@@ -2738,11 +2741,18 @@ export function simulateBattleFast(attacker, defender, options = {}) {
   clearDodgeAtkSteals(attacker);
   clearDodgeAtkSteals(defender);
 
+  const attackerDmgDealt = Number(attacker.state?._totalDmgDealt || attacker.state?.ultimate?.dmgDealt || 0)
+    || Math.max(0, Number(defender.maxHp || 0) - Math.max(0, Number(defender.currentHp || 0)));
+  const defenderDmgDealt = Number(defender.state?._totalDmgDealt || defender.state?.ultimate?.dmgDealt || 0)
+    || Math.max(0, Number(attacker.maxHp || 0) - Math.max(0, Number(attacker.currentHp || 0)));
+
   return {
     attackerWon: resolveBattleWinnerIsAttacker(attacker, defender, gFastOpts),
     turnCount: turnNumber,
     attackerHp: attacker.currentHp,
     defenderHp: defender.currentHp,
+    attackerDmgDealt,
+    defenderDmgDealt,
     attackerUltCount: attacker.state?.ultimate?.triggerCount || 0,
     defenderUltCount: defender.state?.ultimate?.triggerCount || 0,
   };

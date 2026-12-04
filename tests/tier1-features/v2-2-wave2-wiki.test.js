@@ -618,7 +618,7 @@ test('7. initWikiAuth + Codex ownership filter filters owned vs missing items cl
               pets: { owned: 1, total: pets.length, pct: 0.43 },
               equipment: { owned: 0, total: 304, pct: 0 },
               domains: { owned: 0, total: 204, pct: 0 },
-              frames: { owned: 0, total: 155, pct: 0 },
+              frames: { owned: 0, total: 156, pct: 0 },
               roles: { owned: 0, total: 40, pct: 0 },
             },
           },

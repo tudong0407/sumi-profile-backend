@@ -29,7 +29,7 @@ const MYTHIC_SET_PCT_BY_COUNT = {
 
 function isMythicOrSupreme(rarityKey) {
   const rk = String(rarityKey || '').toLowerCase();
-  return rk === 'mythic' || rk === 'unique_supreme' || rk === 'evolved_supreme' || rk === 'supreme';
+  return rk === 'mythic' || rk === 'unique_supreme' || rk === 'evolved_supreme' || rk === 'supreme' || rk === 'hon_nguyen';
 }
 
 export function doesDomainMatchElement(domain, petElement) {

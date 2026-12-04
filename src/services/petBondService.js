@@ -1005,7 +1005,11 @@ export async function grantCombatBondPoints(userId, sourceType = 'battle', rawAm
   return withGlobalUserLock(cleanId, async () => {
     const now = opts.now instanceof Date ? opts.now : new Date();
     const todayVn = getVnDateKey(now);
-    const { user, pet } = await fetchUserAndActivePet(cleanId);
+    const { user, pet: activePet, pets } = await fetchUserAndActivePet(cleanId, { includeInventory: false });
+    const hasTargetPetId = opts?.petId !== undefined && opts?.petId !== null && opts?.petId !== '';
+    const pet = hasTargetPetId
+      ? ((pets || []).find((p) => String(p.pet_id) === String(opts.petId)) || null)
+      : activePet;
     if (!user || !pet) return { gainedPoints: 0, frameUnlocked: null };
 
     const bond = computeBondTierState(pet);
@@ -1019,7 +1023,7 @@ export async function grantCombatBondPoints(userId, sourceType = 'battle', rawAm
     if (sourceType === 'battle') {
       allowed = Math.min(amt, Math.max(0, PET_BOND_COMBAT_BATTLE_DAILY_CAP - battleUsed));
       battleUsed += allowed;
-    } else if (sourceType === 'tower_vein' || sourceType === 'tower' || sourceType === 'vein') {
+    } else if (sourceType === 'tower_vein' || sourceType === 'tower' || sourceType === 'vein' || sourceType === 'team_tower') {
       allowed = Math.min(amt, Math.max(0, PET_BOND_COMBAT_TOWER_VEIN_DAILY_CAP - towerVeinUsed));
       towerVeinUsed += allowed;
     }

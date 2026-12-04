@@ -328,6 +328,9 @@ export function guardGenesisIncomingHpChange(target, rawLoss, turnNumber = 1, me
   if (!isProtected) {
     const appliedLoss = Math.min(loss, Math.max(0, curHp - minHp));
     target.currentHp = Math.max(minHp, curHp - appliedLoss);
+    if (meta?.attacker && meta.attacker !== target && meta.attacker.state && appliedLoss > 0) {
+      meta.attacker.state._totalDmgDealt = Number(meta.attacker.state._totalDmgDealt || 0) + appliedLoss;
+    }
     return {
       appliedLoss,
       originalLoss: loss,
@@ -352,6 +355,9 @@ export function guardGenesisIncomingHpChange(target, rawLoss, turnNumber = 1, me
 
   tracker.lost = Number(tracker.lost || 0) + appliedLoss;
   target.currentHp = Math.max(0, curHp - appliedLoss);
+  if (meta?.attacker && meta.attacker !== target && meta.attacker.state && appliedLoss > 0) {
+    meta.attacker.state._totalDmgDealt = Number(meta.attacker.state._totalDmgDealt || 0) + appliedLoss;
+  }
 
   return {
     appliedLoss,
@@ -1645,7 +1651,8 @@ const RAW_GENESIS_SKILLS = [
       actor.def += Math.floor(topDef * ratio);
       actor.spd += Math.floor(topSpd * ratio);
       const g = getOrCreateGenesisState(actor);
-      g.haxProcBonus = Math.max(g.haxProcBonus || 0, scale(0.25, 'selfStat'));
+      const synBonus = Number(actor?.synergyBonuses?.haxBonusPct || 0) / 100;
+      g.haxProcBonus = Math.max(g.haxProcBonus || 0, scale(0.25, 'selfStat') + synBonus);
       log(`Quang Dực Cộng Minh (+${Math.round(ratio * 100)}% Đỉnh Chỉ Số)`);
     },
     onTurnStart(ctx) {

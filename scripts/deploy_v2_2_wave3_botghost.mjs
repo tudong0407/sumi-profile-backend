@@ -11,6 +11,7 @@
 import WebSocket from 'ws';
 globalThis.WebSocket = WebSocket;
 
+import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,12 +19,16 @@ import LZString from 'lz-string';
 import {
   GraphBuilder,
   GA_GROUP_ID,
-  deployViaCDP,
   validateGraph,
   validateRegexSafety,
   attachUpdateAckBranch,
 } from './ga_builder_lib.mjs';
 import { em, emId } from '../src/config/emojiHelper.js';
+
+const CDP_TIMEOUT_MS = 20000;
+const CDP_SAVE_TIMEOUT_MS = 45000;
+const CDP_LIST_URL = 'http://127.0.0.1:9222/json/list';
+const BACKUP_REL_PATH = 'tmp/botghost_v2_2_wave3_pre_backup.json';
 
 const BACKEND_BASE = 'https://api.thodong.com';
 const PROFILE_GROUP_ID = '1782127263978';
@@ -259,7 +264,7 @@ export function buildTienHoaV22Command() {
   // Attach Tab actions (all 5 Tabs)
   const attachTabActions = (tabKey, msgId, xCenter, yBase, tagPrefix) => {
     if (tabKey === 'pet_evo') {
-      const b = gb.advBtn(`th_${tagPrefix}_b_pet`, msgId, btnCfg('Tiến Hóa Linh Thú', '1', `th_${tagPrefix}_pet`, '1', '1', 'hide', 'user', 'su_tier_toithuong'), { x: xCenter, y: yBase });
+      const b = gb.advBtn(`th_${tagPrefix}_b_pet`, msgId, btnCfg('Tiến Hóa Linh Thú', '1', `th_${tagPrefix}_pet`, '1', '1', 'show', 'user', 'su_tier_toithuong'), { x: xCenter, y: yBase });
       const m = multiModalAct(gb, `th_${tagPrefix}_m_pet`, `th_${tagPrefix}_m_pet`, 'Tiến Hóa Linh Thú Chân Thần', [
         { label: 'Mã hoặc UID Linh Thú (vd: cuu_vi_hong_ho)', variable: 'pet_ref', placeholder: 'Nhập mã hoặc UID Linh Thú...', required: true },
         { label: 'Mức phí LT (1000 / 3000 / 5000 / 7000 / 9000)', variable: 'lt_tier', placeholder: '9000 (100% thành công)', required: false, defaultValue: '9000' },
@@ -278,7 +283,7 @@ export function buildTienHoaV22Command() {
       }, { x: xCenter, y: yBase + 390 });
       gb.chain([b, m, a, out]);
     } else if (tabKey === 'weapon_evo') {
-      const b = gb.advBtn(`th_${tagPrefix}_b_wep`, msgId, btnCfg('Tiến Hóa Vũ Khí', '1', `th_${tagPrefix}_wep`, '1', '1', 'hide', 'user', 'su_crossed_swords'), { x: xCenter, y: yBase });
+      const b = gb.advBtn(`th_${tagPrefix}_b_wep`, msgId, btnCfg('Tiến Hóa Vũ Khí', '1', `th_${tagPrefix}_wep`, '1', '1', 'show', 'user', 'su_crossed_swords'), { x: xCenter, y: yBase });
       const m = multiModalAct(gb, `th_${tagPrefix}_m_wep`, `th_${tagPrefix}_m_wep`, 'Tiến Hóa Vũ Khí Chân Thần', [
         { label: 'Mã hoặc UID Vũ Khí (bỏ trống = tự chọn)', variable: 'item_id', placeholder: 'VD: weapon_mythic_1 (hoặc bỏ trống)', required: false, defaultValue: '' },
         { label: 'Vũ Khí phôi hiến tế (bỏ trống = tự lấy dư)', variable: 'sac_id', placeholder: 'Bỏ trống để tự lấy Vũ Khí Thần Thoại dư', required: false, defaultValue: '' },
@@ -297,7 +302,7 @@ export function buildTienHoaV22Command() {
       }, { x: xCenter, y: yBase + 390 });
       gb.chain([b, m, a, out]);
     } else if (tabKey === 'hon_nguyen') {
-      const b = gb.advBtn(`th_${tagPrefix}_b_hn`, msgId, btnCfg('Đột Phá Hồn Nguyên', '4', `th_${tagPrefix}_hn`, '1', '1', 'hide', 'user', 'su_tier_honnguyen'), { x: xCenter, y: yBase });
+      const b = gb.advBtn(`th_${tagPrefix}_b_hn`, msgId, btnCfg('Đột Phá Hồn Nguyên', '4', `th_${tagPrefix}_hn`, '1', '1', 'show', 'user', 'su_tier_honnguyen'), { x: xCenter, y: yBase });
       const m = multiModalAct(gb, `th_${tagPrefix}_m_hn`, `th_${tagPrefix}_m_hn`, 'Đột Phá Tối Thượng Hồn Nguyên', [
         { label: 'Mã hoặc UID Thú Nhân (bỏ trống = Pet Chính)', variable: 'pet_ref', placeholder: 'VD: cuu_vi_hong_ho hoặc bỏ trống', required: false, defaultValue: '' },
       ], { x: xCenter, y: yBase + 130 });
@@ -315,7 +320,7 @@ export function buildTienHoaV22Command() {
       }, { x: xCenter, y: yBase + 390 });
       gb.chain([b, m, a, out]);
     } else if (tabKey === 'craft') {
-      const bHm = gb.advBtn(`th_${tagPrefix}_b_hm`, msgId, btnCfg('Rèn Hồng Mông Tinh', '1', `th_${tagPrefix}_hm`, '1', '1', 'hide', 'user', 'evo_crystal'), { x: xCenter - 150, y: yBase });
+      const bHm = gb.advBtn(`th_${tagPrefix}_b_hm`, msgId, btnCfg('Rèn Hồng Mông Tinh', '1', `th_${tagPrefix}_hm`, '1', '1', 'show', 'user', 'evo_crystal'), { x: xCenter - 150, y: yBase });
       const mHm = multiModalAct(gb, `th_${tagPrefix}_m_hm`, `th_${tagPrefix}_m_hm`, 'Rèn Hồng Mông Tiến Hóa Tinh', [
         { label: 'Mã hoặc UID Đồ Thần Thoại thường làm phôi', variable: 'sac_ref', placeholder: 'VD: weapon_mythic_4 hoặc tên Pet/Vực', required: true },
       ], { x: xCenter - 150, y: yBase + 130 });
@@ -357,7 +362,7 @@ export function buildTienHoaV22Command() {
       }, { x: xCenter - 40, y: yBase + 520 });
       gb.link(cHmNeed.no, `th_${tagPrefix}_o_hm_err`);
 
-      const bBt = gb.advBtn(`th_${tagPrefix}_b_bt`, msgId, btnCfg('Rèn Chân Thần Binh Tinh', '3', `th_${tagPrefix}_bt`, '1', '2', 'hide', 'user', 'chan_than_binh_tinh'), { x: xCenter + 150, y: yBase });
+      const bBt = gb.advBtn(`th_${tagPrefix}_b_bt`, msgId, btnCfg('Rèn Chân Thần Binh Tinh', '3', `th_${tagPrefix}_bt`, '1', '2', 'show', 'user', 'chan_than_binh_tinh'), { x: xCenter + 150, y: yBase });
       const mBt = multiModalAct(gb, `th_${tagPrefix}_m_bt`, `th_${tagPrefix}_m_bt`, 'Rèn Chân Thần Binh Tinh', [
         { label: 'Vũ Khí Thần Thoại phôi (bỏ trống = tự chọn)', variable: 'sac_id', placeholder: 'Bỏ trống để tự lấy Vũ Khí Thần Thoại dư', required: false, defaultValue: '' },
       ], { x: xCenter + 150, y: yBase + 130 });
@@ -382,32 +387,36 @@ export function buildTienHoaV22Command() {
           username: '{user_displayName}',
           avatarUrl: '{user_icon}',
         }), { x: xCenter + dx, y: yBase + 140 });
-        const cNeed = gb.cmp(`th_${tagPrefix}_c_${doorKey}`, `{th_${tagPrefix}_r_${doorKey}_p.response.needs_confirm}`, 'true', 'equal_to', { ignoreCase: true }, { x: xCenter + dx, y: yBase + 280 });
-        gb.chain([b, aPrev, cNeed.condId]);
+        gb.chain([b, aPrev]);
+        const prevAckOk = attachUpdateAckBranch(gb, `thp_${tagPrefix}_${doorKey}`, aPrev, `th_${tagPrefix}_r_${doorKey}_p`, { ephemeral: true, x: xCenter + dx, y: yBase + 240 });
+        const cNeed = gb.cmp(`th_${tagPrefix}_c_${doorKey}`, `{th_${tagPrefix}_r_${doorKey}_p.response.needs_confirm}`, 'true', 'equal_to', { ignoreCase: true }, { x: xCenter + dx, y: yBase + 340 });
+        gb.link(prevAckOk, cNeed.condId);
 
         const msgPrev = embedMsg(gb, `th_${tagPrefix}_o_${doorKey}_p`, {
           title: `{th_${tagPrefix}_r_${doorKey}_p.response.title}`,
           description: `{th_${tagPrefix}_r_${doorKey}_p.response.description}`,
           color: '#f59e0b',
           ephemeral: true,
-        }, { x: xCenter + dx - 110, y: yBase + 420 });
+        }, { x: xCenter + dx - 110, y: yBase + 480 });
         gb.link(cNeed.yes, msgPrev);
-        const bOk = gb.advBtn(`th_${tagPrefix}_b_${doorKey}_ok`, msgPrev, btnCfg(`Xác Nhận ${btnLabel}`, '4', `th_${tagPrefix}_${doorKey}_ok`, '1', '1', 'hide', 'user', 'v22_unique_forge_cauldron'), { x: xCenter + dx - 110, y: yBase + 560 });
+        const bOk = gb.advBtn(`th_${tagPrefix}_b_${doorKey}_ok`, msgPrev, btnCfg(`Xác Nhận ${btnLabel}`, '4', `th_${tagPrefix}_${doorKey}_ok`, '1', '1', 'hide', 'user', 'v22_unique_forge_cauldron'), { x: xCenter + dx - 110, y: yBase + 620 });
         const aExec = apiAction(gb, `th_${tagPrefix}_a_${doorKey}_e`, `th_${tagPrefix}_r_${doorKey}_e`, 'POST', `${BACKEND_BASE}/api/tienhoa/unique-forge/execute`, JSON.stringify({
           userId: '{user_id}',
           door: doorKey,
           confirmedHighValue: true,
           username: '{user_displayName}',
           avatarUrl: '{user_icon}',
-        }), { x: xCenter + dx - 110, y: yBase + 700 });
+        }), { x: xCenter + dx - 110, y: yBase + 760 });
+        gb.chain([bOk, aExec]);
+        const execAckOk = attachUpdateAckBranch(gb, `the_${tagPrefix}_${doorKey}`, aExec, `th_${tagPrefix}_r_${doorKey}_e`, { ephemeral: true, x: xCenter + dx - 110, y: yBase + 860 });
         const msgDone = embedMsg(gb, `th_${tagPrefix}_o_${doorKey}_e`, {
           title: `{th_${tagPrefix}_r_${doorKey}_e.response.title}`,
           description: `{th_${tagPrefix}_r_${doorKey}_e.response.message}`,
           imageUrl: `{th_${tagPrefix}_r_${doorKey}_e.response.evolved_image_url}`,
           color: '#10b981',
           ephemeral: true,
-        }, { x: xCenter + dx - 110, y: yBase + 840 });
-        gb.chain([bOk, aExec, msgDone]);
+        }, { x: xCenter + dx - 110, y: yBase + 960 });
+        gb.link(execAckOk, msgDone);
 
         embedMsg(gb, `th_${tagPrefix}_o_${doorKey}_out`, {
           title: `{th_${tagPrefix}_r_${doorKey}_p.response.title}`,
@@ -415,27 +424,30 @@ export function buildTienHoaV22Command() {
           imageUrl: `{th_${tagPrefix}_r_${doorKey}_p.response.evolved_image_url}`,
           color: '#f43f5e',
           ephemeral: true,
-        }, { x: xCenter + dx + 110, y: yBase + 420 });
+        }, { x: xCenter + dx + 110, y: yBase + 480 });
         gb.link(cNeed.no, `th_${tagPrefix}_o_${doorKey}_out`);
       };
 
       attachDoor('pet', 'Dung Luyện Linh Thú', 'su_tier_toithuong', 1, -260);
       attachDoor('vault', 'Dung Luyện Vạn Bảo', 'v22_unique_forge_cauldron', 2, 40);
 
-      // Button 3: Dung The Tay Tran (1-click reset 30d cooldown)
+      // Button 3: Dung The Tay Tran (1-click reset 7d cooldown)
       const bUfRst = gb.advBtn(`th_${tagPrefix}_b_ufr`, msgId, btnCfg('Dùng Thẻ Tẩy Trần', '3', `th_${tagPrefix}_ufr`, '1', '3', 'hide', 'user', 'unique_forge_reset_card'), { x: xCenter + 340, y: yBase });
       const aUfRst = apiAction(gb, `th_${tagPrefix}_a_ufr`, `th_${tagPrefix}_r_ufr`, 'POST', `${BACKEND_BASE}/api/tienhoa/unique-forge/reset-card`, JSON.stringify({
         userId: '{user_id}',
         username: '{user_displayName}',
         avatarUrl: '{user_icon}',
       }), { x: xCenter + 340, y: yBase + 140 });
+      gb.chain([bUfRst, aUfRst]);
+      const rstAckOk = attachUpdateAckBranch(gb, `thufr_${tagPrefix}`, aUfRst, `th_${tagPrefix}_r_ufr`, { ephemeral: true, x: xCenter + 340, y: yBase + 240 });
       const outUfRst = embedMsg(gb, `th_${tagPrefix}_o_ufr`, {
         title: `{th_${tagPrefix}_r_ufr.response.title}`,
         description: `{th_${tagPrefix}_r_ufr.response.message}`,
+        imageUrl: `{th_${tagPrefix}_r_ufr.response.evolved_image_url}`,
         color: '#10b981',
         ephemeral: true,
-      }, { x: xCenter + 340, y: yBase + 280 });
-      gb.chain([bUfRst, aUfRst, outUfRst]);
+      }, { x: xCenter + 340, y: yBase + 340 });
+      gb.link(rstAckOk, outUfRst);
     }
   };
 
@@ -444,7 +456,7 @@ export function buildTienHoaV22Command() {
     { key: 'weapon_evo', label: '2. Vũ Khí Chân Thần', style: '1', emoji: 'su_crossed_swords', color: '#8b5cf6', hubUrl: (u) => `${BACKEND_BASE}/api/tienhoa/hub/${u}?tab=weapon_evo` },
     { key: 'hon_nguyen', label: '3. Hồn Nguyên', style: '4', emoji: 'su_tier_honnguyen', color: '#ec4899', hubUrl: (u) => `${BACKEND_BASE}/api/tienhoa/hub/${u}?tab=hon_nguyen` },
     { key: 'craft', label: '4. Xưởng Rèn Đá', style: '3', emoji: 'evo_crystal', color: '#10b981', hubUrl: (u) => `${BACKEND_BASE}/api/tienhoa/hub/${u}?tab=craft` },
-    { key: 'unique_forge', label: '5. Dung Luyện Độc Nhất', style: '2', emoji: 'v22_unique_forge_cauldron', color: '#f59e0b', hubUrl: (u) => `${BACKEND_BASE}/api/tienhoa/unique-forge/hub/${u}` },
+    { key: 'unique_forge', label: '5. Dung Luyện Độc Nhất', style: '2', emoji: 'v22_unique_forge_cauldron', color: '#f59e0b', hubUrl: (u) => `${BACKEND_BASE}/api/tienhoa/unique-forge/hub/${u}?tab=all&username={user_displayName}&avatar={user_icon}` },
   ];
 
   // Overview Cycle 0
@@ -536,8 +548,9 @@ export function buildNhiemvuV22Command() {
   const brTower = gb.branch(cMode, 'nv_br_tower', 'comparison', { type: 'equal_to', comparison_value: 'tower', ignoreCase: true }, { x: -600, y: 440 });
   const brReset = gb.branch(cMode, 'nv_br_reset', 'comparison', { type: 'equal_to', comparison_value: 'reset', ignoreCase: true }, { x: -300, y: 440 });
   const brTwView = gb.branch(cMode, 'nv_br_tw_view', 'comparison', { type: 'equal_to', comparison_value: 'tower_view', ignoreCase: true }, { x: 0, y: 440 });
-  const brTeamTw = gb.branch(cMode, 'nv_br_team_tw', 'comparison', { type: 'equal_to', comparison_value: 'team_tower', ignoreCase: true }, { x: 350, y: 440 });
-  const brStatus = gb.elseBranch(cMode, 'nv_br_status', 'comparison', { x: 880, y: 440 });
+  const brWkView = gb.branch(cMode, 'nv_br_wk_view', 'comparison', { type: 'equal_to', comparison_value: 'weekly', ignoreCase: true }, { x: 200, y: 440 });
+  const brTeamTw = gb.branch(cMode, 'nv_br_team_tw', 'comparison', { type: 'equal_to', comparison_value: 'team_tower', ignoreCase: true }, { x: 480, y: 440 });
+  const brStatus = gb.elseBranch(cMode, 'nv_br_status', 'comparison', { x: 1100, y: 440 });
 
   // Direct slash actions
   apiAction(gb, 'nv_api_claim', 'nv_c_res', 'POST', `${BACKEND_BASE}/api/quest/claim`,
@@ -563,17 +576,18 @@ export function buildNhiemvuV22Command() {
   gb.link(nvTwOk, cTwHasImg.condId);
 
   embedMsg(gb, 'nv_msg_tw', {
-    title: `${uidEm('su_arena')} THÁP THÍ LUYỆN 1000 TẦNG`,
+    title: '',
     description: '{nv_t_res.response.message}',
     imageUrl: '{nv_t_res.response.image_url}',
     color: '#3b82f6',
     editId: 'nv_board_msg',
   }, { x: -720, y: 1080 });
   gb.link(cTwHasImg.yes, 'nv_msg_tw');
+  const linkWeblogEid = uidId('su_realm_star');
   gb.advBtn('btn_nv_tw_weblog', 'nv_msg_tw', {
     style: 'LINK',
     label: 'Xem Chi Tiết Trên Web',
-    emoji_id: uidId('su_realm_star'),
+    ...(linkWeblogEid ? { emoji: { id: linkWeblogEid, name: 'su_realm_star', animated: false }, emoji_id: linkWeblogEid } : {}),
     URL: '{nv_t_res.response.webLogUrl}',
     orderComponent: true,
     row: '1',
@@ -582,7 +596,7 @@ export function buildNhiemvuV22Command() {
   }, { x: -720, y: 1240 });
 
   embedMsg(gb, 'nv_msg_tw_noimg', {
-    title: `${uidEm('su_arena')} THÁP THÍ LUYỆN 1000 TẦNG`,
+    title: '',
     description: '{nv_t_res.response.message}',
     imageUrl: '',
     color: '#3b82f6',
@@ -597,58 +611,111 @@ export function buildNhiemvuV22Command() {
   embedMsg(gb, 'nv_msg_rst', { title: `${uidEm('tower_reset_card')} HỒI LƯỢT THÁP THÍ LUYỆN 1000 TẦNG`, description: '{nv_r_res.response.message}', color: '#f59e0b', editId: 'nv_board_msg' }, { x: -300, y: 920 });
   gb.link(nvRstOk, 'nv_msg_rst');
 
-  apiAction(gb, 'nv_api_tw_view', 'nv_tv_res', 'GET', `${BACKEND_BASE}/api/quest/status/{user_id}?tab=tower&username={user_displayName}&avatar={user_icon}`, '', { x: 0, y: 580 });
-  gb.link(brTwView, 'nv_api_tw_view');
-  const nvTvOk = attachUpdateAckBranch(gb, 'nvtv', 'nv_api_tw_view', 'nv_tv_res', { editId: 'nv_board_msg', x: 0, y: 740 });
-  embedMsg(gb, 'nv_tv_msg', { title: '{nv_tv_res.response.embed_title}', description: '{nv_tv_res.response.message}', color: '#f59e0b', editId: 'nv_board_msg' }, { x: 0, y: 920 });
-  gb.link(nvTvOk, 'nv_tv_msg');
-
-  // Helper: attach Tam Thu Than Thap buttons to a Team Tower Hub message
   let uidCounter = 0;
   const nextTag = (pfx) => `${pfx}_${++uidCounter}`;
 
-  function attachTeamTowerButtons(parentMsgId, depth, { x = 350, y = 1080 } = {}) {
-    if (depth > 1) return;
+  apiAction(gb, 'nv_api_tw_view', 'nv_tv_res', 'GET', `${BACKEND_BASE}/api/quest/status/{user_id}?tab=tower&username={user_displayName}&avatar={user_icon}`, '', { x: 0, y: 580 });
+  gb.link(brTwView, 'nv_api_tw_view');
+  const nvTvOk = attachUpdateAckBranch(gb, 'nvtv', 'nv_api_tw_view', 'nv_tv_res', { editId: 'nv_board_msg', x: 0, y: 740 });
+  const nvTvMsg = embedMsg(gb, 'nv_tv_msg', { title: '{nv_tv_res.response.embed_title}', description: '{nv_tv_res.response.message}', color: '#f59e0b', editId: 'nv_board_msg' }, { x: 0, y: 920 });
+  gb.link(nvTvOk, nvTvMsg);
+
+  apiAction(gb, 'nv_api_wk_view', 'nv_wv_res', 'GET', `${BACKEND_BASE}/api/quest/status/{user_id}?tab=weekly&username={user_displayName}&avatar={user_icon}`, '', { x: 200, y: 580 });
+  gb.link(brWkView, 'nv_api_wk_view');
+  const nvWvOk = attachUpdateAckBranch(gb, 'nvwv', 'nv_api_wk_view', 'nv_wv_res', { editId: 'nv_board_msg', x: 200, y: 740 });
+  const nvWvMsg = embedMsg(gb, 'nv_wv_msg', { title: '{nv_wv_res.response.embed_title}', description: '{nv_wv_res.response.message}', color: '#a855f7', editId: 'nv_board_msg' }, { x: 200, y: 920 });
+  gb.link(nvWvOk, nvWvMsg);
+
+  // Helper: attach Tam Thu Than Thap buttons to a Team Tower Hub message
+  // Supports depth <= 2 for full actions + always preserves Khieu Chien Tang Tiep up to depth <= 3
+  function attachTeamTowerButtons(parentMsgId, depth, { includeAuto = true, includeCopy = true, includeBack = true, allowHomeTabsOnBack = false, x = 480, y = 1080 } = {}) {
+    if (depth > 3) return;
+    let weight = 1;
+    const isLeafOnly = depth > 2;
 
     // 1. 1-Click Tu Xep Toi Uu
-    {
+    if (!isLeafOnly && includeAuto) {
       const t = nextTag('ttauto');
       const bId = `btn_${t}`;
       const apiAuto = `api_${t}`;
+      const cOkId = `cmp_${t}_ok`;
       const msgEdit = `msg_${t}`;
-      gb.advBtn(bId, parentMsgId, btnCfg('1-Click Tự Xếp Tối Ưu', '3', bId, '1', '1', 'hide', 'user', 'su_sparkle'), { x: x - 260, y });
-      apiAction(gb, apiAuto, `${t}_res`, 'POST', `${BACKEND_BASE}/api/team-tower/auto-fill`, '{"userId":"{user_id}"}', { x: x - 260, y: y + 130 });
+      const msgErr = `msg_${t}_err`;
+      gb.advBtn(bId, parentMsgId, btnCfg('1-Click Tự Xếp Tối Ưu', '3', bId, '1', String(weight++), 'hide', 'user', 'su_sparkle'), { x: x - 340, y });
+      apiAction(gb, apiAuto, `${t}_res`, 'POST', `${BACKEND_BASE}/api/team-tower/auto-fill`, '{"userId":"{user_id}","username":"{user_displayName}","avatarUrl":"{user_icon}"}', { x: x - 340, y: y + 130 });
+      gb.chain([bId, apiAuto]);
+      const ackOk = attachUpdateAckBranch(gb, `${t}_ack`, apiAuto, `${t}_res`, { editId: 'nv_board_msg', x: x - 340, y: y + 230 });
+      const cmpOk = gb.cmp(cOkId, `{${t}_res.response.success}`, 'true', 'equal_to', { ignoreCase: true }, { x: x - 340, y: y + 340 });
+      gb.link(ackOk, cmpOk.condId);
+
       embedMsg(gb, msgEdit, {
         title: `{${t}_res.response.title}`,
         description: `{${t}_res.response.description}`,
         imageUrl: `{${t}_res.response.banner_image_url}`,
         color: '#10b981',
         editId: 'nv_board_msg',
-      }, { x: x - 260, y: y + 260 });
-      gb.chain([bId, apiAuto, msgEdit]);
-      attachTeamTowerButtons(msgEdit, depth + 1, { x: x - 260, y: y + 400 });
+      }, { x: x - 440, y: y + 480 });
+      gb.link(cmpOk.yes, msgEdit);
+      attachTeamTowerButtons(msgEdit, depth + 1, {
+        includeAuto: false,
+        includeCopy: depth < 1,
+        includeBack: false,
+        allowHomeTabsOnBack: false,
+        x: x - 440,
+        y: y + 630,
+      });
+
+      embedMsg(gb, msgErr, {
+        title: `{${t}_res.response.title}`,
+        description: `{${t}_res.response.description}`,
+        color: '#ef4444',
+        ephemeral: true,
+      }, { x: x - 240, y: y + 480 });
+      gb.link(cmpOk.no, msgErr);
     }
 
     // 2. Chep Tu Bo 1-2-3
-    {
+    if (!isLeafOnly && includeCopy) {
       const t = nextTag('ttcopy');
       const bId = `btn_${t}`;
       const apiCopy = `api_${t}`;
+      const cOkId = `cmp_${t}_ok`;
       const msgEdit = `msg_${t}`;
-      gb.advBtn(bId, parentMsgId, btnCfg('Chép Từ Bộ 1•2•3', '1', bId, '1', '2', 'hide', 'user', 'su_wiki_scroll'), { x, y });
-      apiAction(gb, apiCopy, `${t}_res`, 'POST', `${BACKEND_BASE}/api/team-tower/copy-loadouts`, '{"userId":"{user_id}"}', { x, y: y + 130 });
+      const msgErr = `msg_${t}_err`;
+      gb.advBtn(bId, parentMsgId, btnCfg('Chép Từ Bộ 1•2•3', '1', bId, '1', String(weight++), 'hide', 'user', 'su_wiki_scroll'), { x, y });
+      apiAction(gb, apiCopy, `${t}_res`, 'POST', `${BACKEND_BASE}/api/team-tower/copy-loadouts`, '{"userId":"{user_id}","username":"{user_displayName}","avatarUrl":"{user_icon}"}', { x, y: y + 130 });
+      gb.chain([bId, apiCopy]);
+      const ackOk = attachUpdateAckBranch(gb, `${t}_ack`, apiCopy, `${t}_res`, { editId: 'nv_board_msg', x, y: y + 230 });
+      const cmpOk = gb.cmp(cOkId, `{${t}_res.response.success}`, 'true', 'equal_to', { ignoreCase: true }, { x, y: y + 340 });
+      gb.link(ackOk, cmpOk.condId);
+
       embedMsg(gb, msgEdit, {
         title: `{${t}_res.response.title}`,
         description: `{${t}_res.response.description}`,
         imageUrl: `{${t}_res.response.banner_image_url}`,
         color: '#3b82f6',
         editId: 'nv_board_msg',
-      }, { x, y: y + 260 });
-      gb.chain([bId, apiCopy, msgEdit]);
-      attachTeamTowerButtons(msgEdit, depth + 1, { x, y: y + 400 });
+      }, { x: x - 100, y: y + 480 });
+      gb.link(cmpOk.yes, msgEdit);
+      attachTeamTowerButtons(msgEdit, depth + 1, {
+        includeAuto: depth < 1,
+        includeCopy: false,
+        includeBack: false,
+        allowHomeTabsOnBack: false,
+        x: x - 100,
+        y: y + 630,
+      });
+
+      embedMsg(gb, msgErr, {
+        title: `{${t}_res.response.title}`,
+        description: `{${t}_res.response.description}`,
+        color: '#ef4444',
+        ephemeral: true,
+      }, { x: x + 100, y: y + 480 });
+      gb.link(cmpOk.no, msgErr);
     }
 
-    // 3. Khieu Chien Tang Tiep
+    // 3. Khieu Chien Tang Tiep (ALWAYS available even at depth=3 after Daily+Weekly -> 1-Click/Copy!)
     {
       const t = nextTag('ttfight');
       const bId = `btn_${t}`;
@@ -657,10 +724,12 @@ export function buildNhiemvuV22Command() {
       const msgCard = `msg_${t}_card`;
       const msgErr = `msg_${t}_err`;
 
-      gb.advBtn(bId, parentMsgId, btnCfg('Khiêu Chiến Tầng Tiếp', '4', bId, '1', '3', 'hide', 'user', 'v22_tri_beast_tower_crest'), { x: x + 280, y });
-      apiAction(gb, apiFight, `${t}_res`, 'POST', `${BACKEND_BASE}/api/team-tower/challenge`, '{"userId":"{user_id}"}', { x: x + 280, y: y + 130 });
-      const cmpImg = gb.cmp(cImg, `{${t}_res.response.battle_image_url}`, '^https://', 'matches_pattern', { option: '', not: false }, { x: x + 280, y: y + 260 });
-      gb.chain([bId, apiFight, cmpImg.condId]);
+      gb.advBtn(bId, parentMsgId, btnCfg('Khiêu Chiến Tầng Tiếp', '4', bId, '1', String(weight++), 'hide', 'user', 'v22_tri_beast_tower_crest'), { x: x + 320, y });
+      apiAction(gb, apiFight, `${t}_res`, 'POST', `${BACKEND_BASE}/api/team-tower/challenge`, '{"userId":"{user_id}","username":"{user_displayName}","avatarUrl":"{user_icon}"}', { x: x + 320, y: y + 130 });
+      gb.chain([bId, apiFight]);
+      const fightAckOk = attachUpdateAckBranch(gb, `${t}_ack`, apiFight, `${t}_res`, { ephemeral: true, x: x + 320, y: y + 230 });
+      const cmpImg = gb.cmp(cImg, `{${t}_res.response.battle_image_url}`, '^https://', 'matches_pattern', { option: '', not: false }, { x: x + 320, y: y + 340 });
+      gb.link(fightAckOk, cmpImg.condId);
 
       embedMsg(gb, msgCard, {
         title: `{${t}_res.response.title}`,
@@ -668,42 +737,134 @@ export function buildNhiemvuV22Command() {
         imageUrl: `{${t}_res.response.battle_image_url}`,
         color: '#f59e0b',
         ephemeral: false,
-      }, { x: x + 180, y: y + 400 });
+      }, { x: x + 220, y: y + 480 });
       gb.link(cmpImg.yes, msgCard);
+      const starEid = uidId('su_realm_star');
       gb.advBtn(`btn_${t}_weblog`, msgCard, {
         style: 'LINK',
         label: 'Xem Chiến Báo Chi Tiết',
-        emoji_id: uidId('su_realm_star'),
+        ...(starEid ? { emoji: { id: starEid, name: 'su_realm_star', animated: false }, emoji_id: starEid } : {}),
         URL: `{${t}_res.response.battle_log_url}`,
         orderComponent: true,
         row: '1',
         weight: '1',
         showReplies: 'hide',
-      }, { x: x + 180, y: y + 540 });
+      }, { x: x + 220, y: y + 620 });
 
       embedMsg(gb, msgErr, {
         title: `{${t}_res.response.title}`,
         description: `{${t}_res.response.description}`,
         color: '#ef4444',
         ephemeral: true,
-      }, { x: x + 420, y: y + 400 });
+      }, { x: x + 440, y: y + 480 });
       gb.link(cmpImg.no, msgErr);
+    }
+
+    // 4. Ngay & Hop Dong Tuan (Back button when depth <= 2)
+    if (!isLeafOnly && includeBack) {
+      const t = nextTag('ttbk');
+      const bId = `btn_${t}`;
+      const apiStat = `api_${t}_s`;
+      const msgEdit = `msg_${t}`;
+      const bx = x + 620;
+      gb.advBtn(bId, parentMsgId, btnCfg('Ngày & Hợp Đồng Tuần', '2', bId, '1', String(weight++), 'hide', 'user', 'su_quest_scroll'), { x: bx, y });
+      apiAction(gb, apiStat, `${t}_sres`, 'GET', `${BACKEND_BASE}/api/quest/status/{user_id}?tab=daily&username={user_displayName}&avatar={user_icon}`, '', { x: bx, y: y + 130 });
+      embedMsg(gb, msgEdit, {
+        title: `{${t}_sres.response.embed_title}`,
+        description: `{${t}_sres.response.message}`,
+        color: '#06b6d4',
+        editId: 'nv_board_msg',
+      }, { x: bx, y: y + 260 });
+      gb.chain([bId, apiStat, msgEdit]);
+      attachHomeButtons(msgEdit, depth + 1, {
+        includeClaimDaily: true,
+        includeClaimWeekly: true,
+        includeTabs: allowHomeTabsOnBack && depth === 0,
+        x: bx,
+        y: y + 410,
+      });
+    }
+  }
+
+  function attachTowerButtons(parentMsgId, depth, { includeReset = true, includeBack = true, allowHomeTabsOnBack = false, x = 880, y = 1480 } = {}) {
+    if (depth > 3) return;
+    let weight = 1;
+
+    // 1. Quay lai Ngay & Hop Dong Tuan (Edit tai cho)
+    if (includeBack && depth <= 2) {
+      const t = nextTag('nvbk');
+      const bId = `btn_${t}`;
+      const apiStat = `api_${t}_s`;
+      const msgEdit = `msg_${t}`;
+
+      gb.advBtn(bId, parentMsgId, btnCfg('Ngày & Hợp Đồng Tuần', '1', bId, '1', String(weight++), 'hide', 'user', 'su_quest_scroll'), { x: x - 160, y });
+      apiAction(gb, apiStat, `${t}_sres`, 'GET', `${BACKEND_BASE}/api/quest/status/{user_id}?tab=daily&username={user_displayName}&avatar={user_icon}`, '', { x: x - 160, y: y + 130 });
+      embedMsg(gb, msgEdit, {
+        title: `{${t}_sres.response.embed_title}`,
+        description: `{${t}_sres.response.message}`,
+        color: '#06b6d4',
+        editId: 'nv_board_msg',
+      }, { x: x - 160, y: y + 260 });
+      gb.chain([bId, apiStat, msgEdit]);
+
+      attachHomeButtons(msgEdit, depth + 1, {
+        includeClaimDaily: true,
+        includeClaimWeekly: true,
+        includeTabs: allowHomeTabsOnBack && depth === 0,
+        x: x - 160,
+        y: y + 410,
+      });
+    }
+
+    // 2. Hoi Luot Thap (POST reset -> success == 'true' ? GET tab=tower -> edit nv_board_msg : ephemeral reply)
+    if (includeReset && depth <= 2) {
+      const t = nextTag('nvrs');
+      const bId = `btn_${t}`;
+      const apiRst = `api_${t}_r`;
+      const cOkId = `cmp_${t}_ok`;
+      const apiStat = `api_${t}_s`;
+      const msgEdit = `msg_${t}`;
+      const msgErr = `msg_${t}_err`;
+
+      gb.advBtn(bId, parentMsgId, btnCfg('Hồi Lượt Tháp', '2', bId, '1', String(weight++), 'hide', 'user', 'tower_reset_card'), { x: x + 160, y });
+      apiAction(gb, apiRst, `${t}_rres`, 'POST', `${BACKEND_BASE}/api/quest/tower/reset`, '{"userId":"{user_id}","username":"{user_displayName}","avatarUrl":"{user_icon}"}', { x: x + 160, y: y + 130 });
+      const cmpOk = gb.cmp(cOkId, `{${t}_rres.response.success}`, 'true', 'equal_to', { ignoreCase: true }, { x: x + 160, y: y + 260 });
+      gb.chain([bId, apiRst, cmpOk.condId]);
+
+      apiAction(gb, apiStat, `${t}_sres`, 'GET', `${BACKEND_BASE}/api/quest/status/{user_id}?tab=tower&username={user_displayName}&avatar={user_icon}`, '', { x: x + 60, y: y + 400 });
+      gb.link(cmpOk.yes, apiStat);
+      embedMsg(gb, msgEdit, {
+        title: `{${t}_sres.response.embed_title}`,
+        description: `{${t}_rres.response.message}\n────────────────────────\n{${t}_sres.response.message}`,
+        color: '#f59e0b',
+        editId: 'nv_board_msg',
+      }, { x: x + 60, y: y + 530 });
+      gb.link(apiStat, msgEdit);
+      attachTowerButtons(msgEdit, Math.min(2, depth + 1), { includeReset: false, includeBack: true, allowHomeTabsOnBack: false, x: x + 60, y: y + 680 });
+
+      embedMsg(gb, msgErr, {
+        title: `${uidEm('tower_reset_card')} HỒI LƯỢT THÁP THẤT BẠI`,
+        description: `{${t}_rres.response.message}`,
+        color: '#ef4444',
+        ephemeral: true,
+      }, { x: x + 280, y: y + 400 });
+      gb.link(cmpOk.no, msgErr);
     }
   }
 
   // Direct slash /nhiemvu hanh_dong:team_tower
-  apiAction(gb, 'nv_api_team_tw_slash', 'nv_tts_res', 'GET', `${BACKEND_BASE}/api/team-tower/hub/{user_id}`, '', { x: 350, y: 580 });
+  apiAction(gb, 'nv_api_team_tw_slash', 'nv_tts_res', 'GET', `${BACKEND_BASE}/api/team-tower/hub/{user_id}?username={user_displayName}&avatar={user_icon}`, '', { x: 480, y: 580 });
   gb.link(brTeamTw, 'nv_api_team_tw_slash');
-  const nvTeamTwOk = attachUpdateAckBranch(gb, 'nvtt_s', 'nv_api_team_tw_slash', 'nv_tts_res', { editId: 'nv_board_msg', x: 350, y: 740 });
+  const nvTeamTwOk = attachUpdateAckBranch(gb, 'nvtt_s', 'nv_api_team_tw_slash', 'nv_tts_res', { editId: 'nv_board_msg', x: 480, y: 740 });
   const nvTeamTwMsg = embedMsg(gb, 'nv_tts_msg', {
     title: '{nv_tts_res.response.title}',
     description: '{nv_tts_res.response.description}',
     imageUrl: '{nv_tts_res.response.banner_image_url}',
     color: '#f59e0b',
     editId: 'nv_board_msg',
-  }, { x: 350, y: 920 });
+  }, { x: 480, y: 920 });
   gb.link(nvTeamTwOk, nvTeamTwMsg);
-  attachTeamTowerButtons(nvTeamTwMsg, 0, { x: 350, y: 1080 });
+  attachTeamTowerButtons(nvTeamTwMsg, 0, { allowHomeTabsOnBack: true, x: 480, y: 1080 });
 
   // Default combined board view (Hang Ngay + Hop Dong Tuan + buttons for Thap 1000 & Tam Thu Than Thap)
   apiAction(gb, 'nv_api_status', 'nv_res', 'GET', `${BACKEND_BASE}/api/quest/status/{user_id}?tab=daily&username={user_displayName}&avatar={user_icon}`, '', { x: 1100, y: 580 });
@@ -717,8 +878,8 @@ export function buildNhiemvuV22Command() {
   }, { x: 1100, y: 920 });
   gb.link(nvStatusOk, boardMsg);
 
-  function attachHomeButtons(parentMsgId, depth, { includeClaimDaily = true, includeClaimWeekly = true, x = 1100, y = 1080 } = {}) {
-    if (depth > 1) return;
+  function attachHomeButtons(parentMsgId, depth, { includeClaimDaily = true, includeClaimWeekly = true, includeTabs = true, x = 1100, y = 1080 } = {}) {
+    if (depth > 2) return;
     let weight = 1;
 
     if (includeClaimDaily) {
@@ -739,7 +900,7 @@ export function buildNhiemvuV22Command() {
         editId: 'nv_board_msg',
       }, { x: bx, y: y + 390 });
       gb.chain([bId, apiClaim, apiStat, msgEdit]);
-      attachHomeButtons(msgEdit, depth + 1, { includeClaimDaily: false, includeClaimWeekly, x: bx, y: y + 540 });
+      attachHomeButtons(msgEdit, depth + 1, { includeClaimDaily: false, includeClaimWeekly, includeTabs, x: bx, y: y + 540 });
     }
 
     if (includeClaimWeekly) {
@@ -760,11 +921,11 @@ export function buildNhiemvuV22Command() {
         editId: 'nv_board_msg',
       }, { x: bx, y: y + 390 });
       gb.chain([bId, apiClaim, apiStat, msgEdit]);
-      attachHomeButtons(msgEdit, depth + 1, { includeClaimDaily, includeClaimWeekly: false, x: bx, y: y + 540 });
+      attachHomeButtons(msgEdit, depth + 1, { includeClaimDaily, includeClaimWeekly: false, includeTabs, x: bx, y: y + 540 });
     }
 
     // Tab 3: Thap 1000 Tang (Solo Tower)
-    {
+    if (includeTabs) {
       const t = nextTag('nvtw');
       const bId = `btn_${t}`;
       const apiStat = `api_${t}_s`;
@@ -780,24 +941,11 @@ export function buildNhiemvuV22Command() {
         editId: 'nv_board_msg',
       }, { x: bx, y: y + 260 });
       gb.chain([bId, apiStat, msgEdit]);
-
-      // Inside Solo Tower 1000: Hồi Lượt Tháp + Về Bảng Nhiệm Vụ
-      if (depth === 0) {
-        const tr = nextTag('nvtr');
-        gb.advBtn(`btn_${tr}`, msgEdit, btnCfg('Hồi Lượt Tháp', '2', `btn_${tr}`, '1', '1', 'hide', 'user', 'tower_reset_card'), { x: bx - 80, y: y + 400 });
-        apiAction(gb, `api_${tr}`, `${tr}_rres`, 'POST', `${BACKEND_BASE}/api/quest/tower/reset`, '{"userId":"{user_id}","username":"{user_displayName}","avatarUrl":"{user_icon}"}', { x: bx - 80, y: y + 530 });
-        embedMsg(gb, `msg_${tr}`, {
-          title: `${uidEm('tower_reset_card')} HỒI LƯỢT THÁP THÍ LUYỆN 1000 TẦNG`,
-          description: `{${tr}_rres.response.message}`,
-          color: '#f59e0b',
-          ephemeral: true,
-        }, { x: bx - 80, y: y + 660 });
-        gb.chain([`btn_${tr}`, `api_${tr}`, `msg_${tr}`]);
-      }
+      attachTowerButtons(msgEdit, depth, { includeReset: true, includeBack: true, allowHomeTabsOnBack: false, x: bx, y: y + 400 });
     }
 
     // Tab 4: Tam Thu Than Thap
-    {
+    if (includeTabs) {
       const t = nextTag('nvteam');
       const bId = `btn_${t}`;
       const apiHub = `api_${t}_hub`;
@@ -805,7 +953,7 @@ export function buildNhiemvuV22Command() {
       const bx = x + 460;
 
       gb.advBtn(bId, parentMsgId, btnCfg('Tam Thú Thần Tháp', '4', bId, '1', String(weight++), 'hide', 'user', 'v22_tri_beast_tower_crest'), { x: bx, y });
-      apiAction(gb, apiHub, `${t}_res`, 'GET', `${BACKEND_BASE}/api/team-tower/hub/{user_id}`, '', { x: bx, y: y + 130 });
+      apiAction(gb, apiHub, `${t}_res`, 'GET', `${BACKEND_BASE}/api/team-tower/hub/{user_id}?username={user_displayName}&avatar={user_icon}`, '', { x: bx, y: y + 130 });
       embedMsg(gb, msgHub, {
         title: `{${t}_res.response.title}`,
         description: `{${t}_res.response.description}`,
@@ -814,13 +962,458 @@ export function buildNhiemvuV22Command() {
         editId: 'nv_board_msg',
       }, { x: bx, y: y + 260 });
       gb.chain([bId, apiHub, msgHub]);
-      attachTeamTowerButtons(msgHub, depth, { x: bx, y: y + 420 });
+      attachTeamTowerButtons(msgHub, depth, { allowHomeTabsOnBack: false, x: bx, y: y + 420 });
     }
   }
 
-  attachHomeButtons(boardMsg, 0, { includeClaimDaily: true, includeClaimWeekly: true, x: 1100, y: 1080 });
+  attachTowerButtons(nvTvMsg, 0, { includeReset: true, includeBack: true, allowHomeTabsOnBack: true, x: 0, y: 1080 });
+  attachHomeButtons(nvWvMsg, 2, { includeClaimDaily: false, includeClaimWeekly: true, includeTabs: true, x: 200, y: 1080 });
+  attachHomeButtons(boardMsg, 0, { includeClaimDaily: true, includeClaimWeekly: true, includeTabs: true, x: 1100, y: 1080 });
 
   return { name: 'nhiemvu', kind: 'slash', groupId: PROFILE_GROUP_ID, enabled: true, elements: gb.elements() };
+}
+
+// ============================================================================
+// Hardened Edge CDP Deployment (20s WS/HTTP timeout, 45s save poll, pre-backup, LZString verify)
+// ============================================================================
+function fetchJsonWithTimeout(url, timeoutMs = CDP_TIMEOUT_MS) {
+  return new Promise((resolve, reject) => {
+    const req = http.get(url, (res) => {
+      let data = '';
+      res.on('data', (chunk) => { data += chunk; });
+      res.on('end', () => {
+        if (res.statusCode && res.statusCode >= 400) {
+          reject(new Error(`HTTP ${res.statusCode} fetching ${url}`));
+          return;
+        }
+        try {
+          resolve(JSON.parse(data));
+        } catch (err) {
+          reject(new Error(`Invalid JSON from ${url}: ${err.message}`));
+        }
+      });
+    });
+    req.on('error', reject);
+    req.setTimeout(timeoutMs, () => {
+      req.destroy(new Error(`HTTP timeout fetching ${url} after ${timeoutMs}ms`));
+    });
+  });
+}
+
+async function cdpEval20s(expr, timeoutMs = CDP_TIMEOUT_MS) {
+  const targets = await fetchJsonWithTimeout(CDP_LIST_URL, timeoutMs);
+  const tab = targets.find((x) => x.type === 'page' && x.url && x.url.includes('dashboard.botghost.com'))
+    || targets.find((x) => x.type === 'page' && x.url && x.url.includes('botghost.com'));
+  if (!tab) throw new Error('No BotGhost tab found on Edge CDP 9222');
+
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(tab.webSocketDebuggerUrl);
+    let settled = false;
+    const finish = (fn, arg) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { ws.close(); } catch {}
+      fn(arg);
+    };
+
+    const timer = setTimeout(() => {
+      finish(reject, new Error(`CDP WebSocket timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+
+    ws.addEventListener('open', () => {
+      ws.send(JSON.stringify({ id: 998, method: 'Emulation.setFocusEmulationEnabled', params: { enabled: true } }));
+      ws.send(JSON.stringify({ id: 999, method: 'Page.bringToFront', params: {} }));
+      ws.send(JSON.stringify({
+        id: 1,
+        method: 'Runtime.evaluate',
+        params: { expression: expr, awaitPromise: true, returnByValue: true },
+      }));
+    });
+
+    ws.addEventListener('message', (ev) => {
+      const rawData = typeof ev.data === 'string' ? ev.data : ev.data.toString();
+      let msg;
+      try { msg = JSON.parse(rawData); } catch { return; }
+      if (msg.id === 1) {
+        if (msg.result?.exceptionDetails) {
+          finish(reject, new Error('CDP Exception: ' + JSON.stringify(msg.result.exceptionDetails)));
+        } else {
+          finish(resolve, msg.result?.result?.value);
+        }
+      }
+    });
+
+    ws.addEventListener('error', (err) => finish(reject, err));
+  });
+}
+
+async function ensureBuilderMounted20s() {
+  const probeExpr = `(() => {
+    const rootEl = document.getElementById('root') || document.body;
+    const rk = Object.keys(rootEl).find(k => k.startsWith('__reactContainer') || k.startsWith('__reactFiber'));
+    if (!rk) return { hasStore: false, hasCb: false, url: location.href };
+    const q = [rootEl[rk]], seen = new Set();
+    let store = null, cb = null;
+    while (q.length) {
+      const n = q.shift();
+      if (!n || seen.has(n)) continue;
+      seen.add(n);
+      if (!store && (n.memoizedProps?.store?.getState || n.stateNode?.getState)) store = n.memoizedProps?.store || n.stateNode;
+      if (!cb && n.stateNode && typeof n.stateNode.validateSave === 'function' && typeof n.stateNode.buildCommand === 'function') cb = n.stateNode;
+      if (store && cb) break;
+      if (n.child) q.push(n.child);
+      if (n.sibling) q.push(n.sibling);
+    }
+    return { hasStore: !!store, hasCb: !!cb, url: location.href };
+  })()`;
+
+  const check = await cdpEval20s(probeExpr, CDP_TIMEOUT_MS);
+  if (check?.hasStore && check?.hasCb) return check;
+
+  await cdpEval20s(`(async () => {
+    window.history.pushState({}, '', '/dashboard/customcommands');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    await new Promise(r => setTimeout(r, 1500));
+    for (let i = 0; i < 15; i++) {
+      const openBtn = [...document.querySelectorAll('button')].find(b => /Open builder|Start building|Build a new command|New Command/i.test(b.innerText || ''));
+      if (openBtn) {
+        openBtn.click();
+        return { clickedOpenBuilder: true };
+      }
+      await new Promise(r => setTimeout(r, 400));
+    }
+    return { clickedOpenBuilder: false, url: location.href };
+  })()`, CDP_TIMEOUT_MS);
+
+  await new Promise((r) => setTimeout(r, 2000));
+  const after = await cdpEval20s(probeExpr, CDP_TIMEOUT_MS);
+  if (!after?.hasStore || !after?.hasCb) {
+    throw new Error(`CommandBuilder not mounted on BotGhost tab: ${JSON.stringify(after)}`);
+  }
+  return after;
+}
+
+async function scanBotGhostInventory() {
+  const raw = await cdpEval20s(`(() => {
+    const rootEl = document.getElementById('root') || document.body;
+    const rk = Object.keys(rootEl).find(k => k.startsWith('__reactContainer') || k.startsWith('__reactFiber'));
+    if (!rk) throw new Error('React root container not found on BotGhost tab');
+    const q = [rootEl[rk]], seen = new Set();
+    let store = null;
+    while (q.length) {
+      const n = q.shift();
+      if (!n || seen.has(n)) continue;
+      seen.add(n);
+      if (n.memoizedProps?.store?.getState || n.stateNode?.getState) {
+        store = n.memoizedProps?.store || n.stateNode;
+        break;
+      }
+      if (n.child) q.push(n.child);
+      if (n.sibling) q.push(n.sibling);
+    }
+    if (!store) throw new Error('BotGhost Redux store not found');
+    const bot = store.getState().data.bot;
+    const normalizeList = (container, kind) => {
+      if (!container) return [];
+      const entries = Array.isArray(container)
+        ? container.map((item, idx) => [idx, item])
+        : Object.entries(container).map(([k, item]) => [Number.isNaN(Number(k)) ? k : Number(k), item]);
+      return entries
+        .filter(([, item]) => item && typeof item === 'object' && item.compressed_tree)
+        .map(([index, item]) => ({
+          kind,
+          index,
+          id: item.id || null,
+          int_id: item.int_id || null,
+          name: item.name || item.title || String(index),
+          groupId: item.groupId || null,
+          enabled: item.enabled !== false,
+          compressed_tree: item.compressed_tree,
+        }));
+    };
+    return JSON.stringify({
+      exportedAt: new Date().toISOString(),
+      botId: bot.id || null,
+      botName: bot.name || null,
+      last_save: bot.last_save || null,
+      slash: normalizeList(bot.commands?.slash?.commands, 'slash'),
+      custom: normalizeList(bot.commands?.custom_commands?.commands, 'custom'),
+      event: normalizeList(bot.commands?.custom_events?.events, 'event'),
+    });
+  })()`, CDP_TIMEOUT_MS);
+
+  return JSON.parse(raw);
+}
+
+function resolveNodeOptionsFromInventory(elements, inventory) {
+  const actMap = {
+    wait_action: { title: 'Wait before running another action', description: 'Wait before running another action', isActionBlock: true },
+    set_unique_variable: { title: 'Set a unique variable', description: 'Set a unique variable', isActionBlock: true },
+    advanced_message: { title: 'Send or Edit a Message', description: 'Send or edit a message', isActionBlock: false },
+    api_action: { title: 'Send an API Request', description: 'Send an API Request', isActionBlock: true },
+    modal: { title: 'Show a Modal', description: 'Show a modal to the user', isActionBlock: false },
+    role_add: { title: 'Add Roles', description: 'Adds one or more roles to a user', isActionBlock: false },
+    role_remove: { title: 'Remove Roles', description: 'Removes one or more roles from a user', isActionBlock: false },
+    loop: { title: 'Run a Loop', description: 'Run blocks again and again: a set number of times, for each item or member, or while something is true', isActionBlock: false },
+  };
+  const condMap = {
+    comparison: { title: 'Compare values', description: 'Compare two values', isActionBlock: false },
+  };
+  const optMap = {
+    string: { title: 'Text', description: 'A text option', isActionBlock: false },
+    int: { title: 'Number', description: 'A number option', isActionBlock: false },
+    user: { title: 'User', description: 'Select a member from the server', isActionBlock: false },
+    channel: { title: 'Channel', description: 'Select a channel from the server', isActionBlock: false },
+    role: { title: 'Role', description: 'Select a role from the server', isActionBlock: false },
+    boolean: { title: 'Choice', description: 'A True or False option', isActionBlock: false },
+    attachment: { title: 'Attachment', description: 'An attachment option', isActionBlock: false },
+  };
+  let liveErrOpts = { title: 'Error Handler', description: 'Handle errors that occur during the command execution' };
+
+  for (const item of [...(inventory.slash || []), ...(inventory.event || []), ...(inventory.custom || [])]) {
+    const raw = LZString.decompressFromBase64(item.compressed_tree);
+    if (!raw) continue;
+    let els;
+    try { els = JSON.parse(raw); } catch { continue; }
+    for (const el of els) {
+      if (el.type === 'error' && el.data?.node_options?.title) liveErrOpts = el.data.node_options;
+      if (el.type === 'action' && el.data?.data?.type && el.data?.node_options?.title) {
+        const t = el.data.data.type;
+        actMap[`${t}:${el.data.node_options.title}`] = el.data.node_options;
+        if (!actMap[t] || el.data.node_options.title !== 'Delete Variable') actMap[t] = el.data.node_options;
+      }
+      if (el.type === 'condition' && el.data?.data?.condition_type && el.data?.node_options?.title) {
+        condMap[el.data.data.condition_type] = el.data.node_options;
+      }
+      if (el.type === 'option' && el.data?.data?.type && el.data?.node_options?.title) {
+        optMap[el.data.data.type] = el.data.node_options;
+      }
+    }
+  }
+
+  const missingOpts = [];
+  const resolvedEls = elements.map((el) => {
+    const copy = JSON.parse(JSON.stringify(el));
+    if (copy.data?.node_options?.__LIVE_ERR__) {
+      copy.data.node_options = JSON.parse(JSON.stringify(liveErrOpts));
+    } else if (copy.data?.node_options?.__ACT_OPT__) {
+      const k = copy.data.node_options.__ACT_OPT__;
+      if (!actMap[k]) missingOpts.push(`act:${k}`);
+      else copy.data.node_options = JSON.parse(JSON.stringify(actMap[k]));
+    } else if (copy.data?.node_options?.__COND_OPT__) {
+      const k = copy.data.node_options.__COND_OPT__;
+      if (!condMap[k]) missingOpts.push(`cond:${k}`);
+      else copy.data.node_options = JSON.parse(JSON.stringify(condMap[k]));
+    } else if (copy.data?.node_options?.__OPT_TYPE__) {
+      const t = copy.data.node_options.__OPT_TYPE__;
+      if (!optMap[t]) missingOpts.push(`opt:${t}`);
+      else copy.data.node_options = JSON.parse(JSON.stringify(optMap[t]));
+    }
+    return copy;
+  });
+  if (missingOpts.length) {
+    throw new Error(`Missing node_options during live resolution: ${missingOpts.join(', ')}`);
+  }
+  return resolvedEls;
+}
+
+async function deployCommandViaHardenedCDP({ groupId = GA_GROUP_ID, name, elements, inventory }) {
+  const resolvedEls = resolveNodeOptionsFromInventory(elements, inventory);
+  const payloadJson = JSON.stringify({ kind: 'slash', name, groupId, elements: resolvedEls });
+
+  const browserFn = async function (payloadStr) {
+    const cfg = JSON.parse(payloadStr);
+    const rootEl = document.getElementById('root') || document.body;
+    const rk = Object.keys(rootEl).find(k => k.startsWith('__reactContainer') || k.startsWith('__reactFiber'));
+    const findInFiber = (pred) => {
+      const q = [rootEl[rk]], seen = new Set();
+      while (q.length) {
+        const n = q.shift();
+        if (!n || seen.has(n)) continue;
+        seen.add(n);
+        const r = pred(n);
+        if (r) return r;
+        if (n.child) q.push(n.child);
+        if (n.sibling) q.push(n.sibling);
+      }
+      return null;
+    };
+
+    const store = findInFiber(n => n.memoizedProps?.store?.getState ? n.memoizedProps.store : (n.stateNode?.getState ? n.stateNode : null));
+    const cb = findInFiber(n => n.stateNode && typeof n.stateNode.validateSave === 'function' && typeof n.stateNode.buildCommand === 'function' ? n.stateNode : null);
+    if (!store || !cb) return { ok: false, error: 'Missing store or CommandBuilder instance', url: location.href };
+
+    const st0 = store.getState();
+    const list = st0.data.bot.commands.slash?.commands || [];
+    let targetIdx = null;
+    if (Array.isArray(list)) {
+      const found = list.findIndex(x => x && x.name === cfg.name);
+      targetIdx = found >= 0 ? found : null;
+    } else if (list && typeof list === 'object') {
+      const foundEntry = Object.entries(list).find(([, x]) => x && x.name === cfg.name);
+      if (foundEntry) {
+        const [k] = foundEntry;
+        targetIdx = Number.isNaN(Number(k)) ? k : Number(k);
+      }
+    }
+
+    cb.props.setBuilderMode({
+      mode: 'command',
+      components: { Guild: true, Channel: true, User: true, Member: true, Interaction: true },
+    });
+    cb.props.setBuilderIndex(targetIdx);
+    store.dispatch({ type: 'SET_GROUP_ID', payload: cfg.groupId ?? null });
+    cb.props.setSelected(null);
+    cb.props.setElements(cfg.elements);
+    await new Promise(r => setTimeout(r, 350));
+
+    const fitBtn = document.querySelector('.react-flow__controls-fitview');
+    if (fitBtn) fitBtn.click();
+    await new Promise(r => setTimeout(r, 150));
+
+    const firstTestNode = cfg.elements.find(e => e.type === 'action' || e.type === 'condition');
+    if (firstTestNode) {
+      cb.props.setSelected(String(firstTestNode.id));
+      await new Promise(r => setTimeout(r, 80));
+      cb.props.setSelected(null);
+      await new Promise(r => setTimeout(r, 80));
+    }
+
+    const probBtn = [...document.querySelectorAll('button')].find(b => /Problems|No problems/i.test(b.innerText || ''));
+    const probText = probBtn ? probBtn.innerText.trim().replace(/\s+/g, ' ') : null;
+    const canSave = cb.validateSave();
+
+    if (!canSave || !probText || !/No problems/i.test(probText) || /Problems\s+[1-9]/.test(probText)) {
+      if (probBtn && /Problems\s+[1-9]/.test(probText || '')) probBtn.click();
+      await new Promise(r => setTimeout(r, 200));
+      const stBad = store.getState();
+      const invalidNodes = (stBad.builder.elements || [])
+        .filter(e => e.data?.data && e.data.data.validated === false)
+        .map(e => ({ id: e.id, type: e.data.data.type }));
+      return { ok: false, blocked: true, canSave, probText, invalidNodes, name: cfg.name };
+    }
+
+    const beforeSave = store.getState().data.bot.last_save;
+    const saveBtnRe = /^Save Command$/i;
+    let saveBtn = null;
+    for (let w = 0; w < 15; w++) {
+      saveBtn = [...document.querySelectorAll('button')].find(b => saveBtnRe.test((b.innerText || '').trim()));
+      if (saveBtn) break;
+      await new Promise(r => setTimeout(r, 200));
+    }
+    if (saveBtn) {
+      await new Promise(r => setTimeout(r, 250));
+      saveBtn.click();
+    } else if (typeof cb.save === 'function') {
+      await cb.save();
+    } else {
+      return { ok: false, error: 'Save button not found', name: cfg.name, canSave, probText };
+    }
+
+    const findSaveErrorToast = () => {
+      const nodes = [...document.querySelectorAll('[role="alert"], [role="dialog"], .Toastify__toast, [class*="toast"], [class*="alert"], [class*="notification"]')];
+      for (const el of nodes) {
+        const txt = (el.innerText || '').trim();
+        if (/save\s*failed|failed\s*to\s*save|unauthorized|forbidden|permission\s*denied|error\s*saving|someone\s*saved\s*this\s*bot/i.test(txt)) {
+          return txt.slice(0, 300);
+        }
+      }
+      return null;
+    };
+
+    for (let i = 0; i < 140; i++) {
+      await new Promise(r => setTimeout(r, 250));
+      const errToast = findSaveErrorToast();
+      if (errToast) {
+        return {
+          ok: false,
+          saveFailed: true,
+          toastText: errToast,
+          name: cfg.name,
+          probText,
+          canSave,
+          beforeSave,
+          afterSave: store.getState().data.bot.last_save,
+        };
+      }
+      const st = store.getState();
+      if (i === 48 && st.data.bot.last_save === beforeSave) {
+        if (typeof cb.save === 'function') {
+          try { cb.save(); } catch {}
+        } else {
+          const retryBtn = [...document.querySelectorAll('button')].find(b => saveBtnRe.test((b.innerText || '').trim()) && !b.disabled);
+          if (retryBtn) retryBtn.click();
+        }
+      }
+      if (st.data.bot.last_save !== beforeSave) {
+        let saveRequired = st.builder.builderSaveRequired ?? st.builder.saveRequired ?? false;
+        for (let settle = 0; settle < 8 && saveRequired !== false; settle++) {
+          await new Promise(r => setTimeout(r, 250));
+          const stSettle = store.getState();
+          saveRequired = stSettle.builder.builderSaveRequired ?? stSettle.builder.saveRequired ?? false;
+        }
+        const stDone = store.getState();
+        const postProbBtn = [...document.querySelectorAll('button')].find(b => /Problems|No problems/i.test(b.innerText || ''));
+        const postProbText = postProbBtn ? postProbBtn.innerText.trim().replace(/\s+/g, ' ') : probText;
+        const postList = stDone.data.bot.commands.slash?.commands || [];
+        const saved = Array.isArray(postList)
+          ? postList.find(x => x && x.name === cfg.name)
+          : Object.values(postList || {}).find(x => x && x.name === cfg.name);
+        return {
+          ok: Boolean(saved?.compressed_tree) && (stDone.builder.builderSaveRequired ?? stDone.builder.saveRequired ?? false) === false,
+          name: cfg.name,
+          probText: postProbText,
+          canSave: cb.validateSave(),
+          builderSaveRequired: stDone.builder.builderSaveRequired ?? stDone.builder.saveRequired ?? false,
+          beforeSave,
+          afterSave: stDone.data.bot.last_save,
+          compressed_tree: saved?.compressed_tree || null,
+          inputCount: cfg.elements.length,
+        };
+      }
+    }
+
+    const stEnd = store.getState();
+    return {
+      ok: false,
+      timeout: true,
+      name: cfg.name,
+      probText,
+      canSave,
+      beforeSave,
+      afterSave: stEnd.data.bot.last_save,
+      builderSaveRequired: stEnd.builder.builderSaveRequired ?? stEnd.builder.saveRequired ?? null,
+    };
+  };
+
+  const expr = `(${browserFn.toString()})(${JSON.stringify(payloadJson)})`;
+  const res = await cdpEval20s(expr, CDP_SAVE_TIMEOUT_MS);
+  if (!res?.ok || !res.compressed_tree) {
+    throw new Error(`CDP save verification failed for /${name}: ${JSON.stringify({ ...res, compressed_tree: Boolean(res?.compressed_tree) })}`);
+  }
+  if (res.canSave !== true || res.builderSaveRequired !== false || !/No problems/i.test(res.probText || '')) {
+    throw new Error(`UI post-save assertion failed for /${name}: ${JSON.stringify({ canSave: res.canSave, builderSaveRequired: res.builderSaveRequired, probText: res.probText })}`);
+  }
+
+  const decompressedJson = LZString.decompressFromBase64(res.compressed_tree);
+  if (!decompressedJson) {
+    throw new Error(`Post-save LZString decompress failed for /${name}`);
+  }
+  const decompressedEls = JSON.parse(decompressedJson);
+  const { els: verifiedEls } = assertStrictBotGhostGraph(decompressedEls, `saved:/${name}`);
+
+  return {
+    ok: true,
+    name: res.name,
+    probText: res.probText,
+    canSave: res.canSave,
+    builderSaveRequired: res.builderSaveRequired,
+    beforeSave: res.beforeSave,
+    afterSave: res.afterSave,
+    inputCount: res.inputCount,
+    decompressedCount: verifiedEls.length,
+  };
 }
 
 function assertStrictBotGhostGraph(cmd, label) {
@@ -880,6 +1473,18 @@ async function main() {
   };
 
   const targets = only === 'all' ? Object.keys(builders) : only.split(',').map((s) => s.trim()).filter(Boolean);
+  let preInventory = null;
+  if (!dryRun) {
+    await ensureBuilderMounted20s();
+    preInventory = await scanBotGhostInventory();
+    const backupPath = path.resolve(process.cwd(), BACKUP_REL_PATH);
+    if (!fs.existsSync(backupPath) || process.argv.includes('--refresh-backup')) {
+      fs.mkdirSync(path.dirname(backupPath), { recursive: true });
+      fs.writeFileSync(backupPath, JSON.stringify(preInventory, null, 2), 'utf8');
+      console.log(`[v2.2 backup] Saved pre-deploy compressed_tree backup to ${backupPath}`);
+    }
+  }
+
   for (const key of targets) {
     const fn = builders[key];
     if (!fn) throw new Error(`Unknown --only target: ${key}`);
@@ -888,12 +1493,12 @@ async function main() {
     console.log(`[v2.2 ${key}] Validated ${els.length} elements cleanly (compressed ${(comp.length / 1024).toFixed(1)} KB, dryRun=${dryRun}).`);
 
     if (!dryRun) {
-      const res = await deployViaCDP({
+      await ensureBuilderMounted20s();
+      const res = await deployCommandViaHardenedCDP({
         groupId: cmd.groupId || GA_GROUP_ID,
-        mode: 'command',
         name: cmd.name,
         elements: els,
-        enabled: true,
+        inventory: preInventory,
       });
       console.log(`[DEPLOY /${cmd.name} RESULT]`, res);
       if (!res?.ok) process.exit(1);

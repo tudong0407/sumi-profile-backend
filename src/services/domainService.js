@@ -395,6 +395,37 @@ export async function unequipDomainEntity(userId, rawSlot = 'all') {
   }));
 }
 
+async function getUserTowerDomainIds(cleanId) {
+  try {
+    const tbl = supabase.from('user_team_tower');
+    if (!tbl) return new Set();
+    const { data, error } = await tbl
+      .select('domain_id, sense_id, realm_id')
+      .eq('user_id', cleanId)
+      .maybeSingle();
+    if (error) {
+      const code = String(error.code || '').trim().toUpperCase();
+      const msg = String(error.message || '');
+      if (code === '42P01' || code === 'PGRST205' || /relation .* does not exist|could not find the table/i.test(msg)) {
+        return new Set();
+      }
+      throw new Error(`Tower lock query failed: ${error.message}`);
+    }
+    const set = new Set();
+    if (data?.domain_id) set.add(String(data.domain_id));
+    if (data?.sense_id) set.add(String(data.sense_id));
+    if (data?.realm_id) set.add(String(data.realm_id));
+    return set;
+  } catch (err) {
+    const code = String(err?.code || '').trim().toUpperCase();
+    const msg = String(err?.message || '');
+    if (code === '42P01' || code === 'PGRST205' || /relation .* does not exist|could not find the table|missing .* table|unknown .* table/i.test(msg)) {
+      return new Set();
+    }
+    throw err;
+  }
+}
+
 export async function dismantleDomainEntity(userId, rawTarget) {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID tu sĩ không hợp lệ.' };
@@ -411,9 +442,10 @@ export async function dismantleDomainEntity(userId, rawTarget) {
   if (isBatchKeyword || (commaTokens && commaTokens.length > 0)) {
     return withDomainLock(cleanId, async () => {
       const { user } = await ensureUserInitialized(cleanId);
-      const [{ data: rows }, busyExp] = await Promise.all([
+      const [{ data: rows }, busyExp, towerDomainIds] = await Promise.all([
         supabase.from('user_domains').select('*').eq('user_id', cleanId),
         getUserBusyExplorationAssets(cleanId),
+        getUserTowerDomainIds(cleanId),
       ]);
 
       const getMeta = (row) => (row.entity_kind === 'domain'
@@ -448,6 +480,12 @@ export async function dismantleDomainEntity(userId, rawTarget) {
         if (isProtected(row, meta)) continue;
         const qty = Math.max(1, Number(row.quantity || 1));
         const isBusy = Boolean(busyExp?.isExploring && busyExp.busyDomainIds.has(row.entity_id));
+        const isTowerDomain = towerDomainIds.has(String(row.entity_id));
+        const keepOnePatch = {
+          quantity: 1,
+          ...(Number(row.non_gacha_qty || 0) > 1 ? { non_gacha_qty: 1 } : {}),
+          updated_at: nowIso,
+        };
 
         if (qLower === 'all_dup') {
           if (qty <= 1) continue;
@@ -456,14 +494,14 @@ export async function dismantleDomainEntity(userId, rawTarget) {
           totalUnits += count;
           totalRefund += lt;
           labels.push(`${count}× ${meta.name}`);
-          ops.push(supabase.from('user_domains').update({ quantity: 1, updated_at: nowIso }).eq('id', row.id));
+          ops.push(supabase.from('user_domains').update(keepOnePatch).eq('id', row.id));
           continue;
         }
 
         if (targetRarity && meta.rarity_key !== targetRarity) continue;
         if (wantedKeys && !wantedKeys.has(row.entity_id)) continue;
 
-        const keepOne = Boolean(row.is_equipped || isBusy);
+        const keepOne = Boolean(row.is_equipped || isBusy || isTowerDomain);
         const count = keepOne ? (qty - 1) : qty;
         if (count <= 0) continue;
 
@@ -472,7 +510,7 @@ export async function dismantleDomainEntity(userId, rawTarget) {
         totalRefund += lt;
         labels.push(`${count}× ${meta.name}`);
         if (keepOne) {
-          ops.push(supabase.from('user_domains').update({ quantity: 1, updated_at: nowIso }).eq('id', row.id));
+          ops.push(supabase.from('user_domains').update(keepOnePatch).eq('id', row.id));
         } else {
           ops.push(supabase.from('user_domains').delete().eq('id', row.id));
           if (row.entity_kind === 'domain') deletedDomainIds.push(row.entity_id);
@@ -486,7 +524,7 @@ export async function dismantleDomainEntity(userId, rawTarget) {
           success: false,
           status: 400,
           error: 'NOTHING_TO_DISMANTLE',
-          message: `${uiEm('ui_warn')} Không có Linh Vực / Thần Thức / Thần Cảnh hợp lệ để phân giải *(đã khóa bảo vệ món đang dùng, đang khám phá, và Thần Thoại / Độc Nhất)*.`,
+          message: `${uiEm('ui_warn')} Không có Linh Vực / Thần Thức / Thần Cảnh hợp lệ để phân giải *(đã khóa bảo vệ món đang dùng, khóa Tam Thú Thần Tháp, đang khám phá, và Thần Thoại / Độc Nhất)*.`,
         };
       }
 
@@ -556,26 +594,44 @@ export async function dismantleDomainEntity(userId, rawTarget) {
     if (!row) {
       return { success: false, status: 404, error: 'NOT_OWNED', message: `Bạn chưa sở hữu **${resolved.meta.name}**.` };
     }
-    if (row.is_equipped && row.quantity <= 1) {
-      return { success: false, status: 400, error: 'EQUIPPED_PROTECTED', message: `Vui lòng tháo **${resolved.meta.name}** ra trước khi phân giải bản cuối cùng.` };
-    }
-    const busyExp = await getUserBusyExplorationAssets(cleanId);
+    const qty = Math.max(1, Number(row.quantity || 1));
+    const [busyExp, towerDomainIds] = await Promise.all([
+      getUserBusyExplorationAssets(cleanId),
+      getUserTowerDomainIds(cleanId),
+    ]);
     const isBusy = Boolean(busyExp?.isExploring && busyExp.busyDomainIds.has(resolved.meta.id));
-    if (isBusy && row.quantity <= 1) {
+    const isTowerDomain = towerDomainIds.has(String(resolved.meta.id));
+    if (isBusy && qty <= 1) {
       return { success: false, status: 400, error: 'DOMAIN_BUSY_EXPLORING', message: `${uiEm('ui_compass_dir')} **${resolved.meta.name}** đang được trang bị trong chuyến Khám Phá (\`/explorer\`) — không thể phân giải lúc này!` };
     }
+    if (isTowerDomain && qty <= 1) {
+      return { success: false, status: 400, error: 'DOMAIN_LOCKED_TEAM_TOWER', message: `${uiEm('ui_lock')} **${resolved.meta.name}** đang khóa trong đội hình **Tam Thú Thần Tháp** (\`/nhiemvu\`) — không thể phân giải lúc này! Hãy tháo khỏi đội hình Tháp trước.` };
+    }
+    if (row.is_equipped && qty <= 1) {
+      return { success: false, status: 400, error: 'EQUIPPED_PROTECTED', message: `Vui lòng tháo **${resolved.meta.name}** ra trước khi phân giải bản cuối cùng.` };
+    }
 
-    const keepOne = Boolean(row.is_equipped || isBusy);
-    const dismantleCount = keepOne ? (row.quantity - 1) : row.quantity;
+    const keepOne = Boolean(row.is_equipped || isBusy || isTowerDomain);
+    const dismantleCount = keepOne ? (qty - 1) : qty;
     if (dismantleCount <= 0) {
-      return { success: false, status: 400, error: isBusy ? 'DOMAIN_BUSY_EXPLORING' : 'EQUIPPED_PROTECTED', message: `Không thể phân giải bản cuối cùng của **${resolved.meta.name}**.` };
+      return {
+        success: false,
+        status: 400,
+        error: isBusy ? 'DOMAIN_BUSY_EXPLORING' : isTowerDomain ? 'DOMAIN_LOCKED_TEAM_TOWER' : 'EQUIPPED_PROTECTED',
+        message: `Không thể phân giải bản cuối cùng của **${resolved.meta.name}**.`,
+      };
     }
     const perUnitLt = DOMAIN_DISMANTLE_VALUES[resolved.meta.rarity_key] || 6;
     const refundLt = dismantleCount * perUnitLt;
     const nowIso = new Date().toISOString();
+    const keepOnePatch = {
+      quantity: 1,
+      ...(Number(row.non_gacha_qty || 0) > 1 ? { non_gacha_qty: 1 } : {}),
+      updated_at: nowIso,
+    };
 
     const domWriteRes = await (keepOne
-      ? supabase.from('user_domains').update({ quantity: 1, updated_at: nowIso }).eq('id', row.id)
+      ? supabase.from('user_domains').update(keepOnePatch).eq('id', row.id)
       : supabase.from('user_domains').delete().eq('id', row.id));
     if (domWriteRes?.error) {
       return { success: false, status: 500, error: 'DISMANTLE_DOMAIN_FAILED', message: 'Lỗi cập nhật kho Linh Vực khi phân giải.' };
@@ -586,7 +642,12 @@ export async function dismantleDomainEntity(userId, rawTarget) {
       : { ok: true, newBalance: Number(user?.linh_thach || 0) };
     if (!ltRes.ok) {
       if (keepOne) {
-        await supabase.from('user_domains').update({ quantity: row.quantity, updated_at: nowIso }).eq('id', row.id).catch(() => {});
+        const restorePatch = {
+          quantity: row.quantity,
+          ...(Number(row.non_gacha_qty || 0) > 1 ? { non_gacha_qty: Number(row.non_gacha_qty) } : {}),
+          updated_at: nowIso,
+        };
+        await supabase.from('user_domains').update(restorePatch).eq('id', row.id).catch(() => {});
       } else {
         const { id, ...restoreRow } = row;
         await supabase.from('user_domains').insert(restoreRow).catch(() => {});

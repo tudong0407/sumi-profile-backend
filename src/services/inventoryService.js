@@ -1084,12 +1084,16 @@ function findDomainEntityMatch(rawQuery) {
   if (DIVINE_SENSE_BY_ID[q]) return DIVINE_SENSE_BY_ID[q];
   if (DIVINE_REALM_BY_ID[q]) return DIVINE_REALM_BY_ID[q];
   const normQ = normalizeTargetText(q);
+  const foldQ = foldViText(q);
   const all = [
     ...Object.values(DOMAIN_BY_ID),
     ...Object.values(DIVINE_SENSE_BY_ID),
     ...Object.values(DIVINE_REALM_BY_ID),
   ];
-  return all.find((x) => x.id.toLowerCase() === normQ || normalizeTargetText(x.name) === normQ) || null;
+  return all.find((x) =>
+    x.id.toLowerCase() === normQ
+    || normalizeTargetText(x.name) === normQ
+    || foldViText(x.name) === foldQ) || null;
 }
 
 function findCatalogRoleId(rawQuery) {
@@ -1122,6 +1126,7 @@ export async function equipTarget(userId, payload = {}) {
 
   const emojiNormalized = normalizeEmojiAwareQuery(rawTargetId);
   const normEmoji = normalizeTargetText(emojiNormalized);
+  const foldedCompact = foldViText(emojiNormalized).replace(/\s+/g, '');
   let targetId = (!category || category === 'role' || category === 'title') ? rawTargetId : emojiNormalized;
 
   const { user } = await ensureUserInitializedWithClient(supabase, cleanId);
@@ -1174,7 +1179,22 @@ export async function equipTarget(userId, payload = {}) {
       const { usePetBondCard } = await import('./petBondService.js');
       return { ...(await usePetBondCard(cleanId, payload.quantity || 1)), category: 'consumable' };
     }
-    if (emojiNormalized === 'unique_forge_reset_card' || normEmoji.includes('thetaytrandungluyen') || normEmoji.includes('taytrandungluyen')) {
+    if (
+      emojiNormalized === 'unique_forge_reset_card'
+      || normEmoji.includes('thetaytrandungluyen')
+      || normEmoji.includes('taytrandungluyen')
+      || foldedCompact.includes('thetaytrandungluyen')
+      || foldedCompact.includes('taytrandungluyen')
+    ) {
+      if (Number(payload?.quantity || 1) > 1) {
+        return {
+          success: false,
+          status: 400,
+          error: 'SINGLE_USE_ONLY',
+          category: 'consumable',
+          message: 'Vật phẩm `unique_forge_reset_card` chỉ hỗ trợ dùng từng cái một (`so_luong: 1`).',
+        };
+      }
       const { useUniqueForgeResetCard } = await import('./uniqueForgeService.js');
       const clientForForge = payload.supabase !== undefined ? payload.supabase : (supabase !== _supabase ? supabase : undefined);
       const forgeOpts = {
@@ -1232,7 +1252,22 @@ export async function equipTarget(userId, payload = {}) {
       const { usePetBondCard } = await import('./petBondService.js');
       return { ...(await usePetBondCard(cleanId, payload.quantity || 1)), category: 'consumable' };
     }
-    if (emojiNormalized === 'unique_forge_reset_card') {
+    if (
+      emojiNormalized === 'unique_forge_reset_card'
+      || normEmoji.includes('thetaytrandungluyen')
+      || normEmoji.includes('taytrandungluyen')
+      || foldedCompact.includes('thetaytrandungluyen')
+      || foldedCompact.includes('taytrandungluyen')
+    ) {
+      if (Number(payload?.quantity || 1) > 1) {
+        return {
+          success: false,
+          status: 400,
+          error: 'SINGLE_USE_ONLY',
+          category: 'consumable',
+          message: 'Vật phẩm `unique_forge_reset_card` chỉ hỗ trợ dùng từng cái một (`so_luong: 1`).',
+        };
+      }
       const { useUniqueForgeResetCard } = await import('./uniqueForgeService.js');
       const clientForForge = payload.supabase !== undefined ? payload.supabase : (supabase !== _supabase ? supabase : undefined);
       const forgeOpts = {
@@ -2401,6 +2436,16 @@ export async function dismantleTarget(userId, payload = {}) {
         }
 
         if (matchedPets.length === 0) {
+          if (
+            category === ''
+            && !isAllDup
+            && !Object.prototype.hasOwnProperty.call(batchRarityMap, normTarget)
+            && rawTarget.includes(',')
+            && rawTarget.split(',').some((t) => findDomainEntityMatch(normalizeEmojiAwareQuery(t.trim())))
+          ) {
+            const domRes = await dismantleDomainEntity(cleanId, rawTarget);
+            return { remove_role_id: '', remove_role_csv: '', ...domRes };
+          }
           return {
             success: false,
             status: 404,
@@ -2615,6 +2660,14 @@ export async function dismantleTarget(userId, payload = {}) {
           linh_thach_fmt: newBalance.toLocaleString('vi-VN'),
           message: `${em('su_pet_paw')} Đã giải phóng / phân rã **${copiesToDismantle > 1 ? `${copiesToDismantle}× ` : ''}${matchedPet.pet_name}**${isBaseProtected ? ' *(giữ lại 1 bản chính đang dùng)*' : ''}!\n${quoteLine}\n• Số dư hiện tại: **${newBalance.toLocaleString('vi-VN')} Linh Thạch**`,
         };
+      }
+    }
+
+    if (category === '') {
+      const matchedDom = findDomainEntityMatch(resolvedSingle) || findDomainEntityMatch(rawTarget);
+      if (matchedDom) {
+        const domRes = await dismantleDomainEntity(cleanId, matchedDom.id);
+        return { remove_role_id: '', remove_role_csv: '', ...domRes };
       }
     }
 

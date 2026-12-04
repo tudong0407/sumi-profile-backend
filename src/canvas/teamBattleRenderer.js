@@ -207,7 +207,7 @@ async function drawFighterStrip(ctx, unit, x, y, w, h, sideColor) {
   drawRoundRect(ctx, spX, spY, spriteBox, spriteBox, 16);
   ctx.fillStyle = 'rgba(15, 11, 28, 0.9)';
   ctx.fill();
-  if (meta.isEvolved || meta.petType === 'cuu_vi_hong_ho') {
+  if (meta.isEvolved || meta.isHonNguyen || meta.petType === 'cuu_vi_hong_ho') {
     drawElementalPetBorderFX(ctx, spX, spY, spriteBox, spriteBox, 16, meta.element, {
       allowShadowBlur: false,
       lineWidth: 2.2,
@@ -399,7 +399,7 @@ async function drawSoloFighterPanel(ctx, unit, x, y, w, h, sideColor) {
   ctx.strokeStyle = sideColor;
   ctx.lineWidth = 2;
   ctx.stroke();
-  if (meta.isEvolved || meta.petType === 'cuu_vi_hong_ho') {
+  if (meta.isEvolved || meta.isHonNguyen || meta.petType === 'cuu_vi_hong_ho') {
     drawElementalPetBorderFX(ctx, imgX - 6, imgY - 6, imgSize + 12, imgSize + 12, 24, meta.element, {
       allowShadowBlur: false,
       lineWidth: 2.6,

@@ -28,6 +28,7 @@ import {
   SHOP_PET_PRICES,
   SHOP_EQUIPMENT_PRICES,
   PUBLIC_BASE_URL,
+  publicAssetUrl,
   FUYUMI_USER_ID,
   getCosmeticBuffByRarity,
   ALL_PET_EVOLUTIONS,
@@ -109,8 +110,11 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
   let matchedLvlRole = LEVEL_ROLE_MILESTONES.find((m) => m.roleId === cleanMention);
   let matchedCons = ALL_CONSUMABLES.find((c) => c.item_id.toLowerCase() === qLower);
   let matchedRing = MARRY_RINGS.find((r) => r.item_id.toLowerCase() === qLower);
-  let matchedBg = BACKGROUND_CATALOG.find((b) => b.bg_id.toLowerCase() === qLower);
-  const visibleFrames = AVATAR_FRAMES.filter((f) => f.pet_type !== 'cuu_vi_hong_ho' || isFuyumi);
+  const visibleBgs = BACKGROUND_CATALOG.filter(
+    (b) => (b.pet_type !== 'cuu_vi_hong_ho' && !b.is_exclusive_fuyumi && !String(b.bg_id || '').includes('cuu_vi_hong_ho')) || isFuyumi,
+  );
+  let matchedBg = visibleBgs.find((b) => b.bg_id.toLowerCase() === qLower);
+  const visibleFrames = AVATAR_FRAMES.filter((f) => (!f.is_exclusive_fuyumi && f.pet_type !== 'cuu_vi_hong_ho') || isFuyumi);
   let matchedFrame = visibleFrames.find((f) => f.frame_id.toLowerCase() === qLower || `frame_${f.frame_id}`.toLowerCase() === qLower);
   let matchedStone = STONE_SPECIES.find((s) => s.stone_id.toLowerCase() === qLower);
   let matchedRecipe = ALCHEMY_RECIPES.find((r) => r.id.toLowerCase() === qLower);
@@ -196,10 +200,10 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
     matchedRing = MARRY_RINGS.find((r) => normText(r.name).includes(qNorm));
   }
   if (!hasExactMatch()) {
-    matchedBg = BACKGROUND_CATALOG.find((b) => normText(b.name).includes(qNorm) || b.bg_id.toLowerCase().includes(qLower));
+    matchedBg = visibleBgs.find((b) => normText(b.name).includes(qNorm) || b.bg_id.toLowerCase().includes(qLower));
   }
   if (!hasExactMatch()) {
-    matchedFrame = AVATAR_FRAMES.find((f) => normText(f.name).includes(qNorm));
+    matchedFrame = visibleFrames.find((f) => normText(f.name).includes(qNorm));
   }
   if (!hasExactMatch()) {
     matchedStone = STONE_SPECIES.find((s) => normText(s.name).includes(qNorm) || s.stone_id.toLowerCase().includes(qLower));
@@ -438,6 +442,15 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
     const c = matchedCons;
     const isTowerCard = c.item_id === 'tower_reset_card';
     const isEnchantStone = c.item_id === 'enchant_stone';
+    const limitParts = [];
+    if (Number(c.weekly_limit || 0) > 0) limitParts.push(`Mua tối đa **${c.weekly_limit}/tuần**`);
+    if (Number(c.daily_limit || 0) > 0) limitParts.push(`Mua tối đa **${c.daily_limit}/ngày**`);
+    if (Number(c.max_stack || 0) > 0) limitParts.push(`Tích trữ tối đa **${c.max_stack}** trong túi`);
+    const consImageUrl = c.file
+      ? publicAssetUrl(c.file)
+      : c.image_file
+        ? `${PUBLIC_BASE_URL}/assets/${c.image_file}?v=1.6`
+        : `${PUBLIC_BASE_URL}/assets/${resolvePublicAssetPath(`shop/${c.item_id}.png`)}`;
     return {
       success: true,
       category: 'consumable',
@@ -454,10 +467,13 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
           ? `• **Giới hạn:** Mua tối đa **5 thẻ/ngày** • Tích trữ tối đa **15 thẻ** trong túi • Dùng qua \`/nhiemvu hanh_dong:reset\`.`
           : isEnchantStone
             ? `• **Giới hạn & Nguồn:** Mua tối đa **5 viên/ngày** tại \`/shop\` (túi tối đa **99 viên**), rơi thêm tại **Boss Tháp mỗi 5 tầng** & **Hợp Đồng Tuần**. Dùng qua \`/enchant\`.`
-            : '• **Nguồn kiếm:** Mua tại `/shop` (hoặc thưởng `/nhiemvu` / Tháp Thí Luyện).',
+            : [
+                limitParts.length > 0 ? `• **Giới hạn:** ${limitParts.join(' • ')}` : null,
+                '• **Nguồn kiếm:** Mua tại `/shop` (hoặc thưởng `/nhiemvu` / Tháp Thí Luyện).',
+              ].filter(Boolean).join('\n'),
       ].join('\n'),
       color: '#38bdf8',
-      image_url: `${PUBLIC_BASE_URL}/assets/${resolvePublicAssetPath(`shop/${c.item_id}.png`)}`,
+      image_url: consImageUrl,
       footer: '',
     };
   }
@@ -648,7 +664,11 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
     const isHn = Boolean(f.is_hon_nguyen_exclusive);
     const isBond = Boolean(f.is_bond_exclusive);
     const isMerchant = Boolean(f.is_merchant_exclusive);
+    const customExpPct = Number(f.exp_bonus_pct || 0);
+    const customLtPct = Number(f.lt_bonus_pct || 0);
+    const hasCustomBonus = customExpPct > 0 || customLtPct > 0;
     const frBuff = getCosmeticBuffByRarity(f.rarity_key, f.price > 0 || isMerchant);
+    const tierIconKey = (isHn || f.rarity_key === 'hon_nguyen') ? 'hon_nguyen' : isBond ? 'supreme' : f.rarity_key;
     return {
       success: true,
       category: 'frame',
@@ -656,22 +676,26 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
       name: f.name,
       title: `${em('frame_unlock_token')} KHUNG VIỀN: ${f.name}`,
       description: [
-        `• **Mã UID:** \`${f.frame_id}\` • ${tierEmoji(isHn ? 'hon_nguyen' : isBond ? 'supreme' : f.rarity_key)} **${f.rarity}**`,
+        `• **Mã UID:** \`${f.frame_id}\` • ${tierEmoji(tierIconKey)} **${f.rarity}**`,
         (isHn || isBond)
           ? `• **Buff khi trang bị:** **${f.buff_desc || '+50% LT (Điểm danh & Nghề) • +50% EXP (Chat & Voice)'}**`
-          : (f.price > 0 || isMerchant)
-            ? `• **Buff khi trang bị:** **+${frBuff.expPct}% EXP & +${frBuff.ltPct}% Linh Thạch** *(Áp dụng cho /daily, /job, /explorer & Tháp; cộng dồn với Ảnh Nền)*`
-            : '• **Buff khi trang bị:** Không có (Mặc định)',
+          : hasCustomBonus
+            ? `• **Buff khi trang bị:** **+${customExpPct}% EXP Chat/Voice & +${customLtPct}% LT /daily + /job**`
+            : (f.price > 0 || isMerchant)
+              ? `• **Buff khi trang bị:** **+${frBuff.expPct}% EXP & +${frBuff.ltPct}% Linh Thạch** *(Áp dụng cho /daily, /job, /explorer & Tháp; cộng dồn với Ảnh Nền)*`
+              : '• **Buff khi trang bị:** Không có (Mặc định)',
         (isHn || isBond || isMerchant)
           ? `• **Điều kiện mở khóa:** ${f.unlock_desc || 'Tiến hóa Chân Thần & đạt Thiện Cảm Bậc 10/10 ở `/pet`.'}`
-          : (f.price > 0 ? `• **Giá bán (\`/shop\`):** **${f.price.toLocaleString('vi-VN')}** ${lt}` : '• **Nguồn:** Mở khóa mặc định.'),
+          : hasCustomBonus
+            ? `• **Điều kiện mở khóa:** ${f.unlock_desc || (f.frame_id === 'frame_van_thu_chi_ton' ? 'Chinh phục Tầng 300 Tam Thú Thần Tháp' : 'Mở khóa thành tựu đặc biệt.')}`
+            : (f.price > 0 ? `• **Giá bán (\`/shop\`):** **${f.price.toLocaleString('vi-VN')}** ${lt}` : '• **Nguồn:** Mở khóa mặc định.'),
         `• **Mô tả:** ${f.description}`,
         `• **Cách dùng:** \`/equip loai:frame ma_id:${f.frame_id}\``,
       ].join('\n'),
-      color: isHn ? '#ec4899' : isBond ? '#f43f5e' : isMerchant ? '#f59e0b' : '#a855f7',
+      color: (isHn || f.rarity_key === 'hon_nguyen') ? '#ec4899' : isBond ? '#f43f5e' : isMerchant ? '#f59e0b' : '#a855f7',
       image_url: isMerchant
         ? `${PUBLIC_BASE_URL}/assets/${resolvePublicAssetPath(f.image_path || `frames/${f.frame_id}.png`)}`
-        : (isHn || isBond || f.price > 0) ? `${PUBLIC_BASE_URL}/api/shop/frame-preview/${f.frame_id}.png?v=1.8c` : '',
+        : (isHn || isBond || f.price > 0 || hasCustomBonus) ? `${PUBLIC_BASE_URL}/api/shop/frame-preview/${f.frame_id}.png?v=1.8c` : '',
       footer: '',
     };
   }

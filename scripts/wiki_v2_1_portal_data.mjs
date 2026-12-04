@@ -112,15 +112,16 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
       },
       {
         id: 'tienhoa',
-        title: 'Điện Tiến Hóa Chân Thần & Hồn Nguyên (/tienhoa)',
+        title: 'Điện Tiến Hóa Chân Thần, Hồn Nguyên & Dung Luyện Độc Nhất (/tienhoa)',
         badge: 'Ver 2.2',
-        summary: 'Hệ thống tiến hóa 3 bậc (Bản Gốc -> Chân Thần -> Hồn Nguyên) và 6 loại đá tiến hóa với giao diện 4 tab tiếng Việt.',
+        summary: 'Hệ thống tiến hóa 3 bậc (Bản Gốc -> Chân Thần -> Hồn Nguyên) cùng lò Dung Luyện Độc Nhất toàn server trong giao diện 5 tab tiếng Việt.',
         image_url: safeR2('assets/items/hon_mong_tien_hoa_tinh.webp') || safeR2('assets/pets/hong_mong_cuu_vy_tien_hon_nguyen.webp'),
         steps: [
           { label: 'Tab 1 — Tiến Hóa Pet (Chân Thần)', detail: 'Yêu cầu Linh Thú Độc Nhất đạt Lv.40 & 8 Sao + 2 Hồng Mông Tiến Hóa Tinh + gói phí LT (1.000 LT 60% đến 9.000 LT 100%; xịt chỉ mất LT).' },
-          { label: 'Tab 2 — Vũ Khí Chân Thần', detail: '30 Vũ Khí Độc Nhất/Chân Thần tiến hóa bằng Chân Thần Binh Tinh (ghép từ Mảnh tại /explorer & Bí Cảnh).' },
+          { label: 'Tab 2 — Vũ Khí Chân Thần', detail: '30 Vũ Khí Độc Nhất/Chân Thần tiến hóa bằng Chân Thần Binh Tinh (ghép từ Mảnh tại /explorer, Bí Cảnh, Tháp F501+ & Tam Thú F100+).' },
           { label: 'Tab 3 — Đột Phá Hồn Nguyên', detail: '30 Thú Nhân & Cửu Vĩ Hồng Hồ đạt Chân Thần Lv.100 (10 Sao) dùng 1 Hồn Nguyên Đạo Tinh + 5 Hồng Mông Tinh mở 31 Kỹ Năng Genesis.' },
-          { label: 'Tab 4 — Chế Tạo Đá', detail: 'Ghép 3 Mảnh Tinh Hoa Hỗn Độn + 1 Đồ Thần Thoại thường + 2.500 LT = 1 Hồng Mông Tiến Hóa Tinh.' },
+          { label: 'Tab 4 — Xưởng Rèn Đá', detail: 'Ghép 3 Mảnh Tinh Hoa Hỗn Độn + 1 Đồ Thần Thoại thường + 2.500 LT = 1 Hồng Mông Tiến Hóa Tinh, hoặc ghép Chân Thần Binh Tinh.' },
+          { label: 'Tab 5 — Dung Luyện Độc Nhất', detail: 'Hiến 20 phôi Thần Thoại thường (trộn tự do Pet + Pháp Bảo + Lãnh Địa) + 25.000 LT chọn Cửa Linh Thú hoặc Cửa Vạn Bảo để luyện 1 món Độc Nhất chưa ai sở hữu. Chặn phôi Shop Ngày / nhặt Explorer, ưu tiên phôi thấp nhất, xác nhận 2 bước nếu có phôi cao cấp, hoàn 100% Ví Bé Pet; hồi chiêu 7 ngày (xóa ngay bằng Thẻ Tẩy Trần Dung Luyện mua ở /shop 30.000 LT tối đa 2 thẻ/tuần).' },
         ],
       },
       {
@@ -156,10 +157,12 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
       },
       {
         id: 'battle',
-        title: 'Chiến Đấu: /battle, /bet, /dungeon, /linhmach & /testbuild',
-        badge: 'Chiến Đấu',
-        summary: 'Hệ thống chiến đấu theo lượt 1v1 & 3v3 với Web Battle Log 6 giờ, Bí Cảnh 12 Tầng, Đấu Trường Cá Cược, Chiếm Linh Mạch và Đấu Thử Bộ Trang Bị.',
+        title: 'Chiến Đấu: /battle, /bet, /dungeon, Tháp 1000 Tầng, Tam Thú F300 & /testbuild',
+        badge: 'Ver 2.2',
+        summary: 'Hệ thống chiến đấu theo lượt 1v1 & 3v3 với Web Battle Log 6 giờ, Tháp Đơn 1000 Tầng (F501–F1000 cố định), Tam Thú Thần Tháp (F1–F300), Bí Cảnh 12 Tầng, Đấu Trường Cá Cược, Chiếm Linh Mạch và Đấu Thử Bộ Trang Bị.',
         steps: [
+          { label: 'Tháp Thí Luyện Đơn 1000 Tầng (F501–F1000)', detail: 'Mở rộng tới F1000 qua 4 phân đoạn (Kỷ Nguyên Chân Thần -> Hồn Nguyên Chung Cực) xoay vòng 10 Hệ Boss cố định. Có Soi Thủ Tháp trực tiếp trong /nhiemvu & Cố Vấn 10 Hệ Boss trên /me/; mốc 750/1000 thưởng Hồn Nguyên Đạo Tinh, 650/900 thưởng Thẻ Tẩy Trần Dung Luyện và F1000 mở khóa danh hiệu Thiên Đạo Vô Cực.' },
+          { label: 'Tam Thú Thần Tháp (F1–F300 — 3v3 & 3vBoss)', detail: 'Ra trận 3 Linh Thú khác loài + 9 Pháp Bảo khác ID + Linh Vực/Thần Thức/Thần Cảnh trên Đội Trưởng (5 lượt/ngày, trần 30 hiệp). Boss tầng *0 dùng Dư Chấn AoE tăng từ 25% đến ngưỡng 55 phần trăm ở F300. Cộng +2 Thiện Cảm cho cả 3 Linh Thú (trần 15/ngày) và vượt F300 mở khóa Hồn Nguyên Đạo Tinh (1 lần) + viền Vạn Thú Chí Tôn (frame_van_thu_chi_ton).' },
           { label: 'Đấu Thử /testbuild (Ver 2.2)', detail: 'So kèo trực tiếp giữa Bộ 1 / Bộ 2 / Bộ 3 của chính bạn theo chế độ 1 Trận (Battle Card + Web Log 6 giờ) hoặc 10 Trận (5 lượt đi trước mỗi bên), miễn phí hoàn toàn.' },
           { label: 'Bí Cảnh 12 Tầng (/dungeon)', detail: 'Mở giao diện tương tác không cần tham số (/dungeon) để chinh phục 12 tầng Bí Cảnh kiếm Mảnh Chân Thần Binh Tinh, Hồng Mông Tinh và Hồn Nguyên Đạo Tinh (Tầng 12).' },
           { label: 'Đấu Trường /bet & Linh Mạch /linhmach', detail: 'Tham gia đấu trường cá cược hoặc chiếm giữ Linh Mạch để thu Linh Thạch thụ động.' },

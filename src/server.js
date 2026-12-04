@@ -445,12 +445,14 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
 const CANVAS_IMAGE_URL_RE = /\/api\/(?:profile|rank|battle\/report|vein\/battle|bet\/card|dungeon\/boss-preview|wiki|shop\/frame-preview)(?:[/?#.]|$)/i;
-const IMAGE_URL_FIELD_KEYS = new Set([
+export const IMAGE_URL_FIELD_KEYS = new Set([
   'image_url',
   'imageUrl',
   'previewImageUrl',
   'report_image_url',
   'avatar_frame_preview',
+  'evolved_image_url',
+  'battle_image_url',
 ]);
 const IMAGE_URL_ARRAY_KEYS = new Set(['frames', 'turnUrls']);
 
@@ -493,7 +495,7 @@ export function appendRenderRevisionToUrl(urlStr, rev = getRuntimeConfigRevision
   return `${pathPart}?${nextParams.join('&')}${hashPart}`;
 }
 
-function attachRenderRevisionToPayload(value, rev, visiting = new WeakSet()) {
+export function attachRenderRevisionToPayload(value, rev, visiting = new WeakSet()) {
   if (!value || typeof value !== 'object') return value;
   if (Buffer.isBuffer(value) || value instanceof Date || value instanceof RegExp) return value;
   if (visiting.has(value)) return value;
@@ -646,6 +648,7 @@ function extractGateUserId(req) {
   const candidates = [
     req.params?.userId,
     body.userId,
+    body.user_id,
     body.attackerId,
     body.attacker_id,
     body.attacker,
@@ -729,7 +732,7 @@ app.get('/', (req, res) => {
       economy_gift: 'POST /api/economy/gift',
       roles_cleanup_expired: 'POST /api/roles/cleanup-expired',
       leaderboard: 'GET /api/leaderboard[?type=level|power|wealth|marry|chat|voice|merchant&limit=10]',
-      quest_status: 'GET /api/quest/status/:userId',
+      quest_status: 'GET /api/quest/status/:userId | GET /api/quests/status/:userId',
       quest_claim: 'POST /api/quest/claim',
       quest_claim_weekly: 'POST /api/quest/claim-weekly',
       quest_tower: 'POST /api/quest/tower',
@@ -2546,7 +2549,7 @@ app.get('/api/leaderboard', async (req, res) => {
   }
 });
 
-app.get('/api/quest/status/:userId', requireUpdateAck, async (req, res) => {
+app.get(['/api/quest/status/:userId', '/api/quests/status/:userId'], requireUpdateAck, async (req, res) => {
   try {
     const result = await getQuestStatus(req.params.userId, {
       tab: getCleanParam(req.query.tab) || 'daily',
@@ -3737,16 +3740,71 @@ function normalizeUniqueForgePayload(result = {}) {
   };
 }
 
+export function resolveWave3HttpStatus(result) {
+  if (result?.error === 'INVALID_USER_ID') return result.status || 400;
+  if (Number(result?.status) >= 500) return Number(result.status);
+  return 200;
+}
+
+function getWave3UserOptsFromQuery(query = {}) {
+  return {
+    username: getCleanParam(query.username),
+    fallbackUsername: getCleanParam(query.fallbackUsername, query.fallback_name),
+    avatarUrl: getCleanParam(query.avatarUrl, query.avatar),
+  };
+}
+
+function getWave3UserOptsFromBody(body = {}) {
+  return {
+    username: getCleanParam(body.username),
+    fallbackUsername: getCleanParam(body.fallbackUsername, body.fallback_name),
+    avatarUrl: getCleanParam(body.avatarUrl, body.avatar),
+  };
+}
+
+export function sanitizeTeamTowerSelection(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const cleaned = {
+    domain_id: getCleanParam(src.domain_id, src.slot1_domain_id),
+    sense_id: getCleanParam(src.sense_id, src.slot1_sense_id),
+    realm_id: getCleanParam(src.realm_id, src.slot1_realm_id),
+  };
+  if (Array.isArray(src.slots)) {
+    cleaned.slots = src.slots.map((slot) => {
+      const s = slot && typeof slot === 'object' ? slot : {};
+      return {
+        pet_id: getCleanParam(s.pet_id),
+        weapon_id: getCleanParam(s.weapon_id),
+        gem_id: getCleanParam(s.gem_id),
+        soul_id: getCleanParam(s.soul_id),
+        domain_id: getCleanParam(s.domain_id),
+        sense_id: getCleanParam(s.sense_id),
+        realm_id: getCleanParam(s.realm_id),
+      };
+    });
+  } else {
+    for (const num of [1, 2, 3]) {
+      cleaned[`slot${num}_pet_id`] = getCleanParam(src[`slot${num}_pet_id`]);
+      cleaned[`slot${num}_weapon_id`] = getCleanParam(src[`slot${num}_weapon_id`]);
+      cleaned[`slot${num}_gem_id`] = getCleanParam(src[`slot${num}_gem_id`]);
+      cleaned[`slot${num}_soul_id`] = getCleanParam(src[`slot${num}_soul_id`]);
+    }
+    cleaned.slot1_domain_id = cleaned.domain_id;
+    cleaned.slot1_sense_id = cleaned.sense_id;
+    cleaned.slot1_realm_id = cleaned.realm_id;
+  }
+  return cleaned;
+}
+
 app.get('/api/tienhoa/unique-forge/hub/:userId', requireUpdateAck, async (req, res) => {
   try {
     const { getUniqueForgeHub } = await loadUniqueForgeService();
-    const result = await getUniqueForgeHub(req.params.userId, {
+    const userId = getCleanParam(req.params.userId) || req.params.userId;
+    const result = await getUniqueForgeHub(userId, {
       tab: getCleanParam(req.query.tab) || 'all',
-      username: getCleanParam(req.query.username),
-      avatarUrl: getCleanParam(req.query.avatar),
+      ...getWave3UserOptsFromQuery(req.query),
     });
-    const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : 200;
-    return res.status(httpStatus).json(normalizeUniqueForgePayload(result));
+    return res.status(resolveWave3HttpStatus(result)).json(normalizeUniqueForgePayload(result));
   } catch (err) {
     const status = err?.code === 'ERR_MODULE_NOT_FOUND' ? 503 : 500;
     console.error('[Server] /api/tienhoa/unique-forge/hub error:', err);
@@ -3762,21 +3820,19 @@ app.post('/api/tienhoa/unique-forge/execute', requireBackendApiKey, requireUpdat
   try {
     const { executeUniqueForge } = await loadUniqueForgeService();
     const body = req.body || {};
-    const door = getCleanParam(body.door || body.targetType || body.forgeType || body.kind) || '';
+    const userId = getCleanParam(body.userId, body.user_id) || '';
+    const door = getCleanParam(body.door, body.targetType) ?? getCleanParam(body.forgeType, body.kind) ?? '';
     const confirmedHighValue = (
       body.confirmedHighValue === true
       || String(body.confirmedHighValue || '').toLowerCase() === 'true'
       || body.confirmed === true
       || String(body.confirmed || '').toLowerCase() === 'true'
     );
-    const result = await executeUniqueForge(body.userId, door, {
+    const result = await executeUniqueForge(userId, door, {
       confirmedHighValue,
-      username: getCleanParam(body.username),
-      fallbackUsername: getCleanParam(body.fallbackUsername),
-      avatarUrl: getCleanParam(body.avatarUrl),
+      ...getWave3UserOptsFromBody(body),
     });
-    const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : 200;
-    return res.status(httpStatus).json(normalizeUniqueForgePayload(result));
+    return res.status(resolveWave3HttpStatus(result)).json(normalizeUniqueForgePayload(result));
   } catch (err) {
     const status = err?.code === 'ERR_MODULE_NOT_FOUND' ? 503 : 500;
     console.error('[Server] /api/tienhoa/unique-forge/execute error:', err);
@@ -3792,13 +3848,9 @@ app.post('/api/tienhoa/unique-forge/reset-card', requireBackendApiKey, requireUp
   try {
     const { useUniqueForgeResetCard } = await loadUniqueForgeService();
     const body = req.body || {};
-    const result = await useUniqueForgeResetCard(body.userId, {
-      username: getCleanParam(body.username),
-      fallbackUsername: getCleanParam(body.fallbackUsername),
-      avatarUrl: getCleanParam(body.avatarUrl),
-    });
-    const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : 200;
-    return res.status(httpStatus).json(normalizeUniqueForgePayload(result));
+    const userId = getCleanParam(body.userId, body.user_id) || '';
+    const result = await useUniqueForgeResetCard(userId, getWave3UserOptsFromBody(body));
+    return res.status(resolveWave3HttpStatus(result)).json(normalizeUniqueForgePayload(result));
   } catch (err) {
     const status = err?.code === 'ERR_MODULE_NOT_FOUND' ? 503 : 500;
     console.error('[Server] /api/tienhoa/unique-forge/reset-card error:', err);
@@ -3827,9 +3879,9 @@ function normalizeTeamTowerPayload(result = {}) {
 
 app.get('/api/team-tower/hub/:userId', requireUpdateAck, async (req, res) => {
   try {
-    const result = await getTeamTowerHub(req.params.userId);
-    const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : 200;
-    return res.status(httpStatus).json(normalizeTeamTowerPayload(result));
+    const userId = getCleanParam(req.params.userId) || req.params.userId;
+    const result = await getTeamTowerHub(userId, getWave3UserOptsFromQuery(req.query));
+    return res.status(resolveWave3HttpStatus(result)).json(normalizeTeamTowerPayload(result));
   } catch (err) {
     console.error('[Server] /api/team-tower/hub error:', err);
     return res.status(500).json(normalizeTeamTowerPayload({ success: false, error: 'TEAM_TOWER_HUB_FAILED', message: err.message }));
@@ -3839,9 +3891,10 @@ app.get('/api/team-tower/hub/:userId', requireUpdateAck, async (req, res) => {
 app.post('/api/team-tower/setup', requireBackendApiKey, requireUpdateAck, async (req, res) => {
   try {
     const body = req.body || {};
-    const result = await saveTeamTowerLoadout(body.userId, body.selection || body);
-    const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : 200;
-    return res.status(httpStatus).json(normalizeTeamTowerPayload(result));
+    const userId = getCleanParam(body.userId, body.user_id) || '';
+    const selection = sanitizeTeamTowerSelection(body.selection || body);
+    const result = await saveTeamTowerLoadout(userId, selection, getWave3UserOptsFromBody(body));
+    return res.status(resolveWave3HttpStatus(result)).json(normalizeTeamTowerPayload(result));
   } catch (err) {
     console.error('[Server] /api/team-tower/setup error:', err);
     return res.status(500).json(normalizeTeamTowerPayload({ success: false, error: 'TEAM_TOWER_SETUP_FAILED', message: err.message }));
@@ -3851,9 +3904,9 @@ app.post('/api/team-tower/setup', requireBackendApiKey, requireUpdateAck, async 
 app.post('/api/team-tower/auto-fill', requireBackendApiKey, requireUpdateAck, async (req, res) => {
   try {
     const body = req.body || {};
-    const result = await autoFillTeamTower(body.userId);
-    const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : 200;
-    return res.status(httpStatus).json(normalizeTeamTowerPayload(result));
+    const userId = getCleanParam(body.userId, body.user_id) || '';
+    const result = await autoFillTeamTower(userId, getWave3UserOptsFromBody(body));
+    return res.status(resolveWave3HttpStatus(result)).json(normalizeTeamTowerPayload(result));
   } catch (err) {
     console.error('[Server] /api/team-tower/auto-fill error:', err);
     return res.status(500).json(normalizeTeamTowerPayload({ success: false, error: 'TEAM_TOWER_AUTOFILL_FAILED', message: err.message }));
@@ -3863,9 +3916,9 @@ app.post('/api/team-tower/auto-fill', requireBackendApiKey, requireUpdateAck, as
 app.post('/api/team-tower/copy-loadouts', requireBackendApiKey, requireUpdateAck, async (req, res) => {
   try {
     const body = req.body || {};
-    const result = await copyFromLoadouts123(body.userId);
-    const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : 200;
-    return res.status(httpStatus).json(normalizeTeamTowerPayload(result));
+    const userId = getCleanParam(body.userId, body.user_id) || '';
+    const result = await copyFromLoadouts123(userId, getWave3UserOptsFromBody(body));
+    return res.status(resolveWave3HttpStatus(result)).json(normalizeTeamTowerPayload(result));
   } catch (err) {
     console.error('[Server] /api/team-tower/copy-loadouts error:', err);
     return res.status(500).json(normalizeTeamTowerPayload({ success: false, error: 'TEAM_TOWER_COPY_FAILED', message: err.message }));
@@ -3875,9 +3928,9 @@ app.post('/api/team-tower/copy-loadouts', requireBackendApiKey, requireUpdateAck
 app.post('/api/team-tower/challenge', requireBackendApiKey, requireUpdateAck, async (req, res) => {
   try {
     const body = req.body || {};
-    const result = await challengeTeamTower(body.userId);
-    const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : 200;
-    return res.status(httpStatus).json(normalizeTeamTowerPayload(result));
+    const userId = getCleanParam(body.userId, body.user_id) || '';
+    const result = await challengeTeamTower(userId, getWave3UserOptsFromBody(body));
+    return res.status(resolveWave3HttpStatus(result)).json(normalizeTeamTowerPayload(result));
   } catch (err) {
     console.error('[Server] /api/team-tower/challenge error:', err);
     return res.status(500).json(normalizeTeamTowerPayload({ success: false, error: 'TEAM_TOWER_CHALLENGE_FAILED', message: err.message }));

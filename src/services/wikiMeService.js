@@ -825,75 +825,81 @@ function getDomainFitMultiplier(domainCatalogEntry, counterSet, avoidSet) {
 }
 
 export function buildTowerAdvisor({ petRows, itemRows, domainRows, towerFloor = 0 } = {}, options = {}) {
-  const enrichedPets = (petRows || []).map((p) => {
-    const meta = PET_BY_TYPE[p.pet_type] || {};
-    const isHn = Boolean(p.is_hon_nguyen || p.hon_nguyen_at);
-    const isEvo = Boolean(p.is_evolved);
-    const isUnique = Boolean(p.is_unique ?? meta.is_unique);
-    const isFuyumi = p.pet_type === 'cuu_vi_hong_ho' || Boolean(meta.is_exclusive_fuyumi);
-    const rk = isHn
-      ? 'hon_nguyen'
-      : (isFuyumi || meta.rarity_key === 'supreme')
-        ? 'supreme'
-        : isEvo
-          ? 'evolved_supreme'
-          : isUnique
-            ? 'unique_supreme'
-            : (meta.rarity_key || p.rarity_key || 'common');
-    return {
-      pet_id: p.pet_id,
-      pet_type: p.pet_type,
-      pet_name: p.pet_name || meta.pet_name || p.pet_type,
-      element: p.element || meta.element || 'Kim',
-      rarity_key: rk,
-      level: Number(p.level || 1),
-      star: Number(p.star || 1),
-      enchant_grade: normalizeEnchantGrade(p.enchant_grade || 'D'),
-      power_score: Number(p.power_score || meta.base_power || 0),
-      is_unique: isUnique,
-      is_evolved: isEvo,
-      is_hon_nguyen: isHn,
-    };
-  });
+  const enrichedPets = (petRows || [])
+    .filter((p) => p && Number(p.quantity ?? 1) > 0)
+    .map((p) => {
+      const meta = PET_BY_TYPE[p.pet_type] || {};
+      const isHn = Boolean(p.is_hon_nguyen || p.hon_nguyen_at);
+      const isEvo = Boolean(p.is_evolved);
+      const isUnique = Boolean(p.is_unique ?? meta.is_unique);
+      const isFuyumi = p.pet_type === 'cuu_vi_hong_ho' || Boolean(meta.is_exclusive_fuyumi);
+      const rk = isHn
+        ? 'hon_nguyen'
+        : (isFuyumi || meta.rarity_key === 'supreme')
+          ? 'supreme'
+          : isEvo
+            ? 'evolved_supreme'
+            : isUnique
+              ? 'unique_supreme'
+              : (meta.rarity_key || p.rarity_key || 'common');
+      return {
+        pet_id: p.pet_id,
+        pet_type: p.pet_type,
+        pet_name: p.pet_name || meta.pet_name || p.pet_type,
+        element: p.element || meta.element || 'Kim',
+        rarity_key: rk,
+        level: Number(p.level || 1),
+        star: Number(p.star || 1),
+        enchant_grade: normalizeEnchantGrade(p.enchant_grade || 'D'),
+        power_score: Number(p.power_score || meta.base_power || 0),
+        is_unique: isUnique,
+        is_evolved: isEvo,
+        is_hon_nguyen: isHn,
+      };
+    });
 
-  const enrichedItems = (itemRows || []).map((row) => {
-    const meta = EQUIPMENT_BY_ID[row.item_id] || {};
-    const grade = normalizeEnchantGrade(row.enchant_grade || 'D');
-    const isEvolved = Boolean(row.is_evolved);
-    const evoDef = isEvolved ? (V20_WEAPON_EVOLUTIONS[row.item_id] || null) : null;
-    const isUnique = Boolean(meta.is_unique);
-    const rk = evoDef
-      ? 'evolved_supreme'
-      : isUnique
-        ? 'unique_supreme'
-        : (meta.rarity_key || 'common');
-    return {
-      item_id: row.item_id,
-      item_name: evoDef?.evolved_name || meta.item_name || row.item_id,
-      item_type: meta.item_type || row.slot || 'weapon',
-      element: meta.element || 'Kim',
-      rarity_key: rk,
-      is_unique: isUnique,
-      is_evolved: isEvolved,
-      enchant_grade: grade,
-      grade_rank: GRADE_ORDER.indexOf(grade),
-    };
-  });
+  const enrichedItems = (itemRows || [])
+    .filter((row) => row && Number(row.quantity ?? 1) > 0)
+    .map((row) => {
+      const meta = EQUIPMENT_BY_ID[row.item_id] || {};
+      const grade = normalizeEnchantGrade(row.enchant_grade || 'D');
+      const isEvolved = Boolean(row.is_evolved);
+      const evoDef = isEvolved ? (V20_WEAPON_EVOLUTIONS[row.item_id] || null) : null;
+      const isUnique = Boolean(meta.is_unique);
+      const rk = evoDef
+        ? 'evolved_supreme'
+        : isUnique
+          ? 'unique_supreme'
+          : (meta.rarity_key || 'common');
+      return {
+        item_id: row.item_id,
+        item_name: evoDef?.evolved_name || meta.item_name || row.item_id,
+        item_type: meta.item_type || row.slot || 'weapon',
+        element: meta.element || 'Kim',
+        rarity_key: rk,
+        is_unique: isUnique,
+        is_evolved: isEvolved,
+        enchant_grade: grade,
+        grade_rank: GRADE_ORDER.indexOf(grade),
+      };
+    });
 
-  const enrichedDomains = (domainRows || []).map((row) => {
-    const id = row.entity_id || row.domain_id;
-    const kind = row.entity_kind || (DOMAIN_BY_ID[id] ? 'domain' : DIVINE_SENSE_BY_ID[id] ? 'sense' : 'realm');
-    const meta = kind === 'domain' ? DOMAIN_BY_ID[id] : kind === 'sense' ? DIVINE_SENSE_BY_ID[id] : DIVINE_REALM_BY_ID[id];
-    const isUnique = Boolean(meta?.is_unique);
-    return {
-      entity_id: id,
-      entity_kind: kind,
-      name: meta?.name || id,
-      element: meta?.element || '',
-      rarity_key: isUnique ? 'unique_supreme' : (meta?.rarity_key || 'common'),
-      is_unique: isUnique,
-    };
-  });
+  const enrichedDomains = (domainRows || [])
+    .filter((row) => row && Number(row.quantity ?? 1) > 0)
+    .map((row) => {
+      const id = row.entity_id || row.domain_id;
+      const kind = row.entity_kind || (DOMAIN_BY_ID[id] ? 'domain' : DIVINE_SENSE_BY_ID[id] ? 'sense' : 'realm');
+      const meta = kind === 'domain' ? DOMAIN_BY_ID[id] : kind === 'sense' ? DIVINE_SENSE_BY_ID[id] : DIVINE_REALM_BY_ID[id];
+      const isUnique = Boolean(meta?.is_unique);
+      return {
+        entity_id: id,
+        entity_kind: kind,
+        name: meta?.name || id,
+        element: meta?.element || '',
+        rarity_key: isUnique ? 'unique_supreme' : (meta?.rarity_key || 'common'),
+        is_unique: isUnique,
+      };
+    });
 
   const pickBestPet = (counterSet, avoidSet) => {
     if (enrichedPets.length === 0) return null;

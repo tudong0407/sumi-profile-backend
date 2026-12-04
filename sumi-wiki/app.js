@@ -2286,6 +2286,7 @@ const FRIENDLY_CONSUMABLE_NAMES = {
   hon_nguyen_dao_tinh: 'Hồn Nguyên Đạo Tinh',
   chan_than_binh_tinh: 'Chân Thần Binh Tinh',
   chan_than_binh_manh: 'Mảnh Chân Thần Binh Tinh',
+  unique_forge_reset_card: 'Thẻ Tẩy Trần Dung Luyện',
 };
 
 function prettifySlug(rawId) {
@@ -2773,13 +2774,43 @@ function renderMePage() {
         </article>`;
     }
     const advisor = me.tower_advisor || {};
-    const archetypes = advisor.archetypes || [];
+    const archetypes = advisor.all_archetypes || advisor.archetypes || [];
+    const nfp = advisor.next_floor_preview || null;
+    const nfr = advisor.next_floor_recommended || null;
     const fmtPetRec = (x) => (typeof x === 'string' ? x : (x?.pet_name || x?.pet_type || '--'));
     const fmtItemRec = (x) => (typeof x === 'string' ? x : (x ? `${x.item_name || x.item_id}${x.enchant_grade ? ` [${x.enchant_grade}]` : ''}` : '--'));
     const fmtDomRec = (x) => (typeof x === 'string' ? x : (x?.name || x?.entity_id || '--'));
+    const nextFloorBlock = nfp
+      ? `
+        <div class="portal-step" style="border-color:rgba(244,114,182,0.35);margin-bottom:12px">
+          <div class="portal-card-head">
+            <strong>Soi Thủ Tháp Kế Tiếp: Tầng ${esc(String(nfp.floor))} ${nfp.band_label || nfp.band_short_label ? `[${esc(nfp.band_label || nfp.band_short_label)}]` : ''}</strong>
+            <span class="portal-badge">${esc(nfp.archetype_name || 'Boss Cố Định')}${nfp.target_power_fmt ? ` &bull; ~${esc(nfp.target_power_fmt)} Lực` : ''}</span>
+          </div>
+          ${nfp.threat ? `<p class="me-threat-line">${esc(nfp.threat)}</p>` : ''}
+          <p class="portal-muted" style="margin:4px 0">
+            Thủ tháp: <strong>${esc(nfp.pet_name || '--')}</strong>${nfp.element ? ` (Hệ ${esc(nfp.element)})` : ''}
+            ${nfp.weapon_name ? ` &bull; Vũ khí: <strong>${esc(nfp.weapon_name)}</strong>` : ''}
+            ${nfp.domain_name ? ` &bull; Vực: <strong>${esc(nfp.domain_name)}</strong>` : ''}
+          </p>
+          ${nfp.counter_tip ? `<p style="margin:0 0 8px;font-size:12.5px">Mẹo khắc chế: ${esc(nfp.counter_tip)}</p>` : ''}
+          ${nfr ? `
+            <div class="me-rec-grid">
+              <div class="me-rec-cell"><span>Linh Thú Gợi Ý</span><strong>${esc(fmtPetRec(nfr.pet))}</strong></div>
+              <div class="me-rec-cell"><span>Vũ Khí Gợi Ý</span><strong>${esc(fmtItemRec(nfr.weapon))}</strong></div>
+              <div class="me-rec-cell"><span>Bảo Ngọc Gợi Ý</span><strong>${esc(fmtItemRec(nfr.gem))}</strong></div>
+              <div class="me-rec-cell"><span>Linh Hồn Gợi Ý</span><strong>${esc(fmtItemRec(nfr.soul))}</strong></div>
+              <div class="me-rec-cell"><span>Lãnh Địa Gợi Ý</span><strong>${esc(fmtDomRec(nfr.domain))}</strong></div>
+              <div class="me-rec-cell"><span>Thần Thức / Cảnh</span><strong>${esc([fmtDomRec(nfr.sense), fmtDomRec(nfr.realm)].filter((v) => v && v !== '--').join(' / ') || '--')}</strong></div>
+            </div>
+          ` : ''}
+        </div>
+      `
+      : '';
     return `
       <article class="portal-card">
         <div class="portal-card-head"><h3>Cố Vấn Tháp Thí Luyện (${esc(advisor.floor_range || 'F501-F1000')})</h3><span class="portal-badge">${archetypes.length} Hệ Boss / Archetype</span></div>
+        ${nextFloorBlock}
         <div class="portal-grid">
           ${archetypes.map((ar) => {
             const rec = ar.recommended || {};
