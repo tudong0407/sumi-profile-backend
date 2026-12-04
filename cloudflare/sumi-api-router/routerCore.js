@@ -717,11 +717,365 @@ function scheduleFanOut(env, ctx, state) {
   return promise;
 }
 
-function jsonResponse(data, status = 200) {
+function jsonResponse(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...extraHeaders },
   });
+}
+
+const DISCORD_OAUTH_CALLBACK_URI = 'https://api.thodong.com/api/auth/discord/callback';
+const WIKI_ORIGIN = 'https://wiki.thodong.com';
+const OAUTH_STATE_TTL_MS = 600_000;
+const SESSION_TTL_MS = 7 * 86400_000;
+
+function isAllowedWikiCorsOrigin(origin) {
+  if (!origin) return false;
+  if (origin === WIKI_ORIGIN) return true;
+  return /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+}
+
+function buildWikiCorsHeaders(request) {
+  const origin = String(request?.headers?.get?.('Origin') || '').trim();
+  if (!isAllowedWikiCorsOrigin(origin)) {
+    return {};
+  }
+  return {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Credentials': 'true',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+    Vary: 'Origin',
+  };
+}
+
+function isWikiMePath(pathname = '') {
+  return pathname === '/api/wiki/me' || pathname.startsWith('/api/wiki/me/');
+}
+
+function isWikiCorsPath(pathname = '') {
+  return (
+    pathname.startsWith('/api/auth/discord/')
+    || isWikiMePath(pathname)
+    || pathname === '/api/quanli/live-meta'
+  );
+}
+
+function bytesToBase64Url(bytes) {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function base64UrlToBytes(b64url) {
+  const norm = String(b64url || '').replace(/-/g, '+').replace(/_/g, '/');
+  const pad = norm.length % 4 === 0 ? '' : '='.repeat(4 - (norm.length % 4));
+  const bin = atob(norm + pad);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
+}
+
+async function importEdgeHmacKey(secret, usages) {
+  const cleanSecret = String(secret || '').trim();
+  if (!cleanSecret) return null;
+  const encoder = new TextEncoder();
+  return crypto.subtle.importKey(
+    'raw',
+    encoder.encode(cleanSecret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    usages,
+  );
+}
+
+async function signEdgeToken(payload, secret) {
+  const key = await importEdgeHmacKey(secret, ['sign']);
+  if (!key) return null;
+  const encoder = new TextEncoder();
+  const payloadB64 = bytesToBase64Url(encoder.encode(JSON.stringify(payload)));
+  const sigBuf = await crypto.subtle.sign('HMAC', key, encoder.encode(payloadB64));
+  const sigB64 = bytesToBase64Url(new Uint8Array(sigBuf));
+  return `${payloadB64}.${sigB64}`;
+}
+
+async function verifyEdgeToken(token, secret) {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
+  const [payloadB64, sigB64] = parts;
+  const key = await importEdgeHmacKey(secret, ['verify']);
+  if (!key) return null;
+  try {
+    const encoder = new TextEncoder();
+    const sigBytes = base64UrlToBytes(sigB64);
+    const ok = await crypto.subtle.verify('HMAC', key, sigBytes, encoder.encode(payloadB64));
+    if (!ok) return null;
+    const payloadBytes = base64UrlToBytes(payloadB64);
+    const decoded = new TextDecoder().decode(payloadBytes);
+    const parsed = JSON.parse(decoded);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function signEdgeHmacHex(message, secret) {
+  const key = await importEdgeHmacKey(secret, ['sign']);
+  if (!key) return null;
+  const encoder = new TextEncoder();
+  const sigBuf = await crypto.subtle.sign('HMAC', key, encoder.encode(String(message || '')));
+  const bytes = new Uint8Array(sigBuf);
+  let hex = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    hex += bytes[i].toString(16).padStart(2, '0');
+  }
+  return hex;
+}
+
+function parseCookies(request) {
+  const raw = String(request?.headers?.get?.('Cookie') || '');
+  const out = {};
+  if (!raw) return out;
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const name = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (!name) continue;
+    try {
+      out[name] = decodeURIComponent(val);
+    } catch {
+      out[name] = val;
+    }
+  }
+  return out;
+}
+
+function sanitizeRelativeReturnTo(raw) {
+  const s = String(raw || '').trim();
+  if (/^\/(?!\/)[^\r\n\\]*$/.test(s)) return s;
+  return '/me/';
+}
+
+async function readValidWikiSession(request, env) {
+  const cookies = parseCookies(request);
+  const rawToken = cookies.sumi_wiki_session;
+  if (!rawToken) return null;
+  const payload = await verifyEdgeToken(rawToken, env?.ROUTER_ADMIN_SECRET);
+  if (!payload || !payload.sub || !Number.isFinite(Number(payload.exp)) || Number(payload.exp) <= Date.now()) {
+    return null;
+  }
+  return payload;
+}
+
+function clearSessionCookieHeader() {
+  return 'sumi_wiki_session=; HttpOnly; Secure; SameSite=Lax; Domain=.thodong.com; Path=/; Max-Age=0';
+}
+
+function clearOAuthStateCookieHeader() {
+  return 'sumi_oauth_state=; HttpOnly; Secure; SameSite=Lax; Path=/api/auth/discord; Max-Age=0';
+}
+
+async function handleDiscordAuthRoute(request, url, env) {
+  const corsHeaders = buildWikiCorsHeaders(request);
+  const isOAuthConfigured = Boolean(
+    env?.DISCORD_CLIENT_ID && env?.DISCORD_CLIENT_SECRET && env?.ROUTER_ADMIN_SECRET,
+  );
+  const isClientConfigured = Boolean(env?.DISCORD_CLIENT_ID && env?.DISCORD_CLIENT_SECRET);
+
+  if (url.pathname === '/api/auth/discord/session' && request.method === 'GET') {
+    const session = await readValidWikiSession(request, env);
+    return jsonResponse(
+      {
+        ok: true,
+        configured: isClientConfigured,
+        authenticated: Boolean(session),
+        user: session
+          ? {
+              id: session.sub,
+              username: session.username,
+              global_name: session.global_name || null,
+              avatar: session.avatar || null,
+            }
+          : null,
+      },
+      200,
+      { ...corsHeaders, 'Cache-Control': 'no-store' },
+    );
+  }
+
+  if (url.pathname === '/api/auth/discord/login' && request.method === 'GET') {
+    if (!isOAuthConfigured) {
+      const accept = String(request.headers.get('Accept') || '');
+      if (accept.includes('text/html')) {
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: `${WIKI_ORIGIN}/me/?auth_error=not_configured`,
+            'Cache-Control': 'no-store',
+          },
+        });
+      }
+      return jsonResponse(
+        {
+          ok: false,
+          error: 'OAUTH_NOT_CONFIGURED',
+          message: 'Discord OAuth2 chưa nạp Worker Secrets (DISCORD_CLIENT_ID / DISCORD_CLIENT_SECRET).',
+        },
+        503,
+        { ...corsHeaders, 'Cache-Control': 'no-store' },
+      );
+    }
+
+    const returnTo = sanitizeRelativeReturnTo(url.searchParams.get('return_to'));
+    const stateToken = await signEdgeToken(
+      { nonce: crypto.randomUUID(), ts: Date.now(), return_to: returnTo },
+      env.ROUTER_ADMIN_SECRET,
+    );
+    const authorizeUrl = new URL('https://discord.com/oauth2/authorize');
+    authorizeUrl.searchParams.set('client_id', String(env.DISCORD_CLIENT_ID));
+    authorizeUrl.searchParams.set('response_type', 'code');
+    authorizeUrl.searchParams.set('redirect_uri', DISCORD_OAUTH_CALLBACK_URI);
+    authorizeUrl.searchParams.set('scope', 'identify');
+    authorizeUrl.searchParams.set('state', stateToken);
+
+    const headers = new Headers({
+      Location: authorizeUrl.toString(),
+      'Cache-Control': 'no-store',
+    });
+    headers.append(
+      'Set-Cookie',
+      `sumi_oauth_state=${encodeURIComponent(stateToken)}; HttpOnly; Secure; SameSite=Lax; Path=/api/auth/discord; Max-Age=600`,
+    );
+    return new Response(null, { status: 302, headers });
+  }
+
+  if (url.pathname === '/api/auth/discord/callback' && request.method === 'GET') {
+    const redirectError = (code) => {
+      const headers = new Headers({
+        Location: `${WIKI_ORIGIN}/me/?auth_error=${encodeURIComponent(code)}`,
+        'Cache-Control': 'no-store',
+      });
+      headers.append('Set-Cookie', clearOAuthStateCookieHeader());
+      return new Response(null, { status: 302, headers });
+    };
+
+    if (!isOAuthConfigured) {
+      return redirectError('not_configured');
+    }
+    if (url.searchParams.get('error')) {
+      return redirectError('access_denied');
+    }
+
+    const code = String(url.searchParams.get('code') || '').trim();
+    const stateParam = String(url.searchParams.get('state') || '').trim();
+    const cookies = parseCookies(request);
+    const cookieState = String(cookies.sumi_oauth_state || '').trim();
+
+    if (!code || !stateParam || !cookieState || stateParam !== cookieState) {
+      return redirectError('invalid_state');
+    }
+
+    const statePayload = await verifyEdgeToken(stateParam, env.ROUTER_ADMIN_SECRET);
+    const ts = Number(statePayload?.ts);
+    if (!statePayload || !Number.isFinite(ts) || Date.now() - ts > OAUTH_STATE_TTL_MS || Date.now() < ts - 30_000) {
+      return redirectError('invalid_state');
+    }
+
+    const oauthFetch = env?.__OAUTH_FETCH || fetch;
+    let tokenData;
+    try {
+      const tokenRes = await oauthFetch('https://discord.com/api/oauth2/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          client_id: String(env.DISCORD_CLIENT_ID),
+          client_secret: String(env.DISCORD_CLIENT_SECRET),
+          grant_type: 'authorization_code',
+          code,
+          redirect_uri: DISCORD_OAUTH_CALLBACK_URI,
+        }).toString(),
+      });
+      if (!tokenRes.ok) {
+        await tokenRes.body?.cancel?.().catch(() => {});
+        return redirectError('token_exchange_failed');
+      }
+      tokenData = await tokenRes.json();
+    } catch {
+      return redirectError('token_exchange_failed');
+    }
+
+    if (!tokenData?.access_token) {
+      return redirectError('token_exchange_failed');
+    }
+
+    let user;
+    try {
+      const userRes = await oauthFetch('https://discord.com/api/users/@me', {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${tokenData.access_token}` },
+      });
+      if (!userRes.ok) {
+        await userRes.body?.cancel?.().catch(() => {});
+        return redirectError('user_fetch_failed');
+      }
+      user = await userRes.json();
+    } catch {
+      return redirectError('user_fetch_failed');
+    }
+
+    if (!user?.id) {
+      return redirectError('user_fetch_failed');
+    }
+
+    const sessionToken = await signEdgeToken(
+      {
+        sub: String(user.id),
+        username: String(user.username || ''),
+        global_name: user.global_name || user.username || null,
+        avatar: user.avatar || null,
+        exp: Date.now() + SESSION_TTL_MS,
+      },
+      env.ROUTER_ADMIN_SECRET,
+    );
+
+    const safeReturnTo = sanitizeRelativeReturnTo(statePayload.return_to);
+    const headers = new Headers({
+      Location: `${WIKI_ORIGIN}${safeReturnTo}`,
+      'Cache-Control': 'no-store',
+    });
+    headers.append(
+      'Set-Cookie',
+      `sumi_wiki_session=${encodeURIComponent(sessionToken)}; HttpOnly; Secure; SameSite=Lax; Domain=.thodong.com; Path=/; Max-Age=604800`,
+    );
+    headers.append('Set-Cookie', clearOAuthStateCookieHeader());
+    return new Response(null, { status: 302, headers });
+  }
+
+  if (url.pathname === '/api/auth/discord/logout' && (request.method === 'POST' || request.method === 'GET')) {
+    if (request.method === 'POST') {
+      const headers = new Headers({
+        'Content-Type': 'application/json',
+        'Cache-Control': 'no-store',
+        ...corsHeaders,
+      });
+      headers.append('Set-Cookie', clearSessionCookieHeader());
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
+    }
+    const headers = new Headers({
+      Location: `${WIKI_ORIGIN}/me/`,
+      'Cache-Control': 'no-store',
+    });
+    headers.append('Set-Cookie', clearSessionCookieHeader());
+    return new Response(null, { status: 302, headers });
+  }
+
+  return null;
 }
 
 export async function resolveCurrentRoutingMode(env, control, { bypassCache = false, nowMs = Date.now() } = {}) {
@@ -743,6 +1097,85 @@ export async function resolveCurrentRoutingMode(env, control, { bypassCache = fa
 
 export async function handleRouterRequest(request, env = {}, ctx = undefined) {
   const url = new URL(request.url);
+
+  if (request.method === 'OPTIONS' && isWikiCorsPath(url.pathname)) {
+    return new Response(null, {
+      status: 204,
+      headers: buildWikiCorsHeaders(request),
+    });
+  }
+
+  if (url.pathname.startsWith('/api/auth/discord/')) {
+    const authRes = await handleDiscordAuthRoute(request, url, env);
+    if (authRes) return authRes;
+    return jsonResponse(
+      { ok: false, error: 'NOT_FOUND' },
+      404,
+      { ...buildWikiCorsHeaders(request), 'Cache-Control': 'no-store' },
+    );
+  }
+
+  const isWikiMeRoute = isWikiMePath(url.pathname);
+  const isLiveMetaRoute = url.pathname === '/api/quanli/live-meta';
+  let forwardedHeaders = request.headers;
+
+  if (isWikiMeRoute) {
+    const corsHeaders = buildWikiCorsHeaders(request);
+    if (request.method !== 'GET') {
+      return jsonResponse(
+        { ok: false, error: 'METHOD_NOT_ALLOWED_READ_ONLY' },
+        405,
+        { ...corsHeaders, 'Cache-Control': 'no-store' },
+      );
+    }
+
+    const session = await readValidWikiSession(request, env);
+    if (!session) {
+      return jsonResponse(
+        {
+          ok: false,
+          authenticated: false,
+          configured: Boolean(env?.DISCORD_CLIENT_ID && env?.DISCORD_CLIENT_SECRET),
+          error: 'UNAUTHENTICATED',
+        },
+        401,
+        { ...corsHeaders, 'Cache-Control': 'no-store' },
+      );
+    }
+
+    const cleanHeaders = new Headers(request.headers);
+    for (const key of [...cleanHeaders.keys()]) {
+      if (key.toLowerCase().startsWith('x-sumi-wiki-')) {
+        cleanHeaders.delete(key);
+      }
+    }
+
+    const ts = String(Date.now());
+    const sig = await signEdgeHmacHex(`${session.sub}:${ts}`, env?.ROUTER_ADMIN_SECRET);
+    if (!sig) {
+      return jsonResponse(
+        {
+          ok: false,
+          authenticated: false,
+          configured: false,
+          error: 'AUTH_SECRET_MISSING',
+        },
+        503,
+        { ...corsHeaders, 'Cache-Control': 'no-store' },
+      );
+    }
+
+    cleanHeaders.set('x-sumi-wiki-user-id', String(session.sub));
+    cleanHeaders.set('x-sumi-wiki-username', encodeURIComponent(String(session.username || '')));
+    cleanHeaders.set(
+      'x-sumi-wiki-global-name',
+      encodeURIComponent(String(session.global_name || session.username || '')),
+    );
+    cleanHeaders.set('x-sumi-wiki-avatar', String(session.avatar || ''));
+    cleanHeaders.set('x-sumi-wiki-auth-ts', ts);
+    cleanHeaders.set('x-sumi-wiki-auth-sig', sig);
+    forwardedHeaders = cleanHeaders;
+  }
 
   if (url.pathname === '/_router/health') {
     const control = getControlClient(env);
@@ -944,7 +1377,7 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
         targetUrl,
         {
           method: request.method,
-          headers: request.headers,
+          headers: forwardedHeaders,
           body: bodyBuf,
         },
         hopTimeoutMs,
@@ -956,6 +1389,14 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
       const outHeaders = new Headers(res.headers);
       outHeaders.set('X-Sumi-Active-Node', nodeKey);
       outHeaders.set('X-Sumi-Routing-Mode', mode);
+      if (isWikiMeRoute || isLiveMetaRoute) {
+        for (const [hk, hv] of Object.entries(buildWikiCorsHeaders(request))) {
+          outHeaders.set(hk, hv);
+        }
+        if (isWikiMeRoute) {
+          outHeaders.set('Cache-Control', 'no-store');
+        }
+      }
       const contentType = String(res.headers.get('content-type') || '').toLowerCase();
       if (isEdgeCacheableImageRequest && cacheKey && res.status === 200 && contentType.startsWith('image/')) {
         const bodyBytes = await res.arrayBuffer();
@@ -976,12 +1417,25 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
       return new Response(res.body, { status: res.status, headers: outHeaders });
     } catch {
       if (isLast || !isIdempotent) {
+        const errExtraHeaders = (isWikiMeRoute || isLiveMetaRoute)
+          ? {
+              ...buildWikiCorsHeaders(request),
+              ...(isWikiMeRoute ? { 'Cache-Control': 'no-store' } : {}),
+            }
+          : {};
         return jsonResponse(
           { ok: false, error: isLast ? 'ALL_NODES_UNREACHABLE' : 'UPSTREAM_TIMEOUT_NO_RETRY', mode, node: nodeKey },
           504,
+          errExtraHeaders,
         );
       }
     }
   }
-  return new Response('Bad Gateway', { status: 502 });
+  const gwHeaders = (isWikiMeRoute || isLiveMetaRoute)
+    ? {
+        ...buildWikiCorsHeaders(request),
+        ...(isWikiMeRoute ? { 'Cache-Control': 'no-store' } : {}),
+      }
+    : {};
+  return new Response('Bad Gateway', { status: 502, headers: gwHeaders });
 }

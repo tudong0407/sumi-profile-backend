@@ -14,6 +14,11 @@ import {
   getWikiDomainDetail,
 } from './services/wikiService.js';
 import {
+  getQuanliLiveMeta,
+  verifyWikiEdgeAuthHeaders,
+  getWikiMeSnapshot,
+} from './services/wikiMeService.js';
+import {
   simulateBattle,
   getCachedBattleReport,
   loadBattleReport,
@@ -914,6 +919,63 @@ app.get('/api/wiki/live-owners', async (_req, res) => {
     return res.status(200).json(payload);
   } catch (err) {
     return res.status(200).json({ ok: false, top50: [], error: err.message });
+  }
+});
+
+app.get('/api/quanli/live-meta', (_req, res) => {
+  try {
+    const meta = getQuanliLiveMeta();
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=30');
+    return res.status(200).json(meta);
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: 'QUANLI_LIVE_META_FAILED', message: err.message });
+  }
+});
+
+app.all(['/api/wiki/me', '/api/wiki/me/*'], (req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'OPTIONS') {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(405).json({ ok: false, error: 'METHOD_NOT_ALLOWED_READ_ONLY' });
+  }
+  return next();
+});
+
+app.get('/api/wiki/me', async (req, res) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const edgeSecret = process.env.ROUTER_ADMIN_SECRET || process.env.SYNC_ADMIN_KEY || '';
+    const edgeAuth = verifyWikiEdgeAuthHeaders(req.headers, edgeSecret);
+
+    let targetUserId = edgeAuth.ok ? edgeAuth.userId : '';
+    let discordMeta = edgeAuth.ok
+      ? { username: edgeAuth.username, globalName: edgeAuth.globalName, avatar: edgeAuth.avatar }
+      : {};
+
+    if (!edgeAuth.ok) {
+      const configuredKey = String(process.env.BACKEND_API_KEY || '').trim();
+      const providedKey = String(req.headers['x-api-key'] || '').trim();
+      if (configuredKey && providedKey) {
+        const a = Buffer.from(configuredKey, 'utf8');
+        const b = Buffer.from(providedKey, 'utf8');
+        if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+          const cleanQueryId = sanitizeUserId(req.query.user_id || req.query.userId);
+          if (cleanQueryId) {
+            targetUserId = cleanQueryId;
+          }
+        }
+      }
+    }
+
+    if (!targetUserId) {
+      return res.status(401).json({ ok: false, error: 'UNAUTHORIZED', reason: edgeAuth.error || 'UNAUTHENTICATED' });
+    }
+
+    const snapshot = await getWikiMeSnapshot(targetUserId, discordMeta);
+    return res.status(snapshot?.status || 200).json(snapshot);
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: 'WIKI_ME_FAILED', message: err.message });
   }
 });
 
