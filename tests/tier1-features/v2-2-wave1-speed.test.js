@@ -7,6 +7,7 @@ import {
   getBetHub,
   getBetEpochInfo,
   getBetCardBuffer,
+  isBetCardCached,
   clearBetCardCache,
   startBetEpochPrewarmer,
   stopBetEpochPrewarmer,
@@ -18,8 +19,10 @@ import {
   createRng,
   getCachedBattleFrame,
   clearBattleReportCache,
+  __setSupabaseMockForBattle,
 } from '../../src/services/battleEngine/battleService.js';
 import { compileCombatant } from '../../src/services/battleEngine/statsCompiler.js';
+import { __setSupabaseMockForExplorer } from '../../src/services/explorerService.js';
 import {
   settleUserShopsLazy,
   __resetQuanliTestStore,
@@ -32,7 +35,7 @@ import {
 } from '../../src/services/runtimeConfigService.js';
 import { MOCK_ITEMS } from '../helpers/fixtures.js';
 
-function makeMockQuanliSupabase({ userRow, profile, pets, shops, delayMs = 0 }) {
+function makeMockQuanliSupabase({ userRow, profile, pets, shops, delayMs = 0, onBeforeWalletRpc = null }) {
   const calls = {
     rpc: [],
     userSelects: 0,
@@ -153,6 +156,7 @@ function makeMockQuanliSupabase({ userRow, profile, pets, shops, delayMs = 0 }) 
     async rpc(fnName, args) {
       calls.rpc.push({ fnName, args });
       if (fnName === 'rpc_adjust_user_lt') {
+        if (typeof onBeforeWalletRpc === 'function') onBeforeWalletRpc(args);
         const nextBal = Number(userRow.linh_thach || 0) + Number(args.p_delta || 0);
         if (nextBal < 0) {
           return { data: [{ ok: false, new_balance: userRow.linh_thach, error: 'INSUFFICIENT_LT' }], error: null };
@@ -172,6 +176,8 @@ describe('Ver 2.2 Wave 1 — Task 4 Backend Speed Optimizations', () => {
     __setRuntimeConfigForTest(null);
     __resetBetTestStore(null);
     __resetQuanliTestStore();
+    __setSupabaseMockForBattle();
+    __setSupabaseMockForExplorer();
     clearBetCardCache();
     clearBattleReportCache();
     stopBetEpochPrewarmer();
@@ -179,6 +185,8 @@ describe('Ver 2.2 Wave 1 — Task 4 Backend Speed Optimizations', () => {
 
   afterEach(() => {
     stopBetEpochPrewarmer();
+    __setSupabaseMockForBattle();
+    __setSupabaseMockForExplorer();
     __setRuntimeConfigForTest(null);
     __resetBetTestStore(null);
     __resetQuanliTestStore();
@@ -269,35 +277,56 @@ describe('Ver 2.2 Wave 1 — Task 4 Backend Speed Optimizations', () => {
   it('3. startBetEpochPrewarmer and stopBetEpochPrewarmer are exported, idempotent, and warm cleanly without leaked timers', async () => {
     assert.equal(typeof startBetEpochPrewarmer, 'function');
     assert.equal(typeof stopBetEpochPrewarmer, 'function');
+    assert.equal(typeof isBetCardCached, 'function');
 
-    __resetBetTestStore({ users: {} });
-    // Configure short epoch so prewarmer wakes quickly during test
-    __setRuntimeConfigForTest('bet', { bettingSeconds: 1, cooldownSeconds: 1 });
+    // Place nowMs 14s before epoch end (inside the 15s prewarm lead window) so delayMs = 50ms deterministically
+    const baseInfo = getBetEpochInfo(1_900_000_000_000);
+    __resetBetTestStore({ users: {}, nowMs: baseInfo.endMs - 14_000 });
+
     const { epoch } = getBetEpochInfo();
     const nextEpoch = epoch + 1;
+    assert.equal(isBetCardCached(nextEpoch, true, 'webp'), false);
+    assert.equal(isBetCardCached(nextEpoch, false, 'webp'), false);
 
     startBetEpochPrewarmer();
     // Idempotent second call must not throw or duplicate timers
     startBetEpochPrewarmer();
 
-    // Wait briefly for prewarmer to warm nextEpoch (or warm up to 2.5s)
-    const deadline = Date.now() + 2600;
+    // Poll pure RAM cache predicate WITHOUT calling getBetCardBuffer inside loop
+    const deadline = Date.now() + 3000;
     let warmed = false;
     while (Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 120));
-      // Check if preview card is cached by verifying getBetCardBuffer returns fast (<20ms) once warmed
-      const t0 = performance.now();
-      const buf = await getBetCardBuffer(nextEpoch, true, 'webp');
-      const dt = performance.now() - t0;
-      if (buf && buf.length > 16 && dt < 50) {
+      await new Promise((r) => setTimeout(r, 60));
+      if (isBetCardCached(nextEpoch, true, 'webp') && isBetCardCached(nextEpoch, false, 'webp')) {
         warmed = true;
         break;
       }
     }
-    assert.ok(warmed, 'Prewarmer should warm nextEpoch matchup & card');
+    assert.ok(warmed, 'Prewarmer should warm nextEpoch preview & final cards into RAM cache');
+    assert.equal(isBetCardCached(nextEpoch, true, 'webp'), true);
+    assert.equal(isBetCardCached(nextEpoch, false, 'webp'), true);
+
+    const t0 = performance.now();
+    const previewBuf = await getBetCardBuffer(nextEpoch, true, 'webp');
+    const finalBuf = await getBetCardBuffer(nextEpoch, false, 'webp');
+    const dt = performance.now() - t0;
+    assert.ok(previewBuf && previewBuf.length > 16);
+    assert.ok(finalBuf && finalBuf.length > 16);
+    assert.ok(dt < 50, `Expected warm cache hit < 50ms, got ${dt.toFixed(1)}ms`);
 
     stopBetEpochPrewarmer();
     stopBetEpochPrewarmer(); // idempotent stop
+
+    // Verify stopBetEpochPrewarmer halts future epochs even when inside the 15s lead window
+    clearBetCardCache();
+    const nextEpochInfo = getBetEpochInfo(baseInfo.endMs + 1000);
+    const futureEpoch = nextEpochInfo.epoch + 1;
+    __resetBetTestStore({ users: {}, nowMs: nextEpochInfo.endMs - 14_000 });
+    startBetEpochPrewarmer();
+    stopBetEpochPrewarmer();
+    await new Promise((r) => setTimeout(r, 250));
+    assert.equal(isBetCardCached(futureEpoch, true, 'webp'), false, 'stopBetEpochPrewarmer must halt warming future preview epochs');
+    assert.equal(isBetCardCached(futureEpoch, false, 'webp'), false, 'stopBetEpochPrewarmer must halt warming future final epochs');
   });
 
   it('4. compileCombatant supports skipExplorerCheck / preloadedBusyExp / preloadedDiscontentState, and simulateBattle pre-renders Final WebP into RAM cache', async () => {
@@ -405,6 +434,133 @@ describe('Ver 2.2 Wave 1 — Task 4 Backend Speed Optimizations', () => {
     const cacheMs = performance.now() - tCache;
     assert.ok(fastBuf && fastBuf.length === cachedFinal.length);
     assert.ok(cacheMs < 50, `Expected RAM cache hit < 50ms, got ${cacheMs.toFixed(1)}ms`);
+
+    // Stage 1 rejection order (exploring -> injured -> isStrike) & zero duplicate DB calls for preloaded explorer state
+    const atkSnowflake = '757091869183311872';
+    const defSnowflake = '910000000000000002';
+    const stage1State = {
+      petStatus: 'exploring',
+      discontent: 100,
+      explorerQueries: [],
+      userPetStatusQueries: [],
+      expeditionByUser: {
+        [atkSnowflake]: {
+          user_id: atkSnowflake,
+          status: 'active',
+          locked_equip_ids: [MOCK_ITEMS.weaponMythic.item_id],
+          locked_domain_ids: [],
+        },
+        [defSnowflake]: null,
+      },
+    };
+
+    const makeStage1Supabase = () => ({
+      from(table) {
+        const filters = {};
+        const builder = {
+          select() { return builder; },
+          eq(col, val) { filters[col] = val; return builder; },
+          in(col, vals) { filters[col] = vals; return builder; },
+          order() { return builder; },
+          limit() { return builder; },
+          async maybeSingle() { return exec(); },
+          async single() { return exec(); },
+          then(resolve, reject) { return exec().then(resolve, reject); },
+        };
+        async function exec() {
+          if (table === 'user_pets') {
+            if (filters.is_active === true) {
+              stage1State.userPetStatusQueries.push(filters.user_id);
+              return { data: { pet_name: 'Thanh Trúc Tiên Lộc', status: stage1State.petStatus }, error: null };
+            }
+            const rows = [{
+              pet_id: 1,
+              user_id: filters.user_id,
+              pet_type: 'thanh_truc_tien_loc',
+              pet_name: 'Thanh Trúc Tiên Lộc',
+              is_active: true,
+              status: stage1State.petStatus,
+              discontent: stage1State.discontent,
+              power_score: 50000,
+            }].filter((r) => !filters.status || r.status === filters.status);
+            return { data: rows, error: null };
+          }
+          if (table === 'explorer_expeditions') {
+            stage1State.explorerQueries.push(filters.user_id);
+            return { data: stage1State.expeditionByUser[filters.user_id] || null, error: null };
+          }
+          if (table === 'users') {
+            return { data: { user_id: filters.user_id, level: 80, linh_thach: 0 }, error: null };
+          }
+          if (table === 'user_quanli_profiles') {
+            return { data: { user_id: filters.user_id, vacation_mode: false, locked_pet_wallet_lt: 0 }, error: null };
+          }
+          return { data: null, error: null };
+        }
+        return builder;
+      },
+    });
+
+    const stage1Mock = makeStage1Supabase();
+    __setSupabaseMockForBattle(stage1Mock);
+    __setSupabaseMockForExplorer(stage1Mock);
+    __setSupabaseMockForQuanli(stage1Mock);
+
+    // 4A. exploring takes precedence over injured and isStrike
+    stage1State.petStatus = 'exploring';
+    stage1State.discontent = 100;
+    const rejExploring = await simulateBattle(profileWithWeapon, tankB, { mode: 'pvp', preRender: false, saveBattleLog: false });
+    assert.equal(rejExploring.success, false);
+    assert.equal(rejExploring.error, 'PET_BUSY_EXPLORING');
+
+    // 4B. injured takes precedence over isStrike
+    stage1State.petStatus = 'injured';
+    stage1State.discontent = 100;
+    const rejInjured = await simulateBattle(profileWithWeapon, tankB, { mode: 'pvp', preRender: false, saveBattleLog: false });
+    assert.equal(rejInjured.success, false);
+    assert.equal(rejInjured.error, 'PET_INJURED');
+
+    // 4C. ready + 100% discontent triggers isStrike
+    stage1State.petStatus = 'ready';
+    stage1State.discontent = 100;
+    const rejStrike = await simulateBattle(profileWithWeapon, tankB, { mode: 'pvp', preRender: false, saveBattleLog: false });
+    assert.equal(rejStrike.success, false);
+    assert.equal(rejStrike.error, 'PET_DISCONTENT_STRIKE');
+
+    // 4D. Ready state: simulateBattle queries explorer_expeditions ONCE per unique combatant (zero duplicate DB calls in compileCombatant)
+    stage1State.explorerQueries = [];
+    stage1State.discontent = 0;
+    const simWithExplorer = await simulateBattle(profileWithWeapon, tankB, {
+      mode: 'pvp',
+      ignoreDiscontent: true,
+      preRender: false,
+      saveBattleLog: false,
+    });
+    assert.equal(simWithExplorer.success, true);
+    assert.equal(
+      stage1State.explorerQueries.filter((id) => id === atkSnowflake).length,
+      1,
+      'simulateBattle must query explorer_expeditions at most ONCE for attacker (not duplicated by compileCombatant)',
+    );
+    assert.equal(
+      stage1State.explorerQueries.filter((id) => id === defSnowflake).length,
+      1,
+      'simulateBattle must query explorer_expeditions at most ONCE for defender (not duplicated by compileCombatant)',
+    );
+    assert.equal(simWithExplorer.combatants.attacker.equipment.weapon, null, 'Preloaded explorer state must still strip busy weapon during compileCombatant');
+
+    // Direct compileCombatant with preloadedBusyExp must make ZERO explorer_expeditions DB calls
+    stage1State.explorerQueries = [];
+    const compiledNoDb = await compileCombatant(profileWithWeapon, 'attacker', {
+      ignoreDiscontent: true,
+      preloadedBusyExp: {
+        isExploring: true,
+        busyEquipIds: new Set([MOCK_ITEMS.weaponMythic.item_id]),
+        busyDomainIds: new Set(),
+      },
+    });
+    assert.equal(compiledNoDb.equipment.weapon, null);
+    assert.equal(stage1State.explorerQueries.length, 0, 'compileCombatant with preloadedBusyExp must make ZERO explorer DB calls');
   });
 
   it('5. settleUserShopsLazy settles 4 shops in parallel (active & vacation) and deducts auto-maintain wallet LT once atomically', async () => {
@@ -484,6 +640,48 @@ describe('Ver 2.2 Wave 1 — Task 4 Backend Speed Optimizations', () => {
     for (const s of vacShops) {
       assert.equal(s.last_settled_at, now.toISOString());
     }
+
+    // 5C. Atomic rollback guard: if wallet RPC fails (ltRes.ok === false), revert auto-maintain fields on wallet-funded shops
+    //     while preserving normal income/decay and keeping pending_lt-only shops maintained
+    const raceUserRow = { user_id: uid, username: 'Racer', level: 50, linh_thach: 50000 };
+    const raceProfile = { user_id: uid, vacation_mode: false, auto_maintain: true, guestbook_json: {}, merchant_score: 0 };
+    const raceShops = makeShops(40).slice(0, 2);
+    // Shop 1 has enough pending_lt to pay maintenance itself (fromWallet = 0)
+    raceShops[0].pending_lt = 50000;
+    // Shop 2 has 0 pending_lt and must pull from wallet (fromWallet > 0)
+    raceShops[1].pending_lt = 0;
+    const origMaintainedAt2 = raceShops[1].last_maintained_at;
+
+    const raceMock = makeMockQuanliSupabase({
+      userRow: raceUserRow,
+      profile: raceProfile,
+      pets: activePets,
+      shops: raceShops,
+      delayMs: 10,
+      onBeforeWalletRpc: () => {
+        // Simulate concurrent spend draining wallet before rpc_adjust_user_lt executes
+        raceUserRow.linh_thach = 0;
+      },
+    });
+
+    __setSupabaseMockForQuanli(raceMock);
+    const raceRes = await settleUserShopsLazy(uid, now, {
+      profile: raceProfile,
+      pets: activePets,
+      shops: raceShops,
+      persist: true,
+    });
+
+    assert.equal(raceRes.frozenByVacation, false);
+    assert.equal(raceMock.calls.rpc.length, 1, 'Wallet RPC must be attempted once');
+    assert.equal(raceShops[0].condition_pct, 100, 'Shop funded purely from pending_lt stays maintained');
+    assert.ok(raceShops[1].condition_pct < 40, `Wallet-funded shop must NOT get free 100% repair when RPC fails (got ${raceShops[1].condition_pct})`);
+    assert.equal(raceShops[1].last_maintained_at, origMaintainedAt2, 'Wallet-funded shop last_maintained_at must be reverted');
+    assert.equal(raceShops[1].last_settled_at, now.toISOString(), 'Normal settlement last_settled_at must remain intact');
+    const shop2Update = raceMock.calls.shopUpdates.find((u) => Number(u.shop_id) === 2);
+    assert.ok(shop2Update, 'Shop 2 normal income/decay settlement must still persist');
+    assert.ok(shop2Update.payload.condition_pct < 40, 'DB write for shop 2 must NOT write condition_pct: 100');
+    assert.equal(shop2Update.payload.last_maintained_at, origMaintainedAt2, 'DB write for shop 2 must preserve original last_maintained_at');
   });
 
   it('6. CANVAS_RENDER_DEFAULTS.profile is 1.5x / 1500x750 / webpQuality 82', () => {

@@ -1042,7 +1042,7 @@ export async function settleUserShopsLazy(userId, now = new Date(), opts = {}) {
 
   let totalDeltaLt = 0;
   const settledResults = [];
-  const writeOps = [];
+  const shopPlans = [];
   let mergedGuestbook = profile.guestbook_json;
   let hasGuestbookChanges = false;
   let totalMerchantDelta = 0;
@@ -1053,8 +1053,10 @@ export async function settleUserShopsLazy(userId, now = new Date(), opts = {}) {
     const rawElapsedHours = Math.max(0, (now.getTime() - prevSettledMs) / HOUR_MS);
     const prevCond = Math.max(0, Math.min(100, Number(s.condition_pct ?? 100)));
     const decayAmt = rawElapsedHours * (MAINTENANCE_DECAY_PCT_PER_DAY / 24);
-    let nextCond = Math.max(0, Number((prevCond - decayAmt).toFixed(2)));
-    let nextMaintainedAt = s.last_maintained_at || nowIso;
+    const preMaintainCond = Math.max(0, Number((prevCond - decayAmt).toFixed(2)));
+    const preMaintainMaintainedAt = s.last_maintained_at || nowIso;
+    let nextCond = preMaintainCond;
+    let nextMaintainedAt = preMaintainMaintainedAt;
 
     const sim = simulateShopWindowDeterministic(s, {
       userId: uid,
@@ -1068,14 +1070,17 @@ export async function settleUserShopsLazy(userId, now = new Date(), opts = {}) {
     totalDeltaLt += sim.delta_lt;
     settledResults.push({ shop: s, sim });
 
-    let nextPendingLt = Number(s.pending_lt || 0) + sim.delta_lt;
+    const preMaintainPendingLt = Number(s.pending_lt || 0) + sim.delta_lt;
+    let nextPendingLt = preMaintainPendingLt;
     const nextPendingVisits = Number(s.pending_visits_count || 0) + sim.delta_visits;
+    let maintainApplied = false;
+    let fromWallet = 0;
 
     if (shouldPersist && profile.auto_maintain && nextCond < MAINTENANCE_AUTO_TRIGGER_PCT) {
       const fee = computeShopMaintenanceCostLt(s, sim.metrics, nextCond);
       if (fee > 0 && nextPendingLt + remainingWalletBal >= fee) {
         const fromPending = Math.min(nextPendingLt, fee);
-        const fromWallet = fee - fromPending;
+        fromWallet = fee - fromPending;
         nextPendingLt -= fromPending;
         if (fromWallet > 0 && userRow) {
           remainingWalletBal -= fromWallet;
@@ -1083,39 +1088,41 @@ export async function settleUserShopsLazy(userId, now = new Date(), opts = {}) {
         }
         nextCond = 100;
         nextMaintainedAt = nowIso;
+        maintainApplied = true;
       }
     }
 
     const condChanged = Math.abs(nextCond - prevCond) >= 0.01;
     if (shouldPersist && (sim.delta_lt > 0 || sim.delta_visits > 0 || sim.hours_settled > 0 || condChanged)) {
-      s.pending_lt = nextPendingLt;
-      s.pending_visits_count = nextPendingVisits;
-      s.recent_visits = sim.recent_visits;
-      s.last_settled_at = nowIso;
-      s.condition_pct = nextCond;
-      s.last_maintained_at = nextMaintainedAt;
-
       if (Object.keys(sim.guestbook_patch).length > 0) {
         hasGuestbookChanges = true;
         mergedGuestbook = mergeGuestbookJson(mergedGuestbook, sim.guestbook_patch);
       }
       totalMerchantDelta += Number(sim.merchant_delta || 0);
 
-      if (supabase) {
-        writeOps.push(
-          supabase
-            .from('user_shops')
-            .update({
-              pending_lt: nextPendingLt,
-              pending_visits_count: nextPendingVisits,
-              recent_visits: sim.recent_visits,
-              last_settled_at: nowIso,
-              condition_pct: nextCond,
-              last_maintained_at: nextMaintainedAt,
-            })
-            .eq('shop_id', s.shop_id),
-        );
-      }
+      const basePayload = {
+        pending_lt: nextPendingLt,
+        pending_visits_count: nextPendingVisits,
+        recent_visits: sim.recent_visits,
+        last_settled_at: nowIso,
+        condition_pct: nextCond,
+        last_maintained_at: nextMaintainedAt,
+      };
+      shopPlans.push({
+        s,
+        sim,
+        basePayload,
+        maintainApplied,
+        fromWallet,
+        nextPendingLt,
+        preMaintainPendingLt,
+        prevCond,
+        preMaintainCond,
+        nextCond,
+        nextMaintainedAt,
+        preMaintainMaintainedAt,
+        nextPendingVisits,
+      });
     }
   }
 
@@ -1124,9 +1131,45 @@ export async function settleUserShopsLazy(userId, now = new Date(), opts = {}) {
       if (!supabase) {
         userRow.linh_thach = Math.max(0, Number(userRow.linh_thach || 0) - totalFromWallet);
       } else {
-        writeOps.push(adjustUserLinhThachAtomic(uid, -totalFromWallet, { client: supabase }));
+        const ltRes = await adjustUserLinhThachAtomic(uid, -totalFromWallet, { client: supabase });
+        if (!ltRes?.ok) {
+          for (const plan of shopPlans) {
+            if (plan.fromWallet > 0) {
+              plan.maintainApplied = false;
+              plan.nextPendingLt = plan.preMaintainPendingLt;
+              plan.nextCond = plan.preMaintainCond;
+              plan.nextMaintainedAt = plan.preMaintainMaintainedAt;
+              plan.basePayload.pending_lt = plan.preMaintainPendingLt;
+              plan.basePayload.condition_pct = plan.preMaintainCond;
+              plan.basePayload.last_maintained_at = plan.preMaintainMaintainedAt;
+            }
+          }
+        }
       }
     }
+
+    const shopWriteOps = [];
+    for (const plan of shopPlans) {
+      const condChanged = Math.abs(plan.nextCond - plan.prevCond) >= 0.01;
+      if (!(plan.sim.delta_lt > 0 || plan.sim.delta_visits > 0 || plan.sim.hours_settled > 0 || condChanged)) {
+        continue;
+      }
+      plan.s.pending_lt = plan.nextPendingLt;
+      plan.s.pending_visits_count = plan.nextPendingVisits;
+      plan.s.recent_visits = plan.sim.recent_visits;
+      plan.s.last_settled_at = nowIso;
+      plan.s.condition_pct = plan.nextCond;
+      plan.s.last_maintained_at = plan.nextMaintainedAt;
+      if (supabase) {
+        shopWriteOps.push(
+          supabase
+            .from('user_shops')
+            .update(plan.basePayload)
+            .eq('shop_id', plan.s.shop_id),
+        );
+      }
+    }
+
     if (hasGuestbookChanges || totalMerchantDelta > 0) {
       if (hasGuestbookChanges) profile.guestbook_json = mergedGuestbook;
       if (totalMerchantDelta > 0) {
@@ -1135,11 +1178,11 @@ export async function settleUserShopsLazy(userId, now = new Date(), opts = {}) {
       if (supabase) {
         const profilePatch = { merchant_score: profile.merchant_score };
         if (hasGuestbookChanges) profilePatch.guestbook_json = mergedGuestbook;
-        writeOps.push(updateProfileFields(uid, profilePatch));
+        shopWriteOps.push(updateProfileFields(uid, profilePatch));
       }
     }
-    if (writeOps.length > 0) {
-      await Promise.all(writeOps);
+    if (shopWriteOps.length > 0) {
+      await Promise.all(shopWriteOps);
     }
   }
 

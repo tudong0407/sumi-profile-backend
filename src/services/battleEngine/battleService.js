@@ -17,7 +17,11 @@ import {
 import { em, tierEmoji, petEmoji, itemEmoji, domainEmoji, domainElementEmoji, senseEmoji, realmEmojiById, uiEm } from '../../config/emojiHelper.js';
 import { initDomainBattleState, processTurnDomainPhase, computeEffectiveDomainEnergy } from './domainEngine.js';
 import { getCombatantV13HaxList, V13_PET_HAX } from './v13HaxRegistry.js';
-import { supabase } from '../../config/supabase.js';
+import { supabase as _supabase } from '../../config/supabase.js';
+let supabase = _supabase;
+export function __setSupabaseMockForBattle(mockClient) {
+  supabase = mockClient === undefined ? _supabase : mockClient;
+}
 import { recordClanWarScore } from '../clanService.js';
 import { trackQuestActivity } from '../questService.js';
 import { applyAllSourceLtBonus, grantCombatBondPoints } from '../petBondService.js';

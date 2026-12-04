@@ -674,10 +674,20 @@ export async function resolveBetBattle(epoch) {
   return resolved;
 }
 
+function buildBetCardCacheKey(epoch, isPreview = true, format = 'webp') {
+  const ep = Number(epoch);
+  const fmt = format === 'png' ? 'png' : 'webp';
+  return `${ep}:${isPreview ? 'preview' : 'final'}:${fmt}`;
+}
+
+export function isBetCardCached(epoch, isPreview = true, format = 'webp') {
+  return _betCardBufferCache.has(buildBetCardCacheKey(epoch, isPreview, format));
+}
+
 export async function getBetCardBuffer(epoch, isPreview, format = 'webp') {
   const ep = Number(epoch);
   const fmt = format === 'png' ? 'png' : 'webp';
-  const cacheKey = `${ep}:${isPreview ? 'preview' : 'final'}:${fmt}`;
+  const cacheKey = buildBetCardCacheKey(ep, isPreview, fmt);
   if (_betCardBufferCache.has(cacheKey)) return _betCardBufferCache.get(cacheKey);
   const source = isPreview ? await buildBetPreviewResult(ep) : await resolveBetBattle(ep);
   const frameOpt = isPreview
@@ -1454,6 +1464,7 @@ export async function getBetHistoryAndLeaderboard(userId) {
 let _prewarmerTimer = null;
 let _prewarmerActive = false;
 let _lastPrewarmedEpoch = -1;
+let _prewarmGen = 0;
 
 function scheduleNextBetPrewarm() {
   if (!_prewarmerActive) return;
@@ -1467,19 +1478,21 @@ function scheduleNextBetPrewarm() {
   const targetOpenMs = targetEpoch === epoch + 1 ? endMs : endMs + epochMs;
   const leadMs = Math.min(15000, Math.floor(epochMs * 0.8));
   const delayMs = Math.max(50, (targetOpenMs - leadMs) - nowMs());
+  const scheduledGen = _prewarmGen;
 
   _prewarmerTimer = setTimeout(async () => {
     _prewarmerTimer = null;
-    if (!_prewarmerActive) return;
+    const myGen = scheduledGen;
+    if (!_prewarmerActive || myGen !== _prewarmGen) return;
     try {
       const { epoch: curEpoch } = getBetEpochInfo();
       const nextEpoch = curEpoch + 1;
       if (nextEpoch > _lastPrewarmedEpoch) {
         _lastPrewarmedEpoch = nextEpoch;
         await getBalancedBetMatchup(nextEpoch);
-        if (!_prewarmerActive) return;
+        if (!_prewarmerActive || myGen !== _prewarmGen) return;
         await resolveBetBattle(nextEpoch);
-        if (!_prewarmerActive) return;
+        if (!_prewarmerActive || myGen !== _prewarmGen) return;
         await Promise.all([
           getBetCardBuffer(nextEpoch, true, 'webp'),
           getBetCardBuffer(nextEpoch, false, 'webp'),
@@ -1488,7 +1501,7 @@ function scheduleNextBetPrewarm() {
     } catch (err) {
       console.warn('[BetPrewarmer] Warm epoch failed:', err?.message || err);
     }
-    if (_prewarmerActive) {
+    if (_prewarmerActive && myGen === _prewarmGen) {
       scheduleNextBetPrewarm();
     }
   }, delayMs);
@@ -1501,6 +1514,7 @@ function scheduleNextBetPrewarm() {
 export function startBetEpochPrewarmer() {
   if (_prewarmerActive) return;
   _prewarmerActive = true;
+  _prewarmGen += 1;
   scheduleNextBetPrewarm();
 }
 
@@ -1509,6 +1523,7 @@ export function startBetEpochPrewarmer() {
  */
 export function stopBetEpochPrewarmer() {
   _prewarmerActive = false;
+  _prewarmGen += 1;
   _lastPrewarmedEpoch = -1;
   if (_prewarmerTimer) {
     clearTimeout(_prewarmerTimer);
