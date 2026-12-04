@@ -29,6 +29,7 @@ export const OLD_RENDER_ORIGIN = 'https://sumi-profile-backend.onrender.com';
 export const NEW_API_ORIGIN = 'https://api.thodong.com';
 export const CDP_LIST_URL = 'http://127.0.0.1:9222/json/list';
 export const CDP_TIMEOUT_MS = 20000;
+export const CDP_SAVE_TIMEOUT_MS = 45000;
 export const BACKUP_REL_PATH = path.join('tmp', 'botghost_v2_2_pre_sweep_backup.json');
 
 const ACK_MESSAGE_TYPES = new Set(['advanced_message', 'send_message', 'reply', 'send_typing', 'show_typing']);
@@ -943,34 +944,85 @@ async function saveItemViaBuilderUI({ kind, index, name, groupId, elements }) {
     const canSave = cb.validateSave();
 
     if (!canSave || (probText && /Problems\s+[1-9]/.test(probText))) {
-      return { ok: false, blocked: true, canSave, probText, name: cfg.name, kind: cfg.kind };
+      if (probBtn && /Problems\s+[1-9]/.test(probText)) probBtn.click();
+      await new Promise(r => setTimeout(r, 200));
+      const stBad = store.getState();
+      const invalidNodes = (stBad.builder.elements || [])
+        .filter(e => e.data?.data && e.data.data.validated === false)
+        .map(e => ({ id: e.id, type: e.data.data.type }));
+      return { ok: false, blocked: true, canSave, probText, invalidNodes, name: cfg.name, kind: cfg.kind };
     }
 
     const beforeSave = store.getState().data.bot.last_save;
     const saveBtnRe = cfg.kind === 'event' ? /^Save Event$/i : /^Save (Command|Custom Command)$/i;
-    const saveBtn = [...document.querySelectorAll('button')].find(b => saveBtnRe.test((b.innerText || '').trim()));
+    let saveBtn = null;
+    for (let w = 0; w < 15; w++) {
+      saveBtn = [...document.querySelectorAll('button')].find(b => saveBtnRe.test((b.innerText || '').trim()));
+      if (saveBtn) break;
+      await new Promise(r => setTimeout(r, 200));
+    }
     if (saveBtn) {
+      await new Promise(r => setTimeout(r, 250));
       saveBtn.click();
     } else if (typeof cb.save === 'function') {
       await cb.save();
     } else {
-      return { ok: false, error: 'Save button not found', kind: cfg.kind, name: cfg.name };
+      return { ok: false, error: 'Save button not found', kind: cfg.kind, name: cfg.name, canSave, probText };
     }
 
-    for (let i = 0; i < 60; i++) {
+    const findSaveErrorToast = () => {
+      const nodes = [...document.querySelectorAll('[role="alert"], [role="dialog"], .Toastify__toast, [class*="toast"], [class*="alert"], [class*="notification"], [class*="modal"]')];
+      for (const el of nodes) {
+        const txt = (el.innerText || '').trim();
+        if (/save\s*failed|failed\s*to\s*save|unauthorized|forbidden|permission\s*denied|error\s*saving|someone\s*saved\s*this\s*bot/i.test(txt)) {
+          return txt.slice(0, 300);
+        }
+      }
+      return null;
+    };
+
+    for (let i = 0; i < 120; i++) {
       await new Promise(r => setTimeout(r, 250));
+      const errToast = findSaveErrorToast();
+      if (errToast) {
+        return {
+          ok: false,
+          saveFailed: true,
+          toastText: errToast,
+          kind: cfg.kind,
+          name: cfg.name,
+          probText,
+          canSave,
+          beforeSave,
+          afterSave: store.getState().data.bot.last_save,
+        };
+      }
       const st = store.getState();
-      const saveRequired = st.builder.builderSaveRequired ?? st.builder.saveRequired ?? false;
-      if (st.data.bot.last_save !== beforeSave && saveRequired === false) {
+      if (i === 24 && st.data.bot.last_save === beforeSave) {
+        if (typeof cb.save === 'function') {
+          try { cb.save(); } catch {}
+        } else {
+          const retryBtn = [...document.querySelectorAll('button')].find(b => saveBtnRe.test((b.innerText || '').trim()) && !b.disabled);
+          if (retryBtn) retryBtn.click();
+        }
+      }
+      if (st.data.bot.last_save !== beforeSave) {
+        let saveRequired = st.builder.builderSaveRequired ?? st.builder.saveRequired ?? false;
+        for (let settle = 0; settle < 8 && saveRequired !== false; settle++) {
+          await new Promise(r => setTimeout(r, 250));
+          const stSettle = store.getState();
+          saveRequired = stSettle.builder.builderSaveRequired ?? stSettle.builder.saveRequired ?? false;
+        }
+        const stDone = store.getState();
         return {
           ok: true,
           kind: cfg.kind,
           name: cfg.name,
           probText,
           canSave,
-          builderSaveRequired: saveRequired,
+          builderSaveRequired: stDone.builder.builderSaveRequired ?? stDone.builder.saveRequired ?? false,
           beforeSave,
-          afterSave: st.data.bot.last_save,
+          afterSave: stDone.data.bot.last_save,
         };
       }
     }
@@ -990,7 +1042,7 @@ async function saveItemViaBuilderUI({ kind, index, name, groupId, elements }) {
   };
 
   const expr = `(${browserFn.toString()})(${JSON.stringify(payloadJson)})`;
-  return cdpEval20s(expr, CDP_TIMEOUT_MS);
+  return cdpEval20s(expr, CDP_SAVE_TIMEOUT_MS);
 }
 
 function auditDecompressedTrees(inventory) {
@@ -1072,8 +1124,10 @@ async function main() {
 
   const inventory = await scanBotGhostInventory();
   const backupPath = path.resolve(process.cwd(), BACKUP_REL_PATH);
-  fs.mkdirSync(path.dirname(backupPath), { recursive: true });
-  fs.writeFileSync(backupPath, JSON.stringify(inventory, null, 2), 'utf8');
+  if (!fs.existsSync(backupPath) || process.argv.includes('--refresh-backup')) {
+    fs.mkdirSync(path.dirname(backupPath), { recursive: true });
+    fs.writeFileSync(backupPath, JSON.stringify(inventory, null, 2), 'utf8');
+  }
 
   const allItems = [...inventory.slash, ...inventory.custom, ...inventory.event];
   const matchedItems = allItems.filter((item) => matchesOnlyFilter(item, onlySet));
@@ -1129,6 +1183,7 @@ async function main() {
   await ensureBuilderMounted20s();
   const savedResults = [];
   for (const item of changedItems) {
+    await ensureBuilderMounted20s();
     const saveRes = await saveItemViaBuilderUI({
       kind: item.kind,
       index: item.index,
