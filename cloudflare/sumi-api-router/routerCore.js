@@ -60,7 +60,8 @@ const HEAVY_HOME_PREFIXES = [
   '/assets/',
 ];
 
-const FAILOVER_STATUSES = new Set([502, 503, 521, 522, 523, 524, 530]);
+const IDEMPOTENT_FAILOVER_STATUSES = new Set([502, 503, 521, 522, 523, 524, 530]);
+const MUTATION_FAILOVER_STATUSES = new Set([521, 522, 523, 530]);
 const fallbackEngineByEnv = new WeakMap();
 const ROUTING_MODE_CACHE_TTL_MS = 5000;
 let cachedRoutingMode = null;
@@ -77,7 +78,13 @@ const EDGE_IMAGE_CACHE_PREFIXES = [
 ];
 
 function isEdgeCacheableImageRoute(pathname = '') {
-  return EDGE_IMAGE_CACHE_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+  if (!EDGE_IMAGE_CACHE_PREFIXES.some((prefix) => pathname.startsWith(prefix))) {
+    return false;
+  }
+  if (/\/(view|render-all)(?:\/|$)/i.test(pathname)) {
+    return false;
+  }
+  return true;
 }
 
 export function isHeavyHomeRoute(pathname = '') {
@@ -728,13 +735,28 @@ export async function resolveCurrentRoutingMode(env, control, { bypassCache = fa
   if (!bypassCache && cachedRoutingMode && nowMs < cachedRoutingMode.expiresAt) {
     return cachedRoutingMode.mode;
   }
-  const doMode = await control.getRoutingMode();
+  let doMode = null;
+  let doFailed = false;
+  try {
+    doMode = await control.getRoutingMode();
+  } catch {
+    doFailed = true;
+    doMode = null;
+  }
   let resolved;
   if (doMode?.explicit && doMode.mode && MODE_CHAINS[doMode.mode]) {
     resolved = doMode.mode;
   } else {
-    const kvMode = await env?.SUMI_ROUTER_KV?.get('ROUTING_MODE', { cacheTtl: 30 });
-    const candidate = String(kvMode || env?.DEFAULT_MODE || 'HYBRID').toUpperCase();
+    let kvMode = null;
+    let kvFailed = false;
+    try {
+      kvMode = await env?.SUMI_ROUTER_KV?.get('ROUTING_MODE', { cacheTtl: 30 });
+    } catch {
+      kvFailed = true;
+      kvMode = null;
+    }
+    const fallbackRaw = kvMode || ((doFailed || kvFailed) ? cachedRoutingMode?.mode : null) || env?.DEFAULT_MODE || 'HYBRID';
+    const candidate = String(fallbackRaw).toUpperCase();
     resolved = MODE_CHAINS[candidate] ? candidate : 'HYBRID';
   }
   cachedRoutingMode = { mode: resolved, expiresAt: nowMs + ROUTING_MODE_CACHE_TTL_MS };
@@ -881,9 +903,24 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
 
   // Cache invalidation fan-out across all 3 nodes
   if (url.pathname === '/api/admin/invalidate-cache' && request.method === 'POST') {
+    const authHeader = String(request.headers.get('Authorization') || '').trim();
+    if (env?.ROUTER_ADMIN_SECRET && /^Bearer\s+/i.test(authHeader)) {
+      if (!(await verifyBearerSecret(request, env.ROUTER_ADMIN_SECRET))) {
+        return jsonResponse({ ok: false, error: 'UNAUTHORIZED' }, 401);
+      }
+    }
     const bodyText = await request.text();
+    let parsedBody = null;
+    if (bodyText && bodyText.trim()) {
+      try {
+        parsedBody = JSON.parse(bodyText);
+      } catch {
+        parsedBody = null;
+      }
+    }
+    const nodeEntries = Object.entries(NODES);
     const fanOut = await Promise.allSettled(
-      Object.entries(NODES).map(async ([k, base]) => {
+      nodeEntries.map(async ([k, base]) => {
         const r = await fetchWithTimeout(
           `${base}${url.pathname}${url.search}`,
           {
@@ -897,14 +934,50 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
         return { node: k, status: r.status, ok: r.ok };
       }),
     );
-    const results = fanOut.map((x) =>
-      (x.status === 'fulfilled' ? x.value : { ok: false, status: 502, error: x.reason?.message }),
+    const results = fanOut.map((x, idx) =>
+      (x.status === 'fulfilled'
+        ? x.value
+        : { node: nodeEntries[idx][0], ok: false, status: 502, error: x.reason?.message }),
     );
-    const allUnauthorized = results.length > 0 && results.every((r) => r.status === 401 || r.status === 403);
-    if (allUnauthorized) {
-      return jsonResponse({ ok: false, error: 'UNAUTHORIZED', fanOut: results }, results[0].status);
+    const unauthorizedResult = results.find((r) => r.status === 401 || r.status === 403);
+    if (unauthorizedResult) {
+      return jsonResponse({ ok: false, error: 'UNAUTHORIZED', fanOut: results }, unauthorizedResult.status);
     }
-    return jsonResponse({ ok: true, fanOut: results });
+    if (!results.some((r) => r.ok)) {
+      return jsonResponse({ ok: false, error: 'INVALIDATE_FANOUT_FAILED', fanOut: results }, 502);
+    }
+    const edgeCacheForPurge = env?.__EDGE_CACHE || (typeof caches !== 'undefined' ? caches.default : null);
+    let purgedCount = 0;
+    if (edgeCacheForPurge && typeof edgeCacheForPurge.delete === 'function' && Array.isArray(parsedBody?.purgeUrls)) {
+      const purgeReqs = [];
+      for (const rawUrl of parsedBody.purgeUrls) {
+        if (typeof rawUrl !== 'string') continue;
+        const trimmed = rawUrl.trim();
+        if (!trimmed) continue;
+        try {
+          let resolvedUrl = null;
+          if (trimmed.startsWith('/')) {
+            resolvedUrl = new URL(trimmed, url.origin).toString();
+          } else if (/^https?:\/\//i.test(trimmed)) {
+            resolvedUrl = new URL(trimmed).toString();
+          }
+          if (resolvedUrl) {
+            purgeReqs.push(new Request(resolvedUrl, { method: 'GET' }));
+          }
+        } catch {
+          // ignore malformed purge URL
+        }
+      }
+      if (purgeReqs.length > 0) {
+        const purgeRes = await Promise.allSettled(purgeReqs.map((req) => edgeCacheForPurge.delete(req)));
+        purgedCount = purgeRes.filter((r) => r.status === 'fulfilled' && r.value).length;
+      }
+    }
+    return jsonResponse({
+      ok: true,
+      fanOut: results,
+      ...(Array.isArray(parsedBody?.purgeUrls) ? { purgedCount } : {}),
+    });
   }
 
   // Cloudflare Edge Image Cache for renderable GET card/report/preview routes
@@ -933,6 +1006,7 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
   const mode = await resolveCurrentRoutingMode(env, control);
   const chain = resolveRouteChain(mode, url.pathname);
   const isIdempotent = ['GET', 'HEAD', 'OPTIONS'].includes(request.method);
+  const failoverStatuses = isIdempotent ? IDEMPOTENT_FAILOVER_STATUSES : MUTATION_FAILOVER_STATUSES;
   const bodyBuf = ['GET', 'HEAD'].includes(request.method) ? null : await request.arrayBuffer();
   for (let i = 0; i < chain.length; i += 1) {
     const nodeKey = chain[i];
@@ -949,7 +1023,7 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
         },
         hopTimeoutMs,
       );
-      if (!isLast && FAILOVER_STATUSES.has(res.status)) {
+      if (!isLast && failoverStatuses.has(res.status)) {
         await res.body?.cancel?.().catch(() => {});
         continue;
       }
@@ -958,8 +1032,14 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
       outHeaders.set('X-Sumi-Routing-Mode', mode);
       const contentType = String(res.headers.get('content-type') || '').toLowerCase();
       if (isEdgeCacheableImageRequest && cacheKey && res.status === 200 && contentType.startsWith('image/')) {
+        const upstreamCacheControl = String(res.headers.get('cache-control') || '').trim();
+        if (/\b(no-store|no-cache|private|max-age=0)\b/i.test(upstreamCacheControl)) {
+          outHeaders.set('Cache-Control', upstreamCacheControl);
+          outHeaders.set('X-Sumi-Edge-Cache', 'BYPASS');
+          return new Response(res.body, { status: res.status, headers: outHeaders });
+        }
         const bodyBytes = await res.arrayBuffer();
-        outHeaders.set('Cache-Control', 'public, max-age=180');
+        outHeaders.set('Cache-Control', upstreamCacheControl || 'public, max-age=180');
         outHeaders.set('X-Sumi-Edge-Cache', 'MISS');
         const toStore = new Response(bodyBytes.slice(0), {
           status: res.status,

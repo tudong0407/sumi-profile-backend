@@ -313,13 +313,22 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
   if (shouldApplyDiscontent) {
     let rawD = pet.discontent;
     let frozen = isActivePetFrozenFromDiscontent(pet, profile?.quanli_profile || null);
-    if (rawD === undefined || profile?.quanli_profile === undefined || __isQuanliTestMode()) {
-      const qState = opts?.preloadedDiscontentState !== undefined
-        ? opts.preloadedDiscontentState
-        : await getActivePetDiscontentState(id).catch(() => null);
-      if (qState?.hasPet) {
-        if (rawD === undefined) rawD = qState.rawDiscontent ?? qState.discontent ?? 0;
-        if (qState.isFrozen || qState.vacationMode) frozen = true;
+    let qState = null;
+    if (opts?.preloadedDiscontentState !== undefined) {
+      qState = opts.preloadedDiscontentState;
+    } else if (rawD === undefined || profile?.quanli_profile === undefined || __isQuanliTestMode()) {
+      qState = await getActivePetDiscontentState(id).catch(() => null);
+    }
+    if (qState?.hasPet) {
+      if (qState.rawDiscontent !== undefined || qState.discontent !== undefined) {
+        if (opts?.preloadedDiscontentState !== undefined || rawD === undefined) {
+          rawD = qState.rawDiscontent ?? qState.discontent;
+        }
+      }
+      if (qState.isFrozen !== undefined) {
+        frozen = Boolean(qState.isFrozen || qState.vacationMode);
+      } else if (qState.vacationMode) {
+        frozen = true;
       }
     }
     const resolvedD = resolveEffectiveDiscontent(rawD ?? 0, { rarity_key: petRarityKey }, userLevel);

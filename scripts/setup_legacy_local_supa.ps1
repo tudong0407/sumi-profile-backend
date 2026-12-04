@@ -258,21 +258,20 @@ END `$`$;
       $SetEnvVars = [ordered]@{
         'NODE_ROLE'                = 'tuf'
         'SUPABASE_URL'             = 'http://127.0.0.1:5435'
-        'SUPABASE_FALLBACK_URL'    = 'https://tuf-supa.thodong.com'
+        'SUPABASE_FALLBACK_URL'    = 'https://supa.thodong.com'
         'DB_URL_LEGACY'            = 'http://192.168.1.91:5435'
         'DB_URL_LEGACY_FALLBACK'   = 'https://supa.thodong.com'
         'DB_URL_TUF'               = 'http://127.0.0.1:5435'
+        'DB_URL_TUF_FALLBACK'      = ''
         'DB_URL_SUPA'              = 'https://lfvtysacdoadtvskqgkt.supabase.co'
         'DISABLE_PROXY_SYNC_LOOPS' = '1'
       }
-      $DefaultEnvVars = [ordered]@{
-        'DB_URL_TUF_FALLBACK' = 'https://tuf-supa.thodong.com'
-      }
+      $DefaultEnvVars = [ordered]@{}
     } else {
       $SetEnvVars = [ordered]@{
         'NODE_ROLE'                = 'legacy'
         'SUPABASE_URL'             = 'http://127.0.0.1:5435'
-        'SUPABASE_FALLBACK_URL'    = 'https://supa.thodong.com'
+        'SUPABASE_FALLBACK_URL'    = ''
         'DB_URL_LEGACY'            = 'http://127.0.0.1:5435'
         'DB_URL_LEGACY_FALLBACK'   = ''
         'DISABLE_PROXY_SYNC_LOOPS' = '1'
@@ -400,7 +399,12 @@ if (!key) {
   process.exit(0);
 }
 
-const candidates = ['http://192.168.1.91:5435', 'https://supa.thodong.com'];
+const candidates = [...new Set([
+  String(process.env.DB_URL_LEGACY || '').trim().replace(/\/+$/, ''),
+  String(process.env.DB_URL_LEGACY_FALLBACK || '').trim().replace(/\/+$/, ''),
+  'http://192.168.1.91:5435',
+  'https://supa.thodong.com',
+].filter(Boolean))];
 let activeLegacy = null;
 for (const base of candidates) {
   try {

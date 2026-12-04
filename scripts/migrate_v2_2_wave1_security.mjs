@@ -163,6 +163,9 @@ BEGIN
 EXCEPTION
   WHEN OTHERS THEN
     IF SQLERRM = 'EXCEEDS_MAX_STACK' THEN
+      SELECT quantity INTO v_cur_qty
+      FROM public.user_inventory
+      WHERE user_id = p_user_id AND item_id = p_item_id;
       RETURN QUERY SELECT false, COALESCE(v_cur_qty, 0), 'EXCEEDS_MAX_STACK'::TEXT;
     ELSE
       RAISE;

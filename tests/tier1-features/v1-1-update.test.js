@@ -455,7 +455,7 @@ describe('Tier 1 - Update v1.1 Comprehensive Suite', () => {
       pet: { name: 'Thái Dương Kim Ô', pet_type: 'thai_duong_kim_o', element: 'Hỏa', rarity: 'Thần Thoại', level: 45, star: 10, atk: 2000, def: 1500, spd: 1800, power: 14000, hax_skill: 'Chân Hỏa Phần Thiên' },
       equipped_roles: [],
     });
-    assertPngValid(profBuf, 2000, 1000);
+    assertPngValid(profBuf, 1500, 750);
 
     const batRes = await simulateBattle(
       { user_id: 'b_render_1', username: 'P1', level: 50, pet: { pet_type: 'thai_duong_kim_o', level: 50, star: 10 } },

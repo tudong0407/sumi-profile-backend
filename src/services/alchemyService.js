@@ -12,6 +12,7 @@
 
 import { supabase as _supabase } from '../config/supabase.js';
 import { withGlobalUserLock } from '../utils/userMutex.js';
+import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 let supabase = _supabase;
 import { em, uiEm, farmEmoji } from '../config/emojiHelper.js';
 import {
@@ -124,28 +125,12 @@ async function grantInventoryItem(userId, itemId, qty, itemCategory = 'consumabl
     memInventory.set(userId, bag);
     return nextQty;
   }
-  const { data: ex } = await supabase
-    .from('user_inventory')
-    .select('quantity')
-    .eq('user_id', userId)
-    .eq('item_id', itemId)
-    .maybeSingle();
-  const nextQty = Number(ex?.quantity || 0) + addQty;
-  if (ex) {
-    await supabase
-      .from('user_inventory')
-      .update({ quantity: nextQty, item_category: itemCategory, updated_at: nowIso })
-      .eq('user_id', userId)
-      .eq('item_id', itemId);
-  } else {
-    await supabase.from('user_inventory').insert({
-      user_id: userId,
-      item_id: itemId,
-      item_category: itemCategory,
-      quantity: nextQty,
-    });
+  const invRes = await adjustInventoryQtyAtomic(userId, itemId, itemCategory, addQty, null, { client: supabase });
+  if (!invRes.ok) {
+    throw new Error(`Alchemy inventory grant failed (${itemId}): ${invRes.error || 'UNKNOWN'}`);
   }
-  return nextQty;
+  invalidateInventoryCache(userId);
+  return invRes.newQty;
 }
 
 async function withAlchemyLock(userId, fn) {
@@ -696,15 +681,54 @@ export async function startBrew(userId, recipeId, opts = {}) {
 
     let nextUser;
     let nextProfile;
+    let ltDeducted = false;
     try {
-      nextUser = await updateUserRow(cleanId, {
-        linh_thach: coins - recipe.costLt,
-        farm_essence: essence - recipe.costEssence,
-      });
+      if (supabase) {
+        if (recipe.costLt > 0) {
+          const ltRes = await adjustUserLinhThachAtomic(cleanId, -recipe.costLt, { client: supabase });
+          if (!ltRes.ok) {
+            await saveFurnaceSlot(cleanId, availableSlot.slot_index, {
+              status: 'idle',
+              recipe_id: null,
+              started_at: null,
+              ready_at: null,
+              burn_at: null,
+              repair_until: null,
+              dm_ready_sent: false,
+              dm_warn10_sent: false,
+            }).catch(() => {});
+            if (ltRes.error === 'INSUFFICIENT_LT') {
+              return buildFriendlyRejection(
+                `Không đủ **${recipe.costLt.toLocaleString('vi-VN')} LT** để khai lò **${recipe.name}** *(hiện có: \`${Number(ltRes.newBalance ?? coins).toLocaleString('vi-VN')} LT\`)*!`,
+                { user, profile, slots },
+                now,
+              );
+            }
+            throw new Error(`Alchemy startBrew LT failed: ${ltRes.error || 'UNKNOWN'}`);
+          }
+          ltDeducted = true;
+          nextUser = { ...user, linh_thach: Number(ltRes.newBalance ?? (coins - recipe.costLt)) };
+        } else {
+          nextUser = { ...user };
+        }
+        if (recipe.costEssence > 0) {
+          nextUser = await updateUserRow(cleanId, {
+            farm_essence: essence - recipe.costEssence,
+          });
+        }
+      } else {
+        nextUser = await updateUserRow(cleanId, {
+          linh_thach: coins - recipe.costLt,
+          farm_essence: essence - recipe.costEssence,
+        });
+      }
       nextProfile = await saveProfile(cleanId, {
         batches_today: Number(profile.batches_today || 0) + 1,
       });
     } catch (err) {
+      if (ltDeducted && supabase) {
+        await adjustUserLinhThachAtomic(cleanId, recipe.costLt, { client: supabase }).catch(() => {});
+      }
       await saveFurnaceSlot(cleanId, availableSlot.slot_index, {
         status: 'idle',
         recipe_id: null,
@@ -871,10 +895,24 @@ export async function harvestBatch(userId, opts = {}) {
       }
     }
 
-    const nextUser = await updateUserRow(cleanId, {
-      linh_thach: Number(user.linh_thach ?? user.coins ?? 0) + totalGainLt,
-      exp: Number(user.exp || 0) + totalGainExp,
-    });
+    let nextUser;
+    if (supabase) {
+      nextUser = await updateUserRow(cleanId, {
+        exp: Number(user.exp || 0) + totalGainExp,
+      });
+      if (totalGainLt > 0) {
+        const ltRes = await adjustUserLinhThachAtomic(cleanId, totalGainLt, { client: supabase });
+        if (!ltRes.ok) {
+          throw new Error(`Alchemy harvest LT credit failed: ${ltRes.error || 'UNKNOWN'}`);
+        }
+        if (ltRes.newBalance !== null) nextUser.linh_thach = ltRes.newBalance;
+      }
+    } else {
+      nextUser = await updateUserRow(cleanId, {
+        linh_thach: Number(user.linh_thach ?? user.coins ?? 0) + totalGainLt,
+        exp: Number(user.exp || 0) + totalGainExp,
+      });
+    }
     const nextProfile = await saveProfile(cleanId, {
       total_batches_completed: Number(profile.total_batches_completed || 0) + completedCount,
     });
@@ -963,12 +1001,37 @@ export async function upgradeFurnace(userId, opts = {}) {
       );
     }
 
-    const nextUser = await updateUserRow(cleanId, {
-      linh_thach: coins - nextTier.upgradeCostLt,
-    });
-    const nextProfile = await saveProfile(cleanId, {
-      furnace_level: nextTier.level,
-    });
+    let nextUser;
+    let nextProfile;
+    if (supabase) {
+      const ltRes = await adjustUserLinhThachAtomic(cleanId, -nextTier.upgradeCostLt, { client: supabase });
+      if (!ltRes.ok) {
+        if (ltRes.error === 'INSUFFICIENT_LT') {
+          return buildFriendlyRejection(
+            `Cần **${nextTier.upgradeCostLt.toLocaleString('vi-VN')} LT** để nâng lên **Lv.${nextTier.level} (${nextTier.name})** *(hiện có: \`${Number(ltRes.newBalance ?? coins).toLocaleString('vi-VN')} LT\`)*!`,
+            { user, profile, slots },
+            now,
+          );
+        }
+        throw new Error(`Alchemy upgrade LT deduction failed: ${ltRes.error || 'UNKNOWN'}`);
+      }
+      nextUser = { ...user, linh_thach: Number(ltRes.newBalance ?? (coins - nextTier.upgradeCostLt)) };
+      try {
+        nextProfile = await saveProfile(cleanId, {
+          furnace_level: nextTier.level,
+        });
+      } catch (err) {
+        await adjustUserLinhThachAtomic(cleanId, nextTier.upgradeCostLt, { client: supabase }).catch(() => {});
+        throw err;
+      }
+    } else {
+      nextUser = await updateUserRow(cleanId, {
+        linh_thach: coins - nextTier.upgradeCostLt,
+      });
+      nextProfile = await saveProfile(cleanId, {
+        furnace_level: nextTier.level,
+      });
+    }
     invalidateInventoryCache(cleanId);
 
     return buildAlchemyEmbed({
@@ -1013,8 +1076,35 @@ export async function unlockSecondFurnace(userId, opts = {}) {
       );
     }
 
-    const nextUser = cost > 0 ? await updateUserRow(cleanId, { linh_thach: coins - cost }) : user;
-    const nextProfile = await saveProfile(cleanId, { slot2_unlocked: true });
+    let nextUser = user;
+    let nextProfile;
+    if (supabase) {
+      if (cost > 0) {
+        const ltRes = await adjustUserLinhThachAtomic(cleanId, -cost, { client: supabase });
+        if (!ltRes.ok) {
+          if (ltRes.error === 'INSUFFICIENT_LT') {
+            return buildFriendlyRejection(
+              `Chưa đủ **${cost.toLocaleString('vi-VN')} LT** để mở sớm **Lò #2** *(hoặc đạt **Lv.${slot2FreeLevel}** để tự mở miễn phí!)*`,
+              { user, profile, slots },
+              now,
+            );
+          }
+          throw new Error(`Alchemy unlock slot2 LT deduction failed: ${ltRes.error || 'UNKNOWN'}`);
+        }
+        nextUser = { ...user, linh_thach: Number(ltRes.newBalance ?? (coins - cost)) };
+      }
+      try {
+        nextProfile = await saveProfile(cleanId, { slot2_unlocked: true });
+      } catch (err) {
+        if (cost > 0) {
+          await adjustUserLinhThachAtomic(cleanId, cost, { client: supabase }).catch(() => {});
+        }
+        throw err;
+      }
+    } else {
+      nextUser = cost > 0 ? await updateUserRow(cleanId, { linh_thach: coins - cost }) : user;
+      nextProfile = await saveProfile(cleanId, { slot2_unlocked: true });
+    }
     invalidateInventoryCache(cleanId);
 
     return buildAlchemyEmbed({
@@ -1065,26 +1155,52 @@ export async function repairFurnace(userId, opts = {}) {
       );
     }
 
-    const nextSlots = [...slots];
-    for (const s of brokenSlots) {
-      const idx = Number(s.slot_index);
-      const patched = await saveFurnaceSlot(cleanId, idx, {
-        status: 'idle',
-        recipe_id: null,
-        started_at: null,
-        ready_at: null,
-        burn_at: null,
-        repair_until: null,
-        dm_ready_sent: false,
-        dm_warn10_sent: false,
-      });
-      const pos = nextSlots.findIndex((item) => Number(item.slot_index) === idx);
-      if (pos >= 0) nextSlots[pos] = patched;
+    const netLtDelta = ashGainLt - repairCostLt;
+    let nextUser = user;
+    if (supabase && netLtDelta !== 0) {
+      const ltRes = await adjustUserLinhThachAtomic(cleanId, netLtDelta, { client: supabase });
+      if (!ltRes.ok) {
+        if (ltRes.error === 'INSUFFICIENT_LT') {
+          return buildFriendlyRejection(
+            `Cần **${repairCostLt.toLocaleString('vi-VN')} LT** để sửa **${brokenSlots.length} lò** *(hiện có: \`${Number(ltRes.newBalance ?? coins).toLocaleString('vi-VN')} LT\`)*!`,
+            { user, profile, slots },
+            now,
+          );
+        }
+        throw new Error(`Alchemy repair LT adjustment failed: ${ltRes.error || 'UNKNOWN'}`);
+      }
+      nextUser = { ...user, linh_thach: Number(ltRes.newBalance ?? (coins + netLtDelta)) };
     }
 
-    const nextUser = await updateUserRow(cleanId, {
-      linh_thach: coins + ashGainLt - repairCostLt,
-    });
+    const nextSlots = [...slots];
+    try {
+      for (const s of brokenSlots) {
+        const idx = Number(s.slot_index);
+        const patched = await saveFurnaceSlot(cleanId, idx, {
+          status: 'idle',
+          recipe_id: null,
+          started_at: null,
+          ready_at: null,
+          burn_at: null,
+          repair_until: null,
+          dm_ready_sent: false,
+          dm_warn10_sent: false,
+        });
+        const pos = nextSlots.findIndex((item) => Number(item.slot_index) === idx);
+        if (pos >= 0) nextSlots[pos] = patched;
+      }
+    } catch (err) {
+      if (supabase && netLtDelta !== 0) {
+        await adjustUserLinhThachAtomic(cleanId, -netLtDelta, { client: supabase }).catch(() => {});
+      }
+      throw err;
+    }
+
+    if (!supabase) {
+      nextUser = await updateUserRow(cleanId, {
+        linh_thach: coins + ashGainLt - repairCostLt,
+      });
+    }
     invalidateInventoryCache(cleanId);
     const tier = getRuntimeFurnaceTier(profile.furnace_level);
 
@@ -1239,28 +1355,43 @@ export async function runAlchemyAutoProtect({ now = new Date(), userIds = null }
         : (memFurnaces.get(uid) || []).filter((s) => s.status === 'brewing' && !s.protected_this_cycle);
 
       const rescued = [];
+      let remainingQty = qty;
       for (const s of slots) {
-        const ev = evaluateAlchemyAutoProtect(s, qty, now);
+        const ev = evaluateAlchemyAutoProtect(s, remainingQty, now);
         if (!ev.shouldProtect) continue;
-        qty -= 1;
-        rescued.push({ slot_index: s.slot_index, recipeName: ev.recipeName });
-        await saveFurnaceSlot(uid, s.slot_index, {
-          burn_at: ev.nextBurnIso,
-          protected_this_cycle: true,
-          dm_warn10_sent: false,
-          updated_at: nowIso,
-        });
+        if (supabase) {
+          const invRes = await adjustInventoryQtyAtomic(uid, 'alchemy_protect_card', 'consumable', -1, null, { client: supabase });
+          if (!invRes.ok) break;
+          remainingQty = invRes.newQty;
+          try {
+            await saveFurnaceSlot(uid, s.slot_index, {
+              burn_at: ev.nextBurnIso,
+              protected_this_cycle: true,
+              dm_warn10_sent: false,
+              updated_at: nowIso,
+            });
+            rescued.push({ slot_index: s.slot_index, recipeName: ev.recipeName });
+          } catch (slotErr) {
+            await adjustInventoryQtyAtomic(uid, 'alchemy_protect_card', 'consumable', 1, null, { client: supabase }).catch(() => {});
+            throw slotErr;
+          }
+        } else {
+          remainingQty -= 1;
+          rescued.push({ slot_index: s.slot_index, recipeName: ev.recipeName });
+          await saveFurnaceSlot(uid, s.slot_index, {
+            burn_at: ev.nextBurnIso,
+            protected_this_cycle: true,
+            dm_warn10_sent: false,
+            updated_at: nowIso,
+          });
+        }
       }
       if (rescued.length === 0) return null;
 
       if (supabase) {
-        await supabase
-          .from('user_inventory')
-          .update({ quantity: Math.max(0, qty), updated_at: nowIso })
-          .eq('user_id', uid)
-          .eq('item_id', 'alchemy_protect_card');
+        invalidateInventoryCache(uid);
       } else if (memUsers.get(uid)) {
-        memUsers.get(uid).alchemy_protect_card_qty = Math.max(0, qty);
+        memUsers.get(uid).alchemy_protect_card_qty = Math.max(0, remainingQty);
       }
 
       return {
@@ -1272,7 +1403,7 @@ export async function runAlchemyAutoProtect({ now = new Date(), userIds = null }
         dm_description: [
           ...rescued.map((r) => `• **Lò #${r.slot_index} — ${r.recipeName}:** Đã **gia hạn +2 giờ** trước khi cháy nổ!`),
           '',
-          `${uiEm('ui_bulb_tip')} *Số Bùa Bảo Vệ Lò còn lại: **${qty}** (Tối đa 1 lần cứu / mẻ).*`,
+          `${uiEm('ui_bulb_tip')} *Số Bùa Bảo Vệ Lò còn lại: **${remainingQty}** (Tối đa 1 lần cứu / mẻ).*`,
         ].join('\n'),
         dm_color: '#10b981',
         remaining_users: Math.max(0, candidateUsers.length - 1),
@@ -1339,13 +1470,32 @@ export async function claimNextAlchemyDmNotification(options = {}) {
     const userIds = Array.from(alertsByUser.keys());
     for (let idx = 0; idx < userIds.length; idx += 1) {
       const uid = userIds[idx];
-      const alerts = alertsByUser.get(uid) || [];
-      if (alerts.length === 0) continue;
+      const claimed = await withAlchemyLock(uid, async () => {
+        let userSlots = [];
+        if (!supabase) {
+          userSlots = (memFurnaces.get(uid) || []).filter((s) => s.status === 'brewing');
+        } else {
+          const { data: freshRows } = await supabase
+            .from('user_alchemy_furnaces')
+            .select('*')
+            .eq('user_id', uid)
+            .eq('status', 'brewing')
+            .order('slot_index', { ascending: true });
+          userSlots = freshRows || [];
+        }
+        const freshAlerts = [];
+        for (const r of userSlots) {
+          const al = evaluateFurnaceReminder(r, now);
+          if (al) freshAlerts.push(al);
+        }
+        if (freshAlerts.length === 0) return null;
 
-      for (const al of alerts) {
-        await saveFurnaceSlot(uid, al.slot_index, { ...al.patch, updated_at: nowIso });
-      }
-      return formatAlchemyDmPayload(uid, alerts, Math.max(0, userIds.length - idx - 1));
+        for (const al of freshAlerts) {
+          await saveFurnaceSlot(uid, al.slot_index, { ...al.patch, updated_at: nowIso });
+        }
+        return formatAlchemyDmPayload(uid, freshAlerts, Math.max(0, userIds.length - idx - 1));
+      });
+      if (claimed) return claimed;
     }
 
     return { success: true, has_notification: false, remaining_users: 0 };

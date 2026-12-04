@@ -15,7 +15,7 @@ describe('Tier 3 - Custom Payload Canvas Rendering (Profile & Rank)', () => {
     if (testServer) await testServer.close();
   });
 
-  it('1. POST /api/profile/render with 3 custom equipped loadout items produces valid 2000x1000 Full HD+ PNG', async () => {
+  it('1. POST /api/profile/render with 3 custom equipped loadout items produces valid 1500x750 PNG', async () => {
     const payload = {
       user_id: '600000000000000001',
       username: 'Hiệp Sĩ Hoàng Gia',
@@ -39,7 +39,7 @@ describe('Tier 3 - Custom Payload Canvas Rendering (Profile & Rank)', () => {
     assert.equal(res.status, 200);
 
     const buffer = Buffer.from(await res.arrayBuffer());
-    assertPngValid(buffer, 2000, 1000);
+    assertPngValid(buffer, 1500, 750);
   });
 
   it('2. POST /api/profile/render with custom pet metadata (element, HAX skill, power) renders correctly', async () => {
@@ -72,7 +72,7 @@ describe('Tier 3 - Custom Payload Canvas Rendering (Profile & Rank)', () => {
     assert.equal(res.status, 200);
 
     const buffer = Buffer.from(await res.arrayBuffer());
-    assertPngValid(buffer, 2000, 1000);
+    assertPngValid(buffer, 1500, 750);
   });
 
   it('3. POST /api/rank/render with custom clan, title, and level produces valid 2000x410 Full HD+ PNG', async () => {
@@ -163,6 +163,6 @@ describe('Tier 3 - Custom Payload Canvas Rendering (Profile & Rank)', () => {
     assert.equal(res.status, 200);
 
     const buffer = Buffer.from(await res.arrayBuffer());
-    assertPngValid(buffer, 2000, 1000);
+    assertPngValid(buffer, 1500, 750);
   });
 });

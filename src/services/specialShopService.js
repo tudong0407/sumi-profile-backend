@@ -28,7 +28,7 @@ import { sanitizeUserId, ensureUserInitialized, pickCleanDisplayValue } from './
 import { invalidateInventoryCache } from './inventoryService.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
 import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
-import { adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
+import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 
 export const SPECIAL_SHOP_EXCHANGE_RATE = 750;
 export const SPECIAL_SHOP_MIN_TT = 5;
@@ -536,23 +536,40 @@ export async function convertLtToCrystals(userId, rawTtAmount, options = {}) {
       };
     }
 
-    const nextBal = bal - ltCost;
+    let nextBal = bal - ltCost;
     const nextCrystals = Number(user.red_gold_crystals || 0) + ttAmount;
     const nextConverted = convertedThisWeek + ttAmount;
     const nowIso = now.toISOString();
 
     if (supabase) {
+      const ltRes = await adjustUserLinhThachAtomic(cleanId, -ltCost);
+      if (!ltRes.ok) {
+        if (ltRes.error === 'INSUFFICIENT_LT') {
+          const actualBal = Number(ltRes.newBalance ?? bal);
+          return {
+            success: false,
+            status: 400,
+            error: 'INSUFFICIENT_FUNDS',
+            message: `Cần **${ltCost.toLocaleString('vi-VN')}** ${em('su_linhthach')} **LT** để đổi **${ttAmount} TT** *(Hiện có: ${actualBal.toLocaleString('vi-VN')} LT)*!`,
+          };
+        }
+        throw new Error(`Convert TT LT deduction failed: ${ltRes.error}`);
+      }
+      if (ltRes.newBalance !== null) nextBal = Number(ltRes.newBalance);
+
       const { error } = await supabase
         .from('users')
         .update({
-          linh_thach: nextBal,
           red_gold_crystals: nextCrystals,
           weekly_tt_converted: nextConverted,
           weekly_tt_week_key: schedule.week_key,
           updated_at: nowIso,
         })
         .eq('user_id', cleanId);
-      if (error) throw new Error(`Convert TT update failed: ${error.message}`);
+      if (error) {
+        await adjustUserLinhThachAtomic(cleanId, ltCost).catch(() => {});
+        throw new Error(`Convert TT update failed: ${error.message}`);
+      }
     } else {
       user.linh_thach = nextBal;
       user.red_gold_crystals = nextCrystals;
@@ -588,14 +605,15 @@ export async function buySpecialShopItem(userId, rawItemId, rawQty = 1, options 
     };
   }
 
-  const itemId = String(rawItemId || '').trim().toLowerCase();
+  const itemId = typeof rawItemId === 'string' || typeof rawItemId === 'number' ? String(rawItemId).trim().toLowerCase() : '';
   const item = SPECIAL_SHOP_BY_ID[itemId];
   if (!item) {
-    return { success: false, status: 404, error: 'ITEM_NOT_FOUND', message: `Không tìm thấy mặt hàng \`${rawItemId}\` trong Shop Đặc Biệt.` };
+    const safeRawLabel = typeof rawItemId === 'string' || typeof rawItemId === 'number' ? String(rawItemId) : typeof rawItemId;
+    return { success: false, status: 404, error: 'ITEM_NOT_FOUND', message: `Không tìm thấy mặt hàng \`${safeRawLabel}\` trong Shop Đặc Biệt.` };
   }
 
-  const qtyStr = rawQty === undefined || rawQty === null ? '' : String(rawQty).trim();
-  const qty = qtyStr === '' ? 1 : parsePositiveSafeInt(rawQty, { min: 1, max: 100 });
+  const isBlankBuyQty = rawQty === undefined || (typeof rawQty === 'string' && rawQty.trim() === '');
+  const qty = isBlankBuyQty ? 1 : parsePositiveSafeInt(rawQty, { min: 1, max: 100 });
   if (qty === null) {
     return { success: false, status: 400, error: 'INVALID_QTY', message: 'Số lượng mua phải là số nguyên dương hợp lệ!' };
   }
@@ -708,6 +726,31 @@ export async function buySpecialShopItem(userId, rawItemId, rawQty = 1, options 
 
     const nextCrystals = crystals - totalCostTt;
     if (supabase) {
+      const rollbackCrystals = async () => {
+        await supabase.from('users').update({ red_gold_crystals: crystals, updated_at: nowIso }).eq('user_id', cleanId).catch(() => {});
+      };
+      const rollbackPurchases = async () => {
+        try {
+          if (boughtWeek > 0) {
+            await supabase.from('special_shop_purchases').upsert({
+              user_id: cleanId,
+              item_id: itemId,
+              week_key: schedule.week_key,
+              quantity: boughtWeek,
+              updated_at: nowIso,
+            }, { onConflict: 'user_id,item_id,week_key' });
+          } else {
+            await supabase.from('special_shop_purchases')
+              .delete()
+              .eq('user_id', cleanId)
+              .eq('item_id', itemId)
+              .eq('week_key', schedule.week_key);
+          }
+        } catch {
+          // ignore best-effort rollback
+        }
+      };
+
       const { error: uErr } = await supabase
         .from('users')
         .update({ red_gold_crystals: nextCrystals, updated_at: nowIso })
@@ -721,7 +764,10 @@ export async function buySpecialShopItem(userId, rawItemId, rawQty = 1, options 
         quantity: boughtWeek + qty,
         updated_at: nowIso,
       }, { onConflict: 'user_id,item_id,week_key' });
-      if (pUpErr) throw new Error(`[SpecialShopService:buySpecialShopItem:purchases] ${pUpErr.message || JSON.stringify(pUpErr)}`);
+      if (pUpErr) {
+        await rollbackCrystals();
+        throw new Error(`[SpecialShopService:buySpecialShopItem:purchases] ${pUpErr.message || JSON.stringify(pUpErr)}`);
+      }
 
       if (item.category === 'frame') {
         const { error: fUpErr } = await supabase.from('user_frames').upsert({
@@ -729,10 +775,16 @@ export async function buySpecialShopItem(userId, rawItemId, rawQty = 1, options 
           frame_id: itemId,
           purchased_at: nowIso,
         }, { onConflict: 'user_id,frame_id' });
-        if (fUpErr) throw new Error(`[SpecialShopService:buySpecialShopItem:frame] ${fUpErr.message || JSON.stringify(fUpErr)}`);
+        if (fUpErr) {
+          await rollbackPurchases();
+          await rollbackCrystals();
+          throw new Error(`[SpecialShopService:buySpecialShopItem:frame] ${fUpErr.message || JSON.stringify(fUpErr)}`);
+        }
       } else {
         const invRes = await adjustInventoryQtyAtomic(cleanId, itemId, 'consumable', qty);
         if (!invRes.ok) {
+          await rollbackPurchases();
+          await rollbackCrystals();
           throw new Error(`[SpecialShopService:buySpecialShopItem:invAdjust] ${invRes.error}`);
         }
       }
@@ -740,7 +792,14 @@ export async function buySpecialShopItem(userId, rawItemId, rawQty = 1, options 
         const { error: hnUpErr } = await supabase
           .from('v20_pity_claims')
           .upsert({ user_id: cleanId, hon_nguyen_shop_last_buy: nowIso, updated_at: nowIso }, { onConflict: 'user_id' });
-        if (hnUpErr) throw new Error(`[SpecialShopService:buySpecialShopItem:pity] ${hnUpErr.message || JSON.stringify(hnUpErr)}`);
+        if (hnUpErr) {
+          if (item.category !== 'frame') {
+            await adjustInventoryQtyAtomic(cleanId, itemId, 'consumable', -qty).catch(() => {});
+          }
+          await rollbackPurchases();
+          await rollbackCrystals();
+          throw new Error(`[SpecialShopService:buySpecialShopItem:pity] ${hnUpErr.message || JSON.stringify(hnUpErr)}`);
+        }
       }
       invalidateInventoryCache(cleanId);
     } else {
@@ -803,9 +862,9 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
   const forceUnique = Boolean(options?.forceUnique);
   const selectorItemId = forceUnique ? 'unique_selector_card' : 'mythic_selector_card';
   const selectorName = forceUnique ? 'Thẻ Triệu Hồi Độc Nhất' : 'Thẻ Chọn Thần Thoại';
-  const qtyStr = rawQty === null || rawQty === undefined ? '' : String(rawQty).trim();
-  const qty = qtyStr === '' ? 1 : (/^\d+$/.test(qtyStr) ? Number(qtyStr) : NaN);
-  if (!Number.isInteger(qty) || qty < 1 || qty > MAX_SELECTOR_OPEN_QTY) {
+  const isBlankSelQty = rawQty === undefined || (typeof rawQty === 'string' && rawQty.trim() === '');
+  const qty = isBlankSelQty ? 1 : parsePositiveSafeInt(rawQty, { min: 1, max: MAX_SELECTOR_OPEN_QTY });
+  if (qty === null) {
     return {
       success: false,
       status: 400,
@@ -814,10 +873,11 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
     };
   }
 
-  const catKey = String(pickCategory || '').trim().toLowerCase();
+  const catKey = typeof pickCategory === 'string' ? pickCategory.trim().toLowerCase() : '';
   const catMeta = SUPREME_PICK_CATEGORIES.find((c) => c.key === catKey);
   if (!catMeta) {
-    return { success: false, status: 400, error: 'INVALID_CATEGORY', message: `Nhóm '${pickCategory}' không hợp lệ.` };
+    const safeCat = typeof pickCategory === 'string' || typeof pickCategory === 'number' ? String(pickCategory) : typeof pickCategory;
+    return { success: false, status: 400, error: 'INVALID_CATEGORY', message: `Nhóm '${safeCat}' không hợp lệ.` };
   }
   const rng = typeof options.rng === 'function' ? options.rng : Math.random;
   const nowIso = (options.now instanceof Date ? options.now : new Date()).toISOString();
@@ -1048,48 +1108,67 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
       }
     }
 
+    const grantedRollbacks = [];
     const entries = Array.from(batchSummary.values());
     const persistNormalFallback = async (entry) => {
       const unownedNormal = normalPool.filter((x) => !ownedSet.has(getEntityId(x)));
       const fbPool = unownedNormal.length > 0 ? unownedNormal : normalPool;
       const fbPicked = fbPool[Math.floor(rng() * fbPool.length) % fbPool.length];
       const fbId = getEntityId(fbPicked);
+      const fbWasOwned = ownedSet.has(fbId);
       ownedSet.add(fbId);
       const fbMeta = formatMeta(fbPicked);
       const fbGrade = entry.bestGrade || rollDefaultEnchantGrade(rng);
 
-      if (catKey === 'pet') {
-        const { data: exFb } = await supabase.from('user_pets').select('pet_id, quantity, enchant_grade').eq('user_id', cleanId).eq('pet_type', fbId).maybeSingle();
-        if (exFb) {
-          const merged = compareEnchantGrades(fbGrade, exFb.enchant_grade) > 0 ? fbGrade : exFb.enchant_grade;
-          await supabase.from('user_pets').update({ quantity: Number(exFb.quantity || 1) + entry.count, enchant_grade: merged }).eq('pet_id', exFb.pet_id);
+      if (supabase) {
+        if (catKey === 'pet') {
+          const { data: exFb, error: readFbErr } = await supabase.from('user_pets').select('pet_id, quantity, enchant_grade').eq('user_id', cleanId).eq('pet_type', fbId).maybeSingle();
+          if (readFbErr) throw new Error(`Fallback pet lookup failed: ${readFbErr.message}`);
+          if (exFb) {
+            const merged = compareEnchantGrades(fbGrade, exFb.enchant_grade) > 0 ? fbGrade : exFb.enchant_grade;
+            const { error: upFbErr } = await supabase.from('user_pets').update({ quantity: Number(exFb.quantity || 1) + entry.count, enchant_grade: merged }).eq('pet_id', exFb.pet_id);
+            if (upFbErr) throw new Error(`Fallback pet update failed: ${upFbErr.message}`);
+            grantedRollbacks.push({ table: 'user_pets', pkCol: 'pet_id', pkVal: exFb.pet_id, prevQty: Number(exFb.quantity || 1), prevGrade: exFb.enchant_grade });
+          } else {
+            const { error: insFbErr } = await supabase.from('user_pets').insert({
+              user_id: cleanId, pet_type: fbPicked.pet_type, pet_name: fbPicked.pet_name, pet_rarity: fbPicked.rarity,
+              element: fbPicked.element, level: 1, star: 1, atk: fbPicked.base_atk, def: fbPicked.base_def, spd: fbPicked.base_spd,
+              is_active: false, is_unique: false, source: selectorItemId, paid_price: 0,
+              hax_skill: fbPicked.hax_skill, hax_description: fbPicked.hax_description, enchant_grade: fbGrade, enchant_pity: 0, quantity: entry.count,
+            });
+            if (insFbErr) throw new Error(`Fallback pet insert failed: ${insFbErr.message}`);
+            grantedRollbacks.push({ table: 'user_pets', match: { user_id: cleanId, pet_type: fbPicked.pet_type, source: selectorItemId } });
+          }
+        } else if (['weapon', 'gem', 'soul'].includes(catKey)) {
+          const { data: exFb, error: readFbErr } = await supabase.from('user_pet_items').select('id, quantity, enchant_grade').eq('user_id', cleanId).eq('item_id', fbId).maybeSingle();
+          if (readFbErr) throw new Error(`Fallback item lookup failed: ${readFbErr.message}`);
+          if (exFb) {
+            const merged = compareEnchantGrades(fbGrade, exFb.enchant_grade) > 0 ? fbGrade : exFb.enchant_grade;
+            const { error: upFbErr } = await supabase.from('user_pet_items').update({ quantity: Number(exFb.quantity || 1) + entry.count, enchant_grade: merged }).eq('id', exFb.id);
+            if (upFbErr) throw new Error(`Fallback item update failed: ${upFbErr.message}`);
+            grantedRollbacks.push({ table: 'user_pet_items', pkCol: 'id', pkVal: exFb.id, prevQty: Number(exFb.quantity || 1), prevGrade: exFb.enchant_grade });
+          } else {
+            const { error: insFbErr } = await supabase.from('user_pet_items').insert({
+              user_id: cleanId, item_id: fbId, equipped_to_pet: null, slot: null, source: selectorItemId,
+              paid_price: 0, enchant_grade: fbGrade, enchant_pity: 0, quantity: entry.count, is_unique: false,
+            });
+            if (insFbErr) throw new Error(`Fallback item insert failed: ${insFbErr.message}`);
+            grantedRollbacks.push({ table: 'user_pet_items', match: { user_id: cleanId, item_id: fbId, source: selectorItemId } });
+          }
         } else {
-          await supabase.from('user_pets').insert({
-            user_id: cleanId, pet_type: fbPicked.pet_type, pet_name: fbPicked.pet_name, pet_rarity: fbPicked.rarity,
-            element: fbPicked.element, level: 1, star: 1, atk: fbPicked.base_atk, def: fbPicked.base_def, spd: fbPicked.base_spd,
-            is_active: false, is_unique: false, source: 'mythic_selector_card', paid_price: 0,
-            hax_skill: fbPicked.hax_skill, hax_description: fbPicked.hax_description, enchant_grade: fbGrade, enchant_pity: 0, quantity: entry.count,
-          });
-        }
-      } else if (['weapon', 'gem', 'soul'].includes(catKey)) {
-        const { data: exFb } = await supabase.from('user_pet_items').select('id, quantity, enchant_grade').eq('user_id', cleanId).eq('item_id', fbId).maybeSingle();
-        if (exFb) {
-          const merged = compareEnchantGrades(fbGrade, exFb.enchant_grade) > 0 ? fbGrade : exFb.enchant_grade;
-          await supabase.from('user_pet_items').update({ quantity: Number(exFb.quantity || 1) + entry.count, enchant_grade: merged }).eq('id', exFb.id);
-        } else {
-          await supabase.from('user_pet_items').insert({
-            user_id: cleanId, item_id: fbId, equipped_to_pet: null, slot: null, source: 'mythic_selector_card',
-            paid_price: 0, enchant_grade: fbGrade, enchant_pity: 0, quantity: entry.count, is_unique: false,
-          });
-        }
-      } else {
-        const { data: exFb } = await supabase.from('user_domains').select('id, quantity').eq('user_id', cleanId).eq('entity_kind', catKey).eq('entity_id', fbId).maybeSingle();
-        if (exFb) {
-          await supabase.from('user_domains').update({ quantity: Number(exFb.quantity || 1) + entry.count, updated_at: nowIso }).eq('id', exFb.id);
-        } else {
-          await supabase.from('user_domains').insert({
-            user_id: cleanId, entity_kind: catKey, entity_id: fbId, quantity: entry.count, is_equipped: false, is_unique: false, source: 'mythic_selector_card',
-          });
+          const { data: exFb, error: readFbErr } = await supabase.from('user_domains').select('id, quantity').eq('user_id', cleanId).eq('entity_kind', catKey).eq('entity_id', fbId).maybeSingle();
+          if (readFbErr) throw new Error(`Fallback domain lookup failed: ${readFbErr.message}`);
+          if (exFb) {
+            const { error: upFbErr } = await supabase.from('user_domains').update({ quantity: Number(exFb.quantity || 1) + entry.count, updated_at: nowIso }).eq('id', exFb.id);
+            if (upFbErr) throw new Error(`Fallback domain update failed: ${upFbErr.message}`);
+            grantedRollbacks.push({ table: 'user_domains', pkCol: 'id', pkVal: exFb.id, prevQty: Number(exFb.quantity || 1) });
+          } else {
+            const { error: insFbErr } = await supabase.from('user_domains').insert({
+              user_id: cleanId, entity_kind: catKey, entity_id: fbId, quantity: entry.count, is_equipped: false, is_unique: false, source: selectorItemId,
+            });
+            if (insFbErr) throw new Error(`Fallback domain insert failed: ${insFbErr.message}`);
+            grantedRollbacks.push({ table: 'user_domains', match: { user_id: cleanId, entity_kind: catKey, entity_id: fbId, source: selectorItemId } });
+          }
         }
       }
 
@@ -1099,6 +1178,8 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
       entry.label = fbMeta.label;
       entry.imageUrl = fbMeta.imageUrl;
       entry.isUnique = false;
+      entry.newCount = fbWasOwned ? 0 : 1;
+      entry.dupCount = fbWasOwned ? entry.count : Math.max(0, entry.count - 1);
       uniqueTotal = Math.max(0, uniqueTotal - 1);
     };
 
@@ -1172,6 +1253,13 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
           entry.label = altMeta.label;
           entry.imageUrl = altMeta.imageUrl;
           entry.isUnique = true;
+          if (catKey === 'pet') {
+            grantedRollbacks.push({ table: 'user_pets', match: { user_id: cleanId, pet_type: altId, source: selectorItemId } });
+          } else if (['weapon', 'gem', 'soul'].includes(catKey)) {
+            grantedRollbacks.push({ table: 'user_pet_items', match: { user_id: cleanId, item_id: altId, source: selectorItemId } });
+          } else {
+            grantedRollbacks.push({ table: 'user_domains', match: { user_id: cleanId, entity_kind: catKey, entity_id: altId, source: selectorItemId } });
+          }
           return { ok: true };
         }
         if (String(err.code) !== '23505') {
@@ -1200,6 +1288,7 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
               .update({ quantity: Number(ex.quantity || 1) + count, enchant_grade: mergedGrade })
               .eq('pet_id', ex.pet_id);
             if (e) throw new Error(`Selector pet update failed: ${e.message}`);
+            grantedRollbacks.push({ table: 'user_pets', pkCol: 'pet_id', pkVal: ex.pet_id, prevQty: Number(ex.quantity || 1), prevGrade: ex.enchant_grade });
           } else {
             const e = await insertCandidateRow(picked, pickedId, count, bestGrade, isUnique);
             if (e) {
@@ -1209,6 +1298,8 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
               } else {
                 throw new Error(`Selector pet insert failed: ${e.message}`);
               }
+            } else {
+              grantedRollbacks.push({ table: 'user_pets', match: { user_id: cleanId, pet_type: pickedId, source: selectorItemId } });
             }
           }
         } else {
@@ -1229,6 +1320,7 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
               .update({ quantity: Number(ex.quantity || 1) + count, enchant_grade: mergedGrade })
               .eq('id', ex.id);
             if (e) throw new Error(`Selector item update failed: ${e.message}`);
+            grantedRollbacks.push({ table: 'user_pet_items', pkCol: 'id', pkVal: ex.id, prevQty: Number(ex.quantity || 1), prevGrade: ex.enchant_grade });
           } else {
             const e = await insertCandidateRow(picked, pickedId, count, bestGrade, isUnique);
             if (e) {
@@ -1238,6 +1330,8 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
               } else {
                 throw new Error(`Selector item insert failed: ${e.message}`);
               }
+            } else {
+              grantedRollbacks.push({ table: 'user_pet_items', match: { user_id: cleanId, item_id: pickedId, source: selectorItemId } });
             }
           }
         } else {
@@ -1257,6 +1351,7 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
               .update({ quantity: Number(ex.quantity || 1) + count, updated_at: nowIso })
               .eq('id', ex.id);
             if (e) throw new Error(`Selector domain update failed: ${e.message}`);
+            grantedRollbacks.push({ table: 'user_domains', pkCol: 'id', pkVal: ex.id, prevQty: Number(ex.quantity || 1) });
           } else {
             const e = await insertCandidateRow(picked, pickedId, count, bestGrade, isUnique);
             if (e) {
@@ -1266,6 +1361,8 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
               } else {
                 throw new Error(`Selector domain insert failed: ${e.message}`);
               }
+            } else {
+              grantedRollbacks.push({ table: 'user_domains', match: { user_id: cleanId, entity_kind: catKey, entity_id: pickedId, source: selectorItemId } });
             }
           }
         } else {
@@ -1299,11 +1396,45 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
     let remainingCards = Math.max(0, cardQty - cardsConsumed);
     if (supabase) {
       const cardDedRes = await adjustInventoryQtyAtomic(cleanId, selectorItemId, 'consumable', -cardsConsumed);
-      if (cardDedRes.ok) remainingCards = cardDedRes.newQty;
+      if (!cardDedRes.ok) {
+        for (let rIdx = grantedRollbacks.length - 1; rIdx >= 0; rIdx -= 1) {
+          const rb = grantedRollbacks[rIdx];
+          try {
+            if (rb.pkCol) {
+              const restoreFields = rb.prevGrade !== undefined
+                ? { quantity: rb.prevQty, enchant_grade: rb.prevGrade }
+                : { quantity: rb.prevQty };
+              await supabase.from(rb.table).update(restoreFields).eq(rb.pkCol, rb.pkVal);
+            } else if (rb.match) {
+              let q = supabase.from(rb.table).delete();
+              for (const [k, v] of Object.entries(rb.match)) q = q.eq(k, v);
+              await q;
+            }
+          } catch {
+            // ignore best-effort reward rollback
+          }
+        }
+        invalidateInventoryCache(cleanId);
+        return {
+          success: false,
+          status: 409,
+          error: cardDedRes.error || 'SELECTOR_CARD_DEDUCT_FAILED',
+          card_refunded: true,
+          remaining_cards: Number(cardDedRes.newQty ?? cardQty),
+          message: `Không thể khấu trừ ${em(selectorItemId)} **${selectorName}** (${cardDedRes.error || 'INSUFFICIENT_QTY'}), đã hủy lượt mở thẻ và bảo toàn nguyên trạng!`,
+        };
+      }
+      remainingCards = cardDedRes.newQty;
       invalidateInventoryCache(cleanId);
     } else {
       memSpecialStore.inventory.get(cleanId)[selectorItemId] = remainingCards;
     }
+
+    const refundedCards = Math.max(0, qty - cardsConsumed);
+    const partialRefund = Boolean(exhaustedUnique && refundedCards > 0);
+    const partialRefundNote = partialRefund
+      ? `\n• ${uiEm('ui_info')} Kho Độc Nhất nhóm **${catMeta.label}** đã hết sau **${cardsConsumed}** lượt — đã **hoàn nguyên vẹn ${refundedCards} thẻ** chưa mở!`
+      : '';
 
     const finalEntries = succeededEntries;
     const first = finalEntries[0];
@@ -1337,11 +1468,13 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
         new_count: actualNewTotal,
         dup_count: actualDupTotal,
         unique_count: actualUniqueTotal,
+        partial_refund: partialRefund,
+        refunded_cards: refundedCards,
         results: resultsPayload,
         remaining_cards: remainingCards,
         title: titleText,
         description: descText,
-        message: `${descText}\n• ${em(selectorItemId)} ${selectorName} còn lại: **${remainingCards}**`,
+        message: `${descText}${partialRefundNote}\n• ${em(selectorItemId)} ${selectorName} còn lại: **${remainingCards}**`,
         image_url: first.imageUrl,
         color: '#f59e0b',
         footer: '',
@@ -1365,6 +1498,7 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
       ...itemLines,
       '',
       summaryLine,
+      ...(partialRefund ? [`• ${uiEm('ui_info')} Kho Độc Nhất nhóm **${catMeta.label}** đã hết sau **${cardsConsumed}** lượt — đã **hoàn nguyên vẹn ${refundedCards} thẻ** chưa mở!`] : []),
       `• ${em(selectorItemId)} ${selectorName} còn lại: **${remainingCards}**`,
     ].join('\n');
 
@@ -1379,6 +1513,8 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
       new_count: actualNewTotal,
       dup_count: actualDupTotal,
       unique_count: actualUniqueTotal,
+      partial_refund: partialRefund,
+      refunded_cards: refundedCards,
       results: resultsPayload,
       remaining_cards: remainingCards,
       title: `${em(selectorItemId)} MỞ ${cardsConsumed} ${selectorName.toUpperCase()} THÀNH CÔNG!`,

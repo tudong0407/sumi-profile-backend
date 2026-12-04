@@ -7,6 +7,7 @@
 
 import { supabase } from '../config/supabase.js';
 import { withGlobalUserLock } from '../utils/userMutex.js';
+import { adjustUserLinhThachAtomic } from '../utils/atomicLedger.js';
 import {
   JOBS_CATALOG,
   JOB_BY_ID,
@@ -199,8 +200,8 @@ export async function doJob(userId, rawJobId = '', options = {}) {
 
     const nowIso = now.toISOString();
     const nextJobsToday = jobsToday + 1;
+    const totalLtGain = rewardLt + lvlLtReward.totalReward;
     const userPatch = {
-      linh_thach: finalBal,
       exp: nextProgress.exp,
       level: nextProgress.level,
       max_role_slots: Math.max(Number(user.max_role_slots) || 1, getMaxRoleSlotsByLevel(nextProgress.level)),
@@ -210,7 +211,7 @@ export async function doJob(userId, rawJobId = '', options = {}) {
       userPatch.highest_level_claimed = lvlLtReward.newHighestClaimed;
     }
 
-    await Promise.all([
+    const [uUpdRes, qUpdRes] = await Promise.all([
       supabase.from('users').update(userPatch).eq('user_id', cleanId),
       supabase.from('user_quests').upsert({
         user_id: cleanId,
@@ -221,6 +222,17 @@ export async function doJob(userId, rawJobId = '', options = {}) {
         updated_at: nowIso,
       }, { onConflict: 'user_id' }),
     ]);
+    if (uUpdRes?.error) throw new Error(`Job user update failed: ${uUpdRes.error.message}`);
+    if (qUpdRes?.error) throw new Error(`Job quest upsert failed: ${qUpdRes.error.message}`);
+
+    let resolvedBal = finalBal;
+    if (totalLtGain > 0) {
+      const ltRes = await adjustUserLinhThachAtomic(cleanId, totalLtGain, { client: supabase });
+      if (!ltRes.ok) {
+        throw new Error(`Job LT credit failed: ${ltRes.error || 'UNKNOWN'}`);
+      }
+      if (ltRes.newBalance !== null) resolvedBal = ltRes.newBalance;
+    }
     await trackQuestActivity(cleanId, { expDelta: rewardExp, jobDelta: 1, now });
 
     const story = job.stories[Math.floor(rng() * job.stories.length)] || job.summary;
@@ -238,8 +250,8 @@ export async function doJob(userId, rawJobId = '', options = {}) {
       icon: job.icon,
       reward_linh_thach: rewardLt,
       reward_exp: rewardExp,
-      linh_thach: finalBal,
-      linh_thach_fmt: finalBal.toLocaleString('vi-VN'),
+      linh_thach: resolvedBal,
+      linh_thach_fmt: resolvedBal.toLocaleString('vi-VN'),
       level: nextProgress.level,
       exp: nextProgress.exp,
       leveled_up: leveledUp,
@@ -252,7 +264,7 @@ export async function doJob(userId, rawJobId = '', options = {}) {
         `${job.icon} **HOÀN THÀNH CA LÀM: ${job.name.toUpperCase()}!**`,
         `> *${story}*`,
         `• Tiền công: **+${rewardLt}** ${em('su_linhthach')} **Linh Thạch** • Tu vi: **+${rewardExp} EXP**${lvlUpNote}`,
-        `• Số dư ví: **${finalBal.toLocaleString('vi-VN')} LT** • Ca hôm nay: \`${nextJobsToday}/${jobsDailyLimit}\` *(Hồi chiêu 1 giờ)*`,
+        `• Số dư ví: **${resolvedBal.toLocaleString('vi-VN')} LT** • Ca hôm nay: \`${nextJobsToday}/${jobsDailyLimit}\` *(Hồi chiêu 1 giờ)*`,
       ].join('\n'),
     };
   });

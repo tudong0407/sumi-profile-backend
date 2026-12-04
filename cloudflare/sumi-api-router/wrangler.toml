@@ -16,3 +16,6 @@ class_name = "SumiControlDO"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["SumiControlDO"]
+
+[observability]
+enabled = true

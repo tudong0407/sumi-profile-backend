@@ -6,6 +6,7 @@
 
 import { supabase } from '../config/supabase.js';
 import { withGlobalUserLock } from '../utils/userMutex.js';
+import { adjustUserLinhThachAtomic } from '../utils/atomicLedger.js';
 import {
   FUYUMI_USER_ID,
   LEVEL_ROLE_MILESTONES,
@@ -448,7 +449,7 @@ export async function grantChatExp(params = {}, opts = {}) {
     const newMaxSlots = Math.max(Number(user.max_role_slots) || 1, getMaxRoleSlotsByLevel(prog.level));
     const currentHighestClaimed = Math.max(currentLevel, Number(user.highest_level_claimed) || 1);
     const ltReward = computeLevelUpLinhThachReward(currentHighestClaimed, prog.level);
-    const newBalance = Number(user.linh_thach || 0) + ltReward.totalReward;
+    let newBalance = Number(user.linh_thach || 0) + ltReward.totalReward;
 
     const patch = {
       level: prog.level,
@@ -456,7 +457,7 @@ export async function grantChatExp(params = {}, opts = {}) {
       max_role_slots: newMaxSlots,
       last_chat_exp_at: nowIso,
     };
-    if (ltReward.totalReward > 0) {
+    if (ltReward.totalReward > 0 && !persisted) {
       patch.linh_thach = newBalance;
     }
     if (ltReward.newHighestClaimed > (Number(user.highest_level_claimed) || 1) && persisted) {
@@ -464,6 +465,12 @@ export async function grantChatExp(params = {}, opts = {}) {
     }
 
     await persistUserExpUpdate(cleanId, patch, persisted);
+    if (persisted && supabase && ltReward.totalReward > 0) {
+      const ltRes = await adjustUserLinhThachAtomic(cleanId, ltReward.totalReward, { client: supabase });
+      if (ltRes.ok && ltRes.newBalance !== null) {
+        newBalance = ltRes.newBalance;
+      }
+    }
 
     if (expGained > 0) {
       await recordDailyActivityStat(cleanId, {
@@ -642,7 +649,7 @@ export async function handleVoiceExp(params = {}, opts = {}) {
     const newMaxSlots = Math.max(Number(user.max_role_slots) || 1, getMaxRoleSlotsByLevel(prog.level));
     const currentHighestClaimed = Math.max(currentLevel, Number(user.highest_level_claimed) || 1);
     const ltReward = computeLevelUpLinhThachReward(currentHighestClaimed, prog.level);
-    const newBalance = Number(user.linh_thach || 0) + ltReward.totalReward;
+    let newBalance = Number(user.linh_thach || 0) + ltReward.totalReward;
 
     const rewardedMinutes = blocks * VOICE_BLOCK_MINUTES;
     const newTotalVoiceMinutes = (Number(user.total_voice_minutes) || 0) + (action === 'leave' ? elapsedMinutes : rewardedMinutes);
@@ -670,7 +677,7 @@ export async function handleVoiceExp(params = {}, opts = {}) {
       voice_joined_at: nextVoiceJoinedAt,
       total_voice_minutes: newTotalVoiceMinutes,
     };
-    if (ltReward.totalReward > 0) {
+    if (ltReward.totalReward > 0 && !persisted) {
       patch.linh_thach = newBalance;
     }
     if (ltReward.newHighestClaimed > (Number(user.highest_level_claimed) || 1) && persisted) {
@@ -678,6 +685,12 @@ export async function handleVoiceExp(params = {}, opts = {}) {
     }
 
     await persistUserExpUpdate(cleanId, patch, persisted);
+    if (persisted && supabase && ltReward.totalReward > 0) {
+      const ltRes = await adjustUserLinhThachAtomic(cleanId, ltReward.totalReward, { client: supabase });
+      if (ltRes.ok && ltRes.newBalance !== null) {
+        newBalance = ltRes.newBalance;
+      }
+    }
 
     if (expGained > 0 || elapsedMinutes > 0) {
       await recordDailyActivityStat(cleanId, {

@@ -962,3 +962,215 @@ test('Task 1: Edge Image Cache caches 200 image/* GET routes (MISS -> HIT) and s
     globalThis.fetch = origFetch;
   }
 });
+
+test('Wave 1 Audit A-C1 & A-I2: Edge cache bypasses Cache-Control no-cache/no-store/private/max-age=0, preserves upstream Cache-Control, and excludes /view & /render-all', async () => {
+  const origFetch = globalThis.fetch;
+  __resetRoutingModeCacheForTest();
+  const control = createInMemoryControlState();
+  await control.setRoutingMode('TUF');
+
+  const cacheStore = new Map();
+  let matchCalls = 0;
+  let putCalls = 0;
+  const mockEdgeCache = {
+    match: async (req) => {
+      matchCalls += 1;
+      const key = typeof req === 'string' ? req : req.url;
+      const stored = cacheStore.get(key);
+      return stored ? stored.clone() : undefined;
+    },
+    put: async (req, res) => {
+      putCalls += 1;
+      const key = typeof req === 'string' ? req : req.url;
+      cacheStore.set(key, res.clone());
+    },
+  };
+  const env = { CONTROL_STATE: control, __EDGE_CACHE: mockEdgeCache };
+  const sampleWebp = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x01, 0x02, 0x03, 0x04]);
+
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/api/bet/card/uncacheable-nocache.webp')) {
+      return new Response(sampleWebp, { status: 200, headers: { 'Content-Type': 'image/webp', 'Cache-Control': 'no-cache' } });
+    }
+    if (u.includes('/api/bet/card/uncacheable-nostore.webp')) {
+      return new Response(sampleWebp, { status: 200, headers: { 'Content-Type': 'image/webp', 'Cache-Control': 'no-store' } });
+    }
+    if (u.includes('/api/bet/card/uncacheable-private.webp')) {
+      return new Response(sampleWebp, { status: 200, headers: { 'Content-Type': 'image/webp', 'Cache-Control': 'private, max-age=60' } });
+    }
+    if (u.includes('/api/bet/card/uncacheable-zero.webp')) {
+      return new Response(sampleWebp, { status: 200, headers: { 'Content-Type': 'image/webp', 'Cache-Control': 'public, max-age=0' } });
+    }
+    if (u.includes('/api/bet/card/custom-ttl.webp')) {
+      return new Response(sampleWebp, { status: 200, headers: { 'Content-Type': 'image/webp', 'Cache-Control': 'public, max-age=42' } });
+    }
+    if (u.includes('/api/vein/battle/v1/view')) {
+      return new Response('<html>log</html>', { status: 200, headers: { 'Content-Type': 'text/html' } });
+    }
+    return new Response(sampleWebp, { status: 200, headers: { 'Content-Type': 'image/webp' } });
+  };
+
+  try {
+    for (const [path, expectedCc] of [
+      ['/api/bet/card/uncacheable-nocache.webp', 'no-cache'],
+      ['/api/bet/card/uncacheable-nostore.webp', 'no-store'],
+      ['/api/bet/card/uncacheable-private.webp', 'private, max-age=60'],
+      ['/api/bet/card/uncacheable-zero.webp', 'public, max-age=0'],
+    ]) {
+      const res = await handleRouterRequest(new Request(`https://api.thodong.com${path}`), env);
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get('X-Sumi-Edge-Cache'), 'BYPASS');
+      assert.equal(res.headers.get('Cache-Control'), expectedCc);
+      assert.equal(putCalls, 0, `Must NOT put ${path} (${expectedCc}) into edgeCache`);
+    }
+
+    // Preserves explicit upstream public max-age instead of overwriting with 180
+    const customRes = await handleRouterRequest(new Request('https://api.thodong.com/api/bet/card/custom-ttl.webp'), env);
+    assert.equal(customRes.status, 200);
+    assert.equal(customRes.headers.get('X-Sumi-Edge-Cache'), 'MISS');
+    assert.equal(customRes.headers.get('Cache-Control'), 'public, max-age=42');
+    assert.equal(putCalls, 1);
+
+    // /view must NOT be treated as edge cacheable image route
+    const matchesBeforeView = matchCalls;
+    const viewRes = await handleRouterRequest(new Request('https://api.thodong.com/api/vein/battle/v1/view'), env);
+    assert.equal(viewRes.status, 200);
+    assert.equal(viewRes.headers.get('X-Sumi-Edge-Cache'), null);
+    assert.equal(matchCalls, matchesBeforeView);
+  } finally {
+    __resetRoutingModeCacheForTest();
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('Wave 1 Audit A-C2: POST /api/admin/invalidate-cache fails closed on partial-offline 401/403, returns 502 if all nodes fail, and purges only when authorized', async () => {
+  const origFetch = globalThis.fetch;
+  const deletedUrls = [];
+  const mockEdgeCache = {
+    match: async () => undefined,
+    put: async () => {},
+    delete: async (req) => {
+      deletedUrls.push(typeof req === 'string' ? req : req.url);
+      return true;
+    },
+  };
+  const env = { ROUTER_ADMIN_SECRET: 'adm-secret', __EDGE_CACHE: mockEdgeCache };
+
+  try {
+    // Partial offline: tuf returns 401, legacy/render return 530/502 -> MUST fail 401 and NOT purge
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.startsWith('https://tuf.thodong.com')) return new Response('Unauthorized', { status: 401 });
+      if (u.startsWith('https://legacy.thodong.com')) return new Response('Tunnel down', { status: 530 });
+      return new Response('Bad Gateway', { status: 502 });
+    };
+    const rPartial401 = await handleRouterRequest(new Request('https://api.thodong.com/api/admin/invalidate-cache', {
+      method: 'POST',
+      body: JSON.stringify({ purgeUrls: ['https://api.thodong.com/api/bet/card/99.webp'] }),
+    }), env);
+    assert.equal(rPartial401.status, 401);
+    const jPartial401 = await rPartial401.json();
+    assert.equal(jPartial401.ok, false);
+    assert.equal(jPartial401.error, 'UNAUTHORIZED');
+    assert.equal(deletedUrls.length, 0);
+
+    // All nodes unreachable (530/502) -> MUST return 502, NOT 200
+    globalThis.fetch = async () => new Response('Down', { status: 530 });
+    const rAllDown = await handleRouterRequest(new Request('https://api.thodong.com/api/admin/invalidate-cache', {
+      method: 'POST',
+      body: JSON.stringify({ purgeUrls: ['https://api.thodong.com/api/bet/card/99.webp'] }),
+    }), env);
+    assert.equal(rAllDown.status, 502);
+    const jAllDown = await rAllDown.json();
+    assert.equal(jAllDown.ok, false);
+    assert.equal(deletedUrls.length, 0);
+
+    // Authorized partial offline (tuf 200, legacy 530, render 200) -> 200 & purges valid URLs safely
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.startsWith('https://legacy.thodong.com')) return new Response('Down', { status: 530 });
+      return new Response('{"ok":true}', { status: 200 });
+    };
+    const rOk = await handleRouterRequest(new Request('https://api.thodong.com/api/admin/invalidate-cache', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer adm-secret', 'x-api-key': 'good-key' },
+      body: JSON.stringify({ purgeUrls: ['https://api.thodong.com/api/bet/card/99.webp', 'not-a-valid-url'] }),
+    }), env);
+    assert.equal(rOk.status, 200);
+    const jOk = await rOk.json();
+    assert.equal(jOk.ok, true);
+    assert.deepEqual(deletedUrls, ['https://api.thodong.com/api/bet/card/99.webp']);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('Wave 1 Audit A-I2: Non-idempotent POST does not failover on 502/503/524, retries 530, and resolveCurrentRoutingMode survives DO/KV failure', async () => {
+  const origFetch = globalThis.fetch;
+  __resetRoutingModeCacheForTest();
+  const control = createInMemoryControlState();
+  await control.setRoutingMode('TUF');
+  const env = { CONTROL_STATE: control, DEFAULT_MODE: 'LEGACY' };
+
+  try {
+    // POST 502 -> must NOT fail over to legacy
+    const calledNodes502 = [];
+    globalThis.fetch = async (url) => {
+      calledNodes502.push(String(url));
+      return new Response('Bad Gateway', { status: 502 });
+    };
+    const rPost502 = await handleRouterRequest(new Request('https://api.thodong.com/api/shop/buy', {
+      method: 'POST',
+      body: '{}',
+    }), env);
+    assert.equal(rPost502.status, 502);
+    assert.equal(calledNodes502.length, 1);
+
+    // POST 503 & 524 -> must NOT fail over
+    for (const st of [503, 524]) {
+      let calls = 0;
+      globalThis.fetch = async () => {
+        calls += 1;
+        return new Response('Err', { status: st });
+      };
+      const rPost = await handleRouterRequest(new Request('https://api.thodong.com/api/shop/buy', {
+        method: 'POST',
+        body: '{}',
+      }), env);
+      assert.equal(rPost.status, st);
+      assert.equal(calls, 1, `POST must not fail over on ${st}`);
+    }
+
+    // POST 530 (connection never reached origin) -> safe to fail over
+    const calledNodes530 = [];
+    globalThis.fetch = async (url) => {
+      calledNodes530.push(String(url));
+      if (String(url).startsWith('https://tuf.thodong.com')) return new Response('Tunnel down', { status: 530 });
+      return new Response('{"ok":true}', { status: 200 });
+    };
+    const rPost530 = await handleRouterRequest(new Request('https://api.thodong.com/api/shop/buy', {
+      method: 'POST',
+      body: '{}',
+    }), env);
+    assert.equal(rPost530.status, 200);
+    assert.equal(calledNodes530.length, 2);
+
+    // DO & KV throwing -> falls back to cachedRoutingMode?.mode || env?.DEFAULT_MODE || 'HYBRID'
+    __resetRoutingModeCacheForTest();
+    const brokenControl = {
+      getRoutingMode: async () => { throw new Error('DO down'); },
+    };
+    const brokenEnv = {
+      DEFAULT_MODE: 'LEGACY',
+      SUMI_ROUTER_KV: {
+        get: async () => { throw new Error('KV down'); },
+      },
+    };
+    const fallbackMode = await resolveCurrentRoutingMode(brokenEnv, brokenControl, { nowMs: 1000 });
+    assert.equal(fallbackMode, 'LEGACY');
+  } finally {
+    __resetRoutingModeCacheForTest();
+    globalThis.fetch = origFetch;
+  }
+});

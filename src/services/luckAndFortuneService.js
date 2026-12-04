@@ -6,7 +6,9 @@
 
 import { supabase as _supabase } from '../config/supabase.js';
 let supabase = _supabase;
-import { PUBLIC_BASE_URL } from '../data/catalog.js';
+import { PUBLIC_BASE_URL, ASSET_CDN_BASE_URL } from '../data/catalog.js';
+import { withGlobalUserLock } from '../utils/userMutex.js';
+import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 import {
   LUCK_POTION_BY_ID,
   FORTUNE_TIERS,
@@ -22,7 +24,6 @@ import {
 } from './profileService.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
 
-const luckLocks = new Map();
 const memLuckBuffs = new Map();
 const memDailyFortunes = new Map();
 const memAbsCharmRuns = new Map();
@@ -38,7 +39,7 @@ export const INCENSE_LUCK_MAX_PCT = 15;
 export const DAILY_STREAK_LUCK_STEP_DAYS = 7;
 export const DAILY_STREAK_LUCK_STEP_PCT = 2;
 export const DAILY_STREAK_LUCK_MAX_PCT = 40;
-export const INCENSE_IMAGE_URL = 'https://cdn.thodong.com/v1_7_1_mini/spirit_incense_burner.webp?v=3';
+export const INCENSE_IMAGE_URL = `${ASSET_CDN_BASE_URL}/v1_7_1_mini/spirit_incense_burner.webp?v=3`;
 
 export function __setLuckTestStore(seedUsers = null) {
   supabase = seedUsers !== null ? null : _supabase;
@@ -98,7 +99,7 @@ export async function activateAbsEnchantCharm(userId, options = {}) {
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
   const db = absCharmTestMode ? null : supabase;
 
-  return withLuckLock(cleanId, async () => {
+  return withGlobalUserLock(cleanId, async () => {
     const cfg = getRuntimeConfig('luck');
     const maxRuns = Number(cfg.absCharmMaxRuns ?? ABS_ENCHANT_CHARM_MAX_RUNS);
     const runsPerItem = Number(cfg.absCharmPerItem ?? ABS_ENCHANT_CHARM_RUNS_PER_ITEM);
@@ -112,35 +113,49 @@ export async function activateAbsEnchantCharm(userId, options = {}) {
       };
     }
 
+    let deductedCharm = false;
     if (db && !options.skipInventoryCheck) {
-      const { data: invRow } = await db
-        .from('user_inventory')
-        .select('quantity')
-        .eq('user_id', cleanId)
-        .eq('item_id', 'abs_enchant_charm')
-        .maybeSingle();
-      const qty = Number(invRow?.quantity || 0);
-      if (qty <= 0) {
+      const invRes = await adjustInventoryQtyAtomic(cleanId, 'abs_enchant_charm', 'consumable', -1, null, { client: db });
+      if (!invRes.ok) {
+        if (invRes.error === 'INSUFFICIENT_QTY') {
+          return {
+            success: false,
+            status: 400,
+            error: 'NO_CHARM_IN_INVENTORY',
+            message: `Bạn không có ${em('abs_enchant_charm')} **Bùa Đá Tuyệt Ấn** trong túi đồ! Hãy ghé \`/shop_dacbiet\` *(Chủ Nhật)* để mua.`,
+          };
+        }
         return {
           success: false,
-          status: 400,
-          error: 'NO_CHARM_IN_INVENTORY',
-          message: `Bạn không có ${em('abs_enchant_charm')} **Bùa Đá Tuyệt Ấn** trong túi đồ! Hãy ghé \`/shop_dacbiet\` *(Chủ Nhật)* để mua.`,
+          status: 500,
+          error: invRes.error || 'INVENTORY_UPDATE_FAILED',
+          message: 'Không thể cập nhật túi đồ lúc này.',
         };
       }
-      await db
-        .from('user_inventory')
-        .update({ quantity: Math.max(0, qty - 1), updated_at: new Date().toISOString() })
-        .eq('user_id', cleanId)
-        .eq('item_id', 'abs_enchant_charm');
+      deductedCharm = true;
     }
 
     const nextRuns = Math.min(maxRuns, curRuns + runsPerItem);
     if (db) {
-      await db
+      const { error: updErr } = await db
         .from('users')
         .update({ abs_enchant_charm_runs: nextRuns, updated_at: new Date().toISOString() })
         .eq('user_id', cleanId);
+      if (updErr) {
+        if (deductedCharm) {
+          await adjustInventoryQtyAtomic(cleanId, 'abs_enchant_charm', 'consumable', 1, null, { client: db }).catch(() => {});
+        }
+        return {
+          success: false,
+          status: 500,
+          error: 'USER_UPDATE_FAILED',
+          message: 'Không thể kích hoạt Bùa Đá Tuyệt Ấn lúc này.',
+        };
+      }
+      if (deductedCharm) {
+        const { invalidateInventoryCache } = await import('./inventoryService.js');
+        invalidateInventoryCache(cleanId);
+      }
     } else {
       memAbsCharmRuns.set(cleanId, nextRuns);
     }
@@ -159,7 +174,7 @@ export async function consumeAbsEnchantCharmRun(userId) {
   if (!cleanId) return { used: false, remaining: 0 };
   const db = absCharmTestMode ? null : supabase;
 
-  return withLuckLock(cleanId, async () => {
+  return withGlobalUserLock(cleanId, async () => {
     const curRuns = await getAbsEnchantCharmRuns(cleanId);
     if (curRuns <= 0) return { used: false, remaining: 0 };
 
@@ -174,21 +189,6 @@ export async function consumeAbsEnchantCharmRun(userId) {
     }
     return { used: true, remaining };
   });
-}
-
-async function withLuckLock(userId, fn) {
-  const prev = luckLocks.get(userId) || Promise.resolve();
-  let release;
-  const current = new Promise((res) => { release = res; });
-  const queued = prev.then(() => current);
-  luckLocks.set(userId, queued);
-  await prev;
-  try {
-    return await fn();
-  } finally {
-    release();
-    if (luckLocks.get(userId) === queued) luckLocks.delete(userId);
-  }
 }
 
 export function getVnDateKey(date = new Date()) {
@@ -454,7 +454,7 @@ export async function activateLuckPotion(userId, potionId, options = {}) {
     return { success: false, status: 404, error: 'POTION_NOT_FOUND', message: `Không tìm thấy Linh Lộ '${potionId}'.` };
   }
 
-  return withLuckLock(cleanId, async () => {
+  return withGlobalUserLock(cleanId, async () => {
     const cfg = getRuntimeConfig('luck');
     const potionPct = potion.item_id === 'potion_luck_minor'
       ? Number(cfg.potionMinorPct ?? potion.luck_bonus_pct)
@@ -476,36 +476,33 @@ export async function activateLuckPotion(userId, potionId, options = {}) {
     }
 
     if (supabase) {
-      const { data: invRow } = await supabase
-        .from('user_inventory')
-        .select('quantity')
-        .eq('user_id', cleanId)
-        .eq('item_id', potion.item_id)
-        .maybeSingle();
-
-      const qty = Number(invRow?.quantity || 0);
-      if (qty <= 0 && !options.skipInventoryCheck) {
-        return {
-          success: false,
-          status: 400,
-          error: 'NO_POTION_IN_INVENTORY',
-          message: `Bạn không có **${potion.name}** trong túi đồ! Hãy ghé \`/shop\` *(Quầy Vật Phẩm Tiêu Hao)* để mua.`,
-        };
-      }
-
+      let deductedPotion = false;
       if (!options.skipInventoryCheck) {
-        await supabase
-          .from('user_inventory')
-          .update({ quantity: Math.max(0, qty - 1), updated_at: new Date().toISOString() })
-          .eq('user_id', cleanId)
-          .eq('item_id', potion.item_id);
+        const invRes = await adjustInventoryQtyAtomic(cleanId, potion.item_id, 'consumable', -1, null, { client: supabase });
+        if (!invRes.ok) {
+          if (invRes.error === 'INSUFFICIENT_QTY') {
+            return {
+              success: false,
+              status: 400,
+              error: 'NO_POTION_IN_INVENTORY',
+              message: `Bạn không có **${potion.name}** trong túi đồ! Hãy ghé \`/shop\` *(Quầy Vật Phẩm Tiêu Hao)* để mua.`,
+            };
+          }
+          return {
+            success: false,
+            status: 500,
+            error: invRes.error || 'INVENTORY_UPDATE_FAILED',
+            message: 'Không thể cập nhật túi đồ lúc này.',
+          };
+        }
+        deductedPotion = true;
       }
 
       const nextCharges = existing && existing.potion_id === potion.item_id
         ? Math.min(maxCharges, existing.remaining_charges + potion.charges)
         : Math.min(maxCharges, potion.charges);
 
-      await supabase
+      const { error: buffErr } = await supabase
         .from('user_luck_buffs')
         .upsert({
           user_id: cleanId,
@@ -514,6 +511,22 @@ export async function activateLuckPotion(userId, potionId, options = {}) {
           remaining_charges: nextCharges,
           updated_at: new Date().toISOString(),
         }, { onConflict: 'user_id' });
+
+      if (buffErr) {
+        if (deductedPotion) {
+          await adjustInventoryQtyAtomic(cleanId, potion.item_id, 'consumable', 1, null, { client: supabase }).catch(() => {});
+        }
+        return {
+          success: false,
+          status: 500,
+          error: 'BUFF_SAVE_FAILED',
+          message: 'Không thể kích hoạt Linh Lộ lúc này.',
+        };
+      }
+      if (deductedPotion) {
+        const { invalidateInventoryCache } = await import('./inventoryService.js');
+        invalidateInventoryCache(cleanId);
+      }
 
       return {
         success: true,
@@ -554,7 +567,7 @@ export async function consumeLuckCharges(userId, requestedCount = 1) {
   const count = Math.max(1, Math.floor(Number(requestedCount) || 1));
   if (!cleanId) return { chargesUsed: 0, luckPctApplied: 0, remainingCharges: 0, potionName: null };
 
-  return withLuckLock(cleanId, async () => {
+  return withGlobalUserLock(cleanId, async () => {
     const existing = await getUserLuckBuff(cleanId);
     if (!existing || existing.remaining_charges <= 0) {
       return { chargesUsed: 0, luckPctApplied: 0, remainingCharges: 0, potionName: null };
@@ -641,7 +654,7 @@ export async function drawDailyFortune(userId, options = {}) {
   const now = options.now instanceof Date ? options.now : new Date();
   const rng = typeof options.rng === 'function' ? options.rng : Math.random;
 
-  return withLuckLock(cleanId, async () => {
+  return withGlobalUserLock(cleanId, async () => {
     let user = { user_id: cleanId, username: pickCleanDisplayValue(options.username, options.fallbackUsername) || 'Đạo Hữu' };
     if (supabase) {
       const init = await ensureUserInitialized(cleanId, {
@@ -703,7 +716,7 @@ export async function rerollDailyFortune(userId, options = {}) {
   const now = options.now instanceof Date ? options.now : new Date();
   const rng = typeof options.rng === 'function' ? options.rng : Math.random;
 
-  return withLuckLock(cleanId, async () => {
+  return withGlobalUserLock(cleanId, async () => {
     let user = { user_id: cleanId, username: pickCleanDisplayValue(options.username, options.fallbackUsername) || 'Đạo Hữu', linh_thach: 99999 };
     if (supabase) {
       const init = await ensureUserInitialized(cleanId, {
@@ -774,11 +787,29 @@ export async function rerollDailyFortune(userId, options = {}) {
     const poemIdx = Math.floor(rng() * poems.length);
 
     if (supabase) {
-      await supabase
-        .from('users')
-        .update({ linh_thach: bal - rerollCostLt, updated_at: now.toISOString() })
-        .eq('user_id', cleanId);
-      await supabase
+      const ltRes = await adjustUserLinhThachAtomic(cleanId, -rerollCostLt, { client: supabase });
+      if (!ltRes.ok) {
+        if (ltRes.error === 'INSUFFICIENT_LT') {
+          const curBal = Number(ltRes.newBalance ?? bal);
+          const msg = `Cần **${rerollCostLt} LT** để Cầu An Giải Hạn (Số dư hiện tại: **${curBal.toLocaleString('vi-VN')} LT**).`;
+          return {
+            success: false,
+            status: 200,
+            error: 'INSUFFICIENT_FUNDS',
+            title: `${em('su_linhthach')} KHÔNG ĐỦ LINH THẠCH`,
+            description: msg,
+            image_url: '',
+            message: msg,
+          };
+        }
+        return {
+          success: false,
+          status: 500,
+          error: ltRes.error || 'LT_DEDUCT_FAILED',
+          message: 'Không thể trừ Linh Thạch để giải hạn lúc này.',
+        };
+      }
+      const { error: fortErr } = await supabase
         .from('user_daily_fortunes')
         .update({
           tier_key: nextTier.tier_key,
@@ -789,6 +820,10 @@ export async function rerollDailyFortune(userId, options = {}) {
           rerolled: true,
         })
         .eq('user_id', cleanId);
+      if (fortErr) {
+        await adjustUserLinhThachAtomic(cleanId, rerollCostLt, { client: supabase }).catch(() => {});
+        throw new Error(`Update daily fortune failed: ${fortErr.message}`);
+      }
     }
 
     const updated = {
@@ -823,7 +858,7 @@ export async function lightSpiritIncense(userId, options = {}) {
   const ltIcon = em('su_linhthach');
   const incenseEm = em('spirit_incense_burner', em('su_sparkle'));
 
-  return withLuckLock(cleanId, async () => {
+  return withGlobalUserLock(cleanId, async () => {
     let user = null;
     if (supabase) {
       const init = await ensureUserInitialized(cleanId, {
@@ -892,18 +927,44 @@ export async function lightSpiritIncense(userId, options = {}) {
     const bonusLuckPct = Number.isFinite(Number(options.forceBonusPct))
       ? Math.max(lo, Math.min(hi, Math.round(Number(options.forceBonusPct))))
       : (Math.floor(rng() * (hi - lo + 1)) + lo);
-    const nextBal = bal - feeLt;
+    let nextBal = bal - feeLt;
 
     if (supabase) {
-      await supabase
+      const ltRes = await adjustUserLinhThachAtomic(cleanId, -feeLt, { client: supabase });
+      if (!ltRes.ok) {
+        if (ltRes.error === 'INSUFFICIENT_LT') {
+          const curBal = Number(ltRes.newBalance ?? bal);
+          return {
+            success: false,
+            status: 200,
+            error: 'INSUFFICIENT_FUNDS',
+            required_lt: feeLt,
+            linh_thach: curBal,
+            title: `${ltIcon} KHÔNG ĐỦ LINH THẠCH THẮP LINH HƯƠNG`,
+            description: `Phí thắp **Linh Hương** theo Luck hiện tại (**${baseLuck.totalLuckPct}%**) là **${feeLt.toLocaleString('vi-VN')} ${ltIcon}** *(Số dư hiện có: **${curBal.toLocaleString('vi-VN')} ${ltIcon}**)*.`,
+            message: `Cần **${feeLt.toLocaleString('vi-VN')} LT** để thắp Linh Hương!`,
+          };
+        }
+        return {
+          success: false,
+          status: 500,
+          error: ltRes.error || 'LT_DEDUCT_FAILED',
+          message: 'Không thể trừ Linh Thạch thắp Linh Hương lúc này.',
+        };
+      }
+      nextBal = Number(ltRes.newBalance ?? nextBal);
+      const { error: incErr } = await supabase
         .from('users')
         .update({
-          linh_thach: nextBal,
           incense_date: todayKey,
           incense_luck_pct: bonusLuckPct,
           updated_at: nowIso,
         })
         .eq('user_id', cleanId);
+      if (incErr) {
+        await adjustUserLinhThachAtomic(cleanId, feeLt, { client: supabase }).catch(() => {});
+        throw new Error(`Update spirit incense failed: ${incErr.message}`);
+      }
     } else {
       user.linh_thach = nextBal;
       user.incense_date = todayKey;

@@ -596,3 +596,194 @@ test('Task 2: Smart Subnet DB routing skips unreachable LAN IPv4 (192.168.1.91) 
 
   __resetSubnetCacheForTest();
 });
+
+test('B-I4: Smart Subnet parses CIDR & netmask, excludes 0.x/169.254.x, guards clock regression, and invalidates cache on RFC1918 LAN failure', async () => {
+  const os = await import('node:os');
+  __resetSubnetCacheForTest();
+
+  // 1. /23 CIDR covers 192.168.0.0 - 192.168.1.255
+  const slash23Ifaces = {
+    Ethernet: [{ family: 'IPv4', internal: false, address: '192.168.0.10', cidr: '192.168.0.10/23' }],
+  };
+  assert.equal(isLanUrlReachableOnLocalSubnet('http://192.168.1.91:5435', { interfaces: slash23Ifaces }), true);
+
+  // 2. /25 CIDR splits 192.168.1.0/25 (0..127) vs 192.168.1.128/25 (128..255)
+  const slash25Ifaces = {
+    Ethernet: [{ family: 'IPv4', internal: false, address: '192.168.1.10', cidr: '192.168.1.10/25' }],
+  };
+  assert.equal(isLanUrlReachableOnLocalSubnet('http://192.168.1.91:5435', { interfaces: slash25Ifaces }), true);
+  assert.equal(isLanUrlReachableOnLocalSubnet('http://192.168.1.200:5435', { interfaces: slash25Ifaces }), false);
+
+  // 3. netmask fallback (e.g. /22 = 255.255.252.0) when cidr absent
+  const netmaskIfaces = {
+    VPN: [{ family: 'IPv4', internal: false, address: '10.10.0.5', netmask: '255.255.252.0' }],
+  };
+  assert.equal(isLanUrlReachableOnLocalSubnet('http://10.10.3.99:5435', { interfaces: netmaskIfaces }), true);
+  assert.equal(isLanUrlReachableOnLocalSubnet('http://10.10.4.1:5435', { interfaces: netmaskIfaces }), false);
+
+  // 4. Excludes 0.x.x.x and 169.254.x.x APIPA interfaces even with broad masks
+  const badIfaces = {
+    Zero: [{ family: 'IPv4', internal: false, address: '0.0.0.0', cidr: '0.0.0.0/8' }],
+    Apipa: [{ family: 'IPv4', internal: false, address: '169.254.10.5', cidr: '169.254.10.5/16' }],
+  };
+  assert.equal(isLanUrlReachableOnLocalSubnet('http://192.168.1.91:5435', { interfaces: badIfaces }), false);
+
+  // 5. TTL + clock regression (nowMs < cachedSubnetAt) + RFC1918 network-failure invalidation
+  const origNetIfaces = os.default.networkInterfaces;
+  let ifaceSet = { Ethernet: [{ family: 'IPv4', internal: false, address: '192.168.1.50', cidr: '192.168.1.50/24' }] };
+  let netCalls = 0;
+  os.default.networkInterfaces = () => {
+    netCalls += 1;
+    return ifaceSet;
+  };
+  try {
+    __resetSubnetCacheForTest();
+    assert.equal(isLanUrlReachableOnLocalSubnet('http://192.168.1.91:5435', { nowMs: 100_000 }), true);
+    assert.equal(netCalls, 1);
+
+    // Within TTL (110s) -> uses cache
+    assert.equal(isLanUrlReachableOnLocalSubnet('http://192.168.1.91:5435', { nowMs: 110_000 }), true);
+    assert.equal(netCalls, 1);
+
+    // Clock regression (nowMs < cachedSubnetAt) -> must refresh cache immediately
+    ifaceSet = { WiFi: [{ family: 'IPv4', internal: false, address: '172.16.29.5', cidr: '172.16.29.5/24' }] };
+    assert.equal(isLanUrlReachableOnLocalSubnet('http://192.168.1.91:5435', { nowMs: 90_000 }), false);
+    assert.equal(netCalls, 2);
+
+    // Populate cache back on 192.168.1.x at 200_000ms, then fail RFC1918 hop -> cache must invalidate immediately
+    ifaceSet = { Ethernet: [{ family: 'IPv4', internal: false, address: '192.168.1.50', cidr: '192.168.1.50/24' }] };
+    assert.equal(isLanUrlReachableOnLocalSubnet('http://192.168.1.91:5435', { nowMs: 200_000 }), true);
+    assert.equal(netCalls, 3);
+
+    // Now simulate WiFi switch away from 192.168.1.x within TTL while hop throws ECONNREFUSED
+    ifaceSet = { WiFi: [{ family: 'IPv4', internal: false, address: '172.16.29.5', cidr: '172.16.29.5/24' }] };
+    const dynFetch = createResilientSupabaseFetch({
+      baseUrl: 'http://192.168.1.91:5435',
+      dynamic: true,
+      nodeUrlMap: {
+        DB_URL_LEGACY: 'http://192.168.1.91:5435',
+        DB_URL_LEGACY_FALLBACK: 'https://supa.thodong.com',
+      },
+      nodeRole: 'tuf',
+      getState: () => ({ selectedMode: 'LEGACY', activeWriter: 'legacy', effectiveSource: 'legacy' }),
+      cooldownMap: new Map(),
+      now: () => 205_000,
+      fetchImpl: async (url) => {
+        if (url.startsWith('http://192.168.1.91:5435')) throw new Error('ECONNREFUSED');
+        return new Response('[]', { status: 200 });
+      },
+    });
+    const r = await dynFetch('http://192.168.1.91:5435/rest/v1/users');
+    assert.equal(r.status, 200);
+    // Cache was cleared by RFC1918 failure -> calling at 205_001 (still within 60s TTL!) refreshes immediately!
+    assert.equal(isLanUrlReachableOnLocalSubnet('http://192.168.1.91:5435', { nowMs: 205_001 }), false);
+    assert.equal(netCalls, 4);
+
+    // Caller-aborted request must NOT invalidate subnet cache
+    ifaceSet = { Ethernet: [{ family: 'IPv4', internal: false, address: '192.168.1.50', cidr: '192.168.1.50/24' }] };
+    assert.equal(isLanUrlReachableOnLocalSubnet('http://192.168.1.91:5435', { nowMs: 300_000 }), true);
+    assert.equal(netCalls, 5);
+    const ac = new AbortController();
+    ac.abort();
+    const dynAbortFetch = createResilientSupabaseFetch({
+      baseUrl: 'http://192.168.1.91:5435',
+      dynamic: true,
+      nodeUrlMap: { DB_URL_LEGACY: 'http://192.168.1.91:5435', DB_URL_LEGACY_FALLBACK: 'https://supa.thodong.com' },
+      nodeRole: 'tuf',
+      getState: () => ({ selectedMode: 'LEGACY', activeWriter: 'legacy', effectiveSource: 'legacy' }),
+      cooldownMap: new Map(),
+      now: () => 305_000,
+      fetchImpl: async () => { throw new Error('Aborted'); },
+    });
+    await assert.rejects(() => dynAbortFetch('http://192.168.1.91:5435/rest/v1/users', { signal: ac.signal }));
+    assert.equal(isLanUrlReachableOnLocalSubnet('http://192.168.1.91:5435', { nowMs: 305_001 }), true);
+    assert.equal(netCalls, 5);
+  } finally {
+    os.default.networkInterfaces = origNetIfaces;
+    __resetSubnetCacheForTest();
+  }
+});
+
+test('B-I3 & B-C1 & B-M4: DB_URL_TUF_FALLBACK self-hairpin prevention, empty string override, static fallback timeout/telemetry, updatedAt Date.parse, and 50ms mirror preserved', async () => {
+  const fs = await import('node:fs');
+
+  // 1. TUF defaults DB_URL_TUF_FALLBACK to '' (no self-hairpin), Render defaults both to ''
+  const tufMap = getDbNodeUrlMap({ NODE_ROLE: 'tuf' });
+  assert.equal(tufMap.DB_URL_TUF, 'http://127.0.0.1:5435');
+  assert.equal(tufMap.DB_URL_TUF_FALLBACK, '');
+  assert.equal(tufMap.DB_URL_LEGACY_FALLBACK, 'https://supa.thodong.com');
+
+  const renderMap = getDbNodeUrlMap({ NODE_ROLE: 'render' });
+  assert.equal(renderMap.DB_URL_LEGACY_FALLBACK, '');
+  assert.equal(renderMap.DB_URL_TUF_FALLBACK, '');
+
+  // Explicit empty string '' overrides defaults cleanly
+  const explicitEmptyTuf = getDbNodeUrlMap({ NODE_ROLE: 'tuf', DB_URL_LEGACY_FALLBACK: '' });
+  assert.equal(explicitEmptyTuf.DB_URL_LEGACY_FALLBACK, '');
+  const explicitEmptyLegacy = getDbNodeUrlMap({ NODE_ROLE: 'legacy', DB_URL_TUF_FALLBACK: '' });
+  assert.equal(explicitEmptyLegacy.DB_URL_TUF_FALLBACK, '');
+
+  // setup_legacy_local_supa.ps1 enforces no self-hairpin on TUF/Legacy and reads DB_URL_LEGACY first in [6b/7]
+  const ps1Src = fs.readFileSync('scripts/setup_legacy_local_supa.ps1', 'utf8');
+  assert.match(ps1Src, /'DB_URL_TUF_FALLBACK'\s*=\s*''/);
+  assert.match(ps1Src, /'SUPABASE_FALLBACK_URL'\s*=\s*''/);
+  assert.match(ps1Src, /'SUPABASE_FALLBACK_URL'\s*=\s*'https:\/\/supa\.thodong\.com'/);
+  assert.match(ps1Src, /process\.env\.DB_URL_LEGACY/);
+
+  // 2. B-C1: postgrest_proxy.mjs does NOT disable onWriteCommitted when DISABLE_PROXY_SYNC_LOOPS=1
+  const proxySrc = fs.readFileSync('scripts/postgrest_proxy.mjs', 'utf8');
+  const onWriteBlock = proxySrc.split('onWriteCommitted:')[1]?.split('onStateRefreshRequested:')[0] || '';
+  assert.ok(!onWriteBlock.includes('disableProxySyncLoops'), 'onWriteCommitted must preserve 50ms scheduleImmediateMirror even when DISABLE_PROXY_SYNC_LOOPS=1');
+
+  // 3. B-M4: applyCachedControlState compares updatedAt via Date.parse (handles +07:00 vs Z)
+  __resetDbControlPlaneForTests();
+  await refreshDbControlState(true, {
+    state: {
+      selectedMode: 'LEGACY',
+      activeWriter: 'tuf',
+      effectiveSource: 'tuf',
+      writerEpoch: 4,
+      updatedAt: '2026-12-03T12:00:00.000Z',
+    },
+  });
+  // 18:59:59+07:00 is 11:59:59Z (< 12:00:00Z), even though lexicographically '2026-12-03T18...' > '2026-12-03T12...'!
+  const nonForcedOlderTz = await refreshDbControlState(false, {
+    ttlMs: 0,
+    routerUrl: 'https://router.invalid',
+    fetchImpl: async () => new Response(
+      JSON.stringify({
+        selectedMode: 'LEGACY',
+        activeWriter: 'legacy',
+        effectiveSource: 'legacy',
+        writerEpoch: 4,
+        updatedAt: '2026-12-03T18:59:59.000+07:00',
+      }),
+      { status: 200 },
+    ),
+  });
+  assert.equal(nonForcedOlderTz.activeWriter, 'tuf');
+
+  // 4. B-M4: static fallback uses timeout and calls recordResult when fallback throws
+  const telemetry = { activeHost: null, lastStatus: null, lastLatencyMs: null, lastCheckedAt: null, lastError: null };
+  let seenSignalOnFallback = false;
+  const staticFetch = createResilientSupabaseFetch({
+    primaryUrl: 'http://192.168.1.91:5435',
+    fallbackUrl: 'https://supa.thodong.com',
+    timeoutMs: 200,
+    cloudTimeoutMs: 400,
+    telemetry,
+    fetchImpl: async (url, init) => {
+      if (url.startsWith('https://supa.thodong.com')) {
+        seenSignalOnFallback = Boolean(init?.signal);
+        throw new Error('FALLBACK_DOWN');
+      }
+      throw new Error('PRIMARY_DOWN');
+    },
+  });
+  await assert.rejects(() => staticFetch('http://192.168.1.91:5435/rest/v1/users'), /FALLBACK_DOWN/);
+  assert.equal(seenSignalOnFallback, true);
+  assert.equal(telemetry.activeHost, 'supa.thodong.com');
+  assert.equal(telemetry.lastStatus, 0);
+  assert.equal(telemetry.lastError, 'FALLBACK_DOWN');
+  __resetDbControlPlaneForTests();
+});

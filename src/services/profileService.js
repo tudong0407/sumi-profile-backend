@@ -852,9 +852,16 @@ export async function getProfileData(userId, overrides = {}) {
           rawTotalPower = Number(petData.power) || 0;
         }
 
-        // Lọc bỏ role thuê tạm đã hết hạn
+        // Lọc bỏ role thuê tạm đã hết hạn và slot vượt quá maxSlots (khi tụt cảnh giới)
         const nowDate = new Date();
-        const validRoles = (roles || []).filter((r) => r.is_permanent || !r.expires_at || new Date(r.expires_at) > nowDate);
+        const userLvlNum = Number(user.level) || 1;
+        const maxSlots = getMaxRoleSlotsByLevel(userLvlNum);
+        const validRoles = (roles || []).filter((r) => {
+          if (r.equipped_slot !== null && r.equipped_slot !== undefined && Number(r.equipped_slot) > maxSlots) {
+            return false;
+          }
+          return r.is_permanent || !r.expires_at || new Date(r.expires_at) > nowDate;
+        });
         const equippedRoles = validRoles.map(r => {
           const catalogRole = ROLE_BY_ID[String(r.role_id || '')];
           return {
@@ -866,7 +873,6 @@ export async function getProfileData(userId, overrides = {}) {
           };
         });
 
-        const userLvlNum = Number(user.level) || 1;
         const roleBuffs = computeRoleBuffTotalsFromList(validRoles.map((r) => r.role_id), userLvlNum);
         const bondState = pet ? computeBondTierState(pet) : null;
         const bondBuffs = pet ? computeBondBuffsForTier(bondState.tier, pet) : null;
@@ -881,8 +887,7 @@ export async function getProfileData(userId, overrides = {}) {
             petData.role_power_bonus_pct = roleBuffs.petPowerBonusPct;
             petData.power = Math.round(rawTotalPower * (1 + (couplePowerPct + roleBuffs.petPowerBonusPct + bondPowerPct) / 100));
           }
-          const rkForD = petData.display_rarity_key || catalogPet?.rarity_key || 'common';
-          const shieldD = userLvlNum < NEWBIE_SHIELD_MAX_LEVEL || rkForD === 'common';
+          const shieldD = userLvlNum < NEWBIE_SHIELD_MAX_LEVEL;
           const effD = shieldD ? Math.min(NEWBIE_SHIELD_CAP_DISCONTENT, Number(petData.discontent || 0)) : Math.min(100, Math.max(0, Number(petData.discontent || 0)));
           const frozenD = pet.status === 'exploring' || pet.status === 'injured' || Boolean(quanliProfile?.vacation_mode);
           let discPenPct = 0;
