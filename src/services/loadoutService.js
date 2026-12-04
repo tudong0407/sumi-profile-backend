@@ -476,7 +476,18 @@ export async function switchLoadout(userId, rawSlot, opts = {}) {
       }
     }
 
-    await Promise.all(wave1Ops);
+    const wave1Results = await Promise.all(wave1Ops);
+    const wave1Err = wave1Results.find((r) => r && typeof r === 'object' && r.error)?.error || null;
+    if (wave1Err) {
+      invalidateInventoryCache(cleanId);
+      const errMsg = typeof wave1Err === 'string' ? wave1Err : (wave1Err.message || 'DB_ERROR');
+      return {
+        success: false,
+        status: 500,
+        error: 'LOADOUT_SWITCH_FAILED',
+        message: `Không thể chuyển sang **Bộ ${targetSlot}** lúc này (${errMsg}). Vui lòng thử lại!`,
+      };
+    }
 
     // 4. Đợt ghi 2 (song song sau khi đã tháo sạch để tránh xung đột unique index user_domains): lắp Pet & trang bị mới
     const wave2Ops = [];
@@ -521,7 +532,18 @@ export async function switchLoadout(userId, rawSlot, opts = {}) {
     }
 
     if (wave2Ops.length > 0) {
-      await Promise.all(wave2Ops);
+      const wave2Results = await Promise.all(wave2Ops);
+      const wave2Err = wave2Results.find((r) => r && typeof r === 'object' && r.error)?.error || null;
+      if (wave2Err) {
+        invalidateInventoryCache(cleanId);
+        const errMsg = typeof wave2Err === 'string' ? wave2Err : (wave2Err.message || 'DB_ERROR');
+        return {
+          success: false,
+          status: 500,
+          error: 'LOADOUT_SWITCH_FAILED',
+          message: `Chuyển sang **Bộ ${targetSlot}** chưa hoàn tất (${errMsg}). Vui lòng thử lại để đồng bộ!`,
+        };
+      }
     }
 
     invalidateInventoryCache(cleanId);

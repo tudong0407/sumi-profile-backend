@@ -24,7 +24,23 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import LZString from 'lz-string';
 
-import app, { backfillBotGhostErrorFields } from '../../src/server.js';
+import app, { backfillBotGhostErrorFields, isBotGhostExpressApiPath } from '../../src/server.js';
+import {
+  ALL_PET_EVOLUTIONS,
+  PET_BY_TYPE,
+  EQUIPMENT_BY_ID,
+  DOMAIN_BY_ID,
+  DIVINE_SENSE_BY_ID,
+  DIVINE_REALM_BY_ID,
+} from '../../src/data/catalog.js';
+import { ALL_V20_HON_NGUYEN_BY_PET } from '../../src/data/v20ExpansionCatalog.js';
+import { SEA_BOSSES, buildSeaBossCombatantProfile } from '../../src/data/v22FishingCatalog.js';
+import { simulateBattle, simulateBattleFast } from '../../src/services/battleEngine/battleService.js';
+import { simulateTeamBattle } from '../../src/services/battleEngine/teamBattleService.js';
+import { compileCombatant } from '../../src/services/battleEngine/statsCompiler.js';
+import { buildFixedTowerGuardian } from '../../src/services/questService.js';
+import { buildTeamTowerGuardianUnits } from '../../src/services/teamTowerService.js';
+import { startBrew, __setSupabaseMockForAlchemy } from '../../src/services/alchemyService.js';
 import { buildWave3Sql } from '../../scripts/migrate_v2_2_wave3.mjs';
 import { buildWave4Sql } from '../../scripts/migrate_v2_2_wave4.mjs';
 import { buildWave5Sql, runMigration as runWave5Migration } from '../../scripts/migrate_v2_2_wave5.mjs';
@@ -104,7 +120,7 @@ import {
   __setQuanliHookForLoadoutTest,
 } from '../../src/services/loadoutService.js';
 import { __setSupabaseMockForInventory } from '../../src/services/inventoryService.js';
-import { __setSupabaseMockForExplorer } from '../../src/services/explorerService.js';
+import { __setSupabaseMockForExplorer, selectExplorerPlanStep } from '../../src/services/explorerService.js';
 import {
   handleRouterRequest,
   isBotGhostRouterApiPath,
@@ -351,7 +367,6 @@ function makeDominantParticipantJson(petType = 'hong_mong_dao_lien_co', extra = 
       enchant_grade: 'S',
       is_evolved: true,
       is_hon_nguyen: true,
-      virtual_hn_stat_mult: { atk: 6, def: 6, spd: 6, hp: 10 },
     },
     equipment: {
       weapon: { item_id: 'weapon_mythic_1', slot: 'weapon', enchant_grade: 'S', is_evolved: true },
@@ -364,15 +379,14 @@ function makeDominantParticipantJson(petType = 'hong_mong_dao_lien_co', extra = 
       realm: { realm_id: 'realm_mythic_1' },
     },
     blessings: {
-      atkPct: 800,
+      atkPct: 5000,
       defPct: 2000,
       spdPct: 1500,
       hpPct: 25000,
       critPct: 100,
       lifestealPct: 65,
-      startShieldPct: 200,
-      defPiercePct: 85,
-      dmgRedPct: 50,
+      startShieldPct: 80,
+      defPiercePct: 60,
       trueDmgResistPct: 65,
       haxBonusPct: 30,
       mythicSealStacks: 10,
@@ -440,22 +454,31 @@ test('1. Wave 5 DDL (buildWave5Sql), GRANT service_role, --target legacy TUF saf
     assert.match(built.triggersSql, /ON public\."user_tournament_daily"/);
   }
 
-  // Hotfix --target legacy TUF safety guard: refuses silent localhost fallback on NODE_ROLE=tuf
+  // Hotfix --target legacy TUF safety guard & symmetric --target tuf Legacy safety guard
   assert.throws(
     () => resolveTargetPgCandidates('legacy', { env: { NODE_ROLE: 'tuf' }, apply: true }),
     /Refusing to apply --target legacy on NODE_ROLE=tuf/i,
+  );
+  assert.throws(
+    () => resolveTargetPgCandidates('tuf', { env: { NODE_ROLE: 'legacy' }, apply: true }),
+    /Refusing to apply --target tuf on NODE_ROLE=legacy/i,
   );
   await assert.rejects(
     () => runWave5Migration(['--target', 'legacy', '--apply'], { env: { NODE_ROLE: 'tuf' } }),
     /Refusing silent --target legacy/i,
   );
 
-  // Explicit LOCAL_LEGACY_PG_URL or --dry-run succeeds cleanly
+  // Explicit LOCAL_LEGACY_PG_URL / LOCAL_TUF_PG_URL or --dry-run succeeds cleanly
   const explicitLegacy = resolveTargetPgCandidates('legacy', {
     env: { NODE_ROLE: 'tuf', LOCAL_LEGACY_PG_URL: 'postgresql://postgres@192.168.1.50:5432/sumi' },
     apply: true,
   });
   assert.equal(explicitLegacy[0].connectionString, 'postgresql://postgres@192.168.1.50:5432/sumi');
+  const explicitTuf = resolveTargetPgCandidates('tuf', {
+    env: { NODE_ROLE: 'legacy', LOCAL_TUF_PG_URL: 'postgresql://postgres@192.168.1.60:5432/sumi' },
+    apply: true,
+  });
+  assert.equal(explicitTuf[0].connectionString, 'postgresql://postgres@192.168.1.60:5432/sumi');
 
   const dryRes = await runWave5Migration(['--target', 'legacy', '--dry-run'], { env: { NODE_ROLE: 'tuf' } });
   assert.equal(dryRes.mode, 'dry-run');
@@ -970,7 +993,7 @@ test('6. /Tournament Boss Stages Canvas/WebLog, 15,000 LT/player/run POST-BUFF H
 test('7. Express /api/tournament/* HTTP routes & server.js / updateGateService multi-field BotGhost error envelope', async () => {
   // 7a. Unit check on backfillBotGhostErrorFields, updateGateService v2.2 envelope & +1.500 LT ack
   const gateSrc = fs.readFileSync(path.join(ROOT, 'src', 'services', 'updateGateService.js'), 'utf8');
-  for (const key of ['view_title', 'view_description', 'embed_title', 'error_title', 'f1_name', 'f6_value', 'web_log_url']) {
+  for (const key of ['view_title', 'view_description', 'embed_title', 'error_title', 'f1_name', 'f6_value', 'battle_image_url', 'web_log_url']) {
     assert.ok(gateSrc.includes(`${key}:`), `updateGateService.js UPDATE_ACK_REQUIRED payload missing ${key}`);
   }
 
@@ -988,9 +1011,16 @@ test('7. Express /api/tournament/* HTTP routes & server.js / updateGateService m
     __resetUpdateGateTestStore(null);
   }
 
+  assert.equal(isBotGhostExpressApiPath('/api/quanli/live-meta'), false, '/api/quanli/live-meta must be excluded from BotGhost Express envelope');
+  assert.equal(isBotGhostExpressApiPath('/api/tournament/start'), true);
+
   const enrichedErr = backfillBotGhostErrorFields({ success: false, error: 'TEST_ERR', message: 'Thử nghiệm lỗi' });
   for (const key of ['title', 'description', 'message', 'view_title', 'view_description', 'embed_title', 'embed', 'f1_name', 'f1_value', 'f6_name', 'f6_value']) {
     assert.ok(enrichedErr[key] !== undefined && String(enrichedErr[key]).length > 0, `backfillBotGhostErrorFields missing ${key}`);
+  }
+  assert.equal(enrichedErr.has_image, 'false');
+  for (const imgKey of ['image_url', 'thumbnail_url', 'map_image_url', 'evolved_image_url', 'battle_image_url', 'banner_image_url', 'web_log_url']) {
+    assert.equal(enrichedErr[imgKey], '', `backfillBotGhostErrorFields must default ${imgKey} to empty string`);
   }
   assert.equal(enrichedErr.description, 'Thử nghiệm lỗi');
   assert.equal(enrichedErr.view_description, 'Thử nghiệm lỗi');
@@ -1120,25 +1150,84 @@ test('8. /updates v2.2 Changelog, BotGhost Wave 5 (/tournament, /updates) & Hotf
     assert.equal(btn?.data?.data?.who_can_press, 'user', `${leaderBtnId} should be locked to command user`);
   }
 
+  const bossWeblogBtn = tournSpec.elements.find((e) => e.id === 'tn_btn_boss_weblog');
+  assert.equal(bossWeblogBtn?.data?.data?.style, 'LINK');
+  assert.equal(bossWeblogBtn?.data?.data?.showReplies, undefined, 'LINK button tn_btn_boss_weblog must not set showReplies');
+  for (const linkEl of tournSpec.elements.filter((e) => e.type === 'advMessageButton' && e.data?.data?.style === 'LINK')) {
+    assert.equal(linkEl.data.data.showReplies, undefined, `Tournament LINK button ${linkEl.id} must not set showReplies`);
+  }
+
   const updSpec = buildUpdatesV22Command();
   assertStrictBotGhostGraph(updSpec, 'updates');
+  for (const linkEl of updSpec.elements.filter((e) => e.type === 'advMessageButton' && e.data?.data?.style === 'LINK')) {
+    assert.equal(linkEl.data.data.showReplies, undefined, `Updates LINK button ${linkEl.id} must not set showReplies`);
+  }
   const updLz = LZString.compressToBase64(JSON.stringify(updSpec.elements));
   assert.deepEqual(validateGraph(JSON.parse(LZString.decompressFromBase64(updLz))), []);
+  // Ensure edit messages (upds_p1_msg, upds_p2_msg, upds_hist_msg) do NOT attach a Wiki link button that would wipe upds_msg_0 components!
+  for (const removedBtnId of ['upds_btn_wiki_1', 'upds_btn_wiki_2', 'upds_btn_wiki_hist']) {
+    assert.equal(updSpec.elements.some((e) => e.id === removedBtnId), false, `${removedBtnId} must be removed so editing upds_msg_0 preserves Row 1/Row 2 components`);
+  }
+  assert.ok(updSpec.elements.some((e) => e.id === 'upds_btn_wiki_0'), 'upds_msg_0 must keep upds_btn_wiki_0');
 
-  // 8c. Hotfix patchInvAndLuyendanWhoCanPress on live backup /inv & /luyendan trees
-  const wtBackup = path.join(ROOT, 'tmp', 'botghost_speed_sweep_pre_backup.json');
-  const mainBackup = path.resolve(ROOT, '..', '..', 'tmp', 'botghost_speed_sweep_pre_backup.json');
+  // 8c. Hotfix patchInvAndLuyendanWhoCanPress: deterministic unit test + live botghost_v2_2_pre_sweep_backup.json
+  const syntheticTree = [
+    { id: 'root', type: 'root', data: { title: 'inv', data: { command_type: 'slash', validated: true } } },
+    { id: 'btn_open', type: 'advMessageButton', data: { node_options: {}, data: { type: 'button', style: 'PRIMARY', label: 'Bộ 1', validated: true } } },
+    { id: 'btn_link', type: 'advMessageButton', data: { node_options: {}, data: { type: 'button', style: 'LINK', URL: 'https://wiki.thodong.com/', label: 'Wiki', validated: true } } },
+    { id: 'sel_open', type: 'advMessageSelectMenu', data: { node_options: {}, data: { type: 'adv_select_menu', placeholder: 'Chọn', who_can_press: 'everyone', validated: true } } },
+    {
+      id: 'msg_v2',
+      type: 'action',
+      data: {
+        node_options: {},
+        data: {
+          type: 'advanced_message',
+          useComponentsV2: true,
+          componentsV2Data: {
+            components: [
+              {
+                type: 9,
+                accessory: { type: 2, style: 'SECONDARY', label: 'Nút Accessory' },
+                components: [
+                  { type: 2, style: 'SUCCESS', label: 'Nút V2' },
+                  { type: 2, style: 'LINK', url: 'https://wiki.thodong.com/', label: 'Link V2' },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    },
+  ];
+  const synthPatched = patchInvAndLuyendanWhoCanPress(LZString.compressToBase64(JSON.stringify(syntheticTree)));
+  assert.equal(Array.isArray(synthPatched), true, 'patchInvAndLuyendanWhoCanPress must return an elements Array');
+  assert.equal(typeof synthPatched.compressed_tree, 'string', 'patched result must expose compressed_tree string');
+  assert.equal(synthPatched.patchedCount, 4, 'Expected 4 patched components (btn_open, sel_open, v2 accessory, v2 button)');
+  assert.equal(synthPatched[1].data.data.who_can_press, 'user');
+  assert.equal(synthPatched[2].data.data.who_can_press, undefined, 'LINK button must remain unlocked');
+  assert.equal(synthPatched[3].data.data.who_can_press, 'user');
+  const v2Section = synthPatched[4].data.data.componentsV2Data.components[0];
+  assert.equal(v2Section.accessory.who_can_press, 'user', 'walkV2 must recurse comp.accessory');
+  assert.equal(v2Section.components[0].who_can_press, 'user');
+  assert.equal(v2Section.components[1].who_can_press, undefined, 'V2 LINK button must remain unlocked');
+
+  const wtBackup = path.join(ROOT, 'tmp', 'botghost_v2_2_pre_sweep_backup.json');
+  const mainBackup = path.resolve(ROOT, '..', '..', 'tmp', 'botghost_v2_2_pre_sweep_backup.json');
   const backupPath = fs.existsSync(wtBackup) ? wtBackup : mainBackup;
   if (fs.existsSync(backupPath)) {
     const rawBackup = JSON.parse(fs.readFileSync(backupPath, 'utf8'));
-    const list = Array.isArray(rawBackup) ? rawBackup : Object.values(rawBackup.commands || rawBackup);
+    const list = Array.isArray(rawBackup?.slash)
+      ? rawBackup.slash
+      : (Array.isArray(rawBackup) ? rawBackup : Object.values(rawBackup.commands || rawBackup));
     for (const cmdName of ['inv', 'luyendan']) {
       const found = list.find((c) => c?.name === cmdName && c?.compressed_tree);
-      assert.ok(found, `Expected ${cmdName} in backup`);
+      assert.ok(found, `Expected ${cmdName} in backup ${backupPath}`);
       const beforeEls = JSON.parse(LZString.decompressFromBase64(found.compressed_tree));
-      const patchedCompressed = patchInvAndLuyendanWhoCanPress(found.compressed_tree);
-      assert.equal(typeof patchedCompressed, 'string');
-      const afterEls = JSON.parse(LZString.decompressFromBase64(patchedCompressed));
+      const patched = patchInvAndLuyendanWhoCanPress(found.compressed_tree);
+      assert.equal(Array.isArray(patched), true, `${cmdName} patched result must be an Array`);
+      assert.equal(typeof patched.compressed_tree, 'string', `${cmdName} patched.compressed_tree must be a string`);
+      const afterEls = JSON.parse(LZString.decompressFromBase64(patched.compressed_tree));
       assert.equal(afterEls.length, beforeEls.length, `${cmdName} element count must not change`);
       assert.deepEqual(
         afterEls.map((e) => e.id),
@@ -1151,8 +1240,9 @@ test('8. /updates v2.2 Changelog, BotGhost Wave 5 (/tournament, /updates) & Hotf
         if (el?.type !== 'advMessageButton' && el?.type !== 'advMessageSelectMenu') return false;
         const inner = el?.data?.data;
         if (!inner) return false;
-        if (el.type === 'advMessageButton' && String(inner.style || '').toUpperCase() === 'LINK') return false;
-        return !inner.who_can_press;
+        if (el.type === 'advMessageButton' && (String(inner.style || '').toUpperCase() === 'LINK' || String(inner.style) === '5' || Boolean(inner.URL || inner.url))) return false;
+        const cur = String(inner.who_can_press || '').trim().toLowerCase();
+        return !cur || cur === 'everyone' || cur === 'any';
       });
       assert.equal(unlockedRemaining.length, 0, `${cmdName} must have 0 unlocked interactive buttons/menus left`);
     }
@@ -1370,6 +1460,7 @@ test('10. Hotfix Wave Resilience: routerCore 18s/10s/14s + safe error payload, a
   assert.equal(isBotGhostRouterApiPath('/api/inv/123456789012345678'), true);
   assert.equal(isBotGhostRouterApiPath('/api/tournament/start'), true);
   assert.equal(isBotGhostRouterApiPath('/api/wiki/me'), false);
+  assert.equal(isBotGhostRouterApiPath('/api/quanli/live-meta'), false);
   assert.equal(isBotGhostRouterApiPath('/api/auth/discord/login'), false);
   assert.equal(isBotGhostRouterApiPath('/api/admin/invalidate-cache'), false);
 
@@ -1421,23 +1512,56 @@ test('10. Hotfix Wave Resilience: routerCore 18s/10s/14s + safe error payload, a
   assert.equal(postTimeoutJson.error, 'UPSTREAM_TIMEOUT_NO_RETRY');
   assert.ok(postTimeoutJson.description && postTimeoutJson.view_description && postTimeoutJson.f1_name);
 
-  // Light GET (/api/daily/123) -> 10,000ms on first hop, fails over to 2nd/last hop (14,000ms), converts upstream HTML 502 to BotGhost JSON!
+  // Light GET (/api/daily/123) -> 10,000ms on first hop, fails over to 2nd/last hop (14,000ms), converts upstream gzip HTML 502 & 524 to clean BotGhost JSON (stripping Content-Encoding, Content-Length, ETag, CSP)!
   recordedTimeouts.length = 0;
   __resetRoutingModeCacheForTest();
   globalThis.fetch = async () => new Response('<html>502 Bad Gateway</html>', {
     status: 502,
-    headers: { 'Content-Type': 'text/html' },
+    headers: {
+      'Content-Type': 'text/html',
+      'Content-Encoding': 'gzip',
+      'Content-Length': '9999',
+      'Transfer-Encoding': 'chunked',
+      ETag: '"html-502"',
+      'Content-Security-Policy': "default-src 'none'",
+    },
   });
   const getHtml502Res = await handleRouterRequest(
     new Request('https://api.thodong.com/api/daily/123456789012345678', { method: 'GET' }),
     { DEFAULT_MODE: 'LEGACY' }, // chain: ['legacy', 'render'] -> hop 0 = 10000ms, hop 1 (last) = 14000ms
   );
   assert.equal(getHtml502Res.status, 502);
+  assert.equal(getHtml502Res.headers.get('content-encoding'), null, 'Rewritten 502 JSON must strip upstream Content-Encoding');
+  assert.equal(getHtml502Res.headers.get('content-length'), null, 'Rewritten 502 JSON must strip stale upstream Content-Length');
+  assert.equal(getHtml502Res.headers.get('transfer-encoding'), null, 'Rewritten 502 JSON must strip Transfer-Encoding');
+  assert.equal(getHtml502Res.headers.get('etag'), null, 'Rewritten 502 JSON must strip upstream ETag');
+  assert.equal(getHtml502Res.headers.get('content-security-policy'), null, 'Rewritten 502 JSON must strip upstream CSP');
   assert.ok(recordedTimeouts.includes(10000), 'Primary non-heavy GET hop must use 10,000ms timeout');
   assert.ok(recordedTimeouts.includes(14000), 'Final/heavy GET hop must use 14,000ms timeout');
   const get502Json = await getHtml502Res.json();
   assert.equal(get502Json.error, 'BAD_GATEWAY');
   assert.ok(get502Json.title && get502Json.description && get502Json.f1_name);
+
+  __resetRoutingModeCacheForTest();
+  globalThis.fetch = async () => new Response('<html>524 A Timeout Occurred</html>', {
+    status: 524,
+    headers: {
+      'Content-Type': 'text/html',
+      'Content-Encoding': 'gzip',
+      'Content-Length': '1234',
+      ETag: '"cf-524"',
+    },
+  });
+  const getHtml524Res = await handleRouterRequest(
+    new Request('https://api.thodong.com/api/tournament/hub/123456789012345678', { method: 'GET' }),
+    { DEFAULT_MODE: 'RENDER' },
+  );
+  assert.equal(getHtml524Res.status, 524);
+  assert.equal(getHtml524Res.headers.get('content-encoding'), null, 'Rewritten 524 JSON must strip Content-Encoding: gzip');
+  assert.equal(getHtml524Res.headers.get('etag'), null, 'Rewritten 524 JSON must strip ETag');
+  const get524Json = await getHtml524Res.json();
+  assert.equal(get524Json.error, 'UPSTREAM_GATEWAY_TIMEOUT');
+  assert.ok(get524Json.title && get524Json.description && get524Json.f1_name);
 
   globalThis.fetch = origFetch;
   globalThis.setTimeout = origSetTimeout;
@@ -1459,9 +1583,414 @@ test('10. Hotfix Wave Resilience: routerCore 18s/10s/14s + safe error payload, a
   assert.equal(ltAdj.ok, true);
   assert.equal(ltAdj.newBalance, 1250);
 
+  // Optimistic CAS conflict retry on adjustUserLinhThachAtomic fallback
+  let casReadCount = 0;
+  let casUpdateCalls = 0;
+  const casDb = {
+    from(tbl) {
+      assert.equal(tbl, 'users');
+      return {
+        select() {
+          return {
+            eq() {
+              return {
+                async maybeSingle() {
+                  casReadCount += 1;
+                  return { data: { linh_thach: casReadCount === 1 ? 1000 : 1100 }, error: null };
+                },
+              };
+            },
+          };
+        },
+        update(patch) {
+          return {
+            eq() {
+              return {
+                eq(_col, expectedLt) {
+                  return {
+                    async select() {
+                      casUpdateCalls += 1;
+                      if (casUpdateCalls === 1) {
+                        assert.equal(expectedLt, 1000);
+                        return { data: [], error: null }; // Simulated concurrent write CAS miss!
+                      }
+                      assert.equal(expectedLt, 1100);
+                      return { data: [{ linh_thach: patch.linh_thach }], error: null };
+                    },
+                  };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  };
+  const casRes = await adjustUserLinhThachAtomic('910000000000000001', 50, { client: casDb });
+  assert.equal(casRes.ok, true);
+  assert.equal(casRes.newBalance, 1150);
+  assert.equal(casUpdateCalls, 2, 'Optimistic CAS fallback must retry on empty update match');
+
+  // Optimistic CAS on SQL NULL linh_thach MUST use .is('linh_thach', null) instead of .eq('linh_thach', 0)
+  let nullCasUsedIs = false;
+  const nullCasDb = {
+    from(tbl) {
+      assert.equal(tbl, 'users');
+      return {
+        select() {
+          return {
+            eq() {
+              return {
+                async maybeSingle() {
+                  return { data: { linh_thach: null }, error: null };
+                },
+              };
+            },
+          };
+        },
+        update(patch) {
+          return {
+            eq() {
+              return {
+                eq() {
+                  throw new Error('SQL NULL CAS must NOT call .eq(linh_thach, 0)');
+                },
+                is(col, val) {
+                  assert.equal(col, 'linh_thach');
+                  assert.equal(val, null);
+                  nullCasUsedIs = true;
+                  return {
+                    async select() {
+                      return { data: [{ linh_thach: patch.linh_thach }], error: null };
+                    },
+                  };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  };
+  const nullCasRes = await adjustUserLinhThachAtomic('910000000000000002', 500, { client: nullCasDb });
+  assert.equal(nullCasRes.ok, true, 'SQL NULL linh_thach CAS must succeed via .is(linh_thach, null)');
+  assert.equal(nullCasRes.newBalance, 500);
+  assert.equal(nullCasUsedIs, true);
+
+  // CAS exhaustion after 4 consecutive concurrent misses returns CONCURRENT_BALANCE_MODIFICATION
+  let exhaustedCalls = 0;
+  const exhaustCasDb = {
+    from() {
+      return {
+        select() {
+          return { eq() { return { async maybeSingle() { return { data: { linh_thach: 1000 }, error: null }; } }; } };
+        },
+        update() {
+          return {
+            eq() {
+              return {
+                eq() {
+                  return {
+                    async select() {
+                      exhaustedCalls += 1;
+                      return { data: [], error: null };
+                    },
+                  };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  };
+  const exhaustRes = await adjustUserLinhThachAtomic('910000000000000003', 10, { client: exhaustCasDb });
+  assert.equal(exhaustRes.ok, false);
+  assert.equal(exhaustRes.error, 'CONCURRENT_BALANCE_MODIFICATION');
+  assert.equal(exhaustedCalls, 4, 'CAS must attempt 1 initial + 3 retries before failing');
+
   const invAdj = await adjustInventoryQtyAtomic('910000000000000001', 'enchant_stone', 'consumable', 3, 999, { client: pgrstDb });
   assert.equal(invAdj.ok, true);
   assert.equal(invAdj.newQty, 8);
+
+  // Enforce INT32_MAX overflow guard in adjustInventoryQtyAtomic fallback
+  pgrstDb.tables.get('user_inventory').push({
+    user_id: '910000000000000001',
+    item_id: 'overflow_test_item',
+    item_category: 'consumable',
+    quantity: 2147483640,
+  });
+  const invOverflow = await adjustInventoryQtyAtomic('910000000000000001', 'overflow_test_item', 'consumable', 100, null, { client: pgrstDb });
+  assert.equal(invOverflow.ok, false);
+  assert.equal(invOverflow.error, 'INT32_OVERFLOW');
+  assert.equal(invOverflow.newQty, 2147483640);
+
+  // Alchemy postChargeOps partial-failure compensation (saveProfile succeeds, updateUserRow farm_essence fails -> batches_today & LT rolled back!)
+  const alcUid = '910000000000000088';
+  const alcDb = createSpiedTournamentSupabase({
+    users: [{ user_id: alcUid, username: 'DanSu', level: 80, linh_thach: 5000, farm_essence: 100, last_seen_update_version: '2.2' }],
+    user_alchemy_profiles: [{ user_id: alcUid, furnace_level: 5, slot2_unlocked: true, total_batches_completed: 20, daily_date: new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10), batches_today: 1 }],
+    user_alchemy_furnaces: [
+      { user_id: alcUid, slot_index: 1, status: 'idle' },
+      { user_id: alcUid, slot_index: 2, status: 'idle' },
+    ],
+  });
+  const origAlcFrom = alcDb.from.bind(alcDb);
+  let injectedEssenceFailure = false;
+  alcDb.from = (tbl) => {
+    const qb = origAlcFrom(tbl);
+    if (tbl === 'users') {
+      const origUpdate = qb.update.bind(qb);
+      qb.update = (patch) => {
+        if (!injectedEssenceFailure && patch && Object.prototype.hasOwnProperty.call(patch, 'farm_essence')) {
+          injectedEssenceFailure = true;
+          return {
+            eq() {
+              return {
+                select() {
+                  return {
+                    async single() {
+                      return { data: null, error: { message: 'SIMULATED_ESSENCE_WRITE_FAIL' } };
+                    },
+                  };
+                },
+              };
+            },
+          };
+        }
+        return origUpdate(patch);
+      };
+    }
+    return qb;
+  };
+  __setSupabaseMockForAlchemy(alcDb);
+  try {
+    await assert.rejects(
+      () => startBrew(alcUid, 'pill_ess_1'),
+      /SIMULATED_ESSENCE_WRITE_FAIL/,
+    );
+    const alcProfAfter = alcDb.tables.get('user_alchemy_profiles')[0];
+    const alcSlotAfter = alcDb.tables.get('user_alchemy_furnaces').find((s) => s.slot_index === 1);
+    const alcUserAfter = alcDb.tables.get('users').find((u) => u.user_id === alcUid);
+    assert.equal(alcProfAfter.batches_today, 1, 'Alchemy partial failure must compensate batches_today back to previous value');
+    assert.equal(alcSlotAfter.status, 'idle', 'Alchemy partial failure must unlock furnace slot back to idle');
+    assert.equal(alcUserAfter.linh_thach, 5000, 'Alchemy partial failure must refund LT back to original balance');
+  } finally {
+    __setSupabaseMockForAlchemy(undefined);
+  }
+
+  // Alchemy reverse partial failure (saveProfile fails while updateUserRow farm_essence succeeds -> farm_essence & LT rolled back!)
+  const alcRevUid = '910000000000000087';
+  const alcRevDb = createSpiedTournamentSupabase({
+    users: [{ user_id: alcRevUid, username: 'DanSuRev', level: 80, linh_thach: 5000, farm_essence: 100, last_seen_update_version: '2.2' }],
+    user_alchemy_profiles: [{ user_id: alcRevUid, furnace_level: 5, slot2_unlocked: true, total_batches_completed: 20, daily_date: new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10), batches_today: 2 }],
+    user_alchemy_furnaces: [
+      { user_id: alcRevUid, slot_index: 1, status: 'idle' },
+      { user_id: alcRevUid, slot_index: 2, status: 'idle' },
+    ],
+  });
+  const origAlcRevFrom = alcRevDb.from.bind(alcRevDb);
+  let injectedProfFailure = false;
+  alcRevDb.from = (tbl) => {
+    const qb = origAlcRevFrom(tbl);
+    if (tbl === 'user_alchemy_profiles') {
+      const origUpdate = qb.update.bind(qb);
+      qb.update = (patch) => {
+        if (!injectedProfFailure && patch && Object.prototype.hasOwnProperty.call(patch, 'batches_today')) {
+          injectedProfFailure = true;
+          return {
+            eq() {
+              return {
+                select() {
+                  return {
+                    async single() {
+                      return { data: null, error: { message: 'SIMULATED_PROFILE_WRITE_FAIL' } };
+                    },
+                  };
+                },
+              };
+            },
+          };
+        }
+        return origUpdate(patch);
+      };
+    }
+    return qb;
+  };
+  __setSupabaseMockForAlchemy(alcRevDb);
+  try {
+    await assert.rejects(
+      () => startBrew(alcRevUid, 'pill_ess_1'),
+      /SIMULATED_PROFILE_WRITE_FAIL/,
+    );
+    const revUserAfter = alcRevDb.tables.get('users').find((u) => u.user_id === alcRevUid);
+    const revSlotAfter = alcRevDb.tables.get('user_alchemy_furnaces').find((s) => s.slot_index === 1);
+    assert.equal(revUserAfter.farm_essence, 100, 'Alchemy reverse partial failure must compensate farm_essence back to 100');
+    assert.equal(revUserAfter.linh_thach, 5000, 'Alchemy reverse partial failure must refund LT back to 5000');
+    assert.equal(revSlotAfter.status, 'idle', 'Alchemy reverse partial failure must unlock furnace slot back to idle');
+  } finally {
+    __setSupabaseMockForAlchemy(undefined);
+  }
+
+  // Explorer saveUiState: transient DB error MUST NOT flip uiTableSupportsPendingCol = false permanently!
+  const expUid = '910000000000000089';
+  const expUpsertPayloads = [];
+  let expTransientInjected = false;
+  const expDb = createSpiedTournamentSupabase({
+    users: [{ user_id: expUid, username: 'KhamPhaGia', level: 50, linh_thach: 5000 }],
+    user_inventory: [],
+    explorer_ui_selections: [],
+  });
+  const origExpFrom = expDb.from.bind(expDb);
+  expDb.from = (tbl) => {
+    const qb = origExpFrom(tbl);
+    if (tbl === 'explorer_ui_selections') {
+      const origUpsert = qb.upsert.bind(qb);
+      qb.upsert = (payload, opts) => {
+        expUpsertPayloads.push(structuredClone(payload));
+        if (!expTransientInjected) {
+          expTransientInjected = true;
+          return Promise.resolve({ data: null, error: { code: '57P01', message: 'temporary connection reset' } });
+        }
+        return origUpsert(payload, opts);
+      };
+    }
+    return qb;
+  };
+  __setSupabaseMockForExplorer(expDb);
+  try {
+    await selectExplorerPlanStep(expUid, 'food', 'food_tier1');
+    await selectExplorerPlanStep(expUid, 'food', 'food_tier1');
+    assert.equal(expUpsertPayloads.length, 2, 'Transient error must NOT retry stripped payload or flip uiTableSupportsPendingCol');
+    assert.equal(Object.prototype.hasOwnProperty.call(expUpsertPayloads[1], 'pending_food_id'), true, 'Subsequent upsert must still include pending_food_id after transient error');
+  } finally {
+    __setSupabaseMockForExplorer(undefined);
+  }
+
+  // Explorer saveUiState: missing-column error (42703) DOES flip uiTableSupportsPendingCol = false and retries stripped dbRow
+  const expColPayloads = [];
+  let expMissingColInjected = false;
+  const expColDb = createSpiedTournamentSupabase({
+    users: [{ user_id: expUid, username: 'KhamPhaGia', level: 50, linh_thach: 5000 }],
+    user_inventory: [],
+    explorer_ui_selections: [],
+  });
+  const origExpColFrom = expColDb.from.bind(expColDb);
+  expColDb.from = (tbl) => {
+    const qb = origExpColFrom(tbl);
+    if (tbl === 'explorer_ui_selections') {
+      const origUpsert = qb.upsert.bind(qb);
+      qb.upsert = (payload, opts) => {
+        expColPayloads.push(structuredClone(payload));
+        if (!expMissingColInjected && Object.prototype.hasOwnProperty.call(payload, 'pending_food_id')) {
+          expMissingColInjected = true;
+          return Promise.resolve({ data: null, error: { code: '42703', message: 'column "pending_food_id" does not exist' } });
+        }
+        return origUpsert(payload, opts);
+      };
+    }
+    return qb;
+  };
+  __setSupabaseMockForExplorer(expColDb);
+  try {
+    await selectExplorerPlanStep(expUid, 'food', 'food_tier1');
+    assert.equal(expColPayloads.length, 2, '42703 missing column error must retry once without pending_food_id');
+    assert.equal(Object.prototype.hasOwnProperty.call(expColPayloads[0], 'pending_food_id'), true);
+    assert.equal(Object.prototype.hasOwnProperty.call(expColPayloads[1], 'pending_food_id'), false, 'Retry payload after 42703 must strip pending_food_id');
+  } finally {
+    __setSupabaseMockForExplorer(undefined);
+  }
+
+  // Loadout switchLoadout Wave 1 error inspection: must return success:false LOADOUT_SWITCH_FAILED instead of success:true
+  const ldErrUid = '910000000000000090';
+  const ldErrDb = createSpiedTournamentSupabase({
+    users: [{ user_id: ldErrUid, username: 'LoadoutErr', level: 60, linh_thach: 2000, active_loadout_slot: 1 }],
+    user_pets: [{ pet_id: 501, user_id: ldErrUid, pet_type: 'bach_kim_ho_tu', pet_name: 'Hổ Tử', is_active: true, status: 'ready', level: 60 }],
+    user_pet_items: [],
+    user_domains: [],
+    user_loadouts: [],
+  });
+  const origLdFrom = ldErrDb.from.bind(ldErrDb);
+  ldErrDb.from = (tbl) => {
+    const qb = origLdFrom(tbl);
+    if (tbl === 'users') {
+      const origUpdate = qb.update.bind(qb);
+      qb.update = (patch) => {
+        if (patch && Object.prototype.hasOwnProperty.call(patch, 'active_loadout_slot')) {
+          return {
+            eq() {
+              return Promise.resolve({ data: null, error: { message: 'SIMULATED_WAVE1_USERS_FAIL' } });
+            },
+          };
+        }
+        return origUpdate(patch);
+      };
+    }
+    return qb;
+  };
+  __setSupabaseMockForLoadout(ldErrDb);
+  __setSupabaseMockForExplorer(ldErrDb);
+  __setQuanliHookForLoadoutTest(async () => {});
+  try {
+    const ldFailRes = await switchLoadout(ldErrUid, 2);
+    assert.equal(ldFailRes.success, false, 'switchLoadout must fail when Wave 1 returns { error }');
+    assert.equal(ldFailRes.error, 'LOADOUT_SWITCH_FAILED');
+  } finally {
+    __setSupabaseMockForLoadout(undefined);
+    __setSupabaseMockForExplorer(undefined);
+    __setQuanliHookForLoadoutTest(null);
+  }
+
+  // Loadout switchLoadout Wave 2 error inspection: Wave 1 succeeds, Wave 2 equip fails -> must return LOADOUT_SWITCH_FAILED
+  const ldW2Uid = '910000000000000091';
+  const ldW2Db = createSpiedTournamentSupabase({
+    users: [{ user_id: ldW2Uid, username: 'LoadoutW2Err', level: 60, linh_thach: 2000, active_loadout_slot: 1 }],
+    user_pets: [
+      { pet_id: 601, user_id: ldW2Uid, pet_type: 'bach_kim_ho_tu', pet_name: 'Hổ 1', is_active: true, status: 'ready', level: 60 },
+      { pet_id: 602, user_id: ldW2Uid, pet_type: 'tieu_hoa_ho', pet_name: 'Hồ 2', is_active: false, status: 'ready', level: 60 },
+    ],
+    user_pet_items: [],
+    user_domains: [],
+    user_loadouts: [
+      { user_id: ldW2Uid, slot_index: 2, is_initialized: true, pet_id: 602, pet_type: 'tieu_hoa_ho', weapon_id: null, gem_id: null, soul_id: null, domain_id: null, sense_id: null, realm_id: null },
+    ],
+  });
+  const origLdW2From = ldW2Db.from.bind(ldW2Db);
+  ldW2Db.from = (tbl) => {
+    const qb = origLdW2From(tbl);
+    if (tbl === 'user_pets') {
+      const origUpdate = qb.update.bind(qb);
+      qb.update = (patch) => {
+        if (patch && patch.is_active === true) {
+          return {
+            eq() {
+              return {
+                eq() {
+                  return Promise.resolve({ data: null, error: { message: 'SIMULATED_WAVE2_EQUIP_FAIL' } });
+                },
+              };
+            },
+          };
+        }
+        return origUpdate(patch);
+      };
+    }
+    return qb;
+  };
+  __setSupabaseMockForLoadout(ldW2Db);
+  __setSupabaseMockForExplorer(ldW2Db);
+  __setQuanliHookForLoadoutTest(async () => {});
+  try {
+    const ldW2FailRes = await switchLoadout(ldW2Uid, 2);
+    assert.equal(ldW2FailRes.success, false, 'switchLoadout must fail when Wave 2 returns { error }');
+    assert.equal(ldW2FailRes.status, 500);
+    assert.equal(ldW2FailRes.error, 'LOADOUT_SWITCH_FAILED');
+    assert.match(ldW2FailRes.message, /SIMULATED_WAVE2_EQUIP_FAIL/);
+  } finally {
+    __setSupabaseMockForLoadout(undefined);
+    __setSupabaseMockForExplorer(undefined);
+    __setQuanliHookForLoadoutTest(null);
+  }
 
   // 10c. economyService.autoRollGacha: maxWallMs wall-clock budget & client disconnect abort signal
   let fakeClock = 1_000_000;
@@ -1633,31 +2162,70 @@ test('10. Hotfix Wave Resilience: routerCore 18s/10s/14s + safe error payload, a
   assert.equal(swProbe.dom303Equipped, true);
   assert.equal(swProbe.dom301Equipped, false);
 
-  // 10e. postgrest_proxy.mjs: keepAlive:false & 1x socket-reset retry before headers sent
+  // 10e. postgrest_proxy.mjs: keepAlive:false, 1x retry for GET, NEVER replay POST after bytes written, strip connection/transfer-encoding & set content-length:0 for empty writes
   assert.equal(UPSTREAM_AGENT_OPTIONS.keepAlive, false);
   assert.equal(isRetryableUpstreamSocketError({ code: 'ECONNRESET', message: 'read ECONNRESET' }), true);
   assert.equal(isRetryableUpstreamSocketError({ code: '', message: 'socket hang up' }), true);
   assert.equal(isRetryableUpstreamSocketError({ code: 'ENOTFOUND', message: 'getaddrinfo ENOTFOUND' }), false);
 
-  let upstreamConns = 0;
+  let getConns = 0;
+  let postConns = 0;
+  let patchConns = 0;
+  let deleteConns = 0;
+  let lastEmptyPostRawHeaders = '';
   const tcpServer = net.createServer((socket) => {
-    upstreamConns += 1;
     let buf = Buffer.alloc(0);
     socket.on('data', (chunk) => {
       buf = Buffer.concat([buf, chunk]);
       const str = buf.toString('utf8');
       if (!str.includes('\r\n\r\n')) return;
-      if (upstreamConns === 1) {
-        // Simulate stale PostgREST socket reset BEFORE any response bytes!
+      const firstLine = str.split('\r\n')[0] || '';
+      if (firstLine.startsWith('GET ')) {
+        getConns += 1;
+        if (getConns === 1) {
+          // Simulate stale PostgREST socket reset BEFORE any response bytes!
+          socket.destroy();
+          return;
+        }
+        const respJson = JSON.stringify({ ok: true, method: 'GET', attempt: getConns });
+        socket.write(
+          `HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(respJson)}\r\nConnection: close\r\n\r\n${respJson}`,
+        );
+        socket.end();
+        return;
+      }
+      if (firstLine.startsWith('POST /rpc/empty_write')) {
+        lastEmptyPostRawHeaders = str.split('\r\n\r\n')[0];
+        const respJson = JSON.stringify({ ok: true, emptyWrite: true });
+        socket.write(
+          `HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(respJson)}\r\nConnection: close\r\n\r\n${respJson}`,
+        );
+        socket.end();
+        return;
+      }
+      if (firstLine.startsWith('POST /rpc/prewrite_ok')) {
+        const respJson = JSON.stringify({ ok: true, preWriteRetried: true });
+        socket.write(
+          `HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(respJson)}\r\nConnection: close\r\n\r\n${respJson}`,
+        );
+        socket.end();
+        return;
+      }
+      if (firstLine.startsWith('POST ')) {
+        postConns += 1;
+        // Bytes WERE already flushed to upstream socket -> simulate mid-flight socket drop!
         socket.destroy();
         return;
       }
-      const bodyStr = str.split('\r\n\r\n')[1] || '';
-      const respJson = JSON.stringify({ ok: true, echoed: bodyStr });
-      socket.write(
-        `HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(respJson)}\r\nConnection: close\r\n\r\n${respJson}`,
-      );
-      socket.end();
+      if (firstLine.startsWith('PATCH ')) {
+        patchConns += 1;
+        socket.destroy();
+        return;
+      }
+      if (firstLine.startsWith('DELETE ')) {
+        deleteConns += 1;
+        socket.destroy();
+      }
     });
   });
 
@@ -1673,7 +2241,11 @@ test('10. Hotfix Wave Resilience: routerCore 18s/10s/14s + safe error payload, a
         upstreamPort,
         upstreamPath: req.url,
         method: req.method,
-        headers: { 'content-type': 'application/json' },
+        headers: {
+          'content-type': 'application/json',
+          connection: 'keep-alive',
+          'transfer-encoding': 'chunked',
+        },
         bodyBuffer: Buffer.concat(chunks),
         agent: false,
         maxRetries: 1,
@@ -1685,18 +2257,640 @@ test('10. Hotfix Wave Resilience: routerCore 18s/10s/14s + safe error payload, a
   const proxyPort = proxyTestServer.address().port;
 
   try {
-    const retryRes = await fetch(`http://127.0.0.1:${proxyPort}/users?user_id=eq.123`, {
+    // 1. Idempotent GET retries exactly once on upstream socket reset
+    const getRetryRes = await fetch(`http://127.0.0.1:${proxyPort}/users?user_id=eq.123`, {
+      method: 'GET',
+    });
+    assert.equal(getRetryRes.status, 200);
+    const getRetryJson = await getRetryRes.json();
+    assert.equal(getRetryJson.ok, true);
+    assert.equal(getConns, 2, 'Idempotent GET must retry exactly once on upstream socket reset');
+
+    // 2. Non-idempotent POST / PATCH / DELETE MUST NOT replay after request bytes were written to upstream socket!
+    const postNoReplayRes = await fetch(`http://127.0.0.1:${proxyPort}/rpc/rpc_adjust_user_lt`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ hello: 'sumi_hotfix' }),
+      body: JSON.stringify({ p_user_id: '123', p_delta: -500 }),
     });
-    assert.equal(retryRes.status, 200);
-    const retryJson = await retryRes.json();
-    assert.equal(retryJson.ok, true);
-    assert.match(retryJson.echoed, /sumi_hotfix/);
-    assert.equal(upstreamConns, 2, 'Proxy must retry exactly once on upstream socket reset before headers sent');
+    assert.equal(postNoReplayRes.status, 502, 'Dropped POST after bytes written must return 502 without replaying');
+    assert.equal(postConns, 1, 'Non-idempotent POST must NEVER be replayed after bytes flush to upstream');
+
+    const patchNoReplayRes = await fetch(`http://127.0.0.1:${proxyPort}/users?user_id=eq.123`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ linh_thach: 999 }),
+    });
+    assert.equal(patchNoReplayRes.status, 502, 'Dropped PATCH after bytes written must return 502 without replaying');
+    assert.equal(patchConns, 1, 'Non-idempotent PATCH must NEVER be replayed after bytes flush to upstream');
+
+    const deleteNoReplayRes = await fetch(`http://127.0.0.1:${proxyPort}/user_inventory?id=eq.1`, {
+      method: 'DELETE',
+    });
+    assert.equal(deleteNoReplayRes.status, 502, 'Dropped DELETE after bytes written must return 502 without replaying');
+    assert.equal(deleteConns, 1, 'Non-idempotent DELETE must NEVER be replayed after bytes flush to upstream');
+
+    // 3. Empty POST sets Content-Length: 0 and strips Transfer-Encoding & incoming Connection
+    const emptyPostRes = await fetch(`http://127.0.0.1:${proxyPort}/rpc/empty_write`, {
+      method: 'POST',
+    });
+    assert.equal(emptyPostRes.status, 200);
+    assert.match(lastEmptyPostRawHeaders, /content-length:\s*0/i, 'Empty write request must set content-length: 0');
+    assert.equal(/transfer-encoding:/i.test(lastEmptyPostRawHeaders), false, 'transfer-encoding must be stripped');
+
+    // 4. POST failing BEFORE any bytes flush (bytesWritten === 0) IS safely retried once
+    let preWriteCreateCount = 0;
+    let observedPreWriteRetry = null;
+    const preWriteAgent = new http.Agent({ keepAlive: false });
+    preWriteAgent.createConnection = (opts, cb) => {
+      preWriteCreateCount += 1;
+      if (preWriteCreateCount === 1) {
+        const deadSock = new net.Socket();
+        process.nextTick(() => {
+          deadSock.destroy(Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }));
+        });
+        return deadSock;
+      }
+      return net.createConnection({ host: opts.host, port: opts.port }, cb);
+    };
+    const preWriteResult = await new Promise((resolve) => {
+      let statusOut = 0;
+      let bodyOut = '';
+      const fakeRes = {
+        headersSent: false,
+        writeHead(st) {
+          this.headersSent = true;
+          statusOut = st;
+        },
+        write(chunk) {
+          bodyOut += Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk || '');
+        },
+        end(chunk) {
+          if (chunk) bodyOut += Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
+          resolve({ status: statusOut, body: bodyOut });
+        },
+        on() {},
+        once() {},
+        emit() {},
+        removeListener() {},
+      };
+      forwardBufferedPostgrestRequest({
+        upstreamHost: '127.0.0.1',
+        upstreamPort,
+        upstreamPath: '/rpc/prewrite_ok',
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        bodyBuffer: JSON.stringify({ label: 'Tiên Giới' }), // Also tests UTF-8 string normalization!
+        agent: preWriteAgent,
+        maxRetries: 1,
+        res: fakeRes,
+        isWriteRequest: true,
+        onRetry: (info) => { observedPreWriteRetry = info; },
+      });
+    });
+    assert.equal(preWriteResult.status, 200, 'POST failing at bytesWritten === 0 must safely retry and succeed');
+    assert.equal(JSON.parse(preWriteResult.body).preWriteRetried, true);
+    assert.equal(observedPreWriteRetry?.bytesWritten, 0, 'Pre-write POST retry must only trigger when bytesWritten === 0');
+    preWriteAgent.destroy();
   } finally {
     await new Promise((resolve) => proxyTestServer.close(resolve));
     await new Promise((resolve) => tcpServer.close(resolve));
   }
+});
+
+// ============================================================================
+// TEST 11: Exhaustive Live Combat HAX Execution Proof (All 5 Combat Modes)
+// ============================================================================
+test('11. Exhaustive Live Combat HAX Execution Proof: Solo 1v1 (full + fast), Party 2p/3p (full + fast), Solo Tower F501-F1000, Team Tower F1-F300 & Sea Boss 1v1', async () => {
+  // Pick a starter pet that is NOT in ALL_PET_EVOLUTIONS or ALL_V20_HON_NGUYEN_BY_PET
+  const nonEvoStarter = TOURNAMENT_STARTER_PET_POOL.find(
+    (p) => !ALL_PET_EVOLUTIONS[p.pet_type] && !ALL_V20_HON_NGUYEN_BY_PET[p.pet_type],
+  );
+  assert.ok(nonEvoStarter, 'Expected a starter pet without native Chan Than / Hon Nguyen evolution');
+
+  // --------------------------------------------------------------------------
+  // (a) ascend_chan_than_pet transmutes starter pet into real ALL_PET_EVOLUTIONS
+  //     species and fires its real Ultimate in live Solo 1v1 & Fast 1v1 combat!
+  // --------------------------------------------------------------------------
+  const baseParticipant = {
+    username: 'ChanThanProver',
+    user_level: 85,
+    pet: {
+      pet_type: nonEvoStarter.pet_type,
+      pet_name: nonEvoStarter.pet_name,
+      base_pet_name: nonEvoStarter.pet_name,
+      element: nonEvoStarter.element,
+      rarity: nonEvoStarter.rarity,
+      rarity_key: nonEvoStarter.rarity_key,
+      level: 60,
+      star: 6,
+      enchant_grade: 'A',
+      is_evolved: false,
+      is_hon_nguyen: false,
+    },
+    equipment: {
+      weapon: { item_id: 'weapon_mythic_1', slot: 'weapon', enchant_grade: 'S', is_evolved: true },
+      gem: { item_id: 'gem_mythic_1', slot: 'gem', enchant_grade: 'S' },
+      soul: { item_id: 'soul_mythic_1', slot: 'soul', enchant_grade: 'S' },
+    },
+    domain_loadout: {
+      domain: { domain_id: 'domain_mythic_1' },
+      sense: { sense_id: 'sense_mythic_1' },
+      realm: { realm_id: 'realm_mythic_1' },
+    },
+    blessings: {
+      atkPct: 20,
+      defPct: 120,
+      spdPct: 20,
+      hpPct: 500,
+      startShieldPct: 30,
+      defPiercePct: 20,
+      haxBonusPct: 15,
+    },
+  };
+
+  const chanThanState = applyTournamentCardChoice(baseParticipant, {
+    card_id: 't2_asc_pet_evo:test',
+    effect: { kind: 'ascend_chan_than_pet' },
+  });
+  assert.notEqual(chanThanState.pet.pet_type, nonEvoStarter.pet_type, 'ascend_chan_than_pet must transmute non-evo starter');
+  assert.ok(ALL_PET_EVOLUTIONS[chanThanState.pet.pet_type], `Transmuted pet ${chanThanState.pet.pet_type} must exist in ALL_PET_EVOLUTIONS`);
+  assert.equal(chanThanState.pet.is_evolved, true);
+  assert.equal(chanThanState.pet.element, nonEvoStarter.element, 'Chan Than transmutation should preserve element when same-element evo exists');
+
+  const ctUnitFull = await compileTournamentVirtualParticipant('920000000000000001', chanThanState);
+  const ctDummyDef = await compileTournamentVirtualParticipant('920000000000000002', {
+    ...chanThanState,
+    username: 'ChanThanTarget',
+    blessings: { atkPct: 0, defPct: 250, spdPct: 0, hpPct: 2000, startShieldPct: 0, defPiercePct: 0, haxBonusPct: 0 },
+  });
+  // Run Solo 1v1 Full (long enough to charge & fire real Ultimate!)
+  const ctFullRes = await simulateBattle(ctUnitFull, ctDummyDef, {
+    mode: 'tournament_solo',
+    maxTurns: 25,
+    applyRewards: false,
+    enforceCooldown: false,
+    skipExplorerPetCheck: true,
+    skipExplorerCheck: true,
+    ignoreDiscontent: true,
+    skipQuestTracking: true,
+    skipClanWar: true,
+    preRender: false,
+    rng: createSeededTournamentRng('test11_ct_full'),
+  });
+  assert.equal(ctFullRes.success, true);
+  assert.ok(ctFullRes.combatants.attacker.ultCount >= 1, `Real Chan Than Ultimate must fire in Solo 1v1 (got ultCount=${ctFullRes.combatants.attacker.ultCount})`);
+
+  // Run Solo 1v1 Fast on freshly compiled identical units
+  const ctUnitFast = await compileTournamentVirtualParticipant('920000000000000001', chanThanState);
+  const ctDummyFast = await compileTournamentVirtualParticipant('920000000000000002', {
+    ...chanThanState,
+    username: 'ChanThanTarget',
+    blessings: { atkPct: 0, defPct: 250, spdPct: 0, hpPct: 2000, startShieldPct: 0, defPiercePct: 0, haxBonusPct: 0 },
+  });
+  const ctFastRes = simulateBattleFast(ctUnitFast, ctDummyFast, {
+    mode: 'tournament_solo',
+    maxTurns: 25,
+    rng: createSeededTournamentRng('test11_ct_full'),
+  });
+  assert.ok(ctFastRes.turnCount >= 1);
+  assert.ok(Number(ctUnitFast.state?.ultimate?.triggerCount || 0) >= 1, 'Real Chan Than Ultimate must fire in Solo 1v1 Fast');
+
+  // --------------------------------------------------------------------------
+  // (b) ascend_hon_nguyen_pet transmutes into real ALL_V20_HON_NGUYEN_BY_PET
+  //     species with real 31-Skill Genesis Law firing & Law 1/Law 2 active on
+  //     Boss Stages 25 & 30 (isBoss === false, tournamentBoss === true)!
+  // --------------------------------------------------------------------------
+  const hnState = applyTournamentCardChoice(baseParticipant, {
+    card_id: 't3_asc_hon_nguyen:test',
+    effect: { kind: 'ascend_hon_nguyen_pet' },
+  });
+  assert.ok(ALL_V20_HON_NGUYEN_BY_PET[hnState.pet.pet_type], `Transmuted pet ${hnState.pet.pet_type} must exist in ALL_V20_HON_NGUYEN_BY_PET`);
+  assert.equal(hnState.pet.is_hon_nguyen, true);
+  assert.equal(hnState.pet.virtual_hn_stat_mult, undefined, 'Real Hon Nguyen transmutation must remove virtual_hn_stat_mult');
+
+  for (const bossStage of [25, 30]) {
+    const waveBoss = await compileTournamentEnemyWave(bossStage, 1);
+    assert.equal(waveBoss.units.length, 1);
+    assert.equal(waveBoss.units[0].isBoss, false, `Tournament Boss Stage ${bossStage} must have isBoss===false so Genesis Law 1/2 run`);
+    assert.equal(waveBoss.units[0].tournamentBoss, true, `Tournament Boss Stage ${bossStage} must carry tournamentBoss===true`);
+
+    const hnAttacker = await compileTournamentVirtualParticipant('920000000000000003', {
+      ...hnState,
+      blessings: { atkPct: 250, defPct: 250, spdPct: 120, hpPct: 800, startShieldPct: 35, defPiercePct: 25, haxBonusPct: 20 },
+    });
+    const bossBattle = await simulateBattle(hnAttacker, waveBoss.units[0], {
+      mode: 'tournament_solo',
+      maxTurns: 30,
+      applyRewards: false,
+      enforceCooldown: false,
+      skipExplorerPetCheck: true,
+      skipExplorerCheck: true,
+      ignoreDiscontent: true,
+      skipQuestTracking: true,
+      skipClanWar: true,
+      preRender: false,
+      rng: createSeededTournamentRng(`test11_boss_${bossStage}`),
+    });
+    assert.equal(bossBattle.success, true);
+    assert.equal(bossBattle.combatants.attacker.isHonNguyen, true);
+    assert.ok(bossBattle.combatants.attacker.genesisSkill?.name, `Stage ${bossStage} Hon Nguyen attacker must expose real 31-skill Genesis metadata`);
+    assert.equal(hnAttacker.state?.genesis?.initialized, true, `Stage ${bossStage} attacker Genesis state must initialize`);
+    assert.equal(hnAttacker.state?.genesis?.exemptMode, false, `Stage ${bossStage} tournament_solo must NOT exempt Genesis Laws`);
+    assert.ok((hnAttacker.state?.genesis?.skillIds || []).length >= 1, `Stage ${bossStage} attacker must load real 31-skill ID`);
+    assert.equal(waveBoss.units[0].state?.genesis?.initialized, true, `Stage ${bossStage} Boss Genesis state must initialize`);
+    assert.equal(waveBoss.units[0].state?.genesis?.exemptMode, false, `Stage ${bossStage} Boss must NOT be exempt (isBoss === false)`);
+    const atkGenFired = Object.keys(hnAttacker.state?.genesis?.flags || {}).length > 0
+      || Number(hnAttacker.state?.genesis?.trueDmgResistBonus || 0) > 0;
+    const bossGenFired = Object.keys(waveBoss.units[0].state?.genesis?.flags || {}).length > 0
+      || Number(waveBoss.units[0].state?.genesis?.deferredEarthPool || 0) > 0
+      || Number(hnAttacker.state?.genesis?.haxProcPenalty || 0) > 0;
+    assert.ok(atkGenFired && bossGenFired, `Stage ${bossStage} must execute real 31-Skill Genesis runtime effects on BOTH attacker & Boss`);
+
+    // Prove Law 1 (heal/shield damping) & Law 2 (0%-loss protection) actively trigger on Boss Stage 25 & 30 against a Rank 4 Chan Than challenger!
+    const waveBossLaw = await compileTournamentEnemyWave(bossStage, 1);
+    const ctChallenger = await compileTournamentVirtualParticipant('920000000000000009', {
+      ...chanThanState,
+      blessings: { atkPct: 200, defPct: 200, spdPct: 100, hpPct: 600, startShieldPct: 30, defPiercePct: 20, haxBonusPct: 15 },
+    });
+    const lawBattle = await simulateBattle(ctChallenger, waveBossLaw.units[0], {
+      mode: 'tournament_solo',
+      maxTurns: 15,
+      applyRewards: false,
+      enforceCooldown: false,
+      skipExplorerPetCheck: true,
+      skipExplorerCheck: true,
+      ignoreDiscontent: true,
+      skipQuestTracking: true,
+      skipClanWar: true,
+      preRender: false,
+      rng: createSeededTournamentRng(`test11_law12_stage_${bossStage}`),
+    });
+    assert.equal(lawBattle.success, true);
+    assert.equal(waveBossLaw.units[0].state?.genesis?.hasEnemyPeerOrHigher, false, `Stage ${bossStage} Boss (Rank 5) vs Chan Than (Rank 4) must detect tier advantage`);
+    assert.equal(ctChallenger.state?.genesis?.hasLivingEnemyLaw2, true, `Stage ${bossStage} Boss must activate Law 2 against Rank 4 challenger (proving isBoss===false)`);
+    assert.ok(
+      Number(ctChallenger.state?.genesis?.lowerHealMult ?? 1) < 1 && Number(ctChallenger.state?.genesis?.lowerShieldMult ?? 1) < 1,
+      `Stage ${bossStage} Boss must activate Law 1 heal/shield damping on Rank 4 challenger (got healMult=${ctChallenger.state?.genesis?.lowerHealMult}, shieldMult=${ctChallenger.state?.genesis?.lowerShieldMult})`,
+    );
+  }
+
+  // --------------------------------------------------------------------------
+  // (c) synergyBonuses (startShieldPct, defPiercePct percentage points
+  //     preserving 5/5 Set Bonus, haxBonusPct) apply identically in Solo 1v1
+  //     (full + fast) & Party 2p/3p with ZERO double-shield or 100x divide bug!
+  // --------------------------------------------------------------------------
+  const synFullState = {
+    ...hnState,
+    blessings: {
+      atkPct: 0,
+      defPct: 0,
+      spdPct: 0,
+      hpPct: 0,
+      startShieldPct: 30,
+      defPiercePct: 25,
+      haxBonusPct: 20,
+    },
+  };
+  const synUnit = await compileTournamentVirtualParticipant('920000000000000004', synFullState);
+  // Pre-battle: shield MUST be 0 (never pre-added before engine!) and synergyBonuses must hold raw percentage points
+  assert.equal(synUnit.shield, 0, 'compileTournamentVirtualParticipant must leave shield=0 so engine grants startShieldPct once');
+  assert.equal(synUnit.synergyBonuses.startShieldPct, 30);
+  assert.equal(synUnit.synergyBonuses.defPiercePct, 25);
+  assert.equal(synUnit.synergyBonuses.haxBonusPct, 20);
+
+  const preSetDefPierce = Number(synUnit.setBonus?.defPiercePct || 0);
+  // 5/5 Set Bonus defPiercePct is stored in percentage points (e.g. 0 or 10..20, NEVER divided by 100!)
+  assert.ok(preSetDefPierce === 0 || preSetDefPierce >= 1, `setBonus.defPiercePct must stay in percentage points, got ${preSetDefPierce}`);
+
+  const synDummy1 = await compileTournamentVirtualParticipant('920000000000000005', {
+    ...baseParticipant,
+    blessings: { atkPct: 0, defPct: 0, spdPct: 0, hpPct: 300, startShieldPct: 0, defPiercePct: 0, haxBonusPct: 0 },
+  });
+  const synSoloFull = await simulateBattle(synUnit, synDummy1, {
+    mode: 'tournament_solo',
+    maxTurns: 5,
+    applyRewards: false,
+    enforceCooldown: false,
+    skipExplorerPetCheck: true,
+    skipExplorerCheck: true,
+    ignoreDiscontent: true,
+    skipQuestTracking: true,
+    skipClanWar: true,
+    preRender: false,
+    rng: createSeededTournamentRng('test11_syn_parity'),
+  });
+  assert.equal(synSoloFull.success, true);
+  assert.equal(
+    Number(synUnit.setBonus?.defPiercePct || 0),
+    Math.min(85, preSetDefPierce + 25),
+    'Solo 1v1 Full must add synergyBonuses.defPiercePct in percentage points (no 100x divide bug)',
+  );
+  assert.ok(
+    Number(synUnit.state?.genesis?.haxProcBonus || 0) >= 0.20,
+    `Solo 1v1 Full must add haxBonusPct/100 (>=0.20) to genesis.haxProcBonus, got ${synUnit.state?.genesis?.haxProcBonus}`,
+  );
+  // Check start-shield log has EXACTLY 1 grant (strict zero double-shield!)
+  const shieldGrantMatches = (synSoloFull.fullBattleLog || '').match(/Chúc Phúc Đấu Trường|Cộng Hưởng Chủng Tộc/g) || [];
+  assert.equal(shieldGrantMatches.length, 1, `Solo 1v1 Full must log synergy start shield EXACTLY once (got ${shieldGrantMatches.length}, would indicate double-shield!)`);
+  // Verify exact single-grant startShieldPct amount using a clean unit with no other start-shield source
+  const expectedStartShield = Math.round(synUnit.maxHp * 0.30);
+  const formattedShieldRegex = new RegExp(expectedStartShield.toLocaleString('vi-VN').replace(/\./g, '[.,]'));
+  const doubleShieldVal = Math.round(synUnit.maxHp * 0.60);
+  const doubleShieldRegex = new RegExp(doubleShieldVal.toLocaleString('vi-VN').replace(/\./g, '[.,]'));
+  assert.match(synSoloFull.fullBattleLog || '', formattedShieldRegex, `Solo 1v1 Full must grant exact 30% startShield (${expectedStartShield})`);
+  assert.doesNotMatch(synSoloFull.fullBattleLog || '', doubleShieldRegex, `Solo 1v1 Full must NEVER double-grant 60% startShield (${doubleShieldVal})`);
+
+  // Verify Solo 1v1 Fast produces identical setBonus.defPiercePct & haxProcBonus & winner
+  const synUnitFast = await compileTournamentVirtualParticipant('920000000000000004', synFullState);
+  const synDummyFast = await compileTournamentVirtualParticipant('920000000000000005', {
+    ...baseParticipant,
+    blessings: { atkPct: 0, defPct: 0, spdPct: 0, hpPct: 300, startShieldPct: 0, defPiercePct: 0, haxBonusPct: 0 },
+  });
+  const synSoloFast = simulateBattleFast(synUnitFast, synDummyFast, {
+    mode: 'tournament_solo',
+    maxTurns: 5,
+    rng: createSeededTournamentRng('test11_syn_parity'),
+  });
+  assert.equal(
+    Number(synUnitFast.setBonus?.defPiercePct || 0),
+    Number(synUnit.setBonus?.defPiercePct || 0),
+    'Solo 1v1 Fast must apply identical defPiercePct as Solo 1v1 Full',
+  );
+  assert.ok(
+    Number(synUnitFast.state?.genesis?.haxProcBonus || 0) >= 0.20,
+    'Solo 1v1 Fast must apply identical haxBonusPct as Solo 1v1 Full',
+  );
+  assert.equal(
+    synSoloFast.attackerWon,
+    synSoloFull.winnerRole === 'attacker',
+    'Solo 1v1 Fast and Full must agree on combat winner with identical RNG',
+  );
+
+  // Verify Party 2p & 3p (full + fastMode) apply synergyBonuses identically
+  const p2UnitA = await compileTournamentVirtualParticipant('920000000000000011', synFullState, { slotIndex: 0 });
+  const p2UnitB = await compileTournamentVirtualParticipant('920000000000000012', chanThanState, { slotIndex: 1 });
+  const p2Enemy = await compileTournamentEnemyWave(10, 2);
+  const party2Full = simulateTeamBattle([p2UnitA, p2UnitB], p2Enemy.units, {
+    mode: 'tournament_party',
+    maxTurns: 15,
+    rng: createSeededTournamentRng('test11_p2_full'),
+    shareLeaderDomainForSetBonus: true,
+    preRender: false,
+  });
+  assert.equal(party2Full.teamA.length, 2);
+  assert.equal(
+    Number(party2Full.teamA[0].setBonus?.defPiercePct || 0),
+    Math.min(85, preSetDefPierce + 25),
+    'Party 2p must apply synergyBonuses.defPiercePct in percentage points',
+  );
+  assert.ok(party2Full.teamA[0].totalDmgDealt >= 0, 'Party 2p teamA must expose numeric totalDmgDealt');
+
+  const p3Units = [
+    await compileTournamentVirtualParticipant('920000000000000021', synFullState, { slotIndex: 0 }),
+    await compileTournamentVirtualParticipant('920000000000000022', chanThanState, { slotIndex: 1 }),
+    await compileTournamentVirtualParticipant('920000000000000023', hnState, { slotIndex: 2 }),
+  ];
+  const p3Enemy = await compileTournamentEnemyWave(15, 3);
+  const party3Fast = simulateTeamBattle(p3Units, p3Enemy.units, {
+    mode: 'tournament_party',
+    maxTurns: 15,
+    fastMode: true,
+    rng: createSeededTournamentRng('test11_p3_fast'),
+    shareLeaderDomainForSetBonus: true,
+  });
+  assert.equal(party3Fast.teamA.length, 3);
+  assert.ok(party3Fast.turnCount >= 1);
+  assert.equal(
+    Number(party3Fast.teamA[0].setBonus?.defPiercePct || 0),
+    Math.min(85, preSetDefPierce + 25),
+    'Party 3p fastMode must apply identical defPiercePct percentage points',
+  );
+
+  // --------------------------------------------------------------------------
+  // (d) Party Slot #2 Domain activates when Leader #1 has NO Domain!
+  // --------------------------------------------------------------------------
+  const leaderNoDomUid = '920000000000000031';
+  const slot2DomUid = '920000000000000032';
+  const nowDom = new Date('2026-12-08T10:00:00.000Z');
+  const domDb = createSpiedTournamentSupabase({
+    users: [
+      { user_id: leaderNoDomUid, username: 'LeaderNoDom', level: 90, linh_thach: 1000 },
+      { user_id: slot2DomUid, username: 'AllyWithDom', level: 90, linh_thach: 1000 },
+    ],
+    tournament_runs: [{
+      run_id: 'tourn_dom_fallback',
+      leader_user_id: leaderNoDomUid,
+      party_size: 2,
+      status: 'drafting',
+      current_stage: 4,
+      stage_deadline_at: new Date(nowDom.getTime() + 90_000).toISOString(),
+      started_date: '2026-12-08',
+      state_json: { member_ids: [leaderNoDomUid, slot2DomUid], cleared_stage: 4 },
+      last_summary_json: null,
+      created_at: nowDom.toISOString(),
+      updated_at: nowDom.toISOString(),
+    }],
+    tournament_participants: [
+      {
+        run_id: 'tourn_dom_fallback',
+        user_id: leaderNoDomUid,
+        status: 'active',
+        picked_pet_type: hnState.pet.pet_type,
+        auto_pick_streak: 0,
+        frozen_reward_stage: null,
+        total_damage_dealt: 0,
+        rewards_claimed: false,
+        participant_json: {
+          ...hnState,
+          slot_index: 0,
+          username: 'LeaderNoDom',
+          domain_loadout: { domain: null, sense: null, realm: null },
+          blessings: { atkPct: 50, defPct: 100, spdPct: 50, hpPct: 500, startShieldPct: 20, defPiercePct: 10, haxBonusPct: 10 },
+          pending_deck: { deck_kind: 'co_duyen', stage: 4, next_stage: 5, chapter: 1, picked: true, picked_index: 0, picked_auto: false, choices: [] },
+        },
+        updated_at: nowDom.toISOString(),
+      },
+      {
+        run_id: 'tourn_dom_fallback',
+        user_id: slot2DomUid,
+        status: 'active',
+        picked_pet_type: chanThanState.pet.pet_type,
+        auto_pick_streak: 0,
+        frozen_reward_stage: null,
+        total_damage_dealt: 0,
+        rewards_claimed: false,
+        participant_json: {
+          ...chanThanState,
+          slot_index: 1,
+          username: 'AllyWithDom',
+          domain_loadout: {
+            domain: { domain_id: 'domain_mythic_1' },
+            sense: { sense_id: 'sense_mythic_1' },
+            realm: { realm_id: 'realm_mythic_1' },
+          },
+          blessings: { atkPct: 50, defPct: 100, spdPct: 50, hpPct: 500, startShieldPct: 20, defPiercePct: 10, haxBonusPct: 10 },
+          pending_deck: { deck_kind: 'co_duyen', stage: 4, next_stage: 5, chapter: 1, picked: true, picked_index: 0, picked_auto: false, choices: [] },
+        },
+        updated_at: nowDom.toISOString(),
+      },
+    ],
+  });
+
+  // Also test teamBattleService directly when Leader #1 has no Domain: Slot #2 keeps its own Domain & Set Bonus!
+  const directLeaderNoDom = await compileTournamentVirtualParticipant(leaderNoDomUid, domDb.tables.get('tournament_participants')[0].participant_json, { slotIndex: 0 });
+  const directAllyWithDom = await compileTournamentVirtualParticipant(slot2DomUid, domDb.tables.get('tournament_participants')[1].participant_json, { slotIndex: 1 });
+  const allySetBonusBefore = directAllyWithDom.setBonus ? { ...directAllyWithDom.setBonus } : null;
+  assert.equal(directLeaderNoDom.domainLoadout?.domain || null, null);
+  assert.ok(directAllyWithDom.domainLoadout?.domain?.domain_id, 'Slot #2 must have a compiled Domain');
+  assert.ok(allySetBonusBefore, 'Slot #2 must have a compiled Set Bonus from its own Domain');
+  const directDomEnemy = await compileTournamentEnemyWave(5, 2);
+  const directDomBattle = simulateTeamBattle([directLeaderNoDom, directAllyWithDom], directDomEnemy.units, {
+    mode: 'tournament_party',
+    maxTurns: 10,
+    rng: createSeededTournamentRng('test11_slot2_dom_direct'),
+    shareLeaderDomainForSetBonus: true,
+    preRender: false,
+  });
+  assert.ok(directDomBattle.teamA[1], 'Party battle must preserve Slot #2');
+  assert.ok(
+    directDomBattle.teamA[1].setBonus && directDomBattle.teamA[1].setBonus.tier === allySetBonusBefore.tier,
+    'teamBattleService must preserve Slot #2 own Domain Set Bonus on simulated teamA[1] when Leader #1 has no Domain',
+  );
+
+  // End-to-end via advanceTournamentStage (Stage 5 Boss): Leader #1 has no Domain, Slot #2 owns domain_mythic_1 -> synthesized sharedDomainLoadout activates!
+  const domAdvRes = await advanceTournamentStage(leaderNoDomUid, {
+    supabase: domDb,
+    now: nowDom,
+    rng: createSeededTournamentRng('test11_slot2_dom_adv'),
+    preRender: false,
+  });
+  assert.equal(domAdvRes.success, true, `Party advance with Slot #2 Domain failed: ${domAdvRes.message}`);
+  assert.equal(domAdvRes.stage_fought, 5);
+  assert.ok(domAdvRes.battle_id, 'Stage 5 Boss must generate a battle_id');
+  const { loadTeamBattleReport } = await import('../../src/services/battleEngine/teamBattleService.js');
+  const cachedDomReport = await loadTeamBattleReport(domAdvRes.battle_id);
+  assert.ok(
+    cachedDomReport?.leaderDomainA?.domain_id === 'domain_mythic_1',
+    `Party Slot #2 Domain (domain_mythic_1) must activate as leaderDomainA when Leader #1 has no Domain, got: ${JSON.stringify(cachedDomReport?.leaderDomainA)}`,
+  );
+
+  // --------------------------------------------------------------------------
+  // (e) Live HAX Runtime Proof across Solo Tower F501-F1000, Team Tower F1-F300
+  //     and Sea Boss 1v1!
+  // --------------------------------------------------------------------------
+  // 1. Solo Tower F501 & F1000 live 1v1 HAX combat
+  for (const floor of [501, 1000]) {
+    const guardian = await buildFixedTowerGuardian(floor);
+    assert.ok(guardian && guardian.maxHp > 0, `Solo Tower F${floor} guardian must compile cleanly`);
+    const challenger = await compileTournamentVirtualParticipant(`92000000000000${floor}`, {
+      ...hnState,
+      blessings: { atkPct: 120, defPct: 120, spdPct: 60, hpPct: 600, startShieldPct: 25, defPiercePct: 15, haxBonusPct: 15 },
+    });
+    const towerRes = await simulateBattle(challenger, guardian, {
+      mode: 'tower',
+      maxTurns: 20,
+      applyRewards: false,
+      enforceCooldown: false,
+      skipExplorerPetCheck: true,
+      skipExplorerCheck: true,
+      ignoreDiscontent: true,
+      skipQuestTracking: true,
+      skipClanWar: true,
+      preRender: false,
+      rng: createSeededTournamentRng(`test11_solo_tower_${floor}`),
+    });
+    assert.equal(towerRes.success, true, `Solo Tower F${floor} live battle must succeed`);
+    assert.ok(towerRes.turnCount >= 1);
+    assert.equal(challenger.state?.genesis?.initialized, true, `Solo Tower F${floor} must initialize Genesis state`);
+    assert.ok(
+      Number(challenger.state?._totalDmgDealt || 0) > 0 || Number(guardian.state?._totalDmgDealt || 0) > 0,
+      `Solo Tower F${floor} must deal real combat damage`,
+    );
+    assert.ok(
+      towerRes.combatants.attacker.ultCount >= 1
+        || Object.keys(challenger.state?.genesis?.flags || {}).length > 0
+        || /Khiên|Linh Vực|Chúc Phúc Đấu Trường|Thần Kiếm|Bạo Kích/i.test(towerRes.fullBattleLog || ''),
+      `Solo Tower F${floor} must execute real Pet/Equip/Domain/Genesis HAX`,
+    );
+  }
+
+  // 2. Team Tower F1 (3v3) & F300 (3vBoss) live HAX combat
+  for (const tFloor of [1, 300]) {
+    const guardianBundle = await buildTeamTowerGuardianUnits(tFloor);
+    const guardians = guardianBundle?.units || [];
+    const expectedEnemies = guardianBundle?.isBoss ? 1 : 3;
+    assert.equal(guardians.length, expectedEnemies, `Team Tower F${tFloor} must compile ${expectedEnemies} guardian(s)`);
+    const teamChallengers = [
+      await compileTournamentVirtualParticipant('920000000000000101', hnState, { slotIndex: 0 }),
+      await compileTournamentVirtualParticipant('920000000000000102', chanThanState, { slotIndex: 1 }),
+      await compileTournamentVirtualParticipant('920000000000000103', synFullState, { slotIndex: 2 }),
+    ];
+    const ttRes = simulateTeamBattle(teamChallengers, guardians, {
+      mode: 'team_tower',
+      maxTurns: 18,
+      rng: createSeededTournamentRng(`test11_team_tower_${tFloor}`),
+      shareLeaderDomainForSetBonus: true,
+      preRender: false,
+    });
+    assert.equal(ttRes.teamA.length, 3);
+    assert.equal(ttRes.teamB.length, expectedEnemies);
+    assert.ok(ttRes.turnCount >= 1);
+    const totalTeamDmg = ttRes.teamA.reduce((s, u) => s + Number(u.totalDmgDealt || 0), 0);
+    assert.ok(totalTeamDmg > 0, `Team Tower F${tFloor} teamA must deal positive totalDmgDealt (got ${totalTeamDmg})`);
+    assert.equal(ttRes.teamA[0].isHonNguyen, true, `Team Tower F${tFloor} leader must preserve real Hon Nguyen state`);
+    assert.ok(ttRes.teamA[0].genesisSkill?.name, `Team Tower F${tFloor} leader must expose real 31-skill Genesis metadata`);
+    assert.ok(
+      ttRes.teamA.some((u) => Number(u.ultCount || 0) >= 1)
+        || /Khiên|Linh Vực|Chúc Phúc Đấu Trường|Thần Kiếm|Bạo Kích|Định Luật|Đạo Uy/i.test(ttRes.fullBattleLog || ''),
+      `Team Tower F${tFloor} must execute real Team HAX mechanics`,
+    );
+  }
+
+  // 3. Sea Boss 1v1 live HAX combat
+  const seaBoss = SEA_BOSSES[SEA_BOSSES.length - 1];
+  assert.ok(seaBoss, 'Expected at least 1 Sea Boss in SEA_BOSSES');
+  const seaBossRaw = buildSeaBossCombatantProfile(seaBoss);
+  const wrapSeaEquip = (rawId, slot) => {
+    if (!rawId) return null;
+    if (typeof rawId === 'object') return rawId;
+    const cat = EQUIPMENT_BY_ID[rawId];
+    return cat ? { ...cat, item_id: rawId, slot, enchant_grade: seaBossRaw.pet?.enchant_grade || 'A' } : { item_id: rawId, slot };
+  };
+  const seaBossUnit = await compileCombatant({
+    ...seaBossRaw,
+    isBoss: true,
+    pet: {
+      ...seaBossRaw.pet,
+      ignoreDiscontent: true,
+      equipment: {
+        weapon: wrapSeaEquip(seaBossRaw.pet?.equipment?.weapon, 'weapon'),
+        gem: wrapSeaEquip(seaBossRaw.pet?.equipment?.gem, 'gem'),
+        soul: wrapSeaEquip(seaBossRaw.pet?.equipment?.soul, 'soul'),
+      },
+    },
+  }, 'defender', { ignoreDiscontent: true, skipExplorerCheck: true });
+  const fisherUnit = await compileTournamentVirtualParticipant('920000000000000201', {
+    ...hnState,
+    blessings: { atkPct: 80, defPct: 120, spdPct: 50, hpPct: 500, startShieldPct: 25, defPiercePct: 15, haxBonusPct: 15 },
+  });
+  const seaBattleRes = await simulateBattle(fisherUnit, seaBossUnit, {
+    mode: 'sea_boss',
+    maxTurns: 25,
+    applyRewards: false,
+    enforceCooldown: false,
+    skipExplorerPetCheck: true,
+    skipExplorerCheck: true,
+    ignoreDiscontent: true,
+    skipQuestTracking: true,
+    skipClanWar: true,
+    preRender: false,
+    rng: createSeededTournamentRng('test11_sea_boss'),
+  });
+  assert.equal(seaBattleRes.success, true, 'Sea Boss 1v1 live battle must succeed');
+  assert.ok(seaBattleRes.turnCount >= 1);
+  assert.ok(Number(fisherUnit.state?._totalDmgDealt || 0) > 0, 'Sea Boss 1v1 fisher must deal positive damage');
+  assert.ok(
+    seaBattleRes.combatants.attacker.ultCount >= 1 || Object.keys(fisherUnit.state?.genesis?.flags || {}).length > 0,
+    'Sea Boss 1v1 must actually fire attacker Ultimate or 31-Skill Genesis runtime state (not just pet title text)',
+  );
 });

@@ -560,6 +560,7 @@ export function isBotGhostExpressApiPath(rawPath = '/') {
     normLower === '/api/wiki' || normLower.startsWith('/api/wiki/')
     || normLower === '/api/auth' || normLower.startsWith('/api/auth/')
     || normLower === '/api/admin' || normLower.startsWith('/api/admin/')
+    || normLower === '/api/quanli/live-meta'
     || normLower === '/_router' || normLower.startsWith('/_router/')
     || normLower === '/health'
   ) {
@@ -635,6 +636,13 @@ export function backfillBotGhostErrorFields(body) {
     summary_leaderboard: fallbackMsg,
     filter_summary: '',
     user: '',
+    has_image: 'false',
+    image_url: '',
+    thumbnail_url: '',
+    map_image_url: '',
+    evolved_image_url: '',
+    battle_image_url: '',
+    banner_image_url: '',
     web_log_url: '',
   };
 
@@ -5500,8 +5508,7 @@ function respondTournamentJson(res, result, fallbackTitle = 'Đấu Trường Lu
   const safeTitle = payload.title || fallbackTitle;
   const topText = payload.top_text || `## ${safeTitle}`;
   const bodyText = payload.body_text || payload.description || msg || safeTitle;
-  const rev = getRuntimeConfigRevision('canvas_render');
-  const enriched = attachRenderRevisionToPayload({
+  return res.status(httpStatus).json({
     ...payload,
     title: safeTitle,
     description: desc,
@@ -5514,8 +5521,7 @@ function respondTournamentJson(res, result, fallbackTitle = 'Đấu Trường Lu
     image_url: imageUrl,
     has_image: imageUrl ? 'true' : 'false',
     web_log_url: typeof payload.web_log_url === 'string' ? payload.web_log_url : '',
-  }, rev);
-  return res.status(httpStatus).json(enriched);
+  });
 }
 
 function respondTournamentError(res, err, errorCode, fallbackTitle) {

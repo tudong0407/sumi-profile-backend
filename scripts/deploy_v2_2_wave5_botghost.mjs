@@ -37,7 +37,7 @@ import {
 import { em, emId } from '../src/config/emojiHelper.js';
 
 const CDP_TIMEOUT_MS = 20000;
-const CDP_SAVE_TIMEOUT_MS = 45000;
+const CDP_SAVE_TIMEOUT_MS = 55000;
 const CDP_LIST_URL = 'http://127.0.0.1:9222/json/list';
 const BACKUP_REL_PATH = 'tmp/botghost_v2_2_wave5_pre_backup.json';
 
@@ -522,8 +522,11 @@ export function buildTournamentV22Command() {
     row: '1',
     weight: '1',
     orderComponent: true,
-    showReplies: 'hide',
   }, { x: 380, y: 1610 });
+  const bossWeblogNode = gb.nodes.find((n) => n.id === 'tn_btn_boss_weblog');
+  if (bossWeblogNode?.data?.data) {
+    delete bossWeblogNode.data.data.showReplies;
+  }
 
   const fastStageMsg = embedMsg(gb, 'tn_adv_stage_msg', {
     title: '{tn_adv_res.response.title}',
@@ -620,6 +623,10 @@ export function buildTournamentV22Command() {
     weight: '4',
     orderComponent: true,
   }, { x: 1840, y: 820 });
+  const tnWikiBtnNode = gb.nodes.find((n) => n.id === 'tn_btn_wiki');
+  if (tnWikiBtnNode?.data?.data) {
+    delete tnWikiBtnNode.data.data.showReplies;
+  }
 
   return {
     name: 'tournament',
@@ -723,10 +730,12 @@ export function buildUpdatesV22Command() {
       weight: String(weight),
       orderComponent: true,
     }, { x, y });
+    const linkNode = gb.nodes.find((n) => n.id === btnId);
+    if (linkNode?.data?.data) {
+      delete linkNode.data.data.showReplies;
+    }
   };
   attachWikiLink(mainMsg, 'upds_btn_wiki_0', '1', '4', 440, 560);
-  attachWikiLink(p1Msg, 'upds_btn_wiki_1', '1', '1', -160, 1030);
-  attachWikiLink(p2Msg, 'upds_btn_wiki_2', '1', '1', 140, 1030);
 
   // Row 2: Version History Select Menu (v2.2 .. v1.1)
   const verOpts = [
@@ -766,7 +775,6 @@ export function buildUpdatesV22Command() {
     editId: 'upds_msg_0',
   }, { x: 740, y: 880 });
   gb.chain([histSel, histApi, histMsg]);
-  attachWikiLink(histMsg, 'upds_btn_wiki_hist', '1', '1', 740, 1030);
 
   return {
     name: 'updates',
@@ -845,6 +853,9 @@ export function patchInvAndLuyendanWhoCanPress(rawTree) {
             comp.who_can_press = 'user';
             comp.who_can_press_message = comp.who_can_press_message || AUTHOR_ONLY_MSG;
             patchedCount += 1;
+          }
+          if (comp.accessory && typeof comp.accessory === 'object') {
+            walkV2([comp.accessory]);
           }
           if (Array.isArray(comp.components)) walkV2(comp.components);
         }
@@ -1455,7 +1466,14 @@ async function main() {
   }
 }
 
-const isCli = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const isCli = (() => {
+  if (!process.argv[1]) return false;
+  const argPath = path.resolve(process.argv[1]);
+  const selfPath = fileURLToPath(import.meta.url);
+  return process.platform === 'win32'
+    ? argPath.toLowerCase() === selfPath.toLowerCase()
+    : argPath === selfPath;
+})();
 if (isCli) {
   main().catch((err) => {
     console.error('[deploy_v2_2_wave5_botghost ERROR]', err);

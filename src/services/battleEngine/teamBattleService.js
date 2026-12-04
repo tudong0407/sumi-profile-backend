@@ -308,6 +308,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
         ...baseState,
         ...(u.state || {}),
         ...(u.statePatch || {}),
+        _totalDmgDealt: 0,
         ultimate: mergedUltimate,
       },
     };
@@ -342,21 +343,41 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
   const leaderB = teamB[0];
 
   if (opts.shareLeaderDomainForSetBonus === true) {
+    const isBetterSetBonus = (cand, base) => {
+      const cStat = Number(cand?.statBonusPct || 0);
+      const bStat = Number(base?.statBonusPct || 0);
+      if (cStat !== bStat) return cStat > bStat;
+      const cPierce = Number(cand?.defPiercePct || 0);
+      const bPierce = Number(base?.defPiercePct || 0);
+      if (cPierce !== bPierce) return cPierce > bPierce;
+      return Number(cand?.count || 0) > Number(base?.count || 0);
+    };
     for (const [team, leader] of [[teamA, leaderA], [teamB, leaderB]]) {
       const sharedDomainLoadout = leader?.domainLoadout || {};
       for (let i = 1; i < team.length; i += 1) {
         const member = team[i];
         if (!member || member.isBoss) continue;
+        const memberPetMeta = {
+          ...(member.pet || {}),
+          element: member.pet?.element || member.element,
+          rarity_key: member.petRarityKey || member.pet?.rarity_key,
+        };
+        const ownDomainLoadout = member.domainLoadout || {};
         const oldPct = Number(member.setBonus?.statBonusPct || 0);
-        const nextSet = evaluateSetBonus({
-          pet: {
-            ...(member.pet || {}),
-            element: member.pet?.element || member.element,
-            rarity_key: member.petRarityKey || member.pet?.rarity_key,
-          },
+        const ownSet = evaluateSetBonus({
+          pet: memberPetMeta,
           equipment: member.equipment || {},
-          domainLoadout: sharedDomainLoadout,
+          domainLoadout: ownDomainLoadout,
         });
+        const sharedSet = sharedDomainLoadout.domain
+          ? evaluateSetBonus({
+              pet: memberPetMeta,
+              equipment: member.equipment || {},
+              domainLoadout: sharedDomainLoadout,
+            })
+          : null;
+        // Sharing Leader's Domain may only upgrade a member's Set Bonus — never downgrade their own matching Domain!
+        const nextSet = sharedSet && isBetterSetBonus(sharedSet, ownSet) ? sharedSet : ownSet;
         const newPct = Number(nextSet.statBonusPct || 0);
         if (newPct !== oldPct) {
           const scale = (1 + newPct / 100) / Math.max(0.01, 1 + oldPct / 100);
@@ -378,7 +399,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
         const synDefPierce = Number(member.synergyBonuses?.defPiercePct || 0);
         member.setBonus = {
           ...nextSet,
-          defPiercePct: Number(nextSet.defPiercePct || 0) + synDefPierce,
+          defPiercePct: Math.min(85, Number(nextSet.defPiercePct || 0) + synDefPierce),
         };
         if (synDefPierce > 0) member._synergyDefPierceApplied = true;
       }
@@ -389,7 +410,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
     if (!u._synergyDefPierceApplied && Number(u.synergyBonuses?.defPiercePct || 0) > 0) {
       u.setBonus = {
         ...(u.setBonus || { active: false, statBonusPct: 0, defPiercePct: 0, bonusStartingLinhMach: 0 }),
-        defPiercePct: Number(u.setBonus?.defPiercePct || 0) + Number(u.synergyBonuses.defPiercePct),
+        defPiercePct: Math.min(85, Number(u.setBonus?.defPiercePct || 0) + Number(u.synergyBonuses.defPiercePct)),
       };
       u._synergyDefPierceApplied = true;
     }
@@ -402,8 +423,9 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
 
   initGenesisBattleState(teamA, teamB, gCtxOpts);
   for (const u of [...teamA, ...teamB]) {
-    if (Number(u.synergyBonuses?.haxBonusPct || 0) > 0 && u.state?.genesis) {
+    if (Number(u.synergyBonuses?.haxBonusPct || 0) > 0 && u.state?.genesis && !u.state.genesis._synergyHaxBonusApplied) {
       u.state.genesis.haxProcBonus = Number(u.state.genesis.haxProcBonus || 0) + Number(u.synergyBonuses.haxBonusPct) / 100;
+      u.state.genesis._synergyHaxBonusApplied = true;
     }
   }
 
@@ -501,7 +523,8 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
     if (startShieldPct > 0 && !(u.state?.antiShieldTurns > 0)) {
       const bonusShield = Math.max(1, Math.round((u.maxHp || u.initialMaxHp || 0) * (startShieldPct / 100)));
       u.shield = Number(u.shield || 0) + bonusShield;
-      startHaxLines.push(`  • ${em('su_sparkle')} **[Cộng Hưởng Chủng Tộc]** ${u.name} nhận **+${bonusShield.toLocaleString('en-US')} Khiên** (${startShieldPct}% HP)!`);
+      const synergyLabel = u.synergyBonuses?.label || 'Cộng Hưởng Chủng Tộc';
+      startHaxLines.push(`  • ${em('su_sparkle')} **[${synergyLabel}]** ${u.name} nhận **+${bonusShield.toLocaleString('en-US')} Khiên** (${startShieldPct}% HP)!`);
     }
   }
   if (startHaxLines.length > 0) {
@@ -1329,6 +1352,8 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       fatiguePenaltyPct: u.fatiguePenaltyPct || 0,
       isLeader: u.slotIndex === 0,
       isBoss: Boolean(u.isBoss),
+      tournamentBoss: Boolean(u.tournamentBoss),
+      totalDmgDealt: Number(u.state?._totalDmgDealt || 0),
       isHonNguyen: Boolean(u.isHonNguyen),
       tierRank: Number(u.tierRank ?? getTierRank(u)),
       genesisSkill: u.genesisSkill || getGenesisSkillMeta(u) || null,
@@ -1355,6 +1380,8 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       fatiguePenaltyPct: u.fatiguePenaltyPct || 0,
       isLeader: u.slotIndex === 0,
       isBoss: Boolean(u.isBoss),
+      tournamentBoss: Boolean(u.tournamentBoss),
+      totalDmgDealt: Number(u.state?._totalDmgDealt || 0),
       bossImageFile: u.bossImageFile || null,
       isHonNguyen: Boolean(u.isHonNguyen),
       tierRank: Number(u.tierRank ?? getTierRank(u)),
@@ -1541,7 +1568,7 @@ function buildTeamStructuredUnits(units = [], leaderDomObj = null) {
       };
     };
     return {
-      roleBadge: u.isBoss ? 'BOSS' : (idx === 0 ? `${uiEm('ui_crown_king')} Đội Trưởng` : `Thành Viên #${idx + 1}`),
+      roleBadge: (u.isBoss || u.tournamentBoss) ? 'BOSS' : (idx === 0 ? `${uiEm('ui_crown_king')} Đội Trưởng` : `Thành Viên #${idx + 1}`),
       playerName: u.name || 'Tu Sĩ',
       petIconTag: petEmoji(p.pet_type, em('su_pet_paw'), Boolean(p.is_evolved || u.isEvolved), Boolean(p.is_hon_nguyen || u.isHonNguyen)),
       petName: p.pet_name || catPet?.pet_name || 'Linh Thú',

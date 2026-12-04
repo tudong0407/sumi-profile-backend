@@ -56,7 +56,6 @@ const HEAVY_HOME_PREFIXES = [
   '/api/wiki/chart/',
   '/api/frames/bond-preview',
   '/api/shop/frame-preview/',
-  '/api/explorer/map',
   '/api/explorer/',
   '/api/inv/',
   '/api/alchemy/',
@@ -70,6 +69,7 @@ const HEAVY_HOME_PREFIXES = [
 
 const IDEMPOTENT_FAILOVER_STATUSES = new Set([502, 503, 521, 522, 523, 524, 530]);
 const MUTATION_FAILOVER_STATUSES = new Set([521, 522, 523, 530]);
+const BOTGHOST_REWRITABLE_UPSTREAM_ERROR_STATUSES = new Set([500, 502, 503, 504, 521, 522, 523, 524, 530]);
 const fallbackEngineByEnv = new WeakMap();
 const ROUTING_MODE_CACHE_TTL_MS = 5000;
 let cachedRoutingMode = null;
@@ -923,6 +923,7 @@ export function isBotGhostRouterApiPath(pathname = '') {
     lower === '/api/wiki' || lower.startsWith('/api/wiki/')
     || lower === '/api/auth' || lower.startsWith('/api/auth/')
     || lower === '/api/admin' || lower.startsWith('/api/admin/')
+    || lower === '/api/quanli/live-meta'
     || lower.startsWith('/_router/')
     || lower === '/health'
   ) {
@@ -1840,17 +1841,24 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
         isBotGhostApi
         && !isEdgeCacheableImageRoute(normPath.lower)
         && !/\.(webp|png|gif|jpe?g)$/i.test(normPath.lower)
-        && (res.status === 500 || res.status === 502 || res.status === 504)
+        && BOTGHOST_REWRITABLE_UPSTREAM_ERROR_STATUSES.has(res.status)
         && !contentType.includes('application/json')
       ) {
         await res.body?.cancel?.().catch(() => {});
-        const upstreamErrCode = res.status === 504
+        const cleanErrHeaders = new Headers({
+          'X-Sumi-Active-Node': nodeKey,
+          'X-Sumi-Routing-Mode': mode,
+          'Cache-Control': 'no-store',
+        });
+        const upstreamErrCode = (res.status === 504 || res.status === 524 || res.status === 522)
           ? 'UPSTREAM_GATEWAY_TIMEOUT'
-          : (res.status === 502 ? 'BAD_GATEWAY' : 'UPSTREAM_INTERNAL_ERROR');
+          : (res.status === 502 || res.status === 521 || res.status === 523 || res.status === 530
+            ? 'BAD_GATEWAY'
+            : (res.status === 503 ? 'SERVICE_UNAVAILABLE' : 'UPSTREAM_INTERNAL_ERROR'));
         return jsonResponse(
           buildBotGhostSafeRouterErrorPayload({ error: upstreamErrCode, mode, node: nodeKey }),
           res.status,
-          outHeaders,
+          cleanErrHeaders,
         );
       }
       if (isEdgeCacheableImageRequest && cacheKey && res.status === 200 && contentType.startsWith('image/')) {

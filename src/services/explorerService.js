@@ -18,6 +18,7 @@ import { supabase as _supabase } from '../config/supabase.js';
 let supabase = _supabase;
 export function __setSupabaseMockForExplorer(mockClient) {
   supabase = mockClient === undefined ? _supabase : mockClient;
+  uiTableSupportsPendingCol = true;
 }
 import { withGlobalUserLock } from '../utils/userMutex.js';
 import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
@@ -391,8 +392,13 @@ async function saveUiState(userId, patch) {
       const payloadToUpsert = uiTableSupportsPendingCol ? next : dbRow;
       const res = await supabase.from('explorer_ui_selections').upsert(payloadToUpsert, { onConflict: 'user_id' });
       if (res?.error && uiTableSupportsPendingCol) {
-        uiTableSupportsPendingCol = false;
-        await supabase.from('explorer_ui_selections').upsert(dbRow, { onConflict: 'user_id' });
+        const errCode = String(res.error.code || '').trim().toUpperCase();
+        const errText = `${res.error.message || ''} ${res.error.details || ''} ${res.error.hint || ''}`;
+        const isMissingPendingCol = errCode === '42703' || errCode === 'PGRST204' || /pending_food_id/i.test(errText);
+        if (isMissingPendingCol) {
+          uiTableSupportsPendingCol = false;
+          await supabase.from('explorer_ui_selections').upsert(dbRow, { onConflict: 'user_id' });
+        }
       }
     } catch { /* fallback to mem */ }
   }

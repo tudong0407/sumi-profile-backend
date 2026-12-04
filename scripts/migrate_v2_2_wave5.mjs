@@ -229,7 +229,7 @@ export async function runMigration(argv = process.argv.slice(2), runtimeOpts = {
 
   assertSafeTargetResolution(opts, env);
 
-  const candidates = resolveTargetPgCandidates(opts.target, { env, pgUrl: opts.pgUrl });
+  const candidates = resolveTargetPgCandidates(opts.target, { env, pgUrl: opts.pgUrl, apply: opts.apply });
   const client = await connectPgWithFallback(candidates);
   try {
     await client.query('BEGIN');

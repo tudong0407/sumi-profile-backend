@@ -22,10 +22,10 @@ import { sanitizeUserId, pickCleanDisplayValue } from './profileService.js';
 import { applyAllSourceLtBonus } from './petBondService.js';
 import { getVnDateKey } from './questService.js';
 import { compileCombatant } from './battleEngine/statsCompiler.js';
+import { evaluateSetBonus, doesDomainMatchElement } from './battleEngine/setBonusEngine.js';
 import { simulateBattle, simulateBattleFast, withCanvasRenderSlot } from './battleEngine/battleService.js';
 import { simulateTeamBattle } from './battleEngine/teamBattleService.js';
 import { setCachedTurnBuffer } from './battleEngine/battleLogStore.js';
-import { renderBattleCard } from '../canvas/battleRenderer.js';
 import { renderTeamBattleCard } from '../canvas/teamBattleRenderer.js';
 import {
   PET_BY_TYPE,
@@ -111,7 +111,7 @@ function formatEnvelope(payload, fallbackTitle) {
   const safeTitle = payload.title || fallbackTitle || `${em('tourn_crest_emblem', em('su_arena'))} VẠN GIỚI ĐẤU TRƯỜNG`;
   const desc = String(payload.description ?? payload.message ?? '').trim();
   const msg = String(payload.message ?? payload.description ?? desc).trim();
-  const img = typeof payload.image_url === 'string' && payload.image_url.trim()
+  const img = typeof payload.image_url === 'string'
     ? payload.image_url.trim()
     : publicAssetUrl(TOURNAMENT_BANNER_FILE);
   const thumb = typeof payload.thumbnail_url === 'string' && payload.thumbnail_url.trim()
@@ -272,7 +272,9 @@ async function findActiveRunContextForUser(db, userId) {
     .from('tournament_participants')
     .select('*')
     .eq('user_id', userId)
-    .order('updated_at', { ascending: false });
+    .eq('status', 'active')
+    .order('updated_at', { ascending: false })
+    .limit(5);
 
   const candidates = Array.isArray(partRows) ? partRows : [];
   for (const part of candidates) {
@@ -408,10 +410,9 @@ export async function compileTournamentVirtualParticipant(userId, rawParticipant
   const enchantGrade = String(rawPet.enchant_grade || 'C').toUpperCase();
 
   const scaled = computeScaledPetBaseStats(catPet, level, star, isEvolved, isHonNguyen);
-  const vHnMult = isHonNguyen && rawPet.virtual_hn_stat_mult ? rawPet.virtual_hn_stat_mult : null;
-  const baseAtk = Math.round(scaled.atk * Number(vHnMult?.atk || 1));
-  const baseDef = Math.round(scaled.def * Number(vHnMult?.def || 1));
-  const baseSpd = Math.round(scaled.spd * Number(vHnMult?.spd || 1));
+  const baseAtk = scaled.atk;
+  const baseDef = scaled.def;
+  const baseSpd = scaled.spd;
 
   const equipRaw = pJson.equipment || {};
   const buildEquipPiece = (slot) => {
@@ -468,7 +469,6 @@ export async function compileTournamentVirtualParticipant(userId, rawParticipant
       evo_stats_applied: true,
       is_hon_nguyen: isHonNguyen,
       hn_stats_applied: true,
-      hn_hp_mult: vHnMult?.hp ?? undefined,
       ignoreDiscontent: true,
       base_atk: baseAtk,
       base_def: baseDef,
@@ -514,12 +514,6 @@ export async function compileTournamentVirtualParticipant(userId, rawParticipant
   if (bl.critPct > 0) {
     unit.critRate = Math.min(1.0, Number(unit.critRate || 0.05) + bl.critPct / 100);
   }
-  if (bl.defPiercePct > 0) {
-    unit.setBonus = {
-      ...(unit.setBonus || { active: false, statBonusPct: 0, defPiercePct: 0, bonusStartingLinhMach: 0 }),
-      defPiercePct: Math.min(0.85, Number(unit.setBonus?.defPiercePct || 0) + bl.defPiercePct / 100),
-    };
-  }
   if (bl.lifestealPct > 0 || bl.trueDmgResistPct > 0) {
     unit.bossConfig = {
       ...(unit.bossConfig || {}),
@@ -530,11 +524,12 @@ export async function compileTournamentVirtualParticipant(userId, rawParticipant
 
   // Start of EVERY stage heals 100% MaxHP (reviving downed allies from previous stage!)
   unit.currentHp = unit.maxHp;
-  unit.shield = bl.startShieldPct > 0 ? Math.round(unit.maxHp * (bl.startShieldPct / 100)) : 0;
+  unit.shield = 0;
   unit.synergyBonuses = {
-    startShieldPct: Number(bl.startShieldPct || 0),
-    defPiercePct: Number(bl.defPiercePct || 0),
-    haxBonusPct: Number(bl.haxBonusPct || 0),
+    startShieldPct: Math.min(80, Math.max(0, Number(bl.startShieldPct || 0))),
+    defPiercePct: Math.min(60, Math.max(0, Number(bl.defPiercePct || 0))),
+    haxBonusPct: Math.min(50, Math.max(0, Number(bl.haxBonusPct || 0))),
+    label: 'Chúc Phúc Đấu Trường',
   };
   unit.powerScore = Math.max(
     100,
@@ -559,7 +554,8 @@ export async function compileTournamentEnemyWave(stage, partySize = 1) {
       user_id: spec.unit_id,
       username: spec.title,
       isNpc: true,
-      isBoss,
+      isBoss: false,
+      tournamentBoss: isBoss,
       level: spec.level,
       avatar_frame: spec.pet.is_hon_nguyen ? 'frame_van_thu_chi_ton' : 'default',
       domain_loadout: i === 0
@@ -613,7 +609,8 @@ export async function compileTournamentEnemyWave(stage, partySize = 1) {
     unit.id = spec.unit_id;
     unit.ownerUserId = spec.unit_id;
     unit.slotIndex = i;
-    unit.isBoss = isBoss;
+    unit.isBoss = false;
+    unit.tournamentBoss = isBoss;
 
     // Apply Party Scaling:
     // Boss stage (1 unit): full hpMult (1.0 / 1.85 / 2.65) & atkMult (1.0 / 1.15 / 1.28).
@@ -651,29 +648,136 @@ export async function compileTournamentEnemyWave(stage, partySize = 1) {
   };
 }
 
+function getDomainEntityRarityScore(entity, preferredPetElement = null) {
+  if (!entity) return -1;
+  let score = 0;
+  const rk = String(entity.rarity_key || '').toLowerCase();
+  if (rk === 'hon_nguyen') score += 600;
+  else if (rk === 'evolved_supreme' || rk === 'unique_supreme' || rk === 'supreme') score += 500;
+  else if (rk === 'mythic') score += 400;
+  else if (rk === 'epic') score += 300;
+  else if (rk === 'rare') score += 200;
+  else if (rk === 'common') score += 100;
+  if (entity.is_unique) score += 50;
+  if (preferredPetElement && doesDomainMatchElement(entity, preferredPetElement)) score += 25;
+  if (Number(entity.base_energy || 0) > 0) score += Math.min(20, Number(entity.base_energy));
+  return score;
+}
+
+export function synthesizePartySharedDomainLoadout(compiledPartyUnits = []) {
+  if (!Array.isArray(compiledPartyUnits) || compiledPartyUnits.length <= 1) {
+    return compiledPartyUnits?.[0]?.domainLoadout || { domain: null, sense: null, realm: null };
+  }
+  const leader = compiledPartyUnits[0];
+  if (!leader) return { domain: null, sense: null, realm: null };
+
+  const leaderDom = leader.domainLoadout || { domain: null, sense: null, realm: null };
+  const leaderElement = leader.pet?.element || leader.element || null;
+  const pickBestSlot = (slotKey) => {
+    if (leaderDom[slotKey]) return leaderDom[slotKey];
+    let best = null;
+    let bestScore = -1;
+    for (let i = 1; i < compiledPartyUnits.length; i += 1) {
+      const cand = compiledPartyUnits[i]?.domainLoadout?.[slotKey] || null;
+      if (!cand) continue;
+      const sc = getDomainEntityRarityScore(cand, slotKey === 'domain' ? leaderElement : null);
+      if (sc > bestScore) {
+        best = cand;
+        bestScore = sc;
+      }
+    }
+    return best;
+  };
+
+  const prevDomain = leaderDom.domain || null;
+  const synthesized = {
+    domain: pickBestSlot('domain'),
+    sense: pickBestSlot('sense'),
+    realm: pickBestSlot('realm'),
+  };
+
+  const upgradedAny = (
+    (!prevDomain && Boolean(synthesized.domain))
+    || (!leaderDom.sense && Boolean(synthesized.sense))
+    || (!leaderDom.realm && Boolean(synthesized.realm))
+  );
+  if (upgradedAny) {
+    leader.domainLoadout = synthesized;
+    if (!prevDomain && synthesized.domain) {
+      const oldPct = Number(leader.setBonus?.statBonusPct || 0);
+      const nextSet = evaluateSetBonus({
+        pet: {
+          ...(leader.pet || {}),
+          element: leaderElement,
+          rarity_key: leader.petRarityKey || leader.pet?.rarity_key,
+        },
+        equipment: leader.equipment || {},
+        domainLoadout: synthesized,
+      });
+      const newPct = Number(nextSet.statBonusPct || 0);
+      if (newPct !== oldPct) {
+        const scale = (1 + newPct / 100) / Math.max(0.01, 1 + oldPct / 100);
+        leader.atk = Math.max(10, Math.round(Number(leader.atk || 0) * scale));
+        leader.def = Math.max(10, Math.round(Number(leader.def || 0) * scale));
+        leader.spd = Math.max(10, Math.round(Number(leader.spd || 0) * scale));
+        leader.baseAtk = Math.max(10, Math.round(Number(leader.baseAtk || leader.atk) * scale));
+        leader.baseDef = Math.max(10, Math.round(Number(leader.baseDef || leader.def) * scale));
+        leader.baseSpd = Math.max(10, Math.round(Number(leader.baseSpd || leader.spd) * scale));
+        const nextMaxHp = Math.max(500, Math.round(Number(leader.maxHp || 1000) * scale));
+        leader.maxHp = nextMaxHp;
+        leader.initialMaxHp = nextMaxHp;
+        leader.currentHp = nextMaxHp;
+        leader.powerScore = Math.max(100, Math.round(Number(leader.powerScore || 0) * scale));
+      }
+      const synDefPierce = leader._synergyDefPierceApplied
+        ? Number(leader.synergyBonuses?.defPiercePct || 0)
+        : 0;
+      leader.setBonus = {
+        ...nextSet,
+        defPiercePct: Math.min(85, Number(nextSet.defPiercePct || 0) + synDefPierce),
+      };
+    }
+  }
+  return leader.domainLoadout || synthesized;
+}
+
 function escapeRegExp(str) {
   return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 function extractTeamBattleDamageByOwner(teamAUnits, battleRes) {
   const dmgByOwner = new Map();
+  const idToOwner = new Map();
   for (const u of teamAUnits) {
-    dmgByOwner.set(String(u.ownerUserId), 0);
+    const owner = String(u.ownerUserId);
+    dmgByOwner.set(owner, 0);
+    if (u.id) idToOwner.set(String(u.id), owner);
   }
 
-  const snaps = Array.isArray(battleRes?.turnSnapshots) ? battleRes.turnSnapshots : [];
-  for (const snap of snaps) {
-    for (const rawLine of (snap?.events || [])) {
-      const line = String(rawLine || '');
-      for (const u of teamAUnits) {
-        const nameEsc = escapeRegExp(u.name);
-        const hitMatch = line.match(new RegExp(`\\*\\*${nameEsc}\\*\\*\\s*→[\\s\\S]*?\\*\\*-(\\d[\\d.]*)\\s*ST\\*\\*`));
-        if (hitMatch) {
-          const hitDmg = Number(String(hitMatch[1]).replace(/\./g, '')) || 0;
-          const shMatch = line.match(/khiên chặn\s*(\d[\d.]*)/);
-          const shDmg = shMatch ? (Number(String(shMatch[1]).replace(/\./g, '')) || 0) : 0;
-          const prev = dmgByOwner.get(String(u.ownerUserId)) || 0;
-          dmgByOwner.set(String(u.ownerUserId), prev + hitDmg + shDmg);
+  const resTeamA = Array.isArray(battleRes?.teamA) ? battleRes.teamA : [];
+  const hasEngineTrackedDmg = resTeamA.length > 0 && resTeamA.some((u) => typeof u?.totalDmgDealt === 'number');
+  if (hasEngineTrackedDmg) {
+    for (const u of resTeamA) {
+      const owner = idToOwner.get(String(u.id || '')) || String(u.ownerUserId || u.id || '');
+      if (!owner) continue;
+      const dmg = Math.max(0, Math.round(Number(u.totalDmgDealt || 0)));
+      dmgByOwner.set(owner, (dmgByOwner.get(owner) || 0) + dmg);
+    }
+  } else {
+    const snaps = Array.isArray(battleRes?.turnSnapshots) ? battleRes.turnSnapshots : [];
+    for (const snap of snaps) {
+      for (const rawLine of (snap?.events || [])) {
+        const line = String(rawLine || '');
+        for (const u of teamAUnits) {
+          const nameEsc = escapeRegExp(u.name);
+          const hitMatch = line.match(new RegExp(`\\*\\*${nameEsc}\\*\\*\\s*→[\\s\\S]*?\\*\\*-(\\d[\\d.]*)\\s*ST\\*\\*`));
+          if (hitMatch) {
+            const hitDmg = Number(String(hitMatch[1]).replace(/\./g, '')) || 0;
+            const shMatch = line.match(/khiên chặn\s*(\d[\d.]*)/);
+            const shDmg = shMatch ? (Number(String(shMatch[1]).replace(/\./g, '')) || 0) : 0;
+            const prev = dmgByOwner.get(String(u.ownerUserId)) || 0;
+            dmgByOwner.set(String(u.ownerUserId), prev + hitDmg + shDmg);
+          }
         }
       }
     }
@@ -963,9 +1067,25 @@ async function settleTournamentRunAndBuildSummary({
       : null;
     const effectiveStage = frozenStage !== null ? Math.min(clearedStage, frozenStage) : clearedStage;
 
-    if (Boolean(p.rewards_claimed) && pJson.final_payout) {
-      partyTotalLt += Number(pJson.final_payout.final_lt || 0);
-      playerSummaries.push(pJson.final_payout);
+    if (Boolean(p.rewards_claimed)) {
+      const existingPayout = pJson.final_payout || {
+        user_id: uid,
+        username: pJson.username || `Tu Sĩ #${uid.slice(-4)}`,
+        picked_pet_type: p.picked_pet_type || pJson.pet?.pet_type || null,
+        pet_name: pJson.pet?.pet_name || 'Chưa chọn Pet',
+        loadout_summary: formatParticipantLoadoutShort(p),
+        cleared_stage: clearedStage,
+        frozen_reward_stage: frozenStage,
+        effective_reward_stage: effectiveStage,
+        total_damage_dealt: totalDmg,
+        base_lt: 0,
+        boosted_lt_uncapped: 0,
+        bonus_lt_pct: 0,
+        final_lt: 0,
+        granted_items: {},
+      };
+      partyTotalLt += Number(existingPayout.final_lt || 0);
+      playerSummaries.push(existingPayout);
       continue;
     }
 
@@ -998,13 +1118,13 @@ async function settleTournamentRunAndBuildSummary({
       granted_items: {},
     };
 
-    // STEP 1 (MANDATORY DOUBLE-CLAIM GUARD): Mark rewards_claimed = true BEFORE ledger grants!
+    // STEP 1 (MANDATORY DOUBLE-CLAIM GUARD): Atomic CAS rewards_claimed = false -> true BEFORE ledger grants!
     const nextPJson = {
       ...pJson,
       pending_deck: null,
       final_payout: preliminarySummary,
     };
-    const { error: claimMarkErr } = await db
+    const { data: claimedRows, error: claimMarkErr } = await db
       .from('tournament_participants')
       .update({
         status: finalRunStatus,
@@ -1013,10 +1133,18 @@ async function settleTournamentRunAndBuildSummary({
         updated_at: nowIso,
       })
       .eq('run_id', run.run_id)
-      .eq('user_id', uid);
+      .eq('user_id', uid)
+      .eq('rewards_claimed', false)
+      .select('user_id');
 
     if (claimMarkErr) {
       throw new Error(`[Tournament:markRewardsClaimed] ${claimMarkErr.message || 'DB_ERROR'}`);
+    }
+    if (Array.isArray(claimedRows) && claimedRows.length === 0) {
+      const existingPayout = pJson.final_payout || preliminarySummary;
+      partyTotalLt += Number(existingPayout.final_lt || 0);
+      playerSummaries.push(existingPayout);
+      continue;
     }
 
     // STEP 2: Atomic LT & Inventory payouts (with maxStack protection)
@@ -1319,27 +1447,35 @@ export async function startTournamentRun(userId, opts = {}) {
     }
 
     // ANTI-EXPLOIT: Deduct 1 daily run IMMEDIATELY for ALL party members upon drawing 3 starter pets!
-    for (const mid of memberIds) {
-      const prev = dailyMap.get(mid);
-      const nextUsed = Number(prev?.runs_used || 0) + 1;
-      const bestStage = Number(prev?.best_stage || 0);
-      const { error: upDailyErr } = await db
-        .from('user_tournament_daily')
-        .upsert(
-          {
-            user_id: mid,
-            date_key: todayKey,
-            runs_used: nextUsed,
-            best_stage: bestStage,
-            updated_at: nowIso,
-          },
-          { onConflict: 'user_id,date_key' },
-        );
-      if (upDailyErr) {
-        throw new Error(`[Tournament:deductDaily] ${upDailyErr.message || 'DB_ERROR'}`);
+    const deductedEntries = [];
+    let createdRunId = null;
+    const rollbackStartFailure = async (cleanupRunId = null) => {
+      if (cleanupRunId) {
+        try {
+          await db.from('tournament_runs').delete().eq('run_id', cleanupRunId);
+        } catch {
+          // ignore cleanup failure
+        }
       }
-      dailyMap.set(mid, { user_id: mid, date_key: todayKey, runs_used: nextUsed, best_stage: bestStage });
-    }
+      for (const entry of deductedEntries) {
+        try {
+          await db
+            .from('user_tournament_daily')
+            .upsert(
+              {
+                user_id: entry.user_id,
+                date_key: todayKey,
+                runs_used: entry.prev_runs_used,
+                best_stage: entry.best_stage,
+                updated_at: nowIso,
+              },
+              { onConflict: 'user_id,date_key' },
+            );
+        } catch {
+          // ignore individual rollback failure so remaining party members still roll back
+        }
+      }
+    };
 
     const runId = `tourn_${now.getTime().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
     const deadlineIso = new Date(now.getTime() + TOURNAMENT_CARD_DEADLINE_MS).toISOString();
@@ -1362,57 +1498,87 @@ export async function startTournamentRun(userId, opts = {}) {
       updated_at: nowIso,
     };
 
-    const { error: runInsErr } = await db.from('tournament_runs').insert(runRow);
-    if (runInsErr) {
-      throw new Error(`[Tournament:insertRun] ${runInsErr.message || 'DB_ERROR'}`);
-    }
-
     const participantRows = [];
-    for (let idx = 0; idx < memberIds.length; idx += 1) {
-      const mid = memberIds[idx];
-      const uRow = userMap.get(mid) || {};
-      const starterChoices = drawTournamentStarterChoices(rng);
-      const pJson = {
-        slot_index: idx,
-        username: uRow.username || `Tu Sĩ #${mid.slice(-4)}`,
-        avatar_url: uRow.avatar_url || 'assets/default_avatar.png',
-        avatar_frame: uRow.avatar_frame || 'default',
-        user_level: Math.max(1, Number(uRow.level || 1)),
-        pet: null,
-        equipment: { weapon: null, gem: null, soul: null },
-        domain_loadout: { domain: null, sense: null, realm: null },
-        blessings: createEmptyTournamentBlessings(),
-        picked_cards: [],
-        last_manual_stage: 0,
-        chapter_reroll_used: {},
-        pending_deck: {
-          deck_kind: 'starter_pet',
-          stage: 0,
-          chapter: 1,
-          picked: false,
-          picked_index: null,
-          picked_auto: false,
-          choices: starterChoices,
-        },
-      };
+    try {
+      for (const mid of memberIds) {
+        const prev = dailyMap.get(mid);
+        const prevUsed = Number(prev?.runs_used || 0);
+        const nextUsed = prevUsed + 1;
+        const bestStage = Number(prev?.best_stage || 0);
+        const { error: upDailyErr } = await db
+          .from('user_tournament_daily')
+          .upsert(
+            {
+              user_id: mid,
+              date_key: todayKey,
+              runs_used: nextUsed,
+              best_stage: bestStage,
+              updated_at: nowIso,
+            },
+            { onConflict: 'user_id,date_key' },
+          );
+        if (upDailyErr) {
+          throw new Error(`[Tournament:deductDaily] ${upDailyErr.message || 'DB_ERROR'}`);
+        }
+        deductedEntries.push({ user_id: mid, prev_runs_used: prevUsed, best_stage: bestStage });
+        dailyMap.set(mid, { user_id: mid, date_key: todayKey, runs_used: nextUsed, best_stage: bestStage });
+      }
 
-      participantRows.push({
-        run_id: runId,
-        user_id: mid,
-        status: 'active',
-        picked_pet_type: null,
-        auto_pick_streak: 0,
-        frozen_reward_stage: null,
-        total_damage_dealt: 0,
-        rewards_claimed: false,
-        participant_json: pJson,
-        updated_at: nowIso,
-      });
-    }
+      const { error: runInsErr } = await db.from('tournament_runs').insert(runRow);
+      if (runInsErr) {
+        throw new Error(`[Tournament:insertRun] ${runInsErr.message || 'DB_ERROR'}`);
+      }
+      createdRunId = runId;
 
-    const { error: partInsErr } = await db.from('tournament_participants').insert(participantRows);
-    if (partInsErr) {
-      throw new Error(`[Tournament:insertParticipants] ${partInsErr.message || 'DB_ERROR'}`);
+      for (let idx = 0; idx < memberIds.length; idx += 1) {
+        const mid = memberIds[idx];
+        const uRow = userMap.get(mid) || {};
+        const starterChoices = drawTournamentStarterChoices(rng);
+        const pJson = {
+          slot_index: idx,
+          username: uRow.username || `Tu Sĩ #${mid.slice(-4)}`,
+          avatar_url: uRow.avatar_url || 'assets/default_avatar.png',
+          avatar_frame: uRow.avatar_frame || 'default',
+          user_level: Math.max(1, Number(uRow.level || 1)),
+          pet: null,
+          equipment: { weapon: null, gem: null, soul: null },
+          domain_loadout: { domain: null, sense: null, realm: null },
+          blessings: createEmptyTournamentBlessings(),
+          picked_cards: [],
+          last_manual_stage: 0,
+          chapter_reroll_used: {},
+          pending_deck: {
+            deck_kind: 'starter_pet',
+            stage: 0,
+            chapter: 1,
+            picked: false,
+            picked_index: null,
+            picked_auto: false,
+            choices: starterChoices,
+          },
+        };
+
+        participantRows.push({
+          run_id: runId,
+          user_id: mid,
+          status: 'active',
+          picked_pet_type: null,
+          auto_pick_streak: 0,
+          frozen_reward_stage: null,
+          total_damage_dealt: 0,
+          rewards_claimed: false,
+          participant_json: pJson,
+          updated_at: nowIso,
+        });
+      }
+
+      const { error: partInsErr } = await db.from('tournament_participants').insert(participantRows);
+      if (partInsErr) {
+        throw new Error(`[Tournament:insertParticipants] ${partInsErr.message || 'DB_ERROR'}`);
+      }
+    } catch (startErr) {
+      await rollbackStartFailure(createdRunId);
+      throw startErr;
     }
 
     const callerDaily = dailyMap.get(cleanId);
@@ -2010,6 +2176,7 @@ export async function advanceTournamentStage(userId, opts = {}) {
           rng,
           maxTurns: 30,
           mode: 'tower',
+          defenderWinsOnTimeout: true,
         });
         stageWon = Boolean(fastRes.attackerWon);
         turnCount = Number(fastRes.turnCount || 1);
@@ -2019,6 +2186,7 @@ export async function advanceTournamentStage(userId, opts = {}) {
           mode: 'tower',
           rng,
           maxTurns: 30,
+          defenderWinsOnTimeout: true,
           applyRewards: false,
           skipQuestTracking: true,
           skipClanWar: true,
@@ -2032,13 +2200,6 @@ export async function advanceTournamentStage(userId, opts = {}) {
         webLogUrl = fullRes.webLogUrl || `${PUBLIC_BASE_URL}/api/battle/logs/${encodeURIComponent(battleId)}/view`;
         battleImageUrl = fullRes.finalImageWebpUrl || `${PUBLIC_BASE_URL}/api/battle/report/${encodeURIComponent(battleId)}.webp`;
 
-        if (opts.preRender === true && fullRes?.framesMeta?.length) {
-          const finalFrame = fullRes.framesMeta.find((f) => f.isFinal) || fullRes.framesMeta[fullRes.framesMeta.length - 1];
-          await withCanvasRenderSlot(`tourn_solo:${battleId}`, () =>
-            renderBattleCard(fullRes, { renderTarget: 'battle_final', format: 'webp', frame: finalFrame }),
-          ).catch(() => null);
-        }
-
         const soloDmg = Number(soloPlayer.state?._totalDmgDealt || 0)
           || (fullRes.turns || [])
             .filter((t) => t.actor === 'attacker')
@@ -2047,6 +2208,7 @@ export async function advanceTournamentStage(userId, opts = {}) {
         stageDmgByUser.set(cleanId, Math.max(0, Math.round(soloDmg)));
       }
     } else {
+      synthesizePartySharedDomainLoadout(compiledPartyUnits);
       const teamRes = simulateTeamBattle(compiledPartyUnits, enemyWave.units, {
         mode: enemyWave.mode,
         maxTurns: 30,

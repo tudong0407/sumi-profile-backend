@@ -185,6 +185,7 @@ export async function checkUpdateGate(userId) {
         image_url: gateImageUrl,
         map_image_url: gateImageUrl,
         evolved_image_url: gateImageUrl,
+        battle_image_url: gateImageUrl,
         banner_image_url: gateImageUrl,
         web_log_url: '',
         footer: '',

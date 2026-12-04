@@ -136,12 +136,12 @@ const PUBLIC_PETS = Object.freeze(
 
 export const TOURNAMENT_STARTER_PET_POOL = Object.freeze(
   (() => {
-    const evoNonUnique = PUBLIC_PETS.filter(
-      (p) => Boolean(ALL_PET_EVOLUTIONS[p.pet_type]) && !p.is_unique && ['rare', 'epic', 'mythic'].includes(p.rarity_key),
+    const starterPool = PUBLIC_PETS.filter(
+      (p) => !p.is_unique && ['rare', 'epic', 'mythic'].includes(p.rarity_key),
     );
-    if (evoNonUnique.length >= 12) return evoNonUnique;
-    const fallback = PUBLIC_PETS.filter((p) => !p.is_unique);
-    return fallback.length >= 3 ? fallback : PUBLIC_PETS;
+    return starterPool.length >= 3
+      ? starterPool
+      : PUBLIC_PETS.filter((p) => ['rare', 'epic', 'mythic'].includes(p.rarity_key));
   })(),
 );
 
@@ -543,7 +543,6 @@ export function createEmptyTournamentBlessings() {
     lifestealPct: 0,
     startShieldPct: 0,
     defPiercePct: 0,
-    dmgRedPct: 0,
     trueDmgResistPct: 0,
     haxBonusPct: 0,
     mythicSealStacks: 0,
@@ -707,7 +706,7 @@ function buildWeaponOrDomainCard(tierBand, participantState, rng, usedCardIds) {
       }
     }
 
-    const slots = ['weapon', 'gem', 'soul'];
+    const slots = curEquip.weapon?.is_evolved ? ['gem', 'soul'] : ['weapon', 'gem', 'soul'];
     const slot = slots[Math.floor(rng() * slots.length)];
     const uEqPool = filterEquipPool(slot, ['mythic'], 'only_unique');
     const matched = uEqPool.filter((e) => e.element === petEl && e.item_id !== curEquip[slot]?.item_id);
@@ -875,6 +874,18 @@ const TIER3_MYTHIC_SEAL_TEMPLATES = Object.freeze([
   },
 ]);
 
+function pickAscensionTargetPetType(poolTypes, preferredPetType, petElement, rngOrSalt) {
+  if (preferredPetType && poolTypes.includes(preferredPetType) && PET_BY_TYPE[preferredPetType] && !isFuyumiExclusiveEntity(PET_BY_TYPE[preferredPetType])) {
+    return preferredPetType;
+  }
+  const sameElem = poolTypes.filter((pt) => PET_BY_TYPE[pt]?.element === petElement);
+  const candidates = sameElem.length > 0 ? sameElem : poolTypes;
+  if (typeof rngOrSalt === 'function') {
+    return pickRngFrom(candidates, rngOrSalt) || poolTypes[0] || null;
+  }
+  return pickSeededFrom(candidates, 25, String(rngOrSalt || 'asc_pet')) || poolTypes[0] || null;
+}
+
 function buildAscensionCandidates(tierBand, participantState, rng) {
   const pet = participantState?.pet || {};
   const petType = pet.pet_type;
@@ -884,19 +895,24 @@ function buildAscensionCandidates(tierBand, participantState, rng) {
 
   if (tierBand === 'tier2') {
     if (!pet.is_evolved) {
-      const evo = petType ? ALL_PET_EVOLUTIONS[petType] : null;
+      const targetPetType = pickAscensionTargetPetType(NON_FUYUMI_EVO_PET_TYPES, petType, petEl, rng);
+      const targetMeta = targetPetType ? PET_BY_TYPE[targetPetType] : null;
+      const evo = targetPetType ? ALL_PET_EVOLUTIONS[targetPetType] : null;
+      const isTransmute = Boolean(targetPetType && targetPetType !== petType);
       out.push({
-        card_id: `t2_asc_pet_evo:${petType || 'pet'}`,
+        card_id: `t2_asc_pet_evo:${targetPetType || petType || 'pet'}`,
         tier_band: 'tier2',
         category: 'ascension',
         icon_key: 'tourn_card_ascension',
         icon_file: TOURNAMENT_CARD_ICONS.ascension,
-        title: `Đột Phá Chân Thần: ${evo?.evolved_name || pet.pet_name || 'Linh Thú'}`,
-        subtitle: 'Tiến Hóa Chân Thần Tạm Thời • Mở Khóa Ultimate',
+        title: `Đột Phá Chân Thần: ${evo?.evolved_name || targetMeta?.pet_name || pet.pet_name || 'Linh Thú'}`,
+        subtitle: isTransmute
+          ? `Hóa Thân Chân Thần Hệ ${targetMeta?.element || petEl} • Mở Khóa Ultimate`
+          : 'Tiến Hóa Chân Thần Tạm Thời • Mở Khóa Ultimate',
         description: evo?.ultimate?.name
-          ? `Thăng hoa Chân Thần tạm thời, kích hoạt Tuyệt Kỹ Ultimate « ${evo.ultimate.name} » và nhân mạnh chỉ số gốc!`
+          ? `Thăng hoa Chân Thần tạm thời thành ${evo.evolved_name}, kích hoạt Tuyệt Kỹ Ultimate « ${evo.ultimate.name} » & HAX Độc Nhất!`
           : 'Thăng hoa Chân Thần tạm thời, gia tăng mạnh chỉ số chiến đấu xuyên suốt giải!',
-        effect: { kind: 'ascend_chan_than_pet' },
+        effect: { kind: 'ascend_chan_than_pet', target_pet_type: targetPetType || undefined },
       });
     }
 
@@ -925,17 +941,19 @@ function buildAscensionCandidates(tierBand, participantState, rng) {
 
   if (tierBand === 'tier3') {
     if (!pet.is_hon_nguyen) {
-      const hn = petType ? ALL_V20_HON_NGUYEN_BY_PET[petType] : null;
+      const targetPetType = pickAscensionTargetPetType(NON_FUYUMI_HN_PET_TYPES, petType, petEl, rng);
+      const targetMeta = targetPetType ? PET_BY_TYPE[targetPetType] : null;
+      const hn = targetPetType ? ALL_V20_HON_NGUYEN_BY_PET[targetPetType] : null;
       out.push({
-        card_id: `t3_asc_hon_nguyen:${petType || 'pet'}`,
+        card_id: `t3_asc_hon_nguyen:${targetPetType || petType || 'pet'}`,
         tier_band: 'tier3',
         category: 'ascension',
         icon_key: 'tourn_card_ascension',
         icon_file: TOURNAMENT_CARD_ICONS.ascension,
-        title: `Đột Phá Hồn Nguyên: ${hn?.hon_nguyen_name || `${pet.pet_name || 'Linh Thú'} • Hồn Nguyên`}`,
+        title: `Đột Phá Hồn Nguyên: ${hn?.hon_nguyen_name || targetMeta?.pet_name || `${pet.pet_name || 'Linh Thú'} • Hồn Nguyên`}`,
         subtitle: 'Thăng Cấp Hồn Nguyên Đỉnh Phong (Ảo • Lv.100 • 10 Sao • Ấn S)',
-        description: 'Thức tỉnh cảnh giới Hồn Nguyên Đỉnh Phong tạm thời, mở khóa Định Luật Đạo Uy Hồn Nguyên & tối đa Lv.100 • 10 Sao • Ấn S!',
-        effect: { kind: 'ascend_hon_nguyen_pet' },
+        description: `Thức tỉnh cảnh giới Hồn Nguyên Đỉnh Phong${hn?.hon_nguyen_name ? ` (${hn.hon_nguyen_name})` : ''}, mở khóa Định Luật Đạo Uy Hồn Nguyên & tối đa Lv.100 • 10 Sao • Ấn S!`,
+        effect: { kind: 'ascend_hon_nguyen_pet', target_pet_type: targetPetType || undefined },
       });
     }
 
@@ -1128,6 +1146,11 @@ export function applyTournamentCardChoice(participantState, choice) {
         const bestGrade = (gradeOrder[eff.enchant_grade] || 2) >= (gradeOrder[prevGrade] || 2)
           ? eff.enchant_grade
           : prevGrade;
+        // Never allow a non-evolved weapon card to downgrade an already-evolved Chân Thần Weapon!
+        if (slot === 'weapon' && next.equipment.weapon?.is_evolved && !eff.is_evolved && !V20_WEAPON_EVOLUTIONS[cat.item_id]) {
+          next.equipment.weapon.enchant_grade = normalizeEnchantGrade(bestGrade);
+          break;
+        }
         const keepEvo = slot === 'weapon' && Boolean(eff.is_evolved || (next.equipment.weapon?.is_evolved && V20_WEAPON_EVOLUTIONS[cat.item_id]));
         const wEvo = keepEvo ? V20_WEAPON_EVOLUTIONS[cat.item_id] : null;
         next.equipment[slot] = {
@@ -1180,7 +1203,7 @@ export function applyTournamentCardChoice(participantState, choice) {
       break;
     }
     case 'blessing_stats': {
-      for (const k of ['atkPct', 'defPct', 'spdPct', 'hpPct', 'critPct', 'lifestealPct', 'startShieldPct', 'defPiercePct', 'dmgRedPct', 'trueDmgResistPct']) {
+      for (const k of ['atkPct', 'defPct', 'spdPct', 'hpPct', 'critPct', 'lifestealPct', 'startShieldPct', 'defPiercePct', 'trueDmgResistPct', 'haxBonusPct']) {
         if (Number(eff[k] || 0) !== 0) {
           next.blessings[k] = Number(next.blessings[k] || 0) + Number(eff[k]);
         }
@@ -1224,13 +1247,30 @@ export function applyTournamentCardChoice(participantState, choice) {
     }
     case 'ascend_chan_than_pet': {
       if (next.pet) {
-        const evo = ALL_PET_EVOLUTIONS[pet.pet_type];
+        const preferred = eff.target_pet_type && NON_FUYUMI_EVO_PET_TYPES.includes(eff.target_pet_type)
+          ? eff.target_pet_type
+          : pet.pet_type;
+        const resolvedPetType = pickAscensionTargetPetType(
+          NON_FUYUMI_EVO_PET_TYPES,
+          preferred,
+          pet.element || 'Kim',
+          `asc_evo:${pet.pet_type || 'pet'}:${pet.element || 'Kim'}`,
+        );
+        const targetMeta = resolvedPetType ? PET_BY_TYPE[resolvedPetType] : null;
+        const evo = resolvedPetType ? ALL_PET_EVOLUTIONS[resolvedPetType] : null;
+
         next.pet.is_evolved = true;
         next.pet.level = Math.max(Number(next.pet.level || 50), 80);
         next.pet.star = Math.max(Number(next.pet.star || 5), 8);
-        if (evo?.evolved_name && !next.pet.is_hon_nguyen) {
-          next.pet.pet_name = evo.evolved_name;
+        if (!next.pet.is_hon_nguyen && targetMeta && evo) {
+          next.pet.pet_type = targetMeta.pet_type;
+          next.pet.base_pet_name = targetMeta.pet_name;
+          next.pet.pet_name = evo.evolved_name || targetMeta.pet_name;
+          next.pet.element = targetMeta.element;
+          next.pet.hax_skill = targetMeta.hax_skill;
+          next.pet.hax_description = targetMeta.hax_description;
           next.pet.rarity = 'Tối Thượng Chân Thần';
+          next.pet.rarity_key = 'evolved_supreme';
         }
       }
       break;
@@ -1255,7 +1295,26 @@ export function applyTournamentCardChoice(participantState, choice) {
     }
     case 'ascend_hon_nguyen_pet': {
       if (next.pet) {
-        const hn = ALL_V20_HON_NGUYEN_BY_PET[pet.pet_type];
+        const preferred = eff.target_pet_type && NON_FUYUMI_HN_PET_TYPES.includes(eff.target_pet_type)
+          ? eff.target_pet_type
+          : pet.pet_type;
+        const resolvedPetType = pickAscensionTargetPetType(
+          NON_FUYUMI_HN_PET_TYPES,
+          preferred,
+          pet.element || 'Kim',
+          `asc_hn:${pet.pet_type || 'pet'}:${pet.element || 'Kim'}`,
+        );
+        const targetMeta = resolvedPetType ? PET_BY_TYPE[resolvedPetType] : null;
+        const hn = resolvedPetType ? ALL_V20_HON_NGUYEN_BY_PET[resolvedPetType] : null;
+
+        if (targetMeta && hn) {
+          next.pet.pet_type = targetMeta.pet_type;
+          next.pet.base_pet_name = targetMeta.pet_name;
+          next.pet.pet_name = hn.hon_nguyen_name;
+          next.pet.element = targetMeta.element;
+          next.pet.hax_skill = targetMeta.hax_skill;
+          next.pet.hax_description = targetMeta.hax_description;
+        }
         next.pet.is_evolved = true;
         next.pet.is_hon_nguyen = true;
         next.pet.level = 100;
@@ -1263,11 +1322,7 @@ export function applyTournamentCardChoice(participantState, choice) {
         next.pet.enchant_grade = 'S';
         next.pet.rarity = 'Tối Thượng Hồn Nguyên';
         next.pet.rarity_key = 'hon_nguyen';
-        next.pet.pet_name = hn?.hon_nguyen_name || `${pet.base_pet_name || pet.pet_name} • Hồn Nguyên`;
-        if (!hn) {
-          // Virtual Sovereign Hon Nguyen fallback multipliers for non-V20 pets
-          next.pet.virtual_hn_stat_mult = { atk: 1.38, def: 1.35, spd: 1.30, hp: 1.45 };
-        }
+        delete next.pet.virtual_hn_stat_mult;
       }
       break;
     }
@@ -1310,7 +1365,7 @@ export function applyTournamentCardChoice(participantState, choice) {
     }
     case 'mythic_seal_stack': {
       next.blessings.mythicSealStacks = Number(next.blessings.mythicSealStacks || 0) + Number(eff.stacks || 1);
-      for (const k of ['atkPct', 'defPct', 'spdPct', 'hpPct', 'critPct', 'lifestealPct', 'startShieldPct', 'defPiercePct', 'trueDmgResistPct']) {
+      for (const k of ['atkPct', 'defPct', 'spdPct', 'hpPct', 'critPct', 'lifestealPct', 'startShieldPct', 'defPiercePct', 'trueDmgResistPct', 'haxBonusPct']) {
         if (Number(eff[k] || 0) !== 0) {
           next.blessings[k] = Number(next.blessings[k] || 0) + Number(eff[k]);
         }

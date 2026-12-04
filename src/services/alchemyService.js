@@ -20,7 +20,7 @@ export function __setSupabaseMockForAlchemy(mockClient) {
 import { em, uiEm, farmEmoji } from '../config/emojiHelper.js';
 import {
   sanitizeUserId,
-  ensureUserInitialized,
+  ensureUserInitializedWithClient,
   pickCleanDisplayValue,
 } from './profileService.js';
 import { getVnDateKey, getEffectiveLuckAndFortune } from './luckAndFortuneService.js';
@@ -180,7 +180,7 @@ async function loadUserRow(userId, opts = {}) {
     }
     return memUsers.get(userId);
   }
-  const initRes = await ensureUserInitialized(userId, {
+  const initRes = await ensureUserInitializedWithClient(supabase, userId, {
     username: opts.username,
     fallbackUsername: opts.fallbackUsername,
     avatarUrl: opts.avatarUrl,
@@ -777,6 +777,9 @@ export async function startBrew(userId, recipeId, opts = {}) {
     let nextUser;
     let nextProfile;
     let ltDeducted = false;
+    let profileBatchIncremented = false;
+    let essenceDeducted = false;
+    const prevBatchesToday = Number(profile.batches_today || 0);
     try {
       if (supabase) {
         if (recipe.costLt > 0) {
@@ -808,7 +811,7 @@ export async function startBrew(userId, recipeId, opts = {}) {
         }
         const postChargeOps = [
           saveProfile(cleanId, {
-            batches_today: Number(profile.batches_today || 0) + 1,
+            batches_today: prevBatchesToday + 1,
           }),
         ];
         if (recipe.costEssence > 0) {
@@ -818,10 +821,22 @@ export async function startBrew(userId, recipeId, opts = {}) {
             }),
           );
         }
-        const [savedProf, essUser] = await Promise.all(postChargeOps);
-        nextProfile = savedProf;
-        if (essUser) {
-          nextUser = { ...essUser, linh_thach: nextUser.linh_thach };
+        const settled = await Promise.allSettled(postChargeOps);
+        const profOutcome = settled[0];
+        const essOutcome = recipe.costEssence > 0 ? settled[1] : null;
+        if (profOutcome?.status === 'fulfilled') {
+          profileBatchIncremented = true;
+          nextProfile = profOutcome.value;
+        }
+        if (essOutcome?.status === 'fulfilled') {
+          essenceDeducted = true;
+          if (essOutcome.value) {
+            nextUser = { ...essOutcome.value, linh_thach: nextUser.linh_thach };
+          }
+        }
+        const firstRejected = settled.find((r) => r.status === 'rejected');
+        if (firstRejected) {
+          throw firstRejected.reason || new Error('Alchemy post-charge update failed');
         }
       } else {
         nextUser = await updateUserRow(cleanId, {
@@ -829,12 +844,18 @@ export async function startBrew(userId, recipeId, opts = {}) {
           farm_essence: essence - recipe.costEssence,
         });
         nextProfile = await saveProfile(cleanId, {
-          batches_today: Number(profile.batches_today || 0) + 1,
+          batches_today: prevBatchesToday + 1,
         });
       }
     } catch (err) {
       if (ltDeducted && supabase) {
         await adjustUserLinhThachAtomic(cleanId, recipe.costLt, { client: supabase }).catch(() => {});
+      }
+      if (profileBatchIncremented && supabase) {
+        await saveProfile(cleanId, { batches_today: prevBatchesToday }).catch(() => {});
+      }
+      if (essenceDeducted && supabase && recipe.costEssence > 0) {
+        await updateUserRow(cleanId, { farm_essence: essence }).catch(() => {});
       }
       await saveFurnaceSlot(cleanId, availableSlot.slot_index, {
         status: 'idle',

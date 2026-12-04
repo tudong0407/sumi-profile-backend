@@ -1,7 +1,7 @@
 /**
  * scripts/postgrest_proxy.mjs
  * Lightweight Supabase-compatible /rest/v1/* reverse proxy on Legacy & TUF (port 5435)
- * forwarding with keep-alive to PostgREST (127.0.0.1:5436) while enforcing:
+ * forwarding with keepAlive: false (fresh sockets + 1x safe retry) to PostgREST (127.0.0.1:5436) while enforcing:
  *  - constant-time apikey / Bearer auth against SUPABASE_KEY
  *  - write-fencing (503 NOT_ACTIVE_WRITER / 503 LEGACY_SYNC_IN_PROGRESS)
  *  - POST /_sync/control for maintenance mode & control-state reload
@@ -82,24 +82,44 @@ export function forwardBufferedPostgrestRequest({
   maxRetries = 1,
   res,
   onWriteCommitted = null,
-  isWriteRequest = false,
+  isWriteRequest = undefined,
   isInternalSync = false,
   onRetry = null,
 } = {}) {
-  const reqHeaders = { ...headers };
-  if (bodyBuffer && bodyBuffer.length > 0) {
-    reqHeaders['content-length'] = String(bodyBuffer.length);
-    delete reqHeaders['transfer-encoding'];
+  const upperMethod = String(method || 'GET').trim().toUpperCase();
+  const effectiveIsWrite = typeof isWriteRequest === 'boolean'
+    ? (isWriteRequest || WRITE_METHODS.has(upperMethod))
+    : WRITE_METHODS.has(upperMethod);
+
+  const reqHeaders = {};
+  for (const [k, v] of Object.entries(headers || {})) {
+    const lower = String(k).toLowerCase();
+    if (lower === 'transfer-encoding' || lower === 'connection') continue;
+    reqHeaders[k] = v;
+  }
+  delete reqHeaders['transfer-encoding'];
+  delete reqHeaders['connection'];
+
+  const safeBodyBuffer = Buffer.isBuffer(bodyBuffer)
+    ? bodyBuffer
+    : (bodyBuffer ? Buffer.from(bodyBuffer) : Buffer.alloc(0));
+  const bodyLen = safeBodyBuffer.length;
+  if (bodyLen > 0 || effectiveIsWrite) {
+    for (const k of Object.keys(reqHeaders)) {
+      if (String(k).toLowerCase() === 'content-length') delete reqHeaders[k];
+    }
+    reqHeaders['content-length'] = String(bodyLen);
   }
 
   const attemptForward = (attempt) => {
     let responseReceived = false;
+    let trackedSocket = null;
     const proxyReq = http.request(
       {
         hostname: upstreamHost,
         port: upstreamPort,
         path: upstreamPath,
-        method,
+        method: upperMethod,
         headers: reqHeaders,
         agent,
       },
@@ -111,18 +131,27 @@ export function forwardBufferedPostgrestRequest({
         }
         proxyRes.pipe(res);
 
-        if (isWriteRequest && !isInternalSync && statusCode >= 200 && statusCode < 300 && typeof onWriteCommitted === 'function') {
+        if (effectiveIsWrite && !isInternalSync && statusCode >= 200 && statusCode < 300 && typeof onWriteCommitted === 'function') {
           proxyRes.on('end', () => {
-            Promise.resolve(onWriteCommitted({ method, path: upstreamPath, statusCode })).catch(() => null);
+            Promise.resolve(onWriteCommitted({ method: upperMethod, path: upstreamPath, statusCode })).catch(() => null);
           });
         }
       },
     );
 
+    proxyReq.on('socket', (sock) => {
+      trackedSocket = sock;
+    });
+
     proxyReq.on('error', (err) => {
-      if (!responseReceived && !res.headersSent && attempt < maxRetries && isRetryableUpstreamSocketError(err)) {
+      const bytesWritten = Math.max(
+        Number(proxyReq.socket?.bytesWritten || 0),
+        Number(trackedSocket?.bytesWritten || 0),
+      );
+      const canRetrySafe = !effectiveIsWrite || bytesWritten === 0;
+      if (!responseReceived && !res.headersSent && attempt < maxRetries && canRetrySafe && isRetryableUpstreamSocketError(err)) {
         if (typeof onRetry === 'function') {
-          try { onRetry({ attempt: attempt + 1, error: err, method, path: upstreamPath }); } catch {}
+          try { onRetry({ attempt: attempt + 1, error: err, method: upperMethod, path: upstreamPath, bytesWritten }); } catch {}
         }
         attemptForward(attempt + 1);
         return;
@@ -135,8 +164,8 @@ export function forwardBufferedPostgrestRequest({
       }
     });
 
-    if (bodyBuffer && bodyBuffer.length > 0) {
-      proxyReq.end(bodyBuffer);
+    if (bodyLen > 0) {
+      proxyReq.end(safeBodyBuffer);
     } else {
       proxyReq.end();
     }
@@ -521,10 +550,12 @@ export function createPostgrestProxyServer({
     const isWriteRequest = WRITE_METHODS.has(upperMethod);
     const upstreamPath = rewriteSupabaseRestPath(reqUrl);
     const headers = { ...req.headers, host: `${upstreamHost}:${upstreamPort}` };
-    // Strip cloud Supabase JWT / internal headers before forwarding to PostgREST
+    // Strip cloud Supabase JWT / internal / hop-by-hop headers before forwarding to PostgREST
     delete headers['authorization'];
     delete headers['apikey'];
     delete headers['x-sumi-sync-internal'];
+    delete headers['connection'];
+    delete headers['transfer-encoding'];
 
     let bodyBuffer;
     try {

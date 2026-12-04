@@ -2077,9 +2077,19 @@ export function resolveTargetPgCandidates(target = 'legacy', {
   }
 
   if (normTarget === 'tuf') {
+    const isApplyActive = apply !== undefined
+      ? Boolean(apply)
+      : (Array.isArray(argv) && argv.includes('--apply') && !argv.includes('--dry-run'));
+    const nodeRole = cleanEnvStr(env.NODE_ROLE).toLowerCase();
+    const explicitTufUrl = cleanEnvStr(env.LOCAL_TUF_PG_URL);
+    if (isApplyActive && nodeRole === 'legacy' && !explicitTufUrl) {
+      throw new Error(
+        'Refusing to apply --target tuf on NODE_ROLE=legacy without LOCAL_TUF_PG_URL or explicit --pg-url (would target Legacy localhost 127.0.0.1:5432 instead of TUF)!',
+      );
+    }
     const dbUrl = cleanEnvStr(env.DATABASE_URL);
     const raw =
-      cleanEnvStr(env.LOCAL_TUF_PG_URL) ||
+      explicitTufUrl ||
       cleanEnvStr(env.LOCAL_PG_URL) ||
       (dbUrl && !/supabase\.(co|com)/i.test(dbUrl) ? dbUrl : '') ||
       'postgresql://postgres@127.0.0.1:5432/sumi';

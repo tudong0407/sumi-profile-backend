@@ -97,34 +97,61 @@ export async function adjustUserLinhThachAtomic(userId, delta, options = {}) {
 
   // Fallback for minimal mock Supabase clients without `.rpc()` or unmigrated nodes missing RPC
   return runFallbackSerial(`lt:${cleanId}`, async () => {
-    const { data: userRow, error: readErr } = await client
-      .from('users')
-      .select('linh_thach')
-      .eq('user_id', cleanId)
-      .maybeSingle();
+    const MAX_CAS_ATTEMPTS = 4; // 1 initial + up to 3 CAS retries
+    for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt += 1) {
+      const { data: userRow, error: readErr } = await client
+        .from('users')
+        .select('linh_thach')
+        .eq('user_id', cleanId)
+        .maybeSingle();
 
-    if (readErr) {
-      return { ok: false, newBalance: null, error: readErr.message || 'READ_ERROR' };
-    }
-    if (!userRow) {
-      return { ok: false, newBalance: null, error: 'USER_NOT_FOUND' };
-    }
+      if (readErr) {
+        return { ok: false, newBalance: null, error: readErr.message || 'READ_ERROR' };
+      }
+      if (!userRow) {
+        return { ok: false, newBalance: null, error: 'USER_NOT_FOUND' };
+      }
 
-    const cur = Number(userRow.linh_thach || 0);
-    const next = cur + safeDelta;
-    if (safeDelta < 0 && next < 0) {
-      return { ok: false, newBalance: cur, error: 'INSUFFICIENT_LT' };
-    }
+      const rawCur = userRow.linh_thach;
+      const cur = Number(rawCur || 0);
+      const next = cur + safeDelta;
+      if (safeDelta < 0 && next < 0) {
+        return { ok: false, newBalance: cur, error: 'INSUFFICIENT_LT' };
+      }
 
-    const { error: updErr } = await client
-      .from('users')
-      .update({ linh_thach: next, updated_at: new Date().toISOString() })
-      .eq('user_id', cleanId);
+      let updQuery = client
+        .from('users')
+        .update({ linh_thach: next, updated_at: new Date().toISOString() })
+        .eq('user_id', cleanId);
 
-    if (updErr) {
-      return { ok: false, newBalance: null, error: updErr.message || 'UPDATE_ERROR' };
+      let usedCas = false;
+      if (rawCur === null || rawCur === undefined) {
+        if (updQuery && typeof updQuery.is === 'function') {
+          updQuery = updQuery.is('linh_thach', null);
+          usedCas = true;
+        }
+      } else if (updQuery && typeof updQuery.eq === 'function') {
+        updQuery = updQuery.eq('linh_thach', cur);
+        usedCas = true;
+      }
+      let usedSelect = false;
+      if (updQuery && typeof updQuery.select === 'function') {
+        updQuery = updQuery.select('linh_thach');
+        usedSelect = true;
+      }
+
+      const updRes = await updQuery;
+      const updErr = updRes?.error || null;
+      if (updErr) {
+        return { ok: false, newBalance: null, error: updErr.message || 'UPDATE_ERROR' };
+      }
+      if (usedCas && usedSelect && Array.isArray(updRes?.data) && updRes.data.length === 0) {
+        if (attempt < MAX_CAS_ATTEMPTS - 1) continue;
+        return { ok: false, newBalance: null, error: 'CONCURRENT_BALANCE_MODIFICATION' };
+      }
+      return { ok: true, newBalance: next, error: null };
     }
-    return { ok: true, newBalance: next, error: null };
+    return { ok: false, newBalance: null, error: 'CONCURRENT_BALANCE_MODIFICATION' };
   });
 }
 
@@ -197,6 +224,9 @@ export async function adjustInventoryQtyAtomic(userId, itemId, category = 'consu
     }
     if (safeDelta > 0 && safeMaxStack !== null && nextQty > safeMaxStack) {
       return { ok: false, newQty: curQty, error: 'EXCEEDS_MAX_STACK' };
+    }
+    if (nextQty > INT32_MAX) {
+      return { ok: false, newQty: curQty, error: 'INT32_OVERFLOW' };
     }
 
     if (existing) {

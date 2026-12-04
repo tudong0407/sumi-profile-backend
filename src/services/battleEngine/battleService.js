@@ -90,12 +90,58 @@ function resolveBattleWinnerIsAttacker(attacker, defender, opts = {}) {
   if (attacker.currentHp > 0 && defender.currentHp <= 0) return true;
   if (defender.currentHp > 0 && attacker.currentHp <= 0) return false;
   if (attacker.currentHp <= 0 && defender.currentHp <= 0) return false;
+  if (opts?.defenderWinsOnTimeout === true) return false;
   const atkGenRank = hasGenesisActiveUnit([attacker], opts) ? getTierRank(attacker) : 0;
   const defGenRank = hasGenesisActiveUnit([defender], opts) ? getTierRank(defender) : 0;
   if (atkGenRank !== defGenRank) return atkGenRank > defGenRank;
   const atkPct = attacker.currentHp / Math.max(1, attacker.maxHp || 1);
   const defPct = defender.currentHp / Math.max(1, defender.maxHp || 1);
   return atkPct >= defPct;
+}
+
+function applyUnitSynergyPreBattle(units = []) {
+  for (const u of units) {
+    if (!u) continue;
+    const synDefPierce = Number(u.synergyBonuses?.defPiercePct || 0);
+    if (!u._synergyDefPierceApplied && synDefPierce > 0) {
+      u.setBonus = {
+        ...(u.setBonus || { active: false, statBonusPct: 0, defPiercePct: 0, bonusStartingLinhMach: 0 }),
+        defPiercePct: Math.min(85, Number(u.setBonus?.defPiercePct || 0) + synDefPierce),
+      };
+      u._synergyDefPierceApplied = true;
+    }
+  }
+}
+
+function applyUnitSynergyGenesisBonus(units = []) {
+  for (const u of units) {
+    if (!u) continue;
+    const haxBonusPct = Number(u.synergyBonuses?.haxBonusPct || 0);
+    if (haxBonusPct > 0 && u.state?.genesis && !u.state.genesis._synergyHaxBonusApplied) {
+      u.state.genesis.haxProcBonus = Number(u.state.genesis.haxProcBonus || 0) + (haxBonusPct / 100);
+      u.state.genesis._synergyHaxBonusApplied = true;
+    }
+  }
+}
+
+function applyUnitSynergyStartShields(units = [], { fastMode = false } = {}) {
+  const events = [];
+  for (const u of units) {
+    if (!u) continue;
+    const startShieldPct = Number(u.synergyBonuses?.startShieldPct || 0);
+    if (startShieldPct > 0 && !(u.state?.antiShieldTurns > 0)) {
+      const bonusShield = Math.max(1, Math.round((u.maxHp || u.initialMaxHp || 0) * (startShieldPct / 100)));
+      u.shield = Number(u.shield || 0) + bonusShield;
+      if (!fastMode) {
+        const label = u.synergyBonuses?.label || 'Cộng Hưởng Chủng Tộc';
+        events.push({
+          actor: u.id,
+          skill: `[${label}] Nhận +${bonusShield.toLocaleString('vi-VN')} Khiên (${startShieldPct}% HP)`,
+        });
+      }
+    }
+  }
+  return events;
 }
 import {
   tickUltimateTurn,
@@ -1575,7 +1621,9 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
 
   const isFreePve = safeOptions.mode === 'pve_free' || defenderUserOrId === 'pve_free' || !defenderUserOrId;
   const mode = safeOptions.mode || (isFreePve ? 'pve_free' : 'pvp');
-  const rng = createRng(safeOptions.seed, safeOptions.useStrongRng === true || mode === 'bet_arena');
+  const rng = typeof safeOptions.rng === 'function'
+    ? safeOptions.rng
+    : createRng(safeOptions.seed, safeOptions.useStrongRng === true || mode === 'bet_arena');
 
   // Stage 1 Parallel Preload: activePetRow, busyExplorationAssets, discontentState & profiles cho cả 2 phía!
   const rawAttackerId = typeof attackerUserOrId === 'string'
@@ -1764,12 +1812,18 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
     defender: defender.maxHp,
   };
   const gCtxOpts = { mode, dungeonRules: Boolean(safeOptions.dungeonRules) };
+  if (attacker.state) attacker.state._totalDmgDealt = 0;
+  if (defender.state) defender.state._totalDmgDealt = 0;
+
+  applyUnitSynergyPreBattle([attacker, defender]);
   initGenesisBattleState([attacker], [defender], gCtxOpts);
+  applyUnitSynergyGenesisBonus([attacker, defender]);
 
   const turns = [];
   const legacyStartEvents = triggerBattleStart(attacker, defender, rng, gCtxOpts) || [];
   const genesisStartEvents = triggerGenesisBattleStart([attacker], [defender], rng, gCtxOpts) || [];
-  const battleStartEvents = [...genesisStartEvents, ...legacyStartEvents];
+  const synergyStartEvents = applyUnitSynergyStartShields([attacker, defender], { fastMode: false });
+  const battleStartEvents = [...genesisStartEvents, ...legacyStartEvents, ...synergyStartEvents];
   const domainState = initDomainBattleState(attacker, defender);
   const domainEvents = [];
 
@@ -2170,7 +2224,10 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
     turnSnapshots[turnSnapshots.length - 1].isFinal = true;
   }
 
-  const attackerWon = resolveBattleWinnerIsAttacker(attacker, defender, gCtxOpts);
+  const attackerWon = resolveBattleWinnerIsAttacker(attacker, defender, {
+    ...gCtxOpts,
+    defenderWinsOnTimeout: Boolean(safeOptions.defenderWinsOnTimeout),
+  });
   const winnerCombatant = attackerWon ? attacker : defender;
   const loserCombatant = attackerWon ? defender : attacker;
   const winner = { id: winnerCombatant.id, name: winnerCombatant.name, pet: winnerCombatant.petName };
@@ -2502,9 +2559,12 @@ export function simulateBattleFast(attacker, defender, options = {}) {
   if (attacker.state) attacker.state._totalDmgDealt = 0;
   if (defender.state) defender.state._totalDmgDealt = 0;
 
+  applyUnitSynergyPreBattle([attacker, defender]);
   initGenesisBattleState([attacker], [defender], gFastOpts);
+  applyUnitSynergyGenesisBonus([attacker, defender]);
   triggerBattleStart(attacker, defender, rng, gFastOpts);
   triggerGenesisBattleStart([attacker], [defender], rng, gFastOpts);
+  applyUnitSynergyStartShields([attacker, defender], { fastMode: true });
   const domainState = initDomainBattleState(attacker, defender);
 
   const atkHasSpeedPriority = hasPet(attacker, 'loi_dinh_kim_ho') || hasHax(attacker, 'lôi quang tốc') || Boolean(V13_PET_HAX[attacker.petType]?.firstStrike);
@@ -2747,7 +2807,10 @@ export function simulateBattleFast(attacker, defender, options = {}) {
     || Math.max(0, Number(attacker.maxHp || 0) - Math.max(0, Number(attacker.currentHp || 0)));
 
   return {
-    attackerWon: resolveBattleWinnerIsAttacker(attacker, defender, gFastOpts),
+    attackerWon: resolveBattleWinnerIsAttacker(attacker, defender, {
+      ...gFastOpts,
+      defenderWinsOnTimeout: Boolean(options.defenderWinsOnTimeout),
+    }),
     turnCount: turnNumber,
     attackerHp: attacker.currentHp,
     defenderHp: defender.currentHp,
