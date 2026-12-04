@@ -6,18 +6,26 @@
 
 import crypto from 'node:crypto';
 import { supabase } from '../config/supabase.js';
-import { sanitizeUserId } from './profileService.js';
+import { sanitizeUserId, computeRoleBuffTotalsFromList } from './profileService.js';
+import { computeMarriageBuffs } from './marryService.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
 import { computePlotSnapshot } from './farmService.js';
-import { ALCHEMY_RECIPE_BY_ID, ALCHEMY_DM_WARN_MINUTES } from '../data/v161AlchemyCatalog.js';
+import {
+  ALCHEMY_RECIPE_BY_ID,
+  ALCHEMY_DM_WARN_MINUTES,
+  ALCHEMY_SLOT2_FREE_LEVEL,
+} from '../data/v161AlchemyCatalog.js';
 import { V14_EXPLORER_MAP_BY_ID } from '../data/v14ExpansionCatalog.js';
-import { DOMAIN_TO_PET_ELEMENTS } from './battleEngine/setBonusEngine.js';
+import { DOMAIN_TO_PET_ELEMENTS, evaluateSetBonus } from './battleEngine/setBonusEngine.js';
+import { computeBondTierState, computeBondBuffsForTier } from '../data/v18PetBondCatalog.js';
 import {
   getCurrentQuanliSeason,
   getQuanliWeekKey,
+  getQuanliVnDateKey,
   getWeeklyHotTrend,
   V20_SHOPS,
   V20_SHOP_BY_ID,
+  V20_SEASON_BY_ID,
   MAINTENANCE_DECAY_PCT_PER_DAY,
   computeShopEconomyMetrics,
   getActivePetShopIncomeMult,
@@ -26,6 +34,8 @@ import {
 import {
   simulateShopWindowDeterministic,
   summarizeGuestbookProgress,
+  resolveEffectiveDiscontent,
+  isActivePetFrozenFromDiscontent,
 } from './quanliService.js';
 import {
   PET_CATALOG,
@@ -39,16 +49,30 @@ import {
   DIVINE_REALM_CATALOG,
   DIVINE_REALM_BY_ID,
   AVATAR_FRAMES,
+  AVATAR_FRAME_BY_ID,
   GACHA_ROLE_CATALOG,
   ENCHANT_GRADE_ORDER,
   normalizeEnchantGrade,
+  getEnchantMultiplier,
+  V20_WEAPON_EVOLUTIONS,
+  ALL_PET_EVOLUTIONS,
+  FUYUMI_SUPREME_EVOLUTION,
+  ALL_V20_HON_NGUYEN_BY_PET,
 } from '../data/catalog.js';
 
 const VN_OFFSET_MS = 7 * 3600000;
 const HOUR_MS = 3600000;
 const DAY_MS = 86400000;
+const GRACE_WITHDRAW_MS = 10 * 60 * 1000;
 const EDGE_AUTH_MAX_SKEW_MS = 120_000;
 const GRADE_ORDER = ENCHANT_GRADE_ORDER;
+const LEGACY_GRANTED_FRAMES = new Set([
+  'frame_royal_legacy',
+  'jade_lotus',
+  'amethyst_celestial',
+  'crimson_phoenix',
+  'frost_crystal',
+]);
 const RARITY_ORDER = {
   common: 1,
   rare: 2,
@@ -156,19 +180,34 @@ function pickHigherGrade(curGrade, nextGrade) {
   return GRADE_ORDER.indexOf(nextNorm) > GRADE_ORDER.indexOf(curNorm) ? nextNorm : curNorm;
 }
 
+function sanitizeDiscordText(raw) {
+  return String(raw || '')
+    .replace(/<a?:[a-zA-Z0-9_]+:\d+>/g, '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\*([^*]+)\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/[*`]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /**
  * Compute live `/quanli` season, week key, weekly hot trend & strictly future Monday countdown.
  */
 export function getQuanliLiveMeta(nowInput = new Date()) {
-  const now = nowInput instanceof Date ? nowInput : new Date(nowInput);
+  const parsed = nowInput instanceof Date ? nowInput : new Date(nowInput ?? Date.now());
+  const now = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
   const weekKey = getQuanliWeekKey(now);
-  let seasonOverride = 'auto';
+  let rawOverride = 'auto';
   try {
-    seasonOverride = getRuntimeConfig('shop_street')?.seasonOverride || 'auto';
+    rawOverride = getRuntimeConfig('shop_street')?.seasonOverride || 'auto';
   } catch {
-    seasonOverride = 'auto';
+    rawOverride = 'auto';
   }
-  const season = getCurrentQuanliSeason(now, seasonOverride);
+  const seasonOverride = (rawOverride && rawOverride !== 'auto' && V20_SEASON_BY_ID[rawOverride])
+    ? rawOverride
+    : null;
+  const season = getCurrentQuanliSeason(now, seasonOverride || 'auto');
   const trend = getWeeklyHotTrend(now);
 
   const [y, m, d] = weekKey.split('-').map(Number);
@@ -183,6 +222,7 @@ export function getQuanliLiveMeta(nowInput = new Date()) {
     season_override: seasonOverride,
     season: { ...season },
     weekly_hot_trend: { ...trend },
+    weekly_trend: { ...trend },
     next_monday_ms,
     next_monday_iso: new Date(next_monday_ms).toISOString(),
     countdown_ms,
@@ -199,16 +239,16 @@ export function verifyWikiEdgeAuthHeaders(headers, secret, nowMs = Date.now()) {
   }
 
   const userId = readHeaderCaseInsensitive(headers, 'x-sumi-wiki-user-id');
-  if (!/^\d{15,22}$/.test(userId)) {
+  if (!/^\d{17,20}$/.test(userId)) {
     return { ok: false, error: 'INVALID_USER_ID' };
   }
 
   const rawTs = readHeaderCaseInsensitive(headers, 'x-sumi-wiki-auth-ts');
-  if (!/^\d+$/.test(rawTs)) {
+  if (!/^\d{1,16}$/.test(rawTs)) {
     return { ok: false, error: 'INVALID_AUTH_TS' };
   }
   const ts = Number(rawTs);
-  if (!Number.isFinite(ts) || Math.abs(nowMs - ts) > EDGE_AUTH_MAX_SKEW_MS) {
+  if (!Number.isSafeInteger(ts) || Math.abs(nowMs - ts) > EDGE_AUTH_MAX_SKEW_MS) {
     return { ok: false, error: 'EXPIRED_AUTH_TS' };
   }
 
@@ -244,8 +284,38 @@ export function verifyWikiEdgeAuthHeaders(headers, secret, nowMs = Date.now()) {
 
 function buildFarmSection(farmRows = [], user, now) {
   const nowMs = now.getTime();
+  let careSpeedupMin = 30;
+  try {
+    careSpeedupMin = Number(getRuntimeConfig('farm_bond')?.careSpeedupMin ?? 30);
+  } catch {
+    careSpeedupMin = 30;
+  }
+  const careSpeedupMs = careSpeedupMin * 60000;
+
   const plots = (farmRows || []).map((row) => {
     const snap = computePlotSnapshot(row, now);
+    const seed = snap.seed || null;
+    const isEmpty = !row.seed_id || snap.computed_status === 'empty' || !seed;
+    const plantedMs = row.planted_at ? new Date(row.planted_at).getTime() : NaN;
+    const lastCaredMs = (row.last_cared_at || row.planted_at)
+      ? new Date(row.last_cared_at || row.planted_at).getTime()
+      : NaN;
+
+    let matureAtIso = snap.mature_at_iso || null;
+    if (!isEmpty && !matureAtIso && Number.isFinite(plantedMs)) {
+      const matureMs = Math.max(
+        plantedMs,
+        plantedMs + Number(seed.growth_hours || 0) * HOUR_MS - Math.max(0, Number(row.care_count || 0)) * careSpeedupMs,
+      );
+      matureAtIso = new Date(matureMs).toISOString();
+    }
+    const wiltDeadlineIso = !isEmpty && Number.isFinite(lastCaredMs)
+      ? new Date(lastCaredMs + Number(seed.wilt_hours || 0) * HOUR_MS).toISOString()
+      : null;
+    const careDueIso = !isEmpty && Number.isFinite(lastCaredMs)
+      ? new Date(lastCaredMs + Number(seed.care_interval_hours || 0) * HOUR_MS).toISOString()
+      : null;
+
     return {
       slot_index: Number(snap.slot_index || 0),
       plot_type: snap.plot_type || 'linh_dien',
@@ -254,12 +324,16 @@ function buildFarmSection(farmRows = [], user, now) {
       computed_status: snap.computed_status || 'empty',
       needs_care: Boolean(snap.needs_care),
       seed_id: snap.seed_id || null,
-      seed_name: snap.seed?.name || null,
+      seed_name: seed?.name || null,
       planted_at: snap.planted_at || null,
       last_cared_at: snap.last_cared_at || null,
       care_count: Number(snap.care_count || 0),
-      mature_at_iso: snap.mature_at_iso || null,
-      summary: snap.summary || '',
+      reward_lt: isEmpty ? 0 : Number(seed.reward_lt || 0),
+      reward_essence: isEmpty ? 0 : Number(seed.reward_essence || 0),
+      mature_at_iso: matureAtIso,
+      wilt_deadline_iso: wiltDeadlineIso,
+      care_due_iso: careDueIso,
+      summary: sanitizeDiscordText(snap.summary || ''),
     };
   });
 
@@ -272,17 +346,30 @@ function buildFarmSection(farmRows = [], user, now) {
     empty: plots.filter((p) => p.computed_status === 'empty').length,
   };
 
+  const farmAutoUntil = user?.farm_auto_until || user?.auto_farm_until || null;
+  const farmAutoMs = farmAutoUntil ? new Date(farmAutoUntil).getTime() : NaN;
+  const autoFarmActive = Boolean(Number.isFinite(farmAutoMs) && farmAutoMs > nowMs);
+
   return {
-    auto_farm_until: user?.auto_farm_until || null,
-    auto_farm_active: Boolean(user?.auto_farm_until && new Date(user.auto_farm_until).getTime() > nowMs),
+    farm_auto_until: farmAutoUntil,
+    auto_farm_until: farmAutoUntil,
+    auto_farm_active: autoFarmActive,
     summary,
     plots,
   };
 }
 
-function buildAlchemySection(alcProfile, furnaceRows = [], now) {
+function buildAlchemySection(alcProfile, furnaceRows = [], user, now) {
   const nowMs = now.getTime();
-  const warnWindowMs = (ALCHEMY_DM_WARN_MINUTES + 5) * 60_000;
+  const warnWindowMs = ALCHEMY_DM_WARN_MINUTES * 60_000;
+  const todayKey = getQuanliVnDateKey(now);
+  let slot2FreeLevel = ALCHEMY_SLOT2_FREE_LEVEL;
+  try {
+    slot2FreeLevel = Number(getRuntimeConfig('alchemy')?.slot2FreeLevel ?? ALCHEMY_SLOT2_FREE_LEVEL);
+  } catch {
+    slot2FreeLevel = ALCHEMY_SLOT2_FREE_LEVEL;
+  }
+
   const sorted = [...(furnaceRows || [])].sort(
     (a, b) => Number(a.slot_index ?? a.furnace_slot ?? 0) - Number(b.slot_index ?? b.furnace_slot ?? 0),
   );
@@ -311,6 +398,9 @@ function buildAlchemySection(alcProfile, furnaceRows = [], now) {
 
     const msToReady = Number.isFinite(readyMs) ? Math.max(0, readyMs - nowMs) : null;
     const msToExplode = Number.isFinite(burnMs) ? Math.max(0, burnMs - nowMs) : null;
+    const msToRepair = computedStatus === 'exploded' && Number.isFinite(repairMs)
+      ? Math.max(0, repairMs - nowMs)
+      : null;
     const nearingExplode = Boolean(
       rawStatus === 'brewing'
       && Number.isFinite(burnMs)
@@ -328,6 +418,7 @@ function buildAlchemySection(alcProfile, furnaceRows = [], now) {
       ready_at: readyAt,
       burn_at: burnAt,
       repair_until: repairUntil,
+      ms_to_repair: msToRepair,
       protected_this_cycle: protectedThisCycle,
       ms_to_ready: msToReady,
       ms_to_explode: msToExplode,
@@ -335,17 +426,24 @@ function buildAlchemySection(alcProfile, furnaceRows = [], now) {
     };
   });
 
+  const batchesToday = alcProfile?.daily_date === todayKey
+    ? Number(alcProfile?.batches_today || 0)
+    : 0;
+  const slot2Unlocked = Boolean(alcProfile?.slot2_unlocked) || Number(user?.level || 1) >= slot2FreeLevel;
+
   return {
     furnace_level: Number(alcProfile?.furnace_level || 1),
-    slot2_unlocked: Boolean(alcProfile?.slot2_unlocked),
-    batches_today: Number(alcProfile?.batches_today || 0),
+    slot2_unlocked: slot2Unlocked,
+    batches_today: batchesToday,
     total_batches_completed: Number(alcProfile?.total_batches_completed || 0),
     furnaces,
   };
 }
 
-function buildExplorerSection(expeditions = [], now) {
+function buildExplorerSection(expeditions = [], now, pets = []) {
   const nowMs = now.getTime();
+  const petById = new Map((pets || []).map((p) => [String(p.pet_id), p]));
+
   const active_expeditions = (expeditions || []).map((exp) => {
     const startedMs = exp.started_at ? new Date(exp.started_at).getTime() : NaN;
     const endsMs = exp.ends_at ? new Date(exp.ends_at).getTime() : NaN;
@@ -358,13 +456,18 @@ function buildExplorerSection(expeditions = [], now) {
     const completed = Number.isFinite(endsMs) && nowMs >= endsMs;
     const remainingMs = Number.isFinite(endsMs) ? Math.max(0, endsMs - nowMs) : 0;
     const mapMeta = V14_EXPLORER_MAP_BY_ID[exp.map_id] || null;
+    const matchedPet = exp.pet_id != null ? petById.get(String(exp.pet_id)) : null;
+    const petMeta = exp.pet_type ? (PET_BY_TYPE[exp.pet_type] || null) : null;
 
     return {
       expedition_id: exp.expedition_id || exp.id || null,
       map_id: exp.map_id || null,
       map_name: mapMeta?.name || exp.map_id || 'Chưa rõ',
+      map_power: Number(exp.map_power ?? mapMeta?.recommended_power ?? 0),
       pet_id: exp.pet_id ?? null,
       pet_type: exp.pet_type || null,
+      pet_name: exp.pet_name || matchedPet?.pet_name || petMeta?.pet_name || exp.pet_type || null,
+      pet_power: Number(exp.pet_power ?? matchedPet?.power_score ?? petMeta?.base_power ?? 0),
       duration_hours: Number(exp.duration_hours || 0),
       started_at: exp.started_at || null,
       ends_at: exp.ends_at || null,
@@ -385,6 +488,7 @@ function buildQuanliSection({
   staffRows,
   pets,
   activePet,
+  poolMap = new Map(),
 }) {
   const nowMs = now.getTime();
   const profile = qlProfile || {};
@@ -417,7 +521,7 @@ function buildQuanliSection({
   const shops = [...(shopRows || [])]
     .sort((a, b) => Number(a.slot_index || 0) - Number(b.slot_index || 0))
     .map((s) => {
-      const shopMeta = V20_SHOP_BY_ID[s.shop_type] || V20_SHOPS[0];
+      const shopMeta = V20_SHOP_BY_ID[s.shop_type] || null;
       const staffEntries = staffByShop.get(Number(s.shop_id)) || [];
       const prevSettledMs = s.last_settled_at ? new Date(s.last_settled_at).getTime() : nowMs;
       const rawElapsedHours = Math.max(0, (nowMs - prevSettledMs) / HOUR_MS);
@@ -438,29 +542,34 @@ function buildQuanliSection({
             staffEntries,
             guestbookSummary,
             shopCfg,
-            poolMap: new Map(),
+            poolMap,
           });
 
       const capHours = Number(sim.metrics.capHours.toFixed(2));
-      const elapsedHours = Number(Math.min(capHours, rawElapsedHours).toFixed(2));
+      const elapsedHours = vacationMode ? 0 : Number(Math.min(capHours, rawElapsedHours).toFixed(2));
       const pendingBase = Number(s.pending_lt || 0);
       const deltaLt = Number(sim.delta_lt || 0);
       const projectedStoredLt = Number((pendingBase + deltaLt).toFixed(2));
       const estimatedCapLt = Math.max(1, Math.round(sim.metrics.baseDailyLt * (capHours / 24) * activePetMult));
-      const timeFillPct = capHours > 0 ? (elapsedHours / capHours) * 100 : 0;
+      const timeFillPct = vacationMode ? 0 : (capHours > 0 ? (elapsedHours / capHours) * 100 : 0);
       const ltFillPct = (projectedStoredLt / estimatedCapLt) * 100;
       const capFillPct = Number(Math.min(100, Math.max(timeFillPct, ltFillPct)).toFixed(2));
 
       const supplyTier = Number(s.supply_tier || 0);
       const supplyExpiresMs = s.supply_expires_at ? new Date(s.supply_expires_at).getTime() : NaN;
       const supplyActive = supplyTier > 0 && Number.isFinite(supplyExpiresMs) && supplyExpiresMs > nowMs;
-      const supplyExpired = Boolean(s.supply_expires_at && Number.isFinite(supplyExpiresMs) && supplyExpiresMs <= nowMs);
+      const supplyExpiredRecent = Boolean(
+        supplyTier > 0
+        && Number.isFinite(supplyExpiresMs)
+        && supplyExpiresMs <= nowMs
+        && (nowMs - supplyExpiresMs) <= 7 * DAY_MS,
+      );
 
       return {
         shop_id: Number(s.shop_id),
         slot_index: Number(s.slot_index || 1),
         shop_type: s.shop_type,
-        shop_name: shopMeta?.name || s.shop_type,
+        shop_name: shopMeta?.name || s.shop_type || 'Chưa rõ',
         eff_level: Number(s.eff_level || 1),
         rep_level: Number(s.rep_level || 1),
         cap_level: Number(s.cap_level || 1),
@@ -476,7 +585,7 @@ function buildQuanliSection({
         supply_tier: supplyTier,
         supply_expires_at: s.supply_expires_at || null,
         supply_active: supplyActive,
-        supply_expired: supplyExpired,
+        supply_expired: supplyExpiredRecent,
         staff: staffEntries.map((st) => ({
           slot_pos: Number(st.slot_pos || 1),
           pet_id: Number(st.pet_id),
@@ -488,11 +597,20 @@ function buildQuanliSection({
       };
     });
 
+  const lastDepMs = activePet?.last_deposit_at ? new Date(activePet.last_deposit_at).getTime() : NaN;
+  const inGraceWindow = Number.isFinite(lastDepMs) && lastDepMs <= nowMs && (nowMs - lastDepMs) <= GRACE_WITHDRAW_MS;
+  const rawGraceLt = Math.max(0, Number(activePet?.grace_free_lt || 0));
+  const effectiveGraceLt = inGraceWindow ? Math.min(rawGraceLt, Number(activePet?.wallet_lt || 0)) : 0;
+  const graceExpiresAt = inGraceWindow && effectiveGraceLt > 0
+    ? new Date(lastDepMs + GRACE_WITHDRAW_MS).toISOString()
+    : null;
+
   return {
     shops,
     pet_wallet_lt: Number(activePet?.wallet_lt || 0),
     locked_pet_wallet_lt: Number(profile.locked_pet_wallet_lt || 0),
-    grace_free_lt: Number(activePet?.grace_free_lt || 0),
+    grace_free_lt: effectiveGraceLt,
+    grace_expires_at: graceExpiresAt,
     vacation_mode: vacationMode,
     merchant_score: Number(profile.merchant_score || 0),
     guestbook_summary: guestbookSummary,
@@ -500,7 +618,7 @@ function buildQuanliSection({
   };
 }
 
-function buildAlerts({ farm, alchemy, explorer, quanli, pets }) {
+function buildAlerts({ farm, alchemy, explorer, quanli, activePet, effectiveDiscontent = 0, discontentFrozen = false }) {
   const alerts = [];
 
   for (const p of farm.plots || []) {
@@ -606,22 +724,19 @@ function buildAlerts({ farm, alchemy, explorer, quanli, pets }) {
     }
   }
 
-  for (const pet of pets || []) {
-    const disc = Number(pet.discontent || 0);
-    if (disc >= 70) {
-      alerts.push({
-        level: disc >= 90 ? 'danger' : 'warn',
-        system: 'pet',
-        title: `${pet.pet_name || pet.pet_type} đang khó chịu (${disc}%)`,
-        detail: `Độ khó chịu đạt ${disc}%, hãy nạp Ví Tiêu Vặt hoặc tương tác tại /pet & /quanli.`,
-      });
-    }
+  if (activePet && !discontentFrozen && effectiveDiscontent >= 70) {
+    alerts.push({
+      level: effectiveDiscontent >= 90 ? 'danger' : 'warn',
+      system: 'pet',
+      title: `${activePet.pet_name || activePet.pet_type} đang khó chịu (${effectiveDiscontent}%)`,
+      detail: `Độ khó chịu đạt ${effectiveDiscontent}%, hãy nạp Ví Tiêu Vặt hoặc tương tác tại /pet & /quanli.`,
+    });
   }
 
   return alerts;
 }
 
-function buildCodexSection({ petRows, itemRows, domainRows, frameRows, roleRows, now }) {
+function buildCodexSection({ user, petRows, itemRows, domainRows, frameRows, roleRows, inventoryRows, now }) {
   const nowMs = now.getTime();
   const petsOwnedMap = {};
   for (const p of petRows || []) {
@@ -642,10 +757,11 @@ function buildCodexSection({ petRows, itemRows, domainRows, frameRows, roleRows,
     const key = String(it.item_id || '').trim();
     if (!key) continue;
     const prev = equipOwnedMap[key];
+    const qty = Math.max(1, Number(it.quantity ?? 1));
     equipOwnedMap[key] = {
       owned: true,
+      quantity: (prev?.quantity || 0) + qty,
       is_evolved: Boolean(prev?.is_evolved || it.is_evolved),
-      max_level: Math.max(prev?.max_level || 0, Number(it.level || 1)),
       best_grade: pickHigherGrade(prev?.best_grade, it.enchant_grade || 'D'),
     };
   }
@@ -661,9 +777,32 @@ function buildCodexSection({ petRows, itemRows, domainRows, frameRows, roleRows,
   }
 
   const frameSet = new Set();
+  if (user) {
+    frameSet.add('default');
+    const equippedFrameId = String(user.avatar_frame || '').trim();
+    if (equippedFrameId && (AVATAR_FRAME_BY_ID[equippedFrameId] || equippedFrameId === 'celestial_fox_gold')) {
+      frameSet.add(equippedFrameId);
+    }
+  }
   for (const f of frameRows || []) {
     const fid = String(f.frame_id || '').trim();
     if (fid) frameSet.add(fid);
+  }
+  let hasLegacyToken = false;
+  for (const inv of inventoryRows || []) {
+    if (Number(inv?.quantity || 0) <= 0) continue;
+    const itemId = String(inv.item_id || '').trim();
+    if (!itemId) continue;
+    if (itemId === 'frame_unlock_token') {
+      hasLegacyToken = true;
+    } else if (itemId.startsWith('frame_')) {
+      const stripped = itemId.slice(6);
+      if (AVATAR_FRAME_BY_ID[itemId]) frameSet.add(itemId);
+      else if (AVATAR_FRAME_BY_ID[stripped]) frameSet.add(stripped);
+    }
+  }
+  if (hasLegacyToken) {
+    for (const lf of LEGACY_GRANTED_FRAMES) frameSet.add(lf);
   }
   const frames = [...frameSet];
 
@@ -718,27 +857,36 @@ function buildCodexSection({ petRows, itemRows, domainRows, frameRows, roleRows,
   };
 }
 
-function scoreElementFit(entityElement, counterSet, avoidSet) {
-  if (!entityElement) return 0;
-  if (counterSet.has(entityElement)) return 1000;
-  if (avoidSet.has(entityElement)) return -400;
-  return 100;
+function getElementFitMultiplier(entityElement, counterSet, avoidSet) {
+  if (!entityElement) return 1.0;
+  if (counterSet.has(entityElement)) return 1.25;
+  if (avoidSet.has(entityElement)) return 0.70;
+  return 1.0;
 }
 
-function scoreDomainFit(domainCatalogEntry, counterSet, avoidSet) {
+function getDomainFitMultiplier(domainCatalogEntry, counterSet, avoidSet) {
   const mapped = DOMAIN_TO_PET_ELEMENTS[String(domainCatalogEntry?.element || '').trim()] || [];
-  let best = 0;
-  for (const el of mapped) {
-    if (counterSet.has(el)) best = Math.max(best, 1000);
-    else if (avoidSet.has(el)) best = Math.min(best, -300);
-  }
-  return best;
+  if (mapped.some((el) => counterSet.has(el))) return 1.25;
+  if (mapped.length > 0 && mapped.every((el) => avoidSet.has(el))) return 0.70;
+  return 1.0;
 }
 
 function buildTowerAdvisor({ petRows, itemRows, domainRows }) {
   const enrichedPets = (petRows || []).map((p) => {
     const meta = PET_BY_TYPE[p.pet_type] || {};
-    const rk = p.is_hon_nguyen ? 'hon_nguyen' : (p.is_evolved ? 'evolved_supreme' : (p.rarity_key || meta.rarity_key || 'common'));
+    const isHn = Boolean(p.is_hon_nguyen || p.hon_nguyen_at);
+    const isEvo = Boolean(p.is_evolved);
+    const isUnique = Boolean(p.is_unique ?? meta.is_unique);
+    const isFuyumi = p.pet_type === 'cuu_vi_hong_ho' || Boolean(meta.is_exclusive_fuyumi);
+    const rk = isHn
+      ? 'hon_nguyen'
+      : (isFuyumi || meta.rarity_key === 'supreme')
+        ? 'supreme'
+        : isEvo
+          ? 'evolved_supreme'
+          : isUnique
+            ? 'unique_supreme'
+            : (meta.rarity_key || p.rarity_key || 'common');
     return {
       pet_id: p.pet_id,
       pet_type: p.pet_type,
@@ -747,23 +895,33 @@ function buildTowerAdvisor({ petRows, itemRows, domainRows }) {
       rarity_key: rk,
       level: Number(p.level || 1),
       star: Number(p.star || 1),
+      enchant_grade: normalizeEnchantGrade(p.enchant_grade || 'D'),
       power_score: Number(p.power_score || meta.base_power || 0),
-      is_evolved: Boolean(p.is_evolved),
-      is_hon_nguyen: Boolean(p.is_hon_nguyen),
+      is_unique: isUnique,
+      is_evolved: isEvo,
+      is_hon_nguyen: isHn,
     };
   });
 
   const enrichedItems = (itemRows || []).map((row) => {
     const meta = EQUIPMENT_BY_ID[row.item_id] || {};
     const grade = normalizeEnchantGrade(row.enchant_grade || 'D');
+    const isEvolved = Boolean(row.is_evolved);
+    const evoDef = isEvolved ? (V20_WEAPON_EVOLUTIONS[row.item_id] || null) : null;
+    const isUnique = Boolean(meta.is_unique);
+    const rk = evoDef
+      ? 'evolved_supreme'
+      : isUnique
+        ? 'unique_supreme'
+        : (meta.rarity_key || 'common');
     return {
       item_id: row.item_id,
-      item_name: meta.item_name || row.item_id,
-      item_type: row.slot || meta.item_type || 'weapon',
+      item_name: evoDef?.evolved_name || meta.item_name || row.item_id,
+      item_type: meta.item_type || row.slot || 'weapon',
       element: meta.element || 'Kim',
-      rarity_key: meta.rarity_key || 'common',
-      is_unique: Boolean(meta.is_unique),
-      is_evolved: Boolean(row.is_evolved),
+      rarity_key: rk,
+      is_unique: isUnique,
+      is_evolved: isEvolved,
       enchant_grade: grade,
       grade_rank: GRADE_ORDER.indexOf(grade),
     };
@@ -773,23 +931,30 @@ function buildTowerAdvisor({ petRows, itemRows, domainRows }) {
     const id = row.entity_id || row.domain_id;
     const kind = row.entity_kind || (DOMAIN_BY_ID[id] ? 'domain' : DIVINE_SENSE_BY_ID[id] ? 'sense' : 'realm');
     const meta = kind === 'domain' ? DOMAIN_BY_ID[id] : kind === 'sense' ? DIVINE_SENSE_BY_ID[id] : DIVINE_REALM_BY_ID[id];
+    const isUnique = Boolean(meta?.is_unique);
     return {
       entity_id: id,
       entity_kind: kind,
       name: meta?.name || id,
       element: meta?.element || '',
-      rarity_key: meta?.rarity_key || 'common',
-      is_unique: Boolean(meta?.is_unique),
+      rarity_key: isUnique ? 'unique_supreme' : (meta?.rarity_key || 'common'),
+      is_unique: isUnique,
     };
   });
 
   const pickBestPet = (counterSet, avoidSet) => {
     if (enrichedPets.length === 0) return null;
     const scored = enrichedPets.map((p) => {
-      const elScore = scoreElementFit(p.element, counterSet, avoidSet) * 10000;
-      const tierScore = (RARITY_ORDER[p.rarity_key] || 1) * 100000;
-      const power = p.power_score;
-      return { pet: p, score: elScore + tierScore + power };
+      const tierRank = RARITY_ORDER[p.rarity_key] || 1;
+      const gradeMult = getEnchantMultiplier(p.enchant_grade);
+      const baseScore = (
+        tierRank * 100_000
+        + p.level * 1_000
+        + p.star * 500
+        + p.power_score
+      ) * gradeMult;
+      const elMult = getElementFitMultiplier(p.element, counterSet, avoidSet);
+      return { pet: p, score: baseScore * elMult };
     });
     scored.sort((a, b) => b.score - a.score);
     return scored[0].pet;
@@ -799,12 +964,15 @@ function buildTowerAdvisor({ petRows, itemRows, domainRows }) {
     const pool = enrichedItems.filter((it) => it.item_type === itemType);
     if (pool.length === 0) return null;
     const scored = pool.map((it) => {
-      const elScore = scoreElementFit(it.element, counterSet, avoidSet) * 1000;
-      const evoBonus = it.is_evolved ? 50000 : 0;
-      const uniqueBonus = it.is_unique ? 20000 : 0;
-      const rarBonus = (RARITY_ORDER[it.rarity_key] || 1) * 2000;
-      const gradeBonus = it.grade_rank * 500;
-      return { item: it, score: elScore + evoBonus + uniqueBonus + rarBonus + gradeBonus };
+      const tierRank = RARITY_ORDER[it.rarity_key] || 1;
+      const baseScore = (
+        tierRank * 10_000
+        + (it.is_evolved ? 40_000 : 0)
+        + (it.is_unique ? 15_000 : 0)
+        + it.grade_rank * 2_500
+      );
+      const elMult = getElementFitMultiplier(it.element, counterSet, avoidSet);
+      return { item: it, score: baseScore * elMult };
     });
     scored.sort((a, b) => b.score - a.score);
     return scored[0].item;
@@ -814,10 +982,10 @@ function buildTowerAdvisor({ petRows, itemRows, domainRows }) {
     const pool = enrichedDomains.filter((d) => d.entity_kind === kind);
     if (pool.length === 0) return null;
     const scored = pool.map((d) => {
-      const elScore = scoreDomainFit(d, counterSet, avoidSet) * 1000;
-      const uniqueBonus = d.is_unique ? 20000 : 0;
-      const rarBonus = (RARITY_ORDER[d.rarity_key] || 1) * 2000;
-      return { domain: d, score: elScore + uniqueBonus + rarBonus };
+      const tierRank = RARITY_ORDER[d.rarity_key] || 1;
+      const baseScore = tierRank * 10_000 + (d.is_unique ? 15_000 : 0);
+      const elMult = getDomainFitMultiplier(d, counterSet, avoidSet);
+      return { domain: d, score: baseScore * elMult };
     });
     scored.sort((a, b) => b.score - a.score);
     return scored[0].domain;
@@ -846,38 +1014,205 @@ function buildTowerAdvisor({ petRows, itemRows, domainRows }) {
   };
 }
 
+function computeLivePowerScore({
+  user,
+  activePet,
+  itemRows,
+  domainRows,
+  roleRows,
+  loadoutRows,
+  effectiveDiscontent,
+  discontentFrozen,
+  now,
+}) {
+  if (!activePet) {
+    return Number(user?.power_score || 0);
+  }
+  const catalogPet = PET_BY_TYPE[activePet.pet_type] || {};
+  const userLevel = Math.max(1, Number(user?.level || 1));
+  const petLevel = Math.max(1, Number(activePet.level || 1));
+  const petGrade = normalizeEnchantGrade(activePet.enchant_grade || 'D');
+  const petMult = activePet.enchant_applied ? 1.0 : getEnchantMultiplier(petGrade);
+
+  const isEvolved = Boolean(activePet.is_evolved);
+  const isHonNguyen = Boolean(activePet.is_hon_nguyen || activePet.hon_nguyen_at);
+  const isFuyumiFox = activePet.pet_type === 'cuu_vi_hong_ho';
+  const evoEntry = isEvolved
+    ? (isFuyumiFox ? FUYUMI_SUPREME_EVOLUTION : (ALL_PET_EVOLUTIONS[activePet.pet_type] || null))
+    : null;
+  const hnEntry = isHonNguyen ? (ALL_V20_HON_NGUYEN_BY_PET[activePet.pet_type] || null) : null;
+  const needEvoScale = Boolean(isEvolved && evoEntry && !activePet.evolved_at && !activePet.evo_stats_applied);
+  const hnStatMult = activePet.hn_stat_mult || hnEntry?.stat_mult || evoEntry?.hon_nguyen_stat_mult || null;
+  const needHnScale = Boolean(isHonNguyen && hnStatMult && !activePet.hon_nguyen_at && !activePet.hn_stats_applied);
+
+  const hasRawStats = (
+    activePet.atk !== undefined
+    || activePet.base_atk !== undefined
+    || activePet.def !== undefined
+    || activePet.base_def !== undefined
+    || activePet.spd !== undefined
+    || activePet.base_spd !== undefined
+  );
+
+  const evoAtkMult = (needEvoScale ? Number(evoEntry?.stat_mult?.atk || 1) : 1) * (needHnScale ? Number(hnStatMult?.atk || 1) : 1);
+  const evoDefMult = (needEvoScale ? Number(evoEntry?.stat_mult?.def || 1) : 1) * (needHnScale ? Number(hnStatMult?.def || 1) : 1);
+  const evoSpdMult = (needEvoScale ? Number(evoEntry?.stat_mult?.spd || 1) : 1) * (needHnScale ? Number(hnStatMult?.spd || 1) : 1);
+
+  const rawBaseAtk = Math.round(Number(activePet.base_atk ?? activePet.atk ?? catalogPet.base_atk ?? 0) * evoAtkMult);
+  const rawBaseDef = Math.round(Number(activePet.base_def ?? activePet.def ?? catalogPet.base_def ?? 0) * evoDefMult);
+  const rawBaseSpd = Math.round(Number(activePet.base_spd ?? activePet.spd ?? catalogPet.base_spd ?? 0) * evoSpdMult);
+
+  const baseAtk = Math.round(rawBaseAtk * petMult);
+  const baseDef = Math.round(rawBaseDef * petMult);
+  const baseSpd = Math.round(rawBaseSpd * petMult);
+  const computedBasePower = baseAtk * 3 + baseDef * 2 + baseSpd * 2 + petLevel * 50;
+
+  let basePower;
+  if (!hasRawStats && Number(activePet.power_score || 0) > 0) {
+    basePower = Number(activePet.power_score);
+  } else if (isFuyumiFox && Number(activePet.power_score || 0) > computedBasePower) {
+    basePower = Math.round(Number(activePet.power_score) * petMult);
+  } else {
+    basePower = Math.max(computedBasePower, Number(activePet.power_score || 0));
+  }
+
+  const activeSlot = Number(user?.active_loadout_slot || 1);
+  const activeLoadout = (loadoutRows || []).find((l) => Number(l.slot_index) === activeSlot) || null;
+  const equipBySlot = { weapon: null, gem: null, soul: null };
+
+  for (const row of itemRows || []) {
+    if (row.equipped_to_pet && String(row.equipped_to_pet) === String(activePet.pet_type)) {
+      const meta = EQUIPMENT_BY_ID[row.item_id] || {};
+      const slotKey = String(meta.item_type || row.slot || '').toLowerCase();
+      if (slotKey === 'weapon' || slotKey === 'gem' || slotKey === 'soul') {
+        equipBySlot[slotKey] = row;
+      }
+    }
+  }
+  if (activeLoadout) {
+    for (const [slotKey, col] of [['weapon', 'weapon_id'], ['gem', 'gem_id'], ['soul', 'soul_id']]) {
+      if (!equipBySlot[slotKey] && activeLoadout[col]) {
+        const matchRow = (itemRows || []).find((r) => String(r.item_id) === String(activeLoadout[col]));
+        if (matchRow) equipBySlot[slotKey] = matchRow;
+      }
+    }
+  }
+
+  let bonusAtk = 0;
+  let bonusDef = 0;
+  let bonusSpd = 0;
+  let bonusHp = 0;
+  const compiledEquip = { weapon: null, gem: null, soul: null };
+
+  for (const slotKey of ['weapon', 'gem', 'soul']) {
+    const rawItem = equipBySlot[slotKey];
+    if (!rawItem) continue;
+    const cat = EQUIPMENT_BY_ID[rawItem.item_id] || {};
+    const grade = normalizeEnchantGrade(rawItem.enchant_grade || 'D');
+    const mult = rawItem.enchant_applied ? 1.0 : getEnchantMultiplier(grade);
+    const evo = rawItem.is_evolved ? (V20_WEAPON_EVOLUTIONS[rawItem.item_id] || null) : null;
+    const wAtkMult = evo && !rawItem.evo_stats_applied ? Number(evo.stat_mult?.atk || 1) : 1;
+    const wDefMult = evo && !rawItem.evo_stats_applied ? Number(evo.stat_mult?.def || 1) : 1;
+    const wSpdMult = evo && !rawItem.evo_stats_applied ? Number(evo.stat_mult?.spd || 1) : 1;
+    const atk = Math.round(Number(rawItem.bonus_atk ?? cat.bonus_atk ?? 0) * wAtkMult * mult);
+    const def = Math.round(Number(rawItem.bonus_def ?? cat.bonus_def ?? 0) * wDefMult * mult);
+    const spd = Math.round(Number(rawItem.bonus_spd ?? cat.bonus_spd ?? 0) * wSpdMult * mult);
+    const hp = Math.round(Number(rawItem.bonus_hp ?? cat.bonus_hp ?? 0) * mult);
+    bonusAtk += atk;
+    bonusDef += def;
+    bonusSpd += spd;
+    bonusHp += hp;
+    compiledEquip[slotKey] = {
+      item_id: rawItem.item_id,
+      element: rawItem.element || cat.element,
+      rarity_key: rawItem.rarity_key || cat.rarity_key || 'common',
+    };
+  }
+
+  const equippedDomRows = (domainRows || []).filter((d) => Boolean(d.is_equipped));
+  const findDomainEntry = (kind, fallbackId) => {
+    const row = equippedDomRows.find((d) => (d.entity_kind || (DOMAIN_BY_ID[d.entity_id] ? 'domain' : DIVINE_SENSE_BY_ID[d.entity_id] ? 'sense' : 'realm')) === kind);
+    const id = row?.entity_id || row?.domain_id || fallbackId || null;
+    if (!id) return null;
+    return kind === 'domain' ? DOMAIN_BY_ID[id] : kind === 'sense' ? DIVINE_SENSE_BY_ID[id] : DIVINE_REALM_BY_ID[id];
+  };
+  const domainLoadout = {
+    domain: findDomainEntry('domain', activeLoadout?.domain_id),
+    sense: findDomainEntry('sense', activeLoadout?.sense_id),
+    realm: findDomainEntry('realm', activeLoadout?.realm_id),
+  };
+
+  const setBonus = evaluateSetBonus({
+    pet: {
+      element: activePet.element || catalogPet.element,
+      rarity_key: activePet.rarity_key || catalogPet.rarity_key || 'common',
+    },
+    equipment: compiledEquip,
+    domainLoadout,
+  });
+
+  const nowMs = now.getTime();
+  const validRoleIds = (roleRows || [])
+    .filter((r) => (r.is_equipped === undefined || Boolean(r.is_equipped)) && (Boolean(r.is_permanent) || !r.expires_at || new Date(r.expires_at).getTime() > nowMs))
+    .map((r) => r.role_id);
+  const roleBuffs = computeRoleBuffTotalsFromList(validRoleIds, userLevel);
+  const couplePowerPct = user?.marry_user_id
+    ? Number(computeMarriageBuffs(user.marry_ring_id || 'ring_common', user.marry_date, now)?.total_power_bonus_pct || 0)
+    : 0;
+  const bondPowerPct = Number(computeBondBuffsForTier(computeBondTierState(activePet).tier, activePet)?.petPowerPct || 0);
+
+  const bonusPower = bonusAtk * 3 + bonusDef * 2 + bonusSpd * 2 + Math.floor(bonusHp * 0.5);
+  const rawTotalPower = basePower + bonusPower;
+  const pctBoost = 1 + (couplePowerPct + Number(roleBuffs?.petPowerBonusPct || 0) + bondPowerPct) / 100;
+  const setBoost = 1 + Number(setBonus?.statBonusPct || 0) / 100;
+  const totalPower = Math.round(rawTotalPower * pctBoost * setBoost);
+
+  if (!discontentFrozen && effectiveDiscontent >= 40) {
+    const penPct = effectiveDiscontent >= 100 ? 100
+      : effectiveDiscontent >= 90 ? 80
+      : effectiveDiscontent >= 80 ? 60
+      : effectiveDiscontent >= 60 ? 30
+      : 10;
+    return Math.max(100, Math.round(totalPower * Math.max(0, 1 - penPct / 100)));
+  }
+  return Math.max(0, totalPower || Number(user?.power_score || activePet?.power_score || 0));
+}
+
 /**
  * Assemble complete read-only personal snapshot for `/me/` dashboard.
  * STRICTLY READ-ONLY: only `.select(...)` queries, zero writes or RPCs.
  */
 export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
   const cleanId = sanitizeUserId(userId);
-  if (!cleanId) {
+  if (!cleanId || !/^\d{17,20}$/.test(cleanId)) {
     return { ok: false, status: 400, error: 'INVALID_USER_ID' };
   }
 
   const sb = deps.supabase || supabase;
   const now = deps.now ? new Date(deps.now) : new Date();
 
-  let userRes = { data: null };
-  let petsRes = { data: [] };
-  let itemsRes = { data: [] };
-  let domainsRes = { data: [] };
-  let rolesRes = { data: [] };
-  let inventoryRes = { data: [] };
-  let loadoutsRes = { data: [] };
-  let farmRes = { data: [] };
-  let explorerRes = { data: [] };
-  let alcProfRes = { data: null };
-  let alcFurnaceRes = { data: [] };
-  let qlProfRes = { data: null };
-  let shopsRes = { data: [] };
-  let framesRes = { data: [] };
+  let userRes = { data: null, error: null };
+  let questsRes = { data: null, error: null };
+  let petsRes = { data: [], error: null };
+  let itemsRes = { data: [], error: null };
+  let domainsRes = { data: [], error: null };
+  let rolesRes = { data: [], error: null };
+  let inventoryRes = { data: [], error: null };
+  let loadoutsRes = { data: [], error: null };
+  let farmRes = { data: [], error: null };
+  let explorerRes = { data: [], error: null };
+  let alcProfRes = { data: null, error: null };
+  let alcFurnaceRes = { data: [], error: null };
+  let qlProfRes = { data: null, error: null };
+  let shopsRes = { data: [], error: null };
+  let framesRes = { data: [], error: null };
   let staffRows = [];
+  const poolMap = new Map();
 
   if (sb) {
     [
       userRes,
+      questsRes,
       petsRes,
       itemsRes,
       domainsRes,
@@ -893,6 +1228,7 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
       framesRes,
     ] = await Promise.all([
       safeSelect(sb.from('users').select('*').eq('user_id', cleanId).maybeSingle()),
+      safeSelect(sb.from('user_quests').select('tower_floor').eq('user_id', cleanId).maybeSingle()),
       safeSelect(sb.from('user_pets').select('*').eq('user_id', cleanId)),
       safeSelect(sb.from('user_pet_items').select('*').eq('user_id', cleanId)),
       safeSelect(sb.from('user_domains').select('*').eq('user_id', cleanId)),
@@ -908,24 +1244,73 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
       safeSelect(sb.from('user_frames').select('*').eq('user_id', cleanId)),
     ]);
 
-    const shopIds = (shopsRes.data || [])
+    if (userRes.error) {
+      return {
+        ok: false,
+        status: 503,
+        degraded: true,
+        error: 'DATABASE_UNAVAILABLE',
+        message: 'Không thể kết nối cơ sở dữ liệu lúc này.',
+      };
+    }
+
+    const activeShopRows = shopsRes.data || [];
+    const shopIds = activeShopRows
       .map((s) => Number(s.shop_id))
       .filter((id) => Number.isFinite(id) && id > 0);
     if (shopIds.length > 0) {
-      const staffQuery = sb.from('user_shop_staff').select('*');
-      const staffRes = typeof staffQuery.in === 'function'
-        ? await safeSelect(staffQuery.in('shop_id', shopIds))
-        : await safeSelect(staffQuery.eq('user_id', cleanId));
+      const staffRes = await safeSelect(
+        sb.from('user_shop_staff').select('*').in('shop_id', shopIds),
+      );
       staffRows = staffRes.data || [];
+
+      if (!qlProfRes.data?.vacation_mode) {
+        const epochs = [];
+        const shopTypes = [...new Set(activeShopRows.map((s) => s.shop_type).filter(Boolean))];
+        for (const s of activeShopRows) {
+          const startE = Math.floor(((s.last_settled_at ? new Date(s.last_settled_at).getTime() : now.getTime()) + VN_OFFSET_MS) / HOUR_MS);
+          const endE = Math.floor((now.getTime() + VN_OFFSET_MS) / HOUR_MS);
+          for (let e = Math.max(startE, endE - 40); e <= endE; e += 1) epochs.push(e);
+        }
+        if (epochs.length > 0 && shopTypes.length > 0) {
+          const minH = Math.min(...epochs);
+          const maxH = Math.max(...epochs);
+          let poolQuery = sb.from('shop_market_hourly_pool').select('*');
+          if (typeof poolQuery?.in === 'function') poolQuery = poolQuery.in('shop_type', shopTypes);
+          if (typeof poolQuery?.gte === 'function') poolQuery = poolQuery.gte('hour_epoch', minH);
+          if (typeof poolQuery?.lte === 'function') poolQuery = poolQuery.lte('hour_epoch', maxH);
+          const poolRes = await safeSelect(poolQuery);
+          for (const row of poolRes.data || []) {
+            if (row?.hour_epoch !== undefined && row?.shop_type) {
+              const ep = Number(row.hour_epoch);
+              if (ep >= minH && ep <= maxH) {
+                poolMap.set(`${ep}:${row.shop_type}`, row);
+              }
+            }
+          }
+        }
+      }
     }
   }
 
   const user = userRes.data || null;
-  const petRows = petsRes.data || [];
-  const itemRows = itemsRes.data || [];
-  const domainRows = domainsRes.data || [];
+  const petRows = (petsRes.data || [])
+    .filter((row) => Number(row?.quantity ?? 1) > 0)
+    .map((p) => {
+      const meta = PET_BY_TYPE[p.pet_type] || {};
+      return {
+        ...p,
+        rarity_key: p.rarity_key || meta.rarity_key || 'common',
+        is_kemonomimi: Boolean(p.is_kemonomimi ?? meta.is_kemonomimi),
+        is_unique: Boolean(p.is_unique ?? meta.is_unique),
+        element: p.element || meta.element || 'Kim',
+        is_hon_nguyen: Boolean(p.is_hon_nguyen || p.hon_nguyen_at),
+      };
+    });
+  const itemRows = (itemsRes.data || []).filter((row) => Number(row?.quantity ?? 1) > 0);
+  const domainRows = (domainsRes.data || []).filter((row) => Number(row?.quantity ?? 1) > 0);
   const roleRows = rolesRes.data || [];
-  const inventoryRows = inventoryRes.data || [];
+  const inventoryRows = (inventoryRes.data || []).filter((inv) => Number(inv?.quantity || 0) > 0);
   const loadoutRows = loadoutsRes.data || [];
   const farmRows = farmRes.data || [];
   const expeditionRows = explorerRes.data || [];
@@ -936,9 +1321,18 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
   const frameRows = framesRes.data || [];
 
   const activePet = petRows.find((p) => Boolean(p.is_active)) || petRows[0] || null;
+  const userLevel = Number(user?.level || 1);
+  const discResolved = activePet
+    ? resolveEffectiveDiscontent(activePet.discontent, activePet, userLevel)
+    : { effectiveDiscontent: 0, rawDiscontent: 0, isNewbieShielded: false };
+  const discontentFrozen = activePet
+    ? isActivePetFrozenFromDiscontent(activePet, qlProfile || null)
+    : false;
+  const effectiveDiscontent = discResolved.effectiveDiscontent;
+
   const farm = buildFarmSection(farmRows, user, now);
-  const alchemy = buildAlchemySection(alcProfile, furnaceRows, now);
-  const explorer = buildExplorerSection(expeditionRows, now);
+  const alchemy = buildAlchemySection(alcProfile, furnaceRows, user, now);
+  const explorer = buildExplorerSection(expeditionRows, now, petRows);
   const quanli = buildQuanliSection({
     cleanId,
     now,
@@ -947,14 +1341,25 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
     staffRows,
     pets: petRows,
     activePet,
+    poolMap,
   });
-  const alerts = buildAlerts({ farm, alchemy, explorer, quanli, pets: petRows });
+  const alerts = buildAlerts({
+    farm,
+    alchemy,
+    explorer,
+    quanli,
+    activePet,
+    effectiveDiscontent,
+    discontentFrozen,
+  });
   const codex = buildCodexSection({
+    user,
     petRows,
     itemRows,
     domainRows,
     frameRows,
     roleRows,
+    inventoryRows,
     now,
   });
   const tower_advisor = buildTowerAdvisor({
@@ -970,6 +1375,19 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
     }
   }
 
+  const towerFloor = Number(questsRes.data?.tower_floor ?? user?.tower_floor ?? 0);
+  const livePowerScore = computeLivePowerScore({
+    user,
+    activePet,
+    itemRows,
+    domainRows,
+    roleRows,
+    loadoutRows,
+    effectiveDiscontent,
+    discontentFrozen,
+    now,
+  });
+
   return {
     ok: true,
     read_only: true,
@@ -984,13 +1402,13 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
       exists: Boolean(user),
       user_id: cleanId,
       username: user?.username || discordMeta.globalName || discordMeta.username || null,
-      level: Number(user?.level || 1),
+      level: userLevel,
       exp: Number(user?.exp || 0),
       linh_thach: Number(user?.linh_thach ?? user?.coins ?? 0),
       farm_essence: Number(user?.farm_essence || 0),
       red_gold_crystals: Number(user?.red_gold_crystals || 0),
-      power_score: Number(user?.power_score || 0),
-      tower_floor: Number(user?.tower_floor || 0),
+      power_score: livePowerScore,
+      tower_floor: towerFloor,
       active_loadout_slot: Number(user?.active_loadout_slot || 1),
       avatar_frame: user?.avatar_frame || 'default',
       marry_user_id: user?.marry_user_id || null,
@@ -1002,14 +1420,18 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
             pet_name: activePet.pet_name || PET_BY_TYPE[activePet.pet_type]?.pet_name || activePet.pet_type,
             element: activePet.element || PET_BY_TYPE[activePet.pet_type]?.element || 'Kim',
             rarity_key: activePet.rarity_key || PET_BY_TYPE[activePet.pet_type]?.rarity_key || 'common',
+            is_unique: Boolean(activePet.is_unique),
+            is_kemonomimi: Boolean(activePet.is_kemonomimi),
             level: Number(activePet.level || 1),
             star: Number(activePet.star || 1),
             power_score: Number(activePet.power_score || 0),
             is_evolved: Boolean(activePet.is_evolved),
             is_hon_nguyen: Boolean(activePet.is_hon_nguyen || activePet.hon_nguyen_at),
-            discontent: Number(activePet.discontent || 0),
+            discontent: effectiveDiscontent,
+            discontent_frozen: discontentFrozen,
             wallet_lt: Number(activePet.wallet_lt || 0),
-            grace_free_lt: Number(activePet.grace_free_lt || 0),
+            grace_free_lt: quanli.grace_free_lt,
+            grace_expires_at: quanli.grace_expires_at,
             affection_points: Number(activePet.affection_points || 0),
             affection_tier: Number(activePet.affection_tier || 0),
             status: activePet.status || 'ready',

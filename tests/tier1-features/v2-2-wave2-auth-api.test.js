@@ -1,11 +1,19 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 import {
   handleRouterRequest,
   createInMemoryControlState,
   __resetRoutingModeCacheForTest,
+  normalizeRouterPathname,
+  sanitizeRelativeReturnTo,
+  applyWikiCorsHeaders,
+  isAllowedWikiCorsOrigin,
+  buildInternalRouterErrorResponse,
 } from '../../cloudflare/sumi-api-router/routerCore.js';
 import {
   getQuanliLiveMeta,
@@ -16,7 +24,14 @@ import {
   getCurrentQuanliSeason,
   getQuanliWeekKey,
   getWeeklyHotTrend,
+  V20_WEEKLY_HOT_TRENDS,
+  resolvePetBudgetTierKey,
+  getActivePetShopIncomeMult,
 } from '../../src/data/v20ShopCatalog.js';
+import {
+  verifyWikiManifestParity,
+  verifyLiveWikiPagesDeployment,
+} from '../../scripts/sync_discord_and_wiki.mjs';
 import {
   PET_CATALOG,
   EQUIPMENT_CATALOG,
@@ -25,6 +40,7 @@ import {
   DIVINE_REALM_CATALOG,
   AVATAR_FRAMES,
   GACHA_ROLE_CATALOG,
+  V20_WEAPON_EVOLUTIONS,
 } from '../../src/data/catalog.js';
 import { createTestServer } from '../helpers/testServer.js';
 
@@ -43,10 +59,11 @@ function extractCookies(res) {
   return { rawList, byName };
 }
 
-function makeReadOnlySpySupabase(tables = {}) {
+function makeReadOnlySpySupabase(tables = {}, options = {}) {
   const throwMutation = (method) => () => {
     throw new Error(`READ_ONLY_VIOLATION: .${method}() MUST NOT be called in getWikiMeSnapshot`);
   };
+  const tableErrors = options.errors || {};
 
   return {
     rpc: throwMutation('rpc'),
@@ -54,11 +71,16 @@ function makeReadOnlySpySupabase(tables = {}) {
       const state = {
         filters: [],
         inFilters: [],
+        gteFilters: [],
+        lteFilters: [],
         orderCol: null,
         orderAsc: true,
         singleMode: null,
       };
       const execute = () => {
+        if (tableErrors[tableName]) {
+          return { data: null, error: tableErrors[tableName] };
+        }
         let rows = Array.isArray(tables[tableName]) ? tables[tableName].map((r) => ({ ...r })) : [];
         for (const [col, val] of state.filters) {
           rows = rows.filter((r) => String(r[col]) === String(val));
@@ -66,6 +88,12 @@ function makeReadOnlySpySupabase(tables = {}) {
         for (const [col, vals] of state.inFilters) {
           const allowed = new Set((vals || []).map((v) => String(v)));
           rows = rows.filter((r) => allowed.has(String(r[col])));
+        }
+        for (const [col, val] of state.gteFilters) {
+          rows = rows.filter((r) => Number(r[col]) >= Number(val));
+        }
+        for (const [col, val] of state.lteFilters) {
+          rows = rows.filter((r) => Number(r[col]) <= Number(val));
         }
         if (state.orderCol) {
           rows.sort((a, b) => {
@@ -94,6 +122,14 @@ function makeReadOnlySpySupabase(tables = {}) {
         },
         in(col, vals) {
           state.inFilters.push([col, vals]);
+          return chain;
+        },
+        gte(col, val) {
+          state.gteFilters.push([col, val]);
+          return chain;
+        },
+        lte(col, val) {
+          state.lteFilters.push([col, val]);
           return chain;
         },
         order(col, opts = {}) {
@@ -504,10 +540,13 @@ describe('Wave 2 Task 1 — Edge Discord OAuth2 + Read-Only /api/wiki/me & /api/
         linh_thach: 250000,
         farm_essence: 1200,
         red_gold_crystals: 15,
-        power_score: 6500000,
-        tower_floor: 500,
+        farm_auto_until: new Date(nowMs + 3600_000).toISOString(),
         active_loadout_slot: 1,
         avatar_frame: 'jade_lotus',
+      }],
+      user_quests: [{
+        user_id: uid,
+        tower_floor: 500,
       }],
       user_pets: [
         {
@@ -526,6 +565,7 @@ describe('Wave 2 Task 1 — Edge Discord OAuth2 + Read-Only /api/wiki/me & /api/
           discontent: 75,
           wallet_lt: 12000,
           grace_free_lt: 4000,
+          last_deposit_at: new Date(nowMs - 2 * 60000).toISOString(),
           affection_points: 18000,
           affection_tier: 10,
           status: 'ready',
@@ -621,6 +661,7 @@ describe('Wave 2 Task 1 — Edge Discord OAuth2 + Read-Only /api/wiki/me & /api/
         furnace_level: 5,
         slot2_unlocked: true,
         total_batches_completed: 40,
+        daily_date: '2026-12-09',
         batches_today: 2,
       }],
       user_alchemy_furnaces: [
@@ -699,8 +740,13 @@ describe('Wave 2 Task 1 — Edge Discord OAuth2 + Read-Only /api/wiki/me & /api/
     assert.equal(shop.staff.length, 1);
     assert.equal(snap.quanli.pet_wallet_lt, 12000);
     assert.equal(snap.quanli.grace_free_lt, 4000);
+    assert.ok(snap.quanli.grace_expires_at);
     assert.equal(snap.quanli.vacation_mode, false);
     assert.equal(snap.quanli.merchant_score, 4200);
+    assert.equal(snap.profile.tower_floor, 500);
+    assert.ok(snap.profile.power_score >= 6000000);
+    assert.equal(snap.farm.auto_farm_active, true);
+    assert.ok(snap.farm.farm_auto_until);
 
     // Alerts cover Farm, Alchemy, Explorer, Quanli (condition <= 50, expired supply, >= 90% cap), Pet discontent >= 70
     const systems = new Set(snap.alerts.map((a) => a.system));
@@ -715,11 +761,12 @@ describe('Wave 2 Task 1 — Edge Discord OAuth2 + Read-Only /api/wiki/me & /api/
     assert.equal(snap.codex.owned.pets.cuu_vi_hong_ho.is_hon_nguyen, true);
     assert.equal(snap.codex.owned.equipment.weapon_mythic_1.best_grade, 'S');
     assert.equal(snap.codex.owned.equipment.weapon_mythic_1.is_evolved, true);
-    assert.equal(snap.codex.owned.equipment.weapon_mythic_1.max_level, 10);
+    assert.equal(snap.codex.owned.equipment.weapon_mythic_1.quantity, 2);
+    assert.equal(snap.codex.owned.equipment.weapon_mythic_1.max_level, undefined);
     assert.equal(snap.codex.owned.domains.domain_mythic_1.owned, true);
     assert.equal(snap.codex.owned.domains.sense_mythic_1.owned, true);
     assert.equal(snap.codex.owned.domains.realm_mythic_1.owned, true);
-    assert.deepEqual(snap.codex.owned.frames, ['jade_lotus']);
+    assert.deepEqual(snap.codex.owned.frames, ['default', 'jade_lotus']);
     assert.deepEqual(snap.codex.owned.roles, ['1573185998857183253']);
 
     assert.equal(snap.codex.index_stats.pets.total, PET_CATALOG.length);
@@ -811,5 +858,705 @@ describe('Wave 2 Task 1 — Express backend /api/quanli/live-meta & /api/wiki/me
     });
     assert.equal(apiKeyMe.status, 200);
     assert.equal((await apiKeyMe.json()).profile.user_id, '757091869183311872');
+
+    // W2-I2: valid x-api-key + missing/bad user_id -> 400 INVALID_USER_ID; wrong x-api-key -> 401 INVALID_API_KEY
+    const missingUidRes = await testServer.fetch('/api/wiki/me', {
+      headers: { 'x-api-key': process.env.BACKEND_API_KEY },
+    });
+    assert.equal(missingUidRes.status, 400);
+    assert.equal((await missingUidRes.json()).error, 'INVALID_USER_ID');
+
+    const badUidRes = await testServer.fetch('/api/wiki/me?user_id=not_a_snowflake', {
+      headers: { 'x-api-key': process.env.BACKEND_API_KEY },
+    });
+    assert.equal(badUidRes.status, 400);
+    assert.equal((await badUidRes.json()).error, 'INVALID_USER_ID');
+
+    const badKeyRes = await testServer.fetch('/api/wiki/me?user_id=757091869183311872', {
+      headers: { 'x-api-key': 'wrong-api-key' },
+    });
+    assert.equal(badKeyRes.status, 401);
+    assert.equal((await badKeyRes.json()).error, 'INVALID_API_KEY');
+
+    // W2-C1 & W2-C2: Express never emits ACAO: * on /api/wiki/me* or /api/quanli/live-meta, merges Vary: Origin, and returns JSON 404 on unknown subpath
+    const directMeEvil = await testServer.fetch('/api/wiki/me', {
+      headers: { Origin: 'https://evil.example' },
+    });
+    assert.equal(directMeEvil.status, 401);
+    assert.equal(directMeEvil.headers.get('access-control-allow-origin'), null);
+    assert.ok((directMeEvil.headers.get('vary') || '').toLowerCase().includes('origin'));
+
+    const directMetaEvil = await testServer.fetch('/api/quanli/live-meta', {
+      headers: { Origin: 'https://evil.example' },
+    });
+    assert.equal(directMetaEvil.status, 200);
+    assert.equal(directMetaEvil.headers.get('access-control-allow-origin'), null);
+    assert.ok((directMetaEvil.headers.get('vary') || '').toLowerCase().includes('origin'));
+
+    const directMetaNoOrigin = await testServer.fetch('/api/quanli/live-meta');
+    assert.equal(directMetaNoOrigin.headers.get('access-control-allow-origin'), null);
+    assert.ok((directMetaNoOrigin.headers.get('vary') || '').toLowerCase().includes('origin'));
+
+    const directMeAllowed = await testServer.fetch('/api/wiki/ME/', {
+      headers: {
+        Origin: 'https://wiki.thodong.com',
+        'x-sumi-wiki-user-id': '757091869183311872',
+        'x-sumi-wiki-auth-ts': tsStr,
+        'x-sumi-wiki-auth-sig': validSig,
+      },
+    });
+    assert.equal(directMeAllowed.status, 200);
+    assert.equal(directMeAllowed.headers.get('access-control-allow-origin'), 'https://wiki.thodong.com');
+    assert.equal(directMeAllowed.headers.get('access-control-allow-credentials'), 'true');
+
+    const unknownSubpath = await testServer.fetch('/api/wiki/me/nonexistent');
+    assert.equal(unknownSubpath.status, 404);
+    assert.equal(unknownSubpath.headers.get('cache-control'), 'no-store');
+    assert.equal((await unknownSubpath.json()).error, 'NOT_FOUND');
+  });
+});
+
+describe('Wave 2 Track 1 Audit Fixes — Edge Security, CORS, Read-Only Service & Sync Parity', () => {
+  const SECRET = 'wave2-audit-secret-xyz-123';
+
+  it('6. W2-C1 & W2-C2: Edge normalizes paths, blocks case-bypass, strips x-sumi-wiki-* everywhere + cookie/x-api-key on /me, and strips upstream ACAO: * with Vary: Origin', async () => {
+    const origFetch = globalThis.fetch;
+    __resetRoutingModeCacheForTest();
+    const control = createInMemoryControlState();
+    await control.setRoutingMode('LEGACY');
+
+    // normalizeRouterPathname handles % encoding, //, trailing slashes, and malformed %
+    assert.equal(normalizeRouterPathname('/api/wiki/ME/').lower, '/api/wiki/me');
+    assert.equal(normalizeRouterPathname('/api/wiki//%4de').lower, '/api/wiki/me');
+    assert.equal(normalizeRouterPathname('/api/wiki/%ZZ').error, 400);
+
+    const env = {
+      CONTROL_STATE: control,
+      ROUTER_ADMIN_SECRET: `  ${SECRET}  `,
+      DISCORD_CLIENT_ID: ' 123456789012345678 ',
+      DISCORD_CLIENT_SECRET: ' disc-secret ',
+      __OAUTH_FETCH: async (u) => {
+        if (String(u).includes('/token')) {
+          return new Response(JSON.stringify({ access_token: 'tok' }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ id: '757091869183311872', username: 'u\uD800', global_name: 'Fuyumi\uDFFF', avatar: 'bad\r\navatar!' }), { status: 200 });
+      },
+    };
+
+    // Malformed % in path returns 400
+    const badPctRes = await handleRouterRequest(new Request('https://api.thodong.com/api/wiki/%ZZ'), env);
+    assert.equal(badPctRes.status, 400);
+
+    // Case-insensitive /api/wiki/ME without session MUST be rejected 401 at edge (never bypass to origin)
+    let hitUpstream = false;
+    globalThis.fetch = async () => {
+      hitUpstream = true;
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    };
+    try {
+      const caseBypassMe = await handleRouterRequest(
+        new Request('https://api.thodong.com/api/wiki/ME', {
+          headers: { Origin: 'https://evil.example', 'x-sumi-wiki-user-id': '757091869183311872' },
+        }),
+        env,
+      );
+      assert.equal(caseBypassMe.status, 401);
+      assert.equal(hitUpstream, false);
+      assert.equal(caseBypassMe.headers.get('access-control-allow-origin'), null);
+      assert.ok((caseBypassMe.headers.get('vary') || '').includes('Origin'));
+
+      // Encoded /api/wiki/%6de/subpath also caught by edge gate
+      const encMe = await handleRouterRequest(
+        new Request('https://api.thodong.com/api/wiki/%6de/sub'),
+        env,
+      );
+      assert.equal(encMe.status, 401);
+      assert.equal(hitUpstream, false);
+
+      // Whitespace ROUTER_ADMIN_SECRET fails closed (configured: false)
+      const wsSecretEnv = {
+        CONTROL_STATE: control,
+        ROUTER_ADMIN_SECRET: '   ',
+        DISCORD_CLIENT_ID: '123456789012345678',
+        DISCORD_CLIENT_SECRET: 'disc-secret',
+      };
+      const wsSess = await handleRouterRequest(
+        new Request('https://api.thodong.com/api/auth/discord/session', { headers: { Origin: 'https://wiki.thodong.com' } }),
+        wsSecretEnv,
+      );
+      assert.equal(wsSess.status, 200);
+      assert.equal((await wsSess.json()).configured, false);
+
+      // Bare /api/auth/discord caught & unsupported method on /session returns 405
+      const bareAuth = await handleRouterRequest(
+        new Request('https://api.thodong.com/api/auth/discord', { headers: { Origin: 'https://wiki.thodong.com' } }),
+        env,
+      );
+      assert.equal(bareAuth.status, 404);
+      assert.equal(bareAuth.headers.get('access-control-allow-origin'), 'https://wiki.thodong.com');
+
+      const postSess = await handleRouterRequest(
+        new Request('https://api.thodong.com/api/auth/discord/session', { method: 'POST', headers: { Origin: 'https://wiki.thodong.com' } }),
+        env,
+      );
+      assert.equal(postSess.status, 405);
+
+      // Origin allowlist checks (https://localhost allowed, bad ports rejected)
+      assert.equal(isAllowedWikiCorsOrigin('https://localhost'), true);
+      assert.equal(isAllowedWikiCorsOrigin('https://localhost:3000'), true);
+      assert.equal(isAllowedWikiCorsOrigin('http://localhost:0'), false);
+      assert.equal(isAllowedWikiCorsOrigin('http://127.0.0.1:65536'), false);
+
+      // Login -> callback with lone surrogates + bad avatar + full WIKI_ORIGIN return_to
+      const loginRes = await handleRouterRequest(
+        new Request('https://api.thodong.com/api/auth/discord/login?return_to=https%3A%2F%2Fwiki.thodong.com%2Fquanli%2F%23roi'),
+        env,
+      );
+      assert.equal(loginRes.status, 302);
+      const state = new URL(loginRes.headers.get('Location')).searchParams.get('state');
+      const cbRes = await handleRouterRequest(
+        new Request(`https://api.thodong.com/api/auth/discord/callback?code=c1&state=${encodeURIComponent(state)}`, {
+          headers: { Cookie: `sumi_oauth_state=${state}` },
+        }),
+        env,
+      );
+      assert.equal(cbRes.status, 302);
+      assert.equal(cbRes.headers.get('Location'), 'https://wiki.thodong.com/quanli/#roi');
+      const sessionCookie = extractCookies(cbRes).byName.sumi_wiki_session;
+
+      // Cross-token substitution: oauth_state cookie MUST NOT authenticate /session or /api/wiki/me
+      const stateAsSession = await handleRouterRequest(
+        new Request('https://api.thodong.com/api/wiki/me', {
+          headers: { Cookie: `sumi_wiki_session=${state}` },
+        }),
+        env,
+      );
+      assert.equal(stateAsSession.status, 401);
+
+      // Non-access_denied Discord error maps to oauth_error
+      const oauthErrRes = await handleRouterRequest(
+        new Request('https://api.thodong.com/api/auth/discord/callback?error=server_error'),
+        env,
+      );
+      assert.equal(oauthErrRes.headers.get('Location'), 'https://wiki.thodong.com/me/?auth_error=oauth_error');
+
+      // Proxying ANY route strips incoming x-sumi-wiki-* headers; /api/wiki/me ALSO strips cookie & x-api-key and strips upstream ACAO: *
+      let seenReqHeaders = null;
+      globalThis.fetch = async (_u, init) => {
+        seenReqHeaders = new Headers(init.headers);
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json',
+            'Access-Control-Allow-Origin': '*',
+            Vary: 'Accept-Encoding',
+          },
+        });
+      };
+
+      await handleRouterRequest(
+        new Request('https://api.thodong.com/api/profile/757091869183311872', {
+          headers: { 'X-Sumi-Wiki-User-Id': '999999999999999999', 'x-sumi-wiki-auth-sig': 'abcd' },
+        }),
+        env,
+      );
+      assert.equal(seenReqHeaders.get('x-sumi-wiki-user-id'), null);
+      assert.equal(seenReqHeaders.get('x-sumi-wiki-auth-sig'), null);
+
+      const meUntrusted = await handleRouterRequest(
+        new Request('https://api.thodong.com/api/wiki/ME', {
+          headers: {
+            Origin: 'https://evil.example',
+            Cookie: `sumi_wiki_session=${sessionCookie}`,
+            'X-Api-Key': 'secret-leak-attempt',
+            'X-Sumi-Wiki-Evil': '1',
+          },
+        }),
+        env,
+      );
+      assert.equal(meUntrusted.status, 200);
+      assert.equal(seenReqHeaders.get('cookie'), null);
+      assert.equal(seenReqHeaders.get('x-api-key'), null);
+      assert.equal(seenReqHeaders.get('x-sumi-wiki-evil'), null);
+      assert.equal(seenReqHeaders.get('x-sumi-wiki-avatar'), '');
+      assert.equal(meUntrusted.headers.get('access-control-allow-origin'), null);
+      assert.equal(meUntrusted.headers.get('vary'), 'Accept-Encoding, Origin');
+
+      // Preflight 204 includes Access-Control-Max-Age: 600 and read-only GET, OPTIONS on /api/wiki/me
+      const preMe = await handleRouterRequest(
+        new Request('https://api.thodong.com/api/wiki/me', {
+          method: 'OPTIONS',
+          headers: { Origin: 'https://wiki.thodong.com' },
+        }),
+        env,
+      );
+      assert.equal(preMe.status, 204);
+      assert.equal(preMe.headers.get('access-control-allow-methods'), 'GET, OPTIONS');
+      assert.equal(preMe.headers.get('access-control-max-age'), '600');
+
+      // Worker catch error response attaches CORS + Cache-Control: no-store on wiki/auth paths
+      const catchErrRes = buildInternalRouterErrorResponse(
+        new Request('https://api.thodong.com/api/wiki/me', { headers: { Origin: 'https://wiki.thodong.com' } }),
+        new Error('boom'),
+      );
+      assert.equal(catchErrRes.status, 500);
+      assert.equal(catchErrRes.headers.get('access-control-allow-origin'), 'https://wiki.thodong.com');
+      assert.equal(catchErrRes.headers.get('cache-control'), 'no-store');
+    } finally {
+      globalThis.fetch = origFetch;
+      __resetRoutingModeCacheForTest();
+    }
+  });
+
+  it('7. W2-C6 & W2-I1: sanitizeRelativeReturnTo rejects %00 / control chars / open redirects & supports full WIKI_ORIGIN URLs', () => {
+    assert.equal(sanitizeRelativeReturnTo('/me/?tab=quanli'), '/me/?tab=quanli');
+    assert.equal(sanitizeRelativeReturnTo('https://wiki.thodong.com/guides/#tienhoa'), '/guides/#tienhoa');
+    assert.equal(sanitizeRelativeReturnTo('https://wiki.thodong.com'), '/');
+    assert.equal(sanitizeRelativeReturnTo('/me/%00'), '/me/');
+    assert.equal(sanitizeRelativeReturnTo('/me/\u0000evil'), '/me/');
+    assert.equal(sanitizeRelativeReturnTo('/me/\r\nSet-Cookie: a=b'), '/me/');
+    assert.equal(sanitizeRelativeReturnTo('/\\evil.com'), '/me/');
+    assert.equal(sanitizeRelativeReturnTo('//evil.com/phish'), '/me/');
+    assert.equal(sanitizeRelativeReturnTo('https://wiki.thodong.com.evil.com/me/'), '/me/');
+    assert.equal(sanitizeRelativeReturnTo('/' + 'a'.repeat(520)), '/me/');
+  });
+
+  it('8. W2-C3, W2-C4, W2-C5, W2-I2: wikiMeService fixes farm_auto_until, user_quests.tower_floor, season_override auto, grace_free_lt expiry, vacation_mode, discontent, advisor, codex, alchemy, explorer, quanli & DB errors', async () => {
+    const uid = '757091869183311872';
+    const now = new Date('2026-12-09T12:00:00.000Z');
+    const nowMs = now.getTime();
+
+    // W2-C5: getQuanliLiveMeta normalizes season_override 'auto' -> null, exposes weekly_trend alias, guards invalid date
+    const liveMeta = getQuanliLiveMeta('not-a-valid-date');
+    assert.equal(liveMeta.ok, true);
+    assert.equal(liveMeta.season_override, null);
+    assert.equal(liveMeta.weekly_trend.id, liveMeta.weekly_hot_trend.id);
+    for (const tr of V20_WEEKLY_HOT_TRENDS) {
+      assert.ok(tr.desc.includes('+18% Doanh Thu, +10% Khách & +3% tỷ lệ VIP'));
+    }
+
+    // v20ShopCatalog PET_BY_TYPE fallback works when DB pet lacks is_unique/is_kemonomimi/rarity_key
+    assert.equal(resolvePetBudgetTierKey({ pet_type: 'bach_de_kiem_ho_quan' }), 'unique_supreme');
+    assert.equal(getActivePetShopIncomeMult({ pet_type: 'bach_de_kiem_ho_quan' }), 2.0);
+
+    // Core DB error returns 503 degraded cleanly
+    const errSpy = makeReadOnlySpySupabase({}, { errors: { users: { message: 'db offline' } } });
+    const errSnap = await getWikiMeSnapshot(uid, {}, { supabase: errSpy, now });
+    assert.equal(errSnap.ok, false);
+    assert.equal(errSnap.status, 503);
+    assert.equal(errSnap.degraded, true);
+
+    // Vacation mode, expired grace_free_lt, Lv.10 newbie shield, Lv.45 slot2_unlocked, midnight alchemy reset, buildTowerAdvisor Lv.1 vs Lv.100 HN
+    const vacSpy = makeReadOnlySpySupabase({
+      users: [{
+        user_id: uid,
+        username: 'TanThu',
+        level: 45,
+        farm_auto_until: new Date(nowMs + 7200_000).toISOString(),
+        avatar_frame: 'frost_crystal',
+      }],
+      user_quests: [{ user_id: uid, tower_floor: 777 }],
+      user_pets: [
+        {
+          pet_id: 201,
+          user_id: uid,
+          pet_type: 'cuu_vi_hong_ho',
+          pet_name: 'Cửu Vĩ Hồng Hồ',
+          element: 'Hỗn Độn',
+          level: 100,
+          star: 10,
+          power_score: 50000,
+          is_active: true,
+          is_evolved: true,
+          hon_nguyen_at: '2026-12-01T00:00:00.000Z',
+          discontent: 85,
+          wallet_lt: 5000,
+          grace_free_lt: 3000,
+          last_deposit_at: new Date(nowMs - 15 * 60000).toISOString(), // > 10m expired!
+          status: 'ready',
+        },
+        {
+          pet_id: 202,
+          user_id: uid,
+          pet_type: 'hoa_thach_nham_nham',
+          pet_name: 'Hóa Thạch Nham Nham Thú',
+          element: 'Thổ',
+          level: 1,
+          star: 1,
+          power_score: 200,
+          is_active: false,
+          discontent: 95, // inactive pet discontent MUST NOT trigger alert!
+          status: 'ready',
+        },
+        {
+          pet_id: 203,
+          user_id: uid,
+          pet_type: 'tieu_vi_thanh_ho',
+          quantity: 0, // zero-qty MUST be filtered out!
+          status: 'ready',
+        },
+      ],
+      user_pet_items: [
+        { id: 1, user_id: uid, item_id: 'weapon_mythic_1', is_evolved: true, enchant_grade: 'S', quantity: 1 },
+        { id: 2, user_id: uid, item_id: 'weapon_common_4', is_evolved: false, enchant_grade: 'D', quantity: 1 },
+        { id: 3, user_id: uid, item_id: 'weapon_common_1', is_evolved: false, enchant_grade: 'D', quantity: 0 },
+      ],
+      user_inventory: [
+        { user_id: uid, item_id: 'frame_unlock_token', quantity: 1 },
+        { user_id: uid, item_id: 'frame_moon_ripple', quantity: 1 },
+        { user_id: uid, item_id: 'frame_thunder_seal', quantity: 0 },
+        { user_id: uid, item_id: 'empty_item', quantity: 0 },
+      ],
+      user_farm_plots: [
+        {
+          user_id: uid,
+          slot_index: 1,
+          plot_type: 'linh_dien',
+          seed_id: 'seed_linh_thao',
+          status: 'growing',
+          planted_at: new Date(nowMs - 3600_000).toISOString(),
+          last_cared_at: new Date(nowMs - 1800_000).toISOString(),
+          care_count: 0,
+        },
+      ],
+      explorer_expeditions: [
+        {
+          id: 902,
+          user_id: uid,
+          map_id: 'map_01_truc_lam',
+          pet_id: 202,
+          pet_type: 'hoa_thach_nham_nham',
+          duration_hours: 2,
+          status: 'active',
+          started_at: new Date(nowMs - 3600_000).toISOString(),
+          ends_at: new Date(nowMs + 3600_000).toISOString(),
+        },
+      ],
+      user_alchemy_profiles: [{
+        user_id: uid,
+        furnace_level: 2,
+        slot2_unlocked: false,
+        daily_date: '2026-12-08', // yesterday -> batches_today resets to 0
+        batches_today: 5,
+      }],
+      user_alchemy_furnaces: [
+        {
+          user_id: uid,
+          slot_index: 1,
+          status: 'exploded',
+          repair_until: new Date(nowMs + 45 * 60000).toISOString(),
+        },
+        {
+          user_id: uid,
+          slot_index: 2,
+          status: 'brewing',
+          recipe_id: 'recipe_tinh_hoa_1',
+          started_at: new Date(nowMs - 3600_000).toISOString(),
+          ready_at: new Date(nowMs - 60_000).toISOString(),
+          burn_at: new Date(nowMs + 12 * 60000).toISOString(), // 12m > ALCHEMY_DM_WARN_MINUTES (10m)
+        },
+      ],
+      user_quanli_profiles: [{
+        user_id: uid,
+        vacation_mode: true,
+        merchant_score: 100,
+      }],
+      user_shops: [{
+        shop_id: 88,
+        user_id: uid,
+        slot_index: 1,
+        shop_type: 'unknown_future_shop',
+        eff_level: 1,
+        rep_level: 1,
+        cap_level: 1,
+        pending_lt: 0,
+        condition_pct: 90,
+        last_settled_at: new Date(nowMs - 48 * 3600_000).toISOString(),
+        supply_tier: 2,
+        supply_expires_at: new Date(nowMs - 10 * 86400_000).toISOString(), // > 7d old -> no supply_expired alert
+      }],
+    });
+
+    const vacSnap = await getWikiMeSnapshot(uid, {}, { supabase: vacSpy, now });
+    assert.equal(vacSnap.ok, true);
+    assert.equal(vacSnap.profile.tower_floor, 777);
+    assert.equal(vacSnap.profile.active_pet.discontent_frozen, true);
+    assert.equal(vacSnap.quanli.grace_free_lt, 0);
+    assert.equal(vacSnap.quanli.grace_expires_at, null);
+    assert.equal(vacSnap.quanli.shops[0].elapsed_hours, 0);
+    assert.equal(vacSnap.quanli.shops[0].cap_fill_pct, 0);
+    assert.equal(vacSnap.quanli.shops[0].shop_name, 'unknown_future_shop');
+    // No false pet discontent alert (vacation frozen), no false cap_fill_pct 100% alert, no stale >7d supply alert
+    assert.equal(vacSnap.alerts.some((a) => a.system === 'pet'), false);
+    assert.equal(vacSnap.alerts.some((a) => a.system === 'quanli'), false);
+    // Farm sanitized summary + clean numeric fields
+    const farmPlot = vacSnap.farm.plots[0];
+    assert.equal(/[<>`*]/.test(farmPlot.summary), false);
+    assert.ok(farmPlot.reward_lt > 0);
+    assert.ok(farmPlot.mature_at_iso);
+    assert.ok(farmPlot.wilt_deadline_iso);
+    assert.ok(farmPlot.care_due_iso);
+    // Alchemy midnight reset, Lv.45 slot2 auto, ms_to_repair, 10m warnWindow
+    assert.equal(vacSnap.alchemy.batches_today, 0);
+    assert.equal(vacSnap.alchemy.slot2_unlocked, true);
+    assert.equal(vacSnap.alchemy.furnaces[0].ms_to_repair, 45 * 60000);
+    assert.equal(vacSnap.alchemy.furnaces[1].nearing_explode, false);
+    // Explorer pet_name, pet_power, map_power
+    assert.equal(vacSnap.explorer.active_expeditions[0].pet_name, 'Hóa Thạch Nham Nham Thú');
+    assert.equal(vacSnap.explorer.active_expeditions[0].pet_power, 200);
+    assert.equal(vacSnap.explorer.active_expeditions[0].map_power, 3500);
+    // Codex frames + zero-qty filter
+    assert.ok(vacSnap.codex.owned.frames.includes('default'));
+    assert.ok(vacSnap.codex.owned.frames.includes('frame_royal_legacy'));
+    assert.ok(vacSnap.codex.owned.frames.includes('frame_moon_ripple'));
+    assert.equal(vacSnap.codex.owned.frames.includes('frame_thunder_seal'), false);
+    assert.equal(vacSnap.codex.owned.pets.tieu_vi_thanh_ho, undefined);
+    assert.equal(vacSnap.codex.owned.equipment.weapon_common_1, undefined);
+    assert.equal(vacSnap.profile.inventory_summary.empty_item, undefined);
+    // Advisor: Lv.100 Hon Nguyen beats Lv.1 Common even on Lôi Tốc (Thổ counter) + evolved weapon name enriched
+    const loiToc = vacSnap.tower_advisor.archetypes.find((a) => a.id === 'loi_toc_pha_tran');
+    assert.equal(loiToc.recommended.pet.pet_type, 'cuu_vi_hong_ho');
+    assert.equal(loiToc.recommended.weapon.item_id, 'weapon_mythic_1');
+    assert.equal(loiToc.recommended.weapon.item_name, V20_WEAPON_EVOLUTIONS.weapon_mythic_1.evolved_name);
+
+    // Newbie Shield (Lv.10 < 15) caps discontent at 50 (no pet alert), brand-new user (null) has exists: false & empty frames, and supply_expired within 7d alerts when supply_tier > 0
+    const newbieSpy = makeReadOnlySpySupabase({
+      users: [{ user_id: uid, username: 'Newbie', level: 10 }],
+      user_pets: [{
+        pet_id: 301,
+        user_id: uid,
+        pet_type: 'hoa_linh_tieu_ho',
+        is_active: true,
+        discontent: 88,
+        status: 'ready',
+      }],
+      user_shops: [{
+        shop_id: 99,
+        user_id: uid,
+        slot_index: 1,
+        shop_type: 'milk_tea',
+        last_settled_at: now.toISOString(),
+        condition_pct: 100,
+        supply_tier: 1,
+        supply_expires_at: new Date(nowMs - 2 * 3600_000).toISOString(),
+      }],
+      shop_market_hourly_pool: [{
+        hour_epoch: Math.floor((nowMs + 7 * 3600_000) / 3600_000),
+        shop_type: 'milk_tea',
+        total_vip_spent_lt: 1000,
+      }],
+    });
+    const newbieSnap = await getWikiMeSnapshot(uid, {}, { supabase: newbieSpy, now });
+    assert.equal(newbieSnap.profile.active_pet.discontent, 50);
+    assert.equal(newbieSnap.profile.active_pet.discontent_frozen, false);
+    assert.equal(newbieSnap.alerts.some((a) => a.system === 'pet'), false);
+    assert.equal(newbieSnap.alerts.some((a) => a.system === 'quanli' && a.title.includes('Tiếp Tế')), true);
+
+    const brandNewSnap = await getWikiMeSnapshot(uid, { username: 'Fresh' }, { supabase: makeReadOnlySpySupabase({}), now });
+    assert.equal(brandNewSnap.ok, true);
+    assert.equal(brandNewSnap.profile.exists, false);
+    assert.deepEqual(brandNewSnap.codex.owned.frames, []);
+  });
+
+  it('10. Wave 1-fix routerCore & worker.js parity: /view & /render-all bypass, Cache-Control BYPASS, POST 503 no-retry, invalidate-cache 401/502/purgeUrls, cookie precedence, OAuth timeout signal & wrangler.toml observability', async () => {
+    const origFetch = globalThis.fetch;
+    __resetRoutingModeCacheForTest();
+    const control = createInMemoryControlState();
+    await control.setRoutingMode('TUF');
+
+    const cacheStore = new Map();
+    const deletedUrls = [];
+    const mockEdgeCache = {
+      match: async (req) => cacheStore.get(typeof req === 'string' ? req : req.url)?.clone(),
+      put: async (req, res) => { cacheStore.set(typeof req === 'string' ? req : req.url, res.clone()); },
+      delete: async (req) => {
+        const key = typeof req === 'string' ? req : req.url;
+        deletedUrls.push(key);
+        return cacheStore.delete(key);
+      },
+    };
+    const env = {
+      CONTROL_STATE: control,
+      ROUTER_ADMIN_SECRET: SECRET,
+      DISCORD_CLIENT_ID: '123456789012345678',
+      DISCORD_CLIENT_SECRET: 'disc-sec',
+      __EDGE_CACHE: mockEdgeCache,
+    };
+
+    const hitNodes = [];
+    globalThis.fetch = async (u, init = {}) => {
+      const urlStr = String(u);
+      hitNodes.push({ url: urlStr, method: init.method || 'GET' });
+      if (urlStr.includes('/api/battle/report/rep_nostore.webp')) {
+        return new Response(new Uint8Array([1, 2, 3]), {
+          status: 200,
+          headers: { 'Content-Type': 'image/webp', 'Cache-Control': 'no-store' },
+        });
+      }
+      if (urlStr.includes('/api/battle/report/rep1/view') || urlStr.includes('/api/battle/report/rep1/render-all')) {
+        return new Response(new Uint8Array([4, 5, 6]), { status: 200, headers: { 'Content-Type': 'image/webp' } });
+      }
+      if (urlStr.includes('/api/shop/buy')) {
+        return new Response('busy', { status: 503 });
+      }
+      if (urlStr.includes('/api/admin/invalidate-cache')) {
+        const auth = init.headers?.get?.('Authorization') || init.headers?.Authorization;
+        if (auth === 'Bearer bad-token') return new Response('unauthorized', { status: 401 });
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    };
+
+    try {
+      // /view & /render-all never cached
+      const viewRes = await handleRouterRequest(new Request('https://api.thodong.com/api/battle/report/rep1/view'), env);
+      assert.equal(viewRes.headers.get('X-Sumi-Edge-Cache'), null);
+      const renderAllRes = await handleRouterRequest(new Request('https://api.thodong.com/api/battle/report/rep1/render-all'), env);
+      assert.equal(renderAllRes.headers.get('X-Sumi-Edge-Cache'), null);
+
+      // Upstream Cache-Control: no-store -> BYPASS
+      const noStoreRes = await handleRouterRequest(new Request('https://api.thodong.com/api/battle/report/rep_nostore.webp'), env);
+      assert.equal(noStoreRes.headers.get('X-Sumi-Edge-Cache'), 'BYPASS');
+      assert.equal(cacheStore.size, 0);
+
+      // POST 503 does NOT failover from tuf to legacy
+      hitNodes.length = 0;
+      const post503 = await handleRouterRequest(new Request('https://api.thodong.com/api/shop/buy', { method: 'POST', body: '{}' }), env);
+      assert.equal(post503.status, 503);
+      assert.equal(hitNodes.length, 1);
+
+      // invalidate-cache rejects wrong Bearer 401 and supports purgeUrls
+      const invBad = await handleRouterRequest(
+        new Request('https://api.thodong.com/api/admin/invalidate-cache', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer wrong-secret' },
+          body: '{}',
+        }),
+        env,
+      );
+      assert.equal(invBad.status, 401);
+
+      cacheStore.set('https://api.thodong.com/api/bet/card/1.webp', new Response('x'));
+      const invOk = await handleRouterRequest(
+        new Request('https://api.thodong.com/api/admin/invalidate-cache', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${SECRET}` },
+          body: JSON.stringify({ purgeUrls: ['/api/bet/card/1.webp'] }),
+        }),
+        env,
+      );
+      assert.equal(invOk.status, 200);
+      assert.equal((await invOk.json()).purgedCount, 1);
+      assert.ok(deletedUrls.includes('https://api.thodong.com/api/bet/card/1.webp'));
+
+      // invalidate-cache returns 502 if all 3 nodes fail
+      globalThis.fetch = async () => new Response('down', { status: 500 });
+      const invFail = await handleRouterRequest(
+        new Request('https://api.thodong.com/api/admin/invalidate-cache', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${SECRET}` },
+          body: '{}',
+        }),
+        env,
+      );
+      assert.equal(invFail.status, 502);
+
+      // Cookie first-occurrence wins & OAuth fetch passes AbortSignal timeout
+      let sawAbortSignal = false;
+      const timeoutEnv = {
+        ...env,
+        __OAUTH_FETCH: async (_u, init) => {
+          sawAbortSignal = init?.signal instanceof AbortSignal;
+          const err = new Error('aborted');
+          err.name = 'AbortError';
+          throw err;
+        },
+      };
+      const loginRes = await handleRouterRequest(new Request('https://api.thodong.com/api/auth/discord/login'), timeoutEnv);
+      const state = new URL(loginRes.headers.get('Location')).searchParams.get('state');
+      const cbTimeout = await handleRouterRequest(
+        new Request(`https://api.thodong.com/api/auth/discord/callback?code=c1&state=${encodeURIComponent(state)}`, {
+          headers: { Cookie: `sumi_oauth_state=${state}; sumi_oauth_state=tampered; __proto__=evil` },
+        }),
+        timeoutEnv,
+      );
+      assert.equal(sawAbortSignal, true);
+      assert.equal(cbTimeout.headers.get('Location'), 'https://wiki.thodong.com/me/?auth_error=token_exchange_failed');
+
+      // wrangler.toml [observability] enabled = true & worker.js uses buildInternalRouterErrorResponse
+      const wranglerToml = fs.readFileSync(path.resolve('cloudflare/sumi-api-router/wrangler.toml'), 'utf8');
+      assert.match(wranglerToml, /\[observability\]\s*[\r\n]+\s*enabled\s*=\s*true/);
+      const workerSrc = fs.readFileSync(path.resolve('cloudflare/sumi-api-router/worker.js'), 'utf8');
+      assert.ok(workerSrc.includes('buildInternalRouterErrorResponse'));
+    } finally {
+      globalThis.fetch = origFetch;
+      __resetRoutingModeCacheForTest();
+    }
+  });
+
+  it('9. W2-C7: sync_discord_and_wiki parity rejects legacy/non-v2 CDN URLs and verifyLiveWikiPagesDeployment checks all 6 HTML routes + CSS/JS + 11 JSONs', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sumi-sync-test-'));
+    try {
+      const dataDir = path.join(tmpDir, 'data');
+      fs.mkdirSync(dataDir, { recursive: true });
+      const manifest = { 'assets/pets/fox.webp': 'v2/abcd1234/assets/pets/fox.webp' };
+
+      fs.writeFileSync(path.join(dataDir, 'pets.json'), JSON.stringify([{ img: 'https://cdn.thodong.com/assets/pets/fox.webp' }]));
+      const legacyCheck = verifyWikiManifestParity(manifest, dataDir);
+      assert.equal(legacyCheck.ok, false);
+
+      fs.writeFileSync(path.join(dataDir, 'pets.json'), JSON.stringify([{ img: 'https://sumi-profile-backend.onrender.com/assets/pets/fox.webp' }]));
+      assert.equal(verifyWikiManifestParity(manifest, dataDir).ok, false);
+
+      fs.writeFileSync(path.join(dataDir, 'pets.json'), JSON.stringify([{
+        img: 'https://cdn.thodong.com/v2/abcd1234/assets/pets/fox.webp',
+        link: 'https://wiki.thodong.com/quanli/',
+      }]));
+      assert.equal(verifyWikiManifestParity(manifest, dataDir).ok, true);
+
+      // Build synthetic 6 HTML routes + 11 JSONs to test verifyLiveWikiPagesDeployment
+      const dataHash = 'deadbeef';
+      const cssHash = '11223344';
+      const jsHash = '55667788';
+      const jsonFiles = [
+        'meta_icons.json', 'pets.json', 'equipment.json', 'domains.json',
+        'quanli_shops.json', 'pets_tastes.json', 'guides.json', 'glossary.json',
+        'commands.json', 'roles_cosmetics.json', 'changelogs.json',
+      ];
+      for (const jf of jsonFiles) {
+        fs.writeFileSync(path.join(dataDir, jf), '{}');
+      }
+      const makeHtml = (rel) => `<meta name="sumi-wiki-v" content="${dataHash}"><link rel="stylesheet" href="${rel}styles.css?v=${cssHash}"><script src="${rel}app.js?v=${jsHash}"></script>`;
+      fs.writeFileSync(path.join(tmpDir, 'index.html'), makeHtml('./'));
+      for (const sub of ['guides', 'glossary', 'commands', 'quanli', 'me']) {
+        fs.mkdirSync(path.join(tmpDir, sub), { recursive: true });
+        fs.writeFileSync(path.join(tmpDir, sub, 'index.html'), makeHtml('../'));
+      }
+
+      const seenUrls = [];
+      const mockFetch = async (u) => {
+        seenUrls.push(String(u));
+        const p = new URL(u).pathname;
+        if (p === '/') return new Response(makeHtml('./'), { status: 200 });
+        if (/^\/(guides|glossary|commands|quanli|me)\/$/.test(p)) return new Response(makeHtml('../'), { status: 200 });
+        if (p === '/styles.css' || p === '/app.js' || p.startsWith('/data/')) return new Response('{}', { status: 200 });
+        return new Response('404', { status: 404 });
+      };
+      const liveRes = await verifyLiveWikiPagesDeployment({
+        fetchImpl: mockFetch,
+        wikiBase: 'https://wiki.thodong.com',
+        wikiDir: tmpDir,
+        dataDir,
+      });
+      assert.equal(liveRes.ok, true);
+      assert.equal(liveRes.htmlChecked, 6);
+      assert.equal(liveRes.jsonChecked, 11);
+      assert.ok(seenUrls.includes(`https://wiki.thodong.com/me/`));
+      assert.ok(seenUrls.includes(`https://wiki.thodong.com/styles.css?v=${cssHash}`));
+      assert.ok(seenUrls.includes(`https://wiki.thodong.com/app.js?v=${jsHash}`));
+      assert.ok(seenUrls.includes(`https://wiki.thodong.com/data/meta_icons.json?v=${dataHash}`));
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

@@ -17,12 +17,14 @@ const STATE = {
   fetching: {},
   auth: null,
   me: null,
+  meError: null,
   ownFilter: '',
   commands: [],
   filteredCmds: [],
   cmdModal: { open: false, id: null },
   qlLiveMeta: null,
   qlCountdownTimer: null,
+  qlRefreshedAtZero: false,
   meTab: 'farm',
   portalRefreshers: {},
 };
@@ -51,6 +53,78 @@ function esc(s) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+function stripDiscordTags(text) {
+  return String(text ?? '')
+    .replace(/<a?:[a-zA-Z0-9_]+:\d+>/g, '')
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\*([^*]+)\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function renderInlineMd(rawText) {
+  let html = esc(rawText || '');
+  if (!html) return '';
+  const codeTokens = [];
+  html = html.replace(/`([^`]+)`/g, (_, inner) => {
+    const idx = codeTokens.length;
+    codeTokens.push(`<code>${inner}</code>`);
+    return `\u0000CODE${idx}\u0000`;
+  });
+  html = html
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/\*([^*]+)\*/g, '<em>$1</em>')
+    .replace(/\n/g, '<br>');
+  html = html.replace(/\u0000CODE(\d+)\u0000/g, (_, i) => codeTokens[Number(i)] || '');
+  return html;
+}
+
+async function copyTextSafe(text) {
+  const value = String(text ?? '');
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = value;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return Boolean(ok);
+  } catch {
+    return false;
+  }
+}
+
+function getRelativeReturnTo() {
+  const qs = new URLSearchParams(location.search || '');
+  qs.delete('auth_error');
+  const searchStr = qs.toString();
+  return `${location.pathname || '/'}${searchStr ? `?${searchStr}` : ''}${location.hash || ''}`;
+}
+
+function syncOwnFilterSelect() {
+  const sel = document.getElementById('codex-own-filter');
+  if (sel) sel.value = STATE.ownFilter || '';
+}
+
+function makeDebounced(fn, wait = 90) {
+  let t;
+  return () => {
+    clearTimeout(t);
+    t = setTimeout(fn, wait);
+  };
 }
 
 function normText(s) {
@@ -688,6 +762,12 @@ function renderPets() {
   if (rar) chips.push({ label: `Phẩm: ${rarEl.selectedOptions[0]?.textContent || rar}`, clear: () => { rarEl.value = ''; renderPets(); } });
   if (evo) chips.push({ label: `Cảnh giới: ${evoEl.selectedOptions[0]?.textContent || evo}`, clear: () => { evoEl.value = ''; renderPets(); } });
   if (sp) chips.push({ label: `Loài: ${spEl.selectedOptions[0]?.textContent || sp}`, clear: () => { spEl.value = ''; renderPets(); } });
+  if (STATE.ownFilter && STATE.me?.codex?.owned) {
+    chips.push({
+      label: STATE.ownFilter === 'owned' ? 'Sở hữu: Đã sở hữu' : 'Sở hữu: Chưa sở hữu',
+      clear: () => { STATE.ownFilter = ''; syncOwnFilterSelect(); renderPets(); },
+    });
+  }
 
   const limit = STATE.limits.pets;
   const slice = rows.slice(0, limit);
@@ -697,6 +777,8 @@ function renderPets() {
     rarEl.value = '';
     evoEl.value = '';
     spEl.value = '';
+    STATE.ownFilter = '';
+    syncOwnFilterSelect();
     STATE.limits.pets = 36;
     renderPets();
   });
@@ -814,6 +896,12 @@ function renderEquipment() {
   if (el) chips.push({ label: `Hệ: ${el}`, clear: () => { elEl.value = ''; renderEquipment(); } });
   if (rar) chips.push({ label: `Phẩm: ${rarEl.selectedOptions[0]?.textContent}`, clear: () => { rarEl.value = ''; renderEquipment(); } });
   if (evo) chips.push({ label: 'Có Chân Thần', clear: () => { evoEl.value = ''; renderEquipment(); } });
+  if (STATE.ownFilter && STATE.me?.codex?.owned) {
+    chips.push({
+      label: STATE.ownFilter === 'owned' ? 'Sở hữu: Đã sở hữu' : 'Sở hữu: Chưa sở hữu',
+      clear: () => { STATE.ownFilter = ''; syncOwnFilterSelect(); renderEquipment(); },
+    });
+  }
 
   const limit = STATE.limits.equipment;
   const slice = rows.slice(0, limit);
@@ -823,6 +911,8 @@ function renderEquipment() {
     elEl.value = '';
     rarEl.value = '';
     evoEl.value = '';
+    STATE.ownFilter = '';
+    syncOwnFilterSelect();
     STATE.limits.equipment = 36;
     renderEquipment();
   });
@@ -920,6 +1010,12 @@ function renderDomains() {
   if (el) chips.push({ label: `Hệ Vực: ${el}`, clear: () => { elEl.value = ''; renderDomains(); } });
   if (rar) chips.push({ label: `Phẩm: ${rarEl.selectedOptions[0]?.textContent}`, clear: () => { rarEl.value = ''; renderDomains(); } });
   if (feat) chips.push({ label: featEl.selectedOptions[0]?.textContent, clear: () => { featEl.value = ''; renderDomains(); } });
+  if (STATE.ownFilter && STATE.me?.codex?.owned) {
+    chips.push({
+      label: STATE.ownFilter === 'owned' ? 'Sở hữu: Đã sở hữu' : 'Sở hữu: Chưa sở hữu',
+      clear: () => { STATE.ownFilter = ''; syncOwnFilterSelect(); renderDomains(); },
+    });
+  }
 
   const limit = STATE.limits.domains;
   const slice = rows.slice(0, limit);
@@ -930,6 +1026,8 @@ function renderDomains() {
     elEl.value = '';
     rarEl.value = '';
     featEl.value = '';
+    STATE.ownFilter = '';
+    syncOwnFilterSelect();
     STATE.limits.domains = 36;
     renderDomains();
   });
@@ -1481,8 +1579,8 @@ function renderDomainModal(dom) {
 
 function bindCopyButtons() {
   document.querySelectorAll('[data-copy-cmd]').forEach((btn) => {
-    btn.onclick = () => {
-      navigator.clipboard?.writeText(btn.dataset.copyCmd);
+    btn.onclick = async () => {
+      await copyTextSafe(btn.dataset.copyCmd);
       showToast(`Đã sao chép: ${btn.dataset.copyCmd}`);
     };
   });
@@ -1501,6 +1599,7 @@ async function openModal(kind, id, form = 'base') {
 
   const backdrop = document.getElementById('info-modal');
   backdrop.classList.remove('hidden');
+  document.body.style.overflow = 'hidden';
 
   if (kind === 'pet') {
     const pet = STATE.pets.find((p) => p.pet_type === id);
@@ -1524,6 +1623,7 @@ async function openModal(kind, id, form = 'base') {
 
 function closeModal() {
   STATE.modal.open = false;
+  document.body.style.overflow = '';
   document.getElementById('info-modal')?.classList.add('hidden');
   closeZoom();
   history.replaceState(null, '', `#${STATE.tab}`);
@@ -1705,6 +1805,7 @@ function renderQuanli() {
 
   // 0. Live Current Season + Weekly Trend Banner (+ non-blocking live-meta sync)
   let activeSeasonId = getCurrentVnSeasonId();
+  let userPickedSeason = false;
   const liveBannerEl = document.getElementById('ql-live-banner');
   const drawLiveBanner = (liveMeta = null) => {
     if (!liveBannerEl) return;
@@ -1715,8 +1816,12 @@ function renderQuanli() {
       || getCurrentWeeklyTrendClient(weeklyTrends)
       || weeklyTrends[0];
     const weekKey = liveMeta?.week_key || getQuanliWeekKeyClient();
-    const targetNextMonday = Number(liveMeta?.next_monday_ms) || getNextMondayMsClient();
-    const override = liveMeta?.season_override || null;
+    const rawCd = Number(liveMeta?.countdown_ms);
+    const deadlineMs = Number.isFinite(rawCd) && rawCd >= 0
+      ? Date.now() + rawCd
+      : (Number(liveMeta?.next_monday_ms) || getNextMondayMsClient());
+    const rawOv = liveMeta?.season_override;
+    const override = (rawOv && rawOv !== 'auto') ? rawOv : null;
     const boostedNames = (trendObj?.boosted_shops || [])
       .map((id) => shopNameMap[id]?.short_name || shopNameMap[id]?.name || id)
       .join(', ');
@@ -1727,9 +1832,9 @@ function renderQuanli() {
           <span class="ql-live-badge ${override ? 'is-override' : ''}">${override ? 'Đang kích hoạt Season Override (Admin)' : `Chu kỳ Tuần ISO ${esc(weekKey)} (UTC+7)`}</span>
           <h2 style="margin:6px 0 2px;font-size:18px;font-family:var(--font-display)">Mùa Hiện Tại: ${esc(seasonObj?.name || activeSeasonId)}</h2>
         </div>
-        <div class="ql-live-box" style="min-width:220px;text-align:right">
+        <div class="ql-live-box ql-live-countdown-box">
           <span>Đổi mùa &amp; Xu hướng tuần sau</span>
-          <strong class="ql-countdown" id="ql-live-countdown">${esc(fmtCountdownMs(targetNextMonday - Date.now()))}</strong>
+          <strong class="ql-countdown" id="ql-live-countdown">${esc(fmtCountdownMs(deadlineMs - Date.now()))}</strong>
         </div>
       </div>
       <div class="ql-live-grid">
@@ -1750,7 +1855,23 @@ function renderQuanli() {
         clearInterval(STATE.qlCountdownTimer);
         return;
       }
-      cdEl.textContent = fmtCountdownMs(targetNextMonday - Date.now());
+      const rem = deadlineMs - Date.now();
+      cdEl.textContent = fmtCountdownMs(rem);
+      if (rem <= 0 && !STATE.qlRefreshedAtZero) {
+        STATE.qlRefreshedAtZero = true;
+        fetch(`${API_BASE}/api/quanli/live-meta`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((fresh) => {
+            if (!fresh?.ok) return;
+            STATE.qlLiveMeta = fresh;
+            if (!userPickedSeason && fresh.season?.season_id) {
+              activeSeasonId = fresh.season.season_id;
+              drawSeason();
+            }
+            drawLiveBanner(fresh);
+          })
+          .catch(() => {});
+      }
     }, 1000);
   };
   drawLiveBanner(null);
@@ -1758,12 +1879,13 @@ function renderQuanli() {
   // 0A. Maintenance 5-Tier Table & Pet Wallet 10p Free Refund Rules
   const maintEl = document.getElementById('ql-maintenance-table');
   if (maintEl) {
+    const shieldMaxLv = Math.max(1, (maintenanceRules.newbie_shield_max_level || 15) - 1);
     maintEl.innerHTML = `
       <ul class="portal-list" style="margin-bottom:12px">
         <li><strong>Hao mòn tự nhiên:</strong> Mỗi ngày quán giảm <strong>${maintenanceRules.decay_pct_per_day || 25}% độ bền</strong> (đóng băng hoàn toàn khi bật <strong>Nghỉ Phép Quán</strong>).</li>
         <li><strong>Phí bảo dưỡng theo cấp:</strong> Tăng dần từ <strong>${maintenanceRules.fee_min_pct || 5}%</strong> (Cấp 1) lên <strong>${maintenanceRules.fee_max_pct || 10}%</strong> (Cấp tối đa) doanh thu ngày, nhân tỷ lệ hư hao.</li>
-        <li><strong>Tự Động Bảo Dưỡng:</strong> Tự sửa ngay khi độ bền xuống ngưỡng <strong>&lt;= ${maintenanceRules.auto_trigger_pct || 70}%</strong>.</li>
-        <li><strong>Bảo vệ Tân Thủ (Lv.1 - Lv.${maintenanceRules.newbie_shield_max_level || 15}):</strong> Mức Bất Mãn tối đa được kìm ở <strong>${maintenanceRules.newbie_shield_cap_discontent || 50} điểm</strong> để tránh đình công sớm.</li>
+        <li><strong>Tự Động Bảo Dưỡng:</strong> Tự sửa ngay khi độ bền xuống ngưỡng <strong>&lt; ${maintenanceRules.auto_trigger_pct || 70}%</strong>.</li>
+        <li><strong>Bảo vệ Tân Thủ (Lv.1 - Lv.${shieldMaxLv}):</strong> Mức Bất Mãn tối đa được kìm ở <strong>${maintenanceRules.newbie_shield_cap_discontent || 50} điểm</strong> để tránh đình công sớm.</li>
       </ul>
       <div class="cmd-table-wrap">
         <table class="cmd-table">
@@ -1791,7 +1913,7 @@ function renderQuanli() {
         <strong>Quy Tắc Ví Tiêu Vặt Pet &amp; 10 Phút Hoàn Trả Miễn Phí (grace_free_lt)</strong>
         <ul class="portal-list" style="margin-top:6px">
           <li><strong>Hoàn trả ân hạn (${walletRules.grace_window_minutes || 10} phút):</strong> ${esc(walletRules.grace_free_lt_rule || 'Trong 10 phút đầu sau khi nạp, được rút hoàn trả 100% phần grace_free_lt miễn phí.')}</li>
-          <li><strong>Rút khẩn cấp sau ${walletRules.grace_window_minutes || 10} phút:</strong> ${esc(walletRules.summary || 'Giới hạn 1 lần/7 ngày, phí 5%, giữ tối thiểu 1 ngày ngân sách và chờ 24h hồi ví.')}</li>
+          <li><strong>Rút khẩn cấp sau ${walletRules.grace_window_minutes || 10} phút:</strong> ${esc(walletRules.summary || 'Giới hạn 1 lần/7 ngày, phí 5%, giữ tối thiểu 1 ngày ngân sách và chờ đủ 24 giờ sau lần nạp gần nhất.')}</li>
         </ul>
       </div>
     `;
@@ -1841,7 +1963,7 @@ function renderQuanli() {
       .map((x) => `<button type="button" class="kind-pill ${x.season_id === se.season_id ? 'active' : ''}" data-se="${esc(x.season_id)}">${esc(x.short_name)}</button>`)
       .join('');
     sTabs.querySelectorAll('button').forEach((b) => {
-      b.onclick = () => { activeSeasonId = b.dataset.se; drawSeason(); };
+      b.onclick = () => { userPickedSeason = true; activeSeasonId = b.dataset.se; drawSeason(); };
     });
     const hotShops = [...shops].sort((a, b) => (b.seasons?.[se.season_id] || 1) - (a.seasons?.[se.season_id] || 1)).slice(0, 4);
     sBanner.innerHTML = `
@@ -1851,7 +1973,7 @@ function renderQuanli() {
           <h3 style="margin:0 0 6px;font-family:var(--font-display)">${esc(se.name)}</h3>
           <p style="margin:0 0 10px;color:var(--text-secondary);font-size:13.5px">${esc(se.desc)}</p>
           <div class="chip-link-row">
-            ${hotShops.map((sh) => `<span class="chip-link"><img src="${esc(sh.icon_url)}" alt=""><span>${esc(sh.name)} (${sh.seasons[se.season_id]}x)</span></span>`).join('')}
+            ${hotShops.map((sh) => `<span class="chip-link"><img src="${esc(sh.icon_url)}" alt=""><span>${esc(sh.name)} (${Number(sh.seasons?.[se.season_id] || 1).toFixed(2)}x)</span></span>`).join('')}
           </div>
         </div>
       </div>`;
@@ -1864,7 +1986,7 @@ function renderQuanli() {
     .then((live) => {
       if (!live?.ok) return;
       STATE.qlLiveMeta = live;
-      if (live.season?.season_id) {
+      if (!userPickedSeason && live.season?.season_id) {
         activeSeasonId = live.season.season_id;
         drawSeason();
       }
@@ -1921,7 +2043,7 @@ function renderQuanli() {
           </div>
         </div>
         <div class="prob-bar">${segs.map(([col, pct]) => `<div style="width:${pct}%;background:${col}" title="${pct}%"></div>`).join('')}</div>
-        <p class="card-dom-line"><strong>Thưởng cấp:</strong> ${esc(rk.bonus_desc)} &bull; VIP Thú Nhân/HN: <strong>${(p.kemo_vip || 0) + (p.hon_nguyen_vip || 0)}%</strong>${rk.fuyumi_cameo_pct ? ` &bull; Cameo Fuyumi: <strong>${rk.fuyumi_cameo_pct}%</strong>` : ''}</p>
+        <p class="card-dom-line"><strong>Thưởng cấp trục (E/R/C):</strong> ${esc(rk.bonus_desc)} &bull; VIP Thú Nhân/HN: <strong>${(p.kemo_vip || 0) + (p.hon_nguyen_vip || 0)}%</strong>${rk.fuyumi_cameo_pct ? ` &bull; Cameo Fuyumi: <strong>${rk.fuyumi_cameo_pct}%</strong>` : ''}</p>
       </article>`;
     })
     .join('');
@@ -1936,7 +2058,7 @@ function renderQuanli() {
           ${merchantTitles.map((mt) => `
             <div class="portal-step">
               <strong>${esc(mt.name)} (+${mt.dt_bonus_pct}% Danh Tiếng)</strong>
-              <p>${esc(mt.desc)} (Mốc Sổ Khách Quý: ${mt.milestone_unique}+)</p>
+              <p>${esc(mt.desc)}</p>
             </div>`).join('')}
         </div>
       </article>`;
@@ -1974,8 +2096,12 @@ function renderQuanli() {
   const tQ = document.getElementById('ql-taste-q');
   const tShop = document.getElementById('ql-taste-shop');
   const tSp = document.getElementById('ql-taste-species');
-  shops.forEach((s) => tShop.insertAdjacentHTML('beforeend', `<option value="${esc(s.shop_id)}">${esc(s.name)}</option>`));
-  Object.entries(STATE.quanli.species_labels || {}).forEach(([k, v]) => tSp.insertAdjacentHTML('beforeend', `<option value="${esc(k)}">${esc(v)}</option>`));
+  if (tShop && tShop.options.length <= 1) {
+    shops.forEach((s) => tShop.insertAdjacentHTML('beforeend', `<option value="${esc(s.shop_id)}">${esc(s.name)}</option>`));
+  }
+  if (tSp && tSp.options.length <= 1) {
+    Object.entries(STATE.quanli.species_labels || {}).forEach(([k, v]) => tSp.insertAdjacentHTML('beforeend', `<option value="${esc(k)}">${esc(v)}</option>`));
+  }
 
   const drawTastes = () => {
     const qToks = normText(tQ.value).split(' ').filter(Boolean);
@@ -1988,27 +2114,40 @@ function renderQuanli() {
       if (spF && t.species_tag !== spF) return false;
       return true;
     });
+    const chips = [];
+    if (qToks.length) chips.push({ label: `Tìm: "${tQ.value.trim()}"`, clear: () => { tQ.value = ''; STATE.limits.tastes = 36; drawTastes(); } });
+    if (shF) chips.push({ label: `Quán: ${shopNameMap[shF]?.name || shF}`, clear: () => { tShop.value = ''; STATE.limits.tastes = 36; drawTastes(); } });
+    if (spF) chips.push({ label: `Loài: ${tSp.selectedOptions[0]?.textContent || spF}`, clear: () => { tSp.value = ''; STATE.limits.tastes = 36; drawTastes(); } });
     const slice = rows.slice(0, STATE.limits.tastes);
-    renderSummary('ql-taste-summary', slice.length, rows.length, STATE.tastes.length, [], () => {});
+    renderSummary('ql-taste-summary', slice.length, rows.length, STATE.tastes.length, chips, () => {
+      tQ.value = '';
+      tShop.value = '';
+      tSp.value = '';
+      STATE.limits.tastes = 36;
+      drawTastes();
+    });
     const out = document.getElementById('ql-taste-out');
-    out.innerHTML = slice
-      .map((t) => `
-      <article class="card">
-        <div class="card-top">
-          <div class="card-top-left">${renderElementPill(t.element)}${renderTierPill(t.display_rarity_key, t.rarity_label)}</div>
-        </div>
-        <div class="shop-head" style="margin-top:4px">
-          <img class="shop-icon" src="${esc(t.image_url)}" alt="${esc(t.pet_name)}" loading="lazy">
-          <div>
-            <h4 class="card-title" style="margin:0">${esc(t.pet_name)}</h4>
-            <div class="card-sub" style="margin:2px 0 0">${esc(t.species_label)}</div>
-          </div>
-        </div>
-        ${t.staple_shop ? `<p class="card-dom-line"><strong style="color:#fbbf24">Quán ruột:</strong> ${esc(shopNameMap[t.staple_shop]?.name || t.staple_shop)}</p>` : ''}
-        <p class="card-dom-line"><strong style="color:#34d399">Ưa thích:</strong> ${esc((t.favorite_shops || []).map((id) => shopNameMap[id]?.short_name || id).join(', ') || 'Không có')}</p>
-        <p class="card-dom-line"><strong style="color:#fb7185">Kỵ:</strong> ${esc((t.hated_shops || []).map((id) => shopNameMap[id]?.short_name || id).join(', ') || 'Không có')}</p>
-      </article>`)
-      .join('');
+    out.innerHTML = slice.length
+      ? slice
+          .map((t) => `
+          <article class="card">
+            <div class="card-top">
+              <div class="card-top-left">${renderElementPill(t.element)}${renderTierPill(t.display_rarity_key, t.rarity_label)}</div>
+            </div>
+            <div class="shop-head" style="margin-top:4px">
+              <img class="shop-icon" data-stage-img="1" src="${esc(t.image_url)}" alt="${esc(t.pet_name)}" loading="lazy">
+              <div>
+                <h4 class="card-title" style="margin:0">${esc(t.pet_name)}</h4>
+                <div class="card-sub" style="margin:2px 0 0">${esc(t.species_label)}</div>
+              </div>
+            </div>
+            ${t.staple_shop ? `<p class="card-dom-line"><strong style="color:#fbbf24">Quán ruột:</strong> ${esc(shopNameMap[t.staple_shop]?.name || t.staple_shop)}</p>` : ''}
+            <p class="card-dom-line"><strong style="color:#34d399">Ưa thích:</strong> ${esc((t.favorite_shops || []).map((id) => shopNameMap[id]?.short_name || id).join(', ') || 'Không có')}</p>
+            <p class="card-dom-line"><strong style="color:#fb7185">Kỵ:</strong> ${esc((t.hated_shops || []).map((id) => shopNameMap[id]?.short_name || id).join(', ') || 'Không có')}</p>
+          </article>`)
+          .join('')
+      : '<div class="empty-state">Không tìm thấy Linh Thú phù hợp bộ lọc khẩu vị.</div>';
+    bindImageFallback(out);
     renderPager(
       'ql-taste-pager',
       slice.length,
@@ -2017,7 +2156,7 @@ function renderQuanli() {
       () => { STATE.limits.tastes = rows.length; drawTastes(); }
     );
   };
-  tQ.oninput = () => { STATE.limits.tastes = 36; drawTastes(); };
+  tQ.oninput = makeDebounced(() => { STATE.limits.tastes = 36; drawTastes(); });
   tShop.onchange = () => { STATE.limits.tastes = 36; drawTastes(); };
   tSp.onchange = () => { STATE.limits.tastes = 36; drawTastes(); };
   shopsEl.querySelectorAll('[data-filter-shop]').forEach((b) => {
@@ -2088,7 +2227,7 @@ function renderQuanli() {
     if (rkNoteEl && selectedRank) {
       const p = selectedRank.probs || {};
       const vipPct = Number(((p.kemo_vip || 0) + (p.hon_nguyen_vip || 0)).toFixed(2));
-      rkNoteEl.innerHTML = `<strong>${esc(selectedRank.name)}:</strong> Hạng Quán tăng tỉ lệ Khách Quý (VIP Thú Nhân/HN: <strong>${vipPct}%</strong>${selectedRank.fuyumi_cameo_pct ? `, Cameo Tiểu Thư Fuyumi: <strong>${selectedRank.fuyumi_cameo_pct}%</strong>` : ''}), không nhân thêm LT cơ bản (${esc(selectedRank.bonus_desc || '')}).`;
+      rkNoteEl.innerHTML = `<strong>${esc(selectedRank.name)}:</strong> Hạng Quán quyết định tỉ lệ Khách Quý (VIP Thú Nhân/HN: <strong>${vipPct}%</strong>${selectedRank.fuyumi_cameo_pct ? `, Cameo Tiểu Thư Fuyumi: <strong>${selectedRank.fuyumi_cameo_pct}%</strong>` : ''}); mức thưởng cấp trục E/R/C ở Hạng này đạt <strong>${esc(selectedRank.bonus_desc || '')}</strong> (không nhân riêng hệ số LT theo Hạng).`;
     }
   };
   ['roi-e', 'roi-r', 'roi-c', 'roi-slots', 'roi-mult', 'roi-rank', 'roi-season'].forEach((id) => {
@@ -2114,10 +2253,71 @@ function getDiscordAvatarUrl(discordUser) {
   return SVG_FALLBACK_DATA_URI;
 }
 
+const FRIENDLY_CONSUMABLE_NAMES = {
+  gacha_ticket_equip: 'Vé Rèn Pháp Bảo',
+  gacha_ticket_pet: 'Vé Triệu Hồi Linh Thú',
+  gacha_ticket_domain: 'Vé Khai Mở Linh Vực',
+  pet_star_stone: 'Tinh Thạch Nâng Sao',
+  tower_reset_card: 'Thẻ Reset Lượt Đi Tháp',
+  enchant_stone: 'Đá Khắc Ấn',
+  title_rename_card: 'Thẻ Đổi Danh Hiệu Tu Tiên',
+  food_survival_pill: 'Hộ Mệnh Linh Đan',
+  food_yield_tea: 'Tụ Bảo Tiên Trà',
+  food_speed_fruit: 'Ngự Phong Tốc Quả',
+  explorer_revive_elixir: 'Cửu Chuyển Hoàn Hồn Lộ',
+  potion_luck_minor: 'Tiểu Vận Linh Lộ',
+  potion_luck_major: 'Thiên Cơ Thụy Lộ',
+  potion_luck_supreme: 'Hồng Mông Khí Vận Dịch',
+  farm_protect_card: 'Thẻ Bảo Vệ Cây & Trứng',
+  alchemy_protect_card: 'Thẻ Bảo Vệ Đan',
+  enchant_stone_absolute: 'Thiên Đạo Tuyệt Ấn Thạch',
+  pill_ess_1: 'Linh Quả Thanh Tâm Đan',
+  pill_ess_2: 'Hồng Mông Tạo Hóa Đan',
+  frame_unlock_token: 'Lệnh Bài Khung Viền Độc Bản',
+  farm_auto_card: 'Thẻ Tự Động Thu/Tưới',
+  farm_growth_med: 'Thuốc Tăng Trưởng',
+  farm_yield_starch: 'Tinh Bột Tăng Sản Lượng',
+  chaos_essence_shard: 'Mảnh Tinh Hoa Hỗn Độn',
+  evo_crystal: 'Hồng Mông Tiến Hóa Tinh',
+  mythic_selector_card: 'Thẻ Chọn Thần Thoại',
+  abs_enchant_charm: 'Bùa Khắc Ấn Tuyệt Đối',
+  unique_selector_card: 'Thẻ Triệu Hồi Độc Nhất',
+  pet_bond_card: 'Thẻ Thiện Cảm Linh Thú',
+  hon_nguyen_dao_tinh: 'Hồn Nguyên Đạo Tinh',
+  chan_than_binh_tinh: 'Chân Thần Binh Tinh',
+  chan_than_binh_manh: 'Mảnh Chân Thần Binh Tinh',
+};
+
+function prettifySlug(rawId) {
+  return String(rawId || '')
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+function resolveFriendlyPetName(petType, fallback = null) {
+  if (!petType) return fallback || 'Chưa rõ';
+  const hit = STATE.pets?.find((p) => p.pet_type === petType);
+  return hit?.pet_name || fallback || prettifySlug(petType);
+}
+
+function resolveFriendlyItemName(itemId) {
+  if (!itemId) return 'Chưa trang bị';
+  if (FRIENDLY_CONSUMABLE_NAMES[itemId]) return FRIENDLY_CONSUMABLE_NAMES[itemId];
+  const eq = STATE.equipment?.find((e) => e.item_id === itemId);
+  if (eq?.item_name) return eq.item_name;
+  return prettifySlug(itemId);
+}
+
+function resolveFriendlyDomainName(entityId) {
+  if (!entityId) return '';
+  const dom = STATE.domains?.find((d) => d.id === entityId);
+  return dom?.name || prettifySlug(entityId);
+}
+
 function renderAuthSlot() {
   const slot = document.getElementById('wiki-auth-slot');
   if (!slot) return;
-  const loginUrl = `${API_BASE}/api/auth/discord/login?return_to=${encodeURIComponent(location.href)}`;
+  const loginUrl = `${API_BASE}/api/auth/discord/login?return_to=${encodeURIComponent(getRelativeReturnTo())}`;
   const user = STATE.auth?.authenticated ? STATE.auth.user : null;
   if (!user) {
     if (STATE.auth && STATE.auth.configured === false) {
@@ -2144,8 +2344,9 @@ function renderAuthSlot() {
         credentials: 'include',
       });
     } catch {}
-    STATE.auth = { ok: true, authenticated: false, user: null };
+    STATE.auth = { ok: true, configured: STATE.auth?.configured ?? true, authenticated: false, user: null };
     STATE.me = null;
+    STATE.meError = null;
     STATE.ownFilter = '';
     renderAuthSlot();
     renderCodexIndexBar();
@@ -2220,21 +2421,37 @@ function renderCodexIndexBar() {
 
 async function initWikiAuth() {
   renderAuthSlot();
+  STATE.meError = null;
   try {
     const sRes = await fetch(`${API_BASE}/api/auth/discord/session`, { credentials: 'include' });
-    if (sRes.ok) {
+    if (!sRes.ok) {
+      STATE.auth = { ok: false, configured: true, authenticated: false, user: null, error: `HTTP_${sRes.status}` };
+    } else {
       const sData = await sRes.json();
       STATE.auth = sData;
       if (sData?.authenticated) {
         const mRes = await fetch(`${API_BASE}/api/wiki/me`, { credentials: 'include' });
-        if (mRes.ok) {
-          const mData = await mRes.json();
-          if (mData?.ok) STATE.me = mData;
+        let mData = null;
+        try { mData = await mRes.json(); } catch {}
+        if (mRes.ok && mData?.ok) {
+          STATE.me = mData;
+          STATE.meError = null;
+          if (document.body?.dataset?.portalPage === 'me') {
+            Promise.allSettled([ensurePets(), ensureEquipment(), ensureDomains()]).then(() => {
+              if (document.body?.dataset?.portalPage === 'me' && STATE.me?.ok) renderMePage();
+            });
+          }
+        } else {
+          STATE.me = null;
+          STATE.meError = mData?.error || `HTTP_${mRes.status}`;
         }
       }
     }
-  } catch {
-    STATE.auth = STATE.auth || { ok: false, authenticated: false, user: null };
+  } catch (err) {
+    STATE.auth = STATE.auth || { ok: false, configured: true, authenticated: false, user: null };
+    if (STATE.auth?.authenticated) {
+      STATE.meError = err?.message || 'NETWORK_ERROR';
+    }
   }
   renderAuthSlot();
   renderCodexIndexBar();
@@ -2265,6 +2482,8 @@ function renderMePage() {
         not_configured: 'Cổng Discord OAuth2 đang chờ nạp khóa xác thực Worker Secrets trên Cloudflare.',
         oauth_not_configured: 'Cổng Discord OAuth2 đang chờ nạp khóa xác thực Worker Secrets trên Cloudflare.',
         token_exchange_failed: 'Không thể trao đổi mã đăng nhập Discord. Vui lòng thử lại sau.',
+        user_fetch_failed: 'Không thể tải thông tin tài khoản Discord sau khi xác thực. Vui lòng đăng nhập lại.',
+        oauth_error: 'Phiên xác thực Discord OAuth2 gặp sự cố. Vui lòng thử lại sau.',
       };
       noticeEl.innerHTML = `<div class="me-auth-notice"><strong>Thông báo đăng nhập Discord (${esc(authErr)}):</strong> ${esc(errMap[authErr] || 'Không thể hoàn tất đăng nhập Discord.')}</div>`;
     } else {
@@ -2272,7 +2491,39 @@ function renderMePage() {
     }
   }
 
-  const loginUrl = `${API_BASE}/api/auth/discord/login?return_to=${encodeURIComponent(location.href)}`;
+  const loginUrl = `${API_BASE}/api/auth/discord/login?return_to=${encodeURIComponent(getRelativeReturnTo())}`;
+  if (STATE.auth?.configured === false) {
+    root.innerHTML = `
+      <section class="me-login-card">
+        <span class="me-readonly-badge">Chế Độ Chỉ Đọc (Read-Only)</span>
+        <h2 style="margin:4px 0;font-family:var(--font-display)">Cổng Đăng Nhập Discord Đang Bảo Trì / Chờ Cấu Hình</h2>
+        <p class="portal-muted">Cloudflare Worker Secrets cho Discord OAuth2 hiện chưa được kích hoạt. Vui lòng quay lại sau hoặc tiếp tục tra cứu Từ Điển Codex, Cẩm Nang và Phố /quanli.</p>
+        <a class="btn-ghost" href="../">Quay về Từ Điển Codex</a>
+      </section>
+    `;
+    return;
+  }
+
+  if (STATE.auth?.authenticated && !STATE.me?.ok) {
+    root.innerHTML = `
+      <section class="me-login-card">
+        <span class="me-readonly-badge">Đồng Bộ Thất Bại</span>
+        <h2 style="margin:4px 0;font-family:var(--font-display)">Không Thể Tải Dữ Liệu Tiên Phủ Cá Nhân</h2>
+        <p class="portal-muted">Đã xác thực phiên Discord nhưng API <code>/api/wiki/me</code> tạm thời không phản hồi${STATE.meError ? ` (Mã: <code>${esc(STATE.meError)}</code>)` : ''}. Vui lòng thử tải lại.</p>
+        <div class="header-actions" style="justify-content:center;flex-wrap:wrap">
+          <button type="button" id="me-retry-btn" class="btn-primary">Thử tải lại</button>
+          <a class="btn-ghost" href="${esc(loginUrl)}">Đăng nhập lại</a>
+        </div>
+      </section>
+    `;
+    document.getElementById('me-retry-btn')?.addEventListener('click', async () => {
+      root.innerHTML = '<div class="portal-loading">Đang thử kết nối lại Tiên Phủ Cá Nhân...</div>';
+      await initWikiAuth();
+      renderMePage();
+    });
+    return;
+  }
+
   if (!STATE.auth?.authenticated || !STATE.me?.ok) {
     root.innerHTML = `
       <section class="me-login-card">
@@ -2305,6 +2556,14 @@ function renderMePage() {
     if (t === 'farm') {
       const farm = me.farm || {};
       const plots = farm.plots || [];
+      const FARM_STATUS_LABELS = {
+        empty: 'Trống',
+        growing: 'Đang trồng',
+        needs_care: 'Cần chăm sóc',
+        ready: 'Sẵn sàng thu',
+        mature: 'Sẵn sàng thu',
+        wilted: 'Đã héo',
+      };
       const stClass = (st) => {
         if (st === 'ready' || st === 'mature') return 'me-st-ready';
         if (st === 'wilted') return 'me-st-danger';
@@ -2318,14 +2577,31 @@ function renderMePage() {
             <span class="portal-badge">${farm.auto_farm_active ? 'Auto-Farm Đang Bật' : 'Chế Độ Thủ Công'}</span>
           </div>
           <p class="portal-muted">Tổng: ${farm.summary?.total_plots || plots.length} ô &bull; Sẵn sàng thu: ${farm.summary?.ready || 0} &bull; Cần chăm sóc: ${farm.summary?.needs_care || 0} &bull; Héo: ${farm.summary?.wilted || 0} &bull; Trống: ${farm.summary?.empty || 0}</p>
-          <div class="me-grid-plots">
-            ${plots.map((pl) => `
+          ${plots.length ? `<div class="me-grid-plots">
+            ${plots.map((pl) => {
+              const effStatus = pl.needs_care ? 'needs_care' : (pl.computed_status || pl.status || 'empty');
+              const statusLabel = FARM_STATUS_LABELS[effStatus] || effStatus;
+              const cleanSummary = stripDiscordTags(pl.summary || '');
+              const rewardBits = [];
+              if (pl.reward_lt) rewardBits.push(`+${fmtNum(pl.reward_lt)} LT`);
+              if (pl.reward_essence) rewardBits.push(`+${fmtNum(pl.reward_essence)} Linh Quả`);
+              const descLine = cleanSummary || (effStatus === 'empty'
+                ? 'Chưa gieo hạt/trứng — dùng /farm để trồng mới.'
+                : effStatus === 'needs_care'
+                  ? 'Cần tưới nước / cho ăn ngay.'
+                  : effStatus === 'wilted'
+                    ? 'Ô trồng đã héo, dùng /farm để dọn ô.'
+                    : effStatus === 'ready' || effStatus === 'mature'
+                      ? 'Đã chín muồi, sẵn sàng thu hoạch!'
+                      : 'Đang sinh trưởng');
+              return `
               <div class="portal-step">
-                <div class="portal-card-head"><strong>Ô #${pl.slot_index} (${esc(pl.plot_label || pl.plot_type || 'Đất')})</strong><span class="me-status-tag ${stClass(pl.computed_status)}">${esc(pl.computed_status)}</span></div>
+                <div class="portal-card-head"><strong>Ô #${pl.slot_index} (${esc(pl.plot_label || pl.plot_type || 'Đất')})</strong><span class="me-status-tag ${stClass(effStatus)}">${esc(statusLabel)}</span></div>
                 <p style="margin:6px 0 3px"><strong>${esc(pl.seed_name || 'Ô trống')}</strong></p>
-                <p class="portal-muted">${esc(pl.summary || (pl.needs_care ? 'Cần tưới/chăm sóc' : 'Đang sinh trưởng'))}</p>
-              </div>`).join('')}
-          </div>
+                <p class="portal-muted">${esc(descLine)}${rewardBits.length ? ` (${esc(rewardBits.join(' • '))})` : ''}</p>
+              </div>`;
+            }).join('')}
+          </div>` : '<div class="me-empty-notice">Bạn chưa mở ô Nông Trại nào — gõ <code>/farm</code> trên Discord để nhận 4 ô đầu tiên và bắt đầu gieo trồng!</div>'}
         </article>`;
     }
     if (t === 'explorer') {
@@ -2335,29 +2611,75 @@ function renderMePage() {
         <article class="portal-card">
           <div class="portal-card-head"><h3>Thám Hiểm Địa Danh (/explorer)</h3><span class="portal-badge">${list.length} chuyến đang chạy</span></div>
           ${list.length ? `<div class="portal-grid">
-            ${list.map((ex) => `
+            ${list.map((ex) => {
+              const petLabel = ex.pet_name || resolveFriendlyPetName(ex.pet_type, 'Pet');
+              const powerText = (ex.pet_power || ex.map_power)
+                ? ` &bull; Lực: ${fmtNum(ex.pet_power || 0)} / ${fmtNum(ex.map_power || 0)}`
+                : '';
+              return `
               <div class="portal-step">
                 <div class="portal-card-head"><strong>${esc(ex.map_name || ex.map_id)}</strong><span class="me-status-tag ${ex.completed ? 'me-st-ready' : 'me-st-warn'}">${ex.completed ? 'Hoàn thành' : `${ex.progress_pct || 0}%`}</span></div>
-                <p class="portal-muted">Linh Thú: ${esc(ex.pet_type || 'Pet')} &bull; Thời lượng: ${ex.duration_hours || 0}h &bull; Còn: ${esc(fmtRemainMs(ex.remaining_ms))}</p>
+                <p class="portal-muted">Linh Thú: ${esc(petLabel)}${powerText} &bull; Thời lượng: ${ex.duration_hours || 0}h &bull; Còn: ${esc(fmtRemainMs(ex.remaining_ms))}</p>
                 <div class="codex-progress-track" style="margin-top:6px"><div class="codex-progress-fill" style="width:${Math.min(100, Number(ex.progress_pct || 0))}%"></div></div>
-              </div>`).join('')}
+              </div>`;
+            }).join('')}
           </div>` : '<p class="portal-muted">Hiện chưa có Linh Thú nào đang đi /explorer.</p>'}
         </article>`;
     }
     if (t === 'alchemy') {
       const alc = me.alchemy || {};
       const furnaces = alc.furnaces || [];
+      const ALC_STATUS_LABELS = {
+        idle: 'Trống',
+        brewing: 'Đang luyện',
+        ready: 'Đã chín',
+        burned: 'Cháy phế đan',
+        exploded: 'Nổ lò',
+      };
       return `
         <article class="portal-card">
           <div class="portal-card-head"><h3>Lò Luyện Đan (/luyendan)</h3><span class="portal-badge">Lò Lv.${alc.furnace_level || 1} &bull; ${alc.slot2_unlocked ? 'Đã mở Lò 2' : '1 Lò'}</span></div>
           <p class="portal-muted">Hôm nay đã luyện: <strong>${alc.batches_today || 0}</strong> mẻ &bull; Tổng hoàn tất: <strong>${alc.total_batches_completed || 0}</strong></p>
           <div class="portal-grid">
-            ${furnaces.map((fn) => `
+            ${furnaces.map((fn) => {
+              const st = fn.computed_status || fn.status || 'idle';
+              const tagCls = fn.nearing_explode || st === 'exploded' || st === 'burned'
+                ? 'me-st-danger'
+                : st === 'ready'
+                  ? 'me-st-ready'
+                  : st === 'brewing'
+                    ? 'me-st-warn'
+                    : 'me-st-muted';
+              const tagText = fn.nearing_explode
+                ? `Sắp nổ (${fmtRemainMs(fn.ms_to_explode)})`
+                : (ALC_STATUS_LABELS[st] || st);
+              const detailParts = [];
+              if (st === 'brewing') {
+                detailParts.push(`Hoàn thành trong: ${fmtRemainMs(fn.ms_to_ready)}`);
+                if (fn.ms_to_explode != null) detailParts.push(`Nổ lò sau: ${fmtRemainMs(fn.ms_to_explode)}`);
+              } else if (st === 'ready') {
+                detailParts.push('Đã chín — vào /luyendan thu đan ngay');
+                if (fn.ms_to_explode != null) detailParts.push(`Cháy sau: ${fmtRemainMs(fn.ms_to_explode)}`);
+              } else if (st === 'exploded') {
+                const repMs = fn.ms_to_repair != null
+                  ? fn.ms_to_repair
+                  : (fn.repair_until ? Math.max(0, new Date(fn.repair_until).getTime() - Date.now()) : 0);
+                detailParts.push(`Đang khóa nổ: còn ${fmtRemainMs(repMs)} (hoặc sửa 300 LT)`);
+              } else if (st === 'burned') {
+                detailParts.push('Cháy thành phế đan (30 LT) — cần dọn lò tại /luyendan');
+              } else {
+                detailParts.push('Sẵn sàng chọn công thức luyện mẻ mới');
+              }
+              if (st === 'brewing' || st === 'ready' || fn.nearing_explode) {
+                detailParts.push(fn.protected_this_cycle ? 'Đã bật Hộ Lò' : 'Chưa bật Hộ Lò');
+              }
+              return `
               <div class="portal-step">
-                <div class="portal-card-head"><strong>Lò #${fn.slot_index}</strong><span class="me-status-tag ${fn.nearing_explode ? 'me-st-danger' : fn.computed_status === 'ready' ? 'me-st-ready' : 'me-st-muted'}">${fn.nearing_explode ? '[Sắp Nổ]' : esc(fn.computed_status)}</span></div>
+                <div class="portal-card-head"><strong>Lò #${fn.slot_index}</strong><span class="me-status-tag ${tagCls}">${esc(tagText)}</span></div>
                 <p style="margin:6px 0 3px"><strong>${esc(fn.recipe_name || 'Lò trống')}</strong></p>
-                <p class="portal-muted">Hoàn thành trong: ${esc(fmtRemainMs(fn.ms_to_ready))}${fn.ms_to_explode != null ? ` &bull; Nổ lò sau: ${esc(fmtRemainMs(fn.ms_to_explode))}` : ''}</p>
-              </div>`).join('') || '<p class="portal-muted">Chưa có dữ liệu lò luyện đan.</p>'}
+                <p class="portal-muted">${esc(detailParts.join(' • '))}</p>
+              </div>`;
+            }).join('') || '<p class="portal-muted">Chưa có dữ liệu lò luyện đan.</p>'}
           </div>
         </article>`;
     }
@@ -2373,16 +2695,28 @@ function renderMePage() {
             <h3>Phố Thương Mại (/quanli)</h3>
             <span class="portal-badge">${ql.vacation_mode ? 'Đang Nghỉ Phép (Đóng Băng Hao Mòn)' : 'Đang Kinh Doanh'}</span>
           </div>
-          <p class="portal-muted">Điểm Thương Hội: <strong>${fmtNum(ql.merchant_score || 0)}</strong> &bull; Ví Bé: <strong>${fmtNum(ql.pet_wallet_lt || 0)} LT</strong> (Ân hạn 10p: <strong>${fmtNum(ql.grace_free_lt || 0)} LT</strong>) &bull; Sổ Khách Quý: <strong>${gbMet}/${gbTotal}</strong>${gb.permanent_rep_bonus_pct ? ` (+${gb.permanent_rep_bonus_pct}% Rep)` : ''}</p>
+          <p class="portal-muted">Điểm Thương Hội: <strong>${fmtNum(ql.merchant_score || 0)}</strong> &bull; Ví Bé: <strong>${fmtNum(ql.pet_wallet_lt || 0)} LT</strong> (Ân hạn 10p: <strong>${fmtNum(ql.grace_free_lt || 0)} LT</strong>) &bull; Quỹ Ví Pet Khóa: <strong>${fmtNum(ql.locked_pet_wallet_lt || 0)} LT</strong> &bull; Sổ Khách Quý: <strong>${gbMet}/${gbTotal}</strong>${gb.permanent_rep_bonus_pct ? ` (+${gb.permanent_rep_bonus_pct}% Rep)` : ''}</p>
           <div class="portal-grid">
-            ${shops.map((sh) => `
+            ${shops.map((sh) => {
+              const supplyLine = sh.supply_active
+                ? ` &bull; Tiếp tế Gói ${sh.supply_tier}`
+                : sh.supply_expired
+                  ? ' &bull; Hết hạn Tiếp Tế'
+                  : '';
+              const recentList = Array.isArray(sh.recent_visits) ? sh.recent_visits.slice(0, 3) : [];
+              const recentNames = recentList.map((rv) => {
+                const nm = rv.pet_name || rv.visitor_username || resolveFriendlyPetName(rv.pet_type, 'Khách');
+                return rv.tip_lt ? `${nm} (+${fmtNum(rv.tip_lt)} LT)` : nm;
+              }).join(', ');
+              return `
               <div class="portal-step">
                 <div class="portal-card-head"><strong>Ô #${sh.slot_index}: ${esc(sh.shop_name)}</strong><span class="portal-badge">${esc(sh.rank_name || '')}</span></div>
                 <p class="portal-muted">Cấp E${sh.eff_level}/R${sh.rep_level}/C${sh.cap_level} &bull; Độ bền: <strong>${Math.round(sh.condition_pct ?? 100)}%</strong></p>
-                <p class="portal-muted">Chờ thu: <strong>${fmtNum(sh.projected_stored_lt || 0)} LT</strong> (${sh.cap_fill_pct || 0}% / ${sh.cap_hours || 8}h)${sh.supply_active ? ` &bull; Tiếp tế Gói ${sh.supply_tier}` : ''}</p>
-                ${(sh.staff || []).length ? `<p class="portal-muted">Nhân viên: ${esc(sh.staff.map((st) => st.pet_name || st.pet_type).join(', '))}</p>` : ''}
-                ${(sh.recent_visits || []).length ? `<p class="portal-muted">Khách gần đây: ${sh.recent_visits.length} lượt</p>` : ''}
-              </div>`).join('') || '<p class="portal-muted">Bạn chưa mở ô quán nào trong /quanli.</p>'}
+                <p class="portal-muted">Chờ thu: <strong>${fmtNum(sh.projected_stored_lt || 0)} LT</strong> (${sh.cap_fill_pct || 0}% / ${sh.cap_hours || 8}h)${supplyLine}</p>
+                ${(sh.staff || []).length ? `<p class="portal-muted">Nhân viên: ${esc(sh.staff.map((st) => st.pet_name || resolveFriendlyPetName(st.pet_type)).join(', '))}</p>` : ''}
+                ${recentList.length ? `<p class="portal-muted">Khách gần đây (${sh.recent_visits.length}): ${esc(recentNames)}</p>` : ''}
+              </div>`;
+            }).join('') || '<p class="portal-muted">Bạn chưa mở ô quán nào trong /quanli.</p>'}
           </div>
         </article>`;
     }
@@ -2392,18 +2726,25 @@ function renderMePage() {
       const curLoadout = loadouts.find((l) => Number(l.slot_index) === activeSlot) || loadouts[0] || {};
       const inv = p.inventory_summary || {};
       const invEntries = Object.entries(inv).filter(([, qty]) => Number(qty) > 0);
+      const domainSummary = [curLoadout.domain_id, curLoadout.sense_id, curLoadout.realm_id]
+        .filter(Boolean)
+        .map(resolveFriendlyDomainName)
+        .join(' • ') || 'Chưa trang bị';
       return `
         <article class="portal-card">
           <div class="portal-card-head"><h3>Túi Đồ &amp; Bộ Trang Bị 1 / 2 / 3</h3><span class="portal-badge">Đang dùng Bộ ${activeSlot}</span></div>
-          <p class="portal-muted">Linh Thú xuất trận: <strong>${esc(activePet?.pet_name || activePet?.pet_type || 'Chưa chọn')}</strong>${activePet ? ` (Lv.${activePet.level}, ${activePet.star || 1} Sao, Thiện cảm Bậc ${activePet.affection_tier || 0})` : ''} &bull; Linh Quả: <strong>${fmtNum(p.farm_essence || 0)}</strong> &bull; Tinh Thạch Đỏ Vàng: <strong>${fmtNum(p.red_gold_crystals || 0)}</strong></p>
+          <p class="portal-muted">Linh Thú xuất trận: <strong>${esc(activePet ? resolveFriendlyPetName(activePet.pet_type, activePet.pet_name) : 'Chưa chọn')}</strong>${activePet ? ` (Lv.${activePet.level}, ${activePet.star || 1} Sao, Thiện cảm Bậc ${activePet.affection_tier || 0})` : ''} &bull; Linh Quả: <strong>${fmtNum(p.farm_essence || 0)}</strong> &bull; Xích Kim Tinh Thạch (TT): <strong>${fmtNum(p.red_gold_crystals || 0)}</strong></p>
           <div class="portal-grid">
-            <div class="portal-step"><strong>Vũ Khí (Bộ ${activeSlot})</strong><p>${esc(curLoadout.weapon_id || 'Chưa trang bị')}</p></div>
-            <div class="portal-step"><strong>Bảo Ngọc (Bộ ${activeSlot})</strong><p>${esc(curLoadout.gem_id || 'Chưa trang bị')}</p></div>
-            <div class="portal-step"><strong>Linh Hồn (Bộ ${activeSlot})</strong><p>${esc(curLoadout.soul_id || 'Chưa trang bị')}</p></div>
-            <div class="portal-step"><strong>Lãnh Địa / Thần Thức / Thần Cảnh</strong><p>${esc([curLoadout.domain_id, curLoadout.sense_id, curLoadout.realm_id].filter(Boolean).join(' • ') || 'Chưa trang bị')}</p></div>
+            <div class="portal-step"><strong>Vũ Khí (Bộ ${activeSlot})</strong><p>${esc(resolveFriendlyItemName(curLoadout.weapon_id))}</p></div>
+            <div class="portal-step"><strong>Bảo Ngọc (Bộ ${activeSlot})</strong><p>${esc(resolveFriendlyItemName(curLoadout.gem_id))}</p></div>
+            <div class="portal-step"><strong>Linh Hồn (Bộ ${activeSlot})</strong><p>${esc(resolveFriendlyItemName(curLoadout.soul_id))}</p></div>
+            <div class="portal-step"><strong>Lãnh Địa / Thần Thức / Thần Cảnh</strong><p>${esc(domainSummary)}</p></div>
           </div>
-          ${loadouts.length ? `<div class="portal-tags" style="margin-top:8px">${loadouts.map((ld) => `<span>Bộ ${ld.slot_index}: ${esc([ld.weapon_id, ld.gem_id, ld.soul_id].filter(Boolean).join(' / ') || 'Trống')}</span>`).join('')}</div>` : ''}
-          ${invEntries.length ? `<div class="portal-tags" style="margin-top:8px">${invEntries.slice(0, 18).map(([id, qty]) => `<span>${esc(id)}: x${fmtNum(qty)}</span>`).join('')}</div>` : '<p class="portal-muted" style="margin-top:8px">Chưa ghi nhận vật phẩm tiêu hao trong túi.</p>'}
+          ${loadouts.length ? `<div class="portal-tags" style="margin-top:8px">${loadouts.map((ld) => {
+            const parts = [ld.weapon_id, ld.gem_id, ld.soul_id].filter(Boolean).map(resolveFriendlyItemName);
+            return `<span>Bộ ${ld.slot_index}: ${esc(parts.join(' / ') || 'Trống')}</span>`;
+          }).join('')}</div>` : ''}
+          ${invEntries.length ? `<div class="portal-tags" style="margin-top:8px">${invEntries.slice(0, 18).map(([id, qty]) => `<span>${esc(resolveFriendlyItemName(id))}: x${fmtNum(qty)}</span>`).join('')}</div>` : '<p class="portal-muted" style="margin-top:8px">Chưa ghi nhận vật phẩm tiêu hao trong túi.</p>'}
         </article>`;
     }
     if (t === 'codex') {
@@ -2444,7 +2785,8 @@ function renderMePage() {
             const rec = ar.recommended || {};
             return `
               <div class="portal-step">
-                <div class="portal-card-head"><strong>${esc(ar.name)}</strong><span class="portal-badge">${esc(ar.threat || 'Chiến Thuật')}</span></div>
+                <div class="portal-card-head"><strong>${esc(ar.name)}</strong></div>
+                <p class="me-threat-line">${esc(ar.threat || 'Chiến Thuật')}</p>
                 <p class="portal-muted" style="margin:4px 0">Khắc chế: <strong>${esc((ar.counter_elements || []).join(', '))}</strong>${(ar.avoid_elements || []).length ? ` &bull; Tránh: ${esc(ar.avoid_elements.join(', '))}` : ''}</p>
                 <p style="margin:0 0 8px;font-size:12.5px">${esc(ar.tactic_note || '')}</p>
                 <div class="me-rec-grid">
@@ -2462,6 +2804,9 @@ function renderMePage() {
   };
 
   const displayName = dc.global_name || dc.display_name || dc.username || p.username || 'Tu Sĩ';
+  const brandNewBanner = p.exists === false
+    ? '<div class="me-empty-notice">Tài khoản Discord của bạn chưa khởi tạo hồ sơ Tu Sĩ trên SuMi Family — hãy nhắn tin, vào kênh Voice hoặc gõ <code>/profile</code> trong server Discord để tạo nhân vật Lv.1!</div>'
+    : '';
   root.innerHTML = `
     <section class="me-profile-card">
       <div class="me-profile-id">
@@ -2479,19 +2824,26 @@ function renderMePage() {
       </div>
     </section>
 
+    ${brandNewBanner}
     ${alerts.length ? `<section class="me-alerts-row">${alerts.map((al) => `<div class="me-alert-pill sev-${esc(al.level || al.severity || 'warn')}"><strong>${esc(al.title || al.system || 'Nhắc nhở')}:</strong> ${esc(al.detail || al.message || '')}</div>`).join('')}</section>` : ''}
 
     <div class="me-tab-bar" role="tablist" aria-label="Bảng điều khiển Tiên Phủ">
-      ${tabs.map((tb) => `<button type="button" class="me-tab-btn ${STATE.meTab === tb.key ? 'active' : ''}" data-me-tab="${esc(tb.key)}">${esc(tb.label)}</button>`).join('')}
+      ${tabs.map((tb) => `<button type="button" role="tab" aria-selected="${STATE.meTab === tb.key ? 'true' : 'false'}" class="me-tab-btn ${STATE.meTab === tb.key ? 'active' : ''}" data-me-tab="${esc(tb.key)}">${esc(tb.label)}</button>`).join('')}
     </div>
 
-    <div id="me-tab-panel">${renderTabBody()}</div>
+    <div id="me-tab-panel" role="tabpanel">${renderTabBody()}</div>
   `;
 
   root.querySelectorAll('[data-me-tab]').forEach((btn) => {
     btn.onclick = () => {
       STATE.meTab = btn.dataset.meTab;
-      renderMePage();
+      root.querySelectorAll('[data-me-tab]').forEach((b) => {
+        const isActive = b.dataset.meTab === STATE.meTab;
+        b.classList.toggle('active', isActive);
+        b.setAttribute('aria-selected', isActive ? 'true' : 'false');
+      });
+      const panelEl = document.getElementById('me-tab-panel');
+      if (panelEl) panelEl.innerHTML = renderTabBody();
     };
   });
 }
@@ -2521,6 +2873,34 @@ function handleHashRoute() {
   }
   if (['pets', 'equipment', 'domains', 'compare', 'roles', 'frames'].includes(h)) {
     setTab(h, false);
+  } else {
+    setTab('pets', false);
+  }
+}
+
+function focusActiveSearchInput() {
+  const page = document.body?.dataset?.portalPage || '';
+  const inputId = page === 'commands'
+    ? 'commands-search'
+    : page === 'glossary'
+      ? 'glossary-search'
+      : page === 'quanli'
+        ? 'ql-taste-q'
+        : STATE.tab === 'equipment'
+          ? 'eq-q'
+          : STATE.tab === 'domains'
+            ? 'dom-q'
+            : STATE.tab === 'compare'
+              ? 'cmpA-search'
+              : STATE.tab === 'roles'
+                ? 'roles-q'
+                : STATE.tab === 'frames'
+                  ? 'frames-q'
+                  : 'pet-q';
+  const el = document.getElementById(inputId);
+  if (el) {
+    el.focus();
+    el.select?.();
   }
 }
 
@@ -2588,11 +2968,11 @@ async function boot() {
       openModal(card.dataset.openKind, card.dataset.openId, card.dataset.openForm || 'base');
     }
   });
+  document.getElementById('quick-search-btn')?.addEventListener('click', focusActiveSearchInput);
   document.addEventListener('keydown', (ev) => {
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') {
       ev.preventDefault();
-      const inputId = STATE.tab === 'equipment' ? 'eq-q' : STATE.tab === 'domains' ? 'dom-q' : STATE.tab === 'compare' ? 'cmpA-search' : 'pet-q';
-      document.getElementById(inputId)?.focus();
+      focusActiveSearchInput();
       return;
     }
     if (ev.key === 'Escape') {
@@ -2602,6 +2982,7 @@ async function boot() {
       return;
     }
     if (!STATE.modal.open) return;
+    if (ev.target?.closest?.('input, select, textarea')) return;
     if (ev.key === 'ArrowLeft') stepModal(-1);
     else if (ev.key === 'ArrowRight') stepModal(1);
     else if (ev.key.toLowerCase() === 'z') {
@@ -2616,8 +2997,8 @@ async function boot() {
   document.getElementById('modal-close')?.addEventListener('click', closeModal);
   document.getElementById('modal-prev')?.addEventListener('click', () => stepModal(-1));
   document.getElementById('modal-next')?.addEventListener('click', () => stepModal(1));
-  document.getElementById('modal-share')?.addEventListener('click', () => {
-    navigator.clipboard?.writeText(location.href);
+  document.getElementById('modal-share')?.addEventListener('click', async () => {
+    await copyTextSafe(location.href);
     showToast('Đã sao chép liên kết trực tiếp!');
   });
   document.getElementById('info-modal')?.addEventListener('click', (ev) => {
@@ -2629,6 +3010,7 @@ async function boot() {
   });
 
   await ensurePets();
+  window.addEventListener('hashchange', handleHashRoute);
   handleHashRoute();
 
   // Idle-prefetch remaining split JSONs for instant tab switching
@@ -2652,19 +3034,31 @@ async function bootPortalExtras() {
   const rolesGrid = document.getElementById('roles-grid');
   const framesGrid = document.getElementById('frames-grid');
   if (rolesGrid || framesGrid) {
-    let rcData = null;
-    const ensureRc = async () => {
-      if (!rcData) rcData = await loadJson('roles_cosmetics.json');
-      return rcData;
-    };
+    const ensureRc = () => fetchJsonOnce('roles_cosmetics', 'roles_cosmetics.json');
     const renderRoles = async () => {
       if (!rolesGrid) return;
       const data = await ensureRc();
-      const q = normText(document.getElementById('roles-q')?.value || '');
-      const items = (data.roles || []).filter((r) => {
+      const qInput = document.getElementById('roles-q');
+      const allRoles = data.roles || [];
+      const q = normText(qInput?.value || '');
+      const items = allRoles.filter((r) => {
         if (q && !normText(`${r.name} ${r.discord_perms} ${r.description}`).includes(q)) return false;
         if (!matchesOwnFilter('role', r)) return false;
         return true;
+      });
+      const chips = [];
+      if (q) chips.push({ label: `Tìm: "${qInput.value.trim()}"`, clear: () => { qInput.value = ''; renderRoles(); } });
+      if (STATE.ownFilter && STATE.me?.codex?.owned) {
+        chips.push({
+          label: STATE.ownFilter === 'owned' ? 'Sở hữu: Đã sở hữu' : 'Sở hữu: Chưa sở hữu',
+          clear: () => { STATE.ownFilter = ''; syncOwnFilterSelect(); renderRoles(); },
+        });
+      }
+      renderSummary('roles-summary', items.length, items.length, allRoles.length, chips, () => {
+        if (qInput) qInput.value = '';
+        STATE.ownFilter = '';
+        syncOwnFilterSelect();
+        renderRoles();
       });
       rolesGrid.innerHTML = items.map((r) => `
         <article class="portal-card">
@@ -2682,27 +3076,42 @@ async function bootPortalExtras() {
     const renderFrames = async () => {
       if (!framesGrid) return;
       const data = await ensureRc();
-      const q = normText(document.getElementById('frames-q')?.value || '');
-      const items = (data.frames || []).filter((f) => {
+      const qInput = document.getElementById('frames-q');
+      const allFrames = data.frames || [];
+      const q = normText(qInput?.value || '');
+      const items = allFrames.filter((f) => {
         if (q && !normText(`${f.name} ${f.rarity} ${f.description}`).includes(q)) return false;
         if (!matchesOwnFilter('frame', f)) return false;
         return true;
       });
+      const chips = [];
+      if (q) chips.push({ label: `Tìm: "${qInput.value.trim()}"`, clear: () => { qInput.value = ''; renderFrames(); } });
+      if (STATE.ownFilter && STATE.me?.codex?.owned) {
+        chips.push({
+          label: STATE.ownFilter === 'owned' ? 'Sở hữu: Đã sở hữu' : 'Sở hữu: Chưa sở hữu',
+          clear: () => { STATE.ownFilter = ''; syncOwnFilterSelect(); renderFrames(); },
+        });
+      }
+      renderSummary('frames-summary', items.length, items.length, allFrames.length, chips, () => {
+        if (qInput) qInput.value = '';
+        STATE.ownFilter = '';
+        syncOwnFilterSelect();
+        renderFrames();
+      });
       framesGrid.innerHTML = items.map((f) => `
         <article class="card">
-          <div class="card-stage">${f.image_url ? `<img class="card-art" src="${esc(f.image_url)}" alt="${esc(f.name)}" loading="lazy">` : '<div class="portal-placeholder">Frame</div>'}</div>
+          <div class="card-stage ${f.image_url ? 'is-loading' : ''}">${f.image_url ? `<img class="card-art" data-stage-img="1" src="${esc(f.image_url)}" alt="${esc(f.name)}" loading="lazy">` : '<div class="portal-placeholder">Khung Cảnh Giới</div>'}</div>
           <h3 class="card-title">${esc(f.name)}</h3>
           <div class="card-sub">${esc(f.rarity)} ${f.price ? `&bull; ${fmtNum(f.price)} LT` : ''}</div>
           ${renderOwnBadgeHtml('frame', f)}
           <p class="portal-muted">${esc(f.description)}</p>
         </article>`).join('') || '<p class="portal-muted">Không tìm thấy Khung phù hợp.</p>';
+      bindImageFallback(framesGrid);
     };
     STATE.portalRefreshers.roles = renderRoles;
     STATE.portalRefreshers.frames = renderFrames;
-    document.querySelectorAll('.tab-btn[data-tab="roles"]').forEach((b) => b.addEventListener('click', renderRoles));
-    document.querySelectorAll('.tab-btn[data-tab="frames"]').forEach((b) => b.addEventListener('click', renderFrames));
-    document.getElementById('roles-q')?.addEventListener('input', renderRoles);
-    document.getElementById('frames-q')?.addEventListener('input', renderFrames);
+    document.getElementById('roles-q')?.addEventListener('input', makeDebounced(renderRoles));
+    document.getElementById('frames-q')?.addEventListener('input', makeDebounced(renderFrames));
     if (STATE.tab === 'roles') renderRoles();
     if (STATE.tab === 'frames') renderFrames();
   }
@@ -2726,15 +3135,24 @@ async function bootPortalExtras() {
         <details class="portal-card cl-item" ${idx === 0 ? 'open' : ''}>
           <summary class="cl-summary-toggle">
             <div class="portal-card-head"><h3>v${esc(cl.version)} &mdash; ${esc(cl.title)}</h3><span class="portal-badge">${esc(cl.released_at)}</span></div>
-            <p class="portal-muted">${esc(cl.summary)}</p>
+            <p class="portal-muted">${renderInlineMd(cl.summary)}</p>
           </summary>
-          ${cl.ack_reward_summary ? `<div class="cl-ack">Quà /updates: ${esc(cl.ack_reward_summary)}</div>` : ''}
+          ${cl.ack_reward_summary ? `<div class="cl-ack">Quà /updates: ${renderInlineMd(cl.ack_reward_summary)}</div>` : ''}
           ${(cl.sections || []).length ? `<div class="cl-sections">${cl.sections.map((sec) => `
             <div class="cl-sec">
               <h4>${esc(sec.heading)}</h4>
-              <ul class="cl-bullets">${(sec.bullets || []).map((b) => `<li>${esc(b)}</li>`).join('')}</ul>
+              <ul class="cl-bullets">${(sec.bullets || []).map((b) => `<li>${renderInlineMd(b)}</li>`).join('')}</ul>
             </div>`).join('')}</div>` : ''}
         </details>`).join('');
+    }
+    if (location.hash) {
+      try {
+        const targetId = decodeURIComponent(location.hash.slice(1));
+        const targetEl = document.getElementById(targetId);
+        if (targetEl) {
+          requestAnimationFrame(() => targetEl.scrollIntoView({ behavior: 'auto', block: 'start' }));
+        }
+      } catch {}
     }
   } else if (page === 'glossary') {
     const glossary = await loadJson('glossary.json');
@@ -2777,18 +3195,28 @@ async function bootPortalExtras() {
     }
 
     const modalEl = document.getElementById('cmd-modal');
+    let cmdLastFocus = null;
     const closeCmdModal = (clearHash = true) => {
+      const wasOpen = STATE.cmdModal.open;
       STATE.cmdModal.open = false;
       STATE.cmdModal.id = null;
+      document.body.style.overflow = '';
       modalEl?.classList.add('hidden');
       if (clearHash && location.hash.startsWith('#cmd=')) {
         history.replaceState(null, '', location.pathname + location.search);
       }
+      if (wasOpen && cmdLastFocus && typeof cmdLastFocus.focus === 'function') {
+        try { cmdLastFocus.focus(); } catch {}
+      }
+      cmdLastFocus = null;
     };
 
     const openCmdModal = (cmdId, pushHash = true) => {
       const c = cmdById[cmdId];
       if (!c || !modalEl) return;
+      if (!STATE.cmdModal.open) {
+        cmdLastFocus = document.activeElement;
+      }
       STATE.cmdModal.open = true;
       STATE.cmdModal.id = c.id;
       if (pushHash) {
@@ -2807,7 +3235,8 @@ async function bootPortalExtras() {
       const pitfalls = c.pitfalls || [];
       const related = (c.related || []).map((rid) => cmdById[rid]).filter(Boolean);
 
-      document.getElementById('cmd-modal-body').innerHTML = `
+      const bodyEl = document.getElementById('cmd-modal-body');
+      bodyEl.innerHTML = `
         <p class="cmd-desc-lead">${esc(c.description)}</p>
 
         <section class="cmd-block">
@@ -2883,10 +3312,13 @@ async function bootPortalExtras() {
         </section>
       `;
 
-      document.getElementById('cmd-modal-body').querySelectorAll('[data-jump-cmd]').forEach((chip) => {
+      bodyEl.scrollTop = 0;
+      bodyEl.querySelectorAll('[data-jump-cmd]').forEach((chip) => {
         chip.onclick = () => openCmdModal(chip.dataset.jumpCmd, true);
       });
       modalEl.classList.remove('hidden');
+      document.body.style.overflow = 'hidden';
+      document.getElementById('cmd-close-btn')?.focus();
     };
 
     const stepCmdModal = (delta) => {
@@ -2900,13 +3332,13 @@ async function bootPortalExtras() {
     document.getElementById('cmd-prev-btn')?.addEventListener('click', () => stepCmdModal(-1));
     document.getElementById('cmd-next-btn')?.addEventListener('click', () => stepCmdModal(1));
     document.getElementById('cmd-close-btn')?.addEventListener('click', () => closeCmdModal(true));
-    document.getElementById('cmd-copy-btn')?.addEventListener('click', () => {
+    document.getElementById('cmd-copy-btn')?.addEventListener('click', async () => {
       const c = cmdById[STATE.cmdModal.id];
-      navigator.clipboard?.writeText(c?.usage || c?.name || '');
+      await copyTextSafe(c?.usage || c?.name || '');
       showToast('Đã sao chép cú pháp lệnh!');
     });
-    document.getElementById('cmd-share-btn')?.addEventListener('click', () => {
-      navigator.clipboard?.writeText(location.href);
+    document.getElementById('cmd-share-btn')?.addEventListener('click', async () => {
+      await copyTextSafe(location.href);
       showToast('Đã sao chép liên kết #cmd!');
     });
     modalEl?.addEventListener('click', (ev) => {
@@ -2914,8 +3346,27 @@ async function bootPortalExtras() {
     });
     document.addEventListener('keydown', (ev) => {
       if (!STATE.cmdModal.open) return;
-      if (ev.key === 'Escape') closeCmdModal(true);
-      else if (ev.key === 'ArrowLeft') stepCmdModal(-1);
+      if (ev.key === 'Escape') {
+        closeCmdModal(true);
+        return;
+      }
+      if (ev.key === 'Tab') {
+        const focusables = [...modalEl.querySelectorAll('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')].filter((el) => el.offsetParent !== null);
+        if (focusables.length) {
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          if (ev.shiftKey && (document.activeElement === first || !modalEl.contains(document.activeElement))) {
+            ev.preventDefault();
+            last.focus();
+          } else if (!ev.shiftKey && (document.activeElement === last || !modalEl.contains(document.activeElement))) {
+            ev.preventDefault();
+            first.focus();
+          }
+        }
+        return;
+      }
+      if (ev.target?.closest?.('input, select, textarea')) return;
+      if (ev.key === 'ArrowLeft') stepCmdModal(-1);
       else if (ev.key === 'ArrowRight') stepCmdModal(1);
     });
 
@@ -2942,9 +3393,9 @@ async function bootPortalExtras() {
         </article>`).join('') || '<p class="portal-muted">Không tìm thấy lệnh phù hợp.</p>';
 
       cRoot.querySelectorAll('.portal-copy-btn').forEach((btn) => {
-        btn.addEventListener('click', (ev) => {
+        btn.addEventListener('click', async (ev) => {
           ev.stopPropagation();
-          navigator.clipboard?.writeText(btn.dataset.copy || '');
+          await copyTextSafe(btn.dataset.copy || '');
           btn.textContent = 'Đã chép';
           setTimeout(() => { btn.textContent = 'Sao chép'; }, 1200);
         });
@@ -2966,6 +3417,7 @@ async function bootPortalExtras() {
     const syncHashCmd = () => {
       const m = location.hash.match(/^#cmd=([a-zA-Z0-9_-]+)$/);
       if (m && cmdById[m[1]]) openCmdModal(m[1], false);
+      else if (STATE.cmdModal.open) closeCmdModal(false);
     };
     window.addEventListener('hashchange', syncHashCmd);
     document.getElementById('commands-search')?.addEventListener('input', renderCmds);
@@ -2976,4 +3428,12 @@ async function bootPortalExtras() {
 }
 
 boot();
-bootPortalExtras().catch(() => {});
+bootPortalExtras().catch((err) => {
+  const notice = `<div class="portal-error-box"><strong>Không thể tải dữ liệu trang:</strong> ${esc(err?.message || 'Vui lòng tải lại trang.')}</div>`;
+  for (const id of ['guides-root', 'glossary-root', 'commands-root', 'roles-grid', 'frames-grid']) {
+    const el = document.getElementById(id);
+    if (el && (!el.innerHTML.trim() || el.querySelector('.portal-loading'))) {
+      el.innerHTML = notice;
+    }
+  }
+});

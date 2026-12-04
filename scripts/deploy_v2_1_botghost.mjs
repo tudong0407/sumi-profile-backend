@@ -891,7 +891,7 @@ export function buildWikiPortalV21Command() {
         'Toàn bộ dữ liệu **Linh Thú, Pháp Bảo, Lãnh Địa, Roles, Khung Viền**, hướng dẫn từng bước và máy tính ROI `/quanli` đã được chuyển lên **Web Wiki chính thức**:',
         '',
         '• **Từ Điển Codex (`/`):** Tra cứu chỉ số, Tiến Hóa Chân Thần, Hồn Nguyên, So Sánh Pet, 40 Roles & Khung Viền.',
-        '• **Hướng Dẫn Chơi (`/guides/`):** Lộ trình tân thủ, Cảnh Giới, `/tienhoa`, `/farm`, `/alchemy`, `/explorer`, `/testbuild`, `/autoroll`.',
+        '• **Hướng Dẫn Chơi (`/guides/`):** Lộ trình tân thủ, Cảnh Giới, `/tienhoa`, `/farm`, `/luyendan`, `/explorer`, `/testbuild`, `/autoroll`.',
         '• **Thuật Ngữ & Chiến Đấu (`/glossary/`):** Giáp Hyperbolic, 4 loại Sát Thương, Khiên, Sơ đồ Ngũ Hành & Dị Tố.',
         '• **Danh Bạ Lệnh (`/commands/`):** Toàn bộ lệnh Discord kèm cú pháp & sao chép 1 chạm.',
         '• **Phố Thương Mại (`/quanli/`):** 12 Quán, 4 Mùa, Khẩu Vị 231 Pet & Bảo Dưỡng Quán.',

@@ -839,19 +839,21 @@ export const SHOP_ACTIVE_PET_MULTIPLIER_TABLE = {
 };
 
 export function resolvePetBudgetTierKey(pet = {}) {
-  const rk = String(pet.rarity_key || 'common').trim().toLowerCase();
+  const meta = pet?.pet_type ? (PET_BY_TYPE[pet.pet_type] || {}) : {};
+  const rk = String(pet.rarity_key || meta.rarity_key || 'common').trim().toLowerCase();
   if (Boolean(pet.is_hon_nguyen || pet.hon_nguyen_at || rk === 'hon_nguyen')) return 'hon_nguyen';
   if (pet.is_evolved) return 'evolved_supreme';
-  if (pet.is_unique || rk === 'unique_supreme' || rk === 'supreme') return 'unique_supreme';
+  if (Boolean(pet.is_unique ?? meta.is_unique) || rk === 'unique_supreme' || rk === 'supreme') return 'unique_supreme';
   if (rk === 'mythic' || rk === 'epic' || rk === 'rare') return rk;
   return 'common';
 }
 
 export function getActivePetShopIncomeMult(pet = null) {
   if (!pet) return 1.0;
+  const meta = pet?.pet_type ? (PET_BY_TYPE[pet.pet_type] || {}) : {};
   const tierKey = resolvePetBudgetTierKey(pet);
   const entry = SHOP_ACTIVE_PET_MULTIPLIER_TABLE[tierKey] || SHOP_ACTIVE_PET_MULTIPLIER_TABLE.common;
-  const isKemo = Boolean(pet.is_kemonomimi || pet.rarity_key === 'supreme');
+  const isKemo = Boolean((pet.is_kemonomimi ?? meta.is_kemonomimi) || pet.rarity_key === 'supreme' || meta.rarity_key === 'supreme');
   return isKemo ? entry.kemo : entry.base;
 }
 
@@ -1194,10 +1196,10 @@ export const V20_MERCHANT_FRAME_MILESTONES = V20_MERCHANT_AVATAR_FRAMES.map((f) 
 }));
 
 export const V20_WEEKLY_HOT_TRENDS = [
-  { id: 'trend_milk_tea_boom', name: 'Trào Lưu Trà Sữa Trân Châu', boosted_shops: ['milk_tea', 'ice_cream', 'night_bazaar'], bonus_pct: 18, desc: '+18% Doanh Thu & +15% tỷ lệ VIP cho Tiệm Trà Sữa, Kem Tuyết, Chợ Đêm.' },
-  { id: 'trend_onsen_wellness', name: 'Tuần Lễ Nghỉ Dưỡng Tiên Cảnh', boosted_shops: ['hot_spring', 'spa_fashion', 'flower_tea'], bonus_pct: 18, desc: '+18% Doanh Thu & +15% tỷ lệ VIP cho Suối Nóng, Spa & Lụa, Trà Hoa.' },
-  { id: 'trend_feast_harvest', name: 'Đại Tiệc Mỹ Thực Cửu Châu', boosted_shops: ['bbq_meat', 'seafood_sushi', 'hotpot_herbal'], bonus_pct: 18, desc: '+18% Doanh Thu & +15% tỷ lệ VIP cho Thịt Nướng, Hải Sản, Lẩu Dược.' },
-  { id: 'trend_royal_grooming', name: 'Lễ Hội Nhan Sắc Yêu Tộc', boosted_shops: ['fur_grooming', 'nail_salon', 'fruit_market'], bonus_pct: 18, desc: '+18% Doanh Thu & +15% tỷ lệ VIP cho Chải Lông, Làm Nails, Siêu Thị Linh Quả.' },
+  { id: 'trend_milk_tea_boom', name: 'Trào Lưu Trà Sữa Trân Châu', boosted_shops: ['milk_tea', 'ice_cream', 'night_bazaar'], bonus_pct: 18, desc: '+18% Doanh Thu, +10% Khách & +3% tỷ lệ VIP cho Tiệm Trà Sữa, Kem Tuyết, Chợ Đêm.' },
+  { id: 'trend_onsen_wellness', name: 'Tuần Lễ Nghỉ Dưỡng Tiên Cảnh', boosted_shops: ['hot_spring', 'spa_fashion', 'flower_tea'], bonus_pct: 18, desc: '+18% Doanh Thu, +10% Khách & +3% tỷ lệ VIP cho Suối Nóng, Spa & Lụa, Trà Hoa.' },
+  { id: 'trend_feast_harvest', name: 'Đại Tiệc Mỹ Thực Cửu Châu', boosted_shops: ['bbq_meat', 'seafood_sushi', 'hotpot_herbal'], bonus_pct: 18, desc: '+18% Doanh Thu, +10% Khách & +3% tỷ lệ VIP cho Thịt Nướng, Hải Sản, Lẩu Dược.' },
+  { id: 'trend_royal_grooming', name: 'Lễ Hội Nhan Sắc Yêu Tộc', boosted_shops: ['fur_grooming', 'nail_salon', 'fruit_market'], bonus_pct: 18, desc: '+18% Doanh Thu, +10% Khách & +3% tỷ lệ VIP cho Chải Lông, Làm Nails, Siêu Thị Linh Quả.' },
 ];
 
 export function getWeeklyHotTrend(now = new Date()) {

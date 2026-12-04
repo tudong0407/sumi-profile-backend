@@ -342,7 +342,94 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 
 // Middlewares
-app.use(cors());
+const WIKI_CORS_ORIGIN = 'https://wiki.thodong.com';
+
+function normalizeExpressPathnameLower(rawPath = '/') {
+  let decoded;
+  try {
+    decoded = decodeURIComponent(String(rawPath || '/'));
+  } catch {
+    return null;
+  }
+  const collapsed = decoded.replace(/\/{2,}/g, '/');
+  const trimmed = collapsed.length > 1 ? collapsed.replace(/\/+$/, '') : collapsed;
+  return trimmed.toLowerCase();
+}
+
+function isAllowedExpressWikiCorsOrigin(origin) {
+  const raw = String(origin || '').trim();
+  if (!raw) return false;
+  if (raw === WIKI_CORS_ORIGIN) return true;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.origin !== raw || parsed.username || parsed.password) return false;
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    if (parsed.hostname !== 'localhost' && parsed.hostname !== '127.0.0.1') return false;
+    if (parsed.port !== '') {
+      const portNum = Number(parsed.port);
+      if (!/^\d+$/.test(parsed.port) || !Number.isInteger(portNum) || portNum < 1 || portNum > 65535) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function applyExpressWikiCors(req, res) {
+  for (const headerName of [
+    'access-control-allow-origin',
+    'access-control-allow-credentials',
+    'access-control-allow-methods',
+    'access-control-allow-headers',
+    'access-control-max-age',
+  ]) {
+    res.removeHeader(headerName);
+  }
+  res.vary('Origin');
+  const origin = String(req.headers.origin || '').trim();
+  if (isAllowedExpressWikiCorsOrigin(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    return true;
+  }
+  return false;
+}
+
+const defaultCorsMiddleware = cors();
+app.use((req, res, next) => {
+  const normLower = normalizeExpressPathnameLower(req.path);
+  if (normLower === null) {
+    return res.status(400).json({ ok: false, error: 'INVALID_PATH' });
+  }
+  const isWikiMe = normLower === '/api/wiki/me' || normLower.startsWith('/api/wiki/me/');
+  const isLiveMeta = normLower === '/api/quanli/live-meta';
+  if (isWikiMe || isLiveMeta) {
+    const allowed = applyExpressWikiCors(req, res);
+    if (isWikiMe) {
+      res.setHeader('Cache-Control', 'no-store');
+    }
+    if (req.method === 'OPTIONS') {
+      if (allowed) res.setHeader('Access-Control-Max-Age', '600');
+      return res.status(204).end();
+    }
+    if (isWikiMe && req.method !== 'GET') {
+      return res.status(405).json({ ok: false, error: 'METHOD_NOT_ALLOWED_READ_ONLY' });
+    }
+    if (isWikiMe && normLower !== '/api/wiki/me') {
+      return res.status(404).json({ ok: false, error: 'NOT_FOUND' });
+    }
+    const canonicalPath = isWikiMe ? '/api/wiki/me' : '/api/quanli/live-meta';
+    if (req.path !== canonicalPath) {
+      const qIdx = req.url.indexOf('?');
+      const qs = qIdx >= 0 ? req.url.slice(qIdx) : '';
+      req.url = canonicalPath + qs;
+    }
+    return next();
+  }
+  return defaultCorsMiddleware(req, res, next);
+});
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
@@ -922,30 +1009,37 @@ app.get('/api/wiki/live-owners', async (_req, res) => {
   }
 });
 
-app.get('/api/quanli/live-meta', (_req, res) => {
+app.get('/api/quanli/live-meta', (req, res) => {
+  applyExpressWikiCors(req, res);
   try {
     const meta = getQuanliLiveMeta();
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=30');
     return res.status(200).json(meta);
   } catch (err) {
-    return res.status(500).json({ ok: false, error: 'QUANLI_LIVE_META_FAILED', message: err.message });
+    console.error('[Server] /api/quanli/live-meta error:', err);
+    return res.status(500).json({ ok: false, error: 'QUANLI_LIVE_META_FAILED', message: 'Không thể tải trạng thái mùa Phố Thương Mại.' });
   }
 });
 
 app.all(['/api/wiki/me', '/api/wiki/me/*'], (req, res, next) => {
+  applyExpressWikiCors(req, res);
+  res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'GET' && req.method !== 'OPTIONS') {
-    res.setHeader('Cache-Control', 'no-store');
     return res.status(405).json({ ok: false, error: 'METHOD_NOT_ALLOWED_READ_ONLY' });
+  }
+  if (req.path !== '/api/wiki/me') {
+    return res.status(404).json({ ok: false, error: 'NOT_FOUND' });
   }
   return next();
 });
 
 app.get('/api/wiki/me', async (req, res) => {
+  applyExpressWikiCors(req, res);
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
   try {
-    const edgeSecret = process.env.ROUTER_ADMIN_SECRET || process.env.SYNC_ADMIN_KEY || '';
+    const edgeSecret = String(process.env.ROUTER_ADMIN_SECRET || '').trim();
     const edgeAuth = verifyWikiEdgeAuthHeaders(req.headers, edgeSecret);
 
     let targetUserId = edgeAuth.ok ? edgeAuth.userId : '';
@@ -956,15 +1050,22 @@ app.get('/api/wiki/me', async (req, res) => {
     if (!edgeAuth.ok) {
       const configuredKey = String(process.env.BACKEND_API_KEY || '').trim();
       const providedKey = String(req.headers['x-api-key'] || '').trim();
-      if (configuredKey && providedKey) {
-        const a = Buffer.from(configuredKey, 'utf8');
-        const b = Buffer.from(providedKey, 'utf8');
-        if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
-          const cleanQueryId = sanitizeUserId(req.query.user_id || req.query.userId);
-          if (cleanQueryId) {
-            targetUserId = cleanQueryId;
-          }
+      if (providedKey) {
+        let apiKeyValid = false;
+        if (configuredKey) {
+          const a = Buffer.from(configuredKey, 'utf8');
+          const b = Buffer.from(providedKey, 'utf8');
+          apiKeyValid = a.length === b.length && crypto.timingSafeEqual(a, b);
         }
+        if (!apiKeyValid) {
+          return res.status(401).json({ ok: false, error: 'INVALID_API_KEY', reason: 'INVALID_API_KEY' });
+        }
+        const rawQueryId = String(req.query.user_id || req.query.userId || '').trim();
+        const cleanQueryId = sanitizeUserId(rawQueryId);
+        if (!cleanQueryId || !/^\d{17,20}$/.test(cleanQueryId)) {
+          return res.status(400).json({ ok: false, error: 'INVALID_USER_ID', reason: 'INVALID_USER_ID' });
+        }
+        targetUserId = cleanQueryId;
       }
     }
 
@@ -975,7 +1076,8 @@ app.get('/api/wiki/me', async (req, res) => {
     const snapshot = await getWikiMeSnapshot(targetUserId, discordMeta);
     return res.status(snapshot?.status || 200).json(snapshot);
   } catch (err) {
-    return res.status(500).json({ ok: false, error: 'WIKI_ME_FAILED', message: err.message });
+    console.error('[Server] /api/wiki/me error:', err);
+    return res.status(500).json({ ok: false, error: 'WIKI_ME_FAILED', message: 'Không thể đồng bộ dữ liệu Tiên Phủ lúc này.' });
   }
 });
 

@@ -1,6 +1,6 @@
 /**
  * scripts/wiki_v2_2_commands_catalog.mjs
- * Danh bạ đầy đủ 66 lệnh Discord thực tế của SuMi Family (Ver 2.2)
+ * Danh bạ đầy đủ 68 lệnh Discord thực tế của SuMi Family (Ver 2.2)
  * Phục vụ trang /commands/ kèm Modal/Bottom-Sheet 6 khối chi tiết (#cmd=<id>).
  * TUYỆT ĐỐI KHÔNG chứa Unicode Emoji ([\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]), KHÔNG tiết lộ 45%/55%.
  */
@@ -8,7 +8,7 @@
 export function buildCommandsCatalog() {
   const commands = [
     // =========================================================================
-    // 1. CƠ BẢN & HỒ SƠ (8)
+    // 1. CƠ BẢN & HỒ SƠ (9)
     // =========================================================================
     {
       id: 'profile',
@@ -88,10 +88,38 @@ export function buildCommandsCatalog() {
         ram_cache: 'Tính trực tiếp realtime theo Giờ Hoàng Đạo UTC+7 & Bùa đang còn lượt',
       },
       pitfalls: [
-        'Lệnh /exp cũ đã được gộp hoàn toàn vào /buff; hãy dùng /buff để kiểm tra số lượt Bùa Luck và hạn Giờ Hoàng Đạo.',
+        'Dùng /exp để kiểm tra riêng % Boost EXP Chat / Voice chi tiết; dùng /buff để xem tổng hợp cả Luck 5 nguồn, % LT, Giảm giá và Giờ Hoàng Đạo.',
         'Buff % LT toàn nguồn từ Thiện Cảm Pet không áp dụng cho Minigame, /dismantle, /exchange, /tangqua và /updates.',
       ],
-      related: ['gieoque', 'thaplinhhuong', 'roles', 'pet'],
+      related: ['exp', 'gieoque', 'thaplinhhuong', 'roles', 'pet'],
+    },
+    {
+      id: 'exp',
+      name: '/exp',
+      group: 'Cơ Bản & Hồ Sơ',
+      usage: '/exp [user]',
+      description: 'Kiểm tra % Boost EXP Chat (45s/lượt) và Voice (5p/lượt) hiện tại cùng mức EXP trung bình mỗi tin nhắn và 5 phút Voice theo Cảnh Giới, Roles, Khung Avatar, Tiên Lữ và Gia Tộc.',
+      guide: '/guides/#realms',
+      kpi: {
+        cooldown: 'Không khóa',
+        daily_limit: 'Không giới hạn',
+        cost_tax: 'Miễn phí',
+        requirement: 'Mọi Tu Sĩ',
+      },
+      params: [
+        { name: 'user', type: 'Người dùng (User)', required: false, desc: 'Thành viên cần kiểm tra Boost EXP (bỏ trống = chính bạn).' },
+      ],
+      components: [],
+      modals_storage: {
+        modal_inputs: [],
+        db_tables: ['public.users', 'public.user_roles', 'public.user_pets', 'public.clans'],
+        ram_cache: 'Tính trực tiếp realtime theo Role, Khung, Thiện Cảm Pet, Tiên Lữ & Gia Tộc',
+      },
+      pitfalls: [
+        'EXP Chat có cooldown 45 giây/tin nhắn; EXP Voice cộng mỗi 5 phút khi ngồi trong kênh thoại hợp lệ.',
+        'Kết hợp với /buff để kiểm tra toàn bộ Luck, % Linh Thạch và Giờ Hoàng Đạo.',
+      ],
+      related: ['buff', 'rank', 'profile', 'roles'],
     },
     {
       id: 'daily',
@@ -152,8 +180,8 @@ export function buildCommandsCatalog() {
       id: 'updates',
       name: '/updates',
       group: 'Cơ Bản & Hồ Sơ',
-      usage: '/updates [phien_ban]',
-      description: 'Xem nhật ký cập nhật các phiên bản SuMi Family, lật từng trang chi tiết tính năng và bấm nhận Gói Quà Mở Bản (Linh Thạch, Tinh Thạch, Đan Dược, Quỹ Ví Bé).',
+      usage: '/updates',
+      description: 'Xem nhật ký cập nhật các phiên bản SuMi Family, lật từng trang chi tiết tính năng, chọn lại lịch sử các bản cũ và bấm nhận Gói Quà Mở Bản.',
       guide: '/guides/#changelogs',
       kpi: {
         cooldown: 'Không khóa',
@@ -161,13 +189,12 @@ export function buildCommandsCatalog() {
         cost_tax: 'Miễn phí',
         requirement: 'Mọi Tu Sĩ',
       },
-      params: [
-        { name: 'phien_ban', type: 'Chuỗi (Choices)', required: false, desc: 'Chọn mã phiên bản muốn xem lại (mặc định: phiên bản mới nhất).' },
-      ],
+      params: [],
       components: [
-        { label: 'Xác Nhận Phiên Bản (+Quà)', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Nhận trọn bộ quà mở bản và mở khóa cổng Update Ack Gate cho các lệnh gameplay.' },
-        { label: 'Trang Trước / Trang Sau', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển trang trong các bản cập nhật lớn chia nhiều phần.' },
-        { label: 'Chọn Phiên Bản Lịch Sử', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Xem nhanh nhật ký các bản v1.1 -> v2.2.' },
+        { label: 'Trang 1/2 / Trang 2/2', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển trang trong các bản cập nhật lớn chia nhiều phần.' },
+        { label: 'Nhận Quà Mở Bản', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Nhận trọn bộ quà mở bản và mở khóa cổng Update Ack Gate cho các lệnh gameplay.' },
+        { label: 'Mở Web Wiki SuMi', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở nhanh https://wiki.thodong.com/ trên trình duyệt.' },
+        { label: 'Xem lại lịch sử các phiên bản...', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chọn xem lại nhật ký các phiên bản từ v1.1 đến bản mới nhất.' },
       ],
       modals_storage: {
         modal_inputs: [],
@@ -184,7 +211,7 @@ export function buildCommandsCatalog() {
       name: '/wiki',
       group: 'Cơ Bản & Hồ Sơ',
       usage: '/wiki',
-      description: 'Mở cổng liên kết 6 chuyên trang Web Wiki chính thức tại wiki.thodong.com (Từ Điển Codex, Cẩm Nang, Thuật Ngữ, Danh Bạ Lệnh, Phố /quanli và Tiên Phủ /me).',
+      description: 'Mở cổng liên kết Web Wiki chính thức tại wiki.thodong.com với 5 nút Link trực tiếp trên Discord (Từ Điển Codex, Cẩm Nang, Thuật Ngữ, Danh Bạ Lệnh, Phố /quanli); trang Tiên Phủ Cá Nhân (/me) truy cập từ thanh điều hướng trên Web Wiki.',
       guide: '/guides/#overview',
       kpi: {
         cooldown: 'Không khóa',
@@ -194,7 +221,7 @@ export function buildCommandsCatalog() {
       },
       params: [],
       components: [
-        { label: 'Từ Điển Codex', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở https://wiki.thodong.com/ trên trình duyệt.' },
+        { label: 'Từ Điển Codex', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở https://wiki.thodong.com/ trên trình duyệt (thanh điều hướng có link vào /me/).' },
         { label: 'Hướng Dẫn Chơi', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở https://wiki.thodong.com/guides/.' },
         { label: 'Thuật Ngữ & Chiến Đấu', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở https://wiki.thodong.com/glossary/.' },
         { label: 'Danh Bạ Lệnh', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở https://wiki.thodong.com/commands/.' },
@@ -206,7 +233,7 @@ export function buildCommandsCatalog() {
         ram_cache: 'Edge CDN cache + cache-busting ?v=<dataHash>',
       },
       pitfalls: [
-        'Từ Ver 2.1, toàn bộ thư viện ảnh 231 Pet / 304 Pháp Bảo / 204 Lãnh Địa đã chuyển sang Web Wiki cho nhẹ và nét hơn.',
+        'Lệnh /wiki trên Discord hiển thị 5 nút Link trực tiếp; để mở Tiên Phủ Cá Nhân (/me), bấm nút Từ Điển Codex rồi chọn "Tiên Phủ (/me)" trên thanh điều hướng Web Wiki.',
       ],
       related: ['info', 'updates', 'quanli'],
     },
@@ -214,8 +241,8 @@ export function buildCommandsCatalog() {
       id: 'top',
       name: '/top',
       group: 'Cơ Bản & Hồ Sơ',
-      usage: '/top [bang_xep_hang]',
-      description: 'Xem Bảng Xếp Hạng toàn server SuMi Family theo 5 hạng mục: Cảnh Giới (Cấp/EXP), Tổng Lực Chiến, Phú Hộ Linh Thạch, Cặp Đôi Tiên Lữ và Đấu Trường Tuần.',
+      usage: '/top <bang_xep_hang>',
+      description: 'Xem Bảng Xếp Hạng toàn server SuMi Family theo 6 hạng mục: Tu Vi (Cấp/EXP), Lực Chiến, Phú Hộ Linh Thạch, Tiên Lữ, Top Chat Ngày và Top Voice Ngày.',
       guide: '/guides/#realms',
       kpi: {
         cooldown: 'Không khóa',
@@ -224,7 +251,7 @@ export function buildCommandsCatalog() {
         requirement: 'Mọi Tu Sĩ',
       },
       params: [
-        { name: 'bang_xep_hang', type: 'Chuỗi (Choices)', required: false, desc: 'level (Cấp), power (Lực Chiến), linh_thach (Tài Phú), marry (Tiên Lữ), bet (Cá Cược).' },
+        { name: 'bang_xep_hang', type: 'Chuỗi (Choices)', required: true, desc: 'level (Tu Vi), power (Lực Chiến), wealth (Phú Hộ), marry (Tiên Lữ), chat (Top Chat Ngày), voice (Top Voice Ngày).' },
       ],
       components: [],
       modals_storage: {
@@ -256,9 +283,9 @@ export function buildCommandsCatalog() {
       },
       params: [],
       components: [
-        { label: 'Bộ 1 / Bộ 2 / Bộ 3', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển nhanh giữa 3 bộ Loadout (Pet + 3 Pháp Bảo + 3 Lãnh Địa), tự động đồng bộ.' },
-        { label: 'Tab Linh Thú / Pháp Bảo / Vật Phẩm / Roles', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Xem chi tiết từng ngăn túi đồ ngay trong cùng 1 tin nhắn.' },
-        { label: 'Trang Trước / Trang Sau', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Lật trang khi kho vượt quá 15 món.' },
+        { label: 'Bộ 1', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển nhanh sang Bộ Loadout #1 (Pet + 3 Pháp Bảo + 3 Lãnh Địa).' },
+        { label: 'Bộ 2', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển nhanh sang Bộ Loadout #2 đồng bộ với /explorer.' },
+        { label: 'Bộ 3', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển nhanh sang Bộ Loadout #3 đồng bộ với /explorer.' },
       ],
       modals_storage: {
         modal_inputs: [],
@@ -274,8 +301,8 @@ export function buildCommandsCatalog() {
       id: 'info',
       name: '/info',
       group: 'Linh Thú & Trang Bị',
-      usage: '/info <ten_hoac_ma>',
-      description: 'Tra cứu trực tiếp thẻ ảnh & chỉ số gốc của Linh Thú, Pháp Bảo, Lãnh Địa, Role hoặc Vật Phẩm theo Tên, Mã ID hoặc Emoji; có nút chuyển form Bản Gốc / Chân Thần / Hồn Nguyên.',
+      usage: '/info <ma_id>',
+      description: 'Tra cứu trực tiếp thẻ ảnh & chỉ số gốc của Linh Thú, Pháp Bảo, Lãnh Địa, Role, Hạt Giống hoặc Mã UID; có nút chuyển form Bản Gốc / Chân Thần / Hồn Nguyên.',
       guide: '/guides/#pets',
       kpi: {
         cooldown: 'Không khóa',
@@ -284,7 +311,7 @@ export function buildCommandsCatalog() {
         requirement: 'Mọi Tu Sĩ',
       },
       params: [
-        { name: 'ten_hoac_ma', type: 'Chuỗi', required: true, desc: 'Tên tiếng Việt, mã ID (vd: cuu_thien_loi_phuong, weapon_mythic_1) hoặc tag Emoji.' },
+        { name: 'ma_id', type: 'Chuỗi', required: true, desc: 'Nhập Mã UID hoặc tên vật phẩm / linh thú / role / lãnh địa / hạt giống.' },
       ],
       components: [
         { label: 'Bản Gốc', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Hiển thị ảnh & chỉ số dạng gốc của Linh Thú / Vũ Khí.' },
@@ -338,8 +365,8 @@ export function buildCommandsCatalog() {
       id: 'linhthu',
       name: '/linhthu',
       group: 'Linh Thú & Trang Bị',
-      usage: '/linhthu [hanh_dong] [linh_thu] [trang]',
-      description: 'Quản lý kho Linh Thú sở hữu: xem danh sách kèm thanh EXP Lv.1-100, phẩm cấp, Sao, Khắc Ấn và đổi nhanh Linh Thú xuất trận vào Bộ Loadout hiện tại.',
+      usage: '/linhthu <hanh_dong> [linh_thu] [trang]',
+      description: 'Quản lý kho Linh Thú sở hữu: xem danh sách kèm thanh EXP Lv.1-100, phẩm cấp, Sao, Khắc Ấn, sắp xếp, lật trang và đổi nhanh Linh Thú xuất trận vào Bộ Loadout hiện tại.',
       guide: '/guides/#pets',
       kpi: {
         cooldown: 'Không khóa',
@@ -348,13 +375,13 @@ export function buildCommandsCatalog() {
         requirement: 'Đã xác nhận /updates mới nhất',
       },
       params: [
-        { name: 'hanh_dong', type: 'Chuỗi (Choices)', required: false, desc: 'list (Xem kho, mặc định) hoặc active (Xuất trận ngay).' },
+        { name: 'hanh_dong', type: 'Chuỗi (Choices)', required: true, desc: 'list (Xem Kho & Thanh EXP) hoặc active (Xuất trận ngay).' },
         { name: 'linh_thu', type: 'Chuỗi', required: false, desc: 'Mã pet_type, UID số #ID hoặc tên Linh Thú muốn xuất trận.' },
         { name: 'trang', type: 'Số nguyên', required: false, desc: 'Số trang mở nhanh (mặc định: 1).' },
       ],
       components: [
-        { label: 'Trang Trước / Trang Sau', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Lật trang xem toàn bộ Linh Thú trong kho.' },
-        { label: 'Chọn Xuất Trận', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Đổi Pet Chính đang xuất trận trên Bộ hiện tại.' },
+        { label: 'Trang Trước / Trang Sau', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Lật trang xem toàn bộ Linh Thú trong kho.' },
+        { label: 'Sắp xếp Linh Thú (Cao -> Thấp / Sao / Nguyên Tố)', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Sắp xếp danh sách Linh Thú theo Phẩm/Lực, số Sao hoặc Nguyên Tố.' },
       ],
       modals_storage: {
         modal_inputs: [],
@@ -381,12 +408,12 @@ export function buildCommandsCatalog() {
         requirement: 'Đã xác nhận /updates mới nhất',
       },
       params: [
-        { name: 'o_trang_bi', type: 'Chuỗi (Choices)', required: false, desc: 'all, weapon (Vũ Khí), gem (Bảo Ngọc), soul (Chiến Hồn).' },
-        { name: 'sap_xep', type: 'Chuỗi (Choices)', required: false, desc: 'rarity (Phẩm chất) hoặc enchant (Bậc Khắc Ấn).' },
+        { name: 'o_trang_bi', type: 'Chuỗi (Choices)', required: false, desc: 'all, weapon (Vũ Khí), gem (Bảo Ngọc), soul (Chiến Hồn), equipped (Đang trang bị).' },
+        { name: 'sap_xep', type: 'Chuỗi (Choices)', required: false, desc: 'rarity_desc (Phẩm cao -> thấp), rarity_asc (Phẩm thấp -> cao), power_desc (Lực cao -> thấp), slot (Theo ô).' },
         { name: 'trang', type: 'Số nguyên', required: false, desc: 'Số trang muốn xem (mặc định: 1).' },
       ],
       components: [
-        { label: 'Lọc Vũ Khí / Bảo Ngọc / Chiến Hồn', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển nhanh bộ lọc từng ô trang bị và xem trang trước/sau.' },
+        { label: 'Trang Trước / Trang Sau', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Lật trang danh sách Pháp Bảo trong kho.' },
       ],
       modals_storage: {
         modal_inputs: [],
@@ -402,7 +429,7 @@ export function buildCommandsCatalog() {
       id: 'linhvuc',
       name: '/linhvuc',
       group: 'Linh Thú & Trang Bị',
-      usage: '/linhvuc [hanh_dong] [tab] [ma_id]',
+      usage: '/linhvuc [hanh_dong] [tab] [ma_id] [trang]',
       description: 'Quản lý kho và trang bị 3 tầng Lãnh Địa (Linh Vực, Thần Thức, Thần Cảnh — kích hoạt từ Hiệp 2 trong chiến đấu). Hỗ trợ lọc từng loại, phân trang và mặc/tháo nhanh.',
       guide: '/guides/#domains',
       kpi: {
@@ -415,9 +442,12 @@ export function buildCommandsCatalog() {
         { name: 'hanh_dong', type: 'Chuỗi (Choices)', required: false, desc: 'view (mặc định), equip, unequip, dismantle.' },
         { name: 'tab', type: 'Chuỗi (Choices)', required: false, desc: 'overview, domain (Linh Vực), sense (Thần Thức), realm (Thần Cảnh).' },
         { name: 'ma_id', type: 'Chuỗi', required: false, desc: 'Mã UID Lãnh Địa để trang bị/phân rã hoặc tên slot khi tháo (domain/sense/realm/all).' },
+        { name: 'trang', type: 'Số nguyên', required: false, desc: 'Số trang muốn xem (1, 2, 3...).' },
       ],
       components: [
-        { label: 'Linh Vực / Thần Thức / Thần Cảnh', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển tab lọc theo từng tầng Lãnh Địa và phân trang.' },
+        { label: 'Tổng Quan', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Xem tổng quan 3 ô Lãnh Địa đang trang bị và bộ sưu tập.' },
+        { label: 'Linh Vực / Thần Thức / Thần Cảnh', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển tab lọc theo từng tầng Lãnh Địa.' },
+        { label: 'Trang Trước / Trang Sau', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Lật trang danh sách Lãnh Địa trong từng tab.' },
       ],
       modals_storage: {
         modal_inputs: [],
@@ -448,7 +478,7 @@ export function buildCommandsCatalog() {
         { name: 'trang', type: 'Số nguyên', required: false, desc: 'Số trang muốn xem (1, 2, 3...).' },
       ],
       components: [
-        { label: 'Bộ Lọc Role & Chuyển Trang', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Lọc nhanh đang đeo / vĩnh viễn / tạm thời ngay trên bảng.' },
+        { label: 'Trang Trước / Trang Sau', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Lật trang danh sách Role Quyền Năng theo bộ lọc slash.' },
       ],
       modals_storage: {
         modal_inputs: [],
@@ -501,8 +531,8 @@ export function buildCommandsCatalog() {
       id: 'upgrade',
       name: '/upgrade',
       group: 'Linh Thú & Trang Bị',
-      usage: '/upgrade [loai] [muc_tieu] [linh_thu]',
-      description: 'Nâng cấp Level Linh Thú (Lv.1 -> Lv.100) bằng 4 phương án (Linh Thạch, Linh Quả 8 EXP, Thanh Tâm Đan +1.200 EXP, Hồng Mông Tạo Hóa Đan +3.000 EXP) hoặc Đột Phá Sao (1 Sao -> 10 Sao).',
+      usage: '/upgrade <loai> [muc_tieu] [linh_thu]',
+      description: 'Nâng cấp Level Linh Thú (Lv.1 -> Lv.100) bằng 4 nút bấm trực tiếp (Linh Thạch, Linh Quả 8 EXP, Thanh Tâm Đan +1.200 EXP, Hồng Mông Tạo Hóa Đan +3.000 EXP) hoặc Đột Phá Sao (1 Sao -> 10 Sao).',
       guide: '/guides/#pets',
       kpi: {
         cooldown: 'Không khóa',
@@ -511,18 +541,19 @@ export function buildCommandsCatalog() {
         requirement: 'Đã xác nhận /updates mới nhất',
       },
       params: [
-        { name: 'loai', type: 'Chuỗi (Choices)', required: false, desc: 'level (Nâng Cấp) hoặc star (Đột Phá Sao).' },
+        { name: 'loai', type: 'Chuỗi (Choices)', required: true, desc: 'level (Nâng Cấp) hoặc star (Đột Phá Sao).' },
         { name: 'muc_tieu', type: 'Số nguyên', required: false, desc: 'Cấp hoặc Sao mục tiêu muốn đạt tới (mặc định +1 bậc).' },
         { name: 'linh_thu', type: 'Chuỗi', required: false, desc: 'Tên hoặc mã ID Linh Thú (bỏ trống = Pet Chính đang xuất trận).' },
       ],
       components: [
-        { label: 'Nâng Bằng LT / Linh Quả / Thanh Tâm Đan / Tạo Hóa Đan', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: '4 nút phương án nâng Level mở Modal nhập số cấp/lượng.' },
-        { label: 'Đột Phá Sao', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Mở Modal chọn số Sao mục tiêu (dùng Tinh Thạch Nâng Sao).' },
+        { label: 'Dùng Linh Thạch', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Thực thi ngay nâng Level tới muc_tieu bằng Linh Thạch (không cần Modal).' },
+        { label: 'Dùng Linh Quả', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Thực thi ngay nâng Level bằng Linh Quả (8 EXP/quả).' },
+        { label: 'Thanh Tâm Đan', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Thực thi ngay nâng Level bằng Linh Quả Thanh Tâm Đan (+1.200 EXP).' },
+        { label: 'Tạo Hóa Đan', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Thực thi ngay nâng Level bằng Hồng Mông Tạo Hóa Đan (+3.000 EXP).' },
+        { label: 'Đột Phá Sao', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Thực thi ngay Đột Phá Sao tới muc_tieu bằng Tinh Thạch Nâng Sao.' },
       ],
       modals_storage: {
-        modal_inputs: [
-          { field: 'Số Cấp hoặc Số lượng vật phẩm', format: 'Số nguyên dương', desc: 'Nhập mục tiêu muốn nâng cho Linh Thú.' },
-        ],
+        modal_inputs: [],
         db_tables: ['public.user_pets', 'public.users', 'public.user_inventory'],
         ram_cache: 'withGlobalUserLock(userId); tính % EXP Thiện Cảm tăng tốc',
       },
@@ -550,12 +581,17 @@ export function buildCommandsCatalog() {
         { name: 'muc_phi', type: 'Chuỗi (Choices)', required: false, desc: 'Gói phí LT Tiến Hóa Pet: 1000, 3000, 5000, 7000, 9000 (mặc định 9000 = 100%).' },
       ],
       components: [
-        { label: 'Tiến Hóa Pet / Vũ Khí Chân Thần / Đột Phá Hồn Nguyên / Chế Tạo Đá', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: '4 Tab điều hướng tiếng Việt rõ ràng, hiển thị đủ 6 loại đá.' },
-        { label: 'Xác Nhận Rèn / Đột Phá', kind: 'button', style: 'danger', permission: 'Chỉ người gọi lệnh', desc: 'Xác nhận 2 bước trước khi hiến phôi Thần Thoại hoặc đột phá.' },
+        { label: '1. Pet Chân Thần / 2. Vũ Khí Chân Thần / 3. Hồn Nguyên / 4. Xưởng Rèn Đá', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: '4 Tab điều hướng tiếng Việt rõ ràng + nút Về Tổng Quan.' },
+        { label: 'Tiến Hóa Linh Thú / Tiến Hóa Vũ Khí / Đột Phá Hồn Nguyên', kind: 'button', style: 'danger', permission: 'Chỉ người gọi lệnh', desc: 'Mở Modal điền mã Pet/Vũ Khí và xác nhận tiến hóa.' },
+        { label: 'Rèn Hồng Mông Tinh / Rèn Chân Thần Binh Tinh', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Tab 4 mở Modal hiến phôi Thần Thoại thường (kèm nút Xác Nhận Rèn Ngay).' },
       ],
       modals_storage: {
         modal_inputs: [
-          { field: 'Mã/Tên Linh Thú hoặc Vũ Khí', format: 'Chuỗi ID / Tên / #UID', desc: 'Chọn thực thể mục tiêu muốn tiến hóa hoặc hiến chế.' },
+          { field: 'Tab 1 — Mã hoặc UID Linh Thú + Mức phí LT', format: 'pet_ref + lt_tier (1000..9000)', desc: 'Chọn Linh Thú tiến hóa Chân Thần và mức phí LT tương ứng 60%–100%.' },
+          { field: 'Tab 2 — Mã/UID Vũ Khí + Vũ Khí phôi (sac_id)', format: 'item_id + sac_id (tùy chọn)', desc: 'Chọn Vũ Khí tiến hóa Chân Thần và phôi hiến tế (bỏ trống tự lấy đồ dư).' },
+          { field: 'Tab 3 — Mã hoặc UID Thú Nhân (pet_ref)', format: 'Chuỗi ID / bỏ trống = Pet Chính', desc: 'Đột phá Linh Thú Chân Thần Lv.100 (10 Sao) lên Tối Thượng Hồn Nguyên.' },
+          { field: 'Tab 4 (Hồng Mông) — Phôi Thần Thoại (sac_ref)', format: 'Chuỗi ID / Tên Pet / Pháp Bảo / Vực', desc: 'Hiến 1 Đồ Thần Thoại thường + 3 Mảnh Hỗn Độn + 2.500 LT chế Hồng Mông Tinh.' },
+          { field: 'Tab 4 (Binh Tinh) — Vũ Khí Thần Thoại phôi (sac_id)', format: 'sac_id (bỏ trống = tự lấy dư)', desc: 'Rèn Chân Thần Binh Tinh để tiến hóa Vũ Khí Chân Thần.' },
         ],
         db_tables: ['public.user_pets', 'public.user_pet_items', 'public.user_domains', 'public.user_inventory', 'public.users'],
         ram_cache: 'withGlobalUserLock(userId); kiểm tra khóa bận /explorer trước khi hiến phôi',
@@ -626,7 +662,7 @@ export function buildCommandsCatalog() {
       id: 'enchant',
       name: '/enchant',
       group: 'Linh Thú & Trang Bị',
-      usage: '/enchant <loai> <muc_tieu>',
+      usage: '/enchant <loai> <muc_tieu> [loai_da]',
       description: 'Cường hóa Khắc Ấn bậc D -> S (D -> C -> B -> A -> S; +0% / +8% / +18% / +32% / +50% toàn chỉ số) cho cả Linh Thú và Pháp Bảo bằng Đá Khắc Ấn + LT (hoặc Tuyệt Ấn Thạch 100%).',
       guide: '/guides/#equipment',
       kpi: {
@@ -638,6 +674,7 @@ export function buildCommandsCatalog() {
       params: [
         { name: 'loai', type: 'Chuỗi (Choices)', required: true, desc: 'pet (Linh Thú) hoặc item (Pháp Bảo).' },
         { name: 'muc_tieu', type: 'Chuỗi', required: true, desc: 'Mã ID, Emoji hoặc tên (vd: active, weapon, hoa_thach_nham_nham).' },
+        { name: 'loai_da', type: 'Chuỗi (Choices)', required: false, desc: 'thuong (Đá Khắc Ấn thường, mặc định) hoặc tuyet_doi (100% Thiên Đạo Tuyệt Ấn Thạch — khuyên dùng A->S).' },
       ],
       components: [],
       modals_storage: {
@@ -656,7 +693,7 @@ export function buildCommandsCatalog() {
       name: '/dismantle',
       group: 'Linh Thú & Trang Bị',
       usage: '/dismantle <ma_id> [loai]',
-      description: 'Phân rã Role, Pháp Bảo hoặc Linh Thú dư để thu hồi Linh Thạch (20%-25% giá Shop hoặc theo bậc Gacha). Hỗ trợ nhiều ID cách nhau dấu phẩy, all_dup, all_common/rare/epic.',
+      description: 'Phân rã Role, Pháp Bảo, Lãnh Địa hoặc Linh Thú dư để thu hồi Linh Thạch (20%-25% giá Shop hoặc theo bậc Gacha). Hỗ trợ nhiều ID cách nhau dấu phẩy, all_dup, all_common/rare/epic.',
       guide: '/guides/#equipment',
       kpi: {
         cooldown: 'Không khóa',
@@ -666,7 +703,7 @@ export function buildCommandsCatalog() {
       },
       params: [
         { name: 'ma_id', type: 'Chuỗi', required: true, desc: 'Mã ID, Emoji, id1,id2, all_dup (chỉ bản trùng), all_common, all_rare, all_epic hoặc Slot #1-5.' },
-        { name: 'loai', type: 'Chuỗi (Choices)', required: false, desc: 'role, item hoặc pet (bỏ trống tự nhận diện).' },
+        { name: 'loai', type: 'Chuỗi (Choices)', required: false, desc: 'role, item, pet hoặc domain (bỏ trống tự nhận diện).' },
       ],
       components: [],
       modals_storage: {
@@ -683,8 +720,8 @@ export function buildCommandsCatalog() {
       id: 'autosell',
       name: '/autosell',
       group: 'Linh Thú & Trang Bị',
-      usage: '/autosell',
-      description: 'Cấu hình bộ lọc Tự Động Bán đồ Phàm Phẩm / Linh Phẩm / Tiên Phẩm ngay khi quay /roll (luôn khóa bảo vệ an toàn 100% Thần Thoại & Độc Nhất).',
+      usage: '/autosell [pham_pham] [linh_pham] [tien_pham] [giu_mon_moi]',
+      description: 'Cấu hình bộ lọc Tự Động Bán đồ Phàm Phẩm / Linh Phẩm / Tiên Phẩm ngay khi quay /roll qua 4 tham số slash (luôn khóa bảo vệ an toàn 100% Thần Thoại & Độc Nhất).',
       guide: '/guides/#equipment',
       kpi: {
         cooldown: 'Không khóa',
@@ -692,10 +729,13 @@ export function buildCommandsCatalog() {
         cost_tax: 'Miễn phí',
         requirement: 'Đã xác nhận /updates mới nhất',
       },
-      params: [],
-      components: [
-        { label: 'Bật/Tắt Tự Bán Phàm / Linh / Tiên Phẩm', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Bấm bật hoặc tắt từng ngưỡng phẩm chất tự động thanh lý khi /roll.' },
+      params: [
+        { name: 'pham_pham', type: 'Chuỗi (Choices)', required: false, desc: 'Tự động bán Phàm Phẩm khi /roll (yes/no).' },
+        { name: 'linh_pham', type: 'Chuỗi (Choices)', required: false, desc: 'Tự động bán Linh Phẩm khi /roll (yes/no).' },
+        { name: 'tien_pham', type: 'Chuỗi (Choices)', required: false, desc: 'Tự động bán Tiên Phẩm khi /roll (yes/no).' },
+        { name: 'giu_mon_moi', type: 'Chuỗi (Choices)', required: false, desc: 'Giữ bản đầu tiên chưa sở hữu, chỉ bán khi trùng (yes/no).' },
       ],
+      components: [],
       modals_storage: {
         modal_inputs: [],
         db_tables: ['public.users'],
@@ -739,26 +779,25 @@ export function buildCommandsCatalog() {
       id: 'pet_role',
       name: '/pet_role',
       group: 'Linh Thú & Trang Bị',
-      usage: '/pet_role [thao_tac] [role_id]',
-      description: 'Lệnh quản lý Role Discord gắn kèm đặc quyền (tách riêng từ /pet cũ ở Ver 1.8 để nhường tên /pet cho Hub Thiện Cảm Linh Thú).',
+      usage: '/pet_role <user> <nickname> [removerole]',
+      description: 'Pet ai đó: gắn Role Pet và đổi biệt danh (nickname) thành viên trên Discord (tách riêng từ /pet cũ ở Ver 1.8), hỗ trợ removerole để gỡ Role khi cần.',
       guide: '/guides/#roles',
       kpi: {
         cooldown: 'Không khóa',
         daily_limit: 'Không giới hạn',
         cost_tax: 'Miễn phí',
-        requirement: 'Thành viên đủ điều kiện Role server',
+        requirement: 'Thành viên đủ quyền sử dụng lệnh Role tương tác server',
       },
       params: [
-        { name: 'thao_tac', type: 'Chuỗi', required: false, desc: 'Xem hoặc chọn Role chức năng được cấp phép.' },
-        { name: 'role_id', type: 'Chuỗi', required: false, desc: 'ID hoặc tên Role muốn kích hoạt/thu hồi.' },
+        { name: 'user', type: 'Người dùng (User)', required: true, desc: 'Thành viên mục tiêu muốn đặt biệt danh và gắn Role.' },
+        { name: 'nickname', type: 'Chuỗi', required: true, desc: 'Biệt danh mới muốn đặt cho thành viên.' },
+        { name: 'removerole', type: 'Boolean', required: false, desc: 'Pet ngoan = False (đặt True để gỡ Role).' },
       ],
-      components: [
-        { label: 'Chọn Role Kích Hoạt', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Cấp hoặc gỡ Role tương ứng trên Discord.' },
-      ],
+      components: [],
       modals_storage: {
         modal_inputs: [],
-        db_tables: ['public.users', 'public.user_roles'],
-        ram_cache: 'role_add / role_remove qua BotGhost',
+        db_tables: ['Discord Guild Member & Role API (không dùng bảng DB Supabase)'],
+        ram_cache: 'Thao tác trực tiếp qua BotGhost Member/Role actions',
       },
       pitfalls: [
         'Đừng nhầm /pet_role với /pet (chăm sóc Linh Thú) hay /roles (40 Role Quyền Năng Gacha).',
@@ -930,7 +969,7 @@ export function buildCommandsCatalog() {
       name: '/nhiemvu',
       group: 'Chiến Đấu & Thí Luyện',
       usage: '/nhiemvu [hanh_dong]',
-      description: 'Bảng Nhiệm Vụ Ngày (7 nhiệm vụ • thưởng tổng 7/7: +170 LT + Vé/Đá), Hợp Đồng Tuần (4 hợp đồng) và Tháp Thí Luyện Đơn PvE (500 tầng v2.1, đang mở rộng lên F1000).',
+      description: 'Bảng Nhiệm Vụ Ngày (7 nhiệm vụ • thưởng tổng 7/7: +170 LT + Vé/Đá), 5 Hợp Đồng Tuần (5/5 tuần) và Tháp Thí Luyện Đơn PvE 500 tầng. Dùng /nhiemvu hanh_dong:tower để leo Tháp.',
       guide: '/guides/#battle',
       kpi: {
         cooldown: 'Leo Tháp: 6 giây / tầng',
@@ -939,12 +978,14 @@ export function buildCommandsCatalog() {
         requirement: 'Đã xác nhận /updates; Pet Chính không Đình Công (100%)',
       },
       params: [
-        { name: 'hanh_dong', type: 'Chuỗi (Choices)', required: false, desc: 'Xem bảng (mặc định), nhận thưởng Ngày/Tuần, hoặc leo Tháp ngay.' },
+        { name: 'hanh_dong', type: 'Chuỗi (Choices)', required: false, desc: 'status (mặc định), weekly, tower_view, claim, claim_weekly, tower (leo Tháp), reset.' },
       ],
       components: [
-        { label: 'Nhận Thưởng Ngày / Nhận Thưởng Tuần', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Lĩnh thưởng ngay khi đủ tiến độ 7/7 ngày hoặc 4/4 tuần.' },
-        { label: 'Tháp Thí Luyện / Leo Tháp Tiếp', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển tab Tháp và khiêu chiến tầng hiện tại.' },
+        { label: 'Nhận Thưởng Ngày / Nhận Thưởng Tuần', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Lĩnh thưởng ngay khi đủ tiến độ 7/7 ngày hoặc 5/5 tuần.' },
+        { label: 'Tháp 500 Tầng', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển sang tab xem tiến độ & phần thưởng Tháp 500 Tầng (muốn đánh tầng kế tiếp dùng /nhiemvu hanh_dong:tower).' },
+        { label: 'Ngày & Hợp Đồng Tuần', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển về tab xem danh sách 7 Nhiệm Vụ Ngày và 5 Hợp Đồng Tuần.' },
         { label: 'Hồi Lượt Tháp', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Dùng 1 Thẻ Reset Lượt Tháp để cộng thêm lượt leo.' },
+        { label: 'Xem Chi Tiết Trên Web', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở nhật ký chi tiết trận leo Tháp trên Web Battle Log (TTL 6 giờ).' },
       ],
       modals_storage: {
         modal_inputs: [],
@@ -1087,8 +1128,8 @@ export function buildCommandsCatalog() {
         ram_cache: 'withGlobalUserLock(userId); settle đồng bộ Promise.all trước khi đổi Pet Chính',
       },
       pitfalls: [
-        'Luôn giữ độ bền 100% (hoặc bật Tự Động Bảo Dưỡng <= 70%) để ăn trọn thưởng +3% LT và +5% VIP.',
-        'Trong 10 phút đầu sau khi nạp Ví Bé, chỉ hoàn trả miễn phí đúng phần grace_free_lt vừa nạp — số dư cũ vẫn phải đợi 24h & thuế 5%.',
+        'Luôn giữ độ bền 100% (hoặc bật Tự Động Bảo Dưỡng < 70%) để ăn trọn thưởng +3% LT và +5% tỉ lệ Khách Quý.',
+        'Trong 10 phút đầu sau khi nạp Ví Bé, chỉ hoàn trả miễn phí đúng phần grace_free_lt vừa nạp — số dư cũ vẫn phải đợi đủ 24 giờ sau lần nạp gần nhất & thuế 5%.',
       ],
       related: ['farm', 'luyendan', 'pet', 'linhthu'],
     },
@@ -1130,7 +1171,7 @@ export function buildCommandsCatalog() {
       name: '/shop_dacbiet',
       group: 'Kinh Tế & Phố /quanli',
       usage: '/shop_dacbiet [thao_tac] [so_luong_tt] [nhom_the]',
-      description: 'Shop Đặc Biệt Chủ Nhật (mở cửa 08:00-24:00 UTC+7): quy đổi 750 LT = 1 Xích Kim Tinh Thạch (TT, tối đa 200 TT/tuần) để mua Hồng Mông Tinh, Hồn Nguyên Đạo Tinh (180 TT, Lv.80+, 14 ngày), Thẻ Chọn Thần Thoại và Khung Đặc Biệt.',
+      description: 'Shop Đặc Biệt Chủ Nhật (mở cửa 08:00-24:00 UTC+7): quy đổi 750 LT = 1 Xích Kim Tinh Thạch (TT, tối đa 200 TT/tuần) để mua 15 món hiếm gồm Hồng Mông Tinh, Hồn Nguyên Đạo Tinh (180 TT, Lv.80+, 14 ngày), Thẻ Chọn Thần Thoại và Khung Đặc Biệt.',
       guide: '/guides/#tienhoa',
       kpi: {
         cooldown: 'Chỉ mở Chủ Nhật 08:00-24:00 UTC+7',
@@ -1144,12 +1185,17 @@ export function buildCommandsCatalog() {
         { name: 'nhom_the', type: 'Chuỗi (Choices)', required: false, desc: 'pet, weapon, gem, soul, domain, sense, realm khi mở Thẻ Chọn Thần Thoại.' },
       ],
       components: [
-        { label: 'Chọn 1 trong 13 Vật Phẩm Shop Đặc Biệt', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Mua ngay vật phẩm hiếm bằng Xích Kim Tinh Thạch (TT).' },
+        { label: 'Chọn 1 trong 15 Vật Phẩm Shop Đặc Biệt', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chọn vật phẩm hiếm mua bằng Xích Kim Tinh Thạch (TT) và mở Modal nhập số lượng.' },
         { label: 'Đổi 10 TT / 50 TT / 100 TT', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: '3 nút quy đổi nhanh LT sang TT trong tích tắc.' },
-        { label: 'Mở Thẻ Chọn Thần Thoại (7 Nhóm)', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chọn 1/7 nhóm để nhận Thần Thoại thường (ưu tiên món chưa sở hữu).' },
+        { label: 'Nhập Số TT...', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Mở Modal nhập số Xích Kim Tinh Thạch (5–200 TT) muốn quy đổi từ LT.' },
+        { label: 'Mở Thẻ Chọn Thần Thoại (7 Nhóm)', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chọn 1/7 nhóm rồi nhập số lượng thẻ (1–10) để nhận Thần Thoại ưu tiên chưa sở hữu.' },
       ],
       modals_storage: {
-        modal_inputs: [],
+        modal_inputs: [
+          { field: 'Mua Shop Đặc Biệt (TT)', format: 'Số nguyên >= 1', desc: 'Số lượng vật phẩm Shop Đặc Biệt muốn mua bằng TT theo hạn mức tuần.' },
+          { field: 'Quy Đổi LT -> Xích Kim Tinh Thạch', format: 'Số nguyên 5-200 TT', desc: 'Số lượng Xích Kim Tinh Thạch muốn quy đổi (750 LT = 1 TT).' },
+          { field: 'Mở Thẻ Chọn Thần Thoại', format: 'Số nguyên 1-10', desc: 'Số lượng Thẻ Chọn Thần Thoại muốn mở trong lượt.' },
+        ],
         db_tables: ['public.users', 'public.user_inventory', 'public.shop_weekly_claims', 'public.v20_pity_claims'],
         ram_cache: 'withGlobalUserLock(userId)',
       },
@@ -1219,7 +1265,7 @@ export function buildCommandsCatalog() {
       name: '/dothach',
       group: 'Kinh Tế & Phố /quanli',
       usage: '/dothach [phan_khuc]',
-      description: 'Phường Đổ Thạch Tiên Giới (tách biệt hoàn toàn với Pity 350 của /roll): chọn 4 sạp Phàm / Linh / Tiên / Thần Thoại (20 loài Nguyên Thạch), đọc 105 manh mối mơ hồ để Soi Đá và Thiết Thạch săn Hộp Cực Phẩm.',
+      description: 'Phường Đổ Thạch Tiên Giới (tách biệt hoàn toàn với Pity 350 của /roll): chọn 4 sạp Phàm / Linh / Tiên / Thần Thoại (40 loài Nguyên Thạch), đọc 300 manh mối để Soi Đá và Thiết Thạch trên lô 3 viên săn Hộp Thần Thoại Cực Phẩm.',
       guide: '/guides/#economy',
       kpi: {
         cooldown: 'Không khóa',
@@ -1228,12 +1274,14 @@ export function buildCommandsCatalog() {
         requirement: 'Đã xác nhận /updates mới nhất',
       },
       params: [
-        { name: 'phan_khuc', type: 'Chuỗi (Choices)', required: false, desc: 'Chọn nhanh sạp đá: Phàm, Linh, Tiên hoặc Thần Thoại.' },
+        { name: 'phan_khuc', type: 'Chuỗi (Choices)', required: false, desc: 'Chọn nhanh sạp đá: common (Phàm), rare (Linh), epic (Tiên), mythic (Thần Thoại).' },
       ],
       components: [
-        { label: 'Soi Đá #1 .. #4', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Đọc vân đá & manh mối thần thức của từng viên Nguyên Thạch trong lô.' },
+        { label: 'Soi Đá #1 .. #3', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Đọc vân đá & manh mối thần thức của từng viên trong lô 3 viên Nguyên Thạch.' },
         { label: 'Thiết Thạch', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Cắt mở viên đá đang chọn để nhận Đá Khắc Ấn, Pháp Bảo hoặc Hộp Thần Thoại Cực Phẩm.' },
-        { label: 'Đổi Lô Mới / Quay Lại Sạp Đá', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Làm mới 4 viên đá khác trong sạp.' },
+        { label: 'Quay Lại Sạp Đá', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Quay về bảng chọn 3 viên đá hiện tại của sạp.' },
+        { label: 'Đổi Lô Mới', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Làm mới 3 viên đá khác trong sạp.' },
+        { label: 'Mở Hộp Thần Thoại Cực Phẩm (7 Nhóm)', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chọn 1 trong 7 nhóm Thần Thoại khi trúng Hộp Thần Thoại Cực Phẩm.' },
       ],
       modals_storage: {
         modal_inputs: [],
@@ -1378,7 +1426,7 @@ export function buildCommandsCatalog() {
       name: '/explorer',
       group: 'Nông Trại & Thám Hiểm',
       usage: '/explorer',
-      description: 'Cử Linh Thú đi Thám Hiểm 12 Địa Danh Đại Lục Cửu Châu (3.5k -> 112k Lực, mốc 2/3/6/12h): kiếm LT mỗi giờ, gói nông trại, 0.5% Mảnh Hỗn Độn, Đá Khắc Ấn Tuyệt Đối và nhặt đồ rơi 60%.',
+      description: 'Cử Linh Thú đi Thám Hiểm 12 Địa Danh Đại Lục Cửu Châu (3.5k -> 112k Lực, mốc 2/3/6/12h): kiếm LT mỗi giờ, gói nông trại, 0.5% Mảnh Tinh Hoa Hỗn Độn, 5% Đá Khắc Ấn Tuyệt Đối (25% khi bật Bùa Đá Tuyệt Ấn) và nhặt đồ rơi 60%.',
       guide: '/guides/#explorer',
       kpi: {
         cooldown: 'Theo chuyến 2 / 3 / 6 / 12 giờ (-25% giờ với Ngự Phong Quả)',
@@ -1388,9 +1436,10 @@ export function buildCommandsCatalog() {
       },
       params: [],
       components: [
-        { label: 'Xuất Phát Khám Phá', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Luồng 3 bước chọn Thời gian (2/3/6/12h) -> Bản đồ (12 map) -> Thức ăn.' },
-        { label: 'Chỉnh Loadout / Bộ 1•2•3', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Đổi nhanh Bộ đội hình xuất hành đồng bộ với /inv.' },
-        { label: 'Nhận Quà / Tiến Độ', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Xem thanh tiến độ % hoặc thu chiến lợi phẩm khi hoàn tất.' },
+        { label: 'Chọn Thời Gian / Địa Danh / Thức Ăn', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: '3 menu chọn Thời lượng (2/3/6/12h), 12 Địa Danh Đại Lục và Thức Ăn Khám Phá.' },
+        { label: 'Xuất Phát Khám Phá / Mua & Dùng Ngay / Không Thức Ăn', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Bắt đầu hành trình ngay hoặc mua nhanh Thức Ăn đi kèm.' },
+        { label: 'Nhận Quà Khám Phá / Cập Nhật Tiến Độ', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Xem thanh tiến độ % hoặc thu chiến lợi phẩm khi hoàn tất.' },
+        { label: 'Row 2: Bộ 1 / Bộ 2 / Bộ 3', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Đổi nhanh Bộ đội hình xuất hành ở hàng 2 đồng bộ với /inv.' },
         { label: 'Hồi Sinh Pet Độc Nhất', kind: 'button', style: 'danger', permission: 'Chỉ người gọi lệnh', desc: 'Chỉ hiện khi có Pet Độc Nhất bị trọng thương (tốn Hoàn Hồn Lộ).' },
       ],
       modals_storage: {
@@ -1399,6 +1448,7 @@ export function buildCommandsCatalog() {
         ram_cache: 'reconcileOrphanExploringPets + khóa tài sản đang thám hiểm không cho phân rã/hiến tế',
       },
       pitfalls: [
+        'Tỉ lệ rớt: 0.5% Mảnh Tinh Hoa Hỗn Độn (cố định) và 5% Đá Khắc Ấn Tuyệt Đối (tăng lên 25% khi dùng Bùa Đá Tuyệt Ấn).',
         'Khớp hệ Pet hoặc Linh Vực với Hệ Địa Hình Map giúp cộng thêm +6% Tỉ Lệ Sống Sót & +10% LT.',
         'Đi /explorer khi đang giữ mỏ /linhmach sẽ hủy giữ mỏ ngay lập tức (vẫn giữ Mệt Mỏi).',
       ],
@@ -1471,7 +1521,7 @@ export function buildCommandsCatalog() {
       },
       params: [],
       components: [
-        { label: 'Ké Chén (+LT & Luck)', kind: 'button', style: 'success', permission: 'Ai cũng bấm được', desc: 'Tối đa 2 khách bấm trong 2 phút để cùng nhận thưởng (chủ ấm không tự ké ấm mình).' },
+        { label: 'Ké Chén (+LT & Luck)', kind: 'button', style: 'success', permission: 'Ai cũng bấm được', desc: 'Tối đa 2 khách bấm trong 2 phút: cộng thưởng LT theo %Luck x 5 hiện có của người bấm (không phải buff thêm %Luck; chủ ấm không tự ké ấm mình).' },
       ],
       modals_storage: {
         modal_inputs: [],
@@ -1598,7 +1648,7 @@ export function buildCommandsCatalog() {
       },
       params: [
         { name: 'cuoc', type: 'Số nguyên', required: true, desc: 'Số Linh Thạch đặt cược (10 - 10.000 LT).' },
-        { name: 'mat', type: 'Chuỗi (Choices)', required: true, desc: 'heads (Ngửa / Tiên Ấn) hoặc tails (Úp / Liên Ấn).' },
+        { name: 'mat', type: 'Chuỗi (Choices)', required: true, desc: 'Chọn mặt đặt cược (Ngửa / Sấp) — tương ứng Ngửa (Tiên Ấn, heads) hoặc Úp (Liên Ấn, tails).' },
       ],
       components: [],
       modals_storage: {
@@ -1702,14 +1752,14 @@ export function buildCommandsCatalog() {
     },
 
     // =========================================================================
-    // 8. ÂM NHẠC & TIỆN ÍCH SERVER (11)
+    // 8. ÂM NHẠC & TIỆN ÍCH SERVER (12)
     // =========================================================================
     {
       id: 'play',
       name: '/play',
       group: 'Âm Nhạc & Tiện Ích Server',
-      usage: '/play <bai_hat>',
-      description: 'Phát nhạc qua hệ thống Lavalink trong kênh Voice đang ngồi (hỗ trợ tên bài hát hoặc link YouTube/Spotify); tự động rời phòng sau 2 phút hết nhạc hoặc 30s phòng trống.',
+      usage: '/play <query> [priority] [source]',
+      description: 'Phát nhạc hoặc ASMR từ YouTube, Spotify, SoundCloud trong kênh Voice kèm cơ chế ưu tiên thông minh cho Fuyumi; tự động rời phòng sau khi hết nhạc hoặc phòng trống.',
       guide: '/guides/#overview',
       kpi: {
         cooldown: 'Không khóa',
@@ -1718,18 +1768,18 @@ export function buildCommandsCatalog() {
         requirement: 'Đang ngồi trong kênh Voice; ưu tiên Fuyumi > Caller = Staff > Others',
       },
       params: [
-        { name: 'bai_hat', type: 'Chuỗi', required: true, desc: 'Tên bài hát, từ khóa tìm kiếm hoặc đường dẫn URL hợp lệ.' },
+        { name: 'query', type: 'Chuỗi', required: true, desc: 'Tên bài hát, từ khóa ASMR hoặc link URL (Spotify/SoundCloud/YouTube).' },
+        { name: 'priority', type: 'Chuỗi (Choices)', required: false, desc: 'Ưu tiên phát ngay (Chỉ Fuyumi) hoặc Xếp vào cuối hàng đợi (Mặc định).' },
+        { name: 'source', type: 'Chuỗi (Choices)', required: false, desc: 'Nguồn phát nhạc: Tự động (mặc định), YouTube, Spotify hoặc SoundCloud.' },
       ],
-      components: [
-        { label: 'Tạm Dừng / Tiếp Tục / Bỏ Qua / Dừng', kind: 'button', style: 'secondary', permission: 'Fuyumi > Caller = Staff > Others', desc: 'Bộ điều khiển trình phát ngay trên thẻ nhạc.' },
-      ],
+      components: [],
       modals_storage: {
         modal_inputs: [],
         db_tables: ['BotGhost Lavalink Voice State'],
-        ram_cache: 'Music player session & track queue trong Lavalink node',
+        ram_cache: 'Music player session & track queue trong Lavalink node (bảng điều khiển tương tác nằm ở /music)',
       },
       pitfalls: [
-        'Hãy vào kênh thoại trước khi gõ /play để Nhiễm Nhiễm tự động kết nối.',
+        'Hãy vào kênh thoại trước khi gõ /play; sau khi phát nhạc, dùng /music để mở bảng nút điều khiển phát/dừng/tua/lặp.',
       ],
       related: ['music', 'queue', 'sound'],
     },
@@ -1737,8 +1787,8 @@ export function buildCommandsCatalog() {
       id: 'music',
       name: '/music',
       group: 'Âm Nhạc & Tiện Ích Server',
-      usage: '/music [thao_tac]',
-      description: 'Bảng điều khiển trình phát nhạc hiện tại: Tạm dừng, Phát tiếp, Bỏ qua bài (Skip), Lặp lại (Loop), Chỉnh âm lượng và Dừng phát.',
+      usage: '/music',
+      description: 'Mở bảng điều khiển máy phát nhạc tương tác trực quan (Components V2) cho phiên nhạc hiện tại: Tạm dừng/Tiếp tục, Bỏ qua, Phát lại, Tua +15s, Lặp, Xáo trộn và Dừng & Thoát.',
       guide: '/guides/#overview',
       kpi: {
         cooldown: 'Không khóa',
@@ -1746,11 +1796,11 @@ export function buildCommandsCatalog() {
         cost_tax: 'Miễn phí',
         requirement: 'Đang có phiên nhạc hoạt động trong Voice',
       },
-      params: [
-        { name: 'thao_tac', type: 'Chuỗi (Choices)', required: false, desc: 'pause, resume, skip, stop, loop, nowplaying.' },
-      ],
+      params: [],
       components: [
-        { label: 'Tạm Dừng / Phát Tiếp / Bỏ Qua / Lặp / Dừng', kind: 'button', style: 'primary', permission: 'Fuyumi > Caller = Staff > Others', desc: 'Điều khiển nhanh bài hát đang phát.' },
+        { label: 'Tạm dừng / Tiếp tục / Bỏ qua / Phát lại / +15s', kind: 'button', style: 'secondary', permission: 'Fuyumi > Caller = Staff > Others', desc: 'Hàng 1 điều khiển phát, bỏ qua, phát lại và tua nhanh +15 giây.' },
+        { label: 'Chế độ Lặp / Xáo trộn', kind: 'button', style: 'secondary', permission: 'Fuyumi > Caller = Staff > Others', desc: 'Hàng 2 bật/tắt vòng lặp và xáo trộn hàng đợi.' },
+        { label: 'Dừng & Thoát', kind: 'button', style: 'danger', permission: 'Fuyumi > Caller = Staff > Others', desc: 'Hàng 2 dừng hẳn trình phát nhạc và ngắt kết nối khỏi kênh thoại.' },
       ],
       modals_storage: {
         modal_inputs: [],
@@ -1758,7 +1808,7 @@ export function buildCommandsCatalog() {
         ram_cache: 'Lavalink player state',
       },
       pitfalls: [
-        'Chỉ người gọi bài, Staff hoặc Fuyumi mới có quyền Skip/Stop khi đang có người nghe khác.',
+        'Lệnh /music có 0 tham số slash; chỉ người gọi bài, Staff hoặc Fuyumi mới có quyền Skip/Stop khi đang có người nghe khác.',
       ],
       related: ['play', 'queue', 'sound'],
     },
@@ -1766,8 +1816,8 @@ export function buildCommandsCatalog() {
       id: 'queue',
       name: '/queue',
       group: 'Âm Nhạc & Tiện Ích Server',
-      usage: '/queue [trang]',
-      description: 'Xem toàn bộ danh sách hàng chờ bài hát đang xếp hàng trong trình phát nhạc, thời lượng từng bài và người yêu cầu.',
+      usage: '/queue [action] [position]',
+      description: 'Xem danh sách bài hát chờ phát trong trình phát nhạc, xóa bài theo số thứ tự hoặc dọn sạch toàn bộ hàng đợi.',
       guide: '/guides/#overview',
       kpi: {
         cooldown: 'Không khóa',
@@ -1776,11 +1826,10 @@ export function buildCommandsCatalog() {
         requirement: 'Đang có phiên nhạc hoạt động',
       },
       params: [
-        { name: 'trang', type: 'Số nguyên', required: false, desc: 'Số trang hàng chờ muốn xem (mặc định: 1).' },
+        { name: 'action', type: 'Chuỗi (Choices)', required: false, desc: 'Xem danh sách (Mặc định), Xóa bài theo số thứ tự hoặc Dọn sạch hàng đợi.' },
+        { name: 'position', type: 'Số nguyên', required: false, desc: 'Vị trí bài cần xóa trong hàng đợi (1, 2, 3...) khi chọn Xóa bài theo số thứ tự.' },
       ],
-      components: [
-        { label: 'Trang Trước / Trang Sau / Xáo Trộn', kind: 'button', style: 'secondary', permission: 'Ai cũng bấm được', desc: 'Điều hướng danh sách chờ nhiều bài.' },
-      ],
+      components: [],
       modals_storage: {
         modal_inputs: [],
         db_tables: ['BotGhost Lavalink Voice State'],
@@ -1795,8 +1844,8 @@ export function buildCommandsCatalog() {
       id: 'sound',
       name: '/sound',
       group: 'Âm Nhạc & Tiện Ích Server',
-      usage: '/sound [preset]',
-      description: 'Bật nhanh các cấu hình âm thanh (Equalizer / Sound Filter) cho Lavalink, nổi bật với Preset ASMR (volume 85% + 8D Audio, tắt Bassboost) và chế độ cân bằng chuẩn.',
+      usage: '/sound [volume] [preset]',
+      description: 'Điều chỉnh âm lượng (0–200) và áp dụng bộ lọc âm thanh DSP cho Lavalink, nổi bật với Preset ASMR / Sleep Mode, Bass Boost, Nightcore, Vaporwave và Đặt lại mặc định.',
       guide: '/guides/#overview',
       kpi: {
         cooldown: 'Không khóa',
@@ -1805,18 +1854,17 @@ export function buildCommandsCatalog() {
         requirement: 'Đang ngồi cùng kênh Voice với bot phát nhạc',
       },
       params: [
-        { name: 'preset', type: 'Chuỗi (Choices)', required: false, desc: 'normal (Chuẩn), asmr (85% vol + 8D Audio), bassboost, nightcore.' },
+        { name: 'volume', type: 'Số nguyên', required: false, desc: 'Âm lượng phát nhạc từ 0 đến 200.' },
+        { name: 'preset', type: 'Chuỗi (Choices)', required: false, desc: 'ASMR / Sleep Mode, Bass Boost, Nightcore, Vaporwave hoặc Đặt lại mặc định (Reset).' },
       ],
-      components: [
-        { label: 'Chọn Preset Âm Thanh', kind: 'select', style: 'select', permission: 'Fuyumi > Caller = Staff > Others', desc: 'Áp dụng bộ lọc âm thanh ngay lập tức lên bài đang phát.' },
-      ],
+      components: [],
       modals_storage: {
         modal_inputs: [],
         db_tables: ['BotGhost Lavalink Filter State'],
         ram_cache: 'Lavalink filter settings',
       },
       pitfalls: [
-        'Preset ASMR tự động đặt âm lượng về 85% và tắt Bassboost để bảo vệ tai nghe.',
+        'Preset ASMR / Sleep Mode tự động tối ưu âm lượng dịu nhẹ và tắt Bass Boost để bảo vệ tai nghe.',
       ],
       related: ['play', 'music', 'queue'],
     },
@@ -1824,40 +1872,60 @@ export function buildCommandsCatalog() {
       id: 'giveaway_create',
       name: '/giveaway_create',
       group: 'Âm Nhạc & Tiện Ích Server',
-      usage: '/giveaway_create <phan_thuong> <thoi_gian> [so_giai] [yeu_cau]',
-      description: 'Tạo phiên Giveaway V2 theo thời gian thực với sharded participant pool, hệ số nhân trọng số theo Role, chống Cách Ly / Locked XP và thu hồi vé nếu xóa/sửa tin nhắn điều kiện.',
+      usage: '/giveaway_create <prize> <duration> [winners] [channel] ...',
+      description: 'Tạo phiên Giveaway V2 theo thời gian thực (tối đa 1 GA active mỗi kênh) với sharded participant pool, điều kiện REQ/Thread/Role/tuổi tài khoản, tối đa 3 Role bonus luck và chống Cách Ly / Locked XP.',
       guide: '/guides/#roles',
       kpi: {
         cooldown: 'Không khóa',
-        daily_limit: 'Giới hạn theo sharded object_array BotGhost',
+        daily_limit: 'Tối đa 1 Giveaway active mỗi kênh',
         cost_tax: 'Miễn phí',
         requirement: 'Quyền Ban Quản Trị / Staff tổ chức Giveaway',
       },
       params: [
-        { name: 'phan_thuong', type: 'Chuỗi', required: true, desc: 'Tên phần quà Giveaway hiển thị trên thẻ.' },
-        { name: 'thoi_gian', type: 'Chuỗi', required: true, desc: 'Thời lượng chạy (vd: 30m, 2h, 1d).' },
-        { name: 'so_giai', type: 'Số nguyên', required: false, desc: 'Số lượng người thắng giải (mặc định: 1).' },
-        { name: 'yeu_cau', type: 'Chuỗi', required: false, desc: 'Điều kiện Role, Level hoặc tin nhắn yêu cầu nếu có.' },
+        { name: 'prize', type: 'Chuỗi', required: true, desc: 'Phần thưởng Giveaway hiển thị trên thẻ.' },
+        { name: 'duration', type: 'Chuỗi', required: true, desc: 'Thời lượng (VD: 10m, 2h, 3d — từ 1m đến 90d).' },
+        { name: 'winners', type: 'Số nguyên', required: false, desc: 'Số người thắng (1–10, mặc định 1).' },
+        { name: 'channel', type: 'Kênh (Channel)', required: false, desc: 'Kênh đăng Giveaway (mặc định kênh hiện tại).' },
+        { name: 'description', type: 'Chuỗi', required: false, desc: 'Mô tả thêm cho Giveaway.' },
+        { name: 'req', type: 'Chuỗi', required: false, desc: 'Yêu cầu chat đúng câu này (bật Modal Trả req + kiểm tra tự động).' },
+        { name: 'req_thread', type: 'Boolean', required: false, desc: 'Tạo Thread Trả req tại đây (bật Modal ngay cả khi không nhập req).' },
+        { name: 'req_channel', type: 'Kênh (Channel)', required: false, desc: 'Kênh kiểm tra REQ Text (bỏ trống = kiểm tra trong Thread).' },
+        { name: 'required_role', type: 'Role', required: false, desc: 'Role bắt buộc phải có để tham gia.' },
+        { name: 'min_account_days', type: 'Số nguyên', required: false, desc: 'Tuổi tài khoản Discord tối thiểu (ngày).' },
+        { name: 'min_server_days', type: 'Số nguyên', required: false, desc: 'Số ngày tối thiểu đã ở trong server.' },
+        { name: 'bonus_role_1', type: 'Role', required: false, desc: 'Role cộng thêm luck #1.' },
+        { name: 'bonus_mult_1', type: 'Số nguyên', required: false, desc: 'Hệ số luck #1 (2–20).' },
+        { name: 'bonus_role_2', type: 'Role', required: false, desc: 'Role cộng thêm luck #2.' },
+        { name: 'bonus_mult_2', type: 'Số nguyên', required: false, desc: 'Hệ số luck #2 (2–20).' },
+        { name: 'bonus_role_3', type: 'Role', required: false, desc: 'Role cộng thêm luck #3.' },
+        { name: 'bonus_mult_3', type: 'Số nguyên', required: false, desc: 'Hệ số luck #3 (2–20).' },
+        { name: 'bonus_mode', type: 'Chuỗi (Choices)', required: false, desc: 'Cách gộp nhiều role luck: max (mặc định) hoặc add.' },
+        { name: 'ping_role', type: 'Role', required: false, desc: 'Role ping khi đăng Giveaway.' },
+        { name: 'thumbnail', type: 'Chuỗi', required: false, desc: 'URL ảnh thumbnail cho thẻ Giveaway.' },
+        { name: 'image', type: 'Chuỗi', required: false, desc: 'URL ảnh banner Giveaway (bỏ trống = ảnh mặc định).' },
       ],
       components: [
-        { label: 'Tham Gia Giveaway', kind: 'button', style: 'primary', permission: 'Ai cũng bấm được', desc: 'Ghi danh vào shard pool kèm trọng số Role (chặn tài khoản Cách Ly).' },
+        { label: 'Tham gia / Rời Giveaway', kind: 'button', style: 'primary', permission: 'Ai cũng bấm được', desc: 'Ghi danh hoặc rút khỏi shard pool kèm trọng số Role (chặn tài khoản Cách Ly / Locked XP).' },
+        { label: 'Cập nhật Luck', kind: 'button', style: 'secondary', permission: 'Ai cũng bấm được', desc: 'Cập nhật lại hệ số luck nếu vừa được cấp thêm Bonus Role.' },
       ],
       modals_storage: {
-        modal_inputs: [],
+        modal_inputs: [
+          { field: 'Tin nhắn Plain Text trong Thread Trả req', format: 'Chuỗi Markdown', desc: 'Bật khi chọn req hoặc req_thread để nhập hướng dẫn đăng vào Thread Trả req.' },
+        ],
         db_tables: ['BotGhost Custom Variables (BGVAR_ga_v2_sK object_array)'],
         ram_cache: 'Tách Listener + Worker qua Trigger Custom Event, quay thưởng Draw-time Rejection Sampling',
       },
       pitfalls: [
         'Xóa hoặc sửa tin nhắn thỏa điều kiện REQ sẽ tự động bị thu hồi vé tham gia.',
       ],
-      related: ['giveaway_end', 'giveaway_list', 'giveaway_cancel', 'giveaway_check'],
+      related: ['giveaway_end', 'giveaway_list', 'giveaway_cancel', 'giveaway_check', 'reroll'],
     },
     {
       id: 'giveaway_end',
       name: '/giveaway_end',
       group: 'Âm Nhạc & Tiện Ích Server',
-      usage: '/giveaway_end <message_id>',
-      description: 'Kết thúc sớm một phiên Giveaway V2 đang chạy và quay thưởng chọn ngay người thắng hợp lệ theo trọng số.',
+      usage: '/giveaway_end [channel]',
+      description: 'Kết thúc sớm phiên Giveaway V2 đang chạy trong kênh và quay thưởng chọn ngay người thắng hợp lệ theo trọng số.',
       guide: '/guides/#roles',
       kpi: {
         cooldown: 'Không khóa',
@@ -1866,7 +1934,7 @@ export function buildCommandsCatalog() {
         requirement: 'Staff / Người tạo Giveaway',
       },
       params: [
-        { name: 'message_id', type: 'Chuỗi', required: true, desc: 'ID tin nhắn của phiên Giveaway cần kết thúc ngay.' },
+        { name: 'channel', type: 'Kênh (Channel)', required: false, desc: 'Kênh chứa Giveaway cần kết thúc ngay (mặc định kênh hiện tại).' },
       ],
       components: [],
       modals_storage: {
@@ -1875,9 +1943,9 @@ export function buildCommandsCatalog() {
         ram_cache: 'Worker Trigger quay kết quả',
       },
       pitfalls: [
-        'Kiểm tra đúng message_id trong kênh đang chạy Giveaway hoặc tra bằng /giveaway_list.',
+        'Mỗi kênh tối đa 1 Giveaway active nên không cần nhập message_id — chỉ cần gọi ngay trong kênh hoặc chọn channel.',
       ],
-      related: ['giveaway_create', 'giveaway_list', 'giveaway_cancel', 'giveaway_check'],
+      related: ['giveaway_create', 'giveaway_list', 'giveaway_cancel', 'giveaway_check', 'reroll'],
     },
     {
       id: 'giveaway_list',
@@ -1900,16 +1968,16 @@ export function buildCommandsCatalog() {
         ram_cache: 'Đọc danh sách shard hiện hành',
       },
       pitfalls: [
-        'Dùng để lấy nhanh message_id trước khi chạy /giveaway_end hoặc /giveaway_cancel.',
+        'Dùng để xem nhanh kênh và thời gian còn lại của các phiên Giveaway đang chạy trước khi kiểm tra hoặc kết thúc sớm.',
       ],
-      related: ['giveaway_create', 'giveaway_end', 'giveaway_check'],
+      related: ['giveaway_create', 'giveaway_end', 'giveaway_check', 'reroll'],
     },
     {
       id: 'giveaway_cancel',
       name: '/giveaway_cancel',
       group: 'Âm Nhạc & Tiện Ích Server',
-      usage: '/giveaway_cancel <message_id>',
-      description: 'Hủy bỏ phiên Giveaway đang chạy mà KHÔNG quay thưởng và dọn sạch biến shard lưu trữ tương ứng.',
+      usage: '/giveaway_cancel [channel]',
+      description: 'Hủy bỏ phiên Giveaway đang chạy trong kênh mà KHÔNG quay thưởng và dọn sạch biến shard lưu trữ tương ứng.',
       guide: '/guides/#roles',
       kpi: {
         cooldown: 'Không khóa',
@@ -1918,7 +1986,7 @@ export function buildCommandsCatalog() {
         requirement: 'Staff / Người tạo Giveaway',
       },
       params: [
-        { name: 'message_id', type: 'Chuỗi', required: true, desc: 'ID tin nhắn Giveaway cần hủy bỏ.' },
+        { name: 'channel', type: 'Kênh (Channel)', required: false, desc: 'Kênh chứa Giveaway cần hủy (mặc định kênh hiện tại).' },
       ],
       components: [],
       modals_storage: {
@@ -1935,8 +2003,8 @@ export function buildCommandsCatalog() {
       id: 'giveaway_check',
       name: '/giveaway_check',
       group: 'Âm Nhạc & Tiện Ích Server',
-      usage: '/giveaway_check <message_id> [user]',
-      description: 'Kiểm tra trạng thái vé tham gia, số trọng số (weight) và điều kiện hợp lệ (REQ / Cách Ly) của bản thân hoặc thành viên trong một phiên Giveaway.',
+      usage: '/giveaway_check [channel]',
+      description: 'Kiểm tra chi tiết danh sách người tham gia và thống kê luck của phiên Giveaway đang chạy trong kênh.',
       guide: '/guides/#roles',
       kpi: {
         cooldown: 'Không khóa',
@@ -1945,8 +2013,7 @@ export function buildCommandsCatalog() {
         requirement: 'Mọi thành viên (không khóa sau ADMINISTRATOR)',
       },
       params: [
-        { name: 'message_id', type: 'Chuỗi', required: true, desc: 'ID tin nhắn Giveaway muốn kiểm tra.' },
-        { name: 'user', type: 'Người dùng (User)', required: false, desc: 'Thành viên cần kiểm tra (bỏ trống để kiểm tra chính mình).' },
+        { name: 'channel', type: 'Kênh (Channel)', required: false, desc: 'Kênh chứa Giveaway cần kiểm tra (mặc định kênh hiện tại).' },
       ],
       components: [],
       modals_storage: {
@@ -1957,14 +2024,42 @@ export function buildCommandsCatalog() {
       pitfalls: [
         'Trả lời dạng Ephemeral riêng tư để không làm trôi kênh chat.',
       ],
-      related: ['giveaway_create', 'giveaway_list'],
+      related: ['giveaway_create', 'giveaway_list', 'reroll'],
+    },
+    {
+      id: 'reroll',
+      name: '/reroll',
+      group: 'Âm Nhạc & Tiện Ích Server',
+      usage: '/reroll [channel] [count]',
+      description: 'Reroll chọn thêm người thắng mới cho phiên Giveaway đã kết thúc trong kênh, tự động loại trừ những thành viên đã trúng trước đó.',
+      guide: '/guides/#roles',
+      kpi: {
+        cooldown: 'Không khóa',
+        daily_limit: 'Không giới hạn',
+        cost_tax: 'Miễn phí',
+        requirement: 'Staff / Người tạo Giveaway',
+      },
+      params: [
+        { name: 'channel', type: 'Kênh (Channel)', required: false, desc: 'Kênh chứa Giveaway đã kết thúc (mặc định kênh hiện tại).' },
+        { name: 'count', type: 'Số nguyên', required: false, desc: 'Số người thắng muốn reroll thêm (1–10, mặc định 1).' },
+      ],
+      components: [],
+      modals_storage: {
+        modal_inputs: [],
+        db_tables: ['BotGhost Custom Variables (BGVAR_ga_v2_*)'],
+        ram_cache: 'Draw-time Rejection Sampling loại trừ người thắng cũ & tài khoản bị phạt',
+      },
+      pitfalls: [
+        'Chỉ sử dụng cho phiên Giveaway đã kết thúc trong kênh; nếu chưa kết thúc hãy dùng /giveaway_end trước.',
+      ],
+      related: ['giveaway_create', 'giveaway_end', 'giveaway_list', 'giveaway_check'],
     },
     {
       id: 'sticky-set',
       name: '/sticky-set',
       group: 'Âm Nhạc & Tiện Ích Server',
-      usage: '/sticky-set <noi_dung>',
-      description: 'Ghim tin nhắn Sticky tự động gửi lại xuống cuối kênh mỗi khi có tin nhắn mới trôi qua, giúp giữ nội quy hoặc thông báo quan trọng luôn ở tầm mắt.',
+      usage: '/sticky-set',
+      description: 'Cài đặt hoặc cập nhật Sticky Message v2 cho kênh hiện tại qua Modal 4 trường (nội dung Embed, màu Hex, số tin nhắn trước khi đăng lại và Reaction Emoji).',
       guide: '/guides/#overview',
       kpi: {
         cooldown: 'Pacing rest tự động chống spam rate limit',
@@ -1972,16 +2067,20 @@ export function buildCommandsCatalog() {
         cost_tax: 'Miễn phí',
         requirement: 'Ban Quản Trị / Staff có quyền Quản Lý Tin Nhắn',
       },
-      params: [
-        { name: 'noi_dung', type: 'Chuỗi', required: true, desc: 'Nội dung tin nhắn Sticky muốn ghim cố định ở cuối kênh.' },
-      ],
+      params: [],
       components: [],
       modals_storage: {
-        modal_inputs: [],
+        modal_inputs: [
+          { field: 'Nội dung Sticky (Embed Description)', format: 'Chuỗi 1–4.000 ký tự (bắt buộc)', desc: 'Hỗ trợ Markdown, Custom Emoji và biến BotGhost.' },
+          { field: 'Màu Embed (Hex)', format: 'Mã Hex (mặc định #e753ff)', desc: 'Màu viền Embed của tin nhắn Sticky.' },
+          { field: 'Số tin nhắn trước khi đăng lại', format: 'Số nguyên dương (mặc định 6)', desc: 'Số tin nhắn trôi qua trước khi bot tự xóa và gửi lại Sticky xuống cuối.' },
+          { field: 'Reaction Emoji (hoặc none để tắt)', format: 'Emoji hoặc none', desc: 'Tự động thả reaction lên tin nhắn Sticky (nhập none để tắt).' },
+        ],
         db_tables: ['BotGhost Sticky Channel Variables'],
         ram_cache: 'Theo dõi message_id sticky cũ để xóa trước khi gửi lại',
       },
       pitfalls: [
+        'Lệnh /sticky-set có 0 tham số slash và mở trực tiếp hộp thoại Modal "Cài đặt Sticky Message".',
         'Luôn dùng /sticky-off để tắt gọn khi không cần ghim nữa, tránh tự xóa/gửi lại trong kênh.',
       ],
       related: ['sticky-off', 'wiki'],

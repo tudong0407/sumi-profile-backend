@@ -46,20 +46,70 @@ export function diffManifestKeys(prevManifest = {}, nextManifest = {}) {
   return { added, changed, removed };
 }
 
-function collectCdnUrls(val, out = []) {
+const REQUIRED_WIKI_JSONS = [
+  'meta_icons.json',
+  'pets.json',
+  'equipment.json',
+  'domains.json',
+  'quanli_shops.json',
+  'pets_tastes.json',
+  'guides.json',
+  'glossary.json',
+  'commands.json',
+  'roles_cosmetics.json',
+  'changelogs.json',
+];
+
+const WIKI_HTML_ROUTES = ['/', '/guides/', '/glossary/', '/commands/', '/quanli/', '/me/'];
+
+function collectAllHttpUrls(val, out = []) {
   if (typeof val === 'string') {
-    const matches = val.match(/https:\/\/cdn\.thodong\.com\/v2\/[a-f0-9]+\/[^\s"'<>)]+/gi);
-    if (matches) out.push(...matches);
+    const matches = val.match(/https?:\/\/[^\s"'<>)]+/gi);
+    if (matches) {
+      for (const m of matches) {
+        out.push(m.replace(/[.,;:!?]+$/, ''));
+      }
+    }
     return out;
   }
   if (Array.isArray(val)) {
-    for (const item of val) collectCdnUrls(item, out);
+    for (const item of val) collectAllHttpUrls(item, out);
     return out;
   }
   if (val && typeof val === 'object') {
-    for (const v of Object.values(val)) collectCdnUrls(v, out);
+    for (const v of Object.values(val)) collectAllHttpUrls(v, out);
   }
   return out;
+}
+
+function isAssetOrCdnUrl(urlStr) {
+  let parsed;
+  try {
+    parsed = new URL(urlStr);
+  } catch {
+    return false;
+  }
+  const host = parsed.hostname.toLowerCase();
+  const pathname = parsed.pathname.toLowerCase();
+  if (host === 'wiki.thodong.com') return false;
+  if (
+    host === 'cdn.thodong.com'
+    || host.endsWith('.r2.dev')
+    || host.endsWith('.r2.cloudflarestorage.com')
+    || host === 'sumi-profile-backend.onrender.com'
+    || host === 'tuf.thodong.com'
+    || host === 'legacy.thodong.com'
+    || (host === 'api.thodong.com' && pathname.includes('/assets/'))
+  ) {
+    return true;
+  }
+  if (
+    /^\/(?:assets|v1_9|v1_7_1_mini)\//.test(pathname)
+    || /\.(?:webp|png|jpe?g|gif|svg|ttf|otf)$/.test(pathname)
+  ) {
+    return true;
+  }
+  return false;
 }
 
 export function verifyWikiManifestParity(r2Manifest = {}, wikiDataDir = WIKI_DATA_DIR) {
@@ -70,10 +120,20 @@ export function verifyWikiManifestParity(r2Manifest = {}, wikiDataDir = WIKI_DAT
   const files = fs.readdirSync(wikiDataDir).filter((f) => f.endsWith('.json'));
   for (const file of files) {
     const parsed = JSON.parse(fs.readFileSync(path.join(wikiDataDir, file), 'utf8'));
-    const urls = collectCdnUrls(parsed);
+    const urls = collectAllHttpUrls(parsed);
     for (const actualUrl of urls) {
+      if (!isAssetOrCdnUrl(actualUrl)) continue;
       const m = actualUrl.match(/^https:\/\/cdn\.thodong\.com\/(v2\/[a-f0-9]+\/(.+))$/i);
-      if (!m) continue;
+      if (!m) {
+        mismatches.push({
+          file,
+          asset: actualUrl,
+          expectedKey: 'https://cdn.thodong.com/v2/<hash>/<asset>',
+          actualUrl,
+          reason: 'LEGACY_OR_NON_V2_CDN_URL',
+        });
+        continue;
+      }
       const actualKey = m[1];
       const relAsset = m[2];
       const expectedKey = r2Manifest[relAsset];
@@ -90,8 +150,100 @@ export function verifyWikiManifestParity(r2Manifest = {}, wikiDataDir = WIKI_DAT
   return { ok: mismatches.length === 0, mismatches };
 }
 
-function runNodeScript(relScript) {
-  execFileSync(process.execPath, [path.join(ROOT, relScript)], { cwd: ROOT, stdio: 'inherit' });
+export async function verifyCdnUploads(
+  toUpload = [],
+  manifest = {},
+  { fetchImpl = fetch, cdnBase = CDN_BASE, concurrency = 16 } = {},
+) {
+  let checked = 0;
+  for (let i = 0; i < toUpload.length; i += concurrency) {
+    const batch = toUpload.slice(i, i + concurrency);
+    await Promise.all(batch.map(async (relPath) => {
+      const v2Key = manifest[relPath];
+      if (!v2Key) throw new Error(`Missing manifest key for ${relPath}`);
+      const url = `${cdnBase}/${v2Key}`;
+      const res = await fetchImpl(url, { method: 'HEAD' });
+      await res.body?.cancel?.().catch(() => {});
+      if (!res.ok) {
+        throw new Error(`CDN check failed (${res.status}) for ${url}`);
+      }
+      checked += 1;
+    }));
+  }
+  return { ok: true, cdnChecked: checked };
+}
+
+export async function verifyLiveWikiPagesDeployment({
+  fetchImpl = fetch,
+  wikiBase = WIKI_BASE,
+  wikiDir = WIKI_DIR,
+  dataDir = WIKI_DATA_DIR,
+} = {}) {
+  const indexPath = path.join(wikiDir, 'index.html');
+  if (!fs.existsSync(indexPath)) {
+    throw new Error(`Missing built wiki HTML at ${indexPath}`);
+  }
+  const indexHtml = fs.readFileSync(indexPath, 'utf8');
+  const dataHash = indexHtml.match(/<meta\s+name=["']sumi-wiki-v["']\s+content=["']([^"']+)["']>/i)?.[1] || '';
+  const cssHash = indexHtml.match(/styles\.css\?v=([a-f0-9]+)/i)?.[1] || '';
+  const jsHash = indexHtml.match(/app\.js\?v=([a-f0-9]+)/i)?.[1] || '';
+  if (!dataHash || !cssHash || !jsHash) {
+    throw new Error('Could not parse dataHash/cssHash/jsHash from built sumi-wiki/index.html');
+  }
+
+  for (const route of WIKI_HTML_ROUTES) {
+    const pageUrl = `${wikiBase}${route}`;
+    const res = await fetchImpl(pageUrl, { method: 'GET' });
+    if (!res.ok) {
+      await res.body?.cancel?.().catch(() => {});
+      throw new Error(`Wiki route check failed (${res.status}) for ${pageUrl}`);
+    }
+    const html = await res.text();
+    const liveMeta = html.match(/<meta\s+name=["']sumi-wiki-v["']\s+content=["']([^"']+)["']>/i)?.[1] || '';
+    if (liveMeta !== dataHash) {
+      throw new Error(`Wiki route ${pageUrl} sumi-wiki-v mismatch: expected=${dataHash} actual=${liveMeta || 'MISSING'}`);
+    }
+    if (!html.includes(`styles.css?v=${cssHash}`) || !html.includes(`app.js?v=${jsHash}`)) {
+      throw new Error(`Wiki route ${pageUrl} missing expected asset hashes (css=${cssHash}, js=${jsHash})`);
+    }
+  }
+
+  for (const assetPath of [`/styles.css?v=${cssHash}`, `/app.js?v=${jsHash}`]) {
+    const assetUrl = `${wikiBase}${assetPath}`;
+    const res = await fetchImpl(assetUrl, { method: 'GET' });
+    await res.body?.cancel?.().catch(() => {});
+    if (!res.ok) {
+      throw new Error(`Wiki static asset check failed (${res.status}) for ${assetUrl}`);
+    }
+  }
+
+  const diskJsonFiles = fs.existsSync(dataDir)
+    ? fs.readdirSync(dataDir).filter((f) => f.endsWith('.json')).sort()
+    : [];
+  const jsonSet = new Set([...REQUIRED_WIKI_JSONS, ...diskJsonFiles]);
+  const jsonFiles = [...jsonSet].sort();
+
+  await Promise.all(jsonFiles.map(async (jf) => {
+    const jsonUrl = `${wikiBase}/data/${jf}?v=${dataHash}`;
+    const res = await fetchImpl(jsonUrl, { method: 'GET' });
+    await res.body?.cancel?.().catch(() => {});
+    if (!res.ok) {
+      throw new Error(`Wiki JSON check failed (${res.status}) for ${jsonUrl}`);
+    }
+  }));
+
+  return {
+    ok: true,
+    dataHash,
+    cssHash,
+    jsHash,
+    htmlChecked: WIKI_HTML_ROUTES.length,
+    jsonChecked: jsonFiles.length,
+  };
+}
+
+function runNodeScript(relScript, extraArgs = []) {
+  execFileSync(process.execPath, [path.join(ROOT, relScript), ...extraArgs], { cwd: ROOT, stdio: 'inherit' });
 }
 
 function runWrangler(args) {
@@ -115,7 +267,7 @@ async function main() {
     ? JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'))
     : {};
 
-  runNodeScript('scripts/sync_assets_to_r2.mjs');
+  runNodeScript('scripts/sync_assets_to_r2.mjs', (dryRun || skipR2) ? ['--dry-run'] : []);
 
   const nextManifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
   const diff = diffManifestKeys(prevManifest, nextManifest);
@@ -136,8 +288,17 @@ async function main() {
     dryRun,
   }));
 
-  if (!dryRun && !skipR2 && toUpload.length > 0) {
-    for (const relPath of toUpload) {
+  const hasS3Creds = Boolean(
+    String(process.env.R2_ACCESS_KEY_ID || '').trim()
+    && String(process.env.R2_SECRET_ACCESS_KEY || '').trim(),
+  );
+  const diffChangedSet = new Set([...diff.added, ...diff.changed]);
+  const wranglerUploadList = hasS3Creds
+    ? toUpload.filter((relPath) => !diffChangedSet.has(relPath))
+    : toUpload;
+
+  if (!dryRun && !skipR2 && wranglerUploadList.length > 0) {
+    for (const relPath of wranglerUploadList) {
       const v2Key = nextManifest[relPath];
       const ext = path.extname(relPath).toLowerCase();
       const mime = MIME_BY_EXT[ext] || 'application/octet-stream';
@@ -170,15 +331,14 @@ async function main() {
     runWrangler(['pages', 'deploy', 'sumi-wiki', '--project-name', PAGES_PROJECT]);
   }
 
-  if (!dryRun) {
-    for (const relPath of toUpload.slice(0, 20)) {
-      const v2Key = nextManifest[relPath];
-      const res = await fetch(`${CDN_BASE}/${v2Key}`, { method: 'HEAD' });
-      if (!res.ok) throw new Error(`CDN check failed (${res.status}) for ${CDN_BASE}/${v2Key}`);
-    }
-    const wikiRes = await fetch(`${WIKI_BASE}/data/pets.json`, { method: 'HEAD' });
-    if (!wikiRes.ok) throw new Error(`Wiki check failed (${wikiRes.status}) for ${WIKI_BASE}/data/pets.json`);
-    console.log(JSON.stringify({ step: 'live_http_200', cdnChecked: Math.min(20, toUpload.length), wikiStatus: wikiRes.status }));
+  if (!dryRun && !skipR2 && toUpload.length > 0) {
+    const cdnRes = await verifyCdnUploads(toUpload, nextManifest);
+    console.log(JSON.stringify({ step: 'live_cdn_200', ...cdnRes }));
+  }
+
+  if (!dryRun && !skipPages) {
+    const pagesRes = await verifyLiveWikiPagesDeployment();
+    console.log(JSON.stringify({ step: 'live_pages_verified', ...pagesRes }));
   }
 }
 

@@ -53,6 +53,9 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
     const fid = f.frame_id;
     const rel = `assets/frames/${fid}.webp`;
     const pngRel = `assets/frames/${fid}.png`;
+    const qlRel = `assets/quanli/frames/${fid}.png`;
+    const qlWebpRel = `assets/quanli/frames/${fid}.webp`;
+    const defaultImg = fid === 'default' ? safeR2('assets/badges/su_realm_star.webp') : '';
     return {
       frame_id: fid,
       name: stripDiscordTags(f.name || fid),
@@ -60,7 +63,7 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
       rarity_key: f.rarity_key || 'common',
       price: Number(f.price || 0),
       description: stripDiscordTags(f.description || ''),
-      image_url: safeR2(rel) || safeR2(pngRel) || '',
+      image_url: safeR2(rel) || safeR2(pngRel) || safeR2(qlRel) || safeR2(qlWebpRel) || defaultImg || '',
     };
   });
 
@@ -89,7 +92,7 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
         title: 'Tổng Quan & Lộ Trình Tân Thủ (Lv.1 - Endgame)',
         badge: 'Khởi Đầu',
         summary: 'Lộ trình tu hành từ ngày đầu tiên: tạo hồ sơ tự động qua Chat/Voice, nhận pet Hóa Thạch Nham Nham Thú, điểm danh, quay số và lên đồ.',
-        image_url: safeR2('assets/frames/default.webp'),
+        image_url: safeR2('assets/badges/su_fox_mascot.webp') || safeR2('assets/pets/cuu_vi_hong_ho.webp'),
         steps: [
           { label: 'Bước 1 — Khởi tạo & Nhận thưởng', detail: 'Chat hoặc vào Voice lần đầu để tự tạo hồ sơ Lv.1. Dùng /daily nhận Linh Thạch và /updates nhận quà mở bản.' },
           { label: 'Bước 2 — Quay Trang Bị & Pet', detail: 'Dùng /roll hoặc /autoroll (phụ phí +5%) để tìm Pet, Pháp Bảo (Vũ Khí / Bảo Ngọc / Linh Hồn) và Linh Vực.' },
@@ -100,7 +103,7 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
       {
         id: 'realms',
         title: 'Cảnh Giới Tu Luyện & 8 Mốc Level',
-        badge: 'realms',
+        badge: 'Cảnh Giới',
         summary: 'Hệ thống Cảnh Giới từ Luyện Khí đến Chân Thần, mở khóa quyền năng server ở các mốc Lv.5, Lv.15, Lv.25, Lv.35, Lv.45, Lv.60, Lv.80, Lv.100.',
         steps: [
           { label: 'Nguồn EXP chính', detail: 'Chat (23-35 EXP/45s), Voice (85-135 EXP/5p), Điểm Danh /daily, Nhiệm Vụ /nhiemvu và Tháp Thí Luyện.' },
@@ -123,7 +126,7 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
       {
         id: 'pets',
         title: 'Linh Thú, Thiện Cảm & Ví Tiêu Vặt (/pet)',
-        badge: 'pets',
+        badge: 'Linh Thú',
         summary: '231 Linh Thú chia thành 5 hệ Ngũ Hành + Tứ Đại Dị Tố, hệ thống Thiện Cảm, Khẩu Vị 12 Quán và Ví Tiêu Vặt Pet.',
         image_url: safeR2('assets/pets/hong_mong_cuu_vy_tien.webp'),
         steps: [
@@ -134,7 +137,7 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
       {
         id: 'equipment',
         title: 'Pháp Bảo, Cường Hóa D -> S & Bộ Set (/equip, /enchant)',
-        badge: 'equipment',
+        badge: 'Pháp Bảo',
         summary: '304 Pháp Bảo gồm Vũ Khí, Bảo Ngọc, Linh Hồn; cường hóa bậc D -> S cho cả Linh Thú & Pháp Bảo và kích hoạt Bộ Set 2 tầng.',
         steps: [
           { label: '3 Ô Trang Bị Chính (/equip <ma_id>)', detail: 'Mỗi Linh Thú xuất trận mang tối đa 1 Vũ Khí, 1 Bảo Ngọc và 1 Linh Hồn; lắp nhanh qua /equip <ma_id> hoặc giao diện /inv theo Bộ 1 / Bộ 2 / Bộ 3.' },
@@ -145,7 +148,7 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
       {
         id: 'domains',
         title: 'Lãnh Địa: Linh Vực, Thần Thức & Thần Cảnh (/linhvuc)',
-        badge: 'domains',
+        badge: 'Lãnh Địa',
         summary: '204 Lãnh Địa kích hoạt từ Hiệp 2, tiêu hao Linh Năng Lãnh Địa để áp đặt hiệu ứng toàn cục, khắc chế hoặc cộng hưởng cùng Pháp Bảo.',
         steps: [
           { label: '3 Tầng Lãnh Địa', detail: 'Linh Vực (nền tảng), Thần Thức (tinh thần & kháng hiệu ứng) và Thần Cảnh (cảnh giới cao nhất).' },
@@ -154,7 +157,7 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
       {
         id: 'battle',
         title: 'Chiến Đấu: /battle, /bet, /dungeon, /linhmach & /testbuild',
-        badge: 'battle',
+        badge: 'Chiến Đấu',
         summary: 'Hệ thống chiến đấu theo lượt 1v1 & 3v3 với Web Battle Log 6 giờ, Bí Cảnh 12 Tầng, Đấu Trường Cá Cược, Chiếm Linh Mạch và Đấu Thử Bộ Trang Bị.',
         steps: [
           { label: 'Đấu Thử /testbuild (Ver 2.2)', detail: 'So kèo trực tiếp giữa Bộ 1 / Bộ 2 / Bộ 3 của chính bạn theo chế độ 1 Trận (Battle Card + Web Log 6 giờ) hoặc 10 Trận (5 lượt đi trước mỗi bên), miễn phí hoàn toàn.' },
@@ -165,7 +168,7 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
       {
         id: 'economy',
         title: 'Kinh Tế: /roll, /autoroll, /farm, /luyendan & Minigame',
-        badge: 'economy',
+        badge: 'Kinh Tế',
         summary: 'Tối ưu nguồn thu Linh Thạch qua Nông Trại, Luyện Đan, Chợ Quán /quanli, Minigame giải trí và Tự Động Quay Số /autoroll.',
         steps: [
           { label: 'Tự Động Quay Số /autoroll', detail: 'Chọn kho (Pháp Bảo, Pet, Lãnh Địa, Role) và mục tiêu dừng (Tiên Phẩm+, Thần Thoại+, Độc Nhất, Role Vĩnh Viễn). Thu phụ phí tiện ích +5% (0% nếu dùng vé).' },
@@ -176,7 +179,7 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
       {
         id: 'explorer',
         title: 'Thám Hiểm 12 Địa Danh (/explorer)',
-        badge: 'explorer',
+        badge: 'Thám Hiểm',
         summary: 'Cử Linh Thú rảnh đi thám hiểm 12 đại lục để thu Linh Thạch, Mảnh Tinh Hoa Hỗn Độn và Mảnh Chân Thần Binh Tinh.',
         maps: explorerMaps,
         steps: [
@@ -186,7 +189,7 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
       {
         id: 'roles',
         title: '40 Roles Quyền Năng, Gia Tộc (/giatoc) & Tiên Lữ (/marry)',
-        badge: 'roles',
+        badge: 'Xã Hội & Role',
         summary: 'Tích hợp buff Chat EXP, Voice EXP, Luck, Linh Thạch từ Role Quyền Năng, Gia Tộc và Song Tu Tiên Lữ.',
         steps: [
           { label: 'Gia Tộc & Tiên Lữ', detail: 'Gia nhập hoặc lập Gia Tộc từ Lv.20 (/giatoc) tham gia Clan War 24h; kết đôi Tiên Lữ (/marry) để nhận buff Song Tu.' },
@@ -199,8 +202,8 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
         summary: 'Menu 100% tiếng Việt, hệ thống hao mòn 25%/ngày, phí bảo dưỡng 5% -> 10% theo cấp, 5 bậc độ bền và hoàn trả Ví Bé 10 phút miễn phí.',
         steps: [
           { label: 'Bảo Dưỡng Quán', detail: 'Mỗi ngày quán hao mòn 25% độ bền (đóng băng khi bật Nghỉ Phép). Phí sửa tính 5% (Lv.1) đến 10% (Lv.max) doanh thu ngày của quán.' },
-          { label: 'Tự Động Bảo Dưỡng & Thưởng 100%', detail: 'Bật Tự Động Bảo Dưỡng để tự sửa khi độ bền xuống <= 70%. Giữ 100% độ bền nhận +3% LT và +5% tỉ lệ Khách Quý.' },
-          { label: 'Nhập Nguyên Liệu Quán (3 Gói 24h)', detail: 'Gói 1 (50 Linh Quả: +15% LT, +15% Danh Tiếng) • Gói 2 (1x Linh Quả Thanh Tâm Đan hoặc 120 Linh Quả: +22% LT, +15% Danh Tiếng, +6.25% VIP) • Gói 3 (1x Hồng Mông Tạo Hóa Đan: +30% LT, +40% Danh Tiếng, +8.75% VIP, bảo đảm >=1 Khách Quý).' },
+          { label: 'Tự Động Bảo Dưỡng & Thưởng 100%', detail: 'Bật Tự Động Bảo Dưỡng để tự sửa khi độ bền xuống < 70%. Giữ 100% độ bền nhận +3% LT và +5% tỉ lệ Khách Quý.' },
+          { label: 'Nhập Nguyên Liệu Quán (3 Gói 24h)', detail: 'Gói 1 (50 Linh Quả: +15% LT, +15% Danh Tiếng) • Gói 2 (1x Linh Quả Thanh Tâm Đan hoặc 120 Linh Quả: +22% LT, +15% Danh Tiếng, +6.25% tỉ lệ Khách Quý) • Gói 3 (1x Hồng Mông Tạo Hóa Đan: +30% LT, +40% Danh Tiếng, +8.75% tỉ lệ Khách Quý, bảo đảm >=1 Khách Quý).' },
         ],
       },
     ],
@@ -215,10 +218,10 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
       { id: 'thuy', name: 'Thủy', group: 'Ngũ Hành', beats: 'Hỏa', weak_to: 'Thổ', note: 'Khiên băng, khống chế tốc độ và thanh tẩy.' },
       { id: 'hoa', name: 'Hỏa', group: 'Ngũ Hành', beats: 'Kim', weak_to: 'Thủy', note: 'Thiêu đốt (Burn), bạo kích và dồn sát thương.' },
       { id: 'tho', name: 'Thổ', group: 'Ngũ Hành', beats: 'Thủy', weak_to: 'Mộc', note: 'Giáp dày, bất khuất và khiên chống đỡ.' },
-      { id: 'phong', name: 'Phong', group: 'Tứ Đại Dị Tố', beats: 'Ưu thế tốc độ & né tránh', weak_to: 'Cân bằng', note: 'Ưu tiên ra đòn trước (First Strike) và đa kích.' },
-      { id: 'loi', name: 'Lôi', group: 'Tứ Đại Dị Tố', beats: 'Choáng & xuyên khiên', weak_to: 'Cân bằng', note: 'Sát thương chuẩn và gây Tê Liệt.' },
-      { id: 'quang', name: 'Quang', group: 'Tứ Đại Dị Tố', beats: 'Thanh tẩy & Hồi sinh', weak_to: 'Ám', note: 'Miễn nhiễm khống chế, hồi máu và bất tử.' },
-      { id: 'am', name: 'Ám', group: 'Tứ Đại Dị Tố', beats: 'Nguyền rủa & Hút linh lực', weak_to: 'Quang', note: 'Giảm hồi máu, mị hoặc và sát thương kết liễu.' },
+      { id: 'hon_don', name: 'Hỗn Độn / Hư Không', group: 'Tứ Đại Dị Tố', beats: 'x1.20 sát thương & xuyên 60% DEF mọi hệ', weak_to: 'Giảm 15% sát thương nhận vào', note: 'Đứng ngoài Ngũ Hành, gây x1.20 sát thương, xuyên 60% DEF và giảm 15% sát thương nhận vào.' },
+      { id: 'loi', name: 'Lôi', group: 'Tứ Đại Dị Tố', beats: 'Thủy, Kim (x1.30)', weak_to: 'Thủy, Kim đánh Lôi x0.80', note: 'Khắc mạnh Thủy & Kim (+30% sát thương), gây choáng và sát thương xuyên khiên.' },
+      { id: 'quang', name: 'Quang', group: 'Tứ Đại Dị Tố', beats: 'Ám (x1.25)', weak_to: 'Ám (x1.25 lưỡng cực)', note: 'Tương khắc lưỡng cực với Ám (+25% sát thương), miễn nhiễm khống chế, hồi máu và bất tử.' },
+      { id: 'am', name: 'Ám', group: 'Tứ Đại Dị Tố', beats: 'Quang (x1.25)', weak_to: 'Quang (x1.25 lưỡng cực)', note: 'Tương khắc lưỡng cực với Quang (+25% sát thương), giảm hồi máu, mị hoặc và kết liễu.' },
     ],
     terms: [
       { id: 'hyperbolic_def', category: 'Chỉ Số & Giáp', title: 'Giáp Hyperbolic (K = 10.000)', summary: 'Công thức giảm sát thương tiệm cận theo DEF/(DEF + 10.000), giúp chỉ số DEF cao vẫn có giá trị rõ rệt mà không bị bất tử tuyệt đối.' },
@@ -247,10 +250,10 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
       released_at: c.released_at,
       summary: sanitizeLegacyPortalText(c.summary),
       ack_reward_summary: sanitizeLegacyPortalText(c.ack_reward_summary || ''),
-      sections: [
-        ...(c.sections || []),
-        ...((c.pages || []).flatMap((p) => p.sections || [])),
-      ].map((s) => ({
+      sections: (c.pages?.length
+        ? c.pages.flatMap((p) => p.sections || [])
+        : (c.sections || [])
+      ).map((s) => ({
         heading: sanitizeLegacyPortalText(s.heading),
         bullets: (s.bullets || []).map((b) => sanitizeLegacyPortalText(b)),
       })),
