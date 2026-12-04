@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="sumi-wiki-v" content="5c1f8e33">
-  <title>Danh Bạ Lệnh Discord — SuMi Wiki Ver 2.1</title>
+  <meta name="sumi-wiki-v" content="9e53cf03">
+  <title>Danh Bạ Lệnh Discord — SuMi Wiki Ver 2.2</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="../styles.css?v=512b65ea">
+  <link rel="stylesheet" href="../styles.css?v=41c7caa2">
 </head>
 <body data-portal-page="commands">
   <canvas id="fx-cursor-trail" aria-hidden="true"></canvas>
@@ -18,7 +18,7 @@
         <span class="brand-crest" id="brand-crest-slot" aria-hidden="true"></span>
         <span class="brand-text">
           <strong>SuMi Codex</strong>
-          <small>Ver 2.1 Portal</small>
+          <small>Ver 2.2 Portal</small>
         </span>
       </a>
       <nav class="main-nav" aria-label="Điều hướng chính">
@@ -27,8 +27,10 @@
         <a class="nav-link" href="../glossary/">Thuật Ngữ</a>
         <a class="nav-link active" href="../commands/">Danh Bạ Lệnh</a>
         <a class="nav-link" href="../quanli/">Phố /quanli</a>
+        <a class="nav-link" href="../me/">Tiên Phủ (/me)</a>
       </nav>
       <div class="header-actions">
+        <div id="wiki-auth-slot" class="wiki-auth-slot"></div>
         <button type="button" id="fx-toggle-btn" class="btn-ghost btn-sm" aria-pressed="true" title="Bật/tắt dải sáng theo chuột">
           <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg>
           <span class="hide-xs">Ánh sáng chuột</span>
@@ -40,15 +42,38 @@
     <section class="hero-strip">
       <div class="hero-copy">
         <h1>Danh Bạ Toàn Bộ Lệnh Discord</h1>
-        <p>Tìm nhanh theo tên lệnh hoặc nhóm tính năng, xem cú pháp tham số và sao chép 1 chạm.</p>
+        <p>Tra cứu toàn bộ lệnh tiếng Việt theo nhóm hoặc từ khóa, nhấn vào từng thẻ để mở Bảng Chi Tiết 6 khối (KPI, tham số, nút Discord, bảng lưu trữ, lưu ý và lệnh liên quan).</p>
       </div>
     </section>
     <div class="portal-toolbar">
-      <input id="commands-search" class="portal-input" type="search" placeholder="Tìm lệnh (ví dụ: /tienhoa, /quanli, /testbuild, /autoroll)...">
+      <input id="commands-search" class="portal-input" type="search" placeholder="Tìm lệnh (ví dụ: /tienhoa, /quanli, /testbuild, /luyendan, /autoroll)...">
       <select id="commands-group" class="portal-select"><option value="">Tất cả nhóm lệnh</option></select>
     </div>
+    <div id="commands-summary" class="filter-summary"></div>
     <div id="commands-root" class="portal-grid"></div>
   </main>
-  <script src="../app.js?v=0820151d" defer></script>
+
+  <div id="cmd-modal" class="modal-backdrop cmd-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cmd-modal-title">
+    <div class="modal-shell cmd-modal-shell">
+      <div class="cmd-sheet-handle" aria-hidden="true"></div>
+      <div class="modal-head">
+        <div class="cmd-head-copy">
+          <span id="cmd-modal-group" class="tag"></span>
+          <h2 id="cmd-modal-title"></h2>
+          <div id="cmd-modal-usage" class="cmd-usage-bar"></div>
+        </div>
+        <div class="cmd-head-actions">
+          <button type="button" id="cmd-prev-btn" class="btn-ghost btn-sm" title="Lệnh trước (ArrowLeft)">Trước</button>
+          <button type="button" id="cmd-next-btn" class="btn-ghost btn-sm" title="Lệnh sau (ArrowRight)">Sau</button>
+          <button type="button" id="cmd-copy-btn" class="btn-ghost btn-sm">Sao chép</button>
+          <button type="button" id="cmd-share-btn" class="btn-ghost btn-sm">Chia sẻ #cmd</button>
+          <button type="button" id="cmd-close-btn" class="btn-ghost btn-sm" aria-label="Đóng hộp thoại">Đóng</button>
+        </div>
+      </div>
+      <div id="cmd-modal-body" class="cmd-modal-body"></div>
+    </div>
+  </div>
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <script src="../app.js?v=3a6235bd" defer></script>
 </body>
 </html>

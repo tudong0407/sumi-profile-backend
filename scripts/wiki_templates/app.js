@@ -1,4 +1,6 @@
-/* SuMi Codex Ver 2.0 Pro — Pure HTML/CSS Interactive Wiki & /info Inspector */
+/* SuMi Codex Ver 2.2 — Pure HTML/CSS Interactive Wiki, Commands Modal, /quanli Parity & /me */
+const API_BASE = 'https://api.thodong.com';
+
 const STATE = {
   icons: null,
   pets: [],
@@ -13,6 +15,16 @@ const STATE = {
   modal: { open: false, kind: null, id: null, form: 'base', frameOverlay: true },
   cmp: { aId: 'hong_mong_cuu_vy_tien', bId: 'bach_de_kiem_ho_quan', aForm: 'hn', bForm: 'hn' },
   fetching: {},
+  auth: null,
+  me: null,
+  ownFilter: '',
+  commands: [],
+  filteredCmds: [],
+  cmdModal: { open: false, id: null },
+  qlLiveMeta: null,
+  qlCountdownTimer: null,
+  meTab: 'farm',
+  portalRefreshers: {},
 };
 
 const RARITY_ORDER = {
@@ -377,7 +389,59 @@ function initCursorLightTrail() {
 
 /* ---------- Data Loading (Split JSON + Idle Prefetch) ---------- */
 function dataBase() {
-  return location.pathname.includes('/quanli') ? '../data/' : './data/';
+  return (document.body?.dataset?.portalPage || location.pathname.includes('/quanli') || location.pathname.includes('/me'))
+    ? '../data/'
+    : './data/';
+}
+
+function getOwnBadge(kind, item) {
+  const ownedMap = STATE.me?.codex?.owned;
+  if (!ownedMap) return null;
+  if (kind === 'pet') {
+    const entry = ownedMap.pets?.[item.pet_type];
+    if (entry?.is_hon_nguyen) return { owned: true, label: '[Hồn Nguyên]', cls: 'own-hn' };
+    if (entry?.is_evolved) return { owned: true, label: '[Chân Thần]', cls: 'own-evo' };
+    if (entry?.owned) return { owned: true, label: '[Đã Sở Hữu]', cls: 'own-yes' };
+    return { owned: false, label: '[Chưa Có]', cls: 'own-no' };
+  }
+  if (kind === 'equip') {
+    const entry = ownedMap.equipment?.[item.item_id];
+    if (entry?.is_evolved) return { owned: true, label: '[Chân Thần]', cls: 'own-evo' };
+    if (entry?.owned) return { owned: true, label: '[Đã Sở Hữu]', cls: 'own-yes' };
+    return { owned: false, label: '[Chưa Có]', cls: 'own-no' };
+  }
+  if (kind === 'domain') {
+    const entry = ownedMap.domains?.[item.id];
+    return entry?.owned
+      ? { owned: true, label: '[Đã Sở Hữu]', cls: 'own-yes' }
+      : { owned: false, label: '[Chưa Có]', cls: 'own-no' };
+  }
+  if (kind === 'role') {
+    const owned = Array.isArray(ownedMap.roles) && ownedMap.roles.includes(item.role_id);
+    return owned
+      ? { owned: true, label: '[Đã Sở Hữu]', cls: 'own-yes' }
+      : { owned: false, label: '[Chưa Có]', cls: 'own-no' };
+  }
+  if (kind === 'frame') {
+    const owned = Array.isArray(ownedMap.frames) && ownedMap.frames.includes(item.frame_id);
+    return owned
+      ? { owned: true, label: '[Đã Sở Hữu]', cls: 'own-yes' }
+      : { owned: false, label: '[Chưa Có]', cls: 'own-no' };
+  }
+  return null;
+}
+
+function matchesOwnFilter(kind, item) {
+  if (!STATE.ownFilter || !STATE.me?.codex?.owned) return true;
+  const b = getOwnBadge(kind, item);
+  if (!b) return true;
+  return STATE.ownFilter === 'owned' ? b.owned : !b.owned;
+}
+
+function renderOwnBadgeHtml(kind, item) {
+  const b = getOwnBadge(kind, item);
+  if (!b) return '';
+  return `<div class="own-badges-row"><span class="own-pill ${b.cls}">${esc(b.label)}</span></div>`;
 }
 
 function dataVersionQuery() {
@@ -508,6 +572,8 @@ function setTab(tabName, updateHash = true) {
   if (tabName === 'equipment') ensureEquipment().then(renderEquipment);
   if (tabName === 'domains') ensureDomains().then(renderDomains);
   if (tabName === 'compare') ensurePets().then(renderCompareInit);
+  if (tabName === 'roles') STATE.portalRefreshers.roles?.();
+  if (tabName === 'frames') STATE.portalRefreshers.frames?.();
 }
 
 function populateSpeciesFilter() {
@@ -596,6 +662,7 @@ function renderPets() {
       if (evo === 'kemo' && !p.is_kemonomimi) return false;
       if (evo === 'starter' && !p.is_starter) return false;
       if (sp && p.species_tag !== sp) return false;
+      if (!matchesOwnFilter('pet', p)) return false;
       return true;
     })
     .sort((a, b) => {
@@ -674,6 +741,7 @@ function renderPets() {
         </div>
         <h3 class="card-title">${esc(st.title)}</h3>
         <div class="card-sub">${esc(p.species_label)}${p.role_label ? ' &bull; ' + esc(p.role_label) : ''}</div>
+        ${renderOwnBadgeHtml('pet', p)}
         <div class="card-stats">
           <div class="mini-stat"><span>ATK</span><strong>${fmtNum(st.atk)}</strong></div>
           <div class="mini-stat"><span>DEF</span><strong>${fmtNum(st.def)}</strong></div>
@@ -720,6 +788,7 @@ function renderEquipment() {
       if (el && e.element !== el) return false;
       if (rar && e.display_rarity_key !== rar) return false;
       if (evo === 'evo' && !e.evo) return false;
+      if (!matchesOwnFilter('equip', e)) return false;
       return true;
     })
     .sort((a, b) => {
@@ -789,6 +858,7 @@ function renderEquipment() {
         </div>
         <h3 class="card-title">${esc(e.item_name)}</h3>
         <div class="card-sub">${esc(e.slot_label)}</div>
+        ${renderOwnBadgeHtml('equip', e)}
         <div class="card-stats">${stats.slice(0, 4).join('')}</div>
         <p class="card-hax-line"><strong>${esc(e.hax_skill || 'Nội tại')}:</strong> ${esc(e.hax_description)}</p>
       </article>`;
@@ -831,6 +901,7 @@ function renderDomains() {
       if (feat === 'dao_ap' && !d.dao_ap) return false;
       if (feat === 'pierce' && !d.enemy_active_debuff_pierce) return false;
       if (feat === 'suppress' && !d.enemy_buff_suppression) return false;
+      if (!matchesOwnFilter('domain', d)) return false;
       return true;
     })
     .sort((a, b) => {
@@ -895,6 +966,7 @@ function renderDomains() {
         </div>
         <h3 class="card-title">${esc(d.name)}</h3>
         <div class="card-sub">${esc(d.kind_label)}${d.dao_ap ? ' &bull; Có Đạo Áp' : ''}</div>
+        ${renderOwnBadgeHtml('domain', d)}
         <p class="card-dom-line">${esc(summaryLine)}</p>
       </article>`;
     })
@@ -1568,19 +1640,199 @@ function renderCompareBoard() {
 }
 
 /* ---------- /quanli/ Page ---------- */
-function getCurrentVnSeasonId() {
-  const epoch = Date.UTC(2026, 0, 5, 0, 0, 0);
-  const nowVn = Date.now() + 7 * 3600 * 1000;
-  const weekIdx = Math.max(0, Math.floor((nowVn - epoch) / (7 * 86400 * 1000)));
-  return ['spring', 'summer', 'autumn', 'winter'][weekIdx % 4];
+function getQuanliWeekKeyClient(nowMs = Date.now()) {
+  const vnDate = new Date(nowMs + 7 * 3600000);
+  const day = vnDate.getUTCDay();
+  const diffToMonday = day === 0 ? -6 : 1 - day;
+  const monday = new Date(Date.UTC(vnDate.getUTCFullYear(), vnDate.getUTCMonth(), vnDate.getUTCDate() + diffToMonday));
+  const y = monday.getUTCFullYear();
+  const m = String(monday.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(monday.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getCurrentVnSeasonId(nowMs = Date.now()) {
+  const [y, m, d] = getQuanliWeekKeyClient(nowMs).split('-').map(Number);
+  const mondayEpochWeeks = Math.floor(Date.UTC(y, m - 1, d) / (7 * 86400000));
+  const order = ['spring', 'summer', 'autumn', 'winter'];
+  return order[((mondayEpochWeeks % 4) + 4) % 4];
+}
+
+function getNextMondayMsClient(nowMs = Date.now()) {
+  const [y, m, d] = getQuanliWeekKeyClient(nowMs).split('-').map(Number);
+  return Date.UTC(y, m - 1, d) - 7 * 3600000 + 7 * 86400000;
+}
+
+function getCurrentWeeklyTrendClient(trends = [], nowMs = Date.now()) {
+  if (!Array.isArray(trends) || !trends.length) return null;
+  const [y, m, d] = getQuanliWeekKeyClient(nowMs).split('-').map(Number);
+  const weeks = Math.floor(Date.UTC(y, m - 1, d) / (7 * 86400000));
+  const idx = ((weeks + 1) % trends.length + trends.length) % trends.length;
+  return trends[idx];
+}
+
+function fmtCountdownMs(ms) {
+  const secTotal = Math.max(0, Math.floor(Number(ms || 0) / 1000));
+  const days = Math.floor(secTotal / 86400);
+  const hrs = Math.floor((secTotal % 86400) / 3600);
+  const mins = Math.floor((secTotal % 3600) / 60);
+  const secs = secTotal % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${days} ngày ${pad(hrs)}:${pad(mins)}:${pad(secs)}`;
 }
 
 function renderQuanli() {
-  const { shops, seasons, ranks } = STATE.quanli;
+  const {
+    shops,
+    seasons,
+    ranks,
+    economy = {},
+    merchant_titles: topTitles,
+    frames: topFrames,
+    souvenirs: topSouvenirs,
+    weekly_trends: topTrends,
+    maintenance_tiers: topMaintTiers,
+    maintenance_rules: topMaintRules,
+  } = STATE.quanli;
   const shopNameMap = Object.fromEntries(shops.map((s) => [s.shop_id, s]));
+  const maintenanceTiers = topMaintTiers || economy.maintenance_tiers || [];
+  const maintenanceRules = topMaintRules || economy.maintenance_rules || {};
+  const walletRules = economy.pet_wallet_rules || {};
+  const merchantTitles = topTitles || economy.merchant_titles || [];
+  const merchantFrames = topFrames || STATE.quanli.merchant_frames || [];
+  const souvenirs = topSouvenirs || economy.souvenirs || [];
+  const weeklyTrends = topTrends || economy.weekly_trends || [];
+
+  // 0. Live Current Season + Weekly Trend Banner (+ non-blocking live-meta sync)
+  let activeSeasonId = getCurrentVnSeasonId();
+  const liveBannerEl = document.getElementById('ql-live-banner');
+  const drawLiveBanner = (liveMeta = null) => {
+    if (!liveBannerEl) return;
+    const seasonObj = liveMeta?.season
+      || seasons.find((s) => s.season_id === getCurrentVnSeasonId())
+      || seasons[0];
+    const trendObj = liveMeta?.weekly_hot_trend
+      || getCurrentWeeklyTrendClient(weeklyTrends)
+      || weeklyTrends[0];
+    const weekKey = liveMeta?.week_key || getQuanliWeekKeyClient();
+    const targetNextMonday = Number(liveMeta?.next_monday_ms) || getNextMondayMsClient();
+    const override = liveMeta?.season_override || null;
+    const boostedNames = (trendObj?.boosted_shops || [])
+      .map((id) => shopNameMap[id]?.short_name || shopNameMap[id]?.name || id)
+      .join(', ');
+
+    liveBannerEl.innerHTML = `
+      <div class="ql-live-top">
+        <div>
+          <span class="ql-live-badge ${override ? 'is-override' : ''}">${override ? 'Đang kích hoạt Season Override (Admin)' : `Chu kỳ Tuần ISO ${esc(weekKey)} (UTC+7)`}</span>
+          <h2 style="margin:6px 0 2px;font-size:18px;font-family:var(--font-display)">Mùa Hiện Tại: ${esc(seasonObj?.name || activeSeasonId)}</h2>
+        </div>
+        <div class="ql-live-box" style="min-width:220px;text-align:right">
+          <span>Đổi mùa &amp; Xu hướng tuần sau</span>
+          <strong class="ql-countdown" id="ql-live-countdown">${esc(fmtCountdownMs(targetNextMonday - Date.now()))}</strong>
+        </div>
+      </div>
+      <div class="ql-live-grid">
+        <div class="ql-live-box">
+          <strong>Xu Hướng Tuần: ${esc(trendObj?.name || 'Đang cập nhật')}</strong>
+          <div>+18% LT &bull; +10% Khách &bull; +3% VIP cho: <strong>${esc(boostedNames || 'Chợ Phố')}</strong></div>
+        </div>
+        <div class="ql-live-box">
+          <strong>Đặc Quyền Mùa (${esc(seasonObj?.short_name || '')})</strong>
+          <div>${esc(seasonObj?.desc || '')}</div>
+        </div>
+      </div>
+    `;
+    if (STATE.qlCountdownTimer) clearInterval(STATE.qlCountdownTimer);
+    STATE.qlCountdownTimer = setInterval(() => {
+      const cdEl = document.getElementById('ql-live-countdown');
+      if (!cdEl) {
+        clearInterval(STATE.qlCountdownTimer);
+        return;
+      }
+      cdEl.textContent = fmtCountdownMs(targetNextMonday - Date.now());
+    }, 1000);
+  };
+  drawLiveBanner(null);
+
+  // 0A. Maintenance 5-Tier Table & Pet Wallet 10p Free Refund Rules
+  const maintEl = document.getElementById('ql-maintenance-table');
+  if (maintEl) {
+    maintEl.innerHTML = `
+      <ul class="portal-list" style="margin-bottom:12px">
+        <li><strong>Hao mòn tự nhiên:</strong> Mỗi ngày quán giảm <strong>${maintenanceRules.decay_pct_per_day || 25}% độ bền</strong> (đóng băng hoàn toàn khi bật <strong>Nghỉ Phép Quán</strong>).</li>
+        <li><strong>Phí bảo dưỡng theo cấp:</strong> Tăng dần từ <strong>${maintenanceRules.fee_min_pct || 5}%</strong> (Cấp 1) lên <strong>${maintenanceRules.fee_max_pct || 10}%</strong> (Cấp tối đa) doanh thu ngày, nhân tỷ lệ hư hao.</li>
+        <li><strong>Tự Động Bảo Dưỡng:</strong> Tự sửa ngay khi độ bền xuống ngưỡng <strong>&lt;= ${maintenanceRules.auto_trigger_pct || 70}%</strong>.</li>
+        <li><strong>Bảo vệ Tân Thủ (Lv.1 - Lv.${maintenanceRules.newbie_shield_max_level || 15}):</strong> Mức Bất Mãn tối đa được kìm ở <strong>${maintenanceRules.newbie_shield_cap_discontent || 50} điểm</strong> để tránh đình công sớm.</li>
+      </ul>
+      <div class="cmd-table-wrap">
+        <table class="cmd-table">
+          <thead>
+            <tr><th>Bậc Độ Bền</th><th>Khoảng %</th><th>Hiệu Ứng LT / VIP</th><th>Phạt Danh Tiếng</th><th>Ghi Chú</th></tr>
+          </thead>
+          <tbody>
+            ${maintenanceTiers.map((t) => `
+              <tr>
+                <td><strong>${esc(t.label)}</strong></td>
+                <td><code>${esc(t.range)}</code></td>
+                <td>${t.lt_bonus_pct || t.vip_bonus_pct ? `+${t.lt_bonus_pct}% LT, +${t.vip_bonus_pct}% VIP` : 'Không đổi'}</td>
+                <td>${t.rep_penalty_pct ? `<span class="cmd-req-yes">-${t.rep_penalty_pct}% Rep</span>` : '0%'}</td>
+                <td>${esc(t.note)}</td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+  const walletEl = document.getElementById('ql-wallet-rules');
+  if (walletEl) {
+    walletEl.innerHTML = `
+      <div class="ql-wallet-box">
+        <strong>Quy Tắc Ví Tiêu Vặt Pet &amp; 10 Phút Hoàn Trả Miễn Phí (grace_free_lt)</strong>
+        <ul class="portal-list" style="margin-top:6px">
+          <li><strong>Hoàn trả ân hạn (${walletRules.grace_window_minutes || 10} phút):</strong> ${esc(walletRules.grace_free_lt_rule || 'Trong 10 phút đầu sau khi nạp, được rút hoàn trả 100% phần grace_free_lt miễn phí.')}</li>
+          <li><strong>Rút khẩn cấp sau ${walletRules.grace_window_minutes || 10} phút:</strong> ${esc(walletRules.summary || 'Giới hạn 1 lần/7 ngày, phí 5%, giữ tối thiểu 1 ngày ngân sách và chờ 24h hồi ví.')}</li>
+        </ul>
+      </div>
+    `;
+  }
+
+  // 0C. 4 Slot Unlocks & 54.000 LT Upgrade Costs
+  const costsEl = document.getElementById('ql-costs-grid');
+  if (costsEl) {
+    const slotsHtml = `
+      <article class="portal-card">
+        <div class="portal-card-head"><h3>Mở Khóa 4 Ô Quán Kinh Doanh</h3><span class="portal-badge">16.500 LT Tổng 4 Ô</span></div>
+        <div class="cmd-table-wrap">
+          <table class="cmd-table">
+            <thead><tr><th>Ô Quán</th><th>Yêu Cầu Level</th><th>Phí Mở Khóa</th></tr></thead>
+            <tbody>
+              ${(economy.slot_unlocks || []).map((s) => `
+                <tr><td><strong>${esc(s.label)}</strong></td><td>Lv.${s.min_level}+</td><td><strong>${fmtNum(s.cost_lt)} LT</strong></td></tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+      </article>`;
+    const steps = economy.upgrade_step_costs || [];
+    const perAxis = economy.per_axis_total_lt || steps.reduce((a, b) => a + Number(b || 0), 0);
+    const perShop = economy.per_shop_max_upgrade_lt || perAxis * 3;
+    const upgradeHtml = `
+      <article class="portal-card">
+        <div class="portal-card-head"><h3>Chi Phí Nâng Trục E / R / C (Lv.1 &rarr; Lv.10)</h3><span class="portal-badge">${fmtNum(perShop)} LT / quán</span></div>
+        <p class="portal-muted">Mỗi trục (Hiệu Suất E, Danh Tiếng R, Sức Chứa C) tốn tổng <strong>${fmtNum(perAxis)} LT</strong> (Lv.1 đến Lv.10); tối đa 3 trục = <strong>${fmtNum(perShop)} LT / quán</strong>.</p>
+        <div class="cmd-table-wrap">
+          <table class="cmd-table">
+            <thead><tr><th>Cấp Bậc</th><th>Phí Nâng (LT)</th></tr></thead>
+            <tbody>
+              ${steps.map((cost, idx) => `<tr><td>Lv.${idx + 1} &rarr; Lv.${idx + 2}</td><td><strong>${fmtNum(cost)} LT</strong></td></tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+      </article>`;
+    costsEl.innerHTML = `<div class="ql-costs-grid">${slotsHtml}${upgradeHtml}</div>`;
+  }
 
   // 1. Seasons
-  let activeSeasonId = getCurrentVnSeasonId();
   const sTabs = document.getElementById('ql-season-tabs');
   const sBanner = document.getElementById('ql-season-banner');
   const drawSeason = () => {
@@ -1605,6 +1857,20 @@ function renderQuanli() {
       </div>`;
   };
   drawSeason();
+
+  // Live API check for /api/quanli/live-meta (graceful offline fallback)
+  fetch(`${API_BASE}/api/quanli/live-meta`)
+    .then((r) => (r.ok ? r.json() : null))
+    .then((live) => {
+      if (!live?.ok) return;
+      STATE.qlLiveMeta = live;
+      if (live.season?.season_id) {
+        activeSeasonId = live.season.season_id;
+        drawSeason();
+      }
+      drawLiveBanner(live);
+    })
+    .catch(() => {});
 
   // 2. 12 Shops
   const shopsEl = document.getElementById('ql-shops');
@@ -1651,14 +1917,58 @@ function renderQuanli() {
           <img class="rank-crest" src="${esc(rk.icon_url)}" alt="${esc(rk.name)}" loading="lazy">
           <div>
             <h3 class="card-title" style="margin:0">${esc(rk.name)}</h3>
-            <div class="card-sub" style="margin:2px 0 0">Tổng cấp ≥ ${rk.min_sum} • Danh tiếng ≥ ${rk.min_rep}</div>
+            <div class="card-sub" style="margin:2px 0 0">Tổng cấp &gt;= ${rk.min_sum} &bull; Danh tiếng &gt;= ${rk.min_rep}</div>
           </div>
         </div>
         <div class="prob-bar">${segs.map(([col, pct]) => `<div style="width:${pct}%;background:${col}" title="${pct}%"></div>`).join('')}</div>
-        <p class="card-dom-line"><strong>Thưởng cấp:</strong> ${esc(rk.bonus_desc)} • VIP Thú Nhân/HN: <strong>${(p.kemo_vip || 0) + (p.hon_nguyen_vip || 0)}%</strong>${rk.fuyumi_cameo_pct ? ` • Cameo Fuyumi: <strong>${rk.fuyumi_cameo_pct}%</strong>` : ''}</p>
+        <p class="card-dom-line"><strong>Thưởng cấp:</strong> ${esc(rk.bonus_desc)} &bull; VIP Thú Nhân/HN: <strong>${(p.kemo_vip || 0) + (p.hon_nguyen_vip || 0)}%</strong>${rk.fuyumi_cameo_pct ? ` &bull; Cameo Fuyumi: <strong>${rk.fuyumi_cameo_pct}%</strong>` : ''}</p>
       </article>`;
     })
     .join('');
+
+  // 3B. Merchant Titles & 3 Merchant Frames
+  const tfEl = document.getElementById('ql-titles-frames');
+  if (tfEl) {
+    const titlesCard = `
+      <article class="portal-card">
+        <div class="portal-card-head"><h3>4 Danh Hiệu Thương Nhân</h3><span class="portal-badge">+2% đến +10% Rep</span></div>
+        <div class="portal-stack">
+          ${merchantTitles.map((mt) => `
+            <div class="portal-step">
+              <strong>${esc(mt.name)} (+${mt.dt_bonus_pct}% Danh Tiếng)</strong>
+              <p>${esc(mt.desc)} (Mốc Sổ Khách Quý: ${mt.milestone_unique}+)</p>
+            </div>`).join('')}
+        </div>
+      </article>`;
+    const framesCard = `
+      <article class="portal-card">
+        <div class="portal-card-head"><h3>3 Viền Thương Hội (Sổ Khách Quý)</h3><span class="portal-badge">${merchantFrames.length} Khung</span></div>
+        <div class="portal-stack">
+          ${merchantFrames.map((fr) => `
+            <div class="portal-step ql-frame-card">
+              ${(fr.url || fr.image_url) ? `<img class="ql-frame-thumb" src="${esc(fr.url || fr.image_url)}" alt="${esc(fr.name)}" loading="lazy">` : ''}
+              <div>
+                <strong>${esc(fr.name)}</strong>
+                <p>${esc(fr.buff_label || fr.description || '')}${fr.guestbook_milestone ? ` &bull; Mốc ${fr.guestbook_milestone} Khách Quý` : ''}</p>
+              </div>
+            </div>`).join('')}
+        </div>
+      </article>`;
+    tfEl.innerHTML = `<div class="ql-titles-frames-wrap">${titlesCard}${framesCard}</div>`;
+  }
+
+  // 3C. 5 Souvenirs
+  const svEl = document.getElementById('ql-souvenirs');
+  if (svEl) {
+    svEl.innerHTML = souvenirs.map((sv) => `
+      <article class="portal-card ql-souvenir-card">
+        ${sv.icon_url ? `<img class="ql-souvenir-icon" src="${esc(sv.icon_url)}" alt="${esc(sv.name)}" loading="lazy">` : ''}
+        <div>
+          <div class="portal-card-head"><h3>${esc(sv.name)}</h3><span class="portal-badge">Trọng số ${sv.weight}%</span></div>
+          <p class="portal-muted" style="margin-top:4px">${esc(sv.desc)}</p>
+        </div>
+      </article>`).join('');
+  }
 
   // 4. 231 Pet Tastes
   const tQ = document.getElementById('ql-taste-q');
@@ -1720,8 +2030,7 @@ function renderQuanli() {
   });
   drawTastes();
 
-  // 5. Exact Ver 2.0 ROI Calculator
-  const eco = STATE.quanli.economy;
+  // 5. Exact Ver 2.2 ROI Calculator (NO fake rankMult)
   const multSel = document.getElementById('roi-mult');
   const multEntries = [
     ['Phàm Phẩm (1.00x)', 1.0, false],
@@ -1737,7 +2046,7 @@ function renderQuanli() {
   ];
   multSel.innerHTML = multEntries.map(([lbl, v, isHn], idx) => `<option value="${v}" data-hn="${isHn ? '1' : '0'}" ${idx === 6 ? 'selected' : ''}>${lbl}</option>`).join('');
   const rkSel = document.getElementById('roi-rank');
-  rkSel.innerHTML = ranks.map((r, i) => `<option value="${1 + i * 0.05}">${esc(r.name)}</option>`).join('');
+  rkSel.innerHTML = ranks.map((r) => `<option value="${r.rank}">${esc(r.name)}</option>`).join('');
 
   const calcRoi = () => {
     const E = Number(document.getElementById('roi-e').value || 5);
@@ -1750,19 +2059,20 @@ function renderQuanli() {
     const slots = Number(document.getElementById('roi-slots').value || 4);
     const petMult = Number(multSel.value || 2.15);
     const isHn = multSel.selectedOptions[0]?.dataset?.hn === '1';
-    const rankMult = Number(rkSel.value || 1);
+    const selectedRankNum = Number(rkSel.value || 1);
+    const selectedRank = ranks.find((r) => Number(r.rank) === selectedRankNum) || ranks[0];
     const seasonMult = Number(document.getElementById('roi-season').value || 1);
 
     const visitors = 12 + (4 * (E - 1)) / 9;
     const avgTicket = 92.4 + (73.205 * (R - 1)) / 9;
     const lvBonus = 1 + 0.25 * ((E + R + C - 3) / 27);
-    const perShopDay = visitors * avgTicket * lvBonus * petMult * rankMult * seasonMult;
+    const perShopDay = visitors * avgTicket * lvBonus * petMult * seasonMult;
     const totalDay = Math.round(perShopDay * slots);
     const totalWeek = totalDay * 7;
     const capHours = Math.round((8 + (16 * (C - 1)) / 9) * (isHn ? 1.5 : 1) * 10) / 10;
 
-    const slotCost = (eco.slot_unlocks || []).slice(0, slots).reduce((a, b) => a + Number(b?.cost_lt ?? b ?? 0), 0);
-    const axisCost = (lv) => (eco.upgrade_step_costs || []).slice(0, Math.max(0, lv - 1)).reduce((a, b) => a + Number(b || 0), 0);
+    const slotCost = (economy.slot_unlocks || []).slice(0, slots).reduce((a, b) => a + Number(b?.cost_lt ?? b ?? 0), 0);
+    const axisCost = (lv) => (economy.upgrade_step_costs || []).slice(0, Math.max(0, lv - 1)).reduce((a, b) => a + Number(b || 0), 0);
     const totalInvest = slotCost + slots * (axisCost(E) + axisCost(R) + axisCost(C));
     const paybackDays = totalDay > 0 ? Math.ceil(totalInvest / totalDay) : 0;
 
@@ -1773,12 +2083,417 @@ function renderQuanli() {
       <div class="roi-kpi"><span>Tổng vốn mở &amp; nâng cấp</span><strong>${renderLtIcon()}${fmtNum(totalInvest)} LT</strong></div>
       <div class="roi-kpi"><span>Thời gian hoàn vốn (ROI)</span><strong>${paybackDays} ngày</strong></div>
     `;
+
+    const rkNoteEl = document.getElementById('roi-rank-note');
+    if (rkNoteEl && selectedRank) {
+      const p = selectedRank.probs || {};
+      const vipPct = Number(((p.kemo_vip || 0) + (p.hon_nguyen_vip || 0)).toFixed(2));
+      rkNoteEl.innerHTML = `<strong>${esc(selectedRank.name)}:</strong> Hạng Quán tăng tỉ lệ Khách Quý (VIP Thú Nhân/HN: <strong>${vipPct}%</strong>${selectedRank.fuyumi_cameo_pct ? `, Cameo Tiểu Thư Fuyumi: <strong>${selectedRank.fuyumi_cameo_pct}%</strong>` : ''}), không nhân thêm LT cơ bản (${esc(selectedRank.bonus_desc || '')}).`;
+    }
   };
   ['roi-e', 'roi-r', 'roi-c', 'roi-slots', 'roi-mult', 'roi-rank', 'roi-season'].forEach((id) => {
     document.getElementById(id)?.addEventListener('input', calcRoi);
     document.getElementById(id)?.addEventListener('change', calcRoi);
   });
   calcRoi();
+}
+
+/* ---------- Discord OAuth2 Auth, Codex % Index & /me/ Dashboard ---------- */
+function getMeHref() {
+  return (document.body?.dataset?.portalPage || location.pathname.includes('/quanli') || location.pathname.includes('/me'))
+    ? '../me/'
+    : './me/';
+}
+
+function getDiscordAvatarUrl(discordUser) {
+  if (!discordUser) return '';
+  if (discordUser.avatar_url) return discordUser.avatar_url;
+  if (discordUser.avatar && discordUser.id) {
+    return `https://cdn.discordapp.com/avatars/${discordUser.id}/${discordUser.avatar}.png?size=128`;
+  }
+  return SVG_FALLBACK_DATA_URI;
+}
+
+function renderAuthSlot() {
+  const slot = document.getElementById('wiki-auth-slot');
+  if (!slot) return;
+  const loginUrl = `${API_BASE}/api/auth/discord/login?return_to=${encodeURIComponent(location.href)}`;
+  const user = STATE.auth?.authenticated ? STATE.auth.user : null;
+  if (!user) {
+    if (STATE.auth && STATE.auth.configured === false) {
+      slot.innerHTML = `<a class="btn-ghost btn-sm" href="${esc(getMeHref())}?auth_error=not_configured" title="Cổng Discord OAuth2 đang chờ cấu hình Secrets">Tiên Phủ (/me)</a>`;
+      return;
+    }
+    slot.innerHTML = `<a class="btn-primary btn-sm" href="${esc(loginUrl)}">Đăng nhập Discord</a>`;
+    return;
+  }
+  const lv = STATE.me?.profile?.level;
+  const displayName = user.global_name || user.display_name || user.username || 'Tu Sĩ';
+  slot.innerHTML = `
+    <a class="auth-user-pill" href="${esc(getMeHref())}" title="Mở Tiên Phủ Cá Nhân (/me)">
+      <img class="auth-avatar" src="${esc(getDiscordAvatarUrl(user))}" alt="${esc(displayName)}">
+      <span class="auth-user-name">${esc(displayName)}</span>
+      ${lv ? `<span class="auth-user-lv">Lv.${lv}</span>` : ''}
+    </a>
+    <button type="button" id="wiki-logout-btn" class="btn-ghost btn-sm">Đăng xuất</button>
+  `;
+  document.getElementById('wiki-logout-btn')?.addEventListener('click', async () => {
+    try {
+      await fetch(`${API_BASE}/api/auth/discord/logout`, {
+        method: 'POST',
+        credentials: 'include',
+      });
+    } catch {}
+    STATE.auth = { ok: true, authenticated: false, user: null };
+    STATE.me = null;
+    STATE.ownFilter = '';
+    renderAuthSlot();
+    renderCodexIndexBar();
+    refreshActiveCodexTab();
+    if (document.body?.dataset?.portalPage === 'me') renderMePage();
+    showToast('Đã đăng xuất phiên Discord.');
+  });
+}
+
+function refreshActiveCodexTab() {
+  if (document.body?.dataset?.portalPage) return;
+  if (STATE.tab === 'pets' && STATE.pets.length) renderPets();
+  else if (STATE.tab === 'equipment' && STATE.equipment.length) renderEquipment();
+  else if (STATE.tab === 'domains' && STATE.domains.length) renderDomains();
+  else if (STATE.tab === 'roles') STATE.portalRefreshers.roles?.();
+  else if (STATE.tab === 'frames') STATE.portalRefreshers.frames?.();
+}
+
+function renderCodexIndexBar() {
+  const bar = document.getElementById('codex-index-bar');
+  if (!bar) return;
+  const stats = STATE.me?.codex?.index_stats;
+  if (!stats) {
+    bar.classList.add('hidden');
+    bar.innerHTML = '';
+    return;
+  }
+  bar.classList.remove('hidden');
+  const cards = [
+    { key: 'overall', label: 'Tổng Codex' },
+    { key: 'pets', label: 'Linh Thú' },
+    { key: 'equipment', label: 'Pháp Bảo' },
+    { key: 'domains', label: 'Lãnh Địa' },
+    { key: 'frames', label: 'Khung Viền' },
+    { key: 'roles', label: 'Roles' },
+  ];
+  bar.innerHTML = `
+    <div class="codex-index-head">
+      <div>
+        <div class="codex-index-title">Tiến Độ Sưu Tập Codex Cá Nhân (${stats.overall?.pct ?? 0}%)</div>
+        <div class="codex-index-sub">Đồng bộ tự động từ Discord &bull; Chỉ đọc (Read-Only)</div>
+      </div>
+      <div class="codex-own-control">
+        <label for="codex-own-filter">Lọc sở hữu:</label>
+        <select id="codex-own-filter" class="codex-own-select">
+          <option value="" ${STATE.ownFilter === '' ? 'selected' : ''}>Tất cả</option>
+          <option value="owned" ${STATE.ownFilter === 'owned' ? 'selected' : ''}>Đã sở hữu</option>
+          <option value="missing" ${STATE.ownFilter === 'missing' ? 'selected' : ''}>Chưa sở hữu</option>
+        </select>
+        <a class="btn-ghost btn-sm" href="./me/">Mở Tiên Phủ (/me)</a>
+      </div>
+    </div>
+    <div class="codex-index-grid">
+      ${cards.map((c) => {
+        const s = stats[c.key] || { owned: 0, total: 0, pct: 0 };
+        return `
+          <div class="codex-index-pill">
+            <div class="codex-index-row"><span>${esc(c.label)}</span><strong>${s.owned}/${s.total} (${s.pct}%)</strong></div>
+            <div class="codex-progress-track"><div class="codex-progress-fill" style="width:${Math.min(100, Number(s.pct || 0))}%"></div></div>
+          </div>`;
+      }).join('')}
+    </div>
+  `;
+  document.getElementById('codex-own-filter')?.addEventListener('change', (ev) => {
+    STATE.ownFilter = ev.target.value || '';
+    STATE.limits.pets = 36;
+    STATE.limits.equipment = 36;
+    STATE.limits.domains = 36;
+    refreshActiveCodexTab();
+  });
+}
+
+async function initWikiAuth() {
+  renderAuthSlot();
+  try {
+    const sRes = await fetch(`${API_BASE}/api/auth/discord/session`, { credentials: 'include' });
+    if (sRes.ok) {
+      const sData = await sRes.json();
+      STATE.auth = sData;
+      if (sData?.authenticated) {
+        const mRes = await fetch(`${API_BASE}/api/wiki/me`, { credentials: 'include' });
+        if (mRes.ok) {
+          const mData = await mRes.json();
+          if (mData?.ok) STATE.me = mData;
+        }
+      }
+    }
+  } catch {
+    STATE.auth = STATE.auth || { ok: false, authenticated: false, user: null };
+  }
+  renderAuthSlot();
+  renderCodexIndexBar();
+  refreshActiveCodexTab();
+}
+
+function fmtRemainMs(ms) {
+  const n = Math.max(0, Number(ms || 0));
+  if (n <= 0) return 'Sẵn sàng';
+  const totalSec = Math.floor(n / 1000);
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  return h > 0 ? `${h}g ${m}p` : `${m} phút`;
+}
+
+function renderMePage() {
+  const noticeEl = document.getElementById('me-auth-notice');
+  const root = document.getElementById('me-root');
+  if (!root) return;
+
+  const qs = new URLSearchParams(location.search);
+  const authErr = qs.get('auth_error');
+  if (noticeEl) {
+    if (authErr) {
+      const errMap = {
+        access_denied: 'Bạn đã hủy cấp quyền đăng nhập Discord.',
+        invalid_state: 'Phiên xác thực OAuth đã hết hạn hoặc không hợp lệ. Vui lòng thử lại.',
+        not_configured: 'Cổng Discord OAuth2 đang chờ nạp khóa xác thực Worker Secrets trên Cloudflare.',
+        oauth_not_configured: 'Cổng Discord OAuth2 đang chờ nạp khóa xác thực Worker Secrets trên Cloudflare.',
+        token_exchange_failed: 'Không thể trao đổi mã đăng nhập Discord. Vui lòng thử lại sau.',
+      };
+      noticeEl.innerHTML = `<div class="me-auth-notice"><strong>Thông báo đăng nhập Discord (${esc(authErr)}):</strong> ${esc(errMap[authErr] || 'Không thể hoàn tất đăng nhập Discord.')}</div>`;
+    } else {
+      noticeEl.innerHTML = '';
+    }
+  }
+
+  const loginUrl = `${API_BASE}/api/auth/discord/login?return_to=${encodeURIComponent(location.href)}`;
+  if (!STATE.auth?.authenticated || !STATE.me?.ok) {
+    root.innerHTML = `
+      <section class="me-login-card">
+        <span class="me-readonly-badge">Chế Độ Chỉ Đọc (Read-Only)</span>
+        <h2 style="margin:4px 0;font-family:var(--font-display)">Đăng Nhập Discord Để Mở Tiên Phủ Cá Nhân</h2>
+        <p class="portal-muted">Theo dõi đồng bộ toàn bộ Nông Trại 8 ô, Lò Luyện Đan, Chuyến Thám Hiểm, Phố Thương Mại /quanli, Bộ Trang Bị 1/2/3, % Index Codex và Cố Vấn Tháp Thí Luyện. Mọi thao tác tiêu hao Linh Thạch vẫn thực hiện trực tiếp qua lệnh slash trên Discord.</p>
+        <a class="btn-primary" href="${esc(loginUrl)}">Đăng nhập bằng Discord</a>
+      </section>
+    `;
+    return;
+  }
+
+  const me = STATE.me;
+  const p = me.profile || {};
+  const dc = me.discord || STATE.auth.user || {};
+  const alerts = me.alerts || [];
+  const activePet = p.active_pet;
+  const tabs = [
+    { key: 'farm', label: 'Nông Trại' },
+    { key: 'explorer', label: 'Thám Hiểm' },
+    { key: 'alchemy', label: 'Luyện Đan' },
+    { key: 'quanli', label: 'Phố /quanli' },
+    { key: 'inventory', label: 'Túi Đồ & Bộ' },
+    { key: 'codex', label: '% Index Codex' },
+    { key: 'tower', label: 'Cố Vấn Tháp' },
+  ];
+
+  const renderTabBody = () => {
+    const t = STATE.meTab;
+    if (t === 'farm') {
+      const farm = me.farm || {};
+      const plots = farm.plots || [];
+      const stClass = (st) => {
+        if (st === 'ready' || st === 'mature') return 'me-st-ready';
+        if (st === 'wilted') return 'me-st-danger';
+        if (st === 'needs_care') return 'me-st-warn';
+        return 'me-st-muted';
+      };
+      return `
+        <article class="portal-card">
+          <div class="portal-card-head">
+            <h3>Trạng Thái Nông Trại (/farm)</h3>
+            <span class="portal-badge">${farm.auto_farm_active ? 'Auto-Farm Đang Bật' : 'Chế Độ Thủ Công'}</span>
+          </div>
+          <p class="portal-muted">Tổng: ${farm.summary?.total_plots || plots.length} ô &bull; Sẵn sàng thu: ${farm.summary?.ready || 0} &bull; Cần chăm sóc: ${farm.summary?.needs_care || 0} &bull; Héo: ${farm.summary?.wilted || 0} &bull; Trống: ${farm.summary?.empty || 0}</p>
+          <div class="me-grid-plots">
+            ${plots.map((pl) => `
+              <div class="portal-step">
+                <div class="portal-card-head"><strong>Ô #${pl.slot_index} (${esc(pl.plot_label || pl.plot_type || 'Đất')})</strong><span class="me-status-tag ${stClass(pl.computed_status)}">${esc(pl.computed_status)}</span></div>
+                <p style="margin:6px 0 3px"><strong>${esc(pl.seed_name || 'Ô trống')}</strong></p>
+                <p class="portal-muted">${esc(pl.summary || (pl.needs_care ? 'Cần tưới/chăm sóc' : 'Đang sinh trưởng'))}</p>
+              </div>`).join('')}
+          </div>
+        </article>`;
+    }
+    if (t === 'explorer') {
+      const exp = me.explorer || {};
+      const list = exp.active_expeditions || [];
+      return `
+        <article class="portal-card">
+          <div class="portal-card-head"><h3>Thám Hiểm Địa Danh (/explorer)</h3><span class="portal-badge">${list.length} chuyến đang chạy</span></div>
+          ${list.length ? `<div class="portal-grid">
+            ${list.map((ex) => `
+              <div class="portal-step">
+                <div class="portal-card-head"><strong>${esc(ex.map_name || ex.map_id)}</strong><span class="me-status-tag ${ex.completed ? 'me-st-ready' : 'me-st-warn'}">${ex.completed ? 'Hoàn thành' : `${ex.progress_pct || 0}%`}</span></div>
+                <p class="portal-muted">Linh Thú: ${esc(ex.pet_type || 'Pet')} &bull; Thời lượng: ${ex.duration_hours || 0}h &bull; Còn: ${esc(fmtRemainMs(ex.remaining_ms))}</p>
+                <div class="codex-progress-track" style="margin-top:6px"><div class="codex-progress-fill" style="width:${Math.min(100, Number(ex.progress_pct || 0))}%"></div></div>
+              </div>`).join('')}
+          </div>` : '<p class="portal-muted">Hiện chưa có Linh Thú nào đang đi /explorer.</p>'}
+        </article>`;
+    }
+    if (t === 'alchemy') {
+      const alc = me.alchemy || {};
+      const furnaces = alc.furnaces || [];
+      return `
+        <article class="portal-card">
+          <div class="portal-card-head"><h3>Lò Luyện Đan (/luyendan)</h3><span class="portal-badge">Lò Lv.${alc.furnace_level || 1} &bull; ${alc.slot2_unlocked ? 'Đã mở Lò 2' : '1 Lò'}</span></div>
+          <p class="portal-muted">Hôm nay đã luyện: <strong>${alc.batches_today || 0}</strong> mẻ &bull; Tổng hoàn tất: <strong>${alc.total_batches_completed || 0}</strong></p>
+          <div class="portal-grid">
+            ${furnaces.map((fn) => `
+              <div class="portal-step">
+                <div class="portal-card-head"><strong>Lò #${fn.slot_index}</strong><span class="me-status-tag ${fn.nearing_explode ? 'me-st-danger' : fn.computed_status === 'ready' ? 'me-st-ready' : 'me-st-muted'}">${fn.nearing_explode ? '[Sắp Nổ]' : esc(fn.computed_status)}</span></div>
+                <p style="margin:6px 0 3px"><strong>${esc(fn.recipe_name || 'Lò trống')}</strong></p>
+                <p class="portal-muted">Hoàn thành trong: ${esc(fmtRemainMs(fn.ms_to_ready))}${fn.ms_to_explode != null ? ` &bull; Nổ lò sau: ${esc(fmtRemainMs(fn.ms_to_explode))}` : ''}</p>
+              </div>`).join('') || '<p class="portal-muted">Chưa có dữ liệu lò luyện đan.</p>'}
+          </div>
+        </article>`;
+    }
+    if (t === 'quanli') {
+      const ql = me.quanli || {};
+      const shops = ql.shops || [];
+      const gb = ql.guestbook_summary || {};
+      const gbMet = gb.unique_count ?? gb.unique_met ?? 0;
+      const gbTotal = gb.total_guestbook_slots ?? gb.total ?? 32;
+      return `
+        <article class="portal-card">
+          <div class="portal-card-head">
+            <h3>Phố Thương Mại (/quanli)</h3>
+            <span class="portal-badge">${ql.vacation_mode ? 'Đang Nghỉ Phép (Đóng Băng Hao Mòn)' : 'Đang Kinh Doanh'}</span>
+          </div>
+          <p class="portal-muted">Điểm Thương Hội: <strong>${fmtNum(ql.merchant_score || 0)}</strong> &bull; Ví Bé: <strong>${fmtNum(ql.pet_wallet_lt || 0)} LT</strong> (Ân hạn 10p: <strong>${fmtNum(ql.grace_free_lt || 0)} LT</strong>) &bull; Sổ Khách Quý: <strong>${gbMet}/${gbTotal}</strong>${gb.permanent_rep_bonus_pct ? ` (+${gb.permanent_rep_bonus_pct}% Rep)` : ''}</p>
+          <div class="portal-grid">
+            ${shops.map((sh) => `
+              <div class="portal-step">
+                <div class="portal-card-head"><strong>Ô #${sh.slot_index}: ${esc(sh.shop_name)}</strong><span class="portal-badge">${esc(sh.rank_name || '')}</span></div>
+                <p class="portal-muted">Cấp E${sh.eff_level}/R${sh.rep_level}/C${sh.cap_level} &bull; Độ bền: <strong>${Math.round(sh.condition_pct ?? 100)}%</strong></p>
+                <p class="portal-muted">Chờ thu: <strong>${fmtNum(sh.projected_stored_lt || 0)} LT</strong> (${sh.cap_fill_pct || 0}% / ${sh.cap_hours || 8}h)${sh.supply_active ? ` &bull; Tiếp tế Gói ${sh.supply_tier}` : ''}</p>
+                ${(sh.staff || []).length ? `<p class="portal-muted">Nhân viên: ${esc(sh.staff.map((st) => st.pet_name || st.pet_type).join(', '))}</p>` : ''}
+                ${(sh.recent_visits || []).length ? `<p class="portal-muted">Khách gần đây: ${sh.recent_visits.length} lượt</p>` : ''}
+              </div>`).join('') || '<p class="portal-muted">Bạn chưa mở ô quán nào trong /quanli.</p>'}
+          </div>
+        </article>`;
+    }
+    if (t === 'inventory') {
+      const loadouts = Array.isArray(p.loadouts) ? p.loadouts : [];
+      const activeSlot = Number(p.active_loadout_slot || 1);
+      const curLoadout = loadouts.find((l) => Number(l.slot_index) === activeSlot) || loadouts[0] || {};
+      const inv = p.inventory_summary || {};
+      const invEntries = Object.entries(inv).filter(([, qty]) => Number(qty) > 0);
+      return `
+        <article class="portal-card">
+          <div class="portal-card-head"><h3>Túi Đồ &amp; Bộ Trang Bị 1 / 2 / 3</h3><span class="portal-badge">Đang dùng Bộ ${activeSlot}</span></div>
+          <p class="portal-muted">Linh Thú xuất trận: <strong>${esc(activePet?.pet_name || activePet?.pet_type || 'Chưa chọn')}</strong>${activePet ? ` (Lv.${activePet.level}, ${activePet.star || 1} Sao, Thiện cảm Bậc ${activePet.affection_tier || 0})` : ''} &bull; Linh Quả: <strong>${fmtNum(p.farm_essence || 0)}</strong> &bull; Tinh Thạch Đỏ Vàng: <strong>${fmtNum(p.red_gold_crystals || 0)}</strong></p>
+          <div class="portal-grid">
+            <div class="portal-step"><strong>Vũ Khí (Bộ ${activeSlot})</strong><p>${esc(curLoadout.weapon_id || 'Chưa trang bị')}</p></div>
+            <div class="portal-step"><strong>Bảo Ngọc (Bộ ${activeSlot})</strong><p>${esc(curLoadout.gem_id || 'Chưa trang bị')}</p></div>
+            <div class="portal-step"><strong>Linh Hồn (Bộ ${activeSlot})</strong><p>${esc(curLoadout.soul_id || 'Chưa trang bị')}</p></div>
+            <div class="portal-step"><strong>Lãnh Địa / Thần Thức / Thần Cảnh</strong><p>${esc([curLoadout.domain_id, curLoadout.sense_id, curLoadout.realm_id].filter(Boolean).join(' • ') || 'Chưa trang bị')}</p></div>
+          </div>
+          ${loadouts.length ? `<div class="portal-tags" style="margin-top:8px">${loadouts.map((ld) => `<span>Bộ ${ld.slot_index}: ${esc([ld.weapon_id, ld.gem_id, ld.soul_id].filter(Boolean).join(' / ') || 'Trống')}</span>`).join('')}</div>` : ''}
+          ${invEntries.length ? `<div class="portal-tags" style="margin-top:8px">${invEntries.slice(0, 18).map(([id, qty]) => `<span>${esc(id)}: x${fmtNum(qty)}</span>`).join('')}</div>` : '<p class="portal-muted" style="margin-top:8px">Chưa ghi nhận vật phẩm tiêu hao trong túi.</p>'}
+        </article>`;
+    }
+    if (t === 'codex') {
+      const stats = me.codex?.index_stats || {};
+      const rows = [
+        { k: 'overall', label: 'Tổng Codex', href: '../' },
+        { k: 'pets', label: 'Linh Thú', href: '../#pets' },
+        { k: 'equipment', label: 'Pháp Bảo', href: '../#equipment' },
+        { k: 'domains', label: 'Lãnh Địa', href: '../#domains' },
+        { k: 'frames', label: 'Khung Viền', href: '../#frames' },
+        { k: 'roles', label: 'Roles Quyền Năng', href: '../#roles' },
+      ];
+      return `
+        <article class="portal-card">
+          <div class="portal-card-head"><h3>% Index Codex Cá Nhân</h3><a class="portal-link" href="../">Mở Codex &amp; Lọc Sở Hữu</a></div>
+          <div class="codex-index-grid">
+            ${rows.map((r) => {
+              const s = stats[r.k] || { owned: 0, total: 0, pct: 0 };
+              return `
+                <a class="codex-index-pill" style="text-decoration:none" href="${esc(r.href)}">
+                  <div class="codex-index-row"><span>${esc(r.label)}</span><strong>${s.owned}/${s.total} (${s.pct}%)</strong></div>
+                  <div class="codex-progress-track"><div class="codex-progress-fill" style="width:${Math.min(100, Number(s.pct || 0))}%"></div></div>
+                </a>`;
+            }).join('')}
+          </div>
+        </article>`;
+    }
+    const advisor = me.tower_advisor || {};
+    const archetypes = advisor.archetypes || [];
+    const fmtPetRec = (x) => (typeof x === 'string' ? x : (x?.pet_name || x?.pet_type || '--'));
+    const fmtItemRec = (x) => (typeof x === 'string' ? x : (x ? `${x.item_name || x.item_id}${x.enchant_grade ? ` [${x.enchant_grade}]` : ''}` : '--'));
+    const fmtDomRec = (x) => (typeof x === 'string' ? x : (x?.name || x?.entity_id || '--'));
+    return `
+      <article class="portal-card">
+        <div class="portal-card-head"><h3>Cố Vấn Tháp Thí Luyện (${esc(advisor.floor_range || 'F501-F1000')})</h3><span class="portal-badge">${archetypes.length} Hệ Boss / Archetype</span></div>
+        <div class="portal-grid">
+          ${archetypes.map((ar) => {
+            const rec = ar.recommended || {};
+            return `
+              <div class="portal-step">
+                <div class="portal-card-head"><strong>${esc(ar.name)}</strong><span class="portal-badge">${esc(ar.threat || 'Chiến Thuật')}</span></div>
+                <p class="portal-muted" style="margin:4px 0">Khắc chế: <strong>${esc((ar.counter_elements || []).join(', '))}</strong>${(ar.avoid_elements || []).length ? ` &bull; Tránh: ${esc(ar.avoid_elements.join(', '))}` : ''}</p>
+                <p style="margin:0 0 8px;font-size:12.5px">${esc(ar.tactic_note || '')}</p>
+                <div class="me-rec-grid">
+                  <div class="me-rec-cell"><span>Linh Thú</span><strong>${esc(fmtPetRec(rec.pet))}</strong></div>
+                  <div class="me-rec-cell"><span>Vũ Khí</span><strong>${esc(fmtItemRec(rec.weapon))}</strong></div>
+                  <div class="me-rec-cell"><span>Bảo Ngọc</span><strong>${esc(fmtItemRec(rec.gem))}</strong></div>
+                  <div class="me-rec-cell"><span>Linh Hồn</span><strong>${esc(fmtItemRec(rec.soul))}</strong></div>
+                  <div class="me-rec-cell"><span>Lãnh Địa</span><strong>${esc(fmtDomRec(rec.domain))}</strong></div>
+                  <div class="me-rec-cell"><span>Thần Thức / Cảnh</span><strong>${esc([fmtDomRec(rec.sense), fmtDomRec(rec.realm)].filter((v) => v && v !== '--').join(' / ') || '--')}</strong></div>
+                </div>
+              </div>`;
+          }).join('')}
+        </div>
+      </article>`;
+  };
+
+  const displayName = dc.global_name || dc.display_name || dc.username || p.username || 'Tu Sĩ';
+  root.innerHTML = `
+    <section class="me-profile-card">
+      <div class="me-profile-id">
+        <img class="me-avatar-lg" src="${esc(getDiscordAvatarUrl(dc))}" alt="${esc(displayName)}">
+        <div>
+          <span class="me-readonly-badge">Chỉ Đọc &bull; Đồng Bộ Discord</span>
+          <h2 style="margin:6px 0 2px;font-family:var(--font-display)">${esc(displayName)}</h2>
+          <p class="portal-muted">Bộ ${p.active_loadout_slot || 1} &bull; Tháp Đơn: Tầng ${fmtNum(p.tower_floor || 0)} &bull; Lực Chiến: ${fmtNum(p.power_score || 0)}</p>
+        </div>
+      </div>
+      <div class="me-profile-stats">
+        <div class="me-stat-box"><span>Cấp Độ &amp; EXP</span><strong>Lv.${p.level || 1} (${fmtNum(p.exp || 0)})</strong></div>
+        <div class="me-stat-box"><span>Linh Thạch</span><strong>${fmtNum(p.linh_thach || 0)} LT</strong></div>
+        <div class="me-stat-box"><span>Điểm Codex</span><strong>${me.codex?.index_stats?.overall?.pct || 0}%</strong></div>
+      </div>
+    </section>
+
+    ${alerts.length ? `<section class="me-alerts-row">${alerts.map((al) => `<div class="me-alert-pill sev-${esc(al.level || al.severity || 'warn')}"><strong>${esc(al.title || al.system || 'Nhắc nhở')}:</strong> ${esc(al.detail || al.message || '')}</div>`).join('')}</section>` : ''}
+
+    <div class="me-tab-bar" role="tablist" aria-label="Bảng điều khiển Tiên Phủ">
+      ${tabs.map((tb) => `<button type="button" class="me-tab-btn ${STATE.meTab === tb.key ? 'active' : ''}" data-me-tab="${esc(tb.key)}">${esc(tb.label)}</button>`).join('')}
+    </div>
+
+    <div id="me-tab-panel">${renderTabBody()}</div>
+  `;
+
+  root.querySelectorAll('[data-me-tab]').forEach((btn) => {
+    btn.onclick = () => {
+      STATE.meTab = btn.dataset.meTab;
+      renderMePage();
+    };
+  });
 }
 
 /* ---------- Hash Routing & Event Wiring ---------- */
@@ -1804,7 +2519,7 @@ function handleHashRoute() {
     openModal('domain', params.get('domain'), 'base');
     return;
   }
-  if (['pets', 'equipment', 'domains', 'compare'].includes(h)) {
+  if (['pets', 'equipment', 'domains', 'compare', 'roles', 'frames'].includes(h)) {
     setTab(h, false);
   }
 }
@@ -1813,11 +2528,24 @@ async function boot() {
   initCursorLightTrail();
   await ensureIcons();
 
-  if (document.getElementById('quanli-app')) {
+  const portalPage = document.body?.dataset?.portalPage || '';
+  if (portalPage === 'me') {
+    await initWikiAuth();
+    renderMePage();
+    return;
+  }
+  if (portalPage === 'quanli' || document.getElementById('quanli-app')) {
+    initWikiAuth();
     await ensureQuanli();
     renderQuanli();
     return;
   }
+  if (portalPage) {
+    initWikiAuth();
+    return;
+  }
+
+  initWikiAuth();
 
   // Wire Main Wiki events
   document.querySelectorAll('.tab-btn').forEach((b) => {
@@ -1913,11 +2641,9 @@ async function boot() {
 }
 
 async function bootPortalExtras() {
-  const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const page = document.body?.dataset?.portalPage || '';
-  const dataBase = page ? '../data' : './data';
   const loadJson = async (name) => {
-    const res = await fetch(`${dataBase}/${name}`);
+    const res = await fetch(`${dataBase()}${name}${dataVersionQuery()}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.json();
   };
@@ -1934,11 +2660,16 @@ async function bootPortalExtras() {
     const renderRoles = async () => {
       if (!rolesGrid) return;
       const data = await ensureRc();
-      const q = (document.getElementById('roles-q')?.value || '').trim().toLowerCase();
-      const items = (data.roles || []).filter((r) => !q || `${r.name} ${r.discord_perms} ${r.description}`.toLowerCase().includes(q));
+      const q = normText(document.getElementById('roles-q')?.value || '');
+      const items = (data.roles || []).filter((r) => {
+        if (q && !normText(`${r.name} ${r.discord_perms} ${r.description}`).includes(q)) return false;
+        if (!matchesOwnFilter('role', r)) return false;
+        return true;
+      });
       rolesGrid.innerHTML = items.map((r) => `
         <article class="portal-card">
           <div class="portal-card-head"><h3>${esc(r.name)}</h3><span class="portal-badge">${esc(r.rarity_label || r.rarity_key)}</span></div>
+          ${renderOwnBadgeHtml('role', r)}
           <p class="portal-muted">${esc(r.discord_perms)}</p>
           <div class="portal-tags">
             ${r.chat_exp_pct ? `<span>Chat EXP +${r.chat_exp_pct}%</span>` : ''}
@@ -1951,22 +2682,29 @@ async function bootPortalExtras() {
     const renderFrames = async () => {
       if (!framesGrid) return;
       const data = await ensureRc();
-      const q = (document.getElementById('frames-q')?.value || '').trim().toLowerCase();
-      const items = (data.frames || []).filter((f) => !q || `${f.name} ${f.rarity} ${f.description}`.toLowerCase().includes(q));
+      const q = normText(document.getElementById('frames-q')?.value || '');
+      const items = (data.frames || []).filter((f) => {
+        if (q && !normText(`${f.name} ${f.rarity} ${f.description}`).includes(q)) return false;
+        if (!matchesOwnFilter('frame', f)) return false;
+        return true;
+      });
       framesGrid.innerHTML = items.map((f) => `
-        <article class="codex-card">
-          <div class="card-art">${f.image_url ? `<img src="${esc(f.image_url)}" alt="${esc(f.name)}" loading="lazy">` : '<div class="portal-placeholder">Frame</div>'}</div>
-          <div class="card-body">
-            <h3 class="card-title">${esc(f.name)}</h3>
-            <p class="card-sub">${esc(f.rarity)} ${f.price ? `• ${Number(f.price).toLocaleString('vi-VN')} LT` : ''}</p>
-            <p class="portal-muted">${esc(f.description)}</p>
-          </div>
+        <article class="card">
+          <div class="card-stage">${f.image_url ? `<img class="card-art" src="${esc(f.image_url)}" alt="${esc(f.name)}" loading="lazy">` : '<div class="portal-placeholder">Frame</div>'}</div>
+          <h3 class="card-title">${esc(f.name)}</h3>
+          <div class="card-sub">${esc(f.rarity)} ${f.price ? `&bull; ${fmtNum(f.price)} LT` : ''}</div>
+          ${renderOwnBadgeHtml('frame', f)}
+          <p class="portal-muted">${esc(f.description)}</p>
         </article>`).join('') || '<p class="portal-muted">Không tìm thấy Khung phù hợp.</p>';
     };
+    STATE.portalRefreshers.roles = renderRoles;
+    STATE.portalRefreshers.frames = renderFrames;
     document.querySelectorAll('.tab-btn[data-tab="roles"]').forEach((b) => b.addEventListener('click', renderRoles));
     document.querySelectorAll('.tab-btn[data-tab="frames"]').forEach((b) => b.addEventListener('click', renderFrames));
     document.getElementById('roles-q')?.addEventListener('input', renderRoles);
     document.getElementById('frames-q')?.addEventListener('input', renderFrames);
+    if (STATE.tab === 'roles') renderRoles();
+    if (STATE.tab === 'frames') renderFrames();
   }
 
   if (page === 'guides') {
@@ -1979,17 +2717,24 @@ async function bootPortalExtras() {
           <p>${esc(c.summary)}</p>
           ${c.image_url ? `<img class="portal-guide-img" src="${esc(c.image_url)}" alt="${esc(c.title)}" loading="lazy">` : ''}
           ${(c.steps || []).length ? `<div class="portal-steps">${c.steps.map((s) => `<div class="portal-step"><strong>${esc(s.label)}</strong><p>${esc(s.detail)}</p></div>`).join('')}</div>` : ''}
-          ${(c.maps || []).length ? `<div class="portal-grid">${c.maps.map((m) => `<div class="portal-mini-card">${m.image_url ? `<img src="${esc(m.image_url)}" alt="${esc(m.name)}" loading="lazy">` : ''}<strong>${esc(m.name)}</strong><span>Lv.${m.min_level}+ • ${m.duration_hours}h</span></div>`).join('')}</div>` : ''}
+          ${(c.maps || []).length ? `<div class="portal-grid">${c.maps.map((m) => `<div class="portal-mini-card">${m.image_url ? `<img src="${esc(m.image_url)}" alt="${esc(m.name)}" loading="lazy">` : ''}<strong>${esc(m.name)}</strong><span>Lv.${m.min_level}+ &bull; ${m.duration_hours}h</span></div>`).join('')}</div>` : ''}
         </article>`).join('');
     }
     const clRoot = document.getElementById('changelogs-root');
     if (clRoot) {
-      clRoot.innerHTML = (changelogs.items || []).map((cl) => `
-        <article class="portal-card">
-          <div class="portal-card-head"><h3>v${esc(cl.version)} — ${esc(cl.title)}</h3><span class="portal-badge">${esc(cl.released_at)}</span></div>
-          <p>${esc(cl.summary)}</p>
-          ${cl.ack_reward_summary ? `<p class="portal-tags"><span>Quà /updates: ${esc(cl.ack_reward_summary)}</span></p>` : ''}
-        </article>`).join('');
+      clRoot.innerHTML = (changelogs.items || []).map((cl, idx) => `
+        <details class="portal-card cl-item" ${idx === 0 ? 'open' : ''}>
+          <summary class="cl-summary-toggle">
+            <div class="portal-card-head"><h3>v${esc(cl.version)} &mdash; ${esc(cl.title)}</h3><span class="portal-badge">${esc(cl.released_at)}</span></div>
+            <p class="portal-muted">${esc(cl.summary)}</p>
+          </summary>
+          ${cl.ack_reward_summary ? `<div class="cl-ack">Quà /updates: ${esc(cl.ack_reward_summary)}</div>` : ''}
+          ${(cl.sections || []).length ? `<div class="cl-sections">${cl.sections.map((sec) => `
+            <div class="cl-sec">
+              <h4>${esc(sec.heading)}</h4>
+              <ul class="cl-bullets">${(sec.bullets || []).map((b) => `<li>${esc(b)}</li>`).join('')}</ul>
+            </div>`).join('')}</div>` : ''}
+        </details>`).join('');
     }
   } else if (page === 'glossary') {
     const glossary = await loadJson('glossary.json');
@@ -1998,15 +2743,15 @@ async function bootPortalExtras() {
       elRoot.innerHTML = (glossary.elements || []).map((e) => `
         <article class="portal-card">
           <div class="portal-card-head"><h3>${esc(e.name)}</h3><span class="portal-badge">${esc(e.group)}</span></div>
-          <p><strong>Khắc chế:</strong> ${esc(e.beats)} • <strong>Yếu trước:</strong> ${esc(e.weak_to)}</p>
+          <p><strong>Khắc chế:</strong> ${esc(e.beats)} &bull; <strong>Yếu trước:</strong> ${esc(e.weak_to)}</p>
           <p class="portal-muted">${esc(e.note)}</p>
         </article>`).join('');
     }
     const gRoot = document.getElementById('glossary-root');
     const renderTerms = () => {
       if (!gRoot) return;
-      const q = (document.getElementById('glossary-search')?.value || '').trim().toLowerCase();
-      const list = (glossary.terms || []).filter((t) => !q || `${t.title} ${t.category} ${t.summary}`.toLowerCase().includes(q));
+      const q = normText(document.getElementById('glossary-search')?.value || '');
+      const list = (glossary.terms || []).filter((t) => !q || normText(`${t.title} ${t.category} ${t.summary}`).includes(q));
       gRoot.innerHTML = list.map((t) => `
         <article class="portal-card" id="${esc(t.id)}">
           <div class="portal-card-head"><h3>${esc(t.title)}</h3><span class="portal-badge">${esc(t.category)}</span></div>
@@ -2018,6 +2763,8 @@ async function bootPortalExtras() {
   } else if (page === 'commands') {
     const cmdData = await loadJson('commands.json');
     const cmds = cmdData.commands || [];
+    STATE.commands = cmds;
+    const cmdById = Object.fromEntries(cmds.map((c) => [c.id, c]));
     const sel = document.getElementById('commands-group');
     if (sel) {
       const groups = [...new Set(cmds.map((c) => c.group))];
@@ -2028,30 +2775,203 @@ async function bootPortalExtras() {
         sel.appendChild(opt);
       });
     }
+
+    const modalEl = document.getElementById('cmd-modal');
+    const closeCmdModal = (clearHash = true) => {
+      STATE.cmdModal.open = false;
+      STATE.cmdModal.id = null;
+      modalEl?.classList.add('hidden');
+      if (clearHash && location.hash.startsWith('#cmd=')) {
+        history.replaceState(null, '', location.pathname + location.search);
+      }
+    };
+
+    const openCmdModal = (cmdId, pushHash = true) => {
+      const c = cmdById[cmdId];
+      if (!c || !modalEl) return;
+      STATE.cmdModal.open = true;
+      STATE.cmdModal.id = c.id;
+      if (pushHash) {
+        history.replaceState(null, '', `#cmd=${encodeURIComponent(c.id)}`);
+      }
+      document.getElementById('cmd-modal-group').textContent = c.group || '';
+      document.getElementById('cmd-modal-title').textContent = c.name || '';
+      document.getElementById('cmd-modal-usage').textContent = c.usage || c.name || '';
+
+      const kpi = c.kpi || {};
+      const params = c.params || [];
+      const comps = c.components || [];
+      const ms = c.modals_storage || {};
+      const modalInputs = ms.modal_inputs || [];
+      const dbTables = ms.db_tables || [];
+      const pitfalls = c.pitfalls || [];
+      const related = (c.related || []).map((rid) => cmdById[rid]).filter(Boolean);
+
+      document.getElementById('cmd-modal-body').innerHTML = `
+        <p class="cmd-desc-lead">${esc(c.description)}</p>
+
+        <section class="cmd-block">
+          <h3 class="cmd-block-title">1. Tóm Tắt Thông Số (KPI)</h3>
+          <div class="cmd-kpi-grid">
+            <div class="cmd-kpi-cell"><span>Thời Gian Hồi (Cooldown)</span><strong>${esc(kpi.cooldown || 'Tức thì')}</strong></div>
+            <div class="cmd-kpi-cell"><span>Giới Hạn / Ngày</span><strong>${esc(kpi.daily_limit || 'Không giới hạn')}</strong></div>
+            <div class="cmd-kpi-cell"><span>Chi Phí / Thuế</span><strong>${esc(kpi.cost_tax || 'Miễn phí')}</strong></div>
+            <div class="cmd-kpi-cell"><span>Yêu Cầu Mở Khóa</span><strong>${esc(kpi.requirement || 'Mọi Tu Sĩ')}</strong></div>
+          </div>
+        </section>
+
+        <section class="cmd-block">
+          <h3 class="cmd-block-title">2. Tham Số Đầu Vào (${params.length})</h3>
+          ${params.length ? `
+            <div class="cmd-table-wrap">
+              <table class="cmd-table">
+                <thead><tr><th>Tên</th><th>Kiểu</th><th>Bắt Buộc</th><th>Mô Tả</th></tr></thead>
+                <tbody>
+                  ${params.map((pm) => `
+                    <tr>
+                      <td><code>${esc(pm.name)}</code></td>
+                      <td>${esc(pm.type)}</td>
+                      <td>${pm.required ? '<span class="cmd-req-yes">Bắt buộc</span>' : '<span class="cmd-req-no">Tùy chọn</span>'}</td>
+                      <td>${esc(pm.desc)}</td>
+                    </tr>`).join('')}
+                </tbody>
+              </table>
+            </div>` : '<p class="portal-muted">Lệnh mở giao diện tương tác trực tiếp (0 tham số slash).</p>'}
+        </section>
+
+        <section class="cmd-block">
+          <h3 class="cmd-block-title">3. Nút Bấm &amp; Menu Discord (${comps.length})</h3>
+          ${comps.length ? `<div class="dc-pills-list">
+            ${comps.map((cp) => `
+              <div class="dc-comp-row">
+                <div class="dc-comp-left">
+                  <span class="dc-pill dc-pill-${esc(cp.style || 'secondary')}">${esc(cp.label)}</span>
+                  ${cp.permission ? `<span class="dc-perm-tag">${esc(cp.permission)}</span>` : ''}
+                </div>
+                <div class="dc-comp-desc">${esc(cp.desc)}</div>
+              </div>`).join('')}
+          </div>` : '<p class="portal-muted">Phản hồi Embed trực tiếp, không có nút điều khiển phụ.</p>'}
+        </section>
+
+        <section class="cmd-block">
+          <h3 class="cmd-block-title">4. Hộp Thoại Nhập Liệu &amp; Bảng Lưu Trữ</h3>
+          ${modalInputs.length ? `<div class="cmd-table-wrap">
+            <table class="cmd-table">
+              <thead><tr><th>Trường Modal</th><th>Định Dạng</th><th>Mô Tả</th></tr></thead>
+              <tbody>${modalInputs.map((mi) => `<tr><td><strong>${esc(mi.field)}</strong></td><td><code>${esc(mi.format)}</code></td><td>${esc(mi.desc)}</td></tr>`).join('')}</tbody>
+            </table>
+          </div>` : '<p class="portal-muted">Không mở Modal nhập text phụ.</p>'}
+          <div class="cmd-storage-tags">
+            ${dbTables.map((tb) => `<span class="cmd-db-tag">DB: ${esc(tb)}</span>`).join('')}
+            ${ms.ram_cache ? `<span class="cmd-db-tag">Cache: ${esc(ms.ram_cache)}</span>` : ''}
+          </div>
+        </section>
+
+        <section class="cmd-block">
+          <h3 class="cmd-block-title">5. Lưu Ý &amp; Lỗi Thường Gặp</h3>
+          <ul class="cmd-pitfalls">
+            ${pitfalls.map((pf) => `<li>${esc(pf)}</li>`).join('') || '<li>Tuân thủ đúng cooldown lệnh trước khi gọi lại.</li>'}
+          </ul>
+        </section>
+
+        <section class="cmd-block">
+          <h3 class="cmd-block-title">6. Lệnh Liên Quan &amp; Cẩm Nang</h3>
+          <div class="cmd-related-row">
+            ${related.map((rc) => `<button type="button" class="cmd-rel-chip" data-jump-cmd="${esc(rc.id)}">${esc(rc.name)}</button>`).join('')}
+            ${c.guide ? `<a class="portal-link" href="..${esc(c.guide)}">Mở Cẩm Nang Chi Tiết</a>` : ''}
+          </div>
+        </section>
+      `;
+
+      document.getElementById('cmd-modal-body').querySelectorAll('[data-jump-cmd]').forEach((chip) => {
+        chip.onclick = () => openCmdModal(chip.dataset.jumpCmd, true);
+      });
+      modalEl.classList.remove('hidden');
+    };
+
+    const stepCmdModal = (delta) => {
+      const list = STATE.filteredCmds.length ? STATE.filteredCmds : STATE.commands;
+      if (!list.length) return;
+      const curIdx = list.findIndex((x) => x.id === STATE.cmdModal.id);
+      const nextIdx = curIdx < 0 ? 0 : (curIdx + delta + list.length) % list.length;
+      openCmdModal(list[nextIdx].id, true);
+    };
+
+    document.getElementById('cmd-prev-btn')?.addEventListener('click', () => stepCmdModal(-1));
+    document.getElementById('cmd-next-btn')?.addEventListener('click', () => stepCmdModal(1));
+    document.getElementById('cmd-close-btn')?.addEventListener('click', () => closeCmdModal(true));
+    document.getElementById('cmd-copy-btn')?.addEventListener('click', () => {
+      const c = cmdById[STATE.cmdModal.id];
+      navigator.clipboard?.writeText(c?.usage || c?.name || '');
+      showToast('Đã sao chép cú pháp lệnh!');
+    });
+    document.getElementById('cmd-share-btn')?.addEventListener('click', () => {
+      navigator.clipboard?.writeText(location.href);
+      showToast('Đã sao chép liên kết #cmd!');
+    });
+    modalEl?.addEventListener('click', (ev) => {
+      if (ev.target === modalEl) closeCmdModal(true);
+    });
+    document.addEventListener('keydown', (ev) => {
+      if (!STATE.cmdModal.open) return;
+      if (ev.key === 'Escape') closeCmdModal(true);
+      else if (ev.key === 'ArrowLeft') stepCmdModal(-1);
+      else if (ev.key === 'ArrowRight') stepCmdModal(1);
+    });
+
     const cRoot = document.getElementById('commands-root');
+    const summaryEl = document.getElementById('commands-summary');
     const renderCmds = () => {
       if (!cRoot) return;
-      const q = (document.getElementById('commands-search')?.value || '').trim().toLowerCase();
+      const q = normText(document.getElementById('commands-search')?.value || '');
       const g = sel?.value || '';
-      const list = cmds.filter((c) => (!g || c.group === g) && (!q || `${c.name} ${c.usage} ${c.description}`.toLowerCase().includes(q)));
+      const list = cmds.filter((c) => (!g || c.group === g) && (!q || normText(`${c.name} ${c.usage} ${c.description} ${c.group}`).includes(q)));
+      STATE.filteredCmds = list;
+      if (summaryEl) {
+        summaryEl.innerHTML = `<span>Hiển thị <strong>${list.length}</strong> / <strong>${cmds.length}</strong> lệnh Discord (nhấn thẻ để mở chi tiết 6 khối)</span>`;
+      }
       cRoot.innerHTML = list.map((c) => `
-        <article class="portal-card">
+        <article class="portal-card cmd-card" data-cmd-id="${esc(c.id)}" tabindex="0" role="button" aria-label="Xem chi tiết lệnh ${esc(c.name)}">
           <div class="portal-card-head"><h3><code>${esc(c.name)}</code></h3><span class="portal-badge">${esc(c.group)}</span></div>
           <p class="portal-code-row"><code>${esc(c.usage)}</code> <button type="button" class="btn-ghost btn-sm portal-copy-btn" data-copy="${esc(c.usage)}">Sao chép</button></p>
           <p>${esc(c.description)}</p>
-          <a class="portal-link" href="..${esc(c.guide)}">Xem hướng dẫn chi tiết</a>
+          <div class="cmd-card-foot">
+            <span class="cmd-card-hint">Xem chi tiết 6 khối (${(c.params || []).length} tham số &bull; ${(c.components || []).length} nút)</span>
+            ${c.guide ? `<a class="portal-link" href="..${esc(c.guide)}">Cẩm nang</a>` : ''}
+          </div>
         </article>`).join('') || '<p class="portal-muted">Không tìm thấy lệnh phù hợp.</p>';
+
       cRoot.querySelectorAll('.portal-copy-btn').forEach((btn) => {
-        btn.addEventListener('click', () => {
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
           navigator.clipboard?.writeText(btn.dataset.copy || '');
           btn.textContent = 'Đã chép';
           setTimeout(() => { btn.textContent = 'Sao chép'; }, 1200);
         });
       });
+      cRoot.querySelectorAll('.portal-link').forEach((a) => {
+        a.addEventListener('click', (ev) => ev.stopPropagation());
+      });
+      cRoot.querySelectorAll('.cmd-card').forEach((card) => {
+        card.addEventListener('click', () => openCmdModal(card.dataset.cmdId, true));
+        card.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault();
+            openCmdModal(card.dataset.cmdId, true);
+          }
+        });
+      });
     };
+
+    const syncHashCmd = () => {
+      const m = location.hash.match(/^#cmd=([a-zA-Z0-9_-]+)$/);
+      if (m && cmdById[m[1]]) openCmdModal(m[1], false);
+    };
+    window.addEventListener('hashchange', syncHashCmd);
     document.getElementById('commands-search')?.addEventListener('input', renderCmds);
     sel?.addEventListener('change', renderCmds);
     renderCmds();
+    syncHashCmd();
   }
 }
 
