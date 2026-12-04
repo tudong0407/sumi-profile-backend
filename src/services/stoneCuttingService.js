@@ -12,7 +12,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { supabase } from '../config/supabase.js';
-import { withGlobalUserLock } from '../utils/userMutex.js';
+import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
+import { adjustUserLinhThachAtomic } from '../utils/atomicLedger.js';
+import { invalidateInventoryCache } from './inventoryService.js';
 import {
   PET_CATALOG,
   EQUIPMENT_CATALOG,
@@ -370,30 +372,44 @@ export async function rerollStoneStall(userId, rawTier = 'common', options = {})
   const rng = typeof options.rng === 'function' ? options.rng : Math.random;
 
   return withStoneLock(cleanId, async () => {
+    let deductedReroll = false;
     if (supabase) {
-      const { user } = await ensureUserInitialized(cleanId, {
+      await ensureUserInitialized(cleanId, {
         username: pickCleanDisplayValue(options.username, options.fallbackUsername),
         avatarUrl: pickCleanDisplayValue(options.avatarUrl),
       });
-      const bal = Number(user?.linh_thach || 0);
-      if (bal < tier.reroll_cost) {
-        const msg = `Cần **${tier.reroll_cost} LT** để đổi lô đá mới (Số dư: **${bal.toLocaleString('vi-VN')} LT**).`;
+      const ltRes = await adjustUserLinhThachAtomic(cleanId, -tier.reroll_cost, { client: supabase });
+      if (!ltRes.ok) {
+        if (ltRes.error === 'INSUFFICIENT_LT') {
+          const bal = Number(ltRes.newBalance ?? 0);
+          const msg = `Cần **${tier.reroll_cost} LT** để đổi lô đá mới (Số dư: **${bal.toLocaleString('vi-VN')} LT**).`;
+          return {
+            success: false,
+            status: 200,
+            error: 'INSUFFICIENT_FUNDS',
+            title: `${em('su_linhthach')} KHÔNG ĐỦ LINH THẠCH`,
+            description: msg,
+            image_url: '',
+            message: msg,
+          };
+        }
         return {
           success: false,
-          status: 200,
-          error: 'INSUFFICIENT_FUNDS',
-          title: `${em('su_linhthach')} KHÔNG ĐỦ LINH THẠCH`,
-          description: msg,
-          image_url: '',
-          message: msg,
+          status: 500,
+          error: ltRes.error || 'LT_DEDUCT_FAILED',
+          message: 'Không thể trừ Linh Thạch để đổi lô đá mới.',
         };
       }
-      await supabase
-        .from('users')
-        .update({ linh_thach: bal - tier.reroll_cost, updated_at: new Date().toISOString() })
-        .eq('user_id', cleanId);
+      deductedReroll = true;
     }
-    await loadOrCreateStall(cleanId, tierKey, rng, true);
+    try {
+      await loadOrCreateStall(cleanId, tierKey, rng, true);
+    } catch (err) {
+      if (deductedReroll && supabase) {
+        await adjustUserLinhThachAtomic(cleanId, tier.reroll_cost, { client: supabase }).catch(() => {});
+      }
+      throw err;
+    }
     return null;
   }).then(async (errRes) => {
     if (errRes) return errRes;
@@ -445,97 +461,119 @@ export async function cutStallStone(userId, rawTier = 'common', slotIndex = 1, o
 
   const tierKey = STONE_TIER_BY_KEY[String(rawTier || 'common').trim().toLowerCase()] ? String(rawTier).trim().toLowerCase() : 'common';
   const tier = getEffectiveStoneTier(tierKey);
-  const slot = Math.min(3, Math.max(1, Math.floor(Number(slotIndex) || 1)));
+  const slot = slotIndex === undefined ? 1 : parsePositiveSafeInt(slotIndex, { min: 1, max: 3 });
+  if (slot === null) {
+    return { success: false, status: 400, error: 'INVALID_SLOT', message: 'Vị trí viên đá phải là số nguyên từ 1 đến 3.' };
+  }
   const rng = typeof options.rng === 'function' ? options.rng : Math.random;
 
   return withStoneLock(cleanId, async () => {
     let balance = 10000;
+    let deductedCut = false;
     if (supabase) {
       const { user } = await ensureUserInitialized(cleanId, {
         username: pickCleanDisplayValue(options.username, options.fallbackUsername),
         avatarUrl: pickCleanDisplayValue(options.avatarUrl),
       });
       if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ.' };
-      balance = Number(user.linh_thach || 0);
-      if (balance < tier.price) {
-        const msg = `Không đủ Linh Thạch! Cần **${tier.price.toLocaleString('vi-VN')} LT** để cắt **${tier.short_name}** (Số dư: **${balance.toLocaleString('vi-VN')} LT**).`;
+      const ltDed = await adjustUserLinhThachAtomic(cleanId, -tier.price, { client: supabase });
+      if (!ltDed.ok) {
+        if (ltDed.error === 'INSUFFICIENT_LT') {
+          const curBal = Number(ltDed.newBalance ?? user.linh_thach ?? 0);
+          const msg = `Không đủ Linh Thạch! Cần **${tier.price.toLocaleString('vi-VN')} LT** để cắt **${tier.short_name}** (Số dư: **${curBal.toLocaleString('vi-VN')} LT**).`;
+          return {
+            success: false,
+            status: 200,
+            error: 'INSUFFICIENT_FUNDS',
+            title: `${em('su_linhthach')} KHÔNG ĐỦ LINH THẠCH`,
+            description: msg,
+            image_url: '',
+            message: msg,
+          };
+        }
         return {
           success: false,
-          status: 200,
-          error: 'INSUFFICIENT_FUNDS',
-          title: `${em('su_linhthach')} KHÔNG ĐỦ LINH THẠCH`,
-          description: msg,
-          image_url: '',
-          message: msg,
+          status: 500,
+          error: ltDed.error || 'LT_DEDUCT_FAILED',
+          message: 'Không thể trừ Linh Thạch cắt đá lúc này.',
         };
       }
-      await supabase
-        .from('users')
-        .update({ linh_thach: balance - tier.price, updated_at: new Date().toISOString() })
-        .eq('user_id', cleanId);
-      balance -= tier.price;
+      deductedCut = true;
+      balance = Number(ltDed.newBalance ?? Math.max(0, Number(user.linh_thach || 0) - tier.price));
     }
 
-    const stones = await loadOrCreateStall(cleanId, tierKey, rng, false);
-    const pickedStone = stones.find((s) => s.slot === slot) || stones[0];
-
-    const luckInfo = await getEffectiveLuckAndFortune(cleanId);
-    const chargeRes = await consumeLuckCharges(cleanId, 1);
-
-    const outcome = resolveStoneCutOutcome(
-      tier,
-      pickedStone.hidden_band,
-      luckInfo.luckMultiplier,
-      rng,
-      options.forceOutcome || null,
-    );
-
+    let outcome = 'empty';
+    let pickedStone;
+    let luckInfo;
+    let chargeRes;
     let gainedLt = 0;
     let gainedEnchant = 0;
     let gainedStar = 0;
     let gainedAbs = 0;
     let triggeredSupreme = false;
+    let updatedRw;
 
-    if (outcome === 'low') {
-      gainedLt = randomInt(tier.payouts.low.ltMin, tier.payouts.low.ltMax, rng);
-    } else if (outcome === 'mid') {
-      gainedLt = randomInt(tier.payouts.mid.ltMin, tier.payouts.mid.ltMax, rng);
-    } else if (outcome === 'high') {
-      gainedLt = randomInt(tier.payouts.high.ltMin, tier.payouts.high.ltMax, rng);
-    } else if (outcome === 'epic') {
-      const ep = tier.payouts.epic;
-      gainedLt = randomInt(ep.ltMin, ep.ltMax, rng);
-      gainedEnchant = ep.enchantStones || 0;
-      gainedStar = ep.starStones || 0;
-      if (ep.doubleAbsChance && rng() < ep.doubleAbsChance) gainedAbs = 2;
-      else if (ep.absStoneChance && rng() < ep.absStoneChance) gainedAbs = 1;
-    } else if (outcome === 'supreme') {
-      triggeredSupreme = true;
-    }
+    try {
+      const stones = await loadOrCreateStall(cleanId, tierKey, rng, false);
+      pickedStone = stones.find((s) => s.slot === slot) || stones[0];
 
-    if (supabase) {
-      if (gainedLt > 0) {
-        await supabase
-          .from('users')
-          .update({ linh_thach: balance + gainedLt, updated_at: new Date().toISOString() })
-          .eq('user_id', cleanId);
-        balance += gainedLt;
+      luckInfo = await getEffectiveLuckAndFortune(cleanId);
+      chargeRes = await consumeLuckCharges(cleanId, 1);
+
+      outcome = resolveStoneCutOutcome(
+        tier,
+        pickedStone.hidden_band,
+        luckInfo.luckMultiplier,
+        rng,
+        options.forceOutcome || null,
+      );
+
+      if (outcome === 'low') {
+        gainedLt = randomInt(tier.payouts.low.ltMin, tier.payouts.low.ltMax, rng);
+      } else if (outcome === 'mid') {
+        gainedLt = randomInt(tier.payouts.mid.ltMin, tier.payouts.mid.ltMax, rng);
+      } else if (outcome === 'high') {
+        gainedLt = randomInt(tier.payouts.high.ltMin, tier.payouts.high.ltMax, rng);
+      } else if (outcome === 'epic') {
+        const ep = tier.payouts.epic;
+        gainedLt = randomInt(ep.ltMin, ep.ltMax, rng);
+        gainedEnchant = ep.enchantStones || 0;
+        gainedStar = ep.starStones || 0;
+        if (ep.doubleAbsChance && rng() < ep.doubleAbsChance) gainedAbs = 2;
+        else if (ep.absStoneChance && rng() < ep.absStoneChance) gainedAbs = 1;
+      } else if (outcome === 'supreme') {
+        triggeredSupreme = true;
       }
-      if (gainedEnchant > 0) await addInventoryItem(cleanId, 'enchant_stone', 'consumable', gainedEnchant);
-      if (gainedStar > 0) await addInventoryItem(cleanId, 'pet_star_stone', 'consumable', gainedStar);
-      if (gainedAbs > 0) await addInventoryItem(cleanId, 'enchant_stone_absolute', 'consumable', gainedAbs);
-      await trackQuestActivity(cleanId, 'minigame', 1);
+
+      if (supabase) {
+        if (gainedLt > 0) {
+          const ltGainRes = await adjustUserLinhThachAtomic(cleanId, gainedLt, { client: supabase });
+          if (!ltGainRes.ok) {
+            throw new Error(`Stone cut LT payout failed: ${ltGainRes.error || 'UNKNOWN'}`);
+          }
+          balance = Number(ltGainRes.newBalance ?? (balance + gainedLt));
+        }
+        if (gainedEnchant > 0) await addInventoryItem(cleanId, 'enchant_stone', 'consumable', gainedEnchant);
+        if (gainedStar > 0) await addInventoryItem(cleanId, 'pet_star_stone', 'consumable', gainedStar);
+        if (gainedAbs > 0) await addInventoryItem(cleanId, 'enchant_stone_absolute', 'consumable', gainedAbs);
+        await trackQuestActivity(cleanId, 'minigame', 1);
+      }
+
+      const curRw = await getStoneRewardsRow(cleanId);
+      updatedRw = await saveStoneRewardsRow(cleanId, {
+        total_cuts: curRw.total_cuts + 1,
+        total_supreme_hits: curRw.total_supreme_hits + (triggeredSupreme ? 1 : 0),
+        pending_supreme_picks: curRw.pending_supreme_picks + (triggeredSupreme ? 1 : 0),
+      });
+
+      // Tự làm mới sạp 3 viên mới miễn phí sau khi cắt
+      await loadOrCreateStall(cleanId, tierKey, rng, true);
+    } catch (err) {
+      if (deductedCut && supabase) {
+        await adjustUserLinhThachAtomic(cleanId, tier.price, { client: supabase }).catch(() => {});
+      }
+      throw err;
     }
-
-    const curRw = await getStoneRewardsRow(cleanId);
-    const updatedRw = await saveStoneRewardsRow(cleanId, {
-      total_cuts: curRw.total_cuts + 1,
-      total_supreme_hits: curRw.total_supreme_hits + (triggeredSupreme ? 1 : 0),
-      pending_supreme_picks: curRw.pending_supreme_picks + (triggeredSupreme ? 1 : 0),
-    });
-
-    // Tự làm mới sạp 3 viên mới miễn phí sau khi cắt
-    await loadOrCreateStall(cleanId, tierKey, rng, true);
 
     const lt = em('su_linhthach');
     let outcomeTitle = '';
@@ -738,6 +776,7 @@ export async function claimSupremeStonePick(userId, pickCategory = 'pet', option
     await saveStoneRewardsRow(cleanId, {
       pending_supreme_picks: Math.max(0, rw.pending_supreme_picks - 1),
     });
+    if (supabase) invalidateInventoryCache(cleanId);
 
     return {
       success: true,

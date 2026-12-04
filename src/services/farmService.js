@@ -4,7 +4,8 @@
  */
 
 import { supabase } from '../config/supabase.js';
-import { withGlobalUserLock } from '../utils/userMutex.js';
+import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
+import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 import {
   FARM_SEEDS,
   FARM_SEED_BY_ID,
@@ -278,117 +279,119 @@ export async function getFarmStatus(userId, options = {}) {
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Cơ sở dữ liệu chưa sẵn sàng.' };
 
   const now = options.now instanceof Date ? options.now : new Date();
-  const { user } = await ensureUserInitialized(cleanId, {
-    username: options.username,
-    fallbackUsername: options.fallbackUsername,
-    avatarUrl: options.avatarUrl,
+  return withFarmLock(cleanId, async () => {
+    const { user } = await ensureUserInitialized(cleanId, {
+      username: options.username,
+      fallbackUsername: options.fallbackUsername,
+      avatarUrl: options.avatarUrl,
+    });
+    if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ.' };
+
+    const { cap, plots } = await loadAndSyncPlots(cleanId, user.farm_slots_unlocked, now);
+    const { data: farmInvRows } = await supabase
+      .from('user_inventory')
+      .select('item_id, quantity')
+      .eq('user_id', cleanId)
+      .in('item_id', ['farm_auto_card', 'farm_protect_card', 'farm_growth_med', 'farm_yield_starch']);
+    const farmInvMap = new Map((farmInvRows || []).map((r) => [r.item_id, Number(r.quantity || 0)]));
+    const autoMs = user.farm_auto_until ? new Date(user.farm_auto_until).getTime() : 0;
+    const autoRemainMs = Math.max(0, autoMs - now.getTime());
+    const formatRemainShort = (ms) => {
+      const mins = Math.max(1, Math.ceil(ms / 60000));
+      const h = Math.floor(mins / 60);
+      const m = mins % 60;
+      return h > 0 ? `${h}h${m > 0 ? `${m}p` : ''}` : `${m}p`;
+    };
+    const activeBuffParts = [];
+    if (autoRemainMs > 0) activeBuffParts.push(`${em('farm_auto_card')} Auto 24h (**còn ${formatRemainShort(autoRemainMs)}**)`);
+    if (user.farm_growth_med_active) activeBuffParts.push(`${em('farm_growth_med')} Thuốc -25% Giờ (**đã bật**)`);
+    if (user.farm_yield_starch_active) activeBuffParts.push(`${em('farm_yield_starch')} Bột +30% Sản Lượng (**đã bật**)`);
+    const farmBagLine = [
+      `${em('farm_auto_card')} Auto \`x${farmInvMap.get('farm_auto_card') || 0}\``,
+      `${em('farm_protect_card')} Bảo Vệ \`x${farmInvMap.get('farm_protect_card') || 0}\``,
+      `${em('farm_growth_med')} Thuốc \`x${farmInvMap.get('farm_growth_med') || 0}\``,
+      `${em('farm_yield_starch')} Bột \`x${farmInvMap.get('farm_yield_starch') || 0}\``,
+    ].join(' • ');
+    const activeBuffLine = activeBuffParts.length > 0 ? activeBuffParts.join(' • ') : 'Chưa kích hoạt buff nào';
+    const essenceIcon = farmEmoji('farm_essence');
+    const ltIcon = em('su_linhthach');
+    const essence = Number(user.farm_essence || 0);
+    const bal = Number(user.linh_thach || 0);
+
+    const readyCount = plots.filter((p) => p.computed_status === 'ready').length;
+    const careCount = plots.filter((p) => p.needs_care).length;
+    const wiltedCount = plots.filter((p) => p.computed_status === 'wilted').length;
+
+    const linhDienPlots = plots.filter((p) => p.plot_type !== 'linh_cac');
+    const linhCacPlots = plots.filter((p) => p.plot_type === 'linh_cac');
+    const lockEm = uiEm('ui_lock');
+
+    const linhDienLines = linhDienPlots.map((p) => `• ${p.summary}`);
+    for (const lockedIdx of [5, 7]) {
+      if (cap < lockedIdx) {
+        linhDienLines.push(`• ${lockEm} **Ô #${lockedIdx}:** Chưa mở khóa *(Đổi tại \`/exchange\`)*`);
+      }
+    }
+
+    const linhCacLines = linhCacPlots.map((p) => `• ${p.summary}`);
+    for (const lockedIdx of [6, 8]) {
+      if (cap < lockedIdx) {
+        linhCacLines.push(`• ${lockEm} **Ô #${lockedIdx}:** Chưa mở khóa *(Đổi tại \`/exchange\`)*`);
+      }
+    }
+
+    const formatSeedLine = (s) =>
+      `• ${s.icon} **${s.name}** (\`${s.seed_id}\`) — \`${s.cost_lt} LT\` → \`${s.reward_lt} LT + ${s.reward_essence}\` ${essenceIcon}`;
+    const linhDienSeeds = FARM_SEEDS.filter((s) => s.plot_type !== 'linh_cac').map(formatSeedLine);
+    const linhCacSeeds = FARM_SEEDS.filter((s) => s.plot_type === 'linh_cac').map(formatSeedLine);
+
+    const maxSlots = Number(getRuntimeConfig('farm_bond').maxSlots ?? MAX_FARM_SLOTS);
+    return {
+      success: true,
+      user_id: cleanId,
+      username: user.username,
+      linh_thach: bal,
+      farm_essence: essence,
+      slots_unlocked: cap,
+      max_slots: maxSlots,
+      linh_dien_slots: linhDienPlots.length,
+      linh_cac_slots: linhCacPlots.length,
+      ready_count: readyCount,
+      care_due_count: careCount,
+      wilted_count: wiltedCount,
+      farm_items: {
+        farm_auto_card: farmInvMap.get('farm_auto_card') || 0,
+        farm_protect_card: farmInvMap.get('farm_protect_card') || 0,
+        farm_growth_med: farmInvMap.get('farm_growth_med') || 0,
+        farm_yield_starch: farmInvMap.get('farm_yield_starch') || 0,
+      },
+      active_buffs: {
+        farm_auto_until: autoRemainMs > 0 ? user.farm_auto_until : null,
+        farm_growth_med_active: Boolean(user.farm_growth_med_active),
+        farm_yield_starch_active: Boolean(user.farm_yield_starch_active),
+      },
+      plots,
+      title: `${essenceIcon} LINH ĐIỀN & LINH THÚ CÁC — ${user.username}`,
+      description: [
+        `• **Số Dư:** **${bal.toLocaleString('vi-VN')}** ${ltIcon} • **Linh Quả Tiên Giới:** **${essence.toLocaleString('vi-VN')}** ${essenceIcon}`,
+        `• **Linh Điền:** \`${linhDienPlots.length}/4\` • **Linh Các:** \`${linhCacPlots.length}/4\` *(Tổng \`${cap}/${maxSlots}\` ô • Tự động DM nhắc tưới & cảnh báo héo 1h/30p/15p)*`,
+        `• **Buff /farm:** ${activeBuffLine}`,
+        `• **Vật Phẩm Hiện Có:** ${farmBagLine}`,
+        '',
+        `**${farmEmoji('seed_linh_thao')} KHU LINH ĐIỀN (${linhDienPlots.length}/4 ô):**`,
+        ...linhDienLines,
+        '────────────────────────',
+        `**${farmEmoji('egg_linh_thu')} KHU LINH THÚ CÁC (${linhCacPlots.length}/4 ô):**`,
+        ...linhCacLines,
+        '────────────────────────',
+        `**${farmEmoji('seed_linh_thao')} Cửa Hàng Hạt Giống (Linh Điền):**`,
+        ...linhDienSeeds,
+        `**${farmEmoji('egg_linh_thu')} Cửa Hàng Trứng (Linh Các):**`,
+        ...linhCacSeeds,
+      ].join('\n'),
+      footer: '',
+    };
   });
-  if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ.' };
-
-  const { cap, plots } = await loadAndSyncPlots(cleanId, user.farm_slots_unlocked, now);
-  const { data: farmInvRows } = await supabase
-    .from('user_inventory')
-    .select('item_id, quantity')
-    .eq('user_id', cleanId)
-    .in('item_id', ['farm_auto_card', 'farm_protect_card', 'farm_growth_med', 'farm_yield_starch']);
-  const farmInvMap = new Map((farmInvRows || []).map((r) => [r.item_id, Number(r.quantity || 0)]));
-  const autoMs = user.farm_auto_until ? new Date(user.farm_auto_until).getTime() : 0;
-  const autoRemainMs = Math.max(0, autoMs - now.getTime());
-  const formatRemainShort = (ms) => {
-    const mins = Math.max(1, Math.ceil(ms / 60000));
-    const h = Math.floor(mins / 60);
-    const m = mins % 60;
-    return h > 0 ? `${h}h${m > 0 ? `${m}p` : ''}` : `${m}p`;
-  };
-  const activeBuffParts = [];
-  if (autoRemainMs > 0) activeBuffParts.push(`${em('farm_auto_card')} Auto 24h (**còn ${formatRemainShort(autoRemainMs)}**)`);
-  if (user.farm_growth_med_active) activeBuffParts.push(`${em('farm_growth_med')} Thuốc -25% Giờ (**đã bật**)`);
-  if (user.farm_yield_starch_active) activeBuffParts.push(`${em('farm_yield_starch')} Bột +30% Sản Lượng (**đã bật**)`);
-  const farmBagLine = [
-    `${em('farm_auto_card')} Auto \`x${farmInvMap.get('farm_auto_card') || 0}\``,
-    `${em('farm_protect_card')} Bảo Vệ \`x${farmInvMap.get('farm_protect_card') || 0}\``,
-    `${em('farm_growth_med')} Thuốc \`x${farmInvMap.get('farm_growth_med') || 0}\``,
-    `${em('farm_yield_starch')} Bột \`x${farmInvMap.get('farm_yield_starch') || 0}\``,
-  ].join(' • ');
-  const activeBuffLine = activeBuffParts.length > 0 ? activeBuffParts.join(' • ') : 'Chưa kích hoạt buff nào';
-  const essenceIcon = farmEmoji('farm_essence');
-  const ltIcon = em('su_linhthach');
-  const essence = Number(user.farm_essence || 0);
-  const bal = Number(user.linh_thach || 0);
-
-  const readyCount = plots.filter((p) => p.computed_status === 'ready').length;
-  const careCount = plots.filter((p) => p.needs_care).length;
-  const wiltedCount = plots.filter((p) => p.computed_status === 'wilted').length;
-
-  const linhDienPlots = plots.filter((p) => p.plot_type !== 'linh_cac');
-  const linhCacPlots = plots.filter((p) => p.plot_type === 'linh_cac');
-  const lockEm = uiEm('ui_lock');
-
-  const linhDienLines = linhDienPlots.map((p) => `• ${p.summary}`);
-  for (const lockedIdx of [5, 7]) {
-    if (cap < lockedIdx) {
-      linhDienLines.push(`• ${lockEm} **Ô #${lockedIdx}:** Chưa mở khóa *(Đổi tại \`/exchange\`)*`);
-    }
-  }
-
-  const linhCacLines = linhCacPlots.map((p) => `• ${p.summary}`);
-  for (const lockedIdx of [6, 8]) {
-    if (cap < lockedIdx) {
-      linhCacLines.push(`• ${lockEm} **Ô #${lockedIdx}:** Chưa mở khóa *(Đổi tại \`/exchange\`)*`);
-    }
-  }
-
-  const formatSeedLine = (s) =>
-    `• ${s.icon} **${s.name}** (\`${s.seed_id}\`) — \`${s.cost_lt} LT\` → \`${s.reward_lt} LT + ${s.reward_essence}\` ${essenceIcon}`;
-  const linhDienSeeds = FARM_SEEDS.filter((s) => s.plot_type !== 'linh_cac').map(formatSeedLine);
-  const linhCacSeeds = FARM_SEEDS.filter((s) => s.plot_type === 'linh_cac').map(formatSeedLine);
-
-  const maxSlots = Number(getRuntimeConfig('farm_bond').maxSlots ?? MAX_FARM_SLOTS);
-  return {
-    success: true,
-    user_id: cleanId,
-    username: user.username,
-    linh_thach: bal,
-    farm_essence: essence,
-    slots_unlocked: cap,
-    max_slots: maxSlots,
-    linh_dien_slots: linhDienPlots.length,
-    linh_cac_slots: linhCacPlots.length,
-    ready_count: readyCount,
-    care_due_count: careCount,
-    wilted_count: wiltedCount,
-    farm_items: {
-      farm_auto_card: farmInvMap.get('farm_auto_card') || 0,
-      farm_protect_card: farmInvMap.get('farm_protect_card') || 0,
-      farm_growth_med: farmInvMap.get('farm_growth_med') || 0,
-      farm_yield_starch: farmInvMap.get('farm_yield_starch') || 0,
-    },
-    active_buffs: {
-      farm_auto_until: autoRemainMs > 0 ? user.farm_auto_until : null,
-      farm_growth_med_active: Boolean(user.farm_growth_med_active),
-      farm_yield_starch_active: Boolean(user.farm_yield_starch_active),
-    },
-    plots,
-    title: `${essenceIcon} LINH ĐIỀN & LINH THÚ CÁC — ${user.username}`,
-    description: [
-      `• **Số Dư:** **${bal.toLocaleString('vi-VN')}** ${ltIcon} • **Linh Quả Tiên Giới:** **${essence.toLocaleString('vi-VN')}** ${essenceIcon}`,
-      `• **Linh Điền:** \`${linhDienPlots.length}/4\` • **Linh Các:** \`${linhCacPlots.length}/4\` *(Tổng \`${cap}/${maxSlots}\` ô • Tự động DM nhắc tưới & cảnh báo héo 1h/30p/15p)*`,
-      `• **Buff /farm:** ${activeBuffLine}`,
-      `• **Vật Phẩm Hiện Có:** ${farmBagLine}`,
-      '',
-      `**${farmEmoji('seed_linh_thao')} KHU LINH ĐIỀN (${linhDienPlots.length}/4 ô):**`,
-      ...linhDienLines,
-      '────────────────────────',
-      `**${farmEmoji('egg_linh_thu')} KHU LINH THÚ CÁC (${linhCacPlots.length}/4 ô):**`,
-      ...linhCacLines,
-      '────────────────────────',
-      `**${farmEmoji('seed_linh_thao')} Cửa Hàng Hạt Giống (Linh Điền):**`,
-      ...linhDienSeeds,
-      `**${farmEmoji('egg_linh_thu')} Cửa Hàng Trứng (Linh Các):**`,
-      ...linhCacSeeds,
-    ].join('\n'),
-    footer: '',
-  };
 }
 
 export async function plantFarmPlot(userId, rawSeedId, options = {}) {
@@ -452,21 +455,29 @@ export async function plantFarmPlot(userId, rawSeedId, options = {}) {
       };
     }
 
-    const nextBal = bal - totalCost;
     const nowIso = now.toISOString();
     const growthMedActive = Boolean(user.farm_growth_med_active);
     const growthMedReduceRate = Number(getRuntimeConfig('farm_bond').growthMedReducePct ?? FARM_GROWTH_MED_REDUCTION_RATE);
     const medShiftMs = growthMedActive ? Math.round(seed.growth_hours * 3600000 * growthMedReduceRate) : 0;
     const effectivePlantedIso = new Date(now.getTime() - medShiftMs).toISOString();
-    const userPatch = {
-      linh_thach: nextBal,
-      ...(growthMedActive ? { farm_growth_med_active: false } : {}),
-      updated_at: nowIso,
-    };
+
+    const ltDed = await adjustUserLinhThachAtomic(cleanId, -totalCost, { client: supabase });
+    if (!ltDed.ok) {
+      if (ltDed.error === 'INSUFFICIENT_LT') {
+        const curBal = Number(ltDed.newBalance ?? bal);
+        return {
+          success: false,
+          status: 400,
+          error: 'INSUFFICIENT_LINH_THACH',
+          message: `Cần **${totalCost.toLocaleString('vi-VN')}** ${em('su_linhthach')} để trồng **${targets.length}× ${seed.name}** (hiện có **${curBal.toLocaleString('vi-VN')}**).`,
+        };
+      }
+      throw new Error(`Farm plant LT deduction failed: ${ltDed.error || 'UNKNOWN'}`);
+    }
+    const nextBal = Number(ltDed.newBalance ?? (bal - totalCost));
 
     const targetIds = targets.map((t) => t.id);
-    await Promise.all([
-      supabase.from('users').update(userPatch).eq('user_id', cleanId),
+    const writeTasks = [
       supabase.from('user_farm_plots').update({
         seed_id: seed.seed_id,
         status: 'growing',
@@ -478,8 +489,17 @@ export async function plantFarmPlot(userId, rawSeedId, options = {}) {
         protected_this_cycle: false,
         updated_at: nowIso,
       }).in('id', targetIds),
-      trackQuestActivity(cleanId, { farmDelta: targets.length, now }),
-    ]);
+    ];
+    if (growthMedActive) {
+      writeTasks.push(supabase.from('users').update({ farm_growth_med_active: false, updated_at: nowIso }).eq('user_id', cleanId));
+    }
+    const writeResults = await Promise.all(writeTasks);
+    const writeErr = writeResults.find((r) => r?.error)?.error;
+    if (writeErr) {
+      await adjustUserLinhThachAtomic(cleanId, totalCost, { client: supabase }).catch(() => {});
+      throw new Error(`Farm plant plot update failed: ${writeErr.message}`);
+    }
+    await trackQuestActivity(cleanId, { farmDelta: targets.length, now });
 
     const medNote = growthMedActive ? ` *(Đã tiêu hao ${em('farm_growth_med')} Thuốc Kích Thích -${Math.round(growthMedReduceRate * 100)}% thời gian chín!)*` : '';
     const slotText = targets.length === 1 ? `**Ô #${targets[0].slot_index}**` : `**${targets.length} ô** (${targets.map((t) => `#${t.slot_index}`).join(', ')})`;
@@ -541,12 +561,11 @@ async function harvestReadyPlotsAndReset({ userId, userRow, readyPlots, now, now
   }
   gainLt = (await applyAllSourceLtBonus(userId, gainLt)).finalLt;
 
-  const nextBal = Number(userRow?.linh_thach || 0) + gainLt;
+  let nextBal = Number(userRow?.linh_thach || 0) + gainLt;
   const nextEssence = Number(userRow?.farm_essence || 0) + gainEssence;
 
   const ops = [
     supabase.from('users').update({
-      linh_thach: nextBal,
       farm_essence: nextEssence,
       ...(starchActive ? { farm_yield_starch_active: false } : {}),
       updated_at: nowIso,
@@ -566,8 +585,19 @@ async function harvestReadyPlotsAndReset({ userId, userRow, readyPlots, now, now
       }).eq('id', p.id),
     ),
   ];
-  if (trackQuest) ops.push(trackQuestActivity(userId, { farmDelta: 1, now }));
-  await Promise.all(ops);
+  const opsRes = await Promise.all(ops);
+  const opErr = opsRes.find((r) => r?.error)?.error;
+  if (opErr) {
+    throw new Error(`Farm harvest update failed: ${opErr.message}`);
+  }
+  if (gainLt > 0) {
+    const ltRes = await adjustUserLinhThachAtomic(userId, gainLt, { client: supabase });
+    if (!ltRes.ok) {
+      throw new Error(`Farm harvest LT credit failed: ${ltRes.error || 'UNKNOWN'}`);
+    }
+    if (ltRes.newBalance !== null) nextBal = ltRes.newBalance;
+  }
+  if (trackQuest) await trackQuestActivity(userId, { farmDelta: 1, now });
 
   return { gainLt, gainEssence, nextBal, nextEssence, starchActive };
 }
@@ -749,7 +779,16 @@ export async function buyExchangeItem(userId, rawExchangeId, rawQty = 1, options
     };
   }
 
-  const qty = Math.max(1, Math.min(50, Math.floor(Number(rawQty) || 1)));
+  const isOmittedQty = rawQty === undefined || (typeof rawQty === 'string' && (!rawQty.trim() || /^\{.+\}$/.test(rawQty.trim())));
+  const qty = isOmittedQty ? 1 : parsePositiveSafeInt(rawQty, { min: 1, max: 50 });
+  if (qty === null) {
+    return {
+      success: false,
+      status: 400,
+      error: 'INVALID_QUANTITY',
+      message: 'Số lượng quy đổi phải là số nguyên từ 1 đến 50.',
+    };
+  }
 
   return withFarmLock(cleanId, async () => {
     const now = options.now instanceof Date ? options.now : new Date();
@@ -801,12 +840,19 @@ export async function buyExchangeItem(userId, rawExchangeId, rawQty = 1, options
 
     if (item.reward_kind === 'linh_thach') {
       const gainLt = item.reward_amount * qty;
-      const nextBal = Number(user.linh_thach || 0) + gainLt;
-      await supabase.from('users').update({
+      const { error: essErr } = await supabase.from('users').update({
         farm_essence: nextEssence,
-        linh_thach: nextBal,
         updated_at: nowIso,
       }).eq('user_id', cleanId);
+      if (essErr) {
+        throw new Error(`Exchange essence deduction failed: ${essErr.message}`);
+      }
+      const ltRes = await adjustUserLinhThachAtomic(cleanId, gainLt, { client: supabase });
+      if (!ltRes.ok) {
+        await supabase.from('users').update({ farm_essence: curEssence, updated_at: new Date().toISOString() }).eq('user_id', cleanId);
+        throw new Error(`Exchange LT credit failed: ${ltRes.error || 'UNKNOWN'}`);
+      }
+      const nextBal = Number(ltRes.newBalance ?? (Number(user.linh_thach || 0) + gainLt));
       invalidateInventoryCache(cleanId);
       return {
         success: true,
@@ -819,30 +865,32 @@ export async function buyExchangeItem(userId, rawExchangeId, rawQty = 1, options
       };
     }
 
-    // Inventory item (check stack cap if set)
-    if (item.max_stack) {
-      const { data: invRow } = await supabase
-        .from('user_inventory')
-        .select('quantity')
-        .eq('user_id', cleanId)
-        .eq('item_id', item.item_id)
-        .maybeSingle();
-      const curOwned = Number(invRow?.quantity || 0);
-      if (curOwned + item.reward_amount * qty > item.max_stack) {
+    const totalGain = item.reward_amount * qty;
+    const { error: essErr } = await supabase.from('users').update({ farm_essence: nextEssence, updated_at: nowIso }).eq('user_id', cleanId);
+    if (essErr) {
+      throw new Error(`Exchange essence deduction failed: ${essErr.message}`);
+    }
+    const invRes = await adjustInventoryQtyAtomic(
+      cleanId,
+      item.item_id,
+      'consumable',
+      totalGain,
+      item.max_stack ? Number(item.max_stack) : null,
+      { client: supabase },
+    );
+    if (!invRes.ok) {
+      await supabase.from('users').update({ farm_essence: curEssence, updated_at: new Date().toISOString() }).eq('user_id', cleanId);
+      if (invRes.error === 'EXCEEDS_MAX_STACK') {
         return {
           success: false,
           status: 400,
           error: 'INVENTORY_STACK_LIMIT',
-          message: `Bạn chỉ có thể giữ tối đa **${item.max_stack}** **${item.name}** trong túi (hiện có \`${curOwned}/${item.max_stack}\`)!`,
+          message: `Bạn chỉ có thể giữ tối đa **${item.max_stack}** **${item.name}** trong túi (hiện có \`${invRes.newQty}/${item.max_stack}\`)!`,
         };
       }
+      throw new Error(`Exchange inventory grant failed: ${invRes.error || 'UNKNOWN'}`);
     }
-
-    const totalGain = item.reward_amount * qty;
-    const [, nextQty] = await Promise.all([
-      supabase.from('users').update({ farm_essence: nextEssence, updated_at: nowIso }).eq('user_id', cleanId),
-      addInventoryItem(cleanId, item.item_id, 'consumable', totalGain),
-    ]);
+    const nextQty = invRes.newQty;
     invalidateInventoryCache(cleanId);
 
     return {
@@ -1039,34 +1087,35 @@ export async function activateFarmAutoCard(userId, options = {}) {
   return withFarmLock(cleanId, async () => {
     const now = options.now instanceof Date ? options.now : new Date();
     const { user } = await ensureUserInitialized(cleanId, { username: options.username });
+    let deductedAutoCard = false;
     if (!options.skipInventoryCheck) {
-      const { data: invRow } = await supabase
-        .from('user_inventory')
-        .select('quantity')
-        .eq('user_id', cleanId)
-        .eq('item_id', 'farm_auto_card')
-        .maybeSingle();
-      const qty = Number(invRow?.quantity || 0);
-      if (qty <= 0) {
-        return {
-          success: false,
-          status: 400,
-          error: 'NO_ITEM',
-          message: `Bạn không có ${em('farm_auto_card')} **Thẻ Tự Động Chăm Farm 24h**! Hãy mua ở \`/shop_dacbiet\` hoặc đi \`/explorer\`.`,
-        };
+      const invRes = await adjustInventoryQtyAtomic(cleanId, 'farm_auto_card', 'consumable', -1, null, { client: supabase });
+      if (!invRes.ok) {
+        if (invRes.error === 'INSUFFICIENT_QTY') {
+          return {
+            success: false,
+            status: 400,
+            error: 'NO_ITEM',
+            message: `Bạn không có ${em('farm_auto_card')} **Thẻ Tự Động Chăm Farm 24h**! Hãy mua ở \`/shop_dacbiet\` hoặc đi \`/explorer\`.`,
+          };
+        }
+        throw new Error(`Consume farm_auto_card failed: ${invRes.error || 'UNKNOWN'}`);
       }
-      await supabase
-        .from('user_inventory')
-        .update({ quantity: Math.max(0, qty - 1), updated_at: now.toISOString() })
-        .eq('user_id', cleanId)
-        .eq('item_id', 'farm_auto_card');
+      deductedAutoCard = true;
     }
     const baseMs = user?.farm_auto_until && new Date(user.farm_auto_until).getTime() > now.getTime()
       ? new Date(user.farm_auto_until).getTime()
       : now.getTime();
     const autoCardHours = Number(getRuntimeConfig('farm_bond').autoCardHours ?? 24);
     const nextUntil = new Date(baseMs + autoCardHours * 3600000).toISOString();
-    await supabase.from('users').update({ farm_auto_until: nextUntil, updated_at: now.toISOString() }).eq('user_id', cleanId);
+    const { error: updErr } = await supabase.from('users').update({ farm_auto_until: nextUntil, updated_at: now.toISOString() }).eq('user_id', cleanId);
+    if (updErr) {
+      if (deductedAutoCard) {
+        await adjustInventoryQtyAtomic(cleanId, 'farm_auto_card', 'consumable', 1, null, { client: supabase }).catch(() => {});
+      }
+      throw new Error(`Activate farm_auto_card failed: ${updErr.message}`);
+    }
+    if (deductedAutoCard) invalidateInventoryCache(cleanId);
     const remHours = Math.round((new Date(nextUntil).getTime() - now.getTime()) / 3600000);
     return {
       success: true,
@@ -1086,50 +1135,56 @@ export async function useFarmGrowthMed(userId, options = {}) {
     const now = options.now instanceof Date ? options.now : new Date();
     const nowIso = now.toISOString();
     const { user } = await ensureUserInitialized(cleanId, { username: options.username });
+    let deductedGrowthMed = false;
     if (!options.skipInventoryCheck) {
-      const { data: invRow } = await supabase
-        .from('user_inventory')
-        .select('quantity')
-        .eq('user_id', cleanId)
-        .eq('item_id', 'farm_growth_med')
-        .maybeSingle();
-      const qty = Number(invRow?.quantity || 0);
-      if (qty <= 0) {
-        return { success: false, status: 400, error: 'NO_ITEM', message: `Bạn không có ${em('farm_growth_med')} **Thuốc Kích Thích Tăng Trưởng**!` };
+      const invRes = await adjustInventoryQtyAtomic(cleanId, 'farm_growth_med', 'consumable', -1, null, { client: supabase });
+      if (!invRes.ok) {
+        if (invRes.error === 'INSUFFICIENT_QTY') {
+          return { success: false, status: 400, error: 'NO_ITEM', message: `Bạn không có ${em('farm_growth_med')} **Thuốc Kích Thích Tăng Trưởng**!` };
+        }
+        throw new Error(`Consume farm_growth_med failed: ${invRes.error || 'UNKNOWN'}`);
       }
-      await supabase
-        .from('user_inventory')
-        .update({ quantity: Math.max(0, qty - 1), updated_at: nowIso })
-        .eq('user_id', cleanId)
-        .eq('item_id', 'farm_growth_med');
+      deductedGrowthMed = true;
     }
 
-    const fbCfg = getRuntimeConfig('farm_bond');
-    const growthMedReduceRate = Number(fbCfg.growthMedReducePct ?? FARM_GROWTH_MED_REDUCTION_RATE);
-    const careSpeedupMs = Number(fbCfg.careSpeedupMin ?? 30) * 60000;
-    const { plots } = await loadAndSyncPlots(cleanId, user?.farm_slots_unlocked, now);
-    const growing = plots.filter((p) => p.computed_status === 'growing' && p.seed);
-    if (growing.length > 0) {
-      await Promise.all(growing.map((p) => {
-        const shiftMs = Math.round(p.seed.growth_hours * 3600000 * growthMedReduceRate);
-        const newPlantedMs = new Date(p.planted_at || nowIso).getTime() - shiftMs;
-        const { careCount } = computePlotTimings(p, p.seed, now);
-        const nextMatureMs = newPlantedMs + p.seed.growth_hours * 3600000 - careCount * careSpeedupMs;
-        return supabase.from('user_farm_plots').update({
-          planted_at: new Date(newPlantedMs).toISOString(),
-          status: now.getTime() >= nextMatureMs ? 'ready' : 'growing',
-          updated_at: nowIso,
-        }).eq('id', p.id);
-      }));
-      return {
-        success: true,
-        item_id: 'farm_growth_med',
-        affected_plots: growing.length,
-        message: `${em('farm_growth_med')} Đã rải **Thuốc Kích Thích Tăng Trưởng (-25% thời gian chín)** lên **${growing.length} ô** đang phát triển!`,
-      };
-    }
+    try {
+      const fbCfg = getRuntimeConfig('farm_bond');
+      const growthMedReduceRate = Number(fbCfg.growthMedReducePct ?? FARM_GROWTH_MED_REDUCTION_RATE);
+      const careSpeedupMs = Number(fbCfg.careSpeedupMin ?? 30) * 60000;
+      const { plots } = await loadAndSyncPlots(cleanId, user?.farm_slots_unlocked, now);
+      const growing = plots.filter((p) => p.computed_status === 'growing' && p.seed);
+      if (growing.length > 0) {
+        const pResults = await Promise.all(growing.map((p) => {
+          const shiftMs = Math.round(p.seed.growth_hours * 3600000 * growthMedReduceRate);
+          const newPlantedMs = new Date(p.planted_at || nowIso).getTime() - shiftMs;
+          const { careCount } = computePlotTimings(p, p.seed, now);
+          const nextMatureMs = newPlantedMs + p.seed.growth_hours * 3600000 - careCount * careSpeedupMs;
+          return supabase.from('user_farm_plots').update({
+            planted_at: new Date(newPlantedMs).toISOString(),
+            status: now.getTime() >= nextMatureMs ? 'ready' : 'growing',
+            updated_at: nowIso,
+          }).eq('id', p.id);
+        }));
+        const pErr = pResults.find((r) => r?.error)?.error;
+        if (pErr) throw new Error(pErr.message);
+        if (deductedGrowthMed) invalidateInventoryCache(cleanId);
+        return {
+          success: true,
+          item_id: 'farm_growth_med',
+          affected_plots: growing.length,
+          message: `${em('farm_growth_med')} Đã rải **Thuốc Kích Thích Tăng Trưởng (-25% thời gian chín)** lên **${growing.length} ô** đang phát triển!`,
+        };
+      }
 
-    await supabase.from('users').update({ farm_growth_med_active: true, updated_at: nowIso }).eq('user_id', cleanId);
+      const { error: uErr } = await supabase.from('users').update({ farm_growth_med_active: true, updated_at: nowIso }).eq('user_id', cleanId);
+      if (uErr) throw new Error(uErr.message);
+      if (deductedGrowthMed) invalidateInventoryCache(cleanId);
+    } catch (err) {
+      if (deductedGrowthMed) {
+        await adjustInventoryQtyAtomic(cleanId, 'farm_growth_med', 'consumable', 1, null, { client: supabase }).catch(() => {});
+      }
+      throw err;
+    }
     return {
       success: true,
       item_id: 'farm_growth_med',
@@ -1156,24 +1211,25 @@ export async function useFarmYieldStarch(userId, options = {}) {
         message: `${em('farm_yield_starch')} Bạn đã bật sẵn **Bột Tăng Sản Lượng (+30% LT & Linh Quả)** cho lần thu hoạch tới rồi!`,
       };
     }
+    let deductedYieldStarch = false;
     if (!options.skipInventoryCheck) {
-      const { data: invRow } = await supabase
-        .from('user_inventory')
-        .select('quantity')
-        .eq('user_id', cleanId)
-        .eq('item_id', 'farm_yield_starch')
-        .maybeSingle();
-      const qty = Number(invRow?.quantity || 0);
-      if (qty <= 0) {
-        return { success: false, status: 400, error: 'NO_ITEM', message: `Bạn không có ${em('farm_yield_starch')} **Bột Tăng Sản Lượng**!` };
+      const invRes = await adjustInventoryQtyAtomic(cleanId, 'farm_yield_starch', 'consumable', -1, null, { client: supabase });
+      if (!invRes.ok) {
+        if (invRes.error === 'INSUFFICIENT_QTY') {
+          return { success: false, status: 400, error: 'NO_ITEM', message: `Bạn không có ${em('farm_yield_starch')} **Bột Tăng Sản Lượng**!` };
+        }
+        throw new Error(`Consume farm_yield_starch failed: ${invRes.error || 'UNKNOWN'}`);
       }
-      await supabase
-        .from('user_inventory')
-        .update({ quantity: Math.max(0, qty - 1), updated_at: nowIso })
-        .eq('user_id', cleanId)
-        .eq('item_id', 'farm_yield_starch');
+      deductedYieldStarch = true;
     }
-    await supabase.from('users').update({ farm_yield_starch_active: true, updated_at: nowIso }).eq('user_id', cleanId);
+    const { error: uErr } = await supabase.from('users').update({ farm_yield_starch_active: true, updated_at: nowIso }).eq('user_id', cleanId);
+    if (uErr) {
+      if (deductedYieldStarch) {
+        await adjustInventoryQtyAtomic(cleanId, 'farm_yield_starch', 'consumable', 1, null, { client: supabase }).catch(() => {});
+      }
+      throw new Error(`Activate farm_yield_starch failed: ${uErr.message}`);
+    }
+    if (deductedYieldStarch) invalidateInventoryCache(cleanId);
     return {
       success: true,
       item_id: 'farm_yield_starch',
@@ -1214,24 +1270,27 @@ async function runFarmAutoProtectAndAutomation({ now = new Date(), userIds = nul
         .eq('protected_this_cycle', false);
 
       const rescued = [];
+      let remainingQty = qty;
       for (const p of plots || []) {
-        const res = evaluateFarmAutoProtect(p, qty, now);
+        const res = evaluateFarmAutoProtect(p, remainingQty, now);
         if (!res.shouldProtect) continue;
-        qty -= 1;
+        const invRes = await adjustInventoryQtyAtomic(uid, 'farm_protect_card', 'consumable', -1, null, { client: supabase });
+        if (!invRes.ok) break;
+        remainingQty = invRes.newQty;
         rescued.push({ slot_index: p.slot_index, seed: res.seed });
-        await supabase.from('user_farm_plots').update({
+        const { error: pErr } = await supabase.from('user_farm_plots').update({
           last_cared_at: res.newLastCaredIso,
           protected_this_cycle: true,
           dm_wilt_stage: 0,
           updated_at: nowIso,
         }).eq('id', p.id);
+        if (pErr) {
+          await adjustInventoryQtyAtomic(uid, 'farm_protect_card', 'consumable', 1, null, { client: supabase }).catch(() => {});
+          rescued.pop();
+        }
       }
       if (rescued.length === 0) return null;
-      await supabase
-        .from('user_inventory')
-        .update({ quantity: Math.max(0, qty), updated_at: nowIso })
-        .eq('user_id', uid)
-        .eq('item_id', 'farm_protect_card');
+      invalidateInventoryCache(uid);
 
       return {
         success: true,
@@ -1242,7 +1301,7 @@ async function runFarmAutoProtectAndAutomation({ now = new Date(), userIds = nul
         dm_description: [
           ...rescued.map((r) => `• **Ô #${r.slot_index}:** ${r.seed.icon} **${r.seed.name}** đã được **gia hạn +2 giờ** trước khi héo!`),
           '',
-          `${uiEm('ui_bulb_tip')} *Số Bùa Bảo Vệ còn lại: **${qty}** (Tối đa 1 lần cứu / chu kỳ).*`,
+          `${uiEm('ui_bulb_tip')} *Số Bùa Bảo Vệ còn lại: **${remainingQty}** (Tối đa 1 lần cứu / chu kỳ).*`,
         ].join('\n'),
         dm_color: '#10b981',
         remaining_users: Math.max(0, nearWiltUsers.length - 1),
@@ -1297,19 +1356,24 @@ async function runFarmAutoProtectAndAutomation({ now = new Date(), userIds = nul
           replantedCount += 1;
           replantIds.push({ id: rp.id, seed_id: sMeta.seed_id });
         }
-        if (replantIds.length > 0) {
-          await supabase.from('users').update({ linh_thach: curBal, updated_at: nowIso }).eq('user_id', au.user_id);
-          await Promise.all(replantIds.map((r) => supabase.from('user_farm_plots').update({
-            seed_id: r.seed_id,
-            status: 'growing',
-            planted_at: nowIso,
-            last_cared_at: nowIso,
-            care_count: 0,
-            dm_care_notified: false,
-            dm_wilt_stage: 0,
-            protected_this_cycle: false,
-            updated_at: nowIso,
-          }).eq('id', r.id)));
+        if (replantIds.length > 0 && replantCost > 0) {
+          const ltRes = await adjustUserLinhThachAtomic(au.user_id, -replantCost, { client: supabase });
+          if (ltRes.ok) {
+            await Promise.all(replantIds.map((r) => supabase.from('user_farm_plots').update({
+              seed_id: r.seed_id,
+              status: 'growing',
+              planted_at: nowIso,
+              last_cared_at: nowIso,
+              care_count: 0,
+              dm_care_notified: false,
+              dm_wilt_stage: 0,
+              protected_this_cycle: false,
+              updated_at: nowIso,
+            }).eq('id', r.id)));
+          } else {
+            replantedCount = 0;
+            replantCost = 0;
+          }
         }
       }
 
@@ -1510,25 +1574,40 @@ export async function claimNextFarmDmNotification(options = {}) {
       return { success: false, status: 500, error: error.message, has_notification: false };
     }
 
-    const transitions = [];
+    const transitionUsers = new Set();
     const candidateUsers = new Set();
 
     for (const row of growingRows || []) {
       const ev = evaluatePlotReminder(row, now);
       if (ev.transitionStatus && row.id) {
-        transitions.push(
-          supabase
-            .from('user_farm_plots')
-            .update({ status: ev.transitionStatus, updated_at: nowIso })
-            .eq('id', row.id),
-        );
+        transitionUsers.add(row.user_id);
       } else if (ev.alert) {
         candidateUsers.add(row.user_id);
       }
     }
 
-    if (transitions.length > 0) {
-      await Promise.all(transitions);
+    let syncedTransitions = 0;
+    for (const tUid of transitionUsers) {
+      syncedTransitions += await withFarmLock(tUid, async () => {
+        const { data: userRows } = await supabase
+          .from('user_farm_plots')
+          .select('*')
+          .eq('user_id', tUid)
+          .eq('status', 'growing')
+          .order('slot_index', { ascending: true });
+        let count = 0;
+        for (const r of userRows || []) {
+          const ev = evaluatePlotReminder(r, now);
+          if (ev.transitionStatus && r.id) {
+            await supabase
+              .from('user_farm_plots')
+              .update({ status: ev.transitionStatus, updated_at: nowIso })
+              .eq('id', r.id);
+            count += 1;
+          }
+        }
+        return count;
+      });
     }
 
     const userIds = Array.from(candidateUsers);
@@ -1575,14 +1654,14 @@ export async function claimNextFarmDmNotification(options = {}) {
     if (alchemyDm?.has_notification) {
       return {
         ...alchemyDm,
-        synced_transitions: transitions.length,
+        synced_transitions: syncedTransitions,
       };
     }
 
     return {
       success: true,
       has_notification: false,
-      synced_transitions: transitions.length,
+      synced_transitions: syncedTransitions,
       remaining_users: 0,
     };
   };
@@ -1629,23 +1708,25 @@ export async function updateAutoFarmSettings(userId, { enabled, seedId, eggId } 
   if (!cleanId || !supabase) {
     return { success: false, title: 'Lỗi', description: 'Không thể cập nhật AutoFarm.' };
   }
-  const patch = { updated_at: new Date().toISOString() };
-  if (typeof enabled === 'boolean') patch.autofarm_enabled = enabled;
-  if (seedId !== undefined) {
-    const s = seedId ? resolveSeedQuery(seedId) : null;
-    if (seedId && (!s || s.plot_type === 'linh_cac')) {
-      return { success: false, title: 'Giống không hợp lệ', description: 'Vui lòng chọn Hạt Giống thuộc khu Linh Điền.' };
+  return withFarmLock(cleanId, async () => {
+    const patch = { updated_at: new Date().toISOString() };
+    if (typeof enabled === 'boolean') patch.autofarm_enabled = enabled;
+    if (seedId !== undefined) {
+      const s = seedId ? resolveSeedQuery(seedId) : null;
+      if (seedId && (!s || s.plot_type === 'linh_cac')) {
+        return { success: false, title: 'Giống không hợp lệ', description: 'Vui lòng chọn Hạt Giống thuộc khu Linh Điền.' };
+      }
+      patch.autofarm_seed_id = s ? s.seed_id : null;
     }
-    patch.autofarm_seed_id = s ? s.seed_id : null;
-  }
-  if (eggId !== undefined) {
-    const e = eggId ? resolveSeedQuery(eggId) : null;
-    if (eggId && (!e || e.plot_type !== 'linh_cac')) {
-      return { success: false, title: 'Trứng không hợp lệ', description: 'Vui lòng chọn Trứng thuộc khu Linh Thú Các.' };
+    if (eggId !== undefined) {
+      const e = eggId ? resolveSeedQuery(eggId) : null;
+      if (eggId && (!e || e.plot_type !== 'linh_cac')) {
+        return { success: false, title: 'Trứng không hợp lệ', description: 'Vui lòng chọn Trứng thuộc khu Linh Thú Các.' };
+      }
+      patch.autofarm_egg_id = e ? e.seed_id : null;
     }
-    patch.autofarm_egg_id = e ? e.seed_id : null;
-  }
-  const { error } = await supabase.from('users').update(patch).eq('user_id', cleanId);
-  if (error) return { success: false, title: 'Lỗi lưu cấu hình', description: error.message };
-  return getAutoFarmSettings(cleanId);
+    const { error } = await supabase.from('users').update(patch).eq('user_id', cleanId);
+    if (error) return { success: false, title: 'Lỗi lưu cấu hình', description: error.message };
+    return getAutoFarmSettings(cleanId);
+  });
 }

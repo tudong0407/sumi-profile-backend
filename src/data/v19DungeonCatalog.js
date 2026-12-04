@@ -1,6 +1,7 @@
 import { em } from '../config/emojiHelper.js';
+import { ASSET_CDN_BASE_URL } from './catalog.js';
 
-export const V19_CDN_BASE = 'https://cdn.thodong.com/v1_9';
+export const V19_CDN_BASE = `${ASSET_CDN_BASE_URL}/v1_9`;
 
 export const DUNGEON_DAILY_LIMIT = 2;
 export const DUNGEON_TOTAL_FLOORS = 12;

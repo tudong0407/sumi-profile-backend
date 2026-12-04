@@ -14,6 +14,9 @@ import { getRealmByLevel } from './profileService.js';
 import { computeMarriageBuffs } from './marryService.js';
 import { getVnDateKey, memoryDailyActivityStats } from './expService.js';
 import { getQuanliLeaderboardRows, __isQuanliTestMode } from './quanliService.js';
+import { invalidateInventoryCache } from './inventoryService.js';
+import { withGlobalUserLock } from '../utils/userMutex.js';
+import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 
 export const VALID_LEADERBOARD_TYPES = ['level', 'power', 'wealth', 'marry', 'chat', 'voice', 'merchant'];
 export const DAILY_ACTIVITY_REWARDS = [500, 400, 300];
@@ -112,28 +115,11 @@ export function isSundayWeeklySettlementWindow(date = new Date()) {
 
 async function grantInventoryItem(userId, itemId, qty) {
   if (!supabase || !userId || !itemId || qty <= 0) return;
-  const nowIso = new Date().toISOString();
-  const { data: ex } = await supabase
-    .from('user_inventory')
-    .select('quantity')
-    .eq('user_id', userId)
-    .eq('item_id', itemId)
-    .maybeSingle();
-
-  if (ex) {
-    await supabase
-      .from('user_inventory')
-      .update({ quantity: Number(ex.quantity || 0) + qty, item_category: 'consumable', updated_at: nowIso })
-      .eq('user_id', userId)
-      .eq('item_id', itemId);
-  } else {
-    await supabase.from('user_inventory').insert({
-      user_id: userId,
-      item_id: itemId,
-      item_category: 'consumable',
-      quantity: qty,
-    });
+  const res = await adjustInventoryQtyAtomic(userId, itemId, 'consumable', qty, null, { client: supabase });
+  if (!res.ok) {
+    throw new Error(`Leaderboard inventory grant failed (${itemId}): ${res.error || 'UNKNOWN'}`);
   }
+  invalidateInventoryCache(userId);
 }
 
 const leaderboardCache = new Map();
@@ -416,125 +402,117 @@ export async function settleWeeklyPowerLeaderboard(opts = {}) {
     };
   }
 
-  // Atomic check/lock
-  const { data: existingRun } = await supabase
-    .from('weekly_leaderboard_runs')
-    .select('week_key, distributed_at')
-    .eq('week_key', weekKey)
-    .maybeSingle();
+  return withGlobalUserLock(`weekly_lb:${weekKey}`, async () => {
+    // Atomic check/lock
+    const { data: existingRun } = await supabase
+      .from('weekly_leaderboard_runs')
+      .select('week_key, distributed_at')
+      .eq('week_key', weekKey)
+      .maybeSingle();
 
-  if (existingRun) {
-    return {
-      success: true,
-      settled: false,
-      already_settled: true,
-      should_announce: false,
-      week_key: weekKey,
-      message: `Bảng xếp hạng tuần ${weekKey} đã được phát quà trước đó.`,
-    };
-  }
-
-  const lb = await getServerLeaderboard('power', 10);
-  if (!lb.success) return lb;
-
-  const topEntries = (lb.entries || []).filter((e) => !EXCLUDED_LEADERBOARD_IDS.has(String(e.user_id)));
-  const rewardLines = [];
-  const distributedRecords = [];
-
-  // Lock row first to prevent duplicate payout on concurrent cron calls
-  const { error: lockErr } = await supabase
-    .from('weekly_leaderboard_runs')
-    .insert({
-      week_key: weekKey,
-      distributed_at: now.toISOString(),
-      top_entries: [],
-      announcement_text: '',
-    });
-
-  if (lockErr) {
-    return {
-      success: true,
-      settled: false,
-      already_settled: true,
-      should_announce: false,
-      week_key: weekKey,
-      message: `Tuần ${weekKey} đang hoặc đã được tổng kết (${lockErr.message}).`,
-    };
-  }
-
-  const ltIcon = em('su_linhthach');
-  for (const entry of topEntries) {
-    const tier = getRewardTierForRank(entry.rank);
-    if (!tier) continue;
-
-    if (!opts.dryRun) {
-      const { data: uRow } = await supabase
-        .from('users')
-        .select('linh_thach')
-        .eq('user_id', entry.user_id)
-        .maybeSingle();
-      if (uRow) {
-        await supabase
-          .from('users')
-          .update({
-            linh_thach: Number(uRow.linh_thach || 0) + tier.linh_thach,
-            updated_at: now.toISOString(),
-          })
-          .eq('user_id', entry.user_id);
-      }
-      for (const it of tier.items) {
-        await grantInventoryItem(entry.user_id, it.item_id, it.qty);
-      }
+    if (existingRun) {
+      return {
+        success: true,
+        settled: false,
+        already_settled: true,
+        should_announce: false,
+        week_key: weekKey,
+        message: `Bảng xếp hạng tuần ${weekKey} đã được phát quà trước đó.`,
+      };
     }
 
-    const itemBadgeStr = tier.items
-      .map((it) => `${em(it.item_id)}×${it.qty}`)
-      .join(' ');
-    rewardLines.push(
-      `${rankBadge(entry.rank - 1)} <@${entry.user_id}> (**${Number(entry.power_score).toLocaleString('vi-VN')} Lực**) → **+${tier.linh_thach.toLocaleString('vi-VN')}** ${ltIcon} + ${itemBadgeStr}`,
-    );
-    distributedRecords.push({
-      rank: entry.rank,
-      user_id: entry.user_id,
-      username: entry.username,
-      power_score: entry.power_score,
-      linh_thach: tier.linh_thach,
-      items: tier.items,
-    });
-  }
+    const lb = await getServerLeaderboard('power', 10);
+    if (!lb.success) return lb;
 
-  const announcementTitle = `${em('su_winner_trophy')} TỔNG KẾT TOP 10 LỰC CHIẾN TUẦN ${weekKey} (19:00 CHỦ NHẬT)`;
-  const announcementDesc = [
-    `Chúc mừng các Cao Thủ đã xưng bá Bảng Xếp Hạng Chiến Lực Tu Tiên Giới tuần **${weekKey}**! Toàn bộ Linh Thạch, Đá Khắc Ấn, Thẻ Reset Tháp & Lương Thảo Khám Phá đã tự động gửi thẳng vào túi đồ:`,
-    '',
-    ...(rewardLines.length > 0 ? rewardLines : ['• Tuần này chưa có tu sĩ ghi danh bảng lực chiến.']),
-    '',
-    `*${em('su_sparkle')} Hẹn gặp lại vào **19:00 Chủ Nhật tuần tới** — dùng \`/top loai:power\` để theo dõi thứ hạng mỗi ngày!*`,
-  ].join('\n');
+    const topEntries = (lb.entries || []).filter((e) => !EXCLUDED_LEADERBOARD_IDS.has(String(e.user_id)));
+    const rewardLines = [];
+    const distributedRecords = [];
 
-  await supabase
-    .from('weekly_leaderboard_runs')
-    .update({
-      top_entries: distributedRecords,
-      announcement_text: announcementDesc,
-    })
-    .eq('week_key', weekKey);
+    // Lock row first to prevent duplicate payout on concurrent cron calls
+    const { error: lockErr } = await supabase
+      .from('weekly_leaderboard_runs')
+      .insert({
+        week_key: weekKey,
+        distributed_at: now.toISOString(),
+        top_entries: [],
+        announcement_text: '',
+      });
 
-  return {
-    success: true,
-    settled: true,
-    should_announce: topEntries.length > 0,
-    channel_id: WEEKLY_ANNOUNCEMENT_CHANNEL_ID,
-    week_key: weekKey,
-    winners_count: distributedRecords.length,
-    distributed: distributedRecords,
-    announcement_embed: {
-      title: announcementTitle,
-      description: announcementDesc.slice(0, 3900),
-      color: '#f59e0b',
-      footer: '',
-    },
-  };
+    if (lockErr) {
+      return {
+        success: true,
+        settled: false,
+        already_settled: true,
+        should_announce: false,
+        week_key: weekKey,
+        message: `Tuần ${weekKey} đang hoặc đã được tổng kết (${lockErr.message}).`,
+      };
+    }
+
+    const ltIcon = em('su_linhthach');
+    for (const entry of topEntries) {
+      const tier = getRewardTierForRank(entry.rank);
+      if (!tier) continue;
+
+      if (!opts.dryRun) {
+        const ltRes = await adjustUserLinhThachAtomic(entry.user_id, tier.linh_thach, { client: supabase });
+        if (!ltRes.ok) {
+          console.warn('[Leaderboard] Weekly LT payout skipped/failed:', entry.user_id, ltRes.error);
+        }
+        for (const it of tier.items) {
+          await grantInventoryItem(entry.user_id, it.item_id, it.qty);
+        }
+      }
+
+      const itemBadgeStr = tier.items
+        .map((it) => `${em(it.item_id)}×${it.qty}`)
+        .join(' ');
+      rewardLines.push(
+        `${rankBadge(entry.rank - 1)} <@${entry.user_id}> (**${Number(entry.power_score).toLocaleString('vi-VN')} Lực**) → **+${tier.linh_thach.toLocaleString('vi-VN')}** ${ltIcon} + ${itemBadgeStr}`,
+      );
+      distributedRecords.push({
+        rank: entry.rank,
+        user_id: entry.user_id,
+        username: entry.username,
+        power_score: entry.power_score,
+        linh_thach: tier.linh_thach,
+        items: tier.items,
+      });
+    }
+
+    const announcementTitle = `${em('su_winner_trophy')} TỔNG KẾT TOP 10 LỰC CHIẾN TUẦN ${weekKey} (19:00 CHỦ NHẬT)`;
+    const announcementDesc = [
+      `Chúc mừng các Cao Thủ đã xưng bá Bảng Xếp Hạng Chiến Lực Tu Tiên Giới tuần **${weekKey}**! Toàn bộ Linh Thạch, Đá Khắc Ấn, Thẻ Reset Tháp & Lương Thảo Khám Phá đã tự động gửi thẳng vào túi đồ:`,
+      '',
+      ...(rewardLines.length > 0 ? rewardLines : ['• Tuần này chưa có tu sĩ ghi danh bảng lực chiến.']),
+      '',
+      `*${em('su_sparkle')} Hẹn gặp lại vào **19:00 Chủ Nhật tuần tới** — dùng \`/top loai:power\` để theo dõi thứ hạng mỗi ngày!*`,
+    ].join('\n');
+
+    await supabase
+      .from('weekly_leaderboard_runs')
+      .update({
+        top_entries: distributedRecords,
+        announcement_text: announcementDesc,
+      })
+      .eq('week_key', weekKey);
+
+    return {
+      success: true,
+      settled: true,
+      should_announce: topEntries.length > 0,
+      channel_id: WEEKLY_ANNOUNCEMENT_CHANNEL_ID,
+      week_key: weekKey,
+      winners_count: distributedRecords.length,
+      distributed: distributedRecords,
+      announcement_embed: {
+        title: announcementTitle,
+        description: announcementDesc.slice(0, 3900),
+        color: '#f59e0b',
+        footer: '',
+      },
+    };
+  });
 }
 
 const memoryDailySettledKeys = new Set();
@@ -553,14 +531,42 @@ export async function settleDailyActivityLeaderboard(now = new Date(), { force =
   const yesterdayDate = new Date(refDate.getTime() - 24 * 3600 * 1000);
   const dateKey = targetDateKey || getVnDateKey(yesterdayDate);
 
-  if (supabase) {
-    if (!force) {
-      const { data: existing } = await supabase
-        .from('daily_activity_settlements')
-        .select('date_key')
-        .eq('date_key', dateKey)
-        .maybeSingle();
-      if (existing) {
+  return withGlobalUserLock(`daily_lb:${dateKey}`, async () => {
+    if (supabase) {
+      if (!force) {
+        const { error: claimErr } = await supabase
+          .from('daily_activity_settlements')
+          .insert({
+            date_key: dateKey,
+            winners_json: { chat: [], voice: [] },
+            settled_at: new Date().toISOString(),
+          });
+        if (claimErr) {
+          if (claimErr.code === '23505' || /duplicate|unique/i.test(claimErr.message || '')) {
+            return {
+              success: true,
+              settled: false,
+              already_settled: true,
+              should_announce: false,
+              date_key: dateKey,
+            };
+          }
+          throw new Error(`Claim daily activity settlement failed: ${claimErr.message}`);
+        }
+      } else {
+        const { error: forceErr } = await supabase
+          .from('daily_activity_settlements')
+          .upsert({
+            date_key: dateKey,
+            winners_json: { chat: [], voice: [] },
+            settled_at: new Date().toISOString(),
+          }, { onConflict: 'date_key' });
+        if (forceErr) {
+          throw new Error(`Force-claim daily activity settlement failed: ${forceErr.message}`);
+        }
+      }
+    } else {
+      if (!force && memoryDailySettledKeys.has(dateKey)) {
         return {
           success: true,
           settled: false,
@@ -569,115 +575,108 @@ export async function settleDailyActivityLeaderboard(now = new Date(), { force =
           date_key: dateKey,
         };
       }
+      memoryDailySettledKeys.add(dateKey);
     }
-  } else {
-    if (!force && memoryDailySettledKeys.has(dateKey)) {
-      return {
-        success: true,
-        settled: false,
-        already_settled: true,
-        should_announce: false,
-        date_key: dateKey,
-      };
+
+    const [chatLb, voiceLb] = await Promise.all([
+      getServerLeaderboard('chat', 3, { dateKey }),
+      getServerLeaderboard('voice', 3, { dateKey }),
+    ]);
+
+    const chatTop = (chatLb.entries || []).slice(0, 3).filter((e) => !EXCLUDED_LEADERBOARD_IDS.has(String(e.user_id)));
+    const voiceTop = (voiceLb.entries || []).slice(0, 3).filter((e) => !EXCLUDED_LEADERBOARD_IDS.has(String(e.user_id)));
+
+    const rewardUser = async (uid, amount) => {
+      if (!supabase || !uid || amount <= 0) return;
+      const ltRes = await adjustUserLinhThachAtomic(uid, amount, { client: supabase });
+      if (!ltRes.ok) {
+        console.warn('[Leaderboard] Daily LT payout failed:', uid, ltRes.error);
+      }
+    };
+
+    const chatWinners = [];
+    for (let i = 0; i < chatTop.length; i += 1) {
+      const entry = chatTop[i];
+      const ltReward = DAILY_ACTIVITY_REWARDS[i] || 300;
+      await rewardUser(entry.user_id, ltReward);
+      chatWinners.push({
+        rank: i + 1,
+        user_id: entry.user_id,
+        username: entry.username,
+        exp: entry.exp,
+        chat_count: entry.chat_count || 0,
+        linh_thach: ltReward,
+      });
     }
-    memoryDailySettledKeys.add(dateKey);
-  }
 
-  const [chatLb, voiceLb] = await Promise.all([
-    getServerLeaderboard('chat', 3, { dateKey }),
-    getServerLeaderboard('voice', 3, { dateKey }),
-  ]);
+    const voiceWinners = [];
+    for (let i = 0; i < voiceTop.length; i += 1) {
+      const entry = voiceTop[i];
+      const ltReward = DAILY_ACTIVITY_REWARDS[i] || 300;
+      await rewardUser(entry.user_id, ltReward);
+      voiceWinners.push({
+        rank: i + 1,
+        user_id: entry.user_id,
+        username: entry.username,
+        exp: entry.exp,
+        voice_minutes: entry.voice_minutes || 0,
+        linh_thach: ltReward,
+      });
+    }
 
-  const chatTop = (chatLb.entries || []).slice(0, 3).filter((e) => !EXCLUDED_LEADERBOARD_IDS.has(String(e.user_id)));
-  const voiceTop = (voiceLb.entries || []).slice(0, 3).filter((e) => !EXCLUDED_LEADERBOARD_IDS.has(String(e.user_id)));
+    const winnersJson = { chat: chatWinners, voice: voiceWinners };
+    if (supabase) {
+      const { error: updErr } = await supabase
+        .from('daily_activity_settlements')
+        .update({
+          winners_json: winnersJson,
+          settled_at: new Date().toISOString(),
+        })
+        .eq('date_key', dateKey);
+      if (updErr) {
+        console.warn('[Leaderboard] Failed updating daily_activity_settlements winners:', updErr.message);
+      }
+    }
 
-  const rewardUser = async (uid, amount) => {
-    if (!supabase || !uid || amount <= 0) return;
-    const { data: u } = await supabase.from('users').select('linh_thach').eq('user_id', uid).maybeSingle();
-    if (!u) return;
-    await supabase
-      .from('users')
-      .update({ linh_thach: Number(u.linh_thach || 0) + amount, updated_at: new Date().toISOString() })
-      .eq('user_id', uid);
-  };
+    const lt = em('su_linhthach');
+    const formatWinnerLines = (list, isChat) => {
+      if (!list.length) return ['• *Chưa có tu sĩ đạt mốc hôm qua.*'];
+      return list.map((w, idx) => {
+        const unitTxt = isChat
+          ? `${Number(w.chat_count || 0).toLocaleString('vi-VN')} tin`
+          : `${Number(w.voice_minutes || 0).toLocaleString('vi-VN')} phút`;
+        return `${rankBadge(idx)} <@${w.user_id}> — **${Number(w.exp || 0).toLocaleString('vi-VN')} EXP** *(${unitTxt})* → **+${w.linh_thach}** ${lt}`;
+      });
+    };
 
-  const chatWinners = [];
-  for (let i = 0; i < chatTop.length; i += 1) {
-    const entry = chatTop[i];
-    const ltReward = DAILY_ACTIVITY_REWARDS[i] || 300;
-    await rewardUser(entry.user_id, ltReward);
-    chatWinners.push({
-      rank: i + 1,
-      user_id: entry.user_id,
-      username: entry.username,
-      exp: entry.exp,
-      chat_count: entry.chat_count || 0,
-      linh_thach: ltReward,
-    });
-  }
+    const hasWinners = chatWinners.length > 0 || voiceWinners.length > 0;
+    const title = `${uiEm('ui_announce_horn')} VINH DANH TOP CHAT & TOP VOICE NGÀY ${dateKey}`;
+    const description = [
+      `${uiEm('ui_chat_bubble')} **TOP 3 CHAT NGÀY:**`,
+      ...formatWinnerLines(chatWinners, true),
+      '',
+      `${uiEm('ui_voice_mic')} **TOP 3 VOICE NGÀY:**`,
+      ...formatWinnerLines(voiceWinners, false),
+      '',
+      `${em('su_sparkle')} *Đã tự động cộng Linh Thạch vào tài khoản! Chốt sổ mỗi ngày lúc **00:00 (UTC+7)**.*`,
+    ].join('\n');
 
-  const voiceWinners = [];
-  for (let i = 0; i < voiceTop.length; i += 1) {
-    const entry = voiceTop[i];
-    const ltReward = DAILY_ACTIVITY_REWARDS[i] || 300;
-    await rewardUser(entry.user_id, ltReward);
-    voiceWinners.push({
-      rank: i + 1,
-      user_id: entry.user_id,
-      username: entry.username,
-      exp: entry.exp,
-      voice_minutes: entry.voice_minutes || 0,
-      linh_thach: ltReward,
-    });
-  }
-
-  const winnersJson = { chat: chatWinners, voice: voiceWinners };
-  if (supabase) {
-    await supabase.from('daily_activity_settlements').upsert({
+    return {
+      success: true,
+      settled: true,
+      should_announce: hasWinners,
+      announcement_channel_id: WEEKLY_ANNOUNCEMENT_CHANNEL_ID,
+      channel_id: WEEKLY_ANNOUNCEMENT_CHANNEL_ID,
       date_key: dateKey,
-      winners_json: winnersJson,
-      settled_at: new Date().toISOString(),
-    }, { onConflict: 'date_key' });
-  }
-
-  const lt = em('su_linhthach');
-  const formatWinnerLines = (list, isChat) => {
-    if (!list.length) return ['• *Chưa có tu sĩ đạt mốc hôm qua.*'];
-    return list.map((w, idx) => {
-      const unitTxt = isChat
-        ? `${Number(w.chat_count || 0).toLocaleString('vi-VN')} tin`
-        : `${Number(w.voice_minutes || 0).toLocaleString('vi-VN')} phút`;
-      return `${rankBadge(idx)} <@${w.user_id}> — **${Number(w.exp || 0).toLocaleString('vi-VN')} EXP** *(${unitTxt})* → **+${w.linh_thach}** ${lt}`;
-    });
-  };
-
-  const hasWinners = chatWinners.length > 0 || voiceWinners.length > 0;
-  const title = `${uiEm('ui_announce_horn')} VINH DANH TOP CHAT & TOP VOICE NGÀY ${dateKey}`;
-  const description = [
-    `${uiEm('ui_chat_bubble')} **TOP 3 CHAT NGÀY:**`,
-    ...formatWinnerLines(chatWinners, true),
-    '',
-    `${uiEm('ui_voice_mic')} **TOP 3 VOICE NGÀY:**`,
-    ...formatWinnerLines(voiceWinners, false),
-    '',
-    `${em('su_sparkle')} *Đã tự động cộng Linh Thạch vào tài khoản! Chốt sổ mỗi ngày lúc **00:00 (UTC+7)**.*`,
-  ].join('\n');
-
-  return {
-    success: true,
-    settled: true,
-    should_announce: hasWinners,
-    announcement_channel_id: WEEKLY_ANNOUNCEMENT_CHANNEL_ID,
-    channel_id: WEEKLY_ANNOUNCEMENT_CHANNEL_ID,
-    date_key: dateKey,
-    title,
-    description,
-    winners: winnersJson,
-    announcement_embed: {
       title,
       description,
-      color: '#ec4899',
-      footer: '',
-    },
-  };
+      winners: winnersJson,
+      announcement_embed: {
+        title,
+        description,
+        color: '#ec4899',
+        footer: '',
+      },
+    };
+  });
 }

@@ -14,6 +14,7 @@ import {
   tableHasSecondaryOrPartialUnique,
   deduplicateSyncChanges,
   planCrashTailRevertAndReplay,
+  createLocalPgStore,
   runImmediateMirror,
   runInstantOrPeriodicSync,
   runLegacyStartupCatchup,
@@ -1667,8 +1668,256 @@ test('planCrashTailRevertAndReplay respects partial unique predicates and avoids
     ],
   });
 
-  assert.deepEqual(plan.revertLocalTailPks, [
-    { table_name: 'user_domains', pk_json: { id: 'dom-conflict' }, op: 'U' },
-    { table_name: 'explorer_expeditions', pk_json: { expedition_id: 202 }, op: 'U' },
+  assert.deepEqual(plan.revertLocalTailPks, []);
+});
+
+test('B-I1, B-I2, B-I5, B-I7, B-C3, B-M1, B-M5, B-M6: safe U replay, mythic owner index, firstVacateSeq re-claim reset, reindexed push, advisory pool release, crossConverge & pagination', async () => {
+  // 1. B-I1: Pre-crash rows with lastOp === U on partial-unique tables are NOT deleted; hadInsert === true ARE deleted
+  const bI1Plan = planCrashTailRevertAndReplay({
+    legacyTailChanges: [
+      { seq: 1, table_name: 'user_domains', op: 'U', pk_json: { id: 'dom-pre' }, row_json: { id: 'dom-pre', user_id: 'u1', entity_kind: 'domain', entity_id: 'd1', is_equipped: true } },
+      { seq: 2, table_name: 'user_roles', op: 'U', pk_json: { id: 10 }, row_json: { id: 10, user_id: 'u1', equipped_slot: 1 } },
+      { seq: 3, table_name: 'explorer_expeditions', op: 'U', pk_json: { expedition_id: 'exp-pre' }, row_json: { expedition_id: 'exp-pre', user_id: 'u1', status: 'active' } },
+      { seq: 4, table_name: 'user_pets', op: 'U', pk_json: { pet_id: 500 }, row_json: { pet_id: 500, pet_type: 'uniq_fox', is_unique: true } },
+      { seq: 5, table_name: 'user_domains', op: 'I', pk_json: { id: 'dom-new-crash' }, row_json: { id: 'dom-new-crash', user_id: 'u1', entity_kind: 'domain', entity_id: 'd_new', is_equipped: true } },
+      { seq: 6, table_name: 'user_domains', op: 'U', pk_json: { id: 'dom-new-crash' }, row_json: { id: 'dom-new-crash', user_id: 'u1', entity_kind: 'domain', entity_id: 'd_new', is_equipped: true } },
+    ],
+    remoteChanges: [
+      { seq: 10, table_name: 'user_domains', op: 'I', pk_json: { id: 'dom-rem' }, row_json: { id: 'dom-rem', user_id: 'u1', entity_kind: 'domain', entity_id: 'd2', is_equipped: true } },
+      { seq: 11, table_name: 'user_roles', op: 'I', pk_json: { id: 20 }, row_json: { id: 20, user_id: 'u1', equipped_slot: 1 } },
+      { seq: 12, table_name: 'explorer_expeditions', op: 'I', pk_json: { expedition_id: 'exp-rem' }, row_json: { expedition_id: 'exp-rem', user_id: 'u1', status: 'active' } },
+      { seq: 13, table_name: 'user_pets', op: 'I', pk_json: { pet_id: 501 }, row_json: { pet_id: 501, pet_type: 'uniq_fox', is_unique: true } },
+    ],
+  });
+  assert.deepEqual(bI1Plan.revertLocalTailPks, [
+    { table_name: 'user_domains', pk_json: { id: 'dom-new-crash' }, op: 'I' },
   ]);
+
+  // 2. B-I2: PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_pet_items covers all 9 mythic owner item_ids
+  const mythicIds = [
+    'weapon_mythic_1', 'weapon_mythic_2', 'weapon_mythic_3',
+    'gem_mythic_1', 'gem_mythic_2', 'gem_mythic_3',
+    'soul_mythic_1', 'soul_mythic_2', 'soul_mythic_3',
+  ];
+  for (const itemId of mythicIds) {
+    assert.equal(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_pet_items[0].matches({ item_id: itemId, is_unique: false }), true);
+  }
+  assert.equal(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_pet_items[0].matches({ item_id: 'weapon_common_1', is_unique: false }), false);
+
+  // 3. B-I5: deduplicateSyncChanges clears sticky firstVacateSeq when row re-claims slot
+  const reclaimOrdered = deduplicateSyncChanges([
+    { seq: 101, table_name: 'user_domains', op: 'U', pk_json: { id: 'dom-A' }, row_json: { id: 'dom-A', user_id: 'u1', entity_kind: 'domain', is_equipped: false } },
+    { seq: 102, table_name: 'user_domains', op: 'U', pk_json: { id: 'dom-B' }, row_json: { id: 'dom-B', user_id: 'u1', entity_kind: 'domain', is_equipped: false } },
+    { seq: 103, table_name: 'user_domains', op: 'U', pk_json: { id: 'dom-A' }, row_json: { id: 'dom-A', user_id: 'u1', entity_kind: 'domain', is_equipped: true } },
+  ]);
+  assert.deepEqual(reclaimOrdered.map((r) => r.pk_json.id), ['dom-B', 'dom-A']);
+
+  const slotReclaimOrdered = deduplicateSyncChanges([
+    { seq: 201, table_name: 'user_roles', op: 'U', pk_json: { id: 'r-A' }, row_json: { id: 'r-A', equipped_slot: null } },
+    { seq: 202, table_name: 'user_roles', op: 'U', pk_json: { id: 'r-B' }, row_json: { id: 'r-B', equipped_slot: null } },
+    { seq: 203, table_name: 'user_roles', op: 'U', pk_json: { id: 'r-A' }, row_json: { id: 'r-A', equipped_slot: 1 } },
+  ]);
+  assert.deepEqual(slotReclaimOrdered.map((r) => r.pk_json.id), ['r-B', 'r-A']);
+
+  // 4. B-C3 & B-M6: pushPendingToTargets reindexes p_changes seq 1..N so firstVacateSeq order survives RPC ORDER BY seq ASC, while preserving origin_seq & created_at
+  const pushState = { last_push_seq: { supa: 100 }, meta: {} };
+  const pushRawRows = [
+    { seq: 101, table_name: 'user_domains', op: 'U', pk_json: { id: 'dom-old' }, row_json: { id: 'dom-old', user_id: 'u1', entity_kind: 'domain', is_equipped: false }, created_at: '2026-12-04T09:00:00.000Z' },
+    { seq: 102, table_name: 'user_domains', op: 'I', pk_json: { id: 'dom-new' }, row_json: { id: 'dom-new', user_id: 'u1', entity_kind: 'domain', is_equipped: true }, created_at: '2026-12-04T09:00:01.000Z' },
+    { seq: 103, table_name: 'user_domains', op: 'U', pk_json: { id: 'dom-old' }, row_json: { id: 'dom-old', user_id: 'u1', entity_kind: 'domain', quantity: 2 }, created_at: '2026-12-04T09:00:02.000Z' },
+  ];
+  const pushedPayloads = [];
+  const pushRes = await runImmediateMirror({
+    nodeRole: 'tuf',
+    controlState: { selectedMode: 'TUF', activeWriter: 'tuf', effectiveSource: 'tuf' },
+    targetUrls: { supa: 'https://supa.example.co' },
+    supabaseKey: 'k',
+    routerAdminSecret: '',
+    localStore: {
+      async acquireAdvisoryLock() { return true; },
+      async releaseAdvisoryLock() {},
+      async readSyncState() { return JSON.parse(JSON.stringify(pushState)); },
+      async updateSyncState(p) { if (p.last_push_seq) pushState.last_push_seq = { ...pushState.last_push_seq, ...p.last_push_seq }; },
+      async pullLocalChanges(afterSeq) { return { rows: pushRawRows.filter((r) => r.seq > afterSeq), headSeq: 103, sequences: {} }; },
+    },
+    fetchImpl: async (_url, init) => {
+      pushedPayloads.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    },
+  });
+  assert.equal(pushRes.ok, true);
+  assert.deepEqual(
+    pushedPayloads[0].p_changes.map((c) => ({ id: c.pk_json.id, seq: c.seq, origin_seq: c.origin_seq })),
+    [
+      { id: 'dom-old', seq: 1, origin_seq: 103 },
+      { id: 'dom-new', seq: 2, origin_seq: 102 },
+    ],
+  );
+  assert.equal(pushState.last_push_seq.supa, 103);
+
+  // 5. B-I7: acquireAdvisoryLock & releaseAdvisoryLock pass error to client.release(err) on query failure
+  const releaseArgs = [];
+  let queryStep = 0;
+  const fakePool = {
+    async connect() {
+      return {
+        async query(sql) {
+          queryStep += 1;
+          if (sql.includes('pg_try_advisory_lock') && queryStep === 1) {
+            throw new Error('ACQUIRE_DB_DROP');
+          }
+          if (sql.includes('pg_try_advisory_lock')) {
+            return { rows: [{ locked: true }] };
+          }
+          if (sql.includes('pg_advisory_unlock')) {
+            throw new Error('UNLOCK_DB_DROP');
+          }
+          return { rows: [] };
+        },
+        release(arg) {
+          releaseArgs.push(arg || null);
+        },
+      };
+    },
+  };
+  const pgStore = createLocalPgStore({ localPgUrl: 'postgresql://postgres@127.0.0.1:5432/sumi', nodeName: 'legacy', pool: fakePool });
+  await assert.rejects(() => pgStore.acquireAdvisoryLock(), /ACQUIRE_DB_DROP/);
+  assert.ok(releaseArgs[0] instanceof Error && releaseArgs[0].message === 'ACQUIRE_DB_DROP');
+  assert.equal(await pgStore.acquireAdvisoryLock(), true);
+  await assert.rejects(() => pgStore.releaseAdvisoryLock(), /UNLOCK_DB_DROP/);
+  assert.ok(releaseArgs[1] instanceof Error && releaseArgs[1].message === 'UNLOCK_DB_DROP');
+
+  // 6. B-M1 & B-M5: UTC timestamp normalization + (origin_node, origin_seq) tie-break, crossConverge skips origin_node,
+  // non-finite last_push_seq guard, paginated localTailPull, and remote_cursors persisted on empty cursor reset
+  const crossApplies = [];
+  const paginatedCalls = [];
+  const mixedState = {
+    last_push_seq: { tuf: 'corrupt', supa: 10 },
+    meta: { remote_cursors: { tuf: 50, supa: 50 } },
+  };
+  const catchupRes = await runLegacyStartupCatchup({
+    targets: { tuf: 'http://tuf.local:5435', supa: 'https://supa.cloud' },
+    tufAdminUrl: '',
+    supabaseKey: 'k',
+    routerUrl: 'https://api.thodong.com',
+    routerAdminSecret: 'r',
+    localStore: {
+      async acquireAdvisoryLock() { return true; },
+      async releaseAdvisoryLock() {},
+      async readSyncState() { return JSON.parse(JSON.stringify(mixedState)); },
+      async updateSyncState(p) {
+        if (p.last_push_seq) mixedState.last_push_seq = { ...mixedState.last_push_seq, ...p.last_push_seq };
+        if (p.meta) mixedState.meta = { ...mixedState.meta, ...p.meta };
+      },
+      async pullLocalChanges(afterSeq, limit) {
+        paginatedCalls.push({ afterSeq, limit });
+        if (limit === 1) return { rows: [], headSeq: 12, sequences: {} };
+        if (afterSeq === 10) {
+          return {
+            rows: [{ seq: 11, table_name: 'users', op: 'U', pk_json: { user_id: 'u_tail' }, row_json: { exp: 1 } }],
+            maxSeq: 11,
+            headSeq: 12,
+            hasMore: true,
+            sequences: {},
+          };
+        }
+        return {
+          rows: [{ seq: 12, table_name: 'user_pets', op: 'I', pk_json: { pet_id: 9999 }, row_json: { pet_id: 9999, user_id: 'u_tail' } }],
+          maxSeq: 12,
+          headSeq: 12,
+          hasMore: false,
+          sequences: {},
+        };
+      },
+      async applyLocalSync() { return { ok: true }; },
+    },
+    fetchImpl: async (url, init = {}) => {
+      const body = init.body ? JSON.parse(init.body) : {};
+      if (url.endsWith('/_router/db-state')) {
+        return new Response(JSON.stringify({ selectedMode: 'LEGACY', activeWriter: 'tuf', effectiveSource: 'tuf' }), { status: 200 });
+      }
+      if (url.endsWith('/_router/db-mode')) {
+        return new Response(JSON.stringify({ ok: true, state: { selectedMode: 'LEGACY', activeWriter: 'legacy' } }), { status: 200 });
+      }
+      if (url.startsWith('http://tuf.local:5435/rest/v1/rpc/rpc_sumi_sync_pull')) {
+        return new Response(
+          JSON.stringify({
+            rows: [
+              // Identical UTC instant formatted in +07:00 vs Z: 17:00:00+07:00 === 10:00:00Z!
+              // Ties broken by origin_node ('supa' < 'tuf'), so 'tuf' wins!
+              { seq: 51, origin_node: 'tuf', origin_seq: 51, table_name: 'users', op: 'U', pk_json: { user_id: 'u1' }, row_json: { exp: 222 }, created_at: '2026-12-03T17:00:00.000+07:00' },
+              // Row originated on 'supa' and mirrored onto 'tuf' -> must NOT be pushed back to 'supa'
+              { seq: 52, origin_node: 'supa', origin_seq: 51, table_name: 'users', op: 'U', pk_json: { user_id: 'u2' }, row_json: { exp: 333 }, created_at: '2026-12-03T10:01:00.000Z' },
+            ],
+            maxSeq: 52,
+            headSeq: 52,
+            hasMore: false,
+            sequences: {},
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith('https://supa.cloud/rest/v1/rpc/rpc_sumi_sync_pull')) {
+        if (body.p_after_seq === 50) {
+          return new Response(
+            JSON.stringify({
+              rows: [
+                { seq: 51, origin_node: 'supa', origin_seq: 51, table_name: 'users', op: 'U', pk_json: { user_id: 'u1' }, row_json: { exp: 111 }, created_at: '2026-12-03T10:00:00.000Z' },
+              ],
+              maxSeq: 51,
+              headSeq: 51,
+              hasMore: false,
+              sequences: {},
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ rows: [], maxSeq: 51, headSeq: 51, hasMore: false, sequences: {} }), { status: 200 });
+      }
+      if (url.includes('/rest/v1/rpc/rpc_sumi_sync_apply')) {
+        crossApplies.push({ url, body });
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    },
+  });
+  assert.equal(catchupRes.ok, true);
+  // Paginated localTailPull fetched page 1 (afterSeq=10) AND page 2 (afterSeq=11)
+  assert.ok(paginatedCalls.some((c) => c.afterSeq === 10 && c.limit === 5000));
+  assert.ok(paginatedCalls.some((c) => c.afterSeq === 11 && c.limit === 5000));
+  // u2 had origin_node: 'supa' so crossConvergePeers must NOT echo u2 back to supa!
+  const supaCross = crossApplies.find((p) => p.url.startsWith('https://supa.cloud'));
+  assert.ok(supaCross);
+  assert.deepEqual(supaCross.body.p_changes.map((c) => c.pk_json.user_id), ['u1']);
+  assert.equal(supaCross.body.p_changes[0].row_json.exp, 222);
+
+  // Empty cursor reset when activeWriter=legacy & allRemoteRows=[] still persists reset remote_cursors
+  const resetMetaState = { last_push_seq: { tuf: 10 }, meta: { remote_cursors: { tuf: 500 } } };
+  await runLegacyStartupCatchup({
+    targets: { tuf: 'http://tuf.local:5435' },
+    tufAdminUrl: '',
+    supabaseKey: 'k',
+    routerUrl: 'https://api.thodong.com',
+    routerAdminSecret: 'r',
+    localStore: {
+      async acquireAdvisoryLock() { return true; },
+      async releaseAdvisoryLock() {},
+      async readSyncState() { return JSON.parse(JSON.stringify(resetMetaState)); },
+      async updateSyncState(p) {
+        if (p.last_push_seq) resetMetaState.last_push_seq = { ...resetMetaState.last_push_seq, ...p.last_push_seq };
+        if (p.meta) resetMetaState.meta = { ...resetMetaState.meta, ...p.meta };
+      },
+      async pullLocalChanges() { return { rows: [], headSeq: 10, sequences: {} }; },
+    },
+    fetchImpl: async (url) => {
+      if (url.endsWith('/_router/db-state')) {
+        return new Response(JSON.stringify({ selectedMode: 'LEGACY', activeWriter: 'legacy', effectiveSource: 'legacy' }), { status: 200 });
+      }
+      if (url.endsWith('/_router/db-mode')) {
+        return new Response(JSON.stringify({ ok: true, state: { selectedMode: 'LEGACY', activeWriter: 'legacy' } }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ rows: [], maxSeq: 0, headSeq: 0, hasMore: false, sequences: {} }), { status: 200 });
+    },
+  });
+  assert.equal(resetMetaState.meta.remote_cursors.tuf, 0);
 });

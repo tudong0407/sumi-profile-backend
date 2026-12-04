@@ -5,6 +5,7 @@
 
 import { supabase } from '../config/supabase.js';
 import { withGlobalUserLock } from '../utils/userMutex.js';
+import { adjustUserLinhThachAtomic } from '../utils/atomicLedger.js';
 import { getUserBusyExplorationAssets } from './explorerService.js';
 import {
   DOMAIN_CATALOG,
@@ -489,18 +490,38 @@ export async function dismantleDomainEntity(userId, rawTarget) {
         };
       }
 
-      const nextBal = Number(user?.linh_thach || 0) + totalRefund;
-      ops.push(supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', cleanId));
-      ops.push(trackQuestActivity(cleanId, { craftDelta: totalUnits }));
+      const domainResults = await Promise.all(ops);
+      const domErr = domainResults.find((r) => r?.error)?.error;
+      if (domErr) {
+        return {
+          success: false,
+          status: 500,
+          error: 'DISMANTLE_DOMAIN_FAILED',
+          message: 'Lỗi cập nhật kho Linh Vực khi phân giải.',
+        };
+      }
+      const ltRes = totalRefund > 0
+        ? await adjustUserLinhThachAtomic(cleanId, totalRefund)
+        : { ok: true, newBalance: Number(user?.linh_thach || 0) };
+      if (!ltRes.ok) {
+        return {
+          success: false,
+          status: 500,
+          error: ltRes.error || 'DISMANTLE_LT_FAILED',
+          message: 'Lỗi cộng Linh Thạch khi phân giải Linh Vực.',
+        };
+      }
+      const nextBal = ltRes.newBalance !== null ? Number(ltRes.newBalance) : (Number(user?.linh_thach || 0) + totalRefund);
+      const postOps = [trackQuestActivity(cleanId, { craftDelta: totalUnits })];
       if (deletedDomainIds.length > 0 || deletedSenseIds.length > 0 || deletedRealmIds.length > 0) {
-        ops.push(clearStaleLoadoutReferences(cleanId, {
+        postOps.push(clearStaleLoadoutReferences(cleanId, {
           domainIds: deletedDomainIds,
           senseIds: deletedSenseIds,
           realmIds: deletedRealmIds,
           nowIso,
         }));
       }
-      await Promise.all(ops);
+      await Promise.all(postOps);
       await invalidateInventoryCache(cleanId);
 
       return {
@@ -539,25 +560,45 @@ export async function dismantleDomainEntity(userId, rawTarget) {
       return { success: false, status: 400, error: 'EQUIPPED_PROTECTED', message: `Vui lòng tháo **${resolved.meta.name}** ra trước khi phân giải bản cuối cùng.` };
     }
     const busyExp = await getUserBusyExplorationAssets(cleanId);
-    if (busyExp?.isExploring && busyExp.busyDomainIds.has(resolved.meta.id) && row.quantity <= 1) {
+    const isBusy = Boolean(busyExp?.isExploring && busyExp.busyDomainIds.has(resolved.meta.id));
+    if (isBusy && row.quantity <= 1) {
       return { success: false, status: 400, error: 'DOMAIN_BUSY_EXPLORING', message: `${uiEm('ui_compass_dir')} **${resolved.meta.name}** đang được trang bị trong chuyến Khám Phá (\`/explorer\`) — không thể phân giải lúc này!` };
     }
 
-    const dismantleCount = row.is_equipped ? (row.quantity - 1) : row.quantity;
+    const keepOne = Boolean(row.is_equipped || isBusy);
+    const dismantleCount = keepOne ? (row.quantity - 1) : row.quantity;
+    if (dismantleCount <= 0) {
+      return { success: false, status: 400, error: isBusy ? 'DOMAIN_BUSY_EXPLORING' : 'EQUIPPED_PROTECTED', message: `Không thể phân giải bản cuối cùng của **${resolved.meta.name}**.` };
+    }
     const perUnitLt = DOMAIN_DISMANTLE_VALUES[resolved.meta.rarity_key] || 6;
     const refundLt = dismantleCount * perUnitLt;
-    const nextBal = Number(user?.linh_thach || 0) + refundLt;
     const nowIso = new Date().toISOString();
 
-    const ops = [
-      supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', cleanId),
-    ];
-    if (row.is_equipped) {
-      ops.push(supabase.from('user_domains').update({ quantity: 1, updated_at: nowIso }).eq('id', row.id));
-    } else {
-      ops.push(supabase.from('user_domains').delete().eq('id', row.id));
+    const domWriteRes = await (keepOne
+      ? supabase.from('user_domains').update({ quantity: 1, updated_at: nowIso }).eq('id', row.id)
+      : supabase.from('user_domains').delete().eq('id', row.id));
+    if (domWriteRes?.error) {
+      return { success: false, status: 500, error: 'DISMANTLE_DOMAIN_FAILED', message: 'Lỗi cập nhật kho Linh Vực khi phân giải.' };
+    }
+
+    const ltRes = refundLt > 0
+      ? await adjustUserLinhThachAtomic(cleanId, refundLt)
+      : { ok: true, newBalance: Number(user?.linh_thach || 0) };
+    if (!ltRes.ok) {
+      if (keepOne) {
+        await supabase.from('user_domains').update({ quantity: row.quantity, updated_at: nowIso }).eq('id', row.id).catch(() => {});
+      } else {
+        const { id, ...restoreRow } = row;
+        await supabase.from('user_domains').insert(restoreRow).catch(() => {});
+      }
+      return { success: false, status: 500, error: ltRes.error || 'DISMANTLE_LT_FAILED', message: 'Lỗi cộng Linh Thạch khi phân giải Linh Vực.' };
+    }
+    const nextBal = ltRes.newBalance !== null ? Number(ltRes.newBalance) : (Number(user?.linh_thach || 0) + refundLt);
+
+    const postOps = [trackQuestActivity(cleanId, { craftDelta: 1 })];
+    if (!keepOne) {
       const slotCol = resolved.kind === 'domain' ? 'domain_id' : resolved.kind === 'sense' ? 'sense_id' : 'realm_id';
-      ops.push(
+      postOps.push(
         supabase
           .from('user_loadouts')
           .update({ [slotCol]: null, updated_at: nowIso })
@@ -565,9 +606,8 @@ export async function dismantleDomainEntity(userId, rawTarget) {
           .eq(slotCol, resolved.meta.id),
       );
     }
-    ops.push(trackQuestActivity(cleanId, { craftDelta: 1 }));
-    await Promise.all(ops);
-    invalidateInventoryCache(cleanId);
+    await Promise.all(postOps);
+    await invalidateInventoryCache(cleanId);
 
     return {
       success: true,

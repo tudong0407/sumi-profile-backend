@@ -65,25 +65,67 @@ function isPrivateRfc1918Ipv4(octets) {
   return false;
 }
 
-function collectLocalIpv4Prefixes(ifacesObj) {
-  const prefixes = new Set();
-  if (!ifacesObj || typeof ifacesObj !== 'object') return prefixes;
+function octetsToInt32(octets) {
+  return ((octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]) >>> 0;
+}
+
+function parseSubnetMaskInt(entry) {
+  if (entry && typeof entry.cidr === 'string') {
+    const m = entry.cidr.trim().match(/\/(\d{1,2})$/);
+    if (m) {
+      const prefixLen = Number(m[1]);
+      if (Number.isInteger(prefixLen) && prefixLen >= 1 && prefixLen <= 32) {
+        return (0xffffffff << (32 - prefixLen)) >>> 0;
+      }
+    }
+  }
+  if (entry && typeof entry.netmask === 'string') {
+    const maskOctets = parseIpv4Octets(entry.netmask.trim());
+    if (maskOctets) {
+      const maskInt = octetsToInt32(maskOctets);
+      if (maskInt > 0) return maskInt;
+    }
+  }
+  return 0xffffff00; // Default /24 when cidr/netmask omitted
+}
+
+function isPrivateRfc1918Url(rawUrl) {
+  try {
+    const hostname = new URL(normalizeBaseUrl(rawUrl)).hostname.replace(/^\[|\]$/g, '');
+    const octets = parseIpv4Octets(hostname);
+    return Boolean(octets && octets[0] !== 127 && isPrivateRfc1918Ipv4(octets));
+  } catch {
+    return false;
+  }
+}
+
+function collectLocalIpv4Subnets(ifacesObj) {
+  const subnets = [];
+  const seen = new Set();
+  if (!ifacesObj || typeof ifacesObj !== 'object') return subnets;
   for (const entries of Object.values(ifacesObj)) {
     if (!Array.isArray(entries)) continue;
     for (const entry of entries) {
       if (!entry || entry.internal) continue;
       if (entry.family !== 'IPv4' && entry.family !== 4) continue;
       const octets = parseIpv4Octets(entry.address);
-      if (!octets || octets[0] === 127) continue;
-      prefixes.add(`${octets[0]}.${octets[1]}.${octets[2]}`);
+      if (!octets || octets[0] === 0 || octets[0] === 127 || (octets[0] === 169 && octets[1] === 254)) continue;
+      const ipInt = octetsToInt32(octets);
+      const maskInt = parseSubnetMaskInt(entry);
+      const networkInt = (ipInt & maskInt) >>> 0;
+      const dedupKey = `${networkInt}/${maskInt}`;
+      if (seen.has(dedupKey)) continue;
+      seen.add(dedupKey);
+      subnets.push({ networkInt, maskInt });
     }
   }
-  return prefixes;
+  return subnets;
 }
 
 /**
- * Checks whether a URL targeting a private RFC1918 LAN IPv4 shares a /24 subnet
- * with a non-internal local interface. Loopback and public hostnames always return true.
+ * Checks whether a URL targeting a private RFC1918 LAN IPv4 shares a subnet
+ * with a non-internal local interface (honoring CIDR/netmask, defaulting to /24).
+ * Loopback and public hostnames always return true.
  */
 export function isLanUrlReachableOnLocalSubnet(rawUrl, { nowMs = Date.now(), interfaces = null } = {}) {
   const clean = normalizeBaseUrl(rawUrl);
@@ -105,18 +147,19 @@ export function isLanUrlReachableOnLocalSubnet(rawUrl, { nowMs = Date.now(), int
     return true;
   }
 
-  let prefixes;
+  let subnets;
   if (interfaces !== null && interfaces !== undefined) {
-    prefixes = collectLocalIpv4Prefixes(interfaces);
+    subnets = collectLocalIpv4Subnets(interfaces);
   } else {
-    if (!cachedSubnetPrefixes || nowMs - cachedSubnetAt >= SUBNET_CACHE_TTL_MS) {
-      cachedSubnetPrefixes = collectLocalIpv4Prefixes(os.networkInterfaces());
+    if (!cachedSubnetPrefixes || nowMs < cachedSubnetAt || nowMs - cachedSubnetAt >= SUBNET_CACHE_TTL_MS) {
+      cachedSubnetPrefixes = collectLocalIpv4Subnets(os.networkInterfaces());
       cachedSubnetAt = nowMs;
     }
-    prefixes = cachedSubnetPrefixes;
+    subnets = cachedSubnetPrefixes;
   }
 
-  return prefixes.has(`${octets[0]}.${octets[1]}.${octets[2]}`);
+  const targetInt = octetsToInt32(octets);
+  return subnets.some((s) => ((targetInt & s.maskInt) >>> 0) === s.networkInt);
 }
 
 export function resolveNodeRole(env = process.env) {
@@ -153,18 +196,20 @@ export function getDbNodeUrlMap(env = process.env) {
         : 'https://supa.thodong.com');
 
   const legacyFallback =
-    normalizeBaseUrl(env?.DB_URL_LEGACY_FALLBACK) ||
-    (role === 'render' || role === 'legacy'
-      ? ''
-      : (rawSupaFallback || 'https://supa.thodong.com'));
+    env?.DB_URL_LEGACY_FALLBACK !== undefined
+      ? normalizeBaseUrl(env.DB_URL_LEGACY_FALLBACK)
+      : (role === 'render' || role === 'legacy'
+          ? ''
+          : (rawSupaFallback || 'https://supa.thodong.com'));
 
   const tufPrimary =
     normalizeBaseUrl(env?.DB_URL_TUF) ||
     (role === 'tuf' ? 'http://127.0.0.1:5435' : 'https://tuf-supa.thodong.com');
 
   const tufFallback =
-    normalizeBaseUrl(env?.DB_URL_TUF_FALLBACK) ||
-    (role === 'render' ? '' : 'https://tuf-supa.thodong.com');
+    env?.DB_URL_TUF_FALLBACK !== undefined
+      ? normalizeBaseUrl(env.DB_URL_TUF_FALLBACK)
+      : (role === 'render' || role === 'tuf' ? '' : 'https://tuf-supa.thodong.com');
 
   const supaPrimary =
     normalizeBaseUrl(env?.DB_URL_SUPA || env?.SUPABASE_CLOUD_URL) ||
@@ -369,12 +414,12 @@ function applyCachedControlState(nextRaw, nowMs = Date.now(), { force = false } 
     if (next.writerEpoch < cachedControlState.writerEpoch) {
       return cachedControlState;
     }
-    if (
-      !force &&
-      next.writerEpoch === cachedControlState.writerEpoch &&
-      next.updatedAt < cachedControlState.updatedAt
-    ) {
-      return cachedControlState;
+    if (!force && next.writerEpoch === cachedControlState.writerEpoch) {
+      const nextMs = Date.parse(next.updatedAt);
+      const currMs = Date.parse(cachedControlState.updatedAt);
+      if (Number.isFinite(nextMs) && Number.isFinite(currMs) ? nextMs < currMs : next.updatedAt < cachedControlState.updatedAt) {
+        return cachedControlState;
+      }
     }
     if (
       next.activeWriter !== cachedControlState.activeWriter ||
@@ -650,6 +695,32 @@ export function createResilientSupabaseFetch({
     const hasFallback = Boolean(fallback && fallback !== primary);
     let fallbackUntil = 0;
 
+    const fetchFallbackWithTimeout = async (rawUrl, init, t0) => {
+      const fbController = new AbortController();
+      const fbTimeoutMs = Math.max(timeoutMs, cloudTimeoutMs);
+      const fbTimer = setTimeout(
+        () => fbController.abort(new Error(`Fallback Supabase timeout (${fbTimeoutMs}ms)`)),
+        fbTimeoutMs,
+      );
+      fbTimer.unref?.();
+      const onCallerAbort = () => fbController.abort(init.signal.reason);
+      if (init.signal) {
+        if (init.signal.aborted) fbController.abort(init.signal.reason);
+        else init.signal.addEventListener('abort', onCallerAbort, { once: true });
+      }
+      try {
+        const fbResp = await fetchImpl(rewriteTo(rawUrl, fallback), { ...init, signal: fbController.signal });
+        recordResult(fallback, fbResp.status, t0, fbResp.ok ? null : `HTTP_${fbResp.status}`);
+        return fbResp;
+      } catch (fbErr) {
+        recordResult(fallback, 0, t0, fbErr?.message || 'NETWORK_ERROR');
+        throw fbErr;
+      } finally {
+        clearTimeout(fbTimer);
+        init.signal?.removeEventListener?.('abort', onCallerAbort);
+      }
+    };
+
     return async (input, init = {}) => {
       const rawUrl = typeof input === 'string' ? input : input?.url || String(input);
       const t0 = now();
@@ -666,17 +737,16 @@ export function createResilientSupabaseFetch({
       }
 
       if (now() < fallbackUntil) {
-        const resp = await fetchImpl(rewriteTo(rawUrl, fallback), init);
-        recordResult(fallback, resp.status, t0, resp.ok ? null : `HTTP_${resp.status}`);
-        return resp;
+        return fetchFallbackWithTimeout(rawUrl, init, t0);
       }
 
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(new Error(`Primary Supabase timeout (${timeoutMs}ms)`)), timeoutMs);
       timer.unref?.();
+      const onCallerAbort = () => controller.abort(init.signal.reason);
       if (init.signal) {
         if (init.signal.aborted) controller.abort(init.signal.reason);
-        else init.signal.addEventListener('abort', () => controller.abort(init.signal.reason), { once: true });
+        else init.signal.addEventListener('abort', onCallerAbort, { once: true });
       }
 
       try {
@@ -684,19 +754,20 @@ export function createResilientSupabaseFetch({
         if (TRANSIENT_STATUSES.has(resp.status)) {
           await resp.body?.cancel?.().catch(() => {});
           fallbackUntil = now() + cooldownMs;
-          const fbResp = await fetchImpl(rewriteTo(rawUrl, fallback), init);
-          recordResult(fallback, fbResp.status, t0, fbResp.ok ? null : `HTTP_${fbResp.status}`);
-          return fbResp;
+          return fetchFallbackWithTimeout(rawUrl, init, t0);
         }
         recordResult(primary, resp.status, t0, resp.ok ? null : `HTTP_${resp.status}`);
         return resp;
-      } catch {
+      } catch (err) {
+        if (init?.signal?.aborted) {
+          recordResult(primary, 0, t0, err?.message || 'ABORTED');
+          throw err;
+        }
         fallbackUntil = now() + cooldownMs;
-        const fbResp = await fetchImpl(rewriteTo(rawUrl, fallback), init);
-        recordResult(fallback, fbResp.status, t0, fbResp.ok ? null : `HTTP_${fbResp.status}`);
-        return fbResp;
+        return fetchFallbackWithTimeout(rawUrl, init, t0);
       } finally {
         clearTimeout(timer);
+        init.signal?.removeEventListener?.('abort', onCallerAbort);
       }
     };
   }
@@ -820,6 +891,10 @@ export function createResilientSupabaseFetch({
         lastError = err;
         const callerAborted = Boolean(init?.signal?.aborted);
         if (!callerAborted) {
+          if (isPrivateRfc1918Url(hop.url)) {
+            cachedSubnetPrefixes = null;
+            cachedSubnetAt = 0;
+          }
           cooldownUntilByUrl.set(hop.url, now() + cooldownMs);
           if (!hasMoreHopsForSameSource && hop.source === state.activeWriter && nodeRole !== 'render') {
             const nextDiff = candidateHops.slice(i + 1).find((n) => n.source !== hop.source);
@@ -845,12 +920,17 @@ const supabaseUrl = normalizeBaseUrl(process.env.SUPABASE_URL) || initialNodeUrl
 const supabaseFallbackUrl = normalizeBaseUrl(process.env.SUPABASE_FALLBACK_URL) || initialNodeUrlMap.DB_URL_LEGACY_FALLBACK;
 const supabaseKey = process.env.SUPABASE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 
+const initialNodeRole = resolveNodeRole();
 const supabaseTelemetry = {
   primaryHost: extractSafeHost(supabaseUrl),
   fallbackHost: extractSafeHost(supabaseFallbackUrl),
   activeHost: extractSafeHost(supabaseUrl),
-  activeSource: resolveNodeRole() === 'tuf' && /^https?:\/\/127\.0\.0\.1/i.test(supabaseUrl) ? 'tuf' : 'legacy',
-  nodeRole: resolveNodeRole(),
+  activeSource: initialNodeRole === 'render'
+    ? 'supa'
+    : (initialNodeRole === 'tuf' && /^https?:\/\/(127\.0\.0\.1|localhost)/i.test(supabaseUrl)
+        ? 'tuf'
+        : (/\.supabase\.co/i.test(supabaseUrl) ? 'supa' : 'legacy')),
+  nodeRole: initialNodeRole,
   isLocalOrLan: /^https?:\/\/(127\.0\.0\.1|localhost|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.|supa\.thodong\.com|tuf-supa\.thodong\.com)/i.test(supabaseUrl),
   selectedMode: 'LEGACY',
   effectiveSource: 'legacy',

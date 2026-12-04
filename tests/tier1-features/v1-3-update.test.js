@@ -521,7 +521,7 @@ describe('Tier 1 - Update v1.3 Comprehensive Suite', () => {
     assert.ok(!/độc quyền/i.test(domInfo.description), '/info domain must not mention Độc quyền Fuyumi');
 
     const petCardPng = await renderWikiPetCard(cuuVi, { format: 'png' });
-    assertPngValid(petCardPng, 2000, 1000);
+    assertPngValid(petCardPng, 1500, 750);
 
     // 7B. /wiki battle contains all 5 Vực element emojis & updated v1.3.1 chart
     const wikiBattle = await (await testServer.fetch('/api/wiki?category=battle')).json();

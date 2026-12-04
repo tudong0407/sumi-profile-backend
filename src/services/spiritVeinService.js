@@ -11,6 +11,7 @@
 import crypto from 'crypto';
 import { supabase } from '../config/supabase.js';
 import { withGlobalUserLock } from '../utils/userMutex.js';
+import { adjustUserLinhThachAtomic } from '../utils/atomicLedger.js';
 import { V14_SPIRIT_VEIN_TIERS } from '../data/v14ExpansionCatalog.js';
 import { DOMAIN_BY_ID, DIVINE_SENSE_BY_ID, DIVINE_REALM_BY_ID } from '../data/catalog.js';
 import { em, uiEm } from '../config/emojiHelper.js';
@@ -211,7 +212,7 @@ export function buildBossCombatant(tier) {
 export async function settleVeinIncomeSegment(session, settleUntilDate = new Date(), markSettled = false) {
   if (!supabase || !session) return { paidTotal: 0, perMember: 0, clanBonus: 0, minutes: 0 };
 
-  return withVeinLock(`settle:${session.session_id}`, async () => {
+  return withVeinLock(`vein_settle:${session.session_id}`, async () => {
     const { data: fresh } = await supabase
       .from('spirit_vein_sessions')
       .select('*')
@@ -243,12 +244,8 @@ export async function settleVeinIncomeSegment(session, settleUntilDate = new Dat
         for (const uid of members) {
           const ltRes = await applyAllSourceLtBonus(uid, perMember).catch(() => ({ finalLt: perMember }));
           const memberPayout = Number(ltRes?.finalLt || perMember);
-          const { data: u } = await supabase.from('users').select('linh_thach').eq('user_id', uid).maybeSingle();
-          if (u) {
-            await supabase
-              .from('users')
-              .update({ linh_thach: Number(u.linh_thach || 0) + memberPayout, updated_at: nowIso })
-              .eq('user_id', uid);
+          if (memberPayout > 0) {
+            await adjustUserLinhThachAtomic(uid, memberPayout, { client: supabase });
           }
         }
       }
@@ -257,16 +254,22 @@ export async function settleVeinIncomeSegment(session, settleUntilDate = new Dat
       if (cur.holder_clan_id) {
         clanBonus = Math.floor(paidTotal * 0.15);
         if (clanBonus > 0) {
-          const { data: clan } = await supabase
-            .from('clans')
-            .select('clan_treasury')
-            .eq('clan_id', cur.holder_clan_id)
-            .maybeSingle();
-          if (clan) {
-            await supabase
+          for (let attempt = 0; attempt < 3; attempt += 1) {
+            const { data: clan } = await supabase
               .from('clans')
-              .update({ clan_treasury: Number(clan.clan_treasury || 0) + clanBonus, updated_at: nowIso })
-              .eq('clan_id', cur.holder_clan_id);
+              .select('clan_treasury')
+              .eq('clan_id', cur.holder_clan_id)
+              .maybeSingle();
+            if (!clan) break;
+            const prevTreasury = Number(clan.clan_treasury || 0);
+            const { data: updatedClan, error: clanErr } = await supabase
+              .from('clans')
+              .update({ clan_treasury: prevTreasury + clanBonus, updated_at: nowIso })
+              .eq('clan_id', cur.holder_clan_id)
+              .eq('clan_treasury', prevTreasury)
+              .select('clan_id')
+              .maybeSingle();
+            if (!clanErr && updatedClan) break;
           }
         }
       }
@@ -295,7 +298,7 @@ export async function settleVeinIncomeSegment(session, settleUntilDate = new Dat
  */
 export async function settleExpiredSpiritVeins(now = new Date()) {
   if (!supabase) return [];
-  return withVeinLock('settle_expired', async () => {
+  return withVeinLock('vein_expire', async () => {
     const nowIso = now.toISOString();
     const { data: expired } = await supabase
       .from('spirit_vein_sessions')
@@ -384,7 +387,9 @@ export async function getSpiritVeinsOverview(userId = null, opts = {}) {
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
 
   const now = opts.now instanceof Date ? opts.now : new Date();
-  await settleExpiredSpiritVeins(now);
+  if (!opts.skipSettleExpired) {
+    await settleExpiredSpiritVeins(now);
+  }
 
   const info = getVnHourInfo(now);
   const canOpen = info.isGoldenHour || Boolean(opts.forceOpen);
@@ -650,8 +655,13 @@ export async function challengeSpiritVein(userId, rawSlotOrGroup = 1, opts = {})
   const lockKey = requestedSlot ? `vein:slot_${requestedSlot}` : `vein:${legacyGroup || 'slot_1'}`;
   const now = opts.now instanceof Date ? opts.now : new Date();
 
-  return withVeinLock(lockKey, async () => {
-    const overview = await getSpiritVeinsOverview(cleanId, { now, forceOpen: opts.forceOpen, forceTiers: opts.forceTiers });
+  await settleExpiredSpiritVeins(now);
+
+  let challengeResult = null;
+  let postWinContext = null;
+
+  challengeResult = await withVeinLock(lockKey, async () => {
+    const overview = await getSpiritVeinsOverview(cleanId, { now, forceOpen: opts.forceOpen, forceTiers: opts.forceTiers, skipSettleExpired: true });
     if (!overview.success) return overview;
     if (!overview.is_open) {
       return { success: false, status: 400, error: 'VEIN_CLOSED', message: overview.description };
@@ -834,29 +844,13 @@ export async function challengeSpiritVein(userId, rawSlotOrGroup = 1, opts = {})
         })
         .eq('session_id', vein.session_id);
 
-      // Cộng Mệt Mỏi cho MỌI MỎ chiếm thành công (kể cả chiếm nhiều mỏ trong cùng 1 giờ), tự giảm -10%/giờ
-      for (const uid of memberIds) {
-        const fRow = fatMap.get(uid);
-        const curInfo = computeCurrentFatigueInfo(fRow, now);
-        const onsenCharm = await consumeSouvenirBuff(uid, 'souvenir_onsen_charm', now).catch(() => null);
-        const effFatigueAdd = Math.max(0, fatiguePerCap - Number(onsenCharm?.fatigue_reduce_pct || 0));
-        const nextPct = Math.min(fatigueMax, curInfo.fatiguePct + effFatigueAdd);
-        await supabase.from('spirit_vein_fatigue').upsert({
-          user_id: uid,
-          fatigue_pct: nextPct,
-          fatigue_updated_at: nowIso,
-          consecutive_wins: nextPct > 0 ? Math.min(4, Math.ceil(nextPct / Math.max(1, fatiguePerCap))) : 0,
-          last_slot_hour: info.hourKey,
-          last_hour_key: info.hourKey,
-          updated_at: nowIso,
-        }, { onConflict: 'user_id' });
-      }
+      // Đánh dấu dữ liệu cập nhật mệt mỏi sau khi thoát lockKey để tránh xung đột thứ tự khóa (vein: > user_id)
+      postWinContext = { memberIds, fatMap, fatiguePerCap, fatigueMax, info, nowIso };
+    } else {
+      postWinContext = { memberIds, won: false };
     }
 
     const lt = em('su_linhthach');
-    for (const uid of memberIds) {
-      await grantCombatBondPoints(uid, 'tower_vein', 3, { now }).catch(() => null);
-    }
     const perMinEach = Math.floor(Number(vein.lt_per_min) / memberIds.length);
     const outcomeMsg = [
       battle.summaryLine,
@@ -889,4 +883,31 @@ export async function challengeSpiritVein(userId, rawSlotOrGroup = 1, opts = {})
       message: outcomeMsg,
     };
   });
+
+  if (postWinContext) {
+    if (postWinContext.won !== false && postWinContext.info) {
+      const { memberIds: mIds, fatMap: fMap, fatiguePerCap: fPerCap, fatigueMax: fMax, info: pInfo, nowIso: pNowIso } = postWinContext;
+      for (const uid of mIds) {
+        const fRow = fMap.get(uid);
+        const curInfo = computeCurrentFatigueInfo(fRow, now);
+        const onsenCharm = await consumeSouvenirBuff(uid, 'souvenir_onsen_charm', now).catch(() => null);
+        const effFatigueAdd = Math.max(0, fPerCap - Number(onsenCharm?.fatigue_reduce_pct || 0));
+        const nextPct = Math.min(fMax, curInfo.fatiguePct + effFatigueAdd);
+        await supabase.from('spirit_vein_fatigue').upsert({
+          user_id: uid,
+          fatigue_pct: nextPct,
+          fatigue_updated_at: pNowIso,
+          consecutive_wins: nextPct > 0 ? Math.min(4, Math.ceil(nextPct / Math.max(1, fPerCap))) : 0,
+          last_slot_hour: pInfo.hourKey,
+          last_hour_key: pInfo.hourKey,
+          updated_at: pNowIso,
+        }, { onConflict: 'user_id' });
+      }
+    }
+    for (const uid of postWinContext.memberIds || []) {
+      await grantCombatBondPoints(uid, 'tower_vein', 3, { now }).catch(() => null);
+    }
+  }
+
+  return challengeResult;
 }

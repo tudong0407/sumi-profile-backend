@@ -114,10 +114,10 @@ describe('Tier 1 - Phase 2 Tiên Lữ Marriage System (/marry & /divorce)', () =
     assert.equal(sj.ring_id, 'ring_common');
     assert.equal(sj.spouse.user_id, USER_A);
 
-    // Profile JSON + 2000x1000 PNG & Rank 2000x410 PNG
+    // Profile JSON + 1500x750 PNG & Rank 2000x410 PNG
     const profPng = await testServer.fetch(`/api/profile/${USER_A}.png`);
     assert.equal(profPng.status, 200);
-    assertPngValid(Buffer.from(await profPng.arrayBuffer()), 2000, 1000);
+    assertPngValid(Buffer.from(await profPng.arrayBuffer()), 1500, 750);
 
     const rankPng = await testServer.fetch(`/api/rank/${USER_B}.png`);
     assert.equal(rankPng.status, 200);

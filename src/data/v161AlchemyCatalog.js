@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PUBLIC_BASE_URL } from './catalog.js';
+import { publicAssetUrl } from './catalog.js';
 import { em, uiEm, farmEmoji } from '../config/emojiHelper.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -268,7 +268,7 @@ export function resolveAlchemyImageUrl(filename) {
   if (!clean) return '';
   const fullPath = path.join(ASSETS_ALCHEMY_DIR, clean);
   if (fs.existsSync(fullPath)) {
-    return `${PUBLIC_BASE_URL}/assets/alchemy/${clean}?v=1.6.1`;
+    return `${publicAssetUrl(`assets/alchemy/${clean}`)}?v=1.6.1`;
   }
   return '';
 }

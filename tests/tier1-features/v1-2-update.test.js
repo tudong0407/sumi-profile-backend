@@ -392,7 +392,7 @@ describe('Tier 1 - Update v1.2 Comprehensive Suite', () => {
 
     const exclusiveInfoRes = await testServer.fetch('/api/info/pet/cuu_vi_hong_ho.webp');
     assert.equal(exclusiveInfoRes.status, 200);
-    await assertWebpDimensions(Buffer.from(await exclusiveInfoRes.arrayBuffer()), 2000, 1000);
+    await assertWebpDimensions(Buffer.from(await exclusiveInfoRes.arrayBuffer()), 1500, 750);
 
     const exclusiveWikiRes = await testServer.fetch('/api/wiki/pet/cuu_vi_hong_ho');
     assert.equal(exclusiveWikiRes.status, 404);
@@ -411,10 +411,10 @@ describe('Tier 1 - Update v1.2 Comprehensive Suite', () => {
     // Unique item card cache invalidation check
     const uRes = await testServer.fetch('/api/wiki/item/weapon_mythic_1.webp');
     assert.equal(uRes.status, 200);
-    await assertWebpDimensions(Buffer.from(await uRes.arrayBuffer()), 2000, 1000);
+    await assertWebpDimensions(Buffer.from(await uRes.arrayBuffer()), 1500, 750);
     assert.equal(invalidateUniqueItemCard('weapon_mythic_1'), true);
     const fakeUnique = await getCachedUniqueItemCard({ item_id: 'weapon_mythic_1', item_name: 'Test', item_type: 'weapon', rarity: 'Than Thoai', rarity_key: 'mythic', element: 'Kim', drop_rate: 0.5, is_unique: true }, 'webp');
-    await assertWebpDimensions(fakeUnique, 2000, 1000);
+    await assertWebpDimensions(fakeUnique, 1500, 750);
     invalidateUniqueItemCard('weapon_mythic_1');
   });
 

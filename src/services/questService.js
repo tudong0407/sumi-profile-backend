@@ -9,6 +9,7 @@
 
 import { supabase as _supabase } from '../config/supabase.js';
 import { withGlobalUserLock } from '../utils/userMutex.js';
+import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 let supabase = _supabase;
 import {
   PET_CATALOG,
@@ -275,37 +276,12 @@ export async function addInventoryItem(userId, itemId, category, delta) {
     _memQuestStore.inventory.set(uid, inv);
     return nextQty;
   }
-  const { data: ex, error: selErr } = await supabase
-    .from('user_inventory')
-    .select('quantity')
-    .eq('user_id', userId)
-    .eq('item_id', itemId)
-    .maybeSingle();
-  if (selErr) {
-    throw new Error(`[QuestService:addInventoryItem:select:${itemId}] ${selErr.message || JSON.stringify(selErr)}`);
+  const res = await adjustInventoryQtyAtomic(userId, itemId, category || 'consumable', delta, null, { client: supabase });
+  if (!res.ok) {
+    throw new Error(`[QuestService:addInventoryItem:${itemId}] ${res.error || 'UNKNOWN'}`);
   }
-  const nextQty = Math.max(0, Number(ex?.quantity || 0) + delta);
-  if (ex) {
-    const { error: updErr } = await supabase
-      .from('user_inventory')
-      .update({ quantity: nextQty, updated_at: new Date().toISOString() })
-      .eq('user_id', userId)
-      .eq('item_id', itemId);
-    if (updErr) {
-      throw new Error(`[QuestService:addInventoryItem:update:${itemId}] ${updErr.message || JSON.stringify(updErr)}`);
-    }
-  } else if (nextQty > 0) {
-    const { error: insErr } = await supabase.from('user_inventory').insert({
-      user_id: userId,
-      item_id: itemId,
-      item_category: category,
-      quantity: nextQty,
-    });
-    if (insErr) {
-      throw new Error(`[QuestService:addInventoryItem:insert:${itemId}] ${insErr.message || JSON.stringify(insErr)}`);
-    }
-  }
-  return nextQty;
+  invalidateInventoryCache(userId);
+  return res.newQty;
 }
 
 async function loadNormalizedQuestRow(cleanId, now = new Date()) {
@@ -827,28 +803,34 @@ export async function claimDailyQuests(userId, options = {}) {
 
     const nowIso = now.toISOString();
     rewardLt = (await applyAllSourceLtBonus(cleanId, rewardLt)).finalLt;
-    const newBal = Number(user.linh_thach || 0) + rewardLt;
-    const dbTasks = [
-      supabase.from('users').update({ linh_thach: newBal, updated_at: nowIso }).eq('user_id', cleanId),
-      supabase.from('user_quests').upsert(
-        buildQuestUpsertPayload(cleanId, state, {
-          ...nextFlags,
-          daily_claimed_at: claimedBonus ? nowIso : state.daily_claimed_at,
-        }, nowIso),
-        { onConflict: 'user_id' },
-      ),
-    ];
+    let newBal = Number(user.linh_thach || 0) + rewardLt;
+
+    const { error: qUpErr } = await supabase.from('user_quests').upsert(
+      buildQuestUpsertPayload(cleanId, state, {
+        ...nextFlags,
+        daily_claimed_at: claimedBonus ? nowIso : state.daily_claimed_at,
+      }, nowIso),
+      { onConflict: 'user_id' },
+    );
+    if (qUpErr) {
+      throw new Error(`[QuestService:claimDailyQuests:write] ${qUpErr.message || JSON.stringify(qUpErr)}`);
+    }
+
+    if (rewardLt > 0) {
+      const ltRes = await adjustUserLinhThachAtomic(cleanId, rewardLt, { client: supabase });
+      if (!ltRes.ok) {
+        throw new Error(`[QuestService:claimDailyQuests:lt] ${ltRes.error || 'UNKNOWN'}`);
+      }
+      if (ltRes.newBalance !== null) newBal = ltRes.newBalance;
+    }
 
     if (claimedBonus) {
-      dbTasks.push(addInventoryItem(cleanId, 'gacha_ticket_equip', 'consumable', 1));
-      dbTasks.push(addInventoryItem(cleanId, 'pet_star_stone', 'consumable', 1));
-      dbTasks.push(addInventoryItem(cleanId, 'enchant_stone', 'consumable', 1));
-    }
-    const dbResults = await Promise.all(dbTasks);
-    for (const r of dbResults) {
-      if (r && typeof r === 'object' && r.error) {
-        throw new Error(`[QuestService:claimDailyQuests:write] ${r.error.message || JSON.stringify(r.error)}`);
-      }
+      await Promise.all([
+        addInventoryItem(cleanId, 'gacha_ticket_equip', 'consumable', 1),
+        addInventoryItem(cleanId, 'pet_star_stone', 'consumable', 1),
+        addInventoryItem(cleanId, 'enchant_stone', 'consumable', 1),
+      ]);
+      invalidateInventoryCache(cleanId);
     }
     await grantCombatBondPoints(cleanId, 'tower_vein', 3, { now }).catch(() => null);
 
@@ -1376,59 +1358,90 @@ export async function challengeTower(userId, options = {}) {
 
     const nowIso = now.toISOString();
     const currentBal = Number(user.linh_thach || 0);
-    const newBal = won ? currentBal + rewardLt : Math.max(0, currentBal - towerLossLt);
-    const actualLtDelta = newBal - currentBal;
+    let newBal = won ? currentBal + rewardLt : Math.max(0, currentBal - towerLossLt);
+    let actualLtDelta = newBal - currentBal;
 
-    const dbTasks = [
-      supabase.from('user_quests').upsert(
-        buildQuestUpsertPayload(cleanId, state, {
-          daily_progress: nextProg,
-          battles_today: nextBattles,
-          wins_today: nextWins,
-          tower_floor: nextFloor,
-          tower_attempts_today: nextAttempts,
-          weekly_battle_wins: nextWeeklyWins,
-        }, nowIso),
-        { onConflict: 'user_id' },
-      ),
-    ];
+    const { error: qUpErr } = await supabase.from('user_quests').upsert(
+      buildQuestUpsertPayload(cleanId, state, {
+        daily_progress: nextProg,
+        battles_today: nextBattles,
+        wins_today: nextWins,
+        tower_floor: nextFloor,
+        tower_attempts_today: nextAttempts,
+        weekly_battle_wins: nextWeeklyWins,
+      }, nowIso),
+      { onConflict: 'user_id' },
+    );
+    if (qUpErr) {
+      throw new Error(`[QuestService:challengeTower:write] ${qUpErr.message || JSON.stringify(qUpErr)}`);
+    }
 
-    if (actualLtDelta !== 0) {
-      dbTasks.push(supabase.from('users').update({ linh_thach: newBal, updated_at: nowIso }).eq('user_id', cleanId));
-    }
-    if (rewardStarStones > 0) {
-      dbTasks.push(addInventoryItem(cleanId, 'pet_star_stone', 'consumable', rewardStarStones));
-    }
-    if (rewardEnchantStones > 0) {
-      dbTasks.push(addInventoryItem(cleanId, 'enchant_stone', 'consumable', rewardEnchantStones));
-    }
-    if (rewardTickets > 0) {
-      dbTasks.push(addInventoryItem(cleanId, 'gacha_ticket_pet', 'consumable', rewardTickets));
-    }
-    if (rewardAbsoluteStones > 0) {
-      dbTasks.push(addInventoryItem(cleanId, 'enchant_stone_absolute', 'consumable', rewardAbsoluteStones));
-    }
-    if (rewardChaosShards > 0) {
-      dbTasks.push(addInventoryItem(cleanId, 'chaos_essence_shard', 'consumable', rewardChaosShards));
-    }
-    if (rewardEvoCrystals > 0) {
-      dbTasks.push(addInventoryItem(cleanId, 'evo_crystal', 'consumable', rewardEvoCrystals));
-    }
-    if (rewardHonNguyenDaoTinh > 0) {
-      dbTasks.push(addInventoryItem(cleanId, 'hon_nguyen_dao_tinh', 'consumable', rewardHonNguyenDaoTinh));
-      dbTasks.push(
-        supabase
-          .from('v20_pity_claims')
-          .upsert({ user_id: cleanId, hon_nguyen_tower500_claimed: true, updated_at: nowIso }, { onConflict: 'user_id' }),
-      );
-    }
-    const dbResults = await Promise.all(dbTasks);
-    for (const r of dbResults) {
-      if (r && typeof r === 'object' && r.error) {
-        throw new Error(`[QuestService:challengeTower:write] ${r.error.message || JSON.stringify(r.error)}`);
+    if (won && rewardLt > 0) {
+      const ltRes = await adjustUserLinhThachAtomic(cleanId, rewardLt, { client: supabase });
+      if (!ltRes.ok) {
+        throw new Error(`[QuestService:challengeTower:lt] ${ltRes.error || 'UNKNOWN'}`);
+      }
+      if (ltRes.newBalance !== null) newBal = ltRes.newBalance;
+      actualLtDelta = rewardLt;
+    } else if (!won && towerLossLt > 0) {
+      const initialLoss = Math.min(currentBal, towerLossLt);
+      if (initialLoss > 0) {
+        let ltRes = await adjustUserLinhThachAtomic(cleanId, -initialLoss, { client: supabase });
+        if (!ltRes.ok && ltRes.error === 'INSUFFICIENT_LT') {
+          const clampLoss = Math.min(Number(ltRes.newBalance ?? 0), towerLossLt);
+          if (clampLoss > 0) {
+            ltRes = await adjustUserLinhThachAtomic(cleanId, -clampLoss, { client: supabase });
+            actualLtDelta = ltRes.ok ? -clampLoss : 0;
+          } else {
+            actualLtDelta = 0;
+            ltRes = { ok: true, newBalance: Number(ltRes.newBalance ?? 0) };
+          }
+        } else if (ltRes.ok) {
+          actualLtDelta = -initialLoss;
+        }
+        if (!ltRes.ok) {
+          throw new Error(`[QuestService:challengeTower:ltLoss] ${ltRes.error || 'UNKNOWN'}`);
+        }
+        if (ltRes.newBalance !== null) newBal = ltRes.newBalance;
+      } else {
+        actualLtDelta = 0;
+        newBal = currentBal;
       }
     }
-    if (rewardStarStones > 0 || rewardEnchantStones > 0 || rewardTickets > 0 || rewardAbsoluteStones > 0 || rewardChaosShards > 0 || rewardEvoCrystals > 0 || rewardHonNguyenDaoTinh > 0) {
+
+    if (rewardHonNguyenDaoTinh > 0) {
+      const { error: pityUpErr } = await supabase
+        .from('v20_pity_claims')
+        .upsert({ user_id: cleanId, hon_nguyen_tower500_claimed: true, updated_at: nowIso }, { onConflict: 'user_id' });
+      if (pityUpErr) {
+        throw new Error(`[QuestService:challengeTower:upsertPity] ${pityUpErr.message || JSON.stringify(pityUpErr)}`);
+      }
+    }
+
+    const itemTasks = [];
+    if (rewardStarStones > 0) {
+      itemTasks.push(addInventoryItem(cleanId, 'pet_star_stone', 'consumable', rewardStarStones));
+    }
+    if (rewardEnchantStones > 0) {
+      itemTasks.push(addInventoryItem(cleanId, 'enchant_stone', 'consumable', rewardEnchantStones));
+    }
+    if (rewardTickets > 0) {
+      itemTasks.push(addInventoryItem(cleanId, 'gacha_ticket_pet', 'consumable', rewardTickets));
+    }
+    if (rewardAbsoluteStones > 0) {
+      itemTasks.push(addInventoryItem(cleanId, 'enchant_stone_absolute', 'consumable', rewardAbsoluteStones));
+    }
+    if (rewardChaosShards > 0) {
+      itemTasks.push(addInventoryItem(cleanId, 'chaos_essence_shard', 'consumable', rewardChaosShards));
+    }
+    if (rewardEvoCrystals > 0) {
+      itemTasks.push(addInventoryItem(cleanId, 'evo_crystal', 'consumable', rewardEvoCrystals));
+    }
+    if (rewardHonNguyenDaoTinh > 0) {
+      itemTasks.push(addInventoryItem(cleanId, 'hon_nguyen_dao_tinh', 'consumable', rewardHonNguyenDaoTinh));
+    }
+    if (itemTasks.length > 0) {
+      await Promise.all(itemTasks);
       invalidateInventoryCache(cleanId);
     }
     await grantCombatBondPoints(cleanId, 'tower_vein', 3, { now }).catch(() => null);
@@ -1573,26 +1586,34 @@ export async function claimWeeklyQuests(userId, options = {}) {
 
     const nowIso = now.toISOString();
     totalLt = (await applyAllSourceLtBonus(cleanId, totalLt)).finalLt;
-    const newBal = Number(user.linh_thach || 0) + totalLt;
+    let newBal = Number(user.linh_thach || 0) + totalLt;
 
-    const tasks = [
-      supabase.from('users').update({ linh_thach: newBal, updated_at: nowIso }).eq('user_id', cleanId),
-      supabase.from('user_quests').upsert(
-        buildQuestUpsertPayload(cleanId, state, {
-          weekly_claimed_jobs: nextClaimedJobs,
-          weekly_claimed_wins: nextClaimedWins,
-          weekly_claimed_exp: nextClaimedExp,
-          weekly_claimed_dungeon_explorer: nextClaimedDungeon,
-          weekly_claimed_quanli: nextClaimedQuanli,
-          weekly_bonus_claimed: nextBonusClaimed,
-        }, nowIso),
-        { onConflict: 'user_id' },
-      ),
-    ];
-    if (totalStones > 0) {
-      tasks.push(addInventoryItem(cleanId, 'enchant_stone', 'consumable', totalStones));
+    const { error: wUpErr } = await supabase.from('user_quests').upsert(
+      buildQuestUpsertPayload(cleanId, state, {
+        weekly_claimed_jobs: nextClaimedJobs,
+        weekly_claimed_wins: nextClaimedWins,
+        weekly_claimed_exp: nextClaimedExp,
+        weekly_claimed_dungeon_explorer: nextClaimedDungeon,
+        weekly_claimed_quanli: nextClaimedQuanli,
+        weekly_bonus_claimed: nextBonusClaimed,
+      }, nowIso),
+      { onConflict: 'user_id' },
+    );
+    if (wUpErr) {
+      throw new Error(`[QuestService:claimWeeklyQuests:write] ${wUpErr.message || JSON.stringify(wUpErr)}`);
     }
-    await Promise.all(tasks);
+
+    if (totalLt > 0) {
+      const ltRes = await adjustUserLinhThachAtomic(cleanId, totalLt, { client: supabase });
+      if (!ltRes.ok) {
+        throw new Error(`[QuestService:claimWeeklyQuests:lt] ${ltRes.error || 'UNKNOWN'}`);
+      }
+      if (ltRes.newBalance !== null) newBal = ltRes.newBalance;
+    }
+    if (totalStones > 0) {
+      await addInventoryItem(cleanId, 'enchant_stone', 'consumable', totalStones);
+      invalidateInventoryCache(cleanId);
+    }
 
     return {
       success: true,
@@ -1636,32 +1657,31 @@ export async function resetTowerAttempts(userId, options = {}) {
       };
     }
 
-    const { data: cardRow } = await supabase
-      .from('user_inventory')
-      .select('quantity')
-      .eq('user_id', cleanId)
-      .eq('item_id', 'tower_reset_card')
-      .maybeSingle();
-
-    const ownedCards = Number(cardRow?.quantity || 0);
-    if (ownedCards < 1) {
-      return {
-        success: false,
-        status: 400,
-        error: 'NO_TOWER_RESET_CARD',
-        message: `${em('tower_reset_card')} Bạn chưa có **Thẻ Reset Lượt Đi Tháp** trong túi đồ! Hãy mua trong \`/shop\` với giá **200 Linh Thạch** *(giới hạn 5 thẻ/ngày)*.`,
-      };
+    const cardDed = await adjustInventoryQtyAtomic(cleanId, 'tower_reset_card', 'consumable', -1, null, { client: supabase });
+    if (!cardDed.ok) {
+      if (cardDed.error === 'INSUFFICIENT_QTY') {
+        return {
+          success: false,
+          status: 400,
+          error: 'NO_TOWER_RESET_CARD',
+          message: `${em('tower_reset_card')} Bạn chưa có **Thẻ Reset Lượt Đi Tháp** trong túi đồ! Hãy mua trong \`/shop\` với giá **200 Linh Thạch** *(giới hạn 5 thẻ/ngày)*.`,
+        };
+      }
+      throw new Error(`[QuestService:resetTowerAttempts:card] ${cardDed.error || 'UNKNOWN'}`);
     }
 
     const nowIso = now.toISOString();
     towerCooldowns.delete(cleanId);
-    const [remainingCards] = await Promise.all([
-      addInventoryItem(cleanId, 'tower_reset_card', 'consumable', -1),
-      supabase.from('user_quests').upsert(
-        buildQuestUpsertPayload(cleanId, state, { tower_attempts_today: 0 }, nowIso),
-        { onConflict: 'user_id' },
-      ),
-    ]);
+    const { error: resetErr } = await supabase.from('user_quests').upsert(
+      buildQuestUpsertPayload(cleanId, state, { tower_attempts_today: 0 }, nowIso),
+      { onConflict: 'user_id' },
+    );
+    if (resetErr) {
+      await adjustInventoryQtyAtomic(cleanId, 'tower_reset_card', 'consumable', 1, null, { client: supabase }).catch(() => {});
+      throw new Error(`[QuestService:resetTowerAttempts:upsert] ${resetErr.message || JSON.stringify(resetErr)}`);
+    }
+    const remainingCards = cardDed.newQty;
+    invalidateInventoryCache(cleanId);
 
     return {
       success: true,
@@ -1731,7 +1751,6 @@ export async function claimTower500VeteranBonus(userId, options = {}) {
       };
     }
 
-    const nextQty = await addInventoryItem(cleanId, 'hon_nguyen_dao_tinh', 'consumable', 1);
     if (_memQuestStore) {
       const prev = _memQuestStore.pityClaims.get(cleanId) || {};
       _memQuestStore.pityClaims.set(cleanId, { ...prev, hon_nguyen_tower500_claimed: true });
@@ -1742,6 +1761,9 @@ export async function claimTower500VeteranBonus(userId, options = {}) {
       if (claimUpErr) {
         throw new Error(`[QuestService:claimTower500VeteranBonus:upsert] ${claimUpErr.message || JSON.stringify(claimUpErr)}`);
       }
+    }
+    const nextQty = await addInventoryItem(cleanId, 'hon_nguyen_dao_tinh', 'consumable', 1);
+    if (!_memQuestStore) {
       invalidateInventoryCache(cleanId);
     }
 

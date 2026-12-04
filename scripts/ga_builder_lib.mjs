@@ -735,7 +735,7 @@ export async function ensureBuilderMounted() {
   })()`, 15000);
 }
 
-export const SUMI_BACKEND_BASE = 'https://sumi-profile-backend.onrender.com';
+export const SUMI_BACKEND_BASE = 'https://api.thodong.com';
 
 /**
  * Reusable BotGhost First-Command Update Ack Gate branch.

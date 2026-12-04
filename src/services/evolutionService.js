@@ -13,6 +13,7 @@
 import { supabase as _supabase } from '../config/supabase.js';
 let supabase = _supabase;
 import { withGlobalUserLock } from '../utils/userMutex.js';
+import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 import {
   PUBLIC_BASE_URL,
   PET_BY_TYPE,
@@ -229,7 +230,7 @@ async function loadEvolutionContext(cleanId, options = {}) {
       supabase.from('user_pet_items').select('*').eq('user_id', cleanId),
       supabase.from('user_domains').select('*').eq('user_id', cleanId),
       supabase.from('user_inventory').select('item_id, quantity').eq('user_id', cleanId).in('item_id', ['evo_crystal', 'chaos_essence_shard', 'hon_nguyen_dao_tinh', 'chan_than_binh_tinh', 'chan_than_binh_manh']),
-      supabase.from('user_loadouts').select('weapon_id, gem_id, soul_id').eq('user_id', cleanId),
+      supabase.from('user_loadouts').select('slot_index, pet_id, pet_type, weapon_id, gem_id, soul_id, domain_id, sense_id, realm_id').eq('user_id', cleanId),
       getUserBusyExplorationAssets(cleanId).catch(() => null),
     ]);
     assertEvoDbOk(petsRes, 'loadEvolutionContext:user_pets');
@@ -243,7 +244,10 @@ async function loadEvolutionContext(cleanId, options = {}) {
     const invRows = invRes.data || [];
     const loadouts = loadoutsRes.data || [];
     const inv = Object.fromEntries(invRows.map((r) => [r.item_id, Number(r.quantity || 0)]));
+    const loadoutPetIds = new Set(loadouts.map((l) => l?.pet_id).filter(Boolean).map(String));
     const loadoutWeaponIds = new Set(loadouts.map((l) => l?.weapon_id).filter(Boolean).map(String));
+    const loadoutEquipIds = new Set(loadouts.flatMap((l) => [l?.weapon_id, l?.gem_id, l?.soul_id]).filter(Boolean).map(String));
+    const loadoutDomainIds = new Set(loadouts.flatMap((l) => [l?.domain_id, l?.sense_id, l?.realm_id]).filter(Boolean).map(String));
     return {
       user,
       pets,
@@ -251,7 +255,10 @@ async function loadEvolutionContext(cleanId, options = {}) {
       domains,
       inv,
       loadouts,
+      loadoutPetIds,
       loadoutWeaponIds,
+      loadoutEquipIds,
+      loadoutDomainIds,
       busyAssets: busyAssets || { isExploring: false, busyPetId: null, busyPetType: null, busyEquipIds: new Set(), busyDomainIds: new Set() },
     };
   }
@@ -263,7 +270,10 @@ async function loadEvolutionContext(cleanId, options = {}) {
     domains: memEvoStore.domains.get(cleanId) || [],
     inv: memEvoStore.inventory.get(cleanId) || {},
     loadouts,
+    loadoutPetIds: new Set(loadouts.map((l) => l?.pet_id).filter(Boolean).map(String)),
     loadoutWeaponIds: new Set(loadouts.map((l) => l?.weapon_id).filter(Boolean).map(String)),
+    loadoutEquipIds: new Set(loadouts.flatMap((l) => [l?.weapon_id, l?.gem_id, l?.soul_id]).filter(Boolean).map(String)),
+    loadoutDomainIds: new Set(loadouts.flatMap((l) => [l?.domain_id, l?.sense_id, l?.realm_id]).filter(Boolean).map(String)),
     busyAssets: { isExploring: false, busyPetId: null, busyPetType: null, busyEquipIds: new Set(), busyDomainIds: new Set() },
   };
 }
@@ -309,7 +319,7 @@ export async function getEvolutionHub(userId, options = {}) {
   }
 
   const tab = normalizeEvolutionHubTab(options.tab);
-  const { user, pets, items, domains, inv, loadoutWeaponIds, busyAssets } = await loadEvolutionContext(cleanId, options);
+  const { user, pets, items, domains, inv, loadoutPetIds, loadoutWeaponIds, loadoutEquipIds, loadoutDomainIds, busyAssets } = await loadEvolutionContext(cleanId, options);
   const bal = Number(user?.linh_thach || 0);
   const crystals = Number(inv.evo_crystal || 0);
   const shards = Number(inv.chaos_essence_shard || 0);
@@ -326,6 +336,7 @@ export async function getEvolutionHub(userId, options = {}) {
     isNormalMythicPet(p)
     && !p.is_active
     && p.status === 'ready'
+    && !(loadoutPetIds?.has(String(p.pet_id)) && Number(p.quantity || 1) <= 1)
     && !(busyAssets?.isExploring && busyAssets.busyPetId != null && String(p.pet_id) === String(busyAssets.busyPetId) && Number(p.quantity || 1) <= 1)
     && !(totalOwnedPetRows <= 1 && Number(p.quantity || 1) <= 1)
   ));
@@ -334,7 +345,7 @@ export async function getEvolutionHub(userId, options = {}) {
     const qty = Math.max(1, Number(it.quantity || 1));
     const isEq = Boolean(it.equipped_to_pet || it.slot);
     if (isEq && qty <= 1) return false;
-    if (loadoutWeaponIds?.has(String(it.item_id)) && qty <= 1) return false;
+    if (loadoutEquipIds?.has(String(it.item_id)) && qty <= 1) return false;
     if (busyAssets?.isExploring && busyAssets.busyEquipIds?.has(it.item_id) && qty <= 1) return false;
     return true;
   });
@@ -353,6 +364,7 @@ export async function getEvolutionHub(userId, options = {}) {
     if (!isNormalMythicDomain(d)) return false;
     const qty = Math.max(1, Number(d.quantity || 1));
     if (d.is_equipped && qty <= 1) return false;
+    if (loadoutDomainIds?.has(String(d.entity_id)) && qty <= 1) return false;
     if (busyAssets?.isExploring && busyAssets.busyDomainIds?.has(d.entity_id) && qty <= 1) return false;
     return true;
   });
@@ -539,7 +551,7 @@ export async function evolveUniquePet(userId, options = {}) {
   const errTitle = `${uiEm('ui_warn')} KHÔNG THỂ TIẾN HÓA CHÂN THẦN`;
 
   return withEvoLock(cleanId, async () => {
-    const { user, pets, inv } = await loadEvolutionContext(cleanId, options);
+    const { user, pets, inv, busyAssets } = await loadEvolutionContext(cleanId, options);
     const reqPetId = options.petId ? String(options.petId) : null;
     const reqPetType = options.petType ? String(options.petType).trim().toLowerCase() : null;
 
@@ -572,12 +584,13 @@ export async function evolveUniquePet(userId, options = {}) {
       }, { defaultTitle: errTitle });
     }
 
-    if (target.status === 'exploring' || target.status === 'injured') {
+    const isBusyExp = Boolean(busyAssets?.isExploring && busyAssets.busyPetId != null && String(target.pet_id) === String(busyAssets.busyPetId));
+    if (target.status === 'exploring' || target.status === 'injured' || isBusyExp) {
       return withEvolutionBotGhostContract({
         success: false,
         status: 200,
         error: 'PET_UNAVAILABLE',
-        message: `Linh Thú **${target.pet_name}** đang ở trạng thái \`${target.status}\`, không thể tiến hóa lúc này!`,
+        message: `Linh Thú **${target.pet_name}** đang ở trạng thái \`${isBusyExp ? 'exploring' : target.status}\`, không thể tiến hóa lúc này!`,
       }, { defaultTitle: errTitle });
     }
 
@@ -616,13 +629,22 @@ export async function evolveUniquePet(userId, options = {}) {
       }, { defaultTitle: errTitle });
     }
 
-    const nextBal = bal - ltTier.lt;
+    let nextBal = bal - ltTier.lt;
     const succeeded = options.forceSuccess === true ? true : options.forceFail === true ? false : rng() < ltTier.chance;
 
     if (!succeeded) {
       // THẤT BẠI: CHỈ trừ Linh Thạch, GIỮ NGUYÊN Hồng Mông Tiến Hóa Tinh!
       if (supabase) {
-        await supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', cleanId);
+        const ltRes = await adjustUserLinhThachAtomic(cleanId, -ltTier.lt, { client: supabase });
+        if (!ltRes.ok) {
+          return withEvolutionBotGhostContract({
+            success: false,
+            status: 200,
+            error: 'INSUFFICIENT_FUNDS',
+            message: `Cần **${ltTier.lt.toLocaleString('vi-VN')}** ${em('su_linhthach')} **LT** cho gói **${ltTier.label}**!`,
+          }, { defaultTitle: errTitle });
+        }
+        nextBal = Number(ltRes.newBalance ?? nextBal);
       } else {
         user.linh_thach = nextBal;
       }
@@ -642,7 +664,7 @@ export async function evolveUniquePet(userId, options = {}) {
       });
     }
 
-    // THÀNH CÔNG: Trừ LT + 1 evo_crystal, nâng cấp is_evolved = true, tăng stats + +15% (+1800) Thiện Cảm & mở khóa Viền nếu đạt 10/10
+    // THÀNH CÔNG: Trừ LT + evo_crystal, nâng cấp is_evolved = true, tăng stats + +15% (+1800) Thiện Cảm & mở khóa Viền nếu đạt 10/10
     const baseMeta = PET_BY_TYPE[target.pet_type] || {
       pet_type: target.pet_type,
       base_atk: target.atk || 500,
@@ -650,7 +672,7 @@ export async function evolveUniquePet(userId, options = {}) {
       base_spd: target.spd || 500,
     };
     const scaled = computeScaledPetBaseStats(baseMeta, lvl, star, true);
-    const nextCrystal = crystalQty - crystalsReq;
+    let nextCrystal = crystalQty - crystalsReq;
     const prevAffPts = Number(target.affection_points || 0);
     const nextAffPts = Math.min(12000, prevAffPts + PET_BOND_EVOLUTION_BONUS_POINTS);
     const nextBondState = computeBondTierState(target.pet_type, nextAffPts, true);
@@ -660,33 +682,63 @@ export async function evolveUniquePet(userId, options = {}) {
     let unlockedBondFrameNow = false;
 
     if (supabase) {
-      const evoDbTasks = [
-        supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', cleanId),
-        supabase.from('user_inventory').update({ quantity: nextCrystal, updated_at: nowIso }).eq('user_id', cleanId).eq('item_id', 'evo_crystal'),
-        supabase.from('user_pets').update({
-          is_evolved: true,
-          evolved_at: nowIso,
-          pet_rarity: 'Tối Thượng Chân Thần',
-          pet_name: evoDef.evolved_name,
-          atk: scaled.atk,
-          def: scaled.def,
-          spd: scaled.spd,
-          power_score: scaled.power_score,
-          affection_points: nextAffPts,
-          affection_tier: nextBondState.tier,
-          ...(bondFrameId ? { bond_frame_unlocked: true } : {}),
-        }).eq('pet_id', target.pet_id),
-      ];
-      if (bondFrameId) {
-        unlockedBondFrameNow = true;
-        evoDbTasks.push(
-          supabase.from('user_frames').upsert(
-            { user_id: cleanId, frame_id: bondFrameId, purchased_at: nowIso },
-            { onConflict: 'user_id,frame_id' },
-          ),
-        );
+      const ltRes = await adjustUserLinhThachAtomic(cleanId, -ltTier.lt, { client: supabase });
+      if (!ltRes.ok) {
+        return withEvolutionBotGhostContract({
+          success: false,
+          status: 200,
+          error: 'INSUFFICIENT_FUNDS',
+          message: `Cần **${ltTier.lt.toLocaleString('vi-VN')}** ${em('su_linhthach')} **LT** cho gói **${ltTier.label}**!`,
+        }, { defaultTitle: errTitle });
       }
-      await Promise.all(evoDbTasks);
+      nextBal = Number(ltRes.newBalance ?? nextBal);
+
+      const cryRes = await adjustInventoryQtyAtomic(cleanId, 'evo_crystal', 'consumable', -crystalsReq, null, { client: supabase });
+      if (!cryRes.ok) {
+        await adjustUserLinhThachAtomic(cleanId, ltTier.lt, { client: supabase }).catch(() => {});
+        return withEvolutionBotGhostContract({
+          success: false,
+          status: 200,
+          error: 'MISSING_EVO_CRYSTAL',
+          message: `Cần **${crystalsReq} ${em('evo_crystal')} Hồng Mông Tiến Hóa Tinh** để tiến hóa!`,
+        }, { defaultTitle: errTitle });
+      }
+      nextCrystal = Number(cryRes.newQty ?? nextCrystal);
+
+      try {
+        assertEvoDbOk(
+          await supabase.from('user_pets').update({
+            is_evolved: true,
+            evolved_at: nowIso,
+            pet_rarity: 'Tối Thượng Chân Thần',
+            pet_name: evoDef.evolved_name,
+            atk: scaled.atk,
+            def: scaled.def,
+            spd: scaled.spd,
+            power_score: scaled.power_score,
+            affection_points: nextAffPts,
+            affection_tier: nextBondState.tier,
+            ...(bondFrameId ? { bond_frame_unlocked: true } : {}),
+          }).eq('pet_id', target.pet_id),
+          'evolveUniquePet:user_pets',
+        );
+        if (bondFrameId) {
+          unlockedBondFrameNow = true;
+          assertEvoDbOk(
+            await supabase.from('user_frames').upsert(
+              { user_id: cleanId, frame_id: bondFrameId, purchased_at: nowIso },
+              { onConflict: 'user_id,frame_id' },
+            ),
+            'evolveUniquePet:user_frames',
+          );
+        }
+      } catch (err) {
+        await Promise.all([
+          adjustInventoryQtyAtomic(cleanId, 'evo_crystal', 'consumable', crystalsReq, null, { client: supabase }).catch(() => {}),
+          adjustUserLinhThachAtomic(cleanId, ltTier.lt, { client: supabase }).catch(() => {}),
+        ]);
+        throw err;
+      }
       invalidateInventoryCache(cleanId);
       invalidateUniqueItemCard(target.pet_type);
       invalidateUniquePetCard(target.pet_type);
@@ -769,7 +821,7 @@ export async function craftEvoCrystal(userId, options = {}) {
   const nowIso = now.toISOString();
 
   return withEvoLock(cleanId, async () => {
-    const { user, pets, items, domains, inv, busyAssets } = await loadEvolutionContext(cleanId, options);
+    const { user, pets, items, domains, inv, loadoutPetIds, loadoutEquipIds, loadoutDomainIds, busyAssets } = await loadEvolutionContext(cleanId, options);
     const reqRefRaw = options.targetPetId ? String(options.targetPetId).trim() : null;
     const rawQuery = options.targetAsset ?? options.targetPetType ?? '';
     const emojiNormalized = normalizeEmojiAwareQuery(rawQuery);
@@ -894,6 +946,14 @@ export async function craftEvoCrystal(userId, options = {}) {
           message: 'Không thể tiêu hao con Linh Thú duy nhất còn lại trong kho!',
         }, { defaultTitle: craftErrTitle });
       }
+      if (qty <= 1 && loadoutPetIds?.has(String(target.pet_id))) {
+        return withEvolutionBotGhostContract({
+          success: false,
+          status: 200,
+          error: 'PET_IN_LOADOUT',
+          message: `Linh Thú **${matched.name}** đang nằm trong Bộ Đội Hình (\`/loadout\`)! Hãy tháo khỏi bộ trước khi dùng chế tạo.`,
+        }, { defaultTitle: craftErrTitle });
+      }
       if (qty <= 1) {
         const staffCheck = await assertPetNotStaffBeforeDismantle(cleanId, target.pet_id);
         if (staffCheck.blocked) {
@@ -942,6 +1002,14 @@ export async function craftEvoCrystal(userId, options = {}) {
           message: `Pháp Bảo **${matched.name}** đang khóa trong chuyến Khám Phá (\`/explorer\`), không thể dùng lúc này!`,
         }, { defaultTitle: craftErrTitle });
       }
+      if (loadoutEquipIds?.has(String(target.item_id)) && qty <= 1) {
+        return withEvolutionBotGhostContract({
+          success: false,
+          status: 200,
+          error: 'ITEM_IN_LOADOUT',
+          message: `Pháp Bảo **${matched.name}** đang nằm trong Bộ Đội Hình (\`/loadout\`)! Hãy tháo khỏi bộ trước khi dùng chế tạo.`,
+        }, { defaultTitle: craftErrTitle });
+      }
     } else if (matched.kind === 'domain') {
       const target = matched.row;
       const meta = getDomainMetaByRow(target);
@@ -976,6 +1044,14 @@ export async function craftEvoCrystal(userId, options = {}) {
           status: 200,
           error: 'DOMAIN_BUSY',
           message: `**${matched.name}** đang khóa trong chuyến Khám Phá (\`/explorer\`), không thể dùng lúc này!`,
+        }, { defaultTitle: craftErrTitle });
+      }
+      if (loadoutDomainIds?.has(String(target.entity_id)) && qty <= 1) {
+        return withEvolutionBotGhostContract({
+          success: false,
+          status: 200,
+          error: 'DOMAIN_IN_LOADOUT',
+          message: `**${matched.name}** đang nằm trong Bộ Đội Hình (\`/loadout\`)! Hãy tháo khỏi bộ trước khi dùng chế tạo.`,
         }, { defaultTitle: craftErrTitle });
       }
     }
@@ -1043,59 +1119,146 @@ export async function craftEvoCrystal(userId, options = {}) {
     const sacrificedPetWalletRefund = (matched.kind === 'pet' && prevQty <= 1)
       ? Math.max(0, Math.floor(Number(targetRow.wallet_lt || 0)))
       : 0;
-    const nextBal = bal - craftLt + sacrificedPetWalletRefund;
-    const nextShards = shardQty - craftShards;
-    const nextCrystals = Number(inv.evo_crystal || 0) + 1;
+    let nextBal = bal - craftLt + sacrificedPetWalletRefund;
+    let nextShards = shardQty - craftShards;
+    let nextCrystals = Number(inv.evo_crystal || 0) + 1;
 
     if (supabase) {
-      await Promise.all([
-        supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', cleanId),
-        supabase.from('user_inventory').update({ quantity: nextShards, updated_at: nowIso }).eq('user_id', cleanId).eq('item_id', 'chaos_essence_shard'),
-      ]);
+      const ltDedRes = await adjustUserLinhThachAtomic(cleanId, -craftLt, { client: supabase });
+      if (!ltDedRes.ok) {
+        return withEvolutionBotGhostContract({
+          success: false,
+          status: 200,
+          error: 'INSUFFICIENT_FUNDS',
+          message: `Cần **${craftLt.toLocaleString('vi-VN')}** ${em('su_linhthach')} **LT**!`,
+        }, { defaultTitle: craftErrTitle });
+      }
+      nextBal = Number(ltDedRes.newBalance ?? (bal - craftLt));
 
-      const { data: exCr } = await supabase.from('user_inventory').select('quantity').eq('user_id', cleanId).eq('item_id', 'evo_crystal').maybeSingle();
-      if (exCr) {
-        await supabase.from('user_inventory').update({ quantity: Number(exCr.quantity || 0) + 1, updated_at: nowIso }).eq('user_id', cleanId).eq('item_id', 'evo_crystal');
-      } else {
-        await supabase.from('user_inventory').insert({ user_id: cleanId, item_id: 'evo_crystal', item_category: 'consumable', quantity: 1, updated_at: nowIso });
+      const shardRes = await adjustInventoryQtyAtomic(cleanId, 'chaos_essence_shard', 'consumable', -craftShards, null, { client: supabase });
+      if (!shardRes.ok) {
+        await adjustUserLinhThachAtomic(cleanId, craftLt, { client: supabase }).catch(() => {});
+        return withEvolutionBotGhostContract({
+          success: false,
+          status: 200,
+          error: 'INSUFFICIENT_CHAOS_SHARDS',
+          message: `Cần **${craftShards} ${em('chaos_essence_shard')} Mảnh Tinh Hoa Hỗn Độn**!`,
+        }, { defaultTitle: craftErrTitle });
+      }
+      nextShards = Number(shardRes.newQty ?? nextShards);
+
+      const restoreConsumedSacrifice = async () => {
+        if (matched.kind === 'pet') {
+          if (prevQty > 1) {
+            await supabase.from('user_pets').update({ quantity: prevQty }).eq('pet_id', targetRow.pet_id).catch(() => {});
+          } else {
+            const { pet_id: _pid, ...petCopy } = targetRow;
+            await supabase.from('user_pets').insert(petCopy).catch(() => {});
+          }
+        } else if (matched.kind === 'item') {
+          if (prevQty > 1) {
+            await supabase.from('user_pet_items').update({ quantity: prevQty }).eq('id', targetRow.id).catch(() => {});
+          } else {
+            const { id: _id, ...itemCopy } = targetRow;
+            await supabase.from('user_pet_items').insert(itemCopy).catch(() => {});
+          }
+        } else if (matched.kind === 'domain') {
+          if (prevQty > 1) {
+            await supabase.from('user_domains').update({ quantity: prevQty, updated_at: nowIso }).eq('id', targetRow.id).catch(() => {});
+          } else {
+            const { id: _id, ...domCopy } = targetRow;
+            await supabase.from('user_domains').insert(domCopy).catch(() => {});
+          }
+        }
+      };
+
+      try {
+        if (matched.kind === 'pet') {
+          if (prevQty > 1) {
+            assertEvoDbOk(
+              await supabase.from('user_pets').update({ quantity: prevQty - 1 }).eq('pet_id', targetRow.pet_id),
+              'craftEvoCrystal:pet:update',
+            );
+          } else {
+            assertEvoDbOk(
+              await supabase.from('user_pets').delete().eq('pet_id', targetRow.pet_id),
+              'craftEvoCrystal:pet:delete',
+            );
+            assertEvoDbOk(
+              await supabase
+                .from('user_loadouts')
+                .update({ pet_id: null, pet_type: null, updated_at: nowIso })
+                .eq('user_id', cleanId)
+                .eq('pet_id', String(targetRow.pet_id)),
+              'craftEvoCrystal:pet:loadout',
+            );
+          }
+        } else if (matched.kind === 'item') {
+          if (prevQty > 1) {
+            assertEvoDbOk(
+              await supabase.from('user_pet_items').update({ quantity: prevQty - 1 }).eq('id', targetRow.id),
+              'craftEvoCrystal:item:update',
+            );
+          } else {
+            assertEvoDbOk(
+              await supabase.from('user_pet_items').delete().eq('id', targetRow.id),
+              'craftEvoCrystal:item:delete',
+            );
+            const slotCol = matched.subKind === 'gem' ? 'gem_id' : matched.subKind === 'soul' ? 'soul_id' : 'weapon_id';
+            assertEvoDbOk(
+              await supabase
+                .from('user_loadouts')
+                .update({ [slotCol]: null, updated_at: nowIso })
+                .eq('user_id', cleanId)
+                .eq(slotCol, matched.id),
+              'craftEvoCrystal:item:loadout',
+            );
+          }
+        } else if (matched.kind === 'domain') {
+          if (prevQty > 1) {
+            assertEvoDbOk(
+              await supabase.from('user_domains').update({ quantity: prevQty - 1, updated_at: nowIso }).eq('id', targetRow.id),
+              'craftEvoCrystal:domain:update',
+            );
+          } else {
+            assertEvoDbOk(
+              await supabase.from('user_domains').delete().eq('id', targetRow.id),
+              'craftEvoCrystal:domain:delete',
+            );
+            const domCol = matched.subKind === 'sense' ? 'sense_id' : matched.subKind === 'realm' ? 'realm_id' : 'domain_id';
+            assertEvoDbOk(
+              await supabase
+                .from('user_loadouts')
+                .update({ [domCol]: null, updated_at: nowIso })
+                .eq('user_id', cleanId)
+                .eq(domCol, matched.id),
+              'craftEvoCrystal:domain:loadout',
+            );
+          }
+        }
+      } catch (err) {
+        await Promise.all([
+          adjustInventoryQtyAtomic(cleanId, 'chaos_essence_shard', 'consumable', craftShards, null, { client: supabase }).catch(() => {}),
+          adjustUserLinhThachAtomic(cleanId, craftLt, { client: supabase }).catch(() => {}),
+        ]);
+        throw err;
       }
 
-      if (matched.kind === 'pet') {
-        if (prevQty > 1) {
-          await supabase.from('user_pets').update({ quantity: prevQty - 1 }).eq('pet_id', targetRow.pet_id);
-        } else {
-          await supabase.from('user_pets').delete().eq('pet_id', targetRow.pet_id);
-          await supabase
-            .from('user_loadouts')
-            .update({ pet_id: null, pet_type: null, updated_at: nowIso })
-            .eq('user_id', cleanId)
-            .eq('pet_id', String(targetRow.pet_id));
-        }
-      } else if (matched.kind === 'item') {
-        if (prevQty > 1) {
-          await supabase.from('user_pet_items').update({ quantity: prevQty - 1 }).eq('id', targetRow.id);
-        } else {
-          await supabase.from('user_pet_items').delete().eq('id', targetRow.id);
-          const slotCol = matched.subKind === 'gem' ? 'gem_id' : matched.subKind === 'soul' ? 'soul_id' : 'weapon_id';
-          await supabase
-            .from('user_loadouts')
-            .update({ [slotCol]: null, updated_at: nowIso })
-            .eq('user_id', cleanId)
-            .eq(slotCol, matched.id);
-        }
-      } else if (matched.kind === 'domain') {
-        if (prevQty > 1) {
-          await supabase.from('user_domains').update({ quantity: prevQty - 1, updated_at: nowIso }).eq('id', targetRow.id);
-        } else {
-          await supabase.from('user_domains').delete().eq('id', targetRow.id);
-          const domCol = matched.subKind === 'sense' ? 'sense_id' : matched.subKind === 'realm' ? 'realm_id' : 'domain_id';
-          await supabase
-            .from('user_loadouts')
-            .update({ [domCol]: null, updated_at: nowIso })
-            .eq('user_id', cleanId)
-            .eq(domCol, matched.id);
-        }
+      if (sacrificedPetWalletRefund > 0) {
+        const refRes = await adjustUserLinhThachAtomic(cleanId, sacrificedPetWalletRefund, { client: supabase });
+        if (refRes.ok && refRes.newBalance !== null) nextBal = Number(refRes.newBalance);
       }
+
+      const crRes = await adjustInventoryQtyAtomic(cleanId, 'evo_crystal', 'consumable', 1, null, { client: supabase });
+      if (!crRes.ok) {
+        await Promise.all([
+          restoreConsumedSacrifice(),
+          adjustInventoryQtyAtomic(cleanId, 'chaos_essence_shard', 'consumable', craftShards, null, { client: supabase }).catch(() => {}),
+          adjustUserLinhThachAtomic(cleanId, craftLt - sacrificedPetWalletRefund, { client: supabase }).catch(() => {}),
+        ]);
+        throw new Error(`[EvolutionService:craftEvoCrystal:evo_crystal] ${crRes.error || 'GRANT_FAILED'}`);
+      }
+      nextCrystals = Number(crRes.newQty ?? nextCrystals);
       invalidateInventoryCache(cleanId);
     } else {
       user.linh_thach = nextBal;
@@ -1163,59 +1326,30 @@ export async function craftEvoCrystal(userId, options = {}) {
 }
 
 async function consumeInventoryQty(cleanId, inv, itemId, amount, nowIso) {
-  const nextQty = Math.max(0, Number(inv[itemId] || 0) - amount);
   if (supabase) {
-    assertEvoDbOk(
-      await supabase
-        .from('user_inventory')
-        .update({ quantity: nextQty, updated_at: nowIso })
-        .eq('user_id', cleanId)
-        .eq('item_id', itemId),
-      `consumeInventoryQty:${itemId}`,
-    );
-  } else {
-    inv[itemId] = nextQty;
+    const res = await adjustInventoryQtyAtomic(cleanId, itemId, 'consumable', -amount, null, { client: supabase });
+    if (!res.ok) {
+      throw new Error(`[EvolutionService:consumeInventoryQty:${itemId}] ${res.error || 'INSUFFICIENT_QTY'}`);
+    }
+    inv[itemId] = res.newQty;
+    return res.newQty;
   }
+  const nextQty = Math.max(0, Number(inv[itemId] || 0) - amount);
+  inv[itemId] = nextQty;
   return nextQty;
 }
 
 async function addInventoryQty(cleanId, inv, itemId, amount, nowIso) {
-  const nextQty = Number(inv[itemId] || 0) + amount;
   if (supabase) {
-    const exRes = assertEvoDbOk(
-      await supabase
-        .from('user_inventory')
-        .select('quantity')
-        .eq('user_id', cleanId)
-        .eq('item_id', itemId)
-        .maybeSingle(),
-      `addInventoryQty:select:${itemId}`,
-    );
-    const ex = exRes?.data;
-    if (ex) {
-      assertEvoDbOk(
-        await supabase
-          .from('user_inventory')
-          .update({ quantity: Number(ex.quantity || 0) + amount, updated_at: nowIso })
-          .eq('user_id', cleanId)
-          .eq('item_id', itemId),
-        `addInventoryQty:update:${itemId}`,
-      );
-    } else {
-      assertEvoDbOk(
-        await supabase.from('user_inventory').insert({
-          user_id: cleanId,
-          item_id: itemId,
-          item_category: 'consumable',
-          quantity: amount,
-          updated_at: nowIso,
-        }),
-        `addInventoryQty:insert:${itemId}`,
-      );
+    const res = await adjustInventoryQtyAtomic(cleanId, itemId, 'consumable', amount, null, { client: supabase });
+    if (!res.ok) {
+      throw new Error(`[EvolutionService:addInventoryQty:${itemId}] ${res.error || 'ADD_FAILED'}`);
     }
-  } else {
-    inv[itemId] = nextQty;
+    inv[itemId] = res.newQty;
+    return res.newQty;
   }
+  const nextQty = Number(inv[itemId] || 0) + amount;
+  inv[itemId] = nextQty;
   return nextQty;
 }
 
@@ -1331,17 +1465,56 @@ export async function craftChanThanBinhTinh(userId, options = {}) {
       }, { defaultTitle: errTitle });
     }
 
-    const nextBal = bal - CRAFT_BINH_TINH_LT;
-    const nextManh = await consumeInventoryQty(cleanId, inv, 'chan_than_binh_manh', CRAFT_BINH_TINH_SHARDS, nowIso);
-    const nextBinhTinh = await addInventoryQty(cleanId, inv, 'chan_than_binh_tinh', 1, nowIso);
-    await consumeOneItemRow(cleanId, sacrifice, nowIso);
+    let nextBal = bal - CRAFT_BINH_TINH_LT;
+    let nextManh;
+    let nextBinhTinh;
     if (supabase) {
-      assertEvoDbOk(
-        await supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', cleanId),
-        'craftChanThanBinhTinh:user',
-      );
+      const ltRes = await adjustUserLinhThachAtomic(cleanId, -CRAFT_BINH_TINH_LT, { client: supabase });
+      if (!ltRes.ok) {
+        return withEvolutionBotGhostContract({
+          success: false,
+          status: 200,
+          error: 'INSUFFICIENT_FUNDS',
+          message: `Cần **${CRAFT_BINH_TINH_LT.toLocaleString('vi-VN')}** ${em('su_linhthach')} **LT**!`,
+        }, { defaultTitle: errTitle });
+      }
+      nextBal = Number(ltRes.newBalance ?? nextBal);
+      try {
+        nextManh = await consumeInventoryQty(cleanId, inv, 'chan_than_binh_manh', CRAFT_BINH_TINH_SHARDS, nowIso);
+      } catch (err) {
+        await adjustUserLinhThachAtomic(cleanId, CRAFT_BINH_TINH_LT, { client: supabase }).catch(() => {});
+        throw err;
+      }
+      try {
+        await consumeOneItemRow(cleanId, sacrifice, nowIso);
+      } catch (err) {
+        await Promise.all([
+          adjustInventoryQtyAtomic(cleanId, 'chan_than_binh_manh', 'consumable', CRAFT_BINH_TINH_SHARDS, null, { client: supabase }).catch(() => {}),
+          adjustUserLinhThachAtomic(cleanId, CRAFT_BINH_TINH_LT, { client: supabase }).catch(() => {}),
+        ]);
+        throw err;
+      }
+      try {
+        nextBinhTinh = await addInventoryQty(cleanId, inv, 'chan_than_binh_tinh', 1, nowIso);
+      } catch (err) {
+        const sacPrevQty = Math.max(1, Number(sacrifice.quantity || 1));
+        if (sacPrevQty > 1) {
+          await supabase.from('user_pet_items').update({ quantity: sacPrevQty }).eq('id', sacrifice.id).catch(() => {});
+        } else {
+          const { id: _id, ...sacCopy } = sacrifice;
+          await supabase.from('user_pet_items').insert(sacCopy).catch(() => {});
+        }
+        await Promise.all([
+          adjustInventoryQtyAtomic(cleanId, 'chan_than_binh_manh', 'consumable', CRAFT_BINH_TINH_SHARDS, null, { client: supabase }).catch(() => {}),
+          adjustUserLinhThachAtomic(cleanId, CRAFT_BINH_TINH_LT, { client: supabase }).catch(() => {}),
+        ]);
+        throw err;
+      }
       invalidateInventoryCache(cleanId);
     } else {
+      nextManh = await consumeInventoryQty(cleanId, inv, 'chan_than_binh_manh', CRAFT_BINH_TINH_SHARDS, nowIso);
+      await consumeOneItemRow(cleanId, sacrifice, nowIso);
+      nextBinhTinh = await addInventoryQty(cleanId, inv, 'chan_than_binh_tinh', 1, nowIso);
       user.linh_thach = nextBal;
     }
 
@@ -1487,20 +1660,56 @@ export async function evolveWeapon(userId, itemIdOrOpts, maybeOpts = {}) {
       }, { defaultTitle: errTitle });
     }
 
-    const nextBal = bal - ltCost;
-    const nextBinhTinh = await consumeInventoryQty(cleanId, inv, 'chan_than_binh_tinh', WEAPON_EVO_STONE_COST, nowIso);
-    await consumeOneItemRow(cleanId, sacrifice, nowIso);
-
+    let nextBal = bal - ltCost;
+    let nextBinhTinh;
     if (supabase) {
-      const [uRes, itRes] = await Promise.all([
-        supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', cleanId),
-        supabase.from('user_pet_items').update({ is_evolved: true, evolved_at: nowIso }).eq('id', target.id),
-      ]);
-      assertEvoDbOk(uRes, 'evolveWeapon:user');
-      assertEvoDbOk(itRes, 'evolveWeapon:item');
+      const ltRes = await adjustUserLinhThachAtomic(cleanId, -ltCost, { client: supabase });
+      if (!ltRes.ok) {
+        return withEvolutionBotGhostContract({
+          success: false,
+          status: 200,
+          error: 'INSUFFICIENT_FUNDS',
+          message: `Cần **${ltCost.toLocaleString('vi-VN')}** ${em('su_linhthach')} **LT** để tiến hóa Vũ Khí!`,
+        }, { defaultTitle: errTitle });
+      }
+      nextBal = Number(ltRes.newBalance ?? nextBal);
+      try {
+        nextBinhTinh = await consumeInventoryQty(cleanId, inv, 'chan_than_binh_tinh', WEAPON_EVO_STONE_COST, nowIso);
+      } catch (err) {
+        await adjustUserLinhThachAtomic(cleanId, ltCost, { client: supabase }).catch(() => {});
+        throw err;
+      }
+      try {
+        await consumeOneItemRow(cleanId, sacrifice, nowIso);
+      } catch (err) {
+        await Promise.all([
+          adjustInventoryQtyAtomic(cleanId, 'chan_than_binh_tinh', 'consumable', WEAPON_EVO_STONE_COST, null, { client: supabase }).catch(() => {}),
+          adjustUserLinhThachAtomic(cleanId, ltCost, { client: supabase }).catch(() => {}),
+        ]);
+        throw err;
+      }
+      try {
+        const itRes = await supabase.from('user_pet_items').update({ is_evolved: true, evolved_at: nowIso }).eq('id', target.id);
+        assertEvoDbOk(itRes, 'evolveWeapon:item');
+      } catch (err) {
+        const sacPrevQty = Math.max(1, Number(sacrifice.quantity || 1));
+        if (sacPrevQty > 1) {
+          await supabase.from('user_pet_items').update({ quantity: sacPrevQty }).eq('id', sacrifice.id).catch(() => {});
+        } else {
+          const { id: _id, ...sacCopy } = sacrifice;
+          await supabase.from('user_pet_items').insert(sacCopy).catch(() => {});
+        }
+        await Promise.all([
+          adjustInventoryQtyAtomic(cleanId, 'chan_than_binh_tinh', 'consumable', WEAPON_EVO_STONE_COST, null, { client: supabase }).catch(() => {}),
+          adjustUserLinhThachAtomic(cleanId, ltCost, { client: supabase }).catch(() => {}),
+        ]);
+        throw err;
+      }
       invalidateInventoryCache(cleanId);
       invalidateUniqueItemCard(target.item_id);
     } else {
+      nextBinhTinh = await consumeInventoryQty(cleanId, inv, 'chan_than_binh_tinh', WEAPON_EVO_STONE_COST, nowIso);
+      await consumeOneItemRow(cleanId, sacrifice, nowIso);
       user.linh_thach = nextBal;
       target.is_evolved = true;
       target.evolved_at = nowIso;
@@ -1559,7 +1768,7 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
   const nowIso = now.toISOString();
 
   return withEvoLock(cleanId, async () => {
-    const { user, pets, inv } = await loadEvolutionContext(cleanId, options);
+    const { user, pets, inv, busyAssets } = await loadEvolutionContext(cleanId, options);
     const reqPetId = options.petId ? String(options.petId).trim() : null;
     const reqPetType = options.petType ? String(options.petType).trim().toLowerCase() : null;
     const target = (pets || []).find((p) => (
@@ -1604,12 +1813,13 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
       }, { defaultTitle: errTitle });
     }
 
-    if (target.status === 'exploring' || target.status === 'injured') {
+    const isBusyExp = Boolean(busyAssets?.isExploring && busyAssets.busyPetId != null && String(target.pet_id) === String(busyAssets.busyPetId));
+    if (target.status === 'exploring' || target.status === 'injured' || isBusyExp) {
       return withEvolutionBotGhostContract({
         success: false,
         status: 200,
         error: 'PET_UNAVAILABLE',
-        message: `Thú Nhân **${target.pet_name}** đang ở trạng thái \`${target.status}\`, không thể đột phá lúc này!`,
+        message: `Thú Nhân **${target.pet_name}** đang ở trạng thái \`${isBusyExp ? 'exploring' : target.status}\`, không thể đột phá lúc này!`,
       }, { defaultTitle: errTitle });
     }
 
@@ -1664,17 +1874,23 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
       }, { defaultTitle: errTitle });
     }
 
-    const nextBal = bal - ltCost;
+    let nextBal = bal - ltCost;
     const chance = Number(options.chance ?? HON_NGUYEN_DEFAULT_CHANCE);
     const succeeded = options.forceSuccess === true ? true : options.forceFail === true ? false : rng() < chance;
 
     if (!succeeded) {
       // THẤT BẠI: CHỈ trừ Linh Thạch; GIỮ NGUYÊN Hồn Nguyên Đạo Tinh & Hồng Mông Tiến Hóa Tinh!
       if (supabase) {
-        assertEvoDbOk(
-          await supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', cleanId),
-          'evolveHonNguyen:failUser',
-        );
+        const ltRes = await adjustUserLinhThachAtomic(cleanId, -ltCost, { client: supabase });
+        if (!ltRes.ok) {
+          return withEvolutionBotGhostContract({
+            success: false,
+            status: 200,
+            error: 'INSUFFICIENT_FUNDS',
+            message: `Cần **${ltCost.toLocaleString('vi-VN')}** ${em('su_linhthach')} **LT** để đột phá Hồn Nguyên!`,
+          }, { defaultTitle: errTitle });
+        }
+        nextBal = Number(ltRes.newBalance ?? nextBal);
       } else {
         user.linh_thach = nextBal;
       }
@@ -1709,40 +1925,75 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
     const baseEvo = target.pet_type === 'cuu_vi_hong_ho' ? FUYUMI_SUPREME_EVOLUTION : ALL_PET_EVOLUTIONS[target.pet_type];
     const upgradedUlt = baseEvo?.ultimate ? upgradeHonNguyenUltimateDef(baseEvo.ultimate) : null;
 
-    const nextDaoTinh = await consumeInventoryQty(cleanId, inv, 'hon_nguyen_dao_tinh', HON_NGUYEN_DAO_TINH_COST, nowIso);
-    const nextEvoCrystal = await consumeInventoryQty(cleanId, inv, 'evo_crystal', HON_NGUYEN_EVO_CRYSTAL_COST, nowIso);
-
     const hnFrameId = `frame_hon_nguyen_${target.pet_type}`;
     const hnBgId = `bg_hon_nguyen_${target.pet_type}.webp`;
+    let nextDaoTinh;
+    let nextEvoCrystal;
 
     if (supabase) {
-      const [uRes, petRes] = await Promise.all([
-        supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', cleanId),
-        supabase.from('user_pets').update({
-          is_hon_nguyen: true,
-          hon_nguyen_at: nowIso,
-          hon_nguyen_tier: 1,
-          pet_rarity: 'Tối Thượng Hồn Nguyên',
-          pet_name: hnEntry.hon_nguyen_name,
-          atk: scaled.atk,
-          def: scaled.def,
-          spd: scaled.spd,
-          power_score: nextPowerScore,
-        }).eq('pet_id', target.pet_id),
-        supabase.from('user_frames').upsert(
-          { user_id: cleanId, frame_id: hnFrameId, purchased_at: nowIso },
-          { onConflict: 'user_id,frame_id' },
-        ),
-        supabase.from('user_inventory').upsert(
-          { user_id: cleanId, item_id: hnBgId, item_category: 'background', quantity: 1, updated_at: nowIso },
-          { onConflict: 'user_id,item_id' },
-        ),
-      ]);
-      assertEvoDbOk(uRes, 'evolveHonNguyen:user');
-      assertEvoDbOk(petRes, 'evolveHonNguyen:pet');
+      const ltRes = await adjustUserLinhThachAtomic(cleanId, -ltCost, { client: supabase });
+      if (!ltRes.ok) {
+        return withEvolutionBotGhostContract({
+          success: false,
+          status: 200,
+          error: 'INSUFFICIENT_FUNDS',
+          message: `Cần **${ltCost.toLocaleString('vi-VN')}** ${em('su_linhthach')} **LT** để đột phá Hồn Nguyên!`,
+        }, { defaultTitle: errTitle });
+      }
+      nextBal = Number(ltRes.newBalance ?? nextBal);
+      try {
+        nextDaoTinh = await consumeInventoryQty(cleanId, inv, 'hon_nguyen_dao_tinh', HON_NGUYEN_DAO_TINH_COST, nowIso);
+      } catch (err) {
+        await adjustUserLinhThachAtomic(cleanId, ltCost, { client: supabase }).catch(() => {});
+        throw err;
+      }
+      try {
+        nextEvoCrystal = await consumeInventoryQty(cleanId, inv, 'evo_crystal', HON_NGUYEN_EVO_CRYSTAL_COST, nowIso);
+      } catch (err) {
+        await Promise.all([
+          adjustInventoryQtyAtomic(cleanId, 'hon_nguyen_dao_tinh', 'consumable', HON_NGUYEN_DAO_TINH_COST, null, { client: supabase }).catch(() => {}),
+          adjustUserLinhThachAtomic(cleanId, ltCost, { client: supabase }).catch(() => {}),
+        ]);
+        throw err;
+      }
+      try {
+        const [petRes, frameRes, bgRes] = await Promise.all([
+          supabase.from('user_pets').update({
+            is_hon_nguyen: true,
+            hon_nguyen_at: nowIso,
+            hon_nguyen_tier: 1,
+            pet_rarity: 'Tối Thượng Hồn Nguyên',
+            pet_name: hnEntry.hon_nguyen_name,
+            atk: scaled.atk,
+            def: scaled.def,
+            spd: scaled.spd,
+            power_score: nextPowerScore,
+          }).eq('pet_id', target.pet_id),
+          supabase.from('user_frames').upsert(
+            { user_id: cleanId, frame_id: hnFrameId, purchased_at: nowIso },
+            { onConflict: 'user_id,frame_id' },
+          ),
+          supabase.from('user_inventory').upsert(
+            { user_id: cleanId, item_id: hnBgId, item_category: 'background', quantity: 1, updated_at: nowIso },
+            { onConflict: 'user_id,item_id' },
+          ),
+        ]);
+        assertEvoDbOk(petRes, 'evolveHonNguyen:pet');
+        assertEvoDbOk(frameRes, 'evolveHonNguyen:frame');
+        assertEvoDbOk(bgRes, 'evolveHonNguyen:bg');
+      } catch (err) {
+        await Promise.all([
+          adjustInventoryQtyAtomic(cleanId, 'evo_crystal', 'consumable', HON_NGUYEN_EVO_CRYSTAL_COST, null, { client: supabase }).catch(() => {}),
+          adjustInventoryQtyAtomic(cleanId, 'hon_nguyen_dao_tinh', 'consumable', HON_NGUYEN_DAO_TINH_COST, null, { client: supabase }).catch(() => {}),
+          adjustUserLinhThachAtomic(cleanId, ltCost, { client: supabase }).catch(() => {}),
+        ]);
+        throw err;
+      }
       invalidateInventoryCache(cleanId);
       invalidateUniquePetCard(target.pet_type);
     } else {
+      nextDaoTinh = await consumeInventoryQty(cleanId, inv, 'hon_nguyen_dao_tinh', HON_NGUYEN_DAO_TINH_COST, nowIso);
+      nextEvoCrystal = await consumeInventoryQty(cleanId, inv, 'evo_crystal', HON_NGUYEN_EVO_CRYSTAL_COST, nowIso);
       user.linh_thach = nextBal;
       target.is_hon_nguyen = true;
       target.hon_nguyen_at = nowIso;

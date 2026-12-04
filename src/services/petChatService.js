@@ -14,6 +14,7 @@ import { PET_BY_TYPE } from '../data/catalog.js';
 import { em } from '../config/emojiHelper.js';
 import { getVnDateKey } from './luckAndFortuneService.js';
 import { sanitizeUserId, ensureUserInitialized, pickCleanDisplayValue } from './profileService.js';
+import { withGlobalUserLock } from '../utils/userMutex.js';
 import {
   computeBondTierState,
   getAiChatDailyLimitForPet,
@@ -270,37 +271,52 @@ function cleanNameForHistory(raw) {
 }
 
 async function maybeAwardChatInteractPoints({ db, cleanId, user, pet, now }) {
-  const todayVn = getVnDateKey(now);
-  const bond = computeBondTierState(pet);
-  const usedToday = pet.daily_interact_date === todayVn ? Number(pet.daily_interact_count || 0) : 0;
-  const lastMs = pet.last_interacted_at ? new Date(pet.last_interacted_at).getTime() : 0;
-  const onCooldown = lastMs > 0 && (now.getTime() - lastMs) < PET_BOND_INTERACT_COOLDOWN_MS;
-  if (usedToday >= PET_BOND_INTERACT_DAILY_MAX || onCooldown || bond.isMaxTier) {
-    return { gainedPoints: 0, note: '' };
-  }
+  return withGlobalUserLock(cleanId, async () => {
+    let curPet = pet;
+    if (db) {
+      const { data: freshPet } = await db
+        .from('user_pets')
+        .select('*')
+        .eq('pet_id', pet.pet_id)
+        .maybeSingle();
+      if (freshPet) {
+        Object.assign(pet, freshPet);
+        curPet = pet;
+      }
+    }
+    const todayVn = getVnDateKey(now);
+    const bond = computeBondTierState(curPet);
+    const usedToday = curPet.daily_interact_date === todayVn ? Number(curPet.daily_interact_count || 0) : 0;
+    const lastMs = curPet.last_interacted_at ? new Date(curPet.last_interacted_at).getTime() : 0;
+    const onCooldown = lastMs > 0 && (now.getTime() - lastMs) < PET_BOND_INTERACT_COOLDOWN_MS;
+    if (usedToday >= PET_BOND_INTERACT_DAILY_MAX || onCooldown || bond.isMaxTier) {
+      return { gainedPoints: 0, note: '' };
+    }
 
-  const nextPts = Math.min(bond.maxPoints, bond.points + PET_BOND_INTERACT_POINTS);
-  const gainedPoints = nextPts - bond.points;
-  const nextState = computeBondTierState(pet, nextPts);
-  const patch = {
-    affection_points: nextPts,
-    affection_tier: nextState.tier,
-    daily_interact_date: todayVn,
-    daily_interact_count: usedToday + 1,
-    last_interacted_at: now.toISOString(),
-  };
+    const nextPts = Math.min(bond.maxPoints, bond.points + PET_BOND_INTERACT_POINTS);
+    const gainedPoints = nextPts - bond.points;
+    const nextState = computeBondTierState(curPet, nextPts);
+    const patch = {
+      affection_points: nextPts,
+      affection_tier: nextState.tier,
+      daily_interact_date: todayVn,
+      daily_interact_count: usedToday + 1,
+      last_interacted_at: now.toISOString(),
+    };
 
-  if (!db) {
-    Object.assign(pet, patch);
-  } else {
-    await db.from('user_pets').update(patch).eq('pet_id', pet.pet_id);
-    Object.assign(pet, patch);
-  }
-  await maybeUnlockBondFrameForPet({ userId: cleanId, user, pet });
-  return {
-    gainedPoints,
-    note: gainedPoints > 0 ? `*Tâm tình tương thông: **+${gainedPoints} Thiện Cảm** (${usedToday + 1}/${PET_BOND_INTERACT_DAILY_MAX})*` : '',
-  };
+    if (!db) {
+      Object.assign(curPet, patch);
+    } else {
+      const { error: updErr } = await db.from('user_pets').update(patch).eq('pet_id', curPet.pet_id);
+      if (updErr) throw new Error(`Update user_pets interact failed: ${updErr.message}`);
+      Object.assign(curPet, patch);
+    }
+    await maybeUnlockBondFrameForPet({ userId: cleanId, user, pet: curPet });
+    return {
+      gainedPoints,
+      note: gainedPoints > 0 ? `*Tâm tình tương thông: **+${gainedPoints} Thiện Cảm** (${usedToday + 1}/${PET_BOND_INTERACT_DAILY_MAX})*` : '',
+    };
+  });
 }
 
 /**
@@ -310,87 +326,94 @@ export async function savePetAiChatReply(userId, payload = {}, opts = {}) {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
 
-  const db = getActiveSupabase();
-  const { user, pets } = await fetchUserAndActivePet(cleanId, { ...opts, includeInventory: false });
-  const pet = payload.petId
-    ? ((pets || []).find((p) => Number(p.pet_id) === Number(payload.petId)) || (pets || []).find((p) => p.is_active) || (pets || [])[0] || null)
-    : ((pets || []).find((p) => p.is_active) || (pets || [])[0] || null);
+  return withGlobalUserLock(cleanId, async () => {
+    const db = getActiveSupabase();
+    const { user, pets } = await fetchUserAndActivePet(cleanId, { ...opts, includeInventory: false });
+    const pet = payload.petId
+      ? ((pets || []).find((p) => Number(p.pet_id) === Number(payload.petId)) || (pets || []).find((p) => p.is_active) || (pets || [])[0] || null)
+      : ((pets || []).find((p) => p.is_active) || (pets || [])[0] || null);
 
-  if (!user || !pet) {
-    return { success: false, status: 200, error: 'NO_ACTIVE_PET', message: 'Không tìm thấy Linh Thú đang xuất trận.' };
-  }
-
-  const now = opts.now instanceof Date ? opts.now : new Date();
-  const todayVn = getVnDateKey(now);
-  const bond = computeBondTierState(pet);
-  const userMessage = String(payload.userMessage || payload.user_message || '').trim().slice(0, 500) || 'Chủ nhân khẽ gọi tên bạn.';
-
-  let rawReply = String(payload.petReply || payload.pet_reply || '').trim();
-  let usedAi = Boolean(payload.usedAi ?? payload.used_ai ?? Boolean(rawReply));
-  if (!rawReply || rawReply === 'undefined' || rawReply === 'null') {
-    const fb = pickPetInteractionDialogue({
-      petType: pet.pet_type,
-      petName: pet.pet_name,
-      action: 'chat',
-      tier: bond.tier,
-      maxTier: bond.maxTier,
-      userMessage,
-      seed: opts.seed !== undefined ? opts.seed : `${cleanId}:fb:${now.getTime()}`,
-    });
-    rawReply = fb.formatted;
-    usedAi = false;
-  }
-
-  const aiLimit = getAiChatDailyLimitForPet(pet);
-  let aiUsedToday = pet.daily_ai_chat_date === todayVn ? Number(pet.daily_ai_chat_count || 0) : 0;
-  if (usedAi && aiLimit > 0 && aiLimit !== Infinity) {
-    aiUsedToday += 1;
-    const aiPatch = {
-      daily_ai_chat_date: todayVn,
-      daily_ai_chat_count: aiUsedToday,
-    };
-    if (!db) {
-      Object.assign(pet, aiPatch);
-    } else {
-      await db.from('user_pets').update(aiPatch).eq('pet_id', pet.pet_id);
-      Object.assign(pet, aiPatch);
+    if (!user || !pet) {
+      return { success: false, status: 200, error: 'NO_ACTIVE_PET', message: 'Không tìm thấy Linh Thú đang xuất trận.' };
     }
-  }
 
-  const [history, interactBonus] = await Promise.all([
-    appendChatTurns(cleanId, pet.pet_id, userMessage, rawReply, usedAi ? 'ai' : 'sample', now),
-    maybeAwardChatInteractPoints({ db, cleanId, user, pet, now }),
-  ]);
-  const hub = buildHubResponsePayload({
-    user,
-    pet,
-    gainedPoints: interactBonus.gainedPoints,
-    now,
+    const now = opts.now instanceof Date ? opts.now : new Date();
+    const todayVn = getVnDateKey(now);
+    const bond = computeBondTierState(pet);
+    const userMessage = String(payload.userMessage || payload.user_message || '').trim().slice(0, 500) || 'Chủ nhân khẽ gọi tên bạn.';
+
+    let rawReply = String(payload.petReply || payload.pet_reply || '').trim();
+    let usedAi = Boolean(payload.usedAi ?? payload.used_ai ?? Boolean(rawReply));
+    if (!rawReply || rawReply === 'undefined' || rawReply === 'null') {
+      const fb = pickPetInteractionDialogue({
+        petType: pet.pet_type,
+        petName: pet.pet_name,
+        action: 'chat',
+        tier: bond.tier,
+        maxTier: bond.maxTier,
+        userMessage,
+        seed: opts.seed !== undefined ? opts.seed : `${cleanId}:fb:${now.getTime()}`,
+      });
+      rawReply = fb.formatted;
+      usedAi = false;
+    }
+
+    const aiLimit = getAiChatDailyLimitForPet(pet);
+    let aiUsedToday = pet.daily_ai_chat_date === todayVn ? Number(pet.daily_ai_chat_count || 0) : 0;
+    if (usedAi && aiLimit > 0 && aiLimit !== Infinity) {
+      if (aiUsedToday >= aiLimit) {
+        usedAi = false;
+      } else {
+        aiUsedToday += 1;
+        const aiPatch = {
+          daily_ai_chat_date: todayVn,
+          daily_ai_chat_count: aiUsedToday,
+        };
+        if (!db) {
+          Object.assign(pet, aiPatch);
+        } else {
+          const { error: aiErr } = await db.from('user_pets').update(aiPatch).eq('pet_id', pet.pet_id);
+          if (aiErr) throw new Error(`Update AI chat quota failed: ${aiErr.message}`);
+          Object.assign(pet, aiPatch);
+        }
+      }
+    }
+
+    const [history, interactBonus] = await Promise.all([
+      appendChatTurns(cleanId, pet.pet_id, userMessage, rawReply, usedAi ? 'ai' : 'sample', now),
+      maybeAwardChatInteractPoints({ db, cleanId, user, pet, now }),
+    ]);
+    const hub = buildHubResponsePayload({
+      user,
+      pet,
+      gainedPoints: interactBonus.gainedPoints,
+      now,
+    });
+
+    const chatIcon = em('pet_act_chat', em('su_sparkle'));
+    const aiRemaining = aiLimit === Infinity ? 9999 : Math.max(0, aiLimit - aiUsedToday);
+    const quotaTag = usedAi
+      ? (aiLimit === Infinity ? ' *(AI Độc Quyền)*' : ` *(AI còn ${aiRemaining}/${aiLimit})*`)
+      : ' *(Kho Thoại)*';
+    const replyBlock = [
+      `${chatIcon} **Bạn:** "${userMessage}"${quotaTag}`,
+      `> ${rawReply}`,
+      interactBonus.note || '',
+    ].filter(Boolean).join('\n');
+
+    return {
+      ...hub,
+      mode: usedAi ? 'ai' : 'sample',
+      used_ai: usedAi,
+      ai_limit: aiLimit === Infinity ? 9999 : aiLimit,
+      ai_used: aiUsedToday,
+      ai_remaining: aiRemaining,
+      user_message: userMessage,
+      pet_reply: rawReply,
+      history_count: history.length,
+      gained_points: interactBonus.gainedPoints,
+      description: `${replyBlock}\n\n───────────────────\n\n${hub.description}`,
+      message: `${replyBlock}\n\n───────────────────\n\n${hub.description}`,
+    };
   });
-
-  const chatIcon = em('pet_act_chat', em('su_sparkle'));
-  const aiRemaining = aiLimit === Infinity ? 9999 : Math.max(0, aiLimit - aiUsedToday);
-  const quotaTag = usedAi
-    ? (aiLimit === Infinity ? ' *(AI Độc Quyền)*' : ` *(AI còn ${aiRemaining}/${aiLimit})*`)
-    : ' *(Kho Thoại)*';
-  const replyBlock = [
-    `${chatIcon} **Bạn:** "${userMessage}"${quotaTag}`,
-    `> ${rawReply}`,
-    interactBonus.note || '',
-  ].filter(Boolean).join('\n');
-
-  return {
-    ...hub,
-    mode: usedAi ? 'ai' : 'sample',
-    used_ai: usedAi,
-    ai_limit: aiLimit === Infinity ? 9999 : aiLimit,
-    ai_used: aiUsedToday,
-    ai_remaining: aiRemaining,
-    user_message: userMessage,
-    pet_reply: rawReply,
-    history_count: history.length,
-    gained_points: interactBonus.gainedPoints,
-    description: `${replyBlock}\n\n───────────────────\n\n${hub.description}`,
-    message: `${replyBlock}\n\n───────────────────\n\n${hub.description}`,
-  };
 }

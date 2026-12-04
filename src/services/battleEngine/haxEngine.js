@@ -53,7 +53,7 @@ export function hasPet(combatant, petType) {
   const pt = combatant.petType;
   if (!pt) return false;
   if (pt === petType) return true;
-  return !combatant._fastMode && pt.toLowerCase() === String(petType).toLowerCase();
+  return pt.toLowerCase() === String(petType).toLowerCase();
 }
 
 export function hasItem(combatant, itemId) {
@@ -66,7 +66,6 @@ export function hasItem(combatant, itemId) {
   if (gId === itemId) return true;
   const sId = eq.soul?.item_id;
   if (sId === itemId) return true;
-  if (combatant._fastMode) return false;
   const tgt = String(itemId).toLowerCase();
   return (
     (wId && wId.toLowerCase() === tgt)

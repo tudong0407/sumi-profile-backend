@@ -625,3 +625,104 @@ test('buildSyncSchemaSql handles bare boolean partial-index predicates without f
   const negUpsert = negBuilt.functionsSql.split('-- STEP 2A: UPSERT')[1].split('-- STEP 2B: DELETE')[0];
   assert.ok(!negUpsert.includes('SET "is_equipped" = false'), 'negative boolean predicates must not generate SET is_equipped = false');
 });
+
+test('B-C2, B-I6, B-M2, B-M3, B-M6: safe vacating pre-apply SQL, standalone unique index introspection, guarded casts, $sumi_sync_fn$, and Stage 3 user_pet_items/user_pets', async () => {
+  const sql = fs.readFileSync('output/supabase_full_backup.sql', 'utf8');
+  const meta = parseSchemaMetaFromSql(sql);
+  const built = buildSyncSchemaSql({ nodeName: 'legacy', tableMetaList: meta.tableDetails, sequences: meta.sequences });
+
+  // 1. B-M3: $sumi_sync_fn$ delimiter across all functions (no $function$) & no v_has_table_deletes on non-unique tables
+  assert.ok(!built.functionsSql.includes('$function$'), 'must replace $function$ with $sumi_sync_fn$');
+  assert.ok((built.functionsSql.match(/\$sumi_sync_fn\$/g) || []).length >= 6);
+  const upsertSection = built.functionsSql.split('-- STEP 2A: UPSERT')[1].split('-- STEP 2B: DELETE')[0];
+  const usersBlock = upsertSection.split("IF 'users' = ANY(v_upsert_tables) THEN")[1].split('END IF;\n    IF ')[0];
+  assert.ok(!usersBlock.includes('guardedLoopLines') && !usersBlock.includes('v_has_table_deletes') && !usersBlock.includes('EXCEPTION WHEN unique_violation'));
+
+  // 2. B-M2: guarded boolean & timestamptz casts (no raw unguarded (v_row ->> ...)::boolean or (v_seq_raw ->> ...)::boolean or NULLIF(...)::timestamptz)
+  const applySection = built.functionsSql.split('CREATE OR REPLACE FUNCTION public.rpc_sumi_sync_apply')[1].split('CREATE OR REPLACE FUNCTION public.rpc_sumi_sync_pull')[0];
+  assert.equal((applySection.match(/\(v_row\s*->>\s*'[^']+'\)::boolean/g) || []).length, 0);
+  assert.equal((applySection.match(/\(v_seq_raw\s*->>\s*'is_called'\)::boolean/g) || []).length, 0);
+  assert.match(applySection, /NULLIF\(btrim\(COALESCE\(v_seq_raw ->> 'is_called', ''\)\), ''\)::boolean/);
+  assert.match(applySection, /NULLIF\(btrim\(COALESCE\(v_item ->> 'created_at', ''\)\), ''\)::timestamptz/);
+
+  // 3. B-C2: buildPreApplyUpdatesSql excludes same-PK, excludes intervening un-applied I/U/D, and restricts to vacating updates
+  const domainsBlock = upsertSection.split("IF 'user_domains' = ANY(v_upsert_tables) THEN")[1].split('END IF;\n    IF ')[0];
+  assert.match(domainsBlock, /COALESCE\(u\.value -> 'pk_json', u\.value -> 'pk', '\{\}'::jsonb\) IS DISTINCT FROM v_pk/);
+  assert.match(domainsBlock, /NOT EXISTS\s*\(\s*SELECT 1 FROM jsonb_array_elements\(v_changes\) WITH ORDINALITY AS mid/i);
+  assert.match(domainsBlock, /upper\(btrim\(COALESCE\(mid\.value ->> 'op', ''\)\)\) IN \('I', 'U', 'D'\)/i);
+  assert.match(domainsBlock, /'is_equipped'.*IS FALSE/i);
+
+  const staffBlock = upsertSection.split("IF 'user_shop_staff' = ANY(v_upsert_tables) THEN")[1].split('END IF;\n    IF ')[0];
+  assert.match(staffBlock, /'pet_id'.*IS DISTINCT FROM/i);
+
+  // 4. B-M6: Stage 3 neutralization for user_pet_items (idx_unique_mythic_owner + uq_user_pet_items_unique_item) and user_pets (uq_user_pets_unique_global)
+  const petItemsBlock = upsertSection.split("IF 'user_pet_items' = ANY(v_upsert_tables) THEN")[1].split('END IF;\n    IF ')[0];
+  assert.match(petItemsBlock, /DELETE FROM public\."user_pet_items"[\s\S]*weapon_mythic_1/);
+  assert.match(petItemsBlock, /DELETE FROM public\."user_pet_items"[\s\S]*is_unique = true/);
+
+  const petsBlock = upsertSection.split("IF 'user_pets' = ANY(v_upsert_tables) THEN")[1].split('END IF;\n    IF ')[0];
+  assert.match(petsBlock, /DELETE FROM public\."user_pets"[\s\S]*is_unique = true/);
+
+  // 5. B-I6: standalone non-partial CREATE UNIQUE INDEX captured in both parseSchemaMetaFromSql and introspectSchemaMetaFromDb
+  const standaloneMeta = parseSchemaMetaFromSql(`
+    CREATE TABLE public.stand_idx_test (
+      id bigint PRIMARY KEY,
+      email text NOT NULL,
+      org_id text NOT NULL,
+      slug text NOT NULL
+    );
+    CREATE UNIQUE INDEX uq_stand_email ON public.stand_idx_test (email);
+    CREATE UNIQUE INDEX uq_stand_org_slug ON public.stand_idx_test (org_id, slug DESC);
+    CREATE UNIQUE INDEX uq_stand_partial ON public.stand_idx_test (org_id) WHERE (slug <> '');
+  `);
+  const standTbl = standaloneMeta.tableDetails[0];
+  assert.deepEqual(
+    standTbl.uniqueConstraints.map((u) => ({ name: u.constraintName, cols: u.columns })),
+    [
+      { name: 'uq_stand_email', cols: ['email'] },
+      { name: 'uq_stand_org_slug', cols: ['org_id', 'slug'] },
+    ],
+  );
+  assert.equal(standTbl.partialUniqueIndexes.length, 1);
+  assert.equal(standTbl.partialUniqueIndexes[0].indexName, 'uq_stand_partial');
+
+  let capturedIdxQuery = '';
+  const dbStandaloneMeta = await introspectSchemaMetaFromDb({
+    async query(q) {
+      if (q.includes('FROM pg_class cls') && q.includes("cls.relkind = 'r'") && !q.includes('pg_attribute') && !q.includes('pg_constraint') && !q.includes('pg_index')) {
+        return { rows: [{ table_name: 'stand_idx_test' }] };
+      }
+      if (q.includes('FROM pg_attribute a') && !q.includes('pg_constraint') && !q.includes('pg_index')) {
+        return {
+          rows: [
+            { table_name: 'stand_idx_test', column_name: 'id', formatted_type: 'bigint', udt_name: 'int8', not_null: true, default_expr: null },
+            { table_name: 'stand_idx_test', column_name: 'email', formatted_type: 'text', udt_name: 'text', not_null: true, default_expr: null },
+          ],
+        };
+      }
+      if (q.includes("con.contype = 'p'")) {
+        return { rows: [{ table_name: 'stand_idx_test', constraint_name: 'stand_idx_test_pkey', pk_columns: ['id'] }] };
+      }
+      if (q.includes("con.contype = 'f'") || q.includes("con.contype = 'u'") || q.includes("s.relkind = 'S'")) {
+        return { rows: [] };
+      }
+      if (q.includes('FROM pg_index')) {
+        capturedIdxQuery = q;
+        return {
+          rows: [
+            { table_name: 'stand_idx_test', index_name: 'uq_stand_email', columns: ['email'], predicate: null },
+            { table_name: 'stand_idx_test', index_name: 'uq_stand_partial', columns: ['email'], predicate: "(email <> '')" },
+          ],
+        };
+      }
+      throw new Error(`Unexpected query: ${q}`);
+    },
+  });
+  assert.match(capturedIdxQuery, /LEFT JOIN pg_constraint con ON con\.conindid = ix\.indexrelid/i);
+  assert.match(capturedIdxQuery, /con\.oid IS NULL/i);
+  assert.match(capturedIdxQuery, /k\.ord <= ix\.indnkeyatts/i);
+  assert.equal(dbStandaloneMeta.tableDetails[0].uniqueConstraints.length, 1);
+  assert.equal(dbStandaloneMeta.tableDetails[0].uniqueConstraints[0].constraintName, 'uq_stand_email');
+  assert.equal(dbStandaloneMeta.tableDetails[0].partialUniqueIndexes.length, 1);
+  assert.equal(dbStandaloneMeta.tableDetails[0].partialUniqueIndexes[0].indexName, 'uq_stand_partial');
+});

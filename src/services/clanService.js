@@ -7,7 +7,8 @@
  */
 
 import { supabase } from '../config/supabase.js';
-import { withGlobalUserLock } from '../utils/userMutex.js';
+import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
+import { adjustUserLinhThachAtomic } from '../utils/atomicLedger.js';
 import {
   CLAN_CREATE_MIN_LEVEL,
   CLAN_CREATE_COST,
@@ -76,52 +77,67 @@ export async function settleExpiredClanWars(opts = {}) {
 
   const settled = [];
   for (const war of expiredActive || []) {
-    const cScore = Number(war.challenger_score || 0);
-    const tScore = Number(war.target_score || 0);
-    const winnerId = cScore > tScore
-      ? war.challenger_clan_id
-      : tScore > cScore
-        ? war.target_clan_id
-        : null;
+    const warLockKeys = [
+      `clan:${war.challenger_clan_id}`,
+      `clan:${war.target_clan_id}`,
+      `clan_war:${war.war_id}`,
+    ].sort();
+    const row = await withClanLock(warLockKeys, async () => {
+      const { data: freshWar } = await supabase
+        .from('clan_wars')
+        .select('*')
+        .eq('war_id', war.war_id)
+        .eq('status', 'active')
+        .maybeSingle();
+      if (!freshWar) return null;
 
-    // Khóa trạng thái an toàn trước khi cộng thưởng để tránh nhân đôi phần thưởng
-    const { data: lockedRow } = await supabase
-      .from('clan_wars')
-      .update({ status: 'completed', winner_clan_id: winnerId })
-      .eq('war_id', war.war_id)
-      .eq('status', 'active')
-      .select('*')
-      .maybeSingle();
+      const cScore = Number(freshWar.challenger_score || 0);
+      const tScore = Number(freshWar.target_score || 0);
+      const winnerId = cScore > tScore
+        ? freshWar.challenger_clan_id
+        : tScore > cScore
+          ? freshWar.target_clan_id
+          : null;
 
-    if (!lockedRow) continue;
+      // Khóa trạng thái an toàn trước khi cộng thưởng để tránh nhân đôi phần thưởng
+      const { data: lockedRow } = await supabase
+        .from('clan_wars')
+        .update({ status: 'completed', winner_clan_id: winnerId })
+        .eq('war_id', freshWar.war_id)
+        .eq('status', 'active')
+        .select('*')
+        .maybeSingle();
 
-    const bet = Number(war.bet_amount || 0);
-    if (winnerId) {
-      const { data: wClan } = await supabase.from('clans').select('clan_treasury, total_exp').eq('clan_id', winnerId).maybeSingle();
-      if (wClan) {
-        await supabase
-          .from('clans')
-          .update({
-            clan_treasury: Number(wClan.clan_treasury || 0) + bet * 2,
-            total_exp: Number(wClan.total_exp || 0) + 5000,
-            updated_at: nowIso,
-          })
-          .eq('clan_id', winnerId);
-      }
-    } else if (bet > 0) {
-      // Hòa: hoàn trả tiền cược cho cả 2 Gia Tộc
-      for (const cid of [war.challenger_clan_id, war.target_clan_id]) {
-        const { data: cRow } = await supabase.from('clans').select('clan_treasury').eq('clan_id', cid).maybeSingle();
-        if (cRow) {
+      if (!lockedRow) return null;
+
+      const bet = Number(freshWar.bet_amount || 0);
+      if (winnerId) {
+        const { data: wClan } = await supabase.from('clans').select('clan_treasury, total_exp').eq('clan_id', winnerId).maybeSingle();
+        if (wClan) {
           await supabase
             .from('clans')
-            .update({ clan_treasury: Number(cRow.clan_treasury || 0) + bet, updated_at: nowIso })
-            .eq('clan_id', cid);
+            .update({
+              clan_treasury: Number(wClan.clan_treasury || 0) + bet * 2,
+              total_exp: Number(wClan.total_exp || 0) + 5000,
+              updated_at: nowIso,
+            })
+            .eq('clan_id', winnerId);
+        }
+      } else if (bet > 0) {
+        // Hòa: hoàn trả tiền cược cho cả 2 Gia Tộc
+        for (const cid of [freshWar.challenger_clan_id, freshWar.target_clan_id]) {
+          const { data: cRow } = await supabase.from('clans').select('clan_treasury').eq('clan_id', cid).maybeSingle();
+          if (cRow) {
+            await supabase
+              .from('clans')
+              .update({ clan_treasury: Number(cRow.clan_treasury || 0) + bet, updated_at: nowIso })
+              .eq('clan_id', cid);
+          }
         }
       }
-    }
-
-    settled.push(lockedRow);
+      return lockedRow;
+    });
+    if (row) settled.push(row);
   }
   return settled;
 }
@@ -369,11 +385,25 @@ export async function createClan(userId, { clanName, clanTag, description } = {}
 
     if (insErr) throw new Error(`Create clan failed: ${insErr.message}`);
 
-    await Promise.all([
+    const ltRes = await adjustUserLinhThachAtomic(cleanId, -CLAN_CREATE_COST, { client: supabase });
+    if (!ltRes.ok) {
+      await supabase.from('clans').delete().eq('clan_id', created.clan_id);
+      if (ltRes.error === 'INSUFFICIENT_LT') {
+        const curBal = Number(ltRes.newBalance ?? user.linh_thach ?? 0);
+        return {
+          success: false,
+          status: 400,
+          error: 'INSUFFICIENT_LINH_THACH',
+          message: `Cần **${CLAN_CREATE_COST.toLocaleString('vi-VN')}** ${em('su_linhthach')} **Linh Thạch** để lập Gia Tộc (hiện có **${curBal.toLocaleString('vi-VN')}**).`,
+        };
+      }
+      throw new Error(`Create clan LT deduction failed: ${ltRes.error || 'UNKNOWN'}`);
+    }
+
+    const [uUpdRes] = await Promise.all([
       supabase
         .from('users')
         .update({
-          linh_thach: Number(user.linh_thach || 0) - CLAN_CREATE_COST,
           clan_id: created.clan_id,
           updated_at: nowIso,
         })
@@ -384,11 +414,17 @@ export async function createClan(userId, { clanName, clanTag, description } = {}
         .eq('user_id', cleanId)
         .eq('status', 'pending'),
     ]);
+    if (uUpdRes?.error) {
+      await adjustUserLinhThachAtomic(cleanId, CLAN_CREATE_COST, { client: supabase }).catch(() => {});
+      await supabase.from('clans').delete().eq('clan_id', created.clan_id);
+      throw new Error(`Create clan user update failed: ${uUpdRes.error.message}`);
+    }
 
+    const nextBal = Number(ltRes.newBalance ?? (Number(user.linh_thach || 0) - CLAN_CREATE_COST));
     return {
       success: true,
       clan: created,
-      linh_thach: Number(user.linh_thach || 0) - CLAN_CREATE_COST,
+      linh_thach: nextBal,
       message: `${em('su_clan_castle')} Chúc mừng **${user.username}** đã khai sơn lập phái **${created.clan_name}** \`[${created.clan_tag}]\` *(Mã: \`${created.clan_id}\`)*!\n• Chi phí: **-${CLAN_CREATE_COST.toLocaleString('vi-VN')}** ${em('su_linhthach')} • Sức chứa: **1/10** thành viên • Buff: **+2% EXP & +2% Daily Linh Thạch**.`,
     };
   });
@@ -402,42 +438,47 @@ export async function requestJoinClan(userId, clanQuery, opts = {}) {
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
 
-  const { user } = await ensureUserInitialized(cleanId, {
-    username: pickCleanDisplayValue(opts.username, opts.fallbackUsername),
-    avatarUrl: pickCleanDisplayValue(opts.avatarUrl),
+  return withClanLock(cleanId, async () => {
+    const { user } = await ensureUserInitialized(cleanId, {
+      username: pickCleanDisplayValue(opts.username, opts.fallbackUsername),
+      avatarUrl: pickCleanDisplayValue(opts.avatarUrl),
+    });
+    if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ.' };
+    if (user.clan_id) return { success: false, status: 400, error: 'ALREADY_IN_CLAN', message: 'Bạn đang ở trong một Gia Tộc rồi!' };
+
+    const clan = await resolveClanByQuery(clanQuery);
+    if (!clan) return { success: false, status: 404, error: 'CLAN_NOT_FOUND', message: `Không tìm thấy Gia Tộc '${clanQuery}'.` };
+
+    return withClanLock(`clan:${clan.clan_id}`, async () => {
+      const [{ count: memberCount }, { data: dupReq }] = await Promise.all([
+        supabase.from('users').select('user_id', { count: 'exact', head: true }).eq('clan_id', clan.clan_id),
+        supabase.from('clan_join_requests').select('id').eq('clan_id', clan.clan_id).eq('user_id', cleanId).eq('status', 'pending').maybeSingle(),
+      ]);
+
+      const maxMembers = Math.max(Number(clan.max_members || 10), getClanLevelConfig(clan.clan_level).maxMembers);
+      if ((memberCount || 0) >= maxMembers) {
+        return { success: false, status: 400, error: 'CLAN_FULL', message: `Gia Tộc **${clan.clan_name}** đã đủ **${memberCount}/${maxMembers}** thành viên.` };
+      }
+      if (dupReq) {
+        return { success: false, status: 400, error: 'REQUEST_ALREADY_PENDING', message: `Bạn đã gửi đơn xin vào **${clan.clan_name}** trước đó rồi, hãy chờ Tộc Trưởng duyệt.` };
+      }
+
+      const { error: reqErr } = await supabase.from('clan_join_requests').insert({
+        clan_id: clan.clan_id,
+        user_id: cleanId,
+        username: user.username,
+        status: 'pending',
+      });
+      if (reqErr) throw new Error(`Request join clan failed: ${reqErr.message}`);
+
+      return {
+        success: true,
+        clan_id: clan.clan_id,
+        clan_name: clan.clan_name,
+        message: `${em('su_wiki_scroll')} Đã gửi đơn xin gia nhập **${clan.clan_name}**! Tộc Trưởng <@${clan.leader_id}> có thể duyệt bằng \`/giatoc hanh_dong:approve thanh_vien:@${user.username}\`.`,
+      };
+    });
   });
-  if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ.' };
-  if (user.clan_id) return { success: false, status: 400, error: 'ALREADY_IN_CLAN', message: 'Bạn đang ở trong một Gia Tộc rồi!' };
-
-  const clan = await resolveClanByQuery(clanQuery);
-  if (!clan) return { success: false, status: 404, error: 'CLAN_NOT_FOUND', message: `Không tìm thấy Gia Tộc '${clanQuery}'.` };
-
-  const [{ count: memberCount }, { data: dupReq }] = await Promise.all([
-    supabase.from('users').select('user_id', { count: 'exact', head: true }).eq('clan_id', clan.clan_id),
-    supabase.from('clan_join_requests').select('id').eq('clan_id', clan.clan_id).eq('user_id', cleanId).eq('status', 'pending').maybeSingle(),
-  ]);
-
-  const maxMembers = Math.max(Number(clan.max_members || 10), getClanLevelConfig(clan.clan_level).maxMembers);
-  if ((memberCount || 0) >= maxMembers) {
-    return { success: false, status: 400, error: 'CLAN_FULL', message: `Gia Tộc **${clan.clan_name}** đã đủ **${memberCount}/${maxMembers}** thành viên.` };
-  }
-  if (dupReq) {
-    return { success: false, status: 400, error: 'REQUEST_ALREADY_PENDING', message: `Bạn đã gửi đơn xin vào **${clan.clan_name}** trước đó rồi, hãy chờ Tộc Trưởng duyệt.` };
-  }
-
-  await supabase.from('clan_join_requests').insert({
-    clan_id: clan.clan_id,
-    user_id: cleanId,
-    username: user.username,
-    status: 'pending',
-  });
-
-  return {
-    success: true,
-    clan_id: clan.clan_id,
-    clan_name: clan.clan_name,
-    message: `${em('su_wiki_scroll')} Đã gửi đơn xin gia nhập **${clan.clan_name}**! Tộc Trưởng <@${clan.leader_id}> có thể duyệt bằng \`/giatoc hanh_dong:approve thanh_vien:@${user.username}\`.`,
-  };
 }
 
 /**
@@ -483,66 +524,74 @@ export async function respondJoinRequest(leaderId, applicantId, decision = 'appr
   }
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
 
-  const { data: clan } = await supabase.from('clans').select('*').eq('leader_id', cleanLeader).maybeSingle();
-  if (!clan) return { success: false, status: 403, error: 'NOT_CLAN_LEADER', message: 'Chỉ Tộc Trưởng mới có quyền duyệt thành viên!' };
+  return withClanLock([cleanLeader, cleanApplicant].sort(), async () => {
+    const { data: clan } = await supabase.from('clans').select('*').eq('leader_id', cleanLeader).maybeSingle();
+    if (!clan) return { success: false, status: 403, error: 'NOT_CLAN_LEADER', message: 'Chỉ Tộc Trưởng mới có quyền duyệt thành viên!' };
 
-  const { data: reqRow } = await supabase
-    .from('clan_join_requests')
-    .select('*')
-    .eq('clan_id', clan.clan_id)
-    .eq('user_id', cleanApplicant)
-    .eq('status', 'pending')
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
+    return withClanLock(`clan:${clan.clan_id}`, async () => {
+      const { data: reqRow } = await supabase
+        .from('clan_join_requests')
+        .select('*')
+        .eq('clan_id', clan.clan_id)
+        .eq('user_id', cleanApplicant)
+        .eq('status', 'pending')
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
 
-  if (!reqRow) {
-    return { success: false, status: 404, error: 'REQUEST_NOT_FOUND', message: `Không tìm thấy đơn xin gia nhập đang chờ của <@${cleanApplicant}>.` };
-  }
+      if (!reqRow) {
+        return { success: false, status: 404, error: 'REQUEST_NOT_FOUND', message: `Không tìm thấy đơn xin gia nhập đang chờ của <@${cleanApplicant}>.` };
+      }
 
-  const nowIso = (opts.now instanceof Date ? opts.now : new Date()).toISOString();
-  const isReject = ['reject', 'decline', 'no'].includes(String(decision || '').toLowerCase());
-  if (isReject) {
-    await supabase.from('clan_join_requests').update({ status: 'rejected', updated_at: nowIso }).eq('id', reqRow.id);
-    return {
-      success: true,
-      approved: false,
-      clan_id: clan.clan_id,
-      user_id: cleanApplicant,
-      message: `${em('su_wiki_scroll')} Đã từ chối đơn gia nhập của <@${cleanApplicant}>.`,
-    };
-  }
+      const nowIso = (opts.now instanceof Date ? opts.now : new Date()).toISOString();
+      const isReject = ['reject', 'decline', 'no'].includes(String(decision || '').toLowerCase());
+      if (isReject) {
+        const { error: rejErr } = await supabase.from('clan_join_requests').update({ status: 'rejected', updated_at: nowIso }).eq('id', reqRow.id);
+        if (rejErr) throw new Error(`Reject clan request failed: ${rejErr.message}`);
+        return {
+          success: true,
+          approved: false,
+          clan_id: clan.clan_id,
+          user_id: cleanApplicant,
+          message: `${em('su_wiki_scroll')} Đã từ chối đơn gia nhập của <@${cleanApplicant}>.`,
+        };
+      }
 
-  const [{ count: memberCount }, { data: applicant }] = await Promise.all([
-    supabase.from('users').select('user_id', { count: 'exact', head: true }).eq('clan_id', clan.clan_id),
-    supabase.from('users').select('clan_id, username').eq('user_id', cleanApplicant).maybeSingle(),
-  ]);
+      const [{ count: memberCount }, { data: applicant }] = await Promise.all([
+        supabase.from('users').select('user_id', { count: 'exact', head: true }).eq('clan_id', clan.clan_id),
+        supabase.from('users').select('clan_id, username').eq('user_id', cleanApplicant).maybeSingle(),
+      ]);
 
-  if (!applicant) return { success: false, status: 404, error: 'USER_NOT_FOUND', message: 'Không tìm thấy người nộp đơn.' };
-  if (applicant.clan_id) {
-    await supabase.from('clan_join_requests').update({ status: 'cancelled', updated_at: nowIso }).eq('id', reqRow.id);
-    return { success: false, status: 400, error: 'ALREADY_IN_CLAN', message: 'Người này đã gia nhập một Gia Tộc khác rồi!' };
-  }
+      if (!applicant) return { success: false, status: 404, error: 'USER_NOT_FOUND', message: 'Không tìm thấy người nộp đơn.' };
+      if (applicant.clan_id) {
+        await supabase.from('clan_join_requests').update({ status: 'cancelled', updated_at: nowIso }).eq('id', reqRow.id);
+        return { success: false, status: 400, error: 'ALREADY_IN_CLAN', message: 'Người này đã gia nhập một Gia Tộc khác rồi!' };
+      }
 
-  const maxMembers = Math.max(Number(clan.max_members || 10), getClanLevelConfig(clan.clan_level).maxMembers);
-  if ((memberCount || 0) >= maxMembers) {
-    return { success: false, status: 400, error: 'CLAN_FULL', message: `Gia Tộc đã đạt tối đa **${memberCount}/${maxMembers}** thành viên.` };
-  }
+      const maxMembers = Math.max(Number(clan.max_members || 10), getClanLevelConfig(clan.clan_level).maxMembers);
+      if ((memberCount || 0) >= maxMembers) {
+        return { success: false, status: 400, error: 'CLAN_FULL', message: `Gia Tộc đã đạt tối đa **${memberCount}/${maxMembers}** thành viên.` };
+      }
 
-  await Promise.all([
-    supabase.from('users').update({ clan_id: clan.clan_id, updated_at: nowIso }).eq('user_id', cleanApplicant),
-    supabase.from('clan_join_requests').update({ status: 'approved', updated_at: nowIso }).eq('id', reqRow.id),
-    supabase.from('clan_join_requests').update({ status: 'cancelled', updated_at: nowIso }).eq('user_id', cleanApplicant).eq('status', 'pending').neq('id', reqRow.id),
-  ]);
+      const [uRes, reqUpdRes] = await Promise.all([
+        supabase.from('users').update({ clan_id: clan.clan_id, updated_at: nowIso }).eq('user_id', cleanApplicant),
+        supabase.from('clan_join_requests').update({ status: 'approved', updated_at: nowIso }).eq('id', reqRow.id),
+        supabase.from('clan_join_requests').update({ status: 'cancelled', updated_at: nowIso }).eq('user_id', cleanApplicant).eq('status', 'pending').neq('id', reqRow.id),
+      ]);
+      if (uRes?.error || reqUpdRes?.error) {
+        throw new Error(`Approve join request failed: ${uRes?.error?.message || reqUpdRes?.error?.message}`);
+      }
 
-  return {
-    success: true,
-    approved: true,
-    clan_id: clan.clan_id,
-    clan_name: clan.clan_name,
-    user_id: cleanApplicant,
-    message: `${em('su_sparkle')} Chào mừng **${applicant.username}** (<@${cleanApplicant}>) chính thức gia nhập **${clan.clan_name}**!`,
-  };
+      return {
+        success: true,
+        approved: true,
+        clan_id: clan.clan_id,
+        clan_name: clan.clan_name,
+        user_id: cleanApplicant,
+        message: `${em('su_sparkle')} Chào mừng **${applicant.username}** (<@${cleanApplicant}>) chính thức gia nhập **${clan.clan_name}**!`,
+      };
+    });
+  });
 }
 
 /**
@@ -553,32 +602,42 @@ export async function leaveClan(userId, opts = {}) {
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID không hợp lệ.' };
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
 
-  const { data: user } = await supabase.from('users').select('user_id, username, clan_id').eq('user_id', cleanId).maybeSingle();
-  if (!user || !user.clan_id) return { success: false, status: 400, error: 'NOT_IN_CLAN', message: 'Bạn chưa gia nhập Gia Tộc nào.' };
+  return withClanLock(cleanId, async () => {
+    const { data: user } = await supabase.from('users').select('user_id, username, clan_id').eq('user_id', cleanId).maybeSingle();
+    if (!user || !user.clan_id) return { success: false, status: 400, error: 'NOT_IN_CLAN', message: 'Bạn chưa gia nhập Gia Tộc nào.' };
 
-  const { data: clan } = await supabase.from('clans').select('*').eq('clan_id', user.clan_id).maybeSingle();
-  const nowIso = (opts.now instanceof Date ? opts.now : new Date()).toISOString();
+    return withClanLock(`clan:${user.clan_id}`, async () => {
+      const { data: freshUser } = await supabase.from('users').select('user_id, username, clan_id').eq('user_id', cleanId).maybeSingle();
+      if (!freshUser || !freshUser.clan_id) return { success: false, status: 400, error: 'NOT_IN_CLAN', message: 'Bạn chưa gia nhập Gia Tộc nào.' };
 
-  if (clan && clan.leader_id === cleanId) {
-    if (clan.clan_id === 'thien_ho_than_toc') {
-      return { success: false, status: 403, error: 'CANNOT_DISBAND_ROYAL_CLAN', message: 'Không thể giải tán **Thiên Hồ Thần Tộc**!' };
-    }
-    const { count: memberCount } = await supabase.from('users').select('user_id', { count: 'exact', head: true }).eq('clan_id', clan.clan_id);
-    if ((memberCount || 0) > 1) {
-      return {
-        success: false,
-        status: 400,
-        error: 'LEADER_MUST_KICK_FIRST',
-        message: 'Tộc Trưởng chỉ có thể rời/giải tán Gia Tộc khi không còn thành viên nào khác trong tộc.',
-      };
-    }
-    await supabase.from('users').update({ clan_id: null, updated_at: nowIso }).eq('user_id', cleanId);
-    await supabase.from('clans').delete().eq('clan_id', clan.clan_id);
-    return { success: true, disbanded: true, message: `${em('su_clan_castle')} Đã giải tán Gia Tộc **${clan.clan_name}**.` };
-  }
+      const { data: clan } = await supabase.from('clans').select('*').eq('clan_id', freshUser.clan_id).maybeSingle();
+      const nowIso = (opts.now instanceof Date ? opts.now : new Date()).toISOString();
 
-  await supabase.from('users').update({ clan_id: null, updated_at: nowIso }).eq('user_id', cleanId);
-  return { success: true, disbanded: false, message: `${em('su_clan_castle')} **${user.username}** đã rời khỏi Gia Tộc **${clan?.clan_name || user.clan_id}**.` };
+      if (clan && clan.leader_id === cleanId) {
+        if (clan.clan_id === 'thien_ho_than_toc') {
+          return { success: false, status: 403, error: 'CANNOT_DISBAND_ROYAL_CLAN', message: 'Không thể giải tán **Thiên Hồ Thần Tộc**!' };
+        }
+        const { count: memberCount } = await supabase.from('users').select('user_id', { count: 'exact', head: true }).eq('clan_id', clan.clan_id);
+        if ((memberCount || 0) > 1) {
+          return {
+            success: false,
+            status: 400,
+            error: 'LEADER_MUST_KICK_FIRST',
+            message: 'Tộc Trưởng chỉ có thể rời/giải tán Gia Tộc khi không còn thành viên nào khác trong tộc.',
+          };
+        }
+        const { error: uErr } = await supabase.from('users').update({ clan_id: null, updated_at: nowIso }).eq('user_id', cleanId);
+        if (uErr) throw new Error(`Leave clan user update failed: ${uErr.message}`);
+        const { error: cErr } = await supabase.from('clans').delete().eq('clan_id', clan.clan_id);
+        if (cErr) throw new Error(`Disband clan failed: ${cErr.message}`);
+        return { success: true, disbanded: true, message: `${em('su_clan_castle')} Đã giải tán Gia Tộc **${clan.clan_name}**.` };
+      }
+
+      const { error: uErr } = await supabase.from('users').update({ clan_id: null, updated_at: nowIso }).eq('user_id', cleanId);
+      if (uErr) throw new Error(`Leave clan failed: ${uErr.message}`);
+      return { success: true, disbanded: false, message: `${em('su_clan_castle')} **${freshUser.username}** đã rời khỏi Gia Tộc **${clan?.clan_name || freshUser.clan_id}**.` };
+    });
+  });
 }
 
 /**
@@ -591,16 +650,21 @@ export async function kickClanMember(leaderId, targetId, opts = {}) {
   if (cleanLeader === cleanTarget) return { success: false, status: 400, error: 'CANNOT_KICK_SELF', message: 'Không thể tự trục xuất chính mình!' };
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
 
-  const { data: clan } = await supabase.from('clans').select('*').eq('leader_id', cleanLeader).maybeSingle();
-  if (!clan) return { success: false, status: 403, error: 'NOT_CLAN_LEADER', message: 'Chỉ Tộc Trưởng mới có quyền trục xuất thành viên!' };
+  return withClanLock([cleanLeader, cleanTarget].sort(), async () => {
+    const { data: clan } = await supabase.from('clans').select('*').eq('leader_id', cleanLeader).maybeSingle();
+    if (!clan) return { success: false, status: 403, error: 'NOT_CLAN_LEADER', message: 'Chỉ Tộc Trưởng mới có quyền trục xuất thành viên!' };
 
-  const { data: target } = await supabase.from('users').select('user_id, username, clan_id').eq('user_id', cleanTarget).maybeSingle();
-  if (!target || target.clan_id !== clan.clan_id) {
-    return { success: false, status: 404, error: 'MEMBER_NOT_IN_CLAN', message: 'Người này không thuộc Gia Tộc của bạn.' };
-  }
+    return withClanLock(`clan:${clan.clan_id}`, async () => {
+      const { data: target } = await supabase.from('users').select('user_id, username, clan_id').eq('user_id', cleanTarget).maybeSingle();
+      if (!target || target.clan_id !== clan.clan_id) {
+        return { success: false, status: 404, error: 'MEMBER_NOT_IN_CLAN', message: 'Người này không thuộc Gia Tộc của bạn.' };
+      }
 
-  await supabase.from('users').update({ clan_id: null, updated_at: (opts.now instanceof Date ? opts.now : new Date()).toISOString() }).eq('user_id', cleanTarget);
-  return { success: true, kicked_user_id: cleanTarget, message: `${em('su_clan_castle')} Đã trục xuất **${target.username}** khỏi **${clan.clan_name}**.` };
+      const { error: kErr } = await supabase.from('users').update({ clan_id: null, updated_at: (opts.now instanceof Date ? opts.now : new Date()).toISOString() }).eq('user_id', cleanTarget);
+      if (kErr) throw new Error(`Kick clan member failed: ${kErr.message}`);
+      return { success: true, kicked_user_id: cleanTarget, message: `${em('su_clan_castle')} Đã trục xuất **${target.username}** khỏi **${clan.clan_name}**.` };
+    });
+  });
 }
 
 /**
@@ -608,37 +672,47 @@ export async function kickClanMember(leaderId, targetId, opts = {}) {
  */
 export async function donateToClan(userId, amount, opts = {}) {
   const cleanId = sanitizeUserId(userId);
-  const parsed = Math.floor(Number(amount) || 0);
+  const parsed = parsePositiveSafeInt(amount);
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID không hợp lệ.' };
-  if (parsed < 100) return { success: false, status: 400, error: 'MIN_DONATE', message: 'Số Linh Thạch cống hiến tối thiểu là **100**.' };
+  if (parsed === null || parsed < 100) return { success: false, status: 400, error: 'MIN_DONATE', message: 'Số Linh Thạch cống hiến tối thiểu là **100** (số nguyên dương hợp lệ).' };
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
 
   return withClanLock(cleanId, async () => {
     const { data: user } = await supabase.from('users').select('user_id, username, linh_thach, clan_id').eq('user_id', cleanId).maybeSingle();
     if (!user || !user.clan_id) return { success: false, status: 400, error: 'NOT_IN_CLAN', message: 'Bạn chưa gia nhập Gia Tộc nào!' };
 
-    const bal = Number(user.linh_thach || 0);
-    if (bal < parsed) {
-      return { success: false, status: 400, error: 'INSUFFICIENT_LINH_THACH', message: `Không đủ Linh Thạch! Hiện có **${bal.toLocaleString('vi-VN')}** ${em('su_linhthach')}.` };
-    }
+    return withClanLock(`clan:${user.clan_id}`, async () => {
+      const { data: clan } = await supabase.from('clans').select('*').eq('clan_id', user.clan_id).single();
+      const ltRes = await adjustUserLinhThachAtomic(cleanId, -parsed, { client: supabase });
+      if (!ltRes.ok) {
+        if (ltRes.error === 'INSUFFICIENT_LT') {
+          const curBal = Number(ltRes.newBalance ?? user.linh_thach ?? 0);
+          return { success: false, status: 400, error: 'INSUFFICIENT_LINH_THACH', message: `Không đủ Linh Thạch! Hiện có **${curBal.toLocaleString('vi-VN')}** ${em('su_linhthach')}.` };
+        }
+        throw new Error(`Donate to clan LT deduction failed: ${ltRes.error || 'UNKNOWN'}`);
+      }
 
-    const { data: clan } = await supabase.from('clans').select('*').eq('clan_id', user.clan_id).single();
-    const nowIso = (opts.now instanceof Date ? opts.now : new Date()).toISOString();
-    const nextTreasury = Number(clan.clan_treasury || 0) + parsed;
-    const nextTotalExp = Number(clan.total_exp || 0) + parsed;
+      const nowIso = (opts.now instanceof Date ? opts.now : new Date()).toISOString();
+      const nextTreasury = Number(clan.clan_treasury || 0) + parsed;
+      const nextTotalExp = Number(clan.total_exp || 0) + parsed;
+      const { error: cErr } = await supabase
+        .from('clans')
+        .update({ clan_treasury: nextTreasury, total_exp: nextTotalExp, updated_at: nowIso })
+        .eq('clan_id', clan.clan_id);
+      if (cErr) {
+        await adjustUserLinhThachAtomic(cleanId, parsed, { client: supabase }).catch(() => {});
+        throw new Error(`Donate to clan treasury update failed: ${cErr.message}`);
+      }
 
-    await Promise.all([
-      supabase.from('users').update({ linh_thach: bal - parsed, updated_at: nowIso }).eq('user_id', cleanId),
-      supabase.from('clans').update({ clan_treasury: nextTreasury, total_exp: nextTotalExp, updated_at: nowIso }).eq('clan_id', clan.clan_id),
-    ]);
-
-    return {
-      success: true,
-      donated: parsed,
-      linh_thach: bal - parsed,
-      clan_treasury: nextTreasury,
-      message: `${em('su_linhthach')} **${user.username}** đã cống hiến **+${parsed.toLocaleString('vi-VN')} Linh Thạch** vào ngân khố **${clan.clan_name}**!\n• Ngân khố hiện tại: **${nextTreasury.toLocaleString('vi-VN')}** ${em('su_linhthach')}`,
-    };
+      const nextBal = Number(ltRes.newBalance ?? (Number(user.linh_thach || 0) - parsed));
+      return {
+        success: true,
+        donated: parsed,
+        linh_thach: nextBal,
+        clan_treasury: nextTreasury,
+        message: `${em('su_linhthach')} **${user.username}** đã cống hiến **+${parsed.toLocaleString('vi-VN')} Linh Thạch** vào ngân khố **${clan.clan_name}**!\n• Ngân khố hiện tại: **${nextTreasury.toLocaleString('vi-VN')}** ${em('su_linhthach')}`,
+      };
+    });
   });
 }
 
@@ -650,46 +724,54 @@ export async function upgradeClan(leaderId, opts = {}) {
   if (!cleanLeader) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID không hợp lệ.' };
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
 
-  const { data: clan } = await supabase.from('clans').select('*').eq('leader_id', cleanLeader).maybeSingle();
-  if (!clan) return { success: false, status: 403, error: 'NOT_CLAN_LEADER', message: 'Chỉ Tộc Trưởng mới có quyền nâng cấp Gia Tộc!' };
+  return withClanLock(cleanLeader, async () => {
+    const { data: preClan } = await supabase.from('clans').select('clan_id').eq('leader_id', cleanLeader).maybeSingle();
+    if (!preClan) return { success: false, status: 403, error: 'NOT_CLAN_LEADER', message: 'Chỉ Tộc Trưởng mới có quyền nâng cấp Gia Tộc!' };
 
-  const curLevel = Number(clan.clan_level || 1);
-  if (curLevel >= 10) return { success: false, status: 400, error: 'MAX_CLAN_LEVEL', message: `Gia Tộc **${clan.clan_name}** đã đạt cấp tối đa **Lv.10**!` };
+    return withClanLock(`clan:${preClan.clan_id}`, async () => {
+      const { data: clan } = await supabase.from('clans').select('*').eq('clan_id', preClan.clan_id).eq('leader_id', cleanLeader).maybeSingle();
+      if (!clan) return { success: false, status: 403, error: 'NOT_CLAN_LEADER', message: 'Chỉ Tộc Trưởng mới có quyền nâng cấp Gia Tộc!' };
 
-  const curCfg = getClanLevelConfig(curLevel);
-  const nextCfg = getClanLevelConfig(curLevel + 1);
-  const cost = curCfg.upgradeCost;
-  const treasury = Number(clan.clan_treasury || 0);
+      const curLevel = Number(clan.clan_level || 1);
+      if (curLevel >= 10) return { success: false, status: 400, error: 'MAX_CLAN_LEVEL', message: `Gia Tộc **${clan.clan_name}** đã đạt cấp tối đa **Lv.10**!` };
 
-  if (treasury < cost) {
-    return {
-      success: false,
-      status: 400,
-      error: 'INSUFFICIENT_TREASURY',
-      message: `Ngân khố **${clan.clan_name}** chưa đủ **${cost.toLocaleString('vi-VN')}** ${em('su_linhthach')} để lên **Lv.${curLevel + 1}** (hiện có **${treasury.toLocaleString('vi-VN')}**).`,
-    };
-  }
+      const curCfg = getClanLevelConfig(curLevel);
+      const nextCfg = getClanLevelConfig(curLevel + 1);
+      const cost = curCfg.upgradeCost;
+      const treasury = Number(clan.clan_treasury || 0);
 
-  const nextTreasury = treasury - cost;
-  const nextMaxMembers = Math.max(Number(clan.max_members || 10), nextCfg.maxMembers);
-  await supabase
-    .from('clans')
-    .update({
-      clan_level: curLevel + 1,
-      clan_treasury: nextTreasury,
-      max_members: nextMaxMembers,
-      updated_at: (opts.now instanceof Date ? opts.now : new Date()).toISOString(),
-    })
-    .eq('clan_id', clan.clan_id);
+      if (treasury < cost) {
+        return {
+          success: false,
+          status: 400,
+          error: 'INSUFFICIENT_TREASURY',
+          message: `Ngân khố **${clan.clan_name}** chưa đủ **${cost.toLocaleString('vi-VN')}** ${em('su_linhthach')} để lên **Lv.${curLevel + 1}** (hiện có **${treasury.toLocaleString('vi-VN')}**).`,
+        };
+      }
 
-  return {
-    success: true,
-    old_level: curLevel,
-    new_level: curLevel + 1,
-    max_members: nextMaxMembers,
-    clan_treasury: nextTreasury,
-    message: `${em('su_level_up')} Nâng cấp thành công **${clan.clan_name}** lên **Lv.${curLevel + 1}**!\n• Sức chứa mới: **${nextMaxMembers} thành viên** • Buff mới: **+${nextCfg.expBonusPct}% EXP & +${nextCfg.ltBonusPct}% Daily Linh Thạch** • Ngân khố còn: **${nextTreasury.toLocaleString('vi-VN')}** ${em('su_linhthach')}.`,
-  };
+      const nextTreasury = treasury - cost;
+      const nextMaxMembers = Math.max(Number(clan.max_members || 10), nextCfg.maxMembers);
+      const { error: upErr } = await supabase
+        .from('clans')
+        .update({
+          clan_level: curLevel + 1,
+          clan_treasury: nextTreasury,
+          max_members: nextMaxMembers,
+          updated_at: (opts.now instanceof Date ? opts.now : new Date()).toISOString(),
+        })
+        .eq('clan_id', clan.clan_id);
+      if (upErr) throw new Error(`Upgrade clan failed: ${upErr.message}`);
+
+      return {
+        success: true,
+        old_level: curLevel,
+        new_level: curLevel + 1,
+        max_members: nextMaxMembers,
+        clan_treasury: nextTreasury,
+        message: `${em('su_level_up')} Nâng cấp thành công **${clan.clan_name}** lên **Lv.${curLevel + 1}**!\n• Sức chứa mới: **${nextMaxMembers} thành viên** • Buff mới: **+${nextCfg.expBonusPct}% EXP & +${nextCfg.ltBonusPct}% Daily Linh Thạch** • Ngân khố còn: **${nextTreasury.toLocaleString('vi-VN')}** ${em('su_linhthach')}.`,
+      };
+    });
+  });
 }
 
 /**
@@ -700,62 +782,76 @@ export async function declareClanWar(leaderId, targetClanQuery, betAmount, opts 
   if (!cleanLeader) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID không hợp lệ.' };
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
 
+  const isOmittedBet = betAmount === undefined || betAmount === null || (typeof betAmount === 'string' && !betAmount.trim());
+  const bet = isOmittedBet ? CLAN_WAR_MIN_BET : parsePositiveSafeInt(betAmount);
+  if (bet === null || bet < CLAN_WAR_MIN_BET) {
+    return { success: false, status: 400, error: 'BET_TOO_LOW', message: `Tiền cược Bang Chiến tối thiểu là **${CLAN_WAR_MIN_BET} Linh Thạch** (số nguyên dương hợp lệ).` };
+  }
+
   await settleExpiredClanWars(opts);
 
-  const { data: myClan } = await supabase.from('clans').select('*').eq('leader_id', cleanLeader).maybeSingle();
-  if (!myClan) return { success: false, status: 403, error: 'NOT_CLAN_LEADER', message: 'Chỉ Tộc Trưởng mới có quyền tuyên chiến Gia Tộc!' };
+  return withClanLock(cleanLeader, async () => {
+    const { data: preMyClan } = await supabase.from('clans').select('*').eq('leader_id', cleanLeader).maybeSingle();
+    if (!preMyClan) return { success: false, status: 403, error: 'NOT_CLAN_LEADER', message: 'Chỉ Tộc Trưởng mới có quyền tuyên chiến Gia Tộc!' };
 
-  const targetClan = await resolveClanByQuery(targetClanQuery);
-  if (!targetClan) return { success: false, status: 404, error: 'TARGET_CLAN_NOT_FOUND', message: `Không tìm thấy Gia Tộc đối thủ '${targetClanQuery}'.` };
-  if (targetClan.clan_id === myClan.clan_id) return { success: false, status: 400, error: 'SELF_WAR', message: 'Không thể tự tuyên chiến với chính Gia Tộc của mình!' };
+    const preTargetClan = await resolveClanByQuery(targetClanQuery);
+    if (!preTargetClan) return { success: false, status: 404, error: 'TARGET_CLAN_NOT_FOUND', message: `Không tìm thấy Gia Tộc đối thủ '${targetClanQuery}'.` };
+    if (preTargetClan.clan_id === preMyClan.clan_id) return { success: false, status: 400, error: 'SELF_WAR', message: 'Không thể tự tuyên chiến với chính Gia Tộc của mình!' };
 
-  const bet = Math.floor(Number(betAmount) || CLAN_WAR_MIN_BET);
-  if (bet < CLAN_WAR_MIN_BET) {
-    return { success: false, status: 400, error: 'BET_TOO_LOW', message: `Tiền cược Bang Chiến tối thiểu là **${CLAN_WAR_MIN_BET} Linh Thạch**.` };
-  }
-  if (Number(myClan.clan_treasury || 0) < bet) {
-    return { success: false, status: 400, error: 'INSUFFICIENT_TREASURY', message: `Ngân khố **${myClan.clan_name}** không đủ **${bet.toLocaleString('vi-VN')}** ${em('su_linhthach')} để đặt cược.` };
-  }
-  if (Number(targetClan.clan_treasury || 0) < bet) {
-    return { success: false, status: 400, error: 'TARGET_INSUFFICIENT_TREASURY', message: `Ngân khố đối thủ **${targetClan.clan_name}** chưa đủ **${bet.toLocaleString('vi-VN')}** ${em('su_linhthach')} để đối ứng.` };
-  }
+    const clanLocks = [`clan:${preMyClan.clan_id}`, `clan:${preTargetClan.clan_id}`].sort();
+    return withClanLock(clanLocks, async () => {
+      const [{ data: myClan }, { data: targetClan }] = await Promise.all([
+        supabase.from('clans').select('*').eq('clan_id', preMyClan.clan_id).eq('leader_id', cleanLeader).maybeSingle(),
+        supabase.from('clans').select('*').eq('clan_id', preTargetClan.clan_id).maybeSingle(),
+      ]);
+      if (!myClan) return { success: false, status: 403, error: 'NOT_CLAN_LEADER', message: 'Chỉ Tộc Trưởng mới có quyền tuyên chiến Gia Tộc!' };
+      if (!targetClan) return { success: false, status: 404, error: 'TARGET_CLAN_NOT_FOUND', message: `Không tìm thấy Gia Tộc đối thủ '${targetClanQuery}'.` };
 
-  const { data: busyWars } = await supabase
-    .from('clan_wars')
-    .select('war_id')
-    .in('status', ['pending', 'active'])
-    .or(`challenger_clan_id.in.(${myClan.clan_id},${targetClan.clan_id}),target_clan_id.in.(${myClan.clan_id},${targetClan.clan_id})`)
-    .limit(1);
+      if (Number(myClan.clan_treasury || 0) < bet) {
+        return { success: false, status: 400, error: 'INSUFFICIENT_TREASURY', message: `Ngân khố **${myClan.clan_name}** không đủ **${bet.toLocaleString('vi-VN')}** ${em('su_linhthach')} để đặt cược.` };
+      }
+      if (Number(targetClan.clan_treasury || 0) < bet) {
+        return { success: false, status: 400, error: 'TARGET_INSUFFICIENT_TREASURY', message: `Ngân khố đối thủ **${targetClan.clan_name}** chưa đủ **${bet.toLocaleString('vi-VN')}** ${em('su_linhthach')} để đối ứng.` };
+      }
 
-  if (busyWars && busyWars.length > 0) {
-    return { success: false, status: 400, error: 'CLAN_BUSY_IN_WAR', message: 'Một trong hai Gia Tộc đang có trận Bang Chiến hoặc lời thách đấu chưa giải quyết!' };
-  }
+      const { data: busyWars } = await supabase
+        .from('clan_wars')
+        .select('war_id')
+        .in('status', ['pending', 'active'])
+        .or(`challenger_clan_id.in.(${myClan.clan_id},${targetClan.clan_id}),target_clan_id.in.(${myClan.clan_id},${targetClan.clan_id})`)
+        .limit(1);
 
-  const now = opts.now instanceof Date ? opts.now : new Date();
-  const endTime = new Date(now.getTime() + CLAN_WAR_DURATION_HOURS * 3600 * 1000).toISOString();
+      if (busyWars && busyWars.length > 0) {
+        return { success: false, status: 400, error: 'CLAN_BUSY_IN_WAR', message: 'Một trong hai Gia Tộc đang có trận Bang Chiến hoặc lời thách đấu chưa giải quyết!' };
+      }
 
-  const { data: war, error: warErr } = await supabase
-    .from('clan_wars')
-    .insert({
-      challenger_clan_id: myClan.clan_id,
-      target_clan_id: targetClan.clan_id,
-      bet_amount: bet,
-      status: 'pending',
-      start_time: now.toISOString(),
-      end_time: endTime,
-      challenger_score: 0,
-      target_score: 0,
-    })
-    .select('*')
-    .single();
+      const now = opts.now instanceof Date ? opts.now : new Date();
+      const endTime = new Date(now.getTime() + CLAN_WAR_DURATION_HOURS * 3600 * 1000).toISOString();
 
-  if (warErr) throw new Error(`Declare war failed: ${warErr.message}`);
+      const { data: war, error: warErr } = await supabase
+        .from('clan_wars')
+        .insert({
+          challenger_clan_id: myClan.clan_id,
+          target_clan_id: targetClan.clan_id,
+          bet_amount: bet,
+          status: 'pending',
+          start_time: now.toISOString(),
+          end_time: endTime,
+          challenger_score: 0,
+          target_score: 0,
+        })
+        .select('*')
+        .single();
 
-  return {
-    success: true,
-    war,
-    message: `${em('su_crossed_swords')} **CHIẾN THƯ GIA TỘC 24H!**\n• **${myClan.clan_name}** chính thức gửi chiến thư tới **${targetClan.clan_name}** với mức cược **${bet.toLocaleString('vi-VN')}** ${em('su_linhthach')} mỗi bên!\n• Mời Tộc Trưởng <@${targetClan.leader_id}> dùng \`/giatoc hanh_dong:war_accept\` hoặc \`war_reject\` để phản hồi.`,
-  };
+      if (warErr) throw new Error(`Declare war failed: ${warErr.message}`);
+
+      return {
+        success: true,
+        war,
+        message: `${em('su_crossed_swords')} **CHIẾN THƯ GIA TỘC 24H!**\n• **${myClan.clan_name}** chính thức gửi chiến thư tới **${targetClan.clan_name}** với mức cược **${bet.toLocaleString('vi-VN')}** ${em('su_linhthach')} mỗi bên!\n• Mời Tộc Trưởng <@${targetClan.leader_id}> dùng \`/giatoc hanh_dong:war_accept\` hoặc \`war_reject\` để phản hồi.`,
+      };
+    });
+  });
 }
 
 /**
@@ -766,55 +862,84 @@ export async function respondClanWar(leaderId, decision = 'accept', opts = {}) {
   if (!cleanLeader) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID không hợp lệ.' };
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
 
-  await settleExpiredClanWars(opts);
-
-  const { data: myClan } = await supabase.from('clans').select('*').eq('leader_id', cleanLeader).maybeSingle();
-  if (!myClan) return { success: false, status: 403, error: 'NOT_CLAN_LEADER', message: 'Chỉ Tộc Trưởng mới có quyền chấp nhận hoặc từ chối Bang Chiến!' };
-
-  const { data: pendingWar } = await supabase
-    .from('clan_wars')
-    .select('*')
-    .eq('target_clan_id', myClan.clan_id)
-    .eq('status', 'pending')
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  if (!pendingWar) {
-    return { success: false, status: 404, error: 'NO_PENDING_WAR', message: `Gia Tộc **${myClan.clan_name}** hiện không có chiến thư nào đang chờ.` };
+  if (!opts.skipSettle) {
+    await settleExpiredClanWars(opts);
   }
 
-  const isReject = ['reject', 'decline', 'no'].includes(String(decision || '').toLowerCase());
-  if (isReject) {
-    await supabase.from('clan_wars').update({ status: 'cancelled' }).eq('war_id', pendingWar.war_id);
-    return { success: true, accepted: false, war_id: pendingWar.war_id, message: `${uiEm('ui_surrender_flag')} Tộc Trưởng **${myClan.clan_name}** đã từ chối chiến thư Bang Chiến.` };
-  }
+  return withClanLock(cleanLeader, async () => {
+    const { data: myClan } = await supabase.from('clans').select('*').eq('leader_id', cleanLeader).maybeSingle();
+    if (!myClan) return { success: false, status: 403, error: 'NOT_CLAN_LEADER', message: 'Chỉ Tộc Trưởng mới có quyền chấp nhận hoặc từ chối Bang Chiến!' };
 
-  const { data: challClan } = await supabase.from('clans').select('*').eq('clan_id', pendingWar.challenger_clan_id).single();
-  const bet = Number(pendingWar.bet_amount || 0);
-  if (!challClan || Number(challClan.clan_treasury || 0) < bet || Number(myClan.clan_treasury || 0) < bet) {
-    return { success: false, status: 400, error: 'INSUFFICIENT_TREASURY', message: 'Ngân khố một trong hai Gia Tộc hiện không còn đủ tiền cược để khai chiến!' };
-  }
+    const { data: pendingWar } = await supabase
+      .from('clan_wars')
+      .select('*')
+      .eq('target_clan_id', myClan.clan_id)
+      .eq('status', 'pending')
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
 
-  const now = opts.now instanceof Date ? opts.now : new Date();
-  const nowIso = now.toISOString();
-  const endIso = new Date(now.getTime() + CLAN_WAR_DURATION_HOURS * 3600 * 1000).toISOString();
+    if (!pendingWar) {
+      return { success: false, status: 404, error: 'NO_PENDING_WAR', message: `Gia Tộc **${myClan.clan_name}** hiện không có chiến thư nào đang chờ.` };
+    }
 
-  await Promise.all([
-    supabase.from('clans').update({ clan_treasury: Number(challClan.clan_treasury) - bet, updated_at: nowIso }).eq('clan_id', challClan.clan_id),
-    supabase.from('clans').update({ clan_treasury: Number(myClan.clan_treasury) - bet, updated_at: nowIso }).eq('clan_id', myClan.clan_id),
-    supabase.from('clan_wars').update({ status: 'active', start_time: nowIso, end_time: endIso, challenger_score: 0, target_score: 0 }).eq('war_id', pendingWar.war_id),
-  ]);
+    const warLocks = [
+      `clan:${pendingWar.challenger_clan_id}`,
+      `clan:${pendingWar.target_clan_id}`,
+      `clan_war:${pendingWar.war_id}`,
+    ].sort();
 
-  return {
-    success: true,
-    accepted: true,
-    war_id: pendingWar.war_id,
-    start_time: nowIso,
-    end_time: endIso,
-    pot: bet * 2,
-    message: `${em('su_arena')} **BANG CHIẾN 24H CHÍNH THỨC KHAI HỎA!**\n• **${challClan.clan_name}** ${em('su_crossed_swords')} **${myClan.clan_name}**\n• Quỹ thưởng: **${(bet * 2).toLocaleString('vi-VN')}** ${em('su_linhthach')} (+5.000 EXP Tộc)\n• Tính điểm qua Chat/Voice EXP & thắng \`/battle\` trong suốt **24 giờ**!`,
-  };
+    return withClanLock(warLocks, async () => {
+      const { data: freshWar } = await supabase
+        .from('clan_wars')
+        .select('*')
+        .eq('war_id', pendingWar.war_id)
+        .eq('status', 'pending')
+        .maybeSingle();
+      if (!freshWar) {
+        return { success: false, status: 404, error: 'NO_PENDING_WAR', message: `Chiến thư này đã được xử lý hoặc hết hạn.` };
+      }
+
+      const isReject = ['reject', 'decline', 'no'].includes(String(decision || '').toLowerCase());
+      if (isReject) {
+        const { error: rejErr } = await supabase.from('clan_wars').update({ status: 'cancelled' }).eq('war_id', freshWar.war_id);
+        if (rejErr) throw new Error(`Reject clan war failed: ${rejErr.message}`);
+        return { success: true, accepted: false, war_id: freshWar.war_id, message: `${uiEm('ui_surrender_flag')} Tộc Trưởng **${myClan.clan_name}** đã từ chối chiến thư Bang Chiến.` };
+      }
+
+      const [{ data: challClan }, { data: freshMyClan }] = await Promise.all([
+        supabase.from('clans').select('*').eq('clan_id', freshWar.challenger_clan_id).single(),
+        supabase.from('clans').select('*').eq('clan_id', myClan.clan_id).single(),
+      ]);
+      const bet = Number(freshWar.bet_amount || 0);
+      if (!challClan || !freshMyClan || Number(challClan.clan_treasury || 0) < bet || Number(freshMyClan.clan_treasury || 0) < bet) {
+        return { success: false, status: 400, error: 'INSUFFICIENT_TREASURY', message: 'Ngân khố một trong hai Gia Tộc hiện không còn đủ tiền cược để khai chiến!' };
+      }
+
+      const now = opts.now instanceof Date ? opts.now : new Date();
+      const nowIso = now.toISOString();
+      const endIso = new Date(now.getTime() + CLAN_WAR_DURATION_HOURS * 3600 * 1000).toISOString();
+
+      const [cRes, mRes, wRes] = await Promise.all([
+        supabase.from('clans').update({ clan_treasury: Number(challClan.clan_treasury) - bet, updated_at: nowIso }).eq('clan_id', challClan.clan_id),
+        supabase.from('clans').update({ clan_treasury: Number(freshMyClan.clan_treasury) - bet, updated_at: nowIso }).eq('clan_id', freshMyClan.clan_id),
+        supabase.from('clan_wars').update({ status: 'active', start_time: nowIso, end_time: endIso, challenger_score: 0, target_score: 0 }).eq('war_id', freshWar.war_id),
+      ]);
+      if (cRes?.error || mRes?.error || wRes?.error) {
+        throw new Error(`Accept clan war failed: ${cRes?.error?.message || mRes?.error?.message || wRes?.error?.message}`);
+      }
+
+      return {
+        success: true,
+        accepted: true,
+        war_id: freshWar.war_id,
+        start_time: nowIso,
+        end_time: endIso,
+        pot: bet * 2,
+        message: `${em('su_arena')} **BANG CHIẾN 24H CHÍNH THỨC KHAI HỎA!**\n• **${challClan.clan_name}** ${em('su_crossed_swords')} **${freshMyClan.clan_name}**\n• Quỹ thưởng: **${(bet * 2).toLocaleString('vi-VN')}** ${em('su_linhthach')} (+5.000 EXP Tộc)\n• Tính điểm qua Chat/Voice EXP & thắng \`/battle\` trong suốt **24 giờ**!`,
+      };
+    });
+  });
 }
 
 /**
@@ -915,32 +1040,37 @@ export async function transferClanLeader(leaderId, targetUserId) {
   }
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
 
-  const { data: clan } = await supabase.from('clans').select('*').eq('leader_id', cleanLeader).maybeSingle();
-  if (!clan) {
-    return { success: false, status: 403, error: 'NOT_CLAN_LEADER', message: 'Chỉ Tộc Trưởng mới có quyền nhường vị!' };
-  }
+  return withClanLock([cleanLeader, cleanTarget].sort(), async () => {
+    const { data: clan } = await supabase.from('clans').select('*').eq('leader_id', cleanLeader).maybeSingle();
+    if (!clan) {
+      return { success: false, status: 403, error: 'NOT_CLAN_LEADER', message: 'Chỉ Tộc Trưởng mới có quyền nhường vị!' };
+    }
 
-  const { data: member } = await supabase
-    .from('users')
-    .select('user_id, username, clan_id')
-    .eq('user_id', cleanTarget)
-    .maybeSingle();
+    return withClanLock(`clan:${clan.clan_id}`, async () => {
+      const { data: member } = await supabase
+        .from('users')
+        .select('user_id, username, clan_id')
+        .eq('user_id', cleanTarget)
+        .maybeSingle();
 
-  if (!member || member.clan_id !== clan.clan_id) {
-    return { success: false, status: 404, error: 'TARGET_NOT_IN_CLAN', message: 'Người này không phải thành viên trong Gia Tộc của bạn.' };
-  }
+      if (!member || member.clan_id !== clan.clan_id) {
+        return { success: false, status: 404, error: 'TARGET_NOT_IN_CLAN', message: 'Người này không phải thành viên trong Gia Tộc của bạn.' };
+      }
 
-  await supabase
-    .from('clans')
-    .update({ leader_id: cleanTarget, updated_at: new Date().toISOString() })
-    .eq('clan_id', clan.clan_id);
+      const { error: trErr } = await supabase
+        .from('clans')
+        .update({ leader_id: cleanTarget, updated_at: new Date().toISOString() })
+        .eq('clan_id', clan.clan_id);
+      if (trErr) throw new Error(`Transfer clan leader failed: ${trErr.message}`);
 
-  return {
-    success: true,
-    clan_id: clan.clan_id,
-    new_leader_id: cleanTarget,
-    message: `${uiEm('ui_crown_king')} Tộc Trưởng <@${cleanLeader}> đã chính thức truyền ấn tín Gia Tộc **${clan.clan_name}** cho **${member.username}** (<@${cleanTarget}>)!`,
-  };
+      return {
+        success: true,
+        clan_id: clan.clan_id,
+        new_leader_id: cleanTarget,
+        message: `${uiEm('ui_crown_king')} Tộc Trưởng <@${cleanLeader}> đã chính thức truyền ấn tín Gia Tộc **${clan.clan_name}** cho **${member.username}** (<@${cleanTarget}>)!`,
+      };
+    });
+  });
 }
 
 /**
@@ -1110,69 +1240,71 @@ export async function selectClanUiSlot(userId, rawView, rawSlotOrId) {
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID không hợp lệ.' };
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
 
-  const view = String(rawView || 'requests').trim().toLowerCase();
-  const panel = await getClanUiPanel(cleanId, view);
-  if (!panel.success) return panel;
+  return withClanLock(cleanId, async () => {
+    const view = String(rawView || 'requests').trim().toLowerCase();
+    const panel = await getClanUiPanel(cleanId, view);
+    if (!panel.success) return panel;
 
-  const rawVal = String(rawSlotOrId || '').trim();
-  const items = panel.dropdown_items || [];
-  let picked = null;
-  if (/^\d{1,2}$/.test(rawVal)) {
-    const idx = parseInt(rawVal, 10) - 1;
-    picked = items[idx] || null;
-  } else {
-    picked = items.find((it) => String(it.id) === rawVal) || null;
-  }
+    const rawVal = String(rawSlotOrId || '').trim();
+    const items = panel.dropdown_items || [];
+    let picked = null;
+    if (/^\d{1,2}$/.test(rawVal)) {
+      const idx = parseInt(rawVal, 10) - 1;
+      picked = items[idx] || null;
+    } else {
+      picked = items.find((it) => String(it.id) === rawVal) || null;
+    }
 
-  if (!picked) {
+    if (!picked) {
+      return {
+        success: false,
+        status: 404,
+        error: 'SLOT_NOT_FOUND',
+        message: `Không tìm thấy mục #${rawVal} trong danh sách hiện tại. Hãy bấm làm mới rồi chọn lại!`,
+      };
+    }
+
+    await saveClanUiSelection(cleanId, {
+      view_mode: view,
+      selected_target_id: String(picked.id),
+      selected_slot_index: picked.slot,
+    });
+
+    if (view === 'requests') {
+      return {
+        success: true,
+        view: 'request_selected',
+        selected_target_id: picked.id,
+        title: `${uiEm('ui_clipboard_log')} XỬ LÝ ĐƠN GIA NHẬP — ${picked.label}`,
+        description: [
+          `• **Ứng viên đang chọn:** <@${picked.id}> (${picked.label})`,
+          `• Bấm **[${uiEm('ui_check')} Duyệt Vào Tộc]** để kết nạp hoặc **[${uiEm('ui_cross')} Từ Chối]** để hủy đơn.`,
+        ].join('\n'),
+      };
+    }
+
+    if (view === 'members') {
+      return {
+        success: true,
+        view: 'member_selected',
+        selected_target_id: picked.id,
+        title: `${uiEm('ui_user_avatar')} QUẢN LÝ THÀNH VIÊN — ${picked.label}`,
+        description: [
+          `• **Thành viên đang chọn:** <@${picked.id}> (${picked.label})`,
+          `• Tộc Trưởng có thể bấm **[${uiEm('ui_kick_boot')} Trục Xuất (Kick)]** hoặc **[${uiEm('ui_crown_king')} Nhường Tộc Trưởng]** bên dưới.`,
+        ].join('\n'),
+      };
+    }
+
+    // view === 'no_clan': selected a clan to request join
+    const joinRes = await requestJoinClan(cleanId, picked.id);
     return {
-      success: false,
-      status: 404,
-      error: 'SLOT_NOT_FOUND',
-      message: `Không tìm thấy mục #${rawVal} trong danh sách hiện tại. Hãy bấm làm mới rồi chọn lại!`,
+      ...joinRes,
+      view: 'join_submitted',
+      title: `${em('su_clan_castle')} XIN GIA NHẬP GIA TỘC`,
+      description: joinRes.message,
     };
-  }
-
-  await saveClanUiSelection(cleanId, {
-    view_mode: view,
-    selected_target_id: String(picked.id),
-    selected_slot_index: picked.slot,
   });
-
-  if (view === 'requests') {
-    return {
-      success: true,
-      view: 'request_selected',
-      selected_target_id: picked.id,
-      title: `${uiEm('ui_clipboard_log')} XỬ LÝ ĐƠN GIA NHẬP — ${picked.label}`,
-      description: [
-        `• **Ứng viên đang chọn:** <@${picked.id}> (${picked.label})`,
-        `• Bấm **[${uiEm('ui_check')} Duyệt Vào Tộc]** để kết nạp hoặc **[${uiEm('ui_cross')} Từ Chối]** để hủy đơn.`,
-      ].join('\n'),
-    };
-  }
-
-  if (view === 'members') {
-    return {
-      success: true,
-      view: 'member_selected',
-      selected_target_id: picked.id,
-      title: `${uiEm('ui_user_avatar')} QUẢN LÝ THÀNH VIÊN — ${picked.label}`,
-      description: [
-        `• **Thành viên đang chọn:** <@${picked.id}> (${picked.label})`,
-        `• Tộc Trưởng có thể bấm **[${uiEm('ui_kick_boot')} Trục Xuất (Kick)]** hoặc **[${uiEm('ui_crown_king')} Nhường Tộc Trưởng]** bên dưới.`,
-      ].join('\n'),
-    };
-  }
-
-  // view === 'no_clan': selected a clan to request join
-  const joinRes = await requestJoinClan(cleanId, picked.id);
-  return {
-    ...joinRes,
-    view: 'join_submitted',
-    title: `${em('su_clan_castle')} XIN GIA NHẬP GIA TỘC`,
-    description: joinRes.message,
-  };
 }
 
 /**
@@ -1183,31 +1315,34 @@ export async function executeClanUiAction(userId, rawAction) {
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID không hợp lệ.' };
 
   const action = String(rawAction || '').trim().toLowerCase();
-  const sel = await loadClanUiSelection(cleanId);
+  const sel = await withClanLock(cleanId, () => loadClanUiSelection(cleanId));
   const targetId = sel?.selected_target_id || null;
 
   if (action === 'approve' || action === 'reject') {
     if (!targetId) {
       return { success: false, status: 400, error: 'NO_SELECTION', message: 'Chưa chọn ứng viên nào từ Dropdown!' };
     }
-    return respondJoinRequest(cleanId, targetId, action === 'approve' ? 'approve' : 'reject');
+    return withClanLock([cleanId, targetId].sort(), () =>
+      respondJoinRequest(cleanId, targetId, action === 'approve' ? 'approve' : 'reject'));
   }
   if (action === 'kick') {
     if (!targetId) {
       return { success: false, status: 400, error: 'NO_SELECTION', message: 'Chưa chọn thành viên nào từ Dropdown!' };
     }
-    return kickClanMember(cleanId, targetId);
+    return withClanLock([cleanId, targetId].sort(), () => kickClanMember(cleanId, targetId));
   }
   if (action === 'transfer_leader') {
     if (!targetId) {
       return { success: false, status: 400, error: 'NO_SELECTION', message: 'Chưa chọn thành viên nào từ Dropdown!' };
     }
-    return transferClanLeader(cleanId, targetId);
+    return withClanLock([cleanId, targetId].sort(), () => transferClanLeader(cleanId, targetId));
   }
-  if (action === 'upgrade') return upgradeClan(cleanId);
-  if (action === 'leave') return leaveClan(cleanId);
-  if (action === 'war_accept') return respondClanWar(cleanId, 'accept');
-  if (action === 'war_reject') return respondClanWar(cleanId, 'reject');
+  if (action === 'upgrade') return withClanLock(cleanId, () => upgradeClan(cleanId));
+  if (action === 'leave') return withClanLock(cleanId, () => leaveClan(cleanId));
+  if (action === 'war_accept' || action === 'war_reject') {
+    await settleExpiredClanWars();
+    return withClanLock(cleanId, () => respondClanWar(cleanId, action === 'war_accept' ? 'accept' : 'reject', { skipSettle: true }));
+  }
 
   return { success: false, status: 400, error: 'UNKNOWN_ACTION', message: `Hành động '${action}' không hợp lệ.` };
 }

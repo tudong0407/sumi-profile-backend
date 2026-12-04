@@ -7,6 +7,8 @@
 
 import { supabase as _supabase } from '../config/supabase.js';
 import { withGlobalUserLock } from '../utils/userMutex.js';
+import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
+import { V19_CDN_BASE } from '../data/v19DungeonCatalog.js';
 let supabase = _supabase;
 import { LATEST_VERSION, getChangelogPayload, getUpdateAckReward, getUpdateAckBundle } from '../data/changelogs.js';
 import { em, farmEmoji } from '../config/emojiHelper.js';
@@ -149,8 +151,9 @@ export async function checkUpdateGate(userId) {
         message: `Tiên Giới đã cập nhật lên **v${LATEST_VERSION}**! Hãy bấm nút **Tôi Đã Đọc & Xác Nhận Cập Nhật** để nhận **${bundle.summary}** và tiếp tục chơi.`,
         top_text: `## ${em('su_sparkle')} CẬP NHẬT MỚI v${LATEST_VERSION}\n• Dùng \`/updates\` để nhận **${bundle.summary}** rồi bấm lại lệnh này!`,
         body_text: `Tiên Giới đã cập nhật lên **v${LATEST_VERSION}**! Hãy chạy \`/updates\` hoặc bấm nút **Tôi Đã Đọc & Xác Nhận** để nhận **${bundle.summary}** và mở khóa tiếp tục tu luyện.`,
-        thumbnail_url: 'https://cdn.thodong.com/v1_9/banner_dungeon_hall.webp',
-        image_url: 'https://cdn.thodong.com/v1_9/banner_dungeon_hall.webp',
+        has_image: 'true',
+        thumbnail_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
+        image_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
         footer: '',
       },
     };
@@ -159,41 +162,14 @@ export async function checkUpdateGate(userId) {
   }
 }
 
-async function grantInventoryItemIgnoreCap(userId, itemId, itemCategory, deltaQty, nowIso) {
+async function grantInventoryItemIgnoreCap(userId, itemId, itemCategory, deltaQty) {
   const addQty = Math.max(0, Math.floor(Number(deltaQty || 0)));
   if (!supabase || addQty <= 0) return addQty;
-  const { data: ex, error: selErr } = await supabase
-    .from('user_inventory')
-    .select('quantity')
-    .eq('user_id', userId)
-    .eq('item_id', itemId)
-    .maybeSingle();
-  if (selErr) {
-    throw new Error(`Update ack inventory select failed (${itemId}): ${selErr.message}`);
+  const invRes = await adjustInventoryQtyAtomic(userId, itemId, itemCategory || 'consumable', addQty, null, { client: supabase });
+  if (!invRes.ok) {
+    throw new Error(`Update ack inventory failed (${itemId}): ${invRes.error || 'UNKNOWN'}`);
   }
-  const nextQty = Number(ex?.quantity || 0) + addQty;
-  if (ex) {
-    const { error: updErr } = await supabase
-      .from('user_inventory')
-      .update({ quantity: nextQty, item_category: itemCategory || 'consumable', updated_at: nowIso })
-      .eq('user_id', userId)
-      .eq('item_id', itemId);
-    if (updErr) {
-      throw new Error(`Update ack inventory update failed (${itemId}): ${updErr.message}`);
-    }
-  } else {
-    const { error: insErr } = await supabase.from('user_inventory').insert({
-      user_id: userId,
-      item_id: itemId,
-      item_category: itemCategory || 'consumable',
-      quantity: nextQty,
-      updated_at: nowIso,
-    });
-    if (insErr) {
-      throw new Error(`Update ack inventory insert failed (${itemId}): ${insErr.message}`);
-    }
-  }
-  return nextQty;
+  return invRes.newQty;
 }
 
 export async function acknowledgeUpdate(userId) {
@@ -315,15 +291,15 @@ export async function acknowledgeUpdate(userId) {
       };
     }
 
-    const nextBal = currentBal + rewardLt;
-    const nextTt = Number(user?.red_gold_crystals || 0) + rewardTt;
-    const nextEssence = Number(user?.farm_essence || 0) + rewardEssence;
+    const prevTt = Number(user?.red_gold_crystals || 0);
+    const prevEssence = Number(user?.farm_essence || 0);
+    const nextTt = prevTt + rewardTt;
+    const nextEssence = prevEssence + rewardEssence;
     const nowIso = new Date().toISOString();
     const { data: updatedRows, error: updErr } = await supabase
       .from('users')
       .update({
         last_seen_update_version: LATEST_VERSION,
-        linh_thach: nextBal,
         red_gold_crystals: nextTt,
         farm_essence: nextEssence,
         updated_at: nowIso,
@@ -354,24 +330,53 @@ export async function acknowledgeUpdate(userId) {
       };
     }
 
+    const revertCas = async () => {
+      try {
+        await supabase
+          .from('users')
+          .update({
+            last_seen_update_version: user?.last_seen_update_version ?? null,
+            red_gold_crystals: prevTt,
+            farm_essence: prevEssence,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('user_id', cleanId);
+      } catch {
+        // ignore rollback error
+      }
+    };
+
+    let finalBal = Number(updatedRow.linh_thach ?? currentBal);
+    if (rewardLt > 0) {
+      const ltRes = await adjustUserLinhThachAtomic(cleanId, rewardLt, { client: supabase });
+      if (!ltRes.ok) {
+        await revertCas();
+        throw new Error(`Update ack LT credit failed: ${ltRes.error || 'UNKNOWN'}`);
+      }
+      finalBal = Number(ltRes.newBalance ?? (currentBal + rewardLt));
+    }
+
     // Cấp locked_pet_wallet_lt & vật phẩm quà tặng SAU khi CAS last_seen_update_version thành công (tránh double-grant race)
     if (rewardLockedWalletLt > 0) {
       const lockRes = await grantLockedPetWalletLt(cleanId, rewardLockedWalletLt);
       if (!lockRes?.success) {
-        console.warn('[UpdateGate] Grant locked_pet_wallet_lt failed after CAS:', cleanId);
+        if (rewardLt > 0) {
+          await adjustUserLinhThachAtomic(cleanId, -rewardLt, { client: supabase }).catch(() => {});
+        }
+        await revertCas();
+        throw new Error(`Grant locked_pet_wallet_lt failed after CAS: ${lockRes?.error || 'UNKNOWN'}`);
       }
     }
 
     // Cấp vật phẩm quà tặng — BỎ QUA GIỚI HẠN TRẦN (ví dụ +5 Thẻ Reset Tháp đẩy thẳng lên bất kể túi đang có 15/15!)
     const grantedItems = [];
     for (const it of rewardItems) {
-      const nextQty = await grantInventoryItemIgnoreCap(cleanId, it.item_id, it.item_category || 'consumable', it.quantity, nowIso);
+      const nextQty = await grantInventoryItemIgnoreCap(cleanId, it.item_id, it.item_category || 'consumable', it.quantity);
       grantedItems.push({ item_id: it.item_id, quantity: it.quantity, total_now: nextQty, label: it.label });
     }
     setAckCache(cleanId, LATEST_VERSION);
     invalidateInventoryCache(cleanId);
 
-    const finalBal = Number(updatedRow.linh_thach ?? nextBal);
     const finalTt = Number(updatedRow.red_gold_crystals ?? nextTt);
     const finalEss = Number(updatedRow.farm_essence ?? nextEssence);
     const rewardLines = [

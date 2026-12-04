@@ -417,8 +417,14 @@ describe('Ver 2.2 Wave 1 — Mutex, Atomic Ledger, Migration SQL & 13 Security F
   it('7. (#9) useService includes potion_luck_supreme & passes targetId to equipTarget', async () => {
     const res = await useConsumableItem('100000000000000099', { itemId: 'potion_luck_supreme', quantity: 1 });
     assert.equal(typeof res, 'object');
-    // In offline mode equipTarget returns DB_UNAVAILABLE (meaning it did NOT fail missing target_id!)
+    assert.equal(res.success, false);
+    // Offline: DB_UNAVAILABLE; Online with local PostgREST: USER_INIT_FAILED / ITEM_NOT_FOUND / NO_CONSUMABLE (NOT missing target_id!)
     assert.notEqual(res.error, 'MISSING_TARGET_ID');
+    assert.notEqual(res.error, 'INVALID_TARGET');
+    assert.ok(
+      ['DB_UNAVAILABLE', 'USER_INIT_FAILED', 'ITEM_NOT_FOUND', 'NO_CONSUMABLE', 'INSUFFICIENT_CONSUMABLE', 'CONSUMABLE_NOT_FOUND'].includes(res.error),
+      `Unexpected useConsumableItem error: ${res.error}`,
+    );
     const badQty = await useConsumableItem('100000000000000099', { itemId: 'potion_luck_supreme', quantity: 'Infinity' });
     assert.equal(badQty.success, false);
     assert.equal(badQty.status, 400);
@@ -514,7 +520,7 @@ describe('Ver 2.2 Wave 1 — Mutex, Atomic Ledger, Migration SQL & 13 Security F
     __resetSpecialShopTestStore();
   });
 
-  it('11. All 21 service lock maps are consolidated onto withGlobalUserLock and inventory upgrade/equip targets are wrapped', () => {
+  it('11. All service lock maps are consolidated onto withGlobalUserLock (ZERO private Lock Maps across src/services/**) and inventory mutations are wrapped', () => {
     const servicesDir = path.resolve(process.cwd(), 'src/services');
     const consolidated = [
       'alchemyService.js',
@@ -522,9 +528,11 @@ describe('Ver 2.2 Wave 1 — Mutex, Atomic Ledger, Migration SQL & 13 Security F
       'clanService.js',
       'dailyShopService.js',
       'domainService.js',
+      'dungeonService.js',
       'economyService.js',
       'evolutionService.js',
       'expService.js',
+      'explorerService.js',
       'farmService.js',
       'inventoryService.js',
       'jobService.js',
@@ -544,12 +552,35 @@ describe('Ver 2.2 Wave 1 — Mutex, Atomic Ledger, Migration SQL & 13 Security F
       assert.match(src, /from '\.\.\/utils\/userMutex\.js'/, `${file} must import userMutex`);
       assert.doesNotMatch(src, /(?:Lock|Locks)\s*=\s*new Map\b/, `${file} must not keep legacy per-file lock Map`);
     }
+
+    const collectJsFiles = (dir) => {
+      const out = [];
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) out.push(...collectJsFiles(full));
+        else if (entry.isFile() && entry.name.endsWith('.js')) out.push(full);
+      }
+      return out;
+    };
+    for (const fullPath of collectJsFiles(servicesDir)) {
+      const rel = path.relative(servicesDir, fullPath);
+      const src = fs.readFileSync(fullPath, 'utf8');
+      assert.doesNotMatch(src, /(?:Lock|Locks)\s*=\s*new Map\b/, `${rel} must NOT declare a private Lock/Locks Map`);
+    }
+
     const invSrc = fs.readFileSync(path.join(servicesDir, 'inventoryService.js'), 'utf8');
-    for (const fnName of ['equipTarget', 'upgradePet', 'executePetUpgrade']) {
+    assert.match(invSrc, /async function withDismantleLock[\s\S]{0,120}withGlobalUserLock\(/, 'withDismantleLock must delegate to withGlobalUserLock');
+    for (const fnName of ['equipTarget', 'unequipTarget', 'upgradePet', 'executePetUpgrade']) {
       const idx = invSrc.indexOf(`export async function ${fnName}`);
       assert.ok(idx >= 0, `inventoryService.js missing ${fnName}`);
       const slice = invSrc.slice(idx, idx + 800);
       assert.match(slice, /withGlobalUserLock\(/, `${fnName} must wrap execution in withGlobalUserLock`);
+    }
+    for (const fnName of ['enchantTarget', 'dismantleTarget']) {
+      const idx = invSrc.indexOf(`export async function ${fnName}`);
+      assert.ok(idx >= 0, `inventoryService.js missing ${fnName}`);
+      const slice = invSrc.slice(idx, idx + 2000);
+      assert.match(slice, /(?:withGlobalUserLock|withDismantleLock)\(/, `${fnName} must wrap execution in withGlobalUserLock/withDismantleLock`);
     }
   });
 
@@ -735,16 +766,27 @@ describe('Ver 2.2 Wave 1 — Mutex, Atomic Ledger, Migration SQL & 13 Security F
     assert.equal(rBad.status, 400);
     assert.equal(rBad.error, 'INVALID_BET_AMOUNT');
 
-    // Valid start bet passes preBet format validation and reaches DB_UNAVAILABLE (503) in offline mode
+    // Valid start bet passes preBet + autoCashout format validation and reaches DB/ledger layer
+    // (DB_UNAVAILABLE when offline; USER_INIT_FAILED / INSUFFICIENT_LINH_THACH / LEDGER_UPDATE_FAILED when local PostgREST is running)
+    const allowedPostValidationErrors = new Set([
+      'DB_UNAVAILABLE',
+      'USER_INIT_FAILED',
+      'INSUFFICIENT_LINH_THACH',
+      'LEDGER_UPDATE_FAILED',
+    ]);
     const rValidExtra = await crashGame('900000000000000903', 'start', 100);
     assert.equal(rValidExtra.success, false);
-    assert.equal(rValidExtra.error, 'DB_UNAVAILABLE');
+    assert.notEqual(rValidExtra.error, 'INVALID_BET_AMOUNT');
+    assert.notEqual(rValidExtra.error, 'INVALID_CASHOUT_TARGET');
+    assert.ok(allowedPostValidationErrors.has(rValidExtra.error), `Unexpected crashGame error for start(100): ${rValidExtra.error}`);
 
     const rValidOpt = await crashGame('900000000000000903', 'start', null, { bet: 100 });
     assert.equal(rValidOpt.success, false);
-    assert.equal(rValidOpt.error, 'DB_UNAVAILABLE');
+    assert.notEqual(rValidOpt.error, 'INVALID_BET_AMOUNT');
+    assert.notEqual(rValidOpt.error, 'INVALID_CASHOUT_TARGET');
+    assert.ok(allowedPostValidationErrors.has(rValidOpt.error), `Unexpected crashGame error for start({ bet: 100 }): ${rValidOpt.error}`);
 
     const minigameSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/services/minigameService.js'), 'utf8');
-    assert.match(minigameSrc, /options\.autoCashout\s*\?\?\s*\(\(actStr === 'start' && options\.bet == null\) \? 0 : rawExtra\)/);
+    assert.match(minigameSrc, /options\.autoCashout\s*\?\?\s*\(actStr === 'start' \? 0 : rawExtra\)\s*\?\?\s*0/);
   });
 });

@@ -590,6 +590,7 @@ export function buildV20QuanliDdlStatements() {
 
       UPDATE public.user_pets
       SET wallet_lt = v_new_wallet_lt,
+          grace_free_lt = LEAST(COALESCE(grace_free_lt, 0), v_new_wallet_lt),
           discontent = v_new_discontent,
           total_spent_lt = COALESCE(total_spent_lt, 0) + v_spend_locked + v_spend_wallet,
           last_shopping_settled_at = v_settled_at,
