@@ -8134,5 +8134,413 @@
     "name": "su_tier_honnguyen",
     "animated": false,
     "tag": "<:su_tier_honnguyen:1577743549745729609>"
+  },
+  "unique_forge_reset_card": {
+    "id": "1578394312238956635",
+    "name": "unique_forge_reset_card",
+    "animated": false,
+    "tag": "<:unique_forge_reset_card:1578394312238956635>"
+  },
+  "v22_unique_forge_cauldron": {
+    "id": "1578394320367517818",
+    "name": "v22_unique_forge_cauldron",
+    "animated": false,
+    "tag": "<:v22_unique_forge_cauldron:1578394320367517818>"
+  },
+  "v22_tri_beast_tower_crest": {
+    "id": "1578394329746120769",
+    "name": "v22_tri_beast_tower_crest",
+    "animated": false,
+    "tag": "<:v22_tri_beast_tower_crest:1578394329746120769>"
+  },
+  "ql_shift_chef": {
+    "id": "1578394346556760125",
+    "name": "ql_shift_chef",
+    "animated": false,
+    "tag": "<:ql_shift_chef:1578394346556760125>"
+  },
+  "ql_shift_vip_tea": {
+    "id": "1578394355218128949",
+    "name": "ql_shift_vip_tea",
+    "animated": false,
+    "tag": "<:ql_shift_vip_tea:1578394355218128949>"
+  },
+  "ql_shift_festival_drum": {
+    "id": "1578394361765429379",
+    "name": "ql_shift_festival_drum",
+    "animated": false,
+    "tag": "<:ql_shift_festival_drum:1578394361765429379>"
+  },
+  "rod_t1_thanh_truc": {
+    "id": "1578394370816614421",
+    "name": "rod_t1_thanh_truc",
+    "animated": false,
+    "tag": "<:rod_t1_thanh_truc:1578394370816614421>"
+  },
+  "rod_t2_han_thiet": {
+    "id": "1578394380325093536",
+    "name": "rod_t2_han_thiet",
+    "animated": false,
+    "tag": "<:rod_t2_han_thiet:1578394380325093536>"
+  },
+  "rod_t3_bich_ngoc": {
+    "id": "1578394394753630279",
+    "name": "rod_t3_bich_ngoc",
+    "animated": false,
+    "tag": "<:rod_t3_bich_ngoc:1578394394753630279>"
+  },
+  "rod_t4_tu_loi": {
+    "id": "1578394404991795316",
+    "name": "rod_t4_tu_loi",
+    "animated": false,
+    "tag": "<:rod_t4_tu_loi:1578394404991795316>"
+  },
+  "rod_t5_giao_long": {
+    "id": "1578394414408269824",
+    "name": "rod_t5_giao_long",
+    "animated": false,
+    "tag": "<:rod_t5_giao_long:1578394414408269824>"
+  },
+  "rod_t6_hon_don": {
+    "id": "1578394425300615368",
+    "name": "rod_t6_hon_don",
+    "animated": false,
+    "tag": "<:rod_t6_hon_don:1578394425300615368>"
+  },
+  "bait_linh_thao": {
+    "id": "1578394434842660894",
+    "name": "bait_linh_thao",
+    "animated": false,
+    "tag": "<:bait_linh_thao:1578394434842660894>"
+  },
+  "bait_ngu_sac": {
+    "id": "1578394446284726355",
+    "name": "bait_ngu_sac",
+    "animated": false,
+    "tag": "<:bait_ngu_sac:1578394446284726355>"
+  },
+  "bait_dan_huong": {
+    "id": "1578394455046627419",
+    "name": "bait_dan_huong",
+    "animated": false,
+    "tag": "<:bait_dan_huong:1578394455046627419>"
+  },
+  "bait_huyet_long": {
+    "id": "1578394464328622233",
+    "name": "bait_huyet_long",
+    "animated": false,
+    "tag": "<:bait_huyet_long:1578394464328622233>"
+  },
+  "fish_trap_ngu_lung": {
+    "id": "1578394475389259867",
+    "name": "fish_trap_ngu_lung",
+    "animated": false,
+    "tag": "<:fish_trap_ngu_lung:1578394475389259867>"
+  },
+  "fish_token_ngu_phu": {
+    "id": "1578394482628624388",
+    "name": "fish_token_ngu_phu",
+    "animated": false,
+    "tag": "<:fish_token_ngu_phu:1578394482628624388>"
+  },
+  "fish_p1_nguyet_ly": {
+    "id": "1578394493802258562",
+    "name": "fish_p1_nguyet_ly",
+    "animated": false,
+    "tag": "<:fish_p1_nguyet_ly:1578394493802258562>"
+  },
+  "fish_p1_bang_ha": {
+    "id": "1578394507123368006",
+    "name": "fish_p1_bang_ha",
+    "animated": false,
+    "tag": "<:fish_p1_bang_ha:1578394507123368006>"
+  },
+  "fish_p1_ngan_lien_ngu": {
+    "id": "1578394516577198080",
+    "name": "fish_p1_ngan_lien_ngu",
+    "animated": false,
+    "tag": "<:fish_p1_ngan_lien_ngu:1578394516577198080>"
+  },
+  "fish_p1_nguyet_anh_cam_ly": {
+    "id": "1578394527415271485",
+    "name": "fish_p1_nguyet_anh_cam_ly",
+    "animated": false,
+    "tag": "<:fish_p1_nguyet_anh_cam_ly:1578394527415271485>"
+  },
+  "fish_p2_thanh_giac_ngu": {
+    "id": "1578394539121713212",
+    "name": "fish_p2_thanh_giac_ngu",
+    "animated": false,
+    "tag": "<:fish_p2_thanh_giac_ngu:1578394539121713212>"
+  },
+  "fish_p2_luc_bao_quy": {
+    "id": "1578394546469871728",
+    "name": "fish_p2_luc_bao_quy",
+    "animated": false,
+    "tag": "<:fish_p2_luc_bao_quy:1578394546469871728>"
+  },
+  "fish_p2_bich_truc_luon": {
+    "id": "1578394554061562006",
+    "name": "fish_p2_bich_truc_luon",
+    "animated": false,
+    "tag": "<:fish_p2_bich_truc_luon:1578394554061562006>"
+  },
+  "fish_p2_ngoc_dam_thien_quy": {
+    "id": "1578394563545137273",
+    "name": "fish_p2_ngoc_dam_thien_quy",
+    "animated": false,
+    "tag": "<:fish_p2_ngoc_dam_thien_quy:1578394563545137273>"
+  },
+  "fish_p3_hoa_lan_ngu": {
+    "id": "1578394572269158541",
+    "name": "fish_p3_hoa_lan_ngu",
+    "animated": false,
+    "tag": "<:fish_p3_hoa_lan_ngu:1578394572269158541>"
+  },
+  "fish_p3_dung_nham_cua": {
+    "id": "1578394596042477568",
+    "name": "fish_p3_dung_nham_cua",
+    "animated": false,
+    "tag": "<:fish_p3_dung_nham_cua:1578394596042477568>"
+  },
+  "fish_p3_xich_kiem_ngu": {
+    "id": "1578394604682739854",
+    "name": "fish_p3_xich_kiem_ngu",
+    "animated": false,
+    "tag": "<:fish_p3_xich_kiem_ngu:1578394604682739854>"
+  },
+  "fish_p3_phuong_vi_hoa_ly": {
+    "id": "1578394620512043190",
+    "name": "fish_p3_phuong_vi_hoa_ly",
+    "animated": false,
+    "tag": "<:fish_p3_phuong_vi_hoa_ly:1578394620512043190>"
+  },
+  "fish_p4_tuyet_tinh_ngu": {
+    "id": "1578394629982658580",
+    "name": "fish_p4_tuyet_tinh_ngu",
+    "animated": false,
+    "tag": "<:fish_p4_tuyet_tinh_ngu:1578394629982658580>"
+  },
+  "fish_p4_huyen_bang_muc": {
+    "id": "1578394639185215609",
+    "name": "fish_p4_huyen_bang_muc",
+    "animated": false,
+    "tag": "<:fish_p4_huyen_bang_muc:1578394639185215609>"
+  },
+  "fish_p4_uc_nien_hai_sam": {
+    "id": "1578394655052009584",
+    "name": "fish_p4_uc_nien_hai_sam",
+    "animated": false,
+    "tag": "<:fish_p4_uc_nien_hai_sam:1578394655052009584>"
+  },
+  "fish_p4_bac_cuc_bang_kinh": {
+    "id": "1578394664590119004",
+    "name": "fish_p4_bac_cuc_bang_kinh",
+    "animated": false,
+    "tag": "<:fish_p4_bac_cuc_bang_kinh:1578394664590119004>"
+  },
+  "fish_p5_dien_quang_ngu": {
+    "id": "1578394673469194300",
+    "name": "fish_p5_dien_quang_ngu",
+    "animated": false,
+    "tag": "<:fish_p5_dien_quang_ngu:1578394673469194300>"
+  },
+  "fish_p5_tu_loi_ca_duoi": {
+    "id": "1578394692188373072",
+    "name": "fish_p5_tu_loi_ca_duoi",
+    "animated": false,
+    "tag": "<:fish_p5_tu_loi_ca_duoi:1578394692188373072>"
+  },
+  "fish_p5_loi_nha_giao": {
+    "id": "1578394702737182811",
+    "name": "fish_p5_loi_nha_giao",
+    "animated": false,
+    "tag": "<:fish_p5_loi_nha_giao:1578394702737182811>"
+  },
+  "fish_p5_cuu_thien_loi_long_ngu": {
+    "id": "1578394709028773980",
+    "name": "fish_p5_cuu_thien_loi_long_ngu",
+    "animated": false,
+    "tag": "<:fish_p5_cuu_thien_loi_long_ngu:1578394709028773980>"
+  },
+  "fish_p6_tinh_tran_sua": {
+    "id": "1578394719770120202",
+    "name": "fish_p6_tinh_tran_sua",
+    "animated": false,
+    "tag": "<:fish_p6_tinh_tran_sua:1578394719770120202>"
+  },
+  "fish_p6_ngan_ha_hai_ma": {
+    "id": "1578394729131802684",
+    "name": "fish_p6_ngan_ha_hai_ma",
+    "animated": false,
+    "tag": "<:fish_p6_ngan_ha_hai_ma:1578394729131802684>"
+  },
+  "fish_p6_hu_khong_diep_ngu": {
+    "id": "1578394739064176700",
+    "name": "fish_p6_hu_khong_diep_ngu",
+    "animated": false,
+    "tag": "<:fish_p6_hu_khong_diep_ngu:1578394739064176700>"
+  },
+  "fish_p6_tinh_hai_huyen_con": {
+    "id": "1578394748232933476",
+    "name": "fish_p6_tinh_hai_huyen_con",
+    "animated": false,
+    "tag": "<:fish_p6_tinh_hai_huyen_con:1578394748232933476>"
+  },
+  "fish_p7_thai_so_anh_ngu": {
+    "id": "1578394758567559335",
+    "name": "fish_p7_thai_so_anh_ngu",
+    "animated": false,
+    "tag": "<:fish_p7_thai_so_anh_ngu:1578394758567559335>"
+  },
+  "fish_p7_hon_don_huyet_man": {
+    "id": "1578394769032482960",
+    "name": "fish_p7_hon_don_huyet_man",
+    "animated": false,
+    "tag": "<:fish_p7_hon_don_huyet_man:1578394769032482960>"
+  },
+  "fish_p7_am_duong_song_ly": {
+    "id": "1578394779354533949",
+    "name": "fish_p7_am_duong_song_ly",
+    "animated": false,
+    "tag": "<:fish_p7_am_duong_song_ly:1578394779354533949>"
+  },
+  "fish_p7_thai_co_con_bang_au": {
+    "id": "1578394789429383310",
+    "name": "fish_p7_thai_co_con_bang_au",
+    "animated": false,
+    "tag": "<:fish_p7_thai_co_con_bang_au:1578394789429383310>"
+  },
+  "fish_s_xuan_dao_hoa": {
+    "id": "1578394797201166446",
+    "name": "fish_s_xuan_dao_hoa",
+    "animated": false,
+    "tag": "<:fish_s_xuan_dao_hoa:1578394797201166446>"
+  },
+  "fish_s_xuan_bich_ngoc": {
+    "id": "1578394815379284068",
+    "name": "fish_s_xuan_bich_ngoc",
+    "animated": false,
+    "tag": "<:fish_s_xuan_bich_ngoc:1578394815379284068>"
+  },
+  "fish_s_xuan_bach_hoa_tien_ly": {
+    "id": "1578394824694964354",
+    "name": "fish_s_xuan_bach_hoa_tien_ly",
+    "animated": false,
+    "tag": "<:fish_s_xuan_bach_hoa_tien_ly:1578394824694964354>"
+  },
+  "fish_s_ha_viem_duong": {
+    "id": "1578394835839230022",
+    "name": "fish_s_ha_viem_duong",
+    "animated": false,
+    "tag": "<:fish_s_ha_viem_duong:1578394835839230022>"
+  },
+  "fish_s_ha_san_ho_kim": {
+    "id": "1578394846258012211",
+    "name": "fish_s_ha_san_ho_kim",
+    "animated": false,
+    "tag": "<:fish_s_ha_san_ho_kim:1578394846258012211>"
+  },
+  "fish_s_ha_xich_nhat_hoang_ngu": {
+    "id": "1578394856949162105",
+    "name": "fish_s_ha_xich_nhat_hoang_ngu",
+    "animated": false,
+    "tag": "<:fish_s_ha_xich_nhat_hoang_ngu:1578394856949162105>"
+  },
+  "fish_s_thu_nguyet_que": {
+    "id": "1578394866793193552",
+    "name": "fish_s_thu_nguyet_que",
+    "animated": false,
+    "tag": "<:fish_s_thu_nguyet_que:1578394866793193552>"
+  },
+  "fish_s_thu_phong_diep": {
+    "id": "1578394877505306665",
+    "name": "fish_s_thu_phong_diep",
+    "animated": false,
+    "tag": "<:fish_s_thu_phong_diep:1578394877505306665>"
+  },
+  "fish_s_thu_kim_nguyet_long_ly": {
+    "id": "1578394886481125598",
+    "name": "fish_s_thu_kim_nguyet_long_ly",
+    "animated": false,
+    "tag": "<:fish_s_thu_kim_nguyet_long_ly:1578394886481125598>"
+  },
+  "fish_s_dong_han_tuyet": {
+    "id": "1578394896723873893",
+    "name": "fish_s_dong_han_tuyet",
+    "animated": false,
+    "tag": "<:fish_s_dong_han_tuyet:1578394896723873893>"
+  },
+  "fish_s_dong_bang_lien": {
+    "id": "1578394905053626390",
+    "name": "fish_s_dong_bang_lien",
+    "animated": false,
+    "tag": "<:fish_s_dong_bang_lien:1578394905053626390>"
+  },
+  "fish_s_dong_huyen_bang_long_ngu": {
+    "id": "1578394916487168040",
+    "name": "fish_s_dong_huyen_bang_long_ngu",
+    "animated": false,
+    "tag": "<:fish_s_dong_huyen_bang_long_ngu:1578394916487168040>"
+  },
+  "dish_tien_ngu_supply_box": {
+    "id": "1578394925693669438",
+    "name": "dish_tien_ngu_supply_box",
+    "animated": false,
+    "tag": "<:dish_tien_ngu_supply_box:1578394925693669438>"
+  },
+  "dish_linh_ngu_sashimi": {
+    "id": "1578394934615212042",
+    "name": "dish_linh_ngu_sashimi",
+    "animated": false,
+    "tag": "<:dish_linh_ngu_sashimi:1578394934615212042>"
+  },
+  "dish_hoang_kim_ca_nuong": {
+    "id": "1578394944576553082",
+    "name": "dish_hoang_kim_ca_nuong",
+    "animated": false,
+    "tag": "<:dish_hoang_kim_ca_nuong:1578394944576553082>"
+  },
+  "dish_tuyet_lien_hai_sam": {
+    "id": "1578394952986005574",
+    "name": "dish_tuyet_lien_hai_sam",
+    "animated": false,
+    "tag": "<:dish_tuyet_lien_hai_sam:1578394952986005574>"
+  },
+  "item_ngu_linh_chau": {
+    "id": "1578394962385571860",
+    "name": "item_ngu_linh_chau",
+    "animated": false,
+    "tag": "<:item_ngu_linh_chau:1578394962385571860>"
+  },
+  "tourn_crest_emblem": {
+    "id": "1578394971189416088",
+    "name": "tourn_crest_emblem",
+    "animated": false,
+    "tag": "<:tourn_crest_emblem:1578394971189416088>"
+  },
+  "tourn_card_weapon": {
+    "id": "1578394979724693625",
+    "name": "tourn_card_weapon",
+    "animated": false,
+    "tag": "<:tourn_card_weapon:1578394979724693625>"
+  },
+  "tourn_card_blessing": {
+    "id": "1578394991238062090",
+    "name": "tourn_card_blessing",
+    "animated": false,
+    "tag": "<:tourn_card_blessing:1578394991238062090>"
+  },
+  "tourn_card_ascension": {
+    "id": "1578395000046358688",
+    "name": "tourn_card_ascension",
+    "animated": false,
+    "tag": "<:tourn_card_ascension:1578395000046358688>"
+  },
+  "tourn_grand_chest": {
+    "id": "1578395013635637290",
+    "name": "tourn_grand_chest",
+    "animated": false,
+    "tag": "<:tourn_grand_chest:1578395013635637290>"
   }
 }
