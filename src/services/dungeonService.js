@@ -14,6 +14,7 @@ import {
 } from '../data/v19DungeonCatalog.js';
 import { generateDoorClue } from '../data/v19DungeonClueBank.js';
 import {
+  PUBLIC_BASE_URL,
   PET_CATALOG,
   PET_BY_TYPE,
   EQUIPMENT_BY_ID,
@@ -31,7 +32,6 @@ import { getRuntimeConfig } from './runtimeConfigService.js';
 import { getVnWeekKey } from './specialShopService.js';
 import { getActivePetDiscontentState, registerDungeonCacheInvalidator } from './quanliService.js';
 
-const PUBLIC_BASE_URL = 'https://sumi-profile-backend.onrender.com';
 const PLAYER_PROFILE_CACHE_TTL_MS = 3 * 60 * 1000;
 const ACTIVE_RUN_CACHE_TTL_MS = 2 * 60 * 1000;
 const TERMINAL_RESULT_TTL_MS = 25 * 1000;

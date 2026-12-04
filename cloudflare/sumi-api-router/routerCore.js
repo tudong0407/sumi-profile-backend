@@ -62,6 +62,23 @@ const HEAVY_HOME_PREFIXES = [
 
 const FAILOVER_STATUSES = new Set([502, 503, 521, 522, 523, 524, 530]);
 const fallbackEngineByEnv = new WeakMap();
+const ROUTING_MODE_CACHE_TTL_MS = 5000;
+let cachedRoutingMode = null;
+
+export function __resetRoutingModeCacheForTest() {
+  cachedRoutingMode = null;
+}
+
+const EDGE_IMAGE_CACHE_PREFIXES = [
+  '/api/bet/card/',
+  '/api/battle/report/',
+  '/api/vein/battle/',
+  '/api/dungeon/boss-preview/',
+];
+
+function isEdgeCacheableImageRoute(pathname = '') {
+  return EDGE_IMAGE_CACHE_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+}
 
 export function isHeavyHomeRoute(pathname = '') {
   return HEAVY_HOME_PREFIXES.some((prefix) => pathname.startsWith(prefix));
@@ -707,14 +724,21 @@ function jsonResponse(data, status = 200) {
   });
 }
 
-async function resolveCurrentRoutingMode(env, control) {
-  const doMode = await control.getRoutingMode();
-  if (doMode?.explicit && doMode.mode && MODE_CHAINS[doMode.mode]) {
-    return doMode.mode;
+export async function resolveCurrentRoutingMode(env, control, { bypassCache = false, nowMs = Date.now() } = {}) {
+  if (!bypassCache && cachedRoutingMode && nowMs < cachedRoutingMode.expiresAt) {
+    return cachedRoutingMode.mode;
   }
-  const kvMode = await env?.SUMI_ROUTER_KV?.get('ROUTING_MODE', { cacheTtl: 30 });
-  const candidate = String(kvMode || env?.DEFAULT_MODE || 'HYBRID').toUpperCase();
-  return MODE_CHAINS[candidate] ? candidate : 'HYBRID';
+  const doMode = await control.getRoutingMode();
+  let resolved;
+  if (doMode?.explicit && doMode.mode && MODE_CHAINS[doMode.mode]) {
+    resolved = doMode.mode;
+  } else {
+    const kvMode = await env?.SUMI_ROUTER_KV?.get('ROUTING_MODE', { cacheTtl: 30 });
+    const candidate = String(kvMode || env?.DEFAULT_MODE || 'HYBRID').toUpperCase();
+    resolved = MODE_CHAINS[candidate] ? candidate : 'HYBRID';
+  }
+  cachedRoutingMode = { mode: resolved, expiresAt: nowMs + ROUTING_MODE_CACHE_TTL_MS };
+  return resolved;
 }
 
 export async function handleRouterRequest(request, env = {}, ctx = undefined) {
@@ -722,7 +746,7 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
 
   if (url.pathname === '/_router/health') {
     const control = getControlClient(env);
-    const mode = await resolveCurrentRoutingMode(env, control);
+    const mode = await resolveCurrentRoutingMode(env, control, { bypassCache: true });
     const chain = resolveRouteChain(mode, url.pathname);
     const checks = await Promise.all(
       Object.entries(NODES).map(async ([k, base]) => {
@@ -775,6 +799,7 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
     if (!res.ok) {
       return jsonResponse({ ok: false, error: res.error || 'INVALID_MODE' }, res.status || 400);
     }
+    cachedRoutingMode = null;
     if (env?.SUMI_ROUTER_KV && typeof env.SUMI_ROUTER_KV.put === 'function') {
       await env.SUMI_ROUTER_KV.put('ROUTING_MODE', res.mode);
     }
@@ -882,6 +907,27 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
     return jsonResponse({ ok: true, fanOut: results });
   }
 
+  // Cloudflare Edge Image Cache for renderable GET card/report/preview routes
+  const edgeCache = env?.__EDGE_CACHE || (typeof caches !== 'undefined' ? caches.default : null);
+  const isEdgeCacheableImageRequest = Boolean(
+    edgeCache
+    && request.method === 'GET'
+    && isEdgeCacheableImageRoute(url.pathname),
+  );
+  const cacheKey = isEdgeCacheableImageRequest ? new Request(url.toString(), { method: 'GET' }) : null;
+  if (isEdgeCacheableImageRequest && cacheKey) {
+    try {
+      const hit = await edgeCache.match(cacheKey);
+      if (hit) {
+        const hitHeaders = new Headers(hit.headers);
+        hitHeaders.set('X-Sumi-Edge-Cache', 'HIT');
+        return new Response(hit.body, { status: hit.status, headers: hitHeaders });
+      }
+    } catch {
+      // Cache lookup errors must never fail origin forwarding
+    }
+  }
+
   // Active-Passive Single-Active-Node failover (never retry timed-out non-idempotent mutations)
   const control = getControlClient(env);
   const mode = await resolveCurrentRoutingMode(env, control);
@@ -910,6 +956,23 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
       const outHeaders = new Headers(res.headers);
       outHeaders.set('X-Sumi-Active-Node', nodeKey);
       outHeaders.set('X-Sumi-Routing-Mode', mode);
+      const contentType = String(res.headers.get('content-type') || '').toLowerCase();
+      if (isEdgeCacheableImageRequest && cacheKey && res.status === 200 && contentType.startsWith('image/')) {
+        const bodyBytes = await res.arrayBuffer();
+        outHeaders.set('Cache-Control', 'public, max-age=180');
+        outHeaders.set('X-Sumi-Edge-Cache', 'MISS');
+        const toStore = new Response(bodyBytes.slice(0), {
+          status: res.status,
+          headers: new Headers(outHeaders),
+        });
+        const putPromise = Promise.resolve(edgeCache.put(cacheKey, toStore)).catch(() => {});
+        if (ctx && typeof ctx.waitUntil === 'function') {
+          ctx.waitUntil(putPromise);
+        } else {
+          await putPromise;
+        }
+        return new Response(bodyBytes, { status: res.status, headers: outHeaders });
+      }
       return new Response(res.body, { status: res.status, headers: outHeaders });
     } catch {
       if (isLast || !isIdempotent) {

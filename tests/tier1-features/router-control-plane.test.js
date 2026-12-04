@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import {
   MODE_CHAINS,
   resolveRouteChain,
+  resolveCurrentRoutingMode,
   handleRouterRequest,
   createInMemoryControlState,
+  __resetRoutingModeCacheForTest,
 } from '../../cloudflare/sumi-api-router/routerCore.js';
 
 test('resolveRouteChain routes both heavy & light traffic locally for TUF/LEGACY/RENDER modes', () => {
@@ -437,6 +439,7 @@ test('GET /_router/db-health marks timeout and 502 as MAY_TAT_KHONG_PHAN_HOI', a
 
 test('SUMI_CONTROL_DO binding is invoked via idFromName("global") and routes TUF/LEGACY/RENDER proxy traffic cleanly', async () => {
   const origFetch = globalThis.fetch;
+  __resetRoutingModeCacheForTest();
   const doEngine = createInMemoryControlState();
   await doEngine.setRoutingMode('LEGACY');
 
@@ -470,6 +473,7 @@ test('SUMI_CONTROL_DO binding is invoked via idFromName("global") and routes TUF
 
     // TUF mode fails over 530 from tuf.thodong.com to legacy.thodong.com even on light route /api/daily
     await doEngine.setRoutingMode('TUF');
+    __resetRoutingModeCacheForTest();
     upstreamUrls.length = 0;
     globalThis.fetch = async (url) => {
       const u = String(url);
@@ -486,6 +490,7 @@ test('SUMI_CONTROL_DO binding is invoked via idFromName("global") and routes TUF
 
     // RENDER mode routes only to render without falling back to tuf or legacy
     await doEngine.setRoutingMode('RENDER');
+    __resetRoutingModeCacheForTest();
     upstreamUrls.length = 0;
     globalThis.fetch = async (url) => {
       upstreamUrls.push(String(url));
@@ -496,6 +501,7 @@ test('SUMI_CONTROL_DO binding is invoked via idFromName("global") and routes TUF
     assert.equal(renderRes.headers.get('X-Sumi-Active-Node'), 'render');
     assert.deepEqual(upstreamUrls, ['https://sumi-profile-backend.onrender.com/api/profile/1']);
   } finally {
+    __resetRoutingModeCacheForTest();
     globalThis.fetch = origFetch;
   }
 });
@@ -760,6 +766,199 @@ test('Final Review Important #3: routerCore cancels all non-returned fetch Respo
     const returned = tracked.find((t) => t.label.startsWith('final200:'));
     assert.equal(returned.cancelled, false, 'Returned upstream Response body must NOT be cancelled');
   } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('Task 1: 5s routing mode cache hits on consecutive requests, expires after 5000ms, invalidates on POST /_router/mode, and bypasses on /_router/health', async () => {
+  const origFetch = globalThis.fetch;
+  __resetRoutingModeCacheForTest();
+  const baseControl = createInMemoryControlState();
+  await baseControl.setRoutingMode('TUF');
+
+  let getRoutingModeCalls = 0;
+  const spyControl = {
+    getDbState: () => baseControl.getDbState(),
+    getRoutingMode: async () => {
+      getRoutingModeCalls += 1;
+      return baseControl.getRoutingMode();
+    },
+    setRoutingMode: (m) => baseControl.setRoutingMode(m),
+    applyDbAction: (a, p) => baseControl.applyDbAction(a, p),
+  };
+  const env = {
+    CONTROL_STATE: spyControl,
+    ROUTER_ADMIN_SECRET: 'cache-secret',
+  };
+
+  globalThis.fetch = async () => new Response('{"ok":true}', { status: 200 });
+
+  try {
+    // Two consecutive proxy requests call control.getRoutingMode() only ONCE
+    const r1 = await handleRouterRequest(new Request('https://api.thodong.com/api/daily'), env);
+    const r2 = await handleRouterRequest(new Request('https://api.thodong.com/api/daily'), env);
+    assert.equal(r1.status, 200);
+    assert.equal(r2.status, 200);
+    assert.equal(r1.headers.get('X-Sumi-Routing-Mode'), 'TUF');
+    assert.equal(r2.headers.get('X-Sumi-Routing-Mode'), 'TUF');
+    assert.equal(getRoutingModeCalls, 1);
+
+    // /_router/health bypasses cache and calls getRoutingMode() fresh
+    await baseControl.setRoutingMode('LEGACY');
+    const hRes = await handleRouterRequest(new Request('https://api.thodong.com/_router/health'), env);
+    assert.equal(hRes.status, 200);
+    const hJson = await hRes.json();
+    assert.equal(hJson.mode, 'LEGACY');
+    assert.equal(getRoutingModeCalls, 2);
+
+    // Next proxy request uses refreshed LEGACY cache without extra DO call
+    const r3 = await handleRouterRequest(new Request('https://api.thodong.com/api/daily'), env);
+    assert.equal(r3.headers.get('X-Sumi-Routing-Mode'), 'LEGACY');
+    assert.equal(getRoutingModeCalls, 2);
+
+    // POST /_router/mode invalidates cache immediately
+    const setRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/_router/mode', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer cache-secret' },
+        body: JSON.stringify({ mode: 'RENDER' }),
+      }),
+      env,
+    );
+    assert.equal(setRes.status, 200);
+    const r4 = await handleRouterRequest(new Request('https://api.thodong.com/api/daily'), env);
+    assert.equal(r4.headers.get('X-Sumi-Routing-Mode'), 'RENDER');
+    assert.equal(getRoutingModeCalls, 3);
+
+    // Direct TTL expiry check with nowMs
+    __resetRoutingModeCacheForTest();
+    getRoutingModeCalls = 0;
+    const m1 = await resolveCurrentRoutingMode(env, spyControl, { nowMs: 10_000 });
+    const m2 = await resolveCurrentRoutingMode(env, spyControl, { nowMs: 14_999 });
+    const m3 = await resolveCurrentRoutingMode(env, spyControl, { nowMs: 15_000 });
+    assert.equal(m1, 'RENDER');
+    assert.equal(m2, 'RENDER');
+    assert.equal(m3, 'RENDER');
+    assert.equal(getRoutingModeCalls, 2);
+  } finally {
+    __resetRoutingModeCacheForTest();
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('Task 1: Edge Image Cache caches 200 image/* GET routes (MISS -> HIT) and skips non-image / non-200 / POST / unmatched routes', async () => {
+  const origFetch = globalThis.fetch;
+  __resetRoutingModeCacheForTest();
+  const control = createInMemoryControlState();
+  await control.setRoutingMode('TUF');
+
+  const cacheStore = new Map();
+  let matchCalls = 0;
+  let putCalls = 0;
+  const mockEdgeCache = {
+    match: async (req) => {
+      matchCalls += 1;
+      const key = typeof req === 'string' ? req : req.url;
+      const stored = cacheStore.get(key);
+      return stored ? stored.clone() : undefined;
+    },
+    put: async (req, res) => {
+      putCalls += 1;
+      const key = typeof req === 'string' ? req : req.url;
+      cacheStore.set(key, res.clone());
+    },
+  };
+
+  const bgPromises = [];
+  const ctx = {
+    waitUntil(p) {
+      bgPromises.push(p);
+    },
+  };
+  const env = { CONTROL_STATE: control, __EDGE_CACHE: mockEdgeCache };
+
+  let upstreamCalls = 0;
+  const sampleWebp = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x01, 0x02, 0x03, 0x04]);
+  globalThis.fetch = async (url) => {
+    upstreamCalls += 1;
+    const u = String(url);
+    if (u.includes('/api/bet/card/json')) {
+      return new Response('{"err":"bad"}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (u.includes('/api/bet/card/missing')) {
+      return new Response(sampleWebp, { status: 404, headers: { 'Content-Type': 'image/webp' } });
+    }
+    return new Response(sampleWebp, { status: 200, headers: { 'Content-Type': 'image/webp' } });
+  };
+
+  try {
+    // 1. All 4 cacheable prefixes: test MISS -> HIT without calling upstream fetch on HIT
+    for (const path of [
+      '/api/bet/card/123.webp',
+      '/api/battle/report/rep1.webp',
+      '/api/vein/battle/vein1.webp',
+      '/api/dungeon/boss-preview/run1.webp',
+    ]) {
+      const beforeUpstream = upstreamCalls;
+      const resMiss = await handleRouterRequest(new Request(`https://api.thodong.com${path}`), env, ctx);
+      assert.equal(resMiss.status, 200);
+      assert.equal(resMiss.headers.get('X-Sumi-Edge-Cache'), 'MISS');
+      assert.equal(resMiss.headers.get('Cache-Control'), 'public, max-age=180');
+      assert.equal(resMiss.headers.get('X-Sumi-Active-Node'), 'tuf');
+      assert.equal(resMiss.headers.get('X-Sumi-Routing-Mode'), 'TUF');
+      assert.equal(resMiss.headers.get('Content-Type'), 'image/webp');
+      assert.deepEqual(new Uint8Array(await resMiss.arrayBuffer()), sampleWebp);
+      assert.equal(upstreamCalls, beforeUpstream + 1);
+
+      await Promise.all(bgPromises);
+
+      const resHit = await handleRouterRequest(new Request(`https://api.thodong.com${path}`), env, ctx);
+      assert.equal(resHit.status, 200);
+      assert.equal(resHit.headers.get('X-Sumi-Edge-Cache'), 'HIT');
+      assert.equal(resHit.headers.get('Content-Type'), 'image/webp');
+      assert.deepEqual(new Uint8Array(await resHit.arrayBuffer()), sampleWebp);
+      assert.equal(upstreamCalls, beforeUpstream + 1, `Cache HIT for ${path} must not call upstream fetch`);
+    }
+
+    const putsAfterHits = putCalls;
+    const matchesBeforeSkips = matchCalls;
+
+    // 2. Non-image 200 response must NOT be cached
+    const jsonRes = await handleRouterRequest(new Request('https://api.thodong.com/api/bet/card/json'), env, ctx);
+    assert.equal(jsonRes.status, 200);
+    assert.equal(jsonRes.headers.get('X-Sumi-Edge-Cache'), null);
+    await Promise.all(bgPromises);
+    assert.equal(putCalls, putsAfterHits);
+
+    // 3. Non-200 image response must NOT be cached
+    const notFoundRes = await handleRouterRequest(new Request('https://api.thodong.com/api/bet/card/missing'), env, ctx);
+    assert.equal(notFoundRes.status, 404);
+    assert.equal(notFoundRes.headers.get('X-Sumi-Edge-Cache'), null);
+    await Promise.all(bgPromises);
+    assert.equal(putCalls, putsAfterHits);
+
+    // 4. POST request on image route must bypass Edge Cache completely
+    const matchesBeforePost = matchCalls;
+    const postRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/bet/card/123.webp', { method: 'POST', body: '{}' }),
+      env,
+      ctx,
+    );
+    assert.equal(postRes.status, 200);
+    assert.equal(matchCalls, matchesBeforePost);
+    await Promise.all(bgPromises);
+    assert.equal(putCalls, putsAfterHits);
+
+    // 5. Unmatched route returning image/webp must bypass Edge Cache completely
+    const matchesBeforeDaily = matchCalls;
+    const otherRes = await handleRouterRequest(new Request('https://api.thodong.com/api/daily'), env, ctx);
+    assert.equal(otherRes.status, 200);
+    assert.equal(matchCalls, matchesBeforeDaily);
+    assert.equal(putCalls, putsAfterHits);
+    assert.ok(matchesBeforeSkips >= 8);
+  } finally {
+    await Promise.allSettled(bgPromises);
+    __resetRoutingModeCacheForTest();
     globalThis.fetch = origFetch;
   }
 });

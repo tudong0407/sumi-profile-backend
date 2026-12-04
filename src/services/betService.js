@@ -14,6 +14,7 @@ import {
 } from '../data/v19BetCatalog.js';
 import { V19_CDN_BASE } from '../data/v19DungeonCatalog.js';
 import {
+  PUBLIC_BASE_URL,
   PET_CATALOG,
   EQUIPMENT_CATALOG,
   DOMAIN_CATALOG,
@@ -29,7 +30,6 @@ import { invalidateInventoryCache, computeScaledPetBaseStats } from './inventory
 import { getRuntimeConfig } from './runtimeConfigService.js';
 
 export const BET_LOCK_SECONDS = BET_RESULT_COOLDOWN_SECONDS;
-const PUBLIC_BASE_URL = 'https://sumi-profile-backend.onrender.com';
 const _betBattleCache = new Map();
 const _betMatchupCache = new Map();
 const _betBalancedCache = new Map();

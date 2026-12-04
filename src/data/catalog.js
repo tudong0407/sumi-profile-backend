@@ -96,8 +96,8 @@ export {
 
 export const FUYUMI_USER_ID = '757091869183311872';
 export const NHIEM_NHIEM_BOT_ID = '916469360401453067';
-export const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || 'https://sumi-profile-backend.onrender.com').replace(/\/$/, '');
-export const ENABLE_R2_CDN = String(process.env.ENABLE_R2_CDN || 'false').toLowerCase() === 'true';
+export const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || 'https://api.thodong.com').replace(/\/$/, '');
+export const ENABLE_R2_CDN = String(process.env.ENABLE_R2_CDN ?? 'true').toLowerCase() !== 'false';
 export const R2_PUBLIC_BASE_URL = (process.env.R2_PUBLIC_BASE_URL || 'https://cdn.thodong.com').replace(/\/$/, '');
 export const ASSET_CDN_BASE_URL = ENABLE_R2_CDN ? R2_PUBLIC_BASE_URL : PUBLIC_BASE_URL;
 

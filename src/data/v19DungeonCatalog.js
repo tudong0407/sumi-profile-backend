@@ -1,6 +1,6 @@
 import { em } from '../config/emojiHelper.js';
 
-export const V19_CDN_BASE = 'https://lfvtysacdoadtvskqgkt.supabase.co/storage/v1/object/public/sumi-static-assets/v1_9';
+export const V19_CDN_BASE = 'https://cdn.thodong.com/v1_9';
 
 export const DUNGEON_DAILY_LIMIT = 2;
 export const DUNGEON_TOTAL_FLOORS = 12;

@@ -4014,7 +4014,7 @@ app.post('/api/admin/self-update', async (req, res) => {
 // =========================================================================
 // VER 1.9 ROUTES: /bet, /dungeon, /use, /autofarm, Tay Hắc Ám
 // =========================================================================
-const SAFE_FALLBACK_THUMB = 'https://lfvtysacdoadtvskqgkt.supabase.co/storage/v1/object/public/sumi-static-assets/v1_9/banner_dungeon_hall.webp';
+const SAFE_FALLBACK_THUMB = 'https://cdn.thodong.com/v1_9/banner_dungeon_hall.webp';
 
 function respondSafe200(res, result, fallbackTitle = 'Thông Báo') {
   const payload = result && typeof result === 'object' ? result : { success: false, message: 'Lỗi không xác định' };

@@ -158,8 +158,8 @@ export async function checkUpdateGate(userId) {
         message: `Tiên Giới đã cập nhật lên **v${LATEST_VERSION}**! Hãy bấm nút **Tôi Đã Đọc & Xác Nhận Cập Nhật** để nhận **${bundle.summary}** và tiếp tục chơi.`,
         top_text: `## ${em('su_sparkle')} CẬP NHẬT MỚI v${LATEST_VERSION}\n• Dùng \`/updates\` để nhận **${bundle.summary}** rồi bấm lại lệnh này!`,
         body_text: `Tiên Giới đã cập nhật lên **v${LATEST_VERSION}**! Hãy chạy \`/updates\` hoặc bấm nút **Tôi Đã Đọc & Xác Nhận** để nhận **${bundle.summary}** và mở khóa tiếp tục tu luyện.`,
-        thumbnail_url: 'https://lfvtysacdoadtvskqgkt.supabase.co/storage/v1/object/public/sumi-static-assets/v1_9/banner_dungeon_hall.webp',
-        image_url: 'https://lfvtysacdoadtvskqgkt.supabase.co/storage/v1/object/public/sumi-static-assets/v1_9/banner_dungeon_hall.webp',
+        thumbnail_url: 'https://cdn.thodong.com/v1_9/banner_dungeon_hall.webp',
+        image_url: 'https://cdn.thodong.com/v1_9/banner_dungeon_hall.webp',
         footer: '',
       },
     };

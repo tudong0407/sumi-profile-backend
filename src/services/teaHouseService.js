@@ -31,8 +31,8 @@ export const TEA_BASE_LT_MIN = 200;
 export const TEA_BASE_LT_MAX = 300;
 export const TEA_LUCK_LT_MULT = 5;
 export const TEA_SESSION_TTL_MS = 2 * 60 * 1000;
-export const TEA_POT_IMAGE_URL = 'https://lfvtysacdoadtvskqgkt.supabase.co/storage/v1/object/public/sumi-static-assets/v1_7_1_mini/tea_ceremony_pot.webp?v=3';
-export const TEA_CHEERS_IMAGE_URL = 'https://lfvtysacdoadtvskqgkt.supabase.co/storage/v1/object/public/sumi-static-assets/v1_7_1_mini/tea_cup_cheers.webp?v=3';
+export const TEA_POT_IMAGE_URL = 'https://cdn.thodong.com/v1_7_1_mini/tea_ceremony_pot.webp?v=3';
+export const TEA_CHEERS_IMAGE_URL = 'https://cdn.thodong.com/v1_7_1_mini/tea_cup_cheers.webp?v=3';
 
 const teaLocks = new Map();
 const memTeaStore = {
