@@ -103,6 +103,13 @@ export function buildWave4Sql() {
   PRIMARY KEY (user_id, fish_id)
 );`,
 
+    `ALTER TABLE public.user_fish_dex
+  ADD COLUMN IF NOT EXISTS catch_count INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS best_weight_kg NUMERIC(10,2) NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS has_golden BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS first_caught_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();`,
+
     `CREATE TABLE IF NOT EXISTS public.server_fish_records (
   fish_id TEXT PRIMARY KEY,
   holder_user_id TEXT NOT NULL,
@@ -111,6 +118,16 @@ export function buildWave4Sql() {
   is_golden BOOLEAN NOT NULL DEFAULT FALSE,
   set_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );`,
+
+    `ALTER TABLE public.server_fish_records
+  ADD COLUMN IF NOT EXISTS holder_user_id TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS holder_name TEXT,
+  ADD COLUMN IF NOT EXISTS record_weight_kg NUMERIC(10,2) NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS is_golden BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS set_at TIMESTAMPTZ NOT NULL DEFAULT NOW();`,
+
+    `CREATE INDEX IF NOT EXISTS idx_fishing_profiles_leaderboard
+  ON public.user_fishing_profiles (total_catches DESC, best_weight_kg DESC, total_boss_kills DESC);`,
 
     `DO $$
 BEGIN
@@ -129,6 +146,21 @@ BEGIN
     ALTER TABLE public.user_fish_dex
       ADD CONSTRAINT user_fish_dex_user_id_fkey
       FOREIGN KEY (user_id) REFERENCES public.users(user_id) ON DELETE CASCADE;
+  END IF;
+END $$;`,
+
+    `GRANT ALL PRIVILEGES ON TABLE public.user_fishing_profiles, public.user_fish_dex, public.server_fish_records TO postgres;`,
+
+    `DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
+    EXECUTE 'GRANT ALL PRIVILEGES ON TABLE public.user_fishing_profiles, public.user_fish_dex, public.server_fish_records TO service_role';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    EXECUTE 'GRANT ALL PRIVILEGES ON TABLE public.user_fishing_profiles, public.user_fish_dex, public.server_fish_records TO authenticated';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+    EXECUTE 'GRANT ALL PRIVILEGES ON TABLE public.user_fishing_profiles, public.user_fish_dex, public.server_fish_records TO anon';
   END IF;
 END $$;`,
   ].join('\n\n');
@@ -176,6 +208,7 @@ export async function runMigration(argv = process.argv.slice(2)) {
       mode: 'dry-run',
       target: opts.target,
       bytes: Buffer.byteLength(sql, 'utf8'),
+      syncTriggerReminder: `node scripts/migrate_v2_2_sync_triggers.mjs --target ${opts.target} --apply`,
       sql,
     };
   }
@@ -187,10 +220,15 @@ export async function runMigration(argv = process.argv.slice(2)) {
     await client.query(sql);
     await client.query('COMMIT');
     await client.query("NOTIFY pgrst, 'reload schema';").catch(() => {});
+    const syncTriggerReminder = `node scripts/migrate_v2_2_sync_triggers.mjs --target ${opts.target} --apply`;
+    console.log(
+      `[migrate_v2_2_wave4] REMINDER: Run "${syncTriggerReminder}" to attach 3-node sync triggers to Wave 4 tables.`,
+    );
     return {
       mode: 'apply',
       target: opts.target,
       applied: true,
+      syncTriggerReminder,
     };
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});

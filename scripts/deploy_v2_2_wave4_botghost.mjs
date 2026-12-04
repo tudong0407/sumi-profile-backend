@@ -128,7 +128,7 @@ function btnCfg(label, style = 'PRIMARY', _customId = '', row = '1', weight = '1
   return {
     label,
     style: STYLE_ALIAS[rawStyle] || rawStyle || 'PRIMARY',
-    emoji: eid ? { id: eid, name: emojiKey, animated: false } : undefined,
+    emoji: eid ? { id: eid, name: emojiKey, animated: Boolean(CUSTOM_EMOJIS_RAW[emojiKey]?.animated) } : undefined,
     emoji_id: eid || undefined,
     row: String(row),
     weight: String(weight),
@@ -253,7 +253,7 @@ export function buildCaucaV22Command() {
 
   const hubMsg = embedMsg(gb, 'cc_hub_msg', {
     title: '{cc_hub_res.response.title}',
-    description: '{cc_hub_res.response.message}',
+    description: '{cc_hub_res.response.description}',
     color: '#0ea5e9',
     imageUrl: '{cc_hub_res.response.image_url}',
     editId: 'cc_main',
@@ -291,7 +291,7 @@ export function buildCaucaV22Command() {
   }), { x: -1380, y: 1160 });
   const gearGroundMsg = embedMsg(gb, 'cc_gear_g_msg', {
     title: '{cc_gear_g_res.response.title}',
-    description: '{cc_gear_g_res.response.message}',
+    description: '{cc_gear_g_res.response.description}',
     color: '#0ea5e9',
     ephemeral: true,
   }, { x: -1380, y: 1320 });
@@ -303,7 +303,7 @@ export function buildCaucaV22Command() {
   }), { x: -1020, y: 1160 });
   const gearBaitMsg = embedMsg(gb, 'cc_gear_b_msg', {
     title: '{cc_gear_b_res.response.title}',
-    description: '{cc_gear_b_res.response.message}',
+    description: '{cc_gear_b_res.response.description}',
     color: '#0ea5e9',
     ephemeral: true,
   }, { x: -1020, y: 1320 });
@@ -344,7 +344,7 @@ export function buildCaucaV22Command() {
   }), { x: -900, y: 1290 });
   const upgRodMsg = embedMsg(gb, 'cc_upg_rod_msg', {
     title: '{cc_upg_rod_res.response.title}',
-    description: '{cc_upg_rod_res.response.message}',
+    description: '{cc_upg_rod_res.response.description}',
     imageUrl: '{cc_upg_rod_res.response.image_url}',
     color: '#f59e0b',
     ephemeral: true,
@@ -362,7 +362,7 @@ export function buildCaucaV22Command() {
   }), { x: -650, y: 1290 });
   const buyEssMsg = embedMsg(gb, 'cc_buy_ess_msg', {
     title: '{cc_buy_ess_res.response.title}',
-    description: '{cc_buy_ess_res.response.message}',
+    description: '{cc_buy_ess_res.response.description}',
     imageUrl: '{cc_buy_ess_res.response.image_url}',
     color: '#10b981',
     ephemeral: true,
@@ -380,7 +380,7 @@ export function buildCaucaV22Command() {
   }), { x: -400, y: 1290 });
   const buyBaitMsg = embedMsg(gb, 'cc_buy_bait_msg', {
     title: '{cc_buy_bait_res.response.title}',
-    description: '{cc_buy_bait_res.response.message}',
+    description: '{cc_buy_bait_res.response.description}',
     imageUrl: '{cc_buy_bait_res.response.image_url}',
     color: '#10b981',
     ephemeral: true,
@@ -395,7 +395,7 @@ export function buildCaucaV22Command() {
   }), { x: -150, y: 1290 });
   const cookMsg = embedMsg(gb, 'cc_cook_msg', {
     title: '{cc_cook_res.response.title}',
-    description: '{cc_cook_res.response.message}',
+    description: '{cc_cook_res.response.description}',
     imageUrl: '{cc_cook_res.response.image_url}',
     color: '#ec4899',
     ephemeral: true,
@@ -424,7 +424,7 @@ export function buildCaucaV22Command() {
   }), { x: 100, y: 1690 });
   const aqMsg = embedMsg(gb, 'cc_aq_msg', {
     title: '{cc_aq_res.response.title}',
-    description: '{cc_aq_res.response.message}',
+    description: '{cc_aq_res.response.description}',
     color: '#0ea5e9',
     ephemeral: true,
   }, { x: 100, y: 1830 });
@@ -448,7 +448,7 @@ export function buildCaucaV22Command() {
   }), { x: 350, y: 1690 });
   const giftMsg = embedMsg(gb, 'cc_gift_msg', {
     title: '{cc_gift_res.response.title}',
-    description: '{cc_gift_res.response.message}',
+    description: '{cc_gift_res.response.description}',
     imageUrl: '{cc_gift_res.response.image_url}',
     color: '#ec4899',
     ephemeral: true,
@@ -460,7 +460,7 @@ export function buildCaucaV22Command() {
   const recApi = apiAction(gb, 'cc_rec_api', 'cc_rec_res', 'GET', `${BACKEND_BASE}/api/fishing/records?limit=15`, '', { x: 600, y: 1290 });
   const recMsg = embedMsg(gb, 'cc_rec_msg', {
     title: '{cc_rec_res.response.title}',
-    description: '{cc_rec_res.response.message}',
+    description: '{cc_rec_res.response.description}',
     imageUrl: '{cc_rec_res.response.image_url}',
     color: '#f59e0b',
     ephemeral: true,
@@ -480,7 +480,7 @@ export function buildCaucaV22Command() {
   // Boss Encounter Alert + [Quyết Đấu Thuần Phục]
   const bossAlertMsg = embedMsg(gb, 'cc_boss_alert_msg', {
     title: '{cc_cast_res.response.title}',
-    description: '{cc_cast_res.response.message}',
+    description: '{cc_cast_res.response.description}',
     imageUrl: '{cc_cast_res.response.image_url}',
     color: '#ef4444',
     ephemeral: true,
@@ -490,10 +490,10 @@ export function buildCaucaV22Command() {
   const bf1Api = apiAction(gb, 'cc_bf1_api', 'cc_bf1_res', 'POST', `${BACKEND_BASE}/api/fishing/boss-fight`, JSON.stringify({ userId: '{user_id}' }), { x: 780, y: 1600 });
   const bf1Msg = embedMsg(gb, 'cc_bf1_msg', {
     title: '{cc_bf1_res.response.title}',
-    description: '{cc_bf1_res.response.message}',
+    description: '{cc_bf1_res.response.description}',
     imageUrl: '{cc_bf1_res.response.image_url}',
     color: '#eab308',
-    ephemeral: false,
+    ephemeral: true,
   }, { x: 780, y: 1750 });
   gb.chain([bAlertFight, bf1Api, bf1Msg]);
 
@@ -503,7 +503,7 @@ export function buildCaucaV22Command() {
 
   const cueMsg = embedMsg(gb, 'cc_cast_cue_msg', {
     title: '{cc_cast_res.response.title}',
-    description: '{cc_cast_res.response.message}',
+    description: '{cc_cast_res.response.description}',
     imageUrl: '{cc_cast_res.response.image_url}',
     color: '#0ea5e9',
     ephemeral: true,
@@ -524,7 +524,7 @@ export function buildCaucaV22Command() {
     }), { x: 1050 + rb.dx, y: 1780 });
     const mReel = embedMsg(gb, `cc_reel_${rb.key}_msg`, {
       title: `{cc_reel_${rb.key}_res.response.title}`,
-      description: `{cc_reel_${rb.key}_res.response.message}`,
+      description: `{cc_reel_${rb.key}_res.response.description}`,
       imageUrl: `{cc_reel_${rb.key}_res.response.image_url}`,
       color: '#10b981',
       ephemeral: true,
@@ -534,7 +534,7 @@ export function buildCaucaV22Command() {
 
   const castErrMsg = embedMsg(gb, 'cc_cast_err_msg', {
     title: '{cc_cast_res.response.title}',
-    description: '{cc_cast_res.response.message}',
+    description: '{cc_cast_res.response.description}',
     color: '#f59e0b',
     ephemeral: true,
   }, { x: 1380, y: 1470 });
@@ -545,10 +545,10 @@ export function buildCaucaV22Command() {
   const bf2Api = apiAction(gb, 'cc_bf2_api', 'cc_bf2_res', 'POST', `${BACKEND_BASE}/api/fishing/boss-fight`, JSON.stringify({ userId: '{user_id}' }), { x: 1550, y: 970 });
   const bf2Msg = embedMsg(gb, 'cc_bf2_msg', {
     title: '{cc_bf2_res.response.title}',
-    description: '{cc_bf2_res.response.message}',
+    description: '{cc_bf2_res.response.description}',
     imageUrl: '{cc_bf2_res.response.image_url}',
     color: '#eab308',
-    ephemeral: false,
+    ephemeral: true,
   }, { x: 1550, y: 1120 });
   gb.chain([bHubBoss, bf2Api, bf2Msg]);
 
@@ -556,7 +556,7 @@ export function buildCaucaV22Command() {
   const tpApi = apiAction(gb, 'cc_tp_api', 'cc_tp_res', 'POST', `${BACKEND_BASE}/api/fishing/traps`, JSON.stringify({ userId: '{user_id}', mode: 'place' }), { x: 1820, y: 970 });
   const tpMsg = embedMsg(gb, 'cc_tp_msg', {
     title: '{cc_tp_res.response.title}',
-    description: '{cc_tp_res.response.message}',
+    description: '{cc_tp_res.response.description}',
     color: '#0ea5e9',
     ephemeral: true,
   }, { x: 1820, y: 1120 });
@@ -566,7 +566,7 @@ export function buildCaucaV22Command() {
   const tcApi = apiAction(gb, 'cc_tc_api', 'cc_tc_res', 'POST', `${BACKEND_BASE}/api/fishing/traps`, JSON.stringify({ userId: '{user_id}', mode: 'claim' }), { x: 2090, y: 970 });
   const tcMsg = embedMsg(gb, 'cc_tc_msg', {
     title: '{cc_tc_res.response.title}',
-    description: '{cc_tc_res.response.message}',
+    description: '{cc_tc_res.response.description}',
     color: '#10b981',
     ephemeral: true,
   }, { x: 2090, y: 1120 });
@@ -577,7 +577,7 @@ export function buildCaucaV22Command() {
   const saApi = apiAction(gb, 'cc_sa_api', 'cc_sa_res', 'POST', `${BACKEND_BASE}/api/fishing/sell`, JSON.stringify({ userId: '{user_id}', sellAll: true }), { x: 2360, y: 970 });
   const saMsg = embedMsg(gb, 'cc_sa_msg', {
     title: '{cc_sa_res.response.title}',
-    description: '{cc_sa_res.response.message}',
+    description: '{cc_sa_res.response.description}',
     color: '#10b981',
     ephemeral: true,
   }, { x: 2360, y: 1120 });
@@ -596,7 +596,7 @@ export function buildCaucaV22Command() {
   }), { x: 2630, y: 1120 });
   const soMsg = embedMsg(gb, 'cc_so_msg', {
     title: '{cc_so_res.response.title}',
-    description: '{cc_so_res.response.message}',
+    description: '{cc_so_res.response.description}',
     color: '#10b981',
     ephemeral: true,
   }, { x: 2630, y: 1270 });
@@ -606,7 +606,7 @@ export function buildCaucaV22Command() {
   const refApi = apiAction(gb, 'cc_ref_api', 'cc_ref_res', 'GET', `${BACKEND_BASE}/api/fishing/hub/{user_id}`, '', { x: 2900, y: 970 });
   const refMsg = embedMsg(gb, 'cc_ref_msg', {
     title: '{cc_ref_res.response.title}',
-    description: '{cc_ref_res.response.message}',
+    description: '{cc_ref_res.response.description}',
     imageUrl: '{cc_ref_res.response.image_url}',
     color: '#0ea5e9',
     editId: 'cc_main',
@@ -618,7 +618,7 @@ export function buildCaucaV22Command() {
     label: 'Web Wiki /cauca',
     style: 'LINK',
     URL: 'https://wiki.thodong.com/cauca/',
-    ...(wikiEmoji ? { emoji: { id: wikiEmoji, name: 'su_wiki_scroll', animated: false }, emoji_id: wikiEmoji } : {}),
+    ...(wikiEmoji ? { emoji: { id: wikiEmoji, name: 'su_wiki_scroll', animated: Boolean(CUSTOM_EMOJIS_RAW.su_wiki_scroll?.animated) }, emoji_id: wikiEmoji } : {}),
     row: '4',
     weight: '4',
     orderComponent: true,
@@ -890,7 +890,7 @@ export function buildQuanliV22Command() {
     label: 'Web Wiki /quanli',
     style: 'LINK',
     URL: 'https://wiki.thodong.com/quanli/',
-    ...(wikiEmoji ? { emoji: { id: wikiEmoji, name: 'su_wiki_scroll', animated: false }, emoji_id: wikiEmoji } : {}),
+    ...(wikiEmoji ? { emoji: { id: wikiEmoji, name: 'su_wiki_scroll', animated: Boolean(CUSTOM_EMOJIS_RAW.su_wiki_scroll?.animated) }, emoji_id: wikiEmoji } : {}),
     row: '2',
     weight: '5',
     orderComponent: true,
@@ -1078,15 +1078,13 @@ export function buildTopV22Command() {
   );
   gb.link(ack, topApi);
 
-  const topOk = attachUpdateAckBranch(gb, 'top_u', topApi, 'top_res', { editId: 'top_ack', x: 0, y: 500 });
-
   const topEdit = embedMsg(gb, 'top_edit', {
     title: '{top_res.response.title}',
     description: '{top_res.response.summary_leaderboard}',
     color: '#f59e0b',
     editId: 'top_ack',
-  }, { x: 0, y: 680 });
-  gb.link(topOk, topEdit);
+  }, { x: 0, y: 520 });
+  gb.link(topApi, topEdit);
 
   return { name: 'top', kind: 'slash', groupId: PROFILE_GROUP_ID, enabled: true, elements: gb.elements() };
 }

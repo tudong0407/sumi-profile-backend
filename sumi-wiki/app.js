@@ -2352,7 +2352,7 @@ function renderCaucaPage() {
     heroEl.innerHTML = `
       <div class="fishing-hero-card">
         <img class="fishing-hero-img" src="${esc(fData.banner_url)}" alt="Tiên Hồ Thùy Điếu /cauca">
-        <div class="fishing-hero-body">
+        <div class="fishing-hero-overlay">
           <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
             <span class="ql-hero-gold-badge">Tiên Hồ Thùy Điếu &bull; /cauca (Ver 2.2)</span>
             <span class="ql-live-badge ${golden.isActive ? 'is-override' : ''}">
@@ -2364,10 +2364,10 @@ function renderCaucaPage() {
           <h1 style="margin:4px 0 0;font-family:var(--font-display)">Hệ Sinh Thái Câu Cá, Hải Vương &amp; Tiên Trù</h1>
           <p style="margin:0;color:var(--text-secondary);font-size:14px">Khám phá 7 Ngư Trường theo Cảnh Giới, sưu tập trọn bộ Ngư Phổ 40 loài cá (28 loài cố định + 12 đặc sản 4 Mùa khớp Phố <a class="portal-link" href="../quanli/">/quanli</a>), khắc lực căng 2 bước, chinh phục 6 Thủy Quái Hải Vương an toàn và chế biến 5 món Tiên Trù.</p>
           <div class="fishing-kpi-row">
-            <div class="fishing-kpi"><span>Lượt Câu Chủ Động</span><strong>${rules.daily_casts || 15} lượt / ngày (+20% kg khi khắc chuẩn)</strong></div>
-            <div class="fishing-kpi"><span>Ngư Lung Tự Động</span><strong>${rules.daily_traps || 2} lồng / ngày (${rules.trap_duration_hours || 6} giờ / lồng)</strong></div>
-            <div class="fishing-kpi"><span>Trần Cứng Chợ Cá</span><strong>${fmtNum(rules.market_lt_hard_cap || 1200)} LT / ngày (Sau mọi buff)</strong></div>
-            <div class="fishing-kpi"><span>Bể Thủy Cung (6 Ô)</span><strong>+6% EXP &bull; +6% Luck &bull; +6% Hải Sản (0% PvP)</strong></div>
+            <div class="fishing-kpi-box"><span>Lượt Câu Chủ Động</span><strong>${rules.daily_casts || 15} lượt / ngày (+15–25% kg khi khắc chuẩn)</strong></div>
+            <div class="fishing-kpi-box"><span>Ngư Lung Tự Động</span><strong>${rules.daily_traps || 2} lồng / ngày (${rules.trap_duration_hours || 6} giờ / lồng)</strong></div>
+            <div class="fishing-kpi-box"><span>Trần Cứng Chợ Cá</span><strong>${fmtNum(rules.market_lt_hard_cap || 1200)} LT / ngày (Sau mọi buff)</strong></div>
+            <div class="fishing-kpi-box"><span>Bể Thủy Cung (6 Ô)</span><strong>+6% EXP &bull; +6% Luck &bull; +6% Hải Sản (0% PvP)</strong></div>
           </div>
           <p class="portal-muted" style="margin:0;font-size:12.5px">${esc(rules.market_overflow_rule || '')}</p>
         </div>
@@ -2405,7 +2405,7 @@ function renderCaucaPage() {
     }].filter(Boolean);
     toolsEl.innerHTML = toolItems.map((t) => `
       <article class="portal-card fishing-gear-card">
-        <img class="fishing-gear-thumb" src="${esc(t.image_url)}" alt="${esc(t.name)}" loading="lazy">
+        <img class="fishing-gear-icon" src="${esc(t.image_url)}" alt="${esc(t.name)}" loading="lazy">
         <div>
           <strong style="display:block;font-size:15px">${esc(t.name)}</strong>
           <p class="portal-muted" style="margin:4px 0 0;font-size:13px">${esc(t.desc)}</p>
@@ -2422,7 +2422,7 @@ function renderCaucaPage() {
         : `${fmtNum(r.cost_ngu_phu)} Ngư Phù${r.cost_boss_scales ? ` + ${r.cost_boss_scales} Vảy Hải Vương` : ''}`;
       return `
         <article class="portal-card fishing-gear-card">
-          <img class="fishing-gear-thumb" src="${esc(r.image_url)}" alt="${esc(r.name)}" loading="lazy">
+          <img class="fishing-gear-icon" src="${esc(r.image_url)}" alt="${esc(r.name)}" loading="lazy">
           <div>
             <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
               <strong>Bậc ${r.tier}: ${esc(r.name)}</strong>
@@ -2449,7 +2449,7 @@ function renderCaucaPage() {
       if (b.cost_farm_essence) costParts.push(`hoặc ${fmtNum(b.cost_farm_essence)} Linh Quả /farm`);
       return `
         <article class="portal-card fishing-gear-card">
-          <img class="fishing-gear-thumb" src="${esc(b.image_url)}" alt="${esc(b.name)}" loading="lazy">
+          <img class="fishing-gear-icon" src="${esc(b.image_url)}" alt="${esc(b.name)}" loading="lazy">
           <div>
             <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
               <strong>${esc(b.name)}</strong>
@@ -2588,7 +2588,7 @@ function renderCaucaPage() {
           <span>HAX: ${esc(b.hax_skill)}</span>
           <span>Thất bại An Toàn 100%</span>
         </div>
-        <p class="portal-muted" style="margin:4px 0"><strong>Chiến lợi phẩm:</strong> +${b.scale_drop} Vảy Hải Vương &bull; +${fmtNum(b.lt_bonus)} LT (trong trần 1.200 LT) &bull; +${fmtNum(b.ngu_phu_bonus)} Ngư Phù${b.golden_fish_name ? ` &bull; Cá Hoàng Kim: ${esc(b.golden_fish_name)}` : ''} &bull; <strong>${b.frame_chance_pct}%</strong> Khung Hải Vương Thùy Điếu &bull; <strong>${b.reset_card_chance_pct}%</strong> Thẻ Tẩy Trần Dung Luyện.</p>
+        <p class="portal-muted" style="margin:4px 0"><strong>Chiến lợi phẩm:</strong> ${b.golden_fish_name ? `Cá Hoàng Kim: <strong>${esc(b.golden_fish_name)}</strong> &bull; ` : ''}+${b.scale_drop} Vảy Hải Vương &bull; +${fmtNum(b.ngu_phu_bonus)} Ngư Phù &bull; <strong>${b.reset_card_chance_pct ?? 0.6}%</strong> Thẻ Tẩy Trần Dung Luyện &bull; <strong>${b.frame_chance_pct ?? 2.5}%</strong> Khung Hải Vương Thùy Điếu.</p>
         <p class="portal-muted" style="margin:4px 0 0;font-size:12.5px">${esc(b.desc)}</p>
       </article>
     `).join('');
@@ -2617,7 +2617,7 @@ function renderCaucaPage() {
   if (dishesEl) {
     dishesEl.innerHTML = (fData.dishes || []).map((d) => `
       <article class="portal-card fishing-gear-card">
-        <img class="fishing-gear-thumb" src="${esc(d.image_url)}" alt="${esc(d.name)}" loading="lazy">
+        <img class="fishing-gear-icon" src="${esc(d.image_url)}" alt="${esc(d.name)}" loading="lazy">
         <div>
           <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
             <strong>${esc(d.name)}</strong>
@@ -2689,6 +2689,10 @@ const FRIENDLY_CONSUMABLE_NAMES = {
   dish_hoang_kim_ca_nuong: 'Cá Nướng Hoàng Kim',
   dish_tuyet_lien_hai_sam: 'Canh Hải Sâm Tuyết Liên',
   item_ngu_linh_chau: 'Ngư Linh Châu',
+  bait_linh_thao: 'Mồi Trùn Linh Thảo',
+  bait_ngu_sac: 'Mồi Linh Quả Ngũ Sắc',
+  bait_dan_huong: 'Mồi Đan Hương Tinh Hoa',
+  bait_huyet_long: 'Mồi Huyết Long Nhử Quái',
 };
 
 function prettifySlug(rawId) {
@@ -2755,6 +2759,7 @@ function renderAuthSlot() {
     renderCodexIndexBar();
     refreshActiveCodexTab();
     if (document.body?.dataset?.portalPage === 'me') renderMePage();
+    else if (document.body?.dataset?.portalPage === 'cauca') renderCaucaPage();
     showToast('Đã đăng xuất phiên Discord.');
   });
 }
@@ -3137,13 +3142,20 @@ function renderMePage() {
       const aq = fs.aquarium || { active_slots: 0, max_slots: 6, slots: [], buffs: {} };
       const aqBuffs = aq.buffs || {};
       const traps = Array.isArray(fs.active_traps) ? fs.active_traps : [];
+      const fishImgMap = new Map((STATE.fishing?.fish || []).map((f) => [f.fish_id, f.image_url]));
       const slotCells = Array.from({ length: aq.max_slots || 6 }, (_, idx) => {
-        const sl = (aq.slots || []).find((x) => Number(x.slot_index) === idx + 1) || (aq.slots || [])[idx] || null;
+        const sl = (aq.slots || []).find((x) => Number(x?.slot_index) === idx + 1) || (aq.slots || [])[idx] || null;
+        const isOcc = Boolean(sl && (sl.occupied || sl.fish_id));
+        const fishImg = isOcc ? (sl.image_url || fishImgMap.get(sl.fish_id) || '') : '';
+        const fishLabel = isOcc ? (sl.fish_name || sl.fish_id || 'Linh Ngư') : 'Đang trống';
         return `
-          <div class="aquarium-slot ${sl ? 'is-filled' : ''}">
-            <div style="font-size:11.5px;color:var(--text-secondary)">Ô Thủy Cung #${idx + 1}</div>
-            <strong style="display:block;margin:4px 0">${esc(sl ? sl.fish_name : 'Đang trống')}</strong>
-            <div style="font-size:12px;color:#fde68a">${sl ? '+1% EXP • +1% Luck • +1% Hải Sản' : 'Thả cá tại /cauca'}</div>
+          <div class="aquarium-slot${isOcc ? ' is-filled' : ''}">
+            ${fishImg ? `<img src="${esc(fishImg)}" alt="${esc(fishLabel)}" loading="lazy">` : ''}
+            <div style="min-width:0">
+              <div style="font-size:11.5px;color:var(--text-secondary)">Ô Thủy Cung #${idx + 1}</div>
+              <strong style="display:block;margin:4px 0;overflow-wrap:anywhere">${esc(fishLabel)}</strong>
+              <div style="font-size:12px;color:${isOcc ? '#fde68a' : 'var(--text-muted)'}">${isOcc ? '+1% EXP • +1% Luck • +1% Hải Sản' : 'Thả cá tại /cauca'}</div>
+            </div>
           </div>`;
       });
       return `

@@ -5,7 +5,13 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
+import { buildWave3Sql } from '../../scripts/migrate_v2_2_wave3.mjs';
 import { buildWave4Sql } from '../../scripts/migrate_v2_2_wave4.mjs';
+import {
+  parseSchemaMetaFromSql,
+  computeTopologicalTableOrder,
+  buildSyncSchemaSql,
+} from '../../scripts/migrate_v2_2_sync_triggers.mjs';
 import { verifyWikiManifestParity } from '../../scripts/sync_discord_and_wiki.mjs';
 import {
   buildCaucaV22Command,
@@ -17,6 +23,8 @@ import {
   AVATAR_FRAMES,
   AVATAR_FRAME_BY_ID,
   ALL_CONSUMABLE_BY_ID,
+  SPECIAL_CONSUMABLES,
+  FUYUMI_USER_ID,
   NHIEM_NHIEM_BOT_ID,
 } from '../../src/data/catalog.js';
 import {
@@ -37,6 +45,7 @@ import {
 } from '../../src/data/v22FishingCatalog.js';
 import {
   __resetQuanliTestStore,
+  __getQuanliTestState,
   startQuanliActiveShift,
   resolveQuanliActiveShift,
   activateQuanliSeaSupplyBox,
@@ -58,6 +67,34 @@ import {
 } from '../../src/services/fishingService.js';
 import { getServerLeaderboard, clearLeaderboardCache } from '../../src/services/leaderboardService.js';
 import { getWikiMeSnapshot } from '../../src/services/wikiMeService.js';
+import { markUserAckedInCache, clearUpdateGateCache } from '../../src/services/updateGateService.js';
+import { useConsumableItem } from '../../src/services/useService.js';
+import {
+  __setLuckTestStore,
+  getEffectiveLuckAndFortune,
+} from '../../src/services/luckAndFortuneService.js';
+import {
+  resetMemoryExpStore,
+  grantChatExp,
+  getUserExpBoostSummary,
+} from '../../src/services/expService.js';
+import { ALCHEMY_RECIPES } from '../../src/data/v161AlchemyCatalog.js';
+import {
+  ALCHEMY_FISH_PEARL_BONUS_PCT,
+  computeAlchemyQualityChances,
+  __resetAlchemyTestStore,
+  __getAlchemyTestUser,
+  startBrew,
+  harvestBatch,
+} from '../../src/services/alchemyService.js';
+import {
+  EXPLORER_FOOD_EFFECTS,
+  computeExplorerSurvival,
+} from '../../src/services/explorerService.js';
+import {
+  __setSpiritVeinTestStore,
+  reduceUserVeinFatiguePct,
+} from '../../src/services/spiritVeinService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -113,6 +150,26 @@ function createMockFishingSupabase(initialTables = {}) {
     }
     eq(col, val) {
       this.filters.push((r) => String(r?.[col] ?? '') === String(val ?? ''));
+      return this;
+    }
+    neq(col, val) {
+      this.filters.push((r) => String(r?.[col] ?? '') !== String(val ?? ''));
+      return this;
+    }
+    not(col, op, val) {
+      if (op === 'is' && val === null) {
+        this.filters.push((r) => r?.[col] !== null && r?.[col] !== undefined);
+      } else if (op === 'in') {
+        const rawList = Array.isArray(val)
+          ? val.map(String)
+          : String(val || '')
+              .replace(/^\(|\)$/g, '')
+              .split(',')
+              .map((s) => s.trim().replace(/^['"]|['"]$/g, ''))
+              .filter(Boolean);
+        const set = new Set(rawList);
+        this.filters.push((r) => !set.has(String(r?.[col] ?? '')));
+      }
       return this;
     }
     in(col, vals = []) {
@@ -898,6 +955,18 @@ test('8. BotGhost Wave 4 Offline Validation: /cauca (< 250 els), /quanli Row 3 A
   assert.ok(optNode, 'Missing bang_xep_hang option on /top');
   assert.ok(optNode.data.data.choices.includes('fishing'), 'Missing fishing choice on /top');
   assert.ok(optNode.data.data.choices.includes('merchant'), 'Missing merchant choice on /top');
+
+  // Verify /cauca embeds bind .response.description (zero .response.message outside cc_u update-ack helper), cc_bf1_msg & cc_bf2_msg are ephemeral, and /top has no update-ack gate
+  const ccMainEmbeds = ccEls.filter((e) => e.data?.data?.type === 'advanced_message' && !String(e.id || '').startsWith('cc_u'));
+  assert.equal(JSON.stringify(ccMainEmbeds).includes('.response.message'), false, '/cauca embeds must bind .response.description instead of .response.message');
+  assert.ok(ccStr.includes('{cc_hub_res.response.description}'));
+  assert.ok(ccStr.includes('{cc_reel_hard_res.response.description}'));
+  for (const bfId of ['cc_bf1_msg', 'cc_bf2_msg']) {
+    const bfNode = ccEls.find((e) => e.id === bfId);
+    assert.ok(bfNode, `Missing ${bfId} node in /cauca`);
+    assert.equal(bfNode.data.data.ephemeral, true, `${bfId} must set ephemeral: true`);
+  }
+  assert.equal(JSON.stringify(topEls).includes('needs_update_ack'), false, '/top must NOT include unnecessary attachUpdateAckBranch');
 });
 
 test('9. Shimmering Metallic Gold Scrollbar CSS (Chromium 121+ safe), Unified /quanli/ Season Hero & /cauca/ Wiki VM', async () => {
@@ -1130,4 +1199,752 @@ test('10. giftFishToPet (+10..+35 taste-matched affection & Tier 10 Bond Frame u
   assert.equal(recRes.success, true);
   assert.equal(recRes.records.length, 1);
   assert.equal(recRes.records[0].record_weight_kg, 72.5);
+});
+
+test('11. Express HTTP Route Contract: all Wave 4 /quanli & /cauca routes + /api/leaderboard?type=fishing (200 on 4xx validation, 400 only on INVALID_USER_ID, 503 preserved)', async () => {
+  const { default: app } = await import('../../src/server.js');
+  const prevApiKey = process.env.BACKEND_API_KEY;
+  process.env.BACKEND_API_KEY = prevApiKey || 'wave4_test_secret_key';
+  const apiKey = process.env.BACKEND_API_KEY;
+  const uid = '888888888888888881';
+  markUserAckedInCache(uid);
+
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const port = server.address().port;
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const authHeaders = {
+    'Content-Type': 'application/json',
+    'x-api-key': apiKey,
+  };
+
+  try {
+    // 11a. All 12 POST Wave 4 routes enforce x-api-key (401/403 without key) and return 400 on INVALID_USER_ID
+    const postWave4Routes = [
+      '/api/quanli/shift/start',
+      '/api/quanli/shift/resolve',
+      '/api/fishing/gear',
+      '/api/fishing/cast',
+      '/api/fishing/reel',
+      '/api/fishing/boss-fight',
+      '/api/fishing/traps',
+      '/api/fishing/sell',
+      '/api/fishing/shop',
+      '/api/fishing/cook',
+      '/api/fishing/gift-pet',
+      '/api/fishing/aquarium',
+    ];
+    assert.equal(postWave4Routes.length, 12);
+
+    for (const route of postWave4Routes) {
+      const noKeyRes = await fetch(`${baseUrl}${route}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: uid }),
+      });
+      assert.ok([401, 403].includes(noKeyRes.status), `Expected 401/403 without x-api-key on ${route}, got ${noKeyRes.status}`);
+
+      const badUidRes = await fetch(`${baseUrl}${route}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ userId: '{user_id}' }),
+      });
+      assert.equal(badUidRes.status, 400, `Expected 400 on INVALID_USER_ID for ${route}, got ${badUidRes.status}`);
+      const badJson = await badUidRes.json();
+      assert.equal(badJson.error, 'INVALID_USER_ID');
+    }
+
+    // 11b. GET Wave 4 routes: /api/fishing/hub/:userId (400 on invalid ID, 503 when standalone DB null) & /api/fishing/records
+    const badHubRes = await fetch(`${baseUrl}/api/fishing/hub/not_a_discord_id`);
+    assert.equal(badHubRes.status, 400);
+
+    const hubNoDb = await fetch(`${baseUrl}/api/fishing/hub/${uid}`);
+    assert.ok([200, 503].includes(hubNoDb.status));
+    const hubNoDbJson = await hubNoDb.json();
+    assert.ok(hubNoDbJson.title && hubNoDbJson.description && hubNoDbJson.message);
+
+    const recNoDb = await fetch(`${baseUrl}/api/fishing/records?limit=5&userId=${uid}`);
+    assert.notEqual(recNoDb.status, 404, '/api/fishing/records must be mounted');
+
+    // 11c. respondWave4Json returns HTTP 200 on 4xx gameplay/modal validation errors (e.g. INVALID_SHIFT_TYPE, INVALID_CHOICE_INDEX)
+    __resetQuanliTestStore({
+      [uid]: {
+        level: 50,
+        linh_thach: 5000,
+        farm_essence: 30,
+        pets: [{ pet_id: 8101, pet_type: 'cuu_vi_hong_ho', pet_name: 'Cửu Vĩ', is_active: true, level: 60, star: 8 }],
+        shops: [{ shop_id: 1, slot_index: 1, shop_type: 'milk_tea', eff_level: 4, rep_level: 4, cap_level: 4 }],
+      },
+    });
+
+    const badShiftTypeRes = await fetch(`${baseUrl}/api/quanli/shift/start`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ userId: uid, shiftType: 'unknown_modal_input' }),
+    });
+    assert.equal(badShiftTypeRes.status, 200, '4xx gameplay validation error must return HTTP 200 for BotGhost');
+    const badShiftJson = await badShiftTypeRes.json();
+    assert.equal(badShiftJson.success, false);
+    assert.equal(badShiftJson.error, 'INVALID_SHIFT_TYPE');
+    assert.ok(badShiftJson.title && badShiftJson.description && badShiftJson.message);
+
+    const startOkRes = await fetch(`${baseUrl}/api/quanli/shift/start`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ userId: uid, shiftType: 'chef' }),
+    });
+    assert.equal(startOkRes.status, 200);
+    const startOkJson = await startOkRes.json();
+    assert.equal(startOkJson.success, true);
+    assert.equal(startOkJson.step, 'choose');
+    assert.match(startOkJson.thumbnail_url, /^https?:\/\//);
+
+    const badChoiceRes = await fetch(`${baseUrl}/api/quanli/shift/resolve`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ userId: uid, shiftType: 'chef', choiceIndex: 99, shiftNonce: startOkJson.nonce }),
+    });
+    assert.equal(badChoiceRes.status, 200, 'INVALID_CHOICE_INDEX (status 400) must return HTTP 200 via respondWave4Json');
+    const badChoiceJson = await badChoiceRes.json();
+    assert.equal(badChoiceJson.success, false);
+    assert.equal(badChoiceJson.error, 'INVALID_CHOICE_INDEX');
+    assert.ok(badChoiceJson.description.length > 0);
+
+    // 11d. GET /api/leaderboard?type=fishing always includes title & summary_leaderboard even when DB unavailable
+    const lbRes = await fetch(`${baseUrl}/api/leaderboard?type=fishing&limit=5`);
+    assert.ok([200, 503].includes(lbRes.status));
+    const lbJson = await lbRes.json();
+    assert.ok(typeof lbJson.title === 'string' && lbJson.title.length > 0, 'Leaderboard response must always include title');
+    assert.ok(typeof lbJson.summary_leaderboard === 'string' && lbJson.summary_leaderboard.length > 0, 'Leaderboard response must always include summary_leaderboard');
+    if (!lbJson.success) {
+      assert.equal(lbJson.title, 'THIÊN BẢNG TẠM GIÁN ĐOẠN');
+    }
+  } finally {
+    __resetQuanliTestStore(null);
+    clearUpdateGateCache(uid);
+    if (prevApiKey === undefined) delete process.env.BACKEND_API_KEY;
+    else process.env.BACKEND_API_KEY = prevApiKey;
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('12. Aquarium Reservation vs /quanli Chef Fresh Fish (prefer non-golden, reserve 1 per species) & sea_supply_until 1.1s Anti-Exploit', async (t) => {
+  t.after(() => __resetQuanliTestStore(null));
+
+  const uid = '888888888888888882';
+  const baseNow = new Date('2026-12-07T02:00:00.000Z');
+
+  __resetQuanliTestStore({
+    [uid]: {
+      level: 70,
+      linh_thach: 5000,
+      farm_essence: 50,
+      pets: [{ pet_id: 8201, pet_type: 'cuu_vi_hong_ho', pet_name: 'Cửu Vĩ', is_active: true, is_evolved: true, level: 80, star: 9 }],
+      shops: [{ shop_id: 1, slot_index: 1, shop_type: 'seafood_sushi', eff_level: 7, rep_level: 7, cap_level: 7, last_settled_at: baseNow.toISOString() }],
+      aquarium_slots: [
+        'fish_p1_nguyet_ly',
+        { slot_index: 4, fish_id: 'fish_p2_ngoc_dam_thien_quy', is_golden: true },
+      ],
+      fish_bag: {
+        fish_p1_nguyet_ly: { qty: 1, golden_qty: 0, best_weight_kg: 1.5 }, // 1 owned, 1 in aquarium -> 0 available!
+        fish_p2_ngoc_dam_thien_quy: { qty: 2, golden_qty: 1, best_weight_kg: 4.2 }, // 2 owned (1 normal + 1 golden), 1 in aquarium -> 1 normal available!
+        invalid_unknown_fish_id: { qty: 50, golden_qty: 0, best_weight_kg: 9.9 }, // invalid ID -> ignored!
+      },
+    },
+  });
+
+  // 12a. Start Chef shift: only 1 spare fish is available after reserving 1 per Aquarium species
+  const s1 = await startQuanliActiveShift(uid, 'chef', { now: baseNow, rng: () => 0.1 });
+  assert.equal(s1.success, true);
+  assert.equal(s1.fresh_fish_count, 1, 'countBagTotalFish must reserve 1 copy per Aquarium species and ignore invalid fish IDs');
+  assert.equal(s1.can_use_fresh_fish, true);
+
+  // Resolve Chef shift #1 with useFreshFish: true -> consumes the 1 normal copy of fish_p2_ngoc_dam_thien_quy, keeping golden_qty=1!
+  const r1 = await resolveQuanliActiveShift(uid, 0, { now: baseNow, nonce: s1.nonce, useFreshFish: true });
+  assert.equal(r1.success, true);
+  assert.equal(r1.used_fresh_fish, true);
+  assert.equal(r1.consumed_fish?.fish_id, 'fish_p2_ngoc_dam_thien_quy');
+
+  const bagAfter1 = __getQuanliTestState(uid).fishing_profile.fish_bag_json;
+  assert.equal(bagAfter1.fish_p1_nguyet_ly?.qty ?? bagAfter1.fish_p1_nguyet_ly, 1, 'Aquarium fish_p1_nguyet_ly last copy must remain protected');
+  assert.equal(bagAfter1.fish_p2_ngoc_dam_thien_quy?.qty, 1, 'Aquarium fish_p2_ngoc_dam_thien_quy must retain 1 reserved copy');
+  assert.equal(bagAfter1.fish_p2_ngoc_dam_thien_quy?.golden_qty, 1, 'Non-golden copy must be consumed before golden copy');
+
+  // 31 minutes later: 0 spare fish left -> useFreshFish blocked with NO_FRESH_FISH!
+  const t2 = new Date(baseNow.getTime() + 31 * 60000);
+  const s2 = await startQuanliActiveShift(uid, 'chef', { now: t2, rng: () => 0.1 });
+  assert.equal(s2.success, true);
+  assert.equal(s2.fresh_fish_count, 0);
+  assert.equal(s2.can_use_fresh_fish, false);
+
+  const r2Blocked = await resolveQuanliActiveShift(uid, 0, { now: t2, nonce: s2.nonce, useFreshFish: true });
+  assert.equal(r2Blocked.success, false);
+  assert.equal(r2Blocked.error, 'NO_FRESH_FISH');
+
+  // 12b. Anti-exploit: 20 rapid 1.1s refreshes with sea_supply_until + supply_tier=3 must NOT spawn forced VIPs or print infinite LT
+  let cursorMs = baseNow.getTime();
+  let totalRapidLt = 0;
+  let totalRapidVipVisits = 0;
+  for (let step = 0; step < 20; step += 1) {
+    const nextMs = cursorMs + 1100;
+    const sim = simulateShopWindowDeterministic(
+      {
+        shop_id: 1,
+        slot_index: 1,
+        shop_type: 'seafood_sushi',
+        eff_level: 10,
+        rep_level: 10,
+        cap_level: 10,
+        condition_pct: 100,
+        supply_tier: 3,
+        supply_expires_at: new Date(baseNow.getTime() + 12 * 3600000).toISOString(),
+        last_settled_at: new Date(cursorMs).toISOString(),
+      },
+      {
+        userId: uid,
+        now: new Date(nextMs),
+        activePet: { pet_type: 'cuu_vi_hong_ho', rarity_key: 'supreme', is_evolved: true },
+        shopCfg: {},
+        profile: {
+          sea_supply_until: new Date(baseNow.getTime() + 12 * 3600000).toISOString(),
+        },
+        aquariumBuffs: { seafoodShopPct: 6 },
+      },
+    );
+    totalRapidLt += sim.delta_lt;
+    totalRapidVipVisits += (sim.recent_visits || []).length;
+    cursorMs = nextMs;
+  }
+  assert.ok(totalRapidVipVisits <= 2, `1.1s refresh spam must NOT force guaranteed VIPs every tick (got ${totalRapidVipVisits} VIPs in 22s)`);
+  assert.ok(totalRapidLt < 100, `1.1s refresh spam over 22s must yield negligible LT, got ${totalRapidLt}`);
+});
+
+test('13. All 5 Tiên Trù Dish Consumptions (/quanli, /pet, /explorer, /linhmach, /luyendan) + 3 Special Baits + Aquarium +6% EXP & +6% Luck', async (t) => {
+  t.after(() => {
+    __resetQuanliTestStore(null);
+    __setSpiritVeinTestStore(null);
+    __resetAlchemyTestStore(null);
+    __setLuckTestStore(null);
+    resetMemoryExpStore();
+  });
+
+  // 13a. Special baits registered in SPECIAL_CONSUMABLES & ALL_CONSUMABLE_BY_ID
+  for (const baitId of ['bait_ngu_sac', 'bait_dan_huong', 'bait_huyet_long']) {
+    assert.ok(ALL_CONSUMABLE_BY_ID[baitId], `${baitId} must exist in ALL_CONSUMABLE_BY_ID`);
+    assert.ok(SPECIAL_CONSUMABLES.some((c) => c.item_id === baitId), `${baitId} must exist in SPECIAL_CONSUMABLES`);
+  }
+
+  const uid = '888888888888888883';
+  const now = new Date('2026-12-07T07:00:00.000Z'); // 14:00 UTC+7 (non-golden hour so base luck is clean)
+
+  // Dish 1: dish_tien_ngu_supply_box via useConsumableItem -> activates 24h sea_supply_until in /quanli
+  __resetQuanliTestStore({
+    [uid]: {
+      level: 60,
+      linh_thach: 5000,
+      pets: [{ pet_id: 8301, pet_type: 'cuu_vi_hong_ho', pet_name: 'Cửu Vĩ', is_active: true }],
+      shops: [{ shop_id: 1, slot_index: 1, shop_type: 'seafood_sushi', eff_level: 5, rep_level: 5, cap_level: 5 }],
+      inventory: { dish_tien_ngu_supply_box: 1 },
+    },
+  });
+  const d1 = await useConsumableItem(uid, { itemId: 'Hộp Tiếp Tế Tiên Ngư 24h', quantity: 1 }, { now });
+  assert.equal(d1.success, true);
+  assert.ok(d1.sea_supply_until);
+  assert.equal(__getQuanliTestState(uid).inventory.dish_tien_ngu_supply_box || 0, 0);
+
+  // Dish 2: dish_hoang_kim_ca_nuong -> /use guides to /explorer, and EXPLORER_FOOD_EFFECTS grants +6% survival & +12% LT
+  const d2Use = await useConsumableItem(uid, { itemId: 'Cá Nướng Hoàng Kim', quantity: 1 }, { now });
+  assert.equal(d2Use.success, false);
+  assert.equal(d2Use.error, 'USE_IN_EXPLORER');
+  assert.equal(EXPLORER_FOOD_EFFECTS.dish_hoang_kim_ca_nuong.survivalBonus, 0.06);
+  assert.equal(EXPLORER_FOOD_EFFECTS.dish_hoang_kim_ca_nuong.yieldBonus, 0.12);
+  const survNoFood = computeExplorerSurvival(10000, 12000, null, 0, 0);
+  const survFishDish = computeExplorerSurvival(10000, 12000, 'dish_hoang_kim_ca_nuong', 0, 0);
+  assert.equal(survFishDish.survivalPct - survNoFood.survivalPct, 6);
+
+  // Dish 3: dish_tuyet_lien_hai_sam -> reduces /linhmach fatigue by -20% (50% -> 30%)
+  __setSpiritVeinTestStore({
+    [uid]: {
+      fatigue_pct: 50,
+      consecutive_wins: 2,
+      fatigue_updated_at: now.toISOString(),
+      last_hour_key: '2026-12-07_14',
+      last_slot_hour: '2026-12-07_14',
+    },
+  });
+  const d3 = await reduceUserVeinFatiguePct(uid, 20, { now });
+  assert.equal(d3.success, true);
+  assert.equal(d3.prev_fatigue_pct, 50);
+  assert.equal(d3.new_fatigue_pct, 30);
+
+  // Dish 4: item_ngu_linh_chau -> +15% upper pill chance & consumed on harvestFurnaces
+  assert.equal(ALCHEMY_FISH_PEARL_BONUS_PCT, 15);
+  const qBase = computeAlchemyQualityChances(3, 0, false);
+  const qPearl = computeAlchemyQualityChances(3, 0, true);
+  const highPropKey = Object.keys(qPearl).find((k) => Number(qPearl[k]) > Number(qBase[k]));
+  assert.ok(highPropKey, 'item_ngu_linh_chau must increase upper-quality alchemy probability');
+  const firstRecipe = ALCHEMY_RECIPES[0];
+  const readyWaitMin = Number(firstRecipe.durationMin || 60) + 5;
+  const brewStart = new Date(now.getTime() - readyWaitMin * 60000);
+  __resetAlchemyTestStore({
+    [uid]: {
+      level: 60,
+      coins: 5000,
+      linh_thach: 5000,
+      farm_essence: 200,
+      alchemy_fish_pearl_active: true,
+    },
+  });
+  const brewRes = await startBrew(uid, firstRecipe.id, { now: brewStart });
+  assert.equal(brewRes.success, true);
+  const harvestRes = await harvestBatch(uid, { now });
+  assert.equal(harvestRes.success, true);
+  assert.equal(harvestRes.harvest_summary?.fish_pearl_consumed, true);
+  assert.equal(__getAlchemyTestUser(uid).alchemy_fish_pearl_active, false, 'Harvesting ready furnace must consume alchemy_fish_pearl_active');
+
+  // Dish 5: dish_linh_ngu_sashimi -> single-use validation & Vietnamese name normalization
+  const d5BatchBlocked = await useConsumableItem(uid, { itemId: 'Đĩa Sashimi Linh Ngư', quantity: 2 }, { now });
+  assert.equal(d5BatchBlocked.success, false);
+  assert.equal(d5BatchBlocked.error, 'SINGLE_USE_ONLY');
+
+  // 13b. Aquarium 6 distinct species -> +6% Luck in getEffectiveLuckAndFortune & +6% EXP in expService!
+  const sixSpecies = FISH_CATALOG.slice(0, 6).map((f) => f.fish_id);
+  __setLuckTestStore({
+    [uid]: {
+      username: 'ThuyCungMaster',
+      linh_thach: 1000,
+      aquarium_slots: sixSpecies,
+    },
+  });
+  const luckInfo = await getEffectiveLuckAndFortune(uid, now);
+  assert.equal(luckInfo.aquariumActiveSlots, 6);
+  assert.equal(luckInfo.aquariumLuckPct, 6);
+  assert.equal(luckInfo.aquariumExpPct, 6);
+  assert.equal(luckInfo.totalLuckPct, 6);
+
+  resetMemoryExpStore();
+  const chatGrantWithAq = await grantChatExp({ userId: uid, username: 'ThuyCungMaster', roleIds: [] }, { now, rng: () => 0.5 });
+  assert.equal(chatGrantWithAq.awarded, true);
+
+  const uidNoAq = '888888888888888884';
+  __setLuckTestStore({
+    [uid]: { username: 'ThuyCungMaster', linh_thach: 1000, aquarium_slots: sixSpecies },
+    [uidNoAq]: { username: 'NoAquarium', linh_thach: 1000, aquarium_slots: [] },
+  });
+  resetMemoryExpStore();
+  const gWith = await grantChatExp({ userId: uid, username: 'ThuyCungMaster', roleIds: [] }, { now, rng: () => 0.99 });
+  const gWithout = await grantChatExp({ userId: uidNoAq, username: 'NoAquarium', roleIds: [] }, { now, rng: () => 0.99 });
+  assert.equal(gWith.awarded, true);
+  assert.equal(gWithout.awarded, true);
+  assert.ok(gWith.multiplier > gWithout.multiplier, `Expected +6% Aquarium EXP multiplier (${gWith.multiplier}) > 0-slot multiplier (${gWithout.multiplier})`);
+  assert.ok(gWith.exp_gained > gWithout.exp_gained, `Expected +6% Aquarium EXP (${gWith.exp_gained}) > 0-slot EXP (${gWithout.exp_gained})`);
+  const buffSummary = await getUserExpBoostSummary(uid, { now });
+  assert.ok(JSON.stringify(buffSummary).includes('6%'));
+});
+
+test('14. Cast 60s TTL + CAST_ALREADY_ACTIVE cue + 15% Feint + UTC+7 Midnight Rollover + Fuyumi Exclusion + Sea Boss equipped_to_pet Stats', async () => {
+  clearLeaderboardCache();
+  const uid = '888888888888888885';
+  const t0 = new Date('2026-12-07T07:00:00.000Z'); // 14:00 UTC+7 on ground_1 (bossChance = 0)
+
+  const mockDb = createMockFishingSupabase({
+    users: [
+      { user_id: uid, username: 'KiemNgu', level: 60, linh_thach: 5000 },
+      { user_id: FUYUMI_USER_ID, username: 'Tiểu Thư Fuyumi', level: 100, linh_thach: 999999 },
+    ],
+    user_pets: [
+      { pet_id: 8501, user_id: uid, pet_type: 'hoa_thach_nham_nham', pet_name: 'Nham Nham', element: 'Thổ', is_active: true, status: 'ready', level: 40, star: 5 },
+      { pet_id: 8502, user_id: FUYUMI_USER_ID, pet_type: 'cuu_vi_hong_ho', pet_name: 'Cửu Vĩ', element: 'Hỗn Độn', is_active: true, status: 'ready', level: 100, star: 10 },
+    ],
+  });
+
+  // 14a. Trigger 15% Feint cue (rng = 0.92 >= 0.85 -> is_honest_cue === false, shown_tension !== true_tension)
+  const castFeint = await castFishingLine(uid, { supabase: mockDb, now: t0, rng: () => 0.92 });
+  assert.equal(castFeint.success, true);
+  const storedFeint = mockDb.tables.get('user_fishing_profiles')[0].active_cast_json;
+  assert.equal(storedFeint.is_honest_cue, false, 'rng >= 0.85 must roll a 15% feint cue');
+  assert.notEqual(storedFeint.shown_tension, storedFeint.true_tension, 'Feint cast must display decoy tension != true_tension');
+
+  // 14b. CAST_ALREADY_ACTIVE within 60s preserves live cue_text in description & message === description
+  const dupCast = await castFishingLine(uid, { supabase: mockDb, now: new Date(t0.getTime() + 15000), rng: () => 0.2 });
+  assert.equal(dupCast.success, false);
+  assert.equal(dupCast.error, 'CAST_ALREADY_ACTIVE');
+  assert.equal(dupCast.boss_encounter, false);
+  assert.ok(dupCast.description.includes(storedFeint.cue_text), 'CAST_ALREADY_ACTIVE must preserve live cue_text');
+  assert.equal(dupCast.message, dupCast.description, 'message must equal description on CAST_ALREADY_ACTIVE');
+
+  // 14c. 60s TTL Expiry: at t0 + 61s, reeling old nonce fails with CAST_EXPIRED, and new cast succeeds!
+  const tExpired = new Date(t0.getTime() + 61000);
+  const expiredReel = await reelFishingLine(uid, { action: storedFeint.true_tension, castNonce: castFeint.cast_nonce }, { supabase: mockDb, now: tExpired });
+  assert.equal(expiredReel.success, false);
+  assert.equal(expiredReel.error, 'CAST_EXPIRED');
+
+  const freshCastAfterTtl = await castFishingLine(uid, { supabase: mockDb, now: tExpired, rng: () => 0.3 });
+  assert.equal(freshCastAfterTtl.success, true);
+  assert.notEqual(freshCastAfterTtl.cast_nonce, castFeint.cast_nonce);
+  const freshStored = mockDb.tables.get('user_fishing_profiles')[0].active_cast_json;
+  await reelFishingLine(uid, { action: freshStored.true_tension, castNonce: freshCastAfterTtl.cast_nonce }, { supabase: mockDb, now: tExpired, rng: () => 0.1 });
+
+  // 14d. UTC+7 Midnight Rollover (16:59 UTC = 23:59 UTC+7 vs 17:01 UTC = 00:01 UTC+7 next day)
+  const fpRow = mockDb.tables.get('user_fishing_profiles')[0];
+  fpRow.casts_date = '2026-12-07';
+  fpRow.casts_used = FISHING_DAILY_CASTS;
+  fpRow.traps_used = FISHING_DAILY_TRAPS;
+  fpRow.market_lt_date = '2026-12-07';
+  fpRow.market_lt_today = FISHING_MARKET_DAILY_LT_HARD_CAP;
+
+  const preMidnight = await castFishingLine(uid, { supabase: mockDb, now: new Date('2026-12-07T16:59:00.000Z') });
+  assert.equal(preMidnight.success, false);
+  assert.equal(preMidnight.error, 'DAILY_CAST_LIMIT_REACHED');
+
+  const postMidnightNow = new Date('2026-12-07T17:01:00.000Z'); // 2026-12-08 00:01 UTC+7
+  const postMidnightHub = await getFishingHub(uid, { supabase: mockDb, now: postMidnightNow });
+  assert.equal(postMidnightHub.casts_used, 0);
+  assert.equal(postMidnightHub.traps_used, 0);
+  assert.equal(postMidnightHub.market_lt_today, 0);
+
+  // 14e. Fuyumi Exclusion from server_fish_records, getFishingRecords, and /top fishing
+  const fuyumiCast = await castFishingLine(FUYUMI_USER_ID, { supabase: mockDb, now: postMidnightNow, rng: () => 0.4 });
+  assert.equal(fuyumiCast.success, true);
+  const fuyumiStored = mockDb.tables.get('user_fishing_profiles').find((r) => r.user_id === FUYUMI_USER_ID).active_cast_json;
+  const fuyumiReel = await reelFishingLine(
+    FUYUMI_USER_ID,
+    { action: fuyumiStored.true_tension, castNonce: fuyumiCast.cast_nonce },
+    { supabase: mockDb, now: postMidnightNow, rng: () => 0.99 },
+  );
+  assert.equal(fuyumiReel.success, true);
+  assert.equal(fuyumiReel.caught, true);
+  assert.equal(Boolean(fuyumiReel.is_new_server_record || fuyumiReel.is_new_record), false, 'Fuyumi catches must NEVER claim public server_fish_records');
+  assert.equal(
+    (mockDb.tables.get('server_fish_records') || []).some((r) => String(r.holder_user_id) === FUYUMI_USER_ID),
+    false,
+    'server_fish_records table must not contain Fuyumi catch',
+  );
+
+  // Even if legacy/manual row existed in server_fish_records or user_fishing_profiles, getFishingRecords & /top fishing exclude Fuyumi
+  mockDb.tables.get('server_fish_records').push({
+    fish_id: 'fish_p7_thai_co_con_bang_au',
+    holder_user_id: FUYUMI_USER_ID,
+    holder_name: 'Fuyumi',
+    record_weight_kg: 999.9,
+    is_golden: true,
+  });
+  const recCheck = await getFishingRecords({ supabase: mockDb, limit: 20 });
+  assert.equal(recCheck.records.some((r) => String(r.holder_user_id) === FUYUMI_USER_ID), false, 'getFishingRecords must exclude FUYUMI_USER_ID');
+  clearLeaderboardCache();
+  const lbCheck = await getServerLeaderboard('fishing', 10, { supabase: mockDb });
+  assert.equal(lbCheck.entries.some((e) => String(e.user_id) === FUYUMI_USER_ID), false, '/top fishing must exclude FUYUMI_USER_ID');
+
+  // 14f. Sea Boss Player Weapon/Gem/Soul equipped via real PG column `equipped_to_pet = activePet.pet_id` (without `is_equipped`)
+  const bossTestUid = '888888888888888886';
+  const makeBossGearDb = (withEquippedToPet) => createMockFishingSupabase({
+    users: [{ user_id: bossTestUid, username: 'TrangBiTest', level: 40, linh_thach: 1000 }],
+    user_pets: [{
+      pet_id: 8801,
+      user_id: bossTestUid,
+      pet_type: 'hoa_thach_nham_nham',
+      pet_name: 'Nham Nham',
+      element: 'Thổ',
+      rarity_key: 'common',
+      is_active: true,
+      status: 'ready',
+      level: 34,
+      star: 4,
+      base_atk: 1750,
+      base_def: 1250,
+      base_spd: 240,
+      base_hp: 12000,
+    }],
+    user_pet_items: withEquippedToPet
+      ? [
+          { id: 1, user_id: bossTestUid, item_id: 'weapon_mythic_6', slot: 'weapon', enchant_grade: 'S', is_evolved: true, equipped_to_pet: 8801 },
+          { id: 2, user_id: bossTestUid, item_id: 'gem_mythic_6', slot: 'gem', enchant_grade: 'S', equipped_to_pet: 8801 },
+          { id: 3, user_id: bossTestUid, item_id: 'soul_mythic_4', slot: 'soul', enchant_grade: 'S', equipped_to_pet: 8801 },
+        ]
+      : [],
+    user_fishing_profiles: [{
+      user_id: bossTestUid,
+      rod_tier: 1,
+      selected_ground_id: 'ground_2',
+      selected_bait_id: 'bait_linh_thao',
+      pending_boss_json: {
+        boss_id: 'sea_boss_1_bich_thuy_giao_co',
+        boss_name: 'Bích Thủy Giao Cơ',
+        ground_id: 'ground_2',
+      },
+    }],
+  });
+
+  const unequippedBossRes = await fightSeaBoss(bossTestUid, { supabase: makeBossGearDb(false), now: t0, seed: 101, preRender: false });
+  const equippedBossRes = await fightSeaBoss(bossTestUid, { supabase: makeBossGearDb(true), now: t0, seed: 101, preRender: false });
+  assert.equal(unequippedBossRes.won, false, 'Baseline Lv.25 common pet without gear loses to Sea Boss #1');
+  assert.equal(equippedBossRes.won, true, 'Same pet with S-grade Mythic Weapon/Gem/Soul via equipped_to_pet=pet_id MUST apply stats and defeat Sea Boss #1');
+  assert.match(equippedBossRes.battle_image_url, /\.webp$/i, 'Sea Boss battle report URL must use .webp');
+});
+
+test('15. 3-Node Sync Trigger Migration (legacy / tuf / supa) & Local PG GRANT service_role Compatibility', () => {
+  const wave3Sql = buildWave3Sql();
+  const wave4Sql = buildWave4Sql();
+
+  for (const [label, sql] of [['Wave 3', wave3Sql], ['Wave 4', wave4Sql]]) {
+    assert.match(sql, /GRANT\s+ALL(?:\s+PRIVILEGES)?\s+ON\s+TABLE/i, `${label} SQL must include GRANT ALL ON TABLE for postgres/PostgREST`);
+    assert.match(sql, /service_role/i, `${label} SQL must include conditional GRANT to service_role so Local PostgREST never gets 42501`);
+  }
+  assert.match(wave4Sql, /idx_fishing_profiles_leaderboard/i, 'Wave 4 SQL must define idx_fishing_profiles_leaderboard');
+
+  const combinedDdl = `
+    CREATE TABLE IF NOT EXISTS public.users (
+      user_id TEXT PRIMARY KEY,
+      username TEXT,
+      level INTEGER DEFAULT 1,
+      linh_thach BIGINT DEFAULT 0
+    );
+    ${wave3Sql}
+    ${wave4Sql}
+  `;
+
+  const parsedMeta = parseSchemaMetaFromSql(combinedDdl);
+  const byName = new Map(parsedMeta.tableDetails.map((t) => [t.tableName, t]));
+
+  assert.deepEqual(byName.get('user_fishing_profiles')?.pkColumns, ['user_id']);
+  assert.deepEqual(byName.get('user_fish_dex')?.pkColumns, ['user_id', 'fish_id']);
+  assert.deepEqual(byName.get('server_fish_records')?.pkColumns, ['fish_id']);
+
+  const topo = computeTopologicalTableOrder(
+    parsedMeta.tables,
+    parsedMeta.fks,
+  );
+  const usersUpIdx = topo.upsertOrder.indexOf('users');
+  assert.ok(usersUpIdx >= 0);
+  assert.ok(usersUpIdx < topo.upsertOrder.indexOf('user_fishing_profiles'), 'Parent users must upsert before user_fishing_profiles');
+  assert.ok(usersUpIdx < topo.upsertOrder.indexOf('user_fish_dex'), 'Parent users must upsert before user_fish_dex');
+  assert.ok(topo.deleteOrder.indexOf('user_fishing_profiles') < topo.deleteOrder.indexOf('users'), 'Child user_fishing_profiles must delete before users');
+
+  for (const nodeName of ['legacy', 'tuf', 'supa']) {
+    const syncBundle = buildSyncSchemaSql({
+      nodeName,
+      tableMetaList: parsedMeta.tableDetails,
+      fks: parsedMeta.fks,
+    });
+    const fullSyncSql = syncBundle.fullSql;
+    for (const tbl of ['user_fishing_profiles', 'user_fish_dex', 'server_fish_records']) {
+      assert.ok(fullSyncSql.includes(tbl), `3-node sync SQL (${nodeName}) must cover Wave 4 table ${tbl}`);
+    }
+    assert.match(syncBundle.triggersSql, /trg_sumi_sync_capture/);
+    assert.match(syncBundle.functionsSql, /rpc_sumi_sync_apply/);
+  }
+});
+
+test('16. Wiki VM: /me/ Empty Aquarium "Đang trống" (no false is-filled), CSS Class Parity, Logout /cauca Re-render & wikiMeServiceShop/Aquarium Parity', async () => {
+  const uid = '888888888888888887';
+  const now = new Date('2026-12-07T08:00:00.000Z');
+  const nowMs = now.getTime();
+
+  // 16a. wikiMeService: sparse slot_index=4 aquarium, deduped species, invalid fish filtered, started_at_ms/ready_at_ms traps, guestbook_2x_active & aquariumBuffs -> shop income!
+  const makeMeDb = (aqSlots) => createMockFishingSupabase({
+    users: [{ user_id: uid, username: 'WikiTester', level: 75, linh_thach: 12000 }],
+    user_pets: [{ pet_id: 8701, user_id: uid, pet_type: 'cuu_vi_hong_ho', pet_name: 'Cửu Vĩ', element: 'Hỗn Độn', rarity_key: 'supreme', is_active: true, is_evolved: true, level: 90, star: 10 }],
+    user_quanli_profiles: [{
+      user_id: uid,
+      merchant_score: 300,
+      active_shifts_date: '2026-12-07',
+      active_shifts_used: 2,
+      active_boost_until: new Date(nowMs + 2 * 3600000).toISOString(),
+      active_boost_lt_pct: 30,
+      active_guestbook_2x_until: new Date(nowMs + 2 * 3600000).toISOString(),
+      sea_supply_until: new Date(nowMs + 10 * 3600000).toISOString(),
+    }],
+    user_shops: [{
+      shop_id: 1,
+      user_id: uid,
+      slot_index: 1,
+      shop_type: 'seafood_sushi',
+      eff_level: 8,
+      rep_level: 8,
+      cap_level: 8,
+      pending_lt: 0,
+      condition_pct: 100,
+      last_settled_at: new Date(nowMs - 4 * 3600000).toISOString(),
+    }],
+    user_fishing_profiles: [{
+      user_id: uid,
+      rod_tier: 4,
+      selected_ground_id: 'ground_4',
+      selected_bait_id: 'bait_dan_huong',
+      active_traps_json: [{
+        trap_index: 2,
+        ground_id: 'ground_4',
+        started_at_ms: nowMs - 7 * 3600000,
+        ready_at_ms: nowMs - 3600000,
+      }],
+      aquarium_slots_json: aqSlots,
+      fish_bag_json: [
+        { fish_id: 'fish_p1_nguyet_ly', qty: 3, is_golden: true, weight_kg: 2.75 },
+        { fish_id: 'ghost_invalid_fish', qty: 9 },
+      ],
+    }],
+  });
+
+  const meEmptyAq = await getWikiMeSnapshot(uid, { id: uid, username: 'WikiTester' }, { supabase: makeMeDb([]), now });
+  const sparseAq = [
+    { slot_index: 4, fish_id: 'fish_p1_nguyet_ly', weight_kg: 2.75, is_golden: true },
+    { slot_index: 5, fish_id: 'fish_p1_nguyet_ly', weight_kg: 1.5 }, // duplicate species -> filtered!
+    { slot_index: 2, fish_id: 'nonexistent_fish_id' }, // invalid ID -> filtered!
+  ];
+  const meOneAq = await getWikiMeSnapshot(uid, { id: uid, username: 'WikiTester' }, { supabase: makeMeDb(sparseAq), now });
+  const meSixAq = await getWikiMeSnapshot(
+    uid,
+    { id: uid, username: 'WikiTester' },
+    { supabase: makeMeDb(FISH_CATALOG.slice(0, 6).map((f) => f.fish_id)), now },
+  );
+
+  assert.equal(meOneAq.quanli.active_shifts.guestbook_2x_active, true);
+  assert.ok(meOneAq.quanli.active_shifts.active_guestbook_2x_until);
+  assert.equal(meOneAq.fishing.active_traps.length, 1);
+  assert.equal(meOneAq.fishing.active_traps[0].trap_index, 2);
+  assert.equal(meOneAq.fishing.active_traps[0].ready, true);
+  assert.equal(meOneAq.fishing.fish_bag.length, 1);
+  assert.equal(meOneAq.fishing.fish_bag[0].golden_qty, 3);
+  assert.equal(meOneAq.fishing.fish_bag[0].best_weight_kg, 2.75);
+
+  assert.equal(meOneAq.fishing.aquarium.active_slots, 1);
+  assert.equal(meOneAq.fishing.aquarium.slots[3].occupied, true);
+  assert.equal(meOneAq.fishing.aquarium.slots[3].slot_index, 4);
+  assert.equal(meOneAq.fishing.aquarium.slots[3].weight_kg, 2.75);
+  assert.equal(meOneAq.fishing.aquarium.slots[0].occupied, false);
+  assert.equal(meOneAq.fishing.aquarium.slots[0].fish_id, null);
+
+  assert.ok(
+    meSixAq.quanli.shops[0].projected_stored_lt > meEmptyAq.quanli.shops[0].projected_stored_lt,
+    `6-slot Aquarium (+6% Seafood Shop) must increase projected_stored_lt (${meSixAq.quanli.shops[0].projected_stored_lt} > ${meEmptyAq.quanli.shops[0].projected_stored_lt})`,
+  );
+
+  // 16b. CSS Class Selector Parity & Mobile Banner Media Query
+  const css = fs.readFileSync(path.join(WIKI_DIR, 'styles.css'), 'utf8');
+  for (const requiredClass of [
+    '.fishing-hero-overlay',
+    '.fishing-kpi-box',
+    '.fishing-gear-icon',
+    '.ql-synergy-callout',
+    '.ql-synergy-callout img',
+    '.aquarium-slot.is-filled',
+  ]) {
+    assert.ok(css.includes(requiredClass), `Missing CSS rule for ${requiredClass} in styles.css`);
+  }
+  assert.match(css, /@media\s*\(max-width:\s*600px\)\s*\{[\s\S]*?\.season-banner-img,\s*\.fishing-hero-img\s*\{\s*aspect-ratio:\s*16\s*\/\s*9;\s*min-height:\s*180px;/);
+
+  const commandsJson = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'commands.json'), 'utf8'));
+  const caucaCmd = commandsJson.commands.find((c) => c.id === 'cauca');
+  assert.ok(caucaCmd, 'Missing /cauca in commands.json');
+  assert.equal(caucaCmd.modals_storage.modal_inputs.length, 3, '/cauca must document all 3 BotGhost modals in commands.json');
+
+  // 16c. VM test: /me/ Fishing Tab renders 1 filled slot (slot #4) and 5 empty slots ("Đang trống", NO false "is-filled", NO fake buff text) + /cauca/ Sea Boss & Logout re-render!
+  const fishingJson = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'fishing.json'), 'utf8'));
+  const appCode = fs.readFileSync(path.join(WIKI_DIR, 'app.js'), 'utf8')
+    .replace(/\bboot\(\);\s*bootPortalExtras\(\)\.catch\([\s\S]*?\);\s*$/, '');
+
+  const domMap = new Map();
+  const mkEl = (id = '') => {
+    const listeners = {};
+    return {
+      id,
+      innerHTML: '',
+      textContent: '',
+      value: '',
+      dataset: { portalPage: 'me' },
+      style: {},
+      options: [],
+      selectedOptions: [{ dataset: { hn: '0' }, textContent: '' }],
+      classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+      setAttribute() {},
+      addEventListener(ev, fn) { listeners[ev] = fn; },
+      trigger(ev) { return listeners[ev]?.(); },
+      querySelectorAll: () => [],
+      querySelector: () => null,
+    };
+  };
+  for (const id of [
+    'me-auth-notice', 'me-root', 'me-tab-panel', 'wiki-auth-slot', 'codex-index-bar', 'toast',
+    'cauca-hero', 'cauca-grounds', 'cauca-tools', 'cauca-rods', 'cauca-baits',
+    'fish-q', 'fish-ground', 'fish-rar', 'fish-tension', 'fish-summary', 'fish-grid',
+    'cauca-bosses', 'cauca-aquarium', 'cauca-dishes',
+  ]) {
+    domMap.set(id, mkEl(id));
+  }
+  const logoutBtn = mkEl('wiki-logout-btn');
+  domMap.set('wiki-logout-btn', logoutBtn);
+
+  const vmCtx = {
+    window: { matchMedia: () => ({ matches: true }), addEventListener() {}, requestIdleCallback: (f) => f() },
+    document: {
+      body: { dataset: { portalPage: 'me' }, style: {} },
+      getElementById: (id) => domMap.get(id) || null,
+      querySelector: () => ({ content: 'v22w4' }),
+      querySelectorAll: () => [],
+      addEventListener() {},
+    },
+    location: { pathname: '/me/', search: '', hash: '', href: 'https://wiki.thodong.com/me/' },
+    history: { replaceState() {} },
+    localStorage: { getItem: () => '0', setItem() {} },
+    navigator: {},
+    fetch: async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) }),
+    Image: class {},
+    requestAnimationFrame: (f) => f(),
+    setTimeout: () => 0,
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
+    performance: { now: () => 100 },
+    URLSearchParams, Date, Math, Number, String, Boolean, Array, Object, Map, Set, RegExp, JSON, Promise, Error, encodeURIComponent, decodeURIComponent,
+  };
+  vmCtx.globalThis = vmCtx;
+  vm.runInNewContext(`${appCode}\nthis.__w4 = { STATE, renderMePage, renderCaucaPage, renderAuthSlot, FRIENDLY_CONSUMABLE_NAMES };`, vmCtx);
+
+  for (const key of [
+    'dish_tien_ngu_supply_box', 'dish_linh_ngu_sashimi', 'dish_hoang_kim_ca_nuong',
+    'dish_tuyet_lien_hai_sam', 'item_ngu_linh_chau', 'bait_ngu_sac', 'bait_dan_huong', 'bait_huyet_long',
+  ]) {
+    assert.ok(vmCtx.__w4.FRIENDLY_CONSUMABLE_NAMES[key], `Missing ${key} in FRIENDLY_CONSUMABLE_NAMES`);
+  }
+
+  vmCtx.__w4.STATE.fishing = {
+    ...fishingJson,
+    fish: fishingJson.fish.map((f) => ({ ...f, _blob: `${f.fish_id} ${f.name}`.toLowerCase() })),
+  };
+  vmCtx.__w4.STATE.auth = { ok: true, configured: true, authenticated: true, user: { id: uid, global_name: 'WikiTester' } };
+  vmCtx.__w4.STATE.me = meOneAq;
+  vmCtx.__w4.STATE.meTab = 'fishing';
+  vmCtx.__w4.renderMePage();
+
+  const fishingTabHtml = domMap.get('me-root').innerHTML;
+  const filledMatches = [...fishingTabHtml.matchAll(/class="aquarium-slot is-filled"/g)];
+  const emptyMatches = [...fishingTabHtml.matchAll(/Đang trống/g)];
+  assert.equal(filledMatches.length, 1, 'Exactly 1 occupied slot must have .is-filled');
+  assert.equal(emptyMatches.length, 5, 'All 5 empty slots must render "Đang trống"');
+  assert.match(fishingTabHtml, /<div style="min-width:0">/);
+  assert.match(fishingTabHtml, /<img src="https:\/\/cdn\.thodong\.com\//);
+
+  // Switch portalPage to 'cauca': verify +15–25% kg, zero fake LT on Sea Boss cards, and logout re-renders /cauca/ clearing owned fish badges!
+  vmCtx.document.body.dataset.portalPage = 'cauca';
+  vmCtx.location.pathname = '/cauca/';
+  vmCtx.__w4.STATE.me = {
+    ...meOneAq,
+    codex: {
+      owned: { fish: { fish_p1_nguyet_ly: { owned: true, catch_count: 3 } } },
+      index_stats: { overall: { owned: 1, total: 40, pct: 2.5 } },
+    },
+  };
+  vmCtx.__w4.renderCaucaPage();
+  assert.match(domMap.get('cauca-hero').innerHTML, /class="fishing-hero-overlay"/);
+  assert.match(domMap.get('cauca-hero').innerHTML, /class="fishing-kpi-box"/);
+  assert.match(domMap.get('cauca-hero').innerHTML, /\+15–25% kg khi khắc chuẩn/);
+  assert.match(domMap.get('cauca-tools').innerHTML, /class="fishing-gear-icon"/);
+  assert.equal(/LT \(trong trần/i.test(domMap.get('cauca-bosses').innerHTML), false, 'Sea Boss cards must NOT show fake +lt_bonus LT');
+  assert.equal(/undefined|NaN/.test(domMap.get('cauca-bosses').innerHTML), false, 'Sea Boss cards must NOT render undefined or NaN');
+  assert.match(domMap.get('fish-grid').innerHTML, /\[Đã Câu\]/, 'Authenticated /cauca/ must show [Đã Câu] badge before logout');
+
+  vmCtx.__w4.renderAuthSlot();
+  await logoutBtn.trigger('click');
+  assert.equal(/\[Đã Câu\]/.test(domMap.get('fish-grid').innerHTML), false, 'Logging out on /cauca/ must re-render fish grid and clear [Đã Câu] badges');
 });

@@ -574,6 +574,36 @@ export const SPECIAL_CONSUMABLES = [
     file: 'assets/items/item_ngu_linh_chau.webp',
     description: 'Chế biến tại Tiên Trù (/cauca): Dùng qua /use kích hoạt xúc tác +15% tỉ lệ Đan Vân / Thượng Phẩm cho mẻ thu đan /luyendan tiếp theo.',
   },
+  {
+    item_id: 'bait_ngu_sac',
+    name: 'Mồi Linh Quả Ngũ Sắc',
+    category: 'consumable',
+    price: 0,
+    max_stack: 999,
+    icon: em('bait_ngu_sac'),
+    file: 'assets/fishing/bait_ngu_sac.webp',
+    description: 'Đổi tại Ngư Cụ Các (/cauca) từ 8 Linh Quả (/farm) hoặc 15 Ngư Phù: +25% tỉ lệ cá Tiên/Thần Thoại & +12% cân nặng.',
+  },
+  {
+    item_id: 'bait_dan_huong',
+    name: 'Mồi Đan Hương Tinh Hoa',
+    category: 'consumable',
+    price: 0,
+    max_stack: 999,
+    icon: em('bait_dan_huong'),
+    file: 'assets/fishing/bait_dan_huong.webp',
+    description: 'Đổi tại Ngư Cụ Các (/cauca) từ 20 Ngư Phù: +18% tỉ lệ cá hiếm, +15% cân nặng & thu hút cá hiếm mang Nội Đan chế Ngư Linh Châu.',
+  },
+  {
+    item_id: 'bait_huyet_long',
+    name: 'Mồi Huyết Long Nhử Quái',
+    category: 'consumable',
+    price: 0,
+    max_stack: 999,
+    icon: em('bait_huyet_long'),
+    file: 'assets/fishing/bait_huyet_long.webp',
+    description: 'Đổi tại Ngư Cụ Các (/cauca, tối đa 2 viên/ngày) từ 45 Ngư Phù hoặc 25 Linh Quả: đẩy xác suất dụ Thủy Quái Hải Vương lên 25–35%!',
+  },
 ];
 
 export const SHOP_CONSUMABLE_BY_ID = Object.fromEntries(SHOP_CONSUMABLES.map((c) => [c.item_id, c]));

@@ -1808,6 +1808,18 @@ input:focus, select:focus {
   border: 1px solid rgba(56, 189, 248, 0.36);
   font-size: 13px;
   color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.ql-synergy-callout img {
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
+  object-fit: contain;
+  background: rgba(7, 4, 15, 0.88);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  flex-shrink: 0;
 }
 
 /* Ver 2.2 /cauca/ Tien Ho Thuy Dieu & /me Fishing Tab */
@@ -1827,7 +1839,8 @@ input:focus, select:focus {
   object-fit: cover;
   display: block;
 }
-.fishing-hero-overlay {
+.fishing-hero-overlay,
+.fishing-hero-body {
   padding: 16px 20px;
   background: linear-gradient(180deg, rgba(10, 15, 32, 0.88), rgba(13, 8, 26, 0.98));
   display: flex;
@@ -1839,18 +1852,21 @@ input:focus, select:focus {
   grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
   gap: 10px;
 }
-.fishing-kpi-box {
+.fishing-kpi-box,
+.fishing-kpi {
   background: rgba(8, 12, 26, 0.78);
   border: 1px solid rgba(56, 189, 248, 0.25);
   border-radius: 11px;
   padding: 9px 12px;
 }
-.fishing-kpi-box span {
+.fishing-kpi-box span,
+.fishing-kpi span {
   display: block;
   font-size: 11.5px;
   color: var(--text-muted);
 }
-.fishing-kpi-box strong {
+.fishing-kpi-box strong,
+.fishing-kpi strong {
   font-family: var(--font-mono);
   font-size: 14px;
   color: var(--accent-gold);
@@ -1860,7 +1876,8 @@ input:focus, select:focus {
   gap: 12px;
   align-items: flex-start;
 }
-.fishing-gear-icon {
+.fishing-gear-icon,
+.fishing-gear-thumb {
   width: 58px;
   height: 58px;
   border-radius: 12px;
@@ -1883,6 +1900,10 @@ input:focus, select:focus {
   align-items: center;
   gap: 10px;
   min-width: 0;
+}
+.aquarium-slot.is-filled {
+  background: rgba(14, 24, 48, 0.88);
+  border-color: rgba(245, 196, 81, 0.45);
 }
 .aquarium-slot img {
   width: 44px;
@@ -2057,6 +2078,7 @@ input:focus, select:focus {
 
 @media (max-width: 600px) {
   .ql-live-countdown-box { text-align: left; width: 100%; }
+  .season-banner-img, .fishing-hero-img { aspect-ratio: 16 / 9; min-height: 180px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

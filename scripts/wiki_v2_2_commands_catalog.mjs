@@ -1124,7 +1124,7 @@ export function buildCommandsCatalog() {
         { label: 'Nghỉ Phép Quán', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Đóng băng 100% hao mòn độ bền 25%/ngày khi bận việc.' },
         { label: 'Sổ Khách Quý', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Xem tiến độ 31 Khách Quý + Danh hiệu (+2%..+10% Rep) + 3 Viền Thương Hội.' },
         { label: 'Web Wiki /quanli', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở trang https://wiki.thodong.com/quanli/ xem mùa live, khẩu vị 231 Pet và tính ROI.' },
-        { label: 'Row 3: Đứng Bếp / Tiếp Đón Khách Quý / Quảng Bá Lễ Hội', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Ca Trực Vàng Chủ Quán (6 ca/ngày, CD 30 phút): chọn đáp án nhận 150-600 LT, +20đ Thiện Cảm Nhân Viên và buff +30% LT/h hoặc +35% Khách & +10% VIP trong 3 giờ.' },
+        { label: 'Row 3: Đứng Bếp / Tiếp Đón Khách Quý / Quảng Bá Lễ Hội', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Ca Trực Vàng Chủ Quán (6 ca/ngày, CD 30 phút): Đứng Bếp 150-450 LT (kèm 1 Cá Tươi nhân 1.5x thưởng nóng) + +30% LT/h 3h (max 6h); Tiếp Đón Khách Quý 200-600 LT + +20đ Thiện Cảm Pet Nhân Viên + 2x Sổ Khách Quý 3h (max 6h); Quảng Bá Lễ Hội +35% Lượng Khách & +10% VIP 3h (max 6h, ca đầu miễn phí, ca 2+ tốn 15 Linh Quả).' },
       ],
       modals_storage: {
         modal_inputs: [
@@ -1564,7 +1564,11 @@ export function buildCommandsCatalog() {
         { label: 'Web Ngư Phổ /cauca', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở trang https://wiki.thodong.com/cauca/ xem trọn bộ 40 loài cá, 6 Hải Vương, 5 món Tiên Trù và tiến độ sưu tầm.' },
       ],
       modals_storage: {
-        modal_inputs: [],
+        modal_inputs: [
+          { field: 'Quản Lý Bể Thủy Cung (6 Ô)', format: 'place | remove | clear_all + fish_id + slot (1-6)', desc: 'Thả cá trưng bày (place), gỡ cá theo ô/mã (remove) hoặc thu toàn bộ 6 ô (clear_all).' },
+          { field: 'Đút Cá Cho Linh Thú Chính', format: 'Mã loài cá (vd: fish_p1_nguyet_ly)', desc: 'Nhập mã loài cá trong giỏ để thưởng cho Linh Thú Chính (+10 đến +35 điểm Thiện Cảm hợp khẩu vị).' },
+          { field: 'Bán Cá Lẻ Tại Chợ Tiên Hồ', format: 'Mã loài cá + Số lượng >= 1', desc: 'Nhập mã loài cá cần bán lẻ và số lượng (mặc định 1) tại Chợ Tiên Hồ (trần cứng 1.200 LT/ngày).' },
+        ],
         db_tables: ['public.user_fishing_profiles', 'public.user_fish_dex', 'public.server_fish_records', 'public.users', 'public.user_inventory', 'public.user_frames'],
         ram_cache: 'withGlobalUserLock(userId) + server-side cast_nonce TTL 60s chống replay/reload',
       },

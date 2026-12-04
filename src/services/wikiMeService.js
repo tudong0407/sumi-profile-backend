@@ -456,6 +456,7 @@ function buildQuanliSection({
   pets,
   activePet,
   poolMap = new Map(),
+  aquariumBuffs = null,
 }) {
   const nowMs = now.getTime();
   const profile = qlProfile || {};
@@ -510,6 +511,8 @@ function buildQuanliSection({
             guestbookSummary,
             shopCfg,
             poolMap,
+            profile,
+            aquariumBuffs,
           });
 
       const capHours = Number(sim.metrics.capHours.toFixed(2));
@@ -577,7 +580,12 @@ function buildQuanliSection({
     : 0;
   const boostUntilMs = profile.active_boost_until ? new Date(profile.active_boost_until).getTime() : NaN;
   const promoUntilMs = profile.active_promo_until ? new Date(profile.active_promo_until).getTime() : NaN;
+  const gb2xUntilMs = profile.active_guestbook_2x_until ? new Date(profile.active_guestbook_2x_until).getTime() : NaN;
   const seaSupplyMs = profile.sea_supply_until ? new Date(profile.sea_supply_until).getTime() : NaN;
+  const boostLtActive = Boolean(Number.isFinite(boostUntilMs) && boostUntilMs > nowMs);
+  const promoActive = Boolean(Number.isFinite(promoUntilMs) && promoUntilMs > nowMs);
+  const guestbook2xActive = Boolean(Number.isFinite(gb2xUntilMs) && gb2xUntilMs > nowMs);
+  const seaSupplyActive = Boolean(Number.isFinite(seaSupplyMs) && seaSupplyMs > nowMs);
 
   return {
     shops,
@@ -598,12 +606,16 @@ function buildQuanliSection({
       cooldown_remaining_ms: profile.last_shift_at
         ? Math.max(0, 30 * 60 * 1000 - (nowMs - new Date(profile.last_shift_at).getTime()))
         : 0,
-      boost_active: Boolean((Number.isFinite(boostUntilMs) && boostUntilMs > nowMs) || (Number.isFinite(promoUntilMs) && promoUntilMs > nowMs)),
-      boost_lt_pct: Number.isFinite(boostUntilMs) && boostUntilMs > nowMs ? Number(profile.active_boost_lt_pct || 0) : 0,
-      boost_visitors_pct: Number.isFinite(promoUntilMs) && promoUntilMs > nowMs ? Number(profile.active_boost_visitors_pct || 0) : 0,
-      boost_vip_pct: Number.isFinite(promoUntilMs) && promoUntilMs > nowMs ? Number(profile.active_boost_vip_pct || 0) : 0,
-      sea_supply_active: Boolean(Number.isFinite(seaSupplyMs) && seaSupplyMs > nowMs),
-      seafood_supply_active: Boolean(Number.isFinite(seaSupplyMs) && seaSupplyMs > nowMs),
+      boost_active: Boolean(boostLtActive || promoActive || guestbook2xActive),
+      active_boost_until: profile.active_boost_until || null,
+      active_promo_until: profile.active_promo_until || null,
+      boost_lt_pct: boostLtActive ? Number(profile.active_boost_lt_pct || 30) : 0,
+      boost_visitors_pct: promoActive ? Number(profile.active_boost_visitors_pct || 35) : 0,
+      boost_vip_pct: promoActive ? Number(profile.active_boost_vip_pct || 10) : 0,
+      guestbook_2x_active: guestbook2xActive,
+      active_guestbook_2x_until: profile.active_guestbook_2x_until || null,
+      sea_supply_active: seaSupplyActive,
+      seafood_supply_active: seaSupplyActive,
       sea_supply_until: profile.sea_supply_until || null,
     },
     live_meta: getQuanliLiveMeta(now),
@@ -622,6 +634,143 @@ function parseJsonSafe(val, fallback) {
   return val;
 }
 
+function normalizeWikiActiveTraps(rawTraps, nowMs, fallbackGroundId = 'ground_1') {
+  const parsed = parseJsonSafe(rawTraps, []);
+  if (!Array.isArray(parsed)) return [];
+  return parsed
+    .filter((tr) => tr && typeof tr === 'object')
+    .slice(0, FISHING_DAILY_TRAPS)
+    .map((tr, idx) => {
+      const startMs = tr.started_at_ms !== undefined && tr.started_at_ms !== null
+        ? Number(tr.started_at_ms)
+        : (tr.started_at ? new Date(tr.started_at).getTime() : NaN);
+      const readyMs = tr.ready_at_ms !== undefined && tr.ready_at_ms !== null
+        ? Number(tr.ready_at_ms)
+        : (tr.ready_at
+          ? new Date(tr.ready_at).getTime()
+          : (Number.isFinite(startMs) ? startMs + FISHING_TRAP_DURATION_MS : NaN));
+      const effGroundId = FISHING_GROUND_BY_ID[tr.ground_id]
+        ? tr.ground_id
+        : (FISHING_GROUND_BY_ID[fallbackGroundId] ? fallbackGroundId : 'ground_1');
+      const grMeta = FISHING_GROUND_BY_ID[effGroundId];
+      const slotNum = Number(tr.trap_index ?? tr.slot ?? idx + 1);
+      const ready = Number.isFinite(readyMs) && nowMs >= readyMs;
+      const remainingMs = Number.isFinite(readyMs) ? Math.max(0, readyMs - nowMs) : 0;
+      return {
+        trap_id: String(tr.trap_id || `trap_${slotNum}_${Number.isFinite(startMs) ? startMs : nowMs}`),
+        slot: slotNum,
+        trap_index: slotNum,
+        ground_id: effGroundId,
+        ground_name: grMeta?.name || effGroundId || 'Nguyệt Ảnh Linh Trì',
+        season_id: String(tr.season_id || 'spring'),
+        started_at: Number.isFinite(startMs) ? new Date(startMs).toISOString() : null,
+        ready_at: Number.isFinite(readyMs) ? new Date(readyMs).toISOString() : null,
+        started_at_ms: Number.isFinite(startMs) ? startMs : null,
+        ready_at_ms: Number.isFinite(readyMs) ? readyMs : null,
+        ready,
+        remaining_ms: remainingMs,
+      };
+    });
+}
+
+function normalizeWikiAquariumSlots(rawAquarium) {
+  const parsed = parseJsonSafe(rawAquarium, []);
+  const slots = new Array(AQUARIUM_MAX_SLOTS).fill(null);
+  const seenSpecies = new Set();
+
+  if (Array.isArray(parsed)) {
+    for (let i = 0; i < parsed.length && seenSpecies.size < AQUARIUM_MAX_SLOTS; i += 1) {
+      const raw = parsed[i];
+      if (!raw) continue;
+      const fid = typeof raw === 'string'
+        ? raw.trim()
+        : String(raw.fish_id || raw.id || '').trim();
+      if (!fid || !FISH_BY_ID[fid] || seenSpecies.has(fid)) continue;
+      const explicitSlot = typeof raw === 'object' && raw !== null && raw.slot_index !== undefined
+        ? Math.max(1, Math.min(AQUARIUM_MAX_SLOTS, Math.floor(Number(raw.slot_index) || (i + 1)))) - 1
+        : Math.min(AQUARIUM_MAX_SLOTS - 1, Math.max(0, i));
+      const targetIdx = slots[explicitSlot] === null ? explicitSlot : slots.findIndex((s) => s === null);
+      if (targetIdx === -1) break;
+      seenSpecies.add(fid);
+      const meta = FISH_BY_ID[fid];
+      slots[targetIdx] = {
+        slot_index: targetIdx + 1,
+        occupied: true,
+        fish_id: fid,
+        fish_name: meta.name,
+        rarity_key: meta.rarity_key || null,
+        rarity: meta.rarity || null,
+        weight_kg: typeof raw === 'object' && raw !== null ? Number(Number(raw.weight_kg || 0).toFixed(2)) : 0,
+        is_golden: Boolean(typeof raw === 'object' && raw !== null && raw.is_golden),
+      };
+    }
+  }
+
+  return slots.map((entry, idx) => entry || {
+    slot_index: idx + 1,
+    occupied: false,
+    fish_id: null,
+    fish_name: null,
+    rarity_key: null,
+    rarity: null,
+    weight_kg: 0,
+    is_golden: false,
+  });
+}
+
+function normalizeWikiFishBag(rawBag) {
+  const parsed = parseJsonSafe(rawBag, {});
+  const bag = {};
+  if (Array.isArray(parsed)) {
+    for (const item of parsed) {
+      if (!item) continue;
+      const fid = typeof item === 'string' ? item.trim() : String(item.fish_id || item.id || '').trim();
+      if (!fid || !FISH_BY_ID[fid]) continue;
+      const addQty = Math.max(1, Math.floor(Number(item.qty ?? item.count ?? 1)));
+      const addGolden = item.is_golden ? addQty : Math.max(0, Math.floor(Number(item.golden_qty || 0)));
+      const w = Math.max(0, Number(item.weight_kg ?? item.best_weight_kg ?? item.max_weight_kg ?? 0));
+      if (!bag[fid]) bag[fid] = { qty: 0, golden_qty: 0, best_weight_kg: 0 };
+      bag[fid].qty += addQty;
+      bag[fid].golden_qty = Math.min(bag[fid].qty, bag[fid].golden_qty + addGolden);
+      bag[fid].best_weight_kg = Number(Math.max(bag[fid].best_weight_kg, w).toFixed(2));
+    }
+  } else if (parsed && typeof parsed === 'object') {
+    for (const [fid, val] of Object.entries(parsed)) {
+      if (!FISH_BY_ID[fid]) continue;
+      if (typeof val === 'number') {
+        const q = Math.max(0, Math.floor(val));
+        if (q > 0) {
+          bag[fid] = { qty: q, golden_qty: 0, best_weight_kg: 0 };
+        }
+      } else if (val && typeof val === 'object') {
+        const q = Math.max(0, Math.floor(Number(val.qty ?? val.count ?? 0)));
+        if (q > 0) {
+          const gq = Math.min(q, Math.max(0, Math.floor(Number(val.golden_qty || 0))));
+          const bw = Math.max(0, Number(val.best_weight_kg ?? val.max_weight_kg ?? val.weight_kg ?? 0));
+          bag[fid] = {
+            qty: q,
+            golden_qty: gq,
+            best_weight_kg: Number(bw.toFixed(2)),
+          };
+        }
+      }
+    }
+  }
+
+  return Object.entries(bag).map(([fid, entry]) => {
+    const meta = FISH_BY_ID[fid];
+    return {
+      fish_id: fid,
+      fish_name: meta?.name || fid,
+      qty: entry.qty,
+      golden_qty: entry.golden_qty,
+      best_weight_kg: entry.best_weight_kg,
+      rarity_key: meta?.rarity_key || null,
+      rarity: meta?.rarity || '',
+    };
+  });
+}
+
 function buildFishingSection({ fishingProfile, fishDexRows = [], now }) {
   const nowMs = now.getTime();
   const todayKey = getQuanliVnDateKey(now);
@@ -629,9 +778,9 @@ function buildFishingSection({ fishingProfile, fishDexRows = [], now }) {
 
   const rodTier = Math.max(1, Math.min(6, Math.floor(Number(fp.rod_tier || 1))));
   const rodMeta = FISHING_ROD_BY_TIER[rodTier] || FISHING_ROD_BY_TIER[1];
-  const groundId = String(fp.selected_ground_id || 'ground_1');
+  const groundId = FISHING_GROUND_BY_ID[fp.selected_ground_id] ? String(fp.selected_ground_id) : 'ground_1';
   const groundMeta = FISHING_GROUND_BY_ID[groundId] || FISHING_GROUND_BY_ID.ground_1;
-  const baitId = String(fp.selected_bait_id || 'bait_linh_thao');
+  const baitId = FISHING_BAIT_BY_ID[fp.selected_bait_id] ? String(fp.selected_bait_id) : 'bait_linh_thao';
   const baitMeta = FISHING_BAIT_BY_ID[baitId] || FISHING_BAIT_BY_ID.bait_linh_thao;
 
   const castsUsed = fp.casts_date
@@ -647,26 +796,7 @@ function buildFishingSection({ fishingProfile, fishDexRows = [], now }) {
       : Math.max(0, Number(fp.market_lt_today || 0)),
   );
 
-  const rawTraps = parseJsonSafe(fp.active_traps_json, []);
-  const activeTraps = (Array.isArray(rawTraps) ? rawTraps : []).map((tr, idx) => {
-    const startMs = tr?.started_at ? new Date(tr.started_at).getTime() : NaN;
-    const readyMs = tr?.ready_at
-      ? new Date(tr.ready_at).getTime()
-      : (Number.isFinite(startMs) ? startMs + FISHING_TRAP_DURATION_MS : NaN);
-    const ready = Number.isFinite(readyMs) && nowMs >= readyMs;
-    const remainingMs = Number.isFinite(readyMs) ? Math.max(0, readyMs - nowMs) : 0;
-    const grMeta = FISHING_GROUND_BY_ID[tr?.ground_id] || groundMeta;
-    const slotNum = Number(tr?.trap_index ?? tr?.slot ?? idx + 1);
-    return {
-      slot: slotNum,
-      trap_index: slotNum,
-      ground_id: tr?.ground_id || groundId,
-      ground_name: grMeta?.name || tr?.ground_id || 'Tiên Hồ',
-      ready_at: Number.isFinite(readyMs) ? new Date(readyMs).toISOString() : null,
-      ready,
-      remaining_ms: remainingMs,
-    };
-  });
+  const activeTraps = normalizeWikiActiveTraps(fp.active_traps_json, nowMs, groundId);
 
   const dexOwnedMap = {};
   for (const row of fishDexRows || []) {
@@ -684,43 +814,9 @@ function buildFishingSection({ fishingProfile, fishDexRows = [], now }) {
   const dexOwnedCount = Object.keys(dexOwnedMap).length;
   const dexTotal = FISH_CATALOG.length;
 
-  const rawAquarium = parseJsonSafe(fp.aquarium_slots_json ?? fp.aquarium_slots ?? fp.aquarium, []);
-  const aqList = Array.isArray(rawAquarium) ? rawAquarium : [];
-  const aqBuffs = computeAquariumBuffs(aqList);
-  const slots = [];
-  for (let i = 0; i < AQUARIUM_MAX_SLOTS; i += 1) {
-    const entry = aqList[i] || null;
-    const fid = typeof entry === 'string'
-      ? entry.trim()
-      : String(entry?.fish_id || entry?.id || '').trim();
-    const meta = fid ? (FISH_BY_ID[fid] || null) : null;
-    slots.push({
-      slot_index: i + 1,
-      occupied: Boolean(fid),
-      fish_id: fid || null,
-      fish_name: meta?.name || entry?.fish_name || (fid || null),
-      rarity_key: meta?.rarity_key || null,
-      rarity: meta?.rarity || null,
-      is_golden: Boolean(typeof entry === 'object' && entry?.is_golden),
-    });
-  }
-
-  const rawBag = parseJsonSafe(fp.fish_bag_json, {});
-  const fishBagSummary = [];
-  if (rawBag && typeof rawBag === 'object' && !Array.isArray(rawBag)) {
-    for (const [fid, val] of Object.entries(rawBag)) {
-      const qty = typeof val === 'number' ? val : Number(val?.qty ?? val?.count ?? 0);
-      if (qty > 0) {
-        const meta = FISH_BY_ID[fid];
-        fishBagSummary.push({
-          fish_id: fid,
-          fish_name: meta?.name || fid,
-          qty: Math.floor(qty),
-          rarity: meta?.rarity || '',
-        });
-      }
-    }
-  }
+  const slots = normalizeWikiAquariumSlots(fp.aquarium_slots_json ?? fp.aquarium_slots ?? fp.aquarium);
+  const aqBuffs = computeAquariumBuffs(slots.filter((s) => s.occupied).map((s) => s.fish_id));
+  const fishBagSummary = normalizeWikiFishBag(fp.fish_bag_json);
 
   return {
     rod_tier: rodTier,
@@ -1263,7 +1359,10 @@ function computeLivePowerScore({
   const equipBySlot = { weapon: null, gem: null, soul: null };
 
   for (const row of itemRows || []) {
-    if (row.equipped_to_pet && String(row.equipped_to_pet) === String(activePet.pet_type)) {
+    if (
+      row.equipped_to_pet
+      && (String(row.equipped_to_pet) === String(activePet.pet_id) || String(row.equipped_to_pet) === String(activePet.pet_type))
+    ) {
       const meta = EQUIPMENT_BY_ID[row.item_id] || {};
       const slotKey = String(meta.item_type || row.slot || '').toLowerCase();
       if (slotKey === 'weapon' || slotKey === 'gem' || slotKey === 'soul') {
@@ -1523,6 +1622,17 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
   const farm = buildFarmSection(farmRows, user, now);
   const alchemy = buildAlchemySection(alcProfile, furnaceRows, user, now);
   const explorer = buildExplorerSection(expeditionRows, now, petRows);
+  const fishing = buildFishingSection({
+    fishingProfile,
+    fishDexRows,
+    now,
+  });
+  const aquariumBuffs = {
+    activeSlots: Number(fishing.aquarium?.active_slots || 0),
+    expPct: Number(fishing.aquarium?.buffs?.exp_pct || 0),
+    luckPct: Number(fishing.aquarium?.buffs?.luck_pct || 0),
+    seafoodShopPct: Number(fishing.aquarium?.buffs?.seafood_shop_pct || 0),
+  };
   const quanli = buildQuanliSection({
     cleanId,
     now,
@@ -1532,11 +1642,7 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
     pets: petRows,
     activePet,
     poolMap,
-  });
-  const fishing = buildFishingSection({
-    fishingProfile,
-    fishDexRows,
-    now,
+    aquariumBuffs,
   });
   const alerts = buildAlerts({
     farm,

@@ -23,6 +23,7 @@ import {
   RARITY_TIERS,
   AVATAR_FRAME_BY_ID,
   PUBLIC_BASE_URL,
+  publicAssetUrl,
 } from '../data/catalog.js';
 import {
   V20_SHOPS,
@@ -71,7 +72,8 @@ import { sanitizeUserId, ensureUserInitialized, pickCleanDisplayValue } from './
 import { getRuntimeConfig } from './runtimeConfigService.js';
 import { trackQuestActivity } from './questService.js';
 import { recordClanWarScore } from './clanService.js';
-import { FISH_BY_ID, FISH_RARITY_META, computeAquariumBuffs } from '../data/v22FishingCatalog.js';
+import { computeBondTierState } from '../data/v18PetBondCatalog.js';
+import { AQUARIUM_MAX_SLOTS, FISH_BY_ID, FISH_RARITY_META, computeAquariumBuffs } from '../data/v22FishingCatalog.js';
 
 const VN_OFFSET_MS = 7 * 3600000;
 const HOUR_MS = 3600000;
@@ -884,18 +886,19 @@ async function loadUserAquariumBuffsSafe(userId) {
   return computeAquariumBuffs(fp?.aquarium_slots_json || []);
 }
 
-export function simulateShopWindowDeterministic(shop, context) {
+export function simulateShopWindowDeterministic(shop, context = {}) {
   const {
     userId,
     now,
     activePet,
     staffEntries = [],
     guestbookSummary,
-    shopCfg,
+    shopCfg: rawShopCfg,
     poolMap = new Map(),
     profile = null,
     aquariumBuffs = null,
   } = context;
+  const shopCfg = rawShopCfg || getShopCfgSafe();
   const shopMeta = V20_SHOP_BY_ID[shop.shop_type] || V20_SHOPS[0];
   const isHnActive = resolvePetBudgetTierKey(activePet || {}) === 'hon_nguyen';
   const metrics = computeShopEconomyMetrics(shop, { cfg: shopCfg, isHonNguyenActive: isHnActive });
@@ -1008,11 +1011,12 @@ export function simulateShopWindowDeterministic(shop, context) {
     const seedPrefix = `quanli:${userId}:${shop.shop_id}:${shop.shop_type}:${h}`;
 
     // Fractional accumulator for deterministic visitor count
+    const canGuaranteeVip = Boolean(supplyMeta?.guarantee_vip && effectiveElapsedMs >= HOUR_MS);
     const expectedVisitors = (metrics.visitorsPerDay / 24) * effMultHour * hourFrac;
     const wholeVisits = Math.floor(expectedVisitors);
     const remChance = expectedVisitors - wholeVisits;
     const rawVisitsThisHour = wholeVisits + (deterministicFloat(`${seedPrefix}:vfrac`) < remChance ? 1 : 0);
-    const visitsThisHour = ((supplyMeta?.guarantee_vip || seaSupplyFrac > 0) && h === endEpoch && newVipVisits.length === 0)
+    const visitsThisHour = (canGuaranteeVip && h === endEpoch && newVipVisits.length === 0)
       ? Math.max(1, rawVisitsThisHour)
       : rawVisitsThisHour;
 
@@ -1025,7 +1029,7 @@ export function simulateShopWindowDeterministic(shop, context) {
       totalDeltaVisits += 1;
       const vSeed = `${seedPrefix}:v${v}`;
       let bucket = rollVisitorBucket(normProbs, metrics.rankInfo, extraVipPctHour, vSeed, gb2xActive);
-      if (supplyMeta?.guarantee_vip && v === 0 && h === endEpoch && vipCount === 0 && bucket !== 'fuyumi_cameo') {
+      if (canGuaranteeVip && v === 0 && h === endEpoch && vipCount === 0 && bucket !== 'fuyumi_cameo') {
         bucket = 'kemo_vip';
       }
       const isFuyumi = bucket === 'fuyumi_cameo';
@@ -1380,6 +1384,14 @@ export async function claimShopRevenue(userId, shopOrSlot = null, options = {}) 
     const shops = await loadUserShops(uid);
     if (!shops.length) {
       return { success: false, status: 200, error: 'NO_SHOPS', message: 'Bạn chưa mở quán nào trong `/quanli`!' };
+    }
+    if (profile.vacation_mode) {
+      return {
+        success: false,
+        status: 200,
+        error: 'VACATION_MODE_ACTIVE',
+        message: 'Phố Thương Mại đang bật **Chế Độ Nghỉ Ngơi** — hãy tắt nghỉ phép trước khi chốt ca trực!',
+      };
     }
 
     const targets = shopOrSlot
@@ -2127,12 +2139,25 @@ async function atomicAddPetBondPoints(petId, delta, maxPts = 12000, userId = nul
     }
     return null;
   }
-  const { data } = await supabase.rpc('rpc_quanli_atomic_bond_add', {
-    p_pet_id: Number(petId),
-    p_delta: cleanDelta,
-    p_max_pts: maxPts,
-  });
-  return data;
+  if (typeof supabase.rpc === 'function') {
+    const { data, error } = await supabase.rpc('rpc_quanli_atomic_bond_add', {
+      p_pet_id: Number(petId),
+      p_delta: cleanDelta,
+      p_max_pts: maxPts,
+    });
+    if (!error && data !== null && data !== undefined) {
+      return Number(data);
+    }
+  }
+  const { data: pRow } = await supabase
+    .from('user_pets')
+    .select('pet_id, affection_points')
+    .eq('pet_id', Number(petId))
+    .maybeSingle();
+  if (!pRow) return null;
+  const nextPts = Math.min(maxPts, Math.max(0, Math.floor(Number(pRow.affection_points || 0))) + cleanDelta);
+  await supabase.from('user_pets').update({ affection_points: nextPts }).eq('pet_id', Number(petId));
+  return nextPts;
 }
 
 async function atomicAddPetExp(petId, expDelta, userId = null) {
@@ -3084,7 +3109,9 @@ export async function refundPetWalletBeforeDelete(userId, petOrId, options = {})
     if (pErr) throw pErr;
     const ltRes = await adjustUserLinhThachAtomic(uid, refund, { client: supabase });
     if (!ltRes?.ok) {
-      await supabase.from('user_pets').update({ wallet_lt: refund }).eq('pet_id', petId).eq('user_id', uid).catch(() => {});
+      try {
+        await supabase.from('user_pets').update({ wallet_lt: refund }).eq('pet_id', petId).eq('user_id', uid);
+      } catch {}
       throw new Error(ltRes?.error || 'REFUND_PET_WALLET_FAILED');
     }
     if (typeof petRow === 'object' && petRow) petRow.wallet_lt = 0;
@@ -3459,7 +3486,7 @@ export async function getQuanliHub(userId, options = {}) {
       auto_allowance_mode: activeState.autoAllowanceMode,
       budget: activeState.budget,
     } : null,
-    banner_url: `${PUBLIC_BASE_URL}/assets/${season.banner_file}`,
+    banner_url: publicAssetUrl(`assets/${season.banner_file}`),
     title: `${em('shop_milk_tea', em('su_sparkle'))} PHỐ THƯƠNG MẠI TIÊN GIỚI — /quanli`,
     description,
     message: description,
@@ -3550,14 +3577,15 @@ export async function maintainShop(userId, shopOrSlot = null, options = {}) {
           await adjustUserLinhThachAtomic(uid, totalCost, { client: supabase }).catch(() => {});
           for (let j = 0; j < idx; j += 1) {
             const prevShop = details[j].shop;
-            await supabase
-              .from('user_shops')
-              .update({
-                condition_pct: prevShop.condition_pct ?? 100,
-                last_maintained_at: prevShop.last_maintained_at || nowIso,
-              })
-              .eq('shop_id', prevShop.shop_id)
-              .catch(() => {});
+            try {
+              await supabase
+                .from('user_shops')
+                .update({
+                  condition_pct: prevShop.condition_pct ?? 100,
+                  last_maintained_at: prevShop.last_maintained_at || nowIso,
+                })
+                .eq('shop_id', prevShop.shop_id);
+            } catch {}
           }
           return {
             success: false,
@@ -3845,12 +3873,49 @@ function normalizeShiftTypeInput(raw) {
   return '';
 }
 
-function countBagTotalFish(fishBagJson) {
-  if (!fishBagJson || typeof fishBagJson !== 'object') return 0;
+function getQuanliAquariumReservedSet(aquariumSlotsRaw) {
+  let list = aquariumSlotsRaw;
+  if (typeof list === 'string') {
+    try {
+      list = JSON.parse(list);
+    } catch {
+      list = [];
+    }
+  }
+  const reserved = new Set();
+  if (!Array.isArray(list)) return reserved;
+  for (const entry of list) {
+    if (!entry) continue;
+    const fid = typeof entry === 'string'
+      ? entry.trim()
+      : String(entry.fish_id || entry.id || '').trim();
+    if (!fid || !FISH_BY_ID[fid] || reserved.has(fid)) continue;
+    reserved.add(fid);
+    if (reserved.size >= AQUARIUM_MAX_SLOTS) break;
+  }
+  return reserved;
+}
+
+function countBagTotalFish(fishBagJson, aquariumSlotsJson = null) {
+  let bagObj = fishBagJson;
+  if (typeof bagObj === 'string') {
+    try {
+      bagObj = JSON.parse(bagObj);
+    } catch {
+      bagObj = null;
+    }
+  }
+  if (!bagObj || typeof bagObj !== 'object') return 0;
+  const reservedSet = getQuanliAquariumReservedSet(aquariumSlotsJson);
   let total = 0;
-  for (const val of Object.values(fishBagJson)) {
-    const qty = typeof val === 'number' ? val : Number(val?.qty ?? val?.count ?? 0);
-    if (Number.isFinite(qty) && qty > 0) total += Math.floor(qty);
+  for (const [fid, val] of Object.entries(bagObj)) {
+    if (!FISH_BY_ID[fid]) continue;
+    const rawQty = typeof val === 'number' ? val : Number(val?.qty ?? val?.count ?? 0);
+    if (!Number.isFinite(rawQty) || rawQty <= 0) continue;
+    const qty = Math.floor(rawQty);
+    const reserved = reservedSet.has(fid) ? 1 : 0;
+    const availQty = Math.max(0, qty - reserved);
+    if (availQty > 0) total += availQty;
   }
   return total;
 }
@@ -3858,26 +3923,49 @@ function countBagTotalFish(fishBagJson) {
 async function consumeOneFreshFishForShift(userId, preferredFishId = null) {
   const uid = String(userId);
   const fp = await loadUserFishingProfileSafe(uid);
-  const bag = fp?.fish_bag_json && typeof fp.fish_bag_json === 'object' ? { ...fp.fish_bag_json } : {};
+  let parsedBag = fp?.fish_bag_json;
+  if (typeof parsedBag === 'string') {
+    try {
+      parsedBag = JSON.parse(parsedBag);
+    } catch {
+      parsedBag = {};
+    }
+  }
+  const bag = parsedBag && typeof parsedBag === 'object' ? structuredClone(parsedBag) : {};
+  const reservedSet = getQuanliAquariumReservedSet(fp?.aquarium_slots_json);
+
   const entries = Object.entries(bag)
     .map(([fid, rawVal]) => {
-      const qty = typeof rawVal === 'number' ? Math.floor(rawVal) : Math.floor(Number(rawVal?.qty ?? rawVal?.count ?? 0));
-      return { fid, rawVal, qty, meta: FISH_BY_ID[fid] || null };
+      const meta = FISH_BY_ID[fid] || null;
+      const qty = typeof rawVal === 'number'
+        ? Math.floor(rawVal)
+        : Math.floor(Number(rawVal?.qty ?? rawVal?.count ?? 0));
+      const goldenQty = typeof rawVal === 'object' && rawVal !== null
+        ? Math.max(0, Math.min(Math.max(0, qty), Math.floor(Number(rawVal.golden_qty || 0))))
+        : 0;
+      const reserved = reservedSet.has(fid) ? 1 : 0;
+      const availQty = Math.max(0, qty - reserved);
+      const normalQty = Math.max(0, qty - goldenQty);
+      return { fid, rawVal, qty, goldenQty, normalQty, availQty, meta };
     })
-    .filter((e) => e.qty > 0);
+    .filter((e) => Boolean(FISH_BY_ID[e.fid]) && e.availQty > 0);
 
   if (entries.length === 0) return { ok: false, error: 'NO_FRESH_FISH' };
 
   let picked = null;
   if (preferredFishId) {
-    picked = entries.find((e) => e.fid === String(preferredFishId).trim()) || null;
+    const cleanPref = String(preferredFishId).trim();
+    picked = entries.find((e) => e.fid === cleanPref) || null;
     if (!picked) return { ok: false, error: 'PREFERRED_FISH_NOT_FOUND' };
   } else {
     entries.sort((a, b) => {
+      const aHasNormal = a.normalQty > 0 ? 0 : 1;
+      const bHasNormal = b.normalQty > 0 ? 0 : 1;
+      if (aHasNormal !== bHasNormal) return aHasNormal - bHasNormal;
       const wA = FISH_RARITY_META[a.meta?.rarity_key]?.weight_order ?? 1;
       const wB = FISH_RARITY_META[b.meta?.rarity_key]?.weight_order ?? 1;
       if (wA !== wB) return wA - wB;
-      return b.qty - a.qty;
+      return b.availQty - a.availQty;
     });
     picked = entries[0];
   }
@@ -3891,7 +3979,7 @@ async function consumeOneFreshFishForShift(userId, preferredFishId = null) {
       ...(picked.rawVal.qty !== undefined ? { qty: nextQty } : {}),
       ...(picked.rawVal.count !== undefined ? { count: nextQty } : {}),
       ...(picked.rawVal.golden_qty !== undefined
-        ? { golden_qty: Math.max(0, Math.min(nextQty, Math.floor(Number(picked.rawVal.golden_qty || 0)))) }
+        ? { golden_qty: Math.max(0, Math.min(nextQty, picked.goldenQty)) }
         : {}),
     };
   } else {
@@ -3914,7 +4002,7 @@ async function consumeOneFreshFishForShift(userId, preferredFishId = null) {
     ok: true,
     fish_id: picked.fid,
     fish_name: picked.meta?.name || picked.fid,
-    remaining_total: countBagTotalFish(bag),
+    remaining_total: countBagTotalFish(bag, fp?.aquarium_slots_json),
   };
 }
 
@@ -3985,12 +4073,14 @@ async function executeFestivalPromoShiftUnlocked(uid, user, profile, pets, shops
   } else {
     if (essenceCost > 0) {
       const nextEss = Math.max(0, Number(user.farm_essence || 0) - essenceCost);
-      const { error: essErr } = await supabase
+      const { data: essData, error: essErr } = await supabase
         .from('users')
         .update({ farm_essence: nextEss, updated_at: nowIso })
         .eq('user_id', uid)
-        .gte('farm_essence', essenceCost);
-      if (essErr) {
+        .gte('farm_essence', essenceCost)
+        .select('user_id, farm_essence')
+        .maybeSingle();
+      if (essErr || !essData) {
         return {
           success: false,
           status: 200,
@@ -3999,16 +4089,17 @@ async function executeFestivalPromoShiftUnlocked(uid, user, profile, pets, shops
           message: `Không thể trừ **${essenceCost} Linh Quả** để Quảng Bá Lễ Hội lúc này.`,
         };
       }
-      user.farm_essence = nextEss;
+      user.farm_essence = Number(essData.farm_essence ?? nextEss);
     }
     const updRes = await updateProfileFields(uid, profilePatch);
     if (updRes?.error) {
       if (essenceCost > 0) {
-        await supabase
-          .from('users')
-          .update({ farm_essence: Number(user.farm_essence || 0) + essenceCost, updated_at: nowIso })
-          .eq('user_id', uid)
-          .catch(() => {});
+        try {
+          await supabase
+            .from('users')
+            .update({ farm_essence: Number(user.farm_essence || 0) + essenceCost, updated_at: nowIso })
+            .eq('user_id', uid);
+        } catch {}
       }
       return {
         success: false,
@@ -4044,7 +4135,7 @@ async function executeFestivalPromoShiftUnlocked(uid, user, profile, pets, shops
     active_promo_until: nextPromoIso,
     active_boost_visitors_pct: 35,
     active_boost_vip_pct: 10,
-    thumbnail_url: `${PUBLIC_BASE_URL}/assets/cdn_webp/ql_shift_festival_drum.webp`,
+    thumbnail_url: publicAssetUrl('assets/cdn_webp/ql_shift_festival_drum.webp'),
     title: `${em('ql_shift_festival_drum', em('su_sparkle'))} CA TRỰC CHỦ QUÁN — QUẢNG BÁ LỄ HỘI PHỐ`,
     description: msg,
     message: msg,
@@ -4151,7 +4242,15 @@ export async function startQuanliActiveShift(userId, shiftType = 'chef', opts = 
           [normType]: activeScenario,
         },
       };
-      await updateProfileFields(uid, { active_shift_nonce_json: nextNonceObj });
+      const updRes = await updateProfileFields(uid, { active_shift_nonce_json: nextNonceObj });
+      if (updRes?.error) {
+        return {
+          success: false,
+          status: 500,
+          error: 'SHIFT_START_SAVE_FAILED',
+          message: 'Không thể khởi tạo phiên Ca Trực Chủ Quán lúc này.',
+        };
+      }
       profile.active_shift_nonce_json = nextNonceObj;
     } else if (existingPending.shift_type !== normType) {
       const switchedObj = {
@@ -4160,12 +4259,22 @@ export async function startQuanliActiveShift(userId, shiftType = 'chef', opts = 
         created_at: existingPending.created_at || now.toISOString(),
         scenarios: cachedByType,
       };
-      await updateProfileFields(uid, { active_shift_nonce_json: switchedObj });
+      const updRes = await updateProfileFields(uid, { active_shift_nonce_json: switchedObj });
+      if (updRes?.error) {
+        return {
+          success: false,
+          status: 500,
+          error: 'SHIFT_START_SAVE_FAILED',
+          message: 'Không thể chuyển phiên Ca Trực Chủ Quán lúc này.',
+        };
+      }
       profile.active_shift_nonce_json = switchedObj;
     }
 
     const fp = normType === 'chef' ? await loadUserFishingProfileSafe(uid) : null;
-    const freshFishCount = normType === 'chef' ? countBagTotalFish(fp?.fish_bag_json) : 0;
+    const freshFishCount = normType === 'chef'
+      ? countBagTotalFish(fp?.fish_bag_json, fp?.aquarium_slots_json)
+      : 0;
     const iconKey = normType === 'chef' ? 'ql_shift_chef' : 'ql_shift_vip_tea';
     const labelVi = normType === 'chef' ? 'ĐỨNG BẾP / PHA CHẾ' : 'TIẾP ĐÓN KHÁCH QUÝ';
     const indent1 = '\u00A0\u00A0↳';
@@ -4197,7 +4306,7 @@ export async function startQuanliActiveShift(userId, shiftType = 'chef', opts = 
       can_use_fresh_fish: freshFishCount > 0,
       shifts_used: shiftsUsedToday,
       shifts_remaining: Math.max(0, QUANLI_DAILY_ACTIVE_SHIFTS - shiftsUsedToday),
-      thumbnail_url: `${PUBLIC_BASE_URL}/assets/cdn_webp/${iconKey}.webp`,
+      thumbnail_url: publicAssetUrl(`assets/cdn_webp/${iconKey}.webp`),
       title: `${em(iconKey, em('su_sparkle'))} CA TRỰC CHỦ QUÁN — ${labelVi}`,
       description: desc,
       message: desc,
@@ -4224,6 +4333,14 @@ export async function resolveQuanliActiveShift(userId, choiceIndex = 0, opts = {
     if (!user) return { success: false, status: 200, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ tu sĩ.' };
     if (!shops.length) {
       return { success: false, status: 200, error: 'NO_SHOPS', message: 'Bạn chưa mở quán nào trong `/quanli`!' };
+    }
+    if (profile.vacation_mode) {
+      return {
+        success: false,
+        status: 200,
+        error: 'VACATION_MODE_ACTIVE',
+        message: 'Phố Thương Mại đang bật **Chế Độ Nghỉ Ngơi** — hãy tắt nghỉ phép trước khi chốt ca trực!',
+      };
     }
 
     const shiftsUsedToday = profile.active_shifts_date === todayKey
@@ -4290,15 +4407,42 @@ export async function resolveQuanliActiveShift(userId, choiceIndex = 0, opts = {
 
     const shiftType = pending.shift_type === 'vip' ? 'vip' : 'chef';
     const wantFreshFish = shiftType === 'chef' && Boolean(opts.useFreshFish ?? opts.use_fresh_fish);
+    const preferredFishId = opts.fishId || opts.fish_id || null;
     if (wantFreshFish) {
       const fpCheck = await loadUserFishingProfileSafe(uid);
-      if (countBagTotalFish(fpCheck?.fish_bag_json) <= 0) {
+      if (countBagTotalFish(fpCheck?.fish_bag_json, fpCheck?.aquarium_slots_json) <= 0) {
         return {
           success: false,
           status: 200,
           error: 'NO_FRESH_FISH',
-          message: 'Giỏ cá `/cauca` hiện đang trống, không thể dùng tùy chọn Cá Tươi `1.5×`! Hãy câu cá trước hoặc chọn nấu thường.',
+          message: 'Giỏ cá `/cauca` hiện không còn cá dư ngoài Bể Thủy Cung, không thể dùng tùy chọn Cá Tươi `1.5×`! Hãy câu thêm cá trước hoặc chọn nấu thường.',
         };
+      }
+      if (preferredFishId) {
+        const cleanPref = String(preferredFishId).trim();
+        if (!FISH_BY_ID[cleanPref]) {
+          return {
+            success: false,
+            status: 200,
+            error: 'PREFERRED_FISH_NOT_FOUND',
+            message: `Loài cá \`${cleanPref}\` không hợp lệ để đưa vào Ca Trực Bếp Trưởng!`,
+          };
+        }
+        let parsedCheckBag = fpCheck?.fish_bag_json;
+        if (typeof parsedCheckBag === 'string') {
+          try { parsedCheckBag = JSON.parse(parsedCheckBag); } catch { parsedCheckBag = {}; }
+        }
+        const rawPref = parsedCheckBag?.[cleanPref];
+        const prefQty = typeof rawPref === 'number' ? Math.floor(rawPref) : Math.floor(Number(rawPref?.qty ?? rawPref?.count ?? 0));
+        const prefReserved = getQuanliAquariumReservedSet(fpCheck?.aquarium_slots_json).has(cleanPref) ? 1 : 0;
+        if (Math.max(0, prefQty - prefReserved) <= 0) {
+          return {
+            success: false,
+            status: 200,
+            error: 'PREFERRED_FISH_NOT_FOUND',
+            message: `Bạn không còn cá **${FISH_BY_ID[cleanPref].name}** khả dụng ngoài Bể Thủy Cung để dùng cho Ca Trực!`,
+          };
+        }
       }
     }
 
@@ -4316,9 +4460,16 @@ export async function resolveQuanliActiveShift(userId, choiceIndex = 0, opts = {
     const isCorrect = parsedIdx === Number(pending.correctIdx);
     const nextShiftsUsed = shiftsUsedToday + 1;
 
-    let rewardLt = 0;
-    let consumedFish = null;
-    let staffBondPets = [];
+    const prevProfileSnapshot = {
+      active_shifts_date: profile.active_shifts_date ?? null,
+      active_shifts_used: Number(profile.active_shifts_used || 0),
+      last_shift_at: profile.last_shift_at ?? null,
+      active_shift_nonce_json: profile.active_shift_nonce_json ?? null,
+      active_boost_until: profile.active_boost_until ?? null,
+      active_boost_lt_pct: Number(profile.active_boost_lt_pct || 0),
+      active_guestbook_2x_until: profile.active_guestbook_2x_until ?? null,
+    };
+
     const profilePatch = {
       active_shifts_date: todayKey,
       active_shifts_used: nextShiftsUsed,
@@ -4326,30 +4477,60 @@ export async function resolveQuanliActiveShift(userId, choiceIndex = 0, opts = {
       active_shift_nonce_json: null,
     };
 
-    if (wantFreshFish) {
-      const fishRes = await consumeOneFreshFishForShift(uid, opts.fishId || opts.fish_id || null);
-      if (fishRes.ok) {
-        consumedFish = fishRes;
-      }
-    }
-
     if (isCorrect) {
       if (shiftType === 'chef') {
-        const baseChefLt = Math.min(450, Math.max(150, Math.round(150 + 300 * rankFrac)));
-        rewardLt = consumedFish ? Math.round(baseChefLt * 1.5) : baseChefLt;
-
         const prevBoostMs = profile.active_boost_until ? new Date(profile.active_boost_until).getTime() : 0;
         const baseBoostMs = prevBoostMs > nowMs ? prevBoostMs : nowMs;
         const nextBoostMs = Math.min(nowMs + QUANLI_SHIFT_MAX_STACK_MS, baseBoostMs + QUANLI_SHIFT_BUFF_DURATION_MS);
         profilePatch.active_boost_until = new Date(nextBoostMs).toISOString();
         profilePatch.active_boost_lt_pct = 30;
       } else {
-        rewardLt = Math.min(600, Math.max(200, Math.round(200 + 400 * rankFrac)));
-
         const prevGbMs = profile.active_guestbook_2x_until ? new Date(profile.active_guestbook_2x_until).getTime() : 0;
         const baseGbMs = prevGbMs > nowMs ? prevGbMs : nowMs;
         const nextGbMs = Math.min(nowMs + QUANLI_SHIFT_MAX_STACK_MS, baseGbMs + QUANLI_SHIFT_BUFF_DURATION_MS);
         profilePatch.active_guestbook_2x_until = new Date(nextGbMs).toISOString();
+      }
+    }
+
+    // Chốt profilePatch TRƯỚC khi trừ cá / cộng Thiện Cảm / cộng LT
+    const updRes = await updateProfileFields(uid, profilePatch);
+    if (updRes?.error) {
+      return {
+        success: false,
+        status: 500,
+        error: 'SHIFT_RESOLVE_FAILED',
+        message: 'Không thể chốt kết quả Ca Trực lúc này.',
+      };
+    }
+    Object.assign(profile, profilePatch);
+
+    let consumedFish = null;
+    if (wantFreshFish) {
+      const fishRes = await consumeOneFreshFishForShift(uid, preferredFishId);
+      if (!fishRes.ok) {
+        await updateProfileFields(uid, prevProfileSnapshot);
+        Object.assign(profile, prevProfileSnapshot);
+        const errMsg = fishRes.error === 'PREFERRED_FISH_NOT_FOUND'
+          ? 'Không tìm thấy loài cá tươi đã chọn ngoài Bể Thủy Cung để dùng trong Ca Trực!'
+          : 'Giỏ cá `/cauca` không còn cá khả dụng ngoài Bể Thủy Cung để nhận thưởng `1.5×`!';
+        return {
+          success: false,
+          status: 200,
+          error: fishRes.error || 'NO_FRESH_FISH',
+          message: errMsg,
+        };
+      }
+      consumedFish = fishRes;
+    }
+
+    let rewardLt = 0;
+    const staffBondPets = [];
+    if (isCorrect) {
+      if (shiftType === 'chef') {
+        const baseChefLt = Math.min(450, Math.max(150, Math.round(150 + 300 * rankFrac)));
+        rewardLt = consumedFish ? Math.round(baseChefLt * 1.5) : baseChefLt;
+      } else {
+        rewardLt = Math.min(600, Math.max(200, Math.round(200 + 400 * rankFrac)));
 
         const staffByShop = await loadShopStaffMap(shops, pets);
         const rewardedPetIds = new Set();
@@ -4358,7 +4539,24 @@ export async function resolveQuanliActiveShift(userId, choiceIndex = 0, opts = {
             const sp = st?.pet;
             if (!sp || rewardedPetIds.has(Number(sp.pet_id))) continue;
             rewardedPetIds.add(Number(sp.pet_id));
-            await atomicAddPetBondPoints(sp.pet_id, 20, 12000, uid);
+            const bs = computeBondTierState(sp);
+            const newPtsRaw = await atomicAddPetBondPoints(sp.pet_id, 20, bs.maxPoints, uid);
+            const resolvedPts = newPtsRaw !== null && newPtsRaw !== undefined
+              ? Math.min(bs.maxPoints, Number(newPtsRaw))
+              : Math.min(bs.maxPoints, Number(sp.affection_points || 0) + 20);
+            const nextBs = computeBondTierState(sp, resolvedPts);
+            sp.affection_points = resolvedPts;
+            if (nextBs.tier > Number(sp.affection_tier || 0)) {
+              sp.affection_tier = nextBs.tier;
+              if (!supabase) {
+                const memP = (memQuanliStore.pets.get(String(uid)) || []).find((x) => Number(x.pet_id) === Number(sp.pet_id));
+                if (memP) memP.affection_tier = nextBs.tier;
+              } else {
+                try {
+                  await supabase.from('user_pets').update({ affection_tier: nextBs.tier }).eq('pet_id', Number(sp.pet_id));
+                } catch {}
+              }
+            }
             staffBondPets.push(sp.pet_name || sp.pet_type);
           }
         }
@@ -4371,26 +4569,15 @@ export async function resolveQuanliActiveShift(userId, choiceIndex = 0, opts = {
         user.linh_thach = nextUserLt + rewardLt;
         nextUserLt = user.linh_thach;
       }
-      Object.assign(profile, profilePatch);
-    } else {
-      const updRes = await updateProfileFields(uid, profilePatch);
-      if (updRes?.error) {
-        return {
-          success: false,
-          status: 500,
-          error: 'SHIFT_RESOLVE_FAILED',
-          message: 'Không thể chốt kết quả Ca Trực lúc này.',
-        };
-      }
-      Object.assign(profile, profilePatch);
-      if (rewardLt > 0) {
-        const ltRes = await adjustUserLinhThachAtomic(uid, rewardLt, { client: supabase });
-        if (ltRes?.ok && ltRes.newBalance !== null) {
-          nextUserLt = Number(ltRes.newBalance);
-          user.linh_thach = nextUserLt;
-        } else {
-          nextUserLt += rewardLt;
-        }
+    } else if (rewardLt > 0) {
+      const ltRes = await adjustUserLinhThachAtomic(uid, rewardLt, { client: supabase });
+      if (ltRes?.ok) {
+        nextUserLt = ltRes.newBalance !== null && ltRes.newBalance !== undefined
+          ? Number(ltRes.newBalance)
+          : nextUserLt + rewardLt;
+        user.linh_thach = nextUserLt;
+      } else {
+        rewardLt = 0;
       }
     }
 
@@ -4431,7 +4618,7 @@ export async function resolveQuanliActiveShift(userId, choiceIndex = 0, opts = {
       shifts_remaining: Math.max(0, QUANLI_DAILY_ACTIVE_SHIFTS - nextShiftsUsed),
       active_boost_until: profile.active_boost_until || null,
       active_guestbook_2x_until: profile.active_guestbook_2x_until || null,
-      thumbnail_url: `${PUBLIC_BASE_URL}/assets/cdn_webp/${iconKey}.webp`,
+      thumbnail_url: publicAssetUrl(`assets/cdn_webp/${iconKey}.webp`),
       title: `${em(iconKey, em('su_sparkle'))} KẾT QUẢ CA TRỰC — ${shiftType === 'chef' ? 'ĐỨNG BẾP' : 'TIẾP ĐÓN KHÁCH QUÝ'}`,
       description: msg,
       message: msg,
@@ -4522,6 +4709,7 @@ export async function activateQuanliSeaSupplyBox(userId, opts = {}) {
       item_id: 'dish_tien_ngu_supply_box',
       sea_supply_until: seaSupplyUntilIso,
       duration_hours: totalHrs,
+      thumbnail_url: publicAssetUrl('assets/items/dish_tien_ngu_supply_box.webp'),
       title: `${em('dish_tien_ngu_supply_box', em('su_sparkle'))} TIẾP TẾ TIÊN NGƯ 24H — /QUANLI`,
       description: msg,
       message: msg,

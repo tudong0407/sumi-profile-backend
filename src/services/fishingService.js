@@ -44,6 +44,7 @@ import {
   DOMAIN_BY_ID,
   DIVINE_SENSE_BY_ID,
   DIVINE_REALM_BY_ID,
+  FUYUMI_USER_ID,
   NHIEM_NHIEM_BOT_ID,
   PUBLIC_BASE_URL,
   publicAssetUrl,
@@ -92,6 +93,7 @@ const VALID_REEL_ACTIONS = ['pull_hard', 'slack_line', 'steady_reel'];
 const SPECIAL_BAIT_IDS = ['bait_ngu_sac', 'bait_dan_huong', 'bait_huyet_long'];
 const UNIQUE_FORGE_RESET_CARD_MAX_STACK = 10;
 const SEA_BOSS_CONSOLATION_NGU_PHU = 8;
+const EXCLUDED_FISHING_RECORD_IDS = new Set([FUYUMI_USER_ID, NHIEM_NHIEM_BOT_ID]);
 
 const BASE_RARITY_ROLL_WEIGHTS = {
   common: 52,
@@ -147,29 +149,35 @@ function formatDurationShortVi(ms) {
 function validateFishingContext(userId, opts = {}, defaultTitle = 'TIÊN HỒ THÙY ĐIẾU') {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId || !/^[0-9]{15,22}$/.test(cleanId)) {
+    const desc = 'Discord User ID không hợp lệ.';
     return {
       ok: false,
       errorResponse: {
         success: false,
         status: 400,
         error: 'INVALID_USER_ID',
+        boss_encounter: false,
+        cast_nonce: '',
         title: defaultTitle,
-        description: 'Discord User ID không hợp lệ.',
-        message: 'Discord User ID không hợp lệ.',
+        description: desc,
+        message: desc,
       },
     };
   }
   const db = resolveDb(opts);
   if (!db || typeof db.from !== 'function') {
+    const desc = 'Hệ thống cơ sở dữ liệu chưa sẵn sàng.';
     return {
       ok: false,
       errorResponse: {
         success: false,
         status: 503,
         error: 'SUPABASE_NOT_CONFIGURED',
+        boss_encounter: false,
+        cast_nonce: '',
         title: defaultTitle,
-        description: 'Hệ thống cơ sở dữ liệu chưa sẵn sàng.',
-        message: 'Hệ thống cơ sở dữ liệu chưa sẵn sàng.',
+        description: desc,
+        message: desc,
       },
     };
   }
@@ -622,7 +630,7 @@ async function recordCaughtFishDexAndServerRecord(db, {
   }
 
   // 2. Check & update server_fish_records if weight_kg > record_weight_kg
-  if (cleanId !== NHIEM_NHIEM_BOT_ID) {
+  if (!EXCLUDED_FISHING_RECORD_IDS.has(String(cleanId))) {
     const { data: recRow, error: recReadErr } = await db
       .from('server_fish_records')
       .select('*')
@@ -903,7 +911,8 @@ export async function getFishingHub(userId, opts = {}) {
   return withGlobalUserLock(cleanId, async () => {
     const { user, profile, baitCounts, dexRows } = await ensureUserAndFishingProfile(db, cleanId, opts);
     if (!user) {
-      return { success: false, status: 404, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ tu sĩ.' };
+      const desc = 'Không tìm thấy hồ sơ tu sĩ.';
+      return { success: false, status: 404, error: 'USER_NOT_FOUND', title: 'TIÊN HỒ THÙY ĐIẾU', description: desc, message: desc };
     }
 
     // Tự động dọn phiên quăng cần đã quá hạn 60s
@@ -939,7 +948,7 @@ export async function getFishingRecords(opts = {}) {
   if (filterFishId) {
     query = query.eq('fish_id', filterFishId);
   } else {
-    query = query.limit(limit);
+    query = query.limit(Math.min(45, limit + 5));
   }
 
   const { data, error } = await query;
@@ -949,7 +958,14 @@ export async function getFishingRecords(opts = {}) {
     throw e;
   }
 
-  const records = (Array.isArray(data) ? data : []).map((row, idx) => {
+  const filteredRows = (Array.isArray(data) ? data : [])
+    .filter((row) => {
+      const holderId = String(row?.holder_user_id || row?.user_id || '');
+      return !EXCLUDED_FISHING_RECORD_IDS.has(holderId);
+    })
+    .slice(0, filterFishId ? 1 : limit);
+
+  const records = filteredRows.map((row, idx) => {
     const fid = String(row.fish_id || '');
     const meta = FISH_BY_ID[fid] || {};
     const holderId = String(row.holder_user_id || row.user_id || '');
@@ -1015,7 +1031,8 @@ export async function selectFishingGear(userId, { groundId, baitId } = {}, opts 
   return withGlobalUserLock(cleanId, async () => {
     const { user, profile, baitCounts, dexRows } = await ensureUserAndFishingProfile(db, cleanId, opts);
     if (!user) {
-      return { success: false, status: 404, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ tu sĩ.' };
+      const desc = 'Không tìm thấy hồ sơ tu sĩ.';
+      return { success: false, status: 404, error: 'USER_NOT_FOUND', title: 'TRANG BỊ CÂU CÁ', description: desc, message: desc };
     }
 
     const userLevel = Math.max(1, Math.floor(Number(user.level || 1)));
@@ -1026,34 +1043,37 @@ export async function selectFishingGear(userId, { groundId, baitId } = {}, opts 
     if (normGroundId) {
       const targetGround = FISHING_GROUND_BY_ID[normGroundId];
       if (!targetGround) {
+        const desc = `Mã Ngư Trường \`${groundId}\` không tồn tại (hỗ trợ \`ground_1\` -> \`ground_7\`).`;
         return {
           success: false,
           status: 400,
           error: 'INVALID_GROUND',
           title: 'NGƯ TRƯỜNG KHÔNG HỢP LỆ',
-          description: `Mã Ngư Trường \`${groundId}\` không tồn tại (hỗ trợ \`ground_1\` -> \`ground_7\`).`,
-          message: `Mã Ngư Trường ${groundId} không tồn tại.`,
+          description: desc,
+          message: desc,
         };
       }
       if (userLevel < targetGround.min_level) {
+        const desc = `• **${targetGround.name}** yêu cầu đạt **Lv.${targetGround.min_level}** *(hiện tại: Lv.${userLevel})*.`;
         return {
           success: false,
           status: 200,
           error: 'GROUND_LEVEL_LOCKED',
           title: `${uiEm('ui_lock')} NGƯ TRƯỜNG CHƯA MỞ KHÓA`,
-          description: `• **${targetGround.name}** yêu cầu đạt **Lv.${targetGround.min_level}** *(hiện tại: Lv.${userLevel})*.`,
-          message: `${targetGround.name} yêu cầu đạt Lv.${targetGround.min_level}.`,
+          description: desc,
+          message: desc,
         };
       }
       if (rodTier < targetGround.min_rod_tier) {
         const reqRod = FISHING_ROD_BY_TIER[targetGround.min_rod_tier];
+        const desc = `• **${targetGround.name}** đòi hỏi tối thiểu **Cần Bậc ${targetGround.min_rod_tier} (${reqRod?.name || ''})** *(hiện tại: Bậc ${rodTier})*.`;
         return {
           success: false,
           status: 200,
           error: 'GROUND_ROD_LOCKED',
           title: `${uiEm('ui_lock')} CẦN CÂU CHƯA ĐỦ BẬC`,
-          description: `• **${targetGround.name}** đòi hỏi tối thiểu **Cần Bậc ${targetGround.min_rod_tier} (${reqRod?.name || ''})** *(hiện tại: Bậc ${rodTier})*.`,
-          message: `${targetGround.name} đòi hỏi Cần Câu Bậc ${targetGround.min_rod_tier}+.`,
+          description: desc,
+          message: desc,
         };
       }
       patch.selected_ground_id = targetGround.ground_id;
@@ -1063,23 +1083,25 @@ export async function selectFishingGear(userId, { groundId, baitId } = {}, opts 
     if (normBaitId) {
       const targetBait = FISHING_BAIT_BY_ID[normBaitId];
       if (!targetBait) {
+        const desc = `Mã Mồi Câu \`${baitId}\` không hợp lệ.`;
         return {
           success: false,
           status: 400,
           error: 'INVALID_BAIT',
           title: 'MỒI CÂU KHÔNG HỢP LỆ',
-          description: `Mã Mồi Câu \`${baitId}\` không hợp lệ.`,
-          message: `Mã Mồi Câu ${baitId} không hợp lệ.`,
+          description: desc,
+          message: desc,
         };
       }
       if (!targetBait.is_free && Number(baitCounts[targetBait.bait_id] || 0) <= 0) {
+        const desc = `• Bạn chưa có sẵn **${targetBait.name}** trong túi! Hãy đổi thêm tại **Ngư Cụ Các** hoặc dùng **Mồi Trùn Linh Thảo** miễn phí.`;
         return {
           success: false,
           status: 200,
           error: 'INSUFFICIENT_BAIT',
           title: `${uiEm('ui_cross')} HẾT MỒI CÂU ĐÃ CHỌN`,
-          description: `• Bạn chưa có sẵn **${targetBait.name}** trong túi! Hãy đổi thêm tại **Ngư Cụ Các** hoặc dùng **Mồi Trùn Linh Thảo** miễn phí.`,
-          message: `Bạn chưa có ${targetBait.name} trong túi.`,
+          description: desc,
+          message: desc,
         };
       }
       patch.selected_bait_id = targetBait.bait_id;
@@ -1111,17 +1133,29 @@ export async function castFishingLine(userId, opts = {}) {
   return withGlobalUserLock(cleanId, async () => {
     const { user, profile, baitCounts } = await ensureUserAndFishingProfile(db, cleanId, opts);
     if (!user) {
-      return { success: false, status: 404, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ tu sĩ.' };
+      const desc = 'Không tìm thấy hồ sơ tu sĩ.';
+      return {
+        success: false,
+        status: 404,
+        error: 'USER_NOT_FOUND',
+        boss_encounter: false,
+        cast_nonce: '',
+        title: 'QUĂNG CẦN THÙY ĐIẾU',
+        description: desc,
+        message: desc,
+      };
     }
 
     const nowMs = now.getTime();
     const existingBoss = sanitizePendingBossForClient(profile.pending_boss_json);
     if (existingBoss) {
+      const desc = `• **${existingBoss.boss_name}** đang khuấy động mặt nước! Hãy bấm **[Quyết Đấu Thuần Phục]** trước khi thả cần tiếp.`;
       return {
         success: false,
         status: 200,
         error: 'PENDING_SEA_BOSS',
         boss_encounter: true,
+        cast_nonce: '',
         boss_id: existingBoss.boss_id,
         boss_name: existingBoss.boss_name,
         image_url: existingBoss.image_url,
@@ -1129,13 +1163,14 @@ export async function castFishingLine(userId, opts = {}) {
         pending_boss: existingBoss,
         color: '#ef4444',
         title: `${uiEm('ui_warn')} HẢI VƯƠNG ĐANG CHẶN MẶT HỒ — ${existingBoss.boss_name.toUpperCase()}`,
-        description: `• **${existingBoss.boss_name}** đang khuấy động mặt nước! Hãy bấm **[Quyết Đấu Thuần Phục]** trước khi thả cần tiếp.`,
-        message: `${existingBoss.boss_name} đang chặn mặt hồ — hãy bấm Quyết Đấu Thuần Phục trước.`,
+        description: desc,
+        message: desc,
       };
     }
 
     const liveCast = sanitizeActiveCastForClient(profile.active_cast_json, nowMs);
     if (liveCast) {
+      const desc = `• Bạn đang có phiên quăng cần chưa thu dây (**còn ${liveCast.remaining_seconds}s**):\n\u00A0\u00A0↳ *${liveCast.cue_text}*\n• Hãy chọn **[Giật Mạnh]**, **[Thả Dây]** hoặc **[Thu Đều]** ngay!`;
       return {
         success: false,
         status: 200,
@@ -1146,22 +1181,25 @@ export async function castFishingLine(userId, opts = {}) {
         banner_image_url: publicAssetUrl(FISHING_BANNER_FILE),
         image_url: publicAssetUrl(FISHING_BANNER_FILE),
         title: 'PHAO CÂU ĐANG ĐỘNG!',
-        description: `• Bạn đang có phiên quăng cần chưa thu dây (**còn ${liveCast.remaining_seconds}s**):\n\u00A0\u00A0↳ *${liveCast.cue_text}*\n• Hãy chọn **[Giật Mạnh]**, **[Thả Dây]** hoặc **[Thu Đều]** ngay!`,
-        message: 'Bạn đang có phiên quăng cần chờ thu dây.',
+        description: desc,
+        message: desc,
       };
     }
 
     const daily = normalizeDailyFishingCounters(profile, todayKey);
     if (daily.castsUsed >= FISHING_DAILY_CASTS) {
+      const desc = `• Bạn đã dùng hết **${FISHING_DAILY_CASTS}/${FISHING_DAILY_CASTS}** lượt quăng cần trong ngày (hồi phục lúc **00:00 UTC+7**).\n• Vẫn có thể đặt/thu **Ngư Lung 6h**, bán **Chợ Cá**, nấu **Tiên Trù** hoặc chăm **Bể Thủy Cung**!`;
       return {
         success: false,
         status: 200,
         error: 'DAILY_CAST_LIMIT_REACHED',
+        boss_encounter: false,
+        cast_nonce: '',
         casts_remaining: 0,
         casts_used: daily.castsUsed,
         title: `${uiEm('ui_clock_timer')} HẾT TINH LỰC CÂU HÔM NAY`,
-        description: `• Bạn đã dùng hết **${FISHING_DAILY_CASTS}/${FISHING_DAILY_CASTS}** lượt quăng cần trong ngày (hồi phục lúc **00:00 UTC+7**).\n• Vẫn có thể đặt/thu **Ngư Lung 6h**, bán **Chợ Cá**, nấu **Tiên Trù** hoặc chăm **Bể Thủy Cung**!`,
-        message: `Đã dùng hết ${FISHING_DAILY_CASTS}/${FISHING_DAILY_CASTS} lượt câu hôm nay.`,
+        description: desc,
+        message: desc,
       };
     }
 
@@ -1172,13 +1210,16 @@ export async function castFishingLine(userId, opts = {}) {
     const reqGroundId = opts.groundId ? normalizeGroundId(opts.groundId) : profile.selected_ground_id;
     const groundMeta = FISHING_GROUND_BY_ID[reqGroundId] || FISHING_GROUND_BY_ID.ground_1;
     if (userLevel < groundMeta.min_level || rodTier < groundMeta.min_rod_tier) {
+      const desc = `• **${groundMeta.name}** yêu cầu **Lv.${groundMeta.min_level}+** và **Cần Bậc ${groundMeta.min_rod_tier}+**.`;
       return {
         success: false,
         status: 200,
         error: userLevel < groundMeta.min_level ? 'GROUND_LEVEL_LOCKED' : 'GROUND_ROD_LOCKED',
+        boss_encounter: false,
+        cast_nonce: '',
         title: `${uiEm('ui_lock')} CHƯA ĐỦ ĐIỀU KIỆN NGƯ TRƯỜNG`,
-        description: `• **${groundMeta.name}** yêu cầu **Lv.${groundMeta.min_level}+** và **Cần Bậc ${groundMeta.min_rod_tier}+**.`,
-        message: `Chưa đủ điều kiện câu tại ${groundMeta.name}.`,
+        description: desc,
+        message: desc,
       };
     }
 
@@ -1187,24 +1228,30 @@ export async function castFishingLine(userId, opts = {}) {
     if (!baitMeta.is_free) {
       const ownedQty = Math.max(0, Number(baitCounts[baitMeta.bait_id] || 0));
       if (ownedQty <= 0) {
+        const desc = `• Bạn đã dùng hết **${baitMeta.name}**! Hãy chuyển về **Mồi Trùn Linh Thảo (Miễn Phí)** hoặc đổi thêm mồi tại **Ngư Cụ Các**.`;
         return {
           success: false,
           status: 200,
           error: 'OUT_OF_SELECTED_BAIT',
+          boss_encounter: false,
+          cast_nonce: '',
           title: `${uiEm('ui_cross')} ĐÃ HẾT MỒI ĐẶC BIỆT`,
-          description: `• Bạn đã dùng hết **${baitMeta.name}**! Hãy chuyển về **Mồi Trùn Linh Thảo (Miễn Phí)** hoặc đổi thêm mồi tại **Ngư Cụ Các**.`,
-          message: `Đã hết ${baitMeta.name}.`,
+          description: desc,
+          message: desc,
         };
       }
       const deductRes = await adjustInventoryQtyAtomic(cleanId, baitMeta.bait_id, 'consumable', -1, null, { client: db });
       if (!deductRes.ok) {
+        const desc = `• Không thể trừ 1× **${baitMeta.name}** (${deductRes.error || 'INSUFFICIENT_QTY'}).`;
         return {
           success: false,
           status: 200,
           error: 'OUT_OF_SELECTED_BAIT',
+          boss_encounter: false,
+          cast_nonce: '',
           title: `${uiEm('ui_cross')} KHÔNG ĐỦ MỒI CÂU`,
-          description: `• Không thể trừ 1× **${baitMeta.name}** (${deductRes.error || 'INSUFFICIENT_QTY'}).`,
-          message: `Không đủ ${baitMeta.name}.`,
+          description: desc,
+          message: desc,
         };
       }
       baitCounts[baitMeta.bait_id] = deductRes.newQty;
@@ -1389,61 +1436,65 @@ export async function reelFishingLine(userId, { action, castNonce } = {}, opts =
 
   const normAction = normalizeReelAction(action);
   if (!normAction) {
+    const desc = 'Vui lòng chọn 1 trong 3 thế kéo: `pull_hard` (Giật Mạnh), `slack_line` (Thả Dây), hoặc `steady_reel` (Thu Đều).';
     return {
       success: false,
       status: 400,
       error: 'INVALID_REEL_ACTION',
       title: 'THAO TÁC THU CẦN KHÔNG HỢP LỆ',
-      description: 'Vui lòng chọn 1 trong 3 thế kéo: `pull_hard` (Giật Mạnh), `slack_line` (Thả Dây), hoặc `steady_reel` (Thu Đều).',
-      message: 'Thao tác thu cần không hợp lệ.',
+      description: desc,
+      message: desc,
     };
   }
 
   return withGlobalUserLock(cleanId, async () => {
     const { user, profile, dexRows } = await ensureUserAndFishingProfile(db, cleanId, opts);
     if (!user) {
-      return { success: false, status: 404, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ tu sĩ.' };
+      const desc = 'Không tìm thấy hồ sơ tu sĩ.';
+      return { success: false, status: 404, error: 'USER_NOT_FOUND', title: 'THU CẦN BẮT CÁ', description: desc, message: desc };
     }
 
     const rawCast = parseJsonSafe(profile.active_cast_json, null);
     if (!rawCast || !rawCast.cast_nonce) {
+      const desc = '• Hiện không có dây câu nào dưới nước! Hãy bấm **[Quăng Cần]** trước.';
       return {
         success: false,
         status: 200,
         error: 'NO_ACTIVE_CAST',
         title: 'CHƯA CÓ PHIÊN QUĂNG CẦN',
-        description: '• Hiện không có dây câu nào dưới nước! Hãy bấm **[Quăng Cần]** trước.',
-        message: 'Hiện không có phiên quăng cần nào đang hoạt động.',
+        description: desc,
+        message: desc,
       };
     }
 
     const nowMs = now.getTime();
     if (nowMs > Number(rawCast.expires_at_ms || 0)) {
       await updateFishingProfileRow(db, cleanId, { active_cast_json: null });
+      const desc = '• Quá hạn **60 giây** chưa thu dây nên linh ngư đã rỉa sạch mồi rồi lặn mất!';
       return {
         success: false,
         status: 200,
         error: 'CAST_EXPIRED',
         title: `${uiEm('ui_clock_timer')} CÁ ĐÃ RỈA MỒI BƠI MẤT`,
-        description: '• Quá hạn **60 giây** chưa thu dây nên linh ngư đã rỉa sạch mồi rồi lặn mất!',
-        message: 'Phiên quăng cần đã quá hạn 60 giây.',
+        description: desc,
+        message: desc,
       };
     }
 
     const cleanNonce = String(castNonce || '').trim();
     if (!cleanNonce || cleanNonce !== String(rawCast.cast_nonce)) {
+      const desc = '• Mã phiên câu không hợp lệ hoặc bạn vừa bấm nhầm tin nhắn cũ.';
       return {
         success: false,
         status: 200,
         error: 'INVALID_CAST_NONCE',
         title: 'MÃ PHIÊN CÂU KHÔNG KHỚP',
-        description: '• Mã phiên câu không hợp lệ hoặc bạn vừa bấm nhầm tin nhắn cũ.',
-        message: 'Mã phiên câu (cast_nonce) không hợp lệ.',
+        description: desc,
+        message: desc,
       };
     }
 
-    // Xóa active_cast_json NGAY LẬP TỨC chống tuyệt đối replay 2 lần
-    await updateFishingProfileRow(db, cleanId, { active_cast_json: null });
+    // withGlobalUserLock tuần tự hóa theo user: chỉ ghi 1 UPDATE duy nhất ở nhánh sẩy hoặc nhánh bắt trúng
     profile.active_cast_json = null;
 
     const fishMeta = FISH_BY_ID[rawCast.fish_id] || FISH_CATALOG[0];
@@ -1476,12 +1527,25 @@ export async function reelFishingLine(userId, { action, castNonce } = {}, opts =
           .from('user_pets')
           .select('*')
           .eq('user_id', cleanId)
-          .order('is_active', { ascending: false })
+          .eq('is_active', true)
           .order('pet_id', { ascending: true })
           .limit(1)
           .maybeSingle();
 
-        if (activePet && activePet.status !== 'exploring' && activePet.status !== 'injured') {
+        const userLv = Math.max(1, Math.floor(Number(user.level || 1)));
+        const petFrozen = activePet ? isActivePetFrozenFromDiscontent(activePet, null) : false;
+        const petDiscontent = activePet
+          ? resolveEffectiveDiscontent(activePet.discontent || 0, activePet, userLv).effectiveDiscontent
+          : 0;
+        const isPetStriking = !petFrozen && petDiscontent >= 100;
+
+        if (
+          activePet
+          && Boolean(activePet.is_active)
+          && activePet.status !== 'exploring'
+          && activePet.status !== 'injured'
+          && !isPetStriking
+        ) {
           const bondState = computeBondTierState(activePet);
           const catPet = PET_BY_TYPE[activePet.pet_type] || {};
           const speciesTag = resolvePetSpeciesTag(activePet);
@@ -1507,6 +1571,7 @@ export async function reelFishingLine(userId, { action, castNonce } = {}, opts =
     }
 
     if (slipped) {
+      await updateFishingProfileRow(db, cleanId, { active_cast_json: null });
       const bannerUrl = publicAssetUrl(FISHING_BANNER_FILE);
       const slipDesc = [
         `• Bạn chọn **[${chosenLabel}]**, nhưng **${fishMeta.name}** lại quẫy theo thế **[${trueLabel}]** khiến lưỡi câu tuột khỏi miệng cá!`,
@@ -1642,7 +1707,9 @@ async function compileUserActivePetForSeaBoss(db, cleanId, user, rodMeta, now) {
   }
 
   const allItems = itemsRes?.data || [];
-  const equippedItems = allItems.filter((it) => Boolean(it.is_equipped));
+  const equippedItems = allItems.filter(
+    (it) => (it.equipped_to_pet != null && Number(it.equipped_to_pet) === Number(activePet.pet_id)) || Boolean(it.is_equipped),
+  );
   const findSlotItem = (slotName) => equippedItems.find((it) => (it.slot || EQUIPMENT_BY_ID[it.item_id]?.item_type) === slotName) || null;
 
   const domRows = Array.isArray(domainsRes?.data) ? domainsRes.data : [];
@@ -1710,7 +1777,7 @@ async function compileUserActivePetForSeaBoss(db, cleanId, user, rodMeta, now) {
 }
 
 async function compileSeaBossDefenderUnit(boss) {
-  const rawProfile = buildSeaBossCombatantProfile(boss, { publicBaseUrl: PUBLIC_BASE_URL });
+  const rawProfile = buildSeaBossCombatantProfile(boss);
   const eqGrade = rawProfile.pet.enchant_grade || 'C';
   const wrapEquipId = (rawId, slot) => {
     if (!rawId) return null;
@@ -1748,19 +1815,21 @@ export async function fightSeaBoss(userId, opts = {}) {
   return withGlobalUserLock(cleanId, async () => {
     const { user, profile, dexRows } = await ensureUserAndFishingProfile(db, cleanId, opts);
     if (!user) {
-      return { success: false, status: 404, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ tu sĩ.' };
+      const desc = 'Không tìm thấy hồ sơ tu sĩ.';
+      return { success: false, status: 404, error: 'USER_NOT_FOUND', title: 'QUYẾT ĐẤU THỦY QUÁI HẢI VƯƠNG', description: desc, message: desc };
     }
 
     const rawPending = parseJsonSafe(profile.pending_boss_json, null);
     const boss = rawPending?.boss_id ? SEA_BOSS_BY_ID[rawPending.boss_id] : null;
     if (!boss) {
+      const desc = '• Mặt hồ hiện đang yên ả, chưa có Thủy Quái Hải Vương nào xuất hiện!';
       return {
         success: false,
         status: 200,
         error: 'NO_PENDING_SEA_BOSS',
         title: 'KHÔNG CÓ HẢI VƯƠNG ĐANG CHỜ',
-        description: '• Mặt hồ hiện đang yên ả, chưa có Thủy Quái Hải Vương nào xuất hiện!',
-        message: 'Hiện không có Thủy Quái Hải Vương nào đang chờ khiêu chiến.',
+        description: desc,
+        message: desc,
       };
     }
 
@@ -1769,14 +1838,15 @@ export async function fightSeaBoss(userId, opts = {}) {
 
     const compiledPlayer = await compileUserActivePetForSeaBoss(db, cleanId, user, rodMeta, now);
     if (!compiledPlayer.ok) {
+      const desc = `• ${compiledPlayer.message}`;
       return {
         success: false,
         status: 200,
         error: compiledPlayer.error,
         pending_boss: sanitizePendingBossForClient(rawPending),
         title: `${uiEm('ui_warn')} CHƯA THỂ XUẤT CHIẾN`,
-        description: `• ${compiledPlayer.message}`,
-        message: compiledPlayer.message,
+        description: desc,
+        message: desc,
       };
     }
 
@@ -1806,10 +1876,10 @@ export async function fightSeaBoss(userId, opts = {}) {
       || String(battleRes?.winner?.id || '') === cleanId;
 
     const battleImageUrl = battleRes?.battleId
-      ? `${PUBLIC_BASE_URL}/api/battle/report/${battleRes.battleId}.png`
+      ? `${PUBLIC_BASE_URL}/api/battle/report/${battleRes.battleId}.webp`
       : publicAssetUrl(boss.file);
-    const battleLogUrl = battleRes?.battleId && isLiveDefaultDb
-      ? `${PUBLIC_BASE_URL}/battle-log/${battleRes.battleId}`
+    const battleLogUrl = battleRes?.battleId
+      ? `${PUBLIC_BASE_URL}/api/battle/logs/${battleRes.battleId}/view`
       : '';
 
     // CRITICAL: Nếu thua TUYỆT ĐỐI KHÔNG làm chết, trọng thương hay tăng Khó Chịu cho Pet!
@@ -1824,7 +1894,8 @@ export async function fightSeaBoss(userId, opts = {}) {
         `• **${boss.name}** khuấy động sóng thần lặn sâu xuống đáy hồ sau **${battleRes?.turnCount || 30} hiệp** giao tranh!`,
         `• **Bảo Hộ Tiên Hồ:** **${compiledPlayer.activePet.pet_name}** hoàn toàn bình an vô sự *(0% chấn thương • 0% tăng Khó Chịu)*!`,
         `• **Chiến Lợi Phẩm An Ủi:** Nhặt được **+${SEA_BOSS_CONSOLATION_NGU_PHU} Ngư Phù** rơi lại trên mặt nước *(Tổng: ${nextNguPhu.toLocaleString('vi-VN')} Ngư Phù)*.`,
-      ];
+        battleLogUrl ? `• **Nhật Ký Chiến Đấu (6h):** [Xem diễn biến chi tiết trên Web](${battleLogUrl})` : '',
+      ].filter(Boolean);
       const loseDesc = loseLines.join('\n');
 
       return {
@@ -1848,7 +1919,7 @@ export async function fightSeaBoss(userId, opts = {}) {
       };
     }
 
-    // Chiến thắng Hải Vương!
+    // Chiến thắng Hải Vương! Xóa pending_boss_json & cập nhật hồ sơ câu cá TRƯỚC khi phát vật phẩm/khung hiếm
     const goldenFishMeta = FISH_BY_ID[boss.golden_fish_id] || FISH_BY_ID.fish_p7_thai_co_con_bang_au || FISH_CATALOG[FISH_CATALOG.length - 1];
     const sovereignWeightKg = Number(
       ((goldenFishMeta.max_kg * (0.92 + rng() * 0.25)) * (1 + rodMeta.weight_bonus_pct / 100)).toFixed(2),
@@ -1864,6 +1935,16 @@ export async function fightSeaBoss(userId, opts = {}) {
     const nextBestWeightKg = Number(Math.max(Number(profile.best_weight_kg || 0), sovereignWeightKg).toFixed(2));
     const nextScales = Math.max(0, Math.floor(Number(profile.sea_boss_scales || 0))) + scalesGained;
     const nextNguPhu = Math.max(0, Math.floor(Number(profile.ngu_phu || 0))) + nguPhuGained;
+
+    await updateFishingProfileRow(db, cleanId, {
+      pending_boss_json: null,
+      fish_bag_json: serializeFishBag(bag),
+      total_boss_kills: nextBossKills,
+      total_catches: nextTotalCatches,
+      best_weight_kg: nextBestWeightKg,
+      sea_boss_scales: nextScales,
+      ngu_phu: nextNguPhu,
+    });
 
     // 0.6% rớt Thẻ Tẩy Trần Dung Luyện (maxStack: 10)
     let droppedResetCard = false;
@@ -1912,16 +1993,6 @@ export async function fightSeaBoss(userId, opts = {}) {
       droppedFrame = !existingFrame;
     }
 
-    await updateFishingProfileRow(db, cleanId, {
-      pending_boss_json: null,
-      fish_bag_json: serializeFishBag(bag),
-      total_boss_kills: nextBossKills,
-      total_catches: nextTotalCatches,
-      best_weight_kg: nextBestWeightKg,
-      sea_boss_scales: nextScales,
-      ngu_phu: nextNguPhu,
-    });
-
     const dexRecord = await recordCaughtFishDexAndServerRecord(db, {
       cleanId,
       username: user.username,
@@ -1948,6 +2019,7 @@ export async function fightSeaBoss(userId, opts = {}) {
       dexRecord.isNewServerRecord
         ? `• ${em('su_winner_trophy')} **KỶ LỤC TOÀN SERVER MỚI:** **${sovereignWeightKg.toFixed(2)} kg** cho loài **${goldenFishMeta.name}**!`
         : '',
+      battleLogUrl ? `• **Nhật Ký Chiến Đấu (6h):** [Xem diễn biến chi tiết trên Web](${battleLogUrl})` : '',
     ].filter(Boolean);
 
     const winDesc = winLines.join('\n');
@@ -1995,20 +2067,22 @@ export async function manageFishTraps(userId, { mode } = {}, opts = {}) {
 
   const cleanMode = String(mode || 'place').trim().toLowerCase();
   if (!['place', 'claim'].includes(cleanMode)) {
+    const desc = 'Chế độ Ngư Lung không hợp lệ (chỉ hỗ trợ `place` hoặc `claim`).';
     return {
       success: false,
       status: 400,
       error: 'INVALID_TRAP_MODE',
       title: 'NGƯ LUNG BÁT QUÁI',
-      description: 'Chế độ Ngư Lung không hợp lệ (chỉ hỗ trợ `place` hoặc `claim`).',
-      message: 'Chế độ Ngư Lung không hợp lệ.',
+      description: desc,
+      message: desc,
     };
   }
 
   return withGlobalUserLock(cleanId, async () => {
     const { user, profile, dexRows } = await ensureUserAndFishingProfile(db, cleanId, opts);
     if (!user) {
-      return { success: false, status: 404, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ tu sĩ.' };
+      const desc = 'Không tìm thấy hồ sơ tu sĩ.';
+      return { success: false, status: 404, error: 'USER_NOT_FOUND', title: 'NGƯ LUNG BÁT QUÁI', description: desc, message: desc };
     }
 
     const nowMs = now.getTime();
@@ -2021,6 +2095,7 @@ export async function manageFishTraps(userId, { mode } = {}, opts = {}) {
 
     if (cleanMode === 'place') {
       if (daily.trapsUsed >= FISHING_DAILY_TRAPS) {
+        const desc = `• Bạn đã dùng hết **${FISHING_DAILY_TRAPS}/${FISHING_DAILY_TRAPS}** lượt đặt Ngư Lung hôm nay (reset lúc **00:00 UTC+7**).`;
         return {
           success: false,
           status: 200,
@@ -2028,11 +2103,12 @@ export async function manageFishTraps(userId, { mode } = {}, opts = {}) {
           traps_remaining: 0,
           active_traps: activeTraps,
           title: `${em('fish_trap_ngu_lung', em('su_sparkle'))} ĐÃ ĐẶT ĐỦ NGƯ LUNG HÔM NAY`,
-          description: `• Bạn đã dùng hết **${FISHING_DAILY_TRAPS}/${FISHING_DAILY_TRAPS}** lượt đặt Ngư Lung hôm nay (reset lúc **00:00 UTC+7**).`,
-          message: `Đã dùng hết ${FISHING_DAILY_TRAPS}/${FISHING_DAILY_TRAPS} lượt đặt Ngư Lung hôm nay.`,
+          description: desc,
+          message: desc,
         };
       }
       if (activeTraps.length >= FISHING_DAILY_TRAPS) {
+        const desc = `• Hiện đang có **${activeTraps.length}/${FISHING_DAILY_TRAPS}** Ngư Lung dưới nước! Hãy thu hoạch lồng đã đủ 6h trước khi đặt tiếp.`;
         return {
           success: false,
           status: 200,
@@ -2040,8 +2116,8 @@ export async function manageFishTraps(userId, { mode } = {}, opts = {}) {
           traps_remaining: Math.max(0, FISHING_DAILY_TRAPS - daily.trapsUsed),
           active_traps: activeTraps,
           title: `${em('fish_trap_ngu_lung', em('su_sparkle'))} ĐẦY Ô NGƯ LUNG ĐANG THẢ`,
-          description: `• Hiện đang có **${activeTraps.length}/${FISHING_DAILY_TRAPS}** Ngư Lung dưới nước! Hãy thu hoạch lồng đã đủ 6h trước khi đặt tiếp.`,
-          message: 'Hãy thu hoạch Ngư Lung đang thả trước khi đặt lồng mới.',
+          description: desc,
+          message: desc,
         };
       }
 
@@ -2098,14 +2174,15 @@ export async function manageFishTraps(userId, { mode } = {}, opts = {}) {
       const waitHint = pendingTraps.length > 0
         ? `Lồng gần nhất còn **${formatDurationShortVi(pendingTraps[0].remaining_ms)}** nữa mới đầy cá.`
         : 'Bạn chưa thả chiếc Ngư Lung nào dưới nước.';
+      const desc = `• ${waitHint}`;
       return {
         success: false,
         status: 200,
         error: 'NO_READY_TRAPS',
         active_traps: pendingTraps,
         title: `${em('fish_trap_ngu_lung', em('su_sparkle'))} CHƯA CÓ NGƯ LUNG ĐỦ 6 GIỜ`,
-        description: `• ${waitHint}`,
-        message: waitHint,
+        description: desc,
+        message: desc,
       };
     }
 
@@ -2203,13 +2280,14 @@ export async function sellFishMarket(userId, { fishId, sellAll = false, qty = nu
   if (!sellAll && qty !== null && qty !== undefined && String(qty).trim() !== '') {
     requestedQty = parsePositiveSafeInt(qty, { min: 1, max: 100000 });
     if (requestedQty === null) {
+      const desc = 'Số lượng cá cần bán phải là số nguyên dương hợp lệ.';
       return {
         success: false,
         status: 400,
         error: 'INVALID_QUANTITY',
         title: 'CHỢ LINH NGƯ TIÊN HỒ',
-        description: 'Số lượng cá cần bán phải là số nguyên dương hợp lệ.',
-        message: 'Số lượng cá cần bán không hợp lệ.',
+        description: desc,
+        message: desc,
       };
     }
   }
@@ -2217,7 +2295,8 @@ export async function sellFishMarket(userId, { fishId, sellAll = false, qty = nu
   return withGlobalUserLock(cleanId, async () => {
     const { user, profile } = await ensureUserAndFishingProfile(db, cleanId, opts);
     if (!user) {
-      return { success: false, status: 404, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ tu sĩ.' };
+      const desc = 'Không tìm thấy hồ sơ tu sĩ.';
+      return { success: false, status: 404, error: 'USER_NOT_FOUND', title: 'CHỢ LINH NGƯ TIÊN HỒ', description: desc, message: desc };
     }
 
     const bag = normalizeFishBag(profile.fish_bag_json);
@@ -2237,13 +2316,14 @@ export async function sellFishMarket(userId, { fishId, sellAll = false, qty = nu
     } else {
       const cleanFishId = String(fishId || '').trim();
       if (!cleanFishId || !FISH_BY_ID[cleanFishId]) {
+        const desc = 'Vui lòng chọn loài cá hợp lệ cần bán hoặc chọn Bán Tất Cả.';
         return {
           success: false,
           status: 400,
           error: 'INVALID_FISH_ID',
           title: 'CHỢ LINH NGƯ TIÊN HỒ',
-          description: 'Vui lòng chọn loài cá hợp lệ cần bán hoặc chọn Bán Tất Cả.',
-          message: 'Mã loài cá cần bán không hợp lệ.',
+          description: desc,
+          message: desc,
         };
       }
       const owned = bag[cleanFishId]?.qty || 0;
@@ -2253,13 +2333,14 @@ export async function sellFishMarket(userId, { fishId, sellAll = false, qty = nu
         const msg = owned > 0 && reserved > 0
           ? `Cá **${FISH_BY_ID[cleanFishId].name}** duy nhất của bạn đang bơi trong **Bể Thủy Cung** (được khóa bảo vệ)! Hãy gỡ khỏi Bể Thủy Cung nếu thực sự muốn bán.`
           : `Bạn không có **${FISH_BY_ID[cleanFishId].name}** nào trong giỏ để bán.`;
+        const desc = `• ${msg}`;
         return {
           success: false,
           status: 200,
           error: 'NO_SELLABLE_FISH',
           title: 'KHÔNG CÓ CÁ ĐỂ BÁN',
-          description: `• ${msg}`,
-          message: msg,
+          description: desc,
+          message: desc,
         };
       }
       const sellCnt = requestedQty !== null ? Math.min(sellable, requestedQty) : 1;
@@ -2267,13 +2348,14 @@ export async function sellFishMarket(userId, { fishId, sellAll = false, qty = nu
     }
 
     if (toSellPlan.length === 0) {
+      const desc = '• Bạn chưa có cá dư ngoài Bể Thủy Cung để bán tại Chợ Cá!';
       return {
         success: false,
         status: 200,
         error: 'NO_SELLABLE_FISH',
         title: 'GIỎ CÁ TRỐNG',
-        description: '• Bạn chưa có cá dư ngoài Bể Thủy Cung để bán tại Chợ Cá!',
-        message: 'Không có cá dư ngoài Bể Thủy Cung để bán.',
+        description: desc,
+        message: desc,
       };
     }
 
@@ -2310,11 +2392,14 @@ export async function sellFishMarket(userId, { fishId, sellAll = false, qty = nu
     const allowedLt = Math.max(0, Math.min(FISHING_MARKET_DAILY_LT_HARD_CAP - marketLtToday, boostedLt));
     const excessLt = Math.max(0, boostedLt - allowedLt);
 
-    // 3. Cá vượt trần 1.200 LT/ngày tự động quy đổi sang Ngư Phù
+    // 3. Cá vượt trần 1.200 LT/ngày tự động quy đổi sang Ngư Phù theo mốc base_ngu_phu
     let gainedNguPhu = 0;
     if (excessLt > 0 && boostedLt > 0) {
       const excessRatio = excessLt / boostedLt;
-      gainedNguPhu = Math.max(1, Math.round(Math.max(rawEquivalentNguPhu * excessRatio, excessLt / 6)));
+      gainedNguPhu = Math.max(
+        1,
+        Math.round(rawEquivalentNguPhu * excessRatio * (1 + (ltBonusRes.bonusPct || 0) / 100)),
+      );
     }
 
     let newLtBalance = Number(user.linh_thach || 0);
@@ -2395,7 +2480,8 @@ export async function fishingShopAction(userId, { action, targetId, qty = 1, pay
   return withGlobalUserLock(cleanId, async () => {
     const { user, profile, baitCounts } = await ensureUserAndFishingProfile(db, cleanId, opts);
     if (!user) {
-      return { success: false, status: 404, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ tu sĩ.' };
+      const desc = 'Không tìm thấy hồ sơ tu sĩ.';
+      return { success: false, status: 404, error: 'USER_NOT_FOUND', title: 'NGƯ CỤ CÁC TIÊN HỒ', description: desc, message: desc };
     }
 
     const daily = normalizeDailyFishingCounters(profile, todayKey);
@@ -2405,68 +2491,74 @@ export async function fishingShopAction(userId, { action, targetId, qty = 1, pay
 
     if (isRodUpgrade) {
       if (currentRodTier >= 6) {
+        const desc = '• Bạn đã sở hữu **Bậc 6/6 — Hỗn Độn Thần Điếu** tối thượng!';
         return {
           success: false,
           status: 200,
           error: 'MAX_ROD_TIER_REACHED',
           title: 'ĐÃ ĐẠT CẦN CÂU TỐI THƯỢNG',
-          description: '• Bạn đã sở hữu **Bậc 6/6 — Hỗn Độn Thần Điếu** tối thượng!',
-          message: 'Cần câu đã đạt cấp tối đa (Bậc 6).',
+          description: desc,
+          message: desc,
         };
       }
       const desiredRod = cleanTarget
         ? FISHING_ROD_BY_ID[cleanTarget]
         : FISHING_ROD_BY_TIER[currentRodTier + 1];
       if (!desiredRod) {
+        const desc = `Mã cần câu \`${targetId}\` không hợp lệ.`;
         return {
           success: false,
           status: 400,
           error: 'INVALID_ROD_ID',
           title: 'NGƯ CỤ CÁC',
-          description: `Mã cần câu \`${targetId}\` không hợp lệ.`,
-          message: 'Mã cần câu không hợp lệ.',
+          description: desc,
+          message: desc,
         };
       }
       if (desiredRod.tier <= currentRodTier) {
+        const desc = `• Cần câu hiện tại của bạn đã ở **Bậc ${currentRodTier}**!`;
         return {
           success: false,
           status: 200,
           error: 'ROD_ALREADY_OWNED',
           title: 'ĐÃ SỞ HỮU CẦN CÂU NÀY',
-          description: `• Cần câu hiện tại của bạn đã ở **Bậc ${currentRodTier}**!`,
-          message: 'Bạn đã sở hữu bậc cần câu này.',
+          description: desc,
+          message: desc,
         };
       }
       if (desiredRod.tier !== currentRodTier + 1) {
         const nextStepRod = FISHING_ROD_BY_TIER[currentRodTier + 1];
+        const desc = `• Vui lòng nâng cấp lên **Bậc ${currentRodTier + 1} — ${nextStepRod?.name}** trước khi rèn **${desiredRod.name}**!`;
         return {
           success: false,
           status: 200,
           error: 'MUST_UPGRADE_SEQUENTIALLY',
           title: 'CẦN NÂNG CẤP TUẦN TỰ',
-          description: `• Vui lòng nâng cấp lên **Bậc ${currentRodTier + 1} — ${nextStepRod?.name}** trước khi rèn **${desiredRod.name}**!`,
-          message: `Phải nâng cấp lên Bậc ${currentRodTier + 1} trước.`,
+          description: desc,
+          message: desc,
         };
       }
 
       if (curNguPhu < desiredRod.cost_ngu_phu) {
+        const desc = `• Rèn **${desiredRod.name}** cần **${desiredRod.cost_ngu_phu.toLocaleString('vi-VN')} Ngư Phù** *(hiện có: ${curNguPhu.toLocaleString('vi-VN')})*.`;
         return {
           success: false,
           status: 200,
           error: 'INSUFFICIENT_NGU_PHU',
           title: `${uiEm('ui_cross')} KHÔNG ĐỦ NGƯ PHÙ`,
-          description: `• Rèn **${desiredRod.name}** cần **${desiredRod.cost_ngu_phu.toLocaleString('vi-VN')} Ngư Phù** *(hiện có: ${curNguPhu.toLocaleString('vi-VN')})*.`,
-          message: `Cần ${desiredRod.cost_ngu_phu} Ngư Phù để nâng cấp.`,
+          description: desc,
+          message: desc,
         };
       }
       if (curScales < desiredRod.cost_boss_scales) {
+        const desc = `• Rèn thần khí **${desiredRod.name}** cần **${desiredRod.cost_boss_scales}× Vảy Hải Vương** *(hiện có: ${curScales})*! Hãy săn Thủy Quái Hải Vương để thu thập thêm.`;
         return {
           success: false,
           status: 200,
           error: 'INSUFFICIENT_SEA_BOSS_SCALES',
           title: `${uiEm('ui_cross')} THIẾU VẢY HẢI VƯƠNG`,
-          description: `• Rèn thần khí **${desiredRod.name}** cần **${desiredRod.cost_boss_scales}× Vảy Hải Vương** *(hiện có: ${curScales})*! Hãy săn Thủy Quái Hải Vương để thu thập thêm.`,
-          message: `Cần ${desiredRod.cost_boss_scales} Vảy Hải Vương để rèn ${desiredRod.name}.`,
+          description: desc,
+          message: desc,
         };
       }
 
@@ -2502,52 +2594,56 @@ export async function fishingShopAction(userId, { action, targetId, qty = 1, pay
       };
     }
 
-    // Đổi Mồi Câu (bait_ngu_sac qua farm_essence hoặc ngu_phu; bait_dan_huong qua ngu_phu; bait_huyet_long tối đa 2/ngày qua ngu_phu)
+    // Đổi Mồi Câu (bait_ngu_sac & bait_huyet_long qua farm_essence hoặc ngu_phu; bait_dan_huong qua ngu_phu; bait_huyet_long tối đa 2/ngày)
     const normBaitId = normalizeBaitId(cleanTarget);
     const bait = FISHING_BAIT_BY_ID[normBaitId];
     if (!bait) {
+      const desc = 'Vật phẩm cần đổi tại Ngư Cụ Các không hợp lệ.';
       return {
         success: false,
         status: 400,
         error: 'INVALID_SHOP_TARGET',
         title: 'NGƯ CỤ CÁC',
-        description: 'Vật phẩm cần đổi tại Ngư Cụ Các không hợp lệ.',
-        message: 'Vật phẩm cần đổi không hợp lệ.',
+        description: desc,
+        message: desc,
       };
     }
     if (bait.is_free) {
+      const desc = '• **Mồi Trùn Linh Thảo** được cấp miễn phí sẵn mỗi ngày, không cần mua!';
       return {
         success: false,
         status: 200,
         error: 'BAIT_IS_FREE_DAILY',
         title: 'MỒI MIỄN PHÍ HẰNG NGÀY',
-        description: '• **Mồi Trùn Linh Thảo** được cấp miễn phí sẵn mỗi ngày, không cần mua!',
-        message: 'Mồi Trùn Linh Thảo miễn phí hằng ngày.',
+        description: desc,
+        message: desc,
       };
     }
 
     const buyQty = parsePositiveSafeInt(qty, { min: 1, max: 100 });
     if (buyQty === null) {
+      const desc = 'Số lượng mồi cần đổi phải là số nguyên dương hợp lệ (1–100).';
       return {
         success: false,
         status: 400,
         error: 'INVALID_QUANTITY',
         title: 'NGƯ CỤ CÁC',
-        description: 'Số lượng mồi cần đổi phải là số nguyên dương hợp lệ (1–100).',
-        message: 'Số lượng mồi không hợp lệ.',
+        description: desc,
+        message: desc,
       };
     }
 
     if (bait.bait_id === 'bait_huyet_long' && daily.huyetLongBoughtToday + buyQty > bait.daily_buy_limit) {
       const leftToday = Math.max(0, bait.daily_buy_limit - daily.huyetLongBoughtToday);
+      const desc = `• **${bait.name}** giới hạn đổi tối đa **${bait.daily_buy_limit} viên/ngày** *(hôm nay còn đổi được: ${leftToday} viên)*.`;
       return {
         success: false,
         status: 200,
         error: 'DAILY_BAIT_LIMIT_REACHED',
         huyet_long_remaining_today: leftToday,
         title: `${uiEm('ui_warn')} ĐẠT GIỚI HẠN MỒI HUYẾT LONG TRONG NGÀY`,
-        description: `• **${bait.name}** giới hạn đổi tối đa **${bait.daily_buy_limit} viên/ngày** *(hôm nay còn đổi được: ${leftToday} viên)*.`,
-        message: `${bait.name} giới hạn tối đa ${bait.daily_buy_limit} viên/ngày.`,
+        description: desc,
+        message: desc,
       };
     }
 
@@ -2555,7 +2651,7 @@ export async function fishingShopAction(userId, { action, targetId, qty = 1, pay
     const userEssence = Math.max(0, Math.floor(Number(user.farm_essence || 0)));
     let useEssence = false;
 
-    if (bait.bait_id === 'bait_ngu_sac') {
+    if (Number(bait.cost_farm_essence || 0) > 0) {
       if (rawPayMethod === 'essence' || rawPayMethod === 'farm_essence' || cleanAction === 'buy_bait_essence') {
         useEssence = true;
       } else if (rawPayMethod === 'ngu_phu' || cleanAction === 'buy_bait_ngu_phu') {
@@ -2575,66 +2671,104 @@ export async function fishingShopAction(userId, { action, targetId, qty = 1, pay
     if (useEssence) {
       const totalEssCost = bait.cost_farm_essence * buyQty;
       if (userEssence < totalEssCost) {
+        const desc = `• Đổi **${buyQty}× ${bait.name}** cần **${totalEssCost.toLocaleString('vi-VN')} Linh Quả** *(hiện có: ${userEssence.toLocaleString('vi-VN')})*.`;
         return {
           success: false,
           status: 200,
           error: 'INSUFFICIENT_FARM_ESSENCE',
           title: `${uiEm('ui_cross')} KHÔNG ĐỦ LINH QUẢ`,
-          description: `• Đổi **${buyQty}× ${bait.name}** cần **${totalEssCost.toLocaleString('vi-VN')} Linh Quả** *(hiện có: ${userEssence.toLocaleString('vi-VN')})*.`,
-          message: `Cần ${totalEssCost} Linh Quả để đổi ${buyQty}x ${bait.name}.`,
+          description: desc,
+          message: desc,
         };
       }
       nextEssence = userEssence - totalEssCost;
-      const { error: uUpdErr } = await db
+      const { data: casUser, error: uUpdErr } = await db
         .from('users')
         .update({ farm_essence: nextEssence, updated_at: now.toISOString() })
-        .eq('user_id', cleanId);
-      if (uUpdErr) throw new Error(`Fishing deduct farm_essence failed: ${uUpdErr.message}`);
+        .eq('user_id', cleanId)
+        .gte('farm_essence', totalEssCost)
+        .select('user_id, farm_essence')
+        .maybeSingle();
+      if (uUpdErr || !casUser) {
+        const desc = `• Đổi **${buyQty}× ${bait.name}** cần **${totalEssCost.toLocaleString('vi-VN')} Linh Quả** *(hiện có: ${userEssence.toLocaleString('vi-VN')})*.`;
+        return {
+          success: false,
+          status: 200,
+          error: 'INSUFFICIENT_FARM_ESSENCE',
+          title: `${uiEm('ui_cross')} KHÔNG ĐỦ LINH QUẢ`,
+          description: desc,
+          message: desc,
+        };
+      }
       spentText = `-${totalEssCost.toLocaleString('vi-VN')} Linh Quả`;
     } else {
       const totalNpCost = bait.cost_ngu_phu * buyQty;
       if (curNguPhu < totalNpCost) {
+        const desc = `• Đổi **${buyQty}× ${bait.name}** cần **${totalNpCost.toLocaleString('vi-VN')} Ngư Phù** *(hiện có: ${curNguPhu.toLocaleString('vi-VN')})*.`;
         return {
           success: false,
           status: 200,
           error: 'INSUFFICIENT_NGU_PHU',
           title: `${uiEm('ui_cross')} KHÔNG ĐỦ NGƯ PHÙ`,
-          description: `• Đổi **${buyQty}× ${bait.name}** cần **${totalNpCost.toLocaleString('vi-VN')} Ngư Phù** *(hiện có: ${curNguPhu.toLocaleString('vi-VN')})*.`,
-          message: `Cần ${totalNpCost} Ngư Phù để đổi ${buyQty}x ${bait.name}.`,
+          description: desc,
+          message: desc,
         };
       }
       nextNguPhu = curNguPhu - totalNpCost;
       spentText = `-${totalNpCost.toLocaleString('vi-VN')} Ngư Phù`;
     }
 
+    const nextHuyetLongToday = bait.bait_id === 'bait_huyet_long'
+      ? daily.huyetLongBoughtToday + buyQty
+      : daily.huyetLongBoughtToday;
+
+    const prevSelectedBaitId = profile.selected_bait_id || 'bait_linh_thao';
+    try {
+      await updateFishingProfileRow(db, cleanId, {
+        ngu_phu: nextNguPhu,
+        selected_bait_id: bait.bait_id,
+        casts_date: todayKey,
+        casts_used: daily.castsUsed,
+        traps_used: daily.trapsUsed,
+        huyet_long_bought_today: nextHuyetLongToday,
+      });
+    } catch (profErr) {
+      if (useEssence) {
+        try {
+          await db.from('users').update({ farm_essence: userEssence, updated_at: now.toISOString() }).eq('user_id', cleanId);
+        } catch {}
+      }
+      throw profErr;
+    }
+
     const invGrant = await adjustInventoryQtyAtomic(cleanId, bait.bait_id, 'consumable', buyQty, 999, { client: db });
     if (!invGrant.ok) {
+      try {
+        await updateFishingProfileRow(db, cleanId, {
+          ngu_phu: curNguPhu,
+          selected_bait_id: prevSelectedBaitId,
+          casts_date: todayKey,
+          casts_used: daily.castsUsed,
+          traps_used: daily.trapsUsed,
+          huyet_long_bought_today: daily.huyetLongBoughtToday,
+        });
+      } catch {}
       if (useEssence) {
-        await db.from('users').update({ farm_essence: userEssence, updated_at: now.toISOString() }).eq('user_id', cleanId).catch(() => {});
+        try {
+          await db.from('users').update({ farm_essence: userEssence, updated_at: now.toISOString() }).eq('user_id', cleanId);
+        } catch {}
       }
+      const desc = `• Không thể thêm mồi vào túi (${invGrant.error || 'UNKNOWN'}).`;
       return {
         success: false,
         status: 200,
         error: invGrant.error || 'INVENTORY_GRANT_FAILED',
         title: 'NGƯ CỤ CÁC',
-        description: `• Không thể thêm mồi vào túi (${invGrant.error || 'UNKNOWN'}).`,
-        message: 'Không thể thêm mồi vào túi.',
+        description: desc,
+        message: desc,
       };
     }
     invalidateInventoryCache(cleanId);
-
-    const nextHuyetLongToday = bait.bait_id === 'bait_huyet_long'
-      ? daily.huyetLongBoughtToday + buyQty
-      : daily.huyetLongBoughtToday;
-
-    await updateFishingProfileRow(db, cleanId, {
-      ngu_phu: nextNguPhu,
-      selected_bait_id: bait.bait_id,
-      casts_date: todayKey,
-      casts_used: daily.castsUsed,
-      traps_used: daily.trapsUsed,
-      huyet_long_bought_today: nextHuyetLongToday,
-    });
 
     const newOwnedBait = Number(invGrant.newQty ?? ((baitCounts[bait.bait_id] || 0) + buyQty));
     const baitDesc = [
@@ -2674,20 +2808,22 @@ export async function cookTienTruDish(userId, { dishId } = {}, opts = {}) {
   const cleanDishId = String(dishId || '').trim();
   const dish = TIEN_TRU_DISH_BY_ID[cleanDishId];
   if (!dish) {
+    const desc = `Mã món ăn \`${dishId}\` không tồn tại trong thực đơn Tiên Trù.`;
     return {
       success: false,
       status: 400,
       error: 'INVALID_DISH_ID',
       title: 'TIÊN TRÙ LINH THIỆN',
-      description: `Mã món ăn \`${dishId}\` không tồn tại trong thực đơn Tiên Trù.`,
-      message: 'Mã món Tiên Trù không hợp lệ.',
+      description: desc,
+      message: desc,
     };
   }
 
   return withGlobalUserLock(cleanId, async () => {
     const { user, profile } = await ensureUserAndFishingProfile(db, cleanId, opts);
     if (!user) {
-      return { success: false, status: 404, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ tu sĩ.' };
+      const desc = 'Không tìm thấy hồ sơ tu sĩ.';
+      return { success: false, status: 404, error: 'USER_NOT_FOUND', title: 'TIÊN TRÙ LINH THIỆN', description: desc, message: desc };
     }
 
     const bag = normalizeFishBag(profile.fish_bag_json);
@@ -2697,13 +2833,14 @@ export async function cookTienTruDish(userId, { dishId } = {}, opts = {}) {
     const curNguPhu = Math.max(0, Math.floor(Number(profile.ngu_phu || 0)));
 
     if (curNguPhu < costNguPhu) {
+      const desc = `• Chế biến **${dish.name}** cần **${costNguPhu} Ngư Phù** *(hiện có: ${curNguPhu})*.\n• Công thức: **${recipe.label}**.`;
       return {
         success: false,
         status: 200,
         error: 'INSUFFICIENT_NGU_PHU',
         title: `${uiEm('ui_cross')} THIẾU GIA VỊ NGƯ PHÙ`,
-        description: `• Chế biến **${dish.name}** cần **${costNguPhu} Ngư Phù** *(hiện có: ${curNguPhu})*.\n• Công thức: **${recipe.label}**.`,
-        message: `Cần ${costNguPhu} Ngư Phù để nấu ${dish.name}.`,
+        description: desc,
+        message: desc,
       };
     }
 
@@ -2720,13 +2857,14 @@ export async function cookTienTruDish(userId, { dishId } = {}, opts = {}) {
       const haveQty = availMap[spec.fish_id] || 0;
       if (haveQty < needQty) {
         const reqFishName = FISH_BY_ID[spec.fish_id]?.name || spec.fish_id;
+        const desc = `• Món **${dish.name}** yêu cầu **${needQty}× ${reqFishName}** ngoài Bể Thủy Cung *(hiện có sẵn: ${haveQty})*.\n• Công thức: **${recipe.label}**.`;
         return {
           success: false,
           status: 200,
           error: 'INSUFFICIENT_FISH_INGREDIENT',
           title: `${uiEm('ui_cross')} THIẾU NGUYÊN LIỆU CÁ ĐẶC SẢN`,
-          description: `• Món **${dish.name}** yêu cầu **${needQty}× ${reqFishName}** ngoài Bể Thủy Cung *(hiện có sẵn: ${haveQty})*.\n• Công thức: **${recipe.label}**.`,
-          message: `Thiếu ${reqFishName} để chế biến ${dish.name}.`,
+          description: desc,
+          message: desc,
         };
       }
       availMap[spec.fish_id] -= needQty;
@@ -2764,13 +2902,14 @@ export async function cookTienTruDish(userId, { dishId } = {}, opts = {}) {
 
       if (remainingAny > 0) {
         const minLabel = FISH_RARITY_META[recipe.min_rarity_key]?.label || 'Phàm Phẩm';
+        const desc = `• Chế biến **${dish.name}** cần **${recipe.label}** *(còn thiếu ${remainingAny} con bậc ${minLabel} trở lên ngoài Bể Thủy Cung)*.`;
         return {
           success: false,
           status: 200,
           error: 'INSUFFICIENT_FISH_INGREDIENT',
           title: `${uiEm('ui_cross')} CHƯA ĐỦ CÁ NGUYÊN LIỆU`,
-          description: `• Chế biến **${dish.name}** cần **${recipe.label}** *(còn thiếu ${remainingAny} con bậc ${minLabel} trở lên ngoài Bể Thủy Cung)*.`,
-          message: `Chưa đủ cá nguyên liệu để nấu ${dish.name}.`,
+          description: desc,
+          message: desc,
         };
       }
     }
@@ -2788,13 +2927,14 @@ export async function cookTienTruDish(userId, { dishId } = {}, opts = {}) {
       const stackMsg = grantRes.error === 'EXCEEDS_MAX_STACK'
         ? `Túi đồ của bạn đã đầy tối đa **${dish.max_stack || 20}× ${dish.name}**! Hãy dùng bớt qua \`/use\` trước khi nấu thêm.`
         : `Không thể thêm món ăn vào túi (${grantRes.error || 'UNKNOWN'}).`;
+      const desc = `• ${stackMsg}`;
       return {
         success: false,
         status: 200,
         error: grantRes.error || 'COOK_GRANT_FAILED',
         title: `${uiEm('ui_warn')} KHÔNG THỂ CHẾ BIẾN`,
-        description: `• ${stackMsg}`,
-        message: stackMsg,
+        description: desc,
+        message: desc,
       };
     }
 
@@ -2855,23 +2995,26 @@ export async function giftFishToPet(userId, { fishId } = {}, opts = {}) {
   const cleanFishId = String(fishId || '').trim();
   const fishMeta = FISH_BY_ID[cleanFishId];
   if (!fishMeta) {
+    const desc = `Mã loài cá \`${fishId}\` không hợp lệ.`;
     return {
       success: false,
       status: 400,
       error: 'INVALID_FISH_ID',
       title: 'ĐÚT CÁ CHO LINH THÚ',
-      description: `Mã loài cá \`${fishId}\` không hợp lệ.`,
-      message: 'Mã loài cá không hợp lệ.',
+      description: desc,
+      message: desc,
     };
   }
 
   return withGlobalUserLock(cleanId, async () => {
     const { user, profile } = await ensureUserAndFishingProfile(db, cleanId, opts);
     if (!user) {
-      return { success: false, status: 404, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ tu sĩ.' };
+      const desc = 'Không tìm thấy hồ sơ tu sĩ.';
+      return { success: false, status: 404, error: 'USER_NOT_FOUND', title: 'ĐÚT CÁ CHO LINH THÚ', description: desc, message: desc };
     }
 
     const bag = normalizeFishBag(profile.fish_bag_json);
+    const prevFishBagSerialized = serializeFishBag(normalizeFishBag(profile.fish_bag_json));
     const reservedSet = getAquariumReservedFishSet(profile.aquarium_slots_json);
     const ownedQty = bag[cleanFishId]?.qty || 0;
     const reserved = reservedSet.has(cleanFishId) ? 1 : 0;
@@ -2880,54 +3023,72 @@ export async function giftFishToPet(userId, { fishId } = {}, opts = {}) {
       const msg = ownedQty > 0
         ? `Cá **${fishMeta.name}** duy nhất của bạn đang trưng bày trong **Bể Thủy Cung**!`
         : `Bạn không có **${fishMeta.name}** trong giỏ cá.`;
+      const desc = `• ${msg}`;
       return {
         success: false,
         status: 200,
         error: 'INSUFFICIENT_FISH',
         title: `${uiEm('ui_cross')} KHÔNG ĐỦ CÁ TRONG GIỎ`,
-        description: `• ${msg}`,
-        message: msg,
+        description: desc,
+        message: desc,
       };
     }
 
-    const { data: pets, error: petErr } = await db
-      .from('user_pets')
-      .select('*')
-      .eq('user_id', cleanId)
-      .order('is_active', { ascending: false })
-      .order('pet_id', { ascending: true });
+    const [{ data: pets, error: petErr }, busyExp] = await Promise.all([
+      db
+        .from('user_pets')
+        .select('*')
+        .eq('user_id', cleanId)
+        .order('is_active', { ascending: false })
+        .order('pet_id', { ascending: true }),
+      db === defaultSupabase ? getUserBusyExplorationAssets(cleanId).catch(() => null) : Promise.resolve(null),
+    ]);
     if (petErr) throw new Error(`Fishing read user_pets failed: ${petErr.message}`);
     const activePet = (pets || []).find((p) => p.is_active) || (pets || [])[0] || null;
     if (!activePet) {
+      const desc = '• Bạn chưa có Linh Thú nào để đút cá! Hãy triệu hồi Linh Thú qua `/roll loai:pet` trước.';
       return {
         success: false,
         status: 200,
         error: 'NO_ACTIVE_PET',
         title: 'CHƯA CÓ LINH THÚ CHÍNH',
-        description: '• Bạn chưa có Linh Thú nào để đút cá! Hãy triệu hồi Linh Thú qua `/roll loai:pet` trước.',
-        message: 'Bạn chưa có Linh Thú nào.',
+        description: desc,
+        message: desc,
+      };
+    }
+    if (activePet.status === 'exploring' || (busyExp?.isExploring && String(busyExp.busyPetId) === String(activePet.pet_id))) {
+      const desc = `• **${activePet.pet_name}** đang đi Thám Hiểm (\`/explorer\`), hãy đợi bé trở về rồi đút cá nhé!`;
+      return {
+        success: false,
+        status: 200,
+        error: 'PET_BUSY_EXPLORING',
+        title: 'LINH THÚ ĐANG THÁM HIỂM',
+        description: desc,
+        message: desc,
       };
     }
     if (activePet.status === 'injured') {
+      const desc = `• **${activePet.pet_name}** đang bị Trọng Thương, hãy chữa trị trong \`/explorer\` trước khi đút cá!`;
       return {
         success: false,
         status: 200,
         error: 'PET_INJURED',
         title: 'LINH THÚ ĐANG TRỌNG THƯƠNG',
-        description: `• **${activePet.pet_name}** đang bị Trọng Thương, hãy chữa trị trong \`/explorer\` trước khi đút cá!`,
-        message: `${activePet.pet_name} đang bị Trọng Thương.`,
+        description: desc,
+        message: desc,
       };
     }
 
     const beforeBond = computeBondTierState(activePet);
     if (beforeBond.isMaxTier) {
+      const desc = `• **${activePet.pet_name}** đã đạt tối đa **Bậc ${beforeBond.maxTier}/${beforeBond.maxTier} (${beforeBond.maxPoints.toLocaleString('vi-VN')} điểm)**!`;
       return {
         success: false,
         status: 200,
         error: 'MAX_BOND_REACHED',
         title: 'ĐÃ ĐẠT ĐỈNH THIỆN CẢM',
-        description: `• **${activePet.pet_name}** đã đạt tối đa **Bậc ${beforeBond.maxTier}/${beforeBond.maxTier} (${beforeBond.maxPoints.toLocaleString('vi-VN')} điểm)**!`,
-        message: `${activePet.pet_name} đã đạt tối đa Thiện Cảm.`,
+        description: desc,
+        message: desc,
       };
     }
 
@@ -2936,13 +3097,14 @@ export async function giftFishToPet(userId, { fishId } = {}, opts = {}) {
       : 0;
     const capLeft = Math.max(0, PET_BOND_GIFT_DAILY_CAP - usedGiftToday);
     if (capLeft <= 0) {
+      const desc = `• **${activePet.pet_name}** đã nhận đủ **${PET_BOND_GIFT_DAILY_CAP}/${PET_BOND_GIFT_DAILY_CAP} điểm** quà thường hôm nay (reset lúc **00:00 UTC+7**).`;
       return {
         success: false,
         status: 200,
         error: 'GIFT_DAILY_CAP_REACHED',
         title: `${uiEm('ui_warn')} ĐẠT TRẦN QUÀ TẶNG HÔM NAY`,
-        description: `• **${activePet.pet_name}** đã nhận đủ **${PET_BOND_GIFT_DAILY_CAP}/${PET_BOND_GIFT_DAILY_CAP} điểm** quà thường hôm nay (reset lúc **00:00 UTC+7**).`,
-        message: `Đã đạt trần ${PET_BOND_GIFT_DAILY_CAP} điểm quà tặng hôm nay.`,
+        description: desc,
+        message: desc,
       };
     }
 
@@ -2967,57 +3129,67 @@ export async function giftFishToPet(userId, { fishId } = {}, opts = {}) {
     const maxRoom = Math.max(0, beforeBond.maxPoints - beforeBond.points);
     const gainedPoints = Math.max(1, Math.min(rawAffection, capLeft, maxRoom));
     const nextPoints = Math.min(beforeBond.maxPoints, beforeBond.points + gainedPoints);
-    const nextBondState = computeBondTierState(activePet, nextPoints);
     const nextGiftUsed = usedGiftToday + gainedPoints;
 
     removeFishFromNormalizedBag(bag, cleanFishId, 1, { preferNormalFirst: true });
 
-    let finalPointsSaved = nextPoints;
-    if (typeof db.rpc === 'function') {
-      const { data: rpcPts, error: rpcErr } = await db.rpc('rpc_quanli_atomic_bond_add', {
-        p_pet_id: activePet.pet_id,
-        p_delta: gainedPoints,
-        p_max_pts: beforeBond.maxPoints,
-      });
-      if (!rpcErr && rpcPts !== null && rpcPts !== undefined) {
-        finalPointsSaved = Math.min(beforeBond.maxPoints, Number(rpcPts));
-      } else if (rpcErr && !/function .* does not exist|not found/i.test(String(rpcErr.message || ''))) {
-        throw new Error(`Fishing rpc_quanli_atomic_bond_add failed: ${rpcErr.message}`);
-      }
-    }
-
-    const recomputedState = computeBondTierState(activePet, finalPointsSaved);
-    const petPatch = {
-      affection_points: finalPointsSaved,
-      affection_tier: recomputedState.tier,
-      daily_gift_pts_date: todayKey,
-      daily_gift_pts_used: nextGiftUsed,
-    };
-
-    let unlockedBondFrameId = null;
-    if (recomputedState.tier >= 10 && (activePet.is_evolved || activePet.pet_type === 'cuu_vi_hong_ho') && !activePet.bond_frame_unlocked) {
-      const fId = getBondFrameIdForPet(activePet.pet_type);
-      if (fId) {
-        const { error: fErr } = await db
-          .from('user_frames')
-          .upsert({ user_id: cleanId, frame_id: fId, purchased_at: now.toISOString() }, { onConflict: 'user_id,frame_id' });
-        if (fErr) throw new Error(`Fishing unlock bond frame failed: ${fErr.message}`);
-        petPatch.bond_frame_unlocked = true;
-        unlockedBondFrameId = fId;
-      }
-    }
-
-    const { error: updPetErr } = await db
-      .from('user_pets')
-      .update(petPatch)
-      .eq('pet_id', activePet.pet_id);
-    if (updPetErr) {
-      throw new Error(`Fishing update user_pets affection failed: ${updPetErr.message}`);
-    }
-
+    // Trừ cá trong giỏ TRƯỚC khi cộng Thiện Cảm để chống nhân bản điểm khi lỗi ghi giỏ cá
     await updateFishingProfileRow(db, cleanId, {
       fish_bag_json: serializeFishBag(bag),
     });
+
+    let finalPointsSaved = nextPoints;
+    let recomputedState = null;
+    let unlockedBondFrameId = null;
+    try {
+      if (typeof db.rpc === 'function') {
+        const { data: rpcPts, error: rpcErr } = await db.rpc('rpc_quanli_atomic_bond_add', {
+          p_pet_id: activePet.pet_id,
+          p_delta: gainedPoints,
+          p_max_pts: beforeBond.maxPoints,
+        });
+        if (!rpcErr && rpcPts !== null && rpcPts !== undefined) {
+          finalPointsSaved = Math.min(beforeBond.maxPoints, Number(rpcPts));
+        } else if (rpcErr && !/function .* does not exist|not found/i.test(String(rpcErr.message || ''))) {
+          throw new Error(`Fishing rpc_quanli_atomic_bond_add failed: ${rpcErr.message}`);
+        }
+      }
+
+      recomputedState = computeBondTierState(activePet, finalPointsSaved);
+      const petPatch = {
+        affection_points: finalPointsSaved,
+        affection_tier: recomputedState.tier,
+        daily_gift_pts_date: todayKey,
+        daily_gift_pts_used: nextGiftUsed,
+      };
+
+      if (recomputedState.tier >= 10 && (activePet.is_evolved || activePet.pet_type === 'cuu_vi_hong_ho') && !activePet.bond_frame_unlocked) {
+        const fId = getBondFrameIdForPet(activePet.pet_type);
+        if (fId) {
+          const { error: fErr } = await db
+            .from('user_frames')
+            .upsert({ user_id: cleanId, frame_id: fId, purchased_at: now.toISOString() }, { onConflict: 'user_id,frame_id' });
+          if (fErr) throw new Error(`Fishing unlock bond frame failed: ${fErr.message}`);
+          petPatch.bond_frame_unlocked = true;
+          unlockedBondFrameId = fId;
+        }
+      }
+
+      const { error: updPetErr } = await db
+        .from('user_pets')
+        .update(petPatch)
+        .eq('pet_id', activePet.pet_id);
+      if (updPetErr) {
+        throw new Error(`Fishing update user_pets affection failed: ${updPetErr.message}`);
+      }
+    } catch (petPersistErr) {
+      try {
+        await updateFishingProfileRow(db, cleanId, {
+          fish_bag_json: prevFishBagSerialized,
+        });
+      } catch {}
+      throw petPersistErr;
+    }
 
     const tasteMatchLabel = matchesSpeciesTaste || lovesSeafood
       ? ' *(Hợp khẩu vị • Thưởng điểm tối đa!)*'
@@ -3066,13 +3238,14 @@ export async function manageAquarium(userId, { action, fishId, slotIndex } = {},
 
   const cleanAction = String(action || 'place').trim().toLowerCase();
   if (!['place', 'add', 'equip', 'remove', 'unequip', 'clear', 'clear_all'].includes(cleanAction)) {
+    const desc = 'Thao tác Bể Thủy Cung không hợp lệ (hỗ trợ `place`, `remove`, `clear_all`).';
     return {
       success: false,
       status: 400,
       error: 'INVALID_AQUARIUM_ACTION',
       title: 'BỂ THỦY CUNG TIÊN PHỦ',
-      description: 'Thao tác Bể Thủy Cung không hợp lệ (hỗ trợ `place`, `remove`, `clear_all`).',
-      message: 'Thao tác Bể Thủy Cung không hợp lệ.',
+      description: desc,
+      message: desc,
     };
   }
 
@@ -3080,13 +3253,14 @@ export async function manageAquarium(userId, { action, fishId, slotIndex } = {},
   if (slotIndex !== null && slotIndex !== undefined && String(slotIndex).trim() !== '') {
     const rawSlotInt = parsePositiveSafeInt(slotIndex, { min: 0, max: AQUARIUM_MAX_SLOTS });
     if (rawSlotInt === null) {
+      const desc = `Vị trí ô Thủy Cung phải từ \`1\` đến \`${AQUARIUM_MAX_SLOTS}\`.`;
       return {
         success: false,
         status: 400,
         error: 'INVALID_AQUARIUM_SLOT',
         title: 'BỂ THỦY CUNG TIÊN PHỦ',
-        description: `Vị trí ô Thủy Cung phải từ \`1\` đến \`${AQUARIUM_MAX_SLOTS}\`.`,
-        message: 'Vị trí ô Thủy Cung không hợp lệ.',
+        description: desc,
+        message: desc,
       };
     }
     parsedSlotZeroBased = rawSlotInt >= 1 ? rawSlotInt - 1 : 0;
@@ -3095,7 +3269,8 @@ export async function manageAquarium(userId, { action, fishId, slotIndex } = {},
   return withGlobalUserLock(cleanId, async () => {
     const { user, profile } = await ensureUserAndFishingProfile(db, cleanId, opts);
     if (!user) {
-      return { success: false, status: 404, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ tu sĩ.' };
+      const desc = 'Không tìm thấy hồ sơ tu sĩ.';
+      return { success: false, status: 404, error: 'USER_NOT_FOUND', title: 'BỂ THỦY CUNG TIÊN PHỦ', description: desc, message: desc };
     }
 
     const bag = normalizeFishBag(profile.fish_bag_json);
@@ -3116,38 +3291,41 @@ export async function manageAquarium(userId, { action, fishId, slotIndex } = {},
       if (cleanFishId) {
         const idx = slots.findIndex((s) => s?.fish_id === cleanFishId);
         if (idx === -1) {
+          const desc = '• Loài cá này hiện không có trong Bể Thủy Cung!';
           return {
             success: false,
             status: 200,
             error: 'FISH_NOT_IN_AQUARIUM',
             title: 'BỂ THỦY CUNG TIÊN PHỦ',
-            description: '• Loài cá này hiện không có trong Bể Thủy Cung!',
-            message: 'Loài cá này hiện không có trong Bể Thủy Cung.',
+            description: desc,
+            message: desc,
           };
         }
         removedEntry = slots[idx];
         slots[idx] = null;
       } else if (parsedSlotZeroBased !== null) {
         if (!slots[parsedSlotZeroBased]) {
+          const desc = `• Ô Thủy Cung #${parsedSlotZeroBased + 1} hiện đang trống!`;
           return {
             success: false,
             status: 200,
             error: 'AQUARIUM_SLOT_EMPTY',
             title: 'BỂ THỦY CUNG TIÊN PHỦ',
-            description: `• Ô Thủy Cung #${parsedSlotZeroBased + 1} hiện đang trống!`,
-            message: `Ô Thủy Cung #${parsedSlotZeroBased + 1} đang trống.`,
+            description: desc,
+            message: desc,
           };
         }
         removedEntry = slots[parsedSlotZeroBased];
         slots[parsedSlotZeroBased] = null;
       } else {
+        const desc = 'Vui lòng chọn loài cá hoặc số ô Thủy Cung cần thu hồi.';
         return {
           success: false,
           status: 400,
           error: 'MISSING_AQUARIUM_REMOVE_TARGET',
           title: 'BỂ THỦY CUNG TIÊN PHỦ',
-          description: 'Vui lòng chọn loài cá hoặc số ô Thủy Cung cần thu hồi.',
-          message: 'Thiếu thông tin loài cá hoặc ô cần thu hồi.',
+          description: desc,
+          message: desc,
         };
       }
       actionNote = `Đã đưa **${removedEntry.fish_name}** ra khỏi Bể Thủy Cung.`;
@@ -3156,36 +3334,39 @@ export async function manageAquarium(userId, { action, fishId, slotIndex } = {},
       const cleanFishId = String(fishId || '').trim();
       const fishMeta = FISH_BY_ID[cleanFishId];
       if (!fishMeta) {
+        const desc = `Mã loài cá \`${fishId}\` không hợp lệ.`;
         return {
           success: false,
           status: 400,
           error: 'INVALID_FISH_ID',
           title: 'BỂ THỦY CUNG TIÊN PHỦ',
-          description: `Mã loài cá \`${fishId}\` không hợp lệ.`,
-          message: 'Mã loài cá không hợp lệ.',
+          description: desc,
+          message: desc,
         };
       }
       const bagInfo = bag[cleanFishId];
       if (!bagInfo || bagInfo.qty <= 0) {
+        const desc = `• Bạn cần có ít nhất **1× ${fishMeta.name}** trong giỏ cá để thả vào Bể Thủy Cung!`;
         return {
           success: false,
           status: 200,
           error: 'FISH_NOT_OWNED',
           title: `${uiEm('ui_cross')} CHƯA SỞ HỮU CÁ TRONG GIỎ`,
-          description: `• Bạn cần có ít nhất **1× ${fishMeta.name}** trong giỏ cá để thả vào Bể Thủy Cung!`,
-          message: `Bạn chưa có ${fishMeta.name} trong giỏ cá.`,
+          description: desc,
+          message: desc,
         };
       }
 
       const existingIdx = slots.findIndex((s) => s?.fish_id === cleanFishId);
       if (existingIdx !== -1 && (parsedSlotZeroBased === null || parsedSlotZeroBased !== existingIdx)) {
+        const desc = `• **${fishMeta.name}** đã đang bơi ở **Ô #${existingIdx + 1}**! Bể Thủy Cung tối đa 6 ô yêu cầu **6 loài cá hoàn toàn khác nhau**.`;
         return {
           success: false,
           status: 200,
           error: 'DUPLICATE_AQUARIUM_SPECIES',
           title: `${uiEm('ui_warn')} TRÙNG LOÀI TRONG THỦY CUNG`,
-          description: `• **${fishMeta.name}** đã đang bơi ở **Ô #${existingIdx + 1}**! Bể Thủy Cung tối đa 6 ô yêu cầu **6 loài cá hoàn toàn khác nhau**.`,
-          message: `${fishMeta.name} đã có sẵn trong Bể Thủy Cung (yêu cầu 6 loài khác nhau).`,
+          description: desc,
+          message: desc,
         };
       }
 
@@ -3193,13 +3374,14 @@ export async function manageAquarium(userId, { action, fishId, slotIndex } = {},
         ? parsedSlotZeroBased
         : slots.findIndex((s) => s === null);
       if (targetIdx === -1) {
+        const desc = `• Toàn bộ **${AQUARIUM_MAX_SLOTS}/${AQUARIUM_MAX_SLOTS}** ô Bể Thủy Cung đã có cá! Hãy chọn \`slotIndex\` cụ thể (1–6) để thay thế hoặc gỡ bớt 1 ô trước.`;
         return {
           success: false,
           status: 200,
           error: 'AQUARIUM_FULL',
           title: `${uiEm('ui_warn')} BỂ THỦY CUNG ĐÃ ĐẦY 6/6 Ô`,
-          description: `• Toàn bộ **${AQUARIUM_MAX_SLOTS}/${AQUARIUM_MAX_SLOTS}** ô Bể Thủy Cung đã có cá! Hãy chọn \`slotIndex\` cụ thể (1–6) để thay thế hoặc gỡ bớt 1 ô trước.`,
-          message: `Bể Thủy Cung đã đầy ${AQUARIUM_MAX_SLOTS}/${AQUARIUM_MAX_SLOTS} ô.`,
+          description: desc,
+          message: desc,
         };
       }
 

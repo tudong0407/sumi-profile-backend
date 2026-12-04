@@ -12,7 +12,7 @@ import { equipTarget, invalidateInventoryCache } from './inventoryService.js';
 import { sanitizeUserId } from './profileService.js';
 import { resetTowerAttempts } from './questService.js';
 import { useUniqueForgeResetCard } from './uniqueForgeService.js';
-import { activateQuanliSeaSupplyBox } from './quanliService.js';
+import { activateQuanliSeaSupplyBox, settleActivePetShoppingAndDiscontent } from './quanliService.js';
 import { reduceUserVeinFatiguePct } from './spiritVeinService.js';
 import { getVnDateKey } from './luckAndFortuneService.js';
 import { em, uiEm } from '../config/emojiHelper.js';
@@ -145,9 +145,22 @@ async function useLinhNguSashimi(uid, opts = {}) {
   const nowIso = now.toISOString();
 
   return withGlobalUserLock(uid, async () => {
+    if (supabase === _supabase) {
+      try {
+        await settleActivePetShoppingAndDiscontent(uid, { now, skipLock: true });
+      } catch {}
+    }
+
     const [{ data: fp }, { data: activePet }] = await Promise.all([
       supabase.from('user_fishing_profiles').select('user_id, sashimi_used_date').eq('user_id', uid).maybeSingle(),
-      supabase.from('user_pets').select('pet_id, pet_name, pet_type, discontent').eq('user_id', uid).eq('is_active', true).maybeSingle(),
+      supabase
+        .from('user_pets')
+        .select('pet_id, pet_name, pet_type, discontent')
+        .eq('user_id', uid)
+        .eq('is_active', true)
+        .order('pet_id', { ascending: true })
+        .limit(1)
+        .maybeSingle(),
     ]);
 
     if (fp?.sashimi_used_date === todayKey) {
@@ -207,14 +220,33 @@ async function useLinhNguSashimi(uid, opts = {}) {
       };
     }
 
-    const { error: fpErr } = await supabase
-      .from('user_fishing_profiles')
-      .upsert(
-        { user_id: uid, sashimi_used_date: todayKey, updated_at: nowIso },
-        { onConflict: 'user_id' },
-      );
+    const { error: fpErr } = fp?.user_id
+      ? await supabase
+          .from('user_fishing_profiles')
+          .update({ sashimi_used_date: todayKey, updated_at: nowIso })
+          .eq('user_id', uid)
+      : await supabase
+          .from('user_fishing_profiles')
+          .upsert(
+            {
+              user_id: uid,
+              rod_tier: 1,
+              selected_ground_id: 'ground_1',
+              selected_bait_id: 'bait_linh_thao',
+              ngu_phu: 0,
+              sea_boss_scales: 0,
+              fish_bag_json: {},
+              active_traps_json: [],
+              aquarium_slots_json: [],
+              sashimi_used_date: todayKey,
+              updated_at: nowIso,
+            },
+            { onConflict: 'user_id' },
+          );
     if (fpErr) {
-      await supabase.from('user_pets').update({ discontent: curDiscontent }).eq('pet_id', activePet.pet_id).catch(() => {});
+      try {
+        await supabase.from('user_pets').update({ discontent: curDiscontent }).eq('pet_id', activePet.pet_id);
+      } catch {}
       await adjustInventoryQtyAtomic(uid, 'dish_linh_ngu_sashimi', 'consumable', 1, null, { client: supabase }).catch(() => {});
       return {
         success: false,

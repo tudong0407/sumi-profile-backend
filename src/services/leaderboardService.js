@@ -160,11 +160,15 @@ export async function getServerLeaderboard(rawType = 'level', limitRaw = 10, opt
   }
 
   if (!db && type !== 'chat' && type !== 'voice' && !(type === 'merchant' && __isQuanliTestMode())) {
+    const msg = 'Supabase chưa sẵn sàng.';
     return {
       success: false,
       status: 503,
       error: 'DB_UNAVAILABLE',
-      message: 'Supabase chưa sẵn sàng.',
+      title: 'THIÊN BẢNG TẠM GIÁN ĐOẠN',
+      summary_leaderboard: msg,
+      description: msg,
+      message: msg,
     };
   }
 
@@ -174,7 +178,7 @@ export async function getServerLeaderboard(rawType = 'level', limitRaw = 10, opt
 
   if (type === 'level') {
     title = `${em('su_level_up')} BẢNG XẾP HẠNG • CAO THỦ TU VI (TOP ${limit})`;
-    const { data, error } = await supabase
+    const { data, error } = await db
       .from('users')
       .select('user_id, username, level, exp')
       .neq('user_id', FUYUMI_USER_ID)
@@ -198,7 +202,7 @@ export async function getServerLeaderboard(rawType = 'level', limitRaw = 10, opt
       }));
   } else if (type === 'wealth') {
     title = `${em('su_linhthach')} BẢNG XẾP HẠNG • PHÚ HỘ LINH THẠCH (TOP ${limit})`;
-    const { data, error } = await supabase
+    const { data, error } = await db
       .from('users')
       .select('user_id, username, level, linh_thach')
       .neq('user_id', FUYUMI_USER_ID)
@@ -221,7 +225,7 @@ export async function getServerLeaderboard(rawType = 'level', limitRaw = 10, opt
       }));
   } else if (type === 'power') {
     title = `${em('su_crossed_swords')} BẢNG XẾP HẠNG • CHIẾN THẦN LINH THÚ (TOP ${limit})`;
-    const { data: pets, error } = await supabase
+    const { data: pets, error } = await db
       .from('user_pets')
       .select('user_id, pet_name, pet_type, level, star, power_score, is_evolved, is_hon_nguyen')
       .eq('is_active', true)
@@ -244,7 +248,7 @@ export async function getServerLeaderboard(rawType = 'level', limitRaw = 10, opt
 
     const uids = filteredPets.map((p) => p.user_id).filter(Boolean);
     const { data: users } = uids.length
-      ? await supabase.from('users').select('user_id, username, level').in('user_id', uids)
+      ? await db.from('users').select('user_id, username, level').in('user_id', uids)
       : { data: [] };
     const userMap = new Map((users || []).map((u) => [u.user_id, u]));
 
@@ -271,9 +275,9 @@ export async function getServerLeaderboard(rawType = 'level', limitRaw = 10, opt
       : `${uiEm('ui_voice_mic')} BẢNG XẾP HẠNG • TOP VOICE NGÀY (${dateKey} • TOP ${limit})`;
 
     let rows = [];
-    if (supabase) {
+    if (db) {
       const orderCol = isChat ? 'chat_exp' : 'voice_exp';
-      const { data, error } = await supabase
+      const { data, error } = await db
         .from('daily_activity_stats')
         .select('user_id, chat_exp, chat_count, voice_exp, voice_minutes')
         .eq('date_key', dateKey)
@@ -286,7 +290,7 @@ export async function getServerLeaderboard(rawType = 'level', limitRaw = 10, opt
 
       const uids = (data || []).map((r) => r.user_id).filter(Boolean);
       const { data: users } = uids.length
-        ? await supabase.from('users').select('user_id, username').in('user_id', uids)
+        ? await db.from('users').select('user_id, username').in('user_id', uids)
         : { data: [] };
       const uMap = new Map((users || []).map((u) => [String(u.user_id), u.username]));
       rows = (data || []).map((r) => ({
@@ -445,7 +449,7 @@ export async function getServerLeaderboard(rawType = 'level', limitRaw = 10, opt
     });
   } else {
     title = `${em('ring_mythic')} BẢNG XẾP HẠNG • TIÊN LỮ VĨNH KẾT (TOP ${limit})`;
-    const { data: marriedUsers, error } = await supabase
+    const { data: marriedUsers, error } = await db
       .from('users')
       .select('user_id, username, marry_user_id, marry_username, marry_ring_id, marry_date')
       .not('marry_user_id', 'is', null);

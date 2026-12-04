@@ -2556,10 +2556,27 @@ app.get('/api/clan/war/status/:userId', requireUpdateAck, async (req, res) => {
 app.get('/api/leaderboard', async (req, res) => {
   try {
     const result = await getServerLeaderboard(req.query.type || 'level', req.query.limit || 10);
-    return res.status(result.status || (result.success ? 200 : 400)).json(result);
+    if (!result?.success) {
+      const msg = result?.summary_leaderboard || result?.message || 'Thiên Bảng tạm thời gián đoạn, vui lòng thử lại sau.';
+      const status = Number(result?.status) >= 500 ? Number(result.status) : 200;
+      return res.status(status).json({
+        ...result,
+        title: result?.title || 'THIÊN BẢNG TẠM GIÁN ĐOẠN',
+        summary_leaderboard: msg,
+        message: result?.message || msg,
+      });
+    }
+    return res.status(200).json(result);
   } catch (err) {
     console.error('[Server] /api/leaderboard error:', err);
-    return res.status(500).json({ success: false, error: 'LEADERBOARD_FAILED', message: err.message });
+    const msg = err?.message || 'Thiên Bảng tạm thời gián đoạn, vui lòng thử lại sau.';
+    return res.status(200).json({
+      success: false,
+      error: 'LEADERBOARD_FAILED',
+      title: 'THIÊN BẢNG TẠM GIÁN ĐOẠN',
+      summary_leaderboard: msg,
+      message: msg,
+    });
   }
 });
 
@@ -4478,8 +4495,8 @@ function respondSafe200(res, result, fallbackTitle = 'Thông Báo') {
   return res.status(200).json({
     ...payload,
     title: safeTitle,
-    description: payload.description || msg,
-    message: msg,
+    description: desc,
+    message: msg || desc,
     top_text: topText,
     body_text: bodyText,
     thumbnail_url: thumbnailUrl,
@@ -4993,9 +5010,10 @@ function respondWave4Json(res, result, fallbackTitle = 'Tiên Hồ Thùy Điếu
   const payload = result && typeof result === 'object' ? result : { success: false, message: 'Lỗi không xác định' };
   const statusNum = Number(payload.status);
   const httpStatus = payload.error === 'INVALID_USER_ID'
-    ? (statusNum >= 400 ? statusNum : 400)
-    : (statusNum >= 500 ? statusNum : (statusNum === 400 ? 400 : 200));
+    ? 400
+    : (statusNum >= 500 ? statusNum : 200);
   const msg = payload.message || payload.description || '';
+  const desc = payload.description || payload.message || '';
   const rawImageUrl = typeof payload.image_url === 'string' ? payload.image_url.trim() : '';
   const rawBannerUrl = typeof payload.banner_image_url === 'string' ? payload.banner_image_url.trim() : '';
   const effectiveImg = rawImageUrl || rawBannerUrl;
@@ -5010,8 +5028,8 @@ function respondWave4Json(res, result, fallbackTitle = 'Tiên Hồ Thùy Điếu
   const enriched = attachRenderRevisionToPayload({
     ...payload,
     title: safeTitle,
-    description: payload.description || msg,
-    message: msg,
+    description: desc,
+    message: msg || desc,
     top_text: topText,
     body_text: bodyText,
     thumbnail_url: thumbnailUrl,

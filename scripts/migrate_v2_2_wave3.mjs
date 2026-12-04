@@ -129,6 +129,21 @@ END $$;`,
   ADD COLUMN IF NOT EXISTS tower_1000_hn BOOLEAN NOT NULL DEFAULT FALSE,
   ADD COLUMN IF NOT EXISTS tower_650_forge_reset BOOLEAN NOT NULL DEFAULT FALSE,
   ADD COLUMN IF NOT EXISTS tower_900_forge_reset BOOLEAN NOT NULL DEFAULT FALSE;`,
+
+    `GRANT ALL PRIVILEGES ON TABLE public.shop_weekly_claims, public.user_team_tower TO postgres;`,
+
+    `DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
+    EXECUTE 'GRANT ALL PRIVILEGES ON TABLE public.shop_weekly_claims, public.user_team_tower TO service_role';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    EXECUTE 'GRANT ALL PRIVILEGES ON TABLE public.shop_weekly_claims, public.user_team_tower TO authenticated';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+    EXECUTE 'GRANT ALL PRIVILEGES ON TABLE public.shop_weekly_claims, public.user_team_tower TO anon';
+  END IF;
+END $$;`,
   ].join('\n\n');
 }
 

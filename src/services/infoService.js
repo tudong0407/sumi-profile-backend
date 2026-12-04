@@ -118,7 +118,9 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
   let matchedExchange = EXCHANGE_ITEMS.find((ex) => ex.exchange_id.toLowerCase() === qLower);
   let matchedRole = GACHA_ROLE_CATALOG.find((r) => r.role_id === cleanMention);
   let matchedLvlRole = LEVEL_ROLE_MILESTONES.find((m) => m.roleId === cleanMention);
-  let matchedCons = ALL_CONSUMABLES.find((c) => c.item_id.toLowerCase() === qLower);
+  let matchedCons = ALL_CONSUMABLES.find(
+    (c) => c.item_id.toLowerCase() === qLower && !FISHING_BAITS.some((b) => b.bait_id === c.item_id),
+  );
   let matchedRing = MARRY_RINGS.find((r) => r.item_id.toLowerCase() === qLower);
   const visibleBgs = BACKGROUND_CATALOG.filter(
     (b) => (b.pet_type !== 'cuu_vi_hong_ho' && !b.is_exclusive_fuyumi && !String(b.bg_id || '').includes('cuu_vi_hong_ho')) || isFuyumi,
@@ -200,7 +202,10 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
     matchedSeed = FARM_SEEDS.find((s) => normText(s.name).includes(qNorm) || s.seed_id.toLowerCase().includes(qLower));
   }
   if (!hasExactMatch()) {
-    matchedCons = ALL_CONSUMABLES.find((c) => normText(c.name).includes(qNorm) || c.item_id.toLowerCase().includes(qLower));
+    matchedCons = ALL_CONSUMABLES.find(
+      (c) => !FISHING_BAITS.some((b) => b.bait_id === c.item_id)
+        && (normText(c.name).includes(qNorm) || c.item_id.toLowerCase().includes(qLower)),
+    );
   }
   if (!hasExactMatch()) {
     matchedExchange = EXCHANGE_ITEMS.find((ex) => normText(ex.name).includes(qNorm) || ex.exchange_id.toLowerCase().includes(qLower));
@@ -865,7 +870,7 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
         `• **Mã UID:** \`${f.fish_id}\` • ${tierEmoji(tierKeyForIcon)} **${f.rarity}**`,
         `• **Vùng xuất hiện:** ${habitatText}`,
         `• **Khung cân nặng:** \`${f.min_kg} – ${f.max_kg} kg\` • **Thế kéo ưa thích:** **${tensionMeta.label}**`,
-        `• **Giá trị gốc:** **${f.base_lt}** ${lt} *(trần Chợ Cá 1.200 LT/ngày)* hoặc **${f.base_ngu_phu}** ${em('fish_token_ngu_phu', em('su_sparkle'))} **Ngư Phù**`,
+        `• **Giá trị gốc:** **${f.base_lt}** ${lt} *(trần Chợ Cá 1.200 LT/ngày; vượt trần tự quy đổi theo mốc **${f.base_ngu_phu}** ${em('fish_token_ngu_phu', em('su_sparkle'))} **Ngư Phù**)*`,
         tasteNames ? `• **Khẩu vị Linh Thú ưa thích (\`/pet\`):** ${tasteNames}` : null,
         `• **Bể Thủy Cung:** Thả vào bể cộng **+1% EXP Chat/Voice • +1% Luck • +1% Quán Hải Sản** *(tối đa 6 ô = +6%, 0% PvP)*`,
         `• **Mô tả:** ${f.desc}`,
@@ -947,7 +952,7 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
         `• **Mã UID:** \`${sb.boss_id}\` • **Hệ:** ${elementEmoji(sb.element)} **${sb.element}**`,
         `• **Ngư Trường xuất hiện:** **${groundMeta?.name || sb.ground_id}** *(Lv.${groundMeta?.min_level || 20}+ • Cần Bậc ${groundMeta?.min_rod_tier || 1}+)*`,
         `• **Lực Chiến Ước Tính:** **~${sb.power_score.toLocaleString('vi-VN')}** *(Tuyệt kỹ HAX: **${sb.hax_skill}** — thua không bao giờ chết hay trọng thương Pet!)*`,
-        `• **Chiến lợi phẩm thuần phục:** **+${sb.scale_drop} Vảy Hải Vương** *(rèn Cần Bậc 6)* + Cá Hoàng Kim **${goldenFish?.name || sb.golden_fish_id}** + **${sb.lt_bonus}** ${lt} + **${sb.ngu_phu_bonus} Ngư Phù**`,
+        `• **Chiến lợi phẩm thuần phục:** **+${sb.scale_drop} Vảy Hải Vương** *(rèn Cần Bậc 6)* + Cá Hoàng Kim **${goldenFish?.name || sb.golden_fish_id}** + **+${sb.ngu_phu_bonus} Ngư Phù**`,
         `• **Rớt Cực Hiếm:** **${(sb.reset_card_chance * 100).toFixed(1)}%** ${em('unique_forge_reset_card')} **Thẻ Tẩy Trần Dung Luyện** • **${(sb.frame_chance * 100).toFixed(1)}%** Khung Avatar **Khung Hải Vương Thùy Điếu** *(+12% EXP & +12% LT)*`,
         `• **Mô tả:** ${sb.desc}`,
       ].join('\n'),
