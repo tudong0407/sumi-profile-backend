@@ -1125,7 +1125,12 @@ export async function convertBetChips(userId, direction, rawAmount) {
         return betErrorPayload('Không đủ Linh Thạch', `Bạn chỉ có \`${Number(ltRes.newBalance ?? lt).toLocaleString('vi-VN')}\` LT.`);
       }
       nextLt = Number(ltRes.newBalance ?? nextLt);
-      await updateUserRow(uid, { bet_chips: nextChips });
+      try {
+        await updateUserRow(uid, { bet_chips: nextChips });
+      } catch (err) {
+        await adjustUserLinhThachAtomic(uid, amount).catch(() => {});
+        throw err;
+      }
     }
     const nextUser = { ...user, linh_thach: nextLt, bet_chips: nextChips };
     const note = `${uiEm('ui_check')} **Quy đổi thành công:** \`-${amount.toLocaleString('vi-VN')}\` LT → \`+${amount.toLocaleString('vi-VN')}\` ${chipEm} *(1:1)*.`;
@@ -1154,7 +1159,11 @@ export async function convertBetChips(userId, direction, rawAmount) {
       await updateUserRow(uid, { bet_chips: nextChips });
       if (ltGain > 0) {
         const ltRes = await adjustUserLinhThachAtomic(uid, ltGain);
-        if (ltRes.ok && ltRes.newBalance !== null) nextLt = Number(ltRes.newBalance);
+        if (!ltRes.ok) {
+          await updateUserRow(uid, { bet_chips: chips }).catch(() => {});
+          return betErrorPayload('Lỗi quy đổi Linh Thạch', 'Không thể cộng Linh Thạch lúc này, Chip đã được giữ nguyên.');
+        }
+        if (ltRes.newBalance !== null) nextLt = Number(ltRes.newBalance);
       }
     }
     const nextUser = { ...user, linh_thach: nextLt, bet_chips: nextChips };

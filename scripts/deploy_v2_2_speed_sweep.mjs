@@ -48,12 +48,12 @@ function isPlainObject(v) {
  */
 export function rewriteRenderUrlsDeep(value) {
   if (typeof value === 'string') {
-    if (!value.includes(OLD_RENDER_ORIGIN)) {
+    const rx = /https?:\/\/sumi-profile-backend\.onrender\.com/gi;
+    const matches = value.match(rx);
+    if (!matches || matches.length === 0) {
       return { value, replacedCount: 0 };
     }
-    const parts = value.split(OLD_RENDER_ORIGIN);
-    const replacedCount = parts.length - 1;
-    return { value: parts.join(NEW_API_ORIGIN), replacedCount };
+    return { value: value.replace(rx, NEW_API_ORIGIN), replacedCount: matches.length };
   }
 
   if (Array.isArray(value)) {
@@ -623,7 +623,7 @@ export function ensureDungeonImmediateAck(elements = []) {
   for (const m of downstreamMsgs) {
     const d = m.data?.data;
     if (!d) continue;
-    if (d.target?.reply === true && !d.ephemeral && Boolean(d.useComponentsV2) === Boolean(usesV2)) {
+    if (d.type === 'advanced_message' && d.target?.reply === true && !d.ephemeral && Boolean(d.useComponentsV2) === Boolean(usesV2)) {
       d.target = { editId: anchorId };
       d.action_id = anchorId;
       delete d.editId;
@@ -711,6 +711,10 @@ function fetchJsonWithTimeout(url, timeoutMs = CDP_TIMEOUT_MS) {
       let data = '';
       res.on('data', (chunk) => { data += chunk; });
       res.on('end', () => {
+        if (res.statusCode && res.statusCode >= 400) {
+          reject(new Error(`HTTP ${res.statusCode} fetching ${url}`));
+          return;
+        }
         try {
           resolve(JSON.parse(data));
         } catch (err) {
@@ -1020,7 +1024,7 @@ function auditDecompressedTrees(inventory) {
       }
       if (el?.type === 'action' && dt?.type === 'string_manipulation' && dt.operation?.type === 'regexReplace') {
         try {
-          new RegExp(dt.operation.search, dt.operation.flags || 'g');
+          new RegExp(String(dt.operation.search || '').trim(), dt.operation.flags || 'g');
         } catch (err) {
           invalidPatterns.push({ kind: item.kind, name: item.name, nodeId: el.id, errs: [err.message] });
         }
