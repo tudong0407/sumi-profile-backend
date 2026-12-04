@@ -1,4 +1,8 @@
-import { supabase } from '../config/supabase.js';
+import { supabase as _supabase } from '../config/supabase.js';
+let supabase = _supabase;
+export function __setSupabaseMockForUse(mockClient) {
+  supabase = mockClient === undefined ? _supabase : mockClient;
+}
 import { SHOP_CONSUMABLE_BY_ID } from '../data/catalog.js';
 import { buildV17SpecialConsumables } from '../data/v17ExpansionCatalog.js';
 import { V19_CDN_BASE } from '../data/v19DungeonCatalog.js';
@@ -7,12 +11,14 @@ import { usePetBondCard } from './petBondService.js';
 import { equipTarget } from './inventoryService.js';
 import { sanitizeUserId } from './profileService.js';
 import { resetTowerAttempts } from './questService.js';
+import { useUniqueForgeResetCard } from './uniqueForgeService.js';
 import { em, uiEm } from '../config/emojiHelper.js';
 import { parsePositiveSafeInt } from '../utils/userMutex.js';
 
 const USABLE_ITEM_IDS = new Set([
   'unique_selector_card',
   'mythic_selector_card',
+  'unique_forge_reset_card',
   'pet_bond_card',
   'farm_auto_card',
   'farm_growth_med',
@@ -108,6 +114,7 @@ export function normalizeUseItemId(raw) {
   if (folded === 'pet_bond_card' || folded.includes('the thien cam')) return 'pet_bond_card';
   if (folded === 'unique_selector_card' || folded.includes('the trieu hoi doc nhat')) return 'unique_selector_card';
   if (folded === 'mythic_selector_card' || folded.includes('the chon than thoai')) return 'mythic_selector_card';
+  if (folded === 'unique_forge_reset_card' || folded.includes('the tay tran dung luyen') || folded.includes('tay tran dung luyen')) return 'unique_forge_reset_card';
   return cleaned.toLowerCase();
 }
 
@@ -124,7 +131,7 @@ export function normalizeUseCategory(raw) {
   return folded;
 }
 
-export async function useConsumableItem(userId, { itemId, category = 'pet', quantity = 1, extraText = '' } = {}) {
+export async function useConsumableItem(userId, { itemId, category = 'pet', quantity = 1, extraText = '' } = {}, opts = {}) {
   const uid = sanitizeUserId(userId);
   if (!uid) {
     return {
@@ -189,6 +196,9 @@ export async function useConsumableItem(userId, { itemId, category = 'pet', quan
   }
   if (cleanItem === 'pet_bond_card') {
     return finalize(await usePetBondCard(uid, qty));
+  }
+  if (cleanItem === 'unique_forge_reset_card') {
+    return finalize(await useUniqueForgeResetCard(uid, opts));
   }
   if (cleanItem === 'tower_reset_card') {
     return finalize(await resetTowerAttempts(uid));

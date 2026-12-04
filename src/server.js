@@ -107,6 +107,13 @@ import {
   claimTower500VeteranBonus,
 } from './services/questService.js';
 import {
+  getTeamTowerHub,
+  saveTeamTowerLoadout,
+  autoFillTeamTower,
+  copyFromLoadouts123,
+  challengeTeamTower,
+} from './services/teamTowerService.js';
+import {
   getEffectiveLuckAndFortune,
   activateLuckPotion,
   drawDailyFortune,
@@ -782,6 +789,14 @@ app.get('/', (req, res) => {
       rank_png: 'GET /api/rank/:userId[.png|.webp]',
       rank_json: 'GET /api/rank/:userId?format=json',
       rank_render_custom: 'POST /api/rank/render',
+      tienhoa_unique_forge_hub: 'GET /api/tienhoa/unique-forge/hub/:userId',
+      tienhoa_unique_forge_execute: 'POST /api/tienhoa/unique-forge/execute',
+      tienhoa_unique_forge_reset_card: 'POST /api/tienhoa/unique-forge/reset-card',
+      team_tower_hub: 'GET /api/team-tower/hub/:userId',
+      team_tower_setup: 'POST /api/team-tower/setup',
+      team_tower_auto_fill: 'POST /api/team-tower/auto-fill',
+      team_tower_copy_loadouts: 'POST /api/team-tower/copy-loadouts',
+      team_tower_challenge: 'POST /api/team-tower/challenge',
     },
   });
 });
@@ -3700,6 +3715,172 @@ app.post('/api/quest/tower500-claim', requireBackendApiKey, requireUpdateAck, as
   } catch (err) {
     console.error('[Server] /api/quest/tower500-claim error:', err);
     return res.status(500).json(normalizeEvolutionEndpointPayload({ success: false, error: 'TOWER500_CLAIM_FAILED', message: err.message }));
+  }
+});
+
+// ==================== DUNG LUYỆN ĐỘC NHẤT (/tienhoa Tab 5 — Ver 2.2) ====================
+let _uniqueForgeServiceMod = null;
+async function loadUniqueForgeService() {
+  if (_uniqueForgeServiceMod) return _uniqueForgeServiceMod;
+  _uniqueForgeServiceMod = await import('./services/uniqueForgeService.js');
+  return _uniqueForgeServiceMod;
+}
+
+function normalizeUniqueForgePayload(result = {}) {
+  const base = normalizeEvolutionEndpointPayload(result);
+  const img = result?.image_url || result?.evolved_image_url || result?.banner_image_url || '';
+  return {
+    ...base,
+    needs_confirm: Boolean(result?.needs_confirm ?? result?.requires_confirmation),
+    image_url: img,
+    evolved_image_url: img,
+  };
+}
+
+app.get('/api/tienhoa/unique-forge/hub/:userId', requireUpdateAck, async (req, res) => {
+  try {
+    const { getUniqueForgeHub } = await loadUniqueForgeService();
+    const result = await getUniqueForgeHub(req.params.userId, {
+      tab: getCleanParam(req.query.tab) || 'all',
+      username: getCleanParam(req.query.username),
+      avatarUrl: getCleanParam(req.query.avatar),
+    });
+    const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : 200;
+    return res.status(httpStatus).json(normalizeUniqueForgePayload(result));
+  } catch (err) {
+    const status = err?.code === 'ERR_MODULE_NOT_FOUND' ? 503 : 500;
+    console.error('[Server] /api/tienhoa/unique-forge/hub error:', err);
+    return res.status(status).json(normalizeUniqueForgePayload({
+      success: false,
+      error: status === 503 ? 'UNIQUE_FORGE_UNAVAILABLE' : 'UNIQUE_FORGE_HUB_FAILED',
+      message: err.message,
+    }));
+  }
+});
+
+app.post('/api/tienhoa/unique-forge/execute', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const { executeUniqueForge } = await loadUniqueForgeService();
+    const body = req.body || {};
+    const door = getCleanParam(body.door || body.targetType || body.forgeType || body.kind) || '';
+    const confirmedHighValue = (
+      body.confirmedHighValue === true
+      || String(body.confirmedHighValue || '').toLowerCase() === 'true'
+      || body.confirmed === true
+      || String(body.confirmed || '').toLowerCase() === 'true'
+    );
+    const result = await executeUniqueForge(body.userId, door, {
+      confirmedHighValue,
+      username: getCleanParam(body.username),
+      fallbackUsername: getCleanParam(body.fallbackUsername),
+      avatarUrl: getCleanParam(body.avatarUrl),
+    });
+    const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : 200;
+    return res.status(httpStatus).json(normalizeUniqueForgePayload(result));
+  } catch (err) {
+    const status = err?.code === 'ERR_MODULE_NOT_FOUND' ? 503 : 500;
+    console.error('[Server] /api/tienhoa/unique-forge/execute error:', err);
+    return res.status(status).json(normalizeUniqueForgePayload({
+      success: false,
+      error: status === 503 ? 'UNIQUE_FORGE_UNAVAILABLE' : 'UNIQUE_FORGE_EXECUTE_FAILED',
+      message: err.message,
+    }));
+  }
+});
+
+app.post('/api/tienhoa/unique-forge/reset-card', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const { useUniqueForgeResetCard } = await loadUniqueForgeService();
+    const body = req.body || {};
+    const result = await useUniqueForgeResetCard(body.userId, {
+      username: getCleanParam(body.username),
+      fallbackUsername: getCleanParam(body.fallbackUsername),
+      avatarUrl: getCleanParam(body.avatarUrl),
+    });
+    const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : 200;
+    return res.status(httpStatus).json(normalizeUniqueForgePayload(result));
+  } catch (err) {
+    const status = err?.code === 'ERR_MODULE_NOT_FOUND' ? 503 : 500;
+    console.error('[Server] /api/tienhoa/unique-forge/reset-card error:', err);
+    return res.status(status).json(normalizeUniqueForgePayload({
+      success: false,
+      error: status === 503 ? 'UNIQUE_FORGE_UNAVAILABLE' : 'UNIQUE_FORGE_RESET_FAILED',
+      message: err.message,
+    }));
+  }
+});
+
+// ==================== TAM THÚ THẦN THÁP (/nhiemvu — Ver 2.2) ====================
+function normalizeTeamTowerPayload(result = {}) {
+  const description = String(result?.description || result?.message || '');
+  const message = String(result?.message || result?.description || '');
+  return {
+    ...result,
+    title: result?.title || 'TAM THÚ THẦN THÁP',
+    description,
+    message,
+    banner_image_url: result?.banner_image_url ?? '',
+    battle_image_url: result?.battle_image_url ?? '',
+    battle_log_url: result?.battle_log_url ?? '',
+  };
+}
+
+app.get('/api/team-tower/hub/:userId', requireUpdateAck, async (req, res) => {
+  try {
+    const result = await getTeamTowerHub(req.params.userId);
+    const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : 200;
+    return res.status(httpStatus).json(normalizeTeamTowerPayload(result));
+  } catch (err) {
+    console.error('[Server] /api/team-tower/hub error:', err);
+    return res.status(500).json(normalizeTeamTowerPayload({ success: false, error: 'TEAM_TOWER_HUB_FAILED', message: err.message }));
+  }
+});
+
+app.post('/api/team-tower/setup', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await saveTeamTowerLoadout(body.userId, body.selection || body);
+    const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : 200;
+    return res.status(httpStatus).json(normalizeTeamTowerPayload(result));
+  } catch (err) {
+    console.error('[Server] /api/team-tower/setup error:', err);
+    return res.status(500).json(normalizeTeamTowerPayload({ success: false, error: 'TEAM_TOWER_SETUP_FAILED', message: err.message }));
+  }
+});
+
+app.post('/api/team-tower/auto-fill', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await autoFillTeamTower(body.userId);
+    const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : 200;
+    return res.status(httpStatus).json(normalizeTeamTowerPayload(result));
+  } catch (err) {
+    console.error('[Server] /api/team-tower/auto-fill error:', err);
+    return res.status(500).json(normalizeTeamTowerPayload({ success: false, error: 'TEAM_TOWER_AUTOFILL_FAILED', message: err.message }));
+  }
+});
+
+app.post('/api/team-tower/copy-loadouts', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await copyFromLoadouts123(body.userId);
+    const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : 200;
+    return res.status(httpStatus).json(normalizeTeamTowerPayload(result));
+  } catch (err) {
+    console.error('[Server] /api/team-tower/copy-loadouts error:', err);
+    return res.status(500).json(normalizeTeamTowerPayload({ success: false, error: 'TEAM_TOWER_COPY_FAILED', message: err.message }));
+  }
+});
+
+app.post('/api/team-tower/challenge', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await challengeTeamTower(body.userId);
+    const httpStatus = result?.error === 'INVALID_USER_ID' ? (result.status || 400) : 200;
+    return res.status(httpStatus).json(normalizeTeamTowerPayload(result));
+  } catch (err) {
+    console.error('[Server] /api/team-tower/challenge error:', err);
+    return res.status(500).json(normalizeTeamTowerPayload({ success: false, error: 'TEAM_TOWER_CHALLENGE_FAILED', message: err.message }));
   }
 });
 

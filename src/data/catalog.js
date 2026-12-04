@@ -503,6 +503,17 @@ export const SHOP_CONSUMABLES = [
   { item_id: 'potion_luck_minor', name: 'Tiểu Vận Linh Lộ', category: 'consumable', price: 1200, max_stack: 50, icon: em('su_sparkle'), is_luck_potion: true, luck_bonus_pct: 20, charges: 40, description: 'Tăng +20% Luck cho 40 lượt /roll hoặc Đổ Thạch (VD: 0.5% -> 0.6%, cộng dồn với /gieoque). Dùng /equip ma_id:potion_luck_minor để uống.' },
   { item_id: 'potion_luck_major', name: 'Thiên Cơ Thụy Lộ', category: 'consumable', price: 3200, max_stack: 50, icon: em('su_realm_star'), is_luck_potion: true, luck_bonus_pct: 40, charges: 60, description: 'Tăng +40% Luck cho 60 lượt /roll hoặc Đổ Thạch (VD: 0.5% -> 0.7%, cộng dồn với /gieoque). Dùng /equip ma_id:potion_luck_major để uống.' },
   { item_id: 'potion_luck_supreme', name: 'Hồng Mông Khí Vận Dịch', category: 'consumable', price: 6800, max_stack: 50, icon: em('dao_ap_crest'), is_luck_potion: true, luck_bonus_pct: 60, charges: 80, description: 'Tăng +60% Luck cho 80 lượt /roll hoặc Đổ Thạch (VD: 0.65% -> 1.04%, cộng dồn với /gieoque). Dùng /equip ma_id:potion_luck_supreme để uống.' },
+  {
+    item_id: 'unique_forge_reset_card',
+    name: 'Thẻ Tẩy Trần Dung Luyện',
+    category: 'consumable',
+    price: 30000,
+    weekly_limit: 2,
+    max_stack: 10,
+    icon: em('unique_forge_reset_card'),
+    file: 'assets/items/unique_forge_reset_card.webp',
+    description: 'Xóa ngay hồi chiêu 7 ngày của lò Dung Luyện Độc Nhất (/tienhoa hoặc /use). Bán tại /shop (30.000 LT, giới hạn mua 2 thẻ/tuần, trần túi 10) và rớt hiếm tại Tháp F501+, Tam Thú F200+, Hải Vương & /Tournament.',
+  },
   ...buildV17ShopConsumables(),
 ];
 
@@ -539,6 +550,18 @@ export const AVATAR_FRAMES = [
   ...V18_BOND_AVATAR_FRAMES,
   ...V20_HON_NGUYEN_AVATAR_FRAMES,
   ...V20_MERCHANT_AVATAR_FRAMES,
+  {
+    frame_id: 'frame_van_thu_chi_ton',
+    name: 'Vạn Thú Chí Tôn',
+    rarity: 'Tối Thượng Chí Tôn',
+    rarity_key: 'hon_nguyen',
+    price: 0,
+    token_required: false,
+    exp_bonus_pct: 52,
+    lt_bonus_pct: 52,
+    file: 'assets/frames/frame_van_thu_chi_ton.png',
+    description: 'Khung Avatar Đỉnh Cao chinh phục Tầng 300 Tam Thú Thần Tháp: +52% EXP Chat/Voice & +52% LT /daily + /job.',
+  },
 ];
 
 export const AVATAR_FRAME_BY_ID = Object.fromEntries(AVATAR_FRAMES.map((f) => [f.frame_id, f]));
@@ -871,6 +894,12 @@ export function computeCosmeticBuffTotals(avatarFrame = 'default', backgroundUrl
       frameLtPct = Number(b.ltPct || 0);
       frameName = fMeta.name;
       frameRarity = fMeta.rarity || 'Thương Hội';
+    } else if (fMeta && (Number(fMeta.exp_bonus_pct || 0) > 0 || Number(fMeta.lt_bonus_pct || 0) > 0)) {
+      frameExpPct = Number(fMeta.exp_bonus_pct || 0);
+      bondFrameDailyJobLtPct = Number(fMeta.lt_bonus_pct || 0);
+      frameLtPct = 0;
+      frameName = fMeta.name;
+      frameRarity = fMeta.rarity || 'Tối Thượng Chí Tôn';
     } else if (fMeta && Number(fMeta.price || 0) > 0) {
       const b = getCosmeticBuffByRarity(fMeta.rarity_key, true);
       frameExpPct = b.expPct;

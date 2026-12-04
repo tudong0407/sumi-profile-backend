@@ -430,5 +430,11 @@
     "cy": 256,
     "rTuck": 185,
     "rUnder": 197
+  },
+  "frame_van_thu_chi_ton": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 179,
+    "rUnder": 195
   }
 }

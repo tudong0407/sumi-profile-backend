@@ -1374,9 +1374,10 @@ async function addInventoryConsumable(userId, itemId, qty) {
 async function grantEquipmentPreserveGrade(userId, itemId, grade = 'D', source = 'explorer') {
   const cleanGrade = normalizeEnchantGrade(grade);
   const gradeOrder = { D: 1, C: 2, B: 3, A: 4, S: 5 };
+  const isSalvage = source === 'explorer_salvage';
   const { data: ex } = await supabase
     .from('user_pet_items')
-    .select('id, quantity, enchant_grade')
+    .select('id, quantity, non_gacha_qty, enchant_grade')
     .eq('user_id', userId)
     .eq('item_id', itemId)
     .maybeSingle();
@@ -1384,9 +1385,13 @@ async function grantEquipmentPreserveGrade(userId, itemId, grade = 'D', source =
     const bestGrade = (gradeOrder[cleanGrade] || 1) > (gradeOrder[normalizeEnchantGrade(ex.enchant_grade)] || 1)
       ? cleanGrade
       : normalizeEnchantGrade(ex.enchant_grade);
+    const patch = { quantity: Number(ex.quantity || 1) + 1, enchant_grade: bestGrade };
+    if (isSalvage) {
+      patch.non_gacha_qty = Number(ex.non_gacha_qty || 0) + 1;
+    }
     await supabase
       .from('user_pet_items')
-      .update({ quantity: Number(ex.quantity || 1) + 1, enchant_grade: bestGrade })
+      .update(patch)
       .eq('id', ex.id);
   } else {
     await supabase.from('user_pet_items').insert({
@@ -1399,6 +1404,7 @@ async function grantEquipmentPreserveGrade(userId, itemId, grade = 'D', source =
       enchant_grade: cleanGrade,
       enchant_pity: 0,
       quantity: 1,
+      ...(isSalvage ? { non_gacha_qty: 1 } : {}),
     });
   }
 }
@@ -1605,14 +1611,20 @@ export async function claimExpedition(userId, opts = {}) {
             const eid = String(gd?.entity_id || '').trim();
             const def = kind === 'sense' ? DIVINE_SENSE_BY_ID[eid] : kind === 'realm' ? DIVINE_REALM_BY_ID[eid] : DOMAIN_BY_ID[eid];
             if (!def) continue;
+            const domSource = String(gd?.source || 'explorer_drop');
+            const isSalvageDom = domSource === 'explorer_salvage';
             const { data: exDom } = await supabase
               .from('user_domains')
-              .select('id, quantity')
+              .select('id, quantity, non_gacha_qty')
               .eq('user_id', cleanId)
               .eq('entity_id', eid)
               .maybeSingle();
             if (exDom) {
-              await supabase.from('user_domains').update({ quantity: Number(exDom.quantity || 1) + 1, updated_at: nowIso }).eq('id', exDom.id);
+              const domPatch = { quantity: Number(exDom.quantity || 1) + 1, updated_at: nowIso };
+              if (isSalvageDom) {
+                domPatch.non_gacha_qty = Number(exDom.non_gacha_qty || 0) + 1;
+              }
+              await supabase.from('user_domains').update(domPatch).eq('id', exDom.id);
             } else if (!def.is_unique) {
               await supabase.from('user_domains').insert({
                 user_id: cleanId,
@@ -1621,7 +1633,8 @@ export async function claimExpedition(userId, opts = {}) {
                 quantity: 1,
                 is_equipped: false,
                 is_unique: false,
-                source: 'explorer_drop',
+                source: domSource,
+                ...(isSalvageDom ? { non_gacha_qty: 1 } : {}),
               });
             }
             grantedDomainNames.push(def.name || def.domain_name || def.sense_name || def.realm_name || eid);
@@ -1751,9 +1764,14 @@ export async function claimExpedition(userId, opts = {}) {
         if (injErr) throw new Error(`Mark unique pet injured failed: ${injErr.message}`);
         petDeathNote = `${uiEm('ui_heal_band')} Linh Thú Độc Nhất ${petEmoji(exp.pet_type)} **${exp.pet_name}** bị **Trọng Thương Hôn Mê**! Hãy dùng ${em('explorer_revive_elixir')} **Cửu Chuyển Hoàn Hồn Lộ** để hồi sinh.`;
       } else {
-        const { data: petRow } = await supabase.from('user_pets').select('pet_id, quantity, wallet_lt').eq('pet_id', exp.pet_id).maybeSingle();
+        const { data: petRow } = await supabase.from('user_pets').select('pet_id, quantity, non_gacha_qty, wallet_lt').eq('pet_id', exp.pet_id).maybeSingle();
         if (petRow && Number(petRow.quantity || 1) > 1) {
-          const { error: decErr } = await supabase.from('user_pets').update({ quantity: Number(petRow.quantity) - 1, status: 'ready' }).eq('pet_id', exp.pet_id);
+          const nextQty = Number(petRow.quantity) - 1;
+          const petPatch = { quantity: nextQty, status: 'ready' };
+          if (Number(petRow.non_gacha_qty || 0) > nextQty) {
+            petPatch.non_gacha_qty = nextQty;
+          }
+          const { error: decErr } = await supabase.from('user_pets').update(petPatch).eq('pet_id', exp.pet_id);
           if (decErr) throw new Error(`Decrement pet qty failed: ${decErr.message}`);
         } else {
           await unassignPetFromStaffIfNeeded(cleanId, exp.pet_id).catch(() => {});
@@ -1819,7 +1837,7 @@ export async function claimExpedition(userId, opts = {}) {
 
           const { data: eqRow } = await supabase
             .from('user_pet_items')
-            .select('id, item_id, quantity, enchant_grade')
+            .select('id, item_id, quantity, non_gacha_qty, enchant_grade')
             .eq('user_id', cleanId)
             .eq('item_id', eqId)
             .maybeSingle();
@@ -1827,7 +1845,12 @@ export async function claimExpedition(userId, opts = {}) {
           if (eqRow) {
             const grade = normalizeEnchantGrade(eqRow.enchant_grade || 'D');
             if (Number(eqRow.quantity || 1) > 1) {
-              await supabase.from('user_pet_items').update({ quantity: Number(eqRow.quantity) - 1 }).eq('id', eqRow.id);
+              const nextQty = Number(eqRow.quantity) - 1;
+              const eqPatch = { quantity: nextQty };
+              if (Number(eqRow.non_gacha_qty || 0) > nextQty) {
+                eqPatch.non_gacha_qty = nextQty;
+              }
+              await supabase.from('user_pet_items').update(eqPatch).eq('id', eqRow.id);
             } else {
               await supabase.from('user_pet_items').delete().eq('id', eqRow.id);
               staleItemIds.push(eqId);

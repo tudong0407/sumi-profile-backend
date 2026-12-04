@@ -11,6 +11,7 @@
 import { supabase } from '../config/supabase.js';
 import { em } from '../config/emojiHelper.js';
 import { sanitizeUserId, ensureUserInitialized, getProfileData } from './profileService.js';
+import { computeMarriageBuffs } from './marryService.js';
 import { syncActiveLoadoutFromCurrentGear } from './loadoutService.js';
 import { simulateBattle, simulateBattleFast } from './battleEngine/battleService.js';
 import { compileCombatant } from './battleEngine/statsCompiler.js';
@@ -29,35 +30,95 @@ export function normalizeBuildTestMode(rawMode = 'single') {
   return 'single';
 }
 
-function pickBestOwnedItem(items = [], itemId, slot) {
+export function pickBestOwnedItem(items = [], itemId, slot) {
   if (!itemId) return null;
-  const matches = items.filter((it) => it && it.item_id === itemId && (!it.slot || it.slot === slot || true));
-  if (matches.length === 0) return { item_id: itemId, slot, enchant_grade: 'D', is_evolved: false };
+  const targetSlot = slot ? String(slot).toLowerCase().trim() : null;
+  const matches = (items || []).filter((it) => {
+    if (!it || it.item_id !== itemId) return false;
+    if (Number(it.quantity ?? 1) <= 0) return false;
+    if (targetSlot && it.slot && String(it.slot).toLowerCase().trim() !== targetSlot) return false;
+    return true;
+  });
+  if (matches.length === 0) return null;
   matches.sort((a, b) => {
     const evoDiff = Number(Boolean(b.is_evolved || b.isEvolved)) - Number(Boolean(a.is_evolved || a.isEvolved));
     if (evoDiff !== 0) return evoDiff;
     return (ENCHANT_RANK[String(b.enchant_grade || 'D').toUpperCase()] || 1)
       - (ENCHANT_RANK[String(a.enchant_grade || 'D').toUpperCase()] || 1);
   });
-  return { ...matches[0], slot };
+  return { ...matches[0], slot: targetSlot || matches[0].slot || null };
+}
+
+export function pickOwnedDomainId(domains, targetId, entityKind, hasDomainInventory = true) {
+  if (!targetId) return null;
+  if (!hasDomainInventory || !Array.isArray(domains)) {
+    return targetId;
+  }
+  const owned = domains.some((d) => (
+    d
+    && (d.entity_id === targetId || d.domain_id === targetId)
+    && (!d.entity_kind || !entityKind || d.entity_kind === entityKind)
+    && Number(d.quantity ?? 1) > 0
+  ));
+  return owned ? targetId : null;
 }
 
 function resolvePetForLoadout(loadout, pets = []) {
   if (!loadout) return null;
+  const alivePets = (pets || []).filter((p) => p && Number(p.quantity ?? 1) > 0);
   const byId = loadout.pet_id != null
-    ? pets.find((p) => String(p.pet_id) === String(loadout.pet_id))
+    ? alivePets.find((p) => String(p.pet_id) === String(loadout.pet_id))
     : null;
   if (byId) return { ...byId, status: 'ready' };
   const byType = loadout.pet_type
-    ? pets.find((p) => p.pet_type === loadout.pet_type)
+    ? alivePets.find((p) => p.pet_type === loadout.pet_type)
     : null;
   if (byType) return { ...byType, status: 'ready' };
   return null;
 }
 
-function buildSyntheticProfile(cleanId, displayName, baseProfile, slotIndex, loadout, pets = [], items = []) {
+export function buildSyntheticProfile(
+  cleanId,
+  displayName,
+  baseProfile,
+  slotIndex,
+  loadout,
+  pets = [],
+  items = [],
+  domains = null,
+  hasDomainInventory = Array.isArray(domains),
+) {
   const pet = resolvePetForLoadout(loadout, pets);
   if (!pet) return null;
+
+  const weapon = pickBestOwnedItem(items, loadout.weapon_id, 'weapon');
+  const gem = pickBestOwnedItem(items, loadout.gem_id, 'gem');
+  const soul = pickBestOwnedItem(items, loadout.soul_id, 'soul');
+  pet.equipment = { weapon, gem, soul };
+
+  const marryUserId = baseProfile?.marry_user_id ?? baseProfile?.married?.user_id ?? null;
+  const marryRingId = baseProfile?.marry_ring_id ?? baseProfile?.married?.ring_id ?? null;
+  const marryDate = baseProfile?.marry_date ?? baseProfile?.married?.date ?? null;
+  let married = baseProfile?.married && typeof baseProfile.married === 'object'
+    ? { ...baseProfile.married }
+    : null;
+  if (!married && marryUserId) {
+    const mBuffs = computeMarriageBuffs(marryRingId || 'ring_common', marryDate);
+    married = {
+      user_id: marryUserId,
+      date: marryDate,
+      ring_id: mBuffs.ring_id,
+      ring_name: mBuffs.ring_name,
+      ring_rarity: mBuffs.ring_rarity,
+      power_bonus_pct: mBuffs.total_power_bonus_pct,
+      exp_bonus_pct: mBuffs.total_exp_bonus_pct,
+    };
+  }
+  const rolePetPowerBonusPct = Number(
+    baseProfile?.role_pet_power_bonus_pct
+    ?? baseProfile?.role_buffs?.petPowerBonusPct
+    ?? 0,
+  ) || 0;
 
   return {
     user_id: `${cleanId}_bo${slotIndex}`,
@@ -65,18 +126,20 @@ function buildSyntheticProfile(cleanId, displayName, baseProfile, slotIndex, loa
     level: Number(baseProfile?.level || 1),
     avatar_url: baseProfile?.avatar_url || null,
     avatar_frame: baseProfile?.avatar_frame || 'default',
+    married,
+    marry_user_id: marryUserId,
+    marry_ring_id: marryRingId,
+    marry_date: marryDate,
+    role_pet_power_bonus_pct: rolePetPowerBonusPct,
     role_buffs: baseProfile?.role_buffs || null,
     clan_buffs: baseProfile?.clan_buffs || null,
+    clan: baseProfile?.clan || null,
+    equipped_roles: Array.isArray(baseProfile?.equipped_roles) ? baseProfile.equipped_roles : [],
     pet,
-    equipment_loadout: {
-      weapon: pickBestOwnedItem(items, loadout.weapon_id, 'weapon'),
-      gem: pickBestOwnedItem(items, loadout.gem_id, 'gem'),
-      soul: pickBestOwnedItem(items, loadout.soul_id, 'soul'),
-    },
     domain_loadout: {
-      domain_id: loadout.domain_id || null,
-      sense_id: loadout.sense_id || null,
-      realm_id: loadout.realm_id || null,
+      domain_id: pickOwnedDomainId(domains, loadout.domain_id, 'domain', hasDomainInventory),
+      sense_id: pickOwnedDomainId(domains, loadout.sense_id, 'sense', hasDomainInventory),
+      realm_id: pickOwnedDomainId(domains, loadout.realm_id, 'realm', hasDomainInventory),
     },
   };
 }
@@ -84,11 +147,15 @@ function buildSyntheticProfile(cleanId, displayName, baseProfile, slotIndex, loa
 async function loadBuildTestSourceData(cleanId, opts = {}) {
   if (opts.testData) {
     const td = opts.testData;
+    const baseUser = td.user || { user_id: cleanId, username: opts.username || 'TuSi', level: 1, active_loadout_slot: 1 };
+    const hasDomains = Array.isArray(td.domains);
     return {
-      user: td.user || { user_id: cleanId, username: opts.username || 'TuSi', level: 1, active_loadout_slot: 1 },
-      baseProfile: td.user || { user_id: cleanId, username: opts.username || 'TuSi', level: 1 },
+      user: baseUser,
+      baseProfile: baseUser,
       pets: td.pets || [],
       items: td.items || [],
+      domains: hasDomains ? td.domains : null,
+      hasDomainInventory: hasDomains,
       loadouts: td.loadouts || [],
     };
   }
@@ -106,18 +173,29 @@ async function loadBuildTestSourceData(cleanId, opts = {}) {
   const activeSlot = [1, 2, 3].includes(Number(user?.active_loadout_slot)) ? Number(user.active_loadout_slot) : 1;
   await syncActiveLoadoutFromCurrentGear(cleanId, activeSlot).catch(() => {});
 
-  const [baseProfile, loadoutsRes, petsRes, itemsRes] = await Promise.all([
+  const [profileData, loadoutsRes, petsRes, itemsRes, domainsRes] = await Promise.all([
     getProfileData(cleanId).catch(() => user),
     supabase.from('user_loadouts').select('*').eq('user_id', cleanId),
     supabase.from('user_pets').select('*').eq('user_id', cleanId),
     supabase.from('user_pet_items').select('*').eq('user_id', cleanId),
+    supabase.from('user_domains').select('*').eq('user_id', cleanId),
   ]);
+
+  const mergedBaseProfile = {
+    ...(user || {}),
+    ...(profileData || {}),
+    marry_user_id: user?.marry_user_id ?? profileData?.married?.user_id ?? null,
+    marry_ring_id: profileData?.marry_ring_id ?? user?.marry_ring_id ?? null,
+    marry_date: user?.marry_date ?? profileData?.married?.date ?? null,
+  };
 
   return {
     user,
-    baseProfile: baseProfile || user,
+    baseProfile: mergedBaseProfile,
     pets: petsRes.data || [],
     items: itemsRes.data || [],
+    domains: domainsRes?.data || [],
+    hasDomainInventory: !domainsRes?.error,
     loadouts: loadoutsRes.data || [],
   };
 }
@@ -174,8 +252,28 @@ export async function runBuildTest(userId, opts = {}) {
     };
   }
 
-  const profileA = buildSyntheticProfile(cleanId, displayName, data.baseProfile, slotA, loadoutA, data.pets, data.items);
-  const profileB = buildSyntheticProfile(cleanId, displayName, data.baseProfile, slotB, loadoutB, data.pets, data.items);
+  const profileA = buildSyntheticProfile(
+    cleanId,
+    displayName,
+    data.baseProfile,
+    slotA,
+    loadoutA,
+    data.pets,
+    data.items,
+    data.domains,
+    data.hasDomainInventory,
+  );
+  const profileB = buildSyntheticProfile(
+    cleanId,
+    displayName,
+    data.baseProfile,
+    slotB,
+    loadoutB,
+    data.pets,
+    data.items,
+    data.domains,
+    data.hasDomainInventory,
+  );
 
   if (!profileA) {
     return { success: false, status: 400, message: `**Bộ ${slotA}** chưa có Linh Thú hợp lệ để xuất trận.` };

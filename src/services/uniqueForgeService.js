@@ -1,0 +1,1197 @@
+/**
+ * src/services/uniqueForgeService.js
+ * Hệ thống « Dung Luyện Độc Nhất » (SuMi Ver 2.2 — Đợt 3.1):
+ * - 2 Cửa duy nhất:
+ *   + 'pet': [Dung Luyện Linh Thú] -> 100% 1 Linh Thú Độc Nhất chưa ai sở hữu (loại trừ đồ Fuyumi).
+ *   + 'vault': [Dung Luyện Vạn Bảo (Ngẫu Nhiên)] -> 1 món Độc Nhất chưa ai sở hữu từ bể gộp Pháp Bảo + Linh Vực/Thần Thức/Thần Cảnh.
+ * - Chi phí: 20 phôi Thần Thoại thường hợp lệ trộn tự do (Pet + Pháp Bảo + Lãnh Địa) + 25.000 LT.
+ * - Chặn rửa đồ từ nguồn daily_shop & explorer_salvage qua cột non_gacha_qty.
+ * - Loại trừ tài sản đang xuất trận, đang trang bị (giữ 1 bản nếu SL > 1), đang đi /explorer, Nhân Viên /quanli, và Tam Thú Thần Tháp.
+ * - Sắp xếp phôi giá trị thấp nhất trước; xác nhận 2 bước nếu có phôi Lv > 1 || Star > 1 || Ấn S; hoàn 100% wallet_lt Pet bị xóa.
+ * - Hồi chiêu 7 ngày (unique_forge_next_at) + Thẻ Tẩy Trần Dung Luyện (unique_forge_reset_card).
+ * Tuyệt đối KHÔNG dùng emoji Unicode Windows.
+ */
+
+import { supabase as defaultSupabase } from '../config/supabase.js';
+import {
+  PET_CATALOG,
+  PET_BY_TYPE,
+  EQUIPMENT_CATALOG,
+  EQUIPMENT_BY_ID,
+  DOMAIN_CATALOG,
+  DOMAIN_BY_ID,
+  DIVINE_SENSE_CATALOG,
+  DIVINE_SENSE_BY_ID,
+  DIVINE_REALM_CATALOG,
+  DIVINE_REALM_BY_ID,
+  MYTHIC_UNIQUE_PET_TYPES,
+  MYTHIC_UNIQUE_ITEM_IDS,
+  MYTHIC_UNIQUE_DOMAIN_IDS,
+  MYTHIC_UNIQUE_SENSE_IDS,
+  MYTHIC_UNIQUE_REALM_IDS,
+  ALL_PET_EVOLUTIONS,
+  PUBLIC_BASE_URL,
+  publicAssetUrl,
+  ENCHANT_GRADE_ORDER,
+  normalizeEnchantGrade,
+  rollDefaultEnchantGrade,
+} from '../data/catalog.js';
+import {
+  em,
+  uiEm,
+  petEmoji,
+  itemEmoji,
+  domainEmoji,
+  senseEmoji,
+  realmEmojiById,
+  gradeEmoji,
+  tierEmoji,
+} from '../config/emojiHelper.js';
+import { withGlobalUserLock } from '../utils/userMutex.js';
+import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
+import { sanitizeUserId, ensureUserInitializedWithClient, pickCleanDisplayValue } from './profileService.js';
+import { clearStaleLoadoutReferences, invalidateInventoryCache } from './inventoryService.js';
+import { invalidateUniqueItemCard, invalidateUniquePetCard } from './staticAssetCacheService.js';
+import { trackQuestActivity } from './questService.js';
+
+export const UNIQUE_FORGE_FODDER_REQUIRED = 20;
+export const UNIQUE_FORGE_COST_LT = 25000;
+export const UNIQUE_FORGE_COOLDOWN_MS = 7 * 86400 * 1000;
+
+const MAX_CONFLICT_RETRIES = 3;
+
+export function computeUsableFodderQty(row) {
+  return Math.max(0, Number(row?.quantity ?? 1) - Math.max(0, Number(row?.non_gacha_qty || 0)));
+}
+
+function getDomainMetaByRow(row) {
+  if (!row) return null;
+  if (row.entity_kind === 'domain') return DOMAIN_BY_ID[row.entity_id] || null;
+  if (row.entity_kind === 'sense') return DIVINE_SENSE_BY_ID[row.entity_id] || null;
+  if (row.entity_kind === 'realm') return DIVINE_REALM_BY_ID[row.entity_id] || null;
+  return DOMAIN_BY_ID[row.entity_id] || DIVINE_SENSE_BY_ID[row.entity_id] || DIVINE_REALM_BY_ID[row.entity_id] || null;
+}
+
+function isCleanMythicFodderPet(row) {
+  if (!row) return false;
+  const meta = PET_BY_TYPE[row.pet_type];
+  if (!meta) return false;
+  if (meta.rarity_key !== 'mythic') return false;
+  if (row.pet_type === 'cuu_vi_hong_ho' || meta.is_exclusive_fuyumi) return false;
+  if (row.is_unique || meta.is_unique || MYTHIC_UNIQUE_PET_TYPES.has(row.pet_type)) return false;
+  if (row.is_evolved || row.is_hon_nguyen || ALL_PET_EVOLUTIONS[row.pet_type]) return false;
+  return true;
+}
+
+function isCleanMythicFodderItem(row) {
+  if (!row) return false;
+  const meta = EQUIPMENT_BY_ID[row.item_id];
+  if (!meta) return false;
+  if (meta.rarity_key !== 'mythic') return false;
+  if (meta.is_exclusive_fuyumi || meta.is_hon_nguyen_only) return false;
+  if (row.is_unique || meta.is_unique || MYTHIC_UNIQUE_ITEM_IDS.has(row.item_id)) return false;
+  if (row.is_evolved) return false;
+  return true;
+}
+
+function isCleanMythicFodderDomain(row) {
+  if (!row) return false;
+  const meta = getDomainMetaByRow(row);
+  if (!meta) return false;
+  if (meta.rarity_key !== 'mythic') return false;
+  if (meta.is_exclusive_fuyumi) return false;
+  const isUniqueCatalog = Boolean(
+    meta.is_unique
+    || MYTHIC_UNIQUE_DOMAIN_IDS.has(row.entity_id)
+    || MYTHIC_UNIQUE_SENSE_IDS.has(row.entity_id)
+    || MYTHIC_UNIQUE_REALM_IDS.has(row.entity_id),
+  );
+  if (row.is_unique || isUniqueCatalog) return false;
+  return true;
+}
+
+function formatRemainingDurationVi(ms) {
+  const safeMs = Math.max(0, Number(ms) || 0);
+  if (safeMs <= 0) return '0 giây';
+  const totalSec = Math.ceil(safeMs / 1000);
+  const days = Math.floor(totalSec / 86400);
+  const hours = Math.floor((totalSec % 86400) / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  if (days > 0) return `${days} ngày ${hours} giờ`;
+  if (hours > 0) return `${hours} giờ ${mins} phút`;
+  return `${Math.max(1, mins)} phút`;
+}
+
+function resolveForgePoolsCatalog() {
+  const uniquePets = PET_CATALOG.filter(
+    (p) => p.rarity_key === 'mythic' && p.is_unique && !p.is_exclusive_fuyumi && p.pet_type !== 'cuu_vi_hong_ho',
+  );
+  const uniqueEquips = EQUIPMENT_CATALOG.filter(
+    (e) => e.rarity_key === 'mythic' && e.is_unique && !e.is_exclusive_fuyumi && !e.is_hon_nguyen_only && ['weapon', 'gem', 'soul'].includes(e.item_type),
+  );
+  const uniqueDomains = DOMAIN_CATALOG.filter((d) => d.rarity_key === 'mythic' && d.is_unique && !d.is_exclusive_fuyumi);
+  const uniqueSenses = DIVINE_SENSE_CATALOG.filter((s) => s.rarity_key === 'mythic' && s.is_unique && !s.is_exclusive_fuyumi);
+  const uniqueRealms = DIVINE_REALM_CATALOG.filter((r) => r.rarity_key === 'mythic' && r.is_unique && !r.is_exclusive_fuyumi);
+
+  return { uniquePets, uniqueEquips, uniqueDomains, uniqueSenses, uniqueRealms };
+}
+
+async function safeOptionalSelect(promise) {
+  try {
+    const res = await promise;
+    return res?.data ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function loadForgeUserAndLocks(client, cleanId, opts = {}) {
+  let user = null;
+  if (opts.supabase !== undefined) {
+    const { data: uRow, error: uErr } = await client
+      .from('users')
+      .select('*')
+      .eq('user_id', cleanId)
+      .maybeSingle();
+    if (uErr) throw new Error(`UniqueForge read user failed: ${uErr.message}`);
+    user = uRow;
+  } else {
+    const initRes = await ensureUserInitializedWithClient(client, cleanId, {
+      username: pickCleanDisplayValue(opts.username, opts.fallbackUsername),
+      avatarUrl: pickCleanDisplayValue(opts.avatarUrl),
+    });
+    user = initRes?.user || null;
+  }
+
+  const [petsRes, itemsRes, domainsRes, invRes, expRow, towerRow] = await Promise.all([
+    client.from('user_pets').select('*').eq('user_id', cleanId),
+    client.from('user_pet_items').select('*').eq('user_id', cleanId),
+    client.from('user_domains').select('*').eq('user_id', cleanId),
+    client.from('user_inventory').select('item_id, quantity').eq('user_id', cleanId).eq('item_id', 'unique_forge_reset_card').maybeSingle(),
+    safeOptionalSelect(client.from('explorer_expeditions').select('*').eq('user_id', cleanId).eq('status', 'active').maybeSingle()),
+    safeOptionalSelect(
+      client
+        .from('user_team_tower')
+        .select('slot1_pet_id, slot1_weapon_id, slot1_gem_id, slot1_soul_id, slot1_domain_id, slot1_sense_id, slot1_realm_id, slot2_pet_id, slot2_weapon_id, slot2_gem_id, slot2_soul_id, slot3_pet_id, slot3_weapon_id, slot3_gem_id, slot3_soul_id')
+        .eq('user_id', cleanId)
+        .maybeSingle(),
+    ),
+  ]);
+
+  if (petsRes?.error) throw new Error(`UniqueForge read user_pets failed: ${petsRes.error.message}`);
+  if (itemsRes?.error) throw new Error(`UniqueForge read user_pet_items failed: ${itemsRes.error.message}`);
+  if (domainsRes?.error) throw new Error(`UniqueForge read user_domains failed: ${domainsRes.error.message}`);
+
+  const userPetIds = (petsRes?.data || [])
+    .map((p) => Number(p?.pet_id))
+    .filter((id) => Number.isFinite(id) && id > 0);
+  const staffRows = userPetIds.length > 0
+    ? await safeOptionalSelect(client.from('user_shop_staff').select('pet_id').in('pet_id', userPetIds))
+    : [];
+
+  const busyPetId = expRow?.pet_id != null ? String(expRow.pet_id) : null;
+  const busyEquipIds = new Set((Array.isArray(expRow?.locked_equip_ids) ? expRow.locked_equip_ids : []).map(String));
+  const busyDomainIds = new Set((Array.isArray(expRow?.locked_domain_ids) ? expRow.locked_domain_ids : []).map(String));
+
+  const staffPetIds = new Set(
+    (Array.isArray(staffRows) ? staffRows : [])
+      .map((s) => s?.pet_id)
+      .filter((v) => v !== null && v !== undefined)
+      .map(String),
+  );
+
+  const towerPetIds = new Set(
+    [towerRow?.slot1_pet_id, towerRow?.slot2_pet_id, towerRow?.slot3_pet_id]
+      .filter((v) => v !== null && v !== undefined)
+      .map(String),
+  );
+  const towerItemIds = new Set(
+    [
+      towerRow?.slot1_weapon_id, towerRow?.slot1_gem_id, towerRow?.slot1_soul_id,
+      towerRow?.slot2_weapon_id, towerRow?.slot2_gem_id, towerRow?.slot2_soul_id,
+      towerRow?.slot3_weapon_id, towerRow?.slot3_gem_id, towerRow?.slot3_soul_id,
+    ].filter(Boolean).map(String),
+  );
+  const towerDomainKeys = new Set();
+  const towerDomainRawIds = new Set();
+  if (towerRow?.slot1_domain_id) {
+    towerDomainKeys.add(`domain:${towerRow.slot1_domain_id}`);
+    towerDomainRawIds.add(String(towerRow.slot1_domain_id));
+  }
+  if (towerRow?.slot1_sense_id) {
+    towerDomainKeys.add(`sense:${towerRow.slot1_sense_id}`);
+    towerDomainRawIds.add(String(towerRow.slot1_sense_id));
+  }
+  if (towerRow?.slot1_realm_id) {
+    towerDomainKeys.add(`realm:${towerRow.slot1_realm_id}`);
+    towerDomainRawIds.add(String(towerRow.slot1_realm_id));
+  }
+
+  return {
+    user,
+    pets: petsRes?.data || [],
+    items: itemsRes?.data || [],
+    domains: domainsRes?.data || [],
+    resetCardQty: Number(invRes?.data?.quantity || 0),
+    locks: {
+      isExploring: Boolean(expRow),
+      busyPetId,
+      busyEquipIds,
+      busyDomainIds,
+      staffPetIds,
+      towerPetIds,
+      towerItemIds,
+      towerDomainKeys,
+      towerDomainRawIds,
+    },
+  };
+}
+
+function buildEligibleFodderEntries(pets, items, domains, locks) {
+  const entries = [];
+  let nonGachaExcluded = 0;
+  let lockedExcluded = 0;
+
+  for (const p of pets) {
+    if (!isCleanMythicFodderPet(p)) continue;
+    const qty = Math.max(1, Number(p.quantity ?? 1));
+    const usable = computeUsableFodderQty(p);
+    nonGachaExcluded += Math.max(0, qty - usable);
+    if (usable <= 0) continue;
+
+    if (p.is_active === true) {
+      lockedExcluded += usable;
+      continue;
+    }
+
+    const isKeepOneLocked = Boolean(
+      p.status === 'exploring'
+      || p.status === 'injured'
+      || (locks.isExploring && locks.busyPetId != null && String(p.pet_id) === locks.busyPetId)
+      || locks.staffPetIds.has(String(p.pet_id))
+      || locks.towerPetIds.has(String(p.pet_id)),
+    );
+    const maxConsumable = isKeepOneLocked ? Math.min(usable, Math.max(0, qty - 1)) : Math.min(usable, qty);
+    if (maxConsumable <= 0) {
+      lockedExcluded += usable;
+      continue;
+    }
+    if (maxConsumable < usable) {
+      lockedExcluded += usable - maxConsumable;
+    }
+
+    const level = Math.max(1, Number(p.level || 1));
+    const star = Math.max(1, Number(p.star || 1));
+    const grade = normalizeEnchantGrade(p.enchant_grade || 'D');
+    const gradeRank = Math.max(0, ENCHANT_GRADE_ORDER.indexOf(grade));
+    const walletLt = Math.max(0, Math.floor(Number(p.wallet_lt || 0)));
+    const isHighValue = level > 1 || star > 1 || grade === 'S';
+
+    entries.push({
+      kind: 'pet',
+      kindOrder: 2,
+      row: p,
+      pkCol: 'pet_id',
+      pkVal: p.pet_id,
+      entityId: p.pet_type,
+      name: p.pet_name || PET_BY_TYPE[p.pet_type]?.pet_name || p.pet_type,
+      qty,
+      nonGachaQty: Math.max(0, Number(p.non_gacha_qty || 0)),
+      usable,
+      keepOneLocked: isKeepOneLocked,
+      maxConsumable,
+      level,
+      star,
+      grade,
+      gradeRank,
+      walletLt,
+      isHighValue,
+    });
+  }
+
+  for (const it of items) {
+    if (!isCleanMythicFodderItem(it)) continue;
+    const qty = Math.max(1, Number(it.quantity ?? 1));
+    const usable = computeUsableFodderQty(it);
+    nonGachaExcluded += Math.max(0, qty - usable);
+    if (usable <= 0) continue;
+
+    const isKeepOneLocked = Boolean(
+      it.equipped_to_pet != null
+      || it.slot != null
+      || (locks.isExploring && locks.busyEquipIds.has(String(it.item_id)))
+      || locks.towerItemIds.has(String(it.item_id)),
+    );
+    const maxConsumable = isKeepOneLocked ? Math.min(usable, Math.max(0, qty - 1)) : Math.min(usable, qty);
+    if (maxConsumable <= 0) {
+      lockedExcluded += usable;
+      continue;
+    }
+    if (maxConsumable < usable) {
+      lockedExcluded += usable - maxConsumable;
+    }
+
+    const grade = normalizeEnchantGrade(it.enchant_grade || 'D');
+    const gradeRank = Math.max(0, ENCHANT_GRADE_ORDER.indexOf(grade));
+    const isHighValue = grade === 'S';
+
+    entries.push({
+      kind: 'item',
+      kindOrder: 1,
+      row: it,
+      pkCol: 'id',
+      pkVal: it.id,
+      entityId: it.item_id,
+      name: EQUIPMENT_BY_ID[it.item_id]?.item_name || it.item_id,
+      subKind: EQUIPMENT_BY_ID[it.item_id]?.item_type || it.slot || 'weapon',
+      qty,
+      nonGachaQty: Math.max(0, Number(it.non_gacha_qty || 0)),
+      usable,
+      keepOneLocked: isKeepOneLocked,
+      maxConsumable,
+      level: 1,
+      star: 1,
+      grade,
+      gradeRank,
+      walletLt: 0,
+      isHighValue,
+    });
+  }
+
+  for (const dm of domains) {
+    if (!isCleanMythicFodderDomain(dm)) continue;
+    const qty = Math.max(1, Number(dm.quantity ?? 1));
+    const usable = computeUsableFodderQty(dm);
+    nonGachaExcluded += Math.max(0, qty - usable);
+    if (usable <= 0) continue;
+
+    const isKeepOneLocked = Boolean(
+      dm.is_equipped === true
+      || (locks.isExploring && locks.busyDomainIds.has(String(dm.entity_id)))
+      || locks.towerDomainKeys.has(`${dm.entity_kind}:${dm.entity_id}`)
+      || locks.towerDomainRawIds.has(String(dm.entity_id)),
+    );
+    const maxConsumable = isKeepOneLocked ? Math.min(usable, Math.max(0, qty - 1)) : Math.min(usable, qty);
+    if (maxConsumable <= 0) {
+      lockedExcluded += usable;
+      continue;
+    }
+    if (maxConsumable < usable) {
+      lockedExcluded += usable - maxConsumable;
+    }
+
+    const meta = getDomainMetaByRow(dm);
+    entries.push({
+      kind: 'domain',
+      kindOrder: 0,
+      row: dm,
+      pkCol: 'id',
+      pkVal: dm.id,
+      entityId: dm.entity_id,
+      subKind: dm.entity_kind || 'domain',
+      name: meta?.name || dm.entity_id,
+      qty,
+      nonGachaQty: Math.max(0, Number(dm.non_gacha_qty || 0)),
+      usable,
+      keepOneLocked: isKeepOneLocked,
+      maxConsumable,
+      level: 1,
+      star: 1,
+      grade: 'D',
+      gradeRank: 0,
+      walletLt: 0,
+      isHighValue: false,
+    });
+  }
+
+  // Lowest-value first: level=1, star=1, grade='D', wallet_lt=0 before upgraded/enchanted/wallet rows
+  entries.sort((a, b) => {
+    const hvDiff = (a.isHighValue ? 1 : 0) - (b.isHighValue ? 1 : 0);
+    if (hvDiff !== 0) return hvDiff;
+    if (a.gradeRank !== b.gradeRank) return a.gradeRank - b.gradeRank;
+    if (a.level !== b.level) return a.level - b.level;
+    if (a.star !== b.star) return a.star - b.star;
+    if (a.walletLt !== b.walletLt) return a.walletLt - b.walletLt;
+    if (a.kindOrder !== b.kindOrder) return a.kindOrder - b.kindOrder;
+    return String(a.entityId).localeCompare(String(b.entityId));
+  });
+
+  const breakdown = {
+    pets: entries.filter((e) => e.kind === 'pet').reduce((s, e) => s + e.maxConsumable, 0),
+    items: entries.filter((e) => e.kind === 'item').reduce((s, e) => s + e.maxConsumable, 0),
+    domains: entries.filter((e) => e.kind === 'domain').reduce((s, e) => s + e.maxConsumable, 0),
+  };
+  const totalUsable = breakdown.pets + breakdown.items + breakdown.domains;
+
+  return { entries, breakdown, totalUsable, nonGachaExcluded, lockedExcluded };
+}
+
+async function queryAvailableUniqueCandidates(client, door) {
+  const { uniquePets, uniqueEquips, uniqueDomains, uniqueSenses, uniqueRealms } = resolveForgePoolsCatalog();
+
+  if (door === 'pet') {
+    const petIds = uniquePets.map((p) => p.pet_type);
+    const taken = new Set();
+    if (petIds.length > 0) {
+      const { data: rows, error } = await client
+        .from('user_pets')
+        .select('pet_type')
+        .in('pet_type', petIds);
+      if (error) throw new Error(`UniqueForge query unique pets failed: ${error.message}`);
+      for (const r of rows || []) {
+        if (r?.pet_type) taken.add(String(r.pet_type));
+      }
+    }
+    const avail = uniquePets
+      .filter((p) => !taken.has(p.pet_type))
+      .map((p) => ({ kind: 'pet', key: `pet:${p.pet_type}`, id: p.pet_type, meta: p }));
+    return { total: uniquePets.length, avail };
+  }
+
+  const equipIds = uniqueEquips.map((e) => e.item_id);
+  const allDomainEntities = [
+    ...uniqueDomains.map((d) => ({ kind: 'domain', id: d.domain_id, meta: d })),
+    ...uniqueSenses.map((s) => ({ kind: 'sense', id: s.sense_id, meta: s })),
+    ...uniqueRealms.map((r) => ({ kind: 'realm', id: r.realm_id, meta: r })),
+  ];
+  const domainIds = allDomainEntities.map((x) => x.id);
+
+  const [takenItemsRes, takenDomainsRes] = await Promise.all([
+    equipIds.length > 0
+      ? client.from('user_pet_items').select('item_id').in('item_id', equipIds)
+      : Promise.resolve({ data: [], error: null }),
+    domainIds.length > 0
+      ? client.from('user_domains').select('entity_kind, entity_id').in('entity_id', domainIds)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+  if (takenItemsRes?.error) throw new Error(`UniqueForge query unique items failed: ${takenItemsRes.error.message}`);
+  if (takenDomainsRes?.error) throw new Error(`UniqueForge query unique domains failed: ${takenDomainsRes.error.message}`);
+
+  const takenEquips = new Set((takenItemsRes?.data || []).map((r) => String(r.item_id)));
+  const takenDomains = new Set();
+  for (const r of takenDomainsRes?.data || []) {
+    if (r?.entity_id) {
+      takenDomains.add(`${r.entity_kind || 'domain'}:${r.entity_id}`);
+      takenDomains.add(String(r.entity_id));
+    }
+  }
+
+  const avail = [
+    ...uniqueEquips
+      .filter((e) => !takenEquips.has(e.item_id))
+      .map((e) => ({ kind: 'item', key: `item:${e.item_id}`, id: e.item_id, meta: e })),
+    ...allDomainEntities
+      .filter((d) => !takenDomains.has(`${d.kind}:${d.id}`) && !takenDomains.has(d.id))
+      .map((d) => ({ kind: d.kind, key: `${d.kind}:${d.id}`, id: d.id, meta: d.meta })),
+  ];
+
+  return {
+    total: uniqueEquips.length + allDomainEntities.length,
+    avail,
+  };
+}
+
+function selectFodderPlan(entries, requiredQty = UNIQUE_FORGE_FODDER_REQUIRED) {
+  let remaining = requiredQty;
+  const chosen = [];
+  for (const entry of entries) {
+    if (remaining <= 0) break;
+    const take = Math.min(remaining, entry.maxConsumable);
+    if (take <= 0) continue;
+    const willDeleteRow = take >= entry.qty && !entry.keepOneLocked;
+    chosen.push({
+      ...entry,
+      consumeQty: take,
+      willDeleteRow,
+      walletRefundLt: (entry.kind === 'pet' && willDeleteRow) ? entry.walletLt : 0,
+    });
+    remaining -= take;
+  }
+  const highValueFodder = chosen
+    .filter((c) => c.isHighValue)
+    .map((c) => ({
+      kind: c.kind,
+      id: c.entityId,
+      name: c.name,
+      consume_qty: c.consumeQty,
+      level: c.level,
+      star: c.star,
+      enchant_grade: c.grade,
+      wallet_lt: c.walletLt,
+      will_delete_row: c.willDeleteRow,
+    }));
+  return { chosen, remaining, highValueFodder };
+}
+
+async function restoreFodderRollbacks(client, rollbacks = []) {
+  for (let i = rollbacks.length - 1; i >= 0; i -= 1) {
+    const rb = rollbacks[i];
+    try {
+      if (rb.action === 'update') {
+        await client.from(rb.table).update({ quantity: rb.prevQty }).eq(rb.pkCol, rb.pkVal);
+      } else if (rb.action === 'delete') {
+        const res = await client.from(rb.table).insert({ ...rb.row });
+        if (res?.error) {
+          const clone = { ...rb.row };
+          delete clone[rb.pkCol];
+          await client.from(rb.table).insert(clone);
+        }
+      }
+    } catch {
+      // best-effort rollback
+    }
+  }
+}
+
+async function insertUniqueCandidate(client, cleanId, cand, rng) {
+  if (cand.kind === 'pet') {
+    const p = cand.meta;
+    const rolledGrade = rollDefaultEnchantGrade(rng);
+    const { error } = await client.from('user_pets').insert({
+      user_id: cleanId,
+      pet_name: p.pet_name,
+      pet_type: p.pet_type,
+      pet_rarity: p.rarity,
+      element: p.element,
+      hax_skill: p.hax_skill || null,
+      hax_description: p.hax_description || '',
+      level: 1,
+      star: 1,
+      atk: Number(p.base_atk || 100),
+      def: Number(p.base_def || 100),
+      spd: Number(p.base_spd || 100),
+      is_active: false,
+      is_unique: true,
+      status: 'ready',
+      source: 'unique_forge',
+      paid_price: 0,
+      enchant_grade: rolledGrade,
+      enchant_pity: 0,
+      quantity: 1,
+      non_gacha_qty: 0,
+    });
+    return { error: error || null, enchantGrade: rolledGrade };
+  }
+
+  if (cand.kind === 'item') {
+    const eq = cand.meta;
+    const rolledGrade = rollDefaultEnchantGrade(rng);
+    const { error } = await client.from('user_pet_items').insert({
+      user_id: cleanId,
+      item_id: eq.item_id,
+      equipped_to_pet: null,
+      slot: null,
+      source: 'unique_forge',
+      paid_price: 0,
+      enchant_grade: rolledGrade,
+      enchant_pity: 0,
+      quantity: 1,
+      is_unique: true,
+      non_gacha_qty: 0,
+    });
+    return { error: error || null, enchantGrade: rolledGrade };
+  }
+
+  const { error } = await client.from('user_domains').insert({
+    user_id: cleanId,
+    entity_kind: cand.kind,
+    entity_id: cand.id,
+    quantity: 1,
+    is_equipped: false,
+    is_unique: true,
+    source: 'unique_forge',
+    non_gacha_qty: 0,
+  });
+  return { error: error || null, enchantGrade: null };
+}
+
+function formatUniqueResultMeta(cand, enchantGrade = null) {
+  if (cand.kind === 'pet') {
+    const p = cand.meta;
+    const gTag = enchantGrade ? ` (${gradeEmoji(enchantGrade)} **Ấn ${enchantGrade}**)` : '';
+    return {
+      resultKind: 'pet',
+      resultId: p.pet_type,
+      resultName: p.pet_name,
+      label: `${petEmoji(p.pet_type)} **${p.pet_name}**${gTag}`,
+      imageUrl: `${PUBLIC_BASE_URL}/api/wiki/pet/${encodeURIComponent(p.pet_type)}.webp`,
+    };
+  }
+  if (cand.kind === 'item') {
+    const eq = cand.meta;
+    const gTag = enchantGrade ? ` (${gradeEmoji(enchantGrade)} **Ấn ${enchantGrade}**)` : '';
+    return {
+      resultKind: 'item',
+      resultId: eq.item_id,
+      resultName: eq.item_name,
+      label: `${itemEmoji(eq.item_id)} **${eq.item_name}**${gTag}`,
+      imageUrl: `${PUBLIC_BASE_URL}/api/wiki/item/${encodeURIComponent(eq.item_id)}.webp`,
+    };
+  }
+  const d = cand.meta;
+  const icon = cand.kind === 'domain'
+    ? domainEmoji(cand.id, em('su_realm_star'))
+    : cand.kind === 'sense'
+      ? senseEmoji(cand.id, em('su_sparkle'))
+      : realmEmojiById(cand.id, em('su_arena'));
+  return {
+    resultKind: cand.kind,
+    resultId: cand.id,
+    resultName: d.name,
+    label: `${icon} **${d.name}**`,
+    imageUrl: publicAssetUrl(d.file || `domains/${cand.id}.png`),
+  };
+}
+
+export async function getUniqueForgeHub(userId, opts = {}) {
+  const cleanId = sanitizeUserId(userId);
+  if (!cleanId) {
+    return {
+      success: false,
+      status: 400,
+      error: 'INVALID_USER_ID',
+      message: 'ID người dùng không hợp lệ.',
+    };
+  }
+  const client = opts.supabase !== undefined ? opts.supabase : defaultSupabase;
+  if (!client) {
+    return {
+      success: false,
+      status: 503,
+      error: 'DB_UNAVAILABLE',
+      message: 'Supabase chưa sẵn sàng.',
+    };
+  }
+
+  const now = opts.now instanceof Date ? opts.now : new Date();
+  const nowMs = now.getTime();
+  const [{ user, pets, items, domains, resetCardQty, locks }, petPoolInfo, vaultPoolInfo] = await Promise.all([
+    loadForgeUserAndLocks(client, cleanId, opts),
+    queryAvailableUniqueCandidates(client, 'pet'),
+    queryAvailableUniqueCandidates(client, 'vault'),
+  ]);
+  if (!user) {
+    return {
+      success: false,
+      status: 404,
+      error: 'USER_NOT_FOUND',
+      message: 'Không tìm thấy hồ sơ tu sĩ.',
+    };
+  }
+
+  const fodder = buildEligibleFodderEntries(pets, items, domains, locks);
+  const userLt = Number(user.linh_thach || 0);
+  const nextAtIso = user.unique_forge_next_at || null;
+  const nextAtMs = nextAtIso ? new Date(nextAtIso).getTime() : 0;
+  const cooldownRemainingMs = Number.isFinite(nextAtMs) && nextAtMs > nowMs ? (nextAtMs - nowMs) : 0;
+  const cooldownActive = cooldownRemainingMs > 0;
+
+  const canForgePet = !cooldownActive
+    && petPoolInfo.avail.length > 0
+    && fodder.totalUsable >= UNIQUE_FORGE_FODDER_REQUIRED
+    && userLt >= UNIQUE_FORGE_COST_LT;
+  const canForgeVault = !cooldownActive
+    && vaultPoolInfo.avail.length > 0
+    && fodder.totalUsable >= UNIQUE_FORGE_FODDER_REQUIRED
+    && userLt >= UNIQUE_FORGE_COST_LT;
+
+  const ltIcon = em('su_linhthach');
+  const cauldronIcon = em('v22_unique_forge_cauldron');
+  const cardIcon = em('unique_forge_reset_card');
+  const indent = '\u00A0\u00A0↳';
+
+  const descLines = [
+    `• **Công Thức Lò Luyện:** **${UNIQUE_FORGE_FODDER_REQUIRED} phôi Thần Thoại thường** *(trộn tự do Pet + Pháp Bảo + Lãnh Địa)* + **${UNIQUE_FORGE_COST_LT.toLocaleString('vi-VN')}** ${ltIcon}`,
+    `• **Phôi Sẵn Sàng:** **${fodder.totalUsable}/${UNIQUE_FORGE_FODDER_REQUIRED}** *(Pet: \`${fodder.breakdown.pets}\` • Pháp Bảo: \`${fodder.breakdown.items}\` • Lãnh Địa: \`${fodder.breakdown.domains}\`)*`,
+    `${indent} Phôi Shop Ngày / Rớt Explorer bị chặn: \`${fodder.nonGachaExcluded}\` • Đang khóa/xuất trận: \`${fodder.lockedExcluded}\``,
+    `• **Linh Thạch:** **${userLt.toLocaleString('vi-VN')}** ${ltIcon} • ${cardIcon} **Thẻ Tẩy Trần:** \`×${resetCardQty}\``,
+    cooldownActive
+      ? `• **Hồi Chiêu Lò:** Đang hồi chiêu còn **${formatRemainingDurationVi(cooldownRemainingMs)}** *(dùng ${cardIcon} để xóa ngay!)*`
+      : `• **Hồi Chiêu Lò:** Sẵn sàng dung luyện *(CD 7 ngày sau mỗi lần thành công)*`,
+    `• **Cửa 1 — [Dung Luyện Linh Thú]:** Còn **${petPoolInfo.avail.length}/${petPoolInfo.total}** Linh Thú Độc Nhất chưa có chủ`,
+    `• **Cửa 2 — [Dung Luyện Vạn Bảo (Ngẫu Nhiên)]:** Còn **${vaultPoolInfo.avail.length}/${vaultPoolInfo.total}** Pháp Bảo / Lãnh Địa Độc Nhất chưa có chủ`,
+  ];
+
+  return {
+    success: true,
+    status: 200,
+    usable_fodder_total: fodder.totalUsable,
+    required_fodder: UNIQUE_FORGE_FODDER_REQUIRED,
+    cost_lt: UNIQUE_FORGE_COST_LT,
+    linh_thach: userLt,
+    fodder_breakdown: fodder.breakdown,
+    non_gacha_excluded: fodder.nonGachaExcluded,
+    locked_excluded: fodder.lockedExcluded,
+    reset_cards: resetCardQty,
+    cooldown_active: cooldownActive,
+    cooldown_next_at: cooldownActive ? nextAtIso : null,
+    cooldown_remaining_ms: cooldownRemainingMs,
+    doors: {
+      pet: {
+        available_count: petPoolInfo.avail.length,
+        total_count: petPoolInfo.total,
+        exhausted: petPoolInfo.avail.length === 0,
+      },
+      vault: {
+        available_count: vaultPoolInfo.avail.length,
+        total_count: vaultPoolInfo.total,
+        exhausted: vaultPoolInfo.avail.length === 0,
+      },
+    },
+    can_forge_pet: canForgePet,
+    can_forge_vault: canForgeVault,
+    title: `${cauldronIcon} LÒ DUNG LUYỆN ĐỘC NHẤT`,
+    description: descLines.join('\n'),
+    message: descLines.join('\n'),
+    image_url: publicAssetUrl('assets/cdn_webp/v22_unique_forge_cauldron.webp'),
+    color: '#f43f5e',
+    footer: '',
+  };
+}
+
+export async function executeUniqueForge(userId, door, opts = {}) {
+  const cleanId = sanitizeUserId(userId);
+  if (!cleanId) {
+    return {
+      success: false,
+      status: 400,
+      error: 'INVALID_USER_ID',
+      message: 'ID người dùng không hợp lệ.',
+    };
+  }
+
+  const cleanDoor = typeof door === 'string' ? door.trim().toLowerCase() : '';
+  if (cleanDoor !== 'pet' && cleanDoor !== 'vault') {
+    return {
+      success: false,
+      status: 400,
+      error: 'INVALID_FORGE_DOOR',
+      message: 'Cửa Dung Luyện Độc Nhất chỉ hỗ trợ `pet` (**Dung Luyện Linh Thú**) hoặc `vault` (**Dung Luyện Vạn Bảo Ngẫu Nhiên**).',
+    };
+  }
+
+  const client = opts.supabase !== undefined ? opts.supabase : defaultSupabase;
+  if (!client) {
+    return {
+      success: false,
+      status: 503,
+      error: 'DB_UNAVAILABLE',
+      message: 'Supabase chưa sẵn sàng.',
+    };
+  }
+
+  const now = opts.now instanceof Date ? opts.now : new Date();
+  const nowMs = now.getTime();
+  const nowIso = now.toISOString();
+  const rng = typeof opts.rng === 'function' ? opts.rng : Math.random;
+
+  return withGlobalUserLock(cleanId, async () => {
+    const [{ user, pets, items, domains, locks }, poolInfo] = await Promise.all([
+      loadForgeUserAndLocks(client, cleanId, opts),
+      queryAvailableUniqueCandidates(client, cleanDoor),
+    ]);
+
+    if (!user) {
+      return {
+        success: false,
+        status: 404,
+        error: 'USER_NOT_FOUND',
+        message: 'Không tìm thấy hồ sơ tu sĩ.',
+      };
+    }
+
+    const nextAtMs = user.unique_forge_next_at ? new Date(user.unique_forge_next_at).getTime() : 0;
+    if (Number.isFinite(nextAtMs) && nextAtMs > nowMs) {
+      const remMs = nextAtMs - nowMs;
+      return {
+        success: false,
+        status: 400,
+        error: 'FORGE_COOLDOWN_ACTIVE',
+        next_at: user.unique_forge_next_at,
+        remaining_ms: remMs,
+        message: `${em('v22_unique_forge_cauldron')} Lò **Dung Luyện Độc Nhất** đang hồi chiêu! Còn **${formatRemainingDurationVi(remMs)}** nữa *(hoặc dùng ${em('unique_forge_reset_card')} **Thẻ Tẩy Trần Dung Luyện** để xóa ngay)*.`,
+      };
+    }
+
+    if (poolInfo.avail.length === 0) {
+      return {
+        success: false,
+        status: 400,
+        error: 'UNIQUE_POOL_EXHAUSTED',
+        door: cleanDoor,
+        message: `${em('v22_unique_forge_cauldron')} Toàn bộ vật phẩm **Độc Nhất** của cửa **${cleanDoor === 'pet' ? 'Linh Thú' : 'Vạn Bảo'}** trên server đều đã có chủ! Đã hủy dung luyện và giữ nguyên toàn bộ phôi + Linh Thạch.`,
+      };
+    }
+
+    const fodder = buildEligibleFodderEntries(pets, items, domains, locks);
+    if (fodder.totalUsable < UNIQUE_FORGE_FODDER_REQUIRED) {
+      return {
+        success: false,
+        status: 400,
+        error: 'INSUFFICIENT_FODDER',
+        usable_count: fodder.totalUsable,
+        required_count: UNIQUE_FORGE_FODDER_REQUIRED,
+        message: `${uiEm('ui_warn')} Chưa đủ **${UNIQUE_FORGE_FODDER_REQUIRED}** phôi Thần Thoại thường hợp lệ! Hiện có **${fodder.totalUsable}/${UNIQUE_FORGE_FODDER_REQUIRED}** phôi sạch *(đã loại phôi Shop Ngày / nhặt xác Explorer & đồ đang khóa/xuất trận)*.`,
+      };
+    }
+
+    const currentBal = Number(user.linh_thach || 0);
+    if (currentBal < UNIQUE_FORGE_COST_LT) {
+      return {
+        success: false,
+        status: 400,
+        error: 'INSUFFICIENT_LINH_THACH',
+        required: UNIQUE_FORGE_COST_LT,
+        balance: currentBal,
+        message: `${uiEm('ui_warn')} Cần **${UNIQUE_FORGE_COST_LT.toLocaleString('vi-VN')}** ${em('su_linhthach')} để khai lò Dung Luyện Độc Nhất *(hiện có: **${currentBal.toLocaleString('vi-VN')} LT**)*.`,
+      };
+    }
+
+    const plan = selectFodderPlan(fodder.entries, UNIQUE_FORGE_FODDER_REQUIRED);
+    if (plan.remaining > 0) {
+      return {
+        success: false,
+        status: 400,
+        error: 'INSUFFICIENT_FODDER',
+        usable_count: fodder.totalUsable,
+        required_count: UNIQUE_FORGE_FODDER_REQUIRED,
+        message: `${uiEm('ui_warn')} Không đủ **${UNIQUE_FORGE_FODDER_REQUIRED}** phôi sạch khả dụng.`,
+      };
+    }
+
+    if (plan.highValueFodder.length > 0 && opts.confirmedHighValue !== true) {
+      const warnLines = plan.highValueFodder.slice(0, 8).map(
+        (h) => `\u00A0\u00A0↳ **${h.name}** ×${h.consume_qty} *(Lv.${h.level} • ${h.star}★ • Ấn ${h.enchant_grade}${h.wallet_lt > 0 && h.will_delete_row ? ` • Ví Bé +${h.wallet_lt.toLocaleString('vi-VN')} LT hoàn 100%` : ''})*`,
+      );
+      return {
+        success: false,
+        status: 200,
+        needs_confirm: true,
+        door: cleanDoor,
+        high_value_fodder: plan.highValueFodder,
+        chosen_fodder: plan.chosen.map((c) => ({
+          kind: c.kind,
+          id: c.entityId,
+          name: c.name,
+          consume_qty: c.consumeQty,
+          level: c.level,
+          star: c.star,
+          enchant_grade: c.grade,
+        })),
+        title: `${uiEm('ui_warn')} XÁC NHẬN HIẾN TẾ PHÔI ĐÃ NÂNG CẤP`,
+        description: [
+          `• Trong **20 phôi** được chọn tự động *(ưu tiên phôi Lv.1 • 1★ • Ấn D trước)* có **${plan.highValueFodder.length}** mục đã nâng cấp/Khắc Ấn S:`,
+          ...warnLines,
+          `• Bấm **Xác Nhận Dung Luyện** để tiếp tục *(mọi Ví Bé của Pet bị hiến xóa dòng sẽ được hoàn **100%**)*!`,
+        ].join('\n'),
+        message: 'Cần xác nhận hiến tế phôi đã nâng cấp (Lv > 1 / Sao > 1 / Ấn S).',
+      };
+    }
+
+    // Step 1: Deduct 25,000 LT atomically
+    const ltDed = await adjustUserLinhThachAtomic(cleanId, -UNIQUE_FORGE_COST_LT, { client });
+    if (!ltDed.ok) {
+      return {
+        success: false,
+        status: 400,
+        error: ltDed.error === 'INSUFFICIENT_LT' ? 'INSUFFICIENT_LINH_THACH' : (ltDed.error || 'LT_DEDUCT_FAILED'),
+        required: UNIQUE_FORGE_COST_LT,
+        balance: Number(ltDed.newBalance ?? currentBal),
+        message: `${uiEm('ui_warn')} Không đủ **${UNIQUE_FORGE_COST_LT.toLocaleString('vi-VN')}** ${em('su_linhthach')} để dung luyện!`,
+      };
+    }
+    let nextBal = Number(ltDed.newBalance ?? (currentBal - UNIQUE_FORGE_COST_LT));
+
+    // Step 2: Consume the 20 fodder rows with full rollback records
+    const rollbacks = [];
+    const deletedPetRows = [];
+    const deletedItemIds = [];
+    const deletedDomainIds = [];
+    const deletedSenseIds = [];
+    const deletedRealmIds = [];
+
+    try {
+      for (const entry of plan.chosen) {
+        const table = entry.kind === 'pet' ? 'user_pets' : entry.kind === 'item' ? 'user_pet_items' : 'user_domains';
+        if (entry.willDeleteRow) {
+          const { error: delErr } = await client
+            .from(table)
+            .delete()
+            .eq(entry.pkCol, entry.pkVal);
+          if (delErr) throw new Error(`Fodder delete failed (${table}): ${delErr.message}`);
+          rollbacks.push({ action: 'delete', table, pkCol: entry.pkCol, pkVal: entry.pkVal, row: { ...entry.row } });
+          if (entry.kind === 'pet') deletedPetRows.push(entry.row);
+          else if (entry.kind === 'item') deletedItemIds.push(entry.entityId);
+          else if (entry.subKind === 'sense') deletedSenseIds.push(entry.entityId);
+          else if (entry.subKind === 'realm') deletedRealmIds.push(entry.entityId);
+          else deletedDomainIds.push(entry.entityId);
+        } else {
+          const nextQty = entry.qty - entry.consumeQty;
+          const updPatch = entry.kind === 'domain'
+            ? { quantity: nextQty, updated_at: nowIso }
+            : { quantity: nextQty };
+          const { error: updErr } = await client
+            .from(table)
+            .update(updPatch)
+            .eq(entry.pkCol, entry.pkVal);
+          if (updErr) throw new Error(`Fodder update failed (${table}): ${updErr.message}`);
+          rollbacks.push({ action: 'update', table, pkCol: entry.pkCol, pkVal: entry.pkVal, prevQty: entry.qty });
+        }
+      }
+    } catch (fodderErr) {
+      await restoreFodderRollbacks(client, rollbacks);
+      await adjustUserLinhThachAtomic(cleanId, UNIQUE_FORGE_COST_LT, { client }).catch(() => {});
+      throw fodderErr;
+    }
+
+    // Step 3: Insert 1 unowned Unique with up to 3 retries on Postgres 23505
+    const triedKeys = new Set();
+    let wonCandidate = null;
+    let wonGrade = null;
+
+    for (let attempt = 0; attempt <= MAX_CONFLICT_RETRIES; attempt += 1) {
+      const remainingPool = poolInfo.avail.filter((c) => !triedKeys.has(c.key));
+      if (remainingPool.length === 0) break;
+      const cand = remainingPool[Math.floor(rng() * remainingPool.length) % remainingPool.length];
+      triedKeys.add(cand.key);
+
+      const { error: insErr, enchantGrade } = await insertUniqueCandidate(client, cleanId, cand, rng);
+      if (!insErr) {
+        wonCandidate = cand;
+        wonGrade = enchantGrade;
+        break;
+      }
+      if (String(insErr.code) !== '23505') {
+        await restoreFodderRollbacks(client, rollbacks);
+        await adjustUserLinhThachAtomic(cleanId, UNIQUE_FORGE_COST_LT, { client }).catch(() => {});
+        throw new Error(`UniqueForge insert failed: ${insErr.message}`);
+      }
+    }
+
+    if (!wonCandidate) {
+      await restoreFodderRollbacks(client, rollbacks);
+      const refundRes = await adjustUserLinhThachAtomic(cleanId, UNIQUE_FORGE_COST_LT, { client }).catch(() => null);
+      if (refundRes?.ok && refundRes.newBalance !== null) nextBal = Number(refundRes.newBalance);
+      return {
+        success: false,
+        status: 409,
+        error: 'UNIQUE_POOL_EXHAUSTED',
+        rolled_back: true,
+        linh_thach: nextBal,
+        message: `${em('v22_unique_forge_cauldron')} Vật phẩm Độc Nhất vừa có tu sĩ khác sở hữu trước! Hệ thống đã **hoàn trả nguyên vẹn 20 phôi + 25.000 ${em('su_linhthach')}** và không tính hồi chiêu.`,
+      };
+    }
+
+    // Step 4: 100% wallet_lt refund for deleted Pet rows
+    const totalWalletRefund = deletedPetRows.reduce(
+      (sum, row) => sum + Math.max(0, Math.floor(Number(row.wallet_lt || 0))),
+      0,
+    );
+    if (totalWalletRefund > 0) {
+      const wRes = await adjustUserLinhThachAtomic(cleanId, totalWalletRefund, { client });
+      if (wRes?.ok && wRes.newBalance !== null) {
+        nextBal = Number(wRes.newBalance);
+      } else {
+        nextBal += totalWalletRefund;
+      }
+    }
+
+    // Step 5: Clean stale equips/loadouts for fully deleted fodder rows + set 7d cooldown
+    const deletedPetTypes = deletedPetRows.map((p) => p.pet_type).filter(Boolean);
+    const deletedPetIds = deletedPetRows.map((p) => p.pet_id).filter((v) => v !== null && v !== undefined);
+    const nextCooldownIso = new Date(nowMs + UNIQUE_FORGE_COOLDOWN_MS).toISOString();
+
+    const postOps = [
+      client.from('users').update({ unique_forge_next_at: nextCooldownIso, updated_at: nowIso }).eq('user_id', cleanId),
+    ];
+    if (deletedPetTypes.length > 0) {
+      postOps.push(
+        client.from('user_pet_items').update({ equipped_to_pet: null, slot: null }).eq('user_id', cleanId).in('equipped_to_pet', deletedPetTypes),
+      );
+    }
+    if (opts.supabase === undefined) {
+      postOps.push(
+        clearStaleLoadoutReferences(cleanId, {
+          itemIds: deletedItemIds,
+          petIds: deletedPetIds,
+          domainIds: deletedDomainIds,
+          senseIds: deletedSenseIds,
+          realmIds: deletedRealmIds,
+          nowIso,
+        }),
+      );
+    } else if (deletedPetIds.length > 0 || deletedItemIds.length > 0 || deletedDomainIds.length > 0 || deletedSenseIds.length > 0 || deletedRealmIds.length > 0) {
+      if (deletedPetIds.length > 0) {
+        postOps.push(
+          client.from('user_loadouts').update({ pet_id: null, pet_type: null, updated_at: nowIso }).eq('user_id', cleanId).in('pet_id', deletedPetIds.map(String)),
+        );
+      }
+      if (deletedItemIds.length > 0) {
+        for (const col of ['weapon_id', 'gem_id', 'soul_id']) {
+          postOps.push(client.from('user_loadouts').update({ [col]: null, updated_at: nowIso }).eq('user_id', cleanId).in(col, deletedItemIds));
+        }
+      }
+      for (const [col, ids] of [['domain_id', deletedDomainIds], ['sense_id', deletedSenseIds], ['realm_id', deletedRealmIds]]) {
+        if (ids.length > 0) {
+          postOps.push(client.from('user_loadouts').update({ [col]: null, updated_at: nowIso }).eq('user_id', cleanId).in(col, ids));
+        }
+      }
+    }
+
+    await Promise.all(postOps).catch(() => {});
+
+    if (wonCandidate.kind === 'pet') invalidateUniquePetCard(wonCandidate.id);
+    if (wonCandidate.kind === 'item') invalidateUniqueItemCard(wonCandidate.id);
+    invalidateInventoryCache(cleanId);
+    await trackQuestActivity(cleanId, { craftDelta: 1, now }).catch(() => {});
+
+    const meta = formatUniqueResultMeta(wonCandidate, wonGrade);
+    const ltIcon = em('su_linhthach');
+    const cauldronIcon = em('v22_unique_forge_cauldron');
+    const descLines = [
+      `• ${tierEmoji('unique_supreme')} **ĐỘC NHẤT TOÀN SERVER:** ${meta.label}`,
+      `• **Nguyên Liệu Đã Hiến:** **20 phôi Thần Thoại** • **-${UNIQUE_FORGE_COST_LT.toLocaleString('vi-VN')}** ${ltIcon}`,
+      ...(totalWalletRefund > 0
+        ? [`• **Hoàn 100% Ví Bé Pet Đã Hiến:** **+${totalWalletRefund.toLocaleString('vi-VN')}** ${ltIcon}`]
+        : []),
+      `• **Số Dư Hiện Tại:** **${nextBal.toLocaleString('vi-VN')}** ${ltIcon}`,
+      `• **Hồi Chiêu Lò:** **7 ngày** *(sẵn sàng lại hoặc dùng ${em('unique_forge_reset_card')} **Thẻ Tẩy Trần Dung Luyện**)*`,
+    ];
+
+    return {
+      success: true,
+      status: 200,
+      door: cleanDoor,
+      result_kind: meta.resultKind,
+      result_id: meta.resultId,
+      result_name: meta.resultName,
+      enchant_grade: wonGrade,
+      fodder_consumed: UNIQUE_FORGE_FODDER_REQUIRED,
+      consumed_summary: plan.chosen.map((c) => ({
+        kind: c.kind,
+        id: c.entityId,
+        name: c.name,
+        consume_qty: c.consumeQty,
+        will_delete_row: c.willDeleteRow,
+      })),
+      cost_lt: UNIQUE_FORGE_COST_LT,
+      wallet_refunded_lt: totalWalletRefund,
+      linh_thach: nextBal,
+      unique_forge_next_at: nextCooldownIso,
+      title: `${cauldronIcon} DUNG LUYỆN ĐỘC NHẤT THÀNH CÔNG!!`,
+      description: descLines.join('\n'),
+      message: descLines.join('\n'),
+      image_url: meta.imageUrl,
+      color: '#f43f5e',
+      footer: '',
+    };
+  });
+}
+
+export async function useUniqueForgeResetCard(userId, opts = {}) {
+  const cleanId = sanitizeUserId(userId);
+  if (!cleanId) {
+    return {
+      success: false,
+      status: 400,
+      error: 'INVALID_USER_ID',
+      message: 'ID người dùng không hợp lệ.',
+    };
+  }
+
+  const client = opts.supabase !== undefined ? opts.supabase : defaultSupabase;
+  if (!client) {
+    return {
+      success: false,
+      status: 503,
+      error: 'DB_UNAVAILABLE',
+      message: 'Supabase chưa sẵn sàng.',
+    };
+  }
+
+  const now = opts.now instanceof Date ? opts.now : new Date();
+  const nowMs = now.getTime();
+  const nowIso = now.toISOString();
+
+  return withGlobalUserLock(cleanId, async () => {
+    let user = null;
+    if (opts.supabase !== undefined) {
+      const { data: uRow, error: uErr } = await client
+        .from('users')
+        .select('user_id, unique_forge_next_at')
+        .eq('user_id', cleanId)
+        .maybeSingle();
+      if (uErr) throw new Error(`UniqueForge reset read user failed: ${uErr.message}`);
+      user = uRow;
+    } else {
+      const initRes = await ensureUserInitializedWithClient(client, cleanId, {
+        username: pickCleanDisplayValue(opts.username, opts.fallbackUsername),
+        avatarUrl: pickCleanDisplayValue(opts.avatarUrl),
+      });
+      user = initRes?.user || null;
+    }
+
+    if (!user) {
+      return {
+        success: false,
+        status: 404,
+        error: 'USER_NOT_FOUND',
+        message: 'Không tìm thấy hồ sơ tu sĩ.',
+      };
+    }
+
+    const nextAtMs = user.unique_forge_next_at ? new Date(user.unique_forge_next_at).getTime() : 0;
+    if (!Number.isFinite(nextAtMs) || nextAtMs <= nowMs) {
+      return {
+        success: false,
+        status: 400,
+        error: 'NO_ACTIVE_COOLDOWN',
+        message: `${em('unique_forge_reset_card')} Lò **Dung Luyện Độc Nhất** hiện đang sẵn sàng, không có hồi chiêu để xóa *(chưa tiêu hao thẻ)*!`,
+      };
+    }
+
+    const dedRes = await adjustInventoryQtyAtomic(cleanId, 'unique_forge_reset_card', 'consumable', -1, null, { client });
+    if (!dedRes.ok) {
+      return {
+        success: false,
+        status: 400,
+        error: 'NO_RESET_CARD',
+        message: `${em('unique_forge_reset_card')} Bạn chưa có **Thẻ Tẩy Trần Dung Luyện** trong túi! Hãy mua tại \`/shop\` (**30.000 LT**, tối đa 2 thẻ/tuần) hoặc săn rớt hiếm tại Tháp F501+, Tam Thú F200+, Hải Vương & \`/Tournament\`.`,
+      };
+    }
+
+    const { error: clrErr } = await client
+      .from('users')
+      .update({ unique_forge_next_at: null, updated_at: nowIso })
+      .eq('user_id', cleanId);
+
+    if (clrErr) {
+      await adjustInventoryQtyAtomic(cleanId, 'unique_forge_reset_card', 'consumable', 1, null, { client }).catch(() => {});
+      throw new Error(`UniqueForge clear cooldown failed: ${clrErr.message}`);
+    }
+
+    invalidateInventoryCache(cleanId);
+
+    const cardIcon = em('unique_forge_reset_card');
+    const cauldronIcon = em('v22_unique_forge_cauldron');
+    const desc = [
+      `• ${cardIcon} Đã tiêu hao **1× Thẻ Tẩy Trần Dung Luyện**!`,
+      `• ${cauldronIcon} Hồi chiêu 7 ngày của lò **Dung Luyện Độc Nhất** đã được **xóa bỏ hoàn toàn** — sẵn sàng khai lò ngay tại \`/tienhoa\`!`,
+      `• **Thẻ còn lại trong túi:** \`×${dedRes.newQty}\``,
+    ].join('\n');
+
+    return {
+      success: true,
+      status: 200,
+      item_id: 'unique_forge_reset_card',
+      remaining_cards: dedRes.newQty,
+      unique_forge_next_at: null,
+      title: `${cardIcon} TẨY TRẦN LÒ DUNG LUYỆN THÀNH CÔNG!`,
+      description: desc,
+      message: desc,
+      image_url: publicAssetUrl('assets/cdn_webp/v22_unique_forge_cauldron.webp'),
+      color: '#f43f5e',
+      footer: '',
+    };
+  });
+}

@@ -10,6 +10,7 @@ import crypto from 'crypto';
 import { getElementalAdvantage } from './elementalMatrix.js';
 import { initDomainBattleState, processTurnDomainPhase } from './domainEngine.js';
 import { createInitialCombatState } from './statsCompiler.js';
+import { evaluateSetBonus } from './setBonusEngine.js';
 import {
   triggerBattleStart,
   triggerTurnStart,
@@ -150,9 +151,11 @@ export function cacheTeamBattle(battleId, result) {
     teamBattleCache.delete(oldest);
   }
   teamBattleCache.set(battleId, { result, createdAt: Date.now() });
+  const seenOwners = new Set();
   for (const u of [...(result.teamA || []), ...(result.teamB || [])]) {
-    const uid = String(u?.id || '').trim();
-    if (/^[0-9]{17,20}$/.test(uid)) {
+    const uid = String(u?.ownerUserId || u?.id || '').trim();
+    if (/^[0-9]{15,22}$/.test(uid) && !seenOwners.has(uid)) {
+      seenOwners.add(uid);
       latestTeamBattleByUser.delete(uid);
       latestTeamBattleByUser.set(uid, battleId);
       if (latestTeamBattleByUser.size > 300) {
@@ -276,8 +279,12 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
     const mergedUltimate = u.state?.ultimate
       ? { ...baseState.ultimate, ...u.state.ultimate, active: ultActive, ultDef }
       : createUltimateState(ultDef, ultActive);
+    const ownerUserId = String(raw?.ownerUserId || raw?.userId || raw?.id || (side === 'A' ? `teamA_${idx + 1}` : `teamB_${idx + 1}`)).trim();
+    const rawUnitId = String(raw?.id || raw?.userId || ownerUserId).trim();
     return {
       ...u,
+      id: rawUnitId,
+      ownerUserId,
       side,
       slotIndex: idx,
       baseAtk: u.baseAtk ?? u.atk,
@@ -309,14 +316,95 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
   const teamA = (sideARaw || []).slice(0, 3).map((raw, idx) => prepareTeamUnit(raw, 'A', idx));
   const teamB = (sideBRaw || []).slice(0, 3).map((raw, idx) => prepareTeamUnit(raw, 'B', idx));
 
+  const disambiguateTeamUnitIds = (team, side) => {
+    const counts = new Map();
+    for (const u of team) {
+      const base = String(u.id || (side === 'A' ? 'teamA' : 'teamB')).trim();
+      counts.set(base, (counts.get(base) || 0) + 1);
+    }
+    const used = new Set();
+    team.forEach((u, idx) => {
+      const base = String(u.id || (side === 'A' ? `teamA_${idx + 1}` : `teamB_${idx + 1}`)).trim();
+      let candidate = counts.get(base) > 1 ? `${base}#${idx + 1}` : base;
+      let suffix = 1;
+      while (used.has(candidate)) {
+        candidate = `${base}#${idx + 1}_${suffix}`;
+        suffix += 1;
+      }
+      used.add(candidate);
+      u.id = candidate;
+    });
+  };
+  disambiguateTeamUnitIds(teamA, 'A');
+  disambiguateTeamUnitIds(teamB, 'B');
+
   const leaderA = teamA[0];
   const leaderB = teamB[0];
+
+  if (opts.shareLeaderDomainForSetBonus === true) {
+    for (const [team, leader] of [[teamA, leaderA], [teamB, leaderB]]) {
+      const sharedDomainLoadout = leader?.domainLoadout || {};
+      for (let i = 1; i < team.length; i += 1) {
+        const member = team[i];
+        if (!member || member.isBoss) continue;
+        const oldPct = Number(member.setBonus?.statBonusPct || 0);
+        const nextSet = evaluateSetBonus({
+          pet: {
+            ...(member.pet || {}),
+            element: member.pet?.element || member.element,
+            rarity_key: member.petRarityKey || member.pet?.rarity_key,
+          },
+          equipment: member.equipment || {},
+          domainLoadout: sharedDomainLoadout,
+        });
+        const newPct = Number(nextSet.statBonusPct || 0);
+        if (newPct !== oldPct) {
+          const scale = (1 + newPct / 100) / Math.max(0.01, 1 + oldPct / 100);
+          member.atk = Math.max(10, Math.round(Number(member.atk || 0) * scale));
+          member.def = Math.max(10, Math.round(Number(member.def || 0) * scale));
+          member.spd = Math.max(10, Math.round(Number(member.spd || 0) * scale));
+          member.baseAtk = Math.max(10, Math.round(Number(member.baseAtk || member.atk) * scale));
+          member.baseDef = Math.max(10, Math.round(Number(member.baseDef || member.def) * scale));
+          member.baseSpd = Math.max(10, Math.round(Number(member.baseSpd || member.spd) * scale));
+          const prevMaxHp = Number(member.maxHp || 1000);
+          const nextMaxHp = Math.max(500, Math.round(prevMaxHp * scale));
+          const hpRatio = prevMaxHp > 0 ? Math.min(1, Number(member.currentHp || prevMaxHp) / prevMaxHp) : 1;
+          member.maxHp = nextMaxHp;
+          member.initialMaxHp = nextMaxHp;
+          member.currentHp = Math.max(1, Math.round(nextMaxHp * hpRatio));
+          member.powerScore = Math.max(100, Math.round(Number(member.powerScore || 0) * scale));
+        }
+        const synDefPierce = Number(member.synergyBonuses?.defPiercePct || 0);
+        member.setBonus = {
+          ...nextSet,
+          defPiercePct: Number(nextSet.defPiercePct || 0) + synDefPierce,
+        };
+        if (synDefPierce > 0) member._synergyDefPierceApplied = true;
+      }
+    }
+  }
+
+  for (const u of [...teamA, ...teamB]) {
+    if (!u._synergyDefPierceApplied && Number(u.synergyBonuses?.defPiercePct || 0) > 0) {
+      u.setBonus = {
+        ...(u.setBonus || { active: false, statBonusPct: 0, defPiercePct: 0, bonusStartingLinhMach: 0 }),
+        defPiercePct: Number(u.setBonus?.defPiercePct || 0) + Number(u.synergyBonuses.defPiercePct),
+      };
+      u._synergyDefPierceApplied = true;
+    }
+  }
+
   const gCtxOpts = {
     mode: opts.mode || (teamB.length === 1 && teamB[0]?.isBoss ? '3vBoss' : '3v3'),
     dungeonRules: Boolean(opts.dungeonRules),
   };
 
   initGenesisBattleState(teamA, teamB, gCtxOpts);
+  for (const u of [...teamA, ...teamB]) {
+    if (Number(u.synergyBonuses?.haxBonusPct || 0) > 0 && u.state?.genesis) {
+      u.state.genesis.haxProcBonus = Number(u.state.genesis.haxProcBonus || 0) + Number(u.synergyBonuses.haxBonusPct) / 100;
+    }
+  }
 
   // Chỉ sử dụng DUY NHẤT Linh Vực của Đội Trưởng mỗi phe!
   const domainState = initDomainBattleState(leaderA, leaderB);
@@ -398,6 +486,14 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
     }
     if (dummyEnemy.state.blindTurns > 0) {
       enemyLeader.state.blindTurns = Math.max(enemyLeader.state.blindTurns || 0, dummyEnemy.state.blindTurns || 0);
+    }
+  }
+  for (const u of [...teamA, ...teamB]) {
+    const startShieldPct = Number(u.synergyBonuses?.startShieldPct || 0);
+    if (startShieldPct > 0 && !(u.state?.antiShieldTurns > 0)) {
+      const bonusShield = Math.max(1, Math.round((u.maxHp || u.initialMaxHp || 0) * (startShieldPct / 100)));
+      u.shield = Number(u.shield || 0) + bonusShield;
+      startHaxLines.push(`  • ${em('su_sparkle')} **[Cộng Hưởng Chủng Tộc]** ${u.name} nhận **+${bonusShield.toLocaleString('en-US')} Khiên** (${startShieldPct}% HP)!`);
     }
   }
   if (startHaxLines.length > 0) {
@@ -1100,18 +1196,27 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
   const rankAliveB = hasGenesisActiveUnit(teamB, gCtxOpts)
     ? Math.max(...teamB.filter((u) => u && u.currentHp > 0).map((u) => getTierRank(u)))
     : 0;
+  const timedOutBothAlive = Boolean(isTeamAlive(teamA) && isTeamAlive(teamB) && turnCount >= maxTurns);
   const winnerSide = isTeamAlive(teamA) && !isTeamAlive(teamB)
     ? 'A'
     : !isTeamAlive(teamA) && isTeamAlive(teamB)
       ? 'B'
-      : rankAliveA !== rankAliveB
-        ? (rankAliveA > rankAliveB ? 'A' : 'B')
-        : (hpPctA >= hpPctB ? 'A' : 'B');
+      : (opts.defenderWinsOnTimeout === true && timedOutBothAlive)
+        ? 'B'
+        : rankAliveA !== rankAliveB
+          ? (rankAliveA > rankAliveB ? 'A' : 'B')
+          : (hpPctA >= hpPctB ? 'A' : 'B');
 
   const battleId = crypto.randomBytes(6).toString('hex');
   const webLogUrl = `${PUBLIC_BASE_URL}/api/vein/battle/${battleId}/view`;
   const leaderDomA = leaderA?.domainLoadout?.domain || null;
   const leaderDomB = leaderB?.domainLoadout?.domain || null;
+  const contextTitle = opts.contextTitle || opts.veinLabel || 'Tranh Đoạt Linh Mạch';
+  const logContextTitle = opts.contextTitle || opts.veinLabel || 'Chiếm Đoạt Linh Mạch';
+  const winText = opts.winText || 'ĐỘI KHIÊU CHIẾN CHIẾM MỎ THÀNH CÔNG!';
+  const loseText = opts.loseText || 'PHE PHÒNG THỦ GIỮ VỮNG LINH MẠCH!';
+  const synergySummaryA = opts.synergySummaryA || null;
+  const bannerFile = opts.bannerFile || null;
 
   const formatRosterLine = (u, idx) => {
     const eqList = [u.equipment?.weapon, u.equipment?.gem, u.equipment?.soul]
@@ -1124,18 +1229,22 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
     return `• ${idx === 0 ? `${uiEm('ui_crown_king')} ` : ''}**${u.name}** (${u.pet.pet_name} • Hệ ${u.pet.element} • Lv.${u.pet.level} • ${u.pet.star}★${fatTxt}) — \`${Number(u.powerScore).toLocaleString('vi-VN')} Lực\` | ATK \`${u.atk.toLocaleString('vi-VN')}\` • DEF \`${u.def.toLocaleString('vi-VN')}\` • SPD \`${u.spd.toLocaleString('vi-VN')}\` • HP \`${u.initialMaxHp.toLocaleString('vi-VN')}\` | Pháp Bảo: ${eqList}${domTxt}${setTxt}`;
   };
 
+  const leftRosterHeading = opts.leftTitle || `Phe Khiêu Chiến (${teamA.length} người)`;
+  const rightRosterHeading = opts.rightTitle || `Phe Phòng Thủ (${teamB[0]?.isBoss ? 'BOSS LINH MẠCH' : `${teamB.length} người`})`;
+
   const untruncatedLogLines = [
-    `**1. Đội Hình & Chỉ Số Đầu Trận (${opts.veinLabel || 'Chiếm Đoạt Linh Mạch'})**`,
-    `${uiEm('ui_flag_capture')} **Phe Khiêu Chiến (${teamA.length} người):**`,
+    `**1. Đội Hình & Chỉ Số Đầu Trận (${logContextTitle})**`,
+    `${uiEm('ui_flag_capture')} **${leftRosterHeading}:**`,
     ...teamA.map(formatRosterLine),
-    `${em('su_shield_def')} **Phe Phòng Thủ (${teamB[0]?.isBoss ? 'BOSS LINH MẠCH' : `${teamB.length} người`}):**`,
+    ...(synergySummaryA ? [`• ${em('su_sparkle')} **Cộng Hưởng Đội Hình:** ${synergySummaryA}`] : []),
+    `${em('su_shield_def')} **${rightRosterHeading}:**`,
     ...teamB.map(formatRosterLine),
     '',
     '**2. Diễn Biến Từng Hiệp (Theo Thứ Tự SPD)**',
     ...turnDetailLines,
     '',
     `**3. Kết Quả Trận Đấu (${turnCount} Hiệp)**`,
-    `• **KẾT QUẢ:** ${winnerSide === 'A' ? `${em('su_winner_trophy')} **ĐỘI KHIÊU CHIẾN CHIẾM MỎ THÀNH CÔNG!**` : `${em('su_shield_def')} **PHE PHÒNG THỦ GIỮ VỮNG LINH MẠCH!**`}`,
+    `• **KẾT QUẢ:** ${winnerSide === 'A' ? `${em('su_winner_trophy')} **${winText}**` : `${em('su_shield_def')} **${loseText}**`}`,
     `• **Phe A còn sống:** ${teamA.filter((u) => u.currentHp > 0).length}/${teamA.length} • **Phe B còn sống:** ${teamB.filter((u) => u.currentHp > 0).length}/${teamB.length}`,
     `• ${em('su_wiki_scroll')} **Xem Bản Web Đầy Đủ:** [Mở Chiến Báo Chi Tiết](${webLogUrl})`,
   ];
@@ -1143,7 +1252,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
   const teamFooterLines = [
     '',
     `**3. Kết Quả Trận Đấu (${turnCount} Hiệp)**`,
-    `• **KẾT QUẢ:** ${winnerSide === 'A' ? `${em('su_winner_trophy')} **ĐỘI KHIÊU CHIẾN CHIẾM MỎ THÀNH CÔNG!**` : `${em('su_shield_def')} **PHE PHÒNG THỦ GIỮ VỮNG LINH MẠCH!**`}`,
+    `• **KẾT QUẢ:** ${winnerSide === 'A' ? `${em('su_winner_trophy')} **${winText}**` : `${em('su_shield_def')} **${loseText}**`}`,
     `• **Phe A còn sống:** ${teamA.filter((u) => u.currentHp > 0).length}/${teamA.length} • **Phe B còn sống:** ${teamB.filter((u) => u.currentHp > 0).length}/${teamB.length}`,
     `• ${em('su_wiki_scroll')} **Xem Bản Web Đầy Đủ:** [Mở Chiến Báo Chi Tiết](${webLogUrl})`,
   ];
@@ -1169,7 +1278,14 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
     createdAtMs: nowCreatedMs,
     expiresAtMs,
     mode: opts.mode || (teamB.length === 1 && teamB[0].isBoss ? '3vBoss' : '3v3'),
-    veinLabel: opts.veinLabel || 'Tranh Đoạt Linh Mạch',
+    contextTitle,
+    veinLabel: opts.veinLabel || contextTitle,
+    winText,
+    loseText,
+    synergySummaryA,
+    bannerFile,
+    leftTitle: opts.leftTitle || null,
+    rightTitle: opts.rightTitle || null,
     winnerSide,
     turnCount,
     turnSnapshots,
@@ -1179,6 +1295,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
     footer: '',
     teamA: teamA.map((u) => ({
       id: u.id,
+      ownerUserId: u.ownerUserId || u.id,
       name: u.name,
       avatarUrl: u.avatarUrl || null,
       avatarFrame: u.avatarFrame || 'default',
@@ -1204,6 +1321,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
     })),
     teamB: teamB.map((u) => ({
       id: u.id,
+      ownerUserId: u.ownerUserId || u.id,
       name: u.name,
       avatarUrl: u.avatarUrl || null,
       avatarFrame: u.avatarFrame || 'default',
@@ -1257,8 +1375,9 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
     highlights: highlights.slice(0, 8),
     imageUrl: `${PUBLIC_BASE_URL}/api/vein/battle/${battleId}.webp`,
     summaryLine: [
-      `${em('su_crossed_swords')} **${opts.veinLabel || 'CHIẾN BÁO TỔ ĐỘI'}** (${turnCount} Hiệp)`,
-      `• **Kết Quả:** ${winnerSide === 'A' ? `${em('su_winner_trophy')} **ĐỘI KHIÊU CHIẾN THẮNG LỢI!**` : `${em('su_shield_def')} **PHE PHÒNG THỦ GIỮ VỮNG LINH MẠCH!**`}`,
+      `${em('su_crossed_swords')} **${opts.contextTitle || opts.veinLabel || 'CHIẾN BÁO TỔ ĐỘI'}** (${turnCount} Hiệp)`,
+      `• **Kết Quả:** ${winnerSide === 'A' ? `${em('su_winner_trophy')} **${winText}**` : `${em('su_shield_def')} **${loseText}**`}`,
+      synergySummaryA ? `• **Cộng Hưởng Đội Hình:** ${synergySummaryA}` : '',
       leaderDomA || leaderDomB
         ? `• **Linh Vực Đội Trưởng:** ${leaderDomA ? `${domainElementEmoji(leaderDomA.element)} ${leaderDomA.name}` : 'Không'} vs ${leaderDomB ? `${domainElementEmoji(leaderDomB.element)} ${leaderDomB.name}` : 'Không'}`
         : '',
@@ -1269,7 +1388,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
   void saveBattleLogRecord({
     battleId,
     battleKind: 'team',
-    participantIds: [...teamA, ...teamB].map((u) => u.id),
+    participantIds: [...new Set([...teamA, ...teamB].map((u) => u.ownerUserId || u.id).filter(Boolean))],
     payload: result,
     nowMs: nowCreatedMs,
   });
@@ -1358,7 +1477,7 @@ export async function getTeamBattleLogPayload({ battleId, userId } = {}) {
     found: true,
     battleId: r.battleId,
     webLogUrl: r.webLogUrl,
-    title: `${em('su_wiki_scroll')} NHẬT KÝ LINH MẠCH • ${r.veinLabel}`,
+    title: `${em('su_wiki_scroll')} NHẬT KÝ CHIẾN BÁO • ${r.contextTitle || r.veinLabel}`,
     description: r.fullBattleLog || r.summaryLine,
     footer: '',
   };
@@ -1474,22 +1593,22 @@ export async function renderTeamBattleLogHtml(battleId) {
   const headerEndIdx = (r.untruncatedLogLines || []).findIndex((l) => l.startsWith('**2.'));
   const rosterHtmlLines = headerEndIdx > 0 ? r.untruncatedLogLines.slice(0, headerEndIdx) : [];
   const rosterStructured = {
-    leftTitle: `Phe Khiêu Chiến (${(r.teamA || []).length} người)`,
-    rightTitle: r.teamB?.[0]?.isBoss ? 'Phe Phòng Thủ (BOSS Linh Mạch)' : `Phe Phòng Thủ (${(r.teamB || []).length} người)`,
+    leftTitle: r.leftTitle || `Phe Khiêu Chiến (${(r.teamA || []).length} người)`,
+    rightTitle: r.rightTitle || (r.teamB?.[0]?.isBoss ? 'Phe Phòng Thủ (BOSS Linh Mạch)' : `Phe Phòng Thủ (${(r.teamB || []).length} người)`),
     leftUnits: buildTeamStructuredUnits(r.teamA, r.leaderDomainA),
     rightUnits: buildTeamStructuredUnits(r.teamB, r.leaderDomainB),
     openingEvents: (r.highlights || []).slice(0, 6).map((h) => `• ${em('su_thunder_hax')} ${h}`),
   };
   const winnerSummaryHtml = stripDiscordTagsToHtml(
     r.winnerSide === 'A'
-      ? `${em('su_winner_trophy')} **ĐỘI KHIÊU CHIẾN CHIẾM MỎ THÀNH CÔNG** sau **${r.turnCount} hiệp**!`
-      : `${em('su_shield_def')} **PHE PHÒNG THỦ GIỮ VỮNG LINH MẠCH** sau **${r.turnCount} hiệp**!`,
+      ? `${em('su_winner_trophy')} **${r.winText || 'ĐỘI KHIÊU CHIẾN CHIẾM MỎ THÀNH CÔNG'}** sau **${r.turnCount} hiệp**!`
+      : `${em('su_shield_def')} **${r.loseText || 'PHE PHÒNG THỦ GIỮ VỮNG LINH MẠCH'}** sau **${r.turnCount} hiệp**!`,
   );
 
   const html = renderInteractiveBattleLogPage({
     battleId: cleanId,
-    title: r.veinLabel || 'Chiến Báo Linh Mạch',
-    subtitle: `${r.mode || 'Tổ Đội'} • ${(r.teamA || []).map((u) => u.name).join(', ')} vs ${(r.teamB || []).map((u) => u.name).join(', ')}`,
+    title: r.contextTitle || r.veinLabel || 'Chiến Báo Linh Mạch',
+    subtitle: `${r.mode || 'Tổ Đội'} • ${(r.teamA || []).map((u) => u.name).join(', ')} vs ${(r.teamB || []).map((u) => u.name).join(', ')}${r.synergySummaryA ? ` • ${r.synergySummaryA}` : ''}`,
     totalTurns: r.turnCount || 1,
     expiresAtMs: r.expiresAtMs || ((r.createdAtMs || Date.now()) + BATTLE_LOG_TTL_MS),
     renderAllUrl: `/api/vein/battle/${encodeURIComponent(cleanId)}/render-all`,

@@ -59,6 +59,10 @@ import {
   FUYUMI_SUPREME_EVOLUTION,
   ALL_V20_HON_NGUYEN_BY_PET,
 } from '../data/catalog.js';
+import {
+  V22_SOLO_TOWER_ARCHETYPES,
+  getSoloTowerFloorPreview,
+} from '../data/v22TowerCatalog.js';
 
 const VN_OFFSET_MS = 7 * 3600000;
 const HOUR_MS = 3600000;
@@ -83,57 +87,6 @@ const RARITY_ORDER = {
   supreme: 7,
   hon_nguyen: 8,
 };
-
-const TOWER_ARCHETYPES = [
-  {
-    id: 'loi_toc_pha_tran',
-    name: 'Lôi Tốc Phá Trận',
-    threat: 'Tốc độ cực cao, đánh phủ đầu gây Choáng / Tê Liệt và xuyên giáp tuyến trước.',
-    counter_elements: ['Thổ', 'Hỗn Độn', 'Hư Không', 'Mộc'],
-    avoid_elements: ['Kim', 'Thủy'],
-    tactic_note: 'Ưu tiên Pet Thổ/Hỗn Độn hoặc Mộc hồi phục kết hợp Bảo Ngọc giảm sát thương & kháng Choáng.',
-  },
-  {
-    id: 'tho_kim_phan_don',
-    name: 'Thổ Kim Phản Đòn',
-    threat: 'Khiên dày, DEF cao và Phản Đòn sát thương chuẩn trừ thẳng HP.',
-    counter_elements: ['Mộc', 'Hỏa', 'Lôi', 'Hỗn Độn', 'Hư Không'],
-    avoid_elements: [],
-    tactic_note: 'Dùng Mộc/Hỏa/Lôi khắc hệ hoặc Hỗn Độn xuyên 60% DEF, kèm Vực/Ngọc kháng Phản Đòn & DoT.',
-  },
-  {
-    id: 'hoa_doc_cam_hoi',
-    name: 'Hỏa Độc Cấm Hồi',
-    threat: 'Thiêu Đốt & Trúng Độc bỏ qua Khiên kèm hiệu ứng Giảm Hồi Máu.',
-    counter_elements: ['Thủy', 'Quang', 'Hỗn Độn', 'Hư Không'],
-    avoid_elements: ['Kim'],
-    tactic_note: 'Ưu tiên Thủy khắc Hỏa & Quang/Hỗn Độn có Thanh Tẩy 10 Debuff hoặc Khiên dày chống sốc.',
-  },
-  {
-    id: 'bang_thuy_khong_che',
-    name: 'Băng Thủy Khống Chế',
-    threat: 'Đóng Băng, giảm SPD và làm suy yếu ATK khiến đội chậm nhịp.',
-    counter_elements: ['Lôi', 'Thổ', 'Quang', 'Hỗn Độn'],
-    avoid_elements: ['Hỏa'],
-    tactic_note: 'Dùng Lôi (x1.30 lên Thủy) hoặc Thổ/Quang miễn nhiễm khống chế để giữ nhịp ra đòn.',
-  },
-  {
-    id: 'quang_am_thanh_tay',
-    name: 'Quang Ám Thanh Tẩy',
-    threat: 'Xóa buff có lợi, phản phệ Mị Hoặc và trao đổi sát thương lưỡng cực.',
-    counter_elements: ['Ám', 'Quang', 'Hỗn Độn', 'Hư Không'],
-    avoid_elements: [],
-    tactic_note: 'Đấu lưỡng cực Quang/Ám (x1.25) hoặc Hỗn Độn/Hư Không miễn bị khắc hệ và giữ sát thương ổn định.',
-  },
-  {
-    id: 'hu_khong_xuyen_khien',
-    name: 'Hư Không Xuyên Khiên',
-    threat: 'Xuyên 60% DEF, bỏ qua Khiên và giảm 15% mọi sát thương gánh chịu.',
-    counter_elements: ['Hỗn Độn', 'Hư Không', 'Quang', 'Thủy', 'Lôi'],
-    avoid_elements: [],
-    tactic_note: 'Dùng Hỗn Độn/Hư Không cân kèo, kết hợp Bất Tử/Tái Sinh, Hồi Máu và Né Tránh cao.',
-  },
-];
 
 function readHeaderCaseInsensitive(headers, targetName) {
   if (!headers) return '';
@@ -871,7 +824,7 @@ function getDomainFitMultiplier(domainCatalogEntry, counterSet, avoidSet) {
   return 1.0;
 }
 
-function buildTowerAdvisor({ petRows, itemRows, domainRows }) {
+export function buildTowerAdvisor({ petRows, itemRows, domainRows, towerFloor = 0 } = {}, options = {}) {
   const enrichedPets = (petRows || []).map((p) => {
     const meta = PET_BY_TYPE[p.pet_type] || {};
     const isHn = Boolean(p.is_hon_nguyen || p.hon_nguyen_at);
@@ -991,11 +944,12 @@ function buildTowerAdvisor({ petRows, itemRows, domainRows }) {
     return scored[0].domain;
   };
 
-  const archetypes = TOWER_ARCHETYPES.map((arch) => {
-    const counterSet = new Set(arch.counter_elements);
-    const avoidSet = new Set(arch.avoid_elements);
+  const allArchetypes = V22_SOLO_TOWER_ARCHETYPES.map((arch) => {
+    const counterSet = new Set(arch.counter_elements || []);
+    const avoidSet = new Set(arch.avoid_elements || []);
     return {
       ...arch,
+      tactic_note: arch.tactic_note || arch.counter_tip || '',
       recommended: {
         pet: pickBestPet(counterSet, avoidSet),
         weapon: pickBestItem('weapon', counterSet, avoidSet),
@@ -1008,9 +962,22 @@ function buildTowerAdvisor({ petRows, itemRows, domainRows }) {
     };
   });
 
+  const nextFloor = Number(towerFloor || 0) + 1;
+  const nextFloorPreview = (nextFloor >= 501 && nextFloor <= 1000)
+    ? getSoloTowerFloorPreview(nextFloor)
+    : null;
+  const nextFloorRecommended = nextFloorPreview
+    ? (allArchetypes.find((a) => a.id === nextFloorPreview.archetype_id)?.recommended || null)
+    : null;
+
   return {
     floor_range: 'F501-F1000',
-    archetypes,
+    archetype_count: allArchetypes.length,
+    archetypes: options?.includeAllArchetypes ? allArchetypes : allArchetypes.slice(0, 6),
+    all_archetypes: allArchetypes,
+    extended_archetypes: allArchetypes.slice(6),
+    next_floor_preview: nextFloorPreview,
+    next_floor_recommended: nextFloorRecommended,
   };
 }
 
@@ -1362,10 +1329,14 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
     inventoryRows,
     now,
   });
+  const towerFloor = Number(questsRes.data?.tower_floor ?? user?.tower_floor ?? 0);
   const tower_advisor = buildTowerAdvisor({
     petRows,
     itemRows,
     domainRows,
+    towerFloor,
+  }, {
+    includeAllArchetypes: Boolean(deps.includeAllTowerArchetypes),
   });
 
   const inventorySummary = {};
@@ -1374,8 +1345,6 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
       inventorySummary[inv.item_id] = Number(inv.quantity || 0);
     }
   }
-
-  const towerFloor = Number(questsRes.data?.tower_floor ?? user?.tower_floor ?? 0);
   const livePowerScore = computeLivePowerScore({
     user,
     activePet,

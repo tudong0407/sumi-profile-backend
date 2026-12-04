@@ -578,7 +578,8 @@ export function processTurnDomainPhase(turnNumber, attacker, defender, domainSta
     [sideB, sideA, defender, attacker],
   ]) {
     if (
-      owner.equipment?.weapon?.item_id === 'weapon_mythic_22'
+      owner?.currentHp > 0
+      && owner.equipment?.weapon?.item_id === 'weapon_mythic_22'
       && (owner.state?.haxLockedTurns || 0) === 0
       && (turnNumber % 3 === 0)
     ) {
@@ -590,11 +591,11 @@ export function processTurnDomainPhase(turnNumber, attacker, defender, domainSta
       });
     }
 
-    const mods = owner.domainRuntime?.own;
+    const mods = owner?.domainRuntime?.own;
     if (!mods?.active) continue;
 
     const cleanCount = Number(mods.buffs?.cleansePerTurn || 0);
-    if (cleanCount > 0) {
+    if (owner?.currentHp > 0 && cleanCount > 0) {
       const cleansed = cleanseCombatantDebuffs(owner, cleanCount, turnNumber);
       if (cleansed.length > 0) {
         events.push({

@@ -233,7 +233,7 @@ async function drawFighterStrip(ctx, unit, x, y, w, h, sideColor) {
   ]);
   const avR = isDuo ? 24 : 21;
   drawAntiAliasedAvatarWithBorder(ctx, avImg, x + 10 + avR, y + 12 + avR, avR, {
-    isOwner: String(unit.id) === '757091869183311872',
+    isOwner: String(unit.ownerUserId || unit.id) === '757091869183311872',
     level: unit.userLevel || 1,
     username: unit.name,
     avatarFrame: unit.avatarFrame || 'default',
@@ -363,7 +363,7 @@ async function drawSoloFighterPanel(ctx, unit, x, y, w, h, sideColor) {
     preloadAvatarFrameOverlay(unit.avatarFrame),
   ]);
   drawAntiAliasedAvatarWithBorder(ctx, avImg, x + 56, y + 50, 28, {
-    isOwner: String(unit.id) === '757091869183311872',
+    isOwner: String(unit.ownerUserId || unit.id) === '757091869183311872',
     level: unit.userLevel || 1,
     username: unit.name,
     avatarFrame: unit.avatarFrame || 'default',
@@ -526,7 +526,9 @@ async function drawGrandBossPanel(ctx, boss, x, y, w, h) {
   const imgSize = 360;
   const imgX = x + (w - imgSize) / 2;
   const imgY = y + 36;
-  const bossImg = await safeLoadImage(boss.bossImageFile || `veins/${boss.pet?.pet_type}.png`);
+  const bossImg = (boss.bossImageFile ? await safeLoadImage(boss.bossImageFile) : null)
+    || await safeLoadImage(`veins/${boss.pet?.pet_type}.png`)
+    || await loadPetSprite(boss.pet?.pet_type, Boolean(boss.isEvolved || boss.pet?.is_evolved), Boolean(boss.isHonNguyen || boss.pet?.is_hon_nguyen));
   drawRoundRect(ctx, imgX - 6, imgY - 6, imgSize + 12, imgSize + 12, 24);
   ctx.fillStyle = 'rgba(12, 8, 22, 0.9)';
   ctx.fill();
@@ -616,13 +618,26 @@ export async function renderTeamBattleCard(battleResult, options = {}) {
     finalEnergy: frame?.domainBEnergy !== undefined ? frame.domainBEnergy : battleResult.leaderDomainB.finalEnergy,
   } : null;
 
-  // Nền Gradient Tu Tiên Tối Sang Trọng
+  // Nền Gradient Tu Tiên Tối Sang Trọng (+ optional bannerFile overlay dịu mắt)
   const bgGrad = ctx.createLinearGradient(0, 0, WIDTH, HEIGHT);
   bgGrad.addColorStop(0, '#0e0a1c');
   bgGrad.addColorStop(0.5, '#19102c');
   bgGrad.addColorStop(1, '#110a1f');
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+  if (battleResult.bannerFile) {
+    const bannerImg = await safeLoadImage(battleResult.bannerFile);
+    if (bannerImg) {
+      ctx.save();
+      ctx.globalAlpha = 0.16;
+      const ratio = Math.max(WIDTH / bannerImg.width, HEIGHT / bannerImg.height);
+      const bw = bannerImg.width * ratio;
+      const bh = bannerImg.height * ratio;
+      ctx.drawImage(bannerImg, (WIDTH - bw) / 2, (HEIGHT - bh) / 2, bw, bh);
+      ctx.restore();
+    }
+  }
 
   // Khung viền ngoài
   drawRoundRect(ctx, 18, 18, WIDTH - 36, HEIGHT - 36, 28);
@@ -634,7 +649,7 @@ export async function renderTeamBattleCard(battleResult, options = {}) {
   ctx.textAlign = 'center';
   ctx.fillStyle = '#fde68a';
   ctx.font = `800 32px ${FONT_FAMILY}`;
-  ctx.fillText(sanitizeText(battleResult.veinLabel || 'TRANH ĐOẠT LINH MẠCH — CHIẾN BÁO TỔ ĐỘI'), WIDTH / 2, 68);
+  ctx.fillText(sanitizeText(battleResult.contextTitle || battleResult.veinLabel || 'TRANH ĐOẠT LINH MẠCH — CHIẾN BÁO TỔ ĐỘI'), WIDTH / 2, 68);
 
   const leftWon = battleResult.winnerSide === 'A';
   const colW = 790;
@@ -646,17 +661,18 @@ export async function renderTeamBattleCard(battleResult, options = {}) {
   ctx.textAlign = 'left';
   ctx.fillStyle = !isFinal ? '#f9a8d4' : (leftWon ? '#34d399' : '#fda4af');
   ctx.font = `800 24px ${FONT_FAMILY}`;
-  ctx.fillText(
-    `ĐỘI KHIÊU CHIẾN (${teamAListRaw.length} NGƯỜI) — ${!isFinal ? 'ĐANG GIAO CHIẾN' : (leftWon ? 'CHIẾN THẮNG' : 'THẤT BẠI')}`,
-    leftX,
-    headerY + 26,
-  );
+  const leftHeadText = battleResult.leftTitle
+    ? `${battleResult.leftTitle.toUpperCase()} — ${!isFinal ? 'ĐANG GIAO CHIẾN' : (leftWon ? 'CHIẾN THẮNG' : 'THẤT BẠI')}`
+    : `ĐỘI KHIÊU CHIẾN (${teamAListRaw.length} NGƯỜI) — ${!isFinal ? 'ĐANG GIAO CHIẾN' : (leftWon ? 'CHIẾN THẮNG' : 'THẤT BẠI')}`;
+  ctx.fillText(truncateText(ctx, leftHeadText, colW), leftX, headerY + 26);
 
   ctx.textAlign = 'right';
   ctx.fillStyle = !isFinal ? '#7dd3fc' : (!leftWon ? '#34d399' : '#fda4af');
   const isBossMode = teamBListRaw.length === 1 && teamBListRaw[0]?.isBoss;
+  const rightDefaultPrefix = isBossMode ? 'BOSS TRẤN THỦ LINH MẠCH' : `ĐỘI PHÒNG THỦ (${teamBListRaw.length} NGƯỜI)`;
+  const rightPrefix = battleResult.rightTitle ? battleResult.rightTitle.toUpperCase() : rightDefaultPrefix;
   ctx.fillText(
-    `${isBossMode ? 'BOSS TRẤN THỦ LINH MẠCH' : `ĐỘI PHÒNG THỦ (${teamBListRaw.length} NGƯỜI)`} — ${!isFinal ? 'ĐANG GIAO CHIẾN' : (!leftWon ? 'GIỮ VỮNG' : 'THẤT THỦ')}`,
+    truncateText(ctx, `${rightPrefix} — ${!isFinal ? 'ĐANG GIAO CHIẾN' : (!leftWon ? 'GIỮ VỮNG' : 'THẤT THỦ')}`, colW),
     rightX + colW,
     headerY + 26,
   );
@@ -745,7 +761,10 @@ export async function renderTeamBattleCard(battleResult, options = {}) {
   } else {
     ctx.fillStyle = '#fde68a';
     ctx.font = `800 20px ${FONT_FAMILY}`;
-    ctx.fillText(leftWon ? '🏆 CHIẾM MỎ THÀNH CÔNG' : '🛡️ GIỮ VỮNG LINH MẠCH', midX, boxY + 46);
+    const cardStatusTxt = leftWon
+      ? (battleResult.winText || '🏆 CHIẾM MỎ THÀNH CÔNG')
+      : (battleResult.loseText || '🛡️ GIỮ VỮNG LINH MẠCH');
+    ctx.fillText(truncateText(ctx, cardStatusTxt, boxW - 24), midX, boxY + 46);
 
     ctx.fillStyle = '#ffffff';
     ctx.font = `700 22px ${FONT_FAMILY}`;

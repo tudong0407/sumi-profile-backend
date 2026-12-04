@@ -13,14 +13,24 @@ import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/at
 let supabase = _supabase;
 import {
   PET_CATALOG,
+  PET_BY_TYPE,
   EQUIPMENT_CATALOG,
+  EQUIPMENT_BY_ID,
   DOMAIN_CATALOG,
+  DOMAIN_BY_ID,
   DIVINE_SENSE_CATALOG,
+  DIVINE_SENSE_BY_ID,
   DIVINE_REALM_CATALOG,
+  DIVINE_REALM_BY_ID,
   ALL_PET_EVOLUTIONS,
+  ALL_V20_HON_NGUYEN_BY_PET,
   WEEKLY_CONTRACTS_CONFIG,
   computeCosmeticBuffTotals,
 } from '../data/catalog.js';
+import {
+  resolveFixedTowerSpec,
+  getSoloTowerFloorPreview,
+} from '../data/v22TowerCatalog.js';
 import { invalidateInventoryCache } from './inventoryService.js';
 import { em, uiEm } from '../config/emojiHelper.js';
 import { sanitizeUserId, ensureUserInitialized, pickCleanDisplayValue } from './profileService.js';
@@ -92,7 +102,17 @@ export function selectDailyQuestIds(userId, dateKey) {
   return ['daily', 'exp', pool[0], pool[1], pool[2], pool[3], pool[4]];
 }
 
-export const TOWER_MAX_FLOOR = 500;
+export const TOWER_MAX_FLOOR = 1000;
+export const TOWER_F1000_TITLE = 'Thiên Đạo Vô Cực';
+export const TOWER_HON_NGUYEN_CLAIM_KEY_BY_FLOOR = Object.freeze({
+  500: 'hon_nguyen_tower500_claimed',
+  750: 'tower_750_hn',
+  1000: 'tower_1000_hn',
+});
+export const TOWER_FORGE_RESET_CLAIM_KEY_BY_FLOOR = Object.freeze({
+  650: 'tower_650_forge_reset',
+  900: 'tower_900_forge_reset',
+});
 export const TOWER_DAILY_ATTEMPTS_LIMIT = 5;
 export const TOWER_WIN_BONUS_LT = 10;
 export const TOWER_LOSS_PENALTY_LT = 5;
@@ -129,11 +149,44 @@ function markTowerCooldown(userId, nowMs = Date.now()) {
 
 export function computeTowerFloorRewardLt(floor) {
   const f = Math.max(1, Number(floor) || 1);
+  if (f >= 501) {
+    const clamped = Math.min(TOWER_MAX_FLOOR, f);
+    const baseLt = Math.round(1500 + ((clamped - 501) / 499) * 3000);
+    const mult = clamped % 10 === 0 ? 2.0 : (clamped % 5 === 0 ? 1.5 : 1.0);
+    return Math.round(baseLt * mult);
+  }
   const isBoss = f % 5 === 0;
   const towerWinLt = Number(getRuntimeConfig('economy_misc').towerWinLt ?? TOWER_WIN_BONUS_LT);
   const baseLt = (20 + Math.floor(f * 2)) * (isBoss ? 2 : 1) + towerWinLt;
   const bossDecadeMult = f % 10 === 0 ? 1.10 : 1;
   return Math.round(baseLt * 1.15 * bossDecadeMult);
+}
+
+function buildV22Milestones() {
+  const out = {};
+  for (let f = 550; f <= 1000; f += 50) {
+    const step = Math.floor((f - 550) / 50);
+    const totalTickets = 10 + step;
+    const petTickets = Math.ceil(totalTickets / 2);
+    const equipTickets = Math.floor(totalTickets / 2);
+    const isHundred = f % 100 === 0;
+    const is250 = f % 250 === 0;
+    const absoluteStones = (isHundred ? 1 : 0) + (is250 ? 2 : 0);
+    out[f] = {
+      lt: 0,
+      chaosShards: 2,
+      enchantStones: 25 + step * 4,
+      tickets: totalTickets,
+      petTickets,
+      equipTickets,
+      ...(isHundred ? { evoCrystals: 1, farmAutoCards: 2 } : {}),
+      ...(absoluteStones > 0 ? { absoluteStones } : {}),
+      ...(is250 ? { honNguyenDaoTinh: 1 } : {}),
+      ...(TOWER_FORGE_RESET_CLAIM_KEY_BY_FLOOR[f] ? { forgeResetCards: 1 } : {}),
+      ...(f === 1000 ? { awardTitle: TOWER_F1000_TITLE } : {}),
+    };
+  }
+  return out;
 }
 
 export const TOWER_MILESTONE_BONUSES = {
@@ -147,6 +200,7 @@ export const TOWER_MILESTONE_BONUSES = {
   400: { lt: 12075, enchantStones: 46, tickets: 7, chaosShards: 2, evoCrystals: 1 },
   450: { lt: 14375, enchantStones: 52, tickets: 8 },
   500: { lt: 17250, enchantStones: 60, tickets: 10, absoluteStones: 1, chaosShards: 2, honNguyenDaoTinh: 1 },
+  ...buildV22Milestones(),
 };
 
 const TOWER_BOSS_NAMES = [
@@ -234,6 +288,8 @@ export function __resetQuestTestStore(seed = null) {
     quests: new Map(Object.entries(seed.quests || {})),
     inventory: new Map(Object.entries(seed.inventory || {})),
     pityClaims: new Map(Object.entries(seed.pityClaims || {})),
+    profiles: new Map(Object.entries(seed.profiles || {})),
+    pets: new Map(Object.entries(seed.pets || {})),
   };
 }
 
@@ -241,6 +297,7 @@ export function __getQuestTestState(userId) {
   if (!_memQuestStore) return null;
   const uid = String(userId);
   return {
+    user: _memQuestStore.users.get(uid) || null,
     quest: _memQuestStore.quests.get(uid) || null,
     inventory: _memQuestStore.inventory.get(uid) || {},
     pityClaims: _memQuestStore.pityClaims.get(uid) || { hon_nguyen_tower500_claimed: false },
@@ -354,6 +411,8 @@ async function loadNormalizedQuestRow(cleanId, now = new Date()) {
     weekly_claimed_dungeon_explorer: sameWeek ? Boolean(row?.weekly_claimed_dungeon_explorer) : false,
     weekly_claimed_quanli: sameWeek ? Boolean(rawJson._weekly_claimed_quanli ?? row?.weekly_claimed_quanli) : false,
     weekly_bonus_claimed: sameWeek ? Boolean(row?.weekly_bonus_claimed) : false,
+    _tower_claims: (rawJson._tower_claims && typeof rawJson._tower_claims === 'object') ? { ...rawJson._tower_claims } : {},
+    _unlocked_titles: Array.isArray(rawJson._unlocked_titles) ? [...rawJson._unlocked_titles] : [],
   };
 }
 
@@ -361,13 +420,23 @@ function buildQuestUpsertPayload(cleanId, state, overrides = {}, nowIso = new Da
   const cleanOverrides = { ...overrides };
   const nextWeeklyQuanliDone = Number(cleanOverrides.weekly_quanli_done ?? state.weekly_quanli_done ?? 0);
   const nextWeeklyClaimedQuanli = Boolean(cleanOverrides.weekly_claimed_quanli ?? state.weekly_claimed_quanli ?? false);
+  const nextTowerClaims = (cleanOverrides._tower_claims && typeof cleanOverrides._tower_claims === 'object')
+    ? cleanOverrides._tower_claims
+    : (state._tower_claims || {});
+  const nextUnlockedTitles = Array.isArray(cleanOverrides._unlocked_titles)
+    ? cleanOverrides._unlocked_titles
+    : (state._unlocked_titles || []);
   delete cleanOverrides.weekly_quanli_done;
   delete cleanOverrides.weekly_claimed_quanli;
+  delete cleanOverrides._tower_claims;
+  delete cleanOverrides._unlocked_titles;
   const baseProg = cleanOverrides.daily_progress || state.daily_progress || {};
   cleanOverrides.daily_progress = {
     ...baseProg,
     _weekly_quanli_done: nextWeeklyQuanliDone,
     _weekly_claimed_quanli: nextWeeklyClaimedQuanli,
+    _tower_claims: nextTowerClaims,
+    _unlocked_titles: nextUnlockedTitles,
   };
 
   return {
@@ -645,12 +714,18 @@ export async function getQuestStatus(userId, options = {}) {
   const weeklyResetIn = `${weekD}N ${weekH}G ${String(weekM).padStart(2, '0')}P`;
 
   const mark = (done, claimed = false) => (claimed ? `${em('su_medal_role')}` : done ? `${uiEm('ui_check')}` : `[ ]`);
+  const towerMaxed = state.tower_floor >= TOWER_MAX_FLOOR;
   const nextFloor = Math.min(TOWER_MAX_FLOOR, state.tower_floor + 1);
+  const towerNextPreview = (!towerMaxed && nextFloor >= 501 && nextFloor <= TOWER_MAX_FLOOR)
+    ? getSoloTowerFloorPreview(nextFloor)
+    : null;
   const bandStart = Math.floor((nextFloor - 1) / 100) * 100 + 1;
   const bandEnd = Math.min(TOWER_MAX_FLOOR, bandStart + 99);
-  const nextTierName = nextFloor < 100
-    ? 'Luyện Tháp Sơ Đỉnh (1–99)'
-    : `Thần Cảnh Tầng ${bandStart}–${bandEnd}`;
+  const nextTierName = towerNextPreview
+    ? towerNextPreview.band_label
+    : nextFloor < 100
+      ? 'Luyện Tháp Sơ Đỉnh (1–99)'
+      : `Thần Cảnh Tầng ${bandStart}–${bandEnd}`;
 
   const dailyLines = [
     `**1. Nhiệm Vụ Hàng Ngày (${state.quest_date} • Làm mới sau \`${dailyResetIn}\`)**`,
@@ -677,14 +752,26 @@ export async function getQuestStatus(userId, options = {}) {
   const towerDailyAttempts = Number(econCfg.towerDailyAttempts ?? TOWER_DAILY_ATTEMPTS_LIMIT);
   const towerWinLt = Number(econCfg.towerWinLt ?? TOWER_WIN_BONUS_LT);
   const towerLossLt = Number(econCfg.towerLossLt ?? TOWER_LOSS_PENALTY_LT);
+  const nextFloorRewardLt = nextFloor >= 501 ? computeTowerFloorRewardLt(nextFloor) : towerWinLt;
   const towerLines = [
     `**Tháp Thí Luyện ${TOWER_MAX_FLOOR} Tầng (${nextTierName})**`,
     `${em('su_arena')} **Tầng đã vượt:** \`Tầng ${state.tower_floor}/${TOWER_MAX_FLOOR}\` • **Lượt hôm nay:** \`${state.tower_attempts_today}/${towerDailyAttempts}\``,
-    `> \`▸ Thưởng tầng ${nextFloor}:\` Win \`+${towerWinLt} LT\` • Lose \`-${towerLossLt} LT\``,
+    towerMaxed
+      ? `${em('su_winner_trophy')} **Trạng thái:** Đã chinh phục toàn bộ **Tầng ${TOWER_MAX_FLOOR}/${TOWER_MAX_FLOOR}**!`
+      : `> \`▸ Thưởng tầng ${nextFloor}:\` Win \`+${nextFloorRewardLt.toLocaleString('vi-VN')} LT\` • Lose \`-${towerLossLt} LT\``,
     `> \`▸ Tài nguyên:\` \`${ownedResetCards}/15\` ${em('tower_reset_card')} Thẻ Reset • \`${ownedEnchantStones}\` ${em('enchant_stone')} Đá Khắc Ấn`,
-    `• Dùng \`/nhiemvu hanh_dong:tower\` hoặc bấm **Leo Tháp** để khiêu chiến **Tầng ${nextFloor}**!`,
+    ...(towerNextPreview
+      ? [
+          `• **Soi Thủ Tháp Tầng ${nextFloor}** (${towerNextPreview.archetype_name} • ~${towerNextPreview.target_power_fmt} Lực):`,
+          `\u00A0\u00A0↳ **Linh Thú:** ${towerNextPreview.pet_name}${towerNextPreview.is_hon_nguyen ? ' *(Hồn Nguyên)*' : ' *(Chân Thần)*'} • Hệ **${towerNextPreview.element}**`,
+          `\u00A0\u00A0↳ **Vũ Khí & Linh Vực:** ${towerNextPreview.weapon_name}${towerNextPreview.weapon_evolved ? ' *(Chân Thần)*' : ''} • ${towerNextPreview.domain_name}`,
+          `\u00A0\u00A0↳ **Mẹo Khắc Chế:** ${towerNextPreview.counter_tip}`,
+        ]
+      : []),
+    !towerMaxed ? `• Dùng \`/nhiemvu hanh_dong:tower\` hoặc bấm **Leo Tháp** để khiêu chiến **Tầng ${nextFloor}**!` : '',
     state.tower_attempts_today > 0 ? `• Bấm **Hồi Lượt Tháp** hoặc dùng \`/nhiemvu hanh_dong:reset\` để tiêu **1 Thẻ Reset Tháp** hồi ngay \`${towerDailyAttempts}/${towerDailyAttempts}\` lượt.` : '',
   ].filter(Boolean);
+  const towerText = towerLines.join('\n');
 
   const SEP = '────────────────────────';
   const lines = activeTab === 'weekly'
@@ -724,6 +811,9 @@ export async function getQuestStatus(userId, options = {}) {
     tower_attempts_limit: towerDailyAttempts,
     tower_reset_cards: ownedResetCards,
     enchant_stones: ownedEnchantStones,
+    tower_next_preview: towerNextPreview,
+    tower_summary: towerText,
+    tower_text: towerText,
     message: lines.join('\n'),
     footer: '',
   };
@@ -890,8 +980,131 @@ function pickMatchedDomain(pool, element, matchProb, rng = Math.random) {
   return pickRandomFrom(pool, rng);
 }
 
+export async function buildFixedTowerGuardian(floor) {
+  const spec = resolveFixedTowerSpec(floor);
+  const petMeta = PET_BY_TYPE[spec.pet.pet_type];
+  const weaponMeta = EQUIPMENT_BY_ID[spec.weapon.item_id];
+  const gemMeta = EQUIPMENT_BY_ID[spec.gem.item_id];
+  const soulMeta = EQUIPMENT_BY_ID[spec.soul.item_id];
+  const domainObj = DOMAIN_BY_ID[spec.domain.domain_id] || null;
+  const senseObj = DIVINE_SENSE_BY_ID[spec.sense.sense_id] || null;
+  const realmObj = DIVINE_REALM_BY_ID[spec.realm.realm_id] || null;
+  const evoMeta = ALL_PET_EVOLUTIONS[petMeta.pet_type] || null;
+  const hnMeta = spec.pet.is_hon_nguyen ? (ALL_V20_HON_NGUYEN_BY_PET[petMeta.pet_type] || null) : null;
+
+  const displayName = spec.is_final_boss
+    ? `Đại Đế Thiên Đạo • Tầng ${spec.floor}`
+    : spec.pet.is_hon_nguyen && spec.is_boss
+      ? `Boss Hồn Nguyên Tầng ${spec.floor}`
+      : spec.is_boss
+        ? `Boss Tầng ${spec.floor} • ${spec.archetype.name}`
+        : `Hộ Tháp Tầng ${spec.floor} • ${spec.archetype.name}`;
+
+  const displayPetName = spec.is_final_boss
+    ? `[ĐẠI ĐẾ] ${spec.pet.pet_name}`
+    : spec.is_boss
+      ? `[BOSS] ${spec.pet.pet_name}`
+      : spec.pet.pet_name;
+
+  const equipObj = {
+    weapon: weaponMeta ? { ...weaponMeta, slot: 'weapon', enchant_grade: 'S', is_evolved: spec.weapon.is_evolved } : null,
+    gem: gemMeta ? { ...gemMeta, slot: 'gem', enchant_grade: 'S' } : null,
+    soul: soulMeta ? { ...soulMeta, slot: 'soul', enchant_grade: 'S' } : null,
+  };
+
+  const makeNpcProfile = (statScale) => ({
+    user_id: `tower_guardian_${spec.floor}`,
+    username: displayName,
+    avatar_url: 'assets/default_avatar.png',
+    avatar_frame: spec.pet.is_hon_nguyen ? 'amethyst_celestial' : 'frame_v17_09_celestial_lotus',
+    level: spec.level,
+    domain_loadout: { domain: domainObj, sense: senseObj, realm: realmObj },
+    pet: {
+      pet_type: petMeta.pet_type,
+      pet_name: displayPetName,
+      rarity: spec.pet.is_hon_nguyen ? 'Tối Thượng Hồn Nguyên' : 'Tối Thượng Chân Thần',
+      rarity_key: spec.pet.is_hon_nguyen ? 'hon_nguyen' : petMeta.rarity_key,
+      element: petMeta.element,
+      level: spec.level,
+      star: spec.star,
+      enchant_grade: 'S',
+      is_evolved: true,
+      evo_stats_applied: true,
+      is_hon_nguyen: spec.pet.is_hon_nguyen,
+      hn_stats_applied: spec.pet.is_hon_nguyen,
+      base_atk: Math.max(0, Math.round(petMeta.base_atk * statScale)),
+      base_def: Math.max(0, Math.round(petMeta.base_def * statScale)),
+      base_spd: Math.max(0, Math.round(petMeta.base_spd * statScale)),
+      bonus_atk: 0,
+      bonus_def: 0,
+      bonus_spd: 0,
+      hax_skill: petMeta.hax_skill,
+      hax_description: petMeta.hax_description,
+      equipment: {
+        weapon: equipObj.weapon ? { ...equipObj.weapon } : null,
+        gem: equipObj.gem ? { ...equipObj.gem } : null,
+        soul: equipObj.soul ? { ...equipObj.soul } : null,
+      },
+    },
+  });
+
+  const baseProbeScale = Math.max(1, spec.target_power / Math.max(1, (petMeta.base_power || 3000) * 1.8));
+  const [equipBaseline, probeCombatant] = await Promise.all([
+    compileCombatant(makeNpcProfile(0), 'defender', { ignoreDiscontent: true }),
+    compileCombatant(makeNpcProfile(baseProbeScale), 'defender', { ignoreDiscontent: true }),
+  ]);
+  const deltaPower = Math.max(1, probeCombatant.powerScore - equipBaseline.powerScore);
+  const calibratedScale = Math.max(1, baseProbeScale * ((spec.target_power - equipBaseline.powerScore) / deltaPower));
+  const combatant = await compileCombatant(makeNpcProfile(calibratedScale), 'defender', { ignoreDiscontent: true });
+
+  if (spec.is_boss) {
+    combatant.critRate = Math.max(combatant.critRate, spec.is_final_boss ? 0.25 : 0.16);
+  }
+  combatant.towerMeta = {
+    floor: spec.floor,
+    isFixed: true,
+    isBoss: spec.is_boss,
+    isDecadeBoss: spec.is_decade_boss,
+    isMilestoneBoss: spec.is_milestone_boss,
+    isFinalBoss: spec.is_final_boss,
+    band: spec.band_label,
+    bandId: spec.band_id,
+    bandLabel: spec.band_label,
+    targetPower: spec.target_power,
+    archetype: spec.archetype.name,
+    archetypeId: spec.archetype.id,
+    archetypeName: spec.archetype.name,
+    counterElements: spec.archetype.counter_elements,
+    avoidElements: spec.archetype.avoid_elements,
+    counterTip: spec.archetype.counter_tip,
+    weaponId: spec.weapon.item_id,
+    weaponName: spec.weapon.item_name,
+    weaponEvolved: spec.weapon.is_evolved,
+    gemId: spec.gem.item_id,
+    gemName: spec.gem.item_name,
+    soulId: spec.soul.item_id,
+    soulName: spec.soul.item_name,
+    domainId: spec.domain.domain_id,
+    domainName: spec.domain.name,
+    senseId: spec.sense.sense_id,
+    senseName: spec.sense.name,
+    realmId: spec.realm.realm_id,
+    realmName: spec.realm.name,
+    enchantGrade: 'S',
+    hasDomain: Boolean(domainObj),
+    isEvolved: Boolean(evoMeta || true),
+    isHonNguyen: Boolean(spec.pet.is_hon_nguyen),
+    ultimateName: combatant.ultimateDef?.name || evoMeta?.ultimate?.name || null,
+    genesisSkillName: hnMeta ? (combatant.genesisSkill?.name || null) : null,
+  };
+  return combatant;
+}
+
 export async function buildTowerGuardian(floor, rng = Math.random) {
   const f = Math.min(TOWER_MAX_FLOOR, Math.max(1, Number(floor) || 1));
+  if (f >= 501) {
+    return buildFixedTowerGuardian(f);
+  }
   const isBoss = f % 5 === 0;
   const isMilestoneBoss = Boolean(TOWER_MILESTONE_BONUSES[f]);
   const bossTitle = TOWER_BOSS_NAMES[(f - 1) % TOWER_BOSS_NAMES.length];
@@ -1106,7 +1319,7 @@ export async function buildTowerGuardian(floor, rng = Math.random) {
 
 export function shouldSpawnFuyumiTowerCameo(floor, rng = Math.random) {
   const f = Number(floor) || 0;
-  if (f < TOWER_FUYUMI_CAMEO_MIN_FLOOR) return false;
+  if (f < TOWER_FUYUMI_CAMEO_MIN_FLOOR || f > 500) return false;
   if (f % 5 === 0) return false;
   const chance = Number(getRuntimeConfig('economy_misc').towerFuyumiCameoChance ?? TOWER_FUYUMI_CAMEO_CHANCE);
   return rng() < chance;
@@ -1190,26 +1403,136 @@ export async function buildFuyumiTowerCameoGuardian(floor) {
   return combatant;
 }
 
+async function readTowerPityClaims(cleanId) {
+  if (_memQuestStore) {
+    return _memQuestStore.pityClaims.get(cleanId) || { hon_nguyen_tower500_claimed: false };
+  }
+  const { data: pityRow, error: pityReadErr } = await supabase
+    .from('v20_pity_claims')
+    .select('*')
+    .eq('user_id', cleanId)
+    .maybeSingle();
+  if (pityReadErr) {
+    throw new Error(`[QuestService:challengeTower:readPity] ${pityReadErr.message || JSON.stringify(pityReadErr)}`);
+  }
+  return pityRow || {};
+}
+
+function isTowerClaimMarked(pityRow, state, claimKey) {
+  if (!claimKey) return false;
+  if (pityRow && Boolean(pityRow[claimKey])) return true;
+  if (Array.isArray(pityRow?.claimed_keys) && pityRow.claimed_keys.includes(claimKey)) return true;
+  if (pityRow?.tower_claims && Boolean(pityRow.tower_claims[claimKey])) return true;
+  if (pityRow?.extra_claims && Boolean(pityRow.extra_claims[claimKey])) return true;
+  if (pityRow?.claim_key === claimKey) return true;
+  if (state?._tower_claims && Boolean(state._tower_claims[claimKey])) return true;
+  return false;
+}
+
+async function markTowerPityClaimsBeforeGrant(cleanId, claimKeysToMark = [], existingPityRow = {}, state, questOverrides = {}, nowIso) {
+  if (!claimKeysToMark.length) return;
+  if (_memQuestStore) {
+    const prev = _memQuestStore.pityClaims.get(cleanId) || {};
+    const patch = { ...prev };
+    const nextKeys = new Set(Array.isArray(prev.claimed_keys) ? prev.claimed_keys : []);
+    for (const k of claimKeysToMark) {
+      patch[k] = true;
+      nextKeys.add(k);
+    }
+    patch.claimed_keys = Array.from(nextKeys);
+    _memQuestStore.pityClaims.set(cleanId, patch);
+    return;
+  }
+
+  const upsertPatch = { user_id: cleanId, updated_at: nowIso };
+  for (const k of claimKeysToMark) {
+    upsertPatch[k] = true;
+  }
+  if (existingPityRow && typeof existingPityRow.tower_claims === 'object' && existingPityRow.tower_claims !== null) {
+    upsertPatch.tower_claims = {
+      ...existingPityRow.tower_claims,
+      ...Object.fromEntries(claimKeysToMark.map((k) => [k, true])),
+    };
+  }
+
+  const { error: pityUpErr } = await supabase
+    .from('v20_pity_claims')
+    .upsert(upsertPatch, { onConflict: 'user_id' });
+
+  if (pityUpErr) {
+    const missingCol = pityUpErr.code === '42703'
+      || pityUpErr.code === 'PGRST204'
+      || /column .* does not exist|schema cache/i.test(String(pityUpErr.message || ''));
+    if (!missingCol) {
+      throw new Error(`[QuestService:challengeTower:upsertPity] ${pityUpErr.message || JSON.stringify(pityUpErr)}`);
+    }
+    const basePatch = { user_id: cleanId, updated_at: nowIso };
+    if (claimKeysToMark.includes('hon_nguyen_tower500_claimed')) {
+      basePatch.hon_nguyen_tower500_claimed = true;
+    }
+    const { error: baseErr } = await supabase
+      .from('v20_pity_claims')
+      .upsert(basePatch, { onConflict: 'user_id' });
+    if (baseErr) {
+      throw new Error(`[QuestService:challengeTower:upsertPity] ${baseErr.message || JSON.stringify(baseErr)}`);
+    }
+    const nextTowerClaims = {
+      ...(state._tower_claims || {}),
+      ...Object.fromEntries(claimKeysToMark.map((k) => [k, true])),
+    };
+    state._tower_claims = nextTowerClaims;
+    const { error: fallbackQuestErr } = await supabase
+      .from('user_quests')
+      .upsert(
+        buildQuestUpsertPayload(cleanId, state, { ...questOverrides, _tower_claims: nextTowerClaims }, nowIso),
+        { onConflict: 'user_id' },
+      );
+    if (fallbackQuestErr) {
+      throw new Error(`[QuestService:challengeTower:upsertPityFallback] ${fallbackQuestErr.message || JSON.stringify(fallbackQuestErr)}`);
+    }
+  }
+}
+
 export async function challengeTower(userId, options = {}) {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
-  if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
+  if (!supabase && !_memQuestStore) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
 
   return withQuestLock(cleanId, async () => {
     const now = options.now instanceof Date ? options.now : new Date();
-    const { user } = await ensureUserInitialized(cleanId, {
-      username: pickCleanDisplayValue(options.username, options.fallbackUsername),
-      avatarUrl: pickCleanDisplayValue(options.avatarUrl),
-    });
-    if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ.' };
+    let user = null;
+    let activePetRow = null;
 
-    // Chặn leo tháp nếu Linh Thú chính đang đi Khám Phá (/explorer) hoặc Trọng Thương
-    const { data: activePetRow } = await supabase
-      .from('user_pets')
-      .select('pet_name, status')
-      .eq('user_id', cleanId)
-      .eq('is_active', true)
-      .maybeSingle();
+    if (_memQuestStore) {
+      user = _memQuestStore.users.get(cleanId) || {
+        user_id: cleanId,
+        username: pickCleanDisplayValue(options.username, options.fallbackUsername) || `TuSi_${cleanId.slice(-4)}`,
+        linh_thach: 0,
+        custom_title: 'Tân Thủ Nhập Đạo',
+      };
+      _memQuestStore.users.set(cleanId, user);
+      const memPets = _memQuestStore.pets.get(cleanId);
+      if (Array.isArray(memPets)) {
+        activePetRow = memPets.find((p) => p?.is_active) || memPets[0] || null;
+      } else if (memPets && typeof memPets === 'object') {
+        activePetRow = memPets;
+      }
+    } else {
+      const initRes = await ensureUserInitialized(cleanId, {
+        username: pickCleanDisplayValue(options.username, options.fallbackUsername),
+        avatarUrl: pickCleanDisplayValue(options.avatarUrl),
+      });
+      user = initRes?.user;
+      if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ.' };
+
+      const { data: petData } = await supabase
+        .from('user_pets')
+        .select('pet_name, status')
+        .eq('user_id', cleanId)
+        .eq('is_active', true)
+        .maybeSingle();
+      activePetRow = petData || null;
+    }
     if (activePetRow?.status === 'exploring') {
       return {
         success: false,
@@ -1228,7 +1551,7 @@ export async function challengeTower(userId, options = {}) {
     }
 
     // Chặn 100% Đình Công TRƯỚC khi trừ lượt / cooldown / chìa khóa Tháp
-    const discState = await getActivePetDiscontentState(cleanId, { now }).catch(() => null);
+    const discState = !_memQuestStore ? await getActivePetDiscontentState(cleanId, { now }).catch(() => null) : null;
     if (discState?.isStrike) {
       return {
         success: false,
@@ -1278,6 +1601,7 @@ export async function challengeTower(userId, options = {}) {
 
     const targetFloor = state.tower_floor + 1;
     const isBoss = targetFloor % 5 === 0;
+    const isFixedFloor = targetFloor >= 501;
     const milestone = TOWER_MILESTONE_BONUSES[targetFloor] || null;
     const rngFn = typeof options.rng === 'function' ? options.rng : Math.random;
     const cameoRng = typeof options.cameoRng === 'function' ? options.cameoRng : Math.random;
@@ -1286,7 +1610,10 @@ export async function challengeTower(userId, options = {}) {
     const guardian = isFuyumiCameo
       ? await buildFuyumiTowerCameoGuardian(targetFloor)
       : await buildTowerGuardian(targetFloor, rngFn);
-    const battleRes = await simulateBattle(cleanId, guardian, {
+    const attackerInput = options.attackerProfile
+      || (_memQuestStore ? _memQuestStore.profiles.get(cleanId) : null)
+      || cleanId;
+    const battleRes = await simulateBattle(attackerInput, guardian, {
       mode: 'tower',
       battleKind: 'tower',
       maxTurns: 30,
@@ -1299,7 +1626,9 @@ export async function challengeTower(userId, options = {}) {
       return battleRes;
     }
 
-    const rawWon = battleRes.winner?.id === cleanId || battleRes.winnerRole === 'attacker';
+    const rawWon = battleRes.winner?.id === cleanId
+      || (attackerInput?.user_id && battleRes.winner?.id === attackerInput.user_id)
+      || battleRes.winnerRole === 'attacker';
     const won = isFuyumiCameo ? true : rawWon;
     const nextFloor = won ? targetFloor : state.tower_floor;
     const nextAttempts = state.tower_attempts_today + 1;
@@ -1314,46 +1643,82 @@ export async function challengeTower(userId, options = {}) {
     let rewardLt = 0;
     let rewardStarStones = 0;
     let rewardEnchantStones = 0;
+    let rewardPetTickets = 0;
+    let rewardEquipTickets = 0;
     let rewardTickets = 0;
     let rewardAbsoluteStones = 0;
     let rewardChaosShards = 0;
     let rewardEvoCrystals = 0;
+    let rewardChanThanBinhManh = 0;
+    let rewardFarmAutoCards = 0;
+    let rewardForgeResetCards = 0;
+    let rewardHonNguyenDaoTinh = 0;
+    let awardedTitle = null;
+
+    const hnClaimKey = TOWER_HON_NGUYEN_CLAIM_KEY_BY_FLOOR[targetFloor] || null;
+    const forgeResetClaimKey = TOWER_FORGE_RESET_CLAIM_KEY_BY_FLOOR[targetFloor] || null;
+    const needsPityCheck = Boolean(won && (hnClaimKey || forgeResetClaimKey));
+    const pityRow = needsPityCheck ? await readTowerPityClaims(cleanId) : {};
+    const claimKeysToMark = [];
 
     if (won) {
       const cosmeticBuffs = computeCosmeticBuffTotals(user.avatar_frame, user.background_url);
-      const fortuneInfo = await getEffectiveLuckAndFortune(cleanId);
-      const bondInfo = await getActivePetBondBuffs(cleanId).catch(() => null);
-      const bondLtPct = Number(bondInfo?.buffs?.allSourceLtPct || 0);
+      const fortuneInfo = !_memQuestStore ? await getEffectiveLuckAndFortune(cleanId).catch(() => null) : null;
       const baseFloorLt = computeTowerFloorRewardLt(targetFloor);
-      rewardLt = Math.round(baseFloorLt * Math.max(0.5, 1 + (Number(cosmeticBuffs.ltPct || 0) + Number(fortuneInfo?.fortuneLtPct || 0) + bondLtPct) / 100));
+      if (isFixedFloor) {
+        const bondRes = !_memQuestStore
+          ? await applyAllSourceLtBonus(cleanId, baseFloorLt).catch(() => ({ finalLt: baseFloorLt, bonusPct: 0 }))
+          : { finalLt: baseFloorLt, bonusPct: 0 };
+        const extraLtPct = Number(cosmeticBuffs.ltPct || 0) + Number(fortuneInfo?.fortuneLtPct || 0);
+        rewardLt = extraLtPct === 0
+          ? bondRes.finalLt
+          : Math.round(baseFloorLt * Math.max(0.5, 1 + (extraLtPct + Number(bondRes.bonusPct || 0)) / 100));
+      } else {
+        const bondInfo = !_memQuestStore ? await getActivePetBondBuffs(cleanId).catch(() => null) : null;
+        const bondLtPct = Number(bondInfo?.buffs?.allSourceLtPct || 0);
+        rewardLt = Math.round(baseFloorLt * Math.max(0.5, 1 + (Number(cosmeticBuffs.ltPct || 0) + Number(fortuneInfo?.fortuneLtPct || 0) + bondLtPct) / 100));
+      }
+
       if (isBoss) {
         rewardStarStones += 1;
         rewardEnchantStones += 1;
       }
-      if (targetFloor % 10 === 0) rewardTickets += 1;
+      if (targetFloor % 10 === 0) {
+        rewardPetTickets += 1;
+      }
       if (milestone) {
-        rewardLt += milestone.lt;
-        rewardEnchantStones += milestone.enchantStones;
-        rewardTickets += milestone.tickets;
+        rewardLt += Number(milestone.lt || 0);
+        rewardEnchantStones += Number(milestone.enchantStones || 0);
+        if (milestone.petTickets !== undefined || milestone.equipTickets !== undefined) {
+          rewardPetTickets += Number(milestone.petTickets || 0);
+          rewardEquipTickets += Number(milestone.equipTickets || 0);
+        } else {
+          rewardPetTickets += Number(milestone.tickets || 0);
+        }
         rewardAbsoluteStones += Number(milestone.absoluteStones || 0);
         rewardChaosShards += Number(milestone.chaosShards || 0);
         rewardEvoCrystals += Number(milestone.evoCrystals || 0);
+        rewardFarmAutoCards += Number(milestone.farmAutoCards || 0);
       }
-    }
 
-    let rewardHonNguyenDaoTinh = 0;
-    if (won && milestone?.honNguyenDaoTinh > 0) {
-      const { data: pityRow, error: pityReadErr } = await supabase
-        .from('v20_pity_claims')
-        .select('hon_nguyen_tower500_claimed')
-        .eq('user_id', cleanId)
-        .maybeSingle();
-      if (pityReadErr) {
-        throw new Error(`[QuestService:challengeTower:readPity] ${pityReadErr.message || JSON.stringify(pityReadErr)}`);
+      if (isFixedFloor && targetFloor % 10 === 0) {
+        rewardChanThanBinhManh += 1;
+        const autoRoll = rngFn();
+        const forgeRoll = rngFn();
+        if (autoRoll < 0.05) rewardFarmAutoCards += 1;
+        if (forgeRoll < 0.008) rewardForgeResetCards += 1;
       }
-      if (!pityRow?.hon_nguyen_tower500_claimed) {
+
+      if (hnClaimKey && milestone?.honNguyenDaoTinh > 0 && !isTowerClaimMarked(pityRow, state, hnClaimKey)) {
         rewardHonNguyenDaoTinh = Number(milestone.honNguyenDaoTinh || 1);
+        claimKeysToMark.push(hnClaimKey);
       }
+      if (forgeResetClaimKey && milestone?.forgeResetCards > 0 && !isTowerClaimMarked(pityRow, state, forgeResetClaimKey)) {
+        rewardForgeResetCards += Number(milestone.forgeResetCards || 1);
+        claimKeysToMark.push(forgeResetClaimKey);
+      }
+
+      rewardTickets = rewardPetTickets + rewardEquipTickets;
     }
 
     const nowIso = now.toISOString();
@@ -1361,61 +1726,94 @@ export async function challengeTower(userId, options = {}) {
     let newBal = won ? currentBal + rewardLt : Math.max(0, currentBal - towerLossLt);
     let actualLtDelta = newBal - currentBal;
 
-    const { error: qUpErr } = await supabase.from('user_quests').upsert(
-      buildQuestUpsertPayload(cleanId, state, {
-        daily_progress: nextProg,
-        battles_today: nextBattles,
-        wins_today: nextWins,
-        tower_floor: nextFloor,
-        tower_attempts_today: nextAttempts,
-        weekly_battle_wins: nextWeeklyWins,
-      }, nowIso),
-      { onConflict: 'user_id' },
-    );
-    if (qUpErr) {
-      throw new Error(`[QuestService:challengeTower:write] ${qUpErr.message || JSON.stringify(qUpErr)}`);
+    const nextUnlockedTitles = [...(state._unlocked_titles || [])];
+    if (won && targetFloor === TOWER_MAX_FLOOR) {
+      awardedTitle = `« ${TOWER_F1000_TITLE} »`;
+      if (!nextUnlockedTitles.includes(TOWER_F1000_TITLE)) {
+        nextUnlockedTitles.push(TOWER_F1000_TITLE);
+      }
     }
 
-    if (won && rewardLt > 0) {
-      const ltRes = await adjustUserLinhThachAtomic(cleanId, rewardLt, { client: supabase });
-      if (!ltRes.ok) {
-        throw new Error(`[QuestService:challengeTower:lt] ${ltRes.error || 'UNKNOWN'}`);
+    const questOverrides = {
+      daily_progress: nextProg,
+      battles_today: nextBattles,
+      wins_today: nextWins,
+      tower_floor: nextFloor,
+      tower_attempts_today: nextAttempts,
+      weekly_battle_wins: nextWeeklyWins,
+      _unlocked_titles: nextUnlockedTitles,
+    };
+
+    if (_memQuestStore) {
+      const payload = buildQuestUpsertPayload(cleanId, state, questOverrides, nowIso);
+      _memQuestStore.quests.set(cleanId, payload);
+      if (won && rewardLt > 0) {
+        user.linh_thach = currentBal + rewardLt;
+        newBal = user.linh_thach;
+        actualLtDelta = rewardLt;
+      } else if (!won && towerLossLt > 0) {
+        const lossAmt = Math.min(currentBal, towerLossLt);
+        user.linh_thach = currentBal - lossAmt;
+        newBal = user.linh_thach;
+        actualLtDelta = -lossAmt;
       }
-      if (ltRes.newBalance !== null) newBal = ltRes.newBalance;
-      actualLtDelta = rewardLt;
-    } else if (!won && towerLossLt > 0) {
-      const initialLoss = Math.min(currentBal, towerLossLt);
-      if (initialLoss > 0) {
-        let ltRes = await adjustUserLinhThachAtomic(cleanId, -initialLoss, { client: supabase });
-        if (!ltRes.ok && ltRes.error === 'INSUFFICIENT_LT') {
-          const clampLoss = Math.min(Number(ltRes.newBalance ?? 0), towerLossLt);
-          if (clampLoss > 0) {
-            ltRes = await adjustUserLinhThachAtomic(cleanId, -clampLoss, { client: supabase });
-            actualLtDelta = ltRes.ok ? -clampLoss : 0;
-          } else {
-            actualLtDelta = 0;
-            ltRes = { ok: true, newBalance: Number(ltRes.newBalance ?? 0) };
-          }
-        } else if (ltRes.ok) {
-          actualLtDelta = -initialLoss;
-        }
+      if (awardedTitle) {
+        user.custom_title = TOWER_F1000_TITLE;
+      }
+      _memQuestStore.users.set(cleanId, user);
+    } else {
+      const { error: qUpErr } = await supabase.from('user_quests').upsert(
+        buildQuestUpsertPayload(cleanId, state, questOverrides, nowIso),
+        { onConflict: 'user_id' },
+      );
+      if (qUpErr) {
+        throw new Error(`[QuestService:challengeTower:write] ${qUpErr.message || JSON.stringify(qUpErr)}`);
+      }
+
+      if (won && rewardLt > 0) {
+        const ltRes = await adjustUserLinhThachAtomic(cleanId, rewardLt, { client: supabase });
         if (!ltRes.ok) {
-          throw new Error(`[QuestService:challengeTower:ltLoss] ${ltRes.error || 'UNKNOWN'}`);
+          throw new Error(`[QuestService:challengeTower:lt] ${ltRes.error || 'UNKNOWN'}`);
         }
         if (ltRes.newBalance !== null) newBal = ltRes.newBalance;
-      } else {
-        actualLtDelta = 0;
-        newBal = currentBal;
+        actualLtDelta = rewardLt;
+      } else if (!won && towerLossLt > 0) {
+        const initialLoss = Math.min(currentBal, towerLossLt);
+        if (initialLoss > 0) {
+          let ltRes = await adjustUserLinhThachAtomic(cleanId, -initialLoss, { client: supabase });
+          if (!ltRes.ok && ltRes.error === 'INSUFFICIENT_LT') {
+            const clampLoss = Math.min(Number(ltRes.newBalance ?? 0), towerLossLt);
+            if (clampLoss > 0) {
+              ltRes = await adjustUserLinhThachAtomic(cleanId, -clampLoss, { client: supabase });
+              actualLtDelta = ltRes.ok ? -clampLoss : 0;
+            } else {
+              actualLtDelta = 0;
+              ltRes = { ok: true, newBalance: Number(ltRes.newBalance ?? 0) };
+            }
+          } else if (ltRes.ok) {
+            actualLtDelta = -initialLoss;
+          }
+          if (!ltRes.ok) {
+            throw new Error(`[QuestService:challengeTower:ltLoss] ${ltRes.error || 'UNKNOWN'}`);
+          }
+          if (ltRes.newBalance !== null) newBal = ltRes.newBalance;
+        } else {
+          actualLtDelta = 0;
+          newBal = currentBal;
+        }
+      }
+
+      if (awardedTitle) {
+        await supabase
+          .from('users')
+          .update({ custom_title: TOWER_F1000_TITLE, updated_at: nowIso })
+          .eq('user_id', cleanId);
       }
     }
 
-    if (rewardHonNguyenDaoTinh > 0) {
-      const { error: pityUpErr } = await supabase
-        .from('v20_pity_claims')
-        .upsert({ user_id: cleanId, hon_nguyen_tower500_claimed: true, updated_at: nowIso }, { onConflict: 'user_id' });
-      if (pityUpErr) {
-        throw new Error(`[QuestService:challengeTower:upsertPity] ${pityUpErr.message || JSON.stringify(pityUpErr)}`);
-      }
+    // Guard 1-time milestone claims in v20_pity_claims BEFORE granting inventory items
+    if (claimKeysToMark.length > 0) {
+      await markTowerPityClaimsBeforeGrant(cleanId, claimKeysToMark, pityRow, state, questOverrides, nowIso);
     }
 
     const itemTasks = [];
@@ -1425,8 +1823,11 @@ export async function challengeTower(userId, options = {}) {
     if (rewardEnchantStones > 0) {
       itemTasks.push(addInventoryItem(cleanId, 'enchant_stone', 'consumable', rewardEnchantStones));
     }
-    if (rewardTickets > 0) {
-      itemTasks.push(addInventoryItem(cleanId, 'gacha_ticket_pet', 'consumable', rewardTickets));
+    if (rewardPetTickets > 0) {
+      itemTasks.push(addInventoryItem(cleanId, 'gacha_ticket_pet', 'consumable', rewardPetTickets));
+    }
+    if (rewardEquipTickets > 0) {
+      itemTasks.push(addInventoryItem(cleanId, 'gacha_ticket_equip', 'consumable', rewardEquipTickets));
     }
     if (rewardAbsoluteStones > 0) {
       itemTasks.push(addInventoryItem(cleanId, 'enchant_stone_absolute', 'consumable', rewardAbsoluteStones));
@@ -1437,27 +1838,52 @@ export async function challengeTower(userId, options = {}) {
     if (rewardEvoCrystals > 0) {
       itemTasks.push(addInventoryItem(cleanId, 'evo_crystal', 'consumable', rewardEvoCrystals));
     }
+    if (rewardChanThanBinhManh > 0) {
+      itemTasks.push(addInventoryItem(cleanId, 'chan_than_binh_manh', 'consumable', rewardChanThanBinhManh));
+    }
+    if (rewardFarmAutoCards > 0) {
+      itemTasks.push(addInventoryItem(cleanId, 'farm_auto_card', 'consumable', rewardFarmAutoCards));
+    }
+    if (rewardForgeResetCards > 0) {
+      itemTasks.push(addInventoryItem(cleanId, 'unique_forge_reset_card', 'consumable', rewardForgeResetCards));
+    }
     if (rewardHonNguyenDaoTinh > 0) {
       itemTasks.push(addInventoryItem(cleanId, 'hon_nguyen_dao_tinh', 'consumable', rewardHonNguyenDaoTinh));
     }
     if (itemTasks.length > 0) {
       await Promise.all(itemTasks);
-      invalidateInventoryCache(cleanId);
+      if (!_memQuestStore) invalidateInventoryCache(cleanId);
     }
-    await grantCombatBondPoints(cleanId, 'tower_vein', 3, { now }).catch(() => null);
+    if (!_memQuestStore) {
+      await grantCombatBondPoints(cleanId, 'tower_vein', 3, { now }).catch(() => null);
+    }
 
     const rewardSummary = [
-      rewardLt > 0 ? `+${rewardLt.toLocaleString('vi-VN')} ${em('su_linhthach')} *(gồm +${towerWinLt} LT thắng trận)*` : '',
+      rewardLt > 0
+        ? `+${rewardLt.toLocaleString('vi-VN')} ${em('su_linhthach')}${!isFixedFloor ? ` *(gồm +${towerWinLt} LT thắng trận)*` : ''}`
+        : '',
       rewardStarStones > 0 ? `+${rewardStarStones} ${em('pet_star_stone')}` : '',
       rewardEnchantStones > 0 ? `+${rewardEnchantStones} ${em('enchant_stone')}` : '',
-      rewardTickets > 0 ? `+${rewardTickets} ${em('gacha_ticket_pet')}` : '',
+      rewardPetTickets > 0 ? `+${rewardPetTickets} ${em('gacha_ticket_pet')}` : '',
+      rewardEquipTickets > 0 ? `+${rewardEquipTickets} ${em('gacha_ticket_equip')}` : '',
       rewardAbsoluteStones > 0 ? `+${rewardAbsoluteStones} ${em('enchant_stone_absolute')}` : '',
       rewardChaosShards > 0 ? `+${rewardChaosShards} ${em('chaos_essence_shard')} **Mảnh Tinh Hoa Hỗn Độn**` : '',
       rewardEvoCrystals > 0 ? `+${rewardEvoCrystals} ${em('evo_crystal')} **Hồng Mông Tiến Hóa Tinh**` : '',
+      rewardChanThanBinhManh > 0 ? `+${rewardChanThanBinhManh} ${em('chan_than_binh_manh', em('chaos_essence_shard'))} **Mảnh Chân Thần Binh Tinh**` : '',
+      rewardFarmAutoCards > 0 ? `+${rewardFarmAutoCards} ${em('farm_auto_card', em('su_clock_timer'))} **Thẻ Tự Động Chăm Farm**` : '',
+      rewardForgeResetCards > 0 ? `+${rewardForgeResetCards} ${em('unique_forge_reset_card', em('su_sparkle'))} **Thẻ Tẩy Trần Dung Luyện**` : '',
       rewardHonNguyenDaoTinh > 0 ? `+${rewardHonNguyenDaoTinh} ${em('hon_nguyen_dao_tinh', em('su_tier_honnguyen'))} **Hồn Nguyên Đạo Tinh**` : '',
+      awardedTitle ? `Danh hiệu **${awardedTitle}**` : '',
     ].filter(Boolean).join(' • ');
 
-    const guardianDisplayName = `${isBoss && !String(guardian.petName || '').startsWith('[BOSS]') ? '[BOSS] ' : ''}${guardian.petName}${guardian.isEvolved ? ' *(Chân Thần)*' : ''}`;
+    const rawPetName = String(guardian.petName || '');
+    const hasPrefix = rawPetName.startsWith('[BOSS]') || rawPetName.startsWith('[ĐẠI ĐẾ]');
+    const tierBadge = guardian.isHonNguyen && !rawPetName.includes('Hồn Nguyên')
+      ? ' *(Hồn Nguyên)*'
+      : guardian.isEvolved && !rawPetName.includes('Chân Thần')
+        ? ' *(Chân Thần)*'
+        : '';
+    const guardianDisplayName = `${isBoss && !hasPrefix ? '[BOSS] ' : ''}${rawPetName}${tierBadge}`;
 
     return {
       success: true,
@@ -1465,6 +1891,7 @@ export async function challengeTower(userId, options = {}) {
       floor: targetFloor,
       is_boss: isBoss,
       is_milestone: Boolean(milestone),
+      is_fixed_floor: isFixedFloor,
       is_fuyumi_cameo: isFuyumiCameo,
       new_tower_floor: nextFloor,
       attempts_used: nextAttempts,
@@ -1473,10 +1900,17 @@ export async function challengeTower(userId, options = {}) {
       reward_star_stones: rewardStarStones,
       reward_enchant_stones: rewardEnchantStones,
       reward_tickets: rewardTickets,
+      reward_pet_tickets: rewardPetTickets,
+      reward_equip_tickets: rewardEquipTickets,
       reward_absolute_stones: rewardAbsoluteStones,
       reward_chaos_shards: rewardChaosShards,
       reward_evo_crystals: rewardEvoCrystals,
+      reward_chan_than_binh_manh: rewardChanThanBinhManh,
+      reward_farm_auto_cards: rewardFarmAutoCards,
+      reward_unique_forge_reset_cards: rewardForgeResetCards,
       reward_hon_nguyen_dao_tinh: rewardHonNguyenDaoTinh,
+      awarded_title: awardedTitle,
+      unlocked_title: awardedTitle,
       linh_thach: newBal,
       battle_id: battleRes.battleId,
       webLogUrl: battleRes.webLogUrl,
@@ -1727,15 +2161,15 @@ export async function claimTower500VeteranBonus(userId, options = {}) {
       alreadyClaimed = Boolean(pRes?.data?.hon_nguyen_tower500_claimed);
     }
 
-    if (towerFloor < TOWER_MAX_FLOOR) {
+    if (towerFloor < 500) {
       return {
         success: false,
         status: 200,
         error: 'TOWER_NOT_CLEARED_500',
         tower_floor: towerFloor,
         title: `${uiEm('ui_warn')} CHƯA ĐỦ ĐIỀU KIỆN NHẬN QUÀ TẦNG 500`,
-        description: `Bạn cần chinh phục **Tầng ${TOWER_MAX_FLOOR}/${TOWER_MAX_FLOOR}** của Tháp Thí Luyện mới có thể nhận **Hồn Nguyên Đạo Tinh** *(Hiện tại: **Tầng ${towerFloor}**)*!`,
-        message: `Chưa vượt Tháp Tầng ${TOWER_MAX_FLOOR} (hiện Tầng ${towerFloor}).`,
+        description: `Bạn cần chinh phục **Tầng 500/500** của Tháp Thí Luyện mới có thể nhận **Hồn Nguyên Đạo Tinh** *(Hiện tại: **Tầng ${towerFloor}**)*!`,
+        message: `Chưa vượt Tháp Tầng 500 (hiện Tầng ${towerFloor}).`,
       };
     }
 

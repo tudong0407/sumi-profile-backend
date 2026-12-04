@@ -8,7 +8,11 @@
  */
 
 import crypto from 'crypto';
-import { supabase } from '../config/supabase.js';
+import { supabase as _supabase } from '../config/supabase.js';
+let supabase = _supabase;
+export function __setSupabaseMockForDailyShop(mockClient) {
+  supabase = mockClient === undefined ? _supabase : mockClient;
+}
 import {
   PET_CATALOG,
   PET_BY_TYPE,
@@ -23,6 +27,7 @@ import { em, petEmoji, itemEmoji, gradeEmoji, tierEmoji } from '../config/emojiH
 import {
   sanitizeUserId,
   ensureUserInitialized,
+  ensureUserInitializedWithClient,
   pickCleanDisplayValue,
   computeRoleBuffTotals,
 } from './profileService.js';
@@ -321,7 +326,7 @@ export async function getDailyShopCatalog(userId = null, opts = {}) {
   let buyMap = new Map();
   if (cleanId && supabase) {
     const [{ user }, { data: buys }] = await Promise.all([
-      ensureUserInitialized(cleanId, {
+      ensureUserInitializedWithClient(supabase, cleanId, {
         username: pickCleanDisplayValue(opts.username, opts.fallbackUsername),
         avatarUrl: pickCleanDisplayValue(opts.avatarUrl),
       }),
@@ -406,7 +411,7 @@ export async function buyDailyShopSlot(userId, rawSlotIndex, opts = {}) {
       return { success: false, status: 404, error: 'SLOT_NOT_FOUND', message: `Không tìm thấy gian hàng #${slotIndex} hôm nay.` };
     }
 
-    const { user } = await ensureUserInitialized(cleanId, {
+    const { user } = await ensureUserInitializedWithClient(supabase, cleanId, {
       username: pickCleanDisplayValue(opts.username, opts.fallbackUsername),
       avatarUrl: pickCleanDisplayValue(opts.avatarUrl),
     });
@@ -450,7 +455,7 @@ export async function buyDailyShopSlot(userId, rawSlotIndex, opts = {}) {
     }
 
     // Trừ Linh Thạch & tăng lượt mua atomically
-    const ltRes = await adjustUserLinhThachAtomic(cleanId, -finalPrice);
+    const ltRes = await adjustUserLinhThachAtomic(cleanId, -finalPrice, { client: supabase });
     if (!ltRes.ok) {
       return {
         success: false,
@@ -461,7 +466,7 @@ export async function buyDailyShopSlot(userId, rawSlotIndex, opts = {}) {
     }
     const nextBal = Number(ltRes.newBalance ?? (curBal - finalPrice));
     const rollbackDailyShopPurchase = async (shouldRevertCount = true) => {
-      await adjustUserLinhThachAtomic(cleanId, finalPrice).catch(() => {});
+      await adjustUserLinhThachAtomic(cleanId, finalPrice, { client: supabase }).catch(() => {});
       if (shouldRevertCount) {
         try {
           if (boughtCount > 0) {
@@ -507,7 +512,7 @@ export async function buyDailyShopSlot(userId, rawSlotIndex, opts = {}) {
     const gradeOrder = { D: 1, C: 2, B: 3, A: 4, S: 5 };
     let grantNote = '';
     if (slot.kind === 'consumable') {
-      const invRes = await adjustInventoryQtyAtomic(cleanId, slot.item_id, 'consumable', grantQty);
+      const invRes = await adjustInventoryQtyAtomic(cleanId, slot.item_id, 'consumable', grantQty, null, { client: supabase });
       if (!invRes.ok) {
         await rollbackDailyShopPurchase(true);
         return {
@@ -533,7 +538,7 @@ export async function buyDailyShopSlot(userId, rawSlotIndex, opts = {}) {
       const grade = normalizeEnchantGrade(slot.enchant_grade || 'C');
       const { data: exPet, error: exPetErr } = await supabase
         .from('user_pets')
-        .select('pet_id, quantity, enchant_grade')
+        .select('pet_id, quantity, non_gacha_qty, enchant_grade')
         .eq('user_id', cleanId)
         .eq('pet_type', petDef.pet_type)
         .maybeSingle();
@@ -553,7 +558,11 @@ export async function buyDailyShopSlot(userId, rawSlotIndex, opts = {}) {
           : normalizeEnchantGrade(exPet.enchant_grade);
         const { error } = await supabase
           .from('user_pets')
-          .update({ quantity: Number(exPet.quantity || 1) + 1, enchant_grade: bestGrade })
+          .update({
+            quantity: Number(exPet.quantity || 1) + 1,
+            non_gacha_qty: Number(exPet.non_gacha_qty || 0) + 1,
+            enchant_grade: bestGrade,
+          })
           .eq('pet_id', exPet.pet_id);
         petWriteErr = error;
       } else {
@@ -581,6 +590,7 @@ export async function buyDailyShopSlot(userId, rawSlotIndex, opts = {}) {
           enchant_grade: grade,
           enchant_pity: 0,
           quantity: 1,
+          non_gacha_qty: 1,
         });
         petWriteErr = error;
       }
@@ -608,7 +618,7 @@ export async function buyDailyShopSlot(userId, rawSlotIndex, opts = {}) {
       const grade = normalizeEnchantGrade(slot.enchant_grade || 'B');
       const { data: exEq, error: exEqErr } = await supabase
         .from('user_pet_items')
-        .select('id, quantity, enchant_grade')
+        .select('id, quantity, non_gacha_qty, enchant_grade')
         .eq('user_id', cleanId)
         .eq('item_id', eqDef.item_id)
         .maybeSingle();
@@ -628,7 +638,11 @@ export async function buyDailyShopSlot(userId, rawSlotIndex, opts = {}) {
           : normalizeEnchantGrade(exEq.enchant_grade);
         const { error } = await supabase
           .from('user_pet_items')
-          .update({ quantity: Number(exEq.quantity || 1) + 1, enchant_grade: bestGrade })
+          .update({
+            quantity: Number(exEq.quantity || 1) + 1,
+            non_gacha_qty: Number(exEq.non_gacha_qty || 0) + 1,
+            enchant_grade: bestGrade,
+          })
           .eq('id', exEq.id);
         eqWriteErr = error;
       } else {
@@ -642,6 +656,7 @@ export async function buyDailyShopSlot(userId, rawSlotIndex, opts = {}) {
           enchant_grade: grade,
           enchant_pity: 0,
           quantity: 1,
+          non_gacha_qty: 1,
         });
         eqWriteErr = error;
       }

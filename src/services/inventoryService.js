@@ -6,6 +6,9 @@
 
 import { supabase as _supabase } from '../config/supabase.js';
 let supabase = _supabase;
+export function __setSupabaseMockForInventory(mockClient) {
+  supabase = mockClient === undefined ? _supabase : mockClient;
+}
 import {
   EQUIPMENT_BY_ID,
   PET_CATALOG,
@@ -69,6 +72,7 @@ const CONSUMABLE_EMOJI_ALIASES = {
   su_enchant_stone: 'enchant_stone',
   su_title_card: 'title_rename_card',
   su_frame_token: 'frame_unlock_token',
+  su_unique_forge_reset_card: 'unique_forge_reset_card',
   su_fox_mascot: 'cuu_vi_hong_ho',
   su_ring_pham: 'ring_common',
   su_ring_linh: 'ring_rare',
@@ -210,6 +214,7 @@ function sortPetList(pets, sort = 'power_desc') {
 import {
   sanitizeUserId,
   ensureUserInitialized,
+  ensureUserInitializedWithClient,
   pickCleanDisplayValue,
   getMaxRoleSlotsByLevel,
 } from './profileService.js';
@@ -1119,7 +1124,7 @@ export async function equipTarget(userId, payload = {}) {
   const normEmoji = normalizeTargetText(emojiNormalized);
   let targetId = (!category || category === 'role' || category === 'title') ? rawTargetId : emojiNormalized;
 
-  const { user } = await ensureUserInitialized(cleanId);
+  const { user } = await ensureUserInitializedWithClient(supabase, cleanId);
   if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ.' };
 
   if (category === 'consumable') {
@@ -1169,6 +1174,15 @@ export async function equipTarget(userId, payload = {}) {
       const { usePetBondCard } = await import('./petBondService.js');
       return { ...(await usePetBondCard(cleanId, payload.quantity || 1)), category: 'consumable' };
     }
+    if (emojiNormalized === 'unique_forge_reset_card' || normEmoji.includes('thetaytrandungluyen') || normEmoji.includes('taytrandungluyen')) {
+      const { useUniqueForgeResetCard } = await import('./uniqueForgeService.js');
+      const clientForForge = payload.supabase !== undefined ? payload.supabase : (supabase !== _supabase ? supabase : undefined);
+      const forgeOpts = {
+        ...(clientForForge !== undefined ? { supabase: clientForForge } : {}),
+        ...(payload.now !== undefined ? { now: payload.now } : {}),
+      };
+      return { ...(await useUniqueForgeResetCard(cleanId, forgeOpts)), category: 'consumable' };
+    }
   }
 
   if (!category) {
@@ -1217,6 +1231,15 @@ export async function equipTarget(userId, payload = {}) {
     if (emojiNormalized === 'pet_bond_card') {
       const { usePetBondCard } = await import('./petBondService.js');
       return { ...(await usePetBondCard(cleanId, payload.quantity || 1)), category: 'consumable' };
+    }
+    if (emojiNormalized === 'unique_forge_reset_card') {
+      const { useUniqueForgeResetCard } = await import('./uniqueForgeService.js');
+      const clientForForge = payload.supabase !== undefined ? payload.supabase : (supabase !== _supabase ? supabase : undefined);
+      const forgeOpts = {
+        ...(clientForForge !== undefined ? { supabase: clientForForge } : {}),
+        ...(payload.now !== undefined ? { now: payload.now } : {}),
+      };
+      return { ...(await useUniqueForgeResetCard(cleanId, forgeOpts)), category: 'consumable' };
     }
     const titleMatch = rawTargetId.match(/^title\s*:\s*(.+)$/i);
     if (titleMatch) {
@@ -1509,7 +1532,9 @@ export async function equipTarget(userId, payload = {}) {
           ? `Bạn chưa mở khóa **${frameMeta.name}**! Hãy Tiến Hóa Chân Thần & đạt **Thiện Cảm Bậc 10/10** trong \`/pet\` để nhận vĩnh viễn khung này.`
           : frameMeta.is_merchant_exclusive
             ? `Bạn chưa mở khóa **${frameMeta.name}**! Hãy sưu tầm đủ Khách Quý trong Sổ Khách Quý của \`/quanli\` để mở khóa khung này.`
-            : `Bạn chưa sở hữu Viền Avatar **${frameMeta.name}**! Hãy vào \`/shop\` → **Quầy Viền Avatar** để mua (${Number(frameMeta.price || 0).toLocaleString('vi-VN')} ${em('su_linhthach')}).`;
+            : frameMeta.frame_id === 'frame_van_thu_chi_ton'
+              ? `Bạn chưa mở khóa **${frameMeta.name}**! Hãy chinh phục **Tầng 300 Tam Thú Thần Tháp** để nhận vĩnh viễn khung này.`
+              : `Bạn chưa sở hữu Viền Avatar **${frameMeta.name}**! Hãy vào \`/shop\` → **Quầy Viền Avatar** để mua (${Number(frameMeta.price || 0).toLocaleString('vi-VN')} ${em('su_linhthach')}).`;
         return {
           success: false,
           status: 403,
@@ -1829,16 +1854,36 @@ export async function dismantleTarget(userId, payload = {}) {
   }
 
   return withDismantleLock(cleanId, async () => {
-    const [{ user }, busyExp] = await Promise.all([
-      ensureUserInitialized(cleanId, {
+    const [{ user }, busyExp, towerRowRes] = await Promise.all([
+      ensureUserInitializedWithClient(supabase, cleanId, {
         username: pickCleanDisplayValue(payload.username, payload.fallbackUsername),
         avatarUrl: pickCleanDisplayValue(payload.avatarUrl),
       }),
       getUserBusyExplorationAssets(cleanId),
+      Promise.resolve(
+        supabase
+          .from('user_team_tower')
+          .select('slot1_pet_id, slot1_weapon_id, slot1_gem_id, slot1_soul_id, slot2_pet_id, slot2_weapon_id, slot2_gem_id, slot2_soul_id, slot3_pet_id, slot3_weapon_id, slot3_gem_id, slot3_soul_id')
+          .eq('user_id', cleanId)
+          .maybeSingle(),
+      ).catch(() => ({ data: null })),
     ]);
     if (!user) {
       return { success: false, status: 500, error: 'USER_INIT_FAILED', remove_role_id: '', message: 'Không thể khởi tạo hồ sơ.' };
     }
+    const towerRow = towerRowRes?.data || null;
+    const towerPetIds = new Set(
+      [towerRow?.slot1_pet_id, towerRow?.slot2_pet_id, towerRow?.slot3_pet_id]
+        .filter((v) => v !== null && v !== undefined)
+        .map(String),
+    );
+    const towerItemIds = new Set(
+      [
+        towerRow?.slot1_weapon_id, towerRow?.slot1_gem_id, towerRow?.slot1_soul_id,
+        towerRow?.slot2_weapon_id, towerRow?.slot2_gem_id, towerRow?.slot2_soul_id,
+        towerRow?.slot3_weapon_id, towerRow?.slot3_gem_id, towerRow?.slot3_soul_id,
+      ].filter(Boolean).map(String),
+    );
 
     const now = payload.now instanceof Date ? payload.now : new Date();
     const resolvedSingle = rawTarget.includes(',') ? rawTarget : normalizeEmojiAwareQuery(rawTarget);
@@ -2129,11 +2174,12 @@ export async function dismantleTarget(userId, payload = {}) {
             const qty = Math.max(1, Number(row.quantity) || 1);
             const isEq = Boolean(row.equipped_to_pet || row.slot);
             const isExpBusy = Boolean(busyExp?.isExploring && busyExp.busyEquipIds?.has(row.item_id));
-            if (isAllDup || isEq || isExpBusy) {
+            const isTowerLocked = towerItemIds.has(String(row.item_id));
+            if (isAllDup || isEq || isExpBusy || isTowerLocked) {
               const extraCopies = Math.max(0, qty - 1);
               if (extraCopies > 0) {
                 reduceEntries.push({ row, copies: extraCopies });
-              } else if (isEq || isExpBusy) {
+              } else if (isEq || isExpBusy || isTowerLocked) {
                 skippedEquippedCount += 1;
               }
             } else {
@@ -2151,7 +2197,7 @@ export async function dismantleTarget(userId, payload = {}) {
                 remove_role_id: '',
                 remove_role_csv: '',
                 skipped_equipped_count: skippedEquippedCount,
-                message: `Toàn bộ **${skippedEquippedCount}** Pháp Bảo khớp yêu cầu hiện **đang được trang bị hoặc khóa Khám Phá** (không có bản trùng dư), hệ thống đã tự động giữ lại!`,
+                message: `Toàn bộ **${skippedEquippedCount}** Pháp Bảo khớp yêu cầu hiện **đang được trang bị, khóa Khám Phá hoặc khóa Tam Thú Thần Tháp** (không có bản trùng dư), hệ thống đã tự động giữ lại!`,
               };
             }
           } else {
@@ -2168,7 +2214,7 @@ export async function dismantleTarget(userId, payload = {}) {
               else gachaCount += copies;
             }
 
-            const ltRes = totalRefund > 0 ? await adjustUserLinhThachAtomic(cleanId, totalRefund) : { ok: true, newBalance: Number(user.linh_thach || 0) };
+            const ltRes = totalRefund > 0 ? await adjustUserLinhThachAtomic(cleanId, totalRefund, { client: supabase }) : { ok: true, newBalance: Number(user.linh_thach || 0) };
             if (!ltRes.ok) {
               return { success: false, status: 500, error: ltRes.error || 'DISMANTLE_LT_FAILED', remove_role_id: '', remove_role_csv: '', message: 'Lỗi cộng Linh Thạch khi phân rã Pháp Bảo.' };
             }
@@ -2179,12 +2225,13 @@ export async function dismantleTarget(userId, payload = {}) {
               dbPromises.push(clearStaleLoadoutReferences(cleanId, { itemIds: deleteEntries.map((e) => e.row.item_id), nowIso: now.toISOString() }));
             }
             for (const { row } of reduceEntries) {
-              dbPromises.push(supabase.from('user_pet_items').update({ quantity: 1 }).eq('id', row.id));
+              const patch = Number(row.non_gacha_qty || 0) > 1 ? { quantity: 1, non_gacha_qty: 1 } : { quantity: 1 };
+              dbPromises.push(supabase.from('user_pet_items').update(patch).eq('id', row.id));
             }
             const dbResults = await Promise.all(dbPromises);
             const dbErr = dbResults.find((r) => r?.error)?.error;
             if (dbErr) {
-              if (totalRefund > 0) await adjustUserLinhThachAtomic(cleanId, -totalRefund).catch(() => {});
+              if (totalRefund > 0) await adjustUserLinhThachAtomic(cleanId, -totalRefund, { client: supabase }).catch(() => {});
               return { success: false, status: 500, error: 'DISMANTLE_ITEM_FAILED', remove_role_id: '', remove_role_csv: '', message: 'Lỗi cập nhật kho Pháp Bảo khi phân rã, đã hoàn tác Linh Thạch.' };
             }
             await trackQuestActivity(cleanId, { craftDelta: 1, now });
@@ -2228,6 +2275,7 @@ export async function dismantleTarget(userId, payload = {}) {
         const qty = Math.max(1, Number(matchedItem.quantity) || 1);
         const isEq = Boolean(matchedItem.equipped_to_pet || matchedItem.slot);
         const isExpBusy = Boolean(busyExp?.isExploring && busyExp.busyEquipIds?.has(matchedItem.item_id));
+        const isTowerLocked = towerItemIds.has(String(matchedItem.item_id));
         if (isExpBusy && qty <= 1) {
           return {
             success: false,
@@ -2236,6 +2284,16 @@ export async function dismantleTarget(userId, payload = {}) {
             remove_role_id: '',
             remove_role_csv: '',
             message: `${uiEm('ui_compass_dir')} Pháp Bảo **${EQUIPMENT_BY_ID[matchedItem.item_id]?.item_name || matchedItem.item_id}** đang khóa trong chuyến Khám Phá (\`/explorer\`) nên không thể phân rã!`,
+          };
+        }
+        if (isTowerLocked && qty <= 1) {
+          return {
+            success: false,
+            status: 400,
+            error: 'ITEM_LOCKED_TEAM_TOWER',
+            remove_role_id: '',
+            remove_role_csv: '',
+            message: `${uiEm('ui_lock')} Pháp Bảo **${EQUIPMENT_BY_ID[matchedItem.item_id]?.item_name || matchedItem.item_id}** đang khóa trong đội hình **Tam Thú Thần Tháp** (\`/nhiemvu\`) nên không thể phân rã! Hãy tháo khỏi đội hình Tháp trước.`,
           };
         }
         if (isEq && qty <= 1) {
@@ -2248,23 +2306,24 @@ export async function dismantleTarget(userId, payload = {}) {
           };
         }
 
-        const keepOne = isEq || isExpBusy;
+        const keepOne = isEq || isExpBusy || isTowerLocked;
         const copiesToDismantle = keepOne ? (qty - 1) : qty;
         const itemMeta = EQUIPMENT_BY_ID[matchedItem.item_id] || SHOP_EQUIP_BY_ID[matchedItem.item_id] || {};
         const quote = getDismantleQuote('item', matchedItem, itemMeta, now);
         const baseValue = quote.baseValue;
         const refundLinhThach = quote.refund * copiesToDismantle;
-        const ltRes = refundLinhThach > 0 ? await adjustUserLinhThachAtomic(cleanId, refundLinhThach) : { ok: true, newBalance: Number(user.linh_thach || 0) };
+        const ltRes = refundLinhThach > 0 ? await adjustUserLinhThachAtomic(cleanId, refundLinhThach, { client: supabase }) : { ok: true, newBalance: Number(user.linh_thach || 0) };
         if (!ltRes.ok) {
           return { success: false, status: 500, error: ltRes.error || 'DISMANTLE_LT_FAILED', remove_role_id: '', remove_role_csv: '', message: 'Lỗi cộng Linh Thạch khi phân rã Pháp Bảo.' };
         }
         const newBalance = ltRes.newBalance !== null ? Number(ltRes.newBalance) : (Number(user.linh_thach || 0) + refundLinhThach);
 
+        const keepItemPatch = Number(matchedItem.non_gacha_qty || 0) > 1 ? { quantity: 1, non_gacha_qty: 1 } : { quantity: 1 };
         const itemWriteRes = await (keepOne
-          ? supabase.from('user_pet_items').update({ quantity: 1 }).eq('id', matchedItem.id)
+          ? supabase.from('user_pet_items').update(keepItemPatch).eq('id', matchedItem.id)
           : supabase.from('user_pet_items').delete().eq('id', matchedItem.id));
         if (itemWriteRes?.error) {
-          if (refundLinhThach > 0) await adjustUserLinhThachAtomic(cleanId, -refundLinhThach).catch(() => {});
+          if (refundLinhThach > 0) await adjustUserLinhThachAtomic(cleanId, -refundLinhThach, { client: supabase }).catch(() => {});
           return { success: false, status: 500, error: 'DISMANTLE_ITEM_FAILED', remove_role_id: '', remove_role_csv: '', message: 'Lỗi cập nhật Pháp Bảo khi phân rã, đã hoàn tác Linh Thạch.' };
         }
         const postItemOps = [trackQuestActivity(cleanId, { craftDelta: 1, now })];
@@ -2363,7 +2422,8 @@ export async function dismantleTarget(userId, payload = {}) {
           const qty = Math.max(1, Number(p.quantity) || 1);
           const staffCheck = await assertPetNotStaffBeforeDismantle(cleanId, p.pet_id).catch(() => ({ blocked: false }));
           const isPetBusyExp = Boolean(busyExp?.isExploring && busyExp.busyPetId != null && String(p.pet_id) === String(busyExp.busyPetId));
-          const isBaseProtected = Boolean(p.is_active || p.status === 'exploring' || isPetBusyExp || p.status === 'injured' || p.pet_type === 'hoa_thach_nham_nham' || p.pet_type === 'cuu_vi_hong_ho' || staffCheck.blocked);
+          const isTowerPet = towerPetIds.has(String(p.pet_id));
+          const isBaseProtected = Boolean(p.is_active || p.status === 'exploring' || isPetBusyExp || p.status === 'injured' || p.pet_type === 'hoa_thach_nham_nham' || p.pet_type === 'cuu_vi_hong_ho' || staffCheck.blocked || isTowerPet);
           if (isAllDup || isBaseProtected || remainingPetRows <= 1) {
             const extraCopies = Math.max(0, qty - 1);
             if (extraCopies > 0) {
@@ -2386,7 +2446,7 @@ export async function dismantleTarget(userId, payload = {}) {
             remove_role_id: '',
             remove_role_csv: '',
             skipped_equipped_count: skippedProtectedCount,
-            message: `Toàn bộ **${skippedProtectedCount}** Linh Thú khớp yêu cầu đều được bảo vệ *(đang xuất trận, Pet khởi đầu \`hoa_thach_nham_nham\`, Cửu Vĩ Hồng Hồ hoặc Pet cuối cùng và không có bản trùng dư)*!`,
+            message: `Toàn bộ **${skippedProtectedCount}** Linh Thú khớp yêu cầu đều được bảo vệ *(đang xuất trận, khóa Tam Thú Thần Tháp, nhân viên \`/quanli\`, Pet khởi đầu \`hoa_thach_nham_nham\`, Cửu Vĩ Hồng Hồ hoặc Pet cuối cùng và không có bản trùng dư)*!`,
           };
         }
 
@@ -2408,7 +2468,7 @@ export async function dismantleTarget(userId, payload = {}) {
         }
 
         const totalPetCredit = totalRefund + totalWalletRefund;
-        const ltRes = totalPetCredit > 0 ? await adjustUserLinhThachAtomic(cleanId, totalPetCredit) : { ok: true, newBalance: Number(user.linh_thach || 0) };
+        const ltRes = totalPetCredit > 0 ? await adjustUserLinhThachAtomic(cleanId, totalPetCredit, { client: supabase }) : { ok: true, newBalance: Number(user.linh_thach || 0) };
         if (!ltRes.ok) {
           return { success: false, status: 500, error: ltRes.error || 'DISMANTLE_LT_FAILED', remove_role_id: '', remove_role_csv: '', message: 'Lỗi cộng Linh Thạch khi phân rã Linh Thú.' };
         }
@@ -2422,12 +2482,13 @@ export async function dismantleTarget(userId, payload = {}) {
           dbPromises.push(clearStaleLoadoutReferences(cleanId, { petIds: delPetIds, nowIso: now.toISOString() }));
         }
         for (const { row } of reduceEntries) {
-          dbPromises.push(supabase.from('user_pets').update({ quantity: 1 }).eq('pet_id', row.pet_id));
+          const patch = Number(row.non_gacha_qty || 0) > 1 ? { quantity: 1, non_gacha_qty: 1 } : { quantity: 1 };
+          dbPromises.push(supabase.from('user_pets').update(patch).eq('pet_id', row.pet_id));
         }
         const dbResults = await Promise.all(dbPromises);
         const dbErr = dbResults.find((r) => r?.error)?.error;
         if (dbErr) {
-          if (totalPetCredit > 0) await adjustUserLinhThachAtomic(cleanId, -totalPetCredit).catch(() => {});
+          if (totalPetCredit > 0) await adjustUserLinhThachAtomic(cleanId, -totalPetCredit, { client: supabase }).catch(() => {});
           return { success: false, status: 500, error: 'DISMANTLE_PET_FAILED', remove_role_id: '', remove_role_csv: '', message: 'Lỗi cập nhật kho Linh Thú khi phân rã, đã hoàn tác Linh Thạch.' };
         }
         await trackQuestActivity(cleanId, { craftDelta: 1, now });
@@ -2463,7 +2524,8 @@ export async function dismantleTarget(userId, payload = {}) {
       if (matchedPet) {
         const qty = Math.max(1, Number(matchedPet.quantity) || 1);
         const isPetBusyExp = Boolean(busyExp?.isExploring && busyExp.busyPetId != null && String(matchedPet.pet_id) === String(busyExp.busyPetId));
-        const staffCheck = await assertPetNotStaffBeforeDismantle(cleanId, matchedPet.pet_id);
+        const staffCheck = await assertPetNotStaffBeforeDismantle(cleanId, matchedPet.pet_id).catch(() => ({ blocked: false }));
+        const isTowerPet = towerPetIds.has(String(matchedPet.pet_id));
         const isBaseProtected = Boolean(
           matchedPet.pet_type === 'hoa_thach_nham_nham'
           || matchedPet.pet_type === 'cuu_vi_hong_ho'
@@ -2472,6 +2534,7 @@ export async function dismantleTarget(userId, payload = {}) {
           || isPetBusyExp
           || matchedPet.status === 'injured'
           || staffCheck.blocked
+          || isTowerPet
           || allUserPets.length <= 1
         );
 
@@ -2494,6 +2557,9 @@ export async function dismantleTarget(userId, payload = {}) {
           if (allUserPets.length <= 1) {
             return { success: false, status: 400, error: 'LAST_PET_PROTECTED', remove_role_id: '', remove_role_csv: '', message: 'Không thể phân rã Linh Thú cuối cùng trong kho!' };
           }
+          if (isTowerPet) {
+            return { success: false, status: 400, error: 'PET_LOCKED_TEAM_TOWER', remove_role_id: '', remove_role_csv: '', message: `${uiEm('ui_lock')} Không thể phân rã **${matchedPet.pet_name}** khi đang khóa trong đội hình **Tam Thú Thần Tháp** (\`/nhiemvu\`)! Hãy tháo khỏi đội hình Tháp trước.` };
+          }
           if (staffCheck.blocked) {
             return { success: false, status: 400, error: 'PET_STAFF_PROTECTED', remove_role_id: '', remove_role_csv: '', message: staffCheck.message };
           }
@@ -2506,7 +2572,7 @@ export async function dismantleTarget(userId, payload = {}) {
         const refundLinhThach = quote.refund * copiesToDismantle;
         const petWalletRefund = !isBaseProtected ? Math.max(0, Math.floor(Number(matchedPet.wallet_lt || 0))) : 0;
         const totalPetCredit = refundLinhThach + petWalletRefund;
-        const ltRes = totalPetCredit > 0 ? await adjustUserLinhThachAtomic(cleanId, totalPetCredit) : { ok: true, newBalance: Number(user.linh_thach || 0) };
+        const ltRes = totalPetCredit > 0 ? await adjustUserLinhThachAtomic(cleanId, totalPetCredit, { client: supabase }) : { ok: true, newBalance: Number(user.linh_thach || 0) };
         if (!ltRes.ok) {
           return { success: false, status: 500, error: ltRes.error || 'DISMANTLE_LT_FAILED', remove_role_id: '', remove_role_csv: '', message: 'Lỗi cộng Linh Thạch khi phân rã Linh Thú.' };
         }
@@ -2514,7 +2580,8 @@ export async function dismantleTarget(userId, payload = {}) {
 
         const dbOps = [];
         if (isBaseProtected) {
-          dbOps.push(supabase.from('user_pets').update({ quantity: 1 }).eq('pet_id', matchedPet.pet_id));
+          const keepPetPatch = Number(matchedPet.non_gacha_qty || 0) > 1 ? { quantity: 1, non_gacha_qty: 1 } : { quantity: 1 };
+          dbOps.push(supabase.from('user_pets').update(keepPetPatch).eq('pet_id', matchedPet.pet_id));
         } else {
           dbOps.push(supabase.from('user_pet_items').update({ equipped_to_pet: null, slot: null }).eq('user_id', cleanId).eq('equipped_to_pet', matchedPet.pet_type));
           dbOps.push(supabase.from('user_pets').delete().eq('pet_id', matchedPet.pet_id));
@@ -2523,7 +2590,7 @@ export async function dismantleTarget(userId, payload = {}) {
         const dbResults = await Promise.all(dbOps);
         const dbErr = dbResults.find((r) => r?.error)?.error;
         if (dbErr) {
-          if (totalPetCredit > 0) await adjustUserLinhThachAtomic(cleanId, -totalPetCredit).catch(() => {});
+          if (totalPetCredit > 0) await adjustUserLinhThachAtomic(cleanId, -totalPetCredit, { client: supabase }).catch(() => {});
           return { success: false, status: 500, error: 'DISMANTLE_PET_FAILED', remove_role_id: '', remove_role_csv: '', message: 'Lỗi cập nhật Linh Thú khi phân rã, đã hoàn tác Linh Thạch.' };
         }
         await trackQuestActivity(cleanId, { craftDelta: 1, now });
@@ -3873,6 +3940,9 @@ function getCosmeticBuffTag(item) {
   if (item.is_hon_nguyen_exclusive) return item.file ? '+12% EXP & LT' : '+55% LT & EXP';
   if (item.is_bond_exclusive) return '+50% LT & EXP';
   if (item.is_merchant_exclusive) return item.buff_desc || '+4%..+10% EXP & LT';
+  if (Number(item.exp_bonus_pct || 0) > 0 || Number(item.lt_bonus_pct || 0) > 0) {
+    return `+${Number(item.lt_bonus_pct || item.exp_bonus_pct || 0)}% LT & EXP`;
+  }
   const rk = String(item.rarity_key || '').toLowerCase();
   const map = { common: '+2% EXP & LT', rare: '+4% EXP & LT', epic: '+7% EXP & LT', mythic: '+10% EXP & LT', hon_nguyen: '+12% EXP & LT' };
   return Number(item.price || 0) > 0 ? (map[rk] || '') : 'Mặc định';

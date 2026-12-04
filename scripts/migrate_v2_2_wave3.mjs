@@ -1,0 +1,160 @@
+/**
+ * scripts/migrate_v2_2_wave3.mjs
+ *
+ * Ver 2.2 Wave 3 Migration:
+ *  - Adds non_gacha_qty INTEGER NOT NULL DEFAULT 0 to user_pets, user_pet_items, user_domains
+ *  - Backfills non_gacha_qty for historical daily_shop / explorer_salvage rows idempotently
+ *  - Adds unique_forge_next_at TIMESTAMPTZ to public.users
+ *  - Creates public.shop_weekly_claims (with explicit composite PRIMARY KEY)
+ *  - Creates public.user_team_tower (with explicit PRIMARY KEY)
+ *
+ * Usage:
+ *   node scripts/migrate_v2_2_wave3.mjs --target legacy --dry-run
+ *   node scripts/migrate_v2_2_wave3.mjs --target tuf --apply
+ *   node scripts/migrate_v2_2_wave3.mjs --target supa --apply
+ */
+
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import pg from 'pg';
+import 'dotenv/config';
+import { resolveTargetPgCandidates } from './migrate_v2_2_sync_triggers.mjs';
+
+const { Client } = pg;
+const __filename = fileURLToPath(import.meta.url);
+
+export function buildWave3Sql() {
+  return [
+    `ALTER TABLE public.user_pets ADD COLUMN IF NOT EXISTS non_gacha_qty INTEGER NOT NULL DEFAULT 0;`,
+
+    `ALTER TABLE public.user_pet_items ADD COLUMN IF NOT EXISTS non_gacha_qty INTEGER NOT NULL DEFAULT 0;`,
+
+    `ALTER TABLE public.user_domains ADD COLUMN IF NOT EXISTS non_gacha_qty INTEGER NOT NULL DEFAULT 0;`,
+
+    `UPDATE public.user_pets SET non_gacha_qty = GREATEST(non_gacha_qty, COALESCE(quantity, 1)) WHERE source IN ('daily_shop', 'explorer_salvage') AND non_gacha_qty = 0;`,
+
+    `UPDATE public.user_pet_items SET non_gacha_qty = GREATEST(non_gacha_qty, COALESCE(quantity, 1)) WHERE source IN ('daily_shop', 'explorer_salvage') AND non_gacha_qty = 0;`,
+
+    `UPDATE public.user_domains SET non_gacha_qty = GREATEST(non_gacha_qty, COALESCE(quantity, 1)) WHERE source IN ('daily_shop', 'explorer_salvage') AND non_gacha_qty = 0;`,
+
+    `ALTER TABLE public.users ADD COLUMN IF NOT EXISTS unique_forge_next_at TIMESTAMPTZ;`,
+
+    `CREATE TABLE IF NOT EXISTS public.shop_weekly_claims (
+  user_id TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  week_key TEXT NOT NULL,
+  purchased_qty INTEGER NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, item_id, week_key)
+);`,
+
+    `CREATE TABLE IF NOT EXISTS public.user_team_tower (
+  user_id TEXT PRIMARY KEY,
+  team_tower_floor INTEGER NOT NULL DEFAULT 0,
+  team_tower_attempts_today INTEGER NOT NULL DEFAULT 0,
+  attempts_date TEXT,
+  slot1_pet_id BIGINT,
+  slot1_weapon_id TEXT,
+  slot1_gem_id TEXT,
+  slot1_soul_id TEXT,
+  slot1_domain_id TEXT,
+  slot1_sense_id TEXT,
+  slot1_realm_id TEXT,
+  slot2_pet_id BIGINT,
+  slot2_weapon_id TEXT,
+  slot2_gem_id TEXT,
+  slot2_soul_id TEXT,
+  slot3_pet_id BIGINT,
+  slot3_weapon_id TEXT,
+  slot3_gem_id TEXT,
+  slot3_soul_id TEXT,
+  total_clears INTEGER NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);`,
+  ].join('\n\n');
+}
+
+function parseCliArgs(argv = []) {
+  let target = 'legacy';
+  let apply = false;
+  let pgUrl = null;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--apply') apply = true;
+    else if (arg === '--dry-run') apply = false;
+    else if (arg === '--target' && argv[i + 1]) target = argv[++i];
+    else if (arg.startsWith('--target=')) target = arg.slice('--target='.length);
+    else if (arg === '--pg-url' && argv[i + 1]) pgUrl = argv[++i];
+    else if (arg.startsWith('--pg-url=')) pgUrl = arg.slice('--pg-url='.length);
+  }
+  return { target: target.toLowerCase(), apply, pgUrl };
+}
+
+async function connectPgWithFallback(candidates) {
+  let lastErr;
+  for (const cand of candidates) {
+    const client = new Client(
+      cand.ssl ? { connectionString: cand.connectionString, ssl: cand.ssl } : { connectionString: cand.connectionString },
+    );
+    try {
+      await client.connect();
+      return client;
+    } catch (err) {
+      lastErr = err;
+      await client.end().catch(() => {});
+    }
+  }
+  throw lastErr;
+}
+
+export async function runMigration(argv = process.argv.slice(2)) {
+  const opts = parseCliArgs(argv);
+  const sql = buildWave3Sql();
+
+  if (!opts.apply) {
+    return {
+      mode: 'dry-run',
+      target: opts.target,
+      bytes: Buffer.byteLength(sql, 'utf8'),
+      sql,
+    };
+  }
+
+  const candidates = resolveTargetPgCandidates(opts.target, { pgUrl: opts.pgUrl });
+  const client = await connectPgWithFallback(candidates);
+  try {
+    await client.query('BEGIN');
+    await client.query(sql);
+    await client.query('COMMIT');
+    await client.query("NOTIFY pgrst, 'reload schema';").catch(() => {});
+    return {
+      mode: 'apply',
+      target: opts.target,
+      applied: true,
+    };
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    await client.end().catch(() => {});
+  }
+}
+
+const isCli = (() => {
+  if (!process.argv[1]) return false;
+  const argPath = path.resolve(process.argv[1]);
+  return process.platform === 'win32'
+    ? argPath.toLowerCase() === __filename.toLowerCase()
+    : argPath === __filename;
+})();
+
+if (isCli) {
+  runMigration(process.argv.slice(2))
+    .then((res) => {
+      console.log('[migrate_v2_2_wave3] OK:', JSON.stringify(res, null, 2));
+    })
+    .catch((err) => {
+      console.error('[migrate_v2_2_wave3] FAILED:', err?.message || String(err));
+      process.exit(1);
+    });
+}

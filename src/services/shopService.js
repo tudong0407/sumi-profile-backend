@@ -7,7 +7,11 @@
  *   thực thi chính xác theo {user_id}, kèm per-user async lock chống bấm đúp.
  */
 
-import { supabase } from '../config/supabase.js';
+import { supabase as _supabase } from '../config/supabase.js';
+let supabase = _supabase;
+export function __setSupabaseMockForShop(mockClient) {
+  supabase = mockClient === undefined ? _supabase : mockClient;
+}
 import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
 import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 import {
@@ -26,6 +30,7 @@ import {
   AVATAR_FRAMES,
   AVATAR_FRAME_BY_ID,
   PUBLIC_BASE_URL,
+  publicAssetUrl,
   rollDefaultEnchantGrade,
   getCosmeticBuffByRarity,
 } from '../data/catalog.js';
@@ -50,6 +55,7 @@ import {
   ROLE_PERKS_MAP,
   sanitizeUserId,
   ensureUserInitialized,
+  ensureUserInitializedWithClient,
   pickCleanDisplayValue,
   getMaxRoleSlotsByLevel,
   computeRoleBuffTotals,
@@ -58,6 +64,7 @@ import {
 import { trackQuestActivity } from './questService.js';
 import { invalidateInventoryCache } from './inventoryService.js';
 import { getOrCreateDailyShopRotation } from './dailyShopService.js';
+import { getQuanliWeekKey } from '../data/v20ShopCatalog.js';
 
 function applyShopDiscount(price, discountPct) {
   const p = Number(price || 0);
@@ -217,7 +224,7 @@ export async function getShopCatalog(category = 'all', options = {}) {
   };
 
   if (cleanUserId && supabase) {
-    const { user } = await ensureUserInitialized(cleanUserId, {
+    const { user } = await ensureUserInitializedWithClient(supabase, cleanUserId, {
       username: pickCleanDisplayValue(options.username, options.fallbackUsername),
       avatarUrl: pickCleanDisplayValue(options.avatarUrl),
     });
@@ -341,8 +348,9 @@ export async function previewShopItem(userId, category, itemId, opts = {}) {
   let ownedNote = '';
   let shopDiscountPct = 0;
 
+  let weeklyLimitNote = '';
   if (supabase) {
-    const { user } = await ensureUserInitialized(cleanId, {
+    const { user } = await ensureUserInitializedWithClient(supabase, cleanId, {
       username: pickCleanDisplayValue(opts.username, opts.fallbackUsername),
       avatarUrl: pickCleanDisplayValue(opts.avatarUrl),
     });
@@ -420,6 +428,18 @@ export async function previewShopItem(userId, category, itemId, opts = {}) {
       const { data: own } = await supabase.from('user_inventory').select('quantity').eq('user_id', cleanId).eq('item_id', resolved.item_id).maybeSingle();
       if (own && own.quantity > 0) {
         ownedNote = `*(Trong túi đang có ×${own.quantity})*`;
+      }
+      if (resolved.category === 'consumables' && Number(resolved.item?.weekly_limit || 0) > 0) {
+        const weekKey = getQuanliWeekKey(opts.now instanceof Date ? opts.now : new Date());
+        const { data: wkRow } = await supabase
+          .from('shop_weekly_claims')
+          .select('purchased_qty')
+          .eq('user_id', cleanId)
+          .eq('item_id', resolved.item_id)
+          .eq('week_key', weekKey)
+          .maybeSingle();
+        const wkBought = Number(wkRow?.purchased_qty || 0);
+        weeklyLimitNote = `\n${em('su_sparkle')} **Giới hạn tuần:** \`${wkBought}/${resolved.item.weekly_limit}\` *(reset Thứ Hai 00:00 UTC+7)*`;
       }
     }
   } else {
@@ -501,12 +521,14 @@ export async function previewShopItem(userId, category, itemId, opts = {}) {
     title = `${it.icon} ${it.name}`;
     imageUrl = it.image_file
       ? `${PUBLIC_BASE_URL}/assets/${it.image_file}?v=1.6`
-      : `${PUBLIC_BASE_URL}/assets/${resolvePublicAssetPath(`shop/${it.item_id}.png`)}`;
+      : it.file
+        ? publicAssetUrl(it.file)
+        : `${PUBLIC_BASE_URL}/assets/${resolvePublicAssetPath(`shop/${it.item_id}.png`)}`;
     color = '#38bdf8';
     description = [
       `${em('pet_star_stone')} **Vật Phẩm Tu Tiên** ${ownedNote}`.trim(),
       `${lt} **Giá bán**: **${price.toLocaleString('vi-VN')} Linh Thạch**${discTag} *(Số dư: ${balance.toLocaleString('vi-VN')})*`,
-      `${em('su_sparkle')} ${it.description}`,
+      `${em('su_sparkle')} ${it.description}${weeklyLimitNote}`,
     ].join('\n');
   } else if (resolved.category === 'backgrounds') {
     const bgBuff = getCosmeticBuffByRarity(it.rarity_key, it.price > 0);
@@ -577,7 +599,7 @@ export async function buyShopItem(userId, payload = {}) {
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
 
   return withShopLock(cleanId, async () => {
-    const { user } = await ensureUserInitialized(cleanId, {
+    const { user } = await ensureUserInitializedWithClient(supabase, cleanId, {
       username: pickCleanDisplayValue(payload.username, payload.fallbackUsername),
       avatarUrl: pickCleanDisplayValue(payload.avatarUrl),
     });
@@ -775,8 +797,9 @@ export async function buyShopItem(userId, payload = {}) {
       displayName = it.name;
     }
 
-    const now = new Date();
+    const now = payload.now instanceof Date ? payload.now : new Date();
     const todayKey = getVnDateKey(now);
+    const weekKey = getQuanliWeekKey(now);
     const CONSUMABLE_DAILY_CAPS = {
       tower_reset_card: {
         store: 'quests',
@@ -818,7 +841,33 @@ export async function buyShopItem(userId, payload = {}) {
       },
     };
     const dailyCapCfg = resolved.category === 'consumables' ? CONSUMABLE_DAILY_CAPS[resolved.item_id] : null;
+    const weeklyLimit = (resolved.category === 'consumables' && Number(it.weekly_limit || 0) > 0)
+      ? Number(it.weekly_limit)
+      : 0;
+    let weeklyBought = 0;
     let cappedBoughtToday = 0;
+
+    if (weeklyLimit > 0) {
+      const { data: wkRow, error: wkReadErr } = await supabase
+        .from('shop_weekly_claims')
+        .select('purchased_qty')
+        .eq('user_id', cleanId)
+        .eq('item_id', resolved.item_id)
+        .eq('week_key', weekKey)
+        .maybeSingle();
+      if (wkReadErr) throw new Error(`Shop weekly cap query failed: ${wkReadErr.message}`);
+      weeklyBought = Number(wkRow?.purchased_qty || 0);
+      if (weeklyBought + quantity > weeklyLimit) {
+        return {
+          success: false,
+          status: 400,
+          error: 'WEEKLY_BUY_LIMIT',
+          weekly_bought: weeklyBought,
+          weekly_limit: weeklyLimit,
+          message: `Tuần này chỉ được mua tối đa **${weeklyLimit}** **${it.name}** *(đã mua \`${weeklyBought}/${weeklyLimit}\` — reset Thứ Hai 00:00 UTC+7)*!`,
+        };
+      }
+    }
 
     if (dailyCapCfg) {
       const dailyLimit = Number(it.daily_limit || dailyCapCfg.defaultDaily);
@@ -909,7 +958,7 @@ export async function buyShopItem(userId, payload = {}) {
     }
 
     const nowIso = now.toISOString();
-    const ltRes = await adjustUserLinhThachAtomic(cleanId, -totalCost);
+    const ltRes = await adjustUserLinhThachAtomic(cleanId, -totalCost, { client: supabase });
     if (!ltRes.ok) {
       if (ltRes.error === 'INSUFFICIENT_LT') {
         const bal = Number(ltRes.newBalance ?? currentBal);
@@ -935,9 +984,9 @@ export async function buyShopItem(userId, payload = {}) {
       const maxStackCap = resolved.category === 'consumables'
         ? (dailyCapCfg ? Number(it.max_stack || dailyCapCfg.defaultStack) : (it.max_stack ? Number(it.max_stack) : null))
         : null;
-      const invRes = await adjustInventoryQtyAtomic(cleanId, resolved.item_id, invCat, quantity, maxStackCap);
+      const invRes = await adjustInventoryQtyAtomic(cleanId, resolved.item_id, invCat, quantity, maxStackCap, { client: supabase });
       if (!invRes.ok) {
-        await adjustUserLinhThachAtomic(cleanId, totalCost).catch(() => {});
+        await adjustUserLinhThachAtomic(cleanId, totalCost, { client: supabase }).catch(() => {});
         return {
           success: false,
           status: 400,
@@ -970,8 +1019,8 @@ export async function buyShopItem(userId, payload = {}) {
           capWriteErr = dpUpErr;
         }
         if (capWriteErr) {
-          await adjustInventoryQtyAtomic(cleanId, resolved.item_id, invCat, -quantity).catch(() => {});
-          await adjustUserLinhThachAtomic(cleanId, totalCost).catch(() => {});
+          await adjustInventoryQtyAtomic(cleanId, resolved.item_id, invCat, -quantity, null, { client: supabase }).catch(() => {});
+          await adjustUserLinhThachAtomic(cleanId, totalCost, { client: supabase }).catch(() => {});
           throw new Error(`Shop daily cap update failed: ${capWriteErr.message}`);
         }
         if (resolved.item_id === 'tower_reset_card') {
@@ -981,7 +1030,48 @@ export async function buyShopItem(userId, payload = {}) {
         } else {
           extraNote = `\n• *(Đã mua hôm nay: ${nextBuyCount}/${dailyLimit} • Túi: ${nextQty}/${maxStack})*`;
         }
-      } else if (resolved.category === 'backgrounds') {
+      }
+      if (weeklyLimit > 0) {
+        const nextWeeklyBought = weeklyBought + quantity;
+        const { error: wkUpErr } = await supabase.from('shop_weekly_claims').upsert({
+          user_id: cleanId,
+          item_id: resolved.item_id,
+          week_key: weekKey,
+          purchased_qty: nextWeeklyBought,
+          updated_at: nowIso,
+        }, { onConflict: 'user_id,item_id,week_key' });
+        if (wkUpErr) {
+          if (dailyCapCfg) {
+            if (dailyCapCfg.store === 'quests') {
+              await supabase.from('user_quests').upsert({
+                user_id: cleanId,
+                [dailyCapCfg.dateCol]: todayKey,
+                [dailyCapCfg.countCol]: cappedBoughtToday,
+                updated_at: nowIso,
+              }, { onConflict: 'user_id' }).catch(() => {});
+            } else {
+              await supabase.from('daily_shop_purchases').upsert({
+                date_key: todayKey,
+                user_id: cleanId,
+                slot_index: dailyCapCfg.slotIndex,
+                bought_count: cappedBoughtToday,
+                updated_at: nowIso,
+              }, { onConflict: 'date_key,user_id,slot_index' }).catch(() => {});
+            }
+          }
+          await adjustInventoryQtyAtomic(cleanId, resolved.item_id, invCat, -quantity, null, { client: supabase }).catch(() => {});
+          await adjustUserLinhThachAtomic(cleanId, totalCost, { client: supabase }).catch(() => {});
+          throw new Error(`Shop weekly cap update failed: ${wkUpErr.message}`);
+        }
+        if (!dailyCapCfg) {
+          const stackTag = it.max_stack ? ` • Túi: ${nextQty}/${it.max_stack}` : '';
+          if (resolved.item_id === 'unique_forge_reset_card') {
+            extraNote = `\n• Dùng \`/use vat_pham:unique_forge_reset_card\` hoặc bấm tại \`/tienhoa\` để xóa ngay hồi chiêu 7 ngày Dung Luyện Độc Nhất!\n• *(Đã mua tuần này: ${nextWeeklyBought}/${weeklyLimit}${stackTag} — reset Thứ Hai 00:00 UTC+7)*`;
+          } else {
+            extraNote = `\n• *(Đã mua tuần này: ${nextWeeklyBought}/${weeklyLimit}${stackTag} — reset Thứ Hai 00:00 UTC+7)*`;
+          }
+        }
+      } else if (!dailyCapCfg && resolved.category === 'backgrounds') {
         extraNote = `\n• Dùng \`/equip loai:background ma_id:${resolved.item_id}\` để áp dụng ngay lên \`/profile\` & \`/rank\`!`;
       } else if (resolved.category === 'rings') {
         extraNote = `\n• Dùng \`/marry hanh_dong:propose nhan:${resolved.item_id}\` để cầu hôn hoặc \`/marry hanh_dong:upgrade_ring\` để nâng nhẫn!`;
