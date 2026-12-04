@@ -122,6 +122,7 @@ export function buildSyntheticProfile(
 
   return {
     user_id: `${cleanId}_bo${slotIndex}`,
+    ownerUserId: cleanId,
     username: `${displayName} [Bộ ${slotIndex}]`,
     level: Number(baseProfile?.level || 1),
     avatar_url: baseProfile?.avatar_url || null,

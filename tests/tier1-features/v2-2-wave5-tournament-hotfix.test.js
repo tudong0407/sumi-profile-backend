@@ -125,8 +125,15 @@ import {
   handleRouterRequest,
   isBotGhostRouterApiPath,
   buildBotGhostSafeRouterErrorPayload,
+  buildInternalRouterErrorResponse,
   __resetRoutingModeCacheForTest,
 } from '../../cloudflare/sumi-api-router/routerCore.js';
+import { runFarmAutoProtectAndAutomation } from '../../src/services/farmService.js';
+import {
+  previewShopItem,
+  buyShopItem,
+  __setSupabaseMockForShop,
+} from '../../src/services/shopService.js';
 import {
   UPSTREAM_AGENT_OPTIONS,
   isRetryableUpstreamSocketError,
@@ -225,7 +232,14 @@ function createSpiedTournamentSupabase(initialTables = {}) {
       return this;
     }
     gt(col, val) {
-      this.filters.push((r) => Number(r?.[col] ?? 0) > Number(val));
+      this.filters.push((r) => {
+        const rv = r?.[col];
+        if (rv === null || rv === undefined) return false;
+        if (typeof val === 'string' && Number.isNaN(Number(val))) {
+          return String(rv) > val;
+        }
+        return Number(rv) > Number(val);
+      });
       return this;
     }
     lte(col, val) {
@@ -1088,6 +1102,62 @@ test('7. Express /api/tournament/* HTTP routes & server.js / updateGateService m
     assert.equal(wikiUnauth.status, 401);
     const wikiJson = await wikiUnauth.json();
     assert.equal(wikiJson.f1_name, undefined, '/api/wiki/me must stay clean without BotGhost f1_name fields');
+
+    // Malformed JSON -> 400 application/json (BotGhost-safe envelope on BotGhost routes, clean JSON on admin routes, NEVER text/html)
+    const badJsonBotGhost = await fetch(`${baseUrl}/api/tournament/start`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: '{"broken_json":',
+    });
+    assert.equal(badJsonBotGhost.status, 400);
+    assert.equal(badJsonBotGhost.headers.get('cache-control'), 'no-store');
+    assert.match(String(badJsonBotGhost.headers.get('content-type') || ''), /application\/json/i);
+    const badJsonBgPayload = await badJsonBotGhost.json();
+    assert.equal(badJsonBgPayload.ok, false);
+    assert.equal(badJsonBgPayload.error, 'INVALID_JSON');
+    assert.ok(badJsonBgPayload.summary_text && badJsonBgPayload.summary_text.length > 0);
+    assert.equal(badJsonBgPayload.webLogUrl, 'https://wiki.thodong.com/');
+    assert.equal(badJsonBgPayload.f1_name, '\u200b');
+
+    const badJsonAdmin = await fetch(`${baseUrl}/api/admin/invalidate-cache`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: '{"broken_json":',
+    });
+    assert.equal(badJsonAdmin.status, 400);
+    assert.equal(badJsonAdmin.headers.get('cache-control'), 'no-store');
+    assert.match(String(badJsonAdmin.headers.get('content-type') || ''), /application\/json/i);
+    const badJsonAdminPayload = await badJsonAdmin.json();
+    assert.equal(badJsonAdminPayload.ok, false);
+    assert.equal(badJsonAdminPayload.error, 'INVALID_JSON');
+    assert.equal(badJsonAdminPayload.f1_name, undefined);
+
+    // /api/admin/invalidate-cache MUST fail closed (401) even when BACKEND_API_KEY is unset!
+    const prevRouterSecret = process.env.ROUTER_ADMIN_SECRET;
+    try {
+      delete process.env.BACKEND_API_KEY;
+      process.env.ROUTER_ADMIN_SECRET = 'wave5_router_secret_test';
+      const invUnauth = await fetch(`${baseUrl}/api/admin/invalidate-cache`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      assert.equal(invUnauth.status, 401, '/api/admin/invalidate-cache must fail closed 401 when BACKEND_API_KEY is unset');
+
+      const invBearerOk = await fetch(`${baseUrl}/api/admin/invalidate-cache`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer wave5_router_secret_test',
+        },
+        body: '{}',
+      });
+      assert.equal(invBearerOk.status, 200, '/api/admin/invalidate-cache must accept valid Bearer ROUTER_ADMIN_SECRET');
+    } finally {
+      if (prevRouterSecret === undefined) delete process.env.ROUTER_ADMIN_SECRET;
+      else process.env.ROUTER_ADMIN_SECRET = prevRouterSecret;
+      process.env.BACKEND_API_KEY = 'wave5_test_api_key';
+    }
   } finally {
     clearUpdateGateCache(uid);
     if (prevApiKey === undefined) delete process.env.BACKEND_API_KEY;
@@ -1468,8 +1538,54 @@ test('10. Hotfix Wave Resilience: routerCore 18s/10s/14s + safe error payload, a
   assert.equal(safePayload.ok, false);
   assert.equal(safePayload.success, false);
   assert.ok(safePayload.title && safePayload.description && safePayload.message && safePayload.view_description);
+  assert.ok(safePayload.summary_text && safePayload.summary_text.length > 0, 'routerCore BotGhost error payload must include non-empty summary_text');
+  assert.equal(safePayload.webLogUrl, 'https://wiki.thodong.com/', 'routerCore BotGhost error payload must include valid HTTPS webLogUrl');
   assert.equal(safePayload.f1_name, '\u200b');
   assert.equal(safePayload.f6_value, '\u200b');
+
+  // Verify server.js & updateGateService BotGhost error envelopes also expose summary_text + valid HTTPS webLogUrl
+  const serverBackfillCheck = backfillBotGhostErrorFields({ success: false, error: 'ENV_CHECK', message: 'Lỗi đồng bộ' });
+  assert.equal(serverBackfillCheck.summary_text, 'Lỗi đồng bộ');
+  assert.equal(serverBackfillCheck.webLogUrl, 'https://wiki.thodong.com/');
+  // Empty/null webLogUrl or summary_text from a service error MUST be coerced to safe values
+  const serverEmptyCoerce = backfillBotGhostErrorFields({ success: false, error: 'EMPTY_URL', message: 'Lỗi mạng', webLogUrl: '', summary_text: '' });
+  assert.equal(serverEmptyCoerce.webLogUrl, 'https://wiki.thodong.com/');
+  assert.equal(serverEmptyCoerce.summary_text, 'Lỗi mạng');
+  const serverNullCoerce = backfillBotGhostErrorFields({ success: false, error: 'NULL_URL', message: 'Lỗi null', webLogUrl: null });
+  assert.equal(serverNullCoerce.webLogUrl, 'https://wiki.thodong.com/');
+  const gateEnvelopeSrc = fs.readFileSync(path.join(ROOT, 'src', 'services', 'updateGateService.js'), 'utf8');
+  assert.match(gateEnvelopeSrc, /summary_text:\s*gateDesc/);
+  assert.match(gateEnvelopeSrc, /webLogUrl:\s*'https:\/\/wiki\.thodong\.com\/'/);
+
+  // Router 500 internal error on BotGhost path sets Cache-Control: no-store + summary_text + valid HTTPS webLogUrl
+  const internalBgRes = buildInternalRouterErrorResponse(new Request('https://api.thodong.com/api/tournament/start', { method: 'POST' }));
+  assert.equal(internalBgRes.status, 500);
+  assert.equal(internalBgRes.headers.get('cache-control'), 'no-store');
+  const internalBgJson = await internalBgRes.json();
+  assert.ok(internalBgJson.summary_text && internalBgJson.summary_text.length > 0);
+  assert.equal(internalBgJson.webLogUrl, 'https://wiki.thodong.com/');
+
+  // Router /api/admin/invalidate-cache rejects non-Bearer Authorization (e.g. Basic) with 401 BEFORE fanning out
+  const prevFetchInvCheck = globalThis.fetch;
+  let invFanoutCalls = 0;
+  globalThis.fetch = async () => {
+    invFanoutCalls += 1;
+    return new Response('{"ok":true}', { status: 200 });
+  };
+  try {
+    const basicAuthInv = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/admin/invalidate-cache', {
+        method: 'POST',
+        headers: { Authorization: 'Basic dXNlcjpwYXNz' },
+        body: '{}',
+      }),
+      { ROUTER_ADMIN_SECRET: 'adm-secret-check' },
+    );
+    assert.equal(basicAuthInv.status, 401);
+    assert.equal(invFanoutCalls, 0, 'Invalid Authorization scheme must fail 401 BEFORE fanning out to nodes');
+  } finally {
+    globalThis.fetch = prevFetchInvCheck;
+  }
 
   // Intercept globalThis.fetch + setTimeout inspect to verify 18,000ms POST, 14,000ms heavy GET, 10,000ms light GET & HTML 502 conversion
   const origFetch = globalThis.fetch;
@@ -1506,11 +1622,13 @@ test('10. Hotfix Wave Resilience: routerCore 18s/10s/14s + safe error payload, a
     { DEFAULT_MODE: 'TUF' },
   );
   assert.equal(postTimeoutRes.status, 504);
+  assert.equal(postTimeoutRes.headers.get('cache-control'), 'no-store', 'BotGhost router 504 fallback must set Cache-Control: no-store');
   assert.equal(postAttempts, 1, 'Timed-out non-idempotent POST must NEVER retry on secondary node');
   assert.ok(recordedTimeouts.includes(18000), `Expected 18000ms POST hop timeout, saw ${JSON.stringify(recordedTimeouts)}`);
   const postTimeoutJson = await postTimeoutRes.json();
   assert.equal(postTimeoutJson.error, 'UPSTREAM_TIMEOUT_NO_RETRY');
   assert.ok(postTimeoutJson.description && postTimeoutJson.view_description && postTimeoutJson.f1_name);
+  assert.ok(postTimeoutJson.summary_text && postTimeoutJson.webLogUrl === 'https://wiki.thodong.com/');
 
   // Light GET (/api/daily/123) -> 10,000ms on first hop, fails over to 2nd/last hop (14,000ms), converts upstream gzip HTML 502 & 524 to clean BotGhost JSON (stripping Content-Encoding, Content-Length, ETag, CSP)!
   recordedTimeouts.length = 0;
@@ -1724,6 +1842,257 @@ test('10. Hotfix Wave Resilience: routerCore 18s/10s/14s + safe error payload, a
   assert.equal(invOverflow.ok, false);
   assert.equal(invOverflow.error, 'INT32_OVERFLOW');
   assert.equal(invOverflow.newQty, 2147483640);
+
+  // Optimistic CAS conflict retry on adjustInventoryQtyAtomic fallback
+  let invCasReads = 0;
+  let invCasUpdates = 0;
+  const invCasDb = {
+    from(tbl) {
+      assert.equal(tbl, 'user_inventory');
+      return {
+        select() {
+          return {
+            eq() {
+              return {
+                eq() {
+                  return {
+                    async maybeSingle() {
+                      invCasReads += 1;
+                      return { data: { quantity: invCasReads === 1 ? 5 : 7 }, error: null };
+                    },
+                  };
+                },
+              };
+            },
+          };
+        },
+        update(patch) {
+          return {
+            eq() {
+              return {
+                eq() {
+                  return {
+                    eq(_col, expectedQty) {
+                      return {
+                        async select() {
+                          invCasUpdates += 1;
+                          if (invCasUpdates === 1) {
+                            assert.equal(expectedQty, 5);
+                            return { data: [], error: null };
+                          }
+                          assert.equal(expectedQty, 7);
+                          return { data: [{ quantity: patch.quantity }], error: null };
+                        },
+                      };
+                    },
+                  };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  };
+  const invCasRes = await adjustInventoryQtyAtomic('910000000000000001', 'enchant_stone', 'consumable', 2, 999, { client: invCasDb });
+  assert.equal(invCasRes.ok, true);
+  assert.equal(invCasRes.newQty, 9);
+  assert.equal(invCasUpdates, 2, 'adjustInventoryQtyAtomic CAS fallback must retry on concurrent quantity mismatch');
+
+  // Optimistic CAS fallback stress: delete CAS miss -> retry -> success; 4x exhaustion; null qty (.is); 23505 insert race
+  let delCasReads = 0;
+  let delCasDeletes = 0;
+  const delCasDb = {
+    from() {
+      return {
+        select() {
+          return {
+            eq() {
+              return {
+                eq() {
+                  return {
+                    async maybeSingle() {
+                      delCasReads += 1;
+                      return { data: { quantity: delCasReads === 1 ? 1 : 2 }, error: null };
+                    },
+                  };
+                },
+              };
+            },
+          };
+        },
+        delete() {
+          return {
+            eq() {
+              return {
+                eq() {
+                  return {
+                    eq(_col, expectedQty) {
+                      return {
+                        async select() {
+                          delCasDeletes += 1;
+                          assert.equal(expectedQty, 1);
+                          return { data: [], error: null };
+                        },
+                      };
+                    },
+                  };
+                },
+              };
+            },
+          };
+        },
+        update(patch) {
+          return {
+            eq() {
+              return {
+                eq() {
+                  return {
+                    eq(_col, expectedQty) {
+                      return {
+                        async select() {
+                          assert.equal(expectedQty, 2);
+                          return { data: [{ quantity: patch.quantity }], error: null };
+                        },
+                      };
+                    },
+                  };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  };
+  const delCasRes = await adjustInventoryQtyAtomic('910000000000000001', 'enchant_stone', 'consumable', -1, null, { client: delCasDb });
+  assert.equal(delCasRes.ok, true);
+  assert.equal(delCasRes.newQty, 1);
+  assert.equal(delCasDeletes, 1, 'Delete CAS miss must retry and transition cleanly to update');
+
+  // 4 consecutive CAS misses -> CONCURRENT_INVENTORY_MODIFICATION
+  let invExhaustAttempts = 0;
+  const invExhaustCasDb = {
+    from() {
+      return {
+        select() {
+          return { eq() { return { eq() { return { async maybeSingle() { return { data: { quantity: 3 }, error: null }; } }; } }; } };
+        },
+        update() {
+          return {
+            eq() {
+              return {
+                eq() {
+                  return {
+                    eq() {
+                      return {
+                        async select() {
+                          invExhaustAttempts += 1;
+                          return { data: [], error: null };
+                        },
+                      };
+                    },
+                  };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  };
+  const invExhaustRes = await adjustInventoryQtyAtomic('910000000000000001', 'enchant_stone', 'consumable', 1, 999, { client: invExhaustCasDb });
+  assert.equal(invExhaustRes.ok, false);
+  assert.equal(invExhaustRes.error, 'CONCURRENT_INVENTORY_MODIFICATION');
+  assert.equal(invExhaustAttempts, 4);
+
+  // null SQL quantity -> uses .is('quantity', null)
+  let invUsedIsNull = false;
+  const invNullQtyDb = {
+    from() {
+      return {
+        select() {
+          return { eq() { return { eq() { return { async maybeSingle() { return { data: { quantity: null }, error: null }; } }; } }; } };
+        },
+        update(patch) {
+          return {
+            eq() {
+              return {
+                eq() {
+                  return {
+                    is(col, val) {
+                      assert.equal(col, 'quantity');
+                      assert.equal(val, null);
+                      invUsedIsNull = true;
+                      return { async select() { return { data: [{ quantity: patch.quantity }], error: null }; } };
+                    },
+                  };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  };
+  const invNullQtyRes = await adjustInventoryQtyAtomic('910000000000000001', 'enchant_stone', 'consumable', 3, 999, { client: invNullQtyDb });
+  assert.equal(invNullQtyRes.ok, true);
+  assert.equal(invNullQtyRes.newQty, 3);
+  assert.equal(invUsedIsNull, true);
+
+  // insert 23505 race -> retries and updates newly inserted row
+  let insRaceReads = 0;
+  let insRaceInserts = 0;
+  const insRaceDb = {
+    from() {
+      return {
+        select() {
+          return {
+            eq() {
+              return {
+                eq() {
+                  return {
+                    async maybeSingle() {
+                      insRaceReads += 1;
+                      return { data: insRaceReads === 1 ? null : { quantity: 4 }, error: null };
+                    },
+                  };
+                },
+              };
+            },
+          };
+        },
+        async insert() {
+          insRaceInserts += 1;
+          return { error: { code: '23505', message: 'duplicate key value violates unique constraint' } };
+        },
+        update(patch) {
+          return {
+            eq() {
+              return {
+                eq() {
+                  return {
+                    eq(_col, expectedQty) {
+                      return {
+                        async select() {
+                          assert.equal(expectedQty, 4);
+                          return { data: [{ quantity: patch.quantity }], error: null };
+                        },
+                      };
+                    },
+                  };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  };
+  const insRaceRes = await adjustInventoryQtyAtomic('910000000000000001', 'enchant_stone', 'consumable', 2, 999, { client: insRaceDb });
+  assert.equal(insRaceRes.ok, true);
+  assert.equal(insRaceRes.newQty, 6);
+  assert.equal(insRaceInserts, 1);
 
   // Alchemy postChargeOps partial-failure compensation (saveProfile succeeds, updateUserRow farm_essence fails -> batches_today & LT rolled back!)
   const alcUid = '910000000000000088';
@@ -1941,6 +2310,50 @@ test('10. Hotfix Wave Resilience: routerCore 18s/10s/14s + safe error payload, a
     __setQuanliHookForLoadoutTest(null);
   }
 
+  // Loadout switchLoadout Wave 1 user_loadouts.upsert thrown rejection must NOT be swallowed
+  const ldUpsertRejDb = createSpiedTournamentSupabase({
+    users: [{ user_id: ldErrUid, username: 'LoadoutUpsertRej', level: 60, linh_thach: 2000, active_loadout_slot: 1 }],
+    user_pets: [{ pet_id: 501, user_id: ldErrUid, pet_type: 'bach_kim_ho_tu', pet_name: 'Hổ Tử', is_active: true, status: 'ready', level: 60 }],
+    user_pet_items: [],
+    user_domains: [],
+    user_loadouts: [],
+  });
+  const origUpsertRejFrom = ldUpsertRejDb.from.bind(ldUpsertRejDb);
+  ldUpsertRejDb.from = (tbl) => {
+    const qb = origUpsertRejFrom(tbl);
+    if (tbl === 'user_loadouts') {
+      qb.upsert = () => Promise.reject(new Error('SIMULATED_UPSERT_REJECT'));
+    }
+    return qb;
+  };
+  __setSupabaseMockForLoadout(ldUpsertRejDb);
+  __setSupabaseMockForExplorer(ldUpsertRejDb);
+  __setQuanliHookForLoadoutTest(async () => {});
+  try {
+    const ldUpsertFailRes = await switchLoadout(ldErrUid, 2);
+    assert.equal(ldUpsertFailRes.success, false, 'switchLoadout must fail when user_loadouts upsert rejects');
+    assert.equal(ldUpsertFailRes.status, 500);
+    assert.equal(ldUpsertFailRes.error, 'LOADOUT_SWITCH_FAILED');
+    assert.match(ldUpsertFailRes.message, /SIMULATED_UPSERT_REJECT/);
+
+    // Falsy rejection (Promise.reject()) must ALSO fail cleanly instead of being silently swallowed
+    ldUpsertRejDb.tables.get('users')[0].active_loadout_slot = 1;
+    ldUpsertRejDb.from = (tbl) => {
+      const qb = origUpsertRejFrom(tbl);
+      if (tbl === 'user_loadouts') {
+        qb.upsert = () => Promise.reject(undefined);
+      }
+      return qb;
+    };
+    const ldFalsyRejRes = await switchLoadout(ldErrUid, 2);
+    assert.equal(ldFalsyRejRes.success, false, 'switchLoadout must fail even on falsy rejection');
+    assert.equal(ldFalsyRejRes.error, 'LOADOUT_SWITCH_FAILED');
+  } finally {
+    __setSupabaseMockForLoadout(undefined);
+    __setSupabaseMockForExplorer(undefined);
+    __setQuanliHookForLoadoutTest(null);
+  }
+
   // Loadout switchLoadout Wave 2 error inspection: Wave 1 succeeds, Wave 2 equip fails -> must return LOADOUT_SWITCH_FAILED
   const ldW2Uid = '910000000000000091';
   const ldW2Db = createSpiedTournamentSupabase({
@@ -2003,7 +2416,7 @@ test('10. Hotfix Wave Resilience: routerCore 18s/10s/14s + safe error payload, a
     clockMs: () => fakeClock,
     testCtx: {
       getBalance: async () => 50_000,
-      chargeSurcharge: async () => ({ ok: true, newBalance: 49_000 }),
+      deductFee: async (fee) => 50_000 - fee,
       runBatch: async (n) => {
         fakeClock += 1200; // 2nd batch crosses 2,000ms budget!
         return {
@@ -2047,6 +2460,175 @@ test('10. Hotfix Wave Resilience: routerCore 18s/10s/14s + safe error payload, a
   assert.equal(abortRes.stopped_reason, 'aborted');
   assert.equal(abortRes.partial_completion, true);
   assert.equal(abortRes.rolls_executed, 10);
+
+  // Global unique exhaustion copy: equipment clarifies server-wide exhaustion; role clarifies pool has no unique target
+  const eqExhaust = await autoRollGacha('910000000000000004', {
+    pool: 'equipment',
+    target: 'unique',
+    maxRolls: 10,
+    skipCooldown: true,
+    testCtx: { countUnownedUnique: async () => 0 },
+  });
+  assert.equal(eqExhaust.success, false);
+  assert.match(eqExhaust.message, /toàn máy chủ|cạn suất toàn cục/i);
+  assert.doesNotMatch(eqExhaust.message, /Bạn đã sở hữu toàn bộ/i);
+
+  const roleExhaust = await autoRollGacha('910000000000000005', {
+    pool: 'role',
+    target: 'unique',
+    maxRolls: 10,
+    skipCooldown: true,
+    testCtx: { countUnownedUnique: async () => 0 },
+  });
+  assert.equal(roleExhaust.success, false);
+  assert.match(roleExhaust.message, /không có mục tiêu/i);
+
+  // 10c-2. farmService Step 3 auto-replant: thrown/rejected DB promise on plot update is caught cleanly and triggers LT refund
+  const farmThrowUid = '910000000000000095';
+  const farmNow = new Date('2026-12-05T08:00:00.000Z');
+  const farmPlanted = new Date(farmNow.getTime() - 25 * 3600_000).toISOString();
+  const farmCared2hAgo = new Date(farmNow.getTime() - 2 * 3600_000).toISOString();
+  const farmAutoUntil = new Date(farmNow.getTime() + 10 * 3600_000).toISOString();
+  const farmThrowDb = createSpiedTournamentSupabase({
+    users: [{
+      user_id: farmThrowUid,
+      username: 'FarmThrowUser',
+      linh_thach: 100,
+      farm_essence: 0,
+      farm_slots_unlocked: 4,
+      farm_auto_until: farmAutoUntil,
+      autofarm_enabled: true,
+      autofarm_seed_id: 'seed_than_moc',
+      autofarm_egg_id: 'egg_than_thu',
+    }],
+    user_farm_plots: [
+      { id: 901, user_id: farmThrowUid, slot_index: 1, plot_type: 'linh_dien', seed_id: 'seed_than_moc', status: 'growing', planted_at: farmPlanted, last_cared_at: farmCared2hAgo, care_count: 1, protected_this_cycle: false },
+      { id: 902, user_id: farmThrowUid, slot_index: 3, plot_type: 'linh_cac', seed_id: 'egg_than_thu', status: 'growing', planted_at: farmPlanted, last_cared_at: farmCared2hAgo, care_count: 1, protected_this_cycle: false },
+    ],
+  });
+  const origFarmFrom = farmThrowDb.from.bind(farmThrowDb);
+  farmThrowDb.from = (tbl) => {
+    const qb = origFarmFrom(tbl);
+    if (tbl === 'user_farm_plots') {
+      const origUpdate = qb.update.bind(qb);
+      qb.update = (patch) => {
+        const uq = origUpdate(patch);
+        const origEq = uq.eq.bind(uq);
+        uq.eq = (col, val) => {
+          if (patch?.status === 'growing' && col === 'id' && val === 902) {
+            return Promise.reject(new Error('SIMULATED_NETWORK_DROP_REPLANT'));
+          }
+          return origEq(col, val);
+        };
+        return uq;
+      };
+    }
+    return qb;
+  };
+  const farmThrowReport = await runFarmAutoProtectAndAutomation({
+    now: farmNow,
+    userIds: [farmThrowUid],
+    supabase: farmThrowDb,
+  });
+  assert.equal(farmThrowReport?.has_notification, true);
+  // 100 + 2650 (harvest) - 550 (plot 901 replanted) + 0 net on plot 902 (825 deducted then refunded!) = 2200
+  assert.equal(farmThrowDb.tables.get('users')[0].linh_thach, 2200, 'Thrown plot update rejection must refund 825 LT');
+  assert.equal(farmThrowDb.tables.get('user_farm_plots').find((p) => p.id === 901).status, 'growing');
+  assert.equal(farmThrowDb.tables.get('user_farm_plots').find((p) => p.id === 902).status, 'empty');
+
+  // 10c-3. shopService: previewShopItem uses publicAssetUrl (R2 CDN parity) AND buyShopItem failure refunds use { client: supabase }
+  const shopTestUid = '910000000000000096';
+  const shopMockDb = createSpiedTournamentSupabase({
+    users: [{ user_id: shopTestUid, username: 'ShopRefundTester', level: 50, linh_thach: 100_000 }],
+    user_inventory: [],
+    user_frames: [],
+    user_pets: [{ pet_id: 999, user_id: shopTestUid, pet_type: 'bach_kim_ho_tu', pet_name: 'Starter', is_active: true, status: 'ready', level: 10 }],
+    user_pet_items: [],
+    user_roles: [],
+  });
+  const origShopFrom = shopMockDb.from.bind(shopMockDb);
+  shopMockDb.from = (tbl) => {
+    const qb = origShopFrom(tbl);
+    if (tbl === 'user_frames') {
+      qb.upsert = () => Promise.resolve({ error: { message: 'SIMULATED_FRAME_UPSERT_ERR' } });
+    }
+    if (tbl === 'user_pets') {
+      qb.insert = () => Promise.resolve({ error: { message: 'SIMULATED_PET_INSERT_ERR' } });
+    }
+    if (tbl === 'user_pet_items') {
+      qb.insert = () => Promise.resolve({ error: { message: 'SIMULATED_EQUIP_INSERT_ERR' } });
+    }
+    if (tbl === 'user_roles') {
+      qb.insert = () => Promise.resolve({ error: { message: 'SIMULATED_ROLE_INSERT_ERR' } });
+    }
+    return qb;
+  };
+  __setSupabaseMockForShop(shopMockDb);
+  try {
+    const ringPrev = await previewShopItem(shopTestUid, 'rings', 'ring_common');
+    const bgPrev = await previewShopItem(shopTestUid, 'backgrounds', 'bg_01_night_sakura.png');
+    const consPrev = await previewShopItem(shopTestUid, 'consumables', 'gacha_ticket_equip');
+    for (const [label, prev] of [['rings', ringPrev], ['backgrounds', bgPrev], ['consumables', consPrev]]) {
+      assert.equal(prev.success, true, `previewShopItem(${label}) should succeed`);
+      assert.match(String(prev.image_url || ''), /^https:\/\/cdn\.thodong\.com\//i, `previewShopItem(${label}) must use R2 CDN publicAssetUrl, got ${prev.image_url}`);
+    }
+
+    // Trigger DB failure refunds on frames, pets, equipment, roles (insert, update, read) -> balance MUST remain intact at 100,000 LT on mock DB!
+    for (const [cat, itemId, extra] of [
+      ['frames', 'frame_bamboo_ink', {}],
+      ['pets', 'hoa_thach_nham_nham', {}],
+      ['equipment', 'weapon_common_1', {}],
+      ['roles', '1573186019858317422', { duration: '7d' }],
+    ]) {
+      await assert.rejects(
+        () => buyShopItem(shopTestUid, { category: cat, itemId, quantity: 1, ...extra }),
+        /thất bại/i,
+        `Expected buyShopItem(${cat}, ${itemId}) to throw on injected DB error`,
+      );
+      assert.equal(
+        shopMockDb.tables.get('users')[0].linh_thach,
+        100_000,
+        `buyShopItem(${cat}, ${itemId}) failure must refund LT via injected mock client`,
+      );
+    }
+
+    // Roles update failure refund
+    shopMockDb.tables.set('user_roles', [{ id: 777, user_id: shopTestUid, role_id: '1573186019858317422', expires_at: new Date(Date.now() + 86400_000).toISOString(), is_permanent: false }]);
+    shopMockDb.from = (tbl) => {
+      const qb = origShopFrom(tbl);
+      if (tbl === 'user_roles') {
+        qb.update = () => ({ eq: () => Promise.resolve({ error: { message: 'SIMULATED_ROLE_UPDATE_ERR' } }) });
+      }
+      return qb;
+    };
+    await assert.rejects(
+      () => buyShopItem(shopTestUid, { category: 'roles', itemId: '1573186019858317422', duration: '7d' }),
+      /Lưu Role thất bại/i,
+    );
+    assert.equal(shopMockDb.tables.get('users')[0].linh_thach, 100_000, 'Role update failure must refund LT via injected mock client');
+
+    // Roles read failure refund (trigger strictly after LT has been deducted)
+    shopMockDb.from = (tbl) => {
+      const qb = origShopFrom(tbl);
+      if (tbl === 'user_roles') {
+        const origSel = qb.select.bind(qb);
+        qb.select = (cols) => {
+          if (shopMockDb.tables.get('users')[0].linh_thach < 100_000) {
+            return { eq: () => Promise.resolve({ data: null, error: { message: 'SIMULATED_ROLE_READ_ERR' } }) };
+          }
+          return origSel(cols);
+        };
+      }
+      return qb;
+    };
+    await assert.rejects(
+      () => buyShopItem(shopTestUid, { category: 'roles', itemId: '1573186019858317422', duration: '7d' }),
+      /Đọc Role thất bại/i,
+    );
+    assert.equal(shopMockDb.tables.get('users')[0].linh_thach, 100_000, 'Role read failure must refund LT via injected mock client');
+  } finally {
+    __setSupabaseMockForShop(undefined);
+  }
 
   // 10d. loadoutService.switchLoadout: batched DB HTTP mutations (<= 10 write RTTs across 3 items + 2 domains + pet swap!)
   const loadoutUid = '910000000000000004';
@@ -2127,8 +2709,17 @@ test('10. Hotfix Wave Resilience: routerCore 18s/10s/14s + safe error payload, a
       });
 
       await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-      process.env.SUPABASE_URL = 'http://127.0.0.1:' + srv.address().port;
+      const mockUrl = 'http://127.0.0.1:' + srv.address().port;
+      process.env.SUPABASE_URL = mockUrl;
+      process.env.SUPABASE_FALLBACK_URL = mockUrl;
+      process.env.DB_URL_LEGACY = mockUrl;
+      process.env.DB_URL_LEGACY_FALLBACK = mockUrl;
+      process.env.DB_URL_TUF = mockUrl;
+      process.env.DB_URL_TUF_FALLBACK = mockUrl;
+      process.env.DB_URL_SUPA = mockUrl;
       process.env.SUPABASE_KEY = 'test_service_role_key';
+      process.env.DISABLE_BG_SYNC = '1';
+      process.env.DISABLE_DB_CONTROL_PLANE = '1';
 
       const { switchLoadout, __setQuanliHookForLoadoutTest } = await import('./src/services/loadoutService.js');
       __setQuanliHookForLoadoutTest(async () => {});
@@ -2180,6 +2771,11 @@ test('10. Hotfix Wave Resilience: routerCore 18s/10s/14s + safe error payload, a
       const str = buf.toString('utf8');
       if (!str.includes('\r\n\r\n')) return;
       const firstLine = str.split('\r\n')[0] || '';
+      if (firstLine.startsWith('GET /mid_body_abort')) {
+        socket.write('HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 200\r\nConnection: close\r\n\r\n{"partial":true');
+        setTimeout(() => socket.destroy(), 15);
+        return;
+      }
       if (firstLine.startsWith('GET ')) {
         getConns += 1;
         if (getConns === 1) {
@@ -2296,6 +2892,16 @@ test('10. Hotfix Wave Resilience: routerCore 18s/10s/14s + safe error payload, a
     assert.equal(emptyPostRes.status, 200);
     assert.match(lastEmptyPostRawHeaders, /content-length:\s*0/i, 'Empty write request must set content-length: 0');
     assert.equal(/transfer-encoding:/i.test(lastEmptyPostRawHeaders), false, 'transfer-encoding must be stripped');
+
+    // 3b. Mid-body upstream socket abort must NOT crash proxy with unhandled proxyRes 'error'
+    let midBodyErrCaught = false;
+    try {
+      const midRes = await fetch(`http://127.0.0.1:${proxyPort}/mid_body_abort`);
+      await midRes.text();
+    } catch {
+      midBodyErrCaught = true;
+    }
+    assert.equal(midBodyErrCaught, true, 'Mid-body upstream socket abort must cleanly terminate client response without crashing proxy');
 
     // 4. POST failing BEFORE any bytes flush (bytesWritten === 0) IS safely retried once
     let preWriteCreateCount = 0;

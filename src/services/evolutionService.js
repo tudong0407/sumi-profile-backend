@@ -94,6 +94,7 @@ const memEvoStore = {
   domains: new Map(),
   inventory: new Map(),
   loadouts: new Map(),
+  teamTower: new Map(),
 };
 
 export function __resetEvolutionTestStore(seedUsers = null) {
@@ -104,6 +105,7 @@ export function __resetEvolutionTestStore(seedUsers = null) {
   memEvoStore.domains.clear();
   memEvoStore.inventory.clear();
   memEvoStore.loadouts.clear();
+  memEvoStore.teamTower.clear();
   if (seedUsers && typeof seedUsers === 'object') {
     for (const [uid, data] of Object.entries(seedUsers)) {
       const id = String(uid);
@@ -118,6 +120,9 @@ export function __resetEvolutionTestStore(seedUsers = null) {
       memEvoStore.domains.set(id, Array.isArray(data.domains) ? data.domains.map((d) => ({ ...d })) : []);
       memEvoStore.inventory.set(id, { ...(data.inventory || {}) });
       memEvoStore.loadouts.set(id, Array.isArray(data.loadouts) ? data.loadouts.map((l) => ({ ...l })) : []);
+      if (data.teamTower && typeof data.teamTower === 'object') {
+        memEvoStore.teamTower.set(id, { ...data.teamTower });
+      }
     }
   }
 }
@@ -131,6 +136,7 @@ export function __getEvolutionTestState(userId) {
     domains: memEvoStore.domains.get(id) || [],
     inventory: memEvoStore.inventory.get(id) || {},
     loadouts: memEvoStore.loadouts.get(id) || [],
+    teamTower: memEvoStore.teamTower.get(id) || null,
   };
 }
 
@@ -219,9 +225,44 @@ function assertEvoDbOk(res, ctx = 'DB') {
   return res;
 }
 
+function isOptionalTeamTowerTableMissing(err) {
+  if (!err) return false;
+  const code = String(err.code || '').trim().toUpperCase();
+  if (code === '42P01' || code === 'PGRST205') return true;
+  const msg = String(err.message || err || '');
+  return /relation .* does not exist|could not find the table .* in the schema cache|no such table/i.test(msg);
+}
+
+function extractTeamTowerLockSets(towerRow) {
+  const teamTowerPetIds = new Set(
+    [towerRow?.slot1_pet_id, towerRow?.slot2_pet_id, towerRow?.slot3_pet_id]
+      .filter((v) => v !== null && v !== undefined)
+      .map(String),
+  );
+  const teamTowerWeaponIds = new Set(
+    [towerRow?.slot1_weapon_id, towerRow?.slot2_weapon_id, towerRow?.slot3_weapon_id]
+      .filter(Boolean)
+      .map(String),
+  );
+  const teamTowerEquipIds = new Set(
+    [
+      towerRow?.slot1_weapon_id, towerRow?.slot1_gem_id, towerRow?.slot1_soul_id,
+      towerRow?.slot2_weapon_id, towerRow?.slot2_gem_id, towerRow?.slot2_soul_id,
+      towerRow?.slot3_weapon_id, towerRow?.slot3_gem_id, towerRow?.slot3_soul_id,
+    ].filter(Boolean).map(String),
+  );
+  const teamTowerDomainIds = new Set(
+    [
+      towerRow?.domain_id, towerRow?.sense_id, towerRow?.realm_id,
+      towerRow?.slot1_domain_id, towerRow?.slot1_sense_id, towerRow?.slot1_realm_id,
+    ].filter(Boolean).map(String),
+  );
+  return { teamTowerPetIds, teamTowerWeaponIds, teamTowerEquipIds, teamTowerDomainIds };
+}
+
 async function loadEvolutionContext(cleanId, options = {}) {
   if (supabase) {
-    const [{ user }, petsRes, itemsRes, domainsRes, invRes, loadoutsRes, busyAssets] = await Promise.all([
+    const [{ user }, petsRes, itemsRes, domainsRes, invRes, loadoutsRes, teamTowerRes, busyAssets] = await Promise.all([
       ensureUserInitialized(cleanId, {
         username: pickCleanDisplayValue(options.username, options.fallbackUsername),
         avatarUrl: pickCleanDisplayValue(options.avatarUrl),
@@ -231,6 +272,12 @@ async function loadEvolutionContext(cleanId, options = {}) {
       supabase.from('user_domains').select('*').eq('user_id', cleanId),
       supabase.from('user_inventory').select('item_id, quantity').eq('user_id', cleanId).in('item_id', ['evo_crystal', 'chaos_essence_shard', 'hon_nguyen_dao_tinh', 'chan_than_binh_tinh', 'chan_than_binh_manh']),
       supabase.from('user_loadouts').select('slot_index, pet_id, pet_type, weapon_id, gem_id, soul_id, domain_id, sense_id, realm_id').eq('user_id', cleanId),
+      Promise.resolve()
+        .then(() => {
+          const tbl = supabase.from('user_team_tower');
+          return tbl ? tbl.select('*').eq('user_id', cleanId).maybeSingle() : { data: null, error: null };
+        })
+        .catch((err) => ({ data: null, error: err })),
       getUserBusyExplorationAssets(cleanId).catch(() => null),
     ]);
     assertEvoDbOk(petsRes, 'loadEvolutionContext:user_pets');
@@ -238,11 +285,15 @@ async function loadEvolutionContext(cleanId, options = {}) {
     assertEvoDbOk(domainsRes, 'loadEvolutionContext:user_domains');
     assertEvoDbOk(invRes, 'loadEvolutionContext:user_inventory');
     assertEvoDbOk(loadoutsRes, 'loadEvolutionContext:user_loadouts');
+    if (teamTowerRes?.error && !isOptionalTeamTowerTableMissing(teamTowerRes.error)) {
+      assertEvoDbOk(teamTowerRes, 'loadEvolutionContext:user_team_tower');
+    }
     const pets = petsRes.data || [];
     const items = itemsRes.data || [];
     const domains = domainsRes.data || [];
     const invRows = invRes.data || [];
     const loadouts = loadoutsRes.data || [];
+    const teamTowerLocks = extractTeamTowerLockSets(teamTowerRes?.data || null);
     const inv = Object.fromEntries(invRows.map((r) => [r.item_id, Number(r.quantity || 0)]));
     const loadoutPetIds = new Set(loadouts.map((l) => l?.pet_id).filter(Boolean).map(String));
     const loadoutWeaponIds = new Set(loadouts.map((l) => l?.weapon_id).filter(Boolean).map(String));
@@ -259,10 +310,12 @@ async function loadEvolutionContext(cleanId, options = {}) {
       loadoutWeaponIds,
       loadoutEquipIds,
       loadoutDomainIds,
+      ...teamTowerLocks,
       busyAssets: busyAssets || { isExploring: false, busyPetId: null, busyPetType: null, busyEquipIds: new Set(), busyDomainIds: new Set() },
     };
   }
   const loadouts = memEvoStore.loadouts.get(cleanId) || [];
+  const teamTowerLocks = extractTeamTowerLockSets(memEvoStore.teamTower.get(cleanId) || null);
   return {
     user: memEvoStore.users.get(cleanId) || { user_id: cleanId, linh_thach: 0 },
     pets: memEvoStore.pets.get(cleanId) || [],
@@ -274,6 +327,7 @@ async function loadEvolutionContext(cleanId, options = {}) {
     loadoutWeaponIds: new Set(loadouts.map((l) => l?.weapon_id).filter(Boolean).map(String)),
     loadoutEquipIds: new Set(loadouts.flatMap((l) => [l?.weapon_id, l?.gem_id, l?.soul_id]).filter(Boolean).map(String)),
     loadoutDomainIds: new Set(loadouts.flatMap((l) => [l?.domain_id, l?.sense_id, l?.realm_id]).filter(Boolean).map(String)),
+    ...teamTowerLocks,
     busyAssets: { isExploring: false, busyPetId: null, busyPetType: null, busyEquipIds: new Set(), busyDomainIds: new Set() },
   };
 }
@@ -319,7 +373,22 @@ export async function getEvolutionHub(userId, options = {}) {
   }
 
   const tab = normalizeEvolutionHubTab(options.tab);
-  const { user, pets, items, domains, inv, loadoutPetIds, loadoutWeaponIds, loadoutEquipIds, loadoutDomainIds, busyAssets } = await loadEvolutionContext(cleanId, options);
+  const {
+    user,
+    pets,
+    items,
+    domains,
+    inv,
+    loadoutPetIds,
+    loadoutWeaponIds,
+    loadoutEquipIds,
+    loadoutDomainIds,
+    teamTowerPetIds,
+    teamTowerWeaponIds,
+    teamTowerEquipIds,
+    teamTowerDomainIds,
+    busyAssets,
+  } = await loadEvolutionContext(cleanId, options);
   const bal = Number(user?.linh_thach || 0);
   const crystals = Number(inv.evo_crystal || 0);
   const shards = Number(inv.chaos_essence_shard || 0);
@@ -337,6 +406,7 @@ export async function getEvolutionHub(userId, options = {}) {
     && !p.is_active
     && p.status === 'ready'
     && !(loadoutPetIds?.has(String(p.pet_id)) && Number(p.quantity || 1) <= 1)
+    && !(teamTowerPetIds?.has(String(p.pet_id)) && Number(p.quantity || 1) <= 1)
     && !(busyAssets?.isExploring && busyAssets.busyPetId != null && String(p.pet_id) === String(busyAssets.busyPetId) && Number(p.quantity || 1) <= 1)
     && !(totalOwnedPetRows <= 1 && Number(p.quantity || 1) <= 1)
   ));
@@ -346,6 +416,7 @@ export async function getEvolutionHub(userId, options = {}) {
     const isEq = Boolean(it.equipped_to_pet || it.slot);
     if (isEq && qty <= 1) return false;
     if (loadoutEquipIds?.has(String(it.item_id)) && qty <= 1) return false;
+    if (teamTowerEquipIds?.has(String(it.item_id)) && qty <= 1) return false;
     if (busyAssets?.isExploring && busyAssets.busyEquipIds?.has(it.item_id) && qty <= 1) return false;
     return true;
   });
@@ -357,6 +428,7 @@ export async function getEvolutionHub(userId, options = {}) {
     const isEq = Boolean(it.equipped_to_pet || it.slot);
     if (isEq && qty <= 1) return false;
     if (loadoutWeaponIds?.has(String(it.item_id)) && qty <= 1) return false;
+    if (teamTowerWeaponIds?.has(String(it.item_id)) && qty <= 1) return false;
     if (busyAssets?.isExploring && busyAssets.busyEquipIds?.has(it.item_id) && qty <= 1) return false;
     return true;
   });
@@ -365,6 +437,7 @@ export async function getEvolutionHub(userId, options = {}) {
     const qty = Math.max(1, Number(d.quantity || 1));
     if (d.is_equipped && qty <= 1) return false;
     if (loadoutDomainIds?.has(String(d.entity_id)) && qty <= 1) return false;
+    if (teamTowerDomainIds?.has(String(d.entity_id)) && qty <= 1) return false;
     if (busyAssets?.isExploring && busyAssets.busyDomainIds?.has(d.entity_id) && qty <= 1) return false;
     return true;
   });
@@ -821,7 +894,20 @@ export async function craftEvoCrystal(userId, options = {}) {
   const nowIso = now.toISOString();
 
   return withEvoLock(cleanId, async () => {
-    const { user, pets, items, domains, inv, loadoutPetIds, loadoutEquipIds, loadoutDomainIds, busyAssets } = await loadEvolutionContext(cleanId, options);
+    const {
+      user,
+      pets,
+      items,
+      domains,
+      inv,
+      loadoutPetIds,
+      loadoutEquipIds,
+      loadoutDomainIds,
+      teamTowerPetIds,
+      teamTowerEquipIds,
+      teamTowerDomainIds,
+      busyAssets,
+    } = await loadEvolutionContext(cleanId, options);
     const reqRefRaw = options.targetPetId ? String(options.targetPetId).trim() : null;
     const rawQuery = options.targetAsset ?? options.targetPetType ?? '';
     const emojiNormalized = normalizeEmojiAwareQuery(rawQuery);
@@ -867,9 +953,42 @@ export async function craftEvoCrystal(userId, options = {}) {
         return normSearchText(d.entity_id) === normQ || normSearchText(meta?.name) === normQ;
       });
 
-      const bestPet = petMatches.find((p) => isNormalMythicPet(p) && !p.is_active && p.status === 'ready') || petMatches[0];
-      const bestItem = itemMatches.find((it) => isNormalMythicItem(it) && (!(it.equipped_to_pet || it.slot) || Number(it.quantity || 1) > 1)) || itemMatches[0];
-      const bestDom = domMatches.find((d) => isNormalMythicDomain(d) && (!d.is_equipped || Number(d.quantity || 1) > 1)) || domMatches[0];
+      const isUnlockedPetCopy = (p) => {
+        const qty = Math.max(1, Number(p.quantity || 1));
+        if (qty > 1) return true;
+        if (loadoutPetIds?.has(String(p.pet_id))) return false;
+        if (teamTowerPetIds?.has(String(p.pet_id))) return false;
+        if (busyAssets?.isExploring && busyAssets.busyPetId != null && String(p.pet_id) === String(busyAssets.busyPetId)) return false;
+        return true;
+      };
+      const isUnlockedItemCopy = (it) => {
+        const qty = Math.max(1, Number(it.quantity || 1));
+        if (qty > 1) return true;
+        if (it.equipped_to_pet || it.slot) return false;
+        if (loadoutEquipIds?.has(String(it.item_id))) return false;
+        if (teamTowerEquipIds?.has(String(it.item_id))) return false;
+        if (busyAssets?.isExploring && busyAssets.busyEquipIds?.has(it.item_id)) return false;
+        return true;
+      };
+      const isUnlockedDomCopy = (d) => {
+        const qty = Math.max(1, Number(d.quantity || 1));
+        if (qty > 1) return true;
+        if (d.is_equipped) return false;
+        if (loadoutDomainIds?.has(String(d.entity_id))) return false;
+        if (teamTowerDomainIds?.has(String(d.entity_id))) return false;
+        if (busyAssets?.isExploring && busyAssets.busyDomainIds?.has(d.entity_id)) return false;
+        return true;
+      };
+
+      const bestPet = petMatches.find((p) => isNormalMythicPet(p) && !p.is_active && p.status === 'ready' && isUnlockedPetCopy(p))
+        || petMatches.find((p) => isNormalMythicPet(p) && !p.is_active && p.status === 'ready')
+        || petMatches[0];
+      const bestItem = itemMatches.find((it) => isNormalMythicItem(it) && isUnlockedItemCopy(it))
+        || itemMatches.find((it) => isNormalMythicItem(it) && (!(it.equipped_to_pet || it.slot) || Number(it.quantity || 1) > 1))
+        || itemMatches[0];
+      const bestDom = domMatches.find((d) => isNormalMythicDomain(d) && isUnlockedDomCopy(d))
+        || domMatches.find((d) => isNormalMythicDomain(d) && (!d.is_equipped || Number(d.quantity || 1) > 1))
+        || domMatches[0];
 
       if (bestPet && isNormalMythicPet(bestPet)) {
         matched = { kind: 'pet', row: bestPet, id: bestPet.pet_type, name: bestPet.pet_name || PET_BY_TYPE[bestPet.pet_type]?.pet_name || bestPet.pet_type, categoryLabel: 'Pet Thần Thoại', subKind: 'pet', icon: petEmoji(bestPet.pet_type) };
@@ -954,6 +1073,14 @@ export async function craftEvoCrystal(userId, options = {}) {
           message: `Linh Thú **${matched.name}** đang nằm trong Bộ Đội Hình (\`/loadout\`)! Hãy tháo khỏi bộ trước khi dùng chế tạo.`,
         }, { defaultTitle: craftErrTitle });
       }
+      if (qty <= 1 && teamTowerPetIds?.has(String(target.pet_id))) {
+        return withEvolutionBotGhostContract({
+          success: false,
+          status: 200,
+          error: 'PET_IN_TEAM_TOWER',
+          message: `Linh Thú **${matched.name}** đang nằm trong đội hình **Tam Thú Thần Tháp** (\`/nhiemvu\`)! Hãy đổi đội hình tháp trước khi dùng chế tạo.`,
+        }, { defaultTitle: craftErrTitle });
+      }
       if (qty <= 1) {
         const staffCheck = await assertPetNotStaffBeforeDismantle(cleanId, target.pet_id);
         if (staffCheck.blocked) {
@@ -1010,6 +1137,14 @@ export async function craftEvoCrystal(userId, options = {}) {
           message: `Pháp Bảo **${matched.name}** đang nằm trong Bộ Đội Hình (\`/loadout\`)! Hãy tháo khỏi bộ trước khi dùng chế tạo.`,
         }, { defaultTitle: craftErrTitle });
       }
+      if (teamTowerEquipIds?.has(String(target.item_id)) && qty <= 1) {
+        return withEvolutionBotGhostContract({
+          success: false,
+          status: 200,
+          error: 'ITEM_IN_TEAM_TOWER',
+          message: `Pháp Bảo **${matched.name}** đang nằm trong đội hình **Tam Thú Thần Tháp** (\`/nhiemvu\`)! Hãy tháo khỏi đội hình tháp trước khi dùng chế tạo.`,
+        }, { defaultTitle: craftErrTitle });
+      }
     } else if (matched.kind === 'domain') {
       const target = matched.row;
       const meta = getDomainMetaByRow(target);
@@ -1052,6 +1187,14 @@ export async function craftEvoCrystal(userId, options = {}) {
           status: 200,
           error: 'DOMAIN_IN_LOADOUT',
           message: `**${matched.name}** đang nằm trong Bộ Đội Hình (\`/loadout\`)! Hãy tháo khỏi bộ trước khi dùng chế tạo.`,
+        }, { defaultTitle: craftErrTitle });
+      }
+      if (teamTowerDomainIds?.has(String(target.entity_id)) && qty <= 1) {
+        return withEvolutionBotGhostContract({
+          success: false,
+          status: 200,
+          error: 'DOMAIN_IN_TEAM_TOWER',
+          message: `**${matched.name}** đang nằm trong đội hình **Tam Thú Thần Tháp** (\`/nhiemvu\`)! Hãy tháo khỏi đội hình tháp trước khi dùng chế tạo.`,
         }, { defaultTitle: craftErrTitle });
       }
     }
@@ -1363,7 +1506,7 @@ async function addInventoryQty(cleanId, inv, itemId, amount, nowIso) {
   return nextQty;
 }
 
-function findSpareMythicWeaponSacrifice(items, busyAssets, { excludeRowId = null, excludeItemId = null, requestedId = null, loadoutWeaponIds = null } = {}) {
+function findSpareMythicWeaponSacrifice(items, busyAssets, { excludeRowId = null, excludeItemId = null, requestedId = null, loadoutWeaponIds = null, teamTowerWeaponIds = null } = {}) {
   const candidates = (items || []).filter((it) => {
     const meta = EQUIPMENT_BY_ID[it.item_id];
     if (!meta || meta.item_type !== 'weapon') return false;
@@ -1376,6 +1519,7 @@ function findSpareMythicWeaponSacrifice(items, busyAssets, { excludeRowId = null
     const isEquipped = Boolean(it.equipped_to_pet || it.slot);
     if (isEquipped && qty <= 1) return false;
     if (loadoutWeaponIds?.has(String(it.item_id)) && qty <= 1) return false;
+    if (teamTowerWeaponIds?.has(String(it.item_id)) && qty <= 1) return false;
     if (busyAssets?.isExploring && busyAssets.busyEquipIds?.has(it.item_id) && qty <= 1) return false;
     return true;
   });
@@ -1447,7 +1591,7 @@ export async function craftChanThanBinhTinh(userId, options = {}) {
   const nowIso = now.toISOString();
 
   return withEvoLock(cleanId, async () => {
-    const { user, items, inv, loadoutWeaponIds, busyAssets } = await loadEvolutionContext(cleanId, options);
+    const { user, items, inv, loadoutWeaponIds, teamTowerWeaponIds, busyAssets } = await loadEvolutionContext(cleanId, options);
     const manhQty = Number(inv.chan_than_binh_manh || 0);
     if (manhQty < CRAFT_BINH_TINH_SHARDS) {
       return withEvolutionBotGhostContract({
@@ -1460,7 +1604,7 @@ export async function craftChanThanBinhTinh(userId, options = {}) {
 
     const rawSac = String(options.sacrificeItemId ?? options.targetAsset ?? '').trim();
     const reqSacrifice = rawSac || null;
-    const sacrifice = findSpareMythicWeaponSacrifice(items, busyAssets, { requestedId: reqSacrifice, loadoutWeaponIds });
+    const sacrifice = findSpareMythicWeaponSacrifice(items, busyAssets, { requestedId: reqSacrifice, loadoutWeaponIds, teamTowerWeaponIds });
     if (!sacrifice) {
       return withEvolutionBotGhostContract({
         success: false,
@@ -1579,7 +1723,7 @@ export async function evolveWeapon(userId, itemIdOrOpts, maybeOpts = {}) {
   const nowIso = now.toISOString();
 
   return withEvoLock(cleanId, async () => {
-    const { user, items, inv, loadoutWeaponIds, busyAssets } = await loadEvolutionContext(cleanId, options);
+    const { user, items, inv, loadoutWeaponIds, teamTowerWeaponIds, busyAssets } = await loadEvolutionContext(cleanId, options);
     const reqNeedle = String(options.itemId ?? options.item_id ?? '').trim().toLowerCase();
     const target = (items || []).find((it) => (
       (reqNeedle && (String(it.id ?? '').toLowerCase() === reqNeedle || String(it.item_id || '').toLowerCase() === reqNeedle))
@@ -1658,6 +1802,7 @@ export async function evolveWeapon(userId, itemIdOrOpts, maybeOpts = {}) {
       excludeItemId: target.item_id,
       requestedId: rawSacWep || null,
       loadoutWeaponIds,
+      teamTowerWeaponIds,
     });
     if (!sacrifice) {
       return withEvolutionBotGhostContract({

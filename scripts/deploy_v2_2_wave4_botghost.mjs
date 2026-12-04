@@ -369,14 +369,13 @@ export function buildCaucaV22Command() {
   }, { x: -650, y: 1440 });
   gb.chain([brBuyEss, buyEssApi, buyEssMsg]);
 
-  // Branch C3: Buy Baits via Ngư Phù (bait_ngu_sac | bait_dan_huong | bait_huyet_long)
+  // Branch C3: Buy Baits (auto-fallback to farm_essence if short on Ngư Phù for bait_ngu_sac | bait_huyet_long)
   const brBuyBait = gb.branch(cCraft, 'cc_br_buy_bait', 'comparison', { type: 'matches_pattern', comparison_value: '^bait_(ngu_sac|dan_huong|huyet_long)$', ignoreCase: true }, { x: -400, y: 1140 });
   const buyBaitApi = apiAction(gb, 'cc_buy_bait_api', 'cc_buy_bait_res', 'POST', `${BACKEND_BASE}/api/fishing/shop`, JSON.stringify({
     userId: '{user_id}',
     action: 'buy_bait',
     targetId: '{cc_craft_pick}',
     qty: 1,
-    paymentMethod: 'ngu_phu',
   }), { x: -400, y: 1290 });
   const buyBaitMsg = embedMsg(gb, 'cc_buy_bait_msg', {
     title: '{cc_buy_bait_res.response.title}',
@@ -413,7 +412,7 @@ export function buildCaucaV22Command() {
   const openAqBtn = gb.advBtn('cc_open_aq', prepAq, btnCfg('Mở Form Thủy Cung', 'PRIMARY', '', '1', '1', 'show', 'user', 'su_sparkle'), { x: 100, y: 1420 });
   const modAq = multiModalAct(gb, 'cc_mod_aq', 'cc_m_aq', 'Quản Lý Bể Thủy Cung (6 Ô)', [
     { label: 'Thao tác (place / remove / clear_all)', variable: 'aq_act', placeholder: 'place | remove | clear_all', required: true, defaultValue: 'place' },
-    { label: 'Mã loài cá (vd: fish_p1_nguyet_ly)', variable: 'fish_id', placeholder: 'Nhập mã loài cá (xem trên Wiki /cauca)...', required: false, defaultValue: '' },
+    { label: 'Mã loài cá (vd: fish_p1_nguyet_anh_cam_ly)', variable: 'fish_id', placeholder: 'Nhập mã loài cá (vd: fish_p1_nguyet_anh_cam_ly)...', required: false, defaultValue: '' },
     { label: 'Số ô Thủy Cung (1–6, tùy chọn)', variable: 'slot_idx', placeholder: 'Bỏ trống để tự chọn ô trống', required: false, defaultValue: '' },
   ], { x: 100, y: 1550 });
   const aqApi = apiAction(gb, 'cc_aq_api', 'cc_aq_res', 'POST', `${BACKEND_BASE}/api/fishing/aquarium`, JSON.stringify({
@@ -440,7 +439,7 @@ export function buildCaucaV22Command() {
   }, { x: 350, y: 1290 });
   const openGiftBtn = gb.advBtn('cc_open_gift', prepGift, btnCfg('Chọn Cá Đút Bé', 'PRIMARY', '', '1', '1', 'show', 'user', 'su_pet_paw'), { x: 350, y: 1420 });
   const modGift = multiModalAct(gb, 'cc_mod_gift', 'cc_m_gift', 'Đút Cá Cho Linh Thú Chính', [
-    { label: 'Mã loài cá trong giỏ (vd: fish_p1_nguyet_ly)', variable: 'fish_id', placeholder: 'fish_p1_nguyet_ly', required: true, defaultValue: '' },
+    { label: 'Mã loài cá (vd: fish_p1_nguyet_anh_cam_ly)', variable: 'fish_id', placeholder: 'fish_p1_nguyet_anh_cam_ly', required: true, defaultValue: '' },
   ], { x: 350, y: 1550 });
   const giftApi = apiAction(gb, 'cc_gift_api', 'cc_gift_res', 'POST', `${BACKEND_BASE}/api/fishing/gift-pet`, JSON.stringify({
     userId: '{user_id}',
@@ -585,7 +584,7 @@ export function buildCaucaV22Command() {
 
   const bSellOne = gb.advBtn('cc_btn_sell_one', hubMsg, btnCfg('Bán Theo Mã Cá', 'SECONDARY', '', '4', '2', 'show', 'user', 'su_linhthach'), { x: 2630, y: 820 });
   const modSell = multiModalAct(gb, 'cc_mod_sell', 'cc_m_sell', 'Bán Cá Lẻ Tại Chợ Tiên Hồ', [
-    { label: 'Mã loài cá cần bán (vd: fish_p1_nguyet_ly)', variable: 'fish_id', placeholder: 'fish_p1_nguyet_ly', required: true, defaultValue: '' },
+    { label: 'Mã cá bán (vd: fish_p1_nguyet_anh_cam_ly)', variable: 'fish_id', placeholder: 'fish_p1_nguyet_anh_cam_ly', required: true, defaultValue: '' },
     { label: 'Số lượng cần bán (mặc định 1)', variable: 'qty', placeholder: '1', required: false, defaultValue: '1' },
   ], { x: 2630, y: 970 });
   const soApi = apiAction(gb, 'cc_so_api', 'cc_so_res', 'POST', `${BACKEND_BASE}/api/fishing/sell`, JSON.stringify({

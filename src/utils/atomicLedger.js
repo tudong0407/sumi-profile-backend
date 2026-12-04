@@ -205,67 +205,124 @@ export async function adjustInventoryQtyAtomic(userId, itemId, category = 'consu
 
   // Fallback for minimal mock Supabase clients without `.rpc()` or unmigrated nodes missing RPC
   return runFallbackSerial(`inv:${cleanId}:${cleanItemId}`, async () => {
-    const { data: existing, error: readErr } = await client
-      .from('user_inventory')
-      .select('quantity')
-      .eq('user_id', cleanId)
-      .eq('item_id', cleanItemId)
-      .maybeSingle();
+    const MAX_CAS_ATTEMPTS = 4; // 1 initial + up to 3 CAS retries
+    for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt += 1) {
+      const { data: existing, error: readErr } = await client
+        .from('user_inventory')
+        .select('quantity')
+        .eq('user_id', cleanId)
+        .eq('item_id', cleanItemId)
+        .maybeSingle();
 
-    if (readErr) {
-      return { ok: false, newQty: 0, error: readErr.message || 'READ_ERROR' };
-    }
+      if (readErr) {
+        return { ok: false, newQty: 0, error: readErr.message || 'READ_ERROR' };
+      }
 
-    const curQty = Number(existing?.quantity || 0);
-    const nextQty = curQty + safeDelta;
+      const rawCurQty = existing?.quantity;
+      const curQty = Number(rawCurQty || 0);
+      const nextQty = curQty + safeDelta;
 
-    if (nextQty < 0) {
-      return { ok: false, newQty: curQty, error: 'INSUFFICIENT_QTY' };
-    }
-    if (safeDelta > 0 && safeMaxStack !== null && nextQty > safeMaxStack) {
-      return { ok: false, newQty: curQty, error: 'EXCEEDS_MAX_STACK' };
-    }
-    if (nextQty > INT32_MAX) {
-      return { ok: false, newQty: curQty, error: 'INT32_OVERFLOW' };
-    }
+      if (nextQty < 0) {
+        return { ok: false, newQty: curQty, error: 'INSUFFICIENT_QTY' };
+      }
+      if (safeDelta > 0 && safeMaxStack !== null && nextQty > safeMaxStack) {
+        return { ok: false, newQty: curQty, error: 'EXCEEDS_MAX_STACK' };
+      }
+      if (nextQty > INT32_MAX) {
+        return { ok: false, newQty: curQty, error: 'INT32_OVERFLOW' };
+      }
 
-    if (existing) {
-      if (nextQty <= 0) {
-        const { error: delErr } = await client
+      if (existing) {
+        if (nextQty <= 0) {
+          let delQuery = client
+            .from('user_inventory')
+            .delete()
+            .eq('user_id', cleanId)
+            .eq('item_id', cleanItemId);
+
+          let usedCas = false;
+          if (rawCurQty === null || rawCurQty === undefined) {
+            if (delQuery && typeof delQuery.is === 'function') {
+              delQuery = delQuery.is('quantity', null);
+              usedCas = true;
+            }
+          } else if (delQuery && typeof delQuery.eq === 'function') {
+            delQuery = delQuery.eq('quantity', curQty);
+            usedCas = true;
+          }
+          let usedSelect = false;
+          if (delQuery && typeof delQuery.select === 'function') {
+            delQuery = delQuery.select('quantity');
+            usedSelect = true;
+          }
+
+          const delRes = await delQuery;
+          const delErr = delRes?.error || null;
+          if (delErr) {
+            return { ok: false, newQty: curQty, error: delErr.message || 'DELETE_ERROR' };
+          }
+          if (usedCas && usedSelect && Array.isArray(delRes?.data) && delRes.data.length === 0) {
+            if (attempt < MAX_CAS_ATTEMPTS - 1) continue;
+            return { ok: false, newQty: curQty, error: 'CONCURRENT_INVENTORY_MODIFICATION' };
+          }
+          return { ok: true, newQty: 0, error: null };
+        }
+
+        let updQuery = client
           .from('user_inventory')
-          .delete()
+          .update({ quantity: nextQty, item_category: cleanCat, updated_at: new Date().toISOString() })
           .eq('user_id', cleanId)
           .eq('item_id', cleanItemId);
-        if (delErr) {
-          return { ok: false, newQty: curQty, error: delErr.message || 'DELETE_ERROR' };
+
+        let usedCas = false;
+        if (rawCurQty === null || rawCurQty === undefined) {
+          if (updQuery && typeof updQuery.is === 'function') {
+            updQuery = updQuery.is('quantity', null);
+            usedCas = true;
+          }
+        } else if (updQuery && typeof updQuery.eq === 'function') {
+          updQuery = updQuery.eq('quantity', curQty);
+          usedCas = true;
         }
+        let usedSelect = false;
+        if (updQuery && typeof updQuery.select === 'function') {
+          updQuery = updQuery.select('quantity');
+          usedSelect = true;
+        }
+
+        const updRes = await updQuery;
+        const updErr = updRes?.error || null;
+        if (updErr) {
+          return { ok: false, newQty: curQty, error: updErr.message || 'UPDATE_ERROR' };
+        }
+        if (usedCas && usedSelect && Array.isArray(updRes?.data) && updRes.data.length === 0) {
+          if (attempt < MAX_CAS_ATTEMPTS - 1) continue;
+          return { ok: false, newQty: curQty, error: 'CONCURRENT_INVENTORY_MODIFICATION' };
+        }
+        return { ok: true, newQty: nextQty, error: null };
+      }
+
+      if (nextQty <= 0) {
         return { ok: true, newQty: 0, error: null };
       }
-      const { error: updErr } = await client
-        .from('user_inventory')
-        .update({ quantity: nextQty, item_category: cleanCat, updated_at: new Date().toISOString() })
-        .eq('user_id', cleanId)
-        .eq('item_id', cleanItemId);
-      if (updErr) {
-        return { ok: false, newQty: curQty, error: updErr.message || 'UPDATE_ERROR' };
+
+      const insRes = await client.from('user_inventory').insert({
+        user_id: cleanId,
+        item_id: cleanItemId,
+        item_category: cleanCat,
+        quantity: nextQty,
+        updated_at: new Date().toISOString(),
+      });
+      const insErr = insRes?.error || null;
+      if (insErr) {
+        const insCode = String(insErr.code || '').trim();
+        if ((insCode === '23505' || /duplicate key/i.test(String(insErr.message || ''))) && attempt < MAX_CAS_ATTEMPTS - 1) {
+          continue;
+        }
+        return { ok: false, newQty: 0, error: insErr.message || 'INSERT_ERROR' };
       }
       return { ok: true, newQty: nextQty, error: null };
     }
-
-    if (nextQty <= 0) {
-      return { ok: true, newQty: 0, error: null };
-    }
-
-    const { error: insErr } = await client.from('user_inventory').insert({
-      user_id: cleanId,
-      item_id: cleanItemId,
-      item_category: cleanCat,
-      quantity: nextQty,
-      updated_at: new Date().toISOString(),
-    });
-    if (insErr) {
-      return { ok: false, newQty: 0, error: insErr.message || 'INSERT_ERROR' };
-    }
-    return { ok: true, newQty: nextQty, error: null };
+    return { ok: false, newQty: 0, error: 'CONCURRENT_INVENTORY_MODIFICATION' };
   });
 }

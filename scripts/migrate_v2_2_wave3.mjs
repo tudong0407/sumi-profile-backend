@@ -79,6 +79,8 @@ export function buildWave3Sql() {
   ADD COLUMN IF NOT EXISTS sense_id TEXT,
   ADD COLUMN IF NOT EXISTS realm_id TEXT;`,
 
+    `ALTER TABLE public.user_team_tower ADD COLUMN IF NOT EXISTS total_clears INTEGER NOT NULL DEFAULT 0;`,
+
     `DO $$
 BEGIN
   IF EXISTS (
@@ -193,7 +195,7 @@ export async function runMigration(argv = process.argv.slice(2)) {
     };
   }
 
-  const candidates = resolveTargetPgCandidates(opts.target, { pgUrl: opts.pgUrl });
+  const candidates = resolveTargetPgCandidates(opts.target, { pgUrl: opts.pgUrl, apply: opts.apply, argv });
   const client = await connectPgWithFallback(candidates);
   try {
     await client.query('BEGIN');

@@ -443,6 +443,25 @@ app.use((req, res, next) => {
 });
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+app.use((err, req, res, next) => {
+  if (!err) return next();
+  const isMalformedJson = err.type === 'entity.parse.failed'
+    || (err instanceof SyntaxError && (err.status === 400 || err.statusCode === 400));
+  if (isMalformedJson) {
+    const basePayload = {
+      ok: false,
+      success: false,
+      error: 'INVALID_JSON',
+      message: 'Dữ liệu JSON gửi lên không hợp lệ.',
+    };
+    const out = isBotGhostExpressApiPath(req.path)
+      ? backfillBotGhostErrorFields(basePayload)
+      : basePayload;
+    res.set('Cache-Control', 'no-store');
+    return res.status(400).json(out);
+  }
+  return next(err);
+});
 
 const CANVAS_IMAGE_URL_RE = /\/api\/(?:profile|rank|battle\/report|vein\/battle|bet\/card|dungeon\/boss-preview|wiki|shop\/frame-preview)(?:[/?#.]|$)/i;
 export const IMAGE_URL_FIELD_KEYS = new Set([
@@ -631,6 +650,7 @@ export function backfillBotGhostErrorFields(body) {
     f6_value: '\u200b',
     footer: '',
     summary: fallbackMsg,
+    summary_text: fallbackMsg,
     summary_pets: fallbackMsg,
     summary_equipment: fallbackMsg,
     summary_leaderboard: fallbackMsg,
@@ -644,12 +664,19 @@ export function backfillBotGhostErrorFields(body) {
     battle_image_url: '',
     banner_image_url: '',
     web_log_url: '',
+    webLogUrl: 'https://wiki.thodong.com/',
   };
 
   for (const [key, defVal] of Object.entries(defaults)) {
     if (out[key] === undefined) {
       out[key] = defVal;
     }
+  }
+  if (typeof out.summary_text !== 'string' || !out.summary_text.trim()) {
+    out.summary_text = fallbackMsg;
+  }
+  if (typeof out.webLogUrl !== 'string' || !/^https?:\/\//i.test(out.webLogUrl.trim())) {
+    out.webLogUrl = 'https://wiki.thodong.com/';
   }
   return out;
 }
@@ -4392,7 +4419,7 @@ app.post('/api/admin/runtime-config/:moduleKey/rollback', requireBackendApiKey, 
   }
 });
 
-app.post('/api/admin/invalidate-cache', requireBackendApiKey, async (req, res) => {
+app.post('/api/admin/invalidate-cache', requireDbAdminAuth, async (req, res) => {
   try {
     const body = req.body || {};
     const userIds = Array.isArray(body.userIds) ? body.userIds : (body.userId ? [body.userId] : []);

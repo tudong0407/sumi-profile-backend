@@ -1494,7 +1494,7 @@ describe('Wave 2 Track 1 Audit Fixes — Edge Security, CORS, Read-Only Service 
     }
   });
 
-  it('9. W2-C7: sync_discord_and_wiki parity rejects legacy/non-v2 CDN URLs and verifyLiveWikiPagesDeployment checks all 6 HTML routes + CSS/JS + 11 JSONs', async () => {
+  it('9. W2-C7: sync_discord_and_wiki parity rejects legacy/non-v2 CDN URLs and verifyLiveWikiPagesDeployment checks all 7 HTML routes + CSS/JS + 12 JSONs', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sumi-sync-test-'));
     try {
       const dataDir = path.join(tmpDir, 'data');
@@ -1559,5 +1559,138 @@ describe('Wave 2 Track 1 Audit Fixes — Edge Security, CORS, Read-Only Service 
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it('11. C2-MIN-1: computeLivePowerScore enforces getMaxRoleSlotsByLevel(userLevel) cap and row.slot fallback for roles & equipment (100% read-only)', async () => {
+    const uid = '757091869183311872';
+    const fixedNow = new Date('2026-12-06T12:00:00.000Z');
+    // Pick a real Gacha role that grants petPowerPct > 0
+    const powerRoleId = '1573577811786993756'; // +15% petPowerPct
+
+    const buildSnap = async ({ userLevel, userRoles, userPetItems, userDomains = [], explorerExpeditions = [] }) => {
+      const sb = makeReadOnlySpySupabase({
+        users: {
+          user_id: uid,
+          username: 'SlotCapTester',
+          level: userLevel,
+          exp: 1000,
+          linh_thach: 5000,
+          power_score: 0,
+          active_loadout_slot: 1,
+        },
+        user_pets: [
+          {
+            pet_id: 77,
+            user_id: uid,
+            pet_type: 'hoa_thach_nham_nham',
+            pet_name: 'Hóa Thạch Nham Nham Thú',
+            element: 'Thổ',
+            rarity_key: 'common',
+            level: 10,
+            star: 1,
+            atk: 100,
+            def: 100,
+            spd: 100,
+            power_score: 1200,
+            is_active: true,
+            quantity: 1,
+          },
+        ],
+        user_pet_items: userPetItems,
+        user_roles: userRoles,
+        user_domains: userDomains,
+        user_inventory: [],
+        user_loadouts: [],
+        user_farm_plots: [],
+        explorer_expeditions: explorerExpeditions,
+        user_alchemy_profiles: null,
+        user_alchemy_furnaces: [],
+        user_quanli_profiles: null,
+        user_shops: [],
+        user_shop_staff: [],
+        user_frames: [],
+      });
+      return getWikiMeSnapshot(uid, { username: 'SlotCapTester' }, { supabase: sb, now: fixedNow });
+    };
+
+    // Lv.10 => maxRoleSlots = 1. Role in equipped_slot: 2 / slot: 3 / non-numeric slot MUST be ignored; role in slot: 1 MUST count.
+    const snapBlocked = await buildSnap({
+      userLevel: 10,
+      userRoles: [
+        { user_id: uid, role_id: powerRoleId, is_equipped: true, is_permanent: true, equipped_slot: 2 },
+      ],
+      userPetItems: [],
+    });
+    const snapAllowedBySlotFallback = await buildSnap({
+      userLevel: 10,
+      userRoles: [
+        { user_id: uid, role_id: powerRoleId, is_equipped: true, is_permanent: true, slot: 1 },
+      ],
+      userPetItems: [],
+    });
+    const snapBlockedBySlotFallback = await buildSnap({
+      userLevel: 10,
+      userRoles: [
+        { user_id: uid, role_id: powerRoleId, is_equipped: true, is_permanent: true, slot: 3 },
+      ],
+      userPetItems: [],
+    });
+    const snapBlockedByInvalidSlot = await buildSnap({
+      userLevel: 10,
+      userRoles: [
+        { user_id: uid, role_id: powerRoleId, is_equipped: true, is_permanent: true, equipped_slot: 'invalid' },
+      ],
+      userPetItems: [],
+    });
+
+    assert.equal(snapBlocked.ok, true);
+    assert.equal(snapAllowedBySlotFallback.ok, true);
+    assert.equal(snapBlockedBySlotFallback.ok, true);
+    assert.equal(snapBlockedByInvalidSlot.ok, true);
+    assert.equal(snapBlocked.profile.power_score, snapBlockedBySlotFallback.profile.power_score);
+    assert.equal(snapBlocked.profile.power_score, snapBlockedByInvalidSlot.profile.power_score);
+    assert.ok(
+      snapAllowedBySlotFallback.profile.power_score > snapBlocked.profile.power_score,
+      `Expected slot 1 role power (${snapAllowedBySlotFallback.profile.power_score}) > capped slot 2 power (${snapBlocked.profile.power_score})`,
+    );
+
+    // Equipment row.slot / row.equipped_slot fallback when active pet changed (equipped_to_pet points to another pet or omitted)
+    const snapWithSlotEquip = await buildSnap({
+      userLevel: 10,
+      userRoles: [],
+      userPetItems: [
+        { id: 10, user_id: uid, item_id: 'weapon_mythic_1', enchant_grade: 'S', equipped_to_pet: 'other_old_pet', slot: 'weapon', quantity: 1 },
+        { id: 11, user_id: uid, item_id: 'gem_mythic_1', enchant_grade: 'A', equipped_slot: 'gem', quantity: 1 },
+      ],
+    });
+    assert.equal(snapWithSlotEquip.ok, true);
+    assert.ok(
+      snapWithSlotEquip.profile.power_score > snapBlocked.profile.power_score,
+      `Expected equipment slot/equipped_slot fallback power (${snapWithSlotEquip.profile.power_score}) > bare pet power (${snapBlocked.profile.power_score})`,
+    );
+
+    // Active /explorer expedition locks single-quantity equipment (matching profileService.js), while quantity >= 2 remains usable
+    const snapLockedSingleQty = await buildSnap({
+      userLevel: 10,
+      userRoles: [],
+      userPetItems: [
+        { id: 10, user_id: uid, item_id: 'weapon_mythic_1', enchant_grade: 'S', equipped_to_pet: 'hoa_thach_nham_nham', slot: 'weapon', quantity: 1 },
+      ],
+      explorerExpeditions: [
+        { id: 501, user_id: uid, map_id: 'map_1', status: 'active', locked_equip_ids: ['weapon_mythic_1'], locked_domain_ids: [] },
+      ],
+    });
+    const snapLockedMultiQty = await buildSnap({
+      userLevel: 10,
+      userRoles: [],
+      userPetItems: [
+        { id: 10, user_id: uid, item_id: 'weapon_mythic_1', enchant_grade: 'S', equipped_to_pet: 'hoa_thach_nham_nham', slot: 'weapon', quantity: 2 },
+      ],
+      explorerExpeditions: [
+        { id: 501, user_id: uid, map_id: 'map_1', status: 'active', locked_equip_ids: ['weapon_mythic_1'], locked_domain_ids: [] },
+      ],
+    });
+    assert.equal(snapLockedSingleQty.profile.power_score, snapBlocked.profile.power_score);
+    assert.ok(snapLockedMultiQty.profile.power_score > snapBlocked.profile.power_score);
   });
 });

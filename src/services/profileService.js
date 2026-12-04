@@ -889,7 +889,7 @@ export async function getProfileData(userId, overrides = {}) {
           }
           const shieldD = userLvlNum < NEWBIE_SHIELD_MAX_LEVEL;
           const effD = shieldD ? Math.min(NEWBIE_SHIELD_CAP_DISCONTENT, Number(petData.discontent || 0)) : Math.min(100, Math.max(0, Number(petData.discontent || 0)));
-          const frozenD = pet.status === 'exploring' || pet.status === 'injured' || Boolean(quanliProfile?.vacation_mode);
+          const frozenD = pet?.status === 'exploring' || pet?.status === 'injured' || Boolean(quanliProfile?.vacation_mode);
           let discPenPct = 0;
           if (!frozenD) {
             for (const tier of DISCONTENT_PENALTY_THRESHOLDS) {

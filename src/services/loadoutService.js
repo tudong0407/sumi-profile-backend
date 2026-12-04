@@ -414,7 +414,7 @@ export async function switchLoadout(userId, rawSlot, opts = {}) {
           supabase
             .from('user_loadouts')
             .upsert(loadoutsToUpsert.length === 1 ? loadoutsToUpsert[0] : loadoutsToUpsert, { onConflict: 'user_id,slot_index' }),
-        ).catch(() => {}),
+        ).catch((err) => ({ error: err || new Error('LOADOUT_UPSERT_FAILED') })),
       );
     }
 

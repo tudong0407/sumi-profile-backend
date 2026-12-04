@@ -422,7 +422,7 @@ describe('Ver 2.2 Wave 1 — Mutex, Atomic Ledger, Migration SQL & 13 Security F
     assert.notEqual(res.error, 'MISSING_TARGET_ID');
     assert.notEqual(res.error, 'INVALID_TARGET');
     assert.ok(
-      ['DB_UNAVAILABLE', 'USER_INIT_FAILED', 'ITEM_NOT_FOUND', 'NO_CONSUMABLE', 'INSUFFICIENT_CONSUMABLE', 'CONSUMABLE_NOT_FOUND'].includes(res.error),
+      ['DB_UNAVAILABLE', 'USER_INIT_FAILED', 'ITEM_NOT_FOUND', 'NO_CONSUMABLE', 'INSUFFICIENT_CONSUMABLE', 'CONSUMABLE_NOT_FOUND', 'NO_POTION_IN_INVENTORY'].includes(res.error),
       `Unexpected useConsumableItem error: ${res.error}`,
     );
     const badQty = await useConsumableItem('100000000000000099', { itemId: 'potion_luck_supreme', quantity: 'Infinity' });

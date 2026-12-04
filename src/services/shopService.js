@@ -463,7 +463,7 @@ export async function previewShopItem(userId, category, itemId, opts = {}) {
   if (resolved.category === 'rings') {
     price = disc(it.price);
     title = `${ringEmoji(it.item_id)} ${it.name}`;
-    imageUrl = `${PUBLIC_BASE_URL}/assets/${resolvePublicAssetPath(`rings/${it.item_id}.png`)}`;
+    imageUrl = publicAssetUrl(resolvePublicAssetPath(`rings/${it.item_id}.png`));
     color = it.rarity_key === 'mythic' ? '#f59e0b' : it.rarity_key === 'epic' ? '#a855f7' : it.rarity_key === 'rare' ? '#3b82f6' : '#94a3b8';
     description = [
       `${tierEmoji(it.rarity_key)} **Phẩm Cấp**: **${it.rarity}** ${ownedNote}`.trim(),
@@ -520,10 +520,10 @@ export async function previewShopItem(userId, category, itemId, opts = {}) {
     price = disc(it.price);
     title = `${it.icon} ${it.name}`;
     imageUrl = it.image_file
-      ? `${PUBLIC_BASE_URL}/assets/${it.image_file}?v=1.6`
+      ? publicAssetUrl(`${it.image_file}?v=1.6`)
       : it.file
         ? publicAssetUrl(it.file)
-        : `${PUBLIC_BASE_URL}/assets/${resolvePublicAssetPath(`shop/${it.item_id}.png`)}`;
+        : publicAssetUrl(resolvePublicAssetPath(`shop/${it.item_id}.png`));
     color = '#38bdf8';
     description = [
       `${em('pet_star_stone')} **Vật Phẩm Tu Tiên** ${ownedNote}`.trim(),
@@ -534,7 +534,7 @@ export async function previewShopItem(userId, category, itemId, opts = {}) {
     const bgBuff = getCosmeticBuffByRarity(it.rarity_key, it.price > 0);
     price = disc(it.price);
     title = `${tierEmoji(it.rarity_key)} ${it.name}`;
-    imageUrl = `${PUBLIC_BASE_URL}/assets/${resolvePublicAssetPath(it.file)}`;
+    imageUrl = publicAssetUrl(resolvePublicAssetPath(it.file));
     color = it.rarity_key === 'mythic' ? '#f59e0b' : it.rarity_key === 'epic' ? '#a855f7' : '#3b82f6';
     description = [
       `${tierEmoji(it.rarity_key)} Ảnh Nền \`/profile\` & \`/rank\` ${ownedNote}`.trim(),
@@ -1083,7 +1083,7 @@ export async function buyShopItem(userId, payload = {}) {
         purchased_at: nowIso,
       }, { onConflict: 'user_id,frame_id' });
       if (frameUpErr) {
-        await adjustUserLinhThachAtomic(cleanId, totalCost).catch(() => {});
+        await adjustUserLinhThachAtomic(cleanId, totalCost, { client: supabase }).catch(() => {});
         throw new Error(`Lưu Viền Avatar thất bại: ${frameUpErr.message}`);
       }
       extraNote = `\n• Dùng \`/equip ma_id:${resolved.item_id}\` để đeo ngay lên \`/profile\`, \`/rank\`, \`/battle\` & \`/linhmach\`!`;
@@ -1110,7 +1110,7 @@ export async function buyShopItem(userId, payload = {}) {
         enchant_pity: 0,
       });
       if (petInsErr) {
-        await adjustUserLinhThachAtomic(cleanId, totalCost).catch(() => {});
+        await adjustUserLinhThachAtomic(cleanId, totalCost, { client: supabase }).catch(() => {});
         throw new Error(`Lưu Linh Thú thất bại: ${petInsErr.message}`);
       }
       extraNote = `\n• Phẩm Chất Khắc Ấn: ${gradeEmoji(rolledGrade)} **Hạng ${rolledGrade}**\n• Dùng \`/linhthu hanh_dong:active linh_thu:${it.pet_type}\` để cho Linh Thú xuất trận!`;
@@ -1127,14 +1127,14 @@ export async function buyShopItem(userId, payload = {}) {
         enchant_pity: 0,
       });
       if (eqInsErr) {
-        await adjustUserLinhThachAtomic(cleanId, totalCost).catch(() => {});
+        await adjustUserLinhThachAtomic(cleanId, totalCost, { client: supabase }).catch(() => {});
         throw new Error(`Lưu Pháp Bảo thất bại: ${eqInsErr.message}`);
       }
       extraNote = `\n• Phẩm Chất Khắc Ấn: ${gradeEmoji(rolledGrade)} **Hạng ${rolledGrade}**\n• Dùng \`/equip loai:item ma_id:${it.item_id}\` để trang bị cho Linh Thú đang xuất trận!`;
     } else if (resolved.category === 'roles') {
       const { data: userRoles, error: rolesReadErr } = await supabase.from('user_roles').select('*').eq('user_id', cleanId);
       if (rolesReadErr) {
-        await adjustUserLinhThachAtomic(cleanId, totalCost).catch(() => {});
+        await adjustUserLinhThachAtomic(cleanId, totalCost, { client: supabase }).catch(() => {});
         throw new Error(`Đọc Role thất bại: ${rolesReadErr.message}`);
       }
       const existing = (userRoles || []).find((r) => r.role_id === it.role_id);
@@ -1187,7 +1187,7 @@ export async function buyShopItem(userId, payload = {}) {
           .eq('id', existing.id);
         if (roleWriteErr) {
           console.error('[Shop] user_roles update failed:', roleWriteErr);
-          await adjustUserLinhThachAtomic(cleanId, totalCost).catch(() => {});
+          await adjustUserLinhThachAtomic(cleanId, totalCost, { client: supabase }).catch(() => {});
           throw new Error(`Lưu Role thất bại: ${roleWriteErr.message}`);
         }
       } else {
@@ -1205,7 +1205,7 @@ export async function buyShopItem(userId, payload = {}) {
         });
         if (roleWriteErr) {
           console.error('[Shop] user_roles insert failed:', roleWriteErr);
-          await adjustUserLinhThachAtomic(cleanId, totalCost).catch(() => {});
+          await adjustUserLinhThachAtomic(cleanId, totalCost, { client: supabase }).catch(() => {});
           throw new Error(`Lưu Role thất bại: ${roleWriteErr.message}`);
         }
       }

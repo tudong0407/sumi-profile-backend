@@ -20,6 +20,7 @@ const STATE = {
   me: null,
   meError: null,
   ownFilter: '',
+  fishOwnFilter: '',
   commands: [],
   filteredCmds: [],
   cmdModal: { open: false, id: null },
@@ -473,11 +474,20 @@ function dataBase() {
     : './data/';
 }
 
+function getOwnedFishMap() {
+  const cFish = STATE.me?.codex?.owned?.fish;
+  const fDex = STATE.me?.fishing?.dex_map;
+  if (cFish && Object.keys(cFish).length > 0) return cFish;
+  if (fDex && Object.keys(fDex).length > 0) return fDex;
+  return cFish || fDex || null;
+}
+
 function getOwnBadge(kind, item) {
   const ownedMap = STATE.me?.codex?.owned;
-  if (!ownedMap) return null;
   if (kind === 'fish') {
-    const entry = ownedMap.fish?.[item.fish_id];
+    const fishMap = getOwnedFishMap();
+    if (!fishMap && !STATE.me?.ok) return null;
+    const entry = fishMap?.[item.fish_id];
     if (entry?.owned) {
       const kg = Number(entry.best_weight_kg || 0);
       return {
@@ -488,6 +498,7 @@ function getOwnBadge(kind, item) {
     }
     return { owned: false, label: '[Chưa Câu]', cls: 'own-no' };
   }
+  if (!ownedMap) return null;
   if (kind === 'pet') {
     const entry = ownedMap.pets?.[item.pet_type];
     if (entry?.is_hon_nguyen) return { owned: true, label: '[Hồn Nguyên]', cls: 'own-hn' };
@@ -2475,13 +2486,91 @@ function renderCaucaPage() {
   const tSel = document.getElementById('fish-tension');
   const fishGrid = document.getElementById('fish-grid');
 
+  const syncFishOwnPills = () => {
+    const pillsRoot = document.getElementById('fish-own-pills');
+    if (!pillsRoot) return;
+    pillsRoot.querySelectorAll('[data-fish-own]').forEach((btn) => {
+      const active = (btn.dataset.fishOwn || '') === (STATE.fishOwnFilter || '');
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+  };
+
+  const renderCaucaMeDexBar = (onFilterChange) => {
+    const dexSection = document.getElementById('cauca-dex-section');
+    let dexBar = document.getElementById('cauca-dex-progress');
+    if (!dexBar && dexSection) {
+      dexBar = document.createElement('div');
+      dexBar.id = 'cauca-dex-progress';
+      if (typeof dexSection.insertBefore === 'function') {
+        const filterBar = dexSection.querySelector?.('.filter-bar') || document.getElementById('fish-summary');
+        if (filterBar && filterBar.parentNode === dexSection) {
+          dexSection.insertBefore(dexBar, filterBar);
+        } else {
+          dexSection.appendChild(dexBar);
+        }
+      } else {
+        dexSection.appendChild(dexBar);
+      }
+    }
+    if (!dexBar) return;
+    if (!STATE.me?.ok) {
+      dexBar.innerHTML = '';
+      return;
+    }
+    const allFish = STATE.fishing?.fish || [];
+    const ownedFishMap = getOwnedFishMap() || {};
+    const fishStat = STATE.me?.codex?.index_stats?.fish || null;
+    const totalRaw = Number(fishStat?.total ?? STATE.me?.fishing?.dex_total ?? allFish.length ?? 40);
+    const totalCount = Number.isFinite(totalRaw) ? Math.max(0, totalRaw) : allFish.length;
+    const ownedRaw = Number(
+      fishStat?.owned
+        ?? STATE.me?.fishing?.dex_owned
+        ?? allFish.filter((f) => Boolean(ownedFishMap[f.fish_id]?.owned)).length,
+    );
+    const ownedCount = Number.isFinite(ownedRaw) ? Math.max(0, ownedRaw) : 0;
+    const missingCount = Math.max(0, totalCount - ownedCount);
+    const pctRaw = Number(
+      fishStat?.pct
+        ?? STATE.me?.fishing?.dex_pct
+        ?? (totalCount > 0 ? Number(((ownedCount / totalCount) * 100).toFixed(2)) : 0),
+    );
+    const pct = Number.isFinite(pctRaw) ? Math.min(100, Math.max(0, pctRaw)) : 0;
+    const curFilter = STATE.fishOwnFilter || '';
+    dexBar.innerHTML = `
+      <div class="codex-index-bar" style="margin:0 0 14px">
+        <div class="codex-index-head">
+          <div>
+            <span class="codex-index-title">Tiến Độ Ngư Phổ Cá Nhân</span>
+            <span class="codex-index-sub" style="margin-left:8px">${ownedCount}/${totalCount} loài (${pct}%)</span>
+          </div>
+          <div class="kind-pills" id="fish-own-pills" style="margin-bottom:0" role="group" aria-label="Lọc Ngư Phổ theo trạng thái câu">
+            <button type="button" class="kind-pill${curFilter === '' ? ' active' : ''}" data-fish-own="" aria-pressed="${curFilter === '' ? 'true' : 'false'}">Tất cả (${totalCount})</button>
+            <button type="button" class="kind-pill${curFilter === 'owned' ? ' active' : ''}" data-fish-own="owned" aria-pressed="${curFilter === 'owned' ? 'true' : 'false'}">Đã Câu (${ownedCount})</button>
+            <button type="button" class="kind-pill${curFilter === 'missing' ? ' active' : ''}" data-fish-own="missing" aria-pressed="${curFilter === 'missing' ? 'true' : 'false'}">Chưa Câu (${missingCount})</button>
+          </div>
+        </div>
+        <div class="codex-progress-track"><div class="codex-progress-fill" style="width:${pct}%"></div></div>
+      </div>
+    `;
+    dexBar.querySelectorAll('[data-fish-own]').forEach((btn) => {
+      btn.onclick = () => {
+        STATE.fishOwnFilter = btn.dataset.fishOwn || '';
+        syncFishOwnPills();
+        onFilterChange();
+      };
+    });
+  };
+
   const drawFishDex = () => {
     if (!fishGrid) return;
-    const allFish = fData.fish || [];
+    const allFish = STATE.fishing?.fish || [];
+    const ownedFishMap = getOwnedFishMap() || {};
     const qTokens = normText(qInput?.value || '').split(' ').filter(Boolean);
     const gVal = gSel?.value || '';
     const rVal = rSel?.value || '';
     const tVal = tSel?.value || '';
+    const ownVal = STATE.me?.ok ? (STATE.fishOwnFilter || '') : '';
 
     const rows = allFish.filter((f) => {
       if (qTokens.length && !qTokens.every((tk) => f._blob.includes(tk))) return false;
@@ -2494,6 +2583,11 @@ function renderCaucaPage() {
       }
       if (rVal && f.rarity_key !== rVal) return false;
       if (tVal && f.preferred_tension !== tVal) return false;
+      if (ownVal) {
+        const isOwned = Boolean(ownedFishMap[f.fish_id]?.owned);
+        if (ownVal === 'owned' && !isOwned) return false;
+        if (ownVal === 'missing' && isOwned) return false;
+      }
       return true;
     });
 
@@ -2502,12 +2596,20 @@ function renderCaucaPage() {
     if (gVal) chips.push({ label: gSel.selectedOptions[0]?.textContent || gVal, clear: () => { gSel.value = ''; drawFishDex(); } });
     if (rVal) chips.push({ label: rSel.selectedOptions[0]?.textContent || rVal, clear: () => { rSel.value = ''; drawFishDex(); } });
     if (tVal) chips.push({ label: `Nhịp: ${tSel.selectedOptions[0]?.textContent || tVal}`, clear: () => { tSel.value = ''; drawFishDex(); } });
+    if (ownVal) {
+      chips.push({
+        label: ownVal === 'owned' ? 'Ngư Phổ: Đã Câu' : 'Ngư Phổ: Chưa Câu',
+        clear: () => { STATE.fishOwnFilter = ''; syncFishOwnPills(); drawFishDex(); },
+      });
+    }
 
     renderSummary('fish-summary', rows.length, rows.length, allFish.length, chips, () => {
       if (qInput) qInput.value = '';
       if (gSel) gSel.value = '';
       if (rSel) rSel.value = '';
       if (tSel) tSel.value = '';
+      STATE.fishOwnFilter = '';
+      syncFishOwnPills();
       drawFishDex();
     });
 
@@ -2568,7 +2670,11 @@ function renderCaucaPage() {
       }
     });
   }
-  drawFishDex();
+  STATE.portalRefreshers.caucaDex = () => {
+    renderCaucaMeDexBar(drawFishDex);
+    drawFishDex();
+  };
+  STATE.portalRefreshers.caucaDex();
 
   // 4. 6 Sea Bosses
   const bossesEl = document.getElementById('cauca-bosses');
@@ -2755,11 +2861,15 @@ function renderAuthSlot() {
     STATE.me = null;
     STATE.meError = null;
     STATE.ownFilter = '';
+    STATE.fishOwnFilter = '';
     renderAuthSlot();
     renderCodexIndexBar();
     refreshActiveCodexTab();
     if (document.body?.dataset?.portalPage === 'me') renderMePage();
-    else if (document.body?.dataset?.portalPage === 'cauca') renderCaucaPage();
+    else if (document.body?.dataset?.portalPage === 'cauca') {
+      if (STATE.portalRefreshers.caucaDex) STATE.portalRefreshers.caucaDex();
+      else renderCaucaPage();
+    }
     showToast('Đã đăng xuất phiên Discord.');
   });
 }
@@ -2850,7 +2960,8 @@ async function initWikiAuth() {
               if (document.body?.dataset?.portalPage === 'me' && STATE.me?.ok) renderMePage();
             });
           } else if (document.body?.dataset?.portalPage === 'cauca' && STATE.fishing) {
-            renderCaucaPage();
+            if (STATE.portalRefreshers.caucaDex) STATE.portalRefreshers.caucaDex();
+            else renderCaucaPage();
           }
         } else {
           STATE.me = null;
@@ -2870,8 +2981,10 @@ async function initWikiAuth() {
 }
 
 function fmtRemainMs(ms) {
-  const n = Math.max(0, Number(ms || 0));
+  const raw = Number(ms);
+  const n = Number.isFinite(raw) ? Math.max(0, raw) : 0;
   if (n <= 0) return 'Sẵn sàng';
+  if (n < 60_000) return `${Math.max(1, Math.ceil(n / 1000))} giây`;
   const totalSec = Math.floor(n / 1000);
   const h = Math.floor(totalSec / 3600);
   const m = Math.floor((totalSec % 3600) / 60);
@@ -3103,6 +3216,38 @@ function renderMePage() {
       const gbMet = gb.unique_count ?? gb.unique_met ?? 0;
       const gbTotal = gb.total_guestbook_slots ?? gb.total ?? 32;
       const ash = ql.active_shifts || {};
+      const genMs = me.generated_at ? new Date(me.generated_at).getTime() : NaN;
+      const nowMs = Number.isFinite(genMs) ? genMs : Date.now();
+      const isFutureIso = (iso) => {
+        if (!iso) return false;
+        const ts = new Date(iso).getTime();
+        return Number.isFinite(ts) && ts > nowMs;
+      };
+      const remainSuffix = (iso) => {
+        if (!iso) return '';
+        const rem = new Date(iso).getTime() - nowMs;
+        return Number.isFinite(rem) && rem > 0 ? ` • còn ${fmtRemainMs(rem)}` : '';
+      };
+      const posNumOr = (val, fallback) => {
+        const n = Number(val);
+        return Number.isFinite(n) && n > 0 ? n : fallback;
+      };
+      const shiftBuffBadges = [];
+      if (posNumOr(ash.boost_lt_pct, 0) > 0 || isFutureIso(ash.active_boost_until)) {
+        const ltPct = posNumOr(ash.boost_lt_pct, 30);
+        shiftBuffBadges.push(`<span class="me-status-tag me-st-warn">Đứng Bếp: +${ltPct}% LT/h${esc(remainSuffix(ash.active_boost_until))}</span>`);
+      }
+      if (posNumOr(ash.boost_visitors_pct, 0) > 0 || posNumOr(ash.boost_vip_pct, 0) > 0 || isFutureIso(ash.active_promo_until)) {
+        const visPct = posNumOr(ash.boost_visitors_pct, 35);
+        const vipPct = posNumOr(ash.boost_vip_pct, 10);
+        shiftBuffBadges.push(`<span class="me-status-tag me-st-warn">Quảng Bá Lễ Hội: +${visPct}% Khách &amp; +${vipPct}% VIP${esc(remainSuffix(ash.active_promo_until))}</span>`);
+      }
+      if (Boolean(ash.guestbook_2x_active) || isFutureIso(ash.active_guestbook_2x_until)) {
+        shiftBuffBadges.push(`<span class="me-status-tag me-st-ready">Tiếp Đón Khách Quý: 2x Sổ Khách Quý${esc(remainSuffix(ash.active_guestbook_2x_until))}</span>`);
+      }
+      if (Boolean(ash.sea_supply_active || ash.seafood_supply_active) || isFutureIso(ash.sea_supply_until)) {
+        shiftBuffBadges.push(`<span class="me-status-tag me-st-ready">Hộp Tiếp Tế Tiên Ngư 24h: +25% LT &amp; +25% VIP${esc(remainSuffix(ash.sea_supply_until))}</span>`);
+      }
       const shiftStatus = ash.cooldown_remaining_ms > 0
         ? `Hồi chiêu còn ${fmtRemainMs(ash.cooldown_remaining_ms)}`
         : (ash.shifts_remaining > 0 ? `Sẵn sàng (${ash.shifts_remaining}/${ash.max_shifts || 6} ca còn lại)` : 'Đã hết ca hôm nay');
@@ -3113,7 +3258,8 @@ function renderMePage() {
             <span class="portal-badge">${ql.vacation_mode ? 'Đang Nghỉ Phép (Đóng Băng Hao Mòn)' : 'Đang Kinh Doanh'}</span>
           </div>
           <p class="portal-muted">Điểm Thương Hội: <strong>${fmtNum(ql.merchant_score || 0)}</strong> &bull; Ví Bé: <strong>${fmtNum(ql.pet_wallet_lt || 0)} LT</strong> (Ân hạn 10p: <strong>${fmtNum(ql.grace_free_lt || 0)} LT</strong>) &bull; Quỹ Ví Pet Khóa: <strong>${fmtNum(ql.locked_pet_wallet_lt || 0)} LT</strong> &bull; Sổ Khách Quý: <strong>${gbMet}/${gbTotal}</strong>${gb.permanent_rep_bonus_pct ? ` (+${gb.permanent_rep_bonus_pct}% Rep)` : ''}</p>
-          <p class="portal-muted">Ca Trực Vàng hôm nay: <strong>${ash.shifts_used || 0}/${ash.max_shifts || 6}</strong> (${esc(shiftStatus)})${ash.seafood_supply_active ? ' &bull; <strong style="color:#fde68a">Đang bật Hộp Tiếp Tế Tiên Ngư 24h (+25% LT & +25% VIP)</strong>' : ''}</p>
+          <p class="portal-muted">Ca Trực Vàng hôm nay: <strong>${ash.shifts_used || 0}/${ash.max_shifts || 6}</strong> (${esc(shiftStatus)})</p>
+          ${shiftBuffBadges.length ? `<div class="own-badges-row" style="margin:6px 0 10px">${shiftBuffBadges.join('')}</div>` : ''}
           <div class="portal-grid">
             ${shops.map((sh) => {
               const supplyLine = sh.supply_active

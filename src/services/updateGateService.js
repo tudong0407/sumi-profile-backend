@@ -163,6 +163,7 @@ export async function checkUpdateGate(userId) {
         top_text: `## ${em('su_sparkle')} CẬP NHẬT MỚI v${LATEST_VERSION}\n• Dùng \`/updates\` để nhận **${bundle.summary}** rồi bấm lại lệnh này!`,
         body_text: `Tiên Giới đã cập nhật lên **v${LATEST_VERSION}**! Hãy chạy \`/updates\` hoặc bấm nút **Tôi Đã Đọc & Xác Nhận** để nhận **${bundle.summary}** và mở khóa tiếp tục tu luyện.`,
         summary: gateDesc,
+        summary_text: gateDesc,
         summary_pets: gateDesc,
         summary_equipment: gateDesc,
         summary_leaderboard: gateDesc,
@@ -188,6 +189,7 @@ export async function checkUpdateGate(userId) {
         battle_image_url: gateImageUrl,
         banner_image_url: gateImageUrl,
         web_log_url: '',
+        webLogUrl: 'https://wiki.thodong.com/',
         footer: '',
       },
     };

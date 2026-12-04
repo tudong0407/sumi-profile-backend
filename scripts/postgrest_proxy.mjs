@@ -126,6 +126,27 @@ export function forwardBufferedPostgrestRequest({
       (proxyRes) => {
         responseReceived = true;
         const statusCode = proxyRes.statusCode || 502;
+        proxyRes.on('error', (err) => {
+          if (!res.headersSent) {
+            res.writeHead(502, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ message: `PostgREST upstream stream error: ${err?.message || 'UNKNOWN'}` }));
+          } else if (!res.writableEnded) {
+            if (typeof res.destroy === 'function') {
+              res.destroy();
+            } else {
+              res.end?.();
+            }
+          }
+        });
+        proxyRes.on('aborted', () => {
+          if (!res.writableEnded) {
+            if (typeof res.destroy === 'function') {
+              res.destroy();
+            } else {
+              res.end?.();
+            }
+          }
+        });
         if (!res.headersSent) {
           res.writeHead(statusCode, proxyRes.headers);
         }
@@ -133,6 +154,7 @@ export function forwardBufferedPostgrestRequest({
 
         if (effectiveIsWrite && !isInternalSync && statusCode >= 200 && statusCode < 300 && typeof onWriteCommitted === 'function') {
           proxyRes.on('end', () => {
+            if (proxyRes.aborted || !proxyRes.complete) return;
             Promise.resolve(onWriteCommitted({ method: upperMethod, path: upstreamPath, statusCode })).catch(() => null);
           });
         }

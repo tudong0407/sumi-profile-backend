@@ -517,6 +517,16 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
     if (dummyEnemy.state.blindTurns > 0) {
       enemyLeader.state.blindTurns = Math.max(enemyLeader.state.blindTurns || 0, dummyEnemy.state.blindTurns || 0);
     }
+    if (dummyEnemy.state.critDebuffTurns > 0 && dummyEnemy.state.critDebuffPct > 0) {
+      enemyLeader.state.critDebuffPct = Math.min(
+        0.60,
+        (enemyLeader.state.critDebuffPct || 0) + dummyEnemy.state.critDebuffPct,
+      );
+      enemyLeader.state.critDebuffTurns = Math.max(
+        enemyLeader.state.critDebuffTurns || 0,
+        dummyEnemy.state.critDebuffTurns || 0,
+      );
+    }
   }
   for (const u of [...teamA, ...teamB]) {
     const startShieldPct = Number(u.synergyBonuses?.startShieldPct || 0);
@@ -607,6 +617,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
 
       // DoT Linh Vực lên các đồng đội khác ngoài Đội Trưởng (tôn trọng Bất Tử + Kháng DoT + Shield Wrapper + Guard!)
       for (const [allies, enemyRuntime, enemyLeader] of [[teamA.slice(1), runtimeB, leaderB], [teamB.slice(1), runtimeA, leaderA]]) {
+        if (!((enemyLeader?.currentHp || 0) > 0)) continue;
         const dotPct = Number(enemyRuntime?.own?.debuffsOnEnemy?.dotMaxHpPct || 0);
         if (dotPct > 0) {
           for (const member of allies) {
@@ -1352,6 +1363,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       fatiguePenaltyPct: u.fatiguePenaltyPct || 0,
       isLeader: u.slotIndex === 0,
       isBoss: Boolean(u.isBoss),
+      teamTowerBoss: Boolean(u.teamTowerBoss),
       tournamentBoss: Boolean(u.tournamentBoss),
       totalDmgDealt: Number(u.state?._totalDmgDealt || 0),
       isHonNguyen: Boolean(u.isHonNguyen),
@@ -1380,6 +1392,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       fatiguePenaltyPct: u.fatiguePenaltyPct || 0,
       isLeader: u.slotIndex === 0,
       isBoss: Boolean(u.isBoss),
+      teamTowerBoss: Boolean(u.teamTowerBoss),
       tournamentBoss: Boolean(u.tournamentBoss),
       totalDmgDealt: Number(u.state?._totalDmgDealt || 0),
       bossImageFile: u.bossImageFile || null,
@@ -1425,14 +1438,16 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
     ].filter(Boolean).join('\n'),
   };
 
-  cacheTeamBattle(battleId, result);
-  void saveBattleLogRecord({
-    battleId,
-    battleKind: 'team',
-    participantIds: [...new Set([...teamA, ...teamB].map((u) => u.ownerUserId || u.id).filter(Boolean))],
-    payload: result,
-    nowMs: nowCreatedMs,
-  });
+  if (opts.saveBattleLog !== false) {
+    cacheTeamBattle(battleId, result);
+    void saveBattleLogRecord({
+      battleId,
+      battleKind: 'team',
+      participantIds: [...new Set([...teamA, ...teamB].map((u) => u.ownerUserId || u.id).filter(Boolean))],
+      payload: result,
+      nowMs: nowCreatedMs,
+    });
+  }
   return result;
 }
 
@@ -1568,7 +1583,7 @@ function buildTeamStructuredUnits(units = [], leaderDomObj = null) {
       };
     };
     return {
-      roleBadge: (u.isBoss || u.tournamentBoss) ? 'BOSS' : (idx === 0 ? `${uiEm('ui_crown_king')} Đội Trưởng` : `Thành Viên #${idx + 1}`),
+      roleBadge: (u.isBoss || u.teamTowerBoss || u.tournamentBoss) ? 'BOSS' : (idx === 0 ? `${uiEm('ui_crown_king')} Đội Trưởng` : `Thành Viên #${idx + 1}`),
       playerName: u.name || 'Tu Sĩ',
       petIconTag: petEmoji(p.pet_type, em('su_pet_paw'), Boolean(p.is_evolved || u.isEvolved), Boolean(p.is_hon_nguyen || u.isHonNguyen)),
       petName: p.pet_name || catPet?.pet_name || 'Linh Thú',
@@ -1596,7 +1611,7 @@ function buildTeamStructuredUnits(units = [], leaderDomObj = null) {
       })(),
       showDomain: idx === 0,
       domain: idx === 0 ? leaderDomain : null,
-      equipment: u.isBoss
+      equipment: (u.isBoss && !u.teamTowerBoss && !u.tournamentBoss)
         ? []
         : [
             mapEq(u.equipment?.weapon, 'Vũ Khí', em('su_crossed_swords')),

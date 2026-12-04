@@ -6,7 +6,7 @@
 
 import crypto from 'node:crypto';
 import { supabase } from '../config/supabase.js';
-import { sanitizeUserId, computeRoleBuffTotalsFromList } from './profileService.js';
+import { sanitizeUserId, computeRoleBuffTotalsFromList, getMaxRoleSlotsByLevel } from './profileService.js';
 import { computeMarriageBuffs } from './marryService.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
 import { computePlotSnapshot } from './farmService.js';
@@ -1404,6 +1404,7 @@ function computeLivePowerScore({
   domainRows,
   roleRows,
   loadoutRows,
+  expeditionRows = [],
   effectiveDiscontent,
   discontentFrozen,
   now,
@@ -1463,22 +1464,55 @@ function computeLivePowerScore({
   const activeLoadout = (loadoutRows || []).find((l) => Number(l.slot_index) === activeSlot) || null;
   const equipBySlot = { weapon: null, gem: null, soul: null };
 
+  const busyEquipIds = new Set();
+  const busyDomainIds = new Set();
+  for (const exp of expeditionRows || []) {
+    for (const eid of Array.isArray(exp?.locked_equip_ids) ? exp.locked_equip_ids : []) {
+      busyEquipIds.add(String(eid));
+    }
+    for (const did of Array.isArray(exp?.locked_domain_ids) ? exp.locked_domain_ids : []) {
+      busyDomainIds.add(String(did));
+    }
+  }
+  const isBusyEquip = (row) => busyEquipIds.has(String(row?.item_id)) && Number(row?.quantity ?? 1) <= 1;
+  const isBusyDomain = (row) => busyDomainIds.has(String(row?.entity_id || row?.domain_id)) && Number(row?.quantity ?? 1) <= 1;
+
+  const resolveItemSlotKey = (row) => {
+    const meta = EQUIPMENT_BY_ID[row.item_id] || {};
+    const explicit = String(row.equipped_slot || row.slot || '').toLowerCase().trim();
+    if (explicit === 'weapon' || explicit === 'gem' || explicit === 'soul') return explicit;
+    const inferred = String(meta.item_type || '').toLowerCase().trim();
+    if (inferred === 'weapon' || inferred === 'gem' || inferred === 'soul') return inferred;
+    return '';
+  };
+
+  // Pass 1: Items explicitly equipped to the active pet
   for (const row of itemRows || []) {
+    if (row.is_equipped === false || isBusyEquip(row)) continue;
     if (
       row.equipped_to_pet
       && (String(row.equipped_to_pet) === String(activePet.pet_id) || String(row.equipped_to_pet) === String(activePet.pet_type))
     ) {
-      const meta = EQUIPMENT_BY_ID[row.item_id] || {};
-      const slotKey = String(meta.item_type || row.slot || '').toLowerCase();
-      if (slotKey === 'weapon' || slotKey === 'gem' || slotKey === 'soul') {
+      const slotKey = resolveItemSlotKey(row);
+      if (slotKey && !equipBySlot[slotKey]) {
         equipBySlot[slotKey] = row;
       }
     }
   }
+  // Pass 2: Fallback to rows carrying an active equipped_slot / slot (matches v_user_equipped_items in /profile)
+  for (const row of itemRows || []) {
+    if (row.is_equipped === false || isBusyEquip(row)) continue;
+    const explicitSlot = String(row.equipped_slot || row.slot || '').toLowerCase().trim();
+    if (explicitSlot !== 'weapon' && explicitSlot !== 'gem' && explicitSlot !== 'soul') continue;
+    if (!equipBySlot[explicitSlot]) {
+      equipBySlot[explicitSlot] = row;
+    }
+  }
+  // Pass 3: Fallback to active loadout slot columns
   if (activeLoadout) {
     for (const [slotKey, col] of [['weapon', 'weapon_id'], ['gem', 'gem_id'], ['soul', 'soul_id']]) {
       if (!equipBySlot[slotKey] && activeLoadout[col]) {
-        const matchRow = (itemRows || []).find((r) => String(r.item_id) === String(activeLoadout[col]));
+        const matchRow = (itemRows || []).find((r) => String(r.item_id) === String(activeLoadout[col]) && !isBusyEquip(r));
         if (matchRow) equipBySlot[slotKey] = matchRow;
       }
     }
@@ -1515,10 +1549,11 @@ function computeLivePowerScore({
     };
   }
 
-  const equippedDomRows = (domainRows || []).filter((d) => Boolean(d.is_equipped));
+  const equippedDomRows = (domainRows || []).filter((d) => Boolean(d.is_equipped) && !isBusyDomain(d));
   const findDomainEntry = (kind, fallbackId) => {
     const row = equippedDomRows.find((d) => (d.entity_kind || (DOMAIN_BY_ID[d.entity_id] ? 'domain' : DIVINE_SENSE_BY_ID[d.entity_id] ? 'sense' : 'realm')) === kind);
-    const id = row?.entity_id || row?.domain_id || fallbackId || null;
+    const fbAllowed = fallbackId && !busyDomainIds.has(String(fallbackId)) ? fallbackId : null;
+    const id = row?.entity_id || row?.domain_id || fbAllowed || null;
     if (!id) return null;
     return kind === 'domain' ? DOMAIN_BY_ID[id] : kind === 'sense' ? DIVINE_SENSE_BY_ID[id] : DIVINE_REALM_BY_ID[id];
   };
@@ -1538,8 +1573,19 @@ function computeLivePowerScore({
   });
 
   const nowMs = now.getTime();
+  const maxRoleSlots = getMaxRoleSlotsByLevel(userLevel);
   const validRoleIds = (roleRows || [])
-    .filter((r) => (r.is_equipped === undefined || Boolean(r.is_equipped)) && (Boolean(r.is_permanent) || !r.expires_at || new Date(r.expires_at).getTime() > nowMs))
+    .filter((r) => {
+      if (r.is_equipped !== undefined && !Boolean(r.is_equipped)) return false;
+      const rawSlot = r.equipped_slot ?? r.slot;
+      if (rawSlot !== null && rawSlot !== undefined && rawSlot !== '') {
+        const slotNum = Number(rawSlot);
+        if (!Number.isFinite(slotNum) || slotNum < 1 || slotNum > maxRoleSlots) {
+          return false;
+        }
+      }
+      return Boolean(r.is_permanent) || !r.expires_at || new Date(r.expires_at).getTime() > nowMs;
+    })
     .map((r) => r.role_id);
   const roleBuffs = computeRoleBuffTotalsFromList(validRoleIds, userLevel);
   const couplePowerPct = user?.marry_user_id
@@ -1551,7 +1597,8 @@ function computeLivePowerScore({
   const rawTotalPower = basePower + bonusPower;
   const pctBoost = 1 + (couplePowerPct + Number(roleBuffs?.petPowerBonusPct || 0) + bondPowerPct) / 100;
   const setBoost = 1 + Number(setBonus?.statBonusPct || 0) / 100;
-  const totalPower = Math.round(rawTotalPower * pctBoost * setBoost);
+  const powerAfterBuffs = Math.round(rawTotalPower * pctBoost);
+  const totalPower = setBoost > 1 ? Math.round(powerAfterBuffs * setBoost) : powerAfterBuffs;
 
   if (!discontentFrozen && effectiveDiscontent >= 40) {
     const penPct = effectiveDiscontent >= 100 ? 100
@@ -1832,6 +1879,7 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
     domainRows,
     roleRows,
     loadoutRows,
+    expeditionRows,
     effectiveDiscontent,
     discontentFrozen,
     now,

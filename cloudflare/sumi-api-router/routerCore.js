@@ -956,6 +956,7 @@ export function buildBotGhostSafeRouterErrorPayload({ error, mode = null, node =
     top_text: msg,
     body_text: msg,
     summary: msg,
+    summary_text: msg,
     summary_pets: msg,
     summary_equipment: msg,
     summary_leaderboard: msg,
@@ -982,6 +983,7 @@ export function buildBotGhostSafeRouterErrorPayload({ error, mode = null, node =
     battle_image_url: '',
     banner_image_url: '',
     web_log_url: '',
+    webLogUrl: 'https://wiki.thodong.com/',
   };
 }
 
@@ -999,7 +1001,11 @@ export function buildInternalRouterErrorResponse(request, _err = null) {
     applyWikiCorsHeaders(headers, request, { allowMethods });
     headers.set('Cache-Control', 'no-store');
   }
-  const payload = norm.ok && isBotGhostRouterApiPath(norm.lower)
+  const isBotGhostPath = norm.ok && isBotGhostRouterApiPath(norm.lower);
+  if (isBotGhostPath) {
+    headers.set('Cache-Control', 'no-store');
+  }
+  const payload = isBotGhostPath
     ? buildBotGhostSafeRouterErrorPayload({ error: 'INTERNAL_ROUTER_ERROR', mode: null, node: null })
     : { ok: false, error: 'INTERNAL_ROUTER_ERROR' };
   return new Response(JSON.stringify(payload), {
@@ -1695,11 +1701,20 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
     });
   }
 
-  // Cache invalidation fan-out across all 3 nodes (with Bearer auth + fail-closed 401/502 + edge purgeUrls)
+  // Cache invalidation fan-out across all 3 nodes (with Bearer/API-key pre-fanout gate + fail-closed 401/502 + edge purgeUrls)
   if (normPath.lower === '/api/admin/invalidate-cache' && request.method === 'POST') {
     const authHeader = String(request.headers.get('Authorization') || '').trim();
-    if (env?.ROUTER_ADMIN_SECRET && /^Bearer\s+/i.test(authHeader)) {
-      if (!(await verifyBearerSecret(request, env.ROUTER_ADMIN_SECRET))) {
+    const hasNodeKeyHeader = Boolean(
+      String(request.headers.get('x-api-key') || '').trim() ||
+      String(request.headers.get('x-sync-key') || '').trim() ||
+      String(request.headers.get('api_key') || '').trim(),
+    );
+    if (env?.ROUTER_ADMIN_SECRET) {
+      if (authHeader) {
+        if (!(await verifyBearerSecret(request, env.ROUTER_ADMIN_SECRET))) {
+          return jsonResponse({ ok: false, error: 'UNAUTHORIZED' }, 401);
+        }
+      } else if (!hasNodeKeyHeader) {
         return jsonResponse({ ok: false, error: 'UNAUTHORIZED' }, 401);
       }
     }
@@ -1891,6 +1906,9 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
           applyWikiCorsHeaders(errHeaders, request, { allowMethods: 'GET, OPTIONS' });
           if (isWikiMeRoute) errHeaders.set('Cache-Control', 'no-store');
         }
+        if (isBotGhostApi) {
+          errHeaders.set('Cache-Control', 'no-store');
+        }
         const errCode = isLast ? 'ALL_NODES_UNREACHABLE' : 'UPSTREAM_TIMEOUT_NO_RETRY';
         const errPayload = isBotGhostApi
           ? buildBotGhostSafeRouterErrorPayload({ error: errCode, mode, node: nodeKey })
@@ -1905,6 +1923,7 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
     if (isWikiMeRoute) gwHeaders.set('Cache-Control', 'no-store');
   }
   if (isBotGhostApi) {
+    gwHeaders.set('Cache-Control', 'no-store');
     return jsonResponse(
       buildBotGhostSafeRouterErrorPayload({
         error: 'BAD_GATEWAY',

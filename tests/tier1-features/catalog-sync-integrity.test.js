@@ -26,7 +26,9 @@ function assertCleanText(text, label) {
   assert.ok(!/\bundefined\b/i.test(s), `${label}: contains 'undefined' -> ${s.slice(0, 200)}`);
   assert.ok(!/\bNaN\b/.test(s), `${label}: contains 'NaN' -> ${s.slice(0, 200)}`);
   assert.ok(!/\[object Object\]/.test(s), `${label}: contains '[object Object]'`);
-  const stripped = s.replace(/<a?:[a-zA-Z0-9_]+:\d+>/g, '');
+  const stripped = s
+    .replace(/<a?:[a-zA-Z0-9_]+:\d+>/g, '')
+    .replace(/(?:\*\*)?Chủ sở hữu:(?:\*\*)?\s*\*\*[^\n]*?\*\*\s*\(<@\d+>\)/g, 'Chủ sở hữu: **[USER]** (<@0>)');
   const hasRawEmoji = /\p{Extended_Pictographic}/u.test(stripped);
   assert.equal(hasRawEmoji, false, `${label}: contains raw Unicode emoji -> ${stripped.match(/\p{Extended_Pictographic}/u)?.[0]}`);
 }

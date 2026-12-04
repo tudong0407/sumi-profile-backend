@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { buildWave3Sql } from '../../scripts/migrate_v2_2_wave3.mjs';
@@ -34,6 +35,7 @@ import {
   AQUARIUM_MAX_SLOTS,
   FISHING_GROUNDS,
   FISHING_RODS,
+  FISHING_ROD_BY_TIER,
   FISHING_BAITS,
   FISH_CATALOG,
   FISH_BY_ID,
@@ -58,6 +60,7 @@ import {
   castFishingLine,
   reelFishingLine,
   fightSeaBoss,
+  compileUserActivePetForSeaBoss,
   manageFishTraps,
   sellFishMarket,
   fishingShopAction,
@@ -1523,24 +1526,56 @@ test('13. All 5 Tiên Trù Dish Consumptions (/quanli, /pet, /explorer, /linhmac
   assert.equal(luckInfo.aquariumExpPct, 6);
   assert.equal(luckInfo.totalLuckPct, 6);
 
-  resetMemoryExpStore();
-  const chatGrantWithAq = await grantChatExp({ userId: uid, username: 'ThuyCungMaster', roleIds: [] }, { now, rng: () => 0.5 });
-  assert.equal(chatGrantWithAq.awarded, true);
-
+  // Run grantChatExp & getUserExpBoostSummary in isolated standalone subprocess (supabase === null)
+  // so Test 13 passes deterministically on live-.env nodes and NEVER writes dummy users to live public.users!
   const uidNoAq = '888888888888888884';
-  __setLuckTestStore({
-    [uid]: { username: 'ThuyCungMaster', linh_thach: 1000, aquarium_slots: sixSpecies },
-    [uidNoAq]: { username: 'NoAquarium', linh_thach: 1000, aquarium_slots: [] },
+  const expIsolationScript = `
+    import assert from 'node:assert/strict';
+    import { FISH_CATALOG } from './src/data/v22FishingCatalog.js';
+    import { __setLuckTestStore } from './src/services/luckAndFortuneService.js';
+    import { resetMemoryExpStore, grantChatExp, getUserExpBoostSummary } from './src/services/expService.js';
+    const uid = ${JSON.stringify(uid)};
+    const uidNoAq = ${JSON.stringify(uidNoAq)};
+    const now = new Date(${JSON.stringify(now.toISOString())});
+    const sixSpecies = FISH_CATALOG.slice(0, 6).map((f) => f.fish_id);
+    __setLuckTestStore({
+      [uid]: { username: 'ThuyCungMaster', linh_thach: 1000, aquarium_slots: sixSpecies },
+    });
+    resetMemoryExpStore();
+    const chatGrantWithAq = await grantChatExp({ userId: uid, username: 'ThuyCungMaster', roleIds: [] }, { now, rng: () => 0.5 });
+    assert.equal(chatGrantWithAq.awarded, true);
+
+    __setLuckTestStore({
+      [uid]: { username: 'ThuyCungMaster', linh_thach: 1000, aquarium_slots: sixSpecies },
+      [uidNoAq]: { username: 'NoAquarium', linh_thach: 1000, aquarium_slots: [] },
+    });
+    resetMemoryExpStore();
+    const gWith = await grantChatExp({ userId: uid, username: 'ThuyCungMaster', roleIds: [] }, { now, rng: () => 0.99 });
+    const gWithout = await grantChatExp({ userId: uidNoAq, username: 'NoAquarium', roleIds: [] }, { now, rng: () => 0.99 });
+    assert.equal(gWith.awarded, true);
+    assert.equal(gWithout.awarded, true);
+    assert.ok(gWith.multiplier > gWithout.multiplier, 'Expected +6% Aquarium EXP multiplier > 0-slot multiplier');
+    assert.ok(gWith.exp_gained > gWithout.exp_gained, 'Expected +6% Aquarium EXP > 0-slot EXP');
+    const buffSummary = await getUserExpBoostSummary(uid, { now });
+    assert.ok(JSON.stringify(buffSummary).includes('6%'));
+    process.exit(0);
+  `;
+  execFileSync(process.execPath, ['--input-type=module', '-e', expIsolationScript], {
+    cwd: ROOT,
+    env: {
+      ...process.env,
+      SUPABASE_URL: '',
+      SUPABASE_FALLBACK_URL: '',
+      SUPABASE_KEY: '',
+      SUPABASE_SERVICE_ROLE_KEY: '',
+      DB_URL_LEGACY: '',
+      DB_URL_LEGACY_FALLBACK: '',
+      DB_URL_TUF: '',
+      DB_URL_SUPA: '',
+    },
+    stdio: 'pipe',
+    timeout: 15000,
   });
-  resetMemoryExpStore();
-  const gWith = await grantChatExp({ userId: uid, username: 'ThuyCungMaster', roleIds: [] }, { now, rng: () => 0.99 });
-  const gWithout = await grantChatExp({ userId: uidNoAq, username: 'NoAquarium', roleIds: [] }, { now, rng: () => 0.99 });
-  assert.equal(gWith.awarded, true);
-  assert.equal(gWithout.awarded, true);
-  assert.ok(gWith.multiplier > gWithout.multiplier, `Expected +6% Aquarium EXP multiplier (${gWith.multiplier}) > 0-slot multiplier (${gWithout.multiplier})`);
-  assert.ok(gWith.exp_gained > gWithout.exp_gained, `Expected +6% Aquarium EXP (${gWith.exp_gained}) > 0-slot EXP (${gWithout.exp_gained})`);
-  const buffSummary = await getUserExpBoostSummary(uid, { now });
-  assert.ok(JSON.stringify(buffSummary).includes('6%'));
 });
 
 test('14. Cast 60s TTL + CAST_ALREADY_ACTIVE cue + 15% Feint + UTC+7 Midnight Rollover + Fuyumi Exclusion + Sea Boss equipped_to_pet Stats', async () => {
@@ -1636,10 +1671,26 @@ test('14. Cast 60s TTL + CAST_ALREADY_ACTIVE cue + 15% Feint + UTC+7 Midnight Ro
   const lbCheck = await getServerLeaderboard('fishing', 10, { supabase: mockDb });
   assert.equal(lbCheck.entries.some((e) => String(e.user_id) === FUYUMI_USER_ID), false, '/top fishing must exclude FUYUMI_USER_ID');
 
-  // 14f. Sea Boss Player Weapon/Gem/Soul equipped via real PG column `equipped_to_pet = activePet.pet_id` (without `is_equipped`)
+  // 14f. Sea Boss Player Weapon/Gem/Soul equipped via REAL production schema: `slot` + string `equipped_to_pet = activePet.pet_type` (NO `is_equipped`)
   const bossTestUid = '888888888888888886';
-  const makeBossGearDb = (withEquippedToPet) => createMockFishingSupabase({
-    users: [{ user_id: bossTestUid, username: 'TrangBiTest', level: 40, linh_thach: 1000 }],
+  const makeBossGearDb = ({
+    withEquippedItems = false,
+    withRoleAndMarriage = false,
+    discontent = 0,
+    vacationMode = false,
+    busyEquipIds = null,
+    rodTier = 1,
+    petOverride = {},
+  } = {}) => createMockFishingSupabase({
+    users: [{
+      user_id: bossTestUid,
+      username: 'TrangBiTest',
+      level: 40,
+      linh_thach: 1000,
+      marry_user_id: withRoleAndMarriage ? '888888888888888999' : null,
+      marry_ring_id: withRoleAndMarriage ? 'ring_mythic' : null,
+      marry_date: withRoleAndMarriage ? '2025-01-01T00:00:00.000Z' : null,
+    }],
     user_pets: [{
       pet_id: 8801,
       user_id: bossTestUid,
@@ -1649,23 +1700,40 @@ test('14. Cast 60s TTL + CAST_ALREADY_ACTIVE cue + 15% Feint + UTC+7 Midnight Ro
       rarity_key: 'common',
       is_active: true,
       status: 'ready',
+      discontent,
       level: 34,
       star: 4,
       base_atk: 1750,
       base_def: 1250,
       base_spd: 240,
       base_hp: 12000,
+      ...petOverride,
     }],
-    user_pet_items: withEquippedToPet
+    user_pet_items: withEquippedItems
       ? [
-          { id: 1, user_id: bossTestUid, item_id: 'weapon_mythic_6', slot: 'weapon', enchant_grade: 'S', is_evolved: true, equipped_to_pet: 8801 },
-          { id: 2, user_id: bossTestUid, item_id: 'gem_mythic_6', slot: 'gem', enchant_grade: 'S', equipped_to_pet: 8801 },
-          { id: 3, user_id: bossTestUid, item_id: 'soul_mythic_4', slot: 'soul', enchant_grade: 'S', equipped_to_pet: 8801 },
+          { id: 1, user_id: bossTestUid, item_id: 'weapon_mythic_1', slot: 'weapon', enchant_grade: 'S', is_evolved: true, equipped_to_pet: 'hoa_thach_nham_nham', quantity: 1 },
+          { id: 2, user_id: bossTestUid, item_id: 'gem_mythic_6', slot: 'gem', enchant_grade: 'S', equipped_to_pet: 'hoa_thach_nham_nham', quantity: 1 },
+          { id: 3, user_id: bossTestUid, item_id: 'soul_mythic_4', slot: 'soul', enchant_grade: 'S', equipped_to_pet: 'hoa_thach_nham_nham', quantity: 1 },
         ]
+      : [],
+    user_roles: withRoleAndMarriage
+      ? [{
+          id: 1,
+          user_id: bossTestUid,
+          role_id: '1573577811786993756', // « Bát Hoang Chiến Thần » (+15% petPowerPct)
+          is_equipped: true,
+          equipped_slot: 1,
+          is_permanent: true,
+          expires_at: '2020-01-01T00:00:00.000Z', // permanent role must remain valid even if stale expires_at
+        }]
+      : [],
+    user_quanli_profiles: vacationMode ? [{ user_id: bossTestUid, vacation_mode: true }] : [],
+    explorer_expeditions: busyEquipIds
+      ? [{ user_id: bossTestUid, status: 'active', pet_id: 9999, locked_equip_ids: busyEquipIds, locked_domain_ids: [] }]
       : [],
     user_fishing_profiles: [{
       user_id: bossTestUid,
-      rod_tier: 1,
+      rod_tier: rodTier,
       selected_ground_id: 'ground_2',
       selected_bait_id: 'bait_linh_thao',
       pending_boss_json: {
@@ -1676,11 +1744,170 @@ test('14. Cast 60s TTL + CAST_ALREADY_ACTIVE cue + 15% Feint + UTC+7 Midnight Ro
     }],
   });
 
-  const unequippedBossRes = await fightSeaBoss(bossTestUid, { supabase: makeBossGearDb(false), now: t0, seed: 101, preRender: false });
-  const equippedBossRes = await fightSeaBoss(bossTestUid, { supabase: makeBossGearDb(true), now: t0, seed: 101, preRender: false });
-  assert.equal(unequippedBossRes.won, false, 'Baseline Lv.25 common pet without gear loses to Sea Boss #1');
-  assert.equal(equippedBossRes.won, true, 'Same pet with S-grade Mythic Weapon/Gem/Soul via equipped_to_pet=pet_id MUST apply stats and defeat Sea Boss #1');
+  const unequippedBossRes = await fightSeaBoss(bossTestUid, { supabase: makeBossGearDb({ withEquippedItems: false }), now: t0, seed: 101, preRender: false });
+  const equippedBossRes = await fightSeaBoss(bossTestUid, { supabase: makeBossGearDb({ withEquippedItems: true }), now: t0, seed: 101, preRender: false });
+  assert.equal(unequippedBossRes.won, false, 'Baseline Lv.34 common pet without gear loses to Sea Boss #1');
+  assert.equal(equippedBossRes.won, true, 'Same pet with production user_pet_items rows (slot + string equipped_to_pet=pet_type, no is_equipped) MUST defeat Sea Boss #1');
   assert.match(equippedBossRes.battle_image_url, /\.webp$/i, 'Sea Boss battle report URL must use .webp');
+
+  // 14g. Role (is_permanent + petPowerBonusPct) & Marriage (total_power_bonus_pct) buffs boost Sea Boss combat
+  const roleMarryBaseline = await fightSeaBoss(
+    bossTestUid,
+    { supabase: makeBossGearDb({ petOverride: { level: 42, base_atk: 8500, base_def: 5525, base_spd: 800 } }), now: t0, seed: 202, preRender: false },
+  );
+  const roleMarryBuffed = await fightSeaBoss(
+    bossTestUid,
+    { supabase: makeBossGearDb({ withRoleAndMarriage: true, petOverride: { level: 42, base_atk: 8500, base_def: 5525, base_spd: 800 } }), now: t0, seed: 202, preRender: false },
+  );
+  assert.equal(roleMarryBaseline.won, false, 'Unbuffed borderline pet loses to Sea Boss #1');
+  assert.equal(roleMarryBuffed.won, true, 'Permanent Role (+15%) + Marriage Ring/Streak (+35%) buffs MUST flip borderline fight to win');
+
+  // 14h. /quanli Vacation Mode freezes 100% Discontent Strike in BOTH fightSeaBoss and reelFishingLine
+  const strikeBlocked = await fightSeaBoss(
+    bossTestUid,
+    { supabase: makeBossGearDb({ withEquippedItems: true, discontent: 100, vacationMode: false }), now: t0, seed: 101, preRender: false },
+  );
+  assert.equal(strikeBlocked.success, false);
+  assert.equal(strikeBlocked.error, 'PET_DISCONTENT_STRIKE');
+
+  const vacationAllowed = await fightSeaBoss(
+    bossTestUid,
+    { supabase: makeBossGearDb({ withEquippedItems: true, discontent: 100, vacationMode: true }), now: t0, seed: 101, preRender: false },
+  );
+  assert.equal(vacationAllowed.success, true, 'vacation_mode=true must freeze 100% discontent strike in fightSeaBoss');
+  assert.equal(vacationAllowed.won, true);
+
+  // Also test reelFishingLine pet rescue honors vacation_mode=true when pet discontent=100
+  const vacReelUid = '888888888888888889';
+  const vacReelDb = createMockFishingSupabase({
+    users: [{ user_id: vacReelUid, username: 'VacReel', level: 60, linh_thach: 1000 }],
+    user_pets: [{ pet_id: 8901, user_id: vacReelUid, pet_type: 'thuong_hai_long_nu', pet_name: 'Long Nữ', element: 'Thủy', is_active: true, status: 'ready', discontent: 100, level: 50, star: 5 }],
+    user_quanli_profiles: [{ user_id: vacReelUid, vacation_mode: true }],
+    user_fishing_profiles: [{
+      user_id: vacReelUid,
+      rod_tier: 1,
+      selected_ground_id: 'ground_1',
+      active_cast_json: {
+        cast_nonce: 'vac-nonce-1',
+        fish_id: FISH_CATALOG[0].fish_id,
+        true_tension: 'pull_hard',
+        shown_tension: 'pull_hard',
+        base_weight_kg: 1.5,
+        expires_at_ms: t0.getTime() + 60000,
+      },
+    }],
+  });
+  const vacReelRes = await reelFishingLine(
+    vacReelUid,
+    { action: 'slack_line', castNonce: 'vac-nonce-1' },
+    { supabase: vacReelDb, now: t0, rng: () => 0.05 }, // < slipChance (0.48) AND < rescueChance (0.20)
+  );
+  assert.equal(vacReelRes.success, true);
+  assert.equal(vacReelRes.pet_rescued, true, 'vacation_mode=true must freeze discontent strike so active water pet can rescue slipped fish');
+
+  // 14i. /explorer busy equipment must be stripped in fightSeaBoss (no double-use exploit!)
+  const busyEquipBossRes = await fightSeaBoss(
+    bossTestUid,
+    {
+      supabase: makeBossGearDb({
+        withEquippedItems: true,
+        busyEquipIds: ['weapon_mythic_1', 'gem_mythic_6', 'soul_mythic_4'],
+      }),
+      now: t0,
+      seed: 101,
+      preRender: false,
+    },
+  );
+  assert.equal(busyEquipBossRes.won, false, 'Equipment locked in active /explorer expedition must be stripped in fightSeaBoss');
+
+  // 14j. Rod Tier 6 powerScore & initialMaxHp (no double-mult), Fuyumi innate domains (+ busy strip),
+  // quantity=0 item/domain filtering, empty-string equipped_to_pet & null busyPetId guards
+  const rod1Compiled = await compileUserActivePetForSeaBoss(
+    makeBossGearDb({ rodTier: 1 }),
+    bossTestUid,
+    { user_id: bossTestUid, username: 'RodUser', level: 40 },
+    FISHING_ROD_BY_TIER[1],
+    t0,
+  );
+  const rod6Compiled = await compileUserActivePetForSeaBoss(
+    makeBossGearDb({ rodTier: 6 }),
+    bossTestUid,
+    { user_id: bossTestUid, username: 'RodUser', level: 40 },
+    FISHING_ROD_BY_TIER[6],
+    t0,
+  );
+  assert.equal(rod1Compiled.ok, true);
+  assert.equal(rod6Compiled.ok, true);
+  assert.ok(
+    rod6Compiled.unit.powerScore > rod1Compiled.unit.powerScore,
+    `Rod Tier 6 (+15%) powerScore (${rod6Compiled.unit.powerScore}) must exceed Rod Tier 1 (${rod1Compiled.unit.powerScore})`,
+  );
+  assert.equal(
+    rod6Compiled.unit.initialMaxHp,
+    rod6Compiled.unit.maxHp,
+    'Rod Tier 6 scaling must NOT double-multiply unit.initialMaxHp',
+  );
+
+  // Fuyumi innate Domain/Sense/Realm fallback with 0 user_domains rows, and busyDomainIds stripping
+  const fuyumiInnateDb = createMockFishingSupabase({
+    users: [{ user_id: FUYUMI_USER_ID, username: 'Fuyumi', level: 100, linh_thach: 1000 }],
+    user_pets: [{ pet_id: 7701, user_id: FUYUMI_USER_ID, pet_type: 'cuu_vi_hong_ho', pet_name: 'Cửu Vĩ', element: 'Hỗn Độn', is_active: true, status: 'ready', level: 100, star: 10, base_atk: 5000, base_def: 4000, base_spd: 1000 }],
+    user_domains: [],
+  });
+  const fuyumiCompiled = await compileUserActivePetForSeaBoss(
+    fuyumiInnateDb,
+    FUYUMI_USER_ID,
+    { user_id: FUYUMI_USER_ID, username: 'Fuyumi', level: 100 },
+    FISHING_ROD_BY_TIER[1],
+    t0,
+  );
+  assert.equal(fuyumiCompiled.ok, true);
+  assert.equal(fuyumiCompiled.unit.domainLoadout.domain?.domain_id, 'domain_fuyumi_cuu_vi_hong_mong');
+  assert.equal(fuyumiCompiled.unit.domainLoadout.sense?.sense_id, 'sense_fuyumi_thai_thuong_hong_ho');
+  assert.equal(fuyumiCompiled.unit.domainLoadout.realm?.realm_id, 'realm_fuyumi_van_co_tuyet_diet');
+
+  const fuyumiBusyDomDb = createMockFishingSupabase({
+    users: [{ user_id: FUYUMI_USER_ID, username: 'Fuyumi', level: 100, linh_thach: 1000 }],
+    user_pets: [{ pet_id: 7701, user_id: FUYUMI_USER_ID, pet_type: 'cuu_vi_hong_ho', pet_name: 'Cửu Vĩ', element: 'Hỗn Độn', is_active: true, status: 'ready', level: 100, star: 10, base_atk: 5000, base_def: 4000, base_spd: 1000 }],
+    user_domains: [],
+    explorer_expeditions: [{ user_id: FUYUMI_USER_ID, status: 'active', pet_id: 9999, locked_equip_ids: [], locked_domain_ids: ['domain_fuyumi_cuu_vi_hong_mong'] }],
+  });
+  const fuyumiBusyCompiled = await compileUserActivePetForSeaBoss(
+    fuyumiBusyDomDb,
+    FUYUMI_USER_ID,
+    { user_id: FUYUMI_USER_ID, username: 'Fuyumi', level: 100 },
+    FISHING_ROD_BY_TIER[1],
+    t0,
+  );
+  assert.equal(fuyumiBusyCompiled.ok, true);
+  assert.equal(fuyumiBusyCompiled.unit.domainLoadout.domain, null, 'Busy Fuyumi innate domain must be stripped in Sea Boss');
+
+  // quantity=0 equipped items & domains must be ignored; empty-string equipped_to_pet must not match pet_id=0; null busyPetId must not falsely block
+  const zeroQtyDb = createMockFishingSupabase({
+    users: [{ user_id: bossTestUid, username: 'ZeroQty', level: 40, linh_thach: 1000 }],
+    user_pets: [{ pet_id: 0, user_id: bossTestUid, pet_type: 'hoa_thach_nham_nham', pet_name: 'Nham', element: 'Thổ', is_active: true, status: 'ready', level: 34, star: 4, base_atk: 1750, base_def: 1250, base_spd: 240 }],
+    user_pet_items: [
+      { id: 1, user_id: bossTestUid, item_id: 'weapon_mythic_1', slot: 'weapon', enchant_grade: 'S', is_evolved: true, equipped_to_pet: 'hoa_thach_nham_nham', quantity: 0 },
+      { id: 2, user_id: bossTestUid, item_id: 'gem_mythic_6', slot: null, enchant_grade: 'S', equipped_to_pet: '', quantity: 1 },
+    ],
+    user_domains: [
+      { id: 1, user_id: bossTestUid, entity_kind: 'domain', entity_id: 'domain_mythic_1', is_equipped: true, quantity: 0 },
+    ],
+    explorer_expeditions: [
+      { user_id: bossTestUid, status: 'active', pet_id: null, locked_equip_ids: [], locked_domain_ids: [] },
+    ],
+  });
+  const zeroQtyCompiled = await compileUserActivePetForSeaBoss(
+    zeroQtyDb,
+    bossTestUid,
+    { user_id: bossTestUid, username: 'ZeroQty', level: 40 },
+    FISHING_ROD_BY_TIER[1],
+    t0,
+  );
+  assert.equal(zeroQtyCompiled.ok, true, 'null busyPetId must not falsely block active pet');
+  assert.equal(zeroQtyCompiled.unit.equipment.weapon, null, 'quantity=0 equipped weapon must be ignored');
+  assert.equal(zeroQtyCompiled.unit.equipment.gem, null, 'empty-string equipped_to_pet must not falsely match pet_id=0');
+  assert.equal(zeroQtyCompiled.unit.domainLoadout.domain, null, 'quantity=0 equipped domain must be ignored');
 });
 
 test('15. 3-Node Sync Trigger Migration (legacy / tuf / supa) & Local PG GRANT service_role Compatibility', () => {

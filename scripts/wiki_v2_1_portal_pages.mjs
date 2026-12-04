@@ -5,6 +5,7 @@ export function buildSharedHeader({ active = 'codex', base = '.' } = {}) {
     { key: 'glossary', label: 'Thuật Ngữ', href: `${base}/glossary/` },
     { key: 'commands', label: 'Danh Bạ Lệnh', href: `${base}/commands/` },
     { key: 'quanli', label: 'Phố /quanli', href: `${base}/quanli/` },
+    { key: 'cauca', label: 'Ngư Phổ /cauca', href: `${base}/cauca/` },
     { key: 'me', label: 'Tiên Phủ (/me)', href: `${base}/me/` },
   ];
   const linksHtml = navItems
@@ -145,7 +146,7 @@ export function buildCommandsHtml(cssHash, jsHash, dataHash) {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="sumi-wiki-v" content="${dataHash}">
   <title>Danh Bạ Lệnh Discord — SuMi Wiki Ver 2.2</title>
-  <meta name="description" content="Danh bạ 68 lệnh Discord chính thức của SuMi Ver 2.2 kèm cú pháp, tham số, nút tương tác, Modal và bảng dữ liệu chi tiết.">
+  <meta name="description" content="Danh bạ 70 lệnh Discord chính thức của SuMi Ver 2.2 kèm cú pháp, tham số, nút tương tác, Modal và bảng dữ liệu chi tiết.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">

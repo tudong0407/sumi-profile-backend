@@ -751,6 +751,7 @@ test('Final Review Important #3: routerCore cancels all non-returned fetch Respo
     await handleRouterRequest(
       new Request('https://api.thodong.com/api/admin/invalidate-cache', {
         method: 'POST',
+        headers: { Authorization: 'Bearer secret-body-cancel' },
         body: '{}',
       }),
       env,
@@ -1058,6 +1059,20 @@ test('Wave 1 Audit A-C2: POST /api/admin/invalidate-cache fails closed on partia
   const env = { ROUTER_ADMIN_SECRET: 'adm-secret', __EDGE_CACHE: mockEdgeCache };
 
   try {
+    // Completely unauthenticated headerless POST -> 401 BEFORE any upstream fan-out
+    let headerlessFetchCount = 0;
+    globalThis.fetch = async () => {
+      headerlessFetchCount += 1;
+      return new Response('{"ok":true}', { status: 200 });
+    };
+    const rHeaderless401 = await handleRouterRequest(new Request('https://api.thodong.com/api/admin/invalidate-cache', {
+      method: 'POST',
+      body: JSON.stringify({ purgeUrls: ['https://api.thodong.com/api/bet/card/99.webp'] }),
+    }), env);
+    assert.equal(rHeaderless401.status, 401);
+    assert.equal(headerlessFetchCount, 0);
+    assert.equal(deletedUrls.length, 0);
+
     // Partial offline: tuf returns 401, legacy/render return 530/502 -> MUST fail 401 and NOT purge
     globalThis.fetch = async (url) => {
       const u = String(url);
@@ -1067,6 +1082,7 @@ test('Wave 1 Audit A-C2: POST /api/admin/invalidate-cache fails closed on partia
     };
     const rPartial401 = await handleRouterRequest(new Request('https://api.thodong.com/api/admin/invalidate-cache', {
       method: 'POST',
+      headers: { 'x-api-key': 'bad-key' },
       body: JSON.stringify({ purgeUrls: ['https://api.thodong.com/api/bet/card/99.webp'] }),
     }), env);
     assert.equal(rPartial401.status, 401);
@@ -1079,6 +1095,7 @@ test('Wave 1 Audit A-C2: POST /api/admin/invalidate-cache fails closed on partia
     globalThis.fetch = async () => new Response('Down', { status: 530 });
     const rAllDown = await handleRouterRequest(new Request('https://api.thodong.com/api/admin/invalidate-cache', {
       method: 'POST',
+      headers: { Authorization: 'Bearer adm-secret' },
       body: JSON.stringify({ purgeUrls: ['https://api.thodong.com/api/bet/card/99.webp'] }),
     }), env);
     assert.equal(rAllDown.status, 502);

@@ -1274,6 +1274,30 @@ function getPoolByRarity(list, minRanks) {
   return filtered.length > 0 ? filtered : baseList;
 }
 
+const NON_FUYUMI_EVO_PET_TYPES = Object.freeze(
+  Object.keys(ALL_PET_EVOLUTIONS).filter((pt) => {
+    const meta = PET_BY_TYPE[pt];
+    return pt !== 'cuu_vi_hong_ho' && Boolean(meta) && !meta.is_exclusive_fuyumi;
+  }),
+);
+const NON_FUYUMI_HN_PET_TYPES = Object.freeze(
+  Object.keys(ALL_V20_HON_NGUYEN_BY_PET).filter((pt) => {
+    const meta = PET_BY_TYPE[pt];
+    return pt !== 'cuu_vi_hong_ho' && Boolean(meta) && !meta.is_exclusive_fuyumi;
+  }),
+);
+const NON_FUYUMI_EVO_PET_POOL = Object.freeze(
+  NON_FUYUMI_EVO_PET_TYPES.map((pt) => PET_BY_TYPE[pt]).filter(Boolean),
+);
+const NON_FUYUMI_HN_PET_POOL = Object.freeze(
+  NON_FUYUMI_HN_PET_TYPES.map((pt) => PET_BY_TYPE[pt]).filter(Boolean),
+);
+const EVOLVED_WEAPON_POOL = Object.freeze(
+  Object.keys(V20_WEAPON_EVOLUTIONS)
+    .map((id) => EQUIPMENT_BY_ID[id])
+    .filter((eq) => Boolean(eq) && !eq.is_exclusive_fuyumi),
+);
+
 /**
  * Tao doi hinh Ho Thap cho tang 1..300 (3v3 thuong hoac 3vBoss khi floor % 10 === 0).
  */
@@ -1302,28 +1326,40 @@ export async function buildTeamTowerGuardianUnits(floor) {
   let isWeaponEvolved = false;
 
   if (cleanFloor >= 200) {
-    petPool = getPoolByRarity(PET_CATALOG, ['mythic', 'supreme', 'unique_supreme']);
+    petPool = NON_FUYUMI_HN_PET_POOL.length > 0
+      ? NON_FUYUMI_HN_PET_POOL
+      : getPoolByRarity(PET_CATALOG, ['mythic', 'supreme', 'unique_supreme']);
     itemRarities = ['mythic', 'unique_supreme'];
     domRarities = ['mythic', 'unique_supreme'];
     isEvolved = true;
     isHonNguyen = true;
     isWeaponEvolved = true;
   } else if (cleanFloor >= 100) {
-    petPool = getPoolByRarity(PET_CATALOG, ['legendary', 'mythic', 'supreme']);
+    petPool = NON_FUYUMI_EVO_PET_POOL.length > 0
+      ? NON_FUYUMI_EVO_PET_POOL
+      : getPoolByRarity(PET_CATALOG, ['legendary', 'mythic', 'supreme']);
     itemRarities = ['legendary', 'mythic'];
     domRarities = ['legendary', 'mythic'];
     isEvolved = true;
     isWeaponEvolved = cleanFloor >= 150;
+  } else if (cleanFloor >= 80) {
+    petPool = NON_FUYUMI_EVO_PET_POOL.length > 0
+      ? NON_FUYUMI_EVO_PET_POOL
+      : getPoolByRarity(PET_CATALOG, ['rare', 'epic', 'legendary']);
+    itemRarities = ['epic', 'legendary'];
+    domRarities = ['epic', 'legendary'];
+    isEvolved = true;
   } else if (cleanFloor >= 41) {
     petPool = getPoolByRarity(PET_CATALOG, ['rare', 'epic', 'legendary']);
     itemRarities = ['epic', 'legendary'];
     domRarities = ['epic', 'legendary'];
-    isEvolved = cleanFloor >= 80;
   } else {
     petPool = getPoolByRarity(PET_CATALOG, ['common', 'rare', 'epic']);
   }
 
-  const weapons = getPoolByRarity(EQUIPMENT_CATALOG.filter((e) => (e.item_type || e.slot) === 'weapon'), itemRarities);
+  const weapons = (isWeaponEvolved && EVOLVED_WEAPON_POOL.length > 0)
+    ? EVOLVED_WEAPON_POOL
+    : getPoolByRarity(EQUIPMENT_CATALOG.filter((e) => (e.item_type || e.slot) === 'weapon'), itemRarities);
   const gems = getPoolByRarity(EQUIPMENT_CATALOG.filter((e) => (e.item_type || e.slot) === 'gem'), itemRarities);
   const souls = getPoolByRarity(EQUIPMENT_CATALOG.filter((e) => (e.item_type || e.slot) === 'soul'), itemRarities);
   const domPool = getPoolByRarity(DOMAIN_CATALOG, domRarities);
@@ -1407,6 +1443,7 @@ export async function buildTeamTowerGuardianUnits(floor) {
     unit.slotIndex = i;
     if (isBoss) {
       unit.isBoss = true;
+      unit.teamTowerBoss = true;
       unit.aoeSplashPct = bossAoeSplashPct;
       unit.bossAoeSplashPct = bossAoeSplashPct;
       const bossHpMult = 1.6 + (cleanFloor / 300) * 1.4;
@@ -1427,13 +1464,15 @@ export async function buildTeamTowerGuardianUnits(floor) {
   };
 }
 
-async function compileUserTeamUnits(cleanId, liveAssets, validation, now = new Date()) {
+export async function compileUserTeamUnits(cleanId, liveAssets, validation, now = new Date()) {
   const user = liveAssets.user;
   const userLevel = Math.max(1, Number(user.level || 1));
   const avatarUrl = user.avatar_url || null;
   const avatarFrame = user.avatar_frame || 'default';
   const displayName = pickCleanDisplayValue(user.username, user.discord_name, `Tu Sĩ ${cleanId.slice(-4)}`);
-  const marryBuffs = computeMarriageBuffs(user.marry_ring_id, user.marry_date);
+  const marryBuffs = user.marry_user_id
+    ? computeMarriageBuffs(user.marry_ring_id || 'ring_common', user.marry_date, now)
+    : null;
   const roleBuffs = computeRoleBuffTotalsFromList(
     resolveActiveEquippedRoleIds(liveAssets.roles, userLevel, now),
     userLevel,
@@ -1456,7 +1495,9 @@ async function compileUserTeamUnits(cleanId, liveAssets, validation, now = new D
       avatar_url: avatarUrl,
       avatar_frame: avatarFrame,
       level: userLevel,
-      married: marryBuffs,
+      married: marryBuffs
+        ? { ...marryBuffs, power_bonus_pct: Number(marryBuffs.total_power_bonus_pct || 0) }
+        : null,
       role_pet_power_bonus_pct: Number(roleBuffs?.petPowerBonusPct || 0),
       quanli_profile: liveAssets.quanliProfile || null,
       domain_loadout: i === 0 ? validation.domainLoadout : { domain: null, sense: null, realm: null },
@@ -1490,6 +1531,8 @@ async function compileUserTeamUnits(cleanId, liveAssets, validation, now = new D
     unit.ownerUserId = cleanId;
     unit.slotIndex = i;
 
+    const prevComputedPower = Math.max(1, unit.atk * 3 + unit.def * 2 + unit.spd * 2 + (Number(unit.level) || 1) * 50);
+
     if (synergies.atkPct > 0) {
       unit.atk = Math.round(unit.atk * (1 + synergies.atkPct / 100));
       unit.baseAtk = Math.round((unit.baseAtk || unit.atk) * (1 + synergies.atkPct / 100));
@@ -1504,9 +1547,19 @@ async function compileUserTeamUnits(cleanId, liveAssets, validation, now = new D
     }
     if (synergies.hpPct > 0) {
       const hpMult = 1 + synergies.hpPct / 100;
-      unit.maxHp = Math.round(unit.maxHp * hpMult);
-      unit.initialMaxHp = Math.round((unit.initialMaxHp || unit.maxHp) * hpMult);
-      unit.currentHp = unit.maxHp;
+      const nextMaxHp = Math.round(unit.maxHp * hpMult);
+      unit.initialMaxHp = unit.initialMaxHp !== undefined
+        ? Math.round(unit.initialMaxHp * hpMult)
+        : nextMaxHp;
+      unit.maxHp = nextMaxHp;
+      unit.currentHp = nextMaxHp;
+    }
+
+    if (synergies.atkPct > 0 || synergies.defPct > 0 || synergies.spdPct > 0 || synergies.hpPct > 0) {
+      const nextComputedPower = unit.atk * 3 + unit.def * 2 + unit.spd * 2 + (Number(unit.level) || 1) * 50;
+      const statRatio = nextComputedPower / prevComputedPower;
+      const scaledPrevPower = Math.round((Number(unit.powerScore) || prevComputedPower) * statRatio);
+      unit.powerScore = Math.max(100, nextComputedPower, scaledPrevPower);
     }
 
     unit.synergyBonuses = {
@@ -1645,6 +1698,20 @@ export async function challengeTeamTower(userId, opts = {}) {
       };
     }
 
+    if (rowState.floor >= TEAM_TOWER_MAX_FLOOR) {
+      return {
+        success: false,
+        status: 400,
+        error: 'TEAM_TOWER_MAXED',
+        title: `${em('v22_tri_beast_tower_crest', em('su_winner_trophy'))} ĐÃ CHINH PHỤC ĐỈNH THÁP`,
+        description: `Chúc mừng đạo hữu đã chinh phục trọn vẹn đỉnh cao **Tầng ${TEAM_TOWER_MAX_FLOOR}/${TEAM_TOWER_MAX_FLOOR}** của **Tam Thú Thần Tháp**!`,
+        message: `Chúc mừng đạo hữu đã chinh phục đỉnh cao Tầng ${TEAM_TOWER_MAX_FLOOR}/${TEAM_TOWER_MAX_FLOOR} của Tam Thú Thần Tháp!`,
+        current_floor: rowState.floor,
+        attempts_used: rowState.attemptsToday,
+        attempts_remaining: Math.max(0, TEAM_TOWER_DAILY_ATTEMPTS - rowState.attemptsToday),
+      };
+    }
+
     if (rowState.attemptsToday >= TEAM_TOWER_DAILY_ATTEMPTS) {
       return {
         success: false,
@@ -1672,9 +1739,8 @@ export async function challengeTeamTower(userId, opts = {}) {
       };
     }
 
-    const targetFloor = rowState.floor >= TEAM_TOWER_MAX_FLOOR
-      ? TEAM_TOWER_MAX_FLOOR
-      : rowState.floor + 1;
+    const targetFloor = rowState.floor + 1;
+    const isFirstClear = targetFloor > Number(rowState.floor || 0);
 
     const [teamA, guardian] = await Promise.all([
       compileUserTeamUnits(cleanId, liveAssets, validation, now),
@@ -1783,12 +1849,12 @@ export async function challengeTeamTower(userId, opts = {}) {
         return adjRes?.ok ? qty : 0;
       };
 
-      if (targetFloor % 5 === 0) {
+      if (isFirstClear && targetFloor % 5 === 0) {
         rewardSummary.reward_star_stones = await grantItem('pet_star_stone', 2);
         rewardSummary.reward_enchant_stones = await grantItem('enchant_stone', 2);
       }
 
-      if (targetFloor % 10 === 0) {
+      if (isFirstClear && targetFloor % 10 === 0) {
         rewardSummary.reward_pet_tickets = await grantItem('gacha_ticket_pet', 1);
         rewardSummary.reward_equip_tickets = await grantItem('gacha_ticket_equip', 1);
         if (targetFloor >= 100) {
@@ -1796,24 +1862,24 @@ export async function challengeTeamTower(userId, opts = {}) {
         }
       }
 
-      if (targetFloor >= 200 && targetFloor % 10 === 0 && rng() < 0.008) {
+      if (isFirstClear && targetFloor >= 200 && targetFloor % 10 === 0 && rng() < 0.008) {
         rewardSummary.reward_unique_forge_reset_card = await grantItem('unique_forge_reset_card', 1);
       }
 
-      if (MILESTONE_CHAO_SHARDS[targetFloor]) {
+      if (isFirstClear && MILESTONE_CHAO_SHARDS[targetFloor]) {
         const qty = MILESTONE_CHAO_SHARDS[targetFloor];
         rewardSummary.reward_chaos_shards = await grantItem('chaos_essence_shard', qty);
       }
-      if (MILESTONE_EVO_CRYSTALS[targetFloor]) {
+      if (isFirstClear && MILESTONE_EVO_CRYSTALS[targetFloor]) {
         const qty = MILESTONE_EVO_CRYSTALS[targetFloor];
         rewardSummary.reward_evo_crystals = await grantItem('evo_crystal', qty);
       }
-      if (MILESTONE_ABSOLUTE_STONES[targetFloor]) {
+      if (isFirstClear && MILESTONE_ABSOLUTE_STONES[targetFloor]) {
         const qty = MILESTONE_ABSOLUTE_STONES[targetFloor];
         rewardSummary.reward_absolute_stones = await grantItem('enchant_stone_absolute', qty);
       }
 
-      if (targetFloor === TEAM_TOWER_MAX_FLOOR) {
+      if (isFirstClear && targetFloor === TEAM_TOWER_MAX_FLOOR) {
         const { data: pityRow, error: pityReadErr } = await db
           .from('v20_pity_claims')
           .select('*')

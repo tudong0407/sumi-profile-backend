@@ -1523,17 +1523,26 @@ export async function reelFishingLine(userId, { action, castNonce } = {}, opts =
       if (rng() < slipChance) {
         slipped = true;
         // Kiểm tra Linh Thú Chính giải cứu: Bậc Thiện Cảm >= 5 HOẶC hệ/tộc Thủy • Rồng • Hồ -> 15-30% lao xuống vớt!
-        const { data: activePet } = await db
-          .from('user_pets')
-          .select('*')
-          .eq('user_id', cleanId)
-          .eq('is_active', true)
-          .order('pet_id', { ascending: true })
-          .limit(1)
-          .maybeSingle();
+        const [{ data: activePet }, quanliRes] = await Promise.all([
+          db
+            .from('user_pets')
+            .select('*')
+            .eq('user_id', cleanId)
+            .eq('is_active', true)
+            .order('pet_id', { ascending: true })
+            .limit(1)
+            .maybeSingle(),
+          Promise.resolve()
+            .then(() => {
+              const tbl = db.from('user_quanli_profiles');
+              return tbl ? tbl.select('vacation_mode').eq('user_id', cleanId).maybeSingle() : { data: null, error: null };
+            })
+            .catch(() => ({ data: null, error: null })),
+        ]);
 
+        const quanliProfile = quanliRes?.data || null;
         const userLv = Math.max(1, Math.floor(Number(user.level || 1)));
-        const petFrozen = activePet ? isActivePetFrozenFromDiscontent(activePet, null) : false;
+        const petFrozen = activePet ? isActivePetFrozenFromDiscontent(activePet, quanliProfile) : false;
         const petDiscontent = activePet
           ? resolveEffectiveDiscontent(activePet.discontent || 0, activePet, userLv).effectiveDiscontent
           : 0;
@@ -1666,8 +1675,8 @@ export async function reelFishingLine(userId, { action, castNonce } = {}, opts =
   });
 }
 
-async function compileUserActivePetForSeaBoss(db, cleanId, user, rodMeta, now) {
-  const [petsRes, itemsRes, domainsRes, rolesRes, busyExp] = await Promise.all([
+export async function compileUserActivePetForSeaBoss(db, cleanId, user, rodMeta, now) {
+  const [petsRes, itemsRes, domainsRes, rolesRes, quanliRes, busyExp] = await Promise.all([
     db.from('user_pets').select('*').eq('user_id', cleanId).order('is_active', { ascending: false }).order('pet_id', { ascending: true }),
     db.from('user_pet_items').select('*').eq('user_id', cleanId),
     Promise.resolve()
@@ -1682,7 +1691,30 @@ async function compileUserActivePetForSeaBoss(db, cleanId, user, rodMeta, now) {
         return tbl ? tbl.select('*').eq('user_id', cleanId) : { data: [], error: null };
       })
       .catch(() => ({ data: [], error: null })),
-    db === defaultSupabase ? getUserBusyExplorationAssets(cleanId).catch(() => null) : Promise.resolve(null),
+    Promise.resolve()
+      .then(() => {
+        const tbl = db.from('user_quanli_profiles');
+        return tbl ? tbl.select('vacation_mode').eq('user_id', cleanId).maybeSingle() : { data: null, error: null };
+      })
+      .catch(() => ({ data: null, error: null })),
+    db === defaultSupabase
+      ? getUserBusyExplorationAssets(cleanId).catch(() => null)
+      : Promise.resolve()
+          .then(async () => {
+            const tbl = db.from('explorer_expeditions');
+            if (!tbl) return null;
+            const expRes = await tbl.select('pet_id, pet_type, locked_equip_ids, locked_domain_ids').eq('user_id', cleanId).eq('status', 'active').maybeSingle();
+            const expRow = expRes?.data || null;
+            if (!expRow) return null;
+            return {
+              isExploring: true,
+              busyPetId: expRow.pet_id != null ? String(expRow.pet_id) : null,
+              busyPetType: expRow.pet_type ? String(expRow.pet_type) : null,
+              busyEquipIds: new Set((Array.isArray(expRow.locked_equip_ids) ? expRow.locked_equip_ids : []).map(String)),
+              busyDomainIds: new Set((Array.isArray(expRow.locked_domain_ids) ? expRow.locked_domain_ids : []).map(String)),
+            };
+          })
+          .catch(() => null),
   ]);
 
   if (petsRes?.error) throw new Error(`SeaBoss read user_pets failed: ${petsRes.error.message}`);
@@ -1691,37 +1723,61 @@ async function compileUserActivePetForSeaBoss(db, cleanId, user, rodMeta, now) {
   if (!activePet) {
     return { ok: false, error: 'NO_ACTIVE_PET', message: 'Bạn chưa có Linh Thú xuất trận! Hãy triệu hồi hoặc chọn Linh Thú tại `/linhthu` trước.' };
   }
-  if (activePet.status === 'exploring' || (busyExp?.isExploring && String(busyExp.busyPetId) === String(activePet.pet_id))) {
+  if (
+    activePet.status === 'exploring'
+    || (busyExp?.isExploring && busyExp.busyPetId != null && activePet.pet_id != null && String(busyExp.busyPetId) === String(activePet.pet_id))
+  ) {
     return { ok: false, error: 'PET_BUSY_EXPLORING', message: `Linh Thú chính **${activePet.pet_name}** đang bận đi Thám Hiểm (\`/explorer\`)! Hãy đổi tạm sang Linh Thú rảnh khác trong \`/linhthu\` để nghênh chiến Hải Vương.` };
   }
   if (activePet.status === 'injured') {
     return { ok: false, error: 'PET_INJURED', message: `Linh Thú chính **${activePet.pet_name}** đang bị Trọng Thương! Hãy chữa trị hoặc đổi Linh Thú khác trước khi đấu Hải Vương.` };
   }
 
+  const quanliProfile = quanliRes?.data || null;
   const userLv = Math.max(1, Math.floor(Number(user.level || 1)));
-  const frozen = isActivePetFrozenFromDiscontent(activePet, null);
+  const frozen = isActivePetFrozenFromDiscontent(activePet, quanliProfile);
   const resolvedD = resolveEffectiveDiscontent(activePet.discontent || 0, activePet, userLv);
   const penaltyPct = computeDiscontentPenaltyPct(activePet.discontent || 0, activePet, userLv, frozen);
   if (penaltyPct >= 100 && !frozen) {
     return { ok: false, error: 'PET_DISCONTENT_STRIKE', message: `Linh Thú chính **${activePet.pet_name}** đang Đình Công (100% Khó Chịu)! Hãy mở \`/quanli\` xoa dịu bé hoặc dùng Sashimi Linh Ngư rồi quay lại quyết đấu.` };
   }
 
-  const allItems = itemsRes?.data || [];
+  const allItems = (itemsRes?.data || []).filter((it) => it && Number(it.quantity ?? 1) > 0);
+  const matchesActivePet = (it) => {
+    if (it.equipped_to_pet == null) return false;
+    const eqStr = String(it.equipped_to_pet).trim();
+    if (!eqStr) return false;
+    if (eqStr === String(activePet.pet_type)) return true;
+    return activePet.pet_id != null && /^[0-9]+$/.test(eqStr) && Number(eqStr) === Number(activePet.pet_id);
+  };
   const equippedItems = allItems.filter(
-    (it) => (it.equipped_to_pet != null && Number(it.equipped_to_pet) === Number(activePet.pet_id)) || Boolean(it.is_equipped),
+    (it) => Boolean(it.slot) || Boolean(it.is_equipped) || matchesActivePet(it),
   );
-  const findSlotItem = (slotName) => equippedItems.find((it) => (it.slot || EQUIPMENT_BY_ID[it.item_id]?.item_type) === slotName) || null;
+  const findSlotItem = (slotName) => {
+    const slotMatches = equippedItems.filter(
+      (it) => String(it.slot || EQUIPMENT_BY_ID[it.item_id]?.item_type || '').toLowerCase().trim() === slotName,
+    );
+    if (slotMatches.length === 0) return null;
+    return slotMatches.find(matchesActivePet) || slotMatches[0];
+  };
 
-  const domRows = Array.isArray(domainsRes?.data) ? domainsRes.data : [];
+  const domRows = (Array.isArray(domainsRes?.data) ? domainsRes.data : []).filter(
+    (d) => d && Number(d.quantity ?? 1) > 0,
+  );
   const eqDom = domRows.find((d) => d.is_equipped && d.entity_kind === 'domain');
   const eqSense = domRows.find((d) => d.is_equipped && d.entity_kind === 'sense');
   const eqRealm = domRows.find((d) => d.is_equipped && d.entity_kind === 'realm');
+  const busyDomainIds = busyExp?.isExploring && busyExp?.busyDomainIds instanceof Set
+    ? busyExp.busyDomainIds
+    : new Set();
 
   const maxRoleSlots = getMaxRoleSlotsByLevel(userLv);
   const activeRoles = (Array.isArray(rolesRes?.data) ? rolesRes.data : []).filter(
-    (r) => r.is_equipped && Number(r.equipped_slot || 1) <= maxRoleSlots && (!r.expires_at || new Date(r.expires_at).getTime() > now.getTime()),
+    (r) => r.is_equipped
+      && (r.equipped_slot === null || r.equipped_slot === undefined || Number(r.equipped_slot) <= maxRoleSlots)
+      && (r.is_permanent || !r.expires_at || new Date(r.expires_at).getTime() > now.getTime()),
   );
-  const roleBuffs = computeRoleBuffTotalsFromList(activeRoles, userLv);
+  const roleBuffs = computeRoleBuffTotalsFromList(activeRoles.map((r) => r.role_id), userLv);
   const marryBuffs = user.marry_user_id ? computeMarriageBuffs(user.marry_ring_id || 'ring_common', user.marry_date, now) : null;
   const bondTier = computeBondTierState(activePet).tier;
   const bondBuffs = computeBondBuffsForTier(bondTier, activePet);
@@ -1732,9 +1788,10 @@ async function compileUserActivePetForSeaBoss(db, cleanId, user, rodMeta, now) {
     avatar_url: user.avatar_url || null,
     avatar_frame: user.avatar_frame || 'default',
     level: userLv,
-    married: marryBuffs ? { power_bonus_pct: marryBuffs.power_bonus_pct || 0 } : null,
-    role_pet_power_bonus_pct: Number(roleBuffs?.pet_power_pct || 0),
+    married: marryBuffs ? { ...marryBuffs, power_bonus_pct: Number(marryBuffs.total_power_bonus_pct || 0) } : null,
+    role_pet_power_bonus_pct: Number(roleBuffs?.petPowerBonusPct || 0),
     pet_bond_power_bonus_pct: Number(bondBuffs?.petPowerPct || 0),
+    quanli_profile: quanliProfile,
     pet: {
       ...activePet,
       equipment: {
@@ -1744,14 +1801,26 @@ async function compileUserActivePetForSeaBoss(db, cleanId, user, rodMeta, now) {
       },
     },
     domain_loadout: {
-      domain: eqDom ? DOMAIN_BY_ID[eqDom.entity_id] : null,
-      sense: eqSense ? DIVINE_SENSE_BY_ID[eqSense.entity_id] : null,
-      realm: eqRealm ? DIVINE_REALM_BY_ID[eqRealm.entity_id] : null,
+      domain: eqDom
+        ? (DOMAIN_BY_ID[eqDom.entity_id] || null)
+        : (cleanId === FUYUMI_USER_ID && !busyDomainIds.has('domain_fuyumi_cuu_vi_hong_mong')
+            ? (DOMAIN_BY_ID.domain_fuyumi_cuu_vi_hong_mong || null)
+            : null),
+      sense: eqSense
+        ? (DIVINE_SENSE_BY_ID[eqSense.entity_id] || null)
+        : (cleanId === FUYUMI_USER_ID && !busyDomainIds.has('sense_fuyumi_thai_thuong_hong_ho')
+            ? (DIVINE_SENSE_BY_ID.sense_fuyumi_thai_thuong_hong_ho || null)
+            : null),
+      realm: eqRealm
+        ? (DIVINE_REALM_BY_ID[eqRealm.entity_id] || null)
+        : (cleanId === FUYUMI_USER_ID && !busyDomainIds.has('realm_fuyumi_van_co_tuyet_diet')
+            ? (DIVINE_REALM_BY_ID.realm_fuyumi_van_co_tuyet_diet || null)
+            : null),
     },
   };
 
   const unit = await compileCombatant(profileObj, 'attacker', {
-    skipExplorerCheck: true,
+    preloadedBusyExp: busyExp,
     preloadedDiscontentState: {
       hasPet: true,
       rawDiscontent: resolvedD.effectiveDiscontent,
@@ -1768,9 +1837,14 @@ async function compileUserActivePetForSeaBoss(db, cleanId, user, rodMeta, now) {
     unit.baseDef = Math.round((unit.baseDef || unit.def) * mult);
     unit.spd = Math.round(unit.spd * mult);
     unit.baseSpd = Math.round((unit.baseSpd || unit.spd) * mult);
-    unit.maxHp = Math.round(unit.maxHp * mult);
-    unit.initialMaxHp = Math.round((unit.initialMaxHp || unit.maxHp) * mult);
-    unit.currentHp = unit.maxHp;
+    const nextMaxHp = Math.round(unit.maxHp * mult);
+    unit.initialMaxHp = unit.initialMaxHp !== undefined
+      ? Math.round(unit.initialMaxHp * mult)
+      : nextMaxHp;
+    unit.maxHp = nextMaxHp;
+    unit.currentHp = nextMaxHp;
+    const nextComputedPower = unit.atk * 3 + unit.def * 2 + unit.spd * 2 + (Number(unit.level) || 1) * 50;
+    unit.powerScore = Math.max(100, nextComputedPower, Math.round((Number(unit.powerScore) || nextComputedPower) * mult));
   }
 
   return { ok: true, unit, activePet };
@@ -1798,10 +1872,17 @@ async function compileSeaBossDefenderUnit(boss) {
       },
     },
   };
-  return compileCombatant(enrichedProfile, 'defender', {
+  const unit = await compileCombatant(enrichedProfile, 'defender', {
     ignoreDiscontent: true,
     skipExplorerCheck: true,
   });
+  const bossCatalogHp = Math.floor(Number(boss?.stats?.hp || 0));
+  if (bossCatalogHp > unit.maxHp) {
+    unit.maxHp = bossCatalogHp;
+    unit.initialMaxHp = bossCatalogHp;
+    unit.currentHp = bossCatalogHp;
+  }
+  return unit;
 }
 
 /**
@@ -3056,7 +3137,10 @@ export async function giftFishToPet(userId, { fishId } = {}, opts = {}) {
         message: desc,
       };
     }
-    if (activePet.status === 'exploring' || (busyExp?.isExploring && String(busyExp.busyPetId) === String(activePet.pet_id))) {
+    if (
+    activePet.status === 'exploring'
+    || (busyExp?.isExploring && busyExp.busyPetId != null && activePet.pet_id != null && String(busyExp.busyPetId) === String(activePet.pet_id))
+  ) {
       const desc = `• **${activePet.pet_name}** đang đi Thám Hiểm (\`/explorer\`), hãy đợi bé trở về rồi đút cá nhé!`;
       return {
         success: false,

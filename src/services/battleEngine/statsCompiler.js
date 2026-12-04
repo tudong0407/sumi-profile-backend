@@ -365,6 +365,7 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
 
   return {
     id,
+    ownerUserId: profile?.ownerUserId || profile?.user_id || profile?.userId || null,
     name,
     avatarUrl,
     userLevel,

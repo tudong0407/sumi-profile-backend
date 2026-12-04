@@ -213,7 +213,7 @@ export async function runMigration(argv = process.argv.slice(2)) {
     };
   }
 
-  const candidates = resolveTargetPgCandidates(opts.target, { pgUrl: opts.pgUrl });
+  const candidates = resolveTargetPgCandidates(opts.target, { pgUrl: opts.pgUrl, apply: opts.apply, argv });
   const client = await connectPgWithFallback(candidates);
   try {
     await client.query('BEGIN');

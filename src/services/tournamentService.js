@@ -2221,6 +2221,7 @@ export async function advanceTournamentStage(userId, opts = {}) {
         leftTitle: `Đội Thí Luyện (${partySize} Người)`,
         rightTitle: isBoss ? `TRÙM CHƯƠNG ${chapter.roman} (Ải ${targetStage})` : `Thủ Vệ Ải ${targetStage}`,
         bannerFile: TOURNAMENT_BANNER_FILE,
+        saveBattleLog: isBoss,
         rng,
       });
 

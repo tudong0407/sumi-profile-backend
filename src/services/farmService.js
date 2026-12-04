@@ -1379,19 +1379,23 @@ export async function runFarmAutoProtectAndAutomation(options = {}) {
           const ltRes = await adjustUserLinhThachAtomic(uRow.user_id, -replantCost, { client: db });
           if (ltRes.ok) {
             const updResults = await Promise.all(replantIds.map(async (r) => {
-              const res = await db.from('user_farm_plots').update({
-                seed_id: r.seed_id,
-                status: 'growing',
-                planted_at: nowIso,
-                last_cared_at: nowIso,
-                care_count: 0,
-                dm_care_notified: false,
-                dm_wilt_stage: 0,
-                protected_this_cycle: false,
-                pet_auto_rolled_cycle: null,
-                updated_at: nowIso,
-              }).eq('id', r.id);
-              return { item: r, error: res?.error || null };
+              try {
+                const res = await db.from('user_farm_plots').update({
+                  seed_id: r.seed_id,
+                  status: 'growing',
+                  planted_at: nowIso,
+                  last_cared_at: nowIso,
+                  care_count: 0,
+                  dm_care_notified: false,
+                  dm_wilt_stage: 0,
+                  protected_this_cycle: false,
+                  pet_auto_rolled_cycle: null,
+                  updated_at: nowIso,
+                }).eq('id', r.id);
+                return { item: r, error: res?.error || null };
+              } catch (err) {
+                return { item: r, error: err || new Error('REPLANT_UPDATE_EXCEPTION') };
+              }
             }));
             const failedUpdates = updResults.filter((x) => x.error);
             if (failedUpdates.length > 0) {

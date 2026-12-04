@@ -2436,7 +2436,9 @@ export async function autoRollGacha(userId, options = {}) {
           base_lt_spent: 0,
           surcharge_lt: 0,
           total_lt_spent: 0,
-          message: `Bạn đã sở hữu toàn bộ vật phẩm **Độc Nhất** trong kho \`${pool}\` nên Auto-Roll đã dừng ngay (0 LT).`,
+          message: pool === 'role'
+            ? `Bể gacha \`${pool}\` không có mục tiêu **Độc Nhất**, nên Auto-Roll đã dừng ngay (0 LT).`
+            : `Toàn bộ vật phẩm **Độc Nhất** trong bể gacha \`${pool}\` trên toàn máy chủ đã được sở hữu hết (cạn suất toàn cục), nên Auto-Roll đã dừng ngay (0 LT).`,
         };
       }
     }

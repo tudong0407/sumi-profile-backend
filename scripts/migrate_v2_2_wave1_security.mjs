@@ -8,6 +8,7 @@
  *  - Creates public.rpc_adjust_user_lt(TEXT, BIGINT)
  *  - Creates public.rpc_adjust_inventory_qty(TEXT, TEXT, TEXT, INTEGER, INTEGER)
  *  - Updates public.rpc_quanli_deposit_pet_wallet(TEXT, BIGINT, BIGINT, TEXT) with grace_free_lt tracking
+ *  - Updates public.rpc_quanli_settle_pet_shopping(...) with grace_free_lt clamp <= v_new_wallet_lt
  *
  * Usage:
  *   node scripts/migrate_v2_2_wave1_security.mjs --target legacy --dry-run
@@ -321,6 +322,234 @@ BEGIN
   );
 END;
 $$;`,
+
+    `CREATE OR REPLACE FUNCTION public.rpc_quanli_settle_pet_shopping(
+  p_user_id TEXT,
+  p_pet_id BIGINT,
+  p_spend_locked BIGINT,
+  p_spend_wallet BIGINT,
+  p_cashback_lt BIGINT,
+  p_bond_delta INT,
+  p_bond_date TEXT,
+  p_new_discontent SMALLINT,
+  p_settled_at TIMESTAMPTZ,
+  p_summary_json JSONB,
+  p_souvenir_json JSONB,
+  p_pool_hour BIGINT,
+  p_pool_shop_type TEXT,
+  p_pool_vip_entry JSONB
+) RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_user_lt BIGINT;
+  v_profile RECORD;
+  v_pet RECORD;
+  v_pool RECORD;
+  v_spend_locked BIGINT := COALESCE(p_spend_locked, 0);
+  v_spend_wallet BIGINT := COALESCE(p_spend_wallet, 0);
+  v_cashback BIGINT := COALESCE(p_cashback_lt, 0);
+  v_bond_delta INT := COALESCE(p_bond_delta, 0);
+  v_settled_at TIMESTAMPTZ := date_trunc('milliseconds', COALESCE(p_settled_at, NOW()));
+  v_new_discontent SMALLINT;
+  v_new_user_lt BIGINT;
+  v_new_locked_lt BIGINT;
+  v_new_wallet_lt BIGINT;
+  v_new_affection INT;
+  v_new_daily_bond_date TEXT;
+  v_new_daily_bond_pts SMALLINT;
+  v_next_souvenirs JSONB;
+  v_active_shop_count INT := 1;
+  v_next_vips JSONB;
+  v_has_pool BOOLEAN;
+BEGIN
+  IF p_user_id IS NULL OR btrim(p_user_id) = '' OR p_pet_id IS NULL THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'INVALID_INPUT');
+  END IF;
+
+  IF v_spend_locked < 0 OR v_spend_wallet < 0 OR v_cashback < 0 OR v_bond_delta < 0 THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'NEGATIVE_AMOUNT');
+  END IF;
+
+  -- Lock order 1: users
+  SELECT linh_thach INTO v_user_lt
+  FROM public.users
+  WHERE user_id = p_user_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'USER_NOT_FOUND');
+  END IF;
+
+  -- Lock order 2: user_quanli_profiles
+  INSERT INTO public.user_quanli_profiles (user_id)
+  VALUES (p_user_id)
+  ON CONFLICT (user_id) DO NOTHING;
+
+  SELECT locked_pet_wallet_lt
+  INTO v_profile
+  FROM public.user_quanli_profiles
+  WHERE user_id = p_user_id
+  FOR UPDATE;
+
+  -- Lock order 3: user_pets ORDER BY pet_id ASC
+  SELECT *
+  INTO v_pet
+  FROM public.user_pets
+  WHERE pet_id = p_pet_id AND user_id = p_user_id
+  ORDER BY pet_id ASC
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'PET_NOT_FOUND');
+  END IF;
+
+  IF p_settled_at IS NOT NULL
+     AND v_pet.last_shopping_settled_at IS NOT NULL
+     AND date_trunc('milliseconds', v_pet.last_shopping_settled_at) >= date_trunc('milliseconds', p_settled_at) THEN
+    RETURN jsonb_build_object(
+      'ok', false,
+      'error', 'ALREADY_SETTLED',
+      'last_shopping_settled_at', v_pet.last_shopping_settled_at
+    );
+  END IF;
+
+  IF COALESCE(v_profile.locked_pet_wallet_lt, 0) < v_spend_locked THEN
+    RETURN jsonb_build_object(
+      'ok', false,
+      'error', 'INSUFFICIENT_LOCKED_WALLET',
+      'locked_pet_wallet_lt', COALESCE(v_profile.locked_pet_wallet_lt, 0)
+    );
+  END IF;
+
+  IF COALESCE(v_pet.wallet_lt, 0) < v_spend_wallet THEN
+    RETURN jsonb_build_object(
+      'ok', false,
+      'error', 'INSUFFICIENT_PET_WALLET',
+      'wallet_lt', COALESCE(v_pet.wallet_lt, 0)
+    );
+  END IF;
+
+  v_has_pool := (
+    p_pool_hour IS NOT NULL
+    AND p_pool_shop_type IS NOT NULL
+    AND btrim(p_pool_shop_type) <> ''
+  );
+
+  IF v_has_pool THEN
+    -- MVCC snapshot count on user_shops before locking shop_market_hourly_pool (strict lock order)
+    SELECT GREATEST(1, COUNT(*)::INT)
+    INTO v_active_shop_count
+    FROM public.user_shops
+    WHERE shop_type = p_pool_shop_type;
+
+    -- Lock order 5: shop_market_hourly_pool
+    INSERT INTO public.shop_market_hourly_pool (hour_epoch, shop_type, active_shop_count)
+    VALUES (p_pool_hour, p_pool_shop_type, v_active_shop_count)
+    ON CONFLICT (hour_epoch, shop_type) DO NOTHING;
+
+    SELECT *
+    INTO v_pool
+    FROM public.shop_market_hourly_pool
+    WHERE hour_epoch = p_pool_hour AND shop_type = p_pool_shop_type
+    FOR UPDATE;
+  END IF;
+
+  v_new_discontent := LEAST(100, GREATEST(0, COALESCE(p_new_discontent, v_pet.discontent, 0)))::SMALLINT;
+  v_new_user_lt := COALESCE(v_user_lt, 0) + v_cashback;
+  v_new_locked_lt := COALESCE(v_profile.locked_pet_wallet_lt, 0) - v_spend_locked;
+  v_new_wallet_lt := COALESCE(v_pet.wallet_lt, 0) - v_spend_wallet;
+  v_new_affection := LEAST(12000, COALESCE(v_pet.affection_points, 0) + v_bond_delta);
+
+  IF p_bond_date IS NOT NULL AND btrim(p_bond_date) <> '' THEN
+    v_new_daily_bond_date := p_bond_date;
+    IF v_pet.daily_shop_bond_date IS DISTINCT FROM p_bond_date THEN
+      v_new_daily_bond_pts := LEAST(32767, v_bond_delta)::SMALLINT;
+    ELSE
+      v_new_daily_bond_pts := LEAST(32767, COALESCE(v_pet.daily_shop_bond_pts, 0) + v_bond_delta)::SMALLINT;
+    END IF;
+  ELSE
+    v_new_daily_bond_date := v_pet.daily_shop_bond_date;
+    v_new_daily_bond_pts := LEAST(32767, COALESCE(v_pet.daily_shop_bond_pts, 0) + v_bond_delta)::SMALLINT;
+  END IF;
+
+  IF p_souvenir_json IS NULL THEN
+    v_next_souvenirs := COALESCE(v_pet.active_souvenir_buffs, '[]'::jsonb);
+  ELSIF jsonb_typeof(p_souvenir_json) = 'array' THEN
+    v_next_souvenirs := p_souvenir_json;
+  ELSIF jsonb_typeof(p_souvenir_json) = 'object' AND p_souvenir_json <> '{}'::jsonb THEN
+    v_next_souvenirs := COALESCE(v_pet.active_souvenir_buffs, '[]'::jsonb) || jsonb_build_array(p_souvenir_json);
+  ELSE
+    v_next_souvenirs := COALESCE(v_pet.active_souvenir_buffs, '[]'::jsonb);
+  END IF;
+
+  UPDATE public.users
+  SET linh_thach = v_new_user_lt,
+      updated_at = NOW()
+  WHERE user_id = p_user_id;
+
+  UPDATE public.user_quanli_profiles
+  SET locked_pet_wallet_lt = v_new_locked_lt,
+      updated_at = NOW()
+  WHERE user_id = p_user_id;
+
+  UPDATE public.user_pets
+  SET wallet_lt = v_new_wallet_lt,
+      grace_free_lt = LEAST(GREATEST(COALESCE(grace_free_lt, 0), 0), GREATEST(0, v_new_wallet_lt)),
+      discontent = v_new_discontent,
+      total_spent_lt = COALESCE(total_spent_lt, 0) + v_spend_locked + v_spend_wallet,
+      last_shopping_settled_at = v_settled_at,
+      last_shop_summary = COALESCE(p_summary_json, last_shop_summary),
+      daily_shop_bond_date = v_new_daily_bond_date,
+      daily_shop_bond_pts = v_new_daily_bond_pts,
+      affection_points = v_new_affection,
+      active_souvenir_buffs = v_next_souvenirs
+  WHERE pet_id = p_pet_id;
+
+  IF v_has_pool THEN
+    IF p_pool_vip_entry IS NOT NULL
+       AND jsonb_typeof(p_pool_vip_entry) = 'object'
+       AND p_pool_vip_entry <> '{}'::jsonb THEN
+      SELECT COALESCE(jsonb_agg(elem), '[]'::jsonb)
+      INTO v_next_vips
+      FROM (
+        SELECT elem
+        FROM jsonb_array_elements(
+          jsonb_build_array(p_pool_vip_entry) || COALESCE(v_pool.top_vip_visitors, '[]'::jsonb)
+        ) WITH ORDINALITY AS t(elem, ord)
+        ORDER BY ord ASC
+        LIMIT 12
+      ) sub;
+    ELSE
+      v_next_vips := COALESCE(v_pool.top_vip_visitors, '[]'::jsonb);
+    END IF;
+
+    UPDATE public.shop_market_hourly_pool
+    SET real_pet_visits = COALESCE(real_pet_visits, 0) + 1,
+        real_pet_spend_lt = COALESCE(real_pet_spend_lt, 0) + v_spend_locked + v_spend_wallet,
+        active_shop_count = GREATEST(1, v_active_shop_count),
+        top_vip_visitors = v_next_vips,
+        updated_at = NOW()
+    WHERE hour_epoch = p_pool_hour AND shop_type = p_pool_shop_type;
+  END IF;
+
+  RETURN jsonb_build_object(
+    'ok', true,
+    'pet_id', p_pet_id,
+    'user_linh_thach', v_new_user_lt,
+    'locked_pet_wallet_lt', v_new_locked_lt,
+    'pet_wallet_lt', v_new_wallet_lt,
+    'discontent', v_new_discontent,
+    'affection_points', v_new_affection,
+    'daily_shop_bond_date', v_new_daily_bond_date,
+    'daily_shop_bond_pts', v_new_daily_bond_pts,
+    'last_shopping_settled_at', v_settled_at,
+    'active_souvenir_buffs', v_next_souvenirs
+  );
+END;
+$$;`,
   ].join('\n\n');
 }
 
@@ -370,7 +599,7 @@ export async function runMigration(argv = process.argv.slice(2)) {
     };
   }
 
-  const candidates = resolveTargetPgCandidates(opts.target, { pgUrl: opts.pgUrl });
+  const candidates = resolveTargetPgCandidates(opts.target, { pgUrl: opts.pgUrl, apply: opts.apply, argv });
   const client = await connectPgWithFallback(candidates);
   try {
     await client.query('BEGIN');
