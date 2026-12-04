@@ -25,7 +25,7 @@ export const CANVAS_RENDER_DEFAULTS = Object.freeze({
     height: 750,
     lockAspect: true,
     fitMode: 'contain',
-    webpQuality: 85,
+    webpQuality: 82,
     label: '/profile Hồ Sơ Tu Tiên',
   },
   rank: {

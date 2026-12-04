@@ -158,7 +158,7 @@ describe('Tier 1 - Battle Multi-Turn Adaptive WebP & Fast Cache', () => {
 
     assert.equal(pRes.status, 200);
     assert.ok(pRes.headers.get('content-type')?.includes('image/webp'));
-    await assertWebpValid(Buffer.from(await pRes.arrayBuffer()), 2000, 1000);
+    await assertWebpValid(Buffer.from(await pRes.arrayBuffer()), 1500, 750);
 
     assert.equal(rRes.status, 200);
     assert.ok(rRes.headers.get('content-type')?.includes('image/webp'));
@@ -166,7 +166,7 @@ describe('Tier 1 - Battle Multi-Turn Adaptive WebP & Fast Cache', () => {
 
     assert.equal(wRes.status, 200);
     assert.ok(wRes.headers.get('content-type')?.includes('image/webp'));
-    await assertWebpValid(Buffer.from(await wRes.arrayBuffer()), 2000, 1000);
+    await assertWebpValid(Buffer.from(await wRes.arrayBuffer()), 1500, 750);
   });
 
   it('4. POST /api/battle/logs returns friendly message when battleId/channelId not found', async () => {

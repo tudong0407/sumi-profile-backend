@@ -72,6 +72,7 @@ import {
   placeBetWager,
   buyBetShopItem,
   getBetHistoryAndLeaderboard,
+  startBetEpochPrewarmer,
 } from './services/betService.js';
 import {
   getDungeonHub,
@@ -4455,6 +4456,7 @@ if (isMain) {
       startAutoSyncPoller({ repoRoot: PROJECT_ROOT });
       if (!process.env.VERCEL && process.env.DISABLE_BG_SYNC !== '1' && process.env.NODE_ENV !== 'test') {
         startDbControlStatePoller();
+        startBetEpochPrewarmer();
         if (String(process.env.DISABLE_BACKEND_SYNC_LOOPS || '').trim() !== '1') {
           startDbSyncLoops();
         }

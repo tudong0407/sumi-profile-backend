@@ -22,7 +22,13 @@ import {
   DIVINE_REALM_CATALOG,
   ALL_V20_HON_NGUYEN_BY_PET,
 } from '../data/catalog.js';
-import { simulateBattle, buildPreBattleSnapshotResult } from './battleEngine/battleService.js';
+import { compileCombatant } from './battleEngine/statsCompiler.js';
+import {
+  simulateBattle,
+  simulateBattleFast,
+  createRng,
+  buildPreBattleSnapshotResult,
+} from './battleEngine/battleService.js';
 import { getElementalAdvantage } from './battleEngine/elementalMatrix.js';
 import { renderBattleCard } from '../canvas/battleRenderer.js';
 import { em, uiEm, petEmoji } from '../config/emojiHelper.js';
@@ -443,6 +449,10 @@ function buildMatchCandidates(epoch, attemptOffset = 0) {
   return { botA, cands, rng };
 }
 
+function cloneCombatantForFastSim(combatant) {
+  return structuredClone(combatant);
+}
+
 export async function getBalancedBetMatchup(epoch) {
   const ep = Number(epoch);
   if (_betBalancedCache.has(ep)) return _betBalancedCache.get(ep);
@@ -477,6 +487,10 @@ export async function getBalancedBetMatchup(epoch) {
   // Thử tối đa 3 cặp botA khác nhau nếu botA đầu quá lệch (vd: dính outlier 93% WR)
   for (let attempt = 0; attempt < 3 && !foundTight; attempt += 1) {
     const { botA, cands } = buildMatchCandidates(ep, attempt);
+    const compiledA = await compileCombatant(botA.profile, 'attacker', {
+      ignoreDiscontent: true,
+      skipExplorerCheck: true,
+    });
     if (!bestBotA) {
       bestBotA = botA;
       bestBotB = cands[0].botB;
@@ -484,21 +498,25 @@ export async function getBalancedBetMatchup(epoch) {
 
     for (let idx = 0; idx < cands.length; idx += 1) {
       const candB = cands[idx].botB;
+      const compiledB = await compileCombatant(candB.profile, 'defender', {
+        ignoreDiscontent: true,
+        skipExplorerCheck: true,
+      });
       let aWins = 0;
       let timeouts = 0;
       const stage1 = 5;
       for (let s = 1; s <= stage1; s += 1) {
-        const sim = await simulateBattle(botA.profile, candB.profile, {
-          seed: (ep * 131071 + attempt * 50021 + idx * 997 + s * 31337) >>> 0,
-          mode: 'bet_arena',
-          useStrongRng: true,
-          applyRewards: false,
-          enforceCooldown: false,
-          skipExplorerPetCheck: true,
-          preRender: false,
-          saveBattleLog: false,
-        });
-        if (sim?.winner?.id === botA.profile.user_id) aWins += 1;
+        const seed = (ep * 131071 + attempt * 50021 + idx * 997 + s * 31337) >>> 0;
+        const sim = simulateBattleFast(
+          cloneCombatantForFastSim(compiledA),
+          cloneCombatantForFastSim(compiledB),
+          {
+            maxTurns: 30,
+            mode: 'bet_arena',
+            rng: createRng(seed, true),
+          },
+        );
+        if (sim?.attackerWon) aWins += 1;
         if ((sim?.turnCount || 0) >= 30) timeouts += 1;
       }
       if (aWins === 0 || aWins === stage1) {
@@ -513,17 +531,17 @@ export async function getBalancedBetMatchup(epoch) {
 
       const totalSeeds = 16;
       for (let s = stage1 + 1; s <= totalSeeds; s += 1) {
-        const sim = await simulateBattle(botA.profile, candB.profile, {
-          seed: (ep * 131071 + attempt * 50021 + idx * 997 + s * 31337) >>> 0,
-          mode: 'bet_arena',
-          useStrongRng: true,
-          applyRewards: false,
-          enforceCooldown: false,
-          skipExplorerPetCheck: true,
-          preRender: false,
-          saveBattleLog: false,
-        });
-        if (sim?.winner?.id === botA.profile.user_id) aWins += 1;
+        const seed = (ep * 131071 + attempt * 50021 + idx * 997 + s * 31337) >>> 0;
+        const sim = simulateBattleFast(
+          cloneCombatantForFastSim(compiledA),
+          cloneCombatantForFastSim(compiledB),
+          {
+            maxTurns: 30,
+            mode: 'bet_arena',
+            rng: createRng(seed, true),
+          },
+        );
+        if (sim?.attackerWon) aWins += 1;
         if ((sim?.turnCount || 0) >= 30) timeouts += 1;
       }
 
@@ -1012,7 +1030,7 @@ export async function getBetHub(userId, actionNote = '', preloaded = null) {
     `• ${uiEm('ui_sparkle')} [Soi Full HAX & Trang Bị Phiên #${epoch} (Web)](${inspectUrl})\n` +
     `• ${uiEm('ui_sparkle')} [Xem Kết Quả Phiên Trước #${prevEpoch} (Web)](${prevLogUrl})`;
 
-  const imageUrl = `${PUBLIC_BASE_URL}/api/bet/card/${epoch}.webp?p=${phase}&t=${Math.floor(nowMs() / 10000)}`;
+  const imageUrl = `${PUBLIC_BASE_URL}/api/bet/card/${epoch}.webp?p=${phase}`;
   const thumbnailUrl = `${V19_CDN_BASE}/banner_bet_arena.webp`;
 
   if (!_memStore) {
@@ -1431,4 +1449,69 @@ export async function getBetHistoryAndLeaderboard(userId) {
     top_text: `## ${em('bet_chip', em('su_coin'))} Lịch Sử & BXH Cá Cược Tuần\n${desc}`,
     thumbnail_url: `${V19_CDN_BASE}/banner_bet_arena.webp`,
   };
+}
+
+let _prewarmerTimer = null;
+let _prewarmerActive = false;
+let _lastPrewarmedEpoch = -1;
+
+function scheduleNextBetPrewarm() {
+  if (!_prewarmerActive) return;
+  if (_prewarmerTimer) {
+    clearTimeout(_prewarmerTimer);
+    _prewarmerTimer = null;
+  }
+  const { epoch, startMs, endMs } = getBetEpochInfo();
+  const epochMs = Math.max(1000, endMs - startMs);
+  const targetEpoch = _lastPrewarmedEpoch >= epoch + 1 ? epoch + 2 : epoch + 1;
+  const targetOpenMs = targetEpoch === epoch + 1 ? endMs : endMs + epochMs;
+  const leadMs = Math.min(15000, Math.floor(epochMs * 0.8));
+  const delayMs = Math.max(50, (targetOpenMs - leadMs) - nowMs());
+
+  _prewarmerTimer = setTimeout(async () => {
+    _prewarmerTimer = null;
+    if (!_prewarmerActive) return;
+    try {
+      const { epoch: curEpoch } = getBetEpochInfo();
+      const nextEpoch = curEpoch + 1;
+      if (nextEpoch > _lastPrewarmedEpoch) {
+        _lastPrewarmedEpoch = nextEpoch;
+        await getBalancedBetMatchup(nextEpoch);
+        if (!_prewarmerActive) return;
+        await resolveBetBattle(nextEpoch);
+        if (!_prewarmerActive) return;
+        await Promise.all([
+          getBetCardBuffer(nextEpoch, true, 'webp'),
+          getBetCardBuffer(nextEpoch, false, 'webp'),
+        ]);
+      }
+    } catch (err) {
+      console.warn('[BetPrewarmer] Warm epoch failed:', err?.message || err);
+    }
+    if (_prewarmerActive) {
+      scheduleNextBetPrewarm();
+    }
+  }, delayMs);
+  _prewarmerTimer.unref?.();
+}
+
+/**
+ * Khởi động background pre-warmer cho phiên /bet tiếp theo (thức 15s trước khi epoch+1 mở).
+ */
+export function startBetEpochPrewarmer() {
+  if (_prewarmerActive) return;
+  _prewarmerActive = true;
+  scheduleNextBetPrewarm();
+}
+
+/**
+ * Dừng background pre-warmer & dọn sạch timer (an toàn cho unit tests / shutdown).
+ */
+export function stopBetEpochPrewarmer() {
+  _prewarmerActive = false;
+  _lastPrewarmedEpoch = -1;
+  if (_prewarmerTimer) {
+    clearTimeout(_prewarmerTimer);
+    _prewarmerTimer = null;
+  }
 }
