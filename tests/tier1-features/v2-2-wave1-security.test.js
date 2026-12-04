@@ -21,8 +21,17 @@ import {
 } from '../../src/services/economyService.js';
 import {
   openUniqueSelectorCard,
+  openMythicSelectorCard,
   __resetSpecialShopTestStore,
+  __getSpecialShopTestState,
 } from '../../src/services/specialShopService.js';
+import {
+  upgradePet,
+  executePetUpgrade,
+  __resetPetUpgradeTestStore,
+  __getPetUpgradeTestState,
+} from '../../src/services/inventoryService.js';
+import { PET_CATALOG } from '../../src/data/catalog.js';
 import {
   __resetQuanliTestStore,
   __getQuanliTestState,
@@ -473,16 +482,35 @@ describe('Ver 2.2 Wave 1 — Mutex, Atomic Ledger, Migration SQL & 13 Security F
     __resetEvolutionTestStore();
   });
 
-  it('10. (#3c) openUniqueSelectorCard in offline mock mode rejects empty unique pool without consuming card', async () => {
+  it('10. (#3c) openUniqueSelectorCard & openMythicSelectorCard(forceUnique) reject exhausted unique pool without consuming card', async () => {
     const uid = '900000000000000301';
+    const holderUid = '900000000000000302';
+    const allUniquePets = PET_CATALOG
+      .filter((p) => p.rarity_key === 'mythic' && p.is_unique && !p.is_exclusive_fuyumi)
+      .map((p) => ({ pet_type: p.pet_type, pet_name: p.pet_name, is_unique: true, quantity: 1 }));
+    assert.ok(allUniquePets.length > 0);
+
     __resetSpecialShopTestStore({
       [uid]: {
         linh_thach: 100000,
-        inventory: { unique_selector_card: 1 },
+        inventory: { unique_selector_card: 2, mythic_selector_card: 2 },
+      },
+      [holderUid]: {
+        linh_thach: 100000,
+        pets: allUniquePets,
       },
     });
+
     const res = await openUniqueSelectorCard(uid, 'pet', 1, { rng: () => 0.1 });
-    assert.equal(res.success, true);
+    assert.equal(res.success, false);
+    assert.equal(res.error, 'NO_AVAILABLE_UNIQUE_IN_GROUP');
+    assert.equal(__getSpecialShopTestState(uid).inventory.unique_selector_card, 2);
+
+    const resForce = await openMythicSelectorCard(uid, 'pet', 1, { forceUnique: true, rng: () => 0.1 });
+    assert.equal(resForce.success, false);
+    assert.equal(resForce.error, 'NO_AVAILABLE_UNIQUE_IN_GROUP');
+    assert.equal(__getSpecialShopTestState(uid).inventory.mythic_selector_card, 2);
+
     __resetSpecialShopTestStore();
   });
 
@@ -615,5 +643,105 @@ describe('Ver 2.2 Wave 1 — Mutex, Atomic Ledger, Migration SQL & 13 Security F
     assert.match(out, /"mode":\s*"dry-run"/i);
     assert.match(out, /rpc_adjust_user_lt/);
     assert.match(out, /rpc_adjust_inventory_qty/);
+  });
+
+  it('18. (Important #1) autoRollGacha accounts for cumulative 5% surcharge so balance and reserveLt are never breached', async () => {
+    clearAutoRollCooldownForTest();
+    // gacha defaults: equipment single=50, ten=450 (or runtime config).
+    // With reserveLt=1000 and starting balance 1950 (950 spendable above reserve):
+    // Two 10-rolls would cost 900 base + 45 surcharge = 945 <= 950;
+    // Wait: test with starting balance 1940 (940 spendable above reserve):
+    // Batch 1 (10-roll): 450 + ceil(450*0.05=23) = 473 <= 940 -> spend 450, rem above reserve = 490.
+    // Batch 2 (10-roll): 450 + ceil(900*0.05=45) = 495 > 490! Must NOT run 10-roll; drops to 1-rolls until cumulative surcharge still fits!
+    const gachaCfg = getRuntimeConfig('gacha');
+    const singleCost = Number(gachaCfg.rollSingleCost ?? 50);
+    const tenCost = Number(gachaCfg.rollTenCost ?? 450);
+    const reserveLt = 1000;
+    // Spendable = 2 * tenCost + Math.ceil(2 * tenCost * 0.05) - 5 -> cannot afford 2nd 10-roll + cumulative surcharge
+    let bal = reserveLt + (2 * tenCost) + Math.ceil(2 * tenCost * 0.05) - 5;
+    const batches = [];
+    const res = await autoRollGacha('900000000000000901', {
+      pool: 'equipment',
+      target: 'mythic',
+      maxRolls: 100,
+      reserveLt,
+      skipCooldown: true,
+      testCtx: {
+        getBalance: async () => bal,
+        deductFee: async (fee) => { bal -= fee; return bal; },
+        countUnownedUnique: async () => 5,
+        runBatch: async (cnt) => {
+          const cost = cnt === 10 ? tenCost : singleCost;
+          batches.push(cnt);
+          bal -= cost;
+          return {
+            success: true,
+            paid_with: 'linh_thach',
+            cost,
+            refund_linh_thach: 0,
+            autosell_linh_thach: 0,
+            linh_thach: bal,
+            add_role_ids: [],
+            results: [{ item_id: 'weapon_common_1', name: 'Kiếm Gỗ', rarity_key: 'common' }],
+          };
+        },
+      },
+    });
+    assert.equal(res.success, true);
+    assert.equal(batches[0], 10);
+    assert.ok(batches.slice(1).every((c) => c === 1), `Expected fallback to 1-rolls after 1st 10-roll, got ${JSON.stringify(batches)}`);
+    assert.ok(bal >= reserveLt, `Final balance ${bal} must never breach reserveLt ${reserveLt}`);
+    assert.equal(res.surcharge_lt, Math.ceil(res.base_lt_spent * 0.05));
+  });
+
+  it('19. (Important #2) upgradePet & executePetUpgrade reject non-integer/Infinity/NaN targetGoal with status 400 and leave pet untouched', async () => {
+    const uid = '900000000000000902';
+    __resetPetUpgradeTestStore({
+      [uid]: {
+        linh_thach: 50000,
+        inventory: { pet_star_stone: 50 },
+        pets: [{ pet_id: 1, pet_type: 'hoa_thach_nham_nham', pet_name: 'Hỏa Thạch Nhham Nham', level: 5, star: 2, is_active: true }],
+      },
+    });
+
+    for (const badGoal of ['abc', 'Infinity', Infinity, NaN, '1.5', -3, 0]) {
+      const upLvl = await upgradePet(uid, 'hoa_thach_nham_nham', 'level', badGoal);
+      assert.equal(upLvl.success, false);
+      assert.equal(upLvl.status, 400, `upgradePet level should reject ${String(badGoal)} with 400`);
+
+      const upStar = await upgradePet(uid, 'hoa_thach_nham_nham', 'star', badGoal);
+      assert.equal(upStar.success, false);
+      assert.equal(upStar.status, 400, `upgradePet star should reject ${String(badGoal)} with 400`);
+
+      const exLvl = await executePetUpgrade(uid, { mode: 'level', method: 'lt', targetGoal: badGoal });
+      assert.equal(exLvl.success, false);
+      assert.equal(exLvl.status, 400, `executePetUpgrade level should reject ${String(badGoal)} with 400`);
+
+      const exStar = await executePetUpgrade(uid, { mode: 'star', targetGoal: badGoal });
+      assert.equal(exStar.success, false);
+      assert.equal(exStar.status, 400, `executePetUpgrade star should reject ${String(badGoal)} with 400`);
+    }
+
+    const afterState = __getPetUpgradeTestState(uid);
+    assert.equal(afterState.pets[0].level, 5);
+    assert.equal(afterState.pets[0].star, 2);
+    assert.equal(afterState.user.linh_thach, 50000);
+    __resetPetUpgradeTestStore();
+  });
+
+  it('20. (Minor #3) crashGame("start", bet) validates rawExtra / options.bet instead of rejecting literal "start"', async () => {
+    const rBad = await crashGame('900000000000000903', 'start', 'bad_bet');
+    assert.equal(rBad.success, false);
+    assert.equal(rBad.status, 400);
+    assert.equal(rBad.error, 'INVALID_BET_AMOUNT');
+
+    // Valid start bet passes preBet format validation and reaches DB_UNAVAILABLE (503) in offline mode
+    const rValidExtra = await crashGame('900000000000000903', 'start', 100);
+    assert.equal(rValidExtra.success, false);
+    assert.equal(rValidExtra.error, 'DB_UNAVAILABLE');
+
+    const rValidOpt = await crashGame('900000000000000903', 'start', null, { bet: 100 });
+    assert.equal(rValidOpt.success, false);
+    assert.equal(rValidOpt.error, 'DB_UNAVAILABLE');
   });
 });

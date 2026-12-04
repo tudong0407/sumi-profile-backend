@@ -56,7 +56,7 @@ import { computeRoleBuffTotalsFromList } from './profileService.js';
 import { computeBondTierState, computeBondBuffsForTier, V18_BOND_FRAME_BY_PET } from '../data/v18PetBondCatalog.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
 import { assertPetNotStaffBeforeDismantle, onActivePetOrPowerChanged } from './quanliService.js';
-import { withGlobalUserLock } from '../utils/userMutex.js';
+import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
 import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 
 const RARITY_RANK = { hon_nguyen: 7, evolved_supreme: 6, supreme: 5, unique_supreme: 5, mythic: 4, epic: 3, rare: 2, common: 1 };
@@ -1667,7 +1667,14 @@ async function withDismantleLock(userId, fn) {
   return withGlobalUserLock(userId || 'global', fn);
 }
 
-async function clearStaleLoadoutReferences(cleanId, { itemIds = [], petIds = [], nowIso = new Date().toISOString() } = {}) {
+export async function clearStaleLoadoutReferences(cleanId, {
+  itemIds = [],
+  petIds = [],
+  domainIds = [],
+  senseIds = [],
+  realmIds = [],
+  nowIso = new Date().toISOString(),
+} = {}) {
   if (!supabase) return;
   const tasks = [];
   if (itemIds.length > 0) {
@@ -1689,6 +1696,17 @@ async function clearStaleLoadoutReferences(cleanId, { itemIds = [], petIds = [],
         .eq('user_id', cleanId)
         .in('pet_id', petIds.map((id) => String(id))),
     );
+  }
+  for (const [col, ids] of [['domain_id', domainIds], ['sense_id', senseIds], ['realm_id', realmIds]]) {
+    if (ids.length > 0) {
+      tasks.push(
+        supabase
+          .from('user_loadouts')
+          .update({ [col]: null, updated_at: nowIso })
+          .eq('user_id', cleanId)
+          .in(col, ids),
+      );
+    }
   }
   if (tasks.length > 0) {
     await Promise.all(tasks).catch(() => {});
@@ -2642,9 +2660,42 @@ export function computeScaledPetBaseStats(baseMeta = {}, level = 1, star = 1, is
   return { atk, def, spd, power_score, multiplier: mult, is_evolved: Boolean(evo), is_hon_nguyen: Boolean(hn) };
 }
 
+function parsePetUpgradeGoal(rawGoal, mode = 'level', asUiEmbed = false) {
+  const hasRawGoal = rawGoal !== null && rawGoal !== undefined && String(rawGoal).trim() !== '';
+  if (!hasRawGoal) return { ok: true, goal: null };
+  const parsedGoal = parsePositiveSafeInt(rawGoal, { min: 1 });
+  if (parsedGoal !== null) return { ok: true, goal: parsedGoal };
+
+  const isStar = mode === 'star';
+  const errCode = isStar ? 'INVALID_TARGET_STAR' : 'INVALID_TARGET_LEVEL';
+  const msg = isStar
+    ? `Mục tiêu Sao (\`${rawGoal}\`) không hợp lệ! Vui lòng nhập số nguyên dương.`
+    : `Mục tiêu Cấp (\`${rawGoal}\`) không hợp lệ! Vui lòng nhập số nguyên dương.`;
+  if (!asUiEmbed) {
+    return { ok: false, res: { success: false, status: 400, error: errCode, message: msg } };
+  }
+  return {
+    ok: false,
+    res: {
+      success: false,
+      status: 400,
+      ui_variant: 'error',
+      error: errCode,
+      title: `${uiEm('ui_warn')} ${isStar ? 'Mục tiêu Sao không hợp lệ' : 'Mục tiêu Cấp không hợp lệ'}`,
+      description: msg,
+      message: msg,
+      color: '#ef4444',
+    },
+  };
+}
+
 export async function upgradePet(userId, petIdentifier, mode = 'level', targetGoal = null) {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
+  const normMode = String(mode || 'level').trim().toLowerCase() === 'star' ? 'star' : 'level';
+  const goalCheck = parsePetUpgradeGoal(targetGoal, normMode, false);
+  if (!goalCheck.ok) return goalCheck.res;
+  const parsedGoal = goalCheck.goal;
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
 
   return withGlobalUserLock(cleanId, async () => {
@@ -2662,11 +2713,8 @@ export async function upgradePet(userId, petIdentifier, mode = 'level', targetGo
   }
 
   const baseMeta = PET_BY_TYPE[target.pet_type] || { base_atk: target.atk, base_def: target.def, base_spd: target.spd };
-  const parsedGoal = targetGoal !== null && targetGoal !== undefined && String(targetGoal).trim() !== ''
-    ? Math.floor(Number(targetGoal))
-    : null;
 
-  if (mode === 'star') {
+  if (normMode === 'star') {
     const currentStar = Number(target.star || 1);
     const currentLvl = Number(target.level || 1);
     if (currentStar >= 10) {
@@ -2879,9 +2927,9 @@ export async function previewPetUpgrade(userId, opts = {}) {
   const mode = modeRaw === 'star' || modeRaw === 'sao' ? 'star' : 'level';
   const petIdentifier = opts.petIdentifier ?? opts.petType ?? opts.petId ?? opts.linh_thu ?? '';
   const rawGoal = opts.targetGoal ?? opts.muc_tieu ?? opts.mucTieu ?? opts.muc_dich ?? null;
-  const parsedGoal = rawGoal !== null && rawGoal !== undefined && String(rawGoal).trim() !== ''
-    ? Math.floor(Number(rawGoal))
-    : null;
+  const goalCheck = parsePetUpgradeGoal(rawGoal, mode, true);
+  if (!goalCheck.ok) return goalCheck.res;
+  const parsedGoal = goalCheck.goal;
 
   const ctx = await loadUpgradeContext(cleanId, petIdentifier);
   if (ctx.errorRes) return ctx.errorRes;
@@ -3069,15 +3117,15 @@ export async function executePetUpgrade(userId, opts = {}) {
   if (!cleanId) {
     return { success: false, status: 200, ui_variant: 'error', error: 'INVALID_USER_ID', title: `${uiEm('ui_warn')} ID không hợp lệ`, description: 'Không xác định được tu sĩ.', color: '#ef4444' };
   }
-  return withGlobalUserLock(cleanId, async () => {
   const modeRaw = String(opts.mode || opts.loai || 'level').trim().toLowerCase();
   const mode = modeRaw === 'star' || modeRaw === 'sao' ? 'star' : 'level';
+  const rawGoal = opts.targetGoal ?? opts.muc_tieu ?? opts.mucTieu ?? opts.muc_dich ?? null;
+  const goalCheck = parsePetUpgradeGoal(rawGoal, mode, true);
+  if (!goalCheck.ok) return goalCheck.res;
+  const parsedGoal = goalCheck.goal;
+  return withGlobalUserLock(cleanId, async () => {
   const method = String(opts.method || 'lt').trim().toLowerCase();
   const petIdentifier = opts.petIdentifier ?? opts.petType ?? opts.petId ?? opts.linh_thu ?? '';
-  const rawGoal = opts.targetGoal ?? opts.muc_tieu ?? opts.mucTieu ?? opts.muc_dich ?? null;
-  const parsedGoal = rawGoal !== null && rawGoal !== undefined && String(rawGoal).trim() !== ''
-    ? Math.floor(Number(rawGoal))
-    : null;
 
   const ctx = await loadUpgradeContext(cleanId, petIdentifier);
   if (ctx.errorRes) return ctx.errorRes;

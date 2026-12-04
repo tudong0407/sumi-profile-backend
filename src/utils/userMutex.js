@@ -22,15 +22,9 @@ function normalizeLockKeys(userIds) {
 async function acquireSingleLock(key, priority = false) {
   let state = lockMap.get(key);
   if (!state) {
-    state = { active: false, queue: [], tail: Promise.resolve() };
+    state = { active: false, queue: [] };
     lockMap.set(key, state);
   }
-
-  let releaseTurn;
-  const turnPromise = new Promise((resolve) => {
-    releaseTurn = resolve;
-  });
-  state.tail = turnPromise;
 
   if (state.active) {
     await new Promise((resolve) => {
@@ -47,15 +41,12 @@ async function acquireSingleLock(key, priority = false) {
 
   state.active = true;
   return () => {
-    releaseTurn();
     const next = state.queue.shift();
     if (next) {
       next.resolve();
     } else {
       state.active = false;
-      if (lockMap.get(key) === state && state.tail === turnPromise) {
-        lockMap.delete(key);
-      } else if (lockMap.get(key) === state && !state.active && state.queue.length === 0) {
+      if (lockMap.get(key) === state && state.queue.length === 0) {
         lockMap.delete(key);
       }
     }

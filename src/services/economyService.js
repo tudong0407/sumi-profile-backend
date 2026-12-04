@@ -2159,6 +2159,7 @@ export async function autoRollGacha(userId, options = {}) {
 
     let rollsExecuted = 0;
     let baseLtSpent = 0;
+    let accruedSurcharge = 0;
     let refundLt = 0;
     let autosellLt = 0;
     let targetHit = false;
@@ -2169,13 +2170,19 @@ export async function autoRollGacha(userId, options = {}) {
 
     while (rollsExecuted < maxRolls) {
       const remaining = maxRolls - rollsExecuted;
+      const canAffordBatch = (batchLt) => {
+        const nextTotalBase = baseLtSpent + batchLt;
+        const nextAccruedSurcharge = nextTotalBase > 0 ? Math.ceil(nextTotalBase * 0.05) : 0;
+        return (finalBalance - reserveLt) >= (batchLt + nextAccruedSurcharge);
+      };
+
       let batchCount = remaining >= 10 ? 10 : 1;
-      if (!useTicket && batchCount === 10 && finalBalance - reserveLt < Math.ceil(tenCost * 1.05) && finalBalance - reserveLt >= Math.ceil(singleCost * 1.05)) {
+      if (!useTicket && batchCount === 10 && !canAffordBatch(tenCost) && canAffordBatch(singleCost)) {
         batchCount = 1;
       }
       const estBatchLt = useTicket ? 0 : (batchCount === 10 ? tenCost : singleCost);
 
-      if (!useTicket && finalBalance - reserveLt < Math.ceil(estBatchLt * 1.05)) {
+      if (!useTicket && !canAffordBatch(estBatchLt)) {
         stopReason = reserveLt > 0
           ? `Đạt ngưỡng giữ lại ${reserveLt.toLocaleString('vi-VN')} LT`
           : 'Không đủ Linh Thạch cho lượt kế tiếp';
@@ -2191,6 +2198,7 @@ export async function autoRollGacha(userId, options = {}) {
       rollsExecuted += batchCount;
       if (batchRes.paid_with === 'linh_thach') {
         baseLtSpent += Number(batchRes.cost || 0);
+        accruedSurcharge = baseLtSpent > 0 ? Math.ceil(baseLtSpent * 0.05) : 0;
       }
       refundLt += Number(batchRes.refund_linh_thach || 0);
       autosellLt += Number(batchRes.autosell_linh_thach || 0);
@@ -2210,16 +2218,17 @@ export async function autoRollGacha(userId, options = {}) {
       }
     }
 
-    const surchargeLt = baseLtSpent > 0 ? Math.ceil(baseLtSpent * 0.05) : 0;
+    const surchargeLt = accruedSurcharge;
     if (surchargeLt > 0) {
       if (testCtx?.deductFee) {
         finalBalance = await testCtx.deductFee(surchargeLt);
       } else if (supabase) {
         const feeRes = await adjustUserLinhThachAtomic(cleanId, -surchargeLt);
-        if (feeRes.ok && feeRes.newBalance !== null) {
+        if (!feeRes.ok) {
+          throw new Error(`Auto-roll surcharge deduction failed: ${feeRes.error || 'INSUFFICIENT_LINH_THACH'}`);
+        }
+        if (feeRes.newBalance !== null) {
           finalBalance = Number(feeRes.newBalance);
-        } else {
-          finalBalance = Math.max(0, finalBalance - surchargeLt);
         }
       }
     }

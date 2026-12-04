@@ -796,8 +796,9 @@ export async function crashGame(userId, rawActionOrBet, rawExtra = null, options
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
   const actStr = String(rawActionOrBet || '').trim().toLowerCase();
   const isButtonAction = actStr === 'step' || actStr === 'cashout';
+  const rawBetInput = actStr === 'start' ? (options.bet ?? rawExtra) : rawActionOrBet;
   if (!isButtonAction) {
-    const preBet = validateRawBetFormat(rawActionOrBet);
+    const preBet = validateRawBetFormat(rawBetInput);
     if (!preBet.ok) return { success: false, status: preBet.status, error: preBet.error, message: preBet.message };
   }
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Cơ sở dữ liệu chưa sẵn sàng.' };
@@ -926,7 +927,7 @@ export async function crashGame(userId, rawActionOrBet, rawExtra = null, options
       }
     }
 
-    const rawBet = rawActionOrBet === 'start' ? (options.bet ?? rawExtra) : rawActionOrBet;
+    const rawBet = rawBetInput;
     const check = validateBetAndCooldown(cleanId, rawBet, user.linh_thach, options);
     if (!check.ok) return { success: false, status: check.status, error: check.error, message: check.message };
 

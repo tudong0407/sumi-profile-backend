@@ -27,7 +27,7 @@ import {
   realmEmojiById,
 } from '../config/emojiHelper.js';
 import { ensureUserInitialized } from './profileService.js';
-import { normalizeEmojiAwareQuery, paginateFormattedLines, invalidateInventoryCache } from './inventoryService.js';
+import { normalizeEmojiAwareQuery, paginateFormattedLines, invalidateInventoryCache, clearStaleLoadoutReferences } from './inventoryService.js';
 import { syncActiveLoadoutFromCurrentGear, checkActiveLoadoutExplorerLock, withLoadoutLock } from './loadoutService.js';
 import { computeEffectiveDomainEnergy } from './battleEngine/domainEngine.js';
 import { evaluateSetBonus } from './battleEngine/setBonusEngine.js';
@@ -438,6 +438,9 @@ export async function dismantleDomainEntity(userId, rawTarget) {
       const ops = [];
       const nowIso = new Date().toISOString();
       const labels = [];
+      const deletedDomainIds = [];
+      const deletedSenseIds = [];
+      const deletedRealmIds = [];
 
       for (const row of rows || []) {
         const meta = getMeta(row);
@@ -471,6 +474,9 @@ export async function dismantleDomainEntity(userId, rawTarget) {
           ops.push(supabase.from('user_domains').update({ quantity: 1, updated_at: nowIso }).eq('id', row.id));
         } else {
           ops.push(supabase.from('user_domains').delete().eq('id', row.id));
+          if (row.entity_kind === 'domain') deletedDomainIds.push(row.entity_id);
+          else if (row.entity_kind === 'sense') deletedSenseIds.push(row.entity_id);
+          else if (row.entity_kind === 'realm') deletedRealmIds.push(row.entity_id);
         }
       }
 
@@ -486,7 +492,16 @@ export async function dismantleDomainEntity(userId, rawTarget) {
       const nextBal = Number(user?.linh_thach || 0) + totalRefund;
       ops.push(supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', cleanId));
       ops.push(trackQuestActivity(cleanId, { craftDelta: totalUnits }));
+      if (deletedDomainIds.length > 0 || deletedSenseIds.length > 0 || deletedRealmIds.length > 0) {
+        ops.push(clearStaleLoadoutReferences(cleanId, {
+          domainIds: deletedDomainIds,
+          senseIds: deletedSenseIds,
+          realmIds: deletedRealmIds,
+          nowIso,
+        }));
+      }
       await Promise.all(ops);
+      await invalidateInventoryCache(cleanId);
 
       return {
         success: true,

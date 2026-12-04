@@ -1292,6 +1292,9 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
     }
 
     const cardsConsumed = succeededEntries.reduce((sum, e) => sum + Number(e.count || 1), 0);
+    const actualNewTotal = succeededEntries.reduce((sum, e) => sum + Number(e.newCount || 0), 0);
+    const actualDupTotal = succeededEntries.reduce((sum, e) => sum + Number(e.dupCount || 0), 0);
+    const actualUniqueTotal = succeededEntries.reduce((sum, e) => sum + (e.isUnique ? Number(e.count || 1) : 0), 0);
     // Chỉ trừ thẻ sau khi đã ghi đồ thành công
     let remainingCards = Math.max(0, cardQty - cardsConsumed);
     if (supabase) {
@@ -1331,9 +1334,9 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
         is_unique: Boolean(first.isUnique),
         was_unowned: wasUnowned,
         opened_count: 1,
-        new_count: newTotal,
-        dup_count: dupTotal,
-        unique_count: uniqueTotal,
+        new_count: actualNewTotal,
+        dup_count: actualDupTotal,
+        unique_count: actualUniqueTotal,
         results: resultsPayload,
         remaining_cards: remainingCards,
         title: titleText,
@@ -1354,15 +1357,15 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
         : 'Cộng dồn';
       return `• ${e.label}${e.count > 1 ? ` **×${e.count}**` : ''} *(${statusTag})*`;
     });
-    const summaryLine = uniqueTotal > 0
-      ? `• **Tổng Kết:** **${uniqueTotal}** Độc Nhất • **${Math.max(0, newTotal - uniqueTotal)}** Thần Thoại mới • **${dupTotal}** cộng dồn`
-      : `• **Tổng Kết:** **${newTotal}** món mới • **${dupTotal}** cộng dồn`;
+    const summaryLine = actualUniqueTotal > 0
+      ? `• **Tổng Kết:** **${actualUniqueTotal}** Độc Nhất • **${Math.max(0, actualNewTotal - actualUniqueTotal)}** Thần Thoại mới • **${actualDupTotal}** cộng dồn`
+      : `• **Tổng Kết:** **${actualNewTotal}** món mới • **${actualDupTotal}** cộng dồn`;
     const batchMessage = [
-      `${tierEmoji('mythic')} Đã mở **${qty}** ${em('mythic_selector_card')} **Thẻ Chọn Thần Thoại** (${catMeta.label}):`,
+      `${tierEmoji('mythic')} Đã mở **${cardsConsumed}** ${em(selectorItemId)} **${selectorName}** (${catMeta.label}):`,
       ...itemLines,
       '',
       summaryLine,
-      `• ${em('mythic_selector_card')} Thẻ Chọn Thần Thoại còn lại: **${remainingCards}**`,
+      `• ${em(selectorItemId)} ${selectorName} còn lại: **${remainingCards}**`,
     ].join('\n');
 
     return {
@@ -1371,14 +1374,14 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
       picked_id: first.pickedId,
       picked_name: first.pickedName,
       is_unique: Boolean(first.isUnique),
-      was_unowned: newTotal > 0,
-      opened_count: qty,
-      new_count: newTotal,
-      dup_count: dupTotal,
-      unique_count: uniqueTotal,
+      was_unowned: actualNewTotal > 0,
+      opened_count: cardsConsumed,
+      new_count: actualNewTotal,
+      dup_count: actualDupTotal,
+      unique_count: actualUniqueTotal,
       results: resultsPayload,
       remaining_cards: remainingCards,
-      title: `${em('mythic_selector_card')} MỞ ${qty} THẺ CHỌN THẦN THOẠI THÀNH CÔNG!`,
+      title: `${em(selectorItemId)} MỞ ${cardsConsumed} ${selectorName.toUpperCase()} THÀNH CÔNG!`,
       description: batchMessage,
       message: batchMessage,
       image_url: first.imageUrl,
