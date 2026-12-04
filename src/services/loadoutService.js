@@ -6,6 +6,7 @@
  */
 
 import { supabase } from '../config/supabase.js';
+import { withGlobalUserLock } from '../utils/userMutex.js';
 import { EQUIPMENT_BY_ID } from '../data/catalog.js';
 import { uiEm } from '../config/emojiHelper.js';
 import { sanitizeUserId, ensureUserInitialized } from './profileService.js';
@@ -13,22 +14,8 @@ import { getUserBusyExplorationAssets } from './explorerService.js';
 import { getInventory, invalidateInventoryCache } from './inventoryService.js';
 import { onActivePetOrPowerChanged } from './quanliService.js';
 
-const loadoutLocks = new Map();
-
 export async function withLoadoutLock(userId, fn) {
-  const key = String(userId || '');
-  const prev = loadoutLocks.get(key) || Promise.resolve();
-  let release;
-  const cur = new Promise((r) => { release = r; });
-  const queued = prev.then(() => cur);
-  loadoutLocks.set(key, queued);
-  await prev;
-  try {
-    return await fn();
-  } finally {
-    release();
-    if (loadoutLocks.get(key) === queued) loadoutLocks.delete(key);
-  }
+  return withGlobalUserLock(userId || 'global', fn);
 }
 
 export function evaluateLoadoutExplorerLock({ slotIndex = 1, pet = null, busyExp = null } = {}) {

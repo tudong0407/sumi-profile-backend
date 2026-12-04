@@ -14,6 +14,7 @@ import {
 } from '../data/v19BetCatalog.js';
 import { V19_CDN_BASE } from '../data/v19DungeonCatalog.js';
 import {
+  PUBLIC_BASE_URL,
   PET_CATALOG,
   EQUIPMENT_CATALOG,
   DOMAIN_CATALOG,
@@ -21,32 +22,29 @@ import {
   DIVINE_REALM_CATALOG,
   ALL_V20_HON_NGUYEN_BY_PET,
 } from '../data/catalog.js';
-import { simulateBattle, buildPreBattleSnapshotResult } from './battleEngine/battleService.js';
+import { compileCombatant } from './battleEngine/statsCompiler.js';
+import {
+  simulateBattle,
+  simulateBattleFast,
+  createRng,
+  buildPreBattleSnapshotResult,
+} from './battleEngine/battleService.js';
 import { getElementalAdvantage } from './battleEngine/elementalMatrix.js';
 import { renderBattleCard } from '../canvas/battleRenderer.js';
 import { em, uiEm, petEmoji } from '../config/emojiHelper.js';
 import { invalidateInventoryCache, computeScaledPetBaseStats } from './inventoryService.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
+import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
+import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 
 export const BET_LOCK_SECONDS = BET_RESULT_COOLDOWN_SECONDS;
-const PUBLIC_BASE_URL = 'https://sumi-profile-backend.onrender.com';
 const _betBattleCache = new Map();
 const _betMatchupCache = new Map();
 const _betBalancedCache = new Map();
 const _betCardBufferCache = new Map();
-const _betUserLocks = new Map();
 
 function withBetUserLock(userId, fn) {
-  const uid = String(userId || '').trim();
-  const prev = _betUserLocks.get(uid) || Promise.resolve();
-  const next = prev.then(fn, fn);
-  const tail = next.then(() => {
-    if (_betUserLocks.get(uid) === tail) _betUserLocks.delete(uid);
-  }, () => {
-    if (_betUserLocks.get(uid) === tail) _betUserLocks.delete(uid);
-  });
-  _betUserLocks.set(uid, tail);
-  return next;
+  return withGlobalUserLock(String(userId || '').trim() || 'global', fn);
 }
 
 function getBetRngSecret() {
@@ -451,6 +449,10 @@ function buildMatchCandidates(epoch, attemptOffset = 0) {
   return { botA, cands, rng };
 }
 
+function cloneCombatantForFastSim(combatant) {
+  return structuredClone(combatant);
+}
+
 export async function getBalancedBetMatchup(epoch) {
   const ep = Number(epoch);
   if (_betBalancedCache.has(ep)) return _betBalancedCache.get(ep);
@@ -485,6 +487,10 @@ export async function getBalancedBetMatchup(epoch) {
   // Thử tối đa 3 cặp botA khác nhau nếu botA đầu quá lệch (vd: dính outlier 93% WR)
   for (let attempt = 0; attempt < 3 && !foundTight; attempt += 1) {
     const { botA, cands } = buildMatchCandidates(ep, attempt);
+    const compiledA = await compileCombatant(botA.profile, 'attacker', {
+      ignoreDiscontent: true,
+      skipExplorerCheck: true,
+    });
     if (!bestBotA) {
       bestBotA = botA;
       bestBotB = cands[0].botB;
@@ -492,21 +498,25 @@ export async function getBalancedBetMatchup(epoch) {
 
     for (let idx = 0; idx < cands.length; idx += 1) {
       const candB = cands[idx].botB;
+      const compiledB = await compileCombatant(candB.profile, 'defender', {
+        ignoreDiscontent: true,
+        skipExplorerCheck: true,
+      });
       let aWins = 0;
       let timeouts = 0;
       const stage1 = 5;
       for (let s = 1; s <= stage1; s += 1) {
-        const sim = await simulateBattle(botA.profile, candB.profile, {
-          seed: (ep * 131071 + attempt * 50021 + idx * 997 + s * 31337) >>> 0,
-          mode: 'bet_arena',
-          useStrongRng: true,
-          applyRewards: false,
-          enforceCooldown: false,
-          skipExplorerPetCheck: true,
-          preRender: false,
-          saveBattleLog: false,
-        });
-        if (sim?.winner?.id === botA.profile.user_id) aWins += 1;
+        const seed = (ep * 131071 + attempt * 50021 + idx * 997 + s * 31337) >>> 0;
+        const sim = simulateBattleFast(
+          cloneCombatantForFastSim(compiledA),
+          cloneCombatantForFastSim(compiledB),
+          {
+            maxTurns: 30,
+            mode: 'bet_arena',
+            rng: createRng(seed, true),
+          },
+        );
+        if (sim?.attackerWon) aWins += 1;
         if ((sim?.turnCount || 0) >= 30) timeouts += 1;
       }
       if (aWins === 0 || aWins === stage1) {
@@ -521,17 +531,17 @@ export async function getBalancedBetMatchup(epoch) {
 
       const totalSeeds = 16;
       for (let s = stage1 + 1; s <= totalSeeds; s += 1) {
-        const sim = await simulateBattle(botA.profile, candB.profile, {
-          seed: (ep * 131071 + attempt * 50021 + idx * 997 + s * 31337) >>> 0,
-          mode: 'bet_arena',
-          useStrongRng: true,
-          applyRewards: false,
-          enforceCooldown: false,
-          skipExplorerPetCheck: true,
-          preRender: false,
-          saveBattleLog: false,
-        });
-        if (sim?.winner?.id === botA.profile.user_id) aWins += 1;
+        const seed = (ep * 131071 + attempt * 50021 + idx * 997 + s * 31337) >>> 0;
+        const sim = simulateBattleFast(
+          cloneCombatantForFastSim(compiledA),
+          cloneCombatantForFastSim(compiledB),
+          {
+            maxTurns: 30,
+            mode: 'bet_arena',
+            rng: createRng(seed, true),
+          },
+        );
+        if (sim?.attackerWon) aWins += 1;
         if ((sim?.turnCount || 0) >= 30) timeouts += 1;
       }
 
@@ -664,10 +674,20 @@ export async function resolveBetBattle(epoch) {
   return resolved;
 }
 
+function buildBetCardCacheKey(epoch, isPreview = true, format = 'webp') {
+  const ep = Number(epoch);
+  const fmt = format === 'png' ? 'png' : 'webp';
+  return `${ep}:${isPreview ? 'preview' : 'final'}:${fmt}`;
+}
+
+export function isBetCardCached(epoch, isPreview = true, format = 'webp') {
+  return _betCardBufferCache.has(buildBetCardCacheKey(epoch, isPreview, format));
+}
+
 export async function getBetCardBuffer(epoch, isPreview, format = 'webp') {
   const ep = Number(epoch);
   const fmt = format === 'png' ? 'png' : 'webp';
-  const cacheKey = `${ep}:${isPreview ? 'preview' : 'final'}:${fmt}`;
+  const cacheKey = buildBetCardCacheKey(ep, isPreview, fmt);
   if (_betCardBufferCache.has(cacheKey)) return _betCardBufferCache.get(cacheKey);
   const source = isPreview ? await buildBetPreviewResult(ep) : await resolveBetBattle(ep);
   const frameOpt = isPreview
@@ -1020,7 +1040,7 @@ export async function getBetHub(userId, actionNote = '', preloaded = null) {
     `• ${uiEm('ui_sparkle')} [Soi Full HAX & Trang Bị Phiên #${epoch} (Web)](${inspectUrl})\n` +
     `• ${uiEm('ui_sparkle')} [Xem Kết Quả Phiên Trước #${prevEpoch} (Web)](${prevLogUrl})`;
 
-  const imageUrl = `${PUBLIC_BASE_URL}/api/bet/card/${epoch}.webp?p=${phase}&t=${Math.floor(nowMs() / 10000)}`;
+  const imageUrl = `${PUBLIC_BASE_URL}/api/bet/card/${epoch}.webp?p=${phase}`;
   const thumbnailUrl = `${V19_CDN_BASE}/banner_bet_arena.webp`;
 
   if (!_memStore) {
@@ -1066,9 +1086,13 @@ function betErrorPayload(title, description) {
 }
 
 export async function convertBetChips(userId, direction, rawAmount) {
-  const amount = Math.floor(Number(rawAmount || 0));
-  if (!Number.isFinite(amount) || amount <= 0) {
-    return betErrorPayload('Số lượng không hợp lệ', 'Vui lòng nhập số lượng dương (> 0).');
+  const amount = parsePositiveSafeInt(rawAmount);
+  if (amount === null) {
+    return {
+      ...betErrorPayload('Số lượng không hợp lệ', 'Vui lòng nhập số nguyên dương (> 0).'),
+      status: 400,
+      error: 'INVALID_AMOUNT',
+    };
   }
 
   const uid = String(userId);
@@ -1091,9 +1115,23 @@ export async function convertBetChips(userId, direction, rawAmount) {
     if (lt < amount) {
       return betErrorPayload('Không đủ Linh Thạch', `Bạn chỉ có \`${lt.toLocaleString('vi-VN')}\` LT.`);
     }
-    const nextLt = lt - amount;
+    let nextLt = lt - amount;
     const nextChips = chips + amount;
-    await updateUserRow(uid, { linh_thach: nextLt, bet_chips: nextChips });
+    if (_memStore) {
+      await updateUserRow(uid, { linh_thach: nextLt, bet_chips: nextChips });
+    } else {
+      const ltRes = await adjustUserLinhThachAtomic(uid, -amount);
+      if (!ltRes.ok) {
+        return betErrorPayload('Không đủ Linh Thạch', `Bạn chỉ có \`${Number(ltRes.newBalance ?? lt).toLocaleString('vi-VN')}\` LT.`);
+      }
+      nextLt = Number(ltRes.newBalance ?? nextLt);
+      try {
+        await updateUserRow(uid, { bet_chips: nextChips });
+      } catch (err) {
+        await adjustUserLinhThachAtomic(uid, amount).catch(() => {});
+        throw err;
+      }
+    }
     const nextUser = { ...user, linh_thach: nextLt, bet_chips: nextChips };
     const note = `${uiEm('ui_check')} **Quy đổi thành công:** \`-${amount.toLocaleString('vi-VN')}\` LT → \`+${amount.toLocaleString('vi-VN')}\` ${chipEm} *(1:1)*.`;
     const hub = await getBetHub(uid, note, { user: nextUser, currentWager: fetched.currentWager, settledLogs, epochInfo });
@@ -1113,9 +1151,21 @@ export async function convertBetChips(userId, direction, rawAmount) {
     const cashoutFeeRate = Number(getRuntimeConfig('bet').cashoutFeeRate ?? BET_CASHOUT_FEE_RATE);
     const fee = cashoutFeeRate <= 0 ? 0 : Math.max(1, Math.floor(amount * cashoutFeeRate));
     const ltGain = Math.max(0, amount - fee);
-    const nextLt = lt + ltGain;
+    let nextLt = lt + ltGain;
     const nextChips = chips - amount;
-    await updateUserRow(uid, { linh_thach: nextLt, bet_chips: nextChips });
+    if (_memStore) {
+      await updateUserRow(uid, { linh_thach: nextLt, bet_chips: nextChips });
+    } else {
+      await updateUserRow(uid, { bet_chips: nextChips });
+      if (ltGain > 0) {
+        const ltRes = await adjustUserLinhThachAtomic(uid, ltGain);
+        if (!ltRes.ok) {
+          await updateUserRow(uid, { bet_chips: chips }).catch(() => {});
+          return betErrorPayload('Lỗi quy đổi Linh Thạch', 'Không thể cộng Linh Thạch lúc này, Chip đã được giữ nguyên.');
+        }
+        if (ltRes.newBalance !== null) nextLt = Number(ltRes.newBalance);
+      }
+    }
     const nextUser = { ...user, linh_thach: nextLt, bet_chips: nextChips };
     const note = `${uiEm('ui_check')} **Rút Chip thành công:** \`-${amount.toLocaleString('vi-VN')}\` ${chipEm} → \`+${ltGain.toLocaleString('vi-VN')}\` LT *(thuế ${Math.round(cashoutFeeRate * 100)}%: ${fee.toLocaleString('vi-VN')})*.`;
     const hub = await getBetHub(uid, note, { user: nextUser, currentWager: fetched.currentWager, settledLogs, epochInfo });
@@ -1145,12 +1195,16 @@ export async function placeBetWager(userId, side, rawAmount) {
   const maxWager = Number(cfg.maxWager ?? BET_MAX_WAGER);
   const lockSeconds = Number(cfg.cooldownSeconds ?? BET_LOCK_SECONDS);
   const dailyWinChipCap = Number(cfg.dailyWinChipCap ?? BET_DAILY_WIN_CHIP_CAP);
-  const amount = Math.floor(Number(rawAmount || 0));
-  if (!Number.isFinite(amount) || amount < minWager || amount > maxWager) {
-    return betErrorPayload(
-      'Mức cược ngoài giới hạn',
-      `Mỗi phiên chỉ được cược từ \`${minWager}\` đến \`${maxWager.toLocaleString('vi-VN')}\` Chip.`,
-    );
+  const amount = parsePositiveSafeInt(rawAmount, { min: minWager, max: maxWager });
+  if (amount === null) {
+    return {
+      ...betErrorPayload(
+        'Mức cược ngoài giới hạn',
+        `Mỗi phiên chỉ được cược từ \`${minWager}\` đến \`${maxWager.toLocaleString('vi-VN')}\` Chip.`,
+      ),
+      status: 400,
+      error: 'INVALID_BET_AMOUNT',
+    };
   }
 
   const uid = String(userId);
@@ -1212,7 +1266,7 @@ export async function placeBetWager(userId, side, rawAmount) {
       amount,
       bet_chips: nextChips,
       title: `${chipEm} Đặt Cược Phiên #${epoch} Thành Công`,
-      description: `• Đã đặt \`${amount.toLocaleString('vi-VN')}\` ${chipEm} vào **Cửa ${normSide}**: ${chosen.icon} **${chosen.name}**.\n• Thắng nhận **x2** *(+ thưởng chuỗi)* • Còn lại: \`${nextChips.toLocaleString('vi-VN')}\` ${chipEm}.`,
+      description: `• Đã đặt \`${amount.toLocaleString('vi-VN')}\` ${chipEm} vào **Cửa ${normSide}**: ${chosen.icon} **${chosen.name}**.\n• Thắng nhận **x${Number(getRuntimeConfig('bet').payoutMultiplier ?? BET_PAYOUT_MULTIPLIER)}** *(+ thưởng chuỗi)* • Còn lại: \`${nextChips.toLocaleString('vi-VN')}\` ${chipEm}.`,
     };
   }
 
@@ -1258,6 +1312,22 @@ export async function placeBetWager(userId, side, rawAmount) {
 
 export async function buyBetShopItem(userId, itemId, rawQty = 1) {
   const uid = String(userId);
+  const rawQtyStr = rawQty === undefined || rawQty === null ? '' : String(rawQty).trim();
+  let qty = 1;
+  if (rawQtyStr !== '') {
+    const parsedQty = parsePositiveSafeInt(rawQty, { min: 1, max: 10 });
+    if (parsedQty === null) {
+      return {
+        success: false,
+        status: 400,
+        error: 'INVALID_QUANTITY',
+        title: 'Số lượng không hợp lệ',
+        description: 'Số lượng phải là số nguyên dương từ 1 đến 10.',
+      };
+    }
+    qty = parsedQty;
+  }
+
   return withBetUserLock(uid, async () => {
   await settlePastWagers(uid);
   const item = BET_SHOP_BY_ID[String(itemId || '').trim()];
@@ -1265,7 +1335,6 @@ export async function buyBetShopItem(userId, itemId, rawQty = 1) {
     return { success: false, title: 'Vật phẩm không tồn tại', description: 'Không tìm thấy vật phẩm trong Quầy Đổi Chip.' };
   }
 
-  const qty = Math.max(1, Math.min(10, Math.floor(Number(rawQty || 1))));
   const today = getTodayKey();
   const user = await getUserRow(uid);
   const chips = Number(user.bet_chips || 0);
@@ -1319,30 +1388,8 @@ export async function buyBetShopItem(userId, itemId, rawQty = 1) {
       await updateUserRow(uid, { bet_chips: chips }).catch(() => {});
       throw new Error(`Không thể ghi lịch sử Quầy Đổi Chip: ${purErr.message}`);
     }
-    const { data: existingInv, error: selInvErr } = await supabase
-      .from('user_inventory')
-      .select('id, quantity')
-      .eq('user_id', uid)
-      .eq('item_id', item.item_id)
-      .maybeSingle();
-    let invErr = selInvErr || null;
-    if (!invErr && existingInv) {
-      const { error } = await supabase
-        .from('user_inventory')
-        .update({ quantity: Number(existingInv.quantity || 0) + qty, item_category: 'consumable', updated_at: nowIso })
-        .eq('id', existingInv.id);
-      invErr = error || null;
-    } else if (!invErr) {
-      const { error } = await supabase.from('user_inventory').insert({
-        user_id: uid,
-        item_id: item.item_id,
-        item_category: 'consumable',
-        quantity: qty,
-        updated_at: nowIso,
-      });
-      invErr = error || null;
-    }
-    if (invErr) {
+    const invRes = await adjustInventoryQtyAtomic(uid, item.item_id, 'consumable', qty);
+    if (!invRes.ok) {
       await updateUserRow(uid, { bet_chips: chips }).catch(() => {});
       if (boughtToday > 0) {
         await supabase.from('bet_shop_purchases').upsert(
@@ -1352,7 +1399,7 @@ export async function buyBetShopItem(userId, itemId, rawQty = 1) {
       } else {
         await supabase.from('bet_shop_purchases').delete().eq('user_id', uid).eq('date_key', today).eq('item_id', item.item_id).catch(() => {});
       }
-      throw new Error(`Không thể cộng vật phẩm vào túi đồ: ${invErr.message}`);
+      throw new Error(`Không thể cộng vật phẩm vào túi đồ: ${invRes.error}`);
     }
     invalidateInventoryCache(uid);
   }
@@ -1369,8 +1416,8 @@ export async function buyBetShopItem(userId, itemId, rawQty = 1) {
 }
 
 export async function getBetHistoryAndLeaderboard(userId) {
-  await settlePastWagers(userId);
   const uid = String(userId);
+  await withBetUserLock(uid, () => settlePastWagers(uid));
   const { epoch: currentEpoch, remainingSec } = getBetEpochInfo();
   const lockSeconds = Number(getRuntimeConfig('bet').cooldownSeconds ?? BET_LOCK_SECONDS);
   const canViewRoundLog = (ep) => Number(ep) < currentEpoch || (Number(ep) === currentEpoch && remainingSec <= lockSeconds);
@@ -1421,4 +1468,74 @@ export async function getBetHistoryAndLeaderboard(userId) {
     top_text: `## ${em('bet_chip', em('su_coin'))} Lịch Sử & BXH Cá Cược Tuần\n${desc}`,
     thumbnail_url: `${V19_CDN_BASE}/banner_bet_arena.webp`,
   };
+}
+
+let _prewarmerTimer = null;
+let _prewarmerActive = false;
+let _lastPrewarmedEpoch = -1;
+let _prewarmGen = 0;
+
+function scheduleNextBetPrewarm() {
+  if (!_prewarmerActive) return;
+  if (_prewarmerTimer) {
+    clearTimeout(_prewarmerTimer);
+    _prewarmerTimer = null;
+  }
+  const { epoch, startMs, endMs } = getBetEpochInfo();
+  const epochMs = Math.max(1000, endMs - startMs);
+  const targetEpoch = _lastPrewarmedEpoch >= epoch + 1 ? epoch + 2 : epoch + 1;
+  const targetOpenMs = targetEpoch === epoch + 1 ? endMs : endMs + epochMs;
+  const leadMs = Math.min(15000, Math.floor(epochMs * 0.8));
+  const delayMs = Math.max(50, (targetOpenMs - leadMs) - nowMs());
+  const scheduledGen = _prewarmGen;
+
+  _prewarmerTimer = setTimeout(async () => {
+    _prewarmerTimer = null;
+    const myGen = scheduledGen;
+    if (!_prewarmerActive || myGen !== _prewarmGen) return;
+    try {
+      const { epoch: curEpoch } = getBetEpochInfo();
+      const nextEpoch = curEpoch + 1;
+      if (nextEpoch > _lastPrewarmedEpoch) {
+        _lastPrewarmedEpoch = nextEpoch;
+        await getBalancedBetMatchup(nextEpoch);
+        if (!_prewarmerActive || myGen !== _prewarmGen) return;
+        await resolveBetBattle(nextEpoch);
+        if (!_prewarmerActive || myGen !== _prewarmGen) return;
+        await Promise.all([
+          getBetCardBuffer(nextEpoch, true, 'webp'),
+          getBetCardBuffer(nextEpoch, false, 'webp'),
+        ]);
+      }
+    } catch (err) {
+      console.warn('[BetPrewarmer] Warm epoch failed:', err?.message || err);
+    }
+    if (_prewarmerActive && myGen === _prewarmGen) {
+      scheduleNextBetPrewarm();
+    }
+  }, delayMs);
+  _prewarmerTimer.unref?.();
+}
+
+/**
+ * Khởi động background pre-warmer cho phiên /bet tiếp theo (thức 15s trước khi epoch+1 mở).
+ */
+export function startBetEpochPrewarmer() {
+  if (_prewarmerActive) return;
+  _prewarmerActive = true;
+  _prewarmGen += 1;
+  scheduleNextBetPrewarm();
+}
+
+/**
+ * Dừng background pre-warmer & dọn sạch timer (an toàn cho unit tests / shutdown).
+ */
+export function stopBetEpochPrewarmer() {
+  _prewarmerActive = false;
+  _prewarmGen += 1;
+  _lastPrewarmedEpoch = -1;
+  if (_prewarmerTimer) {
+    clearTimeout(_prewarmerTimer);
+    _prewarmerTimer = null;
+  }
 }

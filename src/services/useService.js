@@ -6,6 +6,7 @@ import { openMythicSelectorCard, openUniqueSelectorCard } from './specialShopSer
 import { usePetBondCard } from './petBondService.js';
 import { equipTarget } from './inventoryService.js';
 import { em, uiEm } from '../config/emojiHelper.js';
+import { parsePositiveSafeInt } from '../utils/userMutex.js';
 
 const USABLE_ITEM_IDS = new Set([
   'unique_selector_card',
@@ -17,7 +18,7 @@ const USABLE_ITEM_IDS = new Set([
   'exp_pill_3',
   'potion_luck_minor',
   'potion_luck_major',
-  'potion_luck_extreme',
+  'potion_luck_supreme',
   'potion_exp_minor',
   'potion_exp_major',
   'potion_exp_extreme',
@@ -92,8 +93,22 @@ export async function useConsumableItem(userId, { itemId, category = 'pet', quan
   const uid = String(userId);
   const cleanItem = normalizeUseItemId(itemId);
   const normCategory = normalizeUseCategory(category);
-  const parsedQty = Number(String(quantity ?? '').trim());
-  const qty = Number.isFinite(parsedQty) && parsedQty >= 1 ? Math.floor(parsedQty) : 1;
+  const rawQtyStr = quantity === undefined || quantity === null ? '' : String(quantity).trim();
+  let qty = 1;
+  if (rawQtyStr !== '' && !/^\{.+\}$/.test(rawQtyStr)) {
+    const parsedQty = parsePositiveSafeInt(quantity);
+    if (parsedQty === null) {
+      return {
+        success: false,
+        status: 400,
+        error: 'INVALID_QUANTITY',
+        message: 'Số lượng vật phẩm sử dụng phải là số nguyên dương hợp lệ.',
+        image_url: '',
+        has_image: 'false',
+      };
+    }
+    qty = parsedQty;
+  }
 
   const finalize = (res) => {
     const payload = res && typeof res === 'object' ? res : { success: false, message: 'Không thể sử dụng vật phẩm.' };
@@ -120,7 +135,7 @@ export async function useConsumableItem(userId, { itemId, category = 'pet', quan
   }
 
   return finalize(await equipTarget(uid, {
-    target_id: cleanItem,
+    targetId: cleanItem,
     category: 'consumable',
     quantity: qty,
     extra_text: extraText,

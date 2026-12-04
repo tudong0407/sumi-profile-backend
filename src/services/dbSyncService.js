@@ -18,8 +18,8 @@ const DEFAULT_MAX_LOG_AGE_DAYS = 7;
 const DEFAULT_MAX_LOG_ROWS = 50_000;
 const SYNC_ADVISORY_LOCK_KEY = 8842022;
 
-// Tables with secondary UNIQUE constraints outside PK where a crash-tail UPDATE could collide with incoming INSERT/UPDATE
-const SECONDARY_UNIQUE_COLS_BY_TABLE = {
+// Tables with unconditional secondary UNIQUE constraints outside PK
+export const SECONDARY_UNIQUE_COLS_BY_TABLE = {
   user_shop_staff: [['pet_id']],
   user_shops: [['user_id', 'shop_type'], ['user_id', 'slot_index']],
   party_members: [['user_id']],
@@ -36,6 +36,22 @@ const SECONDARY_UNIQUE_COLS_BY_TABLE = {
   spirit_vein_sessions: [['slot_key']],
   tea_sessions: [['session_key']],
 };
+
+// Tables with predicate-scoped partial unique indexes outside PK
+export const PARTIAL_UNIQUE_INDEXES_BY_TABLE = {
+  explorer_expeditions: [{ cols: ['user_id'], matches: (r) => String(r?.status || '') === 'active' }],
+  user_domains: [
+    { cols: ['user_id', 'entity_kind'], matches: (r) => r?.is_equipped === true },
+    { cols: ['entity_kind', 'entity_id'], matches: (r) => r?.is_unique === true },
+  ],
+  user_pets: [{ cols: ['pet_type'], matches: (r) => r?.is_unique === true }],
+  user_pet_items: [{ cols: ['item_id'], matches: (r) => r?.is_unique === true }],
+  user_roles: [{ cols: ['user_id', 'equipped_slot'], matches: (r) => r?.equipped_slot !== null && r?.equipped_slot !== undefined }],
+};
+
+export function tableHasSecondaryOrPartialUnique(tableName) {
+  return Boolean(SECONDARY_UNIQUE_COLS_BY_TABLE[tableName] || PARTIAL_UNIQUE_INDEXES_BY_TABLE[tableName]);
+}
 
 const poolByConnectionString = new Map();
 
@@ -98,9 +114,22 @@ function cloneChangeRecord(item) {
   };
 }
 
+export function isVacatingRow(_tableName, op, row) {
+  if (String(op || '').trim().toUpperCase() === 'D') return true;
+  if (!row || typeof row !== 'object') return false;
+  if (row.status === 'claimed') return true;
+  if (row.is_equipped === false) return true;
+  if (row.is_active === false) return true;
+  if (Object.prototype.hasOwnProperty.call(row, 'equipped_slot') && row.equipped_slot === null) return true;
+  if (Object.prototype.hasOwnProperty.call(row, 'equipped_to_pet') && row.equipped_to_pet === null) return true;
+  return false;
+}
+
 /**
  * Compacts repeated mutations on the same (table_name, pk_json) in chronological order,
  * preserving the final op ('I', 'U', or 'D') and sorting cleanly.
+ * - On tables with secondary or partial unique indexes, keeps BOTH {op:'D'} and {op:'I'} when an earlier 'D' is followed by 'I'.
+ * - Tracks firstVacateSeq so vacating rows followed by non-vacating updates stay ordered before later slot-claiming rows.
  */
 export function deduplicateSyncChanges(changes = [], options = {}) {
   if (!Array.isArray(changes) || changes.length === 0) return [];
@@ -122,7 +151,7 @@ export function deduplicateSyncChanges(changes = [], options = {}) {
     });
   }
 
-  const latestByKey = new Map();
+  const stateByKey = new Map();
   for (const { item, idx } of withOrder) {
     if (!item || typeof item !== 'object') continue;
     const tableName = String(item.table_name || '').trim();
@@ -132,15 +161,72 @@ export function deduplicateSyncChanges(changes = [], options = {}) {
     const key = canonicalChangePkKey(tableName, pkObj);
     const cloned = cloneChangeRecord(item);
     delete cloned._mergeOrder;
-    latestByKey.set(key, {
+
+    const entryMerge = Number(item._mergeOrder ?? idx);
+    const entrySeq = Number(item.seq ?? idx);
+    const entryIdx = idx;
+    const hasSecondaryUnique = tableHasSecondaryOrPartialUnique(tableName);
+    const vacating = isVacatingRow(tableName, op, cloned.row_json);
+
+    let bucket = stateByKey.get(key);
+    if (!bucket) {
+      bucket = { savedDelete: null, latest: null };
+      stateByKey.set(key, bucket);
+    }
+
+    if (op === 'D') {
+      // A final D supersedes any earlier savedDelete + prior upserts for this PK
+      bucket.savedDelete = null;
+      bucket.latest = {
+        record: cloned,
+        sortMerge: entryMerge,
+        sortSeq: entrySeq,
+        sortIdx: entryIdx,
+        firstVacateSeq: entrySeq,
+      };
+      continue;
+    }
+
+    const prev = bucket.latest;
+    if (hasSecondaryUnique && prev && prev.record.op === 'D' && op === 'I') {
+      bucket.savedDelete = {
+        record: prev.record,
+        sortMerge: prev.sortMerge,
+        sortSeq: prev.sortSeq,
+        sortIdx: prev.sortIdx,
+      };
+      bucket.latest = {
+        record: cloned,
+        sortMerge: entryMerge,
+        sortSeq: entrySeq,
+        sortIdx: entryIdx,
+        firstVacateSeq: vacating ? entrySeq : null,
+      };
+      continue;
+    }
+
+    let firstVacateSeq = prev?.firstVacateSeq ?? null;
+    if (firstVacateSeq === null && vacating) {
+      firstVacateSeq = entrySeq;
+    }
+
+    const preserveEarlySort = prev && prev.firstVacateSeq !== null;
+    bucket.latest = {
       record: cloned,
-      sortMerge: Number(item._mergeOrder ?? idx),
-      sortSeq: Number(item.seq ?? idx),
-      sortIdx: idx,
-    });
+      sortMerge: preserveEarlySort ? Math.min(prev.sortMerge, entryMerge) : entryMerge,
+      sortSeq: preserveEarlySort ? Math.min(prev.sortSeq, entrySeq) : entrySeq,
+      sortIdx: preserveEarlySort ? Math.min(prev.sortIdx, entryIdx) : entryIdx,
+      firstVacateSeq,
+    };
   }
 
-  const compacted = [...latestByKey.values()].sort((a, b) => {
+  const emitted = [];
+  for (const bucket of stateByKey.values()) {
+    if (bucket.savedDelete) emitted.push(bucket.savedDelete);
+    if (bucket.latest) emitted.push(bucket.latest);
+  }
+
+  const compacted = emitted.sort((a, b) => {
     if (hasExplicitMergeOrder && a.sortMerge !== b.sortMerge) return a.sortMerge - b.sortMerge;
     if (a.sortSeq !== b.sortSeq) return a.sortSeq - b.sortSeq;
     return a.sortIdx - b.sortIdx;
@@ -156,14 +242,15 @@ function reindexSyncChangesSeq(changes = []) {
   }));
 }
 
-function buildSecondaryUniqueTupleKey(tableName, cols, rowObj) {
+function buildSecondaryUniqueTupleKey(tableName, cols, rowObj, partialRuleIndex = null) {
   if (!rowObj || typeof rowObj !== 'object') return null;
   const vals = [];
   for (const c of cols) {
     if (rowObj[c] === undefined || rowObj[c] === null) return null;
     vals.push([c, rowObj[c]]);
   }
-  return `${tableName}::${JSON.stringify(vals)}`;
+  const scope = partialRuleIndex === null ? 'sec' : `partial:${partialRuleIndex}:${cols.join(',')}`;
+  return `${tableName}::${scope}::${JSON.stringify(vals)}`;
 }
 
 /**
@@ -218,6 +305,13 @@ export function planCrashTailRevertAndReplay({
         const tupleKey = buildSecondaryUniqueTupleKey(rem.table_name, cols, rem.row_json);
         if (tupleKey) remoteUpsertUniqueTuples.add(tupleKey);
       }
+      const partialRules = PARTIAL_UNIQUE_INDEXES_BY_TABLE[rem.table_name] || [];
+      partialRules.forEach((rule, ruleIdx) => {
+        if (rule.matches(rem.row_json)) {
+          const tupleKey = buildSecondaryUniqueTupleKey(rem.table_name, rule.cols, rem.row_json, ruleIdx);
+          if (tupleKey) remoteUpsertUniqueTuples.add(tupleKey);
+        }
+      });
     }
   }
 
@@ -235,11 +329,17 @@ export function planCrashTailRevertAndReplay({
 
     if (entry.lastOp === 'U' && !remoteTouchedPks.has(pkKey) && entry.lastRow) {
       const uniqueGroups = SECONDARY_UNIQUE_COLS_BY_TABLE[entry.table_name] || [];
-      const collidesSecondaryUnique = uniqueGroups.some((cols) => {
+      const collidesUnconditional = uniqueGroups.some((cols) => {
         const tupleKey = buildSecondaryUniqueTupleKey(entry.table_name, cols, entry.lastRow);
         return tupleKey && remoteUpsertUniqueTuples.has(tupleKey);
       });
-      if (collidesSecondaryUnique) {
+      const partialRules = PARTIAL_UNIQUE_INDEXES_BY_TABLE[entry.table_name] || [];
+      const collidesPartial = partialRules.some((rule, ruleIdx) => {
+        if (!rule.matches(entry.lastRow)) return false;
+        const tupleKey = buildSecondaryUniqueTupleKey(entry.table_name, rule.cols, entry.lastRow, ruleIdx);
+        return tupleKey && remoteUpsertUniqueTuples.has(tupleKey);
+      });
+      if (collidesUnconditional || collidesPartial) {
         revertLocalTailPks.push({
           table_name: entry.table_name,
           pk_json: entry.pk_json,
@@ -615,8 +715,16 @@ async function pushPendingToTargets({
       const batchMaxSeq = Math.max(cursor, ...rawRows.map((r) => Number(r.seq || 0)));
 
       try {
+        const payloadChanges = (nodeRole === 'tuf' && targetName === 'supa')
+          ? compacted.map((r) => ({
+              ...r,
+              origin_node: r.origin_node || 'tuf',
+              origin_seq: r.origin_seq ?? r.seq,
+              ...(r.created_at ? { created_at: r.created_at } : {}),
+            }))
+          : compacted;
         const applyPayload = {
-          p_changes: compacted,
+          p_changes: payloadChanges,
           p_sequences: pulled.sequences || {},
           p_revert_deletes: [],
         };
@@ -890,11 +998,18 @@ async function pullAllRemoteChanges(candidateUrls, afterSeq, { supabaseKey, fetc
 function sortAndTagRemoteRows(pulledByTarget) {
   const allRemoteRows = Object.values(pulledByTarget).flat();
   allRemoteRows.sort((a, b) => {
-    const ta = a.created_at ? Date.parse(a.created_at) : 0;
-    const tb = b.created_at ? Date.parse(b.created_at) : 0;
-    if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return ta - tb;
-    const sa = Number(a.seq ?? 0);
-    const sb = Number(b.seq ?? 0);
+    const ca = a.created_at || '';
+    const cb = b.created_at || '';
+    const ta = ca ? Date.parse(ca) : NaN;
+    const tb = cb ? Date.parse(cb) : NaN;
+    if (Number.isFinite(ta) && Number.isFinite(tb)) {
+      if (ta !== tb) return ta - tb;
+      if (ca !== cb) return ca < cb ? -1 : 1;
+    } else if (ca !== cb) {
+      return ca < cb ? -1 : 1;
+    }
+    const sa = Number(a.origin_seq ?? a.seq ?? 0);
+    const sb = Number(b.origin_seq ?? b.seq ?? 0);
     return sa - sb;
   });
   const winningTargetByPk = new Map();

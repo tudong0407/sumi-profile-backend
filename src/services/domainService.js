@@ -4,6 +4,7 @@
  */
 
 import { supabase } from '../config/supabase.js';
+import { withGlobalUserLock } from '../utils/userMutex.js';
 import { getUserBusyExplorationAssets } from './explorerService.js';
 import {
   DOMAIN_CATALOG,
@@ -26,7 +27,7 @@ import {
   realmEmojiById,
 } from '../config/emojiHelper.js';
 import { ensureUserInitialized } from './profileService.js';
-import { normalizeEmojiAwareQuery, paginateFormattedLines, invalidateInventoryCache } from './inventoryService.js';
+import { normalizeEmojiAwareQuery, paginateFormattedLines, invalidateInventoryCache, clearStaleLoadoutReferences } from './inventoryService.js';
 import { syncActiveLoadoutFromCurrentGear, checkActiveLoadoutExplorerLock, withLoadoutLock } from './loadoutService.js';
 import { computeEffectiveDomainEnergy } from './battleEngine/domainEngine.js';
 import { evaluateSetBonus } from './battleEngine/setBonusEngine.js';
@@ -47,19 +48,8 @@ function sanitizeUserId(id) {
   return /^[0-9]{15,22}$/.test(s) ? s : null;
 }
 
-const domainLocks = new Map();
 async function withDomainLock(userId, fn) {
-  const prev = domainLocks.get(userId) || Promise.resolve();
-  let release;
-  const current = new Promise((r) => { release = r; });
-  domainLocks.set(userId, prev.then(() => current));
-  await prev;
-  try {
-    return await fn();
-  } finally {
-    release();
-    if (domainLocks.get(userId) === current) domainLocks.delete(userId);
-  }
+  return withGlobalUserLock(userId || 'global', fn);
 }
 
 export function getDomainEntityMeta(kind, entityId) {
@@ -448,6 +438,9 @@ export async function dismantleDomainEntity(userId, rawTarget) {
       const ops = [];
       const nowIso = new Date().toISOString();
       const labels = [];
+      const deletedDomainIds = [];
+      const deletedSenseIds = [];
+      const deletedRealmIds = [];
 
       for (const row of rows || []) {
         const meta = getMeta(row);
@@ -481,6 +474,9 @@ export async function dismantleDomainEntity(userId, rawTarget) {
           ops.push(supabase.from('user_domains').update({ quantity: 1, updated_at: nowIso }).eq('id', row.id));
         } else {
           ops.push(supabase.from('user_domains').delete().eq('id', row.id));
+          if (row.entity_kind === 'domain') deletedDomainIds.push(row.entity_id);
+          else if (row.entity_kind === 'sense') deletedSenseIds.push(row.entity_id);
+          else if (row.entity_kind === 'realm') deletedRealmIds.push(row.entity_id);
         }
       }
 
@@ -496,7 +492,16 @@ export async function dismantleDomainEntity(userId, rawTarget) {
       const nextBal = Number(user?.linh_thach || 0) + totalRefund;
       ops.push(supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', cleanId));
       ops.push(trackQuestActivity(cleanId, { craftDelta: totalUnits }));
+      if (deletedDomainIds.length > 0 || deletedSenseIds.length > 0 || deletedRealmIds.length > 0) {
+        ops.push(clearStaleLoadoutReferences(cleanId, {
+          domainIds: deletedDomainIds,
+          senseIds: deletedSenseIds,
+          realmIds: deletedRealmIds,
+          nowIso,
+        }));
+      }
       await Promise.all(ops);
+      await invalidateInventoryCache(cleanId);
 
       return {
         success: true,
@@ -551,9 +556,18 @@ export async function dismantleDomainEntity(userId, rawTarget) {
       ops.push(supabase.from('user_domains').update({ quantity: 1, updated_at: nowIso }).eq('id', row.id));
     } else {
       ops.push(supabase.from('user_domains').delete().eq('id', row.id));
+      const slotCol = resolved.kind === 'domain' ? 'domain_id' : resolved.kind === 'sense' ? 'sense_id' : 'realm_id';
+      ops.push(
+        supabase
+          .from('user_loadouts')
+          .update({ [slotCol]: null, updated_at: nowIso })
+          .eq('user_id', cleanId)
+          .eq(slotCol, resolved.meta.id),
+      );
     }
     ops.push(trackQuestActivity(cleanId, { craftDelta: 1 }));
     await Promise.all(ops);
+    invalidateInventoryCache(cleanId);
 
     return {
       success: true,

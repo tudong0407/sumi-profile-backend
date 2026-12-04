@@ -28,23 +28,13 @@ import {
 } from './profileService.js';
 import { trackQuestActivity } from './questService.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
+import { withGlobalUserLock } from '../utils/userMutex.js';
+import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 
-const dailyShopLocks = new Map();
 const memRotations = new Map();
 
 async function withDailyShopLock(userId, fn) {
-  const prev = dailyShopLocks.get(userId) || Promise.resolve();
-  let release;
-  const cur = new Promise((r) => { release = r; });
-  const queued = prev.then(() => cur);
-  dailyShopLocks.set(userId, queued);
-  await prev;
-  try {
-    return await fn();
-  } finally {
-    release();
-    if (dailyShopLocks.get(userId) === queued) dailyShopLocks.delete(userId);
-  }
+  return withGlobalUserLock(userId || 'global', fn);
 }
 
 export function getVnDateKey(date = new Date()) {
@@ -455,36 +445,32 @@ export async function buyDailyShopSlot(userId, rawSlotIndex, opts = {}) {
       };
     }
 
-    // Trừ Linh Thạch & tăng lượt mua trước
-    const nextBal = curBal - finalPrice;
-    await Promise.all([
-      supabase.from('users').update({ linh_thach: nextBal, updated_at: nowIso }).eq('user_id', cleanId),
-      supabase.from('daily_shop_purchases').upsert({
-        date_key: dateKey,
-        user_id: cleanId,
-        slot_index: slotIndex,
-        bought_count: boughtCount + 1,
-        updated_at: nowIso,
-      }, { onConflict: 'date_key,user_id,slot_index' }),
-    ]);
+    // Trừ Linh Thạch & tăng lượt mua atomically
+    const ltRes = await adjustUserLinhThachAtomic(cleanId, -finalPrice);
+    if (!ltRes.ok) {
+      return {
+        success: false,
+        status: 400,
+        error: 'INSUFFICIENT_LINH_THACH',
+        message: `Không đủ Linh Thạch! Cần **${finalPrice.toLocaleString('vi-VN')}** ${em('su_linhthach')}, hiện có **${Number(ltRes.newBalance ?? curBal).toLocaleString('vi-VN')}**.`,
+      };
+    }
+    const nextBal = Number(ltRes.newBalance ?? (curBal - finalPrice));
+    await supabase.from('daily_shop_purchases').upsert({
+      date_key: dateKey,
+      user_id: cleanId,
+      slot_index: slotIndex,
+      bought_count: boughtCount + 1,
+      updated_at: nowIso,
+    }, { onConflict: 'date_key,user_id,slot_index' });
 
     // Trao vật phẩm / Pet / Pháp Bảo (giữ nguyên bậc Khắc Ấn sẵn nếu có!)
     const grantQty = Math.max(1, Number(slot.bundle_qty || 1));
     const gradeOrder = { D: 1, C: 2, B: 3, A: 4, S: 5 };
     let grantNote = '';
     if (slot.kind === 'consumable') {
-      const { data: ex } = await supabase
-        .from('user_inventory')
-        .select('quantity')
-        .eq('user_id', cleanId)
-        .eq('item_id', slot.item_id)
-        .maybeSingle();
-      const nextQty = Number(ex?.quantity || 0) + grantQty;
-      if (ex) {
-        await supabase.from('user_inventory').update({ quantity: nextQty, item_category: 'consumable', updated_at: nowIso }).eq('user_id', cleanId).eq('item_id', slot.item_id);
-      } else {
-        await supabase.from('user_inventory').insert({ user_id: cleanId, item_id: slot.item_id, item_category: 'consumable', quantity: nextQty });
-      }
+      const invRes = await adjustInventoryQtyAtomic(cleanId, slot.item_id, 'consumable', grantQty);
+      const nextQty = invRes.ok ? invRes.newQty : grantQty;
       grantNote = `• Đã nhận **×${grantQty} ${slot.name}** (trong túi hiện có ×${nextQty}).`;
     } else if (slot.kind === 'pet') {
       const petDef = PET_CATALOG.find((p) => p.pet_type === slot.item_id);

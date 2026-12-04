@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { R2_LIMITS, checkAndTripBreaker } from '../../cloudflare/sumi-r2-guard/worker.js';
-import { handleRouterRequest } from '../../cloudflare/sumi-api-router/routerCore.js';
+import { handleRouterRequest, __resetRoutingModeCacheForTest } from '../../cloudflare/sumi-api-router/routerCore.js';
+import { PUBLIC_BASE_URL, ENABLE_R2_CDN, ASSET_CDN_BASE_URL } from '../../src/data/catalog.js';
+import { V19_CDN_BASE } from '../../src/data/v19DungeonCatalog.js';
+import { TEA_POT_IMAGE_URL, TEA_CHEERS_IMAGE_URL } from '../../src/services/teaHouseService.js';
+import { INCENSE_IMAGE_URL } from '../../src/services/luckAndFortuneService.js';
 
 test('sumi-r2-guard trips breaker at 8M Class B and calls custom domain disable', async () => {
   const calls = [];
@@ -31,6 +35,7 @@ test('sumi-r2-guard trips breaker at 8M Class B and calls custom domain disable'
 
 test('sumi-api-router fails over 530 from tuf.thodong.com to legacy.thodong.com and handles GAMING_MODE + fan-out', async () => {
   const origFetch = globalThis.fetch;
+  __resetRoutingModeCacheForTest();
   const kvStore = new Map([['ROUTING_MODE', 'AUTO']]);
   const env = {
     ROUTER_ADMIN_SECRET: 'test-secret',
@@ -119,11 +124,27 @@ test('sumi-api-router fails over 530 from tuf.thodong.com to legacy.thodong.com 
       return wrapCancel('legacy-200', new Response('{"ok":true}', { status: 200 }));
     };
     await kvStore.set('ROUTING_MODE', 'TUF');
+    __resetRoutingModeCacheForTest();
     const rFailover = await handleRouterRequest(new Request('https://api.thodong.com/health'), env);
     assert.equal(rFailover.status, 200);
     assert.equal(cancelLog.includes('tuf-530'), true);
     assert.equal(cancelLog.includes('legacy-200'), false);
   } finally {
+    __resetRoutingModeCacheForTest();
     globalThis.fetch = origFetch;
   }
+});
+
+test('Task 1: Backend PUBLIC_BASE_URL, ENABLE_R2_CDN defaults, and static asset URLs point to thodong.com', () => {
+  if (!process.env.PUBLIC_BASE_URL) {
+    assert.equal(PUBLIC_BASE_URL, 'https://api.thodong.com');
+  }
+  if (process.env.ENABLE_R2_CDN === undefined) {
+    assert.equal(ENABLE_R2_CDN, true);
+    assert.equal(ASSET_CDN_BASE_URL, 'https://cdn.thodong.com');
+  }
+  assert.equal(V19_CDN_BASE, 'https://cdn.thodong.com/v1_9');
+  assert.equal(TEA_POT_IMAGE_URL, 'https://cdn.thodong.com/v1_7_1_mini/tea_ceremony_pot.webp?v=3');
+  assert.equal(TEA_CHEERS_IMAGE_URL, 'https://cdn.thodong.com/v1_7_1_mini/tea_cup_cheers.webp?v=3');
+  assert.equal(INCENSE_IMAGE_URL, 'https://cdn.thodong.com/v1_7_1_mini/spirit_incense_burner.webp?v=3');
 });

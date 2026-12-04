@@ -17,7 +17,11 @@ import {
 import { em, tierEmoji, petEmoji, itemEmoji, domainEmoji, domainElementEmoji, senseEmoji, realmEmojiById, uiEm } from '../../config/emojiHelper.js';
 import { initDomainBattleState, processTurnDomainPhase, computeEffectiveDomainEnergy } from './domainEngine.js';
 import { getCombatantV13HaxList, V13_PET_HAX } from './v13HaxRegistry.js';
-import { supabase } from '../../config/supabase.js';
+import { supabase as _supabase } from '../../config/supabase.js';
+let supabase = _supabase;
+export function __setSupabaseMockForBattle(mockClient) {
+  supabase = mockClient === undefined ? _supabase : mockClient;
+}
 import { recordClanWarScore } from '../clanService.js';
 import { trackQuestActivity } from '../questService.js';
 import { applyAllSourceLtBonus, grantCombatBondPoints } from '../petBondService.js';
@@ -40,7 +44,8 @@ function getVietnamDateKey(date = new Date()) {
   const vnTime = new Date(date.getTime() + 7 * 3600 * 1000);
   return vnTime.toISOString().slice(0, 10);
 }
-import { ensureUserInitialized } from '../profileService.js';
+import { ensureUserInitialized, getProfileData } from '../profileService.js';
+import { getUserBusyExplorationAssets } from '../explorerService.js';
 import { renderBattleCard } from '../../canvas/battleRenderer.js';
 import { withCanvasRenderSlot } from '../../canvas/drawUtils.js';
 import {
@@ -869,7 +874,7 @@ function buildFullBattleLog({
   };
 }
 
-function createRng(seed, useStrongRng = false) {
+export function createRng(seed, useStrongRng = false) {
   if (typeof seed === 'number') {
     if (useStrongRng) {
       let h = Math.imul((seed ^ 0x9e3779b9) >>> 0, 0x85ebca6b) >>> 0;
@@ -1535,47 +1540,125 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
   const mode = safeOptions.mode || (isFreePve ? 'pve_free' : 'pvp');
   const rng = createRng(safeOptions.seed, safeOptions.useStrongRng === true || mode === 'bet_arena');
 
-  // Chặn nếu Linh Thú chính của người khiêu chiến đang bận đi Khám Phá (/explorer) hoặc Trọng Thương!
+  // Stage 1 Parallel Preload: activePetRow, busyExplorationAssets, discontentState & profiles cho cả 2 phía!
   const rawAttackerId = typeof attackerUserOrId === 'string'
     ? attackerUserOrId
     : (attackerUserOrId?.user_id || attackerUserOrId?.userId || '');
-  if (supabase && /^[0-9]{15,22}$/.test(String(rawAttackerId)) && !safeOptions.skipExplorerPetCheck) {
-    const { data: activePetRow } = await supabase
-      .from('user_pets')
-      .select('pet_name, status')
-      .eq('user_id', String(rawAttackerId))
-      .eq('is_active', true)
-      .maybeSingle();
-    if (activePetRow?.status === 'exploring') {
-      return {
-        success: false,
-        status: 400,
-        error: 'PET_BUSY_EXPLORING',
-        message: `${uiEm('ui_compass_dir')} Linh Thú chính **${activePetRow.pet_name}** của bạn hiện đang đi **Khám Phá Bản Đồ** (\`/explorer\`) nên không thể tham gia PvP/PvE!\n• Bạn có thể dùng \`/linhthu\` chuyển sang một **Linh Thú phụ đang rảnh** làm Pet chính để tiếp tục chiến đấu bình thường.`,
-      };
+  const rawDefenderId = typeof defenderUserOrId === 'string'
+    ? defenderUserOrId
+    : (defenderUserOrId?.user_id || defenderUserOrId?.userId || '');
+  const isSnowflake = (v) => /^[0-9]{15,22}$/.test(String(v));
+  const atkIsSnowflake = isSnowflake(rawAttackerId);
+  const defIsSnowflake = mode !== 'pve_free' && isSnowflake(rawDefenderId);
+
+  const isPrecompiledUnit = (u) => Boolean(u && u.currentHp !== undefined && u.maxHp !== undefined && u.petName !== undefined);
+  const needsProfileFetch = (u) => {
+    if (isPrecompiledUnit(u)) return false;
+    if (typeof u === 'string') return true;
+    if (typeof u === 'object' && u !== null) {
+      return !(u.pet && (u.username || u.name || u.userId || u.user_id));
     }
-    if (activePetRow?.status === 'injured') {
-      return {
-        success: false,
-        status: 400,
-        error: 'PET_INJURED',
-        message: `${uiEm('ui_heal_band')} Linh Thú chính **${activePetRow.pet_name}** đang bị **Trọng Thương** sau chuyến khám phá! Hãy dùng **Cửu Chuyển Hoàn Hồn Lộ** trong \`/explorer\` hoặc đổi sang Linh Thú khác.`,
-      };
-    }
+    return false;
+  };
+  const atkNeedsProfile = needsProfileFetch(attackerUserOrId);
+  const defNeedsProfile = mode !== 'pve_free' && needsProfileFetch(defenderUserOrId);
+  const atkProfileId = typeof attackerUserOrId === 'string'
+    ? attackerUserOrId
+    : (attackerUserOrId?.userId || attackerUserOrId?.user_id || 'unknown');
+  const defProfileId = typeof defenderUserOrId === 'string'
+    ? defenderUserOrId
+    : (defenderUserOrId?.userId || defenderUserOrId?.user_id || 'unknown');
+
+  const activePetPromise = (supabase && atkIsSnowflake && !safeOptions.skipExplorerPetCheck)
+    ? supabase
+        .from('user_pets')
+        .select('pet_name, status')
+        .eq('user_id', String(rawAttackerId))
+        .eq('is_active', true)
+        .maybeSingle()
+        .then((res) => res?.data || null, () => null)
+    : Promise.resolve(null);
+
+  const atkBusyExpPromise = safeOptions.preloadedAttackerBusyExp !== undefined
+    ? Promise.resolve(safeOptions.preloadedAttackerBusyExp)
+    : (!safeOptions.skipExplorerCheck && atkIsSnowflake
+        ? getUserBusyExplorationAssets(rawAttackerId).catch(() => null)
+        : Promise.resolve(undefined));
+
+  const atkDiscPromise = (mode !== 'bet_arena' && atkIsSnowflake && !safeOptions.ignoreDiscontent)
+    ? (safeOptions.preloadedDiscontentState !== undefined
+        ? Promise.resolve(safeOptions.preloadedDiscontentState)
+        : getActivePetDiscontentState(rawAttackerId).catch(() => null))
+    : Promise.resolve(undefined);
+
+  const atkProfilePromise = atkNeedsProfile
+    ? getProfileData(atkProfileId)
+    : Promise.resolve(null);
+
+  const isMirrorIds = defIsSnowflake && atkIsSnowflake && String(rawDefenderId) === String(rawAttackerId);
+  const defBusyExpPromise = mode === 'pve_free'
+    ? Promise.resolve(undefined)
+    : (safeOptions.preloadedDefenderBusyExp !== undefined
+        ? Promise.resolve(safeOptions.preloadedDefenderBusyExp)
+        : (!safeOptions.skipExplorerCheck && defIsSnowflake
+            ? (isMirrorIds ? atkBusyExpPromise : getUserBusyExplorationAssets(rawDefenderId).catch(() => null))
+            : Promise.resolve(undefined)));
+
+  const defDiscPromise = (mode !== 'pve_free' && mode !== 'bet_arena' && defIsSnowflake && !safeOptions.ignoreDiscontent)
+    ? (isMirrorIds ? atkDiscPromise : getActivePetDiscontentState(rawDefenderId).catch(() => null))
+    : Promise.resolve(undefined);
+
+  const defProfilePromise = defNeedsProfile
+    ? (atkNeedsProfile && String(defProfileId) === String(atkProfileId)
+        ? atkProfilePromise
+        : getProfileData(defProfileId))
+    : Promise.resolve(null);
+
+  const [
+    activePetRow,
+    atkBusyExp,
+    atkDiscState,
+    atkProfile,
+    defBusyExp,
+    defDiscState,
+    defProfile,
+  ] = await Promise.all([
+    activePetPromise,
+    atkBusyExpPromise,
+    atkDiscPromise,
+    atkProfilePromise,
+    defBusyExpPromise,
+    defDiscPromise,
+    defProfilePromise,
+  ]);
+
+  // Chặn nếu Linh Thú chính của người khiêu chiến đang bận đi Khám Phá (/explorer) hoặc Trọng Thương!
+  if (activePetRow?.status === 'exploring') {
+    return {
+      success: false,
+      status: 400,
+      error: 'PET_BUSY_EXPLORING',
+      message: `${uiEm('ui_compass_dir')} Linh Thú chính **${activePetRow.pet_name}** của bạn hiện đang đi **Khám Phá Bản Đồ** (\`/explorer\`) nên không thể tham gia PvP/PvE!\n• Bạn có thể dùng \`/linhthu\` chuyển sang một **Linh Thú phụ đang rảnh** làm Pet chính để tiếp tục chiến đấu bình thường.`,
+    };
+  }
+  if (activePetRow?.status === 'injured') {
+    return {
+      success: false,
+      status: 400,
+      error: 'PET_INJURED',
+      message: `${uiEm('ui_heal_band')} Linh Thú chính **${activePetRow.pet_name}** đang bị **Trọng Thương** sau chuyến khám phá! Hãy dùng **Cửu Chuyển Hoàn Hồn Lộ** trong \`/explorer\` hoặc đổi sang Linh Thú khác.`,
+    };
   }
 
   // Chặn 100% Đình Công CHỈ cho attacker (KHÔNG chặn defender), đặt TRƯỚC markBattleCooldown!
-  if (mode !== 'bet_arena' && /^[0-9]{15,22}$/.test(String(rawAttackerId)) && !safeOptions.ignoreDiscontent) {
-    const discState = await getActivePetDiscontentState(rawAttackerId).catch(() => null);
-    if (discState?.isStrike) {
-      return {
-        success: false,
-        status: 400,
-        error: 'PET_DISCONTENT_STRIKE',
-        discontent: discState.discontent,
-        message: `${em('pet_wallet_pouch', uiEm('ui_warn'))} Linh Thú chính **${discState.pet?.pet_name || 'Linh Thú'}** đang **Đình Công (100% Khó Chịu)** vì thiếu tiêu vặt!\n• Hãy mở \`/quanli\` dùng **Bồi Thường Khẩn (1x ngân sách min)** để hạ ngay \`100% -> 65%\` hoặc cấp ví tiêu vặt cho bé.`,
-      };
-    }
+  if (atkDiscState?.isStrike) {
+    return {
+      success: false,
+      status: 400,
+      error: 'PET_DISCONTENT_STRIKE',
+      discontent: atkDiscState.discontent,
+      message: `${em('pet_wallet_pouch', uiEm('ui_warn'))} Linh Thú chính **${atkDiscState.pet?.pet_name || 'Linh Thú'}** đang **Đình Công (100% Khó Chịu)** vì thiếu tiêu vặt!\n• Hãy mở \`/quanli\` dùng **Bồi Thường Khẩn (1x ngân sách min)** để hạ ngay \`100% -> 65%\` hoặc cấp ví tiêu vặt cho bé.`,
+    };
   }
 
   if (safeOptions.enforceCooldown === true) {
@@ -1597,16 +1680,35 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
   }
 
   const combatantOpts = (mode === 'bet_arena' || safeOptions.ignoreDiscontent) ? { ignoreDiscontent: true } : {};
-  const attacker = await compileCombatant(attackerUserOrId, 'attacker', combatantOpts);
+  const atkCompileOpts = {
+    ...combatantOpts,
+    ...(safeOptions.skipExplorerCheck ? { skipExplorerCheck: true } : {}),
+    ...(atkBusyExp !== undefined ? { preloadedBusyExp: atkBusyExp } : {}),
+    ...(atkDiscState !== undefined ? { preloadedDiscontentState: atkDiscState } : {}),
+  };
+  const defCompileOpts = {
+    ...combatantOpts,
+    ...(safeOptions.skipExplorerCheck ? { skipExplorerCheck: true } : {}),
+    ...(defBusyExp !== undefined ? { preloadedBusyExp: defBusyExp } : {}),
+    ...(defDiscState !== undefined ? { preloadedDiscontentState: defDiscState } : {}),
+  };
+  const atkInput = atkProfile || attackerUserOrId;
+  const defInput = defProfile || defenderUserOrId;
+
+  let attacker = null;
   let defender = null;
   let opponentBand = null;
 
   if (mode === 'pve_free') {
+    attacker = await compileCombatant(atkInput, 'attacker', atkCompileOpts);
     const pve = await resolveFreePveOpponent(attacker, rng);
     defender = pve.combatant;
     opponentBand = pve.band;
   } else {
-    defender = await compileCombatant(defenderUserOrId, 'defender', combatantOpts);
+    [attacker, defender] = await Promise.all([
+      compileCombatant(atkInput, 'attacker', atkCompileOpts),
+      compileCombatant(defInput, 'defender', defCompileOpts),
+    ]);
   }
 
   if (safeOptions.dungeonRules) {
@@ -2259,35 +2361,43 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
       })
     : Promise.resolve(null);
 
-  // Ver 1.5 Speed-up:
+  // Ver 1.5 + v2.2 Speed-up:
   // - Tháp (preRenderMode === 'final_only' hoặc mode === 'tower'): CHỈ pre-render đúng 1 khung Kết Quả Cuối (giảm ~80% CPU).
-  // - 1v1 (/battle): CHỈ pre-render Khung 1 + Khung Cuối; các khung giữa render on-demand 0.62x khi mở Web Log.
+  // - 1v1 (/battle): Khung Cuối (`finalFrameTask`) được ưu tiên render & race <= 800ms để có sẵn trong RAM cache trước khi trả response;
+  //   Khung 1 (`midFrameTask`) & tác vụ DB chạy song song trong background (`bgTasks`).
   const isFinalOnly = safeOptions.preRenderMode === 'final_only' || mode === 'tower';
-  const framesToPreRender = safeOptions.preRender === false
+  const finalFrameMeta = safeOptions.preRender === false
+    ? null
+    : (framesMeta.find((f) => f.isFinal) || null);
+  const midFramesToPreRender = (safeOptions.preRender === false || isFinalOnly)
     ? []
-    : isFinalOnly
-      ? framesMeta.filter((f) => f.isFinal)
-      : framesMeta.filter((f) => f.index === 1 || f.isFinal);
+    : framesMeta.filter((f) => f.index === 1 && !f.isFinal);
 
-  const preRenderTask = framesToPreRender.length > 0
-    ? Promise.all(
-      framesToPreRender.map(async (f) => {
-        try {
-          const buf = await renderBattleCardQueued(`battle:${battleId}:${f.index}:webp`, finalResult, {
-            renderTarget: f.isFinal ? 'battle_final' : 'battle_mid',
-            format: 'webp',
-            frame: f,
-          });
-          if (buf) {
-            frameBuffers.set(f.index, buf);
-            setCachedTurnBuffer(battleId, `frame:${f.index}`, buf);
-          }
-        } catch (err) {
-          console.warn(`[BattleService] Pre-render frame ${f.index} failed:`, err.message);
-        }
-      }),
-    )
+  const renderAndCacheFrame = async (f) => {
+    try {
+      const buf = await renderBattleCardQueued(`battle:${battleId}:${f.index}:webp`, finalResult, {
+        renderTarget: f.isFinal ? 'battle_final' : 'battle_mid',
+        format: 'webp',
+        frame: f,
+      });
+      if (buf) {
+        frameBuffers.set(f.index, buf);
+        setCachedTurnBuffer(battleId, `frame:${f.index}`, buf);
+      }
+      return buf || null;
+    } catch (err) {
+      console.warn(`[BattleService] Pre-render frame ${f.index} failed:`, err.message);
+      return null;
+    }
+  };
+
+  const finalFrameTask = finalFrameMeta ? renderAndCacheFrame(finalFrameMeta) : null;
+  const midFrameTask = midFramesToPreRender.length > 0
+    ? Promise.all(midFramesToPreRender.map(renderAndCacheFrame))
     : Promise.resolve();
+  const preRenderTask = finalFrameTask
+    ? Promise.all([finalFrameTask, midFrameTask])
+    : midFrameTask;
 
   const clanWarTask = (!safeOptions.skipClanWar && supabase && /^[0-9]{17,20}$/.test(String(winner.id || '')))
     ? (async () => {
@@ -2325,6 +2435,18 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
     await bgTasks;
   } else {
     void bgTasks;
+    if (finalFrameTask) {
+      let raceTimer = null;
+      await Promise.race([
+        finalFrameTask,
+        new Promise((r) => {
+          raceTimer = setTimeout(r, 800);
+          raceTimer.unref?.();
+        }),
+      ]).finally(() => {
+        if (raceTimer) clearTimeout(raceTimer);
+      });
+    }
   }
 
   return finalResult;
@@ -2346,8 +2468,8 @@ export function simulateBattleFast(attacker, defender, options = {}) {
   triggerGenesisBattleStart([attacker], [defender], rng, gFastOpts);
   const domainState = initDomainBattleState(attacker, defender);
 
-  const atkHasSpeedPriority = hasPet(attacker, 'loi_dinh_kim_ho') || Boolean(V13_PET_HAX[attacker.petType]?.firstStrike);
-  const defHasSpeedPriority = hasPet(defender, 'loi_dinh_kim_ho') || Boolean(V13_PET_HAX[defender.petType]?.firstStrike);
+  const atkHasSpeedPriority = hasPet(attacker, 'loi_dinh_kim_ho') || hasHax(attacker, 'lôi quang tốc') || Boolean(V13_PET_HAX[attacker.petType]?.firstStrike);
+  const defHasSpeedPriority = hasPet(defender, 'loi_dinh_kim_ho') || hasHax(defender, 'lôi quang tốc') || Boolean(V13_PET_HAX[defender.petType]?.firstStrike);
 
   const elemAtoD = getElementalAdvantage(attacker.element, defender.element);
   const elemDtoA = getElementalAdvantage(defender.element, attacker.element);

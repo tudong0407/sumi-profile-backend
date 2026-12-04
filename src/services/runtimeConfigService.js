@@ -25,7 +25,7 @@ export const CANVAS_RENDER_DEFAULTS = Object.freeze({
     height: 750,
     lockAspect: true,
     fitMode: 'contain',
-    webpQuality: 85,
+    webpQuality: 82,
     label: '/profile Hồ Sơ Tu Tiên',
   },
   rank: {
@@ -230,7 +230,7 @@ export const RUNTIME_CONFIG_SCHEMA = {
       maxWager: { type: 'integer', default: 5000, min: 50, max: 1000000, step: 100, visibility: 'public', label: 'Mức Cược Tối Đa', unit: 'Chip' },
       cashoutFeeRate: { type: 'number', default: 0.05, min: 0, max: 0.5, step: 0.01, visibility: 'public', label: 'Phí Rút Chip Sang LT' },
       dailyWinChipCap: { type: 'integer', default: 5000, min: 100, max: 1000000, step: 100, visibility: 'public', label: 'Trần Thắng Chip Mỗi Ngày', unit: 'Chip' },
-      payoutMultiplier: { type: 'number', default: 2.0, min: 1.05, max: 10.0, step: 0.05, visibility: 'public', label: 'Hệ Số Trả Thưởng', unit: 'x' },
+      payoutMultiplier: { type: 'number', default: 1.95, min: 1.05, max: 10.0, step: 0.05, visibility: 'public', label: 'Hệ Số Trả Thưởng', unit: 'x' },
       streakStepPct: { type: 'number', default: 0.05, min: 0, max: 0.5, step: 0.01, visibility: 'hidden', label: 'Bước Thưởng Chuỗi Thắng' },
       streakCapPct: { type: 'number', default: 0.25, min: 0, max: 2.0, step: 0.05, visibility: 'hidden', label: 'Trần Thưởng Chuỗi Thắng' },
       botUniqueChance: { type: 'number', default: 0.4, min: 0, max: 1.0, step: 0.05, visibility: 'hidden', label: 'Tỷ Lệ Bot Độc Nhất' },

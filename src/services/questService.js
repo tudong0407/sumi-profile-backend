@@ -8,6 +8,7 @@
  */
 
 import { supabase as _supabase } from '../config/supabase.js';
+import { withGlobalUserLock } from '../utils/userMutex.js';
 let supabase = _supabase;
 import {
   PET_CATALOG,
@@ -218,7 +219,6 @@ const TOWER_REALM_POOLS = {
   mythic: DIVINE_REALM_CATALOG.filter((r) => !r.is_exclusive_fuyumi && r.rarity_key === 'mythic'),
 };
 
-const questLocks = new Map();
 let _memQuestStore = null;
 
 export function __resetQuestTestStore(seed = null) {
@@ -247,18 +247,7 @@ export function __getQuestTestState(userId) {
 }
 
 async function withQuestLock(userId, fn) {
-  const prev = questLocks.get(userId) || Promise.resolve();
-  let release;
-  const current = new Promise((res) => { release = res; });
-  const queued = prev.then(() => current);
-  questLocks.set(userId, queued);
-  await prev;
-  try {
-    return await fn();
-  } finally {
-    release();
-    if (questLocks.get(userId) === queued) questLocks.delete(userId);
-  }
+  return withGlobalUserLock(userId || 'global', fn);
 }
 
 export function getVnDateKey(date = new Date()) {

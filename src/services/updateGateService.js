@@ -6,6 +6,7 @@
  */
 
 import { supabase as _supabase } from '../config/supabase.js';
+import { withGlobalUserLock } from '../utils/userMutex.js';
 let supabase = _supabase;
 import { LATEST_VERSION, getChangelogPayload, getUpdateAckReward, getUpdateAckBundle } from '../data/changelogs.js';
 import { em, farmEmoji } from '../config/emojiHelper.js';
@@ -50,19 +51,9 @@ export function __getUpdateGateTestState(userId) {
 
 const ackVersionCache = new Map();
 const MAX_ACK_CACHE = 2000;
-const ackLocks = new Map();
 
 async function withAckLock(userId, fn) {
-  const prev = ackLocks.get(userId) || Promise.resolve();
-  let release;
-  const cur = new Promise((res) => { release = res; });
-  ackLocks.set(userId, prev.then(() => cur));
-  await prev;
-  try {
-    return await fn();
-  } finally {
-    release();
-  }
+  return withGlobalUserLock(userId || 'global', fn);
 }
 
 function setAckCache(userId, version) {
@@ -158,8 +149,8 @@ export async function checkUpdateGate(userId) {
         message: `Tiên Giới đã cập nhật lên **v${LATEST_VERSION}**! Hãy bấm nút **Tôi Đã Đọc & Xác Nhận Cập Nhật** để nhận **${bundle.summary}** và tiếp tục chơi.`,
         top_text: `## ${em('su_sparkle')} CẬP NHẬT MỚI v${LATEST_VERSION}\n• Dùng \`/updates\` để nhận **${bundle.summary}** rồi bấm lại lệnh này!`,
         body_text: `Tiên Giới đã cập nhật lên **v${LATEST_VERSION}**! Hãy chạy \`/updates\` hoặc bấm nút **Tôi Đã Đọc & Xác Nhận** để nhận **${bundle.summary}** và mở khóa tiếp tục tu luyện.`,
-        thumbnail_url: 'https://lfvtysacdoadtvskqgkt.supabase.co/storage/v1/object/public/sumi-static-assets/v1_9/banner_dungeon_hall.webp',
-        image_url: 'https://lfvtysacdoadtvskqgkt.supabase.co/storage/v1/object/public/sumi-static-assets/v1_9/banner_dungeon_hall.webp',
+        thumbnail_url: 'https://cdn.thodong.com/v1_9/banner_dungeon_hall.webp',
+        image_url: 'https://cdn.thodong.com/v1_9/banner_dungeon_hall.webp',
         footer: '',
       },
     };

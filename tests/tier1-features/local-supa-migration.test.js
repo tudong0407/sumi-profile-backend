@@ -10,12 +10,15 @@ import {
   reportDbFailover,
   resolveNodeRole,
   getDbNodeUrlMap,
+  isLanUrlReachableOnLocalSubnet,
+  __resetSubnetCacheForTest,
   __resetDbControlPlaneForTests,
 } from '../../src/config/supabase.js';
 import {
   isAuthorizedPostgrestRequest,
   rewriteSupabaseRestPath,
   createPostgrestProxyServer,
+  isProxySyncLoopsDisabled,
 } from '../../scripts/postgrest_proxy.mjs';
 
 test('formatSqlLiteral formats scalar, jsonb, array, uuid, and timestamptz safely', () => {
@@ -152,11 +155,34 @@ test('getDbEndpointChain maps LEGACY/TUF/SUPA modes, excludes legacy during sync
     DB_URL_SUPA: 'https://lfvtysacdoadtvskqgkt.supabase.co',
   };
 
-  const legacyChain = getDbEndpointChain({ selectedMode: 'LEGACY', activeWriter: 'legacy' }, nodeMap);
+  const onLanInterfaces = {
+    WiFi: [{ family: 'IPv4', internal: false, address: '192.168.1.50' }],
+  };
+  const legacyChain = getDbEndpointChain(
+    { selectedMode: 'LEGACY', activeWriter: 'legacy' },
+    nodeMap,
+    { interfaces: onLanInterfaces },
+  );
   assert.deepEqual(
     legacyChain.map((e) => `${e.source}:${e.url}`),
     [
       'legacy:http://192.168.1.91:5435',
+      'legacy:https://supa.thodong.com',
+      'tuf:http://127.0.0.1:5435',
+      'tuf:https://tuf-supa.thodong.com',
+      'supa:https://lfvtysacdoadtvskqgkt.supabase.co',
+    ],
+  );
+
+  // When off-subnet (e.g. WiFi 172.16.29.x), unreachable LAN IPv4 is skipped immediately if fallback exists
+  const offLanChain = getDbEndpointChain(
+    { selectedMode: 'LEGACY', activeWriter: 'legacy' },
+    nodeMap,
+    { interfaces: { WiFi: [{ family: 'IPv4', internal: false, address: '172.16.29.247' }] } },
+  );
+  assert.deepEqual(
+    offLanChain.map((e) => `${e.source}:${e.url}`),
+    [
       'legacy:https://supa.thodong.com',
       'tuf:http://127.0.0.1:5435',
       'tuf:https://tuf-supa.thodong.com',
@@ -224,6 +250,7 @@ test('createResilientSupabaseFetch dynamic failover obeys Render block, 3s debou
     dynamic: true,
     nodeUrlMap: nodeMap,
     nodeRole: 'tuf',
+    interfaces: { WiFi: [{ family: 'IPv4', internal: false, address: '192.168.1.50' }] },
     getState: () => ({ selectedMode: 'LEGACY', effectiveSource: 'legacy', activeWriter: 'legacy' }),
     refreshState: async () => {
       refreshedCount += 1;
@@ -313,6 +340,7 @@ test('Final Review Critical #2: dynamic failover awaits reportFailover BEFORE at
     dynamic: true,
     nodeUrlMap: nodeMap,
     nodeRole: 'tuf',
+    interfaces: { WiFi: [{ family: 'IPv4', internal: false, address: '192.168.1.50' }] },
     getState: () => ({ selectedMode: 'LEGACY', effectiveSource: 'legacy', activeWriter: 'legacy' }),
     cooldownMap: new Map(),
     reportFailover: async () => {
@@ -506,4 +534,65 @@ test('Final Review Important #5: force refreshDbControlState bypasses stale inFl
   await sharedDynFetch2('http://192.168.1.91:5435/rest/v1/users');
   assert.equal(secondCalls[0], 'http://127.0.0.1:5435/rest/v1/users');
   __resetDbControlPlaneForTests();
+});
+
+test('Task 2: Smart Subnet DB routing skips unreachable LAN IPv4 (192.168.1.91) when fallback exists & Legacy clears DB_URL_LEGACY_FALLBACK', async () => {
+  const fs = await import('node:fs');
+  __resetSubnetCacheForTest();
+
+  const offLanIfaces = {
+    WiFi: [{ family: 'IPv4', internal: false, address: '172.16.29.247' }],
+    Loopback: [{ family: 'IPv4', internal: true, address: '127.0.0.1' }],
+  };
+  const onLanIfaces = {
+    Ethernet: [{ family: 'IPv4', internal: false, address: '192.168.1.55' }],
+  };
+
+  // Loopback & public cloud URLs are never filtered out
+  assert.equal(isLanUrlReachableOnLocalSubnet('http://127.0.0.1:5435', { interfaces: offLanIfaces }), true);
+  assert.equal(isLanUrlReachableOnLocalSubnet('http://localhost:5435', { interfaces: offLanIfaces }), true);
+  assert.equal(isLanUrlReachableOnLocalSubnet('http://[::1]:5435', { interfaces: offLanIfaces }), true);
+  assert.equal(isLanUrlReachableOnLocalSubnet('https://supa.thodong.com', { interfaces: offLanIfaces }), true);
+  assert.equal(isLanUrlReachableOnLocalSubnet('https://lfvtysacdoadtvskqgkt.supabase.co', { interfaces: offLanIfaces }), true);
+
+  // RFC1918 LAN IPv4 checks /24 prefix against non-internal IPv4 addresses
+  assert.equal(isLanUrlReachableOnLocalSubnet('http://192.168.1.91:5435', { interfaces: offLanIfaces }), false);
+  assert.equal(isLanUrlReachableOnLocalSubnet('http://192.168.1.91:5435', { interfaces: onLanIfaces }), true);
+  assert.equal(isLanUrlReachableOnLocalSubnet('http://10.0.0.5:5435', { interfaces: offLanIfaces }), false);
+  assert.equal(isLanUrlReachableOnLocalSubnet('http://172.16.29.10:5435', { interfaces: offLanIfaces }), true);
+  assert.equal(isLanUrlReachableOnLocalSubnet('http://172.16.30.10:5435', { interfaces: offLanIfaces }), false);
+
+  // If NO fallback exists, primary LAN hop is NOT dropped
+  const noFallbackChain = getDbEndpointChain(
+    { selectedMode: 'LEGACY', activeWriter: 'legacy' },
+    { DB_URL_LEGACY: 'http://192.168.1.91:5435', DB_URL_SUPA: 'https://supa.example.co' },
+    { interfaces: offLanIfaces },
+  );
+  assert.equal(noFallbackChain[0].url, 'http://192.168.1.91:5435');
+
+  // Legacy role defaults DB_URL_LEGACY_FALLBACK to '' (preventing self-hairpin through supa.thodong.com)
+  const legacyDefaultMap = getDbNodeUrlMap({ NODE_ROLE: 'legacy', SUPABASE_FALLBACK_URL: 'https://supa.thodong.com' });
+  assert.equal(legacyDefaultMap.DB_URL_LEGACY_FALLBACK, '');
+  const legacyExplicitMap = getDbNodeUrlMap({ NODE_ROLE: 'legacy', DB_URL_LEGACY_FALLBACK: 'https://custom-fb.thodong.com' });
+  assert.equal(legacyExplicitMap.DB_URL_LEGACY_FALLBACK, 'https://custom-fb.thodong.com');
+  const tufMap = getDbNodeUrlMap({ NODE_ROLE: 'tuf' });
+  assert.equal(tufMap.DB_URL_LEGACY_FALLBACK, 'https://supa.thodong.com');
+
+  // Single sync loop owner guards
+  assert.equal(isProxySyncLoopsDisabled({ DISABLE_PROXY_SYNC_LOOPS: '1' }), true);
+  assert.equal(isProxySyncLoopsDisabled({ DISABLE_PROXY_SYNC_LOOPS: '0' }), false);
+  assert.equal(isProxySyncLoopsDisabled({}), false);
+
+  const proxySrc = fs.readFileSync('scripts/postgrest_proxy.mjs', 'utf8');
+  assert.match(proxySrc, /DISABLE_PROXY_SYNC_LOOPS/);
+  assert.match(proxySrc, /\[PostgREST Proxy\] Sync loops delegated to backend \(DISABLE_PROXY_SYNC_LOOPS=1\)/);
+
+  const serverSrc = fs.readFileSync('src/server.js', 'utf8');
+  assert.match(serverSrc, /DISABLE_BACKEND_SYNC_LOOPS/);
+
+  const ps1Src = fs.readFileSync('scripts/setup_legacy_local_supa.ps1', 'utf8');
+  assert.match(ps1Src, /'DB_URL_LEGACY_FALLBACK'\s*=\s*''/);
+  assert.match(ps1Src, /'DISABLE_PROXY_SYNC_LOOPS'\s*=\s*'1'/);
+
+  __resetSubnetCacheForTest();
 });

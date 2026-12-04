@@ -111,14 +111,18 @@ export function computeRoleBuffTotalsFromList(roleIds = [], userLevel = 1) {
 
 export async function computeRoleBuffTotals(userId, userLevel = 1, extraRoleIds = [], now = new Date()) {
   const combined = [...(Array.isArray(extraRoleIds) ? extraRoleIds : [...(extraRoleIds || [])])];
+  const maxSlots = getMaxRoleSlotsByLevel(userLevel);
   if (supabase && userId) {
     try {
       const { data: equipped } = await supabase
         .from('user_roles')
-        .select('role_id, is_permanent, expires_at')
+        .select('role_id, is_permanent, expires_at, equipped_slot')
         .eq('user_id', userId)
         .eq('is_equipped', true);
       for (const r of equipped || []) {
+        if (r.equipped_slot !== null && r.equipped_slot !== undefined && Number(r.equipped_slot) > maxSlots) {
+          continue;
+        }
         if (r.is_permanent || !r.expires_at || new Date(r.expires_at) > now) {
           combined.push(r.role_id);
         }

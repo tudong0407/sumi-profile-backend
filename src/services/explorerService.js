@@ -14,7 +14,11 @@
  *   + Pháp Bảo Độc Nhất & Linh Vực: an toàn tuyệt đối, bay về kho chủ nhân.
  */
 
-import { supabase } from '../config/supabase.js';
+import { supabase as _supabase } from '../config/supabase.js';
+let supabase = _supabase;
+export function __setSupabaseMockForExplorer(mockClient) {
+  supabase = mockClient === undefined ? _supabase : mockClient;
+}
 import {
   PET_CATALOG,
   PET_BY_TYPE,

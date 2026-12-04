@@ -256,29 +256,31 @@ END `$`$;
   try {
     if ($NodeRole -eq 'TUF') {
       $SetEnvVars = [ordered]@{
-        'NODE_ROLE'              = 'tuf'
-        'SUPABASE_URL'           = 'http://127.0.0.1:5435'
-        'SUPABASE_FALLBACK_URL'  = 'https://tuf-supa.thodong.com'
-        'DB_URL_LEGACY'          = 'http://192.168.1.91:5435'
-        'DB_URL_LEGACY_FALLBACK' = 'https://supa.thodong.com'
-        'DB_URL_TUF'             = 'http://127.0.0.1:5435'
-        'DB_URL_SUPA'            = 'https://lfvtysacdoadtvskqgkt.supabase.co'
+        'NODE_ROLE'                = 'tuf'
+        'SUPABASE_URL'             = 'http://127.0.0.1:5435'
+        'SUPABASE_FALLBACK_URL'    = 'https://tuf-supa.thodong.com'
+        'DB_URL_LEGACY'            = 'http://192.168.1.91:5435'
+        'DB_URL_LEGACY_FALLBACK'   = 'https://supa.thodong.com'
+        'DB_URL_TUF'               = 'http://127.0.0.1:5435'
+        'DB_URL_SUPA'              = 'https://lfvtysacdoadtvskqgkt.supabase.co'
+        'DISABLE_PROXY_SYNC_LOOPS' = '1'
       }
       $DefaultEnvVars = [ordered]@{
         'DB_URL_TUF_FALLBACK' = 'https://tuf-supa.thodong.com'
       }
     } else {
       $SetEnvVars = [ordered]@{
-        'NODE_ROLE'             = 'legacy'
-        'SUPABASE_URL'          = 'http://127.0.0.1:5435'
-        'SUPABASE_FALLBACK_URL' = 'https://supa.thodong.com'
-        'DB_URL_LEGACY'         = 'http://127.0.0.1:5435'
+        'NODE_ROLE'                = 'legacy'
+        'SUPABASE_URL'             = 'http://127.0.0.1:5435'
+        'SUPABASE_FALLBACK_URL'    = 'https://supa.thodong.com'
+        'DB_URL_LEGACY'            = 'http://127.0.0.1:5435'
+        'DB_URL_LEGACY_FALLBACK'   = ''
+        'DISABLE_PROXY_SYNC_LOOPS' = '1'
       }
       $DefaultEnvVars = [ordered]@{
-        'DB_URL_LEGACY_FALLBACK' = 'https://supa.thodong.com'
-        'DB_URL_TUF'             = 'https://tuf-supa.thodong.com'
-        'DB_URL_TUF_FALLBACK'    = 'https://tuf-supa.thodong.com'
-        'DB_URL_SUPA'            = 'https://lfvtysacdoadtvskqgkt.supabase.co'
+        'DB_URL_TUF'          = 'https://tuf-supa.thodong.com'
+        'DB_URL_TUF_FALLBACK' = 'https://tuf-supa.thodong.com'
+        'DB_URL_SUPA'         = 'https://lfvtysacdoadtvskqgkt.supabase.co'
       }
     }
     Update-EnvFile -Path $EnvPath -SetVars $SetEnvVars -DefaultVars $DefaultEnvVars

@@ -192,10 +192,10 @@ test('buildSyncSchemaSql uses DO NOTHING for all-PK tables and escapes quotes cl
 test('introspectSchemaMetaFromDb builds identical tableMetaList shape from mock pg_catalog queries', async () => {
   const mockClient = {
     async query(sql) {
-      if (sql.includes('FROM pg_class cls') && sql.includes("cls.relkind = 'r'") && !sql.includes('pg_attribute') && !sql.includes('pg_constraint')) {
+      if (sql.includes('FROM pg_class cls') && sql.includes("cls.relkind = 'r'") && !sql.includes('pg_attribute') && !sql.includes('pg_constraint') && !sql.includes('pg_index')) {
         return { rows: [{ table_name: 'clans' }, { table_name: 'users' }] };
       }
-      if (sql.includes('FROM pg_attribute a') && !sql.includes('pg_constraint')) {
+      if (sql.includes('FROM pg_attribute a') && !sql.includes('pg_constraint') && !sql.includes('pg_index')) {
         return {
           rows: [
             { table_name: 'clans', column_name: 'clan_id', formatted_type: 'character varying(50)', udt_name: 'varchar', not_null: true, default_expr: null },
@@ -219,6 +219,9 @@ test('introspectSchemaMetaFromDb builds identical tableMetaList shape from mock 
             { table_name: 'users', constraint_name: 'users_clan_id_fkey', ref_table: 'clans', columns: ['clan_id'], ref_columns: ['clan_id'] },
           ],
         };
+      }
+      if (sql.includes("con.contype = 'u'") || sql.includes('FROM pg_index')) {
+        return { rows: [] };
       }
       if (sql.includes("s.relkind = 'S'")) {
         return { rows: [] };
@@ -281,18 +284,18 @@ test('Finding 1: unique_violation retry delete-flush uses (seq, ord) ordering an
   assert.match(upsertSection, /FOR v_item, v_item_ord IN\s+SELECT e\.value, e\.ord/i);
   assert.match(
     upsertSection,
-    /\(COALESCE\(\(d\.value ->> 'seq'\)::bigint, 0\), d\.ord\) < \(COALESCE\(\(v_item ->> 'seq'\)::bigint, 0\), v_item_ord\)/,
+    /\(COALESCE\(NULLIF\(btrim\(COALESCE\(d\.value ->> 'seq', ''\)\), ''\)::bigint, 0\), d\.ord\) < \(COALESCE\(NULLIF\(btrim\(COALESCE\(v_item ->> 'seq', ''\)\), ''\)::bigint, 0\), v_item_ord\)/,
   );
   assert.match(
     upsertSection,
-    /\(COALESCE\(\(u\.value ->> 'seq'\)::bigint, 0\), u\.u_ord\) < \(COALESCE\(\(v_item ->> 'seq'\)::bigint, 0\), v_item_ord\)/,
+    /\(COALESCE\(NULLIF\(btrim\(COALESCE\(u\.value ->> 'seq', ''\)\), ''\)::bigint, 0\), u\.u_ord\) < \(COALESCE\(NULLIF\(btrim\(COALESCE\(v_item ->> 'seq', ''\)\), ''\)::bigint, 0\), v_item_ord\)/,
   );
   assert.match(upsertSection, /v_flushed_delete_keys := array_append\(v_flushed_delete_keys, \(v_del_seq \|\| ':' \|\| v_del_ord\)\);/);
 
   // Step 2B skips only individual flushed keys so later D entries still run
   assert.match(
     deleteSection,
-    /NOT \(\(COALESCE\(\(d\.value ->> 'seq'\)::bigint, 0\) \|\| ':' \|\| d\.ord\) = ANY\(v_flushed_delete_keys\)\)/,
+    /NOT \(\(COALESCE\(NULLIF\(btrim\(COALESCE\(d\.value ->> 'seq', ''\)\), ''\)::bigint, 0\) \|\| ':' \|\| d\.ord\) = ANY\(v_flushed_delete_keys\)\)/,
   );
 });
 
@@ -305,10 +308,10 @@ test('Finding 2: introspectSchemaMetaFromDb casts attname::text and splitIdentLi
   const mockClient = {
     async query(sql) {
       seenQueries.push(sql);
-      if (sql.includes('FROM pg_class cls') && sql.includes("cls.relkind = 'r'") && !sql.includes('pg_attribute') && !sql.includes('pg_constraint')) {
+      if (sql.includes('FROM pg_class cls') && sql.includes("cls.relkind = 'r'") && !sql.includes('pg_attribute') && !sql.includes('pg_constraint') && !sql.includes('pg_index')) {
         return { rows: [{ table_name: 'user_shops' }, { table_name: 'user_shop_staff' }] };
       }
-      if (sql.includes('FROM pg_attribute a') && !sql.includes('pg_constraint')) {
+      if (sql.includes('FROM pg_attribute a') && !sql.includes('pg_constraint') && !sql.includes('pg_index')) {
         return {
           rows: [
             { table_name: 'user_shops', column_name: 'shop_id', formatted_type: 'bigint', udt_name: 'int8', not_null: true, default_expr: null },
@@ -337,6 +340,9 @@ test('Finding 2: introspectSchemaMetaFromDb casts attname::text and splitIdentLi
             },
           ],
         };
+      }
+      if (sql.includes("con.contype = 'u'") || sql.includes('FROM pg_index')) {
+        return { rows: [] };
       }
       if (sql.includes("s.relkind = 'S'")) {
         return { rows: [] };
@@ -406,10 +412,11 @@ test('Final Review Critical #1 (SQL): p_record_log, sumi.sync_origin override, a
   assert.match(built.functionsSql, /DROP FUNCTION IF EXISTS public\.rpc_sumi_sync_apply\(jsonb, jsonb\);/i);
   assert.match(built.functionsSql, /DROP FUNCTION IF EXISTS public\.rpc_sumi_sync_apply\(jsonb, jsonb, jsonb\);/i);
 
-  // Keeps sumi.sync_applying = '1' during STEP 1: REVERT, then sets GUC according to p_record_log & p_origin_node before STEP 2A/2B, and resets on exit
+  // Keeps sumi.sync_applying = '1' during STEP 1, 2A, and 2B so explicit p_record_log preserves origin_seq & created_at without double trigger logging
   const preStep2 = built.functionsSql.split('-- STEP 1: REVERT')[1].split('-- STEP 2A: UPSERT')[0];
   assert.match(preStep2, /set_config\('sumi\.sync_origin',\s*COALESCE\(NULLIF\(btrim\(COALESCE\(p_origin_node, ''\)\), ''\), ''\),\s*true\)/i);
-  assert.match(preStep2, /set_config\('sumi\.sync_applying',\s*CASE WHEN COALESCE\(p_record_log, false\) THEN '0' ELSE '1' END,\s*true\)/i);
+  assert.match(preStep2, /set_config\('sumi\.sync_applying',\s*'1',\s*true\)/i);
+  assert.match(built.functionsSql, /INSERT INTO public\.sumi_sync_log\s*\(table_name,\s*op,\s*pk_json,\s*row_json,\s*origin_node,\s*origin_seq,\s*created_at\)/i);
 
   const postStep3 = built.functionsSql.split('-- STEP 3: SEQUENCES')[1];
   assert.match(postStep3, /set_config\('sumi\.sync_applying',\s*'0',\s*true\)/i);
@@ -448,4 +455,173 @@ test('Final Review Important #2: supa PG candidates clean whitespace env vars an
   });
   assert.match(stdout, /\[migrate_v2_2_sync_triggers\] OK:/);
   assert.match(stdout, /"mode":\s*"dry-run"/);
+});
+
+test('Task 2: 59-table unique & partial-unique introspection, ddlSql drops uq_explorer_active_user + adds origin_seq, 3-stage unique_violation recovery, and log preservation', async () => {
+  const sql = fs.readFileSync('output/supabase_full_backup.sql', 'utf8');
+  const meta = parseSchemaMetaFromSql(sql);
+  const byName = new Map(meta.tableDetails.map((t) => [t.tableName, t]));
+
+  // Secondary unique constraints parsed across all unique tables
+  assert.ok(byName.get('user_shop_staff').uniqueConstraints.some((u) => u.columns.join(',') === 'pet_id'));
+  assert.equal(byName.get('user_shops').uniqueConstraints.length, 2);
+  assert.ok(byName.get('user_domains').uniqueConstraints.some((u) => u.columns.join(',') === 'user_id,entity_kind,entity_id'));
+
+  // Partial unique indexes parsed cleanly & duplicate uq_explorer_active_user excluded
+  const expIdxs = byName.get('explorer_expeditions').partialUniqueIndexes;
+  assert.equal(expIdxs.length, 1);
+  assert.equal(expIdxs[0].indexName, 'uq_explorer_active_per_user');
+  assert.deepEqual(expIdxs[0].columns, ['user_id']);
+  assert.match(expIdxs[0].predicate, /status.*active/i);
+
+  assert.equal(byName.get('user_domains').partialUniqueIndexes.length, 2);
+  assert.equal(byName.get('user_pet_items').partialUniqueIndexes.length, 2);
+  assert.equal(byName.get('user_pets').partialUniqueIndexes.length, 1);
+  assert.equal(byName.get('user_roles').partialUniqueIndexes.length, 1);
+
+  // Inline & table-level UNIQUE in CREATE TABLE
+  const inlineMeta = parseSchemaMetaFromSql(`
+    CREATE TABLE public.custom_pairs (
+      id bigint PRIMARY KEY,
+      code text NOT NULL UNIQUE,
+      user_id text NOT NULL,
+      slot int NOT NULL,
+      CONSTRAINT uq_custom_slot UNIQUE (user_id, slot)
+    );
+    CREATE UNIQUE INDEX uq_custom_active ON public.custom_pairs (user_id) WHERE (slot > 0);
+  `);
+  const custom = inlineMeta.tableDetails[0];
+  assert.equal(custom.uniqueConstraints.length, 2);
+  assert.equal(custom.partialUniqueIndexes.length, 1);
+
+  // introspectSchemaMetaFromDb collects contype = 'u' and pg_index partial unique indexes
+  const dbMeta = await introspectSchemaMetaFromDb({
+    async query(q) {
+      if (q.includes('FROM pg_class cls') && q.includes("cls.relkind = 'r'") && !q.includes('pg_attribute') && !q.includes('pg_constraint') && !q.includes('pg_index')) {
+        return { rows: [{ table_name: 'user_roles' }] };
+      }
+      if (q.includes('FROM pg_attribute a') && !q.includes('pg_constraint') && !q.includes('pg_index')) {
+        return {
+          rows: [
+            { table_name: 'user_roles', column_name: 'id', formatted_type: 'bigint', udt_name: 'int8', not_null: true, default_expr: null },
+            { table_name: 'user_roles', column_name: 'user_id', formatted_type: 'text', udt_name: 'text', not_null: true, default_expr: null },
+            { table_name: 'user_roles', column_name: 'equipped_slot', formatted_type: 'integer', udt_name: 'int4', not_null: false, default_expr: null },
+            { table_name: 'user_roles', column_name: 'is_equipped', formatted_type: 'boolean', udt_name: 'bool', not_null: false, default_expr: null },
+          ],
+        };
+      }
+      if (q.includes("con.contype = 'p'")) {
+        return { rows: [{ table_name: 'user_roles', constraint_name: 'user_roles_pkey', pk_columns: ['id'] }] };
+      }
+      if (q.includes("con.contype = 'f'")) {
+        return { rows: [] };
+      }
+      if (q.includes("con.contype = 'u'")) {
+        return { rows: [{ table_name: 'user_roles', constraint_name: 'uq_role_pair', columns: ['user_id', 'equipped_slot'] }] };
+      }
+      if (q.includes('FROM pg_index')) {
+        return {
+          rows: [
+            {
+              table_name: 'user_roles',
+              index_name: 'idx_user_equipped_slot',
+              columns: ['user_id', 'equipped_slot'],
+              predicate: '(equipped_slot IS NOT NULL)',
+            },
+          ],
+        };
+      }
+      if (q.includes("s.relkind = 'S'")) {
+        return { rows: [] };
+      }
+      throw new Error(`Unexpected query: ${q}`);
+    },
+  });
+  assert.equal(dbMeta.tableDetails[0].uniqueConstraints.length, 1);
+  assert.equal(dbMeta.tableDetails[0].partialUniqueIndexes.length, 1);
+  assert.equal(dbMeta.tableDetails[0].partialUniqueIndexes[0].indexName, 'idx_user_equipped_slot');
+
+  // Build full SQL from 59 tables and verify DDL + rpc_sumi_sync_apply + rpc_sumi_sync_pull
+  const built = buildSyncSchemaSql({ nodeName: 'legacy', tableMetaList: meta.tableDetails, sequences: meta.sequences });
+
+  assert.match(built.ddlSql, /DROP INDEX IF EXISTS public\.uq_explorer_active_user;/i);
+  assert.match(built.ddlSql, /origin_seq BIGINT/i);
+  assert.match(built.ddlSql, /ALTER TABLE public\.sumi_sync_log ADD COLUMN IF NOT EXISTS origin_seq BIGINT;/i);
+  assert.match(built.ddlSql, /CREATE INDEX IF NOT EXISTS idx_sumi_sync_log_origin_seq ON public\.sumi_sync_log \(origin_node, origin_seq\);/i);
+
+  assert.match(built.functionsSql, /v_applied_upsert_ords integer\[\] := ARRAY\[\]::integer\[\];/i);
+  assert.match(built.functionsSql, /v_item_ord::integer = ANY\(v_applied_upsert_ords\)/i);
+
+  // explorer_expeditions has partialUniqueIndexes but NO uniqueConstraints -> MUST still have EXCEPTION WHEN unique_violation WITHOUT v_has_table_deletes gate!
+  const upsertSection = built.functionsSql.split('-- STEP 2A: UPSERT')[1].split('-- STEP 2B: DELETE')[0];
+  const expBlock = upsertSection.split("IF 'explorer_expeditions' = ANY(v_upsert_tables) THEN")[1].split('END IF;\n    IF ')[0];
+  assert.ok(!expBlock.includes('IF v_has_table_deletes THEN'), 'explorer_expeditions must not gate unique_violation on v_has_table_deletes');
+  assert.match(expBlock, /EXCEPTION WHEN unique_violation THEN/);
+  assert.match(expBlock, /UPDATE public\."explorer_expeditions"\s+SET "status" = 'claimed'/i);
+
+  const domainsBlock = upsertSection.split("IF 'user_domains' = ANY(v_upsert_tables) THEN")[1].split('END IF;\n    IF ')[0];
+  assert.match(domainsBlock, /UPDATE public\."user_domains"\s+SET "is_equipped" = false/i);
+  assert.match(domainsBlock, /DELETE FROM public\."user_domains"/i);
+
+  const rolesBlock = upsertSection.split("IF 'user_roles' = ANY(v_upsert_tables) THEN")[1].split('END IF;\n    IF ')[0];
+  assert.match(rolesBlock, /UPDATE public\."user_roles"\s+SET "equipped_slot" = NULL/i);
+
+  // STEP 2B delete also logs when p_record_log = true
+  const deleteSection = built.functionsSql.split('-- STEP 2B: DELETE')[1].split('-- STEP 3: SEQUENCES')[0];
+  assert.match(deleteSection, /IF COALESCE\(p_record_log, false\) THEN/i);
+  assert.match(deleteSection, /INSERT INTO public\.sumi_sync_log\s*\(table_name,\s*op,\s*pk_json,\s*row_json,\s*origin_node,\s*origin_seq,\s*created_at\)/i);
+
+  // rpc_sumi_sync_pull includes origin_node and origin_seq
+  const pullSection = built.functionsSql.split('CREATE OR REPLACE FUNCTION public.rpc_sumi_sync_pull')[1];
+  assert.match(pullSection, /'origin_node',\s*s\.origin_node/i);
+  assert.match(pullSection, /'origin_seq',\s*s\.origin_seq/i);
+
+  // Minor #3: every ->> 'seq' cast in rpc_sumi_sync_apply uses NULLIF(btrim(COALESCE(...)), '')::bigint
+  const applySection = built.functionsSql.split('CREATE OR REPLACE FUNCTION public.rpc_sumi_sync_apply')[1].split('CREATE OR REPLACE FUNCTION public.rpc_sumi_sync_pull')[0];
+  const unguardedSeqCasts = applySection.match(/\([^)]*->>\s*'seq'\)::bigint/g) || [];
+  assert.deepEqual(unguardedSeqCasts, []);
+  assert.ok((applySection.match(/NULLIF\(btrim\(COALESCE\([^)]*->>\s*'seq',\s*''\)\),\s*''\)::bigint/g) || []).length >= 8);
+});
+
+test('buildSyncSchemaSql handles bare boolean partial-index predicates without false positives', () => {
+  const meta = parseSchemaMetaFromSql(`
+    CREATE TABLE public.bare_bool_test (
+      id bigint PRIMARY KEY,
+      user_id text NOT NULL,
+      is_equipped boolean NOT NULL DEFAULT false,
+      is_active boolean NOT NULL DEFAULT false,
+      is_custom_flag boolean NOT NULL DEFAULT false
+    );
+    CREATE UNIQUE INDEX uq_bare_equipped ON public.bare_bool_test (user_id) WHERE (is_equipped);
+    CREATE UNIQUE INDEX uq_bare_active ON public.bare_bool_test (user_id) WHERE is_active;
+    CREATE UNIQUE INDEX uq_bare_custom ON public.bare_bool_test (user_id) WHERE (is_custom_flag AND user_id <> '');
+  `);
+
+  const built = buildSyncSchemaSql({
+    nodeName: 'legacy',
+    tableMetaList: meta.tableDetails,
+    sequences: meta.sequences,
+  });
+
+  const applySection = built.functionsSql.split('-- STEP 2A: UPSERT')[1].split('-- STEP 2B: DELETE')[0];
+  assert.match(applySection, /SET "is_equipped" = false\s+WHERE \(\(is_equipped\)\)/i);
+  assert.match(applySection, /SET "is_active" = false\s+WHERE \(is_active\)/i);
+  assert.match(applySection, /SET "is_custom_flag" = false\s+WHERE \(\(is_custom_flag AND user_id <> ''\)\)/i);
+
+  const negMeta = parseSchemaMetaFromSql(`
+    CREATE TABLE public.neg_bool_test (
+      id bigint PRIMARY KEY,
+      user_id text NOT NULL,
+      is_equipped boolean NOT NULL DEFAULT false
+    );
+    CREATE UNIQUE INDEX uq_neg_equipped ON public.neg_bool_test (user_id) WHERE (is_equipped = false);
+    CREATE UNIQUE INDEX uq_not_equipped ON public.neg_bool_test (user_id) WHERE (NOT is_equipped);
+  `);
+  const negBuilt = buildSyncSchemaSql({
+    nodeName: 'legacy',
+    tableMetaList: negMeta.tableDetails,
+    sequences: negMeta.sequences,
+  });
+  const negUpsert = negBuilt.functionsSql.split('-- STEP 2A: UPSERT')[1].split('-- STEP 2B: DELETE')[0];
+  assert.ok(!negUpsert.includes('SET "is_equipped" = false'), 'negative boolean predicates must not generate SET is_equipped = false');
 });

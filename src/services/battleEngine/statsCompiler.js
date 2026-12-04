@@ -171,8 +171,10 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
   // Khóa tài sản đang đi khám phá (/explorer): loại trừ trang bị & Linh Vực đang xuất hành để không bị dùng song song!
   let busyExp = null;
   let strippedBusyEquip = false;
-  if (/^[0-9]{15,22}$/.test(id)) {
-    busyExp = await getUserBusyExplorationAssets(id);
+  if (!opts?.skipExplorerCheck && /^[0-9]{15,22}$/.test(id)) {
+    busyExp = opts?.preloadedBusyExp !== undefined
+      ? opts.preloadedBusyExp
+      : await getUserBusyExplorationAssets(id);
     if (busyExp?.isExploring) {
       if (weapon && busyExp.busyEquipIds.has(weapon.item_id) && Number(weapon.quantity || 1) <= 1) {
         weapon = null;
@@ -312,7 +314,9 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
     let rawD = pet.discontent;
     let frozen = isActivePetFrozenFromDiscontent(pet, profile?.quanli_profile || null);
     if (rawD === undefined || profile?.quanli_profile === undefined || __isQuanliTestMode()) {
-      const qState = await getActivePetDiscontentState(id).catch(() => null);
+      const qState = opts?.preloadedDiscontentState !== undefined
+        ? opts.preloadedDiscontentState
+        : await getActivePetDiscontentState(id).catch(() => null);
       if (qState?.hasPet) {
         if (rawD === undefined) rawD = qState.rawDiscontent ?? qState.discontent ?? 0;
         if (qState.isFrozen || qState.vacationMode) frozen = true;

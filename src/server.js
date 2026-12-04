@@ -72,6 +72,7 @@ import {
   placeBetWager,
   buyBetShopItem,
   getBetHistoryAndLeaderboard,
+  startBetEpochPrewarmer,
 } from './services/betService.js';
 import {
   getDungeonHub,
@@ -2086,7 +2087,7 @@ app.post('/api/shop/buy', requireBackendApiKey, requireUpdateAck, async (req, re
       avatarUrl: getCleanParam(body.avatarUrl),
       messageId: getCleanParam(body.messageId),
     });
-    return res.status(200).json(result);
+    return res.status(result?.status || (result?.success ? 200 : 400)).json(result);
   } catch (err) {
     console.error('[Server] /api/shop/buy error:', err);
     return res.status(500).json({ success: false, error: 'SHOP_BUY_FAILED', message: err.message });
@@ -3517,7 +3518,7 @@ app.post('/api/special-shop/convert', requireBackendApiKey, requireUpdateAck, as
   try {
     const body = req.body || {};
     const result = await convertLtToCrystals(body.userId, body.ttAmount ?? body.amount);
-    return res.status(200).json(result);
+    return res.status(result?.status || (result?.success ? 200 : 400)).json(result);
   } catch (err) {
     console.error('[Server] /api/special-shop/convert error:', err);
     return res.status(500).json({ success: false, error: 'SPECIAL_SHOP_CONVERT_FAILED', message: err.message });
@@ -3528,7 +3529,7 @@ app.post('/api/special-shop/buy', requireBackendApiKey, requireUpdateAck, async 
   try {
     const body = req.body || {};
     const result = await buySpecialShopItem(body.userId, getCleanParam(body.itemId), body.qty ?? 1);
-    return res.status(200).json(result);
+    return res.status(result?.status || (result?.success ? 200 : 400)).json(result);
   } catch (err) {
     console.error('[Server] /api/special-shop/buy error:', err);
     return res.status(500).json({ success: false, error: 'SPECIAL_SHOP_BUY_FAILED', message: err.message });
@@ -3539,7 +3540,7 @@ app.post('/api/special-shop/open-selector', requireBackendApiKey, requireUpdateA
   try {
     const body = req.body || {};
     const result = await openMythicSelectorCard(body.userId, getCleanParam(body.category || body.group), body.qty ?? body.quantity ?? 1);
-    return res.status(200).json(result);
+    return res.status(result?.status || (result?.success ? 200 : 400)).json(result);
   } catch (err) {
     console.error('[Server] /api/special-shop/open-selector error:', err);
     return res.status(500).json({ success: false, error: 'SELECTOR_OPEN_FAILED', message: err.message });
@@ -4014,7 +4015,7 @@ app.post('/api/admin/self-update', async (req, res) => {
 // =========================================================================
 // VER 1.9 ROUTES: /bet, /dungeon, /use, /autofarm, Tay Hắc Ám
 // =========================================================================
-const SAFE_FALLBACK_THUMB = 'https://lfvtysacdoadtvskqgkt.supabase.co/storage/v1/object/public/sumi-static-assets/v1_9/banner_dungeon_hall.webp';
+const SAFE_FALLBACK_THUMB = 'https://cdn.thodong.com/v1_9/banner_dungeon_hall.webp';
 
 function respondSafe200(res, result, fallbackTitle = 'Thông Báo') {
   const payload = result && typeof result === 'object' ? result : { success: false, message: 'Lỗi không xác định' };
@@ -4095,7 +4096,9 @@ app.post('/api/bet/convert', requireBackendApiKey, requireUpdateAck, async (req,
   try {
     if (!BET_FEATURE_ENABLED) return respondBetPaused(res);
     const b = req.body || {};
-    return respondSafe200(res, slimBetHttpPayload(await convertBetChips(b.userId, getCleanParam(b.direction, b.mode), b.amount)), 'Quy Đổi Chip');
+    const result = await convertBetChips(b.userId, getCleanParam(b.direction, b.mode), b.amount);
+    if (result?.status === 400) return res.status(400).json(slimBetHttpPayload(result));
+    return respondSafe200(res, slimBetHttpPayload(result), 'Quy Đổi Chip');
   } catch (err) {
     return respondSafe200(res, { success: false, message: err.message }, 'Lỗi Quy Đổi Chip');
   }
@@ -4105,7 +4108,9 @@ app.post('/api/bet/wager', requireBackendApiKey, requireUpdateAck, async (req, r
   try {
     if (!BET_FEATURE_ENABLED) return respondBetPaused(res);
     const b = req.body || {};
-    return respondSafe200(res, slimBetHttpPayload(await placeBetWager(b.userId, getCleanParam(b.side), b.amount)), 'Đặt Cược');
+    const result = await placeBetWager(b.userId, getCleanParam(b.side), b.amount);
+    if (result?.status === 400) return res.status(400).json(slimBetHttpPayload(result));
+    return respondSafe200(res, slimBetHttpPayload(result), 'Đặt Cược');
   } catch (err) {
     return respondSafe200(res, { success: false, message: err.message }, 'Lỗi Đặt Cược');
   }
@@ -4115,7 +4120,9 @@ app.post('/api/bet/shop', requireBackendApiKey, requireUpdateAck, async (req, re
   try {
     if (!BET_FEATURE_ENABLED) return respondBetPaused(res);
     const b = req.body || {};
-    return respondSafe200(res, await buyBetShopItem(b.userId, getCleanParam(b.itemId, b.item_id), b.quantity || 1), 'Quầy Đổi Chip');
+    const result = await buyBetShopItem(b.userId, getCleanParam(b.itemId, b.item_id), b.quantity ?? 1);
+    if (result?.status === 400) return res.status(400).json(result);
+    return respondSafe200(res, result, 'Quầy Đổi Chip');
   } catch (err) {
     return respondSafe200(res, { success: false, message: err.message }, 'Lỗi Quầy Đổi Chip');
   }
@@ -4243,12 +4250,17 @@ app.get('/api/use/hub/:userId', requireUpdateAck, async (req, res) => {
 app.post('/api/use/item', requireBackendApiKey, requireUpdateAck, async (req, res) => {
   try {
     const b = req.body || {};
-    return respondSafe200(res, await useConsumableItem(b.userId, {
+    const rawQty = b.quantity === undefined || b.quantity === null
+      ? 1
+      : (typeof b.quantity === 'string' && /^\{.+\}$/.test(b.quantity.trim()) ? 1 : b.quantity);
+    const result = await useConsumableItem(b.userId, {
       itemId: getCleanParam(b.itemId, b.item_id) || getCleanParam(b.targetId),
       category: getCleanParam(b.category, b.nhom) || 'pet',
-      quantity: getCleanParam(String(b.quantity ?? '')) || 1,
+      quantity: rawQty,
       extraText: getCleanParam(b.extraText, b.extra_text),
-    }), 'Sử Dụng Vật Phẩm');
+    });
+    if (result?.status === 400) return res.status(400).json(result);
+    return respondSafe200(res, result, 'Sử Dụng Vật Phẩm');
   } catch (err) {
     return respondSafe200(res, { success: false, message: err.message }, 'Lỗi /use');
   }
@@ -4344,6 +4356,7 @@ app.post('/api/quanli/action', requireBackendApiKey, requireUpdateAck, async (re
       mode: getCleanParam(b.mode, b.allowance_mode, b.che_do),
       vacation_mode: b.vacationMode ?? b.vacation_mode,
     });
+    if (result?.status === 400) return res.status(400).json(result);
     return respondSafe200(res, result, 'Phố Thương Mại Tiên Giới');
   } catch (err) {
     return respondSafe200(res, { success: false, error: 'QUANLI_ACTION_FAILED', message: err.message }, 'Lỗi Thao Tác /quanli');
@@ -4372,13 +4385,14 @@ app.post('/api/pet/allowance/deposit', requireBackendApiKey, requireUpdateAck, a
   try {
     const b = req.body || {};
     const uid = getCleanParam(b.userId, b.user_id);
-    const amount = Number(b.amountLt ?? b.amount_lt ?? b.amount ?? b.so_luong ?? 0);
+    const amount = b.amountLt ?? b.amount_lt ?? b.amount ?? b.so_luong;
     const petId = b.petId ?? b.pet_id ?? null;
     const rawMode = String(getCleanParam(b.mode, b.action) || 'deposit').trim().toLowerCase();
     const isWithdraw = ['withdraw', 'withdraw_free', 'withdraw_emergency'].includes(rawMode);
     const result = isWithdraw
       ? await withdrawPetWallet(uid, amount, petId)
       : await depositPetWallet(uid, amount, petId);
+    if (result?.status === 400) return res.status(400).json(result);
     return respondSafe200(res, result, 'Ví Tiêu Vặt Linh Thú');
   } catch (err) {
     return respondSafe200(res, { success: false, error: 'PET_ALLOWANCE_DEPOSIT_FAILED', message: err.message }, 'Lỗi Ví Tiêu Vặt');
@@ -4442,7 +4456,10 @@ if (isMain) {
       startAutoSyncPoller({ repoRoot: PROJECT_ROOT });
       if (!process.env.VERCEL && process.env.DISABLE_BG_SYNC !== '1' && process.env.NODE_ENV !== 'test') {
         startDbControlStatePoller();
-        startDbSyncLoops();
+        startBetEpochPrewarmer();
+        if (String(process.env.DISABLE_BACKEND_SYNC_LOOPS || '').trim() !== '1') {
+          startDbSyncLoops();
+        }
       }
     }, 250);
     setInterval(() => {
