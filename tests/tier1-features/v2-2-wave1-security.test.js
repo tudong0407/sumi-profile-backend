@@ -743,5 +743,8 @@ describe('Ver 2.2 Wave 1 — Mutex, Atomic Ledger, Migration SQL & 13 Security F
     const rValidOpt = await crashGame('900000000000000903', 'start', null, { bet: 100 });
     assert.equal(rValidOpt.success, false);
     assert.equal(rValidOpt.error, 'DB_UNAVAILABLE');
+
+    const minigameSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/services/minigameService.js'), 'utf8');
+    assert.match(minigameSrc, /options\.autoCashout\s*\?\?\s*\(\(actStr === 'start' && options\.bet == null\) \? 0 : rawExtra\)/);
   });
 });

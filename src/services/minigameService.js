@@ -955,8 +955,9 @@ export async function crashGame(userId, rawActionOrBet, rawExtra = null, options
     const afterBetBal = betRes.newBalance !== null ? Number(betRes.newBalance) : (check.bal - check.bet);
     await trackQuestActivity(cleanId, { minigameDelta: 1 });
 
-    // If auto-cashout multiplier is supplied (e.g. muc_rut: 2.0)
-    const autoTarget = Number(options.autoCashout || rawExtra || 0);
+    // If auto-cashout multiplier is supplied (e.g. muc_rut: 2.0) — do not treat positional 'start' bet (rawExtra) as autoCashout
+    const rawAutoTarget = options.autoCashout ?? ((actStr === 'start' && options.bet == null) ? 0 : rawExtra) ?? 0;
+    const autoTarget = Number(rawAutoTarget || 0);
     if (autoTarget >= (ladder[1] ?? 1.35)) {
       const targetIdx = ladder.findIndex((m) => m >= autoTarget);
       const desiredIdx = targetIdx === -1 ? ladder.length - 1 : targetIdx;
