@@ -488,7 +488,7 @@ if (isCli) {
   const nodeRole = resolveNodeRole();
   const initialControl = getDbControlState();
   const bootWithMaintenance = nodeRole === 'legacy' && process.env.DISABLE_STARTUP_CATCHUP !== '1';
-  const disableProxySyncLoops = String(process.env.DISABLE_PROXY_SYNC_LOOPS || '').trim() === '1';
+  const disableProxySyncLoops = isProxySyncLoopsDisabled();
 
   const server = createPostgrestProxyServer({
     expectedKey: key,

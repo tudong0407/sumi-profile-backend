@@ -10,6 +10,8 @@ import {
 } from '../../scripts/postgrest_proxy.mjs';
 import {
   SECONDARY_UNIQUE_COLS_BY_TABLE,
+  PARTIAL_UNIQUE_INDEXES_BY_TABLE,
+  tableHasSecondaryOrPartialUnique,
   deduplicateSyncChanges,
   planCrashTailRevertAndReplay,
   runImmediateMirror,
@@ -1494,13 +1496,42 @@ test('Final Review Critical #3 & Important #1 & #6: cross-source seq re-indexing
   assert.match(ps1Text, /last_push_seq\?\.supa/);
 });
 
-test('Task 2: SECONDARY_UNIQUE_COLS_BY_TABLE includes 5 partial-unique tables, deduplicateSyncChanges preserves D->I and firstVacateSeq ordering, and TUF->SUPA enriches origin_seq/created_at', async () => {
-  // 1. 5 partial-unique tables registered in SECONDARY_UNIQUE_COLS_BY_TABLE
-  assert.deepEqual(SECONDARY_UNIQUE_COLS_BY_TABLE.explorer_expeditions, [['user_id']]);
-  assert.deepEqual(SECONDARY_UNIQUE_COLS_BY_TABLE.user_domains, [['user_id', 'entity_kind', 'entity_id'], ['user_id', 'entity_kind']]);
-  assert.deepEqual(SECONDARY_UNIQUE_COLS_BY_TABLE.user_roles, [['user_id', 'equipped_slot'], ['user_id', 'role_id']]);
-  assert.deepEqual(SECONDARY_UNIQUE_COLS_BY_TABLE.user_pets, [['user_id']]);
-  assert.deepEqual(SECONDARY_UNIQUE_COLS_BY_TABLE.user_pet_items, [['equipped_to_pet', 'slot']]);
+test('Task 2: SECONDARY_UNIQUE_COLS_BY_TABLE & PARTIAL_UNIQUE_INDEXES_BY_TABLE split unconditional vs partial uniques, deduplicateSyncChanges preserves D->I and firstVacateSeq ordering, and TUF->SUPA enriches origin_seq/created_at', async () => {
+  // 1. Unconditional vs partial-unique tables registered separately
+  assert.equal(SECONDARY_UNIQUE_COLS_BY_TABLE.explorer_expeditions, undefined);
+  assert.equal(SECONDARY_UNIQUE_COLS_BY_TABLE.user_roles, undefined);
+  assert.equal(SECONDARY_UNIQUE_COLS_BY_TABLE.user_pets, undefined);
+  assert.equal(SECONDARY_UNIQUE_COLS_BY_TABLE.user_pet_items, undefined);
+  assert.deepEqual(SECONDARY_UNIQUE_COLS_BY_TABLE.user_domains, [['user_id', 'entity_kind', 'entity_id']]);
+
+  assert.deepEqual(PARTIAL_UNIQUE_INDEXES_BY_TABLE.explorer_expeditions.map((r) => r.cols), [['user_id']]);
+  assert.equal(PARTIAL_UNIQUE_INDEXES_BY_TABLE.explorer_expeditions[0].matches({ status: 'active' }), true);
+  assert.equal(PARTIAL_UNIQUE_INDEXES_BY_TABLE.explorer_expeditions[0].matches({ status: 'claimed' }), false);
+
+  assert.deepEqual(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_domains.map((r) => r.cols), [
+    ['user_id', 'entity_kind'],
+    ['entity_kind', 'entity_id'],
+  ]);
+  assert.equal(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_domains[0].matches({ is_equipped: true }), true);
+  assert.equal(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_domains[0].matches({ is_equipped: false }), false);
+  assert.equal(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_domains[1].matches({ is_unique: true }), true);
+  assert.equal(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_domains[1].matches({ is_unique: false }), false);
+
+  assert.deepEqual(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_pets.map((r) => r.cols), [['pet_type']]);
+  assert.equal(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_pets[0].matches({ is_unique: true }), true);
+  assert.equal(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_pets[0].matches({ is_unique: false }), false);
+
+  assert.deepEqual(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_pet_items.map((r) => r.cols), [['item_id']]);
+  assert.equal(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_pet_items[0].matches({ is_unique: true }), true);
+  assert.equal(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_pet_items[0].matches({ is_unique: false }), false);
+
+  assert.deepEqual(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_roles.map((r) => r.cols), [['user_id', 'equipped_slot']]);
+  assert.equal(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_roles[0].matches({ equipped_slot: 1 }), true);
+  assert.equal(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_roles[0].matches({ equipped_slot: null }), false);
+
+  assert.equal(tableHasSecondaryOrPartialUnique('user_shop_staff'), true);
+  assert.equal(tableHasSecondaryOrPartialUnique('explorer_expeditions'), true);
+  assert.equal(tableHasSecondaryOrPartialUnique('users'), false);
 
   // 2. D -> I on unique table keeps BOTH D and I in chronological order
   const dThenI = deduplicateSyncChanges([
@@ -1554,4 +1585,90 @@ test('Task 2: SECONDARY_UNIQUE_COLS_BY_TABLE includes 5 partial-unique tables, d
   assert.equal(pushed[0].p_changes[0].origin_node, 'tuf');
   assert.equal(pushed[0].p_changes[0].origin_seq, 77);
   assert.equal(pushed[0].p_changes[0].created_at, '2026-12-04T08:00:00.000Z');
+});
+
+test('planCrashTailRevertAndReplay respects partial unique predicates and avoids false-positive reverts on inactive/unequipped/claimed rows', () => {
+  const plan = planCrashTailRevertAndReplay({
+    legacyTailChanges: [
+      // Non-colliding rows (predicate is false)
+      {
+        seq: 10,
+        table_name: 'user_pets',
+        op: 'U',
+        pk_json: { pet_id: 101 },
+        row_json: { pet_id: 101, user_id: 'u1', pet_type: 'fox_common', is_active: false, is_unique: false },
+      },
+      {
+        seq: 11,
+        table_name: 'user_domains',
+        op: 'U',
+        pk_json: { id: 'dom-old' },
+        row_json: { id: 'dom-old', user_id: 'u1', entity_kind: 'domain', entity_id: 'd_old', is_equipped: false, is_unique: false },
+      },
+      {
+        seq: 12,
+        table_name: 'explorer_expeditions',
+        op: 'U',
+        pk_json: { expedition_id: 201 },
+        row_json: { expedition_id: 201, user_id: 'u1', status: 'claimed' },
+      },
+      {
+        seq: 13,
+        table_name: 'user_roles',
+        op: 'U',
+        pk_json: { id: 'role-old' },
+        row_json: { id: 'role-old', user_id: 'u1', role_id: 'r1', equipped_slot: null },
+      },
+      // Genuine partial-unique collisions (predicate is true on both local tail and remote)
+      {
+        seq: 14,
+        table_name: 'user_domains',
+        op: 'U',
+        pk_json: { id: 'dom-conflict' },
+        row_json: { id: 'dom-conflict', user_id: 'u1', entity_kind: 'domain', entity_id: 'd_conflict', is_equipped: true, is_unique: false },
+      },
+      {
+        seq: 15,
+        table_name: 'explorer_expeditions',
+        op: 'U',
+        pk_json: { expedition_id: 202 },
+        row_json: { expedition_id: 202, user_id: 'u1', status: 'active' },
+      },
+    ],
+    remoteChanges: [
+      {
+        seq: 50,
+        table_name: 'user_pets',
+        op: 'I',
+        pk_json: { pet_id: 901 },
+        row_json: { pet_id: 901, user_id: 'u1', pet_type: 'dragon_common', is_active: true, is_unique: false },
+      },
+      {
+        seq: 51,
+        table_name: 'user_domains',
+        op: 'I',
+        pk_json: { id: 'dom-remote' },
+        row_json: { id: 'dom-remote', user_id: 'u1', entity_kind: 'domain', entity_id: 'd_remote', is_equipped: true, is_unique: false },
+      },
+      {
+        seq: 52,
+        table_name: 'explorer_expeditions',
+        op: 'I',
+        pk_json: { expedition_id: 902 },
+        row_json: { expedition_id: 902, user_id: 'u1', status: 'active' },
+      },
+      {
+        seq: 53,
+        table_name: 'user_roles',
+        op: 'I',
+        pk_json: { id: 'role-remote' },
+        row_json: { id: 'role-remote', user_id: 'u1', role_id: 'r1', equipped_slot: 1 },
+      },
+    ],
+  });
+
+  assert.deepEqual(plan.revertLocalTailPks, [
+    { table_name: 'user_domains', pk_json: { id: 'dom-conflict' }, op: 'U' },
+    { table_name: 'explorer_expeditions', pk_json: { expedition_id: 202 }, op: 'U' },
+  ]);
 });

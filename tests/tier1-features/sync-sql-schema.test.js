@@ -284,18 +284,18 @@ test('Finding 1: unique_violation retry delete-flush uses (seq, ord) ordering an
   assert.match(upsertSection, /FOR v_item, v_item_ord IN\s+SELECT e\.value, e\.ord/i);
   assert.match(
     upsertSection,
-    /\(COALESCE\(\(d\.value ->> 'seq'\)::bigint, 0\), d\.ord\) < \(COALESCE\(\(v_item ->> 'seq'\)::bigint, 0\), v_item_ord\)/,
+    /\(COALESCE\(NULLIF\(btrim\(COALESCE\(d\.value ->> 'seq', ''\)\), ''\)::bigint, 0\), d\.ord\) < \(COALESCE\(NULLIF\(btrim\(COALESCE\(v_item ->> 'seq', ''\)\), ''\)::bigint, 0\), v_item_ord\)/,
   );
   assert.match(
     upsertSection,
-    /\(COALESCE\(\(u\.value ->> 'seq'\)::bigint, 0\), u\.u_ord\) < \(COALESCE\(\(v_item ->> 'seq'\)::bigint, 0\), v_item_ord\)/,
+    /\(COALESCE\(NULLIF\(btrim\(COALESCE\(u\.value ->> 'seq', ''\)\), ''\)::bigint, 0\), u\.u_ord\) < \(COALESCE\(NULLIF\(btrim\(COALESCE\(v_item ->> 'seq', ''\)\), ''\)::bigint, 0\), v_item_ord\)/,
   );
   assert.match(upsertSection, /v_flushed_delete_keys := array_append\(v_flushed_delete_keys, \(v_del_seq \|\| ':' \|\| v_del_ord\)\);/);
 
   // Step 2B skips only individual flushed keys so later D entries still run
   assert.match(
     deleteSection,
-    /NOT \(\(COALESCE\(\(d\.value ->> 'seq'\)::bigint, 0\) \|\| ':' \|\| d\.ord\) = ANY\(v_flushed_delete_keys\)\)/,
+    /NOT \(\(COALESCE\(NULLIF\(btrim\(COALESCE\(d\.value ->> 'seq', ''\)\), ''\)::bigint, 0\) \|\| ':' \|\| d\.ord\) = ANY\(v_flushed_delete_keys\)\)/,
   );
 });
 
@@ -575,4 +575,53 @@ test('Task 2: 59-table unique & partial-unique introspection, ddlSql drops uq_ex
   const pullSection = built.functionsSql.split('CREATE OR REPLACE FUNCTION public.rpc_sumi_sync_pull')[1];
   assert.match(pullSection, /'origin_node',\s*s\.origin_node/i);
   assert.match(pullSection, /'origin_seq',\s*s\.origin_seq/i);
+
+  // Minor #3: every ->> 'seq' cast in rpc_sumi_sync_apply uses NULLIF(btrim(COALESCE(...)), '')::bigint
+  const applySection = built.functionsSql.split('CREATE OR REPLACE FUNCTION public.rpc_sumi_sync_apply')[1].split('CREATE OR REPLACE FUNCTION public.rpc_sumi_sync_pull')[0];
+  const unguardedSeqCasts = applySection.match(/\([^)]*->>\s*'seq'\)::bigint/g) || [];
+  assert.deepEqual(unguardedSeqCasts, []);
+  assert.ok((applySection.match(/NULLIF\(btrim\(COALESCE\([^)]*->>\s*'seq',\s*''\)\),\s*''\)::bigint/g) || []).length >= 8);
+});
+
+test('buildSyncSchemaSql handles bare boolean partial-index predicates without false positives', () => {
+  const meta = parseSchemaMetaFromSql(`
+    CREATE TABLE public.bare_bool_test (
+      id bigint PRIMARY KEY,
+      user_id text NOT NULL,
+      is_equipped boolean NOT NULL DEFAULT false,
+      is_active boolean NOT NULL DEFAULT false,
+      is_custom_flag boolean NOT NULL DEFAULT false
+    );
+    CREATE UNIQUE INDEX uq_bare_equipped ON public.bare_bool_test (user_id) WHERE (is_equipped);
+    CREATE UNIQUE INDEX uq_bare_active ON public.bare_bool_test (user_id) WHERE is_active;
+    CREATE UNIQUE INDEX uq_bare_custom ON public.bare_bool_test (user_id) WHERE (is_custom_flag AND user_id <> '');
+  `);
+
+  const built = buildSyncSchemaSql({
+    nodeName: 'legacy',
+    tableMetaList: meta.tableDetails,
+    sequences: meta.sequences,
+  });
+
+  const applySection = built.functionsSql.split('-- STEP 2A: UPSERT')[1].split('-- STEP 2B: DELETE')[0];
+  assert.match(applySection, /SET "is_equipped" = false\s+WHERE \(\(is_equipped\)\)/i);
+  assert.match(applySection, /SET "is_active" = false\s+WHERE \(is_active\)/i);
+  assert.match(applySection, /SET "is_custom_flag" = false\s+WHERE \(\(is_custom_flag AND user_id <> ''\)\)/i);
+
+  const negMeta = parseSchemaMetaFromSql(`
+    CREATE TABLE public.neg_bool_test (
+      id bigint PRIMARY KEY,
+      user_id text NOT NULL,
+      is_equipped boolean NOT NULL DEFAULT false
+    );
+    CREATE UNIQUE INDEX uq_neg_equipped ON public.neg_bool_test (user_id) WHERE (is_equipped = false);
+    CREATE UNIQUE INDEX uq_not_equipped ON public.neg_bool_test (user_id) WHERE (NOT is_equipped);
+  `);
+  const negBuilt = buildSyncSchemaSql({
+    nodeName: 'legacy',
+    tableMetaList: negMeta.tableDetails,
+    sequences: negMeta.sequences,
+  });
+  const negUpsert = negBuilt.functionsSql.split('-- STEP 2A: UPSERT')[1].split('-- STEP 2B: DELETE')[0];
+  assert.ok(!negUpsert.includes('SET "is_equipped" = false'), 'negative boolean predicates must not generate SET is_equipped = false');
 });

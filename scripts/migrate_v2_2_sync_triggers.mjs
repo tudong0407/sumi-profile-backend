@@ -889,6 +889,14 @@ function buildSingleTableUpsertBlock(tableMeta, indent = '      ', rowVar = 'v_r
   ].join('\n');
 }
 
+function buildSafeBigintFieldExpr(itemExpr, fieldName) {
+  return `NULLIF(btrim(COALESCE(${itemExpr} ->> '${escapeSqlLiteral(fieldName)}', '')), '')::bigint`;
+}
+
+function buildCoalescedSeqExpr(itemExpr, fallback = '0') {
+  return `COALESCE(${buildSafeBigintFieldExpr(itemExpr, 'seq')}, ${fallback})`;
+}
+
 function buildSyncLogInsertSql(tableName, opExpr, pkVar, rowExpr, itemVar, indent = '      ') {
   return [
     `${indent}IF COALESCE(p_record_log, false) THEN`,
@@ -899,11 +907,29 @@ function buildSyncLogInsertSql(tableName, opExpr, pkVar, rowExpr, itemVar, inden
     `${indent}    ${pkVar},`,
     `${indent}    ${rowExpr},`,
     `${indent}    COALESCE(NULLIF(btrim(COALESCE(p_origin_node, '')), ''), NULLIF(btrim(COALESCE(${itemVar} ->> 'origin_node', '')), ''), 'remote'),`,
-    `${indent}    COALESCE(NULLIF(${itemVar} ->> 'origin_seq', '')::bigint, NULLIF(${itemVar} ->> 'seq', '')::bigint),`,
+    `${indent}    COALESCE(${buildSafeBigintFieldExpr(itemVar, 'origin_seq')}, ${buildSafeBigintFieldExpr(itemVar, 'seq')}),`,
     `${indent}    COALESCE(NULLIF(${itemVar} ->> 'created_at', '')::timestamptz, now())`,
     `${indent}  );`,
     `${indent}END IF;`,
   ].join('\n');
+}
+
+function escapeRegex(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function hasPositiveBoolPredicate(predNoStrings, colName) {
+  const escaped = escapeRegex(colName);
+  if (new RegExp(`\\b${escaped}\\b\\s*(?:=\\s*true|IS\\s+TRUE)\\b`, 'i').test(predNoStrings)) {
+    return true;
+  }
+  if (new RegExp(`\\bNOT\\s*(?:\\(\\s*)?${escaped}\\b`, 'i').test(predNoStrings)) {
+    return false;
+  }
+  return new RegExp(
+    `(?:^|\\(|\\b(?:AND|OR))\\s*${escaped}\\b(?=\\s*(?:$|\\)(?!\\s*(?:=|<>|!=|<|>|IS\\b))|AND\\b|OR\\b))`,
+    'i',
+  ).test(predNoStrings);
 }
 
 function buildConflictNeutralizationSql(tableMeta, indent = '              ') {
@@ -955,6 +981,8 @@ function buildConflictNeutralizationSql(tableMeta, indent = '              ') {
     const incomingGuards = [];
     const handledCols = new Set();
 
+    const predNoStrings = pred.replace(/'(?:''|[^'])*'/g, "''");
+
     const statusMatch = pred.match(/\bstatus\b[^=]*=\s*'([^']+)'/i);
     if (statusMatch && statusMatch[1] === 'active' && colSet.has('status')) {
       setAssignments.push(`${quoteIdent('status')} = 'claimed'`);
@@ -962,19 +990,19 @@ function buildConflictNeutralizationSql(tableMeta, indent = '              ') {
       handledCols.add('status');
     }
 
-    if (/\bis_equipped\b\s*(?:=\s*true|IS\s+TRUE)/i.test(pred) && colSet.has('is_equipped')) {
+    if (colSet.has('is_equipped') && hasPositiveBoolPredicate(predNoStrings, 'is_equipped')) {
       setAssignments.push(`${quoteIdent('is_equipped')} = false`);
       incomingGuards.push(`COALESCE((v_row ->> 'is_equipped')::boolean, false)`);
       handledCols.add('is_equipped');
     }
 
-    if (/\bis_active\b\s*(?:=\s*true|IS\s+TRUE)/i.test(pred) && colSet.has('is_active')) {
+    if (colSet.has('is_active') && hasPositiveBoolPredicate(predNoStrings, 'is_active')) {
       setAssignments.push(`${quoteIdent('is_active')} = false`);
       incomingGuards.push(`COALESCE((v_row ->> 'is_active')::boolean, false)`);
       handledCols.add('is_active');
     }
 
-    if (/\bequipped_slot\b\s+IS\s+NOT\s+NULL/i.test(pred) && colSet.has('equipped_slot')) {
+    if (/\bequipped_slot\b\s+IS\s+NOT\s+NULL/i.test(predNoStrings) && colSet.has('equipped_slot')) {
       setAssignments.push(`${quoteIdent('equipped_slot')} = NULL`);
       if (colSet.has('is_equipped') && !handledCols.has('is_equipped')) {
         setAssignments.push(`${quoteIdent('is_equipped')} = false`);
@@ -984,7 +1012,7 @@ function buildConflictNeutralizationSql(tableMeta, indent = '              ') {
       handledCols.add('equipped_slot');
     }
 
-    if (/\bequipped_to_pet\b\s+IS\s+NOT\s+NULL/i.test(pred) && colSet.has('equipped_to_pet')) {
+    if (/\bequipped_to_pet\b\s+IS\s+NOT\s+NULL/i.test(predNoStrings) && colSet.has('equipped_to_pet')) {
       setAssignments.push(`${quoteIdent('equipped_to_pet')} = NULL`);
       if (colSet.has('slot') && !handledCols.has('slot')) {
         setAssignments.push(`${quoteIdent('slot')} = NULL`);
@@ -994,15 +1022,19 @@ function buildConflictNeutralizationSql(tableMeta, indent = '              ') {
       handledCols.add('equipped_to_pet');
     }
 
-    for (const m of pred.matchAll(/\b([a-zA-Z_][a-zA-Z0-9_]*)\b\s*(?:=\s*true|IS\s+TRUE)/gi)) {
-      const col = m[1];
-      if (col === 'is_unique' || handledCols.has(col) || !colSet.has(col)) continue;
+    for (const col of colSet) {
+      if (col === 'is_unique' || handledCols.has(col)) continue;
+      const isBoolCol = /^bool/i.test(colTypeMap.get(col) || '');
+      const matched = isBoolCol
+        ? hasPositiveBoolPredicate(predNoStrings, col)
+        : new RegExp(`\\b${escapeRegex(col)}\\b\\s*(?:=\\s*true|IS\\s+TRUE)\\b`, 'i').test(predNoStrings);
+      if (!matched) continue;
       setAssignments.push(`${quoteIdent(col)} = false`);
       incomingGuards.push(`COALESCE((v_row ->> '${escapeSqlLiteral(col)}')::boolean, false)`);
       handledCols.add(col);
     }
 
-    for (const m of pred.matchAll(/\b([a-zA-Z_][a-zA-Z0-9_]*)\b\s+IS\s+NOT\s+NULL/gi)) {
+    for (const m of predNoStrings.matchAll(/\b([a-zA-Z_][a-zA-Z0-9_]*)\b\s+IS\s+NOT\s+NULL/gi)) {
       const col = m[1];
       if (handledCols.has(col) || !colSet.has(col)) continue;
       setAssignments.push(`${quoteIdent(col)} = NULL`);
@@ -1020,7 +1052,7 @@ function buildConflictNeutralizationSql(tableMeta, indent = '              ') {
         `${indent}END IF;`,
       );
     } else {
-      if (/\bis_unique\b\s*(?:=\s*true|IS\s+TRUE)/i.test(pred) && colSet.has('is_unique')) {
+      if (colSet.has('is_unique') && hasPositiveBoolPredicate(predNoStrings, 'is_unique')) {
         incomingGuards.push(`COALESCE((v_row ->> 'is_unique')::boolean, false)`);
       }
       const guard = [...new Set([pkCheck, ...colsGuards, ...incomingGuards])].join(' AND ');
@@ -1055,9 +1087,9 @@ function buildPreApplyUpdatesSql(tableMeta, indent = '              ') {
     `${indent}  FROM jsonb_array_elements(v_changes) WITH ORDINALITY AS u(value, ord)`,
     `${indent}  WHERE u.value ->> 'table_name' = '${escapeSqlLiteral(tableName)}'`,
     `${indent}    AND upper(btrim(COALESCE(u.value ->> 'op', ''))) = 'U'`,
-    `${indent}    AND (COALESCE((u.value ->> 'seq')::bigint, 0), u.ord) > (COALESCE((v_item ->> 'seq')::bigint, 0), v_item_ord)`,
+    `${indent}    AND (${buildCoalescedSeqExpr('u.value')}, u.ord) > (${buildCoalescedSeqExpr('v_item')}, v_item_ord)`,
     `${indent}    AND NOT (u.ord::integer = ANY(v_applied_upsert_ords))`,
-    `${indent}  ORDER BY COALESCE((u.value ->> 'seq')::bigint, 0) ASC, u.ord ASC`,
+    `${indent}  ORDER BY ${buildCoalescedSeqExpr('u.value')} ASC, u.ord ASC`,
     `${indent}LOOP`,
     `${indent}  v_pre_pk := COALESCE(v_pre_item -> 'pk_json', v_pre_item -> 'pk', '{}'::jsonb);`,
     `${indent}  v_pre_row := v_pre_item -> 'row_json';`,
@@ -1094,7 +1126,7 @@ function buildPendingTableDeleteLoop(
   if (earlyFlush) {
     lines.push(`${indent}v_flushed_any := false;`);
     lines.push(`${indent}FOR ${itemVar}, v_del_seq, v_del_ord IN`);
-    lines.push(`${indent}  SELECT d.value, COALESCE((d.value ->> 'seq')::bigint, 0), d.ord`);
+    lines.push(`${indent}  SELECT d.value, ${buildCoalescedSeqExpr('d.value')}, d.ord`);
   } else {
     lines.push(`${indent}FOR ${itemVar} IN`);
     lines.push(`${indent}  SELECT d.value`);
@@ -1108,29 +1140,29 @@ function buildPendingTableDeleteLoop(
 
   if (earlyFlush) {
     lines.push(
-      `${indent}    AND (COALESCE((d.value ->> 'seq')::bigint, 0), d.ord) < (COALESCE((v_item ->> 'seq')::bigint, 0), v_item_ord)`,
+      `${indent}    AND (${buildCoalescedSeqExpr('d.value')}, d.ord) < (${buildCoalescedSeqExpr('v_item')}, v_item_ord)`,
     );
   }
 
   lines.push(
-    `${indent}    AND NOT ((COALESCE((d.value ->> 'seq')::bigint, 0) || ':' || d.ord) = ANY(v_flushed_delete_keys))`,
+    `${indent}    AND NOT ((${buildCoalescedSeqExpr('d.value')} || ':' || d.ord) = ANY(v_flushed_delete_keys))`,
     `${indent}    AND NOT EXISTS (`,
     `${indent}      SELECT 1 FROM jsonb_array_elements(v_changes) WITH ORDINALITY AS u(value, u_ord)`,
     `${indent}      WHERE u.value ->> 'table_name' = d.value ->> 'table_name'`,
     `${indent}        AND upper(btrim(COALESCE(u.value ->> 'op', ''))) IN ('I', 'U')`,
     `${indent}        AND COALESCE(u.value -> 'pk_json', u.value -> 'pk', '{}'::jsonb) = COALESCE(d.value -> 'pk_json', d.value -> 'pk', '{}'::jsonb)`,
-    `${indent}        AND (COALESCE((u.value ->> 'seq')::bigint, 0), u.u_ord) > (COALESCE((d.value ->> 'seq')::bigint, 0), d.ord)`,
+    `${indent}        AND (${buildCoalescedSeqExpr('u.value')}, u.u_ord) > (${buildCoalescedSeqExpr('d.value')}, d.ord)`,
   );
 
   if (earlyFlush) {
     lines.push(
-      `${indent}        AND (COALESCE((u.value ->> 'seq')::bigint, 0), u.u_ord) < (COALESCE((v_item ->> 'seq')::bigint, 0), v_item_ord)`,
+      `${indent}        AND (${buildCoalescedSeqExpr('u.value')}, u.u_ord) < (${buildCoalescedSeqExpr('v_item')}, v_item_ord)`,
     );
   }
 
   lines.push(
     `${indent}    )`,
-    `${indent}  ORDER BY COALESCE((d.value ->> 'seq')::bigint, 0) ASC, d.ord ASC`,
+    `${indent}  ORDER BY ${buildCoalescedSeqExpr('d.value')} ASC, d.ord ASC`,
     `${indent}LOOP`,
     `${indent}  ${pkVar} := COALESCE(${itemVar} -> 'pk_json', ${itemVar} -> 'pk', '{}'::jsonb);`,
     `${indent}  IF NOT (${pkCheck}) THEN`,
@@ -1416,7 +1448,7 @@ export function buildSyncSchemaSql({
       `        FROM jsonb_array_elements(v_changes) WITH ORDINALITY AS e(value, ord)`,
       `        WHERE e.value ->> 'table_name' = '${escapeSqlLiteral(tableName)}'`,
       `          AND upper(btrim(COALESCE(e.value ->> 'op', ''))) IN ('I', 'U')`,
-      `        ORDER BY COALESCE((e.value ->> 'seq')::bigint, 0) ASC, e.ord ASC`,
+      `        ORDER BY ${buildCoalescedSeqExpr('e.value')} ASC, e.ord ASC`,
       `      LOOP`,
       `        IF v_item_ord::integer = ANY(v_applied_upsert_ords) THEN`,
       `          CONTINUE;`,
