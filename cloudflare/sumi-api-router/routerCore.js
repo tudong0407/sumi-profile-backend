@@ -65,8 +65,20 @@ const HEAVY_HOME_PREFIXES = [
   '/api/tournament/',
   '/api/team-tower/',
   '/api/tienhoa/',
+  '/api/ai/',
   '/assets/',
 ];
+
+export const AI_HOP_TIMEOUT_MS = 45_000;
+
+export function resolveHopTimeoutMs(pathname = '', { isIdempotent = true, isLast = false } = {}) {
+  const lower = String(pathname || '').toLowerCase();
+  if (lower === '/api/ai' || lower.startsWith('/api/ai/')) {
+    return AI_HOP_TIMEOUT_MS;
+  }
+  if (!isIdempotent) return 18000;
+  return isLast || isHeavyHomeRoute(lower) ? 14000 : 10000;
+}
 
 const IDEMPOTENT_FAILOVER_STATUSES = new Set([502, 503, 521, 522, 523, 524, 530]);
 const MUTATION_FAILOVER_STATUSES = new Set([521, 522, 523, 530]);
@@ -2007,9 +2019,7 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
     const nodeKey = chain[i];
     const targetUrl = `${NODES[nodeKey]}${safeNormPath}${url.search}`;
     const isLast = i === chain.length - 1;
-    const hopTimeoutMs = !isIdempotent
-      ? 18000
-      : (isLast || isHeavyHomeRoute(normPath.lower) ? 14000 : 10000);
+    const hopTimeoutMs = resolveHopTimeoutMs(normPath.lower, { isIdempotent, isLast });
     try {
       const res = await fetchWithTimeout(
         targetUrl,

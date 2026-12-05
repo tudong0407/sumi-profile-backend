@@ -1567,3 +1567,44 @@ test('Hotfix: /api/profile/ & /api/rank/ force no-store & CDN-Cache-Control: no-
     globalThis.fetch = origFetch;
   }
 });
+
+test('Ver 2.3 Track 5: /api/ai/ is heavy home route and receives 45,000 ms hop timeout on /api/ai/mention', async () => {
+  const origFetch = globalThis.fetch;
+  const origSetTimeout = globalThis.setTimeout;
+  __resetRoutingModeCacheForTest();
+  const control = createInMemoryControlState();
+  await control.setRoutingMode('TUF');
+  const env = { CONTROL_STATE: control };
+
+  assert.deepEqual(resolveRouteChain('HYBRID', '/api/ai/mention'), ['tuf', 'legacy', 'render']);
+
+  const recordedTimeouts = [];
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    recordedTimeouts.push(ms);
+    return origSetTimeout(fn, ms, ...args);
+  };
+  globalThis.fetch = async () => new Response(
+    JSON.stringify({ success: true, reply: 'ok' }),
+    { status: 200, headers: { 'Content-Type': 'application/json' } },
+  );
+
+  try {
+    const res = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/ai/mention', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: '123', message: 'hi' }),
+      }),
+      env,
+    );
+    assert.equal(res.status, 200);
+    assert.ok(
+      recordedTimeouts.includes(45_000),
+      `Expected /api/ai/mention hop timeout to be 45000ms, saw timeouts: ${JSON.stringify(recordedTimeouts)}`,
+    );
+  } finally {
+    globalThis.setTimeout = origSetTimeout;
+    __resetRoutingModeCacheForTest();
+    globalThis.fetch = origFetch;
+  }
+});

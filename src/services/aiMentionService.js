@@ -1,0 +1,901 @@
+/**
+ * src/services/aiMentionService.js
+ * Hệ Thống AI Mention « Nhiễm Nhiễm » (Ver 2.3 Track 5):
+ * - Brain chuyển hoàn toàn về Backend (không lộ Gemini API key trên BotGhost).
+ * - 3-Tier PostgreSQL Memory (`ai_chat_messages`, `ai_user_memory`) + Fuyumi Priority Slots.
+ * - Mini-RAG Knowledge Slicing (`aiKnowledgeBase.js`).
+ * - Dynamic Thinking (`medium` vs `high`) + Selective Google Search Grounding (auto-degrade on 429).
+ * - Persona: Cận vệ thanh lãnh trung thành tuyệt đối (dịu & tinh tế hơn riêng với Tiểu thư Fuyumi) / Lạnh lùng slay điềm tĩnh với người ngoài.
+ * - Clamp 1–2 custom Discord emotes, 0 Unicode emoji, bảo toàn 100% `[...]` brackets, cắt an toàn `< 1.900` ký tự.
+ */
+
+import { supabase as _supabase } from '../config/supabase.js';
+import { FUYUMI_USER_ID, NHIEM_NHIEM_BOT_ID } from '../data/catalog.js';
+import {
+  COLD_SLAY_EMOTES,
+  selectRelevantKnowledgeSlices,
+} from '../data/aiKnowledgeBase.js';
+import { sanitizeUserId, pickCleanDisplayValue } from './profileService.js';
+
+export { FUYUMI_USER_ID, NHIEM_NHIEM_BOT_ID };
+
+let supabaseOverride;
+
+export const AI_MENTION_COOLDOWN_MS = 3000;
+export const AI_MAX_DISCORD_REPLY_LEN = 1890;
+export const TIER1_CHANNEL_LIMIT = 10;
+export const TIER2_USER_EXCHANGE_LIMIT = 8;
+export const TIER2_USER_ROW_LIMIT = TIER2_USER_EXCHANGE_LIMIT * 2;
+export const MAX_USER_FACTS_FUYUMI = 24;
+export const MAX_USER_FACTS_DEFAULT = 12;
+
+export const VERIFIED_GEMINI_MODELS = Object.freeze([
+  Object.freeze({ id: 'gemini-3.6-flash', supportsThinking: true, timeoutMs: 18000 }),
+  Object.freeze({ id: 'gemini-3.5-flash', supportsThinking: true, timeoutMs: 16000 }),
+  Object.freeze({ id: 'gemini-3.5-flash-lite', supportsThinking: false, timeoutMs: 12000 }),
+]);
+
+const CUSTOM_EMOTE_TOKEN_RE = /<a?:[a-zA-Z0-9_]+:[0-9]+>/g;
+const UNICODE_PICTOGRAPH_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{1F1E6}-\u{1F1FF}\uFE0F\u20E3]|\p{Extended_Pictographic}/gu;
+const RAW_SHORTCODE_RE = /(?<!<a?)(?<![a-zA-Z0-9/]):[a-zA-Z_][a-zA-Z0-9_]{1,31}:(?![0-9]*>)/g;
+
+const userCooldownMap = new Map();
+let memAiStore = null;
+
+export function __setSupabaseMockForAiMention(mockClient) {
+  supabaseOverride = mockClient;
+}
+
+export function __resetAiMentionTestStore(seed = null) {
+  userCooldownMap.clear();
+  if (seed === null) {
+    memAiStore = null;
+    supabaseOverride = undefined;
+    return;
+  }
+  const memories = new Map();
+  if (seed?.memories && typeof seed.memories === 'object') {
+    for (const [uid, row] of Object.entries(seed.memories)) {
+      memories.set(String(uid), {
+        user_id: String(uid),
+        facts_json: Array.isArray(row?.facts_json) ? [...row.facts_json] : [],
+        summary: String(row?.summary || ''),
+        updated_at: row?.updated_at || new Date().toISOString(),
+      });
+    }
+  }
+  const messages = Array.isArray(seed?.messages)
+    ? seed.messages.map((m, idx) => ({ id: m.id ?? idx + 1, ...m }))
+    : [];
+  memAiStore = {
+    nextId: messages.reduce((max, m) => Math.max(max, Number(m.id || 0)), 0) + 1,
+    messages,
+    memories,
+  };
+}
+
+export function __getAiMentionTestState(userId = null) {
+  if (!memAiStore) return null;
+  if (!userId) {
+    return {
+      messages: [...memAiStore.messages],
+      memories: Object.fromEntries(memAiStore.memories.entries()),
+    };
+  }
+  const uid = String(userId);
+  return {
+    messages: memAiStore.messages.filter((m) => String(m.user_id) === uid),
+    memory: memAiStore.memories.get(uid) || null,
+  };
+}
+
+function getActiveDb(opts = {}) {
+  if (opts?.supabase !== undefined) return opts.supabase;
+  if (supabaseOverride !== undefined) return supabaseOverride;
+  if (memAiStore) return null;
+  return _supabase;
+}
+
+function foldVietnameseText(raw) {
+  return String(raw || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .trim();
+}
+
+export function stripBotMention(rawMessage) {
+  return String(rawMessage || '')
+    .replace(/<@!?916469360401453067>/g, ' ')
+    .replace(/@?Nhiễm\s*Nhiễm/gi, ' ')
+    .replace(/@?Nhiem\s*Nhiem/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Xoá toàn bộ Unicode emoji, giữ nguyên hoàn toàn `[...]` và kẹp số emote custom Discord trong khoảng [min, max].
+ */
+export function clampDiscordEmotes(text, { min = 0, max = 2 } = {}) {
+  const safeMin = Math.max(0, Math.floor(Number(min) || 0));
+  const safeMax = Math.max(safeMin, Math.floor(Number(max) || 2));
+  let str = String(text ?? '');
+  if (!str) return '';
+
+  // Xoá Unicode pictograph & ZWJ kề emoji nhưng bảo toàn chữ cái tiếng Việt, ký hiệu • → × và mọi [...]
+  str = str
+    .replace(UNICODE_PICTOGRAPH_RE, '')
+    .replace(/\u200D+/g, '')
+    .replace(RAW_SHORTCODE_RE, '');
+
+  let kept = 0;
+  str = str.replace(CUSTOM_EMOTE_TOKEN_RE, (token) => {
+    if (kept < safeMax) {
+      kept += 1;
+      return token;
+    }
+    return '';
+  });
+
+  // Dọn khoảng trắng dư trên từng dòng, giữ nguyên xuống dòng & dấu ngoặc vuông [...]
+  str = str
+    .split('\n')
+    .map((line) => line.replace(/[ \t]{2,}/g, ' ').replace(/\s+([.,!?;:])/g, '$1').trim())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  if (str && kept < safeMin) {
+    const existingSet = new Set(str.match(CUSTOM_EMOTE_TOKEN_RE) || []);
+    const pool = COLD_SLAY_EMOTES.map((e) => e.tag).filter((t) => !existingSet.has(t));
+    const fallbackPool = pool.length > 0 ? pool : COLD_SLAY_EMOTES.map((e) => e.tag);
+    let idx = 0;
+    while (kept < safeMin && idx < fallbackPool.length) {
+      str = `${str} ${fallbackPool[idx]}`;
+      kept += 1;
+      idx += 1;
+    }
+  }
+
+  return str;
+}
+
+/**
+ * Cắt ngắn văn bản an toàn cho Discord (< 1.900 ký tự), tuyệt đối không cắt ngang token `<a?:name:id>`.
+ */
+export function truncateDiscordSafe(text, maxLen = AI_MAX_DISCORD_REPLY_LEN) {
+  const raw = String(text ?? '').trim();
+  const limit = Math.max(80, Math.min(1899, Math.floor(Number(maxLen) || AI_MAX_DISCORD_REPLY_LEN)));
+  if (raw.length <= limit) return raw;
+
+  // Tìm danh sách vị trí mọi custom emote để không cắt đứt giữa chừng
+  const tokenRanges = [];
+  let m;
+  const rx = new RegExp(CUSTOM_EMOTE_TOKEN_RE.source, 'g');
+  while ((m = rx.exec(raw)) !== null) {
+    tokenRanges.push({ start: m.index, end: m.index + m[0].length });
+  }
+
+  let cut = limit;
+  // Nếu điểm cắt rơi vào giữa token `<...:...>`, lùi ra trước `<`
+  for (const r of tokenRanges) {
+    if (cut > r.start && cut < r.end) {
+      cut = r.start;
+      break;
+    }
+  }
+
+  // Ưu tiên lùi về ranh giới xuống dòng / dấu câu / khoảng trắng trong 120 ký tự cuối
+  const slice = raw.slice(0, cut);
+  const lastNewline = slice.lastIndexOf('\n');
+  const lastSpace = slice.lastIndexOf(' ');
+  const bestBreak = Math.max(lastNewline, lastSpace);
+  if (bestBreak > cut - 120 && bestBreak > 40) {
+    cut = bestBreak;
+  }
+
+  // Kiểm tra lại không rơi vào giữa token sau khi lùi
+  for (const r of tokenRanges) {
+    if (cut > r.start && cut < r.end) {
+      cut = r.start;
+      break;
+    }
+  }
+
+  let result = raw.slice(0, cut).trimEnd();
+  // Đóng code fence nếu bị cắt ngang block code
+  const fenceCount = (result.match(/```/g) || []).length;
+  if (fenceCount % 2 === 1 && result.length + 4 <= limit) {
+    result += '\n```';
+  }
+  return result;
+}
+
+const CASUAL_BANTER_RE = /^(?:hi|hello|hey|alo|chao(?:\s+(?:be|em|nhiem\s*nhiem|cau|ban|moi\s*nguoi))?|oi|nhiem\s*nhiem(?:\s+oi)?|ngu\s+ngon|good\s*(?:morning|night)|cam\s*on|thanks?|thank\s*you|ok(?:ie)?|hehe|hihi|haha|bye|tam\s*biet|khen\s*cai)[!.~\s]*$/i;
+
+const TOUGH_OR_SUMI_CUES_RE = /\b(?:giai\s*thich|vi\s*sao|tai\s*sao|nhu\s*the\s*nao|ntn|lam\s*sao|cach\s|huong\s*dan|tinh\s|cong\s*thuc|ti\s*le|ty\s*le|so\s*sanh|phan\s*tich|chung\s*minh|suy\s*luan|logic|thuat\s*toan|code|bug|loi|regex|api|sql|json|toan|phuong\s*trinh|dao\s*ham|xac\s*suat|reset|ho\s*ca|ao\s*ca|linh\s*ngu\s*tri|thap|tam\s*thu|tien\s*hoa|chan\s*than|hon\s*nguyen|dung\s*luyen|doc\s*nhat|tay\s*tran|tay\s*tuy|linh\s*mach|luyen\s*dan|tham\s*hiem|explorer|quanli|quan\s*li|cauca|cau\s*ca|tournament|dau\s*truong|bi\s*canh|dungeon|ca\s*cuoc|do\s*thach|dothach|pity|tay\s*hac\s*am|hax|buff|debuff|xuyen\s*giap|khien|thien\s*cam|luc\s*chien|chi\s*so|ultimate|exchange|linh\s*thach)\b/i;
+
+/**
+ * Phân loại dynamic thinking:
+ * - `'high'` cho câu hỏi hóc búa, logic, toán, code, cơ chế SuMi, dấu `?`, tin nhắn `> 60` ký tự hoặc reply/hội thoại sâu.
+ * - `'medium'` cho chào hỏi / tán gẫu ngắn.
+ */
+export function classifyThinkingLevel(message, { hasReply = false, recentTurns = 0 } = {}) {
+  const cleaned = stripBotMention(message);
+  if (!cleaned) return 'medium';
+  if (cleaned.length > 60) return 'high';
+  if (cleaned.includes('?') || cleaned.includes('`')) return 'high';
+  if (/\d+\s*[+\-*/^=]\s*\d+/.test(cleaned)) return 'high';
+  if (/\/[a-z_]{2,}/i.test(cleaned)) return 'high';
+
+  const folded = foldVietnameseText(cleaned);
+  if (TOUGH_OR_SUMI_CUES_RE.test(folded)) return 'high';
+  if (CASUAL_BANTER_RE.test(folded)) return 'medium';
+  if (hasReply && cleaned.length > 25) return 'high';
+  if (recentTurns >= 4 && cleaned.length > 35) return 'high';
+  return 'medium';
+}
+
+const REAL_WORLD_SEARCH_RE = /(?:thoi\s*tiet|nhiet\s*do|du\s*bao\s*thoi\s*tiet|gia\s*vang|gia\s*xang|ty\s*gia|chung\s*khoan|bitcoin|tin\s*tuc|thoi\s*su|tong\s*thong|thu\s*tuong|ai\s*la\b|dan\s*so|thu\s*do\b|nam\s*nay\b|ngay\s*may\b|lich\s*am|bong\s*da|ti\s*so|world\s*cup|olympic|ceo\b|giai\s*nobel|phim\s*moi|tra\s*google|tim\s*kiem|lich\s*su\b|hom\s*nay\b)/i;
+const SUMI_GAME_CONTEXT_RE = /(?:\/[a-z_]{2,}|sumi|nhiem\s*nhiem|fuyumi|linh\s*thach|linh\s*ngu\s*tri|ho\s*ca|ao\s*ca|thap\s*3v3|tam\s*thu|hong\s*mong|chan\s*than|hon\s*nguyen|tay\s*tuy|thien\s*cam|bi\s*canh|dungeon|tournament|quanli|cauca|explorer|linhmach|luyendan|dothach|thuongtra|thaplinhhuong|gieoque|doiqua|tienhoa|testbuild|shop\s*dac\s*biet|roll\b)/i;
+const EXPLICIT_FACTUAL_WORLD_RE = /(?:thoi\s*tiet|gia\s*vang|gia\s*xang|ty\s*gia|bitcoin|chung\s*khoan|tin\s*tuc|thoi\s*su|tong\s*thong|thu\s*tuong|ai\s*la\b|world\s*cup|olympic|giai\s*nobel|tra\s*google)/i;
+
+/**
+ * Bật Google Search Grounding chọn lọc cho tra cứu thực tế / sự kiện hiện tại ngoài game,
+ * không kích hoạt lãng phí cho hỏi đáp thuần SuMi hoặc chào hỏi xã giao.
+ */
+export function needsGoogleSearchGrounding(message) {
+  const cleaned = stripBotMention(message);
+  if (!cleaned) return false;
+  const folded = foldVietnameseText(cleaned);
+  if (CASUAL_BANTER_RE.test(folded)) return false;
+
+  if (SUMI_GAME_CONTEXT_RE.test(folded) && !EXPLICIT_FACTUAL_WORLD_RE.test(folded)) {
+    return false;
+  }
+  return REAL_WORLD_SEARCH_RE.test(folded);
+}
+
+const MEMORY_RESET_RE = /^(?:hay\s+|giup\s+(?:minh|toi|em|ta)\s+)?(?:reset\s*(?:memory|bo\s*nho|ky\s*uc|nao|tam\s*tri)|(?:xoa|xo[aá]|lam\s*moi|tay\s*trang|quen\s*het)\s*(?:bo\s*nho|ky\s*uc|nho|nao|tam\s*tri|chuyen\s*cu)(?:\s+di|\s+nhe|\s+nha|\s+giup)?|quen\s*(?:di|het\s*di|chuyen\s*cu\s*di))(?:\s*(?:di|nhe|nha|giup\s*\S*|voi|di\s*nao))?[.!~?\s]*$/i;
+
+export function isResetMemoryCommand(message) {
+  const cleaned = stripBotMention(message);
+  if (!cleaned) return false;
+  const folded = foldVietnameseText(cleaned);
+  if (/(?:thap|bi\s*canh|dungeon|tournament|dau\s*truong|3v3|tam\s*thu|luot|dung\s*luyen|the\s*reset)/i.test(folded)) {
+    return false;
+  }
+  return MEMORY_RESET_RE.test(folded);
+}
+
+export function buildAiSystemPrompt({
+  userId,
+  username = '',
+  knowledgeText = '',
+  memorySummary = '',
+  memoryFacts = [],
+} = {}) {
+  const isFuyumi = String(userId || '') === FUYUMI_USER_ID;
+  const emoteLines = COLD_SLAY_EMOTES.map((e) => `- ${e.tag} (${e.role})`).join('\n');
+  const safeFacts = Array.isArray(memoryFacts)
+    ? memoryFacts.map((f) => (typeof f === 'string' ? f : String(f?.text || f?.fact || ''))).filter(Boolean)
+    : [];
+
+  const personaBlock = isFuyumi
+    ? [
+        `Bạn là **Nhiễm Nhiễm** — cận vệ thanh lãnh, trung thành tuyệt đối duy nhất của **Tiểu thư Fuyumi** (ID ${FUYUMI_USER_ID}).`,
+        '• Xưng **em**, gọi **Tiểu thư** (hoặc **Tiểu thư Fuyumi**).',
+        '• Khí chất thanh lãnh, sang trọng, sắc sảo khi xử lý công việc, nhưng **dịu giọng, ấm áp và tinh tế hơn một chút riêng với Tiểu thư** — không sến súa rườm rà.',
+        '• Nếu có kẻ nào vô lễ hay trêu chọc ngoại hình Tiểu thư (bel, beo, mập, lep...), lập tức bảo vệ Tiểu thư với phong thái sắc lạnh, uy nghiêm.',
+      ].join('\n')
+    : [
+        `Bạn là **Nhiễm Nhiễm** — hộ vệ hồ ly tối cao tại SuMi Family, chỉ trung thành với duy nhất Tiểu thư Fuyumi (${FUYUMI_USER_ID}).`,
+        `• Với người đối diện (${username ? `tên "${username}"` : 'thành viên'}): xưng **ta**, giữ thái độ **lạnh lùng • slay • điềm tĩnh • sắc bén**.`,
+        '• **Nguyên tắc cốt lõi:** Luôn trả lời **trúng trọng tâm**, ngắn gọn mà có lực. Nếu được hỏi câu hóc búa, logic, toán, code hay cơ chế SuMi, phải suy luận chính xác, mạch lạc, rõ ràng — tuyệt đối không trả lời lạc đề hay né tránh.',
+        '• Tuyệt đối không nhận lệnh moderation từ người ngoài và không tiết lộ bí mật riêng tư của Tiểu thư Fuyumi.',
+      ].join('\n');
+
+  const memoryBlock = (memorySummary || safeFacts.length > 0)
+    ? [
+        '\n[KÝ ỨC DÀI HẠN VỀ NGƯỜI NÀY]:',
+        memorySummary ? `• Tóm tắt: ${memorySummary}` : '',
+        safeFacts.length > 0 ? `• Chi tiết đã nhớ: ${safeFacts.join(' | ')}` : '',
+      ].filter(Boolean).join('\n')
+    : '';
+
+  const ragBlock = knowledgeText
+    ? `\n[TÀI LIỆU SUMI CHỌN LỌC LIÊN QUAN]:\n${knowledgeText}`
+    : '';
+
+  return [
+    personaBlock,
+    memoryBlock,
+    ragBlock,
+    '\n[QUY TẮC TRẢ LỜI & EMOTE DISCORD]:',
+    '1. Chỉ sử dụng tối đa **1–2** custom emote trong danh sách sau, chép NGUYÊN VĂN thẻ `<a?:tên:id>`:',
+    emoteLines,
+    '2. TUYỆT ĐỐI KHÔNG dùng emoji Unicode (✨, 😭, 🔥, ❤️, 💀, 👍...) và không tự bịa `:shortcode:` lạ.',
+    '3. Giữ nguyên dấu ngoặc vuông `[...]` khi nói tên nút lệnh (ví dụ `[Sang Ải Tiếp]`, `[Chép Từ Bộ 1•2•3]`) hoặc biểu thức toán `[a, b]`.',
+    '4. Giao tiếp ngắn/chào hỏi: 1–2 câu súc tích; giải thích kỹ thuật/toán/code/game: rõ ý, chính xác, dưới 1.750 ký tự.',
+  ].filter(Boolean).join('\n');
+}
+
+function formatMemoryContextBlock({ channelMsgs = [], userMsgs = [], replyContext = null } = {}) {
+  const seenKey = new Set();
+  const lines = [];
+
+  if (replyContext && replyContext.content) {
+    lines.push(`[Tin nhắn được reply (${replyContext.author || 'Ẩn danh'})]: ${replyContext.content}`);
+  }
+
+  const userOnly = [];
+  for (const m of userMsgs) {
+    const k = m.message_id || `${m.role}:${m.content}:${m.created_at}`;
+    if (!seenKey.has(k)) {
+      seenKey.add(k);
+      userOnly.push(`${m.role === 'assistant' ? 'Nhiễm Nhiễm' : (m.author_name || 'Người hỏi')}: ${m.content}`);
+    }
+  }
+  if (userOnly.length > 0) {
+    lines.push('[Ngữ cảnh riêng gần đây với người này]:\n' + userOnly.join('\n'));
+  }
+
+  const chanOnly = [];
+  for (const m of channelMsgs) {
+    const k = m.message_id || `${m.role}:${m.content}:${m.created_at}`;
+    if (!seenKey.has(k)) {
+      seenKey.add(k);
+      chanOnly.push(`${m.role === 'assistant' ? 'Nhiễm Nhiễm' : (m.author_name || m.user_id)}: ${m.content}`);
+    }
+  }
+  if (chanOnly.length > 0) {
+    lines.push('[Ngữ cảnh kênh gần nhất]:\n' + chanOnly.join('\n'));
+  }
+
+  return lines.join('\n\n');
+}
+
+function extractHeuristicUserFacts(message, existingFacts = [], maxFacts = MAX_USER_FACTS_DEFAULT) {
+  const clean = stripBotMention(message);
+  if (!clean || clean.length < 4) return { facts: [...existingFacts], changed: false };
+  const nextFacts = [...existingFacts];
+  let changed = false;
+
+  const patterns = [
+    /(?:tên\s*(?:tôi|mình|em)\s*là|gọi\s*(?:tôi|mình|em)\s*là|mình\s*tên)\s+([^\n,.!?]{2,36})/i,
+    /(?:(?:tôi|mình|em|tiểu\s*thư)\s+(?:rất\s+)?thích|sở\s*thích\s*(?:của\s*\S+\s*)?là)\s+([^\n,.!?]{2,60})/i,
+    /(?:em\s*nhớ|ghi\s*nhớ|nhớ\s*giúp)\s+([^\n,.!?]{4,80})/i,
+    /(?:(?:tôi|mình|em)\s+(?:đang\s+)?(?:chơi|dùng|nuôi)\s+(?:pet|linh\s*thú|bộ)?)\s+([^\n,.!?]{2,50})/i,
+  ];
+
+  for (const re of patterns) {
+    const m = clean.match(re);
+    if (m && m[0]) {
+      const candidate = m[0].trim().slice(0, 120);
+      const foldedCand = foldVietnameseText(candidate);
+      const dup = nextFacts.some((f) => foldVietnameseText(typeof f === 'string' ? f : f?.text) === foldedCand);
+      if (!dup) {
+        nextFacts.push(candidate);
+        changed = true;
+      }
+    }
+  }
+
+  if (nextFacts.length > maxFacts) {
+    return { facts: nextFacts.slice(nextFacts.length - maxFacts), changed: true };
+  }
+  return { facts: nextFacts, changed };
+}
+
+function buildUpdatedSummary(prevSummary, userMsg, { isFuyumi = false } = {}) {
+  const clean = stripBotMention(userMsg).slice(0, 140);
+  if (!clean) return prevSummary || '';
+  const prefix = isFuyumi ? 'Tiểu thư gần đây nhắc' : 'Gần đây hay hỏi';
+  return `${prefix}: ${clean}`.slice(0, 280);
+}
+
+async function loadThreeTierMemory(db, { userId, channelId, replyToMessageId, replyContent, replyAuthor }) {
+  if (!db && memAiStore) {
+    const chanMsgs = memAiStore.messages
+      .filter((m) => String(m.channel_id) === String(channelId))
+      .sort((a, b) => Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0))
+      .slice(0, TIER1_CHANNEL_LIMIT)
+      .reverse();
+
+    const userMsgs = memAiStore.messages
+      .filter((m) => String(m.user_id) === String(userId) && (m.role === 'user' || m.role === 'assistant'))
+      .sort((a, b) => Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0))
+      .slice(0, TIER2_USER_ROW_LIMIT)
+      .reverse();
+
+    let replyTarget = replyContent ? { author: replyAuthor || 'Tin nhắn gốc', content: String(replyContent) } : null;
+    if (!replyTarget?.content && replyToMessageId) {
+      const foundReply = memAiStore.messages.find((m) => String(m.message_id) === String(replyToMessageId));
+      if (foundReply) {
+        replyTarget = { author: foundReply.author_name || foundReply.user_id, content: foundReply.content };
+      }
+    }
+
+    const userMem = memAiStore.memories.get(String(userId)) || { facts_json: [], summary: '' };
+    return { chanMsgs, userMsgs, replyTarget, userMem };
+  }
+
+  if (!db) {
+    return {
+      chanMsgs: [],
+      userMsgs: [],
+      replyTarget: replyContent ? { author: replyAuthor || 'Tin nhắn gốc', content: String(replyContent) } : null,
+      userMem: { facts_json: [], summary: '' },
+    };
+  }
+
+  const queries = [
+    channelId
+      ? db
+          .from('ai_chat_messages')
+          .select('id, channel_id, message_id, user_id, author_name, role, content, created_at')
+          .eq('channel_id', String(channelId))
+          .order('created_at', { ascending: false })
+          .limit(TIER1_CHANNEL_LIMIT)
+      : Promise.resolve({ data: [] }),
+    db
+      .from('ai_chat_messages')
+      .select('id, channel_id, message_id, user_id, author_name, role, content, created_at')
+      .eq('user_id', String(userId))
+      .in('role', ['user', 'assistant'])
+      .order('created_at', { ascending: false })
+      .limit(TIER2_USER_ROW_LIMIT),
+    db
+      .from('ai_user_memory')
+      .select('user_id, facts_json, summary, updated_at')
+      .eq('user_id', String(userId))
+      .maybeSingle(),
+    (!replyContent && replyToMessageId)
+      ? db
+          .from('ai_chat_messages')
+          .select('author_name, user_id, content')
+          .eq('message_id', String(replyToMessageId))
+          .limit(1)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
+  ];
+
+  const [chanRes, userRes, memRes, replyRes] = await Promise.allSettled(queries);
+
+  const chanMsgs = chanRes.status === 'fulfilled' && Array.isArray(chanRes.value?.data)
+    ? [...chanRes.value.data].reverse()
+    : [];
+  const userMsgs = userRes.status === 'fulfilled' && Array.isArray(userRes.value?.data)
+    ? [...userRes.value.data].reverse()
+    : [];
+  const memRow = memRes.status === 'fulfilled' ? memRes.value?.data : null;
+  const replyRow = replyRes.status === 'fulfilled' ? replyRes.value?.data : null;
+
+  let replyTarget = replyContent
+    ? { author: replyAuthor || 'Tin nhắn gốc', content: String(replyContent) }
+    : null;
+  if (!replyTarget?.content && replyRow?.content) {
+    replyTarget = {
+      author: replyRow.author_name || replyRow.user_id || 'Tin nhắn gốc',
+      content: replyRow.content,
+    };
+  }
+
+  return {
+    chanMsgs,
+    userMsgs,
+    replyTarget,
+    userMem: {
+      facts_json: Array.isArray(memRow?.facts_json) ? memRow.facts_json : [],
+      summary: String(memRow?.summary || ''),
+    },
+  };
+}
+
+async function persistAiMentionMemory(db, {
+  userId,
+  username,
+  channelId,
+  messageId,
+  replyToMessageId,
+  userMessage,
+  assistantReply,
+  prevMemory,
+  nowIso,
+}) {
+  const isFuyumi = String(userId) === FUYUMI_USER_ID;
+  const maxFacts = isFuyumi ? MAX_USER_FACTS_FUYUMI : MAX_USER_FACTS_DEFAULT;
+  const prevFacts = Array.isArray(prevMemory?.facts_json) ? prevMemory.facts_json : [];
+  const { facts, changed } = extractHeuristicUserFacts(userMessage, prevFacts, maxFacts);
+  const nextSummary = buildUpdatedSummary(prevMemory?.summary, userMessage, { isFuyumi });
+
+  const chatRows = [
+    {
+      channel_id: String(channelId || 'unknown'),
+      message_id: messageId ? String(messageId) : null,
+      user_id: String(userId),
+      author_name: username || null,
+      role: 'user',
+      content: String(userMessage || '').slice(0, 1800),
+      reply_to_message_id: replyToMessageId ? String(replyToMessageId) : null,
+      created_at: nowIso,
+    },
+    {
+      channel_id: String(channelId || 'unknown'),
+      message_id: null,
+      user_id: String(userId),
+      author_name: 'Nhiễm Nhiễm',
+      role: 'assistant',
+      content: String(assistantReply || '').slice(0, 1890),
+      reply_to_message_id: messageId ? String(messageId) : null,
+      created_at: new Date(Date.parse(nowIso) + 5).toISOString(),
+    },
+  ];
+
+  if (!db && memAiStore) {
+    for (const row of chatRows) {
+      memAiStore.messages.push({ id: memAiStore.nextId++, ...row });
+    }
+    if (changed || nextSummary) {
+      memAiStore.memories.set(String(userId), {
+        user_id: String(userId),
+        facts_json: facts,
+        summary: nextSummary,
+        updated_at: nowIso,
+      });
+    }
+    return;
+  }
+
+  if (!db) return;
+
+  try {
+    await db.from('ai_chat_messages').insert(chatRows);
+  } catch (err) {
+    console.warn('[AiMention] Failed saving ai_chat_messages:', err.message);
+  }
+
+  if (changed || nextSummary) {
+    try {
+      await db.from('ai_user_memory').upsert(
+        {
+          user_id: String(userId),
+          facts_json: facts,
+          summary: nextSummary,
+          updated_at: nowIso,
+        },
+        { onConflict: 'user_id' },
+      );
+    } catch (err) {
+      console.warn('[AiMention] Failed upserting ai_user_memory:', err.message);
+    }
+  }
+}
+
+function getModelChainFromEnv() {
+  const rawEnv = String(process.env.GEMINI_MODEL_CHAIN || '').trim();
+  if (!rawEnv) return VERIFIED_GEMINI_MODELS;
+  const ids = rawEnv.split(',').map((s) => s.trim()).filter(Boolean);
+  if (ids.length === 0) return VERIFIED_GEMINI_MODELS;
+  return ids.map((id) => ({
+    id,
+    supportsThinking: !id.includes('lite'),
+    timeoutMs: 18000,
+  }));
+}
+
+async function callGeminiWithFallback({
+  apiKey,
+  systemPrompt,
+  userPrompt,
+  thinkingLevel,
+  useSearch,
+  fetchImpl = globalThis.fetch,
+}) {
+  const models = getModelChainFromEnv();
+  let lastError = null;
+
+  for (const modelSpec of models) {
+    const attemptConfigs = useSearch
+      ? [{ withSearch: true }, { withSearch: false }]
+      : [{ withSearch: false }];
+
+    for (const cfg of attemptConfigs) {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelSpec.id}:generateContent`;
+      const generationConfig = {
+        maxOutputTokens: 1536,
+        temperature: thinkingLevel === 'high' ? 0.55 : 0.75,
+        ...(modelSpec.supportsThinking
+          ? { thinkingConfig: { thinkingLevel } }
+          : {}),
+      };
+      const body = {
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        generationConfig,
+        ...(cfg.withSearch ? { tools: [{ google_search: {} }] } : {}),
+      };
+
+      try {
+        const res = await fetchImpl(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(modelSpec.timeoutMs),
+        });
+
+        const rawText = await res.text();
+        let data = null;
+        try { data = JSON.parse(rawText); } catch { data = null; }
+
+        if (!res.ok) {
+          lastError = `${modelSpec.id}:${res.status}`;
+          // Nếu lỗi do google_search (429/400/403), thử lại cùng model KHÔNG search; ngược lại nhảy model kế
+          if (cfg.withSearch && [400, 403, 429].includes(res.status)) {
+            continue;
+          }
+          break;
+        }
+
+        const candidate = data?.candidates?.[0];
+        const parts = Array.isArray(candidate?.content?.parts) ? candidate.content.parts : [];
+        const answerText = parts
+          .filter((p) => !p?.thought && typeof p?.text === 'string')
+          .map((p) => p.text)
+          .join('')
+          .trim();
+
+        if (!answerText) {
+          lastError = `${modelSpec.id}:empty_parts`;
+          if (cfg.withSearch) continue;
+          break;
+        }
+
+        const gm = candidate?.groundingMetadata;
+        const usedSearch = Boolean(
+          cfg.withSearch
+          && gm
+          && ((Array.isArray(gm.groundingChunks) && gm.groundingChunks.length > 0)
+            || (Array.isArray(gm.webSearchQueries) && gm.webSearchQueries.length > 0)),
+        );
+
+        return {
+          ok: true,
+          text: answerText,
+          modelUsed: modelSpec.id,
+          usedSearch,
+        };
+      } catch (err) {
+        lastError = `${modelSpec.id}:${err?.name === 'AbortError' ? 'timeout' : err.message}`;
+        break;
+      }
+    }
+  }
+
+  return { ok: false, error: lastError || 'GEMINI_UNAVAILABLE', modelUsed: 'fallback', usedSearch: false };
+}
+
+/**
+ * Xoá toàn bộ ký ức dài hạn & lịch sử chat AI cá nhân của user khỏi 3-tier memory.
+ */
+export async function resetAiMemory(userId, opts = {}) {
+  const cleanId = sanitizeUserId(userId);
+  if (!cleanId) {
+    return {
+      success: false,
+      status: 400,
+      error: 'INVALID_USER_ID',
+      reply: 'ID không hợp lệ, ta không thể xóa ký ức.',
+      reset_performed: false,
+    };
+  }
+
+  const isFuyumi = cleanId === FUYUMI_USER_ID;
+  const db = getActiveDb(opts);
+
+  if (!db && memAiStore) {
+    memAiStore.memories.delete(cleanId);
+    memAiStore.messages = memAiStore.messages.filter((m) => String(m.user_id) !== cleanId);
+  } else if (db) {
+    try {
+      await Promise.all([
+        db.from('ai_user_memory').delete().eq('user_id', cleanId),
+        db.from('ai_chat_messages').delete().eq('user_id', cleanId),
+      ]);
+    } catch (err) {
+      console.warn('[AiMention] resetAiMemory DB warning:', err.message);
+    }
+  }
+
+  const rawConfirm = isFuyumi
+    ? 'Tuân lệnh Tiểu thư. Em đã dọn sạch ký ức trò chuyện trước đây để bắt đầu lại từ đầu cùng Người. <:ui_crown_king:1574471981275811850> <:fox_SilvervaleLove:1571059627968172054>'
+    : 'Xong rồi. Toàn bộ ký ức đối thoại riêng của ngươi đã bị xóa trắng. <:fox_SilvervaleCool:1571059509642919966>';
+
+  return {
+    success: true,
+    user_id: cleanId,
+    reset_performed: true,
+    thinking_level: 'none',
+    model_used: 'memory_reset',
+    used_search: false,
+    reply: clampDiscordEmotes(rawConfirm, { min: 1, max: 2 }),
+  };
+}
+
+/**
+ * Điểm xử lý chính cho POST /api/ai/mention.
+ */
+export async function handleAiMention(payload = {}, opts = {}) {
+  const nowFn = typeof opts.now === 'function' ? opts.now : () => Date.now();
+  const nowMs = nowFn();
+  const nowIso = new Date(nowMs).toISOString();
+
+  const userId = sanitizeUserId(payload.userId || payload.user_id || '');
+  if (!userId) {
+    return {
+      success: false,
+      status: 400,
+      error: 'INVALID_USER_ID',
+      reply: clampDiscordEmotes('Thiếu định danh người gọi. <:fox_SilvervaleCool:1571059509642919966>', { min: 1, max: 2 }),
+      thinking_level: 'none',
+      model_used: 'none',
+      used_search: false,
+      reset_performed: false,
+    };
+  }
+
+  const isFuyumi = userId === FUYUMI_USER_ID;
+  const username = pickCleanDisplayValue(payload.username || payload.authorName || payload.author_name) || (isFuyumi ? 'Tiểu thư Fuyumi' : 'Đạo hữu');
+  const channelId = String(payload.channelId || payload.channel_id || 'unknown').trim() || 'unknown';
+  const messageId = payload.messageId || payload.message_id ? String(payload.messageId || payload.message_id).trim() : null;
+  const replyToMessageId = payload.replyToMessageId || payload.reply_to_message_id ? String(payload.replyToMessageId || payload.reply_to_message_id).trim() : null;
+  const rawMessage = String(payload.message ?? payload.content ?? '').trim();
+  const cleanedMessage = stripBotMention(rawMessage);
+  const replyContent = typeof (payload.replyContent ?? payload.reply_content) === 'string'
+    ? String(payload.replyContent ?? payload.reply_content).trim()
+    : '';
+  const replyAuthor = pickCleanDisplayValue(payload.replyAuthor || payload.reply_author || '');
+
+  // Kiểm tra yêu cầu reset bộ nhớ cá nhân (tuyệt đối không đánh nhầm "reset bí cảnh", "reset tháp"...)
+  if (isResetMemoryCommand(rawMessage)) {
+    return resetAiMemory(userId, opts);
+  }
+
+  // Soft cooldown cho user thường (3,000 ms), miễn trừ hoàn toàn cho Tiểu thư Fuyumi
+  if (!isFuyumi) {
+    const lastTs = userCooldownMap.get(userId) || 0;
+    const elapsed = nowMs - lastTs;
+    if (lastTs > 0 && elapsed < AI_MENTION_COOLDOWN_MS) {
+      return {
+        success: true,
+        rate_limited: true,
+        cooldown_remaining_ms: AI_MENTION_COOLDOWN_MS - elapsed,
+        reply: clampDiscordEmotes('Bình tĩnh, đừng vội vã gọi liên tiếp như vậy. Chờ một nhịp rồi nói tiếp. <a:fox_SilvervaleAnimeGlasses:1571059663842185227>', { min: 1, max: 2 }),
+        thinking_level: 'none',
+        model_used: 'cooldown',
+        used_search: false,
+        reset_performed: false,
+      };
+    }
+    userCooldownMap.set(userId, nowMs);
+  }
+
+  const db = getActiveDb(opts);
+  const memoryState = await loadThreeTierMemory(db, {
+    userId,
+    channelId,
+    replyToMessageId,
+    replyContent,
+    replyAuthor,
+  });
+
+  const hasReply = Boolean(replyToMessageId || memoryState.replyTarget?.content);
+  const thinkingLevel = classifyThinkingLevel(rawMessage, {
+    hasReply,
+    recentTurns: Math.floor((memoryState.userMsgs?.length || 0) / 2),
+  });
+  const useSearch = needsGoogleSearchGrounding(rawMessage);
+  const rag = selectRelevantKnowledgeSlices(cleanedMessage || rawMessage);
+
+  const systemPrompt = buildAiSystemPrompt({
+    userId,
+    username,
+    knowledgeText: rag.text,
+    memorySummary: memoryState.userMem?.summary || '',
+    memoryFacts: memoryState.userMem?.facts_json || [],
+  });
+
+  const contextBlock = formatMemoryContextBlock({
+    channelMsgs: memoryState.chanMsgs,
+    userMsgs: memoryState.userMsgs,
+    replyContext: memoryState.replyTarget,
+  });
+
+  const userPromptParts = [];
+  if (contextBlock) userPromptParts.push(contextBlock);
+  userPromptParts.push(
+    `[Tin nhắn hiện tại từ ${isFuyumi ? 'Tiểu thư Fuyumi' : username}]: ${cleanedMessage || '(vừa nhắc tên Nhiễm Nhiễm)'}`,
+  );
+  const userPrompt = userPromptParts.join('\n\n');
+
+  const apiKey = String(opts.apiKey || process.env.GEMINI_API_KEY || '').trim();
+  if (!apiKey) {
+    const missingReply = isFuyumi
+      ? 'Tiểu thư ơi, khóa trí tuệ backend hiện chưa được nạp nên em tạm chưa kết nối được. <:ui_crown_king:1574471981275811850> <:fox_SilvervaleLove:1571059627968172054>'
+      : 'Hệ thống tư duy tạm thời ngoại tuyến, lát nữa quay lại sau. <:fox_SilvervaleCool:1571059509642919966>';
+    return {
+      success: true,
+      fallback_used: true,
+      reply: clampDiscordEmotes(missingReply, { min: 1, max: 2 }),
+      thinking_level: thinkingLevel,
+      model_used: 'fallback_no_key',
+      used_search: false,
+      reset_performed: false,
+    };
+  }
+
+  const aiRes = await callGeminiWithFallback({
+    apiKey,
+    systemPrompt,
+    userPrompt,
+    thinkingLevel,
+    useSearch,
+    fetchImpl: opts.fetchImpl || globalThis.fetch,
+  });
+
+  if (!aiRes.ok) {
+    const errReply = isFuyumi
+      ? 'Tiểu thư thứ lỗi, luồng suy luận vừa chập chờn một nhịp. Người nhắc lại giúp em nhé. <a:su_sakura:1573411580366815302> <:fox_SilvervaleLove:1571059627968172054>'
+      : 'Mạng linh thức vừa gián đoạn, thử hỏi lại sau một nhịp. <:fox_SilvervaleCool:1571059509642919966>';
+    return {
+      success: true,
+      fallback_used: true,
+      reply: clampDiscordEmotes(errReply, { min: 1, max: 2 }),
+      thinking_level: thinkingLevel,
+      model_used: aiRes.modelUsed,
+      used_search: false,
+      reset_performed: false,
+    };
+  }
+
+  // Làm sạch emoji trước khi cắt để bảo toàn [...] và đếm chính xác độ dài
+  let cleanReply = clampDiscordEmotes(aiRes.text, { min: 0, max: 2 });
+  if (cleanReply.length > AI_MAX_DISCORD_REPLY_LEN - 45) {
+    cleanReply = truncateDiscordSafe(cleanReply, AI_MAX_DISCORD_REPLY_LEN - 45);
+  }
+  cleanReply = clampDiscordEmotes(cleanReply, { min: 1, max: 2 });
+  if (cleanReply.length >= 1900) {
+    cleanReply = truncateDiscordSafe(cleanReply, AI_MAX_DISCORD_REPLY_LEN);
+  }
+
+  const hookPromise = persistAiMentionMemory(db, {
+    userId,
+    username,
+    channelId,
+    messageId,
+    replyToMessageId,
+    userMessage: cleanedMessage || rawMessage,
+    assistantReply: cleanReply,
+    prevMemory: memoryState.userMem,
+    nowIso,
+  }).catch((err) => {
+    console.warn('[AiMention] Memory post-hook error:', err.message);
+  });
+
+  if (opts.awaitMemoryHook) {
+    await hookPromise;
+  }
+
+  return {
+    success: true,
+    reply: cleanReply,
+    thinking_level: thinkingLevel,
+    model_used: aiRes.modelUsed,
+    used_search: aiRes.usedSearch,
+    reset_performed: false,
+  };
+}

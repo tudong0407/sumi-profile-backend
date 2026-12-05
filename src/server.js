@@ -175,6 +175,10 @@ import {
   preparePetAiChat,
   savePetAiChatReply,
 } from './services/petChatService.js';
+import {
+  handleAiMention,
+  resetAiMemory,
+} from './services/aiMentionService.js';
 import { checkUpdateGate, acknowledgeUpdate } from './services/updateGateService.js';
 import { lookupInfo, lookupInfoWithLiveOwner } from './services/infoService.js';
 import { getChangelogPayload, LATEST_VERSION } from './data/changelogs.js';
@@ -1061,6 +1065,8 @@ app.get('/', (req, res) => {
       tournament_reroll: 'POST /api/tournament/reroll',
       tournament_advance: 'POST /api/tournament/advance',
       tournament_cashout: 'POST /api/tournament/cashout',
+      ai_mention: 'POST /api/ai/mention',
+      ai_reset_memory: 'POST /api/ai/reset-memory',
     },
   });
 });
@@ -6256,6 +6262,77 @@ app.post('/api/tournament/cashout', requireBackendApiKey, requireUpdateAck, asyn
   } catch (err) {
     console.error('[Server] /api/tournament/cashout error:', err);
     return respondTournamentError(res, err, 'TOURNAMENT_CASHOUT_FAILED', 'Lỗi Chốt Thưởng Đấu Trường');
+  }
+});
+
+// ============================================================================
+// TRỤ CỘT AI MENTION (NHIỄM NHIỄM — VER 2.3 TRACK 5)
+// ============================================================================
+
+app.post('/api/ai/mention', requireBackendApiKey, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const result = await handleAiMention({
+      userId: getCleanParam(b.userId, b.user_id) || '',
+      username: getCleanParam(b.username, b.authorName) || getCleanParam(b.author_name),
+      channelId: getCleanParam(b.channelId, b.channel_id) || '',
+      messageId: getCleanParam(b.messageId, b.message_id),
+      message: getCleanParam(b.message, b.content) || '',
+      replyToMessageId: getCleanParam(b.replyToMessageId, b.reply_to_message_id),
+      replyContent: getCleanParam(b.replyContent, b.reply_content) || '',
+      replyAuthor: getCleanParam(b.replyAuthor, b.reply_author) || '',
+    });
+    const status = result?.status && Number.isInteger(result.status) ? result.status : 200;
+    return res.status(status).json({
+      success: Boolean(result?.success),
+      reply: String(result?.reply || ''),
+      thinking_level: result?.thinking_level || 'medium',
+      model_used: result?.model_used || 'none',
+      used_search: Boolean(result?.used_search),
+      reset_performed: Boolean(result?.reset_performed),
+      ...(result?.rate_limited ? { rate_limited: true } : {}),
+      ...(result?.error ? { error: result.error } : {}),
+    });
+  } catch (err) {
+    console.error('[Server] /api/ai/mention error:', err);
+    return res.status(200).json({
+      success: false,
+      reply: 'Hệ thống tư duy vừa gián đoạn một nhịp, thử gọi lại sau. <:fox_SilvervaleCool:1571059509642919966>',
+      thinking_level: 'none',
+      model_used: 'error_fallback',
+      used_search: false,
+      reset_performed: false,
+      error: 'AI_MENTION_FAILED',
+    });
+  }
+});
+
+app.post('/api/ai/reset-memory', requireBackendApiKey, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id) || '';
+    const result = await resetAiMemory(uid);
+    const status = result?.status && Number.isInteger(result.status) ? result.status : 200;
+    return res.status(status).json({
+      success: Boolean(result?.success),
+      reply: String(result?.reply || ''),
+      thinking_level: result?.thinking_level || 'none',
+      model_used: result?.model_used || 'memory_reset',
+      used_search: false,
+      reset_performed: Boolean(result?.reset_performed),
+      ...(result?.error ? { error: result.error } : {}),
+    });
+  } catch (err) {
+    console.error('[Server] /api/ai/reset-memory error:', err);
+    return res.status(200).json({
+      success: false,
+      reply: 'Chưa thể xóa ký ức lúc này, thử lại sau một nhịp. <:fox_SilvervaleCool:1571059509642919966>',
+      thinking_level: 'none',
+      model_used: 'memory_reset_error',
+      used_search: false,
+      reset_performed: false,
+      error: 'AI_RESET_MEMORY_FAILED',
+    });
   }
 });
 
