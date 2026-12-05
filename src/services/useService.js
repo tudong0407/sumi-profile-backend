@@ -548,6 +548,14 @@ export async function useConsumableItem(userId, { itemId, category = 'pet', quan
       message: `${em('dish_hoang_kim_ca_nuong')} **Cá Nướng Hoàng Kim** là lương thảo thám hiểm (+6% Sống Sót & +12% Linh Thạch) — hãy mở \`/explorer\` và chọn món này ở bước chọn Thức Ăn trước khi xuất phát nhé!`,
     });
   }
+  if (cleanItem === 'fish_feed_basic' || cleanItem === 'fish_feed_spirit' || cleanItem === 'fish_feed_mythic') {
+    return finalize({
+      success: false,
+      status: 200,
+      error: 'USE_IN_FISHING_POND',
+      message: `${em(cleanItem, em('su_sparkle'))} Thức ăn cá được dùng trực tiếp trong **Linh Ngư Trì (8 Ô)** tại \`/cauca\` — hãy mở \`/cauca\` và bấm nút **Cho Ăn Hồ Cá** để rải thức ăn nhé!`,
+    });
+  }
   if (cleanItem === 'tower_reset_card') {
     return finalize(await resetTowerAttempts(uid));
   }

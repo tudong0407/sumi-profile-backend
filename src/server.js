@@ -474,7 +474,7 @@ app.use((err, req, res, next) => {
   return next(err);
 });
 
-const CANVAS_IMAGE_URL_RE = /\/api\/(?:profile|rank|battle\/report|vein\/battle|bet\/card|dungeon\/boss-preview|wiki|info\/pet|shop\/frame-preview|tournament\/deck-card|team-tower\/card)(?:[/?#.]|$)/i;
+const CANVAS_IMAGE_URL_RE = /\/api\/(?:profile|rank|battle\/report|vein\/battle|bet\/card|dungeon\/boss-preview|wiki|info\/pet|shop\/frame-preview|tournament\/deck-card|team-tower\/card|fishing\/pond-card)(?:[/?#.]|$)/i;
 export const IMAGE_URL_FIELD_KEYS = new Set([
   'image_url',
   'imageUrl',
@@ -1058,6 +1058,15 @@ app.get('/', (req, res) => {
       fishing_cook: 'POST /api/fishing/cook',
       fishing_gift_pet: 'POST /api/fishing/gift-pet',
       fishing_aquarium: 'POST /api/fishing/aquarium',
+      fishing_pond_hub: 'GET /api/fishing/pond/hub/:userId',
+      fishing_pond_unlock: 'POST /api/fishing/pond/unlock',
+      fishing_pond_stock: 'POST /api/fishing/pond/stock',
+      fishing_pond_feed: 'POST /api/fishing/pond/feed',
+      fishing_pond_harvest: 'POST /api/fishing/pond/harvest',
+      fishing_pond_clear: 'POST /api/fishing/pond/clear',
+      fishing_pond_card: 'GET /api/fishing/pond-card/:userId.webp',
+      exchange_fish_hub: 'GET /api/exchange/fish/:userId',
+      exchange_fish_sell: 'POST /api/exchange/fish/sell',
       tournament_hub: 'GET /api/tournament/hub/:userId',
       tournament_start: 'POST /api/tournament/start',
       tournament_deck: 'POST /api/tournament/deck',
@@ -5644,6 +5653,13 @@ async function loadFishingService() {
   return _fishingServiceMod;
 }
 
+let _fishPondServiceMod = null;
+async function loadFishPondService() {
+  if (_fishPondServiceMod) return _fishPondServiceMod;
+  _fishPondServiceMod = await import('./services/fishPondService.js');
+  return _fishPondServiceMod;
+}
+
 function getWave4UserOptsFromQuery(query = {}) {
   return {
     username: getCleanParam(query.username),
@@ -5982,6 +5998,160 @@ app.post('/api/fishing/aquarium', requireBackendApiKey, requireUpdateAck, async 
   } catch (err) {
     console.error('[Server] /api/fishing/aquarium error:', err);
     return respondWave4Error(res, err, 'FISHING_AQUARIUM_FAILED', 'Lỗi Bể Thủy Cung');
+  }
+});
+
+// =========================================================================
+// VER 2.3 TRACK 6 ROUTES: Linh Ngư Trì (8-Slot Fish Pond) & /exchange fish
+// =========================================================================
+app.get('/api/fishing/pond/hub/:userId', requireUpdateAck, async (req, res) => {
+  try {
+    const { getFishPondHub } = await loadFishPondService();
+    const userId = getCleanParam(req.params.userId) || req.params.userId;
+    const result = await getFishPondHub(userId, getWave4UserOptsFromQuery(req.query));
+    return respondWave4Json(res, result, 'Linh Ngư Trì (Hồ Nuôi 8 Ô)');
+  } catch (err) {
+    console.error('[Server] /api/fishing/pond/hub error:', err);
+    return respondWave4Error(res, err, 'FISH_POND_HUB_FAILED', 'Lỗi Linh Ngư Trì');
+  }
+});
+
+app.post('/api/fishing/pond/unlock', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const { unlockFishPondSlot } = await loadFishPondService();
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id) || '';
+    const result = await unlockFishPondSlot(uid, getWave4UserOptsFromBody(b));
+    return respondWave4Json(res, result, 'Mở Ô Linh Ngư Trì');
+  } catch (err) {
+    console.error('[Server] /api/fishing/pond/unlock error:', err);
+    return respondWave4Error(res, err, 'FISH_POND_UNLOCK_FAILED', 'Lỗi Mở Ô Linh Ngư Trì');
+  }
+});
+
+app.post('/api/fishing/pond/stock', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const { stockFishPondSlot } = await loadFishPondService();
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id) || '';
+    const fishId = getCleanParam(b.fishId, b.fish_id) ?? getCleanParam(b.ca_id, b.targetId);
+    const slotIndex = stripAutorollPlaceholder(b.slotIndex) ?? stripAutorollPlaceholder(b.slot_index) ?? stripAutorollPlaceholder(b.slot) ?? stripAutorollPlaceholder(b.o_so) ?? null;
+    const result = await stockFishPondSlot(uid, { fishId, slotIndex }, getWave4UserOptsFromBody(b));
+    return respondWave4Json(res, result, 'Thả Cá Vào Linh Ngư Trì');
+  } catch (err) {
+    console.error('[Server] /api/fishing/pond/stock error:', err);
+    return respondWave4Error(res, err, 'FISH_POND_STOCK_FAILED', 'Lỗi Thả Cá Hồ Nuôi');
+  }
+});
+
+app.post('/api/fishing/pond/feed', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const { feedFishPondSlots } = await loadFishPondService();
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id) || '';
+    const feedId = getCleanParam(b.feedId, b.feed_id) ?? getCleanParam(b.thuc_an, b.targetId) ?? getCleanParam(b.itemId, b.item_id);
+    const slotIndex = getCleanParam(b.slotIndex, b.slot_index) ?? getCleanParam(b.slot, b.o_so) ?? null;
+    const bags = stripAutorollPlaceholder(b.bags) ?? stripAutorollPlaceholder(b.so_tui) ?? stripAutorollPlaceholder(b.qty) ?? stripAutorollPlaceholder(b.quantity) ?? 1;
+    const result = await feedFishPondSlots(uid, { feedId, slotIndex, bags }, getWave4UserOptsFromBody(b));
+    return respondWave4Json(res, result, 'Cho Ăn Linh Ngư Trì');
+  } catch (err) {
+    console.error('[Server] /api/fishing/pond/feed error:', err);
+    return respondWave4Error(res, err, 'FISH_POND_FEED_FAILED', 'Lỗi Cho Ăn Hồ Cá');
+  }
+});
+
+app.post('/api/fishing/pond/harvest', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const { harvestFishPond } = await loadFishPondService();
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id) || '';
+    const slotIndex = getCleanParam(b.slotIndex, b.slot_index) ?? getCleanParam(b.slot, b.o_so) ?? null;
+    const result = await harvestFishPond(uid, { slotIndex }, getWave4UserOptsFromBody(b));
+    return respondWave4Json(res, result, 'Thu Hoạch Linh Ngư Trì');
+  } catch (err) {
+    console.error('[Server] /api/fishing/pond/harvest error:', err);
+    return respondWave4Error(res, err, 'FISH_POND_HARVEST_FAILED', 'Lỗi Thu Hoạch Hồ Cá');
+  }
+});
+
+app.post('/api/fishing/pond/clear', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const { clearFishPondSlot } = await loadFishPondService();
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id) || '';
+    const slotIndex = stripAutorollPlaceholder(b.slotIndex) ?? stripAutorollPlaceholder(b.slot_index) ?? stripAutorollPlaceholder(b.slot) ?? stripAutorollPlaceholder(b.o_so) ?? null;
+    const result = await clearFishPondSlot(uid, { slotIndex }, getWave4UserOptsFromBody(b));
+    return respondWave4Json(res, result, 'Xả Ô Linh Ngư Trì');
+  } catch (err) {
+    console.error('[Server] /api/fishing/pond/clear error:', err);
+    return respondWave4Error(res, err, 'FISH_POND_CLEAR_FAILED', 'Lỗi Xả Ô Hồ Cá');
+  }
+});
+
+app.get('/api/fishing/pond-card/:userId.webp', async (req, res) => {
+  try {
+    const { getFishPondCardImage } = await loadFishPondService();
+    const userId = getCleanParam(req.params.userId) || req.params.userId || '';
+    const result = await getFishPondCardImage(userId, {
+      sig: getCleanParam(req.query.sig),
+      ...getWave4UserOptsFromQuery(req.query),
+    });
+    if (!result?.ok || !result?.buffer) {
+      return res.status(result?.status || 404).json({
+        success: false,
+        error: result?.error || 'FISH_POND_CARD_NOT_FOUND',
+        message: result?.message || 'Không tìm thấy thẻ ảnh Linh Ngư Trì.',
+      });
+    }
+    res.setHeader('Content-Type', 'image/webp');
+    res.setHeader('Content-Length', result.buffer.length);
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    return res.end(result.buffer);
+  } catch (err) {
+    console.error('[Server] /api/fishing/pond-card error:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'FISH_POND_CARD_FAILED',
+      message: err?.message || 'Lỗi kết xuất thẻ ảnh Linh Ngư Trì.',
+    });
+  }
+});
+
+app.get('/api/exchange/fish/:userId', requireUpdateAck, async (req, res) => {
+  try {
+    const { getExchangeFishHub } = await loadFishPondService();
+    const userId = getCleanParam(req.params.userId) || req.params.userId;
+    const result = await getExchangeFishHub(userId, getWave4UserOptsFromQuery(req.query));
+    return respondWave4Json(res, result, 'Thương Hội Thu Mua Cá Hồ (/exchange fish)');
+  } catch (err) {
+    console.error('[Server] /api/exchange/fish error:', err);
+    return respondWave4Error(res, err, 'EXCHANGE_FISH_HUB_FAILED', 'Lỗi Thương Hội Cá Hồ');
+  }
+});
+
+app.post('/api/exchange/fish/sell', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const { sellExchangeFish } = await loadFishPondService();
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id) || '';
+    const fishId = getCleanParam(b.fishId, b.fish_id) ?? getCleanParam(b.ca_id, b.targetId);
+    const currency = getCleanParam(b.currency, b.don_vi) ?? getCleanParam(b.loai_tien) ?? 'lt';
+    const sellAllRaw = getCleanParam(b.sellAll, b.sell_all) ?? getCleanParam(b.ban_het, b.mode);
+    const hasSellAllFlag = b.sellAll !== undefined || b.sell_all !== undefined || sellAllRaw !== undefined;
+    const sellAll = hasSellAllFlag
+      ? (b.sellAll === true || b.sell_all === true || ['true', '1', 'all', 'sell_all'].includes(String(sellAllRaw || '').toLowerCase()))
+      : true;
+    const qty = stripAutorollPlaceholder(b.qty) ?? stripAutorollPlaceholder(b.quantity) ?? stripAutorollPlaceholder(b.so_luong) ?? null;
+    const result = await sellExchangeFish(uid, {
+      fishId: String(fishId || '').toLowerCase() === 'all' ? null : fishId,
+      currency,
+      sellAll,
+      qty,
+    }, getWave4UserOptsFromBody(b));
+    return respondWave4Json(res, result, 'Quy Đổi Cá Hồ Nuôi (/exchange fish)');
+  } catch (err) {
+    console.error('[Server] /api/exchange/fish/sell error:', err);
+    return respondWave4Error(res, err, 'EXCHANGE_FISH_SELL_FAILED', 'Lỗi Quy Đổi Cá Hồ Nuôi');
   }
 });
 

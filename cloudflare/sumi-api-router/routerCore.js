@@ -62,6 +62,7 @@ const HEAVY_HOME_PREFIXES = [
   '/api/alchemy/',
   '/api/quanli/',
   '/api/fishing/',
+  '/api/exchange/fish/',
   '/api/tournament/',
   '/api/team-tower/',
   '/api/tienhoa/',
@@ -97,6 +98,7 @@ const EDGE_IMAGE_CACHE_PREFIXES = [
   '/api/dungeon/boss-preview/',
   '/api/tournament/deck-card/',
   '/api/team-tower/card/',
+  '/api/fishing/pond-card/',
 ];
 
 const EDGE_IMAGE_CACHE_EXT_ONLY_PREFIXES = [
@@ -131,6 +133,7 @@ const EDGE_PREWARM_SOURCE_PREFIXES = [
   '/api/team-tower/',
   '/api/tournament/',
   '/api/fishing/',
+  '/api/exchange/fish/',
 ];
 
 function isEdgePrewarmSourceRoute(lowerPath = '') {

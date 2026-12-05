@@ -62,6 +62,7 @@ import {
   V20_STONES,
   buildV20SpecialConsumables,
 } from './v20ExpansionCatalog.js';
+import { buildShopPondFeedConsumables } from './v23FishPondCatalog.js';
 
 export const ALL_PET_EVOLUTIONS = {
   ...V17_PET_EVOLUTIONS,
@@ -515,6 +516,7 @@ export const SHOP_CONSUMABLES = [
     description: 'Xóa ngay hồi chiêu 7 ngày của lò Dung Luyện Độc Nhất (/tienhoa hoặc /use). Bán tại /shop (30.000 LT, giới hạn mua 2 thẻ/tuần, trần túi 10) và rớt hiếm tại Tháp F501+, Tam Thú F200+, Hải Vương & /Tournament.',
   },
   ...buildV17ShopConsumables(),
+  ...buildShopPondFeedConsumables(),
 ];
 
 export const SPECIAL_CONSUMABLES = [

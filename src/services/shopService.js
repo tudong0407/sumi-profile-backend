@@ -2,7 +2,7 @@
  * src/services/shopService.js
  * Hệ thống Cửa Hàng Tiên Giới (/shop):
  * - 7 Danh Mục: Nhẫn Cưới (4), Linh Thú Phàm/Linh (26), Pháp Bảo Phàm/Linh (44),
- *   Role Quyền Năng Tiện Ích (21 gói x 7d/30d/Vĩnh Viễn), Vật Phẩm Tiêu Hao (17: Vé Gacha, Luck Potion, Thức Ăn Explorer, Thẻ Tẩy Trần Dung Luyện, ...), Background Profile/Rank (20), Viền Avatar (20).
+ *   Role Quyền Năng Tiện Ích (21 gói x 7d/30d/Vĩnh Viễn), Vật Phẩm Tiêu Hao (20: Vé Gacha, Luck Potion, Thức Ăn Explorer, Thức Ăn Hồ Cá, Thẻ Tẩy Trần Dung Luyện, ...), Background Profile/Rank (20), Viền Avatar (20).
  * - Lưu tạm lựa chọn vào Supabase shop_selections để Button [Mua Ngay] / [Thuê 7/30 Ngày / Vĩnh Viễn]
  *   thực thi chính xác theo {user_id}, kèm per-user async lock chống bấm đúp.
  */
@@ -309,7 +309,7 @@ export async function getShopCatalog(category = 'all', options = {}) {
         `• **Linh Thú (${SHOP_PETS.length} loài)**: Mua thẳng Pet Phàm Phẩm & Linh Phẩm.`,
         `• **Pháp Bảo (${SHOP_EQUIPMENT.length} món)**: Vũ Khí, Bảo Ngọc, Chiến Hồn Phàm & Linh Phẩm.`,
         `• **Role Quyền Năng (${SHOP_ROLE_PACKAGES.length} gói)**: Thuê \`7 Ngày\`, \`30 Ngày\` hoặc mua \`Vĩnh Viễn\`.`,
-        `• **Vật Phẩm Tiêu Hao (${SHOP_CONSUMABLES.length} món)**: Vé Gacha, **3 Lọ Luck Potion**, Tinh Thạch Nâng Sao, Đá Khắc Ấn, Thẻ Reset Tháp, Thẻ Đổi Danh Hiệu, **Thẻ Tẩy Trần Dung Luyện**.`,
+        `• **Vật Phẩm Tiêu Hao (${SHOP_CONSUMABLES.length} món)**: Vé Gacha, **3 Lọ Luck Potion**, Tinh Thạch Nâng Sao, Đá Khắc Ấn, Thẻ Reset Tháp, Thẻ Đổi Danh Hiệu, **Thẻ Tẩy Trần Dung Luyện**, **3 Thức Ăn Hồ Cá**.`,
         `• **Background Hồ Sơ (${paidBgs.length} mẫu)**: Đổi ảnh nền thẻ \`/profile\` & \`/rank\`.`,
         `• **Viền Avatar (${paidFrames.length} mẫu)**: Đổi khung viền trên \`/profile\`, \`/rank\`, \`/battle\` & \`/linhmach\`.`,
         `• **Phường Đổ Thạch (40 Nguyên Thạch)**: Mua & cắt Đá Thô săn Linh Thạch / Tối Thượng tại \`/dothach\`.`,

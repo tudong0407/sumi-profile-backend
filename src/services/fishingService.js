@@ -193,7 +193,7 @@ function resolveRng(opts = {}) {
   return typeof opts?.rng === 'function' ? opts.rng : Math.random;
 }
 
-function parseJsonSafe(raw, fallback) {
+export function parseJsonSafe(raw, fallback) {
   if (raw === null || raw === undefined) return fallback;
   if (typeof raw === 'string') {
     try {
@@ -205,7 +205,7 @@ function parseJsonSafe(raw, fallback) {
   return raw;
 }
 
-function formatDurationShortVi(ms) {
+export function formatDurationShortVi(ms) {
   const safe = Math.max(0, Number(ms) || 0);
   if (safe <= 0) return 'Sẵn sàng';
   const totalSec = Math.ceil(safe / 1000);
@@ -217,7 +217,7 @@ function formatDurationShortVi(ms) {
   return `${Math.max(1, secs)}s`;
 }
 
-function validateFishingContext(userId, opts = {}, defaultTitle = 'TIÊN HỒ THÙY ĐIẾU') {
+export function validateFishingContext(userId, opts = {}, defaultTitle = 'TIÊN HỒ THÙY ĐIẾU') {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId || !/^[0-9]{15,22}$/.test(cleanId)) {
     const desc = 'Discord User ID không hợp lệ.';
@@ -300,7 +300,7 @@ function normalizeReelAction(raw) {
   return aliases[s] || '';
 }
 
-function normalizeFishBag(rawBag) {
+export function normalizeFishBag(rawBag) {
   const parsed = parseJsonSafe(rawBag, {});
   const bag = {};
   if (Array.isArray(parsed)) {
@@ -343,7 +343,7 @@ function normalizeFishBag(rawBag) {
   return bag;
 }
 
-function serializeFishBag(bag) {
+export function serializeFishBag(bag) {
   const out = {};
   for (const [fid, entry] of Object.entries(bag || {})) {
     if (!FISH_BY_ID[fid] || !entry) continue;
@@ -360,7 +360,7 @@ function serializeFishBag(bag) {
   return out;
 }
 
-function addFishToNormalizedBag(bag, fishId, weightKg, isGolden = false, addCount = 1) {
+export function addFishToNormalizedBag(bag, fishId, weightKg, isGolden = false, addCount = 1) {
   if (!FISH_BY_ID[fishId] || addCount <= 0) return;
   if (!bag[fishId]) {
     bag[fishId] = { qty: 0, golden_qty: 0, best_weight_kg: 0 };
@@ -372,7 +372,7 @@ function addFishToNormalizedBag(bag, fishId, weightKg, isGolden = false, addCoun
   bag[fishId].best_weight_kg = Number(Math.max(bag[fishId].best_weight_kg || 0, Number(weightKg) || 0).toFixed(2));
 }
 
-function removeFishFromNormalizedBag(bag, fishId, removeCount = 1, { preferNormalFirst = true } = {}) {
+export function removeFishFromNormalizedBag(bag, fishId, removeCount = 1, { preferNormalFirst = true } = {}) {
   const entry = bag[fishId];
   if (!entry || entry.qty < removeCount || removeCount <= 0) {
     return { removed: 0, goldenRemoved: 0, normalRemoved: 0 };
@@ -429,7 +429,7 @@ function normalizeAquariumSlots(rawAquarium) {
   return slots.slice(0, lastNonNull + 1);
 }
 
-function getAquariumReservedFishSet(aquariumSlots) {
+export function getAquariumReservedFishSet(aquariumSlots) {
   const set = new Set();
   for (const entry of normalizeAquariumSlots(aquariumSlots)) {
     if (entry?.fish_id) set.add(entry.fish_id);
@@ -519,7 +519,7 @@ function normalizeActiveTraps(rawTraps, nowMs) {
     });
 }
 
-async function ensureUserAndFishingProfile(db, cleanId, opts = {}) {
+export async function ensureUserAndFishingProfile(db, cleanId, opts = {}) {
   let user = null;
   if (opts.supabase !== undefined) {
     const { data: uRow, error: uErr } = await db
@@ -633,7 +633,7 @@ async function ensureUserAndFishingProfile(db, cleanId, opts = {}) {
   };
 }
 
-async function updateFishingProfileRow(db, cleanId, patch) {
+export async function updateFishingProfileRow(db, cleanId, patch) {
   const payload = {
     ...patch,
     updated_at: patch.updated_at || new Date().toISOString(),
