@@ -4,7 +4,7 @@
  * Ver 2.3 Track 4 BotGhost Deployer & Offline Validator for /inv & /nhiemvu:
  *  - Fixes /inv `Bộ 1` / `Bộ 2` / `Bộ 3` button weights (`3`, `2`, `1` so left->right renders [Bộ 1] [Bộ 2] [Bộ 3]).
  *  - Adds `[Tháo Đội Hình]` (`SECONDARY`, POST https://api.thodong.com/api/team-tower/clear)
- *    across /nhiemvu Team Tower hubs cleanly with unique api_action names, full ack_gate & error handling.
+ *    buttons across /nhiemvu Team Tower hubs converging into 1 shared api_action & reply pipeline (/nhiemvu ack_gate sits at command entry).
  *
  * Usage:
  *   node scripts/deploy_v2_3_track4_botghost.mjs --offline-dry-run
@@ -273,12 +273,24 @@ function makeCustomEdge(source, target) {
 }
 
 /**
- * Add `[Tháo Đội Hình]` (`POST https://api.thodong.com/api/team-tower/clear`) on all /nhiemvu Team Tower hubs.
+ * Add `[Tháo Đội Hình]` (`POST https://api.thodong.com/api/team-tower/clear`) on all /nhiemvu Team Tower hubs,
+ * converging all buttons into 1 shared `tt_clear_api` -> `cmp_ttclear_ok` -> `tt_clear_msg` / `msg_ttclear_err` pipeline.
  * Idempotent: skips hubs that already contain a clear button (`btn_ttclear_*` or label `Tháo Đội Hình`).
  */
 export function patchNhiemvuTeamTowerClearButtons(rawElements) {
   const els = cloneJson(rawElements);
   const byId = new Map(els.map((e) => [e.id, e]));
+  const existingEdgeIds = new Set(
+    els.filter((e) => e.source && e.target && e.id).map((e) => e.id),
+  );
+
+  const SHARED_API_ID = 'tt_clear_api';
+  const SHARED_API_VAR = 'tt_clear_res';
+  const SHARED_CMP_ID = 'cmp_ttclear_ok';
+  const SHARED_CMP_YES_ID = 'cmp_ttclear_ok_yes';
+  const SHARED_CMP_NO_ID = 'cmp_ttclear_ok_no';
+  const SHARED_OK_MSG_ID = 'tt_clear_msg';
+  const SHARED_ERR_MSG_ID = 'msg_ttclear_err';
 
   const sampleApi = els.find((e) => e.id === 'api_ttauto_1')
     || els.find((e) => e.type === 'action' && e.data?.data?.type === 'api_action');
@@ -313,94 +325,53 @@ export function patchNhiemvuTeamTowerClearButtons(rawElements) {
     isActionBlock: false,
   });
 
-  const existingApiNames = new Set(
-    els
-      .filter((e) => e.type === 'action' && e.data?.data?.type === 'api_action')
-      .map((e) => e.data.data.name)
-      .filter(Boolean),
-  );
-
-  // Target all Team Tower hub messages rendering `{*.response.banner_image_url}` (excluding msg_ttclear_* itself)
+  // Target all Team Tower hub messages rendering `{*.response.banner_image_url}` (excluding clear reply nodes)
   const hubMessages = els.filter(
     (e) =>
       e.type === 'action'
       && e.data?.data?.type === 'advanced_message'
+      && e.id !== SHARED_OK_MSG_ID
+      && e.id !== SHARED_ERR_MSG_ID
       && !String(e.id || '').startsWith('msg_ttclear_')
       && JSON.stringify(e.data.data).includes('banner_image_url'),
   );
 
+  const pushNodeIfMissing = (node) => {
+    if (!byId.has(node.id)) {
+      els.push(node);
+      byId.set(node.id, node);
+    }
+  };
+  const pushEdgeIfMissing = (edge) => {
+    if (!existingEdgeIds.has(edge.id)) {
+      els.push(edge);
+      existingEdgeIds.add(edge.id);
+    }
+  };
+
   let addedHubsCount = 0;
   let clearIdx = 0;
+  let sharedPipelineReady = byId.has(SHARED_API_ID);
 
-  for (const hub of hubMessages) {
-    const childBtnIds = els
-      .filter((e) => e.source === hub.id && e.sourceHandle === 'components_source')
-      .map((e) => e.target);
-    const childBtns = childBtnIds.map((id) => byId.get(id)).filter(Boolean);
+  const ensureSharedPipeline = (anchorHub) => {
+    if (sharedPipelineReady) return;
+    const baseX = Number(anchorHub?.position?.x || 0) + 640;
+    const baseY = Number(anchorHub?.position?.y || 0) + 220;
 
-    const alreadyHasClear = childBtns.some(
-      (b) => String(b.id || '').startsWith('btn_ttclear_') || /Tháo Đội Hình/i.test(String(b.data?.data?.label || '')),
+    const existingApiNames = new Set(
+      els
+        .filter((e) => e.type === 'action' && e.data?.data?.type === 'api_action')
+        .map((e) => e.data.data.name)
+        .filter(Boolean),
     );
-    if (alreadyHasClear) continue;
-
-    clearIdx += 1;
-    let suffix = String(clearIdx);
-    while (byId.has(`btn_ttclear_${suffix}`) || existingApiNames.has(`ttclear_${suffix}_res`)) {
-      clearIdx += 1;
-      suffix = String(clearIdx);
+    if (existingApiNames.has(SHARED_API_VAR) && !byId.has(SHARED_API_ID)) {
+      throw new Error(`Shared api_action variable name "${SHARED_API_VAR}" already in use on another node`);
     }
 
-    const row1Btns = childBtns.filter((b) => String(b.data?.data?.row || '1') === '1');
-    const row2Btns = childBtns.filter((b) => String(b.data?.data?.row || '1') === '2');
-    const placeOnRow2 = row1Btns.length >= 4;
-    const btnRow = placeOnRow2 ? '2' : '1';
-    const btnWeight = String((placeOnRow2 ? row2Btns.length : row1Btns.length) + 1);
-
-    const baseX = Number(hub.position?.x || 0) + 460;
-    const baseY = Number(hub.position?.y || 0) + 180;
-
-    const btnId = `btn_ttclear_${suffix}`;
-    const apiId = `api_ttclear_${suffix}`;
-    const apiVar = `ttclear_${suffix}_res`;
-    const cmpId = `cmp_ttclear_${suffix}_ok`;
-    const cmpYesId = `cmp_ttclear_${suffix}_ok_yes`;
-    const cmpNoId = `cmp_ttclear_${suffix}_ok_no`;
-    const msgId = `msg_ttclear_${suffix}`;
-    const errMsgId = `msg_ttclear_${suffix}_err`;
-
-    existingApiNames.add(apiVar);
-
-    const editTargetId = hub.data?.data?.target?.editId || hub.data?.data?.action_id || hub.id;
-
-    const btnNode = {
-      id: btnId,
-      type: 'advMessageButton',
-      position: { x: baseX - 180, y: baseY },
-      width: sampleBtn?.width || 240,
-      height: sampleBtn?.height || 90,
-      data: {
-        node_options: cloneJson(btnNodeOpts),
-        data: {
-          type: 'button',
-          style: 'SECONDARY',
-          orderComponent: true,
-          weight: btnWeight,
-          row: btnRow,
-          showReplies: 'hide',
-          validated: true,
-          label: 'Tháo Đội Hình',
-          emoji: { ...EMOJI_SHIELD_DEF },
-          emoji_id: EMOJI_SHIELD_DEF.id,
-          who_can_press: 'user',
-          who_can_press_message: AUTHOR_ONLY_WARN_MSG,
-        },
-      },
-    };
-
     const apiNode = {
-      id: apiId,
+      id: SHARED_API_ID,
       type: 'action',
-      position: { x: baseX, y: baseY + 120 },
+      position: { x: baseX, y: baseY },
       width: sampleApi?.width || 567,
       height: sampleApi?.height || 109,
       data: {
@@ -409,7 +380,7 @@ export function patchNhiemvuTeamTowerClearButtons(rawElements) {
           type: 'api_action',
           validated: true,
           linked: true,
-          name: apiVar,
+          name: SHARED_API_VAR,
           ephemeral: false,
           request_options: {
             method: 'POST',
@@ -440,9 +411,9 @@ export function patchNhiemvuTeamTowerClearButtons(rawElements) {
     };
 
     const cmpNode = {
-      id: cmpId,
+      id: SHARED_CMP_ID,
       type: 'condition',
-      position: { x: baseX, y: baseY + 260 },
+      position: { x: baseX, y: baseY + 150 },
       width: sampleCmp?.width || 347,
       height: sampleCmp?.height || 109,
       data: {
@@ -453,16 +424,16 @@ export function patchNhiemvuTeamTowerClearButtons(rawElements) {
           multiple: false,
           validated: true,
           linked: true,
-          base_value: `{${apiVar}.response.success}`,
+          base_value: `{${SHARED_API_VAR}.response.success}`,
           target: { self: true },
         },
       },
     };
 
     const cmpYesNode = {
-      id: cmpYesId,
+      id: SHARED_CMP_YES_ID,
       type: 'conditionChild',
-      position: { x: baseX - 180, y: baseY + 410 },
+      position: { x: baseX - 180, y: baseY + 300 },
       width: sampleCmpYes?.width || 370,
       height: sampleCmpYes?.height || 91,
       data: {
@@ -479,9 +450,9 @@ export function patchNhiemvuTeamTowerClearButtons(rawElements) {
     };
 
     const cmpNoNode = {
-      id: cmpNoId,
+      id: SHARED_CMP_NO_ID,
       type: 'conditionChild',
-      position: { x: baseX + 180, y: baseY + 410 },
+      position: { x: baseX + 180, y: baseY + 300 },
       width: sampleCmpNo?.width || 260,
       height: sampleCmpNo?.height || 91,
       data: {
@@ -494,9 +465,9 @@ export function patchNhiemvuTeamTowerClearButtons(rawElements) {
     };
 
     const okMsgNode = {
-      id: msgId,
+      id: SHARED_OK_MSG_ID,
       type: 'action',
-      position: { x: baseX - 200, y: baseY + 550 },
+      position: { x: baseX - 200, y: baseY + 440 },
       width: sampleMsg?.width || 430,
       height: sampleMsg?.height || 109,
       data: {
@@ -507,19 +478,19 @@ export function patchNhiemvuTeamTowerClearButtons(rawElements) {
           linked: true,
           messageType: 'advanced',
           useComponentsV2: false,
-          target: { editId: editTargetId },
+          target: { reply: true },
           success_handles: false,
           ephemeral: false,
           message: {
             content: '',
             embeds: [
               {
-                title: `{${apiVar}.response.title}`,
-                description: `{${apiVar}.response.description}`,
+                title: `{${SHARED_API_VAR}.response.title}`,
+                description: `{${SHARED_API_VAR}.response.description}`,
                 color: '#10b981',
                 url: '',
                 thumbnail: { url: '' },
-                image: { url: `{${apiVar}.response.banner_image_url}` },
+                image: { url: `{${SHARED_API_VAR}.response.banner_image_url}` },
                 footer: { text: '', icon_url: '' },
               },
             ],
@@ -527,15 +498,14 @@ export function patchNhiemvuTeamTowerClearButtons(rawElements) {
           components: [],
           componentsV2Data: null,
           reactions: '',
-          action_id: editTargetId,
         },
       },
     };
 
     const errMsgNode = {
-      id: errMsgId,
+      id: SHARED_ERR_MSG_ID,
       type: 'action',
-      position: { x: baseX + 200, y: baseY + 550 },
+      position: { x: baseX + 200, y: baseY + 440 },
       width: sampleErrMsg?.width || 430,
       height: sampleErrMsg?.height || 109,
       data: {
@@ -553,8 +523,8 @@ export function patchNhiemvuTeamTowerClearButtons(rawElements) {
             content: '',
             embeds: [
               {
-                title: `{${apiVar}.response.title}`,
-                description: `{${apiVar}.response.description}`,
+                title: `{${SHARED_API_VAR}.response.title}`,
+                description: `{${SHARED_API_VAR}.response.description}`,
                 color: '#ef4444',
                 url: '',
                 thumbnail: { url: '' },
@@ -570,24 +540,79 @@ export function patchNhiemvuTeamTowerClearButtons(rawElements) {
       },
     };
 
-    const newNodes = [btnNode, apiNode, cmpNode, cmpYesNode, cmpNoNode, okMsgNode, errMsgNode];
-    const newEdges = [
-      makeStepEdge(hub.id, btnId, 'components_source'),
-      makeCustomEdge(btnId, apiId),
-      makeCustomEdge(apiId, cmpId),
-      makeStepEdge(cmpId, cmpYesId, null),
-      makeStepEdge(cmpId, cmpNoId, null),
-      makeCustomEdge(cmpYesId, msgId),
-      makeCustomEdge(cmpNoId, errMsgId),
-    ];
+    for (const node of [apiNode, cmpNode, cmpYesNode, cmpNoNode, okMsgNode, errMsgNode]) {
+      pushNodeIfMissing(node);
+    }
+    for (const edge of [
+      makeCustomEdge(SHARED_API_ID, SHARED_CMP_ID),
+      makeStepEdge(SHARED_CMP_ID, SHARED_CMP_YES_ID, null),
+      makeStepEdge(SHARED_CMP_ID, SHARED_CMP_NO_ID, null),
+      makeCustomEdge(SHARED_CMP_YES_ID, SHARED_OK_MSG_ID),
+      makeCustomEdge(SHARED_CMP_NO_ID, SHARED_ERR_MSG_ID),
+    ]) {
+      pushEdgeIfMissing(edge);
+    }
+    sharedPipelineReady = true;
+  };
 
-    for (const n of newNodes) {
-      els.push(n);
-      byId.set(n.id, n);
+  for (const hub of hubMessages) {
+    const childBtnIds = els
+      .filter((e) => e.source === hub.id && e.sourceHandle === 'components_source')
+      .map((e) => e.target);
+    const childBtns = childBtnIds.map((id) => byId.get(id)).filter(Boolean);
+
+    const alreadyHasClear = childBtns.some(
+      (b) => String(b.id || '').startsWith('btn_ttclear_') || /Tháo Đội Hình/i.test(String(b.data?.data?.label || '')),
+    );
+    if (alreadyHasClear) continue;
+
+    ensureSharedPipeline(hub);
+
+    clearIdx += 1;
+    let suffix = String(clearIdx);
+    while (byId.has(`btn_ttclear_${suffix}`)) {
+      clearIdx += 1;
+      suffix = String(clearIdx);
     }
-    for (const edge of newEdges) {
-      els.push(edge);
-    }
+
+    const row1Btns = childBtns.filter((b) => String(b.data?.data?.row || '1') === '1');
+    const row2Btns = childBtns.filter((b) => String(b.data?.data?.row || '1') === '2');
+    const placeOnRow2 = row1Btns.length >= 4;
+    const btnRow = placeOnRow2 ? '2' : '1';
+    const btnWeight = String((placeOnRow2 ? row2Btns.length : row1Btns.length) + 1);
+
+    const baseX = Number(hub.position?.x || 0) + 280;
+    const baseY = Number(hub.position?.y || 0) + 180;
+    const btnId = `btn_ttclear_${suffix}`;
+
+    const btnNode = {
+      id: btnId,
+      type: 'advMessageButton',
+      position: { x: baseX, y: baseY },
+      width: sampleBtn?.width || 240,
+      height: sampleBtn?.height || 90,
+      data: {
+        node_options: cloneJson(btnNodeOpts),
+        data: {
+          type: 'button',
+          style: 'SECONDARY',
+          orderComponent: true,
+          weight: btnWeight,
+          row: btnRow,
+          showReplies: 'hide',
+          validated: true,
+          label: 'Tháo Đội Hình',
+          emoji: { ...EMOJI_SHIELD_DEF },
+          emoji_id: EMOJI_SHIELD_DEF.id,
+          who_can_press: 'user',
+          who_can_press_message: AUTHOR_ONLY_WARN_MSG,
+        },
+      },
+    };
+
+    pushNodeIfMissing(btnNode);
+    pushEdgeIfMissing(makeStepEdge(hub.id, btnId, 'components_source'));
+    pushEdgeIfMissing(makeCustomEdge(btnId, SHARED_API_ID));
     addedHubsCount += 1;
   }
 

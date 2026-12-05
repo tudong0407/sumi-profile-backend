@@ -57,6 +57,7 @@ import {
   buildPatchedTrack4FromInventory,
   assertStrictBotGhostGraph,
 } from '../../scripts/deploy_v2_3_track4_botghost.mjs';
+import { validateGraph } from '../../scripts/ga_builder_lib.mjs';
 import {
   isEdgeCacheableImageRoute,
   buildBotGhostSafeRouterErrorPayload,
@@ -745,23 +746,48 @@ test('6. Task 12c — deploy_v2_3_track4_botghost.mjs fixes /inv Bộ 1/2/3 weig
   // Verify idempotency when running patchNhiemvuTeamTowerClearButtons a second time
   const secondRun = patchNhiemvuTeamTowerClearButtons(patched.nhiemvu.elements);
   assert.equal(secondRun.addedHubsCount, 0, 'Patcher must be idempotent when hubs already have Tháo Đội Hình');
+  assert.equal(secondRun.elements.length, patched.nhiemvu.elements.length);
 
   const invSecondRun = patchInvLoadoutButtonWeights(patched.inv.elements);
   assert.equal(invSecondRun.patchedCount, 54);
 
-  // Verify /nhiemvu clear API actions & endpoints
-  const clearApis = patched.nhiemvu.elements.filter(
-    (e) => e.type === 'action' && e.data?.data?.type === 'api_action' && String(e.data.data.name || '').startsWith('ttclear_'),
-  );
-  assert.equal(clearApis.length, 43);
-  for (const api of clearApis) {
-    assert.equal(api.data.data.request_options.url, 'https://api.thodong.com/api/team-tower/clear');
-    assert.equal(api.data.data.request_options.method, 'POST');
-  }
+  // Verify 1 shared Team Tower clear pipeline (`tt_clear_api` / `tt_clear_res`) + 43 buttons converging onto it
+  const nvEls = patched.nhiemvu.elements;
+  assert.ok(nvEls.length <= 3900, `Expected /nhiemvu elements <= 3900, got ${nvEls.length}`);
 
-  // Verify strict validation + LZ roundtrip
+  const clearApis = nvEls.filter(
+    (e) => e.type === 'action' && e.data?.data?.type === 'api_action' && e.id === 'tt_clear_api',
+  );
+  assert.equal(clearApis.length, 1);
+  assert.equal(clearApis[0].data.data.name, 'tt_clear_res');
+  assert.equal(clearApis[0].data.data.request_options.url, 'https://api.thodong.com/api/team-tower/clear');
+  assert.equal(clearApis[0].data.data.request_options.method, 'POST');
+
+  const clearBtns = nvEls.filter(
+    (e) => e.type === 'advMessageButton' && String(e.id || '').startsWith('btn_ttclear_'),
+  );
+  assert.equal(clearBtns.length, 43);
+
+  const incomingClearApiEdges = nvEls.filter(
+    (e) => e.source && e.target === 'tt_clear_api' && e.type === 'custom' && e.sourceHandle === 'action' && e.targetHandle === 'action',
+  );
+  assert.equal(incomingClearApiEdges.length, 43);
+  const clearBtnIds = new Set(clearBtns.map((b) => b.id));
+  assert.equal(incomingClearApiEdges.every((e) => clearBtnIds.has(e.source)), true);
+
+  const okReply = nvEls.find((e) => e.id === 'tt_clear_msg');
+  const errReply = nvEls.find((e) => e.id === 'msg_ttclear_err');
+  assert.ok(okReply && errReply);
+  assert.deepEqual(okReply.data.data.target, { reply: true });
+  assert.equal(okReply.data.data.ephemeral, false);
+  assert.deepEqual(errReply.data.data.target, { reply: true });
+  assert.equal(errReply.data.data.ephemeral, true);
+
+  // Verify strict validation (`validateGraph === []`) + LZ roundtrip
+  assert.deepEqual(validateGraph(patched.inv.elements), []);
+  assert.deepEqual(validateGraph(nvEls), []);
   const invChk = assertStrictBotGhostGraph(patched.inv.elements, 'test:/inv');
-  const nvChk = assertStrictBotGhostGraph(patched.nhiemvu.elements, 'test:/nhiemvu');
+  const nvChk = assertStrictBotGhostGraph(nvEls, 'test:/nhiemvu');
   assert.ok(LZString.decompressFromBase64(invChk.comp));
   assert.ok(LZString.decompressFromBase64(nvChk.comp));
 });
