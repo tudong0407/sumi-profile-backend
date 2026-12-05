@@ -22,6 +22,7 @@ import {
   FUYUMI_USER_ID,
   getEnchantBonusPct,
   normalizeEnchantGrade,
+  resolveItemMaxStack,
 } from '../data/catalog.js';
 import { em, petEmoji, itemEmoji, gradeEmoji, tierEmoji } from '../config/emojiHelper.js';
 import {
@@ -438,7 +439,9 @@ export async function buyDailyShopSlot(userId, rawSlotIndex, opts = {}) {
     }
 
     // Áp thêm giảm giá Role (nếu có)
-    const roleBuffs = await computeRoleBuffTotals(cleanId, Number(user.level || 1));
+    const roleBuffs = supabase === _supabase
+      ? await computeRoleBuffTotals(cleanId, Number(user.level || 1)).catch(() => ({ shopDiscountPct: 0 }))
+      : { shopDiscountPct: 0 };
     const discountPct = Number(roleBuffs?.shopDiscountPct || 0);
     const finalPrice = discountPct > 0
       ? Math.max(1, Math.round(Number(slot.price) * (1 - discountPct / 100)))
@@ -512,14 +515,19 @@ export async function buyDailyShopSlot(userId, rawSlotIndex, opts = {}) {
     const gradeOrder = { D: 1, C: 2, B: 3, A: 4, S: 5 };
     let grantNote = '';
     if (slot.kind === 'consumable') {
-      const invRes = await adjustInventoryQtyAtomic(cleanId, slot.item_id, 'consumable', grantQty, null, { client: supabase });
+      const maxStack = resolveItemMaxStack(slot.item_id);
+      const invRes = await adjustInventoryQtyAtomic(cleanId, slot.item_id, 'consumable', grantQty, maxStack, { client: supabase });
       if (!invRes.ok) {
         await rollbackDailyShopPurchase(true);
+        const isMaxStack = invRes.error === 'EXCEEDS_MAX_STACK';
         return {
           success: false,
-          status: 500,
+          status: isMaxStack ? 400 : 500,
           error: invRes.error || 'INVENTORY_GRANT_FAILED',
-          message: 'Lỗi thêm vật phẩm Shop Ngày vào túi đồ, đã hoàn trả Linh Thạch.',
+          max_stack: maxStack,
+          message: isMaxStack
+            ? `Túi chứa **${slot.name}** đã đạt tối đa (**${maxStack}/${maxStack}**), không thể vượt giới hạn — đã hoàn trả Linh Thạch!`
+            : 'Lỗi thêm vật phẩm Shop Ngày vào túi đồ, đã hoàn trả Linh Thạch.',
         };
       }
       const nextQty = invRes.newQty;

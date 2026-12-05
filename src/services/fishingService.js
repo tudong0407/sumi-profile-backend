@@ -16,6 +16,7 @@ import { supabase as defaultSupabase } from '../config/supabase.js';
 import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
 import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 import { invalidateInventoryCache } from './inventoryService.js';
+import { tryGrantResetCardDrop } from '../data/v23ResetDropCatalog.js';
 import { clearLeaderboardCache } from './leaderboardService.js';
 import {
   sanitizeUserId,
@@ -2155,6 +2156,14 @@ export async function fightSeaBoss(userId, opts = {}) {
       droppedFrame = !existingFrame;
     }
 
+    const crossDrop = await tryGrantResetCardDrop(db, cleanId, 'cauca_seaboss', {
+      rng: typeof opts?.dropRng === 'function' ? opts.dropRng : rng,
+      skipInvalidate: true,
+    });
+    if (crossDrop.granted) {
+      invalidateInventoryCache(cleanId);
+    }
+
     const dexRecord = await recordCaughtFishDexAndServerRecord(db, {
       cleanId,
       username: user.username,
@@ -2178,6 +2187,9 @@ export async function fightSeaBoss(userId, opts = {}) {
       droppedFrame
         ? `• ${em('su_winner_trophy')} **MỞ KHÓA NGOẠI TRANG HIẾM (2.5%):** Nhận vĩnh viễn **Khung Hải Vương Thùy Điếu (+12% EXP & +12% LT)** tại \`/frames\`!`
         : '',
+      crossDrop.granted
+        ? `• ${crossDrop.icon} **CƠ DUYÊN HẢI VƯƠNG:** Nhặt được **+1 ${crossDrop.name}**!`
+        : (crossDrop.capped ? `• **Ghi Chú Túi Đồ:** Túi đã đầy **10/10 ${crossDrop.name || 'Thẻ Reset'}**.` : ''),
       dexRecord.isNewServerRecord
         ? `• ${em('su_winner_trophy')} **KỶ LỤC TOÀN SERVER MỚI:** **${sovereignWeightKg.toFixed(2)} kg** cho loài **${goldenFishMeta.name}**!`
         : '',
@@ -2203,6 +2215,8 @@ export async function fightSeaBoss(userId, opts = {}) {
       ngu_phu_gained: nguPhuGained,
       ngu_phu: nextNguPhu,
       dropped_reset_card: droppedResetCard,
+      cross_reset_card_drop: crossDrop.granted ? crossDrop.itemId : null,
+      cross_reset_card_capped: Boolean(crossDrop.capped),
       dropped_frame: droppedFrame,
       frame_id: droppedFrame ? 'frame_hai_vuong_thuy_dieu' : null,
       total_boss_kills: nextBossKills,

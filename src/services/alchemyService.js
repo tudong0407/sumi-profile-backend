@@ -32,6 +32,8 @@ import { trackQuestActivity } from './questService.js';
 import { invalidateInventoryCache } from './inventoryService.js';
 import { applyAllSourceLtBonus } from './petBondService.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
+import { resolveItemMaxStack } from '../data/catalog.js';
+import { grantInventoryItemCapped, tryGrantResetCardDrop } from '../data/v23ResetDropCatalog.js';
 
 function getRuntimeFurnaceTier(level) {
   const base = getFurnaceTier(level);
@@ -132,12 +134,26 @@ export function __getAlchemyTestInventory(userId) {
 async function grantInventoryItem(userId, itemId, qty, itemCategory = 'consumable', nowIso = new Date().toISOString()) {
   const addQty = Math.max(0, Math.floor(Number(qty) || 0));
   if (addQty <= 0 || !itemId) return 0;
+  const maxStack = resolveItemMaxStack(itemId);
   if (!supabase) {
     const bag = memInventory.get(userId) || {};
-    const nextQty = Number(bag[itemId] || 0) + addQty;
+    const curQty = Number(bag[itemId] || 0);
+    const applyQty = maxStack !== null ? Math.min(addQty, Math.max(0, maxStack - curQty)) : addQty;
+    const nextQty = curQty + applyQty;
     bag[itemId] = nextQty;
     memInventory.set(userId, bag);
     return nextQty;
+  }
+  if (maxStack !== null) {
+    const capRes = await grantInventoryItemCapped(supabase, userId, itemId, addQty, {
+      category: itemCategory,
+      maxStack,
+    });
+    if (!capRes.ok) {
+      throw new Error(`Alchemy inventory grant failed (${itemId}): ${capRes.error || 'UNKNOWN'}`);
+    }
+    invalidateInventoryCache(userId);
+    return capRes.newQty;
   }
   const invRes = await adjustInventoryQtyAtomic(userId, itemId, itemCategory, addQty, null, { client: supabase });
   if (!invRes.ok) {
@@ -966,6 +982,8 @@ export async function harvestBatch(userId, opts = {}) {
     let lastPillImage = null;
     let anyExplodedNow = false;
     const pillDrops = {};
+    const resetCardDrops = [];
+    let crossResetCardCapped = false;
     const resultLines = [];
     const nextSlots = [...slots];
 
@@ -1055,6 +1073,33 @@ export async function harvestBatch(userId, opts = {}) {
 
         const pearlTag = usePearlNow ? ` *(Ngư Linh Châu +${ALCHEMY_FISH_PEARL_BONUS_PCT}%)*` : '';
         resultLines.push(`${alchemyIcon(recipe.iconKey || 'su_level_up')} **Lò #${idx} — ${recipe.name} [${quality.label} ×${quality.multiplier}]${pearlTag}:** Thu **+${ltEarned.toLocaleString('vi-VN')} LT** & **+${expEarned} EXP**${pillDropNote}!`);
+
+        const recipeTier = Number(recipe.tier || ((recipe.id === 'pill_t4' || recipe.id === 'pill_ess_2') ? 4 : 1));
+        if (recipeTier >= 4) {
+          const dropRng = typeof opts.dropRng === 'function' ? opts.dropRng : rng;
+          const crossDrop = await tryGrantResetCardDrop(supabase || null, cleanId, 'life_skill', {
+            rng: dropRng,
+            skipInvalidate: true,
+            grantInMemory: !supabase
+              ? (iid, ms) => {
+                  const bag = memInventory.get(cleanId) || {};
+                  const cur = Math.max(0, Number(bag[iid] || 0));
+                  if (cur >= ms) return { grantedQty: 0, newQty: cur, capped: true };
+                  const nextQty = cur + 1;
+                  bag[iid] = nextQty;
+                  memInventory.set(cleanId, bag);
+                  return { grantedQty: 1, newQty: nextQty, capped: false };
+                }
+              : undefined,
+          });
+          if (crossDrop.granted) {
+            resetCardDrops.push(crossDrop.itemId);
+            resultLines.push(`${crossDrop.icon} **Kỳ Ngộ Lò #${idx}:** Luyện đan Tầng 4 rơi thêm **+1 ${crossDrop.name}**!`);
+          } else if (crossDrop.capped) {
+            crossResetCardCapped = true;
+            resultLines.push(`• *Túi đã đầy 10/10 thẻ Reset chéo vừa rơi ở Lò #${idx}.*`);
+          }
+        }
       }
     }
 
@@ -1142,12 +1187,17 @@ export async function harvestBatch(userId, opts = {}) {
           color: harvestColor,
         },
       }),
+      cross_reset_card_drop: resetCardDrops[0] || null,
+      cross_reset_card_drops: resetCardDrops,
+      cross_reset_card_capped: crossResetCardCapped,
       harvest_summary: {
         completed_count: completedCount,
         burned_count: burnedCount,
         total_gain_lt: totalGainLt,
         total_gain_exp: totalGainExp,
         pills_dropped: pillDrops,
+        reset_card_drops: resetCardDrops,
+        reset_card_capped: crossResetCardCapped,
         fish_pearl_consumed: consumedFishPearl,
       },
     };

@@ -16,6 +16,7 @@ import { supabase as _supabase } from '../config/supabase.js';
 let supabase = _supabase;
 import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
 import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
+import { tryGrantResetCardDrop } from '../data/v23ResetDropCatalog.js';
 
 import {
   PET_CATALOG,
@@ -4049,7 +4050,31 @@ function buildTwoStepShiftScenario(shiftType, seasonId, rngFn) {
   };
 }
 
-async function executeFestivalPromoShiftUnlocked(uid, user, profile, pets, shops, now, todayKey, shiftsUsedToday) {
+function grantMemQuanliInventory(uid, itemId, maxStack) {
+  const inv = memQuanliStore.inventory.get(uid) || {};
+  const cur = Math.max(0, Number(inv[itemId] || 0));
+  if (cur >= maxStack) {
+    return { grantedQty: 0, newQty: cur, capped: true };
+  }
+  const nextQty = cur + 1;
+  inv[itemId] = nextQty;
+  memQuanliStore.inventory.set(uid, inv);
+  return { grantedQty: 1, newQty: nextQty, capped: false };
+}
+
+async function rollQuanliActiveShiftCrossDrop(uid, opts = {}) {
+  const rng = typeof opts?.dropRng === 'function'
+    ? opts.dropRng
+    : (typeof opts?.rng === 'function' ? opts.rng : Math.random);
+  return tryGrantResetCardDrop(supabase || null, uid, 'life_skill', {
+    rng,
+    grantInMemory: !supabase
+      ? (iid, ms) => grantMemQuanliInventory(uid, iid, ms)
+      : undefined,
+  });
+}
+
+async function executeFestivalPromoShiftUnlocked(uid, user, profile, pets, shops, now, todayKey, shiftsUsedToday, opts = {}) {
   const nowMs = now.getTime();
   const nowIso = now.toISOString();
   const isFreeToday = profile.free_promo_date !== todayKey;
@@ -4131,13 +4156,15 @@ async function executeFestivalPromoShiftUnlocked(uid, user, profile, pets, shops
     Object.assign(profile, profilePatch);
   }
 
+  const crossDrop = await rollQuanliActiveShiftCrossDrop(uid, opts);
   const totalDurHours = Number(((nextPromoMs - nowMs) / HOUR_MS).toFixed(1));
   const msg = [
     `${em('ql_shift_festival_drum', em('su_sparkle'))} **QUẢNG BÁ LỄ HỘI PHỐ THÀNH CÔNG!**`,
     `• **Hiệu ứng kích hoạt:** **+35% Lượng Khách & +10% Tỉ Lệ VIP** cho toàn bộ quán *(hiệu lực **${totalDurHours}h**, tối đa cộng dồn 6h)*`,
     `• **Chi phí:** ${isFreeToday ? '**Miễn phí lượt đầu trong ngày**' : `**-${essenceCost} Linh Quả** *(còn ${Number(user.farm_essence || 0).toLocaleString('vi-VN')} Linh Quả)*`}`,
     `• **Ca trực hôm nay:** \`${nextShiftsUsed}/${QUANLI_DAILY_ACTIVE_SHIFTS}\` *(hồi chiêu ca kế tiếp: 30 phút)*`,
-  ].join('\n');
+    crossDrop.granted ? `• ${crossDrop.icon} **KỲ NGỘ CA TRỰC:** Nhặt được **+1 ${crossDrop.name}**!` : (crossDrop.capped ? `• *Túi đã đầy 10/10 thẻ Reset chéo vừa rơi.*` : ''),
+  ].filter(Boolean).join('\n');
 
   return {
     success: true,
@@ -4155,6 +4182,8 @@ async function executeFestivalPromoShiftUnlocked(uid, user, profile, pets, shops
     active_promo_until: nextPromoIso,
     active_boost_visitors_pct: 35,
     active_boost_vip_pct: 10,
+    cross_reset_card_drop: crossDrop.granted ? crossDrop.itemId : null,
+    cross_reset_card_capped: Boolean(crossDrop.capped),
     thumbnail_url: publicAssetUrl('assets/cdn_webp/ql_shift_festival_drum.webp'),
     title: `${em('ql_shift_festival_drum', em('su_sparkle'))} CA TRỰC CHỦ QUÁN — QUẢNG BÁ LỄ HỘI PHỐ`,
     description: msg,
@@ -4234,7 +4263,7 @@ export async function startQuanliActiveShift(userId, shiftType = 'chef', opts = 
     }
 
     if (normType === 'festival') {
-      return executeFestivalPromoShiftUnlocked(uid, user, profile, pets, shops, now, todayKey, shiftsUsedToday);
+      return executeFestivalPromoShiftUnlocked(uid, user, profile, pets, shops, now, todayKey, shiftsUsedToday, opts);
     }
 
     const season = getCurrentQuanliSeason(now, getShopCfgSafe().seasonOverride);
@@ -4392,7 +4421,7 @@ export async function resolveQuanliActiveShift(userId, choiceIndex = 0, opts = {
 
     const explicitFestival = normalizeShiftTypeInput(opts.shiftType || opts.shift_type || '') === 'festival';
     if (explicitFestival) {
-      return executeFestivalPromoShiftUnlocked(uid, user, profile, pets, shops, now, todayKey, shiftsUsedToday);
+      return executeFestivalPromoShiftUnlocked(uid, user, profile, pets, shops, now, todayKey, shiftsUsedToday, opts);
     }
 
     const pending = profile.active_shift_nonce_json && typeof profile.active_shift_nonce_json === 'object'
@@ -4601,6 +4630,8 @@ export async function resolveQuanliActiveShift(userId, choiceIndex = 0, opts = {
       }
     }
 
+    const crossDrop = isCorrect ? await rollQuanliActiveShiftCrossDrop(uid, opts) : null;
+
     const iconKey = shiftType === 'chef' ? 'ql_shift_chef' : 'ql_shift_vip_tea';
     const rightChoiceText = pending.choices?.[pending.correctIdx] || '';
     const msgLines = isCorrect
@@ -4611,7 +4642,8 @@ export async function resolveQuanliActiveShift(userId, choiceIndex = 0, opts = {
             ? `• **Buff kích hoạt:** **Nhiệt Huyết Bếp Trưởng (+30% LT/h)** trong **3 giờ** *(tối đa cộng dồn 6h)*`
             : `• **Buff kích hoạt:** **2× Tỉ Lệ Mở Sổ Khách Quý** trong **3 giờ**${staffBondPets.length ? ` • **+20đ Thiện Cảm** cho Nhân Viên: ${staffBondPets.join(', ')}` : ''}`,
           `• **Ca trực hôm nay:** \`${nextShiftsUsed}/${QUANLI_DAILY_ACTIVE_SHIFTS}\` *(hồi chiêu ca kế tiếp: 30 phút)*`,
-        ]
+          crossDrop?.granted ? `• ${crossDrop.icon} **KỲ NGỘ CA TRỰC:** Nhặt được **+1 ${crossDrop.name}**!` : (crossDrop?.capped ? `• *Túi đã đầy 10/10 thẻ Reset chéo vừa rơi.*` : null),
+        ].filter(Boolean)
       : [
           `${em('ui_warn', em(iconKey))} **CHƯA TRÚNG Ý KHÁCH — KẾT THÚC CA TRỰC**`,
           `• Đáp án chuẩn cho tình huống vừa rồi: *${rightChoiceText}*`,
@@ -4638,6 +4670,8 @@ export async function resolveQuanliActiveShift(userId, choiceIndex = 0, opts = {
       shifts_remaining: Math.max(0, QUANLI_DAILY_ACTIVE_SHIFTS - nextShiftsUsed),
       active_boost_until: profile.active_boost_until || null,
       active_guestbook_2x_until: profile.active_guestbook_2x_until || null,
+      cross_reset_card_drop: crossDrop?.granted ? crossDrop.itemId : null,
+      cross_reset_card_capped: Boolean(crossDrop?.capped),
       thumbnail_url: publicAssetUrl(`assets/cdn_webp/${iconKey}.webp`),
       title: `${em(iconKey, em('su_sparkle'))} KẾT QUẢ CA TRỰC — ${shiftType === 'chef' ? 'ĐỨNG BẾP' : 'TIẾP ĐÓN KHÁCH QUÝ'}`,
       description: msg,

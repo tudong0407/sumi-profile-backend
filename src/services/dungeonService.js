@@ -1,4 +1,9 @@
-import { supabase } from '../config/supabase.js';
+import { supabase as _supabase } from '../config/supabase.js';
+let supabase = _supabase;
+export function __setSupabaseMockForDungeon(mockClient) {
+  _activeRunCache.clear();
+  supabase = mockClient === undefined ? _supabase : mockClient;
+}
 import {
   V19_CDN_BASE,
   DUNGEON_DAILY_LIMIT,
@@ -15,13 +20,18 @@ import {
 import { generateDoorClue } from '../data/v19DungeonClueBank.js';
 import {
   PUBLIC_BASE_URL,
+  publicAssetUrl,
   PET_CATALOG,
   PET_BY_TYPE,
   EQUIPMENT_BY_ID,
   DOMAIN_BY_ID,
   DIVINE_SENSE_BY_ID,
   DIVINE_REALM_BY_ID,
+  ALL_CONSUMABLE_BY_ID,
+  resolveItemMaxStack,
 } from '../data/catalog.js';
+import { rollCrossModeResetCard, grantInventoryItemCapped } from '../data/v23ResetDropCatalog.js';
+import { sanitizeUserId } from './profileService.js';
 import { compileCombatant } from './battleEngine/statsCompiler.js';
 import { simulateBattle } from './battleEngine/battleService.js';
 import { invalidateInventoryCache } from './inventoryService.js';
@@ -96,6 +106,7 @@ export function __resetDungeonTestStore(seed = null) {
     combatPowerByUser: new Map(Object.entries(seed.combatPowerByUser || {})),
     statsByUser: new Map(Object.entries(seed.statsByUser || {})),
     pityClaims: new Map(Object.entries(seed.pityClaims || {})),
+    quests: new Map(Object.entries(seed.quests || {})),
   };
 }
 
@@ -111,15 +122,17 @@ export function __getDungeonTestState(userId) {
     runs: _memStore.runs.filter((r) => String(r.user_id) === uid),
     inventory: inv,
     pityClaims: _memStore.pityClaims.get(uid) || { hon_nguyen_dungeon_pity: 0, hon_nguyen_weekly_drop_key: null },
+    quest: _memStore.quests.get(uid) || null,
   };
 }
 
-async function loadDungeonPityClaims(userId) {
+async function loadDungeonPityClaims(userId, opts = {}) {
   const uid = String(userId);
-  if (_memStore) {
+  const db = opts?.db || supabase;
+  if (_memStore && !opts?.db) {
     return _memStore.pityClaims.get(uid) || { hon_nguyen_dungeon_pity: 0, hon_nguyen_weekly_drop_key: null };
   }
-  const { data, error } = await supabase
+  const { data, error } = await db
     .from('v20_pity_claims')
     .select('hon_nguyen_dungeon_pity, hon_nguyen_weekly_drop_key')
     .eq('user_id', uid)
@@ -130,14 +143,15 @@ async function loadDungeonPityClaims(userId) {
   return data || { hon_nguyen_dungeon_pity: 0, hon_nguyen_weekly_drop_key: null };
 }
 
-async function saveDungeonPityClaims(userId, patch) {
+async function saveDungeonPityClaims(userId, patch, opts = {}) {
   const uid = String(userId);
-  if (_memStore) {
+  const db = opts?.db || supabase;
+  if (_memStore && !opts?.db) {
     const prev = _memStore.pityClaims.get(uid) || { hon_nguyen_dungeon_pity: 0, hon_nguyen_weekly_drop_key: null };
     _memStore.pityClaims.set(uid, { ...prev, ...patch });
     return;
   }
-  const { error } = await supabase
+  const { error } = await db
     .from('v20_pity_claims')
     .upsert({ user_id: uid, ...patch, updated_at: new Date().toISOString() }, { onConflict: 'user_id' });
   if (error) {
@@ -145,8 +159,9 @@ async function saveDungeonPityClaims(userId, patch) {
   }
 }
 
-function getTodayKey() {
-  return new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+function getTodayKey(now = new Date()) {
+  const d = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date(now || Date.now());
+  return new Date(d.getTime() + 7 * 3600 * 1000).toISOString().slice(0, 10);
 }
 
 function randInt(min, max, rng = Math.random) {
@@ -193,9 +208,9 @@ export function generateFloorDoors(floor, rng = Math.random) {
   });
 }
 
-async function getPlayerCombatProfile(userId) {
+async function getPlayerCombatProfile(userId, db = supabase) {
   const uid = String(userId);
-  if (_memStore) {
+  if (_memStore && db === supabase) {
     const cp = _memStore.combatPowerByUser.get(uid) ?? 120000;
     const stats = _memStore.statsByUser.get(uid) || {
       hp: Math.round(8000 + cp * 0.25),
@@ -206,11 +221,13 @@ async function getPlayerCombatProfile(userId) {
     return { cp, stats };
   }
   const now = Date.now();
-  const cached = _playerProfileCache.get(uid);
+  const cached = db === _supabase ? _playerProfileCache.get(uid) : null;
   if (cached && now < cached.expiresAt) {
     return cached.value;
   }
-  const compiled = await compileCombatant(uid, 'attacker').catch(() => null);
+  const compiled = db === _supabase
+    ? await compileCombatant(uid, 'attacker').catch(() => null)
+    : null;
   const s = compiled?.stats || compiled || {};
   const stats = {
     hp: Number(s.maxHp || s.max_hp || s.hp || 12000),
@@ -226,11 +243,13 @@ async function getPlayerCombatProfile(userId) {
     discontent: Number(compiled?.discontent || 0),
     discontent_penalty_pct: Number(compiled?.discontent_penalty_pct || 0),
   };
-  if (_playerProfileCache.size >= 64) {
-    const firstKey = _playerProfileCache.keys().next().value;
-    _playerProfileCache.delete(firstKey);
+  if (db === _supabase) {
+    if (_playerProfileCache.size >= 64) {
+      const firstKey = _playerProfileCache.keys().next().value;
+      _playerProfileCache.delete(firstKey);
+    }
+    _playerProfileCache.set(uid, { value, expiresAt: now + PLAYER_PROFILE_CACHE_TTL_MS });
   }
-  _playerProfileCache.set(uid, { value, expiresAt: now + PLAYER_PROFILE_CACHE_TTL_MS });
   return value;
 }
 
@@ -289,16 +308,26 @@ export function simulateDungeonCombat(playerState, enemyConfig) {
   };
 }
 
-async function grantDungeonRewards(userId, ltAmount, items = []) {
+async function grantDungeonRewards(userId, ltAmount, items = [], opts = {}) {
   const uid = String(userId);
   const lt = Math.max(0, Math.round(Number(ltAmount || 0)));
-  if (_memStore) {
+  const countWeeklyQuest = opts.countWeeklyQuest !== false;
+  const db = opts.db || supabase;
+
+  if (_memStore && !opts.db) {
     const u = _memStore.users.get(uid) || { user_id: uid, linh_thach: 0 };
     u.linh_thach = Number(u.linh_thach || 0) + lt;
     _memStore.users.set(uid, u);
     for (const itemId of items) {
       const k = `${uid}:${itemId}`;
-      _memStore.inventory.set(k, (_memStore.inventory.get(k) || 0) + 1);
+      const maxStack = resolveItemMaxStack(itemId);
+      const cur = Number(_memStore.inventory.get(k) || 0);
+      const next = maxStack !== null ? Math.min(maxStack, cur + 1) : (cur + 1);
+      _memStore.inventory.set(k, next);
+    }
+    if (countWeeklyQuest && _memStore.quests?.has(uid)) {
+      const q = _memStore.quests.get(uid);
+      q.weekly_dungeon_explorer_done = Number(q.weekly_dungeon_explorer_done || 0) + 1;
     }
     return;
   }
@@ -308,9 +337,12 @@ async function grantDungeonRewards(userId, ltAmount, items = []) {
     itemCounts.set(itemId, (itemCounts.get(itemId) || 0) + 1);
   }
 
-  const qRes = await supabase.from('user_quests').select('weekly_dungeon_explorer_done').eq('user_id', uid).maybeSingle();
-  if (qRes?.error) {
-    throw new Error(`[DungeonService:grantDungeonRewards:read] ${qRes.error.message || JSON.stringify(qRes.error)}`);
+  let qRes = null;
+  if (countWeeklyQuest) {
+    qRes = await db.from('user_quests').select('weekly_dungeon_explorer_done').eq('user_id', uid).maybeSingle();
+    if (qRes?.error) {
+      throw new Error(`[DungeonService:grantDungeonRewards:read] ${qRes.error.message || JSON.stringify(qRes.error)}`);
+    }
   }
 
   let grantedLt = 0;
@@ -318,18 +350,18 @@ async function grantDungeonRewards(userId, ltAmount, items = []) {
   const rollbackGrants = async () => {
     for (let i = grantedItems.length - 1; i >= 0; i -= 1) {
       const entry = grantedItems[i];
-      await adjustInventoryQtyAtomic(uid, entry.itemId, 'consumable', -entry.count).catch(() => {});
+      await adjustInventoryQtyAtomic(uid, entry.itemId, 'consumable', -entry.count, null, { client: db }).catch(() => {});
     }
     if (grantedItems.length > 0) {
       invalidateInventoryCache(uid);
     }
     if (grantedLt > 0) {
-      await adjustUserLinhThachAtomic(uid, -grantedLt).catch(() => {});
+      await adjustUserLinhThachAtomic(uid, -grantedLt, { client: db }).catch(() => {});
     }
   };
 
   if (lt > 0) {
-    const ltRes = await adjustUserLinhThachAtomic(uid, lt);
+    const ltRes = await adjustUserLinhThachAtomic(uid, lt, { client: db });
     if (!ltRes?.ok) {
       throw new Error(`[DungeonService:grantDungeonRewards:lt] ${ltRes?.error?.message || ltRes?.error || 'ATOMIC_LT_FAILED'}`);
     }
@@ -337,16 +369,18 @@ async function grantDungeonRewards(userId, ltAmount, items = []) {
   }
 
   for (const [itemId, count] of itemCounts.entries()) {
-    const invRes = await adjustInventoryQtyAtomic(uid, itemId, 'consumable', count);
-    if (!invRes?.ok) {
+    const capRes = await grantInventoryItemCapped(db, uid, itemId, count, { category: 'consumable' });
+    if (!capRes.ok) {
       await rollbackGrants();
-      throw new Error(`[DungeonService:grantDungeonRewards:item] ${invRes?.error?.message || invRes?.error || 'ATOMIC_INV_FAILED'}`);
+      throw new Error(`[DungeonService:grantDungeonRewards:item] ${capRes.error || 'ATOMIC_INV_FAILED'}`);
     }
-    grantedItems.push({ itemId, count });
+    if (capRes.grantedQty > 0) {
+      grantedItems.push({ itemId, count: capRes.grantedQty });
+    }
   }
 
-  if (qRes?.data) {
-    const { error: qErr } = await supabase
+  if (countWeeklyQuest && qRes?.data) {
+    const { error: qErr } = await db
       .from('user_quests')
       .update({ weekly_dungeon_explorer_done: Number(qRes.data.weekly_dungeon_explorer_done || 0) + 1 })
       .eq('user_id', uid);
@@ -360,9 +394,9 @@ async function grantDungeonRewards(userId, ltAmount, items = []) {
   }
 }
 
-function setActiveRunCache(userId, run) {
+function setActiveRunCache(userId, run, db = supabase) {
   const uid = String(userId || '');
-  if (!uid || _memStore) return;
+  if (!uid || _memStore || db !== _supabase) return;
   if (!run || run.status !== 'active') {
     _activeRunCache.delete(uid);
     return;
@@ -377,20 +411,22 @@ function setActiveRunCache(userId, run) {
   _activeRunCache.set(uid, { run, expiresAt: Date.now() + ACTIVE_RUN_CACHE_TTL_MS });
 }
 
-async function getActiveRunFast(userId) {
+async function getActiveRunFast(userId, opts = {}) {
   const uid = String(userId || '');
-  if (_memStore) {
-    const today = getTodayKey();
+  const db = opts?.db || supabase;
+  const today = opts?.todayKey || getTodayKey(opts?.now);
+  if (_memStore && !opts?.db) {
     const todayRuns = _memStore.runs.filter((r) => r.user_id === uid && r.date_key === today);
     return todayRuns.find((r) => r.status === 'active') || _memStore.runs.find((r) => r.user_id === uid && r.status === 'active') || null;
   }
-  const cached = _activeRunCache.get(uid);
+  const useCache = db === _supabase;
+  const cached = useCache ? _activeRunCache.get(uid) : null;
   if (cached && Date.now() < cached.expiresAt && cached.run?.status === 'active') {
     _activeRunCache.delete(uid);
     _activeRunCache.set(uid, cached);
     return cached.run;
   }
-  const { data: activeList, error } = await supabase
+  const { data: activeList, error } = await db
     .from('dungeon_runs')
     .select('*')
     .eq('user_id', uid)
@@ -402,30 +438,59 @@ async function getActiveRunFast(userId) {
     throw error;
   }
   const active = activeList?.[0] || null;
-  setActiveRunCache(uid, active);
+  setActiveRunCache(uid, active, db);
   return active;
 }
 
-async function getRunsTodayAndActive(userId) {
+async function getRunsTodayAndActive(userId, opts = {}) {
   const uid = String(userId);
-  const today = getTodayKey();
-  if (_memStore) {
+  const db = opts?.db || supabase;
+  const today = opts?.todayKey || getTodayKey(opts?.now);
+  if (_memStore && !opts?.db) {
     const todayRuns = _memStore.runs.filter((r) => r.user_id === uid && r.date_key === today);
+    const maxRunNumber = todayRuns.reduce((mx, r) => Math.max(mx, Number(r?.run_number || 0)), 0);
     const active = todayRuns.find((r) => r.status === 'active') || _memStore.runs.find((r) => r.user_id === uid && r.status === 'active') || null;
-    return { runsToday: todayRuns.length, active };
+    return { runsToday: todayRuns.length, maxRunNumber, active };
   }
   const [todayRes, activeRes] = await Promise.all([
-    supabase.from('dungeon_runs').select('id').eq('user_id', uid).eq('date_key', today),
-    supabase.from('dungeon_runs').select('*').eq('user_id', uid).eq('status', 'active').order('updated_at', { ascending: false }).limit(1),
+    db.from('dungeon_runs').select('id, run_number').eq('user_id', uid).eq('date_key', today),
+    db.from('dungeon_runs').select('*').eq('user_id', uid).eq('status', 'active').order('updated_at', { ascending: false }).limit(1),
   ]);
   if (todayRes.error) throw todayRes.error;
   if (activeRes.error) {
     _activeRunCache.delete(uid);
     throw activeRes.error;
   }
+  const todayRows = todayRes.data || [];
+  const maxRunNumber = todayRows.reduce((mx, r) => Math.max(mx, Number(r?.run_number || 0)), 0);
   const active = activeRes.data?.[0] || null;
-  setActiveRunCache(uid, active);
-  return { runsToday: todayRes.data?.length || 0, active };
+  setActiveRunCache(uid, active, db);
+  return { runsToday: todayRows.length, maxRunNumber, active };
+}
+
+async function loadDungeonBonusState(userId, todayKey, opts = {}) {
+  const uid = String(userId);
+  const db = opts?.db || supabase;
+  let qRow = null;
+  if (_memStore && !opts?.db) {
+    qRow = _memStore.quests?.get(uid) || null;
+  } else if (db) {
+    const { data, error } = await db
+      .from('user_quests')
+      .select('user_id, dungeon_bonus_runs, dungeon_bonus_date, dungeon_resets_today')
+      .eq('user_id', uid)
+      .maybeSingle();
+    if (error) {
+      throw new Error(`[DungeonService:readBonusRuns] ${error.message || JSON.stringify(error)}`);
+    }
+    qRow = data || null;
+  }
+  const sameBonusDay = String(qRow?.dungeon_bonus_date || '') === todayKey;
+  return {
+    rowExists: Boolean(qRow),
+    bonusRunsToday: sameBonusDay ? Math.max(0, Number(qRow?.dungeon_bonus_runs || 0)) : 0,
+    resetsToday: sameBonusDay ? Math.max(0, Number(qRow?.dungeon_resets_today || 0)) : 0,
+  };
 }
 
 function unpackRun(run) {
@@ -525,12 +590,14 @@ function applyDiscontentSnapshotToCombatant(combatant, snapPenaltyPct = 0) {
   return combatant;
 }
 
-async function resolveDungeonPlayerInput(userId, combatState) {
+async function resolveDungeonPlayerInput(userId, combatState, opts = {}) {
+  if (opts?.playerProfile) return opts.playerProfile;
   const uid = String(userId || '');
+  const db = opts?.db || supabase;
   const snapPct = Math.min(100, Math.max(0, Number(combatState?.discontentPenaltyPct ?? combatState?.discontent_penalty_pct ?? 0)));
 
-  if (!_memStore && /^[0-9]{15,22}$/.test(uid)) {
-    const profile = await getPlayerCombatProfile(uid).catch(() => null);
+  if ((!_memStore || opts?.db) && db === _supabase && /^[0-9]{15,22}$/.test(uid)) {
+    const profile = await getPlayerCombatProfile(uid, db).catch(() => null);
     const cloned = cloneCompiledCombatant(profile?.compiled);
     if (cloned && Number(cloned.discontent_penalty_pct || 0) === snapPct) {
       return cloned;
@@ -540,7 +607,6 @@ async function resolveDungeonPlayerInput(userId, combatState) {
       return applyDiscontentSnapshotToCombatant(baseCompiled, snapPct);
     }
     if (cloned) return cloned;
-    return uid;
   }
 
   const pet = PET_BY_TYPE.bach_ho || PET_CATALOG[0];
@@ -811,25 +877,33 @@ function buildFloorResponse(run, extraNote = '', combatMeta = null) {
   };
 }
 
-export async function getDungeonHub(userId) {
-  const { runsToday, active } = await getRunsTodayAndActive(userId);
+export async function getDungeonHub(userId, opts = {}) {
+  const db = opts?.supabase !== undefined ? opts.supabase : supabase;
+  const useDbOpt = opts?.supabase !== undefined ? db : undefined;
+  const now = opts?.now instanceof Date ? opts.now : new Date(opts?.now || Date.now());
+  const todayKey = getTodayKey(now);
+  const [{ runsToday, active }, bonusState] = await Promise.all([
+    getRunsTodayAndActive(userId, { db: useDbOpt, todayKey, now }),
+    loadDungeonBonusState(userId, todayKey, { db: useDbOpt }),
+  ]);
   if (active) {
     await reconcileLegacyRunStats(active, userId);
     return buildFloorResponse(active);
   }
   const cfg = getRuntimeConfig('dungeon');
-  const dailyLimit = Number(cfg.dailyLimit ?? DUNGEON_DAILY_LIMIT);
+  const baseDailyLimit = Number(cfg.dailyLimit ?? DUNGEON_DAILY_LIMIT);
+  const dailyLimit = baseDailyLimit + bonusState.bonusRunsToday;
   const totalFloors = resolveDungeonTotalFloors(cfg);
   const passiveCap = Number(cfg.passiveLtCap ?? 2000);
   const defeatKeepPct = Math.round(Number(cfg.defeatKeepPct ?? 0.5) * 100);
-  const { cp } = await getPlayerCombatProfile(userId);
+  const { cp } = await getPlayerCombatProfile(userId, db);
   const ltCap = computeDungeonLtCap(cp);
   const portalEm = em('dungeon_portal', em('su_portal'));
   const remaining = Math.max(0, dailyLimit - runsToday);
 
   const topText =
     `## ${portalEm} Bí Cảnh Cổ Mộ (/dungeon)\n` +
-    `• **Lượt hôm nay:** \`${remaining}/${dailyLimit}\` lượt còn lại\n` +
+    `• **Lượt hôm nay:** \`${remaining}/${dailyLimit}\` lượt còn lại${bonusState.bonusRunsToday > 0 ? ` *(gồm +${bonusState.bonusRunsToday} lượt Thẻ Khai Mở Bí Cảnh)*` : ''}\n` +
     `• **Lực Chiến của bạn:** \`${cp.toLocaleString('vi-VN')}\` → Trần thưởng: \`${ltCap.toLocaleString('vi-VN')}\` LT/lượt`;
   const bodyText =
     `• **Cơ chế ${totalFloors} tầng:** Tầng 1–${Math.max(1, totalFloors - 1)} chọn 1/3 cửa theo manh mối (${Math.round(Number(cfg.clueAccurateProb ?? 0.9) * 100)}% chuẩn • ${Math.round(Number(cfg.clueNoisyProb ?? 0.05) * 100)}% nhiễu • ${Math.round(Number(cfg.clueMisleadProb ?? 0.05) * 100)}% bẫy lừa). Hạ Tinh Anh để chạm trần \`${ltCap.toLocaleString('vi-VN')}\` LT; né giao tranh chỉ tích được tối đa \`${passiveCap.toLocaleString('vi-VN')}\` LT.\n` +
@@ -842,6 +916,9 @@ export async function getDungeonHub(userId) {
     ui_state: remaining > 0 ? 'hub' : 'ended',
     runsToday,
     maxRuns: dailyLimit,
+    runsRemaining: remaining,
+    bonusRuns: bonusState.bonusRunsToday,
+    resetsToday: bonusState.resetsToday,
     title: `${portalEm} Bí Cảnh Cổ Mộ (/dungeon)`,
     description: `${topText.replace(/^## [^\n]+\n/, '')}\n\n${bodyText}`,
     top_text: topText,
@@ -853,24 +930,35 @@ export async function getDungeonHub(userId) {
   };
 }
 
-export async function startDungeonRun(userId) {
+export async function startDungeonRun(userId, opts = {}) {
   const uid = String(userId || '');
+  const db = opts?.supabase !== undefined ? opts.supabase : supabase;
+  const useDbOpt = opts?.supabase !== undefined ? db : undefined;
+  const now = opts?.now instanceof Date ? opts.now : new Date(opts?.now || Date.now());
+  const todayKey = getTodayKey(now);
+
   return withGlobalUserLock(uid, async () => {
-    const { runsToday, active } = await getRunsTodayAndActive(uid);
+    const [{ runsToday, maxRunNumber, active }, bonusState] = await Promise.all([
+      getRunsTodayAndActive(uid, { db: useDbOpt, todayKey, now }),
+      loadDungeonBonusState(uid, todayKey, { db: useDbOpt }),
+    ]);
     if (active) {
       return buildFloorResponse(active, `${uiEm('ui_sparkle')} Bạn đang có 1 lượt Bí Cảnh chưa hoàn tất!`);
     }
     const cfg = getRuntimeConfig('dungeon');
-    const dailyLimit = Number(cfg.dailyLimit ?? DUNGEON_DAILY_LIMIT);
+    const baseDailyLimit = Number(cfg.dailyLimit ?? DUNGEON_DAILY_LIMIT);
+    const dailyLimit = baseDailyLimit + bonusState.bonusRunsToday;
     const totalFloors = resolveDungeonTotalFloors(cfg);
     if (runsToday >= dailyLimit) {
-      const topText = `## ${em('dungeon_portal', em('su_portal'))} Hết lượt Bí Cảnh hôm nay\n• Bạn đã đi đủ \`${dailyLimit}/${dailyLimit}\` lượt Bí Cảnh trong ngày.`;
+      const topText = `## ${em('dungeon_portal', em('su_portal'))} Hết lượt Bí Cảnh hôm nay\n• Bạn đã đi đủ \`${runsToday}/${dailyLimit}\` lượt Bí Cảnh trong ngày.`;
       return {
         success: false,
         status: 'ended',
         ui_state: 'ended',
+        runsToday,
+        maxRuns: dailyLimit,
         title: 'Hết lượt Bí Cảnh hôm nay',
-        description: `Bạn đã đi đủ \`${dailyLimit}/${dailyLimit}\` lượt Bí Cảnh trong ngày. Hãy quay lại vào ngày mai!`,
+        description: `Bạn đã đi đủ \`${runsToday}/${dailyLimit}\` lượt Bí Cảnh trong ngày. Hãy quay lại vào ngày mai${bonusState.resetsToday === 0 ? ` hoặc dùng ${em('dungeon_reset_card')} **Thẻ Khai Mở Bí Cảnh**` : ''}!`,
         top_text: topText,
         body_text: 'Hãy quay lại vào ngày mai để tiếp tục chinh phục Bí Cảnh Cổ Mộ!',
         thumbnail_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
@@ -880,7 +968,7 @@ export async function startDungeonRun(userId) {
       };
     }
 
-    const discState = await getActivePetDiscontentState(uid).catch(() => null);
+    const discState = db === _supabase ? await getActivePetDiscontentState(uid).catch(() => null) : null;
     if (discState?.isStrike) {
       const strikeTitle = 'Linh Thú đang Đình Công (100%)';
       const strikeMsg = `Linh Thú chính **${discState.pet?.pet_name || 'Linh Thú'}** đang **Đình Công (100% Khó Chịu)** vì thiếu tiêu vặt!\n• Hãy vào \`/quanli\` dùng **Bồi Thường Khẩn** để hạ ngay \`100% -> 65%\` trước khi mở Bí Cảnh.`;
@@ -902,7 +990,7 @@ export async function startDungeonRun(userId) {
     }
 
     _recentTerminalRunResults.delete(uid);
-    const profileRes = await getPlayerCombatProfile(uid);
+    const profileRes = await getPlayerCombatProfile(uid, db);
     const { cp, stats } = profileRes;
     const maxLtCap = computeDungeonLtCap(cp);
     const maxHp = Math.max(2000, Number(stats.hp || 10000));
@@ -912,8 +1000,8 @@ export async function startDungeonRun(userId) {
 
     const row = {
       user_id: uid,
-      date_key: getTodayKey(),
-      run_number: runsToday + 1,
+      date_key: todayKey,
+      run_number: Math.max(runsToday, maxRunNumber) + 1,
       status: 'active',
       floor: 1,
       max_floors: totalFloors,
@@ -936,21 +1024,21 @@ export async function startDungeonRun(userId) {
       miniboss_kills: 0,
       current_doors_json: { doors, boss },
       last_event_text: 'Khởi hành vào Bí Cảnh Cổ Mộ',
-      updated_at: new Date().toISOString(),
+      updated_at: now.toISOString(),
     };
 
-    if (_memStore) {
+    if (_memStore && !useDbOpt) {
       const created = { id: `mem_${_memStore.runs.length + 1}`, ...row };
       _memStore.runs.push(created);
       return buildFloorResponse(created, `${uiEm('ui_sparkle')} Đã mở cổng Bí Cảnh! Chúc đạo hữu thượng lộ bình an.`);
     }
 
-    const { data, error } = await supabase.from('dungeon_runs').insert(row).select('*').single();
+    const { data, error } = await db.from('dungeon_runs').insert(row).select('*').single();
     if (error) {
       _activeRunCache.delete(uid);
       throw error;
     }
-    setActiveRunCache(uid, data);
+    setActiveRunCache(uid, data, db);
     return buildFloorResponse(data, `${uiEm('ui_sparkle')} Đã mở cổng Bí Cảnh! Chúc đạo hữu thượng lộ bình an.`);
   });
 }
@@ -970,10 +1058,11 @@ function snapshotRunRow(run) {
   };
 }
 
-async function saveRun(run) {
-  if (_memStore) return;
+async function saveRun(run, opts = {}) {
+  const db = opts?.db || supabase;
+  if (_memStore && !opts?.db) return;
   const uid = String(run.user_id || '');
-  const { error } = await supabase
+  const { error } = await db
     .from('dungeon_runs')
     .update({
       floor: run.floor,
@@ -993,17 +1082,19 @@ async function saveRun(run) {
     _activeRunCache.delete(uid);
     throw error;
   }
-  setActiveRunCache(uid, run);
+  setActiveRunCache(uid, run, db);
 }
 
-async function finalizeTerminalRun(userId, run, prevSnapshot, grantLt, items = []) {
+async function finalizeTerminalRun(userId, run, prevSnapshot, grantLt, items = [], opts = {}) {
   const uid = String(userId || '');
-  if (_memStore) {
+  const countWeeklyQuest = opts?.countWeeklyQuest !== false;
+  const db = opts?.db || supabase;
+  if (_memStore && !opts?.db) {
     await saveRun(run);
-    await grantDungeonRewards(uid, grantLt, items);
+    await grantDungeonRewards(uid, grantLt, items, { countWeeklyQuest });
     return;
   }
-  const { data: claimedRows, error: claimErr } = await supabase
+  const { data: claimedRows, error: claimErr } = await db
     .from('dungeon_runs')
     .update({
       floor: run.floor,
@@ -1029,12 +1120,12 @@ async function finalizeTerminalRun(userId, run, prevSnapshot, grantLt, items = [
     _activeRunCache.delete(uid);
     throw new Error('[DungeonService] Lượt Bí Cảnh đã kết thúc ở tiến trình khác.');
   }
-  setActiveRunCache(uid, run);
+  setActiveRunCache(uid, run, db);
   try {
-    await grantDungeonRewards(uid, grantLt, items);
+    await grantDungeonRewards(uid, grantLt, items, { countWeeklyQuest, db });
   } catch (grantErr) {
     _activeRunCache.delete(uid);
-    await supabase
+    await db
       .from('dungeon_runs')
       .update({
         ...prevSnapshot,
@@ -1070,7 +1161,10 @@ export async function chooseDungeonDoor(userId, doorIdx = 0, options = {}) {
 async function executeChooseDungeonDoor(userId, doorIdx = 0, options = {}) {
   const rng = typeof options.rng === 'function' ? options.rng : Math.random;
   const now = options.now instanceof Date ? options.now : new Date();
-  const run = await getActiveRunFast(userId);
+  const db = options?.supabase !== undefined ? options.supabase : supabase;
+  const useDbOpt = options?.supabase !== undefined ? db : undefined;
+  const todayKey = getTodayKey(now);
+  const run = await getActiveRunFast(userId, { db: useDbOpt, todayKey, now });
   if (!run) {
     const recent = getRecentTerminalResult(userId);
     if (recent) return recent;
@@ -1116,7 +1210,7 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0, options = {}) {
   let combatMeta = null;
   if (run.floor >= totalFloors) {
     const boss = state.boss || DUNGEON_BOSSES[0];
-    const playerIn = await resolveDungeonPlayerInput(userId, combatState);
+    const playerIn = await resolveDungeonPlayerInput(userId, combatState, { db, playerProfile: options.playerProfile });
     const bossCompiled = await buildCompiledDungeonEnemy(boss, combatState, true);
     const battleResult = await simulateBattle(playerIn, bossCompiled, {
       mode: 'dungeon',
@@ -1134,7 +1228,7 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0, options = {}) {
       skipQuestTracking: true,
       skipClanWar: true,
       preRender: false,
-      saveBattleLog: !_memStore,
+      saveBattleLog: !_memStore && db === _supabase,
     });
     const won = options.forceBossWon === true
       ? true
@@ -1142,7 +1236,7 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0, options = {}) {
     const remHp = Math.max(0, Number(battleResult?.finalHp?.attacker ?? 0));
     const battleId = battleResult?.battleId || '';
     const battleCardUrl = battleId ? `${PUBLIC_BASE_URL}/api/battle/report/${battleId}.webp?q=fast` : boss.imageUrl;
-    if (battleId && !_memStore) {
+    if (battleId && !_memStore && db === _supabase) {
       void renderBattleCardQueued(`battle:${battleId}:fast:webp`, battleResult, { renderTarget: 'dungeon_card', format: 'webp' })
         .then((buf) => { if (buf) setCachedBattleFrame(battleId, 'fast', buf); })
         .catch(() => {});
@@ -1162,10 +1256,11 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0, options = {}) {
       }
       // Ver 2.0 F12 Hồn Nguyên Đạo Tinh (3%/4%/5% Boss 1/2/3, bắt buộc >= 3 Tinh Anh, tối đa 1/tuần, bảo hiểm 15 lượt)
       let droppedDaoTinh = false;
+      let droppedCrossResetCard = null;
       if (Number(run.miniboss_kills || 0) >= 3) {
         const bossRate = boss.id === 'dg_boss_3' ? 0.05 : boss.id === 'dg_boss_2' ? 0.04 : 0.03;
         const weekKey = getVnWeekKey(now);
-        const claims = await loadDungeonPityClaims(userId);
+        const claims = await loadDungeonPityClaims(userId, { db: useDbOpt });
         if (claims.hon_nguyen_weekly_drop_key !== weekKey) {
           const nextPity = Number(claims.hon_nguyen_dungeon_pity || 0) + 1;
           const pityHit = nextPity >= 15;
@@ -1175,10 +1270,17 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0, options = {}) {
             await saveDungeonPityClaims(userId, {
               hon_nguyen_dungeon_pity: 0,
               hon_nguyen_weekly_drop_key: weekKey,
-            });
+            }, { db: useDbOpt });
           } else {
-            await saveDungeonPityClaims(userId, { hon_nguyen_dungeon_pity: nextPity });
+            await saveDungeonPityClaims(userId, { hon_nguyen_dungeon_pity: nextPity }, { db: useDbOpt });
           }
+        }
+        // Ver 2.3 F12 Cross-Mode Reset Card (5.0% 3v3 / 0% Dungeon / 2.5% Tourn)
+        const crossRng = typeof options.dropRng === 'function' ? options.dropRng : rng;
+        const crossCardId = rollCrossModeResetCard('dungeon_f12', crossRng);
+        if (crossCardId) {
+          items.push(crossCardId);
+          droppedCrossResetCard = crossCardId;
         }
       }
       run.bag_lt = nextLt;
@@ -1188,14 +1290,18 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0, options = {}) {
       run.last_event_text = droppedDaoTinh
         ? `Hạ gục Trùm Cuối ${boss.name} (Rơi Hồn Nguyên Đạo Tinh!)`
         : `Hạ gục Trùm Cuối ${boss.name}`;
-      await finalizeTerminalRun(userId, run, prevSnapshot, nextLt, items);
+      await finalizeTerminalRun(userId, run, prevSnapshot, nextLt, items, { countWeeklyQuest: true, db: useDbOpt });
 
+      const crossDropMeta = droppedCrossResetCard ? ALL_CONSUMABLE_BY_ID[droppedCrossResetCard] : null;
       const topText =
         `## ${boss.icon} CHINH PHỤC BÍ CẢNH THÀNH CÔNG!\n` +
         `• Hạ gục **${boss.name}** sau \`${battleResult?.totalTurns || 1}\` hiệp!\n` +
         `• **Tổng Linh Thạch nhận:** \`+${nextLt.toLocaleString('vi-VN')}\` LT *(100%)*`;
       const bodyText =
-        `• **Vật phẩm rơi:** ${items.length ? items.map((id) => em(id)).join(' ') + ` (\`${items.length}\` đá)` : 'Không có'}\n` +
+        `• **Vật phẩm rơi:** ${items.length ? items.map((id) => em(id)).join(' ') + ` (\`${items.length}\` món)` : 'Không có'}\n` +
+        (droppedCrossResetCard
+          ? `• ${em(droppedCrossResetCard)} **Cơ Duyên F12:** Rớt thêm **+1 ${crossDropMeta?.name || droppedCrossResetCard}** *(trần túi 10)*\n`
+          : '') +
         `• **Tinh Anh đã hạ:** \`${run.miniboss_kills}\`\n` +
         `${formatEnemyLoadoutSummary(boss)}` +
         (webLogUrl ? `\n• ${uiEm('ui_sparkle')} [Xem Diễn Biến Trận Đấu (Web)](${webLogUrl})` : '');
@@ -1205,6 +1311,7 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0, options = {}) {
         status: 'cleared',
         ui_state: 'ended',
         battle_id: battleId,
+        dropped_reset_card: droppedCrossResetCard,
         title: `${boss.icon} CHINH PHỤC BÍ CẢNH THÀNH CÔNG!`,
         description: `${topText.replace(/^## [^\n]+\n/, '')}\n\n${bodyText}`,
         top_text: topText,
@@ -1220,7 +1327,7 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0, options = {}) {
     run.hp_pct = 0;
     run.status = 'defeated';
     run.last_event_text = `Bại trận trước ${boss.name}`;
-    await finalizeTerminalRun(userId, run, prevSnapshot, keptLt, items);
+    await finalizeTerminalRun(userId, run, prevSnapshot, keptLt, items, { countWeeklyQuest: true, db: useDbOpt });
 
     const topText =
       `## ${em('dungeon_trap', em('su_boss_skull'))} BẠI TRẬN TRƯỚC TRÙM CUỐI\n` +
@@ -1271,7 +1378,7 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0, options = {}) {
     eventSummary = `${em('dungeon_chest_buff', em('su_chest'))} **${chest.label}:** ${chest.desc} • \`+${ltGain}\` LT${dropTxt}`;
   } else if (chosen.type === 'miniboss') {
     const mb = pickRandom(DUNGEON_MINIBOSSES, rng);
-    const playerIn = await resolveDungeonPlayerInput(userId, combatState);
+    const playerIn = await resolveDungeonPlayerInput(userId, combatState, { db, playerProfile: options.playerProfile });
     const mbCompiled = await buildCompiledDungeonEnemy(mb, combatState, false);
     const battleResult = await simulateBattle(playerIn, mbCompiled, {
       mode: 'dungeon',
@@ -1289,13 +1396,13 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0, options = {}) {
       skipQuestTracking: true,
       skipClanWar: true,
       preRender: false,
-      saveBattleLog: !_memStore,
+      saveBattleLog: !_memStore && db === _supabase,
     });
     const won = battleResult?.winner?.side === 'attacker' || battleResult?.winner?.id === String(userId) || battleResult?.winner?.id === playerIn?.user_id;
     const remHp = Math.max(0, Number(battleResult?.finalHp?.attacker ?? 0));
     const battleId = battleResult?.battleId || '';
     const battleCardUrl = battleId ? `${PUBLIC_BASE_URL}/api/battle/report/${battleId}.webp?q=fast` : mb.imageUrl;
-    if (battleId && !_memStore) {
+    if (battleId && !_memStore && db === _supabase) {
       void renderBattleCardQueued(`battle:${battleId}:fast:webp`, battleResult, { renderTarget: 'dungeon_card', format: 'webp' })
         .then((buf) => { if (buf) setCachedBattleFrame(battleId, 'fast', buf); })
         .catch(() => {});
@@ -1308,7 +1415,7 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0, options = {}) {
       run.status = 'defeated';
       run.bag_items_json = { list: items };
       run.last_event_text = `Bại trận trước ${mb.name}`;
-      await finalizeTerminalRun(userId, run, prevSnapshot, keptLt, items);
+      await finalizeTerminalRun(userId, run, prevSnapshot, keptLt, items, { countWeeklyQuest: true, db: useDbOpt });
       const topText =
         `## ${mb.icon} BẠI TRẬN TRƯỚC TINH ANH ${mb.name.toUpperCase()}\n` +
         `• Bạn đã kiệt sức tại Tầng ${run.floor} sau \`${battleResult?.totalTurns || 1}\` hiệp.\n` +
@@ -1386,14 +1493,19 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0, options = {}) {
     state.doors = generateFloorDoors(run.floor, rng);
   }
   run.current_doors_json = state;
-  await saveRun(run);
+  await saveRun(run, { db: useDbOpt });
   return buildFloorResponse(run, eventSummary, combatMeta);
 }
 
-export async function retreatDungeonRun(userId) {
+export async function retreatDungeonRun(userId, opts = {}) {
   const uid = String(userId || '');
+  const db = opts?.supabase !== undefined ? opts.supabase : supabase;
+  const useDbOpt = opts?.supabase !== undefined ? db : undefined;
+  const now = opts?.now instanceof Date ? opts.now : new Date(opts?.now || Date.now());
+  const todayKey = getTodayKey(now);
+
   return withGlobalUserLock(uid, async () => {
-    const run = await getActiveRunFast(uid);
+    const run = await getActiveRunFast(uid, { db: useDbOpt, todayKey, now });
     if (!run) {
       const recent = getRecentTerminalResult(uid);
       if (recent) return recent;
@@ -1413,23 +1525,29 @@ export async function retreatDungeonRun(userId) {
     }
     const prevSnapshot = snapshotRunRow(run);
     const { items } = unpackRun(run);
+    // Anti-exploit: rút lui ngay F1/F2 khi chưa hạ Tinh Anh (>=1) và chưa tới Tầng >=3 KHÔNG tính Hợp Đồng Tuần
+    const countWeeklyQuest = Number(run.miniboss_kills || 0) >= 1 || Number(run.floor || 1) >= 3;
     run.status = 'retreated';
     run.last_event_text = 'Rút lui an toàn';
-    await finalizeTerminalRun(uid, run, prevSnapshot, run.bag_lt, items);
+    await finalizeTerminalRun(uid, run, prevSnapshot, run.bag_lt, items, { countWeeklyQuest, db: useDbOpt });
 
     const totalFloors = resolveDungeonTotalFloors();
+    const questNote = countWeeklyQuest
+      ? ''
+      : `\n• *Lưu ý:* Rút lui trước **Tầng 3** và chưa hạ Tinh Anh nào nên chưa tính tiến độ Hợp Đồng Tuần.`;
     const topText =
       `## ${em('dungeon_portal', em('su_portal'))} RÚT LUI AN TOÀN KHỎI BÍ CẢNH\n` +
       `• Dừng chân tại Tầng ${Math.min(Number(run.floor || 1), totalFloors)}/${totalFloors} và bảo toàn **100%** chiến lợi phẩm.`;
     const bodyText =
       `• **Linh Thạch nhận:** \`+${Number(run.bag_lt || 0).toLocaleString('vi-VN')}\` LT\n` +
       `• **Vật phẩm nhận:** ${items.length ? items.map((id) => em(id)).join(' ') : 'Không có'}\n` +
-      `• Gõ lại **/dungeon** để mở Sảnh Bí Cảnh.`;
+      `• Gõ lại **/dungeon** để mở Sảnh Bí Cảnh.${questNote}`;
 
     return rememberTerminalResult(uid, {
       success: true,
       status: 'retreated',
       ui_state: 'ended',
+      weekly_quest_counted: countWeeklyQuest,
       title: `${em('dungeon_portal', em('su_portal'))} RÚT LUI AN TOÀN KHỎI BÍ CẢNH`,
       description: `${topText.replace(/^## [^\n]+\n/, '')}\n\n${bodyText}`,
       top_text: topText,
@@ -1439,5 +1557,256 @@ export async function retreatDungeonRun(userId) {
       web_log_url: '',
       has_web_log: 'false',
     });
+  });
+}
+
+/**
+ * Dùng 1 Thẻ Khai Mở Bí Cảnh (dungeon_reset_card) để cộng +1 lượt /dungeon hôm nay.
+ * Anti-exploit:
+ * - Tối đa 1 thẻ/ngày (00:00 UTC+7).
+ * - TUYỆT ĐỐI KHÔNG xóa dòng dungeon_runs (tránh lỗi 23505 UNIQUE (user_id, date_key, run_number));
+ *   chỉ ghi user_quests.dungeon_bonus_runs / dungeon_bonus_date / dungeon_resets_today.
+ * - Chặn khi đang có lượt Bí Cảnh active hoặc khi hôm nay chưa đi lượt nào (runsToday === 0).
+ * - Hoàn thẻ nguyên tử nếu ghi DB thất bại.
+ */
+export async function useDungeonResetCard(userId, opts = {}) {
+  const cardIcon = em('dungeon_reset_card');
+  const cleanId = sanitizeUserId(userId);
+  if (!cleanId || !/^[0-9]{15,22}$/.test(cleanId)) {
+    const msg = 'ID người dùng không hợp lệ.';
+    return {
+      success: false,
+      status: 400,
+      error: 'INVALID_USER_ID',
+      title: `${cardIcon} THẺ KHAI MỞ BÍ CẢNH`,
+      description: msg,
+      message: msg,
+    };
+  }
+  const db = opts?.supabase !== undefined ? opts.supabase : supabase;
+  const useDbOpt = opts?.supabase !== undefined ? db : undefined;
+  const isMem = Boolean(_memStore && !useDbOpt);
+  if (!isMem && (!db || typeof db.from !== 'function')) {
+    const msg = 'Hệ thống cơ sở dữ liệu chưa sẵn sàng.';
+    return {
+      success: false,
+      status: 503,
+      error: 'DB_UNAVAILABLE',
+      title: `${cardIcon} THẺ KHAI MỞ BÍ CẢNH`,
+      description: msg,
+      message: msg,
+    };
+  }
+
+  const now = opts?.now instanceof Date ? opts.now : new Date(opts?.now || Date.now());
+  const todayKey = getTodayKey(now);
+  const cfg = getRuntimeConfig('dungeon');
+  const baseDailyLimit = Number(cfg.dailyLimit ?? DUNGEON_DAILY_LIMIT);
+
+  return withGlobalUserLock(cleanId, async () => {
+    if (!isMem) {
+      const { data: uRow, error: uErr } = await db
+        .from('users')
+        .select('user_id')
+        .eq('user_id', cleanId)
+        .maybeSingle();
+      if (uErr) {
+        return {
+          success: false,
+          status: 500,
+          error: 'DB_READ_FAILED',
+          title: `${uiEm('ui_warn')} LỖI HỆ THỐNG`,
+          description: 'Không thể kiểm tra hồ sơ tu sĩ lúc này.',
+          message: 'Không thể kiểm tra hồ sơ tu sĩ lúc này.',
+        };
+      }
+      if (!uRow) {
+        return {
+          success: false,
+          status: 404,
+          error: 'USER_NOT_FOUND',
+          title: `${uiEm('ui_warn')} KHÔNG TÌM THẤY HỒ SƠ`,
+          description: 'Không tìm thấy hồ sơ tu sĩ.',
+          message: 'Không tìm thấy hồ sơ tu sĩ.',
+        };
+      }
+    } else if (!_memStore.users.get(cleanId)) {
+      return {
+        success: false,
+        status: 404,
+        error: 'USER_NOT_FOUND',
+        title: `${uiEm('ui_warn')} KHÔNG TÌM THẤY HỒ SƠ`,
+        description: 'Không tìm thấy hồ sơ tu sĩ.',
+        message: 'Không tìm thấy hồ sơ tu sĩ.',
+      };
+    }
+
+    const [{ runsToday, active }, bonusState] = await Promise.all([
+      getRunsTodayAndActive(cleanId, { db: useDbOpt, todayKey, now }),
+      loadDungeonBonusState(cleanId, todayKey, { db: useDbOpt }),
+    ]);
+
+    if (active && active.status === 'active') {
+      const msg = `${cardIcon} Bạn đang có 1 lượt **Bí Cảnh Cổ Mộ** đang chạy ở Tầng **${active.floor || 1}**! Hãy hoàn tất hoặc rút lui trước khi dùng Thẻ Khai Mở Bí Cảnh *(chưa tiêu hao thẻ)*.`;
+      return {
+        success: false,
+        status: 400,
+        error: 'DUNGEON_RUN_ACTIVE',
+        active_run_id: active.id || null,
+        title: `${cardIcon} ĐANG TRONG BÍ CẢNH`,
+        description: msg,
+        message: msg,
+      };
+    }
+
+    if (bonusState.resetsToday >= 1) {
+      const msg = `${cardIcon} Hôm nay bạn đã dùng tối đa **${bonusState.resetsToday}/1 Thẻ Khai Mở Bí Cảnh** rồi *(đặt lại lúc \`00:00 UTC+7\`, chưa tiêu hao thẻ)*!`;
+      return {
+        success: false,
+        status: 400,
+        error: 'DAILY_RESET_LIMIT_REACHED',
+        dungeon_resets_today: bonusState.resetsToday,
+        dungeon_bonus_date: todayKey,
+        title: `${cardIcon} ĐẠT GIỚI HẠN RESET HÔM NAY`,
+        description: msg,
+        message: msg,
+      };
+    }
+
+    if (runsToday <= 0) {
+      const msg = `${cardIcon} Hôm nay bạn chưa đi lượt **Bí Cảnh Cổ Mộ** nào (\`0/${baseDailyLimit + bonusState.bonusRunsToday}\`), không cần dùng Thẻ Khai Mở Bí Cảnh *(chưa tiêu hao thẻ)*!`;
+      return {
+        success: false,
+        status: 400,
+        error: 'NO_RUNS_USED_TODAY',
+        runs_today: 0,
+        max_runs: baseDailyLimit + bonusState.bonusRunsToday,
+        title: `${cardIcon} CHƯA ĐI BÍ CẢNH HÔM NAY`,
+        description: msg,
+        message: msg,
+      };
+    }
+
+    let remainingCards = 0;
+    if (isMem) {
+      const k = `${cleanId}:dungeon_reset_card`;
+      const curCards = Number(_memStore.inventory.get(k) || 0);
+      if (curCards < 1) {
+        const msg = `${cardIcon} Bạn chưa có **Thẻ Khai Mở Bí Cảnh** trong túi! Hãy săn rớt chéo từ \`/explorer\`, \`/cauca\`, \`/Tournament\`, Tháp Đơn F500+, Tam Thú Thần Tháp, Hợp Đồng Tuần hoặc Sinh Hoạt.`;
+        return {
+          success: false,
+          status: 400,
+          error: 'NO_RESET_CARD',
+          title: `${cardIcon} CHƯA CÓ THẺ KHAI MỞ BÍ CẢNH`,
+          description: msg,
+          message: msg,
+        };
+      }
+      remainingCards = curCards - 1;
+      if (remainingCards <= 0) _memStore.inventory.delete(k);
+      else _memStore.inventory.set(k, remainingCards);
+
+      const prevQ = _memStore.quests.get(cleanId) || { user_id: cleanId };
+      _memStore.quests.set(cleanId, {
+        ...prevQ,
+        dungeon_bonus_runs: bonusState.bonusRunsToday + 1,
+        dungeon_bonus_date: todayKey,
+        dungeon_resets_today: bonusState.resetsToday + 1,
+      });
+    } else {
+      const cardDed = await adjustInventoryQtyAtomic(cleanId, 'dungeon_reset_card', 'consumable', -1, null, { client: db });
+      if (!cardDed.ok) {
+        const isMissing = cardDed.error === 'INSUFFICIENT_QTY';
+        const msg = isMissing
+          ? `${cardIcon} Bạn chưa có **Thẻ Khai Mở Bí Cảnh** trong túi! Hãy săn rớt chéo từ \`/explorer\`, \`/cauca\`, \`/Tournament\`, Tháp Đơn F500+, Tam Thú Thần Tháp, Hợp Đồng Tuần hoặc Sinh Hoạt.`
+          : 'Không thể kiểm tra Thẻ Khai Mở Bí Cảnh lúc này.';
+        return {
+          success: false,
+          status: isMissing ? 400 : 500,
+          error: isMissing ? 'NO_RESET_CARD' : (cardDed.error || 'INVENTORY_ERROR'),
+          title: `${cardIcon} CHƯA CÓ THẺ KHAI MỞ BÍ CẢNH`,
+          description: msg,
+          message: msg,
+        };
+      }
+      remainingCards = cardDed.newQty;
+
+      const nextBonus = bonusState.bonusRunsToday + 1;
+      const nextResets = bonusState.resetsToday + 1;
+      const nowIso = now.toISOString();
+      let dbErr = null;
+      try {
+        const qWrite = bonusState.rowExists
+          ? await db
+              .from('user_quests')
+              .update({
+                dungeon_bonus_runs: nextBonus,
+                dungeon_bonus_date: todayKey,
+                dungeon_resets_today: nextResets,
+                updated_at: nowIso,
+              })
+              .eq('user_id', cleanId)
+          : await db
+              .from('user_quests')
+              .upsert(
+                {
+                  user_id: cleanId,
+                  quest_date: todayKey,
+                  dungeon_bonus_runs: nextBonus,
+                  dungeon_bonus_date: todayKey,
+                  dungeon_resets_today: nextResets,
+                  updated_at: nowIso,
+                },
+                { onConflict: 'user_id' },
+              );
+        dbErr = qWrite?.error || null;
+      } catch (ex) {
+        dbErr = ex;
+      }
+
+      if (dbErr) {
+        await adjustInventoryQtyAtomic(cleanId, 'dungeon_reset_card', 'consumable', 1, null, { client: db }).catch(() => {});
+        const errMsg = `${cardIcon} Không thể cộng lượt Bí Cảnh lúc này *(đã tự động hoàn lại **1× Thẻ Khai Mở Bí Cảnh**)*.`;
+        return {
+          success: false,
+          status: 500,
+          error: 'DUNGEON_RESET_FAILED',
+          rolled_back: true,
+          detail: dbErr?.message || 'RESET_FAILED',
+          title: `${uiEm('ui_warn')} LỖI RESET BÍ CẢNH`,
+          description: errMsg,
+          message: errMsg,
+        };
+      }
+      invalidateInventoryCache(cleanId);
+    }
+
+    const nextBonusRuns = bonusState.bonusRunsToday + 1;
+    const nextResetsToday = bonusState.resetsToday + 1;
+    const newMaxRuns = baseDailyLimit + nextBonusRuns;
+    const newRemaining = Math.max(0, newMaxRuns - runsToday);
+    const desc = [
+      `• ${cardIcon} Đã tiêu hao **1× Thẻ Khai Mở Bí Cảnh**!`,
+      `• ${em('dungeon_portal', em('su_portal'))} Cộng ngay **+1 lượt** Bí Cảnh Cổ Mộ hôm nay *(Còn lại: **${newRemaining}/${newMaxRuns}** lượt • Đã reset \`${nextResetsToday}/1\` lần/ngày)*.`,
+      `• **Thẻ còn lại trong túi:** \`×${remainingCards}\``,
+    ].join('\n');
+
+    return {
+      success: true,
+      status: 200,
+      item_id: 'dungeon_reset_card',
+      runs_today: runsToday,
+      max_runs: newMaxRuns,
+      runs_remaining: newRemaining,
+      dungeon_bonus_runs: nextBonusRuns,
+      dungeon_bonus_date: todayKey,
+      dungeon_resets_today: nextResetsToday,
+      remaining_cards: remainingCards,
+      title: `${cardIcon} KHAI MỞ BÍ CẢNH THÀNH CÔNG!`,
+      description: desc,
+      message: desc,
+      image_url: publicAssetUrl('assets/items/dungeon_reset_card.webp'),
+      color: '#10b981',
+    };
   });
 }

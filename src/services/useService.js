@@ -11,6 +11,9 @@ import { usePetBondCard } from './petBondService.js';
 import { equipTarget, invalidateInventoryCache } from './inventoryService.js';
 import { sanitizeUserId } from './profileService.js';
 import { resetTowerAttempts } from './questService.js';
+import { resetTeamTowerAttempts } from './teamTowerService.js';
+import { useDungeonResetCard } from './dungeonService.js';
+import { useTournamentResetCard } from './tournamentService.js';
 import { useUniqueForgeResetCard } from './uniqueForgeService.js';
 import { activateQuanliSeaSupplyBox, settleActivePetShoppingAndDiscontent } from './quanliService.js';
 import { reduceUserVeinFatiguePct } from './spiritVeinService.js';
@@ -19,7 +22,7 @@ import { em, uiEm, LEGACY_TO_UID_ALIAS } from '../config/emojiHelper.js';
 import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
 import { adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 
-const USABLE_ITEM_IDS = new Set([
+export const USABLE_ITEM_IDS = new Set([
   'unique_selector_card',
   'mythic_selector_card',
   'unique_forge_reset_card',
@@ -33,6 +36,9 @@ const USABLE_ITEM_IDS = new Set([
   'potion_luck_supreme',
   'title_rename_card',
   'tower_reset_card',
+  'team_tower_reset_card',
+  'dungeon_reset_card',
+  'tournament_reset_card',
   'dish_tien_ngu_supply_box',
   'dish_linh_ngu_sashimi',
   'dish_tuyet_lien_hai_sam',
@@ -129,6 +135,32 @@ export function normalizeUseItemId(raw) {
   if (folded === 'unique_selector_card' || folded.includes('the trieu hoi doc nhat')) return 'unique_selector_card';
   if (folded === 'mythic_selector_card' || folded.includes('the chon than thoai')) return 'mythic_selector_card';
   if (folded === 'unique_forge_reset_card' || folded.includes('the tay tran dung luyen') || folded.includes('tay tran dung luyen')) return 'unique_forge_reset_card';
+  if (
+    folded === 'team_tower_reset_card'
+    || folded.includes('the tay tuy tam thu')
+    || folded.includes('tay tuy tam thu')
+    || folded.includes('the reset thap 3v3')
+    || folded.includes('reset thap 3v3')
+    || folded.includes('reset team tower')
+  ) return 'team_tower_reset_card';
+  if (
+    folded === 'dungeon_reset_card'
+    || folded.includes('the khai mo bi canh')
+    || folded.includes('khai mo bi canh')
+    || folded.includes('the reset dungeon')
+    || folded.includes('reset dungeon')
+    || folded.includes('reset bi canh')
+  ) return 'dungeon_reset_card';
+  if (
+    folded === 'tournament_reset_card'
+    || folded.includes('the chieu chien van gioi')
+    || folded.includes('chieu chien van gioi')
+    || folded.includes('the khieu chien van gioi')
+    || folded.includes('khieu chien van gioi')
+    || folded.includes('the reset tournament')
+    || folded.includes('reset tournament')
+    || folded.includes('reset dau truong')
+  ) return 'tournament_reset_card';
   if (folded === 'dish_tien_ngu_supply_box' || folded.includes('hop tiep te tien ngu')) return 'dish_tien_ngu_supply_box';
   if (folded === 'dish_linh_ngu_sashimi' || folded.includes('sashimi linh ngu')) return 'dish_linh_ngu_sashimi';
   if (folded === 'dish_hoang_kim_ca_nuong' || folded.includes('ca nuong hoang kim')) return 'dish_hoang_kim_ca_nuong';
@@ -471,6 +503,10 @@ export async function useConsumableItem(userId, { itemId, category = 'pet', quan
     });
   }
 
+  const effectiveOpts = opts && opts.supabase !== undefined
+    ? opts
+    : (supabase !== _supabase ? { ...(opts || {}), supabase } : (opts || {}));
+
   if (cleanItem === 'unique_selector_card') {
     return finalize(await openUniqueSelectorCard(uid, normCategory, qty));
   }
@@ -481,7 +517,16 @@ export async function useConsumableItem(userId, { itemId, category = 'pet', quan
     return finalize(await usePetBondCard(uid, qty));
   }
   if (cleanItem === 'unique_forge_reset_card') {
-    return finalize(await useUniqueForgeResetCard(uid, opts));
+    return finalize(await useUniqueForgeResetCard(uid, effectiveOpts));
+  }
+  if (cleanItem === 'team_tower_reset_card') {
+    return finalize(await resetTeamTowerAttempts(uid, effectiveOpts));
+  }
+  if (cleanItem === 'dungeon_reset_card') {
+    return finalize(await useDungeonResetCard(uid, effectiveOpts));
+  }
+  if (cleanItem === 'tournament_reset_card') {
+    return finalize(await useTournamentResetCard(uid, effectiveOpts));
   }
   if (cleanItem === 'dish_tien_ngu_supply_box') {
     return finalize(await activateQuanliSeaSupplyBox(uid, opts));

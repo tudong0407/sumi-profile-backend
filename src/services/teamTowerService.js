@@ -71,9 +71,11 @@ import {
   computeTeamTowerCardSignature,
 } from '../canvas/teamTowerLineupRenderer.js';
 import { getVnDateKey } from './questService.js';
+import { tryGrantResetCardDrop } from '../data/v23ResetDropCatalog.js';
 
 export const TEAM_TOWER_MAX_FLOOR = 300;
 export const TEAM_TOWER_DAILY_ATTEMPTS = 5;
+export const TEAM_TOWER_DAILY_RESET_LIMIT = 1;
 export const TEAM_TOWER_BANNER_FILE = 'assets/cdn_webp/banner_tri_beast_tower.webp';
 export const TEAM_TOWER_CREST_FILE = 'assets/cdn_webp/v22_tri_beast_tower_crest.webp';
 
@@ -753,15 +755,28 @@ function normalizeTeamTowerStateRow(row, todayKey) {
       totalClears: 0,
       attemptsToday: 0,
       attemptsDate: todayKey,
+      resetsUsedToday: 0,
+      resetsDate: todayKey,
+      dailyLimit: TEAM_TOWER_DAILY_ATTEMPTS,
+      attemptsRemaining: TEAM_TOWER_DAILY_ATTEMPTS,
       rawRow: null,
     };
   }
   const sameDay = String(row.team_tower_attempts_date || '') === todayKey;
+  const sameResetDay = String(row.resets_date || '') === todayKey;
+  const resetsUsedToday = sameResetDay ? Math.max(0, Number(row.resets_used_today || 0)) : 0;
+  const dailyLimit = TEAM_TOWER_DAILY_ATTEMPTS + resetsUsedToday * TEAM_TOWER_DAILY_ATTEMPTS;
+  const attemptsToday = sameDay ? Math.max(0, Number(row.team_tower_attempts_today || 0)) : 0;
+  const attemptsRemaining = Math.max(0, dailyLimit - attemptsToday);
   return {
     floor: Math.max(0, Math.min(TEAM_TOWER_MAX_FLOOR, Number(row.team_tower_floor || 0))),
     totalClears: Math.max(0, Number(row.total_clears || 0)),
-    attemptsToday: sameDay ? Math.max(0, Number(row.team_tower_attempts_today || 0)) : 0,
+    attemptsToday,
     attemptsDate: todayKey,
+    resetsUsedToday,
+    resetsDate: sameResetDay ? String(row.resets_date) : null,
+    dailyLimit,
+    attemptsRemaining,
     rawRow: {
       ...row,
       domain_id: row.domain_id ?? row.slot1_domain_id ?? null,
@@ -772,6 +787,17 @@ function normalizeTeamTowerStateRow(row, todayKey) {
 }
 
 async function upsertTeamTowerRow(cleanId, db, normalizedSelection, existingRow, todayKey, patch = {}) {
+  const existingSameResetDay = String(existingRow?.resets_date || '') === todayKey;
+  const existingResetsToday = existingSameResetDay ? Math.max(0, Number(existingRow?.resets_used_today || 0)) : 0;
+  const nextResetsUsed = patch.resets_used_today !== undefined
+    ? Math.max(0, Number(patch.resets_used_today || 0))
+    : existingResetsToday;
+  const nextResetsDate = patch.resets_date !== undefined
+    ? patch.resets_date
+    : (patch.resets_used_today !== undefined
+        ? todayKey
+        : (existingSameResetDay ? existingRow.resets_date : null));
+
   const payload = {
     user_id: cleanId,
     slot1_pet_id: normalizedSelection ? normalizedSelection.slots[0].pet_id : (existingRow?.slot1_pet_id ?? null),
@@ -795,6 +821,8 @@ async function upsertTeamTowerRow(cleanId, db, normalizedSelection, existingRow,
       ? patch.team_tower_attempts_today
       : (String(existingRow?.team_tower_attempts_date || '') === todayKey ? Number(existingRow?.team_tower_attempts_today || 0) : 0),
     team_tower_attempts_date: patch.team_tower_attempts_date || todayKey,
+    resets_used_today: nextResetsUsed,
+    resets_date: nextResetsDate,
     updated_at: new Date().toISOString(),
   };
 
@@ -953,8 +981,9 @@ function buildLineupPayloadFromValidation(cleanId, liveAssets, rowState, validat
     current_floor: rowState.floor,
     max_floor: TEAM_TOWER_MAX_FLOOR,
     attempts_today: rowState.attemptsToday,
-    attempts_remaining: Math.max(0, TEAM_TOWER_DAILY_ATTEMPTS - rowState.attemptsToday),
-    daily_limit: TEAM_TOWER_DAILY_ATTEMPTS,
+    attempts_remaining: rowState.attemptsRemaining,
+    daily_limit: rowState.dailyLimit,
+    resets_used_today: rowState.resetsUsedToday,
     domain_id: validation.normalized?.domain_id || null,
     sense_id: validation.normalized?.sense_id || null,
     realm_id: validation.normalized?.realm_id || null,
@@ -978,7 +1007,8 @@ function buildTeamTowerCardUrl(cleanId, liveAssets, rowState, validation) {
 function formatTeamTowerHubSummary(cleanId, liveAssets, rowState, validation, todayKey) {
   const nextFloor = Math.min(TEAM_TOWER_MAX_FLOOR, rowState.floor + 1);
   const isAtMaxFloor = rowState.floor >= TEAM_TOWER_MAX_FLOOR;
-  const attemptsLeft = Math.max(0, TEAM_TOWER_DAILY_ATTEMPTS - rowState.attemptsToday);
+  const attemptsLeft = rowState.attemptsRemaining;
+  const dailyLimit = rowState.dailyLimit;
   const crestTag = em('v22_tri_beast_tower_crest', em('su_arena'));
   const bannerUrl = validation?.ok
     ? buildTeamTowerCardUrl(cleanId, liveAssets, rowState, validation)
@@ -1012,9 +1042,10 @@ function formatTeamTowerHubSummary(cleanId, liveAssets, rowState, validation, to
   }
 
   const bossTag = nextFloor % 10 === 0 ? ' *(Cửa Ải BOSS 3vBoss)*' : ' *(3v3 Hộ Tháp)*';
+  const resetNote = rowState.resetsUsedToday > 0 ? ` *(đã dùng ${rowState.resetsUsedToday}/${TEAM_TOWER_DAILY_RESET_LIMIT} Thẻ Reset)*` : ' lượt miễn phí';
   const lines = [
     `• **Tiến Độ Tháp:** Tầng **${rowState.floor}/${TEAM_TOWER_MAX_FLOOR}** • Mục tiêu kế tiếp: **Tầng ${isAtMaxFloor ? TEAM_TOWER_MAX_FLOOR : nextFloor}**${bossTag}`,
-    `• **Lượt Ngày (${todayKey}):** **${attemptsLeft}/${TEAM_TOWER_DAILY_ATTEMPTS}** lượt miễn phí`,
+    `• **Lượt Ngày (${todayKey}):** **${attemptsLeft}/${dailyLimit}**${resetNote}`,
     ...slotLines,
     ...(validation?.warnings?.length ? validation.warnings.map((w) => `• ${w}`) : []),
   ];
@@ -1033,7 +1064,9 @@ function formatTeamTowerHubSummary(cleanId, liveAssets, rowState, validation, to
     max_floor: TEAM_TOWER_MAX_FLOOR,
     attempts_today: rowState.attemptsToday,
     attempts_remaining: attemptsLeft,
-    daily_limit: TEAM_TOWER_DAILY_ATTEMPTS,
+    daily_limit: dailyLimit,
+    resets_used_today: rowState.resetsUsedToday,
+    resets_date: rowState.resetsDate,
     attempts_date: todayKey,
     setup_ready: Boolean(validation?.ok),
     setup_error: validation?.ok ? null : validation?.error,
@@ -1376,12 +1409,13 @@ export async function clearTeamTowerLoadout(userId, opts = {}) {
     const crestTag = em('v22_tri_beast_tower_crest', em('su_arena'));
     const bannerUrl = publicAssetUrl(TEAM_TOWER_BANNER_FILE);
     const crestUrl = publicAssetUrl(TEAM_TOWER_CREST_FILE);
-    const attemptsLeft = Math.max(0, TEAM_TOWER_DAILY_ATTEMPTS - rowState.attemptsToday);
+    const attemptsLeft = rowState.attemptsRemaining;
+    const dailyLimit = rowState.dailyLimit;
 
     if (!rowState.rawRow) {
       const msg = [
         `• **Trạng Thái:** Bạn chưa lưu đội hình nào trong **Tam Thú Thần Tháp**.`,
-        `• **Tiến Độ Tháp:** Tầng **${rowState.floor}/${TEAM_TOWER_MAX_FLOOR}** • **Lượt hôm nay:** **${attemptsLeft}/${TEAM_TOWER_DAILY_ATTEMPTS}**`,
+        `• **Tiến Độ Tháp:** Tầng **${rowState.floor}/${TEAM_TOWER_MAX_FLOOR}** • **Lượt hôm nay:** **${attemptsLeft}/${dailyLimit}**`,
       ].join('\n');
       return {
         success: true,
@@ -1396,7 +1430,8 @@ export async function clearTeamTowerLoadout(userId, opts = {}) {
         current_floor: rowState.floor,
         attempts_today: rowState.attemptsToday,
         attempts_remaining: attemptsLeft,
-        daily_limit: TEAM_TOWER_DAILY_ATTEMPTS,
+        daily_limit: dailyLimit,
+        resets_used_today: rowState.resetsUsedToday,
         setup_ready: false,
       };
     }
@@ -1416,6 +1451,8 @@ export async function clearTeamTowerLoadout(userId, opts = {}) {
       total_clears: rowState.totalClears,
       team_tower_attempts_today: rowState.attemptsToday,
       team_tower_attempts_date: rowState.rawRow.team_tower_attempts_date || todayKey,
+      resets_used_today: rowState.resetsUsedToday,
+      resets_date: rowState.resetsDate,
     });
     if (cleanId) invalidateInventoryCache(cleanId);
 
@@ -1423,7 +1460,7 @@ export async function clearTeamTowerLoadout(userId, opts = {}) {
     const msg = [
       `• **Đã tháo sạch 3 ô Linh Thú, Pháp Bảo và Lãnh Địa** khỏi đội hình **Tam Thú Thần Tháp**!`,
       `• **Mở Khóa Tài Sản:** Các Linh Thú, Pháp Bảo & Lãnh Địa cũ hiện có thể **phân rã** (\`/dismantle\`), **tiến hóa** (\`/tienhoa\`) hoặc **dung luyện** bình thường.`,
-      `• **Tiến Độ Bảo Lưu:** Vẫn giữ nguyên **Tầng ${nextState.floor}/${TEAM_TOWER_MAX_FLOOR}** • **Lượt còn lại:** **${attemptsLeft}/${TEAM_TOWER_DAILY_ATTEMPTS}** *(dùng **1-Click Tự Xếp Tối Ưu** hoặc **Chép Từ Bộ 1•2•3** để xếp lại đội hình)*.`,
+      `• **Tiến Độ Bảo Lưu:** Vẫn giữ nguyên **Tầng ${nextState.floor}/${TEAM_TOWER_MAX_FLOOR}** • **Lượt còn lại:** **${attemptsLeft}/${dailyLimit}** *(dùng **1-Click Tự Xếp Tối Ưu** hoặc **Chép Từ Bộ 1•2•3** để xếp lại đội hình)*.`,
     ].join('\n');
 
     return {
@@ -1439,7 +1476,8 @@ export async function clearTeamTowerLoadout(userId, opts = {}) {
       total_clears: nextState.totalClears,
       attempts_today: nextState.attemptsToday,
       attempts_remaining: attemptsLeft,
-      daily_limit: TEAM_TOWER_DAILY_ATTEMPTS,
+      daily_limit: dailyLimit,
+      resets_used_today: nextState.resetsUsedToday,
       setup_ready: false,
       slots: null,
       domain_id: null,
@@ -1945,21 +1983,22 @@ export async function challengeTeamTower(userId, opts = {}) {
         message: `Chúc mừng đạo hữu đã chinh phục đỉnh cao Tầng ${TEAM_TOWER_MAX_FLOOR}/${TEAM_TOWER_MAX_FLOOR} của Tam Thú Thần Tháp!`,
         current_floor: rowState.floor,
         attempts_used: rowState.attemptsToday,
-        attempts_remaining: Math.max(0, TEAM_TOWER_DAILY_ATTEMPTS - rowState.attemptsToday),
+        attempts_remaining: rowState.attemptsRemaining,
       };
     }
 
-    if (rowState.attemptsToday >= TEAM_TOWER_DAILY_ATTEMPTS) {
+    if (rowState.attemptsToday >= rowState.dailyLimit) {
       return {
         success: false,
         status: 400,
         error: 'TEAM_TOWER_LIMIT_REACHED',
         title: `${em('v22_tri_beast_tower_crest', em('su_arena'))} HẾT LƯỢT THÁP HÔM NAY`,
-        description: `Bạn đã dùng hết **${TEAM_TOWER_DAILY_ATTEMPTS}/${TEAM_TOWER_DAILY_ATTEMPTS}** lượt Tam Thú Thần Tháp hôm nay (hồi lại vào **00:00 UTC+7**).`,
-        message: `Đã hết ${TEAM_TOWER_DAILY_ATTEMPTS}/${TEAM_TOWER_DAILY_ATTEMPTS} lượt Tam Thú Thần Tháp hôm nay.`,
+        description: `Bạn đã dùng hết **${rowState.attemptsToday}/${rowState.dailyLimit}** lượt Tam Thú Thần Tháp hôm nay${rowState.resetsUsedToday === 0 ? ` *(có thể dùng ${em('team_tower_reset_card')} **Thẻ Tẩy Tủy Tam Thú** hoặc chờ hồi lại vào **00:00 UTC+7**)*` : ' (hồi lại vào **00:00 UTC+7**)'}.`,
+        message: `Đã hết ${rowState.attemptsToday}/${rowState.dailyLimit} lượt Tam Thú Thần Tháp hôm nay.`,
         current_floor: rowState.floor,
         attempts_used: rowState.attemptsToday,
         attempts_remaining: 0,
+        daily_limit: rowState.dailyLimit,
       };
     }
 
@@ -2025,6 +2064,8 @@ export async function challengeTeamTower(userId, opts = {}) {
       reward_equip_tickets: 0,
       reward_chan_than_binh_manh: 0,
       reward_unique_forge_reset_card: 0,
+      reward_cross_reset_card: null,
+      reward_cross_reset_card_capped: false,
       reward_chaos_shards: 0,
       reward_evo_crystals: 0,
       reward_absolute_stones: 0,
@@ -2125,6 +2166,16 @@ export async function challengeTeamTower(userId, opts = {}) {
           rewardSummary.reward_unique_forge_reset_card = await grantItem('unique_forge_reset_card', 1);
         }
 
+        if (isFirstClear && targetFloor % 10 === 0) {
+          const crossRng = typeof opts.dropRng === 'function' ? opts.dropRng : rng;
+          const crossRes = await tryGrantResetCardDrop(db, cleanId, 'team_tower_boss', { rng: crossRng, skipInvalidate: true });
+          if (crossRes.granted) {
+            rewardSummary.reward_cross_reset_card = crossRes.itemId;
+          } else if (crossRes.capped) {
+            rewardSummary.reward_cross_reset_card_capped = true;
+          }
+        }
+
         if (isFirstClear && MILESTONE_CHAO_SHARDS[targetFloor]) {
           const qty = MILESTONE_CHAO_SHARDS[targetFloor];
           rewardSummary.reward_chaos_shards = await grantItem('chaos_essence_shard', qty);
@@ -2203,6 +2254,12 @@ export async function challengeTeamTower(userId, opts = {}) {
         if (rewardSummary.reward_unique_forge_reset_card) extra.push(`+${rewardSummary.reward_unique_forge_reset_card} Thẻ Tẩy Trần Dung Luyện`);
         rewardBullets.push(`\u00A0\u00A0↳ **Mốc Đặc Biệt:** ${extra.join(' • ')}`);
       }
+      if (rewardSummary.reward_cross_reset_card) {
+        const cardMeta = ALL_CONSUMABLE_BY_ID[rewardSummary.reward_cross_reset_card];
+        rewardBullets.push(`\u00A0\u00A0↳ ${em(rewardSummary.reward_cross_reset_card)} **Cơ Duyên Boss Tháp:** Nhặt được **+1 ${cardMeta?.name || rewardSummary.reward_cross_reset_card}**!`);
+      } else if (rewardSummary.reward_cross_reset_card_capped) {
+        rewardBullets.push(`\u00A0\u00A0↳ *Túi đã đầy 10/10 thẻ Reset chéo vừa rơi.*`);
+      }
       if (rewardSummary.reward_hon_nguyen_dao_tinh > 0 || rewardSummary.unlocked_frame_id) {
         rewardBullets.push(`\u00A0\u00A0↳ **Đỉnh Cao F300:** ${rewardSummary.reward_hon_nguyen_dao_tinh ? '+1 Hồn Nguyên Đạo Tinh (1 lần) • ' : ''}Mở khóa Viền **Vạn Thú Chí Tôn**!`);
       }
@@ -2212,7 +2269,7 @@ export async function challengeTeamTower(userId, opts = {}) {
 
     const lines = [
       `• **Chế Độ:** ${guardian.mode} • **Hiệp Đấu:** ${battle.turnCount}/30`,
-      `• **Tiến Độ Tháp:** Tầng **${newFloor}/${TEAM_TOWER_MAX_FLOOR}** • **Lượt còn lại:** ${Math.max(0, TEAM_TOWER_DAILY_ATTEMPTS - nextAttemptsUsed)}/${TEAM_TOWER_DAILY_ATTEMPTS}`,
+      `• **Tiến Độ Tháp:** Tầng **${newFloor}/${TEAM_TOWER_MAX_FLOOR}** • **Lượt còn lại:** ${Math.max(0, rowState.dailyLimit - nextAttemptsUsed)}/${rowState.dailyLimit}`,
       `• **Cộng Hưởng:** ${validation.synergies.summaryText}`,
       ...rewardBullets,
       ...(validation.warnings?.length ? validation.warnings.map((w) => `• ${w}`) : []),
@@ -2240,8 +2297,9 @@ export async function challengeTeamTower(userId, opts = {}) {
       is_boss: guardian.isBoss,
       boss_aoe_splash_pct: guardian.bossAoeSplashPct,
       attempts_used: nextAttemptsUsed,
-      attempts_remaining: Math.max(0, TEAM_TOWER_DAILY_ATTEMPTS - nextAttemptsUsed),
-      daily_limit: TEAM_TOWER_DAILY_ATTEMPTS,
+      attempts_remaining: Math.max(0, rowState.dailyLimit - nextAttemptsUsed),
+      daily_limit: rowState.dailyLimit,
+      resets_used_today: rowState.resetsUsedToday,
       title,
       description: lines.join('\n'),
       message: lines.join('\n'),
@@ -2261,6 +2319,173 @@ export async function challengeTeamTower(userId, opts = {}) {
         imageUrl: battleImageUrl,
       },
       ...rewardSummary,
+    };
+  });
+}
+
+/**
+ * Dùng 1 Thẻ Tẩy Tủy Tam Thú (team_tower_reset_card) để cộng thêm +5 lượt Tam Thú Thần Tháp trong ngày.
+ * Anti-exploit:
+ * - Tối đa 1 thẻ/ngày (00:00 UTC+7).
+ * - Chặn nếu đã chạm đỉnh Tầng 300.
+ * - Chặn nếu vẫn còn lượt miễn phí hôm nay (attempts_remaining > 0, gồm cả khi chưa đi lượt nào).
+ * - Trừ thẻ nguyên tử và hoàn lại 100% nếu ghi DB thất bại.
+ */
+export async function resetTeamTowerAttempts(userId, opts = {}) {
+  const cardIcon = em('team_tower_reset_card');
+  const ctx = validateEntryContext(userId, opts, `${cardIcon} THẺ TẨY TỦY TAM THÚ`);
+  if (!ctx.ok) return ctx.errorResponse;
+  const { cleanId, db, todayKey } = ctx;
+
+  return withGlobalUserLock(cleanId, async () => {
+    if (db === defaultSupabase) {
+      await ensureUserInitializedWithClient(db, cleanId, {}).catch(() => null);
+    }
+    const [userRes, ttRes] = await Promise.all([
+      db.from('users').select('user_id, username').eq('user_id', cleanId).maybeSingle(),
+      db.from('user_team_tower').select('*').eq('user_id', cleanId).maybeSingle(),
+    ]);
+
+    if (userRes?.error) {
+      return {
+        success: false,
+        status: 500,
+        error: 'DB_READ_FAILED',
+        title: `${uiEm('ui_warn')} LỖI HỆ THỐNG`,
+        description: 'Không thể kiểm tra hồ sơ tu sĩ lúc này.',
+        message: 'Không thể kiểm tra hồ sơ tu sĩ lúc này.',
+      };
+    }
+    if (!userRes?.data) {
+      return {
+        success: false,
+        status: 404,
+        error: 'USER_NOT_FOUND',
+        title: `${uiEm('ui_warn')} KHÔNG TÌM THẤY HỒ SƠ`,
+        description: 'Không tìm thấy hồ sơ tu sĩ.',
+        message: 'Không tìm thấy hồ sơ tu sĩ.',
+      };
+    }
+    if (ttRes?.error) {
+      return {
+        success: false,
+        status: 500,
+        error: 'DB_READ_FAILED',
+        title: `${uiEm('ui_warn')} LỖI HỆ THỐNG`,
+        description: 'Không thể kiểm tra tiến độ Tam Thú Thần Tháp lúc này.',
+        message: 'Không thể kiểm tra tiến độ Tam Thú Thần Tháp lúc này.',
+      };
+    }
+
+    const rowState = normalizeTeamTowerStateRow(ttRes?.data || null, todayKey);
+    if (rowState.floor >= TEAM_TOWER_MAX_FLOOR) {
+      const msg = `${em('v22_tri_beast_tower_crest', em('su_winner_trophy'))} Bạn đã chinh phục đỉnh **Tầng ${TEAM_TOWER_MAX_FLOOR}/${TEAM_TOWER_MAX_FLOOR}** của **Tam Thú Thần Tháp**, không cần dùng ${cardIcon} **Thẻ Tẩy Tủy Tam Thú** *(chưa tiêu hao thẻ)*!`;
+      return {
+        success: false,
+        status: 400,
+        error: 'TEAM_TOWER_MAXED',
+        current_floor: rowState.floor,
+        title: `${cardIcon} ĐÃ CHINH PHỤC ĐỈNH THÁP 300`,
+        description: msg,
+        message: msg,
+      };
+    }
+
+    if (rowState.resetsUsedToday >= TEAM_TOWER_DAILY_RESET_LIMIT) {
+      const msg = `${cardIcon} Hôm nay bạn đã dùng tối đa **${rowState.resetsUsedToday}/${TEAM_TOWER_DAILY_RESET_LIMIT} Thẻ Tẩy Tủy Tam Thú** rồi *(đặt lại lúc \`00:00 UTC+7\`, chưa tiêu hao thẻ)*!`;
+      return {
+        success: false,
+        status: 400,
+        error: 'DAILY_RESET_LIMIT_REACHED',
+        resets_used_today: rowState.resetsUsedToday,
+        resets_date: todayKey,
+        title: `${cardIcon} ĐẠT GIỚI HẠN RESET HÔM NAY`,
+        description: msg,
+        message: msg,
+      };
+    }
+
+    if (rowState.attemptsRemaining > 0) {
+      const msg = `${cardIcon} Bạn vẫn còn **${rowState.attemptsRemaining}/${rowState.dailyLimit}** lượt **Tam Thú Thần Tháp** hôm nay! Hãy dùng hết lượt trước khi kích hoạt thẻ *(chưa tiêu hao thẻ)*.`;
+      return {
+        success: false,
+        status: 400,
+        error: 'ATTEMPTS_REMAINING',
+        attempts_used: rowState.attemptsToday,
+        attempts_remaining: rowState.attemptsRemaining,
+        daily_limit: rowState.dailyLimit,
+        title: `${cardIcon} VẪN CÒN LƯỢT TAM THÚ HÔM NAY`,
+        description: msg,
+        message: msg,
+      };
+    }
+
+    const cardDed = await adjustInventoryQtyAtomic(cleanId, 'team_tower_reset_card', 'consumable', -1, null, { client: db });
+    if (!cardDed.ok) {
+      const isMissing = cardDed.error === 'INSUFFICIENT_QTY';
+      const msg = isMissing
+        ? `${cardIcon} Bạn chưa có **Thẻ Tẩy Tủy Tam Thú** trong túi! Hãy săn rớt chéo từ \`/explorer\`, \`/cauca\`, \`/dungeon\`, \`/Tournament\`, Tháp Đơn F500+, Hợp Đồng Tuần hoặc Sinh Hoạt.`
+        : 'Không thể kiểm tra Thẻ Tẩy Tủy Tam Thú lúc này.';
+      return {
+        success: false,
+        status: isMissing ? 400 : 500,
+        error: isMissing ? 'NO_RESET_CARD' : (cardDed.error || 'INVENTORY_ERROR'),
+        title: `${cardIcon} CHƯA CÓ THẺ TẨY TỦY TAM THÚ`,
+        description: msg,
+        message: msg,
+      };
+    }
+
+    const nextResets = rowState.resetsUsedToday + 1;
+    let savedRow;
+    try {
+      savedRow = await upsertTeamTowerRow(cleanId, db, null, rowState.rawRow, todayKey, {
+        team_tower_floor: rowState.floor,
+        total_clears: rowState.totalClears,
+        team_tower_attempts_today: rowState.attemptsToday,
+        team_tower_attempts_date: rowState.rawRow?.team_tower_attempts_date || todayKey,
+        resets_used_today: nextResets,
+        resets_date: todayKey,
+      });
+    } catch (resetErr) {
+      await adjustInventoryQtyAtomic(cleanId, 'team_tower_reset_card', 'consumable', 1, null, { client: db }).catch(() => {});
+      const errMsg = `${cardIcon} Không thể cộng lượt Tam Thú Thần Tháp lúc này *(đã tự động hoàn lại **1× Thẻ Tẩy Tủy Tam Thú**)*.`;
+      return {
+        success: false,
+        status: 500,
+        error: 'TEAM_TOWER_RESET_FAILED',
+        rolled_back: true,
+        detail: resetErr?.message || 'RESET_FAILED',
+        title: `${uiEm('ui_warn')} LỖI RESET TAM THÚ THẦN THÁP`,
+        description: errMsg,
+        message: errMsg,
+      };
+    }
+
+    invalidateInventoryCache(cleanId);
+    const nextState = normalizeTeamTowerStateRow(savedRow, todayKey);
+    const desc = [
+      `• ${cardIcon} Đã tiêu hao **1× Thẻ Tẩy Tủy Tam Thú**!`,
+      `• ${em('v22_tri_beast_tower_crest', em('su_arena'))} Cộng ngay **+${TEAM_TOWER_DAILY_ATTEMPTS} lượt** Tam Thú Thần Tháp hôm nay *(Hiện còn: **${nextState.attemptsRemaining}/${nextState.dailyLimit}** lượt • Đã reset \`${nextState.resetsUsedToday}/${TEAM_TOWER_DAILY_RESET_LIMIT}\` lần/ngày)*.`,
+      `• **Thẻ còn lại trong túi:** \`×${cardDed.newQty}\``,
+    ].join('\n');
+
+    return {
+      success: true,
+      status: 200,
+      item_id: 'team_tower_reset_card',
+      current_floor: nextState.floor,
+      attempts_used: nextState.attemptsToday,
+      attempts_remaining: nextState.attemptsRemaining,
+      daily_limit: nextState.dailyLimit,
+      resets_used_today: nextState.resetsUsedToday,
+      resets_date: todayKey,
+      remaining_cards: cardDed.newQty,
+      title: `${cardIcon} TẨY TỦY TAM THÚ THẦN THÁP THÀNH CÔNG!`,
+      description: desc,
+      message: desc,
+      image_url: publicAssetUrl('assets/items/team_tower_reset_card.webp'),
+      color: '#10b981',
     };
   });
 }

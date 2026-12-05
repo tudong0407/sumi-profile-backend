@@ -3,7 +3,12 @@
  * Hệ thống Nuôi Trồng Thời Gian Thực (/farm) & Đổi Quà Nông Sản (/exchange) cho SuMi Family v1.3.
  */
 
-import { supabase } from '../config/supabase.js';
+import { supabase as _supabase } from '../config/supabase.js';
+let supabase = _supabase;
+export function __setSupabaseMockForFarm(mockClient) {
+  supabase = mockClient === undefined ? _supabase : mockClient;
+}
+import { tryGrantResetCardDrop, RESET_CARD_NAMES } from '../data/v23ResetDropCatalog.js';
 import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
 import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 import {
@@ -558,7 +563,7 @@ async function waterDuePlotsAndAdvance(duePlots, now, nowIso, db = supabase) {
   return { wateredSlots: duePlots.map((p) => `#${p.slot_index}`), ripenedNowCount };
 }
 
-async function harvestReadyPlotsAndReset({ userId, userRow, readyPlots, now, nowIso, trackQuest = false, db = supabase }) {
+async function harvestReadyPlotsAndReset({ userId, userRow, readyPlots, now, nowIso, trackQuest = false, db = supabase, rng = Math.random }) {
   let gainLt = 0;
   let gainEssence = 0;
   for (const p of readyPlots) {
@@ -572,7 +577,9 @@ async function harvestReadyPlotsAndReset({ userId, userRow, readyPlots, now, now
     gainLt = Math.round(gainLt * (1 + yieldBonusRate));
     gainEssence = Math.round(gainEssence * (1 + yieldBonusRate));
   }
-  gainLt = (await applyAllSourceLtBonus(userId, gainLt)).finalLt;
+  if (db === _supabase) {
+    gainLt = (await applyAllSourceLtBonus(userId, gainLt).catch(() => ({ finalLt: gainLt }))).finalLt;
+  }
 
   let nextBal = Number(userRow?.linh_thach || 0) + gainLt;
   const nextEssence = Number(userRow?.farm_essence || 0) + gainEssence;
@@ -610,9 +617,22 @@ async function harvestReadyPlotsAndReset({ userId, userRow, readyPlots, now, now
     }
     if (ltRes.newBalance !== null) nextBal = ltRes.newBalance;
   }
-  if (trackQuest) await trackQuestActivity(userId, { farmDelta: 1, now });
+  if (trackQuest && db === _supabase) await trackQuestActivity(userId, { farmDelta: 1, now });
 
-  return { gainLt, gainEssence, nextBal, nextEssence, starchActive };
+  const crossResetDrops = [];
+  let crossResetCapped = false;
+  for (const p of readyPlots) {
+    if (Number(p?.seed?.growth_hours || 0) >= 24) {
+      const dropRes = await tryGrantResetCardDrop(db, userId, 'life_skill', { rng });
+      if (dropRes.granted) {
+        crossResetDrops.push(dropRes.itemId);
+      } else if (dropRes.capped) {
+        crossResetCapped = true;
+      }
+    }
+  }
+
+  return { gainLt, gainEssence, nextBal, nextEssence, starchActive, crossResetDrops, crossResetCapped };
 }
 
 export async function careAllPlots(userId, options = {}) {
@@ -657,14 +677,26 @@ export async function careAllPlots(userId, options = {}) {
 export async function harvestAllPlots(userId, options = {}) {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID tu sĩ không hợp lệ.' };
-  if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Cơ sở dữ liệu chưa sẵn sàng.' };
+  const db = options.supabase !== undefined ? options.supabase : supabase;
+  if (!db) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Cơ sở dữ liệu chưa sẵn sàng.' };
 
   return withFarmLock(cleanId, async () => {
     const now = options.now instanceof Date ? options.now : new Date();
-    const { user } = await ensureUserInitialized(cleanId, { username: options.username });
+    let user = null;
+    if (db !== _supabase) {
+      const { data: uRow } = await db
+        .from('users')
+        .select('*')
+        .eq('user_id', cleanId)
+        .maybeSingle();
+      user = uRow || null;
+    } else {
+      const initRes = await ensureUserInitialized(cleanId, { username: options.username });
+      user = initRes?.user || null;
+    }
     if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ.' };
 
-    const { plots } = await loadAndSyncPlots(cleanId, user.farm_slots_unlocked, now);
+    const { plots } = await loadAndSyncPlots(cleanId, user.farm_slots_unlocked, now, db);
     const readyPlots = plots.filter((p) => p.computed_status === 'ready' && p.seed);
     if (readyPlots.length === 0) {
       return {
@@ -676,15 +708,29 @@ export async function harvestAllPlots(userId, options = {}) {
     }
 
     const nowIso = now.toISOString();
+    const dropRng = typeof options.dropRng === 'function'
+      ? options.dropRng
+      : (typeof options.rng === 'function' ? options.rng : Math.random);
     const {
       gainLt,
       gainEssence,
       nextBal,
       nextEssence,
       starchActive: yieldStarchActive,
-    } = await harvestReadyPlotsAndReset({ userId: cleanId, userRow: user, readyPlots, now, nowIso, trackQuest: true });
+      crossResetDrops,
+      crossResetCapped,
+    } = await harvestReadyPlotsAndReset({
+      userId: cleanId,
+      userRow: user,
+      readyPlots,
+      now,
+      nowIso,
+      trackQuest: true,
+      db,
+      rng: dropRng,
+    });
 
-    const bondInfo = await getActivePetBondBuffs(cleanId).catch(() => null);
+    const bondInfo = db === _supabase ? await getActivePetBondBuffs(cleanId).catch(() => null) : null;
     const companionGift = bondInfo?.petRow
       ? await rollPetCompanionReward({ userId: cleanId, pet: bondInfo.petRow, context: 'farm_harvest' }).catch(() => null)
       : null;
@@ -694,6 +740,9 @@ export async function harvestAllPlots(userId, options = {}) {
     const giftNote = companionGift
       ? `\n• ${em('bond_gift_box', em('su_gift'))} **Quà Đồng Hành (${bondInfo.petName}):** Nhặt thêm ${companionGift.summaryText}!`
       : '';
+    const crossDropNote = crossResetDrops.length > 0
+      ? crossResetDrops.map((cid) => `\n• ${em(cid)} **CƠ DUYÊN CÂY TRỒNG 24H:** Nhặt được **+1 ${RESET_CARD_NAMES[cid] || cid}**!`).join('')
+      : (crossResetCapped ? `\n• *Túi đã đầy 10/10 thẻ Reset chéo vừa rơi.*` : '');
     return {
       success: true,
       harvested_count: readyPlots.length,
@@ -701,9 +750,12 @@ export async function harvestAllPlots(userId, options = {}) {
       reward_linh_thach: gainLt,
       reward_essence: gainEssence,
       companion_gift: companionGift,
+      cross_reset_card_drops: crossResetDrops,
+      cross_reset_card_drop: crossResetDrops[0] || null,
+      cross_reset_card_capped: Boolean(crossResetCapped),
       linh_thach: companionGift ? nextBal + Number(companionGift.ltGained || 0) : nextBal,
       farm_essence: nextEssence,
-      message: `${essIcon} **THU HOẠCH NÔNG TRẠI THÀNH CÔNG (${readyPlots.length} Ô)!**${starchNote}\n• Thu về: **+${gainLt.toLocaleString('vi-VN')}** ${em('su_linhthach')} • **+${gainEssence.toLocaleString('vi-VN')}** ${essIcon} **Linh Quả Tiên Giới**\n• Kho hiện tại: **${(companionGift ? nextBal + Number(companionGift.ltGained || 0) : nextBal).toLocaleString('vi-VN')} LT** • **${nextEssence.toLocaleString('vi-VN')} Linh Quả** *(Dùng tại \`/exchange\` & \`/luyendan\`)*${giftNote}`,
+      message: `${essIcon} **THU HOẠCH NÔNG TRẠI THÀNH CÔNG (${readyPlots.length} Ô)!**${starchNote}\n• Thu về: **+${gainLt.toLocaleString('vi-VN')}** ${em('su_linhthach')} • **+${gainEssence.toLocaleString('vi-VN')}** ${essIcon} **Linh Quả Tiên Giới**\n• Kho hiện tại: **${(companionGift ? nextBal + Number(companionGift.ltGained || 0) : nextBal).toLocaleString('vi-VN')} LT** • **${nextEssence.toLocaleString('vi-VN')} Linh Quả** *(Dùng tại \`/exchange\` & \`/luyendan\`)*${giftNote}${crossDropNote}`,
     };
   });
 }
@@ -1361,6 +1413,7 @@ export async function runFarmAutoProtectAndAutomation(options = {}) {
       let gainLt = 0;
       let gainEss = 0;
       let postHarvestBal = Number(uRow.linh_thach || 0);
+      let autoCrossResetDrops = [];
       if (readyPlots.length > 0) {
         const hRes = await harvestReadyPlotsAndReset({
           userId: uRow.user_id,
@@ -1374,6 +1427,7 @@ export async function runFarmAutoProtectAndAutomation(options = {}) {
         gainLt = hRes.gainLt;
         gainEss = hRes.gainEssence;
         postHarvestBal = Number(hRes.nextBal ?? (Number(uRow.linh_thach || 0) + gainLt));
+        autoCrossResetDrops = hRes.crossResetDrops || [];
       }
 
       let replantedCount = 0;
@@ -1436,6 +1490,9 @@ export async function runFarmAutoProtectAndAutomation(options = {}) {
       if (readyPlots.length > 0) {
         const replantNote = replantedCount > 0 ? ` • Tự trồng lại **${replantedCount} ô** (-\`${replantCost}\` LT)` : ` *(Vào \`/farm\` để gieo vụ mới)*`;
         lines.push(`• ${farmEmoji('farm_essence')} **Đã tự thu hoạch (${readyPlots.length} ô):** **+${gainLt.toLocaleString('vi-VN')}** ${em('su_linhthach')} • **+${gainEss.toLocaleString('vi-VN')}** Linh Quả${replantNote}`);
+        for (const cid of autoCrossResetDrops) {
+          lines.push(`• ${em(cid)} **Cơ Duyên Cây Trồng 24h:** Nhặt được **+1 ${RESET_CARD_NAMES[cid] || cid}**!`);
+        }
       }
       return {
         success: true,
@@ -1562,6 +1619,9 @@ export async function runFarmAutoProtectAndAutomation(options = {}) {
         lines.push(`• ${farmEmoji('farm_essence')} **Thu Về:** **+${harvestedRes.gainLt.toLocaleString('vi-VN')}** ${em('su_linhthach')} • **+${harvestedRes.gainEssence.toLocaleString('vi-VN')}** Linh Quả`);
         if (companionGift) {
           lines.push(`• ${em('bond_gift_box', em('su_gift'))} **Quà Đồng Hành Kèm Theo:** ${companionGift.summaryText}!`);
+        }
+        for (const cid of (harvestedRes.crossResetDrops || [])) {
+          lines.push(`• ${em(cid)} **Cơ Duyên Cây Trồng 24h:** Nhặt được **+1 ${RESET_CARD_NAMES[cid] || cid}**!`);
         }
         lines.push(`• *Vào \`/farm\` để gieo vụ mới nhé!*`);
       }

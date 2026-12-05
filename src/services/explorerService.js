@@ -38,7 +38,13 @@ import {
   getEnchantMultiplier,
   normalizeEnchantGrade,
   computeCosmeticBuffTotals,
+  resolveItemMaxStack,
 } from '../data/catalog.js';
+import {
+  rollCrossModeResetCard,
+  grantInventoryItemCapped,
+  RESET_CARD_NAMES,
+} from '../data/v23ResetDropCatalog.js';
 import { V20_WEAPON_EVOLUTIONS } from '../data/v20ExpansionCatalog.js';
 import {
   V14_EXPLORER_MAPS,
@@ -1462,12 +1468,25 @@ export async function startExpedition(userId, opts = {}) {
 }
 
 async function addInventoryConsumable(userId, itemId, qty) {
-  if (!supabase || !userId || !itemId || qty <= 0) return;
+  if (!supabase || !userId || !itemId || qty <= 0) {
+    return { grantedQty: 0, newQty: 0, capped: false };
+  }
+  const maxStack = resolveItemMaxStack(itemId);
+  if (maxStack !== null) {
+    const capRes = await grantInventoryItemCapped(supabase, userId, itemId, qty, {
+      category: 'consumable',
+      maxStack,
+    });
+    if (!capRes.ok) {
+      throw new Error(`Add inventory consumable failed (${itemId}): ${capRes.error || 'UNKNOWN'}`);
+    }
+    return capRes;
+  }
   const res = await adjustInventoryQtyAtomic(userId, itemId, 'consumable', qty, null, { client: supabase });
   if (!res.ok) {
     throw new Error(`Add inventory consumable failed (${itemId}): ${res.error || 'UNKNOWN'}`);
   }
-  return res.newQty;
+  return { grantedQty: qty, newQty: res.newQty, capped: false };
 }
 
 async function grantEquipmentPreserveGrade(userId, itemId, grade = 'D', source = 'explorer') {
@@ -1555,7 +1574,9 @@ export async function claimExpedition(userId, opts = {}) {
     }
     const lockedDomainIds = Array.isArray(exp.locked_domain_ids) ? exp.locked_domain_ids : [];
     const terrain = evaluateExplorerTerrainBonus(mapDef, { pet_type: exp.pet_type }, lockedDomainIds);
-    const activeBond = await getActivePetBondBuffs(cleanId).catch(() => null);
+    const activeBond = supabase === _supabase
+      ? await getActivePetBondBuffs(cleanId).catch(() => null)
+      : null;
     const bondSurv = Number(activeBond?.buffs?.explorerSurvivePct || 0) / 100;
     const surv = computeExplorerSurvival(exp.pet_power, exp.map_power, exp.food_item_id, terrain.survivalBonus, bondSurv);
     const ovMode = opts.forceOutcome || adminOv?.mode || null;
@@ -1595,7 +1616,9 @@ export async function claimExpedition(userId, opts = {}) {
         const { data: uRow, error: uReadErr } = await supabase.from('users').select('linh_thach, avatar_frame, background_url').eq('user_id', cleanId).maybeSingle();
         if (uReadErr) throw new Error(`Read user failed: ${uReadErr.message}`);
         const cosmeticBuffs = computeCosmeticBuffTotals(uRow?.avatar_frame, uRow?.background_url);
-        const fortuneInfo = await getEffectiveLuckAndFortune(cleanId);
+        const fortuneInfo = supabase === _supabase
+          ? await getEffectiveLuckAndFortune(cleanId).catch(() => null)
+          : null;
         const foodYieldBonus = exp.food_item_id === 'food_yield_tea'
           ? Number(cfg.foodYieldBonus ?? EXPLORER_FOOD_EFFECTS.food_yield_tea.yieldBonus ?? 0.18)
           : (exp.food_item_id ? Number(EXPLORER_FOOD_EFFECTS[exp.food_item_id]?.yieldBonus || 0) : 0);
@@ -1637,7 +1660,9 @@ export async function claimExpedition(userId, opts = {}) {
         }
 
         // 3. Đá Khắc Ấn Tuyệt Đối (5% thường, 25% khi bật Bùa Đá Tuyệt Ấn)
-        const charmRes = await consumeAbsEnchantCharmRun(cleanId);
+        const charmRes = supabase === _supabase
+          ? await consumeAbsEnchantCharmRun(cleanId).catch(() => ({ used: false, remaining: 0 }))
+          : { used: false, remaining: 0 };
         const absBaseChance = Number(cfg.absStoneBaseChance ?? 0.05);
         const absCharmChance = Number(cfg.absStoneCharmChance ?? 0.25);
         const absChance = charmRes.used ? absCharmChance : absBaseChance;
@@ -1678,9 +1703,30 @@ export async function claimExpedition(userId, opts = {}) {
           }
         }
 
+        const durHours = Number(exp.duration_hours || 0);
+        const crossMode = durHours >= 12 ? 'explorer_12h' : (durHours >= 6 ? 'explorer_6h' : null);
+        let droppedCrossResetCardId = null;
+        let crossResetCardCapped = false;
+        if (!replaceLoot && crossMode) {
+          const dropRng = typeof opts.dropRng === 'function' ? opts.dropRng : rng;
+          droppedCrossResetCardId = rollCrossModeResetCard(crossMode, dropRng);
+          if (droppedCrossResetCardId) {
+            gainedItems.set(droppedCrossResetCardId, (gainedItems.get(droppedCrossResetCardId) || 0) + 1);
+          }
+        }
+
         for (const [iid, qty] of gainedItems.entries()) {
-          await addInventoryConsumable(cleanId, iid, qty);
-          creditedConsumables.push([iid, qty]);
+          const capRes = await addInventoryConsumable(cleanId, iid, qty);
+          const granted = Number(capRes?.grantedQty || 0);
+          if (granted > 0) {
+            creditedConsumables.push([iid, granted]);
+          }
+          if (iid === droppedCrossResetCardId && granted <= 0 && capRes?.capped) {
+            crossResetCardCapped = true;
+            gainedItems.delete(iid);
+          } else if (granted > 0 && granted < qty) {
+            gainedItems.set(iid, granted);
+          }
         }
 
         // 4. Trả Pet về trạng thái 'ready' và đồng bộ lại đồng hồ mua sắm tránh tính bù ngày đi /explorer
@@ -1836,6 +1882,8 @@ export async function claimExpedition(userId, opts = {}) {
           gotAbsoluteStone,
           gotChaosShard,
           gotFarmAutoCard,
+          crossResetCard: droppedCrossResetCardId && !crossResetCardCapped ? droppedCrossResetCardId : null,
+          crossResetCardCapped,
           absCharmUsed: charmRes.used,
           absCharmRemaining: charmRes.remaining,
           mythicWeaponDrop: mythicWeaponDrop ? mythicWeaponDrop.item_id : null,
@@ -1873,6 +1921,9 @@ export async function claimExpedition(userId, opts = {}) {
           gotAbsoluteStone ? `• ${em('su_sparkle')} **CỰC PHẨM ${charmRes.used ? `${Number((absCharmChance * 100).toFixed(2))}%` : `${Number((absBaseChance * 100).toFixed(2))}%`}:** Nhặt được ${em('enchant_stone_absolute')} **Thiên Đạo Tuyệt Ấn Thạch** *(100% Khắc Ấn)*!` : '',
           gotChaosShard ? `• ${em('chaos_essence_shard')} **HỖN ĐỘN KỲ NGỘ (${chaosShardPct}%):** Nhặt được **Mảnh Tinh Hoa Hỗn Độn** *(dùng cho \`/tienhoa\`)*!` : '',
           gotFarmAutoCard ? `• ${em('farm_auto_card')} **NÔNG TRẠI (${farmAutoCardPct}%):** Nhặt được **Thẻ Tự Động Chăm Farm 24h**!` : '',
+          droppedCrossResetCardId && !crossResetCardCapped
+            ? `• ${em(droppedCrossResetCardId)} **CƠ DUYÊN THÁM HIỂM ${durHours}H:** Nhặt được **+1 ${RESET_CARD_NAMES[droppedCrossResetCardId] || droppedCrossResetCardId}**!`
+            : (crossResetCardCapped ? `• *Túi đã đầy 10/10 thẻ Reset chéo vừa rơi.*` : ''),
           charmRes.used ? `• ${em('abs_enchant_charm')} *Đã dùng 1 lượt Bùa Đá Tuyệt Ấn (còn **${charmRes.remaining}** chuyến).*` : '',
           grantedCustomEquips.length > 0
             ? `• ${em('su_crossed_swords')} **KỲ NGỘ BẢO VẬT:** Nhặt được ${grantedCustomEquips.map((e) => `${itemEmoji(e.item_id)} **${e.item_name}** (${e.enchant_grade})`).join(', ')}!`
@@ -1885,7 +1936,9 @@ export async function claimExpedition(userId, opts = {}) {
 
         await Promise.resolve(trackQuestActivity(cleanId, { explorerDelta: 1 })).catch(() => null);
         const expBondPts = Number(exp.duration_hours) >= 12 ? 25 : Number(exp.duration_hours) >= 6 ? 18 : Number(exp.duration_hours) >= 3 ? 14 : 10;
-        await grantCombatBondPoints(cleanId, 'explorer', expBondPts, { now }).catch(() => null);
+        if (supabase === _supabase) {
+          await grantCombatBondPoints(cleanId, 'explorer', expBondPts, { now }).catch(() => null);
+        }
 
         return {
           success: true,

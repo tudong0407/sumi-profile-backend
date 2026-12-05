@@ -571,6 +571,7 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
       };
     }
 
+    const isCrossModeResetCard = ['team_tower_reset_card', 'dungeon_reset_card', 'tournament_reset_card'].includes(c.item_id);
     return {
       success: true,
       category: 'consumable',
@@ -581,16 +582,23 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
         `• **Mã UID:** \`${c.item_id}\``,
         c.price_tt > 0
           ? `• **Giá bán (\`/shop_dacbiet\`):** **${c.price_tt} TT** ${em('red_gold_crystal')}`
-          : `• **Giá bán (\`/shop\`):** **${c.price.toLocaleString('vi-VN')}** ${lt}`,
+          : isCrossModeResetCard
+            ? '• **Nguồn kiếm:** Rơi chéo chế độ từ hoạt động *(Không bán tại `/shop` hay `/exchange`)*'
+            : `• **Giá bán (\`/shop\`):** **${c.price.toLocaleString('vi-VN')}** ${lt}`,
         `• **Công dụng:** ${c.description}`,
         isTowerCard
           ? `• **Giới hạn:** Mua tối đa **5 thẻ/ngày** • Tích trữ tối đa **15 thẻ** trong túi • Dùng qua \`/nhiemvu hanh_dong:reset\`.`
           : isEnchantStone
             ? `• **Giới hạn & Nguồn:** Mua tối đa **5 viên/ngày** tại \`/shop\` (túi tối đa **99 viên**), rơi thêm tại **Boss Tháp mỗi 5 tầng** & **Hợp Đồng Tuần**. Dùng qua \`/enchant\`.`
-            : [
-                limitParts.length > 0 ? `• **Giới hạn:** ${limitParts.join(' • ')}` : null,
-                '• **Nguồn kiếm:** Mua tại `/shop` (hoặc thưởng `/nhiemvu` / Tháp Thí Luyện).',
-              ].filter(Boolean).join('\n'),
+            : isCrossModeResetCard
+              ? [
+                  limitParts.length > 0 ? `• **Giới hạn:** ${limitParts.join(' • ')}` : null,
+                  `• **Cách dùng:** \`/use vat_pham:${c.item_id}\``,
+                ].filter(Boolean).join('\n')
+              : [
+                  limitParts.length > 0 ? `• **Giới hạn:** ${limitParts.join(' • ')}` : null,
+                  '• **Nguồn kiếm:** Mua tại `/shop` (hoặc thưởng `/nhiemvu` / Tháp Thí Luyện).',
+                ].filter(Boolean).join('\n'),
       ].join('\n'),
       color: '#38bdf8',
       image_url: consImageUrl,

@@ -73,6 +73,12 @@ const CONSUMABLE_EMOJI_ALIASES = {
   su_title_card: 'title_rename_card',
   su_frame_token: 'frame_unlock_token',
   su_unique_forge_reset_card: 'unique_forge_reset_card',
+  team_tower_reset_card: 'team_tower_reset_card',
+  su_team_tower_reset_card: 'team_tower_reset_card',
+  dungeon_reset_card: 'dungeon_reset_card',
+  su_dungeon_reset_card: 'dungeon_reset_card',
+  tournament_reset_card: 'tournament_reset_card',
+  su_tournament_reset_card: 'tournament_reset_card',
   su_fox_mascot: 'cuu_vi_hong_ho',
   su_ring_pham: 'ring_common',
   su_ring_linh: 'ring_rare',
@@ -1197,6 +1203,55 @@ function findCatalogRoleId(rawQuery) {
   return matched ? matched.role_id : null;
 }
 
+const SPECIAL_RESET_CARD_MATCHERS = [
+  ['unique_forge_reset_card', ['thetaytrandungluyen', 'taytrandungluyen']],
+  ['team_tower_reset_card', ['thetaytuytamthu', 'taytuytamthu', 'theresetthap3v3', 'resetthap3v3']],
+  ['dungeon_reset_card', ['thekhaimobicanh', 'khaimobicanh', 'theresetdungeon', 'resetdungeon', 'resetbicanh']],
+  ['tournament_reset_card', ['thechieuchienvangioi', 'chieuchienvangioi', 'thekhieuchienvangioi', 'khieuchienvangioi', 'theresettournament', 'resettournament', 'resetdautruong']],
+];
+
+function resolveSpecialResetCardId(emojiNormalized, normEmoji, foldedCompact) {
+  for (const [cardId, needles] of SPECIAL_RESET_CARD_MATCHERS) {
+    if (emojiNormalized === cardId) return cardId;
+    if (needles.some((n) => normEmoji.includes(n) || foldedCompact.includes(n))) return cardId;
+  }
+  return null;
+}
+
+async function dispatchSpecialResetCard(cleanId, cardId, payload) {
+  if (Number(payload?.quantity || 1) > 1) {
+    return {
+      success: false,
+      status: 400,
+      error: 'SINGLE_USE_ONLY',
+      category: 'consumable',
+      message: `Vật phẩm \`${cardId}\` chỉ hỗ trợ dùng từng cái một (\`so_luong: 1\`).`,
+    };
+  }
+  const clientOpt = payload.supabase !== undefined ? payload.supabase : (supabase !== _supabase ? supabase : undefined);
+  const callOpts = {
+    ...(clientOpt !== undefined ? { supabase: clientOpt } : {}),
+    ...(payload.now !== undefined ? { now: payload.now } : {}),
+  };
+  if (cardId === 'unique_forge_reset_card') {
+    const { useUniqueForgeResetCard } = await import('./uniqueForgeService.js');
+    return { ...(await useUniqueForgeResetCard(cleanId, callOpts)), category: 'consumable' };
+  }
+  if (cardId === 'team_tower_reset_card') {
+    const { resetTeamTowerAttempts } = await import('./teamTowerService.js');
+    return { ...(await resetTeamTowerAttempts(cleanId, callOpts)), category: 'consumable' };
+  }
+  if (cardId === 'dungeon_reset_card') {
+    const { useDungeonResetCard } = await import('./dungeonService.js');
+    return { ...(await useDungeonResetCard(cleanId, callOpts)), category: 'consumable' };
+  }
+  if (cardId === 'tournament_reset_card') {
+    const { useTournamentResetCard } = await import('./tournamentService.js');
+    return { ...(await useTournamentResetCard(cleanId, callOpts)), category: 'consumable' };
+  }
+  return null;
+}
+
 export async function equipTarget(userId, payload = {}) {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
@@ -1270,29 +1325,9 @@ export async function equipTarget(userId, payload = {}) {
       const { usePetBondCard } = await import('./petBondService.js');
       return { ...(await usePetBondCard(cleanId, payload.quantity || 1)), category: 'consumable' };
     }
-    if (
-      emojiNormalized === 'unique_forge_reset_card'
-      || normEmoji.includes('thetaytrandungluyen')
-      || normEmoji.includes('taytrandungluyen')
-      || foldedCompact.includes('thetaytrandungluyen')
-      || foldedCompact.includes('taytrandungluyen')
-    ) {
-      if (Number(payload?.quantity || 1) > 1) {
-        return {
-          success: false,
-          status: 400,
-          error: 'SINGLE_USE_ONLY',
-          category: 'consumable',
-          message: 'Vật phẩm `unique_forge_reset_card` chỉ hỗ trợ dùng từng cái một (`so_luong: 1`).',
-        };
-      }
-      const { useUniqueForgeResetCard } = await import('./uniqueForgeService.js');
-      const clientForForge = payload.supabase !== undefined ? payload.supabase : (supabase !== _supabase ? supabase : undefined);
-      const forgeOpts = {
-        ...(clientForForge !== undefined ? { supabase: clientForForge } : {}),
-        ...(payload.now !== undefined ? { now: payload.now } : {}),
-      };
-      return { ...(await useUniqueForgeResetCard(cleanId, forgeOpts)), category: 'consumable' };
+    const matchedResetCardId = resolveSpecialResetCardId(emojiNormalized, normEmoji, foldedCompact);
+    if (matchedResetCardId) {
+      return dispatchSpecialResetCard(cleanId, matchedResetCardId, payload);
     }
   }
 
@@ -1343,29 +1378,9 @@ export async function equipTarget(userId, payload = {}) {
       const { usePetBondCard } = await import('./petBondService.js');
       return { ...(await usePetBondCard(cleanId, payload.quantity || 1)), category: 'consumable' };
     }
-    if (
-      emojiNormalized === 'unique_forge_reset_card'
-      || normEmoji.includes('thetaytrandungluyen')
-      || normEmoji.includes('taytrandungluyen')
-      || foldedCompact.includes('thetaytrandungluyen')
-      || foldedCompact.includes('taytrandungluyen')
-    ) {
-      if (Number(payload?.quantity || 1) > 1) {
-        return {
-          success: false,
-          status: 400,
-          error: 'SINGLE_USE_ONLY',
-          category: 'consumable',
-          message: 'Vật phẩm `unique_forge_reset_card` chỉ hỗ trợ dùng từng cái một (`so_luong: 1`).',
-        };
-      }
-      const { useUniqueForgeResetCard } = await import('./uniqueForgeService.js');
-      const clientForForge = payload.supabase !== undefined ? payload.supabase : (supabase !== _supabase ? supabase : undefined);
-      const forgeOpts = {
-        ...(clientForForge !== undefined ? { supabase: clientForForge } : {}),
-        ...(payload.now !== undefined ? { now: payload.now } : {}),
-      };
-      return { ...(await useUniqueForgeResetCard(cleanId, forgeOpts)), category: 'consumable' };
+    const matchedResetCardId = resolveSpecialResetCardId(emojiNormalized, normEmoji, foldedCompact);
+    if (matchedResetCardId) {
+      return dispatchSpecialResetCard(cleanId, matchedResetCardId, payload);
     }
     const titleMatch = rawTargetId.match(/^title\s*:\s*(.+)$/i);
     if (titleMatch) {

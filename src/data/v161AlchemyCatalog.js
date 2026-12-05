@@ -111,6 +111,7 @@ export const FURNACE_BY_LEVEL = Object.fromEntries(FURNACE_TIERS.map((t) => [t.l
 export const ALCHEMY_RECIPES = [
   {
     id: 'pill_t1',
+    tier: 1,
     tierLabel: 'Bậc 1',
     name: 'Tụ Khí Thanh Đan',
     minLevel: 1,
@@ -126,6 +127,7 @@ export const ALCHEMY_RECIPES = [
   },
   {
     id: 'pill_t2',
+    tier: 2,
     tierLabel: 'Bậc 2',
     name: 'Trúc Cơ Ngọc Lộ Đan',
     minLevel: 15,
@@ -141,6 +143,7 @@ export const ALCHEMY_RECIPES = [
   },
   {
     id: 'pill_t3',
+    tier: 3,
     tierLabel: 'Bậc 3',
     name: 'Kim Đan Hỏa Linh Đan',
     minLevel: 35,
@@ -156,6 +159,7 @@ export const ALCHEMY_RECIPES = [
   },
   {
     id: 'pill_t4',
+    tier: 4,
     tierLabel: 'Bậc 4',
     name: 'Nguyên Anh Cửu Chuyển Đan',
     minLevel: 60,
@@ -171,6 +175,7 @@ export const ALCHEMY_RECIPES = [
   },
   {
     id: 'pill_ess_1',
+    tier: 3,
     tierLabel: 'Tinh Hoa I',
     name: 'Linh Quả Thanh Tâm Đan',
     minLevel: 35,
@@ -190,6 +195,7 @@ export const ALCHEMY_RECIPES = [
   },
   {
     id: 'pill_ess_2',
+    tier: 4,
     tierLabel: 'Tinh Hoa II',
     name: 'Hồng Mông Tạo Hóa Đan',
     minLevel: 60,

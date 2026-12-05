@@ -604,11 +604,55 @@ export const SPECIAL_CONSUMABLES = [
     file: 'assets/fishing/bait_huyet_long.webp',
     description: 'Đổi tại Ngư Cụ Các (/cauca, tối đa 2 viên/ngày) từ 45 Ngư Phù hoặc 25 Linh Quả: đẩy xác suất dụ Thủy Quái Hải Vương lên 25–35%!',
   },
+  {
+    item_id: 'team_tower_reset_card',
+    name: 'Thẻ Tẩy Tủy Tam Thú',
+    category: 'consumable',
+    price: 0,
+    max_stack: 10,
+    icon: em('team_tower_reset_card'),
+    file: 'assets/items/team_tower_reset_card.webp',
+    description: 'Cộng ngay +5 lượt khiêu chiến Tam Thú Thần Tháp trong ngày (tối đa 1 thẻ/ngày, chưa chạm Tầng 300). Không bán ở Shop — chỉ rớt chéo từ hoạt động (túi tối đa 10).',
+  },
+  {
+    item_id: 'dungeon_reset_card',
+    name: 'Thẻ Khai Mở Bí Cảnh',
+    category: 'consumable',
+    price: 0,
+    max_stack: 10,
+    icon: em('dungeon_reset_card'),
+    file: 'assets/items/dungeon_reset_card.webp',
+    description: 'Cộng ngay +1 lượt Bí Cảnh Cổ Mộ (/dungeon) trong ngày (tối đa 1 thẻ/ngày, không dùng khi đang mở lượt hoặc chưa đi lượt nào). Không bán ở Shop — chỉ rớt chéo từ hoạt động (túi tối đa 10).',
+  },
+  {
+    item_id: 'tournament_reset_card',
+    name: 'Thẻ Chiêu Chiến Vạn Giới',
+    category: 'consumable',
+    price: 0,
+    max_stack: 10,
+    icon: em('tournament_reset_card'),
+    file: 'assets/items/tournament_reset_card.webp',
+    description: 'Cộng ngay +1 lượt cá nhân Đấu Trường Vạn Giới (/tournament) (yêu cầu Lv.25+, tối đa 1 thẻ/ngày & 2 thẻ/tuần, bảo lưu kỷ lục ải). Không bán ở Shop — chỉ rớt chéo từ hoạt động (túi tối đa 10).',
+  },
 ];
 
 export const SHOP_CONSUMABLE_BY_ID = Object.fromEntries(SHOP_CONSUMABLES.map((c) => [c.item_id, c]));
 export const ALL_CONSUMABLES = [...SHOP_CONSUMABLES, ...SPECIAL_CONSUMABLES];
 export const ALL_CONSUMABLE_BY_ID = Object.fromEntries(ALL_CONSUMABLES.map((c) => [c.item_id, c]));
+
+/**
+ * Resolve real max_stack cap for a consumable item ID (returns null when unbounded).
+ */
+export function resolveItemMaxStack(itemId) {
+  const id = String(itemId || '').trim();
+  if (!id) return null;
+  const meta = ALL_CONSUMABLE_BY_ID[id];
+  const raw = Number(meta?.max_stack);
+  if (Number.isFinite(raw) && raw > 0) {
+    return Math.floor(raw);
+  }
+  return null;
+}
 
 /**
  * Danh mục 29 Khung Viền Avatar (/shop Quầy Viền Avatar + Shop Đặc Biệt + /equip)

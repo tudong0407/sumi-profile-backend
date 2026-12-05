@@ -20,7 +20,7 @@ import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/at
 import { invalidateInventoryCache, computeScaledPetBaseStats } from './inventoryService.js';
 import { sanitizeUserId, pickCleanDisplayValue } from './profileService.js';
 import { applyAllSourceLtBonus } from './petBondService.js';
-import { getVnDateKey } from './questService.js';
+import { getVnDateKey, getVnWeekKey } from './questService.js';
 import { compileCombatant } from './battleEngine/statsCompiler.js';
 import { evaluateSetBonus, doesDomainMatchElement } from './battleEngine/setBonusEngine.js';
 import { simulateBattle, withCanvasRenderSlot } from './battleEngine/battleService.js';
@@ -68,8 +68,20 @@ import {
   senseEmoji,
   realmEmojiById,
 } from '../config/emojiHelper.js';
+import {
+  rollCrossModeResetCard,
+  RESET_CARD_NAMES,
+} from '../data/v23ResetDropCatalog.js';
 
 export const TOURNAMENT_BATTLE_LOG_TTL_MS = 60 * 60 * 1000;
+export const TOURNAMENT_RESET_MIN_LEVEL = 25;
+export const TOURNAMENT_RESET_MAX_DAILY = 1;
+export const TOURNAMENT_RESET_MAX_WEEKLY = 2;
+
+export function resolveTournamentDailyMaxRuns(dailyRow) {
+  const resetsUsed = Math.max(0, Math.floor(Number(dailyRow?.resets_used || 0)));
+  return TOURNAMENT_DAILY_RUNS + resetsUsed;
+}
 const TOURNAMENT_DECK_CARD_TTL_MS = 10 * 60 * 1000;
 const ACTIVE_RUN_STATUSES = ['drafting', 'active'];
 
@@ -864,7 +876,7 @@ function formatParticipantLoadoutShort(pRow) {
   return `${pEm} **${pet.pet_name}** *(Lv.${pet.level} • ${pet.star} Sao • Ấn ${pet.enchant_grade || 'C'}${tierTag})*${eqParts.length ? ` | ${eqParts.join(', ')}` : ''}${domTxt}${sealTxt}`;
 }
 
-export function buildActiveHubPayload({ run, participants, callerId, runsUsedToday, bestStageToday, now, extraBannerLine = null }) {
+export function buildActiveHubPayload({ run, participants, callerId, runsUsedToday, bestStageToday, now, extraBannerLine = null, resetsUsedToday = 0, dailyLimit = TOURNAMENT_DAILY_RUNS + Math.max(0, Math.floor(Number(resetsUsedToday || 0))) }) {
   const crestEm = em('tourn_crest_emblem', em('su_arena'));
   const currentStage = Number(run.current_stage || 0);
   const nextStage = Math.min(TOURNAMENT_MAX_STAGE, currentStage + 1);
@@ -911,7 +923,7 @@ export function buildActiveHubPayload({ run, participants, callerId, runsUsedTod
 
   const lines = [
     ...(extraBannerLine ? [`• **Vừa Xong:** ${extraBannerLine}`] : []),
-    `• **Giải \`${run.run_id}\`:** ${run.party_size === 1 ? 'Đơn Đấu (Solo 1p)' : `Tổ Đội (${run.party_size} Người)`} • **Lượt Hôm Nay:** **${runsUsedToday}/${TOURNAMENT_DAILY_RUNS}**`,
+    `• **Giải \`${run.run_id}\`:** ${run.party_size === 1 ? 'Đơn Đấu (Solo 1p)' : `Tổ Đội (${run.party_size} Người)`} • **Lượt Hôm Nay:** **${runsUsedToday}/${dailyLimit}**`,
     `• **Tiến Độ:** Đã vượt **Ải ${currentStage}/${TOURNAMENT_MAX_STAGE}** → **Ải ${nextStage}** *(Chương ${chapter.roman}: ${chapter.name}${stageSpec.is_boss ? ' — TRÙM CHƯƠNG' : ''})* • **Địch:** **${stageSpec.guardian_title}** *(Hệ ${stageSpec.primary_enemy.pet.element} • ~${stageSpec.target_power.toLocaleString('vi-VN')} Lực)*`,
     deadlineLine,
     '• **Đội Hình Ảo (Cô Lập 100%):**',
@@ -941,7 +953,9 @@ export function buildActiveHubPayload({ run, participants, callerId, runsUsedTod
     caller_picked: callerPicked,
     reroll_available: rerollAvailable,
     runs_used_today: runsUsedToday,
-    runs_remaining_today: Math.max(0, TOURNAMENT_DAILY_RUNS - runsUsedToday),
+    runs_remaining_today: Math.max(0, dailyLimit - runsUsedToday),
+    daily_limit: dailyLimit,
+    resets_used_today: Math.max(0, Math.floor(Number(resetsUsedToday || 0))),
     best_stage_today: bestStageToday,
     title,
     description: desc,
@@ -951,14 +965,14 @@ export function buildActiveHubPayload({ run, participants, callerId, runsUsedTod
   }, title);
 }
 
-function buildIdleHubPayload({ callerId, party, runsUsedToday, bestStageToday, lastSummary = null }) {
+function buildIdleHubPayload({ callerId, party, runsUsedToday, bestStageToday, lastSummary = null, resetsUsedToday = 0, dailyLimit = TOURNAMENT_DAILY_RUNS + Math.max(0, Math.floor(Number(resetsUsedToday || 0))) }) {
   const crestEm = em('tourn_crest_emblem', em('su_arena'));
   const partySize = party?.member_ids?.length || 1;
   const isLeader = party ? String(party.leader_id) === String(callerId) : true;
   const scaling = getTournamentPartyScaling(partySize);
 
   const lines = [
-    `• **Lượt Đi Giải Hôm Nay:** **${runsUsedToday}/${TOURNAMENT_DAILY_RUNS}** *(Còn lại: **${Math.max(0, TOURNAMENT_DAILY_RUNS - runsUsedToday)}** lượt • Reset **00:00 UTC+7**)*`,
+    `• **Lượt Đi Giải Hôm Nay:** **${runsUsedToday}/${dailyLimit}** *(Còn lại: **${Math.max(0, dailyLimit - runsUsedToday)}** lượt • Reset **00:00 UTC+7**)*`,
     `• **Kỷ Lục Ải Cao Nhất Hôm Nay:** **Ải ${bestStageToday}/${TOURNAMENT_MAX_STAGE}** • **Trần Thưởng Tối Đa:** **${TOURNAMENT_REWARD_LT_HARD_CAP.toLocaleString('vi-VN')} LT/người/lượt**`,
     `• **Đội Hình Đăng Ký:** ${party ? `Tổ Đội \`/party\` **${partySize}/3 người** (Đội Trưởng: <@${party.leader_id}> • Hệ số địch: \`${scaling.hpMult}x HP, ${scaling.atkMult}x ATK\`)` : 'Đơn Đấu **Solo 1p** (`1.0x HP, 1.0x ATK` — có thể lập `/party` tối đa 3 người trước khi mở giải)'}`,
     '• **Quy Tắc Đấu Trường Đội Hình Ảo (30 Ải • 6 Chương):**',
@@ -983,7 +997,9 @@ function buildIdleHubPayload({ callerId, party, runsUsedToday, bestStageToday, l
     member_ids: party ? party.member_ids : [callerId],
     current_stage: 0,
     runs_used_today: runsUsedToday,
-    runs_remaining_today: Math.max(0, TOURNAMENT_DAILY_RUNS - runsUsedToday),
+    runs_remaining_today: Math.max(0, dailyLimit - runsUsedToday),
+    daily_limit: dailyLimit,
+    resets_used_today: Math.max(0, Math.floor(Number(resetsUsedToday || 0))),
     best_stage_today: bestStageToday,
     title,
     description: desc,
@@ -1063,6 +1079,9 @@ const ITEM_DISPLAY_NAMES = Object.freeze({
   chan_than_binh_manh: 'Mảnh Chân Thần Binh',
   enchant_stone_absolute: 'Thiên Đạo Tuyệt Ấn Thạch',
   unique_forge_reset_card: 'Thẻ Tẩy Trần Dung Luyện',
+  team_tower_reset_card: RESET_CARD_NAMES.team_tower_reset_card,
+  dungeon_reset_card: RESET_CARD_NAMES.dungeon_reset_card,
+  tournament_reset_card: RESET_CARD_NAMES.tournament_reset_card,
 });
 
 async function settleTournamentRunAndBuildSummary({
@@ -1138,6 +1157,16 @@ async function settleTournamentRunAndBuildSummary({
     for (const drop of (rewardSpec.chanceDrops || [])) {
       if (Number(drop.chance || 0) > 0 && rng() < Number(drop.chance)) {
         plannedItems[drop.item_id] = Number(plannedItems[drop.item_id] || 0) + Number(drop.qty || 1);
+      }
+    }
+    const crossDropMode = effectiveStage >= 30
+      ? 'tournament_30'
+      : (effectiveStage >= 20 ? 'tournament_20_29' : null);
+    if (crossDropMode) {
+      const dropRng = typeof opts?.dropRng === 'function' ? opts.dropRng : rng;
+      const crossCardId = rollCrossModeResetCard(crossDropMode, dropRng);
+      if (crossCardId) {
+        plannedItems[crossCardId] = Number(plannedItems[crossCardId] || 0) + 1;
       }
     }
 
@@ -1372,6 +1401,8 @@ export async function getOrResumeTournamentHub(userId, opts = {}) {
 
     const runsUsedToday = Number(dailyRow?.runs_used || 0);
     const bestStageToday = Number(dailyRow?.best_stage || 0);
+    const resetsUsedToday = Math.max(0, Math.floor(Number(dailyRow?.resets_used || 0)));
+    const dailyLimit = resolveTournamentDailyMaxRuns(dailyRow);
 
     if (activeCtx?.run) {
       return buildActiveHubPayload({
@@ -1380,6 +1411,8 @@ export async function getOrResumeTournamentHub(userId, opts = {}) {
         callerId: cleanId,
         runsUsedToday,
         bestStageToday,
+        resetsUsedToday,
+        dailyLimit,
         now,
       });
     }
@@ -1392,6 +1425,8 @@ export async function getOrResumeTournamentHub(userId, opts = {}) {
       party,
       runsUsedToday,
       bestStageToday,
+      resetsUsedToday,
+      dailyLimit,
       lastSummary,
     });
   });
@@ -1470,16 +1505,20 @@ export async function startTournamentRun(userId, opts = {}) {
     }
 
     const dailyMap = new Map((dailyRows || []).map((r) => [String(r.user_id), r]));
-    const exhaustedIds = memberIds.filter((mid) => Number(dailyMap.get(mid)?.runs_used || 0) >= TOURNAMENT_DAILY_RUNS);
+    const exhaustedIds = memberIds.filter((mid) => {
+      const dRow = dailyMap.get(mid);
+      return Number(dRow?.runs_used || 0) >= resolveTournamentDailyMaxRuns(dRow);
+    });
     if (exhaustedIds.length > 0) {
+      const firstExhaustedLimit = resolveTournamentDailyMaxRuns(dailyMap.get(exhaustedIds[0]));
       const mentions = exhaustedIds.map((id) => `<@${id}>`).join(', ');
-      const desc = `Không thể mở giải đấu: ${mentions} đã dùng hết **${TOURNAMENT_DAILY_RUNS}/${TOURNAMENT_DAILY_RUNS}** lượt \`/tournament\` hôm nay *(hồi lại vào **00:00 UTC+7**)*!`;
+      const desc = `Không thể mở giải đấu: ${mentions} đã dùng hết **${firstExhaustedLimit}/${firstExhaustedLimit}** lượt \`/tournament\` hôm nay *(hồi lại vào **00:00 UTC+7**)*!`;
       return formatEnvelope({
         success: false,
         status: 400,
         error: 'DAILY_RUN_LIMIT_REACHED',
         exhausted_user_ids: exhaustedIds,
-        daily_limit: TOURNAMENT_DAILY_RUNS,
+        daily_limit: firstExhaustedLimit,
         title: `${uiEm('ui_warn')} HẾT LƯỢT ĐẤU TRƯỜNG HÔM NAY`,
         description: desc,
         message: desc,
@@ -1507,6 +1546,9 @@ export async function startTournamentRun(userId, opts = {}) {
                 date_key: todayKey,
                 runs_used: entry.prev_runs_used,
                 best_stage: entry.best_stage,
+                resets_used: entry.resets_used,
+                weekly_resets_used: entry.weekly_resets_used,
+                weekly_reset_key: entry.weekly_reset_key,
                 updated_at: nowIso,
               },
               { onConflict: 'user_id,date_key' },
@@ -1545,6 +1587,9 @@ export async function startTournamentRun(userId, opts = {}) {
         const prevUsed = Number(prev?.runs_used || 0);
         const nextUsed = prevUsed + 1;
         const bestStage = Number(prev?.best_stage || 0);
+        const resetsUsed = Math.max(0, Math.floor(Number(prev?.resets_used || 0)));
+        const weeklyResetsUsed = Math.max(0, Math.floor(Number(prev?.weekly_resets_used || 0)));
+        const weeklyResetKey = prev?.weekly_reset_key ?? null;
         const { error: upDailyErr } = await db
           .from('user_tournament_daily')
           .upsert(
@@ -1553,6 +1598,9 @@ export async function startTournamentRun(userId, opts = {}) {
               date_key: todayKey,
               runs_used: nextUsed,
               best_stage: bestStage,
+              resets_used: resetsUsed,
+              weekly_resets_used: weeklyResetsUsed,
+              weekly_reset_key: weeklyResetKey,
               updated_at: nowIso,
             },
             { onConflict: 'user_id,date_key' },
@@ -1560,8 +1608,23 @@ export async function startTournamentRun(userId, opts = {}) {
         if (upDailyErr) {
           throw new Error(`[Tournament:deductDaily] ${upDailyErr.message || 'DB_ERROR'}`);
         }
-        deductedEntries.push({ user_id: mid, prev_runs_used: prevUsed, best_stage: bestStage });
-        dailyMap.set(mid, { user_id: mid, date_key: todayKey, runs_used: nextUsed, best_stage: bestStage });
+        deductedEntries.push({
+          user_id: mid,
+          prev_runs_used: prevUsed,
+          best_stage: bestStage,
+          resets_used: resetsUsed,
+          weekly_resets_used: weeklyResetsUsed,
+          weekly_reset_key: weeklyResetKey,
+        });
+        dailyMap.set(mid, {
+          user_id: mid,
+          date_key: todayKey,
+          runs_used: nextUsed,
+          best_stage: bestStage,
+          resets_used: resetsUsed,
+          weekly_resets_used: weeklyResetsUsed,
+          weekly_reset_key: weeklyResetKey,
+        });
       }
 
       const { error: runInsErr } = await db.from('tournament_runs').insert(runRow);
@@ -1628,6 +1691,8 @@ export async function startTournamentRun(userId, opts = {}) {
       callerId: cleanId,
       runsUsedToday: Number(callerDaily?.runs_used || 1),
       bestStageToday: Number(callerDaily?.best_stage || 0),
+      resetsUsedToday: Math.max(0, Math.floor(Number(callerDaily?.resets_used || 0))),
+      dailyLimit: resolveTournamentDailyMaxRuns(callerDaily),
       now,
       extraBannerLine: `Đã khai mạc giải đấu mới (đã trừ **1** lượt ngày) và phát **3 Linh Thú Khởi Đầu** riêng cho từng thành viên!`,
     });
@@ -2499,6 +2564,8 @@ export async function advanceTournamentStage(userId, opts = {}) {
       callerId: cleanId,
       runsUsedToday: Number(callerTodayRow?.runs_used || 0),
       bestStageToday: Math.max(Number(callerTodayRow?.best_stage || 0), todayKey === run.started_date ? nextClearedStage : 0),
+      resetsUsedToday: Math.max(0, Math.floor(Number(callerTodayRow?.resets_used || 0))),
+      dailyLimit: resolveTournamentDailyMaxRuns(callerTodayRow),
       now,
       extraBannerLine: bannerSummary,
     });
@@ -2656,4 +2723,246 @@ export async function getTournamentDeckCardImage({ runId, userId, stage, rev } =
 
   setCachedTurnBuffer(cacheBucket, `${cleanUserId}:${stageNum}:${actualRev}`, buf, TOURNAMENT_DECK_CARD_TTL_MS);
   return { ok: true, status: 200, buffer: buf, contentType: 'image/webp' };
+}
+
+/**
+ * Dùng 1 Thẻ Chiêu Chiến Vạn Giới (tournament_reset_card) để cộng +1 lượt Vạn Giới Đấu Trường cá nhân.
+ * Anti-exploit:
+ * - Yêu cầu đạt Lv.25+.
+ * - Chặn khi đang có giải Đấu Trường ở trạng thái active/drafting.
+ * - Giới hạn tối đa 1 thẻ/ngày (00:00 UTC+7) VÀ tối đa 2 thẻ/tuần (ISO/VN week).
+ * - Chặn khi chưa đi lượt nào hôm nay (runs_used === 0).
+ * - Bảo toàn 100% user_tournament_daily.best_stage.
+ * - Trừ thẻ nguyên tử và hoàn lại 100% nếu ghi DB thất bại.
+ */
+export async function useTournamentResetCard(userId, opts = {}) {
+  const cardIcon = em('tournament_reset_card');
+  const ctx = validateTournamentContext(userId, opts, `${cardIcon} THẺ CHIÊU CHIẾN VẠN GIỚI`);
+  if (!ctx.ok) return ctx.errorResponse;
+  const { cleanId, db, now, todayKey } = ctx;
+  const weekKey = getVnWeekKey(now);
+
+  return withGlobalUserLock(cleanId, async () => {
+    const { data: userRow, error: userErr } = await db
+      .from('users')
+      .select('user_id, username, level')
+      .eq('user_id', cleanId)
+      .maybeSingle();
+
+    if (userErr) {
+      const msg = 'Không thể kiểm tra hồ sơ tu sĩ lúc này.';
+      return formatEnvelope({
+        success: false,
+        status: 500,
+        error: 'DB_READ_FAILED',
+        title: `${uiEm('ui_warn')} LỖI HỆ THỐNG`,
+        description: msg,
+        message: msg,
+      });
+    }
+    if (!userRow) {
+      const msg = 'Không tìm thấy hồ sơ tu sĩ.';
+      return formatEnvelope({
+        success: false,
+        status: 404,
+        error: 'USER_NOT_FOUND',
+        title: `${uiEm('ui_warn')} KHÔNG TÌM THẤY HỒ SƠ`,
+        description: msg,
+        message: msg,
+      });
+    }
+
+    const userLevel = Math.max(1, Math.floor(Number(userRow.level || 1)));
+    if (userLevel < TOURNAMENT_RESET_MIN_LEVEL) {
+      const msg = `${cardIcon} Cần đạt **Lv.${TOURNAMENT_RESET_MIN_LEVEL}+** mới có thể kích hoạt **Thẻ Chiêu Chiến Vạn Giới** *(hiện tại: **Lv.${userLevel}**, chưa tiêu hao thẻ)*!`;
+      return formatEnvelope({
+        success: false,
+        status: 400,
+        error: 'TOURNAMENT_LEVEL_TOO_LOW',
+        level: userLevel,
+        required_level: TOURNAMENT_RESET_MIN_LEVEL,
+        title: `${cardIcon} CHƯA ĐỦ CẤP ĐỘ`,
+        description: msg,
+        message: msg,
+      });
+    }
+
+    const activeCtx = await findActiveRunContextForUser(db, cleanId);
+    if (activeCtx?.run) {
+      const msg = `${cardIcon} Bạn đang có 1 giải **Vạn Giới Đấu Trường** (\`${activeCtx.run.run_id}\`) đang mở tại **Ải ${activeCtx.run.current_stage || 0}**! Hãy hoàn tất hoặc chốt quà trước khi dùng thẻ *(chưa tiêu hao thẻ)*.`;
+      return formatEnvelope({
+        success: false,
+        status: 400,
+        error: 'TOURNAMENT_RUN_ACTIVE',
+        active_run_id: activeCtx.run.run_id,
+        title: `${cardIcon} ĐANG TRONG ĐẤU TRƯỜNG`,
+        description: msg,
+        message: msg,
+      });
+    }
+
+    const [dailyRes, weekRes] = await Promise.all([
+      db
+        .from('user_tournament_daily')
+        .select('*')
+        .eq('user_id', cleanId)
+        .eq('date_key', todayKey)
+        .maybeSingle(),
+      db
+        .from('user_tournament_daily')
+        .select('date_key, resets_used, weekly_resets_used, weekly_reset_key')
+        .eq('user_id', cleanId)
+        .eq('weekly_reset_key', weekKey),
+    ]);
+
+    if (dailyRes?.error || weekRes?.error) {
+      const msg = 'Không thể kiểm tra lịch sử lượt Đấu Trường lúc này.';
+      return formatEnvelope({
+        success: false,
+        status: 500,
+        error: 'DB_READ_FAILED',
+        title: `${uiEm('ui_warn')} LỖI HỆ THỐNG`,
+        description: msg,
+        message: msg,
+      });
+    }
+
+    const dailyRow = dailyRes?.data || null;
+    const runsUsedToday = Math.max(0, Math.floor(Number(dailyRow?.runs_used || 0)));
+    const resetsUsedToday = Math.max(0, Math.floor(Number(dailyRow?.resets_used || 0)));
+    const prevBestStage = Math.max(0, Math.floor(Number(dailyRow?.best_stage || 0)));
+
+    let weekSum = 0;
+    let weekMaxStored = 0;
+    for (const r of (Array.isArray(weekRes?.data) ? weekRes.data : [])) {
+      weekSum += Math.max(0, Math.floor(Number(r.resets_used || 0)));
+      weekMaxStored = Math.max(weekMaxStored, Math.max(0, Math.floor(Number(r.weekly_resets_used || 0))));
+    }
+    const weeklyResetsUsed = Math.max(weekSum, weekMaxStored);
+
+    if (resetsUsedToday >= TOURNAMENT_RESET_MAX_DAILY) {
+      const msg = `${cardIcon} Hôm nay bạn đã dùng tối đa **${resetsUsedToday}/${TOURNAMENT_RESET_MAX_DAILY} Thẻ Chiêu Chiến Vạn Giới** rồi *(đặt lại lúc \`00:00 UTC+7\`, chưa tiêu hao thẻ)*!`;
+      return formatEnvelope({
+        success: false,
+        status: 400,
+        error: 'DAILY_RESET_LIMIT_REACHED',
+        resets_used: resetsUsedToday,
+        weekly_resets_used: weeklyResetsUsed,
+        weekly_reset_key: weekKey,
+        title: `${cardIcon} ĐẠT GIỚI HẠN NGÀY`,
+        description: msg,
+        message: msg,
+      });
+    }
+
+    if (weeklyResetsUsed >= TOURNAMENT_RESET_MAX_WEEKLY) {
+      const msg = `${cardIcon} Tuần này (\`${weekKey}\`) bạn đã dùng tối đa **${weeklyResetsUsed}/${TOURNAMENT_RESET_MAX_WEEKLY} Thẻ Chiêu Chiến Vạn Giới** rồi *(chưa tiêu hao thẻ)*!`;
+      return formatEnvelope({
+        success: false,
+        status: 400,
+        error: 'WEEKLY_RESET_LIMIT_REACHED',
+        resets_used: resetsUsedToday,
+        weekly_resets_used: weeklyResetsUsed,
+        weekly_reset_key: weekKey,
+        title: `${cardIcon} ĐẠT GIỚI HẠN TUẦN (2/TUẦN)`,
+        description: msg,
+        message: msg,
+      });
+    }
+
+    if (runsUsedToday <= 0) {
+      const curMax = resolveTournamentDailyMaxRuns(dailyRow);
+      const msg = `${cardIcon} Hôm nay bạn chưa đi lượt **Vạn Giới Đấu Trường** nào (\`0/${curMax}\`), không cần dùng Thẻ Chiêu Chiến Vạn Giới *(chưa tiêu hao thẻ)*!`;
+      return formatEnvelope({
+        success: false,
+        status: 400,
+        error: 'NO_RUNS_USED_TODAY',
+        runs_used_today: 0,
+        daily_limit: curMax,
+        title: `${cardIcon} CHƯA ĐI ĐẤU TRƯỜNG HÔM NAY`,
+        description: msg,
+        message: msg,
+      });
+    }
+
+    const cardDed = await adjustInventoryQtyAtomic(cleanId, 'tournament_reset_card', 'consumable', -1, null, { client: db });
+    if (!cardDed.ok) {
+      const isMissing = cardDed.error === 'INSUFFICIENT_QTY';
+      const msg = isMissing
+        ? `${cardIcon} Bạn chưa có **Thẻ Chiêu Chiến Vạn Giới** trong túi! Hãy săn rớt chéo từ \`/explorer\`, \`/cauca\`, \`/dungeon\`, Tháp Đơn F500+, Tam Thú Thần Tháp, Hợp Đồng Tuần hoặc Sinh Hoạt.`
+        : 'Không thể kiểm tra Thẻ Chiêu Chiến Vạn Giới lúc này.';
+      return formatEnvelope({
+        success: false,
+        status: isMissing ? 400 : 500,
+        error: isMissing ? 'NO_RESET_CARD' : (cardDed.error || 'INVENTORY_ERROR'),
+        title: `${cardIcon} CHƯA CÓ THẺ CHIÊU CHIẾN VẠN GIỚI`,
+        description: msg,
+        message: msg,
+      });
+    }
+
+    const nextResetsUsed = resetsUsedToday + 1;
+    const nextWeeklyResetsUsed = weeklyResetsUsed + 1;
+    const nowIso = now.toISOString();
+    let dbWriteErr = null;
+    try {
+      const updRes = await db
+        .from('user_tournament_daily')
+        .update({
+          resets_used: nextResetsUsed,
+          weekly_resets_used: nextWeeklyResetsUsed,
+          weekly_reset_key: weekKey,
+          best_stage: prevBestStage,
+          updated_at: nowIso,
+        })
+        .eq('user_id', cleanId)
+        .eq('date_key', todayKey);
+      dbWriteErr = updRes?.error || null;
+    } catch (ex) {
+      dbWriteErr = ex;
+    }
+
+    if (dbWriteErr) {
+      await adjustInventoryQtyAtomic(cleanId, 'tournament_reset_card', 'consumable', 1, null, { client: db }).catch(() => {});
+      const errMsg = `${cardIcon} Không thể cộng lượt Đấu Trường lúc này *(đã tự động hoàn lại **1× Thẻ Chiêu Chiến Vạn Giới**)*.`;
+      return formatEnvelope({
+        success: false,
+        status: 500,
+        error: 'TOURNAMENT_RESET_FAILED',
+        rolled_back: true,
+        detail: dbWriteErr?.message || 'RESET_FAILED',
+        title: `${uiEm('ui_warn')} LỖI RESET ĐẤU TRƯỜNG`,
+        description: errMsg,
+        message: errMsg,
+      });
+    }
+
+    invalidateInventoryCache(cleanId);
+    const newDailyLimit = TOURNAMENT_DAILY_RUNS + nextResetsUsed;
+    const newRemaining = Math.max(0, newDailyLimit - runsUsedToday);
+    const desc = [
+      `• ${cardIcon} Đã tiêu hao **1× Thẻ Chiêu Chiến Vạn Giới**!`,
+      `• ${em('tourn_crest', em('su_arena'))} Cộng ngay **+1 lượt** Vạn Giới Đấu Trường cá nhân hôm nay *(Còn lại: **${newRemaining}/${newDailyLimit}** lượt • Ngày \`${nextResetsUsed}/${TOURNAMENT_RESET_MAX_DAILY}\` • Tuần \`${nextWeeklyResetsUsed}/${TOURNAMENT_RESET_MAX_WEEKLY}\`)*.`,
+      `• **Thẻ còn lại trong túi:** \`×${cardDed.newQty}\``,
+    ].join('\n');
+
+    return formatEnvelope({
+      success: true,
+      status: 200,
+      item_id: 'tournament_reset_card',
+      runs_used_today: runsUsedToday,
+      daily_limit: newDailyLimit,
+      runs_remaining_today: newRemaining,
+      best_stage_today: prevBestStage,
+      resets_used: nextResetsUsed,
+      weekly_resets_used: nextWeeklyResetsUsed,
+      weekly_reset_key: weekKey,
+      remaining_cards: cardDed.newQty,
+      title: `${cardIcon} KÍCH HOẠT THẺ CHIÊU CHIẾN THÀNH CÔNG!`,
+      description: desc,
+      message: desc,
+      image_url: publicAssetUrl('assets/items/tournament_reset_card.webp'),
+      color: '#10b981',
+    });
+  });
 }

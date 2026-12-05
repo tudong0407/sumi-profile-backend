@@ -22,6 +22,10 @@ export function __setSpiritVeinTestStore(seedFatigue = null) {
     }
   }
 }
+
+export function __setSupabaseMockForSpiritVein(mockClient) {
+  supabase = mockClient === undefined ? _supabase : mockClient;
+}
 import { withGlobalUserLock } from '../utils/userMutex.js';
 import { adjustUserLinhThachAtomic } from '../utils/atomicLedger.js';
 import { V14_SPIRIT_VEIN_TIERS } from '../data/v14ExpansionCatalog.js';
@@ -37,6 +41,7 @@ import { renderTeamBattleCard } from '../canvas/teamBattleRenderer.js';
 import { grantCombatBondPoints, applyAllSourceLtBonus, getActivePetBondBuffs } from './petBondService.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
 import { getActivePetDiscontentState, consumeSouvenirBuff } from './quanliService.js';
+import { tryGrantResetCardDrop, SPIRIT_VEIN_SP_PLUS_TIERS } from '../data/v23ResetDropCatalog.js';
 
 export const GOLDEN_HOURS_VN = [8, 12, 18, 20, 21, 22];
 export const VEIN_SLOTS_PER_HOUR = 4;
@@ -224,11 +229,12 @@ export function buildBossCombatant(tier) {
  * Tất toán lượng Linh Thạch tích lũy cho đội đang giữ mỏ từ `last_settled_at` -> `settleUntil`.
  * Chia đều cho từng thành viên trong đội + thưởng thêm 15% vào Ngân Khố Gia Tộc nếu cả đội cùng Clan!
  */
-export async function settleVeinIncomeSegment(session, settleUntilDate = new Date(), markSettled = false) {
-  if (!supabase || !session) return { paidTotal: 0, perMember: 0, clanBonus: 0, minutes: 0 };
+export async function settleVeinIncomeSegment(session, settleUntilDate = new Date(), markSettled = false, opts = {}) {
+  const db = opts.supabase !== undefined ? opts.supabase : supabase;
+  if (!db || !session) return { paidTotal: 0, perMember: 0, clanBonus: 0, minutes: 0, resetCardDrops: [] };
 
   return withVeinLock(`vein_settle:${session.session_id}`, async () => {
-    const { data: fresh } = await supabase
+    const { data: fresh } = await db
       .from('spirit_vein_sessions')
       .select('*')
       .eq('session_id', session.session_id)
@@ -236,7 +242,7 @@ export async function settleVeinIncomeSegment(session, settleUntilDate = new Dat
 
     const cur = fresh || session;
     if (markSettled && cur.status === 'settled') {
-      return { paidTotal: 0, perMember: 0, clanBonus: 0, minutes: 0 };
+      return { paidTotal: 0, perMember: 0, clanBonus: 0, minutes: 0, resetCardDrops: [] };
     }
 
     const endCap = Math.min(settleUntilDate.getTime(), new Date(cur.ends_at).getTime());
@@ -249,6 +255,7 @@ export async function settleVeinIncomeSegment(session, settleUntilDate = new Dat
     let paidTotal = 0;
     let perMember = 0;
     let clanBonus = 0;
+    const resetCardDrops = [];
 
     if (minutes > 0 && members.length > 0) {
       paidTotal = minutes * Number(cur.lt_per_min || 6);
@@ -256,11 +263,29 @@ export async function settleVeinIncomeSegment(session, settleUntilDate = new Dat
 
       const nowIso = new Date().toISOString();
       if (perMember > 0) {
+        const isSpPlusVein = SPIRIT_VEIN_SP_PLUS_TIERS.has(String(cur.tier_code || '').trim());
+        const dropRng = typeof opts.dropRng === 'function'
+          ? opts.dropRng
+          : (typeof opts.rng === 'function' ? opts.rng : Math.random);
+
         for (const uid of members) {
-          const ltRes = await applyAllSourceLtBonus(uid, perMember).catch(() => ({ finalLt: perMember }));
+          const ltRes = db === _supabase
+            ? await applyAllSourceLtBonus(uid, perMember).catch(() => ({ finalLt: perMember }))
+            : { finalLt: perMember };
           const memberPayout = Number(ltRes?.finalLt || perMember);
           if (memberPayout > 0) {
-            await adjustUserLinhThachAtomic(uid, memberPayout, { client: supabase });
+            await adjustUserLinhThachAtomic(uid, memberPayout, { client: db });
+          }
+          if (isSpPlusVein) {
+            const crossDrop = await tryGrantResetCardDrop(db, uid, 'life_skill', { rng: dropRng });
+            if (crossDrop.granted || crossDrop.capped) {
+              resetCardDrops.push({
+                user_id: uid,
+                item_id: crossDrop.itemId,
+                granted: Boolean(crossDrop.granted),
+                capped: Boolean(crossDrop.capped),
+              });
+            }
           }
         }
       }
@@ -270,14 +295,14 @@ export async function settleVeinIncomeSegment(session, settleUntilDate = new Dat
         clanBonus = Math.floor(paidTotal * 0.15);
         if (clanBonus > 0) {
           for (let attempt = 0; attempt < 3; attempt += 1) {
-            const { data: clan } = await supabase
+            const { data: clan } = await db
               .from('clans')
               .select('clan_treasury')
               .eq('clan_id', cur.holder_clan_id)
               .maybeSingle();
             if (!clan) break;
             const prevTreasury = Number(clan.clan_treasury || 0);
-            const { data: updatedClan, error: clanErr } = await supabase
+            const { data: updatedClan, error: clanErr } = await db
               .from('clans')
               .update({ clan_treasury: prevTreasury + clanBonus, updated_at: nowIso })
               .eq('clan_id', cur.holder_clan_id)
@@ -294,7 +319,7 @@ export async function settleVeinIncomeSegment(session, settleUntilDate = new Dat
       ? new Date(startMs + minutes * 60000).toISOString()
       : (cur.last_settled_at || new Date(endCap).toISOString());
 
-    await supabase
+    await db
       .from('spirit_vein_sessions')
       .update({
         last_settled_at: nextSettledIso,
@@ -304,18 +329,19 @@ export async function settleVeinIncomeSegment(session, settleUntilDate = new Dat
       })
       .eq('session_id', cur.session_id);
 
-    return { paidTotal, perMember, clanBonus, minutes };
+    return { paidTotal, perMember, clanBonus, minutes, resetCardDrops };
   });
 }
 
 /**
  * Tự động tất toán mọi phiên Linh Mạch đã hết hạn (dùng bởi Cron 12m & trước mọi thao tác /linhmach).
  */
-export async function settleExpiredSpiritVeins(now = new Date()) {
-  if (!supabase) return [];
+export async function settleExpiredSpiritVeins(now = new Date(), opts = {}) {
+  const db = opts.supabase !== undefined ? opts.supabase : supabase;
+  if (!db) return [];
   return withVeinLock('vein_expire', async () => {
     const nowIso = now.toISOString();
-    const { data: expired } = await supabase
+    const { data: expired } = await db
       .from('spirit_vein_sessions')
       .select('*')
       .eq('status', 'active')
@@ -323,7 +349,7 @@ export async function settleExpiredSpiritVeins(now = new Date()) {
 
     const settled = [];
     for (const s of expired || []) {
-      const res = await settleVeinIncomeSegment(s, now, true);
+      const res = await settleVeinIncomeSegment(s, now, true, opts);
       settled.push({ session_id: s.session_id, slot_key: s.slot_key, tier_code: s.tier_code, ...res });
     }
     return settled;
