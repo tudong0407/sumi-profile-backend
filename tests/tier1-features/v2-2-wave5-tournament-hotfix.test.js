@@ -51,7 +51,7 @@ import {
   resolveTargetPgCandidates,
 } from '../../scripts/migrate_v2_2_sync_triggers.mjs';
 import { verifyWikiManifestParity } from '../../scripts/sync_discord_and_wiki.mjs';
-import { validateGraph } from '../../scripts/ga_builder_lib.mjs';
+import { validateGraph, validateRegexSafety } from '../../scripts/ga_builder_lib.mjs';
 import {
   buildTournamentV22Command,
   buildUpdatesV22Command,
@@ -1216,14 +1216,14 @@ test('8. /updates v2.2 Changelog, BotGhost Wave 5 (/tournament, /updates) & Hotf
 
   // 8b. /tournament & /updates BotGhost offline graph validation + LZString roundtrip
   const tournSpec = buildTournamentV22Command();
-  assert.ok(tournSpec.elements.length < 220, `/tournament must stay < 220 elements, got ${tournSpec.elements.length}`);
+  assert.ok(tournSpec.elements.length <= 1800, `/tournament must stay <= 1800 elements, got ${tournSpec.elements.length}`);
   assertStrictBotGhostGraph(tournSpec, 'tournament');
 
   const tournLz = LZString.compressToBase64(JSON.stringify(tournSpec.elements));
   assert.deepEqual(validateGraph(JSON.parse(LZString.decompressFromBase64(tournLz))), []);
 
   const deckBtn = tournSpec.elements.find((e) => e.id === 'tn_btn_deck');
-  assert.equal(deckBtn?.data?.data?.who_can_press, 'everyone', 'Party members must be allowed to press [Bốc Bộ Thẻ Cơ Duyên Cá Nhân]');
+  assert.equal(deckBtn?.data?.data?.who_can_press, 'everyone', 'Party members must be allowed to press [Bốc 3 Thẻ Cơ Duyên]');
   const deckEph = tournSpec.elements.find((e) => e.id === 'tn_deck_eph_msg');
   assert.equal(deckEph?.data?.data?.ephemeral, true);
   assert.equal(deckEph?.data?.data?.target?.reply, true);
@@ -1232,9 +1232,9 @@ test('8. /updates v2.2 Changelog, BotGhost Wave 5 (/tournament, /updates) & Hotf
     assert.equal(btn?.data?.data?.who_can_press, 'user', `${leaderBtnId} should be locked to command user`);
   }
 
-  const bossWeblogBtn = tournSpec.elements.find((e) => e.id === 'tn_btn_boss_weblog');
-  assert.equal(bossWeblogBtn?.data?.data?.style, 'LINK');
-  assert.equal(bossWeblogBtn?.data?.data?.showReplies, undefined, 'LINK button tn_btn_boss_weblog must not set showReplies');
+  const finishWeblogBtn = tournSpec.elements.find((e) => e.id === 'tn_btn_finish_weblog');
+  assert.equal(finishWeblogBtn?.data?.data?.style, 'LINK');
+  assert.equal(finishWeblogBtn?.data?.data?.showReplies, undefined, 'LINK button tn_btn_finish_weblog must not set showReplies');
   for (const linkEl of tournSpec.elements.filter((e) => e.type === 'advMessageButton' && e.data?.data?.style === 'LINK')) {
     assert.equal(linkEl.data.data.showReplies, undefined, `Tournament LINK button ${linkEl.id} must not set showReplies`);
   }
@@ -3945,5 +3945,444 @@ test('14. Wave 1A Task 3: openTournamentPersonalDeck & rerollTournamentDeck deck
     await Promise.allSettled(bgPromises);
     __resetRoutingModeCacheForTest();
     globalThis.fetch = origFetch;
+  }
+});
+
+// ============================================================================
+// TEST 15 (TDD - Task 4): /tournament 31-Layer Converging BotGhost DAG
+// ============================================================================
+test('15. Wave 1B Task 4: /tournament 31-layer converging BotGhost DAG, button weights, safe LINK guards, zero 1h/6h & WAITING_FOR_PARTY_PICKS', () => {
+  const cmd = buildTournamentV22Command();
+  const els = cmd.elements;
+
+  // 15a. Graph invariants, element cap <= 1800, 0 duplicate IDs/API names, regex safety, strict DAG (0 cycles)
+  assert.deepEqual(validateGraph(els), [], 'validateGraph(els) must return 0 errors');
+  assert.ok(els.length <= 1800, `Expected /tournament element count <= 1800, got ${els.length}`);
+  assert.ok(els.length >= 1200, `Expected 31-layer converging DAG >= 1200 elements, got ${els.length}`);
+  assertStrictBotGhostGraph(cmd, '/tournament');
+
+  const nodes = new Map();
+  const edges = [];
+  const outEdges = new Map();
+  const inEdges = new Map();
+  for (const el of els) {
+    if (el.source && el.target) {
+      edges.push(el);
+      if (!outEdges.has(el.source)) outEdges.set(el.source, []);
+      outEdges.get(el.source).push(el);
+      if (!inEdges.has(el.target)) inEdges.set(el.target, []);
+      inEdges.get(el.target).push(el);
+    } else {
+      assert.equal(nodes.has(el.id), false, `Duplicate node id ${el.id}`);
+      nodes.set(el.id, el);
+    }
+  }
+
+  const rootNode = nodes.get('root');
+  assert.ok(rootNode, 'Missing root node');
+  assert.ok(
+    String(rootNode.data?.description || '').length <= 100,
+    `Slash description length ${String(rootNode.data?.description || '').length} exceeds 100 chars`,
+  );
+
+  // Regex safety across all matches_pattern / not_matches_pattern conditionChild nodes
+  for (const n of nodes.values()) {
+    if (n.type === 'conditionChild') {
+      const cd = n.data?.data;
+      if (cd && (cd.type === 'matches_pattern' || cd.type === 'not_matches_pattern')) {
+        assert.deepEqual(validateRegexSafety(cd.comparison_value), [], `Unsafe regex on ${n.id}: ${cd.comparison_value}`);
+      }
+    }
+  }
+
+  // Unique api_action names (required by BotGhost CommandBuilder.validateSave -> findDuplicateNamedBlock)
+  const apiNodes = [...nodes.values()].filter((n) => n.type === 'action' && n.data?.data?.type === 'api_action');
+  const apiVarNames = apiNodes.map((n) => n.data.data.name);
+  assert.equal(new Set(apiVarNames).size, apiVarNames.length, 'Every api_action must have a unique response variable name');
+
+  // Strict cycle check (3-color DFS across all nodes) -> MUST be a true DAG!
+  const color = new Map(); // 0/undef=unvisited, 1=visiting, 2=done
+  const hasCycle = (id) => {
+    color.set(id, 1);
+    for (const e of (outEdges.get(id) || [])) {
+      const st = color.get(e.target) || 0;
+      if (st === 1) return true;
+      if (st === 0 && hasCycle(e.target)) return true;
+    }
+    color.set(id, 2);
+    return false;
+  };
+  for (const id of nodes.keys()) {
+    if (!color.has(id)) {
+      assert.equal(hasCycle(id), false, `Graph cycle detected involving node ${id}`);
+    }
+  }
+
+  // Verify Ver 2.2B preservation: tn_hub_api & tn_ref_api query string, tn_u & ephemeral tn_dk_u gates
+  const hubApi = nodes.get('tn_hub_api');
+  const refApi = nodes.get('tn_ref_api');
+  assert.equal(
+    hubApi?.data?.data?.request_options?.url,
+    'https://api.thodong.com/api/tournament/hub/{user_id}?username={encode_text[{user_displayName}]}&avatar={encode_text[{user_icon}]}',
+  );
+  assert.equal(
+    refApi?.data?.data?.request_options?.url,
+    'https://api.thodong.com/api/tournament/hub/{user_id}?username={encode_text[{user_displayName}]}&avatar={encode_text[{user_icon}]}',
+  );
+  assert.ok(nodes.get('tn_u_gate'), 'Missing tn_u_gate on tn_hub_api');
+  const dkUGate = nodes.get('tn_dk_u_gate');
+  assert.ok(dkUGate, 'Missing tn_dk_u_gate on tn_deck_api');
+  assert.equal(
+    (outEdges.get('tn_deck_api') || []).some((e) => e.target === 'tn_dk_u_gate'),
+    true,
+    'tn_deck_api must route directly into tn_dk_u_gate',
+  );
+  assert.equal(nodes.get('tn_dk_u_gate_msg')?.data?.data?.ephemeral, true, 'tn_dk_u_gate_msg must be ephemeral');
+  assert.equal(nodes.get('tn_dk_u_gate_done_msg')?.data?.data?.ephemeral, true, 'tn_dk_u_gate_done_msg must be ephemeral');
+  assert.equal(nodes.get('tn_dk_u_gate_btn')?.data?.data?.who_can_press, 'everyone', 'tn_dk_u_gate_btn must allow party members (everyone)');
+
+  // 15b. Exact 31-layer converging DAG (L0 tn_start_msg + tn_adv_api_L1..L30)
+  const sharedIds = ['tn_deck_api', 'tn_cash_api', 'tn_ref_api', 'tn_adv_err_msg', 'tn_finish_msg'];
+  for (const sid of sharedIds) {
+    assert.ok(nodes.has(sid), `Missing single shared node ${sid}`);
+    assert.equal(
+      [...nodes.keys()].filter((id) => id === sid || id.startsWith(`${sid}_L`)).length,
+      1,
+      `Shared node ${sid} must not be duplicated per layer`,
+    );
+  }
+  assert.ok(nodes.has('tn_start_msg'), 'Missing L0 tn_start_msg');
+
+  const getAttachedButtons = (msgId) => (outEdges.get(msgId) || [])
+    .filter((e) => e.sourceHandle === 'components_source')
+    .map((e) => nodes.get(e.target))
+    .filter((n) => n && n.type === 'advMessageButton');
+
+  const getActionTargetId = (nodeId) => (outEdges.get(nodeId) || []).find((e) => e.sourceHandle === 'action')?.target || null;
+
+  // Verify L0 (tn_start_msg) and tn_hub_active_msg wire into shared deck/cash/ref and tn_adv_api_L1
+  for (const entryMsgId of ['tn_start_msg', 'tn_hub_active_msg']) {
+    const btns = getAttachedButtons(entryMsgId);
+    const byActionTarget = new Map(btns.map((b) => [getActionTargetId(b.id), b]));
+    assert.ok(byActionTarget.has('tn_deck_api'), `${entryMsgId} must wire to tn_deck_api`);
+    assert.ok(byActionTarget.has('tn_adv_api_L1'), `${entryMsgId} must wire to tn_adv_api_L1`);
+    assert.ok(byActionTarget.has('tn_cash_api'), `${entryMsgId} must wire to tn_cash_api`);
+    assert.ok(byActionTarget.has('tn_ref_api'), `${entryMsgId} must wire to tn_ref_api`);
+  }
+
+  // Verify L1..L30 nodes, convergence, and per-layer stage wiring
+  for (let k = 1; k <= 30; k += 1) {
+    const apiNode = nodes.get(`tn_adv_api_L${k}`);
+    assert.ok(apiNode, `Missing tn_adv_api_L${k}`);
+    assert.equal(apiNode.data?.data?.name, `tn_adv_res_L${k}`, `tn_adv_api_L${k} must write tn_adv_res_L${k}`);
+
+    const cAdvOk = nodes.get(`tn_adv_ok_L${k}`);
+    assert.ok(cAdvOk, `Missing tn_adv_ok_L${k}`);
+    assert.equal(cAdvOk.data?.data?.base_value, `{tn_adv_res_L${k}.response.success}`);
+
+    // Error branch converges to shared tn_adv_err_msg via set_unique_variable
+    const errTitleSv = nodes.get(`tn_sv_err_title_L${k}`);
+    const errDescSv = nodes.get(`tn_sv_err_desc_L${k}`);
+    assert.ok(errTitleSv && errDescSv, `Layer ${k} missing set_unique_variable error nodes`);
+    assert.equal(errTitleSv.data?.data?.reference, 'tn_adv_err_title');
+    assert.equal(errTitleSv.data?.data?.value, `{tn_adv_res_L${k}.response.title}`);
+    assert.equal(errDescSv.data?.data?.reference, 'tn_adv_err_desc');
+    assert.equal(errDescSv.data?.data?.value, `{tn_adv_res_L${k}.response.description}`);
+    assert.equal(getActionTargetId(`tn_adv_ok_L${k}_no`), errTitleSv.id);
+    assert.equal(getActionTargetId(errTitleSv.id), errDescSv.id);
+    assert.equal(getActionTargetId(errDescSv.id), 'tn_adv_err_msg');
+
+    // Finish convergence nodes (L30 directly on cAdvOk.yes; L1..L29 on cFinish.yes)
+    const finTitleSv = nodes.get(`tn_sv_fin_title_L${k}`);
+    const finDescSv = nodes.get(`tn_sv_fin_desc_L${k}`);
+    const finImgSv = nodes.get(`tn_sv_fin_img_L${k}`);
+    const finLogSv = nodes.get(`tn_sv_fin_weblog_L${k}`);
+    assert.ok(finTitleSv && finDescSv && finImgSv && finLogSv, `Layer ${k} missing set_unique_variable finish nodes`);
+    assert.equal(finTitleSv.data?.data?.reference, 'tn_fin_title');
+    assert.equal(finDescSv.data?.data?.reference, 'tn_fin_desc');
+    assert.equal(finImgSv.data?.data?.reference, 'tn_fin_img');
+    assert.equal(finLogSv.data?.data?.reference, 'tn_fin_weblog');
+    assert.equal(getActionTargetId(finTitleSv.id), finDescSv.id);
+    assert.equal(getActionTargetId(finDescSv.id), finImgSv.id);
+    assert.equal(getActionTargetId(finImgSv.id), finLogSv.id);
+    assert.equal(getActionTargetId(finLogSv.id), 'tn_finish_weblog_cond');
+
+    if (k === 30) {
+      assert.equal(getActionTargetId('tn_adv_ok_L30_yes'), finTitleSv.id, 'L30 success must converge directly into finish flow');
+      assert.equal(nodes.has('tn_stage_msg_L30'), false, 'L30 must finish directly without spawning L31 stage buttons');
+    } else {
+      const cFin = nodes.get(`tn_adv_fin_L${k}`);
+      assert.ok(cFin, `Missing tn_adv_fin_L${k}`);
+      assert.equal(cFin.data?.data?.base_value, `{tn_adv_res_L${k}.response.run_finished}`);
+      assert.equal(getActionTargetId(`tn_adv_ok_L${k}_yes`), cFin.id);
+      assert.equal(getActionTargetId(`tn_adv_fin_L${k}_yes`), finTitleSv.id);
+
+      const cLog = nodes.get(`tn_adv_log_L${k}`);
+      assert.ok(cLog, `Missing tn_adv_log_L${k}`);
+      assert.equal(cLog.data?.data?.base_value, `{tn_adv_res_L${k}.response.web_log_url}`);
+      const cLogYes = nodes.get(`tn_adv_log_L${k}_yes`);
+      assert.equal(cLogYes?.data?.data?.type, 'matches_pattern');
+      assert.equal(cLogYes?.data?.data?.comparison_value, '^https://');
+      assert.equal(getActionTargetId(`tn_adv_fin_L${k}_no`), cLog.id);
+      assert.equal(getActionTargetId(`tn_adv_log_L${k}_yes`), `tn_stage_msg_L${k}`);
+      assert.equal(getActionTargetId(`tn_adv_log_L${k}_no`), 'tn_stage_nolog_msg');
+
+      const stgMsg = nodes.get(`tn_stage_msg_L${k}`);
+      assert.ok(stgMsg, `Missing tn_stage_msg_L${k}`);
+      const stgBtns = getAttachedButtons(`tn_stage_msg_L${k}`);
+      assert.equal(stgBtns.length, 5, `tn_stage_msg_L${k} must have 5 buttons (4 stage actions + 1 LINK)`);
+      const byTarget = new Map(stgBtns.filter((b) => b.data?.data?.style !== 'LINK').map((b) => [getActionTargetId(b.id), b]));
+      assert.ok(byTarget.has('tn_deck_api'), `L${k} must wire to tn_deck_api`);
+      assert.ok(byTarget.has(`tn_adv_api_L${k + 1}`), `L${k} must wire to tn_adv_api_L${k + 1}`);
+      assert.ok(byTarget.has('tn_cash_api'), `L${k} must wire to tn_cash_api`);
+      assert.ok(byTarget.has('tn_ref_api'), `L${k} must wire to tn_ref_api`);
+    }
+  }
+
+  // 15c. Separated idle vs active Hub & ZERO tn_btn_wiki / Cẩm Nang / Web Wiki
+  const activeCond = nodes.get('tn_hub_active_cond');
+  assert.ok(activeCond, 'Missing tn_hub_active_cond');
+  assert.equal(activeCond.data?.data?.base_value, '{tn_hub_res.response.has_active_run}');
+  assert.equal(nodes.get('tn_hub_active_cond_yes')?.data?.data?.type, 'equal_to');
+  assert.equal(nodes.get('tn_hub_active_cond_yes')?.data?.data?.comparison_value, 'true');
+  assert.equal(getActionTargetId('tn_hub_active_cond_no'), 'tn_hub_idle_msg');
+  assert.equal(getActionTargetId('tn_hub_active_cond_yes'), 'tn_hub_active_msg');
+
+  const idleBtns = getAttachedButtons('tn_hub_idle_msg');
+  assert.equal(idleBtns.length, 1, 'Idle hub must have ONLY [Khai Mở Giải Đấu (Solo / Party)]');
+  assert.equal(idleBtns[0].id, 'tn_btn_start');
+
+  const activeBtns = getAttachedButtons('tn_hub_active_msg');
+  assert.equal(activeBtns.some((b) => b.id === 'tn_btn_start' || /Khai Mở/i.test(b.data?.data?.label || '')), false);
+  assert.equal(activeBtns.length, 4, 'Active hub must have 4 action buttons and zero LINK/wiki buttons');
+
+  for (const n of nodes.values()) {
+    assert.notEqual(n.id, 'tn_btn_wiki', 'tn_btn_wiki must be removed');
+    if (n.type === 'advMessageButton') {
+      const lbl = String(n.data?.data?.label || '');
+      assert.equal(/Cẩm Nang|Web Wiki/i.test(lbl), false, `Forbidden wiki label on button ${n.id}: ${lbl}`);
+    }
+  }
+
+  // 15d. Left-to-Right weight ordering (higher weight = further left)
+  const checkDeckWeights = (msgId) => {
+    const btns = getAttachedButtons(msgId);
+    const p1 = btns.find((b) => b.data?.data?.label === 'Chọn #1');
+    const p2 = btns.find((b) => b.data?.data?.label === 'Chọn #2');
+    const p3 = btns.find((b) => b.data?.data?.label === 'Chọn #3');
+    assert.ok(p1 && p2 && p3, `${msgId} must have Chọn #1/#2/#3 buttons`);
+    assert.equal(p1.data.data.weight, '3');
+    assert.equal(p2.data.data.weight, '2');
+    assert.equal(p3.data.data.weight, '1');
+  };
+  checkDeckWeights('tn_deck_eph_msg');
+  checkDeckWeights('tn_reroll_deck_msg');
+
+  const checkStageWeights = (msgId, expectLinkBtn) => {
+    const btns = getAttachedButtons(msgId);
+    const bDeck = btns.find((b) => /Bốc 3 Thẻ/i.test(b.data?.data?.label || ''));
+    const bAdv = btns.find((b) => /Sang Ải Tiếp/i.test(b.data?.data?.label || ''));
+    const bCash = btns.find((b) => /Dừng Giải Chốt Quà/i.test(b.data?.data?.label || ''));
+    const bRef = btns.find((b) => /Làm Mới Sảnh/i.test(b.data?.data?.label || ''));
+    assert.ok(bDeck && bAdv && bCash && bRef, `${msgId} missing stage buttons`);
+    assert.equal(bDeck.data.data.row, '1');
+    assert.equal(bAdv.data.data.row, '1');
+    assert.equal(bCash.data.data.row, '1');
+    assert.equal(bDeck.data.data.weight, '3');
+    assert.equal(bAdv.data.data.weight, '2');
+    assert.equal(bCash.data.data.weight, '1');
+    assert.equal(bRef.data.data.row, '2');
+    if (expectLinkBtn) {
+      const bLink = btns.find((b) => b.data?.data?.style === 'LINK');
+      assert.ok(bLink, `${msgId} missing LINK button`);
+      assert.equal(bLink.data.data.row, '2');
+      assert.ok(Number(bRef.data.data.weight) > Number(bLink.data.data.weight), `${msgId} Row 2 Làm Mới Sảnh weight must exceed LINK button`);
+    }
+  };
+  checkStageWeights('tn_start_msg', false);
+  checkStageWeights('tn_hub_active_msg', false);
+  for (let k = 1; k <= 29; k += 1) {
+    checkStageWeights(`tn_stage_msg_L${k}`, true);
+  }
+
+  // 15e. Zero 1h/6h text anywhere & Safe LINK Button Guard
+  const DURATION_LEAK_RE = /(^|\W)(1h|6h|1 giờ|6 giờ)(\W|$)/i;
+  for (const n of nodes.values()) {
+    const dd = n.data?.data || {};
+    if (n.type === 'root') {
+      assert.equal(DURATION_LEAK_RE.test(String(n.data?.description || '')), false, 'Slash description leaked 1h/6h');
+    }
+    if (n.type === 'advMessageButton') {
+      assert.equal(DURATION_LEAK_RE.test(String(dd.label || '')), false, `Button ${n.id} label leaked 1h/6h: ${dd.label}`);
+    }
+    if (n.type === 'action' && dd.type === 'advanced_message') {
+      for (const emb of (dd.message?.embeds || [])) {
+        const txt = `${emb.title || ''}\n${emb.description || ''}\n${emb.footer?.text || ''}`;
+        assert.equal(DURATION_LEAK_RE.test(txt), false, `Message ${n.id} leaked 1h/6h: ${txt}`);
+      }
+    }
+  }
+
+  const forbiddenLinkMsgIds = [
+    'tn_start_msg',
+    'tn_hub_idle_msg',
+    'tn_hub_active_msg',
+    'tn_hub_err_msg',
+    'tn_start_err_msg',
+    'tn_adv_err_msg',
+    'tn_deck_eph_msg',
+    'tn_deck_err_msg',
+    'tn_reroll_deck_msg',
+    'tn_reroll_err_msg',
+    'tn_cash_sum_msg',
+    'tn_cash_err_msg',
+    'tn_ref_msg',
+    'tn_ref_err_msg',
+    'tn_stage_nolog_msg',
+    'tn_finish_nolog_msg',
+  ];
+  for (const msgId of forbiddenLinkMsgIds) {
+    assert.ok(nodes.has(msgId), `Expected message node ${msgId}`);
+    const links = getAttachedButtons(msgId).filter((b) => b.data?.data?.style === 'LINK');
+    assert.equal(links.length, 0, `${msgId} must NEVER have a LINK button`);
+  }
+
+  const allLinkButtons = [...nodes.values()].filter((n) => n.type === 'advMessageButton' && n.data?.data?.style === 'LINK');
+  assert.equal(allLinkButtons.length, 30, `Expected exactly 30 LINK buttons (29 on L1..L29 + 1 on tn_finish_msg), got ${allLinkButtons.length}`);
+  for (const lb of allLinkButtons) {
+    assert.equal(lb.data.data.label, 'Xem Nhật Ký Trận Đấu', `LINK button ${lb.id} must have exact label`);
+    assert.equal(lb.data.data.showReplies, undefined, `LINK button ${lb.id} must omit showReplies`);
+    assert.equal(lb.data.data.who_can_press, undefined, `LINK button ${lb.id} must omit who_can_press`);
+    const parentMsgEdge = (inEdges.get(lb.id) || []).find((e) => e.sourceHandle === 'components_source');
+    assert.ok(parentMsgEdge, `LINK button ${lb.id} missing parent message`);
+    const msgInEdges = inEdges.get(parentMsgEdge.source) || [];
+    assert.equal(msgInEdges.length, 1, `Message ${parentMsgEdge.source} with LINK button must be gated by single condition branch`);
+    const branchNode = nodes.get(msgInEdges[0].source);
+    assert.equal(branchNode?.type, 'conditionChild');
+    assert.equal(branchNode?.data?.data?.type, 'matches_pattern');
+    assert.equal(branchNode?.data?.data?.comparison_value, '^https://');
+    const condId = (inEdges.get(branchNode.id) || [])[0]?.source;
+    const condNode = nodes.get(condId);
+    assert.equal(condNode?.type, 'condition');
+    assert.ok(
+      /(web_log|tn_fin_weblog)/i.test(String(condNode?.data?.data?.base_value || '')),
+      `LINK guard condition ${condId} must test web_log_url / tn_fin_weblog`,
+    );
+  }
+
+  // 15f. who_can_press policy across ALL interactive buttons
+  for (const b of [...nodes.values()].filter((n) => n.type === 'advMessageButton' && n.data?.data?.style !== 'LINK')) {
+    const lbl = String(b.data?.data?.label || '');
+    const who = b.data?.data?.who_can_press;
+    if (/(Bốc 3 Thẻ|Làm Mới|Chọn #[1-3]|Đổi Lại Thẻ)/i.test(lbl) || b.id === 'tn_dk_u_gate_btn') {
+      assert.equal(who, 'everyone', `Button ${b.id} (${lbl}) must allow who_can_press='everyone'`);
+    } else if (/(Khai Mở|Sang Ải Tiếp|Dừng Giải Chốt Quà)/i.test(lbl) || b.id === 'tn_u_gate_btn') {
+      assert.equal(who, 'user', `Button ${b.id} (${lbl}) must enforce who_can_press='user'`);
+    } else {
+      assert.fail(`Unexpected non-LINK button ${b.id} (${lbl})`);
+    }
+  }
+
+  // 15g. Review Focus #5 simulation: WAITING_FOR_PARTY_PICKS / advance error on any layer L1..L30
+  // routes to shared tn_adv_err_msg (ephemeral: true) WITHOUT reaching tn_stage_msg_L{k} or tn_finish_msg
+  const advErrMsg = nodes.get('tn_adv_err_msg');
+  assert.equal(advErrMsg?.data?.data?.ephemeral, true);
+  assert.equal(advErrMsg?.data?.data?.message?.embeds?.[0]?.title, '{tn_adv_err_title}');
+  assert.equal(advErrMsg?.data?.data?.message?.embeds?.[0]?.description, '{tn_adv_err_desc}');
+
+  const walkFromAdvance = (k, initialVars) => {
+    const visited = [];
+    let cur = `tn_adv_api_L${k}`;
+    const vars = { ...initialVars };
+    while (cur && visited.length < 30) {
+      visited.push(cur);
+      const n = nodes.get(cur);
+      if (n.type === 'action' && n.data?.data?.type === 'set_unique_variable') {
+        const rawVal = String(n.data.data.value || '').replace(/^\{|\}$/g, '');
+        vars[n.data.data.reference] = vars[rawVal] ?? '';
+      }
+      if (n.type === 'condition') {
+        const baseKey = String(n.data.data.base_value || '').replace(/^\{|\}$/g, '');
+        const val = String(vars[baseKey] ?? '');
+        const childEdges = outEdges.get(cur) || [];
+        const matchChild = childEdges
+          .map((e) => nodes.get(e.target))
+          .find((c) => {
+            const cd = c?.data?.data;
+            if (!cd) return false;
+            if (cd.type === 'equal_to') {
+              return val.toLowerCase() === String(cd.comparison_value || '').toLowerCase();
+            }
+            if (cd.type === 'matches_pattern') {
+              return new RegExp(String(cd.comparison_value || '').trim(), 'i').test(val);
+            }
+            return false;
+          });
+        const elseChild = childEdges
+          .map((e) => nodes.get(e.target))
+          .find((c) => c?.data?.data?.type === 'else');
+        cur = (matchChild || elseChild)?.id || null;
+        continue;
+      }
+      const nextEdge = (outEdges.get(cur) || []).find((e) => e.sourceHandle !== 'components_source');
+      cur = nextEdge?.target || null;
+    }
+    return { visited, vars };
+  };
+
+  for (let k = 1; k <= 30; k += 1) {
+    // Path 1: WAITING_FOR_PARTY_PICKS / advance error -> shared tn_adv_err_msg (ephemeral)
+    const errWalk = walkFromAdvance(k, {
+      [`tn_adv_res_L${k}.response.success`]: 'false',
+      [`tn_adv_res_L${k}.response.title`]: 'ĐANG CHỜ ĐỒNG ĐỘI CHỌN THẺ (45S)',
+      [`tn_adv_res_L${k}.response.description`]: 'WAITING_FOR_PARTY_PICKS',
+    });
+    assert.equal(errWalk.visited.at(-1), 'tn_adv_err_msg', `Layer ${k} error path must terminate at shared tn_adv_err_msg`);
+    assert.equal(errWalk.visited.includes(`tn_stage_msg_L${k}`), false, `Layer ${k} error must NOT advance to tn_stage_msg_L${k}`);
+    assert.equal(errWalk.visited.includes('tn_finish_msg'), false, `Layer ${k} error must NOT reach tn_finish_msg`);
+    assert.equal(errWalk.vars.tn_adv_err_title, 'ĐANG CHỜ ĐỒNG ĐỘI CHỌN THẺ (45S)');
+    assert.equal(errWalk.vars.tn_adv_err_desc, 'WAITING_FOR_PARTY_PICKS');
+
+    // Path 2: Wipe (L1..L29) or Victory/Wipe (L30) with web_log_url -> shared tn_finish_msg (with LINK)
+    const finWalk = walkFromAdvance(k, {
+      [`tn_adv_res_L${k}.response.success`]: 'true',
+      [`tn_adv_res_L${k}.response.run_finished`]: 'true',
+      [`tn_adv_res_L${k}.response.title`]: `FIN_${k}`,
+      [`tn_adv_res_L${k}.response.description`]: `SUMMARY_${k}`,
+      [`tn_adv_res_L${k}.response.image_url`]: `https://api.thodong.com/api/battle/report/b_${k}.webp`,
+      [`tn_adv_res_L${k}.response.web_log_url`]: `https://api.thodong.com/api/battle/logs/b_${k}/view`,
+    });
+    assert.equal(finWalk.visited.at(-1), 'tn_finish_msg', `Layer ${k} finish path with web_log_url must terminate at tn_finish_msg`);
+    assert.equal(finWalk.vars.tn_fin_title, `FIN_${k}`);
+    assert.equal(finWalk.vars.tn_fin_weblog, `https://api.thodong.com/api/battle/logs/b_${k}/view`);
+
+    // Path 3: Finish without web_log_url -> tn_finish_nolog_msg (no LINK button!)
+    const finNoLogWalk = walkFromAdvance(k, {
+      [`tn_adv_res_L${k}.response.success`]: 'true',
+      [`tn_adv_res_L${k}.response.run_finished`]: 'true',
+      [`tn_adv_res_L${k}.response.title`]: `FIN_NOLOG_${k}`,
+      [`tn_adv_res_L${k}.response.description`]: `SUMMARY_NOLOG_${k}`,
+      [`tn_adv_res_L${k}.response.image_url`]: '',
+      [`tn_adv_res_L${k}.response.web_log_url`]: '',
+    });
+    assert.equal(finNoLogWalk.visited.at(-1), 'tn_finish_nolog_msg', `Layer ${k} finish without web_log_url must route to tn_finish_nolog_msg`);
+
+    if (k < 30) {
+      // Path 4: Stage cleared with web_log_url -> tn_stage_msg_L{k}
+      const stgWalk = walkFromAdvance(k, {
+        [`tn_adv_res_L${k}.response.success`]: 'true',
+        [`tn_adv_res_L${k}.response.run_finished`]: 'false',
+        [`tn_adv_res_L${k}.response.web_log_url`]: `https://api.thodong.com/api/battle/logs/s_${k}/view`,
+      });
+      assert.equal(stgWalk.visited.at(-1), `tn_stage_msg_L${k}`);
+
+      // Path 5: Stage cleared without web_log_url -> tn_stage_nolog_msg (safe fallback, zero LINK button!)
+      const stgNoLogWalk = walkFromAdvance(k, {
+        [`tn_adv_res_L${k}.response.success`]: 'true',
+        [`tn_adv_res_L${k}.response.run_finished`]: 'false',
+        [`tn_adv_res_L${k}.response.web_log_url`]: '',
+      });
+      assert.equal(stgNoLogWalk.visited.at(-1), 'tn_stage_nolog_msg');
+    }
   }
 });

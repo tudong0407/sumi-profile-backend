@@ -1,14 +1,13 @@
 /**
  * scripts/deploy_v2_2_wave5_botghost.mjs
- * Trien khai SuMi Ver 2.2 Dot 5 + Hotfix len BotGhost Dashboard qua Edge CDP (http://127.0.0.1:9222):
- *   1. /tournament (`buildTournamentV22Command`, < 220 elements, <= 40 V2 components/msg):
- *      - Public Stage Hub (`GET /api/tournament/hub/{user_id}`, `banner_tournament_arena.webp`, `tourn_crest_emblem`)
- *      - `[Khai Mở Giải Đấu (Solo / Party)]` (`POST /api/tournament/start`, `who_can_press: 'user'`)
- *      - `[Bốc Bộ Thẻ Cơ Duyên Cá Nhân]` (`POST /api/tournament/deck`, `who_can_press: 'everyone'` so Party 2p/3p members
- *        can open their own Personal Ephemeral Action Deck `ephemeral: true, target: { reply: true }` with
- *        `[Chọn #1]`, `[Chọn #2]`, `[Chọn #3]` -> `POST /api/tournament/pick` & `[Đổi Lại Thẻ (1/Chương)]` -> `POST /api/tournament/reroll`)
- *      - `[Sang Ải Tiếp (Đội Trưởng)]` (`POST /api/tournament/advance` -> edits Public Hub or renders Boss Battle Card + 6h Web Log link)
- *      - `[Dừng Giải Chốt Quà]` (`POST /api/tournament/cashout` -> renders Grand Summary Table with `tourn_grand_chest`)
+ * Trien khai SuMi Ver 2.3 /tournament (31-layer converging DAG) & Ver 2.2 /updates + hotfix len BotGhost:
+ *   1. /tournament (`buildTournamentV22Command`, <= 1800 elements, 0 cycles, 0 duplicate API names):
+ *      - Separated Idle vs Active Hub (`tn_hub_active_cond` checks `has_active_run == true`, NO `tn_btn_wiki`)
+ *      - `L0` (`tn_start_msg`) + `L1..L30` (`tn_adv_api_L1..L30` with unique `tn_adv_res_L1..L30`)
+ *      - All 31 layers converge cleanly via `set_unique_variable` into single shared `tn_deck_api` (w/ ephemeral `tn_dk_u`),
+ *        `tn_cash_api`, `tn_ref_api`, `tn_adv_err_msg`, and `tn_finish_msg`
+ *      - Left-to-right `weight` ordering (3 > 2 > 1), guarded `'Xem Nhật Ký Trận Đấu'` LINK buttons (`^https://`),
+ *        zero `1h`/`6h` duration labels, and strict `who_can_press` policies (`everyone` vs `user`).
  *   2. /updates (`buildUpdatesV22Command`):
  *      - Synced for Ver `2.2` (`GET /api/update`, `[Xác Nhận Đã Đọc & Nhận Quà v2.2]` -> `POST /api/update/ack`)
  *   3. Hotfix `patchInvAndLuyendanWhoCanPress(rawTree)`:
@@ -105,6 +104,14 @@ function apiAction(gb, id, resVar, method, url, rawBody = '', pos = { x: 0, y: 0
         failOnError: false,
       },
     },
+    success_handles: false,
+  }, pos);
+}
+
+function setUniqueVar(gb, id, reference, value, pos = { x: 0, y: 0 }) {
+  return gb.act(id, 'set_unique_variable', {
+    reference,
+    value,
     success_handles: false,
   }, pos);
 }
@@ -241,12 +248,20 @@ function addSelectMenu(gb, id, parentMsgId, {
 }
 
 function attachUpdateAckV22(gb, prefix, sourceNodeId, resVarName, opts = {}) {
-  const noBranchId = attachUpdateAckBranch(gb, prefix, sourceNodeId, resVarName, opts);
+  const whoCanPress = opts.who_can_press || 'user';
+  const noBranchId = attachUpdateAckBranch(gb, prefix, sourceNodeId, resVarName, {
+    ...opts,
+    who_can_press: whoCanPress,
+  });
   for (const n of gb.nodes) {
     if (n.id === `${prefix}_gate_btn` && n.data?.data) {
       n.data.data.label = ACK_BTN_V22_LABEL;
-      n.data.data.who_can_press = 'user';
-      n.data.data.who_can_press_message = AUTHOR_ONLY_MSG;
+      n.data.data.who_can_press = whoCanPress;
+      if (whoCanPress === 'user') {
+        n.data.data.who_can_press_message = AUTHOR_ONLY_MSG;
+      } else {
+        delete n.data.data.who_can_press_message;
+      }
     }
     if (n.id === `${prefix}_gate_done_msg` && n.data?.data?.message?.embeds?.[0]) {
       n.data.data.message.embeds[0].title = `${em('su_sparkle')} ĐÃ XÁC NHẬN CẬP NHẬT v2.2 (+1.500 LT)`;
@@ -256,46 +271,444 @@ function attachUpdateAckV22(gb, prefix, sourceNodeId, resVarName, opts = {}) {
 }
 
 // ============================================================================
-// 1. /tournament — Đấu Trường Roguelike Đội Hình Ảo 30 Ải (< 220 els, <= 40 V2)
+// 1. /tournament — Đấu Trường Roguelike Đội Hình Ảo 30 Ải (31-Layer Converging DAG)
 // ============================================================================
 export function buildTournamentV22Command() {
   const gb = new GraphBuilder();
   const root = gb.rootSlash(
     'tournament',
-    'Đấu Trường Vạn Giới Thí Luyện (/tournament) — Roguelike 30 Ải Solo & Party 1–3 người (trần 15.000 LT)',
+    'Đấu Trường Vạn Giới (/tournament) — Roguelike 30 Ải Solo & Party 1–3 người (trần 15.000 LT)',
     { ephemeral: false },
   );
   gb.errorHandlerWait();
 
+  const attachLinkBtn = (btnId, parentMsgId, urlExpr, row = '2', weight = '1', pos = { x: 0, y: 0 }) => {
+    const starEid = uidId('su_realm_star');
+    gb.advBtn(btnId, parentMsgId, {
+      label: 'Xem Nhật Ký Trận Đấu',
+      style: 'LINK',
+      URL: urlExpr,
+      ...(starEid
+        ? { emoji: { id: starEid, name: 'su_realm_star', animated: Boolean(CUSTOM_EMOJIS_RAW.su_realm_star?.animated) }, emoji_id: starEid }
+        : {}),
+      row: String(row),
+      weight: String(weight),
+      orderComponent: true,
+    }, pos);
+    const linkNode = gb.nodes.find((n) => n.id === btnId);
+    if (linkNode?.data?.data) {
+      delete linkNode.data.data.showReplies;
+      delete linkNode.data.data.who_can_press;
+      delete linkNode.data.data.who_can_press_message;
+    }
+    return btnId;
+  };
+
+  // --- Shared Terminals & Converging Action Clusters ---
+  // 1. Shared Advance Error Message (converged via set_unique_variable from L1..L30)
+  const advErrMsg = embedMsg(gb, 'tn_adv_err_msg', {
+    title: '{tn_adv_err_title}',
+    description: '{tn_adv_err_desc}',
+    color: '#ef4444',
+    ephemeral: true,
+  }, { x: 1800, y: 1800 });
+
+  // 2. Shared Finish Flow (converged via set_unique_variable from L1..L30)
+  const finishWeblogCond = gb.cmp(
+    'tn_finish_weblog_cond',
+    '{tn_fin_weblog}',
+    '^https://',
+    'matches_pattern',
+    { ignoreCase: true },
+    { x: 2400, y: 1800 },
+  );
+  const finishMsg = embedMsg(gb, 'tn_finish_msg', {
+    title: '{tn_fin_title}',
+    description: '{tn_fin_desc}',
+    thumbnailUrl: TOURNAMENT_CHEST_URL,
+    imageUrl: '{tn_fin_img}',
+    color: '#eab308',
+    ephemeral: false,
+  }, { x: 2240, y: 2000 });
+  gb.link(finishWeblogCond.yes, finishMsg);
+  attachLinkBtn('tn_btn_finish_weblog', finishMsg, '{tn_fin_weblog}', '1', '1', { x: 2240, y: 2160 });
+
+  const finishNologMsg = embedMsg(gb, 'tn_finish_nolog_msg', {
+    title: '{tn_fin_title}',
+    description: '{tn_fin_desc}',
+    thumbnailUrl: TOURNAMENT_CHEST_URL,
+    imageUrl: '{tn_fin_img}',
+    color: '#eab308',
+    ephemeral: false,
+  }, { x: 2560, y: 2000 });
+  gb.link(finishWeblogCond.no, finishNologMsg);
+
+  // 3. Shared Deck Cluster (POST /api/tournament/deck + Ephemeral tn_dk_u + Picks + Reroll)
+  const deckApi = apiAction(
+    gb,
+    'tn_deck_api',
+    'tn_deck_res',
+    'POST',
+    `${BACKEND_BASE}/api/tournament/deck`,
+    JSON.stringify({
+      userId: '{user_id}',
+      username: '{user_displayName}',
+    }),
+    { x: -1600, y: 1200 },
+  );
+  const deckGateOk = attachUpdateAckV22(gb, 'tn_dk_u', deckApi, 'tn_deck_res', {
+    ephemeral: true,
+    who_can_press: 'everyone',
+    x: -1600,
+    y: 1380,
+  });
+  const cDeckOk = gb.cmp('tn_deck_ok', '{tn_deck_res.response.success}', 'true', 'equal_to', { ignoreCase: true }, { x: -1600, y: 1580 });
+  gb.link(deckGateOk, cDeckOk.condId);
+
+  const deckEphMsg = embedMsg(gb, 'tn_deck_eph_msg', {
+    title: '{tn_deck_res.response.title}',
+    description: '{tn_deck_res.response.description}',
+    imageUrl: '{tn_deck_res.response.image_url}',
+    color: '#8b5cf6',
+    ephemeral: true,
+  }, { x: -1800, y: 1760 });
+  gb.link(cDeckOk.yes, deckEphMsg);
+
+  const deckErrMsg = embedMsg(gb, 'tn_deck_err_msg', {
+    title: '{tn_deck_res.response.title}',
+    description: '{tn_deck_res.response.description}',
+    color: '#ef4444',
+    ephemeral: true,
+  }, { x: -1360, y: 1760 });
+  gb.link(cDeckOk.no, deckErrMsg);
+
+  // Higher weight = further LEFT in BotGhost sort (`Chọn #1` = 3 > `Chọn #2` = 2 > `Chọn #3` = 1)
+  const PICK_CARDS = [
+    { slot: 0, num: 1, weight: '3', label: 'Chọn #1', emoji: 'tourn_card_weapon', dx: -260 },
+    { slot: 1, num: 2, weight: '2', label: 'Chọn #2', emoji: 'tourn_card_blessing', dx: 0 },
+    { slot: 2, num: 3, weight: '1', label: 'Chọn #3', emoji: 'tourn_card_ascension', dx: 260 },
+  ];
+
+  const pickApis = [];
+  for (const pc of PICK_CARDS) {
+    const bx = -1800 + pc.dx;
+    const bPick = gb.advBtn(
+      `tn_dk_b_p${pc.num}`,
+      deckEphMsg,
+      btnCfg(pc.label, 'PRIMARY', '', '1', pc.weight, 'hide', 'everyone', pc.emoji),
+      { x: bx, y: 1940 },
+    );
+    const aPick = apiAction(
+      gb,
+      `tn_dk_api_p${pc.num}`,
+      `tn_dk_res_p${pc.num}`,
+      'POST',
+      `${BACKEND_BASE}/api/tournament/pick`,
+      JSON.stringify({
+        userId: '{user_id}',
+        username: '{user_displayName}',
+        choiceIndex: pc.slot,
+        cardIndex: pc.slot,
+        pickIndex: pc.slot,
+        slot: pc.num,
+      }),
+      { x: bx, y: 2100 },
+    );
+    const cPickOk = gb.cmp(`cmp_ok_tn_dk_msg_p${pc.num}`, `{tn_dk_res_p${pc.num}.response.success}`, 'true', 'equal_to', { ignoreCase: true }, { x: bx, y: 2260 });
+    const mPickOk = embedMsg(gb, `tn_dk_msg_p${pc.num}`, {
+      title: `{tn_dk_res_p${pc.num}.response.title}`,
+      description: `{tn_dk_res_p${pc.num}.response.description}`,
+      imageUrl: `{tn_dk_res_p${pc.num}.response.image_url}`,
+      color: '#10b981',
+      ephemeral: true,
+    }, { x: bx - 90, y: 2440 });
+    const mPickErr = embedMsg(gb, `tn_dk_msg_p${pc.num}_err_br`, {
+      title: `{tn_dk_res_p${pc.num}.response.title}`,
+      description: `{tn_dk_res_p${pc.num}.response.description}`,
+      color: '#ef4444',
+      ephemeral: true,
+    }, { x: bx + 90, y: 2440 });
+    gb.chain([bPick, aPick, cPickOk.condId]);
+    gb.link(cPickOk.yes, mPickOk);
+    gb.link(cPickOk.no, mPickErr);
+    pickApis[pc.num] = aPick;
+  }
+
+  // Reroll Button on Deck -> POST /api/tournament/reroll -> Reroll Deck -> shared pick APIs
+  const bReroll = gb.advBtn(
+    'tn_btn_reroll',
+    deckEphMsg,
+    btnCfg('Đổi Lại Thẻ (1/Chương)', 'SECONDARY', '', '2', '1', 'hide', 'everyone', 'su_gacha_dice'),
+    { x: -1200, y: 1940 },
+  );
+  const rerollApi = apiAction(
+    gb,
+    'tn_reroll_api',
+    'tn_reroll_res',
+    'POST',
+    `${BACKEND_BASE}/api/tournament/reroll`,
+    JSON.stringify({
+      userId: '{user_id}',
+      username: '{user_displayName}',
+    }),
+    { x: -1200, y: 2100 },
+  );
+  const cRerollOk = gb.cmp('tn_reroll_ok', '{tn_reroll_res.response.success}', 'true', 'equal_to', { ignoreCase: true }, { x: -1200, y: 2260 });
+  gb.chain([bReroll, rerollApi, cRerollOk.condId]);
+
+  const rerollDeckMsg = embedMsg(gb, 'tn_reroll_deck_msg', {
+    title: '{tn_reroll_res.response.title}',
+    description: '{tn_reroll_res.response.description}',
+    imageUrl: '{tn_reroll_res.response.image_url}',
+    color: '#a855f7',
+    ephemeral: true,
+  }, { x: -1340, y: 2440 });
+  gb.link(cRerollOk.yes, rerollDeckMsg);
+
+  for (const pc of PICK_CARDS) {
+    const bRrPick = gb.advBtn(
+      `tn_rr_b_p${pc.num}`,
+      rerollDeckMsg,
+      btnCfg(pc.label, 'PRIMARY', '', '1', pc.weight, 'hide', 'everyone', pc.emoji),
+      { x: -1340 + pc.dx, y: 2600 },
+    );
+    gb.link(bRrPick, pickApis[pc.num]);
+  }
+
+  const rerollErrMsg = embedMsg(gb, 'tn_reroll_err_msg', {
+    title: '{tn_reroll_res.response.title}',
+    description: '{tn_reroll_res.response.description}',
+    color: '#ef4444',
+    ephemeral: true,
+  }, { x: -1020, y: 2440 });
+  gb.link(cRerollOk.no, rerollErrMsg);
+
+  // 4. Shared Cashout Cluster (POST /api/tournament/cashout)
+  const cashApi = apiAction(
+    gb,
+    'tn_cash_api',
+    'tn_cash_res',
+    'POST',
+    `${BACKEND_BASE}/api/tournament/cashout`,
+    JSON.stringify({
+      userId: '{user_id}',
+      username: '{user_displayName}',
+    }),
+    { x: -640, y: 1200 },
+  );
+  const cCashOk = gb.cmp('tn_cash_ok', '{tn_cash_res.response.success}', 'true', 'equal_to', { ignoreCase: true }, { x: -640, y: 1380 });
+  gb.link(cashApi, cCashOk.condId);
+
+  const cashSumMsg = embedMsg(gb, 'tn_cash_sum_msg', {
+    title: '{tn_cash_res.response.title}',
+    description: '{tn_cash_res.response.description}',
+    thumbnailUrl: TOURNAMENT_CHEST_URL,
+    imageUrl: '{tn_cash_res.response.image_url}',
+    color: '#eab308',
+    ephemeral: false,
+  }, { x: -780, y: 1560 });
+  gb.link(cCashOk.yes, cashSumMsg);
+
+  const cashErrMsg = embedMsg(gb, 'tn_cash_err_msg', {
+    title: '{tn_cash_res.response.title}',
+    description: '{tn_cash_res.response.description}',
+    color: '#ef4444',
+    ephemeral: true,
+  }, { x: -500, y: 1560 });
+  gb.link(cCashOk.no, cashErrMsg);
+
+  // 5. Shared Refresh Hub Cluster (GET /api/tournament/hub/{user_id}?username=...&avatar=...)
+  const refApi = apiAction(
+    gb,
+    'tn_ref_api',
+    'tn_ref_res',
+    'GET',
+    `${BACKEND_BASE}/api/tournament/hub/{user_id}?username={encode_text[{user_displayName}]}&avatar={encode_text[{user_icon}]}`,
+    '',
+    { x: -180, y: 1200 },
+  );
+  const cRefOk = gb.cmp('cmp_ok_tn_ref_msg', '{tn_ref_res.response.success}', 'true', 'equal_to', { ignoreCase: true }, { x: -180, y: 1380 });
+  gb.link(refApi, cRefOk.condId);
+
+  const refMsg = embedMsg(gb, 'tn_ref_msg', {
+    title: '{tn_ref_res.response.title}',
+    description: '{tn_ref_res.response.description}',
+    thumbnailUrl: TOURNAMENT_CREST_URL,
+    imageUrl: '{tn_ref_res.response.image_url}',
+    color: '#f59e0b',
+    ephemeral: true,
+  }, { x: -300, y: 1560 });
+  gb.link(cRefOk.yes, refMsg);
+
+  const refErrMsg = embedMsg(gb, 'tn_ref_err_msg', {
+    title: '{tn_ref_res.response.title}',
+    description: '{tn_ref_res.response.description}',
+    thumbnailUrl: TOURNAMENT_CREST_URL,
+    color: '#ef4444',
+    ephemeral: true,
+  }, { x: -40, y: 1560 });
+  gb.link(cRefOk.no, refErrMsg);
+
+  // 6. Shared No-Log Fallback Message (clean fallback when web_log_url is empty; NO LINK button & NO cycle!)
+  const stageNologMsg = embedMsg(gb, 'tn_stage_nolog_msg', {
+    title: `${em('tourn_crest_emblem', em('su_arena'))} SẢNH ĐẤU TRƯỜNG VẠN GIỚI — ĐÃ LƯU TIẾN TRÌNH`,
+    description: '• Kết quả trận đấu đã được lưu an toàn!\n• Hãy bấm **Làm Mới Sảnh**, **Bốc 3 Thẻ Cơ Duyên**, **Dừng Giải Chốt Quà** hoặc gõ lại `/tournament` để tiếp tục ải kế tiếp.',
+    thumbnailUrl: TOURNAMENT_CREST_URL,
+    imageUrl: TOURNAMENT_BANNER_URL,
+    color: '#0ea5e9',
+    ephemeral: false,
+  }, { x: 1800, y: 1400 });
+  const nologBtnDeck = gb.advBtn('tn_nolog_btn_deck', stageNologMsg, btnCfg('Bốc 3 Thẻ Cơ Duyên', 'SUCCESS', '', '1', '3', 'hide', 'everyone', 'tourn_card_blessing'), { x: 1620, y: 1560 });
+  const nologBtnCash = gb.advBtn('tn_nolog_btn_cash', stageNologMsg, btnCfg('Dừng Giải Chốt Quà', 'DANGER', '', '1', '1', 'hide', 'user', 'tourn_grand_chest'), { x: 1800, y: 1560 });
+  const nologBtnRef = gb.advBtn('tn_nolog_btn_ref', stageNologMsg, btnCfg('Làm Mới Sảnh', 'SECONDARY', '', '2', '2', 'hide', 'everyone', 'su_sparkle'), { x: 1980, y: 1560 });
+  gb.link(nologBtnDeck, deckApi);
+  gb.link(nologBtnCash, cashApi);
+  gb.link(nologBtnRef, refApi);
+
+  // Helper: attach standard Stage Row 1 (weights 3 > 2 > 1) & Row 2 (Làm Mới 2 > LINK 1)
+  const attachStageButtons = (parentMsgId, prefix, nextAdvApiId, weblogUrlExpr = null, baseX = 0, baseY = 0) => {
+    const bDeck = gb.advBtn(
+      `${prefix}_btn_deck`,
+      parentMsgId,
+      btnCfg('Bốc 3 Thẻ Cơ Duyên', 'SUCCESS', '', '1', '3', 'hide', 'everyone', 'tourn_card_blessing'),
+      { x: baseX - 240, y: baseY },
+    );
+    const bAdv = gb.advBtn(
+      `${prefix}_btn_adv`,
+      parentMsgId,
+      btnCfg('Sang Ải Tiếp', 'PRIMARY', '', '1', '2', 'hide', 'user', 'su_crossed_swords'),
+      { x: baseX - 80, y: baseY },
+    );
+    const bCash = gb.advBtn(
+      `${prefix}_btn_cash`,
+      parentMsgId,
+      btnCfg('Dừng Giải Chốt Quà', 'DANGER', '', '1', '1', 'hide', 'user', 'tourn_grand_chest'),
+      { x: baseX + 80, y: baseY },
+    );
+    const bRef = gb.advBtn(
+      `${prefix}_btn_ref`,
+      parentMsgId,
+      btnCfg('Làm Mới Sảnh', 'SECONDARY', '', '2', '2', 'hide', 'everyone', 'su_sparkle'),
+      { x: baseX + 240, y: baseY },
+    );
+    gb.link(bDeck, deckApi);
+    gb.link(bAdv, nextAdvApiId);
+    gb.link(bCash, cashApi);
+    gb.link(bRef, refApi);
+    if (weblogUrlExpr) {
+      attachLinkBtn(`${prefix}_btn_weblog`, parentMsgId, weblogUrlExpr, '2', '1', { x: baseX + 400, y: baseY });
+    }
+  };
+
+  // --- Pre-create all 30 Advance API Nodes (`tn_adv_api_L1..L30`) ---
+  const advApiNodes = [];
+  for (let k = 1; k <= 30; k += 1) {
+    const xCol = 400 + (k - 1) * 440;
+    advApiNodes[k] = apiAction(
+      gb,
+      `tn_adv_api_L${k}`,
+      `tn_adv_res_L${k}`,
+      'POST',
+      `${BACKEND_BASE}/api/tournament/advance`,
+      JSON.stringify({
+        userId: '{user_id}',
+        username: '{user_displayName}',
+        avatarUrl: '{user_icon}',
+      }),
+      { x: xCol, y: 1200 },
+    );
+  }
+
+  // --- Wire 30 Advance Layers (`L1..L30`) ---
+  for (let k = 1; k <= 30; k += 1) {
+    const xCol = 400 + (k - 1) * 440;
+    const resVar = `tn_adv_res_L${k}`;
+    const cAdvOk = gb.cmp(`tn_adv_ok_L${k}`, `{${resVar}.response.success}`, 'true', 'equal_to', { ignoreCase: true }, { x: xCol, y: 1360 });
+    gb.link(advApiNodes[k], cAdvOk.condId);
+
+    // Advance Error -> set_unique_variable -> shared tn_adv_err_msg
+    const svErrTitle = setUniqueVar(gb, `tn_sv_err_title_L${k}`, 'tn_adv_err_title', `{${resVar}.response.title}`, { x: xCol + 140, y: 1520 });
+    const svErrDesc = setUniqueVar(gb, `tn_sv_err_desc_L${k}`, 'tn_adv_err_desc', `{${resVar}.response.description}`, { x: xCol + 140, y: 1640 });
+    gb.chain([cAdvOk.no, svErrTitle, svErrDesc, advErrMsg]);
+
+    // Finish Set-Unique-Variable Chain (shared for L1..L29 wipes and L30 completion)
+    const svFinTitle = setUniqueVar(gb, `tn_sv_fin_title_L${k}`, 'tn_fin_title', `{${resVar}.response.title}`, { x: xCol - 140, y: 1700 });
+    const svFinDesc = setUniqueVar(gb, `tn_sv_fin_desc_L${k}`, 'tn_fin_desc', `{${resVar}.response.description}`, { x: xCol - 140, y: 1800 });
+    const svFinImg = setUniqueVar(gb, `tn_sv_fin_img_L${k}`, 'tn_fin_img', `{${resVar}.response.image_url}`, { x: xCol - 140, y: 1900 });
+    const svFinLog = setUniqueVar(gb, `tn_sv_fin_weblog_L${k}`, 'tn_fin_weblog', `{${resVar}.response.web_log_url}`, { x: xCol - 140, y: 2000 });
+    gb.chain([svFinTitle, svFinDesc, svFinImg, svFinLog, finishWeblogCond.condId]);
+
+    if (k === 30) {
+      gb.link(cAdvOk.yes, svFinTitle);
+      continue;
+    }
+
+    const cFinish = gb.cmp(`tn_adv_fin_L${k}`, `{${resVar}.response.run_finished}`, 'true', 'equal_to', { ignoreCase: true }, { x: xCol, y: 1540 });
+    gb.link(cAdvOk.yes, cFinish.condId);
+    gb.link(cFinish.yes, svFinTitle);
+
+    const cWebLog = gb.cmp(`tn_adv_log_L${k}`, `{${resVar}.response.web_log_url}`, '^https://', 'matches_pattern', { ignoreCase: true }, { x: xCol, y: 1740 });
+    gb.link(cFinish.no, cWebLog.condId);
+
+    const stgMsg = embedMsg(gb, `tn_stage_msg_L${k}`, {
+      title: `{${resVar}.response.title}`,
+      description: `{${resVar}.response.description}`,
+      thumbnailUrl: TOURNAMENT_CREST_URL,
+      imageUrl: `{${resVar}.response.image_url}`,
+      color: '#0ea5e9',
+      ephemeral: false,
+    }, { x: xCol, y: 1960 });
+    gb.link(cWebLog.yes, stgMsg);
+    gb.link(cWebLog.no, stageNologMsg);
+
+    attachStageButtons(stgMsg, `tn_L${k}`, advApiNodes[k + 1], `{${resVar}.response.web_log_url}`, xCol, 2140);
+  }
+
+  // --- Root -> Hub API -> Update Gate -> Hub OK -> Separated Idle vs Active Hub ---
   const hubApi = apiAction(
     gb,
     'tn_hub_api',
     'tn_hub_res',
     'GET',
-    `${BACKEND_BASE}/api/tournament/hub/{user_id}`,
+    `${BACKEND_BASE}/api/tournament/hub/{user_id}?username={encode_text[{user_displayName}]}&avatar={encode_text[{user_icon}]}`,
     '',
     { x: 0, y: 180 },
   );
   gb.link(root, hubApi);
 
-  const hubOk = attachUpdateAckV22(gb, 'tn_u', hubApi, 'tn_hub_res', { x: 0, y: 340 });
+  const hubGateOk = attachUpdateAckV22(gb, 'tn_u', hubApi, 'tn_hub_res', { x: 0, y: 340 });
 
-  const hubMsg = embedMsg(gb, 'tn_hub_msg', {
+  const cHubOk = gb.cmp('cmp_ok_tn_hub_msg', '{tn_hub_res.response.success}', 'true', 'equal_to', { ignoreCase: true }, { x: 0, y: 520 });
+  gb.link(hubGateOk, cHubOk.condId);
+
+  const hubErrMsg = embedMsg(gb, 'tn_hub_err_msg', {
+    title: '{tn_hub_res.response.title}',
+    description: '{tn_hub_res.response.description}',
+    thumbnailUrl: TOURNAMENT_CREST_URL,
+    color: '#ef4444',
+    ephemeral: false,
+  }, { x: 360, y: 680 });
+  gb.link(cHubOk.no, hubErrMsg);
+
+  const cHubActive = gb.cmp('tn_hub_active_cond', '{tn_hub_res.response.has_active_run}', 'true', 'equal_to', { ignoreCase: true }, { x: -240, y: 680 });
+  gb.link(cHubOk.yes, cHubActive.condId);
+
+  // Branch A: Idle Hub (NO active run -> ONLY [Khai Mở Giải Đấu (Solo / Party)])
+  const hubIdleMsg = embedMsg(gb, 'tn_hub_idle_msg', {
     title: '{tn_hub_res.response.title}',
     description: '{tn_hub_res.response.description}',
     color: '#f59e0b',
     thumbnailUrl: TOURNAMENT_CREST_URL,
     imageUrl: '{tn_hub_res.response.image_url}',
-    actionId: 'tn_hub_msg',
-  }, { x: 0, y: 540 });
-  gb.link(hubOk, hubMsg);
+    ephemeral: false,
+  }, { x: -660, y: 840 });
+  gb.link(cHubActive.no, hubIdleMsg);
 
-  // --- Row 1 Button 1: [Khai Mở Giải Đấu (Solo / Party)] -> POST /api/tournament/start ---
   const bStart = gb.advBtn(
     'tn_btn_start',
-    hubMsg,
+    hubIdleMsg,
     btnCfg('Khai Mở Giải Đấu (Solo / Party)', 'PRIMARY', '', '1', '1', 'hide', 'user', 'tourn_crest_emblem'),
-    { x: -960, y: 820 },
+    { x: -660, y: 980 },
   );
   const startApi = apiAction(
     gb,
@@ -308,315 +721,70 @@ export function buildTournamentV22Command() {
       username: '{user_displayName}',
       avatarUrl: '{user_icon}',
     }),
-    { x: -960, y: 970 },
+    { x: -660, y: 1120 },
   );
-  const cStartOk = gb.cmp('tn_start_ok', '{tn_start_res.response.success}', 'true', 'equal_to', { ignoreCase: true }, { x: -960, y: 1120 });
+  const cStartOk = gb.cmp('tn_start_ok', '{tn_start_res.response.success}', 'true', 'equal_to', { ignoreCase: true }, { x: -660, y: 1260 });
   gb.chain([bStart, startApi, cStartOk.condId]);
 
-  const startPubMsg = embedMsg(gb, 'tn_start_pub_msg', {
+  // L0 (`tn_start_msg`): newly opened run -> stage buttons converge to shared clusters + `tn_adv_api_L1`
+  const startMsg = embedMsg(gb, 'tn_start_msg', {
     title: '{tn_start_res.response.title}',
     description: '{tn_start_res.response.description}',
     color: '#10b981',
     thumbnailUrl: TOURNAMENT_CREST_URL,
     imageUrl: '{tn_start_res.response.image_url}',
     ephemeral: false,
-  }, { x: -1120, y: 1290 });
-  gb.link(cStartOk.yes, startPubMsg);
+  }, { x: -860, y: 1440 });
+  gb.link(cStartOk.yes, startMsg);
+  attachStageButtons(startMsg, 'tn_L0', advApiNodes[1], null, -860, 1600);
 
   const startErrMsg = embedMsg(gb, 'tn_start_err_msg', {
     title: '{tn_start_res.response.title}',
     description: '{tn_start_res.response.description}',
     color: '#ef4444',
     ephemeral: true,
-  }, { x: -800, y: 1290 });
+  }, { x: -460, y: 1440 });
   gb.link(cStartOk.no, startErrMsg);
 
-  // --- Helper: attach [Chọn #1], [Chọn #2], [Chọn #3] onto an ephemeral deck card ---
-  // Note: Ephemeral messages are strictly private to the clicker in Discord, so `who_can_press: 'everyone'`
-  // prevents BotGhost from blocking Party Member #2/#3 against the slash-command invoker while keeping the
-  // deck 100% exclusive to that clicker!
-  const PICK_CARDS = [
-    { slot: 0, num: 1, label: 'Chọn #1', emoji: 'tourn_card_weapon', dx: -240 },
-    { slot: 1, num: 2, label: 'Chọn #2', emoji: 'tourn_card_blessing', dx: 0 },
-    { slot: 2, num: 3, label: 'Chọn #3', emoji: 'tourn_card_ascension', dx: 240 },
-  ];
-
-  const attachEphemeralPickButtons = (parentDeckMsgId, tagPrefix, centerX, baseY) => {
-    for (const pc of PICK_CARDS) {
-      const bx = centerX + pc.dx;
-      const bPick = gb.advBtn(
-        `${tagPrefix}_b_p${pc.num}`,
-        parentDeckMsgId,
-        btnCfg(pc.label, 'PRIMARY', '', '1', String(pc.num), 'hide', 'everyone', pc.emoji),
-        { x: bx, y: baseY },
-      );
-      const aPick = apiAction(
-        gb,
-        `${tagPrefix}_api_p${pc.num}`,
-        `${tagPrefix}_res_p${pc.num}`,
-        'POST',
-        `${BACKEND_BASE}/api/tournament/pick`,
-        JSON.stringify({
-          userId: '{user_id}',
-          username: '{user_displayName}',
-          choiceIndex: pc.slot,
-          cardIndex: pc.slot,
-          pickIndex: pc.slot,
-          slot: pc.num,
-        }),
-        { x: bx, y: baseY + 140 },
-      );
-      const mPick = embedMsg(gb, `${tagPrefix}_msg_p${pc.num}`, {
-        title: `{${tagPrefix}_res_p${pc.num}.response.title}`,
-        description: `{${tagPrefix}_res_p${pc.num}.response.description}`,
-        imageUrl: `{${tagPrefix}_res_p${pc.num}.response.image_url}`,
-        color: '#10b981',
-        ephemeral: true,
-      }, { x: bx, y: baseY + 280 });
-      gb.chain([bPick, aPick, mPick]);
-    }
-  };
-
-  // --- Row 1 Button 2: [Bốc Bộ Thẻ Cơ Duyên Cá Nhân] (`who_can_press: 'everyone'` for Party members!) ---
-  const bDeck = gb.advBtn(
-    'tn_btn_deck',
-    hubMsg,
-    btnCfg('Bốc Bộ Thẻ Cơ Duyên Cá Nhân', 'SUCCESS', '', '1', '2', 'hide', 'everyone', 'tourn_card_blessing'),
-    { x: -160, y: 820 },
-  );
-  const deckApi = apiAction(
-    gb,
-    'tn_deck_api',
-    'tn_deck_res',
-    'POST',
-    `${BACKEND_BASE}/api/tournament/deck`,
-    JSON.stringify({
-      userId: '{user_id}',
-      username: '{user_displayName}',
-    }),
-    { x: -160, y: 970 },
-  );
-  const cDeckOk = gb.cmp('tn_deck_ok', '{tn_deck_res.response.success}', 'true', 'equal_to', { ignoreCase: true }, { x: -160, y: 1120 });
-  gb.chain([bDeck, deckApi, cDeckOk.condId]);
-
-  const deckEphMsg = embedMsg(gb, 'tn_deck_eph_msg', {
-    title: '{tn_deck_res.response.title}',
-    description: '{tn_deck_res.response.description}',
-    imageUrl: '{tn_deck_res.response.image_url}',
-    color: '#8b5cf6',
-    ephemeral: true,
-  }, { x: -320, y: 1290 });
-  gb.link(cDeckOk.yes, deckEphMsg);
-
-  const deckErrMsg = embedMsg(gb, 'tn_deck_err_msg', {
-    title: '{tn_deck_res.response.title}',
-    description: '{tn_deck_res.response.description}',
-    color: '#ef4444',
-    ephemeral: true,
-  }, { x: 80, y: 1290 });
-  gb.link(cDeckOk.no, deckErrMsg);
-
-  attachEphemeralPickButtons(deckEphMsg, 'tn_dk', -560, 1460);
-
-  // Row 2 on Personal Ephemeral Action Deck: [Đổi Lại Thẻ (1/Chương)] -> POST /api/tournament/reroll
-  const bReroll = gb.advBtn(
-    'tn_btn_reroll',
-    deckEphMsg,
-    btnCfg('Đổi Lại Thẻ (1/Chương)', 'SECONDARY', '', '2', '1', 'hide', 'everyone', 'su_gacha_dice'),
-    { x: 140, y: 1460 },
-  );
-  const rerollApi = apiAction(
-    gb,
-    'tn_reroll_api',
-    'tn_reroll_res',
-    'POST',
-    `${BACKEND_BASE}/api/tournament/reroll`,
-    JSON.stringify({
-      userId: '{user_id}',
-      username: '{user_displayName}',
-    }),
-    { x: 140, y: 1610 },
-  );
-  const cRerollOk = gb.cmp('tn_reroll_ok', '{tn_reroll_res.response.success}', 'true', 'equal_to', { ignoreCase: true }, { x: 140, y: 1760 });
-  gb.chain([bReroll, rerollApi, cRerollOk.condId]);
-
-  const rerollDeckMsg = embedMsg(gb, 'tn_reroll_deck_msg', {
-    title: '{tn_reroll_res.response.title}',
-    description: '{tn_reroll_res.response.description}',
-    imageUrl: '{tn_reroll_res.response.image_url}',
-    color: '#a855f7',
-    ephemeral: true,
-  }, { x: 0, y: 1920 });
-  gb.link(cRerollOk.yes, rerollDeckMsg);
-  attachEphemeralPickButtons(rerollDeckMsg, 'tn_rr', 0, 2080);
-
-  const rerollErrMsg = embedMsg(gb, 'tn_reroll_err_msg', {
-    title: '{tn_reroll_res.response.title}',
-    description: '{tn_reroll_res.response.description}',
-    color: '#ef4444',
-    ephemeral: true,
-  }, { x: 340, y: 1920 });
-  gb.link(cRerollOk.no, rerollErrMsg);
-
-  // --- Row 2 Button 1: [Sang Ải Tiếp (Đội Trưởng)] -> POST /api/tournament/advance ---
-  const bAdvance = gb.advBtn(
-    'tn_btn_advance',
-    hubMsg,
-    btnCfg('Sang Ải Tiếp (Đội Trưởng)', 'PRIMARY', '', '2', '1', 'hide', 'user', 'su_crossed_swords'),
-    { x: 640, y: 820 },
-  );
-  const advApi = apiAction(
-    gb,
-    'tn_adv_api',
-    'tn_adv_res',
-    'POST',
-    `${BACKEND_BASE}/api/tournament/advance`,
-    JSON.stringify({
-      userId: '{user_id}',
-      username: '{user_displayName}',
-      avatarUrl: '{user_icon}',
-    }),
-    { x: 640, y: 970 },
-  );
-  const cAdvOk = gb.cmp('tn_adv_ok', '{tn_adv_res.response.success}', 'true', 'equal_to', { ignoreCase: true }, { x: 640, y: 1120 });
-  gb.chain([bAdvance, advApi, cAdvOk.condId]);
-
-  // Boss stages (5, 10, 15, 20, 25, 30) provide a 6h Web Battle Log URL (`web_log_url`) + Canvas Battle Card
-  const cBossLog = gb.cmp(
-    'tn_adv_weblog_cond',
-    '{tn_adv_res.response.web_log_url}',
-    '^https://',
-    'matches_pattern',
-    { ignoreCase: true },
-    { x: 520, y: 1290 },
-  );
-  gb.link(cAdvOk.yes, cBossLog.condId);
-
-  const bossCardMsg = embedMsg(gb, 'tn_adv_boss_msg', {
-    title: '{tn_adv_res.response.title}',
-    description: '{tn_adv_res.response.description}',
-    imageUrl: '{tn_adv_res.response.image_url}',
+  // Branch B: Active Hub (`has_active_run === true` -> 4 combat/deck buttons, NO Khai Mở, NO tn_btn_wiki, NO LINK)
+  const hubActiveMsg = embedMsg(gb, 'tn_hub_active_msg', {
+    title: '{tn_hub_res.response.title}',
+    description: '{tn_hub_res.response.description}',
     color: '#f59e0b',
-    ephemeral: false,
-  }, { x: 380, y: 1460 });
-  gb.link(cBossLog.yes, bossCardMsg);
-
-  const starEid = uidId('su_realm_star');
-  gb.advBtn('tn_btn_boss_weblog', bossCardMsg, {
-    label: 'Xem Nhật Ký Trận Đấu (Web 6h)',
-    style: 'LINK',
-    URL: '{tn_adv_res.response.web_log_url}',
-    ...(starEid
-      ? { emoji: { id: starEid, name: 'su_realm_star', animated: Boolean(CUSTOM_EMOJIS_RAW.su_realm_star?.animated) }, emoji_id: starEid }
-      : {}),
-    row: '1',
-    weight: '1',
-    orderComponent: true,
-  }, { x: 380, y: 1610 });
-  const bossWeblogNode = gb.nodes.find((n) => n.id === 'tn_btn_boss_weblog');
-  if (bossWeblogNode?.data?.data) {
-    delete bossWeblogNode.data.data.showReplies;
-  }
-
-  const fastStageMsg = embedMsg(gb, 'tn_adv_stage_msg', {
-    title: '{tn_adv_res.response.title}',
-    description: '{tn_adv_res.response.description}',
-    imageUrl: '{tn_adv_res.response.image_url}',
-    color: '#0ea5e9',
-    ephemeral: false,
-  }, { x: 660, y: 1460 });
-  gb.link(cBossLog.no, fastStageMsg);
-
-  const advErrMsg = embedMsg(gb, 'tn_adv_err_msg', {
-    title: '{tn_adv_res.response.title}',
-    description: '{tn_adv_res.response.description}',
-    color: '#ef4444',
-    ephemeral: true,
-  }, { x: 880, y: 1290 });
-  gb.link(cAdvOk.no, advErrMsg);
-
-  // --- Row 2 Button 2: [Dừng Giải Chốt Quà] -> POST /api/tournament/cashout ---
-  const bCashout = gb.advBtn(
-    'tn_btn_cashout',
-    hubMsg,
-    btnCfg('Dừng Giải Chốt Quà', 'DANGER', '', '2', '2', 'hide', 'user', 'tourn_grand_chest'),
-    { x: 1180, y: 820 },
-  );
-  const cashApi = apiAction(
-    gb,
-    'tn_cash_api',
-    'tn_cash_res',
-    'POST',
-    `${BACKEND_BASE}/api/tournament/cashout`,
-    JSON.stringify({
-      userId: '{user_id}',
-      username: '{user_displayName}',
-    }),
-    { x: 1180, y: 970 },
-  );
-  const cCashOk = gb.cmp('tn_cash_ok', '{tn_cash_res.response.success}', 'true', 'equal_to', { ignoreCase: true }, { x: 1180, y: 1120 });
-  gb.chain([bCashout, cashApi, cCashOk.condId]);
-
-  const cashSumMsg = embedMsg(gb, 'tn_cash_sum_msg', {
-    title: '{tn_cash_res.response.title}',
-    description: '{tn_cash_res.response.description}',
-    thumbnailUrl: TOURNAMENT_CHEST_URL,
-    imageUrl: '{tn_cash_res.response.image_url}',
-    color: '#eab308',
-    ephemeral: false,
-  }, { x: 1060, y: 1290 });
-  gb.link(cCashOk.yes, cashSumMsg);
-
-  const cashErrMsg = embedMsg(gb, 'tn_cash_err_msg', {
-    title: '{tn_cash_res.response.title}',
-    description: '{tn_cash_res.response.description}',
-    color: '#ef4444',
-    ephemeral: true,
-  }, { x: 1320, y: 1290 });
-  gb.link(cCashOk.no, cashErrMsg);
-
-  // --- Row 2 Button 3: [Làm Mới Sảnh] & Button 4: [Cẩm Nang /tournament] ---
-  const bRefresh = gb.advBtn(
-    'tn_btn_refresh',
-    hubMsg,
-    btnCfg('Làm Mới Sảnh', 'SECONDARY', '', '2', '3', 'hide', 'user', 'su_sparkle'),
-    { x: 1580, y: 820 },
-  );
-  const refApi = apiAction(
-    gb,
-    'tn_ref_api',
-    'tn_ref_res',
-    'GET',
-    `${BACKEND_BASE}/api/tournament/hub/{user_id}`,
-    '',
-    { x: 1580, y: 970 },
-  );
-  const refMsg = embedMsg(gb, 'tn_ref_msg', {
-    title: '{tn_ref_res.response.title}',
-    description: '{tn_ref_res.response.description}',
     thumbnailUrl: TOURNAMENT_CREST_URL,
-    imageUrl: '{tn_ref_res.response.image_url}',
-    color: '#f59e0b',
-    ephemeral: true,
-  }, { x: 1580, y: 1120 });
-  gb.chain([bRefresh, refApi, refMsg]);
+    imageUrl: '{tn_hub_res.response.image_url}',
+    ephemeral: false,
+  }, { x: 180, y: 840 });
+  gb.link(cHubActive.yes, hubActiveMsg);
 
-  const wikiEmoji = uidId('su_wiki_scroll');
-  gb.advBtn('tn_btn_wiki', hubMsg, {
-    label: 'Cẩm Nang /tournament',
-    style: 'LINK',
-    URL: 'https://wiki.thodong.com/guides/#tournament',
-    ...(wikiEmoji
-      ? { emoji: { id: wikiEmoji, name: 'su_wiki_scroll', animated: Boolean(CUSTOM_EMOJIS_RAW.su_wiki_scroll?.animated) }, emoji_id: wikiEmoji }
-      : {}),
-    row: '2',
-    weight: '4',
-    orderComponent: true,
-  }, { x: 1840, y: 820 });
-  const tnWikiBtnNode = gb.nodes.find((n) => n.id === 'tn_btn_wiki');
-  if (tnWikiBtnNode?.data?.data) {
-    delete tnWikiBtnNode.data.data.showReplies;
-  }
+  const bHubDeck = gb.advBtn(
+    'tn_btn_deck',
+    hubActiveMsg,
+    btnCfg('Bốc 3 Thẻ Cơ Duyên', 'SUCCESS', '', '1', '3', 'hide', 'everyone', 'tourn_card_blessing'),
+    { x: -20, y: 980 },
+  );
+  const bHubAdv = gb.advBtn(
+    'tn_btn_advance',
+    hubActiveMsg,
+    btnCfg('Sang Ải Tiếp', 'PRIMARY', '', '1', '2', 'hide', 'user', 'su_crossed_swords'),
+    { x: 140, y: 980 },
+  );
+  const bHubCash = gb.advBtn(
+    'tn_btn_cashout',
+    hubActiveMsg,
+    btnCfg('Dừng Giải Chốt Quà', 'DANGER', '', '1', '1', 'hide', 'user', 'tourn_grand_chest'),
+    { x: 300, y: 980 },
+  );
+  const bHubRef = gb.advBtn(
+    'tn_btn_refresh',
+    hubActiveMsg,
+    btnCfg('Làm Mới Sảnh', 'SECONDARY', '', '2', '2', 'hide', 'everyone', 'su_sparkle'),
+    { x: 460, y: 980 },
+  );
+  gb.link(bHubDeck, deckApi);
+  gb.link(bHubAdv, advApiNodes[1]);
+  gb.link(bHubCash, cashApi);
+  gb.link(bHubRef, refApi);
 
   return {
     name: 'tournament',
@@ -1037,7 +1205,7 @@ async function scanBotGhostInventory() {
 function resolveNodeOptionsFromInventory(elements, inventory) {
   const actMap = {
     wait_action: { title: 'Wait before running another action', description: 'Wait before running another action', isActionBlock: true },
-    set_unique_variable: { title: 'Set a unique variable', description: 'Set a unique variable', isActionBlock: true },
+    set_unique_variable: { title: 'Set a unique variable', description: 'Set a unique variable for every execution of this command or event.', isActionBlock: false },
     advanced_message: { title: 'Send or Edit a Message', description: 'Send or edit a message', isActionBlock: false },
     api_action: { title: 'Send an API Request', description: 'Send an API Request', isActionBlock: true },
     modal: { title: 'Show a Modal', description: 'Show a modal to the user', isActionBlock: false },
@@ -1340,8 +1508,8 @@ export function assertStrictBotGhostGraph(cmd, label) {
     }
   }
 
-  if ((cmd.name === 'tournament' || label.includes('/tournament')) && els.length >= 220) {
-    throw new Error(`[${label}] Exceeds 220-element budget (${els.length} >= 220)`);
+  if ((cmd.name === 'tournament' || label.includes('/tournament')) && els.length > 1800) {
+    throw new Error(`[${label}] Exceeds 1800-element budget (${els.length} > 1800)`);
   }
 
   const comp = LZString.compressToBase64(jsonStr);
