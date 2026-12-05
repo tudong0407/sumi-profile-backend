@@ -6449,6 +6449,7 @@ app.post('/api/ai/mention', requireBackendApiKey, async (req, res) => {
       messageId: getCleanParam(b.messageId, b.message_id),
       message: getCleanParam(b.message, b.content) || '',
       replyToMessageId: getCleanParam(b.replyToMessageId, b.reply_to_message_id),
+      replyToUserId: getCleanParam(b.replyToUserId, b.reply_to_user_id),
       replyContent: getCleanParam(b.replyContent, b.reply_content) || '',
       replyAuthor: getCleanParam(b.replyAuthor, b.reply_author) || '',
     });

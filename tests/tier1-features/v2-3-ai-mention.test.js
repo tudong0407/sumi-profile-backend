@@ -472,16 +472,34 @@ test('6. 3-Tier Memory, reply_to lookup, Fuyumi priority slots, cooldown, resetA
 });
 
 test('7. Express routes /api/ai/mention & /api/ai/reset-memory work without requireUpdateAck block and enforce x-api-key when configured', async () => {
-  __resetAiMentionTestStore({ messages: [], memories: {} });
+  __resetAiMentionTestStore({
+    messages: [
+      {
+        id: 1,
+        channel_id: 'c_http_reply',
+        message_id: 'm_http_bot_prev',
+        user_id: '888888888888888888',
+        author_name: 'Nhiễm Nhiễm',
+        role: 'assistant',
+        content: 'Hôm nay linh khí rất ổn.',
+        created_at: '2026-12-05T11:00:00Z',
+      },
+    ],
+    memories: {},
+  });
   const prevApiKey = process.env.BACKEND_API_KEY;
   const prevGeminiKey = process.env.GEMINI_API_KEY;
   const origFetch = globalThis.fetch;
+  const geminiBodies = [];
   process.env.BACKEND_API_KEY = 'test-backend-secret';
   process.env.GEMINI_API_KEY = 'test-gemini-secret';
-  globalThis.fetch = async () => new Response(
-    JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Đáp lời từ backend <:fox_SilvervaleCool:1571059509642919966>' }] } }] }),
-    { status: 200 },
-  );
+  globalThis.fetch = async (url, init) => {
+    geminiBodies.push(JSON.parse(init.body));
+    return new Response(
+      JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Đáp lời từ backend <:fox_SilvervaleCool:1571059509642919966>' }] } }] }),
+      { status: 200 },
+    );
+  };
 
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -508,6 +526,36 @@ test('7. Express routes /api/ai/mention & /api/ai/reset-memory work without requ
     assert.equal(mentionJson.used_search, false);
     assert.equal(mentionJson.reset_performed, false);
     assert.notEqual(mentionJson.error, 'UPDATE_ACK_REQUIRED');
+
+    const okReplyFwd = await origFetch(`http://127.0.0.1:${port}/api/ai/mention`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-api-key': 'test-backend-secret' },
+      body: JSON.stringify({
+        userId: '777777777777777777',
+        channelId: 'c_http_reply',
+        message: 'tiếp',
+        replyToUserId: '916469360401453067',
+      }),
+    });
+    assert.equal(okReplyFwd.status, 200);
+    const replyFwdJson = await okReplyFwd.json();
+    assert.equal(replyFwdJson.success, true);
+    const fwdPrompt = geminiBodies[geminiBodies.length - 1]?.contents?.[0]?.parts?.[0]?.text || '';
+    assert.ok(fwdPrompt.includes('[Tin nhắn được reply (Nhiễm Nhiễm)]: Hôm nay linh khí rất ổn.'), `Expected forwarded replyToUserId lookup in prompt, got: ${fwdPrompt}`);
+
+    const okReplySnake = await origFetch(`http://127.0.0.1:${port}/api/ai/mention`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-api-key': 'test-backend-secret' },
+      body: JSON.stringify({
+        userId: '777777777777777778',
+        channelId: 'c_http_reply_snake',
+        message: 'ừ',
+        reply_to_user_id: '916469360401453067',
+      }),
+    });
+    assert.equal(okReplySnake.status, 200);
+    const snakePrompt = geminiBodies[geminiBodies.length - 1]?.contents?.[0]?.parts?.[0]?.text || '';
+    assert.ok(snakePrompt.includes('[Ngữ cảnh reply]: Đang reply tin nhắn của Nhiễm Nhiễm'), `Expected forwarded reply_to_user_id fallback label, got: ${snakePrompt}`);
 
     const okReset = await origFetch(`http://127.0.0.1:${port}/api/ai/reset-memory`, {
       method: 'POST',
