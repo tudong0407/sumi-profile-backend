@@ -680,19 +680,31 @@ async function deployCommandViaHardenedCDP({ groupId = GA_GROUP_ID, name, elemen
     if (!store || !cb) return { ok: false, error: 'Missing store or CommandBuilder' };
 
     const listInit = store.getState().data.bot.commands.slash?.commands || [];
-    const existing = listInit.find((x) => x.name === cfg.name);
-    if (!existing) return { ok: false, error: `Command /${cfg.name} not found in Redux` };
+    let targetIdx = null;
+    if (Array.isArray(listInit)) {
+      const found = listInit.findIndex((x) => x && x.name === cfg.name);
+      targetIdx = found >= 0 ? found : null;
+    } else if (listInit && typeof listInit === 'object') {
+      const foundEntry = Object.entries(listInit).find(([, x]) => x && x.name === cfg.name);
+      if (foundEntry) {
+        const [k] = foundEntry;
+        targetIdx = Number.isNaN(Number(k)) ? k : Number(k);
+      }
+    }
+    if (targetIdx === null) return { ok: false, error: `Command /${cfg.name} not found in Redux` };
 
-    store.dispatch({
-      type: 'builder/SET_CURRENT_EDIT',
-      payload: { type: 'slash', command: existing },
+    cb.props.setBuilderMode({
+      mode: 'command',
+      components: { Guild: true, Channel: true, User: true, Member: true, Interaction: true },
     });
-    await new Promise((r) => setTimeout(r, 150));
+    cb.props.setBuilderIndex(targetIdx);
+    store.dispatch({ type: 'SET_GROUP_ID', payload: cfg.groupId ?? null });
+    cb.props.setSelected(null);
+    cb.props.setElements(cfg.elements);
+    await new Promise((r) => setTimeout(r, 350));
 
-    store.dispatch({
-      type: 'builder/UPDATE_ELEMENTS',
-      payload: cfg.elements,
-    });
+    const fitBtn = document.querySelector('.react-flow__controls-fitview');
+    if (fitBtn) fitBtn.click();
     await new Promise((r) => setTimeout(r, 150));
 
     const firstTestNode = cfg.elements.find((e) => e.type === 'action' || e.type === 'condition');
@@ -707,9 +719,20 @@ async function deployCommandViaHardenedCDP({ groupId = GA_GROUP_ID, name, elemen
     const probText = probBtn ? probBtn.innerText.trim().replace(/\s+/g, ' ') : null;
     const canSave = cb.validateSave();
 
-    if (!canSave || (probText && /Problems\s+[1-9]/.test(probText))) {
+    if (!canSave || !probText || !/No problems/i.test(probText) || /Problems\s+[1-9]/.test(probText)) {
       return { ok: false, blocked: true, canSave, probText };
     }
+
+    const findSaveErrorToast = () => {
+      const nodes = [...document.querySelectorAll('[role="alert"], [role="dialog"], .Toastify__toast, [class*="toast"], [class*="alert"], [class*="notification"]')];
+      for (const el of nodes) {
+        const txt = (el.innerText || '').trim();
+        if (/save\s*failed|failed\s*to\s*save|unauthorized|forbidden|permission\s*denied|error\s*saving|someone\s*saved\s*this\s*bot/i.test(txt)) {
+          return txt.slice(0, 300);
+        }
+      }
+      return null;
+    };
 
     const beforeSave = store.getState().data.bot.last_save;
     let saveBtn = null;
@@ -727,21 +750,34 @@ async function deployCommandViaHardenedCDP({ groupId = GA_GROUP_ID, name, elemen
       return { ok: false, error: 'Save button not found', canSave, probText };
     }
 
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 160; i++) {
       await new Promise((r) => setTimeout(r, 250));
+      const errToast = findSaveErrorToast();
+      if (errToast) {
+        return { ok: false, saveFailed: true, toastText: errToast, name: cfg.name, probText, canSave };
+      }
       const st = store.getState();
       if (st.data.bot.last_save !== beforeSave) {
-        const list = st.data.bot.commands.slash?.commands || [];
-        const saved = list.find((x) => x.name === cfg.name);
+        let saveRequired = st.builder.builderSaveRequired ?? st.builder.saveRequired ?? false;
+        for (let settle = 0; settle < 8 && saveRequired !== false; settle++) {
+          await new Promise((r) => setTimeout(r, 250));
+          const stSettle = store.getState();
+          saveRequired = stSettle.builder.builderSaveRequired ?? stSettle.builder.saveRequired ?? false;
+        }
+        const stDone = store.getState();
+        const postList = stDone.data.bot.commands.slash?.commands || [];
+        const saved = Array.isArray(postList)
+          ? postList.find((x) => x && x.name === cfg.name)
+          : Object.values(postList || {}).find((x) => x && x.name === cfg.name);
         if (!saved?.compressed_tree) return { ok: false, error: 'Saved item missing compressed_tree' };
         return {
-          ok: true,
+          ok: (stDone.builder.builderSaveRequired ?? stDone.builder.saveRequired ?? false) === false,
           name: cfg.name,
           probText,
-          canSave,
-          builderSaveRequired: st.builder.builderSaveRequired ?? st.builder.saveRequired ?? null,
+          canSave: cb.validateSave(),
+          builderSaveRequired: stDone.builder.builderSaveRequired ?? stDone.builder.saveRequired ?? false,
           beforeSave,
-          afterSave: st.data.bot.last_save,
+          afterSave: stDone.data.bot.last_save,
           compressed_tree: saved.compressed_tree,
         };
       }
