@@ -8542,5 +8542,41 @@
     "name": "tourn_grand_chest",
     "animated": false,
     "tag": "<:tourn_grand_chest:1578395013635637290>"
+  },
+  "team_tower_reset_card": {
+    "id": "1578802734390321294",
+    "name": "team_tower_reset_card",
+    "animated": false,
+    "tag": "<:team_tower_reset_card:1578802734390321294>"
+  },
+  "dungeon_reset_card": {
+    "id": "1578802748218941712",
+    "name": "dungeon_reset_card",
+    "animated": false,
+    "tag": "<:dungeon_reset_card:1578802748218941712>"
+  },
+  "tournament_reset_card": {
+    "id": "1578802762760585466",
+    "name": "tournament_reset_card",
+    "animated": false,
+    "tag": "<:tournament_reset_card:1578802762760585466>"
+  },
+  "fish_feed_basic": {
+    "id": "1578802778699075646",
+    "name": "fish_feed_basic",
+    "animated": false,
+    "tag": "<:fish_feed_basic:1578802778699075646>"
+  },
+  "fish_feed_spirit": {
+    "id": "1578802791466405928",
+    "name": "fish_feed_spirit",
+    "animated": false,
+    "tag": "<:fish_feed_spirit:1578802791466405928>"
+  },
+  "fish_feed_mythic": {
+    "id": "1578802807912407070",
+    "name": "fish_feed_mythic",
+    "animated": false,
+    "tag": "<:fish_feed_mythic:1578802807912407070>"
   }
 }
