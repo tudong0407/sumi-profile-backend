@@ -2415,17 +2415,17 @@ function renderCaucaPage() {
   if (groundsEl) {
     groundsEl.innerHTML = (fData.grounds || []).map((g) => `
       <article class="portal-card">
-        <div class="portal-card-head">
+        <div class="ground-card-head">
           <h3>Hồ ${g.order}: ${esc(g.name)}</h3>
           ${renderElementPill(g.element)}
         </div>
-        <div class="portal-tags" style="margin:6px 0">
+        <div class="portal-tags ground-card-tags">
           <span>Yêu cầu: Lv.${g.min_level}+</span>
           <span>Cần Câu: Bậc ${g.min_rod_tier}+</span>
           <span>Cá bản địa: ${g.resident_fish_count} loài</span>
           ${g.boss_name ? `<span>Hải Vương: ${esc(g.boss_name)} (${g.base_boss_chance_pct}%)</span>` : '<span>Hồ An Toàn Tân Thủ</span>'}
         </div>
-        <p class="portal-muted" style="margin:4px 0 0">${esc(g.desc)}</p>
+        <p class="portal-muted ground-card-desc">${esc(g.desc)}</p>
       </article>
     `).join('');
   }
@@ -2705,21 +2705,21 @@ function renderCaucaPage() {
   if (bossesEl) {
     bossesEl.innerHTML = (fData.sea_bosses || []).map((b) => `
       <article class="portal-card">
-        <div class="portal-card-head">
+        <div class="boss-card-head">
           <h3>#${b.order}. ${esc(b.name)}</h3>
           ${renderElementPill(b.element)}
         </div>
-        <div class="card-stage is-loading" style="max-width:240px;margin:8px auto;cursor:pointer" data-boss-zoom="${esc(b.image_url)}" data-boss-title="${esc(b.name)}">
-          <img class="card-art" data-stage-img="1" src="${esc(b.image_url)}" alt="${esc(b.name)}" loading="lazy" width="240" height="240">
+        <div class="card-stage boss-card-stage is-loading" data-boss-zoom="${esc(b.image_url)}" data-boss-title="${esc(b.name)}">
+          <img class="card-art" data-stage-img="1" src="${esc(b.image_url)}" alt="${esc(b.name)}" loading="lazy" width="260" height="260">
         </div>
-        <div class="portal-tags" style="margin:6px 0">
+        <div class="portal-tags boss-card-tags">
           <span>Ngự trị: ${esc(b.ground_name)}</span>
           <span>Lv.${b.level} &bull; ${b.star} Sao [${esc(b.enchant_grade)}]</span>
           <span>HAX: ${esc(b.hax_skill)}</span>
           <span>Thất bại An Toàn 100%</span>
         </div>
-        <p class="portal-muted" style="margin:4px 0"><strong>Chiến lợi phẩm:</strong> ${b.golden_fish_name ? `Cá Hoàng Kim: <strong>${esc(b.golden_fish_name)}</strong> &bull; ` : ''}+${b.scale_drop} Vảy Hải Vương &bull; +${fmtNum(b.ngu_phu_bonus)} Ngư Phù &bull; <strong>${b.reset_card_chance_pct ?? 0.6}%</strong> Thẻ Tẩy Trần Dung Luyện &bull; <strong>${b.frame_chance_pct ?? 2.5}%</strong> Khung Hải Vương Thùy Điếu.</p>
-        <p class="portal-muted" style="margin:4px 0 0;font-size:12.5px">${esc(b.desc)}</p>
+        <p class="portal-muted" style="margin:0"><strong>Chiến lợi phẩm:</strong> ${b.golden_fish_name ? `Cá Hoàng Kim: <strong>${esc(b.golden_fish_name)}</strong> &bull; ` : ''}+${b.scale_drop} Vảy Hải Vương &bull; +${fmtNum(b.ngu_phu_bonus)} Ngư Phù &bull; <strong>${b.reset_card_chance_pct ?? 0.6}%</strong> Thẻ Tẩy Trần Dung Luyện &bull; <strong>${b.frame_chance_pct ?? 2.5}%</strong> Khung Hải Vương Thùy Điếu.</p>
+        <p class="portal-muted boss-card-desc">${esc(b.desc)}</p>
       </article>
     `).join('');
     bindImageFallback(bossesEl);
@@ -3845,15 +3845,24 @@ async function bootPortalExtras() {
     const [guides, changelogs] = await Promise.all([loadJson('guides.json'), loadJson('changelogs.json')]);
     const root = document.getElementById('guides-root');
     if (root) {
-      root.innerHTML = (guides.categories || []).map((c) => `
+      root.innerHTML = (guides.categories || []).map((c) => {
+        const imgUrl = c.image_url || '';
+        const isWideBanner = /banner_/i.test(imgUrl);
+        const steps = c.steps || [];
+        const chapters = c.chapters || [];
+        const maps = c.maps || [];
+        const headAndSummary = `<div class="portal-card-head"><h2>${esc(c.title)}</h2><span class="portal-badge">${esc(c.badge)}</span></div><p class="guide-summary">${esc(c.summary)}</p>`;
+        const topHtml = imgUrl && !isWideBanner
+          ? `<div class="guide-split-head"><div class="guide-split-copy">${headAndSummary}</div><div class="guide-square-stage"><img src="${esc(imgUrl)}" alt="${esc(c.title)}" loading="lazy"></div></div>`
+          : `${headAndSummary}${isWideBanner ? `<div class="guide-banner-wrap"><img class="guide-banner-img" src="${esc(imgUrl)}" alt="${esc(c.title)}" loading="lazy"></div>` : ''}`;
+        return `
         <article class="portal-card" id="${esc(c.id)}">
-          <div class="portal-card-head"><h2>${esc(c.title)}</h2><span class="portal-badge">${esc(c.badge)}</span></div>
-          <p>${esc(c.summary)}</p>
-          ${c.image_url ? `<img class="portal-guide-img" src="${esc(c.image_url)}" alt="${esc(c.title)}" loading="lazy">` : ''}
-          ${(c.steps || []).length ? `<div class="portal-steps">${c.steps.map((s) => `<div class="portal-step"><strong>${esc(s.label)}</strong><p>${esc(s.detail)}</p></div>`).join('')}</div>` : ''}
-          ${(c.chapters || []).length ? `<div class="portal-grid" style="margin-top:12px">${c.chapters.map((ch) => `<div class="portal-step"><div class="portal-card-head"><strong>${esc(ch.title)}</strong><span class="portal-badge">${esc(ch.stage_range)}</span></div><p class="portal-muted" style="margin:4px 0 0">${esc(ch.summary)}</p></div>`).join('')}</div>` : ''}
-          ${(c.maps || []).length ? `<div class="portal-grid">${c.maps.map((m) => `<div class="portal-mini-card">${m.image_url ? `<img src="${esc(m.image_url)}" alt="${esc(m.name)}" loading="lazy">` : ''}<strong>${esc(m.name)}</strong><span>Lv.${m.min_level}+ &bull; ${m.duration_hours}h</span></div>`).join('')}</div>` : ''}
-        </article>`).join('');
+          ${topHtml}
+          ${steps.length ? `<div class="portal-steps${steps.length === 5 ? ' is-steps-5' : ''}">${steps.map((s) => `<div class="portal-step"><strong>${esc(s.label)}</strong><p>${esc(s.detail)}</p></div>`).join('')}</div>` : ''}
+          ${chapters.length ? `<div class="portal-grid grid-cols-3" style="margin-top:12px">${chapters.map((ch) => `<div class="portal-step"><div class="portal-card-head"><strong>${esc(ch.title)}</strong><span class="portal-badge">${esc(ch.stage_range)}</span></div><p class="portal-muted" style="margin:4px 0 0">${esc(ch.summary)}</p></div>`).join('')}</div>` : ''}
+          ${maps.length ? `<div class="portal-grid">${maps.map((m) => `<div class="portal-mini-card">${m.image_url ? `<img src="${esc(m.image_url)}" alt="${esc(m.name)}" loading="lazy">` : ''}<strong>${esc(m.name)}</strong><span>Lv.${m.min_level}+ &bull; ${m.duration_hours}h</span></div>`).join('')}</div>` : ''}
+        </article>`;
+      }).join('');
     }
     const clRoot = document.getElementById('changelogs-root');
     if (clRoot) {

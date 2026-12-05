@@ -1201,14 +1201,14 @@ input:focus, select:focus {
   padding: 16px 20px;
   background: linear-gradient(180deg, rgba(13, 8, 26, 0.86), rgba(13, 8, 26, 0.98));
 }
-.ql-shops-grid { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
 .shop-head {
   display: flex;
   gap: 12px;
   align-items: flex-start;
   margin-bottom: 10px;
 }
-.ql-shops-grid .shop-head { height: 74px; }
+.ql-shops-grid .shop-head { min-height: 74px; }
+.ql-shops-grid .shop-head > div { min-width: 0; flex: 1; }
 .ql-shops-grid .shop-head .card-title { height: 41px; }
 #ql-taste-out .card-top {
   height: 26px;
@@ -1259,11 +1259,15 @@ input:focus, select:focus {
 
 .ranks-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 12px;
 }
-.rank-head { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 10px; height: 64px; }
-.rank-crest { width: 50px; height: 50px; object-fit: contain; }
+.rank-head { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 10px; min-height: 88px; }
+.rank-head > div { min-width: 0; flex: 1; }
+.ranks-grid .card-title { height: auto; min-height: 41px; -webkit-line-clamp: 3; }
+.ranks-grid .card-sub { height: auto; white-space: normal; overflow: visible; line-height: 1.35; }
+.ranks-grid .card-dom-line { display: block; -webkit-line-clamp: unset; overflow: visible; min-height: 0; }
+.rank-crest { width: 50px; height: 50px; object-fit: contain; flex-shrink: 0; }
 .prob-bar {
   display: flex;
   height: 10px;
@@ -1386,7 +1390,6 @@ input:focus, select:focus {
 .portal-step { background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(148, 163, 184, 0.14); border-radius: 10px; padding: 10px 12px; min-width: 0; }
 .portal-step strong { display: block; color: #f472b6; font-size: 13px; margin-bottom: 4px; }
 .portal-step p { margin: 0; font-size: 13px; color: #cbd5e1; overflow-wrap: anywhere; }
-.portal-guide-img { max-width: 180px; border-radius: 12px; border: 1px solid rgba(148, 163, 184, 0.2); }
 .portal-mini-card { background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(148, 163, 184, 0.14); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 .portal-mini-card img { width: 100%; height: 110px; object-fit: cover; border-radius: 8px; }
 .portal-toolbar { display: flex; gap: 10px; flex-wrap: wrap; }
@@ -1876,6 +1879,11 @@ input:focus, select:focus {
   gap: 12px;
   align-items: flex-start;
 }
+.fishing-gear-card > div,
+.ql-souvenir-card > div {
+  flex: 1;
+  min-width: 0;
+}
 .fishing-gear-icon,
 .fishing-gear-thumb {
   width: 58px;
@@ -2076,9 +2084,248 @@ input:focus, select:focus {
   font-size: 13.5px;
 }
 
+/* Zero-Orphan Symmetrical Grids, /cauca/ Card Alignment & /guides/ Artwork (Ver 2.2) */
+.hero-copy h1,
+.section-head h2,
+.fishing-hero-overlay h1 {
+  text-wrap: balance;
+}
+
+.grid-cols-3,
+.portal-grid.grid-cols-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.grid-cols-4,
+.portal-grid.grid-cols-4,
+.codex-grid.grid-cols-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.grid-bento-7,
+.portal-grid.grid-bento-7 {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 14px;
+}
+.grid-bento-7 > :nth-child(-n+4) {
+  grid-column: span 3;
+}
+.grid-bento-7 > :nth-child(n+5) {
+  grid-column: span 4;
+}
+
+.grid-bento-5,
+.portal-grid.grid-bento-5,
+.portal-steps.is-steps-5 {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 14px;
+}
+.portal-steps.is-steps-5 {
+  gap: 10px;
+}
+.grid-bento-5 > :nth-child(-n+3),
+.portal-steps.is-steps-5 > :nth-child(-n+3) {
+  grid-column: span 2;
+}
+.grid-bento-5 > :nth-child(n+4),
+.portal-steps.is-steps-5 > :nth-child(n+4) {
+  grid-column: span 3;
+}
+
+.ground-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: nowrap;
+  min-height: 46px;
+}
+.ground-card-head h3,
+.boss-card-head h3 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.3;
+  color: #f8fafc;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+.ground-card-head .pill,
+.boss-card-head .pill {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.ground-card-tags {
+  margin: 2px 0 0;
+  flex: 1;
+  align-content: flex-start;
+}
+.ground-card-desc {
+  margin: auto 0 0;
+}
+
+.boss-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: nowrap;
+  min-height: 52px;
+}
+.boss-card-stage {
+  max-width: 260px;
+  width: 100%;
+  margin: 6px auto;
+  cursor: pointer;
+}
+.boss-card-tags {
+  margin: 4px 0 2px;
+  min-height: 82px;
+  align-content: flex-start;
+}
+.boss-card-desc {
+  margin: auto 0 0;
+  font-size: 12.5px;
+}
+
+.guide-summary {
+  margin: 0;
+  color: var(--text-secondary);
+}
+.guide-banner-wrap {
+  width: 100%;
+  overflow: hidden;
+  border-radius: 14px;
+}
+.guide-banner-img {
+  width: 100%;
+  height: clamp(210px, 23vw, 280px);
+  object-fit: cover;
+  object-position: center;
+  border-radius: 14px;
+  border: 1px solid rgba(167, 139, 250, 0.28);
+  display: block;
+}
+.guide-split-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 216px;
+  gap: 18px;
+  align-items: center;
+}
+.guide-split-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.guide-square-stage {
+  width: 216px;
+  height: 216px;
+  border-radius: 14px;
+  padding: 10px;
+  background: radial-gradient(circle, rgba(168, 85, 247, 0.2), rgba(7, 4, 15, 0.92));
+  border: 1px solid rgba(167, 139, 250, 0.28);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-inline: auto;
+}
+.guide-square-stage img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+@media (max-width: 1149px) {
+  .grid-cols-4,
+  .portal-grid.grid-cols-4,
+  .codex-grid.grid-cols-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .grid-bento-7,
+  .portal-grid.grid-bento-7 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .grid-bento-7 > :nth-child(n) {
+    grid-column: span 1;
+  }
+  .grid-bento-7 > :nth-child(7) {
+    grid-column: span 2;
+  }
+}
+
+@media (max-width: 1119px) {
+  .ranks-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .ranks-grid > :nth-child(-n+3) {
+    grid-column: span 2;
+  }
+  .ranks-grid > :nth-child(n+4) {
+    grid-column: span 3;
+  }
+}
+
+@media (max-width: 900px) {
+  .grid-cols-3,
+  .portal-grid.grid-cols-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .grid-bento-5,
+  .portal-grid.grid-bento-5,
+  .portal-steps.is-steps-5 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .grid-bento-5 > :nth-child(n),
+  .portal-steps.is-steps-5 > :nth-child(n) {
+    grid-column: span 1;
+  }
+  .grid-bento-5 > :nth-child(5),
+  .portal-steps.is-steps-5 > :nth-child(5) {
+    grid-column: span 2;
+  }
+}
+
+@media (max-width: 720px) {
+  .guide-split-head {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+  .guide-split-copy {
+    width: 100%;
+  }
+}
+
 @media (max-width: 600px) {
   .ql-live-countdown-box { text-align: left; width: 100%; }
   .season-banner-img, .fishing-hero-img { aspect-ratio: 16 / 9; min-height: 180px; }
+  .guide-banner-img { aspect-ratio: 16 / 9; height: auto; }
+  .grid-cols-3,
+  .portal-grid.grid-cols-3,
+  .grid-cols-4,
+  .portal-grid.grid-cols-4,
+  .codex-grid.grid-cols-4,
+  .grid-bento-7,
+  .portal-grid.grid-bento-7,
+  .grid-bento-5,
+  .portal-grid.grid-bento-5,
+  .portal-steps.is-steps-5,
+  .ranks-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .grid-bento-7 > :nth-child(n),
+  .grid-bento-5 > :nth-child(n),
+  .portal-steps.is-steps-5 > :nth-child(n),
+  .ranks-grid > :nth-child(n) {
+    grid-column: span 1;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

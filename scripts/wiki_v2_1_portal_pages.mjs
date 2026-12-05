@@ -123,13 +123,13 @@ export function buildGlossaryHtml(cssHash, jsHash, dataHash) {
           </g>
         </svg>
       </div>
-      <div id="elements-root" class="portal-grid"></div>
+      <div id="elements-root" class="portal-grid grid-cols-3"></div>
     </section>
     <section class="portal-section">
       <div class="portal-toolbar">
         <input id="glossary-search" class="portal-input" type="search" placeholder="Tìm thuật ngữ (ví dụ: Giáp, Khiên, Hồn Nguyên, Thanh Tẩy, Đạo Áp)...">
       </div>
-      <div id="glossary-root" class="portal-grid"></div>
+      <div id="glossary-root" class="portal-grid grid-cols-4"></div>
     </section>
   </main>
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>

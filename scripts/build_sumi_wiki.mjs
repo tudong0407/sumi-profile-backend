@@ -1450,7 +1450,7 @@ function buildQuanliHtml(cssHash, jsHash, dataHash) {
       <div class="section-head">
         <h2>2. Thư Viện 12 Quán Thương Mại</h2>
       </div>
-      <div id="ql-shops" class="codex-grid ql-shops-grid"></div>
+      <div id="ql-shops" class="codex-grid ql-shops-grid grid-cols-4"></div>
     </section>
 
     <section class="ql-section">
@@ -1471,7 +1471,7 @@ function buildQuanliHtml(cssHash, jsHash, dataHash) {
       <div class="section-head">
         <h2>3C. 5 Quà Lưu Niệm Pet Chính Mang Về</h2>
       </div>
-      <div id="ql-souvenirs" class="portal-grid"></div>
+      <div id="ql-souvenirs" class="portal-grid grid-bento-5"></div>
     </section>
 
     <section class="ql-section" id="ql-taste-section">
@@ -1578,18 +1578,18 @@ function buildCaucaHtml(cssHash, jsHash, dataHash) {
       <div class="section-head">
         <h2>1. Bảy Ngư Trường Tiên Giới &amp; Điều Kiện Mở Khóa</h2>
       </div>
-      <div id="cauca-grounds" class="portal-grid"></div>
+      <div id="cauca-grounds" class="portal-grid grid-bento-7"></div>
     </section>
 
     <section class="ql-section" id="cauca-gear-section">
       <div class="section-head">
         <h2>2. Sáu Bậc Cần Câu, Bốn Loại Mồi &amp; Ngư Lung Tự Động 6 Giờ</h2>
       </div>
-      <div id="cauca-tools" class="portal-grid" style="margin-bottom:16px"></div>
+      <div id="cauca-tools" class="portal-grid grid-cols-3" style="margin-bottom:16px"></div>
       <h3 style="margin:0 0 10px;font-size:1rem">6 Bậc Cần Câu (Thanh Trúc -&gt; Hỗn Độn Thần Điếu)</h3>
-      <div id="cauca-rods" class="portal-grid" style="margin-bottom:18px"></div>
+      <div id="cauca-rods" class="portal-grid grid-cols-3" style="margin-bottom:18px"></div>
       <h3 style="margin:0 0 10px;font-size:1rem">4 Loại Mồi Câu Tiên Hồ</h3>
-      <div id="cauca-baits" class="portal-grid"></div>
+      <div id="cauca-baits" class="portal-grid grid-cols-4"></div>
     </section>
 
     <section class="ql-section" id="cauca-dex-section">
@@ -1638,7 +1638,7 @@ function buildCaucaHtml(cssHash, jsHash, dataHash) {
       <div class="section-head">
         <h2>4. Sáu Thủy Quái Hải Vương &amp; Chiến Đấu An Toàn (0.6% Thẻ Tẩy Trần • 2.5% Khung Hải Vương)</h2>
       </div>
-      <div id="cauca-bosses" class="portal-grid"></div>
+      <div id="cauca-bosses" class="portal-grid grid-cols-3"></div>
     </section>
 
     <section class="ql-section" id="cauca-dishes-section">
@@ -1646,7 +1646,7 @@ function buildCaucaHtml(cssHash, jsHash, dataHash) {
         <h2>5. Tiên Trù 5 Món Đặc Sản &amp; Bể Thủy Cung 6 Ô (Trần +6% • 0% PvP)</h2>
       </div>
       <div id="cauca-aquarium" style="margin-bottom:18px"></div>
-      <div id="cauca-dishes" class="portal-grid"></div>
+      <div id="cauca-dishes" class="portal-grid grid-bento-5"></div>
     </section>
   </main>
 
