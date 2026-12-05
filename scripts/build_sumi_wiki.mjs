@@ -50,6 +50,31 @@ import {
   TIEN_TRU_DISHES,
 } from '../src/data/v22FishingCatalog.js';
 import {
+  POND_MAX_SLOTS,
+  POND_STARTER_FREE_SLOTS,
+  POND_STARTER_MIN_LEVEL,
+  POND_STARTER_MIN_CATCHES,
+  POND_BROODSTOCK_PER_SLOT,
+  POND_MAX_OFFSPRING_PER_SLOT,
+  POND_FEED_HOURS_PER_BAG,
+  POND_MAX_FEED_HOURS_PER_SLOT,
+  POND_STARVE_GRACE_HOURS,
+  POND_STARVE_DECAY_PCT_PER_DAY,
+  POND_ACCLIMATION_INITIAL_PCT,
+  POND_ACCLIMATION_RECOVER_PCT_PER_DAY,
+  POND_ACCLIMATION_MAX_PCT,
+  POND_SEASON_MATCH_BONUS_PCT,
+  POND_EXCHANGE_LT_SELL_MULT,
+  POND_EXCHANGE_NP_SELL_MULT,
+  POND_EXCHANGE_SHIMMER_MULT,
+  POND_EXCHANGE_DAILY_LT_HARD_CAP,
+  POND_EXCHANGE_DAILY_NP_HARD_CAP,
+  POND_SLOT_UNLOCK_SPECS,
+  POND_BASE_OFFSPRING_PER_DAY,
+  POND_FEEDS,
+  computePondFishSellUnitPrice,
+} from '../src/data/v23FishPondCatalog.js';
+import {
   TOURNAMENT_BANNER_FILE,
   TOURNAMENT_CREST_FILE,
   TOURNAMENT_GRAND_CHEST_FILE,
@@ -947,6 +972,49 @@ function buildFishingData(resolveR2) {
     };
   });
 
+  const pondBannerUrl = resolveR2(
+    'assets/cdn_webp/banner_fish_pond.webp',
+    'assets/cdn_webp/banner_fishing_sanctuary.webp',
+  );
+  const pondFeeds = POND_FEEDS.map((f) => ({
+    feed_id: f.feed_id,
+    item_id: f.item_id,
+    name: f.name,
+    short_name: f.short_name,
+    rarity_key: f.rarity_key,
+    rarity: f.rarity,
+    price_lt: f.price,
+    max_stack: f.max_stack,
+    hours_per_bag: f.hours_per_bag,
+    max_hours_per_slot: f.max_hours_per_slot,
+    tier_effects: f.tier_effects,
+    desc: f.description,
+    image_url: resolveR2(f.file, `assets/items/${f.item_id}.webp`) || '',
+  }));
+  const POND_EXCHANGE_SAMPLE_IDS = [
+    'fish_p1_nguyet_ly',
+    'fish_p2_luc_bao_quy',
+    'fish_p1_nguyet_anh_cam_ly',
+    'fish_p3_phuong_vi_hoa_ly',
+    'fish_p5_cuu_thien_loi_long_ngu',
+    'fish_p7_thai_co_con_bang_au',
+  ];
+  const pondPricePreview = POND_EXCHANGE_SAMPLE_IDS
+    .map((fid) => FISH_BY_ID[fid])
+    .filter(Boolean)
+    .map((meta) => ({
+      fish_id: meta.fish_id,
+      name: meta.name,
+      rarity_key: meta.rarity_key,
+      rarity: meta.rarity,
+      base_lt: meta.base_lt,
+      base_ngu_phu: meta.base_ngu_phu,
+      unit_lt: computePondFishSellUnitPrice(meta, { currency: 'lt', isShimmer: false }),
+      shimmer_lt: computePondFishSellUnitPrice(meta, { currency: 'lt', isShimmer: true }),
+      unit_np: computePondFishSellUnitPrice(meta, { currency: 'ngu_phu', isShimmer: false }),
+      offspring_per_day: POND_BASE_OFFSPRING_PER_DAY[meta.rarity_key] || 3.8,
+    }));
+
   if (missingAssets.length > 0) {
     throw new Error(`Missing R2 /cauca assets: ${missingAssets.join(', ')}`);
   }
@@ -999,6 +1067,45 @@ function buildFishingData(resolveR2) {
       per_slot_pct: { exp: 1, luck: 1, seafood_shop: 1, pvp: 0 },
       max_cap_pct: { exp: 6, luck: 6, seafood_shop: 6, pvp: 0 },
       summary: 'Trưng bày tối đa 6 loài cá khác nhau: mỗi ô cộng +1% EXP Chat/Voice, +1% Luck và +1% lợi tức Quán Hải Sản (trần cứng 6 ô = +6%, 0% chỉ số chiến đấu PvP).',
+    },
+    pond: {
+      title: 'Hồ Nuôi Cá « Linh Ngư Trì » (8 Ô)',
+      banner_url: pondBannerUrl,
+      max_slots: POND_MAX_SLOTS,
+      starter_free_slots: POND_STARTER_FREE_SLOTS,
+      min_level: POND_STARTER_MIN_LEVEL,
+      min_catches: POND_STARTER_MIN_CATCHES,
+      broodstock_per_slot: POND_BROODSTOCK_PER_SLOT,
+      max_offspring_per_slot: POND_MAX_OFFSPRING_PER_SLOT,
+      hours_per_bag: POND_FEED_HOURS_PER_BAG,
+      max_feed_hours_per_slot: POND_MAX_FEED_HOURS_PER_SLOT,
+      season_match_bonus_pct: POND_SEASON_MATCH_BONUS_PCT,
+      net_income_range_label: '1.000 - 12.000 LT/ngày',
+      acclimation: {
+        initial_pct: POND_ACCLIMATION_INITIAL_PCT,
+        recover_pct_per_day: POND_ACCLIMATION_RECOVER_PCT_PER_DAY,
+        max_pct: POND_ACCLIMATION_MAX_PCT,
+        summary: 'Mới thả 2 cá thường cùng loài: bắt đầu ở 40% Thích Nghi, hồi +30%/ngày -> đạt 100% sau 3 ngày (40% -> 70% -> 100%).',
+      },
+      starvation: {
+        grace_hours: POND_STARVE_GRACE_HOURS,
+        decay_pct_per_day: POND_STARVE_DECAY_PCT_PER_DAY,
+        has_vacation_mode: false,
+        summary: 'Hết thức ăn 0-48h: thời gian ân hạn (tạm ngưng sinh sản). Quá >48h: mất -25% sức khỏe/ngày; về 0% sẽ chết sạch cả cá gốc lẫn cá con chưa thu. KHÔNG có chế độ Nghỉ Phép.',
+      },
+      isolation_summary: 'Cô lập hoàn toàn với Bể Thủy Cung 6 ô (+6% Buff) và giỏ cá câu tay: thả cá gốc (2 con thường) từ /cauca; cá con thu hoạch chứa riêng trong pond_harvest_json và chỉ tiêu thụ qua /exchange fish.',
+      slot_unlocks: POND_SLOT_UNLOCK_SPECS,
+      base_offspring_per_day: POND_BASE_OFFSPRING_PER_DAY,
+      feeds: pondFeeds,
+      exchange: {
+        command: '/exchange fish',
+        lt_sell_mult: POND_EXCHANGE_LT_SELL_MULT,
+        np_sell_mult: POND_EXCHANGE_NP_SELL_MULT,
+        shimmer_mult: POND_EXCHANGE_SHIMMER_MULT,
+        daily_lt_hard_cap: POND_EXCHANGE_DAILY_LT_HARD_CAP,
+        daily_np_hard_cap: POND_EXCHANGE_DAILY_NP_HARD_CAP,
+        price_preview: pondPricePreview,
+      },
     },
     grounds,
     rods,
@@ -1643,10 +1750,23 @@ function buildCaucaHtml(cssHash, jsHash, dataHash) {
 
     <section class="ql-section" id="cauca-dishes-section">
       <div class="section-head">
-        <h2>5. Tiên Trù 5 Món Đặc Sản &amp; Bể Thủy Cung 6 Ô (Trần +6% • 0% PvP)</h2>
+        <h2>5. Tiên Trù 5 Món Đặc Sản</h2>
       </div>
-      <div id="cauca-aquarium" style="margin-bottom:18px"></div>
       <div id="cauca-dishes" class="portal-grid grid-bento-5"></div>
+    </section>
+
+    <section class="ql-section" id="cauca-aquarium-section">
+      <div class="section-head">
+        <h2>6. Bể Thủy Cung Tiên Phủ 6 Ô (Trần +6% &bull; 0% PvP)</h2>
+      </div>
+      <div id="cauca-aquarium"></div>
+    </section>
+
+    <section class="ql-section" id="cauca-pond-section">
+      <div class="section-head">
+        <h2>7. Hồ Nuôi Cá &laquo; Linh Ngư Trì &raquo; (8 Ô &bull; 1.000 &ndash; 12.000 LT/ngày) &amp; /exchange fish</h2>
+      </div>
+      <div id="cauca-pond"></div>
     </section>
   </main>
 

@@ -2762,6 +2762,144 @@ function renderCaucaPage() {
       </article>
     `).join('');
   }
+
+  // 7. Hồ Nuôi Cá « Linh Ngư Trì » (8 Ô) & /exchange fish
+  const pondEl = document.getElementById('cauca-pond');
+  if (pondEl && fData.pond) {
+    const pond = fData.pond;
+    const ex = pond.exchange || {};
+    const fmtInt = (n) => Number(n || 0).toLocaleString('vi-VN');
+    const makeFeedSvg = (rarKey) => `<svg class="fishing-gear-icon pond-feed-svg pond-feed-${esc(rarKey || 'common')}" viewBox="0 0 48 48" fill="none" aria-hidden="true"><rect x="6" y="6" width="36" height="36" rx="10" stroke="currentColor" stroke-opacity="0.28" stroke-width="1.5"/><path d="M24 13c5.5 0 10 4.5 10 10s-4.5 11-10 11-10-5.5-10-11 4.5-10 10-10Z" stroke="currentColor" stroke-width="2"/><circle cx="20.5" cy="22" r="2" fill="currentColor"/><circle cx="27" cy="25.5" r="1.6" fill="currentColor"/><circle cx="24" cy="18.5" r="1.4" fill="currentColor"/></svg>`;
+
+    const slotRows = (pond.slot_unlocks || []).map((s) => {
+      const ltCost = s.is_starter_free ? 'Miễn phí' : `${fmtInt(s.cost_lt)} LT`;
+      const npCost = s.is_starter_free ? '0' : fmtInt(s.cost_np);
+      const scaleCost = Number(s.cost_scales || 0) > 0 ? `${fmtInt(s.cost_scales)} Vảy Hải Vương` : '—';
+      return `
+        <tr>
+          <td class="pond-nowrap"><strong>Ô #${s.slot_index}</strong></td>
+          <td class="pond-nowrap">Lv.${s.req_level}</td>
+          <td class="pond-nowrap">${s.req_catches}+ cá đã câu</td>
+          <td class="pond-num">${ltCost}</td>
+          <td class="pond-num">${npCost}</td>
+          <td class="pond-nowrap">${scaleCost}</td>
+        </tr>
+      `;
+    }).join('');
+
+    const feedCards = (pond.feeds || []).map((feed) => {
+      const iconHtml = feed.image_url
+        ? `<img class="fishing-gear-icon" src="${esc(feed.image_url)}" alt="${esc(feed.name)}" loading="lazy">`
+        : makeFeedSvg(feed.rarity_key);
+      return `
+        <article class="portal-card fishing-gear-card">
+          ${iconHtml}
+          <div>
+            <div class="pond-card-top">
+              <strong>${esc(feed.name)}</strong>
+              ${renderTierPill(feed.rarity_key, feed.rarity)}
+            </div>
+            <div class="portal-tags" style="margin:6px 0">
+              <span>${fmtInt(feed.price_lt)} LT / túi</span>
+              <span>+${feed.hours_per_bag}h (max ${feed.max_hours_per_slot}h)</span>
+              <span>Túi max ${feed.max_stack}</span>
+            </div>
+            <p class="portal-muted pond-card-desc">${esc(feed.desc)}</p>
+          </div>
+        </article>
+      `;
+    }).join('');
+
+    const priceRows = (ex.price_preview || []).map((row) => `
+      <tr>
+        <td class="pond-nowrap"><strong>${esc(row.name)}</strong></td>
+        <td class="pond-nowrap">${renderTierPill(row.rarity_key, row.rarity)}</td>
+        <td class="pond-num">${fmtInt(row.base_lt)} LT</td>
+        <td class="pond-num"><strong>${fmtInt(row.unit_lt)} LT</strong></td>
+        <td class="pond-num">${fmtInt(row.shimmer_lt)} LT</td>
+        <td class="pond-num">${fmtInt(row.unit_np)} Ngư Phù</td>
+        <td class="pond-num">${Number(row.offspring_per_day).toFixed(1)} con/ngày</td>
+      </tr>
+    `).join('');
+
+    pondEl.innerHTML = `
+      <div class="fishing-hero-card pond-hero-wrap">
+        <img class="fishing-hero-img" src="${esc(pond.banner_url)}" alt="${esc(pond.title || 'Hồ Nuôi Cá Linh Ngư Trì')}" loading="lazy">
+        <div class="fishing-hero-overlay">
+          <div class="portal-tags" style="margin-bottom:8px">
+            <span class="portal-badge">${pond.max_slots} Ô Nuôi Linh Ngư Trì</span>
+            <span class="portal-badge">Miễn phí Ô #1–2 từ Lv.${pond.min_level}</span>
+            <span class="portal-badge">Hiệu chuẩn ${esc(pond.net_income_range_label)}</span>
+          </div>
+          <p class="portal-muted" style="margin:0;color:var(--text)">Mỗi ô nuôi <strong>${pond.broodstock_per_slot} cá thường cùng loài</strong> và tích trữ tối đa <strong>${pond.max_offspring_per_slot} cá con</strong>. Cá con thu hoạch chuyển vào <code>pond_harvest_json</code>, bán qua <code>${esc(ex.command || '/exchange fish')}</code> (trần <strong>${fmtInt(ex.daily_lt_hard_cap)} LT</strong> &amp; <strong>${fmtInt(ex.daily_np_hard_cap)} Ngư Phù/ngày</strong>).</p>
+        </div>
+      </div>
+
+      <div class="portal-grid grid-cols-3 pond-rules-grid">
+        <article class="portal-card">
+          <div class="portal-card-head">
+            <h3>Thuần Hóa &amp; Mùa Vụ</h3>
+            <span class="portal-badge">40% &rarr; 70% &rarr; 100%</span>
+          </div>
+          <p class="portal-muted pond-card-desc">${esc(pond.acclimation?.summary || '')} Khớp mùa <code>/quanli</code> cộng thêm <strong>+${pond.season_match_bonus_pct}%</strong> tốc độ sinh sản.</p>
+        </article>
+        <article class="portal-card">
+          <div class="portal-card-head">
+            <h3>Bỏ Đói &amp; Tử Vong</h3>
+            <span class="portal-badge">Không có Nghỉ Phép</span>
+          </div>
+          <p class="portal-muted pond-card-desc">${esc(pond.starvation?.summary || '')}</p>
+        </article>
+        <article class="portal-card">
+          <div class="portal-card-head">
+            <h3>Cô Lập Kho Tuyệt Đối</h3>
+            <span class="portal-badge">pond_harvest_json</span>
+          </div>
+          <p class="portal-muted pond-card-desc">${esc(pond.isolation_summary || '')}</p>
+        </article>
+      </div>
+
+      <h3 class="pond-subhead">Ba Bậc Thức Ăn Hồ Cá (/shop &rarr; Vật Phẩm Tiêu Hao)</h3>
+      <div class="portal-grid grid-cols-3 pond-feeds-grid">
+        ${feedCards}
+      </div>
+
+      <h3 class="pond-subhead">Lộ Trình Mở Khóa 8 Ô Hồ Nuôi</h3>
+      <div class="cmd-table-wrap">
+        <table class="cmd-table">
+          <thead>
+            <tr>
+              <th>Ô Hồ</th>
+              <th>Cảnh Giới</th>
+              <th>Điều Kiện</th>
+              <th>Chi Phí LT</th>
+              <th>Ngư Phù</th>
+              <th>Nguyên Liệu Đặc Biệt</th>
+            </tr>
+          </thead>
+          <tbody>${slotRows}</tbody>
+        </table>
+      </div>
+
+      <h3 class="pond-subhead">Bảng Thu Mua Cá Nuôi ${esc(ex.command || '/exchange fish')} (${ex.lt_sell_mult}x base_lt &bull; Trần ${fmtInt(ex.daily_lt_hard_cap)} LT &amp; ${fmtInt(ex.daily_np_hard_cap)} Ngư Phù/ngày)</h3>
+      <div class="cmd-table-wrap">
+        <table class="cmd-table">
+          <thead>
+            <tr>
+              <th>Loài Cá Tiêu Biểu</th>
+              <th>Phẩm Chất</th>
+              <th>Giá Gốc /cauca</th>
+              <th>Bán Thường (${ex.lt_sell_mult}x)</th>
+              <th>Ánh Kim (x${ex.shimmer_mult})</th>
+              <th>Đổi Ngư Phù</th>
+              <th>Sinh Sản Gốc</th>
+            </tr>
+          </thead>
+          <tbody>${priceRows}</tbody>
+        </table>
+      </div>
+    `;
+  }
 }
 
 /* ---------- Discord OAuth2 Auth, Codex % Index & /me/ Dashboard ---------- */
@@ -2823,6 +2961,9 @@ const FRIENDLY_CONSUMABLE_NAMES = {
   bait_ngu_sac: 'Mồi Linh Quả Ngũ Sắc',
   bait_dan_huong: 'Mồi Đan Hương Tinh Hoa',
   bait_huyet_long: 'Mồi Huyết Long Nhử Quái',
+  fish_feed_basic: 'Cám Linh Thảo',
+  fish_feed_spirit: 'Tiên Tảo Dưỡng Ngư',
+  fish_feed_mythic: 'Hồng Mông Long Tủy Hoàn',
 };
 
 function prettifySlug(rawId) {

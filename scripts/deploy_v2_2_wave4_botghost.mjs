@@ -27,6 +27,7 @@ import {
   attachUpdateAckBranch,
 } from './ga_builder_lib.mjs';
 import { em, emId } from '../src/config/emojiHelper.js';
+import { patchCaucaPondTree } from './deploy_v2_3_pond_and_exchange_botghost.mjs';
 
 const CDP_TIMEOUT_MS = 20000;
 const CDP_SAVE_TIMEOUT_MS = 45000;
@@ -563,8 +564,8 @@ export function buildCaucaV22Command() {
   }, { x: 2090, y: 1120 });
   gb.chain([bTrapClaim, tcApi, tcMsg]);
 
-  // Row 4: [Bán Hết Cá Dư] + [Bán Lẻ Cá] + [Làm Mới Sảnh]
-  const bSellAll = gb.advBtn('cc_btn_sell_all', hubMsg, btnCfg('Bán Hết Cá Dư (1.200 LT)', 'SUCCESS', '', '4', '1', 'hide', 'user', 'fish_token_ngu_phu'), { x: 2360, y: 820 });
+  // Row 4: [Bán Hết Cá Dư] (w=4) + [Bán Lẻ Cá] (w=3) + [Hồ Nuôi Cá (8 Ô)] (w=2, via patchCaucaPondTree) + [Làm Mới Sảnh] (w=1)
+  const bSellAll = gb.advBtn('cc_btn_sell_all', hubMsg, btnCfg('Bán Hết Cá Dư (1.200 LT)', 'SUCCESS', '', '4', '4', 'hide', 'user', 'fish_token_ngu_phu'), { x: 2360, y: 820 });
   const saApi = apiAction(gb, 'cc_sa_api', 'cc_sa_res', 'POST', `${BACKEND_BASE}/api/fishing/sell`, JSON.stringify({ userId: '{user_id}', sellAll: true }), { x: 2360, y: 970 });
   const saMsg = embedMsg(gb, 'cc_sa_msg', {
     title: '{cc_sa_res.response.title}',
@@ -574,7 +575,7 @@ export function buildCaucaV22Command() {
   }, { x: 2360, y: 1120 });
   gb.chain([bSellAll, saApi, saMsg]);
 
-  const bSellOne = gb.advBtn('cc_btn_sell_one', hubMsg, btnCfg('Bán Theo Mã Cá', 'SECONDARY', '', '4', '2', 'show', 'user', 'su_linhthach'), { x: 2630, y: 820 });
+  const bSellOne = gb.advBtn('cc_btn_sell_one', hubMsg, btnCfg('Bán Theo Mã Cá', 'SECONDARY', '', '4', '3', 'show', 'user', 'su_linhthach'), { x: 2630, y: 820 });
   const modSell = multiModalAct(gb, 'cc_mod_sell', 'cc_m_sell', 'Bán Cá Lẻ Tại Chợ Tiên Hồ', [
     { label: 'Mã cá bán (vd: fish_p1_nguyet_anh_cam_ly)', variable: 'fish_id', placeholder: 'fish_p1_nguyet_anh_cam_ly', required: true, defaultValue: '' },
     { label: 'Số lượng cần bán (mặc định 1)', variable: 'qty', placeholder: '1', required: false, defaultValue: '1' },
@@ -593,7 +594,7 @@ export function buildCaucaV22Command() {
   }, { x: 2630, y: 1270 });
   gb.chain([bSellOne, modSell, soApi, soMsg]);
 
-  const bRefresh = gb.advBtn('cc_btn_refresh', hubMsg, btnCfg('Làm Mới Sảnh', 'SECONDARY', '', '4', '3', 'hide', 'user', 'su_sparkle'), { x: 2900, y: 820 });
+  const bRefresh = gb.advBtn('cc_btn_refresh', hubMsg, btnCfg('Làm Mới Sảnh', 'SECONDARY', '', '4', '1', 'hide', 'user', 'su_sparkle'), { x: 2900, y: 820 });
   const refApi = apiAction(gb, 'cc_ref_api', 'cc_ref_res', 'GET', `${BACKEND_BASE}/api/fishing/hub/{user_id}`, '', { x: 2900, y: 970 });
   const refMsg = embedMsg(gb, 'cc_ref_msg', {
     title: '{cc_ref_res.response.title}',
@@ -604,7 +605,8 @@ export function buildCaucaV22Command() {
   }, { x: 2900, y: 1120 });
   gb.chain([bRefresh, refApi, refMsg]);
 
-  return { name: 'cauca', kind: 'slash', groupId: PROFILE_GROUP_ID, enabled: true, elements: gb.elements() };
+  const patchedCauca = patchCaucaPondTree(gb.elements());
+  return { name: 'cauca', kind: 'slash', groupId: PROFILE_GROUP_ID, enabled: true, elements: patchedCauca.elements };
 }
 
 // ============================================================================

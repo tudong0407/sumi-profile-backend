@@ -2067,7 +2067,7 @@ test('16. Wiki VM: /me/ Empty Aquarium "Đang trống" (no false is-filled), CSS
   const commandsJson = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'commands.json'), 'utf8'));
   const caucaCmd = commandsJson.commands.find((c) => c.id === 'cauca');
   assert.ok(caucaCmd, 'Missing /cauca in commands.json');
-  assert.equal(caucaCmd.modals_storage.modal_inputs.length, 3, '/cauca must document all 3 BotGhost modals in commands.json');
+  assert.equal(caucaCmd.modals_storage.modal_inputs.length, 6, '/cauca must document all 6 BotGhost modals (3 Fishing + 3 Pond) in commands.json');
 
   // 16c. VM test: /me/ Fishing Tab renders 1 filled slot (slot #4) and 5 empty slots ("Đang trống", NO false "is-filled", NO fake buff text) + /cauca/ Sea Boss & Logout re-render!
   const fishingJson = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'fishing.json'), 'utf8'));

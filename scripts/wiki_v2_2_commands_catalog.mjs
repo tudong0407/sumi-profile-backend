@@ -1160,7 +1160,6 @@ export function buildCommandsCatalog() {
         { label: 'Mở Khóa Ô Quán', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Mở thêm ô quán mới khi đủ mốc Level (5/20/45/70) và LT.' },
         { label: 'Nghỉ Phép Quán', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Đóng băng 100% hao mòn độ bền 25%/ngày khi bận việc.' },
         { label: 'Sổ Khách Quý', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Xem tiến độ 31 Khách Quý + Danh hiệu (+2%..+10% Rep) + 3 Viền Thương Hội.' },
-        { label: 'Web Wiki /quanli', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở trang https://wiki.thodong.com/quanli/ xem mùa live, khẩu vị 231 Pet và tính ROI.' },
         { label: 'Row 3: Đứng Bếp / Tiếp Đón Khách Quý / Quảng Bá Lễ Hội', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Ca Trực Vàng Chủ Quán (6 ca/ngày, CD 30 phút): Đứng Bếp 150-450 LT (kèm 1 Cá Tươi nhân 1.5x thưởng nóng) + +30% LT/h 3h (max 6h); Tiếp Đón Khách Quý 200-600 LT + +20đ Thiện Cảm Pet Nhân Viên + 2x Sổ Khách Quý 3h (max 6h); Quảng Bá Lễ Hội +35% Lượng Khách & +10% VIP 3h (max 6h, ca đầu miễn phí, ca 2+ tốn 15 Linh Quả).' },
       ],
       modals_storage: {
@@ -1183,7 +1182,7 @@ export function buildCommandsCatalog() {
       name: '/shop',
       group: 'Kinh Tế & Phố /quanli',
       usage: '/shop [danh_muc]',
-      description: 'Cửa hàng Tiên Bảo Các: mua Nhẫn Cưới, Pet Phàm/Linh, Pháp Bảo Phàm/Linh, Role Phàm, Khung Viền, Ảnh Nền, 17 Vật Phẩm Tiêu Hao (gồm Thẻ Tẩy Trần Dung Luyện 30.000 LT • giới hạn 2 thẻ/tuần • trần túi 10), Quà Khám Phá và ghé Shop Ngày (-15% đến -40%, reset 00:00).',
+      description: 'Cửa hàng Tiên Bảo Các: mua Nhẫn Cưới, Pet Phàm/Linh, Pháp Bảo Phàm/Linh, Role Phàm, Khung Viền, Ảnh Nền, 20 Vật Phẩm Tiêu Hao (gồm 3 Bậc Thức Ăn Hồ Cá 165 / 475 / 950 LT và Thẻ Tẩy Trần Dung Luyện 30.000 LT • giới hạn 2 thẻ/tuần • trần túi 10), Quà Khám Phá và ghé Shop Ngày (-15% đến -40%, reset 00:00).',
       guide: '/guides/#economy',
       kpi: {
         cooldown: 'Không khóa',
@@ -1195,7 +1194,7 @@ export function buildCommandsCatalog() {
         { name: 'danh_muc', type: 'Chuỗi (Choices)', required: false, desc: 'Mở nhanh danh mục cửa hàng (rings, pets, equipment, roles, consumables, backgrounds, frames).' },
       ],
       components: [
-        { label: 'Dropdown Chọn Sản Phẩm Từng Quầy (17 Món Tiêu Hao)', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chọn món đồ (bao gồm Thẻ Tẩy Trần Dung Luyện 30.000 LT) để xem trước ảnh, chỉ số và giá sau giảm giá Role.' },
+        { label: 'Dropdown Chọn Sản Phẩm Từng Quầy (20 Món Tiêu Hao)', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chọn món đồ (gồm Cám Linh Thảo 165 LT, Tiên Tảo Dưỡng Ngư 475 LT, Hồng Mông Long Tủy Hoàn 950 LT và Thẻ Tẩy Trần Dung Luyện 30.000 LT) để xem trước ảnh, chỉ số và giá sau giảm giá Role.' },
         { label: 'Mua Ngay (Hỗ trợ Modal Số Lượng tới 50x)', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Mỗi thẻ preview gắn message_id riêng chống mua nhầm món.' },
         { label: 'Shop Ngày (-40%)', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Mở 10 gian hàng ngẫu nhiên trong ngày giảm 15%-40%.' },
       ],
@@ -1344,33 +1343,36 @@ export function buildCommandsCatalog() {
       name: '/exchange',
       group: 'Kinh Tế & Phố /quanli',
       usage: '/exchange [hanh_dong] [ma_qua] [so_luong]',
-      description: 'Quy đổi Linh Quả thu hoạch từ /farm lấy Linh Thạch, Đá Khắc Ấn, Tinh Thạch Sao, Vé Gacha và Mở Khóa Ô Canh Tác (#5 -> #8, 300 Linh Quả/ô). Hỗ trợ Modal nhập số lượng tới 50x.',
+      description: 'Quy đổi Linh Quả thu hoạch từ /farm lấy Linh Thạch, Đá Khắc Ấn, Tinh Thạch Sao, Vé Gacha, Mở Khóa Ô Canh Tác (#5 -> #8, 300 Linh Quả/ô) và mở Quầy Thu Mua Cá Nuôi (/exchange fish) tiêu thụ cá con thu hoạch từ Hồ Nuôi Cá Linh Ngư Trì.',
       guide: '/guides/#economy',
       kpi: {
         cooldown: 'Không khóa',
-        daily_limit: 'Mở ô Farm tối đa 4 lần (tổng 8 ô)',
-        cost_tax: 'Thanh toán bằng Linh Quả (farm_essence)',
+        daily_limit: 'Mở ô Farm tối đa 4 lần (tổng 8 ô); Quầy Thu Mua Cá Nuôi: trần 17.800 LT/ngày (1.65x base_lt) và 120 Ngư Phù/ngày',
+        cost_tax: 'Thanh toán bằng Linh Quả (farm_essence) hoặc Cá Con Thu Hoạch Hồ Nuôi (pond_harvest_json)',
         requirement: 'Đã xác nhận /updates mới nhất',
       },
       params: [
-        { name: 'hanh_dong', type: 'Chuỗi (Choices)', required: false, desc: 'list (Xem bảng quy đổi, mặc định) hoặc buy (Đổi ngay).' },
-        { name: 'ma_qua', type: 'Chuỗi (Choices)', required: false, desc: 'Mã vật phẩm quy đổi (vd: farm_slot_unlock, enchant_stone, gacha_ticket_equip...).' },
+        { name: 'hanh_dong', type: 'Chuỗi (Choices)', required: false, desc: 'list (Xem bảng quy đổi, mặc định), buy (Đổi quà Farm) hoặc fish (Mở Quầy Thu Mua Cá Nuôi).' },
+        { name: 'ma_qua', type: 'Chuỗi (Choices)', required: false, desc: 'Mã vật phẩm quy đổi Farm (vd: farm_slot_unlock, enchant_stone, gacha_ticket_equip...).' },
         { name: 'so_luong', type: 'Số nguyên', required: false, desc: 'Số lượng muốn đổi (mặc định: 1).' },
       ],
       components: [
-        { label: 'Chọn Quà Quy Đổi', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Mở Modal nhập số lượng (1-50) để quy đổi tức thì.' },
+        { label: 'Chọn Quà Quy Đổi (Linh Quả)', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Mở Modal nhập số lượng (1-50) để quy đổi tức thì từ kho Linh Quả.' },
+        { label: 'Quầy Thu Mua Cá Nuôi (/exchange fish)', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Mở trực tiếp từ Row 2 hoặc gọi /exchange hanh_dong:fish với 3 nút: Bán Hết Cá Nuôi -> LT (1.65x base_lt, trần 17.800 LT/ngày), Đổi Cá -> Ngư Phù (trần 120/ngày) và Bán Lẻ Theo Loài.' },
       ],
       modals_storage: {
         modal_inputs: [
           { field: 'Số lượng muốn đổi (1-50)', format: 'Số nguyên 1-50', desc: 'Quy đổi nhiều phần quà Linh Quả cùng lúc.' },
+          { field: 'Bán Lẻ Cá Hồ Nuôi (/exchange fish)', format: 'fish_id + currency (lt|ngu_phu) + qty (tùy chọn)', desc: 'Bán lẻ hoặc bán hết 1 loài cá thu hoạch trong pond_harvest_json theo Linh Thạch hoặc Ngư Phù.' },
         ],
-        db_tables: ['public.users', 'public.user_inventory', 'public.user_farm_plots'],
+        db_tables: ['public.users', 'public.user_inventory', 'public.user_farm_plots', 'public.user_fishing_profiles'],
         ram_cache: 'withGlobalUserLock(userId)',
       },
       pitfalls: [
         'Ưu tiên mở đủ 8 ô Nông Trại (300 Linh Quả/ô) trước khi đổi sang vật phẩm tiêu hao.',
+        'Kho cá thu hoạch Hồ Nuôi (pond_harvest_json) tách biệt hoàn toàn với Chợ Cá 1.200 LT/ngày trong /cauca; cần dùng /exchange fish hoặc nút Bán Cá trong Hồ Nuôi để quy đổi LT/Ngư Phù.',
       ],
-      related: ['farm', 'autofarm', 'luyendan', 'shop'],
+      related: ['farm', 'autofarm', 'cauca', 'luyendan', 'shop'],
     },
 
     // =========================================================================
@@ -1584,13 +1586,13 @@ export function buildCommandsCatalog() {
       name: '/cauca',
       group: 'Nông Trại & Thám Hiểm',
       usage: '/cauca',
-      description: 'Tiên Hồ Thùy Điếu (/cauca): chinh phục 7 Ngư Trường theo Cảnh Giới (Lv.1-100), sưu tầm Ngư Phổ 40 loài (28 loài Ngư Trường + 12 Đặc Sản 4 Mùa đồng bộ /quanli), nâng 6 bậc Cần Câu & 4 loại Mồi, đọc phao 2 bước chiến thuật, Đặt Ngư Lung 6h, Quyết Đấu 6 Thủy Quái Hải Vương (cơ hội rơi 0.6% Thẻ Tẩy Trần Dung Luyện & viền Hải Vương Thùy Điếu), bán Chợ Cá (trần cứng 1.200 LT/ngày sau buff), nấu 5 món Tiên Trù và nuôi Bể Thủy Cung 6 ô (+6% EXP • +6% Luck • +6% Quán Hải Sản, 0% chỉ số PvP).',
+      description: 'Tiên Hồ Thùy Điếu (/cauca): chinh phục 7 Ngư Trường theo Cảnh Giới (Lv.1-100), sưu tầm Ngư Phổ 40 loài (28 loài Ngư Trường + 12 Đặc Sản 4 Mùa đồng bộ /quanli), nâng 6 bậc Cần Câu & 4 loại Mồi, đọc phao 2 bước chiến thuật, Đặt Ngư Lung 6h, Quyết Đấu 6 Thủy Quái Hải Vương (0.6% Thẻ Tẩy Trần Dung Luyện & viền Hải Vương Thùy Điếu), bán Chợ Cá (trần cứng 1.200 LT/ngày), nấu 5 món Tiên Trù, trưng Bể Thủy Cung 6 ô (+6% EXP • +6% Luck • +6% Quán Hải Sản, 0% PvP) và vận hành Hồ Nuôi Cá Linh Ngư Trì 8 Ô (1.000 - 12.000 LT/ngày qua /exchange fish).',
       guide: '/cauca/',
       kpi: {
-        cooldown: 'Phiên quăng cần: cast_nonce TTL 60 giây; Ngư Lung: 6 giờ/mẻ',
-        daily_limit: '15 lượt câu tay / ngày + 2 lượt Đặt Ngư Lung 6h; Mồi Huyết Long: tối đa 2 viên/ngày; Chợ Cá: trần cứng 1.200 LT/ngày (sau buff)',
-        cost_tax: 'Mồi Trùn Linh Thảo miễn phí 15/ngày; cá vượt trần 1.200 LT tự quy đổi sang Ngư Phù',
-        requirement: 'Đã xác nhận /updates; Ngư Trường I->VII mở theo mốc Lv.1 / 20 / 40 / 60 / 80 / 90 / 100',
+        cooldown: 'Phiên quăng cần: cast_nonce TTL 60 giây; Ngư Lung: 6 giờ/mẻ; Cho ăn Hồ Nuôi: +24h/túi (tối đa 72h/ô)',
+        daily_limit: '15 lượt câu tay / ngày + 2 lượt Ngư Lung 6h; Mồi Huyết Long: 2 viên/ngày; Chợ Cá: 1.200 LT/ngày; Hồ Nuôi 8 Ô -> /exchange fish: 17.800 LT & 120 Ngư Phù/ngày',
+        cost_tax: 'Mồi Trùn Linh Thảo miễn phí 15/ngày; Cám Hồ Nuôi trong /shop: 165 / 475 / 950 LT/túi; mở ô #1-2 miễn phí Lv.10+, #3-8 tốn LT + Ngư Phù',
+        requirement: 'Đã xác nhận /updates; Ngư Trường I->VII mở theo mốc Lv.1 / 20 / 40 / 60 / 80 / 90 / 100; Hồ Nuôi mở từ Lv.10',
       },
       params: [],
       components: [
@@ -1598,13 +1600,16 @@ export function buildCommandsCatalog() {
         { label: 'Quăng Cần -> Giật Mạnh / Thả Dây / Thu Đều', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: '2 bước đọc tín hiệu phao (85% thật / 15% nhử giả): chọn chuẩn thế kéo nhận +15-25% cân nặng & cơ hội nổ Biến Dị Hoàng Kim Vương Giả; Pet Bậc 5+ hoặc hệ Thủy/Rồng/Hồ hỗ trợ 15-30% vớt lại cá sẩy.' },
         { label: 'Quyết Đấu Thuần Phục (Thủy Quái Boss)', kind: 'button', style: 'danger', permission: 'Chỉ người gọi lệnh', desc: 'Xuất hiện khi câu trúng 1 trong 6 Thủy Quái Hải Vương (thua an toàn 100%, thắng rơi cá Vương Giả + Vảy Hải Vương + 0.6% Thẻ Tẩy Trần + viền Hải Vương Thùy Điếu).' },
         { label: 'Ngư Lung 6h / Chợ Cá (1.200 LT) / Tiên Trù / Bể Thủy Cung', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Đặt/thu Ngư Lung 6h, bán cá (trần 1.200 LT/ngày sau buff, dư sang Ngư Phù), chế biến 5 món Tiên Trù và trưng bày 6 ô Thủy Cung (+1%/ô, trần +6%).' },
-        { label: 'Web Ngư Phổ /cauca', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở trang https://wiki.thodong.com/cauca/ xem trọn bộ 40 loài cá, 6 Hải Vương, 5 món Tiên Trù và tiến độ sưu tầm.' },
+        { label: 'Hồ Nuôi Cá (8 Ô) — Linh Ngư Trì', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Row 4 /cauca: mở thẻ Canvas 1600x900 Linh Ngư Trì với dropdown Cho Ăn Hồ (3 bậc cám 165/475/950 LT) và 6 nút Thả Cá Giống (2 con thường), Thu Hoạch Cá Con, Mở Khóa Ô, Xả Ô / Rút Giống, Bán Cá (/exchange fish) và Làm Mới Hồ.' },
       ],
       modals_storage: {
         modal_inputs: [
           { field: 'Quản Lý Bể Thủy Cung (6 Ô)', format: 'place | remove | clear_all + fish_id + slot (1-6)', desc: 'Thả cá trưng bày (place), gỡ cá theo ô/mã (remove) hoặc thu toàn bộ 6 ô (clear_all).' },
           { field: 'Đút Cá Cho Linh Thú Chính', format: 'Mã loài cá (vd: fish_p1_nguyet_ly)', desc: 'Nhập mã loài cá trong giỏ để thưởng cho Linh Thú Chính (+10 đến +35 điểm Thiện Cảm hợp khẩu vị).' },
           { field: 'Bán Cá Lẻ Tại Chợ Tiên Hồ', format: 'Mã loài cá + Số lượng >= 1', desc: 'Nhập mã loài cá cần bán lẻ và số lượng (mặc định 1) tại Chợ Tiên Hồ (trần cứng 1.200 LT/ngày).' },
+          { field: 'Thả Cá Giống Vào Hồ Nuôi (2 Con Thường)', format: 'fish_id + slot_index (1-8, tùy chọn)', desc: 'Thả 2 con cá thường cùng loài vào ô Hồ Nuôi (thuần hóa 40% -> 70% -> 100% trong 3 ngày).' },
+          { field: 'Cho Ăn Hồ Nuôi (Cám 165 / 475 / 950 LT)', format: 'slot_index (all hoặc 1-8) + bags (1-3)', desc: 'Chọn bậc cám từ dropdown rồi nhập ô & số túi (+24h/túi, tích trữ tối đa 72h/ô).' },
+          { field: 'Xả Ô / Rút Giống Hồ Nuôi', format: 'slot_index (1-8)', desc: 'Hoàn trả 2 cá gốc về giỏ /cauca và chuyển toàn bộ cá con đang chờ thu sang /exchange fish.' },
         ],
         db_tables: ['public.user_fishing_profiles', 'public.user_fish_dex', 'public.server_fish_records', 'public.users', 'public.user_inventory', 'public.user_frames'],
         ram_cache: 'withGlobalUserLock(userId) + server-side cast_nonce TTL 60s chống replay/reload',
@@ -1612,9 +1617,10 @@ export function buildCommandsCatalog() {
       pitfalls: [
         'Trần Chợ Cá 1.200 LT/ngày là trần cứng tuyệt đối SAU KHI đã nhân mọi buff %LT; cá bán vượt trần sẽ tự chuyển thành Ngư Phù để nâng Cần và đổi Mồi (hoặc giữ cá nấu Tiên Trù).',
         'Triều Cường Giờ Hoàng Đạo (11h, 17h, 21h UTC+7) giúp +15% cân nặng cá và x1.5 tỉ lệ gặp Thủy Quái Hải Vương.',
-        'Bể Thủy Cung 6 ô cộng tối đa +6% EXP Chat/Voice, +6% Luck và +6% doanh thu Quán Hải Sản (hoàn toàn 0% tác động chỉ số PvP).',
+        'Bể Thủy Cung 6 ô cộng tối đa +6% EXP Chat/Voice, +6% Luck và +6% doanh thu Quán Hải Sản (hoàn toàn 0% tác động chỉ số PvP) và cô lập hoàn toàn với Hồ Nuôi Cá 8 Ô.',
+        'Hồ Nuôi Cá KHÔNG có nút Nghỉ Phép: 0-48h hết thức ăn là ân hạn (0 sinh sản), từ >48h sẽ hao hụt sức khỏe -25%/ngày và về 0% sẽ chết sạch cả cá gốc lẫn cá con chưa thu hoạch.',
       ],
-      related: ['quanli', 'farm', 'luyendan', 'explorer', 'top', 'use'],
+      related: ['quanli', 'exchange', 'farm', 'luyendan', 'explorer', 'top', 'use'],
     },
 
     // =========================================================================

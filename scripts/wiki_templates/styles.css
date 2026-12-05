@@ -2328,6 +2328,53 @@ input:focus, select:focus {
   }
 }
 
+.pond-hero-wrap {
+  margin-bottom: 16px;
+}
+.pond-rules-grid,
+.pond-feeds-grid {
+  margin-bottom: 18px;
+}
+.pond-subhead {
+  margin: 18px 0 10px;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text);
+}
+.pond-card-top {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.pond-card-desc {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.pond-num,
+.pond-nowrap {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pond-feed-svg {
+  color: var(--accent);
+  background: rgba(14, 165, 233, 0.08);
+  padding: 6px;
+}
+.pond-feed-svg.pond-feed-common {
+  color: #34d399;
+  background: rgba(16, 185, 129, 0.1);
+}
+.pond-feed-svg.pond-feed-epic {
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.12);
+}
+.pond-feed-svg.pond-feed-mythic {
+  color: #f59e0b;
+  background: rgba(245, 158, 11, 0.12);
+}
+
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after {
