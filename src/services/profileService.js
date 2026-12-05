@@ -929,13 +929,13 @@ export async function getProfileData(userId, overrides = {}) {
         const rRow = availDomains.find((d) => d.entity_kind === 'realm');
         const domainLoadout = {
           domain: dRow?.entity_id
-            ? (DOMAIN_BY_ID[dRow.entity_id] || null)
+            ? (DOMAIN_BY_ID[dRow.entity_id] ? { ...DOMAIN_BY_ID[dRow.entity_id], quantity: Number(dRow.quantity || 1) } : null)
             : (cleanId === FUYUMI_USER_ID && !busyDomainIds.has('domain_fuyumi_cuu_vi_hong_mong') ? (DOMAIN_BY_ID.domain_fuyumi_cuu_vi_hong_mong || null) : null),
           sense: sRow?.entity_id
-            ? (DIVINE_SENSE_BY_ID[sRow.entity_id] || null)
+            ? (DIVINE_SENSE_BY_ID[sRow.entity_id] ? { ...DIVINE_SENSE_BY_ID[sRow.entity_id], quantity: Number(sRow.quantity || 1) } : null)
             : (cleanId === FUYUMI_USER_ID && !busyDomainIds.has('sense_fuyumi_thai_thuong_hong_ho') ? (DIVINE_SENSE_BY_ID.sense_fuyumi_thai_thuong_hong_ho || null) : null),
           realm: rRow?.entity_id
-            ? (DIVINE_REALM_BY_ID[rRow.entity_id] || null)
+            ? (DIVINE_REALM_BY_ID[rRow.entity_id] ? { ...DIVINE_REALM_BY_ID[rRow.entity_id], quantity: Number(rRow.quantity || 1) } : null)
             : (cleanId === FUYUMI_USER_ID && !busyDomainIds.has('realm_fuyumi_van_co_tuyet_diet') ? (DIVINE_REALM_BY_ID.realm_fuyumi_van_co_tuyet_diet || null) : null),
         };
 

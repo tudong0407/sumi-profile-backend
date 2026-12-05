@@ -116,7 +116,9 @@ import {
   saveTeamTowerLoadout,
   autoFillTeamTower,
   copyFromLoadouts123,
+  clearTeamTowerLoadout,
   challengeTeamTower,
+  getTeamTowerLineupCardImage,
 } from './services/teamTowerService.js';
 import {
   getEffectiveLuckAndFortune,
@@ -468,7 +470,7 @@ app.use((err, req, res, next) => {
   return next(err);
 });
 
-const CANVAS_IMAGE_URL_RE = /\/api\/(?:profile|rank|battle\/report|vein\/battle|bet\/card|dungeon\/boss-preview|wiki|info\/pet|shop\/frame-preview|tournament\/deck-card)(?:[/?#.]|$)/i;
+const CANVAS_IMAGE_URL_RE = /\/api\/(?:profile|rank|battle\/report|vein\/battle|bet\/card|dungeon\/boss-preview|wiki|info\/pet|shop\/frame-preview|tournament\/deck-card|team-tower\/card)(?:[/?#.]|$)/i;
 export const IMAGE_URL_FIELD_KEYS = new Set([
   'image_url',
   'imageUrl',
@@ -477,6 +479,7 @@ export const IMAGE_URL_FIELD_KEYS = new Set([
   'avatar_frame_preview',
   'evolved_image_url',
   'battle_image_url',
+  'banner_image_url',
 ]);
 const IMAGE_URL_ARRAY_KEYS = new Set(['frames', 'turnUrls']);
 
@@ -4469,6 +4472,43 @@ app.post('/api/team-tower/copy-loadouts', requireBackendApiKey, requireUpdateAck
   } catch (err) {
     console.error('[Server] /api/team-tower/copy-loadouts error:', err);
     return res.status(500).json(normalizeTeamTowerPayload({ success: false, error: 'TEAM_TOWER_COPY_FAILED', message: err.message }));
+  }
+});
+
+app.get('/api/team-tower/card/:userId.webp', async (req, res) => {
+  try {
+    const userId = getCleanParam(req.params.userId) || req.params.userId || '';
+    const result = await getTeamTowerLineupCardImage(userId, getWave3UserOptsFromQuery(req.query));
+    if (!result?.ok || !result?.buffer) {
+      return res.status(result?.status || 404).json({
+        success: false,
+        error: result?.error || 'TEAM_TOWER_CARD_NOT_FOUND',
+        message: result?.message || 'Không tìm thấy ảnh đội hình Tam Thú Thần Tháp.',
+      });
+    }
+    res.setHeader('Content-Type', 'image/webp');
+    res.setHeader('Content-Length', result.buffer.length);
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    return res.end(result.buffer);
+  } catch (err) {
+    console.error('[Server] /api/team-tower/card error:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'TEAM_TOWER_CARD_FAILED',
+      message: err?.message || 'Lỗi kết xuất ảnh đội hình Tam Thú Thần Tháp.',
+    });
+  }
+});
+
+app.post('/api/team-tower/clear', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const userId = getCleanParam(body.userId, body.user_id) || '';
+    const result = await clearTeamTowerLoadout(userId, getWave3UserOptsFromBody(body));
+    return res.status(resolveWave3HttpStatus(result)).json(normalizeTeamTowerPayload(result));
+  } catch (err) {
+    console.error('[Server] /api/team-tower/clear error:', err);
+    return res.status(500).json(normalizeTeamTowerPayload({ success: false, error: 'TEAM_TOWER_CLEAR_FAILED', message: err.message }));
   }
 });
 

@@ -25,8 +25,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PROJECT_ROOT = path.resolve(__dirname, '..');
 
-export const EXCLUDED_SYNC_TABLES = new Set(['sumi_sync_log', 'sumi_sync_state']);
-export const EXCLUDED_SYNC_SEQUENCES = new Set(['sumi_sync_log_seq_seq']);
+export const EXCLUDED_SYNC_TABLES = new Set(['sumi_sync_log', 'sumi_sync_state', 'ai_chat_messages']);
+export const EXCLUDED_SYNC_SEQUENCES = new Set(['sumi_sync_log_seq_seq', 'ai_chat_messages_id_seq']);
 
 function quoteIdent(name) {
   return `"${String(name).replace(/"/g, '""')}"`;
@@ -549,7 +549,7 @@ export async function introspectSchemaMetaFromDb(client) {
     JOIN pg_namespace n ON n.oid = cls.relnamespace
     WHERE n.nspname = 'public'
       AND cls.relkind = 'r'
-      AND cls.relname NOT IN ('sumi_sync_log', 'sumi_sync_state')
+      AND cls.relname NOT IN ('sumi_sync_log', 'sumi_sync_state', 'ai_chat_messages')
     ORDER BY cls.relname;
   `);
 
@@ -568,7 +568,7 @@ export async function introspectSchemaMetaFromDb(client) {
     LEFT JOIN pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum
     WHERE n.nspname = 'public'
       AND cls.relkind = 'r'
-      AND cls.relname NOT IN ('sumi_sync_log', 'sumi_sync_state')
+      AND cls.relname NOT IN ('sumi_sync_log', 'sumi_sync_state', 'ai_chat_messages')
       AND a.attnum > 0
       AND NOT a.attisdropped
     ORDER BY cls.relname, a.attnum;
@@ -586,7 +586,7 @@ export async function introspectSchemaMetaFromDb(client) {
     JOIN pg_attribute a ON a.attrelid = cls.oid AND a.attnum = k.attnum
     WHERE n.nspname = 'public'
       AND cls.relkind = 'r'
-      AND cls.relname NOT IN ('sumi_sync_log', 'sumi_sync_state')
+      AND cls.relname NOT IN ('sumi_sync_log', 'sumi_sync_state', 'ai_chat_messages')
       AND con.contype = 'p'
     GROUP BY cls.relname, con.conname
     ORDER BY cls.relname;
@@ -610,8 +610,8 @@ export async function introspectSchemaMetaFromDb(client) {
     WHERE n.nspname = 'public'
       AND ref_n.nspname = 'public'
       AND cls.relkind = 'r'
-      AND cls.relname NOT IN ('sumi_sync_log', 'sumi_sync_state')
-      AND ref_cls.relname NOT IN ('sumi_sync_log', 'sumi_sync_state')
+      AND cls.relname NOT IN ('sumi_sync_log', 'sumi_sync_state', 'ai_chat_messages')
+      AND ref_cls.relname NOT IN ('sumi_sync_log', 'sumi_sync_state', 'ai_chat_messages')
       AND con.contype = 'f'
     GROUP BY cls.relname, con.conname, ref_cls.relname
     ORDER BY cls.relname, con.conname;
@@ -629,7 +629,7 @@ export async function introspectSchemaMetaFromDb(client) {
     JOIN pg_attribute a ON a.attrelid = cls.oid AND a.attnum = k.attnum
     WHERE n.nspname = 'public'
       AND cls.relkind = 'r'
-      AND cls.relname NOT IN ('sumi_sync_log', 'sumi_sync_state')
+      AND cls.relname NOT IN ('sumi_sync_log', 'sumi_sync_state', 'ai_chat_messages')
       AND con.contype = 'u'
     GROUP BY cls.relname, con.conname
     ORDER BY cls.relname, con.conname;
@@ -650,7 +650,7 @@ export async function introspectSchemaMetaFromDb(client) {
     JOIN pg_attribute a ON a.attrelid = cls.oid AND a.attnum = k.attnum
     WHERE n.nspname = 'public'
       AND cls.relkind = 'r'
-      AND cls.relname NOT IN ('sumi_sync_log', 'sumi_sync_state')
+      AND cls.relname NOT IN ('sumi_sync_log', 'sumi_sync_state', 'ai_chat_messages')
       AND ix.indisunique = true
       AND ix.indisprimary = false
       AND con.oid IS NULL
@@ -674,7 +674,7 @@ export async function introspectSchemaMetaFromDb(client) {
     LEFT JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = d.refobjsubid
     WHERE n.nspname = 'public'
       AND s.relkind = 'S'
-      AND s.relname <> 'sumi_sync_log_seq_seq'
+      AND s.relname NOT IN ('sumi_sync_log_seq_seq', 'ai_chat_messages_id_seq')
     ORDER BY s.relname;
   `);
 

@@ -620,7 +620,7 @@ test('3. teamTowerService.js: anti-duplication, explorer/discontent/staff safety
   assert.equal(f1Res.floor, 1);
   assert.equal(f1Res.new_floor, 1);
   assert.equal(f1Res.attempts_used, 1);
-  assert.ok(f1Res.reward_linh_thach >= 38);
+  assert.ok(f1Res.reward_linh_thach >= 46);
   assert.ok(f1Res.reward_farm_essence >= 8);
   assert.equal(Number(sb.state.user_pets.find((p) => p.pet_id === 11).affection_points), 102);
   assert.equal(Number(sb.state.user_pets.find((p) => p.pet_id === 12).affection_points), 102);

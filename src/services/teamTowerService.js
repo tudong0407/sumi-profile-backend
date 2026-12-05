@@ -1,6 +1,11 @@
+import crypto from 'node:crypto';
 import { supabase as defaultSupabase } from '../config/supabase.js';
 import { withGlobalUserLock } from '../utils/userMutex.js';
-import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
+import {
+  adjustUserLinhThachAtomic,
+  adjustUserFarmEssenceAtomic,
+  adjustInventoryQtyAtomic,
+} from '../utils/atomicLedger.js';
 import { invalidateInventoryCache } from './inventoryService.js';
 import {
   sanitizeUserId,
@@ -11,10 +16,7 @@ import {
 } from './profileService.js';
 import { computeMarriageBuffs } from './marryService.js';
 import { getUserBusyExplorationAssets } from './explorerService.js';
-import {
-  resolveEffectiveDiscontent,
-  isActivePetFrozenFromDiscontent,
-} from './quanliService.js';
+import { resolveEffectiveDiscontent } from './quanliService.js';
 import {
   applyAllSourceLtBonus,
   grantCombatBondPoints,
@@ -64,12 +66,22 @@ import { simulateTeamBattle } from './battleEngine/teamBattleService.js';
 import { getCachedTurnBuffer, setCachedTurnBuffer } from './battleEngine/battleLogStore.js';
 import { withCanvasRenderSlot } from '../canvas/drawUtils.js';
 import { renderTeamBattleCard } from '../canvas/teamBattleRenderer.js';
+import {
+  renderTeamTowerLineupCard,
+  computeTeamTowerCardSignature,
+} from '../canvas/teamTowerLineupRenderer.js';
 import { getVnDateKey } from './questService.js';
 
 export const TEAM_TOWER_MAX_FLOOR = 300;
 export const TEAM_TOWER_DAILY_ATTEMPTS = 5;
 export const TEAM_TOWER_BANNER_FILE = 'assets/cdn_webp/banner_tri_beast_tower.webp';
 export const TEAM_TOWER_CREST_FILE = 'assets/cdn_webp/v22_tri_beast_tower_crest.webp';
+
+export function computeTeamTowerFloorBaseLt(floor) {
+  const targetFloor = Math.max(1, Math.min(TEAM_TOWER_MAX_FLOOR, Math.floor(Number(floor) || 1)));
+  const isBoss = targetFloor % 10 === 0;
+  return Math.round(((35 + targetFloor * 3) * (isBoss ? 2 : 1)) * 1.2);
+}
 
 const RARITY_SORT_RANK = {
   hon_nguyen: 10,
@@ -324,13 +336,14 @@ function buildBusySets(busyExp = {}) {
   return { busyPetIds, busyPetTypes, busyEquipIds, busyDomainIds };
 }
 
-function isPetDiscontentStruck(petRow, userLevel = 1, quanliProfile = null) {
+function isPetDiscontentStruck(petRow, userLevel = 1, _quanliProfile = null) {
   if (!petRow) return false;
+  const status = String(petRow.status || 'ready').toLowerCase();
+  if (status === 'exploring' || status === 'injured') return false;
   const cat = PET_BY_TYPE[petRow.pet_type] || {};
   const rarityKey = normalizeRarityKey(petRow.rarity_key || petRow.pet_rarity || cat.rarity_key || 'common');
   const resolved = resolveEffectiveDiscontent(petRow.discontent ?? 0, { rarity_key: rarityKey }, userLevel);
-  const frozen = isActivePetFrozenFromDiscontent(petRow, quanliProfile);
-  return resolved.effectiveDiscontent >= 100 && !frozen;
+  return resolved.effectiveDiscontent >= 100;
 }
 
 /**
@@ -891,12 +904,85 @@ function sortEligibleDomainsByKind(liveAssets, kind, catalogMap) {
   return rows;
 }
 
+const LINEUP_CARD_CACHE_MAX = 150;
+const lineupCardCache = new Map();
+
+function getCachedLineupCard(cacheKey) {
+  if (!lineupCardCache.has(cacheKey)) return null;
+  const hit = lineupCardCache.get(cacheKey);
+  lineupCardCache.delete(cacheKey);
+  lineupCardCache.set(cacheKey, hit);
+  return hit;
+}
+
+function setCachedLineupCard(cacheKey, buffer) {
+  if (!buffer) return;
+  if (lineupCardCache.has(cacheKey)) lineupCardCache.delete(cacheKey);
+  else if (lineupCardCache.size >= LINEUP_CARD_CACHE_MAX) {
+    const oldest = lineupCardCache.keys().next().value;
+    if (oldest !== undefined) lineupCardCache.delete(oldest);
+  }
+  lineupCardCache.set(cacheKey, buffer);
+}
+
+function buildLineupPayloadFromValidation(cleanId, liveAssets, rowState, validation) {
+  const slots = [0, 1, 2].map((i) => {
+    const pet = validation.pets[i] || null;
+    const gear = validation.equipmentBySlot?.[i] || {};
+    return {
+      pet_id: pet?.pet_id || null,
+      pet_type: pet?.pet_type || '',
+      level: Number(pet?.level || 1),
+      star: Number(pet?.star || 1),
+      enchant_grade: String(pet?.enchant_grade || 'D'),
+      is_evolved: Boolean(pet?.is_evolved),
+      is_hon_nguyen: Boolean(pet?.is_hon_nguyen),
+      power_score: Number(pet?.power_score || 0),
+      pet,
+      weapon_id: gear.weapon?.item_id || null,
+      weapon: gear.weapon || null,
+      gem_id: gear.gem?.item_id || null,
+      gem: gear.gem || null,
+      soul_id: gear.soul?.item_id || null,
+      soul: gear.soul || null,
+    };
+  });
+  return {
+    userId: cleanId,
+    username: pickCleanDisplayValue(liveAssets?.user?.username, 'Tu Sĩ'),
+    current_floor: rowState.floor,
+    max_floor: TEAM_TOWER_MAX_FLOOR,
+    attempts_today: rowState.attemptsToday,
+    attempts_remaining: Math.max(0, TEAM_TOWER_DAILY_ATTEMPTS - rowState.attemptsToday),
+    daily_limit: TEAM_TOWER_DAILY_ATTEMPTS,
+    domain_id: validation.normalized?.domain_id || null,
+    sense_id: validation.normalized?.sense_id || null,
+    realm_id: validation.normalized?.realm_id || null,
+    domain: validation.domainLoadout?.domain || null,
+    sense: validation.domainLoadout?.sense || null,
+    realm: validation.domainLoadout?.realm || null,
+    synergy_text: validation.synergies?.summaryText || '',
+    synergyText: validation.synergies?.summaryText || '',
+    synergies: validation.synergies,
+    slots,
+  };
+}
+
+function buildTeamTowerCardUrl(cleanId, liveAssets, rowState, validation) {
+  if (!validation?.ok) return publicAssetUrl(TEAM_TOWER_BANNER_FILE);
+  const cardData = buildLineupPayloadFromValidation(cleanId, liveAssets, rowState, validation);
+  const sig = computeTeamTowerCardSignature(cardData);
+  return `${PUBLIC_BASE_URL}/api/team-tower/card/${encodeURIComponent(cleanId)}.webp?sig=${sig}`;
+}
+
 function formatTeamTowerHubSummary(cleanId, liveAssets, rowState, validation, todayKey) {
   const nextFloor = Math.min(TEAM_TOWER_MAX_FLOOR, rowState.floor + 1);
   const isAtMaxFloor = rowState.floor >= TEAM_TOWER_MAX_FLOOR;
   const attemptsLeft = Math.max(0, TEAM_TOWER_DAILY_ATTEMPTS - rowState.attemptsToday);
   const crestTag = em('v22_tri_beast_tower_crest', em('su_arena'));
-  const bannerUrl = publicAssetUrl(TEAM_TOWER_BANNER_FILE);
+  const bannerUrl = validation?.ok
+    ? buildTeamTowerCardUrl(cleanId, liveAssets, rowState, validation)
+    : publicAssetUrl(TEAM_TOWER_BANNER_FILE);
   const crestUrl = publicAssetUrl(TEAM_TOWER_CREST_FILE);
 
   const slotLines = [];
@@ -1268,6 +1354,154 @@ export async function copyFromLoadouts123(userId, opts = {}) {
   });
 }
 
+/**
+ * Thao toan bo 3 o Linh Thu / Phap Bao / Lanh Dia khoi Tam Thu Than Thap de mo khoa phan ra & tien hoa,
+ * giu nguyen tien do tang va luot ngay da dung.
+ */
+export async function clearTeamTowerLoadout(userId, opts = {}) {
+  const ctx = validateEntryContext(userId, opts, 'THÁO ĐỘI HÌNH TAM THÚ');
+  if (!ctx.ok) return ctx.errorResponse;
+  const { cleanId, db, todayKey } = ctx;
+
+  return withGlobalUserLock(cleanId, async () => {
+    const [liveAssets, ttRes] = await Promise.all([
+      fetchUserLiveAssets(cleanId, db),
+      db.from('user_team_tower').select('*').eq('user_id', cleanId).maybeSingle(),
+    ]);
+    if (!liveAssets.user) {
+      return { success: false, status: 404, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ tu sĩ.' };
+    }
+
+    const rowState = normalizeTeamTowerStateRow(ttRes?.data || null, todayKey);
+    const crestTag = em('v22_tri_beast_tower_crest', em('su_arena'));
+    const bannerUrl = publicAssetUrl(TEAM_TOWER_BANNER_FILE);
+    const crestUrl = publicAssetUrl(TEAM_TOWER_CREST_FILE);
+    const attemptsLeft = Math.max(0, TEAM_TOWER_DAILY_ATTEMPTS - rowState.attemptsToday);
+
+    if (!rowState.rawRow) {
+      const msg = [
+        `• **Trạng Thái:** Bạn chưa lưu đội hình nào trong **Tam Thú Thần Tháp**.`,
+        `• **Tiến Độ Tháp:** Tầng **${rowState.floor}/${TEAM_TOWER_MAX_FLOOR}** • **Lượt hôm nay:** **${attemptsLeft}/${TEAM_TOWER_DAILY_ATTEMPTS}**`,
+      ].join('\n');
+      return {
+        success: true,
+        already_empty: true,
+        action: 'clear',
+        userId: cleanId,
+        title: `${crestTag} ĐỘI HÌNH TAM THÚ ĐANG TRỐNG`,
+        description: msg,
+        message: msg,
+        banner_image_url: bannerUrl,
+        crest_url: crestUrl,
+        current_floor: rowState.floor,
+        attempts_today: rowState.attemptsToday,
+        attempts_remaining: attemptsLeft,
+        daily_limit: TEAM_TOWER_DAILY_ATTEMPTS,
+        setup_ready: false,
+      };
+    }
+
+    const emptySelection = {
+      slots: [
+        { pet_id: null, weapon_id: null, gem_id: null, soul_id: null },
+        { pet_id: null, weapon_id: null, gem_id: null, soul_id: null },
+        { pet_id: null, weapon_id: null, gem_id: null, soul_id: null },
+      ],
+      domain_id: null,
+      sense_id: null,
+      realm_id: null,
+    };
+    const savedRow = await upsertTeamTowerRow(cleanId, db, emptySelection, rowState.rawRow, todayKey, {
+      team_tower_floor: rowState.floor,
+      total_clears: rowState.totalClears,
+      team_tower_attempts_today: rowState.attemptsToday,
+      team_tower_attempts_date: rowState.rawRow.team_tower_attempts_date || todayKey,
+    });
+    if (cleanId) invalidateInventoryCache(cleanId);
+
+    const nextState = normalizeTeamTowerStateRow(savedRow, todayKey);
+    const msg = [
+      `• **Đã tháo sạch 3 ô Linh Thú, Pháp Bảo và Lãnh Địa** khỏi đội hình **Tam Thú Thần Tháp**!`,
+      `• **Mở Khóa Tài Sản:** Các Linh Thú, Pháp Bảo & Lãnh Địa cũ hiện có thể **phân rã** (\`/dismantle\`), **tiến hóa** (\`/tienhoa\`) hoặc **dung luyện** bình thường.`,
+      `• **Tiến Độ Bảo Lưu:** Vẫn giữ nguyên **Tầng ${nextState.floor}/${TEAM_TOWER_MAX_FLOOR}** • **Lượt còn lại:** **${attemptsLeft}/${TEAM_TOWER_DAILY_ATTEMPTS}** *(dùng **1-Click Tự Xếp Tối Ưu** hoặc **Chép Từ Bộ 1•2•3** để xếp lại đội hình)*.`,
+    ].join('\n');
+
+    return {
+      success: true,
+      action: 'clear',
+      userId: cleanId,
+      title: `${crestTag} ĐÃ THÁO ĐỘI HÌNH TAM THÚ`,
+      description: msg,
+      message: msg,
+      banner_image_url: bannerUrl,
+      crest_url: crestUrl,
+      current_floor: nextState.floor,
+      total_clears: nextState.totalClears,
+      attempts_today: nextState.attemptsToday,
+      attempts_remaining: attemptsLeft,
+      daily_limit: TEAM_TOWER_DAILY_ATTEMPTS,
+      setup_ready: false,
+      slots: null,
+      domain_id: null,
+      sense_id: null,
+      realm_id: null,
+    };
+  });
+}
+
+/**
+ * Ket xuat anh doi hinh 3v3 Tam Thu Than Thap (1600x800 WebP) theo du lieu live hoac mock DB.
+ */
+export async function getTeamTowerLineupCardImage(userId, opts = {}) {
+  const cleanId = sanitizeUserId(userId);
+  if (!cleanId) {
+    return { ok: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
+  }
+  const db = resolveDb(opts);
+  if (!db) {
+    return { ok: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Cơ sở dữ liệu chưa sẵn sàng.' };
+  }
+  const now = opts.now instanceof Date ? opts.now : new Date();
+  const todayKey = getVnDateKey(now);
+
+  const [liveAssets, ttRes] = await Promise.all([
+    fetchUserLiveAssets(cleanId, db),
+    db.from('user_team_tower').select('*').eq('user_id', cleanId).maybeSingle(),
+  ]);
+  if (!liveAssets.user) {
+    return { ok: false, status: 404, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ tu sĩ.' };
+  }
+  const rowState = normalizeTeamTowerStateRow(ttRes?.data || null, todayKey);
+  if (!rowState.rawRow) {
+    return { ok: false, status: 404, error: 'TEAM_NOT_CONFIGURED', message: 'Chưa thiết lập đội hình Tam Thú.' };
+  }
+
+  const validation = validateTeamTowerSelection(rowState.rawRow, liveAssets, opts);
+  if (!validation.ok) {
+    return { ok: false, status: 404, error: validation.error || 'TEAM_NOT_CONFIGURED', message: validation.message };
+  }
+
+  const cardData = buildLineupPayloadFromValidation(cleanId, liveAssets, rowState, validation);
+  const sig = computeTeamTowerCardSignature(cardData);
+  const cacheKey = `${cleanId}:${sig}`;
+  const cached = getCachedLineupCard(cacheKey);
+  if (cached) {
+    return { ok: true, buffer: cached, sig };
+  }
+
+  const compiledUnits = await compileUserTeamUnits(cleanId, liveAssets, validation, now).catch(() => null);
+  if (Array.isArray(compiledUnits) && compiledUnits.length === 3) {
+    for (let i = 0; i < 3; i++) {
+      cardData.slots[i].cp = Math.round(Number(compiledUnits[i]?.powerScore || cardData.slots[i].power_score || 0));
+    }
+    cardData.total_cp = cardData.slots.reduce((s, x) => s + Number(x.cp || 0), 0);
+  }
+
+  const buffer = await renderTeamTowerLineupCard({ ...cardData, sig }, opts);
+  setCachedLineupCard(cacheKey, buffer);
+  return { ok: true, buffer, sig };
+}
+
 function getPoolByRarity(list, minRanks) {
   const rankSet = new Set(minRanks);
   const publicList = list.filter((it) => !it.is_exclusive_fuyumi);
@@ -1488,7 +1722,8 @@ export async function compileUserTeamUnits(cleanId, liveAssets, validation, now 
     const catPet = PET_BY_TYPE[petRow.pet_type] || {};
     const rarityKey = normalizeRarityKey(petRow.rarity_key || petRow.pet_rarity || catPet.rarity_key || 'common');
     const resolvedD = resolveEffectiveDiscontent(petRow.discontent ?? 0, { rarity_key: rarityKey }, userLevel);
-    const frozen = isActivePetFrozenFromDiscontent(petRow, liveAssets.quanliProfile);
+    const statusLower = String(petRow.status || 'ready').toLowerCase();
+    const frozen = statusLower === 'exploring' || statusLower === 'injured';
 
     const profileObj = {
       user_id: cleanId,
@@ -1780,13 +2015,6 @@ export async function challengeTeamTower(userId, opts = {}) {
     const newFloor = won ? Math.max(rowState.floor, targetFloor) : rowState.floor;
     const nextTotalClears = rowState.totalClears + (won ? 1 : 0);
 
-    await upsertTeamTowerRow(cleanId, db, validation.normalized, rowState.rawRow, todayKey, {
-      team_tower_floor: newFloor,
-      total_clears: nextTotalClears,
-      team_tower_attempts_today: nextAttemptsUsed,
-      team_tower_attempts_date: todayKey,
-    });
-
     const rewardSummary = {
       reward_linh_thach: 0,
       reward_farm_essence: 0,
@@ -1804,124 +2032,149 @@ export async function challengeTeamTower(userId, opts = {}) {
       unlocked_frame_id: null,
     };
 
-    if (won) {
-      const baseLt = (35 + targetFloor * 3) * (guardian.isBoss ? 2 : 1);
-      const { finalLt } = await computeEffectiveLtReward(cleanId, baseLt, liveAssets, db);
-      const ltAdj = await adjustUserLinhThachAtomic(cleanId, finalLt, { client: db });
-      rewardSummary.reward_linh_thach = ltAdj.ok ? finalLt : 0;
-
-      const essenceGain = Math.round((8 + Math.floor(targetFloor / 15)) * (guardian.isBoss ? 1.5 : 1));
-      const { data: curUser, error: essReadErr } = await db.from('users').select('farm_essence').eq('user_id', cleanId).maybeSingle();
-      if (essReadErr) {
-        throw new Error(`[TeamTower:readEssence] ${essReadErr.message || 'DB_ERROR'}`);
-      }
-      const { error: essUpdErr } = await db
-        .from('users')
-        .update({ farm_essence: Number(curUser?.farm_essence || 0) + essenceGain, updated_at: now.toISOString() })
-        .eq('user_id', cleanId);
-      if (essUpdErr) {
-        throw new Error(`[TeamTower:updateEssence] ${essUpdErr.message || 'DB_ERROR'}`);
-      }
-      rewardSummary.reward_farm_essence = essenceGain;
-
-      rewardSummary.reward_bond_points = await grantBondPointsForThreePets(
-        cleanId,
-        validation.pets,
-        2,
-        db,
-        now,
-      );
-
-      const grantItem = async (itemId, qty) => {
-        if (!qty || qty <= 0) return 0;
-        const meta = ALL_CONSUMABLE_BY_ID[itemId];
-        const cat = meta?.category || 'consumable';
-        const maxStack = meta?.max_stack ?? null;
-        let adjRes = await adjustInventoryQtyAtomic(cleanId, itemId, cat, qty, maxStack, { client: db });
-        if (!adjRes?.ok && adjRes?.error === 'EXCEEDS_MAX_STACK' && maxStack !== null) {
-          const { data: curInv } = await db
-            .from('user_inventory')
-            .select('quantity')
-            .eq('user_id', cleanId)
-            .eq('item_id', itemId)
-            .maybeSingle();
-          const room = Math.max(0, maxStack - Number(curInv?.quantity || 0));
-          if (room > 0) {
-            adjRes = await adjustInventoryQtyAtomic(cleanId, itemId, cat, room, maxStack, { client: db });
-            return adjRes?.ok ? room : 0;
-          }
-          return 0;
-        }
-        return adjRes?.ok ? qty : 0;
-      };
-
-      if (isFirstClear && targetFloor % 5 === 0) {
-        rewardSummary.reward_star_stones = await grantItem('pet_star_stone', 2);
-        rewardSummary.reward_enchant_stones = await grantItem('enchant_stone', 2);
-      }
-
-      if (isFirstClear && targetFloor % 10 === 0) {
-        rewardSummary.reward_pet_tickets = await grantItem('gacha_ticket_pet', 1);
-        rewardSummary.reward_equip_tickets = await grantItem('gacha_ticket_equip', 1);
-        if (targetFloor >= 100) {
-          rewardSummary.reward_chan_than_binh_manh = await grantItem('chan_than_binh_manh', 1);
-        }
-      }
-
-      if (isFirstClear && targetFloor >= 200 && targetFloor % 10 === 0 && rng() < 0.008) {
-        rewardSummary.reward_unique_forge_reset_card = await grantItem('unique_forge_reset_card', 1);
-      }
-
-      if (isFirstClear && MILESTONE_CHAO_SHARDS[targetFloor]) {
-        const qty = MILESTONE_CHAO_SHARDS[targetFloor];
-        rewardSummary.reward_chaos_shards = await grantItem('chaos_essence_shard', qty);
-      }
-      if (isFirstClear && MILESTONE_EVO_CRYSTALS[targetFloor]) {
-        const qty = MILESTONE_EVO_CRYSTALS[targetFloor];
-        rewardSummary.reward_evo_crystals = await grantItem('evo_crystal', qty);
-      }
-      if (isFirstClear && MILESTONE_ABSOLUTE_STONES[targetFloor]) {
-        const qty = MILESTONE_ABSOLUTE_STONES[targetFloor];
-        rewardSummary.reward_absolute_stones = await grantItem('enchant_stone_absolute', qty);
-      }
-
-      if (isFirstClear && targetFloor === TEAM_TOWER_MAX_FLOOR) {
-        const { data: pityRow, error: pityReadErr } = await db
-          .from('v20_pity_claims')
-          .select('*')
+    const grantItem = async (itemId, qty) => {
+      if (!qty || qty <= 0) return 0;
+      const meta = ALL_CONSUMABLE_BY_ID[itemId];
+      const cat = meta?.category || 'consumable';
+      const maxStack = meta?.max_stack ?? null;
+      let adjRes = await adjustInventoryQtyAtomic(cleanId, itemId, cat, qty, maxStack, { client: db });
+      if (!adjRes?.ok && adjRes?.error === 'EXCEEDS_MAX_STACK' && maxStack !== null) {
+        const { data: curInv } = await db
+          .from('user_inventory')
+          .select('quantity')
           .eq('user_id', cleanId)
+          .eq('item_id', itemId)
           .maybeSingle();
-        if (pityReadErr) {
-          throw new Error(`[TeamTower:f300ReadPity] ${pityReadErr.message || 'DB_ERROR'}`);
+        const room = Math.max(0, maxStack - Number(curInv?.quantity || 0));
+        if (room > 0) {
+          adjRes = await adjustInventoryQtyAtomic(cleanId, itemId, cat, room, maxStack, { client: db });
+          return adjRes?.ok ? room : 0;
         }
+        return 0;
+      }
+      return adjRes?.ok ? qty : 0;
+    };
 
-        if (!pityRow?.team_tower_300_hn) {
-          // Claim 1-time flag BEFORE granting Hon Nguyen Dao Tinh
-          const { error: pityUpErr } = await db.from('v20_pity_claims').upsert(
-            { user_id: cleanId, team_tower_300_hn: true, updated_at: now.toISOString() },
-            { onConflict: 'user_id' },
-          );
-          if (pityUpErr) {
-            throw new Error(`[TeamTower:f300UpsertPity] ${pityUpErr.message || 'DB_ERROR'}`);
+    let grantedLtRollback = 0;
+    let grantedEssenceRollback = 0;
+    try {
+      if (won) {
+        let f300ShouldGrantHn = false;
+        if (isFirstClear && targetFloor === TEAM_TOWER_MAX_FLOOR) {
+          const { data: pityRow, error: pityReadErr } = await db
+            .from('v20_pity_claims')
+            .select('*')
+            .eq('user_id', cleanId)
+            .maybeSingle();
+          if (pityReadErr) {
+            throw new Error(`[TeamTower:f300ReadPity] ${pityReadErr.message || 'DB_ERROR'}`);
           }
-          rewardSummary.reward_hon_nguyen_dao_tinh = await grantItem('hon_nguyen_dao_tinh', 1);
+
+          if (!pityRow?.team_tower_300_hn) {
+            // Claim 1-time flag BEFORE granting Hon Nguyen Dao Tinh or any F300 rewards
+            const { error: pityUpErr } = await db.from('v20_pity_claims').upsert(
+              { user_id: cleanId, team_tower_300_hn: true, updated_at: now.toISOString() },
+              { onConflict: 'user_id' },
+            );
+            if (pityUpErr) {
+              throw new Error(`[TeamTower:f300UpsertPity] ${pityUpErr.message || 'DB_ERROR'}`);
+            }
+            f300ShouldGrantHn = true;
+          }
         }
 
-        const { error: f300FrameErr } = await db.from('user_frames').upsert(
-          {
-            user_id: cleanId,
-            frame_id: 'frame_van_thu_chi_ton',
-            purchased_at: now.toISOString(),
-          },
-          { onConflict: 'user_id,frame_id' },
-        );
-        if (f300FrameErr) {
-          throw new Error(`[TeamTower:f300Frame] ${f300FrameErr.message || 'DB_ERROR'}`);
+        const baseLt = computeTeamTowerFloorBaseLt(targetFloor);
+        const { finalLt } = await computeEffectiveLtReward(cleanId, baseLt, liveAssets, db);
+        const ltAdj = await adjustUserLinhThachAtomic(cleanId, finalLt, { client: db });
+        if (!ltAdj.ok) {
+          throw new Error(`[TeamTower:ltAdj] ${ltAdj.error || 'LT_ADJUST_FAILED'}`);
         }
-        rewardSummary.unlocked_frame_id = 'frame_van_thu_chi_ton';
+        grantedLtRollback = finalLt;
+        rewardSummary.reward_linh_thach = finalLt;
+
+        const essenceGain = Math.round((8 + Math.floor(targetFloor / 15)) * (guardian.isBoss ? 1.5 : 1));
+        const essAdj = await adjustUserFarmEssenceAtomic(cleanId, essenceGain, { client: db });
+        if (!essAdj.ok) {
+          throw new Error(`[TeamTower:updateEssence] ${essAdj.error || 'ESSENCE_ADJUST_FAILED'}`);
+        }
+        grantedEssenceRollback = essenceGain;
+        rewardSummary.reward_farm_essence = essenceGain;
+
+        rewardSummary.reward_bond_points = await grantBondPointsForThreePets(
+          cleanId,
+          validation.pets,
+          2,
+          db,
+          now,
+        );
+
+        if (isFirstClear && targetFloor % 5 === 0) {
+          rewardSummary.reward_star_stones = await grantItem('pet_star_stone', 2);
+          rewardSummary.reward_enchant_stones = await grantItem('enchant_stone', 2);
+        }
+
+        if (isFirstClear && targetFloor % 10 === 0) {
+          rewardSummary.reward_pet_tickets = await grantItem('gacha_ticket_pet', 1);
+          rewardSummary.reward_equip_tickets = await grantItem('gacha_ticket_equip', 1);
+          if (targetFloor >= 100) {
+            rewardSummary.reward_chan_than_binh_manh = await grantItem('chan_than_binh_manh', 1);
+          }
+        }
+
+        if (isFirstClear && targetFloor >= 200 && targetFloor % 10 === 0 && rng() < 0.008) {
+          rewardSummary.reward_unique_forge_reset_card = await grantItem('unique_forge_reset_card', 1);
+        }
+
+        if (isFirstClear && MILESTONE_CHAO_SHARDS[targetFloor]) {
+          const qty = MILESTONE_CHAO_SHARDS[targetFloor];
+          rewardSummary.reward_chaos_shards = await grantItem('chaos_essence_shard', qty);
+        }
+        if (isFirstClear && MILESTONE_EVO_CRYSTALS[targetFloor]) {
+          const qty = MILESTONE_EVO_CRYSTALS[targetFloor];
+          rewardSummary.reward_evo_crystals = await grantItem('evo_crystal', qty);
+        }
+        if (isFirstClear && MILESTONE_ABSOLUTE_STONES[targetFloor]) {
+          const qty = MILESTONE_ABSOLUTE_STONES[targetFloor];
+          rewardSummary.reward_absolute_stones = await grantItem('enchant_stone_absolute', qty);
+        }
+
+        if (isFirstClear && targetFloor === TEAM_TOWER_MAX_FLOOR) {
+          if (f300ShouldGrantHn) {
+            rewardSummary.reward_hon_nguyen_dao_tinh = await grantItem('hon_nguyen_dao_tinh', 1);
+          }
+
+          const { error: f300FrameErr } = await db.from('user_frames').upsert(
+            {
+              user_id: cleanId,
+              frame_id: 'frame_van_thu_chi_ton',
+              purchased_at: now.toISOString(),
+            },
+            { onConflict: 'user_id,frame_id' },
+          );
+          if (f300FrameErr) {
+            throw new Error(`[TeamTower:f300Frame] ${f300FrameErr.message || 'DB_ERROR'}`);
+          }
+          rewardSummary.unlocked_frame_id = 'frame_van_thu_chi_ton';
+        }
       }
 
-      if (cleanId) invalidateInventoryCache(cleanId);
+      // Persist new floor / clears / attempts ONLY after atomic LT, essence, F300 pity & milestone rewards succeed
+      await upsertTeamTowerRow(cleanId, db, validation.normalized, rowState.rawRow, todayKey, {
+        team_tower_floor: newFloor,
+        total_clears: nextTotalClears,
+        team_tower_attempts_today: nextAttemptsUsed,
+        team_tower_attempts_date: todayKey,
+      });
+
+      if (won && cleanId) invalidateInventoryCache(cleanId);
+    } catch (rewardPersistErr) {
+      if (grantedLtRollback > 0) {
+        await adjustUserLinhThachAtomic(cleanId, -grantedLtRollback, { client: db }).catch(() => {});
+      }
+      if (grantedEssenceRollback > 0) {
+        await adjustUserFarmEssenceAtomic(cleanId, -grantedEssenceRollback, { client: db }).catch(() => {});
+      }
+      throw rewardPersistErr;
     }
 
     const battleImageUrl = battle?.battleId
@@ -1970,6 +2223,14 @@ export async function challengeTeamTower(userId, opts = {}) {
       ? `${crestTag} ĐẠI THẮNG TẦNG ${targetFloor} — TAM THÚ THẦN THÁP!`
       : `${crestTag} THẤT THỦ TẦNG ${targetFloor} — TAM THÚ THẦN THÁP`;
 
+    const postRowState = {
+      ...rowState,
+      floor: newFloor,
+      totalClears: nextTotalClears,
+      attemptsToday: nextAttemptsUsed,
+    };
+    const cardBannerUrl = buildTeamTowerCardUrl(cleanId, liveAssets, postRowState, validation);
+
     return {
       success: true,
       won,
@@ -1987,7 +2248,7 @@ export async function challengeTeamTower(userId, opts = {}) {
       battle_id: battle.battleId,
       battle_image_url: battleImageUrl,
       battle_log_url: battleLogUrl,
-      banner_image_url: publicAssetUrl(TEAM_TOWER_BANNER_FILE),
+      banner_image_url: cardBannerUrl,
       crest_url: publicAssetUrl(TEAM_TOWER_CREST_FILE),
       synergies: validation.synergies,
       warnings: validation.warnings || [],

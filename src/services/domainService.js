@@ -3,7 +3,11 @@
  * Quản lý Kho & Trang Bị Linh Vực • Thần Thức • Thần Cảnh (/linhvuc) cho SuMi Family v1.3.
  */
 
-import { supabase } from '../config/supabase.js';
+import { supabase as _supabase } from '../config/supabase.js';
+let supabase = _supabase;
+export function __setSupabaseMockForDomain(mockClient) {
+  supabase = mockClient === undefined ? _supabase : mockClient;
+}
 import { withGlobalUserLock } from '../utils/userMutex.js';
 import { adjustUserLinhThachAtomic } from '../utils/atomicLedger.js';
 import { getUserBusyExplorationAssets } from './explorerService.js';
@@ -29,7 +33,13 @@ import {
 } from '../config/emojiHelper.js';
 import { ensureUserInitialized } from './profileService.js';
 import { normalizeEmojiAwareQuery, paginateFormattedLines, invalidateInventoryCache, clearStaleLoadoutReferences } from './inventoryService.js';
-import { syncActiveLoadoutFromCurrentGear, checkActiveLoadoutExplorerLock, withLoadoutLock } from './loadoutService.js';
+import {
+  syncActiveLoadoutFromCurrentGear,
+  checkActiveLoadoutExplorerLock,
+  withLoadoutLock,
+  buildUserLoadoutUsageMap,
+  formatLoadoutUsageBadge,
+} from './loadoutService.js';
 import { computeEffectiveDomainEnergy } from './battleEngine/domainEngine.js';
 import { evaluateSetBonus } from './battleEngine/setBonusEngine.js';
 import { trackQuestActivity } from './questService.js';
@@ -160,7 +170,7 @@ export async function getDomainInventory(userId, options = {}) {
   });
   if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ tu sĩ.' };
 
-  const [{ data: rows, error }, { data: eqRows }] = await Promise.all([
+  const [{ data: rows, error }, { data: eqRows }, loadoutUsage] = await Promise.all([
     supabase
       .from('user_domains')
       .select('*')
@@ -169,20 +179,29 @@ export async function getDomainInventory(userId, options = {}) {
       .from('v_user_equipped_items')
       .select('item_id, item_type, rarity')
       .eq('user_id', cleanId),
+    buildUserLoadoutUsageMap(cleanId, { client: supabase }).catch(() => null),
   ]);
   if (error) throw new Error(`Failed loading domains: ${error.message}`);
 
   const equippedGear = eqRows || [];
   const setBonus = evaluateSetBonus(equippedGear);
+  const activeSlotFallback = loadoutUsage?.activeSlot || 1;
+  const hasActiveLoadoutRow = Boolean(loadoutUsage?.bySlot?.has(activeSlotFallback));
 
   const list = (rows || []).map((row) => {
     const meta = getDomainEntityMeta(row.entity_kind, row.entity_id);
     if (!meta) return null;
+    const mappedSlots = loadoutUsage?.getDomainSlots(row.entity_id) || [];
+    const loadoutSlots = mappedSlots.length > 0
+      ? mappedSlots
+      : (row.is_equipped && !hasActiveLoadoutRow ? [activeSlotFallback] : []);
     return {
       ...row,
       ...meta,
       entity_kind: row.entity_kind,
       entity_id: row.entity_id,
+      loadout_slots: loadoutSlots,
+      loadout_label: loadoutSlots.map((s) => `Bộ ${s}`).join(' • '),
       icon: getDomainEntityIcon(row.entity_kind, row.entity_id),
       tier_icon: tierEmoji(meta.rarity_key),
     };
@@ -212,7 +231,7 @@ export async function getDomainInventory(userId, options = {}) {
   const realms = list.filter((x) => x.entity_kind === 'realm');
 
   const formatDomainItemLine = (item) => {
-    const eqTag = item.is_equipped ? ' **[Đang Dùng]**' : '';
+    const eqTag = formatLoadoutUsageBadge(item.loadout_slots, { isCurrentlyActive: item.is_equipped });
     const qtyTag = toSupCount(item.quantity);
     let statNote = '';
     if (item.entity_kind === 'domain') {
@@ -305,6 +324,7 @@ export async function getDomainInventory(userId, options = {}) {
     success: true,
     user_id: cleanId,
     username: user.username,
+    active_loadout_slot: activeSlotFallback,
     view,
     page: paged.page,
     total_pages: paged.totalPages,
@@ -398,8 +418,20 @@ async function equipDomainEntityCore(userId, rawTarget, options = {}) {
       .update({ is_equipped: true, updated_at: nowIso })
       .eq('id', owned.id);
 
-    await syncActiveLoadoutFromCurrentGear(cleanId).catch(() => {});
+    const syncedRow = await syncActiveLoadoutFromCurrentGear(cleanId).catch(() => null);
     invalidateInventoryCache(cleanId);
+    let activeSlot = [1, 2, 3].includes(Number(syncedRow?.slot_index)) ? Number(syncedRow.slot_index) : null;
+    if (activeSlot === null) {
+      try {
+        const { data: uSlotRow } = await supabase.from('users').select('active_loadout_slot').eq('user_id', cleanId).maybeSingle();
+        if ([1, 2, 3].includes(Number(uSlotRow?.active_loadout_slot))) {
+          activeSlot = Number(uSlotRow.active_loadout_slot);
+        }
+      } catch {
+        // ignore minimal mock error
+      }
+      if (activeSlot === null) activeSlot = 1;
+    }
 
     const icon = getDomainEntityIcon(resolved.kind, resolved.meta.id);
     const descDetail = resolved.meta.buff_desc
@@ -411,7 +443,8 @@ async function equipDomainEntityCore(userId, rawTarget, options = {}) {
       entity_kind: resolved.kind,
       entity_id: resolved.meta.id,
       entity_name: resolved.meta.name,
-      message: `${icon} Đã trang bị thành công **${resolved.meta.name}** (${resolved.meta.rarity})!\n${descDetail}`,
+      active_loadout_slot: activeSlot,
+      message: `${icon} Đã trang bị vào **Bộ ${activeSlot}**: **${resolved.meta.name}** (${resolved.meta.rarity})!\n${descDetail}`,
     };
   }));
 }

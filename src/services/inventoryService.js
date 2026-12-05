@@ -391,6 +391,11 @@ function buildRoleListText(roles, now, { maxChars = 3750, maxItems = null, overf
   return lines.join('\n');
 }
 
+export async function buildUserLoadoutUsageMap(userId, opts = {}) {
+  const mod = await import('./loadoutService.js');
+  return mod.buildUserLoadoutUsageMap(userId, opts);
+}
+
 export async function getInventory(userId, options = {}) {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId) {
@@ -564,16 +569,52 @@ export async function getInventory(userId, options = {}) {
   const redGoldCrystals = Math.max(0, Number(user.red_gold_crystals || 0));
   const mainPet = activePets[0] || null;
 
+  const { buildUserLoadoutUsageMap } = await import('./loadoutService.js');
+  const loadoutUsage = await buildUserLoadoutUsageMap(cleanId, {
+    client: supabase,
+    activeSlot,
+    activePet: mainPet,
+    equippedItems,
+    equippedDomains: equippedDomainsRaw,
+  }).catch(() => null);
+  const hasActiveLoadoutRow = Boolean(loadoutUsage?.bySlot?.has(activeSlot));
+
+  const formatSlotsInline = (slots) => (
+    Array.isArray(slots) && slots.length > 0
+      ? ` *(Đang trang bị: ${slots.map((s) => `Bộ ${s}`).join(' • ')})*`
+      : ''
+  );
+
+  for (const p of pets) {
+    const mapped = loadoutUsage?.getPetSlots(p) || [];
+    const slots = mapped.length > 0 ? mapped : (p.is_active && !hasActiveLoadoutRow ? [activeSlot] : []);
+    p.loadout_slots = slots;
+    p.loadout_label = slots.map((s) => `Bộ ${s}`).join(' • ');
+  }
+  for (const it of items) {
+    const mapped = loadoutUsage?.getItemSlots(it.item_id) || [];
+    const isEq = Boolean(it.equipped_to_pet || it.slot);
+    const slots = mapped.length > 0 ? mapped : (isEq && !hasActiveLoadoutRow ? [activeSlot] : []);
+    it.loadout_slots = slots;
+    it.loadout_label = slots.map((s) => `Bộ ${s}`).join(' • ');
+  }
+
   const equippedDomain = equippedDomainsRaw.find((d) => d.entity_kind === 'domain');
   const equippedSense = equippedDomainsRaw.find((d) => d.entity_kind === 'sense');
   const equippedRealm = equippedDomainsRaw.find((d) => d.entity_kind === 'realm');
+  const getDomSlots = (row) => {
+    if (!row?.entity_id) return [];
+    const mapped = loadoutUsage?.getDomainSlots(row.entity_id) || [];
+    return mapped.length > 0 ? mapped : (row.is_equipped !== false && !hasActiveLoadoutRow ? [activeSlot] : []);
+  };
   const domIcon = equippedDomain ? domainEmoji(equippedDomain.entity_id, em('su_arena')) : '*Trống*';
   const senseIcon = equippedSense ? senseEmoji(equippedSense.entity_id, em('su_sparkle')) : '*Trống*';
   const realmIcon = equippedRealm ? realmEmojiById(equippedRealm.entity_id, em('su_arena')) : '*Trống*';
 
   const f1Name = `${em('su_pet_paw')} Linh Thú`;
+  const mainPetLoadoutTag = mainPet ? formatSlotsInline(mainPet.loadout_slots) : '';
   const f1Value = mainPet
-    ? `${mainPet.icon} ${mainPet.grade_icon} Lv.${mainPet.level} • **${mainPet.star}★**\nLực: \`${(Number(mainPet.power_score) || 0).toLocaleString('vi-VN')}\``
+    ? `${mainPet.icon} ${mainPet.grade_icon} Lv.${mainPet.level} • **${mainPet.star}★**\nLực: \`${(Number(mainPet.power_score) || 0).toLocaleString('vi-VN')}\`${mainPetLoadoutTag}`
     : '*Chưa xuất trận*';
 
   const eqBySlot = {
@@ -583,16 +624,16 @@ export async function getInventory(userId, options = {}) {
   };
   const f2Name = `${em('su_crossed_swords')} Pháp Bảo`;
   const f2Value = [
-    `**Vũ Khí:** ${eqBySlot.weapon ? `${eqBySlot.weapon.icon} | ${eqBySlot.weapon.grade_icon}` : '*Trống*'}`,
-    `**Bảo Ngọc:** ${eqBySlot.gem ? `${eqBySlot.gem.icon} | ${eqBySlot.gem.grade_icon}` : '*Trống*'}`,
-    `**Chiến Hồn:** ${eqBySlot.soul ? `${eqBySlot.soul.icon} | ${eqBySlot.soul.grade_icon}` : '*Trống*'}`,
+    `**Vũ Khí:** ${eqBySlot.weapon ? `${eqBySlot.weapon.icon} | ${eqBySlot.weapon.grade_icon}${formatSlotsInline(eqBySlot.weapon.loadout_slots)}` : '*Trống*'}`,
+    `**Bảo Ngọc:** ${eqBySlot.gem ? `${eqBySlot.gem.icon} | ${eqBySlot.gem.grade_icon}${formatSlotsInline(eqBySlot.gem.loadout_slots)}` : '*Trống*'}`,
+    `**Chiến Hồn:** ${eqBySlot.soul ? `${eqBySlot.soul.icon} | ${eqBySlot.soul.grade_icon}${formatSlotsInline(eqBySlot.soul.loadout_slots)}` : '*Trống*'}`,
   ].join('\n');
 
   const f3Name = `${em('su_realm_star')} Lãnh Địa`;
   const f3Value = [
-    `**Linh Vực:** ${domIcon}`,
-    `\u00A0\u00A0↳ **Thần Thức:** ${senseIcon}`,
-    `\u00A0\u00A0↳ **Thần Cảnh:** ${realmIcon}`,
+    `**Linh Vực:** ${domIcon}${equippedDomain ? formatSlotsInline(getDomSlots(equippedDomain)) : ''}`,
+    `\u00A0\u00A0↳ **Thần Thức:** ${senseIcon}${equippedSense ? formatSlotsInline(getDomSlots(equippedSense)) : ''}`,
+    `\u00A0\u00A0↳ **Thần Cảnh:** ${realmIcon}${equippedRealm ? formatSlotsInline(getDomSlots(equippedRealm)) : ''}`,
   ].join('\n');
 
   const colPad = '\u2800\u2800\u2800';
@@ -680,6 +721,15 @@ export async function getUserEquipment(userId, options = {}) {
     .eq('user_id', cleanId);
   if (error) throw new Error(`Failed loading equipment: ${error.message}`);
 
+  const { buildUserLoadoutUsageMap, formatLoadoutUsageBadge } = await import('./loadoutService.js');
+  const loadoutUsage = await buildUserLoadoutUsageMap(cleanId, {
+    client: supabase,
+    activeSlot: user?.active_loadout_slot,
+    equippedItems: rows || [],
+  }).catch(() => null);
+  const activeSlotFallback = loadoutUsage?.activeSlot || 1;
+  const hasActiveLoadoutRow = Boolean(loadoutUsage?.bySlot?.has(activeSlotFallback));
+
   const sortMode = String(options.sort || 'rarity_desc').toLowerCase();
   const slotFilter = String(options.slot || 'all').toLowerCase();
 
@@ -689,6 +739,9 @@ export async function getUserEquipment(userId, options = {}) {
     const wEvo = row.is_evolved ? (V20_WEAPON_EVOLUTIONS[row.item_id] || null) : null;
     const isEvoWeapon = Boolean(wEvo);
     const dispRarityKey = isEvoWeapon ? 'evolved_supreme' : (meta.rarity_key || 'common');
+    const isEq = Boolean(row.equipped_to_pet || row.slot);
+    const mappedSlots = loadoutUsage?.getItemSlots(row.item_id) || [];
+    const loadoutSlots = mappedSlots.length > 0 ? mappedSlots : (isEq && !hasActiveLoadoutRow ? [activeSlotFallback] : []);
     return {
       ...row,
       item_name: wEvo?.evolved_name || meta.item_name || row.item_id,
@@ -704,7 +757,9 @@ export async function getUserEquipment(userId, options = {}) {
       bonus_def: isEvoWeapon ? Math.round((meta.bonus_def || 0) * Number(wEvo.stat_mult?.def || 1)) : (meta.bonus_def || 0),
       bonus_spd: isEvoWeapon ? Math.round((meta.bonus_spd || 0) * Number(wEvo.stat_mult?.spd || 1)) : (meta.bonus_spd || 0),
       bonus_hp: meta.bonus_hp || 0,
-      is_equipped: Boolean(row.equipped_to_pet || row.slot),
+      is_equipped: isEq,
+      loadout_slots: loadoutSlots,
+      loadout_label: loadoutSlots.map((s) => `Bộ ${s}`).join(' • '),
       icon: itemEmoji(row.item_id, em('su_crossed_swords'), isEvoWeapon),
       tier_icon: tierEmoji(dispRarityKey),
     };
@@ -747,7 +802,7 @@ export async function getUserEquipment(userId, options = {}) {
     list,
     (it) => {
       const slotTag = it.item_type === 'weapon' ? 'Vũ Khí' : it.item_type === 'gem' ? 'Bảo Ngọc' : 'Chiến Hồn';
-      const eqTag = it.is_equipped ? ' **(Đang trang bị)**' : '';
+      const eqTag = formatLoadoutUsageBadge(it.loadout_slots, { isCurrentlyActive: it.is_equipped });
       const qtyTag = (Number(it.quantity) || 1) > 1 ? ` ×**${it.quantity}**` : '';
       return `• ${it.icon} ${it.grade_icon} **${it.item_name}**${qtyTag} (\`${it.item_id}\`) • ${it.tier_icon} ${it.rarity} *(${slotTag})*${eqTag}`;
     },
@@ -774,6 +829,7 @@ export async function getUserEquipment(userId, options = {}) {
       linh_thach: Number(user.linh_thach || 0),
     },
     total_count: list.length,
+    active_loadout_slot: activeSlotFallback,
     page: paged.page,
     total_pages: paged.totalPages,
     prev_page: prevPage,
@@ -810,6 +866,16 @@ export async function getUserPets(userId, options = {}) {
     .order('power_score', { ascending: false });
   if (error) throw new Error(`Failed loading user pets: ${error.message}`);
 
+  const { buildUserLoadoutUsageMap, formatLoadoutUsageBadge } = await import('./loadoutService.js');
+  const activePetRow = (petRows || []).find((p) => p.is_active) || null;
+  const loadoutUsage = await buildUserLoadoutUsageMap(cleanId, {
+    client: supabase,
+    activeSlot: user?.active_loadout_slot,
+    activePet: activePetRow,
+  }).catch(() => null);
+  const activeSlotFallback = loadoutUsage?.activeSlot || 1;
+  const hasActiveLoadoutRow = Boolean(loadoutUsage?.bySlot?.has(activeSlotFallback));
+
   const sortMode = String(options.sort || 'power_desc').trim().toLowerCase() || 'power_desc';
   const mappedPets = sortPetList((petRows || []).map((p) => {
     const petMeta = PET_BY_TYPE[p.pet_type] || {};
@@ -821,6 +887,8 @@ export async function getUserPets(userId, options = {}) {
     const needExp = lvl >= 100 ? 0 : lvl * 100;
     const expPct = lvl >= 100 ? 100 : Math.min(99, Math.floor((curExp / Math.max(1, needExp)) * 100));
     const expBar = buildPetExpProgressBar(curExp, needExp, 8);
+    const mappedSlots = loadoutUsage?.getPetSlots(p) || [];
+    const loadoutSlots = mappedSlots.length > 0 ? mappedSlots : (p.is_active && !hasActiveLoadoutRow ? [activeSlotFallback] : []);
     return {
       ...p,
       exp: curExp,
@@ -833,6 +901,8 @@ export async function getUserPets(userId, options = {}) {
       rarity_label: rarityLabel,
       enchant_grade: grade,
       grade_icon: gradeEmoji(grade),
+      loadout_slots: loadoutSlots,
+      loadout_label: loadoutSlots.map((s) => `Bộ ${s}`).join(' • '),
       icon: petEmoji(p.pet_type, em('cuu_vi_hong_ho'), Boolean(p.is_evolved), Boolean(p.is_hon_nguyen)),
       tier_icon: tierEmoji(resolveEntityDisplayRarityKey(petMeta || p, Boolean(p.is_evolved), Boolean(p.is_hon_nguyen))),
     };
@@ -845,10 +915,11 @@ export async function getUserPets(userId, options = {}) {
       : p.status === 'injured'
         ? ` *[${uiEm('ui_heal_band')} Trọng Thương]*`
         : '';
+    const loadoutTag = formatLoadoutUsageBadge(p.loadout_slots, { isCurrentlyActive: p.is_active });
     const expTag = Number(p.level || 1) >= 100
       ? ' • `MAX Lv.100`'
       : ` • \`EXP: ${p.exp.toLocaleString('vi-VN')}/${p.need_exp.toLocaleString('vi-VN')} (${p.exp_pct}%)\``;
-    return `• ${p.icon} ${p.grade_icon} **${p.pet_name}**${qtyTag} (\`${p.pet_type}\`) • ${p.tier_icon} ${p.rarity_label} • ${p.element_icon} ${p.element} — Lv.${p.level} • **${p.star}★**${expTag} • Lực ${(Number(p.power_score) || 0).toLocaleString('vi-VN')}${p.is_active ? ' *(Đang xuất trận)*' : ''}${statusTag}`;
+    return `• ${p.icon} ${p.grade_icon} **${p.pet_name}**${qtyTag} (\`${p.pet_type}\`) • ${p.tier_icon} ${p.rarity_label} • ${p.element_icon} ${p.element} — Lv.${p.level} • **${p.star}★**${expTag} • Lực ${(Number(p.power_score) || 0).toLocaleString('vi-VN')}${loadoutTag}${statusTag}`;
   };
 
   const petsPaged = paginateFormattedLines(mappedPets, formatPetDetailLine, {
@@ -875,6 +946,7 @@ export async function getUserPets(userId, options = {}) {
 
   return {
     success: true,
+    active_loadout_slot: activeSlotFallback,
     sort: sortMode,
     page: petsPaged.page,
     total_pages: petsPaged.totalPages,
@@ -1459,8 +1531,11 @@ export async function equipTarget(userId, payload = {}) {
         .update({ equipped_to_pet: targetPetType, slot: itemMeta.item_type })
         .eq('id', own.id);
 
-      await syncActiveLoadoutFromCurrentGear(cleanId).catch(() => {});
+      const syncedRow = await syncActiveLoadoutFromCurrentGear(cleanId).catch(() => null);
       invalidateInventoryCache(cleanId);
+      const activeSlot = [1, 2, 3].includes(Number(syncedRow?.slot_index))
+        ? Number(syncedRow.slot_index)
+        : ([1, 2, 3].includes(Number(user?.active_loadout_slot)) ? Number(user.active_loadout_slot) : 1);
 
       return {
         success: true,
@@ -1468,7 +1543,8 @@ export async function equipTarget(userId, payload = {}) {
         equipped_id: targetId,
         slot: itemMeta.item_type,
         equipped_to_pet: targetPetType,
-        message: `${itemEmoji(targetId, em('su_crossed_swords'))} Đã trang bị **${itemMeta.item_name}** vào ô **${itemMeta.item_type.toUpperCase()}** cho **${activePet?.pet_name || targetPetType}**!`.trim(),
+        active_loadout_slot: activeSlot,
+        message: `${itemEmoji(targetId, em('su_crossed_swords'))} Đã trang bị vào **Bộ ${activeSlot}**: **${itemMeta.item_name}** (${itemMeta.item_type.toUpperCase()}) cho **${activePet?.pet_name || targetPetType}**!`.trim(),
       };
     });
   }
@@ -2962,17 +3038,39 @@ export async function setActivePet(userId, petIdentifier) {
     if (prevActivePet && String(prevActivePet.pet_id) !== String(target.pet_id)) {
       await onActivePetOrPowerChanged(cleanId, { previousActivePetId: prevActivePet.pet_id });
     }
-    await supabase.from('user_pets').update({ is_active: false }).eq('user_id', cleanId);
-    await supabase.from('user_pets').update({ is_active: true }).eq('pet_id', target.pet_id);
+    const { error: deactErr } = await supabase.from('user_pets').update({ is_active: false }).eq('user_id', cleanId);
+    if (deactErr) {
+      return { success: false, status: 500, error: 'SET_ACTIVE_PET_FAILED', message: 'Không thể cập nhật trạng thái Linh Thú xuất trận.' };
+    }
+    const { error: actErr } = await supabase.from('user_pets').update({ is_active: true }).eq('pet_id', target.pet_id);
+    if (actErr) {
+      if (prevActivePet?.pet_id) {
+        await supabase.from('user_pets').update({ is_active: true }).eq('pet_id', prevActivePet.pet_id).catch(() => {});
+      }
+      return { success: false, status: 500, error: 'SET_ACTIVE_PET_FAILED', message: 'Không thể xuất trận Linh Thú này, đã giữ nguyên Linh Thú cũ.' };
+    }
 
     await onActivePetOrPowerChanged(cleanId, { newActivePetId: target.pet_id, skipOutgoingSettle: true });
-    await syncActiveLoadoutFromCurrentGear(cleanId).catch(() => {});
+    const syncedRow = await syncActiveLoadoutFromCurrentGear(cleanId).catch(() => null);
     invalidateInventoryCache(cleanId);
+    let activeSlot = [1, 2, 3].includes(Number(syncedRow?.slot_index)) ? Number(syncedRow.slot_index) : null;
+    if (activeSlot === null) {
+      try {
+        const { data: uSlotRow } = await supabase.from('users').select('active_loadout_slot').eq('user_id', cleanId).maybeSingle();
+        if ([1, 2, 3].includes(Number(uSlotRow?.active_loadout_slot))) {
+          activeSlot = Number(uSlotRow.active_loadout_slot);
+        }
+      } catch {
+        // ignore minimal mock error
+      }
+      if (activeSlot === null) activeSlot = 1;
+    }
 
     const grade = normalizeEnchantGrade(target.enchant_grade || 'D');
-    const okMsg = `${petEmoji(target.pet_type, em('su_pet_paw'), Boolean(target.is_evolved), Boolean(target.is_hon_nguyen))} ${gradeEmoji(grade)} Đã xuất trận Linh Thú **${target.pet_name}** (Lv.${target.level} • ${target.star} ${em('su_realm_star')})!`;
+    const okMsg = `${petEmoji(target.pet_type, em('su_pet_paw'), Boolean(target.is_evolved), Boolean(target.is_hon_nguyen))} ${gradeEmoji(grade)} Đã trang bị vào **Bộ ${activeSlot}**: Linh Thú **${target.pet_name}** (Lv.${target.level} • ${target.star} ${em('su_realm_star')})!`;
     return {
       success: true,
+      active_loadout_slot: activeSlot,
       active_pet: { ...target, enchant_grade: grade, is_active: true },
       title: `${em('su_pet_paw')} ĐÃ ĐỔI LINH THÚ XUẤT TRẬN`,
       color: '#10b981',

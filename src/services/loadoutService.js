@@ -570,3 +570,171 @@ export async function switchLoadout(userId, rawSlot, opts = {}) {
     return getInventory(cleanId, { ...opts, bannerText });
   });
 }
+
+function isIgnorableLoadoutQueryError(err) {
+  if (!err) return false;
+  const code = String(err.code || '').trim().toUpperCase();
+  const msg = String(err.message || err || '');
+  return (
+    code === '42P01'
+    || code === 'PGRST205'
+    || /relation .* does not exist|could not find the table|missing .* table|unknown .* table/i.test(msg)
+  );
+}
+
+function addSlotToMap(map, key, slotNum) {
+  if (!key && key !== 0) return;
+  const k = String(key);
+  let set = map.get(k);
+  if (!set) {
+    set = new Set();
+    map.set(k, set);
+  }
+  set.add(slotNum);
+}
+
+function finalizeSlotMap(map) {
+  const out = new Map();
+  for (const [k, set] of map.entries()) {
+    out.set(k, [...set].sort((a, b) => a - b));
+  }
+  return out;
+}
+
+export function formatLoadoutUsageBadge(slots = [], opts = {}) {
+  const arr = Array.isArray(slots)
+    ? [...new Set(slots.map(Number).filter((s) => [1, 2, 3].includes(s)))].sort((a, b) => a - b)
+    : [];
+  const labelPrefix = opts.label || 'Đang trang bị';
+  if (arr.length > 0) {
+    const slotText = arr.map((s) => `Bộ ${s}`).join(' • ');
+    return ` **(${labelPrefix}: ${slotText})**`;
+  }
+  if (opts.isCurrentlyActive) {
+    return ` **(${labelPrefix})**`;
+  }
+  return '';
+}
+
+/**
+ * Doc bang user_loadouts (slot 1..3) va tong hop map danh sach Bo dang dung cho tung Pet, Phap Bao, Lanh Dia.
+ * Ho tro fallback an toan cho unit test mock khi khong co bang user_loadouts.
+ */
+export async function buildUserLoadoutUsageMap(userId, opts = {}) {
+  const cleanId = sanitizeUserId(userId);
+  const db = opts.client !== undefined ? opts.client : supabase;
+  let activeSlot = [1, 2, 3].includes(Number(opts.activeSlot)) ? Number(opts.activeSlot) : null;
+
+  const petSets = new Map();
+  const petTypeSets = new Map();
+  const itemSets = new Map();
+  const domainSets = new Map();
+  const bySlot = new Map();
+
+  if (cleanId && db && typeof db.from === 'function') {
+    let rows = [];
+    try {
+      const loadoutTbl = db.from('user_loadouts');
+      if (loadoutTbl && typeof loadoutTbl.select === 'function') {
+        const res = await loadoutTbl
+          .select('slot_index, pet_id, pet_type, weapon_id, gem_id, soul_id, domain_id, sense_id, realm_id, is_initialized')
+          .eq('user_id', cleanId);
+        if (res?.error && !isIgnorableLoadoutQueryError(res.error)) {
+          throw new Error(`Loadout usage query failed: ${res.error.message || 'DB_ERROR'}`);
+        }
+        rows = Array.isArray(res?.data) ? res.data : (res?.data ? [res.data] : []);
+      }
+    } catch (err) {
+      if (!isIgnorableLoadoutQueryError(err) && !(err instanceof TypeError)) {
+        throw err;
+      }
+    }
+
+    if (activeSlot === null) {
+      try {
+        const uTbl = db.from('users');
+        if (uTbl && typeof uTbl.select === 'function') {
+          const uRes = await uTbl.select('active_loadout_slot').eq('user_id', cleanId).maybeSingle();
+          if ([1, 2, 3].includes(Number(uRes?.data?.active_loadout_slot))) {
+            activeSlot = Number(uRes.data.active_loadout_slot);
+          }
+        }
+      } catch {
+        // ignore minimal mock error
+      }
+    }
+
+    for (const r of rows) {
+      if (!r) continue;
+      const slotNum = Number(r.slot_index);
+      if (![1, 2, 3].includes(slotNum)) continue;
+      if (r.is_initialized === false) continue;
+
+      bySlot.set(slotNum, r);
+      if (r.pet_id !== null && r.pet_id !== undefined) addSlotToMap(petSets, r.pet_id, slotNum);
+      if (r.pet_type) addSlotToMap(petTypeSets, r.pet_type, slotNum);
+      if (r.weapon_id) addSlotToMap(itemSets, r.weapon_id, slotNum);
+      if (r.gem_id) addSlotToMap(itemSets, r.gem_id, slotNum);
+      if (r.soul_id) addSlotToMap(itemSets, r.soul_id, slotNum);
+      if (r.domain_id) addSlotToMap(domainSets, r.domain_id, slotNum);
+      if (r.sense_id) addSlotToMap(domainSets, r.sense_id, slotNum);
+      if (r.realm_id) addSlotToMap(domainSets, r.realm_id, slotNum);
+    }
+  }
+
+  const resolvedActiveSlot = [1, 2, 3].includes(activeSlot) ? activeSlot : 1;
+
+  // Khi user_loadouts chua co dong cho activeSlot (tai khoan moi hoac mock toi gian), map do dang mac vao activeSlot
+  if (!bySlot.has(resolvedActiveSlot)) {
+    const activePet = opts.activePet || null;
+    if (activePet && activePet.is_active !== false) {
+      if (activePet.pet_id !== null && activePet.pet_id !== undefined) {
+        addSlotToMap(petSets, activePet.pet_id, resolvedActiveSlot);
+      }
+      if (activePet.pet_type) {
+        addSlotToMap(petTypeSets, activePet.pet_type, resolvedActiveSlot);
+      }
+    }
+    for (const it of (Array.isArray(opts.equippedItems) ? opts.equippedItems : [])) {
+      if (!it || (!it.equipped_to_pet && !it.slot && !it.is_equipped)) continue;
+      if (it.item_id) addSlotToMap(itemSets, it.item_id, resolvedActiveSlot);
+    }
+    for (const d of (Array.isArray(opts.equippedDomains) ? opts.equippedDomains : [])) {
+      if (!d || !d.is_equipped) continue;
+      if (d.entity_id) addSlotToMap(domainSets, d.entity_id, resolvedActiveSlot);
+    }
+  }
+
+  const pets = finalizeSlotMap(petSets);
+  const petTypes = finalizeSlotMap(petTypeSets);
+  const items = finalizeSlotMap(itemSets);
+  const domains = finalizeSlotMap(domainSets);
+
+  return {
+    activeSlot: resolvedActiveSlot,
+    bySlot,
+    pets,
+    petTypes,
+    items,
+    domains,
+    getPetSlots(petRow) {
+      if (!petRow) return [];
+      const byId = petRow.pet_id !== null && petRow.pet_id !== undefined
+        ? (pets.get(String(petRow.pet_id)) || [])
+        : [];
+      if (byId.length > 0) return byId;
+      // Chi fallback theo pet_type neu user_loadouts luu row khong co pet_id
+      const hasAnyPetIdInLoadouts = [...bySlot.values()].some((r) => r && r.pet_id !== null && r.pet_id !== undefined);
+      if (!hasAnyPetIdInLoadouts && petRow.pet_type) {
+        return petTypes.get(String(petRow.pet_type)) || [];
+      }
+      return [];
+    },
+    getItemSlots(itemId) {
+      return itemId ? (items.get(String(itemId)) || []) : [];
+    },
+    getDomainSlots(entityId) {
+      return entityId ? (domains.get(String(entityId)) || []) : [];
+    },
+  };
+}

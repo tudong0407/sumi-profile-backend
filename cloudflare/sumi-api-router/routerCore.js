@@ -84,6 +84,7 @@ const EDGE_IMAGE_CACHE_PREFIXES = [
   '/api/vein/battle/',
   '/api/dungeon/boss-preview/',
   '/api/tournament/deck-card/',
+  '/api/team-tower/card/',
 ];
 
 const EDGE_IMAGE_CACHE_EXT_ONLY_PREFIXES = [
@@ -139,12 +140,14 @@ function extractPrewarmableImageUrls(payload, maxCount = 3) {
   const rawCandidates = [
     payload.image_url,
     payload.battle_image_url,
+    payload.banner_image_url,
     payload.forms?.base?.image_url,
     payload.forms?.evo?.image_url,
     payload.forms?.hn?.image_url,
     payload.finalImageWebpUrl,
     payload.data?.image_url,
     payload.data?.battle_image_url,
+    payload.data?.banner_image_url,
     payload.data?.forms?.base?.image_url,
     payload.data?.forms?.evo?.image_url,
     payload.data?.forms?.hn?.image_url,

@@ -721,7 +721,7 @@ export async function interactWithPet(userId, actionKey = 'pat', opts = {}) {
     const now = opts.now instanceof Date ? opts.now : new Date();
     const rng = typeof opts.rng === 'function' ? opts.rng : Math.random;
     const todayVn = getVnDateKey(now);
-    const { user, pet, inventory } = await fetchUserAndActivePet(cleanId, { ...opts, includeInventory: true });
+    const { user, pet, pets, inventory } = await fetchUserAndActivePet(cleanId, { ...opts, includeInventory: true });
 
     if (!user) return { success: false, status: 404, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ.' };
     if (!pet) {
@@ -776,8 +776,9 @@ export async function interactWithPet(userId, actionKey = 'pat', opts = {}) {
         last_interacted_at: now.toISOString(),
       };
 
-      // Quà đồng hành lượt đầu ngày (Tier 4+): 100% rơi ngay ở lần tương tác đầu tiên trong ngày!
-      if (usedToday === 0 && pet.daily_companion_reward_date !== todayVn && nextState.tier >= 4) {
+      // Quà đồng hành lượt đầu ngày (Tier 4+): tối đa 1 lần/ngày toàn tài khoản (chống đổi pet farm lặp)
+      const anyPetClaimedCompanionToday = (pets || []).some((p) => p?.daily_companion_reward_date === todayVn);
+      if (usedToday === 0 && !anyPetClaimedCompanionToday && pet.daily_companion_reward_date !== todayVn && nextState.tier >= 4) {
         patch.daily_companion_reward_date = todayVn;
       }
 

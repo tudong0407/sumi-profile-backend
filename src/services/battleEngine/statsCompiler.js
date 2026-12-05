@@ -269,11 +269,22 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
   const petHaxDesc = catalogPet?.hax_description || pet.hax_desc || pet.hax_description || null;
   const rawDomainLoadout = resolveDomainLoadout(profile);
   const domIdKey = (d) => String(d?.domain_id || d?.sense_id || d?.realm_id || d?.id || '');
+  const isBusyDomainStripped = (d) => {
+    if (!busyExp?.isExploring || !d) return false;
+    const did = domIdKey(d);
+    if (!did || !busyExp.busyDomainIds.has(did)) return false;
+    let qty = d.quantity;
+    if (qty === undefined && Array.isArray(profile?.user_domains)) {
+      const matchedRow = profile.user_domains.find((r) => String(r?.entity_id || '') === did);
+      if (matchedRow?.quantity !== undefined) qty = matchedRow.quantity;
+    }
+    return Number(qty ?? 1) <= 1;
+  };
   const domainLoadout = busyExp?.isExploring
     ? {
-        domain: rawDomainLoadout.domain && busyExp.busyDomainIds.has(domIdKey(rawDomainLoadout.domain)) ? null : rawDomainLoadout.domain,
-        sense: rawDomainLoadout.sense && busyExp.busyDomainIds.has(domIdKey(rawDomainLoadout.sense)) ? null : rawDomainLoadout.sense,
-        realm: rawDomainLoadout.realm && busyExp.busyDomainIds.has(domIdKey(rawDomainLoadout.realm)) ? null : rawDomainLoadout.realm,
+        domain: isBusyDomainStripped(rawDomainLoadout.domain) ? null : rawDomainLoadout.domain,
+        sense: isBusyDomainStripped(rawDomainLoadout.sense) ? null : rawDomainLoadout.sense,
+        realm: isBusyDomainStripped(rawDomainLoadout.realm) ? null : rawDomainLoadout.realm,
       }
     : rawDomainLoadout;
 

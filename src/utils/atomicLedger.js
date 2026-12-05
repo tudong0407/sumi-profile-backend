@@ -20,7 +20,7 @@ function isMissingRpcError(error) {
   const code = String(error.code || '').trim().toUpperCase();
   if (code === 'PGRST202' || code === '42883') return true;
   const msg = `${error.message || ''} ${error.details || ''} ${error.hint || ''}`;
-  return /could not find the function/i.test(msg);
+  return /could not find the function|unknown mock rpc/i.test(msg);
 }
 
 function warnMissingRpcOnce(fnName, error) {
@@ -137,6 +137,102 @@ export async function adjustUserLinhThachAtomic(userId, delta, options = {}) {
       let usedSelect = false;
       if (updQuery && typeof updQuery.select === 'function') {
         updQuery = updQuery.select('linh_thach');
+        usedSelect = true;
+      }
+
+      const updRes = await updQuery;
+      const updErr = updRes?.error || null;
+      if (updErr) {
+        return { ok: false, newBalance: null, error: updErr.message || 'UPDATE_ERROR' };
+      }
+      if (usedCas && usedSelect && Array.isArray(updRes?.data) && updRes.data.length === 0) {
+        if (attempt < MAX_CAS_ATTEMPTS - 1) continue;
+        return { ok: false, newBalance: null, error: 'CONCURRENT_BALANCE_MODIFICATION' };
+      }
+      return { ok: true, newBalance: next, error: null };
+    }
+    return { ok: false, newBalance: null, error: 'CONCURRENT_BALANCE_MODIFICATION' };
+  });
+}
+
+export async function adjustUserFarmEssenceAtomic(userId, delta, options = {}) {
+  const client = options.client !== undefined ? options.client : defaultSupabase;
+  const cleanId = (typeof userId === 'string' || typeof userId === 'number') ? String(userId).trim() : '';
+  const safeDelta = parseSignedSafeInt(delta);
+
+  if (!cleanId || safeDelta === null) {
+    return { ok: false, newBalance: null, error: 'INVALID_INPUT' };
+  }
+  if (!client) {
+    return { ok: false, newBalance: null, error: 'DB_UNAVAILABLE' };
+  }
+
+  if (typeof client.rpc === 'function') {
+    const { data, error } = await client.rpc('rpc_adjust_user_farm_essence', {
+      p_user_id: cleanId,
+      p_delta: safeDelta,
+    });
+    if (error) {
+      if (isMissingRpcError(error)) {
+        warnMissingRpcOnce('rpc_adjust_user_farm_essence', error);
+      } else {
+        return { ok: false, newBalance: null, error: error.message || 'RPC_ERROR' };
+      }
+    } else {
+      const row = Array.isArray(data) ? data[0] : data;
+      if (!row) {
+        return { ok: false, newBalance: null, error: 'EMPTY_RPC_RESPONSE' };
+      }
+      return {
+        ok: Boolean(row.ok),
+        newBalance: row.new_balance !== null && row.new_balance !== undefined ? Number(row.new_balance) : null,
+        error: row.error || null,
+      };
+    }
+  }
+
+  // Fallback for minimal mock Supabase clients without `.rpc()` or unmigrated nodes missing RPC
+  return runFallbackSerial(`fe:${cleanId}`, async () => {
+    const MAX_CAS_ATTEMPTS = 4;
+    for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt += 1) {
+      const { data: userRow, error: readErr } = await client
+        .from('users')
+        .select('farm_essence')
+        .eq('user_id', cleanId)
+        .maybeSingle();
+
+      if (readErr) {
+        return { ok: false, newBalance: null, error: readErr.message || 'READ_ERROR' };
+      }
+      if (!userRow) {
+        return { ok: false, newBalance: null, error: 'USER_NOT_FOUND' };
+      }
+
+      const rawCur = userRow.farm_essence;
+      const cur = Number(rawCur || 0);
+      const next = cur + safeDelta;
+      if (safeDelta < 0 && next < 0) {
+        return { ok: false, newBalance: cur, error: 'INSUFFICIENT_FARM_ESSENCE' };
+      }
+
+      let updQuery = client
+        .from('users')
+        .update({ farm_essence: next, updated_at: new Date().toISOString() })
+        .eq('user_id', cleanId);
+
+      let usedCas = false;
+      if (rawCur === null || rawCur === undefined) {
+        if (updQuery && typeof updQuery.is === 'function') {
+          updQuery = updQuery.is('farm_essence', null);
+          usedCas = true;
+        }
+      } else if (updQuery && typeof updQuery.eq === 'function') {
+        updQuery = updQuery.eq('farm_essence', cur);
+        usedCas = true;
+      }
+      let usedSelect = false;
+      if (updQuery && typeof updQuery.select === 'function') {
+        updQuery = updQuery.select('farm_essence');
         usedSelect = true;
       }
 

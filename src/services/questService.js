@@ -153,13 +153,14 @@ export function computeTowerFloorRewardLt(floor) {
     const clamped = Math.min(TOWER_MAX_FLOOR, f);
     const baseLt = Math.round(1500 + ((clamped - 501) / 499) * 3000);
     const mult = clamped % 10 === 0 ? 2.0 : (clamped % 5 === 0 ? 1.5 : 1.0);
-    return Math.round(baseLt * mult);
+    return Math.round(Math.round(baseLt * mult) * 1.15);
   }
   const isBoss = f % 5 === 0;
   const towerWinLt = Number(getRuntimeConfig('economy_misc').towerWinLt ?? TOWER_WIN_BONUS_LT);
   const baseLt = (20 + Math.floor(f * 2)) * (isBoss ? 2 : 1) + towerWinLt;
   const bossDecadeMult = f % 10 === 0 ? 1.10 : 1;
-  return Math.round(baseLt * 1.15 * bossDecadeMult);
+  const legacyFloorLt = Math.round(baseLt * 1.15 * bossDecadeMult);
+  return f >= 500 ? Math.round(legacyFloorLt * 1.15) : legacyFloorLt;
 }
 
 function buildV22Milestones() {
@@ -759,9 +760,8 @@ export async function getQuestStatus(userId, options = {}) {
 
   const econCfg = getRuntimeConfig('economy_misc');
   const towerDailyAttempts = Number(econCfg.towerDailyAttempts ?? TOWER_DAILY_ATTEMPTS_LIMIT);
-  const towerWinLt = Number(econCfg.towerWinLt ?? TOWER_WIN_BONUS_LT);
   const towerLossLt = Number(econCfg.towerLossLt ?? TOWER_LOSS_PENALTY_LT);
-  const nextFloorRewardLt = nextFloor >= 501 ? computeTowerFloorRewardLt(nextFloor) : towerWinLt;
+  const nextFloorRewardLt = computeTowerFloorRewardLt(nextFloor);
   const towerLines = [
     `**Tháp Thí Luyện ${TOWER_MAX_FLOOR} Tầng (${nextTierName})**`,
     `${em('su_arena')} **Tầng đã vượt:** \`Tầng ${state.tower_floor}/${TOWER_MAX_FLOOR}\` • **Lượt hôm nay:** \`${state.tower_attempts_today}/${towerDailyAttempts}\``,
@@ -2091,18 +2091,28 @@ export async function claimWeeklyQuests(userId, options = {}) {
 export async function resetTowerAttempts(userId, options = {}) {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
-  if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
+  if (!supabase && !_memQuestStore) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
 
   return withQuestLock(cleanId, async () => {
     const now = options.now instanceof Date ? options.now : new Date();
-    const { user } = await ensureUserInitialized(cleanId, {
-      username: pickCleanDisplayValue(options.username, options.fallbackUsername),
-      avatarUrl: pickCleanDisplayValue(options.avatarUrl),
-    });
-    if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ.' };
+    if (!_memQuestStore) {
+      const { user } = await ensureUserInitialized(cleanId, {
+        username: pickCleanDisplayValue(options.username, options.fallbackUsername),
+        avatarUrl: pickCleanDisplayValue(options.avatarUrl),
+      });
+      if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ.' };
+    }
 
     const towerDailyAttempts = Number(getRuntimeConfig('economy_misc').towerDailyAttempts ?? TOWER_DAILY_ATTEMPTS_LIMIT);
     const state = await loadNormalizedQuestRow(cleanId, now);
+    if (state.tower_floor >= TOWER_MAX_FLOOR) {
+      return {
+        success: false,
+        status: 400,
+        error: 'TOWER_MAXED',
+        message: `${em('su_winner_trophy')} Bạn đã chinh phục đỉnh cao **Tầng ${TOWER_MAX_FLOOR}/${TOWER_MAX_FLOOR}** của Tháp Thí Luyện, không cần dùng Thẻ Làm Mới Lượt Tháp *(chưa tiêu hao thẻ)*!`,
+      };
+    }
     if (state.tower_attempts_today <= 0) {
       return {
         success: false,
@@ -2112,9 +2122,11 @@ export async function resetTowerAttempts(userId, options = {}) {
       };
     }
 
-    const cardDed = await adjustInventoryQtyAtomic(cleanId, 'tower_reset_card', 'consumable', -1, null, { client: supabase });
-    if (!cardDed.ok) {
-      if (cardDed.error === 'INSUFFICIENT_QTY') {
+    let remainingCards = 0;
+    if (_memQuestStore) {
+      const inv = _memQuestStore.inventory.get(cleanId) || {};
+      const curCards = Number(inv.tower_reset_card || 0);
+      if (curCards < 1) {
         return {
           success: false,
           status: 400,
@@ -2122,21 +2134,40 @@ export async function resetTowerAttempts(userId, options = {}) {
           message: `${em('tower_reset_card')} Bạn chưa có **Thẻ Reset Lượt Đi Tháp** trong túi đồ! Hãy mua trong \`/shop\` với giá **200 Linh Thạch** *(giới hạn 5 thẻ/ngày)*.`,
         };
       }
-      throw new Error(`[QuestService:resetTowerAttempts:card] ${cardDed.error || 'UNKNOWN'}`);
-    }
+      remainingCards = await addInventoryItem(cleanId, 'tower_reset_card', 'consumable', -1);
+      towerCooldowns.delete(cleanId);
+      const existing = _memQuestStore.quests.get(cleanId) || {};
+      _memQuestStore.quests.set(
+        cleanId,
+        buildQuestUpsertPayload(cleanId, { ...state, ...existing }, { tower_attempts_today: 0 }, now.toISOString()),
+      );
+    } else {
+      const cardDed = await adjustInventoryQtyAtomic(cleanId, 'tower_reset_card', 'consumable', -1, null, { client: supabase });
+      if (!cardDed.ok) {
+        if (cardDed.error === 'INSUFFICIENT_QTY') {
+          return {
+            success: false,
+            status: 400,
+            error: 'NO_TOWER_RESET_CARD',
+            message: `${em('tower_reset_card')} Bạn chưa có **Thẻ Reset Lượt Đi Tháp** trong túi đồ! Hãy mua trong \`/shop\` với giá **200 Linh Thạch** *(giới hạn 5 thẻ/ngày)*.`,
+          };
+        }
+        throw new Error(`[QuestService:resetTowerAttempts:card] ${cardDed.error || 'UNKNOWN'}`);
+      }
 
-    const nowIso = now.toISOString();
-    towerCooldowns.delete(cleanId);
-    const { error: resetErr } = await supabase.from('user_quests').upsert(
-      buildQuestUpsertPayload(cleanId, state, { tower_attempts_today: 0 }, nowIso),
-      { onConflict: 'user_id' },
-    );
-    if (resetErr) {
-      await adjustInventoryQtyAtomic(cleanId, 'tower_reset_card', 'consumable', 1, null, { client: supabase }).catch(() => {});
-      throw new Error(`[QuestService:resetTowerAttempts:upsert] ${resetErr.message || JSON.stringify(resetErr)}`);
+      const nowIso = now.toISOString();
+      towerCooldowns.delete(cleanId);
+      const { error: resetErr } = await supabase.from('user_quests').upsert(
+        buildQuestUpsertPayload(cleanId, state, { tower_attempts_today: 0 }, nowIso),
+        { onConflict: 'user_id' },
+      );
+      if (resetErr) {
+        await adjustInventoryQtyAtomic(cleanId, 'tower_reset_card', 'consumable', 1, null, { client: supabase }).catch(() => {});
+        throw new Error(`[QuestService:resetTowerAttempts:upsert] ${resetErr.message || JSON.stringify(resetErr)}`);
+      }
+      remainingCards = cardDed.newQty;
+      invalidateInventoryCache(cleanId);
     }
-    const remainingCards = cardDed.newQty;
-    invalidateInventoryCache(cleanId);
 
     return {
       success: true,
