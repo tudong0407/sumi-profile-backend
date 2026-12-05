@@ -54,7 +54,7 @@ export function verifySyncToken(providedToken, env = process.env) {
 }
 
 async function runGit(args, repoRoot = DEFAULT_REPO_ROOT, timeout = GIT_TIMEOUT_MS) {
-  const { stdout, stderr } = await execFileAsync('git', ['-C', repoRoot, ...args], {
+  const { stdout, stderr } = await execFileAsync('git', ['-c', 'safe.directory=*', '-C', repoRoot, ...args], {
     timeout,
     windowsHide: true,
   });
