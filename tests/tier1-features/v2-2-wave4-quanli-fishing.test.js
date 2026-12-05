@@ -948,10 +948,12 @@ test('8. BotGhost Wave 4 Offline Validation: /cauca (< 250 els), /quanli Row 3 A
   }
   assert.ok(qlStr.includes('/api/quanli/shift/start'));
   assert.ok(qlStr.includes('/api/quanli/shift/resolve'));
-  // Ensure 100% of existing /quanli Row 1 & Row 2 controls are preserved
-  for (const preserved of ['ql_sel_action', 'ql_btn_claim', 'ql_btn_unlock', 'ql_btn_vac', 'ql_btn_logs', 'ql_btn_web']) {
+  // Ensure 100% of existing /quanli Row 1 & Row 2 controls (except ql_btn_web removed in Ver 2.3 Track 3) are preserved
+  for (const preserved of ['ql_sel_action', 'ql_btn_claim', 'ql_btn_unlock', 'ql_btn_vac', 'ql_btn_logs']) {
     assert.ok(qlEls.some((e) => e.id === preserved), `Preserved node ${preserved} missing in /quanli`);
   }
+  assert.equal(qlEls.some((e) => e.id === 'ql_btn_web'), false, 'ql_btn_web must be removed in Ver 2.3 Track 3');
+  assert.equal(qlStr.includes('https://wiki.thodong.com/quanli/'), false, 'https://wiki.thodong.com/quanli/ link button must be removed in Ver 2.3 Track 3');
 
   const top = buildTopV22Command();
   const { els: topEls } = assertStrictBotGhostGraph(top, '/top');

@@ -852,21 +852,11 @@ export function buildQuanliV22Command() {
   }, { x: 1950, y: 1220 });
   gb.link(elseBr, elseMsg);
 
-  // Row 2: Quick 1-click buttons + LINK button (preserved verbatim)
+  // Row 2: Quick 1-click buttons (ql_btn_web removed in Ver 2.3 Track 3)
   const bClaim = gb.advBtn('ql_btn_claim', hubMsg, btnCfg('Thu Doanh Thu', 'SUCCESS', '', '2', '1', 'hide', 'user', 'su_linhthach'), { x: 150, y: 740 });
   const bUnlock = gb.advBtn('ql_btn_unlock', hubMsg, btnCfg('Mở Khóa Ô Quán', 'PRIMARY', '', '2', '2', 'hide', 'user', 'su_sparkle'), { x: 420, y: 740 });
   const bVac = gb.advBtn('ql_btn_vac', hubMsg, btnCfg('Nghỉ Phép Quán', 'SECONDARY', '', '2', '3', 'hide', 'user', 'su_pet_paw'), { x: 690, y: 740 });
   const bLogs = gb.advBtn('ql_btn_logs', hubMsg, btnCfg('Sổ Khách Quý', 'SECONDARY', '', '2', '4', 'hide', 'user', 'shop_guestbook'), { x: 960, y: 740 });
-  const wikiEmoji = uidId('su_wiki_scroll');
-  gb.advBtn('ql_btn_web', hubMsg, {
-    label: 'Web Wiki /quanli',
-    style: 'LINK',
-    URL: 'https://wiki.thodong.com/quanli/',
-    ...(wikiEmoji ? { emoji: { id: wikiEmoji, name: 'su_wiki_scroll', animated: Boolean(CUSTOM_EMOJIS_RAW.su_wiki_scroll?.animated) }, emoji_id: wikiEmoji } : {}),
-    row: '2',
-    weight: '5',
-    orderComponent: true,
-  }, { x: 1230, y: 740 });
 
   const claimApi = apiAction(gb, 'ql_claim_api', 'ql_claim_res', 'POST', `${BACKEND_BASE}/api/quanli/action`, JSON.stringify({ userId: '{user_id}', action: 'claim_all' }), { x: 150, y: 920 });
   const claimMsg = embedMsg(gb, 'ql_claim_msg', { title: `${em('su_linhthach')} THU DOANH THU QUÁN`, description: '{ql_claim_res.response.message}', color: '#10b981', ephemeral: true }, { x: 150, y: 1080 });

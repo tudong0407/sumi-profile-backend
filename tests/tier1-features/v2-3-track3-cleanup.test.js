@@ -10,7 +10,7 @@ import {
   getPetShoppingLogs,
   getPetShoppingLog,
 } from '../../src/services/quanliService.js';
-import { buildCaucaV22Command } from '../../scripts/deploy_v2_2_wave4_botghost.mjs';
+import { buildCaucaV22Command, buildQuanliV22Command } from '../../scripts/deploy_v2_2_wave4_botghost.mjs';
 import {
   stripWikiLinkButtonsFromTree,
   cleanupBotGhostInventory,
@@ -162,7 +162,7 @@ test('Task 9 Case 4: vacation_mode=false and pet.status=ready returns shopping_p
 // ============================================================================
 // Task 10: BotGhost Wiki Button Cleanup (/cauca & /quanli only)
 // ============================================================================
-test('Task 10.1: buildCaucaV22Command removes cc_btn_web while preserving all fishing controls and valid graph', () => {
+test('Task 10.1: buildCaucaV22Command & buildQuanliV22Command omit cc_btn_web & ql_btn_web while preserving all controls and valid graphs', () => {
   const cauca = buildCaucaV22Command();
   const els = cauca.elements || [];
   assert.equal(els.some((e) => e.id === 'cc_btn_web'), false, 'cc_btn_web node must be removed');
@@ -174,6 +174,18 @@ test('Task 10.1: buildCaucaV22Command removes cc_btn_web while preserving all fi
     assert.ok(els.some((e) => e.id === keepId), `Preserved node ${keepId} missing`);
   }
   assert.deepEqual(validateGraph(els), []);
+
+  const quanli = buildQuanliV22Command();
+  const qlEls = quanli.elements || [];
+  assert.equal(qlEls.some((e) => e.id === 'ql_btn_web'), false, 'ql_btn_web node must be removed');
+  assert.equal(qlEls.some((e) => e.source === 'ql_btn_web' || e.target === 'ql_btn_web'), false, 'ql_btn_web edge must be removed');
+  assert.equal(JSON.stringify(qlEls).includes('Web Wiki /quanli'), false);
+  assert.equal(JSON.stringify(qlEls).includes('https://wiki.thodong.com/quanli/'), false);
+
+  for (const keepId of ['ql_sel_action', 'ql_btn_claim', 'ql_btn_unlock', 'ql_btn_vac', 'ql_btn_logs', 'ql_shift_chef', 'ql_shift_vip_tea', 'ql_shift_festival_drum', 'ql_u_gate_btn']) {
+    assert.ok(qlEls.some((e) => e.id === keepId), `Preserved node ${keepId} missing`);
+  }
+  assert.deepEqual(validateGraph(qlEls), []);
 });
 
 test('Task 10.2: stripWikiLinkButtonsFromTree cleanly strips ql_btn_web & cc_btn_web from live backup while keeping /updates & /wiki intact', () => {
