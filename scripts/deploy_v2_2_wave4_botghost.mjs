@@ -563,7 +563,7 @@ export function buildCaucaV22Command() {
   }, { x: 2090, y: 1120 });
   gb.chain([bTrapClaim, tcApi, tcMsg]);
 
-  // Row 4: [Bán Hết Cá Dư] + [Bán Lẻ Cá] + [Làm Mới Sảnh] + [Web Wiki /cauca]
+  // Row 4: [Bán Hết Cá Dư] + [Bán Lẻ Cá] + [Làm Mới Sảnh]
   const bSellAll = gb.advBtn('cc_btn_sell_all', hubMsg, btnCfg('Bán Hết Cá Dư (1.200 LT)', 'SUCCESS', '', '4', '1', 'hide', 'user', 'fish_token_ngu_phu'), { x: 2360, y: 820 });
   const saApi = apiAction(gb, 'cc_sa_api', 'cc_sa_res', 'POST', `${BACKEND_BASE}/api/fishing/sell`, JSON.stringify({ userId: '{user_id}', sellAll: true }), { x: 2360, y: 970 });
   const saMsg = embedMsg(gb, 'cc_sa_msg', {
@@ -603,17 +603,6 @@ export function buildCaucaV22Command() {
     editId: 'cc_hub_msg',
   }, { x: 2900, y: 1120 });
   gb.chain([bRefresh, refApi, refMsg]);
-
-  const wikiEmoji = uidId('su_wiki_scroll');
-  gb.advBtn('cc_btn_web', hubMsg, {
-    label: 'Web Wiki /cauca',
-    style: 'LINK',
-    URL: 'https://wiki.thodong.com/cauca/',
-    ...(wikiEmoji ? { emoji: { id: wikiEmoji, name: 'su_wiki_scroll', animated: Boolean(CUSTOM_EMOJIS_RAW.su_wiki_scroll?.animated) }, emoji_id: wikiEmoji } : {}),
-    row: '4',
-    weight: '4',
-    orderComponent: true,
-  }, { x: 3170, y: 820 });
 
   return { name: 'cauca', kind: 'slash', groupId: PROFILE_GROUP_ID, enabled: true, elements: gb.elements() };
 }

@@ -4852,6 +4852,18 @@ export async function togglePetAllowance(userId, mode = 'off', petId = null, opt
   });
 }
 
+function formatVnDateTimeShort(isoOrDate) {
+  if (!isoOrDate) return '';
+  const d = isoOrDate instanceof Date ? isoOrDate : new Date(isoOrDate);
+  if (Number.isNaN(d.getTime())) return '';
+  const vn = new Date(d.getTime() + VN_OFFSET_MS);
+  const dd = String(vn.getUTCDate()).padStart(2, '0');
+  const mm = String(vn.getUTCMonth() + 1).padStart(2, '0');
+  const hh = String(vn.getUTCHours()).padStart(2, '0');
+  const mi = String(vn.getUTCMinutes()).padStart(2, '0');
+  return `${dd}/${mm} ${hh}:${mi}`;
+}
+
 export async function getPetShoppingLogs(userId, options = {}) {
   const uid = sanitizeUserId(userId);
   if (!uid) return { success: false, status: 200, error: 'INVALID_USER_ID', message: 'ID không hợp lệ.' };
@@ -4859,14 +4871,51 @@ export async function getPetShoppingLogs(userId, options = {}) {
   const pets = await loadUserPets(uid);
   const pet = pets.find((p) => p.is_active) || pets[0] || null;
   if (!pet) {
-    return { success: true, status: 200, user_id: uid, has_pet: false, message: 'Chưa có Linh Thú nào để xem nhật ký dạo phố.' };
+    const isVacationNoPet = Boolean(profile?.vacation_mode);
+    return {
+      success: true,
+      status: 200,
+      user_id: uid,
+      has_pet: false,
+      shopping_paused: isVacationNoPet,
+      pause_reason: isVacationNoPet ? 'vacation_mode' : null,
+      vacation_started_at: isVacationNoPet ? (profile?.vacation_started_at || null) : null,
+      message: 'Chưa có Linh Thú nào để xem nhật ký dạo phố.',
+    };
   }
   const activeState = await getActivePetDiscontentState(uid, options);
   const summary = pet.last_shop_summary || {};
+  const petStatus = String(pet.status || 'ready').toLowerCase();
+  const isVacation = Boolean(profile?.vacation_mode);
+  const vacationStartedAt = isVacation ? (profile?.vacation_started_at || null) : null;
+  let pauseReason = null;
+  if (isVacation) {
+    pauseReason = 'vacation_mode';
+  } else if (petStatus === 'exploring') {
+    pauseReason = 'exploring';
+  } else if (petStatus === 'injured') {
+    pauseReason = 'injured';
+  }
+  const shoppingPaused = pauseReason !== null;
+
+  let statusLine;
+  if (pauseReason === 'vacation_mode') {
+    const startedLabel = formatVnDateTimeShort(vacationStartedAt);
+    const sinceText = startedLabel ? ` từ \`${startedLabel}\`` : '';
+    statusLine = `• **Trạng Thái Dạo Phố:** ${uiEm('ui_warn')} **Đang tạm dừng** *(Chế độ Nghỉ Phép${sinceText} — 0 lỗ, 0 Độ Khó Chịu)*`;
+  } else if (pauseReason === 'exploring') {
+    statusLine = `• **Trạng Thái Dạo Phố:** ${uiEm('ui_warn')} **Đang tạm dừng** *(Linh Thú đang đi Thám Hiểm \`/explorer\` — tạm đóng băng Độ Khó Chịu)*`;
+  } else if (pauseReason === 'injured') {
+    statusLine = `• **Trạng Thái Dạo Phố:** ${uiEm('ui_warn')} **Đang tạm dừng** *(Linh Thú đang Bị Thương — tạm đóng băng dạo phố & Độ Khó Chịu)*`;
+  } else {
+    statusLine = `• **Trạng Thái Dạo Phố:** ${uiEm('ui_check')} **Đang hoạt động** *(Tự động dạo phố & chốt ngân sách hằng ngày)*`;
+  }
+
   const indent1 = '\u00A0\u00A0↳';
   const desc = [
     `• ${petEmoji(pet.pet_type, em('su_pet_paw'))} **Linh Thú:** **${pet.pet_name}** — Độ Khó Chịu: \`${activeState.discontent}%\``,
     `${indent1} Ví Bé: **${Number(pet.wallet_lt || 0).toLocaleString('vi-VN')} LT** • Quỹ Khóa V2.0: **${Number(profile.locked_pet_wallet_lt || 0).toLocaleString('vi-VN')} LT** • Tổng đã tiêu: **${Number(pet.total_spent_lt || 0).toLocaleString('vi-VN')} LT**`,
+    statusLine,
     summary?.date
       ? `• **Chuyến gần nhất (${summary.date}):** Ghé **${summary.shop_name || summary.shop_type}** • Tiêu **${Number(summary.spent_total || 0).toLocaleString('vi-VN')} LT** *(Hoàn ${Number(summary.cashback_lt || 0).toLocaleString('vi-VN')} LT • +${summary.bond_delta || 0} Bond)*`
       : '• **Chuyến gần nhất:** *Chưa có giao dịch dạo phố nào.*',
@@ -4883,12 +4932,17 @@ export async function getPetShoppingLogs(userId, options = {}) {
     wallet_lt: Number(pet.wallet_lt || 0),
     locked_pet_wallet_lt: Number(profile.locked_pet_wallet_lt || 0),
     total_spent_lt: Number(pet.total_spent_lt || 0),
+    shopping_paused: shoppingPaused,
+    pause_reason: pauseReason,
+    vacation_started_at: vacationStartedAt,
     last_shop_summary: summary,
     active_souvenir_buffs: pet.active_souvenir_buffs || [],
     description: desc,
     message: desc,
   };
 }
+
+export { getPetShoppingLogs as getPetShoppingLog };
 
 // =========================================================================
 // FU-ADMIN SYNC ENDPOINTS (/api/admin/quanli/*)
