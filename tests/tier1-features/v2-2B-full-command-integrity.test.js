@@ -119,3 +119,38 @@ test('6. Ver 2.2B offline BotGhost bundles (58 RPG + 25 Mod/Music + 3 Events) ha
     assert.ok(!modRaw.includes(id), `Dead emoji ID ${id} still present in Mod bundle!`);
   }
 });
+
+test('7. Global unique ownership & /info owner lookups enforce is_unique=true so non-claimed copies do not block gacha/forge/selector', () => {
+  const mustHaveIsUniqueFilter = [
+    ['src/services/economyService.js', [
+      ".from('user_pet_items')\n              .select('item_id')\n              .eq('is_unique', true)",
+      ".from('user_domains')\n                .select('entity_id')\n                .eq('entity_kind', kind)\n                .eq('is_unique', true)",
+      ".from('user_pets')\n              .select('pet_type')\n              .eq('is_unique', true)",
+      "supabase.from('user_pet_items').select('item_id').eq('is_unique', true).in('item_id', uniqueIds)",
+      "supabase.from('user_pets').select('pet_type').eq('is_unique', true).in('pet_type', uniqueTypes)",
+      "supabase.from('user_domains').select('entity_id').eq('is_unique', true).in('entity_id', uniqueDom)",
+    ]],
+    ['src/services/specialShopService.js', [
+      "supabase.from('user_pets').select('pet_type').eq('is_unique', true).in('pet_type', uniqueIds)",
+      "supabase.from('user_pet_items').select('item_id').eq('is_unique', true).in('item_id', uniqueIds)",
+      "supabase.from('user_domains').select('entity_id').eq('entity_kind', catKey).eq('is_unique', true).in('entity_id', uniqueIds)",
+    ]],
+    ['src/services/uniqueForgeService.js', [
+      ".from('user_pets')\n        .select('pet_type')\n        .eq('is_unique', true)",
+      "client.from('user_pet_items').select('item_id').eq('is_unique', true).in('item_id', equipIds)",
+      "client.from('user_domains').select('entity_kind, entity_id').eq('is_unique', true).in('entity_id', domainIds)",
+    ]],
+    ['src/services/wikiService.js', [
+      ".from('user_pet_items')\n        .select('user_id, is_evolved')\n        .eq('item_id', itemId)\n        .eq('is_unique', true)",
+      "if (!PET_BY_TYPE?.[cleanType]?.is_exclusive_fuyumi) {\n      ownerQuery = ownerQuery.eq('is_unique', true);",
+      ".from('user_domains')\n      .select('user_id')\n      .eq('entity_kind', entityKind)\n      .eq('entity_id', entityId)\n      .eq('is_unique', true)",
+    ]],
+  ];
+
+  for (const [rel, needles] of mustHaveIsUniqueFilter) {
+    const content = fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
+    for (const needle of needles) {
+      assert.ok(content.includes(needle), `${rel} missing is_unique=true filter for snippet:\n${needle}`);
+    }
+  }
+});

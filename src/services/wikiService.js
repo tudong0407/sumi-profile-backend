@@ -1324,6 +1324,7 @@ export async function resolveMythicItemOwner(itemId) {
         .from('user_pet_items')
         .select('user_id, is_evolved')
         .eq('item_id', itemId)
+        .eq('is_unique', true)
         .limit(1)
         .maybeSingle();
 
@@ -1490,10 +1491,14 @@ export async function resolveMythicPetOwner(petType) {
     return null;
   }
   try {
-    const { data: ownership } = await supabase
+    let ownerQuery = supabase
       .from('user_pets')
       .select('user_id, is_evolved, is_hon_nguyen')
-      .eq('pet_type', petType)
+      .eq('pet_type', petType);
+    if (!PET_BY_TYPE?.[cleanType]?.is_exclusive_fuyumi) {
+      ownerQuery = ownerQuery.eq('is_unique', true);
+    }
+    const { data: ownership } = await ownerQuery
       .limit(1)
       .maybeSingle();
 
@@ -1669,6 +1674,7 @@ export async function resolveMythicDomainOwner(entityKind, entityId) {
       .select('user_id')
       .eq('entity_kind', entityKind)
       .eq('entity_id', entityId)
+      .eq('is_unique', true)
       .limit(1)
       .maybeSingle();
 

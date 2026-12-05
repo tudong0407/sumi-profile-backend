@@ -957,7 +957,7 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
       if (catKey === 'pet') {
         const [{ data }, { data: takenRows }] = await Promise.all([
           supabase.from('user_pets').select('pet_id, pet_type, quantity, enchant_grade').eq('user_id', cleanId),
-          uniqueIds.length > 0 ? supabase.from('user_pets').select('pet_type').in('pet_type', uniqueIds) : Promise.resolve({ data: [] }),
+          uniqueIds.length > 0 ? supabase.from('user_pets').select('pet_type').eq('is_unique', true).in('pet_type', uniqueIds) : Promise.resolve({ data: [] }),
         ]);
         for (const r of (data || [])) {
           ownedSet.add(r.pet_type);
@@ -967,7 +967,7 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
       } else if (['weapon', 'gem', 'soul'].includes(catKey)) {
         const [{ data }, { data: takenRows }] = await Promise.all([
           supabase.from('user_pet_items').select('id, item_id, quantity, enchant_grade').eq('user_id', cleanId),
-          uniqueIds.length > 0 ? supabase.from('user_pet_items').select('item_id').in('item_id', uniqueIds) : Promise.resolve({ data: [] }),
+          uniqueIds.length > 0 ? supabase.from('user_pet_items').select('item_id').eq('is_unique', true).in('item_id', uniqueIds) : Promise.resolve({ data: [] }),
         ]);
         for (const r of (data || [])) {
           ownedSet.add(r.item_id);
@@ -977,7 +977,7 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
       } else {
         const [{ data }, { data: takenRows }] = await Promise.all([
           supabase.from('user_domains').select('id, entity_id, quantity').eq('user_id', cleanId).eq('entity_kind', catKey),
-          uniqueIds.length > 0 ? supabase.from('user_domains').select('entity_id').eq('entity_kind', catKey).in('entity_id', uniqueIds) : Promise.resolve({ data: [] }),
+          uniqueIds.length > 0 ? supabase.from('user_domains').select('entity_id').eq('entity_kind', catKey).eq('is_unique', true).in('entity_id', uniqueIds) : Promise.resolve({ data: [] }),
         ]);
         for (const r of (data || [])) {
           ownedSet.add(r.entity_id);

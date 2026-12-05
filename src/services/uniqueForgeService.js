@@ -499,6 +499,7 @@ async function queryAvailableUniqueCandidates(client, door) {
       const { data: rows, error } = await client
         .from('user_pets')
         .select('pet_type')
+        .eq('is_unique', true)
         .in('pet_type', petIds);
       if (error) throw new Error(`UniqueForge query unique pets failed: ${error.message}`);
       for (const r of rows || []) {
@@ -521,10 +522,10 @@ async function queryAvailableUniqueCandidates(client, door) {
 
   const [takenItemsRes, takenDomainsRes] = await Promise.all([
     equipIds.length > 0
-      ? client.from('user_pet_items').select('item_id').in('item_id', equipIds)
+      ? client.from('user_pet_items').select('item_id').eq('is_unique', true).in('item_id', equipIds)
       : Promise.resolve({ data: [], error: null }),
     domainIds.length > 0
-      ? client.from('user_domains').select('entity_kind, entity_id').in('entity_id', domainIds)
+      ? client.from('user_domains').select('entity_kind, entity_id').eq('is_unique', true).in('entity_id', domainIds)
       : Promise.resolve({ data: [], error: null }),
   ]);
   if (takenItemsRes?.error) throw new Error(`UniqueForge query unique items failed: ${takenItemsRes.error.message}`);

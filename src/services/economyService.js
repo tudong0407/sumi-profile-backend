@@ -1666,6 +1666,7 @@ export async function rollGacha(userId, options = {}) {
             const { data: ownedMythics, error: ownedMythicErr } = await supabase
               .from('user_pet_items')
               .select('item_id')
+              .eq('is_unique', true)
               .in('item_id', [...MYTHIC_UNIQUE_ITEM_IDS]);
             if (ownedMythicErr) throw new Error(`Item unique query failed: ${ownedMythicErr.message}`);
             for (const r of ownedMythics || []) takenSet.add(r.item_id);
@@ -1937,6 +1938,7 @@ export async function rollGacha(userId, options = {}) {
                 .from('user_domains')
                 .select('entity_id')
                 .eq('entity_kind', kind)
+                .eq('is_unique', true)
                 .in('entity_id', [...kUniqueSet]);
               if (takenErr) throw new Error(`Domain unique query failed: ${takenErr.message}`);
               for (const r of takenRows || []) kTaken.add(r.entity_id);
@@ -2205,6 +2207,7 @@ export async function rollGacha(userId, options = {}) {
             const { data: ownedUniquePets, error: ownedUniquePetsErr } = await supabase
               .from('user_pets')
               .select('pet_type')
+              .eq('is_unique', true)
               .in('pet_type', [...MYTHIC_UNIQUE_PET_TYPES]);
             if (ownedUniquePetsErr) throw new Error(`Pet unique query failed: ${ownedUniquePetsErr.message}`);
             for (const r of ownedUniquePets || []) takenPets.add(r.pet_type);
@@ -2752,13 +2755,13 @@ async function countLiveUnownedUnique(_cleanId, pool) {
   if (!supabase) return 0;
   if (pool === 'equipment') {
     const uniqueIds = [...(MYTHIC_UNIQUE_ITEM_IDS || [])];
-    const { data } = await supabase.from('user_pet_items').select('item_id').in('item_id', uniqueIds);
+    const { data } = await supabase.from('user_pet_items').select('item_id').eq('is_unique', true).in('item_id', uniqueIds);
     const owned = new Set((data || []).map((r) => r.item_id));
     return uniqueIds.filter((id) => !owned.has(id)).length;
   }
   if (pool === 'pet') {
     const uniqueTypes = [...(MYTHIC_UNIQUE_PET_TYPES || [])];
-    const { data } = await supabase.from('user_pets').select('pet_type').in('pet_type', uniqueTypes);
+    const { data } = await supabase.from('user_pets').select('pet_type').eq('is_unique', true).in('pet_type', uniqueTypes);
     const owned = new Set((data || []).map((r) => r.pet_type));
     return uniqueTypes.filter((t) => !owned.has(t)).length;
   }
@@ -2768,7 +2771,7 @@ async function countLiveUnownedUnique(_cleanId, pool) {
       ...(MYTHIC_UNIQUE_SENSE_IDS || []),
       ...(MYTHIC_UNIQUE_REALM_IDS || []),
     ];
-    const { data } = await supabase.from('user_domains').select('entity_id').in('entity_id', uniqueDom);
+    const { data } = await supabase.from('user_domains').select('entity_id').eq('is_unique', true).in('entity_id', uniqueDom);
     const owned = new Set((data || []).map((r) => r.entity_id));
     return uniqueDom.filter((id) => !owned.has(id)).length;
   }
