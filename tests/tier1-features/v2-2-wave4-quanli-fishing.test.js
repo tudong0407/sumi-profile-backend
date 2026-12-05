@@ -934,10 +934,11 @@ test('8. BotGhost Wave 4 Offline Validation: /cauca (< 250 els), /quanli Row 3 A
     'steady_reel',
     'Quyết Đấu Thuần Phục',
     'needs_update_ack',
-    'https://wiki.thodong.com/cauca/',
   ]) {
     assert.ok(ccStr.includes(token), `Missing ${token} in /cauca BotGhost graph`);
   }
+  assert.equal(ccEls.some((e) => e.id === 'cc_btn_web'), false, 'cc_btn_web must be removed in Ver 2.3 Track 3');
+  assert.equal(ccStr.includes('https://wiki.thodong.com/cauca/'), false, 'https://wiki.thodong.com/cauca/ link button must be removed in Ver 2.3 Track 3');
 
   const quanli = buildQuanliV22Command();
   const { els: qlEls } = assertStrictBotGhostGraph(quanli, '/quanli');
