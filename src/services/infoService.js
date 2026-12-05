@@ -787,7 +787,8 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
     const customExpPct = Number(f.exp_bonus_pct || 0);
     const customLtPct = Number(f.lt_bonus_pct || 0);
     const hasCustomBonus = customExpPct > 0 || customLtPct > 0;
-    const frBuff = getCosmeticBuffByRarity(f.rarity_key, f.price > 0 || isMerchant);
+    const isPaidFrame = Number(f.price || 0) > 0 || Number(f.price_tt || 0) > 0 || f.source === 'special_shop';
+    const frBuff = getCosmeticBuffByRarity(f.rarity_key, isPaidFrame || isMerchant);
     const tierIconKey = (isHn || f.rarity_key === 'hon_nguyen') ? 'hon_nguyen' : isBond ? 'supreme' : f.rarity_key;
     return {
       success: true,
@@ -801,21 +802,23 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
           ? `• **Buff khi trang bị:** **${f.buff_desc || '+50% LT (Điểm danh & Nghề) • +50% EXP (Chat & Voice)'}**`
           : hasCustomBonus
             ? `• **Buff khi trang bị:** **+${customExpPct}% EXP Chat/Voice & +${customLtPct}% LT /daily + /job**`
-            : (f.price > 0 || isMerchant)
+            : (isPaidFrame || isMerchant)
               ? `• **Buff khi trang bị:** **+${frBuff.expPct}% EXP & +${frBuff.ltPct}% Linh Thạch** *(Áp dụng cho /daily, /job, /explorer & Tháp; cộng dồn với Ảnh Nền)*`
               : '• **Buff khi trang bị:** Không có (Mặc định)',
         (isHn || isBond || isMerchant)
           ? `• **Điều kiện mở khóa:** ${f.unlock_desc || 'Tiến hóa Chân Thần & đạt Thiện Cảm Bậc 10/10 ở `/pet`.'}`
           : hasCustomBonus
             ? `• **Điều kiện mở khóa:** ${f.unlock_desc || (f.frame_id === 'frame_van_thu_chi_ton' ? 'Chinh phục Tầng 300 Tam Thú Thần Tháp' : 'Mở khóa thành tựu đặc biệt.')}`
-            : (f.price > 0 ? `• **Giá bán (\`/shop\`):** **${f.price.toLocaleString('vi-VN')}** ${lt}` : '• **Nguồn:** Mở khóa mặc định.'),
+            : (Number(f.price_tt || 0) > 0 || f.source === 'special_shop')
+              ? `• **Giá bán (\`/shop_dacbiet\`):** **${Number(f.price_tt || 0)} TT** ${em('red_gold_crystal')}`
+              : (Number(f.price || 0) > 0 ? `• **Giá bán (\`/shop\`):** **${f.price.toLocaleString('vi-VN')}** ${lt}` : '• **Nguồn:** Mở khóa mặc định.'),
         `• **Mô tả:** ${f.description}`,
         `• **Cách dùng:** \`/equip loai:frame ma_id:${f.frame_id}\``,
       ].join('\n'),
       color: (isHn || f.rarity_key === 'hon_nguyen') ? '#ec4899' : isBond ? '#f43f5e' : isMerchant ? '#f59e0b' : '#a855f7',
       image_url: isMerchant
         ? `${PUBLIC_BASE_URL}/assets/${resolvePublicAssetPath(f.image_path || `frames/${f.frame_id}.png`)}`
-        : (isHn || isBond || f.price > 0 || hasCustomBonus) ? `${PUBLIC_BASE_URL}/api/shop/frame-preview/${f.frame_id}.png?v=1.8c` : '',
+        : (isHn || isBond || isPaidFrame || hasCustomBonus) ? `${PUBLIC_BASE_URL}/api/shop/frame-preview/${f.frame_id}.png?v=1.8c` : '',
       footer: '',
     };
   }

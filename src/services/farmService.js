@@ -140,12 +140,15 @@ function formatRemainShort(ms) {
 
 export function resolveSeedQuery(raw) {
   let s = String(raw || '').trim();
+  if (!s) return null;
   const emojiM = s.match(/^<a?:([a-zA-Z0-9_]+):\d+>$/) || s.match(/^:([a-zA-Z0-9_]+):$/);
   if (emojiM) s = emojiM[1];
-  const lower = s.toLowerCase();
+  const lower = s.toLowerCase().trim();
+  if (!lower) return null;
   if (FARM_SEED_BY_ID[lower]) return FARM_SEED_BY_ID[lower];
-  const clean = lower.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  return FARM_SEEDS.find((sd) => sd.name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').includes(clean)) || null;
+  const clean = lower.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').trim();
+  if (!clean) return null;
+  return FARM_SEEDS.find((sd) => sd.name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').includes(clean)) || null;
 }
 
 function computePlotTimings(row, seed, now) {
@@ -400,13 +403,22 @@ export async function plantFarmPlot(userId, rawSeedId, options = {}) {
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID tu sĩ không hợp lệ.' };
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Cơ sở dữ liệu chưa sẵn sàng.' };
 
-  const seed = resolveSeedQuery(rawSeedId);
+  const cleanSeedInput = String(rawSeedId || '').trim();
+  if (!cleanSeedInput) {
+    return {
+      success: false,
+      status: 400,
+      error: 'MISSING_SEED',
+      message: 'Vui lòng chọn Hạt Giống hoặc Trứng muốn gieo ở tham số `hat_giong` (`seed_linh_thao`, `seed_tien_thao`, `seed_than_moc`, `egg_linh_thu`, `egg_tien_thu`, `egg_than_thu`)!',
+    };
+  }
+  const seed = resolveSeedQuery(cleanSeedInput);
   if (!seed) {
     return {
       success: false,
       status: 404,
       error: 'SEED_NOT_FOUND',
-      message: `Không tìm thấy Hạt Giống hay Trứng nào khớp \`${rawSeedId}\`. Các mã chuẩn: \`seed_linh_thao\`, \`seed_tien_thao\`, \`seed_than_moc\`, \`egg_linh_thu\`, \`egg_tien_thu\`, \`egg_than_thu\`.`,
+      message: `Không tìm thấy Hạt Giống hay Trứng nào khớp \`${cleanSeedInput}\`. Các mã chuẩn: \`seed_linh_thao\`, \`seed_tien_thao\`, \`seed_than_moc\`, \`egg_linh_thu\`, \`egg_tien_thu\`, \`egg_than_thu\`.`,
     };
   }
 
@@ -908,12 +920,15 @@ export async function buyExchangeItem(userId, rawExchangeId, rawQty = 1, options
 
 function normalizeEssenceItemKey(raw) {
   let s = String(raw || '').trim();
+  if (!s) return '';
   const m = s.match(/^<a?:([a-zA-Z0-9_]+):\d+>$/) || s.match(/^:([a-zA-Z0-9_]+):$/);
   if (m) s = m[1];
-  const lower = s.toLowerCase();
+  const lower = s.toLowerCase().trim();
+  if (!lower) return '';
   if (EXCHANGE_ITEM_BY_ID[lower]) return lower;
-  const clean = lower.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  const found = EXCHANGE_ITEMS.find((it) => it.name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').includes(clean));
+  const clean = lower.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').trim();
+  if (!clean) return '';
+  const found = EXCHANGE_ITEMS.find((it) => it.name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').includes(clean));
   return found ? found.exchange_id : lower;
 }
 

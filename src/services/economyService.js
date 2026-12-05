@@ -2,7 +2,7 @@
  * src/services/economyService.js
  * Hệ thống Kinh Tế Linh Thạch:
  * - /daily: Điểm danh nhận 40–60 Linh Thạch + Streak 7 ngày (theo ngày UTC+7).
- * - /doiqua: Phế Tu Vi Đổi Linh Bảo (1.000 EXP -> 10 Linh Thạch), CHO PHÉP TỤT CẤP đến tối thiểu Lv.1, 0 EXP.
+ * - /doiqua: Phế Tu Vi Đổi Linh Bảo (1.000 EXP -> 100 LT), CHO PHÉP TỤT CẤP đến tối thiểu Lv.1, 0 EXP.
  * - /roll: Gacha Pháp Bảo / Linh Thú / Role (50 Linh Thạch/lượt, 450/10 lượt, 60.5/25/14/0.5%, khóa 9 Thần Thoại Độc Nhất).
  */
 
@@ -434,40 +434,72 @@ export async function claimDarkHandRoll(userId, escrowId) {
   entry.claimed = true;
   darkHandEscrow.delete(key);
 
+  let cacheTimer = null;
+  let shouldCachePromise = true;
+  const clearClaimCache = () => {
+    shouldCachePromise = false;
+    if (cacheTimer) {
+      clearTimeout(cacheTimer);
+      cacheTimer = null;
+    }
+    darkHandClaimCache.delete(key);
+  };
+
+  const refundEscrowIfNeeded = async (alreadyRefunded = false) => {
+    const hasEscrow = Boolean(entry.escrowedFullyPaid || Number(entry.escrowedLt || 0) > 0 || Number(entry.escrowedTicketCount || 0) > 0);
+    if (!supabase || !hasEscrow || alreadyRefunded || entry.escrowRefunded) return;
+    entry.escrowRefunded = true;
+    await withLock(cleanId, async () => {
+      if (entry.escrowedTicketId && Number(entry.escrowedTicketCount || 0) > 0) {
+        await adjustInventoryQtyAtomic(cleanId, entry.escrowedTicketId, 'consumable', Number(entry.escrowedTicketCount));
+        invalidateInventoryCache(cleanId);
+      } else if (Number(entry.escrowedLt || 0) > 0) {
+        await adjustUserLinhThachAtomic(cleanId, Number(entry.escrowedLt));
+      }
+    }, { priority: true }).catch((rbErr) => {
+      console.error('[DarkHand] Escrow refund failed:', rbErr);
+    });
+  };
+
   const claimPromise = (async () => {
     if (entry.mode === 'intercept') {
       const hasEscrow = Boolean(entry.escrowedFullyPaid || Number(entry.escrowedLt || 0) > 0 || Number(entry.escrowedTicketCount || 0) > 0);
-      const rollRes = await rollGacha(cleanId, {
-        ...(entry.rollOptions || {}),
-        pool: entry.pool,
-        count: entry.count,
-        useTicket: entry.useTicket,
-        skipDarkHand: true,
-        priorityLock: true,
-        escrowedPayment: hasEscrow ? {
-          paidWith: entry.escrowedTicketId || 'linh_thach',
-          cost: Number(entry.escrowedCost || entry.escrowedLt || 0),
-          escrowedLt: Number(entry.escrowedLt || 0),
-          escrowedTicketId: entry.escrowedTicketId || null,
-          escrowedTicketCount: Number(entry.escrowedTicketCount || 0),
-          fullyPaid: Boolean(entry.escrowedFullyPaid),
-        } : null,
-      });
-      if (!rollRes?.success) {
-        if (supabase && hasEscrow && !rollRes?.escrow_refunded) {
-          await withLock(cleanId, async () => {
-            if (entry.escrowedTicketId && Number(entry.escrowedTicketCount || 0) > 0) {
-              await adjustInventoryQtyAtomic(cleanId, entry.escrowedTicketId, 'consumable', Number(entry.escrowedTicketCount));
-              invalidateInventoryCache(cleanId);
-            } else if (Number(entry.escrowedLt || 0) > 0) {
-              await adjustUserLinhThachAtomic(cleanId, Number(entry.escrowedLt));
-            }
-          }, { priority: true }).catch(() => {});
-        }
+      let rollRes = null;
+      let rollThrew = false;
+      try {
+        rollRes = await rollGacha(cleanId, {
+          ...(entry.rollOptions || {}),
+          pool: entry.pool,
+          count: entry.count,
+          useTicket: entry.useTicket,
+          skipDarkHand: true,
+          priorityLock: true,
+          escrowedPayment: hasEscrow ? {
+            paidWith: entry.escrowedTicketId || 'linh_thach',
+            cost: Number(entry.escrowedCost || entry.escrowedLt || 0),
+            escrowedLt: Number(entry.escrowedLt || 0),
+            escrowedTicketId: entry.escrowedTicketId || null,
+            escrowedTicketCount: Number(entry.escrowedTicketCount || 0),
+            fullyPaid: Boolean(entry.escrowedFullyPaid),
+          } : null,
+        });
+      } catch (err) {
+        console.error('[DarkHand] claimDarkHandRoll rollGacha error:', err);
+        rollThrew = true;
+      }
+      if (rollThrew || !rollRes?.success) {
+        await refundEscrowIfNeeded(Boolean(rollRes?.escrow_refunded));
+        clearClaimCache();
+        const safeErrMsg = rollThrew
+          ? 'Hệ thống dữ liệu đang đồng bộ hoặc bận tạm thời — chi phí lượt quay đã được hoàn trả an toàn!'
+          : (rollRes?.message || 'Không thể thực hiện lượt quay — chi phí đã được hoàn trả an toàn.');
         return {
           success: false,
           title: `${uiEm('ui_warn')} Đẩy Lùi Tay Hắc Ám — Chưa Thể Quay`,
-          description: rollRes?.message || 'Không thể thực hiện lượt quay.',
+          description: safeErrMsg,
+          message: safeErrMsg,
+          has_roles: 'false',
+          add_role_csv: '',
         };
       }
       const roleNote = rollRes.has_roles === 'true'
@@ -477,6 +509,7 @@ export async function claimDarkHandRoll(userId, escrowId) {
         success: true,
         title: `${uiEm('ui_check')} Đẩy Lùi Tay Hắc Ám Thành Công!`,
         description: `${rollRes.message}${roleNote}\n• *Mẹo: Đợi >3.5 giây giữa các lần \`/roll\` để tránh kích hoạt Tay Hắc Ám.*`,
+        message: `${rollRes.message}${roleNote}`,
         has_roles: rollRes.has_roles || 'false',
         add_role_csv: rollRes.add_role_csv || '',
       };
@@ -486,13 +519,27 @@ export async function claimDarkHandRoll(userId, escrowId) {
       title: `${uiEm('ui_check')} Đẩy Lùi Tay Hắc Ám Thành Công!`,
       description: `• Bạn đã kịp thời bảo vệ toàn bộ chiến lợi phẩm của lượt quay \`${entry.count}×\`!\n• *Mẹo: Hãy đợi >3.5 giây giữa các lần \`/roll\` để tránh kích hoạt Tay Hắc Ám.*`,
     };
-  })();
+  })().catch(async (unexpectedErr) => {
+    console.error('[DarkHand] Unexpected claimPromise rejection:', unexpectedErr);
+    await refundEscrowIfNeeded(false);
+    clearClaimCache();
+    return {
+      success: false,
+      title: `${uiEm('ui_warn')} Đẩy Lùi Tay Hắc Ám — Chưa Thể Quay`,
+      description: 'Hệ thống dữ liệu đang đồng bộ hoặc bận tạm thời — chi phí lượt quay đã được hoàn trả an toàn!',
+      message: 'Hệ thống dữ liệu đang đồng bộ hoặc bận tạm thời — chi phí lượt quay đã được hoàn trả an toàn!',
+      has_roles: 'false',
+      add_role_csv: '',
+    };
+  });
 
-  const cacheTimer = setTimeout(() => {
-    darkHandClaimCache.delete(key);
-  }, 15000);
-  cacheTimer.unref?.();
-  darkHandClaimCache.set(key, { userId: cleanId, promise: claimPromise, timerId: cacheTimer });
+  if (shouldCachePromise) {
+    cacheTimer = setTimeout(() => {
+      darkHandClaimCache.delete(key);
+    }, 15000);
+    cacheTimer.unref?.();
+    darkHandClaimCache.set(key, { userId: cleanId, promise: claimPromise, timerId: cacheTimer });
+  }
 
   return claimPromise;
 }
@@ -678,50 +725,62 @@ export async function claimDaily(userId, options = {}) {
 }
 
 /**
- * Phế Tu Vi Đổi Linh Bảo (/doiqua): 1.000 EXP -> 10 Linh Thạch (CHO PHÉP TỤT CẤP)
+ * Phế Tu Vi Đổi Linh Bảo (/doiqua): 1.000 EXP -> 100 LT (CHO PHÉP TỤT CẤP)
  */
 export async function convertExpToLinhThach(userId, amountExp, options = {}) {
+  const doiquaErr = (status, error, message, extra = {}) => ({
+    success: false,
+    status,
+    error,
+    title: `${uiEm('ui_warn')} PHẾ TU VI CHƯA THÀNH CÔNG`,
+    color: '#ef4444',
+    description: message,
+    message,
+    ...extra,
+  });
+
   const cleanId = sanitizeUserId(userId);
   if (!cleanId) {
-    return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
+    return doiquaErr(400, 'INVALID_USER_ID', 'ID người dùng không hợp lệ.');
   }
 
   const parsedAmount = parsePositiveSafeInt(amountExp, { min: DOIQUA_EXP_UNIT });
   if (parsedAmount === null || parsedAmount % DOIQUA_EXP_UNIT !== 0) {
-    return {
-      success: false,
-      status: 400,
-      error: 'INVALID_EXP_AMOUNT',
-      message: `Số EXP muốn phế phải là bội số nguyên dương của **${DOIQUA_EXP_UNIT.toLocaleString('vi-VN')}** (ví dụ: 1000, 2000, 5000).`,
-    };
+    return doiquaErr(
+      400,
+      'INVALID_EXP_AMOUNT',
+      `Số EXP muốn phế phải là bội số nguyên dương của **${DOIQUA_EXP_UNIT.toLocaleString('vi-VN')}** (ví dụ: 1000, 2000, 5000).`,
+    );
   }
 
   return withLock(cleanId, async () => {
     if (!supabase) {
-      return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
+      return doiquaErr(503, 'DB_UNAVAILABLE', 'Supabase chưa sẵn sàng.');
     }
 
     const { user } = await ensureUserInitialized(cleanId, {
       username: pickCleanDisplayValue(options.username, options.fallbackUsername),
       avatarUrl: pickCleanDisplayValue(options.avatarUrl),
     });
-    if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ.' };
+    if (!user) return doiquaErr(500, 'USER_INIT_FAILED', 'Không thể khởi tạo hồ sơ.');
 
     const oldLevel = Number(user.level || 1);
     const oldExp = Number(user.exp || 0);
+    const oldMaxRoleSlots = Number(user.max_role_slots || getMaxRoleSlotsByLevel(oldLevel));
     const totalAvailable = computeTotalAccumulatedExp(oldLevel, oldExp);
 
     const ltPerUnit = Number(getRuntimeConfig('economy_misc').doiquaLtPer1000Exp ?? DOIQUA_LINH_THACH_PER_UNIT);
     if (parsedAmount > totalAvailable) {
       const maxConvertible = Math.floor(totalAvailable / DOIQUA_EXP_UNIT) * DOIQUA_EXP_UNIT;
-      return {
-        success: false,
-        status: 400,
-        error: 'INSUFFICIENT_EXP',
-        total_available_exp: totalAvailable,
-        max_convertible_exp: maxConvertible,
-        message: `Tu vi tích lũy không đủ! Bạn chỉ có thể phế tối đa **${maxConvertible.toLocaleString('vi-VN')} EXP** (đổi được **${(maxConvertible / DOIQUA_EXP_UNIT) * ltPerUnit} Linh Thạch**).`,
-      };
+      return doiquaErr(
+        400,
+        'INSUFFICIENT_EXP',
+        `Tu vi tích lũy không đủ! Bạn chỉ có thể phế tối đa **${maxConvertible.toLocaleString('vi-VN')} EXP** (đổi được **${(maxConvertible / DOIQUA_EXP_UNIT) * ltPerUnit} Linh Thạch**).`,
+        {
+          total_available_exp: totalAvailable,
+          max_convertible_exp: maxConvertible,
+        },
+      );
     }
 
     const afterTotal = totalAvailable - parsedAmount;
@@ -731,6 +790,20 @@ export async function convertExpToLinhThach(userId, amountExp, options = {}) {
 
     const revokedRoleIds = [];
     const revokedSlotRoleIds = [];
+    let excessList = [];
+    const restoreExcessRoles = async () => {
+      for (const r of excessList) {
+        try {
+          await supabase
+            .from('user_roles')
+            .update({ is_equipped: true, equipped_slot: r.equipped_slot })
+            .eq('id', r.id);
+        } catch {
+          // ignore best-effort slot restore error
+        }
+      }
+    };
+
     if (demoted) {
       for (const m of LEVEL_ROLE_MILESTONES) {
         if (m.level <= oldLevel && m.level > nextState.level) {
@@ -743,14 +816,20 @@ export async function convertExpToLinhThach(userId, amountExp, options = {}) {
         .eq('user_id', cleanId)
         .eq('is_equipped', true)
         .gt('equipped_slot', nextState.maxRoleSlots);
-      if (excessErr) throw new Error(`Convert EXP excess roles query failed: ${excessErr.message}`);
-      const excessList = excessRoles || [];
+      if (excessErr) {
+        console.error('[Economy] Convert EXP excess roles query failed:', excessErr);
+        return doiquaErr(500, 'DOIQUA_ROLE_QUERY_FAILED', 'Hệ thống dữ liệu đang bận tạm thời, đạo hữu vui lòng thử lại sau ít giây nhé!');
+      }
+      excessList = excessRoles || [];
       if (excessList.length > 0) {
         const { error: excessUpErr } = await supabase
           .from('user_roles')
           .update({ is_equipped: false, equipped_slot: null })
           .in('id', excessList.map((r) => r.id));
-        if (excessUpErr) throw new Error(`Convert EXP excess roles revoke failed: ${excessUpErr.message}`);
+        if (excessUpErr) {
+          console.error('[Economy] Convert EXP excess roles revoke failed:', excessUpErr);
+          return doiquaErr(500, 'DOIQUA_ROLE_REVOKE_FAILED', 'Hệ thống dữ liệu đang bận tạm thời, đạo hữu vui lòng thử lại sau ít giây nhé!');
+        }
         for (const r of excessList) {
           const rid = String(r.role_id || '').trim();
           if (rid) {
@@ -771,14 +850,53 @@ export async function convertExpToLinhThach(userId, amountExp, options = {}) {
       })
       .eq('user_id', cleanId);
 
-    if (error) throw new Error(`Convert EXP update failed: ${error.message}`);
+    if (error) {
+      console.error('[Economy] Convert EXP user update failed:', error);
+      if (excessList.length > 0) await restoreExcessRoles();
+      return doiquaErr(500, 'DOIQUA_USER_UPDATE_FAILED', 'Hệ thống dữ liệu đang bận tạm thời, đạo hữu vui lòng thử lại sau ít giây nhé!');
+    }
 
-    const ltRes = await adjustUserLinhThachAtomic(cleanId, gainedLinhThach);
-    if (!ltRes.ok) throw new Error(`Convert EXP LT credit failed: ${ltRes.error}`);
+    let ltRes = null;
+    try {
+      ltRes = await adjustUserLinhThachAtomic(cleanId, gainedLinhThach);
+    } catch (ltErr) {
+      console.error('[Economy] Convert EXP LT credit threw:', ltErr);
+      ltRes = { ok: false, error: ltErr?.message || 'LT_CREDIT_THREW' };
+    }
+
+    if (!ltRes?.ok) {
+      console.error('[Economy] Convert EXP LT credit failed, restoring level/exp:', ltRes?.error);
+      try {
+        await supabase
+          .from('users')
+          .update({
+            level: oldLevel,
+            exp: oldExp,
+            max_role_slots: oldMaxRoleSlots,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('user_id', cleanId);
+      } catch (rbErr) {
+        console.error('[Economy] Convert EXP user rollback failed:', rbErr);
+      }
+      if (excessList.length > 0) await restoreExcessRoles();
+      return doiquaErr(
+        500,
+        'DOIQUA_LT_CREDIT_FAILED',
+        'Hệ thống dữ liệu đang đồng bộ hoặc bận tạm thời — đã khôi phục nguyên vẹn Cấp Độ & Tu Vi của đạo hữu!',
+      );
+    }
+
     const newBalance = ltRes.newBalance !== null ? Number(ltRes.newBalance) : (Number(user.linh_thach || 0) + gainedLinhThach);
+    const successMsg = demoted
+      ? `${em('su_level_up')} Phế **${parsedAmount.toLocaleString('vi-VN')} EXP** (Tụt cấp **Lv.${oldLevel} → Lv.${nextState.level}** • ${realmEmoji(nextState.level)} ${nextState.realm}), thu về **+${gainedLinhThach}** ${em('su_linhthach')} **Linh Thạch**!`
+      : `${em('su_linhthach')} Phế **${parsedAmount.toLocaleString('vi-VN')} EXP** thành công (Lv.${nextState.level} • ${nextState.exp.toLocaleString('vi-VN')} EXP), thu về **+${gainedLinhThach}** ${em('su_linhthach')} **Linh Thạch**!`;
 
     return {
       success: true,
+      title: `${em('su_sparkle')} PHẾ TU VI ĐỔI LINH THẠCH THÀNH CÔNG`,
+      color: '#10b981',
+      description: successMsg,
       spent_exp: parsedAmount,
       linh_thach_gained: gainedLinhThach,
       linh_thach: newBalance,
@@ -793,9 +911,7 @@ export async function convertExpToLinhThach(userId, amountExp, options = {}) {
       revoked_level_role_ids: revokedRoleIds,
       revoked_level_role_first: revokedRoleIds[0] || '',
       revoked_level_role_csv: revokedRoleIds.join(','),
-      message: demoted
-        ? `${em('su_level_up')} Phế **${parsedAmount.toLocaleString('vi-VN')} EXP** (Tụt cấp **Lv.${oldLevel} → Lv.${nextState.level}** • ${realmEmoji(nextState.level)} ${nextState.realm}), thu về **+${gainedLinhThach}** ${em('su_linhthach')} **Linh Thạch**!`
-        : `${em('su_linhthach')} Phế **${parsedAmount.toLocaleString('vi-VN')} EXP** thành công (Lv.${nextState.level} • ${nextState.exp.toLocaleString('vi-VN')} EXP), thu về **+${gainedLinhThach}** ${em('su_linhthach')} **Linh Thạch**!`,
+      message: successMsg,
     };
   });
 }
@@ -892,7 +1008,10 @@ export async function rollGacha(userId, options = {}) {
       count = parsedCount;
     }
   }
-  const useTicket = Boolean(options.useTicket);
+  const rawUseTicket = String(options.useTicket ?? '').trim().toLowerCase();
+  const useTicket = (rawUseTicket === '' || rawUseTicket.startsWith('{option_'))
+    ? true
+    : (options.useTicket === true || rawUseTicket === 'true' || rawUseTicket === '1');
   const ticketOnly = Boolean(options.ticketOnly);
   const rng = typeof options.rng === 'function' ? options.rng : Math.random;
 
@@ -919,8 +1038,11 @@ export async function rollGacha(userId, options = {}) {
   const gachaCfg = getRuntimeConfig('gacha');
   const pityMax = Number(gachaCfg.pityThreshold ?? MYTHIC_PITY_THRESHOLD);
   const uniqueExhaustLt = Number(gachaCfg.uniqueExhaustLt ?? 300);
+  const skipDarkHand = typeof options.skipDarkHand === 'string'
+    ? ['true', '1', 'yes'].includes(options.skipDarkHand.trim().toLowerCase())
+    : Boolean(options.skipDarkHand);
 
-  if (!options.skipDarkHand) {
+  if (!skipDarkHand) {
     const dhCfg = getDarkHandConfig();
     const arrivalMs = Date.now();
     const prevSpam = rollSpamTracker.get(cleanId);
@@ -1220,12 +1342,37 @@ export async function rollGacha(userId, options = {}) {
       ? Math.max(1, Math.round(baseCost * (1 - gachaDiscountPct / 100)))
       : baseCost;
 
+    let usedTicket = false;
+    let remainingCost = 0;
+    let alreadyEscrowedLt = 0;
+    const preDeductBalance = Number(user.linh_thach || 0);
+
     if (escrowedPayment?.fullyPaid) {
       paidWith = escrowedPayment.paidWith || 'linh_thach';
       cost = paidWith === 'linh_thach' ? Number(escrowedPayment.cost ?? cost) : 0;
     } else if (useTicket && ticketId) {
       const { data: invTicket, error: tkReadErr } = ticketLookupRes || {};
-      if (tkReadErr) throw new Error(`Ticket lookup failed: ${tkReadErr.message}`);
+      if (tkReadErr) {
+        console.error('[Gacha] Ticket lookup failed:', tkReadErr);
+        return {
+          success: false,
+          status: 500,
+          error: 'TICKET_LOOKUP_FAILED',
+          pool,
+          count,
+          cost: 0,
+          linh_thach: preDeductBalance,
+          linh_thach_fmt: preDeductBalance.toLocaleString('vi-VN'),
+          refund_linh_thach: 0,
+          bonus_star_stones: 0,
+          has_roles: 'false',
+          add_role_ids: [],
+          add_role_csv: '',
+          results: [],
+          summary_results: '• Hệ thống dữ liệu đang bận tạm thời, chưa trừ vé hay Linh Thạch.',
+          message: 'Hệ thống dữ liệu đang đồng bộ hoặc bận tạm thời, đạo hữu vui lòng thử lại sau ít giây nhé!',
+        };
+      }
       let ticketCharged = false;
       if (Number(invTicket?.quantity || 0) >= count) {
         const tkRes = await adjustInventoryQtyAtomic(cleanId, ticketId, 'consumable', -count);
@@ -1233,6 +1380,7 @@ export async function rollGacha(userId, options = {}) {
           paidWith = ticketId;
           cost = 0;
           ticketCharged = true;
+          usedTicket = true;
           invalidateInventoryCache(cleanId);
         }
       }
@@ -1261,8 +1409,8 @@ export async function rollGacha(userId, options = {}) {
     }
 
     if (paidWith === 'linh_thach' && !escrowedPayment?.fullyPaid) {
-      const alreadyEscrowedLt = Number(escrowedPayment?.escrowedLt || 0);
-      const remainingCost = Math.max(0, cost - alreadyEscrowedLt);
+      alreadyEscrowedLt = Number(escrowedPayment?.escrowedLt || 0);
+      remainingCost = Math.max(0, cost - alreadyEscrowedLt);
       const currentBal = Number(user.linh_thach || 0);
       const ltRes = remainingCost === 0
         ? { ok: true, newBalance: currentBal }
@@ -1305,6 +1453,7 @@ export async function rollGacha(userId, options = {}) {
       if (key === 'mythic' || key === 'supreme') return false;
       return Boolean(autoSellCfg[key]);
     };
+    const initialPityState = normalizePityState(user.gacha_pity);
     let pityState = normalizePityState(user.gacha_pity);
     let anyPityTriggered = false;
     const results = [];
@@ -1313,313 +1462,355 @@ export async function rollGacha(userId, options = {}) {
     let bonusStarStones = 0;
     let autoSellCount = 0;
     let autoSellLinhThach = 0;
+    let finalBalance = Number(user.linh_thach || 0);
+    let potionConsume = { chargesUsed: 0, luckPctApplied: 0, remainingCharges: 0, potionName: null };
+    const batchRollbacks = [];
 
-    const potionConsume = Number(fortuneInfo?.potionCharges || 0) > 0
-      ? await consumeLuckCharges(cleanId, count)
-      : { chargesUsed: 0, luckPctApplied: 0, remainingCharges: 0, potionName: null };
+    try {
+      potionConsume = Number(fortuneInfo?.potionCharges || 0) > 0
+        ? await consumeLuckCharges(cleanId, count)
+        : { chargesUsed: 0, luckPctApplied: 0, remainingCharges: 0, potionName: null };
 
-    for (let i = 0; i < count; i += 1) {
-      const stepLuckPct = (i < Number(potionConsume.chargesUsed || 0) ? Number(potionConsume.luckPctApplied || 0) : 0)
-        + Number(fortuneInfo?.nonPotionLuckPct ?? fortuneInfo?.fortuneLuckPct ?? 0);
-      const stepLuckMult = Math.max(0.5, 1 + stepLuckPct / 100);
-      const naturalRoll = rollRarityWithUniqueSplit(rng, stepLuckMult);
-      const prevPityVal = PITY_ENABLED_POOLS.includes(pool) ? Number(pityState[pool] || 0) : 0;
-      const pityStep = advanceMythicPityStep(pityState, pool, naturalRoll.rarityKey, rng);
-      pityState = pityStep.nextPity;
-      const rarityKey = pityStep.rarityKey;
-      const isPityRoll = pityStep.pityTriggered;
-      let wantUnique = isPityRoll ? pityStep.wantUnique : naturalRoll.naturalWantUnique;
-      if (!isPityRoll && !naturalRoll.naturalWantUnique && naturalRoll.rarityKey === 'mythic' && prevPityVal > 0 && PITY_ENABLED_POOLS.includes(pool)) {
-        const pityUniqueChance = Number(gachaCfg.pityUniqueChance ?? PITY_UNIQUE_CHANCE);
-        const compProb = ((prevPityVal + 1) / pityMax) * pityUniqueChance;
-        if (rng() < compProb) {
-          wantUnique = true;
+      for (let i = 0; i < count; i += 1) {
+        const stepLuckPct = (i < Number(potionConsume.chargesUsed || 0) ? Number(potionConsume.luckPctApplied || 0) : 0)
+          + Number(fortuneInfo?.nonPotionLuckPct ?? fortuneInfo?.fortuneLuckPct ?? 0);
+        const stepLuckMult = Math.max(0.5, 1 + stepLuckPct / 100);
+        const naturalRoll = rollRarityWithUniqueSplit(rng, stepLuckMult);
+        const prevPityVal = PITY_ENABLED_POOLS.includes(pool) ? Number(pityState[pool] || 0) : 0;
+        const pityStep = advanceMythicPityStep(pityState, pool, naturalRoll.rarityKey, rng);
+        pityState = pityStep.nextPity;
+        const rarityKey = pityStep.rarityKey;
+        const isPityRoll = pityStep.pityTriggered;
+        let wantUnique = isPityRoll ? pityStep.wantUnique : naturalRoll.naturalWantUnique;
+        if (!isPityRoll && !naturalRoll.naturalWantUnique && naturalRoll.rarityKey === 'mythic' && prevPityVal > 0 && PITY_ENABLED_POOLS.includes(pool)) {
+          const pityUniqueChance = Number(gachaCfg.pityUniqueChance ?? PITY_UNIQUE_CHANCE);
+          const compProb = ((prevPityVal + 1) / pityMax) * pityUniqueChance;
+          if (rng() < compProb) {
+            wantUnique = true;
+          }
         }
-      }
-      if (isPityRoll) anyPityTriggered = true;
+        if (isPityRoll) anyPityTriggered = true;
 
-      if (pool === 'role') {
-        let roleCandidates = GACHA_ROLE_CATALOG.filter((r) => r.rarity_key === rarityKey);
-        if (roleCandidates.length === 0) roleCandidates = GACHA_ROLE_CATALOG;
-        const picked = roleCandidates[Math.floor(rng() * roleCandidates.length)];
-        const durTier = rollRoleDurationTier(rng);
-        const nowDate = new Date();
+        if (pool === 'role') {
+          let roleCandidates = GACHA_ROLE_CATALOG.filter((r) => r.rarity_key === rarityKey);
+          if (roleCandidates.length === 0) roleCandidates = GACHA_ROLE_CATALOG;
+          const picked = roleCandidates[Math.floor(rng() * roleCandidates.length)];
+          const durTier = rollRoleDurationTier(rng);
+          const nowDate = new Date();
 
-        const { data: userRoles } = await supabase
-          .from('user_roles')
-          .select('*')
-          .eq('user_id', cleanId);
-        const existing = (userRoles || []).find((r) => r.role_id === picked.role_id);
+          const { data: userRoles, error: roleReadErr } = await supabase
+            .from('user_roles')
+            .select('*')
+            .eq('user_id', cleanId);
+          if (roleReadErr) throw new Error(`Đọc Role thất bại: ${roleReadErr.message}`);
+          const existing = (userRoles || []).find((r) => r.role_id === picked.role_id);
 
-        if (shouldAutoSellRarity(picked.rarity_key) && (existing || !autoSellCfg.keep_new)) {
-          const sellLt = getGachaDismantleValue('role', picked.rarity_key, {
-            isPermanent: Boolean(durTier.isPermanent),
-            remDays: durTier.days || 7,
-          });
-          autoSellCount += 1;
-          autoSellLinhThach += sellLt;
-          results.push({
-            kind: 'autosell_role',
-            emoji: roleTierEmoji(picked.rarity_key, tierEmoji(picked.rarity_key)),
-            role_id: picked.role_id,
-            name: `${picked.name} (${durTier.label})`,
-            rarity: `${tierEmoji(picked.rarity_key)} ${picked.rarity}`.trim(),
-            rarity_key: picked.rarity_key,
-            is_unique: false,
-            is_permanent: Boolean(durTier.isPermanent),
-            duration_days: durTier.isPermanent ? null : (durTier.days || null),
-            duration: durTier.key,
-            sell_lt: sellLt,
-          });
-          continue;
-        }
-
-        if (existing?.is_permanent) {
-          const dupRefund = picked.rarity_key === 'mythic' ? 250 : picked.rarity_key === 'epic' ? 100 : picked.rarity_key === 'rare' ? 35 : 15;
-          const dupStone = picked.rarity_key === 'mythic' ? 3 : picked.rarity_key === 'epic' ? 2 : picked.rarity_key === 'rare' ? 1 : 0;
-          refundLinhThach += dupRefund;
-          bonusStarStones += dupStone;
-          results.push({
-            kind: 'duplicate_role_refund',
-            emoji: roleTierEmoji(picked.rarity_key, tierEmoji(picked.rarity_key)),
-            role_id: picked.role_id,
-            name: `${picked.name} (${durTier.label})`,
-            rarity: `${tierEmoji(picked.rarity_key)} ${picked.rarity}`.trim(),
-            rarity_key: picked.rarity_key,
-            is_unique: false,
-            is_permanent: Boolean(durTier.isPermanent),
-            duration_days: durTier.isPermanent ? null : (durTier.days || null),
-            duration: durTier.key,
-            refund_linh_thach: dupRefund,
-            bonus_star_stones: dupStone,
-          });
-        } else {
-          const isPermanent = Boolean(durTier.isPermanent);
-          let expiresAt = null;
-          if (!isPermanent) {
-            const baseMs = existing?.expires_at && new Date(existing.expires_at) > nowDate
-              ? new Date(existing.expires_at).getTime()
-              : nowDate.getTime();
-            expiresAt = new Date(baseMs + durTier.days * 86400000).toISOString();
+          if (shouldAutoSellRarity(picked.rarity_key) && (existing || !autoSellCfg.keep_new)) {
+            const sellLt = getGachaDismantleValue('role', picked.rarity_key, {
+              isPermanent: Boolean(durTier.isPermanent),
+              remDays: durTier.days || 7,
+            });
+            autoSellCount += 1;
+            autoSellLinhThach += sellLt;
+            results.push({
+              kind: 'autosell_role',
+              emoji: roleTierEmoji(picked.rarity_key, tierEmoji(picked.rarity_key)),
+              role_id: picked.role_id,
+              name: `${picked.name} (${durTier.label})`,
+              rarity: `${tierEmoji(picked.rarity_key)} ${picked.rarity}`.trim(),
+              rarity_key: picked.rarity_key,
+              is_unique: false,
+              is_permanent: Boolean(durTier.isPermanent),
+              duration_days: durTier.isPermanent ? null : (durTier.days || null),
+              duration: durTier.key,
+              sell_lt: sellLt,
+            });
+            continue;
           }
 
-          const perk = ROLE_PERKS_MAP[picked.role_id] || picked.perk || `${em('su_sparkle')} Quyền Năng Tiên Giới`;
-          const dbPerk = sanitizeRolePerkForDb(perk);
-          const maxSlots = getMaxRoleSlotsByLevel(user.level || 1);
-          const usedSlots = new Set((userRoles || [])
-            .filter((r) => r.is_equipped && r.equipped_slot && Number(r.equipped_slot) <= maxSlots && (r.is_permanent || !r.expires_at || new Date(r.expires_at) > nowDate))
-            .map((r) => Number(r.equipped_slot)));
+          if (existing?.is_permanent) {
+            const dupRefund = picked.rarity_key === 'mythic' ? 250 : picked.rarity_key === 'epic' ? 100 : picked.rarity_key === 'rare' ? 35 : 15;
+            const dupStone = picked.rarity_key === 'mythic' ? 3 : picked.rarity_key === 'epic' ? 2 : picked.rarity_key === 'rare' ? 1 : 0;
+            refundLinhThach += dupRefund;
+            bonusStarStones += dupStone;
+            results.push({
+              kind: 'duplicate_role_refund',
+              emoji: roleTierEmoji(picked.rarity_key, tierEmoji(picked.rarity_key)),
+              role_id: picked.role_id,
+              name: `${picked.name} (${durTier.label})`,
+              rarity: `${tierEmoji(picked.rarity_key)} ${picked.rarity}`.trim(),
+              rarity_key: picked.rarity_key,
+              is_unique: false,
+              is_permanent: Boolean(durTier.isPermanent),
+              duration_days: durTier.isPermanent ? null : (durTier.days || null),
+              duration: durTier.key,
+              refund_linh_thach: dupRefund,
+              bonus_star_stones: dupStone,
+            });
+          } else {
+            const isPermanent = Boolean(durTier.isPermanent);
+            let expiresAt = null;
+            if (!isPermanent) {
+              const baseMs = existing?.expires_at && new Date(existing.expires_at) > nowDate
+                ? new Date(existing.expires_at).getTime()
+                : nowDate.getTime();
+              expiresAt = new Date(baseMs + durTier.days * 86400000).toISOString();
+            }
 
-          let isEquipped = Boolean(existing?.is_equipped);
-          let equippedSlot = existing?.equipped_slot || null;
-          if (!isEquipped || !equippedSlot || Number(equippedSlot) > maxSlots) {
-            isEquipped = false;
-            equippedSlot = null;
-            for (let s = 1; s <= maxSlots; s += 1) {
-              if (!usedSlots.has(s)) {
-                isEquipped = true;
-                equippedSlot = s;
-                break;
+            const perk = ROLE_PERKS_MAP[picked.role_id] || picked.perk || `${em('su_sparkle')} Quyền Năng Tiên Giới`;
+            const dbPerk = sanitizeRolePerkForDb(perk);
+            const maxSlots = getMaxRoleSlotsByLevel(user.level || 1);
+            const usedSlots = new Set((userRoles || [])
+              .filter((r) => r.is_equipped && r.equipped_slot && Number(r.equipped_slot) <= maxSlots && (r.is_permanent || !r.expires_at || new Date(r.expires_at) > nowDate))
+              .map((r) => Number(r.equipped_slot)));
+
+            let isEquipped = Boolean(existing?.is_equipped);
+            let equippedSlot = existing?.equipped_slot || null;
+            if (!isEquipped || !equippedSlot || Number(equippedSlot) > maxSlots) {
+              isEquipped = false;
+              equippedSlot = null;
+              for (let s = 1; s <= maxSlots; s += 1) {
+                if (!usedSlots.has(s)) {
+                  isEquipped = true;
+                  equippedSlot = s;
+                  break;
+                }
               }
             }
-          }
 
-          if (existing) {
-            const { error: roleWriteErr } = await supabase
-              .from('user_roles')
-              .update({
+            if (existing) {
+              const prevRoleId = existing.id;
+              const prevRoleSnap = {
+                role_name: existing.role_name,
+                role_perk: existing.role_perk,
+                is_permanent: Boolean(existing.is_permanent),
+                expires_at: existing.expires_at ?? null,
+                is_equipped: Boolean(existing.is_equipped),
+                equipped_slot: existing.equipped_slot ?? null,
+              };
+              const { error: roleWriteErr } = await supabase
+                .from('user_roles')
+                .update({
+                  role_name: picked.name,
+                  role_perk: dbPerk,
+                  is_permanent: isPermanent,
+                  expires_at: expiresAt,
+                  is_equipped: isEquipped,
+                  equipped_slot: equippedSlot,
+                })
+                .eq('id', existing.id);
+              if (roleWriteErr) {
+                console.error('[Gacha] user_roles update failed:', roleWriteErr);
+                throw new Error(`Lưu Role thất bại: ${roleWriteErr.message}`);
+              }
+              batchRollbacks.push(async () => {
+                await supabase.from('user_roles').update(prevRoleSnap).eq('id', prevRoleId);
+              });
+            } else {
+              const insRoleId = picked.role_id;
+              const { error: roleWriteErr } = await supabase.from('user_roles').insert({
+                user_id: cleanId,
+                role_id: picked.role_id,
                 role_name: picked.name,
                 role_perk: dbPerk,
                 is_permanent: isPermanent,
                 expires_at: expiresAt,
                 is_equipped: isEquipped,
                 equipped_slot: equippedSlot,
-              })
-              .eq('id', existing.id);
-            if (roleWriteErr) {
-              console.error('[Gacha] user_roles update failed:', roleWriteErr);
-              throw new Error(`Lưu Role thất bại: ${roleWriteErr.message}`);
+                source: 'gacha',
+                paid_price: 0,
+              });
+              if (roleWriteErr) {
+                console.error('[Gacha] user_roles insert failed:', roleWriteErr);
+                throw new Error(`Lưu Role thất bại: ${roleWriteErr.message}`);
+              }
+              batchRollbacks.push(async () => {
+                await supabase.from('user_roles').delete().eq('user_id', cleanId).eq('role_id', insRoleId);
+              });
             }
-          } else {
-            const { error: roleWriteErr } = await supabase.from('user_roles').insert({
-              user_id: cleanId,
-              role_id: picked.role_id,
-              role_name: picked.name,
-              role_perk: dbPerk,
-              is_permanent: isPermanent,
-              expires_at: expiresAt,
-              is_equipped: isEquipped,
-              equipped_slot: equippedSlot,
-              source: 'gacha',
-              paid_price: 0,
-            });
-            if (roleWriteErr) {
-              console.error('[Gacha] user_roles insert failed:', roleWriteErr);
-              throw new Error(`Lưu Role thất bại: ${roleWriteErr.message}`);
+
+            if (isEquipped) {
+              addedDiscordRoleIds.add(picked.role_id);
             }
-          }
 
-          if (isEquipped) {
-            addedDiscordRoleIds.add(picked.role_id);
-          }
+            const kind = existing && isPermanent
+              ? 'upgrade_permanent'
+              : existing
+                ? 'stack_role'
+                : 'new_role';
 
-          const kind = existing && isPermanent
-            ? 'upgrade_permanent'
-            : existing
-              ? 'stack_role'
-              : 'new_role';
-
-          results.push({
-            kind,
-            emoji: roleTierEmoji(picked.rarity_key, tierEmoji(picked.rarity_key)),
-            role_id: picked.role_id,
-            name: `${picked.name} (${durTier.label})`,
-            rarity: `${tierEmoji(picked.rarity_key)} ${picked.rarity}`.trim(),
-            rarity_key: picked.rarity_key,
-            is_unique: false,
-            duration: durTier.key,
-            is_permanent: isPermanent,
-            duration_days: isPermanent ? null : (durTier.days || null),
-            expires_at: expiresAt,
-            equipped: isEquipped,
-          });
-        }
-        continue;
-      }
-
-      if (pool === 'equipment') {
-        let candidates = EQUIPMENT_CATALOG.filter((it) => !it.is_exclusive_fuyumi && !it.is_hon_nguyen_only && it.rarity_key === rarityKey);
-        let exhaustionCompLt = 0;
-        let availUniques = [];
-        const takenSet = new Set();
-        if (rarityKey === 'mythic') {
-          const { data: ownedMythics } = await supabase
-            .from('user_pet_items')
-            .select('item_id')
-            .in('item_id', [...MYTHIC_UNIQUE_ITEM_IDS]);
-          for (const r of ownedMythics || []) takenSet.add(r.item_id);
-          candidates = candidates.filter((c) => !(c.is_unique && takenSet.has(c.item_id)));
-          const nonUniques = candidates.filter((c) => !c.is_unique);
-          availUniques = candidates.filter((c) => c.is_unique);
-          if (wantUnique === true) {
-            if (availUniques.length > 0) {
-              candidates = availUniques;
-            } else if (nonUniques.length > 0) {
-              candidates = nonUniques;
-              exhaustionCompLt = uniqueExhaustLt;
-              refundLinhThach += uniqueExhaustLt;
-            }
-          } else if (nonUniques.length > 0) {
-            candidates = nonUniques;
-          }
-          if (candidates.length === 0) {
-            refundLinhThach += uniqueExhaustLt;
-            bonusStarStones += 5;
             results.push({
-              kind: 'refund',
-              emoji: tierEmoji('mythic'),
-              rarity: 'Thần Thoại',
-              rarity_key: 'mythic',
+              kind,
+              emoji: roleTierEmoji(picked.rarity_key, tierEmoji(picked.rarity_key)),
+              role_id: picked.role_id,
+              name: `${picked.name} (${durTier.label})`,
+              rarity: `${tierEmoji(picked.rarity_key)} ${picked.rarity}`.trim(),
+              rarity_key: picked.rarity_key,
               is_unique: false,
-              name: 'Thần Thoại Độc Nhất Đã Hết — Hoàn Quà Bồi Thường',
-              compensation: `+${uniqueExhaustLt} Linh Thạch & +5 Tinh Thạch Nâng Sao`,
+              duration: durTier.key,
+              is_permanent: isPermanent,
+              duration_days: isPermanent ? null : (durTier.days || null),
+              expires_at: expiresAt,
+              equipped: isEquipped,
             });
-            continue;
           }
-        }
-
-        const ENCHANT_GRADE_RANK = { D: 0, C: 1, B: 2, A: 3, S: 4 };
-        let picked = candidates[Math.floor(rng() * candidates.length)];
-        const rolledGrade = rollDefaultEnchantGrade(rng);
-        const { data: ownItem } = await supabase
-          .from('user_pet_items')
-          .select('id, quantity, enchant_grade')
-          .eq('user_id', cleanId)
-          .eq('item_id', picked.item_id)
-          .maybeSingle();
-
-        if (shouldAutoSellRarity(picked.rarity_key) && (ownItem || !autoSellCfg.keep_new)) {
-          let prevGrade = null;
-          let upgradedGrade = false;
-          if (ownItem) {
-            prevGrade = String(ownItem.enchant_grade || 'D').toUpperCase();
-            upgradedGrade = (ENCHANT_GRADE_RANK[rolledGrade] ?? 0) > (ENCHANT_GRADE_RANK[prevGrade] ?? 0);
-            if (upgradedGrade) {
-              const { error: ugErr } = await supabase
-                .from('user_pet_items')
-                .update({ enchant_grade: rolledGrade })
-                .eq('id', ownItem.id);
-              if (ugErr) throw new Error(`Item autosell grade upgrade failed: ${ugErr.message}`);
-            }
-          }
-          const sellLt = getGachaDismantleValue('item', picked.rarity_key);
-          autoSellCount += 1;
-          autoSellLinhThach += sellLt;
-          results.push({
-            kind: 'autosell_item',
-            emoji: itemEmoji(picked.item_id, tierEmoji(picked.rarity_key)),
-            grade_emoji: gradeEmoji(rolledGrade),
-            enchant_grade: rolledGrade,
-            prev_grade: prevGrade,
-            grade_upgraded: upgradedGrade,
-            item_id: picked.item_id,
-            name: picked.item_name,
-            rarity: `${tierEmoji(picked.display_rarity_key || picked.rarity_key)} ${picked.rarity}`.trim(),
-            rarity_key: picked.rarity_key,
-            is_unique: Boolean(picked.is_unique),
-            slot: picked.item_type,
-            sell_lt: sellLt,
-          });
           continue;
         }
 
-        if (ownItem) {
-          const prevQty = Math.max(1, Number(ownItem.quantity) || 1);
-          const nextQty = prevQty + 1;
-          const prevGrade = String(ownItem.enchant_grade || 'D').toUpperCase();
-          const upgradedGrade = (ENCHANT_GRADE_RANK[rolledGrade] ?? 0) > (ENCHANT_GRADE_RANK[prevGrade] ?? 0);
-          const bestGrade = upgradedGrade ? rolledGrade : prevGrade;
+        if (pool === 'equipment') {
+          let candidates = EQUIPMENT_CATALOG.filter((it) => !it.is_exclusive_fuyumi && !it.is_hon_nguyen_only && it.rarity_key === rarityKey);
+          let exhaustionCompLt = 0;
+          let availUniques = [];
+          const takenSet = new Set();
+          if (rarityKey === 'mythic') {
+            const { data: ownedMythics, error: ownedMythicErr } = await supabase
+              .from('user_pet_items')
+              .select('item_id')
+              .in('item_id', [...MYTHIC_UNIQUE_ITEM_IDS]);
+            if (ownedMythicErr) throw new Error(`Item unique query failed: ${ownedMythicErr.message}`);
+            for (const r of ownedMythics || []) takenSet.add(r.item_id);
+            candidates = candidates.filter((c) => !(c.is_unique && takenSet.has(c.item_id)));
+            const nonUniques = candidates.filter((c) => !c.is_unique);
+            availUniques = candidates.filter((c) => c.is_unique);
+            if (wantUnique === true) {
+              if (availUniques.length > 0) {
+                candidates = availUniques;
+              } else if (nonUniques.length > 0) {
+                candidates = nonUniques;
+                exhaustionCompLt = uniqueExhaustLt;
+                refundLinhThach += uniqueExhaustLt;
+              }
+            } else if (nonUniques.length > 0) {
+              candidates = nonUniques;
+            }
+            if (candidates.length === 0) {
+              refundLinhThach += uniqueExhaustLt;
+              bonusStarStones += 5;
+              results.push({
+                kind: 'refund',
+                emoji: tierEmoji('mythic'),
+                rarity: 'Thần Thoại',
+                rarity_key: 'mythic',
+                is_unique: false,
+                name: 'Thần Thoại Độc Nhất Đã Hết — Hoàn Quà Bồi Thường',
+                compensation: `+${uniqueExhaustLt} Linh Thạch & +5 Tinh Thạch Nâng Sao`,
+              });
+              continue;
+            }
+          }
 
-          const { error: dupItemErr } = await supabase
+          const ENCHANT_GRADE_RANK = { D: 0, C: 1, B: 2, A: 3, S: 4 };
+          let picked = candidates[Math.floor(rng() * candidates.length)];
+          const rolledGrade = rollDefaultEnchantGrade(rng);
+          const { data: ownItem, error: ownItemErr } = await supabase
             .from('user_pet_items')
-            .update({
-              quantity: nextQty,
-              ...(upgradedGrade ? { enchant_grade: bestGrade } : {}),
-            })
-            .eq('id', ownItem.id);
-          if (dupItemErr) throw new Error(`Item duplicate update failed: ${dupItemErr.message}`);
+            .select('id, quantity, enchant_grade')
+            .eq('user_id', cleanId)
+            .eq('item_id', picked.item_id)
+            .maybeSingle();
+          if (ownItemErr) throw new Error(`Item lookup failed: ${ownItemErr.message}`);
 
-          results.push({
-            kind: 'duplicate_item',
-            emoji: itemEmoji(picked.item_id, tierEmoji(picked.display_rarity_key || picked.rarity_key)),
-            grade_emoji: gradeEmoji(bestGrade),
-            enchant_grade: bestGrade,
-            rolled_grade: rolledGrade,
-            prev_grade: prevGrade,
-            grade_upgraded: upgradedGrade,
-            quantity: nextQty,
-            item_id: picked.item_id,
-            name: picked.item_name,
-            rarity: `${tierEmoji(picked.display_rarity_key || picked.rarity_key)} ${picked.rarity}`.trim(),
-            rarity_key: picked.rarity_key,
-            is_unique: Boolean(picked.is_unique),
-            slot: picked.item_type,
-          });
-        } else {
-          const { error: insertItemErr } = await supabase.from('user_pet_items').insert({
-            user_id: cleanId,
-            item_id: picked.item_id,
-            equipped_to_pet: null,
-            slot: null,
-            source: 'gacha',
-            paid_price: 0,
-            enchant_grade: rolledGrade,
-            enchant_pity: 0,
-            quantity: 1,
-            is_unique: Boolean(picked.is_unique),
-          });
-          if (insertItemErr) {
-            if (String(insertItemErr.code) === '23505') {
+          if (shouldAutoSellRarity(picked.rarity_key) && (ownItem || !autoSellCfg.keep_new)) {
+            let prevGrade = null;
+            let upgradedGrade = false;
+            if (ownItem) {
+              prevGrade = String(ownItem.enchant_grade || 'D').toUpperCase();
+              upgradedGrade = (ENCHANT_GRADE_RANK[rolledGrade] ?? 0) > (ENCHANT_GRADE_RANK[prevGrade] ?? 0);
+              if (upgradedGrade) {
+                const ownItemId = ownItem.id;
+                const oldGrade = prevGrade;
+                const { error: ugErr } = await supabase
+                  .from('user_pet_items')
+                  .update({ enchant_grade: rolledGrade })
+                  .eq('id', ownItem.id);
+                if (ugErr) throw new Error(`Item autosell grade upgrade failed: ${ugErr.message}`);
+                batchRollbacks.push(async () => {
+                  await supabase.from('user_pet_items').update({ enchant_grade: oldGrade }).eq('id', ownItemId);
+                });
+              }
+            }
+            const sellLt = getGachaDismantleValue('item', picked.rarity_key);
+            autoSellCount += 1;
+            autoSellLinhThach += sellLt;
+            results.push({
+              kind: 'autosell_item',
+              emoji: itemEmoji(picked.item_id, tierEmoji(picked.rarity_key)),
+              grade_emoji: gradeEmoji(rolledGrade),
+              enchant_grade: rolledGrade,
+              prev_grade: prevGrade,
+              grade_upgraded: upgradedGrade,
+              item_id: picked.item_id,
+              name: picked.item_name,
+              rarity: `${tierEmoji(picked.display_rarity_key || picked.rarity_key)} ${picked.rarity}`.trim(),
+              rarity_key: picked.rarity_key,
+              is_unique: Boolean(picked.is_unique),
+              slot: picked.item_type,
+              sell_lt: sellLt,
+            });
+            continue;
+          }
+
+          if (ownItem) {
+            const ownItemId = ownItem.id;
+            const prevQty = Math.max(1, Number(ownItem.quantity) || 1);
+            const nextQty = prevQty + 1;
+            const prevGrade = String(ownItem.enchant_grade || 'D').toUpperCase();
+            const upgradedGrade = (ENCHANT_GRADE_RANK[rolledGrade] ?? 0) > (ENCHANT_GRADE_RANK[prevGrade] ?? 0);
+            const bestGrade = upgradedGrade ? rolledGrade : prevGrade;
+
+            const { error: dupItemErr } = await supabase
+              .from('user_pet_items')
+              .update({
+                quantity: nextQty,
+                ...(upgradedGrade ? { enchant_grade: bestGrade } : {}),
+              })
+              .eq('id', ownItem.id);
+            if (dupItemErr) throw new Error(`Item duplicate update failed: ${dupItemErr.message}`);
+            batchRollbacks.push(async () => {
+              await supabase
+                .from('user_pet_items')
+                .update({
+                  quantity: prevQty,
+                  ...(upgradedGrade ? { enchant_grade: prevGrade } : {}),
+                })
+                .eq('id', ownItemId);
+            });
+
+            results.push({
+              kind: 'duplicate_item',
+              emoji: itemEmoji(picked.item_id, tierEmoji(picked.display_rarity_key || picked.rarity_key)),
+              grade_emoji: gradeEmoji(bestGrade),
+              enchant_grade: bestGrade,
+              rolled_grade: rolledGrade,
+              prev_grade: prevGrade,
+              grade_upgraded: upgradedGrade,
+              quantity: nextQty,
+              item_id: picked.item_id,
+              name: picked.item_name,
+              rarity: `${tierEmoji(picked.display_rarity_key || picked.rarity_key)} ${picked.rarity}`.trim(),
+              rarity_key: picked.rarity_key,
+              is_unique: Boolean(picked.is_unique),
+              slot: picked.item_type,
+            });
+          } else {
+            const { error: insertItemErr } = await supabase.from('user_pet_items').insert({
+              user_id: cleanId,
+              item_id: picked.item_id,
+              equipped_to_pet: null,
+              slot: null,
+              source: 'gacha',
+              paid_price: 0,
+              enchant_grade: rolledGrade,
+              enchant_pity: 0,
+              quantity: 1,
+              is_unique: Boolean(picked.is_unique),
+            });
+            if (!insertItemErr) {
+              const insItemId = picked.item_id;
+              batchRollbacks.push(async () => {
+                await supabase.from('user_pet_items').delete().eq('user_id', cleanId).eq('item_id', insItemId);
+              });
+            } else if (String(insertItemErr.code) === '23505') {
               let uniqueRecovered = false;
               if (picked.is_unique) {
                 takenSet.add(picked.item_id);
@@ -1641,6 +1832,10 @@ export async function rollGacha(userId, options = {}) {
                     is_unique: true,
                   });
                   if (!retryErr) {
+                    const insAltId = alt.item_id;
+                    batchRollbacks.push(async () => {
+                      await supabase.from('user_pet_items').delete().eq('user_id', cleanId).eq('item_id', insAltId);
+                    });
                     picked = alt;
                     uniqueRecovered = true;
                     break;
@@ -1664,9 +1859,15 @@ export async function rollGacha(userId, options = {}) {
                     .maybeSingle();
                   if (exFbReadErr) throw new Error(`Item 23505 fallback lookup failed: ${exFbReadErr.message}`);
                   if (exFb) {
-                    const { error: exFbUpErr } = await supabase.from('user_pet_items').update({ quantity: Number(exFb.quantity || 1) + 1 }).eq('id', exFb.id);
+                    const fbId = exFb.id;
+                    const fbPrevQty = Math.max(1, Number(exFb.quantity || 1));
+                    const { error: exFbUpErr } = await supabase.from('user_pet_items').update({ quantity: fbPrevQty + 1 }).eq('id', exFb.id);
                     if (exFbUpErr) throw new Error(`Item 23505 fallback update failed: ${exFbUpErr.message}`);
+                    batchRollbacks.push(async () => {
+                      await supabase.from('user_pet_items').update({ quantity: fbPrevQty }).eq('id', fbId);
+                    });
                   } else {
+                    const fbItemId = picked.item_id;
                     const { error: exFbInsErr } = await supabase.from('user_pet_items').insert({
                       user_id: cleanId,
                       item_id: picked.item_id,
@@ -1680,6 +1881,9 @@ export async function rollGacha(userId, options = {}) {
                       is_unique: false,
                     });
                     if (exFbInsErr) throw new Error(`Item 23505 fallback insert failed: ${exFbInsErr.message}`);
+                    batchRollbacks.push(async () => {
+                      await supabase.from('user_pet_items').delete().eq('user_id', cleanId).eq('item_id', fbItemId);
+                    });
                   }
                 } else {
                   const { data: exOwn, error: exOwnReadErr } = await supabase
@@ -1690,162 +1894,185 @@ export async function rollGacha(userId, options = {}) {
                     .maybeSingle();
                   if (exOwnReadErr) throw new Error(`Item 23505 own lookup failed: ${exOwnReadErr.message}`);
                   if (exOwn) {
-                    const { error: exOwnUpErr } = await supabase.from('user_pet_items').update({ quantity: Number(exOwn.quantity || 1) + 1 }).eq('id', exOwn.id);
+                    const ownId = exOwn.id;
+                    const ownPrevQty = Math.max(1, Number(exOwn.quantity || 1));
+                    const { error: exOwnUpErr } = await supabase.from('user_pet_items').update({ quantity: ownPrevQty + 1 }).eq('id', exOwn.id);
                     if (exOwnUpErr) throw new Error(`Item 23505 own update failed: ${exOwnUpErr.message}`);
+                    batchRollbacks.push(async () => {
+                      await supabase.from('user_pet_items').update({ quantity: ownPrevQty }).eq('id', ownId);
+                    });
                   }
                 }
               }
             } else {
               throw new Error(`Item insert failed: ${insertItemErr.message}`);
             }
+            if (picked.is_unique || MYTHIC_UNIQUE_ITEM_IDS.has(picked.item_id)) {
+              invalidateUniqueItemCard(picked.item_id);
+            }
+            results.push({
+              kind: 'new_item',
+              emoji: itemEmoji(picked.item_id, tierEmoji(picked.display_rarity_key || picked.rarity_key)),
+              grade_emoji: gradeEmoji(rolledGrade),
+              enchant_grade: rolledGrade,
+              quantity: 1,
+              item_id: picked.item_id,
+              name: picked.item_name,
+              rarity: `${tierEmoji(picked.display_rarity_key || picked.rarity_key)} ${picked.rarity}`.trim(),
+              rarity_key: picked.rarity_key,
+              is_unique: Boolean(picked.is_unique),
+              slot: picked.item_type,
+              ...(exhaustionCompLt > 0 ? { extra_note: `+${exhaustionCompLt} LT hết Độc Nhất` } : {}),
+            });
           }
-          if (picked.is_unique || MYTHIC_UNIQUE_ITEM_IDS.has(picked.item_id)) {
-            invalidateUniqueItemCard(picked.item_id);
+        } else if (pool === 'domain') {
+          const resolveDomainSubPool = async (kind) => {
+            const kPool = kind === 'domain' ? DOMAIN_CATALOG : kind === 'sense' ? DIVINE_SENSE_CATALOG : DIVINE_REALM_CATALOG;
+            const kUniqueSet = kind === 'domain' ? MYTHIC_UNIQUE_DOMAIN_IDS : kind === 'sense' ? MYTHIC_UNIQUE_SENSE_IDS : MYTHIC_UNIQUE_REALM_IDS;
+            let kCands = kPool.filter((x) => !x.is_exclusive_fuyumi && !x.is_hon_nguyen_only && x.rarity_key === rarityKey);
+            const kTaken = new Set();
+            let kAvailUniq = [];
+            if (rarityKey === 'mythic') {
+              const { data: takenRows, error: takenErr } = await supabase
+                .from('user_domains')
+                .select('entity_id')
+                .eq('entity_kind', kind)
+                .in('entity_id', [...kUniqueSet]);
+              if (takenErr) throw new Error(`Domain unique query failed: ${takenErr.message}`);
+              for (const r of takenRows || []) kTaken.add(r.entity_id);
+              kCands = kCands.filter((c) => !(c.is_unique && kTaken.has(c.id)));
+              kAvailUniq = kCands.filter((c) => c.is_unique);
+            }
+            return { entityKind: kind, fullPool: kPool, uniqueSet: kUniqueSet, candidates: kCands, takenSet: kTaken, availUniques: kAvailUniq };
+          };
+
+          let subState = await resolveDomainSubPool(pickDomainEntityKind(rng));
+          if (rarityKey === 'mythic' && wantUnique === true && subState.availUniques.length === 0) {
+            const altStates = [];
+            for (const altKind of ['domain', 'sense', 'realm']) {
+              if (altKind === subState.entityKind) continue;
+              const altState = await resolveDomainSubPool(altKind);
+              if (altState.availUniques.length > 0) altStates.push(altState);
+            }
+            if (altStates.length > 0) {
+              subState = altStates[Math.floor(rng() * altStates.length)];
+            }
           }
-          results.push({
-            kind: 'new_item',
-            emoji: itemEmoji(picked.item_id, tierEmoji(picked.display_rarity_key || picked.rarity_key)),
-            grade_emoji: gradeEmoji(rolledGrade),
-            enchant_grade: rolledGrade,
-            quantity: 1,
-            item_id: picked.item_id,
-            name: picked.item_name,
-            rarity: `${tierEmoji(picked.display_rarity_key || picked.rarity_key)} ${picked.rarity}`.trim(),
-            rarity_key: picked.rarity_key,
-            is_unique: Boolean(picked.is_unique),
-            slot: picked.item_type,
-            ...(exhaustionCompLt > 0 ? { extra_note: `+${exhaustionCompLt} LT hết Độc Nhất` } : {}),
-          });
-        }
-      } else if (pool === 'domain') {
-        const resolveDomainSubPool = async (kind) => {
-          const kPool = kind === 'domain' ? DOMAIN_CATALOG : kind === 'sense' ? DIVINE_SENSE_CATALOG : DIVINE_REALM_CATALOG;
-          const kUniqueSet = kind === 'domain' ? MYTHIC_UNIQUE_DOMAIN_IDS : kind === 'sense' ? MYTHIC_UNIQUE_SENSE_IDS : MYTHIC_UNIQUE_REALM_IDS;
-          let kCands = kPool.filter((x) => !x.is_exclusive_fuyumi && !x.is_hon_nguyen_only && x.rarity_key === rarityKey);
-          const kTaken = new Set();
-          let kAvailUniq = [];
+
+          const { entityKind, fullPool, takenSet } = subState;
+          let { candidates, availUniques } = subState;
+          let exhaustionCompLt = 0;
           if (rarityKey === 'mythic') {
-            const { data: takenRows, error: takenErr } = await supabase
-              .from('user_domains')
-              .select('entity_id')
-              .eq('entity_kind', kind)
-              .in('entity_id', [...kUniqueSet]);
-            if (takenErr) throw new Error(`Domain unique query failed: ${takenErr.message}`);
-            for (const r of takenRows || []) kTaken.add(r.entity_id);
-            kCands = kCands.filter((c) => !(c.is_unique && kTaken.has(c.id)));
-            kAvailUniq = kCands.filter((c) => c.is_unique);
-          }
-          return { entityKind: kind, fullPool: kPool, uniqueSet: kUniqueSet, candidates: kCands, takenSet: kTaken, availUniques: kAvailUniq };
-        };
-
-        let subState = await resolveDomainSubPool(pickDomainEntityKind(rng));
-        if (rarityKey === 'mythic' && wantUnique === true && subState.availUniques.length === 0) {
-          const altStates = [];
-          for (const altKind of ['domain', 'sense', 'realm']) {
-            if (altKind === subState.entityKind) continue;
-            const altState = await resolveDomainSubPool(altKind);
-            if (altState.availUniques.length > 0) altStates.push(altState);
-          }
-          if (altStates.length > 0) {
-            subState = altStates[Math.floor(rng() * altStates.length)];
-          }
-        }
-
-        const { entityKind, fullPool, takenSet } = subState;
-        let { candidates, availUniques } = subState;
-        let exhaustionCompLt = 0;
-        if (rarityKey === 'mythic') {
-          const nonUniques = candidates.filter((c) => !c.is_unique);
-          if (wantUnique === true) {
-            if (availUniques.length > 0) {
-              candidates = availUniques;
+            const nonUniques = candidates.filter((c) => !c.is_unique);
+            if (wantUnique === true) {
+              if (availUniques.length > 0) {
+                candidates = availUniques;
+              } else if (nonUniques.length > 0) {
+                candidates = nonUniques;
+                exhaustionCompLt = uniqueExhaustLt;
+                refundLinhThach += uniqueExhaustLt;
+              }
             } else if (nonUniques.length > 0) {
               candidates = nonUniques;
-              exhaustionCompLt = uniqueExhaustLt;
-              refundLinhThach += uniqueExhaustLt;
             }
-          } else if (nonUniques.length > 0) {
-            candidates = nonUniques;
+            if (candidates.length === 0) {
+              refundLinhThach += uniqueExhaustLt;
+              bonusStarStones += 5;
+              results.push({
+                kind: 'refund',
+                emoji: tierEmoji('mythic'),
+                rarity: 'Thần Thoại',
+                rarity_key: 'mythic',
+                is_unique: false,
+                name: 'Linh Vực Thần Thoại Độc Nhất Đã Hết — Hoàn Quà Bồi Thường',
+                compensation: `+${uniqueExhaustLt} Linh Thạch & +5 Tinh Thạch Nâng Sao`,
+              });
+              continue;
+            }
           }
-          if (candidates.length === 0) {
-            refundLinhThach += uniqueExhaustLt;
-            bonusStarStones += 5;
+
+          let picked = candidates[Math.floor(rng() * candidates.length)];
+          const dIcon = entityKind === 'domain'
+            ? domainEmoji(picked.id, tierEmoji(picked.rarity_key))
+            : entityKind === 'sense'
+              ? senseEmoji(picked.id, tierEmoji(picked.rarity_key))
+              : realmEmojiById(picked.id, tierEmoji(picked.rarity_key));
+
+          const { data: ownDomain, error: ownDomErr } = await supabase
+            .from('user_domains')
+            .select('id, quantity')
+            .eq('user_id', cleanId)
+            .eq('entity_kind', entityKind)
+            .eq('entity_id', picked.id)
+            .maybeSingle();
+          if (ownDomErr) throw new Error(`Domain lookup failed: ${ownDomErr.message}`);
+
+          if (shouldAutoSellRarity(picked.rarity_key) && (ownDomain || !autoSellCfg.keep_new)) {
+            const sellLt = DOMAIN_DISMANTLE_VALUES[picked.rarity_key] || 6;
+            autoSellCount += 1;
+            autoSellLinhThach += sellLt;
             results.push({
-              kind: 'refund',
-              emoji: tierEmoji('mythic'),
-              rarity: 'Thần Thoại',
-              rarity_key: 'mythic',
-              is_unique: false,
-              name: 'Linh Vực Thần Thoại Độc Nhất Đã Hết — Hoàn Quà Bồi Thường',
-              compensation: `+${uniqueExhaustLt} Linh Thạch & +5 Tinh Thạch Nâng Sao`,
+              kind: 'autosell_domain',
+              emoji: dIcon,
+              entity_kind: entityKind,
+              entity_id: picked.id,
+              name: picked.name,
+              rarity: `${tierEmoji(picked.rarity_key)} ${picked.rarity}`.trim(),
+              rarity_key: picked.rarity_key,
+              is_unique: Boolean(picked.is_unique),
+              sell_lt: sellLt,
             });
             continue;
           }
-        }
 
-        let picked = candidates[Math.floor(rng() * candidates.length)];
-        const dIcon = entityKind === 'domain'
-          ? domainEmoji(picked.id, tierEmoji(picked.rarity_key))
-          : entityKind === 'sense'
-            ? senseEmoji(picked.id, tierEmoji(picked.rarity_key))
-            : realmEmojiById(picked.id, tierEmoji(picked.rarity_key));
-
-        const { data: ownDomain } = await supabase
-          .from('user_domains')
-          .select('id, quantity')
-          .eq('user_id', cleanId)
-          .eq('entity_kind', entityKind)
-          .eq('entity_id', picked.id)
-          .maybeSingle();
-
-        if (shouldAutoSellRarity(picked.rarity_key) && (ownDomain || !autoSellCfg.keep_new)) {
-          const sellLt = DOMAIN_DISMANTLE_VALUES[picked.rarity_key] || 6;
-          autoSellCount += 1;
-          autoSellLinhThach += sellLt;
-          results.push({
-            kind: 'autosell_domain',
-            emoji: dIcon,
-            entity_kind: entityKind,
-            entity_id: picked.id,
-            name: picked.name,
-            rarity: `${tierEmoji(picked.rarity_key)} ${picked.rarity}`.trim(),
-            rarity_key: picked.rarity_key,
-            is_unique: Boolean(picked.is_unique),
-            sell_lt: sellLt,
-          });
-          continue;
-        }
-
-        if (ownDomain) {
-          const nextQty = Math.max(1, Number(ownDomain.quantity) || 1) + 1;
-          const { error: dupDomErr } = await supabase
-            .from('user_domains')
-            .update({ quantity: nextQty, updated_at: new Date().toISOString() })
-            .eq('id', ownDomain.id);
-          if (dupDomErr) throw new Error(`Domain duplicate update failed: ${dupDomErr.message}`);
-          results.push({
-            kind: 'duplicate_domain',
-            emoji: dIcon,
-            quantity: nextQty,
-            entity_kind: entityKind,
-            entity_id: picked.id,
-            name: picked.name,
-            rarity: `${tierEmoji(picked.display_rarity_key || picked.rarity_key)} ${picked.rarity}`.trim(),
-            rarity_key: picked.rarity_key,
-            is_unique: Boolean(picked.is_unique),
-          });
-        } else {
-          const { error: insertDomErr } = await supabase.from('user_domains').insert({
-            user_id: cleanId,
-            entity_kind: entityKind,
-            entity_id: picked.id,
-            quantity: 1,
-            is_equipped: false,
-            is_unique: Boolean(picked.is_unique),
-            source: 'gacha',
-          });
-          if (insertDomErr) {
-            if (String(insertDomErr.code) === '23505') {
+          if (ownDomain) {
+            const ownDomId = ownDomain.id;
+            const prevDomQty = Math.max(1, Number(ownDomain.quantity) || 1);
+            const nextQty = prevDomQty + 1;
+            const { error: dupDomErr } = await supabase
+              .from('user_domains')
+              .update({ quantity: nextQty, updated_at: new Date().toISOString() })
+              .eq('id', ownDomain.id);
+            if (dupDomErr) throw new Error(`Domain duplicate update failed: ${dupDomErr.message}`);
+            batchRollbacks.push(async () => {
+              await supabase
+                .from('user_domains')
+                .update({ quantity: prevDomQty, updated_at: new Date().toISOString() })
+                .eq('id', ownDomId);
+            });
+            results.push({
+              kind: 'duplicate_domain',
+              emoji: dIcon,
+              quantity: nextQty,
+              entity_kind: entityKind,
+              entity_id: picked.id,
+              name: picked.name,
+              rarity: `${tierEmoji(picked.display_rarity_key || picked.rarity_key)} ${picked.rarity}`.trim(),
+              rarity_key: picked.rarity_key,
+              is_unique: Boolean(picked.is_unique),
+            });
+          } else {
+            const { error: insertDomErr } = await supabase.from('user_domains').insert({
+              user_id: cleanId,
+              entity_kind: entityKind,
+              entity_id: picked.id,
+              quantity: 1,
+              is_equipped: false,
+              is_unique: Boolean(picked.is_unique),
+              source: 'gacha',
+            });
+            if (!insertDomErr) {
+              const insKind = entityKind;
+              const insDomId = picked.id;
+              batchRollbacks.push(async () => {
+                await supabase
+                  .from('user_domains')
+                  .delete()
+                  .eq('user_id', cleanId)
+                  .eq('entity_kind', insKind)
+                  .eq('entity_id', insDomId);
+              });
+            } else if (String(insertDomErr.code) === '23505') {
               let uniqueRecovered = false;
               if (picked.is_unique) {
                 takenSet.add(picked.id);
@@ -1864,6 +2091,16 @@ export async function rollGacha(userId, options = {}) {
                     source: 'gacha',
                   });
                   if (!retryErr) {
+                    const insKind = entityKind;
+                    const insAltId = alt.id;
+                    batchRollbacks.push(async () => {
+                      await supabase
+                        .from('user_domains')
+                        .delete()
+                        .eq('user_id', cleanId)
+                        .eq('entity_kind', insKind)
+                        .eq('entity_id', insAltId);
+                    });
                     picked = alt;
                     uniqueRecovered = true;
                     break;
@@ -1888,9 +2125,16 @@ export async function rollGacha(userId, options = {}) {
                     .maybeSingle();
                   if (exFbReadErr) throw new Error(`Domain 23505 fallback lookup failed: ${exFbReadErr.message}`);
                   if (exFb) {
-                    const { error: exFbUpErr } = await supabase.from('user_domains').update({ quantity: Number(exFb.quantity || 1) + 1, updated_at: new Date().toISOString() }).eq('id', exFb.id);
+                    const fbId = exFb.id;
+                    const fbPrevQty = Math.max(1, Number(exFb.quantity || 1));
+                    const { error: exFbUpErr } = await supabase.from('user_domains').update({ quantity: fbPrevQty + 1, updated_at: new Date().toISOString() }).eq('id', exFb.id);
                     if (exFbUpErr) throw new Error(`Domain 23505 fallback update failed: ${exFbUpErr.message}`);
+                    batchRollbacks.push(async () => {
+                      await supabase.from('user_domains').update({ quantity: fbPrevQty, updated_at: new Date().toISOString() }).eq('id', fbId);
+                    });
                   } else {
+                    const fbKind = entityKind;
+                    const fbDomId = picked.id;
                     const { error: exFbInsErr } = await supabase.from('user_domains').insert({
                       user_id: cleanId,
                       entity_kind: entityKind,
@@ -1901,6 +2145,14 @@ export async function rollGacha(userId, options = {}) {
                       source: 'gacha',
                     });
                     if (exFbInsErr) throw new Error(`Domain 23505 fallback insert failed: ${exFbInsErr.message}`);
+                    batchRollbacks.push(async () => {
+                      await supabase
+                        .from('user_domains')
+                        .delete()
+                        .eq('user_id', cleanId)
+                        .eq('entity_kind', fbKind)
+                        .eq('entity_id', fbDomId);
+                    });
                   }
                 } else {
                   const { data: exOwn, error: exOwnReadErr } = await supabase
@@ -1912,174 +2164,199 @@ export async function rollGacha(userId, options = {}) {
                     .maybeSingle();
                   if (exOwnReadErr) throw new Error(`Domain 23505 own lookup failed: ${exOwnReadErr.message}`);
                   if (exOwn) {
-                    const { error: exOwnUpErr } = await supabase.from('user_domains').update({ quantity: Number(exOwn.quantity || 1) + 1, updated_at: new Date().toISOString() }).eq('id', exOwn.id);
+                    const ownId = exOwn.id;
+                    const ownPrevQty = Math.max(1, Number(exOwn.quantity || 1));
+                    const { error: exOwnUpErr } = await supabase.from('user_domains').update({ quantity: ownPrevQty + 1, updated_at: new Date().toISOString() }).eq('id', exOwn.id);
                     if (exOwnUpErr) throw new Error(`Domain 23505 own update failed: ${exOwnUpErr.message}`);
+                    batchRollbacks.push(async () => {
+                      await supabase.from('user_domains').update({ quantity: ownPrevQty, updated_at: new Date().toISOString() }).eq('id', ownId);
+                    });
                   }
                 }
               }
             } else {
               throw new Error(`Domain insert failed: ${insertDomErr.message}`);
             }
+            const finalDomIcon = entityKind === 'domain'
+              ? domainEmoji(picked.id, tierEmoji(picked.rarity_key))
+              : entityKind === 'sense'
+                ? senseEmoji(picked.id, tierEmoji(picked.rarity_key))
+                : realmEmojiById(picked.id, tierEmoji(picked.rarity_key));
+            results.push({
+              kind: 'new_domain',
+              emoji: finalDomIcon,
+              quantity: 1,
+              entity_kind: entityKind,
+              entity_id: picked.id,
+              name: picked.name,
+              rarity: `${tierEmoji(picked.display_rarity_key || picked.rarity_key)} ${picked.rarity}`.trim(),
+              rarity_key: picked.rarity_key,
+              is_unique: Boolean(picked.is_unique),
+              ...(exhaustionCompLt > 0 ? { extra_note: `+${exhaustionCompLt} LT hết Độc Nhất` } : {}),
+            });
           }
-          const finalDomIcon = entityKind === 'domain'
-            ? domainEmoji(picked.id, tierEmoji(picked.rarity_key))
-            : entityKind === 'sense'
-              ? senseEmoji(picked.id, tierEmoji(picked.rarity_key))
-              : realmEmojiById(picked.id, tierEmoji(picked.rarity_key));
-          results.push({
-            kind: 'new_domain',
-            emoji: finalDomIcon,
-            quantity: 1,
-            entity_kind: entityKind,
-            entity_id: picked.id,
-            name: picked.name,
-            rarity: `${tierEmoji(picked.display_rarity_key || picked.rarity_key)} ${picked.rarity}`.trim(),
-            rarity_key: picked.rarity_key,
-            is_unique: Boolean(picked.is_unique),
-            ...(exhaustionCompLt > 0 ? { extra_note: `+${exhaustionCompLt} LT hết Độc Nhất` } : {}),
-          });
-        }
-      } else {
-        const ENCHANT_GRADE_RANK = { D: 0, C: 1, B: 2, A: 3, S: 4 };
-        let candidates = standardPets.filter((p) => p.rarity_key === rarityKey);
-        let exhaustionCompLt = 0;
-        let availUniques = [];
-        const takenPets = new Set();
-        if (rarityKey === 'mythic') {
-          const { data: ownedUniquePets } = await supabase
-            .from('user_pets')
-            .select('pet_type')
-            .in('pet_type', [...MYTHIC_UNIQUE_PET_TYPES]);
-          for (const r of ownedUniquePets || []) takenPets.add(r.pet_type);
-          candidates = candidates.filter((p) => !(p.is_unique && takenPets.has(p.pet_type)));
-          const nonUniques = candidates.filter((p) => !p.is_unique);
-          availUniques = candidates.filter((p) => p.is_unique);
-          if (wantUnique === true) {
-            if (availUniques.length > 0) {
-              candidates = availUniques;
+        } else {
+          const ENCHANT_GRADE_RANK = { D: 0, C: 1, B: 2, A: 3, S: 4 };
+          let candidates = standardPets.filter((p) => p.rarity_key === rarityKey);
+          let exhaustionCompLt = 0;
+          let availUniques = [];
+          const takenPets = new Set();
+          if (rarityKey === 'mythic') {
+            const { data: ownedUniquePets, error: ownedUniquePetsErr } = await supabase
+              .from('user_pets')
+              .select('pet_type')
+              .in('pet_type', [...MYTHIC_UNIQUE_PET_TYPES]);
+            if (ownedUniquePetsErr) throw new Error(`Pet unique query failed: ${ownedUniquePetsErr.message}`);
+            for (const r of ownedUniquePets || []) takenPets.add(r.pet_type);
+            candidates = candidates.filter((p) => !(p.is_unique && takenPets.has(p.pet_type)));
+            const nonUniques = candidates.filter((p) => !p.is_unique);
+            availUniques = candidates.filter((p) => p.is_unique);
+            if (wantUnique === true) {
+              if (availUniques.length > 0) {
+                candidates = availUniques;
+              } else if (nonUniques.length > 0) {
+                candidates = nonUniques;
+                exhaustionCompLt = uniqueExhaustLt;
+                refundLinhThach += uniqueExhaustLt;
+              }
             } else if (nonUniques.length > 0) {
               candidates = nonUniques;
-              exhaustionCompLt = uniqueExhaustLt;
-              refundLinhThach += uniqueExhaustLt;
             }
-          } else if (nonUniques.length > 0) {
-            candidates = nonUniques;
+            if (candidates.length === 0) {
+              refundLinhThach += uniqueExhaustLt;
+              bonusStarStones += 5;
+              results.push({
+                kind: 'refund',
+                emoji: tierEmoji('mythic'),
+                rarity: 'Thần Thoại',
+                rarity_key: 'mythic',
+                is_unique: false,
+                name: 'Linh Thú Thần Thoại Độc Nhất Đã Hết — Hoàn Quà Bồi Thường',
+                compensation: `+${uniqueExhaustLt} Linh Thạch & +5 Tinh Thạch Nâng Sao`,
+              });
+              continue;
+            }
           }
-          if (candidates.length === 0) {
-            refundLinhThach += uniqueExhaustLt;
-            bonusStarStones += 5;
+          let picked = candidates[Math.floor(rng() * candidates.length)];
+          const rolledGrade = rollDefaultEnchantGrade(rng);
+          const { data: ownPet, error: ownPetErr } = await supabase
+            .from('user_pets')
+            .select('pet_id, quantity, enchant_grade')
+            .eq('user_id', cleanId)
+            .eq('pet_type', picked.pet_type)
+            .maybeSingle();
+          if (ownPetErr) throw new Error(`Pet lookup failed: ${ownPetErr.message}`);
+
+          if (shouldAutoSellRarity(picked.rarity_key) && (ownPet || !autoSellCfg.keep_new)) {
+            let prevGrade = null;
+            let upgradedGrade = false;
+            if (ownPet) {
+              prevGrade = String(ownPet.enchant_grade || 'D').toUpperCase();
+              upgradedGrade = (ENCHANT_GRADE_RANK[rolledGrade] ?? 0) > (ENCHANT_GRADE_RANK[prevGrade] ?? 0);
+              if (upgradedGrade) {
+                const ownPetId = ownPet.pet_id;
+                const oldGrade = prevGrade;
+                const { error: ugPetErr } = await supabase
+                  .from('user_pets')
+                  .update({ enchant_grade: rolledGrade })
+                  .eq('pet_id', ownPet.pet_id);
+                if (ugPetErr) throw new Error(`Pet autosell grade upgrade failed: ${ugPetErr.message}`);
+                batchRollbacks.push(async () => {
+                  await supabase.from('user_pets').update({ enchant_grade: oldGrade }).eq('pet_id', ownPetId);
+                });
+              }
+            }
+            const sellLt = getGachaDismantleValue('pet', picked.rarity_key);
+            autoSellCount += 1;
+            autoSellLinhThach += sellLt;
             results.push({
-              kind: 'refund',
-              emoji: tierEmoji('mythic'),
-              rarity: 'Thần Thoại',
-              rarity_key: 'mythic',
-              is_unique: false,
-              name: 'Linh Thú Thần Thoại Độc Nhất Đã Hết — Hoàn Quà Bồi Thường',
-              compensation: `+${uniqueExhaustLt} Linh Thạch & +5 Tinh Thạch Nâng Sao`,
+              kind: 'autosell_pet',
+              emoji: petEmoji(picked.pet_type, tierEmoji(picked.rarity_key)),
+              grade_emoji: gradeEmoji(rolledGrade),
+              enchant_grade: rolledGrade,
+              prev_grade: prevGrade,
+              grade_upgraded: upgradedGrade,
+              pet_type: picked.pet_type,
+              name: picked.pet_name,
+              rarity: `${tierEmoji(picked.rarity_key)} ${picked.rarity}`.trim(),
+              rarity_key: picked.rarity_key,
+              is_unique: Boolean(picked.is_unique),
+              element: picked.element,
+              sell_lt: sellLt,
             });
             continue;
           }
-        }
-        let picked = candidates[Math.floor(rng() * candidates.length)];
-        const rolledGrade = rollDefaultEnchantGrade(rng);
-        const { data: ownPet } = await supabase
-          .from('user_pets')
-          .select('pet_id, quantity, enchant_grade')
-          .eq('user_id', cleanId)
-          .eq('pet_type', picked.pet_type)
-          .maybeSingle();
 
-        if (shouldAutoSellRarity(picked.rarity_key) && (ownPet || !autoSellCfg.keep_new)) {
-          let prevGrade = null;
-          let upgradedGrade = false;
           if (ownPet) {
-            prevGrade = String(ownPet.enchant_grade || 'D').toUpperCase();
-            upgradedGrade = (ENCHANT_GRADE_RANK[rolledGrade] ?? 0) > (ENCHANT_GRADE_RANK[prevGrade] ?? 0);
-            if (upgradedGrade) {
-              const { error: ugPetErr } = await supabase
+            const ownPetId = ownPet.pet_id;
+            const prevQty = Math.max(1, Number(ownPet.quantity) || 1);
+            const nextQty = prevQty + 1;
+            const prevGrade = String(ownPet.enchant_grade || 'D').toUpperCase();
+            const upgradedGrade = (ENCHANT_GRADE_RANK[rolledGrade] ?? 0) > (ENCHANT_GRADE_RANK[prevGrade] ?? 0);
+            const bestGrade = upgradedGrade ? rolledGrade : prevGrade;
+
+            const { error: dupPetErr } = await supabase
+              .from('user_pets')
+              .update({
+                quantity: nextQty,
+                ...(upgradedGrade ? { enchant_grade: bestGrade } : {}),
+              })
+              .eq('pet_id', ownPet.pet_id);
+            if (dupPetErr) throw new Error(`Pet duplicate update failed: ${dupPetErr.message}`);
+            batchRollbacks.push(async () => {
+              await supabase
                 .from('user_pets')
-                .update({ enchant_grade: rolledGrade })
-                .eq('pet_id', ownPet.pet_id);
-              if (ugPetErr) throw new Error(`Pet autosell grade upgrade failed: ${ugPetErr.message}`);
-            }
-          }
-          const sellLt = getGachaDismantleValue('pet', picked.rarity_key);
-          autoSellCount += 1;
-          autoSellLinhThach += sellLt;
-          results.push({
-            kind: 'autosell_pet',
-            emoji: petEmoji(picked.pet_type, tierEmoji(picked.rarity_key)),
-            grade_emoji: gradeEmoji(rolledGrade),
-            enchant_grade: rolledGrade,
-            prev_grade: prevGrade,
-            grade_upgraded: upgradedGrade,
-            pet_type: picked.pet_type,
-            name: picked.pet_name,
-            rarity: `${tierEmoji(picked.rarity_key)} ${picked.rarity}`.trim(),
-            rarity_key: picked.rarity_key,
-            is_unique: Boolean(picked.is_unique),
-            element: picked.element,
-            sell_lt: sellLt,
-          });
-          continue;
-        }
+                .update({
+                  quantity: prevQty,
+                  ...(upgradedGrade ? { enchant_grade: prevGrade } : {}),
+                })
+                .eq('pet_id', ownPetId);
+            });
 
-        if (ownPet) {
-          const prevQty = Math.max(1, Number(ownPet.quantity) || 1);
-          const nextQty = prevQty + 1;
-          const prevGrade = String(ownPet.enchant_grade || 'D').toUpperCase();
-          const upgradedGrade = (ENCHANT_GRADE_RANK[rolledGrade] ?? 0) > (ENCHANT_GRADE_RANK[prevGrade] ?? 0);
-          const bestGrade = upgradedGrade ? rolledGrade : prevGrade;
-
-          const { error: dupPetErr } = await supabase
-            .from('user_pets')
-            .update({
+            results.push({
+              kind: 'duplicate_pet',
+              emoji: petEmoji(picked.pet_type, tierEmoji(picked.display_rarity_key || picked.rarity_key)),
+              grade_emoji: gradeEmoji(bestGrade),
+              enchant_grade: bestGrade,
+              rolled_grade: rolledGrade,
+              prev_grade: prevGrade,
+              grade_upgraded: upgradedGrade,
               quantity: nextQty,
-              ...(upgradedGrade ? { enchant_grade: bestGrade } : {}),
-            })
-            .eq('pet_id', ownPet.pet_id);
-          if (dupPetErr) throw new Error(`Pet duplicate update failed: ${dupPetErr.message}`);
-
-          results.push({
-            kind: 'duplicate_pet',
-            emoji: petEmoji(picked.pet_type, tierEmoji(picked.display_rarity_key || picked.rarity_key)),
-            grade_emoji: gradeEmoji(bestGrade),
-            enchant_grade: bestGrade,
-            rolled_grade: rolledGrade,
-            prev_grade: prevGrade,
-            grade_upgraded: upgradedGrade,
-            quantity: nextQty,
-            pet_type: picked.pet_type,
-            name: picked.pet_name,
-            rarity: `${tierEmoji(picked.display_rarity_key || picked.rarity_key)} ${picked.rarity}`.trim(),
-            rarity_key: picked.rarity_key,
-            is_unique: Boolean(picked.is_unique),
-            element: picked.element,
-          });
-        } else {
-          const { error: insertPetErr } = await supabase.from('user_pets').insert({
-            user_id: cleanId,
-            pet_name: picked.pet_name,
-            pet_type: picked.pet_type,
-            pet_rarity: picked.rarity,
-            element: picked.element,
-            hax_skill: picked.hax_skill,
-            hax_description: picked.hax_description,
-            level: 1,
-            star: 1,
-            atk: picked.base_atk,
-            def: picked.base_def,
-            spd: picked.base_spd,
-            is_active: false,
-            is_unique: Boolean(picked.is_unique),
-            source: 'gacha',
-            paid_price: 0,
-            enchant_grade: rolledGrade,
-            enchant_pity: 0,
-            quantity: 1,
-          });
-          if (insertPetErr) {
-            if (String(insertPetErr.code) === '23505') {
+              pet_type: picked.pet_type,
+              name: picked.pet_name,
+              rarity: `${tierEmoji(picked.display_rarity_key || picked.rarity_key)} ${picked.rarity}`.trim(),
+              rarity_key: picked.rarity_key,
+              is_unique: Boolean(picked.is_unique),
+              element: picked.element,
+            });
+          } else {
+            const { error: insertPetErr } = await supabase.from('user_pets').insert({
+              user_id: cleanId,
+              pet_name: picked.pet_name,
+              pet_type: picked.pet_type,
+              pet_rarity: picked.rarity,
+              element: picked.element,
+              hax_skill: picked.hax_skill,
+              hax_description: picked.hax_description,
+              level: 1,
+              star: 1,
+              atk: picked.base_atk,
+              def: picked.base_def,
+              spd: picked.base_spd,
+              is_active: false,
+              is_unique: Boolean(picked.is_unique),
+              source: 'gacha',
+              paid_price: 0,
+              enchant_grade: rolledGrade,
+              enchant_pity: 0,
+              quantity: 1,
+            });
+            if (!insertPetErr) {
+              const insPetType = picked.pet_type;
+              batchRollbacks.push(async () => {
+                await supabase.from('user_pets').delete().eq('user_id', cleanId).eq('pet_type', insPetType);
+              });
+            } else if (String(insertPetErr.code) === '23505') {
               let uniqueRecovered = false;
               if (picked.is_unique) {
                 takenPets.add(picked.pet_type);
@@ -2110,6 +2387,10 @@ export async function rollGacha(userId, options = {}) {
                     quantity: 1,
                   });
                   if (!retryErr) {
+                    const insAltType = alt.pet_type;
+                    batchRollbacks.push(async () => {
+                      await supabase.from('user_pets').delete().eq('user_id', cleanId).eq('pet_type', insAltType);
+                    });
                     picked = alt;
                     uniqueRecovered = true;
                     break;
@@ -2133,9 +2414,15 @@ export async function rollGacha(userId, options = {}) {
                     .maybeSingle();
                   if (exFbReadErr) throw new Error(`Pet 23505 fallback lookup failed: ${exFbReadErr.message}`);
                   if (exFb) {
-                    const { error: exFbUpErr } = await supabase.from('user_pets').update({ quantity: Number(exFb.quantity || 1) + 1 }).eq('pet_id', exFb.pet_id);
+                    const fbPetId = exFb.pet_id;
+                    const fbPrevQty = Math.max(1, Number(exFb.quantity || 1));
+                    const { error: exFbUpErr } = await supabase.from('user_pets').update({ quantity: fbPrevQty + 1 }).eq('pet_id', exFb.pet_id);
                     if (exFbUpErr) throw new Error(`Pet 23505 fallback update failed: ${exFbUpErr.message}`);
+                    batchRollbacks.push(async () => {
+                      await supabase.from('user_pets').update({ quantity: fbPrevQty }).eq('pet_id', fbPetId);
+                    });
                   } else {
+                    const fbPetType = picked.pet_type;
                     const { error: exFbInsErr } = await supabase.from('user_pets').insert({
                       user_id: cleanId,
                       pet_name: picked.pet_name,
@@ -2158,6 +2445,9 @@ export async function rollGacha(userId, options = {}) {
                       quantity: 1,
                     });
                     if (exFbInsErr) throw new Error(`Pet 23505 fallback insert failed: ${exFbInsErr.message}`);
+                    batchRollbacks.push(async () => {
+                      await supabase.from('user_pets').delete().eq('user_id', cleanId).eq('pet_type', fbPetType);
+                    });
                   }
                 } else {
                   const { data: exOwn, error: exOwnReadErr } = await supabase
@@ -2168,52 +2458,140 @@ export async function rollGacha(userId, options = {}) {
                     .maybeSingle();
                   if (exOwnReadErr) throw new Error(`Pet 23505 own lookup failed: ${exOwnReadErr.message}`);
                   if (exOwn) {
-                    const { error: exOwnUpErr } = await supabase.from('user_pets').update({ quantity: Number(exOwn.quantity || 1) + 1 }).eq('pet_id', exOwn.pet_id);
+                    const ownPetId = exOwn.pet_id;
+                    const ownPrevQty = Math.max(1, Number(exOwn.quantity || 1));
+                    const { error: exOwnUpErr } = await supabase.from('user_pets').update({ quantity: ownPrevQty + 1 }).eq('pet_id', exOwn.pet_id);
                     if (exOwnUpErr) throw new Error(`Pet 23505 own update failed: ${exOwnUpErr.message}`);
+                    batchRollbacks.push(async () => {
+                      await supabase.from('user_pets').update({ quantity: ownPrevQty }).eq('pet_id', ownPetId);
+                    });
                   }
                 }
               }
             } else {
               throw new Error(`Pet insert failed: ${insertPetErr.message}`);
             }
+            results.push({
+              kind: 'new_pet',
+              emoji: petEmoji(picked.pet_type, tierEmoji(picked.display_rarity_key || picked.rarity_key)),
+              grade_emoji: gradeEmoji(rolledGrade),
+              enchant_grade: rolledGrade,
+              quantity: 1,
+              pet_type: picked.pet_type,
+              name: picked.pet_name,
+              rarity: `${tierEmoji(picked.display_rarity_key || picked.rarity_key)} ${picked.rarity}`.trim(),
+              rarity_key: picked.rarity_key,
+              is_unique: Boolean(picked.is_unique),
+              element: picked.element,
+              ...(exhaustionCompLt > 0 ? { extra_note: `+${exhaustionCompLt} LT hết Độc Nhất` } : {}),
+            });
           }
-          results.push({
-            kind: 'new_pet',
-            emoji: petEmoji(picked.pet_type, tierEmoji(picked.display_rarity_key || picked.rarity_key)),
-            grade_emoji: gradeEmoji(rolledGrade),
-            enchant_grade: rolledGrade,
-            quantity: 1,
-            pet_type: picked.pet_type,
-            name: picked.pet_name,
-            rarity: `${tierEmoji(picked.display_rarity_key || picked.rarity_key)} ${picked.rarity}`.trim(),
-            rarity_key: picked.rarity_key,
-            is_unique: Boolean(picked.is_unique),
-            element: picked.element,
-            ...(exhaustionCompLt > 0 ? { extra_note: `+${exhaustionCompLt} LT hết Độc Nhất` } : {}),
-          });
         }
       }
-    }
 
-    let finalBalance = Number(user.linh_thach || 0);
-    const totalBonusLt = refundLinhThach + autoSellLinhThach;
-    const nowIso = new Date().toISOString();
-    if (totalBonusLt > 0) {
-      const bonusRes = await adjustUserLinhThachAtomic(cleanId, totalBonusLt);
-      finalBalance = bonusRes.ok && bonusRes.newBalance !== null ? Number(bonusRes.newBalance) : (finalBalance + totalBonusLt);
+      const totalBonusLt = refundLinhThach + autoSellLinhThach;
+      const nowIso = new Date().toISOString();
+      if (totalBonusLt > 0) {
+        const bonusRes = await adjustUserLinhThachAtomic(cleanId, totalBonusLt);
+        if (!bonusRes.ok) throw new Error(`Gacha bonus LT credit failed: ${bonusRes.error}`);
+        batchRollbacks.push(async () => {
+          await adjustUserLinhThachAtomic(cleanId, -totalBonusLt);
+        });
+        finalBalance = bonusRes.newBalance !== null ? Number(bonusRes.newBalance) : (finalBalance + totalBonusLt);
+      }
+      if (PITY_ENABLED_POOLS.includes(pool)) {
+        const { error: pityErr } = await supabase
+          .from('users')
+          .update({ gacha_pity: pityState, updated_at: nowIso })
+          .eq('user_id', cleanId);
+        if (pityErr) throw new Error(`Gacha pity update failed: ${pityErr.message}`);
+        batchRollbacks.push(async () => {
+          await supabase
+            .from('users')
+            .update({ gacha_pity: initialPityState, updated_at: new Date().toISOString() })
+            .eq('user_id', cleanId);
+        });
+      }
+      if (bonusStarStones > 0) {
+        const stoneRes = await adjustInventoryQtyAtomic(cleanId, 'pet_star_stone', 'consumable', bonusStarStones);
+        if (!stoneRes.ok) throw new Error(`Gacha star stone grant failed: ${stoneRes.error}`);
+      }
+      invalidateInventoryCache(cleanId);
+    } catch (batchErr) {
+      console.error('[Gacha] Mid-batch failure, rolling back:', batchErr);
+      for (let rbIdx = batchRollbacks.length - 1; rbIdx >= 0; rbIdx -= 1) {
+        try {
+          await batchRollbacks[rbIdx]();
+        } catch (rbErr) {
+          console.error('[Gacha] Batch rollback step error:', rbErr);
+        }
+      }
+
+      const totalLtToRefund = remainingCost + (!escrowedPayment?.fullyPaid ? alreadyEscrowedLt : 0);
+      let restoredBalance = preDeductBalance + (!escrowedPayment?.fullyPaid ? alreadyEscrowedLt : 0);
+      if (totalLtToRefund > 0) {
+        try {
+          const rfRes = await adjustUserLinhThachAtomic(cleanId, totalLtToRefund);
+          if (rfRes?.ok && rfRes.newBalance !== null) {
+            restoredBalance = Number(rfRes.newBalance);
+          }
+        } catch (ltRbErr) {
+          console.error('[Gacha] Failed to refund Linh Thach on rollback:', ltRbErr);
+        }
+      }
+      if (usedTicket && ticketId) {
+        try {
+          await adjustInventoryQtyAtomic(cleanId, ticketId, 'consumable', count);
+        } catch (tkRbErr) {
+          console.error('[Gacha] Failed to refund Gacha tickets on rollback:', tkRbErr);
+        }
+      }
+      if (Number(potionConsume?.chargesUsed || 0) > 0) {
+        try {
+          const { data: lbRow } = await supabase
+            .from('user_luck_buffs')
+            .select('remaining_charges')
+            .eq('user_id', cleanId)
+            .maybeSingle();
+          const curRem = lbRow ? Number(lbRow.remaining_charges || 0) : Number(potionConsume.remainingCharges || 0);
+          await supabase
+            .from('user_luck_buffs')
+            .update({
+              remaining_charges: Math.max(0, curRem + Number(potionConsume.chargesUsed)),
+              updated_at: new Date().toISOString(),
+            })
+            .eq('user_id', cleanId);
+        } catch (lbRbErr) {
+          console.error('[Gacha] Failed to restore luck charges on rollback:', lbRbErr);
+        }
+      }
+      invalidateInventoryCache(cleanId);
+
+      const safeRollbackMsg = 'Hệ thống dữ liệu đang đồng bộ hoặc bận tạm thời — đã khôi phục nguyên vẹn toàn bộ chi phí lượt quay, đạo hữu vui lòng thử lại sau ít giây nhé!';
+      return {
+        success: false,
+        status: 500,
+        error: 'GACHA_BATCH_FAILED',
+        escrow_refunded: !escrowedPayment?.fullyPaid && alreadyEscrowedLt > 0,
+        pool,
+        count,
+        paid_with: paidWith,
+        cost: 0,
+        linh_thach: restoredBalance,
+        linh_thach_fmt: restoredBalance.toLocaleString('vi-VN'),
+        refund_linh_thach: 0,
+        bonus_star_stones: 0,
+        has_roles: 'false',
+        add_role_ids: [],
+        add_role_csv: '',
+        dark_hand_triggered: false,
+        has_dark_hand: 'false',
+        results: [],
+        summary_results: '• Đã hoàn trả nguyên vẹn chi phí lượt quay do hệ thống bận tạm thời.',
+        message: safeRollbackMsg,
+        description: safeRollbackMsg,
+      };
     }
-    if (PITY_ENABLED_POOLS.includes(pool)) {
-      const { error: pityErr } = await supabase
-        .from('users')
-        .update({ gacha_pity: pityState, updated_at: nowIso })
-        .eq('user_id', cleanId);
-      if (pityErr) throw new Error(`Gacha pity update failed: ${pityErr.message}`);
-    }
-    if (bonusStarStones > 0) {
-      const stoneRes = await adjustInventoryQtyAtomic(cleanId, 'pet_star_stone', 'consumable', bonusStarStones);
-      if (!stoneRes.ok) throw new Error(`Gacha star stone grant failed: ${stoneRes.error}`);
-    }
-    invalidateInventoryCache(cleanId);
 
     const kindLabelMap = {
       new_item: 'Mới',
@@ -2438,6 +2816,25 @@ export async function autoRollGacha(userId, options = {}) {
       }
     }
 
+    if (target === 'permanent_role' && pool !== 'role') {
+      const invalidTargetMsg = `Mục tiêu **Role Vĩnh Viễn** (\`permanent_role\`) chỉ áp dụng cho bể **Role Quyền Năng** (\`be_quay: role\`)! Đạo hữu đang chọn bể \`${pool}\` — vui lòng đổi \`muc_tieu\` sang \`epic\`, \`mythic\`, \`unique\` hoặc chuyển \`be_quay\` sang \`role\`.`;
+      return {
+        success: false,
+        status: 400,
+        error: 'INVALID_TARGET_FOR_POOL',
+        pool,
+        target,
+        target_hit: false,
+        rolls_executed: 0,
+        base_lt_spent: 0,
+        surcharge_lt: 0,
+        total_lt_spent: 0,
+        title: `${uiEm('ui_warn')} MỤC TIÊU KHÔNG HỢP LỆ CHO BỂ QUAY`,
+        description: invalidTargetMsg,
+        message: invalidTargetMsg,
+      };
+    }
+
     const useTicket = Boolean(options.useTicket === true || String(options.useTicket).toLowerCase() === 'true');
     if (pool === 'role' && useTicket) {
       return {
@@ -2502,8 +2899,16 @@ export async function autoRollGacha(userId, options = {}) {
       autoRollCooldowns.set(cleanId, nowMs);
     }
 
+    let gachaDiscountPct = testCtx?.gachaDiscountPct !== undefined
+      ? Math.max(0, Number(testCtx.gachaDiscountPct) || 0)
+      : Math.max(0, Number(options.gachaDiscountPct) || 0);
+
     const getBalance = testCtx?.getBalance || (async () => {
       const { user } = await ensureUserInitialized(cleanId, { username: options.username, avatarUrl: options.avatarUrl });
+      if (supabase && user && testCtx?.gachaDiscountPct === undefined && options.gachaDiscountPct === undefined) {
+        const roleBuffs = await computeRoleBuffTotals(cleanId, Number(user.level) || 1).catch(() => null);
+        gachaDiscountPct = Math.max(0, Number(roleBuffs?.gachaDiscountPct || 0));
+      }
       return Number(user?.linh_thach || 0);
     });
 
@@ -2558,35 +2963,115 @@ export async function autoRollGacha(userId, options = {}) {
       }
 
       const remaining = maxRolls - rollsExecuted;
-      const canAffordBatch = (batchLt) => {
-        const nextTotalBase = baseLtSpent + batchLt;
+      const applyDiscount = (rawLt) => (
+        gachaDiscountPct > 0
+          ? Math.max(1, Math.round(rawLt * (1 - gachaDiscountPct / 100)))
+          : rawLt
+      );
+      const discountedTenCost = applyDiscount(tenCost);
+      const discountedSingleCost = applyDiscount(singleCost);
+      const canAffordBatch = (batchLt, alreadyDiscounted = false) => {
+        const effectiveBatchLt = alreadyDiscounted ? batchLt : applyDiscount(batchLt);
+        const nextTotalBase = baseLtSpent + effectiveBatchLt;
         const nextAccruedSurcharge = nextTotalBase > 0 ? Math.ceil(nextTotalBase * 0.05) : 0;
-        return (finalBalance - reserveLt) >= (batchLt + nextAccruedSurcharge);
+        return (finalBalance - reserveLt) >= (effectiveBatchLt + nextAccruedSurcharge);
       };
 
       let batchCount = remaining >= 10 ? 10 : 1;
-      if (!useTicket && batchCount === 10 && !canAffordBatch(tenCost) && canAffordBatch(singleCost)) {
+      if (!useTicket && batchCount === 10 && !canAffordBatch(discountedTenCost, true) && canAffordBatch(discountedSingleCost, true)) {
         batchCount = 1;
       }
-      const estBatchLt = useTicket ? 0 : (batchCount === 10 ? tenCost : singleCost);
+      const estBatchLt = useTicket ? 0 : (batchCount === 10 ? discountedTenCost : discountedSingleCost);
 
-      if (!useTicket && !canAffordBatch(estBatchLt)) {
+      if (!useTicket && !canAffordBatch(estBatchLt, true)) {
         stopReason = reserveLt > 0
           ? `Đạt ngưỡng giữ lại ${reserveLt.toLocaleString('vi-VN')} LT`
           : 'Không đủ Linh Thạch cho lượt kế tiếp';
         break;
       }
 
-      let batchRes = await runBatch(batchCount);
-      if (!batchRes?.success && useTicket && batchCount === 10 && batchRes?.error === 'INSUFFICIENT_TICKETS') {
-        batchCount = 1;
-        batchRes = await runBatch(1);
+      let batchRes = null;
+      let batchThrew = false;
+      try {
+        batchRes = await runBatch(batchCount);
+        if (!batchRes?.success && useTicket && batchCount === 10 && batchRes?.error === 'INSUFFICIENT_TICKETS') {
+          batchCount = 1;
+          batchRes = await runBatch(1);
+        }
+      } catch (batchErr) {
+        console.error('[AutoRoll] runBatch error:', batchErr);
+        batchThrew = true;
       }
+
+      const isSystemBatchFailure = batchThrew || (
+        !batchRes?.success
+        && batchRes?.error !== 'INSUFFICIENT_TICKETS'
+        && batchRes?.error !== 'INSUFFICIENT_LINH_THACH'
+      );
+
+      if (isSystemBatchFailure) {
+        if (rollsExecuted === 0) {
+          const zeroRollErrMsg = 'Hệ thống dữ liệu đang đồng bộ hoặc bận tạm thời (0 lượt đã quay, chưa trừ Linh Thạch). Đạo hữu vui lòng thử lại sau ít giây nhé!';
+          return {
+            success: false,
+            status: Number(batchRes?.status) || 500,
+            error: batchRes?.error || 'AUTOROLL_BATCH_FAILED',
+            pool,
+            target,
+            target_hit: false,
+            rolls_executed: 0,
+            base_lt_spent: 0,
+            surcharge_lt: 0,
+            total_lt_spent: 0,
+            linh_thach: finalBalance,
+            linh_thach_fmt: Number(finalBalance || 0).toLocaleString('vi-VN'),
+            has_roles: 'false',
+            add_role_ids: [],
+            add_role_csv: '',
+            title: `${uiEm('ui_warn')} TẠM DỪNG AUTO-ROLL`,
+            description: zeroRollErrMsg,
+            message: zeroRollErrMsg,
+          };
+        }
+        stoppedCode = 'batch_error';
+        stopReason = `Tạm dừng an toàn sau ${rollsExecuted}/${maxRolls} lượt do hệ thống bận tạm thời (vật phẩm các lượt trước đã lưu nguyên vẹn)`;
+        break;
+      }
+
       if (!batchRes?.success) {
+        if (rollsExecuted === 0) {
+          const stopZeroMsg = batchRes?.error === 'INSUFFICIENT_TICKETS'
+            ? 'Không đủ Vé Gacha để bắt đầu Auto-Roll!'
+            : (batchRes?.message || 'Không đủ Linh Thạch để bắt đầu Auto-Roll!');
+          return {
+            success: false,
+            status: 400,
+            error: batchRes?.error || 'INSUFFICIENT_FUNDS',
+            pool,
+            target,
+            target_hit: false,
+            rolls_executed: 0,
+            base_lt_spent: 0,
+            surcharge_lt: 0,
+            total_lt_spent: 0,
+            linh_thach: finalBalance,
+            linh_thach_fmt: Number(finalBalance || 0).toLocaleString('vi-VN'),
+            has_roles: 'false',
+            add_role_ids: [],
+            add_role_csv: '',
+            title: `${uiEm('ui_warn')} CHƯA THỂ AUTO-ROLL`,
+            description: stopZeroMsg,
+            message: stopZeroMsg,
+          };
+        }
         stopReason = batchRes?.error === 'INSUFFICIENT_TICKETS'
           ? 'Đã dùng hết Vé Gacha'
           : (batchRes?.message || 'Dừng sớm');
         break;
+      }
+
+      if (batchRes.gacha_discount_pct !== undefined && batchRes.gacha_discount_pct !== null) {
+        gachaDiscountPct = Math.max(0, Number(batchRes.gacha_discount_pct) || 0);
       }
 
       rollsExecuted += batchCount;
@@ -2647,7 +3132,8 @@ export async function autoRollGacha(userId, options = {}) {
       } else if (supabase) {
         const feeRes = await adjustUserLinhThachAtomic(cleanId, -surchargeLt);
         if (!feeRes.ok) {
-          throw new Error(`Auto-roll surcharge deduction failed: ${feeRes.error || 'INSUFFICIENT_LINH_THACH'}`);
+          console.error('[AutoRoll] Surcharge deduction failed:', feeRes.error);
+          throw new Error('Không thể quyết toán phụ phí Auto-Roll tạm thời.');
         }
         if (feeRes.newBalance !== null) {
           finalBalance = Number(feeRes.newBalance);
@@ -2659,7 +3145,7 @@ export async function autoRollGacha(userId, options = {}) {
     const roleIdsList = [...roleIdSet];
     const hitNames = hitItems.slice(0, 5).map((h) => h.name || h.item_name || h.pet_name || h.domain_name || h.role_name || target).join(', ');
     const title = `${em('su_sparkle')} KẾT QUẢ AUTO-ROLL (${pool.toUpperCase()})`;
-    const partialCompletion = stoppedCode === 'time_budget' || (stoppedCode === 'aborted' && rollsExecuted > 0);
+    const partialCompletion = stoppedCode === 'time_budget' || stoppedCode === 'batch_error' || (stoppedCode === 'aborted' && rollsExecuted > 0);
     const descLines = [
       `• **Trạng thái:** ${targetHit ? `TRÚNG MỤC TIÊU: **${hitNames}**` : stopReason}`,
       `• **Số lượt đã quay:** \`${rollsExecuted}/${maxRolls}\` lượt${partialCompletion ? ' *(hoàn thành một phần)*' : ''}`,
@@ -2718,33 +3204,43 @@ const GIFT_LABELS = {
  * - Giới hạn Vật Phẩm: 5 món/ngày UTC+7 (0% thuế)
  */
 export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, options = {}) {
+  const giftErr = (status, error, message, extra = {}) => ({
+    success: false,
+    status,
+    error,
+    title: `${uiEm('ui_warn')} TẶNG QUÀ CHƯA THÀNH CÔNG`,
+    color: '#ef4444',
+    description: message,
+    message,
+    ...extra,
+  });
+
   const cleanSender = sanitizeUserId(senderId);
   const cleanReceiver = sanitizeUserId(receiverId);
   if (!cleanSender || !cleanReceiver) {
-    return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người gửi hoặc người nhận không hợp lệ.' };
+    return giftErr(400, 'INVALID_USER_ID', 'ID người gửi hoặc người nhận không hợp lệ.');
   }
   if (cleanSender === cleanReceiver) {
-    return { success: false, status: 400, error: 'SELF_GIFT_FORBIDDEN', message: 'Không thể tự tặng quà cho chính mình!' };
+    return giftErr(400, 'SELF_GIFT_FORBIDDEN', 'Không thể tự tặng quà cho chính mình!');
   }
 
   const giftType = normalizeGiftType(rawGiftType);
   if (!giftType) {
-    return {
-      success: false,
-      status: 400,
-      error: 'INVALID_GIFT_TYPE',
-      message: 'Loại quà không hợp lệ! Chỉ hỗ trợ `linh_thach`, `gacha_ticket_equip`, `gacha_ticket_pet`, `pet_star_stone`.',
-    };
+    return giftErr(
+      400,
+      'INVALID_GIFT_TYPE',
+      'Loại quà không hợp lệ! Chỉ hỗ trợ `linh_thach`, `gacha_ticket_equip`, `gacha_ticket_pet`, `pet_star_stone`.',
+    );
   }
 
   const amount = parsePositiveSafeInt(rawAmount);
   if (amount === null) {
-    return { success: false, status: 400, error: 'INVALID_AMOUNT', message: 'Số lượng quà tặng phải là số nguyên dương lớn hơn 0.' };
+    return giftErr(400, 'INVALID_AMOUNT', 'Số lượng quà tặng phải là số nguyên dương lớn hơn 0.');
   }
 
   return withGlobalUserLock([cleanSender, cleanReceiver], async () => {
     if (!supabase) {
-      return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
+      return giftErr(503, 'DB_UNAVAILABLE', 'Supabase chưa sẵn sàng.');
     }
 
     const now = options.now instanceof Date ? options.now : new Date();
@@ -2762,7 +3258,7 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
     ]);
 
     if (!sender || !receiver) {
-      return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ tu sĩ.' };
+      return giftErr(500, 'USER_INIT_FAILED', 'Không thể khởi tạo hồ sơ tu sĩ.');
     }
 
     const econCfg = getRuntimeConfig('economy_misc');
@@ -2773,14 +3269,15 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
     const giftReceiverItemCap = Number(econCfg.giftReceiverDailyItemCap ?? 5);
 
     if (Number(sender.level || 1) < giftMinLevel) {
-      return {
-        success: false,
-        status: 400,
-        error: 'LEVEL_TOO_LOW',
-        required_level: giftMinLevel,
-        current_level: Number(sender.level || 1),
-        message: `Cần đạt tối thiểu **Lv.${giftMinLevel}** (hiện Lv.${Number(sender.level || 1)}) mới có thể sử dụng \`/tangqua\`!`,
-      };
+      return giftErr(
+        400,
+        'LEVEL_TOO_LOW',
+        `Cần đạt tối thiểu **Lv.${giftMinLevel}** (hiện Lv.${Number(sender.level || 1)}) mới có thể sử dụng \`/tangqua\`!`,
+        {
+          required_level: giftMinLevel,
+          current_level: Number(sender.level || 1),
+        },
+      );
     }
 
     const [{ data: todayLogs, error: logErr }, { data: receiverLogs, error: recvLogErr }] = await Promise.all([
@@ -2795,8 +3292,10 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
         .eq('receiver_id', cleanReceiver)
         .eq('gift_date', giftDate),
     ]);
-    if (logErr) throw new Error(`Gift logs query failed: ${logErr.message}`);
-    if (recvLogErr) throw new Error(`Receiver gift logs query failed: ${recvLogErr.message}`);
+    if (logErr || recvLogErr) {
+      console.error('[Economy] Gift logs query failed:', logErr || recvLogErr);
+      return giftErr(500, 'GIFT_LOGS_QUERY_FAILED', 'Hệ thống dữ liệu đang bận tạm thời, đạo hữu vui lòng thử lại sau ít giây nhé!');
+    }
 
     if (giftType === 'linh_thach') {
       const senderLevel = Number(sender.level || 1);
@@ -2807,15 +3306,16 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
 
       if (sentLtToday + amount > dailyLtLimit) {
         const remaining = Math.max(0, dailyLtLimit - sentLtToday);
-        return {
-          success: false,
-          status: 400,
-          error: 'DAILY_LT_GIFT_LIMIT',
-          sent_today: sentLtToday,
-          daily_limit: dailyLtLimit,
-          remaining,
-          message: `Vượt hạn mức tặng Linh Thạch hôm nay (**Lv.${senderLevel}**)! Đã gửi **${sentLtToday.toLocaleString('vi-VN')}/${dailyLtLimit.toLocaleString('vi-VN')}**, còn lại **${remaining.toLocaleString('vi-VN')}** ${em('su_linhthach')}.`,
-        };
+        return giftErr(
+          400,
+          'DAILY_LT_GIFT_LIMIT',
+          `Vượt hạn mức tặng Linh Thạch hôm nay (**Lv.${senderLevel}**)! Đã gửi **${sentLtToday.toLocaleString('vi-VN')}/${dailyLtLimit.toLocaleString('vi-VN')}**, còn lại **${remaining.toLocaleString('vi-VN')}** ${em('su_linhthach')}.`,
+          {
+            sent_today: sentLtToday,
+            daily_limit: dailyLtLimit,
+            remaining,
+          },
+        );
       }
 
       const receivedLtToday = (receiverLogs || [])
@@ -2823,56 +3323,59 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
         .reduce((sum, l) => sum + Number(l.amount || 0), 0);
       if (receivedLtToday + amount > giftReceiverLtCap) {
         const recvRem = Math.max(0, giftReceiverLtCap - receivedLtToday);
-        return {
-          success: false,
-          status: 400,
-          error: 'RECEIVER_DAILY_LT_GIFT_LIMIT',
-          received_today: receivedLtToday,
-          daily_limit: giftReceiverLtCap,
-          remaining: recvRem,
-          message: `Người nhận đã đạt hạn mức nhận Linh Thạch trong ngày (**${receivedLtToday.toLocaleString('vi-VN')}/${giftReceiverLtCap.toLocaleString('vi-VN')} LT**, còn nhận được **${recvRem.toLocaleString('vi-VN')} LT**)!`,
-        };
+        return giftErr(
+          400,
+          'RECEIVER_DAILY_LT_GIFT_LIMIT',
+          `Người nhận đã đạt hạn mức nhận Linh Thạch trong ngày (**${receivedLtToday.toLocaleString('vi-VN')}/${giftReceiverLtCap.toLocaleString('vi-VN')} LT**, còn nhận được **${recvRem.toLocaleString('vi-VN')} LT**)!`,
+          {
+            received_today: receivedLtToday,
+            daily_limit: giftReceiverLtCap,
+            remaining: recvRem,
+          },
+        );
       }
 
       const taxAmount = Math.max(1, Math.ceil(amount * giftTaxRate));
       const netReceived = amount - taxAmount;
       if (netReceived <= 0) {
-        return {
-          success: false,
-          status: 400,
-          error: 'GIFT_AMOUNT_TOO_SMALL',
-          message: 'Số Linh Thạch tặng phải lớn hơn mức thuế tối thiểu (tối thiểu 2 LT)!',
-        };
+        return giftErr(
+          400,
+          'GIFT_AMOUNT_TOO_SMALL',
+          'Số Linh Thạch tặng phải lớn hơn mức thuế tối thiểu (tối thiểu 2 LT)!',
+        );
       }
 
       const senderBal = Number(sender.linh_thach || 0);
       if (senderBal < amount) {
-        return {
-          success: false,
-          status: 400,
-          error: 'INSUFFICIENT_LINH_THACH',
-          required: amount,
-          balance: senderBal,
-          message: `Không đủ Linh Thạch để tặng! Cần **${amount.toLocaleString('vi-VN')}**, hiện có **${senderBal.toLocaleString('vi-VN')}** ${em('su_linhthach')}.`,
-        };
+        return giftErr(
+          400,
+          'INSUFFICIENT_LINH_THACH',
+          `Không đủ Linh Thạch để tặng! Cần **${amount.toLocaleString('vi-VN')}**, hiện có **${senderBal.toLocaleString('vi-VN')}** ${em('su_linhthach')}.`,
+          {
+            required: amount,
+            balance: senderBal,
+          },
+        );
       }
 
       const senderDedRes = await adjustUserLinhThachAtomic(cleanSender, -amount);
       if (!senderDedRes.ok) {
         const curBal = Number(senderDedRes.newBalance ?? senderBal);
-        return {
-          success: false,
-          status: 400,
-          error: 'INSUFFICIENT_LINH_THACH',
-          required: amount,
-          balance: curBal,
-          message: `Không đủ Linh Thạch để tặng! Cần **${amount.toLocaleString('vi-VN')}**, hiện có **${curBal.toLocaleString('vi-VN')}** ${em('su_linhthach')}.`,
-        };
+        return giftErr(
+          400,
+          'INSUFFICIENT_LINH_THACH',
+          `Không đủ Linh Thạch để tặng! Cần **${amount.toLocaleString('vi-VN')}**, hiện có **${curBal.toLocaleString('vi-VN')}** ${em('su_linhthach')}.`,
+          {
+            required: amount,
+            balance: curBal,
+          },
+        );
       }
       const recvAddRes = await adjustUserLinhThachAtomic(cleanReceiver, netReceived);
       if (!recvAddRes.ok) {
         await adjustUserLinhThachAtomic(cleanSender, amount).catch(() => {});
-        throw new Error(`Gift receiver credit failed: ${recvAddRes.error}`);
+        console.error('[Economy] Gift receiver credit failed:', recvAddRes.error);
+        return giftErr(500, 'GIFT_RECEIVER_CREDIT_FAILED', 'Hệ thống dữ liệu đang đồng bộ hoặc bận tạm thời — đã hoàn lại nguyên vẹn Linh Thạch!');
       }
       const newSenderBal = senderDedRes.newBalance !== null ? Number(senderDedRes.newBalance) : (senderBal - amount);
       const newReceiverBal = recvAddRes.newBalance !== null ? Number(recvAddRes.newBalance) : (Number(receiver.linh_thach || 0) + netReceived);
@@ -2888,11 +3391,17 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
       if (giftLogErr) {
         await adjustUserLinhThachAtomic(cleanReceiver, -netReceived).catch(() => {});
         await adjustUserLinhThachAtomic(cleanSender, amount).catch(() => {});
-        throw new Error(`Gift log insert failed: ${giftLogErr.message}`);
+        console.error('[Economy] Gift log insert failed:', giftLogErr);
+        return giftErr(500, 'GIFT_LOG_INSERT_FAILED', 'Hệ thống dữ liệu đang đồng bộ hoặc bận tạm thời — đã hoàn lại nguyên vẹn Linh Thạch!');
       }
+
+      const ltSuccessMsg = `${em('su_sparkle')} **${sender.username}** đã tặng **${amount.toLocaleString('vi-VN')}** ${em('su_linhthach')} **Linh Thạch** cho **${receiver.username}**!\n• Thuế chuyển giao Tiên Giới (${Math.round(giftTaxRate * 100)}%): **-${taxAmount.toLocaleString('vi-VN')}** • Thực nhận: **+${netReceived.toLocaleString('vi-VN')}** ${em('su_linhthach')}\n• Số dư còn lại: **${newSenderBal.toLocaleString('vi-VN')}** • Hạn mức ngày (Lv.${senderLevel}): \`${(sentLtToday + amount).toLocaleString('vi-VN')}/${dailyLtLimit.toLocaleString('vi-VN')}\``;
 
       return {
         success: true,
+        title: `${uiEm('ui_gift_box')} TẶNG QUÀ THÀNH CÔNG`,
+        color: '#10b981',
+        description: ltSuccessMsg,
         gift_type: 'linh_thach',
         amount,
         tax_amount: taxAmount,
@@ -2901,7 +3410,7 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
         receiver_balance: newReceiverBal,
         sent_today: sentLtToday + amount,
         daily_limit: dailyLtLimit,
-        message: `${em('su_sparkle')} **${sender.username}** đã tặng **${amount.toLocaleString('vi-VN')}** ${em('su_linhthach')} **Linh Thạch** cho **${receiver.username}**!\n• Thuế chuyển giao Tiên Giới (${Math.round(giftTaxRate * 100)}%): **-${taxAmount.toLocaleString('vi-VN')}** • Thực nhận: **+${netReceived.toLocaleString('vi-VN')}** ${em('su_linhthach')}\n• Số dư còn lại: **${newSenderBal.toLocaleString('vi-VN')}** • Hạn mức ngày (Lv.${senderLevel}): \`${(sentLtToday + amount).toLocaleString('vi-VN')}/${dailyLtLimit.toLocaleString('vi-VN')}\``,
+        message: ltSuccessMsg,
       };
     }
 
@@ -2911,15 +3420,16 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
 
     if (sentItemsToday + amount > giftDailyItemCap) {
       const remaining = Math.max(0, giftDailyItemCap - sentItemsToday);
-      return {
-        success: false,
-        status: 400,
-        error: 'DAILY_ITEM_GIFT_LIMIT',
-        sent_today: sentItemsToday,
-        daily_limit: giftDailyItemCap,
-        remaining,
-        message: `Vượt hạn mức tặng Vật Phẩm hôm nay! Đã tặng **${sentItemsToday}/${giftDailyItemCap}** món, còn lại **${remaining}** lượt.`,
-      };
+      return giftErr(
+        400,
+        'DAILY_ITEM_GIFT_LIMIT',
+        `Vượt hạn mức tặng Vật Phẩm hôm nay! Đã tặng **${sentItemsToday}/${giftDailyItemCap}** món, còn lại **${remaining}** lượt.`,
+        {
+          sent_today: sentItemsToday,
+          daily_limit: giftDailyItemCap,
+          remaining,
+        },
+      );
     }
 
     const receivedItemsToday = (receiverLogs || [])
@@ -2928,15 +3438,16 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
 
     if (receivedItemsToday + amount > giftReceiverItemCap) {
       const recvRem = Math.max(0, giftReceiverItemCap - receivedItemsToday);
-      return {
-        success: false,
-        status: 400,
-        error: 'RECEIVER_DAILY_ITEM_GIFT_LIMIT',
-        received_today: receivedItemsToday,
-        daily_limit: giftReceiverItemCap,
-        remaining: recvRem,
-        message: `Người nhận đã đạt hạn mức nhận Vật Phẩm hôm nay (**${receivedItemsToday}/${giftReceiverItemCap}** món, còn nhận được **${recvRem}**)!`,
-      };
+      return giftErr(
+        400,
+        'RECEIVER_DAILY_ITEM_GIFT_LIMIT',
+        `Người nhận đã đạt hạn mức nhận Vật Phẩm hôm nay (**${receivedItemsToday}/${giftReceiverItemCap}** món, còn nhận được **${recvRem}**)!`,
+        {
+          received_today: receivedItemsToday,
+          daily_limit: giftReceiverItemCap,
+          remaining: recvRem,
+        },
+      );
     }
 
     const { data: senderInv } = await supabase
@@ -2947,32 +3458,35 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
       .maybeSingle();
     const senderQty = Number(senderInv?.quantity || 0);
     if (senderQty < amount) {
-      return {
-        success: false,
-        status: 400,
-        error: 'INSUFFICIENT_ITEM',
-        required: amount,
-        available: senderQty,
-        message: `Trong túi không đủ **${GIFT_LABELS[giftType]}**! Cần **${amount}**, hiện có **${senderQty}**.`,
-      };
+      return giftErr(
+        400,
+        'INSUFFICIENT_ITEM',
+        `Trong túi không đủ **${GIFT_LABELS[giftType]}**! Cần **${amount}**, hiện có **${senderQty}**.`,
+        {
+          required: amount,
+          available: senderQty,
+        },
+      );
     }
 
     const senderInvRes = await adjustInventoryQtyAtomic(cleanSender, giftType, 'consumable', -amount);
     if (!senderInvRes.ok) {
       const avail = Number(senderInvRes.newQty ?? senderQty);
-      return {
-        success: false,
-        status: 400,
-        error: 'INSUFFICIENT_ITEM',
-        required: amount,
-        available: avail,
-        message: `Trong túi không đủ **${GIFT_LABELS[giftType]}**! Cần **${amount}**, hiện có **${avail}**.`,
-      };
+      return giftErr(
+        400,
+        'INSUFFICIENT_ITEM',
+        `Trong túi không đủ **${GIFT_LABELS[giftType]}**! Cần **${amount}**, hiện có **${avail}**.`,
+        {
+          required: amount,
+          available: avail,
+        },
+      );
     }
     const recvInvRes = await adjustInventoryQtyAtomic(cleanReceiver, giftType, 'consumable', amount);
     if (!recvInvRes.ok) {
       await adjustInventoryQtyAtomic(cleanSender, giftType, 'consumable', amount).catch(() => {});
-      throw new Error(`Gift receiver item credit failed: ${recvInvRes.error}`);
+      console.error('[Economy] Gift receiver item credit failed:', recvInvRes.error);
+      return giftErr(500, 'GIFT_RECEIVER_ITEM_FAILED', 'Hệ thống dữ liệu đang đồng bộ hoặc bận tạm thời — đã hoàn lại vật phẩm vào túi!');
     }
     const { error: giftItemLogErr } = await supabase.from('gift_logs').insert({
       sender_id: cleanSender,
@@ -2985,15 +3499,21 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
     if (giftItemLogErr) {
       await adjustInventoryQtyAtomic(cleanReceiver, giftType, 'consumable', -amount).catch(() => {});
       await adjustInventoryQtyAtomic(cleanSender, giftType, 'consumable', amount).catch(() => {});
-      throw new Error(`Gift item log insert failed: ${giftItemLogErr.message}`);
+      console.error('[Economy] Gift item log insert failed:', giftItemLogErr);
+      return giftErr(500, 'GIFT_ITEM_LOG_FAILED', 'Hệ thống dữ liệu đang đồng bộ hoặc bận tạm thời — đã hoàn lại vật phẩm vào túi!');
     }
     const nextSenderQty = senderInvRes.newQty;
     const nextReceiverQty = recvInvRes.newQty;
     invalidateInventoryCache(cleanSender);
     invalidateInventoryCache(cleanReceiver);
 
+    const itemSuccessMsg = `${em('su_sparkle')} **${sender.username}** đã tặng **×${amount} ${GIFT_LABELS[giftType]}** cho **${receiver.username}**!\n• Trong túi còn lại: **${nextSenderQty}** • Hạn mức vật phẩm ngày: \`${sentItemsToday + amount}/${giftDailyItemCap}\``;
+
     return {
       success: true,
+      title: `${uiEm('ui_gift_box')} TẶNG QUÀ THÀNH CÔNG`,
+      color: '#10b981',
+      description: itemSuccessMsg,
       gift_type: giftType,
       item_name: GIFT_LABELS[giftType],
       amount,
@@ -3003,7 +3523,7 @@ export async function sendGift(senderId, receiverId, rawGiftType, rawAmount, opt
       receiver_qty: nextReceiverQty,
       sent_today: sentItemsToday + amount,
       daily_limit: giftDailyItemCap,
-      message: `${em('su_sparkle')} **${sender.username}** đã tặng **×${amount} ${GIFT_LABELS[giftType]}** cho **${receiver.username}**!\n• Trong túi còn lại: **${nextSenderQty}** • Hạn mức vật phẩm ngày: \`${sentItemsToday + amount}/${giftDailyItemCap}\``,
+      message: itemSuccessMsg,
     };
   });
 }

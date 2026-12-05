@@ -717,6 +717,12 @@ export async function getDungeonBossPreviewBuffer(runId, format = 'webp', option
   }
 }
 
+function resolveDungeonTotalFloors(cfg = getRuntimeConfig('dungeon')) {
+  const raw = Number(cfg?.totalFloors ?? DUNGEON_TOTAL_FLOORS);
+  if (!Number.isFinite(raw) || raw < 1) return Math.min(12, Number(DUNGEON_TOTAL_FLOORS) || 12);
+  return Math.min(12, Math.max(1, Math.floor(raw)));
+}
+
 export function clearDungeonPreviewCache() {
   _bossPreviewCacheRev += 1;
   _bossPreviewBufCache.clear();
@@ -732,7 +738,7 @@ function buildFloorResponse(run, extraNote = '', combatMeta = null) {
   const critPct = Math.round((buffs.critBuff || 0) * 100);
 
   const cfg = getRuntimeConfig('dungeon');
-  const totalFloors = Number(cfg.totalFloors ?? DUNGEON_TOTAL_FLOORS);
+  const totalFloors = resolveDungeonTotalFloors(cfg);
   const shieldPct = Math.round(Number(cfg.shieldMult ?? 0.5) * 100);
   const maxCpCap = Number(cfg.maxCpLtCap ?? DUNGEON_MAX_CP_LT_CAP);
 
@@ -813,7 +819,7 @@ export async function getDungeonHub(userId) {
   }
   const cfg = getRuntimeConfig('dungeon');
   const dailyLimit = Number(cfg.dailyLimit ?? DUNGEON_DAILY_LIMIT);
-  const totalFloors = Number(cfg.totalFloors ?? DUNGEON_TOTAL_FLOORS);
+  const totalFloors = resolveDungeonTotalFloors(cfg);
   const passiveCap = Number(cfg.passiveLtCap ?? 2000);
   const defeatKeepPct = Math.round(Number(cfg.defeatKeepPct ?? 0.5) * 100);
   const { cp } = await getPlayerCombatProfile(userId);
@@ -856,7 +862,7 @@ export async function startDungeonRun(userId) {
     }
     const cfg = getRuntimeConfig('dungeon');
     const dailyLimit = Number(cfg.dailyLimit ?? DUNGEON_DAILY_LIMIT);
-    const totalFloors = Number(cfg.totalFloors ?? DUNGEON_TOTAL_FLOORS);
+    const totalFloors = resolveDungeonTotalFloors(cfg);
     if (runsToday >= dailyLimit) {
       const topText = `## ${em('dungeon_portal', em('su_portal'))} Hết lượt Bí Cảnh hôm nay\n• Bạn đã đi đủ \`${dailyLimit}/${dailyLimit}\` lượt Bí Cảnh trong ngày.`;
       return {
@@ -1075,7 +1081,7 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0, options = {}) {
       title: 'Chưa vào Bí Cảnh',
       description: 'Hãy bấm **Tiến Vào Bí Cảnh** để bắt đầu lượt mới.',
       top_text: '## Chưa vào Bí Cảnh\n• Bạn hiện chưa có lượt Bí Cảnh đang mở.',
-      body_text: 'Bấm **Về Sảnh Bí Cảnh** để bắt đầu lượt mới.',
+      body_text: 'Gõ lại **/dungeon** để mở Sảnh Bí Cảnh và bắt đầu lượt mới.',
       thumbnail_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
       image_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
       web_log_url: '',
@@ -1087,7 +1093,7 @@ async function executeChooseDungeonDoor(userId, doorIdx = 0, options = {}) {
   await reconcileLegacyRunStats(run, userId);
   const { state, buffs, debuffs, maxHp, currentHp, maxLtCap, items } = unpackRun(run);
   const cfg = getRuntimeConfig('dungeon');
-  const totalFloors = Number(cfg.totalFloors ?? DUNGEON_TOTAL_FLOORS);
+  const totalFloors = resolveDungeonTotalFloors(cfg);
   const maxCpCapRef = Number(cfg.maxCpLtCap ?? DUNGEON_MAX_CP_LT_CAP);
   const passiveCapCfg = Number(cfg.passiveLtCap ?? 2000);
   const defeatKeepRate = Number(cfg.defeatKeepPct ?? 0.5);
@@ -1398,7 +1404,7 @@ export async function retreatDungeonRun(userId) {
         title: 'Không có lượt đang chạy',
         description: 'Bạn hiện không ở trong Bí Cảnh.',
         top_text: '## Không có lượt đang chạy\n• Bạn hiện không ở trong Bí Cảnh.',
-        body_text: 'Bấm **Về Sảnh Bí Cảnh** để bắt đầu lượt mới.',
+        body_text: 'Gõ lại **/dungeon** để mở Sảnh Bí Cảnh và bắt đầu lượt mới.',
         thumbnail_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
         image_url: `${V19_CDN_BASE}/banner_dungeon_hall.webp`,
         web_log_url: '',
@@ -1411,13 +1417,14 @@ export async function retreatDungeonRun(userId) {
     run.last_event_text = 'Rút lui an toàn';
     await finalizeTerminalRun(uid, run, prevSnapshot, run.bag_lt, items);
 
-    const totalFloors = Number(getRuntimeConfig('dungeon').totalFloors ?? DUNGEON_TOTAL_FLOORS);
+    const totalFloors = resolveDungeonTotalFloors();
     const topText =
       `## ${em('dungeon_portal', em('su_portal'))} RÚT LUI AN TOÀN KHỎI BÍ CẢNH\n` +
-      `• Dừng chân tại Tầng ${run.floor}/${totalFloors} và bảo toàn **100%** chiến lợi phẩm.`;
+      `• Dừng chân tại Tầng ${Math.min(Number(run.floor || 1), totalFloors)}/${totalFloors} và bảo toàn **100%** chiến lợi phẩm.`;
     const bodyText =
       `• **Linh Thạch nhận:** \`+${Number(run.bag_lt || 0).toLocaleString('vi-VN')}\` LT\n` +
-      `• **Vật phẩm nhận:** ${items.length ? items.map((id) => em(id)).join(' ') : 'Không có'}`;
+      `• **Vật phẩm nhận:** ${items.length ? items.map((id) => em(id)).join(' ') : 'Không có'}\n` +
+      `• Gõ lại **/dungeon** để mở Sảnh Bí Cảnh.`;
 
     return rememberTerminalResult(uid, {
       success: true,

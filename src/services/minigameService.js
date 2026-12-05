@@ -158,10 +158,10 @@ export async function playCoinflip(userId, rawBet, rawChoice = 'heads', options 
       fallbackUsername: options.fallbackUsername,
       avatarUrl: options.avatarUrl,
     });
-    if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ.' };
+    if (!user) return minigameSessionError(500, 'USER_INIT_FAILED', 'Không thể khởi tạo hồ sơ.');
 
     const check = validateBetAndCooldown(cleanId, rawBet, user.linh_thach, options);
-    if (!check.ok) return { success: false, status: check.status, error: check.error, message: check.message };
+    if (!check.ok) return minigameSessionError(check.status, check.error, check.message);
 
     const choiceNorm = String(rawChoice || 'heads').trim().toLowerCase();
     const playerChoice = (choiceNorm === 'tails' || choiceNorm === 'up' || choiceNorm === 'úp' || choiceNorm === 'lien') ? 'tails' : 'heads';
@@ -289,10 +289,10 @@ export async function playSlots(userId, rawBet, options = {}) {
       fallbackUsername: options.fallbackUsername,
       avatarUrl: options.avatarUrl,
     });
-    if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ.' };
+    if (!user) return minigameSessionError(500, 'USER_INIT_FAILED', 'Không thể khởi tạo hồ sơ.');
 
     const check = validateBetAndCooldown(cleanId, rawBet, user.linh_thach, options);
-    if (!check.ok) return { success: false, status: check.status, error: check.error, message: check.message };
+    if (!check.ok) return minigameSessionError(check.status, check.error, check.message);
 
     const roll = rng();
     const { reels, multiplier, tierLabel } = evaluateSlotsOutcome(roll, rng);
@@ -506,21 +506,75 @@ function buildBlackjackEmbed(session, username, balance, settled = null) {
   };
 }
 
+function minigameSessionError(status, error, message) {
+  const title = `${uiEm('ui_warn')} KHÔNG THỂ TIẾP TỤC VÁN CHƠI`;
+  return {
+    success: false,
+    status,
+    error,
+    title,
+    description: message,
+    message,
+    embed: {
+      title,
+      description: message,
+      color: '#ef4444',
+    },
+  };
+}
+
+function parseCrashAutoCashoutInput(explicitAutoInput, ladder = CRASH_LADDER) {
+  const cleaned = String(explicitAutoInput ?? '')
+    .trim()
+    .replace(/^\{[\w.]+\}$/, '')
+    .replace(/[x×]$/i, '')
+    .replace(/,/g, '.')
+    .trim();
+  if (!cleaned) {
+    return { ok: true, hasTarget: false, target: 0 };
+  }
+  const minTarget = Number(ladder[1] ?? 1.35);
+  const maxTarget = Number(ladder[ladder.length - 1] ?? 5.00);
+  if (!/^[+-]?\d+(?:\.\d+)?$/.test(cleaned)) {
+    return {
+      ok: false,
+      error: 'INVALID_AUTO_CASHOUT',
+      message: `Mốc rút tự động (\`muc_rut\`) không hợp lệ! Vui lòng nhập số từ **${minTarget.toFixed(2)}** đến **${maxTarget.toFixed(2)}** (hoặc để trống).`,
+    };
+  }
+  const val = Number(cleaned);
+  if (!Number.isFinite(val) || val < minTarget || val > maxTarget) {
+    return {
+      ok: false,
+      error: 'INVALID_AUTO_CASHOUT',
+      message: `Mốc rút tự động (\`muc_rut\`) phải nằm trong khoảng **${minTarget.toFixed(2)}×** đến **${maxTarget.toFixed(2)}×**!`,
+    };
+  }
+  return { ok: true, hasTarget: true, target: val };
+}
+
 export async function startBlackjack(userId, rawBet, options = {}) {
   const cleanId = sanitizeUserId(userId);
-  if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
+  if (!cleanId) return minigameSessionError(400, 'INVALID_USER_ID', 'ID người dùng không hợp lệ.');
   if (!isNullOrEmptyBet(rawBet)) {
     const preBet = validateRawBetFormat(rawBet);
-    if (!preBet.ok) return { success: false, status: preBet.status, error: preBet.error, message: preBet.message };
+    if (!preBet.ok) return minigameSessionError(preBet.status, preBet.error, preBet.message);
   }
-  if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Cơ sở dữ liệu chưa sẵn sàng.' };
+  if (!supabase) return minigameSessionError(503, 'DB_UNAVAILABLE', 'Cơ sở dữ liệu chưa sẵn sàng.');
 
   const rng = typeof options.rng === 'function' ? options.rng : Math.random;
 
   return withMinigameLock(cleanId, async () => {
     const existingSession = activeBlackjackSessions.get(cleanId);
     if (existingSession) {
-      if (existingSession.finished || (Date.now() - Number(existingSession.createdAt || 0) > MINIGAME_SESSION_TTL_MS)) {
+      if (existingSession.finished) {
+        activeBlackjackSessions.delete(cleanId);
+      } else if (Date.now() - Number(existingSession.createdAt || 0) > MINIGAME_SESSION_TTL_MS) {
+        const refundBet = Math.max(0, Math.floor(Number(existingSession.bet || 0)));
+        if (refundBet > 0) {
+          await adjustUserLinhThachAtomic(cleanId, refundBet).catch(() => null);
+        }
+        existingSession.finished = true;
         activeBlackjackSessions.delete(cleanId);
       } else {
         const { user: curUser } = await ensureUserInitialized(cleanId, {
@@ -552,10 +606,10 @@ export async function startBlackjack(userId, rawBet, options = {}) {
       fallbackUsername: options.fallbackUsername,
       avatarUrl: options.avatarUrl,
     });
-    if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ.' };
+    if (!user) return minigameSessionError(500, 'USER_INIT_FAILED', 'Không thể khởi tạo hồ sơ.');
 
     const check = validateBetAndCooldown(cleanId, rawBet, user.linh_thach, options);
-    if (!check.ok) return { success: false, status: check.status, error: check.error, message: check.message };
+    if (!check.ok) return minigameSessionError(check.status, check.error, check.message);
 
     const afterBetBal = check.bal - check.bet;
     const deck = createBlackjackDeck(rng);
@@ -583,12 +637,11 @@ export async function startBlackjack(userId, rawBet, options = {}) {
       const netInit = settled.payout - check.bet;
       const ltRes = netInit !== 0 ? await adjustUserLinhThachAtomic(cleanId, netInit) : { ok: true, newBalance: check.bal };
       if (!ltRes.ok) {
-        return {
-          success: false,
-          status: ltRes.error === 'INSUFFICIENT_LT' ? 400 : 500,
-          error: ltRes.error === 'INSUFFICIENT_LT' ? 'INSUFFICIENT_LINH_THACH' : (ltRes.error || 'LEDGER_UPDATE_FAILED'),
-          message: 'Không thể cập nhật Linh Thạch cho ván Xì Dách.',
-        };
+        return minigameSessionError(
+          ltRes.error === 'INSUFFICIENT_LT' ? 400 : 500,
+          ltRes.error === 'INSUFFICIENT_LT' ? 'INSUFFICIENT_LINH_THACH' : (ltRes.error || 'LEDGER_UPDATE_FAILED'),
+          'Không thể cập nhật Linh Thạch cho ván Xì Dách.',
+        );
       }
       lastPlayMap.set(cleanId, Date.now());
       const finalBal = ltRes.newBalance !== null ? Number(ltRes.newBalance) : (afterBetBal + settled.payout);
@@ -608,12 +661,11 @@ export async function startBlackjack(userId, rawBet, options = {}) {
 
     const betRes = await adjustUserLinhThachAtomic(cleanId, -check.bet);
     if (!betRes.ok) {
-      return {
-        success: false,
-        status: betRes.error === 'INSUFFICIENT_LT' ? 400 : 500,
-        error: betRes.error === 'INSUFFICIENT_LT' ? 'INSUFFICIENT_LINH_THACH' : (betRes.error || 'LEDGER_UPDATE_FAILED'),
-        message: betRes.error === 'INSUFFICIENT_LT' ? 'Ví Linh Thạch không đủ!' : 'Không thể trừ cược Linh Thạch.',
-      };
+      return minigameSessionError(
+        betRes.error === 'INSUFFICIENT_LT' ? 400 : 500,
+        betRes.error === 'INSUFFICIENT_LT' ? 'INSUFFICIENT_LINH_THACH' : (betRes.error || 'LEDGER_UPDATE_FAILED'),
+        betRes.error === 'INSUFFICIENT_LT' ? 'Ví Linh Thạch không đủ!' : 'Không thể trừ cược Linh Thạch.',
+      );
     }
     lastPlayMap.set(cleanId, Date.now());
     const updatedAfterBetBal = betRes.newBalance !== null ? Number(betRes.newBalance) : afterBetBal;
@@ -638,18 +690,17 @@ export async function startBlackjack(userId, rawBet, options = {}) {
 
 export async function blackjackAction(userId, rawAction = 'hit', options = {}) {
   const cleanId = sanitizeUserId(userId);
-  if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
-  if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Cơ sở dữ liệu chưa sẵn sàng.' };
+  if (!cleanId) return minigameSessionError(400, 'INVALID_USER_ID', 'ID người dùng không hợp lệ.');
+  if (!supabase) return minigameSessionError(503, 'DB_UNAVAILABLE', 'Cơ sở dữ liệu chưa sẵn sàng.');
 
   return withMinigameLock(cleanId, async () => {
     const session = activeBlackjackSessions.get(cleanId);
     if (!session || session.finished) {
-      return {
-        success: false,
-        status: 404,
-        error: 'NO_ACTIVE_BLACKJACK',
-        message: 'Bạn chưa có ván Xì Dách nào đang mở. Hãy dùng `/blackjack cuoc:<số LT>` để mở bàn mới!',
-      };
+      return minigameSessionError(
+        404,
+        'NO_ACTIVE_BLACKJACK',
+        'Bạn chưa có ván Xì Dách nào đang mở. Hãy dùng `/blackjack cuoc:<số LT>` để mở bàn mới!',
+      );
     }
 
     const { user } = await ensureUserInitialized(cleanId);
@@ -659,20 +710,19 @@ export async function blackjackAction(userId, rawAction = 'hit', options = {}) {
 
     if (act === 'double') {
       if (session.playerHand.length !== 2) {
-        return { success: false, status: 400, error: 'DOUBLE_NOT_ALLOWED', message: 'Chỉ được Nhân Đôi ở 2 lá bài đầu!' };
+        return minigameSessionError(400, 'DOUBLE_NOT_ALLOWED', 'Chỉ được Nhân Đôi ở 2 lá bài đầu!');
       }
       if (curBal < session.bet) {
-        return { success: false, status: 400, error: 'INSUFFICIENT_LINH_THACH', message: 'Không đủ Linh Thạch để Nhân Đôi cược!' };
+        return minigameSessionError(400, 'INSUFFICIENT_LINH_THACH', 'Không đủ Linh Thạch để Nhân Đôi cược!');
       }
       const doubleCost = session.bet;
       const dblRes = await adjustUserLinhThachAtomic(cleanId, -doubleCost);
       if (!dblRes.ok) {
-        return {
-          success: false,
-          status: dblRes.error === 'INSUFFICIENT_LT' ? 400 : 500,
-          error: dblRes.error === 'INSUFFICIENT_LT' ? 'INSUFFICIENT_LINH_THACH' : (dblRes.error || 'LEDGER_UPDATE_FAILED'),
-          message: 'Không đủ Linh Thạch để Nhân Đôi cược!',
-        };
+        return minigameSessionError(
+          dblRes.error === 'INSUFFICIENT_LT' ? 400 : 500,
+          dblRes.error === 'INSUFFICIENT_LT' ? 'INSUFFICIENT_LINH_THACH' : (dblRes.error || 'LEDGER_UPDATE_FAILED'),
+          'Không đủ Linh Thạch để Nhân Đôi cược!',
+        );
       }
       const nextBalAfterDouble = dblRes.newBalance !== null ? Number(dblRes.newBalance) : (curBal - doubleCost);
       session.bet *= 2;
@@ -688,12 +738,11 @@ export async function blackjackAction(userId, rawAction = 'hit', options = {}) {
           await adjustUserLinhThachAtomic(cleanId, doubleCost).catch(() => {});
           session.bet = doubleCost;
           session.playerHand.pop();
-          return {
-            success: false,
-            status: 500,
-            error: payRes.error || 'PAYOUT_FAILED',
-            message: 'Lỗi cộng thưởng Linh Thạch khi Nhân Đôi, cược Nhân Đôi đã được hoàn lại.',
-          };
+          return minigameSessionError(
+            500,
+            payRes.error || 'PAYOUT_FAILED',
+            'Lỗi cộng thưởng Linh Thạch khi Nhân Đôi, cược Nhân Đôi đã được hoàn lại.',
+          );
         }
         finalBal = payRes.newBalance !== null ? Number(payRes.newBalance) : (nextBalAfterDouble + settled.payout);
       }
@@ -737,12 +786,7 @@ export async function blackjackAction(userId, rawAction = 'hit', options = {}) {
           const payRes = await adjustUserLinhThachAtomic(cleanId, settled.payout);
           if (!payRes.ok) {
             session.playerHand.pop();
-            return {
-              success: false,
-              status: 500,
-              error: payRes.error || 'PAYOUT_FAILED',
-              message: 'Lỗi cộng thưởng Linh Thạch, vui lòng thử lại.',
-            };
+            return minigameSessionError(500, payRes.error || 'PAYOUT_FAILED', 'Lỗi cộng thưởng Linh Thạch, vui lòng thử lại.');
           }
           finalBal = payRes.newBalance !== null ? Number(payRes.newBalance) : (curBal + settled.payout);
         }
@@ -781,12 +825,7 @@ export async function blackjackAction(userId, rawAction = 'hit', options = {}) {
     if (settled.payout > 0) {
       const payRes = await adjustUserLinhThachAtomic(cleanId, settled.payout);
       if (!payRes.ok) {
-        return {
-          success: false,
-          status: 500,
-          error: payRes.error || 'PAYOUT_FAILED',
-          message: 'Lỗi cộng thưởng Linh Thạch, vui lòng thử lại.',
-        };
+        return minigameSessionError(500, payRes.error || 'PAYOUT_FAILED', 'Lỗi cộng thưởng Linh Thạch, vui lòng thử lại.');
       }
       finalBal = payRes.newBalance !== null ? Number(payRes.newBalance) : (curBal + settled.payout);
     }
@@ -868,15 +907,23 @@ function buildCrashEmbed(session, username, balance, stateTag = 'flying') {
 
 export async function crashGame(userId, rawActionOrBet, rawExtra = null, options = {}) {
   const cleanId = sanitizeUserId(userId);
-  if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
+  if (!cleanId) return minigameSessionError(400, 'INVALID_USER_ID', 'ID người dùng không hợp lệ.');
   const actStr = String(rawActionOrBet || '').trim().toLowerCase();
   const isButtonAction = actStr === 'step' || actStr === 'cashout';
   const rawBetInput = actStr === 'start' ? (options.bet ?? rawExtra) : rawActionOrBet;
   if (!isButtonAction && !isNullOrEmptyBet(rawBetInput)) {
     const preBet = validateRawBetFormat(rawBetInput);
-    if (!preBet.ok) return { success: false, status: preBet.status, error: preBet.error, message: preBet.message };
+    if (!preBet.ok) return minigameSessionError(preBet.status, preBet.error, preBet.message);
   }
-  if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Cơ sở dữ liệu chưa sẵn sàng.' };
+  const preCfg = getRuntimeConfig('minigames');
+  const preLadder = Array.isArray(preCfg.crashLadder) && preCfg.crashLadder.length > 0 ? preCfg.crashLadder : CRASH_LADDER;
+  if (!isButtonAction) {
+    const preAutoCheck = parseCrashAutoCashoutInput(options.autoCashout ?? (actStr === 'start' ? '' : rawExtra), preLadder);
+    if (!preAutoCheck.ok) {
+      return minigameSessionError(400, preAutoCheck.error, preAutoCheck.message);
+    }
+  }
+  if (!supabase) return minigameSessionError(503, 'DB_UNAVAILABLE', 'Cơ sở dữ liệu chưa sẵn sàng.');
   const rng = typeof options.rng === 'function' ? options.rng : Math.random;
 
   return withMinigameLock(cleanId, async () => {
@@ -885,17 +932,16 @@ export async function crashGame(userId, rawActionOrBet, rawExtra = null, options
       fallbackUsername: options.fallbackUsername,
       avatarUrl: options.avatarUrl,
     });
-    if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ.' };
+    if (!user) return minigameSessionError(500, 'USER_INIT_FAILED', 'Không thể khởi tạo hồ sơ.');
 
     if (isButtonAction) {
       const session = activeCrashSessions.get(cleanId);
       if (!session || session.finished) {
-        return {
-          success: false,
-          status: 404,
-          error: 'NO_ACTIVE_CRASH',
-          message: 'Bạn chưa có ván Phi Kiếm Độ Kiếp nào đang bay. Hãy dùng `/crash cuoc:<số LT>` để khởi động!',
-        };
+        return minigameSessionError(
+          404,
+          'NO_ACTIVE_CRASH',
+          'Bạn chưa có ván Phi Kiếm Độ Kiếp nào đang bay. Hãy dùng `/crash cuoc:<số LT>` để khởi động!',
+        );
       }
 
       const curBal = Number(user.linh_thach || 0);
@@ -907,12 +953,11 @@ export async function crashGame(userId, rawActionOrBet, rawExtra = null, options
         if (payout > 0) {
           const payRes = await adjustUserLinhThachAtomic(cleanId, payout);
           if (!payRes.ok) {
-            return {
-              success: false,
-              status: 500,
-              error: payRes.error || 'PAYOUT_FAILED',
-              message: 'Lỗi cộng thưởng Linh Thạch khi rút Phi Kiếm, vui lòng thử lại.',
-            };
+            return minigameSessionError(
+              500,
+              payRes.error || 'PAYOUT_FAILED',
+              'Lỗi cộng thưởng Linh Thạch khi rút Phi Kiếm, vui lòng thử lại.',
+            );
           }
           finalBal = payRes.newBalance !== null ? Number(payRes.newBalance) : (curBal + payout);
         }
@@ -961,12 +1006,11 @@ export async function crashGame(userId, rawActionOrBet, rawExtra = null, options
           const payRes = await adjustUserLinhThachAtomic(cleanId, payout);
           if (!payRes.ok) {
             session.stepIndex = nextIdx - 1;
-            return {
-              success: false,
-              status: 500,
-              error: payRes.error || 'PAYOUT_FAILED',
-              message: 'Lỗi cộng thưởng Linh Thạch khi đạt đỉnh Phi Kiếm, vui lòng thử lại.',
-            };
+            return minigameSessionError(
+              500,
+              payRes.error || 'PAYOUT_FAILED',
+              'Lỗi cộng thưởng Linh Thạch khi đạt đỉnh Phi Kiếm, vui lòng thử lại.',
+            );
           }
           finalBal = payRes.newBalance !== null ? Number(payRes.newBalance) : (curBal + payout);
         }
@@ -1003,7 +1047,17 @@ export async function crashGame(userId, rawActionOrBet, rawExtra = null, options
     // Start new Crash session (reuse active unfinished session first)
     const existingCrash = activeCrashSessions.get(cleanId);
     if (existingCrash) {
-      if (existingCrash.finished || (Date.now() - Number(existingCrash.createdAt || 0) > MINIGAME_SESSION_TTL_MS)) {
+      if (existingCrash.finished) {
+        activeCrashSessions.delete(cleanId);
+      } else if (Date.now() - Number(existingCrash.createdAt || 0) > MINIGAME_SESSION_TTL_MS) {
+        const refundBet = Math.max(0, Math.floor(Number(existingCrash.bet || 0)));
+        if (refundBet > 0) {
+          const refRes = await adjustUserLinhThachAtomic(cleanId, refundBet).catch(() => null);
+          if (refRes?.ok) {
+            user.linh_thach = refRes.newBalance !== null ? Number(refRes.newBalance) : (Number(user.linh_thach || 0) + refundBet);
+          }
+        }
+        existingCrash.finished = true;
         activeCrashSessions.delete(cleanId);
       } else {
         const curBal = Number(user.linh_thach || 0);
@@ -1027,10 +1081,22 @@ export async function crashGame(userId, rawActionOrBet, rawExtra = null, options
 
     const rawBet = rawBetInput;
     const check = validateBetAndCooldown(cleanId, rawBet, user.linh_thach, options);
-    if (!check.ok) return { success: false, status: check.status, error: check.error, message: check.message };
+    if (!check.ok) return minigameSessionError(check.status, check.error, check.message);
 
     const cfg = getRuntimeConfig('minigames');
     const ladder = Array.isArray(cfg.crashLadder) && cfg.crashLadder.length > 0 ? [...cfg.crashLadder] : [...CRASH_LADDER];
+
+    // If auto-cashout multiplier is supplied (e.g. muc_rut: 2.0) — validate BEFORE deducting -check.bet
+    const rawAutoTarget = options.autoCashout ?? (actStr === 'start' ? 0 : rawExtra) ?? 0;
+    const autoParsed = parseCrashAutoCashoutInput(
+      options.autoCashout ?? (actStr === 'start' ? '' : rawExtra ?? (rawAutoTarget || '')),
+      ladder,
+    );
+    if (!autoParsed.ok) {
+      return minigameSessionError(400, autoParsed.error, autoParsed.message);
+    }
+    const autoTarget = autoParsed.hasTarget ? autoParsed.target : 0;
+
     const maxStep = sampleMaxSurvivableStepIndex(rng);
     const sessionId = crypto.randomBytes(6).toString('hex');
     const session = {
@@ -1047,20 +1113,16 @@ export async function crashGame(userId, rawActionOrBet, rawExtra = null, options
 
     const betRes = await adjustUserLinhThachAtomic(cleanId, -check.bet);
     if (!betRes.ok) {
-      return {
-        success: false,
-        status: betRes.error === 'INSUFFICIENT_LT' ? 400 : 500,
-        error: betRes.error === 'INSUFFICIENT_LT' ? 'INSUFFICIENT_LINH_THACH' : (betRes.error || 'LEDGER_UPDATE_FAILED'),
-        message: betRes.error === 'INSUFFICIENT_LT' ? 'Ví Linh Thạch không đủ!' : 'Không thể trừ cược Linh Thạch.',
-      };
+      return minigameSessionError(
+        betRes.error === 'INSUFFICIENT_LT' ? 400 : 500,
+        betRes.error === 'INSUFFICIENT_LT' ? 'INSUFFICIENT_LINH_THACH' : (betRes.error || 'LEDGER_UPDATE_FAILED'),
+        betRes.error === 'INSUFFICIENT_LT' ? 'Ví Linh Thạch không đủ!' : 'Không thể trừ cược Linh Thạch.',
+      );
     }
     lastPlayMap.set(cleanId, Date.now());
     const afterBetBal = betRes.newBalance !== null ? Number(betRes.newBalance) : (check.bal - check.bet);
     await trackQuestActivity(cleanId, { minigameDelta: 1 });
 
-    // If auto-cashout multiplier is supplied (e.g. muc_rut: 2.0) — do not treat positional 'start' bet (rawExtra) as autoCashout
-    const rawAutoTarget = options.autoCashout ?? (actStr === 'start' ? 0 : rawExtra) ?? 0;
-    const autoTarget = Number(rawAutoTarget || 0);
     if (autoTarget >= (ladder[1] ?? 1.35)) {
       const targetIdx = ladder.findIndex((m) => m >= autoTarget);
       const desiredIdx = targetIdx === -1 ? ladder.length - 1 : targetIdx;
@@ -1073,12 +1135,11 @@ export async function crashGame(userId, rawActionOrBet, rawExtra = null, options
         const payRes = await adjustUserLinhThachAtomic(cleanId, payout);
         if (!payRes.ok) {
           await adjustUserLinhThachAtomic(cleanId, check.bet).catch(() => {});
-          return {
-            success: false,
-            status: 500,
-            error: payRes.error || 'PAYOUT_FAILED',
-            message: 'Lỗi cộng thưởng Linh Thạch cho Phi Kiếm, cược đã được hoàn lại.',
-          };
+          return minigameSessionError(
+            500,
+            payRes.error || 'PAYOUT_FAILED',
+            'Lỗi cộng thưởng Linh Thạch cho Phi Kiếm, cược đã được hoàn lại.',
+          );
         }
         finalBal = payRes.newBalance !== null ? Number(payRes.newBalance) : (afterBetBal + payout);
       }

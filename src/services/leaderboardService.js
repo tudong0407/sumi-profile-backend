@@ -8,7 +8,7 @@
 
 import { supabase } from '../config/supabase.js';
 import { MARRY_RING_RANK, FUYUMI_USER_ID, NHIEM_NHIEM_BOT_ID } from '../data/catalog.js';
-const EXCLUDED_LEADERBOARD_IDS = new Set([FUYUMI_USER_ID, NHIEM_NHIEM_BOT_ID]);
+export const EXCLUDED_LEADERBOARD_IDS = new Set([FUYUMI_USER_ID, NHIEM_NHIEM_BOT_ID]);
 import { em, uiEm, ringEmoji, realmEmoji, petEmoji } from '../config/emojiHelper.js';
 import { getRealmByLevel } from './profileService.js';
 import { computeMarriageBuffs } from './marryService.js';

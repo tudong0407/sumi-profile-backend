@@ -2060,7 +2060,27 @@ export async function supplyShop(userId, shopOrSlot, tier = 1, paymentMethod = '
     const shop = shops.find((s) => Number(s.shop_id) === Number(shopOrSlot) || Number(s.slot_index) === Number(shopOrSlot)) || shops[0];
     if (!shop) return { success: false, status: 200, error: 'SHOP_NOT_FOUND', message: 'Không tìm thấy ô quán.' };
 
-    const payOpt = supplyMeta.options.find((o) => o.id === paymentMethod) || supplyMeta.options[0];
+    const cleanPayMethod = String(paymentMethod ?? '').trim().toLowerCase();
+    let payOpt = supplyMeta.options.find((o) => o.id === cleanPayMethod) || null;
+    if (!payOpt && Number(supplyMeta.tier) === 2 && (cleanPayMethod === '' || cleanPayMethod === 'essence' || cleanPayMethod === 'auto')) {
+      let ownedPill1 = 0;
+      if (!supabase) {
+        const inv = memQuanliStore.inventory.get(uid) || {};
+        ownedPill1 = Number(inv.pill_ess_1 || 0);
+      } else {
+        const { data: pillRow } = await supabase
+          .from('user_inventory')
+          .select('quantity')
+          .eq('user_id', uid)
+          .eq('item_id', 'pill_ess_1')
+          .maybeSingle();
+        ownedPill1 = Number(pillRow?.quantity || 0);
+      }
+      const targetOptId = ownedPill1 >= 1 ? 'pill_ess_1' : 'essence_120';
+      payOpt = supplyMeta.options.find((o) => o.id === targetOptId) || supplyMeta.options[0];
+    } else if (!payOpt) {
+      payOpt = supplyMeta.options[0];
+    }
     if (!payOpt) return { success: false, status: 200, error: 'INVALID_SUPPLY_PAYMENT', message: 'Phương thức tiếp tế không hợp lệ.' };
 
     if (payOpt.essence > 0 && Number(user.farm_essence || 0) < payOpt.essence) {

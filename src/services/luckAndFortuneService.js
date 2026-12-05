@@ -472,7 +472,7 @@ export function formatLuckSummaryLines(luckInfo = {}, { compact = false } = {}) 
     `${spark} **Tổng Luck Hiện Tại:** \`${totalLabel}\` *(Nhân \`×${Number(luckInfo.luckMultiplier || 1).toFixed(2)}\` cho Gacha, Đổ Thạch & Ké Chén Trà)*`,
   ];
   if (parts.length > 0) {
-    lines.push(`• **Chi tiết 5 nguồn:** ${parts.join(' • ')}`);
+    lines.push(`• **Chi tiết 6 nguồn:** ${parts.join(' • ')}`);
   } else {
     lines.push(`• *Chưa kích hoạt nguồn Luck nào — thử \`/daily\`, \`/gieoque\`, \`/thaplinhhuong\` hoặc săn Giờ Hoàng Đạo \`11h • 17h • 21h\`!*`);
   }
@@ -632,6 +632,36 @@ export async function consumeLuckCharges(userId, requestedCount = 1) {
   });
 }
 
+/**
+ * Hoàn lại lượt Luck Potion khi giao dịch cắt đá / gacha bị lỗi giữa chừng
+ */
+export async function refundLuckCharges(userId, countToRefund = 1) {
+  const cleanId = sanitizeUserId(userId);
+  const refundCount = Math.max(0, Math.floor(Number(countToRefund) || 0));
+  if (!cleanId || refundCount <= 0) return { refunded: 0, remainingCharges: 0 };
+
+  return withGlobalUserLock(cleanId, async () => {
+    const existing = await getUserLuckBuff(cleanId);
+    if (!existing || !existing.potion_id) {
+      return { refunded: 0, remainingCharges: 0 };
+    }
+    const maxCharges = Number(getRuntimeConfig('luck').potionMaxCharges ?? 200);
+    const nextCharges = Math.min(maxCharges, Math.max(0, Number(existing.remaining_charges || 0)) + refundCount);
+    const refunded = Math.max(0, nextCharges - Math.max(0, Number(existing.remaining_charges || 0)));
+
+    if (supabase) {
+      await supabase
+        .from('user_luck_buffs')
+        .update({ remaining_charges: nextCharges, updated_at: new Date().toISOString() })
+        .eq('user_id', cleanId);
+    } else {
+      memLuckBuffs.set(cleanId, { ...existing, remaining_charges: nextCharges });
+    }
+
+    return { refunded, remainingCharges: nextCharges };
+  });
+}
+
 function formatFortunePayload(row, user, { alreadyDrawn = false, rerolledJustNow = false, now = new Date(), luckInfo = null } = {}) {
   const tier = FORTUNE_TIER_BY_KEY[row.tier_key] || FORTUNE_TIERS[2];
   const poems = FORTUNE_POEMS[tier.tier_key] || FORTUNE_POEMS.binh_an;
@@ -648,7 +678,7 @@ function formatFortunePayload(row, user, { alreadyDrawn = false, rerolledJustNow
     `**Khí Vận Hôm Nay (${tier.name}):**`,
     `• **EXP Tu Luyện:** \`${fmtPct(row.exp_pct)}\` *(Chat & Voice)*`,
     `• **Linh Thạch Nhận:** \`${fmtPct(row.lt_pct)}\` *(/daily, /job, /explorer, Tháp)*`,
-    `• **Luck Gacha & Đổ Thạch:** \`${fmtPct(row.luck_pct)}\` *(cộng dồn với 4 nguồn Luck còn lại)*`,
+    `• **Luck Gacha & Đổ Thạch:** \`${fmtPct(row.luck_pct)}\` *(cộng dồn với 5 nguồn Luck còn lại)*`,
     luckInfo ? formatLuckSummaryLines(luckInfo, { compact: true }) : '',
     '',
     rerolledJustNow
@@ -886,7 +916,19 @@ export async function rerollDailyFortune(userId, options = {}) {
  */
 export async function lightSpiritIncense(userId, options = {}) {
   const cleanId = sanitizeUserId(userId);
-  if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
+  const warnEm = em('spirit_incense_burner', em('su_sparkle'));
+  if (!cleanId) {
+    const msg = 'ID người dùng không hợp lệ.';
+    return {
+      success: false,
+      status: 400,
+      error: 'INVALID_USER_ID',
+      title: `${warnEm} KHÔNG THỂ THẮP LINH HƯƠNG`,
+      description: msg,
+      color: '#ef4444',
+      message: msg,
+    };
+  }
 
   const now = options.now instanceof Date ? options.now : new Date();
   const rng = typeof options.rng === 'function' ? options.rng : Math.random;
@@ -917,7 +959,16 @@ export async function lightSpiritIncense(userId, options = {}) {
     }
 
     if (!user) {
-      return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ tu sĩ.' };
+      const msg = 'Không thể khởi tạo hồ sơ tu sĩ.';
+      return {
+        success: false,
+        status: 500,
+        error: 'USER_INIT_FAILED',
+        title: `${incenseEm} KHÔNG THỂ THẮP LINH HƯƠNG`,
+        description: msg,
+        color: '#ef4444',
+        message: msg,
+      };
     }
 
     if (user.incense_date === todayKey && Number(user.incense_luck_pct || 0) > 0) {
@@ -982,11 +1033,15 @@ export async function lightSpiritIncense(userId, options = {}) {
             message: `Cần **${feeLt.toLocaleString('vi-VN')} LT** để thắp Linh Hương!`,
           };
         }
+        const deductFailMsg = 'Không thể trừ Linh Thạch thắp Linh Hương lúc này.';
         return {
           success: false,
           status: 500,
           error: ltRes.error || 'LT_DEDUCT_FAILED',
-          message: 'Không thể trừ Linh Thạch thắp Linh Hương lúc này.',
+          title: `${incenseEm} KHÔNG THỂ THẮP LINH HƯƠNG`,
+          description: deductFailMsg,
+          color: '#ef4444',
+          message: deductFailMsg,
         };
       }
       nextBal = Number(ltRes.newBalance ?? nextBal);

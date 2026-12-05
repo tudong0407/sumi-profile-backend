@@ -53,6 +53,236 @@ export const EMOJI = {
   btnCheckEmoji: '<:redticket:1511575728301543545>'
 };
 
+export const CANONICAL_ADV_MSG_NODE_OPTIONS = Object.freeze({
+  title: 'Send or Edit a Message',
+  description: 'Send or edit a message with optional buttons and select menus.',
+  value: 'advanced_message',
+  isActionBlock: false,
+});
+
+export const AUTHOR_ONLY_WARN_MSG =
+  '<:ui_warn:1574471892511891537> Chỉ người gọi lệnh mới được thao tác trên bảng này! Hãy tự gọi lệnh của bạn nhé.';
+export const UPDATE_GATE_BTN_LABEL_V22 = 'Tôi Đã Đọc & Xác Nhận (+Quà)';
+export const UPDATE_GATE_DONE_TITLE_V22 = '<a:su_sparkle:1573411649543737426> ĐÃ XÁC NHẬN CẬP NHẬT v2.2';
+
+export function buildErrFallbackMsgData(usesV2 = false) {
+  return usesV2
+    ? {
+        type: 'advanced_message',
+        validated: true,
+        linked: true,
+        messageType: 'basic',
+        useComponentsV2: true,
+        ephemeral: true,
+        message_hidden: true,
+        stay_hidden: true,
+        target: { reply: true },
+        success_handles: false,
+        message: { content: '', embeds: [] },
+        components: [],
+        componentsV2Data: {
+          version: 2,
+          components: [
+            {
+              id: 'err_v2_cnt',
+              type: 'container',
+              parent_id: null,
+              data: { accent_color: '#ef4444', spoiler: false },
+            },
+            {
+              id: 'err_v2_hdr',
+              type: 'text',
+              parent_id: 'err_v2_cnt',
+              data: {
+                content: '### <:ui_warn:1574471892511891537> Lệnh Gián Đoạn Tạm Thời',
+                allowed_mentions: [],
+              },
+            },
+            {
+              id: 'err_v2_sep',
+              type: 'separator',
+              parent_id: 'err_v2_cnt',
+              data: { spacing: 'SMALL', divider: 'true' },
+            },
+            {
+              id: 'err_v2_body',
+              type: 'text',
+              parent_id: 'err_v2_cnt',
+              data: {
+                content:
+                  'Nhiễm Nhiễm gặp gián đoạn kết nối hoặc thao tác quá nhanh. Đạo hữu vui lòng thử lại sau vài giây nhé!\n-# Chi tiết: {error_reason} ({error_block})',
+                allowed_mentions: [],
+              },
+            },
+          ],
+          validation: {
+            isValid: true,
+            emptyContainers: [],
+            sectionsWithoutAccessories: [],
+            emptyActionRows: [],
+            sectionsWithoutText: [],
+          },
+        },
+        reactions: '',
+      }
+    : {
+        type: 'advanced_message',
+        validated: true,
+        linked: true,
+        messageType: 'basic',
+        useComponentsV2: false,
+        ephemeral: true,
+        message_hidden: true,
+        stay_hidden: true,
+        target: { reply: true },
+        success_handles: false,
+        message: {
+          content: '',
+          embeds: [
+            {
+              title: '<:ui_warn:1574471892511891537> Lệnh Gián Đoạn Tạm Thời',
+              description:
+                'Nhiễm Nhiễm gặp gián đoạn kết nối hoặc thao tác quá nhanh. Đạo hữu vui lòng thử lại sau vài giây nhé!\n\n> {error_reason}',
+              color: '#ef4444',
+              url: '',
+              thumbnail: { url: '' },
+              image: { url: '' },
+              footer: { text: 'SuMi Family • {error_block}', icon_url: '' },
+            },
+          ],
+        },
+        components: [],
+        componentsV2Data: null,
+        reactions: '',
+      };
+}
+
+export function attachErrWaitFallbackIfSilent(elements) {
+  if (!Array.isArray(elements)) {
+    return { changed: false, usesV2: false, elements: [] };
+  }
+  const errWait = elements.find(
+    (el) => el && !el.source && el.id === 'err_wait' && el.data?.data?.type === 'wait_action',
+  );
+  if (!errWait) return { changed: false, usesV2: false, elements };
+  if (
+    elements.some((el) => el && el.source === 'err_wait') ||
+    elements.some((el) => el && !el.source && el.id === 'err_fallback_msg')
+  ) {
+    return { changed: false, usesV2: false, elements };
+  }
+
+  const usesV2 = elements.some((el) => el && !el.source && el.data?.data?.useComponentsV2 === true);
+  const pos = errWait.position || { x: -450, y: 200 };
+
+  return {
+    changed: true,
+    usesV2,
+    elements: [
+      ...elements,
+      {
+        id: 'err_fallback_msg',
+        type: 'action',
+        position: { x: pos.x, y: (pos.y || 200) + 180 },
+        draggable: true,
+        width: 330,
+        height: 100,
+        data: {
+          node_options: { ...CANONICAL_ADV_MSG_NODE_OPTIONS },
+          data: buildErrFallbackMsgData(usesV2),
+        },
+      },
+      {
+        source: 'err_wait',
+        target: 'err_fallback_msg',
+        sourceHandle: 'action',
+        targetHandle: 'action',
+        type: 'custom',
+        animated: false,
+        arrowHeadType: 'arrowclosed',
+        id: 'reactflow__edge-err_waitaction-err_fallback_msgaction',
+      },
+    ],
+  };
+}
+
+export const OFFLINE_ACT_NODE_OPTIONS = Object.freeze({
+  wait_action: { title: 'Wait before running another action', description: 'Wait before running another action', isActionBlock: true },
+  set_unique_variable: { title: 'Set a unique variable', description: 'Set a unique variable for every execution of this command or event.', isActionBlock: false },
+  advanced_message: { ...CANONICAL_ADV_MSG_NODE_OPTIONS },
+  api_action: { title: 'Send an API Request', description: 'Send an API Request', isActionBlock: true },
+  role_add: { title: 'Add Roles', description: 'Adds one or more roles to a user', isActionBlock: false },
+  role_remove: { title: 'Remove Roles', description: 'Removes one or more roles from a user', isActionBlock: false },
+  loop: { title: 'Run a Loop', description: 'Run blocks again and again: a set number of times, for each item or member, or while something is true', isActionBlock: false },
+  modal: { title: 'Send a Form', description: 'Send a form or modal and wait for a response', isActionBlock: false },
+  'math_var:Delete Variable': { title: 'Delete Variable', description: 'Delete the value of a custom variable', isActionBlock: false },
+  'math_var:Run Equation on Variable': { title: 'Run Equation on Variable', description: 'Run an equation on a custom variable', isActionBlock: false },
+});
+
+export const OFFLINE_COND_NODE_OPTIONS = Object.freeze({
+  comparison: { title: 'Compare values', description: 'Compare two values', isActionBlock: false },
+  role: { title: 'Role Condition', description: 'Check if a user has a role', isActionBlock: false },
+  permissions: { title: 'Permissions Condition', description: 'Check if a user has permissions', isActionBlock: false },
+  user: { title: 'User Condition', description: 'Check user properties', isActionBlock: false },
+  channel: { title: 'Channel Condition', description: 'Check channel properties', isActionBlock: false },
+});
+
+export const OFFLINE_OPT_NODE_OPTIONS = Object.freeze({
+  string: { title: 'Text', description: 'A text option', isActionBlock: false },
+  int: { title: 'Number', description: 'A number option', isActionBlock: false },
+  user: { title: 'User', description: 'Select a member from the server', isActionBlock: false },
+  channel: { title: 'Channel', description: 'Select a channel from the server', isActionBlock: false },
+  role: { title: 'Role', description: 'Select a role from the server', isActionBlock: false },
+  boolean: { title: 'Choice', description: 'A True or False option', isActionBlock: false },
+  attachment: { title: 'Attachment', description: 'An attachment option', isActionBlock: false },
+});
+
+export function hydrateCanonicalNodeOptions(elements) {
+  if (!Array.isArray(elements)) return [];
+  return elements.map((el) => {
+    if (!el || el.source) return el;
+    const opts = el.data?.node_options;
+    if (!opts) return el;
+    if (opts.__LIVE_ERR__) {
+      return {
+        ...el,
+        data: {
+          ...el.data,
+          node_options: {
+            title: 'Error Handler',
+            description: 'Handle errors that occur during the command execution',
+          },
+        },
+      };
+    }
+    if (opts.__ACT_OPT__) {
+      const resolved = OFFLINE_ACT_NODE_OPTIONS[opts.__ACT_OPT__] || {
+        title: String(opts.__ACT_OPT__),
+        description: String(opts.__ACT_OPT__),
+        isActionBlock: false,
+      };
+      return { ...el, data: { ...el.data, node_options: { ...resolved } } };
+    }
+    if (opts.__COND_OPT__) {
+      const resolved = OFFLINE_COND_NODE_OPTIONS[opts.__COND_OPT__] || {
+        title: 'Condition',
+        description: String(opts.__COND_OPT__),
+        isActionBlock: false,
+      };
+      return { ...el, data: { ...el.data, node_options: { ...resolved } } };
+    }
+    if (opts.__OPT_TYPE__) {
+      const resolved = OFFLINE_OPT_NODE_OPTIONS[opts.__OPT_TYPE__] || {
+        title: String(opts.__OPT_TYPE__),
+        description: `A ${opts.__OPT_TYPE__} option`,
+        isActionBlock: false,
+      };
+      return { ...el, data: { ...el.data, node_options: { ...resolved } } };
+    }
+    return el;
+  });
+}
+
 export class GraphBuilder {
   constructor() {
     this.nodes = [];
@@ -176,7 +406,7 @@ export class GraphBuilder {
     return optId;
   }
 
-  errorHandlerWait(waitId = 'err_wait') {
+  errorHandlerWait(waitId = 'err_wait', { useComponentsV2 = false, attachFallback = true } = {}) {
     this._addNode({
       id: 'error_handler',
       type: 'error',
@@ -185,7 +415,10 @@ export class GraphBuilder {
       width: 301,
       height: 113,
       data: {
-        node_options: { __LIVE_ERR__: true },
+        node_options: {
+          title: 'Error Handler',
+          description: 'Handle errors that occur during the command execution',
+        },
         data: {}
       }
     });
@@ -197,7 +430,7 @@ export class GraphBuilder {
       width: 330,
       height: 100,
       data: {
-        node_options: { __ACT_OPT__: 'wait_action' },
+        node_options: { ...OFFLINE_ACT_NODE_OPTIONS.wait_action },
         data: {
           type: 'wait_action',
           seconds: '1',
@@ -215,6 +448,32 @@ export class GraphBuilder {
       type: 'custom',
       id: `reactflow__edge-error_handler-${waitId}`
     });
+    if (attachFallback !== false) {
+      const fallbackId = waitId === 'err_wait' ? 'err_fallback_msg' : `${waitId}_fallback_msg`;
+      this._autoErrFallback = { waitId, fallbackId };
+      this._addNode({
+        id: fallbackId,
+        type: 'action',
+        position: { x: -450, y: 380 },
+        draggable: true,
+        width: 330,
+        height: 100,
+        data: {
+          node_options: { ...CANONICAL_ADV_MSG_NODE_OPTIONS },
+          data: buildErrFallbackMsgData(Boolean(useComponentsV2)),
+        },
+      });
+      this._addEdge({
+        source: waitId,
+        target: fallbackId,
+        sourceHandle: 'action',
+        targetHandle: 'action',
+        animated: false,
+        arrowHeadType: 'arrowclosed',
+        type: 'custom',
+        id: `reactflow__edge-${waitId}action-${fallbackId}action`,
+      });
+    }
   }
 
   act(id, type, data, { x = 0, y = 0, actOptKey = null } = {}) {
@@ -472,6 +731,19 @@ export class GraphBuilder {
   }
 
   link(source, target, sourceHandle = 'action', targetHandle = 'action') {
+    if (this._autoErrFallback && source === this._autoErrFallback.waitId && target !== this._autoErrFallback.fallbackId) {
+      const fbId = this._autoErrFallback.fallbackId;
+      this.nodes = this.nodes.filter((n) => n.id !== fbId);
+      this._nodeIds.delete(fbId);
+      this.edges = this.edges.filter((e) => {
+        if (e.source === source && e.target === fbId) {
+          this._edgeIds.delete(e.id);
+          return false;
+        }
+        return true;
+      });
+      this._autoErrFallback = null;
+    }
     const sh = sourceHandle || '';
     const th = targetHandle || '';
     return this._addEdge({
@@ -494,6 +766,17 @@ export class GraphBuilder {
   }
 
   elements() {
+    if (this._autoErrFallback) {
+      const fbNode = this.nodes.find((n) => n.id === this._autoErrFallback.fallbackId);
+      if (fbNode) {
+        const usesV2 = this.nodes.some(
+          (n) => n.id !== fbNode.id && n.data?.data?.useComponentsV2 === true,
+        );
+        if (usesV2 && !fbNode.data?.data?.useComponentsV2) {
+          fbNode.data.data = buildErrFallbackMsgData(true);
+        }
+      }
+    }
     return [...this.nodes, ...this.edges];
   }
 }
@@ -523,9 +806,10 @@ export const VALID_CONDITION_CHILD_TYPES = new Set([
 export function validateRegexSafety(pattern) {
   const errs = [];
   if (typeof pattern !== 'string') return ['Pattern is not a string'];
+  if (pattern.trim().length === 0) errs.push('Pattern must not be empty');
   if (pattern.length > 500) errs.push(`Pattern length ${pattern.length} > 500`);
   if (/[{}]/.test(pattern)) errs.push(`Pattern contains forbidden { or } brace: ${pattern}`);
-  if (/^\s/.test(pattern)) errs.push(`Pattern starts with raw whitespace (use [ ] instead): ${JSON.stringify(pattern)}`);
+  if (/^\s|\s$/.test(pattern)) errs.push(`Pattern starts or ends with raw whitespace (use [ ] instead): ${JSON.stringify(pattern)}`);
   try {
     new RegExp(pattern.trim(), 'i');
   } catch (e) {
@@ -781,6 +1065,8 @@ export function attachUpdateAckBranch(gb, prefix, sourceNodeId, resVarName, {
   editId = null,
   ephemeral = false,
   ackUrl = 'https://api.thodong.com/api/update/ack',
+  who_can_press = 'user',
+  who_can_press_message = AUTHOR_ONLY_WARN_MSG,
   x = 0,
   y = 0,
 } = {}) {
@@ -788,7 +1074,7 @@ export function attachUpdateAckBranch(gb, prefix, sourceNodeId, resVarName, {
   gb.link(sourceNodeId, gate.condId);
 
   const msgData = {
-    messageType: 'basic',
+    messageType: 'advanced',
     useComponentsV2: false,
     ephemeral: Boolean(ephemeral),
     target: editId ? { editId } : { reply: true },
@@ -819,7 +1105,7 @@ export function attachUpdateAckBranch(gb, prefix, sourceNodeId, resVarName, {
 
   const btnId = `${prefix}_gate_btn`;
   gb.advBtn(btnId, gateMsgId, {
-    label: 'Tôi Đã Đọc & Xác Nhận (+500 LT)',
+    label: UPDATE_GATE_BTN_LABEL_V22,
     style: 'SUCCESS',
     emoji: { id: '1573411649543737426', name: 'su_sparkle', animated: true },
     emoji_id: '1573411649543737426',
@@ -827,6 +1113,8 @@ export function attachUpdateAckBranch(gb, prefix, sourceNodeId, resVarName, {
     row: '1',
     weight: '1',
     showReplies: 'show',
+    who_can_press,
+    ...(who_can_press === 'user' ? { who_can_press_message } : {}),
   }, { x: x - 260, y: y + 360 });
 
   const ackApiId = `${prefix}_gate_ack_api`;
@@ -842,7 +1130,7 @@ export function attachUpdateAckBranch(gb, prefix, sourceNodeId, resVarName, {
       ],
       params: [],
       body: [],
-      rawBody: '{"userId":"{user_id}"}',
+      rawBody: '{"userId":"{user_id}","username":"{user_displayName}","avatarUrl":"{user_icon}"}',
       contentType: 'application/json',
       options: {
         excludeEmptyFields: true,
@@ -864,12 +1152,13 @@ export function attachUpdateAckBranch(gb, prefix, sourceNodeId, resVarName, {
   gb.act(ackDoneId, 'advanced_message', {
     messageType: 'basic',
     useComponentsV2: false,
+    ...(ephemeral ? { ephemeral: true } : {}),
     target: { reply: true },
     success_handles: false,
     message: {
       content: '',
       embeds: [{
-        title: '<a:su_sparkle:1573411649543737426> ĐÃ XÁC NHẬN CẬP NHẬT (+800 LT)',
+        title: UPDATE_GATE_DONE_TITLE_V22,
         description: `{${prefix}_ack_res.response.message}`,
         color: '#10b981',
         url: '',
@@ -885,6 +1174,21 @@ export function attachUpdateAckBranch(gb, prefix, sourceNodeId, resVarName, {
   gb.link(ackApiId, ackDoneId);
 
   return gate.no;
+}
+
+export function buildUpdateGate(gb, prefixOrOpts, sourceNodeId, resVarName, opts = {}) {
+  if (prefixOrOpts && typeof prefixOrOpts === 'object') {
+    const {
+      prefix,
+      sourceNodeId: srcA,
+      afterNodeId: srcB,
+      resVarName: rvA,
+      resVar: rvB,
+      ...rest
+    } = prefixOrOpts;
+    return attachUpdateAckBranch(gb, prefix, srcA || srcB, rvA || rvB, rest);
+  }
+  return attachUpdateAckBranch(gb, prefixOrOpts, sourceNodeId, resVarName, opts);
 }
 
 export async function getLiveInventory() {

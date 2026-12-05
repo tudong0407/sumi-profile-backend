@@ -727,7 +727,11 @@ export async function buySpecialShopItem(userId, rawItemId, rawQty = 1, options 
     const nextCrystals = crystals - totalCostTt;
     if (supabase) {
       const rollbackCrystals = async () => {
-        await supabase.from('users').update({ red_gold_crystals: crystals, updated_at: nowIso }).eq('user_id', cleanId).catch(() => {});
+        try {
+          await supabase.from('users').update({ red_gold_crystals: crystals, updated_at: nowIso }).eq('user_id', cleanId);
+        } catch {
+          // ignore best-effort crystal rollback error
+        }
       };
       const rollbackPurchases = async () => {
         try {
@@ -1276,105 +1280,169 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
     const succeededEntries = [];
     let exhaustedUnique = false;
 
-    for (const entry of entries) {
-      const { picked, pickedId, count, bestGrade, isUnique } = entry;
-      const ex = ownedMap.get(pickedId);
-      if (catKey === 'pet') {
-        if (supabase) {
-          if (ex && !isUnique) {
-            const mergedGrade = compareEnchantGrades(bestGrade, ex.enchant_grade) > 0 ? bestGrade : ex.enchant_grade;
-            const { error: e } = await supabase
-              .from('user_pets')
-              .update({ quantity: Number(ex.quantity || 1) + count, enchant_grade: mergedGrade })
-              .eq('pet_id', ex.pet_id);
-            if (e) throw new Error(`Selector pet update failed: ${e.message}`);
-            grantedRollbacks.push({ table: 'user_pets', pkCol: 'pet_id', pkVal: ex.pet_id, prevQty: Number(ex.quantity || 1), prevGrade: ex.enchant_grade });
-          } else {
-            const e = await insertCandidateRow(picked, pickedId, count, bestGrade, isUnique);
-            if (e) {
-              if (String(e.code) === '23505' && isUnique) {
-                const retryRes = await handleUniqueConflictWithRetries(entry);
-                if (!retryRes.ok) { exhaustedUnique = true; break; }
-              } else {
-                throw new Error(`Selector pet insert failed: ${e.message}`);
-              }
-            } else {
-              grantedRollbacks.push({ table: 'user_pets', match: { user_id: cleanId, pet_type: pickedId, source: selectorItemId } });
-            }
+    const executeGrantedRollbacks = async () => {
+      for (let rIdx = grantedRollbacks.length - 1; rIdx >= 0; rIdx -= 1) {
+        const rb = grantedRollbacks[rIdx];
+        try {
+          if (typeof rb === 'function') {
+            await rb();
+          } else if (supabase && rb.pkCol) {
+            const restoreFields = rb.prevGrade !== undefined
+              ? { quantity: rb.prevQty, enchant_grade: rb.prevGrade }
+              : { quantity: rb.prevQty };
+            await supabase.from(rb.table).update(restoreFields).eq(rb.pkCol, rb.pkVal);
+          } else if (supabase && rb.match) {
+            let q = supabase.from(rb.table).delete();
+            for (const [k, v] of Object.entries(rb.match)) q = q.eq(k, v);
+            await q;
           }
-        } else {
-          if (!memSpecialStore.pets.has(cleanId)) memSpecialStore.pets.set(cleanId, []);
-          if (ex && !isUnique) {
-            ex.quantity = Number(ex.quantity || 1) + count;
-            if (compareEnchantGrades(bestGrade, ex.enchant_grade) > 0) ex.enchant_grade = bestGrade;
-          } else {
-            memSpecialStore.pets.get(cleanId).push({ pet_type: picked.pet_type, pet_name: picked.pet_name, enchant_grade: bestGrade, is_unique: Boolean(isUnique), quantity: count });
-          }
-        }
-      } else if (['weapon', 'gem', 'soul'].includes(catKey)) {
-        if (supabase) {
-          if (ex && !isUnique) {
-            const mergedGrade = compareEnchantGrades(bestGrade, ex.enchant_grade) > 0 ? bestGrade : ex.enchant_grade;
-            const { error: e } = await supabase
-              .from('user_pet_items')
-              .update({ quantity: Number(ex.quantity || 1) + count, enchant_grade: mergedGrade })
-              .eq('id', ex.id);
-            if (e) throw new Error(`Selector item update failed: ${e.message}`);
-            grantedRollbacks.push({ table: 'user_pet_items', pkCol: 'id', pkVal: ex.id, prevQty: Number(ex.quantity || 1), prevGrade: ex.enchant_grade });
-          } else {
-            const e = await insertCandidateRow(picked, pickedId, count, bestGrade, isUnique);
-            if (e) {
-              if (String(e.code) === '23505' && isUnique) {
-                const retryRes = await handleUniqueConflictWithRetries(entry);
-                if (!retryRes.ok) { exhaustedUnique = true; break; }
-              } else {
-                throw new Error(`Selector item insert failed: ${e.message}`);
-              }
-            } else {
-              grantedRollbacks.push({ table: 'user_pet_items', match: { user_id: cleanId, item_id: pickedId, source: selectorItemId } });
-            }
-          }
-        } else {
-          if (!memSpecialStore.items.has(cleanId)) memSpecialStore.items.set(cleanId, []);
-          if (ex && !isUnique) {
-            ex.quantity = Number(ex.quantity || 1) + count;
-            if (compareEnchantGrades(bestGrade, ex.enchant_grade) > 0) ex.enchant_grade = bestGrade;
-          } else {
-            memSpecialStore.items.get(cleanId).push({ item_id: picked.item_id, enchant_grade: bestGrade, is_unique: Boolean(isUnique), quantity: count });
-          }
-        }
-      } else {
-        if (supabase) {
-          if (ex && !isUnique) {
-            const { error: e } = await supabase
-              .from('user_domains')
-              .update({ quantity: Number(ex.quantity || 1) + count, updated_at: nowIso })
-              .eq('id', ex.id);
-            if (e) throw new Error(`Selector domain update failed: ${e.message}`);
-            grantedRollbacks.push({ table: 'user_domains', pkCol: 'id', pkVal: ex.id, prevQty: Number(ex.quantity || 1) });
-          } else {
-            const e = await insertCandidateRow(picked, pickedId, count, bestGrade, isUnique);
-            if (e) {
-              if (String(e.code) === '23505' && isUnique) {
-                const retryRes = await handleUniqueConflictWithRetries(entry);
-                if (!retryRes.ok) { exhaustedUnique = true; break; }
-              } else {
-                throw new Error(`Selector domain insert failed: ${e.message}`);
-              }
-            } else {
-              grantedRollbacks.push({ table: 'user_domains', match: { user_id: cleanId, entity_kind: catKey, entity_id: pickedId, source: selectorItemId } });
-            }
-          }
-        } else {
-          if (!memSpecialStore.domains.has(cleanId)) memSpecialStore.domains.set(cleanId, []);
-          if (ex && !isUnique) {
-            ex.quantity = Number(ex.quantity || 1) + count;
-          } else {
-            memSpecialStore.domains.get(cleanId).push({ entity_kind: catKey, entity_id: pickedId, is_unique: Boolean(isUnique), quantity: count });
-          }
+        } catch {
+          // ignore best-effort reward rollback
         }
       }
-      succeededEntries.push(entry);
+      if (supabase) invalidateInventoryCache(cleanId);
+    };
+
+    try {
+      for (const entry of entries) {
+        const { picked, pickedId, count, bestGrade, isUnique } = entry;
+        const ex = ownedMap.get(pickedId);
+        if (catKey === 'pet') {
+          if (supabase) {
+            if (ex && !isUnique) {
+              const mergedGrade = compareEnchantGrades(bestGrade, ex.enchant_grade) > 0 ? bestGrade : ex.enchant_grade;
+              const { error: e } = await supabase
+                .from('user_pets')
+                .update({ quantity: Number(ex.quantity || 1) + count, enchant_grade: mergedGrade })
+                .eq('pet_id', ex.pet_id);
+              if (e) throw new Error(`Selector pet update failed: ${e.message}`);
+              grantedRollbacks.push({ table: 'user_pets', pkCol: 'pet_id', pkVal: ex.pet_id, prevQty: Number(ex.quantity || 1), prevGrade: ex.enchant_grade });
+            } else {
+              const e = await insertCandidateRow(picked, pickedId, count, bestGrade, isUnique);
+              if (e) {
+                if (String(e.code) === '23505' && isUnique) {
+                  const retryRes = await handleUniqueConflictWithRetries(entry);
+                  if (!retryRes.ok) { exhaustedUnique = true; break; }
+                } else {
+                  throw new Error(`Selector pet insert failed: ${e.message}`);
+                }
+              } else {
+                grantedRollbacks.push({ table: 'user_pets', match: { user_id: cleanId, pet_type: pickedId, source: selectorItemId } });
+              }
+            }
+          } else {
+            if (!memSpecialStore.pets.has(cleanId)) memSpecialStore.pets.set(cleanId, []);
+            if (ex && !isUnique) {
+              const prevQty = Number(ex.quantity || 1);
+              const prevGrade = ex.enchant_grade;
+              ex.quantity = prevQty + count;
+              if (compareEnchantGrades(bestGrade, ex.enchant_grade) > 0) ex.enchant_grade = bestGrade;
+              grantedRollbacks.push(() => { ex.quantity = prevQty; ex.enchant_grade = prevGrade; });
+            } else {
+              const list = memSpecialStore.pets.get(cleanId);
+              const newRow = { pet_type: picked.pet_type, pet_name: picked.pet_name, enchant_grade: bestGrade, is_unique: Boolean(isUnique), quantity: count };
+              list.push(newRow);
+              grantedRollbacks.push(() => {
+                const idx = list.indexOf(newRow);
+                if (idx >= 0) list.splice(idx, 1);
+              });
+            }
+          }
+        } else if (['weapon', 'gem', 'soul'].includes(catKey)) {
+          if (supabase) {
+            if (ex && !isUnique) {
+              const mergedGrade = compareEnchantGrades(bestGrade, ex.enchant_grade) > 0 ? bestGrade : ex.enchant_grade;
+              const { error: e } = await supabase
+                .from('user_pet_items')
+                .update({ quantity: Number(ex.quantity || 1) + count, enchant_grade: mergedGrade })
+                .eq('id', ex.id);
+              if (e) throw new Error(`Selector item update failed: ${e.message}`);
+              grantedRollbacks.push({ table: 'user_pet_items', pkCol: 'id', pkVal: ex.id, prevQty: Number(ex.quantity || 1), prevGrade: ex.enchant_grade });
+            } else {
+              const e = await insertCandidateRow(picked, pickedId, count, bestGrade, isUnique);
+              if (e) {
+                if (String(e.code) === '23505' && isUnique) {
+                  const retryRes = await handleUniqueConflictWithRetries(entry);
+                  if (!retryRes.ok) { exhaustedUnique = true; break; }
+                } else {
+                  throw new Error(`Selector item insert failed: ${e.message}`);
+                }
+              } else {
+                grantedRollbacks.push({ table: 'user_pet_items', match: { user_id: cleanId, item_id: pickedId, source: selectorItemId } });
+              }
+            }
+          } else {
+            if (!memSpecialStore.items.has(cleanId)) memSpecialStore.items.set(cleanId, []);
+            if (ex && !isUnique) {
+              const prevQty = Number(ex.quantity || 1);
+              const prevGrade = ex.enchant_grade;
+              ex.quantity = prevQty + count;
+              if (compareEnchantGrades(bestGrade, ex.enchant_grade) > 0) ex.enchant_grade = bestGrade;
+              grantedRollbacks.push(() => { ex.quantity = prevQty; ex.enchant_grade = prevGrade; });
+            } else {
+              const list = memSpecialStore.items.get(cleanId);
+              const newRow = { item_id: picked.item_id, enchant_grade: bestGrade, is_unique: Boolean(isUnique), quantity: count };
+              list.push(newRow);
+              grantedRollbacks.push(() => {
+                const idx = list.indexOf(newRow);
+                if (idx >= 0) list.splice(idx, 1);
+              });
+            }
+          }
+        } else {
+          if (supabase) {
+            if (ex && !isUnique) {
+              const { error: e } = await supabase
+                .from('user_domains')
+                .update({ quantity: Number(ex.quantity || 1) + count, updated_at: nowIso })
+                .eq('id', ex.id);
+              if (e) throw new Error(`Selector domain update failed: ${e.message}`);
+              grantedRollbacks.push({ table: 'user_domains', pkCol: 'id', pkVal: ex.id, prevQty: Number(ex.quantity || 1) });
+            } else {
+              const e = await insertCandidateRow(picked, pickedId, count, bestGrade, isUnique);
+              if (e) {
+                if (String(e.code) === '23505' && isUnique) {
+                  const retryRes = await handleUniqueConflictWithRetries(entry);
+                  if (!retryRes.ok) { exhaustedUnique = true; break; }
+                } else {
+                  throw new Error(`Selector domain insert failed: ${e.message}`);
+                }
+              } else {
+                grantedRollbacks.push({ table: 'user_domains', match: { user_id: cleanId, entity_kind: catKey, entity_id: pickedId, source: selectorItemId } });
+              }
+            }
+          } else {
+            if (!memSpecialStore.domains.has(cleanId)) memSpecialStore.domains.set(cleanId, []);
+            if (ex && !isUnique) {
+              const prevQty = Number(ex.quantity || 1);
+              ex.quantity = prevQty + count;
+              grantedRollbacks.push(() => { ex.quantity = prevQty; });
+            } else {
+              const list = memSpecialStore.domains.get(cleanId);
+              const newRow = { entity_kind: catKey, entity_id: pickedId, is_unique: Boolean(isUnique), quantity: count };
+              list.push(newRow);
+              grantedRollbacks.push(() => {
+                const idx = list.indexOf(newRow);
+                if (idx >= 0) list.splice(idx, 1);
+              });
+            }
+          }
+        }
+        succeededEntries.push(entry);
+      }
+    } catch (loopErr) {
+      console.error('[SpecialShop] Multi-quantity selector batch error, rolling back:', loopErr);
+      await executeGrantedRollbacks();
+      return {
+        success: false,
+        status: 500,
+        error: 'SELECTOR_BATCH_FAILED',
+        card_refunded: true,
+        remaining_cards: cardQty,
+        title: `${uiEm('ui_warn')} MỞ THẺ TẠM GIÁN ĐOẠN`,
+        description: `Hệ thống dữ liệu đang đồng bộ tạm thời — đã hủy lượt mở ${em(selectorItemId)} **${selectorName}** và bảo toàn nguyên vẹn **${cardQty}** thẻ của đạo hữu!`,
+        message: `Hệ thống dữ liệu đang đồng bộ tạm thời — đã hủy lượt mở ${em(selectorItemId)} **${selectorName}** và bảo toàn nguyên vẹn **${cardQty}** thẻ của đạo hữu!`,
+      };
     }
 
     if (exhaustedUnique && succeededEntries.length === 0) {
@@ -1395,33 +1463,22 @@ export async function openMythicSelectorCard(userId, pickCategory = 'pet', qtyOr
     // Chỉ trừ thẻ sau khi đã ghi đồ thành công
     let remainingCards = Math.max(0, cardQty - cardsConsumed);
     if (supabase) {
-      const cardDedRes = await adjustInventoryQtyAtomic(cleanId, selectorItemId, 'consumable', -cardsConsumed);
+      let cardDedRes;
+      try {
+        cardDedRes = await adjustInventoryQtyAtomic(cleanId, selectorItemId, 'consumable', -cardsConsumed);
+      } catch (dedErr) {
+        console.error('[SpecialShop] Selector card deduction threw:', dedErr);
+        cardDedRes = { ok: false, error: 'SELECTOR_CARD_DEDUCT_FAILED', newQty: cardQty };
+      }
       if (!cardDedRes.ok) {
-        for (let rIdx = grantedRollbacks.length - 1; rIdx >= 0; rIdx -= 1) {
-          const rb = grantedRollbacks[rIdx];
-          try {
-            if (rb.pkCol) {
-              const restoreFields = rb.prevGrade !== undefined
-                ? { quantity: rb.prevQty, enchant_grade: rb.prevGrade }
-                : { quantity: rb.prevQty };
-              await supabase.from(rb.table).update(restoreFields).eq(rb.pkCol, rb.pkVal);
-            } else if (rb.match) {
-              let q = supabase.from(rb.table).delete();
-              for (const [k, v] of Object.entries(rb.match)) q = q.eq(k, v);
-              await q;
-            }
-          } catch {
-            // ignore best-effort reward rollback
-          }
-        }
-        invalidateInventoryCache(cleanId);
+        await executeGrantedRollbacks();
         return {
           success: false,
           status: 409,
           error: cardDedRes.error || 'SELECTOR_CARD_DEDUCT_FAILED',
           card_refunded: true,
           remaining_cards: Number(cardDedRes.newQty ?? cardQty),
-          message: `Không thể khấu trừ ${em(selectorItemId)} **${selectorName}** (${cardDedRes.error || 'INSUFFICIENT_QTY'}), đã hủy lượt mở thẻ và bảo toàn nguyên trạng!`,
+          message: `Không thể khấu trừ ${em(selectorItemId)} **${selectorName}**, đã hủy lượt mở thẻ và bảo toàn nguyên trạng!`,
         };
       }
       remainingCards = cardDedRes.newQty;

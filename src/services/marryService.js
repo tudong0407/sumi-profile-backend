@@ -13,6 +13,7 @@ import {
   MARRY_RING_BY_ID,
   MARRY_RING_RANK,
   PUBLIC_BASE_URL,
+  publicAssetUrl,
 } from '../data/catalog.js';
 import { em, ringEmoji, tierEmoji, uiEm } from '../config/emojiHelper.js';
 import { resolvePublicAssetPath } from '../canvas/drawUtils.js';
@@ -114,17 +115,17 @@ export function computeMarriageBuffs(marryRingId, marryDate, now = new Date()) {
 export async function getMarriageStatus(userId, opts = {}) {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId) {
-    return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
+    return { success: false, status: 400, error: 'INVALID_USER_ID', image_url: '', message: 'ID người dùng không hợp lệ.' };
   }
   if (!supabase) {
-    return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
+    return { success: false, status: 503, error: 'DB_UNAVAILABLE', image_url: '', message: 'Supabase chưa sẵn sàng.' };
   }
 
   const { user } = await ensureUserInitialized(cleanId, {
     username: pickCleanDisplayValue(opts.username, opts.fallbackUsername),
     avatarUrl: pickCleanDisplayValue(opts.avatarUrl),
   });
-  if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ.' };
+  if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', image_url: '', message: 'Không thể khởi tạo hồ sơ.' };
 
   if (!user.marry_user_id) {
     return {
@@ -145,7 +146,7 @@ export async function getMarriageStatus(userId, opts = {}) {
     ? `\n${em('su_sparkle')} **NGÀY KỶ NIỆM ĐẶC BIỆT!** Đang nhận thêm **+10% EXP** hôm nay!`
     : '';
 
-  const imageUrl = `${PUBLIC_BASE_URL}/assets/${resolvePublicAssetPath(`rings/${buffs.ring_id}.png`)}`;
+  const imageUrl = publicAssetUrl(`assets/rings/${buffs.ring_id}.png`);
   const lines = [
     `${ringTag} **Tiên Lữ Kết Duyên**: **${user.username}** ${em('su_sparkle')} **${user.marry_username || user.marry_user_id}**`,
     `${tierTag} **Nhẫn Đang Đeo**: **${buffs.ring_name}** *(${buffs.ring_rarity})*`,
@@ -272,7 +273,7 @@ export async function proposeMarriage(proposerId, targetId, ringId = 'ring_commo
     if (insErr) throw new Error(`Create proposal failed: ${insErr.message}`);
 
     const ringTag = ringEmoji(resolvedRingId);
-    const imageUrl = `${PUBLIC_BASE_URL}/assets/${resolvePublicAssetPath(`rings/${resolvedRingId}.png`)}`;
+    const imageUrl = publicAssetUrl(`assets/rings/${resolvedRingId}.png`);
 
     return {
       success: true,
@@ -298,10 +299,10 @@ export async function proposeMarriage(proposerId, targetId, ringId = 'ring_commo
 export async function respondMarriage(responderId, decision = 'accept', opts = {}) {
   const cleanResponderId = sanitizeUserId(responderId);
   if (!cleanResponderId) {
-    return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người phản hồi không hợp lệ.' };
+    return { success: false, status: 400, error: 'INVALID_USER_ID', image_url: '', message: 'ID người phản hồi không hợp lệ.' };
   }
   if (!supabase) {
-    return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
+    return { success: false, status: 503, error: 'DB_UNAVAILABLE', image_url: '', message: 'Supabase chưa sẵn sàng.' };
   }
 
   const normalizedDecision = ['reject', 'decline', 'no', 'deny'].includes(String(decision || '').toLowerCase())
@@ -319,14 +320,14 @@ export async function respondMarriage(responderId, decision = 'accept', opts = {
       .eq('id', opts.proposalId)
       .maybeSingle();
     if (!byId || byId.status !== 'pending') {
-      return { success: false, status: 404, error: 'NO_PENDING_PROPOSAL', message: 'Lời cầu hôn này không còn hiệu lực hoặc đã được xử lý.' };
+      return { success: false, status: 404, error: 'NO_PENDING_PROPOSAL', image_url: '', message: 'Lời cầu hôn này không còn hiệu lực hoặc đã được xử lý.' };
     }
     if (byId.target_id !== cleanResponderId) {
-      return { success: false, status: 403, error: 'NOT_PROPOSAL_TARGET', message: 'Chỉ người được cầu hôn mới có thể bấm xác nhận hoặc từ chối!' };
+      return { success: false, status: 403, error: 'NOT_PROPOSAL_TARGET', image_url: '', message: 'Chỉ người được cầu hôn mới có thể bấm xác nhận hoặc từ chối!' };
     }
     if (new Date(byId.expires_at).getTime() <= now.getTime()) {
       await supabase.from('marry_proposals').update({ status: 'expired' }).eq('id', byId.id);
-      return { success: false, status: 400, error: 'PROPOSAL_EXPIRED', message: 'Lời cầu hôn đã quá hạn 10 phút!' };
+      return { success: false, status: 400, error: 'PROPOSAL_EXPIRED', image_url: '', message: 'Lời cầu hôn đã quá hạn 10 phút!' };
     }
     proposal = byId;
   } else {
@@ -348,14 +349,14 @@ export async function respondMarriage(responderId, decision = 'accept', opts = {
         .limit(1);
 
       if (anyPending && anyPending.length > 0) {
-        return { success: false, status: 403, error: 'NOT_PROPOSAL_TARGET', message: 'Chỉ người được cầu hôn mới có thể bấm xác nhận hoặc từ chối!' };
+        return { success: false, status: 403, error: 'NOT_PROPOSAL_TARGET', image_url: '', message: 'Chỉ người được cầu hôn mới có thể bấm xác nhận hoặc từ chối!' };
       }
-      return { success: false, status: 404, error: 'NO_PENDING_PROPOSAL', message: 'Bạn không có lời cầu hôn nào đang chờ phản hồi.' };
+      return { success: false, status: 404, error: 'NO_PENDING_PROPOSAL', image_url: '', message: 'Bạn không có lời cầu hôn nào đang chờ phản hồi.' };
     }
 
     if (new Date(candidate.expires_at).getTime() <= now.getTime()) {
       await supabase.from('marry_proposals').update({ status: 'expired' }).eq('id', candidate.id);
-      return { success: false, status: 400, error: 'PROPOSAL_EXPIRED', message: 'Lời cầu hôn đã hết hạn 10 phút rồi!' };
+      return { success: false, status: 400, error: 'PROPOSAL_EXPIRED', image_url: '', message: 'Lời cầu hôn đã hết hạn 10 phút rồi!' };
     }
     proposal = candidate;
   }
@@ -367,11 +368,11 @@ export async function respondMarriage(responderId, decision = 'accept', opts = {
       .eq('id', proposal.id)
       .maybeSingle();
     if (!latestProposal || latestProposal.status !== 'pending') {
-      return { success: false, status: 404, error: 'NO_PENDING_PROPOSAL', message: 'Lời cầu hôn này không còn hiệu lực hoặc đã được xử lý.' };
+      return { success: false, status: 404, error: 'NO_PENDING_PROPOSAL', image_url: '', message: 'Lời cầu hôn này không còn hiệu lực hoặc đã được xử lý.' };
     }
     if (new Date(latestProposal.expires_at).getTime() <= now.getTime()) {
       await supabase.from('marry_proposals').update({ status: 'expired' }).eq('id', proposal.id);
-      return { success: false, status: 400, error: 'PROPOSAL_EXPIRED', message: 'Lời cầu hôn đã hết hạn 10 phút rồi!' };
+      return { success: false, status: 400, error: 'PROPOSAL_EXPIRED', image_url: '', message: 'Lời cầu hôn đã hết hạn 10 phút rồi!' };
     }
 
     if (normalizedDecision === 'reject') {
@@ -395,11 +396,11 @@ export async function respondMarriage(responderId, decision = 'accept', opts = {
     ]);
 
     if (!proposer || !target) {
-      return { success: false, status: 404, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ cặp đôi.' };
+      return { success: false, status: 404, error: 'USER_NOT_FOUND', image_url: '', message: 'Không tìm thấy hồ sơ cặp đôi.' };
     }
     if (proposer.marry_user_id || target.marry_user_id) {
       await supabase.from('marry_proposals').update({ status: 'cancelled' }).eq('id', proposal.id);
-      return { success: false, status: 400, error: 'ALREADY_MARRIED', message: 'Một trong hai người đã kết hôn với người khác trước đó!' };
+      return { success: false, status: 400, error: 'ALREADY_MARRIED', image_url: '', message: 'Một trong hai người đã kết hôn với người khác trước đó!' };
     }
 
     const ring = MARRY_RING_BY_ID[proposal.ring_id] || MARRY_RING_BY_ID.ring_common;
@@ -407,7 +408,7 @@ export async function respondMarriage(responderId, decision = 'accept', opts = {
     const ringDeduct = await adjustInventoryQtyAtomic(proposal.proposer_id, proposal.ring_id, 'ring', -1, null, { client: supabase });
     if (!ringDeduct.ok) {
       await supabase.from('marry_proposals').update({ status: 'cancelled' }).eq('id', proposal.id);
-      return { success: false, status: 400, error: 'RING_MISSING', message: 'Nhẫn cưới trong túi của người cầu hôn không còn nữa!' };
+      return { success: false, status: 400, error: 'RING_MISSING', image_url: '', message: 'Nhẫn cưới trong túi của người cầu hôn không còn nữa!' };
     }
 
     const [u1Res, u2Res, propRes] = await Promise.all([
@@ -442,7 +443,7 @@ export async function respondMarriage(responderId, decision = 'accept', opts = {
 
     const dateFmt = formatVnDate(nowIso);
     const ringTag = ringEmoji(ring.item_id);
-    const imageUrl = `${PUBLIC_BASE_URL}/assets/${resolvePublicAssetPath(`rings/${ring.item_id}.png`)}`;
+    const imageUrl = publicAssetUrl(`assets/rings/${ring.item_id}.png`);
 
     return {
       success: true,
@@ -465,24 +466,33 @@ export async function respondMarriage(responderId, decision = 'accept', opts = {
  */
 export async function upgradeMarriageRing(userId, newRingId, opts = {}) {
   const cleanId = sanitizeUserId(userId);
-  if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
+  if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', image_url: '', message: 'ID người dùng không hợp lệ.' };
 
   const targetRingId = String(newRingId || '').trim().toLowerCase();
+  if (!targetRingId) {
+    return {
+      success: false,
+      status: 400,
+      error: 'MISSING_RING_ID',
+      image_url: '',
+      message: 'Vui lòng chọn loại Nhẫn Cưới mới cần nâng cấp (`ring_rare`, `ring_epic` hoặc `ring_mythic`) trong tham số lệnh!',
+    };
+  }
   const nextRing = MARRY_RING_BY_ID[targetRingId];
   if (!nextRing) {
-    return { success: false, status: 400, error: 'INVALID_RING', message: `Mã nhẫn '${newRingId}' không hợp lệ.` };
+    return { success: false, status: 400, error: 'INVALID_RING', image_url: '', message: `Mã nhẫn \`${newRingId}\` không hợp lệ. Hãy chọn \`ring_rare\`, \`ring_epic\` hoặc \`ring_mythic\`.` };
   }
-  if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
+  if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', image_url: '', message: 'Supabase chưa sẵn sàng.' };
 
   const { data: preUser } = await supabase.from('users').select('marry_user_id').eq('user_id', cleanId).maybeSingle();
   if (!preUser || !preUser.marry_user_id) {
-    return { success: false, status: 400, error: 'NOT_MARRIED', message: 'Bạn chưa kết hôn nên không thể nâng cấp nhẫn cưới!' };
+    return { success: false, status: 400, error: 'NOT_MARRIED', image_url: '', message: 'Bạn chưa kết hôn nên không thể nâng cấp nhẫn cưới!' };
   }
 
   return withGlobalUserLock([cleanId, preUser.marry_user_id].sort(), async () => {
     const { data: user } = await supabase.from('users').select('*').eq('user_id', cleanId).maybeSingle();
     if (!user || !user.marry_user_id) {
-      return { success: false, status: 400, error: 'NOT_MARRIED', message: 'Bạn chưa kết hôn nên không thể nâng cấp nhẫn cưới!' };
+      return { success: false, status: 400, error: 'NOT_MARRIED', image_url: '', message: 'Bạn chưa kết hôn nên không thể nâng cấp nhẫn cưới!' };
     }
 
     const currentRingId = user.marry_ring_id || 'ring_common';
@@ -495,6 +505,7 @@ export async function upgradeMarriageRing(userId, newRingId, opts = {}) {
         success: false,
         status: 400,
         error: 'RING_TIER_NOT_HIGHER',
+        image_url: '',
         message: `Cặp đôi đang đeo **${currentRing.name}** (${currentRing.rarity}). Chỉ có thể nâng lên phẩm cấp nhẫn cao hơn!`,
       };
     }
@@ -506,6 +517,7 @@ export async function upgradeMarriageRing(userId, newRingId, opts = {}) {
           success: false,
           status: 400,
           error: 'RING_NOT_OWNED',
+          image_url: '',
           message: `Bạn chưa sở hữu ${ringEmoji(targetRingId)} **${nextRing.name}** trong túi đồ! Hãy vào \`/shop\` mua trước.`,
         };
       }
@@ -532,7 +544,7 @@ export async function upgradeMarriageRing(userId, newRingId, opts = {}) {
       new_ring_id: targetRingId,
       ring: nextRing,
       marry_date: user.marry_date,
-      image_url: `${PUBLIC_BASE_URL}/assets/${resolvePublicAssetPath(`rings/${targetRingId}.png`)}`,
+      image_url: publicAssetUrl(`assets/rings/${targetRingId}.png`),
       message: `${ringEmoji(targetRingId)} Nâng cấp nhẫn thành công lên **${nextRing.name}** *(${nextRing.rarity})*!\n• Buff nhẫn mới: **+${nextRing.exp_bonus_pct}% EXP** & **+${nextRing.power_bonus_pct}% Chiến Lực đôi**.\n• Ngày kết hôn \`${dateFmt || 'cũ'}\` và chuỗi Streak được giữ nguyên trọn vẹn!`,
     };
   });

@@ -993,7 +993,7 @@ export function computeCosmeticBuffTotals(avatarFrame = 'default', backgroundUrl
       frameLtPct = 0;
       frameName = fMeta.name;
       frameRarity = fMeta.rarity || 'Tối Thượng Chí Tôn';
-    } else if (fMeta && Number(fMeta.price || 0) > 0) {
+    } else if (fMeta && (Number(fMeta.price || 0) > 0 || Number(fMeta.price_tt || 0) > 0 || fMeta.source === 'special_shop')) {
       const b = getCosmeticBuffByRarity(fMeta.rarity_key, true);
       frameExpPct = b.expPct;
       frameLtPct = b.ltPct;

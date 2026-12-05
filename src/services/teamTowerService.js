@@ -1934,7 +1934,7 @@ export async function challengeTeamTower(userId, opts = {}) {
       rewardBullets.push(`• **Chiến Lợi Phẩm Tầng ${targetFloor}:**`);
       rewardBullets.push(`\u00A0\u00A0↳ ${em('su_linhthach')} **+${rewardSummary.reward_linh_thach.toLocaleString('en-US')} Linh Thạch** | ${em('su_sparkle')} **+${rewardSummary.reward_farm_essence} Linh Quả**`);
       if (rewardSummary.reward_bond_points > 0) {
-        rewardBullets.push(`\u00A0\u00A0↳ ${uiEm('ui_heart_bond')} **+2 Thiện Cảm** cho cả 3 Linh Thú *(tổng +${rewardSummary.reward_bond_points})*`);
+        rewardBullets.push(`\u00A0\u00A0↳ ${em('su_heart_sparkle', uiEm('ui_heart_couple'))} **+2 Thiện Cảm** cho cả 3 Linh Thú *(tổng +${rewardSummary.reward_bond_points})*`);
       }
       if (rewardSummary.reward_star_stones > 0) {
         rewardBullets.push(`\u00A0\u00A0↳ **+${rewardSummary.reward_star_stones} Đá Nâng Sao** • **+${rewardSummary.reward_enchant_stones} Đá Cường Hóa**`);

@@ -43,7 +43,9 @@ import {
   getCachedTurnBuffer,
   setCachedTurnBuffer,
 } from './services/battleEngine/battleLogStore.js';
-import { getImageCacheStats, renderFramePreviewBuffer } from './canvas/drawUtils.js';
+import { getImageCacheStats, renderFramePreviewBuffer, withCanvasRenderSlot } from './canvas/drawUtils.js';
+import { createCanvas } from '@napi-rs/canvas';
+import { uiEm } from './config/emojiHelper.js';
 import {
   RUNTIME_CONFIG_SCHEMA,
   RUNTIME_CONFIG_PRESETS,
@@ -100,7 +102,7 @@ import {
   getAutoFarmSettings,
   updateAutoFarmSettings,
 } from './services/farmService.js';
-import { getServerLeaderboard, settleWeeklyPowerLeaderboard, settleDailyActivityLeaderboard } from './services/leaderboardService.js';
+import { getServerLeaderboard, settleWeeklyPowerLeaderboard, settleDailyActivityLeaderboard, EXCLUDED_LEADERBOARD_IDS } from './services/leaderboardService.js';
 import {
   getQuestStatus,
   claimDailyQuests,
@@ -458,7 +460,7 @@ app.use((err, req, res, next) => {
       message: 'Dữ liệu JSON gửi lên không hợp lệ.',
     };
     const out = isBotGhostExpressApiPath(req.path)
-      ? backfillBotGhostErrorFields(basePayload)
+      ? backfillBotGhostErrorFields(basePayload, req.path || req.originalUrl || '')
       : basePayload;
     res.set('Cache-Control', 'no-store');
     return res.status(400).json(out);
@@ -591,48 +593,116 @@ export function isBotGhostExpressApiPath(rawPath = '/') {
   return true;
 }
 
-export function backfillBotGhostErrorFields(body) {
-  if (!body || typeof body !== 'object' || Array.isArray(body) || Buffer.isBuffer(body)) {
-    return body;
+const SAFE_FALLBACK_THUMB = `${ASSET_CDN_BASE_URL}/v1_9/banner_dungeon_hall.webp`;
+const SAFE_FALLBACK_BET_BANNER = `${ASSET_CDN_BASE_URL}/v1_9/banner_bet_arena.webp`;
+const SAFE_FALLBACK_DUNGEON_BANNER = `${ASSET_CDN_BASE_URL}/v1_9/banner_dungeon_hall.webp`;
+const SAFE_FALLBACK_STONES_IMAGE = 'https://api.thodong.com/assets/stones/stone_c1.webp?v=1.6';
+
+const PUBLIC_DB_ERROR_REPLACEMENT = 'Hệ thống dữ liệu đang đồng bộ hoặc bận tạm thời, đạo hữu vui lòng thử lại sau ít giây nhé!';
+const INTERNAL_DB_ERROR_PATTERNS_RE = /(?:violates foreign key|duplicate key value|insert or update on table|update or delete on table|relation\s+"[^"]*"\s+does not exist|column\s+"[^"]*"\s+does not exist|syntax error at or near|PGRST\d+|invalid input syntax|Pet insert failed:|UniqueForge insert failed:|Failed to insert|ReferenceError:)/i;
+
+export function sanitizePublicErrorMessage(raw) {
+  if (typeof raw !== 'string') return raw;
+  if (INTERNAL_DB_ERROR_PATTERNS_RE.test(raw)) {
+    return PUBLIC_DB_ERROR_REPLACEMENT;
   }
-  const proto = Object.getPrototypeOf(body);
+  return raw;
+}
+
+const SANITIZABLE_ERROR_STRING_FIELDS = [
+  'message',
+  'description',
+  'view_description',
+  'embed',
+  'error_message',
+  'top_text',
+  'body_text',
+  'summary',
+  'summary_text',
+  'summary_results',
+  'details',
+];
+
+function sanitizePayloadErrorFieldsInPlace(obj) {
+  if (!obj || typeof obj !== 'object') return obj;
+  for (const field of SANITIZABLE_ERROR_STRING_FIELDS) {
+    if (typeof obj[field] === 'string') {
+      obj[field] = sanitizePublicErrorMessage(obj[field]);
+    }
+  }
+  return obj;
+}
+
+function resolvePathScopedErrorImageUrl(reqPath = '') {
+  const raw = String(reqPath || '').trim();
+  const qIdx = raw.indexOf('?');
+  const cleanPath = qIdx >= 0 ? raw.slice(0, qIdx) : raw;
+  if (!/^\/api\/(bet|dungeon|stones)\b/i.test(cleanPath)) {
+    return '';
+  }
+  if (/^\/api\/bet\b/i.test(cleanPath)) {
+    return SAFE_FALLBACK_BET_BANNER;
+  }
+  if (/^\/api\/dungeon\b/i.test(cleanPath)) {
+    return SAFE_FALLBACK_DUNGEON_BANNER;
+  }
+  if (/^\/api\/stones\b/i.test(cleanPath)) {
+    return SAFE_FALLBACK_STONES_IMAGE;
+  }
+  return '';
+}
+
+export function backfillBotGhostErrorFields(payload, reqPath = '') {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload) || Buffer.isBuffer(payload)) {
+    return payload;
+  }
+  const proto = Object.getPrototypeOf(payload);
   if (proto !== null && proto !== Object.prototype) {
-    return body;
+    return payload;
   }
+
+  const out = { ...payload };
+  sanitizePayloadErrorFieldsInPlace(out);
 
   const pickNonEmptyStr = (...vals) => {
     for (const v of vals) {
-      if (typeof v === 'string' && v.trim()) return v.trim();
+      if (typeof v === 'string' && v.trim()) return sanitizePublicErrorMessage(v.trim());
     }
     return '';
   };
 
   const fallbackTitle = pickNonEmptyStr(
-    body.title,
-    body.view_title,
-    body.embed_title,
-    body.error_title,
-    'Thông Báo Hệ Thống',
+    out.title,
+    out.view_title,
+    out.embed_title,
+    out.error_title,
+    'THÔNG BÁO HỆ THỐNG',
   );
   const fallbackMsg = pickNonEmptyStr(
-    body.message,
-    body.description,
-    body.view_description,
-    body.embed,
-    body.error_message,
-    body.error,
+    out.message,
+    out.description,
+    out.view_description,
+    typeof out.embed === 'string' ? out.embed : '',
+    out.error_message,
+    out.error,
     'Không thể thực hiện thao tác lúc này, vui lòng thử lại.',
   );
 
-  const out = { ...body };
+  const scopedFallbackImg = resolvePathScopedErrorImageUrl(reqPath);
+  const existingImg = typeof out.image_url === 'string' ? out.image_url.trim() : '';
+  const resolvedImg = existingImg || scopedFallbackImg;
+  const cleanThumbPath = String(reqPath || '').split('?')[0].trim();
+  const scopedFallbackThumb = /^\/api\/(bet|dungeon)\b/i.test(cleanThumbPath) ? SAFE_FALLBACK_THUMB : '';
+  const existingThumb = typeof out.thumbnail_url === 'string' ? out.thumbnail_url.trim() : '';
+  const resolvedThumb = existingThumb || scopedFallbackThumb;
+
   const defaults = {
     title: fallbackTitle,
     description: fallbackMsg,
     message: fallbackMsg,
     view_title: fallbackTitle,
     view_description: fallbackMsg,
-    embed_title: fallbackTitle,
-    embed: fallbackMsg,
+    embed_title: out.title || 'THÔNG BÁO HỆ THỐNG',
     error_title: fallbackTitle,
     error_message: fallbackMsg,
     harvest_title: '',
@@ -654,14 +724,19 @@ export function backfillBotGhostErrorFields(body) {
     footer: '',
     summary: fallbackMsg,
     summary_text: fallbackMsg,
+    summary_results: fallbackMsg,
     summary_pets: fallbackMsg,
     summary_equipment: fallbackMsg,
     summary_leaderboard: fallbackMsg,
     filter_summary: '',
-    user: '',
-    has_image: 'false',
-    image_url: '',
-    thumbnail_url: '',
+    needs_update_ack: 'false',
+    has_dark_hand: 'false',
+    has_roles: 'false',
+    add_role_csv: '',
+    remove_role_csv: '',
+    has_image: resolvedImg ? 'true' : 'false',
+    image_url: resolvedImg,
+    thumbnail_url: resolvedThumb,
     map_image_url: '',
     evolved_image_url: '',
     battle_image_url: '',
@@ -675,12 +750,32 @@ export function backfillBotGhostErrorFields(body) {
       out[key] = defVal;
     }
   }
+
+  if (out.embed === undefined) {
+    out.embed = fallbackMsg;
+  }
+  out.user = (!out.user || typeof out.user !== 'object' || Array.isArray(out.user))
+    ? { username: 'Tu Sĩ' }
+    : out.user;
+  out.embed_title = out.embed_title || out.title || 'THÔNG BÁO HỆ THỐNG';
+  out.thumbnail_url = (typeof out.thumbnail_url === 'string' && out.thumbnail_url.trim())
+    ? out.thumbnail_url.trim()
+    : scopedFallbackThumb;
+  if (!existingImg) {
+    out.image_url = scopedFallbackImg;
+    out.has_image = scopedFallbackImg ? 'true' : 'false';
+  }
+  if (typeof out.map_image_url !== 'string') {
+    out.map_image_url = '';
+  }
   if (typeof out.summary_text !== 'string' || !out.summary_text.trim()) {
     out.summary_text = fallbackMsg;
   }
   if (typeof out.webLogUrl !== 'string' || !/^https?:\/\//i.test(out.webLogUrl.trim())) {
     out.webLogUrl = 'https://wiki.thodong.com/';
   }
+
+  sanitizePayloadErrorFieldsInPlace(out);
   return out;
 }
 
@@ -701,7 +796,7 @@ app.use((req, res, next) => {
       && !Buffer.isBuffer(patched)
       && (patched.success === false || res.statusCode >= 400)
     ) {
-      patched = backfillBotGhostErrorFields(patched);
+      patched = backfillBotGhostErrorFields(patched, req.path || req.originalUrl || '');
     }
     return origJson(patched);
   };
@@ -834,7 +929,7 @@ async function requireUpdateAck(req, res, next) {
  */
 app.get('/', (req, res) => {
   res.json({
-    service: '🦊 SuMi Family Profile & Canvas Backend',
+    service: 'SuMi Family Profile & Canvas Backend',
     bot: 'Nhiễm Nhiễm (916469360401453067)',
     owner: 'Fuyumi (757091869183311872)',
     version: `2.5.0-v${LATEST_VERSION}`,
@@ -1026,10 +1121,15 @@ app.post('/api/update/ack', requireBackendApiKey, async (req, res) => {
   try {
     const body = req.body || {};
     const result = await acknowledgeUpdate(body.userId || body.user_id || '');
-    return res.status(result.status || (result.success ? 200 : 400)).json(result);
+    return respondSafe200(res, result, 'Xác Nhận Cập Nhật');
   } catch (err) {
     console.error('[Server] /api/update/ack error:', err);
-    return res.status(500).json({ success: false, error: 'UPDATE_ACK_FAILED', message: err.message });
+    return respondSafe200(res, {
+      success: false,
+      error: 'UPDATE_ACK_FAILED',
+      title: `${uiEm('ui_warn')} CHƯA THỂ XÁC NHẬN CẬP NHẬT`,
+      message: err.message,
+    }, 'Lỗi Xác Nhận Cập Nhật');
   }
 });
 
@@ -1453,8 +1553,8 @@ async function handleExpBoostReq(req, res) {
     return res.status(500).json({
       success: false,
       error: 'EXP_BOOST_FAILED',
-      title: '⚠️ LỖI TRA CỨU EXP BOOST',
-      description: err.message,
+      title: `${uiEm('ui_warn')} LỖI TRA CỨU EXP BOOST`,
+      description: sanitizePublicErrorMessage(err.message),
     });
   }
 }
@@ -1522,7 +1622,7 @@ app.post('/api/battle/simulate', requireUpdateAck, async (req, res) => {
   }
 });
 
-app.post('/api/battle/test-build', requireUpdateAck, async (req, res) => {
+app.post('/api/battle/test-build', requireBackendApiKey, requireUpdateAck, async (req, res) => {
   try {
     const userId = getCleanParam(req.body?.userId || req.body?.user_id, '');
     const slotA = getCleanParam(req.body?.slotA ?? req.body?.slot_a ?? req.body?.bo_1, '1');
@@ -1594,12 +1694,16 @@ function getBetBattleLockState(battleId) {
 }
 
 function respondBetLocked(res, lockState) {
+  const msg = `Phiên cược #${lockState.epoch} đang mở, kết quả được bảo mật tới khi đóng sổ!`;
   return res.status(403).json({
     success: false,
     locked: true,
     epoch: lockState.epoch,
     remainingSec: lockState.remainingSec,
-    message: `Phiên cược #${lockState.epoch} đang mở, kết quả được bảo mật tới khi đóng sổ!`,
+    title: `${uiEm('ui_warn')} PHIÊN CƯỢC ĐANG BẢO MẬT`,
+    description: msg,
+    message: msg,
+    webLogUrl: 'https://wiki.thodong.com/',
   });
 }
 
@@ -1615,7 +1719,15 @@ app.post('/api/battle/logs', async (req, res) => {
     return res.status(200).json(payload);
   } catch (err) {
     console.error('[Server] Lỗi tra cứu nhật ký trận đấu:', err);
-    return res.status(500).json({ success: false, error: 'Lỗi tra cứu nhật ký trận đấu', message: err.message });
+    const safeMsg = sanitizePublicErrorMessage(err?.message || 'Không thể tải nhật ký trận đấu lúc này.');
+    return res.status(500).json({
+      success: false,
+      error: 'Lỗi tra cứu nhật ký trận đấu',
+      title: `${uiEm('ui_warn')} KHÔNG THỂ TẢI NHẬT KÝ TRẬN ĐẤU`,
+      description: safeMsg,
+      message: safeMsg,
+      webLogUrl: 'https://wiki.thodong.com/',
+    });
   }
 });
 
@@ -1636,7 +1748,15 @@ app.get('/api/battle/logs', async (req, res) => {
     return res.status(200).json(payload);
   } catch (err) {
     console.error('[Server] Lỗi tra cứu nhật ký trận đấu:', err);
-    return res.status(500).json({ success: false, error: 'Lỗi tra cứu nhật ký trận đấu', message: err.message });
+    const safeMsg = sanitizePublicErrorMessage(err?.message || 'Không thể tải nhật ký trận đấu lúc này.');
+    return res.status(500).json({
+      success: false,
+      error: 'Lỗi tra cứu nhật ký trận đấu',
+      title: `${uiEm('ui_warn')} KHÔNG THỂ TẢI NHẬT KÝ TRẬN ĐẤU`,
+      description: safeMsg,
+      message: safeMsg,
+      webLogUrl: 'https://wiki.thodong.com/',
+    });
   }
 });
 
@@ -1906,6 +2026,40 @@ app.get('/api/profile/:userId', async (req, res) => {
   }
 });
 
+let _cachedRankFallbackWebp = null;
+let _cachedRankFallbackPng = null;
+
+async function getRankFallbackImageBuffer(isWebp = true) {
+  if (isWebp && _cachedRankFallbackWebp) return _cachedRankFallbackWebp;
+  if (!isWebp && _cachedRankFallbackPng) return _cachedRankFallbackPng;
+  try {
+    const canvas = createCanvas(800, 164);
+    const ctx = canvas.getContext('2d');
+    const grad = ctx.createLinearGradient(0, 0, 800, 164);
+    grad.addColorStop(0, '#121024');
+    grad.addColorStop(1, '#1e1b38');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 800, 164);
+    ctx.strokeStyle = 'rgba(245, 158, 11, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(6, 6, 788, 152);
+    ctx.fillStyle = '#fbbf24';
+    ctx.font = 'bold 24px sans-serif';
+    ctx.fillText('SUMI FAMILY • THẺ CẢNH GIỚI TU SĨ', 32, 72);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = '18px sans-serif';
+    ctx.fillText('Hệ thống đang đồng bộ dữ liệu tu vi, vui lòng thử lại sau ít giây.', 32, 110);
+    const buf = isWebp ? await canvas.encode('webp', 78) : await canvas.encode('png');
+    if (isWebp) _cachedRankFallbackWebp = buf;
+    else _cachedRankFallbackPng = buf;
+    return buf;
+  } catch {
+    return isWebp
+      ? Buffer.from('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==', 'base64')
+      : Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  }
+}
+
 app.get('/api/rank/:userId', async (req, res) => {
   const rawUserId = req.params.userId || req.query.user_id || req.query.userId || req.query.user || req.query.fallback_id || '';
   let cleanUserId = sanitizeUserId(rawUserId);
@@ -1918,6 +2072,13 @@ app.get('/api/rank/:userId', async (req, res) => {
   }
   const isFallbackUser = !fallbackUserId || !cleanUserId || cleanUserId === fallbackUserId;
   const { format } = req.query;
+  const lowerRawUserId = String(rawUserId || '').toLowerCase();
+  const hasImageExt = lowerRawUserId.endsWith('.webp') || lowerRawUserId.endsWith('.png');
+  const isExtensionless = !hasImageExt && !lowerRawUserId.endsWith('.json');
+  const isExplicitJson = lowerRawUserId.endsWith('.json') ||
+                         format === 'json' ||
+                         (!hasImageExt && format !== 'png' && format !== 'webp' && req.headers.accept?.includes('application/json'));
+  const isWebp = lowerRawUserId.endsWith('.webp') || format === 'webp';
 
   try {
     const overrides = {
@@ -1932,16 +2093,9 @@ app.get('/api/rank/:userId', async (req, res) => {
 
     const profileData = await getProfileData(cleanUserId, overrides);
 
-    const lowerRawUserId = rawUserId.toLowerCase();
-    const hasImageExt = lowerRawUserId.endsWith('.webp') || lowerRawUserId.endsWith('.png');
-    const isExtensionless = !hasImageExt && !lowerRawUserId.endsWith('.json');
     if (isExtensionless) {
       res.setHeader('Vary', 'Accept');
     }
-
-    const isExplicitJson = lowerRawUserId.endsWith('.json') ||
-                           format === 'json' ||
-                           (!hasImageExt && format !== 'png' && format !== 'webp' && req.headers.accept?.includes('application/json'));
 
     if (isExplicitJson) {
       return res.json({
@@ -1961,7 +2115,6 @@ app.get('/api/rank/:userId', async (req, res) => {
       });
     }
 
-    const isWebp = lowerRawUserId.endsWith('.webp') || format === 'webp';
     const fmt = isWebp ? 'webp' : 'png';
     const scaleRaw = req.query.scale !== undefined && req.query.scale !== null && req.query.scale !== '' ? Number(req.query.scale) : undefined;
     const scaleOverride = Number.isFinite(scaleRaw) && scaleRaw > 0 ? scaleRaw : undefined;
@@ -1998,10 +2151,17 @@ app.get('/api/rank/:userId', async (req, res) => {
     return res.end(imgBuffer);
   } catch (err) {
     console.error(`[Server] Error rendering rank for ${rawUserId}:`, err);
+    if (!isExplicitJson) {
+      const fbBuffer = await getRankFallbackImageBuffer(isWebp);
+      res.setHeader('Content-Type', isWebp ? 'image/webp' : 'image/png');
+      res.setHeader('Content-Length', fbBuffer.length);
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(200).end(fbBuffer);
+    }
     return res.status(500).json({
       success: false,
       error: 'Lỗi khi kết xuất ảnh Rank Mini',
-      message: err.message,
+      message: sanitizePublicErrorMessage(err.message),
     });
   }
 });
@@ -2078,10 +2238,14 @@ app.post('/api/economy/doiqua', requireBackendApiKey, requireUpdateAck, async (r
 app.post('/api/economy/roll', requireBackendApiKey, requireUpdateAck, async (req, res) => {
   try {
     const body = req.body || {};
+    const skipDarkHand = typeof body.skipDarkHand === 'string'
+      ? ['true', '1', 'yes'].includes(body.skipDarkHand.trim().toLowerCase())
+      : Boolean(body.skipDarkHand);
     const result = await rollGacha(body.userId, {
       pool: body.pool,
       count: body.count,
       useTicket: body.useTicket,
+      skipDarkHand,
       username: getCleanParam(body.username),
       fallbackUsername: getCleanParam(body.fallbackUsername),
       avatarUrl: getCleanParam(body.avatarUrl),
@@ -2089,7 +2253,7 @@ app.post('/api/economy/roll', requireBackendApiKey, requireUpdateAck, async (req
     return res.status(result.status || (result.success ? 200 : 400)).json(result);
   } catch (err) {
     console.error('[Server] /api/economy/roll error:', err);
-    return res.status(500).json({ success: false, error: 'ROLL_FAILED', message: err.message });
+    return res.status(500).json({ success: false, error: 'ROLL_FAILED', message: sanitizePublicErrorMessage(err.message) });
   }
 });
 
@@ -2466,7 +2630,7 @@ app.get('/api/shop/catalog', async (req, res) => {
   }
 });
 
-app.post('/api/shop/preview', requireUpdateAck, async (req, res) => {
+app.post('/api/shop/preview', requireBackendApiKey, requireUpdateAck, async (req, res) => {
   try {
     const body = req.body || {};
     const result = await previewShopItem(body.userId, body.category, body.itemId, {
@@ -2478,7 +2642,7 @@ app.post('/api/shop/preview', requireUpdateAck, async (req, res) => {
     return res.status(result.status || (result.success ? 200 : 400)).json(result);
   } catch (err) {
     console.error('[Server] /api/shop/preview error:', err);
-    return res.status(500).json({ success: false, error: 'SHOP_PREVIEW_FAILED', message: err.message });
+    return res.status(500).json({ success: false, error: 'SHOP_PREVIEW_FAILED', message: sanitizePublicErrorMessage(err.message) });
   }
 });
 
@@ -2498,7 +2662,7 @@ app.post('/api/shop/buy', requireBackendApiKey, requireUpdateAck, async (req, re
     return res.status(result?.status || (result?.success ? 200 : 400)).json(result);
   } catch (err) {
     console.error('[Server] /api/shop/buy error:', err);
-    return res.status(500).json({ success: false, error: 'SHOP_BUY_FAILED', message: err.message });
+    return res.status(500).json({ success: false, error: 'SHOP_BUY_FAILED', message: sanitizePublicErrorMessage(err.message) });
   }
 });
 
@@ -2509,10 +2673,10 @@ app.get('/api/marry/status/:userId', requireUpdateAck, async (req, res) => {
       fallbackUsername: getCleanParam(req.query.fallback_name),
       avatarUrl: getCleanParam(req.query.avatar),
     });
-    return res.status(result.status || (result.success ? 200 : 400)).json(result);
+    return respondSafe200(res, result, 'Nhân Duyên Tiên Lữ');
   } catch (err) {
     console.error('[Server] /api/marry/status error:', err);
-    return res.status(500).json({ success: false, error: 'MARRY_STATUS_FAILED', message: err.message });
+    return respondSafe200(res, { success: false, error: 'MARRY_STATUS_FAILED', message: err.message }, 'Lỗi Nhân Duyên');
   }
 });
 
@@ -2530,10 +2694,10 @@ app.post('/api/marry/propose', requireBackendApiKey, requireUpdateAck, async (re
         targetAvatar: getCleanParam(body.targetAvatar),
       },
     );
-    return res.status(result.status || (result.success ? 200 : 400)).json(result);
+    return respondSafe200(res, result, 'Cầu Hôn Tiên Lữ');
   } catch (err) {
     console.error('[Server] /api/marry/propose error:', err);
-    return res.status(500).json({ success: false, error: 'MARRY_PROPOSE_FAILED', message: err.message });
+    return respondSafe200(res, { success: false, error: 'MARRY_PROPOSE_FAILED', message: err.message }, 'Lỗi Cầu Hôn');
   }
 });
 
@@ -2543,10 +2707,10 @@ app.post('/api/marry/respond', requireBackendApiKey, requireUpdateAck, async (re
     const result = await respondMarriage(body.responderId || body.userId, body.decision, {
       proposalId: body.proposalId,
     });
-    return res.status(result.status || (result.success ? 200 : 400)).json(result);
+    return respondSafe200(res, result, 'Phản Hồi Cầu Hôn');
   } catch (err) {
     console.error('[Server] /api/marry/respond error:', err);
-    return res.status(500).json({ success: false, error: 'MARRY_RESPOND_FAILED', message: err.message });
+    return respondSafe200(res, { success: false, error: 'MARRY_RESPOND_FAILED', message: err.message }, 'Lỗi Phản Hồi Cầu Hôn');
   }
 });
 
@@ -2554,10 +2718,10 @@ app.post('/api/marry/upgrade-ring', requireBackendApiKey, requireUpdateAck, asyn
   try {
     const body = req.body || {};
     const result = await upgradeMarriageRing(body.userId, getCleanParam(body.ringId || body.newRingId) || '');
-    return res.status(result.status || (result.success ? 200 : 400)).json(result);
+    return respondSafe200(res, result, 'Nâng Cấp Nhẫn Cưới');
   } catch (err) {
     console.error('[Server] /api/marry/upgrade-ring error:', err);
-    return res.status(500).json({ success: false, error: 'MARRY_UPGRADE_FAILED', message: err.message });
+    return respondSafe200(res, { success: false, error: 'MARRY_UPGRADE_FAILED', message: err.message }, 'Lỗi Nâng Cấp Nhẫn');
   }
 });
 
@@ -2565,10 +2729,10 @@ app.post('/api/marry/divorce', requireBackendApiKey, requireUpdateAck, async (re
   try {
     const body = req.body || {};
     const result = await divorceMarriage(body.userId);
-    return res.status(result.status || (result.success ? 200 : 400)).json(result);
+    return respondSafe200(res, result, 'Đoạn Tuyệt Nhân Duyên');
   } catch (err) {
     console.error('[Server] /api/marry/divorce error:', err);
-    return res.status(500).json({ success: false, error: 'MARRY_DIVORCE_FAILED', message: err.message });
+    return respondSafe200(res, { success: false, error: 'MARRY_DIVORCE_FAILED', message: err.message }, 'Lỗi Ly Hôn');
   }
 });
 
@@ -3357,7 +3521,7 @@ app.get('/api/vein/battle/:battleId/view', async (req, res) => {
   }
 });
 
-app.post('/api/vein/logs', requireUpdateAck, async (req, res) => {
+app.post('/api/vein/logs', requireBackendApiKey, requireUpdateAck, async (req, res) => {
   try {
     const body = req.body || {};
     const battleId = getCleanParam(body.battleId);
@@ -3370,7 +3534,15 @@ app.post('/api/vein/logs', requireUpdateAck, async (req, res) => {
     return res.status(200).json(payload);
   } catch (err) {
     console.error('[Server] /api/vein/logs error:', err);
-    return res.status(500).json({ success: false, error: 'VEIN_LOGS_FAILED', message: err.message });
+    const safeMsg = sanitizePublicErrorMessage(err?.message || 'Không thể tải nhật ký chiến báo Linh Mạch.');
+    return res.status(500).json({
+      success: false,
+      error: 'VEIN_LOGS_FAILED',
+      title: `${uiEm('ui_warn')} KHÔNG THỂ TẢI NHẬT KÝ LINH MẠCH`,
+      description: safeMsg,
+      message: safeMsg,
+      webLogUrl: 'https://wiki.thodong.com/',
+    });
   }
 });
 
@@ -3417,25 +3589,92 @@ app.get('/api/explorer/map.webp', (req, res) => {
   return res.sendFile(mapPath);
 });
 
+function ensureExplorerMapImageUrl(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return payload;
+  const rawMap = typeof payload.map_image_url === 'string' ? payload.map_image_url.trim() : '';
+  return {
+    ...payload,
+    map_image_url: /^https?:\/\//i.test(rawMap) ? rawMap : '',
+  };
+}
+
+function ensureStonesMediaFields(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return payload;
+  const rawImg = typeof payload.image_url === 'string' ? payload.image_url.trim() : '';
+  const rawThumb = typeof payload.thumbnail_url === 'string' ? payload.thumbnail_url.trim() : '';
+  const imageUrl = /^https?:\/\//i.test(rawImg) ? rawImg : SAFE_FALLBACK_STONES_IMAGE;
+  const thumbnailUrl = /^https?:\/\//i.test(rawThumb) ? rawThumb : SAFE_FALLBACK_THUMB;
+  return {
+    ...payload,
+    image_url: imageUrl,
+    thumbnail_url: thumbnailUrl,
+    has_image: 'true',
+  };
+}
+
+function ensureAlchemyErrorFields(payload, fallbackErrTitle = `${uiEm('ui_warn')} KHÔNG THỂ THỰC HIỆN`) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return payload;
+  if (payload.success !== false) return payload;
+  const cleanMsg = sanitizePublicErrorMessage(
+    String(payload.error_message || payload.message || payload.description || 'Hệ thống Đan Phòng đang bận tạm thời, đạo hữu vui lòng thử lại sau ít giây nhé!').trim(),
+  );
+  const cleanTitle = String(payload.error_title || payload.title || fallbackErrTitle).trim();
+  const hasRealF1Name = typeof payload.f1_name === 'string' && payload.f1_name.trim() && payload.f1_name !== '\u200b';
+  const hasRealF1Value = typeof payload.f1_value === 'string' && payload.f1_value.trim() && payload.f1_value !== '\u200b';
+  const hasRealF2Name = typeof payload.f2_name === 'string' && payload.f2_name.trim() && payload.f2_name !== '\u200b';
+  const hasRealF2Value = typeof payload.f2_value === 'string' && payload.f2_value.trim() && payload.f2_value !== '\u200b';
+  return {
+    ...payload,
+    title: payload.title || cleanTitle,
+    description: sanitizePublicErrorMessage(payload.description || cleanMsg),
+    message: sanitizePublicErrorMessage(payload.message || cleanMsg),
+    ui_variant: payload.ui_variant || 'error',
+    f1_name: hasRealF1Name ? payload.f1_name : 'Trạng Thái',
+    f1_value: hasRealF1Value ? sanitizePublicErrorMessage(payload.f1_value) : cleanMsg,
+    f2_name: hasRealF2Name ? payload.f2_name : 'Hướng Dẫn',
+    f2_value: hasRealF2Value ? payload.f2_value : 'Đạo hữu vui lòng kiểm tra lại thao tác hoặc gõ `/luyendan` sau ít giây.',
+    footer: (typeof payload.footer === 'string' && payload.footer.trim()) ? payload.footer : 'Đan Phòng SuMi',
+    has_error_msg: 'true',
+    error_title: cleanTitle,
+    error_message: cleanMsg,
+  };
+}
+
 app.get('/api/explorer/hub/:userId', requireUpdateAck, async (req, res) => {
   try {
+    const avatar = getCleanParam(req.query.avatar, req.query.avatarUrl);
     const result = await getExplorerHub(req.params.userId, {
       username: getCleanParam(req.query.username),
+      fallbackUsername: getCleanParam(req.query.fallback_name),
+      avatar,
+      avatarUrl: avatar,
     });
-    return res.status(result.status || (result.success ? 200 : 400)).json(result);
+    return res.status(result.status || (result.success ? 200 : 400)).json(ensureExplorerMapImageUrl(result));
   } catch (err) {
     console.error('[Server] /api/explorer/hub error:', err);
-    return res.status(500).json({ success: false, error: 'EXPLORER_HUB_FAILED', message: err.message });
+    const status = Number(err?.status) >= 500 ? Number(err.status) : 500;
+    return res.status(status).json({
+      success: false,
+      error: 'EXPLORER_HUB_FAILED',
+      message: sanitizePublicErrorMessage(err.message),
+      map_image_url: '',
+    });
   }
 });
 
 app.get('/api/explorer/loadout/:userId', requireUpdateAck, async (req, res) => {
   try {
     const result = await getExplorerLoadoutEditor(req.params.userId, req.query.tab || 'pet');
-    return res.status(result.status || (result.success ? 200 : 400)).json(result);
+    return res.status(result.status || (result.success ? 200 : 400)).json(ensureExplorerMapImageUrl(result));
   } catch (err) {
     console.error('[Server] /api/explorer/loadout GET error:', err);
-    return res.status(500).json({ success: false, error: 'EXPLORER_LOADOUT_GET_FAILED', message: err.message });
+    const status = Number(err?.status) >= 500 ? Number(err.status) : 500;
+    return res.status(status).json({
+      success: false,
+      error: 'EXPLORER_LOADOUT_GET_FAILED',
+      message: sanitizePublicErrorMessage(err.message),
+      map_image_url: '',
+    });
   }
 });
 
@@ -3451,10 +3690,15 @@ app.post('/api/explorer/loadout', requireBackendApiKey, requireUpdateAck, async 
       soulId: body.soulId,
       domainId: body.domainId,
     });
-    return res.status(200).json(result);
+    return res.status(200).json(ensureExplorerMapImageUrl(result));
   } catch (err) {
     console.error('[Server] /api/explorer/loadout POST error:', err);
-    return res.status(500).json({ success: false, error: 'EXPLORER_LOADOUT_SAVE_FAILED', message: err.message });
+    return respondSafe200(res, {
+      success: false,
+      error: 'EXPLORER_LOADOUT_SAVE_FAILED',
+      message: err.message,
+      map_image_url: '',
+    }, 'Lỗi Trang Bị Thám Hiểm');
   }
 });
 
@@ -3462,10 +3706,15 @@ app.post('/api/explorer/select-step', requireBackendApiKey, requireUpdateAck, as
   try {
     const body = req.body || {};
     const result = await selectExplorerPlanStep(body.userId, body.step || 'duration', body.value);
-    return res.status(200).json(result);
+    return res.status(200).json(ensureExplorerMapImageUrl(result));
   } catch (err) {
     console.error('[Server] /api/explorer/select-step error:', err);
-    return res.status(500).json({ success: false, error: 'EXPLORER_STEP_FAILED', message: err.message });
+    return respondSafe200(res, {
+      success: false,
+      error: 'EXPLORER_STEP_FAILED',
+      message: err.message,
+      map_image_url: '',
+    }, 'Lỗi Chọn Bước Thám Hiểm');
   }
 });
 
@@ -3473,10 +3722,15 @@ app.post('/api/explorer/buy-food', requireBackendApiKey, requireUpdateAck, async
   try {
     const body = req.body || {};
     const result = await buyAndSelectExplorerFood(body.userId, body.foodId || body.itemId);
-    return res.status(200).json(result);
+    return res.status(200).json(ensureExplorerMapImageUrl(result));
   } catch (err) {
     console.error('[Server] /api/explorer/buy-food error:', err);
-    return res.status(500).json({ success: false, error: 'EXPLORER_BUY_FOOD_FAILED', message: err.message });
+    return respondSafe200(res, {
+      success: false,
+      error: 'EXPLORER_BUY_FOOD_FAILED',
+      message: err.message,
+      map_image_url: '',
+    }, 'Lỗi Mua Lương Thực');
   }
 });
 
@@ -3488,10 +3742,15 @@ app.post('/api/explorer/start', requireBackendApiKey, requireUpdateAck, async (r
       mapId: body.mapId,
       foodId: body.foodId,
     });
-    return res.status(200).json(result);
+    return res.status(200).json(ensureExplorerMapImageUrl(result));
   } catch (err) {
     console.error('[Server] /api/explorer/start error:', err);
-    return res.status(500).json({ success: false, error: 'EXPLORER_START_FAILED', message: err.message });
+    return respondSafe200(res, {
+      success: false,
+      error: 'EXPLORER_START_FAILED',
+      message: err.message,
+      map_image_url: '',
+    }, 'Lỗi Xuất Phát Thám Hiểm');
   }
 });
 
@@ -3499,10 +3758,15 @@ app.post('/api/explorer/claim', requireBackendApiKey, requireUpdateAck, async (r
   try {
     const body = req.body || {};
     const result = await claimExpedition(body.userId, {});
-    return res.status(200).json(result);
+    return res.status(200).json(ensureExplorerMapImageUrl(result));
   } catch (err) {
     console.error('[Server] /api/explorer/claim error:', err);
-    return res.status(500).json({ success: false, error: 'EXPLORER_CLAIM_FAILED', message: err.message });
+    return respondSafe200(res, {
+      success: false,
+      error: 'EXPLORER_CLAIM_FAILED',
+      message: err.message,
+      map_image_url: '',
+    }, 'Lỗi Nhận Thưởng Thám Hiểm');
   }
 });
 
@@ -3510,20 +3774,31 @@ app.post('/api/explorer/revive', requireBackendApiKey, requireUpdateAck, async (
   try {
     const body = req.body || {};
     const result = await reviveInjuredUniquePet(body.userId);
-    return res.status(200).json(result);
+    return res.status(200).json(ensureExplorerMapImageUrl(result));
   } catch (err) {
     console.error('[Server] /api/explorer/revive error:', err);
-    return res.status(500).json({ success: false, error: 'EXPLORER_REVIVE_FAILED', message: err.message });
+    return respondSafe200(res, {
+      success: false,
+      error: 'EXPLORER_REVIVE_FAILED',
+      message: err.message,
+      map_image_url: '',
+    }, 'Lỗi Hồi Phục Linh Thú');
   }
 });
 
 app.get('/api/explorer/map-board', async (req, res) => {
   try {
     const result = await getExplorerMapBoard(req.query.userId || null);
-    return res.status(result.status || (result.success ? 200 : 400)).json(result);
+    return res.status(result.status || (result.success ? 200 : 400)).json(ensureExplorerMapImageUrl(result));
   } catch (err) {
     console.error('[Server] /api/explorer/map-board error:', err);
-    return res.status(500).json({ success: false, error: 'EXPLORER_MAP_BOARD_FAILED', message: err.message });
+    const status = Number(err?.status) >= 500 ? Number(err.status) : 500;
+    return res.status(status).json({
+      success: false,
+      error: 'EXPLORER_MAP_BOARD_FAILED',
+      message: sanitizePublicErrorMessage(err.message),
+      map_image_url: '',
+    });
   }
 });
 
@@ -3551,16 +3826,16 @@ app.post('/api/luck/incense', requireBackendApiKey, requireUpdateAck, async (req
       fallbackUsername: getCleanParam(body.fallbackUsername),
       avatarUrl: getCleanParam(body.avatarUrl),
     });
-    return res.status(200).json(result);
+    return respondSafe200(res, result, 'Thắp Linh Hương');
   } catch (err) {
     console.error('[Server] /api/luck/incense error:', err);
-    return res.status(200).json({
+    return respondSafe200(res, {
       success: false,
       error: 'LUCK_INCENSE_FAILED',
       title: 'KHÔNG THỂ THẮP LINH HƯƠNG LÚC NÀY',
       description: err.message || 'Máy chủ đang tạm bận, vui lòng thử lại sau!',
       message: err.message || 'Máy chủ đang tạm bận, vui lòng thử lại sau!',
-    });
+    }, 'KHÔNG THỂ THẮP LINH HƯƠNG LÚC NÀY');
   }
 });
 
@@ -3572,16 +3847,16 @@ app.post('/api/tea/brew', requireBackendApiKey, requireUpdateAck, async (req, re
       fallbackUsername: getCleanParam(body.fallbackUsername),
       avatarUrl: getCleanParam(body.avatarUrl),
     });
-    return res.status(200).json(result);
+    return respondSafe200(res, result, 'Trà Đạo Tiên Giới');
   } catch (err) {
     console.error('[Server] /api/tea/brew error:', err);
-    return res.status(200).json({
+    return respondSafe200(res, {
       success: false,
       error: 'TEA_BREW_FAILED',
       title: 'KHÔNG THỂ PHA TRÀ LÚC NÀY',
       description: err.message || 'Máy chủ đang tạm bận, vui lòng thử lại sau!',
       message: err.message || 'Máy chủ đang tạm bận, vui lòng thử lại sau!',
-    });
+    }, 'KHÔNG THỂ PHA TRÀ LÚC NÀY');
   }
 });
 
@@ -3593,16 +3868,16 @@ app.post('/api/tea/join', requireBackendApiKey, async (req, res) => {
       fallbackUsername: getCleanParam(body.fallbackUsername),
       avatarUrl: getCleanParam(body.avatarUrl),
     });
-    return res.status(200).json(result);
+    return respondSafe200(res, result, 'Ké Chén Linh Trà');
   } catch (err) {
     console.error('[Server] /api/tea/join error:', err);
-    return res.status(200).json({
+    return respondSafe200(res, {
       success: false,
       error: 'TEA_JOIN_FAILED',
       title: 'KHÔNG THỂ KÉ CHÉN LÚC NÀY',
       description: err.message || 'Máy chủ đang tạm bận, vui lòng thử lại sau!',
       message: err.message || 'Máy chủ đang tạm bận, vui lòng thử lại sau!',
-    });
+    }, 'KHÔNG THỂ KÉ CHÉN LÚC NÀY');
   }
 });
 
@@ -3654,25 +3929,33 @@ app.get('/api/stones/stall/:userId', requireUpdateAck, async (req, res) => {
       fallbackUsername: getCleanParam(req.query.fallback_name),
       avatarUrl: getCleanParam(req.query.avatar),
     });
-    return res.status(result.status || (result.success ? 200 : 400)).json(result);
+    return res.status(result.status || (result.success ? 200 : 400)).json(ensureStonesMediaFields(result));
   } catch (err) {
     console.error('[Server] /api/stones/stall error:', err);
-    return res.status(500).json({ success: false, error: 'STONES_STALL_FAILED', message: err.message });
+    return res.status(500).json(ensureStonesMediaFields({
+      success: false,
+      error: 'STONES_STALL_FAILED',
+      message: sanitizePublicErrorMessage(err.message),
+    }));
   }
 });
 
 app.post('/api/stones/preview', requireUpdateAck, async (req, res) => {
   try {
     const body = req.body || {};
-    const result = await previewStallStone(body.userId, body.tier, body.slotIndex, {
+    const result = await previewStallStone(body.userId, body.tier, stripAutorollPlaceholder(body.slotIndex) ?? body.slotIndex, {
       username: getCleanParam(body.username),
       fallbackUsername: getCleanParam(body.fallbackUsername),
       avatarUrl: getCleanParam(body.avatarUrl),
     });
-    return res.status(result.status || (result.success ? 200 : 400)).json(result);
+    return res.status(result.status || (result.success ? 200 : 400)).json(ensureStonesMediaFields(result));
   } catch (err) {
     console.error('[Server] /api/stones/preview error:', err);
-    return res.status(500).json({ success: false, error: 'STONES_PREVIEW_FAILED', message: err.message });
+    return res.status(500).json(ensureStonesMediaFields({
+      success: false,
+      error: 'STONES_PREVIEW_FAILED',
+      message: sanitizePublicErrorMessage(err.message),
+    }));
   }
 });
 
@@ -3684,25 +3967,33 @@ app.post('/api/stones/reroll', requireBackendApiKey, requireUpdateAck, async (re
       fallbackUsername: getCleanParam(body.fallbackUsername),
       avatarUrl: getCleanParam(body.avatarUrl),
     });
-    return res.status(result.status || (result.success ? 200 : 400)).json(result);
+    return res.status(result.status || (result.success ? 200 : 400)).json(ensureStonesMediaFields(result));
   } catch (err) {
     console.error('[Server] /api/stones/reroll error:', err);
-    return res.status(500).json({ success: false, error: 'STONES_REROLL_FAILED', message: err.message });
+    return res.status(500).json(ensureStonesMediaFields({
+      success: false,
+      error: 'STONES_REROLL_FAILED',
+      message: sanitizePublicErrorMessage(err.message),
+    }));
   }
 });
 
 app.post('/api/stones/cut', requireBackendApiKey, requireUpdateAck, async (req, res) => {
   try {
     const body = req.body || {};
-    const result = await cutStallStone(body.userId, body.tier, body.slotIndex, {
+    const result = await cutStallStone(body.userId, body.tier, stripAutorollPlaceholder(body.slotIndex) ?? body.slotIndex, {
       username: getCleanParam(body.username),
       fallbackUsername: getCleanParam(body.fallbackUsername),
       avatarUrl: getCleanParam(body.avatarUrl),
     });
-    return res.status(result.status || (result.success ? 200 : 400)).json(result);
+    return res.status(result.status || (result.success ? 200 : 400)).json(ensureStonesMediaFields(result));
   } catch (err) {
     console.error('[Server] /api/stones/cut error:', err);
-    return res.status(500).json({ success: false, error: 'STONES_CUT_FAILED', message: err.message });
+    return res.status(500).json(ensureStonesMediaFields({
+      success: false,
+      error: 'STONES_CUT_FAILED',
+      message: sanitizePublicErrorMessage(err.message),
+    }));
   }
 });
 
@@ -3714,10 +4005,14 @@ app.post('/api/stones/claim-supreme', requireBackendApiKey, requireUpdateAck, as
       fallbackUsername: getCleanParam(body.fallbackUsername),
       avatarUrl: getCleanParam(body.avatarUrl),
     });
-    return res.status(result.status || (result.success ? 200 : 400)).json(result);
+    return res.status(result.status || (result.success ? 200 : 400)).json(ensureStonesMediaFields(result));
   } catch (err) {
     console.error('[Server] /api/stones/claim-supreme error:', err);
-    return res.status(500).json({ success: false, error: 'STONES_CLAIM_SUPREME_FAILED', message: err.message });
+    return res.status(500).json(ensureStonesMediaFields({
+      success: false,
+      error: 'STONES_CLAIM_SUPREME_FAILED',
+      message: sanitizePublicErrorMessage(err.message),
+    }));
   }
 });
 
@@ -3732,26 +4027,35 @@ app.get('/api/alchemy/status/:userId', requireUpdateAck, async (req, res) => {
       fallbackUsername: getCleanParam(req.query.fallback_name),
       avatarUrl: getCleanParam(req.query.avatar),
     });
-    return res.status(result.status || 200).json(result);
+    return res.status(result.status || 200).json(ensureAlchemyErrorFields(result));
   } catch (err) {
     console.error('[Server] /api/alchemy/status error:', err);
-    return res.status(500).json({ success: false, error: 'ALCHEMY_STATUS_FAILED', message: err.message });
+    return res.status(500).json(ensureAlchemyErrorFields({
+      success: false,
+      error: 'ALCHEMY_STATUS_FAILED',
+      message: err.message,
+    }));
   }
 });
 
 app.post('/api/alchemy/brew', requireBackendApiKey, requireUpdateAck, async (req, res) => {
   try {
     const body = req.body || {};
+    const cleanBrewSlot = stripAutorollPlaceholder(body.slotIndex);
     const result = await startBrew(body.userId, body.recipeId, {
-      slotIndex: body.slotIndex ? Number(body.slotIndex) : undefined,
+      slotIndex: cleanBrewSlot !== null ? Number(cleanBrewSlot) : undefined,
       username: getCleanParam(body.username),
       fallbackUsername: getCleanParam(body.fallbackUsername),
       avatarUrl: getCleanParam(body.avatarUrl),
     });
-    return res.status(result.status || 200).json(result);
+    return res.status(result.status || 200).json(ensureAlchemyErrorFields(result));
   } catch (err) {
     console.error('[Server] /api/alchemy/brew error:', err);
-    return res.status(500).json({ success: false, error: 'ALCHEMY_BREW_FAILED', message: err.message });
+    return res.status(500).json(ensureAlchemyErrorFields({
+      success: false,
+      error: 'ALCHEMY_BREW_FAILED',
+      message: err.message,
+    }));
   }
 });
 
@@ -3763,10 +4067,14 @@ app.post('/api/alchemy/harvest', requireBackendApiKey, requireUpdateAck, async (
       fallbackUsername: getCleanParam(body.fallbackUsername),
       avatarUrl: getCleanParam(body.avatarUrl),
     });
-    return res.status(result.status || 200).json(result);
+    return res.status(result.status || 200).json(ensureAlchemyErrorFields(result));
   } catch (err) {
     console.error('[Server] /api/alchemy/harvest error:', err);
-    return res.status(500).json({ success: false, error: 'ALCHEMY_HARVEST_FAILED', message: err.message });
+    return res.status(500).json(ensureAlchemyErrorFields({
+      success: false,
+      error: 'ALCHEMY_HARVEST_FAILED',
+      message: err.message,
+    }));
   }
 });
 
@@ -3778,10 +4086,14 @@ app.post('/api/alchemy/upgrade', requireBackendApiKey, requireUpdateAck, async (
       fallbackUsername: getCleanParam(body.fallbackUsername),
       avatarUrl: getCleanParam(body.avatarUrl),
     });
-    return res.status(result.status || 200).json(result);
+    return res.status(result.status || 200).json(ensureAlchemyErrorFields(result));
   } catch (err) {
     console.error('[Server] /api/alchemy/upgrade error:', err);
-    return res.status(500).json({ success: false, error: 'ALCHEMY_UPGRADE_FAILED', message: err.message });
+    return res.status(500).json(ensureAlchemyErrorFields({
+      success: false,
+      error: 'ALCHEMY_UPGRADE_FAILED',
+      message: err.message,
+    }));
   }
 });
 
@@ -3793,10 +4105,14 @@ app.post('/api/alchemy/unlock-slot2', requireBackendApiKey, requireUpdateAck, as
       fallbackUsername: getCleanParam(body.fallbackUsername),
       avatarUrl: getCleanParam(body.avatarUrl),
     });
-    return res.status(result.status || 200).json(result);
+    return res.status(result.status || 200).json(ensureAlchemyErrorFields(result));
   } catch (err) {
     console.error('[Server] /api/alchemy/unlock-slot2 error:', err);
-    return res.status(500).json({ success: false, error: 'ALCHEMY_UNLOCK_SLOT2_FAILED', message: err.message });
+    return res.status(500).json(ensureAlchemyErrorFields({
+      success: false,
+      error: 'ALCHEMY_UNLOCK_SLOT2_FAILED',
+      message: err.message,
+    }));
   }
 });
 
@@ -3808,10 +4124,14 @@ app.post('/api/alchemy/repair', requireBackendApiKey, requireUpdateAck, async (r
       fallbackUsername: getCleanParam(body.fallbackUsername),
       avatarUrl: getCleanParam(body.avatarUrl),
     });
-    return res.status(result.status || 200).json(result);
+    return res.status(result.status || 200).json(ensureAlchemyErrorFields(result));
   } catch (err) {
     console.error('[Server] /api/alchemy/repair error:', err);
-    return res.status(500).json({ success: false, error: 'ALCHEMY_REPAIR_FAILED', message: err.message });
+    return res.status(500).json(ensureAlchemyErrorFields({
+      success: false,
+      error: 'ALCHEMY_REPAIR_FAILED',
+      message: err.message,
+    }));
   }
 });
 
@@ -4204,11 +4524,17 @@ app.post('/api/special-shop/open-selector', requireBackendApiKey, requireUpdateA
 app.post('/api/explorer/switch-loadout', requireBackendApiKey, requireUpdateAck, async (req, res) => {
   try {
     const body = req.body || {};
-    const result = await switchExplorerLoadoutSlot(body.userId, body.slotIndex ?? body.slot ?? 1);
-    return res.status(result.status || 200).json(result);
+    const slotArg = stripAutorollPlaceholder(body.slotIndex) ?? stripAutorollPlaceholder(body.slot) ?? 1;
+    const result = await switchExplorerLoadoutSlot(body.userId, slotArg);
+    return respondSafe200(res, ensureExplorerMapImageUrl(result), 'Đổi Bộ Trang Bị Thám Hiểm');
   } catch (err) {
     console.error('[Server] /api/explorer/switch-loadout error:', err);
-    return res.status(500).json({ success: false, error: 'EXPLORER_SWITCH_LOADOUT_FAILED', message: err.message });
+    return respondSafe200(res, {
+      success: false,
+      error: 'EXPLORER_SWITCH_LOADOUT_FAILED',
+      message: err.message,
+      map_image_url: '',
+    }, 'Lỗi Đổi Bộ Trang Bị');
   }
 });
 
@@ -4241,12 +4567,12 @@ app.post('/api/pet/hub', requireBackendApiKey, requireUpdateAck, async (req, res
     return res.status(200).json(result);
   } catch (err) {
     console.error('[Server] /api/pet/hub error:', err);
-    const errMsg = `Không thể tải dữ liệu Linh Thú lúc này: ${err.message}`;
+    const errMsg = sanitizePublicErrorMessage(err.message) || 'Không thể tải dữ liệu Linh Thú lúc này, vui lòng thử lại sau ít giây.';
     return res.status(200).json({
       success: false,
       has_pet: false,
       error: 'PET_HUB_FAILED',
-      title: '⚠️ KHÔNG THỂ TẢI LINH THÚ',
+      title: `${uiEm('ui_warn')} KHÔNG THỂ TẢI LINH THÚ`,
       description: errMsg,
       message: errMsg,
     });
@@ -4669,20 +4995,24 @@ app.post('/api/admin/self-update', async (req, res) => {
 // =========================================================================
 // VER 1.9 ROUTES: /bet, /dungeon, /use, /autofarm, Tay Hắc Ám
 // =========================================================================
-const SAFE_FALLBACK_THUMB = `${ASSET_CDN_BASE_URL}/v1_9/banner_dungeon_hall.webp`;
-
 function respondSafe200(res, result, fallbackTitle = 'Thông Báo') {
-  const payload = result && typeof result === 'object' ? result : { success: false, message: 'Lỗi không xác định' };
-  const msg = payload.message || payload.description || '';
-  const desc = payload.description || payload.message || '';
+  const rawPayload = result && typeof result === 'object' ? result : { success: false, message: 'Lỗi không xác định' };
+  const payload = { ...rawPayload };
+  sanitizePayloadErrorFieldsInPlace(payload);
+
+  const reqPath = res?.req?.path || res?.req?.originalUrl || '';
+  const msg = sanitizePublicErrorMessage(payload.message || payload.description || '');
+  const desc = sanitizePublicErrorMessage(payload.description || payload.message || '');
   const rawImageUrl = typeof payload.image_url === 'string' ? payload.image_url.trim() : '';
-  const imageUrl = rawImageUrl ? appendRenderRevisionToUrl(rawImageUrl) : '';
+  const fallbackErrImage = payload.success === false ? resolvePathScopedErrorImageUrl(reqPath) : '';
+  const effectiveImageUrl = rawImageUrl || fallbackErrImage;
+  const imageUrl = effectiveImageUrl ? appendRenderRevisionToUrl(effectiveImageUrl) : '';
   const rawThumb = typeof payload.thumbnail_url === 'string' ? payload.thumbnail_url.trim() : '';
   const thumbnailUrl = /^https?:\/\//i.test(rawThumb) ? rawThumb : (imageUrl || SAFE_FALLBACK_THUMB);
   const safeTitle = payload.title || fallbackTitle;
-  const topText = payload.top_text || `## ${safeTitle}`;
-  const bodyText = payload.body_text || payload.description || msg || safeTitle;
-  return res.status(200).json({
+  const topText = sanitizePublicErrorMessage(payload.top_text || `## ${safeTitle}`);
+  const bodyText = sanitizePublicErrorMessage(payload.body_text || desc || msg || safeTitle);
+  const out = {
     ...payload,
     title: safeTitle,
     description: desc,
@@ -4692,7 +5022,9 @@ function respondSafe200(res, result, fallbackTitle = 'Thông Báo') {
     thumbnail_url: thumbnailUrl,
     image_url: imageUrl,
     has_image: imageUrl ? 'true' : 'false',
-  });
+  };
+  sanitizePayloadErrorFieldsInPlace(out);
+  return res.status(200).json(out);
 }
 
 function slimBetHttpPayload(payload) {
@@ -4746,7 +5078,12 @@ app.get('/api/bet/hub/:userId', requireUpdateAck, async (req, res) => {
     if (!BET_FEATURE_ENABLED) return respondBetPaused(res);
     return respondSafe200(res, slimBetHttpPayload(await getBetHub(req.params.userId)), 'Đấu Trường Cá Cược');
   } catch (err) {
-    return respondSafe200(res, { success: false, message: err.message }, 'Lỗi Cá Cược');
+    return respondSafe200(res, {
+      success: false,
+      message: err.message,
+      image_url: SAFE_FALLBACK_BET_BANNER,
+      thumbnail_url: SAFE_FALLBACK_BET_BANNER,
+    }, 'Lỗi Cá Cược');
   }
 });
 
@@ -4758,7 +5095,12 @@ app.post('/api/bet/convert', requireBackendApiKey, requireUpdateAck, async (req,
     if (result?.status === 400) return res.status(400).json(slimBetHttpPayload(result));
     return respondSafe200(res, slimBetHttpPayload(result), 'Quy Đổi Chip');
   } catch (err) {
-    return respondSafe200(res, { success: false, message: err.message }, 'Lỗi Quy Đổi Chip');
+    return respondSafe200(res, {
+      success: false,
+      message: err.message,
+      image_url: SAFE_FALLBACK_BET_BANNER,
+      thumbnail_url: SAFE_FALLBACK_BET_BANNER,
+    }, 'Lỗi Quy Đổi Chip');
   }
 });
 
@@ -4770,7 +5112,12 @@ app.post('/api/bet/wager', requireBackendApiKey, requireUpdateAck, async (req, r
     if (result?.status === 400) return res.status(400).json(slimBetHttpPayload(result));
     return respondSafe200(res, slimBetHttpPayload(result), 'Đặt Cược');
   } catch (err) {
-    return respondSafe200(res, { success: false, message: err.message }, 'Lỗi Đặt Cược');
+    return respondSafe200(res, {
+      success: false,
+      message: err.message,
+      image_url: SAFE_FALLBACK_BET_BANNER,
+      thumbnail_url: SAFE_FALLBACK_BET_BANNER,
+    }, 'Lỗi Đặt Cược');
   }
 });
 
@@ -4782,7 +5129,12 @@ app.post('/api/bet/shop', requireBackendApiKey, requireUpdateAck, async (req, re
     if (result?.status === 400) return res.status(400).json(result);
     return respondSafe200(res, result, 'Quầy Đổi Chip');
   } catch (err) {
-    return respondSafe200(res, { success: false, message: err.message }, 'Lỗi Quầy Đổi Chip');
+    return respondSafe200(res, {
+      success: false,
+      message: err.message,
+      image_url: SAFE_FALLBACK_BET_BANNER,
+      thumbnail_url: SAFE_FALLBACK_BET_BANNER,
+    }, 'Lỗi Quầy Đổi Chip');
   }
 });
 
@@ -4791,7 +5143,12 @@ app.get('/api/bet/history/:userId', requireUpdateAck, async (req, res) => {
     if (!BET_FEATURE_ENABLED) return respondBetPaused(res);
     return respondSafe200(res, await getBetHistoryAndLeaderboard(req.params.userId), 'BXH Cá Cược');
   } catch (err) {
-    return respondSafe200(res, { success: false, message: err.message }, 'Lỗi BXH Cá Cược');
+    return respondSafe200(res, {
+      success: false,
+      message: err.message,
+      image_url: SAFE_FALLBACK_BET_BANNER,
+      thumbnail_url: SAFE_FALLBACK_BET_BANNER,
+    }, 'Lỗi BXH Cá Cược');
   }
 });
 
@@ -4886,7 +5243,12 @@ app.get('/api/dungeon/hub/:userId', requireUpdateAck, async (req, res) => {
   try {
     return respondSafe200(res, await getDungeonHub(req.params.userId), 'Bí Cảnh Cổ Mộ');
   } catch (err) {
-    return respondSafe200(res, { success: false, message: err.message }, 'Lỗi Bí Cảnh');
+    return respondSafe200(res, {
+      success: false,
+      message: err.message,
+      image_url: SAFE_FALLBACK_DUNGEON_BANNER,
+      thumbnail_url: SAFE_FALLBACK_DUNGEON_BANNER,
+    }, 'Lỗi Bí Cảnh');
   }
 });
 
@@ -4895,7 +5257,12 @@ app.post('/api/dungeon/start', requireBackendApiKey, requireUpdateAck, async (re
     const b = req.body || {};
     return respondSafe200(res, await startDungeonRun(b.userId), 'Bắt Đầu Bí Cảnh');
   } catch (err) {
-    return respondSafe200(res, { success: false, message: err.message }, 'Lỗi Bí Cảnh');
+    return respondSafe200(res, {
+      success: false,
+      message: err.message,
+      image_url: SAFE_FALLBACK_DUNGEON_BANNER,
+      thumbnail_url: SAFE_FALLBACK_DUNGEON_BANNER,
+    }, 'Lỗi Bí Cảnh');
   }
 });
 
@@ -4904,7 +5271,12 @@ app.post('/api/dungeon/door', requireBackendApiKey, requireUpdateAck, async (req
     const b = req.body || {};
     return respondSafe200(res, await chooseDungeonDoor(b.userId, Number(b.doorIdx ?? b.door_idx ?? 0)), 'Bí Cảnh Cổ Mộ');
   } catch (err) {
-    return respondSafe200(res, { success: false, message: err.message }, 'Lỗi Bí Cảnh');
+    return respondSafe200(res, {
+      success: false,
+      message: err.message,
+      image_url: SAFE_FALLBACK_DUNGEON_BANNER,
+      thumbnail_url: SAFE_FALLBACK_DUNGEON_BANNER,
+    }, 'Lỗi Bí Cảnh');
   }
 });
 
@@ -4913,7 +5285,12 @@ app.post('/api/dungeon/retreat', requireBackendApiKey, requireUpdateAck, async (
     const b = req.body || {};
     return respondSafe200(res, await retreatDungeonRun(b.userId), 'Rút Lui Bí Cảnh');
   } catch (err) {
-    return respondSafe200(res, { success: false, message: err.message }, 'Lỗi Bí Cảnh');
+    return respondSafe200(res, {
+      success: false,
+      message: err.message,
+      image_url: SAFE_FALLBACK_DUNGEON_BANNER,
+      thumbnail_url: SAFE_FALLBACK_DUNGEON_BANNER,
+    }, 'Lỗi Bí Cảnh');
   }
 });
 
@@ -4937,7 +5314,13 @@ app.post('/api/use/item', requireBackendApiKey, requireUpdateAck, async (req, re
       quantity: rawQty,
       extraText: getCleanParam(b.extraText, b.extra_text),
     });
-    if (result?.status === 400) return res.status(400).json(result);
+    if (!result?.success && result?.status >= 400 && result?.status < 500) {
+      return res.status(result.status).json(backfillBotGhostErrorFields({
+        image_url: '',
+        has_image: 'false',
+        ...result,
+      }, req.path));
+    }
     return respondSafe200(res, result, 'Sử Dụng Vật Phẩm');
   } catch (err) {
     return respondSafe200(res, { success: false, message: err.message }, 'Lỗi /use');
@@ -5063,6 +5446,7 @@ app.post('/api/roll/autoroll', requireBackendApiKey, requireUpdateAck, async (re
     });
     return respondSafe200(res, result, 'Auto-Roll Gacha');
   } catch (err) {
+    console.error('[Server] /api/roll/autoroll error:', err);
     return respondSafe200(res, { success: false, message: err.message }, 'Lỗi Auto-Roll');
   } finally {
     req.off?.('aborted', onPrematureClose);
@@ -5095,17 +5479,17 @@ app.post('/api/quanli/action', requireBackendApiKey, requireUpdateAck, async (re
     const uid = getCleanParam(b.userId, b.user_id);
     const result = await performQuanliAction(uid, {
       action: getCleanParam(b.action, b.hanh_dong),
-      shop_id: b.shopId ?? b.shop_id,
-      slot_index: b.slotIndex ?? b.slot_index,
+      shop_id: stripAutorollPlaceholder(b.shopId) ?? stripAutorollPlaceholder(b.shop_id) ?? undefined,
+      slot_index: stripAutorollPlaceholder(b.slotIndex) ?? stripAutorollPlaceholder(b.slot_index) ?? undefined,
       shop_type: getCleanParam(b.shopType, b.shop_type),
       new_shop_type: getCleanParam(b.newShopType, b.new_shop_type),
       axis: getCleanParam(b.axis, b.truc),
-      steps: b.steps ?? b.so_cap ?? 1,
-      pet_id: b.petId ?? b.pet_id,
-      slot_pos: b.slotPos ?? b.slot_pos ?? 1,
-      tier: b.tier ?? b.goi ?? 1,
+      steps: stripAutorollPlaceholder(b.steps) ?? stripAutorollPlaceholder(b.so_cap) ?? 1,
+      pet_id: stripAutorollPlaceholder(b.petId) ?? stripAutorollPlaceholder(b.pet_id) ?? undefined,
+      slot_pos: stripAutorollPlaceholder(b.slotPos) ?? stripAutorollPlaceholder(b.slot_pos) ?? 1,
+      tier: stripAutorollPlaceholder(b.tier) ?? stripAutorollPlaceholder(b.goi) ?? 1,
       payment_method: getCleanParam(b.paymentMethod, b.payment_method) || 'essence',
-      amount_lt: b.amountLt ?? b.amount_lt ?? b.amount,
+      amount_lt: stripAutorollPlaceholder(b.amountLt) ?? stripAutorollPlaceholder(b.amount_lt) ?? stripAutorollPlaceholder(b.amount) ?? undefined,
       mode: getCleanParam(b.mode, b.allowance_mode, b.che_do),
       vacation_mode: b.vacationMode ?? b.vacation_mode,
     });
@@ -5474,7 +5858,7 @@ app.post('/api/fishing/sell', requireBackendApiKey, requireUpdateAck, async (req
       || b.sell_all === true
       || ['true', '1', 'all', 'sell_all'].includes(String(sellAllRaw || '').toLowerCase())
       || String(fishId || '').toLowerCase() === 'all';
-    const qty = b.qty ?? b.quantity ?? b.so_luong;
+    const qty = stripAutorollPlaceholder(b.qty) ?? stripAutorollPlaceholder(b.quantity) ?? stripAutorollPlaceholder(b.so_luong) ?? undefined;
     const result = await sellFishMarket(uid, { fishId: sellAll ? null : fishId, sellAll, qty }, getWave4UserOptsFromBody(b));
     return respondWave4Json(res, result, 'Chợ Linh Ngư');
   } catch (err) {
@@ -5492,7 +5876,7 @@ app.post('/api/fishing/shop', requireBackendApiKey, requireUpdateAck, async (req
     const targetId = getCleanParam(b.targetId, b.target_id)
       ?? getCleanParam(b.itemId, b.item_id)
       ?? getCleanParam(b.rodId, b.baitId);
-    const qty = b.qty ?? b.quantity ?? b.so_luong ?? 1;
+    const qty = stripAutorollPlaceholder(b.qty) ?? stripAutorollPlaceholder(b.quantity) ?? stripAutorollPlaceholder(b.so_luong) ?? 1;
     const paymentMethod = getCleanParam(b.paymentMethod, b.payment_method);
     const result = await fishingShopAction(uid, { action, targetId, qty, paymentMethod }, getWave4UserOptsFromBody(b));
     return respondWave4Json(res, result, 'Ngư Cụ Các');
@@ -5539,7 +5923,7 @@ app.post('/api/fishing/aquarium', requireBackendApiKey, requireUpdateAck, async 
     const uid = getCleanParam(b.userId, b.user_id) || '';
     const action = getCleanParam(b.action, b.hanh_dong) ?? getCleanParam(b.mode);
     const fishId = getCleanParam(b.fishId, b.fish_id) ?? getCleanParam(b.targetId, b.ca_id);
-    const slotIndex = b.slotIndex ?? b.slot_index ?? b.slot ?? b.o_so;
+    const slotIndex = stripAutorollPlaceholder(b.slotIndex) ?? stripAutorollPlaceholder(b.slot_index) ?? stripAutorollPlaceholder(b.slot) ?? stripAutorollPlaceholder(b.o_so) ?? undefined;
     const result = await manageAquarium(uid, { action, fishId, slotIndex }, getWave4UserOptsFromBody(b));
     return respondWave4Json(res, result, 'Bể Thủy Cung Tiên Phủ');
   } catch (err) {
@@ -5802,9 +6186,9 @@ const isMain = (process.argv[1] && fileURLToPath(import.meta.url) === path.resol
 if (isMain) {
   const server = app.listen(PORT, () => {
     console.log(`====================================================`);
-    console.log(`🌸 SuMi Family Profile Backend v${LATEST_VERSION} running on port ${PORT}`);
-    console.log(`👉 Health check: http://localhost:${PORT}/health`);
-    console.log(`👉 Fuyumi Profile Card (${CANVAS_RENDER_DEFAULTS.profile.width}x${CANVAS_RENDER_DEFAULTS.profile.height}): http://localhost:${PORT}/api/profile/757091869183311872`);
+    console.log(`[SuMi] SuMi Family Profile Backend v${LATEST_VERSION} running on port ${PORT}`);
+    console.log(`  -> Health check: http://localhost:${PORT}/health`);
+    console.log(`  -> Fuyumi Profile Card (${CANVAS_RENDER_DEFAULTS.profile.width}x${CANVAS_RENDER_DEFAULTS.profile.height}): http://localhost:${PORT}/api/profile/757091869183311872`);
     console.log(`====================================================`);
     setTimeout(() => {
       warmRuntimeConfigCache().catch((err) => {

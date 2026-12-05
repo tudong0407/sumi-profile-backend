@@ -204,6 +204,8 @@ function formatSurvivalSuffix(surv) {
   return surv.tooWeak ? ` ${uiEm('ui_skull_ko')} *(Quá yếu so với map — chắc chắn tử nạn!)*` : '';
 }
 
+const EXPLORER_MAP_CDN_URL = publicAssetUrl('assets/maps/explorer_world_map_v14.webp');
+
 function explorerError(status, error, title, message, extra = {}) {
   return {
     success: false,
@@ -212,6 +214,7 @@ function explorerError(status, error, title, message, extra = {}) {
     title,
     description: message,
     message,
+    map_image_url: EXPLORER_MAP_CDN_URL || '',
     ...extra,
   };
 }
@@ -688,7 +691,7 @@ export async function getExplorerHub(userId, opts = {}) {
     has_saved_loadout: details.hasSavedLoadout,
     injured_count: injuredPets.length,
     loadout_power: details.power,
-    map_image_url: publicAssetUrl('assets/maps/explorer_world_map_v14.webp'),
+    map_image_url: EXPLORER_MAP_CDN_URL || publicAssetUrl('assets/maps/explorer_world_map_v14.webp'),
     title: `${em('explorer_world_map_v14')} TRUNG TÂM KHÁM PHÁ ĐẠI LỤC CỬU CHÂU (/explorer)`,
     description: desc,
     message: desc,
@@ -700,11 +703,23 @@ export async function switchExplorerLoadoutSlot(userId, rawSlot, opts = {}) {
   if (!cleanId) return explorerError(400, 'INVALID_USER_ID', `${uiEm('ui_warn')} LỖI LOADOUT`, 'ID không hợp lệ.');
   if (!supabase) return explorerError(503, 'DB_UNAVAILABLE', `${uiEm('ui_warn')} LỖI HỆ THỐNG`, 'Supabase chưa sẵn sàng.');
 
+  const targetSlot = Number(rawSlot) || 1;
   const { switchLoadout } = await import('./loadoutService.js');
-  const sw = await switchLoadout(cleanId, Number(rawSlot) || 1, opts);
+  const sw = await switchLoadout(cleanId, targetSlot, { ...opts, skipInventoryView: true });
+  if (!sw?.success) {
+    return explorerError(
+      sw?.status || 400,
+      sw?.error || 'LOADOUT_SWITCH_FAILED',
+      `${uiEm('ui_warn')} KHÔNG THỂ ĐỔI BỘ KHÁM PHÁ`,
+      sw?.message || 'Không thể chuyển bộ trang bị lúc này.',
+    );
+  }
   const hub = await getExplorerHub(cleanId, opts);
-  if (hub && sw?.bannerText) {
+  if (hub && sw.bannerText) {
+    const bannerPrefix = `${em('su_sparkle')} ${sw.bannerText}\n\n`;
     hub.bannerText = sw.bannerText;
+    hub.description = `${bannerPrefix}${hub.description || ''}`;
+    hub.message = `${bannerPrefix}${hub.message || ''}`;
   }
   return hub;
 }
@@ -998,7 +1013,7 @@ export async function selectExplorerPlanStep(userId, step, rawValue) {
       success: true,
       step: 'choose_map',
       selected_duration: validHrs,
-      map_image_url: publicAssetUrl('assets/maps/explorer_world_map_v14.webp'),
+      map_image_url: EXPLORER_MAP_CDN_URL || publicAssetUrl('assets/maps/explorer_world_map_v14.webp'),
       title: `${em('explorer_world_map_v14')} BƯỚC 2/3 — CHỌN ĐỊA DANH KHÁM PHÁ (MỐC ${validHrs} GIỜ)`,
       description: [
         `• **Đội Hình:** ${details.chosenPet ? `${petEmoji(details.chosenPet.pet_type)} **${details.chosenPet.pet_name}**` : '*Chưa chọn*'} — **${details.power.toLocaleString('vi-VN')} Lực**`,
@@ -1456,29 +1471,34 @@ async function addInventoryConsumable(userId, itemId, qty) {
 }
 
 async function grantEquipmentPreserveGrade(userId, itemId, grade = 'D', source = 'explorer') {
-  const cleanGrade = normalizeEnchantGrade(grade);
-  const gradeOrder = { D: 1, C: 2, B: 3, A: 4, S: 5 };
-  const isSalvage = source === 'explorer_salvage';
-  const { data: ex } = await supabase
-    .from('user_pet_items')
-    .select('id, quantity, non_gacha_qty, enchant_grade')
-    .eq('user_id', userId)
-    .eq('item_id', itemId)
-    .maybeSingle();
-  if (ex) {
-    const bestGrade = (gradeOrder[cleanGrade] || 1) > (gradeOrder[normalizeEnchantGrade(ex.enchant_grade)] || 1)
-      ? cleanGrade
-      : normalizeEnchantGrade(ex.enchant_grade);
-    const patch = { quantity: Number(ex.quantity || 1) + 1, enchant_grade: bestGrade };
-    if (isSalvage) {
-      patch.non_gacha_qty = Number(ex.non_gacha_qty || 0) + 1;
-    }
-    await supabase
+  try {
+    const cleanGrade = normalizeEnchantGrade(grade);
+    const gradeOrder = { D: 1, C: 2, B: 3, A: 4, S: 5 };
+    const isSalvage = source === 'explorer_salvage';
+    const { data: ex, error: readErr } = await supabase
       .from('user_pet_items')
-      .update(patch)
-      .eq('id', ex.id);
-  } else {
-    await supabase.from('user_pet_items').insert({
+      .select('id, quantity, non_gacha_qty, enchant_grade')
+      .eq('user_id', userId)
+      .eq('item_id', itemId)
+      .maybeSingle();
+    if (readErr) {
+      return { ok: false, error: readErr };
+    }
+    if (ex) {
+      const bestGrade = (gradeOrder[cleanGrade] || 1) > (gradeOrder[normalizeEnchantGrade(ex.enchant_grade)] || 1)
+        ? cleanGrade
+        : normalizeEnchantGrade(ex.enchant_grade);
+      const patch = { quantity: Number(ex.quantity || 1) + 1, enchant_grade: bestGrade };
+      if (isSalvage) {
+        patch.non_gacha_qty = Number(ex.non_gacha_qty || 0) + 1;
+      }
+      const { error: updErr } = await supabase
+        .from('user_pet_items')
+        .update(patch)
+        .eq('id', ex.id);
+      return { ok: !updErr, error: updErr || null };
+    }
+    const { error: insErr } = await supabase.from('user_pet_items').insert({
       user_id: userId,
       item_id: itemId,
       equipped_to_pet: null,
@@ -1490,6 +1510,9 @@ async function grantEquipmentPreserveGrade(userId, itemId, grade = 'D', source =
       quantity: 1,
       ...(isSalvage ? { non_gacha_qty: 1 } : {}),
     });
+    return { ok: !insErr, error: insErr || null };
+  } catch (err) {
+    return { ok: false, error: err };
   }
 }
 
@@ -1561,6 +1584,9 @@ export async function claimExpedition(userId, opts = {}) {
       );
     }
 
+    let creditedLt = 0;
+    const creditedConsumables = [];
+
     try {
       if (survived) {
         const cfg = getRuntimeConfig('explorer');
@@ -1591,6 +1617,7 @@ export async function claimExpedition(userId, opts = {}) {
           if (!ltRes.ok) {
             throw new Error(`Grant explorer LT failed: ${ltRes.error || 'UNKNOWN'}`);
           }
+          creditedLt = earnedLt;
         }
 
         // 2. Quà rớt theo mốc thời gian (hỗ trợ extra_items / replace_loot từ admin_override nếu có)
@@ -1653,6 +1680,7 @@ export async function claimExpedition(userId, opts = {}) {
 
         for (const [iid, qty] of gainedItems.entries()) {
           await addInventoryConsumable(cleanId, iid, qty);
+          creditedConsumables.push([iid, qty]);
         }
 
         // 4. Trả Pet về trạng thái 'ready' và đồng bộ lại đồng hồ mua sắm tránh tính bù ngày đi /explorer
@@ -1674,16 +1702,25 @@ export async function claimExpedition(userId, opts = {}) {
             const itemDef = EQUIPMENT_BY_ID[ge?.item_id];
             if (!itemDef) continue;
             const cleanGr = normalizeEnchantGrade(ge.enchant_grade || 'C');
-            await grantEquipmentPreserveGrade(cleanId, itemDef.item_id, cleanGr, 'explorer_drop');
-            grantedCustomEquips.push({ item_id: itemDef.item_id, item_name: itemDef.item_name, enchant_grade: cleanGr });
-            if (!mythicWeaponDrop) mythicWeaponDrop = itemDef;
+            const grRes = await grantEquipmentPreserveGrade(cleanId, itemDef.item_id, cleanGr, 'explorer_drop');
+            if (grRes.ok) {
+              grantedCustomEquips.push({ item_id: itemDef.item_id, item_name: itemDef.item_name, enchant_grade: cleanGr });
+              if (!mythicWeaponDrop) mythicWeaponDrop = itemDef;
+            } else {
+              console.error(`[Explorer] Failed to grant custom equip (${itemDef.item_id}) for ${cleanId}:`, grRes.error);
+            }
           }
         } else if (!replaceLoot && (opts.forceMythicWeapon === true || rng() < mythicWeaponDropChance)) {
           const mythicWeapons = EQUIPMENT_CATALOG.filter((e) => e.item_type === 'weapon' && e.rarity_key === 'mythic' && !e.is_unique && !e.is_exclusive_fuyumi);
           if (mythicWeapons.length > 0) {
             const w = mythicWeapons[Math.floor(rng() * mythicWeapons.length) % mythicWeapons.length];
-            await grantEquipmentPreserveGrade(cleanId, w.item_id, 'C', 'explorer_mythic_drop');
-            mythicWeaponDrop = w;
+            const mwRes = await grantEquipmentPreserveGrade(cleanId, w.item_id, 'C', 'explorer_mythic_drop');
+            if (mwRes.ok) {
+              mythicWeaponDrop = w;
+            } else {
+              console.error(`[Explorer] Failed to grant mythicWeaponDrop (${w.item_id}) for ${cleanId}:`, mwRes.error);
+              mythicWeaponDrop = null;
+            }
           }
         }
 
@@ -1736,8 +1773,19 @@ export async function claimExpedition(userId, opts = {}) {
             .select('*')
             .maybeSingle();
           if (pickedRow) {
-            await grantEquipmentPreserveGrade(cleanId, pickedRow.item_id, pickedRow.enchant_grade, 'explorer_salvage');
-            salvagedDrop = pickedRow;
+            const salvRes = await grantEquipmentPreserveGrade(cleanId, pickedRow.item_id, pickedRow.enchant_grade, 'explorer_salvage');
+            if (salvRes.ok) {
+              salvagedDrop = pickedRow;
+            } else {
+              console.error(`[Explorer] Failed to grant admin salvagedDrop (${pickedRow.item_id}) for ${cleanId}:`, salvRes.error);
+              await Promise.resolve(
+                supabase
+                  .from('explorer_map_drops')
+                  .update({ status: 'available', claimed_by_user_id: null, claimed_at: null })
+                  .eq('drop_id', pickedRow.drop_id),
+              ).catch(() => {});
+              salvagedDrop = null;
+            }
           }
         }
         const { data: candidates } = !salvagedDrop ? await supabase
@@ -1762,8 +1810,19 @@ export async function claimExpedition(userId, opts = {}) {
               .select('*')
               .maybeSingle();
             if (claimedRow) {
-              await grantEquipmentPreserveGrade(cleanId, claimedRow.item_id, claimedRow.enchant_grade, 'explorer_salvage');
-              salvagedDrop = claimedRow;
+              const salvRes = await grantEquipmentPreserveGrade(cleanId, claimedRow.item_id, claimedRow.enchant_grade, 'explorer_salvage');
+              if (salvRes.ok) {
+                salvagedDrop = claimedRow;
+              } else {
+                console.error(`[Explorer] Failed to grant salvagedDrop (${claimedRow.item_id}) for ${cleanId}:`, salvRes.error);
+                await Promise.resolve(
+                  supabase
+                    .from('explorer_map_drops')
+                    .update({ status: 'available', claimed_by_user_id: null, claimed_at: null })
+                    .eq('drop_id', claimedRow.drop_id),
+                ).catch(() => {});
+                salvagedDrop = null;
+              }
               break;
             }
           }
@@ -1784,13 +1843,15 @@ export async function claimExpedition(userId, opts = {}) {
           salvagedDrop: salvagedDrop ? { drop_id: salvagedDrop.drop_id, item_id: salvagedDrop.item_id, enchant_grade: salvagedDrop.enchant_grade } : null,
         };
 
-        await supabase
-          .from('explorer_expeditions')
-          .update({ outcome_json: outcome, updated_at: nowIso })
-          .eq('expedition_id', exp.expedition_id);
+        await Promise.resolve(
+          supabase
+            .from('explorer_expeditions')
+            .update({ outcome_json: outcome, updated_at: nowIso })
+            .eq('expedition_id', exp.expedition_id),
+        ).catch((err) => console.error(`[Explorer] Failed saving outcome_json for ${exp.expedition_id}:`, err));
 
         const { invalidateInventoryCache } = await import('./inventoryService.js');
-        await invalidateInventoryCache(cleanId);
+        await Promise.resolve(invalidateInventoryCache(cleanId)).catch(() => {});
 
         const lootText = Array.from(gainedItems.entries())
           .map(([iid, qty]) => `${em(iid)} ×${qty}`)
@@ -1822,7 +1883,7 @@ export async function claimExpedition(userId, opts = {}) {
             : '',
         ].filter(Boolean);
 
-        await trackQuestActivity(cleanId, { explorerDelta: 1 });
+        await Promise.resolve(trackQuestActivity(cleanId, { explorerDelta: 1 })).catch(() => null);
         const expBondPts = Number(exp.duration_hours) >= 12 ? 25 : Number(exp.duration_hours) >= 6 ? 18 : Number(exp.duration_hours) >= 3 ? 14 : 10;
         await grantCombatBondPoints(cleanId, 'explorer', expBondPts, { now }).catch(() => null);
 
@@ -2009,12 +2070,19 @@ export async function claimExpedition(userId, opts = {}) {
         message: lines.join('\n'),
       };
     } catch (err) {
-      await supabase
-        .from('explorer_expeditions')
-        .update({ status: 'active', updated_at: new Date().toISOString() })
-        .eq('expedition_id', exp.expedition_id)
-        .eq('status', 'claimed')
-        .catch(() => {});
+      if (creditedLt > 0) {
+        await adjustUserLinhThachAtomic(cleanId, -creditedLt, { client: supabase }).catch(() => {});
+      }
+      for (const [iid, qty] of creditedConsumables) {
+        await adjustInventoryQtyAtomic(cleanId, iid, 'consumable', -qty, null, { client: supabase }).catch(() => {});
+      }
+      await Promise.resolve(
+        supabase
+          .from('explorer_expeditions')
+          .update({ status: 'active', updated_at: new Date().toISOString() })
+          .eq('expedition_id', exp.expedition_id)
+          .eq('status', 'claimed'),
+      ).catch(() => {});
       throw err;
     }
   });
@@ -2124,7 +2192,7 @@ export async function getExplorerMapBoard(userId = null) {
 
   return {
     success: true,
-    map_image_url: publicAssetUrl('assets/maps/explorer_world_map_v14.webp'),
+    map_image_url: EXPLORER_MAP_CDN_URL || publicAssetUrl('assets/maps/explorer_world_map_v14.webp'),
     title: `${em('explorer_world_map_v14')} BẢN ĐỒ ĐẠI LỤC CỬU CHÂU — 12 ĐỊA DANH KHÁM PHÁ`,
     description: [...lines, ...summary].join('\n'),
   };

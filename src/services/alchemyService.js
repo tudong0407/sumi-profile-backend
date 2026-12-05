@@ -17,12 +17,16 @@ let supabase = _supabase;
 export function __setSupabaseMockForAlchemy(mockClient) {
   supabase = mockClient === undefined ? _supabase : mockClient;
 }
-import { em, uiEm, farmEmoji } from '../config/emojiHelper.js';
+import { em, uiEm, farmEmoji, realmEmoji } from '../config/emojiHelper.js';
 import {
   sanitizeUserId,
   ensureUserInitializedWithClient,
   pickCleanDisplayValue,
+  getRealmByLevel,
+  getMaxRoleSlotsByLevel,
 } from './profileService.js';
+import { computeTotalAccumulatedExp, decomposeTotalExp } from './economyService.js';
+import { computeLevelUpLinhThachReward } from './expService.js';
 import { getVnDateKey, getEffectiveLuckAndFortune } from './luckAndFortuneService.js';
 import { trackQuestActivity } from './questService.js';
 import { invalidateInventoryCache } from './inventoryService.js';
@@ -1054,14 +1058,32 @@ export async function harvestBatch(userId, opts = {}) {
       }
     }
 
+    const curLvl = Math.max(1, Number(user.level || 1));
+    const totalAccExp = computeTotalAccumulatedExp(curLvl, Number(user.exp || 0));
+    const nextProgress = decomposeTotalExp(totalAccExp + totalGainExp);
+    const leveledUp = nextProgress.level > curLvl;
+    const currentHighestClaimed = Math.max(curLvl, Number(user.highest_level_claimed) || 1);
+    const lvlLtReward = leveledUp
+      ? computeLevelUpLinhThachReward(currentHighestClaimed, nextProgress.level)
+      : { totalReward: 0, newHighestClaimed: currentHighestClaimed };
+    const nextMaxRoleSlots = Math.max(Number(user.max_role_slots) || 1, getMaxRoleSlotsByLevel(nextProgress.level));
+    const totalLtCredit = totalGainLt + lvlLtReward.totalReward;
+
+    const expAndLevelPatch = {
+      exp: nextProgress.exp,
+      level: nextProgress.level,
+      max_role_slots: nextMaxRoleSlots,
+      ...(lvlLtReward.newHighestClaimed > (Number(user.highest_level_claimed) || 1)
+        ? { highest_level_claimed: lvlLtReward.newHighestClaimed }
+        : {}),
+      ...(consumedFishPearl ? { alchemy_fish_pearl_active: false } : {}),
+    };
+
     let nextUser;
     if (supabase) {
-      nextUser = await updateUserRow(cleanId, {
-        exp: Number(user.exp || 0) + totalGainExp,
-        ...(consumedFishPearl ? { alchemy_fish_pearl_active: false } : {}),
-      });
-      if (totalGainLt > 0) {
-        const ltRes = await adjustUserLinhThachAtomic(cleanId, totalGainLt, { client: supabase });
+      nextUser = await updateUserRow(cleanId, expAndLevelPatch);
+      if (totalLtCredit > 0) {
+        const ltRes = await adjustUserLinhThachAtomic(cleanId, totalLtCredit, { client: supabase });
         if (!ltRes.ok) {
           throw new Error(`Alchemy harvest LT credit failed: ${ltRes.error || 'UNKNOWN'}`);
         }
@@ -1069,19 +1091,26 @@ export async function harvestBatch(userId, opts = {}) {
       }
     } else {
       nextUser = await updateUserRow(cleanId, {
-        linh_thach: Number(user.linh_thach ?? user.coins ?? 0) + totalGainLt,
-        exp: Number(user.exp || 0) + totalGainExp,
-        ...(consumedFishPearl ? { alchemy_fish_pearl_active: false } : {}),
+        linh_thach: Number(user.linh_thach ?? user.coins ?? 0) + totalLtCredit,
+        ...expAndLevelPatch,
       });
     }
     const nextProfile = await saveProfile(cleanId, {
       total_batches_completed: Number(profile.total_batches_completed || 0) + completedCount,
     });
 
-    if (supabase && completedCount > 0) {
-      await trackQuestActivity(cleanId, { craft: completedCount }).catch(() => null);
+    if (supabase && (completedCount > 0 || totalGainExp > 0)) {
+      await trackQuestActivity(cleanId, { craftDelta: completedCount, expDelta: totalGainExp, now }).catch(() => null);
     }
     invalidateInventoryCache(cleanId);
+
+    if (leveledUp) {
+      const realmName = getRealmByLevel(nextProgress.level);
+      const lvlLtNote = lvlLtReward.totalReward > 0
+        ? ` • Thưởng vượt cấp: **+${lvlLtReward.totalReward.toLocaleString('vi-VN')} LT**`
+        : '';
+      resultLines.push(`${em('su_level_up')} **ĐỘT PHÁ CẢNH GIỚI:** Lên **Lv.${nextProgress.level}** — ${realmEmoji(nextProgress.level)} **${realmName}**${lvlLtNote}!`);
+    }
 
     const displayName = pickCleanDisplayValue(nextUser.username, `TuSi_${cleanId}`);
     const newCoins = Number(nextUser.linh_thach ?? nextUser.coins ?? 0);

@@ -886,7 +886,7 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
 
   const [rolesRes, clanRes, bondInfo, fortuneInfo, absCharmRuns] = await Promise.all([
     supabase
-      ? supabase.from('user_roles').select('role_id, role_name, is_permanent, expires_at').eq('user_id', cleanId).eq('is_equipped', true)
+      ? supabase.from('user_roles').select('role_id, role_name, is_permanent, expires_at, equipped_slot').eq('user_id', cleanId).eq('is_equipped', true)
       : Promise.resolve({ data: [] }),
     supabase && user.clan_id
       ? supabase.from('clans').select('clan_id, clan_name, clan_tag, clan_level').eq('clan_id', user.clan_id).maybeSingle()
@@ -909,6 +909,7 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
   const levelDailyLtPct = Number(levelBuff?.dailyLtPct || 0);
   const levelPetPowerPct = Number(levelBuff?.petPowerPct || 0);
 
+  const maxRoleSlots = getMaxRoleSlotsByLevel(level);
   const seenRoleIds = new Set();
   const equippedRoleItems = [];
   let equippedRolesExpPct = 0;
@@ -917,6 +918,7 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
   let roleShopDiscountRaw = 0;
   let roleGachaDiscountRaw = 0;
   for (const r of (rolesRes?.data || [])) {
+    if (r.equipped_slot != null && Number(r.equipped_slot) > maxRoleSlots) continue;
     const rid = String(r.role_id || '').trim();
     if (!rid || seenRoleIds.has(rid)) continue;
     const isAlive = r.is_permanent || !r.expires_at || new Date(r.expires_at) > now;
@@ -1068,8 +1070,8 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
     '',
     `**${em('su_linhthach')} 3. LINH THẠCH, CHIẾN LỰC & GIẢM GIÁ**`,
     `• **LT Toàn Nguồn (\`/pet\`):** **+${bondAllSourceLtPct}%**`,
-    `• **Thưởng \`/daily\`:** **+${totalDailyLtPct}%**`,
-    `${indent1} Role: **+${equippedRolesDailyLtPct}%** • Viền/Nền: **+${cosmeticDailyJobLtPct}%** • Gia Tộc: **+${clanLtPct}%** • Chuỗi: **+${longStreakDailyLtPct}%**`,
+    `• **Thưởng \`/daily\`:** **${totalDailyLtPct >= 0 ? '+' : ''}${totalDailyLtPct}%**`,
+    `${indent1} Mốc Lv: **+${levelDailyLtPct}%** • Role: **+${equippedRolesDailyLtPct}%** • Viền/Nền: **+${cosmeticDailyJobLtPct}%** • Thiện Cảm: **+${bondAllSourceLtPct}%** • Gia Tộc: **+${clanLtPct}%** • Chuỗi: **+${longStreakDailyLtPct}%**${fortuneLtPct !== 0 ? ` • Quẻ: **${fortuneLtPct >= 0 ? '+' : ''}${fortuneLtPct}%**` : ''}`,
     `• **Lực Chiến Pet Chính:** **+${totalPetPowerPct}%**`,
     `${indent1} Thiện Cảm (\`/pet\`): **+${bondPetPowerPct}%** • Role: **+${levelPetPowerPct + equippedRolesPetPowerPct}%** • Phu Thê: **+${marriagePetPowerPct}%**`,
     `• **EXP \`/upgrade\` Pet:** **+${bondPetUpgradeExpPct}%** • **Giảm Giá:** Shop **-${shopDiscountPct}%** • \`/roll\` **-${gachaDiscountPct}%**`,

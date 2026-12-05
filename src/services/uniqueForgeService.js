@@ -728,24 +728,36 @@ function formatUniqueResultMeta(cand, enchantGrade = null, ownerId = null) {
   };
 }
 
+function finalizeForgeError(res, defaultTitle = `${uiEm('ui_warn')} KHÔNG THỂ DUNG LUYỆN ĐỘC NHẤT`) {
+  const msg = String(res.description || res.message || '');
+  return {
+    ...res,
+    success: false,
+    title: res.title || defaultTitle,
+    color: res.needs_confirm ? (res.color || '#f59e0b') : '#ef4444',
+    description: msg,
+    message: String(res.message || msg),
+  };
+}
+
 export async function getUniqueForgeHub(userId, opts = {}) {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId) {
-    return {
-      success: false,
+    return finalizeForgeError({
       status: 400,
       error: 'INVALID_USER_ID',
+      title: `${uiEm('ui_warn')} ID KHÔNG HỢP LỆ`,
       message: 'ID người dùng không hợp lệ.',
-    };
+    });
   }
   const client = opts.supabase !== undefined ? opts.supabase : defaultSupabase;
   if (!client) {
-    return {
-      success: false,
+    return finalizeForgeError({
       status: 503,
       error: 'DB_UNAVAILABLE',
+      title: `${uiEm('ui_warn')} HỆ THỐNG ĐANG BẬN`,
       message: 'Supabase chưa sẵn sàng.',
-    };
+    });
   }
 
   const now = opts.now instanceof Date ? opts.now : new Date();
@@ -756,12 +768,12 @@ export async function getUniqueForgeHub(userId, opts = {}) {
     queryAvailableUniqueCandidates(client, 'vault'),
   ]);
   if (!user) {
-    return {
-      success: false,
+    return finalizeForgeError({
       status: 404,
       error: 'USER_NOT_FOUND',
+      title: `${uiEm('ui_warn')} KHÔNG TÌM THẤY HỒ SƠ`,
       message: 'Không tìm thấy hồ sơ tu sĩ.',
-    };
+    });
   }
 
   const fodder = buildEligibleFodderEntries(pets, items, domains, locks);
@@ -837,32 +849,32 @@ export async function getUniqueForgeHub(userId, opts = {}) {
 export async function executeUniqueForge(userId, door, opts = {}) {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId) {
-    return {
-      success: false,
+    return finalizeForgeError({
       status: 400,
       error: 'INVALID_USER_ID',
+      title: `${uiEm('ui_warn')} ID KHÔNG HỢP LỆ`,
       message: 'ID người dùng không hợp lệ.',
-    };
+    });
   }
 
   const cleanDoor = typeof door === 'string' ? door.trim().toLowerCase() : '';
   if (cleanDoor !== 'pet' && cleanDoor !== 'vault') {
-    return {
-      success: false,
+    return finalizeForgeError({
       status: 400,
       error: 'INVALID_FORGE_DOOR',
+      title: `${uiEm('ui_warn')} CỬA DUNG LUYỆN KHÔNG HỢP LỆ`,
       message: 'Cửa Dung Luyện Độc Nhất chỉ hỗ trợ `pet` (**Dung Luyện Linh Thú**) hoặc `vault` (**Dung Luyện Vạn Bảo Ngẫu Nhiên**).',
-    };
+    });
   }
 
   const client = opts.supabase !== undefined ? opts.supabase : defaultSupabase;
   if (!client) {
-    return {
-      success: false,
+    return finalizeForgeError({
       status: 503,
       error: 'DB_UNAVAILABLE',
+      title: `${uiEm('ui_warn')} HỆ THỐNG ĐANG BẬN`,
       message: 'Supabase chưa sẵn sàng.',
-    };
+    });
   }
 
   const now = opts.now instanceof Date ? opts.now : new Date();
@@ -877,71 +889,71 @@ export async function executeUniqueForge(userId, door, opts = {}) {
     ]);
 
     if (!user) {
-      return {
-        success: false,
+      return finalizeForgeError({
         status: 404,
         error: 'USER_NOT_FOUND',
+        title: `${uiEm('ui_warn')} KHÔNG TÌM THẤY HỒ SƠ`,
         message: 'Không tìm thấy hồ sơ tu sĩ.',
-      };
+      });
     }
 
     const nextAtMs = user.unique_forge_next_at ? new Date(user.unique_forge_next_at).getTime() : 0;
     if (Number.isFinite(nextAtMs) && nextAtMs > nowMs) {
       const remMs = nextAtMs - nowMs;
-      return {
-        success: false,
+      return finalizeForgeError({
         status: 400,
         error: 'FORGE_COOLDOWN_ACTIVE',
+        title: `${uiEm('ui_clock_timer')} LÒ DUNG LUYỆN ĐANG HỒI CHIÊU`,
         next_at: user.unique_forge_next_at,
         remaining_ms: remMs,
         message: `${em('v22_unique_forge_cauldron')} Lò **Dung Luyện Độc Nhất** đang hồi chiêu! Còn **${formatRemainingDurationVi(remMs)}** nữa *(hoặc dùng ${em('unique_forge_reset_card')} **Thẻ Tẩy Trần Dung Luyện** để xóa ngay)*.`,
-      };
+      });
     }
 
     if (poolInfo.avail.length === 0) {
-      return {
-        success: false,
+      return finalizeForgeError({
         status: 400,
         error: 'UNIQUE_POOL_EXHAUSTED',
+        title: `${em('v22_unique_forge_cauldron')} BẢO VẬT ĐỘC NHẤT ĐÃ HẾT`,
         door: cleanDoor,
         message: `${em('v22_unique_forge_cauldron')} Toàn bộ vật phẩm **Độc Nhất** của cửa **${cleanDoor === 'pet' ? 'Linh Thú' : 'Vạn Bảo'}** trên server đều đã có chủ! Đã hủy dung luyện và giữ nguyên toàn bộ phôi + Linh Thạch.`,
-      };
+      });
     }
 
     const fodder = buildEligibleFodderEntries(pets, items, domains, locks);
     if (fodder.totalUsable < UNIQUE_FORGE_FODDER_REQUIRED) {
-      return {
-        success: false,
+      return finalizeForgeError({
         status: 400,
         error: 'INSUFFICIENT_FODDER',
+        title: `${uiEm('ui_warn')} CHƯA ĐỦ PHÔI THẦN THOẠI`,
         usable_count: fodder.totalUsable,
         required_count: UNIQUE_FORGE_FODDER_REQUIRED,
         message: `${uiEm('ui_warn')} Chưa đủ **${UNIQUE_FORGE_FODDER_REQUIRED}** phôi Thần Thoại thường hợp lệ! Hiện có **${fodder.totalUsable}/${UNIQUE_FORGE_FODDER_REQUIRED}** phôi sạch *(đã loại phôi Shop Ngày / nhặt xác Explorer & đồ đang khóa/xuất trận)*.`,
-      };
+      });
     }
 
     const currentBal = Number(user.linh_thach || 0);
     if (currentBal < UNIQUE_FORGE_COST_LT) {
-      return {
-        success: false,
+      return finalizeForgeError({
         status: 400,
         error: 'INSUFFICIENT_LINH_THACH',
+        title: `${uiEm('ui_warn')} CHƯA ĐỦ LINH THẠCH`,
         required: UNIQUE_FORGE_COST_LT,
         balance: currentBal,
         message: `${uiEm('ui_warn')} Cần **${UNIQUE_FORGE_COST_LT.toLocaleString('vi-VN')}** ${em('su_linhthach')} để khai lò Dung Luyện Độc Nhất *(hiện có: **${currentBal.toLocaleString('vi-VN')} LT**)*.`,
-      };
+      });
     }
 
     const plan = selectFodderPlan(fodder.entries, UNIQUE_FORGE_FODDER_REQUIRED);
     if (plan.remaining > 0) {
-      return {
-        success: false,
+      return finalizeForgeError({
         status: 400,
         error: 'INSUFFICIENT_FODDER',
+        title: `${uiEm('ui_warn')} CHƯA ĐỦ PHÔI THẦN THOẠI`,
         usable_count: fodder.totalUsable,
         required_count: UNIQUE_FORGE_FODDER_REQUIRED,
         message: `${uiEm('ui_warn')} Không đủ **${UNIQUE_FORGE_FODDER_REQUIRED}** phôi sạch khả dụng.`,
-      };
+      });
     }
 
     if (plan.highValueFodder.length > 0 && opts.confirmedHighValue !== true) {
@@ -988,14 +1000,14 @@ export async function executeUniqueForge(userId, door, opts = {}) {
     // Step 1: Deduct 25,000 LT atomically
     const ltDed = await adjustUserLinhThachAtomic(cleanId, -UNIQUE_FORGE_COST_LT, { client });
     if (!ltDed.ok) {
-      return {
-        success: false,
+      return finalizeForgeError({
         status: 400,
         error: ltDed.error === 'INSUFFICIENT_LT' ? 'INSUFFICIENT_LINH_THACH' : (ltDed.error || 'LT_DEDUCT_FAILED'),
+        title: `${uiEm('ui_warn')} CHƯA ĐỦ LINH THẠCH`,
         required: UNIQUE_FORGE_COST_LT,
         balance: Number(ltDed.newBalance ?? currentBal),
         message: `${uiEm('ui_warn')} Không đủ **${UNIQUE_FORGE_COST_LT.toLocaleString('vi-VN')}** ${em('su_linhthach')} để dung luyện!`,
-      };
+      });
     }
     let nextBal = Number(ltDed.newBalance ?? (currentBal - UNIQUE_FORGE_COST_LT));
 
@@ -1036,6 +1048,7 @@ export async function executeUniqueForge(userId, door, opts = {}) {
         }
       }
     } catch (fodderErr) {
+      console.error(`[UniqueForge] Fodder consumption failed for user ${cleanId}:`, fodderErr);
       const rbRes = await restoreFodderRollbacks(client, rollbacks);
       if (!rbRes.ok) {
         console.error(`[UniqueForge] Fodder rollback incomplete (${rbRes.failedCount} failed) for user ${cleanId}`);
@@ -1044,7 +1057,17 @@ export async function executeUniqueForge(userId, door, opts = {}) {
       if (!refundRes?.ok) {
         console.error(`[UniqueForge] LT refund failed during fodder error for user ${cleanId}:`, refundRes?.error);
       }
-      throw fodderErr;
+      const rbFull = Boolean(rbRes.ok && refundRes?.ok);
+      return finalizeForgeError({
+        status: 500,
+        error: 'FORGE_FODDER_UPDATE_FAILED',
+        rolled_back: rbRes.ok,
+        lt_refunded: Boolean(refundRes?.ok),
+        title: `${uiEm('ui_warn')} GIÁN ĐOẠN TIÊU HAO PHÔI DUNG LUYỆN`,
+        message: rbFull
+          ? `${uiEm('ui_warn')} Quá trình thu nhận phôi gặp gián đoạn tạm thời! Hệ thống đã **hoàn trả đầy đủ phôi + 25.000 ${em('su_linhthach')}** và không tính hồi chiêu.`
+          : `${uiEm('ui_warn')} Quá trình thu nhận phôi gặp gián đoạn và hoàn tác chưa trọn vẹn — vui lòng liên hệ Quản trị viên để kiểm tra lại phôi/LT.`,
+      });
     }
 
     // Step 3: Insert 1 unowned Unique with up to 3 total attempts on Postgres 23505
@@ -1065,6 +1088,7 @@ export async function executeUniqueForge(userId, door, opts = {}) {
         break;
       }
       if (String(insErr.code) !== '23505') {
+        console.error(`[UniqueForge] Insert candidate failed for user ${cleanId}:`, insErr);
         const rbRes = await restoreFodderRollbacks(client, rollbacks);
         if (!rbRes.ok) {
           console.error(`[UniqueForge] Fodder rollback incomplete (${rbRes.failedCount} failed) on insert error for user ${cleanId}`);
@@ -1072,8 +1096,24 @@ export async function executeUniqueForge(userId, door, opts = {}) {
         const refundRes = await adjustUserLinhThachAtomic(cleanId, UNIQUE_FORGE_COST_LT, { client }).catch((err) => ({ ok: false, error: err?.message || 'EXCEPTION' }));
         if (!refundRes?.ok) {
           console.error(`[UniqueForge] LT refund failed on insert error for user ${cleanId}:`, refundRes?.error);
+        } else if (refundRes.newBalance !== null && refundRes.newBalance !== undefined) {
+          nextBal = Number(refundRes.newBalance);
+        } else {
+          nextBal += UNIQUE_FORGE_COST_LT;
         }
-        throw new Error(`UniqueForge insert failed: ${insErr.message}`);
+        const rbFull = Boolean(rbRes.ok && refundRes?.ok);
+        return finalizeForgeError({
+          status: 500,
+          error: 'FORGE_INSERT_FAILED',
+          rolled_back: rbRes.ok,
+          lt_refunded: Boolean(refundRes?.ok),
+          rollback_failed_count: rbRes.failedCount,
+          linh_thach: nextBal,
+          title: `${uiEm('ui_warn')} LỖI KHỞI TẠO BẢO VẬT ĐỘC NHẤT`,
+          message: rbFull
+            ? `${uiEm('ui_warn')} Lò Dung Luyện gặp gián đoạn kết nối khi đúc bảo vật! Hệ thống đã **hoàn trả nguyên vẹn 20 phôi + 25.000 ${em('su_linhthach')}** và không tính hồi chiêu.`
+            : `${uiEm('ui_warn')} Lò Dung Luyện gặp gián đoạn kết nối và quá trình hoàn tác chưa trọn vẹn — vui lòng liên hệ Quản trị viên để kiểm tra lại phôi/LT.`,
+        });
       }
     }
 
@@ -1091,18 +1131,18 @@ export async function executeUniqueForge(userId, door, opts = {}) {
         nextBal += UNIQUE_FORGE_COST_LT;
       }
       const fullyRolledBack = Boolean(rbRes.ok && refundRes?.ok);
-      return {
-        success: false,
+      return finalizeForgeError({
         status: 409,
         error: 'UNIQUE_POOL_EXHAUSTED',
         rolled_back: rbRes.ok,
         lt_refunded: Boolean(refundRes?.ok),
         rollback_failed_count: rbRes.failedCount,
         linh_thach: nextBal,
+        title: `${em('v22_unique_forge_cauldron')} BẢO VẬT VỪA CÓ TU SĨ KHÁC SỞ HỮU`,
         message: fullyRolledBack
           ? `${em('v22_unique_forge_cauldron')} Vật phẩm Độc Nhất vừa có tu sĩ khác sở hữu trước! Hệ thống đã **hoàn trả nguyên vẹn 20 phôi + 25.000 ${em('su_linhthach')}** và không tính hồi chiêu.`
           : `${uiEm('ui_warn')} Vật phẩm Độc Nhất vừa có tu sĩ khác sở hữu trước! Quá trình hoàn tác gặp lỗi một phần — vui lòng liên hệ Quản trị viên để kiểm tra lại phôi/LT.`,
-      };
+      });
     }
 
     // Step 4: 100% wallet_lt refund for deleted Pet rows
@@ -1233,23 +1273,24 @@ export async function executeUniqueForge(userId, door, opts = {}) {
 
 export async function useUniqueForgeResetCard(userId, opts = {}) {
   const cleanId = sanitizeUserId(userId);
+  const resetErrTitle = `${uiEm('ui_warn')} KHÔNG THỂ DÙNG THẺ TẨY TRẦN`;
   if (!cleanId) {
-    return {
-      success: false,
+    return finalizeForgeError({
       status: 400,
       error: 'INVALID_USER_ID',
+      title: `${uiEm('ui_warn')} ID KHÔNG HỢP LỆ`,
       message: 'ID người dùng không hợp lệ.',
-    };
+    }, resetErrTitle);
   }
 
   const client = opts.supabase !== undefined ? opts.supabase : defaultSupabase;
   if (!client) {
-    return {
-      success: false,
+    return finalizeForgeError({
       status: 503,
       error: 'DB_UNAVAILABLE',
+      title: `${uiEm('ui_warn')} HỆ THỐNG ĐANG BẬN`,
       message: 'Supabase chưa sẵn sàng.',
-    };
+    }, resetErrTitle);
   }
 
   const now = opts.now instanceof Date ? opts.now : new Date();
@@ -1264,7 +1305,15 @@ export async function useUniqueForgeResetCard(userId, opts = {}) {
         .select('user_id, unique_forge_next_at')
         .eq('user_id', cleanId)
         .maybeSingle();
-      if (uErr) throw new Error(`UniqueForge reset read user failed: ${uErr.message}`);
+      if (uErr) {
+        console.error(`[UniqueForge] Reset read user failed for ${cleanId}:`, uErr);
+        return finalizeForgeError({
+          status: 500,
+          error: 'DB_READ_FAILED',
+          title: resetErrTitle,
+          message: 'Không thể đọc trạng thái hồi chiêu Lò Dung Luyện lúc này. Vui lòng thử lại sau ít giây!',
+        }, resetErrTitle);
+      }
       user = uRow;
     } else {
       const initRes = await ensureUserInitializedWithClient(client, cleanId, {
@@ -1275,32 +1324,32 @@ export async function useUniqueForgeResetCard(userId, opts = {}) {
     }
 
     if (!user) {
-      return {
-        success: false,
+      return finalizeForgeError({
         status: 404,
         error: 'USER_NOT_FOUND',
+        title: `${uiEm('ui_warn')} KHÔNG TÌM THẤY HỒ SƠ`,
         message: 'Không tìm thấy hồ sơ tu sĩ.',
-      };
+      }, resetErrTitle);
     }
 
     const nextAtMs = user.unique_forge_next_at ? new Date(user.unique_forge_next_at).getTime() : 0;
     if (!Number.isFinite(nextAtMs) || nextAtMs <= nowMs) {
-      return {
-        success: false,
+      return finalizeForgeError({
         status: 400,
         error: 'NO_ACTIVE_COOLDOWN',
+        title: `${em('unique_forge_reset_card')} LÒ ĐANG SẴN SÀNG`,
         message: `${em('unique_forge_reset_card')} Lò **Dung Luyện Độc Nhất** hiện đang sẵn sàng, không có hồi chiêu để xóa *(chưa tiêu hao thẻ)*!`,
-      };
+      }, resetErrTitle);
     }
 
     const dedRes = await adjustInventoryQtyAtomic(cleanId, 'unique_forge_reset_card', 'consumable', -1, null, { client });
     if (!dedRes.ok) {
-      return {
-        success: false,
+      return finalizeForgeError({
         status: 400,
         error: 'NO_RESET_CARD',
+        title: `${em('unique_forge_reset_card')} CHƯA CÓ THẺ TẨY TRẦN`,
         message: `${em('unique_forge_reset_card')} Bạn chưa có **Thẻ Tẩy Trần Dung Luyện** trong túi! Hãy mua tại \`/shop\` (**30.000 LT**, tối đa 2 thẻ/tuần) hoặc săn rớt hiếm tại Tháp F501+, Tam Thú F200+, Hải Vương & \`/Tournament\`.`,
-      };
+      }, resetErrTitle);
     }
 
     const { error: clrErr } = await client
@@ -1309,8 +1358,14 @@ export async function useUniqueForgeResetCard(userId, opts = {}) {
       .eq('user_id', cleanId);
 
     if (clrErr) {
+      console.error(`[UniqueForge] Clear cooldown failed for ${cleanId}:`, clrErr);
       await adjustInventoryQtyAtomic(cleanId, 'unique_forge_reset_card', 'consumable', 1, null, { client }).catch(() => {});
-      throw new Error(`UniqueForge clear cooldown failed: ${clrErr.message}`);
+      return finalizeForgeError({
+        status: 500,
+        error: 'CLEAR_COOLDOWN_FAILED',
+        title: resetErrTitle,
+        message: 'Không thể xóa hồi chiêu Lò Dung Luyện lúc này *(đã tự động hoàn lại Thẻ Tẩy Trần Dung Luyện)*. Vui lòng thử lại!',
+      }, resetErrTitle);
     }
 
     invalidateInventoryCache(cleanId);

@@ -113,6 +113,7 @@ export function isEdgeCacheableImageRoute(pathname = '') {
 const EDGE_PREWARM_SOURCE_PREFIXES = [
   '/api/info/',
   '/api/battle/',
+  '/api/vein/',
   '/api/team-tower/',
   '/api/tournament/',
   '/api/fishing/',
@@ -1082,16 +1083,39 @@ export function isBotGhostRouterApiPath(pathname = '') {
   return true;
 }
 
-export function buildBotGhostSafeRouterErrorPayload({ error, mode = null, node = null, message } = {}) {
+function resolveRouterPathScopedImageUrl(pathname = '') {
+  const cleanPath = String(pathname || '').trim();
+  if (!/^\/api\/(bet|dungeon|stones)\b/i.test(cleanPath)) {
+    return '';
+  }
+  if (/^\/api\/bet\b/i.test(cleanPath)) {
+    return 'https://cdn.thodong.com/v1_9/banner_bet_arena.webp';
+  }
+  if (/^\/api\/dungeon\b/i.test(cleanPath)) {
+    return 'https://cdn.thodong.com/v1_9/banner_dungeon_hall.webp';
+  }
+  if (/^\/api\/stones\b/i.test(cleanPath)) {
+    return 'https://api.thodong.com/assets/stones/stone_c1.webp?v=1.6';
+  }
+  return '';
+}
+
+export function buildBotGhostSafeRouterErrorPayload({ error, mode = null, node = null, message, pathname = '' } = {}) {
   const msg = typeof message === 'string' && message.trim()
     ? message.trim()
     : 'Hệ thống đang đồng bộ dữ liệu Tiên Giới, vui lòng thử lại sau vài giây.';
+  const scopedImageUrl = resolveRouterPathScopedImageUrl(pathname);
   return {
     ok: false,
     success: false,
     error: error || 'ROUTER_ERROR',
     mode,
     node,
+    needs_update_ack: 'false',
+    has_dark_hand: 'false',
+    has_roles: 'false',
+    add_role_csv: '',
+    remove_role_csv: '',
     title: 'HỆ THỐNG ĐANG ĐỒNG BỘ DỮ LIỆU',
     description: msg,
     message: msg,
@@ -1111,7 +1135,7 @@ export function buildBotGhostSafeRouterErrorPayload({ error, mode = null, node =
     summary_equipment: msg,
     summary_leaderboard: msg,
     filter_summary: '',
-    user: '',
+    user: { username: 'Tu Sĩ' },
     footer: 'Vui lòng thử lại sau vài giây',
     f1_name: '\u200b',
     f1_value: '\u200b',
@@ -1125,9 +1149,9 @@ export function buildBotGhostSafeRouterErrorPayload({ error, mode = null, node =
     f5_value: '\u200b',
     f6_name: '\u200b',
     f6_value: '\u200b',
-    has_image: 'false',
-    image_url: '',
-    thumbnail_url: '',
+    has_image: scopedImageUrl ? 'true' : 'false',
+    image_url: scopedImageUrl,
+    thumbnail_url: 'https://cdn.thodong.com/v1_9/banner_dungeon_hall.webp',
     map_image_url: '',
     evolved_image_url: '',
     battle_image_url: '',
@@ -1156,7 +1180,12 @@ export function buildInternalRouterErrorResponse(request, _err = null) {
     headers.set('Cache-Control', 'no-store');
   }
   const payload = isBotGhostPath
-    ? buildBotGhostSafeRouterErrorPayload({ error: 'INTERNAL_ROUTER_ERROR', mode: null, node: null })
+    ? buildBotGhostSafeRouterErrorPayload({
+        error: 'INTERNAL_ROUTER_ERROR',
+        mode: null,
+        node: null,
+        pathname: norm.ok ? norm.pathname : rawPath,
+      })
     : { ok: false, error: 'INTERNAL_ROUTER_ERROR' };
   return new Response(JSON.stringify(payload), {
     status: 500,
@@ -2029,7 +2058,12 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
                     ? 'NOT_FOUND'
                     : (res.status >= 500 ? 'UPSTREAM_INTERNAL_ERROR' : `UPSTREAM_HTTP_${res.status}`))))));
         return jsonResponse(
-          buildBotGhostSafeRouterErrorPayload({ error: upstreamErrCode, mode, node: nodeKey }),
+          buildBotGhostSafeRouterErrorPayload({
+            error: upstreamErrCode,
+            mode,
+            node: nodeKey,
+            pathname: normPath.pathname,
+          }),
           res.status,
           cleanErrHeaders,
         );
@@ -2105,7 +2139,12 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
         }
         const errCode = isLast ? 'ALL_NODES_UNREACHABLE' : 'UPSTREAM_TIMEOUT_NO_RETRY';
         const errPayload = isBotGhostApi
-          ? buildBotGhostSafeRouterErrorPayload({ error: errCode, mode, node: nodeKey })
+          ? buildBotGhostSafeRouterErrorPayload({
+              error: errCode,
+              mode,
+              node: nodeKey,
+              pathname: normPath.pathname,
+            })
           : { ok: false, error: errCode, mode, node: nodeKey };
         return jsonResponse(errPayload, 504, errHeaders);
       }
@@ -2123,6 +2162,7 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
         error: 'BAD_GATEWAY',
         mode,
         node: chain[chain.length - 1] || null,
+        pathname: normPath.pathname,
       }),
       502,
       gwHeaders,

@@ -582,8 +582,13 @@ export async function trackQuestActivity(
 
 export async function getQuestStatus(userId, options = {}) {
   const cleanId = sanitizeUserId(userId);
-  if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
-  if (!supabase && !_memQuestStore) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
+  const errEmbedTitle = `${uiEm('ui_warn')} BẢNG NHIỆM VỤ TẠM GIÁN ĐOẠN`;
+  if (!cleanId) {
+    return { success: false, status: 400, error: 'INVALID_USER_ID', embed_title: errEmbedTitle, message: 'ID người dùng không hợp lệ.' };
+  }
+  if (!supabase && !_memQuestStore) {
+    return { success: false, status: 503, error: 'DB_UNAVAILABLE', embed_title: errEmbedTitle, message: 'Supabase chưa sẵn sàng.' };
+  }
 
   const now = options.now instanceof Date ? options.now : new Date();
   let user = null;
@@ -603,7 +608,9 @@ export async function getQuestStatus(userId, options = {}) {
       avatarUrl: pickCleanDisplayValue(options.avatarUrl),
     });
     user = initRes?.user;
-    if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ.' };
+    if (!user) {
+      return { success: false, status: 500, error: 'USER_INIT_FAILED', embed_title: errEmbedTitle, message: 'Không thể khởi tạo hồ sơ.' };
+    }
 
     const [st, resetCardRes, stoneRes] = await Promise.all([
       loadNormalizedQuestRow(cleanId, now),
@@ -795,10 +802,10 @@ export async function getQuestStatus(userId, options = {}) {
         : [...dailyLines, SEP, ...weeklyLines];
 
   const embedTitle = activeTab === 'weekly'
-    ? `${em('su_quest_scroll')} HỢP ĐỒNG TUẦN — ${user.username}`
+    ? `${em('su_wiki_scroll')} HỢP ĐỒNG TUẦN — ${user.username}`
     : activeTab === 'tower'
       ? `${em('su_arena')} THÁP THÍ LUYỆN ${TOWER_MAX_FLOOR} TẦNG — ${user.username}`
-      : `${em('su_quest_scroll')} BẢNG NHIỆM VỤ & HỢP ĐỒNG — ${user.username}`;
+      : `${em('su_wiki_scroll')} BẢNG NHIỆM VỤ & HỢP ĐỒNG — ${user.username}`;
 
   return {
     success: true,
@@ -936,13 +943,14 @@ export async function claimDailyQuests(userId, options = {}) {
     }
     await grantCombatBondPoints(cleanId, 'tower_vein', 3, { now }).catch(() => null);
 
+    const totalDailyQuests = state.daily_quest_ids.length;
     const summaryLines = [
       claimedBonus
-        ? `${em('su_winner_trophy')} **HOÀN TẤT 5/5 NHIỆM VỤ HÀNG NGÀY!**`
+        ? `${em('su_winner_trophy')} **HOÀN TẤT ${totalDailyQuests}/${totalDailyQuests} NHIỆM VỤ HÀNG NGÀY!**`
         : `${em('su_sparkle')} **NHẬN THƯỞNG NHIỆM VỤ HÀNG NGÀY**`,
       ...claimedNames.map((n) => `• ${uiEm('ui_check')} ${n}`),
       claimedBonus
-        ? `• ${em('su_winner_trophy')} **Thưởng Tổng 5/5:** **+${DAILY_QUEST_REWARD_LT}** ${em('su_linhthach')} • **+1** ${em('gacha_ticket_equip')} • **+1** ${em('pet_star_stone')} • **+1** ${em('enchant_stone')}`
+        ? `• ${em('su_winner_trophy')} **Thưởng Tổng ${totalDailyQuests}/${totalDailyQuests}:** **+${DAILY_QUEST_REWARD_LT}** ${em('su_linhthach')} • **+1** ${em('gacha_ticket_equip')} • **+1** ${em('pet_star_stone')} • **+1** ${em('enchant_stone')}`
         : null,
       `• **Tổng Linh Thạch Nhận:** **+${rewardLt.toLocaleString('vi-VN')}** ${em('su_linhthach')} • **Số dư:** **${newBal.toLocaleString('vi-VN')} LT**`,
     ].filter(Boolean);
@@ -1883,7 +1891,7 @@ export async function challengeTower(userId, options = {}) {
       rewardChaosShards > 0 ? `+${rewardChaosShards} ${em('chaos_essence_shard')} **Mảnh Tinh Hoa Hỗn Độn**` : '',
       rewardEvoCrystals > 0 ? `+${rewardEvoCrystals} ${em('evo_crystal')} **Hồng Mông Tiến Hóa Tinh**` : '',
       rewardChanThanBinhManh > 0 ? `+${rewardChanThanBinhManh} ${em('chan_than_binh_manh', em('chaos_essence_shard'))} **Mảnh Chân Thần Binh Tinh**` : '',
-      rewardFarmAutoCards > 0 ? `+${rewardFarmAutoCards} ${em('farm_auto_card', em('su_clock_timer'))} **Thẻ Tự Động Chăm Farm**` : '',
+      rewardFarmAutoCards > 0 ? `+${rewardFarmAutoCards} ${em('farm_auto_card', uiEm('ui_clock_timer'))} **Thẻ Tự Động Chăm Farm**` : '',
       rewardForgeResetCards > 0 ? `+${rewardForgeResetCards} ${em('unique_forge_reset_card', em('su_sparkle'))} **Thẻ Tẩy Trần Dung Luyện**` : '',
       rewardHonNguyenDaoTinh > 0 ? `+${rewardHonNguyenDaoTinh} ${em('hon_nguyen_dao_tinh', em('su_tier_honnguyen'))} **Hồn Nguyên Đạo Tinh**` : '',
       awardedTitle ? `Danh hiệu **${awardedTitle}**` : '',

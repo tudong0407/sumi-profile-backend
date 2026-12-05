@@ -152,6 +152,163 @@ function normSearchText(str) {
     .trim();
 }
 
+function extractEvoQueryTokens(rawInput) {
+  let s = String(rawInput ?? '').trim();
+  if (!s) return { cleanId: '', lower: '', baseKey: '', norm: '', normCompact: '' };
+  const inlineEmoji = s.match(/<a?:([a-zA-Z0-9_]+):\d+>/);
+  if (inlineEmoji) {
+    s = inlineEmoji[1];
+  } else {
+    s = normalizeEmojiAwareQuery(s);
+  }
+  const cleanId = String(s || '').trim().replace(/^(?:pet:|item:|domain:)?#?/i, '').trim();
+  const lower = cleanId.toLowerCase();
+  const baseKey = lower.replace(/_(evo|hn|hon_nguyen)$/, '');
+  const norm = normSearchText(cleanId);
+  const normCompact = norm.replace(/\s+/g, '');
+  return { cleanId, lower, baseKey, norm, normCompact };
+}
+
+function collectOwnedPetMatches(pets = [], rawInput = '') {
+  const list = Array.isArray(pets) ? pets : [];
+  const { cleanId, lower, baseKey, norm, normCompact } = extractEvoQueryTokens(rawInput);
+  if (!cleanId) return { exactRow: null, matches: [] };
+
+  const exactRow = list.find((r) => String(r.pet_id ?? r.id ?? '') === cleanId) || null;
+  if (exactRow) return { exactRow, matches: [exactRow] };
+
+  const getNames = (p) => {
+    const pt = String(p?.pet_type || '');
+    const meta = PET_BY_TYPE[pt] || {};
+    const evo = pt === 'cuu_vi_hong_ho' ? FUYUMI_SUPREME_EVOLUTION : ALL_PET_EVOLUTIONS[pt];
+    const hn = ALL_V20_HON_NGUYEN_BY_PET[pt];
+    return [
+      normSearchText(pt),
+      normSearchText(pt.replace(/_/g, ' ')),
+      normSearchText(p?.pet_name),
+      normSearchText(meta.pet_name),
+      normSearchText(evo?.evolved_name),
+      normSearchText(hn?.hon_nguyen_name),
+    ].filter(Boolean);
+  };
+
+  const exactMatches = list.filter((p) => {
+    const pt = String(p?.pet_type || '').toLowerCase();
+    if (pt === lower || (baseKey && pt === baseKey)) return true;
+    if (!norm) return false;
+    return getNames(p).some((n) => n === norm || (normCompact && n.replace(/\s+/g, '') === normCompact));
+  });
+  if (exactMatches.length > 0) return { exactRow: null, matches: exactMatches };
+
+  if (norm.length >= 2) {
+    const prefixMatches = list.filter((p) =>
+      getNames(p).some((n) => n.startsWith(norm) || (normCompact.length >= 2 && n.replace(/\s+/g, '').startsWith(normCompact))));
+    if (prefixMatches.length > 0) return { exactRow: null, matches: prefixMatches };
+
+    const containsMatches = list.filter((p) =>
+      getNames(p).some((n) => n.includes(norm) || (normCompact.length >= 3 && n.replace(/\s+/g, '').includes(normCompact))));
+    if (containsMatches.length > 0) return { exactRow: null, matches: containsMatches };
+  }
+
+  return { exactRow: null, matches: [] };
+}
+
+export function resolveOwnedPetQuery(pets = [], rawInputs = '', optsOrPreferFn = {}) {
+  const { preferFn = null, fallbackFn = null } = typeof optsOrPreferFn === 'function'
+    ? { preferFn: optsOrPreferFn }
+    : (optsOrPreferFn || {});
+  const list = Array.isArray(pets) ? pets : [];
+  const candidates = (Array.isArray(rawInputs) ? rawInputs : [rawInputs])
+    .map((v) => String(v ?? '').trim())
+    .filter(Boolean);
+
+  if (candidates.length === 0) {
+    return typeof fallbackFn === 'function' ? (fallbackFn(list) || null) : null;
+  }
+
+  for (const raw of candidates) {
+    const { exactRow, matches } = collectOwnedPetMatches(list, raw);
+    if (exactRow) return exactRow;
+    if (matches.length > 0) {
+      if (typeof preferFn === 'function') {
+        const preferred = matches.find(preferFn);
+        if (preferred) return preferred;
+      }
+      return matches[0];
+    }
+  }
+  return null;
+}
+
+function collectOwnedWeaponMatches(items = [], rawInput = '') {
+  const list = Array.isArray(items) ? items : [];
+  const { cleanId, lower, baseKey, norm, normCompact } = extractEvoQueryTokens(rawInput);
+  if (!cleanId) return { exactRow: null, matches: [] };
+
+  const exactRow = list.find((r) => r.id !== undefined && r.id !== null && String(r.id) === cleanId) || null;
+  if (exactRow) return { exactRow, matches: [exactRow] };
+
+  const getNames = (it) => {
+    const iid = String(it?.item_id || '');
+    const meta = EQUIPMENT_BY_ID[iid] || {};
+    const evo = V20_WEAPON_EVOLUTIONS[iid];
+    return [
+      normSearchText(iid),
+      normSearchText(iid.replace(/_/g, ' ')),
+      normSearchText(it?.item_name),
+      normSearchText(meta.item_name),
+      normSearchText(evo?.evolved_name),
+    ].filter(Boolean);
+  };
+
+  const exactMatches = list.filter((it) => {
+    const iid = String(it?.item_id || '').toLowerCase();
+    if (iid === lower || (baseKey && iid === baseKey)) return true;
+    if (!norm) return false;
+    return getNames(it).some((n) => n === norm || (normCompact && n.replace(/\s+/g, '') === normCompact));
+  });
+  if (exactMatches.length > 0) return { exactRow: null, matches: exactMatches };
+
+  if (norm.length >= 2) {
+    const prefixMatches = list.filter((it) =>
+      getNames(it).some((n) => n.startsWith(norm) || (normCompact.length >= 2 && n.replace(/\s+/g, '').startsWith(normCompact))));
+    if (prefixMatches.length > 0) return { exactRow: null, matches: prefixMatches };
+
+    const containsMatches = list.filter((it) =>
+      getNames(it).some((n) => n.includes(norm) || (normCompact.length >= 3 && n.replace(/\s+/g, '').includes(normCompact))));
+    if (containsMatches.length > 0) return { exactRow: null, matches: containsMatches };
+  }
+
+  return { exactRow: null, matches: [] };
+}
+
+export function resolveOwnedWeaponQuery(items = [], rawInputs = '', optsOrPreferFn = {}) {
+  const { preferFn = null, fallbackFn = null } = typeof optsOrPreferFn === 'function'
+    ? { preferFn: optsOrPreferFn }
+    : (optsOrPreferFn || {});
+  const list = Array.isArray(items) ? items : [];
+  const candidates = (Array.isArray(rawInputs) ? rawInputs : [rawInputs])
+    .map((v) => String(v ?? '').trim())
+    .filter(Boolean);
+
+  if (candidates.length === 0) {
+    return typeof fallbackFn === 'function' ? (fallbackFn(list) || null) : null;
+  }
+
+  for (const raw of candidates) {
+    const { exactRow, matches } = collectOwnedWeaponMatches(list, raw);
+    if (exactRow) return exactRow;
+    if (matches.length > 0) {
+      if (typeof preferFn === 'function') {
+        const preferred = matches.find(preferFn);
+        if (preferred) return preferred;
+      }
+      return matches[0];
+    }
+  }
+  return null;
+}
+
 function getDomainMetaByRow(row) {
   if (!row) return null;
   if (row.entity_kind === 'domain') return DOMAIN_BY_ID[row.entity_id] || null;
@@ -577,6 +734,7 @@ export async function getEvolutionHub(userId, options = {}) {
       `• **2. Vũ Khí Chân Thần** — Nâng **${evolvableWeapons.length}** Vũ Khí Độc Nhất đang có *(cần Khắc Ấn ${WEAPON_EVO_MIN_GRADE}+ • ${WEAPON_EVO_STONE_COST} Chân Thần Binh Tinh • 100%)*`,
       `• **3. Hồn Nguyên** — Đột phá **${honNguyenCandidates.length}** Thú Nhân lên cảnh giới Tối Thượng Hồn Nguyên *(mở Genesis + Khung/Nền)*`,
       `• **4. Xưởng Rèn Đá** — Rèn **Hồng Mông Tinh** *(${readySummary})* hoặc **Chân Thần Binh Tinh** *(${spareMythicWeapons.length} Vũ Khí phôi dư)*`,
+      `• **5. Dung Luyện Độc Nhất** — Hợp nhất **20 phôi Thần Thoại thường + 25.000 LT** đúc **1 Linh Thú / Vạn Bảo Độc Nhất** chưa có chủ *(CD 7 ngày)*`,
     ];
   }
 
@@ -626,10 +784,14 @@ export async function evolveUniquePet(userId, options = {}) {
 
   return withEvoLock(cleanId, async () => {
     const { user, pets, inv, busyAssets } = await loadEvolutionContext(cleanId, options);
-    const reqPetId = options.petId ? String(options.petId) : null;
-    const reqPetType = options.petType ? String(options.petType).trim().toLowerCase() : null;
-
-    const target = pets.find((p) => (reqPetId && String(p.pet_id) === reqPetId) || (reqPetType && p.pet_type === reqPetType));
+    const target = resolveOwnedPetQuery(
+      pets,
+      [options.petId, options.pet_id, options.petRef, options.pet_ref, options.petType, options.pet_type],
+      {
+        preferFn: (p) => Boolean(ALL_PET_EVOLUTIONS[p.pet_type] && !p.is_evolved && p.status !== 'exploring' && p.status !== 'injured')
+          || Boolean(ALL_PET_EVOLUTIONS[p.pet_type] && !p.is_evolved),
+      },
+    );
     if (!target) {
       return withEvolutionBotGhostContract({
         success: false,
@@ -922,39 +1084,38 @@ export async function craftEvoCrystal(userId, options = {}) {
 
     if (reqRefRaw) {
       if (reqRefRaw.startsWith('pet:')) {
-        const pid = reqRefRaw.slice(4);
+        const pid = reqRefRaw.slice(4).replace(/^#/, '').trim();
         const r = pets.find((p) => String(p.pet_id) === pid);
         if (r) matched = { kind: 'pet', row: r, id: r.pet_type, name: r.pet_name || PET_BY_TYPE[r.pet_type]?.pet_name || r.pet_type, categoryLabel: 'Pet Thần Thoại', subKind: 'pet', icon: petEmoji(r.pet_type) };
       } else if (reqRefRaw.startsWith('item:')) {
-        const iid = reqRefRaw.slice(5);
+        const iid = reqRefRaw.slice(5).replace(/^#/, '').trim();
         const r = items.find((it) => String(it.id ?? it.item_id) === iid || it.item_id === iid);
         const meta = r ? EQUIPMENT_BY_ID[r.item_id] : null;
         if (r) matched = { kind: 'item', row: r, id: r.item_id, name: meta?.item_name || r.item_id, categoryLabel: `${getItemSlotLabel(meta?.item_type || r.slot)} Thần Thoại`, subKind: meta?.item_type || r.slot || 'weapon', icon: itemEmoji(r.item_id) };
       } else if (reqRefRaw.startsWith('domain:')) {
-        const did = reqRefRaw.slice(7);
+        const did = reqRefRaw.slice(7).replace(/^#/, '').trim();
         const r = domains.find((d) => String(d.id ?? `${d.entity_kind}_${d.entity_id}`) === did || d.entity_id === did);
         const meta = r ? getDomainMetaByRow(r) : null;
         if (r) matched = { kind: 'domain', row: r, id: r.entity_id, name: meta?.name || r.entity_id, categoryLabel: `${getDomainKindLabel(r.entity_kind)} Thần Thoại`, subKind: r.entity_kind, icon: getAssetEmoji(r.entity_kind, r.entity_id) };
       } else {
-        // Legacy raw targetPetId
-        const r = pets.find((p) => String(p.pet_id) === reqRefRaw);
+        // Legacy raw targetPetId (with optional leading #)
+        const cleanPid = reqRefRaw.replace(/^#/, '').trim();
+        const r = pets.find((p) => String(p.pet_id) === cleanPid);
         if (r) matched = { kind: 'pet', row: r, id: r.pet_type, name: r.pet_name || PET_BY_TYPE[r.pet_type]?.pet_name || r.pet_type, categoryLabel: 'Pet Thần Thoại', subKind: 'pet', icon: petEmoji(r.pet_type) };
       }
     }
 
-    if (!matched && normQ) {
-      const petMatches = pets.filter((p) => (
-        normSearchText(p.pet_type) === normQ
-        || normSearchText(p.pet_name) === normQ
-        || normSearchText(PET_BY_TYPE[p.pet_type]?.pet_name) === normQ
-      ));
-      const itemMatches = items.filter((it) => {
-        const meta = EQUIPMENT_BY_ID[it.item_id];
-        return normSearchText(it.item_id) === normQ || normSearchText(meta?.item_name) === normQ;
-      });
+    const searchInput = String(rawQuery || reqRefRaw || '').trim();
+    const { cleanId: searchCleanId, lower: searchLower, norm: searchNorm } = extractEvoQueryTokens(searchInput);
+
+    if (!matched && searchCleanId) {
+      const petMatches = collectOwnedPetMatches(pets, searchInput).matches;
+      const itemMatches = collectOwnedWeaponMatches(items, searchInput).matches;
       const domMatches = domains.filter((d) => {
+        if (d.id !== undefined && d.id !== null && String(d.id) === searchCleanId) return true;
+        if (String(d.entity_id || '').toLowerCase() === searchLower) return true;
         const meta = getDomainMetaByRow(d);
-        return normSearchText(d.entity_id) === normQ || normSearchText(meta?.name) === normQ;
+        return searchNorm && (normSearchText(d.entity_id) === searchNorm || normSearchText(meta?.name) === searchNorm);
       });
 
       const isUnlockedPetCopy = (p) => {
@@ -1529,13 +1690,11 @@ function findSpareMythicWeaponSacrifice(items, busyAssets, { excludeRowId = null
   });
 
   if (requestedId) {
-    const needle = String(requestedId).trim().toLowerCase();
-    return candidates.find((it) => (
-      String(it.id ?? '').toLowerCase() === needle
-      || String(it.item_id || '').toLowerCase() === needle
-    )) || null;
+    return resolveOwnedWeaponQuery(candidates, requestedId, {
+      preferFn: (it) => !(it.equipped_to_pet || it.slot) && (excludeRowId === null || String(it.id ?? it.item_id) !== String(excludeRowId)),
+    });
   }
-  return candidates[0] || null;
+  return candidates.find((it) => !(it.equipped_to_pet || it.slot) && (excludeRowId === null || String(it.id ?? it.item_id) !== String(excludeRowId))) || candidates[0] || null;
 }
 
 async function consumeOneItemRow(cleanId, targetRow, nowIso) {
@@ -1728,11 +1887,14 @@ export async function evolveWeapon(userId, itemIdOrOpts, maybeOpts = {}) {
 
   return withEvoLock(cleanId, async () => {
     const { user, items, inv, loadoutWeaponIds, teamTowerWeaponIds, busyAssets } = await loadEvolutionContext(cleanId, options);
-    const reqNeedle = String(options.itemId ?? options.item_id ?? '').trim().toLowerCase();
-    const target = (items || []).find((it) => (
-      (reqNeedle && (String(it.id ?? '').toLowerCase() === reqNeedle || String(it.item_id || '').toLowerCase() === reqNeedle))
-      || (!reqNeedle && V20_WEAPON_EVOLUTIONS[it.item_id] && !it.is_evolved)
-    ));
+    const target = resolveOwnedWeaponQuery(
+      items,
+      [options.itemId, options.item_id, options.weaponId, options.weapon_id, options.weaponRef, options.weapon_ref],
+      {
+        preferFn: (it) => Boolean(V20_WEAPON_EVOLUTIONS[it.item_id] && !it.is_evolved),
+        fallbackFn: (list) => list.find((it) => V20_WEAPON_EVOLUTIONS[it.item_id] && !it.is_evolved) || null,
+      },
+    );
     if (!target) {
       return withEvolutionBotGhostContract({
         success: false,
@@ -1951,12 +2113,20 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
 
   return withEvoLock(cleanId, async () => {
     const { user, pets, inv, busyAssets } = await loadEvolutionContext(cleanId, options);
-    const reqPetId = options.petId ? String(options.petId).trim() : null;
-    const reqPetType = options.petType ? String(options.petType).trim().toLowerCase() : null;
-    const target = (pets || []).find((p) => (
-      (reqPetId && (String(p.pet_id) === reqPetId || p.pet_type.toLowerCase() === reqPetId.toLowerCase()))
-      || (reqPetType && p.pet_type.toLowerCase() === reqPetType)
-    )) || (!reqPetId && !reqPetType ? (pets.find((p) => p.is_active) || pets[0]) : null);
+    const target = resolveOwnedPetQuery(
+      pets,
+      [options.petId, options.pet_id, options.petRef, options.pet_ref, options.petType, options.pet_type],
+      {
+        preferFn: (p) => Boolean(ALL_V20_HON_NGUYEN_BY_PET[p.pet_type] && p.is_evolved && !p.is_hon_nguyen),
+        fallbackFn: (list) => (
+          list.find((p) => ALL_V20_HON_NGUYEN_BY_PET[p.pet_type] && p.is_evolved && !p.is_hon_nguyen)
+          || list.find((p) => ALL_V20_HON_NGUYEN_BY_PET[p.pet_type] && !p.is_hon_nguyen)
+          || list.find((p) => p.is_active)
+          || list[0]
+          || null
+        ),
+      },
+    );
 
     if (!target) {
       return withEvolutionBotGhostContract({

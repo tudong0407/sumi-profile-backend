@@ -35,6 +35,7 @@ import {
   buildHubResponsePayload,
   maybeUnlockBondFrameForPet,
 } from './petBondService.js';
+import { getActivePetDiscontentState } from './quanliService.js';
 
 export const PET_CHAT_HISTORY_MAX_ROWS = 10; // 5 lượt hỏi + 5 lượt đáp
 
@@ -199,23 +200,26 @@ export async function preparePetAiChat(userId, rawUserMessage = '', opts = {}) {
   });
 
   if (mode === 'sample') {
-    const [, interactBonus] = await Promise.all([
+    const [, interactBonus, quanliState] = await Promise.all([
       appendChatTurns(cleanId, pet.pet_id, userMessage, fallbackDialogue.formatted, 'sample', now),
       maybeAwardChatInteractPoints({ db, cleanId, user, pet, now }),
+      getActivePetDiscontentState(cleanId, { now }).catch(() => null),
     ]);
     const hub = buildHubResponsePayload({
       user,
       pet,
-      dialogueObj: fallbackDialogue,
       gainedPoints: interactBonus.gainedPoints,
+      quanliState,
+      suppressFooterHint: true,
       now,
     });
     const aiQuotaNote = aiLimit > 0
       ? ` *(hết **${aiUsedToday}/${aiLimit}** lượt AI hôm nay)*`
       : '';
+    const quotedFallback = String(fallbackDialogue.formatted || '').replace(/\r?\n/g, '\n> ');
     const replyBlock = [
       `${em('pet_act_chat', em('su_sparkle'))} **Bạn:** "${userMessage}"${aiQuotaNote}`,
-      `> ${fallbackDialogue.formatted}`,
+      `> ${quotedFallback}`,
       interactBonus.note || '',
     ].filter(Boolean).join('\n');
 
@@ -319,6 +323,29 @@ async function maybeAwardChatInteractPoints({ db, cleanId, user, pet, now }) {
   });
 }
 
+function sanitizeSingleAiReplyPart(rawVal) {
+  const rawStr = rawVal && typeof rawVal === 'object' ? String(rawVal.text ?? '') : String(rawVal ?? '');
+  let s = rawStr.trim();
+  if (!s) return '';
+  const lower = s.toLowerCase();
+  if (lower === 'undefined' || lower === 'null') return '';
+  if (/^\{[\w.\[\]-]+\}$/.test(s)) return '';
+  s = s.replace(/\{[\w.]+\}/g, '').trim();
+  if (!s || s.toLowerCase() === 'undefined' || s.toLowerCase() === 'null') return '';
+  return s;
+}
+
+function extractCleanedPetAiReply(payload = {}) {
+  const rawParts = payload.petParts ?? payload.pet_parts;
+  if (Array.isArray(rawParts) && rawParts.length > 0) {
+    const cleanedParts = rawParts.map(sanitizeSingleAiReplyPart).filter(Boolean);
+    if (cleanedParts.length > 0) {
+      return cleanedParts.join(' ').replace(/[ \t]{2,}/g, ' ').trim();
+    }
+  }
+  return sanitizeSingleAiReplyPart(payload.petReply ?? payload.pet_reply ?? '');
+}
+
 /**
  * Lưu câu trả lời AI (hoặc fallback nếu Gemini gặp sự cố) + trừ lượt AI nếu usedAi === true.
  */
@@ -340,11 +367,12 @@ export async function savePetAiChatReply(userId, payload = {}, opts = {}) {
     const now = opts.now instanceof Date ? opts.now : new Date();
     const todayVn = getVnDateKey(now);
     const bond = computeBondTierState(pet);
-    const userMessage = String(payload.userMessage || payload.user_message || '').trim().slice(0, 500) || 'Chủ nhân khẽ gọi tên bạn.';
+    const rawUserMsg = sanitizeSingleAiReplyPart(payload.userMessage ?? payload.user_message ?? '');
+    const userMessage = (rawUserMsg || 'Chủ nhân khẽ gọi tên bạn.').slice(0, 500);
 
-    let rawReply = String(payload.petReply || payload.pet_reply || '').trim();
-    let usedAi = Boolean(payload.usedAi ?? payload.used_ai ?? Boolean(rawReply));
-    if (!rawReply || rawReply === 'undefined' || rawReply === 'null') {
+    let rawReply = extractCleanedPetAiReply(payload);
+    let usedAi = Boolean(rawReply) && Boolean(payload.usedAi ?? payload.used_ai ?? true);
+    if (!rawReply) {
       const fb = pickPetInteractionDialogue({
         petType: pet.pet_type,
         petName: pet.pet_name,
@@ -379,14 +407,17 @@ export async function savePetAiChatReply(userId, payload = {}, opts = {}) {
       }
     }
 
-    const [history, interactBonus] = await Promise.all([
+    const [history, interactBonus, quanliState] = await Promise.all([
       appendChatTurns(cleanId, pet.pet_id, userMessage, rawReply, usedAi ? 'ai' : 'sample', now),
       maybeAwardChatInteractPoints({ db, cleanId, user, pet, now }),
+      getActivePetDiscontentState(cleanId, { now }).catch(() => null),
     ]);
     const hub = buildHubResponsePayload({
       user,
       pet,
       gainedPoints: interactBonus.gainedPoints,
+      quanliState,
+      suppressFooterHint: true,
       now,
     });
 
@@ -395,9 +426,10 @@ export async function savePetAiChatReply(userId, payload = {}, opts = {}) {
     const quotaTag = usedAi
       ? (aiLimit === Infinity ? ' *(AI Độc Quyền)*' : ` *(AI còn ${aiRemaining}/${aiLimit})*`)
       : ' *(Kho Thoại)*';
+    const quotedReply = rawReply.replace(/\r?\n/g, '\n> ');
     const replyBlock = [
       `${chatIcon} **Bạn:** "${userMessage}"${quotaTag}`,
-      `> ${rawReply}`,
+      `> ${quotedReply}`,
       interactBonus.note || '',
     ].filter(Boolean).join('\n');
 

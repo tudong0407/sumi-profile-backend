@@ -482,6 +482,7 @@ export function buildHubResponsePayload({
   now = new Date(),
   aiOverrides = null,
   quanliState = null,
+  suppressFooterHint = false,
 }) {
   const todayVn = getVnDateKey(now);
   const bond = computeBondTierState(pet);
@@ -580,8 +581,9 @@ export function buildHubResponsePayload({
     giftDropLine,
     frameLine,
     aiLine,
-    '',
-    `*Dùng các nút bên dưới để chăm sóc, trò chuyện hoặc tặng quà — xem chi tiết cơ chế trong \`/wiki\`.*`,
+    ...(suppressFooterHint
+      ? []
+      : ['', '*Dùng các nút bên dưới để chăm sóc, trò chuyện hoặc tặng quà — xem chi tiết cơ chế trong `/wiki`.*']),
   ].filter((x, idx, arr) => {
     if (x !== '') return true;
     return idx > 0 && arr[idx - 1] !== '';
@@ -671,7 +673,7 @@ export async function getPetBondHub(userId, opts = {}) {
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
 
   const now = opts.now instanceof Date ? opts.now : new Date();
-  const { user, pet, inventory } = await fetchUserAndActivePet(cleanId, { ...opts, includeInventory: false });
+  const { user, pet, inventory } = await fetchUserAndActivePet(cleanId, { ...opts, includeInventory: true });
   if (!user) return { success: false, status: 404, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ tu sĩ.' };
 
   if (!pet) {
@@ -719,7 +721,7 @@ export async function interactWithPet(userId, actionKey = 'pat', opts = {}) {
     const now = opts.now instanceof Date ? opts.now : new Date();
     const rng = typeof opts.rng === 'function' ? opts.rng : Math.random;
     const todayVn = getVnDateKey(now);
-    const { user, pet, inventory } = await fetchUserAndActivePet(cleanId, { ...opts, includeInventory: false });
+    const { user, pet, inventory } = await fetchUserAndActivePet(cleanId, { ...opts, includeInventory: true });
 
     if (!user) return { success: false, status: 404, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ.' };
     if (!pet) {
@@ -849,7 +851,7 @@ export async function giftToPet(userId, rawGiftItemId, rawQuantity = 1, opts = {
       success: false,
       status: 200,
       error: 'INVALID_GIFT_ITEM',
-      message: `${uiEm('ui_cross')} Quà tặng \`${rawGiftItemId}\` không hợp lệ! Chỉ nhận: Linh Quả, 2 Đan Tinh Hoa, Tinh Thạch Hồng Kim, Mảnh Hỗn Độn, Hồng Mông Tiến Hóa Tinh.`,
+      message: `${uiEm('ui_cross')} Quà tặng \`${rawGiftItemId}\` không hợp lệ! Chỉ nhận: Linh Quả, 2 Đan Tinh Hoa, Thẻ Thiện Cảm Linh Thú (\`pet_bond_card\`), Tinh Thạch Hồng Kim, Mảnh Hỗn Độn, Hồng Mông Tiến Hóa Tinh.`,
     };
   }
 
@@ -901,7 +903,7 @@ export async function giftToPet(userId, rawGiftItemId, rawQuantity = 1, opts = {
           success: false,
           status: 200,
           error: 'GIFT_DAILY_CAP_REACHED',
-          message: `${uiEm('ui_warn')} Đã đạt trần quà thường hôm nay (**${PET_BOND_GIFT_DAILY_CAP}/${PET_BOND_GIFT_DAILY_CAP} điểm**)! Hãy quay lại sau 00:00 UTC+7 hoặc tặng **Mảnh Linh Hoa Hỗn Độn** / **Hồng Mông Tiến Hóa Tinh** *(không giới hạn ngày)*.`,
+          message: `${uiEm('ui_warn')} Đã đạt trần quà thường hôm nay (**${PET_BOND_GIFT_DAILY_CAP}/${PET_BOND_GIFT_DAILY_CAP} điểm**)! Hãy quay lại sau 00:00 UTC+7 hoặc tặng **Thẻ Thiện Cảm Linh Thú** (\`pet_bond_card\`), **Mảnh Linh Hoa Hỗn Độn** / **Hồng Mông Tiến Hóa Tinh** *(không giới hạn ngày)*.`,
         };
       }
       effectiveCap = Math.min(remainingToMax, capLeft);

@@ -530,8 +530,8 @@ test('8. Cleaned /pet UI, full /wiki fields <= 1024 chars, /frames & /pet BotGho
 
   const sortDesc = await getFramesOverview('888888888888888888', { filter: 'frames:rarity_desc' });
   const sortAsc = await getFramesOverview('888888888888888888', { filter: 'frames:rarity_asc' });
-  const bodyDesc = sortDesc.description.split('**🖼️')[1] || '';
-  const bodyAsc = sortAsc.description.split('**🖼️')[1] || '';
+  const bodyDesc = sortDesc.description.split('KHUNG VIỀN ĐÃ SỞ HỮU')[1] || '';
+  const bodyAsc = sortAsc.description.split('KHUNG VIỀN ĐÃ SỞ HỮU')[1] || '';
   assert.ok(
     bodyDesc.indexOf('frame_bond_hon_don_chi_to_long') !== -1
       && bodyDesc.indexOf('frame_bond_hon_don_chi_to_long') < bodyDesc.indexOf('jade_lotus'),

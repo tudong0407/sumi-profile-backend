@@ -1196,10 +1196,10 @@ function betErrorPayload(title, description) {
 }
 
 export async function convertBetChips(userId, direction, rawAmount) {
-  const amount = parsePositiveSafeInt(rawAmount);
+  const amount = parsePositiveSafeInt(rawAmount, { min: 10 });
   if (amount === null) {
     return {
-      ...betErrorPayload('Số lượng không hợp lệ', 'Vui lòng nhập số nguyên dương (> 0).'),
+      ...betErrorPayload('Số lượng không hợp lệ', 'Vui lòng nhập số nguyên từ 10 trở lên (>= 10).'),
       status: 400,
       error: 'INVALID_AMOUNT',
     };

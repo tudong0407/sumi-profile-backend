@@ -1073,17 +1073,35 @@ export async function transferClanLeader(leaderId, targetUserId) {
   });
 }
 
+function formatClanUiError(payload, fallbackTitle = `${uiEm('ui_warn')} KHÔNG THỂ THỰC HIỆN THAO TÁC GIA TỘC`) {
+  const msg = String(payload?.description || payload?.message || 'Thao tác Gia Tộc tạm thời không khả dụng.').trim();
+  return {
+    ...payload,
+    success: false,
+    title: payload?.title || fallbackTitle,
+    description: payload?.description || msg,
+    message: payload?.message || msg,
+  };
+}
+
 /**
  * Lấy dữ liệu giao diện Component V2 cho /giatoc (overview | requests | members | treasury | war | top).
  */
 export async function getClanUiPanel(userId, rawView = 'overview', opts = {}) {
   const cleanId = sanitizeUserId(userId);
-  if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID không hợp lệ.' };
-  if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
+  if (!cleanId) {
+    return formatClanUiError({ status: 400, error: 'INVALID_USER_ID', message: 'ID không hợp lệ.' });
+  }
+  if (!supabase) {
+    return formatClanUiError({ status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' });
+  }
 
   const view = String(rawView || 'overview').trim().toLowerCase();
   if (view === 'top') {
     const lb = await getClanLeaderboard(10);
+    if (lb && lb.success === false) {
+      return formatClanUiError(lb, `${em('su_clan_castle')} BẢNG XẾP HẠNG GIA TỘC`);
+    }
     return {
       success: true,
       view: 'top',
@@ -1095,7 +1113,9 @@ export async function getClanUiPanel(userId, rawView = 'overview', opts = {}) {
   }
 
   const info = await getClanInfo(cleanId, null, opts);
-  if (!info.success) return info;
+  if (!info.success) {
+    return formatClanUiError(info, `${em('su_clan_castle')} TRUNG TÂM GIA TỘC SUMI`);
+  }
 
   if (!info.has_clan) {
     const lb = await getClanLeaderboard(10);
@@ -1237,13 +1257,19 @@ export async function getClanUiPanel(userId, rawView = 'overview', opts = {}) {
  */
 export async function selectClanUiSlot(userId, rawView, rawSlotOrId) {
   const cleanId = sanitizeUserId(userId);
-  if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID không hợp lệ.' };
-  if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
+  if (!cleanId) {
+    return formatClanUiError({ status: 400, error: 'INVALID_USER_ID', message: 'ID không hợp lệ.' });
+  }
+  if (!supabase) {
+    return formatClanUiError({ status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' });
+  }
 
   return withClanLock(cleanId, async () => {
     const view = String(rawView || 'requests').trim().toLowerCase();
     const panel = await getClanUiPanel(cleanId, view);
-    if (!panel.success) return panel;
+    if (!panel.success) {
+      return formatClanUiError(panel);
+    }
 
     const rawVal = String(rawSlotOrId || '').trim();
     const items = panel.dropdown_items || [];
@@ -1256,21 +1282,49 @@ export async function selectClanUiSlot(userId, rawView, rawSlotOrId) {
     }
 
     if (!picked) {
+      return formatClanUiError(
+        {
+          status: 404,
+          error: 'SLOT_NOT_FOUND',
+          message: `Không tìm thấy mục #${rawVal || '?'} trong danh sách hiện tại. Hãy bấm làm mới rồi chọn lại!`,
+        },
+        `${uiEm('ui_warn')} KHÔNG TÌM THẤY MỤC ĐÃ CHỌN`,
+      );
+    }
+
+    if (panel.view === 'no_clan') {
+      const joinRes = await requestJoinClan(cleanId, picked.id);
+      const joinTitle = joinRes.success
+        ? `${em('su_clan_castle')} XIN GIA NHẬP GIA TỘC`
+        : `${uiEm('ui_warn')} KHÔNG THỂ XIN GIA NHẬP GIA TỘC`;
+      const joinDesc = joinRes.description || joinRes.message || 'Không thể gửi đơn xin gia nhập Gia Tộc lúc này.';
       return {
-        success: false,
-        status: 404,
-        error: 'SLOT_NOT_FOUND',
-        message: `Không tìm thấy mục #${rawVal} trong danh sách hiện tại. Hãy bấm làm mới rồi chọn lại!`,
+        ...joinRes,
+        view: 'join_submitted',
+        title: joinTitle,
+        description: joinDesc,
+        message: joinRes.message || joinDesc,
       };
     }
 
+    if (!panel.is_leader) {
+      return formatClanUiError(
+        {
+          status: 403,
+          error: 'NOT_CLAN_LEADER',
+          message: 'Chỉ **Tộc Trưởng** mới có quyền duyệt đơn gia nhập hoặc quản lý thành viên Gia Tộc!',
+        },
+        `${uiEm('ui_warn')} CHỈ TỘC TRƯỞNG MỚI CÓ QUYỀN NÀY`,
+      );
+    }
+
     await saveClanUiSelection(cleanId, {
-      view_mode: view,
+      view_mode: panel.view || view,
       selected_target_id: String(picked.id),
       selected_slot_index: picked.slot,
     });
 
-    if (view === 'requests') {
+    if (panel.view === 'requests' || view === 'requests') {
       return {
         success: true,
         view: 'request_selected',
@@ -1283,7 +1337,7 @@ export async function selectClanUiSlot(userId, rawView, rawSlotOrId) {
       };
     }
 
-    if (view === 'members') {
+    if (panel.view === 'members' || view === 'members') {
       return {
         success: true,
         view: 'member_selected',
@@ -1296,14 +1350,14 @@ export async function selectClanUiSlot(userId, rawView, rawSlotOrId) {
       };
     }
 
-    // view === 'no_clan': selected a clan to request join
-    const joinRes = await requestJoinClan(cleanId, picked.id);
-    return {
-      ...joinRes,
-      view: 'join_submitted',
-      title: `${em('su_clan_castle')} XIN GIA NHẬP GIA TỘC`,
-      description: joinRes.message,
-    };
+    return formatClanUiError(
+      {
+        status: 400,
+        error: 'UNSUPPORTED_PANEL_VIEW',
+        message: 'Danh sách hiện tại không hỗ trợ chọn mục trực tiếp. Hãy mở tab **Đơn Gia Nhập** hoặc **Thành Viên**!',
+      },
+      `${uiEm('ui_warn')} KHÔNG THỂ CHỌN MỤC NÀY`,
+    );
   });
 }
 

@@ -405,9 +405,19 @@ export async function getInventory(userId, options = {}) {
   if (!includeRaw) {
     const cached = getCachedInventory(cleanId);
     if (cached) {
-      return bannerText
-        ? { ...cached, description: `${bannerText}\n\n${cached.description || ''}` }
-        : cached;
+      if (!bannerText) return cached;
+      const bannerLine = /^<a?:/.test(bannerText) ? bannerText : `${em('su_sparkle')} ${bannerText}`;
+      const nextViewDesc = cached.view_description
+        ? `${bannerLine}\n\n${cached.view_description}`
+        : bannerLine;
+      const nextDesc = cached.description
+        ? `${bannerLine}\n\n${cached.description}`
+        : nextViewDesc;
+      return {
+        ...cached,
+        view_description: nextViewDesc.slice(0, 3950),
+        description: nextDesc.slice(0, 3950),
+      };
     }
   }
 
@@ -1002,7 +1012,7 @@ export async function getUserRoles(userId, options = {}) {
     (r) => {
       const slotTag = r.is_equipped ? ` • **Slot #${r.equipped_slot}/${maxSlots}**` : '';
       const head = `• ${r.icon} **${r.role_name}** \`${r.role_id}\`${slotTag}`;
-      const sub = `-# ↳ ${r.rarity} • ${r.duration_label}${r.compact_summary ? ` • ${r.compact_summary}` : ''}`;
+      const sub = `\u00A0\u00A0↳ ${r.rarity} • ${r.duration_label}${r.compact_summary ? ` • ${r.compact_summary}` : ''}`;
       return `${head}\n${sub}`;
     },
     { page: options.page || 1, pageSize: 10, maxChars: 3350 },
@@ -1049,7 +1059,7 @@ export async function getUserRoles(userId, options = {}) {
     max_role_slots: maxSlots,
     active_buffs: activeBuffs,
     roles,
-    filter_summary: `Slot: **${equippedCount}/${maxSlots}** • Lọc: **${filterMode}** • Tổng: **${roles.length}** • Trang **${paged.page}/${paged.totalPages}**\n-# ↳ Tổng Buff Role (gồm Cảnh Giới): ${activeBuffSummary}`,
+    filter_summary: `Slot: **${equippedCount}/${maxSlots}** • Lọc: **${filterMode}** • Tổng: **${roles.length}** • Trang **${paged.page}/${paged.totalPages}**\n\u00A0\u00A0↳ Tổng Buff Role (gồm Cảnh Giới): ${activeBuffSummary}`,
     summary: lines.join('\n'),
   };
 }
@@ -1059,6 +1069,7 @@ function findBackgroundMatch(rawQuery) {
   if (!q) return null;
   if (BACKGROUND_BY_ID[q]) return BACKGROUND_BY_ID[q];
   const normQ = normalizeTargetText(q);
+  const foldQ = foldViText(q);
   const stripPathExt = (s) => String(s || '').replace(/^backgrounds\//i, '').replace(/\.[a-z0-9]+$/i, '').toLowerCase();
   const normStrip = stripPathExt(q).toLowerCase();
   return BACKGROUND_CATALOG.find((b) =>
@@ -1066,7 +1077,8 @@ function findBackgroundMatch(rawQuery) {
     || b.file.toLowerCase() === normQ
     || stripPathExt(b.bg_id) === normStrip
     || stripPathExt(b.file) === normStrip
-    || normalizeTargetText(b.name) === normQ) || null;
+    || normalizeTargetText(b.name) === normQ
+    || (foldQ && foldViText(b.name) === foldQ)) || null;
 }
 
 function findFrameKeyMatch(rawQuery) {
@@ -1076,7 +1088,11 @@ function findFrameKeyMatch(rawQuery) {
   if (AVATAR_FRAME_BY_ID[normQ]) return normQ;
   const candidate = normQ.replace(/^frame_/, '');
   if (AVATAR_FRAME_BY_ID[candidate]) return candidate;
-  const byName = Object.entries(AVATAR_FRAME_BY_ID).find(([, meta]) => normalizeTargetText(meta.name) === normQ);
+  if (AVATAR_FRAME_BY_ID[`frame_${normQ}`]) return `frame_${normQ}`;
+  const foldQ = foldViText(rawQuery);
+  const byName = Object.entries(AVATAR_FRAME_BY_ID).find(([, meta]) =>
+    normalizeTargetText(meta.name) === normQ
+    || (foldQ && foldViText(meta.name) === foldQ));
   return byName ? byName[0] : null;
 }
 
@@ -1345,6 +1361,29 @@ export async function equipTarget(userId, payload = {}) {
     if (category === 'item' && !EQUIPMENT_BY_ID[targetId]) {
       const byName = Object.values(EQUIPMENT_BY_ID).find((x) => x.item_id.toLowerCase() === normEmoji || normalizeTargetText(x.item_name) === normEmoji);
       if (byName) targetId = byName.item_id;
+    } else if (category === 'cosmetic') {
+      const bg = findBackgroundMatch(targetId) || findBackgroundMatch(rawTargetId);
+      if (bg) {
+        category = 'background';
+        targetId = bg.bg_id;
+      } else {
+        const fk = findFrameKeyMatch(targetId) || findFrameKeyMatch(rawTargetId);
+        if (fk) {
+          category = 'frame';
+          targetId = fk;
+        } else {
+          const notFoundMsg = `Không tìm thấy Khung Viền hoặc Ảnh Nền khớp \`${rawTargetId}\`. Hãy xem mã ID đang sở hữu trong \`/frames\` (hoặc gõ \`default\` / \`default_background.png\` để về mặc định).`;
+          return {
+            success: false,
+            status: 404,
+            error: 'COSMETIC_NOT_FOUND',
+            title: `${uiEm('ui_warn')} KHÔNG TÌM THẤY NGOẠI TRANG`,
+            color: '#ef4444',
+            description: notFoundMsg,
+            message: notFoundMsg,
+          };
+        }
+      }
     } else if (category === 'background') {
       const bg = findBackgroundMatch(targetId) || findBackgroundMatch(rawTargetId);
       if (bg) targetId = bg.bg_id;
@@ -1545,8 +1584,14 @@ export async function equipTarget(userId, payload = {}) {
 
     const frameMeta = AVATAR_FRAME_BY_ID[frameKey];
     if (!frameMeta) {
-      const validIds = Object.keys(AVATAR_FRAME_BY_ID).join('`, `');
-      return { success: false, status: 404, error: 'FRAME_NOT_FOUND', message: `Không tìm thấy khung viền '${targetId}'. Mã hợp lệ: \`${validIds}\`.` };
+      return {
+        success: false,
+        status: 404,
+        error: 'FRAME_NOT_FOUND',
+        title: `${uiEm('ui_warn')} KHÔNG TÌM THẤY KHUNG VIỀN`,
+        color: '#ef4444',
+        message: `Không tìm thấy khung viền \`${targetId}\`. Hãy xem mã ID các khung đang sở hữu trong \`/frames\` (hoặc gõ \`default\` để về mặc định).`,
+      };
     }
 
     if (frameKey === 'default') {
@@ -1572,11 +1617,17 @@ export async function equipTarget(userId, payload = {}) {
             ? `Bạn chưa mở khóa **${frameMeta.name}**! Hãy sưu tầm đủ Khách Quý trong Sổ Khách Quý của \`/quanli\` để mở khóa khung này.`
             : frameMeta.frame_id === 'frame_van_thu_chi_ton'
               ? `Bạn chưa mở khóa **${frameMeta.name}**! Hãy chinh phục **Tầng 300 Tam Thú Thần Tháp** để nhận vĩnh viễn khung này.`
-              : `Bạn chưa sở hữu Viền Avatar **${frameMeta.name}**! Hãy vào \`/shop\` → **Quầy Viền Avatar** để mua (${Number(frameMeta.price || 0).toLocaleString('vi-VN')} ${em('su_linhthach')}).`;
+              : (frameMeta.source === 'special_shop' || Number(frameMeta.price_tt || 0) > 0)
+                ? `Bạn chưa sở hữu Viền Avatar **${frameMeta.name}**! Hãy đổi tại /shop_dacbiet (${Number(frameMeta.price_tt || 0)} TT) ${em('red_gold_crystal')}.`
+                : frameMeta.unlock_desc
+                  ? `Bạn chưa mở khóa **${frameMeta.name}**! ${frameMeta.unlock_desc}`
+                  : `Bạn chưa sở hữu Viền Avatar **${frameMeta.name}**! Hãy vào \`/shop\` → **Quầy Viền Avatar** để mua (${Number(frameMeta.price || 0).toLocaleString('vi-VN')} ${em('su_linhthach')}).`;
         return {
           success: false,
           status: 403,
           error: 'FRAME_NOT_OWNED',
+          title: `${uiEm('ui_lock')} CHƯA SỞ HỮU KHUNG VIỀN`,
+          color: '#ef4444',
           message: notOwnedMsg,
         };
       }
@@ -1657,11 +1708,40 @@ export async function equipTarget(userId, payload = {}) {
     };
   }
 
-  return { success: false, status: 400, error: 'INVALID_CATEGORY', message: 'Loại trang bị phải là `item`, `role`, `background`, `frame`, hoặc `title`.' };
+  return { success: false, status: 400, error: 'INVALID_CATEGORY', message: 'Loại trang bị phải là `item`, `role`, `background`, `frame`, `cosmetic`, hoặc `title`.' };
   });
 }
 
+function finalizeUnequipPayload(res) {
+  if (!res || typeof res !== 'object') return res;
+  if (!res.success) {
+    return {
+      ...res,
+      title: res.title || `${uiEm('ui_warn')} KHÔNG THỂ THÁO TRANG BỊ`,
+      color: res.color || '#ef4444',
+      description: res.description || res.message || '',
+    };
+  }
+  const titleByCat = {
+    item: `${em('su_crossed_swords')} ĐÃ THÁO PHÁP BẢO`,
+    role: `${em('su_medal_role')} ĐÃ THÁO ROLE QUYỀN NĂNG`,
+    background: `${em('frame_unlock_token')} ĐÃ KHÔI PHỤC ẢNH NỀN`,
+    frame: `${em('frame_unlock_token')} ĐÃ THÁO KHUNG VIỀN`,
+  };
+  return {
+    ...res,
+    title: res.title || titleByCat[res.category] || `${uiEm('ui_check')} ĐÃ THÁO TRANG BỊ`,
+    color: res.color || '#10b981',
+    description: res.description || res.message || '',
+  };
+}
+
 export async function unequipTarget(userId, payload = {}) {
+  const rawRes = await unequipTargetCore(userId, payload);
+  return finalizeUnequipPayload(rawRes);
+}
+
+async function unequipTargetCore(userId, payload = {}) {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
@@ -1867,10 +1947,44 @@ function getRoleBaseValue(roleRow, now) {
  * Chủ động phân rã / hủy Role Quyền Năng, Pháp Bảo hoặc Linh Thú (/dismantle)
  * để thu hồi đúng 50% giá trị gốc dưới dạng Linh Thạch.
  */
+function finalizeDismantlePayload(res) {
+  if (!res || typeof res !== 'object') return res;
+  const base = {
+    remove_role_id: '',
+    remove_role_csv: '',
+    ...res,
+  };
+  if (!base.success) {
+    return {
+      ...base,
+      title: base.title || `${uiEm('ui_warn')} KHÔNG THỂ PHÂN RÃ`,
+      color: base.color || '#ef4444',
+      description: base.description || base.message || '',
+    };
+  }
+  const titleByCat = {
+    role: `${em('su_medal_role')} PHÂN RÃ ROLE THÀNH CÔNG`,
+    item: `${em('su_crossed_swords')} PHÂN RÃ PHÁP BẢO THÀNH CÔNG`,
+    pet: `${em('su_pet_paw')} PHÂN RÃ LINH THÚ THÀNH CÔNG`,
+    domain: `${em('su_arena')} PHÂN RÃ LÃNH ĐỊA THÀNH CÔNG`,
+  };
+  return {
+    ...base,
+    title: base.title || titleByCat[base.category] || `${em('su_sparkle')} PHÂN RÃ THÀNH CÔNG`,
+    color: base.color || '#10b981',
+    description: base.description || base.message || '',
+  };
+}
+
 export async function dismantleTarget(userId, payload = {}) {
+  const rawRes = await dismantleTargetCore(userId, payload);
+  return finalizeDismantlePayload(rawRes);
+}
+
+async function dismantleTargetCore(userId, payload = {}) {
   const cleanId = sanitizeUserId(userId);
-  if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', remove_role_id: '', message: 'ID người dùng không hợp lệ.' };
-  if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', remove_role_id: '', message: 'Supabase chưa sẵn sàng.' };
+  if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', remove_role_id: '', remove_role_csv: '', message: 'ID người dùng không hợp lệ.' };
+  if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', remove_role_id: '', remove_role_csv: '', message: 'Supabase chưa sẵn sàng.' };
 
   const rawCat = String(payload.category || payload.loai || '').trim().toLowerCase();
   const normalizedCat = rawCat === 'linhvuc' ? 'domain' : rawCat;
@@ -1882,13 +1996,14 @@ export async function dismantleTarget(userId, payload = {}) {
       status: 400,
       error: 'MISSING_TARGET',
       remove_role_id: '',
+      remove_role_csv: '',
       message: 'Vui lòng nhập Mã ID, tên Role/Pháp Bảo/Linh Thú/Linh Vực hoặc từ khóa (`all_dup`, `all_common`, `all_rare`, `all_epic`) muốn phá.',
     };
   }
 
   if (category === 'domain') {
     const domRes = await dismantleDomainEntity(cleanId, rawTarget);
-    return { remove_role_id: '', ...domRes };
+    return { remove_role_id: '', remove_role_csv: '', ...domRes };
   }
 
   return withDismantleLock(cleanId, async () => {
@@ -1907,7 +2022,7 @@ export async function dismantleTarget(userId, payload = {}) {
       ).catch(() => ({ data: null })),
     ]);
     if (!user) {
-      return { success: false, status: 500, error: 'USER_INIT_FAILED', remove_role_id: '', message: 'Không thể khởi tạo hồ sơ.' };
+      return { success: false, status: 500, error: 'USER_INIT_FAILED', remove_role_id: '', remove_role_csv: '', message: 'Không thể khởi tạo hồ sơ.' };
     }
     const towerRow = towerRowRes?.data || null;
     const towerPetIds = new Set(
@@ -2340,6 +2455,7 @@ export async function dismantleTarget(userId, payload = {}) {
             status: 400,
             error: 'EQUIPPED_ITEM_PROTECTED',
             remove_role_id: '',
+            remove_role_csv: '',
             message: `Pháp Bảo **${EQUIPMENT_BY_ID[matchedItem.item_id]?.item_name || matchedItem.item_id}** hiện **đang được trang bị**! Hãy tháo ra bằng \`/unequip loai:item ma_id:${matchedItem.item_id}\` trước khi phá.`,
           };
         }
@@ -2685,38 +2801,160 @@ export async function dismantleTarget(userId, payload = {}) {
   });
 }
 
+function extractPetQueryTokens(rawInput) {
+  let s = String(rawInput || '').trim();
+  if (!s) return { cleanRaw: '', idNeedle: '', lowerType: '', baseType: '', folded: '', foldedCompact: '' };
+  const inlineEmoji = s.match(/<a?:([a-zA-Z0-9_]+):\d+>/);
+  if (inlineEmoji) {
+    s = inlineEmoji[1];
+  }
+  const emojiAware = normalizeEmojiAwareQuery(s);
+  const idNeedle = String(emojiAware || '').trim().replace(/^#/, '').trim();
+  const lowerType = idNeedle.toLowerCase();
+  const baseType = lowerType.replace(/_(evo|hn|hon_nguyen)$/, '');
+  const folded = foldViText(idNeedle);
+  const foldedCompact = folded.replace(/[\s_]+/g, '');
+  return { cleanRaw: s, idNeedle, lowerType, baseType, folded, foldedCompact };
+}
+
+function matchOwnedPetByQuery(pets = [], rawQuery = '', preferredPetId = '') {
+  const list = Array.isArray(pets) ? pets : [];
+  if (list.length === 0) return null;
+
+  const cleanPreferredId = String(preferredPetId ?? '').trim().replace(/^#/, '').trim();
+  if (cleanPreferredId) {
+    const byPrefId = list.find((p) => String(p.pet_id) === cleanPreferredId);
+    if (byPrefId) return byPrefId;
+  }
+
+  const { idNeedle, lowerType, baseType, folded, foldedCompact } = extractPetQueryTokens(rawQuery);
+  if (!idNeedle) return null;
+
+  const byId = list.find((p) => String(p.pet_id) === idNeedle);
+  if (byId) return byId;
+
+  const byType = list.find((p) => {
+    const pt = String(p.pet_type || '').toLowerCase();
+    return pt === lowerType || (baseType && pt === baseType);
+  });
+  if (byType) return byType;
+
+  if (!folded) return null;
+
+  const getCandidateNames = (p) => {
+    const pt = String(p.pet_type || '');
+    const meta = PET_BY_TYPE[pt] || {};
+    const evo = pt === 'cuu_vi_hong_ho' ? FUYUMI_SUPREME_EVOLUTION : ALL_PET_EVOLUTIONS[pt];
+    const hn = ALL_V20_HON_NGUYEN_BY_PET[pt];
+    return [
+      foldViText(p.pet_name || ''),
+      foldViText(meta.pet_name || ''),
+      foldViText(evo?.evolved_name || ''),
+      foldViText(hn?.hon_nguyen_name || ''),
+      foldViText(pt.replace(/_/g, ' ')),
+    ].filter(Boolean);
+  };
+
+  const exactFolded = list.find((p) => getCandidateNames(p).some((n) => n === folded || n.replace(/\s+/g, '') === foldedCompact));
+  if (exactFolded) return exactFolded;
+
+  if (folded.length >= 2) {
+    const sortBest = (candidates) => candidates.sort((a, b) =>
+      ((b.is_active ? 1 : 0) - (a.is_active ? 1 : 0))
+      || (String(a.pet_name || '').length - String(b.pet_name || '').length)
+      || ((Number(b.power_score) || 0) - (Number(a.power_score) || 0)))[0] || null;
+
+    const prefixHits = list.filter((p) =>
+      getCandidateNames(p).some((n) => n.startsWith(folded) || n.replace(/\s+/g, '').startsWith(foldedCompact)));
+    if (prefixHits.length > 0) return sortBest(prefixHits);
+
+    const containsHits = list.filter((p) =>
+      getCandidateNames(p).some((n) => n.includes(folded) || (foldedCompact.length >= 3 && n.replace(/\s+/g, '').includes(foldedCompact))));
+    if (containsHits.length > 0) return sortBest(containsHits);
+  }
+
+  return null;
+}
+
 export async function setActivePet(userId, petIdentifier) {
   const cleanId = sanitizeUserId(userId);
-  if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
-  if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
+  if (!cleanId) {
+    return {
+      success: false,
+      status: 400,
+      error: 'INVALID_USER_ID',
+      title: `${uiEm('ui_warn')} ID KHÔNG HỢP LỆ`,
+      color: '#ef4444',
+      description: 'ID người dùng không hợp lệ.',
+      message: 'ID người dùng không hợp lệ.',
+    };
+  }
+  const { idNeedle } = extractPetQueryTokens(petIdentifier);
+  if (!idNeedle) {
+    const emptyMsg = 'Vui lòng nhập tên hoặc mã ID Linh Thú ở tham số linh_thu!';
+    return {
+      success: false,
+      status: 400,
+      error: 'MISSING_PET_IDENTIFIER',
+      title: `${uiEm('ui_warn')} CHƯA NHẬP LINH THÚ`,
+      color: '#ef4444',
+      description: emptyMsg,
+      message: emptyMsg,
+    };
+  }
+  if (!supabase) {
+    return {
+      success: false,
+      status: 503,
+      error: 'DB_UNAVAILABLE',
+      title: `${uiEm('ui_warn')} HỆ THỐNG ĐANG BẬN`,
+      color: '#ef4444',
+      description: 'Supabase chưa sẵn sàng.',
+      message: 'Supabase chưa sẵn sàng.',
+    };
+  }
 
   const { withLoadoutLock, syncActiveLoadoutFromCurrentGear } = await import('./loadoutService.js');
   return withLoadoutLock(cleanId, async () => {
     await ensureUserInitialized(cleanId);
 
     const { data: pets } = await supabase.from('user_pets').select('*').eq('user_id', cleanId);
-
-    const needle = normalizeEmojiAwareQuery(String(petIdentifier || '').trim()).toLowerCase();
-    const target = (pets || []).find((p) =>
-      String(p.pet_id) === needle || p.pet_type.toLowerCase() === needle || p.pet_name.toLowerCase() === needle);
+    const target = matchOwnedPetByQuery(pets || [], petIdentifier);
 
     if (!target) {
-      return { success: false, status: 404, error: 'PET_NOT_FOUND', message: `Bạn không sở hữu Linh Thú '${petIdentifier}'.` };
+      const notFoundMsg = `Bạn không sở hữu Linh Thú '${petIdentifier}'.`;
+      return {
+        success: false,
+        status: 404,
+        error: 'PET_NOT_FOUND',
+        title: `${uiEm('ui_warn')} KHÔNG TÌM THẤY LINH THÚ`,
+        color: '#ef4444',
+        description: notFoundMsg,
+        message: notFoundMsg,
+      };
     }
     if (target.status === 'exploring') {
+      const busyMsg = `${uiEm('ui_compass_dir')} Linh Thú **${target.pet_name}** hiện đang đi **Khám Phá Bản Đồ** (\`/explorer\`) nên chưa thể chọn làm Linh Thú xuất trận! Hãy chọn một Linh Thú khác đang rảnh.`;
       return {
         success: false,
         status: 400,
         error: 'PET_BUSY_EXPLORING',
-        message: `${uiEm('ui_compass_dir')} Linh Thú **${target.pet_name}** hiện đang đi **Khám Phá Bản Đồ** (\`/explorer\`) nên chưa thể chọn làm Linh Thú xuất trận! Hãy chọn một Linh Thú khác đang rảnh.`,
+        title: `${uiEm('ui_compass_dir')} LINH THÚ ĐANG KHÁM PHÁ`,
+        color: '#ef4444',
+        description: busyMsg,
+        message: busyMsg,
       };
     }
     if (target.status === 'injured') {
+      const injuredMsg = `${uiEm('ui_heal_band')} Linh Thú Độc Nhất **${target.pet_name}** đang bị **Trọng Thương**! Hãy dùng **Cửu Chuyển Hoàn Hồn Lộ** trong \`/explorer\` để hồi sinh trước khi xuất trận.`;
       return {
         success: false,
         status: 400,
         error: 'PET_INJURED',
-        message: `${uiEm('ui_heal_band')} Linh Thú Độc Nhất **${target.pet_name}** đang bị **Trọng Thương**! Hãy dùng **Cửu Chuyển Hoàn Hồn Lộ** trong \`/explorer\` để hồi sinh trước khi xuất trận.`,
+        title: `${uiEm('ui_heal_band')} LINH THÚ TRỌNG THƯƠNG`,
+        color: '#ef4444',
+        description: injuredMsg,
+        message: injuredMsg,
       };
     }
 
@@ -2732,10 +2970,14 @@ export async function setActivePet(userId, petIdentifier) {
     invalidateInventoryCache(cleanId);
 
     const grade = normalizeEnchantGrade(target.enchant_grade || 'D');
+    const okMsg = `${petEmoji(target.pet_type, em('su_pet_paw'), Boolean(target.is_evolved), Boolean(target.is_hon_nguyen))} ${gradeEmoji(grade)} Đã xuất trận Linh Thú **${target.pet_name}** (Lv.${target.level} • ${target.star} ${em('su_realm_star')})!`;
     return {
       success: true,
       active_pet: { ...target, enchant_grade: grade, is_active: true },
-      message: `${petEmoji(target.pet_type, em('su_pet_paw'), Boolean(target.is_evolved), Boolean(target.is_hon_nguyen))} ${gradeEmoji(grade)} Đã xuất trận Linh Thú **${target.pet_name}** (Lv.${target.level} • ${target.star} ${em('su_realm_star')})!`,
+      title: `${em('su_pet_paw')} ĐÃ ĐỔI LINH THÚ XUẤT TRẬN`,
+      color: '#10b981',
+      description: okMsg,
+      message: okMsg,
     };
   });
 }
@@ -2931,9 +3173,9 @@ export async function upgradePet(userId, petIdentifier, mode = 'level', targetGo
   if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ.' };
   const { data: pets } = await supabase.from('user_pets').select('*').eq('user_id', cleanId);
 
-  const needle = normalizeEmojiAwareQuery(String(petIdentifier || '').trim()).toLowerCase();
-  const target = needle
-    ? (pets || []).find((p) => String(p.pet_id) === needle || p.pet_type.toLowerCase() === needle || p.pet_name.toLowerCase() === needle)
+  const rawPetStr = String(petIdentifier || '').trim();
+  const target = rawPetStr
+    ? matchOwnedPetByQuery(pets || [], rawPetStr)
     : (pets || []).find((p) => p.is_active) || (pets || [])[0];
 
   if (!target) {
@@ -3107,17 +3349,71 @@ export async function upgradePet(userId, petIdentifier, mode = 'level', targetGo
   });
 }
 
-async function loadUpgradeContext(cleanId, petIdentifier = '') {
+async function adjustUserFarmEssenceCas(client, cleanId, delta, nowIso = new Date().toISOString(), initialRow = null) {
+  const MAX_TRIES = 3;
+  for (let attempt = 0; attempt < MAX_TRIES; attempt += 1) {
+    let rawCur;
+    if (attempt === 0 && initialRow && initialRow.farm_essence !== undefined) {
+      rawCur = initialRow.farm_essence;
+    } else {
+      const { data: freshRow, error: readErr } = await client
+        .from('users')
+        .select('farm_essence')
+        .eq('user_id', cleanId)
+        .maybeSingle();
+      if (readErr) return { ok: false, newBalance: null, error: readErr.message || 'READ_ERROR' };
+      if (!freshRow) return { ok: false, newBalance: null, error: 'USER_NOT_FOUND' };
+      rawCur = freshRow.farm_essence;
+    }
+    const currentFe = Math.max(0, Math.floor(Number(rawCur || 0)));
+    const nextFe = currentFe + delta;
+    if (delta < 0 && nextFe < 0) {
+      return { ok: false, newBalance: currentFe, error: 'INSUFFICIENT_ESSENCE' };
+    }
+    let updQuery = client
+      .from('users')
+      .update({ farm_essence: nextFe, updated_at: nowIso })
+      .eq('user_id', cleanId);
+    let usedCas = false;
+    if (rawCur === null || rawCur === undefined) {
+      if (updQuery && typeof updQuery.is === 'function') {
+        updQuery = updQuery.is('farm_essence', null);
+        usedCas = true;
+      }
+    } else if (updQuery && typeof updQuery.eq === 'function') {
+      updQuery = updQuery.eq('farm_essence', currentFe);
+      usedCas = true;
+    }
+    let usedSelect = false;
+    if (updQuery && typeof updQuery.select === 'function') {
+      updQuery = updQuery.select('farm_essence');
+      usedSelect = true;
+    }
+    const updRes = await updQuery;
+    if (updRes?.error) {
+      return { ok: false, newBalance: null, error: updRes.error.message || 'UPDATE_ERROR' };
+    }
+    if (usedCas && usedSelect && Array.isArray(updRes?.data) && updRes.data.length === 0) {
+      if (attempt < MAX_TRIES - 1) continue;
+      return { ok: false, newBalance: null, error: 'CONCURRENT_ESSENCE_MODIFICATION' };
+    }
+    return { ok: true, newBalance: nextFe, error: null };
+  }
+  return { ok: false, newBalance: null, error: 'CONCURRENT_ESSENCE_MODIFICATION' };
+}
+
+async function loadUpgradeContext(cleanId, petIdentifier = '', options = {}) {
+  const cleanPetId = String(options.petId ?? options.pet_id ?? '').trim().replace(/^#/, '').trim();
+  const rawQuery = String(petIdentifier || '').trim();
   if (!supabase) {
     const user = memPetUpgradeStore.users.get(cleanId);
     if (!user) return { errorRes: { success: false, status: 200, ui_variant: 'error', error: 'USER_NOT_FOUND', title: `${uiEm('ui_warn')} Không tìm thấy hồ sơ`, description: 'Tu sĩ chưa khởi tạo hồ sơ.', color: '#ef4444' } };
     const pets = memPetUpgradeStore.pets.get(cleanId) || [];
     const bag = memPetUpgradeStore.inventory.get(cleanId) || {};
-    const needle = normalizeEmojiAwareQuery(String(petIdentifier || '').trim()).toLowerCase();
     const activePet = pets.find((p) => p.is_active) || pets[0] || null;
     const activeBondPct = activePet ? Number(computeBondBuffsForTier(computeBondTierState(activePet).tier, activePet).petExpPct || 0) : 0;
-    const target = needle
-      ? pets.find((p) => String(p.pet_id) === needle || String(p.pet_type || '').toLowerCase() === needle || String(p.pet_name || '').toLowerCase() === needle)
+    const target = (cleanPetId || rawQuery)
+      ? matchOwnedPetByQuery(pets, rawQuery, cleanPetId)
       : activePet;
     return {
       user,
@@ -3136,12 +3432,11 @@ async function loadUpgradeContext(cleanId, petIdentifier = '') {
     supabase.from('user_inventory').select('item_id, quantity').eq('user_id', cleanId).in('item_id', ['pet_star_stone', 'pill_ess_1', 'pill_ess_2']),
   ]);
   const invMap = Object.fromEntries((invRows || []).map((r) => [r.item_id, Number(r.quantity || 0)]));
-  const needle = normalizeEmojiAwareQuery(String(petIdentifier || '').trim()).toLowerCase();
   const petList = pets || [];
   const activePet = petList.find((p) => p.is_active) || petList[0] || null;
   const activeBondPct = activePet ? Number(computeBondBuffsForTier(computeBondTierState(activePet).tier, activePet).petExpPct || 0) : 0;
-  const target = needle
-    ? petList.find((p) => String(p.pet_id) === needle || p.pet_type.toLowerCase() === needle || p.pet_name.toLowerCase() === needle)
+  const target = (cleanPetId || rawQuery)
+    ? matchOwnedPetByQuery(petList, rawQuery, cleanPetId)
     : activePet;
   return {
     user,
@@ -3172,13 +3467,14 @@ export async function previewPetUpgrade(userId, opts = {}) {
   }
   const modeRaw = String(opts.mode || opts.loai || 'level').trim().toLowerCase();
   const mode = modeRaw === 'star' || modeRaw === 'sao' ? 'star' : 'level';
-  const petIdentifier = opts.petIdentifier ?? opts.petType ?? opts.petId ?? opts.linh_thu ?? '';
+  const preferredPetId = opts.petId ?? opts.pet_id ?? '';
+  const petIdentifier = opts.petIdentifier ?? opts.linh_thu ?? opts.petType ?? opts.pet_type ?? preferredPetId ?? '';
   const rawGoal = opts.targetGoal ?? opts.muc_tieu ?? opts.mucTieu ?? opts.muc_dich ?? null;
   const goalCheck = parsePetUpgradeGoal(rawGoal, mode, true);
   if (!goalCheck.ok) return goalCheck.res;
   const parsedGoal = goalCheck.goal;
 
-  const ctx = await loadUpgradeContext(cleanId, petIdentifier);
+  const ctx = await loadUpgradeContext(cleanId, petIdentifier, { petId: preferredPetId });
   if (ctx.errorRes) return ctx.errorRes;
   const { user, target, activeBondPct = 0, ownedStones, ownedPill1, ownedPill2 } = ctx;
 
@@ -3246,6 +3542,7 @@ export async function previewPetUpgrade(userId, opts = {}) {
       success: true,
       ui_variant: 'star',
       mode: 'star',
+      pet_id: String(target.pet_id),
       pet_type: target.pet_type,
       pet_name: target.pet_name,
       current_star: currentStar,
@@ -3326,6 +3623,7 @@ export async function previewPetUpgrade(userId, opts = {}) {
     success: true,
     ui_variant: 'level',
     mode: 'level',
+    pet_id: String(target.pet_id),
     pet_type: target.pet_type,
     pet_name: target.pet_name,
     current_level: currentLvl,
@@ -3372,9 +3670,10 @@ export async function executePetUpgrade(userId, opts = {}) {
   const parsedGoal = goalCheck.goal;
   return withGlobalUserLock(cleanId, async () => {
   const method = String(opts.method || 'lt').trim().toLowerCase();
-  const petIdentifier = opts.petIdentifier ?? opts.petType ?? opts.petId ?? opts.linh_thu ?? '';
+  const preferredPetId = opts.petId ?? opts.pet_id ?? '';
+  const petIdentifier = opts.petIdentifier ?? opts.linh_thu ?? opts.petType ?? opts.pet_type ?? preferredPetId ?? '';
 
-  const ctx = await loadUpgradeContext(cleanId, petIdentifier);
+  const ctx = await loadUpgradeContext(cleanId, petIdentifier, { petId: preferredPetId });
   if (ctx.errorRes) return ctx.errorRes;
   const { user, target, activeBondPct = 0, ownedStones, ownedPill1, ownedPill2, isMock } = ctx;
 
@@ -3460,6 +3759,7 @@ export async function executePetUpgrade(userId, opts = {}) {
     return {
       success: true,
       mode: 'star',
+      pet_id: String(target.pet_id),
       pet_type: target.pet_type,
       pet_name: target.pet_name,
       old_star: currentStar,
@@ -3533,6 +3833,7 @@ export async function executePetUpgrade(userId, opts = {}) {
       success: true,
       mode: 'level',
       method: 'lt',
+      pet_id: String(target.pet_id),
       pet_type: target.pet_type,
       pet_name: target.pet_name,
       old_level: currentLvl,
@@ -3602,10 +3903,22 @@ export async function executePetUpgrade(userId, opts = {}) {
     Object.assign(target, { level: sim.newLevel, exp: sim.newExp, atk: newAtk, def: newDef, spd: newSpd, power_score: newPower });
   } else {
     if (cfg.type === 'essence') {
-      const { error: essErr } = await supabase.from('users').update({ farm_essence: remOwned, updated_at: nowIso }).eq('user_id', cleanId);
-      if (essErr) {
+      const essRes = await adjustUserFarmEssenceCas(supabase, cleanId, -usedUnits, nowIso, user);
+      if (!essRes.ok) {
+        if (essRes.error === 'INSUFFICIENT_ESSENCE') {
+          return {
+            success: false,
+            status: 200,
+            ui_variant: 'error',
+            error: 'INSUFFICIENT_MATERIALS',
+            title: `${uiEm('ui_warn')} Chưa đủ ${cfg.label}`,
+            description: `Không đủ ${cfg.label} trong túi *(cần \`${usedUnits}\`, hiện có \`${Number(essRes.newBalance ?? 0)}\`)*.`,
+            color: '#ef4444',
+          };
+        }
         return { success: false, status: 500, ui_variant: 'error', error: 'UPGRADE_PET_FAILED', title: `${uiEm('ui_warn')} Lỗi cập nhật`, description: 'Không thể trừ Linh Quả.', color: '#ef4444' };
       }
+      resolvedRemOwned = Number(essRes.newBalance ?? remOwned);
     } else {
       const invRes = await adjustInventoryQtyAtomic(cleanId, cfg.itemId, 'consumable', -usedUnits);
       if (!invRes.ok) {
@@ -3619,7 +3932,7 @@ export async function executePetUpgrade(userId, opts = {}) {
       .eq('pet_id', target.pet_id);
     if (petUpdErr) {
       if (cfg.type === 'essence') {
-        await supabase.from('users').update({ farm_essence: cfg.owned, updated_at: nowIso }).eq('user_id', cleanId).catch(() => {});
+        await adjustUserFarmEssenceCas(supabase, cleanId, usedUnits, nowIso).catch(() => {});
       } else {
         await adjustInventoryQtyAtomic(cleanId, cfg.itemId, 'consumable', usedUnits).catch(() => {});
       }
@@ -3638,6 +3951,7 @@ export async function executePetUpgrade(userId, opts = {}) {
     success: true,
     mode: 'level',
     method,
+    pet_id: String(target.pet_id),
     pet_type: target.pet_type,
     pet_name: target.pet_name,
     old_level: currentLvl,
@@ -3982,13 +4296,17 @@ function resolveFramesTabAndSort(options = {}) {
   return { tab, sort };
 }
 
+function isPaidCosmeticItem(item) {
+  return Boolean(item && (Number(item.price || 0) > 0 || Number(item.price_tt || 0) > 0 || item.source === 'special_shop'));
+}
+
 function getCosmeticRarityScore(item) {
   if (!item) return 0;
   if (item.is_hon_nguyen_exclusive) return 7;
   if (item.is_bond_exclusive) return 6;
   const rk = String(item.rarity_key || '').trim().toLowerCase();
   const map = { hon_nguyen: 7, supreme: 5, mythic: 4, epic: 3, rare: 2, common: 1 };
-  return map[rk] || (Number(item.price || 0) > 0 ? 1 : 0);
+  return map[rk] || (isPaidCosmeticItem(item) ? 1 : 0);
 }
 
 function getCosmeticBuffTag(item) {
@@ -4001,7 +4319,7 @@ function getCosmeticBuffTag(item) {
   }
   const rk = String(item.rarity_key || '').toLowerCase();
   const map = { common: '+2% EXP & LT', rare: '+4% EXP & LT', epic: '+7% EXP & LT', mythic: '+10% EXP & LT', hon_nguyen: '+12% EXP & LT' };
-  return Number(item.price || 0) > 0 ? (map[rk] || '') : 'Mặc định';
+  return isPaidCosmeticItem(item) ? (map[rk] || '') : 'Mặc định';
 }
 
 /**
@@ -4130,8 +4448,18 @@ export async function getFramesOverview(userId, options = {}) {
     .sort((a, b) => sortCosmetics(a, b, equippedBgId, 'bg_id'));
 
   const buffTotals = computeCosmeticBuffTotals(equippedFrameId, equippedBgRaw);
-  const expPct = Number(buffTotals.expPct || 0);
-  const ltPct = Number(buffTotals.ltPct || 0);
+  const eqFrameMeta = AVATAR_FRAME_BY_ID[equippedFrameId];
+  const fallbackPaidFramePct = (
+    eqFrameMeta
+    && (Number(eqFrameMeta.price_tt || 0) > 0 || eqFrameMeta.source === 'special_shop')
+    && Number(buffTotals.frameExpPct || 0) === 0
+    && Number(buffTotals.frameLtPct || 0) === 0
+    && Number(buffTotals.bondFrameDailyJobLtPct || 0) === 0
+  )
+    ? ({ common: 2, rare: 4, epic: 7, mythic: 10, hon_nguyen: 12 }[String(eqFrameMeta.rarity_key || '').toLowerCase()] || 0)
+    : 0;
+  const expPct = Number(buffTotals.expPct || 0) + fallbackPaidFramePct;
+  const ltPct = Number(buffTotals.ltPct || 0) + fallbackPaidFramePct;
   const dailyJobLtPct = Number(buffTotals.bondFrameDailyJobLtPct || 0);
 
   const headerLines = [
@@ -4158,7 +4486,7 @@ export async function getFramesOverview(userId, options = {}) {
     }, { page: reqPage, pageSize: 12, maxChars: 2900 });
     page = paged.page;
     totalPages = paged.totalPages;
-    sectionTitle = `🌄 ẢNH NỀN ĐÃ SỞ HỮU (${ownedBgsList.length} • ${sortLabel}${totalPages > 1 ? ` • Trang ${page}/${totalPages}` : ''})`;
+    sectionTitle = `${em('frame_unlock_token', em('su_sparkle'))} ẢNH NỀN ĐÃ SỞ HỮU (${ownedBgsList.length} • ${sortLabel}${totalPages > 1 ? ` • Trang ${page}/${totalPages}` : ''})`;
     bodyLines = paged.lines.length > 0
       ? paged.lines
       : ['*(Chưa sở hữu Ảnh Nền riêng nào — mua thêm tại `/shop`)*'];
@@ -4173,7 +4501,7 @@ export async function getFramesOverview(userId, options = {}) {
     }, { page: reqPage, pageSize: 12, maxChars: 2900 });
     page = paged.page;
     totalPages = paged.totalPages;
-    sectionTitle = `🖼️ KHUNG VIỀN ĐÃ SỞ HỮU (${ownedFramesList.length} • ${sortLabel}${totalPages > 1 ? ` • Trang ${page}/${totalPages}` : ''})`;
+    sectionTitle = `${em('frame_unlock_token', em('su_sparkle'))} KHUNG VIỀN ĐÃ SỞ HỮU (${ownedFramesList.length} • ${sortLabel}${totalPages > 1 ? ` • Trang ${page}/${totalPages}` : ''})`;
     bodyLines = paged.lines.length > 0
       ? paged.lines
       : ['*(Chưa sở hữu Khung Viền riêng nào — mua thêm tại `/shop`, `/shop_dacbiet` hoặc mở Chân Thần Bậc 10/10 ở `/pet`)*'];

@@ -11,7 +11,7 @@ import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/at
 import { V19_CDN_BASE } from '../data/v19DungeonCatalog.js';
 let supabase = _supabase;
 import { LATEST_VERSION, getChangelogPayload, getUpdateAckReward, getUpdateAckBundle } from '../data/changelogs.js';
-import { em, farmEmoji } from '../config/emojiHelper.js';
+import { em, farmEmoji, uiEm } from '../config/emojiHelper.js';
 import { sanitizeUserId, ensureUserInitialized } from './profileService.js';
 import { invalidateInventoryCache } from './inventoryService.js';
 import { grantLockedPetWalletLt, __getQuanliTestState } from './quanliService.js';
@@ -125,7 +125,7 @@ export async function checkUpdateGate(userId) {
     const rewardLt = getUpdateAckReward(LATEST_VERSION);
     const bundle = getUpdateAckBundle(LATEST_VERSION);
     const gateTitle = `${em('su_sparkle')} CẬP NHẬT MỚI v${LATEST_VERSION} — ĐỌC & NHẬN GÓI QUÀ LỚN!`;
-    const gateDesc = `Tiên Giới đã cập nhật lên **v${LATEST_VERSION}**! Hãy dùng \`/updates\` hoặc bấm **Xác Nhận Cập Nhật** để nhận **${bundle.summary}** và tiếp tục chơi.`;
+    const gateDesc = `Tiên Giới đã cập nhật lên **v${LATEST_VERSION}**! Hãy bấm **Xác Nhận Cập Nhật** hoặc gõ /updates để nhận **${bundle.summary}** và tiếp tục chơi.`;
     const gateImageUrl = `${V19_CDN_BASE}/banner_dungeon_hall.webp`;
     return {
       blocked: true,
@@ -144,14 +144,14 @@ export async function checkUpdateGate(userId) {
         ack_reward_summary: bundle.summary,
         update_title: gateTitle,
         update_description: [
-          `Tiên Giới SuMi vừa nâng cấp lên **v${LATEST_VERSION}**! Hãy đọc tóm tắt bên dưới rồi bấm nút **Xác Nhận Cập Nhật** để nhận ngay **${bundle.summary}** và mở khóa tiếp tục tu luyện.`,
+          `Tiên Giới SuMi vừa nâng cấp lên **v${LATEST_VERSION}**! Hãy đọc tóm tắt bên dưới rồi bấm nút **Xác Nhận Cập Nhật** hoặc gõ /updates để nhận ngay **${bundle.summary}** và mở khóa tiếp tục tu luyện.`,
           `*(Dùng \`/updates\` để xem đủ ${logPayload.total_pages} trang chi tiết)*`,
           '',
           logPayload.description,
         ].join('\n').slice(0, 3950),
         title: gateTitle,
         description: gateDesc,
-        message: `Tiên Giới đã cập nhật lên **v${LATEST_VERSION}**! Hãy bấm nút **Tôi Đã Đọc & Xác Nhận Cập Nhật** để nhận **${bundle.summary}** và tiếp tục chơi.`,
+        message: `Tiên Giới đã cập nhật lên **v${LATEST_VERSION}**! Hãy bấm nút **Tôi Đã Đọc & Xác Nhận Cập Nhật** hoặc gõ /updates để nhận **${bundle.summary}** và tiếp tục chơi.`,
         view_title: gateTitle,
         view_description: gateDesc,
         embed_title: gateTitle,
@@ -160,15 +160,15 @@ export async function checkUpdateGate(userId) {
         error_message: gateDesc,
         harvest_title: '',
         harvest_description: '',
-        top_text: `## ${em('su_sparkle')} CẬP NHẬT MỚI v${LATEST_VERSION}\n• Dùng \`/updates\` để nhận **${bundle.summary}** rồi bấm lại lệnh này!`,
-        body_text: `Tiên Giới đã cập nhật lên **v${LATEST_VERSION}**! Hãy chạy \`/updates\` hoặc bấm nút **Tôi Đã Đọc & Xác Nhận** để nhận **${bundle.summary}** và mở khóa tiếp tục tu luyện.`,
+        top_text: `## ${em('su_sparkle')} CẬP NHẬT MỚI v${LATEST_VERSION}\n• Bấm xác nhận hoặc gõ /updates để nhận **${bundle.summary}** rồi bấm lại lệnh này!`,
+        body_text: `Tiên Giới đã cập nhật lên **v${LATEST_VERSION}**! Hãy bấm nút **Tôi Đã Đọc & Xác Nhận** hoặc gõ /updates để nhận **${bundle.summary}** và mở khóa tiếp tục tu luyện.`,
         summary: gateDesc,
         summary_text: gateDesc,
         summary_pets: gateDesc,
         summary_equipment: gateDesc,
         summary_leaderboard: gateDesc,
         filter_summary: '',
-        user: '',
+        user: { username: 'Tu Sĩ' },
         f1_name: '\u200b',
         f1_value: '\u200b',
         f2_name: '\u200b',
@@ -210,8 +210,17 @@ async function grantInventoryItemIgnoreCap(userId, itemId, itemCategory, deltaQt
 
 export async function acknowledgeUpdate(userId) {
   const cleanId = sanitizeUserId(userId);
+  const okAckTitle = `${em('su_sparkle')} ĐÃ XÁC NHẬN CẬP NHẬT v${LATEST_VERSION}`;
+  const errAckTitle = `${uiEm('ui_warn')} CHƯA THỂ XÁC NHẬN CẬP NHẬT`;
   if (!cleanId) {
-    return { success: false, status: 400, error: 'INVALID_USER_ID', needs_update_ack: 'false', message: 'ID người dùng không hợp lệ.' };
+    return {
+      success: false,
+      status: 400,
+      error: 'INVALID_USER_ID',
+      needs_update_ack: 'false',
+      title: errAckTitle,
+      message: 'ID người dùng không hợp lệ.',
+    };
   }
 
   return withAckLock(cleanId, async () => {
@@ -234,6 +243,7 @@ export async function acknowledgeUpdate(userId) {
           setAckCache(cleanId, LATEST_VERSION);
           return {
             success: true,
+            title: okAckTitle,
             acknowledged_version: LATEST_VERSION,
             needs_update_ack: 'false',
             granted_lt: 0,
@@ -266,6 +276,7 @@ export async function acknowledgeUpdate(userId) {
         setAckCache(cleanId, LATEST_VERSION);
         return {
           success: true,
+          title: okAckTitle,
           acknowledged_version: LATEST_VERSION,
           needs_update_ack: 'false',
           granted_lt: rewardLt,
@@ -286,6 +297,7 @@ export async function acknowledgeUpdate(userId) {
       setAckCache(cleanId, LATEST_VERSION);
       return {
         success: true,
+        title: okAckTitle,
         acknowledged_version: LATEST_VERSION,
         needs_update_ack: 'false',
         granted_lt: rewardLt,
@@ -314,6 +326,7 @@ export async function acknowledgeUpdate(userId) {
       setAckCache(cleanId, LATEST_VERSION);
       return {
         success: true,
+        title: okAckTitle,
         acknowledged_version: LATEST_VERSION,
         needs_update_ack: 'false',
         granted_lt: 0,
@@ -353,6 +366,7 @@ export async function acknowledgeUpdate(userId) {
       setAckCache(cleanId, LATEST_VERSION);
       return {
         success: true,
+        title: okAckTitle,
         acknowledged_version: LATEST_VERSION,
         needs_update_ack: 'false',
         granted_lt: 0,
@@ -425,6 +439,7 @@ export async function acknowledgeUpdate(userId) {
 
     return {
       success: true,
+      title: okAckTitle,
       acknowledged_version: LATEST_VERSION,
       needs_update_ack: 'false',
       granted_lt: rewardLt,

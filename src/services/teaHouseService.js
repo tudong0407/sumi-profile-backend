@@ -186,7 +186,18 @@ function buildTeaSessionEmbedPayload(session, dailyRow, luckInfo, now = new Date
 
 export async function brewTea(userId, opts = {}) {
   const cleanId = sanitizeUserId(userId);
-  if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
+  if (!cleanId) {
+    const msg = 'ID người dùng không hợp lệ.';
+    return {
+      success: false,
+      status: 400,
+      error: 'INVALID_USER_ID',
+      title: `${em('tea_ceremony_pot', em('su_warn'))} KHÔNG THỂ PHA TRÀ`,
+      description: msg,
+      color: '#ef4444',
+      message: msg,
+    };
+  }
 
   const now = opts.now instanceof Date ? opts.now : new Date();
   const rng = typeof opts.rng === 'function' ? opts.rng : Math.random;
@@ -288,8 +299,15 @@ export async function brewTea(userId, opts = {}) {
 export async function joinTeaPot(sessionKeyOrId, guestUserId, opts = {}) {
   const cleanGuestId = sanitizeUserId(guestUserId);
   const rawKey = String(sessionKeyOrId || '').trim();
-  if (!cleanGuestId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID khách không hợp lệ.' };
-  if (!rawKey) return { success: false, status: 400, error: 'INVALID_SESSION_ID', message: 'Không tìm thấy mã ấm trà.' };
+  const potTitle = `${em('tea_ceremony_pot', em('su_warn'))} KHÔNG THỂ KÉ CHÉN TRÀ`;
+  if (!cleanGuestId) {
+    const msg = 'ID khách không hợp lệ.';
+    return { success: false, status: 400, error: 'INVALID_USER_ID', title: potTitle, description: msg, color: '#ef4444', message: msg };
+  }
+  if (!rawKey) {
+    const msg = 'Không tìm thấy mã ấm trà.';
+    return { success: false, status: 400, error: 'INVALID_SESSION_ID', title: potTitle, description: msg, color: '#ef4444', message: msg };
+  }
 
   const now = opts.now instanceof Date ? opts.now : new Date();
   const rng = typeof opts.rng === 'function' ? opts.rng : Math.random;

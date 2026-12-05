@@ -31,6 +31,9 @@ import { sanitizeUserId, ensureUserInitialized } from './profileService.js';
 import { getUserPartyRecord } from './partyService.js';
 import { compileCombatant } from './battleEngine/statsCompiler.js';
 import { applyFatigueToCombatant, simulateTeamBattle } from './battleEngine/teamBattleService.js';
+import { getCachedTurnBuffer, setCachedTurnBuffer } from './battleEngine/battleLogStore.js';
+import { withCanvasRenderSlot } from '../canvas/drawUtils.js';
+import { renderTeamBattleCard } from '../canvas/teamBattleRenderer.js';
 import { grantCombatBondPoints, applyAllSourceLtBonus, getActivePetBondBuffs } from './petBondService.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
 import { getActivePetDiscontentState, consumeSouvenirBuff } from './quanliService.js';
@@ -763,6 +766,16 @@ export async function challengeSpiritVein(userId, rawSlotOrGroup = 1, opts = {})
       veinLabel: `MỎ #${vein.slot_index || 1} • HẠNG ${vein.tier_code} • ${vein.boss_name}`,
       rng: opts.rng,
     });
+
+    if (opts.preRender !== false && battle?.battleId) {
+      void withCanvasRenderSlot(`vein:${battle.battleId}:webp`, async () => {
+        const hit = getCachedTurnBuffer(battle.battleId, 'team_final');
+        if (hit) return hit;
+        const buf = await renderTeamBattleCard(battle, { format: 'webp', renderTarget: 'team_battle' });
+        if (buf) setCachedTurnBuffer(battle.battleId, 'team_final', buf);
+        return buf;
+      }).catch(() => null);
+    }
 
     const won = battle.winnerSide === 'A';
     let oldHolderSettlement = null;

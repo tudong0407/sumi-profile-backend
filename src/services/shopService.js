@@ -168,9 +168,23 @@ function buildCategorySummary(cat, page = 1, ownershipCtx = {}) {
     ).join('\n');
   }
   if (cat === 'consumables') {
-    return SHOP_CONSUMABLES.map((c) =>
-      `• ${c.icon} **${c.name}** — **${c.price.toLocaleString('vi-VN')}** ${lt}\n  *${c.description}*`
-    ).join('\n');
+    const lines = SHOP_CONSUMABLES.map((c) => {
+      const firstSentence = String(c.description || '').split(/(?<=\.)\s+/)[0].trim();
+      const shortDesc = firstSentence.length > 120 ? `${firstSentence.slice(0, 117).trimEnd()}...` : firstSentence;
+      const limitTag = c.weekly_limit
+        ? ` *(Tối đa ${c.weekly_limit}/tuần)*`
+        : c.daily_limit
+          ? ` *(Tối đa ${c.daily_limit}/ngày)*`
+          : '';
+      return `• ${c.icon} **${c.name}** (\`${c.item_id}\`) — **${c.price.toLocaleString('vi-VN')}** ${lt}${limitTag}\n  *${shortDesc}*`;
+    });
+    let out = lines.join('\n');
+    if (out.length >= 3900) {
+      out = SHOP_CONSUMABLES.map((c) =>
+        `• ${c.icon} **${c.name}** (\`${c.item_id}\`) — **${c.price.toLocaleString('vi-VN')}** ${lt}`,
+      ).join('\n').slice(0, 3900);
+    }
+    return out;
   }
   if (cat === 'backgrounds') {
     const bgs = BACKGROUND_CATALOG.filter((b) => b.price > 0);
@@ -695,7 +709,10 @@ export async function buyShopItem(userId, payload = {}) {
         .eq('user_id', cleanId)
         .eq('role_id', it.role_id)
         .maybeSingle();
-      if (exRoleErr) throw new Error(`Shop user_roles check failed: ${exRoleErr.message}`);
+      if (exRoleErr) {
+        console.error('[Shop] user_roles check failed:', exRoleErr);
+        throw new Error('Kiểm tra Role trong kho thất bại, vui lòng thử lại sau.');
+      }
 
       if (existingRole?.is_permanent) {
         return { success: false, status: 400, error: 'ALREADY_OWNED', message: `Bạn đã sở hữu Role **${it.name}** Vĩnh Viễn rồi!` };
@@ -709,7 +726,10 @@ export async function buyShopItem(userId, payload = {}) {
         .eq('user_id', cleanId)
         .eq('pet_type', it.pet_type)
         .maybeSingle();
-      if (exPetErr) throw new Error(`Shop user_pets check failed: ${exPetErr.message}`);
+      if (exPetErr) {
+        console.error('[Shop] user_pets check failed:', exPetErr);
+        throw new Error('Kiểm tra Linh Thú trong kho thất bại, vui lòng thử lại sau.');
+      }
       if (existingPet) {
         return { success: false, status: 400, error: 'ALREADY_OWNED', message: `Bạn đã sở hữu Linh Thú **${it.pet_name}** trong kho rồi!` };
       }
@@ -722,7 +742,10 @@ export async function buyShopItem(userId, payload = {}) {
         .eq('user_id', cleanId)
         .eq('item_id', it.item_id)
         .maybeSingle();
-      if (exEqErr) throw new Error(`Shop user_pet_items check failed: ${exEqErr.message}`);
+      if (exEqErr) {
+        console.error('[Shop] user_pet_items check failed:', exEqErr);
+        throw new Error('Kiểm tra Pháp Bảo trong kho thất bại, vui lòng thử lại sau.');
+      }
       if (existingEq) {
         return { success: false, status: 400, error: 'ALREADY_OWNED', message: `Bạn đã sở hữu Pháp Bảo **${it.item_name}** rồi!` };
       }
@@ -736,14 +759,20 @@ export async function buyShopItem(userId, payload = {}) {
         .eq('item_id', it.bg_id)
         .gt('quantity', 0)
         .maybeSingle();
-      if (exBgErr) throw new Error(`Shop user_inventory bg check failed: ${exBgErr.message}`);
+      if (exBgErr) {
+        console.error('[Shop] user_inventory bg check failed:', exBgErr);
+        throw new Error('Kiểm tra Ảnh Nền trong kho thất bại, vui lòng thử lại sau.');
+      }
       if (existingBg || normalizeEquippedBgId(user.background_url) === it.bg_id) {
         const nowIsoEquip = new Date().toISOString();
         const { error: bgEqErr } = await supabase
           .from('users')
           .update({ background_url: it.bg_id, updated_at: nowIsoEquip })
           .eq('user_id', cleanId);
-        if (bgEqErr) throw new Error(`Equip owned background failed: ${bgEqErr.message}`);
+        if (bgEqErr) {
+          console.error('[Shop] Equip owned background failed:', bgEqErr);
+          throw new Error('Trang bị Ảnh Nền thất bại, vui lòng thử lại sau.');
+        }
         const balNow = Number(user.linh_thach || 0);
         return {
           success: true,
@@ -766,8 +795,14 @@ export async function buyShopItem(userId, payload = {}) {
         supabase.from('user_frames').select('frame_id').eq('user_id', cleanId).eq('frame_id', it.frame_id).maybeSingle(),
         supabase.from('user_inventory').select('quantity').eq('user_id', cleanId).eq('item_id', 'frame_unlock_token').gt('quantity', 0).maybeSingle(),
       ]);
-      if (exFrErr) throw new Error(`Shop user_frames check failed: ${exFrErr.message}`);
-      if (tokErr) throw new Error(`Shop legacy token check failed: ${tokErr.message}`);
+      if (exFrErr) {
+        console.error('[Shop] user_frames check failed:', exFrErr);
+        throw new Error('Kiểm tra Viền Avatar thất bại, vui lòng thử lại sau.');
+      }
+      if (tokErr) {
+        console.error('[Shop] legacy token check failed:', tokErr);
+        throw new Error('Kiểm tra Lệnh Bài Viền thất bại, vui lòng thử lại sau.');
+      }
       const LEGACY_GRANTED = new Set(['frame_royal_legacy', 'jade_lotus', 'amethyst_celestial', 'crimson_phoenix', 'frost_crystal']);
       if (existingFrame || (legacyTok && LEGACY_GRANTED.has(it.frame_id)) || String(user.avatar_frame || '').trim() === it.frame_id) {
         const nowIsoEquip = new Date().toISOString();
@@ -775,8 +810,14 @@ export async function buyShopItem(userId, payload = {}) {
           supabase.from('users').update({ avatar_frame: it.frame_id, updated_at: nowIsoEquip }).eq('user_id', cleanId),
           supabase.from('user_frames').upsert({ user_id: cleanId, frame_id: it.frame_id, purchased_at: nowIsoEquip }, { onConflict: 'user_id,frame_id' }),
         ]);
-        if (uUpRes.error) throw new Error(`Equip owned frame user update failed: ${uUpRes.error.message}`);
-        if (fUpRes.error) throw new Error(`Equip owned frame upsert failed: ${fUpRes.error.message}`);
+        if (uUpRes.error) {
+          console.error('[Shop] Equip owned frame user update failed:', uUpRes.error);
+          throw new Error('Trang bị Viền Avatar thất bại, vui lòng thử lại sau.');
+        }
+        if (fUpRes.error) {
+          console.error('[Shop] Equip owned frame upsert failed:', fUpRes.error);
+          throw new Error('Lưu Viền Avatar thất bại, vui lòng thử lại sau.');
+        }
         const balNow = Number(user.linh_thach || 0);
         return {
           success: true,
@@ -855,7 +896,10 @@ export async function buyShopItem(userId, payload = {}) {
         .eq('item_id', resolved.item_id)
         .eq('week_key', weekKey)
         .maybeSingle();
-      if (wkReadErr) throw new Error(`Shop weekly cap query failed: ${wkReadErr.message}`);
+      if (wkReadErr) {
+        console.error('[Shop] weekly cap query failed:', wkReadErr);
+        throw new Error('Kiểm tra giới hạn mua tuần thất bại, vui lòng thử lại sau.');
+      }
       weeklyBought = Number(wkRow?.purchased_qty || 0);
       if (weeklyBought + quantity > weeklyLimit) {
         return {
@@ -879,8 +923,14 @@ export async function buyShopItem(userId, payload = {}) {
           supabase.from('user_quests').select(`${dailyCapCfg.dateCol}, ${dailyCapCfg.countCol}`).eq('user_id', cleanId).maybeSingle(),
           supabase.from('user_inventory').select('quantity').eq('user_id', cleanId).eq('item_id', resolved.item_id).maybeSingle(),
         ]);
-        if (qRes.error) throw new Error(`Shop daily cap query failed: ${qRes.error.message}`);
-        if (iRes.error) throw new Error(`Shop inventory cap query failed: ${iRes.error.message}`);
+        if (qRes.error) {
+          console.error('[Shop] daily cap query failed:', qRes.error);
+          throw new Error('Kiểm tra giới hạn mua ngày thất bại, vui lòng thử lại sau.');
+        }
+        if (iRes.error) {
+          console.error('[Shop] inventory cap query failed:', iRes.error);
+          throw new Error('Kiểm tra số lượng túi đồ thất bại, vui lòng thử lại sau.');
+        }
         const qRow = qRes.data;
         invRes = iRes;
         cappedBoughtToday = qRow?.[dailyCapCfg.dateCol] === todayKey ? Number(qRow?.[dailyCapCfg.countCol] || 0) : 0;
@@ -895,8 +945,14 @@ export async function buyShopItem(userId, payload = {}) {
             .maybeSingle(),
           supabase.from('user_inventory').select('quantity').eq('user_id', cleanId).eq('item_id', resolved.item_id).maybeSingle(),
         ]);
-        if (pRes.error) throw new Error(`Shop daily purchase cap query failed: ${pRes.error.message}`);
-        if (iRes.error) throw new Error(`Shop inventory cap query failed: ${iRes.error.message}`);
+        if (pRes.error) {
+          console.error('[Shop] daily purchase cap query failed:', pRes.error);
+          throw new Error('Kiểm tra giới hạn mua ngày thất bại, vui lòng thử lại sau.');
+        }
+        if (iRes.error) {
+          console.error('[Shop] inventory cap query failed:', iRes.error);
+          throw new Error('Kiểm tra số lượng túi đồ thất bại, vui lòng thử lại sau.');
+        }
         invRes = iRes;
         cappedBoughtToday = Number(pRes.data?.bought_count || 0);
       }
@@ -927,7 +983,10 @@ export async function buyShopItem(userId, payload = {}) {
         .eq('user_id', cleanId)
         .eq('item_id', resolved.item_id)
         .maybeSingle();
-      if (invStackErr) throw new Error(`Shop inventory stack query failed: ${invStackErr.message}`);
+      if (invStackErr) {
+        console.error('[Shop] inventory stack query failed:', invStackErr);
+        throw new Error('Kiểm tra số lượng túi đồ thất bại, vui lòng thử lại sau.');
+      }
       const ownedQty = Number(invRow?.quantity || 0);
       if (ownedQty + quantity > maxStack) {
         return {
@@ -971,7 +1030,8 @@ export async function buyShopItem(userId, payload = {}) {
           message: `Không đủ Linh Thạch để mua **${displayName}**! Cần **${totalCost.toLocaleString('vi-VN')}**, hiện có **${bal.toLocaleString('vi-VN')}** ${em('su_linhthach')}.`,
         };
       }
-      throw new Error(`Balance deduction failed: ${ltRes.error}`);
+      console.error('[Shop] Balance deduction failed:', ltRes.error);
+      throw new Error('Khấu trừ Linh Thạch thất bại, vui lòng thử lại sau.');
     }
     const nextBalance = Number(ltRes.newBalance ?? (currentBal - totalCost));
 
@@ -987,11 +1047,12 @@ export async function buyShopItem(userId, payload = {}) {
       const invRes = await adjustInventoryQtyAtomic(cleanId, resolved.item_id, invCat, quantity, maxStackCap, { client: supabase });
       if (!invRes.ok) {
         await adjustUserLinhThachAtomic(cleanId, totalCost, { client: supabase }).catch(() => {});
+        const stackHint = maxStackCap ? ` (tối đa **${maxStackCap}** món trong túi)` : '';
         return {
           success: false,
           status: 400,
           error: 'INVENTORY_STACK_LIMIT',
-          message: `Không thể thêm **${it.name}** vào túi đồ (${invRes.error})!`,
+          message: `Không thể thêm **${it.name}** vào túi đồ${stackHint} — đã hoàn lại Linh Thạch!`,
         };
       }
       const nextQty = invRes.newQty;
@@ -1019,9 +1080,10 @@ export async function buyShopItem(userId, payload = {}) {
           capWriteErr = dpUpErr;
         }
         if (capWriteErr) {
+          console.error('[Shop] daily cap update failed:', capWriteErr);
           await adjustInventoryQtyAtomic(cleanId, resolved.item_id, invCat, -quantity, null, { client: supabase }).catch(() => {});
           await adjustUserLinhThachAtomic(cleanId, totalCost, { client: supabase }).catch(() => {});
-          throw new Error(`Shop daily cap update failed: ${capWriteErr.message}`);
+          throw new Error('Cập nhật giới hạn mua ngày thất bại, đã hoàn lại Linh Thạch.');
         }
         if (resolved.item_id === 'tower_reset_card') {
           extraNote = `\n• Dùng \`/nhiemvu hanh_dong:reset\` để hồi \`5/5\` lượt Tháp! *(Đã mua hôm nay: ${nextBuyCount}/${dailyLimit} • Túi: ${nextQty}/${maxStack})*`;
@@ -1042,26 +1104,31 @@ export async function buyShopItem(userId, payload = {}) {
         }, { onConflict: 'user_id,item_id,week_key' });
         if (wkUpErr) {
           if (dailyCapCfg) {
-            if (dailyCapCfg.store === 'quests') {
-              await supabase.from('user_quests').upsert({
-                user_id: cleanId,
-                [dailyCapCfg.dateCol]: todayKey,
-                [dailyCapCfg.countCol]: cappedBoughtToday,
-                updated_at: nowIso,
-              }, { onConflict: 'user_id' }).catch(() => {});
-            } else {
-              await supabase.from('daily_shop_purchases').upsert({
-                date_key: todayKey,
-                user_id: cleanId,
-                slot_index: dailyCapCfg.slotIndex,
-                bought_count: cappedBoughtToday,
-                updated_at: nowIso,
-              }, { onConflict: 'date_key,user_id,slot_index' }).catch(() => {});
+            try {
+              if (dailyCapCfg.store === 'quests') {
+                await supabase.from('user_quests').upsert({
+                  user_id: cleanId,
+                  [dailyCapCfg.dateCol]: todayKey,
+                  [dailyCapCfg.countCol]: cappedBoughtToday,
+                  updated_at: nowIso,
+                }, { onConflict: 'user_id' });
+              } else {
+                await supabase.from('daily_shop_purchases').upsert({
+                  date_key: todayKey,
+                  user_id: cleanId,
+                  slot_index: dailyCapCfg.slotIndex,
+                  bought_count: cappedBoughtToday,
+                  updated_at: nowIso,
+                }, { onConflict: 'date_key,user_id,slot_index' });
+              }
+            } catch {
+              // ignore best-effort cap rollback error
             }
           }
+          console.error('[Shop] weekly cap update failed:', wkUpErr);
           await adjustInventoryQtyAtomic(cleanId, resolved.item_id, invCat, -quantity, null, { client: supabase }).catch(() => {});
           await adjustUserLinhThachAtomic(cleanId, totalCost, { client: supabase }).catch(() => {});
-          throw new Error(`Shop weekly cap update failed: ${wkUpErr.message}`);
+          throw new Error('Cập nhật giới hạn mua tuần thất bại, đã hoàn lại Linh Thạch.');
         }
         if (!dailyCapCfg) {
           const stackTag = it.max_stack ? ` • Túi: ${nextQty}/${it.max_stack}` : '';
@@ -1083,8 +1150,9 @@ export async function buyShopItem(userId, payload = {}) {
         purchased_at: nowIso,
       }, { onConflict: 'user_id,frame_id' });
       if (frameUpErr) {
+        console.error('[Shop] user_frames upsert failed:', frameUpErr);
         await adjustUserLinhThachAtomic(cleanId, totalCost, { client: supabase }).catch(() => {});
-        throw new Error(`Lưu Viền Avatar thất bại: ${frameUpErr.message}`);
+        throw new Error('Lưu Viền Avatar thất bại, đã hoàn lại Linh Thạch.');
       }
       extraNote = `\n• Dùng \`/equip ma_id:${resolved.item_id}\` để đeo ngay lên \`/profile\`, \`/rank\`, \`/battle\` & \`/linhmach\`!`;
     } else if (resolved.category === 'pets') {
@@ -1110,8 +1178,9 @@ export async function buyShopItem(userId, payload = {}) {
         enchant_pity: 0,
       });
       if (petInsErr) {
+        console.error('[Shop] user_pets insert failed:', petInsErr);
         await adjustUserLinhThachAtomic(cleanId, totalCost, { client: supabase }).catch(() => {});
-        throw new Error(`Lưu Linh Thú thất bại: ${petInsErr.message}`);
+        throw new Error('Lưu Linh Thú thất bại, đã hoàn lại Linh Thạch.');
       }
       extraNote = `\n• Phẩm Chất Khắc Ấn: ${gradeEmoji(rolledGrade)} **Hạng ${rolledGrade}**\n• Dùng \`/linhthu hanh_dong:active linh_thu:${it.pet_type}\` để cho Linh Thú xuất trận!`;
     } else if (resolved.category === 'equipment') {
@@ -1127,15 +1196,17 @@ export async function buyShopItem(userId, payload = {}) {
         enchant_pity: 0,
       });
       if (eqInsErr) {
+        console.error('[Shop] user_pet_items insert failed:', eqInsErr);
         await adjustUserLinhThachAtomic(cleanId, totalCost, { client: supabase }).catch(() => {});
-        throw new Error(`Lưu Pháp Bảo thất bại: ${eqInsErr.message}`);
+        throw new Error('Lưu Pháp Bảo thất bại, đã hoàn lại Linh Thạch.');
       }
       extraNote = `\n• Phẩm Chất Khắc Ấn: ${gradeEmoji(rolledGrade)} **Hạng ${rolledGrade}**\n• Dùng \`/equip loai:item ma_id:${it.item_id}\` để trang bị cho Linh Thú đang xuất trận!`;
     } else if (resolved.category === 'roles') {
       const { data: userRoles, error: rolesReadErr } = await supabase.from('user_roles').select('*').eq('user_id', cleanId);
       if (rolesReadErr) {
+        console.error('[Shop] user_roles read failed:', rolesReadErr);
         await adjustUserLinhThachAtomic(cleanId, totalCost, { client: supabase }).catch(() => {});
-        throw new Error(`Đọc Role thất bại: ${rolesReadErr.message}`);
+        throw new Error('Đọc Role thất bại, đã hoàn lại Linh Thạch.');
       }
       const existing = (userRoles || []).find((r) => r.role_id === it.role_id);
       const isPermanent = duration === 'permanent';
@@ -1188,7 +1259,7 @@ export async function buyShopItem(userId, payload = {}) {
         if (roleWriteErr) {
           console.error('[Shop] user_roles update failed:', roleWriteErr);
           await adjustUserLinhThachAtomic(cleanId, totalCost, { client: supabase }).catch(() => {});
-          throw new Error(`Lưu Role thất bại: ${roleWriteErr.message}`);
+          throw new Error('Lưu Role thất bại, đã hoàn lại Linh Thạch.');
         }
       } else {
         const { error: roleWriteErr } = await supabase.from('user_roles').insert({
@@ -1206,7 +1277,7 @@ export async function buyShopItem(userId, payload = {}) {
         if (roleWriteErr) {
           console.error('[Shop] user_roles insert failed:', roleWriteErr);
           await adjustUserLinhThachAtomic(cleanId, totalCost, { client: supabase }).catch(() => {});
-          throw new Error(`Lưu Role thất bại: ${roleWriteErr.message}`);
+          throw new Error('Lưu Role thất bại, đã hoàn lại Linh Thạch.');
         }
       }
 

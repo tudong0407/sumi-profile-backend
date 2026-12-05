@@ -86,6 +86,76 @@ import {
 } from '../data/v22FishingCatalog.js';
 import { em, uiEm, petEmoji } from '../config/emojiHelper.js';
 import { getVnDateKey } from './questService.js';
+const FISH_RARITY_SORT_RANK = { mythic: 4, epic: 3, rare: 2, common: 1 };
+
+function foldFishQueryText(str) {
+  return String(str || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/[«»`"'[\]()_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function resolveFishInput(raw, preferredIds = null) {
+  let s = String(raw ?? '').trim();
+  if (!s) return null;
+  const emojiMatch = s.match(/<a?:([a-zA-Z0-9_]+):\d+>/) || s.match(/^:([a-zA-Z0-9_]+):$/);
+  if (emojiMatch) s = emojiMatch[1];
+
+  const lower = s.toLowerCase();
+  if (FISH_BY_ID[lower]) return lower;
+  if (FISH_BY_ID[`fish_${lower}`]) return `fish_${lower}`;
+
+  const qFold = foldFishQueryText(s);
+  if (!qFold) return null;
+
+  let prefSet = new Set();
+  if (preferredIds instanceof Set) {
+    prefSet = preferredIds;
+  } else if (Array.isArray(preferredIds)) {
+    prefSet = new Set(preferredIds.filter(Boolean).map(String));
+  } else if (preferredIds && typeof preferredIds === 'object') {
+    prefSet = new Set(
+      Object.entries(preferredIds)
+        .filter(([, v]) => Number(typeof v === 'object' ? v?.qty : v) > 0)
+        .map(([k]) => String(k)),
+    );
+  }
+
+  const exactHits = FISH_CATALOG.filter((f) =>
+    foldFishQueryText(f.name) === qFold
+    || foldFishQueryText(f.fish_id) === qFold
+    || foldFishQueryText(f.fish_id.replace(/^fish_/, '')) === qFold);
+  if (exactHits.length === 1) return exactHits[0].fish_id;
+  if (exactHits.length > 1) {
+    const prefExact = exactHits.filter((f) => prefSet.has(f.fish_id));
+    return (prefExact[0] || exactHits[0]).fish_id;
+  }
+
+  if (qFold.length < 2) return null;
+
+  const partialHits = FISH_CATALOG.filter((f) =>
+    foldFishQueryText(f.name).includes(qFold)
+    || foldFishQueryText(f.fish_id.replace(/^fish_/, '')).includes(qFold));
+  if (partialHits.length === 0) return null;
+
+  const prefPartial = partialHits.filter((f) => prefSet.has(f.fish_id));
+  if (prefPartial.length === 1) return prefPartial[0].fish_id;
+  if (prefPartial.length > 1) {
+    const prefPrefix = prefPartial.filter((f) => foldFishQueryText(f.name).startsWith(qFold));
+    if (prefPrefix.length === 1) return prefPrefix[0].fish_id;
+    return null;
+  }
+
+  if (partialHits.length === 1) return partialHits[0].fish_id;
+  const prefixHits = partialHits.filter((f) => foldFishQueryText(f.name).startsWith(qFold));
+  if (prefixHits.length === 1) return prefixHits[0].fish_id;
+  return null;
+}
+
 import { compileCombatant } from './battleEngine/statsCompiler.js';
 import { simulateBattle } from './battleEngine/battleService.js';
 
@@ -817,6 +887,16 @@ function buildHubStatePayload({
     ? `Miễn phí (${castsRemaining}/${FISHING_DAILY_CASTS})`
     : `Còn ${Number(baitCounts?.[baitId] || 0)} viên`;
 
+  const ownedBagSorted = [...bagEntries]
+    .filter((x) => x.qty > 0)
+    .sort((a, b) =>
+      ((FISH_RARITY_SORT_RANK[b.rarity_key] || 1) - (FISH_RARITY_SORT_RANK[a.rarity_key] || 1))
+      || (b.qty - a.qty)
+      || String(a.name).localeCompare(String(b.name), 'vi'));
+  const compactOwnedFishText = ownedBagSorted.length > 0
+    ? `${ownedBagSorted.slice(0, 5).map((x) => `**${x.name}** (\`${x.fish_id}\`) ×${x.qty}`).join(' • ')}${ownedBagSorted.length > 5 ? ` *(+${ownedBagSorted.length - 5} loài)*` : ''}`
+    : '*(Giỏ trống — bấm [Thả Câu] để câu ngay)*';
+
   const lines = [
     headlineNote ? `• **Diễn Biến:** ${headlineNote}` : '',
     `• ${em(rodMeta.emoji_key, em('su_sparkle'))} **Cần Câu Hiện Tại:** **Bậc ${rodTier}/6 — ${rodMeta.name}** *(+${rodMeta.weight_bonus_pct}% Nặng • +${rodMeta.boss_power_bonus_pct}% Lực Đấu Hải Vương)*`,
@@ -827,6 +907,7 @@ function buildHubStatePayload({
     `• ${em('fish_token_ngu_phu', em('su_linhthach'))} **Tài Nguyên & Trần Chợ Cá:**`,
     `\u00A0\u00A0↳ Chợ Cá hôm nay: **${daily.marketLtToday.toLocaleString('vi-VN')}/${FISHING_MARKET_DAILY_LT_HARD_CAP.toLocaleString('vi-VN')}** ${em('su_linhthach')} *(dư tự chuyển sang Ngư Phù)*`,
     `\u00A0\u00A0↳ Ngư Phù: **${nguPhu.toLocaleString('vi-VN')}** • Vảy Hải Vương: **${seaBossScales.toLocaleString('vi-VN')}** • Giỏ cá: **${totalBagFishCount}** con`,
+    `\u00A0\u00A0↳ Cá đang có: ${compactOwnedFishText}`,
     `• **Thời Tiết & Thủy Cung Tiên Phủ:**`,
     `\u00A0\u00A0↳ Đặc sản mùa (\`/quanli\`): **${currentSeason.name}** • Triều Cường Hoàng Đạo: **${goldenInfo.isActive ? `ĐANG MỞ (+15% Kg • x1.5 Boss, còn ${goldenInfo.remainingMinutes}p)` : `Tiếp theo lúc ${goldenInfo.nextHourLabel} (UTC+7)`}**`,
     `\u00A0\u00A0↳ Bể Thủy Cung (**${aquariumBuffs.active_slots}/${AQUARIUM_MAX_SLOTS}** ô): **+${aquariumBuffs.exp_pct}% EXP • +${aquariumBuffs.luck_pct}% Luck • +${aquariumBuffs.seafood_shop_pct}% Quán Hải Sản** *(0% PvP)*`,
@@ -2395,9 +2476,15 @@ export async function sellFishMarket(userId, { fishId, sellAll = false, qty = nu
         }
       }
     } else {
-      const cleanFishId = String(fishId || '').trim();
+      const sellableIds = Object.entries(bag)
+        .filter(([fid, info]) => (info?.qty || 0) - (reservedSet.has(fid) ? 1 : 0) > 0)
+        .map(([fid]) => fid);
+      const ownedIds = Object.entries(bag)
+        .filter(([, info]) => (info?.qty || 0) > 0)
+        .map(([fid]) => fid);
+      const cleanFishId = resolveFishInput(fishId, sellableIds) || resolveFishInput(fishId, ownedIds) || '';
       if (!cleanFishId || !FISH_BY_ID[cleanFishId]) {
-        const desc = 'Vui lòng chọn loài cá hợp lệ cần bán hoặc chọn Bán Tất Cả.';
+        const desc = 'Vui lòng chọn loài cá hợp lệ cần bán (mã `fish_id` hoặc tên cá tiếng Việt) hoặc chọn Bán Tất Cả.';
         return {
           success: false,
           status: 400,
@@ -3073,10 +3160,9 @@ export async function giftFishToPet(userId, { fishId } = {}, opts = {}) {
   if (!ctx.ok) return ctx.errorResponse;
   const { cleanId, db, now, todayKey } = ctx;
 
-  const cleanFishId = String(fishId || '').trim();
-  const fishMeta = FISH_BY_ID[cleanFishId];
-  if (!fishMeta) {
-    const desc = `Mã loài cá \`${fishId}\` không hợp lệ.`;
+  const rawFishInput = String(fishId || '').trim();
+  if (!rawFishInput) {
+    const desc = `Mã loài cá \`${fishId || ''}\` không hợp lệ.`;
     return {
       success: false,
       status: 400,
@@ -3097,6 +3183,25 @@ export async function giftFishToPet(userId, { fishId } = {}, opts = {}) {
     const bag = normalizeFishBag(profile.fish_bag_json);
     const prevFishBagSerialized = serializeFishBag(normalizeFishBag(profile.fish_bag_json));
     const reservedSet = getAquariumReservedFishSet(profile.aquarium_slots_json);
+    const availOwnedIds = Object.entries(bag)
+      .filter(([fid, info]) => (info?.qty || 0) - (reservedSet.has(fid) ? 1 : 0) > 0)
+      .map(([fid]) => fid);
+    const allOwnedIds = Object.entries(bag)
+      .filter(([, info]) => (info?.qty || 0) > 0)
+      .map(([fid]) => fid);
+    const cleanFishId = resolveFishInput(rawFishInput, availOwnedIds) || resolveFishInput(rawFishInput, allOwnedIds) || '';
+    const fishMeta = cleanFishId ? FISH_BY_ID[cleanFishId] : null;
+    if (!fishMeta) {
+      const desc = `Mã hoặc tên loài cá \`${rawFishInput}\` không hợp lệ.`;
+      return {
+        success: false,
+        status: 400,
+        error: 'INVALID_FISH_ID',
+        title: 'ĐÚT CÁ CHO LINH THÚ',
+        description: desc,
+        message: desc,
+      };
+    }
     const ownedQty = bag[cleanFishId]?.qty || 0;
     const reserved = reservedSet.has(cleanFishId) ? 1 : 0;
     const availQty = Math.max(0, ownedQty - reserved);
@@ -3370,7 +3475,9 @@ export async function manageAquarium(userId, { action, fishId, slotIndex } = {},
       for (let i = 0; i < AQUARIUM_MAX_SLOTS; i += 1) slots[i] = null;
       actionNote = 'Đã thu hồi toàn bộ cá trong Bể Thủy Cung về giỏ an toàn.';
     } else if (['remove', 'unequip', 'clear'].includes(cleanAction)) {
-      const cleanFishId = String(fishId || '').trim();
+      const rawRemoveFish = String(fishId || '').trim();
+      const aquariumFishIds = slots.filter(Boolean).map((s) => s.fish_id);
+      const cleanFishId = rawRemoveFish ? (resolveFishInput(rawRemoveFish, aquariumFishIds) || rawRemoveFish) : '';
       let removedEntry = null;
       if (cleanFishId) {
         const idx = slots.findIndex((s) => s?.fish_id === cleanFishId);
@@ -3415,10 +3522,13 @@ export async function manageAquarium(userId, { action, fishId, slotIndex } = {},
       actionNote = `Đã đưa **${removedEntry.fish_name}** ra khỏi Bể Thủy Cung.`;
     } else {
       // place / add / equip
-      const cleanFishId = String(fishId || '').trim();
-      const fishMeta = FISH_BY_ID[cleanFishId];
+      const ownedFishIds = Object.entries(bag)
+        .filter(([, info]) => (info?.qty || 0) > 0)
+        .map(([fid]) => fid);
+      const cleanFishId = resolveFishInput(fishId, ownedFishIds) || '';
+      const fishMeta = cleanFishId ? FISH_BY_ID[cleanFishId] : null;
       if (!fishMeta) {
-        const desc = `Mã loài cá \`${fishId}\` không hợp lệ.`;
+        const desc = `Mã hoặc tên loài cá \`${fishId || ''}\` không hợp lệ.`;
         return {
           success: false,
           status: 400,

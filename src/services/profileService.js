@@ -1,4 +1,8 @@
-import { supabase } from '../config/supabase.js';
+import { supabase as _supabase } from '../config/supabase.js';
+let supabase = _supabase;
+export function __setSupabaseMockForProfile(mockClient) {
+  supabase = mockClient === undefined ? _supabase : mockClient;
+}
 import {
   FUYUMI_USER_ID,
   PET_BY_TYPE,
@@ -376,7 +380,7 @@ const starterPetVerifiedUsers = new Set();
 
 /**
  * Nhận diện đúng biến placeholder chưa được BotGhost thay thế (ví dụ: {event_user_display_name}, {user_displayName[option_user]}, {option_user})
- * mà vẫn chấp nhận các tên hiển thị trang trí có ngoặc nhọn như {Kitsune} hoặc {🌸 Alice 🌸}.
+ * mà vẫn chấp nhận các tên hiển thị trang trí có ngoặc nhọn như {Kitsune} hoặc {Alice}.
  */
 export function isUnresolvedBotGhostVar(val) {
   if (typeof val !== 'string') return false;
@@ -635,28 +639,41 @@ export async function getProfileData(userId, overrides = {}) {
   const cleanId = sanitizeUserId(userId);
   let baseProfile = null;
 
+  const sb = overrides.supabase !== undefined ? overrides.supabase : supabase;
+
   // 1. Kiểm tra nếu có Supabase client hoạt động
-  if (supabase) {
+  if (sb) {
     try {
       const [
         { data: user, error: userErr },
-        { data: pet },
+        { data: pet, error: petErr },
         { data: equippedItems, error: equipErr },
-        { data: evolvedWeaponRows },
-        { data: roles },
-        { data: equippedDomains },
+        { data: evolvedWeaponRows, error: evoWepErr },
+        { data: roles, error: rolesErr },
+        { data: equippedDomains, error: domainsErr },
         { data: activeExp },
         { data: quanliProfile },
       ] = await Promise.all([
-        supabase.from('users').select('*').eq('user_id', cleanId).single(),
-        supabase.from('user_pets').select('*').eq('user_id', cleanId).eq('is_active', true).limit(1).maybeSingle(),
-        supabase.from('v_user_equipped_items').select('*').eq('user_id', cleanId),
-        supabase.from('user_pet_items').select('item_id, is_evolved, evolved_at').eq('user_id', cleanId).eq('is_evolved', true),
-        supabase.from('user_roles').select('*').eq('user_id', cleanId).eq('is_equipped', true).order('equipped_slot', { ascending: true }),
-        supabase.from('user_domains').select('*').eq('user_id', cleanId).eq('is_equipped', true),
-        supabase.from('explorer_expeditions').select('pet_id, pet_type, locked_equip_ids, locked_domain_ids').eq('user_id', cleanId).eq('status', 'active').limit(1).maybeSingle(),
-        supabase.from('user_quanli_profiles').select('user_id, vacation_mode, locked_pet_wallet_lt, merchant_score, unlocked_merchant_titles, peak_active_rarity_key, peak_active_date').eq('user_id', cleanId).maybeSingle(),
+        sb.from('users').select('*').eq('user_id', cleanId).single(),
+        sb.from('user_pets').select('*').eq('user_id', cleanId).eq('is_active', true).limit(1).maybeSingle(),
+        sb.from('v_user_equipped_items').select('*').eq('user_id', cleanId),
+        sb.from('user_pet_items').select('item_id, is_evolved, evolved_at').eq('user_id', cleanId).eq('is_evolved', true),
+        sb.from('user_roles').select('*').eq('user_id', cleanId).eq('is_equipped', true).order('equipped_slot', { ascending: true }),
+        sb.from('user_domains').select('*').eq('user_id', cleanId).eq('is_equipped', true),
+        sb.from('explorer_expeditions').select('pet_id, pet_type, locked_equip_ids, locked_domain_ids').eq('user_id', cleanId).eq('status', 'active').limit(1).maybeSingle(),
+        sb.from('user_quanli_profiles').select('user_id, vacation_mode, locked_pet_wallet_lt, merchant_score, unlocked_merchant_titles, peak_active_rarity_key, peak_active_date').eq('user_id', cleanId).maybeSingle(),
       ]);
+
+      const isUserNotFound = Boolean(userErr && String(userErr.code || '').trim().toUpperCase() === 'PGRST116');
+      const criticalDbErr = (userErr && !isUserNotFound)
+        ? userErr
+        : (petErr || equipErr || evoWepErr || rolesErr || domainsErr || null);
+      if (criticalDbErr) {
+        const dbUnavailableErr = new Error(`Database unavailable in getProfileData: ${criticalDbErr.message || 'DB_ERROR'}`);
+        dbUnavailableErr.code = 'DATABASE_UNAVAILABLE';
+        dbUnavailableErr.status = 503;
+        throw dbUnavailableErr;
+      }
 
       const busyEquipIds = new Set((Array.isArray(activeExp?.locked_equip_ids) ? activeExp.locked_equip_ids : []).map(String));
       const busyDomainIds = new Set((Array.isArray(activeExp?.locked_domain_ids) ? activeExp.locked_domain_ids : []).map(String));
@@ -666,7 +683,7 @@ export async function getProfileData(userId, overrides = {}) {
         // Lấy Clan nếu có
         let clanData = null;
         if (user.clan_id) {
-          const { data: clan } = await supabase
+          const { data: clan } = await sb
             .from('clans')
             .select('*')
             .eq('clan_id', user.clan_id)
@@ -955,7 +972,14 @@ export async function getProfileData(userId, overrides = {}) {
         };
       }
     } catch (e) {
+      if (e?.status === 503 || e?.code === 'DATABASE_UNAVAILABLE') {
+        throw e;
+      }
       console.warn(`[ProfileService] Supabase query failed for user ${cleanId}:`, e.message);
+      const dbUnavailableErr = new Error(`Database unavailable in getProfileData: ${e?.message || 'DB_ERROR'}`);
+      dbUnavailableErr.code = 'DATABASE_UNAVAILABLE';
+      dbUnavailableErr.status = 503;
+      throw dbUnavailableErr;
     }
   }
 
@@ -993,12 +1017,36 @@ export async function getProfileData(userId, overrides = {}) {
     baseProfile.pet.base_power = baseProfile.pet.power;
   }
 
-  if (overrides.username) {
-    baseProfile.username = overrides.username;
-  } else if (overrides.fallback_name && overrides.is_fallback_user) {
-    if (isMockUser || !baseProfile.username || baseProfile.username.startsWith('Tu Sĩ ')) {
-      baseProfile.username = overrides.fallback_name;
+  const isGenericPlaceholderName = (s) => /^(?:Tu\s*Sĩ\s*#|TuSi_|undefined$|null$)/i.test(String(s || '').trim());
+  const explicitName = pickCleanDisplayValue(overrides.username);
+  const fallbackDisplayName = overrides.is_fallback_user !== false
+    ? pickCleanDisplayValue(overrides.fallback_name)
+    : null;
+
+  if (explicitName) {
+    if (explicitName !== baseProfile.username && !isGenericPlaceholderName(explicitName) && !isMockUser && sb && cleanId !== FUYUMI_USER_ID) {
+      Promise.resolve(
+        sb
+          .from('users')
+          .update({ username: explicitName.slice(0, 100), updated_at: new Date().toISOString() })
+          .eq('user_id', cleanId),
+      ).catch(() => {});
     }
+    baseProfile.username = explicitName;
+  } else if (fallbackDisplayName && !isGenericPlaceholderName(fallbackDisplayName)) {
+    if (cleanId !== FUYUMI_USER_ID || isMockUser || !baseProfile.username) {
+      if (fallbackDisplayName !== baseProfile.username && !isMockUser && sb && cleanId !== FUYUMI_USER_ID) {
+        Promise.resolve(
+          sb
+            .from('users')
+            .update({ username: fallbackDisplayName.slice(0, 100), updated_at: new Date().toISOString() })
+            .eq('user_id', cleanId),
+        ).catch(() => {});
+      }
+      baseProfile.username = fallbackDisplayName;
+    }
+  } else if (fallbackDisplayName && (isMockUser || !baseProfile.username || baseProfile.username.startsWith('Tu Sĩ '))) {
+    baseProfile.username = fallbackDisplayName;
   }
 
   const explicitAvatar = pickCleanDisplayValue(overrides.avatar || overrides.avatar_url);
@@ -1007,12 +1055,13 @@ export async function getProfileData(userId, overrides = {}) {
   if (explicitAvatar) {
     baseProfile.avatar_url = explicitAvatar;
   } else if (fallbackAvatar) {
-    if (fallbackAvatar !== baseProfile.avatar_url && !isMockUser && supabase) {
-      supabase
-        .from('users')
-        .update({ avatar_url: fallbackAvatar, updated_at: new Date().toISOString() })
-        .eq('user_id', cleanId)
-        .then(() => {}, () => {});
+    if (fallbackAvatar !== baseProfile.avatar_url && !isMockUser && sb) {
+      Promise.resolve(
+        sb
+          .from('users')
+          .update({ avatar_url: fallbackAvatar, updated_at: new Date().toISOString() })
+          .eq('user_id', cleanId),
+      ).catch(() => {});
     }
     baseProfile.avatar_url = fallbackAvatar;
   } else if (overrides.fallback_avatar && overrides.is_fallback_user) {

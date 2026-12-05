@@ -219,9 +219,18 @@ export async function switchLoadout(userId, rawSlot, opts = {}) {
       : 1;
 
     if (currentSlot === targetSlot) {
+      const sameBanner = `Đang dùng sẵn **Bộ ${targetSlot}**.`;
+      if (opts.skipInventoryView) {
+        return {
+          success: true,
+          status: 200,
+          active_loadout_slot: targetSlot,
+          bannerText: sameBanner,
+        };
+      }
       return getInventory(cleanId, {
         ...opts,
-        bannerText: `Đang dùng sẵn **Bộ ${targetSlot}**.`,
+        bannerText: sameBanner,
       });
     }
 
@@ -546,7 +555,18 @@ export async function switchLoadout(userId, rawSlot, opts = {}) {
       }
     }
 
+    if (!bannerText) {
+      bannerText = `Đã chuyển sang **Bộ ${targetSlot}**!`;
+    }
     invalidateInventoryCache(cleanId);
+    if (opts.skipInventoryView) {
+      return {
+        success: true,
+        status: 200,
+        active_loadout_slot: targetSlot,
+        bannerText,
+      };
+    }
     return getInventory(cleanId, { ...opts, bannerText });
   });
 }

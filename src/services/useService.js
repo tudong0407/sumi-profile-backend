@@ -15,7 +15,7 @@ import { useUniqueForgeResetCard } from './uniqueForgeService.js';
 import { activateQuanliSeaSupplyBox, settleActivePetShoppingAndDiscontent } from './quanliService.js';
 import { reduceUserVeinFatiguePct } from './spiritVeinService.js';
 import { getVnDateKey } from './luckAndFortuneService.js';
-import { em, uiEm } from '../config/emojiHelper.js';
+import { em, uiEm, LEGACY_TO_UID_ALIAS } from '../config/emojiHelper.js';
 import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
 import { adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 
@@ -73,11 +73,12 @@ export async function getUseHub(userId) {
     .eq('user_id', uid)
     .gt('quantity', 0);
   if (invErr) {
+    console.error('[UseService] user_inventory query failed:', invErr);
     return {
       success: false,
       status: 500,
       error: 'INVENTORY_FETCH_FAILED',
-      message: `Lỗi tải túi vật phẩm tiêu hao: ${invErr.message}`,
+      message: 'Không thể tải túi vật phẩm tiêu hao lúc này, vui lòng thử lại sau ít giây.',
       image_url: '',
       has_image: 'false',
     };
@@ -115,8 +116,13 @@ function foldUseText(raw) {
 
 export function normalizeUseItemId(raw) {
   if (raw === null || raw === undefined || (typeof raw !== 'string' && typeof raw !== 'number')) return '';
-  const cleaned = String(raw).replace(/`/g, '').trim();
+  let cleaned = String(raw).replace(/`/g, '').trim();
   if (!cleaned || /^\{[^{}"]+\}$/.test(cleaned)) return '';
+  const emojiTagMatch = cleaned.match(/^<a?:([a-zA-Z0-9_]+):\d+>$/);
+  if (emojiTagMatch) {
+    const rawEmojiKey = emojiTagMatch[1].toLowerCase();
+    cleaned = LEGACY_TO_UID_ALIAS[rawEmojiKey] || rawEmojiKey;
+  }
   const folded = foldUseText(cleaned);
   if (!folded) return '';
   if (folded === 'pet_bond_card' || folded.includes('the thien cam')) return 'pet_bond_card';

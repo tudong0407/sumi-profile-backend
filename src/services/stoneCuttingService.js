@@ -23,10 +23,14 @@ import {
   DIVINE_SENSE_CATALOG,
   DIVINE_REALM_CATALOG,
   PUBLIC_BASE_URL,
+  publicAssetUrl,
   rollDefaultEnchantGrade,
   ENCHANT_GRADE_ORDER,
   normalizeEnchantGrade,
 } from '../data/catalog.js';
+
+const DEFAULT_STONE_FALLBACK_URL =
+  publicAssetUrl('stones/stone_c1.webp') || `${PUBLIC_BASE_URL}/assets/stones/stone_c1.webp?v=1.6`;
 
 function compareEnchantGrades(a, b) {
   return ENCHANT_GRADE_ORDER.indexOf(normalizeEnchantGrade(a)) - ENCHANT_GRADE_ORDER.indexOf(normalizeEnchantGrade(b));
@@ -48,6 +52,7 @@ import {
 import {
   getEffectiveLuckAndFortune,
   consumeLuckCharges,
+  refundLuckCharges,
   formatLuckSummaryLines,
 } from './luckAndFortuneService.js';
 import { addInventoryItem, trackQuestActivity } from './questService.js';
@@ -390,7 +395,7 @@ export async function rerollStoneStall(userId, rawTier = 'common', options = {})
             error: 'INSUFFICIENT_FUNDS',
             title: `${em('su_linhthach')} KHÔNG ĐỦ LINH THẠCH`,
             description: msg,
-            image_url: '',
+            image_url: DEFAULT_STONE_FALLBACK_URL,
             message: msg,
           };
         }
@@ -488,7 +493,7 @@ export async function cutStallStone(userId, rawTier = 'common', slotIndex = 1, o
             error: 'INSUFFICIENT_FUNDS',
             title: `${em('su_linhthach')} KHÔNG ĐỦ LINH THẠCH`,
             description: msg,
-            image_url: '',
+            image_url: DEFAULT_STONE_FALLBACK_URL,
             message: msg,
           };
         }
@@ -557,7 +562,7 @@ export async function cutStallStone(userId, rawTier = 'common', slotIndex = 1, o
         if (gainedEnchant > 0) await addInventoryItem(cleanId, 'enchant_stone', 'consumable', gainedEnchant);
         if (gainedStar > 0) await addInventoryItem(cleanId, 'pet_star_stone', 'consumable', gainedStar);
         if (gainedAbs > 0) await addInventoryItem(cleanId, 'enchant_stone_absolute', 'consumable', gainedAbs);
-        await trackQuestActivity(cleanId, 'minigame', 1);
+        await trackQuestActivity(cleanId, { minigameDelta: 1 });
       }
 
       const curRw = await getStoneRewardsRow(cleanId);
@@ -570,6 +575,9 @@ export async function cutStallStone(userId, rawTier = 'common', slotIndex = 1, o
       // Tự làm mới sạp 3 viên mới miễn phí sau khi cắt
       await loadOrCreateStall(cleanId, tierKey, rng, true);
     } catch (err) {
+      if (chargeRes?.chargesUsed > 0) {
+        await refundLuckCharges(cleanId, chargeRes.chargesUsed).catch(() => {});
+      }
       if (deductedCut && supabase) {
         await adjustUserLinhThachAtomic(cleanId, tier.price, { client: supabase }).catch(() => {});
       }
@@ -663,7 +671,7 @@ export async function claimSupremeStonePick(userId, pickCategory = 'pet', option
         error: 'NO_PENDING_PICK',
         title: `${em('dao_ap_crest')} CHƯA CÓ HỘP THẦN THOẠI CỰC PHẨM`,
         description: msg,
-        image_url: '',
+        image_url: DEFAULT_STONE_FALLBACK_URL,
         message: msg,
       };
     }

@@ -69,17 +69,37 @@ export function getDomainEntityIcon(kind, entityId) {
 }
 
 function resolveDomainEntityQuery(rawQuery) {
-  const normalized = normalizeEmojiAwareQuery(rawQuery);
-  const needle = String(normalized || '').trim().toLowerCase();
+  let rawStr = String(rawQuery || '').trim();
+  if (!rawStr) return null;
+  const inlineEmoji = rawStr.match(/<a?:([a-zA-Z0-9_]+):\d+>/);
+  const normalized = inlineEmoji ? normalizeEmojiAwareQuery(inlineEmoji[0]) : normalizeEmojiAwareQuery(rawStr);
+  const needle = String(normalized || '').trim().replace(/^#/, '').trim().toLowerCase();
   if (!needle) return null;
 
   if (DOMAIN_BY_ID[needle]) return { kind: 'domain', meta: DOMAIN_BY_ID[needle] };
   if (DIVINE_SENSE_BY_ID[needle]) return { kind: 'sense', meta: DIVINE_SENSE_BY_ID[needle] };
   if (DIVINE_REALM_BY_ID[needle]) return { kind: 'realm', meta: DIVINE_REALM_BY_ID[needle] };
 
-  const clean = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[«»]/g, '').trim();
-  const cNeedle = clean(rawQuery);
+  const clean = (s) => String(s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/[«»`"'[\]()]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const cNeedle = clean(inlineEmoji ? normalized : rawStr);
+  if (!cNeedle) return null;
 
+  for (const d of DOMAIN_CATALOG) {
+    if (clean(d.name) === cNeedle) return { kind: 'domain', meta: d };
+  }
+  for (const s of DIVINE_SENSE_CATALOG) {
+    if (clean(s.name) === cNeedle) return { kind: 'sense', meta: s };
+  }
+  for (const r of DIVINE_REALM_CATALOG) {
+    if (clean(r.name) === cNeedle) return { kind: 'realm', meta: r };
+  }
   for (const d of DOMAIN_CATALOG) {
     if (clean(d.name).includes(cNeedle)) return { kind: 'domain', meta: d };
   }
@@ -90,6 +110,34 @@ function resolveDomainEntityQuery(rawQuery) {
     if (clean(r.name).includes(cNeedle)) return { kind: 'realm', meta: r };
   }
   return null;
+}
+
+function finalizeDomainActionResult(res, action = 'equip') {
+  if (!res || typeof res !== 'object') return res;
+  const errTitles = {
+    equip: `${uiEm('ui_warn')} KHÔNG THỂ TRANG BỊ LÃNH ĐỊA`,
+    unequip: `${uiEm('ui_warn')} KHÔNG THỂ THU HỒI LÃNH ĐỊA`,
+    dismantle: `${uiEm('ui_warn')} KHÔNG THỂ PHÂN GIẢI LÃNH ĐỊA`,
+  };
+  const okTitles = {
+    equip: `${em('su_realm_star')} TRANG BỊ LÃNH ĐỊA THÀNH CÔNG`,
+    unequip: `${em('su_realm_star')} ĐÃ THU HỒI LÃNH ĐỊA`,
+    dismantle: `${em('su_realm_star')} PHÂN GIẢI LÃNH ĐỊA THÀNH CÔNG`,
+  };
+  if (!res.success) {
+    return {
+      ...res,
+      title: res.title || errTitles[action] || errTitles.equip,
+      color: res.color || '#ef4444',
+      description: res.description || res.message || '',
+    };
+  }
+  return {
+    ...res,
+    title: res.title || okTitles[action] || okTitles.equip,
+    color: res.color || '#10b981',
+    description: res.description || res.message || '',
+  };
 }
 
 function toSupCount(n) {
@@ -275,6 +323,11 @@ export async function getDomainInventory(userId, options = {}) {
 }
 
 export async function equipDomainEntity(userId, rawTarget, options = {}) {
+  const res = await equipDomainEntityCore(userId, rawTarget, options);
+  return finalizeDomainActionResult(res, 'equip');
+}
+
+async function equipDomainEntityCore(userId, rawTarget, options = {}) {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID tu sĩ không hợp lệ.' };
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Cơ sở dữ liệu chưa sẵn sàng.' };
@@ -364,33 +417,114 @@ export async function equipDomainEntity(userId, rawTarget, options = {}) {
 }
 
 export async function unequipDomainEntity(userId, rawSlot = 'all') {
+  const res = await unequipDomainEntityCore(userId, rawSlot);
+  return finalizeDomainActionResult(res, 'unequip');
+}
+
+function normalizeUnequipDomainSlotAlias(rawSlot) {
+  const trimmed = String(rawSlot ?? '').trim();
+  if (!trimmed) return 'all';
+  const folded = trimmed
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/[\s-]+/g, '_');
+  if (folded === 'all' || folded === 'tat_ca' || folded === 'tatca') return 'all';
+  if (folded === 'domain' || folded === 'linh_vuc' || folded === 'linhvuc') return 'domain';
+  if (folded === 'sense' || folded === 'than_thuc' || folded === 'thanthuc') return 'sense';
+  if (folded === 'realm' || folded === 'than_canh' || folded === 'thancanh') return 'realm';
+  return null;
+}
+
+async function unequipDomainEntityCore(userId, rawSlot = 'all') {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID tu sĩ không hợp lệ.' };
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Cơ sở dữ liệu chưa sẵn sàng.' };
 
-  const slot = String(rawSlot || 'all').trim().toLowerCase();
+  const slotAlias = normalizeUnequipDomainSlotAlias(rawSlot);
+  const rawInputTrimmed = String(rawSlot ?? '').trim();
+
   return withLoadoutLock(cleanId, () => withDomainLock(cleanId, async () => {
     const loadoutLock = await checkActiveLoadoutExplorerLock(cleanId);
     if (loadoutLock.locked) {
       return { success: false, status: 400, error: loadoutLock.error, message: loadoutLock.message };
     }
-    let q = supabase
+    const nowIso = new Date().toISOString();
+    const labelMap = { domain: 'Linh Vực', sense: 'Thần Thức', realm: 'Thần Cảnh', all: 'toàn bộ Linh Vực • Thần Thức • Thần Cảnh' };
+
+    if (slotAlias) {
+      let q = supabase
+        .from('user_domains')
+        .update({ is_equipped: false, updated_at: nowIso })
+        .eq('user_id', cleanId)
+        .eq('is_equipped', true);
+      if (['domain', 'sense', 'realm'].includes(slotAlias)) {
+        q = q.eq('entity_kind', slotAlias);
+      }
+      const { error } = await q;
+      if (error) throw new Error(`Unequip domain failed: ${error.message}`);
+      await syncActiveLoadoutFromCurrentGear(cleanId).catch(() => {});
+      invalidateInventoryCache(cleanId);
+      return {
+        success: true,
+        slot: slotAlias,
+        message: `${em('su_realm_star')} Đã thu hồi **${labelMap[slotAlias] || labelMap.all}** về kho dự trữ.`,
+      };
+    }
+
+    const { data: eqRows, error: eqReadErr } = await supabase
       .from('user_domains')
-      .update({ is_equipped: false, updated_at: new Date().toISOString() })
+      .select('*')
       .eq('user_id', cleanId)
       .eq('is_equipped', true);
-    if (['domain', 'sense', 'realm'].includes(slot)) {
-      q = q.eq('entity_kind', slot);
+    if (eqReadErr) throw new Error(`Read equipped domains failed: ${eqReadErr.message}`);
+
+    const equippedList = eqRows || [];
+    const cleanNumeric = rawInputTrimmed.replace(/^#/, '').trim();
+    const resolved = resolveDomainEntityQuery(rawInputTrimmed);
+    const matchedRow = equippedList.find((r) => {
+      if (/^\d+$/.test(cleanNumeric) && r.id !== undefined && r.id !== null && String(r.id) === cleanNumeric) return true;
+      if (resolved && r.entity_kind === resolved.kind && r.entity_id === resolved.meta.id) return true;
+      if (resolved && r.entity_id === resolved.meta.id) return true;
+      if (String(r.entity_id || '').toLowerCase() === cleanNumeric.toLowerCase()) return true;
+      return false;
+    }) || null;
+
+    if (!matchedRow) {
+      return {
+        success: false,
+        status: 400,
+        error: 'INVALID_UNEQUIP_TARGET',
+        title: `${uiEm('ui_warn')} KHÔNG TÌM THẤY LÃNH ĐỊA ĐANG ĐEO`,
+        color: '#ef4444',
+        message: `Không tìm thấy Linh Vực, Thần Thức hay Thần Cảnh đang trang bị nào khớp \`${rawInputTrimmed}\` *(hãy nhập \`all\`, \`linh_vuc\`, \`than_thuc\`, \`than_canh\` hoặc đúng tên/mã ID món đang đeo)*!`,
+      };
     }
-    const { error } = await q;
-    if (error) throw new Error(`Unequip domain failed: ${error.message}`);
+
+    let updQ = supabase
+      .from('user_domains')
+      .update({ is_equipped: false, updated_at: nowIso })
+      .eq('user_id', cleanId);
+    if (matchedRow.id !== undefined && matchedRow.id !== null) {
+      updQ = updQ.eq('id', matchedRow.id);
+    } else {
+      updQ = updQ.eq('entity_kind', matchedRow.entity_kind).eq('entity_id', matchedRow.entity_id);
+    }
+    const { error: singleErr } = await updQ;
+    if (singleErr) throw new Error(`Unequip domain entity failed: ${singleErr.message}`);
+
     await syncActiveLoadoutFromCurrentGear(cleanId).catch(() => {});
     invalidateInventoryCache(cleanId);
-    const labelMap = { domain: 'Linh Vực', sense: 'Thần Thức', realm: 'Thần Cảnh', all: 'toàn bộ Linh Vực • Thần Thức • Thần Cảnh' };
+    const meta = getDomainEntityMeta(matchedRow.entity_kind, matchedRow.entity_id);
+    const icon = getDomainEntityIcon(matchedRow.entity_kind, matchedRow.entity_id);
     return {
       success: true,
-      slot,
-      message: `${em('su_realm_star')} Đã thu hồi **${labelMap[slot] || labelMap.all}** về kho dự trữ.`,
+      slot: matchedRow.entity_kind,
+      entity_kind: matchedRow.entity_kind,
+      entity_id: matchedRow.entity_id,
+      entity_name: meta?.name || matchedRow.entity_id,
+      message: `${icon} Đã thu hồi **${meta?.name || matchedRow.entity_id}** về kho dự trữ.`,
     };
   }));
 }
@@ -427,6 +561,11 @@ async function getUserTowerDomainIds(cleanId) {
 }
 
 export async function dismantleDomainEntity(userId, rawTarget) {
+  const res = await dismantleDomainEntityCore(userId, rawTarget);
+  return finalizeDomainActionResult(res, 'dismantle');
+}
+
+async function dismantleDomainEntityCore(userId, rawTarget) {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID tu sĩ không hợp lệ.' };
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Cơ sở dữ liệu chưa sẵn sàng.' };
