@@ -56,6 +56,7 @@ import {
   pickCleanDisplayValue,
   ROLE_PERKS_MAP,
   computeRoleBuffTotals,
+  computeRoleBuffTotalsFromList,
   sanitizeRolePerkForDb,
 } from './profileService.js';
 import { invalidateUniqueItemCard } from './staticAssetCacheService.js';
@@ -941,11 +942,6 @@ export async function rollGacha(userId, options = {}) {
 
       if (supabase) {
         const preRes = await withLock(cleanId, async () => {
-          const { user: dhUser } = await ensureUserInitialized(cleanId, {
-            username: pickCleanDisplayValue(options.username, options.fallbackUsername),
-            avatarUrl: pickCleanDisplayValue(options.avatarUrl),
-          });
-          if (!dhUser) return null;
           const tkId = pool === 'pet'
             ? 'gacha_ticket_pet'
             : pool === 'equipment'
@@ -953,13 +949,32 @@ export async function rollGacha(userId, options = {}) {
               : pool === 'domain'
                 ? 'gacha_ticket_domain'
                 : null;
+          const dhNow = new Date();
+          const [dhInitRes, dhRolesRes, dhTicketRes] = await Promise.all([
+            ensureUserInitialized(cleanId, {
+              username: pickCleanDisplayValue(options.username, options.fallbackUsername),
+              avatarUrl: pickCleanDisplayValue(options.avatarUrl),
+            }),
+            Promise.resolve(
+              supabase
+                .from('user_roles')
+                .select('role_id, is_permanent, expires_at, equipped_slot')
+                .eq('user_id', cleanId)
+                .eq('is_equipped', true),
+            ).catch(() => ({ data: [] })),
+            useTicket && tkId
+              ? supabase
+                  .from('user_inventory')
+                  .select('quantity')
+                  .eq('user_id', cleanId)
+                  .eq('item_id', tkId)
+                  .maybeSingle()
+              : Promise.resolve({ data: null, error: null }),
+          ]);
+          const dhUser = dhInitRes?.user;
+          if (!dhUser) return null;
           if (useTicket && tkId) {
-            const { data: invTk } = await supabase
-              .from('user_inventory')
-              .select('quantity')
-              .eq('user_id', cleanId)
-              .eq('item_id', tkId)
-              .maybeSingle();
+            const invTk = dhTicketRes?.data;
             if (Number(invTk?.quantity || 0) >= count) {
               const tkDed = await adjustInventoryQtyAtomic(cleanId, tkId, 'consumable', -count);
               if (tkDed.ok) {
@@ -990,7 +1005,18 @@ export async function rollGacha(userId, options = {}) {
             }
           }
 
-          const roleBuffs = await computeRoleBuffTotals(cleanId, Number(dhUser.level) || 1);
+          const dhLevel = Number(dhUser.level) || 1;
+          const dhMaxSlots = getMaxRoleSlotsByLevel(dhLevel);
+          const dhActiveRoleIds = [];
+          for (const r of dhRolesRes?.data || []) {
+            if (r.equipped_slot !== null && r.equipped_slot !== undefined && Number(r.equipped_slot) > dhMaxSlots) {
+              continue;
+            }
+            if (r.is_permanent || !r.expires_at || new Date(r.expires_at) > dhNow) {
+              dhActiveRoleIds.push(r.role_id);
+            }
+          }
+          const roleBuffs = computeRoleBuffTotalsFromList(dhActiveRoleIds, dhLevel);
           const gachaDiscountPct = Number(roleBuffs?.gachaDiscountPct || 0);
           const baseSingleCost = pool === 'domain'
             ? Number(gachaCfg.domainSingleCost ?? 90)
@@ -1115,10 +1141,40 @@ export async function rollGacha(userId, options = {}) {
       };
     }
 
-    const { user } = await ensureUserInitialized(cleanId, {
-      username: pickCleanDisplayValue(options.username, options.fallbackUsername),
-      avatarUrl: pickCleanDisplayValue(options.avatarUrl),
-    });
+    const ticketId = pool === 'pet'
+      ? 'gacha_ticket_pet'
+      : pool === 'equipment'
+        ? 'gacha_ticket_equip'
+        : pool === 'domain'
+          ? 'gacha_ticket_domain'
+          : null;
+    const escrowedPayment = options.escrowedPayment || null;
+    const shouldLookupTicket = !escrowedPayment?.fullyPaid && useTicket && Boolean(ticketId);
+    const readNow = new Date();
+
+    const [initRes, equippedRolesRes, ticketLookupRes, fortuneInfo] = await Promise.all([
+      ensureUserInitialized(cleanId, {
+        username: pickCleanDisplayValue(options.username, options.fallbackUsername),
+        avatarUrl: pickCleanDisplayValue(options.avatarUrl),
+      }),
+      Promise.resolve(
+        supabase
+          .from('user_roles')
+          .select('role_id, is_permanent, expires_at, equipped_slot')
+          .eq('user_id', cleanId)
+          .eq('is_equipped', true),
+      ).catch(() => ({ data: [] })),
+      shouldLookupTicket
+        ? supabase
+            .from('user_inventory')
+            .select('quantity')
+            .eq('user_id', cleanId)
+            .eq('item_id', ticketId)
+            .maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+      getEffectiveLuckAndFortune(cleanId, readNow),
+    ]);
+    const { user } = initRes || {};
     if (!user) {
       return {
         success: false,
@@ -1138,15 +1194,19 @@ export async function rollGacha(userId, options = {}) {
       };
     }
 
-    const ticketId = pool === 'pet'
-      ? 'gacha_ticket_pet'
-      : pool === 'equipment'
-        ? 'gacha_ticket_equip'
-        : pool === 'domain'
-          ? 'gacha_ticket_domain'
-          : null;
     const gachaCfg = getRuntimeConfig('gacha');
-    const roleBuffs = await computeRoleBuffTotals(cleanId, Number(user.level) || 1);
+    const userLevel = Number(user.level) || 1;
+    const maxRoleSlots = getMaxRoleSlotsByLevel(userLevel);
+    const activeEquippedRoleIds = [];
+    for (const r of equippedRolesRes?.data || []) {
+      if (r.equipped_slot !== null && r.equipped_slot !== undefined && Number(r.equipped_slot) > maxRoleSlots) {
+        continue;
+      }
+      if (r.is_permanent || !r.expires_at || new Date(r.expires_at) > readNow) {
+        activeEquippedRoleIds.push(r.role_id);
+      }
+    }
+    const roleBuffs = computeRoleBuffTotalsFromList(activeEquippedRoleIds, userLevel);
     const gachaDiscountPct = Number(roleBuffs?.gachaDiscountPct || 0);
     const baseSingleCost = pool === 'domain'
       ? Number(gachaCfg.domainSingleCost ?? 90)
@@ -1159,18 +1219,12 @@ export async function rollGacha(userId, options = {}) {
     let cost = gachaDiscountPct > 0
       ? Math.max(1, Math.round(baseCost * (1 - gachaDiscountPct / 100)))
       : baseCost;
-    const escrowedPayment = options.escrowedPayment || null;
 
     if (escrowedPayment?.fullyPaid) {
       paidWith = escrowedPayment.paidWith || 'linh_thach';
       cost = paidWith === 'linh_thach' ? Number(escrowedPayment.cost ?? cost) : 0;
     } else if (useTicket && ticketId) {
-      const { data: invTicket, error: tkReadErr } = await supabase
-        .from('user_inventory')
-        .select('quantity')
-        .eq('user_id', cleanId)
-        .eq('item_id', ticketId)
-        .maybeSingle();
+      const { data: invTicket, error: tkReadErr } = ticketLookupRes || {};
       if (tkReadErr) throw new Error(`Ticket lookup failed: ${tkReadErr.message}`);
       let ticketCharged = false;
       if (Number(invTicket?.quantity || 0) >= count) {
@@ -1260,8 +1314,9 @@ export async function rollGacha(userId, options = {}) {
     let autoSellCount = 0;
     let autoSellLinhThach = 0;
 
-    const fortuneInfo = await getEffectiveLuckAndFortune(cleanId);
-    const potionConsume = await consumeLuckCharges(cleanId, count);
+    const potionConsume = Number(fortuneInfo?.potionCharges || 0) > 0
+      ? await consumeLuckCharges(cleanId, count)
+      : { chargesUsed: 0, luckPctApplied: 0, remainingCharges: 0, potionName: null };
 
     for (let i = 0; i < count; i += 1) {
       const stepLuckPct = (i < Number(potionConsume.chargesUsed || 0) ? Number(potionConsume.luckPctApplied || 0) : 0)

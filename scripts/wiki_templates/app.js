@@ -1491,8 +1491,30 @@ function renderEquipModal(eq, form) {
   const spd = isEvo ? eq.evo.bonus_spd : eq.bonus_spd;
   const hp = isEvo ? eq.evo.bonus_hp : eq.bonus_hp;
   const crit = isEvo ? eq.evo.bonus_crit : eq.bonus_crit;
-  const haxName = (isEvo ? eq.evo.hax_skill : eq.hax_skill) || 'Hiệu Ứng Nội Tại';
-  const haxDesc = isEvo ? eq.evo.hax_description : eq.hax_description;
+  const baseHaxName = eq.hax_skill || 'Hiệu Ứng Nội Tại';
+  const baseHaxDesc = eq.hax_description || 'Cường hóa trực tiếp chỉ số chiến đấu cho Linh Thú xuất trận.';
+  let evoUltHtml = '';
+  if (eq.evo) {
+    if (isEvo) {
+      evoUltHtml = `
+      <div class="sec-block">
+        <div class="sec-title"><span>Ultimate Chân Thần</span><span>Đã Khai Mở</span></div>
+        <div class="skill-box is-ult">
+          <div class="skill-name">${esc(eq.evo.hax_skill || 'Ultimate Chân Thần')}</div>
+          <p class="skill-desc">${highlightSkillText(eq.evo.hax_description || '')}</p>
+        </div>
+      </div>`;
+    } else {
+      evoUltHtml = `
+      <div class="sec-block">
+        <div class="sec-title"><span>Ultimate Chân Thần</span><span>Mở khóa ở Chân Thần</span></div>
+        <div class="skill-box is-ult">
+          <div class="skill-name">${esc(eq.evo.hax_skill || 'Ultimate Chân Thần')}</div>
+          <p class="skill-desc">Bấm nút <strong>Chân Thần</strong> (phím 2) bên trái để xem chỉ số, ảnh Chân Thần và chi tiết Ultimate.</p>
+        </div>
+      </div>`;
+    }
+  }
 
   const tiles = [];
   const addTile = (label, cur, base, suffix = '') => {
@@ -1548,11 +1570,13 @@ function renderEquipModal(eq, form) {
 
       <div class="sec-block">
         <div class="sec-title"><span>Hiệu Ứng Nội Tại (HAX)</span></div>
-        <div class="skill-box ${isEvo ? 'is-ult' : ''}">
-          <div class="skill-name">${esc(haxName)}</div>
-          <p class="skill-desc">${highlightSkillText(haxDesc)}</p>
+        <div class="skill-box">
+          <div class="skill-name">${esc(baseHaxName)}</div>
+          <p class="skill-desc">${highlightSkillText(baseHaxDesc)}</p>
         </div>
       </div>
+
+      ${evoUltHtml}
 
       <div class="sec-block">
         <div class="sec-title"><span>Nguồn Sở Hữu &amp; Phân Rã (/dismantle)</span>${renderLtIcon()}</div>

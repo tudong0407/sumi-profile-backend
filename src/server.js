@@ -12,6 +12,7 @@ import {
   getWikiItemDetail,
   getWikiPetDetail,
   getWikiDomainDetail,
+  resolveMythicPetOwner,
 } from './services/wikiService.js';
 import {
   getQuanliLiveMeta,
@@ -39,6 +40,8 @@ import {
   cleanupExpiredBattleLogs,
   clearBattleLogStoreMemory,
   getBattleLogStoreStats,
+  getCachedTurnBuffer,
+  setCachedTurnBuffer,
 } from './services/battleEngine/battleLogStore.js';
 import { getImageCacheStats, renderFramePreviewBuffer } from './canvas/drawUtils.js';
 import {
@@ -463,7 +466,7 @@ app.use((err, req, res, next) => {
   return next(err);
 });
 
-const CANVAS_IMAGE_URL_RE = /\/api\/(?:profile|rank|battle\/report|vein\/battle|bet\/card|dungeon\/boss-preview|wiki|shop\/frame-preview)(?:[/?#.]|$)/i;
+const CANVAS_IMAGE_URL_RE = /\/api\/(?:profile|rank|battle\/report|vein\/battle|bet\/card|dungeon\/boss-preview|wiki|info\/pet|shop\/frame-preview)(?:[/?#.]|$)/i;
 export const IMAGE_URL_FIELD_KEYS = new Set([
   'image_url',
   'imageUrl',
@@ -1083,6 +1086,11 @@ function buildPetFormRenderData(pet, form = 'base') {
   return { ...pet, is_evolved: false, force_base_image: true };
 }
 
+function computeUniqueOwnerTag(owner) {
+  if (!owner?.user_id) return 'none';
+  return `${owner.user_id}${owner.is_hon_nguyen ? '_hn' : owner.is_evolved ? '_evo' : ''}`;
+}
+
 app.get('/api/info/pet/:petType', async (req, res) => {
   try {
     const rawParam = String(req.params.petType || '').trim();
@@ -1109,14 +1117,22 @@ app.get('/api/info/pet/:petType', async (req, res) => {
     }
 
     const fmt = wantPng ? 'png' : 'webp';
-    const renderPet = buildPetFormRenderData(pet, form);
-    const useDynamicCache = form === 'evo' || form === 'hn' || Boolean(pet.is_exclusive_fuyumi);
+    const isUniquePet = Boolean(pet.is_unique || pet.is_exclusive_fuyumi);
+    const owner = isUniquePet ? await resolveMythicPetOwner(pet.pet_type) : null;
+    const baseRenderPet = buildPetFormRenderData(pet, form);
+    const renderPet = owner ? { ...baseRenderPet, current_owner: owner } : baseRenderPet;
+    const useDynamicCache = isUniquePet || form === 'evo' || form === 'hn';
     const imgBuffer = useDynamicCache
       ? await getCachedUniquePetCard(renderPet, fmt)
       : await getStaticPetCardBuffer(renderPet, fmt);
+    const actualOwnTag = computeUniqueOwnerTag(owner);
+    const cacheable = !isUniquePet || (req.query.own !== undefined && String(req.query.own) === actualOwnTag);
     res.setHeader('Content-Type', fmt === 'png' ? 'image/png' : 'image/webp');
     res.setHeader('Content-Length', imgBuffer.length);
-    res.setHeader('Cache-Control', useDynamicCache ? 'public, max-age=300' : 'public, max-age=604800, immutable');
+    res.setHeader(
+      'Cache-Control',
+      cacheable ? 'public, max-age=1800' : 'no-cache, max-age=0, must-revalidate',
+    );
     return res.end(imgBuffer);
   } catch (err) {
     console.error('[Server] Lỗi tra cứu /api/info/pet:', err);
@@ -1313,13 +1329,19 @@ app.get('/api/wiki/item/:itemId', async (req, res) => {
 
     if (wantImg) {
       const fmt = wantWebp ? 'webp' : 'png';
-      const isUniqueOrEvo = Boolean(detail.data?.is_unique || detail.data?.is_evolved);
+      const isUniqueItem = Boolean(detail.data?.is_unique);
+      const isUniqueOrEvo = Boolean(isUniqueItem || detail.data?.is_evolved);
       const imgBuffer = isUniqueOrEvo
         ? await getCachedUniqueItemCard(detail.data, fmt)
         : await getStaticNonUniqueItemCardBuffer(detail.data, fmt);
+      const actualOwnTag = computeUniqueOwnerTag(detail.data?.current_owner);
+      const cacheable = !isUniqueItem || (req.query.own !== undefined && String(req.query.own) === actualOwnTag);
       res.setHeader('Content-Type', wantWebp ? 'image/webp' : 'image/png');
       res.setHeader('Content-Length', imgBuffer.length);
-      res.setHeader('Cache-Control', isUniqueOrEvo ? 'no-cache, max-age=0, must-revalidate' : 'public, max-age=604800, immutable');
+      res.setHeader(
+        'Cache-Control',
+        cacheable ? 'public, max-age=1800' : 'no-cache, max-age=0, must-revalidate',
+      );
       return res.end(imgBuffer);
     }
 
@@ -1350,13 +1372,21 @@ app.get('/api/wiki/pet/:petType', async (req, res) => {
       const petRenderData = reqForm === 'base'
         ? { ...detail.data, is_evolved: false, is_hon_nguyen: false, force_base_image: true }
         : detail.data;
-      const isUniquePet = Boolean(petRenderData?.is_unique || petRenderData?.is_exclusive_fuyumi || reqForm === 'evo' || reqForm === 'hn');
-      const imgBuffer = isUniquePet
-        ? await getCachedUniquePetCard(petRenderData, fmt)
+      const isUniquePet = Boolean(petRenderData?.is_unique || petRenderData?.is_exclusive_fuyumi);
+      const useDynamicPetCard = Boolean(isUniquePet || reqForm === 'evo' || reqForm === 'hn');
+      const owner = petRenderData?.current_owner
+        || (petRenderData?.is_exclusive_fuyumi ? await resolveMythicPetOwner(petRenderData.pet_type) : null);
+      const imgBuffer = useDynamicPetCard
+        ? await getCachedUniquePetCard(owner ? { ...petRenderData, current_owner: owner } : petRenderData, fmt)
         : await getStaticPetCardBuffer(petRenderData, fmt);
+      const actualOwnTag = computeUniqueOwnerTag(owner);
+      const cacheable = !isUniquePet || (req.query.own !== undefined && String(req.query.own) === actualOwnTag);
       res.setHeader('Content-Type', wantWebp ? 'image/webp' : 'image/png');
       res.setHeader('Content-Length', imgBuffer.length);
-      res.setHeader('Cache-Control', isUniquePet ? 'no-cache, max-age=0, must-revalidate' : 'public, max-age=604800, immutable');
+      res.setHeader(
+        'Cache-Control',
+        cacheable ? 'public, max-age=1800' : 'no-cache, max-age=0, must-revalidate',
+      );
       return res.end(imgBuffer);
     }
 
@@ -3347,13 +3377,26 @@ app.post('/api/vein/logs', requireUpdateAck, async (req, res) => {
 app.get('/api/vein/battle/:battleId', async (req, res) => {
   try {
     const raw = String(req.params.battleId || '');
-    const isPng = raw.endsWith('.png');
+    const isPng = raw.toLowerCase().endsWith('.png');
     const cleanBid = raw.replace(/\.(webp|png)$/i, '');
+    const cacheSlot = isPng ? 'team_final_png' : 'team_final';
+    const cachedBuf = getCachedTurnBuffer(cleanBid, cacheSlot);
+    if (cachedBuf) {
+      res.setHeader('Content-Type', isPng ? 'image/png' : 'image/webp');
+      res.setHeader('Cache-Control', 'public, max-age=1800');
+      return res.send(cachedBuf);
+    }
     const report = await loadTeamBattleReport(cleanBid);
     if (!report) {
       return res.status(404).json({ success: false, error: 'TEAM_BATTLE_NOT_FOUND', message: 'Chiến báo tổ đội đã hết hạn lưu trữ (tối đa 6 giờ).' });
     }
-    const buf = await withCanvasRenderSlot(`vein:${cleanBid}:${isPng ? 'png' : 'webp'}`, () => renderTeamBattleCard(report, { format: isPng ? 'png' : 'webp', renderTarget: 'team_battle' }));
+    const buf = await withCanvasRenderSlot(`vein:${cleanBid}:${isPng ? 'png' : 'webp'}`, async () => {
+      const lateHit = getCachedTurnBuffer(cleanBid, cacheSlot);
+      if (lateHit) return lateHit;
+      const rendered = await renderTeamBattleCard(report, { format: isPng ? 'png' : 'webp', renderTarget: 'team_battle' });
+      if (rendered) setCachedTurnBuffer(cleanBid, cacheSlot, rendered);
+      return rendered;
+    });
     res.setHeader('Content-Type', isPng ? 'image/png' : 'image/webp');
     res.setHeader('Cache-Control', 'public, max-age=1800');
     return res.send(buf);

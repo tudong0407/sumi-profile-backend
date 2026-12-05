@@ -106,13 +106,13 @@ describe('Tier 1 - v1.4.7 Battle Adaptive H1/5/10/15/20, Lazy On-Demand Web Logs
     assert.equal(rAllJson.rendered_count, res.turnCount + 1);
     assert.ok(getCachedTurnBuffer(res.battleId, 'turn:2'), 'turn:2 WebP buffer must be cached after render-all');
 
-    // Fetch turn 2 image and validate WebP dimensions (battle_mid default 0.72x = 720x360)
+    // Fetch turn 2 image and validate WebP dimensions (battle_mid default 1.25x = 1250x625)
     const turn2ImgRes = await testServer.fetch(`/api/battle/logs/${res.battleId}/turn/2.webp`);
     assert.equal(turn2ImgRes.status, 200);
     assert.ok(turn2ImgRes.headers.get('content-type')?.includes('image/webp'));
     const img = await loadImage(Buffer.from(await turn2ImgRes.arrayBuffer()));
-    assert.equal(img.width, 720);
-    assert.equal(img.height, 360);
+    assert.equal(img.width, 1250);
+    assert.equal(img.height, 625);
 
     // Expired log (>48h) gracefully returns not-found
     const expired = await loadBattleLogRecord({

@@ -78,7 +78,7 @@ import { assertPngValid } from '../helpers/pngValidator.js';
 const ARTIFACT_DIR = 'C:\\Users\\Fuyumi-ASUSF16\\.gemini\\antigravity\\brain\\6c4e030b-fb59-4575-8414-9779337f61d9';
 
 test('v1.4 [1a] Leaderboard hides Fuyumi from all 4 /top tabs & Sunday 19:00 UTC+7 settlement logic', async () => {
-  assert.ok(['1.4.7', '1.5', '1.5.1', '1.5.2', '1.6'].includes(LATEST_VERSION));
+  assert.ok(['1.4.7', '1.5', '1.5.1', '1.5.2', '1.6', '1.7', '1.8', '1.9', '2.0', '2.1', '2.2'].includes(LATEST_VERSION));
 
   // Window test: Sunday 2026-11-22 19:05 UTC+7 = 2026-11-22T12:05:00Z
   assert.equal(isSundayWeeklySettlementWindow(new Date('2026-11-22T12:05:00Z')), true);
@@ -238,10 +238,10 @@ test('v1.4 [2b] Spirit Veins Golden Hours, Fatigue, Leader-only Domain, SPD orde
   assert.equal(decayedUnit.fatiguePenaltyPct, 15);
   assert.equal(decayedUnit.atk, Math.round(teamA[0].atk * 0.85));
 
-  // Spirit Vein 3-mine weighted spawn & hourly -10% fatigue decay
-  assert.equal(VEIN_SLOTS_PER_HOUR, 3);
+  // Spirit Vein 4-mine weighted spawn & hourly -10% fatigue decay
+  assert.equal(VEIN_SLOTS_PER_HOUR, 4);
   assert.equal(FATIGUE_GAIN_PER_CAPTURE, 25);
-  assert.equal(FATIGUE_MAX_PCT, 75);
+  assert.equal(FATIGUE_MAX_PCT, 90);
   assert.equal(FATIGUE_DECAY_PER_HOUR, 10);
 
   const weightSum = V14_SPIRIT_VEIN_TIERS.reduce((acc, t) => acc + Number(t.spawn_weight || 0), 0);
@@ -291,7 +291,7 @@ test('v1.4 [2b] Spirit Veins Golden Hours, Fatigue, Leader-only Domain, SPD orde
   assert.equal(resBoss.leaderDomainA.domain_id, 'domain_fuyumi_cuu_vi_hong_mong', 'Must use ONLY Team Leader Domain');
 
   const pngBoss = await renderTeamBattleCard(resBoss, { format: 'png' });
-  assertPngValid(pngBoss, 1800, 1035);
+  assertPngValid(pngBoss, 1700, 978);
 
   // Also test 3v3 PvP render
   const teamB = [
@@ -301,7 +301,7 @@ test('v1.4 [2b] Spirit Veins Golden Hours, Fatigue, Leader-only Domain, SPD orde
   ];
   const res3v3 = simulateTeamBattle(teamA, teamB, { mode: '3v3', veinLabel: 'LINH MẠCH HẠNG S • TRANH ĐOẠT TỔ ĐỘI 3v3', rng: () => 0.42 });
   const png3v3 = await renderTeamBattleCard(res3v3, { format: 'png' });
-  assertPngValid(png3v3, 1800, 1035);
+  assertPngValid(png3v3, 1700, 978);
 
   // Save visual verification snapshots to artifact dir if it exists
   if (fs.existsSync(ARTIFACT_DIR)) {
@@ -552,7 +552,7 @@ test('v1.4.1 Regression Fixes: Explorer Power/Food/Error/DefaultLoadout + Auto L
 
   const fuyumiCompiled = applyFatigueToCombatant(await compileCombatant(FUYUMI_USER_ID, 'attacker'), 0);
   assert.equal(fuyumiCompiled.pet.pet_type, 'cuu_vi_hong_ho');
-  assert.match(fuyumiCompiled.pet.pet_name, /Cửu Vĩ Hồng Hồ|Hồng Mông Đế Nữ/);
+  assert.match(fuyumiCompiled.pet.pet_name, /Cửu Vĩ Hồng Hồ|Hồng Mông Đế Nữ|Nguyên Sơ Thánh Nữ/);
   assert.equal(fuyumiCompiled.powerScore, fuyumiProfile.pet.power, 'Compiled Linh Mạch combatant must match /profile power 1:1 without double-applying Set Bonus');
 
   const sp = V14_SPIRIT_VEIN_TIERS.find((t) => t.tier_code === 'S+');
@@ -583,10 +583,10 @@ test('v1.4.1 Regression Fixes: Explorer Power/Food/Error/DefaultLoadout + Auto L
   assert.match(logPayload.description, /Hiệp 1/);
   const htmlLog = await renderTeamBattleLogHtml(soloBattle.battleId);
   assert.equal(htmlLog.found, true);
-  assert.match(htmlLog.html, /Cửu Vĩ Hồng Hồ|Hồng Mông Đế Nữ/);
+  assert.match(htmlLog.html, /Cửu Vĩ Hồng Hồ|Hồng Mông Đế Nữ|Nguyên Sơ Thánh Nữ/);
 
   const pngSolo = await renderTeamBattleCard(soloBattle, { format: 'png' });
-  assertPngValid(pngSolo, 1800, 1035);
+  assertPngValid(pngSolo, 1700, 978);
 
   const ally2 = applyFatigueToCombatant({
     id: 'ally_duo_2',
@@ -606,7 +606,7 @@ test('v1.4.1 Regression Fixes: Explorer Power/Food/Error/DefaultLoadout + Auto L
     rng: () => 0.42,
   });
   const pngDuo = await renderTeamBattleCard(duoBattle, { format: 'png' });
-  assertPngValid(pngDuo, 1800, 1035);
+  assertPngValid(pngDuo, 1700, 978);
 
   const ally3 = applyFatigueToCombatant({
     id: 'ally_trio_3',
@@ -630,7 +630,7 @@ test('v1.4.1 Regression Fixes: Explorer Power/Food/Error/DefaultLoadout + Auto L
     { mode: '3v3', veinLabel: 'LINH MẠCH HẠNG S • TRANH ĐOẠT TỔ ĐỘI 3v3', rng: () => 0.42 },
   );
   const png3v3 = await renderTeamBattleCard(team3v3Battle, { format: 'png' });
-  assertPngValid(png3v3, 1800, 1035);
+  assertPngValid(png3v3, 1700, 978);
 
   if (fs.existsSync(ARTIFACT_DIR)) {
     fs.writeFileSync(path.join(ARTIFACT_DIR, 'prod_vein_solo_1vboss_v141.png'), pngSolo);
@@ -783,7 +783,7 @@ test('v1.4.1 Regression Fixes: Explorer Power/Food/Error/DefaultLoadout + Auto L
 });
 
 test('v1.4.5: /exp boost breakdown, Chat/Voice average math & v1.4.5 changelog', async () => {
-  assert.ok(['1.4.7', '1.5', '1.5.1', '1.5.2', '1.6'].includes(LATEST_VERSION));
+  assert.ok(['1.4.7', '1.5', '1.5.1', '1.5.2', '1.6', '1.7', '1.8', '1.9', '2.0', '2.1', '2.2'].includes(LATEST_VERSION));
   const ch145 = getChangelogPayload('1.4.5');
   assert.equal(ch145.success, true);
   assert.equal(ch145.version, '1.4.5');
@@ -824,14 +824,15 @@ test('v1.4.5: /exp boost breakdown, Chat/Voice average math & v1.4.5 changelog',
       });
     }
 
+    // v1.8 Pet Bond Tier 1 baseline gives +5% EXP (1.05x) to all users
     const noobRes = await getUserExpBoostSummary(noobId);
     assert.equal(noobRes.success, true);
-    assert.equal(noobRes.chat_boost_pct, 0);
-    assert.equal(noobRes.voice_boost_pct, 0);
-    assert.equal(noobRes.chat_multiplier, 1);
-    assert.equal(noobRes.chat_exp_avg, 29);
-    assert.equal(noobRes.voice_exp_avg, 110);
-    assert.equal(noobRes.voice_exp_hour_avg, 1320);
+    assert.equal(noobRes.chat_boost_pct, 5);
+    assert.equal(noobRes.voice_boost_pct, 5);
+    assert.equal(noobRes.chat_multiplier, 1.05);
+    assert.equal(noobRes.chat_exp_avg, 30.5);
+    assert.equal(noobRes.voice_exp_avg, 115.5);
+    assert.equal(noobRes.voice_exp_hour_avg, 1386);
 
     // Fallback when primary userId is an unresolved BotGhost variable {option_user}
     const fallbackRes = await getUserExpBoostSummary('{option_user}', { fallbackUserId: noobId });
@@ -839,15 +840,15 @@ test('v1.4.5: /exp boost breakdown, Chat/Voice average math & v1.4.5 changelog',
     assert.equal(fallbackRes.user_id, noobId);
 
     if (supabase) {
-      // Lv.60 (+20%) + « Hồng Trần Tiên Lữ » (+25%) + ring_mythic (+20%) = +65% (1.65x)
+      // Lv.60 (+20%) + « Hồng Trần Tiên Lữ » (+25%) + ring_mythic (+20%) + Bond Tier 1 (+5%) = +70% (1.7x)
       const boostRes = await getUserExpBoostSummary(boostId);
       assert.equal(boostRes.success, true);
-      assert.equal(boostRes.chat_boost_pct, 65);
-      assert.equal(boostRes.voice_boost_pct, 65);
-      assert.equal(boostRes.chat_multiplier, 1.65);
-      assert.equal(boostRes.chat_exp_avg, 47.8);
-      assert.equal(boostRes.voice_exp_avg, 181.5);
-      assert.equal(boostRes.voice_exp_hour_avg, 2178);
+      assert.equal(boostRes.chat_boost_pct, 70);
+      assert.equal(boostRes.voice_boost_pct, 70);
+      assert.equal(boostRes.chat_multiplier, 1.7);
+      assert.equal(boostRes.chat_exp_avg, 49.3);
+      assert.equal(boostRes.voice_exp_avg, 187);
+      assert.equal(boostRes.voice_exp_hour_avg, 2244);
       assert.equal(boostRes.breakdown.level_exp_pct, 20);
       assert.equal(boostRes.breakdown.equipped_roles_exp_pct, 25);
       assert.equal(boostRes.breakdown.marriage_exp_pct, 20);
@@ -859,7 +860,7 @@ test('v1.4.5: /exp boost breakdown, Chat/Voice average math & v1.4.5 changelog',
 
 test('v1.4.7c Silent Hotfix: Web Battle Logs 2-Col + Domain HAX, Daily Shop Tiers, Owner/Invitee Guards & RAM Cache Limits', async () => {
   // 1. Silent hotfix must NOT bump LATEST_VERSION
-  assert.ok(['1.4.7', '1.5', '1.5.1', '1.5.2', '1.6'].includes(LATEST_VERSION));
+  assert.ok(['1.4.7', '1.5', '1.5.1', '1.5.2', '1.6', '1.7', '1.8', '1.9', '2.0', '2.1', '2.2'].includes(LATEST_VERSION));
 
   // 2. Daily Shop shows tier emoji + rarity label on ALL pet/equipment slots (including rare/common), and zero pet tier orbs on consumables
   const dailyShop = await getDailyShopCatalog(null, { now: new Date('2026-11-23T05:30:00Z') });
@@ -930,11 +931,15 @@ test('v1.4.7c Silent Hotfix: Web Battle Logs 2-Col + Domain HAX, Daily Shop Tier
   assert.match(htmlTeam.html, /dom-buff/);
   assert.match(htmlTeam.html, /dom-debuff/);
 
-  // 5. RAM cache limits tightened cleanly for 512MB Render container
+  // 5. RAM cache limits (Home Node vs 512MB Render container)
+  const isRenderCloud = Boolean(process.env.RENDER);
   const imgStats = getImageCacheStats();
-  assert.equal(imgStats.limits.backgrounds, 4);
-  assert.equal(imgStats.limits.localAssets, 40);
-  assert.equal(imgStats.limits.remoteImages, 40);
+  assert.equal(imgStats.limits.backgrounds, isRenderCloud ? 4 : 12);
+  assert.equal(imgStats.limits.battleBorders, isRenderCloud ? 3 : 8);
+  assert.equal(imgStats.limits.bosses, isRenderCloud ? 4 : 12);
+  assert.equal(imgStats.limits.pets, isRenderCloud ? 20 : 60);
+  assert.equal(imgStats.limits.localAssets, isRenderCloud ? 64 : 240);
+  assert.equal(imgStats.limits.remoteImages, 60);
 
   const logStats = getBattleLogStoreStats();
   assert.equal(logStats.recordLimit, 40);

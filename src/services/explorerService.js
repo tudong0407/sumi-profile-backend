@@ -33,11 +33,13 @@ import {
   MYTHIC_UNIQUE_PET_TYPES,
   MYTHIC_UNIQUE_ITEM_IDS,
   PUBLIC_BASE_URL,
+  publicAssetUrl,
   getEnchantBonusPct,
   getEnchantMultiplier,
   normalizeEnchantGrade,
   computeCosmeticBuffTotals,
 } from '../data/catalog.js';
+import { V20_WEAPON_EVOLUTIONS } from '../data/v20ExpansionCatalog.js';
 import {
   V14_EXPLORER_MAPS,
   V14_EXPLORER_MAP_BY_ID,
@@ -252,9 +254,14 @@ export function computeExplorerLoadoutPower(petRow, equipRows = [], domainRow = 
     if (!def) continue;
     eqBySlot[def.item_type] = def;
     const itemMult = getEnchantMultiplier(normalizeEnchantGrade(eq.enchant_grade || 'D'));
-    bonusAtk += Math.round((Number(def.bonus_atk) || 0) * itemMult);
-    bonusDef += Math.round((Number(def.bonus_def) || 0) * itemMult);
-    bonusSpd += Math.round((Number(def.bonus_spd) || 0) * itemMult);
+    const isWeaponEvolved = Boolean(eq.is_evolved || eq.isEvolved);
+    const wEvo = isWeaponEvolved ? (V20_WEAPON_EVOLUTIONS[eq.item_id] || null) : null;
+    const wAtkMult = wEvo ? Number(wEvo.stat_mult?.atk || 1) : 1;
+    const wDefMult = wEvo ? Number(wEvo.stat_mult?.def || 1) : 1;
+    const wSpdMult = wEvo ? Number(wEvo.stat_mult?.spd || 1) : 1;
+    bonusAtk += Math.round((Number(def.bonus_atk) || 0) * wAtkMult * itemMult);
+    bonusDef += Math.round((Number(def.bonus_def) || 0) * wDefMult * itemMult);
+    bonusSpd += Math.round((Number(def.bonus_spd) || 0) * wSpdMult * itemMult);
     bonusHp += Math.round((Number(def.bonus_hp) || 0) * itemMult);
   }
 
@@ -681,7 +688,7 @@ export async function getExplorerHub(userId, opts = {}) {
     has_saved_loadout: details.hasSavedLoadout,
     injured_count: injuredPets.length,
     loadout_power: details.power,
-    map_image_url: `${PUBLIC_BASE_URL}/api/explorer/map.webp?v=1.4`,
+    map_image_url: publicAssetUrl('assets/maps/explorer_world_map_v14.webp'),
     title: `${em('explorer_world_map_v14')} TRUNG TÂM KHÁM PHÁ ĐẠI LỤC CỬU CHÂU (/explorer)`,
     description: desc,
     message: desc,
@@ -991,7 +998,7 @@ export async function selectExplorerPlanStep(userId, step, rawValue) {
       success: true,
       step: 'choose_map',
       selected_duration: validHrs,
-      map_image_url: `${PUBLIC_BASE_URL}/api/explorer/map.webp?v=1.4`,
+      map_image_url: publicAssetUrl('assets/maps/explorer_world_map_v14.webp'),
       title: `${em('explorer_world_map_v14')} BƯỚC 2/3 — CHỌN ĐỊA DANH KHÁM PHÁ (MỐC ${validHrs} GIỜ)`,
       description: [
         `• **Đội Hình:** ${details.chosenPet ? `${petEmoji(details.chosenPet.pet_type)} **${details.chosenPet.pet_name}**` : '*Chưa chọn*'} — **${details.power.toLocaleString('vi-VN')} Lực**`,
@@ -2117,7 +2124,7 @@ export async function getExplorerMapBoard(userId = null) {
 
   return {
     success: true,
-    map_image_url: `${PUBLIC_BASE_URL}/api/explorer/map.webp?v=1.4`,
+    map_image_url: publicAssetUrl('assets/maps/explorer_world_map_v14.webp'),
     title: `${em('explorer_world_map_v14')} BẢN ĐỒ ĐẠI LỤC CỬU CHÂU — 12 ĐỊA DANH KHÁM PHÁ`,
     description: [...lines, ...summary].join('\n'),
   };

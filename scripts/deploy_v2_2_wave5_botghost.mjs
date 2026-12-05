@@ -267,16 +267,6 @@ export function buildTournamentV22Command() {
   );
   gb.errorHandlerWait();
 
-  const ack = embedMsg(gb, 'tn_ack', {
-    title: `${em('tourn_crest_emblem', em('su_arena'))} Đang mở Sảnh Vạn Giới Thí Luyện (/tournament)...`,
-    description: 'Đang đồng bộ trạng thái giải đấu 30 Ải, tổ đội và lượt tham chiến hôm nay...',
-    color: '#f59e0b',
-    thumbnailUrl: TOURNAMENT_CREST_URL,
-    imageUrl: TOURNAMENT_BANNER_URL,
-    actionId: 'tn_main',
-  }, { x: 0, y: 140 });
-  gb.link(root, ack);
-
   const hubApi = apiAction(
     gb,
     'tn_hub_api',
@@ -284,11 +274,11 @@ export function buildTournamentV22Command() {
     'GET',
     `${BACKEND_BASE}/api/tournament/hub/{user_id}`,
     '',
-    { x: 0, y: 280 },
+    { x: 0, y: 180 },
   );
-  gb.link(ack, hubApi);
+  gb.link(root, hubApi);
 
-  const hubOk = attachUpdateAckV22(gb, 'tn_u', hubApi, 'tn_hub_res', { editId: 'tn_main', x: 0, y: 420 });
+  const hubOk = attachUpdateAckV22(gb, 'tn_u', hubApi, 'tn_hub_res', { x: 0, y: 340 });
 
   const hubMsg = embedMsg(gb, 'tn_hub_msg', {
     title: '{tn_hub_res.response.title}',
@@ -296,8 +286,8 @@ export function buildTournamentV22Command() {
     color: '#f59e0b',
     thumbnailUrl: TOURNAMENT_CREST_URL,
     imageUrl: '{tn_hub_res.response.image_url}',
-    editId: 'tn_main',
-  }, { x: 0, y: 600 });
+    actionId: 'tn_hub_msg',
+  }, { x: 0, y: 540 });
   gb.link(hubOk, hubMsg);
 
   // --- Row 1 Button 1: [Khai Mở Giải Đấu (Solo / Party)] -> POST /api/tournament/start ---

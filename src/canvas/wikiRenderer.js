@@ -6,6 +6,7 @@
  * 3. Thẻ Chi Tiết Linh Thú Tiên Giới
  */
 
+import * as drawUtils from './drawUtils.js';
 import {
   loadImageSafe,
   drawRoundRect,
@@ -28,6 +29,9 @@ import {
   FONT_FAMILY,
 } from './drawUtils.js';
 import { ALL_PET_EVOLUTIONS, FUYUMI_SUPREME_EVOLUTION, upgradeHonNguyenUltimateDef } from '../data/catalog.js';
+
+const drawImageCrispSafe = drawUtils.drawImageCrisp
+  || ((c, img, x, y, w, h) => c.drawImage(img, x, y, w, h));
 
 const LOGICAL_W = 1000;
 const LOGICAL_H = 500;
@@ -719,7 +723,7 @@ export async function renderWikiItemCard(itemData, options = {}) {
     ctx.save();
     drawRoundRect(ctx, frameX + 4, frameY + 4, frameSize - 8, frameSize - 8, 15);
     ctx.clip();
-    ctx.drawImage(itemImg, frameX + 4, frameY + 4, frameSize - 8, frameSize - 8);
+    drawImageCrispSafe(ctx, itemImg, frameX + 4, frameY + 4, frameSize - 8, frameSize - 8);
     ctx.restore();
   } else {
     ctx.font = `72px ${FONT_FAMILY}`;
@@ -729,19 +733,25 @@ export async function renderWikiItemCard(itemData, options = {}) {
     ctx.fillText(itemData.icon || '⚔️', artCx, artCy);
   }
 
-  // Nhãn Phẩm Cấp & Tỉ lệ rớt ở đáy bệ
-  drawRoundRect(ctx, leftX + 24, leftY + leftH - 54, leftW - 48, 34, 10);
+  // Nhãn Phẩm Cấp & Tỉ lệ rớt ở đáy bệ (auto-fit cho tên Chân Thần dài)
+  drawRoundRect(ctx, leftX + 20, leftY + leftH - 54, leftW - 40, 34, 10);
   ctx.fillStyle = rarityStyle.badgeBg;
   ctx.fill();
   ctx.strokeStyle = '#ffffff40';
   ctx.lineWidth = 1;
   ctx.stroke();
 
-  ctx.font = `bold 13px ${FONT_FAMILY}`;
+  const pedBadgeText = `${rarityStyle.label}  •  TỈ LỆ RỚT ${itemData.drop_rate}%`;
+  let badgeSz = 13;
+  for (; badgeSz >= 10.5; badgeSz -= 0.5) {
+    ctx.font = `bold ${badgeSz}px ${FONT_FAMILY}`;
+    if (ctx.measureText(pedBadgeText).width <= (leftW - 56)) break;
+  }
+  ctx.font = `bold ${badgeSz}px ${FONT_FAMILY}`;
   ctx.fillStyle = '#ffffff';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(`${rarityStyle.label}  •  TỈ LỆ RỚT ${itemData.drop_rate}%`, artCx, leftY + leftH - 37);
+  ctx.fillText(truncateText(ctx, pedBadgeText, leftW - 54), artCx, leftY + leftH - 37);
 
   if (itemData.is_unique) {
     drawStarSparkle(ctx, leftX + 28, leftY + 28, 7, '#fef08a', '#f43f5e');
@@ -750,20 +760,31 @@ export async function renderWikiItemCard(itemData, options = {}) {
   ctx.restore();
 
   // ============================================================================
-  // BÊN PHẢI: THÔNG SỐ CHI TIẾT, HAX & CHỦ SỞ HỮU ĐỘC NHẤT
+  // BÊN PHẢI: THÔNG SỐ CHI TIẾT, HAX (+ ULTIMATE CHÂN THẦN) & CHỦ SỞ HỮU ĐỘC NHẤT
   // ============================================================================
   const rightX = 408;
   const rightW = 550;
 
+  const evoHaxSkill = itemData.evo_hax_skill || (itemData.is_evolved ? itemData.evo_data?.hax_skill : null) || null;
+  const evoHaxDesc = itemData.evo_hax_description || (itemData.is_evolved ? itemData.evo_data?.hax_description : null) || '';
+  const baseHaxSkill = itemData.base_hax_skill || itemData.hax_skill || null;
+  const baseHaxDesc = itemData.base_hax_description || itemData.hax_description || 'Cường hóa trực tiếp chỉ số chiến đấu cho Linh Thú xuất trận.';
+  const hasEvoBox = Boolean(evoHaxSkill);
+
   ctx.save();
-  // Tên Pháp Bảo
-  ctx.font = `bold 26px ${FONT_FAMILY}`;
+  // Tên Pháp Bảo (auto-fit 26px -> 17.5px cho tên Chân Thần dài)
+  let titleSz = 26;
+  for (; titleSz >= 17.5; titleSz -= 0.5) {
+    ctx.font = `bold ${titleSz}px ${FONT_FAMILY}`;
+    if (ctx.measureText(String(itemData.item_name || '')).width <= rightW) break;
+  }
+  ctx.font = `bold ${titleSz}px ${FONT_FAMILY}`;
   ctx.fillStyle = '#ffffff';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
   ctx.shadowColor = rarityStyle.glow;
   ctx.shadowBlur = 10;
-  ctx.fillText(truncateText(ctx, itemData.item_name, rightW), rightX, 46);
+  ctx.fillText(truncateText(ctx, itemData.item_name, rightW), rightX, 46 + (26 - titleSz) * 0.35);
   ctx.shadowBlur = 0;
 
   // Hàng Pill: Phẩm Cấp + Hệ Nguyên Tố + Độc Nhất
@@ -795,22 +816,23 @@ export async function renderWikiItemCard(itemData, options = {}) {
 
   // Bảng 5 Chỉ Số Cộng Thêm (ATK / DEF / SPD / HP / CRIT)
   ctx.textAlign = 'left';
-  ctx.font = `bold 12px ${FONT_FAMILY}`;
+  ctx.textBaseline = 'top';
+  ctx.font = `bold ${hasEvoBox ? 11 : 12}px ${FONT_FAMILY}`;
   ctx.fillStyle = '#94a3b8';
-  ctx.fillText('CHỈ SỐ CỘNG THÊM', rightX, 134);
+  ctx.fillText('CHỈ SỐ CỘNG THÊM', rightX, hasEvoBox ? 122 : 134);
 
   const stats = [
-    { label: 'ATK', val: itemData.bonus_atk || 0, suffix: '', color: '#f87171', icon: '🗡️' },
-    { label: 'DEF', val: itemData.bonus_def || 0, suffix: '', color: '#60a5fa', icon: '🛡️' },
-    { label: 'SPD', val: itemData.bonus_spd || 0, suffix: '', color: '#facc15', icon: '⚡' },
-    { label: 'HP', val: itemData.bonus_hp || 0, suffix: '', color: '#4ade80', icon: '❤️' },
-    { label: 'CRIT', val: Number(itemData.bonus_crit) || 0, suffix: '%', color: '#f472b6', icon: '💥' },
+    { label: 'ATK', val: itemData.bonus_atk || 0, suffix: '', color: '#f87171' },
+    { label: 'DEF', val: itemData.bonus_def || 0, suffix: '', color: '#60a5fa' },
+    { label: 'SPD', val: itemData.bonus_spd || 0, suffix: '', color: '#facc15' },
+    { label: 'HP', val: itemData.bonus_hp || 0, suffix: '', color: '#4ade80' },
+    { label: 'CRIT', val: Number(itemData.bonus_crit) || 0, suffix: '%', color: '#f472b6' },
   ];
 
   const tileGap = 10;
   const tileW = Math.floor((rightW - tileGap * 4) / 5);
-  const tileY = 154;
-  const tileH = 74;
+  const tileY = hasEvoBox ? 138 : 154;
+  const tileH = hasEvoBox ? 58 : 74;
 
   stats.forEach((st, i) => {
     const tx = rightX + i * (tileW + tileGap);
@@ -824,49 +846,102 @@ export async function renderWikiItemCard(itemData, options = {}) {
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = `bold 11px ${FONT_FAMILY}`;
+    ctx.font = `bold ${hasEvoBox ? 10.5 : 11}px ${FONT_FAMILY}`;
     ctx.fillStyle = active ? st.color : '#64748b';
-    ctx.fillText(st.label, tx + tileW / 2, tileY + 22);
+    ctx.fillText(st.label, tx + tileW / 2, tileY + (hasEvoBox ? 17 : 22));
 
-    ctx.font = `bold 17px ${FONT_FAMILY}`;
+    ctx.font = `bold ${hasEvoBox ? 15.5 : 17}px ${FONT_FAMILY}`;
     ctx.fillStyle = active ? '#ffffff' : '#475569';
     const valStr = active
       ? `${st.val > 0 ? '+' : ''}${st.val.toLocaleString('vi-VN')}${st.suffix}`
       : '—';
-    ctx.fillText(valStr, tx + tileW / 2, tileY + 50);
+    ctx.fillText(valStr, tx + tileW / 2, tileY + (hasEvoBox ? 40 : 50));
   });
 
-  // Hộp Kỹ Năng / Hiệu Ứng Đặc Biệt (HAX)
-  const haxY = 248;
-  const haxH = itemData.is_unique ? 112 : 158;
-  drawRoundRect(ctx, rightX, haxY, rightW, haxH, 14);
-  ctx.fillStyle = 'rgba(20, 15, 38, 0.85)';
-  ctx.fill();
-  ctx.strokeStyle = itemData.hax_skill ? 'rgba(251, 191, 36, 0.62)' : 'rgba(148, 163, 184, 0.32)';
-  ctx.lineWidth = 1.4;
-  ctx.stroke();
+  if (hasEvoBox) {
+    // 2-Box Parity với Evolved Pets: Box 1 (Gold) Nội Tại Gốc (HAX) + Box 2 (Pink/Rose #f472b6) Ultimate Chân Thần
+    const box1Y = 204;
+    const box1H = itemData.is_unique ? 92 : 118;
+    drawRoundRect(ctx, rightX, box1Y, rightW, box1H, 12);
+    ctx.fillStyle = 'rgba(20, 15, 38, 0.86)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.65)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
 
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  ctx.font = `bold 13.5px ${FONT_FAMILY}`;
-  ctx.fillStyle = itemData.hax_skill ? '#fde047' : '#e2e8f0';
-  const skillTitle = itemData.hax_skill
-    ? `TUYỆT KỸ HAX: ${itemData.hax_skill}`
-    : 'HIỆU ỨNG TRANG BỊ';
-  ctx.fillText(truncateText(ctx, skillTitle, rightW - 32), rightX + 18, haxY + 16);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.font = `bold 12.5px ${FONT_FAMILY}`;
+    ctx.fillStyle = '#fde047';
+    const baseTitle = baseHaxSkill
+      ? `NỘI TẠI GỐC (HAX): ${baseHaxSkill}`
+      : 'NỘI TẠI GỐC (HAX)';
+    ctx.fillText(truncateText(ctx, baseTitle, rightW - 32), rightX + 16, box1Y + 10);
 
-  ctx.font = `13px ${FONT_FAMILY}`;
-  ctx.fillStyle = '#e2e8f0';
-  const descText = itemData.hax_description || 'Cường hóa trực tiếp chỉ số chiến đấu cho Linh Thú xuất trận.';
-  const lines = wrapTextLines(ctx, descText, rightW - 36, itemData.is_unique ? 3 : 4);
-  lines.forEach((line, li) => {
-    ctx.fillText(line, rightX + 18, haxY + 46 + li * 22);
-  });
+    ctx.font = `11.8px ${FONT_FAMILY}`;
+    ctx.fillStyle = '#e2e8f0';
+    const baseMaxLines = itemData.is_unique ? 3 : 4;
+    const baseLines = wrapTextLines(ctx, baseHaxDesc, rightW - 32, baseMaxLines);
+    baseLines.forEach((line, li) => {
+      ctx.fillText(line, rightX + 16, box1Y + 32 + li * 17.5);
+    });
 
-  // Banner Chủ Sở Hữu Hiện Tại (bắt buộc cho 9 món Thần Thoại Độc Nhất)
+    const box2Y = box1Y + box1H + 8;
+    const box2H = itemData.is_unique ? 92 : 124;
+    drawRoundRect(ctx, rightX, box2Y, rightW, box2H, 12);
+    const ultBg = ctx.createLinearGradient(rightX, box2Y, rightX + rightW, box2Y + box2H);
+    ultBg.addColorStop(0, 'rgba(131, 24, 67, 0.44)');
+    ultBg.addColorStop(1, 'rgba(59, 7, 100, 0.48)');
+    ctx.fillStyle = ultBg;
+    ctx.fill();
+    ctx.strokeStyle = '#f472b6';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.font = `bold 12.5px ${FONT_FAMILY}`;
+    ctx.fillStyle = '#f9a8d4';
+    const ultTitle = `ULTIMATE CHÂN THẦN: ${evoHaxSkill}`;
+    ctx.fillText(truncateText(ctx, ultTitle, rightW - 32), rightX + 16, box2Y + 10);
+
+    ctx.font = `11.8px ${FONT_FAMILY}`;
+    ctx.fillStyle = '#f8fafc';
+    const evoMaxLines = itemData.is_unique ? 3 : 4;
+    const evoLines = wrapTextLines(ctx, evoHaxDesc, rightW - 32, evoMaxLines);
+    evoLines.forEach((line, li) => {
+      ctx.fillText(line, rightX + 16, box2Y + 32 + li * 17.5);
+    });
+  } else {
+    // Hộp Kỹ Năng / Hiệu Ứng Đặc Biệt (HAX) - Bản Gốc
+    const haxY = 248;
+    const haxH = itemData.is_unique ? 112 : 158;
+    drawRoundRect(ctx, rightX, haxY, rightW, haxH, 14);
+    ctx.fillStyle = 'rgba(20, 15, 38, 0.85)';
+    ctx.fill();
+    ctx.strokeStyle = baseHaxSkill ? 'rgba(251, 191, 36, 0.62)' : 'rgba(148, 163, 184, 0.32)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.font = `bold 13.5px ${FONT_FAMILY}`;
+    ctx.fillStyle = baseHaxSkill ? '#fde047' : '#e2e8f0';
+    const skillTitle = baseHaxSkill
+      ? `TUYỆT KỸ HAX: ${baseHaxSkill}`
+      : 'HIỆU ỨNG TRANG BỊ';
+    ctx.fillText(truncateText(ctx, skillTitle, rightW - 32), rightX + 18, haxY + 16);
+
+    ctx.font = `13px ${FONT_FAMILY}`;
+    ctx.fillStyle = '#e2e8f0';
+    const lines = wrapTextLines(ctx, baseHaxDesc, rightW - 36, itemData.is_unique ? 3 : 4);
+    lines.forEach((line, li) => {
+      ctx.fillText(line, rightX + 18, haxY + 46 + li * 22);
+    });
+  }
+
+  // Banner Chủ Sở Hữu Hiện Tại (động theo tỉ lệ rớt của món Độc Nhất)
   if (itemData.is_unique) {
-    const ownY = 374;
-    const ownH = 72;
+    const ownY = hasEvoBox ? 404 : 374;
+    const ownH = hasEvoBox ? 54 : 72;
     const hasOwner = !!itemData.current_owner;
     drawRoundRect(ctx, rightX, ownY, rightW, ownH, 14);
     const ownGrad = ctx.createLinearGradient(rightX, ownY, rightX + rightW, ownY + ownH);
@@ -883,16 +958,18 @@ export async function renderWikiItemCard(itemData, options = {}) {
     ctx.lineWidth = 1.6;
     ctx.stroke();
 
-    ctx.font = `bold 11.5px ${FONT_FAMILY}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.font = `bold ${hasEvoBox ? 10.5 : 11.5}px ${FONT_FAMILY}`;
     ctx.fillStyle = hasOwner ? '#fde047' : '#94a3b8';
-    ctx.fillText('CHỦ SỞ HỮU HIỆN TẠI (ĐỘC NHẤT TOÀN SERVER • 0.5%)', rightX + 18, ownY + 14);
+    ctx.fillText(`CHỦ SỞ HỮU HIỆN TẠI (ĐỘC NHẤT TOÀN SERVER • ${itemData.drop_rate}%)`, rightX + 18, ownY + (hasEvoBox ? 9 : 14));
 
-    ctx.font = `bold 18px ${FONT_FAMILY}`;
+    ctx.font = `bold ${hasEvoBox ? 15.5 : 18}px ${FONT_FAMILY}`;
     ctx.fillStyle = hasOwner ? '#ffffff' : '#cbd5e1';
     const ownerDisplay = hasOwner
       ? `${itemData.current_owner.username}  (ID: ${itemData.current_owner.user_id})`
       : 'Chưa có chủ sở hữu — Đang chờ hữu duyên nhân!';
-    ctx.fillText(truncateText(ctx, ownerDisplay, rightW - 36), rightX + 18, ownY + 38);
+    ctx.fillText(truncateText(ctx, ownerDisplay, rightW - 36), rightX + 18, ownY + (hasEvoBox ? 27 : 38));
   }
   ctx.restore();
 
@@ -911,8 +988,26 @@ export async function renderWikiPetCard(petData, options = {}) {
     const canvasOverrides = extractCanvasOverrides(options, { honorScale: true });
     const { canvas, ctx, dims } = createConfiguredCanvas(LOGICAL_W, LOGICAL_H, 'wiki_cards', canvasOverrides);
 
-  const petIsHonNguyen = Boolean(petData.is_hon_nguyen || petData.current_owner?.is_hon_nguyen);
-  const petIsEvolved = Boolean(petData.is_evolved || petData.current_owner?.is_evolved || petIsHonNguyen);
+  const explicitForm = petData.requested_form ? String(petData.requested_form).trim().toLowerCase() : '';
+  const hasExplicitForm = explicitForm === 'base' || explicitForm === 'evo' || explicitForm === 'hn';
+  const hasExplicitState = hasExplicitForm
+    || Boolean(petData.force_base_image)
+    || typeof petData.is_evolved === 'boolean'
+    || typeof petData.is_hon_nguyen === 'boolean';
+  const petIsHonNguyen = hasExplicitForm
+    ? explicitForm === 'hn'
+    : (petData.force_base_image
+      ? false
+      : (hasExplicitState
+        ? Boolean(petData.is_hon_nguyen)
+        : Boolean(petData.current_owner?.is_hon_nguyen)));
+  const petIsEvolved = hasExplicitForm
+    ? (explicitForm === 'evo' || explicitForm === 'hn')
+    : (petData.force_base_image
+      ? false
+      : (hasExplicitState
+        ? Boolean(petData.is_evolved || petIsHonNguyen)
+        : Boolean(petData.current_owner?.is_evolved || petIsHonNguyen)));
   const dispRarity = petData.display_rarity_key || (petIsHonNguyen ? 'hon_nguyen' : petData.is_exclusive_fuyumi ? 'supreme' : petIsEvolved ? 'evolved_supreme' : petData.is_unique ? 'unique_supreme' : petData.rarity_key);
   const rarityStyle = RARITY_STYLES[dispRarity] || RARITY_STYLES.common;
   const elemMeta = ELEMENT_COLORS[petData.element] || { color: '#94a3b8', icon: '✨' };
@@ -1006,7 +1101,7 @@ export async function renderWikiPetCard(petData, options = {}) {
     ctx.save();
     ctx.shadowColor = rarityStyle.glow;
     ctx.shadowBlur = 16;
-    ctx.drawImage(petImg, cx - drawW / 2, cy - drawH / 2 + 4, drawW, drawH);
+    drawImageCrispSafe(ctx, petImg, cx - drawW / 2, cy - drawH / 2 + 4, drawW, drawH);
     ctx.restore();
   }
 

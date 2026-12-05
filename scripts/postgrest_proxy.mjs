@@ -1,7 +1,7 @@
 /**
  * scripts/postgrest_proxy.mjs
  * Lightweight Supabase-compatible /rest/v1/* reverse proxy on Legacy & TUF (port 5435)
- * forwarding with keepAlive: false (fresh sockets + 1x safe retry) to PostgREST (127.0.0.1:5436) while enforcing:
+ * forwarding with loopback keepAlive (127.0.0.1/localhost/::1) and keepAlive: false for remote hosts (+ 1x safe retry) to PostgREST (127.0.0.1:5436) while enforcing:
  *  - constant-time apikey / Bearer auth against SUPABASE_KEY
  *  - write-fencing (503 NOT_ACTIVE_WRITER / 503 LEGACY_SYNC_IN_PROGRESS)
  *  - POST /_sync/control for maintenance mode & control-state reload
@@ -33,12 +33,34 @@ const UPSTREAM_PORT = Number(process.env.POSTGREST_UPSTREAM_PORT || 5436);
 const READ_ONLY_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const WRITE_METHODS = new Set(['POST', 'PATCH', 'PUT', 'DELETE']);
 
+export function isLoopbackHost(host = '') {
+  const clean = String(host || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  return clean === '127.0.0.1' || clean === 'localhost' || clean === '::1';
+}
+
 export const UPSTREAM_AGENT_OPTIONS = Object.freeze({
   keepAlive: false,
   maxSockets: 64,
 });
 
-const upstreamAgent = new http.Agent(UPSTREAM_AGENT_OPTIONS);
+export const LOOPBACK_UPSTREAM_AGENT_OPTIONS = Object.freeze({
+  keepAlive: true,
+  keepAliveMsecs: 5000,
+  maxSockets: 64,
+  maxFreeSockets: 16,
+});
+
+export function getUpstreamAgentOptions(host = UPSTREAM_HOST) {
+  return isLoopbackHost(host) ? LOOPBACK_UPSTREAM_AGENT_OPTIONS : UPSTREAM_AGENT_OPTIONS;
+}
+
+const defaultUpstreamAgent = new http.Agent(UPSTREAM_AGENT_OPTIONS);
+const loopbackUpstreamAgent = new http.Agent(LOOPBACK_UPSTREAM_AGENT_OPTIONS);
+
+export function resolveUpstreamAgentForHost(host = UPSTREAM_HOST) {
+  return isLoopbackHost(host) ? loopbackUpstreamAgent : defaultUpstreamAgent;
+}
+
 const DEFAULT_MAX_PROXY_BODY_BYTES = 16 * 1024 * 1024;
 
 export function isRetryableUpstreamSocketError(err) {
@@ -78,7 +100,7 @@ export function forwardBufferedPostgrestRequest({
   method = 'GET',
   headers = {},
   bodyBuffer = Buffer.alloc(0),
-  agent = upstreamAgent,
+  agent = undefined,
   maxRetries = 1,
   res,
   onWriteCommitted = null,
@@ -86,6 +108,7 @@ export function forwardBufferedPostgrestRequest({
   isInternalSync = false,
   onRetry = null,
 } = {}) {
+  const effectiveAgent = agent === undefined ? resolveUpstreamAgentForHost(upstreamHost) : agent;
   const upperMethod = String(method || 'GET').trim().toUpperCase();
   const effectiveIsWrite = typeof isWriteRequest === 'boolean'
     ? (isWriteRequest || WRITE_METHODS.has(upperMethod))
@@ -114,6 +137,7 @@ export function forwardBufferedPostgrestRequest({
   const attemptForward = (attempt) => {
     let responseReceived = false;
     let trackedSocket = null;
+    let initialSocketBytesWritten = 0;
     const proxyReq = http.request(
       {
         hostname: upstreamHost,
@@ -121,7 +145,7 @@ export function forwardBufferedPostgrestRequest({
         path: upstreamPath,
         method: upperMethod,
         headers: reqHeaders,
-        agent,
+        agent: effectiveAgent,
       },
       (proxyRes) => {
         responseReceived = true;
@@ -161,15 +185,22 @@ export function forwardBufferedPostgrestRequest({
       },
     );
 
+    if (proxyReq.socket) {
+      trackedSocket = proxyReq.socket;
+      initialSocketBytesWritten = Number(proxyReq.socket.bytesWritten || 0);
+    }
+
     proxyReq.on('socket', (sock) => {
       trackedSocket = sock;
+      initialSocketBytesWritten = Number(sock?.bytesWritten || 0);
     });
 
     proxyReq.on('error', (err) => {
-      const bytesWritten = Math.max(
+      const currentBytesWritten = Math.max(
         Number(proxyReq.socket?.bytesWritten || 0),
         Number(trackedSocket?.bytesWritten || 0),
       );
+      const bytesWritten = Math.max(0, currentBytesWritten - initialSocketBytesWritten);
       const canRetrySafe = !effectiveIsWrite || bytesWritten === 0;
       if (!responseReceived && !res.headersSent && attempt < maxRetries && canRetrySafe && isRetryableUpstreamSocketError(err)) {
         if (typeof onRetry === 'function') {
@@ -479,6 +510,8 @@ export function createPostgrestProxyServer({
     return run.catch(() => null);
   };
 
+  const serverUpstreamAgent = resolveUpstreamAgentForHost(upstreamHost);
+
   const server = http.createServer(async (req, res) => {
     const reqUrl = String(req.url || '/');
     const upperMethod = String(req.method || 'GET').trim().toUpperCase();
@@ -598,7 +631,7 @@ export function createPostgrestProxyServer({
       method: upperMethod,
       headers,
       bodyBuffer,
-      agent: upstreamAgent,
+      agent: serverUpstreamAgent,
       maxRetries: 1,
       res,
       onWriteCommitted,
@@ -607,7 +640,7 @@ export function createPostgrestProxyServer({
     });
   });
 
-  server.upstreamAgent = upstreamAgent;
+  server.upstreamAgent = serverUpstreamAgent;
 
   server.setMaintenanceMode = (flag) => {
     runtimeState.maintenanceSyncing = Boolean(flag);
@@ -713,6 +746,8 @@ if (isCli) {
   const gracefulShutdown = () => {
     stopDbControlStatePoller();
     stopDbSyncLoops();
+    loopbackUpstreamAgent.destroy();
+    defaultUpstreamAgent.destroy();
     server.close(() => process.exit(0));
   };
   process.once('SIGTERM', gracefulShutdown);

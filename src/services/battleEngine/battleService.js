@@ -12,6 +12,7 @@ import {
   DIVINE_REALM_BY_ID,
   ALL_PET_EVOLUTIONS,
   FUYUMI_SUPREME_EVOLUTION,
+  V20_WEAPON_EVOLUTIONS,
   upgradeHonNguyenUltimateDef,
 } from '../../data/catalog.js';
 import { em, tierEmoji, petEmoji, itemEmoji, domainEmoji, domainElementEmoji, senseEmoji, realmEmojiById, uiEm } from '../../config/emojiHelper.js';
@@ -67,6 +68,7 @@ import {
   getTrueDamageResistPct,
   isCombatantImmortal,
   tickEndOfTurnImmortality,
+  tickEndOfTurnAntiEffects,
   getHaxProcMultiplier,
   absorbDamageWithShield,
   clearDodgeAtkSteals,
@@ -452,14 +454,19 @@ function buildStructuredUnitForWeb(c, initHp, domSummarySide = null) {
   const petHaxDesc = c.petHaxDesc || c.hax?.petDesc || catPet?.hax_description || '';
   const mapEquip = (rawItem, slotLabel, fallbackIcon) => {
     if (!rawItem) return { slotLabel, name: '' };
-    const cat = rawItem.item_id ? (EQUIPMENT_BY_ID[rawItem.item_id] || rawItem) : rawItem;
+    const itemId = rawItem.item_id || '';
+    const cat = itemId ? (EQUIPMENT_BY_ID[itemId] || rawItem) : rawItem;
+    const isEvo = Boolean(rawItem.is_evolved || rawItem.isEvolved);
+    const wEvo = isEvo && (itemId || cat.item_id) ? (V20_WEAPON_EVOLUTIONS[itemId || cat.item_id] || null) : null;
     return {
       slotLabel,
-      iconTag: itemEmoji(rawItem.item_id || cat.item_id, fallbackIcon, Boolean(rawItem.is_evolved)),
-      name: rawItem.item_name || cat.item_name || rawItem.item_id || '',
+      iconTag: itemEmoji(itemId || cat.item_id, fallbackIcon, isEvo),
+      name: rawItem.item_name || (wEvo ? wEvo.evolved_name : cat.item_name) || itemId || '',
       grade: rawItem.enchant_grade || rawItem.enchantGrade || '',
-      haxName: rawItem.hax_skill || cat.hax_skill || '',
-      haxDesc: rawItem.hax_description || cat.hax_description || '',
+      haxName: cat.hax_skill || rawItem.hax_skill || '',
+      haxDesc: cat.hax_description || rawItem.hax_description || '',
+      evoHaxName: rawItem.evo_hax_skill || wEvo?.hax_skill || '',
+      evoHaxDesc: rawItem.evo_hax_description || wEvo?.hax_description || '',
     };
   };
   return {
@@ -1309,6 +1316,8 @@ function executeHit({
       const actorDomShieldPierce = Number(actor.domainRuntime?.own?.buffs?.shieldPiercePct || 0);
       const nonGenSp = 1 - (1 - Math.max(0, Number(forcedShieldPiercePct || 0))) * (1 - Math.max(0, actorDomShieldPierce));
       let effShieldPierce = Math.min(1, Math.min(0.65, nonGenSp) + Number(genHitCtx.shieldPiercePct || 0));
+      const truTienActive = (target.state?.antiShieldTurns || 0) > 0 && hasItem(actor, 'weapon_mythic_1');
+      if (truTienActive) effShieldPierce = Math.max(effShieldPierce, 0.75);
       if (targetAntiPierceCut > 0) effShieldPierce = Math.max(0, effShieldPierce * (1 - targetAntiPierceCut));
       const mergedLabel = !fastMode
         ? [label, dodgeRes?.isGraze ? dodgeRes.haxTriggered : null, ...(Array.isArray(genHitCtx.notes) ? genHitCtx.notes : [])].filter(Boolean).join(' + ') || null
@@ -2172,9 +2181,11 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
       });
     }
 
-    // Cuối hiệp: giảm thời hạn Bất Tử theo hiệp (đảm bảo Bất Tử 1 hiệp bảo vệ TRỌN vẹn 1 hiệp trước DoT, Vực, Phản Đòn!)
+    // Cuối hiệp: giảm thời hạn Bất Tử theo hiệp & khóa Bất Tử / Khiên (đảm bảo đủ trọn 3 hiệp!)
     tickEndOfTurnImmortality(attacker, turnNumber);
     tickEndOfTurnImmortality(defender, turnNumber);
+    tickEndOfTurnAntiEffects(attacker);
+    tickEndOfTurnAntiEffects(defender);
 
     const thisTurnActions = turns.slice(startTurnIdx).map((t) => {
       const actorObj = t.actor === 'attacker' ? attacker : defender;
@@ -2529,16 +2540,7 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
   } else {
     void bgTasks;
     if (finalFrameTask) {
-      let raceTimer = null;
-      await Promise.race([
-        finalFrameTask,
-        new Promise((r) => {
-          raceTimer = setTimeout(r, 800);
-          raceTimer.unref?.();
-        }),
-      ]).finally(() => {
-        if (raceTimer) clearTimeout(raceTimer);
-      });
+      void finalFrameTask.catch(() => {});
     }
   }
 
@@ -2796,6 +2798,8 @@ export function simulateBattleFast(attacker, defender, options = {}) {
     triggerGenesisTurnEnd([attacker], [defender], rng, turnNumber, gFastOpts);
     tickEndOfTurnImmortality(attacker, turnNumber);
     tickEndOfTurnImmortality(defender, turnNumber);
+    tickEndOfTurnAntiEffects(attacker);
+    tickEndOfTurnAntiEffects(defender);
   }
 
   clearDodgeAtkSteals(attacker);

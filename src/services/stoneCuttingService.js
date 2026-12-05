@@ -15,6 +15,7 @@ import { supabase } from '../config/supabase.js';
 import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
 import { adjustUserLinhThachAtomic } from '../utils/atomicLedger.js';
 import { invalidateInventoryCache } from './inventoryService.js';
+import { appendUniqueCacheParams } from './wikiService.js';
 import {
   PET_CATALOG,
   EQUIPMENT_CATALOG,
@@ -691,7 +692,10 @@ export async function claimSupremeStonePick(userId, pickCategory = 'pet', option
 
     if (catKey === 'pet') {
       label = `${petEmoji(picked.pet_type)} **${picked.pet_name}**`;
-      imageUrl = `${PUBLIC_BASE_URL}/api/wiki/pet/${picked.pet_type}.webp`;
+      imageUrl = appendUniqueCacheParams(
+        `${PUBLIC_BASE_URL}/api/wiki/pet/${picked.pet_type}.webp`,
+        { owner: picked.is_unique ? { user_id: cleanId } : null, kind: 'pet', id: picked.pet_type },
+      );
       if (supabase) {
         const grade = rollDefaultEnchantGrade(rng);
         const { data: ex } = await supabase.from('user_pets').select('pet_id, quantity, enchant_grade').eq('user_id', cleanId).eq('pet_type', picked.pet_type).maybeSingle();
@@ -726,7 +730,10 @@ export async function claimSupremeStonePick(userId, pickCategory = 'pet', option
       }
     } else if (['weapon', 'gem', 'soul'].includes(catKey)) {
       label = `${itemEmoji(picked.item_id)} **${picked.item_name}**`;
-      imageUrl = `${PUBLIC_BASE_URL}/api/wiki/item/${picked.item_id}.webp`;
+      imageUrl = appendUniqueCacheParams(
+        `${PUBLIC_BASE_URL}/api/wiki/item/${picked.item_id}.webp`,
+        { owner: picked.is_unique ? { user_id: cleanId } : null, kind: 'item', id: picked.item_id },
+      );
       if (supabase) {
         const grade = rollDefaultEnchantGrade(rng);
         const { data: ex } = await supabase.from('user_pet_items').select('id, quantity, enchant_grade').eq('user_id', cleanId).eq('item_id', picked.item_id).maybeSingle();

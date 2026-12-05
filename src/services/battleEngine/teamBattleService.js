@@ -28,6 +28,7 @@ import {
   getDotResistance,
   isCombatantImmortal,
   tickEndOfTurnImmortality,
+  tickEndOfTurnAntiEffects,
   getHaxProcMultiplier,
   applyPoisonSource,
   applyDebuffSource,
@@ -37,6 +38,7 @@ import {
 import {
   getTierRank,
   getGenesisSkillMeta,
+  isLaw2Superior,
   getLaw2OffensiveSuppression,
   guardGenesisIncomingHpChange,
   resetTurnGenesisBudgets,
@@ -66,6 +68,7 @@ import {
   DIVINE_REALM_BY_ID,
   ALL_PET_EVOLUTIONS,
   FUYUMI_SUPREME_EVOLUTION,
+  V20_WEAPON_EVOLUTIONS,
   upgradeHonNguyenUltimateDef,
 } from '../../data/catalog.js';
 import { renderTeamBattleCard } from '../../canvas/teamBattleRenderer.js';
@@ -453,9 +456,33 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       }
     }
   };
+  const applyTruTienTeamSuppression = (wielder, enemies) => {
+    if (!wielder || !hasItem(wielder, 'weapon_mythic_1')) return false;
+    let appliedAny = false;
+    for (const foe of enemies || []) {
+      if (!foe || foe.currentHp <= 0) continue;
+      if (isLaw2Superior(foe, wielder, gCtxOpts)) continue;
+      foe.state.antiImmortalityTurns = Math.max(foe.state.antiImmortalityTurns || 0, 3);
+      foe.state.antiShieldTurns = Math.max(foe.state.antiShieldTurns || 0, 3);
+      foe.state.immortalHits = 0;
+      foe.state.isImmortalTurns = 0;
+      foe.shield = 0;
+      appliedAny = true;
+    }
+    return appliedAny;
+  };
+  // Pre-apply Tru Tiên suppression across all living enemies BEFORE Genesis & Legacy start hooks
+  // so suppressed foes do not falsely generate start shields, shieldExplodePct, or immortalHits logs.
+  for (const [allies, enemies] of [[teamA, teamB], [teamB, teamA]]) {
+    for (const wielder of allies) {
+      applyTruTienTeamSuppression(wielder, enemies);
+    }
+  }
   pushStartEvents(triggerGenesisBattleStart(teamA, teamB, rng, gCtxOpts));
   if (leaderA && leaderB) {
     pushStartEvents(triggerBattleStart(leaderA, leaderB, rng, gCtxOpts));
+    applyTruTienTeamSuppression(leaderA, teamB);
+    applyTruTienTeamSuppression(leaderB, teamA);
     const bossAntiImm = Number(leaderB.bossConfig?.antiImmortalityStartTurns || 0);
     if (leaderB.isBoss && bossAntiImm > 0) {
       for (const ally of teamA.slice(1)) {
@@ -465,6 +492,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
   }
   for (const unit of [...teamA.slice(1), ...teamB.slice(1)]) {
     const enemyLeader = unit.side === 'A' ? leaderB : leaderA;
+    const enemyTeam = unit.side === 'A' ? teamB : teamA;
     if (!enemyLeader) continue;
     const dummyEnemy = {
       id: enemyLeader.id,
@@ -504,12 +532,16 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
         applyDebuffSource(enemyLeader, bucket, `${unit.id}_${srcId}`, dSrc.pct, dSrc.turns);
       }
     }
-    if (dummyEnemy.state.antiImmortalityTurns > 0) {
-      enemyLeader.state.antiImmortalityTurns = Math.max(enemyLeader.state.antiImmortalityTurns || 0, dummyEnemy.state.antiImmortalityTurns);
-    }
-    if (dummyEnemy.state.antiShieldTurns > 0) {
-      enemyLeader.state.antiShieldTurns = Math.max(enemyLeader.state.antiShieldTurns || 0, dummyEnemy.state.antiShieldTurns);
-      enemyLeader.shield = 0;
+    if (hasItem(unit, 'weapon_mythic_1')) {
+      applyTruTienTeamSuppression(unit, enemyTeam);
+    } else {
+      if (dummyEnemy.state.antiImmortalityTurns > 0) {
+        enemyLeader.state.antiImmortalityTurns = Math.max(enemyLeader.state.antiImmortalityTurns || 0, dummyEnemy.state.antiImmortalityTurns);
+      }
+      if (dummyEnemy.state.antiShieldTurns > 0) {
+        enemyLeader.state.antiShieldTurns = Math.max(enemyLeader.state.antiShieldTurns || 0, dummyEnemy.state.antiShieldTurns);
+        enemyLeader.shield = 0;
+      }
     }
     if (dummyEnemy.state.haxLockedTurns > 0) {
       enemyLeader.state.haxLockedTurns = Math.max(enemyLeader.state.haxLockedTurns || 0, dummyEnemy.state.haxLockedTurns || 0);
@@ -526,6 +558,12 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
         enemyLeader.state.critDebuffTurns || 0,
         dummyEnemy.state.critDebuffTurns || 0,
       );
+    }
+  }
+  // Đảm bảo không thành viên nào trong đội địch giữ lại khiên / bất tử đầu trận khi phe ta có Tru Tiên
+  for (const [allies, enemies] of [[teamA, teamB], [teamB, teamA]]) {
+    for (const wielder of allies) {
+      applyTruTienTeamSuppression(wielder, enemies);
     }
   }
   for (const u of [...teamA, ...teamB]) {
@@ -765,6 +803,8 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
             }
             const nonGenSp = 1 - (1 - Math.max(0, Number(forcedShieldPiercePct || 0))) * (1 - Math.max(0, Number(strikerOwnBuffs.shieldPiercePct || 0)));
             let effShieldPierce = Math.min(1, Math.min(0.65, nonGenSp) + Number(genHitCtx.shieldPiercePct || 0));
+            const truTienActive = (defender.state?.antiShieldTurns || 0) > 0 && hasItem(striker, 'weapon_mythic_1');
+            if (truTienActive) effShieldPierce = Math.max(effShieldPierce, 0.75);
             if (targetAntiPierceCut > 0) effShieldPierce = Math.max(0, effShieldPierce * (1 - targetAntiPierceCut));
             const mergedLabel = [extraLabel, dodgeRes?.isGraze ? dodgeRes.haxTriggered : null, ...(Array.isArray(genHitCtx.notes) ? genHitCtx.notes : [])].filter(Boolean).join(' + ') || null;
             attackPhase = {
@@ -1200,6 +1240,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
 
     for (const u of [...teamA, ...teamB]) {
       tickEndOfTurnImmortality(u, turn);
+      tickEndOfTurnAntiEffects(u);
       if (u.currentHp <= 0) clearDodgeAtkSteals(u);
     }
 
@@ -1572,14 +1613,19 @@ function buildTeamStructuredUnits(units = [], leaderDomObj = null) {
     const catPet = p.pet_type ? PET_BY_TYPE[p.pet_type] : null;
     const mapEq = (rawItem, slotLabel, fallbackIcon) => {
       if (!rawItem) return { slotLabel, name: '' };
-      const cat = rawItem.item_id ? (EQUIPMENT_BY_ID[rawItem.item_id] || rawItem) : rawItem;
+      const itemId = rawItem.item_id || '';
+      const cat = itemId ? (EQUIPMENT_BY_ID[itemId] || rawItem) : rawItem;
+      const isEvo = Boolean(rawItem.is_evolved || rawItem.isEvolved);
+      const wEvo = isEvo && (itemId || cat.item_id) ? (V20_WEAPON_EVOLUTIONS[itemId || cat.item_id] || null) : null;
       return {
         slotLabel,
-        iconTag: itemEmoji(rawItem.item_id || cat.item_id, fallbackIcon, Boolean(rawItem.is_evolved)),
-        name: rawItem.item_name || cat.item_name || rawItem.item_id || '',
+        iconTag: itemEmoji(itemId || cat.item_id, fallbackIcon, isEvo),
+        name: rawItem.item_name || (wEvo ? wEvo.evolved_name : cat.item_name) || itemId || '',
         grade: rawItem.enchant_grade || rawItem.enchantGrade || '',
-        haxName: rawItem.hax_skill || cat.hax_skill || '',
-        haxDesc: rawItem.hax_description || cat.hax_description || '',
+        haxName: cat.hax_skill || rawItem.hax_skill || '',
+        haxDesc: cat.hax_description || rawItem.hax_description || '',
+        evoHaxName: rawItem.evo_hax_skill || wEvo?.hax_skill || '',
+        evoHaxDesc: rawItem.evo_hax_description || wEvo?.hax_description || '',
       };
     };
     return {

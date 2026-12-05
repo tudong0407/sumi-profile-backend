@@ -712,13 +712,15 @@ export async function getProfileData(userId, overrides = {}) {
               const effDef = Math.round((Number(item.bonus_def) || 0) * wDefMult * itemMult);
               const effSpd = Math.round((Number(item.bonus_spd) || 0) * wSpdMult * itemMult);
               const effHp = Math.round((Number(item.bonus_hp) || 0) * itemMult);
+              const catEquip = EQUIPMENT_BY_ID[item.item_id] || null;
               equipment[slotKey] = {
                 item_id: item.item_id,
                 item_name: wEvo ? wEvo.evolved_name : item.item_name,
                 item_type: item.item_type,
                 slot: slotKey,
+                file: wEvo?.evo_image_file || catEquip?.file || item.file || null,
                 rarity: wEvo ? 'Tối Thượng Chân Thần' : item.rarity,
-                rarity_key: EQUIPMENT_BY_ID[item.item_id]?.rarity_key || normalizeRarityKey(item.rarity),
+                rarity_key: catEquip?.rarity_key || normalizeRarityKey(item.rarity),
                 display_rarity_key: wEvo ? 'evolved_supreme' : undefined,
                 element: item.element,
                 is_evolved: isWeaponEvolved,
@@ -734,8 +736,10 @@ export async function getProfileData(userId, overrides = {}) {
                 bonus_spd: effSpd,
                 bonus_hp: effHp,
                 bonus_crit: Number(item.bonus_crit) || 0,
-                hax_skill: wEvo?.hax_skill || item.hax_skill || null,
-                hax_description: wEvo?.hax_description || item.hax_description || null,
+                hax_skill: catEquip?.hax_skill || item.hax_skill || null,
+                hax_description: catEquip?.hax_description || item.hax_description || null,
+                evo_hax_skill: wEvo?.hax_skill || null,
+                evo_hax_description: wEvo?.hax_description || null,
                 icon: item.icon || itemEmoji(item.item_id, slotKey === 'weapon' ? `${em('su_crossed_swords')}` : slotKey === 'gem' ? `${em('su_linhthach')}` : `${em('cuu_vi_hong_ho')}`, isWeaponEvolved),
               };
               bonusAtk += effAtk;

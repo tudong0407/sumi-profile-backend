@@ -8,13 +8,14 @@ import {
   sanitizeText,
   resolveAssetPath,
   resolvePetSplashAsset,
+  resolveEquipItemAsset,
   loadBadgeImage,
   stripLeadingEmojis,
   drawIconText,
   drawAutoFitSingleLineText,
   drawAutoFitIconText,
   sharpenCanvas,
-  drawImageSmooth,
+  drawImageCrisp,
   encodeCanvas,
   createConfiguredCanvas,
   extractCanvasOverrides,
@@ -35,7 +36,7 @@ function drawProfileGradeBadge(ctx, gradeBadges, rawGrade, x, y, size = 18) {
   const grade = normalizeEnchantGrade(rawGrade || 'D');
   const img = gradeBadges?.[grade] || null;
   if (img) {
-    ctx.drawImage(img, x, y, size, size);
+    drawImageCrisp(ctx, img, x, y, size, size);
     return;
   }
   const meta = ENCHANT_GRADES[grade] || ENCHANT_GRADES.D;
@@ -192,13 +193,19 @@ export async function renderProfileCard(data, options = {}) {
   const equipGem = profile.pet?.equipment?.gem;
   const equipSoul = profile.pet?.equipment?.soul;
 
-  const weaponFallback = equipWeapon?.item_id ? `items/${equipWeapon.item_id}.png` : null;
-  const gemFallback = equipGem?.item_id ? `items/${equipGem.item_id}.png` : null;
-  const soulFallback = equipSoul?.item_id ? `items/${equipSoul.item_id}.png` : null;
+  const weaponFallback = resolveEquipItemAsset(equipWeapon);
+  const gemFallback = resolveEquipItemAsset(equipGem);
+  const soulFallback = resolveEquipItemAsset(equipSoul);
 
-  const weaponSource = equipWeapon?.image_url || weaponFallback;
-  const gemSource = equipGem?.image_url || gemFallback;
-  const soulSource = equipSoul?.image_url || soulFallback;
+  const weaponSource = (equipWeapon?.is_evolved || equipWeapon?.isEvolved)
+    ? (weaponFallback || equipWeapon?.image_url)
+    : (equipWeapon?.image_url || weaponFallback);
+  const gemSource = (equipGem?.is_evolved || equipGem?.isEvolved)
+    ? (gemFallback || equipGem?.image_url)
+    : (equipGem?.image_url || gemFallback);
+  const soulSource = (equipSoul?.is_evolved || equipSoul?.isEvolved)
+    ? (soulFallback || equipSoul?.image_url)
+    : (equipSoul?.image_url || soulFallback);
 
   const dl = profile.domainLoadout;
   const domainAsset = dl.domain?.domain_id ? `domains/${dl.domain.domain_id}.png` : null;
@@ -281,7 +288,7 @@ export async function renderProfileCard(data, options = {}) {
     const ratio = Math.max(hRatio, vRatio);
     const centerShiftX = (width - bgImage.width * ratio) / 2;
     const centerShiftY = (height - bgImage.height * ratio) / 2;
-    ctx.drawImage(bgImage, 0, 0, bgImage.width, bgImage.height, centerShiftX, centerShiftY, bgImage.width * ratio, bgImage.height * ratio);
+    drawImageCrisp(ctx, bgImage, centerShiftX, centerShiftY, bgImage.width * ratio, bgImage.height * ratio);
 
     // Phủ lớp vignette tối để tăng độ tương phản và chiều sâu
     ctx.fillStyle = 'rgba(10, 7, 20, 0.72)';
@@ -734,14 +741,14 @@ export async function renderProfileCard(data, options = {}) {
     ctx.stroke();
     ctx.shadowBlur = 0;
 
-    if (profile.pet.is_evolved || petType === 'cuu_vi_hong_ho') {
+    if (profile.pet.is_evolved || petIsHonNguyen || petType === 'cuu_vi_hong_ho') {
       drawElementalPetBorderFX(ctx, petFrameX, petFrameY, petFrameW, petFrameH, 10, profile.pet.element, {
         allowShadowBlur: true,
         lineWidth: 2.0,
       });
     }
 
-    // Vẽ Bé Pet Chibi tách nền ngay CHÍNH GIỮA khung (mipmap nhiều bước tránh vỡ nét line-art)
+    // Vẽ Bé Pet Chibi tách nền ngay CHÍNH GIỮA khung (2xMip+Cubic sắc nét)
     if (hasPetImg) {
       const maxW = petFrameW - 8;
       const maxH = petFrameH - 6;
@@ -756,8 +763,7 @@ export async function renderProfileCard(data, options = {}) {
       }
       const petDrawX = petFrameX + (petFrameW - drawW) / 2;
       const petDrawY = petFrameY + (petFrameH - drawH) / 2 + 2;
-      const renderPixelScale = Math.max(dims?.effScaleX || 1, dims?.effScaleY || 1);
-      drawImageSmooth(ctx, petImg, petDrawX, petDrawY, drawW, drawH, renderPixelScale);
+      drawImageCrisp(ctx, petImg, petDrawX, petDrawY, drawW, drawH);
     }
 
     // Vẽ Huy hiệu Độ hiếm trên đỉnh Khung Pet (theo màu phẩm chất + cảnh báo Bất Mãn)
@@ -906,7 +912,7 @@ export async function renderProfileCard(data, options = {}) {
     ctx.textAlign = 'left';
     ctx.fillText(bondStr, bondContentX, bondPillY + 9);
     if (icoBond) {
-      ctx.drawImage(icoBond, bondContentX + bondTextW + bondIconGap, bondPillY + (18 - bondIconSz) / 2, bondIconSz, bondIconSz);
+      drawImageCrisp(ctx, icoBond, bondContentX + bondTextW + bondIconGap, bondPillY + (18 - bondIconSz) / 2, bondIconSz, bondIconSz);
     }
 
     // 5. Huy hiệu Phẩm Chất Khắc Ấn Pet (D -> S) đẩy ra sau ô Thiện Cảm
@@ -999,7 +1005,7 @@ export async function renderProfileCard(data, options = {}) {
       drawRoundRect(ctx, sx, sy, slotW, equipH, 7);
 
       if (item) {
-        const colors = getProfileSlotColors(item.rarity);
+        const colors = getProfileSlotColors(item.display_rarity_key || ((item.is_evolved || item.isEvolved) ? 'evolved_supreme' : item.rarity));
         // Nền slot
         const sBg = ctx.createLinearGradient(sx, sy, sx + slotW, sy + equipH);
         sBg.addColorStop(0, colors.bg1);
@@ -1030,7 +1036,7 @@ export async function renderProfileCard(data, options = {}) {
           ctx.save();
           drawRoundRect(ctx, thumbX, thumbY, thumbSize, thumbSize, 5);
           ctx.clip();
-          ctx.drawImage(itemImg, 0, 0, itemImg.width, itemImg.height, thumbX, thumbY, thumbSize, thumbSize);
+          drawImageCrisp(ctx, itemImg, thumbX, thumbY, thumbSize, thumbSize);
           ctx.restore();
 
           ctx.save();
@@ -1344,7 +1350,7 @@ export async function renderProfileCard(data, options = {}) {
         ctx.save();
         drawRoundRect(ctx, thumbX, thumbY, thumbSize, thumbSize, 5);
         ctx.clip();
-        ctx.drawImage(cfg.img, 0, 0, cfg.img.width, cfg.img.height, thumbX, thumbY, thumbSize, thumbSize);
+        drawImageCrisp(ctx, cfg.img, thumbX, thumbY, thumbSize, thumbSize);
         ctx.restore();
 
         ctx.save();
@@ -1359,7 +1365,7 @@ export async function renderProfileCard(data, options = {}) {
         drawRoundRect(ctx, thumbX, thumbY, thumbSize, thumbSize, 5);
         ctx.fillStyle = 'rgba(15, 10, 28, 0.85)';
         ctx.fill();
-        ctx.drawImage(cfg.badgeImg, thumbX + 6, thumbY + 6, thumbSize - 12, thumbSize - 12);
+        drawImageCrisp(ctx, cfg.badgeImg, thumbX + 6, thumbY + 6, thumbSize - 12, thumbSize - 12);
       }
 
       ctx.textAlign = 'left';

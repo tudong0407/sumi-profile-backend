@@ -1881,8 +1881,14 @@ const NEW_CT_WEAPON_DATA = [
       evolved_name: '« Chân Thần • Tử Tiêu Cửu Thiên Lôi Cung »',
       stat_mult: { atk: 1.29, def: 1.26, spd: 1.25 }, // atk ~1122
       hax_skill: 'Tử Tiêu Thần Lôi Đế Tiễn',
-      hax_description: '40% tung đòn phụ 78% ATK (bỏ qua 50% Né), cướp 26% SPD & 28% Choáng.',
-      evoHax: { extraStrike: { chance: 0.40, atkRatio: 0.78, dodgeIgnore: 0.50, label: 'Tử Tiêu Thần Lôi Đế Tiễn' }, startSpdStealPct: 0.26, ccProc: { chance: 0.28, kind: 'stun', skill: 'Tử Tiêu Thần Lôi Đế Tiễn' } },
+      hax_description: '40% tung đòn phụ 78% ATK (xuyên 40% Khiên, bỏ qua 50% Né), +22% SPD đầu trận (3h), cướp 26% SPD & 28% Choáng.',
+      evoHax: {
+        extraStrike: { chance: 0.40, atkRatio: 0.78, shieldPierce: 0.40, dodgeIgnore: 0.50, label: 'Tử Tiêu Thần Lôi Đế Tiễn' },
+        earlySpdBonusPct: 0.22,
+        earlySpdBonusTurns: 3,
+        startSpdStealPct: 0.26,
+        ccProc: { chance: 0.28, kind: 'stun', skill: 'Tử Tiêu Thần Lôi Đế Tiễn' },
+      },
     },
   },
   {
@@ -1895,8 +1901,8 @@ const NEW_CT_WEAPON_DATA = [
       evolved_name: '« Chân Thần • Dao Trì Nhật Nguyệt Song Luân »',
       stat_mult: { atk: 1.28, def: 1.32, spd: 1.22 }, // atk ~1101
       hax_skill: 'Dao Trì Song Luân Thánh Kính',
-      hax_description: 'Xóa 1 buff địch mỗi 2h, hấp thụ 22% ST thành Khiên, +30% Kháng Bạo & 30% phản debuff.',
-      evoHax: { stripEnemyBuffInterval: 2, absorbDmgAsShieldPct: 0.22, critResistPct: 0.30, debuffReflectChance: 0.30 },
+      hax_description: 'Xóa 1 buff địch mỗi 2h, +22% Độ Dày Khiên, hấp thụ 22% ST thành Khiên, +30% Kháng Bạo & 30% phản debuff.',
+      evoHax: { stripEnemyBuffInterval: 2, shieldBonusPct: 0.22, absorbDmgAsShieldPct: 0.22, critResistPct: 0.30, debuffReflectChance: 0.30 },
     },
   },
   {
@@ -2062,7 +2068,7 @@ const OLD_WEAPON_EVOS = {
     evolved_name: '« Chân Thần • Hồng Mông Đế Tôn Kiếm »',
     stat_mult: { atk: 1.28, def: 1.30, spd: 1.22 },
     hax_skill: 'Hồng Mông Khai Vực Đế Kiếm',
-    hax_description: 'Xuyên 78% Khiên & +20% ST Bạo Kích.',
+    hax_description: 'Xuyên 78% Khiên, +20% ST Bạo Kích, +20% Buff Vực & +10% Debuff Vực.',
     evoHax: { shieldPiercePct: 0.78, critDmgBonusPct: 0.20 },
   },
   weapon_unique_11: {

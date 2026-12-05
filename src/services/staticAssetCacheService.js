@@ -328,12 +328,32 @@ export async function getCachedUniqueItemCard(itemData, format = 'webp') {
 export async function getCachedUniquePetCard(petData, format = 'webp') {
   const fmt = format === 'png' ? 'png' : 'webp';
   const petType = String(petData?.pet_type || '').trim();
-  const isHn = Boolean(petData?.is_hon_nguyen || petData?.display_rarity_key === 'hon_nguyen');
-  const isEv = isHn ? 'hn' : (Boolean(petData?.is_evolved || petData?.current_owner?.is_evolved) ? 'evo' : 'base');
+  const explicitForm = petData?.requested_form ? String(petData.requested_form).trim().toLowerCase() : '';
+  const hasExplicitForm = explicitForm === 'base' || explicitForm === 'evo' || explicitForm === 'hn';
+  const hasExplicitState = hasExplicitForm
+    || Boolean(petData?.force_base_image)
+    || typeof petData?.is_evolved === 'boolean'
+    || typeof petData?.is_hon_nguyen === 'boolean';
+  const isHn = hasExplicitForm
+    ? explicitForm === 'hn'
+    : (petData?.force_base_image
+      ? false
+      : (hasExplicitState
+        ? Boolean(petData?.is_hon_nguyen || petData?.display_rarity_key === 'hon_nguyen')
+        : Boolean(petData?.current_owner?.is_hon_nguyen || petData?.display_rarity_key === 'hon_nguyen')));
+  const isEv = hasExplicitForm
+    ? explicitForm
+    : (petData?.force_base_image
+      ? 'base'
+      : (isHn
+        ? 'hn'
+        : (hasExplicitState
+          ? (petData?.is_evolved ? 'evo' : 'base')
+          : (Boolean(petData?.current_owner?.is_evolved) ? 'evo' : 'base'))));
   const cacheVersion = getStaticCacheVersion();
   const cacheKey = `pet:${petType}:${isEv}:${fmt}:${cacheVersion}`;
   const ownerKey = petData?.current_owner?.user_id
-    ? `${petData.current_owner.user_id}:${petData.current_owner.username || ''}:${isEv}`
+    ? `${petData.current_owner.user_id}:${petData.current_owner.username || ''}:${petData.current_owner.is_hon_nguyen ? 'hn' : petData.current_owner.is_evolved ? 'evo' : 'base'}:${isEv}`
     : `unowned:${isEv}`;
 
   const hit = uniqueRamCache.get(cacheKey);

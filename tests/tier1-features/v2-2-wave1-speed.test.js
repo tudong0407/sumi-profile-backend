@@ -446,8 +446,13 @@ describe('Ver 2.2 Wave 1 — Task 4 Backend Speed Optimizations', () => {
       saveBattleLog: true,
     });
     assert.equal(res.success, true);
-    const cachedFinal = getCachedBattleFrame(res.battleId, res.frameCount);
-    assert.ok(cachedFinal && cachedFinal.length > 16, 'Final frame WebP must already be pre-rendered in RAM cache');
+    let cachedFinal = getCachedBattleFrame(res.battleId, res.frameCount);
+    const pollDeadline = Date.now() + 1500;
+    while (!cachedFinal && Date.now() < pollDeadline) {
+      await new Promise((r) => setTimeout(r, 20));
+      cachedFinal = getCachedBattleFrame(res.battleId, res.frameCount);
+    }
+    assert.ok(cachedFinal && cachedFinal.length > 16, 'Final frame WebP must be pre-rendered in RAM cache in background');
     assert.equal(cachedFinal.subarray(0, 4).toString('ascii'), 'RIFF');
     assert.equal(cachedFinal.subarray(8, 12).toString('ascii'), 'WEBP');
 
@@ -706,17 +711,17 @@ describe('Ver 2.2 Wave 1 — Task 4 Backend Speed Optimizations', () => {
     assert.equal(shop2Update.payload.last_maintained_at, origMaintainedAt2, 'DB write for shop 2 must preserve original last_maintained_at');
   });
 
-  it('6. CANVAS_RENDER_DEFAULTS.profile is 1.5x / 1500x750 / webpQuality 82', () => {
-    assert.equal(CANVAS_RENDER_DEFAULTS.profile.scale, 1.5);
-    assert.equal(CANVAS_RENDER_DEFAULTS.profile.width, 1500);
-    assert.equal(CANVAS_RENDER_DEFAULTS.profile.height, 750);
-    assert.equal(CANVAS_RENDER_DEFAULTS.profile.webpQuality, 82);
+  it('6. CANVAS_RENDER_DEFAULTS.profile is 1.6x / 1600x800 / webpQuality 86', () => {
+    assert.equal(CANVAS_RENDER_DEFAULTS.profile.scale, 1.6);
+    assert.equal(CANVAS_RENDER_DEFAULTS.profile.width, 1600);
+    assert.equal(CANVAS_RENDER_DEFAULTS.profile.height, 800);
+    assert.equal(CANVAS_RENDER_DEFAULTS.profile.webpQuality, 86);
 
     const cfg = getRuntimeConfig('canvas_render');
-    assert.equal(cfg.targets.profile.scale, 1.5);
-    assert.equal(cfg.targets.profile.width, 1500);
-    assert.equal(cfg.targets.profile.height, 750);
-    assert.equal(cfg.targets.profile.webpQuality, 82);
+    assert.equal(cfg.targets.profile.scale, 1.6);
+    assert.equal(cfg.targets.profile.width, 1600);
+    assert.equal(cfg.targets.profile.height, 800);
+    assert.equal(cfg.targets.profile.webpQuality, 86);
   });
 
   it('11. Prewarmer mid-flight abort & clearBetCardCache revision increment prevent stale cache writes', async () => {
@@ -915,7 +920,12 @@ describe('Ver 2.2 Wave 1 — Task 4 Backend Speed Optimizations', () => {
     };
     const sim = await simulateBattle(a, b, { maxTurns: 6, seed: 11, saveBattleLog: true });
     assert.equal(sim.success, true);
-    const cachedBuf = getCachedBattleFrame(sim.battleId, sim.frameCount);
+    let cachedBuf = getCachedBattleFrame(sim.battleId, sim.frameCount);
+    const pollEnd = Date.now() + 1500;
+    while (!cachedBuf && Date.now() < pollEnd) {
+      await new Promise((r) => setTimeout(r, 20));
+      cachedBuf = getCachedBattleFrame(sim.battleId, sim.frameCount);
+    }
     assert.ok(cachedBuf && cachedBuf.length > 16);
 
     const server = await createTestServer();

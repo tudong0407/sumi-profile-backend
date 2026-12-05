@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { AVATAR_FRAME_BY_ID } from '../data/catalog.js';
+import { AVATAR_FRAME_BY_ID, V20_WEAPON_EVOLUTIONS } from '../data/catalog.js';
 import { getRuntimeConfig } from '../services/runtimeConfigService.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -182,6 +182,43 @@ export function resolvePetSplashAsset(petType, isEvolved = false, fallback = 'pe
 }
 
 /**
+ * Chuẩn hóa đường dẫn ảnh Trang Bị / Pháp Bảo (ưu tiên Vũ Khí Tiến Hóa Chân Thần `_evo.webp` nếu đã tiến hóa).
+ */
+export function resolveEquipItemAsset(piece) {
+  if (!piece) return null;
+  if (typeof piece === 'string') {
+    const cleanStr = piece.trim();
+    if (!cleanStr) return null;
+    if ((cleanStr.includes('/') || /\.(webp|png|gif|jpe?g)$/i.test(cleanStr)) && resolveAssetPath(cleanStr)) {
+      return cleanStr;
+    }
+    const stem = cleanStr.replace(/^items\//i, '').replace(/\.(webp|png|gif|jpe?g)$/i, '');
+    if (resolveAssetPath(`items/${stem}.webp`)) return `items/${stem}.webp`;
+    return `items/${stem}.png`;
+  }
+  const id = String(piece.item_id || piece.id || '').trim();
+  const isEvolved = Boolean(piece.is_evolved || piece.isEvolved);
+  if (isEvolved && id) {
+    const evoMeta = V20_WEAPON_EVOLUTIONS?.[id];
+    if (evoMeta?.evo_image_file && resolveAssetPath(evoMeta.evo_image_file)) {
+      return evoMeta.evo_image_file;
+    }
+    const evoCandidate = `items/${id}_evo.webp`;
+    if (resolveAssetPath(evoCandidate)) {
+      return evoCandidate;
+    }
+  }
+  if (piece.file && resolveAssetPath(piece.file)) {
+    return piece.file;
+  }
+  if (id) {
+    if (resolveAssetPath(`items/${id}.webp`)) return `items/${id}.webp`;
+    return `items/${id}.png`;
+  }
+  return piece.file || null;
+}
+
+/**
  * Chuẩn hóa đường dẫn public `/assets/...` (ưu tiên `.gif` động -> `.webp` -> `.png` -> `.jpg`)
  */
 export function resolvePublicAssetPath(relPath) {
@@ -218,7 +255,7 @@ export function drawCoverBackground(ctx, img, width, height, overlayAlpha = 0.56
   }
 
   ctx.save();
-  ctx.drawImage(img, offsetX, offsetY, drawW, drawH);
+  drawImageCrisp(ctx, img, offsetX, offsetY, drawW, drawH);
   if (overlayAlpha > 0) {
     ctx.fillStyle = `rgba(10, 7, 22, ${overlayAlpha})`;
     ctx.fillRect(0, 0, width, height);
@@ -228,25 +265,30 @@ export function drawCoverBackground(ctx, img, width, height, overlayAlpha = 0.56
 }
 
 /**
- * Bounded 4-tier resolution-aware LRU cache helpers (safe for 512MB Render container)
+ * Bounded 5-tier resolution-aware LRU cache helpers (Home Node vs 512MB Render container)
  */
-const BG_CACHE_MAX = 10;
-const BORDER_CACHE_MAX = 8;
-const PET_CACHE_MAX = process.env.IS_HOME_NODE === 'true' ? 60 : 20;
-const ICON_CACHE_MAX = 240;
+const IS_RENDER_CLOUD = Boolean(process.env.RENDER);
+const IS_HOME_NODE = !IS_RENDER_CLOUD;
+const BG_CACHE_MAX = IS_HOME_NODE ? 12 : 4;
+const BORDER_CACHE_MAX = IS_HOME_NODE ? 8 : 3;
+const BOSS_CACHE_MAX = IS_HOME_NODE ? 12 : 4;
+const PET_CACHE_MAX = IS_HOME_NODE ? 60 : 20;
+const ICON_CACHE_MAX = IS_HOME_NODE ? 240 : 64;
 const LOCAL_ASSET_CACHE_MAX = ICON_CACHE_MAX;
 const REMOTE_IMAGE_CACHE_MAX = 60;
 const REMOTE_IMAGE_TTL_MS = 15 * 60 * 1000;
-const BG_MAX_DIM = { w: 1024, h: 512 };
-const BORDER_MAX_DIM = { w: 1250, h: 625 };
+const BG_MAX_DIM = { w: 1344, h: 768 };
+const BORDER_MAX_DIM = { w: 2000, h: 1000 };
+const BOSS_MAX_DIM = { w: 768, h: 768 };
 const PET_MAX_DIM = { w: 1254, h: 1254 };
-const ICON_MAX_DIM = { w: 128, h: 128 };
+const ICON_MAX_DIM = { w: 512, h: 512 };
 const REMOTE_AVATAR_MAX_DIM = { w: 256, h: 256 };
 const R2_DISK_CACHE_DIR = path.join(process.cwd(), 'cache', 'r2_cache');
 const R2_DISK_CACHE_MAX_BYTES = 180 * 1024 * 1024;
 
 const bgImageCache = new Map();
 const borderImageCache = new Map();
+const bossImageCache = new Map();
 const petImageCache = new Map();
 const localAssetImageCache = new Map();
 const remoteImageCache = new Map();
@@ -256,6 +298,7 @@ export function getImageCacheStats() {
   return {
     backgrounds: bgImageCache.size,
     battleBorders: borderImageCache.size,
+    bosses: bossImageCache.size,
     pets: petImageCache.size,
     localAssets: localAssetImageCache.size,
     remoteImages: remoteImageCache.size,
@@ -263,6 +306,7 @@ export function getImageCacheStats() {
     limits: {
       backgrounds: BG_CACHE_MAX,
       battleBorders: BORDER_CACHE_MAX,
+      bosses: BOSS_CACHE_MAX,
       pets: PET_CACHE_MAX,
       localAssets: LOCAL_ASSET_CACHE_MAX,
       remoteImages: REMOTE_IMAGE_CACHE_MAX,
@@ -282,7 +326,7 @@ function downscaleImageForCache(img, maxW, maxH) {
     const c = createCanvas(nw, nh);
     const cctx = c.getContext('2d');
     cctx.imageSmoothingEnabled = true;
-    cctx.imageSmoothingQuality = 'high';
+    cctx.imageSmoothingQuality = 'medium';
     cctx.drawImage(img, 0, 0, nw, nh);
     return c;
   } catch {
@@ -310,12 +354,20 @@ function lruSet(cache, key, val, maxSize) {
 
 function isBackgroundAssetPath(resolvedPath) {
   const norm = String(resolvedPath || '').replace(/\\/g, '/').toLowerCase();
-  return norm.includes('/backgrounds/') || norm.includes('celestial_palace') || norm.includes('default_background');
+  return norm.includes('/backgrounds/')
+    || norm.includes('celestial_palace')
+    || norm.includes('default_background')
+    || norm.includes('/cdn_webp/banner_');
 }
 
 function isBattleBorderPath(resolvedPath) {
   const norm = String(resolvedPath || '').replace(/\\/g, '/').toLowerCase();
   return norm.includes('battle_border');
+}
+
+function isBossAssetPath(resolvedPath) {
+  const norm = String(resolvedPath || '').replace(/\\/g, '/').toLowerCase();
+  return norm.includes('/veins/') || norm.includes('/fishing/sea_boss_');
 }
 
 function isPetAssetPath(resolvedPath) {
@@ -326,9 +378,14 @@ function isPetAssetPath(resolvedPath) {
 async function loadLocalAssetCached(resolvedPath) {
   const isBg = isBackgroundAssetPath(resolvedPath);
   const isBorder = !isBg && isBattleBorderPath(resolvedPath);
-  const isPet = !isBg && !isBorder && isPetAssetPath(resolvedPath);
-  const cache = isBg ? bgImageCache : (isBorder ? borderImageCache : (isPet ? petImageCache : localAssetImageCache));
-  const max = isBg ? BG_CACHE_MAX : (isBorder ? BORDER_CACHE_MAX : (isPet ? PET_CACHE_MAX : ICON_CACHE_MAX));
+  const isBoss = !isBg && !isBorder && isBossAssetPath(resolvedPath);
+  const isPet = !isBg && !isBorder && !isBoss && isPetAssetPath(resolvedPath);
+  const cache = isBg
+    ? bgImageCache
+    : (isBorder ? borderImageCache : (isBoss ? bossImageCache : (isPet ? petImageCache : localAssetImageCache)));
+  const max = isBg
+    ? BG_CACHE_MAX
+    : (isBorder ? BORDER_CACHE_MAX : (isBoss ? BOSS_CACHE_MAX : (isPet ? PET_CACHE_MAX : ICON_CACHE_MAX)));
 
   const hit = lruGet(cache, resolvedPath);
   if (hit) return hit;
@@ -342,7 +399,9 @@ async function loadLocalAssetCached(resolvedPath) {
     try {
       const buffer = await fs.promises.readFile(resolvedPath);
       const rawImg = await loadImage(buffer);
-      const dims = isBg ? BG_MAX_DIM : (isBorder ? BORDER_MAX_DIM : (isPet ? PET_MAX_DIM : ICON_MAX_DIM));
+      const dims = isBg
+        ? BG_MAX_DIM
+        : (isBorder ? BORDER_MAX_DIM : (isBoss ? BOSS_MAX_DIM : (isPet ? PET_MAX_DIM : ICON_MAX_DIM)));
       const img = downscaleImageForCache(rawImg, dims.w, dims.h);
       if (img) lruSet(cache, resolvedPath, img, max);
       return img || null;
@@ -357,8 +416,39 @@ async function loadLocalAssetCached(resolvedPath) {
   return p;
 }
 
+function isDiscordCdnUrl(url) {
+  return /^https?:\/\/(cdn\.discordapp\.com|media\.discordapp\.net)\//i.test(String(url || '').trim());
+}
+
+function normalizeRemoteImageUrl(url) {
+  const raw = String(url || '').trim();
+  if (!raw) return raw;
+  try {
+    const parsed = new URL(raw);
+    const host = parsed.hostname.toLowerCase();
+    const pathLower = parsed.pathname.toLowerCase();
+    if (
+      (host === 'cdn.discordapp.com' || host === 'media.discordapp.net')
+      && pathLower.includes('/avatars/')
+      && pathLower.endsWith('.gif')
+    ) {
+      parsed.pathname = parsed.pathname.replace(/\.gif$/i, '.webp');
+      parsed.search = '?size=256';
+      parsed.hash = '';
+      return parsed.toString();
+    }
+  } catch {
+    if (/^https?:\/\/(cdn\.discordapp\.com|media\.discordapp\.net)\/.*\/avatars\/[^?#]+\.gif(?:[?#].*)?$/i.test(raw)
+      || /^https?:\/\/(cdn\.discordapp\.com|media\.discordapp\.net)\/avatars\/[^?#]+\.gif(?:[?#].*)?$/i.test(raw)) {
+      return raw.replace(/\.gif(?:[?#].*)?$/i, '.webp?size=256');
+    }
+  }
+  return raw;
+}
+
 async function loadRemoteImageCached(url, timeoutMs, maxDim = REMOTE_AVATAR_MAX_DIM) {
-  const cacheKey = `${url}:${maxDim.w}x${maxDim.h}`;
+  const normalizedUrl = normalizeRemoteImageUrl(url);
+  const cacheKey = `${normalizedUrl}:${maxDim.w}x${maxDim.h}`;
   const cached = lruGet(remoteImageCache, cacheKey);
   if (cached) {
     if (cached.expiresAt > Date.now()) {
@@ -377,7 +467,7 @@ async function loadRemoteImageCached(url, timeoutMs, maxDim = REMOTE_AVATAR_MAX_
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       let buf = null;
-      const diskKey = crypto.createHash('sha1').update(url).digest('hex');
+      const diskKey = crypto.createHash('sha1').update(normalizedUrl).digest('hex');
       const diskPath = path.join(R2_DISK_CACHE_DIR, `${diskKey}.bin`);
       try {
         if (fs.existsSync(diskPath)) {
@@ -387,7 +477,7 @@ async function loadRemoteImageCached(url, timeoutMs, maxDim = REMOTE_AVATAR_MAX_
         buf = null;
       }
       if (!buf) {
-        const res = await fetch(url, { signal: controller.signal });
+        const res = await fetch(normalizedUrl, { signal: controller.signal });
         if (res.ok) {
           buf = Buffer.from(await res.arrayBuffer());
           try {
@@ -446,22 +536,26 @@ async function loadRemoteImageCached(url, timeoutMs, maxDim = REMOTE_AVATAR_MAX_
 export async function loadImageSafe(urlOrPath, timeoutMs = 1200, fallbackAssetName = null) {
   if (urlOrPath) {
     try {
-      const resolved = resolveAssetPath(urlOrPath);
+      const skipLocalResolve = typeof urlOrPath === 'string' && isDiscordCdnUrl(urlOrPath);
+      const resolved = skipLocalResolve ? null : resolveAssetPath(urlOrPath);
       if (resolved) {
         const localImg = await loadLocalAssetCached(resolved);
         if (localImg) return localImg;
       }
 
-      if (urlOrPath.startsWith('http://') || urlOrPath.startsWith('https://')) {
-        const lower = urlOrPath.toLowerCase();
-        const remoteMaxDim = lower.includes('bg_') || lower.includes('/backgrounds/')
+      if (typeof urlOrPath === 'string' && (urlOrPath.startsWith('http://') || urlOrPath.startsWith('https://'))) {
+        const effectiveUrl = normalizeRemoteImageUrl(urlOrPath);
+        const lower = effectiveUrl.toLowerCase();
+        const remoteMaxDim = lower.includes('bg_') || lower.includes('/backgrounds/') || lower.includes('/cdn_webp/banner_')
           ? BG_MAX_DIM
           : lower.includes('battle_border') || lower.includes('/borders/')
             ? BORDER_MAX_DIM
-            : lower.includes('/pets/')
-              ? PET_MAX_DIM
-              : REMOTE_AVATAR_MAX_DIM;
-        const remoteImg = await loadRemoteImageCached(urlOrPath, timeoutMs, remoteMaxDim);
+            : lower.includes('/veins/') || lower.includes('/fishing/sea_boss_')
+              ? BOSS_MAX_DIM
+              : lower.includes('/pets/')
+                ? PET_MAX_DIM
+                : REMOTE_AVATAR_MAX_DIM;
+        const remoteImg = await loadRemoteImageCached(effectiveUrl, timeoutMs, remoteMaxDim);
         if (remoteImg) return remoteImg;
       }
     } catch {
@@ -553,6 +647,50 @@ export function drawImageSmooth(ctx, img, x, y, drawW, drawH, pixelScale = 1) {
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(cur, x, y, drawW, drawH);
   ctx.restore();
+}
+
+/**
+ * Vẽ ảnh sắc nét tự thích ứng tỷ lệ CTM (1-Pass 2xMip+Cubic khi giảm >2.05x, mipmap medium khi 1.05–2.05x, cubic high khi <=1.05x).
+ * Luôn khôi phục imageSmoothingEnabled & imageSmoothingQuality ban đầu trong finally.
+ */
+export function drawImageCrisp(ctx, img, dx, dy, dw, dh) {
+  if (
+    !ctx || !img || !img.width || !img.height || !dw || !dh
+    || !Number.isFinite(dx) || !Number.isFinite(dy) || !Number.isFinite(dw) || !Number.isFinite(dh)
+  ) {
+    return;
+  }
+  const m = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
+  const sx = m ? Math.hypot(m.a, m.b) : 1;
+  const sy = m ? Math.hypot(m.c, m.d) : 1;
+  const realW = Math.max(1, Math.round(Math.abs(dw) * sx));
+  const realH = Math.max(1, Math.round(Math.abs(dh) * sy));
+
+  const prevEnabled = ctx.imageSmoothingEnabled;
+  const prevQuality = ctx.imageSmoothingQuality;
+  try {
+    ctx.imageSmoothingEnabled = true;
+    if (img.width > realW * 2.05 || img.height > realH * 2.05) {
+      const midW = Math.min(img.width, Math.max(1, realW * 2));
+      const midH = Math.min(img.height, Math.max(1, realH * 2));
+      const scratch = createCanvas(midW, midH);
+      const sctx = scratch.getContext('2d');
+      sctx.imageSmoothingEnabled = true;
+      sctx.imageSmoothingQuality = 'medium';
+      sctx.drawImage(img, 0, 0, midW, midH);
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(scratch, dx, dy, dw, dh);
+    } else if (img.width > realW * 1.05 || img.height > realH * 1.05) {
+      ctx.imageSmoothingQuality = 'medium';
+      ctx.drawImage(img, dx, dy, dw, dh);
+    } else {
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, dx, dy, dw, dh);
+    }
+  } finally {
+    ctx.imageSmoothingEnabled = prevEnabled;
+    if (prevQuality !== undefined) ctx.imageSmoothingQuality = prevQuality;
+  }
 }
 
 /**
@@ -1110,12 +1248,23 @@ function getFrameSilhouetteMaskSync(frameImg, tier, frameMetrics = null) {
   }
 }
 
+function resolveAvatarFramePath(fid) {
+  const exts = ['.png', '.webp'];
+  return resolveAssetPath(`frames/${fid}`, exts)
+    || resolveAssetPath(`quanli/frames/${fid}`, exts)
+    || null;
+}
+
 export async function preloadAvatarFrameOverlay(frameId) {
   const fid = String(frameId || '').trim();
   if (!fid || fid === 'default' || fid === 'celestial_fox_gold') return null;
   if (frameOverlayCache.has(fid)) return frameOverlayCache.get(fid);
-  const fPath = path.join(ASSETS_DIR, 'frames', `${fid}.png`);
-  if (!fs.existsSync(fPath)) {
+  const fPath = resolveAvatarFramePath(fid);
+  if (!fPath) {
+    if (frameOverlayCache.size >= 24) {
+      const oldest = frameOverlayCache.keys().next().value;
+      if (oldest) frameOverlayCache.delete(oldest);
+    }
     frameOverlayCache.set(fid, null);
     return null;
   }
@@ -1127,7 +1276,7 @@ export async function preloadAvatarFrameOverlay(frameId) {
       if (oldest) frameOverlayCache.delete(oldest);
     }
     frameOverlayCache.set(fid, img);
-    getFrameSilhouetteMaskSync(img, fid);
+    getFrameSilhouetteMaskSync(img, fid, AVATAR_FRAME_METRICS[fid] || null);
     return img;
   } catch {
     return null;
@@ -1138,8 +1287,8 @@ export function getCachedAvatarFrameOverlaySync(frameId) {
   const fid = String(frameId || '').trim();
   if (!fid || fid === 'default' || fid === 'celestial_fox_gold') return null;
   if (frameOverlayCache.has(fid)) return frameOverlayCache.get(fid);
-  const fPath = path.join(ASSETS_DIR, 'frames', `${fid}.png`);
-  if (!fs.existsSync(fPath)) return null;
+  const fPath = resolveAvatarFramePath(fid);
+  if (!fPath) return null;
   // Trigger background preload if not yet loaded
   void preloadAvatarFrameOverlay(fid);
   return null;
@@ -1248,9 +1397,14 @@ export function drawAntiAliasedAvatarWithBorder(ctx, avatarImg, centerX, centerY
     ctx.restore();
   }
 
-  // 2. Render Avatar trên Offscreen Canvas 4x Supersampling + Radial Feather Mask (khử răng cưa tuyệt đối)
+  // 2. Render Avatar trên Offscreen Canvas High-DPI Supersampling + Radial Feather Mask (khử răng cưa tuyệt đối)
+  const ctm = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
+  const effScaleX = ctm ? Math.max(1, Math.hypot(ctm.a, ctm.b)) : 1;
+  const effScaleY = ctm ? Math.max(1, Math.hypot(ctm.c, ctm.d)) : 1;
+  const effScale = Math.max(effScaleX, effScaleY);
+  const effSsFactor = Math.max(supersampleFactor, effScale * 2);
   const diameter = drawAvatarRadius * 2;
-  const ssSize = Math.max(64, Math.round(diameter * supersampleFactor));
+  const ssSize = Math.max(64, Math.round(diameter * effSsFactor));
   const ssRadius = ssSize / 2;
   const ssCanvas = createCanvas(ssSize, ssSize);
   const ssCtx = ssCanvas.getContext('2d');
@@ -1270,7 +1424,7 @@ export function drawAntiAliasedAvatarWithBorder(ctx, avatarImg, centerX, centerY
 
   // Cắt mặt nạ tròn bằng destination-in kèm feather mượt 0.75px tương đương ở biên
   ssCtx.globalCompositeOperation = 'destination-in';
-  const featherPx = Math.max(1.5, supersampleFactor * 0.75);
+  const featherPx = Math.max(1.5, effSsFactor * 0.75);
   const maskGrad = ssCtx.createRadialGradient(
     ssRadius, ssRadius, Math.max(0, ssRadius - featherPx),
     ssRadius, ssRadius, ssRadius
@@ -1282,7 +1436,7 @@ export function drawAntiAliasedAvatarWithBorder(ctx, avatarImg, centerX, centerY
   ssCtx.arc(ssRadius, ssRadius, ssRadius, 0, Math.PI * 2);
   ssCtx.fill();
 
-  // Hạ mẫu mượt xuống canvas chính tại đúng tâm (centerX, centerY)
+  // Hạ mẫu mượt xuống canvas chính tại đúng tâm (centerX, centerY) theo mật độ pixel thực tế (effScale)
   if (pngOverlay && frameMetrics) {
     const srcW = pngOverlay.width || 512;
     const srcH = pngOverlay.height || 512;
@@ -1295,34 +1449,37 @@ export function drawAntiAliasedAvatarWithBorder(ctx, avatarImg, centerX, centerY
 
     const silMask = getFrameSilhouetteMaskSync(pngOverlay, tier, frameMetrics);
     if (silMask) {
-      const boxW = Math.max(8, Math.ceil(drawW));
-      const boxH = Math.max(8, Math.ceil(drawH));
+      const boxW = Math.max(8, Math.ceil(drawW * effScaleX));
+      const boxH = Math.max(8, Math.ceil(drawH * effScaleY));
       const comp = createCanvas(boxW, boxH);
       const compCtx = comp.getContext('2d');
       compCtx.imageSmoothingEnabled = true;
       compCtx.imageSmoothingQuality = 'high';
       const relX = centerX - drawX;
       const relY = centerY - drawY;
-      compCtx.drawImage(ssCanvas, relX - drawAvatarRadius, relY - drawAvatarRadius, diameter, diameter);
+      const compScaleX = boxW / drawW;
+      const compScaleY = boxH / drawH;
+      drawImageCrisp(
+        compCtx,
+        ssCanvas,
+        (relX - drawAvatarRadius) * compScaleX,
+        (relY - drawAvatarRadius) * compScaleY,
+        diameter * compScaleX,
+        diameter * compScaleY,
+      );
       compCtx.globalCompositeOperation = 'destination-in';
       compCtx.drawImage(silMask, 0, 0, boxW, boxH);
       ctx.save();
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(comp, drawX, drawY, drawW, drawH);
+      drawImageCrisp(ctx, comp, drawX, drawY, drawW, drawH);
       ctx.restore();
     } else {
       ctx.save();
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(ssCanvas, centerX - drawAvatarRadius, centerY - drawAvatarRadius, diameter, diameter);
+      drawImageCrisp(ctx, ssCanvas, centerX - drawAvatarRadius, centerY - drawAvatarRadius, diameter, diameter);
       ctx.restore();
     }
   } else {
     ctx.save();
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(ssCanvas, centerX - drawAvatarRadius, centerY - drawAvatarRadius, diameter, diameter);
+    drawImageCrisp(ctx, ssCanvas, centerX - drawAvatarRadius, centerY - drawAvatarRadius, diameter, diameter);
     ctx.restore();
   }
 
@@ -1413,9 +1570,7 @@ export function drawAntiAliasedAvatarWithBorder(ctx, avatarImg, centerX, centerY
       const drawH = srcH * k;
       const drawX = centerX - (metrics.cx * normScale) * k;
       const drawY = centerY - (metrics.cy * normScale) * k;
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(pngOverlay, drawX, drawY, drawW, drawH);
+      drawImageCrisp(ctx, pngOverlay, drawX, drawY, drawW, drawH);
     } else {
       const frameMeta = AVATAR_FRAME_BY_ID[tier];
       const pal = frameMeta?.palette || ['#c084fc', '#7e22ce', '#f5d0fe'];
@@ -1579,7 +1734,7 @@ export function drawIconText(ctx, iconImg, text, x, y, options = {}) {
   else if (align === 'right') curX = x - totalW;
 
   if (hasIcon) {
-    ctx.drawImage(iconImg, curX, y - iconSize / 2, iconSize, iconSize);
+    drawImageCrisp(ctx, iconImg, curX, y - iconSize / 2, iconSize, iconSize);
     curX += iconSize + gap;
   }
   if (cleanTxt) {
@@ -1652,7 +1807,7 @@ export function drawAutoFitIconText(ctx, iconImg, text, x, y, maxWidth, options 
   let textX = x;
   let availW = maxWidth;
   if (hasIcon) {
-    ctx.drawImage(iconImg, x, y - iconSize / 2, iconSize, iconSize);
+    drawImageCrisp(ctx, iconImg, x, y - iconSize / 2, iconSize, iconSize);
     textX = x + iconSize + gap;
     availW = Math.max(20, maxWidth - iconSize - gap);
   }
@@ -1747,7 +1902,7 @@ export function drawCenteredAutoFitIconText(ctx, iconImg, text, centerX, centerY
   let curX = centerX - totalW / 2;
 
   if (hasIcon) {
-    ctx.drawImage(iconImg, curX, centerY - iconSize / 2, iconSize, iconSize);
+    drawImageCrisp(ctx, iconImg, curX, centerY - iconSize / 2, iconSize, iconSize);
     curX += iconSize + gap;
   }
   if (clean) {

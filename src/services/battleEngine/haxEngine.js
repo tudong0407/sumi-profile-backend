@@ -129,6 +129,7 @@ export function getHaxProcMultiplier(combatant) {
 export function isCombatantImmortal(combatant) {
   const st = combatant?.state;
   if (!st) return false;
+  if ((st.antiImmortalityTurns || 0) > 0) return false;
   return (st.isImmortalTurns || 0) > 0 || (st.immortalHits || 0) > 0;
 }
 
@@ -138,6 +139,17 @@ export function tickEndOfTurnImmortality(combatant, turnNumber = 1) {
   const grantedAt = st.immortalGrantedTurn ?? -1;
   if (turnNumber > grantedAt) {
     st.isImmortalTurns = Math.max(0, st.isImmortalTurns - 1);
+  }
+}
+
+export function tickEndOfTurnAntiEffects(combatant) {
+  const st = combatant?.state;
+  if (!st) return;
+  if ((st.antiImmortalityTurns || 0) > 0) {
+    st.antiImmortalityTurns = Math.max(0, st.antiImmortalityTurns - 1);
+  }
+  if ((st.antiShieldTurns || 0) > 0) {
+    st.antiShieldTurns = Math.max(0, st.antiShieldTurns - 1);
   }
 }
 
@@ -829,8 +841,10 @@ export function triggerBattleStart(attacker, defender, rng, opts = {}) {
   // 1. « Tru Tiên Diệt Thần Kiếm » & Boss Áp Chế Khai Trận: Khóa bất tử & xuyên khiên đầu trận
   for (const [actor, target] of [[attacker, defender], [defender, attacker]]) {
     if (!isLaw2Superior(target, actor, opts) && (hasItem(actor, 'weapon_mythic_1') || hasHax(actor, 'tru tiên'))) {
-      target.state.antiImmortalityTurns = 3;
-      target.state.antiShieldTurns = 3;
+      target.state.antiImmortalityTurns = Math.max(target.state.antiImmortalityTurns || 0, 3);
+      target.state.antiShieldTurns = Math.max(target.state.antiShieldTurns || 0, 3);
+      target.state.immortalHits = 0;
+      target.state.isImmortalTurns = 0;
       target.shield = 0;
       if (!fastMode) pushEv({
         actor: actor.id,
@@ -1054,8 +1068,8 @@ export function triggerTurnStart(actor, target, rng, turnNumber = 1, opts = {}) 
   actor.state.turnCount += 1;
 
   // Giảm bộ đếm thời hạn khi bước vào hiệp
-  if (actor.state.antiImmortalityTurns > 0) actor.state.antiImmortalityTurns -= 1;
-  if (actor.state.antiShieldTurns > 0) actor.state.antiShieldTurns -= 1;
+  // Lưu ý: antiImmortalityTurns & antiShieldTurns được trừ ở cuối mỗi hiệp bằng tickEndOfTurnAntiEffects()
+  // để đảm bảo khóa đủ trọn vẹn 3 hiệp ngay cả khi đối thủ có SPD cao hơn!
   if (actor.state.haxLockedTurns > 0) actor.state.haxLockedTurns -= 1;
   if (actor.state.cleanseDotWardTurns > 0) actor.state.cleanseDotWardTurns -= 1;
   if (actor.state.damageReductionTurns > 0) {
@@ -2128,13 +2142,17 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
     critLifestealBonus = sumV13Prop(actorV13, 'critLifestealPct');
   }
 
-  // 5. Xuyên khiên & Phá khiên (Inverse-Product <= 0.65; Tru Tiên 2t = 0.75)
+  // 5. Xuyên khiên & Phá khiên (Inverse-Product <= 0.65; vũ khí Chân Thần per-item cap <= 0.50; Tru Tiên 3t = 0.75)
+  const actorWId = actor?.equipment?.weapon?.item_id || '';
+  const wEvo = Boolean(actor?.equipment?.weapon?.is_evolved || actor?.equipment?.weapon?.isEvolved);
   const shieldPierceFactors = [];
   for (let i = 0; i < actorV13.length; i += 1) {
-    const sp = Number(actorV13[i].shieldPiercePct || 0);
-    if (sp > 0) shieldPierceFactors.push(Math.min(0.42, sp));
-    if (isCrit && Number(actorV13[i].critShieldPiercePct || 0) > 0) {
-      shieldPierceFactors.push(Math.min(0.42, Number(actorV13[i].critShieldPiercePct)));
+    const entry = actorV13[i];
+    const perItemCap = (wEvo && actorWId && entry.id === actorWId) ? 0.50 : 0.42;
+    const sp = Number(entry.shieldPiercePct || 0);
+    if (sp > 0) shieldPierceFactors.push(Math.min(perItemCap, sp));
+    if (isCrit && Number(entry.critShieldPiercePct || 0) > 0) {
+      shieldPierceFactors.push(Math.min(perItemCap, Number(entry.critShieldPiercePct)));
     }
   }
   if (Number(actorDomOwn.shieldPiercePct || 0) > 0) shieldPierceFactors.push(Math.min(0.42, Number(actorDomOwn.shieldPiercePct)));
@@ -2461,7 +2479,7 @@ export function triggerDamageReceived(target, incomingDamage, attacker, rng, dmg
   }
 
   // 2a. Cửu Vĩ Hộ Thể: Bất tử theo SỐ ĐÒN (3 đòn đầu) & phản 100%
-  if (!lawSup.suppressImmortal && (target.state.immortalHits || 0) > 0) {
+  if (!lawSup.suppressImmortal && (target.state.antiImmortalityTurns || 0) <= 0 && (target.state.immortalHits || 0) > 0) {
     target.state.immortalHits -= 1;
     if (hasPet(target, 'cuu_vi_hong_ho') && !isSelfHit) {
       reflectedDamage += finalDamage;
@@ -2474,7 +2492,7 @@ export function triggerDamageReceived(target, incomingDamage, attacker, rng, dmg
 
   // 2b. Kim Thân Bất Tử THEO HIỆP (tinh_van_cuu_loc 1h, gem_mythic_1 2h, gem_mythic_21 1h, gem_unique_8 2h)
   //     KHÔNG giảm theo từng hit — duy trì xuyên suốt hết hiệp (giảm cuối hiệp bằng tickEndOfTurnImmortality)!
-  if (!lawSup.suppressImmortal && (target.state.isImmortalTurns || 0) > 0) {
+  if (!lawSup.suppressImmortal && (target.state.antiImmortalityTurns || 0) <= 0 && (target.state.isImmortalTurns || 0) > 0) {
     if (hasPet(target, 'cuu_vi_hong_ho') && !isSelfHit) {
       reflectedDamage += finalDamage;
       if (!fastMode) pushEv({ actor: target.id, action: 'reflect', skill: 'Cửu Vĩ Hộ Thể (Bất Tử & Phản 100%)' });

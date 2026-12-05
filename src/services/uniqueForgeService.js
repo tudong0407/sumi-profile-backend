@@ -13,6 +13,7 @@
  */
 
 import { supabase as defaultSupabase } from '../config/supabase.js';
+import { appendUniqueCacheParams } from './wikiService.js';
 import {
   PET_CATALOG,
   PET_BY_TYPE,
@@ -682,7 +683,8 @@ async function insertUniqueCandidate(client, cleanId, cand, rng) {
   return { error: error || null, enchantGrade: null };
 }
 
-function formatUniqueResultMeta(cand, enchantGrade = null) {
+function formatUniqueResultMeta(cand, enchantGrade = null, ownerId = null) {
+  const ownerObj = ownerId ? { user_id: ownerId, is_evolved: false, is_hon_nguyen: false } : null;
   if (cand.kind === 'pet') {
     const p = cand.meta;
     const gTag = enchantGrade ? ` (${gradeEmoji(enchantGrade)} **Ấn ${enchantGrade}**)` : '';
@@ -691,7 +693,10 @@ function formatUniqueResultMeta(cand, enchantGrade = null) {
       resultId: p.pet_type,
       resultName: p.pet_name,
       label: `${petEmoji(p.pet_type)} **${p.pet_name}**${gTag}`,
-      imageUrl: `${PUBLIC_BASE_URL}/api/wiki/pet/${encodeURIComponent(p.pet_type)}.webp`,
+      imageUrl: appendUniqueCacheParams(
+        `${PUBLIC_BASE_URL}/api/wiki/pet/${encodeURIComponent(p.pet_type)}.webp`,
+        { owner: ownerObj, kind: 'pet', id: p.pet_type },
+      ),
     };
   }
   if (cand.kind === 'item') {
@@ -702,7 +707,10 @@ function formatUniqueResultMeta(cand, enchantGrade = null) {
       resultId: eq.item_id,
       resultName: eq.item_name,
       label: `${itemEmoji(eq.item_id)} **${eq.item_name}**${gTag}`,
-      imageUrl: `${PUBLIC_BASE_URL}/api/wiki/item/${encodeURIComponent(eq.item_id)}.webp`,
+      imageUrl: appendUniqueCacheParams(
+        `${PUBLIC_BASE_URL}/api/wiki/item/${encodeURIComponent(eq.item_id)}.webp`,
+        { owner: ownerObj, kind: 'item', id: eq.item_id },
+      ),
     };
   }
   const d = cand.meta;
@@ -1180,7 +1188,7 @@ export async function executeUniqueForge(userId, door, opts = {}) {
     invalidateInventoryCache(cleanId);
     await trackQuestActivity(cleanId, { craftDelta: 1, now }).catch(() => {});
 
-    const meta = formatUniqueResultMeta(wonCandidate, wonGrade);
+    const meta = formatUniqueResultMeta(wonCandidate, wonGrade, cleanId);
     const ltIcon = em('su_linhthach');
     const cauldronIcon = em('v22_unique_forge_cauldron');
     const descLines = [

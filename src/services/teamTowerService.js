@@ -61,6 +61,8 @@ import {
 } from '../config/emojiHelper.js';
 import { compileCombatant } from './battleEngine/statsCompiler.js';
 import { simulateTeamBattle } from './battleEngine/teamBattleService.js';
+import { getCachedTurnBuffer, setCachedTurnBuffer } from './battleEngine/battleLogStore.js';
+import { withCanvasRenderSlot } from '../canvas/drawUtils.js';
 import { renderTeamBattleCard } from '../canvas/teamBattleRenderer.js';
 import { getVnDateKey } from './questService.js';
 
@@ -1764,9 +1766,13 @@ export async function challengeTeamTower(userId, opts = {}) {
     });
 
     if (opts.preRender !== false && battle?.battleId) {
-      Promise.resolve()
-        .then(() => renderTeamBattleCard(battle, { format: 'webp', renderTarget: 'team_battle' }))
-        .catch(() => null);
+      void withCanvasRenderSlot(`vein:${battle.battleId}:webp`, async () => {
+        const hit = getCachedTurnBuffer(battle.battleId, 'team_final');
+        if (hit) return hit;
+        const buf = await renderTeamBattleCard(battle, { format: 'webp', renderTarget: 'team_battle' });
+        if (buf) setCachedTurnBuffer(battle.battleId, 'team_final', buf);
+        return buf;
+      }).catch(() => null);
     }
 
     const won = battle.winnerSide === 'A';

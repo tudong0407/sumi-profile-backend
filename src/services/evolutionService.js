@@ -43,6 +43,7 @@ import { sanitizeUserId, ensureUserInitialized, pickCleanDisplayValue } from './
 import { computeScaledPetBaseStats, invalidateInventoryCache, normalizeEmojiAwareQuery } from './inventoryService.js';
 import { getUserBusyExplorationAssets } from './explorerService.js';
 import { invalidateUniqueItemCard, invalidateUniquePetCard } from './staticAssetCacheService.js';
+import { appendUniqueCacheParams } from './wikiService.js';
 import { PET_BOND_EVOLUTION_BONUS_POINTS, computeBondTierState, getBondFrameIdForPet, V18_BOND_FRAME_BY_PET } from '../data/v18PetBondCatalog.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
 import { assertPetNotStaffBeforeDismantle, onActivePetOrPowerChanged } from './quanliService.js';
@@ -839,7 +840,10 @@ export async function evolveUniquePet(userId, options = {}) {
       await onActivePetOrPowerChanged(cleanId, { now });
     }
 
-    const evolvedImageUrl = `${PUBLIC_BASE_URL}/api/wiki/pet/${encodeURIComponent(target.pet_type)}.webp?form=evo`;
+    const evolvedImageUrl = appendUniqueCacheParams(
+      `${PUBLIC_BASE_URL}/api/wiki/pet/${encodeURIComponent(target.pet_type)}.webp?form=evo`,
+      { owner: { user_id: cleanId, is_evolved: true, is_hon_nguyen: Boolean(target.is_hon_nguyen) }, kind: 'pet', id: target.pet_type },
+    );
     const successDescription = [
       `${petEmoji(target.pet_type, '', true)} **${evoDef.evolved_name}** chính thức bước vào cảnh giới **Tối Thượng Chân Thần**!`,
       `• **Giữ nguyên:** \`Lv.${lvl}\` • \`${star}★\` • Khắc Ấn \`${target.enchant_grade || 'D'}\``,
@@ -1890,12 +1894,16 @@ export async function evolveWeapon(userId, itemIdOrOpts, maybeOpts = {}) {
       bonus_def: Math.round(Number(catMeta.bonus_def || 0) * Number(evoDef.stat_mult?.def || 1)),
       bonus_spd: Math.round(Number(catMeta.bonus_spd || 0) * Number(evoDef.stat_mult?.spd || 1)),
     };
-    const evolvedImageUrl = `${PUBLIC_BASE_URL}/api/wiki/item/${encodeURIComponent(target.item_id)}.webp?form=evo`;
+    const evolvedImageUrl = appendUniqueCacheParams(
+      `${PUBLIC_BASE_URL}/api/wiki/item/${encodeURIComponent(target.item_id)}.webp?form=evo`,
+      { owner: { user_id: cleanId, is_evolved: true }, kind: 'item', id: target.item_id },
+    );
     const msg = [
       `${itemEmoji(target.item_id, '', true)} **${evoDef.evolved_name}** chính thức thăng hoa lên **Pháp Bảo Chân Thần**!`,
       `• **Giữ nguyên:** Khắc Ấn bậc \`${grade}\` • **Chỉ số mới:** ATK **${evolvedStats.bonus_atk.toLocaleString('vi-VN')}** • DEF **${evolvedStats.bonus_def.toLocaleString('vi-VN')}** • SPD **${evolvedStats.bonus_spd.toLocaleString('vi-VN')}**`,
-      `• **HAX Chân Thần:** **${evoDef.hax_skill}** — *${evoDef.hax_description}*`,
-    ].join('\n');
+      catMeta.hax_skill ? `• **Nội Tại Gốc (HAX):** **${catMeta.hax_skill}** — *${catMeta.hax_description || ''}*` : '',
+      `• **Ultimate Chân Thần:** **${evoDef.hax_skill}** — *${evoDef.hax_description}*`,
+    ].filter(Boolean).join('\n');
 
     return withEvolutionBotGhostContract({
       success: true,
@@ -1905,8 +1913,12 @@ export async function evolveWeapon(userId, itemIdOrOpts, maybeOpts = {}) {
       evolved_name: evoDef.evolved_name,
       enchant_grade: grade,
       new_stats: evolvedStats,
-      hax_skill: evoDef.hax_skill,
-      hax_description: evoDef.hax_description,
+      base_hax_skill: catMeta.hax_skill || null,
+      base_hax_description: catMeta.hax_description || null,
+      hax_skill: catMeta.hax_skill || evoDef.hax_skill,
+      hax_description: catMeta.hax_description || evoDef.hax_description,
+      evo_hax_skill: evoDef.hax_skill,
+      evo_hax_description: evoDef.hax_description,
       lt_spent: ltCost,
       linh_thach: nextBal,
       chan_than_binh_tinh_remaining: nextBinhTinh,
@@ -2182,7 +2194,10 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
       await onActivePetOrPowerChanged(cleanId, { now });
     }
 
-    const evolvedImageUrl = `${PUBLIC_BASE_URL}/api/wiki/pet/${encodeURIComponent(target.pet_type)}.webp?form=hn`;
+    const evolvedImageUrl = appendUniqueCacheParams(
+      `${PUBLIC_BASE_URL}/api/wiki/pet/${encodeURIComponent(target.pet_type)}.webp?form=hn`,
+      { owner: { user_id: cleanId, is_evolved: true, is_hon_nguyen: true }, kind: 'pet', id: target.pet_type },
+    );
     const msg = [
       `${petEmoji(target.pet_type, '', true, true)} **${hnEntry.hon_nguyen_name}** chính thức chứng đạo **TỐI THƯỢNG HỒN NGUYÊN**!`,
       `• **Chỉ số mới:** ATK **${scaled.atk.toLocaleString('vi-VN')}** • DEF **${scaled.def.toLocaleString('vi-VN')}** • SPD **${scaled.spd.toLocaleString('vi-VN')}** • +28% Trần MaxHP`,

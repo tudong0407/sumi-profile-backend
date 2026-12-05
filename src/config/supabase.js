@@ -40,12 +40,190 @@ function extractSafeHost(rawUrl) {
 }
 
 const SUBNET_CACHE_TTL_MS = 60_000;
+const LAN_DISCOVERY_CACHE_TTL_MS = 5 * 60_000;
+const LAN_DISCOVERY_NEGATIVE_TTL_MS = 30_000;
+const LAN_DISCOVERY_PROBE_TIMEOUT_MS = 350;
+const DEFAULT_LEGACY_LAN_CANDIDATES = Object.freeze([
+  'http://192.168.1.4:5435',
+  'http://DESKTOP-30VCHTH.local:5435',
+]);
 let cachedSubnetPrefixes = null;
 let cachedSubnetAt = 0;
+let discoveredLegacyLan = null;
+let inFlightLegacyLanDiscovery = null;
 
 export function __resetSubnetCacheForTest() {
   cachedSubnetPrefixes = null;
   cachedSubnetAt = 0;
+}
+
+export function __resetLanDiscoveryCacheForTest() {
+  discoveredLegacyLan = null;
+  inFlightLegacyLanDiscovery = null;
+}
+
+function isIpv41921681Url(rawUrl) {
+  try {
+    const hostname = new URL(normalizeBaseUrl(rawUrl)).hostname.replace(/^\[|\]$/g, '');
+    const octets = parseIpv4Octets(hostname);
+    return Boolean(octets && octets[0] === 192 && octets[1] === 168 && octets[2] === 1);
+  } catch {
+    return false;
+  }
+}
+
+function getLegacyLanDiscoveryCandidates(failedPrimaryUrl, customCandidates = null) {
+  const cleanFailed = normalizeBaseUrl(failedPrimaryUrl).toLowerCase();
+  const envRaw = String(process.env.DB_URL_LEGACY_LAN_CANDIDATES || '').trim();
+  const envList = envRaw ? envRaw.split(',').map((s) => normalizeBaseUrl(s)).filter(Boolean) : [];
+  const sourceList = Array.isArray(customCandidates)
+    ? customCandidates
+    : [...envList, ...DEFAULT_LEGACY_LAN_CANDIDATES];
+  const seen = new Set();
+  const out = [];
+  for (const raw of sourceList) {
+    const clean = normalizeBaseUrl(raw);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (key === cleanFailed || seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+  }
+  return out;
+}
+
+async function probeSingleLegacyLanCandidate(candidateBase, fetchImpl, timeoutMs, externalSignal = null) {
+  const controller = new AbortController();
+  let timer = null;
+  const onExternalAbort = () => controller.abort(externalSignal?.reason || new Error('LAN discovery cancelled'));
+  if (externalSignal) {
+    if (externalSignal.aborted) return null;
+    externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+  const timeoutPromise = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort(new Error(`LAN discovery timeout (${timeoutMs}ms)`));
+      resolve(null);
+    }, timeoutMs);
+    timer.unref?.();
+  });
+
+  const probePromise = (async () => {
+    try {
+      const resp = await fetchImpl(`${candidateBase}/health`, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      if (!resp || !resp.ok) {
+        await resp?.body?.cancel?.().catch(() => {});
+        return null;
+      }
+      const data = await resp.json().catch(() => null);
+      if (data && typeof data === 'object' && !Array.isArray(data) && data.ok === true) {
+        const svc = String(data.service || '').trim().toLowerCase();
+        const role = String(data.nodeRole || '').trim().toLowerCase();
+        if ((!svc || svc === 'sumi-local-postgrest') && (!role || role === 'legacy')) {
+          return candidateBase;
+        }
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  })();
+
+  try {
+    return await Promise.race([probePromise, timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+}
+
+async function probeFirstHealthyLegacyLanCandidate(candList, fetchImpl, timeoutMs) {
+  if (!Array.isArray(candList) || candList.length === 0) return null;
+  const raceController = new AbortController();
+  let settled = false;
+  let remaining = candList.length;
+
+  return new Promise((resolve) => {
+    const finish = (winner) => {
+      if (settled) return;
+      settled = true;
+      if (winner) {
+        raceController.abort(new Error('LAN discovery winner found'));
+      }
+      resolve(winner);
+    };
+
+    for (const cand of candList) {
+      probeSingleLegacyLanCandidate(cand, fetchImpl, timeoutMs, raceController.signal)
+        .then((res) => {
+          if (typeof res === 'string' && res.length > 0) {
+            finish(res);
+            return;
+          }
+          remaining -= 1;
+          if (remaining <= 0) finish(null);
+        })
+        .catch(() => {
+          remaining -= 1;
+          if (remaining <= 0) finish(null);
+        });
+    }
+  });
+}
+
+export async function discoverLegacyLanEndpoint({
+  failedPrimaryUrl,
+  fetchImpl = globalThis.fetch,
+  timeoutMs = LAN_DISCOVERY_PROBE_TIMEOUT_MS,
+  now = () => Date.now(),
+  candidates = null,
+} = {}) {
+  const cleanFailed = normalizeBaseUrl(failedPrimaryUrl);
+  if (!cleanFailed) return null;
+  const nowMs = now();
+  if (
+    discoveredLegacyLan
+    && nowMs < discoveredLegacyLan.expiresAt
+    && discoveredLegacyLan.originalPrimary === cleanFailed
+  ) {
+    return discoveredLegacyLan.url;
+  }
+
+  const useSharedInFlight = fetchImpl === globalThis.fetch && candidates === null;
+  if (useSharedInFlight && inFlightLegacyLanDiscovery) {
+    return inFlightLegacyLanDiscovery;
+  }
+
+  const candList = getLegacyLanDiscoveryCandidates(cleanFailed, candidates);
+  if (candList.length === 0) return null;
+
+  const runProbe = async () => {
+    const foundUrl = await probeFirstHealthyLegacyLanCandidate(candList, fetchImpl, timeoutMs);
+    const finishMs = now();
+    discoveredLegacyLan = {
+      url: foundUrl,
+      originalPrimary: cleanFailed,
+      expiresAt: finishMs + (foundUrl ? LAN_DISCOVERY_CACHE_TTL_MS : LAN_DISCOVERY_NEGATIVE_TTL_MS),
+    };
+    return foundUrl;
+  };
+
+  let promiseRef = null;
+  promiseRef = runProbe().finally(() => {
+    if (useSharedInFlight && inFlightLegacyLanDiscovery === promiseRef) {
+      inFlightLegacyLanDiscovery = null;
+    }
+  });
+  if (useSharedInFlight) {
+    inFlightLegacyLanDiscovery = promiseRef;
+  }
+  return promiseRef;
 }
 
 function parseIpv4Octets(host) {
@@ -374,7 +552,18 @@ export function getDbEndpointChain(state = {}, nodeUrlMap = null, { nowMs = Date
       hasFallback &&
       isLanUrlReachableOnLocalSubnet(cleanPrimary, { nowMs, interfaces }) === false;
     if (!skipUnreachableLan) {
-      addEndpoint(src, cleanPrimary, false);
+      let effectivePrimary = cleanPrimary;
+      if (
+        src === 'legacy'
+        && discoveredLegacyLan?.url
+        && nowMs < discoveredLegacyLan.expiresAt
+        && discoveredLegacyLan.originalPrimary === cleanPrimary
+        && isLanUrlReachableOnLocalSubnet(cleanPrimary, { nowMs, interfaces }) !== false
+        && isLanUrlReachableOnLocalSubnet(discoveredLegacyLan.url, { nowMs, interfaces }) !== false
+      ) {
+        effectivePrimary = discoveredLegacyLan.url;
+      }
+      addEndpoint(src, effectivePrimary, false);
     }
     if (cleanFallback) {
       addEndpoint(src, cleanFallback, true);
@@ -625,6 +814,7 @@ export function stopDbControlStatePoller() {
 export function __resetDbControlPlaneForTests() {
   stopDbControlStatePoller();
   __resetSubnetCacheForTest();
+  __resetLanDiscoveryCacheForTest();
   cachedControlState = null;
   lastControlFetchAt = 0;
   inFlightControlFetch = null;
@@ -655,6 +845,8 @@ export function createResilientSupabaseFetch({
   timeoutMs = DEFAULT_PRIMARY_TIMEOUT_MS,
   cloudTimeoutMs = DEFAULT_CLOUD_TIMEOUT_MS,
   cooldownMs = DEFAULT_CIRCUIT_COOLDOWN_MS,
+  lanDiscoveryTimeoutMs = LAN_DISCOVERY_PROBE_TIMEOUT_MS,
+  lanDiscoveryCandidates = null,
   fetchImpl = globalThis.fetch,
   telemetry = null,
   cooldownMap = null,
@@ -670,7 +862,7 @@ export function createResilientSupabaseFetch({
     if (!telemetry) return;
     telemetry.activeHost = extractSafeHost(targetBase);
     if (source) telemetry.activeSource = source;
-    telemetry.isLocalOrLan = /^https?:\/\/(127\.0\.0\.1|localhost|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.|supa\.thodong\.com|tuf-supa\.thodong\.com)/i.test(
+    telemetry.isLocalOrLan = /^https?:\/\/(127\.0\.0\.1|localhost|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.|[^/]+\.local(?::\d+)?(?:\/|$)|supa\.thodong\.com|tuf-supa\.thodong\.com)/i.test(
       targetBase,
     );
     telemetry.lastStatus = status;
@@ -848,7 +1040,7 @@ export function createResilientSupabaseFetch({
         else init.signal.addEventListener('abort', () => controller.abort(init.signal.reason), { once: true });
       }
 
-      const hasMoreHopsForSameSource = candidateHops
+      let hasMoreHopsForSameSource = candidateHops
         .slice(i + 1)
         .some((nextHop) => nextHop.source === hop.source && !fencedSources.has(nextHop.source));
 
@@ -896,13 +1088,44 @@ export function createResilientSupabaseFetch({
             cachedSubnetAt = 0;
           }
           cooldownUntilByUrl.set(hop.url, now() + cooldownMs);
+
+          if (hop.source === 'legacy') {
+            if (discoveredLegacyLan?.url && discoveredLegacyLan.url === hop.url) {
+              discoveredLegacyLan = null;
+            } else if (
+              isIpv41921681Url(hop.url)
+              && isLanUrlReachableOnLocalSubnet(hop.url, { nowMs: now(), interfaces })
+            ) {
+              const discoveredUrl = await discoverLegacyLanEndpoint({
+                failedPrimaryUrl: hop.url,
+                fetchImpl,
+                timeoutMs: lanDiscoveryTimeoutMs,
+                now,
+                candidates: lanDiscoveryCandidates,
+              });
+              if (
+                discoveredUrl
+                && (cooldownUntilByUrl.get(discoveredUrl) || 0) <= now()
+                && !candidateHops.some((h) => h.url === discoveredUrl)
+              ) {
+                candidateHops.splice(i + 1, 0, {
+                  source: 'legacy',
+                  url: discoveredUrl,
+                  isFallback: false,
+                });
+                hasMoreHopsForSameSource = true;
+              }
+            }
+          }
+
           if (!hasMoreHopsForSameSource && hop.source === state.activeWriter && nodeRole !== 'render') {
             const nextDiff = candidateHops.slice(i + 1).find((n) => n.source !== hop.source);
             await awaitFailoverReportSafely(hop.source, nextDiff?.source);
           }
         }
 
-        if (callerAborted || isLast) {
+        const isNowLast = i === candidateHops.length - 1;
+        if (callerAborted || isNowLast) {
           recordResult(hop.url, 0, t0, err?.message || 'NETWORK_ERROR', hop.source);
           throw err;
         }

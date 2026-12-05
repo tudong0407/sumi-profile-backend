@@ -450,16 +450,16 @@
     "tag": "<a:enchant_stone:1573719323610980423>"
   },
   "enchant_stone_absolute": {
-    "id": "1573965916776046642",
+    "id": "1578596289023705138",
     "name": "enchant_stone_absolute",
     "animated": false,
-    "tag": "<:enchant_stone_absolute:1573965916776046642>"
+    "tag": "<:enchant_stone_absolute:1578596289023705138>"
   },
   "explorer_revive_elixir": {
-    "id": "1573965904960688160",
+    "id": "1578596263627325481",
     "name": "explorer_revive_elixir",
     "animated": false,
-    "tag": "<:explorer_revive_elixir:1573965904960688160>"
+    "tag": "<:explorer_revive_elixir:1578596263627325481>"
   },
   "explorer_world_map_v14": {
     "id": "1573965861591715900",
@@ -474,22 +474,22 @@
     "tag": "<:farm_essence:1574150347075748040>"
   },
   "food_speed_fruit": {
-    "id": "1573965895422705744",
+    "id": "1578596242202693692",
     "name": "food_speed_fruit",
     "animated": false,
-    "tag": "<:food_speed_fruit:1573965895422705744>"
+    "tag": "<:food_speed_fruit:1578596242202693692>"
   },
   "food_survival_pill": {
-    "id": "1573965871087485050",
+    "id": "1578596194597339146",
     "name": "food_survival_pill",
     "animated": false,
-    "tag": "<:food_survival_pill:1573965871087485050>"
+    "tag": "<:food_survival_pill:1578596194597339146>"
   },
   "food_yield_tea": {
-    "id": "1573965883770933279",
+    "id": "1578596218722975825",
     "name": "food_yield_tea",
     "animated": false,
-    "tag": "<:food_yield_tea:1573965883770933279>"
+    "tag": "<:food_yield_tea:1578596218722975825>"
   },
   "fox_MamaHug": {
     "id": "1571059228670562334",
@@ -4230,16 +4230,16 @@
     "tag": "<:pill_t4:1575068922204659722>"
   },
   "pill_ess_1": {
-    "id": "1575068934372069426",
+    "id": "1578596315313471568",
     "name": "pill_ess_1",
     "animated": false,
-    "tag": "<:pill_ess_1:1575068934372069426>"
+    "tag": "<:pill_ess_1:1578596315313471568>"
   },
   "pill_ess_2": {
-    "id": "1575068949819953252",
+    "id": "1578596341502845002",
     "name": "pill_ess_2",
     "animated": false,
-    "tag": "<:pill_ess_2:1575068949819953252>"
+    "tag": "<:pill_ess_2:1578596341502845002>"
   },
   "red_gold_crystal": {
     "id": "1575771292932513883",

@@ -532,47 +532,39 @@ export function buildNhiemvuV22Command() {
     y: 0,
   });
 
-  const ackMsg = embedMsg(gb, 'nv_ack', {
-    title: `${uidEm('su_quest_scroll')} Đang mở Bảng Nhiệm Vụ & Tháp Thần...`,
-    description: 'Đang tải tiến độ Hàng Ngày, Hợp Đồng Tuần, Tháp 1000 Tầng & Tam Thú Thần Tháp...',
-    color: '#06b6d4',
-    actionId: 'nv_board_msg',
-  }, { x: 0, y: 140 });
-  gb.link('root', ackMsg);
+  const cMode = gb.cond('nv_mode', 'comparison', { base_value: '{option_hanh_dong}', target: { self: true } }, { x: 0, y: 180 });
+  gb.link('root', cMode);
 
-  const cMode = gb.cond('nv_mode', 'comparison', { base_value: '{option_hanh_dong}', target: { self: true } }, { x: 0, y: 290 });
-  gb.link(ackMsg, cMode);
+  const brClaim = gb.branch(cMode, 'nv_br_claim', 'comparison', { type: 'equal_to', comparison_value: 'claim', ignoreCase: true }, { x: -1200, y: 340 });
+  const brWeekly = gb.branch(cMode, 'nv_br_weekly', 'comparison', { type: 'equal_to', comparison_value: 'claim_weekly', ignoreCase: true }, { x: -900, y: 340 });
+  const brTower = gb.branch(cMode, 'nv_br_tower', 'comparison', { type: 'equal_to', comparison_value: 'tower', ignoreCase: true }, { x: -600, y: 340 });
+  const brReset = gb.branch(cMode, 'nv_br_reset', 'comparison', { type: 'equal_to', comparison_value: 'reset', ignoreCase: true }, { x: -300, y: 340 });
+  const brTwView = gb.branch(cMode, 'nv_br_tw_view', 'comparison', { type: 'equal_to', comparison_value: 'tower_view', ignoreCase: true }, { x: 0, y: 340 });
+  const brWkView = gb.branch(cMode, 'nv_br_wk_view', 'comparison', { type: 'equal_to', comparison_value: 'weekly', ignoreCase: true }, { x: 200, y: 340 });
+  const brTeamTw = gb.branch(cMode, 'nv_br_team_tw', 'comparison', { type: 'equal_to', comparison_value: 'team_tower', ignoreCase: true }, { x: 480, y: 340 });
+  const brStatus = gb.elseBranch(cMode, 'nv_br_status', 'comparison', { x: 1100, y: 340 });
 
-  const brClaim = gb.branch(cMode, 'nv_br_claim', 'comparison', { type: 'equal_to', comparison_value: 'claim', ignoreCase: true }, { x: -1200, y: 440 });
-  const brWeekly = gb.branch(cMode, 'nv_br_weekly', 'comparison', { type: 'equal_to', comparison_value: 'claim_weekly', ignoreCase: true }, { x: -900, y: 440 });
-  const brTower = gb.branch(cMode, 'nv_br_tower', 'comparison', { type: 'equal_to', comparison_value: 'tower', ignoreCase: true }, { x: -600, y: 440 });
-  const brReset = gb.branch(cMode, 'nv_br_reset', 'comparison', { type: 'equal_to', comparison_value: 'reset', ignoreCase: true }, { x: -300, y: 440 });
-  const brTwView = gb.branch(cMode, 'nv_br_tw_view', 'comparison', { type: 'equal_to', comparison_value: 'tower_view', ignoreCase: true }, { x: 0, y: 440 });
-  const brWkView = gb.branch(cMode, 'nv_br_wk_view', 'comparison', { type: 'equal_to', comparison_value: 'weekly', ignoreCase: true }, { x: 200, y: 440 });
-  const brTeamTw = gb.branch(cMode, 'nv_br_team_tw', 'comparison', { type: 'equal_to', comparison_value: 'team_tower', ignoreCase: true }, { x: 480, y: 440 });
-  const brStatus = gb.elseBranch(cMode, 'nv_br_status', 'comparison', { x: 1100, y: 440 });
-
-  // Direct slash actions
+  // Direct slash actions (root -> api -> reply directly; zero intermediate nv_ack PATCH!)
   apiAction(gb, 'nv_api_claim', 'nv_c_res', 'POST', `${BACKEND_BASE}/api/quest/claim`,
-    '{"userId":"{user_id}","username":"{user_displayName}","avatarUrl":"{user_icon}"}', { x: -1200, y: 580 });
+    '{"userId":"{user_id}","username":"{user_displayName}","avatarUrl":"{user_icon}"}', { x: -1200, y: 500 });
   gb.link(brClaim, 'nv_api_claim');
-  const nvClaimOk = attachUpdateAckBranch(gb, 'nvc', 'nv_api_claim', 'nv_c_res', { editId: 'nv_board_msg', x: -1200, y: 740 });
-  embedMsg(gb, 'nv_msg_claim', { title: `${uidEm('su_quest_scroll')} NHẬN THƯỞNG NHIỆM VỤ NGÀY`, description: '{nv_c_res.response.message}', color: '#10b981', editId: 'nv_board_msg' }, { x: -1200, y: 920 });
+  const nvClaimOk = attachUpdateAckBranch(gb, 'nvc', 'nv_api_claim', 'nv_c_res', { x: -1200, y: 660 });
+  embedMsg(gb, 'nv_msg_claim', { title: `${uidEm('su_quest_scroll')} NHẬN THƯỞNG NHIỆM VỤ NGÀY`, description: '{nv_c_res.response.message}', color: '#10b981' }, { x: -1200, y: 860 });
   gb.link(nvClaimOk, 'nv_msg_claim');
 
   apiAction(gb, 'nv_api_cwk', 'nv_w_res', 'POST', `${BACKEND_BASE}/api/quest/claim-weekly`,
-    '{"userId":"{user_id}","username":"{user_displayName}","avatarUrl":"{user_icon}"}', { x: -900, y: 580 });
+    '{"userId":"{user_id}","username":"{user_displayName}","avatarUrl":"{user_icon}"}', { x: -900, y: 500 });
   gb.link(brWeekly, 'nv_api_cwk');
-  const nvWkOk = attachUpdateAckBranch(gb, 'nvw', 'nv_api_cwk', 'nv_w_res', { editId: 'nv_board_msg', x: -900, y: 740 });
-  embedMsg(gb, 'nv_msg_cwk', { title: `${uidEm('su_quest_scroll')} NHẬN THƯỞNG HỢP ĐỒNG TUẦN`, description: '{nv_w_res.response.message}', color: '#a855f7', editId: 'nv_board_msg' }, { x: -900, y: 920 });
+  const nvWkOk = attachUpdateAckBranch(gb, 'nvw', 'nv_api_cwk', 'nv_w_res', { x: -900, y: 660 });
+  embedMsg(gb, 'nv_msg_cwk', { title: `${uidEm('su_quest_scroll')} NHẬN THƯỞNG HỢP ĐỒNG TUẦN`, description: '{nv_w_res.response.message}', color: '#a855f7' }, { x: -900, y: 860 });
   gb.link(nvWkOk, 'nv_msg_cwk');
 
   // Solo Tower 1000 challenge
   apiAction(gb, 'nv_api_tw', 'nv_t_res', 'POST', `${BACKEND_BASE}/api/quest/tower`,
-    '{"userId":"{user_id}","username":"{user_displayName}","avatarUrl":"{user_icon}"}', { x: -600, y: 580 });
+    '{"userId":"{user_id}","username":"{user_displayName}","avatarUrl":"{user_icon}"}', { x: -600, y: 500 });
   gb.link(brTower, 'nv_api_tw');
-  const nvTwOk = attachUpdateAckBranch(gb, 'nvt', 'nv_api_tw', 'nv_t_res', { editId: 'nv_board_msg', x: -600, y: 740 });
-  const cTwHasImg = gb.cmp('nv_tw_has_img', '{nv_t_res.response.image_url}', '^https://', 'matches_pattern', { option: '', not: false }, { x: -600, y: 900 });
+  const nvTwOk = attachUpdateAckBranch(gb, 'nvt', 'nv_api_tw', 'nv_t_res', { x: -600, y: 660 });
+  const cTwHasImg = gb.cmp('nv_tw_has_img', '{nv_t_res.response.image_url}', '^https://', 'matches_pattern', { option: '', not: false }, { x: -600, y: 840 });
   gb.link(nvTwOk, cTwHasImg.condId);
 
   embedMsg(gb, 'nv_msg_tw', {
@@ -580,8 +572,7 @@ export function buildNhiemvuV22Command() {
     description: '{nv_t_res.response.message}',
     imageUrl: '{nv_t_res.response.image_url}',
     color: '#3b82f6',
-    editId: 'nv_board_msg',
-  }, { x: -720, y: 1080 });
+  }, { x: -760, y: 1020 });
   gb.link(cTwHasImg.yes, 'nv_msg_tw');
   const linkWeblogEid = uidId('su_realm_star');
   gb.advBtn('btn_nv_tw_weblog', 'nv_msg_tw', {
@@ -593,42 +584,53 @@ export function buildNhiemvuV22Command() {
     row: '1',
     weight: '1',
     showReplies: 'hide',
-  }, { x: -720, y: 1240 });
+  }, { x: -760, y: 1180 });
+
+  // Guard against raw unresolved '{nv_t_res.response.message}', empty/whitespace, or literal 'undefined'/'null' (uses \x7b to avoid forbidden '{' brace in BotGhost regex)
+  const cTwMsgRaw = gb.cmp('nv_tw_msg_guard', '{nv_t_res.response.message}', '^(\\s*$|\\s*\\x7b|undefined$|null$)', 'matches_pattern', { ignoreCase: true }, { x: -460, y: 1020 });
+  gb.link(cTwHasImg.no, cTwMsgRaw.condId);
+
+  embedMsg(gb, 'nv_msg_tw_fallback', {
+    title: `${uidEm('ui_warn')} THÁP THÍ LUYỆN TẠM BẬN`,
+    description: 'Hệ thống Tháp Thí Luyện đang phản hồi chậm hoặc tạm gián đoạn. Đạo hữu vui lòng thử lại lệnh `/nhiemvu hanh_dong:tower` sau vài giây nhé!',
+    imageUrl: '',
+    color: '#f59e0b',
+  }, { x: -580, y: 1200 });
+  gb.link(cTwMsgRaw.yes, 'nv_msg_tw_fallback');
 
   embedMsg(gb, 'nv_msg_tw_noimg', {
     title: '',
     description: '{nv_t_res.response.message}',
     imageUrl: '',
     color: '#3b82f6',
-    editId: 'nv_board_msg',
-  }, { x: -460, y: 1080 });
-  gb.link(cTwHasImg.no, 'nv_msg_tw_noimg');
+  }, { x: -340, y: 1200 });
+  gb.link(cTwMsgRaw.no, 'nv_msg_tw_noimg');
 
   apiAction(gb, 'nv_api_rst', 'nv_r_res', 'POST', `${BACKEND_BASE}/api/quest/tower/reset`,
-    '{"userId":"{user_id}","username":"{user_displayName}","avatarUrl":"{user_icon}"}', { x: -300, y: 580 });
+    '{"userId":"{user_id}","username":"{user_displayName}","avatarUrl":"{user_icon}"}', { x: -300, y: 500 });
   gb.link(brReset, 'nv_api_rst');
-  const nvRstOk = attachUpdateAckBranch(gb, 'nvr', 'nv_api_rst', 'nv_r_res', { editId: 'nv_board_msg', x: -300, y: 740 });
-  embedMsg(gb, 'nv_msg_rst', { title: `${uidEm('tower_reset_card')} HỒI LƯỢT THÁP THÍ LUYỆN 1000 TẦNG`, description: '{nv_r_res.response.message}', color: '#f59e0b', editId: 'nv_board_msg' }, { x: -300, y: 920 });
+  const nvRstOk = attachUpdateAckBranch(gb, 'nvr', 'nv_api_rst', 'nv_r_res', { x: -300, y: 660 });
+  embedMsg(gb, 'nv_msg_rst', { title: `${uidEm('tower_reset_card')} HỒI LƯỢT THÁP THÍ LUYỆN 1000 TẦNG`, description: '{nv_r_res.response.message}', color: '#f59e0b' }, { x: -300, y: 860 });
   gb.link(nvRstOk, 'nv_msg_rst');
 
   let uidCounter = 0;
   const nextTag = (pfx) => `${pfx}_${++uidCounter}`;
 
-  apiAction(gb, 'nv_api_tw_view', 'nv_tv_res', 'GET', `${BACKEND_BASE}/api/quest/status/{user_id}?tab=tower&username={user_displayName}&avatar={user_icon}`, '', { x: 0, y: 580 });
+  apiAction(gb, 'nv_api_tw_view', 'nv_tv_res', 'GET', `${BACKEND_BASE}/api/quest/status/{user_id}?tab=tower&username={user_displayName}&avatar={user_icon}`, '', { x: 0, y: 500 });
   gb.link(brTwView, 'nv_api_tw_view');
-  const nvTvOk = attachUpdateAckBranch(gb, 'nvtv', 'nv_api_tw_view', 'nv_tv_res', { editId: 'nv_board_msg', x: 0, y: 740 });
-  const nvTvMsg = embedMsg(gb, 'nv_tv_msg', { title: '{nv_tv_res.response.embed_title}', description: '{nv_tv_res.response.message}', color: '#f59e0b', editId: 'nv_board_msg' }, { x: 0, y: 920 });
+  const nvTvOk = attachUpdateAckBranch(gb, 'nvtv', 'nv_api_tw_view', 'nv_tv_res', { x: 0, y: 660 });
+  const nvTvMsg = embedMsg(gb, 'nv_tv_msg', { title: '{nv_tv_res.response.embed_title}', description: '{nv_tv_res.response.message}', color: '#f59e0b', actionId: 'nv_tv_msg' }, { x: 0, y: 860 });
   gb.link(nvTvOk, nvTvMsg);
 
-  apiAction(gb, 'nv_api_wk_view', 'nv_wv_res', 'GET', `${BACKEND_BASE}/api/quest/status/{user_id}?tab=weekly&username={user_displayName}&avatar={user_icon}`, '', { x: 200, y: 580 });
+  apiAction(gb, 'nv_api_wk_view', 'nv_wv_res', 'GET', `${BACKEND_BASE}/api/quest/status/{user_id}?tab=weekly&username={user_displayName}&avatar={user_icon}`, '', { x: 200, y: 500 });
   gb.link(brWkView, 'nv_api_wk_view');
-  const nvWvOk = attachUpdateAckBranch(gb, 'nvwv', 'nv_api_wk_view', 'nv_wv_res', { editId: 'nv_board_msg', x: 200, y: 740 });
-  const nvWvMsg = embedMsg(gb, 'nv_wv_msg', { title: '{nv_wv_res.response.embed_title}', description: '{nv_wv_res.response.message}', color: '#a855f7', editId: 'nv_board_msg' }, { x: 200, y: 920 });
+  const nvWvOk = attachUpdateAckBranch(gb, 'nvwv', 'nv_api_wk_view', 'nv_wv_res', { x: 200, y: 660 });
+  const nvWvMsg = embedMsg(gb, 'nv_wv_msg', { title: '{nv_wv_res.response.embed_title}', description: '{nv_wv_res.response.message}', color: '#a855f7', actionId: 'nv_wv_msg' }, { x: 200, y: 860 });
   gb.link(nvWvOk, nvWvMsg);
 
   // Helper: attach Tam Thu Than Thap buttons to a Team Tower Hub message
   // Supports depth <= 2 for full actions + always preserves Khieu Chien Tang Tiep up to depth <= 3
-  function attachTeamTowerButtons(parentMsgId, depth, { includeAuto = true, includeCopy = true, includeBack = true, allowHomeTabsOnBack = false, x = 480, y = 1080 } = {}) {
+  function attachTeamTowerButtons(parentMsgId, depth, { includeAuto = true, includeCopy = true, includeBack = true, allowHomeTabsOnBack = false, boardEditId = 'nv_board_msg', x = 480, y = 1080 } = {}) {
     if (depth > 3) return;
     let weight = 1;
     const isLeafOnly = depth > 2;
@@ -644,7 +646,7 @@ export function buildNhiemvuV22Command() {
       gb.advBtn(bId, parentMsgId, btnCfg('1-Click Tự Xếp Tối Ưu', '3', bId, '1', String(weight++), 'hide', 'user', 'su_sparkle'), { x: x - 340, y });
       apiAction(gb, apiAuto, `${t}_res`, 'POST', `${BACKEND_BASE}/api/team-tower/auto-fill`, '{"userId":"{user_id}","username":"{user_displayName}","avatarUrl":"{user_icon}"}', { x: x - 340, y: y + 130 });
       gb.chain([bId, apiAuto]);
-      const ackOk = attachUpdateAckBranch(gb, `${t}_ack`, apiAuto, `${t}_res`, { editId: 'nv_board_msg', x: x - 340, y: y + 230 });
+      const ackOk = attachUpdateAckBranch(gb, `${t}_ack`, apiAuto, `${t}_res`, { editId: boardEditId, x: x - 340, y: y + 230 });
       const cmpOk = gb.cmp(cOkId, `{${t}_res.response.success}`, 'true', 'equal_to', { ignoreCase: true }, { x: x - 340, y: y + 340 });
       gb.link(ackOk, cmpOk.condId);
 
@@ -653,7 +655,7 @@ export function buildNhiemvuV22Command() {
         description: `{${t}_res.response.description}`,
         imageUrl: `{${t}_res.response.banner_image_url}`,
         color: '#10b981',
-        editId: 'nv_board_msg',
+        editId: boardEditId,
       }, { x: x - 440, y: y + 480 });
       gb.link(cmpOk.yes, msgEdit);
       attachTeamTowerButtons(msgEdit, depth + 1, {
@@ -661,6 +663,7 @@ export function buildNhiemvuV22Command() {
         includeCopy: depth < 1,
         includeBack: false,
         allowHomeTabsOnBack: false,
+        boardEditId,
         x: x - 440,
         y: y + 630,
       });
@@ -685,7 +688,7 @@ export function buildNhiemvuV22Command() {
       gb.advBtn(bId, parentMsgId, btnCfg('Chép Từ Bộ 1•2•3', '1', bId, '1', String(weight++), 'hide', 'user', 'su_wiki_scroll'), { x, y });
       apiAction(gb, apiCopy, `${t}_res`, 'POST', `${BACKEND_BASE}/api/team-tower/copy-loadouts`, '{"userId":"{user_id}","username":"{user_displayName}","avatarUrl":"{user_icon}"}', { x, y: y + 130 });
       gb.chain([bId, apiCopy]);
-      const ackOk = attachUpdateAckBranch(gb, `${t}_ack`, apiCopy, `${t}_res`, { editId: 'nv_board_msg', x, y: y + 230 });
+      const ackOk = attachUpdateAckBranch(gb, `${t}_ack`, apiCopy, `${t}_res`, { editId: boardEditId, x, y: y + 230 });
       const cmpOk = gb.cmp(cOkId, `{${t}_res.response.success}`, 'true', 'equal_to', { ignoreCase: true }, { x, y: y + 340 });
       gb.link(ackOk, cmpOk.condId);
 
@@ -694,7 +697,7 @@ export function buildNhiemvuV22Command() {
         description: `{${t}_res.response.description}`,
         imageUrl: `{${t}_res.response.banner_image_url}`,
         color: '#3b82f6',
-        editId: 'nv_board_msg',
+        editId: boardEditId,
       }, { x: x - 100, y: y + 480 });
       gb.link(cmpOk.yes, msgEdit);
       attachTeamTowerButtons(msgEdit, depth + 1, {
@@ -702,6 +705,7 @@ export function buildNhiemvuV22Command() {
         includeCopy: false,
         includeBack: false,
         allowHomeTabsOnBack: false,
+        boardEditId,
         x: x - 100,
         y: y + 630,
       });
@@ -773,20 +777,21 @@ export function buildNhiemvuV22Command() {
         title: `{${t}_sres.response.embed_title}`,
         description: `{${t}_sres.response.message}`,
         color: '#06b6d4',
-        editId: 'nv_board_msg',
+        editId: boardEditId,
       }, { x: bx, y: y + 260 });
       gb.chain([bId, apiStat, msgEdit]);
       attachHomeButtons(msgEdit, depth + 1, {
         includeClaimDaily: true,
         includeClaimWeekly: true,
         includeTabs: allowHomeTabsOnBack && depth === 0,
+        boardEditId,
         x: bx,
         y: y + 410,
       });
     }
   }
 
-  function attachTowerButtons(parentMsgId, depth, { includeReset = true, includeBack = true, allowHomeTabsOnBack = false, x = 880, y = 1480 } = {}) {
+  function attachTowerButtons(parentMsgId, depth, { includeReset = true, includeBack = true, allowHomeTabsOnBack = false, boardEditId = 'nv_board_msg', x = 880, y = 1480 } = {}) {
     if (depth > 3) return;
     let weight = 1;
 
@@ -803,7 +808,7 @@ export function buildNhiemvuV22Command() {
         title: `{${t}_sres.response.embed_title}`,
         description: `{${t}_sres.response.message}`,
         color: '#06b6d4',
-        editId: 'nv_board_msg',
+        editId: boardEditId,
       }, { x: x - 160, y: y + 260 });
       gb.chain([bId, apiStat, msgEdit]);
 
@@ -811,12 +816,13 @@ export function buildNhiemvuV22Command() {
         includeClaimDaily: true,
         includeClaimWeekly: true,
         includeTabs: allowHomeTabsOnBack && depth === 0,
+        boardEditId,
         x: x - 160,
         y: y + 410,
       });
     }
 
-    // 2. Hoi Luot Thap (POST reset -> success == 'true' ? GET tab=tower -> edit nv_board_msg : ephemeral reply)
+    // 2. Hoi Luot Thap (POST reset -> success == 'true' ? GET tab=tower -> edit boardEditId : ephemeral reply)
     if (includeReset && depth <= 2) {
       const t = nextTag('nvrs');
       const bId = `btn_${t}`;
@@ -837,10 +843,10 @@ export function buildNhiemvuV22Command() {
         title: `{${t}_sres.response.embed_title}`,
         description: `{${t}_rres.response.message}\n────────────────────────\n{${t}_sres.response.message}`,
         color: '#f59e0b',
-        editId: 'nv_board_msg',
+        editId: boardEditId,
       }, { x: x + 60, y: y + 530 });
       gb.link(apiStat, msgEdit);
-      attachTowerButtons(msgEdit, Math.min(2, depth + 1), { includeReset: false, includeBack: true, allowHomeTabsOnBack: false, x: x + 60, y: y + 680 });
+      attachTowerButtons(msgEdit, Math.min(2, depth + 1), { includeReset: false, includeBack: true, allowHomeTabsOnBack: false, boardEditId, x: x + 60, y: y + 680 });
 
       embedMsg(gb, msgErr, {
         title: `${uidEm('tower_reset_card')} HỒI LƯỢT THÁP THẤT BẠI`,
@@ -853,32 +859,32 @@ export function buildNhiemvuV22Command() {
   }
 
   // Direct slash /nhiemvu hanh_dong:team_tower
-  apiAction(gb, 'nv_api_team_tw_slash', 'nv_tts_res', 'GET', `${BACKEND_BASE}/api/team-tower/hub/{user_id}?username={user_displayName}&avatar={user_icon}`, '', { x: 480, y: 580 });
+  apiAction(gb, 'nv_api_team_tw_slash', 'nv_tts_res', 'GET', `${BACKEND_BASE}/api/team-tower/hub/{user_id}?username={user_displayName}&avatar={user_icon}`, '', { x: 480, y: 500 });
   gb.link(brTeamTw, 'nv_api_team_tw_slash');
-  const nvTeamTwOk = attachUpdateAckBranch(gb, 'nvtt_s', 'nv_api_team_tw_slash', 'nv_tts_res', { editId: 'nv_board_msg', x: 480, y: 740 });
+  const nvTeamTwOk = attachUpdateAckBranch(gb, 'nvtt_s', 'nv_api_team_tw_slash', 'nv_tts_res', { x: 480, y: 660 });
   const nvTeamTwMsg = embedMsg(gb, 'nv_tts_msg', {
     title: '{nv_tts_res.response.title}',
     description: '{nv_tts_res.response.description}',
     imageUrl: '{nv_tts_res.response.banner_image_url}',
     color: '#f59e0b',
-    editId: 'nv_board_msg',
-  }, { x: 480, y: 920 });
+    actionId: 'nv_tts_msg',
+  }, { x: 480, y: 860 });
   gb.link(nvTeamTwOk, nvTeamTwMsg);
-  attachTeamTowerButtons(nvTeamTwMsg, 0, { allowHomeTabsOnBack: true, x: 480, y: 1080 });
+  attachTeamTowerButtons(nvTeamTwMsg, 0, { allowHomeTabsOnBack: true, boardEditId: 'nv_tts_msg', x: 480, y: 1080 });
 
   // Default combined board view (Hang Ngay + Hop Dong Tuan + buttons for Thap 1000 & Tam Thu Than Thap)
-  apiAction(gb, 'nv_api_status', 'nv_res', 'GET', `${BACKEND_BASE}/api/quest/status/{user_id}?tab=daily&username={user_displayName}&avatar={user_icon}`, '', { x: 1100, y: 580 });
+  apiAction(gb, 'nv_api_status', 'nv_res', 'GET', `${BACKEND_BASE}/api/quest/status/{user_id}?tab=daily&username={user_displayName}&avatar={user_icon}`, '', { x: 1100, y: 500 });
   gb.link(brStatus, 'nv_api_status');
-  const nvStatusOk = attachUpdateAckBranch(gb, 'nvs', 'nv_api_status', 'nv_res', { editId: 'nv_board_msg', x: 1100, y: 740 });
+  const nvStatusOk = attachUpdateAckBranch(gb, 'nvs', 'nv_api_status', 'nv_res', { x: 1100, y: 660 });
   const boardMsg = embedMsg(gb, 'nv_board_msg', {
     title: '{nv_res.response.embed_title}',
     description: '{nv_res.response.message}',
     color: '#06b6d4',
-    editId: 'nv_board_msg',
-  }, { x: 1100, y: 920 });
+    actionId: 'nv_board_msg',
+  }, { x: 1100, y: 860 });
   gb.link(nvStatusOk, boardMsg);
 
-  function attachHomeButtons(parentMsgId, depth, { includeClaimDaily = true, includeClaimWeekly = true, includeTabs = true, x = 1100, y = 1080 } = {}) {
+  function attachHomeButtons(parentMsgId, depth, { includeClaimDaily = true, includeClaimWeekly = true, includeTabs = true, boardEditId = 'nv_board_msg', x = 1100, y = 1080 } = {}) {
     if (depth > 2) return;
     let weight = 1;
 
@@ -897,10 +903,10 @@ export function buildNhiemvuV22Command() {
         title: `{${t}_sres.response.embed_title}`,
         description: `{${t}_cres.response.message}\n────────────────────────\n{${t}_sres.response.message}`,
         color: '#10b981',
-        editId: 'nv_board_msg',
+        editId: boardEditId,
       }, { x: bx, y: y + 390 });
       gb.chain([bId, apiClaim, apiStat, msgEdit]);
-      attachHomeButtons(msgEdit, depth + 1, { includeClaimDaily: false, includeClaimWeekly, includeTabs, x: bx, y: y + 540 });
+      attachHomeButtons(msgEdit, depth + 1, { includeClaimDaily: false, includeClaimWeekly, includeTabs, boardEditId, x: bx, y: y + 540 });
     }
 
     if (includeClaimWeekly) {
@@ -918,10 +924,10 @@ export function buildNhiemvuV22Command() {
         title: `{${t}_sres.response.embed_title}`,
         description: `{${t}_cres.response.message}\n────────────────────────\n{${t}_sres.response.message}`,
         color: '#a855f7',
-        editId: 'nv_board_msg',
+        editId: boardEditId,
       }, { x: bx, y: y + 390 });
       gb.chain([bId, apiClaim, apiStat, msgEdit]);
-      attachHomeButtons(msgEdit, depth + 1, { includeClaimDaily, includeClaimWeekly: false, includeTabs, x: bx, y: y + 540 });
+      attachHomeButtons(msgEdit, depth + 1, { includeClaimDaily, includeClaimWeekly: false, includeTabs, boardEditId, x: bx, y: y + 540 });
     }
 
     // Tab 3: Thap 1000 Tang (Solo Tower)
@@ -938,10 +944,10 @@ export function buildNhiemvuV22Command() {
         title: `{${t}_tres.response.embed_title}`,
         description: `{${t}_tres.response.message}`,
         color: '#f59e0b',
-        editId: 'nv_board_msg',
+        editId: boardEditId,
       }, { x: bx, y: y + 260 });
       gb.chain([bId, apiStat, msgEdit]);
-      attachTowerButtons(msgEdit, depth, { includeReset: true, includeBack: true, allowHomeTabsOnBack: false, x: bx, y: y + 400 });
+      attachTowerButtons(msgEdit, depth, { includeReset: true, includeBack: true, allowHomeTabsOnBack: false, boardEditId, x: bx, y: y + 400 });
     }
 
     // Tab 4: Tam Thu Than Thap
@@ -959,16 +965,16 @@ export function buildNhiemvuV22Command() {
         description: `{${t}_res.response.description}`,
         imageUrl: `{${t}_res.response.banner_image_url}`,
         color: '#f59e0b',
-        editId: 'nv_board_msg',
+        editId: boardEditId,
       }, { x: bx, y: y + 260 });
       gb.chain([bId, apiHub, msgHub]);
-      attachTeamTowerButtons(msgHub, depth, { allowHomeTabsOnBack: false, x: bx, y: y + 420 });
+      attachTeamTowerButtons(msgHub, depth, { allowHomeTabsOnBack: false, boardEditId, x: bx, y: y + 420 });
     }
   }
 
-  attachTowerButtons(nvTvMsg, 0, { includeReset: true, includeBack: true, allowHomeTabsOnBack: true, x: 0, y: 1080 });
-  attachHomeButtons(nvWvMsg, 2, { includeClaimDaily: false, includeClaimWeekly: true, includeTabs: true, x: 200, y: 1080 });
-  attachHomeButtons(boardMsg, 0, { includeClaimDaily: true, includeClaimWeekly: true, includeTabs: true, x: 1100, y: 1080 });
+  attachTowerButtons(nvTvMsg, 0, { includeReset: true, includeBack: true, allowHomeTabsOnBack: true, boardEditId: 'nv_tv_msg', x: 0, y: 1080 });
+  attachHomeButtons(nvWvMsg, 2, { includeClaimDaily: false, includeClaimWeekly: true, includeTabs: true, boardEditId: 'nv_wv_msg', x: 200, y: 1080 });
+  attachHomeButtons(boardMsg, 0, { includeClaimDaily: true, includeClaimWeekly: true, includeTabs: true, boardEditId: 'nv_board_msg', x: 1100, y: 1080 });
 
   return { name: 'nhiemvu', kind: 'slash', groupId: PROFILE_GROUP_ID, enabled: true, elements: gb.elements() };
 }

@@ -54,6 +54,7 @@ const HEAVY_HOME_PREFIXES = [
   '/api/wiki/item/',
   '/api/wiki/domain/',
   '/api/wiki/chart/',
+  '/api/info/',
   '/api/frames/bond-preview',
   '/api/shop/frame-preview/',
   '/api/explorer/',
@@ -69,9 +70,8 @@ const HEAVY_HOME_PREFIXES = [
 
 const IDEMPOTENT_FAILOVER_STATUSES = new Set([502, 503, 521, 522, 523, 524, 530]);
 const MUTATION_FAILOVER_STATUSES = new Set([521, 522, 523, 530]);
-const BOTGHOST_REWRITABLE_UPSTREAM_ERROR_STATUSES = new Set([500, 502, 503, 504, 521, 522, 523, 524, 530]);
 const fallbackEngineByEnv = new WeakMap();
-const ROUTING_MODE_CACHE_TTL_MS = 5000;
+const ROUTING_MODE_CACHE_TTL_MS = 60_000;
 let cachedRoutingMode = null;
 
 export function __resetRoutingModeCacheForTest() {
@@ -85,15 +85,160 @@ const EDGE_IMAGE_CACHE_PREFIXES = [
   '/api/dungeon/boss-preview/',
 ];
 
-function isEdgeCacheableImageRoute(pathname = '') {
+const EDGE_IMAGE_CACHE_EXT_ONLY_PREFIXES = [
+  '/api/wiki/item/',
+  '/api/wiki/pet/',
+  '/api/info/pet/',
+  '/api/wiki/chart/',
+  '/api/shop/frame-preview/',
+];
+
+export function isEdgeCacheableImageRoute(pathname = '') {
   const lower = String(pathname || '').toLowerCase();
-  if (!EDGE_IMAGE_CACHE_PREFIXES.some((prefix) => lower.startsWith(prefix))) {
-    return false;
-  }
   if (/\/(view|render-all)(?:\/|$)/i.test(lower)) {
     return false;
   }
-  return true;
+  if (EDGE_IMAGE_CACHE_PREFIXES.some((prefix) => lower.startsWith(prefix))) {
+    return true;
+  }
+  if (
+    EDGE_IMAGE_CACHE_EXT_ONLY_PREFIXES.some((prefix) => lower.startsWith(prefix))
+    && /\.(webp|png)$/i.test(lower)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+const EDGE_PREWARM_SOURCE_PREFIXES = [
+  '/api/info/',
+  '/api/battle/',
+  '/api/team-tower/',
+  '/api/tournament/',
+  '/api/fishing/',
+];
+
+function isEdgePrewarmSourceRoute(lowerPath = '') {
+  const lower = String(lowerPath || '').toLowerCase();
+  if (lower === '/api/quest/tower' || lower.startsWith('/api/quest/tower/')) {
+    return true;
+  }
+  return EDGE_PREWARM_SOURCE_PREFIXES.some((prefix) => lower.startsWith(prefix));
+}
+
+function isTruthyEnvFlag(value) {
+  if (value === true || value === 1) return true;
+  if (typeof value !== 'string') return false;
+  return /^(1|true|yes|on)$/i.test(value.trim());
+}
+
+function extractPrewarmableImageUrls(payload, maxCount = 3) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return [];
+  const rawCandidates = [
+    payload.image_url,
+    payload.battle_image_url,
+    payload.forms?.base?.image_url,
+    payload.forms?.evo?.image_url,
+    payload.forms?.hn?.image_url,
+    payload.finalImageWebpUrl,
+    payload.data?.image_url,
+    payload.data?.battle_image_url,
+    payload.data?.forms?.base?.image_url,
+    payload.data?.forms?.evo?.image_url,
+    payload.data?.forms?.hn?.image_url,
+    payload.data?.finalImageWebpUrl,
+  ];
+  const seen = new Set();
+  const out = [];
+  for (const raw of rawCandidates) {
+    if (out.length >= maxCount) break;
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    let parsed;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      continue;
+    }
+    if (parsed.origin !== 'https://api.thodong.com') continue;
+    const norm = normalizeRouterPathname(parsed.pathname);
+    if (!norm.ok || !isEdgeCacheableImageRoute(norm.lower)) continue;
+    const canonical = parsed.toString();
+    if (seen.has(canonical)) continue;
+    seen.add(canonical);
+    out.push({
+      canonical,
+      normPathname: norm.pathname,
+      search: parsed.search,
+    });
+  }
+  return out;
+}
+
+async function prewarmEdgeImagesFromJsonResponse(clonedRes, { edgeCache, nodeKey, mode }) {
+  if (!clonedRes || !edgeCache || !nodeKey || !NODES[nodeKey]) return;
+  let json;
+  try {
+    json = await clonedRes.json();
+  } catch {
+    return;
+  }
+  const targets = extractPrewarmableImageUrls(json, 3);
+  if (targets.length === 0) return;
+
+  await Promise.allSettled(
+    targets.map(async ({ canonical, normPathname, search }) => {
+      const imgCacheKey = new Request(canonical, { method: 'GET' });
+      try {
+        const existing = await edgeCache.match(imgCacheKey);
+        if (existing) {
+          await existing.body?.cancel?.().catch(() => {});
+          return;
+        }
+      } catch {
+        // Ignore cache lookup failures and continue best-effort warming
+      }
+
+      const safeImgPath = encodeURI(normPathname).replace(/\?/g, '%3F').replace(/#/g, '%23');
+      const upstreamImgUrl = `${NODES[nodeKey]}${safeImgPath}${search}`;
+      let imgRes;
+      try {
+        imgRes = await fetchWithTimeout(upstreamImgUrl, { method: 'GET' }, 10_000);
+      } catch {
+        return;
+      }
+      const imgCt = String(imgRes.headers.get('content-type') || '').toLowerCase();
+      const imgCc = String(imgRes.headers.get('cache-control') || '').trim();
+      const imgVary = String(imgRes.headers.get('vary') || '');
+      const hasSetCookie = Boolean(imgRes.headers.get('set-cookie'));
+      if (
+        imgRes.status !== 200
+        || !imgCt.startsWith('image/')
+        || hasSetCookie
+        || /(?:^|,)\s*\*\s*(?:,|$)/.test(imgVary)
+        || /\b(no-store|no-cache|private|max-age=0)\b/i.test(imgCc)
+      ) {
+        await imgRes.body?.cancel?.().catch(() => {});
+        return;
+      }
+      try {
+        const imgBytes = await imgRes.arrayBuffer();
+        const warmHeaders = new Headers(imgRes.headers);
+        warmHeaders.delete('content-encoding');
+        warmHeaders.delete('transfer-encoding');
+        warmHeaders.delete('set-cookie');
+        warmHeaders.set('Content-Length', String(imgBytes.byteLength));
+        warmHeaders.set('X-Sumi-Active-Node', nodeKey);
+        warmHeaders.set('X-Sumi-Routing-Mode', mode);
+        warmHeaders.set('Cache-Control', imgCc || 'public, max-age=180');
+        warmHeaders.set('X-Sumi-Edge-Cache', 'MISS');
+        await edgeCache.put(imgCacheKey, new Response(imgBytes, { status: 200, headers: warmHeaders }));
+      } catch {
+        // Pre-warm errors are strictly non-fatal
+      }
+    }),
+  );
 }
 
 export function isHeavyHomeRoute(pathname = '') {
@@ -346,12 +491,17 @@ export function createControlStateEngine(storageAdapter, options = {}) {
       const failedSource = String(payload.failedSource || state.activeWriter || '').toLowerCase();
       const probeOk = payload.probeOk;
 
-      // Review Focus #3: never demote healthy primary on lone Render timeout or verified probeOk
+      // Review Focus #3: never demote healthy primary on unverified failover or verified probeOk
       if (probeOk === true) {
         return { ok: true, applied: false, reason: 'PRIMARY_PROBE_HEALTHY', state: cloneState(state) };
       }
-      if (reporter === 'render' && probeOk !== false) {
-        return { ok: true, applied: false, reason: 'RENDER_UNVERIFIED_FAILOVER_REJECTED', state: cloneState(state) };
+      if (probeOk !== false) {
+        return {
+          ok: true,
+          applied: false,
+          reason: reporter === 'render' ? 'RENDER_UNVERIFIED_FAILOVER_REJECTED' : 'UNVERIFIED_FAILOVER_REJECTED',
+          state: cloneState(state),
+        };
       }
       if (!VALID_DB_SOURCES.has(failedSource) || failedSource !== state.activeWriter) {
         return { ok: true, applied: false, reason: 'STALE_OR_NON_ACTIVE_SOURCE', state: cloneState(state) };
@@ -1668,11 +1818,10 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
 
     let actionPayload = body;
     if (action === 'reportFailover') {
-      const reporter = String(body.reporter || '').toLowerCase();
       const currentState = await control.getDbState();
       const failedSource = String(body.failedSource || currentState.activeWriter || 'legacy').toLowerCase();
-      // Review Focus #3: verify from Cloudflare edge before accepting Render failover
-      if ((reporter === 'render' || !reporter) && body.probeOk !== true) {
+      // Review Focus #3: verify from Cloudflare edge before accepting failover from ANY reporter (render/tuf/legacy)
+      if (body.probeOk !== true) {
         const edgeProbe = await probeDbSource(failedSource, env);
         actionPayload = { ...body, failedSource, probeOk: edgeProbe.ok };
       }
@@ -1856,7 +2005,8 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
         isBotGhostApi
         && !isEdgeCacheableImageRoute(normPath.lower)
         && !/\.(webp|png|gif|jpe?g)$/i.test(normPath.lower)
-        && BOTGHOST_REWRITABLE_UPSTREAM_ERROR_STATUSES.has(res.status)
+        && !/\/view(?:\/|$)/i.test(normPath.lower)
+        && res.status >= 400
         && !contentType.includes('application/json')
       ) {
         await res.body?.cancel?.().catch(() => {});
@@ -1865,11 +2015,19 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
           'X-Sumi-Routing-Mode': mode,
           'Cache-Control': 'no-store',
         });
-        const upstreamErrCode = (res.status === 504 || res.status === 524 || res.status === 522)
+        const upstreamErrCode = (res.status === 504 || res.status === 524 || res.status === 522 || res.status === 408)
           ? 'UPSTREAM_GATEWAY_TIMEOUT'
-          : (res.status === 502 || res.status === 521 || res.status === 523 || res.status === 530
+          : (res.status === 502 || res.status === 520 || res.status === 521 || res.status === 523 || res.status === 525 || res.status === 526 || res.status === 530
             ? 'BAD_GATEWAY'
-            : (res.status === 503 ? 'SERVICE_UNAVAILABLE' : 'UPSTREAM_INTERNAL_ERROR'));
+            : (res.status === 503
+              ? 'SERVICE_UNAVAILABLE'
+              : (res.status === 429
+                ? 'RATE_LIMITED'
+                : (res.status === 403
+                  ? 'FORBIDDEN'
+                  : (res.status === 404
+                    ? 'NOT_FOUND'
+                    : (res.status >= 500 ? 'UPSTREAM_INTERNAL_ERROR' : `UPSTREAM_HTTP_${res.status}`))))));
         return jsonResponse(
           buildBotGhostSafeRouterErrorPayload({ error: upstreamErrCode, mode, node: nodeKey }),
           res.status,
@@ -1878,12 +2036,22 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
       }
       if (isEdgeCacheableImageRequest && cacheKey && res.status === 200 && contentType.startsWith('image/')) {
         const upstreamCacheControl = String(res.headers.get('cache-control') || '').trim();
-        if (/\b(no-store|no-cache|private|max-age=0)\b/i.test(upstreamCacheControl)) {
-          outHeaders.set('Cache-Control', upstreamCacheControl);
+        const upstreamVary = String(res.headers.get('vary') || '');
+        const hasSetCookie = Boolean(res.headers.get('set-cookie'));
+        if (
+          hasSetCookie
+          || /(?:^|,)\s*\*\s*(?:,|$)/.test(upstreamVary)
+          || /\b(no-store|no-cache|private|max-age=0)\b/i.test(upstreamCacheControl)
+        ) {
+          if (upstreamCacheControl) outHeaders.set('Cache-Control', upstreamCacheControl);
           outHeaders.set('X-Sumi-Edge-Cache', 'BYPASS');
           return new Response(res.body, { status: res.status, headers: outHeaders });
         }
         const bodyBytes = await res.arrayBuffer();
+        outHeaders.delete('content-encoding');
+        outHeaders.delete('transfer-encoding');
+        outHeaders.delete('set-cookie');
+        outHeaders.set('Content-Length', String(bodyBytes.byteLength));
         outHeaders.set('Cache-Control', upstreamCacheControl || 'public, max-age=180');
         outHeaders.set('X-Sumi-Edge-Cache', 'MISS');
         const toStore = new Response(bodyBytes.slice(0), {
@@ -1898,7 +2066,33 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
         }
         return new Response(bodyBytes, { status: res.status, headers: outHeaders });
       }
-      return new Response(res.body, { status: res.status, headers: outHeaders });
+      const clientRes = new Response(res.body, { status: res.status, headers: outHeaders });
+      if (
+        request.method !== 'HEAD'
+        && res.status === 200
+        && contentType.includes('application/json')
+        && edgeCache
+        && typeof edgeCache.match === 'function'
+        && typeof edgeCache.put === 'function'
+        && ctx
+        && typeof ctx.waitUntil === 'function'
+        && !isTruthyEnvFlag(env?.DISABLE_EDGE_PREWARM)
+        && isEdgePrewarmSourceRoute(normPath.lower)
+      ) {
+        try {
+          const clonedForPrewarm = clientRes.clone();
+          ctx.waitUntil(
+            prewarmEdgeImagesFromJsonResponse(clonedForPrewarm, {
+              edgeCache,
+              nodeKey,
+              mode,
+            }).catch(() => {}),
+          );
+        } catch {
+          // Clone errors must never fail the client response
+        }
+      }
+      return clientRes;
     } catch {
       if (isLast || !isIdempotent) {
         const errHeaders = new Headers();

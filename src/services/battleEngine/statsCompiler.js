@@ -72,8 +72,11 @@ function enrichEquipItem(rawItem, slot) {
     is_evolved: isWeaponEvolved,
     evo_stats_applied: Boolean(weaponEvoEntry || evoAlreadyApplied),
     item_name: weaponEvoEntry ? weaponEvoEntry.evolved_name : (rawItem.item_name || cat?.item_name),
-    hax_skill: weaponEvoEntry?.hax_skill ?? rawItem.hax_skill ?? cat?.hax_skill ?? null,
-    hax_description: weaponEvoEntry?.hax_description || rawItem.hax_description || cat?.hax_description || null,
+    file: weaponEvoEntry?.evo_image_file || rawItem.file || cat?.file || null,
+    hax_skill: cat?.hax_skill ?? rawItem.hax_skill ?? null,
+    hax_description: cat?.hax_description ?? rawItem.hax_description ?? null,
+    evo_hax_skill: weaponEvoEntry?.hax_skill ?? rawItem.evo_hax_skill ?? null,
+    evo_hax_description: weaponEvoEntry?.hax_description ?? rawItem.evo_hax_description ?? null,
     ...(weaponEvoEntry ? { display_rarity_key: 'evolved_supreme' } : {}),
   };
   merged.bonus_atk = Math.round((Number(merged.bonus_atk) || 0) * wAtkMult * mult);

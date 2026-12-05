@@ -53,11 +53,16 @@ function renderEquipmentRowsHtml(equipment = []) {
     }
     const iconHtml = eq.iconTag ? stripDiscordTagsToHtml(eq.iconTag) + ' ' : '';
     const gradeHtml = eq.grade ? `<span class="grade-pill">Bậc ${escapeHtml(String(eq.grade).toUpperCase())}</span>` : '';
-    const haxHead = eq.haxName ? `<div class="equip-hax-title"><span class="hax-tag">[${escapeHtml(eq.haxName)}]</span></div>` : '';
+    const haxHead = eq.haxName
+      ? `<div class="equip-hax-title"><span class="hax-tag">[${eq.evoHaxName ? `Nội Tại Gốc: ${escapeHtml(eq.haxName)}` : escapeHtml(eq.haxName)}]</span></div>`
+      : '';
     const haxDesc = eq.haxDesc ? escapeHtml(eq.haxDesc) : 'Cộng chỉ số nền';
+    const evoHaxBlock = eq.evoHaxName
+      ? `<div class="equip-hax equip-evo-hax" style="margin-top:6px;padding-top:6px;border-top:1px dashed rgba(244,114,182,.35)"><div class="equip-hax-title"><span class="hax-tag" style="color:#fda4af">[Ultimate Chân Thần: ${escapeHtml(eq.evoHaxName)}]</span></div>${eq.evoHaxDesc ? `<div class="equip-hax-desc">${escapeHtml(eq.evoHaxDesc)}</div>` : ''}</div>`
+      : '';
     return `<div class="equip-row">
       <div class="equip-head"><span class="slot-pill ${slotCls}">${slotLabel}</span><span class="equip-name">${iconHtml}${escapeHtml(eq.name)}</span>${gradeHtml}</div>
-      <div class="equip-hax">${haxHead}<div class="equip-hax-desc">${haxDesc}</div></div>
+      <div class="equip-hax">${haxHead}<div class="equip-hax-desc">${haxDesc}</div></div>${evoHaxBlock}
     </div>`;
   }).join('');
   return `<div class="section-card equip-section-card"><div class="section-label equip-sec-label">⚔️ Pháp Bảo &amp; HAX Trang Bị</div><div class="equip-list">${rowsHtml}</div></div>`;

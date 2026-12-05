@@ -14,7 +14,9 @@ import {
   sanitizeText,
   resolveAssetPath,
   resolvePetSplashAsset,
+  resolveEquipItemAsset,
   loadImageSafe,
+  drawImageCrisp,
   drawAntiAliasedAvatarWithBorder,
   preloadAvatarFrameOverlay,
   drawElementalPetBorderFX,
@@ -67,7 +69,7 @@ function drawClippedImage(ctx, img, x, y, size, radius = 14) {
   const ratio = Math.max(size / img.width, size / img.height);
   const dw = img.width * ratio;
   const dh = img.height * ratio;
-  ctx.drawImage(img, x + (size - dw) / 2, y + (size - dh) / 2, dw, dh);
+  drawImageCrisp(ctx, img, x + (size - dw) / 2, y + (size - dh) / 2, dw, dh);
   ctx.restore();
 }
 
@@ -152,7 +154,17 @@ function getNormalizedUnitDisplay(unit) {
   const def = Number(unit.def || 0);
   const spd = Number(unit.spd || 0);
   const power = Number(unit.powerScore || unit.power || 0) || (atk * 3 + def * 2 + spd * 2 + level * 50);
-  return { petType, petName, isEvolved, isHonNguyen: Boolean(unit.isHonNguyen || unit.is_hon_nguyen), element, level, star, grade, power };
+  return {
+    petType,
+    petName,
+    isEvolved,
+    isHonNguyen: Boolean(unit.isHonNguyen || unit.is_hon_nguyen || petObj.is_hon_nguyen || petObj.isHonNguyen),
+    element,
+    level,
+    star,
+    grade,
+    power,
+  };
 }
 
 async function loadPetSprite(petType, isEvolved = false, isHonNguyen = false) {
@@ -221,7 +233,7 @@ async function drawFighterStrip(ctx, unit, x, y, w, h, sideColor) {
     const fitRatio = Math.min((spriteBox - 12) / petImg.width, (spriteBox - 12) / petImg.height);
     const dw = petImg.width * fitRatio;
     const dh = petImg.height * fitRatio;
-    ctx.drawImage(petImg, spX + (spriteBox - dw) / 2, spY + (spriteBox - dh) / 2, dw, dh);
+    drawImageCrisp(ctx, petImg, spX + (spriteBox - dw) / 2, spY + (spriteBox - dh) / 2, dw, dh);
     ctx.restore();
   }
   drawPetEnchantBadge(ctx, meta.grade, spX + spriteBox, spY + spriteBox, isDuo ? 28 : 22);
@@ -320,8 +332,12 @@ async function drawFighterStrip(ctx, unit, x, y, w, h, sideColor) {
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    if (piece?.item_id) {
-      const iImg = await safeLoadImage(`items/${piece.item_id}.png`) || await safeLoadImage(`${piece.item_id}.png`);
+    if (piece?.item_id || piece?.id || piece?.file) {
+      const pieceId = piece.item_id || piece.id;
+      const eqAsset = resolveEquipItemAsset(piece);
+      const iImg = (eqAsset ? await safeLoadImage(eqAsset) : null)
+        || (pieceId ? await safeLoadImage(`items/${pieceId}.png`) : null)
+        || (pieceId ? await safeLoadImage(`${pieceId}.png`) : null);
       if (iImg) drawClippedImage(ctx, iImg, ex + 4, ey + 4, eqSize - 8, 7);
       const g = String(piece.enchant_grade || 'D').toUpperCase();
       const bSize = isDuo ? 20 : 18;
@@ -415,7 +431,7 @@ async function drawSoloFighterPanel(ctx, unit, x, y, w, h, sideColor) {
     const fitRatio = Math.min((imgSize - 24) / petImg.width, (imgSize - 24) / petImg.height);
     const dw = petImg.width * fitRatio;
     const dh = petImg.height * fitRatio;
-    ctx.drawImage(petImg, imgX + (imgSize - dw) / 2, imgY + (imgSize - dh) / 2, dw, dh);
+    drawImageCrisp(ctx, petImg, imgX + (imgSize - dw) / 2, imgY + (imgSize - dh) / 2, dw, dh);
     ctx.restore();
   }
   drawPetEnchantBadge(ctx, meta.grade, imgX + imgSize, imgY + imgSize, 32);
@@ -493,8 +509,12 @@ async function drawSoloFighterPanel(ctx, unit, x, y, w, h, sideColor) {
     drawRoundRect(ctx, icoX, icoY, icoSize, icoSize, 10);
     ctx.fillStyle = 'rgba(26, 18, 44, 0.9)';
     ctx.fill();
-    if (piece?.item_id) {
-      const iImg = await safeLoadImage(`items/${piece.item_id}.png`) || await safeLoadImage(`${piece.item_id}.png`);
+    if (piece?.item_id || piece?.id || piece?.file) {
+      const pieceId = piece.item_id || piece.id;
+      const eqAsset = resolveEquipItemAsset(piece);
+      const iImg = (eqAsset ? await safeLoadImage(eqAsset) : null)
+        || (pieceId ? await safeLoadImage(`items/${pieceId}.png`) : null)
+        || (pieceId ? await safeLoadImage(`${pieceId}.png`) : null);
       if (iImg) drawClippedImage(ctx, iImg, icoX + 4, icoY + 4, icoSize - 8, 8);
       drawPetEnchantBadge(ctx, piece.enchant_grade, icoX + icoSize + 4, icoY + icoSize + 4, 20);
     }
@@ -528,7 +548,11 @@ async function drawGrandBossPanel(ctx, boss, x, y, w, h) {
   const imgY = y + 36;
   const bossImg = (boss.bossImageFile ? await safeLoadImage(boss.bossImageFile) : null)
     || await safeLoadImage(`veins/${boss.pet?.pet_type}.png`)
-    || await loadPetSprite(boss.pet?.pet_type, Boolean(boss.isEvolved || boss.pet?.is_evolved), Boolean(boss.isHonNguyen || boss.pet?.is_hon_nguyen));
+    || await loadPetSprite(
+      boss.pet?.pet_type,
+      Boolean(boss.isEvolved || boss.is_evolved || boss.pet?.is_evolved || boss.pet?.isEvolved),
+      Boolean(boss.isHonNguyen || boss.is_hon_nguyen || boss.pet?.is_hon_nguyen || boss.pet?.isHonNguyen),
+    );
   drawRoundRect(ctx, imgX - 6, imgY - 6, imgSize + 12, imgSize + 12, 24);
   ctx.fillStyle = 'rgba(12, 8, 22, 0.9)';
   ctx.fill();
@@ -634,7 +658,7 @@ export async function renderTeamBattleCard(battleResult, options = {}) {
       const ratio = Math.max(WIDTH / bannerImg.width, HEIGHT / bannerImg.height);
       const bw = bannerImg.width * ratio;
       const bh = bannerImg.height * ratio;
-      ctx.drawImage(bannerImg, (WIDTH - bw) / 2, (HEIGHT - bh) / 2, bw, bh);
+      drawImageCrisp(ctx, bannerImg, (WIDTH - bw) / 2, (HEIGHT - bh) / 2, bw, bh);
       ctx.restore();
     }
   }

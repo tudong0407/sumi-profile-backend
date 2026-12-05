@@ -230,14 +230,6 @@ export function buildCaucaV22Command() {
   );
   gb.errorHandlerWait();
 
-  const ack = embedMsg(gb, 'cc_ack', {
-    title: `${em('rod_t6_hon_don', em('su_sparkle'))} Đang mở Tiên Hồ Thùy Điếu /cauca...`,
-    description: 'Đang tải Ngư Trường, Cần Câu, Giỏ Cá, Ngư Lung 6h và Bể Thủy Cung của bạn...',
-    color: '#0ea5e9',
-    actionId: 'cc_main',
-  }, { x: 0, y: 140 });
-  gb.link(root, ack);
-
   const hubApi = apiAction(
     gb,
     'cc_hub_api',
@@ -245,19 +237,19 @@ export function buildCaucaV22Command() {
     'GET',
     `${BACKEND_BASE}/api/fishing/hub/{user_id}`,
     '',
-    { x: 0, y: 280 },
+    { x: 0, y: 180 },
   );
-  gb.link(ack, hubApi);
+  gb.link(root, hubApi);
 
-  const hubOk = attachUpdateAckBranch(gb, 'cc_u', hubApi, 'cc_hub_res', { editId: 'cc_main', x: 0, y: 420 });
+  const hubOk = attachUpdateAckBranch(gb, 'cc_u', hubApi, 'cc_hub_res', { x: 0, y: 340 });
 
   const hubMsg = embedMsg(gb, 'cc_hub_msg', {
     title: '{cc_hub_res.response.title}',
     description: '{cc_hub_res.response.description}',
     color: '#0ea5e9',
     imageUrl: '{cc_hub_res.response.image_url}',
-    editId: 'cc_main',
-  }, { x: 0, y: 600 });
+    actionId: 'cc_hub_msg',
+  }, { x: 0, y: 540 });
   gb.link(hubOk, hubMsg);
 
   // Row 1: Select Ngư Trường (7) hoặc Mồi Câu (4)
@@ -608,7 +600,7 @@ export function buildCaucaV22Command() {
     description: '{cc_ref_res.response.description}',
     imageUrl: '{cc_ref_res.response.image_url}',
     color: '#0ea5e9',
-    editId: 'cc_main',
+    editId: 'cc_hub_msg',
   }, { x: 2900, y: 1120 });
   gb.chain([bRefresh, refApi, refMsg]);
 
@@ -634,28 +626,20 @@ export function buildQuanliV22Command() {
   const root = gb.rootSlash('quanli', 'Phố Thương Nghiệp Tiên Giới (/quanli) — Mở quán, Ca Trực Vàng, Bảo dưỡng & thu Linh Thạch', { ephemeral: false });
   gb.errorHandlerWait();
 
-  const ack = embedMsg(gb, 'ql_ack', {
-    title: `${em('su_sparkle')} Đang mở Phố Thương Nghiệp /quanli...`,
-    description: 'Đang tải danh sách quán, Ca Trực Vàng, độ bền bảo dưỡng, mùa hiện tại và doanh thu của bạn...',
-    color: '#ec4899',
-    actionId: 'ql_main',
-  }, { x: 0, y: 120 });
-  gb.link(root, ack);
-
   const hubApi = apiAction(gb, 'ql_hub_api', 'ql_res', 'POST', `${BACKEND_BASE}/api/quanli/hub`, JSON.stringify({
     userId: '{user_id}',
     username: '{user_displayName}',
     avatarUrl: '{user_icon}',
-  }), { x: 0, y: 260 });
-  gb.link(ack, hubApi);
+  }), { x: 0, y: 180 });
+  gb.link(root, hubApi);
 
-  const noAck = attachUpdateAckBranch(gb, 'ql_u', hubApi, 'ql_res', { editId: 'ql_main', x: 0, y: 380 });
+  const noAck = attachUpdateAckBranch(gb, 'ql_u', hubApi, 'ql_res', { x: 0, y: 340 });
 
   const hubMsg = embedMsg(gb, 'ql_hub_msg', {
     title: '{ql_res.response.title}',
     description: '{ql_res.response.message}',
     color: '#ec4899',
-    editId: 'ql_main',
+    actionId: 'ql_hub_msg',
   }, { x: 0, y: 540 });
   gb.link(noAck, hubMsg);
 

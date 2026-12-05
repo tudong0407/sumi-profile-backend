@@ -25,7 +25,7 @@ import { compileCombatant } from './battleEngine/statsCompiler.js';
 import { evaluateSetBonus, doesDomainMatchElement } from './battleEngine/setBonusEngine.js';
 import { simulateBattle, simulateBattleFast, withCanvasRenderSlot } from './battleEngine/battleService.js';
 import { simulateTeamBattle } from './battleEngine/teamBattleService.js';
-import { setCachedTurnBuffer } from './battleEngine/battleLogStore.js';
+import { getCachedTurnBuffer, setCachedTurnBuffer } from './battleEngine/battleLogStore.js';
 import { renderTeamBattleCard } from '../canvas/teamBattleRenderer.js';
 import {
   PET_BY_TYPE,
@@ -2238,10 +2238,13 @@ export async function advanceTournamentStage(userId, opts = {}) {
         webLogUrl = teamRes.webLogUrl || `${PUBLIC_BASE_URL}/api/vein/battle/${encodeURIComponent(battleId)}/view`;
 
         if (opts.preRender !== false && battleId) {
-          const buf = await withCanvasRenderSlot(`tourn_team:${battleId}`, () =>
-            renderTeamBattleCard(teamRes, { format: 'webp', renderTarget: 'team_battle' }),
-          ).catch(() => null);
-          if (buf) setCachedTurnBuffer(battleId, 'team_final', buf);
+          void withCanvasRenderSlot(`vein:${battleId}:webp`, async () => {
+            const hit = getCachedTurnBuffer(battleId, 'team_final');
+            if (hit) return hit;
+            const buf = await renderTeamBattleCard(teamRes, { format: 'webp', renderTarget: 'team_battle' });
+            if (buf) setCachedTurnBuffer(battleId, 'team_final', buf);
+            return buf;
+          }).catch(() => null);
         }
       }
     }

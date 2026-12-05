@@ -6,6 +6,7 @@ import {
   resolveCurrentRoutingMode,
   handleRouterRequest,
   createInMemoryControlState,
+  isEdgeCacheableImageRoute,
   __resetRoutingModeCacheForTest,
 } from '../../cloudflare/sumi-api-router/routerCore.js';
 
@@ -771,7 +772,7 @@ test('Final Review Important #3: routerCore cancels all non-returned fetch Respo
   }
 });
 
-test('Task 1: 5s routing mode cache hits on consecutive requests, expires after 5000ms, invalidates on POST /_router/mode, and bypasses on /_router/health', async () => {
+test('Task 1: 60s routing mode cache hits on consecutive requests, expires after 60000ms, invalidates on POST /_router/mode, and bypasses on /_router/health', async () => {
   const origFetch = globalThis.fetch;
   __resetRoutingModeCacheForTest();
   const baseControl = createInMemoryControlState();
@@ -831,12 +832,12 @@ test('Task 1: 5s routing mode cache hits on consecutive requests, expires after 
     assert.equal(r4.headers.get('X-Sumi-Routing-Mode'), 'RENDER');
     assert.equal(getRoutingModeCalls, 3);
 
-    // Direct TTL expiry check with nowMs
+    // Direct TTL expiry check with nowMs (60_000ms TTL)
     __resetRoutingModeCacheForTest();
     getRoutingModeCalls = 0;
     const m1 = await resolveCurrentRoutingMode(env, spyControl, { nowMs: 10_000 });
-    const m2 = await resolveCurrentRoutingMode(env, spyControl, { nowMs: 14_999 });
-    const m3 = await resolveCurrentRoutingMode(env, spyControl, { nowMs: 15_000 });
+    const m2 = await resolveCurrentRoutingMode(env, spyControl, { nowMs: 69_999 });
+    const m3 = await resolveCurrentRoutingMode(env, spyControl, { nowMs: 70_000 });
     assert.equal(m1, 'RENDER');
     assert.equal(m2, 'RENDER');
     assert.equal(m3, 'RENDER');
@@ -1187,6 +1188,351 @@ test('Wave 1 Audit A-I2: Non-idempotent POST does not failover on 502/503/524, r
     const fallbackMode = await resolveCurrentRoutingMode(brokenEnv, brokenControl, { nowMs: 1000 });
     assert.equal(fallbackMode, 'LEGACY');
   } finally {
+    __resetRoutingModeCacheForTest();
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('Hotfix: BotGhost API rewrites ANY >=400 non-JSON upstream error (520/525/526/403/404/408/429) to clean BotGhost JSON while leaving image and /view routes untouched', async () => {
+  const origFetch = globalThis.fetch;
+  __resetRoutingModeCacheForTest();
+  const control = createInMemoryControlState();
+  await control.setRoutingMode('RENDER');
+  const env = { CONTROL_STATE: control };
+
+  try {
+    for (const status of [403, 404, 408, 429, 500, 520, 525, 526]) {
+      globalThis.fetch = async () => new Response(`<html>CF Error ${status}</html>`, {
+        status,
+        headers: {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Encoding': 'gzip',
+          'Content-Length': '4321',
+          'Transfer-Encoding': 'chunked',
+        },
+      });
+      const res = await handleRouterRequest(
+        new Request('https://api.thodong.com/api/info/ho_ly', { method: 'GET' }),
+        env,
+      );
+      assert.equal(res.status, status);
+      assert.equal(res.headers.get('content-type'), 'application/json');
+      assert.equal(res.headers.get('cache-control'), 'no-store');
+      assert.equal(res.headers.get('content-encoding'), null);
+      assert.equal(res.headers.get('content-length'), null);
+      assert.equal(res.headers.get('transfer-encoding'), null);
+      const json = await res.json();
+      assert.equal(json.ok, false);
+      assert.equal(json.success, false);
+      assert.ok(json.title && json.description && json.message && json.summary_text && json.f1_name);
+    }
+
+    // Image routes ending in .webp must NOT be rewritten to JSON on 404
+    globalThis.fetch = async () => new Response('<html>Not Found</html>', {
+      status: 404,
+      headers: { 'Content-Type': 'text/html' },
+    });
+    const img404 = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/info/pet/unknown.webp', { method: 'GET' }),
+      env,
+    );
+    assert.equal(img404.status, 404);
+    assert.equal(img404.headers.get('content-type'), 'text/html');
+
+    // /view battle log HTML page must NOT be rewritten to JSON on 404
+    const view404 = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/vein/battle/expired123/view', { method: 'GET' }),
+      env,
+    );
+    assert.equal(view404.status, 404);
+    assert.equal(view404.headers.get('content-type'), 'text/html');
+  } finally {
+    __resetRoutingModeCacheForTest();
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('Hotfix: POST /_router/db-failover requires Cloudflare Edge probe verification for reporter=tuf and reporter=legacy', async () => {
+  const origFetch = globalThis.fetch;
+  const control = createInMemoryControlState();
+  const env = {
+    CONTROL_STATE: control,
+    ROUTER_ADMIN_SECRET: 'edge-probe-secret',
+    SUPABASE_HEALTH_APIKEY: 'health-key',
+  };
+
+  let legacyEdgeHealthy = true;
+  let probeHits = 0;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.startsWith('https://supa.thodong.com/')) {
+      probeHits += 1;
+      return legacyEdgeHealthy
+        ? new Response('{"ok":true}', { status: 200 })
+        : new Response('Tunnel down', { status: 530 });
+    }
+    return new Response('{"ok":true}', { status: 200 });
+  };
+
+  try {
+    // TUF reports Legacy failed (even with probeOk: false in body) -> Edge probe confirms Legacy healthy -> REJECTED!
+    const tufRejected = await handleRouterRequest(
+      new Request('https://api.thodong.com/_router/db-failover', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer edge-probe-secret' },
+        body: JSON.stringify({ reporter: 'tuf', failedSource: 'legacy', probeOk: false }),
+      }),
+      env,
+    );
+    assert.equal(tufRejected.status, 200);
+    const tufRejectedJson = await tufRejected.json();
+    assert.equal(tufRejectedJson.applied, false);
+    assert.equal(tufRejectedJson.reason, 'PRIMARY_PROBE_HEALTHY');
+    assert.equal(tufRejectedJson.state.activeWriter, 'legacy');
+    assert.equal(tufRejectedJson.state.writerEpoch, 1);
+    assert.ok(probeHits >= 1, 'Edge probe must be invoked for reporter=tuf');
+
+    // Legacy reporter also verified by Edge probe
+    const beforeLegacyHits = probeHits;
+    const legacyRejected = await handleRouterRequest(
+      new Request('https://api.thodong.com/_router/db-failover', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer edge-probe-secret' },
+        body: JSON.stringify({ reporter: 'legacy', failedSource: 'legacy', probeOk: false }),
+      }),
+      env,
+    );
+    assert.equal(legacyRejected.status, 200);
+    const legacyRejectedJson = await legacyRejected.json();
+    assert.equal(legacyRejectedJson.applied, false);
+    assert.equal(legacyRejectedJson.state.activeWriter, 'legacy');
+    assert.ok(probeHits > beforeLegacyHits, 'Edge probe must be invoked for reporter=legacy');
+
+    // Direct ControlStateEngine call with reporter='tuf' and omitted probeOk must also be rejected (defense-in-depth)
+    const unverifiedTufDirect = await control.reportFailoverWithMeta({
+      reporter: 'tuf',
+      failedSource: 'legacy',
+    });
+    assert.equal(unverifiedTufDirect.applied, false);
+    assert.equal(unverifiedTufDirect.reason, 'UNVERIFIED_FAILOVER_REJECTED');
+    assert.equal(unverifiedTufDirect.state.activeWriter, 'legacy');
+
+    // Once Edge probe confirms Legacy is actually down, TUF failover succeeds
+    legacyEdgeHealthy = false;
+    const tufAccepted = await handleRouterRequest(
+      new Request('https://api.thodong.com/_router/db-failover', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer edge-probe-secret' },
+        body: JSON.stringify({ reporter: 'tuf', failedSource: 'legacy', probeOk: false }),
+      }),
+      env,
+    );
+    assert.equal(tufAccepted.status, 200);
+    const tufAcceptedJson = await tufAccepted.json();
+    assert.equal(tufAcceptedJson.applied, true);
+    assert.equal(tufAcceptedJson.state.activeWriter, 'tuf');
+    assert.equal(tufAcceptedJson.state.writerEpoch, 2);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('Hotfix: /api/info/ is heavy home route, extended image routes require .webp/.png, and US Edge pre-warm caches up to 3 image URLs', async () => {
+  const origFetch = globalThis.fetch;
+  __resetRoutingModeCacheForTest();
+
+  // 1. /api/info/ is in HEAVY_HOME_PREFIXES -> HYBRID routes to ['tuf', 'legacy', 'render']
+  assert.deepEqual(resolveRouteChain('HYBRID', '/api/info/ho_ly'), ['tuf', 'legacy', 'render']);
+
+  // 2. Extended isEdgeCacheableImageRoute matches ONLY .webp/.png and NEVER JSON endpoints
+  assert.equal(isEdgeCacheableImageRoute('/api/wiki/item/weapon_1.webp'), true);
+  assert.equal(isEdgeCacheableImageRoute('/api/wiki/item/weapon_1.png'), true);
+  assert.equal(isEdgeCacheableImageRoute('/api/wiki/item/weapon_1'), false);
+  assert.equal(isEdgeCacheableImageRoute('/api/wiki/pet/ho_ly.webp'), true);
+  assert.equal(isEdgeCacheableImageRoute('/api/wiki/pet/ho_ly'), false);
+  assert.equal(isEdgeCacheableImageRoute('/api/info/pet/cuu_vi_hong_ho.webp'), true);
+  assert.equal(isEdgeCacheableImageRoute('/api/info/pet/cuu_vi_hong_ho.json'), false);
+  assert.equal(isEdgeCacheableImageRoute('/api/info/pet/cuu_vi_hong_ho'), false);
+  assert.equal(isEdgeCacheableImageRoute('/api/wiki/chart/elements.webp'), true);
+  assert.equal(isEdgeCacheableImageRoute('/api/wiki/chart/elements'), false);
+  assert.equal(isEdgeCacheableImageRoute('/api/shop/frame-preview/frame1.png'), true);
+  assert.equal(isEdgeCacheableImageRoute('/api/shop/frame-preview/frame1'), false);
+
+  // 3. US Edge Pre-Warm on 200 application/json /api/info/* warms up to 3 URLs into edgeCache and skips no-cache / DISABLE_EDGE_PREWARM
+  const control = createInMemoryControlState();
+  await control.setRoutingMode('TUF');
+  const cacheStore = new Map();
+  const mockEdgeCache = {
+    match: async (req) => {
+      const key = typeof req === 'string' ? req : req.url;
+      const stored = cacheStore.get(key);
+      return stored ? stored.clone() : undefined;
+    },
+    put: async (req, res) => {
+      const key = typeof req === 'string' ? req : req.url;
+      cacheStore.set(key, res.clone());
+    },
+  };
+  const bgPromises = [];
+  const ctx = { waitUntil: (p) => bgPromises.push(p) };
+  const sampleWebp = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x09, 0x08, 0x07, 0x06]);
+  const fetchedUrls = [];
+
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    fetchedUrls.push(u);
+    if (u.includes('/api/info/cuu_vi_hong_ho')) {
+      return new Response(
+        JSON.stringify({
+          success: true,
+          image_url: 'https://api.thodong.com/api/info/pet/cuu_vi_hong_ho.webp?form=base&own=none&rc=1',
+          forms: {
+            base: { image_url: 'https://api.thodong.com/api/info/pet/cuu_vi_hong_ho.webp?form=base&own=none&rc=1' },
+            evo: { image_url: 'https://api.thodong.com/api/info/pet/cuu_vi_hong_ho.webp?form=evo&own=none&rc=1' },
+            hn: { image_url: 'https://api.thodong.com/api/info/pet/cuu_vi_hong_ho.webp?form=hn&rc=1' },
+          },
+          battle_image_url: 'https://api.thodong.com/api/vein/battle/extra4.webp',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json; charset=utf-8' } },
+      );
+    }
+    if (u.includes('/api/battle/simulate')) {
+      return new Response(
+        JSON.stringify({
+          success: true,
+          battleId: 'b_prewarm_1',
+          finalImageWebpUrl: 'https://api.thodong.com/api/battle/report/b_prewarm_1/4.webp?rc=2',
+          reportImageUrl: 'https://api.thodong.com/api/battle/report/b_prewarm_1.png?rc=2',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json; charset=utf-8' } },
+      );
+    }
+    if (u.includes('/api/info/nocache_pet')) {
+      return new Response(
+        JSON.stringify({
+          success: true,
+          image_url: 'https://api.thodong.com/api/info/pet/nocache_pet.webp?form=base&own=none&rc=1',
+          forms: {
+            base: { image_url: 'https://api.thodong.com/api/info/pet/nocache_pet.webp?form=base&own=none&rc=1' },
+            evo: { image_url: 'https://api.thodong.com/api/info/pet/nocache_pet.webp?form=evo&own=none&rc=1' },
+            hn: { image_url: 'https://api.thodong.com/api/info/pet/nocache_pet.webp?form=hn&rc=1' },
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json; charset=utf-8' } },
+      );
+    }
+    if (u.includes('form=hn')) {
+      // Unverified unique image returns no-cache -> MUST NOT be stored in edgeCache
+      return new Response(sampleWebp, {
+        status: 200,
+        headers: { 'Content-Type': 'image/webp', 'Cache-Control': 'no-cache, max-age=0, must-revalidate' },
+      });
+    }
+    return new Response(sampleWebp, {
+      status: 200,
+      headers: {
+        'Content-Type': 'image/webp',
+        'Cache-Control': 'public, max-age=1800',
+        'Content-Encoding': 'gzip',
+        'Transfer-Encoding': 'chunked',
+      },
+    });
+  };
+
+  try {
+    const env = { CONTROL_STATE: control, __EDGE_CACHE: mockEdgeCache };
+    const infoRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/info/cuu_vi_hong_ho', { method: 'GET' }),
+      env,
+      ctx,
+    );
+    assert.equal(infoRes.status, 200);
+    const infoJson = await infoRes.json();
+    assert.equal(infoJson.success, true);
+
+    await Promise.all(bgPromises);
+    // Max 3 distinct URLs fetched from active node 'tuf': base, battle_image_url, evo (hn was 4th candidate -> capped at 3)
+    const warmFetches = fetchedUrls.filter((u) => !u.includes('/api/info/cuu_vi_hong_ho'));
+    assert.equal(warmFetches.length, 3);
+    assert.equal(cacheStore.size, 3);
+    assert.equal(
+      cacheStore.has('https://api.thodong.com/api/info/pet/cuu_vi_hong_ho.webp?form=base&own=none&rc=1'),
+      true,
+    );
+    assert.equal(
+      cacheStore.has('https://api.thodong.com/api/info/pet/cuu_vi_hong_ho.webp?form=evo&own=none&rc=1'),
+      true,
+    );
+
+    // Subsequent GET to warmed image URL is an instant Edge Cache HIT with 0 upstream fetches and clean headers!
+    const beforeHitFetches = fetchedUrls.length;
+    const warmedHit = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/info/pet/cuu_vi_hong_ho.webp?form=evo&own=none&rc=1'),
+      env,
+      ctx,
+    );
+    assert.equal(warmedHit.status, 200);
+    assert.equal(warmedHit.headers.get('X-Sumi-Edge-Cache'), 'HIT');
+    assert.equal(warmedHit.headers.get('content-encoding'), null);
+    assert.equal(warmedHit.headers.get('transfer-encoding'), null);
+    assert.equal(warmedHit.headers.get('content-length'), String(sampleWebp.byteLength));
+    assert.equal(fetchedUrls.length, beforeHitFetches);
+
+    // Unverified form=hn within the 3-URL budget returns no-cache -> fetched but MUST NOT be cached
+    cacheStore.clear();
+    bgPromises.length = 0;
+    fetchedUrls.length = 0;
+    const ncRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/info/nocache_pet', { method: 'GET' }),
+      env,
+      ctx,
+    );
+    assert.equal(ncRes.status, 200);
+    await Promise.all(bgPromises);
+    assert.equal(fetchedUrls.some((u) => u.includes('form=hn')), true);
+    assert.equal(cacheStore.has('https://api.thodong.com/api/info/pet/nocache_pet.webp?form=hn&rc=1'), false);
+    assert.equal(cacheStore.size, 2);
+
+    // POST /api/battle/simulate warms finalImageWebpUrl into edgeCache (even with DISABLE_EDGE_PREWARM='0')
+    cacheStore.clear();
+    bgPromises.length = 0;
+    fetchedUrls.length = 0;
+    const battleRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/battle/simulate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ attackerId: '1', defenderId: '2' }),
+      }),
+      { CONTROL_STATE: control, __EDGE_CACHE: mockEdgeCache, DISABLE_EDGE_PREWARM: '0' },
+      ctx,
+    );
+    assert.equal(battleRes.status, 200);
+    await Promise.all(bgPromises);
+    assert.equal(
+      cacheStore.has('https://api.thodong.com/api/battle/report/b_prewarm_1/4.webp?rc=2'),
+      true,
+    );
+    assert.equal(
+      cacheStore.has('https://api.thodong.com/api/battle/report/b_prewarm_1.png?rc=2'),
+      false,
+      'Must not waste origin CPU warming unused .png reportImageUrl when finalImageWebpUrl is warmed',
+    );
+
+    // DISABLE_EDGE_PREWARM=1 disables background pre-warming completely
+    cacheStore.clear();
+    bgPromises.length = 0;
+    fetchedUrls.length = 0;
+    const disabledRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/info/cuu_vi_hong_ho', { method: 'GET' }),
+      { CONTROL_STATE: control, __EDGE_CACHE: mockEdgeCache, DISABLE_EDGE_PREWARM: '1' },
+      ctx,
+    );
+    assert.equal(disabledRes.status, 200);
+    await Promise.all(bgPromises);
+    assert.equal(fetchedUrls.length, 1);
+    assert.equal(cacheStore.size, 0);
+  } finally {
+    await Promise.allSettled(bgPromises);
     __resetRoutingModeCacheForTest();
     globalThis.fetch = origFetch;
   }

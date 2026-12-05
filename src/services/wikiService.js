@@ -1263,6 +1263,24 @@ export function getWikiCatalogSummary() {
 }
 
 const uniqueCardRevisions = new Map();
+const mythicOwnerCache = new Map();
+const MYTHIC_OWNER_CACHE_TTL_MS = 30_000;
+
+export function formatUniqueOwnerTag(owner) {
+  if (!owner?.user_id) return 'none';
+  return `${owner.user_id}${owner.is_hon_nguyen ? '_hn' : owner.is_evolved ? '_evo' : ''}`;
+}
+
+export function invalidateMythicOwnerCache(kind, id) {
+  const cleanKind = String(kind || '').trim().toLowerCase();
+  const cleanId = String(id || '').trim().toLowerCase();
+  if (!cleanKind || !cleanId) return;
+  mythicOwnerCache.delete(`${cleanKind}:${cleanId}`);
+}
+
+export function clearMythicOwnerCache() {
+  mythicOwnerCache.clear();
+}
 
 export function getUniqueCardRevision(kind, id) {
   const key = `${String(kind || '').trim().toLowerCase()}:${String(id || '').trim().toLowerCase()}`;
@@ -1270,38 +1288,49 @@ export function getUniqueCardRevision(kind, id) {
 }
 
 export function bumpUniqueCardRevision(kind, id) {
+  const cleanKind = String(kind || '').trim().toLowerCase();
   const cleanId = String(id || '').trim().toLowerCase();
   if (!cleanId) return 0;
-  const key = `${String(kind || '').trim().toLowerCase()}:${cleanId}`;
+  const key = `${cleanKind}:${cleanId}`;
   const next = Number(uniqueCardRevisions.get(key) || 0) + 1;
   uniqueCardRevisions.set(key, next);
+  mythicOwnerCache.delete(key);
   return next;
 }
 
 export function appendUniqueCacheParams(rawUrl, { owner = null, kind = 'pet', id = '' } = {}) {
   if (!rawUrl) return rawUrl;
-  const ownTag = owner?.user_id
-    ? `${owner.user_id}${kind === 'pet' && owner.is_evolved ? '_evo' : ''}`
-    : 'none';
+  const ownTag = formatUniqueOwnerTag(owner);
   const rev = id ? getUniqueCardRevision(kind, id) : 0;
   const sep = rawUrl.includes('?') ? '&' : '?';
   return `${rawUrl}${sep}own=${encodeURIComponent(ownTag)}${rev > 0 ? `&rev=${rev}` : ''}`;
 }
 
 /**
- * Truy vấn chủ sở hữu thực tế từ Supabase cho các Pháp Bảo Thần Thoại Độc Nhất
+ * Truy vấn chủ sở hữu thực tế từ Supabase cho các Pháp Bảo Thần Thoại Độc Nhất (có RAM TTL 30s)
  */
 export async function resolveMythicItemOwner(itemId) {
+  const cleanId = String(itemId || '').trim().toLowerCase();
+  const cacheKey = `item:${cleanId}`;
+  const now = Date.now();
+  const cached = mythicOwnerCache.get(cacheKey);
+  if (cached && (now - cached.ts) < MYTHIC_OWNER_CACHE_TTL_MS) {
+    return cached.value;
+  }
+
   if (supabase) {
     try {
       const { data: ownership } = await supabase
         .from('user_pet_items')
-        .select('user_id')
+        .select('user_id, is_evolved')
         .eq('item_id', itemId)
         .limit(1)
         .maybeSingle();
 
-      if (!ownership?.user_id) return null;
+      if (!ownership?.user_id) {
+        mythicOwnerCache.set(cacheKey, { value: null, ts: now });
+        return null;
+      }
 
       const { data: user } = await supabase
         .from('users')
@@ -1309,10 +1338,14 @@ export async function resolveMythicItemOwner(itemId) {
         .eq('user_id', ownership.user_id)
         .maybeSingle();
 
-      return {
+      const resolved = {
         user_id: ownership.user_id,
         username: user?.username || `Tu Sĩ #${String(ownership.user_id).slice(-4)}`,
+        is_evolved: Boolean(ownership.is_evolved),
+        is_hon_nguyen: false,
       };
+      mythicOwnerCache.set(cacheKey, { value: resolved, ts: now });
+      return resolved;
     } catch (err) {
       console.warn(`[WikiService] Failed to query mythic owner for ${itemId}:`, err.message);
       return null;
@@ -1321,8 +1354,11 @@ export async function resolveMythicItemOwner(itemId) {
 
   // Fallback chỉ khi chạy offline không kết nối Supabase
   if (['weapon_mythic_1', 'gem_mythic_3', 'soul_mythic_1'].includes(itemId)) {
-    return { user_id: FUYUMI_USER_ID, username: `Fuyumi ${em('su_sakura')}` };
+    const fallback = { user_id: FUYUMI_USER_ID, username: `Fuyumi ${em('su_sakura')}`, is_evolved: false, is_hon_nguyen: false };
+    mythicOwnerCache.set(cacheKey, { value: fallback, ts: now });
+    return fallback;
   }
+  mythicOwnerCache.set(cacheKey, { value: null, ts: now });
   return null;
 }
 
@@ -1352,13 +1388,18 @@ export async function getWikiItemDetail(itemId, options = {}) {
   const dispAtk = isEvoForm ? Math.round(Number(item.bonus_atk || 0) * Number(evoData.stat_mult?.atk || 1)) : item.bonus_atk;
   const dispDef = isEvoForm ? Math.round(Number(item.bonus_def || 0) * Number(evoData.stat_mult?.def || 1)) : item.bonus_def;
   const dispSpd = isEvoForm ? Math.round(Number(item.bonus_spd || 0) * Number(evoData.stat_mult?.spd || 1)) : item.bonus_spd;
-  const dispHaxSkill = isEvoForm ? evoData.hax_skill : item.hax_skill;
-  const dispHaxDesc = isEvoForm ? evoData.hax_description : item.hax_description;
+  // Luôn bảo toàn Nội Tại Gốc (HAX) và đính kèm Ultimate Chân Thần riêng biệt (2-box parity)
+  const baseHaxSkill = item.hax_skill || null;
+  const baseHaxDesc = item.hax_description || null;
+  const evoHaxSkill = isEvoForm && evoData ? (evoData.hax_skill || null) : null;
+  const evoHaxDesc = isEvoForm && evoData ? (evoData.hax_description || null) : null;
   const dispAssetPath = isEvoForm && evoData.evo_image_file ? evoData.evo_image_file : (item.file || `items/${item.item_id}.png`);
 
   const tier = RARITY_TIERS[dispRarityKey] || RARITY_TIERS[item.rarity_key] || RARITY_TIERS.common;
   const slotLabel = item.item_type === 'weapon' ? 'Vũ Khí' : item.item_type === 'gem' ? 'Bảo Ngọc' : 'Chiến Hồn';
-  const currentOwner = item.is_unique ? await resolveMythicItemOwner(item.item_id) : null;
+  const currentOwner = item.is_unique
+    ? (options.preloadedOwner !== undefined ? options.preloadedOwner : await resolveMythicItemOwner(item.item_id))
+    : null;
 
   const statParts = [];
   if (dispAtk) statParts.push(`ATK ${dispAtk > 0 ? '+' : ''}${dispAtk}`);
@@ -1371,10 +1412,16 @@ export async function getWikiItemDetail(itemId, options = {}) {
     `• **Mã ID:** \`${item.item_id}\` • **Trang bị:** \`/equip loai:item ma_id:${item.item_id}\``,
   ];
   if (isEvoForm && evoData) {
-    descriptionLines.push(`${tierEmoji('evolved_supreme')} **Cảnh giới:** **Pháp Bảo Chân Thần** • ${statParts.join(' • ')}`);
+    descriptionLines.push(`• ${tierEmoji('evolved_supreme')} **Cảnh giới:** **Pháp Bảo Chân Thần** • ${statParts.join(' • ')}`);
+    if (baseHaxSkill || baseHaxDesc) {
+      descriptionLines.push(`• **Nội Tại Gốc (HAX):** **${baseHaxSkill || 'Nội Tại Gốc'}** — *${baseHaxDesc || ''}*`);
+    }
+    if (evoHaxSkill) {
+      descriptionLines.push(`• ${tierEmoji('evolved_supreme')} **Ultimate Chân Thần:** **${evoHaxSkill}** — *${evoHaxDesc || ''}*`);
+    }
   }
   if (item.is_unique && currentOwner) {
-    descriptionLines.push(`${tierEmoji('supreme')} **Chủ sở hữu:** **${currentOwner.username}** (<@${currentOwner.user_id}>)`);
+    descriptionLines.push(`• ${tierEmoji('supreme')} **Chủ sở hữu:** **${currentOwner.username}** (<@${currentOwner.user_id}>)`);
   }
 
   const rawImageUrl = isEvoForm
@@ -1393,11 +1440,16 @@ export async function getWikiItemDetail(itemId, options = {}) {
       rarity: dispRarity,
       display_rarity_key: dispRarityKey,
       is_evolved: isEvoForm,
+      requested_form: isEvoForm ? 'evo' : 'base',
       bonus_atk: dispAtk,
       bonus_def: dispDef,
       bonus_spd: dispSpd,
-      hax_skill: dispHaxSkill,
-      hax_description: dispHaxDesc,
+      hax_skill: baseHaxSkill,
+      hax_description: baseHaxDesc,
+      base_hax_skill: baseHaxSkill,
+      base_hax_description: baseHaxDesc,
+      evo_hax_skill: evoHaxSkill,
+      evo_hax_description: evoHaxDesc,
       evo_data: evoData,
       slot_label: slotLabel,
       current_owner: currentOwner,
@@ -1425,16 +1477,30 @@ export async function getWikiItemDetail(itemId, options = {}) {
 }
 
 export async function resolveMythicPetOwner(petType) {
-  if (!supabase) return null;
+  const cleanType = String(petType || '').trim().toLowerCase();
+  const cacheKey = `pet:${cleanType}`;
+  const now = Date.now();
+  const cached = mythicOwnerCache.get(cacheKey);
+  if (cached && (now - cached.ts) < MYTHIC_OWNER_CACHE_TTL_MS) {
+    return cached.value;
+  }
+
+  if (!supabase) {
+    mythicOwnerCache.set(cacheKey, { value: null, ts: now });
+    return null;
+  }
   try {
     const { data: ownership } = await supabase
       .from('user_pets')
-      .select('user_id, is_evolved')
+      .select('user_id, is_evolved, is_hon_nguyen')
       .eq('pet_type', petType)
       .limit(1)
       .maybeSingle();
 
-    if (!ownership?.user_id) return null;
+    if (!ownership?.user_id) {
+      mythicOwnerCache.set(cacheKey, { value: null, ts: now });
+      return null;
+    }
 
     const { data: user } = await supabase
       .from('users')
@@ -1442,11 +1508,14 @@ export async function resolveMythicPetOwner(petType) {
       .eq('user_id', ownership.user_id)
       .maybeSingle();
 
-    return {
+    const resolved = {
       user_id: ownership.user_id,
       username: user?.username || `Tu Sĩ #${String(ownership.user_id).slice(-4)}`,
       is_evolved: Boolean(ownership.is_evolved),
+      is_hon_nguyen: Boolean(ownership.is_hon_nguyen),
     };
+    mythicOwnerCache.set(cacheKey, { value: resolved, ts: now });
+    return resolved;
   } catch (err) {
     console.warn(`[WikiService] Failed to query mythic pet owner for ${petType}:`, err.message);
     return null;
@@ -1474,7 +1543,9 @@ export async function getWikiPetDetail(petType, options = {}) {
   }
 
   const pet = rawPet;
-  const currentOwner = pet.is_unique ? await resolveMythicPetOwner(pet.pet_type) : null;
+  const currentOwner = pet.is_unique
+    ? (options.preloadedOwner !== undefined ? options.preloadedOwner : await resolveMythicPetOwner(pet.pet_type))
+    : null;
   const evoData = pet.pet_type === 'cuu_vi_hong_ho'
     ? FUYUMI_SUPREME_EVOLUTION
     : (ALL_PET_EVOLUTIONS[pet.pet_type] || null);
@@ -1540,7 +1611,7 @@ export async function getWikiPetDetail(petType, options = {}) {
     ? appendUniqueCacheParams(rawImageUrl, { owner: currentOwner, kind: 'pet', id: pet.pet_type })
     : rawImageUrl;
 
-  const petTitle = `${petEmoji(pet.pet_type, pet.icon, isEvoForm || isHnForm || Boolean(currentOwner?.is_evolved), isHnForm || Boolean(currentOwner?.is_hon_nguyen))} ${dispName}`.trim();
+  const petTitle = `${petEmoji(pet.pet_type, pet.icon, isEvoForm || isHnForm, isHnForm)} ${dispName}`.trim();
   return {
     success: true,
     can_toggle_form: String(canToggleForm),
@@ -1549,6 +1620,7 @@ export async function getWikiPetDetail(petType, options = {}) {
     entity_id: pet.pet_type,
     data: {
       ...pet,
+      requested_form: activeForm,
       is_evolved: isEvoForm || isHnForm,
       is_hon_nguyen: isHnForm,
       pet_name: dispName,

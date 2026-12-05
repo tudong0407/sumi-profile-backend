@@ -92,13 +92,21 @@ test('CANVAS_RENDER_DEFAULTS defines all 10 targets with exact audited specs', (
   assert.deepEqual(Object.keys(CANVAS_RENDER_DEFAULTS).sort(), [...EXPECTED_CANVAS_TARGETS].sort());
   assert.equal(CANVAS_RENDER_DEFAULTS.team_battle.baseW, 2000);
   assert.equal(CANVAS_RENDER_DEFAULTS.team_battle.baseH, 1150);
-  assert.equal(CANVAS_RENDER_DEFAULTS.team_battle.scale, 0.9);
-  assert.equal(CANVAS_RENDER_DEFAULTS.team_battle.width, 1800);
-  assert.equal(CANVAS_RENDER_DEFAULTS.team_battle.height, 1035);
-  assert.equal(CANVAS_RENDER_DEFAULTS.team_battle.webpQuality, 76);
+  assert.equal(CANVAS_RENDER_DEFAULTS.team_battle.scale, 0.85);
+  assert.equal(CANVAS_RENDER_DEFAULTS.team_battle.width, 1700);
+  assert.equal(CANVAS_RENDER_DEFAULTS.team_battle.height, 978);
+  assert.equal(CANVAS_RENDER_DEFAULTS.team_battle.webpQuality, 88);
 
-  assert.equal(CANVAS_RENDER_DEFAULTS.profile.width, 1500);
-  assert.equal(CANVAS_RENDER_DEFAULTS.profile.height, 750);
+  assert.equal(CANVAS_RENDER_DEFAULTS.profile.scale, 1.6);
+  assert.equal(CANVAS_RENDER_DEFAULTS.profile.width, 1600);
+  assert.equal(CANVAS_RENDER_DEFAULTS.profile.height, 800);
+  assert.equal(CANVAS_RENDER_DEFAULTS.profile.webpQuality, 86);
+  assert.equal(CANVAS_RENDER_DEFAULTS.battle_final.scale, 1.6);
+  assert.equal(CANVAS_RENDER_DEFAULTS.battle_final.width, 1600);
+  assert.equal(CANVAS_RENDER_DEFAULTS.battle_final.height, 800);
+  assert.equal(CANVAS_RENDER_DEFAULTS.wiki_cards.scale, 1.6);
+  assert.equal(CANVAS_RENDER_DEFAULTS.wiki_cards.width, 1600);
+  assert.equal(CANVAS_RENDER_DEFAULTS.wiki_cards.height, 800);
   assert.equal(CANVAS_RENDER_DEFAULTS.frame_preview.width, 320);
   assert.equal(CANVAS_RENDER_DEFAULTS.frame_preview.height, 320);
 

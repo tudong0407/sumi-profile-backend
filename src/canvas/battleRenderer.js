@@ -16,9 +16,11 @@ import {
   drawHexBadge,
   drawAutoFitSingleLineText,
   drawCenteredAutoFitIconText,
+  drawImageCrisp,
   sanitizeText,
   resolveAssetPath,
   resolvePetSplashAsset,
+  resolveEquipItemAsset,
   encodeCanvas,
   createConfiguredCanvas,
   extractCanvasOverrides,
@@ -43,7 +45,7 @@ function drawGradeBadgeCanvas(ctx, gradeBadges, rawGrade, x, y, size = 18) {
   const grade = normalizeEnchantGrade(rawGrade || 'D');
   const img = gradeBadges?.[grade] || null;
   if (img) {
-    ctx.drawImage(img, x, y, size, size);
+    drawImageCrisp(ctx, img, x, y, size, size);
     return;
   }
   const meta = ENCHANT_GRADES[grade] || ENCHANT_GRADES.D;
@@ -239,7 +241,7 @@ function drawCornerDomainBadge(ctx, dl, domImgs, boxX, boxY, boxW, boxH) {
     ctx.save();
     drawRoundRect(ctx, iconX, iconY, iconSize, iconSize, 7);
     ctx.clip();
-    ctx.drawImage(dImg, iconX, iconY, iconSize, iconSize);
+    drawImageCrisp(ctx, dImg, iconX, iconY, iconSize, iconSize);
     ctx.restore();
     ctx.save();
     drawRoundRect(ctx, iconX, iconY, iconSize, iconSize, 7);
@@ -249,9 +251,9 @@ function drawCornerDomainBadge(ctx, dl, domImgs, boxX, boxY, boxW, boxH) {
     ctx.restore();
   }
 
-  // 2 icon tròn nhỏ Thần Thức (dưới trái, viền lam) & Thần Cảnh (dưới phải, viền đỏ hồng)
-  const subSize = 18;
-  const subY = iconY + iconSize - subSize + 4;
+  // 2 icon tròn Thần Thức (dưới trái, viền lam) & Thần Cảnh (dưới phải, viền đỏ hồng)
+  const subSize = 22;
+  const subY = iconY + iconSize - subSize + 5;
   if (sense && sImg) {
     const sx = iconX - 3;
     ctx.save();
@@ -262,7 +264,7 @@ function drawCornerDomainBadge(ctx, dl, domImgs, boxX, boxY, boxW, boxH) {
     ctx.beginPath();
     ctx.arc(sx + subSize / 2, subY + subSize / 2, subSize / 2, 0, Math.PI * 2);
     ctx.clip();
-    ctx.drawImage(sImg, sx, subY, subSize, subSize);
+    drawImageCrisp(ctx, sImg, sx, subY, subSize, subSize);
     ctx.restore();
     ctx.save();
     ctx.beginPath();
@@ -275,7 +277,7 @@ function drawCornerDomainBadge(ctx, dl, domImgs, boxX, boxY, boxW, boxH) {
     ctx.restore();
   }
   if (realm && rImg) {
-    const rx = iconX + iconSize - subSize + 3;
+    const rx = iconX + iconSize - subSize + 4;
     ctx.save();
     ctx.beginPath();
     ctx.arc(rx + subSize / 2, subY + subSize / 2, subSize / 2 + 1.2, 0, Math.PI * 2);
@@ -284,7 +286,7 @@ function drawCornerDomainBadge(ctx, dl, domImgs, boxX, boxY, boxW, boxH) {
     ctx.beginPath();
     ctx.arc(rx + subSize / 2, subY + subSize / 2, subSize / 2, 0, Math.PI * 2);
     ctx.clip();
-    ctx.drawImage(rImg, rx, subY, subSize, subSize);
+    drawImageCrisp(ctx, rImg, rx, subY, subSize, subSize);
     ctx.restore();
     ctx.save();
     ctx.beginPath();
@@ -298,8 +300,8 @@ function drawCornerDomainBadge(ctx, dl, domImgs, boxX, boxY, boxW, boxH) {
   }
 
   // Nhãn LINH VỰC + Hệ Vực + Tổng Linh Mạch
-  const txtX = iconX + iconSize + 7;
-  const txtW = boxX + boxW - txtX - 5;
+  const txtX = iconX + iconSize + 9;
+  const txtW = boxX + boxW - txtX - 4;
   const lmTotal = domain.base_energy >= 999 ? '∞' : (Number(domain.base_energy || 3) + Number(sense?.bonus_energy || 0));
 
   ctx.textAlign = 'left';
@@ -458,9 +460,9 @@ export async function renderBattleCard(battleResult, options = {}) {
 
   // Tải song song avatar, ảnh pet, 6 icon trang bị, 6 icon Linh Vực/Thần Thức/Thần Cảnh và mini icon Pet thắng cuộc
   const loadEquipIcons = (eq) => Promise.all([
-    eq?.weapon?.item_id ? loadImageSafe(`items/${eq.weapon.item_id}.png`, 2000, null) : null,
-    eq?.gem?.item_id ? loadImageSafe(`items/${eq.gem.item_id}.png`, 2000, null) : null,
-    eq?.soul?.item_id ? loadImageSafe(`items/${eq.soul.item_id}.png`, 2000, null) : null,
+    eq?.weapon ? loadImageSafe(resolveEquipItemAsset(eq.weapon), 2000, null) : null,
+    eq?.gem ? loadImageSafe(resolveEquipItemAsset(eq.gem), 2000, null) : null,
+    eq?.soul ? loadImageSafe(resolveEquipItemAsset(eq.soul), 2000, null) : null,
   ]);
   const loadDomainIcons = (dl) => Promise.all([
     dl?.domain?.domain_id ? loadImageSafe(`domains/${dl.domain.domain_id}.png`, 2000, null) : null,
@@ -468,18 +470,22 @@ export async function renderBattleCard(battleResult, options = {}) {
     dl?.realm?.realm_id ? loadImageSafe(`domains/${dl.realm.realm_id}.png`, 2000, null) : null,
   ]);
 
+  const isHonNguyenFighter = (f) => Boolean(
+    f?.isHonNguyen || f?.is_hon_nguyen || String(f?.petRarity || '').includes('Hồn Nguyên'),
+  );
+
   const [atkAv, defAv, atkFrameOverlay, defFrameOverlay, atkPetImg, defPetImg, atkEqImgs, defEqImgs, atkDomImgs, defDomImgs, winnerPetMiniIcon, gD, gC, gB, gA, gS] = await Promise.all([
     loadImageSafe(atk.avatarUrl, 1200, atk.id === FUYUMI_USER_ID ? 'fuyumi_avatar.png' : 'default_avatar.png'),
     loadImageSafe(def.avatarUrl, 1200, def.id === FUYUMI_USER_ID ? 'fuyumi_avatar.png' : 'default_avatar.png'),
     preloadAvatarFrameOverlay(atk.avatarFrame),
     preloadAvatarFrameOverlay(def.avatarFrame),
-    loadImageSafe(resolvePetAsset(atk.petType, atk.isEvolved, Boolean(atk.isHonNguyen)), 1500, 'pets/hoa_thach_nham_nham.png'),
-    loadImageSafe(resolvePetAsset(def.petType, def.isEvolved, Boolean(def.isHonNguyen)), 1500, 'pets/hoa_thach_nham_nham.png'),
+    loadImageSafe(resolvePetAsset(atk.petType, atk.isEvolved, isHonNguyenFighter(atk)), 1500, 'pets/hoa_thach_nham_nham.png'),
+    loadImageSafe(resolvePetAsset(def.petType, def.isEvolved, isHonNguyenFighter(def)), 1500, 'pets/hoa_thach_nham_nham.png'),
     loadEquipIcons(atk.equipment),
     loadEquipIcons(def.equipment),
     loadDomainIcons(atkDomainLoadout),
     loadDomainIcons(defDomainLoadout),
-    loadBadgeImage(resolvePetMiniIconAsset(winnerPetType, Boolean(winnerCombatant.isHonNguyen))),
+    loadBadgeImage(resolvePetMiniIconAsset(winnerPetType, isHonNguyenFighter(winnerCombatant))),
     loadBadgeImage('badges/grade_d.png'),
     loadBadgeImage('badges/grade_c.png'),
     loadBadgeImage('badges/grade_b.png'),
@@ -511,7 +517,7 @@ export async function renderBattleCard(battleResult, options = {}) {
   ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
 
   // Khung viền ngoài thanh lịch (vẽ Hồn Nguyên battle_border ở lớp cuối cùng)
-  const hnActor = [atk, def].find((f) => Boolean(f?.isHonNguyen || String(f?.petRarity || '').includes('Hồn Nguyên')));
+  const hnActor = [atk, def].find((f) => isHonNguyenFighter(f));
   let hnBorderImg = null;
   if (hnActor) {
     const petSpecific = hnActor.petType ? `battle_borders/battle_border_hon_nguyen_${hnActor.petType}.webp` : null;
@@ -630,7 +636,7 @@ export async function renderBattleCard(battleResult, options = {}) {
     ctx.lineWidth = 1.2;
     ctx.stroke();
 
-    if (fighter.isEvolved || fighter.petType === 'cuu_vi_hong_ho') {
+    if (fighter.isEvolved || isHonNguyenFighter(fighter) || fighter.petType === 'cuu_vi_hong_ho') {
       drawElementalPetBorderFX(ctx, petBoxX, petBoxY, petBoxW, petBoxH, 12, fighter.element, {
         allowShadowBlur: false,
         lineWidth: 2.2,
@@ -638,16 +644,16 @@ export async function renderBattleCard(battleResult, options = {}) {
     }
 
     if (petImg) {
-      const maxW = 152;
-      const maxH = 136;
+      const maxW = 166;
+      const maxH = 152;
       const asp = petImg.width / petImg.height;
       const dw = asp > maxW / maxH ? maxW : maxH * asp;
       const dh = asp > maxW / maxH ? maxW / asp : maxH;
       ctx.save();
-      if (isFinal && !isWinner) ctx.globalAlpha = 0.78;
+      if (isFinal && !isWinner) ctx.globalAlpha = 0.94;
       ctx.shadowColor = rStyle.color;
       ctx.shadowBlur = 0;
-      ctx.drawImage(petImg, petBoxX + (petBoxW - dw) / 2, petBoxY + 12 + (petBoxH - 12 - dh) / 2, dw, dh);
+      drawImageCrisp(ctx, petImg, petBoxX + (petBoxW - dw) / 2, petBoxY + 8 + (petBoxH - 10 - dh) / 2, dw, dh);
       ctx.restore();
     }
 
@@ -799,7 +805,10 @@ export async function renderBattleCard(battleResult, options = {}) {
     eqDefs.forEach((slot, idx) => {
       const sx = x + 16 + idx * (eqSlotW + eqGap);
       const item = fighter.equipment?.[slot.key] || null;
-      const itemRar = item ? (RARITY_ACCENTS[normalizeRarityKey(item.rarity)] || RARITY_ACCENTS.common) : null;
+      const itemRarKey = item
+        ? normalizeRarityKey(item.display_rarity_key || ((item.is_evolved || item.isEvolved) ? 'evolved_supreme' : item.rarity))
+        : null;
+      const itemRar = item ? (RARITY_ACCENTS[itemRarKey] || RARITY_ACCENTS.common) : null;
 
       drawRoundRect(ctx, sx, eqY, eqSlotW, eqSlotH, 8);
       if (item) {
@@ -823,17 +832,19 @@ export async function renderBattleCard(battleResult, options = {}) {
         const nm = sanitizeText(item.item_name || '').replace(/[«»]/g, '').trim();
         if (slot.img) {
           ctx.save();
-          drawRoundRect(ctx, sx + 8, eqY + 8, 32, 32, 6);
+          drawRoundRect(ctx, sx + 6, eqY + 6, 42, 42, 7);
           ctx.clip();
-          ctx.drawImage(slot.img, sx + 8, eqY + 8, 32, 32);
+          drawImageCrisp(ctx, slot.img, sx + 6, eqY + 6, 42, 42);
           ctx.restore();
 
-          ctx.textAlign = 'left';
-          ctx.textBaseline = 'middle';
-          ctx.font = `bold 8.8px ${FONT_FAMILY}`;
-          ctx.fillStyle = itemRar.text;
-          ctx.fillText(slot.label, sx + 45, eqY + 24);
-          drawGradeBadgeCanvas(ctx, gradeBadges, item.enchant_grade || 'D', sx + 26, eqY + 26, 16);
+          drawAutoFitSingleLineText(ctx, slot.label, sx + 52, eqY + 22, eqSlotW - 56, {
+            maxFont: 8.8,
+            minFont: 6.8,
+            weight: 'bold',
+            align: 'left',
+            color: itemRar.text,
+          });
+          drawGradeBadgeCanvas(ctx, gradeBadges, item.enchant_grade || 'D', sx + 36, eqY + 35, 15);
         } else {
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
@@ -843,7 +854,7 @@ export async function renderBattleCard(battleResult, options = {}) {
           drawGradeBadgeCanvas(ctx, gradeBadges, item.enchant_grade || 'D', sx + eqSlotW - 21, eqY + 5, 15);
         }
 
-        drawAutoFitSingleLineText(ctx, nm, sx + eqSlotW / 2, eqY + 61, eqSlotW - 10, {
+        drawAutoFitSingleLineText(ctx, nm, sx + eqSlotW / 2, eqY + 64, eqSlotW - 10, {
           maxFont: 9.5,
           minFont: 6.0,
           weight: 'bold',
@@ -1006,7 +1017,7 @@ export async function renderBattleCard(battleResult, options = {}) {
         ctx.save();
         drawRoundRect(ctx, ix, dIconY, dIconSize, dIconSize, 6);
         ctx.clip();
-        ctx.drawImage(img, ix, dIconY, dIconSize, dIconSize);
+        drawImageCrisp(ctx, img, ix, dIconY, dIconSize, dIconSize);
         ctx.restore();
         drawRoundRect(ctx, ix, dIconY, dIconSize, dIconSize, 6);
         ctx.strokeStyle = borderCol;
@@ -1188,7 +1199,7 @@ export async function renderBattleCard(battleResult, options = {}) {
   }
   ctx.restore();
   if (hnBorderImg) {
-    ctx.drawImage(hnBorderImg, 0, 0, LOGICAL_W, LOGICAL_H);
+    drawImageCrisp(ctx, hnBorderImg, 0, 0, LOGICAL_W, LOGICAL_H);
   }
 
     return encodeCanvas(canvas, format, options.webpQuality ?? dims.webpQuality);

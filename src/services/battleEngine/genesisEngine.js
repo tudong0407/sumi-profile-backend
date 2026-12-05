@@ -568,7 +568,9 @@ const RAW_GENESIS_SKILLS = [
     onBattleStart(ctx) {
       const { actor, scale, log } = ctx;
       const tails = ctx.pairCtx.hasEnemyGenesis ? 3 : 9;
-      actor.state.immortalHits = Math.max(actor.state.immortalHits || 0, tails);
+      if ((actor.state?.antiImmortalityTurns || 0) <= 0) {
+        actor.state.immortalHits = Math.max(actor.state.immortalHits || 0, tails);
+      }
       addCombatantStatPct(actor, 'atk', scale(0.80, 'selfStat'));
       addCombatantStatPct(actor, 'def', scale(0.80, 'selfStat'));
       addCombatantStatPct(actor, 'spd', scale(0.80, 'selfStat'));
@@ -576,12 +578,12 @@ const RAW_GENESIS_SKILLS = [
       g.trueDmgResistBonus = Math.max(g.trueDmgResistBonus, scale(1.0, 'selfDr'));
       g.dotResistBonus = Math.max(g.dotResistBonus, scale(1.0, 'selfDr'));
       ctx.shield(actor, actor.maxHp * scale(0.90, 'selfShield'), 'Đế Sắc Hộ Thuẫn');
-      log(`Cửu Vĩ Đế Sắc (${tails} Vĩ Bất Tử)`);
+      log(`Cửu Vĩ Đế Sắc (${(actor.state?.antiImmortalityTurns || 0) > 0 ? 'Bị Khóa Bất Tử' : `${tails} Vĩ Bất Tử`})`);
     },
     onTurnStart(ctx) {
       const { actor, target, turnNumber, scale, log } = ctx;
       const g = getOrCreateGenesisState(actor);
-      if (!ctx.pairCtx.hasEnemyGenesis && turnNumber > 1 && turnNumber % 3 === 0) {
+      if (!ctx.pairCtx.hasEnemyGenesis && turnNumber > 1 && turnNumber % 3 === 0 && (actor.state?.antiImmortalityTurns || 0) <= 0) {
         actor.state.immortalHits = Math.min(9, (actor.state.immortalHits || 0) + 2);
         log('Tái Tạo +2 Vĩ Bất Tử');
       }
@@ -737,6 +739,7 @@ const RAW_GENESIS_SKILLS = [
     },
     onFatalCheck(ctx) {
       const { actor, scale, log } = ctx;
+      if ((actor.state?.antiImmortalityTurns || 0) > 0) return null;
       const g = getOrCreateGenesisState(actor);
       if ((g.flags.phoenixRebirthsLeft || 0) <= 0) return null;
       g.flags.phoenixRebirthsLeft -= 1;
