@@ -64,13 +64,13 @@ export const MOD_COMMAND_REGEXES = Object.freeze({
   unmute: `^${TARGET_USER_ID_LOOKAHEAD}[\\s\\S]*(?:\\bunmute\\b|gỡ\\s*mute|bỏ\\s*mute|hủy\\s*mute|huỷ\\s*mute|tháo\\s*xích|tháo\\s*mõm|gỡ\\s*câm|mở\\s*mõm|mở\\s*miệng|mở\\s*họng|mở\\s*mic|gỡ\\s*kh[oó]a\\s*mõm|gỡ\\s*cấm\\s*khẩu|ân\\s*xá)`,
   mute: `^${TARGET_USER_ID_LOOKAHEAD}[\\s\\S]*(?:\\bmute\\b|\\btimeout\\b|kh[oó]a\\s*mõm|bịt\\s*mõm|trói\\s*cổ|trói\\s*mõm|bịt\\s*miệng|kh[oó]a\\s*miệng|cấm\\s*khẩu|phạt\\s*im|xích\\s*mõm|bịt\\s*họng|kh[oó]a\\s*họng|kh[oó]a\\s*mic)`,
   kick: `^${TARGET_USER_ID_LOOKAHEAD}[\\s\\S]*(?:\\bkick\\b(?!\\s*hoạt)|sút\\s*(?:bay|đít|khỏi|cổ|ngay)|đuổi\\s*(?:cổ|khỏi|ra|đi|ngay)|tiễn\\s*khách|đá\\s*(?:văng|đít|ra\\s*đảo))`,
-  purge: '(?:^|\\s)(?:!|/)?(?:purge\\s*(?:[0-9]+|tin|chat|kênh)|clear\\s+(?:[0-9]+|tin|chat|kênh|msg|message)|(?:xóa|xoá|dọn|quét)\\s+(?:[0-9]+\\s*(?:tin|msg|message|câu)?|tin\\s*nhắn|hết\\s*tin|kênh\\s*chat|rác\\s*chat))(?:\\s|$|[!.?])',
+  purge: '(?:^|\\s)(?:!|/)?(?:purge\\s*(?:[0-9]+|tin|chat|kênh)|clear\\s+(?:[0-9]+\\s*(?:tin(?:\\s*nhắn)?|msg|message|câu|dòng)|[0-9]+(?=[!.?\\s]*$)|tin|chat|kênh|msg|message)|(?:xóa|xoá|dọn|quét)\\s+(?:[0-9]+\\s*(?:tin(?:\\s*nhắn)?|msg|message|câu|dòng)|[0-9]+(?=[!.?\\s]*$)|tin\\s*nhắn|hết\\s*tin|kênh\\s*chat|rác\\s*chat))(?:\\s|$|[!.?])',
   warn: `^${TARGET_USER_ID_LOOKAHEAD}[\\s\\S]*(?:\\bwarn\\b|cảnh\\s*cáo|phát\\s*cảnh\\s*cáo)`,
   rename: '(?:^|\\s)(?:đổi\\s*tên|thay\\s*tên|\\brename\\b|đặt\\s*tên|sửa\\s*tên)\\s+(?:kênh|phòng|<#[0-9]+>)',
   voice_move: `^${TARGET_USER_ID_LOOKAHEAD}[\\s\\S]*(?:kéo\\s*phòng|chuyển\\s*phòng|kéo\\s*voice|chuyển\\s*voice|\\bmove\\s*voice\\b|lôi\\s*(?:về|qua)\\s*voice|áp\\s*giải)`,
   soi: `^${TARGET_USER_ID_LOOKAHEAD}[\\s\\S]*(?:\\bsoi\\b|\\bcheck\\b\\s*(?:<@|id|hồ\\s*sơ|info|member)|hồ\\s*sơ\\s*discord|tra\\s*cứu\\s*member)`,
   other_user_mod: `^${TARGET_USER_ID_LOOKAHEAD}[\\s\\S]*(?:\\bunban\\b|\\bban\\b(?=\\s+(?:<@|[0-9][0-9]|nó|hắn))|\\bmute\\b|\\bunmute\\b|\\btimeout\\b|\\bkick\\b(?!\\s*hoạt)|\\bwarn\\b|cảnh\\s*cáo|kh[oó]a\\s*mõm|bịt\\s*mõm|cấm\\s*cửa|tiễn\\s*vong|trục\\s*xuất|sút\\s*bay|đuổi\\s*cổ|kéo\\s*voice|chuyển\\s*voice|move\\s*voice)`,
-  other_chan_mod: '(?:^|\\s)(?:!|/)?(?:purge\\s*(?:[0-9]+|tin|chat|kênh)|clear\\s+(?:[0-9]+|tin|chat|kênh|msg|message)|(?:xóa|xoá|dọn|quét)\\s+(?:[0-9]+\\s*(?:tin|msg|message|câu)?|tin\\s*nhắn|hết\\s*tin|kênh\\s*chat|rác\\s*chat)|(?:đổi\\s*tên|thay\\s*tên|\\brename\\b)\\s+(?:kênh|phòng|<#[0-9]+>))(?:\\s|$|[!.?])',
+  other_chan_mod: '(?:^|\\s)(?:!|/)?(?:purge\\s*(?:[0-9]+|tin|chat|kênh)|clear\\s+(?:[0-9]+\\s*(?:tin(?:\\s*nhắn)?|msg|message|câu|dòng)|[0-9]+(?=[!.?\\s]*$)|tin|chat|kênh|msg|message)|(?:xóa|xoá|dọn|quét)\\s+(?:[0-9]+\\s*(?:tin(?:\\s*nhắn)?|msg|message|câu|dòng)|[0-9]+(?=[!.?\\s]*$)|tin\\s*nhắn|hết\\s*tin|kênh\\s*chat|rác\\s*chat)|(?:đổi\\s*tên|thay\\s*tên|\\brename\\b)\\s+(?:kênh|phòng|<#[0-9]+>))(?:\\s|$|[!.?])',
 });
 
 const COLD_SLAY_REPLIES = Object.freeze({
@@ -539,7 +539,7 @@ export function buildUpgradedAiMentionEvent(liveEvent) {
     channelId: '{event_message_channel_id}',
     messageId: '{event_message_id}',
     message: '{event_message_content}',
-    replyContent: '{event_message_reply_to}',
+    replyToUserId: '{event_message_reply_to}',
   });
 
   els.push(

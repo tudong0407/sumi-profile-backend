@@ -378,6 +378,95 @@ test('6. 3-Tier Memory, reply_to lookup, Fuyumi priority slots, cooldown, resetA
   assert.equal(__getAiMentionTestState('555555555555555555').memory.facts_json.length, 12);
   assert.equal(__getAiMentionTestState(FUYUMI_USER_ID).memory.facts_json.length, 24);
 
+  // Bare Discord snowflake passed in replyContent (from {event_message_reply_to}) must be treated as replyToUserId, NEVER message text
+  __resetAiMentionTestStore({
+    messages: [
+      {
+        id: 1,
+        channel_id: 'ch_reply_bot',
+        message_id: 'bot_msg_1',
+        user_id: '888888888888888888',
+        author_name: 'Nhiễm Nhiễm',
+        role: 'assistant',
+        content: 'Hồ cá Linh Ngư Trì có 8 ô nuôi cá.',
+        created_at: '2026-12-05T11:00:00Z',
+      },
+    ],
+    memories: {},
+  });
+  const replyCaptured = [];
+  const replyFakeFetch = async (url, init) => {
+    replyCaptured.push(JSON.parse(init.body));
+    return new Response(
+      JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Đúng vậy. <:fox_SilvervaleCool:1571059509642919966>' }] } }] }),
+      { status: 200 },
+    );
+  };
+  await handleAiMention(
+    {
+      userId: '888888888888888888',
+      username: 'Tester',
+      channelId: 'ch_reply_bot',
+      messageId: 'm_r_1',
+      message: 'thức ăn giá bao nhiêu?',
+      replyContent: '916469360401453067',
+    },
+    { apiKey: 'test-key-123', fetchImpl: replyFakeFetch, now: () => nowMs + 20000, awaitMemoryHook: true },
+  );
+  const replyPrompt1 = replyCaptured[0].contents[0].parts[0].text;
+  assert.ok(replyPrompt1.includes('Hồ cá Linh Ngư Trì có 8 ô nuôi cá.'), 'Must look up latest bot reply in channel_id');
+  assert.equal(replyPrompt1.includes('[Tin nhắn được reply (Tin nhắn gốc)]: 916469360401453067'), false, 'Must NEVER feed bare snowflake as reply text');
+
+  // When replyToUserId has no prior DB messages in channel_id, emit clean context label (never pretend snowflake is text)
+  await handleAiMention(
+    {
+      userId: '888888888888888888',
+      username: 'Tester',
+      channelId: 'ch_empty_reply',
+      messageId: 'm_r_2',
+      message: 'nói tiếp đi',
+      replyToUserId: '916469360401453067',
+    },
+    { apiKey: 'test-key-123', fetchImpl: replyFakeFetch, now: () => nowMs + 25000, awaitMemoryHook: true },
+  );
+  const replyPrompt2 = replyCaptured[1].contents[0].parts[0].text;
+  assert.ok(replyPrompt2.includes('Đang reply tin nhắn của Nhiễm Nhiễm'), `Expected clean label, got: ${replyPrompt2}`);
+  assert.equal(replyPrompt2.includes('[Tin nhắn được reply'), false);
+
+  await handleAiMention(
+    {
+      userId: '888888888888888888',
+      username: 'Tester',
+      channelId: 'ch_empty_reply_user',
+      messageId: 'm_r_3',
+      message: 'ý bạn sao',
+      replyToUserId: '777777777777777777',
+    },
+    { apiKey: 'test-key-123', fetchImpl: replyFakeFetch, now: () => nowMs + 30000, awaitMemoryHook: true },
+  );
+  const replyPrompt3 = replyCaptured[2].contents[0].parts[0].text;
+  assert.ok(replyPrompt3.includes('Đang reply tin nhắn của user 777777777777777777'));
+
+  // TimeoutError must be handled cleanly identically to AbortError and cumulative model timeout < 45s
+  const timeoutRes = await handleAiMention(
+    {
+      userId: FUYUMI_USER_ID,
+      channelId: 'ch_timeout',
+      message: '<@916469360401453067> test timeout',
+    },
+    {
+      apiKey: 'test-key-123',
+      fetchImpl: async () => {
+        const err = new Error('Signal timed out');
+        err.name = 'TimeoutError';
+        throw err;
+      },
+      now: () => nowMs + 35000,
+    },
+  );
+  assert.equal(timeoutRes.success, true);
+  assert.equal(timeoutRes.fallback_used, true);
+
   __resetAiMentionTestStore(null);
   __setSupabaseMockForAiMention(undefined);
 });
@@ -472,6 +561,9 @@ test('8. BotGhost AI Mention builder removes dead/insecure nodes, tightens mod r
     assert.ok(ro.headers.some((h) => h.key.toLowerCase() === 'x-api-key' && h.value === '{SECRET_BACKEND_KEY}'));
     const timeoutVal = Number(ro.options?.timeout);
     assert.ok(timeoutVal >= 45000 && timeoutVal <= 50000, `Expected 45-50s timeout, got ${ro.options?.timeout}`);
+    const parsedRawBody = JSON.parse(ro.rawBody);
+    assert.equal(parsedRawBody.replyToUserId, '{event_message_reply_to}', 'Must pass {event_message_reply_to} as replyToUserId');
+    assert.equal('replyContent' in parsedRawBody, false, 'Must NOT pass {event_message_reply_to} as replyContent');
   }
 
   const aiReplyNodes = built.elements.filter((e) => e.type === 'action' && e.data?.data?.type === 'advanced_message' && /ai_res\.response\.reply/.test(JSON.stringify(e.data.data)));
@@ -497,6 +589,9 @@ test('8. BotGhost AI Mention builder removes dead/insecure nodes, tightens mod r
 
   const safeChatSamples = [
     '<@916469360401453067> clear tháp 3v3 cần đội hình gì?',
+    '<@916469360401453067> clear 30 ải tournament mất bao lâu?',
+    '<@916469360401453067> xóa 3 debuff trong battle dùng gì?',
+    '<@916469360401453067> dọn 4 ô quán tốn bao nhiêu LT?',
     '<@916469360401453067> ban ngày đi farm lời hơn hay ban đêm?',
     '<@916469360401453067> mở khóa lò luyện đan thứ 2 cần lv mấy?',
     '<@916469360401453067> kick hoạt linh mạch lúc mấy giờ?',
@@ -530,10 +625,16 @@ test('8. BotGhost AI Mention builder removes dead/insecure nodes, tightens mod r
   assert.equal(new RegExp(MOD_COMMAND_REGEXES.mute.trim(), 'i').test('<@916469360401453067> mute <@123456789012345678> 5p'), true);
   assert.equal(new RegExp(MOD_COMMAND_REGEXES.unmute.trim(), 'i').test('<@916469360401453067> unmute <@123456789012345678>'), true);
   assert.equal(new RegExp(MOD_COMMAND_REGEXES.purge.trim(), 'i').test('<@916469360401453067> clear 20 tin'), true);
+  assert.equal(new RegExp(MOD_COMMAND_REGEXES.purge.trim(), 'i').test('<@916469360401453067> xóa 20'), true);
   assert.equal(new RegExp(MOD_COMMAND_REGEXES.purge.trim(), 'i').test('<@916469360401453067> purge 15'), true);
   assert.equal(new RegExp(MOD_COMMAND_REGEXES.warn.trim(), 'i').test('<@916469360401453067> warn <@123456789012345678>'), true);
   assert.equal(new RegExp(MOD_COMMAND_REGEXES.other_user_mod.trim(), 'i').test('<@916469360401453067> ban <@123456789012345678>'), true);
   assert.equal(new RegExp(MOD_COMMAND_REGEXES.other_chan_mod.trim(), 'i').test('<@916469360401453067> clear 20 tin'), true);
+  assert.equal(new RegExp(MOD_COMMAND_REGEXES.other_chan_mod.trim(), 'i').test('<@916469360401453067> xóa 20'), true);
+  assert.equal(new RegExp(MOD_COMMAND_REGEXES.other_chan_mod.trim(), 'i').test('<@916469360401453067> purge 15'), true);
+
+  // Verify no Cyrillic characters exist in aiKnowledgeBase slices
+  assert.equal(/[\u0400-\u04FF]/.test(Object.values(AI_KNOWLEDGE_SLICES).join('\n')), false, 'No Cyrillic lookalikes allowed in aiKnowledgeBase');
 
   // LZString roundtrip
   const comp = LZString.compressToBase64(jsonStr);

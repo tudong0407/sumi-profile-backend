@@ -30,9 +30,9 @@ export const MAX_USER_FACTS_FUYUMI = 24;
 export const MAX_USER_FACTS_DEFAULT = 12;
 
 export const VERIFIED_GEMINI_MODELS = Object.freeze([
-  Object.freeze({ id: 'gemini-3.6-flash', supportsThinking: true, timeoutMs: 18000 }),
-  Object.freeze({ id: 'gemini-3.5-flash', supportsThinking: true, timeoutMs: 16000 }),
-  Object.freeze({ id: 'gemini-3.5-flash-lite', supportsThinking: false, timeoutMs: 12000 }),
+  Object.freeze({ id: 'gemini-3.6-flash', supportsThinking: true, timeoutMs: 15000 }),
+  Object.freeze({ id: 'gemini-3.5-flash', supportsThinking: true, timeoutMs: 13000 }),
+  Object.freeze({ id: 'gemini-3.5-flash-lite', supportsThinking: false, timeoutMs: 11000 }),
 ]);
 
 const CUSTOM_EMOTE_TOKEN_RE = /<a?:[a-zA-Z0-9_]+:[0-9]+>/g;
@@ -327,6 +327,8 @@ function formatMemoryContextBlock({ channelMsgs = [], userMsgs = [], replyContex
 
   if (replyContext && replyContext.content) {
     lines.push(`[Tin nhắn được reply (${replyContext.author || 'Ẩn danh'})]: ${replyContext.content}`);
+  } else if (replyContext && replyContext.contextLabel) {
+    lines.push(`[Ngữ cảnh reply]: ${replyContext.contextLabel}`);
   }
 
   const userOnly = [];
@@ -395,7 +397,37 @@ function buildUpdatedSummary(prevSummary, userMsg, { isFuyumi = false } = {}) {
   return `${prefix}: ${clean}`.slice(0, 280);
 }
 
-async function loadThreeTierMemory(db, { userId, channelId, replyToMessageId, replyContent, replyAuthor }) {
+function normalizeReplyInputs({ replyToUserId, replyContent } = {}) {
+  let resolvedReplyToUserId = /^[0-9]{15,22}$/.test(String(replyToUserId || '').trim())
+    ? String(replyToUserId).trim()
+    : null;
+  let cleanReplyContent = typeof replyContent === 'string' ? replyContent.trim() : '';
+
+  if (cleanReplyContent && /^[0-9]{15,22}$/.test(cleanReplyContent)) {
+    if (!resolvedReplyToUserId) resolvedReplyToUserId = cleanReplyContent;
+    cleanReplyContent = '';
+  } else if (/^\{[a-zA-Z0-9_.]+\}$/.test(cleanReplyContent)) {
+    cleanReplyContent = '';
+  }
+
+  return { resolvedReplyToUserId, cleanReplyContent };
+}
+
+function buildReplyUserFallback(replyToUserId) {
+  if (!replyToUserId) return null;
+  const isBot = replyToUserId === NHIEM_NHIEM_BOT_ID;
+  return {
+    author: isBot ? 'Nhiễm Nhiễm' : `User ${replyToUserId}`,
+    content: '',
+    contextLabel: isBot
+      ? 'Đang reply tin nhắn của Nhiễm Nhiễm'
+      : `Đang reply tin nhắn của user ${replyToUserId}`,
+  };
+}
+
+async function loadThreeTierMemory(db, { userId, channelId, replyToMessageId, replyToUserId, replyContent, replyAuthor }) {
+  const { resolvedReplyToUserId, cleanReplyContent } = normalizeReplyInputs({ replyToUserId, replyContent });
+
   if (!db && memAiStore) {
     const chanMsgs = memAiStore.messages
       .filter((m) => String(m.channel_id) === String(channelId))
@@ -409,12 +441,31 @@ async function loadThreeTierMemory(db, { userId, channelId, replyToMessageId, re
       .slice(0, TIER2_USER_ROW_LIMIT)
       .reverse();
 
-    let replyTarget = replyContent ? { author: replyAuthor || 'Tin nhắn gốc', content: String(replyContent) } : null;
+    let replyTarget = cleanReplyContent ? { author: replyAuthor || 'Tin nhắn gốc', content: cleanReplyContent } : null;
     if (!replyTarget?.content && replyToMessageId) {
       const foundReply = memAiStore.messages.find((m) => String(m.message_id) === String(replyToMessageId));
       if (foundReply) {
         replyTarget = { author: foundReply.author_name || foundReply.user_id, content: foundReply.content };
       }
+    }
+    if (!replyTarget?.content && resolvedReplyToUserId && channelId) {
+      const isBot = resolvedReplyToUserId === NHIEM_NHIEM_BOT_ID;
+      const foundByUser = memAiStore.messages
+        .filter((m) => {
+          if (String(m.channel_id) !== String(channelId)) return false;
+          if (isBot) return m.role === 'assistant' || String(m.user_id) === NHIEM_NHIEM_BOT_ID;
+          return m.role === 'user' && String(m.user_id) === resolvedReplyToUserId;
+        })
+        .sort((a, b) => Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0))[0];
+      if (foundByUser?.content) {
+        replyTarget = {
+          author: foundByUser.author_name || (isBot ? 'Nhiễm Nhiễm' : foundByUser.user_id),
+          content: foundByUser.content,
+        };
+      }
+    }
+    if (!replyTarget && resolvedReplyToUserId) {
+      replyTarget = buildReplyUserFallback(resolvedReplyToUserId);
     }
 
     const userMem = memAiStore.memories.get(String(userId)) || { facts_json: [], summary: '' };
@@ -425,10 +476,27 @@ async function loadThreeTierMemory(db, { userId, channelId, replyToMessageId, re
     return {
       chanMsgs: [],
       userMsgs: [],
-      replyTarget: replyContent ? { author: replyAuthor || 'Tin nhắn gốc', content: String(replyContent) } : null,
+      replyTarget: cleanReplyContent
+        ? { author: replyAuthor || 'Tin nhắn gốc', content: cleanReplyContent }
+        : buildReplyUserFallback(resolvedReplyToUserId),
       userMem: { facts_json: [], summary: '' },
     };
   }
+
+  const replyUserQuery = (!cleanReplyContent && resolvedReplyToUserId && channelId)
+    ? (() => {
+        let q = db
+          .from('ai_chat_messages')
+          .select('author_name, user_id, role, content, created_at')
+          .eq('channel_id', String(channelId));
+        if (resolvedReplyToUserId === NHIEM_NHIEM_BOT_ID) {
+          q = q.eq('role', 'assistant');
+        } else {
+          q = q.eq('user_id', resolvedReplyToUserId).eq('role', 'user');
+        }
+        return q.order('created_at', { ascending: false }).limit(1).maybeSingle();
+      })()
+    : Promise.resolve({ data: null });
 
   const queries = [
     channelId
@@ -451,7 +519,7 @@ async function loadThreeTierMemory(db, { userId, channelId, replyToMessageId, re
       .select('user_id, facts_json, summary, updated_at')
       .eq('user_id', String(userId))
       .maybeSingle(),
-    (!replyContent && replyToMessageId)
+    (!cleanReplyContent && replyToMessageId)
       ? db
           .from('ai_chat_messages')
           .select('author_name, user_id, content')
@@ -459,9 +527,19 @@ async function loadThreeTierMemory(db, { userId, channelId, replyToMessageId, re
           .limit(1)
           .maybeSingle()
       : Promise.resolve({ data: null }),
+    replyUserQuery,
   ];
 
-  const [chanRes, userRes, memRes, replyRes] = await Promise.allSettled(queries);
+  const queryLabels = ['chanMsgs', 'userMsgs', 'userMem', 'replyByMessageId', 'replyByUserId'];
+  const results = await Promise.allSettled(queries);
+  results.forEach((res, idx) => {
+    if (res.status === 'rejected') {
+      console.warn(`[AiMention] ${queryLabels[idx]} rejected:`, res.reason?.message || res.reason);
+    } else if (res.value?.error) {
+      console.warn(`[AiMention] ${queryLabels[idx]} error:`, res.value.error.message || res.value.error);
+    }
+  });
+  const [chanRes, userRes, memRes, replyRes, replyUserRes] = results;
 
   const chanMsgs = chanRes.status === 'fulfilled' && Array.isArray(chanRes.value?.data)
     ? [...chanRes.value.data].reverse()
@@ -471,15 +549,25 @@ async function loadThreeTierMemory(db, { userId, channelId, replyToMessageId, re
     : [];
   const memRow = memRes.status === 'fulfilled' ? memRes.value?.data : null;
   const replyRow = replyRes.status === 'fulfilled' ? replyRes.value?.data : null;
+  const replyUserRow = replyUserRes.status === 'fulfilled' ? replyUserRes.value?.data : null;
 
-  let replyTarget = replyContent
-    ? { author: replyAuthor || 'Tin nhắn gốc', content: String(replyContent) }
+  let replyTarget = cleanReplyContent
+    ? { author: replyAuthor || 'Tin nhắn gốc', content: cleanReplyContent }
     : null;
   if (!replyTarget?.content && replyRow?.content) {
     replyTarget = {
       author: replyRow.author_name || replyRow.user_id || 'Tin nhắn gốc',
       content: replyRow.content,
     };
+  }
+  if (!replyTarget?.content && replyUserRow?.content) {
+    replyTarget = {
+      author: replyUserRow.author_name || (resolvedReplyToUserId === NHIEM_NHIEM_BOT_ID ? 'Nhiễm Nhiễm' : replyUserRow.user_id) || 'Tin nhắn gốc',
+      content: replyUserRow.content,
+    };
+  }
+  if (!replyTarget && resolvedReplyToUserId) {
+    replyTarget = buildReplyUserFallback(resolvedReplyToUserId);
   }
 
   return {
@@ -551,14 +639,17 @@ async function persistAiMentionMemory(db, {
   if (!db) return;
 
   try {
-    await db.from('ai_chat_messages').insert(chatRows);
+    const insertRes = await db.from('ai_chat_messages').insert(chatRows);
+    if (insertRes?.error) {
+      console.warn('[AiMention] Failed saving ai_chat_messages:', insertRes.error.message || insertRes.error);
+    }
   } catch (err) {
     console.warn('[AiMention] Failed saving ai_chat_messages:', err.message);
   }
 
   if (changed || nextSummary) {
     try {
-      await db.from('ai_user_memory').upsert(
+      const upsertRes = await db.from('ai_user_memory').upsert(
         {
           user_id: String(userId),
           facts_json: facts,
@@ -567,6 +658,9 @@ async function persistAiMentionMemory(db, {
         },
         { onConflict: 'user_id' },
       );
+      if (upsertRes?.error) {
+        console.warn('[AiMention] Failed upserting ai_user_memory:', upsertRes.error.message || upsertRes.error);
+      }
     } catch (err) {
       console.warn('[AiMention] Failed upserting ai_user_memory:', err.message);
     }
@@ -581,7 +675,7 @@ function getModelChainFromEnv() {
   return ids.map((id) => ({
     id,
     supportsThinking: !id.includes('lite'),
-    timeoutMs: 18000,
+    timeoutMs: 13000,
   }));
 }
 
@@ -670,7 +764,8 @@ async function callGeminiWithFallback({
           usedSearch,
         };
       } catch (err) {
-        lastError = `${modelSpec.id}:${err?.name === 'AbortError' ? 'timeout' : err.message}`;
+        const isTimeout = err?.name === 'AbortError' || err?.name === 'TimeoutError';
+        lastError = `${modelSpec.id}:${isTimeout ? 'timeout' : err.message}`;
         break;
       }
     }
@@ -702,10 +797,16 @@ export async function resetAiMemory(userId, opts = {}) {
     memAiStore.messages = memAiStore.messages.filter((m) => String(m.user_id) !== cleanId);
   } else if (db) {
     try {
-      await Promise.all([
+      const [memDelRes, msgDelRes] = await Promise.all([
         db.from('ai_user_memory').delete().eq('user_id', cleanId),
         db.from('ai_chat_messages').delete().eq('user_id', cleanId),
       ]);
+      if (memDelRes?.error) {
+        console.warn('[AiMention] resetAiMemory ai_user_memory error:', memDelRes.error.message || memDelRes.error);
+      }
+      if (msgDelRes?.error) {
+        console.warn('[AiMention] resetAiMemory ai_chat_messages error:', msgDelRes.error.message || msgDelRes.error);
+      }
     } catch (err) {
       console.warn('[AiMention] resetAiMemory DB warning:', err.message);
     }
@@ -755,9 +856,10 @@ export async function handleAiMention(payload = {}, opts = {}) {
   const replyToMessageId = payload.replyToMessageId || payload.reply_to_message_id ? String(payload.replyToMessageId || payload.reply_to_message_id).trim() : null;
   const rawMessage = String(payload.message ?? payload.content ?? '').trim();
   const cleanedMessage = stripBotMention(rawMessage);
-  const replyContent = typeof (payload.replyContent ?? payload.reply_content) === 'string'
-    ? String(payload.replyContent ?? payload.reply_content).trim()
-    : '';
+  const { resolvedReplyToUserId: replyToUserId, cleanReplyContent: replyContent } = normalizeReplyInputs({
+    replyToUserId: payload.replyToUserId ?? payload.reply_to_user_id,
+    replyContent: payload.replyContent ?? payload.reply_content,
+  });
   const replyAuthor = pickCleanDisplayValue(payload.replyAuthor || payload.reply_author || '');
 
   // Kiểm tra yêu cầu reset bộ nhớ cá nhân (tuyệt đối không đánh nhầm "reset bí cảnh", "reset tháp"...)
@@ -789,11 +891,17 @@ export async function handleAiMention(payload = {}, opts = {}) {
     userId,
     channelId,
     replyToMessageId,
+    replyToUserId,
     replyContent,
     replyAuthor,
   });
 
-  const hasReply = Boolean(replyToMessageId || memoryState.replyTarget?.content);
+  const hasReply = Boolean(
+    replyToMessageId
+    || replyToUserId
+    || memoryState.replyTarget?.content
+    || memoryState.replyTarget?.contextLabel
+  );
   const thinkingLevel = classifyThinkingLevel(rawMessage, {
     hasReply,
     recentTurns: Math.floor((memoryState.userMsgs?.length || 0) / 2),

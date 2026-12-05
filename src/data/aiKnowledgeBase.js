@@ -99,7 +99,7 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
   ].join('\n'),
 
   tournament: [
-    '[ĐẤU TRƯỜNG ROGUELIKE ĐỘI HÌNH ẢО 30 ẢI] (/tournament):',
+    '[ĐẤU TRƯỜNG ROGUELIKE ĐỘI HÌNH ẢO 30 ẢI] (/tournament):',
     '• Chinh phục 30 Ải (6 Chương × 5 Ải), Solo 1p hoặc Party 2–3p, 2 lượt/ngày; cô lập 100% (tourn_) khỏi túi đồ thật. Ver 2.3 hoàn thiện 30/30 Battle Cards + Deck Canvas trực quan.',
     '• Đầu mỗi ải hồi 100% MaxHP; mỗi chương có 1 lần Đổi Lại Thẻ; hạn chọn thẻ 90s (AFK >=5 lần tự chọn liên tiếp bị đóng băng thưởng). Trùm xuất hiện ở ải 5, 10, 15, 20, 25, 30 kèm Battle Card & Web Log.',
     '• Tổng kết nhận tối đa trần cứng 15.000 LT/người/lượt (sau mọi buff), Mảnh Hỗn Độn, Mảnh Chân Thần Binh. Dùng Thẻ Chiêu Chiến Vạn Giới (Lv.25+, tối đa 1/ngày & 2/tuần) để thêm lượt.',
