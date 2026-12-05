@@ -153,7 +153,9 @@ export function cacheTeamBattle(battleId, result) {
     if (!oldest) break;
     teamBattleCache.delete(oldest);
   }
-  teamBattleCache.set(battleId, { result, createdAt: Date.now() });
+  const now = Date.now();
+  const expiresAtMs = Number(result.expiresAtMs) || (now + BATTLE_LOG_TTL_MS);
+  teamBattleCache.set(battleId, { result, createdAt: now, expiresAtMs });
   const seenOwners = new Set();
   for (const u of [...(result.teamA || []), ...(result.teamB || [])]) {
     const uid = String(u?.ownerUserId || u?.id || '').trim();
@@ -172,7 +174,8 @@ export function cacheTeamBattle(battleId, result) {
 export function getCachedTeamBattle(battleId) {
   const entry = teamBattleCache.get(battleId);
   if (!entry) return null;
-  if (Date.now() - entry.createdAt > BATTLE_LOG_TTL_MS) {
+  const expMs = Number(entry.expiresAtMs) || (entry.createdAt + BATTLE_LOG_TTL_MS);
+  if (Date.now() > expMs) {
     teamBattleCache.delete(battleId);
     return null;
   }
@@ -1359,8 +1362,12 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
   }
   const fullBattleLog = `${teamBody}${teamFooterBlock}`;
 
+  const rawLogTtl = Number(opts.battleLogTtlMs);
+  const logTtlMs = Number.isFinite(rawLogTtl) && rawLogTtl > 0
+    ? Math.max(60_000, rawLogTtl)
+    : BATTLE_LOG_TTL_MS;
   const nowCreatedMs = Date.now();
-  const expiresAtMs = nowCreatedMs + BATTLE_LOG_TTL_MS;
+  const expiresAtMs = nowCreatedMs + logTtlMs;
 
   const result = {
     battleId,
@@ -1487,6 +1494,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       participantIds: [...new Set([...teamA, ...teamB].map((u) => u.ownerUserId || u.id).filter(Boolean))],
       payload: result,
       nowMs: nowCreatedMs,
+      ttlMs: logTtlMs,
     });
   }
   return result;
@@ -1521,7 +1529,10 @@ export async function renderSingleTeamBattleTurnOnDemand(battleId, rawTurn) {
     renderTarget: 'team_battle_turn',
     frame: frameObj,
   }));
-  if (buf) setCachedTurnBuffer(cleanId, cacheKey, buf);
+  if (buf) {
+    const remTtlMs = r.expiresAtMs ? Math.max(60_000, Number(r.expiresAtMs) - Date.now()) : BATTLE_LOG_TTL_MS;
+    setCachedTurnBuffer(cleanId, cacheKey, buf, remTtlMs);
+  }
   return buf;
 }
 
@@ -1712,6 +1723,7 @@ export async function renderTeamBattleLogHtml(battleId) {
     title: r.contextTitle || r.veinLabel || 'Chiến Báo Linh Mạch',
     subtitle: `${r.mode || 'Tổ Đội'} • ${(r.teamA || []).map((u) => u.name).join(', ')} vs ${(r.teamB || []).map((u) => u.name).join(', ')}${r.synergySummaryA ? ` • ${r.synergySummaryA}` : ''}`,
     totalTurns: r.turnCount || 1,
+    createdAtMs: r.createdAtMs || null,
     expiresAtMs: r.expiresAtMs || ((r.createdAtMs || Date.now()) + BATTLE_LOG_TTL_MS),
     renderAllUrl: `/api/vein/battle/${encodeURIComponent(cleanId)}/render-all`,
     turnImageTemplate: `/api/vein/battle/${encodeURIComponent(cleanId)}/turn/{turn}.webp`,

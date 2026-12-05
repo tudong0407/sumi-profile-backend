@@ -83,6 +83,7 @@ const EDGE_IMAGE_CACHE_PREFIXES = [
   '/api/battle/report/',
   '/api/vein/battle/',
   '/api/dungeon/boss-preview/',
+  '/api/tournament/deck-card/',
 ];
 
 const EDGE_IMAGE_CACHE_EXT_ONLY_PREFIXES = [

@@ -36,7 +36,7 @@ const drawImageCrispSafe = drawUtils.drawImageCrisp
 const LOGICAL_W = 1000;
 const LOGICAL_H = 500;
 
-const RARITY_STYLES = {
+export const RARITY_STYLES = {
   common: {
     label: 'PHÀM PHẨM',
     primary: '#94a3b8',
@@ -103,7 +103,7 @@ const RARITY_STYLES = {
   },
 };
 
-const ELEMENT_COLORS = {
+export const ELEMENT_COLORS = {
   Kim: { color: '#fbbf24', dark: '#78350f', icon: '⚔️' },
   Mộc: { color: '#4ade80', dark: '#14532d', icon: '🌿' },
   Thổ: { color: '#d97706', dark: '#451a03', icon: '🪨' },

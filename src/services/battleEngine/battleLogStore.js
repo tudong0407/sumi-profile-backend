@@ -51,7 +51,8 @@ export function getCachedTurnBuffer(battleId, key) {
   const fullKey = `${String(battleId || '').trim()}:${String(key)}`;
   const hit = frameBufferCache.get(fullKey);
   if (!hit) return null;
-  if (Date.now() - hit.createdAtMs > BATTLE_LOG_TTL_MS) {
+  const expMs = Number(hit.expiresAtMs) || (hit.createdAtMs + BATTLE_LOG_TTL_MS);
+  if (Date.now() > expMs) {
     frameBufferCache.delete(fullKey);
     return null;
   }
@@ -60,11 +61,17 @@ export function getCachedTurnBuffer(battleId, key) {
   return hit.buffer;
 }
 
-export function setCachedTurnBuffer(battleId, key, buffer) {
+export function setCachedTurnBuffer(battleId, key, buffer, ttlMs = BATTLE_LOG_TTL_MS) {
   if (!battleId || !buffer) return;
   const fullKey = `${String(battleId || '').trim()}:${String(key)}`;
   if (frameBufferCache.has(fullKey)) frameBufferCache.delete(fullKey);
-  frameBufferCache.set(fullKey, { buffer, createdAtMs: Date.now() });
+  const now = Date.now();
+  const effectiveTtlMs = Math.max(60_000, Number(ttlMs) || BATTLE_LOG_TTL_MS);
+  frameBufferCache.set(fullKey, {
+    buffer,
+    createdAtMs: now,
+    expiresAtMs: now + effectiveTtlMs,
+  });
   trimMap(frameBufferCache, MAX_FRAME_BUFFERS);
 }
 
@@ -86,6 +93,7 @@ export async function saveBattleLogRecord({
   payload,
   persist = true,
   nowMs = Date.now(),
+  ttlMs = null,
 } = {}) {
   const cleanId = String(battleId || '').trim();
   if (!cleanId || !payload) return null;
@@ -97,7 +105,8 @@ export async function saveBattleLogRecord({
   )];
 
   const createdAtMs = Number(payload.createdAtMs) || nowMs;
-  const expiresAtMs = Number(payload.expiresAtMs) || (createdAtMs + BATTLE_LOG_TTL_MS);
+  const fallbackTtlMs = Number(ttlMs) > 0 ? Math.max(60_000, Number(ttlMs)) : BATTLE_LOG_TTL_MS;
+  const expiresAtMs = Number(payload.expiresAtMs) || (createdAtMs + fallbackTtlMs);
   const enrichedPayload = {
     ...payload,
     createdAtMs,
@@ -258,7 +267,8 @@ export async function cleanupExpiredBattleLogs({ force = false, nowMs = Date.now
     if (nowMs > rec.expiresAtMs) recordCache.delete(bid);
   }
   for (const [k, hit] of frameBufferCache.entries()) {
-    if (nowMs - hit.createdAtMs > BATTLE_LOG_TTL_MS) frameBufferCache.delete(k);
+    const expMs = Number(hit.expiresAtMs) || (hit.createdAtMs + BATTLE_LOG_TTL_MS);
+    if (nowMs > expMs) frameBufferCache.delete(k);
   }
 
   if (!supabase) return { deleted: 0 };

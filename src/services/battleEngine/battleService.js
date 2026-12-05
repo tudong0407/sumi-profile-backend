@@ -222,11 +222,14 @@ export function cacheBattleReport(battleId, result, extra = {}) {
     if (!oldestKey) break;
     battleReportCache.delete(oldestKey);
   }
+  const now = Date.now();
+  const expiresAtMs = Number(result.expiresAtMs) || (now + BATTLE_CACHE_TTL_MS);
   battleReportCache.set(battleId, {
     result,
     framesMeta: extra.framesMeta || result.framesMeta || [],
     frameBuffers: extra.frameBuffers || new Map(),
-    createdAt: Date.now(),
+    createdAt: now,
+    expiresAtMs,
   });
 
   if (extra.channelId) {
@@ -247,7 +250,8 @@ export function cacheBattleReport(battleId, result, extra = {}) {
 function getCacheEntry(battleId) {
   if (!battleId || !battleReportCache.has(battleId)) return null;
   const entry = battleReportCache.get(battleId);
-  if (Date.now() - entry.createdAt > BATTLE_CACHE_TTL_MS) {
+  const expMs = Number(entry.expiresAtMs) || (entry.createdAt + BATTLE_CACHE_TTL_MS);
+  if (Date.now() > expMs) {
     battleReportCache.delete(battleId);
     return null;
   }
@@ -269,10 +273,16 @@ export function getCachedBattleFrame(battleId, frameIndex) {
   return getCachedTurnBuffer(battleId, `frame:${frameIndex}`);
 }
 
-export function setCachedBattleFrame(battleId, frameIndex, buffer) {
+export function setCachedBattleFrame(battleId, frameIndex, buffer, ttlMs = null) {
   const entry = getCacheEntry(battleId);
   if (entry && buffer) entry.frameBuffers.set(Number(frameIndex), buffer);
-  if (buffer) setCachedTurnBuffer(battleId, `frame:${frameIndex}`, buffer);
+  if (buffer) {
+    const entryExp = Number(entry?.expiresAtMs || entry?.result?.expiresAtMs || 0);
+    const derivedTtl = ttlMs !== null && ttlMs !== undefined
+      ? Math.max(60_000, Number(ttlMs) || BATTLE_LOG_TTL_MS)
+      : (entryExp > 0 ? Math.max(60_000, entryExp - Date.now()) : BATTLE_LOG_TTL_MS);
+    setCachedTurnBuffer(battleId, `frame:${frameIndex}`, buffer, derivedTtl);
+  }
 }
 
 export function getBattleFrameMeta(battleId, frameIndex, cachedReport = null) {
@@ -356,7 +366,10 @@ export async function renderSingleBattleTurnOnDemand(battleId, rawTurn) {
     format: 'webp',
     frame: frameObj,
   });
-  if (buf) setCachedTurnBuffer(cleanId, cacheKey, buf);
+  if (buf) {
+    const remTtlMs = r.expiresAtMs ? Math.max(60_000, Number(r.expiresAtMs) - Date.now()) : BATTLE_LOG_TTL_MS;
+    setCachedTurnBuffer(cleanId, cacheKey, buf, remTtlMs);
+  }
   return buf;
 }
 
@@ -549,6 +562,7 @@ export async function renderBattleLogHtml(battleId) {
     title: `${r.combatants?.attacker?.name || 'Phe Công'} vs ${r.combatants?.defender?.name || 'Phe Thủ'}`,
     subtitle: `${r.opponent_tier_label || r.mode || '1v1'} • ${r.combatants?.attacker?.petName || ''} vs ${r.combatants?.defender?.petName || ''}`,
     totalTurns: r.turnCount || 1,
+    createdAtMs: r.createdAtMs || null,
     expiresAtMs: r.expiresAtMs || ((r.createdAtMs || Date.now()) + BATTLE_LOG_TTL_MS),
     renderAllUrl: `/api/battle/logs/${encodeURIComponent(cleanId)}/render-all`,
     turnImageTemplate: `/api/battle/logs/${encodeURIComponent(cleanId)}/turn/{turn}.webp`,
@@ -2365,8 +2379,12 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
   const frame5 = frameAt(4);
   const frame6 = frameAt(5);
   const frameLast = framesMeta[framesMeta.length - 1];
+  const rawLogTtl = Number(safeOptions.battleLogTtlMs);
+  const logTtlMs = Number.isFinite(rawLogTtl) && rawLogTtl > 0
+    ? Math.max(60_000, rawLogTtl)
+    : BATTLE_LOG_TTL_MS;
   const nowCreatedMs = Date.now();
-  const expiresAtMs = nowCreatedMs + BATTLE_LOG_TTL_MS;
+  const expiresAtMs = nowCreatedMs + logTtlMs;
 
   const finalResult = {
     success: true,
@@ -2462,9 +2480,10 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
         battleId,
         battleKind: safeOptions.battleKind || (mode === 'tower' ? 'tower' : '1v1'),
         channelId,
-        participantIds: [attacker.id, defender.id],
+        participantIds: [attacker.ownerUserId || attacker.id, defender.ownerUserId || defender.id],
         payload: finalResult,
         nowMs: nowCreatedMs,
+        ttlMs: logTtlMs,
       })
     : Promise.resolve(null);
 
@@ -2490,7 +2509,7 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
       });
       if (buf) {
         frameBuffers.set(f.index, buf);
-        setCachedTurnBuffer(battleId, `frame:${f.index}`, buf);
+        setCachedTurnBuffer(battleId, `frame:${f.index}`, buf, logTtlMs);
       }
       return buf || null;
     } catch (err) {

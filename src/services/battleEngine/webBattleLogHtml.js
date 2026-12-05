@@ -32,7 +32,7 @@ export function renderExpiredBattleLogHtml(cleanId, isTeam = false) {
   const titleLabel = isTeam ? 'Nhật Ký Chiến Báo Linh Mạch' : 'Nhật Ký Trận Đấu';
   return `<!DOCTYPE html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${titleLabel} Đã Hết Hạn</title>
 <style>body{background:#0f0a1c;color:#f5e9ff;font-family:'Be Vietnam Pro','Segoe UI',system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:20px}.card{max-width:560px;background:#1a1230;border:1px solid #ec489955;border-radius:16px;padding:28px;text-align:center;box-shadow:0 12px 40px #0008}h1{color:#f472b6;font-size:1.3rem;margin-top:0}code{background:rgba(255,255,255,.08);padding:2px 6px;border-radius:5px;color:#fde047}</style></head>
-<body><div class="card"><h1>📜 ${titleLabel} Đã Quá Hạn Lưu Trữ (6 Giờ)</h1><p>Mã trận <code>${escapeHtml(cleanId)}</code> đã quá thời hạn lưu trữ tối đa 6 giờ hoặc không tồn tại.</p><p>Hãy dùng ${cmdHint} trên Discord SuMi Family để mở trận đấu mới nhé!</p></div></body></html>`;
+<body><div class="card"><h1>📜 ${titleLabel} Đã Quá Hạn Lưu Trữ</h1><p>Mã trận <code>${escapeHtml(cleanId)}</code> đã quá thời hạn lưu trữ hoặc không tồn tại.</p><p>Hãy dùng ${cmdHint} trên Discord SuMi Family để mở trận đấu mới nhé!</p></div></body></html>`;
 }
 
 function safeJsonForHtml(obj) {
@@ -164,6 +164,7 @@ export function renderInteractiveBattleLogPage({
   title,
   subtitle = '',
   totalTurns = 1,
+  createdAtMs = null,
   expiresAtMs = null,
   renderAllUrl,
   turnImageTemplate,
@@ -179,10 +180,22 @@ export function renderInteractiveBattleLogPage({
   }));
 
   const nowMs = Date.now();
-  const remMs = expiresAtMs ? Math.max(0, Number(expiresAtMs) - nowMs) : 6 * 3600 * 1000;
+  const hasExpires = expiresAtMs !== null && expiresAtMs !== undefined && Number.isFinite(Number(expiresAtMs));
+  const hasCreated = createdAtMs !== null && createdAtMs !== undefined && Number.isFinite(Number(createdAtMs));
+  const totalDurationMs = hasExpires && hasCreated
+    ? Math.max(0, Number(expiresAtMs) - Number(createdAtMs))
+    : null;
+  const remMs = hasExpires ? Math.max(0, Number(expiresAtMs) - nowMs) : (totalDurationMs ?? 6 * 3600 * 1000);
   const remHours = Math.floor(remMs / 3600000);
   const remMins = Math.floor((remMs % 3600000) / 60000);
-  const ttlText = `Lưu trữ Web: còn ${remHours}g ${remMins}p (tối đa 6 giờ)`;
+  let durLabel = '';
+  if (totalDurationMs && totalDurationMs > 0) {
+    const durHours = Math.round(totalDurationMs / 3600000);
+    durLabel = durHours >= 1
+      ? ` (tối đa ${durHours} giờ)`
+      : ` (tối đa ${Math.max(1, Math.round(totalDurationMs / 60000))} phút)`;
+  }
+  const ttlText = `Lưu trữ Web: còn ${remHours}g ${remMins}p${durLabel}`;
 
   const clientState = {
     battleId,

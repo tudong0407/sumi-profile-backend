@@ -23,10 +23,11 @@ import { applyAllSourceLtBonus } from './petBondService.js';
 import { getVnDateKey } from './questService.js';
 import { compileCombatant } from './battleEngine/statsCompiler.js';
 import { evaluateSetBonus, doesDomainMatchElement } from './battleEngine/setBonusEngine.js';
-import { simulateBattle, simulateBattleFast, withCanvasRenderSlot } from './battleEngine/battleService.js';
+import { simulateBattle, withCanvasRenderSlot } from './battleEngine/battleService.js';
 import { simulateTeamBattle } from './battleEngine/teamBattleService.js';
 import { getCachedTurnBuffer, setCachedTurnBuffer } from './battleEngine/battleLogStore.js';
 import { renderTeamBattleCard } from '../canvas/teamBattleRenderer.js';
+import { renderTournamentDeckCard } from '../canvas/tournamentDeckRenderer.js';
 import {
   PET_BY_TYPE,
   EQUIPMENT_BY_ID,
@@ -68,7 +69,44 @@ import {
   realmEmojiById,
 } from '../config/emojiHelper.js';
 
+export const TOURNAMENT_BATTLE_LOG_TTL_MS = 60 * 60 * 1000;
+const TOURNAMENT_DECK_CARD_TTL_MS = 10 * 60 * 1000;
 const ACTIVE_RUN_STATUSES = ['drafting', 'active'];
+
+export function buildTournamentDeckRevisionHash(choices = []) {
+  const normalized = Array.isArray(choices) ? choices : [];
+  return crypto
+    .createHash('sha1')
+    .update(JSON.stringify(normalized))
+    .digest('hex')
+    .slice(0, 8);
+}
+
+function buildTournamentDeckCardUrl({ runId, userId, stage, rev }) {
+  const safeRun = encodeURIComponent(String(runId || '').trim());
+  const safeUser = encodeURIComponent(String(userId || '').trim());
+  const safeStage = Math.max(0, Math.floor(Number(stage) || 0));
+  const safeRev = encodeURIComponent(String(rev || '').trim());
+  return `${PUBLIC_BASE_URL}/api/tournament/deck-card/${safeRun}/${safeUser}/${safeStage}/${safeRev}.webp`;
+}
+
+function triggerTournamentDeckPreRender({ runId, userId, stage, rev, deckPayload }) {
+  if (!runId || !userId || !rev || !Array.isArray(deckPayload?.choices) || deckPayload.choices.length === 0) {
+    return;
+  }
+  const cacheBucket = `deck:${runId}`;
+  const cacheSubKey = `${userId}:${stage}:${rev}`;
+  if (getCachedTurnBuffer(cacheBucket, cacheSubKey)) return;
+  void withCanvasRenderSlot(`deck:${runId}:${userId}:${stage}:${rev}`, async () => {
+    const hit = getCachedTurnBuffer(cacheBucket, cacheSubKey);
+    if (hit) return hit;
+    const buf = await renderTournamentDeckCard(deckPayload, { format: 'webp' });
+    if (buf) {
+      setCachedTurnBuffer(cacheBucket, cacheSubKey, buf, TOURNAMENT_DECK_CARD_TTL_MS);
+    }
+    return buf;
+  }).catch(() => null);
+}
 
 export function withOrderedUserLocks(participantIds, fn, opts = {}) {
   const list = Array.isArray(participantIds) ? participantIds : [participantIds];
@@ -826,7 +864,7 @@ function formatParticipantLoadoutShort(pRow) {
   return `${pEm} **${pet.pet_name}** *(Lv.${pet.level} • ${pet.star} Sao • Ấn ${pet.enchant_grade || 'C'}${tierTag})*${eqParts.length ? ` | ${eqParts.join(', ')}` : ''}${domTxt}${sealTxt}`;
 }
 
-function buildActiveHubPayload({ run, participants, callerId, runsUsedToday, bestStageToday, now, extraBannerLine = null }) {
+export function buildActiveHubPayload({ run, participants, callerId, runsUsedToday, bestStageToday, now, extraBannerLine = null }) {
   const crestEm = em('tourn_crest_emblem', em('su_arena'));
   const currentStage = Number(run.current_stage || 0);
   const nextStage = Math.min(TOURNAMENT_MAX_STAGE, currentStage + 1);
@@ -867,15 +905,17 @@ function buildActiveHubPayload({ run, participants, callerId, runsUsedToday, bes
   const rerollUsed = Boolean(callerJson.chapter_reroll_used?.[String(chapter.chapter)]);
   const rerollAvailable = currentStage > 0 && !callerPicked && !rerollUsed;
 
+  const deadlineLine = remainingSec === 0
+    ? '• **Hạn Chọn Thẻ (90s):** Đã quá hạn 90s — có thể bấm Sang Ải Tiếp ngay'
+    : `• **Hạn Chọn Thẻ (90s):** <t:${deadlineUnix}:R> *(còn ${remainingSec}s — quá hạn tự chọn Thẻ #1; AFK >= ${TOURNAMENT_AFK_FREEZE_STREAK} khóa thưởng)*`;
+
   const lines = [
-    ...(extraBannerLine ? [`• **Diễn Biến Vừa Xong:** ${extraBannerLine}`] : []),
-    `• **Mã Giải Đấu:** \`${run.run_id}\` • **Chế Độ:** ${run.party_size === 1 ? 'Đơn Đấu (Solo 1p)' : `Tổ Đội (${run.party_size} Người)`} • **Lượt Hôm Nay:** **${runsUsedToday}/${TOURNAMENT_DAILY_RUNS}**`,
-    `• **Tiến Độ Hiện Tại:** Đã vượt **Ải ${currentStage}/${TOURNAMENT_MAX_STAGE}** • **Chuẩn Bị Đánh:** **Ải ${nextStage}** *(Chương ${chapter.roman}: ${chapter.name}${stageSpec.is_boss ? ' — TRÙM CHƯƠNG' : ''})*`,
-    `• **Thủ Vệ Ải ${nextStage}:** **${stageSpec.guardian_title}** *(Hệ ${stageSpec.primary_enemy.pet.element} • ~${stageSpec.target_power.toLocaleString('vi-VN')} Lực)*`,
-    `• **Hạn Chọn Thẻ (90s):** <t:${deadlineUnix}:R> *(còn ${remainingSec}s — quá 90s tự chọn Thẻ #1; AFK >= 5 ải khóa mốc thưởng)*`,
-    '• **Trạng Thái Thành Viên & Đội Hình Ảo (Cô Lập 100%):**',
+    ...(extraBannerLine ? [`• **Vừa Xong:** ${extraBannerLine}`] : []),
+    `• **Giải \`${run.run_id}\`:** ${run.party_size === 1 ? 'Đơn Đấu (Solo 1p)' : `Tổ Đội (${run.party_size} Người)`} • **Lượt Hôm Nay:** **${runsUsedToday}/${TOURNAMENT_DAILY_RUNS}**`,
+    `• **Tiến Độ:** Đã vượt **Ải ${currentStage}/${TOURNAMENT_MAX_STAGE}** → **Ải ${nextStage}** *(Chương ${chapter.roman}: ${chapter.name}${stageSpec.is_boss ? ' — TRÙM CHƯƠNG' : ''})* • **Địch:** **${stageSpec.guardian_title}** *(Hệ ${stageSpec.primary_enemy.pet.element} • ~${stageSpec.target_power.toLocaleString('vi-VN')} Lực)*`,
+    deadlineLine,
+    '• **Đội Hình Ảo (Cô Lập 100%):**',
     ...memberLines,
-    `• **Hướng Dẫn Thao Tác:** Bấm **[Mở Bộ Thẻ Cá Nhân]** để chọn ${currentStage === 0 ? 'Linh Thú Khởi Đầu' : 'Thẻ Cơ Duyên'}; sau đó Đội Trưởng <@${run.leader_user_id}> bấm **[Sang Ải Tiếp]** hoặc **[Dừng Giải Chốt Quà]**!`,
   ];
 
   const title = `${crestEm} SẢNH ĐẤU TRƯỜNG VẠN GIỚI — ẢI ${nextStage}/${TOURNAMENT_MAX_STAGE}`;
@@ -1274,7 +1314,7 @@ async function settleTournamentRunAndBuildSummary({
     `• **Mã Giải & Quy Mô:** \`${run.run_id}\` • ${run.party_size === 1 ? 'Đơn Đấu (Solo 1p)' : `Tổ Đội (${run.party_size} Người)`} • **Mốc Ải Vượt Qua:** **${clearedStage}/${TOURNAMENT_MAX_STAGE}**`,
     `• **Tổng Sát Thương Toàn Đội:** **${partyTotalDamage.toLocaleString('vi-VN')} ST** • **Tổng Linh Thạch Phát Thưởng:** **+${partyTotalLt.toLocaleString('vi-VN')} LT**`,
     ...(battleAttachment?.webLogUrl
-      ? [`• **Chiến Báo Trùm Chương (Lưu 6h):** [Mở Nhật Ký Chi Tiết Trên Web](${battleAttachment.webLogUrl})`]
+      ? [`• **Chiến Báo Trận Cuối:** [Mở Nhật Ký Chi Tiết Trên Web](${battleAttachment.webLogUrl})`]
       : []),
     '• **Bảng Tổng Kết Vinh Danh Từng Thành Viên:**',
     ...playerLines,
@@ -1647,22 +1687,51 @@ export async function openTournamentPersonalDeck(userId, opts = {}) {
     const choices = Array.isArray(deck?.choices) ? deck.choices : [];
     const deadlineMs = run.stage_deadline_at ? Date.parse(run.stage_deadline_at) : now.getTime();
     const remainingSec = Math.max(0, Math.ceil((deadlineMs - now.getTime()) / 1000));
+    const deckStage = Number(deck?.stage ?? currentStage);
+    const rev = buildTournamentDeckRevisionHash(choices);
+    const deckImageUrl = choices.length > 0
+      ? buildTournamentDeckCardUrl({ runId: run.run_id, userId: cleanId, stage: deckStage, rev })
+      : '';
+
+    if (opts.preRender !== false && choices.length > 0) {
+      triggerTournamentDeckPreRender({
+        runId: run.run_id,
+        userId: cleanId,
+        stage: deckStage,
+        rev,
+        deckPayload: {
+          run_id: run.run_id,
+          user_id: cleanId,
+          username: pJson.username,
+          current_stage: currentStage,
+          next_stage: nextStage,
+          deck_kind: deck?.deck_kind || (currentStage === 0 ? 'starter_pet' : 'co_duyen'),
+          picked,
+          picked_index: deck?.picked_index ?? null,
+          pet: pJson.pet || null,
+          choices,
+        },
+      });
+    }
 
     const choiceLines = choices.map((c, idx) => {
       const iconEm = c.category === 'starter_pet'
         ? petEmoji(c.pet_type, em('tourn_crest_emblem', em('su_pet_paw')))
         : em(c.icon_key || 'tourn_card_blessing', em('su_sparkle'));
       const chosenTag = picked && Number(deck?.picked_index) === idx ? ` — ${uiEm('ui_check')} **ĐÃ CHỌN**` : '';
-      return [
-        `• **Thẻ #${idx + 1} (Option ${idx}):** ${iconEm} **${c.title}**${chosenTag}`,
-        `\u00A0\u00A0↳ *${c.subtitle}* — ${c.description}`,
-      ].join('\n');
+      return `• **#${idx + 1}** ${iconEm} **${c.title}** — *${c.subtitle}*${chosenTag}`;
     });
 
+    const deadlineSummary = picked
+      ? `${uiEm('ui_check')} Đã khóa Thẻ #${Number(deck.picked_index) + 1}`
+      : (remainingSec === 0 ? 'Đã quá hạn 90s' : `Còn **${remainingSec}s**`);
+    const rerollSummary = currentStage === 0
+      ? 'Không áp dụng'
+      : (rerollAvailable ? 'Còn 1/1' : 'Đã dùng 0/1');
+
     const lines = [
-      `• **Giải Đấu:** \`${run.run_id}\` • **Chuẩn Bị Vào:** **Ải ${nextStage}/${TOURNAMENT_MAX_STAGE}** *(Chương ${chapter.roman}: ${chapter.name})*`,
-      `• **Trạng Thái Chọn:** ${picked ? `${uiEm('ui_check')} Đã khóa lựa chọn (Thẻ #${Number(deck.picked_index) + 1})` : `Còn **${remainingSec}s** để chọn thẻ`} • **Đổi Lại Thẻ Chương ${chapter.roman}:** **${currentStage === 0 ? 'Không áp dụng ở Ải 0' : (rerollAvailable ? 'Còn 1/1 lượt' : 'Đã dùng 0/1')}**`,
-      `• **Đội Hình Ảo Của Bạn:** ${formatParticipantLoadoutShort(part)}`,
+      `• **Ải ${nextStage}/${TOURNAMENT_MAX_STAGE}** *(Chương ${chapter.roman}: ${chapter.name})* • ${deadlineSummary} • Đổi Chương ${chapter.roman}: **${rerollSummary}**`,
+      `• **Đội Hình Ảo:** ${formatParticipantLoadoutShort(part)}`,
       ...choiceLines,
     ];
 
@@ -1684,11 +1753,13 @@ export async function openTournamentPersonalDeck(userId, opts = {}) {
       picked_index: deck?.picked_index ?? null,
       reroll_available: rerollAvailable,
       remaining_seconds: remainingSec,
+      deck_revision: rev,
+      deck_image_url: deckImageUrl,
       choices,
       title,
       description: desc,
       message: desc,
-      image_url: '',
+      image_url: deckImageUrl,
       thumbnail_url: publicAssetUrl(TOURNAMENT_CREST_FILE),
     }, title);
   });
@@ -1977,13 +2048,40 @@ export async function rerollTournamentDeck(userId, opts = {}) {
       throw new Error(`[Tournament:rerollDeck] ${updErr.message || 'DB_ERROR'}`);
     }
 
-    const choiceLines = freshChoices.map((c, idx) => [
-      `• **Thẻ #${idx + 1} (Option ${idx}):** ${em(c.icon_key || 'tourn_card_blessing', em('su_sparkle'))} **${c.title}**`,
-      `\u00A0\u00A0↳ *${c.subtitle}* — ${c.description}`,
-    ].join('\n'));
+    const deckStage = Number(deck?.stage ?? currentStage);
+    const rev = buildTournamentDeckRevisionHash(freshChoices);
+    const deckImageUrl = freshChoices.length > 0
+      ? buildTournamentDeckCardUrl({ runId: run.run_id, userId: cleanId, stage: deckStage, rev })
+      : '';
+
+    if (opts.preRender !== false && freshChoices.length > 0) {
+      triggerTournamentDeckPreRender({
+        runId: run.run_id,
+        userId: cleanId,
+        stage: deckStage,
+        rev,
+        deckPayload: {
+          run_id: run.run_id,
+          user_id: cleanId,
+          username: nextPJson.username,
+          current_stage: currentStage,
+          next_stage: nextStage,
+          deck_kind: deck.deck_kind || 'co_duyen',
+          picked: false,
+          picked_index: null,
+          pet: nextPJson.pet || null,
+          choices: freshChoices,
+        },
+      });
+    }
+
+    const choiceLines = freshChoices.map((c, idx) => (
+      `• **#${idx + 1}** ${em(c.icon_key || 'tourn_card_blessing', em('su_sparkle'))} **${c.title}** — *${c.subtitle}*`
+    ));
 
     const lines = [
-      `• **Đã Đổi Lại Bộ Thẻ Cơ Duyên Chương ${chapter.roman}** *(Còn **0/1** lượt đổi trong Chương ${chapter.roman})*`,
+      `• **Đã Đổi Thẻ Chương ${chapter.roman}** *(Còn **0/1** lượt đổi)* • **Chuẩn Bị Ải ${nextStage}/${TOURNAMENT_MAX_STAGE}**`,
+      `• **Đội Hình Ảo:** ${formatParticipantLoadoutShort({ ...part, participant_json: nextPJson })}`,
       ...choiceLines,
     ];
     const title = `${em('tourn_card_blessing', em('su_sparkle'))} ĐÃ LÀM MỚI 3 THẺ CƠ DUYÊN — TRƯỚC ẢI ${nextStage}`;
@@ -1997,11 +2095,13 @@ export async function rerollTournamentDeck(userId, opts = {}) {
       user_id: cleanId,
       chapter: chapter.chapter,
       reroll_available: false,
+      deck_revision: rev,
+      deck_image_url: deckImageUrl,
       choices: freshChoices,
       title,
       description: desc,
       message: desc,
-      image_url: '',
+      image_url: deckImageUrl,
       thumbnail_url: publicAssetUrl(TOURNAMENT_CREST_FILE),
     }, title);
   });
@@ -2159,7 +2259,7 @@ export async function advanceTournamentStage(userId, opts = {}) {
 
     const enemyWave = await compileTournamentEnemyWave(targetStage, partySize);
 
-    // 3. Execute Stage Battle (Fast on *1..*4; Full Canvas + 6h Web Log on Boss 5, 10, 15, 20, 25, 30)
+    // 3. Execute Stage Battle (Full final-frame Canvas + 1h Web Log across ALL 30/30 stages)
     let stageWon = false;
     let turnCount = 1;
     let battleId = null;
@@ -2171,42 +2271,31 @@ export async function advanceTournamentStage(userId, opts = {}) {
       const soloPlayer = compiledPartyUnits[0];
       const soloEnemy = enemyWave.units[0];
 
-      if (!isBoss) {
-        const fastRes = simulateBattleFast(soloPlayer, soloEnemy, {
-          rng,
-          maxTurns: 30,
-          mode: 'tower',
-          defenderWinsOnTimeout: true,
-        });
-        stageWon = Boolean(fastRes.attackerWon);
-        turnCount = Number(fastRes.turnCount || 1);
-        stageDmgByUser.set(cleanId, Math.max(0, Math.round(Number(fastRes.attackerDmgDealt || 0))));
-      } else {
-        const fullRes = await simulateBattle(soloPlayer, soloEnemy, {
-          mode: 'tower',
-          rng,
-          maxTurns: 30,
-          defenderWinsOnTimeout: true,
-          applyRewards: false,
-          skipQuestTracking: true,
-          skipClanWar: true,
-          saveBattleLog: true,
-          preRender: opts.preRender !== false,
-          preRenderMode: 'final_only',
-        });
-        stageWon = fullRes.winnerRole === 'attacker';
-        turnCount = Number(fullRes.turnCount || 1);
-        battleId = fullRes.battleId;
-        webLogUrl = fullRes.webLogUrl || `${PUBLIC_BASE_URL}/api/battle/logs/${encodeURIComponent(battleId)}/view`;
-        battleImageUrl = fullRes.finalImageWebpUrl || `${PUBLIC_BASE_URL}/api/battle/report/${encodeURIComponent(battleId)}.webp`;
+      const fullRes = await simulateBattle(soloPlayer, soloEnemy, {
+        mode: 'tower',
+        rng,
+        maxTurns: 30,
+        defenderWinsOnTimeout: true,
+        applyRewards: false,
+        skipQuestTracking: true,
+        skipClanWar: true,
+        saveBattleLog: true,
+        battleLogTtlMs: TOURNAMENT_BATTLE_LOG_TTL_MS,
+        preRender: opts.preRender !== false,
+        preRenderMode: 'final_only',
+      });
+      stageWon = fullRes.winnerRole === 'attacker';
+      turnCount = Number(fullRes.turnCount || 1);
+      battleId = fullRes.battleId;
+      webLogUrl = fullRes.webLogUrl || `${PUBLIC_BASE_URL}/api/battle/logs/${encodeURIComponent(battleId)}/view`;
+      battleImageUrl = fullRes.finalImageWebpUrl || `${PUBLIC_BASE_URL}/api/battle/report/${encodeURIComponent(battleId)}.webp`;
 
-        const soloDmg = Number(soloPlayer.state?._totalDmgDealt || 0)
-          || (fullRes.turns || [])
-            .filter((t) => t.actor === 'attacker')
-            .reduce((s, t) => s + Number(t.damage || 0) + Number(t.absorbedByShield || 0), 0)
-          || Math.max(0, Number(fullRes.initialHp?.defender || 0) - Number(fullRes.finalHp?.defender || 0));
-        stageDmgByUser.set(cleanId, Math.max(0, Math.round(soloDmg)));
-      }
+      const soloDmg = Number(soloPlayer.state?._totalDmgDealt || 0)
+        || (fullRes.turns || [])
+          .filter((t) => t.actor === 'attacker')
+          .reduce((s, t) => s + Number(t.damage || 0) + Number(t.absorbedByShield || 0), 0)
+        || Math.max(0, Number(fullRes.initialHp?.defender || 0) - Number(fullRes.finalHp?.defender || 0));
+      stageDmgByUser.set(cleanId, Math.max(0, Math.round(soloDmg)));
     } else {
       synthesizePartySharedDomainLoadout(compiledPartyUnits);
       const teamRes = simulateTeamBattle(compiledPartyUnits, enemyWave.units, {
@@ -2221,7 +2310,8 @@ export async function advanceTournamentStage(userId, opts = {}) {
         leftTitle: `Đội Thí Luyện (${partySize} Người)`,
         rightTitle: isBoss ? `TRÙM CHƯƠNG ${chapter.roman} (Ải ${targetStage})` : `Thủ Vệ Ải ${targetStage}`,
         bannerFile: TOURNAMENT_BANNER_FILE,
-        saveBattleLog: isBoss,
+        saveBattleLog: true,
+        battleLogTtlMs: TOURNAMENT_BATTLE_LOG_TTL_MS,
         rng,
       });
 
@@ -2232,20 +2322,18 @@ export async function advanceTournamentStage(userId, opts = {}) {
         stageDmgByUser.set(uid, Math.max(0, Math.round(dmg)));
       }
 
-      if (isBoss) {
-        battleId = teamRes.battleId;
-        battleImageUrl = `${PUBLIC_BASE_URL}/api/vein/battle/${encodeURIComponent(battleId)}.webp`;
-        webLogUrl = teamRes.webLogUrl || `${PUBLIC_BASE_URL}/api/vein/battle/${encodeURIComponent(battleId)}/view`;
+      battleId = teamRes.battleId;
+      battleImageUrl = `${PUBLIC_BASE_URL}/api/vein/battle/${encodeURIComponent(battleId)}.webp`;
+      webLogUrl = teamRes.webLogUrl || `${PUBLIC_BASE_URL}/api/vein/battle/${encodeURIComponent(battleId)}/view`;
 
-        if (opts.preRender !== false && battleId) {
-          void withCanvasRenderSlot(`vein:${battleId}:webp`, async () => {
-            const hit = getCachedTurnBuffer(battleId, 'team_final');
-            if (hit) return hit;
-            const buf = await renderTeamBattleCard(teamRes, { format: 'webp', renderTarget: 'team_battle' });
-            if (buf) setCachedTurnBuffer(battleId, 'team_final', buf);
-            return buf;
-          }).catch(() => null);
-        }
+      if (opts.preRender !== false && battleId) {
+        void withCanvasRenderSlot(`vein:${battleId}:webp`, async () => {
+          const hit = getCachedTurnBuffer(battleId, 'team_final');
+          if (hit) return hit;
+          const buf = await renderTeamBattleCard(teamRes, { format: 'webp', renderTarget: 'team_battle' });
+          if (buf) setCachedTurnBuffer(battleId, 'team_final', buf, TOURNAMENT_BATTLE_LOG_TTL_MS);
+          return buf;
+        }).catch(() => null);
       }
     }
 
@@ -2291,7 +2379,7 @@ export async function advanceTournamentStage(userId, opts = {}) {
         now,
         rng,
         opts,
-        battleAttachment: isBoss ? { battleId, battleImageUrl, webLogUrl } : null,
+        battleAttachment: battleId ? { battleId, battleImageUrl, webLogUrl } : null,
       });
 
       return {
@@ -2401,9 +2489,9 @@ export async function advanceTournamentStage(userId, opts = {}) {
       .eq('date_key', todayKey)
       .maybeSingle();
 
-    const bossLogNote = isBoss && webLogUrl ? ` • [Xem Nhật Ký Trùm Ải ${targetStage} (6h)](${webLogUrl})` : '';
+    const stageLogNote = webLogUrl ? ` • [Xem Nhật Ký Ải ${targetStage}](${webLogUrl})` : '';
     const autoNote = autoPickedNotes.length > 0 ? ` • Tự động chọn quá hạn 90s: ${autoPickedNotes.join(', ')}` : '';
-    const bannerSummary = `Vượt **Ải ${targetStage}/${TOURNAMENT_MAX_STAGE}** sau **${turnCount} hiệp** (toàn đội hồi **100% MaxHP** khi sang Ải ${upcomingStage})${bossLogNote}${autoNote}!`;
+    const bannerSummary = `Vượt **Ải ${targetStage}/${TOURNAMENT_MAX_STAGE}** sau **${turnCount} hiệp** (toàn đội hồi **100% MaxHP** khi sang Ải ${upcomingStage})${stageLogNote}${autoNote}!`;
 
     const hubPayload = buildActiveHubPayload({
       run: updatedRun,
@@ -2415,8 +2503,7 @@ export async function advanceTournamentStage(userId, opts = {}) {
       extraBannerLine: bannerSummary,
     });
 
-    // On Boss stages (5, 10, 15, 20, 25), surface the Boss Canvas Card directly; on *1..*4 fast stages keep clean no-render speed!
-    const stageImageUrl = isBoss ? battleImageUrl : '';
+    const stageImageUrl = battleImageUrl || publicAssetUrl(TOURNAMENT_BANNER_FILE);
 
     return formatEnvelope({
       ...hubPayload,
@@ -2500,4 +2587,73 @@ export async function cashoutTournamentRun(userId, opts = {}) {
       battleAttachment: null,
     });
   });
+}
+
+export async function getTournamentDeckCardImage({ runId, userId, stage, rev } = {}, opts = {}) {
+  const cleanRunId = String(runId || '').trim();
+  const cleanUserId = sanitizeUserId(userId);
+  const stageNum = Math.max(0, Math.floor(Number(stage)));
+  const cleanRev = String(rev || '').replace(/\.(webp|png)$/i, '').trim();
+
+  if (!cleanRunId || !cleanUserId || !/^[0-9]{15,22}$/.test(cleanUserId) || !Number.isFinite(stageNum)) {
+    return { ok: false, status: 404, error: 'DECK_CARD_NOT_FOUND', message: 'Không tìm thấy bộ thẻ Đấu Trường.' };
+  }
+
+  const cacheBucket = `deck:${cleanRunId}`;
+  const cacheSubKey = `${cleanUserId}:${stageNum}:${cleanRev}`;
+  if (cleanRev) {
+    const cachedBuf = getCachedTurnBuffer(cacheBucket, cacheSubKey);
+    if (cachedBuf) {
+      return { ok: true, status: 200, buffer: cachedBuf, contentType: 'image/webp' };
+    }
+  }
+
+  const db = resolveDb(opts);
+  if (!db || typeof db.from !== 'function') {
+    return { ok: false, status: 503, error: 'SUPABASE_NOT_CONFIGURED', message: 'Hệ thống cơ sở dữ liệu chưa sẵn sàng.' };
+  }
+
+  const [{ data: runRow, error: runErr }, { data: partRow, error: partErr }] = await Promise.all([
+    db.from('tournament_runs').select('*').eq('run_id', cleanRunId).maybeSingle(),
+    db.from('tournament_participants').select('*').eq('run_id', cleanRunId).eq('user_id', cleanUserId).maybeSingle(),
+  ]);
+
+  if (runErr || partErr || !runRow || !partRow) {
+    return { ok: false, status: 404, error: 'DECK_CARD_NOT_FOUND', message: 'Không tìm thấy bộ thẻ Đấu Trường.' };
+  }
+
+  const pJson = parseJsonSafe(partRow.participant_json, {});
+  const deck = pJson.pending_deck;
+  const choices = Array.isArray(deck?.choices) ? deck.choices : [];
+  if (!deck || choices.length === 0) {
+    return { ok: false, status: 404, error: 'DECK_CARD_NOT_FOUND', message: 'Chưa có bộ thẻ chờ chọn.' };
+  }
+
+  const runStage = Number(runRow.current_stage || 0);
+  const deckStage = Number(deck.stage ?? runStage);
+  if (stageNum !== runStage && stageNum !== deckStage) {
+    return { ok: false, status: 404, error: 'DECK_CARD_NOT_FOUND', message: 'Bộ thẻ ở ải này đã hết hiệu lực.' };
+  }
+
+  const actualRev = buildTournamentDeckRevisionHash(choices);
+  const nextStage = Math.min(TOURNAMENT_MAX_STAGE, runStage + 1);
+  const buf = await renderTournamentDeckCard({
+    run_id: cleanRunId,
+    user_id: cleanUserId,
+    username: pJson.username,
+    current_stage: runStage,
+    next_stage: nextStage,
+    deck_kind: deck.deck_kind || (runStage === 0 ? 'starter_pet' : 'co_duyen'),
+    picked: Boolean(deck.picked),
+    picked_index: deck.picked_index ?? null,
+    pet: pJson.pet || null,
+    choices,
+  }, { ...opts, format: 'webp' });
+
+  if (!buf) {
+    return { ok: false, status: 500, error: 'DECK_CARD_RENDER_FAILED', message: 'Không thể kết xuất ảnh bộ thẻ.' };
+  }
+
+  setCachedTurnBuffer(cacheBucket, `${cleanUserId}:${stageNum}:${actualRev}`, buf, TOURNAMENT_DECK_CARD_TTL_MS);
+  return { ok: true, status: 200, buffer: buf, contentType: 'image/webp' };
 }

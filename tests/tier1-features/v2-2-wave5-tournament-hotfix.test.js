@@ -90,6 +90,17 @@ import {
   computeTournamentStageRewardSpec,
 } from '../../src/data/v22TournamentCatalog.js';
 import {
+  loadBattleLogRecord,
+  clearBattleLogStoreMemory,
+  setCachedTurnBuffer,
+  getCachedTurnBuffer,
+} from '../../src/services/battleEngine/battleLogStore.js';
+import {
+  renderInteractiveBattleLogPage,
+  renderExpiredBattleLogHtml,
+} from '../../src/services/battleEngine/webBattleLogHtml.js';
+import { loadImage } from '@napi-rs/canvas';
+import {
   compileTournamentVirtualParticipant,
   compileTournamentEnemyWave,
   getOrResumeTournamentHub,
@@ -124,6 +135,7 @@ import { __setSupabaseMockForExplorer, selectExplorerPlanStep } from '../../src/
 import {
   handleRouterRequest,
   isBotGhostRouterApiPath,
+  isEdgeCacheableImageRoute,
   buildBotGhostSafeRouterErrorPayload,
   buildInternalRouterErrorResponse,
   __resetRoutingModeCacheForTest,
@@ -3499,4 +3511,439 @@ test('11. Exhaustive Live Combat HAX Execution Proof: Solo 1v1 (full + fast), Pa
     seaBattleRes.combatants.attacker.ultCount >= 1 || Object.keys(fisherUnit.state?.genesis?.flags || {}).length > 0,
     'Sea Boss 1v1 must actually fire attacker Ultimate or 31-Skill Genesis runtime state (not just pet title text)',
   );
+});
+
+// ============================================================================
+// TEST 12 (TDD - Task 1): 1h Tournament Battle Log TTL, Stage 1-30 Cards & Clean Hub Copy
+// ============================================================================
+test('12. Wave 1A Task 1: 1h battle log TTL across Solo/Party stages 1-30, zero (1h)/(6h) labels, clean expired deadline & dynamic Web Log TTL', async () => {
+  clearBattleLogStoreMemory();
+  const tournSvc = await import('../../src/services/tournamentService.js');
+  assert.equal(tournSvc.TOURNAMENT_BATTLE_LOG_TTL_MS, 3_600_000, 'TOURNAMENT_BATTLE_LOG_TTL_MS must equal 3,600,000 ms (1h)');
+
+  const LABEL_LEAK_RE = /(\(1h\)|\(6h\)|1 giờ|6 giờ)/i;
+
+  // 12a. battleLogStore.setCachedTurnBuffer honors custom ttlMs
+  const bufSample = Buffer.from('RIFFtestWEBP');
+  setCachedTurnBuffer('ttl_test_b1', 'frame:1', bufSample, 3_600_000);
+  assert.deepEqual(getCachedTurnBuffer('ttl_test_b1', 'frame:1'), bufSample);
+
+  // 12b. Solo 1p Stage 1 (normal non-boss stage) returns battle_id, /api/battle/report/*.webp, /api/battle/logs/*/view & 1h TTL
+  const soloUid = '930000000000000001';
+  const nowSolo = new Date('2026-12-09T04:00:00.000Z');
+  const soloDb = createSpiedTournamentSupabase({
+    users: [{ user_id: soloUid, username: 'SoloStage1User', level: 80, linh_thach: 5000 }],
+  });
+
+  const soloHubIdle = await getOrResumeTournamentHub(soloUid, { supabase: soloDb, now: nowSolo });
+  assert.equal(LABEL_LEAK_RE.test(`${soloHubIdle.title}\n${soloHubIdle.description}`), false, 'Idle hub must contain zero 1h/6h labels');
+
+  const soloStart = await startTournamentRun(soloUid, { supabase: soloDb, now: nowSolo, rng: () => 0.15 });
+  assert.equal(soloStart.success, true);
+  await pickTournamentCard(soloUid, { choiceIndex: 0 }, { supabase: soloDb, now: nowSolo });
+  soloDb.tables.get('tournament_participants')[0].participant_json.blessings.atkPct = 400;
+  soloDb.tables.get('tournament_participants')[0].participant_json.blessings.hpPct = 400;
+
+  const soloAdv1 = await advanceTournamentStage(soloUid, {
+    supabase: soloDb,
+    now: nowSolo,
+    rng: () => 0.25,
+    preRender: false,
+  });
+  assert.equal(soloAdv1.success, true);
+  assert.equal(soloAdv1.stage_fought, 1);
+  assert.equal(soloAdv1.is_boss_stage, false);
+  assert.ok(soloAdv1.battle_id, 'Solo Stage 1 must return non-empty battle_id');
+  assert.match(soloAdv1.image_url, /\/api\/battle\/report\/.*\.webp/i, `Solo Stage 1 image_url must match /api/battle/report/*.webp, got ${soloAdv1.image_url}`);
+  assert.match(soloAdv1.web_log_url, /\/api\/battle\/logs\/.+\/view/i, `Solo Stage 1 web_log_url must match /api/battle/logs/.+/view, got ${soloAdv1.web_log_url}`);
+  assert.equal(LABEL_LEAK_RE.test(`${soloAdv1.title}\n${soloAdv1.description}`), false, 'Solo Stage 1 advance embed must contain zero 1h/6h labels');
+  assert.equal(/Hướng Dẫn Thao Tác:/i.test(soloAdv1.description), false, 'Active hub must omit verbose Hướng Dẫn Thao Tác:');
+
+  const soloStoredLog = await loadBattleLogRecord({ battleId: soloAdv1.battle_id, battleKind: '1v1' });
+  assert.ok(soloStoredLog, 'Solo Stage 1 battle log must be saved in battleLogStore');
+  assert.equal(soloStoredLog.expiresAtMs - soloStoredLog.createdAtMs, 3_600_000, 'Solo Stage 1 battle log TTL must be exact 3,600,000 ms (1h)');
+
+  // 12c. Expired stage_deadline_at (8 hours ago) renders clean "Đã quá hạn 90s" (NOT "8 giờ trước (còn 0s)")
+  const expiredHubCheck = await getOrResumeTournamentHub(soloUid, {
+    supabase: soloDb,
+    now: new Date(nowSolo.getTime() + 8 * 3600 * 1000),
+  });
+  assert.equal(expiredHubCheck.success, true);
+  assert.match(expiredHubCheck.description, /Đã quá hạn 90s/i, `Expired hub must render Đã quá hạn 90s, got:\n${expiredHubCheck.description}`);
+  assert.equal(/còn 0s/i.test(expiredHubCheck.description), false, 'Expired hub must NOT render ugly còn 0s');
+  assert.equal(/Hướng Dẫn Thao Tác:/i.test(expiredHubCheck.description), false, 'Active hub must omit Hướng Dẫn Thao Tác:');
+  assert.equal(LABEL_LEAK_RE.test(`${expiredHubCheck.title}\n${expiredHubCheck.description}`), false);
+
+  const soloCash = await cashoutTournamentRun(soloUid, { supabase: soloDb, now: nowSolo, allSourceLtBonusPct: 0 });
+  assert.equal(soloCash.success, true);
+  assert.equal(LABEL_LEAK_RE.test(`${soloCash.title}\n${soloCash.description}`), false, 'Cashout embed must contain zero 1h/6h labels');
+
+  // 12d. Party 2p Stage 1 (normal non-boss stage) returns battle_id, /api/vein/battle/*.webp, /api/vein/battle/*/view & 1h TTL
+  const p2Lead = '930000000000000011';
+  const p2Ally = '930000000000000012';
+  const p2Db = createSpiedTournamentSupabase({
+    users: [
+      { user_id: p2Lead, username: 'PartyLead1', level: 80, linh_thach: 1000 },
+      { user_id: p2Ally, username: 'PartyAlly2', level: 80, linh_thach: 1000 },
+    ],
+    parties: [{ party_id: 'pty_wave1a_1', leader_id: p2Lead }],
+    party_members: [
+      { party_id: 'pty_wave1a_1', user_id: p2Lead, joined_at: '2026-12-09T01:00:00.000Z' },
+      { party_id: 'pty_wave1a_1', user_id: p2Ally, joined_at: '2026-12-09T01:01:00.000Z' },
+    ],
+  });
+  await startTournamentRun(p2Lead, { supabase: p2Db, now: nowSolo, rng: () => 0.2 });
+  await pickTournamentCard(p2Lead, { choiceIndex: 0 }, { supabase: p2Db, now: nowSolo });
+  await pickTournamentCard(p2Ally, { choiceIndex: 0 }, { supabase: p2Db, now: nowSolo });
+  p2Db.tables.get('tournament_participants')[0].participant_json.blessings.atkPct = 400;
+  p2Db.tables.get('tournament_participants')[0].participant_json.blessings.hpPct = 400;
+
+  const p2Adv1 = await advanceTournamentStage(p2Lead, {
+    supabase: p2Db,
+    now: nowSolo,
+    rng: () => 0.25,
+    preRender: false,
+  });
+  assert.equal(p2Adv1.success, true);
+  assert.equal(p2Adv1.stage_fought, 1);
+  assert.equal(p2Adv1.is_boss_stage, false);
+  assert.ok(p2Adv1.battle_id, 'Party 2p Stage 1 must return non-empty battle_id');
+  assert.match(p2Adv1.image_url, /\/api\/vein\/battle\/.*\.webp/i, `Party 2p Stage 1 image_url must match /api/vein/battle/*.webp, got ${p2Adv1.image_url}`);
+  assert.match(p2Adv1.web_log_url, /\/api\/vein\/battle\/.+\/view/i, `Party 2p Stage 1 web_log_url must match /api/vein/battle/.+/view, got ${p2Adv1.web_log_url}`);
+  assert.equal(LABEL_LEAK_RE.test(`${p2Adv1.title}\n${p2Adv1.description}`), false);
+
+  const p2StoredLog = await loadBattleLogRecord({ battleId: p2Adv1.battle_id, battleKind: 'team' });
+  assert.ok(p2StoredLog, 'Party 2p Stage 1 battle log must be saved in battleLogStore');
+  assert.equal(p2StoredLog.expiresAtMs - p2StoredLog.createdAtMs, 3_600_000, 'Party 2p Stage 1 battle log TTL must be exact 3,600,000 ms (1h)');
+
+  // 12e. Dynamic Web Log page & expired HTML never hardcode 6 Giờ / tối đa 6 giờ for 1h logs
+  const createdMs = Date.now();
+  const page1hHtml = renderInteractiveBattleLogPage({
+    battleId: 'test_1h_log',
+    title: 'Đấu Trường 1h',
+    totalTurns: 3,
+    createdAtMs: createdMs,
+    expiresAtMs: createdMs + 3_600_000,
+    renderAllUrl: '/api/battle/logs/test_1h_log/render-all',
+    turnImageTemplate: '/api/battle/logs/test_1h_log/turn/{turn}.webp',
+    snapshots: [],
+  });
+  assert.equal(/tối đa 6 giờ/i.test(page1hHtml), false, '1h web battle log HTML must NOT hardcode tối đa 6 giờ');
+
+  const expiredHtml = renderExpiredBattleLogHtml('expired_test_123', false);
+  assert.match(expiredHtml, /Đã Quá Hạn Lưu Trữ/);
+  assert.equal(/6 Giờ|6 giờ/i.test(expiredHtml), false, 'Expired battle log HTML must NOT hardcode 6 Giờ');
+});
+
+// ============================================================================
+// TEST 13 (TDD - Task 2): 3-Card Draft Board Canvas Renderer
+// ============================================================================
+test('13. Wave 1A Task 2: resolveTournamentCardVisual (all 5 groups) & renderTournamentDeckCard (1500x750 WebP)', async () => {
+  const { resolveTournamentCardVisual, renderTournamentDeckCard } = await import('../../src/canvas/tournamentDeckRenderer.js');
+
+  const assertDiskAssetExists = (relPath, label) => {
+    assert.equal(typeof relPath, 'string', `${label} visual must resolve to a string path`);
+    const abs = path.resolve(ROOT, relPath);
+    assert.equal(fs.existsSync(abs), true, `${label} resolved asset does not exist on disk: ${relPath}`);
+  };
+
+  // Group 1: starter_pet
+  const starterChoices = drawTournamentStarterChoices(() => 0.25);
+  assert.equal(starterChoices.length, 3);
+  const starterVis = resolveTournamentCardVisual(starterChoices[0]);
+  assertDiskAssetExists(starterVis, 'starter_pet');
+  assert.match(starterVis, /^assets\/pets\/.+\.webp$/);
+
+  // Group 2: equip_item (normal & _evo)
+  const normalEqVis = resolveTournamentCardVisual({
+    card_id: 't1_eq:weapon_mythic_1',
+    effect: { kind: 'equip_item', slot: 'weapon', item_id: 'weapon_mythic_1', enchant_grade: 'B', is_evolved: false },
+  });
+  assertDiskAssetExists(normalEqVis, 'equip_item normal');
+  assert.equal(normalEqVis, 'assets/items/weapon_mythic_1.webp');
+
+  const evoEqVis = resolveTournamentCardVisual({
+    card_id: 't2_eq:weapon_mythic_1_evo',
+    effect: { kind: 'equip_item', slot: 'weapon', item_id: 'weapon_mythic_1', enchant_grade: 'S', is_evolved: true },
+  });
+  assertDiskAssetExists(evoEqVis, 'equip_item _evo');
+  assert.equal(evoEqVis, 'assets/items/weapon_mythic_1_evo.webp');
+
+  // Group 3: equip_domain / equip_sense / equip_realm / equip_domain_triad
+  const domVis = resolveTournamentCardVisual({ effect: { kind: 'equip_domain', domain_id: 'domain_mythic_1' } });
+  assertDiskAssetExists(domVis, 'equip_domain');
+  assert.equal(domVis, 'assets/domains/domain_mythic_1.webp');
+
+  const senseVis = resolveTournamentCardVisual({ effect: { kind: 'equip_sense', sense_id: 'sense_unique_1' } });
+  assertDiskAssetExists(senseVis, 'equip_sense');
+  assert.equal(senseVis, 'assets/domains/sense_unique_1.webp');
+
+  const realmVis = resolveTournamentCardVisual({ effect: { kind: 'equip_realm', realm_id: 'realm_unique_1' } });
+  assertDiskAssetExists(realmVis, 'equip_realm');
+  assert.equal(realmVis, 'assets/domains/realm_unique_1.webp');
+
+  const triadVis = resolveTournamentCardVisual({
+    effect: { kind: 'equip_domain_triad', domain_id: 'domain_unique_1', sense_id: 'sense_unique_1', realm_id: 'realm_unique_1' },
+  });
+  assert.equal(Array.isArray(triadVis), true, 'equip_domain_triad visual must be an array of 3 paths');
+  assert.equal(triadVis.length, 3);
+  triadVis.forEach((p, idx) => assertDiskAssetExists(p, `equip_domain_triad[${idx}]`));
+
+  // Group 4: ascend_chan_than_pet / ascend_hon_nguyen_pet / ascend_chan_than_weapon
+  const ascCtPetVis = resolveTournamentCardVisual({
+    effect: { kind: 'ascend_chan_than_pet', target_pet_type: 'bach_de_kiem_ho_quan' },
+  });
+  assertDiskAssetExists(ascCtPetVis, 'ascend_chan_than_pet');
+  assert.equal(ascCtPetVis, 'assets/pets/bach_de_kiem_ho_quan_evo.webp');
+
+  const ascHnPetVis = resolveTournamentCardVisual({
+    effect: { kind: 'ascend_hon_nguyen_pet', target_pet_type: 'bach_de_kiem_ho_quan' },
+  });
+  assertDiskAssetExists(ascHnPetVis, 'ascend_hon_nguyen_pet');
+  assert.equal(ascHnPetVis, 'assets/pets/bach_de_kiem_ho_quan_hon_nguyen.webp');
+
+  const ascCtWeaponVis = resolveTournamentCardVisual({
+    effect: { kind: 'ascend_chan_than_weapon', weapon_id: 'weapon_unique_1' },
+  });
+  assertDiskAssetExists(ascCtWeaponVis, 'ascend_chan_than_weapon');
+  assert.equal(ascCtWeaponVis, 'assets/items/weapon_unique_1_evo.webp');
+
+  // Group 5: blessing_stats / awaken_pet / upgrade_enchant_step / set_enchant_s / mythic_seal_stack
+  for (const kind of ['blessing_stats', 'awaken_pet', 'upgrade_enchant_step', 'set_enchant_s', 'mythic_seal_stack']) {
+    const bVis = resolveTournamentCardVisual({ effect: { kind } });
+    assertDiskAssetExists(bVis, kind);
+  }
+
+  // Render Sample 1: 3-starter-pet draft
+  const starterBuf = await renderTournamentDeckCard({
+    run_id: 'tourn_sample_starter',
+    user_id: '930000000000000001',
+    username: 'LinhKhachTienGioi',
+    current_stage: 0,
+    next_stage: 1,
+    deck_kind: 'starter_pet',
+    choices: starterChoices,
+  });
+  assert.equal(Buffer.isBuffer(starterBuf), true);
+  assert.equal(starterBuf.slice(0, 4).toString('ascii'), 'RIFF');
+  assert.equal(starterBuf.slice(8, 12).toString('ascii'), 'WEBP');
+  assert.ok(starterBuf.length > 15_000, `Expected starter deck WebP > 15KB, got ${starterBuf.length}`);
+  const starterImg = await loadImage(starterBuf);
+  assert.equal(starterImg.width, 1500);
+  assert.equal(starterImg.height, 750);
+
+  // Render Sample 2: Mixed draft with long (>140 char) names/descriptions, equip_domain_triad & _hon_nguyen
+  const mixedBuf = await renderTournamentDeckCard({
+    run_id: 'tourn_sample_mixed',
+    user_id: '930000000000000001',
+    username: 'DaiThienTon_KiemDao_SieudaiTen',
+    current_stage: 24,
+    next_stage: 25,
+    deck_kind: 'co_duyen',
+    pet: {
+      pet_type: 'hong_mong_dao_lien_co',
+      pet_name: 'Hồng Mông Đạo Liên Cô • Chân Thần',
+      level: 95,
+      star: 9,
+      enchant_grade: 'A',
+      is_evolved: true,
+    },
+    choices: [
+      {
+        card_id: 't3_dom_triad:domain_unique_1:realm_unique_1',
+        tier_band: 'tier3',
+        category: 'weapon',
+        title: 'Tam Vị Lãnh Địa Độc Nhất Cực Đại: Vạn Kiếm Quy Tông & Thần Thức Thượng Cổ Hợp Bích',
+        subtitle: 'Full Linh Vực + Thần Thức + Thần Cảnh Độc Nhất (Ảo)',
+        description: 'Đồng bộ tức thì Linh Vực Vạn Kiếm Quy Tông Độc Nhất cùng Thần Thức Thái Cổ và Thần Cảnh Trấn Áp khiến toàn bộ kẻ địch chịu sát thương xuyên kháng cộng dồn cực mạnh xuyên suốt nhiều hiệp đấu!',
+        effect: { kind: 'equip_domain_triad', domain_id: 'domain_unique_1', sense_id: 'sense_unique_1', realm_id: 'realm_unique_1' },
+      },
+      {
+        card_id: 't3_asc_hon_nguyen:hong_mong_dao_lien_co',
+        tier_band: 'tier3',
+        category: 'ascension',
+        title: 'Đột Phá Hồn Nguyên: Hồng Mông Đạo Liên Cô • Thái Sơ Đạo Liên Chi Chủ',
+        subtitle: 'Thăng Cấp Hồn Nguyên Đỉnh Phong (Ảo • Lv.100 • 10 Sao • Ấn S)',
+        description: 'Thức tỉnh cảnh giới Hồn Nguyên Đỉnh Phong cho Hồng Mông Đạo Liên Cô, mở khóa Định Luật Đạo Uy Hồn Nguyên vô hiệu hóa sát thương vượt bậc và tối đa Lv.100 • 10 Sao • Ấn S toàn diện!',
+        effect: { kind: 'ascend_hon_nguyen_pet', target_pet_type: 'hong_mong_dao_lien_co' },
+      },
+      {
+        card_id: 'blessing:t3_mythic_seal_chaos',
+        tier_band: 'tier3',
+        category: 'blessing',
+        title: 'Ấn Thần Thoại: Hồng Mông Khai Thiên Phá Giới Đại Chúc Phúc',
+        subtitle: 'Ấn Thần Thoại Cộng Dồn • Chương V–VI',
+        description: 'Cộng dồn +1 Ấn Thần Thoại: +25% Toàn Chỉ Số (ATK/DEF/SPD/HP), +8% Xuyên Giáp, +8% Kháng ST Chuẩn, +10% Khiên Đầu Trận cho toàn bộ tiến trình Vạn Giới Đấu Trường không bị reset qua các ải!',
+        effect: { kind: 'mythic_seal_stack', stacks: 1, atkPct: 25, defPct: 25, spdPct: 25, hpPct: 25 },
+      },
+    ],
+  });
+  assert.equal(Buffer.isBuffer(mixedBuf), true);
+  assert.equal(mixedBuf.slice(0, 4).toString('ascii'), 'RIFF');
+  assert.equal(mixedBuf.slice(8, 12).toString('ascii'), 'WEBP');
+  assert.ok(mixedBuf.length > 15_000, `Expected mixed deck WebP > 15KB, got ${mixedBuf.length}`);
+  const mixedImg = await loadImage(mixedBuf);
+  assert.equal(mixedImg.width, 1500);
+  assert.equal(mixedImg.height, 750);
+});
+
+// ============================================================================
+// TEST 14 (TDD - Task 3): Stateless Deck Card Endpoint, Pre-Render, Concise Embed & Edge Cache
+// ============================================================================
+test('14. Wave 1A Task 3: openTournamentPersonalDeck & rerollTournamentDeck deck-card URLs, stateless DB render (200/404) & Edge cache', async () => {
+  clearBattleLogStoreMemory();
+  const tournSvc = await import('../../src/services/tournamentService.js');
+  assert.equal(typeof tournSvc.getTournamentDeckCardImage, 'function', 'tournamentService must export getTournamentDeckCardImage');
+
+  const uid = '930000000000000055';
+  const now = new Date('2026-12-09T06:00:00.000Z');
+  const db = createSpiedTournamentSupabase({
+    users: [{ user_id: uid, username: 'DeckCardUser', level: 85, linh_thach: 5000 }],
+  });
+
+  const startRes = await startTournamentRun(uid, { supabase: db, now, rng: () => 0.12 });
+  assert.equal(startRes.success, true);
+
+  // Stage 0 personal deck returns /api/tournament/deck-card/*.webp & concise description
+  const deck0 = await openTournamentPersonalDeck(uid, { supabase: db, now, preRender: false });
+  assert.equal(deck0.success, true);
+  assert.match(deck0.image_url, /\/api\/tournament\/deck-card\/.+\.webp/i, `Deck 0 image_url must match /api/tournament/deck-card/*.webp, got ${deck0.image_url}`);
+
+  // Pick starter -> advance Stage 1 -> Stage 1 Co Duyen deck -> Reroll -> DIFFERENT :rev image_url
+  await pickTournamentCard(uid, { choiceIndex: 0 }, { supabase: db, now });
+  db.tables.get('tournament_participants')[0].participant_json.blessings.atkPct = 400;
+  db.tables.get('tournament_participants')[0].participant_json.blessings.hpPct = 400;
+  await advanceTournamentStage(uid, { supabase: db, now, rng: () => 0.2, preRender: false });
+
+  const deck1 = await openTournamentPersonalDeck(uid, { supabase: db, now, preRender: false });
+  assert.equal(deck1.success, true);
+  assert.match(deck1.image_url, /\/api\/tournament\/deck-card\/.+\.webp/i);
+  const deck1Lines = String(deck1.description || '').split('\n').filter(Boolean);
+  assert.equal(deck1Lines.length, 5, `Concise deck description must be 2 header lines + 3 card lines (5 total), got ${deck1Lines.length}:\n${deck1.description}`);
+
+  const reroll1 = await rerollTournamentDeck(uid, { supabase: db, now, rng: () => 0.77, preRender: false });
+  assert.equal(reroll1.success, true);
+  assert.match(reroll1.image_url, /\/api\/tournament\/deck-card\/.+\.webp/i);
+  assert.notEqual(reroll1.image_url, deck1.image_url, 'Reroll MUST change :rev in deck-card image_url');
+
+  // Parse params from reroll1.image_url and verify stateless DB fallback after clearBattleLogStoreMemory()
+  const uPath = new URL(reroll1.image_url).pathname;
+  const m = uPath.match(/^\/api\/tournament\/deck-card\/([^/]+)\/([^/]+)\/(\d+)\/([^/.]+)\.webp$/);
+  assert.ok(m, `Expected deck-card path format, got ${uPath}`);
+  const [, runId, userId, stageStr, rev] = m;
+
+  clearBattleLogStoreMemory();
+  const rendered = await tournSvc.getTournamentDeckCardImage({ runId, userId, stage: stageStr, rev }, { supabase: db });
+  assert.equal(rendered.status, 200);
+  assert.equal(rendered.ok, true);
+  assert.equal(Buffer.isBuffer(rendered.buffer), true);
+  assert.equal(rendered.buffer.slice(0, 4).toString('ascii'), 'RIFF');
+  assert.equal(rendered.buffer.slice(8, 12).toString('ascii'), 'WEBP');
+
+  // Wrong runId / userId / missing deck -> 404
+  const wrongRun = await tournSvc.getTournamentDeckCardImage({ runId: 'nonexistent_run', userId, stage: stageStr, rev }, { supabase: db });
+  assert.equal(wrongRun.status, 404);
+  const wrongUser = await tournSvc.getTournamentDeckCardImage({ runId, userId: '930000000000000999', stage: stageStr, rev }, { supabase: db });
+  assert.equal(wrongUser.status, 404);
+
+  const missingDeckDb = createSpiedTournamentSupabase({
+    tournament_runs: structuredClone(db.tables.get('tournament_runs')),
+    tournament_participants: [{
+      ...structuredClone(db.tables.get('tournament_participants')[0]),
+      participant_json: { pet: null, pending_deck: null },
+    }],
+  });
+  clearBattleLogStoreMemory();
+  const missingDeck = await tournSvc.getTournamentDeckCardImage({ runId, userId, stage: stageStr, rev }, { supabase: missingDeckDb });
+  assert.equal(missingDeck.status, 404);
+
+  // Express route GET /api/tournament/deck-card/:runId/:userId/:stage/:rev.webp returns 404 on missing & 200 WebP when cached
+  const srv = http.createServer(app);
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const { port } = srv.address();
+  try {
+    setCachedTurnBuffer(`deck:${runId}`, `${userId}:${stageStr}:${rev}`, rendered.buffer, 600_000);
+    const hitRes = await fetch(`http://127.0.0.1:${port}/api/tournament/deck-card/${runId}/${userId}/${stageStr}/${rev}.webp`);
+    assert.equal(hitRes.status, 200);
+    assert.match(String(hitRes.headers.get('content-type') || ''), /^image\/webp/i);
+    assert.match(String(hitRes.headers.get('cache-control') || ''), /public,\s*max-age=300/i);
+    const hitBuf = Buffer.from(await hitRes.arrayBuffer());
+    assert.equal(hitBuf.slice(0, 4).toString('ascii'), 'RIFF');
+
+    clearBattleLogStoreMemory();
+    const missRes = await fetch(`http://127.0.0.1:${port}/api/tournament/deck-card/tourn_missing_999/930000000000000999/1/deadbeef.webp`);
+    assert.equal(missRes.status, 404);
+  } finally {
+    await new Promise((resolve) => srv.close(resolve));
+  }
+
+  // routerCore.js Edge Cache & Prewarm check
+  assert.equal(isEdgeCacheableImageRoute('/api/tournament/deck-card/run1/123/2/abcd1234.webp'), true, 'routerCore must mark /api/tournament/deck-card/*.webp as edge-cacheable');
+  assert.equal(isEdgeCacheableImageRoute('/api/tournament/deck'), false, 'JSON /api/tournament/deck must NOT be cached as image route');
+  const { appendRenderRevisionToUrl } = await import('../../src/server.js');
+  assert.match(
+    appendRenderRevisionToUrl('https://api.thodong.com/api/tournament/deck-card/run1/123/2/abcd1234.webp', 7),
+    /\?rc=7$/,
+    'appendRenderRevisionToUrl must attach ?rc=<rev> to /api/tournament/deck-card/*.webp',
+  );
+
+  // Verify getOrResumeTournamentHub banner URL follows R2 CDN pattern & contains 0 (1h)/(6h) labels
+  const hubCheck = await getOrResumeTournamentHub(uid, { supabase: db, now });
+  assert.equal(hubCheck.success, true);
+  assert.match(hubCheck.image_url, /^https:\/\/.+\/banner_tournament_arena\.webp/i);
+  assert.equal(/(\(1h\)|\(6h\)|1 giờ|6 giờ)/i.test(`${hubCheck.title}\n${hubCheck.description}`), false);
+
+  // Verify routerCore US Edge Prewarm caches /api/tournament/deck image_url into edgeCache
+  const { createInMemoryControlState } = await import('../../cloudflare/sumi-api-router/routerCore.js');
+  const origFetch = globalThis.fetch;
+  __resetRoutingModeCacheForTest();
+  const control = createInMemoryControlState();
+  await control.setRoutingMode('TUF');
+  const edgeStore = new Map();
+  const mockEdgeCache = {
+    match: async (req) => edgeStore.get(typeof req === 'string' ? req : req.url)?.clone(),
+    put: async (req, res) => { edgeStore.set(typeof req === 'string' ? req : req.url, res.clone()); },
+  };
+  const bgPromises = [];
+  const deckPrewarmUrl = `https://api.thodong.com/api/tournament/deck-card/${runId}/${userId}/${stageStr}/${rev}.webp?rc=1`;
+  let upstreamImgFetches = 0;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/api/tournament/deck-card/')) {
+      upstreamImgFetches += 1;
+      return new Response(rendered.buffer, {
+        status: 200,
+        headers: { 'Content-Type': 'image/webp', 'Cache-Control': 'public, max-age=300' },
+      });
+    }
+    return new Response(JSON.stringify({ success: true, image_url: deckPrewarmUrl }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    });
+  };
+  try {
+    const env = { CONTROL_STATE: control, __EDGE_CACHE: mockEdgeCache };
+    const ctx = { waitUntil: (p) => bgPromises.push(p) };
+    const postDeckRes = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/tournament/deck', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId }),
+      }),
+      env,
+      ctx,
+    );
+    assert.equal(postDeckRes.status, 200);
+    await Promise.all(bgPromises);
+    assert.equal(edgeStore.has(deckPrewarmUrl), true, 'US Edge prewarm must cache /api/tournament/deck-card/*.webp');
+    const beforeHit = upstreamImgFetches;
+    const hitImgRes = await handleRouterRequest(new Request(deckPrewarmUrl), env, ctx);
+    assert.equal(hitImgRes.status, 200);
+    assert.equal(hitImgRes.headers.get('X-Sumi-Edge-Cache'), 'HIT');
+    assert.equal(upstreamImgFetches, beforeHit, 'Warmed deck-card GET must serve from Edge Cache with 0 origin fetches');
+  } finally {
+    await Promise.allSettled(bgPromises);
+    __resetRoutingModeCacheForTest();
+    globalThis.fetch = origFetch;
+  }
 });

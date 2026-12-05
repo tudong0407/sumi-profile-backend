@@ -468,7 +468,7 @@ app.use((err, req, res, next) => {
   return next(err);
 });
 
-const CANVAS_IMAGE_URL_RE = /\/api\/(?:profile|rank|battle\/report|vein\/battle|bet\/card|dungeon\/boss-preview|wiki|info\/pet|shop\/frame-preview)(?:[/?#.]|$)/i;
+const CANVAS_IMAGE_URL_RE = /\/api\/(?:profile|rank|battle\/report|vein\/battle|bet\/card|dungeon\/boss-preview|wiki|info\/pet|shop\/frame-preview|tournament\/deck-card)(?:[/?#.]|$)/i;
 export const IMAGE_URL_FIELD_KEYS = new Set([
   'image_url',
   'imageUrl',
@@ -3570,7 +3570,10 @@ app.get('/api/vein/battle/:battleId', async (req, res) => {
       const lateHit = getCachedTurnBuffer(cleanBid, cacheSlot);
       if (lateHit) return lateHit;
       const rendered = await renderTeamBattleCard(report, { format: isPng ? 'png' : 'webp', renderTarget: 'team_battle' });
-      if (rendered) setCachedTurnBuffer(cleanBid, cacheSlot, rendered);
+      if (rendered) {
+      const remTtlMs = report?.expiresAtMs ? Math.max(60_000, Number(report.expiresAtMs) - Date.now()) : undefined;
+      setCachedTurnBuffer(cleanBid, cacheSlot, rendered, remTtlMs);
+    }
       return rendered;
     });
     res.setHeader('Content-Type', isPng ? 'image/png' : 'image/webp');
@@ -5993,6 +5996,36 @@ function respondTournamentError(res, err, errorCode, fallbackTitle) {
     message: err?.message || 'Lỗi máy chủ nội bộ.',
   }, fallbackTitle);
 }
+
+app.get('/api/tournament/deck-card/:runId/:userId/:stage/:rev.webp', async (req, res) => {
+  try {
+    const { getTournamentDeckCardImage } = await loadTournamentService();
+    const result = await getTournamentDeckCardImage({
+      runId: req.params.runId,
+      userId: req.params.userId,
+      stage: req.params.stage,
+      rev: req.params.rev,
+    });
+    if (!result?.ok || !result?.buffer) {
+      return res.status(result?.status || 404).json({
+        success: false,
+        error: result?.error || 'DECK_CARD_NOT_FOUND',
+        message: result?.message || 'Không tìm thấy ảnh bộ thẻ Đấu Trường.',
+      });
+    }
+    res.setHeader('Content-Type', 'image/webp');
+    res.setHeader('Content-Length', result.buffer.length);
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    return res.end(result.buffer);
+  } catch (err) {
+    console.error('[Server] /api/tournament/deck-card error:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'TOURNAMENT_DECK_CARD_FAILED',
+      message: err?.message || 'Lỗi kết xuất ảnh bộ thẻ Đấu Trường.',
+    });
+  }
+});
 
 app.get('/api/tournament/hub/:userId', requireUpdateAck, async (req, res) => {
   try {
