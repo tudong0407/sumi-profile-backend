@@ -2023,6 +2023,11 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
       const outHeaders = new Headers(res.headers);
       outHeaders.set('X-Sumi-Active-Node', nodeKey);
       outHeaders.set('X-Sumi-Routing-Mode', mode);
+      if (normPath.lower.startsWith('/api/profile/') || normPath.lower.startsWith('/api/rank/')) {
+        outHeaders.set('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+        outHeaders.set('CDN-Cache-Control', 'no-store');
+        outHeaders.set('Pragma', 'no-cache');
+      }
       if (isWikiMeRoute || isLiveMetaRoute) {
         applyWikiCorsHeaders(outHeaders, request, { allowMethods: 'GET, OPTIONS' });
         if (isWikiMeRoute) {

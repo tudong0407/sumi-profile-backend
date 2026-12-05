@@ -1537,3 +1537,33 @@ test('Hotfix: /api/info/ is heavy home route, extended image routes require .web
     globalThis.fetch = origFetch;
   }
 });
+
+test('Hotfix: /api/profile/ & /api/rank/ force no-store & CDN-Cache-Control: no-store even if upstream returned public max-age', async () => {
+  const origFetch = globalThis.fetch;
+  __resetRoutingModeCacheForTest();
+  const control = createInMemoryControlState();
+  await control.setRoutingMode('TUF');
+  const env = { CONTROL_STATE: control };
+  const sampleWebp = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x01, 0x02, 0x03, 0x04]);
+
+  globalThis.fetch = async () => new Response(sampleWebp, {
+    status: 200,
+    headers: { 'Content-Type': 'image/webp', 'Cache-Control': 'public, max-age=30' },
+  });
+
+  try {
+    for (const url of [
+      'https://api.thodong.com/api/profile/941676836142874694.webp',
+      'https://api.thodong.com/api/rank/941676836142874694.webp',
+    ]) {
+      const res = await handleRouterRequest(new Request(url), env);
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get('Cache-Control'), 'no-store, no-cache, must-revalidate, max-age=0');
+      assert.equal(res.headers.get('CDN-Cache-Control'), 'no-store');
+      assert.equal(res.headers.get('Pragma'), 'no-cache');
+    }
+  } finally {
+    __resetRoutingModeCacheForTest();
+    globalThis.fetch = origFetch;
+  }
+});

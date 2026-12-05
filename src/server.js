@@ -2014,7 +2014,9 @@ app.get('/api/profile/:userId', async (req, res) => {
 
     res.setHeader('Content-Type', isWebp ? 'image/webp' : 'image/png');
     res.setHeader('Content-Length', imgBuffer.length);
-    res.setHeader('Cache-Control', 'public, max-age=30');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+    res.setHeader('CDN-Cache-Control', 'no-store');
+    res.setHeader('Pragma', 'no-cache');
     return res.end(imgBuffer);
   } catch (err) {
     console.error(`[Server] Error rendering profile for ${rawUserId}:`, err);
@@ -2147,7 +2149,9 @@ app.get('/api/rank/:userId', async (req, res) => {
 
     res.setHeader('Content-Type', isWebp ? 'image/webp' : 'image/png');
     res.setHeader('Content-Length', imgBuffer.length);
-    res.setHeader('Cache-Control', 'public, max-age=30');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+    res.setHeader('CDN-Cache-Control', 'no-store');
+    res.setHeader('Pragma', 'no-cache');
     return res.end(imgBuffer);
   } catch (err) {
     console.error(`[Server] Error rendering rank for ${rawUserId}:`, err);
