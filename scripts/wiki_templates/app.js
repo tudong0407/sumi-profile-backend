@@ -198,7 +198,7 @@ const SMART_SYNONYM_RULES = [
   },
   {
     phrase: ['linh', 'ngu', 'tri'],
-    tokens: ['linh', 'ngu', 'tri', 'ho', 'nuoi', 'ca', '8', 'o', 'cauca', 'fish_feed'],
+    tokens: ['linh', 'ngu', 'tri', 'ho', 'nuoi', 'ca', '8', 'o', 'cauca', 'fish_feed_basic', 'fish_feed_spirit', 'fish_feed_mythic'],
     phrases: ['linh ngu tri', 'nuoi ca'],
     ids: ['cauca'],
   },
@@ -279,13 +279,13 @@ const SMART_SYNONYM_RULES = [
   },
   {
     phrase: ['nuoi', 'ca'],
-    tokens: ['linh', 'ngu', 'tri', 'ho', 'nuoi', 'ca', '8', 'o', 'cauca', 'fish_feed'],
+    tokens: ['linh', 'ngu', 'tri', 'ho', 'nuoi', 'ca', '8', 'o', 'cauca', 'fish_feed_basic', 'fish_feed_spirit', 'fish_feed_mythic'],
     phrases: ['nuoi ca', 'linh ngu tri'],
     ids: ['cauca'],
   },
   {
     phrase: ['ho', 'ca'],
-    tokens: ['linh', 'ngu', 'tri', 'ho', 'nuoi', 'ca', '8', 'o', 'cauca', 'fish_feed'],
+    tokens: ['linh', 'ngu', 'tri', 'ho', 'nuoi', 'ca', '8', 'o', 'cauca', 'fish_feed_basic', 'fish_feed_spirit', 'fish_feed_mythic'],
     phrases: ['ho nuoi ca', 'linh ngu tri'],
     ids: ['cauca'],
   },
@@ -1089,17 +1089,22 @@ function highlightSearchTerms(text, rawQuery) {
   const rawRanges = [];
   const isWordChar = (c) => /[a-z0-9]/.test(c || '');
   for (const term of terms) {
+    const allowPrefixOnly = !term.includes(' ') && term.length >= 5;
     let pos = 0;
     while (pos <= folded.length - term.length) {
       const hit = folded.indexOf(term, pos);
       if (hit < 0) break;
       const before = hit > 0 ? folded[hit - 1] : '';
       const after = hit + term.length < folded.length ? folded[hit + term.length] : '';
-      const boundaryOk = term.length >= 3 || (!isWordChar(before) && !isWordChar(after));
+      const boundaryOk = allowPrefixOnly
+        ? !isWordChar(before)
+        : (!isWordChar(before) && !isWordChar(after));
       if (boundaryOk) {
         rawRanges.push([spans[hit].start, spans[hit + term.length - 1].end]);
+        pos = hit + term.length;
+      } else {
+        pos = hit + 1;
       }
-      pos = hit + term.length;
     }
   }
   if (!rawRanges.length) return esc(str);
@@ -4472,11 +4477,13 @@ function renderMePage() {
       };
       const pondCells = Array.from({ length: pondMaxSlots }, (_, idx) => {
         const slotIdx = idx + 1;
-        const sl = pondSlots.find((x) => Number(x?.slot_index) === slotIdx) || pondSlots[idx] || {
-          slot_index: slotIdx,
-          unlocked: slotIdx <= pondUnlocked,
-          status: slotIdx <= pondUnlocked ? 'empty' : 'locked',
-        };
+        const sl = pondSlots.find((x) => Number(x?.slot_index) === slotIdx)
+          || (pondSlots[idx]?.slot_index == null ? pondSlots[idx] : null)
+          || {
+            slot_index: slotIdx,
+            unlocked: slotIdx <= pondUnlocked,
+            status: slotIdx <= pondUnlocked ? 'empty' : 'locked',
+          };
         const stKey = sl.status || (sl.unlocked ? (sl.fish_id ? 'breeding' : 'empty') : 'locked');
         const stMeta = POND_STATUS_META[stKey] || { label: stKey, cls: 'me-st-muted' };
         const isActiveSlot = Boolean(sl.unlocked && sl.fish_id && Number(sl.broodstock_qty || 0) > 0 && stKey !== 'died');
@@ -5129,6 +5136,7 @@ async function bootPortalExtras() {
       fetchJsonOnce('changelogs', 'changelogs.json'),
       fetchJsonOnce('commands', 'commands.json'),
       fetchJsonOnce('glossary', 'glossary.json'),
+      ensureIcons(),
     ]);
     if (guidesRes.status !== 'fulfilled') {
       throw guidesRes.reason || new Error('Không thể tải guides.json');
