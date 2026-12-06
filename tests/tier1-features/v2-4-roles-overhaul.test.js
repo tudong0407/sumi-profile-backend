@@ -34,6 +34,9 @@ import { markUserAckedInCache } from '../../src/services/updateGateService.js';
 import { createTestServer } from '../helpers/testServer.js';
 import { V20_SHOPS } from '../../src/data/v20ShopCatalog.js';
 import { renderProfileCard } from '../../src/canvas/profileRenderer.js';
+import { getWikiData } from '../../src/services/wikiService.js';
+import { getWikiMeSnapshot } from '../../src/services/wikiMeService.js';
+import { AI_KNOWLEDGE_SLICES, selectRelevantKnowledgeSlices } from '../../src/data/aiKnowledgeBase.js';
 
 const { ROLE_PERKS_MAP, getFuyumiProfileMock } = profileSvc;
 
@@ -1680,4 +1683,145 @@ test('Step 5.7: mode=all & preview handle stale-expired targetRow (is_equipped: 
   } finally {
     roleConvertSvc.__setSupabaseMockForRoleConvert(undefined);
   }
+});
+
+test('Step 6A.1: Discord /wiki roles packs all 65 roles across 3 pages (< 3,800 chars, 0 Unicode emojis) + Chiết Hạn 2:1 & Hộp Chí Tôn', () => {
+  const realmsP2 = getWikiData('realms', 2);
+  assert.equal(realmsP2.success, true);
+  assert.match(realmsP2.embed_flat.description, /65 Role Quyền Năng/);
+  assertNoUnicodeEmoji(realmsP2.embed_flat.description, 'wiki:realms:p2');
+
+  let combinedRolesDesc = '';
+  for (const page of [1, 2, 3]) {
+    const res = getWikiData('roles', page);
+    assert.equal(res.success, true);
+    assert.equal(res.total_pages, 3);
+    assert.ok(res.embed_flat.description.length < 3800, `roles page ${page} exceeded 3800 chars: ${res.embed_flat.description.length}`);
+    assertNoUnicodeEmoji(res.embed_flat.title, `wiki:roles:p${page}:title`);
+    assertNoUnicodeEmoji(res.embed_flat.description, `wiki:roles:p${page}:desc`);
+    for (const f of res.pages[page - 1].fields) {
+      assert.ok(f.value.length <= 1024, `roles page ${page} field "${f.name}" exceeded 1024 chars: ${f.value.length}`);
+    }
+    combinedRolesDesc += `\n${res.embed_flat.description}`;
+  }
+
+  for (const r of v24.GACHA_ROLE_CATALOG) {
+    const cleanName = r.name.replace(/^[«\s]+|[»\s]+$/g, '').trim();
+    assert.ok(combinedRolesDesc.includes(cleanName), `Discord /wiki roles missing role: ${cleanName}`);
+  }
+  assert.match(combinedRolesDesc, /Chiết Hạn Đổi Role Cùng Cấp.*2:1/i);
+  assert.match(combinedRolesDesc, /Hộp Role Chí Tôn.*120 TT/i);
+});
+
+test('Step 6A.2: wikiMeService passes roleQuanliLtPct into simulateShopWindowDeterministic (0 DB writes) & exposes Ver 2.4 role_buffs + 65 roles total', async () => {
+  const uid = '999000000000000601';
+  const now = new Date('2026-12-07T12:00:00.000Z');
+  const earlier = new Date(now.getTime() - 6 * 3600 * 1000).toISOString();
+  const supremeEcoId = '1579208367602270432'; // +180% Daily, +50% Farm, +45% QL/Exp
+
+  const makeStrictReadOnlyDb = (roleRows) => {
+    let writes = 0;
+    const failWrite = (op) => () => { writes += 1; throw new Error(`FORBIDDEN_WRITE:${op}`); };
+    const tables = {
+      users: [{ user_id: uid, username: 'WikiMeV24', level: 80, exp: 100000, linh_thach: 50000 }],
+      user_roles: roleRows,
+      user_pets: [{ pet_id: 1, user_id: uid, pet_type: 'hoa_linh_tieu_ho', is_active: true, level: 50, star: 5, power_score: 10000, wallet_lt: 5000 }],
+      user_quanli_profiles: [{ user_id: uid, vacation_mode: false, merchant_score: 500 }],
+      user_shops: [{
+        shop_id: 101,
+        user_id: uid,
+        slot_index: 1,
+        shop_type: 'milk_tea',
+        eff_level: 5,
+        rep_level: 5,
+        cap_level: 5,
+        pending_lt: 0,
+        last_settled_at: earlier,
+        condition_pct: 100,
+        last_maintained_at: now.toISOString(),
+      }],
+    };
+    return {
+      getWrites: () => writes,
+      rpc: failWrite('rpc'),
+      from(t) {
+        const filters = [];
+        const qb = {
+          select: () => qb,
+          insert: failWrite('insert'),
+          update: failWrite('update'),
+          upsert: failWrite('upsert'),
+          delete: failWrite('delete'),
+          eq: (c, v) => { filters.push((r) => String(r?.[c] ?? '') === String(v ?? '')); return qb; },
+          in: (c, vs) => { const s = new Set((vs || []).map(String)); filters.push((r) => s.has(String(r?.[c] ?? ''))); return qb; },
+          gte: (c, v) => { filters.push((r) => Number(r?.[c] ?? 0) >= Number(v)); return qb; },
+          lte: (c, v) => { filters.push((r) => Number(r?.[c] ?? 0) <= Number(v)); return qb; },
+          order: () => qb,
+          _exec: () => (tables[t] || []).filter((r) => filters.every((f) => f(r))),
+          maybeSingle: () => Promise.resolve({ data: qb._exec()[0] || null, error: null }),
+          then: (res, rej) => Promise.resolve({ data: qb._exec(), error: null }).then(res, rej),
+        };
+        return qb;
+      },
+    };
+  };
+
+  const dbNoRole = makeStrictReadOnlyDb([]);
+  const dbWithRole = makeStrictReadOnlyDb([
+    { id: 1, user_id: uid, role_id: supremeEcoId, is_permanent: true, is_equipped: true, equipped_slot: 1 },
+  ]);
+
+  const snapBase = await getWikiMeSnapshot(uid, { username: 'WikiMeV24' }, { supabase: dbNoRole, now });
+  const snapBuff = await getWikiMeSnapshot(uid, { username: 'WikiMeV24' }, { supabase: dbWithRole, now });
+
+  assert.equal(dbNoRole.getWrites(), 0);
+  assert.equal(dbWithRole.getWrites(), 0);
+  assert.equal(snapBuff.ok, true);
+  assert.equal(snapBuff.codex.index_stats.roles.total, 65);
+  assert.equal(snapBuff.profile.role_buffs.farm_lt_pct, 50);
+  assert.equal(snapBuff.profile.role_buffs.quanli_lt_pct, 45);
+  assert.equal(snapBuff.profile.role_buffs.explorer_lt_pct, 45);
+  assert.equal(snapBuff.quanli.role_quanli_lt_pct, 45);
+  assert.ok(
+    snapBuff.quanli.shops[0].projected_stored_lt > snapBase.quanli.shops[0].projected_stored_lt,
+    `Expected roleQuanliLtPct (+45%) to raise projected_stored_lt: buff=${snapBuff.quanli.shops[0].projected_stored_lt} vs base=${snapBase.quanli.shops[0].projected_stored_lt}`,
+  );
+});
+
+test('Step 6A.3: @Nhiễm Nhiễm Mini-RAG retrieves Ver 2.4 roles slice & keeps every 2-slice pair <= 1,800 chars', () => {
+  for (const q of ['doi ngay role', 'chiet han', 'chi ton', 'hop role', 'role farm', 'doi role']) {
+    const res = selectRelevantKnowledgeSlices(q);
+    assert.ok(res.keys.includes('roles'), `Expected "roles" slice for "${q}", got ${JSON.stringify(res.keys)}`);
+    assert.match(res.text, /65 Role/);
+    assert.match(res.text, /Chiết Hạn Đổi Role Cùng Cấp 2:1/);
+    assert.match(res.text, /120 TT/);
+  }
+  const keys = Object.keys(AI_KNOWLEDGE_SLICES);
+  for (let i = 0; i < keys.length; i += 1) {
+    for (let j = i + 1; j < keys.length; j += 1) {
+      const len = AI_KNOWLEDGE_SLICES[keys[i]].length + 2 + AI_KNOWLEDGE_SLICES[keys[j]].length;
+      assert.ok(len <= 1800, `Pair ${keys[i]}+${keys[j]} exceeds 1800 chars: ${len}`);
+    }
+  }
+});
+
+test('Step 6A.4: Built Web Wiki exports 65 roles (5 Chí Tôn + gradients + buffs), 62 item guides (supreme_role_box_30d), and Chí Tôn filter', () => {
+  const rc = JSON.parse(fs.readFileSync(path.resolve('sumi-wiki/data/roles_cosmetics.json'), 'utf8'));
+  const guides = JSON.parse(fs.readFileSync(path.resolve('sumi-wiki/data/guides.json'), 'utf8'));
+  const indexHtml = fs.readFileSync(path.resolve('sumi-wiki/index.html'), 'utf8');
+
+  assert.equal(rc.roles.length, 65);
+  assert.equal(rc.roles.filter((r) => r.rarity_key === 'supreme').length, 5);
+  for (const r of rc.roles) {
+    assert.match(r.primary_hex, /^#[0-9A-F]{6}$/i, `Invalid primary_hex on ${r.role_id}`);
+    assert.match(r.secondary_hex, /^#[0-9A-F]{6}$/i, `Invalid secondary_hex on ${r.role_id}`);
+    assert.ok(r.buff_text && r.buff_text.length > 0, `Missing buff_text on ${r.role_id}`);
+    assert.ok(r.discord_perms && r.discord_perms.length > 0, `Missing discord_perms on ${r.role_id}`);
+  }
+  assert.equal(guides.items_guide.length, 62);
+  const boxItem = guides.items_guide.find((it) => it.id === 'supreme_role_box_30d');
+  assert.ok(boxItem, 'Missing supreme_role_box_30d in sumi-wiki/data/guides.json');
+  assert.match(boxItem.image_url, /consumables\/supreme_role_box_30d\.webp$/);
+  assert.match(indexHtml, /id="roles-rar"/);
+  assert.match(indexHtml, /value="supreme"/);
 });

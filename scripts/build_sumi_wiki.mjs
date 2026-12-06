@@ -1208,6 +1208,7 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash) {
       <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="roles">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l3 6 6 .9-4.5 4.4 1.1 6.2L12 16.5l-5.6 3 1.1-6.2L3 8.9 9 8z"/></svg>
         <span>Roles Quyền Năng</span>
+        <span class="tab-count" id="cnt-tab-roles">65</span>
       </button>
       <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="frames">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="12" cy="12" r="4"/></svg>
@@ -1408,8 +1409,16 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash) {
       <div class="filter-bar">
         <div class="search-wrap">
           <svg class="ic search-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-          <input id="roles-q" type="search" placeholder="Tìm Role Quyền Năng, quyền Discord hoặc buff EXP/Luck...">
+          <input id="roles-q" type="search" placeholder="Tìm Role Quyền Năng, quyền Discord hoặc buff EXP/Farm/Quanli/Pet...">
         </div>
+        <select id="roles-rar" aria-label="Lọc theo Phẩm Cấp Role">
+          <option value="">Tất cả Phẩm Cấp (65)</option>
+          <option value="supreme">Chí Tôn (5)</option>
+          <option value="mythic">Thần Thoại (8)</option>
+          <option value="epic">Tiên Phẩm (12)</option>
+          <option value="rare">Linh Phẩm (16)</option>
+          <option value="common">Phàm Phẩm (24)</option>
+        </select>
       </div>
       <div class="filter-summary" id="roles-summary"></div>
       <div id="roles-grid" class="portal-grid"></div>

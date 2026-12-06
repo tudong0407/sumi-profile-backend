@@ -5068,18 +5068,37 @@ async function bootPortalExtras() {
   const framesGrid = document.getElementById('frames-grid');
   if (rolesGrid || framesGrid) {
     const ensureRc = () => fetchJsonOnce('roles_cosmetics', 'roles_cosmetics.json');
+    const safeRoleHex = (v, fb) => (/^#[0-9a-fA-F]{6}$/.test(String(v || '').trim()) ? String(v).trim() : fb);
+    const ROLE_RARITY_LABELS = {
+      supreme: 'Chí Tôn',
+      mythic: 'Thần Thoại',
+      epic: 'Tiên Phẩm',
+      rare: 'Linh Phẩm',
+      common: 'Phàm Phẩm',
+    };
     const renderRoles = async () => {
       if (!rolesGrid) return;
       const data = await ensureRc();
       const qInput = document.getElementById('roles-q');
+      const rarSel = document.getElementById('roles-rar');
       const allRoles = data.roles || [];
+      const cntRolesEl = document.getElementById('cnt-tab-roles');
+      if (cntRolesEl) cntRolesEl.textContent = String(allRoles.length);
       const q = normText(qInput?.value || '');
+      const rar = String(rarSel?.value || '').trim();
       const items = allRoles.filter((r) => {
-        if (q && !normText(`${r.name} ${r.discord_perms} ${r.description}`).includes(q)) return false;
+        if (rar && String(r.rarity_key || '') !== rar) return false;
+        if (q && !normText(`${r.name} ${r.rarity_label || r.rarity} ${r.discord_perms} ${r.buff_text || ''} ${r.description}`).includes(q)) return false;
         if (!matchesOwnFilter('role', r)) return false;
         return true;
       });
       const chips = [];
+      if (rar) {
+        chips.push({
+          label: `Phẩm cấp: ${ROLE_RARITY_LABELS[rar] || rar}`,
+          clear: () => { if (rarSel) rarSel.value = ''; renderRoles(); },
+        });
+      }
       if (q) chips.push({ label: `Tìm: "${qInput.value.trim()}"`, clear: () => { qInput.value = ''; renderRoles(); } });
       if (STATE.ownFilter && STATE.me?.codex?.owned) {
         chips.push({
@@ -5089,22 +5108,41 @@ async function bootPortalExtras() {
       }
       renderSummary('roles-summary', items.length, items.length, allRoles.length, chips, () => {
         if (qInput) qInput.value = '';
+        if (rarSel) rarSel.value = '';
         STATE.ownFilter = '';
         syncOwnFilterSelect();
         renderRoles();
       });
-      rolesGrid.innerHTML = items.map((r) => `
-        <article class="portal-card">
-          <div class="portal-card-head"><h3>${esc(r.name)}</h3><span class="portal-badge">${esc(r.rarity_label || r.rarity_key)}</span></div>
-          ${renderOwnBadgeHtml('role', r)}
-          <p class="portal-muted">${esc(r.discord_perms)}</p>
-          <div class="portal-tags">
-            ${r.chat_exp_pct ? `<span>Chat EXP +${r.chat_exp_pct}%</span>` : ''}
-            ${r.voice_exp_pct ? `<span>Voice EXP +${r.voice_exp_pct}%</span>` : ''}
-            ${r.lt_bonus_pct ? `<span>LT +${r.lt_bonus_pct}%</span>` : ''}
-            ${r.luck_pct ? `<span>Luck +${r.luck_pct}%</span>` : ''}
+      rolesGrid.innerHTML = items.map((r) => {
+        const c1 = safeRoleHex(r.primary_hex, '#6C8594');
+        const c2 = safeRoleHex(r.secondary_hex, '#88A0AE');
+        const rk = esc(r.rarity_key || 'common');
+        const tags = [];
+        if (r.exp_pct) tags.push(`<span>EXP +${r.exp_pct}%</span>`);
+        if (r.daily_lt_pct) tags.push(`<span>Daily LT +${r.daily_lt_pct}%</span>`);
+        if (r.farm_lt_pct) tags.push(`<span>Farm LT +${r.farm_lt_pct}%</span>`);
+        if (r.quanli_lt_pct && r.explorer_lt_pct && r.quanli_lt_pct === r.explorer_lt_pct) {
+          tags.push(`<span>Quán/Thám Hiểm +${r.quanli_lt_pct}%</span>`);
+        } else {
+          if (r.quanli_lt_pct) tags.push(`<span>Quán /quanli +${r.quanli_lt_pct}%</span>`);
+          if (r.explorer_lt_pct) tags.push(`<span>Thám Hiểm +${r.explorer_lt_pct}%</span>`);
+        }
+        if (r.pet_power_pct) tags.push(`<span>Chiến Lực Pet +${r.pet_power_pct}%</span>`);
+        if (r.shop_discount_pct) tags.push(`<span>Shop -${r.shop_discount_pct}%</span>`);
+        if (r.gacha_discount_pct) tags.push(`<span>/roll -${r.gacha_discount_pct}%</span>`);
+        return `
+        <article class="portal-card role-card" data-role-rarity="${rk}">
+          <div class="role-gradient-bar" aria-hidden="true" style="--role-c1:${c1};--role-c2:${c2}"></div>
+          <div class="portal-card-head"><h3>${esc(r.name)}</h3><span class="portal-badge role-tier-${rk}">${esc(r.rarity_label || r.rarity || r.rarity_key)}</span></div>
+          <div class="role-swatch-row">
+            <span class="role-swatch-pill"><i class="role-swatch-dot" aria-hidden="true" style="--role-c1:${c1};--role-c2:${c2}"></i>${esc(c1)} → ${esc(c2)}</span>
+            ${r.hoist ? '<span class="role-hoist-pill">Hoist Đỉnh Bảng</span>' : ''}
+            ${renderOwnBadgeHtml('role', r)}
           </div>
-        </article>`).join('') || '<p class="portal-muted">Không tìm thấy Role phù hợp.</p>';
+          <p class="portal-muted">${esc(r.discord_perms)}</p>
+          <div class="portal-tags">${tags.join('')}</div>
+        </article>`;
+      }).join('') || '<p class="portal-muted">Không tìm thấy Role phù hợp.</p>';
     };
     const renderFrames = async () => {
       if (!framesGrid) return;
@@ -5144,6 +5182,7 @@ async function bootPortalExtras() {
     STATE.portalRefreshers.roles = renderRoles;
     STATE.portalRefreshers.frames = renderFrames;
     document.getElementById('roles-q')?.addEventListener('input', makeDebounced(renderRoles));
+    document.getElementById('roles-rar')?.addEventListener('change', renderRoles);
     document.getElementById('frames-q')?.addEventListener('input', makeDebounced(renderFrames));
     if (STATE.tab === 'roles') renderRoles();
     if (STATE.tab === 'frames') renderFrames();

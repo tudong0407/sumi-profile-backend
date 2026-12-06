@@ -1403,6 +1403,17 @@ input:focus, select:focus {
 .portal-muted { color: #94a3b8; font-size: 13.5px; margin: 0; }
 .portal-tags { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; }
 .portal-tags span { background: rgba(56, 189, 248, 0.12); color: #bae6fd; padding: 2px 8px; border-radius: 6px; }
+.role-card { position: relative; overflow: hidden; padding-top: 18px; }
+.role-gradient-bar { position: absolute; top: 0; left: 0; right: 0; height: 3px; background: linear-gradient(90deg, var(--role-c1, #6C8594), var(--role-c2, #88A0AE)); }
+.role-swatch-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.role-swatch-pill { display: inline-flex; align-items: center; gap: 6px; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #cbd5e1; background: rgba(15, 23, 42, 0.82); border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 999px; padding: 2px 8px; }
+.role-swatch-dot { width: 18px; height: 8px; border-radius: 999px; background: linear-gradient(90deg, var(--role-c1, #6C8594), var(--role-c2, #88A0AE)); display: inline-block; flex-shrink: 0; }
+.role-hoist-pill { font-size: 11px; font-weight: 600; color: #fde68a; background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.3); border-radius: 999px; padding: 2px 8px; }
+.role-tier-supreme { background: rgba(245, 158, 11, 0.18); color: #fde68a; border-color: rgba(251, 191, 36, 0.42); }
+.role-tier-mythic { background: rgba(244, 63, 94, 0.16); color: #fda4af; border-color: rgba(244, 63, 94, 0.34); }
+.role-tier-epic { background: rgba(168, 85, 247, 0.16); color: #d8b4fe; border-color: rgba(168, 85, 247, 0.34); }
+.role-tier-rare { background: rgba(56, 189, 248, 0.14); color: #bae6fd; border-color: rgba(56, 189, 248, 0.32); }
+.role-tier-common { background: rgba(148, 163, 184, 0.14); color: #cbd5e1; border-color: rgba(148, 163, 184, 0.28); }
 .portal-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 10px; }
 .portal-step { background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(148, 163, 184, 0.14); border-radius: 10px; padding: 10px 12px; min-width: 0; }
 .portal-step strong { display: block; color: #f472b6; font-size: 13px; margin-bottom: 4px; }

@@ -462,7 +462,7 @@ export function buildItemsGuidePartB(resolveR2) {
       rarity_key: 'mythic',
       rarity_label: 'Thần Thoại',
       assets: ['assets/shop/red_gold_crystal.webp'],
-      effect: 'Tiền tệ cao cấp mua 15 món hiếm Shop Đặc Biệt (Đá Tuyệt Ấn, Hồng Mông Tinh, Thẻ Chọn) và tặng /pet (+25).',
+      effect: 'Tiền tệ cao cấp mua 16 món hiếm Shop Đặc Biệt (Hộp Role Chí Tôn 120 TT, Đá Tuyệt Ấn, Hồng Mông Tinh, Thẻ Chọn) và tặng /pet (+25).',
       source: 'Chủ Nhật 08:00–24:00 vào /shop_dacbiet đổi 750 LT = 1 TT (tối thiểu 5 TT, max 200 TT/tuần) hoặc Tháp/Pet.',
       how_to_use: 'Tích lũy trong ví TT và chi tiêu tại /shop_dacbiet mỗi Chủ Nhật hoặc tặng /pet.',
       copy_cmd: '/shop_dacbiet',
@@ -546,7 +546,26 @@ export function buildItemsGuidePartB(resolveR2) {
     }),
   ];
 
+  const specialBoxes = [
+    makeItem(resolveR2, {
+      id: 'supreme_role_box_30d',
+      name: '« Hộp Role Chí Tôn (30 Ngày) »',
+      group: 'reset_special',
+      group_label: 'Thẻ Reset & Đặc Quyền',
+      rarity_key: 'supreme',
+      rarity_label: 'Chí Tôn',
+      assets: ['assets/consumables/supreme_role_box_30d.webp'],
+      effect: 'Mở nhận +30 ngày cho 1 trong 5 Role Chí Tôn ngẫu nhiên (ưu tiên Role chưa sở hữu hoặc chưa Vĩnh Viễn; chặn mua khi đã Vĩnh Viễn đủ 5/5).',
+      source: 'Mua tại /shop_dacbiet Chủ Nhật giá 120 Xích Kim Tinh Thạch (TT), giới hạn 1 hộp/tuần.',
+      how_to_use: 'Mở bằng /use vat_pham:supreme_role_box_30d rồi vào /roles để Đeo vào ô Role.',
+      copy_cmd: '/use vat_pham:supreme_role_box_30d',
+      limit_tag: '1/tuần (120 TT) • Túi 10',
+      keywords: ['supreme_role_box_30d', 'hop role chi ton', 'chi ton', 'role 30 ngay', '120 tt', 'shop_dacbiet', 'roles'],
+    }),
+  ];
+
   return [
+    ...specialBoxes,
     ...explorerSupplies,
     ...farmTools,
     ...alchemyItems,

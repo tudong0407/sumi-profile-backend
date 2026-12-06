@@ -135,6 +135,14 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
     '• 3 Thẻ Reset (/use, max 10): Thẻ Tẩy Tủy Tam Thú (+5 lượt 3v3 <F300, 1/ngày), Thẻ Khai Mở Bí Cảnh (+1 /dungeon, 1/ngày), Thẻ Chiêu Chiến Vạn Giới (+1 /tournament, Lv.25+, 1/ngày & 2/tuần) — rớt chéo 10 chế độ, 0% tự rớt cùng mode.',
     '• Không bấm /use: Cám Cá (/cauca), Cá Nướng Hoàng Kim (/explorer), Đan Tinh Hoa pill_ess_1/2 (Tiếp Tế /quanli, /upgrade), Thẻ Bảo Vệ Farm/Đan (tự kích <5p), Cửu Chuyển Hoàn Hồn Lộ (cứu Pet /explorer).',
   ].join('\n'),
+
+  roles: [
+    '[65 ROLE QUYỀN NĂNG, BUFF MỚI & CHIẾT HẠN 2:1] (/roles, /roll loai:role, /shop, /shop_dacbiet, /use):',
+    '• 65 Role (0 role 0% buff): 5 Chí Tôn (0.03% cố định, bỏ mốc 7d: 45% 30d/30% 60d/20% 90d/5% VV), 8 Thần Thoại (0.57%), 12 Tiên (14%), 16 Linh (25%), 24 Phàm (60.4% & bán lẻ /shop).',
+    '• Buff thực chiến: EXP (Chat/Voice//job), Daily LT, farmLtPct (trần +120% /farm & /exchange LT), quanliLtPct (trần +100% /quanli), explorerLtPct (trần +100% /explorer), Chiến Lực Pet (tới +42%), giảm Shop -25% & /roll -20%.',
+    '• Hub /roles (1–5 Slot): Đeo/Tháo nhanh & Chiết Hạn Đổi Role Cùng Cấp 2:1 (từ 14 ngày trở lên, không áp dụng Vĩnh Viễn, tính chuẩn theo giờ, Chuyển hẳn 100% tự đổi ô Discord).',
+    '• Hộp Role Chí Tôn 30 Ngày (120 TT, 1/tuần, chặn nếu đủ 5/5 VV) mua tại /shop_dacbiet mở bằng /use.',
+  ].join('\n'),
 });
 
 function foldForMatch(raw) {
@@ -346,6 +354,25 @@ const SLICE_MATCH_RULES = Object.freeze({
     { kw: 'len cap', w: 3 },
     { kw: 'luc chien', w: 3 },
     { kw: 'lenh bot', w: 4 },
+  ],
+  roles: [
+    { kw: 'doi ngay role', w: 7 },
+    { kw: 'chiet han', w: 7 },
+    { kw: 'chi ton', w: 6 },
+    { kw: 'hop role', w: 6 },
+    { kw: 'role farm', w: 6 },
+    { kw: 'doi role', w: 6 },
+    { kw: '/roles', w: 6 },
+    { kw: '65 role', w: 6 },
+    { kw: 'role quyen nang', w: 6 },
+    { kw: 'chuyen han', w: 5 },
+    { kw: 'role quanli', w: 5 },
+    { kw: 'role explorer', w: 5 },
+    { kw: 'supreme_role_box', w: 6 },
+    { kw: '2:1', w: 5 },
+    { kw: 'deo role', w: 4 },
+    { kw: 'thao role', w: 4 },
+    { kw: 'slot role', w: 5 },
   ],
 });
 

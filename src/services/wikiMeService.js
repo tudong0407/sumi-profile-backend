@@ -6,7 +6,12 @@
 
 import crypto from 'node:crypto';
 import { supabase } from '../config/supabase.js';
-import { sanitizeUserId, computeRoleBuffTotalsFromList, getMaxRoleSlotsByLevel } from './profileService.js';
+import {
+  sanitizeUserId,
+  computeActiveRoleBuffTotals,
+  computeRoleBuffTotalsFromList,
+  getMaxRoleSlotsByLevel,
+} from './profileService.js';
 import { computeMarriageBuffs } from './marryService.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
 import { computePlotSnapshot } from './farmService.js';
@@ -477,6 +482,7 @@ function buildQuanliSection({
   activePet,
   poolMap = new Map(),
   aquariumBuffs = null,
+  roleQuanliLtPct = 0,
 }) {
   const nowMs = now.getTime();
   const profile = qlProfile || {};
@@ -533,6 +539,7 @@ function buildQuanliSection({
             poolMap,
             profile,
             aquariumBuffs,
+            roleQuanliLtPct,
           });
 
       const capHours = Number(sim.metrics.capHours.toFixed(2));
@@ -609,6 +616,7 @@ function buildQuanliSection({
 
   return {
     shops,
+    role_quanli_lt_pct: Number(roleQuanliLtPct || 0),
     pet_wallet_lt: Number(activePet?.wallet_lt || 0),
     locked_pet_wallet_lt: Number(profile.locked_pet_wallet_lt || 0),
     grace_free_lt: effectiveGraceLt,
@@ -2409,6 +2417,7 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
     luckPct: Number(fishing.aquarium?.buffs?.luck_pct || 0),
     seafoodShopPct: Number(fishing.aquarium?.buffs?.seafood_shop_pct || 0),
   };
+  const roleBuffTotals = computeActiveRoleBuffTotals(roleRows, userLevel, now);
   const quanli = buildQuanliSection({
     cleanId,
     now,
@@ -2419,6 +2428,7 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
     activePet,
     poolMap,
     aquariumBuffs,
+    roleQuanliLtPct: Number(roleBuffTotals?.quanliLtBonusPct || 0),
   });
   const alerts = buildAlerts({
     farm,
@@ -2538,6 +2548,16 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
         : null,
       loadouts: [...loadoutRows].sort((a, b) => Number(a.slot_index || 0) - Number(b.slot_index || 0)),
       inventory_summary: inventorySummary,
+      role_buffs: {
+        exp_pct: Number(roleBuffTotals?.expBonusPct || 0),
+        daily_lt_pct: Number(roleBuffTotals?.dailyLtBonusPct || 0),
+        farm_lt_pct: Number(roleBuffTotals?.farmLtBonusPct || 0),
+        quanli_lt_pct: Number(roleBuffTotals?.quanliLtBonusPct || 0),
+        explorer_lt_pct: Number(roleBuffTotals?.explorerLtBonusPct || 0),
+        pet_power_pct: Number(roleBuffTotals?.petPowerBonusPct || 0),
+        shop_discount_pct: Number(roleBuffTotals?.shopDiscountPct || 0),
+        gacha_discount_pct: Number(roleBuffTotals?.gachaDiscountPct || 0),
+      },
     },
     alerts,
     farm,

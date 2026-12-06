@@ -24,12 +24,18 @@ import {
   PUBLIC_BASE_URL,
   publicAssetUrl,
   FUYUMI_USER_ID,
+  CHITON_ROLES,
+  SUPREME_ROLES,
+  MULTI_PERK_ROLES,
+  SHOP_ROLE_PACKAGES,
+  ROLE_BUFF_CONFIG,
 } from '../data/catalog.js';
 import { V14_EXPLORER_MAPS } from '../data/v14ExpansionCatalog.js';
 import { LATEST_VERSION } from '../data/changelogs.js';
 import {
   em,
   tierEmoji,
+  roleTierEmoji,
   realmEmoji,
   elementEmoji,
   domainElementEmoji,
@@ -37,6 +43,49 @@ import {
   petEmoji,
   levelMilestoneEmoji,
 } from '../config/emojiHelper.js';
+
+function stripRoleGuillemets(name = '') {
+  return String(name || '').replace(/^[«\s]+|[»\s]+$/g, '').trim();
+}
+
+function formatRoleBuffCompactForWiki(roleId) {
+  const cfg = ROLE_BUFF_CONFIG[roleId] || {};
+  const parts = [];
+  if (cfg.expPct && cfg.dailyLtPct && cfg.expPct === cfg.dailyLtPct) {
+    parts.push(`+${cfg.expPct}% EXP/Daily`);
+  } else {
+    if (cfg.expPct) parts.push(`+${cfg.expPct}% EXP`);
+    if (cfg.dailyLtPct) parts.push(`+${cfg.dailyLtPct}% Daily`);
+  }
+  if (cfg.farmLtPct) parts.push(`+${cfg.farmLtPct}% Farm`);
+  if (cfg.quanliLtPct && cfg.explorerLtPct && cfg.quanliLtPct === cfg.explorerLtPct) {
+    parts.push(`+${cfg.quanliLtPct}% QL/Exp`);
+  } else {
+    if (cfg.quanliLtPct) parts.push(`+${cfg.quanliLtPct}% QL`);
+    if (cfg.explorerLtPct) parts.push(`+${cfg.explorerLtPct}% Exp`);
+  }
+  if (cfg.petPowerPct) parts.push(`+${cfg.petPowerPct}% Pet`);
+  if (cfg.shopDiscountPct) parts.push(`-${cfg.shopDiscountPct}% Shop`);
+  if (cfg.gachaDiscountPct) parts.push(`-${cfg.gachaDiscountPct}% Roll`);
+  return parts.join(', ');
+}
+
+function buildInlineRoleList(roleList) {
+  return (roleList || [])
+    .map((r) => `\`${stripRoleGuillemets(r.name)}\` *(${formatRoleBuffCompactForWiki(r.role_id)})*`)
+    .join(' • ');
+}
+
+function buildBulletRoleList(roleList) {
+  return (roleList || [])
+    .map((r) => `• **${r.name}** *(\`${formatRoleBuffCompactForWiki(r.role_id)}\`)*`)
+    .join('\n');
+}
+
+const WIKI_EPIC_ROLES = MULTI_PERK_ROLES.filter((r) => r.rarity_key === 'epic');
+const WIKI_RARE_ROLES = MULTI_PERK_ROLES.filter((r) => r.rarity_key === 'rare');
+const WIKI_COMMON_ROLES_PART1 = SHOP_ROLE_PACKAGES.slice(0, 12);
+const WIKI_COMMON_ROLES_PART2 = SHOP_ROLE_PACKAGES.slice(12, 24);
 
 export const VALID_CATEGORIES = [
   'overview',
@@ -262,7 +311,7 @@ export const WIKI_CATEGORIES = {
               `• ${levelMilestoneEmoji(60)} **Lv.60** *(\`+20% EXP • +15% Daily LT • +8% Pet\`)*: Gửi Voice Message`,
               `• ${levelMilestoneEmoji(80)} **Lv.80** *(\`+30% EXP • +25% Daily LT • +12% Pet\`)*: Bảng âm thanh (Soundboard)`,
               `• ${levelMilestoneEmoji(100)} **Lv.100 — Hỗn Độn Chúa Tể** *(\`+50% EXP • +50% Daily LT • +20% Pet\`)*: Âm thanh liên server`,
-              '• **Đặc Quyền Nâng Cao:** Đổi nick, Thread, Ghim tin, Ưu tiên nói Voice, Mute/Move/Deafen đến từ **40 Role Quyền Năng** trong `/roll loai:role` *(xem chi tiết tại mục Roles)*.',
+              '• **Đặc Quyền Nâng Cao:** Đổi nick, Thread, Ghim tin, Ưu tiên nói Voice, Mute/Move/Deafen & Buff thực chiến đến từ **65 Role Quyền Năng** (`5` Chí Tôn `0.03%`, `8` Thần Thoại `0.57%`, `12` Tiên `14%`, `16` Linh `25%`, `24` Phàm `60.4%` & `/shop`) — quản lý & Chiết Hạn `2:1` tại `/roles` *(xem mục Roles)*.',
             ].join('\n'),
             inline: false,
           },
@@ -603,97 +652,81 @@ export const WIKI_CATEGORIES = {
 
   roles: {
     id: 'roles',
-    title: `${em('su_medal_role')} Role Quyền Năng & Quyền Discord (40 Role + 8 Mốc Cấp)`,
+    title: `${em('su_medal_role')} Role Quyền Năng & Quyền Discord (65 Role + 8 Mốc Cấp)`,
     icon: em('su_medal_role'),
-    description: 'Bố cục 3 trang: (1) Role Cao Cấp, (2) 21 Role Phàm & Cảnh Giới, (3) Giải thích chi tiết từng gói quyền & Buff.',
+    description: 'Bố cục 3 trang: (1) 5 Chí Tôn • 8 Thần Thoại • 12 Tiên Phẩm, (2) 16 Linh Phẩm • 12 Phàm Phẩm (1–12), (3) 12 Phàm Phẩm (13–24) • 8 Mốc Cấp • Chiết Hạn 2:1 (/roles) & Luật Buff.',
     image_url: '',
     sections: [
       {
-        heading: '1. Hệ Thống 40 Role Quyền Năng & 8 Level Roles',
-        content: '• Trang 1: 5 Thần Thoại (0.5%) + 6 Tiên Phẩm (14%) + 8 Linh Phẩm (25%).\n• Trang 2: 21 Phàm Phẩm (/shop & 60.5%) + 8 Level Roles (Lv.5–100).\n• Trang 3: Giải thích chi tiết Full Voice, Full Chat/Thread, Voice/Chat VIP & Phạm vi Buff Tu Tiên.',
+        heading: '1. Hệ Thống 65 Role Quyền Năng & 8 Level Roles',
+        content: '• Trang 1: 5 Chí Tôn (0.03%, bỏ mốc 7d) + 8 Thần Thoại (0.57%) + 12 Tiên Phẩm (14%).\n• Trang 2: 16 Linh Phẩm (25%) + 12 Phàm Phẩm đầu (1–12 • 60.4% & /shop).\n• Trang 3: 12 Phàm Phẩm cuối (13–24) + 8 Level Roles (Lv.5–100) + Chiết Hạn Đổi Role Cùng Cấp 2:1 (/roles), Hộp Role Chí Tôn 30 Ngày (120 TT/tuần /shop_dacbiet) & Luật Buff/Slot.',
       },
     ],
     pages: [
       {
         page: 1,
-        subtitle: 'Trang 1/3 — Role Cao Cấp (5 Thần Thoại • 6 Tiên Phẩm • 8 Linh Phẩm)',
+        subtitle: 'Trang 1/3 — 5 Chí Tôn (0.03%) • 8 Thần Thoại (0.57%) • 12 Tiên Phẩm (14%)',
         fields: [
           {
-            name: `${tierEmoji('mythic')} 5 Role Thần Thoại & ${tierEmoji('epic')} 6 Role Tiên Phẩm`,
+            name: `${roleTierEmoji('supreme')} 5 Role Chí Tôn (0.03% cố định • Hoist • Full 18 Quyền VIP An Toàn)`,
             value: [
-              '• **« Cửu Vĩ Tối Thượng Thần Hồ »** *(`+70% EXP & Daily LT • +25% Pet`)* • Full Voice/Chat',
-              '• **« SuMi Đệ Nhất Khách Tôn »** *(`+60% EXP & Daily LT • +20% Pet`)* • Full Voice/Chat',
-              '• **« Vạn Cổ Chí Tôn »** *(`+50% EXP & Daily LT • +18% Pet`)* • Voice/Thread VIP',
-              '• **« Sáng Thế Thần Quân »** *(`×2.5 Daily LT • -15% Shop`)* • Voice/Thread VIP',
-              '• **« Cửu Vĩ Yêu Hậu »** *(`+80% EXP • +15% Pet`)* • Voice/Chat VIP',
-              '• **6 Tiên Phẩm (`14% /roll`):** `Cửu Tiêu Phong Vương` (`+20% EXP`), `Thái Hư Chân Quân` (`+20% Daily`), `Vạn Bảo Tài Thần` (`+35% Daily • -10% Shop/Roll`), `Bát Hoang Chiến Thần` (`+20% EXP • +15% Pet`), `Hồng Trần Tiên Lữ` (`+25% EXP • +10% Pet`), `Tinh Hà Pháp Vương` (`+25% EXP`).',
+              buildBulletRoleList(CHITON_ROLES),
+              '• **Hộp Role Chí Tôn (30 Ngày):** Mua `120 TT` (`1/tuần`) tại `/shop_dacbiet` Chủ Nhật, mở bằng `/use` nhận `+30 ngày` Role Chí Tôn ưu tiên chưa sở hữu.',
             ].join('\n'),
             inline: false,
           },
           {
-            name: `${tierEmoji('rare')} 8 Role Linh Phẩm (25% /roll)`,
-            value: [
-              '• **« Song Tuyệt Kiếm Khách »:** Ghim Tin Nhắn, Miễn Slowmode',
-              '• **« Huyễn Ảnh Linh Tôn »:** Tự Do Đổi Nick, Emoji/Sticker Ngoại • `+10% EXP`',
-              '• **« Lôi Vũ Hộ Pháp »:** Di Chuyển & Ưu Tiên Nói Voice',
-              '• **« Hàn Ngọc Tiên Tử »:** Stream HD, Soundboard & Âm Ngoại • `+10% Daily LT`',
-              '• **« Mật Các Trưởng Lão »:** Thread Mở/Kín, Đọc Kênh Lưu Trữ • `+12% EXP`',
-              '• **« Kim Tiền Đạo Nhân »:** Biểu Cảm & Emoji Ngoại • `+25% Daily LT • -5% Shop`',
-              '• **« Chiến Hồn Tiên Phong »:** Nhúng Link/Ảnh, Miễn Slowmode • `+8% Pet`',
-              '• **« Thiên Âm Nhạc Sư »:** Ưu Tiên Voice, Soundboard & Âm Ngoại • `+12% EXP`',
-            ].join('\n'),
+            name: `${roleTierEmoji('mythic')} 8 Role Thần Thoại (0.57% • Hoist • Quyền VIP)`,
+            value: buildBulletRoleList(SUPREME_ROLES),
+            inline: false,
+          },
+          {
+            name: `${roleTierEmoji('epic')} 12 Role Tiên Phẩm (14% /roll)`,
+            value: `• ${buildInlineRoleList(WIKI_EPIC_ROLES)}`,
             inline: false,
           },
         ],
       },
       {
         page: 2,
-        subtitle: 'Trang 2/3 — 21 Role Phàm Phẩm (/shop & 60.5% /roll) & 8 Mốc Cảnh Giới',
+        subtitle: 'Trang 2/3 — 16 Linh Phẩm (25%) & 12 Phàm Phẩm (1–12 • 60.4% & /shop)',
         fields: [
           {
-            name: `${tierEmoji('common')} 21 Role Phàm Phẩm (8 Voice • 11 Chat/Tiện Ích • 2 Thuần Buff)`,
-            value: [
-              '• **8 Role Voice:** `Linh Âm Hồ Ca` *(Ưu Tiên/Soundboard/Âm Ngoại)* • `Phong Thanh Hộ Pháp` *(Move)* • `Lôi Âm Tôn Giả` *(Ưu Tiên)* • `Tịch Tĩnh Tán Nhân` *(Mute)* • `Bế Tức Chân Nhân` *(Deafen)* • `Huyễn Âm Tiên Cô` *(Soundboard)* • `Cửu Châu Diễn Âm` *(Soundboard/Âm Ngoại)* • `Tiêu Dao Khách` *(Stream HD 1080p)*',
-              '• **11 Role Chat/Nick/Thread:** `Huyễn Diện Đạo Quân` *(Đổi Nick)* • `Định Danh Sứ Giả` *(Quản Lý Nick)* • `Thần Hành Cốt Cách` *(Miễn Slowmode)* • `Họa Đồ Linh Sư` *(Link/Ảnh/File)* • `Vạn Tượng Linh Hồ` *(Emoji Ngoại)* • `Thần Phù Thượng Quan` *(Sticker Ngoại)* • `Khai Sơn Tiên Phong` *(Thread Mở)* • `Mật Tàng Hộ Vệ` *(Thread Kín)* • `Trấn Thư Pháp Vương` *(Ghim Tin)* • `Trảm Phong Kiếm Khách` *(TTS)* • `Thần Thông Thấu Thị` *(Lịch Sử)*',
-              '• **2 Role Thuần Buff:** `Linh Hồn Tu Luyện` *(`+15% EXP`)* • `Tài Vận Hanh Thông` *(`+20% Daily LT`)*',
-            ].join('\n'),
+            name: `${roleTierEmoji('rare')} 16 Role Linh Phẩm (25% /roll)`,
+            value: `• ${buildInlineRoleList(WIKI_RARE_ROLES)}`,
             inline: false,
           },
           {
-            name: `${em('su_level_up')} 8 Mốc Role Cảnh Giới Tự Mở Theo Cấp`,
-            value: [
-              '• `Lv.5` Gửi Ảnh/File (`+3% EXP`) • `Lv.10` Stream (`+5% EXP`)',
-              '• `Lv.20` Emoji Nitro & Lập Gia Tộc (`+8% EXP, +5% Daily LT`) • `Lv.35` Nhúng Link (`+12% EXP, +10% Daily LT`)',
-              '• `Lv.45` Sticker Ngoại (`+15% EXP, +10% Daily LT, +5% Pet`) • `Lv.60` Voice Message (`+20% EXP, +15% Daily LT, +8% Pet`)',
-              '• `Lv.80` Soundboard (`+30% EXP, +25% Daily LT, +12% Pet`) • `Lv.100` Âm Ngoại (`+50% EXP, +50% Daily LT, +20% Pet`)',
-            ].join('\n'),
+            name: `${roleTierEmoji('common')} 12 Role Phàm Phẩm Đầu (1–12 • 60.4% /roll & /shop)`,
+            value: `• ${buildInlineRoleList(WIKI_COMMON_ROLES_PART1)}`,
             inline: false,
           },
         ],
       },
       {
         page: 3,
-        subtitle: 'Trang 3/3 — Giải Thích Chi Tiết Chức Năng & Phạm Vi Buff',
+        subtitle: 'Trang 3/3 — 12 Phàm Phẩm (13–24) • 8 Mốc Cấp • Chiết Hạn 2:1 (/roles)',
         fields: [
           {
-            name: `${em('su_pin_sigil')} Chi Tiết Các Gói Quyền Discord`,
+            name: `${roleTierEmoji('common')} 12 Role Phàm Phẩm Cuối (13–24 • 60.4% /roll & /shop)`,
+            value: `• ${buildInlineRoleList(WIKI_COMMON_ROLES_PART2)}`,
+            inline: false,
+          },
+          {
+            name: `${em('su_level_up')} 8 Mốc Role Cảnh Giới (Lv.5–100) & Trần Buff Thực Chiến`,
             value: [
-              '• **`Full Voice`**: Di chuyển thành viên (`Move`), Tắt mic (`Mute`), Tắt tai nghe (`Deafen`), Ưu tiên nói (`Priority`), Stream HD 1080p, Soundboard & Âm thanh ngoại server.',
-              '• **`Full Chat/Thread`**: Ghim tin (`Pin`), Miễn Slowmode, Tạo & Quản lý Thread công khai/kín, Quản lý biệt danh, Gửi TTS, Nhúng Link/Ảnh/File, Emoji & Sticker ngoại, Đọc lịch sử kênh.',
-              '• **`Voice/Thread VIP (Vạn Cổ Chí Tôn)`**: Voice (`Move/Mute/Deafen/Ưu tiên/Stream HD`) + Chat/Thread (`Ghim, Miễn Slowmode, Tạo & Quản lý Thread, Quản lý Nick, Ảnh/Link, Emoji & Sticker ngoại`).',
-              '• **`Voice/Thread VIP (Sáng Thế Thần Quân)`**: Voice (`Move/Ưu tiên/Stream HD`) + Chat/Thread (`Ghim, Miễn Slowmode, Tạo Thread, Quản lý Nick, Ảnh/Link, Emoji & Sticker ngoại`).',
-              '• **`Voice/Chat VIP (Cửu Vĩ Yêu Hậu)`**: Voice (`Move/Mute/Stream HD/Soundboard & Âm ngoại`) + Chat/Thread (`Ghim, Miễn Slowmode, Tạo Thread, Đổi Nick, Ảnh/Link, Emoji & Sticker ngoại`).',
+              '• `Lv.5` Ảnh/File (`+3% EXP`) • `Lv.10` Stream (`+5% EXP`) • `Lv.20` Emoji Nitro & Gia Tộc (`+8% EXP/+5% Daily`) • `Lv.35` Link (`+12%/+10%`)',
+              '• `Lv.45` Sticker (`+15%/+10%/+5% Pet`) • `Lv.60` Voice Msg (`+20%/+15%/+8% Pet`) • `Lv.80` Soundboard (`+30%/+25%/+12% Pet`) • `Lv.100` Âm Ngoại (`+50%/+50%/+20% Pet`)',
+              '• **Phạm Vi Buff Role (65/65 đều có buff):** `EXP` *(Chat/Voice/`/job`)* • `Daily LT` *(`/daily` 100%, `/job` 25%)* • `Farm LT` *(trần `+120%`, `/farm` & `/exchange` gói LT)* • `Quanli LT` *(trần `+100%`, chốt doanh thu `/quanli`)* • `Explorer LT` *(trần `+100%`)* • `Pet` *(ATK/DEF/SPD)* • `Giảm Giá` *(`-25%` Shop, `-20%` `/roll`)*.',
             ].join('\n'),
             inline: false,
           },
           {
-            name: `${em('su_sparkle')} Phạm Vi Buff Tu Tiên & Quy Tắc Slot`,
+            name: `${em('su_sparkle')} Chiết Hạn Đổi Role Cùng Cấp 2:1 (/roles) & Luật Gacha / Slot`,
             value: [
-              '• **`EXP` (Role & Cảnh Giới)**: Cộng vào **Chat EXP, Voice EXP & `/job` EXP**.',
-              '• **`Daily LT` (Role & Cảnh Giới)**: Cộng **`+100%` vào `/daily`** & **`+25%` hiệu lực vào `/job`** *(không cộng vào `/explorer`, Tháp, `/farm`, `/luyendan`; riêng Viền Avatar & Ảnh Nền `/shop` cộng vào `/daily`, `/job`, `/explorer` & Tháp)*.',
-              '• **`Chiến Lực Pet`**: Cộng thẳng vào **ATK / DEF / SPD** của Linh Thú.',
-              '• **`Giảm Giá`**: Cộng dồn tối đa **`-25% Giá Shop`** và **`-20% Giá /roll`**.',
-              '• **`Slot & Gacha`**: Mở **1 → 5 Slot** theo Cảnh Giới (`/roles`, `/equip`, `/unequip`); Gacha ra `40% 7d • 30% 30d • 18% 60d • 10% 90d • 2% Vĩnh Viễn`. Tra chi tiết từng Role bằng **`/info <tên role>`**.',
+              '• **Hub `/roles` & Slot:** Mở `1–5 Slot` theo Cảnh Giới, hỗ trợ Đeo/Tháo nhanh và **Chiết Hạn Đổi Role Cùng Cấp `2:1`**.',
+              '• **Quy Tắc `2:1`:** Role nguồn phải còn `>= 14 ngày` (không Vĩnh Viễn), Role đích cùng cấp chưa Vĩnh Viễn; tính chuẩn theo mili-giây/giờ *(VD cắt 15d → nhận 7d 12h)*; **Chuyển Hẳn `100%`** tự gỡ Role nguồn và chuyển thẳng sang Role đích ở đúng ô Discord đang đeo.',
+              '• **Gacha `/roll loai:role`:** Thường `40% 7d • 30% 30d • 18% 60d • 10% 90d • 2% VV` • Chí Tôn `0.03%` *(bỏ mốc 7d: `45% 30d • 30% 60d • 20% 90d • 5% VV`)* • Hộp Chí Tôn 30 Ngày `120 TT` (`1/tuần`) ở `/shop_dacbiet` mở bằng `/use`. Tra chi tiết từng Role bằng **`/info <tên role>`**.',
             ].join('\n'),
             inline: false,
           },
@@ -701,7 +734,7 @@ export const WIKI_CATEGORIES = {
       },
     ],
     fields: [],
-    content: '40 Role Quyền Năng (5 Thần Thoại, 6 Tiên Phẩm, 8 Linh Phẩm, 21 Phàm Phẩm) & 8 Level Roles chia 3 trang rõ ràng.',
+    content: '65 Role Quyền Năng (5 Chí Tôn, 8 Thần Thoại, 12 Tiên Phẩm, 16 Linh Phẩm, 24 Phàm Phẩm) & 8 Level Roles chia 3 trang rõ ràng, kèm Chiết Hạn 2:1 tại /roles và Hộp Role Chí Tôn 30 Ngày tại /shop_dacbiet.',
   },
 
   economy: {
@@ -730,7 +763,7 @@ export const WIKI_CATEGORIES = {
             value: [
               '• **5 Nguồn Luck Đồng Bộ (`/buff`):** `Bùa Linh Lộ` + `/gieoque` + `Chuỗi /daily` + **Giờ Hoàng Đạo (`11h • 17h • 21h` +10%)** + **`/thaplinhhuong`** *(`600–800 LT` → `+5..+15% Luck`)*.',
               '• **Gacha (`/roll`):** `80 LT/lượt` (`720/10`) • **`0.60%` Thần Thoại+** *(tách cố định `0.03%` Độc Nhất)* • **Pity `350`** *(chú ý **Tay Hắc Ám** nếu spam <3.5s)*.',
-              '• **Đổ Thạch, `/shop` & Shop Chủ Nhật:** `/dothach` *(-10% tỉ lệ xịt)* • **Thẻ Tẩy Trần Dung Luyện** (`/shop` `30.000 LT`, `2 thẻ/tuần`) • `/shop_dacbiet` Chủ Nhật *(`750 LT = 1 TT`)*.',
+              '• **Đổ Thạch, `/shop` & Shop Chủ Nhật:** `/dothach` *(-10% tỉ lệ xịt)* • **Thẻ Tẩy Trần Dung Luyện** (`/shop` `30.000 LT`, `2 thẻ/tuần`) • `/shop_dacbiet` Chủ Nhật *(`750 LT = 1 TT` • có Hộp Role Chí Tôn 30 Ngày `120 TT`, `1/tuần`)*.',
             ].join('\n'),
             inline: false,
           },

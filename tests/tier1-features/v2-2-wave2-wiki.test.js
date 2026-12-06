@@ -357,7 +357,7 @@ test('1. commands.json has 71 commands matching BotGhost parity, unique ids, val
   assert.match(JSON.stringify(byId.dothach?.components), /Mở Hộp Thần Thoại Cực Phẩm/);
   assert.match(byId.nhiemvu?.description || '', /5 Hợp Đồng Tuần/i);
   assert.equal(/Leo Tháp Tiếp/i.test(JSON.stringify(byId.nhiemvu?.components)), false);
-  assert.match(byId.shop_dacbiet?.description || '', /15 món/);
+  assert.match(byId.shop_dacbiet?.description || '', /16 món/);
   assert.equal(byId.shop_dacbiet?.modals_storage?.modal_inputs.length, 3);
   assert.equal(byId.tienhoa?.modals_storage?.modal_inputs.length, 5);
   assert.match(byId.explorer?.description || '', /0\.5%.*5%.*25%/);

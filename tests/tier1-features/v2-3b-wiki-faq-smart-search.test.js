@@ -464,9 +464,9 @@ test('1. Ver 2.3B Guides Data: 80 concise FAQs, 61 item/currency guides with R2 
     `Expected 4 roadmap_stages, got ${guides.roadmap_stages?.length}`,
   );
 
-  // 1b. 61 Item & Currency guides covering 47 ALL_CONSUMABLES + 4 MARRY_RINGS + bait_linh_thao + 9 currency_*
+  // 1b. 62 Item & Currency guides covering 48 ALL_CONSUMABLES + 4 MARRY_RINGS + bait_linh_thao + 9 currency_*
   const items = guides.items_guide || [];
-  assert.equal(items.length, 61, `Expected 61 items_guide entries, got ${items.length}`);
+  assert.equal(items.length, 62, `Expected 62 items_guide entries, got ${items.length}`);
   const itemById = new Map();
   for (const it of items) {
     assert.ok(it.id && typeof it.id === 'string', 'Item guide missing id');
@@ -474,7 +474,7 @@ test('1. Ver 2.3B Guides Data: 80 concise FAQs, 61 item/currency guides with R2 
     itemById.set(it.id, it);
   }
 
-  assert.equal(ALL_CONSUMABLES.length, 47, `Expected 47 ALL_CONSUMABLES, got ${ALL_CONSUMABLES.length}`);
+  assert.equal(ALL_CONSUMABLES.length, 48, `Expected 48 ALL_CONSUMABLES, got ${ALL_CONSUMABLES.length}`);
   for (const c of ALL_CONSUMABLES) {
     assert.ok(itemById.has(c.item_id), `Missing ALL_CONSUMABLES item in items_guide: ${c.item_id}`);
   }

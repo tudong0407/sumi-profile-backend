@@ -541,12 +541,12 @@ export function buildCommandsCatalog() {
       name: '/roles',
       group: 'Linh Thú & Trang Bị',
       usage: '/roles [loc] [sap_xep] [trang]',
-      description: 'Xem danh sách toàn bộ Role Quyền Năng đang sở hữu (không rút gọn), lọc theo trạng thái Đang Đeo / Chưa Đeo / Vĩnh Viễn / Có Thời Hạn và số Slot Role đang mở.',
+      description: 'Hub quản lý 65 Role Quyền Năng (5 Chí Tôn, 8 Thần Thoại, 12 Tiên, 16 Linh, 24 Phàm): xem kho Role, lọc Đang Đeo / Chưa Đeo / Vĩnh Viễn / Có Thời Hạn, Đeo / Tháo nhanh 1–5 Slot theo Cảnh Giới và Chiết Hạn Đổi Role Cùng Cấp 2:1 (từ 14 ngày trở lên, không áp dụng Vĩnh Viễn, tính chuẩn theo giờ, Chuyển hẳn 100% tự đổi ô Discord đang đeo).',
       guide: '/guides/#roles',
       kpi: {
         cooldown: 'Không khóa',
         daily_limit: 'Không giới hạn',
-        cost_tax: 'Miễn phí',
+        cost_tax: 'Miễn phí (Chiết Hạn 2:1 tính chính xác theo mili-giây/giờ)',
         requirement: 'Đã xác nhận /updates mới nhất',
       },
       params: [
@@ -555,21 +555,26 @@ export function buildCommandsCatalog() {
         { name: 'trang', type: 'Số nguyên', required: false, desc: 'Số trang muốn xem (1, 2, 3...).' },
       ],
       components: [
-        { label: 'Trang Trước / Trang Sau', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Lật trang danh sách Role Quyền Năng theo bộ lọc slash.' },
+        { label: 'Đeo / Tháo Nhanh & Trang Trước / Sau', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Đeo/Tháo ngay Role đang chọn vào 1–5 Slot Discord hoặc lật trang danh sách Role.' },
+        { label: 'Chiết Hạn Đổi Cùng Cấp 2:1', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Chọn Role nguồn (>= 14 ngày, chưa Vĩnh Viễn) đổi sang Role đích cùng phẩm cấp theo tỉ lệ 2:1 (30d/60d/90d/50%/100%/tùy ý).' },
+        { label: 'Chọn Role Đang Có / Đích Đổi Cùng Cấp', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chọn Role đang sở hữu để xem chi tiết, Đeo/Tháo nhanh hoặc chọn Role nguồn/đích khi Chiết Hạn 2:1.' },
       ],
       modals_storage: {
-        modal_inputs: [],
+        modal_inputs: [
+          { field: 'Số ngày muốn cắt (>= 14 ngày)', format: 'Số nguyên >= 14', desc: 'Cắt số ngày tùy ý trên Role nguồn (giữ lại tối thiểu 1 ngày) để nhận chính xác 50% thời hạn sang Role đích cùng cấp.' },
+        ],
         db_tables: ['public.user_roles', 'public.users'],
-        ram_cache: 'Tự dọn Role hết hạn theo lịch nền',
+        ram_cache: 'withGlobalUserLock(userId); tự dọn Role hết hạn theo lịch nền',
       },
       pitfalls: [
         'Số Slot Role mở tối đa 5 ô theo Cảnh Giới (Lv.1/20/40/60/80). Nếu dùng /doiqua làm tụt cấp dưới mốc, Role slot vượt trần sẽ tự động bị tháo.',
+        'Chiết Hạn 2:1 chỉ áp dụng giữa 2 Role cùng phẩm cấp, Role nguồn không Vĩnh Viễn còn >= 14 ngày và Role đích chưa Vĩnh Viễn.',
       ],
       related: ['equip', 'unequip', 'buff', 'roll'],
       quick_steps: [
-        'Gõ /roles để xem toàn bộ Role Quyền Năng đang sở hữu và số Slot.',
-        'Dùng tham số loc và sap_xep để kiểm tra Role Vĩnh Viễn hay sắp hết hạn.',
-        'Bấm Trang Trước hoặc Trang Sau rồi copy ID để mặc bằng /equip.',
+        'Gõ /roles mở Hub xem kho Role, số Slot và trạng thái đang đeo.',
+        'Chọn Role trong menu rồi bấm Đeo / Tháo Nhanh để cập nhật ô Discord.',
+        'Bấm Chiết Hạn Đổi Cùng Cấp 2:1 để chuyển ngày dư sang Role cùng phẩm cấp.',
       ],
     },
     {
@@ -875,7 +880,7 @@ export function buildCommandsCatalog() {
       name: '/use',
       group: 'Linh Thú & Trang Bị',
       usage: '/use [vat_pham] [nhom] [so_luong] [noi_dung]',
-      description: 'Sử dụng trực tiếp các vật phẩm tiêu hao: Thẻ Triệu Hồi Độc Nhất, Thẻ Chọn Thần Thoại, Thẻ Tẩy Trần Dung Luyện (xóa hồi chiêu 7 ngày Dung Luyện Độc Nhất), Thẻ Đổi Danh Hiệu (title_rename_card kèm noi_dung), 3 Thẻ Reset Đa Chế Độ Ver 2.3 (Thẻ Tẩy Tủy Tam Thú team_tower_reset_card — 1/ngày & chỉ dùng khi < F300; Thẻ Khai Mở Bí Cảnh dungeon_reset_card — 1/ngày; Thẻ Chiêu Chiến Vạn Giới tournament_reset_card — Lv.25+, 1/ngày & 2/tuần; tối đa 10 thẻ/loại trong túi, chỉ rớt chéo trong Ma Trận 10 Chế Độ), Thẻ Thiện Cảm Linh Thú (+250đ), 4 Món Ăn Tiên Trù từ /cauca (riêng Cá Nướng Hoàng Kim chọn trong /explorer), Đan/Thuốc tăng lực, Thẻ Reset Tháp Đơn và Thẻ Auto Farm.',
+      description: 'Sử dụng trực tiếp các vật phẩm tiêu hao: Hộp Role Chí Tôn 30 Ngày (supreme_role_box_30d — nhận +30 ngày 1 Role Chí Tôn ưu tiên chưa sở hữu, đeo tại /roles), Thẻ Triệu Hồi Độc Nhất, Thẻ Chọn Thần Thoại, Thẻ Tẩy Trần Dung Luyện (xóa hồi chiêu 7 ngày Dung Luyện Độc Nhất), Thẻ Đổi Danh Hiệu (title_rename_card kèm noi_dung), 3 Thẻ Reset Đa Chế Độ Ver 2.3 (Thẻ Tẩy Tủy Tam Thú team_tower_reset_card — 1/ngày & chỉ dùng khi < F300; Thẻ Khai Mở Bí Cảnh dungeon_reset_card — 1/ngày; Thẻ Chiêu Chiến Vạn Giới tournament_reset_card — Lv.25+, 1/ngày & 2/tuần; tối đa 10 thẻ/loại trong túi, chỉ rớt chéo trong Ma Trận 10 Chế Độ), Thẻ Thiện Cảm Linh Thú (+250đ), 4 Món Ăn Tiên Trù từ /cauca (riêng Cá Nướng Hoàng Kim chọn trong /explorer), Đan/Thuốc tăng lực, Thẻ Reset Tháp Đơn và Thẻ Auto Farm.',
       guide: '/guides/#nhiemvu_reset',
       kpi: {
         cooldown: 'Không khóa',
@@ -884,7 +889,7 @@ export function buildCommandsCatalog() {
         requirement: 'Đã xác nhận /updates mới nhất & có vật phẩm trong túi',
       },
       params: [
-        { name: 'vat_pham', type: 'Chuỗi', required: false, desc: 'Mã item_id hoặc tên vật phẩm (vd: team_tower_reset_card, dungeon_reset_card, tournament_reset_card, title_rename_card, unique_selector_card, unique_forge_reset_card, pet_bond_card, dish_linh_ngu_sashimi). Bỏ trống để xem túi đồ khả dụng.' },
+        { name: 'vat_pham', type: 'Chuỗi', required: false, desc: 'Mã item_id hoặc tên vật phẩm (vd: supreme_role_box_30d, team_tower_reset_card, dungeon_reset_card, tournament_reset_card, title_rename_card, unique_selector_card, unique_forge_reset_card, pet_bond_card, dish_linh_ngu_sashimi). Bỏ trống để xem túi đồ khả dụng.' },
         { name: 'nhom', type: 'Chuỗi (Choices)', required: false, desc: 'pet, weapon, gem, soul, domain, sense, realm (chỉ dùng cho Thẻ Độc Nhất / Thẻ Chọn Thần Thoại).' },
         { name: 'so_luong', type: 'Chuỗi', required: false, desc: 'Số lượng muốn dùng (mặc định: 1).' },
         { name: 'noi_dung', type: 'Chuỗi', required: false, desc: 'Nội dung tùy chọn — nhập danh hiệu mới khi dùng Thẻ Đổi Danh Hiệu (vd: /use vat_pham:title_rename_card noi_dung:Kiếm Tiên).' },
@@ -901,7 +906,7 @@ export function buildCommandsCatalog() {
         'Thẻ Reset Bí Cảnh (dungeon_reset_card, 1/ngày) và Thẻ Reset Đấu Trường (tournament_reset_card, Lv.25+ & 2/tuần) đều bị chặn khi đang có lượt chạy dở hoặc chưa dùng lượt ngày (không trừ thẻ nếu sai điều kiện).',
         'Khi dùng Thẻ Đổi Danh Hiệu (title_rename_card), bắt buộc điền tên danh hiệu mới vào tham số noi_dung.',
       ],
-      related: ['equip', 'tienhoa', 'shop_dacbiet', 'bet', 'pet', 'cauca', 'nhiemvu', 'tournament'],
+      related: ['equip', 'roles', 'tienhoa', 'shop_dacbiet', 'bet', 'pet', 'cauca', 'nhiemvu', 'tournament'],
       quick_steps: [
         'Gõ /use bỏ trống để xem toàn bộ thẻ, đan dược khả dụng trong túi.',
         'Gõ /use kèm vat_pham (thêm nhom với Thẻ Chọn, noi_dung với Thẻ Đổi Danh Hiệu).',
@@ -1377,16 +1382,16 @@ export function buildCommandsCatalog() {
       name: '/shop',
       group: 'Kinh Tế & Phố /quanli',
       usage: '/shop [danh_muc]',
-      description: 'Cửa hàng Tiên Bảo Các: mua Nhẫn Cưới, Pet Phàm/Linh, Pháp Bảo Phàm/Linh, Role Phàm, Khung Viền, Ảnh Nền, 20 Vật Phẩm Tiêu Hao (gồm 3 Bậc Thức Ăn Hồ Cá 165 / 475 / 950 LT và Thẻ Tẩy Trần Dung Luyện 30.000 LT • giới hạn 2 thẻ/tuần • trần túi 10), Quà Khám Phá và ghé Shop Ngày (-15% đến -40%, reset 00:00).',
+      description: 'Cửa hàng Tiên Bảo Các: mua Nhẫn Cưới, Pet Phàm/Linh, Pháp Bảo Phàm/Linh, 24 Role Phàm Phẩm (1 menu gọn, 100% có buff thực chiến), Khung Viền, Ảnh Nền, 20 Vật Phẩm Tiêu Hao (gồm 3 Bậc Thức Ăn Hồ Cá 165 / 475 / 950 LT và Thẻ Tẩy Trần Dung Luyện 30.000 LT • giới hạn 2 thẻ/tuần • trần túi 10), Quà Khám Phá và ghé Shop Ngày (-15% đến -40%, reset 00:00).',
       guide: '/guides/#economy',
       kpi: {
         cooldown: 'Không khóa',
         daily_limit: 'Shop Ngày đổi mỗi 00:00 UTC+7; Thẻ Reset Tháp 5/ngày; Thẻ Tẩy Trần Dung Luyện 2 thẻ/tuần',
-        cost_tax: 'Giảm giá nếu đeo Role Tài Thần / Kim Tiền (-5% đến -15%)',
+        cost_tax: 'Giảm giá nếu đeo Role Quyền Năng giảm giá Shop (-5% đến -25%)',
         requirement: 'Đã xác nhận /updates mới nhất',
       },
       params: [
-        { name: 'danh_muc', type: 'Chuỗi (Choices)', required: false, desc: 'Mở nhanh 8 danh mục cửa hàng: rings, pets, equipment, roles, consumables (20 món tiêu hao), backgrounds, frames, daily (Shop Ngày giảm 15%-40%).' },
+        { name: 'danh_muc', type: 'Chuỗi (Choices)', required: false, desc: 'Mở nhanh 8 danh mục cửa hàng: rings, pets, equipment, roles (24 Role Phàm Phẩm), consumables (20 món tiêu hao), backgrounds, frames, daily (Shop Ngày giảm 15%-40%).' },
       ],
       components: [
         { label: 'Dropdown Chọn Sản Phẩm Từng Quầy (20 Món Tiêu Hao)', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chọn món đồ (gồm Cám Linh Thảo 165 LT, Tiên Tảo Dưỡng Ngư 475 LT, Hồng Mông Long Tủy Hoàn 950 LT và Thẻ Tẩy Trần Dung Luyện 30.000 LT) để xem trước ảnh, chỉ số và giá sau giảm giá Role.' },
@@ -1416,7 +1421,7 @@ export function buildCommandsCatalog() {
       name: '/shop_dacbiet',
       group: 'Kinh Tế & Phố /quanli',
       usage: '/shop_dacbiet [thao_tac] [so_luong_tt] [nhom_the]',
-      description: 'Shop Đặc Biệt Chủ Nhật (mở cửa 08:00-24:00 UTC+7): quy đổi 750 LT = 1 Xích Kim Tinh Thạch (TT, tối đa 200 TT/tuần) để mua 15 món hiếm gồm Hồng Mông Tinh, Hồn Nguyên Đạo Tinh (180 TT, Lv.80+, 14 ngày), Thẻ Chọn Thần Thoại và Khung Đặc Biệt.',
+      description: 'Shop Đặc Biệt Chủ Nhật (mở cửa 08:00-24:00 UTC+7): quy đổi 750 LT = 1 Xích Kim Tinh Thạch (TT, tối đa 200 TT/tuần) để mua 16 món hiếm gồm Hộp Role Chí Tôn 30 Ngày (120 TT, 1/tuần, mở qua /use), Hồng Mông Tinh, Hồn Nguyên Đạo Tinh (180 TT, Lv.80+, 14 ngày), Thẻ Chọn Thần Thoại và Khung Đặc Biệt.',
       guide: '/guides/#tienhoa',
       kpi: {
         cooldown: 'Chỉ mở Chủ Nhật 08:00-24:00 UTC+7',
@@ -1430,7 +1435,7 @@ export function buildCommandsCatalog() {
         { name: 'nhom_the', type: 'Chuỗi (Choices)', required: false, desc: 'pet, weapon, gem, soul, domain, sense, realm khi mở Thẻ Chọn Thần Thoại.' },
       ],
       components: [
-        { label: 'Chọn 1 trong 15 Vật Phẩm Shop Đặc Biệt', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chọn vật phẩm hiếm mua bằng Xích Kim Tinh Thạch (TT) và mở Modal nhập số lượng.' },
+        { label: 'Chọn 1 trong 16 Vật Phẩm Shop Đặc Biệt', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chọn vật phẩm hiếm mua bằng Xích Kim Tinh Thạch (TT), gồm Hộp Role Chí Tôn 30 Ngày (120 TT, 1/tuần), và mở Modal nhập số lượng.' },
         { label: 'Đổi 10 TT / 50 TT / 100 TT', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: '3 nút quy đổi nhanh LT sang TT trong tích tắc.' },
         { label: 'Nhập Số TT...', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Mở Modal nhập số Xích Kim Tinh Thạch (5–200 TT) muốn quy đổi từ LT.' },
         { label: 'Mở Thẻ Chọn Thần Thoại (7 Nhóm)', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chọn 1/7 nhóm rồi nhập số lượng thẻ (1–10) để nhận Thần Thoại ưu tiên chưa sở hữu.' },
@@ -1451,7 +1456,7 @@ export function buildCommandsCatalog() {
       quick_steps: [
         'Gõ /shop_dacbiet vào Chủ Nhật (08:00–24:00) để mở quầy hàng hiếm.',
         'Bấm Đổi 10/50/100 TT hoặc Nhập Số TT đổi LT sang Xích Kim Tinh Thạch.',
-        'Chọn 1 trong 15 món hiếm để mua hoặc mở Thẻ Chọn Thần Thoại.',
+        'Chọn 1 trong 16 món hiếm (gồm Hộp Role Chí Tôn 120 TT) hoặc mở Thẻ Chọn.',
       ],
     },
     {

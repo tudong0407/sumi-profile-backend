@@ -130,7 +130,7 @@ export const FAQ_COMBAT_SYSTEMS_SOCIAL = [
     answer:
       'Lệnh /dismantle all_dup tự khóa Thần Thoại và Độc Nhất, luôn giữ 1 bản gốc mỗi loại và hoàn 100% Ví Bé. Hệ thống cũng chặn rã đồ đang mặc, đồ khóa ở Tam Thú 3v3, /explorer, Pet làm tại /quanli và Pet cuối cùng.',
     bullets: [
-      'Chỉ các bản trùng dư từ Tiên Phẩm trở xuống mới bị phân rã.',
+      'Chỉ các bản trùng dư từ Tiên Phẩm trở xuống mới bị phân rã; bậc Chí Tôn & Thần Thoại được khóa bảo vệ.',
       'Linh Thạch thu hồi và Ví Bé Pet được cộng thẳng về tài khoản.',
     ],
     commands: ['/dismantle'],
@@ -198,7 +198,7 @@ export const FAQ_COMBAT_SYSTEMS_SOCIAL = [
     answer:
       'Không! Tỉ lệ gốc 0.03% của vật phẩm Độc Nhất là cố định và miễn nhiễm mọi buff Luck. Dù vậy, dồn nhiều Luck vẫn tăng rõ rệt tỉ lệ ra Tiên Phẩm, Thần Thoại thường khi /roll, cắt đá /dothach và thưởng /thuongtra.',
     bullets: [
-      'Có thể tự đúc Độc Nhất chưa có chủ qua Lò Dung Luyện Tab 5 /tienhoa.',
+      'Có thể tự đúc Độc Nhất chưa có chủ qua Tab 5 /tienhoa; riêng 5 Role Chí Tôn (0.03%, bỏ mốc 7d) có thêm Hộp 30 Ngày 120 TT ở /shop_dacbiet.',
       'Xem tổng Luck trước khi xả vé bằng lệnh /buff.',
     ],
     commands: ['/roll', '/buff', '/tienhoa'],
@@ -246,7 +246,7 @@ export const FAQ_COMBAT_SYSTEMS_SOCIAL = [
     answer:
       'Gõ /buff xem tổng Luck hiện tại. Có 6 nguồn chính: Lọ Linh Lộ, /gieoque, chuỗi /daily (tối đa +40%), Giờ Hoàng Đạo (+10%), /thaplinhhuong (+5% đến +15%) và Bể Thủy Cung /cauca (tối đa +6%).',
     bullets: [
-      'Role Quyền Năng cũng có thể cộng thêm Luck thụ động cho hồ sơ.',
+      '65 Role Quyền Năng cộng buff EXP, Daily LT, Farm/Quanli/Explorer LT, Lực Pet và Giảm Giá Shop/Roll.',
       'Gom nhiều nguồn Luck cùng lúc giúp tối ưu lượt xả vé lớn hoặc soi đá.',
     ],
     commands: ['/buff', '/gieoque', '/daily', '/thaplinhhuong', '/cauca'],
@@ -326,7 +326,7 @@ export const FAQ_COMBAT_SYSTEMS_SOCIAL = [
     answer:
       '/shop_dacbiet chỉ mở vào Chủ Nhật hàng tuần từ 08:00 đến 24:00 (UTC+7). Bạn đổi một chiều từ Linh Thạch sang Xích Kim Tinh Thạch (TT) với tỉ giá 750 LT = 1 TT, tối thiểu 5 TT/lần và trần 200 TT/tuần.',
     bullets: [
-      'Tinh Thạch đã đổi không thể chuyển ngược lại thành Linh Thạch.',
+      'Tinh Thạch đã đổi không thể chuyển ngược lại thành Linh Thạch; có Hộp Role Chí Tôn 30 Ngày giá 120 TT (1/tuần, mở qua /use).',
       'Riêng Hồn Nguyên Đạo Tinh (180 TT) yêu cầu Lv.80+ và >=1 Pet Chân Thần.',
     ],
     commands: ['/shop_dacbiet'],

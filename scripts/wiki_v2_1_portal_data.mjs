@@ -43,22 +43,38 @@ function sanitizeLegacyPortalText(text = '') {
 export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
   const safeR2 = (relPath) => (r2Manifest[relPath] ? resolveR2(relPath) : '');
 
-  // 1. Roles & Cosmetics (Tab 40 Roles Quyền Năng + Tab Khung Viền & Ảnh Nền /frames)
-  const roles = (cat.GACHA_ROLE_CATALOG || []).map((r) => {
-    const buff = cat.ROLE_BUFF_CONFIG?.[r.role_id] || {};
-    return {
-      role_id: r.role_id,
-      name: stripDiscordTags(r.name || r.role_name || r.role_id),
-      rarity_key: r.rarity_key || 'common',
-      rarity_label: r.rarity_label || r.rarity || '',
-      discord_perms: stripDiscordTags(r.discord_perms || ''),
-      chat_exp_pct: Number(buff.chat_exp_pct || 0),
-      voice_exp_pct: Number(buff.voice_exp_pct || 0),
-      lt_bonus_pct: Number(buff.lt_bonus_pct || 0),
-      luck_pct: Number(buff.luck_pct || 0),
-      description: stripDiscordTags(r.description || ''),
-    };
-  });
+  // 1. Roles & Cosmetics (Tab 65 Roles Quyền Năng + Tab Khung Viền & Ảnh Nền /frames)
+  const ROLE_TIER_ORDER = { supreme: 5, mythic: 4, epic: 3, rare: 2, common: 1 };
+  const roles = [...(cat.GACHA_ROLE_CATALOG || [])]
+    .sort((a, b) => (ROLE_TIER_ORDER[b.rarity_key] || 0) - (ROLE_TIER_ORDER[a.rarity_key] || 0))
+    .map((r) => {
+      const buff = cat.ROLE_BUFF_CONFIG?.[r.role_id] || {};
+      const pal = r.color_palette || cat.ROLE_COLOR_PALETTE_BY_ID?.[r.role_id] || {};
+      const buffText = stripDiscordTags(
+        typeof cat.formatRoleBuffText === 'function' ? cat.formatRoleBuffText(r.role_id) : '',
+      );
+      return {
+        role_id: r.role_id,
+        name: stripDiscordTags(r.name || r.role_name || r.role_id),
+        rarity: stripDiscordTags(r.rarity || r.rarity_label || ''),
+        rarity_key: r.rarity_key || 'common',
+        rarity_label: stripDiscordTags(r.rarity_label || r.rarity || ''),
+        primary_hex: pal.primary || '#6C8594',
+        secondary_hex: pal.secondary || '#88A0AE',
+        hoist: Boolean(pal.hoist),
+        discord_perms: stripDiscordTags(r.discord_perms || ''),
+        buff_text: buffText,
+        exp_pct: Number(buff.expPct || 0),
+        daily_lt_pct: Number(buff.dailyLtPct || 0),
+        farm_lt_pct: Number(buff.farmLtPct || 0),
+        quanli_lt_pct: Number(buff.quanliLtPct || 0),
+        explorer_lt_pct: Number(buff.explorerLtPct || 0),
+        pet_power_pct: Number(buff.petPowerPct || 0),
+        shop_discount_pct: Number(buff.shopDiscountPct || 0),
+        gacha_discount_pct: Number(buff.gachaDiscountPct || 0),
+        description: stripDiscordTags(r.description || r.perk || ''),
+      };
+    });
 
   const levelMilestones = (cat.LEVEL_ROLE_MILESTONES || []).map((m) => ({
     level: m.level,
@@ -353,10 +369,12 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
       },
       {
         id: 'roles',
-        title: '40 Roles Quyền Năng, Gia Tộc (/giatoc) & Tiên Lữ (/marry)',
+        title: '65 Roles Quyền Năng, Chiết Hạn 2:1 (/roles), Gia Tộc (/giatoc) & Tiên Lữ (/marry)',
         badge: 'Xã Hội & Role',
-        summary: 'Tích hợp buff Chat EXP, Voice EXP, Luck, Linh Thạch từ Role Quyền Năng, Gia Tộc và Song Tu Tiên Lữ.',
+        summary: '65 Role Quyền Năng 5 bậc (5 Chí Tôn 0.03%, 8 Thần Thoại, 12 Tiên, 16 Linh, 24 Phàm /shop), buff thực chiến Farm/Quanli/Explorer/Pet, Chiết Hạn 2:1 tại /roles, Gia Tộc và Tiên Lữ.',
         steps: [
+          { label: '65 Role Quyền Năng & Hộp Role Chí Tôn (30 Ngày)', detail: 'Quay tại /roll loai:role (0.03% Chí Tôn bỏ mốc 7d, 0.57% Thần Thoại, 14% Tiên, 25% Linh, 60.4% Phàm) hoặc mua 24 Role Phàm ở /shop. Chủ Nhật có Hộp Role Chí Tôn 30 Ngày (120 TT, 1/tuần) tại /shop_dacbiet mở bằng /use.' },
+          { label: 'Chiết Hạn Đổi Role Cùng Cấp 2:1 (/roles)', detail: 'Mở Hub /roles để Đeo/Tháo nhanh 1–5 Slot hoặc đổi ngày giữa 2 Role cùng phẩm cấp (từ 14 ngày trở lên, không áp dụng Vĩnh Viễn, tính theo mili-giây/giờ; Chuyển hẳn 100% tự đổi ô Discord đang đeo).' },
           { label: 'Gia Tộc & Tiên Lữ', detail: 'Gia nhập hoặc lập Gia Tộc từ Lv.20 (/giatoc) tham gia Clan War 24h; kết đôi Tiên Lữ (/marry) để nhận buff Song Tu.' },
         ],
       },
