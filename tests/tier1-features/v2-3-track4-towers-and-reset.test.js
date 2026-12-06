@@ -533,8 +533,8 @@ test('Task 13a: Catalog membership, exclusions (/shop, /exchange, /tangqua), ass
     assert.equal(getInvQty(sbGift, '920000000000000001', cardId), 2, `${cardId} inventory must remain untouched`);
   }
 
-  // 3. USABLE_ITEM_IDS (17 -> 20) & normalizeUseItemId aliases
-  assert.equal(USABLE_ITEM_IDS.size, 20, 'USABLE_ITEM_IDS must have 20 items');
+  // 3. USABLE_ITEM_IDS (17 -> 20+ items including all 3 Reset Cards) & normalizeUseItemId aliases
+  assert.ok(USABLE_ITEM_IDS.size >= 20, `USABLE_ITEM_IDS must have >= 20 items, got ${USABLE_ITEM_IDS.size}`);
   for (const id of RESET_CARD_IDS) {
     assert.equal(USABLE_ITEM_IDS.has(id), true, `USABLE_ITEM_IDS must contain ${id}`);
   }

@@ -6,7 +6,11 @@
  * - /roll: Gacha Pháp Bảo / Linh Thú / Role (50 Linh Thạch/lượt, 450/10 lượt, 60.5/25/14/0.5%, khóa 9 Thần Thoại Độc Nhất).
  */
 
-import { supabase } from '../config/supabase.js';
+import { supabase as _supabase } from '../config/supabase.js';
+let supabase = _supabase;
+export function __setSupabaseMockForEconomy(mockClient) {
+  supabase = mockClient === undefined ? _supabase : mockClient;
+}
 import {
   EQUIPMENT_CATALOG,
   EQUIPMENT_BY_ID,
@@ -21,8 +25,10 @@ import {
   MYTHIC_UNIQUE_DOMAIN_IDS,
   MYTHIC_UNIQUE_SENSE_IDS,
   MYTHIC_UNIQUE_REALM_IDS,
+  CHITON_ROLES,
   GACHA_ROLE_CATALOG,
   ROLE_GACHA_DURATION_TIERS,
+  ROLE_SUPREME_DURATION_TIERS,
   getClanLevelConfig,
   rollDefaultEnchantGrade,
   computeCosmeticBuffTotals,
@@ -39,6 +45,7 @@ import {
   uiEm,
   tierEmoji,
   roleTierEmoji,
+  roleIconEmoji,
   itemEmoji,
   petEmoji,
   realmEmoji,
@@ -53,6 +60,7 @@ import {
   getExpForNextLevel,
   getMaxRoleSlotsByLevel,
   ensureUserInitialized,
+  ensureUserInitializedWithClient,
   pickCleanDisplayValue,
   ROLE_PERKS_MAP,
   computeRoleBuffTotals,
@@ -963,6 +971,16 @@ function rollRoleDurationTier(rng = Math.random) {
   return ROLE_GACHA_DURATION_TIERS[ROLE_GACHA_DURATION_TIERS.length - 1];
 }
 
+export function rollRoleSupremeDurationTier(rng = Math.random) {
+  const r = rng() * 100;
+  let acc = 0;
+  for (const tier of ROLE_SUPREME_DURATION_TIERS) {
+    acc += Number(tier.pct || 0);
+    if (r < acc) return tier;
+  }
+  return ROLE_SUPREME_DURATION_TIERS[ROLE_SUPREME_DURATION_TIERS.length - 1];
+}
+
 /**
  * Quay Gacha Pháp Bảo / Linh Thú (/roll)
  */
@@ -1275,10 +1293,15 @@ export async function rollGacha(userId, options = {}) {
     const readNow = new Date();
 
     const [initRes, equippedRolesRes, ticketLookupRes, fortuneInfo] = await Promise.all([
-      ensureUserInitialized(cleanId, {
-        username: pickCleanDisplayValue(options.username, options.fallbackUsername),
-        avatarUrl: pickCleanDisplayValue(options.avatarUrl),
-      }),
+      supabase === _supabase
+        ? ensureUserInitialized(cleanId, {
+            username: pickCleanDisplayValue(options.username, options.fallbackUsername),
+            avatarUrl: pickCleanDisplayValue(options.avatarUrl),
+          })
+        : ensureUserInitializedWithClient(supabase, cleanId, {
+            username: pickCleanDisplayValue(options.username, options.fallbackUsername),
+            avatarUrl: pickCleanDisplayValue(options.avatarUrl),
+          }),
       Promise.resolve(
         supabase
           .from('user_roles')
@@ -1294,7 +1317,11 @@ export async function rollGacha(userId, options = {}) {
             .eq('item_id', ticketId)
             .maybeSingle()
         : Promise.resolve({ data: null, error: null }),
-      getEffectiveLuckAndFortune(cleanId, readNow),
+      options.fortuneInfo !== undefined
+        ? Promise.resolve(options.fortuneInfo)
+        : (supabase === _supabase
+            ? getEffectiveLuckAndFortune(cleanId, readNow)
+            : Promise.resolve({ potionCharges: 0, nonPotionLuckPct: 0, fortuneLuckPct: 0 })),
     ]);
     const { user } = initRes || {};
     if (!user) {
@@ -1375,7 +1402,7 @@ export async function rollGacha(userId, options = {}) {
       }
       let ticketCharged = false;
       if (Number(invTicket?.quantity || 0) >= count) {
-        const tkRes = await adjustInventoryQtyAtomic(cleanId, ticketId, 'consumable', -count);
+        const tkRes = await adjustInventoryQtyAtomic(cleanId, ticketId, 'consumable', -count, null, { client: supabase });
         if (tkRes.ok) {
           paidWith = ticketId;
           cost = 0;
@@ -1414,10 +1441,10 @@ export async function rollGacha(userId, options = {}) {
       const currentBal = Number(user.linh_thach || 0);
       const ltRes = remainingCost === 0
         ? { ok: true, newBalance: currentBal }
-        : (currentBal >= remainingCost ? await adjustUserLinhThachAtomic(cleanId, -remainingCost) : { ok: false, newBalance: currentBal });
+        : (currentBal >= remainingCost ? await adjustUserLinhThachAtomic(cleanId, -remainingCost, { client: supabase }) : { ok: false, newBalance: currentBal });
       if (!ltRes.ok) {
         if (alreadyEscrowedLt > 0) {
-          await adjustUserLinhThachAtomic(cleanId, alreadyEscrowedLt).catch(() => {});
+          await adjustUserLinhThachAtomic(cleanId, alreadyEscrowedLt, { client: supabase }).catch(() => {});
         }
         const bal = Number(ltRes.newBalance ?? currentBal) + alreadyEscrowedLt;
         return {
@@ -1450,7 +1477,7 @@ export async function rollGacha(userId, options = {}) {
     const autoSellCfg = normalizeAutoSellConfig(options.autosellOverride !== undefined ? options.autosellOverride : user.autosell_config);
     const shouldAutoSellRarity = (rk) => {
       const key = String(rk || '').toLowerCase();
-      if (key === 'mythic' || key === 'supreme') return false;
+      if (key === 'mythic' || key === 'supreme' || key === 'unique_supreme' || key === 'evolved_supreme' || key === 'hon_nguyen') return false;
       return Boolean(autoSellCfg[key]);
     };
     const initialPityState = normalizePityState(user.gacha_pity);
@@ -1492,10 +1519,19 @@ export async function rollGacha(userId, options = {}) {
         if (isPityRoll) anyPityTriggered = true;
 
         if (pool === 'role') {
-          let roleCandidates = GACHA_ROLE_CATALOG.filter((r) => r.rarity_key === rarityKey);
+          const isSupremeHit = wantUnique === true && Array.isArray(CHITON_ROLES) && CHITON_ROLES.length > 0;
+          let roleCandidates = isSupremeHit
+            ? CHITON_ROLES
+            : GACHA_ROLE_CATALOG.filter((r) => r.rarity_key === rarityKey);
           if (roleCandidates.length === 0) roleCandidates = GACHA_ROLE_CATALOG;
           const picked = roleCandidates[Math.floor(rng() * roleCandidates.length)];
-          const durTier = rollRoleDurationTier(rng);
+          const durTier = picked.rarity_key === 'supreme'
+            ? rollRoleSupremeDurationTier(rng)
+            : rollRoleDurationTier(rng);
+          const roleEmojiStr = roleIconEmoji(
+            picked.role_id,
+            roleTierEmoji(picked.rarity_key, tierEmoji(picked.rarity_key)),
+          );
           const nowDate = new Date();
 
           const { data: userRoles, error: roleReadErr } = await supabase
@@ -1514,10 +1550,10 @@ export async function rollGacha(userId, options = {}) {
             autoSellLinhThach += sellLt;
             results.push({
               kind: 'autosell_role',
-              emoji: roleTierEmoji(picked.rarity_key, tierEmoji(picked.rarity_key)),
+              emoji: roleEmojiStr,
               role_id: picked.role_id,
               name: `${picked.name} (${durTier.label})`,
-              rarity: `${tierEmoji(picked.rarity_key)} ${picked.rarity}`.trim(),
+              rarity: `${roleTierEmoji(picked.rarity_key, tierEmoji(picked.rarity_key))} ${picked.rarity}`.trim(),
               rarity_key: picked.rarity_key,
               is_unique: false,
               is_permanent: Boolean(durTier.isPermanent),
@@ -1529,16 +1565,32 @@ export async function rollGacha(userId, options = {}) {
           }
 
           if (existing?.is_permanent) {
-            const dupRefund = picked.rarity_key === 'mythic' ? 250 : picked.rarity_key === 'epic' ? 100 : picked.rarity_key === 'rare' ? 35 : 15;
-            const dupStone = picked.rarity_key === 'mythic' ? 3 : picked.rarity_key === 'epic' ? 2 : picked.rarity_key === 'rare' ? 1 : 0;
+            const dupRefund = picked.rarity_key === 'supreme'
+              ? 600
+              : picked.rarity_key === 'mythic'
+                ? 250
+                : picked.rarity_key === 'epic'
+                  ? 100
+                  : picked.rarity_key === 'rare'
+                    ? 35
+                    : 15;
+            const dupStone = picked.rarity_key === 'supreme'
+              ? 5
+              : picked.rarity_key === 'mythic'
+                ? 3
+                : picked.rarity_key === 'epic'
+                  ? 2
+                  : picked.rarity_key === 'rare'
+                    ? 1
+                    : 0;
             refundLinhThach += dupRefund;
             bonusStarStones += dupStone;
             results.push({
               kind: 'duplicate_role_refund',
-              emoji: roleTierEmoji(picked.rarity_key, tierEmoji(picked.rarity_key)),
+              emoji: roleEmojiStr,
               role_id: picked.role_id,
               name: `${picked.name} (${durTier.label})`,
-              rarity: `${tierEmoji(picked.rarity_key)} ${picked.rarity}`.trim(),
+              rarity: `${roleTierEmoji(picked.rarity_key, tierEmoji(picked.rarity_key))} ${picked.rarity}`.trim(),
               rarity_key: picked.rarity_key,
               is_unique: false,
               is_permanent: Boolean(durTier.isPermanent),
@@ -1641,10 +1693,10 @@ export async function rollGacha(userId, options = {}) {
 
             results.push({
               kind,
-              emoji: roleTierEmoji(picked.rarity_key, tierEmoji(picked.rarity_key)),
+              emoji: roleEmojiStr,
               role_id: picked.role_id,
               name: `${picked.name} (${durTier.label})`,
-              rarity: `${tierEmoji(picked.rarity_key)} ${picked.rarity}`.trim(),
+              rarity: `${roleTierEmoji(picked.rarity_key, tierEmoji(picked.rarity_key))} ${picked.rarity}`.trim(),
               rarity_key: picked.rarity_key,
               is_unique: false,
               duration: durTier.key,
@@ -2495,10 +2547,10 @@ export async function rollGacha(userId, options = {}) {
       const totalBonusLt = refundLinhThach + autoSellLinhThach;
       const nowIso = new Date().toISOString();
       if (totalBonusLt > 0) {
-        const bonusRes = await adjustUserLinhThachAtomic(cleanId, totalBonusLt);
+        const bonusRes = await adjustUserLinhThachAtomic(cleanId, totalBonusLt, { client: supabase });
         if (!bonusRes.ok) throw new Error(`Gacha bonus LT credit failed: ${bonusRes.error}`);
         batchRollbacks.push(async () => {
-          await adjustUserLinhThachAtomic(cleanId, -totalBonusLt);
+          await adjustUserLinhThachAtomic(cleanId, -totalBonusLt, { client: supabase });
         });
         finalBalance = bonusRes.newBalance !== null ? Number(bonusRes.newBalance) : (finalBalance + totalBonusLt);
       }
@@ -2516,7 +2568,7 @@ export async function rollGacha(userId, options = {}) {
         });
       }
       if (bonusStarStones > 0) {
-        const stoneRes = await adjustInventoryQtyAtomic(cleanId, 'pet_star_stone', 'consumable', bonusStarStones);
+        const stoneRes = await adjustInventoryQtyAtomic(cleanId, 'pet_star_stone', 'consumable', bonusStarStones, null, { client: supabase });
         if (!stoneRes.ok) throw new Error(`Gacha star stone grant failed: ${stoneRes.error}`);
       }
       invalidateInventoryCache(cleanId);
@@ -2534,7 +2586,7 @@ export async function rollGacha(userId, options = {}) {
       let restoredBalance = preDeductBalance + (!escrowedPayment?.fullyPaid ? alreadyEscrowedLt : 0);
       if (totalLtToRefund > 0) {
         try {
-          const rfRes = await adjustUserLinhThachAtomic(cleanId, totalLtToRefund);
+          const rfRes = await adjustUserLinhThachAtomic(cleanId, totalLtToRefund, { client: supabase });
           if (rfRes?.ok && rfRes.newBalance !== null) {
             restoredBalance = Number(rfRes.newBalance);
           }
@@ -2544,7 +2596,7 @@ export async function rollGacha(userId, options = {}) {
       }
       if (usedTicket && ticketId) {
         try {
-          await adjustInventoryQtyAtomic(cleanId, ticketId, 'consumable', count);
+          await adjustInventoryQtyAtomic(cleanId, ticketId, 'consumable', count, null, { client: supabase });
         } catch (tkRbErr) {
           console.error('[Gacha] Failed to refund Gacha tickets on rollback:', tkRbErr);
         }
@@ -2669,7 +2721,9 @@ export async function rollGacha(userId, options = {}) {
       footerNote,
     ].filter(Boolean).join('\n');
 
-    void trackQuestActivity(cleanId, { rollDelta: count });
+    if (supabase === _supabase) {
+      void trackQuestActivity(cleanId, { rollDelta: count });
+    }
 
     return {
       success: true,
@@ -2722,6 +2776,7 @@ function normalizeAutoRollPool(raw) {
 function normalizeAutoRollTarget(raw) {
   const s = String(raw || 'mythic').trim().toLowerCase();
   if (['epic', 'tien_pham'].includes(s)) return 'epic';
+  if (['supreme', 'chi_ton', 'chiton'].includes(s)) return 'supreme';
   if (['unique', 'doc_nhat'].includes(s)) return 'unique';
   if (['permanent_role', 'vinh_vien', 'role_vinh_vien'].includes(s)) return 'permanent_role';
   return 'mythic';
@@ -2745,6 +2800,7 @@ function isAutoRollResultHit(item, target) {
   }
   const rk = String(item.rarity_key || '').toLowerCase();
   const isUniqueItem = Boolean(item.is_unique);
+  if (target === 'supreme') return rk === 'supreme';
   if (target === 'epic') return isUniqueItem || ['epic', 'mythic', 'unique', 'unique_supreme', 'evolved_supreme', 'supreme', 'hon_nguyen'].includes(rk);
   if (target === 'mythic') return isUniqueItem || ['mythic', 'unique', 'unique_supreme', 'evolved_supreme', 'supreme', 'hon_nguyen'].includes(rk);
   if (target === 'unique') return isUniqueItem || ['unique', 'unique_supreme', 'evolved_supreme', 'supreme', 'hon_nguyen'].includes(rk);
@@ -2907,10 +2963,22 @@ export async function autoRollGacha(userId, options = {}) {
       : Math.max(0, Number(options.gachaDiscountPct) || 0);
 
     const getBalance = testCtx?.getBalance || (async () => {
-      const { user } = await ensureUserInitialized(cleanId, { username: options.username, avatarUrl: options.avatarUrl });
+      const { user } = supabase === _supabase
+        ? await ensureUserInitialized(cleanId, { username: options.username, avatarUrl: options.avatarUrl })
+        : await ensureUserInitializedWithClient(supabase, cleanId, { username: options.username, avatarUrl: options.avatarUrl });
       if (supabase && user && testCtx?.gachaDiscountPct === undefined && options.gachaDiscountPct === undefined) {
-        const roleBuffs = await computeRoleBuffTotals(cleanId, Number(user.level) || 1).catch(() => null);
-        gachaDiscountPct = Math.max(0, Number(roleBuffs?.gachaDiscountPct || 0));
+        if (supabase === _supabase) {
+          const roleBuffs = await computeRoleBuffTotals(cleanId, Number(user.level) || 1).catch(() => null);
+          gachaDiscountPct = Math.max(0, Number(roleBuffs?.gachaDiscountPct || 0));
+        } else {
+          const { data: eqRoles } = await supabase
+            .from('user_roles')
+            .select('role_id, is_permanent, expires_at, equipped_slot')
+            .eq('user_id', cleanId)
+            .eq('is_equipped', true);
+          const roleBuffs = computeRoleBuffTotalsFromList((eqRoles || []).map((r) => r.role_id), Number(user.level) || 1);
+          gachaDiscountPct = Math.max(0, Number(roleBuffs?.gachaDiscountPct || 0));
+        }
       }
       return Number(user?.linh_thach || 0);
     });
@@ -2922,6 +2990,8 @@ export async function autoRollGacha(userId, options = {}) {
       ticketOnly: useTicket,
       skipDarkHand: true,
       autosellOverride: autosellOverrideVal,
+      rng: options.rng,
+      fortuneInfo: options.fortuneInfo,
       username: options.username,
       fallbackUsername: options.fallbackUsername,
       avatarUrl: options.avatarUrl,
@@ -3133,7 +3203,7 @@ export async function autoRollGacha(userId, options = {}) {
       if (testCtx?.deductFee) {
         finalBalance = await testCtx.deductFee(surchargeLt);
       } else if (supabase) {
-        const feeRes = await adjustUserLinhThachAtomic(cleanId, -surchargeLt);
+        const feeRes = await adjustUserLinhThachAtomic(cleanId, -surchargeLt, { client: supabase });
         if (!feeRes.ok) {
           console.error('[AutoRoll] Surcharge deduction failed:', feeRes.error);
           throw new Error('Không thể quyết toán phụ phí Auto-Roll tạm thời.');

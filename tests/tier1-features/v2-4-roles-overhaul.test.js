@@ -25,6 +25,10 @@ import * as expSvc from '../../src/services/expService.js';
 import * as farmSvc from '../../src/services/farmService.js';
 import * as quanliSvc from '../../src/services/quanliService.js';
 import * as explorerSvc from '../../src/services/explorerService.js';
+import * as economySvc from '../../src/services/economyService.js';
+import * as invSvc from '../../src/services/inventoryService.js';
+import * as specialShopSvc from '../../src/services/specialShopService.js';
+import * as useSvc from '../../src/services/useService.js';
 import { V20_SHOPS } from '../../src/data/v20ShopCatalog.js';
 import { renderProfileCard } from '../../src/canvas/profileRenderer.js';
 
@@ -738,4 +742,365 @@ test('Step 3.6: /buff (getUserExpBoostSummary) returns role_farm_lt_pct, role_qu
   assertNoUnicodeEmoji(summary.title, '/buff:title');
   assertNoUnicodeEmoji(summary.description, '/buff:description');
   assert.equal(/\u00A0{3,}↳|\s{4,}↳/.test(summary.description), false, '/buff description must have ZERO 2-level ↳ nesting');
+});
+
+// =========================================================================
+// STEP 4: Gacha 0.03% Chí Tôn, /dismantle Values & Batch Protection, /shop_dacbiet Box & /use Opening
+// =========================================================================
+
+test('Step 4.1: rollRoleSupremeDurationTier distribution (5% perm / 20% 90d / 30% 60d / 45% 30d, ZERO 7d)', () => {
+  assert.equal(typeof economySvc.rollRoleSupremeDurationTier, 'function');
+
+  // Exact boundary checks
+  assert.equal(economySvc.rollRoleSupremeDurationTier(() => 0.0).key, 'permanent');
+  assert.equal(economySvc.rollRoleSupremeDurationTier(() => 0.0499).key, 'permanent');
+  assert.equal(economySvc.rollRoleSupremeDurationTier(() => 0.05).key, '90d');
+  assert.equal(economySvc.rollRoleSupremeDurationTier(() => 0.2499).key, '90d');
+  assert.equal(economySvc.rollRoleSupremeDurationTier(() => 0.25).key, '60d');
+  assert.equal(economySvc.rollRoleSupremeDurationTier(() => 0.5499).key, '60d');
+  assert.equal(economySvc.rollRoleSupremeDurationTier(() => 0.55).key, '30d');
+  assert.equal(economySvc.rollRoleSupremeDurationTier(() => 0.9999).key, '30d');
+
+  // 10,000-grid sweep: ZERO 7d, exact expected shares
+  const counts = { permanent: 0, '90d': 0, '60d': 0, '30d': 0 };
+  const N = 10000;
+  for (let i = 0; i < N; i += 1) {
+    const u = (i + 0.5) / N;
+    const tier = economySvc.rollRoleSupremeDurationTier(() => u);
+    assert.notEqual(tier.key, '7d', 'Chí Tôn duration MUST NEVER return 7d');
+    assert.ok(Object.prototype.hasOwnProperty.call(counts, tier.key), `Unexpected tier key: ${tier.key}`);
+    counts[tier.key] += 1;
+  }
+  assert.equal(counts.permanent, 500);
+  assert.equal(counts['90d'], 2000);
+  assert.equal(counts['60d'], 3000);
+  assert.equal(counts['30d'], 4500);
+});
+
+test('Step 4.2: rollGacha & autoRollGacha hit 0.03% Chí Tôn (never 7d, never auto-sold, dup perm 600 LT + 5 stones)', async () => {
+  assert.equal(typeof economySvc.__setSupabaseMockForEconomy, 'function');
+  const uid = '999000000000000401';
+  const chitonIds = new Set(v24.CHITON_ROLES.map((r) => r.role_id));
+  const mythicIds = new Set(v24.SUPREME_ROLES.map((r) => r.role_id));
+
+  const seqRng = (vals) => {
+    let idx = 0;
+    return () => {
+      const v = vals[Math.min(idx, vals.length - 1)];
+      idx += 1;
+      return v;
+    };
+  };
+
+  try {
+    // 1. rollGacha wantUnique=true (0.0001 < 0.0003) -> CHITON_ROLES, 30d duration (rng=0.8), NOT auto-sold even with autosellOverride='all'
+    const db1 = createInMemSupabaseMock({
+      users: [{ user_id: uid, username: 'SupremeRoller', level: 80, linh_thach: 5000, autosell_config: { common: true, rare: true, epic: true, keep_new: false }, gacha_pity: {} }],
+      user_roles: [],
+      user_inventory: [],
+    });
+    economySvc.__setSupabaseMockForEconomy(db1);
+
+    const resSup = await economySvc.rollGacha(uid, {
+      pool: 'role',
+      count: 1,
+      skipDarkHand: true,
+      autosellOverride: { common: true, rare: true, epic: true, mythic: true, supreme: true, keep_new: false },
+      rng: seqRng([0.0001, 0.0, 0.8]), // rarity (<0.03% -> wantUnique), picked index 0, duration 0.8 -> 30d
+    });
+    assert.equal(resSup.success, true);
+    assert.equal(resSup.autosell_count, 0, 'Chí Tôn role must NEVER be auto-sold');
+    assert.equal(resSup.results.length, 1);
+    const hit = resSup.results[0];
+    assert.equal(hit.kind, 'new_role');
+    assert.equal(hit.rarity_key, 'supreme');
+    assert.ok(chitonIds.has(hit.role_id), `Expected Chí Tôn role_id, got ${hit.role_id}`);
+    assert.equal(hit.duration, '30d');
+    assert.equal(hit.duration_days, 30);
+    assert.notEqual(hit.duration, '7d');
+    assertNoUnicodeEmoji(hit.emoji, 'rollGacha:supreme:emoji');
+    assertNoUnicodeEmoji(resSup.message, 'rollGacha:supreme:message');
+
+    // 2. rollGacha wantUnique=false (0.001 -> mythic non-unique) -> SUPREME_ROLES (mythic), NEVER CHITON_ROLES
+    const resMythic = await economySvc.rollGacha(uid, {
+      pool: 'role',
+      count: 1,
+      skipDarkHand: true,
+      rng: seqRng([0.001, 0.0, 0.8]), // 0.1% is between 0.03% and 0.60% -> mythic non-unique
+    });
+    assert.equal(resMythic.success, true);
+    assert.equal(resMythic.results[0].rarity_key, 'mythic');
+    assert.ok(mythicIds.has(resMythic.results[0].role_id), 'Non-unique mythic roll must pick from SUPREME_ROLES');
+    assert.equal(chitonIds.has(resMythic.results[0].role_id), false);
+
+    // 3. Duplicate permanent Chí Tôn refund: 600 LT + 5 pet_star_stone
+    const sup0 = v24.CHITON_ROLES[0];
+    const dbDup = createInMemSupabaseMock({
+      users: [{ user_id: uid, username: 'SupremeDup', level: 80, linh_thach: 1000, gacha_pity: {} }],
+      user_roles: [{ id: 1, user_id: uid, role_id: sup0.role_id, role_name: sup0.name, is_permanent: true, expires_at: null, is_equipped: true, equipped_slot: 1 }],
+      user_inventory: [],
+    });
+    economySvc.__setSupabaseMockForEconomy(dbDup);
+
+    const resDup = await economySvc.rollGacha(uid, {
+      pool: 'role',
+      count: 1,
+      skipDarkHand: true,
+      rng: seqRng([0.0001, 0.0, 0.01]), // wantUnique, index 0 (sup0), permanent
+    });
+    assert.equal(resDup.success, true);
+    assert.equal(resDup.results[0].kind, 'duplicate_role_refund');
+    assert.equal(resDup.results[0].rarity_key, 'supreme');
+    assert.equal(resDup.refund_linh_thach, 600);
+    assert.equal(resDup.bonus_star_stones, 5);
+    const stoneRow = dbDup.state.user_inventory.find((r) => r.user_id === uid && r.item_id === 'pet_star_stone');
+    assert.equal(Number(stoneRow?.quantity || 0), 5, 'Duplicate permanent Chí Tôn must grant 5 pet_star_stone');
+
+    // 4. autoRollGacha on pool:'role' hitting 0.03% Chí Tôn via real rollGacha batch
+    economySvc.clearAutoRollCooldownForTest();
+    const dbAuto = createInMemSupabaseMock({
+      users: [{ user_id: uid, username: 'SupremeAuto', level: 80, linh_thach: 50000, gacha_pity: {} }],
+      user_roles: [],
+      user_inventory: [],
+    });
+    economySvc.__setSupabaseMockForEconomy(dbAuto);
+
+    const autoRes = await economySvc.autoRollGacha(uid, {
+      pool: 'role',
+      target: 'mythic',
+      maxRolls: 10,
+      skipCooldown: true,
+      autosellPreset: 'all',
+      rng: seqRng([0.0001, 0.2, 0.01]), // wantUnique -> CHITON_ROLES[1], permanent
+    });
+    assert.equal(autoRes.success, true);
+    assert.equal(autoRes.target_hit, true);
+    assert.ok(dbAuto.state.user_roles.some((r) => chitonIds.has(r.role_id)), 'autoRollGacha must save Chí Tôn role to user_roles');
+  } finally {
+    economySvc.__setSupabaseMockForEconomy(undefined);
+  }
+});
+
+test('Step 4.3: GACHA_DISMANTLE_VALUES.role.supreme (600/320/180/90) & batch dismantle skips supreme', async () => {
+  assert.equal(invSvc.GACHA_DISMANTLE_VALUES.role.permanent.supreme, 600);
+  assert.equal(invSvc.GACHA_DISMANTLE_VALUES.role.timed_60d.supreme, 320);
+  assert.equal(invSvc.GACHA_DISMANTLE_VALUES.role.timed_30d.supreme, 180);
+  assert.equal(invSvc.GACHA_DISMANTLE_VALUES.role.timed_7d.supreme, 90);
+
+  assert.equal(invSvc.getGachaDismantleValue('role', 'supreme', { isPermanent: true }), 600);
+  assert.equal(invSvc.getGachaDismantleValue('role', 'supreme', { isPermanent: false, remDays: 60 }), 320);
+  assert.equal(invSvc.getGachaDismantleValue('role', 'supreme', { isPermanent: false, remDays: 90 }), 320);
+  assert.equal(invSvc.getGachaDismantleValue('role', 'supreme', { isPermanent: false, remDays: 30 }), 180);
+  assert.equal(invSvc.getGachaDismantleValue('role', 'supreme', { isPermanent: false, remDays: 7 }), 90);
+
+  const uid = '999000000000000402';
+  const now = new Date('2026-12-07T12:00:00.000Z');
+  const exp30d = new Date(now.getTime() + 30 * 86400000).toISOString();
+  const sup0 = v24.CHITON_ROLES[0];
+  const sup1 = v24.CHITON_ROLES[1];
+  const common0 = v24.SHOP_ROLE_PACKAGES[0];
+
+  try {
+    // Batch dismantle with mixed common + supreme -> dismantles common ONLY, skips supreme!
+    const dbBatch = createInMemSupabaseMock({
+      users: [{ user_id: uid, username: 'DismantleTester', level: 80, linh_thach: 100 }],
+      user_roles: [
+        { id: 1, user_id: uid, role_id: common0.role_id, role_name: common0.name, is_permanent: true, expires_at: null, is_equipped: false, source: 'gacha', paid_price: 0 },
+        { id: 2, user_id: uid, role_id: sup0.role_id, role_name: sup0.name, is_permanent: false, expires_at: exp30d, is_equipped: false, source: 'gacha', paid_price: 0 },
+        { id: 3, user_id: uid, role_id: sup1.role_id, role_name: sup1.name, is_permanent: true, expires_at: null, is_equipped: false, source: 'gacha', paid_price: 0 },
+      ],
+      user_team_tower: [],
+    });
+    invSvc.__setSupabaseMockForInventory(dbBatch);
+
+    const mixedRes = await invSvc.dismantleTarget(uid, {
+      category: 'role',
+      targetId: `${common0.role_id},${sup0.role_id}`,
+      now,
+    });
+    assert.equal(mixedRes.success, true);
+    assert.equal(mixedRes.dismantled_count, 1);
+    assert.equal(mixedRes.skipped_supreme_count, 1);
+    assert.equal(mixedRes.refund_linh_thach, 10); // common permanent = 10
+    assert.ok(dbBatch.state.user_roles.some((r) => r.role_id === sup0.role_id), 'Supreme role must remain untouched after mixed batch dismantle');
+
+    // Batch dismantle of ONLY supreme roles -> rejected cleanly with 400 SUPREME_ROLES_PROTECTED_IN_BATCH
+    const supOnlyBatch = await invSvc.dismantleTarget(uid, {
+      category: 'role',
+      targetId: `${sup0.role_id},${sup1.role_id}`,
+      now,
+    });
+    assert.equal(supOnlyBatch.success, false);
+    assert.equal(supOnlyBatch.status, 400);
+    assert.equal(supOnlyBatch.error, 'SUPREME_ROLES_PROTECTED_IN_BATCH');
+    assert.equal(dbBatch.state.user_roles.length, 2);
+
+    // Explicit single-target dismantle of an unequipped timed 30d supreme role -> refunds 180 LT
+    const singleRes = await invSvc.dismantleTarget(uid, {
+      category: 'role',
+      targetId: sup0.role_id,
+      now,
+    });
+    assert.equal(singleRes.success, true);
+    assert.equal(singleRes.refund_linh_thach, 180);
+  } finally {
+    invSvc.__setSupabaseMockForInventory(undefined);
+  }
+});
+
+test('Step 4.4: /shop_dacbiet supreme_role_box_30d (120 TT, 1/week, blocks 400 ALL_SUPREME_ROLES_PERMANENT with 0 TT deducted)', async () => {
+  const boxEntry = specialShopSvc.SPECIAL_SHOP_BY_ID.supreme_role_box_30d;
+  assert.ok(boxEntry, 'supreme_role_box_30d missing from SPECIAL_SHOP_CATALOG');
+  assert.equal(boxEntry.price_tt, 120);
+  assert.equal(boxEntry.weekly_limit, 1);
+  assert.equal(boxEntry.category, 'consumable');
+  assertNoUnicodeEmoji(boxEntry.name, 'specialShop:supreme_role_box_30d:name');
+  assertNoUnicodeEmoji(boxEntry.description, 'specialShop:supreme_role_box_30d:desc');
+
+  const sunOpen = new Date('2026-12-06T03:00:00.000Z'); // Sunday 10:00 UTC+7
+  const uidNormal = '999000000000000403';
+  const uidAllPerm = '999000000000000404';
+  const uidFourPerm = '999000000000000405';
+
+  try {
+    specialShopSvc.__resetSpecialShopTestStore({
+      [uidNormal]: { red_gold_crystals: 300, roles: [] },
+      [uidAllPerm]: {
+        red_gold_crystals: 300,
+        roles: v24.CHITON_ROLES.map((r) => ({ role_id: r.role_id, is_permanent: true })),
+      },
+      [uidFourPerm]: {
+        red_gold_crystals: 200,
+        roles: [
+          ...v24.CHITON_ROLES.slice(0, 4).map((r) => ({ role_id: r.role_id, is_permanent: true })),
+          { role_id: v24.CHITON_ROLES[4].role_id, is_permanent: false, expires_at: '2027-01-01T00:00:00.000Z' },
+        ],
+      },
+    });
+
+    // 1. Normal buy succeeds (120 TT deducted, 1 box in inventory), 2nd buy same week blocked
+    const buy1 = await specialShopSvc.buySpecialShopItem(uidNormal, 'supreme_role_box_30d', 1, { now: sunOpen });
+    assert.equal(buy1.success, true);
+    assert.equal(buy1.cost_tt, 120);
+    assert.equal(buy1.red_gold_crystals, 180);
+    assert.equal(specialShopSvc.__getSpecialShopTestState(uidNormal).inventory.supreme_role_box_30d, 1);
+
+    const buy2 = await specialShopSvc.buySpecialShopItem(uidNormal, 'supreme_role_box_30d', 1, { now: sunOpen });
+    assert.equal(buy2.success, false);
+    assert.equal(buy2.error, 'WEEKLY_LIMIT_REACHED');
+
+    // 2. All 5/5 permanent Chí Tôn -> rejected 400 ALL_SUPREME_ROLES_PERMANENT with 0 TT deducted
+    const blockAll = await specialShopSvc.buySpecialShopItem(uidAllPerm, 'supreme_role_box_30d', 1, { now: sunOpen });
+    assert.equal(blockAll.success, false);
+    assert.equal(blockAll.status, 400);
+    assert.equal(blockAll.error, 'ALL_SUPREME_ROLES_PERMANENT');
+    assert.equal(specialShopSvc.__getSpecialShopTestState(uidAllPerm).user.red_gold_crystals, 300, '0 TT may be deducted on ALL_SUPREME_ROLES_PERMANENT');
+    assert.equal(Number(specialShopSvc.__getSpecialShopTestState(uidAllPerm).inventory.supreme_role_box_30d || 0), 0);
+
+    // 3. 4 permanent + 1 timed -> allowed!
+    const buy4 = await specialShopSvc.buySpecialShopItem(uidFourPerm, 'supreme_role_box_30d', 1, { now: sunOpen });
+    assert.equal(buy4.success, true);
+    assert.equal(buy4.red_gold_crystals, 80);
+  } finally {
+    specialShopSvc.__resetSpecialShopTestStore(null);
+  }
+});
+
+test('Step 4.5: /use supreme_role_box_30d prefers unowned, adds +30d with is_equipped=false on new row, and blocks all-5-permanent without consuming box', async () => {
+  assert.equal(useSvc.USABLE_ITEM_IDS.has('supreme_role_box_30d'), true);
+  assert.equal(useSvc.normalizeUseItemId('supreme_role_box_30d'), 'supreme_role_box_30d');
+  assert.equal(useSvc.normalizeUseItemId('« Hộp Role Chí Tôn (30 Ngày) »'), 'supreme_role_box_30d');
+
+  const now = new Date('2026-12-07T12:00:00.000Z');
+  const uid1 = '999000000000000406';
+  const uid2 = '999000000000000407';
+  const uid3 = '999000000000000408';
+
+  try {
+    // Case 1: 3 permanent + 1 active timed + 1 unowned (CHITON_ROLES[4]) -> MUST pick CHITON_ROLES[4], insert with is_equipped=false
+    const unownedRole = v24.CHITON_ROLES[4];
+    const db1 = createInMemSupabaseMock({
+      user_inventory: [{ id: 1, user_id: uid1, item_id: 'supreme_role_box_30d', category: 'consumable', quantity: 2 }],
+      user_roles: [
+        ...v24.CHITON_ROLES.slice(0, 3).map((r, i) => ({
+          id: i + 1, user_id: uid1, role_id: r.role_id, role_name: r.name, is_permanent: true, expires_at: null, is_equipped: false,
+        })),
+        {
+          id: 4,
+          user_id: uid1,
+          role_id: v24.CHITON_ROLES[3].role_id,
+          role_name: v24.CHITON_ROLES[3].name,
+          is_permanent: false,
+          expires_at: new Date(now.getTime() + 10 * 86400000).toISOString(),
+          is_equipped: false,
+        },
+      ],
+    });
+    useSvc.__setSupabaseMockForUse(db1);
+
+    const openNew = await useSvc.useConsumableItem(uid1, { itemId: 'supreme_role_box_30d' }, { now, rng: () => 0.0 });
+    assert.equal(openNew.success, true);
+    assert.equal(openNew.role_id, unownedRole.role_id, 'Must prefer completely unowned Chí Tôn role');
+    assert.equal(openNew.is_equipped, false, 'Newly inserted role from /use MUST have is_equipped: false');
+    assert.equal(openNew.added_days, 30);
+    assert.ok(openNew.message.includes('/roles'), 'Must instruct user to open /roles to equip on Discord');
+    assertNoUnicodeEmoji(openNew.title, 'use:supreme_role_box_30d:title');
+    assertNoUnicodeEmoji(openNew.message, 'use:supreme_role_box_30d:message');
+    const insertedRow = db1.state.user_roles.find((r) => r.role_id === unownedRole.role_id);
+    assert.ok(insertedRow);
+    assert.equal(insertedRow.is_equipped, false);
+    assert.equal(insertedRow.equipped_slot, null);
+    assert.equal(insertedRow.is_permanent, false);
+    assert.equal(new Date(insertedRow.expires_at).getTime(), now.getTime() + 30 * 86400000);
+    assert.equal(db1.state.user_inventory[0].quantity, 1, 'Must consume exactly 1 box');
+
+    // Case 2: All 5 owned (4 permanent + 1 active timed equipped at slot 2) -> extends +30d & preserves is_equipped: true
+    const timedRole = v24.CHITON_ROLES[3];
+    const origExpMs = now.getTime() + 10 * 86400000;
+    const db2 = createInMemSupabaseMock({
+      user_inventory: [{ id: 1, user_id: uid2, item_id: 'supreme_role_box_30d', category: 'consumable', quantity: 1 }],
+      user_roles: [
+        ...v24.CHITON_ROLES.filter((r) => r.role_id !== timedRole.role_id).map((r, i) => ({
+          id: i + 1, user_id: uid2, role_id: r.role_id, role_name: r.name, is_permanent: true, expires_at: null, is_equipped: false,
+        })),
+        {
+          id: 5,
+          user_id: uid2,
+          role_id: timedRole.role_id,
+          role_name: timedRole.name,
+          is_permanent: false,
+          expires_at: new Date(origExpMs).toISOString(),
+          is_equipped: true,
+          equipped_slot: 2,
+        },
+      ],
+    });
+    useSvc.__setSupabaseMockForUse(db2);
+
+    const openExt = await useSvc.useConsumableItem(uid2, { itemId: 'supreme_role_box_30d' }, { now, rng: () => 0.0 });
+    assert.equal(openExt.success, true);
+    assert.equal(openExt.role_id, timedRole.role_id);
+    assert.equal(openExt.is_equipped, true, 'Must preserve existing is_equipped when extending timed role');
+    const extRow = db2.state.user_roles.find((r) => r.role_id === timedRole.role_id);
+    assert.equal(extRow.is_equipped, true);
+    assert.equal(extRow.equipped_slot, 2);
+    assert.equal(new Date(extRow.expires_at).getTime(), origExpMs + 30 * 86400000);
+
+    // Case 3: All 5/5 Chí Tôn permanent -> rejects 400 ALL_SUPREME_ROLES_PERMANENT WITHOUT consuming box!
+    const db3 = createInMemSupabaseMock({
+      user_inventory: [{ id: 1, user_id: uid3, item_id: 'supreme_role_box_30d', category: 'consumable', quantity: 2 }],
+      user_roles: v24.CHITON_ROLES.map((r, i) => ({
+        id: i + 1, user_id: uid3, role_id: r.role_id, role_name: r.name, is_permanent: true, expires_at: null, is_equipped: false,
+      })),
+    });
+    useSvc.__setSupabaseMockForUse(db3);
+
+    const openBlocked = await useSvc.useConsumableItem(uid3, { itemId: 'supreme_role_box_30d' }, { now });
+    assert.equal(openBlocked.success, false);
+    assert.equal(openBlocked.status, 400);
+    assert.equal(openBlocked.error, 'ALL_SUPREME_ROLES_PERMANENT');
+    assert.equal(db3.state.user_inventory[0].quantity, 2, 'Box MUST NOT be consumed when ALL_SUPREME_ROLES_PERMANENT');
+  } finally {
+    useSvc.__setSupabaseMockForUse(undefined);
+  }
 });

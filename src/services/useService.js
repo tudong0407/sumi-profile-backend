@@ -3,13 +3,13 @@ let supabase = _supabase;
 export function __setSupabaseMockForUse(mockClient) {
   supabase = mockClient === undefined ? _supabase : mockClient;
 }
-import { SHOP_CONSUMABLE_BY_ID, ALL_CONSUMABLE_BY_ID } from '../data/catalog.js';
+import { SHOP_CONSUMABLE_BY_ID, ALL_CONSUMABLE_BY_ID, CHITON_ROLES } from '../data/catalog.js';
 import { buildV17SpecialConsumables } from '../data/v17ExpansionCatalog.js';
 import { V19_CDN_BASE } from '../data/v19DungeonCatalog.js';
 import { openMythicSelectorCard, openUniqueSelectorCard } from './specialShopService.js';
 import { usePetBondCard } from './petBondService.js';
 import { equipTarget, invalidateInventoryCache } from './inventoryService.js';
-import { sanitizeUserId } from './profileService.js';
+import { sanitizeUserId, ROLE_PERKS_MAP, sanitizeRolePerkForDb } from './profileService.js';
 import { resetTowerAttempts } from './questService.js';
 import { resetTeamTowerAttempts } from './teamTowerService.js';
 import { useDungeonResetCard } from './dungeonService.js';
@@ -18,7 +18,7 @@ import { useUniqueForgeResetCard } from './uniqueForgeService.js';
 import { activateQuanliSeaSupplyBox, settleActivePetShoppingAndDiscontent } from './quanliService.js';
 import { reduceUserVeinFatiguePct } from './spiritVeinService.js';
 import { getVnDateKey } from './luckAndFortuneService.js';
-import { em, uiEm, LEGACY_TO_UID_ALIAS } from '../config/emojiHelper.js';
+import { em, uiEm, roleIconEmoji, roleTierEmoji, LEGACY_TO_UID_ALIAS } from '../config/emojiHelper.js';
 import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
 import { adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 
@@ -43,6 +43,7 @@ export const USABLE_ITEM_IDS = new Set([
   'dish_linh_ngu_sashimi',
   'dish_tuyet_lien_hai_sam',
   'item_ngu_linh_chau',
+  'supreme_role_box_30d',
 ]);
 
 const BATCH_USABLE_ITEM_IDS = new Set([
@@ -166,6 +167,7 @@ export function normalizeUseItemId(raw) {
   if (folded === 'dish_hoang_kim_ca_nuong' || folded.includes('ca nuong hoang kim')) return 'dish_hoang_kim_ca_nuong';
   if (folded === 'dish_tuyet_lien_hai_sam' || folded.includes('canh hai sam') || folded.includes('tuyet lien hai sam')) return 'dish_tuyet_lien_hai_sam';
   if (folded === 'item_ngu_linh_chau' || folded.includes('ngu linh chau')) return 'item_ngu_linh_chau';
+  if (folded === 'supreme_role_box_30d' || folded.includes('hop role chi ton')) return 'supreme_role_box_30d';
   return cleaned.toLowerCase();
 }
 
@@ -433,6 +435,162 @@ async function useNguLinhChau(uid) {
   });
 }
 
+async function useSupremeRoleBox30d(uid, opts = {}) {
+  const db = opts?.supabase !== undefined ? opts.supabase : supabase;
+  if (!db) {
+    return {
+      success: false,
+      status: 503,
+      error: 'DB_UNAVAILABLE',
+      message: 'Supabase chưa sẵn sàng.',
+    };
+  }
+  const now = opts?.now instanceof Date ? opts.now : new Date();
+  const rng = typeof opts?.rng === 'function' ? opts.rng : Math.random;
+  const GRANT_DAYS = 30;
+  const GRANT_MS = GRANT_DAYS * 86400000;
+  const boxIcon = em('supreme_role_box_30d', em('su_tier_supreme'));
+
+  return withGlobalUserLock(uid, async () => {
+    const supremeIds = CHITON_ROLES.map((r) => String(r.role_id));
+    const { data: ownedRows, error: roleReadErr } = await db
+      .from('user_roles')
+      .select('*')
+      .eq('user_id', uid)
+      .in('role_id', supremeIds);
+    if (roleReadErr) {
+      return {
+        success: false,
+        status: 500,
+        error: 'ROLE_READ_FAILED',
+        message: 'Không thể kiểm tra kho Role Chí Tôn lúc này, hộp chưa bị tiêu hao.',
+      };
+    }
+
+    const byRoleId = new Map((ownedRows || []).map((r) => [String(r.role_id), r]));
+    const nonPermanentRoles = CHITON_ROLES.filter((r) => {
+      const own = byRoleId.get(String(r.role_id));
+      return !own?.is_permanent;
+    });
+    if (nonPermanentRoles.length === 0) {
+      return {
+        success: false,
+        status: 400,
+        error: 'ALL_SUPREME_ROLES_PERMANENT',
+        message: `${boxIcon} Đạo hữu đã sở hữu **Vĩnh Viễn cả ${CHITON_ROLES.length}/${CHITON_ROLES.length} Role Chí Tôn** rồi! Hộp **chưa bị tiêu hao**.`,
+      };
+    }
+
+    const unownedRoles = nonPermanentRoles.filter((r) => {
+      const own = byRoleId.get(String(r.role_id));
+      if (!own) return true;
+      if (own.expires_at && new Date(own.expires_at).getTime() <= now.getTime()) return true;
+      return false;
+    });
+    const pool = unownedRoles.length > 0 ? unownedRoles : nonPermanentRoles;
+    const picked = pool[Math.floor(rng() * pool.length)];
+    const existing = byRoleId.get(String(picked.role_id)) || null;
+    const wasActiveTimed = Boolean(
+      existing
+      && !existing.is_permanent
+      && (!existing.expires_at || new Date(existing.expires_at).getTime() > now.getTime()),
+    );
+
+    const invRes = await adjustInventoryQtyAtomic(uid, 'supreme_role_box_30d', 'consumable', -1, null, { client: db });
+    if (!invRes.ok) {
+      return {
+        success: false,
+        status: 400,
+        error: 'NO_SUPREME_ROLE_BOX_IN_INVENTORY',
+        message: `Bạn chưa có ${boxIcon} **« Hộp Role Chí Tôn (30 Ngày) »** trong túi! Có thể mua tại \`/shop_dacbiet\` (**120 TT**, 1 hộp/tuần).`,
+      };
+    }
+
+    const baseMs = existing?.expires_at && new Date(existing.expires_at).getTime() > now.getTime()
+      ? new Date(existing.expires_at).getTime()
+      : now.getTime();
+    const expiresAt = new Date(baseMs + GRANT_MS).toISOString();
+    const perk = ROLE_PERKS_MAP[picked.role_id] || picked.perk || `${em('su_sparkle')} Quyền Năng Chí Tôn`;
+    const dbPerk = sanitizeRolePerkForDb(perk);
+
+    let writeErr = null;
+    if (existing) {
+      const nextEquipped = wasActiveTimed ? Boolean(existing.is_equipped) : false;
+      const nextSlot = nextEquipped ? (existing.equipped_slot ?? null) : null;
+      const { error } = await db
+        .from('user_roles')
+        .update({
+          role_name: picked.name,
+          role_perk: dbPerk,
+          is_permanent: false,
+          expires_at: expiresAt,
+          is_equipped: nextEquipped,
+          equipped_slot: nextSlot,
+        })
+        .eq('id', existing.id);
+      writeErr = error;
+    } else {
+      const { error } = await db
+        .from('user_roles')
+        .insert({
+          user_id: uid,
+          role_id: picked.role_id,
+          role_name: picked.name,
+          role_perk: dbPerk,
+          is_permanent: false,
+          expires_at: expiresAt,
+          is_equipped: false,
+          equipped_slot: null,
+          source: 'special_shop_box',
+          paid_price: 0,
+        });
+      writeErr = error;
+    }
+
+    if (writeErr) {
+      await adjustInventoryQtyAtomic(uid, 'supreme_role_box_30d', 'consumable', 1, null, { client: db }).catch(() => {});
+      return {
+        success: false,
+        status: 500,
+        error: 'SUPREME_ROLE_GRANT_FAILED',
+        message: 'Không thể lưu Role Chí Tôn vào kho lúc này — đã hoàn lại nguyên vẹn hộp vào túi!',
+      };
+    }
+
+    invalidateInventoryCache(uid);
+    const rIcon = roleIconEmoji(picked.role_id, roleTierEmoji('supreme'));
+    const finalEquipped = existing && wasActiveTimed ? Boolean(existing.is_equipped) : false;
+    const actionLabel = wasActiveTimed ? 'Gia hạn cộng dồn **+30 Ngày**' : 'Nhận mới **+30 Ngày**';
+    const remDaysTotal = Math.max(1, Math.ceil((new Date(expiresAt).getTime() - now.getTime()) / 86400000));
+    const equipHint = finalEquipped
+      ? '• Role này hiện vẫn đang trang bị trên hồ sơ Discord của bạn.'
+      : '• **Lưu ý trang bị:** Role đã được cất vào kho (`/roles`) ở trạng thái **chưa đeo** — hãy mở **`/roles`** để bấm **Đeo Role** lên hồ sơ Discord và kích hoạt toàn bộ buff!';
+    const msg = [
+      `${boxIcon} **MỞ « HỘP ROLE CHÍ TÔN (30 NGÀY) » THÀNH CÔNG!**`,
+      `• **Role nhận được:** ${rIcon} **${picked.name}** (${roleTierEmoji('supreme')} Chí Tôn)`,
+      `• **Hiệu lực:** ${actionLabel} *(Tổng còn lại: **${remDaysTotal} ngày**)*`,
+      equipHint,
+    ].join('\n');
+
+    return {
+      success: true,
+      status: 200,
+      item_id: 'supreme_role_box_30d',
+      role_id: picked.role_id,
+      role_name: picked.name,
+      rarity_key: 'supreme',
+      was_unowned: !wasActiveTimed,
+      added_days: GRANT_DAYS,
+      expires_at: expiresAt,
+      is_equipped: finalEquipped,
+      remaining_boxes: Number(invRes.newQty ?? 0),
+      title: `${boxIcon} KHAI MỞ HỘP ROLE CHÍ TÔN`,
+      description: msg,
+      message: msg,
+    };
+  });
+}
+
 export function normalizeUseCategory(raw) {
   const folded = foldUseText(raw);
   if (!folded) return 'pet';
@@ -540,6 +698,9 @@ export async function useConsumableItem(userId, { itemId, category = 'pet', quan
   if (cleanItem === 'item_ngu_linh_chau') {
     return finalize(await useNguLinhChau(uid));
   }
+  if (cleanItem === 'supreme_role_box_30d') {
+    return finalize(await useSupremeRoleBox30d(uid, effectiveOpts));
+  }
   if (cleanItem === 'dish_hoang_kim_ca_nuong') {
     return finalize({
       success: false,
@@ -582,3 +743,5 @@ export async function useConsumableItem(userId, { itemId, category = 'pet', quan
     extra_text: extraText,
   }));
 }
+
+export const useInventoryItem = useConsumableItem;

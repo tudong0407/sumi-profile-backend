@@ -131,19 +131,20 @@ export const GACHA_DISMANTLE_VALUES = {
   item: { common: 3, rare: 8, epic: 22, mythic: 55 },
   pet: { common: 5, rare: 12, epic: 30, mythic: 75 },
   role: {
-    permanent: { common: 10, rare: 22, epic: 55, mythic: 140 },
-    timed_60d: { common: 6, rare: 15, epic: 38, mythic: 94 },
-    timed_30d: { common: 5, rare: 12, epic: 30, mythic: 75 },
-    timed_7d: { common: 3, rare: 7, epic: 18, mythic: 45 },
+    permanent: { common: 10, rare: 22, epic: 55, mythic: 140, supreme: 600 },
+    timed_60d: { common: 6, rare: 15, epic: 38, mythic: 94, supreme: 320 },
+    timed_30d: { common: 5, rare: 12, epic: 30, mythic: 75, supreme: 180 },
+    timed_7d: { common: 3, rare: 7, epic: 18, mythic: 45, supreme: 90 },
   },
 };
 
 export function getGachaDismantleValue(category, rarityKey = 'common', opts = {}) {
-  const rk = ['common', 'rare', 'epic', 'mythic'].includes(String(rarityKey).toLowerCase())
-    ? String(rarityKey).toLowerCase()
+  const rawRk = String(rarityKey || '').toLowerCase();
+  const rk = ['common', 'rare', 'epic', 'mythic', 'supreme'].includes(rawRk)
+    ? rawRk
     : 'common';
-  if (category === 'item') return GACHA_DISMANTLE_VALUES.item[rk];
-  if (category === 'pet') return GACHA_DISMANTLE_VALUES.pet[rk];
+  if (category === 'item') return GACHA_DISMANTLE_VALUES.item[rk === 'supreme' ? 'mythic' : rk];
+  if (category === 'pet') return GACHA_DISMANTLE_VALUES.pet[rk === 'supreme' ? 'mythic' : rk];
   if (category === 'role') {
     if (opts.isPermanent) return GACHA_DISMANTLE_VALUES.role.permanent[rk];
     const remDays = Math.max(1, Number(opts.remDays) || 7);
@@ -152,6 +153,13 @@ export function getGachaDismantleValue(category, rarityKey = 'common', opts = {}
     }
     if (remDays <= 30) {
       return Math.max(2, Math.round(GACHA_DISMANTLE_VALUES.role.timed_30d[rk] * Math.max(0.4, remDays / 30)));
+    }
+    if (rk === 'supreme') {
+      const t = Math.min(1, (remDays - 30) / 30);
+      return Math.round(
+        GACHA_DISMANTLE_VALUES.role.timed_30d.supreme
+        + (GACHA_DISMANTLE_VALUES.role.timed_60d.supreme - GACHA_DISMANTLE_VALUES.role.timed_30d.supreme) * t,
+      );
     }
     // 60d-90d: tối đa cap 1.25x mức 30d
     return Math.min(
@@ -2146,7 +2154,7 @@ async function dismantleTargetCore(userId, payload = {}) {
         || rk === 'unique_mythic'
         || rk === 'unique_supreme'
         || rk === 'evolved_supreme'
-        || /thần thoại|tối thượng/i.test(String(meta?.rarity || rowRarity || '')),
+        || /thần thoại|tối thượng|chí tôn/i.test(String(meta?.rarity || rowRarity || '')),
       );
     };
 
@@ -2205,8 +2213,22 @@ async function dismantleTargetCore(userId, payload = {}) {
             };
           }
 
-          const equippedRoles = matchedRoleRows.filter((r) => r.is_equipped);
-          const unequippedRoles = matchedRoleRows.filter((r) => !r.is_equipped);
+          const protectedSupremeRoles = matchedRoleRows.filter((r) => (ROLE_BY_ID[r.role_id]?.rarity_key || 'common') === 'supreme');
+          const eligibleRoleRows = matchedRoleRows.filter((r) => (ROLE_BY_ID[r.role_id]?.rarity_key || 'common') !== 'supreme');
+          if (eligibleRoleRows.length === 0 && protectedSupremeRoles.length > 0) {
+            return {
+              success: false,
+              status: 400,
+              error: 'SUPREME_ROLES_PROTECTED_IN_BATCH',
+              remove_role_id: '',
+              remove_role_csv: '',
+              skipped_supreme_count: protectedSupremeRoles.length,
+              message: `Toàn bộ **${protectedSupremeRoles.length}** Role khớp yêu cầu thuộc bậc **Chí Tôn** nên đã được tự động bảo vệ khỏi phân rã hàng loạt! Nếu thực sự muốn phân rã, hãy nhập đích danh từng Role một.`,
+            };
+          }
+
+          const equippedRoles = eligibleRoleRows.filter((r) => r.is_equipped);
+          const unequippedRoles = eligibleRoleRows.filter((r) => !r.is_equipped);
           if (unequippedRoles.length === 0) {
             return {
               success: false,
@@ -2215,6 +2237,7 @@ async function dismantleTargetCore(userId, payload = {}) {
               remove_role_id: '',
               remove_role_csv: '',
               skipped_equipped_count: equippedRoles.length,
+              skipped_supreme_count: protectedSupremeRoles.length,
               message: `Toàn bộ **${equippedRoles.length}** Role khớp yêu cầu hiện **đang được trang bị**, hệ thống đã tự động giữ lại! Hãy tháo bằng \`/unequip loai:role\` trước nếu muốn phá.`,
             };
           }
@@ -2237,7 +2260,7 @@ async function dismantleTargetCore(userId, payload = {}) {
           if (delRolesErr) {
             return { success: false, status: 500, error: 'DISMANTLE_ROLE_FAILED', remove_role_id: '', remove_role_csv: '', message: 'Lỗi xóa Role khi phân rã.' };
           }
-          const ltRes = totalRefund > 0 ? await adjustUserLinhThachAtomic(cleanId, totalRefund) : { ok: true, newBalance: Number(user.linh_thach || 0) };
+          const ltRes = totalRefund > 0 ? await adjustUserLinhThachAtomic(cleanId, totalRefund, { client: supabase }) : { ok: true, newBalance: Number(user.linh_thach || 0) };
           if (!ltRes.ok) {
             await supabase.from('user_roles').insert(unequippedRoles.map(({ id, ...rest }) => rest)).catch(() => {});
             return { success: false, status: 500, error: ltRes.error || 'DISMANTLE_LT_FAILED', remove_role_id: '', remove_role_csv: '', message: 'Lỗi cộng Linh Thạch khi phân rã Role.' };
@@ -2245,7 +2268,9 @@ async function dismantleTargetCore(userId, payload = {}) {
           const newBalance = ltRes.newBalance !== null ? Number(ltRes.newBalance) : (Number(user.linh_thach || 0) + totalRefund);
 
           const removeRoleIds = [...new Set(unequippedRoles.map((r) => String(r.role_id || '').trim()).filter(Boolean))];
-          await trackQuestActivity(cleanId, { craftDelta: 1, now });
+          if (supabase === _supabase) {
+            await trackQuestActivity(cleanId, { craftDelta: 1, now });
+          }
           await invalidateInventoryCache(cleanId);
 
           const previewNames = unequippedRoles.slice(0, 6).map((r) => `**${r.role_name}**`).join(', ');
@@ -2256,6 +2281,7 @@ async function dismantleTargetCore(userId, payload = {}) {
             batch: true,
             dismantled_count: unequippedRoles.length,
             skipped_equipped_count: equippedRoles.length,
+            skipped_supreme_count: protectedSupremeRoles.length,
             remove_role_id: removeRoleIds[0] || '',
             remove_role_ids: removeRoleIds,
             remove_role_csv: removeRoleIds.join(','),
@@ -2266,6 +2292,7 @@ async function dismantleTargetCore(userId, payload = {}) {
               `${em('su_medal_role')} Đã phân rã hàng loạt **${unequippedRoles.length} Role Quyền Năng**: ${previewNames}${moreTxt}`,
               `• Tổng thu hồi: **+${totalRefund.toLocaleString('vi-VN')}** ${em('su_linhthach')} **Linh Thạch** *(Mua Shop 25%: ${shopCount} • Gacha chuẩn: ${gachaCount})*`,
               equippedRoles.length > 0 ? `• Đã tự động **giữ lại ${equippedRoles.length} Role đang trang bị**.` : '',
+              protectedSupremeRoles.length > 0 ? `• Đã tự động **bảo vệ ${protectedSupremeRoles.length} Role Chí Tôn** khỏi phân rã hàng loạt.` : '',
               `• Số dư hiện tại: **${newBalance.toLocaleString('vi-VN')} Linh Thạch**`,
             ].filter(Boolean).join('\n'),
           };
@@ -2321,14 +2348,16 @@ async function dismantleTargetCore(userId, payload = {}) {
         if (delRoleErr) {
           return { success: false, status: 500, error: 'DISMANTLE_ROLE_FAILED', remove_role_id: '', remove_role_csv: '', message: 'Lỗi xóa Role khi phân rã.' };
         }
-        const ltRes = refundLinhThach > 0 ? await adjustUserLinhThachAtomic(cleanId, refundLinhThach) : { ok: true, newBalance: Number(user.linh_thach || 0) };
+        const ltRes = refundLinhThach > 0 ? await adjustUserLinhThachAtomic(cleanId, refundLinhThach, { client: supabase }) : { ok: true, newBalance: Number(user.linh_thach || 0) };
         if (!ltRes.ok) {
           const { id, ...restoreRow } = targetRole;
           await supabase.from('user_roles').insert(restoreRow).catch(() => {});
           return { success: false, status: 500, error: ltRes.error || 'DISMANTLE_LT_FAILED', remove_role_id: '', remove_role_csv: '', message: 'Lỗi cộng Linh Thạch khi phân rã Role.' };
         }
         const newBalance = ltRes.newBalance !== null ? Number(ltRes.newBalance) : (Number(user.linh_thach || 0) + refundLinhThach);
-        await trackQuestActivity(cleanId, { craftDelta: 1, now });
+        if (supabase === _supabase) {
+          await trackQuestActivity(cleanId, { craftDelta: 1, now });
+        }
         await invalidateInventoryCache(cleanId);
 
         const quoteLine = quote.isShop

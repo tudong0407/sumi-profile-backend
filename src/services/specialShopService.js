@@ -15,6 +15,7 @@ import {
   DOMAIN_CATALOG,
   DIVINE_SENSE_CATALOG,
   DIVINE_REALM_CATALOG,
+  CHITON_ROLES,
   AVATAR_FRAME_BY_ID,
   ALL_CONSUMABLE_BY_ID,
   PUBLIC_BASE_URL,
@@ -43,6 +44,7 @@ const memSpecialStore = {
   pets: new Map(),
   items: new Map(),
   domains: new Map(),
+  roles: new Map(),
   pityClaims: new Map(),
 };
 
@@ -55,6 +57,7 @@ export function __resetSpecialShopTestStore(seedUsers = null) {
   memSpecialStore.pets.clear();
   memSpecialStore.items.clear();
   memSpecialStore.domains.clear();
+  memSpecialStore.roles.clear();
   memSpecialStore.pityClaims.clear();
   if (seedUsers && typeof seedUsers === 'object') {
     for (const [uid, data] of Object.entries(seedUsers)) {
@@ -81,6 +84,9 @@ export function __resetSpecialShopTestStore(seedUsers = null) {
       if (Array.isArray(data.domains)) {
         memSpecialStore.domains.set(k, data.domains.map((d) => ({ ...d })));
       }
+      if (Array.isArray(data.roles)) {
+        memSpecialStore.roles.set(k, data.roles.map((r) => ({ ...r })));
+      }
       if (data.pityClaims && typeof data.pityClaims === 'object') {
         memSpecialStore.pityClaims.set(k, { ...data.pityClaims });
       }
@@ -98,6 +104,7 @@ export function __getSpecialShopTestState(userId) {
     pets: memSpecialStore.pets.get(uid) || [],
     items: memSpecialStore.items.get(uid) || [],
     domains: memSpecialStore.domains.get(uid) || [],
+    roles: memSpecialStore.roles.get(uid) || [],
     pityClaims: memSpecialStore.pityClaims.get(uid) || {},
   };
 }
@@ -177,6 +184,16 @@ export const SPECIAL_SHOP_CATALOG = [
     lifetime_limit: null,
     icon: em('evo_crystal'),
     description: ALL_CONSUMABLE_BY_ID.evo_crystal?.description || 'Tinh thể tiến hóa 90 Pet Độc Nhất lên Tối Thượng Chân Thần (/tienhoa).',
+  },
+  {
+    item_id: 'supreme_role_box_30d',
+    name: '« Hộp Role Chí Tôn (30 Ngày) »',
+    category: 'consumable',
+    price_tt: 120,
+    weekly_limit: 1,
+    lifetime_limit: null,
+    icon: em('supreme_role_box_30d', em('su_tier_supreme')),
+    description: ALL_CONSUMABLE_BY_ID.supreme_role_box_30d?.description || 'Mở qua /use để nhận +30 Ngày ngẫu nhiên 1 trong 5 Role Chí Tôn (ưu tiên Role chưa sở hữu hoặc chưa Vĩnh Viễn).',
   },
   {
     item_id: 'chan_than_binh_manh',
@@ -665,6 +682,41 @@ export async function buySpecialShopItem(userId, rawItemId, rawQty = 1, options 
         error: 'WEEKLY_LIMIT_REACHED',
         message: `${item.icon} **${item.name}** chỉ được mua tối đa **${item.weekly_limit} lần/tuần** *(đã mua: \`${boughtWeek}/${item.weekly_limit}\`)*!`,
       };
+    }
+
+    if (itemId === 'supreme_role_box_30d') {
+      const supremeIds = CHITON_ROLES.map((r) => String(r.role_id));
+      let permSupremeIds = new Set();
+      if (supabase) {
+        const { data: userRoleRows, error: roleErr } = await supabase
+          .from('user_roles')
+          .select('role_id, is_permanent')
+          .eq('user_id', cleanId)
+          .in('role_id', supremeIds);
+        if (roleErr) {
+          throw new Error(`[SpecialShopService:buySpecialShopItem:readRoles] ${roleErr.message || JSON.stringify(roleErr)}`);
+        }
+        permSupremeIds = new Set(
+          (userRoleRows || [])
+            .filter((r) => Boolean(r.is_permanent))
+            .map((r) => String(r.role_id)),
+        );
+      } else {
+        const memRoles = memSpecialStore.roles.get(cleanId) || [];
+        permSupremeIds = new Set(
+          memRoles
+            .filter((r) => Boolean(r.is_permanent) && supremeIds.includes(String(r.role_id)))
+            .map((r) => String(r.role_id)),
+        );
+      }
+      if (supremeIds.length > 0 && supremeIds.every((id) => permSupremeIds.has(id))) {
+        return {
+          success: false,
+          status: 400,
+          error: 'ALL_SUPREME_ROLES_PERMANENT',
+          message: `${item.icon} Đạo hữu đã sở hữu **Vĩnh Viễn cả ${supremeIds.length}/${supremeIds.length} Role Chí Tôn** rồi! Hệ thống đã chặn giao dịch (**0 TT bị trừ**) để tránh lãng phí Xích Kim Tinh Thạch.`,
+        };
+      }
     }
 
     if (item.min_level && Number(user.level || 1) < item.min_level) {
