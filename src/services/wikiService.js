@@ -26,6 +26,7 @@ import {
   FUYUMI_USER_ID,
 } from '../data/catalog.js';
 import { V14_EXPLORER_MAPS } from '../data/v14ExpansionCatalog.js';
+import { LATEST_VERSION } from '../data/changelogs.js';
 import {
   em,
   tierEmoji,
@@ -104,8 +105,8 @@ const CATEGORY_ALIASES = {
 
 export const WIKI_METADATA = {
   title: 'Cẩm Nang Tu Tiên SuMi Family',
-  subtitle: 'Cẩm nang v2.2 • Giải Đấu /tournament 30 Ải • Câu Cá /cauca • Ca Trực Vàng /quanli • Dung Luyện Độc Nhất • Tháp 1000 Tầng • Tam Thú F1–F300 • 231 Linh Thú • 304 Pháp Bảo • 204 Lãnh Địa',
-  version: '2.2',
+  subtitle: 'Cẩm nang v2.3 • Linh Ngư Trì 8 Ô & /exchange fish • 3 Thẻ Reset Đa Chế Độ • Giải Đấu /tournament 30/30 • Ca Trực Vàng /quanli • Tháp 1000 Tầng • Tam Thú F1–F300 • 231 Linh Thú • 304 Pháp Bảo • 204 Lãnh Địa',
+  version: LATEST_VERSION,
   guild: 'SuMi Family (1026096141273661450)',
   guild_id: '1026096141273661450',
   bot: 'Nhiễm Nhiễm (916469360401453067)',

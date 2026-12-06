@@ -1,6 +1,6 @@
 /**
  * scripts/wiki_v2_2_commands_catalog.mjs
- * Danh bạ đầy đủ 70 lệnh Discord thực tế của SuMi Family (Ver 2.2)
+ * Danh bạ đầy đủ 70 lệnh Discord thực tế của SuMi Family (Ver 2.3)
  * Phục vụ trang /commands/ kèm Modal/Bottom-Sheet 6 khối chi tiết (#cmd=<id>).
  * TUYỆT ĐỐI KHÔNG chứa Unicode Emoji ([\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]), KHÔNG tiết lộ 45%/55%.
  */
@@ -181,7 +181,7 @@ export function buildCommandsCatalog() {
       name: '/updates',
       group: 'Cơ Bản & Hồ Sơ',
       usage: '/updates',
-      description: 'Xem nhật ký cập nhật các phiên bản SuMi Family (mới nhất v2.2 — Vạn Giới Thí Luyện & Tiên Hồ Thùy Điếu • +1.500 LT), lật từng trang chi tiết tính năng, chọn lại lịch sử từ v1.1 đến v2.2 và bấm nhận Quà Cập Nhật.',
+      description: 'Xem nhật ký cập nhật các phiên bản SuMi Family (mới nhất v2.3 — Linh Ngư Trì, Thẻ Reset Đa Chế Độ & Nhiễm Nhiễm AI • +2.000 LT + 3× Cám Linh Thảo), lật từng trang chi tiết tính năng, chọn lại lịch sử từ v1.1 đến v2.3 và bấm nhận Quà Cập Nhật.',
       guide: '/guides/#changelogs',
       kpi: {
         cooldown: 'Không khóa',
@@ -191,10 +191,10 @@ export function buildCommandsCatalog() {
       },
       params: [],
       components: [
-        { label: 'Xác Nhận Đã Đọc & Nhận Quà v2.2', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Nhận quà cập nhật v2.2 (+1.500 LT) và mở khóa cổng Update Ack Gate cho toàn bộ lệnh gameplay.' },
-        { label: 'Trang 1/2 / Trang 2/2', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển trang trong bản cập nhật v2.2 chia 2 phần.' },
+        { label: 'Xác Nhận Đã Đọc & Nhận Quà v2.3', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Nhận quà cập nhật v2.3 (+2.000 LT • +3× Cám Linh Thảo) và mở khóa cổng Update Ack Gate cho toàn bộ lệnh gameplay.' },
+        { label: 'Trang 1/2 / Trang 2/2', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển trang trong bản cập nhật v2.3 chia 2 phần.' },
         { label: 'Mở Web Wiki SuMi', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở nhanh https://wiki.thodong.com/ trên trình duyệt.' },
-        { label: 'Xem lại lịch sử các phiên bản (v2.2 .. v1.1)...', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chọn xem lại nhật ký các phiên bản từ v1.1 đến v2.2.' },
+        { label: 'Xem lại lịch sử các phiên bản (v2.3 .. v1.1)...', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chọn xem lại nhật ký các phiên bản từ v1.1 đến v2.3.' },
       ],
       modals_storage: {
         modal_inputs: [],
@@ -202,7 +202,7 @@ export function buildCommandsCatalog() {
         ram_cache: 'CAS trên users.last_seen_update_version chống nhận quà đúp',
       },
       pitfalls: [
-        'Khi ra bản mới (v2.2), các lệnh gameplay sẽ hiện nút Xác Nhận Đã Đọc & Nhận Quà v2.2 trước 1 lần để đảm bảo bạn không bỏ lỡ phần thưởng.',
+        'Khi ra bản mới (v2.3), các lệnh gameplay sẽ hiện nút Xác Nhận Đã Đọc & Nhận Quà v2.3 trước 1 lần để đảm bảo bạn không bỏ lỡ phần thưởng.',
       ],
       related: ['wiki', 'profile', 'daily', 'tournament'],
     },
@@ -753,28 +753,28 @@ export function buildCommandsCatalog() {
       name: '/use',
       group: 'Linh Thú & Trang Bị',
       usage: '/use [vat_pham] [nhom] [so_luong]',
-      description: 'Sử dụng trực tiếp các vật phẩm tiêu hao: Thẻ Triệu Hồi Độc Nhất, Thẻ Chọn Thần Thoại, Thẻ Tẩy Trần Dung Luyện (xóa hồi chiêu 7 ngày Dung Luyện Độc Nhất), Thẻ Thiện Cảm Linh Thú (+250đ), 5 Món Ăn Tiên Trù từ /cauca (Hộp Tiếp Tế Tiên Ngư 24h, Sashimi Linh Ngư -20% Khó Chịu, Cá Nướng Hoàng Kim, Canh Hải Sâm Tuyết Liên -20% Mệt Mỏi Linh Mạch, Ngư Linh Châu +15% Đan Vân), Đan/Thuốc tăng lực, Thẻ Reset Tháp và Thẻ Auto Farm.',
+      description: 'Sử dụng trực tiếp các vật phẩm tiêu hao: Thẻ Triệu Hồi Độc Nhất, Thẻ Chọn Thần Thoại, Thẻ Tẩy Trần Dung Luyện (xóa hồi chiêu 7 ngày Dung Luyện Độc Nhất), 3 Thẻ Reset Đa Chế Độ (Thẻ Reset Tháp 3v3 team_tower_reset_card, Thẻ Reset Bí Cảnh dungeon_reset_card, Thẻ Reset Đấu Trường tournament_reset_card — tối đa 10 thẻ/loại trong túi), Thẻ Thiện Cảm Linh Thú (+250đ), 5 Món Ăn Tiên Trù từ /cauca, Đan/Thuốc tăng lực, Thẻ Reset Tháp Đơn và Thẻ Auto Farm.',
       guide: '/guides/#economy',
       kpi: {
         cooldown: 'Không khóa',
-        daily_limit: 'Thẻ Thiện Cảm: 1 thẻ/ngày; Sashimi Linh Ngư: 1 đĩa/ngày; Thẻ Tẩy Trần: 1 thẻ/lần xóa hồi chiêu',
-        cost_tax: 'Tiêu hao vật phẩm trong túi',
-        requirement: 'Đã xác nhận /updates & có vật phẩm trong túi',
+        daily_limit: 'Thẻ Thiện Cảm: 1/ngày; Sashimi: 1/ngày; Thẻ Reset Tháp 3v3 & Bí Cảnh: 1/ngày (3v3 sau F300+); Thẻ Reset Đấu Trường: Lv.25+ & 2/tuần',
+        cost_tax: 'Tiêu hao vật phẩm trong túi (không bán ở /shop thường, rớt chéo trong Ma Trận 10 Chế Độ)',
+        requirement: 'Đã xác nhận /updates mới nhất & có vật phẩm trong túi',
       },
       params: [
-        { name: 'vat_pham', type: 'Chuỗi', required: false, desc: 'Mã item_id hoặc tên vật phẩm (vd: unique_selector_card, unique_forge_reset_card, pet_bond_card, dish_linh_ngu_sashimi, dish_tuyet_lien_hai_sam, item_ngu_linh_chau). Bỏ trống để xem túi đồ khả dụng.' },
+        { name: 'vat_pham', type: 'Chuỗi', required: false, desc: 'Mã item_id hoặc tên vật phẩm (vd: team_tower_reset_card, dungeon_reset_card, tournament_reset_card, unique_selector_card, unique_forge_reset_card, pet_bond_card, dish_linh_ngu_sashimi). Bỏ trống để xem túi đồ khả dụng.' },
         { name: 'nhom', type: 'Chuỗi (Choices)', required: false, desc: 'pet, weapon, gem, soul, domain, sense, realm (chỉ dùng cho Thẻ Độc Nhất / Thẻ Chọn Thần Thoại).' },
         { name: 'so_luong', type: 'Chuỗi', required: false, desc: 'Số lượng muốn dùng (mặc định: 1).' },
       ],
       components: [],
       modals_storage: {
         modal_inputs: [],
-        db_tables: ['public.user_inventory', 'public.user_pets', 'public.user_pet_items', 'public.user_domains', 'public.users'],
-        ram_cache: 'withGlobalUserLock(userId); có fallback retry 23505 nếu trúng Độc Nhất vừa có chủ; hỗ trợ xóa unique_forge_next_at & tiêu thụ món ăn Tiên Trù',
+        db_tables: ['public.user_inventory', 'public.user_pets', 'public.user_pet_items', 'public.user_domains', 'public.user_team_tower', 'public.user_quests', 'public.user_tournament_daily', 'public.users'],
+        ram_cache: 'withGlobalUserLock(userId); rollback atomic nếu lỗi sau khi trừ thẻ; kiểm tra chặt chống khai thác reset Bí Cảnh/3v3/Đấu Trường',
       },
       pitfalls: [
         'Bỏ trống vat_pham sẽ mở giao diện xem toàn bộ vật phẩm tiêu hao đang có trong kho.',
-        'Dùng unique_forge_reset_card khi lò Dung Luyện Độc Nhất đang sẵn sàng sẽ tự báo lỗi và KHÔNG tiêu hao thẻ.',
+        '3 Thẻ Reset mới đều bị chặn khi chưa tiêu hết lượt miễn phí trong ngày, đang có trận/run dở, rút lui sớm Tầng 1 Bí Cảnh (khóa 7 ngày) hoặc chưa đạt điều kiện (F300 Tháp 3v3, Lv.25 Đấu Trường) — và sẽ KHÔNG trừ thẻ nếu không hợp lệ.',
       ],
       related: ['equip', 'tienhoa', 'shop_dacbiet', 'bet', 'pet', 'cauca'],
     },
@@ -1039,29 +1039,29 @@ export function buildCommandsCatalog() {
       name: '/tournament',
       group: 'Chiến Đấu & Thí Luyện',
       usage: '/tournament',
-      description: 'Đấu Trường Vạn Giới Thí Luyện (Roguelike Đội Hình Ảo 30 Ải — 6 Chương x 5 Ải): tham chiến Solo 1v1 hoặc Party 1-3 người (/party), rút 1/3 Linh Thú tinh anh ảo (Lv.50, 5 Sao, Ấn C), bốc 3 Thẻ Cơ Duyên cá nhân mỗi ải (1 lần Đổi Lại Thẻ/Chương), hồi 100% MaxHP đầu mỗi ải, đánh Trùm Chương (Ải 5/10/15/20/25/30 kèm Battle Card + Web Log 6h) săn tối đa 15.000 LT/người/lượt và Thẻ Tẩy Trần Dung Luyện.',
+      description: 'Đấu Trường Vạn Giới Thí Luyện (Roguelike Đội Hình Ảo 30 Ải — 6 Chương x 5 Ải): tham chiến Solo 1v1 hoặc Party 1-3 người (/party), rút 1/3 Linh Thú tinh anh ảo (Lv.50, 5 Sao, Ấn C), bốc 3 Thẻ Cơ Duyên cá nhân kèm Canvas Nháp 1500x750 mỗi ải (1 lần Đổi Lại Thẻ/Chương), hồi 100% MaxHP đầu mỗi ải, xuất đủ 30/30 Battle Card chiến báo + Web Log cho mọi ải 1..30 và săn tối đa 15.000 LT/người/lượt cùng Thẻ Reset Tháp 3v3 / Bí Cảnh / Tẩy Trần.',
       guide: '/guides/#tournament',
       kpi: {
         cooldown: 'Hạn chọn thẻ 90 giây/ải (quá giờ Đội Trưởng sang ải tự chọn Thẻ #1; >= 5 ải liên tiếp auto-pick đóng băng thưởng cá nhân)',
-        daily_limit: '2 lượt / ngày / người (trừ ngay khi rút 3 Pet khởi đầu; phiên mở trước 00:00 UTC+7 vẫn đánh tiếp qua nửa đêm)',
+        daily_limit: '2 lượt / ngày / người (hỗ trợ thêm lượt qua Thẻ Reset Đấu Trường Lv.25+, tối đa 2 lần/tuần)',
         cost_tax: 'Miễn phí (trần cứng 15.000 LT/người/lượt sau mọi buff; 100% cô lập khỏi túi đồ thật)',
-        requirement: 'Đã xác nhận /updates v2.2',
+        requirement: 'Đã xác nhận /updates v2.3',
       },
       params: [],
       components: [
         { label: 'Khai Mở Giải Đấu (Solo / Party)', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh (Đội Trưởng)', desc: 'Mở lượt chạy mới cho Solo hoặc Tổ Đội /party 1-3 người (trừ ngay 1 lượt ngày khi chia 3 Pet khởi đầu).' },
-        { label: 'Bốc Bộ Thẻ Cơ Duyên Cá Nhân', kind: 'button', style: 'success', permission: 'Mọi thành viên trong giải đấu', desc: 'Mở bộ thẻ Ephemeral riêng của từng người (chọn Pet khởi đầu ở Ải 0 hoặc 3 Thẻ Cơ Duyên mỗi ải).' },
+        { label: 'Bốc Bộ Thẻ Cơ Duyên Cá Nhân', kind: 'button', style: 'success', permission: 'Mọi thành viên trong giải đấu', desc: 'Mở bộ thẻ Ephemeral riêng của từng người kèm ảnh Canvas 3 thẻ 1500x750.' },
         { label: 'Chọn #1 / Chọn #2 / Chọn #3', kind: 'button', style: 'primary', permission: 'Chủ sở hữu bộ thẻ Ephemeral', desc: 'Nhận ngay Linh Thú, Pháp Bảo, Lãnh Địa, Đá Thức Tỉnh, Chân Thần hoặc Hồn Nguyên ảo cho giải đấu.' },
         { label: 'Đổi Lại Thẻ (1/Chương)', kind: 'button', style: 'secondary', permission: 'Chủ sở hữu bộ thẻ Ephemeral', desc: 'Quay lại bộ 3 Thẻ Cơ Duyên khác (mỗi Chương 5 ải được đổi lại 1 lần).' },
-        { label: 'Sang Ải Tiếp (Đội Trưởng)', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh (Đội Trưởng)', desc: 'Tiến đánh ải kế tiếp (hồi 100% MaxHP đầu ải; ải thường mô phỏng nhanh, ải Trùm Chương 5/10/15/20/25/30 xuất Canvas Battle Card + Web Log 6h).' },
+        { label: 'Sang Ải Tiếp (Đội Trưởng)', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh (Đội Trưởng)', desc: 'Tiến đánh ải kế tiếp (hồi 100% MaxHP đầu ải; toàn bộ 30/30 ải đều xuất Canvas Battle Card + nút Xem Nhật Ký Trận Đấu).' },
         { label: 'Dừng Giải Chốt Quà', kind: 'button', style: 'danger', permission: 'Chỉ người gọi lệnh (Đội Trưởng)', desc: 'Chốt kết quả sớm và xuất Bảng Tổng Kết Vinh Danh trao quà an toàn (idempotent rewards_claimed).' },
         { label: 'Làm Mới Sảnh', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Xem nhanh trạng thái tiến độ chọn thẻ của các thành viên trong giải.' },
-        { label: 'Xem Nhật Ký Trận Đấu (Web 6h) / Cẩm Nang /tournament', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở chiến báo chi tiết ải Trùm Chương trên Web Battle Log (TTL 6 giờ) hoặc mở Cẩm Nang 30 Ải trên Wiki.' },
+        { label: 'Xem Nhật Ký Trận Đấu', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở chiến báo chi tiết của từng ải 1..30 trên Web Battle Log.' },
       ],
       modals_storage: {
         modal_inputs: [],
         db_tables: ['public.tournament_runs', 'public.tournament_participants', 'public.user_tournament_daily', 'public.parties', 'public.party_members', 'public.users', 'public.user_inventory', 'public.battle_logs'],
-        ram_cache: 'withGlobalUserLock; biên dịch đội hình ảo user_id = "tourn_" + uid cô lập 100% (0 ghi vào user_pets / user_pet_items / user_domains) + battleLogStore (TTL 6 giờ ở ải Boss)',
+        ram_cache: 'withGlobalUserLock; biên dịch đội hình ảo user_id = "tourn_" + uid cô lập 100% (0 ghi vào user_pets / user_pet_items / user_domains) + battleLogStore (30/30 ải)',
       },
       pitfalls: [
         'Lượt tham gia (2 lượt/ngày) bị trừ ngay khoảnh khắc rút 3 Linh Thú khởi đầu để chống thoát phòng reroll miễn phí.',
@@ -2202,7 +2202,7 @@ export function buildCommandsCatalog() {
   ];
 
   return {
-    version: '2.2',
+    version: '2.3',
     total: commands.length,
     commands,
   };

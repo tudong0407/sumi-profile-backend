@@ -5,10 +5,71 @@
 
 import { em, gradeEmoji } from '../config/emojiHelper.js';
 
-export const LATEST_VERSION = '2.2';
+export const LATEST_VERSION = '2.3';
 export const CURRENT_UPDATE_VERSION = LATEST_VERSION;
 export const DEFAULT_UPDATE_ACK_REWARD_LT = 800;
 export const BIG_UPDATE_ACK_REWARD_LT = 3000;
+
+/**
+ * Đại Cập Nhật Ver 2.3 — « Linh Ngư Trì, Thẻ Reset Đa Chế Độ & Nhiễm Nhiễm AI »:
+ */
+export const V23_CHANGELOG = {
+  version: '2.3',
+  title: 'ĐẠI CẬP NHẬT v2.3 — « LINH NGƯ TRÌ, THẺ RESET ĐA CHẾ ĐỘ & NHIỄM NHIỄM AI »',
+  released_at: '2026-12-06',
+  color: '#06b6d4',
+  is_big_update: true,
+  ack_reward_lt: 2000,
+  ack_reward_bundle: {
+    linh_thach: 2000,
+    items: [
+      { item_id: 'fish_feed_basic', item_category: 'consumable', quantity: 3, ignore_cap: true, label: 'Cám Linh Thảo' },
+    ],
+  },
+  ack_reward_summary: '+2.000 LT • +3× Cám Linh Thảo',
+  summary: 'Khai mở Hồ Nuôi Cá Linh Ngư Trì 8 Ô (/cauca + /exchange fish 17.800 LT & 120 Ngư Phù/ngày), tăng thưởng Tháp Đơn F500+ (+15% LT) & Tháp 3v3 (+20% LT) kèm Ảnh Đội Hình + Nhãn Bộ 1/2/3, ra mắt 3 Thẻ Reset Đa Chế Độ (Ma Trận Rơi 10 Nguồn), hoàn thiện /tournament 30/30 Battle Card, nâng cấp AI Mention Nhiễm Nhiễm 3 tầng ký ức và tối ưu Web Wiki / /quanli!',
+  pages: [
+    {
+      page: 1,
+      subtitle: 'Trang 1/2 — Linh Ngư Trì 8 Ô, /exchange fish, Tăng Thưởng Tháp & 3 Thẻ Reset',
+      sections: [
+        {
+          heading: `${em('fish_feed_basic', em('su_sparkle'))} 1. Hồ Nuôi Cá Linh Ngư Trì (8 Ô • /cauca & /exchange fish)`,
+          bullets: [
+            '**Hệ Sinh Thái Nhân Giống `8 Ô × 8 Con`:** Mở tối đa `8` ô loài riêng biệt *(`2` ô đầu miễn phí • trần `2` cá giống + `6` cá con/ô, cách ly Bể Thủy Cung)*. Thuần hóa tăng `40% → 70% → 100%`; dùng `3` loại thức ăn mới trong `/shop` *(`165 / 475 / 950 LT` khớp tier)* và nhận ảnh trạng thái **Canvas `1600×900`** trực tiếp trong `/cauca` *(bỏ đói `>48h` tụt `-25%/ngày` về `0%` chết ô, không đóng băng Nghỉ Phép)*.',
+            '**Quầy Thu Mua `/exchange fish` (`17.800 LT` & `120 Ngư Phù`/Ngày):** Bán cá nuôi thu hoạch sang **Linh Thạch** hoặc **Ngư Phù** theo trần ngày riêng biệt *(ổn định trung–khá và mở khóa slot thụ động)*.',
+          ],
+        },
+        {
+          heading: `${em('team_tower_reset_card', em('su_sparkle'))} 2. Tăng Thưởng Tháp, Nhãn Bộ 1/2/3 & 3 Thẻ Reset Đa Chế Độ`,
+          bullets: [
+            '**Tăng Thưởng Tháp & Đội Hình 3v3 (`+15%` / `+20% LT`):**\n\u00A0\u00A0↳ **Tháp Thí Luyện Đơn `F500+`:** Tăng `+15% Linh Thạch` toàn tuyến `F500–F1000` *(gồm mốc `F500` & thưởng tầng)*.\n\u00A0\u00A0↳ **Tam Thú Thần Tháp `3v3`:** Tăng `+20% LT` xuyên suốt `F1–F300`, xuất **Ảnh Đội Hình `1600×800`**, thêm nút `[Tháo Đội Hình]` trên `/nhiemvu` và vá `6` lỗi tương tác/đồng bộ tháp.',
+            '**Bộ Trang Bị `/inv` & 3 Thẻ Reset Đa Chế Độ (`/use`):**\n\u00A0\u00A0↳ **Chuyển Nhanh `Bộ 1/2/3` & Nhãn Trang Bị:** Bố cục `[Bộ 1] [Bộ 2] [Bộ 3]` từ trái sang phải trên `/inv`, đồng bộ nhãn `(Đang trang bị: Bộ X)` xuyên suốt `/inv`, `/phapbao`, `/linhthu`, `/linhvuc` & `/equip`.\n\u00A0\u00A0↳ **3 Thẻ Reset Mới *(trần túi `10`, không bán `/shop`)*:** **Thẻ Reset Tháp 3v3**, **Thẻ Reset Bí Cảnh** và **Thẻ Reset Đấu Trường** *(`Lv.25+` • `1/ngày` • `2/tuần`)* rơi chéo trong **Ma Trận `10` Chế Độ** *(0% tự rơi để chống vòng lặp vô hạn)* kèm chống khai thác ở `/use`.',
+          ],
+        },
+      ],
+    },
+    {
+      page: 2,
+      subtitle: 'Trang 2/2 — /tournament 30/30 Card, Nhiễm Nhiễm AI Mention & Web Wiki / /quanli',
+      sections: [
+        {
+          heading: `${em('tourn_crest_emblem', em('su_sparkle'))} 3. Đấu Trường /tournament 30/30 Battle Card & Ảnh Nháp`,
+          bullets: [
+            '**Đủ `30/30` Battle Cards & DAG `31` Tầng Hội Tụ:** Mọi ải `1..30` trên `/tournament` đều xuất chiến báo trực quan và Web Battle Log chi tiết, kèm **Canvas Nháp `3` Thẻ `1500×750`** ở màn hình chọn Linh Thú/Cơ Duyên.',
+          ],
+        },
+        {
+          heading: `${em('su_sparkle')} 4. Nhiễm Nhiễm AI Mention, Artwork Mới & Cổng Wiki`,
+          bullets: [
+            '**Nâng Cấp Não Bộ AI Mention (`3` Tầng Ký Ức):** Tối ưu trí nhớ ngữ cảnh đa tầng, cơ chế **Dynamic Thinking**, phân tách phong cách **Thanh Lãnh Slay** *(với người ngoài)* và **Trung Thành Dịu Nhẹ** *(riêng Tiểu thư Fuyumi)*, kiểm soát gọn `1–2` emote.',
+            '**Mỹ Thuật Mới, `/quanli` & Web Wiki:**\n\u00A0\u00A0↳ **Vẽ Mới `3` Dạng « Hồng Mông Đạo Liên Cơ »:** Thay toàn bộ splash Bản Gốc, Chân Thần & Hồn Nguyên sắc nét chuẩn `1254×1254`.\n\u00A0\u00A0↳ **`/quanli` & `wiki.thodong.com`:** Báo rõ trạng thái tạm dừng mua sắm khi Pet nghỉ phép/bận/bị thương; dọn nút Wiki dư trên lệnh phụ; cân lưới không ô trống (`/cauca/`, `/quanli/`, `/glossary/`), phóng to ảnh `/guides/` & thêm mục **Linh Ngư Trì**. Xác nhận v2.3 nhận **`+2.000 LT • +3× Cám Linh Thảo`**!',
+          ],
+        },
+      ],
+    },
+  ],
+};
 
 /**
  * Đại Cập Nhật Ver 2.2 — « Vạn Giới Thí Luyện & Tiên Hồ Thùy Điếu »:
@@ -647,6 +708,7 @@ export const V15_DRAFT_CHANGELOG = {
 };
 
 export const CHANGELOGS = [
+  V23_CHANGELOG,
   V22_CHANGELOG,
   V21_CHANGELOG,
   V20_CHANGELOG,

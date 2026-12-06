@@ -1,6 +1,6 @@
 import * as cat from '../src/data/catalog.js';
 import { V14_EXPLORER_MAPS } from '../src/data/v14ExpansionCatalog.js';
-import { CHANGELOGS } from '../src/data/changelogs.js';
+import { CHANGELOGS, LATEST_VERSION } from '../src/data/changelogs.js';
 import {
   TOURNAMENT_DAILY_RUNS,
   TOURNAMENT_MAX_STAGE,
@@ -160,8 +160,8 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
   };
 
   const guidesData = {
-    version: '2.2',
-    updated_at: '2026-12-04',
+    version: LATEST_VERSION,
+    updated_at: '2026-12-06',
     categories: [
       {
         id: 'overview',
@@ -320,7 +320,7 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
 
   // 3. Glossary Data (Thuật ngữ & Cơ chế chiến đấu)
   const glossaryData = {
-    version: '2.2',
+    version: LATEST_VERSION,
     elements: [
       { id: 'kim', name: 'Kim', group: 'Ngũ Hành', beats: 'Mộc', weak_to: 'Hỏa', note: 'Sát thương sắc bén, xuyên giáp và phản trảm.' },
       { id: 'moc', name: 'Mộc', group: 'Ngũ Hành', beats: 'Thổ', weak_to: 'Kim', note: 'Hồi phục, độc tố và hút sinh lực.' },
@@ -352,12 +352,12 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
     ],
   };
 
-  // 4. Commands Directory (Ver 2.2 - 55+ commands + full 6-block Modal metadata)
+  // 4. Commands Directory (Ver 2.3 - 70 commands + full 6-block Modal metadata)
   const commandsData = buildCommandsCatalog();
 
   // 5. Sanitized Changelogs
   const changelogsData = {
-    latest_version: '2.2',
+    latest_version: LATEST_VERSION,
     items: (CHANGELOGS || []).map((c) => ({
       version: c.version,
       title: sanitizeLegacyPortalText(c.title),

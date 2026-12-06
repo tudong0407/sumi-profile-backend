@@ -61,6 +61,7 @@ import {
 import {
   LATEST_VERSION,
   CURRENT_UPDATE_VERSION,
+  V23_CHANGELOG,
   V22_CHANGELOG,
   CHANGELOGS,
   getChangelogPayload,
@@ -1017,22 +1018,26 @@ test('6. /Tournament Boss Stages Canvas/WebLog, 15,000 LT/player/run POST-BUFF H
 // TEST 7: Express /api/tournament/* Routes & BotGhost Multi-Field Error Envelope
 // ============================================================================
 test('7. Express /api/tournament/* HTTP routes & server.js / updateGateService multi-field BotGhost error envelope', async () => {
-  // 7a. Unit check on backfillBotGhostErrorFields, updateGateService v2.2 envelope & +1.500 LT ack
+  // 7a. Unit check on backfillBotGhostErrorFields, updateGateService v2.3 envelope & +2.000 LT + 3× fish_feed_basic ack
   const gateSrc = fs.readFileSync(path.join(ROOT, 'src', 'services', 'updateGateService.js'), 'utf8');
   for (const key of ['view_title', 'view_description', 'embed_title', 'error_title', 'f1_name', 'f6_value', 'battle_image_url', 'web_log_url']) {
     assert.ok(gateSrc.includes(`${key}:`), `updateGateService.js UPDATE_ACK_REQUIRED payload missing ${key}`);
   }
 
   __resetUpdateGateTestStore({
-    '900000000000000077': { linh_thach: 500, last_seen_update_version: '2.1' },
+    '900000000000000077': { linh_thach: 500, last_seen_update_version: '2.2' },
   });
   try {
     const standaloneGate = await checkUpdateGate('900000000000000077');
-    assert.equal(standaloneGate.version, '2.2');
-    const ackV22 = await acknowledgeUpdate('900000000000000077');
-    assert.equal(ackV22.success, true);
-    assert.equal(ackV22.granted_lt, 1500);
-    assert.equal(ackV22.acknowledged_version, '2.2');
+    assert.equal(standaloneGate.version, '2.3');
+    const ackV23 = await acknowledgeUpdate('900000000000000077');
+    assert.equal(ackV23.success, true);
+    assert.equal(ackV23.granted_lt, 2000);
+    assert.equal(ackV23.acknowledged_version, '2.3');
+    assert.ok(
+      (ackV23.granted_items || []).some((it) => it.item_id === 'fish_feed_basic' && it.quantity === 3 && it.ignore_cap === true),
+      'v2.3 ack must grant 3x fish_feed_basic with ignore_cap',
+    );
   } finally {
     __resetUpdateGateTestStore(null);
   }
@@ -1179,14 +1184,24 @@ test('7. Express /api/tournament/* HTTP routes & server.js / updateGateService m
 });
 
 // ============================================================================
-// TEST 8: /updates v2.2 Changelog & BotGhost Wave 5 + Hotfix Offline Graphs
+// TEST 8: /updates v2.3 & v2.2 Changelogs & BotGhost Wave 5 + Hotfix Offline Graphs
 // ============================================================================
-test('8. /updates v2.2 Changelog, BotGhost Wave 5 (/tournament, /updates) & Hotfix patchInvAndLuyendanWhoCanPress validation', () => {
-  // 8a. Changelog v2.2 integrity
-  assert.equal(LATEST_VERSION, '2.2');
-  assert.equal(CURRENT_UPDATE_VERSION, '2.2');
-  assert.equal(CHANGELOGS[0].version, '2.2');
+test('8. /updates v2.3 Changelog, BotGhost Wave 5 (/tournament, /updates) & Hotfix patchInvAndLuyendanWhoCanPress validation', () => {
+  // 8a. Changelog v2.3 + historical v2.2 integrity
+  assert.equal(LATEST_VERSION, '2.3');
+  assert.equal(CURRENT_UPDATE_VERSION, '2.3');
+  assert.equal(CHANGELOGS[0].version, '2.3');
+  assert.equal(V23_CHANGELOG.ack_reward_lt, 2000);
   assert.equal(V22_CHANGELOG.ack_reward_lt, 1500);
+
+  const v23Page1 = getChangelogPayload('2.3', 1);
+  const v23Page2 = getChangelogPayload('2.3', 2);
+  assert.equal(v23Page1.success, true);
+  assert.equal(v23Page2.success, true);
+  assert.equal(v23Page1.total_pages, 2);
+  assert.equal(v23Page1.ack_reward_lt, 2000);
+  assert.ok(v23Page1.description.length < 3950, `v2.3 Page 1 exceeds 3950 chars (${v23Page1.description.length})`);
+  assert.ok(v23Page2.description.length < 3950, `v2.3 Page 2 exceeds 3950 chars (${v23Page2.description.length})`);
 
   const page1Payload = getChangelogPayload('2.2', 1);
   const page2Payload = getChangelogPayload('2.2', 2);
@@ -1198,6 +1213,12 @@ test('8. /updates v2.2 Changelog, BotGhost Wave 5 (/tournament, /updates) & Hotf
   assert.ok(page2Payload.description.length < 3950, `Page 2 exceeds 3950 chars (${page2Payload.description.length})`);
 
   const allV22Text = [
+    V23_CHANGELOG.title,
+    V23_CHANGELOG.summary || '',
+    v23Page1.title,
+    v23Page1.description,
+    v23Page2.title,
+    v23Page2.description,
     V22_CHANGELOG.title,
     V22_CHANGELOG.summary || '',
     page1Payload.title,
@@ -1206,10 +1227,10 @@ test('8. /updates v2.2 Changelog, BotGhost Wave 5 (/tournament, /updates) & Hotf
     page2Payload.description,
   ].join('\n');
 
-  assert.equal(UNICODE_EMOJI_RE.test(allV22Text), false, 'v2.2 changelog must contain 0 Unicode pictograph emojis');
-  assert.equal(WINRATE_LEAK_RE.test(allV22Text), false, 'v2.2 changelog must NEVER leak 45%/55% minigame rates');
-  assert.equal(/\u00A0\u00A0\u00A0\u00A0↳/.test(allV22Text), false, 'v2.2 changelog must use single-level ↳ only');
-  assert.match(allV22Text, /70/);
+  assert.equal(UNICODE_EMOJI_RE.test(allV22Text), false, 'v2.2/v2.3 changelogs must contain 0 Unicode pictograph emojis');
+  assert.equal(WINRATE_LEAK_RE.test(allV22Text), false, 'v2.2/v2.3 changelogs must NEVER leak 45%/55% minigame rates');
+  assert.equal(/\u00A0\u00A0\u00A0\u00A0↳/.test(allV22Text), false, 'v2.2/v2.3 changelogs must use single-level ↳ only');
+  assert.match(allV22Text, /Linh Ngư Trì/);
   assert.match(allV22Text, /\/tournament/);
   assert.match(allV22Text, /\/cauca/);
   assert.match(allV22Text, /15\.000 LT/);
@@ -1342,7 +1363,7 @@ test('9. Wiki Sync: 70 commands, #tournament guide, wikiService, 100% read-only 
   const tournCmd = cmds.find((c) => (c.name || c.command) === '/tournament');
   assert.ok(tournCmd, 'Missing /tournament in commands.json');
   const updatesCmd = cmds.find((c) => (c.name || c.command) === '/updates');
-  assert.match(JSON.stringify(updatesCmd), /v2\.2/);
+  assert.match(JSON.stringify(updatesCmd), /v2\.3/);
 
   const guidesJson = JSON.parse(fs.readFileSync(path.join(WIKI_DATA_DIR, 'guides.json'), 'utf8'));
   assert.equal(guidesJson.tournament_showcase?.stages?.length, 30);
@@ -2109,7 +2130,7 @@ test('10. Hotfix Wave Resilience: routerCore 18s/10s/14s + safe error payload, a
   // Alchemy postChargeOps partial-failure compensation (saveProfile succeeds, updateUserRow farm_essence fails -> batches_today & LT rolled back!)
   const alcUid = '910000000000000088';
   const alcDb = createSpiedTournamentSupabase({
-    users: [{ user_id: alcUid, username: 'DanSu', level: 80, linh_thach: 5000, farm_essence: 100, last_seen_update_version: '2.2' }],
+    users: [{ user_id: alcUid, username: 'DanSu', level: 80, linh_thach: 5000, farm_essence: 100, last_seen_update_version: LATEST_VERSION }],
     user_alchemy_profiles: [{ user_id: alcUid, furnace_level: 5, slot2_unlocked: true, total_batches_completed: 20, daily_date: new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10), batches_today: 1 }],
     user_alchemy_furnaces: [
       { user_id: alcUid, slot_index: 1, status: 'idle' },
@@ -2163,7 +2184,7 @@ test('10. Hotfix Wave Resilience: routerCore 18s/10s/14s + safe error payload, a
   // Alchemy reverse partial failure (saveProfile fails while updateUserRow farm_essence succeeds -> farm_essence & LT rolled back!)
   const alcRevUid = '910000000000000087';
   const alcRevDb = createSpiedTournamentSupabase({
-    users: [{ user_id: alcRevUid, username: 'DanSuRev', level: 80, linh_thach: 5000, farm_essence: 100, last_seen_update_version: '2.2' }],
+    users: [{ user_id: alcRevUid, username: 'DanSuRev', level: 80, linh_thach: 5000, farm_essence: 100, last_seen_update_version: LATEST_VERSION }],
     user_alchemy_profiles: [{ user_id: alcRevUid, furnace_level: 5, slot2_unlocked: true, total_batches_completed: 20, daily_date: new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10), batches_today: 2 }],
     user_alchemy_furnaces: [
       { user_id: alcRevUid, slot_index: 1, status: 'idle' },
@@ -2653,7 +2674,7 @@ test('10. Hotfix Wave Resilience: routerCore 18s/10s/14s + safe error payload, a
       import http from 'node:http';
       const uid = '${loadoutUid}';
       const state = {
-        users: [{ user_id: uid, username: 'LoadoutBatcher', level: 80, exp: 0, linh_thach: 5000, active_loadout_slot: 1, last_seen_update_version: '2.2' }],
+        users: [{ user_id: uid, username: 'LoadoutBatcher', level: 80, exp: 0, linh_thach: 5000, active_loadout_slot: 1, last_seen_update_version: '2.3' }],
         user_pets: [
           { pet_id: 101, user_id: uid, pet_type: 'hoa_thach_nham_nham', pet_name: 'Nham Thú', is_active: true, status: 'ready', level: 50, star: 5, enchant_grade: 'C' },
           { pet_id: 102, user_id: uid, pet_type: 'bach_kim_ho_tu', pet_name: 'Hổ Tử', is_active: false, status: 'ready', level: 80, star: 8, enchant_grade: 'A' },
