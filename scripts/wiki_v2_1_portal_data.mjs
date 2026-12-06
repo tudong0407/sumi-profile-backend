@@ -15,11 +15,15 @@ import {
   computeTournamentStageRewardSpec,
 } from '../src/data/v22TournamentCatalog.js';
 import { buildCommandsCatalog } from './wiki_v2_2_commands_catalog.mjs';
+import { FAQ_PROGRESSION_ECONOMY } from './wiki_v2_3b/faq_progression_economy.mjs';
+import { FAQ_COMBAT_SYSTEMS_SOCIAL } from './wiki_v2_3b/faq_combat_systems_social.mjs';
+import { buildItemsGuidePartA } from './wiki_v2_3b/items_consumables_stones.mjs';
+import { buildItemsGuidePartB } from './wiki_v2_3b/items_crafted_currencies.mjs';
 
 function stripDiscordTags(text = '') {
   return String(text || '')
-    .replace(/(\d+)\s*★/g, '$1 Sao')
-    .replace(/★/g, ' Sao ')
+    .replace(/(\d+)\s*\u2605/g, '$1 Sao')
+    .replace(/\u2605/g, ' Sao ')
     .replace(/<a?:[a-zA-Z0-9_]+:\d+>/g, '')
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
     .replace(/\s{2,}/g, ' ')
@@ -31,8 +35,8 @@ function sanitizeLegacyPortalText(text = '') {
     .replace(/\/alchemy\b/gi, '/luyendan')
     .replace(/\/clan\b/gi, '/giatoc')
     .replace(/\/quest\b/gi, '/nhiemvu')
-    .replace(/48\s*h\b/gi, '6 giờ')
-    .replace(/48\s*giờ(?![\p{L}])/giu, '6 giờ')
+    .replace(/(Web\s*Logs?\s*\(?)\s*48\s*h(\)?)/gi, '$16 giờ$2')
+    .replace(/(lưu(?:\s+trữ)?\s+)48\s*(?:h|giờ)(?![\p{L}])/giu, '$16 giờ')
     .replace(/tài xỉu|đoán số/gi, 'minigame');
 }
 
@@ -126,6 +130,16 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
     daily_runs: TOURNAMENT_DAILY_RUNS,
     boss_stages: [...TOURNAMENT_BOSS_STAGES],
     lt_hard_cap: TOURNAMENT_REWARD_LT_HARD_CAP,
+    all_stages_battle_card: true,
+    battle_log_ttl_hours: 1,
+    deck_canvas: '1500x750',
+    reset_card: {
+      item_id: 'tournament_reset_card',
+      name: 'Thẻ Chiêu Chiến Vạn Giới',
+      min_level: 25,
+      max_daily: 1,
+      max_weekly: 2,
+    },
     banner_url: safeR2(TOURNAMENT_BANNER_FILE),
     crest_url: safeR2(TOURNAMENT_CREST_FILE),
     grand_chest_url: safeR2(TOURNAMENT_GRAND_CHEST_FILE),
@@ -155,49 +169,119 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
         enemy_element: st.primary_enemy?.pet?.element || '',
         base_lt: rw.base_lt,
         forge_reset_chance_pct: Number(((rw.unique_forge_reset_card_chance || 0) * 100).toFixed(2)),
+        cross_reset_drop: st.stage === 30
+          ? { team_tower: 8, dungeon: 6 }
+          : (st.stage >= 20 ? { team_tower: 4, dungeon: 3 } : null),
       };
     }),
   };
 
+  const roadmapStages = [
+    {
+      id: 'tan_thu',
+      stage: '01 Tân Thủ Lv.1–19',
+      level_range: 'Lv.1–19',
+      title: 'Khởi Tạo, Điểm Danh & Phố Quán Đầu Tiên',
+      summary: 'Tự tạo hồ sơ qua Chat/Voice, nhận Hóa Thạch Nham Nham Thú, làm /daily, /nhiemvu, /roll, trồng /farm, mở quán /quanli từ Lv.5 và mở 2 ô Linh Ngư Trì từ Lv.10.',
+    },
+    {
+      id: 'trung_ky',
+      stage: '02 Trung Kỳ Lv.20–49',
+      level_range: 'Lv.20–49',
+      title: 'Gia Tộc, Giải Đấu & Tiến Hóa Chân Thần',
+      summary: 'Mở Gia Tộc /giatoc (Lv.20), dùng Thẻ Chiêu Chiến /tournament (Lv.25+), mở ô quán 2–3 (Lv.20/45), Lò #2 /luyendan (Lv.45) và tiến hóa Pet Chân Thần từ Lv.40 (8 Sao).',
+    },
+    {
+      id: 'chan_than',
+      stage: '03 Chân Thần Lv.50–99',
+      level_range: 'Lv.50–99',
+      title: 'Tháp F500+, Tam Thú 3v3 & Săn Đạo Tinh',
+      summary: 'Leo Tháp Đơn F500–F1000 (+15% LT), đánh Tam Thú 3v3 (+20% LT), cày Bí Cảnh Tầng 8–12 & Giải Đấu Ải 19–30 gom Mảnh Chân Thần Binh Tinh, Đạo Tinh và 3 Thẻ Reset Chéo.',
+    },
+    {
+      id: 'hon_nguyen',
+      stage: '04 Hồn Nguyên Lv.100',
+      level_range: 'Lv.100',
+      title: 'Hỗn Độn Chúa Tể & Đột Phá Hồn Nguyên',
+      summary: 'Đạt đỉnh Hỗn Độn Chúa Tể, đột phá Hồn Nguyên (Lv.100 • 10 Sao • Bậc 9), luyện Độc Bản tại /tienhoa Tab 5, hoàn thiện 3 Bộ /inv và chinh phục Tam Thú F300.',
+    },
+  ];
+
+  const questMatrix = {
+    daily_total: 7,
+    daily_fixed: 2,
+    daily_rotating: 5,
+    daily_pool_size: 11,
+    daily_bonus_lt: 170,
+    weekly_total: 5,
+    weekly_bonus_lt: 900,
+    weekly_bonus_stones: 6,
+    summary: '7 Nhiệm Vụ Ngày (2 cố định: /daily & 150 EXP + 5 xoay vòng trong 11 mẫu, đủ 7/7 nhận thêm +170 LT + Vé/Đá) và 5 Hợp Đồng Tuần (15 ca /job, 25 thắng Battle/Tháp, 10.000 EXP, 6 lượt Bí Cảnh/Thám Hiểm, 5 hoạt động /quanli; đủ 5/5 nhận thêm +900 LT + 6 Đá Khắc Ấn).',
+  };
+
+  const allFaqs = [...FAQ_PROGRESSION_ECONOMY, ...FAQ_COMBAT_SYSTEMS_SOCIAL];
+  const faqCategoryMap = new Map();
+  for (const f of allFaqs) {
+    const key = f.category;
+    if (!faqCategoryMap.has(key)) {
+      faqCategoryMap.set(key, { key, label: f.category_label || key, count: 0 });
+    }
+    faqCategoryMap.get(key).count += 1;
+  }
+  const faqCategories = Array.from(faqCategoryMap.values());
+
+  const allItemsGuide = [...buildItemsGuidePartA(resolveR2), ...buildItemsGuidePartB(resolveR2)];
+  const itemGroupMap = new Map();
+  for (const it of allItemsGuide) {
+    const key = it.group;
+    if (!itemGroupMap.has(key)) {
+      itemGroupMap.set(key, { key, label: it.group_label || key, count: 0 });
+    }
+    itemGroupMap.get(key).count += 1;
+  }
+  const itemGroups = Array.from(itemGroupMap.values());
+
   const guidesData = {
     version: LATEST_VERSION,
     updated_at: '2026-12-06',
+    roadmap_stages: roadmapStages,
+    quest_matrix: questMatrix,
     categories: [
       {
         id: 'overview',
         title: 'Tổng Quan & Lộ Trình Tân Thủ (Lv.1 - Endgame)',
         badge: 'Khởi Đầu',
-        summary: 'Lộ trình tu hành từ ngày đầu tiên: tạo hồ sơ tự động qua Chat/Voice, nhận pet Hóa Thạch Nham Nham Thú, điểm danh, quay số và lên đồ.',
+        summary: 'Lộ trình tu hành từ ngày đầu: tự tạo hồ sơ qua Chat/Voice, nhận pet Hóa Thạch Nham Nham Thú, làm /nhiemvu, dùng Bộ 1/2/3 và hỏi đáp @Nhiễm Nhiễm.',
         image_url: safeR2('assets/badges/su_fox_mascot.webp') || safeR2('assets/pets/cuu_vi_hong_ho.webp'),
         steps: [
-          { label: 'Bước 1 — Khởi tạo & Nhận thưởng', detail: 'Chat hoặc vào Voice lần đầu để tự tạo hồ sơ Lv.1. Dùng /daily nhận Linh Thạch và /updates nhận quà mở bản.' },
-          { label: 'Bước 2 — Quay Trang Bị & Pet', detail: 'Dùng /roll hoặc /autoroll (phụ phí +5%) để tìm Pet, Pháp Bảo (Vũ Khí / Bảo Ngọc / Linh Hồn) và Linh Vực.' },
-          { label: 'Bước 3 — Lắp Bộ & So Kèo', detail: 'Dùng /inv để quản lý Bộ 1 / Bộ 2 / Bộ 3, dùng /testbuild để thử kèo giữa các bộ trang bị miễn phí.' },
-          { label: 'Bước 4 — Kinh Doanh & Tiến Hóa', detail: 'Mở quán tại /quanli từ Lv.5, trồng linh thảo /farm, luyện đan /luyendan và tiến hóa Chân Thần / Hồn Nguyên tại /tienhoa.' },
+          { label: 'Bước 1 — Khởi tạo, /nhiemvu & @Nhiễm Nhiễm', detail: 'Chat hoặc Voice lần đầu để tự tạo hồ sơ Lv.1. Dùng /daily, /nhiemvu và /updates nhận quà mở bản; tag @Nhiễm Nhiễm để hỏi mẹo và tra cứu nhanh.' },
+          { label: 'Bước 2 — Quay Trang Bị & Pet', detail: 'Dùng /roll hoặc /autoroll (+5% phí) để tìm Linh Thú, Pháp Bảo (Vũ Khí / Bảo Ngọc / Chiến Hồn) và Lãnh Địa.' },
+          { label: 'Bước 3 — Lắp Bộ & So Kèo', detail: 'Dùng /inv quản lý Bộ 1 / Bộ 2 / Bộ 3 với nhãn (Đang trang bị: Bộ X) đồng bộ các lệnh, và dùng /testbuild so kèo miễn phí.' },
+          { label: 'Bước 4 — Kinh Doanh, Câu Cá & Tiến Hóa', detail: 'Mở quán /quanli từ Lv.5, trồng /farm, câu cá /cauca, luyện đan /luyendan và tiến hóa Chân Thần / Hồn Nguyên tại /tienhoa.' },
         ],
       },
       {
         id: 'realms',
-        title: 'Cảnh Giới Tu Luyện & 8 Mốc Level',
+        title: 'Cảnh Giới Tu Luyện, 8 Mốc Level & /doiqua',
         badge: 'Cảnh Giới',
-        summary: 'Hệ thống Cảnh Giới từ Luyện Khí đến Chân Thần, mở khóa quyền năng server ở các mốc Lv.5, Lv.15, Lv.25, Lv.35, Lv.45, Lv.60, Lv.80, Lv.100.',
+        summary: 'Hệ thống Cảnh Giới từ Luyện Khí đến Hỗn Độn Chúa Tể (Lv.100), mở khóa quyền năng server ở 8 mốc Lv.5, Lv.10, Lv.20, Lv.35, Lv.45, Lv.60, Lv.80, Lv.100.',
         steps: [
-          { label: 'Nguồn EXP chính', detail: 'Chat (23-35 EXP/45s), Voice (85-135 EXP/5p), Điểm Danh /daily, Nhiệm Vụ /nhiemvu và Tháp Thí Luyện.' },
-          { label: 'Mở Khóa Ô Quán /quanli', detail: 'Đạt các mốc Lv.5, Lv.20, Lv.45, Lv.70 để mở tối đa 4 ô kinh doanh trong Phố Thương Mại Tiên Giới.' },
+          { label: 'Nguồn EXP & 8 Mốc Level Role', detail: 'Chat (23–35 EXP/45s), Voice (85–135 EXP/5p), /daily và /nhiemvu tích lũy EXP mở 8 mốc Role: Lv.5, Lv.10, Lv.20, Lv.35, Lv.45, Lv.60, Lv.80, Lv.100.' },
+          { label: 'Đỉnh Hỗn Độn Chúa Tể & /doiqua', detail: 'Mốc Lv.100 Hỗn Độn Chúa Tể khóa trần 500.000 EXP; EXP dư có thể đổi qua /doiqua (1.000 EXP -> 100 LT). Các mốc Lv.5, 20, 45, 70 mở dần 4 ô quán /quanli.' },
         ],
       },
       {
         id: 'tienhoa',
         title: 'Điện Tiến Hóa Chân Thần, Hồn Nguyên & Dung Luyện Độc Nhất (/tienhoa)',
-        badge: 'Ver 2.2',
+        badge: 'Ver 2.3',
         summary: 'Hệ thống tiến hóa 3 bậc (Bản Gốc -> Chân Thần -> Hồn Nguyên) cùng lò Dung Luyện Độc Nhất toàn server trong giao diện 5 tab tiếng Việt.',
         image_url: safeR2('assets/items/hon_mong_tien_hoa_tinh.webp') || safeR2('assets/pets/hong_mong_cuu_vy_tien_hon_nguyen.webp'),
         steps: [
-          { label: 'Tab 1 — Tiến Hóa Pet (Chân Thần)', detail: 'Yêu cầu Linh Thú Độc Nhất đạt Lv.40 & 8 Sao + 2 Hồng Mông Tiến Hóa Tinh + gói phí LT (1.000 LT 60% đến 9.000 LT 100%; xịt chỉ mất LT).' },
-          { label: 'Tab 2 — Vũ Khí Chân Thần', detail: '30 Vũ Khí Độc Nhất/Chân Thần tiến hóa bằng Chân Thần Binh Tinh (ghép từ Mảnh tại /explorer, Bí Cảnh, Tháp F501+ & Tam Thú F100+).' },
-          { label: 'Tab 3 — Đột Phá Hồn Nguyên', detail: '30 Thú Nhân & Cửu Vĩ Hồng Hồ đạt Chân Thần Lv.100 (10 Sao) dùng 1 Hồn Nguyên Đạo Tinh + 5 Hồng Mông Tinh mở 31 Kỹ Năng Genesis.' },
-          { label: 'Tab 4 — Xưởng Rèn Đá', detail: 'Ghép 3 Mảnh Tinh Hoa Hỗn Độn + 1 Đồ Thần Thoại thường + 2.500 LT = 1 Hồng Mông Tiến Hóa Tinh, hoặc ghép Chân Thần Binh Tinh.' },
-          { label: 'Tab 5 — Dung Luyện Độc Nhất', detail: 'Hiến 20 phôi Thần Thoại thường (trộn tự do Pet + Pháp Bảo + Lãnh Địa) + 25.000 LT chọn Cửa Linh Thú hoặc Cửa Vạn Bảo để luyện 1 món Độc Nhất chưa ai sở hữu. Chặn phôi Shop Ngày / nhặt Explorer, ưu tiên phôi thấp nhất, xác nhận 2 bước nếu có phôi cao cấp, hoàn 100% Ví Bé Pet; hồi chiêu 7 ngày (xóa ngay bằng Thẻ Tẩy Trần Dung Luyện mua ở /shop 30.000 LT tối đa 2 thẻ/tuần).' },
+          { label: 'Tab 1 — Tiến Hóa Pet (Chân Thần)', detail: 'Linh Thú Độc Nhất đạt Lv.40 & 8 Sao dùng 2 Hồng Mông Tiến Hóa Tinh + phí LT (1.000 LT 60% đến 9.000 LT 100%; xịt chỉ mất LT).' },
+          { label: 'Tab 2 — Vũ Khí Chân Thần', detail: '30 Vũ Khí Độc Nhất/Chân Thần (Ấn B+ + 2 Chân Thần Binh Tinh + 1 Vũ Khí Thần Thoại thường + 6.000 LT). Mảnh Chân Thần Binh Tinh rớt tại /dungeon Tầng 8–12, /tournament Ải 19–30, Tháp Đơn F510+, Tam Thú F100+ và /shop_dacbiet (14 TT) — 0% tại /explorer.' },
+          { label: 'Tab 3 — Đột Phá Hồn Nguyên', detail: '30 Thú Nhân & Cửu Vĩ Hồng Hồ đạt Chân Thần Lv.100 (10 Sao, Thiện Cảm Bậc 9) dùng 1 Hồn Nguyên Đạo Tinh + 5 Hồng Mông Tinh + 15.000 LT (70% thành công, xịt chỉ mất LT).' },
+          { label: 'Tab 4 — Xưởng Rèn Đá', detail: 'Ghép 3 Mảnh Tinh Hoa Hỗn Độn + 1 Đồ Thần Thoại thường + 2.500 LT = 1 Hồng Mông Tiến Hóa Tinh, hoặc ghép 3 Mảnh Chân Thần Binh Tinh + 1 Vũ Khí Thần Thoại thường + 3.000 LT.' },
+          { label: 'Tab 5 — Dung Luyện Độc Nhất', detail: 'Hiến 20 phôi Gacha sạch (Thần Thoại thường) + 25.000 LT chọn Cửa Linh Thú hoặc Cửa Vạn Bảo luyện 1 món Độc Nhất chưa có chủ; hồi chiêu 7 ngày, xóa ngay bằng Thẻ Tẩy Trần Dung Luyện (30.000 LT tại /shop).' },
         ],
       },
       {
@@ -207,18 +291,18 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
         summary: '231 Linh Thú chia thành 5 hệ Ngũ Hành + Tứ Đại Dị Tố, hệ thống Thiện Cảm, Khẩu Vị 12 Quán và Ví Tiêu Vặt Pet.',
         image_url: safeR2('assets/pets/hong_mong_cuu_vy_tien.webp'),
         steps: [
-          { label: 'Nâng Cấp Linh Thú', detail: 'Dùng Linh Quả (/farm) hoặc Đan Dược (/luyendan) để tăng Level (tối đa Lv.100) và Linh Thú Đá/Trùng để tăng Sao (1 - 10 Sao).' },
-          { label: 'Thiện Cảm & Khẩu Vị', detail: 'Mỗi loài Pet có 1 món Chính và danh sách món Yêu Thích tại 12 quán /quanli; giữ thiện cảm cao giúp Pet mang quà về và tránh đình công.' },
+          { label: 'Nâng Cấp Linh Thú', detail: 'Dùng Linh Quả (/farm) hoặc Đan Dược (/luyendan) để tăng Level (tối đa Lv.100) và Tinh Thạch Nâng Sao tại /upgrade để đột phá Sao (1–10 Sao).' },
+          { label: 'Thiện Cảm & Khẩu Vị', detail: 'Mỗi loài Pet có 1 món Chính và danh sách món Yêu Thích tại 12 quán /quanli; giữ Thiện Cảm cao giúp Pet mang quà về và tránh đình công.' },
         ],
       },
       {
         id: 'equipment',
         title: 'Pháp Bảo, Cường Hóa D -> S & Bộ Set (/equip, /enchant)',
         badge: 'Pháp Bảo',
-        summary: '304 Pháp Bảo gồm Vũ Khí, Bảo Ngọc, Linh Hồn; cường hóa bậc D -> S cho cả Linh Thú & Pháp Bảo và kích hoạt Bộ Set 2 tầng.',
+        summary: '304 Pháp Bảo gồm Vũ Khí, Bảo Ngọc, Chiến Hồn; cường hóa bậc D -> S cho cả Linh Thú & Pháp Bảo và kích hoạt Bộ Set 2 tầng.',
         steps: [
-          { label: '3 Ô Trang Bị Chính (/equip <ma_id>)', detail: 'Mỗi Linh Thú xuất trận mang tối đa 1 Vũ Khí, 1 Bảo Ngọc và 1 Linh Hồn; lắp nhanh qua /equip <ma_id> hoặc giao diện /inv theo Bộ 1 / Bộ 2 / Bộ 3.' },
-          { label: 'Cường Hóa Bậc D -> S (/enchant)', detail: 'Áp dụng bậc cường hóa D -> C -> B -> A -> S cho cả Linh Thú và Pháp Bảo (Vũ Khí / Bảo Ngọc / Linh Hồn).' },
+          { label: '3 Ô Trang Bị & Nhãn Bộ 1/2/3', detail: 'Mỗi Linh Thú mang tối đa 1 Vũ Khí, 1 Bảo Ngọc và 1 Chiến Hồn; lắp nhanh qua /equip hoặc /inv với nhãn (Đang trang bị: Bộ X) đồng bộ xuyên suốt /inv, /phapbao, /linhthu, /linhvuc & /equip.' },
+          { label: 'Cường Hóa Bậc D -> S (/enchant)', detail: 'Áp dụng bậc cường hóa D -> C -> B -> A -> S cho cả Linh Thú và Pháp Bảo (Vũ Khí / Bảo Ngọc / Chiến Hồn).' },
           { label: 'Phân Rã & Tự Động Bán', detail: 'Dùng /dismantle thu hồi Linh Thạch từ đồ dư và /autosell để tự động lọc rác khi quay số.' },
         ],
       },
@@ -226,43 +310,45 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
         id: 'domains',
         title: 'Lãnh Địa: Linh Vực, Thần Thức & Thần Cảnh (/linhvuc)',
         badge: 'Lãnh Địa',
-        summary: '204 Lãnh Địa kích hoạt từ Hiệp 2, tiêu hao Linh Năng Lãnh Địa để áp đặt hiệu ứng toàn cục, khắc chế hoặc cộng hưởng cùng Pháp Bảo.',
+        summary: '204 Lãnh Địa kích hoạt từ Hiệp 2 trong giao tranh, tiêu hao Linh Mạch để áp đặt hiệu ứng toàn cục, khắc chế và kích hoạt Đạo Áp.',
         steps: [
-          { label: '3 Tầng Lãnh Địa', detail: 'Linh Vực (nền tảng), Thần Thức (tinh thần & kháng hiệu ứng) và Thần Cảnh (cảnh giới cao nhất).' },
+          { label: '3 Tầng Lãnh Địa & Linh Mạch', detail: 'Gồm Linh Vực (nền tảng), Thần Thức (tinh thần & kháng hiệu ứng) và Thần Cảnh (cảnh giới cao nhất); vận hành bằng Linh Mạch và cộng hưởng cùng Bộ Set.' },
+          { label: 'Đạo Áp & Đội Hình 3v3', detail: 'Khi vượt bậc tiến hóa hoặc kích hoạt đúng ngưỡng Lãnh Địa sẽ tạo Đạo Áp lên mục tiêu yếu hơn; trong Tam Thú 3v3 dùng duy nhất bộ Vực/Thức/Cảnh của Đội Trưởng.' },
         ],
       },
       {
         id: 'battle',
         title: 'Chiến Đấu: /battle, /bet, /dungeon, Tháp 1000 Tầng, Tam Thú F300 & /testbuild',
-        badge: 'Ver 2.2',
-        summary: 'Hệ thống chiến đấu theo lượt 1v1 & 3v3 với Web Battle Log 6 giờ, Tháp Đơn 1000 Tầng (F501–F1000 cố định), Tam Thú Thần Tháp (F1–F300), Bí Cảnh 12 Tầng, Đấu Trường Cá Cược, Chiếm Linh Mạch và Đấu Thử Bộ Trang Bị.',
+        badge: 'Ver 2.3',
+        summary: 'Chiến đấu 1v1 & 3v3 với Web Battle Log 6 giờ, Tháp Đơn F1–F1000 (+15% LT từ F500), Tam Thú F1–F300 (+20% LT), Bí Cảnh 12 Tầng, Đấu Trường Cá Cược và Đấu Thử Bộ Trang Bị.',
         steps: [
-          { label: 'Tháp Thí Luyện Đơn 1000 Tầng (F501–F1000)', detail: 'Mở rộng tới F1000 qua 4 phân đoạn (Kỷ Nguyên Chân Thần -> Hồn Nguyên Chung Cực) xoay vòng 10 Hệ Boss cố định. Có Soi Thủ Tháp trực tiếp trong /nhiemvu & Cố Vấn 10 Hệ Boss trên /me/; mốc 750/1000 thưởng Hồn Nguyên Đạo Tinh, 650/900 thưởng Thẻ Tẩy Trần Dung Luyện và F1000 mở khóa danh hiệu Thiên Đạo Vô Cực.' },
-          { label: 'Tam Thú Thần Tháp (F1–F300 — 3v3 & 3vBoss)', detail: 'Ra trận 3 Linh Thú khác loài + 9 Pháp Bảo khác ID + Linh Vực/Thần Thức/Thần Cảnh trên Đội Trưởng (5 lượt/ngày, trần 30 hiệp). Boss tầng *0 dùng Dư Chấn AoE tăng từ 25% đến ngưỡng 55 phần trăm ở F300. Cộng +2 Thiện Cảm cho cả 3 Linh Thú (trần 15/ngày) và vượt F300 mở khóa Hồn Nguyên Đạo Tinh (1 lần) + viền Vạn Thú Chí Tôn (frame_van_thu_chi_ton).' },
-          { label: 'Đấu Thử /testbuild (Ver 2.2)', detail: 'So kèo trực tiếp giữa Bộ 1 / Bộ 2 / Bộ 3 của chính bạn theo chế độ 1 Trận (Battle Card + Web Log 6 giờ) hoặc 10 Trận (5 lượt đi trước mỗi bên), miễn phí hoàn toàn.' },
-          { label: 'Bí Cảnh 12 Tầng (/dungeon)', detail: 'Mở giao diện tương tác không cần tham số (/dungeon) để chinh phục 12 tầng Bí Cảnh kiếm Mảnh Chân Thần Binh Tinh, Hồng Mông Tinh và Hồn Nguyên Đạo Tinh (Tầng 12).' },
-          { label: 'Đấu Trường /bet & Linh Mạch /linhmach', detail: 'Tham gia đấu trường cá cược hoặc chiếm giữ Linh Mạch để thu Linh Thạch thụ động.' },
+          { label: 'Tháp Thí Luyện Đơn 1000 Tầng (F500–F1000)', detail: 'Tăng +15% LT toàn tuyến F500–F1000; F501–F1000 xoay vòng 10 Hệ Boss cố định có Soi Thủ Tháp trên /nhiemvu. Mốc F500/750/1000 thưởng Đạo Tinh, F650/900 thưởng Thẻ Tẩy Trần, F1000 mở danh hiệu Thiên Đạo Vô Cực.' },
+          { label: 'Tam Thú Thần Tháp (F1–F300 — 3v3 & 3vBoss)', detail: 'Ra trận 3 Pet khác loài + 9 Pháp Bảo + Vực Đội Trưởng (5 lượt/ngày), tăng +20% LT toàn tháp, xuất Ảnh Đội Hình 1600x800 & nút [Tháo Đội Hình]. Hồi lượt bằng Thẻ Tẩy Tủy Tam Thú; F300 mở viền Vạn Thú Chí Tôn.' },
+          { label: 'Đấu Thử /testbuild', detail: 'So kèo trực tiếp giữa Bộ 1 / Bộ 2 / Bộ 3 của chính bạn theo chế độ 1 Trận (Battle Card + Web Log 6 giờ) hoặc 10 Trận (5 lượt đi trước mỗi bên), miễn phí hoàn toàn.' },
+          { label: 'Bí Cảnh 12 Tầng (/dungeon)', detail: 'Mở giao diện tương tác chinh phục 12 tầng Bí Cảnh (cấm hồi máu/bất tử, khiên giảm 50%; 0% Hồng Mông Tiến Hóa Tinh & Mảnh Hỗn Độn). Rớt Đạo Tinh (3–5% khi >=3 Tinh Anh, bảo hiểm 15 lượt), Mảnh Chân Thần Binh Tinh & Thẻ Khai Mở Bí Cảnh.' },
+          { label: 'Đấu Trường /bet & Linh Mạch /linhmach', detail: 'Tham gia đấu trường cá cược (/bet) hoặc chiếm giữ Linh Mạch qua 6 Giờ Vàng để thu Linh Thạch thụ động.' },
         ],
       },
       {
         id: 'economy',
-        title: 'Kinh Tế: /roll, /autoroll, /farm, /luyendan & Minigame',
+        title: 'Kinh Tế: /roll, /autoroll, /shop, /autofarm, /exchange fish & Minigame',
         badge: 'Kinh Tế',
-        summary: 'Tối ưu nguồn thu Linh Thạch qua Nông Trại, Luyện Đan, Chợ Quán /quanli, Minigame giải trí và Tự Động Quay Số /autoroll.',
+        summary: 'Tối ưu nguồn thu Linh Thạch qua /shop 20 tiêu hao, Tự Động Quay Số /autoroll, /autofarm, Luyện Đan, Quầy Thu Mua /exchange fish và Minigame.',
         steps: [
-          { label: 'Tự Động Quay Số /autoroll', detail: 'Chọn kho (Pháp Bảo, Pet, Lãnh Địa, Role) và mục tiêu dừng (Tiên Phẩm+, Thần Thoại+, Độc Nhất, Role Vĩnh Viễn). Thu phụ phí tiện ích +5% (0% nếu dùng vé).' },
-          { label: 'Nông Trại /farm & Luyện Đan /luyendan', detail: 'Trồng linh thảo thu Linh Quả và nguyên liệu, sau đó luyện thành Đan Dược tăng EXP Pet hoặc tiếp tế cho Phố /quanli.' },
-          { label: 'Minigame Giải Trí', detail: 'Giải trí bằng Linh Thạch với các trò Tung Xu (/coinflip), Máy Quay (/slots), Xì Dách (/blackjack) và Phi Thăng (/crash) theo mức cược hợp lý.' },
+          { label: 'Tự Động Quay Số /autoroll & /shop (20 Tiêu Hao)', detail: 'Dùng /autoroll chọn bể và ngưỡng dừng (+5% phí tiện ích, 0% nếu dùng vé); /shop cung cấp 20 vật phẩm tiêu hao gồm 3 loại cám nuôi cá Linh Ngư Trì.' },
+          { label: 'Nông Trại /farm, /autofarm & /luyendan', detail: 'Dùng /autofarm trồng nhanh ô trống và tự gieo lại 24h; luyện đan ở tối đa 2 Lò (/luyendan) để tăng EXP Pet hoặc tiếp tế /quanli.' },
+          { label: 'Thu Mua /exchange fish & Minigame', detail: 'Bán cá nuôi từ Linh Ngư Trì tại /exchange fish (trần 17.800 LT & 120 Ngư Phù/ngày) và giải trí bằng /coinflip, /slots, /blackjack, /crash.' },
         ],
       },
       {
         id: 'explorer',
         title: 'Thám Hiểm 12 Địa Danh (/explorer)',
         badge: 'Thám Hiểm',
-        summary: 'Cử Linh Thú rảnh đi thám hiểm 12 đại lục để thu Linh Thạch, Mảnh Tinh Hoa Hỗn Độn và Mảnh Chân Thần Binh Tinh.',
+        summary: 'Cử Linh Thú rảnh đi thám hiểm 12 đại lục (2/3/6/12h) thu Linh Thạch, Mảnh Tinh Hoa Hỗn Độn (0.5%), Tuyệt Ấn Thạch (5%, 25% khi bật Bùa) và 3 Thẻ Reset tại 6h/12h (0% Mảnh Chân Thần Binh Tinh).',
         maps: explorerMaps,
         steps: [
-          { label: 'Khóa Bộ Trang Bị Khi Thám Hiểm', detail: 'Pet đang đi /explorer sẽ khóa bộ đó; bạn có thể bấm sang Bộ 2 hoặc Bộ 3 trong /inv để tiếp tục chiến đấu bình thường.' },
+          { label: 'Khóa Bộ Trang Bị & Săn Mảnh / Thẻ Reset', detail: 'Pet đi /explorer khóa bộ đang mang (chuyển Bộ 2/3 trong /inv để đánh tiếp). Rớt Mảnh Tinh Hoa Hỗn Độn (0.5%), Tuyệt Ấn Thạch (5%, 25% khi bật Bùa) và 3 Thẻ Reset Đa Chế Độ ở mốc 6h/12h — lưu ý 0% Mảnh Chân Thần Binh Tinh.' },
+          { label: 'Thuận Hệ (+6% Sống • +10% LT) & Vật Phẩm Hỗ Trợ', detail: 'Khi Pet hoặc Lãnh Địa khớp hệ Map nhận +6% Tỉ Lệ Sống & +10% LT; dùng Cá Nướng Hoàng Kim tăng hiệu suất và Cửu Chuyển Hoàn Hồn Lộ hồi sinh Pet Độc Nhất trọng thương.' },
         ],
       },
       {
@@ -276,45 +362,71 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
       },
       {
         id: 'quanli',
-        title: 'Phố Thương Mại /quanli, Ca Trực Vàng & Bảo Dưỡng Quán (Ver 2.2)',
-        badge: 'Ver 2.2',
-        summary: 'Menu 100% tiếng Việt, Ca Trực Vàng Chủ Quán 6 ca/ngày, hệ thống hao mòn 25%/ngày, phí bảo dưỡng 5% -> 10% theo cấp, 5 bậc độ bền và hoàn trả Ví Bé 10 phút miễn phí.',
+        title: 'Phố Thương Mại /quanli, Ca Trực Vàng, Bảo Dưỡng & Tạm Dừng (Ver 2.3)',
+        badge: 'Ver 2.3',
+        summary: 'Quản lý 4 ô quán tiếng Việt, Ca Trực Vàng 6 ca/ngày, hao mòn 25%/ngày, hoàn trả Ví Bé 10 phút miễn phí, Trạng Thái Tạm Dừng và đồng bộ nhiệm vụ.',
         image_url: safeR2('assets/cdn_webp/ql_shift_chef.webp') || safeR2('assets/quanli/icons/shop_supply_crate.webp'),
         steps: [
-          { label: 'Ca Trực Vàng Chủ Quán (6 ca/ngày • 30p hồi chiêu)', detail: 'Chọn 1 trong 3 ca trực tại hàng nút dưới cùng của /quanli: Đứng Bếp Điều Vị (thưởng nóng 150–450 LT, kèm 1 Cá Tươi /cauca nhân 1.5× thưởng nóng + kích hoạt +30% LT/h trong 3h, tối đa 6h), Tiếp Đón Khách Quý (thưởng nóng 200–600 LT + +20đ Thiện Cảm Pet Nhân Viên + 2× Sổ Khách Quý trong 3h, tối đa 6h), hoặc Quảng Bá Lễ Hội (+35% Lượng Khách & +10% VIP trong 3h, tối đa 6h; ca đầu miễn phí, ca 2+ tốn 15 Linh Quả /farm).' },
-          { label: 'Bảo Dưỡng Quán', detail: 'Mỗi ngày quán hao mòn 25% độ bền (đóng băng khi bật Nghỉ Phép). Phí sửa tính 5% (Lv.1) đến 10% (Lv.max) doanh thu ngày của quán.' },
-          { label: 'Tự Động Bảo Dưỡng & Thưởng 100%', detail: 'Bật Tự Động Bảo Dưỡng để tự sửa khi độ bền xuống < 70%. Giữ 100% độ bền nhận +3% LT và +5% tỉ lệ Khách Quý.' },
-          { label: 'Nhập Nguyên Liệu Quán & Tiếp Tế Tiên Ngư (24h)', detail: 'Gói 1 (50 Linh Quả: +15% LT, +15% Danh Tiếng) • Gói 2 (1x Linh Quả Thanh Tâm Đan hoặc 120 Linh Quả: +22% LT, +15% Danh Tiếng, +6.25% tỉ lệ Khách Quý) • Gói 3 (1x Hồng Mông Tạo Hóa Đan: +30% LT, +40% Danh Tiếng, +8.75% tỉ lệ Khách Quý, bảo đảm >=1 Khách Quý) • Hộp Tiếp Tế Tiên Ngư 24h từ Tiên Trù /cauca (+25% LT & +25% VIP toàn bộ quán, +8% LT thêm cho quán ẩm thực).' },
+          { label: 'Ca Trực Vàng Chủ Quán (6 ca/ngày • 30p CD)', detail: 'Chọn Đứng Bếp Điều Vị (150–450 LT, Cá Tươi nhân 1.5x thưởng nóng + +30% LT/h), Tiếp Đón Khách Quý (200–600 LT + +20đ Thiện Cảm + 2x Sổ Khách Quý) hoặc Quảng Bá Lễ Hội (+35% Khách & +10% VIP).' },
+          { label: 'Bảo Dưỡng Quán & Độ Bền 100%', detail: 'Quán giảm 25% độ bền/ngày (đóng băng khi Nghỉ Phép); phí sửa 5%–10% doanh thu ngày. Bật Tự Động Bảo Dưỡng (<70% tự sửa) và giữ 100% độ bền nhận +3% LT, +5% Khách Quý.' },
+          { label: 'Tiếp Tế Nguyên Liệu & Tiên Ngư (24h)', detail: 'Dùng Gói 1 (50 Linh Quả), Gói 2 (Thanh Tâm Đan/120 Linh Quả), Gói 3 (Hồng Mông Tạo Hóa Đan) và Hộp Tiếp Tế Tiên Ngư từ /cauca (+25% LT & +25% VIP, +8% quán ẩm thực).' },
+          { label: 'Trạng Thái Tạm Dừng & Hoạt Động /nhiemvu', detail: 'Tự động tạm dừng mua sắm và đóng băng Khó Chịu khi bật Nghỉ Phép, đi /explorer hoặc Trọng Thương. Mọi thao tác Thu tiền, Ca Trực, Tiếp Tế, Bảo Dưỡng & Nạp Ví Bé đều tính tiến độ /nhiemvu.' },
         ],
       },
       {
         id: 'cauca',
-        title: 'Tiên Hồ Thùy Điếu (/cauca) — 7 Ngư Trường, 40 Loài Cá, Hải Vương & Tiên Trù',
-        badge: 'Ver 2.2',
-        summary: 'Hệ sinh thái câu cá chủ động kết hợp Ngư Lung 6 giờ: 7 Ngư Trường theo Cảnh Giới, 6 Cần Câu, 4 Mồi Câu, 6 Thủy Quái Hải Vương, 5 Món Tiên Trù và Bể Thủy Cung 6 ô.',
+        title: 'Tiên Hồ Thùy Điếu (/cauca) — 7 Ngư Trường, 40 Cá, Hải Vương & Linh Ngư Trì 8 Ô',
+        badge: 'Ver 2.3',
+        summary: '7 Ngư Trường, 40 loài cá, 6 Cần Câu, 4 Mồi, 6 Hải Vương rớt Thẻ Reset Chéo, 5 Món Tiên Trù, Bể Thủy Cung 6 ô và Hồ Nuôi Cá Linh Ngư Trì 8 Ô.',
         image_url: safeR2('assets/cdn_webp/banner_fishing_sanctuary.webp') || safeR2('assets/fishing/rod_t6_hon_don.webp'),
         steps: [
-          { label: 'Quăng Cần & Khắc Lực Căng 2 Bước (15 lượt/ngày)', detail: 'Chọn Ngư Trường + Mồi rồi nhấn [Quăng Cần]; đọc tín hiệu mặt nước (có thể gặp động tác giả của cá lớn) để bấm [Giật Mạnh], [Thả Dây] hoặc [Thu Đều]. Khắc chuẩn cộng +15–25% cân nặng; khung Triều Cường 11h, 17h, 21h UTC+7 cộng thêm +15% cân nặng và x1.5 tỉ lệ gặp Thủy Quái.' },
-          { label: 'Thủy Quái Hải Vương & Khung Danh Giá', detail: '6 Hải Vương ẩn mình từ Hồ II đến Hồ VII (Mồi Huyết Long tăng xác suất dụ quái lên 25-35%). Chiến đấu an toàn (thua không mất độ bền trang bị hay thiện cảm Pet), thắng rớt Vảy Hải Vương (rèn Cần Bậc 6), Cá Hoàng Kim, 2.5% Khung Hải Vương Thùy Điếu (frame_hai_vuong_thuy_dieu) và 0.6% Thẻ Tẩy Trần Dung Luyện.' },
-          { label: 'Chợ Cá Tiên Hồ (Trần Cứng 1.200 LT/Ngày) & Ngư Lung 6 Giờ', detail: 'Bán cá nhận Linh Thạch tối đa 1.200 LT/ngày sau mọi hệ số buff; phần vượt trần tự động quy đổi 100% sang Ngư Phù để nâng Cần Câu, mua Mồi và chế Tiên Trù. Ngư Lung đặt tối đa 2 lồng/ngày (6 giờ/lồng) thu cá thụ động.' },
-          { label: 'Tiên Trù 5 Món & Bể Thủy Cung 6 Ô', detail: 'Chế biến Hộp Tiếp Tế Tiên Ngư (/quanli), Sashimi Linh Ngư (-20% Khó Chịu Pet), Cá Nướng Hoàng Kim (/explorer), Canh Hải Sâm Tuyết Liên (/linhmach) và Ngư Linh Châu (+15% Đan Vân /luyendan). Thả tối đa 6 loài cá khác nhau vào Bể Thủy Cung nhận +1% EXP Chat/Voice, +1% Luck và +1% lợi tức Quán Hải Sản mỗi ô (trần +6%, 0% chỉ số PvP).' },
+          { label: 'Quăng Cần & Lực Căng (15 lượt/ngày)', detail: 'Chọn Ngư Trường + Mồi rồi nhấn [Quăng Cần], đọc nhịp phao để [Giật Mạnh], [Thả Dây] hoặc [Thu Đều] (+15–25% cân nặng). Khung giờ 11h, 17h, 21h UTC+7 cộng +15% cân nặng và x1.5 gặp quái.' },
+          { label: '6 Hải Vương & Thẻ Reset Chéo (6.7%)', detail: '6 Hải Vương ẩn từ Hồ II–VII (chiến đấu an toàn 100%). Thắng rớt Vảy Hải Vương, Cá Hoàng Kim, 2.5% Khung Hải Vương, 0.6% Thẻ Tẩy Trần và 6.7% Thẻ Reset Đa Chế Độ (2.5% Tam Thú / 3.0% Bí Cảnh / 1.2% Đấu Trường).' },
+          { label: 'Chợ Cá (1.200 LT/Ngày) & Ngư Lung 6h', detail: 'Bán cá câu tay nhận tối đa 1.200 LT/ngày sau mọi buff; phần dư đổi 100% sang Ngư Phù nâng Cần/Mồi/Tiên Trù. Đặt tối đa 2 Ngư Lung/ngày (6h/lồng).' },
+          { label: 'Tiên Trù 5 Món & Bể Thủy Cung 6 Ô', detail: 'Chế 5 món Tiên Trù liên thông /quanli, /pet, /explorer, /linhmach, /luyendan. Thả tối đa 6 loài khác nhau vào Bể Thủy Cung nhận tối đa +6% EXP Chat/Voice, +6% Luck và +6% Quán Hải Sản (0% PvP).' },
+          { label: 'Linh Ngư Trì (8 Ô) & /exchange fish', detail: 'Từ Lv.10+ & >=5 cá mở sẵn 2/8 ô (2 cá thường/ô), dùng 3 loại cám 165/475/950 LT. Bỏ đói >48h tụt -25%/ngày tới chết (KHÔNG Nghỉ Phép); bán cá nuôi ở /exchange fish trần 17.800 LT & 120 NP/ngày.' },
         ],
       },
       {
         id: 'tournament',
         title: 'Đấu Trường Vạn Giới Thí Luyện (/tournament) — Roguelike 30 Ải Đội Hình Ảo',
-        badge: 'Ver 2.2',
-        summary: 'Chế độ Roguelike 30 Ải (6 Chương x 5 Ải) dành cho Solo 1v1 và Tổ Đội /party 1-3 người: 2 lượt/ngày, rút 3 Pet khởi đầu tinh anh ảo, bốc Bộ Thẻ Cơ Duyên cá nhân mỗi ải, hồi 100% MaxHP đầu mỗi ải, cô lập 100% khỏi túi đồ thật và săn tối đa 15.000 LT/người/lượt.',
+        badge: 'Ver 2.3',
+        summary: 'Roguelike 30 Ải (6 Chương x 5 Ải) cho Solo 1v1 và Party 1–3 người: 2 lượt/ngày, 30/30 Battle Card + Web Log 1 giờ, Ảnh Nháp 1500x750, cô lập 100% túi đồ và tối đa 15.000 LT/người/lượt.',
         image_url: tournamentShowcase.banner_url || tournamentShowcase.crest_url,
         chapters: tournamentChapters,
         steps: [
-          { label: 'Luật Tham Chiến (2 Lượt/Ngày) & Khởi Đầu Ải 0', detail: 'Mỗi Tu Sĩ có 2 lượt/ngày (reset 00:00 UTC+7; lượt trừ ngay khoảnh khắc rút 3 Pet khởi đầu chống bỏ phòng reroll miễn phí; phiên mở trước 00:00 UTC+7 vẫn đánh tiếp qua nửa đêm). Ải 0 chia cho mỗi người 3 Linh Thú hoàn toàn khác nhau ở ngưỡng tinh anh ảo (Lv.50, 5 Sao, Khắc Ấn C + bộ trang bị cơ bản) để chọn 1 con đồng hành suốt 30 ải.' },
-          { label: 'Sảnh Công Khai + Bộ Thẻ Cơ Duyên Ephemeral & Luật Chống AFK (90s)', detail: 'Từng thành viên tự bấm [Bốc Bộ Thẻ Cơ Duyên Cá Nhân] nhận thẻ Ephemeral riêng ([Chọn #1], [Chọn #2], [Chọn #3] + 1 lần [Đổi Lại Thẻ] mỗi Chương 5 ải). Hạn chọn thẻ mỗi ải là 90 giây: quá 90s khi Đội Trưởng bấm [Sang Ải Tiếp] sẽ tự chọn Thẻ #1; nếu bị auto-pick >= 5 ải liên tiếp, thưởng cá nhân bị đóng băng ở mốc thao tác tay cuối cùng.' },
-          { label: 'Hồi 100% MaxHP Đầu Ải, Tỉ Lệ Party & Trùm Chương 5..30', detail: 'Đầu mỗi ải mới hồi 100% MaxHP và hồi sinh đồng đội gục ở ải vừa thắng (chỉ dừng khi cả đội bị quét sạch hoặc bấm [Dừng Giải Chốt Quà]). Địch co giãn cân bằng: Solo 1v1 (1.0x HP, 1.0x ATK) • Party 2p (1.85x HP, 1.15x ATK) • Party 3p (2.65x HP, 1.28x ATK + 30% AoE); Ải 15 khớp ngưỡng Tháp F500, Ải 25-30 đối đầu Hồn Nguyên + Vũ Khí Chân Thần + Lãnh Địa. Các ải Trùm (5, 10, 15, 20, 25, 30) xuất Canvas Battle Card + Web Battle Log 6 giờ.' },
-          { label: 'Trần Thưởng 15.000 LT/Người/Lượt & Cô Lập 100% Túi Đồ', detail: 'Toàn bộ Pet/Pháp Bảo/Lãnh Địa/Chân Thần/Hồn Nguyên trong giải chỉ nằm trong JSONB của tournament_runs (user_id = "tourn_" + uid), tuyệt đối không chạm user_pets/user_pet_items/user_domains. Thưởng chốt 1 lần an toàn (rewards_claimed) tối đa 15.000 LT/người/lượt sau mọi buff, kèm Đá Sao/Khắc Ấn (Ải 15+), Mảnh Hỗn Độn + Mảnh Chân Thần Binh (Ải 19+), 0.4% Thẻ Tẩy Trần Dung Luyện ở Ải 25+ và 1.0% Thẻ Tẩy Trần + 15% Tuyệt Ấn Thạch khi phá đảo Ải 30!' },
+          { label: '2 Lượt/Ngày & Thẻ Chiêu Chiến Vạn Giới', detail: 'Mỗi ngày có 2 lượt miễn phí (trừ khi chia 3 Pet khởi đầu tinh anh ảo). Có thể nạp thêm bằng Thẻ Chiêu Chiến Vạn Giới qua /use (yêu cầu Lv.25+, tối đa 1 thẻ/ngày & 2 thẻ/tuần).' },
+          { label: 'Ảnh Nháp 1500x750 & Thẻ Cơ Duyên (90s)', detail: 'Mỗi ải bốc Bộ Thẻ Cơ Duyên cá nhân trên Ảnh Nháp 3 Thẻ (1500x750), có 1 lần Đổi Lại Thẻ mỗi Chương. Hạn chọn thẻ 90 giây; nếu quá hạn chọn tự động liên tiếp >=5 ải sẽ khóa thưởng chống AFK.' },
+          { label: '30/30 Battle Card, Web Log 1 Giờ & Tỉ Lệ Party', detail: 'Đầu ải hồi 100% MaxHP; cả 30/30 ải đều xuất Battle Card kèm Web Battle Log (lưu 1 giờ). Địch co giãn theo Party: 1p (1.0x HP), 2p (1.85x HP, 1.15x ATK), 3p (2.65x HP, 1.28x ATK + 30% AoE).' },
+          { label: 'Cô Lập 100% Túi Đồ & Phần Thưởng Ải 30', detail: 'Đội hình ảo cô lập hoàn toàn khỏi kho thật (/inv, /info). Tổng kết tối đa 15.000 LT/người/lượt kèm Đá Sao/Khắc Ấn (Ải 15+), Mảnh Chân Thần Binh (Ải 19+), Thẻ Reset Chéo (Ải 20–30) và 1.0% Thẻ Tẩy Trần ở Ải 30.' },
+        ],
+      },
+      {
+        id: 'nhiemvu_reset',
+        title: 'Nhiệm Vụ /nhiemvu & 3 Thẻ Reset Đa Chế Độ',
+        badge: 'Ver 2.3',
+        summary: 'Hệ thống 7 Nhiệm Vụ Ngày (2 cố định + 5 xoay vòng), 5 Hợp Đồng Tuần (gồm Hoạt động Thương mại /quanli) và 3 Thẻ Reset Đa Chế Độ rớt chéo từ Ma trận 10 nguồn.',
+        steps: [
+          { label: '7 Nhiệm Vụ Ngày & Hoạt Động Thương Mại', detail: 'Gồm 2 nhiệm vụ cố định (/daily, 150 EXP) + 5 nhiệm vụ xoay vòng trong 11 mẫu (đủ 7/7 thưởng thêm +170 LT + Vé/Đá). Riêng mục /quanli tính qua cả Thu tiền, Ca Trực, Tiếp Tế, Bảo Dưỡng & Nạp Ví Bé.' },
+          { label: '5 Hợp Đồng Tuần (5/5 Thưởng Lớn)', detail: 'Hoàn thành 15 ca /job, 25 thắng Battle/Tháp, 10.000 EXP, 6 lượt Bí Cảnh/Thám Hiểm và 5 hoạt động /quanli; đủ 5/5 nhận thêm +900 LT, +6 Đá Khắc Ấn và chắc chắn 100% nhận 1 Thẻ Reset Chéo.' },
+          { label: '3 Thẻ Reset Đa Chế Độ (Ma Trận 10 Nguồn)', detail: 'Dùng qua /use (trần túi 10, không bán /shop, 0% tự rơi ở mode cùng loại): Thẻ Tẩy Tủy Tam Thú (1/ngày, < F300), Thẻ Khai Mở Bí Cảnh (1/ngày) và Thẻ Chiêu Chiến Vạn Giới (Lv.25+, 1/ngày & 2/tuần) rớt chéo từ 10 chế độ.' },
+        ],
+      },
+      {
+        id: 'ai_mention',
+        title: 'Trợ Lý AI @Nhiễm Nhiễm',
+        badge: 'Ver 2.3',
+        summary: 'Trợ lý AI phản hồi trực tiếp khi tag @Nhiễm Nhiễm với 3 tầng ký ức, Dynamic Thinking và tri thức đầy đủ về toàn bộ hệ thống SuMi Ver 2.3.',
+        steps: [
+          { label: 'Cách Gọi & 2 Phong Cách Phản Hồi', detail: 'Tag @Nhiễm Nhiễm hoặc reply tin nhắn của bot để hỏi công thức, khắc hệ, chỉ số hay lộ trình chơi. Bot giữ phong thái Thanh Lãnh Slay với thành viên và Dịu Nhẹ Trung Thành riêng với Tiểu thư Fuyumi.' },
+          { label: '3 Tầng Ký Ức & Dynamic Thinking', detail: 'Kết hợp ngữ cảnh kênh (10 tin gần nhất), hội thoại cá nhân gần nhất và hồ sơ ký ức dài hạn (có thể nhắn yêu cầu quên ký ức); tự động cân chỉnh độ sâu suy luận và Search Grounding chọn lọc.' },
         ],
       },
     ],
+    faq_categories: faqCategories,
+    faqs: allFaqs,
+    item_groups: itemGroups,
+    items_guide: allItemsGuide,
     tournament_showcase: tournamentShowcase,
   };
 
@@ -327,8 +439,8 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
       { id: 'thuy', name: 'Thủy', group: 'Ngũ Hành', beats: 'Hỏa', weak_to: 'Thổ', note: 'Khiên băng, khống chế tốc độ và thanh tẩy.' },
       { id: 'hoa', name: 'Hỏa', group: 'Ngũ Hành', beats: 'Kim', weak_to: 'Thủy', note: 'Thiêu đốt (Burn), bạo kích và dồn sát thương.' },
       { id: 'tho', name: 'Thổ', group: 'Ngũ Hành', beats: 'Thủy', weak_to: 'Mộc', note: 'Giáp dày, bất khuất và khiên chống đỡ.' },
-      { id: 'hon_don', name: 'Hỗn Độn / Hư Không', group: 'Tứ Đại Dị Tố', beats: 'x1.20 sát thương & xuyên 60% DEF mọi hệ', weak_to: 'Giảm 15% sát thương nhận vào', note: 'Đứng ngoài Ngũ Hành, gây x1.20 sát thương, xuyên 60% DEF và giảm 15% sát thương nhận vào.' },
-      { id: 'loi', name: 'Lôi', group: 'Tứ Đại Dị Tố', beats: 'Thủy, Kim (x1.30)', weak_to: 'Thủy, Kim đánh Lôi x0.80', note: 'Khắc mạnh Thủy & Kim (+30% sát thương), gây choáng và sát thương xuyên khiên.' },
+      { id: 'hon_don', name: 'Hỗn Độn / Hư Không', group: 'Tứ Đại Dị Tố', beats: 'x1.20 sát thương & xuyên 60% DEF mọi hệ', weak_to: 'Không bị hệ nào khắc chế (-15% ST nhận vào)', note: 'Đứng ngoài Ngũ Hành, gây x1.20 sát thương, xuyên 60% DEF và giảm 15% sát thương nhận vào.' },
+      { id: 'loi', name: 'Lôi', group: 'Tứ Đại Dị Tố', beats: 'Thủy, Kim (x1.30)', weak_to: 'Không bị hệ nào khắc chế (Thủy, Kim đánh vào chỉ x0.80)', note: 'Khắc mạnh Thủy & Kim (+30% sát thương), gây choáng và sát thương xuyên khiên.' },
       { id: 'quang', name: 'Quang', group: 'Tứ Đại Dị Tố', beats: 'Ám (x1.25)', weak_to: 'Ám (x1.25 lưỡng cực)', note: 'Tương khắc lưỡng cực với Ám (+25% sát thương), miễn nhiễm khống chế, hồi máu và bất tử.' },
       { id: 'am', name: 'Ám', group: 'Tứ Đại Dị Tố', beats: 'Quang (x1.25)', weak_to: 'Quang (x1.25 lưỡng cực)', note: 'Tương khắc lưỡng cực với Quang (+25% sát thương), giảm hồi máu, mị hoặc và kết liễu.' },
     ],
@@ -337,18 +449,25 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
       { id: 'damage_types', category: 'Sát Thương', title: '4 Loại Sát Thương', summary: 'Vật Lý / Nguyên Tố (giảm bởi Giáp & Kháng), Sát Thương Chuẩn (True Damage — bỏ qua Giáp thường, chỉ giảm bởi Kháng Chuẩn), Sát Thương Độc/Thiêu Đốt (DoT) và Sát Thương Phản Đòn.' },
       { id: 'reflect', category: 'Phòng Thủ', title: 'Phản Đòn & Phản Trảm', summary: 'Trả lại một phần sát thương nhận vào về phía kẻ tấn công; có giới hạn an toàn và chịu ảnh hưởng bởi Khiên chuyên biệt.' },
       { id: 'shields', category: 'Khiên & Khắc Chế', title: 'Khiên Chuyên Biệt & 5 Cơ Chế Khắc Chế', summary: 'Bao gồm Khiên Chống DoT, 5 loại Khiên theo hệ, chuyển hóa DEF thành Giảm Sát Thương Khiên, và giới hạn Xuyên Khiên nghịch đảo tối đa 65%.' },
-      { id: 'cleanse', category: 'Hiệu Ứng', title: 'Thanh Tẩy (Cleanse) Toàn Diện', summary: 'Xóa sạch toàn bộ 10 trạng thái bất lợi (kể cả Trúng Độc, Giảm Hồi Máu, Giảm SPD, Giảm ST, Giảm Chính Xác) qua hàm chuẩn hóa.' },
+      { id: 'cleanse', category: 'Hiệu Ứng', title: 'Thanh Tẩy (Cleanse) Toàn Diện', summary: 'Xóa sạch toàn bộ 10 trạng thái bất lợi (kể cả Trúng Độc, Giảm Hồi Máu, Giảm SPD, Giảm ST, Giảm Chính Xác) một cách đồng nhất.' },
       { id: 'cc_charm', category: 'Khống Chế', title: 'CC, Mị Hoặc & Bất Tử', summary: 'Choáng/Đóng Băng làm mất lượt, Mị Hoặc chuyển hướng đòn đánh, Bất Tử giữ 1 HP trong thời gian hiệu lực.' },
       { id: 'dao_ap', category: 'Cảnh Giới', title: 'Đạo Áp & Bộ Set 2 Tầng', summary: 'Áp chế chỉ số khi chênh lệch bậc tiến hóa hoặc kích hoạt đủ trang bị/Lãnh Địa đồng bộ.' },
       { id: 'hon_nguyen_laws', category: 'Hồn Nguyên', title: 'Quy Tắc Hồn Nguyên (Law 1 & Law 2)', summary: 'Law 1 cân bằng nội chiến giữa các thực thể Hồn Nguyên (mirror damping); Law 2 bảo vệ ngưỡng tối thiểu trước các bậc thấp hơn.' },
       { id: 'enchant_tiers', category: 'Cường Hóa', title: 'Cường Hóa Bậc D -> S (Linh Thú & Pháp Bảo)', summary: 'Hệ thống cường hóa thống nhất 5 bậc D -> C -> B -> A -> S cho cả Linh Thú và Pháp Bảo thông qua lệnh /enchant.' },
-      { id: 'web_battle_log', category: 'Chiến Đấu', title: 'Web Battle Log (TTL 6 Giờ)', summary: 'Nhật ký chi tiết từng hiệp đấu của /battle, /testbuild và /linhmach được lưu trên Web Log trong 6 giờ trước khi tự động hết hạn.' },
+      { id: 'web_battle_log', category: 'Chiến Đấu', title: 'Web Battle Log (6 Giờ • Giải Đấu 1 Giờ)', summary: 'Nhật ký chi tiết từng hiệp đấu của /battle, /testbuild, Tháp và /linhmach được lưu trên Web Log trong 6 giờ; riêng Giải Đấu /tournament lưu trong 1 giờ trước khi tự động hết hạn.' },
       { id: 'shop_maintenance', category: 'Phố /quanli', title: 'Độ Bền Quán & Bảo Dưỡng (25%/Ngày)', summary: 'Quán giảm 25% độ bền mỗi ngày (tạm dừng khi Nghỉ Phép). Phí sửa từ 5% đến 10% doanh thu ngày theo cấp. Độ bền 100% cộng +3% LT và +5% Khách Quý.' },
       { id: 'quanli_active_shifts', category: 'Phố /quanli', title: 'Ca Trực Vàng Chủ Quán (6 Ca/Ngày • 30p CD)', summary: 'Điều hành trực tiếp tại /quanli: Đứng Bếp (150–450 LT, kèm 1 Cá Tươi nhân 1.5× thưởng nóng + +30% LT/h 3h, max 6h), Tiếp Đón Khách Quý (200–600 LT + +20đ Thiện Cảm Pet Nhân Viên + 2× Sổ Khách Quý 3h, max 6h) và Quảng Bá Lễ Hội (+35% Lượng Khách & +10% VIP 3h, max 6h; ca đầu miễn phí, ca 2+ tốn 15 Linh Quả). Kết quả khóa phiên chống tải lại gian lận.' },
       { id: 'tien_ho_thuy_dieu', category: 'Câu Cá /cauca', title: 'Tiên Hồ Thùy Điếu & Lực Căng 2 Bước', summary: 'Hệ thống 7 Ngư Trường, 40 loài cá và 6 Thủy Quái Hải Vương. Đọc nhịp phao để bấm Giật Mạnh / Thả Dây / Thu Đều (+15–25% cân nặng khi khắc chuẩn; Pet Chính có cơ hội cứu dây khi lệch nhịp).' },
       { id: 'be_thuy_cung', category: 'Câu Cá /cauca', title: 'Bể Thủy Cung 6 Ô & Trần Cứng Chợ Cá 1.200 LT', summary: 'Trưng bày tối đa 6 loài cá nhận tối đa +6% EXP Chat/Voice, +6% Luck và +6% lợi tức Quán Hải Sản (0% chỉ số chiến đấu PvP). Chợ Cá giới hạn 1.200 LT/ngày sau mọi buff, phần dư chuyển sang Ngư Phù.' },
-      { id: 'van_gioi_thi_luyen', category: 'Giải Đấu /tournament', title: 'Đấu Trường Roguelike Đội Hình Ảo (30 Ải • Solo & Party 1-3)', summary: 'Mỗi ngày 2 lượt (trừ ngay khi chia 3 Pet khởi đầu). Qua 6 Chương x 5 Ải, đầu mỗi ải hồi 100% MaxHP toàn đội, bốc 3 Thẻ Cơ Duyên cá nhân (hạn 90s, 1 lần đổi thẻ/Chương; >= 5 ải liên tiếp auto-pick khóa mốc thưởng chống AFK). Trần cứng 15.000 LT/người/lượt sau mọi buff.' },
-      { id: 'co_duyen_ao_co_lap', category: 'Giải Đấu /tournament', title: 'Cô Lập 100% Đội Hình Ảo (tourn_<uid>)', summary: 'Mọi Linh Thú, Pháp Bảo, Lãnh Địa, Chân Thần & Hồn Nguyên bốc được trong /tournament chỉ biên dịch tạm trong bộ nhớ trận từ tournament_runs, tuyệt đối không ghi vào kho thật (/inv, /info) hay bảng chủ sở hữu Độc Nhất.' },
+      { id: 'van_gioi_thi_luyen', category: 'Giải Đấu /tournament', title: 'Đấu Trường Roguelike Đội Hình Ảo (30 Ải • Solo & Party 1-3)', summary: 'Mỗi ngày 2 lượt (trừ ngay khi chia 3 Pet khởi đầu). Qua 6 Chương x 5 Ải, đầu mỗi ải hồi 100% MaxHP toàn đội, bốc 3 Thẻ Cơ Duyên cá nhân (hạn 90s, 1 lần đổi thẻ/Chương; >= 5 ải liên tiếp tự chọn khóa mốc thưởng chống AFK). Trần cứng 15.000 LT/người/lượt sau mọi buff.' },
+      { id: 'co_duyen_ao_co_lap', category: 'Giải Đấu /tournament', title: 'Cô Lập 100% Đội Hình Ảo', summary: 'Mọi Linh Thú, Pháp Bảo, Lãnh Địa, Chân Thần & Hồn Nguyên bốc được trong /tournament chỉ tồn tại tạm trong phiên đấu giải, tuyệt đối không ghi vào kho thật (/inv, /info) hay bảng chủ sở hữu Độc Nhất.' },
+      { id: 'linh_ngu_tri', category: 'Câu Cá /cauca', title: 'Linh Ngư Trì (8 Ô) & /exchange fish', summary: 'Hồ nuôi cá 8 ô (Lv.10+ & >=5 cá mở sẵn 2 ô, tối đa 2 cá thường/ô) tách biệt Bể Thủy Cung; dùng 3 loại cám 165/475/950 LT (quá 48h bỏ đói tụt -25%/ngày tới chết, không Nghỉ Phép) và bán cá nuôi tại /exchange fish trần 17.800 LT & 120 Ngư Phù/ngày.' },
+      { id: 'three_reset_cards', category: 'Lệnh /use & Thẻ Reset', title: '3 Thẻ Reset Đa Chế Độ', summary: 'Gồm Thẻ Tẩy Tủy Tam Thú (1/ngày), Thẻ Khai Mở Bí Cảnh (1/ngày) và Thẻ Chiêu Chiến Vạn Giới (Lv.25+, 1/ngày & 2/tuần). Trần túi 10 thẻ, không bán ở /shop, rớt chéo từ Ma trận 10 nguồn và 0% tự rơi ở mode cùng loại.' },
+      { id: 'tay_hac_am', category: 'Gacha /roll', title: 'Tay Hắc Ám (3.5s / 7s)', summary: 'Cơ chế chống spam khi quay /roll liên tiếp nhanh hơn 3.5 giây: xuất hiện nút đỏ Đẩy Lùi Tay Hắc Ám trong 7 giây; bấm kịp để giữ trọn vật phẩm vừa quay, quá hạn sẽ bị thu hồi và chịu phạt.' },
+      { id: 'healing_fatigue', category: 'Chiến Đấu', title: 'Mệt Mỏi Hồi Máu (Từ Hiệp 8)', summary: 'Từ Hiệp 8 trở đi, hiệu quả hồi máu trong giao tranh giảm dần 8% mỗi hiệp (tối đa giảm còn 50% hiệu suất) nhằm hạn chế các trận đấu kéo dài vô tận.' },
+      { id: 'graze', category: 'Chiến Đấu', title: 'Sượt Đòn (Graze)', summary: 'Khi chỉ số Né Tránh vượt trần Né cơ bản, phần dư chuyển hóa một nửa thành tỉ lệ Sượt Đòn (tối đa 20%): đòn đánh vẫn chạm mục tiêu nhưng chỉ gây 50% sát thương, không bạo kích và không kích hoạt hiệu ứng khi né.' },
+      { id: 'quanli_commercial_activity', category: 'Phố /quanli & /nhiemvu', title: 'Hoạt Động Thương Mại (/quanli & /nhiemvu)', summary: 'Nhiệm vụ /quanli trong 7 Nhiệm Vụ Ngày và 5 Hợp Đồng Tuần được ghi nhận thống nhất qua cả 5 thao tác: Thu tiền quán, Ca Trực Vàng, Tiếp Tế nguyên liệu, Bảo Dưỡng quán và Nạp Ví Bé.' },
+      { id: 'nhiem_nhiem_ai', category: 'Trợ Lý AI', title: '@Nhiễm Nhiễm — AI Mention (3 Tầng Ký Ức)', summary: 'Hệ thống AI phản hồi trực tiếp khi tag @Nhiễm Nhiễm với 3 tầng ký ức (ngữ cảnh kênh 10 tin, hội thoại cá nhân gần nhất và hồ sơ dài hạn), Dynamic Thinking tự điều chỉnh độ sâu suy luận và Search Grounding chọn lọc.' },
     ],
   };
 

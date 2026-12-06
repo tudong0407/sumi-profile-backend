@@ -734,13 +734,13 @@ function buildQuanliData(resolveR2, pets) {
   const perShopMaxUpgradeLt = perAxisTotalLt * 3;
   const pet_wallet_rules = {
     grace_window_minutes: 10,
-    grace_free_lt_note: 'Trong vòng 10 phút kể từ khi nạp vào Ví Bé, có thể rút hoàn trả miễn phí đúng phần grace_free_lt vừa nạp.',
-    grace_free_lt_rule: 'Trong vòng 10 phút kể từ khi nạp vào Ví Bé, có thể rút hoàn trả miễn phí đúng phần grace_free_lt vừa nạp.',
+    grace_free_lt_note: 'Trong vòng 10 phút kể từ khi nạp vào Ví Bé, có thể rút hoàn trả miễn phí đúng khoản Linh Thạch vừa nạp thêm.',
+    grace_free_lt_rule: 'Trong vòng 10 phút kể từ khi nạp vào Ví Bé, có thể rút hoàn trả miễn phí đúng khoản Linh Thạch vừa nạp thêm.',
     emergency_cooldown_days: 7,
     emergency_cooldown_hours: 24,
     emergency_fee_pct: 5,
     min_keep_days: 1,
-    summary: 'Hoàn trả miễn phí 100% đúng phần grace_free_lt trong 10 phút đầu. Sau 10 phút: rút khẩn cấp tối đa 1 lần/7 ngày, phí 5%, giữ tối thiểu 1 ngày ngân sách và chờ đủ 24 giờ sau lần nạp gần nhất.',
+    summary: 'Hoàn trả miễn phí 100% đúng khoản Linh Thạch vừa nạp thêm trong 10 phút đầu. Sau 10 phút: rút khẩn cấp tối đa 1 lần/7 ngày, phí 5%, giữ tối thiểu 1 ngày ngân sách và chờ đủ 24 giờ sau lần nạp gần nhất.',
   };
   const renovation_rules = {
     keep_ratio_pct: Math.round(RENOVATION_KEEP_RATIO * 100),
@@ -946,6 +946,7 @@ function buildFishingData(resolveR2) {
       golden_fish_name: gf ? gf.name : null,
       ngu_phu_bonus: Number(b.ngu_phu_bonus || 0),
       reset_card_chance_pct: Number((Number(b.reset_card_chance || 0.006) * 100).toFixed(2)),
+      cross_reset_drops: { team_tower_pct: 2.5, dungeon_pct: 3.0, tournament_pct: 1.2, total_pct: 6.7 },
       frame_chance_pct: Number((Number(b.frame_chance || 0.025) * 100).toFixed(2)),
       frame_reward_id: b.frame_reward_id || 'frame_hai_vuong_thuy_dieu',
       safe_defeat: true,
@@ -1093,7 +1094,7 @@ function buildFishingData(resolveR2) {
         has_vacation_mode: false,
         summary: 'Hết thức ăn 0-48h: thời gian ân hạn (tạm ngưng sinh sản). Quá >48h: mất -25% sức khỏe/ngày; về 0% sẽ chết sạch cả cá gốc lẫn cá con chưa thu. KHÔNG có chế độ Nghỉ Phép.',
       },
-      isolation_summary: 'Cô lập hoàn toàn với Bể Thủy Cung 6 ô (+6% Buff) và giỏ cá câu tay: thả cá gốc (2 con thường) từ /cauca; cá con thu hoạch chứa riêng trong pond_harvest_json và chỉ tiêu thụ qua /exchange fish.',
+      isolation_summary: 'Cô lập hoàn toàn với Bể Thủy Cung 6 ô (+6% Buff) và giỏ cá câu tay: thả cá gốc (2 con thường) từ /cauca; cá con thu hoạch chứa riêng trong Giỏ Thu Hoạch Hồ Nuôi riêng và chỉ tiêu thụ qua /exchange fish.',
       slot_unlocks: POND_SLOT_UNLOCK_SPECS,
       base_offspring_per_day: POND_BASE_OFFSPRING_PER_DAY,
       feeds: pondFeeds,
@@ -1743,7 +1744,7 @@ function buildCaucaHtml(cssHash, jsHash, dataHash) {
 
     <section class="ql-section" id="cauca-boss-section">
       <div class="section-head">
-        <h2>4. Sáu Thủy Quái Hải Vương &amp; Chiến Đấu An Toàn (0.6% Thẻ Tẩy Trần • 2.5% Khung Hải Vương)</h2>
+        <h2>4. Sáu Thủy Quái Hải Vương &amp; Chiến Đấu An Toàn (6.7% Thẻ Reset Đa Chế Độ • 0.6% Thẻ Tẩy Trần • 2.5% Khung Hải Vương)</h2>
       </div>
       <div id="cauca-bosses" class="portal-grid grid-cols-3"></div>
     </section>
@@ -1959,6 +1960,11 @@ function main() {
     commands: portal.commandsData.total,
     tournamentStages: TOURNAMENT_STAGE_SPECS.length,
     tournamentChapters: TOURNAMENT_CHAPTERS.length,
+    faqs: Array.isArray(portal.guidesData?.faqs) ? portal.guidesData.faqs.length : 0,
+    faqCategories: Array.isArray(portal.guidesData?.faq_categories) ? portal.guidesData.faq_categories.length : 0,
+    itemsGuide: Array.isArray(portal.guidesData?.items_guide) ? portal.guidesData.items_guide.length : 0,
+    itemGroups: Array.isArray(portal.guidesData?.item_groups) ? portal.guidesData.item_groups.length : 0,
+    roadmapStages: Array.isArray(portal.guidesData?.roadmap_stages) ? portal.guidesData.roadmap_stages.length : 0,
     uniqueStaples: uniqueStaples.size,
     uniqueFavs: uniqueFavs.size,
   }));
