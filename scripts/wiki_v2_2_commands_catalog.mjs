@@ -1,7 +1,7 @@
 /**
  * scripts/wiki_v2_2_commands_catalog.mjs
- * Danh bạ đầy đủ 70 lệnh Discord thực tế của SuMi Family (Ver 2.3)
- * Phục vụ trang /commands/ kèm Modal/Bottom-Sheet 6 khối chi tiết (#cmd=<id>).
+ * Danh bạ đầy đủ 71 lệnh & trợ lý thực tế của SuMi Family (Ver 2.3B)
+ * Phục vụ trang /commands/ kèm Cách Chơi Nhanh (quick_steps) & Modal/Bottom-Sheet 6 khối chi tiết (#cmd=<id>).
  * TUYỆT ĐỐI KHÔNG chứa Unicode Emoji ([\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]), KHÔNG tiết lộ 45%/55%.
  */
 
@@ -37,6 +37,11 @@ export function buildCommandsCatalog() {
         'Lệnh không bị chặn bởi cổng Update Ack Gate nên dùng được ngay khi chưa xác nhận /updates.',
       ],
       related: ['rank', 'buff', 'frames', 'inv'],
+      quick_steps: [
+        'Gõ /profile để mở thẻ ảnh hồ sơ bản thân, hoặc chọn thêm user.',
+        'Xem Cảnh Giới, Linh Thạch, Roles, Linh Thú chính và 3 Pháp Bảo đang mặc.',
+        'Nếu vừa đổi Khung hay Ảnh Nền, đợi khoảng 30 giây rồi gọi lại.',
+      ],
     },
     {
       id: 'rank',
@@ -64,6 +69,11 @@ export function buildCommandsCatalog() {
         'Mốc Lv.100 (Hỗn Độn Chúa Tể) khóa trần ở 500.000 EXP; EXP dư vẫn có thể đổi sang Linh Thạch qua /doiqua.',
       ],
       related: ['profile', 'buff', 'doiqua', 'top'],
+      quick_steps: [
+        'Gõ /rank để kiểm tra cấp độ và thanh EXP tiến tới cảnh giới mới.',
+        'Chọn thêm user nếu muốn soi tiến độ tu luyện của thành viên khác.',
+        'Khi chạm Lv.100 dư EXP, dùng /doiqua đổi phần dư sang Linh Thạch.',
+      ],
     },
     {
       id: 'buff',
@@ -92,6 +102,11 @@ export function buildCommandsCatalog() {
         'Buff % LT toàn nguồn từ Thiện Cảm Pet không áp dụng cho Minigame, /dismantle, /exchange, /tangqua và /updates.',
       ],
       related: ['exp', 'gieoque', 'thaplinhhuong', 'roles', 'pet'],
+      quick_steps: [
+        'Gõ /buff để xem bảng tổng hợp Luck 5 nguồn, EXP, LT và giảm giá.',
+        'Kiểm tra Giờ Hoàng Đạo và số lượt Bùa Luck còn lại trước khi quay.',
+        'Dùng kết hợp /gieoque và /thaplinhhuong trước khi gọi /roll hoặc /dothach.',
+      ],
     },
     {
       id: 'exp',
@@ -120,6 +135,11 @@ export function buildCommandsCatalog() {
         'Kết hợp với /buff để kiểm tra toàn bộ Luck, % Linh Thạch và Giờ Hoàng Đạo.',
       ],
       related: ['buff', 'rank', 'profile', 'roles'],
+      quick_steps: [
+        'Gõ /exp để xem riêng % Boost EXP Chat và Voice đang kích hoạt.',
+        'Chọn thêm user nếu muốn đối chiếu hệ số EXP của đạo hữu khác.',
+        'Gắn thêm Role, Khung hoặc kết Tiên Lữ để tăng tốc độ lên cấp.',
+      ],
     },
     {
       id: 'daily',
@@ -146,6 +166,10 @@ export function buildCommandsCatalog() {
         'Đeo Khung Chân Thần / Hồn Nguyên và Role Tài Vận trước khi bấm /daily để tối ưu lượng LT nhận.',
       ],
       related: ['job', 'gieoque', 'thuongtra', 'buff'],
+      quick_steps: [
+        'Gõ /daily mỗi ngày sau 00:00 để nhận Linh Thạch và nối chuỗi thưởng.',
+        'Đeo sẵn Role Tài Vận và Khung mạnh trước khi bấm để tối đa LT.',
+      ],
     },
     {
       id: 'job',
@@ -175,6 +199,11 @@ export function buildCommandsCatalog() {
         'Dùng Quà Lưu Niệm Kem Tuyết Thanh Mát từ /quanli giúp +10% sản lượng /job kế tiếp.',
       ],
       related: ['daily', 'farm', 'quanli', 'nhiemvu'],
+      quick_steps: [
+        'Gõ /job để mở bảng 6 nghề Tông Môn hoặc điền sẵn tham số nghe.',
+        'Chọn nghề trong menu để nhận ngay Linh Thạch và EXP (tối đa 8 ca/ngày).',
+        'Chờ hết 60 phút hồi chiêu rồi tiếp tục làm ca mới.',
+      ],
     },
     {
       id: 'updates',
@@ -205,13 +234,18 @@ export function buildCommandsCatalog() {
         'Khi ra bản mới (v2.3), các lệnh gameplay sẽ hiện nút Xác Nhận Đã Đọc & Nhận Quà v2.3 trước 1 lần để đảm bảo bạn không bỏ lỡ phần thưởng.',
       ],
       related: ['wiki', 'profile', 'daily', 'tournament'],
+      quick_steps: [
+        'Gõ /updates để đọc tóm tắt tính năng mới nhất của phiên bản hiện hành.',
+        'Bấm nút Xác Nhận Đã Đọc & Nhận Quà để lĩnh thưởng và mở lệnh.',
+        'Dùng menu chọn phiên bản nếu muốn xem lại lịch sử cập nhật cũ.',
+      ],
     },
     {
       id: 'wiki',
       name: '/wiki',
       group: 'Cơ Bản & Hồ Sơ',
       usage: '/wiki',
-      description: 'Mở cổng liên kết Web Wiki chính thức tại wiki.thodong.com với 5 nút Link trực tiếp trên Discord (Từ Điển Codex, Cẩm Nang, Thuật Ngữ, Danh Bạ Lệnh, Phố /quanli); trang Ngư Phổ (/cauca) và Tiên Phủ Cá Nhân (/me) truy cập ngay từ thanh điều hướng trên Web Wiki.',
+      description: 'Mở cổng liên kết Web Wiki chính thức tại wiki.thodong.com với 7 nút Link trực tiếp trên Discord: Từ Điển Codex, Cẩm Nang, Thuật Ngữ, Danh Bạ Lệnh, Phố /quanli, Ngư Phổ /cauca và Tiên Phủ (/me).',
       guide: '/guides/#overview',
       kpi: {
         cooldown: 'Không khóa',
@@ -221,11 +255,13 @@ export function buildCommandsCatalog() {
       },
       params: [],
       components: [
-        { label: 'Từ Điển Codex', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở https://wiki.thodong.com/ trên trình duyệt (thanh điều hướng có link vào /me/).' },
-        { label: 'Hướng Dẫn Chơi', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở https://wiki.thodong.com/guides/.' },
-        { label: 'Thuật Ngữ & Chiến Đấu', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở https://wiki.thodong.com/glossary/.' },
-        { label: 'Danh Bạ Lệnh', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở https://wiki.thodong.com/commands/.' },
-        { label: 'Phố /quanli', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở https://wiki.thodong.com/quanli/.' },
+        { label: 'Từ Điển Codex', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở https://wiki.thodong.com/ tra cứu Linh Thú, Pháp Bảo, Lãnh Địa, Roles & Khung.' },
+        { label: 'Cẩm Nang', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở https://wiki.thodong.com/guides/ xem 15 cẩm nang, 80 FAQ và 61 hướng dẫn vật phẩm.' },
+        { label: 'Thuật Ngữ', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở https://wiki.thodong.com/glossary/ tra cứu Ngũ Hành, Khiên, HAX và cơ chế chiến đấu.' },
+        { label: 'Danh Bạ Lệnh', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở https://wiki.thodong.com/commands/ xem đầy đủ 71 lệnh và Cách Chơi Nhanh.' },
+        { label: 'Phố /quanli', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở https://wiki.thodong.com/quanli/ tra cứu 12 quán, mùa phố, khẩu vị Pet và máy tính ROI.' },
+        { label: 'Ngư Phổ /cauca', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở https://wiki.thodong.com/cauca/ xem 7 Ngư Trường, 40 loài cá, Hải Vương và Linh Ngư Trì 8 Ô.' },
+        { label: 'Tiên Phủ (/me)', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở https://wiki.thodong.com/me/ đăng nhập Discord xem tiến độ tài khoản chỉ đọc.' },
       ],
       modals_storage: {
         modal_inputs: [],
@@ -233,9 +269,13 @@ export function buildCommandsCatalog() {
         ram_cache: 'Edge CDN cache + cache-busting ?v=<dataHash>',
       },
       pitfalls: [
-        'Lệnh /wiki trên Discord hiển thị 5 nút Link trực tiếp; để mở Tiên Phủ Cá Nhân (/me), bấm nút Từ Điển Codex rồi chọn "Tiên Phủ (/me)" trên thanh điều hướng Web Wiki.',
+        'Cả 7 trang trọng tâm của Web Wiki đều có nút Link mở trực tiếp ngay trên lệnh /wiki (không cần qua nút web lẻ ở /quanli hay /cauca).',
       ],
-      related: ['info', 'updates', 'quanli'],
+      related: ['info', 'updates', 'quanli', 'cauca', 'nhiem-nhiem'],
+      quick_steps: [
+        'Gõ /wiki để mở bảng 7 nút Link dẫn thẳng tới cổng Web Wiki.',
+        'Bấm nút tương ứng: Codex, Cẩm Nang, Thuật Ngữ, Lệnh, /quanli, /cauca hoặc /me.',
+      ],
     },
     {
       id: 'top',
@@ -263,6 +303,10 @@ export function buildCommandsCatalog() {
         'Tài khoản có danh hiệu Độc Bản riêng không làm méo bảng xếp hạng công khai của người chơi thường.',
       ],
       related: ['profile', 'rank', 'giatoc', 'marry', 'cauca'],
+      quick_steps: [
+        'Gõ /top và chọn 1 trong 8 bảng xếp hạng ở tham số bang_xep_hang.',
+        'Xem thứ hạng Tu Vi, Lực Chiến, Phú Hộ, Tiên Lữ, Thương Hội hoặc Ngư Bảng.',
+      ],
     },
 
     // =========================================================================
@@ -273,7 +317,7 @@ export function buildCommandsCatalog() {
       name: '/inv',
       group: 'Linh Thú & Trang Bị',
       usage: '/inv',
-      description: 'Mở Túi Đồ Tiên Giới 2x3 hiển thị Pet, Pháp Bảo, Lãnh Địa, Roles, Tiêu Hao và chuyển 1 chạm giữa Bộ 1 / Bộ 2 / Bộ 3 tự động lưu.',
+      description: 'Mở Túi Đồ Tiên Giới 2x3 hiển thị Pet, Pháp Bảo, Lãnh Địa, Roles, Tiêu Hao kèm nhãn (Đang trang bị: Bộ X) đồng bộ các lệnh kho và 3 nút [Bộ 1] [Bộ 2] [Bộ 3] xếp chuẩn từ trái sang phải (trọng số 3/2/1) tự động lưu.',
       guide: '/guides/#equipment',
       kpi: {
         cooldown: 'Không khóa',
@@ -283,9 +327,9 @@ export function buildCommandsCatalog() {
       },
       params: [],
       components: [
-        { label: 'Bộ 1', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển nhanh sang Bộ Loadout #1 (Pet + 3 Pháp Bảo + 3 Lãnh Địa).' },
-        { label: 'Bộ 2', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển nhanh sang Bộ Loadout #2 đồng bộ với /explorer.' },
-        { label: 'Bộ 3', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển nhanh sang Bộ Loadout #3 đồng bộ với /explorer.' },
+        { label: 'Bộ 1', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển nhanh sang Bộ Loadout #1 (Pet + 3 Pháp Bảo + 3 Lãnh Địa, nút trái trọng số 3).' },
+        { label: 'Bộ 2', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển nhanh sang Bộ Loadout #2 đồng bộ với /explorer (nút giữa trọng số 2).' },
+        { label: 'Bộ 3', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển nhanh sang Bộ Loadout #3 đồng bộ với /explorer (nút phải trọng số 1).' },
       ],
       modals_storage: {
         modal_inputs: [],
@@ -293,9 +337,15 @@ export function buildCommandsCatalog() {
         ram_cache: 'inventoryCache (tự động invalidate sau khi đổi Bộ, tách đồ, cường hóa)',
       },
       pitfalls: [
+        'Nhãn (Đang trang bị: Bộ X) hiển thị đồng bộ trên /inv, /phapbao, /linhthu, /linhvuc và /equip giúp tránh tháo hoặc phân rã nhầm đồ của Bộ khác.',
         'Nếu một Bộ đang có Pet/đồ đi /explorer thì Bộ đó bị khóa; hãy chuyển sang Bộ 2 hoặc Bộ 3 để đánh /battle và leo Tháp bình thường.',
       ],
-      related: ['linhthu', 'phapbao', 'linhvuc', 'testbuild'],
+      related: ['linhthu', 'phapbao', 'linhvuc', 'testbuild', 'equip'],
+      quick_steps: [
+        'Gõ /inv để xem tổng quan Linh Thú, Pháp Bảo, Lãnh Địa và Tiêu Hao.',
+        'Bấm Bộ 1, Bộ 2 hoặc Bộ 3 để đổi nhanh bộ trang bị.',
+        'Theo dõi nhãn (Đang trang bị: Bộ X) để tránh tháo nhầm đồ đang mặc.',
+      ],
     },
     {
       id: 'info',
@@ -315,7 +365,7 @@ export function buildCommandsCatalog() {
       ],
       components: [
         { label: 'Bản Gốc', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Hiển thị ảnh & chỉ số dạng gốc của Linh Thú / Vũ Khí.' },
-        { label: 'Chân Thần', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Xem Splash Art Chân Thần và kỹ năng Ultimate (40/91 Pet & 30 Vũ Khí).' },
+        { label: 'Chân Thần', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Xem Splash Art Chân Thần và kỹ năng Ultimate (90 Pet Độc Nhất & 30 Vũ Khí).' },
         { label: 'Hồn Nguyên', kind: 'button', style: 'danger', permission: 'Chỉ người gọi lệnh', desc: 'Xem dạng tối cao Hồn Nguyên (31 Pet) kèm Thần Kỹ Sáng Thế Genesis.' },
       ],
       modals_storage: {
@@ -327,6 +377,10 @@ export function buildCommandsCatalog() {
         'Với đồ Độc Nhất toàn server, thẻ /info còn hiển thị tên chủ nhân đang sở hữu thực tế.',
       ],
       related: ['wiki', 'tienhoa', 'equip', 'linhthu'],
+      quick_steps: [
+        'Gõ /info kèm tên hoặc mã ID Linh Thú, Pháp Bảo, Lãnh Địa, Role.',
+        'Bấm nút Bản Gốc, Chân Thần hoặc Hồn Nguyên để so sánh chỉ số.',
+      ],
     },
     {
       id: 'pet',
@@ -360,13 +414,18 @@ export function buildCommandsCatalog() {
         'Muốn chọn Role quản lý bằng Pet cũ, dùng lệnh /pet_role (đã tách riêng khỏi /pet từ Ver 1.8).',
       ],
       related: ['upgrade', 'tienhoa', 'frames', 'pet_role'],
+      quick_steps: [
+        'Gõ /pet để mở bảng chăm sóc và tâm tình cùng Linh Thú chính.',
+        'Bấm 6 nút chăm sóc (8 lần/ngày) hoặc Tặng Quà để nâng bậc Thiện Cảm.',
+        'Bấm Trò Chuyện và nhập lời nhắn để trò chuyện AI với Linh Thú.',
+      ],
     },
     {
       id: 'linhthu',
       name: '/linhthu',
       group: 'Linh Thú & Trang Bị',
       usage: '/linhthu <hanh_dong> [linh_thu] [trang]',
-      description: 'Quản lý kho Linh Thú sở hữu: xem danh sách kèm thanh EXP Lv.1-100, phẩm cấp, Sao, Khắc Ấn, sắp xếp, lật trang và đổi nhanh Linh Thú xuất trận vào Bộ Loadout hiện tại.',
+      description: 'Quản lý kho Linh Thú sở hữu: xem danh sách kèm thanh EXP Lv.1-100, phẩm cấp, Sao, Khắc Ấn, nhãn (Đang trang bị: Bộ X), sắp xếp, lật trang và đổi nhanh Linh Thú xuất trận vào Bộ Loadout hiện tại.',
       guide: '/guides/#pets',
       kpi: {
         cooldown: 'Không khóa',
@@ -389,17 +448,23 @@ export function buildCommandsCatalog() {
         ram_cache: 'Đổi Pet Chính tự động chốt sổ /quanli trước để chống lách hệ số Pet',
       },
       pitfalls: [
+        'Nhãn (Đang trang bị: Bộ X) hiển thị rõ Linh Thú đang thuộc Bộ 1, Bộ 2 hay Bộ 3 để dễ quản lý.',
         'Từ Ver 1.8, chức năng nâng Cấp (Lv) và Sao đã chuyển sang /upgrade.',
         'Pet đang đi /explorer hoặc đang đứng Nhân Viên /quanli phải hoàn tất/rút về trước khi đổi chéo vào slot xung đột.',
       ],
       related: ['upgrade', 'pet', 'inv', 'tienhoa'],
+      quick_steps: [
+        'Gõ /linhthu hanh_dong:list để xem kho Linh Thú kèm nhãn (Đang trang bị: Bộ X).',
+        'Dùng nút lật trang hoặc menu sắp xếp để tìm nhanh Linh Thú cần dùng.',
+        'Gõ /linhthu hanh_dong:active kèm tên hoặc mã ID để xuất trận ngay.',
+      ],
     },
     {
       id: 'phapbao',
       name: '/phapbao',
       group: 'Linh Thú & Trang Bị',
       usage: '/phapbao [o_trang_bi] [sap_xep] [trang]',
-      description: 'Xem toàn bộ Kho Pháp Bảo sở hữu (Vũ Khí, Bảo Ngọc, Chiến Hồn) đầy đủ trang bị 1/2/3+, hỗ trợ lọc theo Ô Trang Bị và sắp xếp theo Phẩm Chất / Khắc Ấn.',
+      description: 'Xem toàn bộ Kho Pháp Bảo sở hữu (Vũ Khí, Bảo Ngọc, Chiến Hồn) đầy đủ trang bị 1/2/3+ kèm nhãn (Đang trang bị: Bộ X), hỗ trợ lọc theo Ô Trang Bị và sắp xếp theo Phẩm Chất / Khắc Ấn.',
       guide: '/guides/#equipment',
       kpi: {
         cooldown: 'Không khóa',
@@ -421,16 +486,22 @@ export function buildCommandsCatalog() {
         ram_cache: 'inventoryCache',
       },
       pitfalls: [
+        'Mỗi Pháp Bảo đang gắn trên Bộ Loadout sẽ hiện nhãn (Đang trang bị: Bộ X) đồng bộ với /inv và /equip.',
         'Quay trùng cùng mã Pháp Bảo sẽ tự cộng số lượng và kế thừa bậc Khắc Ấn cao nhất.',
       ],
-      related: ['equip', 'unequip', 'enchant', 'dismantle'],
+      related: ['equip', 'unequip', 'enchant', 'dismantle', 'inv'],
+      quick_steps: [
+        'Gõ /phapbao để mở kho Vũ Khí, Bảo Ngọc, Chiến Hồn đang sở hữu.',
+        'Lọc theo o_trang_bi hoặc sap_xep và xem nhãn (Đang trang bị: Bộ X).',
+        'Copy mã ID Pháp Bảo rồi dùng /equip hoặc /enchant để trang bị, cường hóa.',
+      ],
     },
     {
       id: 'linhvuc',
       name: '/linhvuc',
       group: 'Linh Thú & Trang Bị',
       usage: '/linhvuc [hanh_dong] [tab] [ma_id] [trang]',
-      description: 'Quản lý kho và trang bị 3 tầng Lãnh Địa (Linh Vực, Thần Thức, Thần Cảnh — kích hoạt từ Hiệp 2 trong chiến đấu). Hỗ trợ lọc từng loại, phân trang và mặc/tháo nhanh.',
+      description: 'Quản lý kho và trang bị 3 tầng Lãnh Địa (Linh Vực, Thần Thức, Thần Cảnh — kích hoạt từ Hiệp 2 trong chiến đấu) kèm nhãn (Đang trang bị: Bộ X). Hỗ trợ lọc từng loại, phân trang và mặc/tháo nhanh.',
       guide: '/guides/#domains',
       kpi: {
         cooldown: 'Không khóa',
@@ -455,9 +526,15 @@ export function buildCommandsCatalog() {
         ram_cache: 'withGlobalUserLock(userId) khi equip/dismantle',
       },
       pitfalls: [
+        'Lãnh Địa gắn trên Bộ 1, Bộ 2 hay Bộ 3 đều hiển thị nhãn (Đang trang bị: Bộ X) đồng bộ với /inv.',
         'Hãy chọn Linh Vực có hệ khớp với Pet chính hoặc Bộ Set để hưởng trọn hiệu ứng và Đạo Áp.',
       ],
       related: ['roll', 'equip', 'inv', 'battle'],
+      quick_steps: [
+        'Gõ /linhvuc để mở kho 3 tầng Linh Vực, Thần Thức và Thần Cảnh.',
+        'Bấm nút chuyển tab và lật trang để xem nhãn (Đang trang bị: Bộ X).',
+        'Dùng hanh_dong:equip hoặc unequip kèm ma_id để lắp, tháo nhanh vào Bộ hiện tại.',
+      ],
     },
     {
       id: 'roles',
@@ -489,6 +566,11 @@ export function buildCommandsCatalog() {
         'Số Slot Role mở tối đa 5 ô theo Cảnh Giới (Lv.1/20/40/60/80). Nếu dùng /doiqua làm tụt cấp dưới mốc, Role slot vượt trần sẽ tự động bị tháo.',
       ],
       related: ['equip', 'unequip', 'buff', 'roll'],
+      quick_steps: [
+        'Gõ /roles để xem toàn bộ Role Quyền Năng đang sở hữu và số Slot.',
+        'Dùng tham số loc và sap_xep để kiểm tra Role Vĩnh Viễn hay sắp hết hạn.',
+        'Bấm Trang Trước hoặc Trang Sau rồi copy ID để mặc bằng /equip.',
+      ],
     },
     {
       id: 'frames',
@@ -526,6 +608,11 @@ export function buildCommandsCatalog() {
         'Khung Chân Thần (+50% EXP & Daily LT) chỉ mở vĩnh viễn khi Pet tiến hóa Chân Thần VÀ đạt Thiện Cảm Bậc 10/10.',
       ],
       related: ['equip', 'profile', 'pet', 'tienhoa'],
+      quick_steps: [
+        'Gõ /frames để xem kho Khung Avatar và Ảnh Nền bạn đang sở hữu.',
+        'Dùng menu lọc để chuyển giữa Khung Viền và Ảnh Nền theo phẩm cấp.',
+        'Bấm Trang Bị Bằng ID và dán mã để áp dụng ngay lên hồ sơ.',
+      ],
     },
     {
       id: 'upgrade',
@@ -561,6 +648,11 @@ export function buildCommandsCatalog() {
         'Buff +EXP từ Role/Cảnh Giới chỉ áp dụng cho Tu Sĩ, KHÔNG cộng vào EXP nâng Pet; riêng Thiện Cảm Pet cộng tới +30% EXP cho /upgrade.',
       ],
       related: ['pet', 'linhthu', 'luyendan', 'tienhoa'],
+      quick_steps: [
+        'Gõ /upgrade loai:level để nâng cấp hoặc loai:star để đột phá Sao Linh Thú.',
+        'Điền thêm muc_tieu và linh_thu nếu muốn nâng nhiều bậc cùng lúc.',
+        'Bấm nút Linh Thạch, Linh Quả, Thanh Tâm Đan, Tạo Hóa Đan hoặc Đột Phá Sao.',
+      ],
     },
     {
       id: 'tienhoa',
@@ -603,13 +695,18 @@ export function buildCommandsCatalog() {
         'Nếu món Độc Nhất vừa có người khác rèn trước (trùng 23505), hệ thống tự hoàn trả nguyên vẹn 20 phôi + 25.000 LT và không tính hồi chiêu.',
       ],
       related: ['upgrade', 'pet', 'dungeon', 'info', 'use', 'nhiemvu'],
+      quick_steps: [
+        'Gõ /tienhoa để mở Điện Tiến Hóa gồm 5 tab tiếng Việt rõ ràng.',
+        'Chọn Tab 1–3 để tiến hóa Chân Thần, Vũ Khí hoặc Đột Phá Hồn Nguyên.',
+        'Mở Tab 4 để rèn Đá Tiến Hóa, hoặc Tab 5 để Dung Luyện Độc Nhất.',
+      ],
     },
     {
       id: 'equip',
       name: '/equip',
       group: 'Linh Thú & Trang Bị',
       usage: '/equip <ma_id>',
-      description: 'Trang bị nhanh 1 chạm bằng đúng 1 tham số: tự động nhận diện Pháp Bảo, Role Quyền Năng, Ảnh Nền, Khung Avatar, Danh Hiệu (title:Ten Moi) hoặc Đan/Thuốc tiêu hao.',
+      description: 'Trang bị nhanh 1 chạm bằng đúng 1 tham số: tự động nhận diện Pháp Bảo, Role Quyền Năng, Ảnh Nền, Khung Avatar, Danh Hiệu (title:Ten Moi) hoặc Đan/Thuốc tiêu hao, đồng bộ nhãn (Đang trang bị: Bộ X) lên Bộ Loadout hiện tại.',
       guide: '/guides/#equipment',
       kpi: {
         cooldown: 'Không khóa',
@@ -627,10 +724,16 @@ export function buildCommandsCatalog() {
         ram_cache: 'withGlobalUserLock(userId); wait 1s đồng bộ Role Discord qua role_add',
       },
       pitfalls: [
-        'Lệnh /equip chỉ nhận đúng 1 tham số ma_id; muốn dùng nhiều thẻ tiêu hao cùng lúc hãy ưu tiên lệnh /use.',
+        'Pháp Bảo sau khi mặc sẽ lập tức hiển thị nhãn (Đang trang bị: Bộ X) đồng bộ trên /inv, /phapbao, /linhthu và /linhvuc.',
+        'Lệnh /equip chỉ nhận đúng 1 tham số ma_id; muốn dùng nhiều thẻ tiêu hao cùng lúc hoặc đổi danh hiệu bằng noi_dung hãy ưu tiên lệnh /use.',
         'Khung Chân Thần (frame_bond_*) giữ nguyên tiền tố frame_, copy đúng ID từ /frames.',
       ],
-      related: ['unequip', 'frames', 'phapbao', 'use'],
+      related: ['unequip', 'frames', 'phapbao', 'use', 'inv'],
+      quick_steps: [
+        'Copy mã ID Pháp Bảo, Role, Khung hoặc Ảnh Nền từ kho đồ.',
+        'Gõ /equip kèm ma_id để trang bị ngay vào Bộ hiện tại hoặc hồ sơ.',
+        'Muốn đổi nhanh danh hiệu, gõ /equip ma_id:title:Ten Moi (cần Thẻ Đổi Danh Hiệu).',
+      ],
     },
     {
       id: 'unequip',
@@ -659,18 +762,22 @@ export function buildCommandsCatalog() {
         'Tháo Pháp Bảo đang gắn trên Bộ bận /explorer sẽ bị chặn đến khi chuyến thám hiểm kết thúc.',
       ],
       related: ['equip', 'inv', 'phapbao', 'roles'],
+      quick_steps: [
+        'Gõ /unequip chọn loại item, role, background hoặc frame cần tháo bỏ.',
+        'Điền mã ID hoặc tên ô (weapon, gem, soul) để gỡ về trạng thái trống.',
+      ],
     },
     {
       id: 'enchant',
       name: '/enchant',
       group: 'Linh Thú & Trang Bị',
       usage: '/enchant <loai> <muc_tieu> [loai_da]',
-      description: 'Cường hóa Khắc Ấn bậc D -> S (D -> C -> B -> A -> S; +0% / +8% / +18% / +32% / +50% toàn chỉ số) cho cả Linh Thú và Pháp Bảo bằng Đá Khắc Ấn + LT (hoặc Tuyệt Ấn Thạch 100%).',
+      description: 'Cường hóa Khắc Ấn bậc D -> S (D +0% • C +8% • B +18% • A +32% • S +50% toàn chỉ số) cho cả Linh Thú và Pháp Bảo bằng Đá Khắc Ấn + LT (riêng bậc A -> S có tỉ lệ gốc 20% + cộng dồn +5% bảo hiểm mỗi lần trượt, tốn 8 Đá + 500 LT) hoặc Thiên Đạo Tuyệt Ấn Thạch lên chắc 100% miễn phí LT.',
       guide: '/guides/#equipment',
       kpi: {
         cooldown: 'Không khóa',
         daily_limit: 'Không giới hạn',
-        cost_tax: 'Đá Khắc Ấn + Linh Thạch theo bậc (hoặc 1 Tuyệt Ấn Thạch, 0 LT)',
+        cost_tax: 'Đá Khắc Ấn + LT theo bậc (A -> S: 8 Đá + 500 LT, 20% gốc + 5% bảo hiểm/lần trượt; Tuyệt Ấn Thạch: 0 LT, 100%)',
         requirement: 'Đã xác nhận /updates mới nhất',
       },
       params: [
@@ -685,10 +792,15 @@ export function buildCommandsCatalog() {
         ram_cache: 'withGlobalUserLock(userId); cộng dồn +5% Pity mỗi lần trượt và không tụt bậc',
       },
       pitfalls: [
-        'Khắc Ấn tối đa là bậc S (+50%) áp dụng cho cả Linh Thú & Pháp Bảo; thất bại KHÔNG bao giờ bị tụt bậc.',
-        'Nên giữ Thiên Đạo Tuyệt Ấn Thạch (0.5% rơi /explorer) để đập phát cuối A -> S 100%.',
+        'Khắc Ấn tối đa là Hạng S (+50% toàn chỉ số) áp dụng cho cả Linh Thú & Pháp Bảo; thất bại KHÔNG bao giờ bị tụt bậc và tự cộng +5% bảo hiểm (pity) cho lần đập sau.',
+        'Bậc A -> S có tỉ lệ gốc 20% (+5% bảo hiểm mỗi lần xịt); nên giữ Thiên Đạo Tuyệt Ấn Thạch (5% rơi thường / 25% khi bật Bùa tại /explorer) để đập phát cuối A -> S chắc 100% miễn phí LT.',
       ],
       related: ['phapbao', 'linhthu', 'explorer', 'exchange'],
+      quick_steps: [
+        'Gõ /enchant chọn loai:pet hoặc loai:item rồi nhập mã mục tiêu cần Khắc Ấn.',
+        'Chọn loai_da:thuong dùng Đá Khắc Ấn + LT, hoặc loai_da:tuyet_doi để lên chắc 100%.',
+        'Giữ Thiên Đạo Tuyệt Ấn Thạch cho phát cuối A lên S (+50% chỉ số).',
+      ],
     },
     {
       id: 'dismantle',
@@ -717,6 +829,11 @@ export function buildCommandsCatalog() {
         '/dismantle all_dup tự động khóa bảo vệ Pet từ bậc Thần Thoại trở lên và Pet/đồ đang bận /explorer hoặc làm Nhân Viên /quanli.',
       ],
       related: ['autosell', 'inv', 'phapbao', 'linhthu'],
+      quick_steps: [
+        'Gõ /dismantle kèm mã ID hoặc nhóm all_dup, all_common, all_rare, all_epic.',
+        'Chọn thêm tham số loai nếu muốn chỉ định rõ role, item, pet hay domain.',
+        'Nhận lại Linh Thạch ngay (đồ đang mặc, đi thám hiểm hoặc Tam Thú luôn an toàn).',
+      ],
     },
     {
       id: 'autosell',
@@ -747,24 +864,30 @@ export function buildCommandsCatalog() {
         'Lệnh /autoroll có tùy chọn tu_ban_rac để ghi đè tạm thời cấu hình /autosell trong riêng phiên quay đó.',
       ],
       related: ['roll', 'autoroll', 'dismantle'],
+      quick_steps: [
+        'Gõ /autosell rồi chọn yes hoặc no cho Phàm, Linh, Tiên Phẩm.',
+        'Bật giu_mon_moi:yes để luôn giữ lại bản đầu tiên chưa có trong bộ sưu tập.',
+        'Từ lượt /roll tiếp theo, đồ rác tự quy đổi thẳng ra Linh Thạch.',
+      ],
     },
     {
       id: 'use',
       name: '/use',
       group: 'Linh Thú & Trang Bị',
-      usage: '/use [vat_pham] [nhom] [so_luong]',
-      description: 'Sử dụng trực tiếp các vật phẩm tiêu hao: Thẻ Triệu Hồi Độc Nhất, Thẻ Chọn Thần Thoại, Thẻ Tẩy Trần Dung Luyện (xóa hồi chiêu 7 ngày Dung Luyện Độc Nhất), 3 Thẻ Reset Đa Chế Độ (Thẻ Reset Tháp 3v3 team_tower_reset_card, Thẻ Reset Bí Cảnh dungeon_reset_card, Thẻ Reset Đấu Trường tournament_reset_card — tối đa 10 thẻ/loại trong túi), Thẻ Thiện Cảm Linh Thú (+250đ), 5 Món Ăn Tiên Trù từ /cauca, Đan/Thuốc tăng lực, Thẻ Reset Tháp Đơn và Thẻ Auto Farm.',
-      guide: '/guides/#economy',
+      usage: '/use [vat_pham] [nhom] [so_luong] [noi_dung]',
+      description: 'Sử dụng trực tiếp các vật phẩm tiêu hao: Thẻ Triệu Hồi Độc Nhất, Thẻ Chọn Thần Thoại, Thẻ Tẩy Trần Dung Luyện (xóa hồi chiêu 7 ngày Dung Luyện Độc Nhất), Thẻ Đổi Danh Hiệu (title_rename_card kèm noi_dung), 3 Thẻ Reset Đa Chế Độ Ver 2.3 (Thẻ Tẩy Tủy Tam Thú team_tower_reset_card — 1/ngày & chỉ dùng khi < F300; Thẻ Khai Mở Bí Cảnh dungeon_reset_card — 1/ngày; Thẻ Chiêu Chiến Vạn Giới tournament_reset_card — Lv.25+, 1/ngày & 2/tuần; tối đa 10 thẻ/loại trong túi, chỉ rớt chéo trong Ma Trận 10 Chế Độ), Thẻ Thiện Cảm Linh Thú (+250đ), 5 Món Ăn Tiên Trù từ /cauca, Đan/Thuốc tăng lực, Thẻ Reset Tháp Đơn và Thẻ Auto Farm.',
+      guide: '/guides/#nhiemvu_reset',
       kpi: {
         cooldown: 'Không khóa',
-        daily_limit: 'Thẻ Thiện Cảm: 1/ngày; Sashimi: 1/ngày; Thẻ Reset Tháp 3v3 & Bí Cảnh: 1/ngày (3v3 sau F300+); Thẻ Reset Đấu Trường: Lv.25+ & 2/tuần',
-        cost_tax: 'Tiêu hao vật phẩm trong túi (không bán ở /shop thường, rớt chéo trong Ma Trận 10 Chế Độ)',
+        daily_limit: 'Thẻ Thiện Cảm & Sashimi: 1/ngày; Thẻ Reset Tam Thú (< F300) & Bí Cảnh: 1/ngày; Thẻ Reset Đấu Trường: Lv.25+, 1/ngày & 2/tuần',
+        cost_tax: 'Tiêu hao vật phẩm trong túi (3 Thẻ Reset trần 10 thẻ/loại, không bán /shop, chỉ rớt chéo 0% tự rơi + 100% ở 5/5 Hợp Đồng Tuần)',
         requirement: 'Đã xác nhận /updates mới nhất & có vật phẩm trong túi',
       },
       params: [
-        { name: 'vat_pham', type: 'Chuỗi', required: false, desc: 'Mã item_id hoặc tên vật phẩm (vd: team_tower_reset_card, dungeon_reset_card, tournament_reset_card, unique_selector_card, unique_forge_reset_card, pet_bond_card, dish_linh_ngu_sashimi). Bỏ trống để xem túi đồ khả dụng.' },
+        { name: 'vat_pham', type: 'Chuỗi', required: false, desc: 'Mã item_id hoặc tên vật phẩm (vd: team_tower_reset_card, dungeon_reset_card, tournament_reset_card, title_rename_card, unique_selector_card, unique_forge_reset_card, pet_bond_card, dish_linh_ngu_sashimi). Bỏ trống để xem túi đồ khả dụng.' },
         { name: 'nhom', type: 'Chuỗi (Choices)', required: false, desc: 'pet, weapon, gem, soul, domain, sense, realm (chỉ dùng cho Thẻ Độc Nhất / Thẻ Chọn Thần Thoại).' },
         { name: 'so_luong', type: 'Chuỗi', required: false, desc: 'Số lượng muốn dùng (mặc định: 1).' },
+        { name: 'noi_dung', type: 'Chuỗi', required: false, desc: 'Nội dung tùy chọn — nhập danh hiệu mới khi dùng Thẻ Đổi Danh Hiệu (vd: /use vat_pham:title_rename_card noi_dung:Kiếm Tiên).' },
       ],
       components: [],
       modals_storage: {
@@ -774,9 +897,16 @@ export function buildCommandsCatalog() {
       },
       pitfalls: [
         'Bỏ trống vat_pham sẽ mở giao diện xem toàn bộ vật phẩm tiêu hao đang có trong kho.',
-        '3 Thẻ Reset mới đều bị chặn khi chưa tiêu hết lượt miễn phí trong ngày, đang có trận/run dở, rút lui sớm Tầng 1 Bí Cảnh (khóa 7 ngày) hoặc chưa đạt điều kiện (F300 Tháp 3v3, Lv.25 Đấu Trường) — và sẽ KHÔNG trừ thẻ nếu không hợp lệ.',
+        'Thẻ Reset Tháp 3v3 (team_tower_reset_card) chỉ dùng khi đang dưới Tầng F300 (< F300) và đã dùng hết 5 lượt ngày — bị chặn tại đỉnh F300 và KHÔNG trừ thẻ.',
+        'Thẻ Reset Bí Cảnh (dungeon_reset_card, 1/ngày) và Thẻ Reset Đấu Trường (tournament_reset_card, Lv.25+ & 2/tuần) đều bị chặn khi đang có lượt chạy dở hoặc chưa dùng lượt ngày (không trừ thẻ nếu sai điều kiện).',
+        'Khi dùng Thẻ Đổi Danh Hiệu (title_rename_card), bắt buộc điền tên danh hiệu mới vào tham số noi_dung.',
       ],
-      related: ['equip', 'tienhoa', 'shop_dacbiet', 'bet', 'pet', 'cauca'],
+      related: ['equip', 'tienhoa', 'shop_dacbiet', 'bet', 'pet', 'cauca', 'nhiemvu', 'tournament'],
+      quick_steps: [
+        'Gõ /use bỏ trống để xem toàn bộ thẻ, đan dược khả dụng trong túi.',
+        'Gõ /use kèm vat_pham (thêm nhom với Thẻ Chọn, noi_dung với Thẻ Đổi Danh Hiệu).',
+        'Kích hoạt 3 Thẻ Reset sau khi đã dùng lượt ngày và xong trận dở.',
+      ],
     },
     {
       id: 'pet_role',
@@ -806,6 +936,10 @@ export function buildCommandsCatalog() {
         'Đừng nhầm /pet_role với /pet (chăm sóc Linh Thú) hay /roles (40 Role Quyền Năng Gacha).',
       ],
       related: ['pet', 'roles', 'equip'],
+      quick_steps: [
+        'Gõ /pet_role rồi chọn thành viên (user) và biệt danh mới (nickname).',
+        'Đặt removerole:true nếu muốn gỡ Role Pet khỏi thành viên đó.',
+      ],
     },
 
     // =========================================================================
@@ -840,6 +974,11 @@ export function buildCommandsCatalog() {
         'Nếu Pet Chính chạm 100% Khó Chịu (Đình Công), cần vào /quanli dùng Bồi Thường Khẩn trước khi đánh.',
       ],
       related: ['testbuild', 'linhmach', 'nhiemvu', 'dungeon'],
+      quick_steps: [
+        'Gõ /battle để đấu máy PvE, hoặc chọn doi_thu để thách đấu PvP 1v1.',
+        'Xem kết quả Battle Card và nhận Linh Thạch cùng điểm Thiện Cảm Pet.',
+        'Bấm Xem Nhật Ký Trận Đấu để đọc chi tiết từng hiệp trong 6 giờ.',
+      ],
     },
     {
       id: 'testbuild',
@@ -869,6 +1008,11 @@ export function buildCommandsCatalog() {
         'Không dùng cho 2 Bộ chọn trùng nhau (vd Bộ 1 vs Bộ 1).',
       ],
       related: ['inv', 'battle', 'equip', 'linhvuc'],
+      quick_steps: [
+        'Gõ /testbuild rồi chọn hai Bộ trang bị khác nhau (Bộ 1, 2, 3).',
+        'Chọn single để xem 1 trận chi tiết hoặc series10 để đo tỉ lệ thắng.',
+        'So kèo miễn phí hoàn toàn, không tốn Linh Thạch hay lượt ngày.',
+      ],
     },
     {
       id: 'dungeon',
@@ -898,20 +1042,26 @@ export function buildCommandsCatalog() {
       pitfalls: [
         'Lệnh /dungeon có 0 tham số Slash — gõ thẳng /dungeon để mở màn hình.',
         'Luật Bí Cảnh vô hiệu hóa toàn bộ Hax Hồi Máu / Hồi Sinh / Bất Tử và giảm 50% Khiên; máu mang xuyên suốt 12 tầng.',
+        'Rút lui trước Tầng 3 khi chưa hạ ít nhất 1 Tinh Anh vẫn giữ 100% quà nhưng chưa tính vào tiến độ Hợp Đồng Tuần (không khóa lượt).',
       ],
-      related: ['battle', 'nhiemvu', 'tienhoa', 'inv'],
+      related: ['battle', 'nhiemvu', 'tienhoa', 'inv', 'use'],
+      quick_steps: [
+        'Gõ /dungeon rồi bấm Tiến Vào Bí Cảnh để bắt đầu Tầng 1/12.',
+        'Đọc manh mối thần thức và chọn Cửa 1, Cửa 2 hoặc Cửa 3.',
+        'Đánh Trùm Cuối Tầng 12 săn Đạo Tinh, hoặc bấm Rút Lui giữ 100% quà.',
+      ],
     },
     {
       id: 'bet',
       name: '/bet',
       group: 'Chiến Đấu & Thí Luyện',
       usage: '/bet [cua] [so_chip]',
-      description: 'Đấu Trường Cá Cược Huyền Vũ theo phiên tự động (3 phút mở cược + 30s công bố): đổi LT <-> Chip, soi full HAX 2 đội hình trước trận, cược Cửa A / Cửa B và đổi đồ tại Quầy Chip (-10%).',
+      description: 'Đấu Trường Cá Cược Huyền Vũ theo phiên tự động (3 phút mở cược + 30s công bố): nạp LT -> Chip tỉ lệ 1:1 (0% phí), soi full HAX 2 đội hình trước trận, cược Cửa A / Cửa B và đổi đồ tại Quầy Chip ngang giá 1:1 (0% phí).',
       guide: '/guides/#battle',
       kpi: {
         cooldown: 'Chu kỳ 3 phút 30 giây / phiên; khóa cược 30s cuối',
         daily_limit: 'Trần thắng tối đa 5.000 Chip / ngày',
-        cost_tax: 'Đổi LT->Chip 1:1; rút Chip->LT thuế 5%; cược 50-5.000 Chip/phiên',
+        cost_tax: 'Nạp LT -> Chip 1:1 (0% phí); Quầy Chip ngang giá 1:1 (0% phí); rút Chip -> LT thuế 5%; cược 50-5.000 Chip/phiên',
         requirement: 'Đã xác nhận /updates mới nhất',
       },
       params: [
@@ -919,24 +1069,30 @@ export function buildCommandsCatalog() {
         { name: 'so_chip', type: 'Chuỗi', required: false, desc: 'Số Chip cược nhanh trong khoảng 50-5.000.' },
       ],
       components: [
-        { label: 'Đổi LT -> Chip / Rút Chip -> LT', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Mở Modal quy đổi LT <-> Chip.' },
+        { label: 'Đổi LT -> Chip / Rút Chip -> LT', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Mở Modal quy đổi LT -> Chip 1:1 (0% phí) hoặc rút Chip -> LT (thuế 5%).' },
         { label: 'Cược Cửa A / Cửa B', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Mở Modal nhập số Chip cược 50-5.000 cho cửa đã chọn.' },
         { label: 'Lịch Sử Cược / Làm Mới Phiên', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Xem 8 phiên cược gần nhất, BXH Tuần và cập nhật thẻ trận.' },
-        { label: 'Quầy Đổi Chip (-10% & Thẻ Thiện Cảm)', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Đổi Thẻ Thiện Cảm, Đá Sao, Đá Khắc Ấn, Vé Gacha, Thẻ Reset Tháp rẻ hơn 10%.' },
+        { label: 'Quầy Đổi Chip (Ngang Giá 1:1 & Thẻ Thiện Cảm)', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Đổi Thẻ Thiện Cảm (3.500 Chip), Đá Sao, Đá Khắc Ấn, Vé Gacha, Thẻ Reset Tháp ngang giá 1:1 (0% phí) so với /shop.' },
       ],
       modals_storage: {
         modal_inputs: [
-          { field: 'Số LT / Chip muốn quy đổi', format: 'Số nguyên >= 10', desc: 'Đổi LT sang Chip hoặc rút Chip về ví chính.' },
+          { field: 'Số LT / Chip muốn quy đổi', format: 'Số nguyên >= 10', desc: 'Nạp LT sang Chip tỉ lệ 1:1 (0% phí) hoặc rút Chip về ví chính (thuế 5%).' },
           { field: 'Số Chip đặt Cửa A/B', format: 'Số nguyên 50-5.000', desc: 'Đặt cược vào đội hình A hoặc B.' },
-          { field: 'Số lượng vật phẩm Quầy Chip', format: 'Số nguyên 1-10', desc: 'Mua vật phẩm giảm giá 10% bằng Chip.' },
+          { field: 'Số lượng vật phẩm Quầy Chip', format: 'Số nguyên 1-10', desc: 'Đổi vật phẩm ngang giá 1:1 bằng Chip.' },
         ],
         db_tables: ['public.bet_rounds', 'public.bet_wagers', 'public.bet_shop_purchases', 'public.users', 'public.user_inventory'],
         ram_cache: 'startBetEpochPrewarmer (15s trước phiên mới) + _betCardBufferCache + Edge Image Cache',
       },
       pitfalls: [
+        'Nạp LT sang Chip và đổi vật phẩm tại Quầy Đổi Chip đều áp dụng tỉ lệ 1:1 (0% phí); chỉ rút Chip ngược về LT mới chịu thuế 5%.',
         'Không thể rút Chip thành LT trong 30 giây khóa sổ hoặc đặt ngược 2 cửa để lạm dụng chuỗi thắng.',
       ],
       related: ['battle', 'use', 'shop', 'top'],
+      quick_steps: [
+        'Gõ /bet để mở sảnh đấu, soi HAX hai cửa A và B.',
+        'Bấm Đổi LT -> Chip (1:1 miễn phí) rồi bấm Cược Cửa A hoặc B.',
+        'Dùng Chip thắng đổi đồ ngang giá 1:1 ở Quầy Chip hoặc rút LT (phí 5%).',
+      ],
     },
     {
       id: 'linhmach',
@@ -966,17 +1122,22 @@ export function buildCommandsCatalog() {
         'Khi bị đội khác cướp mỏ, bạn được hồi -15% Mệt Mỏi (tối thiểu còn 10%).',
       ],
       related: ['party', 'battle', 'giatoc', 'explorer'],
+      quick_steps: [
+        'Lập Tổ Đội 1–3 người qua /party rồi canh 6 Giờ Vàng mở mỏ.',
+        'Gõ /linhmach và bấm Chiếm Mỏ #1 đến #4 phù hợp Lực Chiến đội.',
+        'Giữ mỏ nhận Linh Thạch mỗi phút và theo dõi độ Mệt Mỏi đội.',
+      ],
     },
     {
       id: 'nhiemvu',
       name: '/nhiemvu',
       group: 'Chiến Đấu & Thí Luyện',
       usage: '/nhiemvu [hanh_dong]',
-      description: 'Bảng Nhiệm Vụ Ngày (7 nhiệm vụ • thưởng tổng 7/7: +170 LT + Vé/Đá), 5 Hợp Đồng Tuần (5/5 tuần), Tháp Thí Luyện Đơn PvE 1000 Tầng (F501–F1000 cố định kèm Soi Thủ Tháp & danh hiệu F1000 Thiên Đạo Vô Cực) và Tam Thú Thần Tháp (F1–F300 đội hình 3 Linh Thú khác loài + 9 Pháp Bảo, F300 mở khóa viền Vạn Thú Chí Tôn frame_van_thu_chi_ton). Dùng /nhiemvu hanh_dong:tower để đánh Tháp Đơn.',
-      guide: '/guides/#battle',
+      description: 'Bảng Nhiệm Vụ Ngày (7 nhiệm vụ • thưởng 7/7: +170 LT + Vé/Đá), 5 Hợp Đồng Tuần (5/5: +900 LT + 6 Đá Khắc Ấn + chắc chắn 100% 1 Thẻ Reset Chéo; Hoạt động thương mại /quanli tính cả 5 thao tác: Thu doanh thu, Ca Trực Vàng, Tiếp tế 24h, Bảo dưỡng quán, Nạp Ví Bé), Tháp Thí Luyện Đơn PvE 1000 Tầng (tăng +15% LT toàn tuyến F500+, F501–F1000 cố định kèm Soi Thủ Tháp & danh hiệu F1000 Thiên Đạo Vô Cực) và Tam Thú Thần Tháp 3v3 (F1–F300 tăng +20% LT, Ảnh Đội Hình 1600x800, nút [Tháo Đội Hình] gỡ sạch đội 3v3, F300 mở viền Vạn Thú Chí Tôn frame_van_thu_chi_ton). Dùng /nhiemvu hanh_dong:tower để đánh Tháp Đơn.',
+      guide: '/guides/#nhiemvu_reset',
       kpi: {
         cooldown: 'Tháp Đơn: 6 giây / tầng; Tam Thú Thần Tháp: tối đa 30 hiệp (thủ tháp thắng nếu hết giờ)',
-        daily_limit: 'Tháp Đơn: 5 lượt/ngày (hồi bằng Thẻ Reset Tháp); Tam Thú Thần Tháp: 5 lượt/ngày',
+        daily_limit: 'Tháp Đơn: 5 lượt/ngày (hồi bằng Thẻ Reset Tháp); Tam Thú Thần Tháp: 5 lượt/ngày (hồi 1/ngày < F300 qua /use)',
         cost_tax: 'Miễn phí',
         requirement: 'Đã xác nhận /updates; Pet tham chiến không Trọng Thương và không Đình Công (100%)',
       },
@@ -984,10 +1145,11 @@ export function buildCommandsCatalog() {
         { name: 'hanh_dong', type: 'Chuỗi (Choices)', required: false, desc: 'status (mặc định), weekly, tower_view, team_tower, claim, claim_weekly, tower (đánh Tháp Đơn), reset.' },
       ],
       components: [
-        { label: 'Nhận Thưởng Ngày / Nhận Thưởng Tuần', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Lĩnh thưởng ngay khi đủ tiến độ 7/7 ngày hoặc 5/5 tuần.' },
-        { label: 'Tháp 1000 Tầng', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển sang tab xem tiến độ, Soi Thủ Tháp F501–F1000 & phần thưởng Tháp Đơn 1000 Tầng (khiêu chiến bằng /nhiemvu hanh_dong:tower).' },
-        { label: 'Tam Thú Thần Tháp', kind: 'button', style: 'danger', permission: 'Chỉ người gọi lệnh', desc: 'Mở Hub Tam Thú F1–F300 (3v3 & Boss *0 Dư Chấn AoE tăng từ 25% đến 55 phần trăm ở F300), giữ nguyên nhân sự /quanli.' },
+        { label: 'Nhận Thưởng Ngày / Nhận Thưởng Tuần', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Lĩnh thưởng ngay khi đủ tiến độ 7/7 ngày hoặc 5/5 tuần (5/5 chắc chắn rơi 1 Thẻ Reset Chéo).' },
+        { label: 'Tháp 1000 Tầng', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển sang tab xem tiến độ, Soi Thủ Tháp F501–F1000 & phần thưởng Tháp Đơn (+15% LT từ F500+; đánh bằng /nhiemvu hanh_dong:tower).' },
+        { label: 'Tam Thú Thần Tháp', kind: 'button', style: 'danger', permission: 'Chỉ người gọi lệnh', desc: 'Mở Hub Tam Thú F1–F300 (+20% LT toàn tháp, Ảnh Đội Hình 1600x800, Boss *0 Dư Chấn AoE tăng từ 25% đến 55 phần trăm ở F300), giữ nguyên nhân sự /quanli.' },
         { label: '1-Click Tự Xếp Tối Ưu / Chép Từ Bộ 1•2•3 / Khiêu Chiến Tầng Tiếp', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Tự xếp 3 Pet khác loài + 9 Pháp Bảo khác ID + Vực trên Đội Trưởng và khiêu chiến tầng Tam Thú kế tiếp.' },
+        { label: 'Tháo Đội Hình', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Gỡ sạch đội hình 3 Pet & 9 Pháp Bảo khỏi Tam Thú 3v3 để dễ tháo/phân rã đồ mà vẫn bảo lưu nguyên tầng và lượt ngày.' },
         { label: 'Ngày & Hợp Đồng Tuần', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển về tab xem danh sách 7 Nhiệm Vụ Ngày và 5 Hợp Đồng Tuần.' },
         { label: 'Hồi Lượt Tháp', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Dùng 1 Thẻ Reset Lượt Tháp để hồi đầy lượt Tháp Đơn trong ngày.' },
         { label: 'Xem Chi Tiết Trên Web / Xem Chiến Báo Chi Tiết', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở nhật ký chi tiết trận Tháp Đơn hoặc Tam Thú Thần Tháp trên Web Battle Log (TTL 6 giờ).' },
@@ -998,10 +1160,16 @@ export function buildCommandsCatalog() {
         ram_cache: 'withGlobalUserLock(userId) + battleLogStore (6 giờ) + /me Cố Vấn Tháp 10 Hệ Boss',
       },
       pitfalls: [
-        'Tháp Đơn F501–F1000 không dùng RNG ngẫu nhiên; hãy xem trước thủ tháp bằng Soi Thủ Tháp hoặc Cố Vấn 10 Hệ Boss trên /me/.',
-        'Tam Thú Thần Tháp bắt buộc 3 Linh Thú khác loại & 9 Pháp Bảo khác mã item_id; Linh Vực/Thần Thức/Thần Cảnh chỉ lắp ở Đội Trưởng (Slot #1), F300 tặng Hồn Nguyên Đạo Tinh (1 lần) + viền frame_van_thu_chi_ton (+52% EXP/+52% LT).',
+        'Nhiệm vụ Hoạt động thương mại /quanli (Ngày & Hợp Đồng Tuần) đều cộng tiến độ qua đủ 5 thao tác: Thu doanh thu, Ca Trực Vàng, Tiếp tế 24h, Bảo dưỡng quán và Nạp Ví Bé.',
+        'Tháp Đơn F501–F1000 không dùng RNG ngẫu nhiên và tăng +15% LT từ F500+; hãy xem trước thủ tháp bằng Soi Thủ Tháp hoặc Cố Vấn 10 Hệ Boss trên /me/.',
+        'Tam Thú Thần Tháp (+20% LT) bắt buộc 3 Linh Thú khác loại & 9 Pháp Bảo khác mã item_id; dùng nút [Tháo Đội Hình] nếu cần giải phóng đồ khóa 3v3, F300 tặng Hồn Nguyên Đạo Tinh + viền frame_van_thu_chi_ton (+52% EXP/+52% LT).',
       ],
-      related: ['dungeon', 'battle', 'daily', 'tienhoa', 'testbuild'],
+      related: ['dungeon', 'battle', 'daily', 'tienhoa', 'testbuild', 'quanli', 'use'],
+      quick_steps: [
+        'Gõ /nhiemvu để xem 7 Nhiệm Vụ Ngày, 5 Hợp Đồng Tuần và nhận thưởng.',
+        'Gõ /nhiemvu hanh_dong:tower để leo Tháp Đơn 1000 Tầng (+15% LT từ F500).',
+        'Bấm Tam Thú Thần Tháp để xếp đội 3v3, đánh tầng hoặc bấm [Tháo Đội Hình].',
+      ],
     },
     {
       id: 'party',
@@ -1033,43 +1201,53 @@ export function buildCommandsCatalog() {
         'Cả 3 thành viên cần mở sẵn Pet Chính không Đình Công để không bị kẹt khi đánh Mỏ Linh Mạch.',
       ],
       related: ['linhmach', 'tournament', 'giatoc', 'battle'],
+      quick_steps: [
+        'Gõ /party kèm moi_dong_doi để gửi lời mời lập Tổ Đội tối đa 3 người.',
+        'Đồng đội bấm Chấp Nhận để kích hoạt cộng hưởng Tổ Đội.',
+        'Dùng nút trên bảng để Rời Đội, Chuyển Trưởng hoặc Đuổi thành viên.',
+      ],
     },
     {
       id: 'tournament',
       name: '/tournament',
       group: 'Chiến Đấu & Thí Luyện',
       usage: '/tournament',
-      description: 'Đấu Trường Vạn Giới Thí Luyện (Roguelike Đội Hình Ảo 30 Ải — 6 Chương x 5 Ải): tham chiến Solo 1v1 hoặc Party 1-3 người (/party), rút 1/3 Linh Thú tinh anh ảo (Lv.50, 5 Sao, Ấn C), bốc 3 Thẻ Cơ Duyên cá nhân kèm Canvas Nháp 1500x750 mỗi ải (1 lần Đổi Lại Thẻ/Chương), hồi 100% MaxHP đầu mỗi ải, xuất đủ 30/30 Battle Card chiến báo + Web Log cho mọi ải 1..30 và săn tối đa 15.000 LT/người/lượt cùng Thẻ Reset Tháp 3v3 / Bí Cảnh / Tẩy Trần.',
+      description: 'Đấu Trường Vạn Giới Thí Luyện (Roguelike Đội Hình Ảo 30 Ải — 6 Chương x 5 Ải): tham chiến Solo 1v1 hoặc Party 1-3 người (/party), rút 1/3 Linh Thú tinh anh ảo (Lv.50, 5 Sao, Ấn C), bốc 3 Thẻ Cơ Duyên cá nhân kèm Ảnh Nháp 1500x750 mỗi ải (1 lần Đổi Lại Thẻ/Chương), hồi 100% MaxHP đầu mỗi ải, xuất đủ 30/30 Battle Card chiến báo + Web Log lưu 1 giờ cho mọi ải 1..30 và săn tối đa 15.000 LT/người/lượt cùng Thẻ Reset Tháp 3v3 / Bí Cảnh / Tẩy Trần.',
       guide: '/guides/#tournament',
       kpi: {
         cooldown: 'Hạn chọn thẻ 90 giây/ải (quá giờ Đội Trưởng sang ải tự chọn Thẻ #1; >= 5 ải liên tiếp auto-pick đóng băng thưởng cá nhân)',
-        daily_limit: '2 lượt / ngày / người (hỗ trợ thêm lượt qua Thẻ Reset Đấu Trường Lv.25+, tối đa 2 lần/tuần)',
+        daily_limit: '2 lượt / ngày / người (hỗ trợ thêm lượt qua Thẻ Reset Đấu Trường Lv.25+, tối đa 1/ngày & 2/tuần)',
         cost_tax: 'Miễn phí (trần cứng 15.000 LT/người/lượt sau mọi buff; 100% cô lập khỏi túi đồ thật)',
         requirement: 'Đã xác nhận /updates v2.3',
       },
       params: [],
       components: [
         { label: 'Khai Mở Giải Đấu (Solo / Party)', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh (Đội Trưởng)', desc: 'Mở lượt chạy mới cho Solo hoặc Tổ Đội /party 1-3 người (trừ ngay 1 lượt ngày khi chia 3 Pet khởi đầu).' },
-        { label: 'Bốc Bộ Thẻ Cơ Duyên Cá Nhân', kind: 'button', style: 'success', permission: 'Mọi thành viên trong giải đấu', desc: 'Mở bộ thẻ Ephemeral riêng của từng người kèm ảnh Canvas 3 thẻ 1500x750.' },
+        { label: 'Bốc Bộ Thẻ Cơ Duyên Cá Nhân', kind: 'button', style: 'success', permission: 'Mọi thành viên trong giải đấu', desc: 'Mở bộ thẻ Ephemeral riêng của từng người kèm Ảnh Nháp 3 thẻ 1500x750.' },
         { label: 'Chọn #1 / Chọn #2 / Chọn #3', kind: 'button', style: 'primary', permission: 'Chủ sở hữu bộ thẻ Ephemeral', desc: 'Nhận ngay Linh Thú, Pháp Bảo, Lãnh Địa, Đá Thức Tỉnh, Chân Thần hoặc Hồn Nguyên ảo cho giải đấu.' },
         { label: 'Đổi Lại Thẻ (1/Chương)', kind: 'button', style: 'secondary', permission: 'Chủ sở hữu bộ thẻ Ephemeral', desc: 'Quay lại bộ 3 Thẻ Cơ Duyên khác (mỗi Chương 5 ải được đổi lại 1 lần).' },
-        { label: 'Sang Ải Tiếp (Đội Trưởng)', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh (Đội Trưởng)', desc: 'Tiến đánh ải kế tiếp (hồi 100% MaxHP đầu ải; toàn bộ 30/30 ải đều xuất Canvas Battle Card + nút Xem Nhật Ký Trận Đấu).' },
+        { label: 'Sang Ải Tiếp (Đội Trưởng)', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh (Đội Trưởng)', desc: 'Tiến đánh ải kế tiếp (hồi 100% MaxHP đầu ải; toàn bộ 30/30 ải đều xuất Canvas Battle Card + nút Xem Nhật Ký Trận Đấu lưu 1 giờ).' },
         { label: 'Dừng Giải Chốt Quà', kind: 'button', style: 'danger', permission: 'Chỉ người gọi lệnh (Đội Trưởng)', desc: 'Chốt kết quả sớm và xuất Bảng Tổng Kết Vinh Danh trao quà an toàn (idempotent rewards_claimed).' },
         { label: 'Làm Mới Sảnh', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Xem nhanh trạng thái tiến độ chọn thẻ của các thành viên trong giải.' },
-        { label: 'Xem Nhật Ký Trận Đấu', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở chiến báo chi tiết của từng ải 1..30 trên Web Battle Log.' },
+        { label: 'Xem Nhật Ký Trận Đấu', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở chiến báo chi tiết của từng ải 1..30 trên Web Battle Log (lưu 1 giờ).' },
       ],
       modals_storage: {
         modal_inputs: [],
         db_tables: ['public.tournament_runs', 'public.tournament_participants', 'public.user_tournament_daily', 'public.parties', 'public.party_members', 'public.users', 'public.user_inventory', 'public.battle_logs'],
-        ram_cache: 'withGlobalUserLock; biên dịch đội hình ảo user_id = "tourn_" + uid cô lập 100% (0 ghi vào user_pets / user_pet_items / user_domains) + battleLogStore (30/30 ải)',
+        ram_cache: 'withGlobalUserLock; biên dịch đội hình ảo user_id = "tourn_" + uid cô lập 100% (0 ghi vào user_pets / user_pet_items / user_domains) + battleLogStore (30/30 ải, TTL 1 giờ)',
       },
       pitfalls: [
         'Lượt tham gia (2 lượt/ngày) bị trừ ngay khoảnh khắc rút 3 Linh Thú khởi đầu để chống thoát phòng reroll miễn phí.',
         'Toàn bộ Linh Thú, Pháp Bảo, Lãnh Địa, Chân Thần & Hồn Nguyên nhặt trong giải chỉ tồn tại ảo trong phiên đó, không bao giờ cộng vào /inv hay /info.',
         'Trong Party 2-3 người, mỗi thành viên phải tự bấm [Bốc Bộ Thẻ Cơ Duyên Cá Nhân]; nếu để hệ thống auto-pick >= 5 ải liên tiếp sẽ bị đóng băng mốc thưởng chống kéo AFK.',
-        'Nếu quá hạn tương tác nút bấm 15 phút của Discord, chỉ cần gõ lại /tournament để khôi phục nguyên trạng ải đang dở.',
+        'Web Battle Log của từng ải /tournament được lưu 1 giờ; nếu quá hạn tương tác nút bấm 15 phút của Discord, gõ lại /tournament để khôi phục nguyên trạng ải đang dở.',
       ],
-      related: ['party', 'dungeon', 'nhiemvu', 'battle', 'tienhoa'],
+      related: ['party', 'dungeon', 'nhiemvu', 'battle', 'tienhoa', 'use'],
+      quick_steps: [
+        'Gõ /tournament (Solo hoặc cùng /party) rồi bấm Khai Mở Giải Đấu.',
+        'Bấm Bốc Bộ Thẻ Cơ Duyên Cá Nhân xem Ảnh Nháp rồi chọn 1/3 thẻ.',
+        'Đội Trưởng bấm Sang Ải Tiếp qua 30 ải, hoặc Dừng Giải Chốt Quà sớm.',
+      ],
     },
 
     // =========================================================================
@@ -1106,6 +1284,11 @@ export function buildCommandsCatalog() {
         'Nếu kích hoạt Tay Hắc Ám mà không bấm nút đỏ kịp trong 7 giây, món đồ sẽ bị thu hồi và chịu phạt.',
       ],
       related: ['autoroll', 'autosell', 'dothach', 'buff'],
+      quick_steps: [
+        'Gõ /roll chọn loại bể (equipment, pet, domain, role) và số lượt 1 hoặc 10.',
+        'Bật dung_ve:true nếu muốn tiêu Vé Gacha miễn phí thay vì Linh Thạch.',
+        'Nếu spam nhanh dính Tay Hắc Ám, bấm nút đỏ trong 7 giây giữ đồ.',
+      ],
     },
     {
       id: 'autoroll',
@@ -1139,13 +1322,18 @@ export function buildCommandsCatalog() {
         'Luôn điền giu_lai_lt nếu không muốn đốt sạch ví Linh Thạch.',
       ],
       related: ['roll', 'autosell', 'dismantle'],
+      quick_steps: [
+        'Gõ /autoroll chọn loại bể và phẩm mục tiêu (epic, mythic, unique, permanent_role).',
+        'Điền giu_lai_lt để bảo vệ ví Linh Thạch và bật dung_ve nếu có vé.',
+        'Hệ thống tự quay gộp và trả kết quả khi trúng mục tiêu.',
+      ],
     },
     {
       id: 'quanli',
       name: '/quanli',
       group: 'Kinh Tế & Phố /quanli',
       usage: '/quanli',
-      description: 'Trung tâm Phố Thương Nghiệp Tiên Giới 100% tiếng Việt: mở tới 4 ô trong 12 Quán theo 4 Mùa (7 ngày/mùa), « Ca Trực Vàng Chủ Quán » (6 ca/ngày: Đứng Bếp, Tiếp Đón VIP, Quảng Bá Lễ Hội), nâng cấp 3 trục E/R/C (18.000 LT/trục = 54.000 LT/quán), Bảo Dưỡng 5 bậc, Tiếp Tế 24h (kèm Hộp Tiên Ngư /cauca), Xếp Nhân Viên, Sổ Khách Quý và Ví Tiêu Vặt Pet.',
+      description: 'Trung tâm Phố Thương Nghiệp Tiên Giới 100% tiếng Việt: mở tới 4 ô trong 12 Quán theo 4 Mùa (7 ngày/mùa), menu 13 thao tác Phố / Bảo Dưỡng / Tiếp Tế Tiên Ngư / Ví Bé, « Ca Trực Vàng Chủ Quán » (6 ca/ngày: Đứng Bếp, Tiếp Đón VIP, Quảng Bá Lễ Hội), nâng cấp 3 trục E/R/C (18.000 LT/trục = 54.000 LT/quán), Bảo Dưỡng 5 bậc, Tiếp Tế 24h (kèm Hộp Tiên Ngư /cauca), Xếp Nhân Viên, Sổ Khách Quý và Trạng Thái Tạm Dừng tự động khi Nghỉ Phép / đang /explorer / Trọng Thương.',
       guide: '/quanli/',
       kpi: {
         cooldown: 'Tích lũy offline UTC+7; Ca Trực Vàng hồi chiêu 30 phút/ca',
@@ -1155,10 +1343,10 @@ export function buildCommandsCatalog() {
       },
       params: [],
       components: [
-        { label: 'Menu 12 Thao Tác Phố / Bảo Dưỡng / Ví Bé', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Bảo dưỡng, Tự động bảo dưỡng, Nâng cấp, Đổi loại quán, Nhập hàng (gồm Gói Tiên Ngư 24h), Xếp/Rút Pet, Xoa dịu, Nạp/Rút Ví Bé, Tiêu vặt tự động, Nhật ký mua sắm.' },
+        { label: 'Menu 13 Thao Tác Phố / Bảo Dưỡng / Tiếp Tế Tiên Ngư / Ví Bé', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Đủ 13 lựa chọn: Bảo dưỡng quán, Tự động bảo dưỡng, Nâng cấp quán, Đổi loại quán, Nhập nguyên liệu quán, Mở Hộp Tiếp Tế Tiên Ngư 24h, Xếp nhân viên, Rút nhân viên, Xoa dịu Pet, Nạp Ví Bé, Rút Ví Bé, Cài đặt tiền tiêu vặt tự động, Xem nhật ký mua sắm.' },
         { label: 'Thu Doanh Thu', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Thu toàn bộ Linh Thạch tích lũy đang nằm trong 1-4 quán về ví chính.' },
         { label: 'Mở Khóa Ô Quán', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Mở thêm ô quán mới khi đủ mốc Level (5/20/45/70) và LT.' },
-        { label: 'Nghỉ Phép Quán', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Đóng băng 100% hao mòn độ bền 25%/ngày khi bận việc.' },
+        { label: 'Nghỉ Phép Quán', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Đóng băng 100% hao mòn độ bền 25%/ngày và tạm dừng mua sắm / Độ Khó Chịu khi bận việc.' },
         { label: 'Sổ Khách Quý', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Xem tiến độ 31 Khách Quý + Danh hiệu (+2%..+10% Rep) + 3 Viền Thương Hội.' },
         { label: 'Row 3: Đứng Bếp / Tiếp Đón Khách Quý / Quảng Bá Lễ Hội', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Ca Trực Vàng Chủ Quán (6 ca/ngày, CD 30 phút): Đứng Bếp 150-450 LT (kèm 1 Cá Tươi nhân 1.5x thưởng nóng) + +30% LT/h 3h (max 6h); Tiếp Đón Khách Quý 200-600 LT + +20đ Thiện Cảm Pet Nhân Viên + 2x Sổ Khách Quý 3h (max 6h); Quảng Bá Lễ Hội +35% Lượng Khách & +10% VIP 3h (max 6h, ca đầu miễn phí, ca 2+ tốn 15 Linh Quả).' },
       ],
@@ -1171,11 +1359,18 @@ export function buildCommandsCatalog() {
         ram_cache: 'withGlobalUserLock(userId); pre-rolled shift nonce chống reload chọn lại; settle đồng bộ Promise.all trước khi đổi Pet Chính',
       },
       pitfalls: [
+        'Trạng Thái Tạm Dừng: Khi bật Nghỉ Phép Quán, khi Pet Chính đang đi /explorer hoặc đang Trọng Thương, hệ thống tự động tạm dừng mua sắm và đóng băng Độ Khó Chịu.',
         'Luôn giữ độ bền 100% (hoặc bật Tự Động Bảo Dưỡng < 70%) để ăn trọn thưởng +3% LT và +5% tỉ lệ Khách Quý.',
+        'Cả 5 thao tác Thu doanh thu, Ca Trực Vàng, Tiếp tế 24h, Bảo dưỡng quán và Nạp Ví Bé đều tính tiến độ Hoạt động thương mại trong /nhiemvu.',
         'Ca Trực Vàng dùng chung 6 lượt/ngày và cách nhau 30 phút; Quảng Bá Lễ Hội miễn phí lượt đầu mỗi ngày, từ lượt thứ 2 trong ngày tiêu tốn 15 Linh Quả (farm_essence).',
         'Trong 10 phút đầu sau khi nạp Ví Bé, chỉ hoàn trả miễn phí đúng phần grace_free_lt vừa nạp — số dư cũ vẫn phải đợi đủ 24 giờ sau lần nạp gần nhất & thuế 5%.',
       ],
-      related: ['farm', 'luyendan', 'pet', 'linhthu', 'cauca'],
+      related: ['farm', 'luyendan', 'pet', 'linhthu', 'cauca', 'nhiemvu'],
+      quick_steps: [
+        'Gõ /quanli để mở Phố Thương Nghiệp, thu doanh thu và xem 1–4 quán.',
+        'Mở menu 13 thao tác để Bảo Dưỡng, Nâng Cấp, Tiếp Tế hoặc Nạp Ví Bé.',
+        'Bấm 3 nút Hàng 3 làm Ca Trực Vàng (6 ca/ngày) nhân doanh thu quán.',
+      ],
     },
     {
       id: 'shop',
@@ -1191,12 +1386,12 @@ export function buildCommandsCatalog() {
         requirement: 'Đã xác nhận /updates mới nhất',
       },
       params: [
-        { name: 'danh_muc', type: 'Chuỗi (Choices)', required: false, desc: 'Mở nhanh danh mục cửa hàng (rings, pets, equipment, roles, consumables, backgrounds, frames).' },
+        { name: 'danh_muc', type: 'Chuỗi (Choices)', required: false, desc: 'Mở nhanh 8 danh mục cửa hàng: rings, pets, equipment, roles, consumables (20 món tiêu hao), backgrounds, frames, daily (Shop Ngày giảm 15%-40%).' },
       ],
       components: [
         { label: 'Dropdown Chọn Sản Phẩm Từng Quầy (20 Món Tiêu Hao)', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chọn món đồ (gồm Cám Linh Thảo 165 LT, Tiên Tảo Dưỡng Ngư 475 LT, Hồng Mông Long Tủy Hoàn 950 LT và Thẻ Tẩy Trần Dung Luyện 30.000 LT) để xem trước ảnh, chỉ số và giá sau giảm giá Role.' },
         { label: 'Mua Ngay (Hỗ trợ Modal Số Lượng tới 50x)', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Mỗi thẻ preview gắn message_id riêng chống mua nhầm món.' },
-        { label: 'Shop Ngày (-40%)', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Mở 10 gian hàng ngẫu nhiên trong ngày giảm 15%-40%.' },
+        { label: 'Shop Ngày (-40%)', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Mở 10 gian hàng ngẫu nhiên trong ngày giảm 15%-40% (hoặc gọi thẳng /shop danh_muc:daily).' },
       ],
       modals_storage: {
         modal_inputs: [
@@ -1210,6 +1405,11 @@ export function buildCommandsCatalog() {
         'Thẻ Tẩy Trần Dung Luyện (30.000 LT) giới hạn mua tối đa 2 thẻ/tuần và trần túi tối đa 10 thẻ.',
       ],
       related: ['shop_dacbiet', 'exchange', 'frames', 'dothach', 'tienhoa'],
+      quick_steps: [
+        'Gõ /shop (hoặc chọn sẵn danh_muc gồm cả daily) để mở Tiên Bảo Các.',
+        'Chọn món trong dropdown để xem trước chỉ số và giá sau giảm giá Role.',
+        'Bấm Mua Ngay rồi nhập số lượng (1–50 cho đồ tiêu hao) để thanh toán.',
+      ],
     },
     {
       id: 'shop_dacbiet',
@@ -1248,6 +1448,11 @@ export function buildCommandsCatalog() {
         'Cửa hàng đóng hoàn toàn ngoài khung giờ 08:00-24:00 Chủ Nhật UTC+7.',
       ],
       related: ['shop', 'tienhoa', 'use', 'dungeon'],
+      quick_steps: [
+        'Gõ /shop_dacbiet vào Chủ Nhật (08:00–24:00) để mở quầy hàng hiếm.',
+        'Bấm Đổi 10/50/100 TT hoặc Nhập Số TT đổi LT sang Xích Kim Tinh Thạch.',
+        'Chọn 1 trong 15 món hiếm để mua hoặc mở Thẻ Chọn Thần Thoại.',
+      ],
     },
     {
       id: 'doiqua',
@@ -1275,6 +1480,10 @@ export function buildCommandsCatalog() {
         'Tụt cấp dưới các mốc Lv.20/40/60/80 sẽ tự động tháo Role ở slot vượt giới hạn và thu hồi Role Discord tương ứng!',
       ],
       related: ['rank', 'roles', 'profile'],
+      quick_steps: [
+        'Gõ /doiqua kèm số EXP là bội số của 1.000 (ví dụ: 5000).',
+        'Nhận ngay 100 Linh Thạch cho mỗi 1.000 EXP (chú ý không để tụt Slot Role).',
+      ],
     },
     {
       id: 'tangqua',
@@ -1304,6 +1513,10 @@ export function buildCommandsCatalog() {
         'Mỗi người nhận chỉ nhận tối đa 15.000 LT/ngày và 5 món/ngày dù nhận từ nhiều tài khoản khác nhau.',
       ],
       related: ['daily', 'marry', 'giatoc', 'shop'],
+      quick_steps: [
+        'Đạt Lv.10+ rồi gõ /tangqua chọn người nhận, loại quà và số lượng.',
+        'Chuyển Linh Thạch (thuế 5%) hoặc Vé Gacha, Đá Sao trong hạn mức ngày.',
+      ],
     },
     {
       id: 'dothach',
@@ -1337,28 +1550,33 @@ export function buildCommandsCatalog() {
         'Bùa Luck Potion và /gieoque CŨNG tăng vận khí khi cắt đá /dothach, nhưng không cộng điểm Pity 350.',
       ],
       related: ['roll', 'gieoque', 'thaplinhhuong', 'shop'],
+      quick_steps: [
+        'Gõ /dothach và chọn 1 trong 4 sạp Phàm, Linh, Tiên hoặc Thần Thoại.',
+        'Bấm Soi Đá #1 đến #3 đọc manh mối vân đá rồi bấm Thiết Thạch.',
+        'Bấm Đổi Lô Mới nếu muốn làm mới 3 viên, hoặc mở Hộp Thần Thoại.',
+      ],
     },
     {
       id: 'exchange',
       name: '/exchange',
       group: 'Kinh Tế & Phố /quanli',
       usage: '/exchange [hanh_dong] [ma_qua] [so_luong]',
-      description: 'Quy đổi Linh Quả thu hoạch từ /farm lấy Linh Thạch, Đá Khắc Ấn, Tinh Thạch Sao, Vé Gacha, Mở Khóa Ô Canh Tác (#5 -> #8, 300 Linh Quả/ô) và mở Quầy Thu Mua Cá Nuôi (/exchange fish) tiêu thụ cá con thu hoạch từ Hồ Nuôi Cá Linh Ngư Trì.',
+      description: 'Quy đổi Linh Quả thu hoạch từ /farm qua 8 gói quà (Túi 500 LT, Đá Khắc Ấn, Tinh Thạch Sao, Thẻ Reset Tháp, 3 loại Vé Gacha, Mở Khóa Ô Canh Tác #5 -> #8 giá 300 Linh Quả/ô) và mở nhánh Quầy Thu Mua Cá Nuôi (/exchange fish) tiêu thụ cá con Hồ Nuôi Cá Linh Ngư Trì (cá Ánh Kim nhân 1.5x giá bán).',
       guide: '/guides/#economy',
       kpi: {
         cooldown: 'Không khóa',
-        daily_limit: 'Mở ô Farm tối đa 4 lần (tổng 8 ô); Quầy Thu Mua Cá Nuôi: trần 17.800 LT/ngày (1.65x base_lt) và 120 Ngư Phù/ngày',
+        daily_limit: 'Mở ô Farm tối đa 4 lần (tổng 8 ô); Quầy Thu Mua Cá Nuôi: trần 17.800 LT/ngày (1.65x base_lt, Ánh Kim 1.5x) và 120 Ngư Phù/ngày',
         cost_tax: 'Thanh toán bằng Linh Quả (farm_essence) hoặc Cá Con Thu Hoạch Hồ Nuôi (pond_harvest_json)',
         requirement: 'Đã xác nhận /updates mới nhất',
       },
       params: [
         { name: 'hanh_dong', type: 'Chuỗi (Choices)', required: false, desc: 'list (Xem bảng quy đổi, mặc định), buy (Đổi quà Farm) hoặc fish (Mở Quầy Thu Mua Cá Nuôi).' },
-        { name: 'ma_qua', type: 'Chuỗi (Choices)', required: false, desc: 'Mã vật phẩm quy đổi Farm (vd: farm_slot_unlock, enchant_stone, gacha_ticket_equip...).' },
+        { name: 'ma_qua', type: 'Chuỗi (Choices)', required: false, desc: '8 mã quy đổi Linh Quả: exchange_lt_500, enchant_stone, pet_star_stone, tower_reset_card, gacha_ticket_equip, gacha_ticket_pet, gacha_ticket_domain, farm_slot_unlock.' },
         { name: 'so_luong', type: 'Số nguyên', required: false, desc: 'Số lượng muốn đổi (mặc định: 1).' },
       ],
       components: [
-        { label: 'Chọn Quà Quy Đổi (Linh Quả)', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Mở Modal nhập số lượng (1-50) để quy đổi tức thì từ kho Linh Quả.' },
-        { label: 'Quầy Thu Mua Cá Nuôi (/exchange fish)', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Mở trực tiếp từ Row 2 hoặc gọi /exchange hanh_dong:fish với 3 nút: Bán Hết Cá Nuôi -> LT (1.65x base_lt, trần 17.800 LT/ngày), Đổi Cá -> Ngư Phù (trần 120/ngày) và Bán Lẻ Theo Loài.' },
+        { label: 'Chọn Quà Quy Đổi (8 Gói Linh Quả)', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Mở Modal nhập số lượng (1-50) để quy đổi tức thì từ kho Linh Quả.' },
+        { label: 'Quầy Thu Mua Cá Nuôi (/exchange fish)', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Mở trực tiếp từ Row 2 hoặc gọi /exchange hanh_dong:fish với 3 nút: Bán Hết Cá Nuôi -> LT (1.65x base_lt, Ánh Kim 1.5x, trần 17.800 LT/ngày), Đổi Cá -> Ngư Phù (trần 120/ngày) và Bán Lẻ Theo Loài.' },
       ],
       modals_storage: {
         modal_inputs: [
@@ -1370,9 +1588,14 @@ export function buildCommandsCatalog() {
       },
       pitfalls: [
         'Ưu tiên mở đủ 8 ô Nông Trại (300 Linh Quả/ô) trước khi đổi sang vật phẩm tiêu hao.',
-        'Kho cá thu hoạch Hồ Nuôi (pond_harvest_json) tách biệt hoàn toàn với Chợ Cá 1.200 LT/ngày trong /cauca; cần dùng /exchange fish hoặc nút Bán Cá trong Hồ Nuôi để quy đổi LT/Ngư Phù.',
+        'Kho cá thu hoạch Hồ Nuôi (pond_harvest_json) tách biệt hoàn toàn với Chợ Cá 1.200 LT/ngày trong /cauca; cần dùng /exchange fish hoặc nút Bán Cá trong Hồ Nuôi để quy đổi LT/Ngư Phù (cá Ánh Kim nhân 1.5x).',
       ],
       related: ['farm', 'autofarm', 'cauca', 'luyendan', 'shop'],
+      quick_steps: [
+        'Gõ /exchange để mở bảng đổi Linh Quả lấy LT, Đá, Vé hoặc Ô Farm.',
+        'Chọn món trong menu hoặc gõ /exchange hanh_dong:buy kèm ma_qua và so_luong.',
+        'Gõ /exchange hanh_dong:fish hoặc bấm Quầy Thu Mua Cá Nuôi để bán cá Hồ Nuôi.',
+      ],
     },
 
     // =========================================================================
@@ -1410,6 +1633,11 @@ export function buildCommandsCatalog() {
         'Bật Thẻ Tự Động Chăm Farm 24h kết hợp /autofarm để Pet & hệ thống tự chăm + tự gieo lại không lo héo.',
       ],
       related: ['autofarm', 'exchange', 'luyendan', 'pet'],
+      quick_steps: [
+        'Gõ /farm để kiểm tra 4 ô Linh Điền và 4 ô Linh Các.',
+        'Chọn giống ở menu Trồng Nhanh Toàn Bộ Ô Trống để gieo kín nông trại.',
+        'Bấm Tưới / Cho Ăn rút ngắn 30 phút và bấm Thu Hoạch khi chín.',
+      ],
     },
     {
       id: 'autofarm',
@@ -1439,6 +1667,10 @@ export function buildCommandsCatalog() {
         'Tính năng tự gieo lại chỉ chạy khi Thẻ Auto Farm 24h (farm_auto_card) còn hạn và ví đủ LT mua giống.',
       ],
       related: ['farm', 'exchange', 'use'],
+      quick_steps: [
+        'Kích hoạt Thẻ Auto Farm 24h qua /use rồi gõ /autofarm trang_thai:true.',
+        'Chọn sẵn hat_giong và trung mặc định để nông trại tự gieo lại sau thu hoạch.',
+      ],
     },
     {
       id: 'luyendan',
@@ -1468,6 +1700,11 @@ export function buildCommandsCatalog() {
         'Mọi thao tác luyện mẻ và Bảo Vệ Lò Đan đều thực hiện trực tiếp qua giao diện tương tác /luyendan.',
       ],
       related: ['farm', 'upgrade', 'quanli', 'exchange'],
+      quick_steps: [
+        'Gõ /luyendan để mở 2 Lò Luyện Đan và chọn công thức từ dropdown.',
+        'Bấm Bật Hộ Lò khi cần thêm thời gian, rồi bấm Thu Đan đúng giờ chín.',
+        'Nâng Cấp Lò để giảm thời gian nấu và tăng tỉ lệ Đan Vân.',
+      ],
     },
     {
       id: 'explorer',
@@ -1501,6 +1738,11 @@ export function buildCommandsCatalog() {
         'Đi /explorer khi đang giữ mỏ /linhmach sẽ hủy giữ mỏ ngay lập tức (vẫn giữ Mệt Mỏi).',
       ],
       related: ['inv', 'linhmach', 'enchant', 'shop'],
+      quick_steps: [
+        'Gõ /explorer rồi chọn Bộ 1, 2 hoặc 3 ở Hàng 2 để xuất hành.',
+        'Chọn Thời Gian (2/3/6/12h), Địa Danh hợp hệ và Thức Ăn Khám Phá.',
+        'Bấm Xuất Phát Khám Phá rồi quay lại bấm Nhận Quà khi hết giờ.',
+      ],
     },
     {
       id: 'gieoque',
@@ -1528,6 +1770,10 @@ export function buildCommandsCatalog() {
         'Buff Khí Vận hết hạn vào 24:00 UTC+7 cùng ngày; nên gieo quẻ trước khi đi /daily, /roll hoặc /dothach.',
       ],
       related: ['thaplinhhuong', 'buff', 'daily', 'dothach'],
+      quick_steps: [
+        'Gõ /gieoque mỗi đầu ngày để rút 1 trong 6 bậc Khí Vận.',
+        'Nếu gặp quẻ Hung hoặc Đại Hung, bấm Cầu An Giải Hạn (250 LT) gieo lại.',
+      ],
     },
     {
       id: 'thaplinhhuong',
@@ -1553,6 +1799,10 @@ export function buildCommandsCatalog() {
         'Hiệu lực tự kết thúc lúc 24:00 UTC+7; không thắp đè nhiều lần trong cùng 1 ngày.',
       ],
       related: ['gieoque', 'buff', 'roll', 'dothach'],
+      quick_steps: [
+        'Gõ /thaplinhhuong mỗi ngày một lần (tốn 600–800 LT) để tăng +5% đến +15% Luck.',
+        'Nên thắp trước khi quay /roll hoặc cắt đá /dothach để tận dụng cả ngày.',
+      ],
     },
     {
       id: 'thuongtra',
@@ -1580,6 +1830,10 @@ export function buildCommandsCatalog() {
         'Cả Pha Ấm và Ké Chén đều tiêu tốn 1 Điểm Thưởng Trà trong hạn mức 3 điểm/ngày.',
       ],
       related: ['daily', 'gieoque', 'buff'],
+      quick_steps: [
+        'Gõ /thuongtra để pha ấm trà miễn phí và nhận ngay 200–300 LT.',
+        'Mời tối đa 2 đạo hữu bấm Ké Chén trong 2 phút nhận thêm thưởng Luck.',
+      ],
     },
     {
       id: 'cauca',
@@ -1621,6 +1875,11 @@ export function buildCommandsCatalog() {
         'Hồ Nuôi Cá KHÔNG có nút Nghỉ Phép: 0-48h hết thức ăn là ân hạn (0 sinh sản), từ >48h sẽ hao hụt sức khỏe -25%/ngày và về 0% sẽ chết sạch cả cá gốc lẫn cá con chưa thu hoạch.',
       ],
       related: ['quanli', 'exchange', 'farm', 'luyendan', 'explorer', 'top', 'use'],
+      quick_steps: [
+        'Gõ /cauca chọn Ngư Trường, Cần Câu, Mồi rồi bấm Quăng Cần và chọn thế kéo.',
+        'Đặt Ngư Lung 6h, đánh Thủy Quái, bán Chợ Cá hoặc nấu 5 món Tiên Trù.',
+        'Bấm Hồ Nuôi Cá (8 Ô) để thả 2 cá giống, cho ăn và thu hoạch.',
+      ],
     },
 
     // =========================================================================
@@ -1659,6 +1918,11 @@ export function buildCommandsCatalog() {
         'Cần đạt mốc Cảnh Giới Trúc Cơ (Lv.20) mới được tự lập Gia Tộc mới.',
       ],
       related: ['linhmach', 'party', 'top', 'tangqua'],
+      quick_steps: [
+        'Gõ /giatoc để mở Hub Gia Tộc, xem quỹ tộc và thứ hạng server.',
+        'Dùng hanh_dong:create (Lv.20+) để lập tộc, join để xin vào hoặc donate góp quỹ.',
+        'Bấm nút duyệt đơn, Nâng Cấp Tộc hoặc mở Gia Tộc Chiến 24h ngay trên bảng.',
+      ],
     },
     {
       id: 'marry',
@@ -1690,6 +1954,11 @@ export function buildCommandsCatalog() {
         'Nhẫn Cưới cần mua trước trong /shop (danh mục Nhẫn Cưới).',
       ],
       related: ['divorce', 'shop', 'buff', 'top'],
+      quick_steps: [
+        'Mua Nhẫn Cưới trong /shop rồi gõ /marry hanh_dong:propose kèm người thương và nhẫn.',
+        'Chờ đối phương bấm Đồng Ý Cầu Hôn để kích hoạt buff Song Tu.',
+        'Dùng hanh_dong:status xem ngày cưới hoặc upgrade_ring để nâng cấp nhẫn.',
+      ],
     },
     {
       id: 'divorce',
@@ -1717,6 +1986,10 @@ export function buildCommandsCatalog() {
         'Ly hôn sẽ xóa ngay buff Song Tu Tiên Lữ và không hoàn lại Nhẫn Cưới đã dùng.',
       ],
       related: ['marry', 'buff', 'profile'],
+      quick_steps: [
+        'Gõ /divorce khi muốn chấm dứt quan hệ Tiên Lữ hiện tại.',
+        'Bấm Xác Nhận Ly Hôn trên bảng cảnh báo để hoàn tất (không hoàn nhẫn).',
+      ],
     },
 
     // =========================================================================
@@ -1749,6 +2022,10 @@ export function buildCommandsCatalog() {
         'Thưởng % LT từ Role/Thiện Cảm không cộng vào tiền thắng Minigame.',
       ],
       related: ['slots', 'blackjack', 'crash', 'bet'],
+      quick_steps: [
+        'Gõ /coinflip kèm mức cược (10–10.000 LT) và chọn mặt Ngửa hoặc Sấp.',
+        'Chờ tung đồng xu nhận kết quả trả thưởng 1:2 bằng Linh Thạch.',
+      ],
     },
     {
       id: 'slots',
@@ -1776,6 +2053,10 @@ export function buildCommandsCatalog() {
         'Hãy chờ tin nhắn quay xong đủ 4 ô trước khi bấm lệnh mới để tránh đụng hồi chiêu 5 giây.',
       ],
       related: ['coinflip', 'blackjack', 'crash'],
+      quick_steps: [
+        'Gõ /slots kèm số Linh Thạch cược từ 10 đến 10.000 LT.',
+        'Đợi 4 ô dừng hẳn để nhận thưởng tối đa 1:5 rồi mới chơi tiếp.',
+      ],
     },
     {
       id: 'blackjack',
@@ -1807,6 +2088,10 @@ export function buildCommandsCatalog() {
         'Nếu gọi /blackjack mới khi ván cũ chưa kết thúc, bot sẽ trả lại phiên đang chơi thay vì mở ván mới.',
       ],
       related: ['coinflip', 'slots', 'crash'],
+      quick_steps: [
+        'Gõ /blackjack kèm mức cược (10–10.000 LT) để chia 2 lá bài đầu.',
+        'Bấm Rút Bài, Dừng hoặc Gấp Đôi để tiến sát 21 điểm thắng Nhà Cái.',
+      ],
     },
     {
       id: 'crash',
@@ -1838,6 +2123,10 @@ export function buildCommandsCatalog() {
         'Bỏ dở giữa ván rồi gọi /crash mới sẽ khôi phục lại đúng phiên đang bay hiện tại.',
       ],
       related: ['coinflip', 'slots', 'blackjack'],
+      quick_steps: [
+        'Gõ /crash kèm mức cược (có thể điền sẵn hệ số muc_rut tự động).',
+        'Bấm Bay Tiếp tăng hệ số thưởng, hoặc bấm Chốt Lời trước khi Lôi Kiếp nổ.',
+      ],
     },
 
     // =========================================================================
@@ -1871,6 +2160,11 @@ export function buildCommandsCatalog() {
         'Hãy vào kênh thoại trước khi gõ /play; sau khi phát nhạc, dùng /music để mở bảng nút điều khiển phát/dừng/tua/lặp.',
       ],
       related: ['music', 'queue', 'sound'],
+      quick_steps: [
+        'Vào kênh thoại Voice rồi gõ /play kèm tên bài hát hoặc link URL.',
+        'Chọn thêm nguồn phát (YouTube, Spotify, SoundCloud) nếu cần chỉ định riêng.',
+        'Mở /music để điều khiển phát, dừng, lặp hoặc bỏ qua bài.',
+      ],
     },
     {
       id: 'music',
@@ -1900,6 +2194,10 @@ export function buildCommandsCatalog() {
         'Lệnh /music có 0 tham số slash; chỉ người gọi bài, Staff hoặc Fuyumi mới có quyền Skip/Stop khi đang có người nghe khác.',
       ],
       related: ['play', 'queue', 'sound'],
+      quick_steps: [
+        'Gõ /music khi đang có nhạc phát trong phòng thoại.',
+        'Bấm nút Tạm dừng, Bỏ qua, Tua +15s, Lặp, Xáo trộn hoặc Dừng & Thoát.',
+      ],
     },
     {
       id: 'queue',
@@ -1928,6 +2226,10 @@ export function buildCommandsCatalog() {
         'Hàng chờ tự động xóa nếu bot rời kênh Voice do phòng trống quá 30 giây.',
       ],
       related: ['play', 'music', 'sound'],
+      quick_steps: [
+        'Gõ /queue để xem danh sách bài hát đang xếp hàng chờ phát.',
+        'Chọn action xóa bài kèm số thứ tự position, hoặc dọn sạch toàn bộ hàng đợi.',
+      ],
     },
     {
       id: 'sound',
@@ -1956,6 +2258,10 @@ export function buildCommandsCatalog() {
         'Preset ASMR / Sleep Mode tự động tối ưu âm lượng dịu nhẹ và tắt Bass Boost để bảo vệ tai nghe.',
       ],
       related: ['play', 'music', 'queue'],
+      quick_steps: [
+        'Vào cùng kênh Voice với bot phát nhạc rồi gõ /sound.',
+        'Chỉnh volume (0–200) hoặc chọn preset ASMR, Bass Boost, Nightcore, Vaporwave, Reset.',
+      ],
     },
     {
       id: 'giveaway_create',
@@ -2008,6 +2314,11 @@ export function buildCommandsCatalog() {
         'Xóa hoặc sửa tin nhắn thỏa điều kiện REQ sẽ tự động bị thu hồi vé tham gia.',
       ],
       related: ['giveaway_end', 'giveaway_list', 'giveaway_cancel', 'giveaway_check', 'reroll'],
+      quick_steps: [
+        'Staff gõ /giveaway_create điền prize, duration và số người thắng (winners).',
+        'Tùy chọn thêm điều kiện req, Role bắt buộc hoặc tối đa 3 Role cộng luck.',
+        'Thành viên bấm Tham gia Giveaway hoặc Cập nhật Luck trực tiếp trên thẻ.',
+      ],
     },
     {
       id: 'giveaway_end',
@@ -2035,6 +2346,10 @@ export function buildCommandsCatalog() {
         'Mỗi kênh tối đa 1 Giveaway active nên không cần nhập message_id — chỉ cần gọi ngay trong kênh hoặc chọn channel.',
       ],
       related: ['giveaway_create', 'giveaway_list', 'giveaway_cancel', 'giveaway_check', 'reroll'],
+      quick_steps: [
+        'Staff gõ /giveaway_end trong kênh đang có Giveaway (hoặc chọn tham số channel).',
+        'Hệ thống lập tức kết thúc sớm và quay thưởng chọn người thắng hợp lệ.',
+      ],
     },
     {
       id: 'giveaway_list',
@@ -2060,6 +2375,10 @@ export function buildCommandsCatalog() {
         'Dùng để xem nhanh kênh và thời gian còn lại của các phiên Giveaway đang chạy trước khi kiểm tra hoặc kết thúc sớm.',
       ],
       related: ['giveaway_create', 'giveaway_end', 'giveaway_check', 'reroll'],
+      quick_steps: [
+        'Gõ /giveaway_list để xem toàn bộ Giveaway đang chạy trên server.',
+        'Kiểm tra kênh tổ chức, số người tham gia và thời gian đếm ngược còn lại.',
+      ],
     },
     {
       id: 'giveaway_cancel',
@@ -2087,6 +2406,10 @@ export function buildCommandsCatalog() {
         'Hành động hủy không thể hoàn tác và không chọn người thắng.',
       ],
       related: ['giveaway_create', 'giveaway_list', 'giveaway_end'],
+      quick_steps: [
+        'Staff gõ /giveaway_cancel trong kênh đang có Giveaway (hoặc chọn tham số channel).',
+        'Phiên Giveaway sẽ hủy ngay lập tức mà không quay thưởng.',
+      ],
     },
     {
       id: 'giveaway_check',
@@ -2114,6 +2437,10 @@ export function buildCommandsCatalog() {
         'Trả lời dạng Ephemeral riêng tư để không làm trôi kênh chat.',
       ],
       related: ['giveaway_create', 'giveaway_list', 'reroll'],
+      quick_steps: [
+        'Gõ /giveaway_check trong kênh có Giveaway (hoặc chọn tham số channel).',
+        'Xem riêng danh sách người tham gia và thống kê hệ số luck của phiên.',
+      ],
     },
     {
       id: 'reroll',
@@ -2142,6 +2469,10 @@ export function buildCommandsCatalog() {
         'Chỉ sử dụng cho phiên Giveaway đã kết thúc trong kênh; nếu chưa kết thúc hãy dùng /giveaway_end trước.',
       ],
       related: ['giveaway_create', 'giveaway_end', 'giveaway_list', 'giveaway_check'],
+      quick_steps: [
+        'Staff gõ /reroll trong kênh có Giveaway đã kết thúc (thêm count nếu chọn nhiều).',
+        'Hệ thống quay chọn thêm người thắng mới và tự loại trừ người đã trúng.',
+      ],
     },
     {
       id: 'sticky-set',
@@ -2173,6 +2504,11 @@ export function buildCommandsCatalog() {
         'Luôn dùng /sticky-off để tắt gọn khi không cần ghim nữa, tránh tự xóa/gửi lại trong kênh.',
       ],
       related: ['sticky-off', 'wiki'],
+      quick_steps: [
+        'Staff gõ /sticky-set ngay trong kênh muốn ghim tin nhắn tự động.',
+        'Điền 4 ô trong hộp thoại: nội dung, màu Hex, số tin nhắn và Reaction.',
+        'Gửi biểu mẫu để bot tự động giữ tin nhắn ghim ở cuối kênh.',
+      ],
     },
     {
       id: 'sticky-off',
@@ -2198,6 +2534,49 @@ export function buildCommandsCatalog() {
         'Phải gọi lệnh trực tiếp bên trong kênh đang bật Sticky.',
       ],
       related: ['sticky-set', 'wiki'],
+      quick_steps: [
+        'Staff gõ /sticky-off trực tiếp bên trong kênh đang bật Sticky Message.',
+        'Bot lập tức tắt và gỡ tin nhắn ghim khỏi kênh đó.',
+      ],
+    },
+
+    // =========================================================================
+    // 9. TRỢ LÝ AI & TIỆN ÍCH (1)
+    // =========================================================================
+    {
+      id: 'nhiem-nhiem',
+      name: '@Nhiễm Nhiễm',
+      group: 'Trợ Lý AI & Tiện Ích',
+      usage: '@Nhiễm Nhiễm <câu hỏi hoặc trò chuyện>',
+      description: 'Trợ lý AI Mention phản hồi trực tiếp khi tag @Nhiễm Nhiễm hoặc reply tin nhắn của bot: vận hành bằng 3 tầng ký ức dài hạn (10 tin gần nhất của kênh, 8 lượt đối thoại riêng gần nhất và hồ sơ ký ức cá nhân), tự chọn độ sâu suy luận Dynamic Thinking (medium cho tán gẫu, high cho cơ chế SuMi / toán / code), Mini-RAG tri thức Ver 2.3 và Google Search Grounding chọn lọc cho tra cứu thực tế.',
+      guide: '/guides/#ai_mention',
+      kpi: {
+        cooldown: '3 giây / lượt (miễn trừ cho Tiểu thư Fuyumi)',
+        daily_limit: 'Không giới hạn lượt hỏi / ngày (mỗi phản hồi < 1.900 ký tự, kẹp 1–2 custom emotes)',
+        cost_tax: 'Miễn phí',
+        requirement: 'Mọi thành viên SuMi Family (không bị chặn bởi /updates)',
+      },
+      params: [
+        { name: 'noi_dung', type: 'Chuỗi', required: true, desc: 'Câu hỏi cơ chế SuMi, yêu cầu giải thích, trò chuyện hoặc yêu cầu xóa bộ nhớ cá nhân (vd: xóa bộ nhớ / reset memory).' },
+      ],
+      components: [],
+      modals_storage: {
+        modal_inputs: [],
+        db_tables: ['public.ai_chat_messages', 'public.ai_user_memory'],
+        ram_cache: 'userCooldownMap (3s/thành viên) + Mini-RAG Knowledge Slicing & chuỗi fallback Gemini',
+      },
+      pitfalls: [
+        'Hệ thống lưu 3 tầng ký ức riêng biệt: ngữ cảnh kênh (10 tin gần nhất), lịch sử hội thoại riêng với bạn (8 lượt gần nhất) và hồ sơ ghi nhớ dài hạn (tối đa 12 chi tiết, riêng Tiểu thư Fuyumi 24 chi tiết).',
+        'Nhắn "@Nhiễm Nhiễm xóa bộ nhớ" (hoặc "reset memory" / "quên hết chuyện cũ") để tự xóa trắng ký ức AI cá nhân; câu hỏi chứa từ khóa "reset tháp / bí cảnh / đấu trường" sẽ không bị hiểu nhầm là xóa bộ nhớ.',
+        'Thành viên thường có hồi chiêu mềm 3 giây giữa 2 lần gọi liên tiếp để tránh spam.',
+        'Mọi câu trả lời tự động chuẩn hóa giữ nguyên dấu ngoặc vuông [...], dùng 1–2 custom emote Discord và 0 emoji Unicode.',
+      ],
+      related: ['wiki', 'info', 'testbuild', 'updates'],
+      quick_steps: [
+        'Gõ @Nhiễm Nhiễm kèm câu hỏi hoặc reply trực tiếp tin nhắn của bot trong kênh.',
+        'Đợi bot suy luận và trả lời về cơ chế SuMi hoặc tra cứu thực tế.',
+        'Muốn xóa ký ức cá nhân, nhắn @Nhiễm Nhiễm xóa bộ nhớ để làm mới.',
+      ],
     },
   ];
 
