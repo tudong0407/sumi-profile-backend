@@ -35,7 +35,7 @@ function sanitizeLegacyPortalText(text = '') {
     .replace(/\/alchemy\b/gi, '/luyendan')
     .replace(/\/clan\b/gi, '/giatoc')
     .replace(/\/quest\b/gi, '/nhiemvu')
-    .replace(/(Web\s*Logs?\s*\(?)\s*48\s*h(\)?)/gi, '$16 giờ$2')
+    .replace(/(Web\s*Logs?[^.\n]{0,40}?\(?)\s*48\s*h(\)?)/gi, '$16 giờ$2')
     .replace(/(lưu(?:\s+trữ)?\s+)48\s*(?:h|giờ)(?![\p{L}])/giu, '$16 giờ')
     .replace(/tài xỉu|đoán số/gi, 'minigame');
 }
@@ -368,7 +368,7 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
         image_url: safeR2('assets/cdn_webp/ql_shift_chef.webp') || safeR2('assets/quanli/icons/shop_supply_crate.webp'),
         steps: [
           { label: 'Ca Trực Vàng Chủ Quán (6 ca/ngày • 30p CD)', detail: 'Chọn Đứng Bếp Điều Vị (150–450 LT, Cá Tươi nhân 1.5x thưởng nóng + +30% LT/h), Tiếp Đón Khách Quý (200–600 LT + +20đ Thiện Cảm + 2x Sổ Khách Quý) hoặc Quảng Bá Lễ Hội (+35% Khách & +10% VIP).' },
-          { label: 'Bảo Dưỡng Quán & Độ Bền 100%', detail: 'Quán giảm 25% độ bền/ngày (đóng băng khi Nghỉ Phép); phí sửa 5%–10% doanh thu ngày. Bật Tự Động Bảo Dưỡng (<70% tự sửa) và giữ 100% độ bền nhận +3% LT, +5% Khách Quý.' },
+          { label: 'Bảo Dưỡng Quán & Độ Bền 90–100%', detail: 'Quán giảm 25% độ bền/ngày (đóng băng khi Nghỉ Phép); phí sửa 5%–10% doanh thu ngày. Bật Tự Động Bảo Dưỡng (<70% tự sửa) và giữ 90–100% độ bền nhận +3% LT, +5% Khách Quý.' },
           { label: 'Tiếp Tế Nguyên Liệu & Tiên Ngư (24h)', detail: 'Dùng Gói 1 (50 Linh Quả), Gói 2 (Thanh Tâm Đan/120 Linh Quả), Gói 3 (Hồng Mông Tạo Hóa Đan) và Hộp Tiếp Tế Tiên Ngư từ /cauca (+25% LT & +25% VIP, +8% quán ẩm thực).' },
           { label: 'Trạng Thái Tạm Dừng & Hoạt Động /nhiemvu', detail: 'Tự động tạm dừng mua sắm và đóng băng Khó Chịu khi bật Nghỉ Phép, đi /explorer hoặc Trọng Thương. Mọi thao tác Thu tiền, Ca Trực, Tiếp Tế, Bảo Dưỡng & Nạp Ví Bé đều tính tiến độ /nhiemvu.' },
         ],
@@ -455,7 +455,7 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
       { id: 'hon_nguyen_laws', category: 'Hồn Nguyên', title: 'Quy Tắc Hồn Nguyên (Law 1 & Law 2)', summary: 'Law 1 cân bằng nội chiến giữa các thực thể Hồn Nguyên (mirror damping); Law 2 bảo vệ ngưỡng tối thiểu trước các bậc thấp hơn.' },
       { id: 'enchant_tiers', category: 'Cường Hóa', title: 'Cường Hóa Bậc D -> S (Linh Thú & Pháp Bảo)', summary: 'Hệ thống cường hóa thống nhất 5 bậc D -> C -> B -> A -> S cho cả Linh Thú và Pháp Bảo thông qua lệnh /enchant.' },
       { id: 'web_battle_log', category: 'Chiến Đấu', title: 'Web Battle Log (6 Giờ • Giải Đấu 1 Giờ)', summary: 'Nhật ký chi tiết từng hiệp đấu của /battle, /testbuild, Tháp và /linhmach được lưu trên Web Log trong 6 giờ; riêng Giải Đấu /tournament lưu trong 1 giờ trước khi tự động hết hạn.' },
-      { id: 'shop_maintenance', category: 'Phố /quanli', title: 'Độ Bền Quán & Bảo Dưỡng (25%/Ngày)', summary: 'Quán giảm 25% độ bền mỗi ngày (tạm dừng khi Nghỉ Phép). Phí sửa từ 5% đến 10% doanh thu ngày theo cấp. Độ bền 100% cộng +3% LT và +5% Khách Quý.' },
+      { id: 'shop_maintenance', category: 'Phố /quanli', title: 'Độ Bền Quán & Bảo Dưỡng (25%/Ngày)', summary: 'Quán giảm 25% độ bền mỗi ngày (tạm dừng khi Nghỉ Phép). Phí sửa từ 5% đến 10% doanh thu ngày theo cấp. Độ bền 90–100% cộng +3% LT và +5% Khách Quý.' },
       { id: 'quanli_active_shifts', category: 'Phố /quanli', title: 'Ca Trực Vàng Chủ Quán (6 Ca/Ngày • 30p CD)', summary: 'Điều hành trực tiếp tại /quanli: Đứng Bếp (150–450 LT, kèm 1 Cá Tươi nhân 1.5× thưởng nóng + +30% LT/h 3h, max 6h), Tiếp Đón Khách Quý (200–600 LT + +20đ Thiện Cảm Pet Nhân Viên + 2× Sổ Khách Quý 3h, max 6h) và Quảng Bá Lễ Hội (+35% Lượng Khách & +10% VIP 3h, max 6h; ca đầu miễn phí, ca 2+ tốn 15 Linh Quả). Kết quả khóa phiên chống tải lại gian lận.' },
       { id: 'tien_ho_thuy_dieu', category: 'Câu Cá /cauca', title: 'Tiên Hồ Thùy Điếu & Lực Căng 2 Bước', summary: 'Hệ thống 7 Ngư Trường, 40 loài cá và 6 Thủy Quái Hải Vương. Đọc nhịp phao để bấm Giật Mạnh / Thả Dây / Thu Đều (+15–25% cân nặng khi khắc chuẩn; Pet Chính có cơ hội cứu dây khi lệch nhịp).' },
       { id: 'be_thuy_cung', category: 'Câu Cá /cauca', title: 'Bể Thủy Cung 6 Ô & Trần Cứng Chợ Cá 1.200 LT', summary: 'Trưng bày tối đa 6 loài cá nhận tối đa +6% EXP Chat/Voice, +6% Luck và +6% lợi tức Quán Hải Sản (0% chỉ số chiến đấu PvP). Chợ Cá giới hạn 1.200 LT/ngày sau mọi buff, phần dư chuyển sang Ngư Phù.' },

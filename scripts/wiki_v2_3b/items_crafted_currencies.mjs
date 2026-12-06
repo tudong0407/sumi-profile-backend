@@ -1,7 +1,7 @@
 /**
  * scripts/wiki_v2_3b/items_crafted_currencies.mjs
  * Kho Vật Phẩm Chế Tạo, Tiêu Hao & 9 Đơn Vị Tiền Tệ (SuMi Wiki Ver 2.3B — Phần 2B, 32 mục).
- * Tuyệt đối KHÔNG dùng emoji Unicode và KHÔNG dùng chuỗi cấm (/alchemy, /clan, /quest, 45%, 55%, 48 giờ, tài xỉu, đoán số).
+ * Tuyệt đối KHÔNG dùng emoji Unicode và KHÔNG dùng chuỗi legacy/cấm.
  */
 
 function mustR2(resolveR2, id, ...candidates) {
@@ -507,12 +507,12 @@ export function buildItemsGuidePartB(resolveR2) {
       rarity_key: 'epic',
       rarity_label: 'Tiên Phẩm',
       assets: ['assets/quanli/icons/shop_guestbook.webp'],
-      effect: 'Thước đo uy tín thương gia dùng xét Danh Hiệu Thương Hội và đua bảng xếp hạng /top quanli.',
+      effect: 'Thước đo uy tín thương gia dùng xét Danh Hiệu Thương Hội và đua bảng xếp hạng /top bang_xep_hang:merchant.',
       source: 'Tăng tỷ lệ thuận khi thu doanh thu và phục vụ khách tại 4 ô quán /quanli.',
-      how_to_use: 'Tự tích lũy theo doanh thu /quanli; xem thứ hạng qua lệnh /top bang_xep_hang:quanli.',
-      copy_cmd: '/top bang_xep_hang:quanli',
+      how_to_use: 'Tự tích lũy theo doanh thu /quanli; xem thứ hạng qua lệnh /top bang_xep_hang:merchant.',
+      copy_cmd: '/top bang_xep_hang:merchant',
       limit_tag: 'Tích lũy vĩnh viễn',
-      keywords: ['currency_merchant_score', 'diem thuong hoi', 'quanli', 'top quanli', 'danh hieu'],
+      keywords: ['currency_merchant_score', 'diem thuong hoi', 'quanli', 'top quanli', 'top merchant', 'danh hieu'],
     }),
     makeItem(resolveR2, {
       id: 'currency_bet_chips',
@@ -527,7 +527,7 @@ export function buildItemsGuidePartB(resolveR2) {
       how_to_use: 'Cược Cửa A/B, đổi đồ Quầy Chip hoặc rút về Linh Thạch (phí 5%).',
       copy_cmd: '/bet',
       limit_tag: 'Cược 50–5.000 • Rút 5%',
-      keywords: ['currency_bet_chips', 'chip dau truong', 'bet_chips', 'bet', 'quai doi chip'],
+      keywords: ['currency_bet_chips', 'chip dau truong', 'bet_chips', 'bet', 'quay doi chip'],
     }),
     makeItem(resolveR2, {
       id: 'currency_clan_treasury',
