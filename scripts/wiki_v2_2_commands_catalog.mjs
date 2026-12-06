@@ -875,7 +875,7 @@ export function buildCommandsCatalog() {
       name: '/use',
       group: 'Linh Thú & Trang Bị',
       usage: '/use [vat_pham] [nhom] [so_luong] [noi_dung]',
-      description: 'Sử dụng trực tiếp các vật phẩm tiêu hao: Thẻ Triệu Hồi Độc Nhất, Thẻ Chọn Thần Thoại, Thẻ Tẩy Trần Dung Luyện (xóa hồi chiêu 7 ngày Dung Luyện Độc Nhất), Thẻ Đổi Danh Hiệu (title_rename_card kèm noi_dung), 3 Thẻ Reset Đa Chế Độ Ver 2.3 (Thẻ Tẩy Tủy Tam Thú team_tower_reset_card — 1/ngày & chỉ dùng khi < F300; Thẻ Khai Mở Bí Cảnh dungeon_reset_card — 1/ngày; Thẻ Chiêu Chiến Vạn Giới tournament_reset_card — Lv.25+, 1/ngày & 2/tuần; tối đa 10 thẻ/loại trong túi, chỉ rớt chéo trong Ma Trận 10 Chế Độ), Thẻ Thiện Cảm Linh Thú (+250đ), 5 Món Ăn Tiên Trù từ /cauca, Đan/Thuốc tăng lực, Thẻ Reset Tháp Đơn và Thẻ Auto Farm.',
+      description: 'Sử dụng trực tiếp các vật phẩm tiêu hao: Thẻ Triệu Hồi Độc Nhất, Thẻ Chọn Thần Thoại, Thẻ Tẩy Trần Dung Luyện (xóa hồi chiêu 7 ngày Dung Luyện Độc Nhất), Thẻ Đổi Danh Hiệu (title_rename_card kèm noi_dung), 3 Thẻ Reset Đa Chế Độ Ver 2.3 (Thẻ Tẩy Tủy Tam Thú team_tower_reset_card — 1/ngày & chỉ dùng khi < F300; Thẻ Khai Mở Bí Cảnh dungeon_reset_card — 1/ngày; Thẻ Chiêu Chiến Vạn Giới tournament_reset_card — Lv.25+, 1/ngày & 2/tuần; tối đa 10 thẻ/loại trong túi, chỉ rớt chéo trong Ma Trận 10 Chế Độ), Thẻ Thiện Cảm Linh Thú (+250đ), 4 Món Ăn Tiên Trù từ /cauca (riêng Cá Nướng Hoàng Kim chọn trong /explorer), Đan/Thuốc tăng lực, Thẻ Reset Tháp Đơn và Thẻ Auto Farm.',
       guide: '/guides/#nhiemvu_reset',
       kpi: {
         cooldown: 'Không khóa',

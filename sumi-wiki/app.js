@@ -1089,13 +1089,13 @@ function highlightSearchTerms(text, rawQuery) {
   const rawRanges = [];
   const isWordChar = (c) => /[a-z0-9]/.test(c || '');
   for (const term of terms) {
-    const allowPrefixOnly = !term.includes(' ') && term.length >= 5;
     let pos = 0;
     while (pos <= folded.length - term.length) {
       const hit = folded.indexOf(term, pos);
       if (hit < 0) break;
       const before = hit > 0 ? folded[hit - 1] : '';
       const after = hit + term.length < folded.length ? folded[hit + term.length] : '';
+      const allowPrefixOnly = !term.includes(' ') && term.length >= 5 && before !== '/';
       const boundaryOk = allowPrefixOnly
         ? !isWordChar(before)
         : (!isWordChar(before) && !isWordChar(after));
@@ -4473,7 +4473,7 @@ function renderMePage() {
         breeding: { label: 'Đang sinh sản', cls: 'me-st-ready' },
         full: { label: 'Đầy cá con (Thu!)', cls: 'me-st-ready' },
         starving: { label: 'Đang đói', cls: 'me-st-warn' },
-        starving_critical: { label: 'Nguy kịch (>24h đói)', cls: 'me-st-danger' },
+        starving_critical: { label: 'Nguy kịch (>=48h đói)', cls: 'me-st-danger' },
       };
       const pondCells = Array.from({ length: pondMaxSlots }, (_, idx) => {
         const slotIdx = idx + 1;

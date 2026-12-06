@@ -3453,6 +3453,10 @@ details.faq-card[open].is-anchor-flash,
   .guides-search-input {
     font-size: 15px;
   }
+  .guides-search-input,
+  .guides-sec-head .btn-ghost.btn-sm {
+    min-height: 40px;
+  }
   .guides-tabs {
     padding: 5px;
     gap: 6px;
