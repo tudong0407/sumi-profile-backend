@@ -29,6 +29,9 @@ import * as economySvc from '../../src/services/economyService.js';
 import * as invSvc from '../../src/services/inventoryService.js';
 import * as specialShopSvc from '../../src/services/specialShopService.js';
 import * as useSvc from '../../src/services/useService.js';
+import * as roleConvertSvc from '../../src/services/roleConvertService.js';
+import { markUserAckedInCache } from '../../src/services/updateGateService.js';
+import { createTestServer } from '../helpers/testServer.js';
 import { V20_SHOPS } from '../../src/data/v20ShopCatalog.js';
 import { renderProfileCard } from '../../src/canvas/profileRenderer.js';
 
@@ -1102,5 +1105,448 @@ test('Step 4.5: /use supreme_role_box_30d prefers unowned, adds +30d with is_equ
     assert.equal(db3.state.user_inventory[0].quantity, 2, 'Box MUST NOT be consumed when ALL_SUPREME_ROLES_PERMANENT');
   } finally {
     useSvc.__setSupabaseMockForUse(undefined);
+  }
+});
+
+// =========================================================================
+// STEP 5: /roles Hub Backend, Quick Equip/Unequip & 2:1 Same-Tier Role Day Conversion
+// =========================================================================
+
+test('Step 5.1: formatDurationDaysHours, getConvertibleSourceRoles & getEligibleSameTierTargets helpers', () => {
+  const { DAY_MS, MIN_CONVERT_SOURCE_DAYS, MIN_KEEP_DAYS } = roleConvertSvc;
+  assert.equal(DAY_MS, 86400000);
+  assert.equal(MIN_CONVERT_SOURCE_DAYS, 14);
+  assert.equal(MIN_KEEP_DAYS, 1);
+
+  assert.equal(roleConvertSvc.formatDurationDaysHours(45 * DAY_MS), '45 ngày');
+  assert.equal(roleConvertSvc.formatDurationDaysHours(648000000), '7 ngày 12 giờ'); // 15d / 2 exact
+  assert.equal(roleConvertSvc.formatDurationDaysHours(14 * 3600000), '14 giờ');
+  assert.equal(roleConvertSvc.formatDurationDaysHours(0), '0 giờ');
+
+  const now = new Date('2026-12-07T12:00:00.000Z');
+  const nowMs = now.getTime();
+  const epicA = '1573577811786993756'; // Bát Hoang Phá Quân Chiến Thần (epic)
+  const epicB = '1573577799539892314'; // Cửu Tiêu Lôi Đình Bá Chủ (epic)
+  const epicC = '1573577805286080523'; // Thái Hư Tuyệt Ảnh Chân Quân (epic)
+  const mythicA = '1573185998857183253'; // Cửu Vĩ Thiên Hồ Thần Chủ (mythic)
+  const commonA = v24.SHOP_ROLE_PACKAGES[0].role_id;
+  const levelRoleId = cat.LEVEL_ROLE_MILESTONES[0].roleId;
+
+  const sampleRoles = [
+    { id: 1, role_id: levelRoleId, is_permanent: false, expires_at: new Date(nowMs + 90 * DAY_MS).toISOString() }, // Level role -> excluded
+    { id: 2, role_id: epicA, is_permanent: false, expires_at: new Date(nowMs + 60 * DAY_MS).toISOString(), is_equipped: true, equipped_slot: 1 },
+    { id: 3, role_id: epicB, is_permanent: true, expires_at: null, is_equipped: false }, // Permanent -> excluded
+    { id: 4, role_id: epicC, is_permanent: false, expires_at: new Date(nowMs + 13 * DAY_MS).toISOString() }, // < 14d -> excluded
+    { id: 5, role_id: mythicA, is_permanent: false, expires_at: new Date(nowMs + 30 * DAY_MS).toISOString() },
+    { id: 6, role_id: commonA, is_permanent: false, expires_at: new Date(nowMs + 180 * DAY_MS).toISOString() },
+  ];
+
+  const convertible = roleConvertSvc.getConvertibleSourceRoles(sampleRoles, now);
+  assert.deepEqual(
+    convertible.map((r) => r.role_id),
+    [mythicA, epicA, commonA],
+    'Must exclude level/permanent/<14d roles and sort by rarity desc then remMs desc',
+  );
+
+  // Eligible same-tier targets for epicA: 12 epic - 1 source (epicA) - 1 permanent owned (epicB) = 10
+  const epicTargets = roleConvertSvc.getEligibleSameTierTargets(epicA, sampleRoles, now);
+  assert.equal(epicTargets.length, 10);
+  assert.equal(epicTargets.some((t) => t.role_id === epicA), false);
+  assert.equal(epicTargets.some((t) => t.role_id === epicB), false);
+  assert.equal(epicTargets.every((t) => t.rarity_key === 'epic'), true);
+
+  // Eligible same-tier targets for commonA (24 common roles): 23 <= 24 (fits 1 single Discord Select Menu)
+  const commonTargets = roleConvertSvc.getEligibleSameTierTargets(commonA, sampleRoles, now);
+  assert.equal(commonTargets.length, 23);
+  assert.ok(commonTargets.length <= 24);
+});
+
+test('Step 5.2: convertSameTierRoleDays & previewSameTierRoleConversion enforce all hard guards with ZERO DB writes on rejection', async () => {
+  const { DAY_MS } = roleConvertSvc;
+  const uid = '999000000000000501';
+  const now = new Date('2026-12-07T12:00:00.000Z');
+  const nowMs = now.getTime();
+
+  const epicSrc = '1573577811786993756'; // Bát Hoang Phá Quân Chiến Thần (epic)
+  const epicTgtPerm = '1573577799539892314'; // Cửu Tiêu Lôi Đình Bá Chủ (epic)
+  const epicShort = '1573577805286080523'; // Thái Hư Tuyệt Ảnh Chân Quân (epic)
+  const epicTargetOpen = '1573577808867762186'; // Thiên Kim Vạn Bảo Các Chủ (epic)
+  const mythicOther = '1573185998857183253'; // mythic
+
+  const makeMockWithGuard = () => createInMemSupabaseMock({
+    users: [{ user_id: uid, username: 'GuardTester', level: 80 }],
+    user_roles: [
+      { id: 1, user_id: uid, role_id: epicSrc, role_name: '« Bát Hoang Phá Quân Chiến Thần »', is_permanent: false, expires_at: new Date(nowMs + 40 * DAY_MS).toISOString(), is_equipped: false },
+      { id: 2, user_id: uid, role_id: epicTgtPerm, role_name: '« Cửu Tiêu Lôi Đình Bá Chủ »', is_permanent: true, expires_at: null, is_equipped: false },
+      { id: 3, user_id: uid, role_id: epicShort, role_name: '« Thái Hư Tuyệt Ảnh Chân Quân »', is_permanent: false, expires_at: new Date(nowMs + 13 * DAY_MS).toISOString(), is_equipped: false },
+    ],
+  });
+
+  try {
+    const db = makeMockWithGuard();
+    const snapshotBefore = JSON.stringify(db.state.user_roles);
+    roleConvertSvc.__setSupabaseMockForRoleConvert(db);
+
+    // 1. Permanent source -> 400 SOURCE_PERMANENT_FORBIDDEN
+    const permSrc = await roleConvertSvc.convertSameTierRoleDays(uid, { sourceRoleId: epicTgtPerm, targetRoleId: epicTargetOpen, mode: 'half', now });
+    assert.equal(permSrc.success, false);
+    assert.equal(permSrc.status, 400);
+    assert.equal(permSrc.error, 'SOURCE_PERMANENT_FORBIDDEN');
+
+    // 2. Permanent target -> 400 TARGET_ALREADY_PERMANENT
+    const permTgt = await roleConvertSvc.convertSameTierRoleDays(uid, { sourceRoleId: epicSrc, targetRoleId: epicTgtPerm, mode: '30d', now });
+    assert.equal(permTgt.success, false);
+    assert.equal(permTgt.status, 400);
+    assert.equal(permTgt.error, 'TARGET_ALREADY_PERMANENT');
+
+    // 3. Cross-tier -> 400 TIER_MISMATCH
+    const crossTier = await roleConvertSvc.convertSameTierRoleDays(uid, { sourceRoleId: epicSrc, targetRoleId: mythicOther, mode: 'half', now });
+    assert.equal(crossTier.success, false);
+    assert.equal(crossTier.status, 400);
+    assert.equal(crossTier.error, 'TIER_MISMATCH');
+
+    // 4. Source < 14d -> 400 SOURCE_DURATION_TOO_SHORT
+    const tooShort = await roleConvertSvc.convertSameTierRoleDays(uid, { sourceRoleId: epicShort, targetRoleId: epicTargetOpen, mode: 'half', now });
+    assert.equal(tooShort.success, false);
+    assert.equal(tooShort.status, 400);
+    assert.equal(tooShort.error, 'SOURCE_DURATION_TOO_SHORT');
+
+    // 5. Same role -> 400 SAME_ROLE_FORBIDDEN
+    const sameRole = await roleConvertSvc.convertSameTierRoleDays(uid, { sourceRoleId: epicSrc, targetRoleId: epicSrc, mode: 'half', now });
+    assert.equal(sameRole.success, false);
+    assert.equal(sameRole.status, 400);
+    assert.equal(sameRole.error, 'SAME_ROLE_FORBIDDEN');
+
+    // 6. Preset 60d when only 40d left -> 400 INSUFFICIENT_REMAINING_DAYS
+    const overCut = await roleConvertSvc.convertSameTierRoleDays(uid, { sourceRoleId: epicSrc, targetRoleId: epicTargetOpen, mode: '60d', now });
+    assert.equal(overCut.success, false);
+    assert.equal(overCut.status, 400);
+    assert.equal(overCut.error, 'INSUFFICIENT_REMAINING_DAYS');
+
+    // 7. Custom 40d when 40d left (leaves 0d < 1d min keep) -> 400 INSUFFICIENT_REMAINING_DAYS
+    const customNoKeep = await roleConvertSvc.convertSameTierRoleDays(uid, { sourceRoleId: epicSrc, targetRoleId: epicTargetOpen, mode: 'custom', customDays: 40, now });
+    assert.equal(customNoKeep.success, false);
+    assert.equal(customNoKeep.status, 400);
+    assert.equal(customNoKeep.error, 'INSUFFICIENT_REMAINING_DAYS');
+
+    // 8. Custom < 14d -> 400 INVALID_CUSTOM_DAYS
+    const customSmall = await roleConvertSvc.convertSameTierRoleDays(uid, { sourceRoleId: epicSrc, targetRoleId: epicTargetOpen, mode: 'custom', customDays: 10, now });
+    assert.equal(customSmall.success, false);
+    assert.equal(customSmall.status, 400);
+    assert.equal(customSmall.error, 'INVALID_CUSTOM_DAYS');
+
+    // ZERO DB writes occurred across all 8 rejected calls!
+    assert.equal(JSON.stringify(db.state.user_roles), snapshotBefore, 'Rejected conversions MUST perform ZERO DB writes');
+
+    // Preview on valid pair (40d remaining): 30d allowed, 60d/90d false, half & all true
+    const preview = await roleConvertSvc.previewSameTierRoleConversion(uid, { sourceRoleId: epicSrc, targetRoleId: epicTargetOpen, now });
+    assert.equal(preview.success, true);
+    assert.equal(preview.can_cut_30d, 'true');
+    assert.equal(preview.can_cut_60d, 'false');
+    assert.equal(preview.can_cut_90d, 'false');
+    assert.equal(preview.can_cut_half, 'true');
+    assert.equal(preview.can_cut_all, 'true');
+    assertNoUnicodeEmoji(preview.title, 'preview:title');
+    assertNoUnicodeEmoji(preview.description, 'preview:description');
+  } finally {
+    roleConvertSvc.__setSupabaseMockForRoleConvert(undefined);
+  }
+});
+
+test('Step 5.3: convertSameTierRoleDays exact math (180d->90d/+45d, odd 15d->7d 12h exact ms, mode=all equipped slot handoff)', async () => {
+  const { DAY_MS } = roleConvertSvc;
+  const uid = '999000000000000502';
+  const now = new Date('2026-12-07T12:00:00.000Z');
+  const nowMs = now.getTime();
+
+  const chienThan = '1573577811786993756'; // Bát Hoang Phá Quân Chiến Thần (epic)
+  const targetEpic1 = '1573577799539892314'; // Cửu Tiêu Lôi Đình Bá Chủ (epic)
+  const targetEpic2 = '1573577805286080523'; // Thái Hư Tuyệt Ảnh Chân Quân (epic)
+
+  try {
+    // Case A: User's exact example — 180d Chiến Thần cut 90d -> source 90d, target +45d
+    const dbA = createInMemSupabaseMock({
+      users: [{ user_id: uid, username: 'MathTester', level: 80 }],
+      user_roles: [
+        { id: 1, user_id: uid, role_id: chienThan, role_name: '« Bát Hoang Phá Quân Chiến Thần »', is_permanent: false, expires_at: new Date(nowMs + 180 * DAY_MS).toISOString(), is_equipped: true, equipped_slot: 1 },
+      ],
+    });
+    roleConvertSvc.__setSupabaseMockForRoleConvert(dbA);
+
+    const res90 = await roleConvertSvc.convertSameTierRoleDays(uid, {
+      sourceRoleId: chienThan,
+      targetRoleId: targetEpic1,
+      mode: '90d',
+      now,
+    });
+    assert.equal(res90.success, true);
+    assert.equal(res90.cut_ms, 90 * DAY_MS);
+    assert.equal(res90.grant_ms, 45 * DAY_MS);
+    assert.equal(res90.cut_label, '90 ngày');
+    assert.equal(res90.grant_label, '45 ngày');
+    assert.equal(res90.source_remaining_label, '90 ngày');
+    assert.equal(res90.target_total_label, '45 ngày');
+    assert.equal(res90.revoke_discord_role_id, '');
+    assert.equal(res90.grant_discord_role_id, '');
+    assert.equal(res90.has_revoke_role, 'false');
+    assert.equal(res90.has_grant_role, 'false');
+    assertNoUnicodeEmoji(res90.title, 'convert90:title');
+    assertNoUnicodeEmoji(res90.description, 'convert90:description');
+
+    const srcAfter90 = dbA.state.user_roles.find((r) => r.role_id === chienThan);
+    const tgtAfter90 = dbA.state.user_roles.find((r) => r.role_id === targetEpic1);
+    assert.equal(Date.parse(srcAfter90.expires_at), nowMs + 90 * DAY_MS);
+    assert.equal(Date.parse(tgtAfter90.expires_at), nowMs + 45 * DAY_MS);
+    assert.equal(tgtAfter90.is_equipped, false);
+    assert.equal(tgtAfter90.source, 'role_convert');
+
+    // Case B: Odd custom days (15d) -> exact 7 ngày 12 giờ = 648,000,000ms (0 hour loss!) stacked onto targetEpic1 (45d -> 52d 12h)
+    const resOdd = await roleConvertSvc.convertSameTierRoleDays(uid, {
+      sourceRoleId: chienThan,
+      targetRoleId: targetEpic1,
+      mode: 'custom',
+      customDays: 15,
+      now,
+    });
+    assert.equal(resOdd.success, true);
+    assert.equal(resOdd.cut_ms, 15 * DAY_MS);
+    assert.equal(resOdd.grant_ms, 648000000);
+    assert.equal(resOdd.grant_label, '7 ngày 12 giờ');
+    assert.equal(resOdd.source_remaining_label, '75 ngày');
+    assert.equal(resOdd.target_total_label, '52 ngày 12 giờ');
+    const tgtAfterOdd = dbA.state.user_roles.find((r) => r.role_id === targetEpic1);
+    assert.equal(Date.parse(tgtAfterOdd.expires_at), nowMs + 45 * DAY_MS + 648000000);
+
+    // Case C: mode === 'all' on equipped source (slot #2) -> deletes source, returns revoke_discord_role_id, auto-equips target into exact slot #2 & returns grant_discord_role_id
+    const dbC = createInMemSupabaseMock({
+      users: [{ user_id: uid, username: 'HandoffTester', level: 80 }],
+      user_roles: [
+        { id: 10, user_id: uid, role_id: chienThan, role_name: '« Bát Hoang Phá Quân Chiến Thần »', is_permanent: false, expires_at: new Date(nowMs + 31 * DAY_MS).toISOString(), is_equipped: true, equipped_slot: 2 },
+      ],
+    });
+    roleConvertSvc.__setSupabaseMockForRoleConvert(dbC);
+
+    const resAll = await roleConvertSvc.convertSameTierRoleDays(uid, {
+      sourceRoleId: chienThan,
+      targetRoleId: targetEpic2,
+      mode: 'all',
+      now,
+    });
+    assert.equal(resAll.success, true);
+    assert.equal(resAll.cut_ms, 31 * DAY_MS);
+    assert.equal(resAll.grant_ms, Math.floor((31 * DAY_MS) / 2)); // 15d 12h
+    assert.equal(resAll.grant_label, '15 ngày 12 giờ');
+    assert.equal(resAll.revoke_discord_role_id, chienThan);
+    assert.equal(resAll.grant_discord_role_id, targetEpic2);
+    assert.equal(resAll.has_revoke_role, 'true');
+    assert.equal(resAll.has_grant_role, 'true');
+    assert.equal(dbC.state.user_roles.some((r) => r.role_id === chienThan), false, 'Source row must be deleted on mode=all');
+    const handedOff = dbC.state.user_roles.find((r) => r.role_id === targetEpic2);
+    assert.ok(handedOff);
+    assert.equal(handedOff.is_equipped, true);
+    assert.equal(handedOff.equipped_slot, 2, 'Target must inherit exact equipped_slot #2');
+    assertNoUnicodeEmoji(resAll.title, 'convertAll:title');
+    assertNoUnicodeEmoji(resAll.description, 'convertAll:description');
+    assert.equal(/\u00A0{3,}↳|\s{4,}↳/.test(resAll.description), false, 'convertAll description must have ZERO 2-level ↳ nesting');
+
+    // Case D: mode === 'all' when target is ALREADY equipped at slot #1 and source is at slot #2 -> revokes source, keeps target at slot #1, grant_discord_role_id === ''
+    const dbD = createInMemSupabaseMock({
+      users: [{ user_id: uid, username: 'AlreadyEqTester', level: 80 }],
+      user_roles: [
+        { id: 11, user_id: uid, role_id: targetEpic1, role_name: '« Cửu Tiêu Lôi Đình Bá Chủ »', is_permanent: false, expires_at: new Date(nowMs + 20 * DAY_MS).toISOString(), is_equipped: true, equipped_slot: 1 },
+        { id: 12, user_id: uid, role_id: chienThan, role_name: '« Bát Hoang Phá Quân Chiến Thần »', is_permanent: false, expires_at: new Date(nowMs + 30 * DAY_MS).toISOString(), is_equipped: true, equipped_slot: 2 },
+      ],
+    });
+    roleConvertSvc.__setSupabaseMockForRoleConvert(dbD);
+
+    const resAlreadyEq = await roleConvertSvc.convertSameTierRoleDays(uid, {
+      sourceRoleId: chienThan,
+      targetRoleId: targetEpic1,
+      mode: 'all',
+      now,
+    });
+    assert.equal(resAlreadyEq.success, true);
+    assert.equal(resAlreadyEq.revoke_discord_role_id, chienThan);
+    assert.equal(resAlreadyEq.grant_discord_role_id, '');
+    assert.equal(resAlreadyEq.has_revoke_role, 'true');
+    assert.equal(resAlreadyEq.has_grant_role, 'false');
+    const keptTarget = dbD.state.user_roles.find((r) => r.role_id === targetEpic1);
+    assert.equal(keptTarget.is_equipped, true);
+    assert.equal(keptTarget.equipped_slot, 1, 'Already-equipped target must preserve its original slot #1');
+    assert.equal(Date.parse(keptTarget.expires_at), nowMs + 35 * DAY_MS);
+
+    // Raw source check: 0 Unicode emojis in src/services/roleConvertService.js
+    const rcSource = fs.readFileSync(path.resolve('src/services/roleConvertService.js'), 'utf8');
+    assertNoUnicodeEmoji(rcSource, 'src/services/roleConvertService.js');
+  } finally {
+    roleConvertSvc.__setSupabaseMockForRoleConvert(undefined);
+  }
+});
+
+test('Step 5.4: toggleEquipRoleFromHub equips into free slot, blocks 400 ROLE_SLOTS_FULL, and unequips cleanly', async () => {
+  const { DAY_MS } = roleConvertSvc;
+  const uid = '999000000000000503';
+  const now = new Date('2026-12-07T12:00:00.000Z');
+  const futureIso = new Date(now.getTime() + 30 * DAY_MS).toISOString();
+  const r1 = v24.CHITON_ROLES[0].role_id;
+  const r2 = v24.CHITON_ROLES[1].role_id;
+
+  try {
+    // Lv.10 -> maxRoleSlots = 1
+    const db = createInMemSupabaseMock({
+      users: [{ user_id: uid, username: 'ToggleTester', level: 10 }],
+      user_roles: [
+        { id: 1, user_id: uid, role_id: r1, role_name: v24.CHITON_ROLES[0].name, is_permanent: true, expires_at: null, is_equipped: false, equipped_slot: null },
+        { id: 2, user_id: uid, role_id: r2, role_name: v24.CHITON_ROLES[1].name, is_permanent: false, expires_at: futureIso, is_equipped: false, equipped_slot: null },
+      ],
+    });
+    roleConvertSvc.__setSupabaseMockForRoleConvert(db);
+
+    // 1. Equip r1 -> slot 1, grant_discord_role_id = r1
+    const eq1 = await roleConvertSvc.toggleEquipRoleFromHub(uid, { roleId: r1, now });
+    assert.equal(eq1.success, true);
+    assert.equal(eq1.action, 'equipped');
+    assert.equal(eq1.slot, 1);
+    assert.equal(eq1.grant_discord_role_id, r1);
+    assert.equal(eq1.revoke_discord_role_id, '');
+    assert.equal(eq1.has_grant_role, 'true');
+    assert.equal(eq1.has_revoke_role, 'false');
+    assertNoUnicodeEmoji(eq1.title, 'toggle:eq:title');
+    assertNoUnicodeEmoji(eq1.description, 'toggle:eq:description');
+
+    // 2. Equip r2 when 1/1 slot full -> 400 ROLE_SLOTS_FULL listing r1
+    const fullErr = await roleConvertSvc.toggleEquipRoleFromHub(uid, { roleId: r2, now });
+    assert.equal(fullErr.success, false);
+    assert.equal(fullErr.status, 400);
+    assert.equal(fullErr.error, 'ROLE_SLOTS_FULL');
+    assert.ok(fullErr.description.includes(v24.CHITON_ROLES[0].name), 'ROLE_SLOTS_FULL must list currently equipped role');
+    assertNoUnicodeEmoji(fullErr.title, 'toggle:full:title');
+    assertNoUnicodeEmoji(fullErr.description, 'toggle:full:description');
+
+    // 3. Toggle r1 again -> unequip, revoke_discord_role_id = r1
+    const un1 = await roleConvertSvc.toggleEquipRoleFromHub(uid, { roleId: r1, now });
+    assert.equal(un1.success, true);
+    assert.equal(un1.action, 'unequipped');
+    assert.equal(un1.revoke_discord_role_id, r1);
+    assert.equal(un1.grant_discord_role_id, '');
+    assert.equal(un1.has_revoke_role, 'true');
+    assert.equal(un1.has_grant_role, 'false');
+    assertNoUnicodeEmoji(un1.title, 'toggle:un:title');
+    assertNoUnicodeEmoji(un1.description, 'toggle:un:description');
+    assert.equal(db.state.user_roles.find((r) => r.role_id === r1).is_equipped, false);
+    assert.equal(db.state.user_roles.find((r) => r.role_id === r1).equipped_slot, null);
+  } finally {
+    roleConvertSvc.__setSupabaseMockForRoleConvert(undefined);
+  }
+});
+
+test('Step 5.5: getUserRoles Hub enrichment & Express /api/roles/* endpoints (order, auth, targets, preview, convert, toggle)', async () => {
+  const { DAY_MS } = roleConvertSvc;
+  const uid = '999000000000000504';
+  const now = new Date('2026-12-07T12:00:00.000Z');
+  const nowMs = now.getTime();
+  const chienThan = '1573577811786993756';
+  const targetEpic = '1573577799539892314';
+  const supreme0 = v24.CHITON_ROLES[0].role_id;
+
+  const db = createInMemSupabaseMock({
+    users: [{ user_id: uid, username: 'HubTester', level: 80 }],
+    user_roles: [
+      { id: 1, user_id: uid, role_id: supreme0, role_name: v24.CHITON_ROLES[0].name, is_permanent: true, expires_at: null, is_equipped: true, equipped_slot: 1 },
+      { id: 2, user_id: uid, role_id: chienThan, role_name: '« Bát Hoang Phá Quân Chiến Thần »', is_permanent: false, expires_at: new Date(nowMs + 90 * DAY_MS).toISOString(), is_equipped: false, equipped_slot: null },
+    ],
+  });
+
+  const prevKey = process.env.BACKEND_API_KEY;
+  let testServer = null;
+  try {
+    invSvc.__setSupabaseMockForInventory(db);
+    roleConvertSvc.__setSupabaseMockForRoleConvert(db);
+    markUserAckedInCache(uid);
+
+    // 1. Direct getUserRoles Hub enrichment check
+    const hub = await invSvc.getUserRoles(uid, { now });
+    assert.equal(hub.success, true);
+    assert.equal(hub.max_role_slots, 5);
+    assert.equal(hub.equipped_count, 1);
+    assert.equal(hub.convertible_count, 1);
+    assert.equal(hub.has_convertible, 'true');
+    assert.equal(hub.owned_options.length, 2);
+    assert.equal(hub.owned_options[0].value, supreme0, 'Equipped role must sort first in owned_options');
+    assert.equal(hub.convertible_options.length, 1);
+    assert.equal(hub.convertible_options[0].value, chienThan);
+    assertNoUnicodeEmoji(hub.filter_summary, 'getUserRoles:filter_summary');
+    assertNoUnicodeEmoji(hub.summary, 'getUserRoles:summary');
+    for (const opt of [...hub.owned_options, ...hub.convertible_options]) {
+      assertNoUnicodeEmoji(opt.label, 'getUserRoles:opt:label');
+      assertNoUnicodeEmoji(opt.description, 'getUserRoles:opt:desc');
+      assert.ok(opt.label.length <= 100 && opt.description.length <= 100);
+    }
+
+    // 2. Express routes (static paths BEFORE /api/roles/:userId + requireBackendApiKey on POST)
+    process.env.BACKEND_API_KEY = 'step5-secret-key';
+    testServer = await createTestServer();
+
+    // GET /api/roles/convert-targets/:userId must NOT be swallowed by /api/roles/:userId
+    const tgtRes = await testServer.fetch(`/api/roles/convert-targets/${uid}?sourceRoleId=${chienThan}`);
+    assert.equal(tgtRes.status, 200);
+    const tgtJson = await tgtRes.json();
+    assert.equal(tgtJson.success, true);
+    assert.equal(tgtJson.source_role_id, chienThan);
+    assert.equal(tgtJson.has_targets, 'true');
+    assert.equal(tgtJson.target_options.length, 11); // 12 epic - 1 source
+    assert.ok(tgtJson.target_options.length <= 24);
+
+    // POST routes enforce x-api-key -> 401 without key
+    for (const ep of ['/api/roles/convert-preview', '/api/roles/convert-days', '/api/roles/toggle-equip']) {
+      const unauth = await testServer.fetch(ep, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: uid }),
+      });
+      assert.equal(unauth.status, 401, `${ep} must require x-api-key`);
+    }
+
+    // POST /api/roles/convert-preview with key -> 200
+    const prevRes = await testServer.fetch('/api/roles/convert-preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-api-key': 'step5-secret-key' },
+      body: JSON.stringify({ userId: uid, sourceRoleId: chienThan, targetRoleId: targetEpic }),
+    });
+    assert.equal(prevRes.status, 200);
+    const prevJson = await prevRes.json();
+    assert.equal(prevJson.success, true);
+    assert.equal(prevJson.can_cut_30d, 'true');
+    assert.equal(prevJson.can_cut_60d, 'true');
+
+    // POST /api/roles/toggle-equip with key -> equips chienThan into slot 2
+    const togRes = await testServer.fetch('/api/roles/toggle-equip', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-api-key': 'step5-secret-key' },
+      body: JSON.stringify({ userId: uid, roleId: chienThan }),
+    });
+    assert.equal(togRes.status, 200);
+    const togJson = await togRes.json();
+    assert.equal(togJson.success, true);
+    assert.equal(togJson.action, 'equipped');
+    assert.equal(togJson.slot, 2);
+    assert.equal(togJson.grant_discord_role_id, chienThan);
+
+    // POST /api/roles/convert-days with key (mode: '30d') -> +15d to targetEpic
+    const convRes = await testServer.fetch('/api/roles/convert-days', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-api-key': 'step5-secret-key' },
+      body: JSON.stringify({ userId: uid, sourceRoleId: chienThan, targetRoleId: targetEpic, mode: '30d' }),
+    });
+    assert.equal(convRes.status, 200);
+    const convJson = await convRes.json();
+    assert.equal(convJson.success, true);
+    assert.equal(convJson.grant_ms, 15 * DAY_MS);
+  } finally {
+    if (testServer) await testServer.close();
+    if (prevKey === undefined) delete process.env.BACKEND_API_KEY;
+    else process.env.BACKEND_API_KEY = prevKey;
+    invSvc.__setSupabaseMockForInventory(undefined);
+    roleConvertSvc.__setSupabaseMockForRoleConvert(undefined);
   }
 });

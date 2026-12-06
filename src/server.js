@@ -164,6 +164,12 @@ import {
   enchantTarget,
   invalidateInventoryCache,
 } from './services/inventoryService.js';
+import {
+  getConvertTargetsForUser,
+  previewSameTierRoleConversion,
+  convertSameTierRoleDays,
+  toggleEquipRoleFromHub,
+} from './services/roleConvertService.js';
 import { switchLoadout } from './services/loadoutService.js';
 import { getJobStatus, doJob } from './services/jobService.js';
 import {
@@ -987,6 +993,10 @@ app.get('/', (req, res) => {
       frames_list: 'GET /api/frames/:userId[?tab=owned|backgrounds|shop_frames|bond_frames&page=1]',
       equipment_list: 'GET /api/equipment/:userId[?sort=rarity_desc|rarity_asc|equipped&slot=all|weapon|gem|soul|equipped]',
       roles_list: 'GET /api/roles/:userId[?filter=all|equipped|permanent|timed&sort=rarity_desc|duration_desc]',
+      roles_convert_targets: 'GET /api/roles/convert-targets/:userId?sourceRoleId=...',
+      roles_convert_preview: 'POST /api/roles/convert-preview',
+      roles_convert_days: 'POST /api/roles/convert-days',
+      roles_toggle_equip: 'POST /api/roles/toggle-equip',
       equip: 'POST /api/equip',
       unequip: 'POST /api/unequip',
       dismantle: 'POST /api/dismantle',
@@ -2463,6 +2473,60 @@ app.get('/api/equipment/:userId', requireUpdateAck, async (req, res) => {
   } catch (err) {
     console.error('[Server] /api/equipment error:', err);
     return res.status(500).json({ success: false, error: 'EQUIPMENT_LIST_FAILED', message: err.message });
+  }
+});
+
+app.get('/api/roles/convert-targets/:userId', requireUpdateAck, async (req, res) => {
+  try {
+    const sourceRoleId = getCleanParam(req.query.sourceRoleId, req.query.source_role_id);
+    const result = await getConvertTargetsForUser(req.params.userId, sourceRoleId);
+    return res.status(result.status || (result.success ? 200 : 400)).json(result);
+  } catch (err) {
+    console.error('[Server] /api/roles/convert-targets error:', err);
+    return res.status(500).json({ success: false, error: 'ROLE_CONVERT_TARGETS_FAILED', message: sanitizePublicErrorMessage(err.message) });
+  }
+});
+
+app.post('/api/roles/convert-preview', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const userId = getCleanParam(body.userId, body.user_id);
+    const sourceRoleId = getCleanParam(body.sourceRoleId, body.source_role_id);
+    const targetRoleId = getCleanParam(body.targetRoleId, body.target_role_id);
+    const result = await previewSameTierRoleConversion(userId, { sourceRoleId, targetRoleId });
+    return res.status(result.status || (result.success ? 200 : 400)).json(result);
+  } catch (err) {
+    console.error('[Server] /api/roles/convert-preview error:', err);
+    return res.status(500).json({ success: false, error: 'ROLE_CONVERT_PREVIEW_FAILED', message: sanitizePublicErrorMessage(err.message) });
+  }
+});
+
+app.post('/api/roles/convert-days', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const userId = getCleanParam(body.userId, body.user_id);
+    const sourceRoleId = getCleanParam(body.sourceRoleId, body.source_role_id);
+    const targetRoleId = getCleanParam(body.targetRoleId, body.target_role_id);
+    const mode = getCleanParam(body.mode, 'half') || 'half';
+    const customDays = getCleanParam(body.customDays, body.custom_days);
+    const result = await convertSameTierRoleDays(userId, { sourceRoleId, targetRoleId, mode, customDays });
+    return res.status(result.status || (result.success ? 200 : 400)).json(result);
+  } catch (err) {
+    console.error('[Server] /api/roles/convert-days error:', err);
+    return res.status(500).json({ success: false, error: 'ROLE_CONVERT_DAYS_FAILED', message: sanitizePublicErrorMessage(err.message) });
+  }
+});
+
+app.post('/api/roles/toggle-equip', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const userId = getCleanParam(body.userId, body.user_id);
+    const roleId = getCleanParam(body.roleId, body.role_id);
+    const result = await toggleEquipRoleFromHub(userId, { roleId });
+    return res.status(result.status || (result.success ? 200 : 400)).json(result);
+  } catch (err) {
+    console.error('[Server] /api/roles/toggle-equip error:', err);
+    return res.status(500).json({ success: false, error: 'ROLE_TOGGLE_EQUIP_FAILED', message: sanitizePublicErrorMessage(err.message) });
   }
 });
 

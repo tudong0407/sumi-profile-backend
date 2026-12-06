@@ -49,7 +49,8 @@ import {
   resolveEntityDisplayRarityKey,
   normalizeRarityKey,
 } from '../data/catalog.js';
-import { em, itemEmoji, petEmoji, tierEmoji, roleTierEmoji, elementEmoji, gradeEmoji, ringEmoji, domainEmoji, senseEmoji, realmEmojiById, farmEmoji, uiEm } from '../config/emojiHelper.js';
+import { em, itemEmoji, petEmoji, tierEmoji, roleTierEmoji, roleIconEmoji, elementEmoji, gradeEmoji, ringEmoji, domainEmoji, senseEmoji, realmEmojiById, farmEmoji, uiEm } from '../config/emojiHelper.js';
+import { getConvertibleSourceRoles, formatDurationDaysHours } from './roleConvertService.js';
 import { invalidateUniqueItemCard } from './staticAssetCacheService.js';
 import { getEffectiveLuckAndFortune, formatLuckSummaryLines } from './luckAndFortuneService.js';
 import { getUserBusyExplorationAssets } from './explorerService.js';
@@ -990,7 +991,7 @@ export async function getUserRoles(userId, options = {}) {
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
 
-  const { user } = await ensureUserInitialized(cleanId, {
+  const { user } = await ensureUserInitializedWithClient(supabase, cleanId, {
     username: pickCleanDisplayValue(options.username, options.fallbackUsername),
     avatarUrl: pickCleanDisplayValue(options.avatarUrl),
   });
@@ -1002,7 +1003,7 @@ export async function getUserRoles(userId, options = {}) {
     .eq('user_id', cleanId);
   if (error) throw new Error(`Failed loading user roles: ${error.message}`);
 
-  const now = new Date();
+  const now = options.now instanceof Date && Number.isFinite(options.now.getTime()) ? options.now : new Date();
   const expiredEquippedIds = (rawRoles || [])
     .filter((r) => !r.is_permanent && r.expires_at && new Date(r.expires_at) <= now && r.is_equipped)
     .map((r) => r.id);
@@ -1010,7 +1011,14 @@ export async function getUserRoles(userId, options = {}) {
     await supabase.from('user_roles').update({ is_equipped: false, equipped_slot: null }).in('id', expiredEquippedIds);
   }
 
-  let roles = (rawRoles || [])
+  const stripTags = (s) => String(s || '').replace(/<a?:[a-zA-Z0-9_]+:\d+>/g, '').replace(/\s+/g, ' ').trim();
+  const clampOpt = (s, maxLen = 100) => {
+    const clean = stripTags(s);
+    if (clean.length <= maxLen) return clean;
+    return `${clean.slice(0, Math.max(1, maxLen - 3)).trimEnd()}...`;
+  };
+
+  const allActiveRoles = (rawRoles || [])
     .filter((r) => r.is_permanent || !r.expires_at || new Date(r.expires_at) > now)
     .map((r) => {
       const roleMeta = ROLE_BY_ID[r.role_id];
@@ -1020,7 +1028,6 @@ export async function getUserRoles(userId, options = {}) {
       let rarity = roleMeta?.rarity || 'Phàm Phẩm';
       let discordPerms = roleMeta?.discord_perms || null;
       let detailedBuff = roleMeta ? (ROLE_BUFF_CONFIG[r.role_id] ? formatRoleBuffDetailedText(r.role_id) : null) : null;
-      const stripTags = (s) => String(s || '').replace(/<a?:[a-zA-Z0-9_]+:\d+>/g, '').replace(/\s+/g, ' ').trim();
       let compactSummary = stripTags(roleMeta?.perk || r.role_perk || '');
 
       if (lvlMilestone) {
@@ -1051,6 +1058,9 @@ export async function getUserRoles(userId, options = {}) {
 
       const hasDiscordPerms = Boolean(discordPerms && !discordPerms.startsWith('Không cấp quyền'));
       const remMs = r.is_permanent ? Infinity : (r.expires_at ? Math.max(0, new Date(r.expires_at).getTime() - now.getTime()) : 0);
+      const durationLabel = r.is_permanent
+        ? 'Vĩnh Viễn'
+        : (r.expires_at ? formatDurationDaysHours(remMs) : formatRoleDurationLabel(r, now));
       return {
         ...r,
         role_name: roleMeta?.name || lvlMilestone?.name || r.role_name,
@@ -1060,14 +1070,14 @@ export async function getUserRoles(userId, options = {}) {
         compact_summary: compactSummary,
         discord_perms: hasDiscordPerms ? discordPerms : null,
         detailed_buff: detailedBuff,
-        icon: roleTierEmoji(rarityKey),
-        duration_label: formatRoleDurationLabel(r, now),
+        icon: roleMeta ? roleIconEmoji(r.role_id) : roleTierEmoji(rarityKey),
+        duration_label: durationLabel,
         remaining_ms: remMs,
       };
     });
 
   const maxSlots = getMaxRoleSlotsByLevel(user.level || 1);
-  const equippedRoleIds = roles
+  const equippedRoleIds = allActiveRoles
     .filter((r) => r.is_equipped && (r.equipped_slot === null || r.equipped_slot === undefined || Number(r.equipped_slot) <= maxSlots))
     .map((r) => r.role_id);
   const activeBuffs = computeRoleBuffTotalsFromList(equippedRoleIds, user.level || 1);
@@ -1075,6 +1085,7 @@ export async function getUserRoles(userId, options = {}) {
   const filterMode = String(options.filter || 'all').trim().toLowerCase();
   const sortMode = String(options.sort || 'equipped_desc').trim().toLowerCase();
 
+  let roles = [...allActiveRoles];
   if (filterMode === 'equipped') roles = roles.filter((r) => r.is_equipped);
   else if (filterMode === 'unequipped') roles = roles.filter((r) => !r.is_equipped);
   else if (filterMode === 'permanent') roles = roles.filter((r) => r.is_permanent);
@@ -1092,7 +1103,35 @@ export async function getUserRoles(userId, options = {}) {
     return ((b.is_equipped ? 1 : 0) - (a.is_equipped ? 1 : 0)) || ((Number(a.equipped_slot) || 99) - (Number(b.equipped_slot) || 99)) || (rb - ra);
   });
 
-  const equippedCount = roles.filter((r) => r.is_equipped).length;
+  const equippedCount = allActiveRoles.filter((r) => r.is_equipped).length;
+  const convertibleRoles = getConvertibleSourceRoles(allActiveRoles, now);
+
+  const ownedPowerRolesSorted = allActiveRoles
+    .filter((r) => Boolean(ROLE_BY_ID[r.role_id]))
+    .sort((a, b) => (
+      ((b.is_equipped ? 1 : 0) - (a.is_equipped ? 1 : 0))
+      || ((Number(a.equipped_slot) || 99) - (Number(b.equipped_slot) || 99))
+      || ((RARITY_RANK[b.rarity_key] || 1) - (RARITY_RANK[a.rarity_key] || 1))
+      || (b.remaining_ms - a.remaining_ms)
+      || String(a.role_name).localeCompare(String(b.role_name), 'vi')
+    ));
+
+  const ownedOptions = ownedPowerRolesSorted.slice(0, 24).map((r) => {
+    const prefix = r.is_equipped ? `[Đang Đeo #${r.equipped_slot ?? '?'}] ` : '';
+    const actionHint = r.is_equipped ? 'Bấm để Tháo' : 'Bấm để Đeo';
+    return {
+      label: clampOpt(`${prefix}${r.role_name}`, 100),
+      value: String(r.role_id),
+      description: clampOpt(`${r.rarity} • ${r.duration_label} • ${actionHint}`, 100),
+    };
+  });
+
+  const convertibleOptions = convertibleRoles.slice(0, 24).map((r) => ({
+    label: clampOpt(r.role_name, 100),
+    value: String(r.role_id),
+    description: clampOpt(`${r.rarity} • Còn ${r.duration_label} • Chiết hạn 2:1 cùng cấp`, 100),
+  }));
+
   const paged = paginateFormattedLines(
     roles,
     (r) => {
@@ -1120,6 +1159,9 @@ export async function getUserRoles(userId, options = {}) {
   const activeBuffParts = [];
   if (activeBuffs.expBonusPct) activeBuffParts.push(`+${activeBuffs.expBonusPct}% EXP`);
   if (activeBuffs.dailyLtBonusPct) activeBuffParts.push(`+${activeBuffs.dailyLtBonusPct}% Daily LT`);
+  if (activeBuffs.farmLtBonusPct) activeBuffParts.push(`+${activeBuffs.farmLtBonusPct}% LT /farm`);
+  if (activeBuffs.quanliLtBonusPct) activeBuffParts.push(`+${activeBuffs.quanliLtBonusPct}% LT /quanli`);
+  if (activeBuffs.explorerLtBonusPct) activeBuffParts.push(`+${activeBuffs.explorerLtBonusPct}% LT /explorer`);
   if (activeBuffs.petPowerBonusPct) activeBuffParts.push(`+${activeBuffs.petPowerBonusPct}% Chiến Lực Pet`);
   if (activeBuffs.shopDiscountPct) activeBuffParts.push(`-${activeBuffs.shopDiscountPct}% Shop`);
   if (activeBuffs.gachaDiscountPct) activeBuffParts.push(`-${activeBuffs.gachaDiscountPct}% /roll`);
@@ -1143,6 +1185,10 @@ export async function getUserRoles(userId, options = {}) {
     total_count: roles.length,
     equipped_count: equippedCount,
     max_role_slots: maxSlots,
+    convertible_count: convertibleRoles.length,
+    has_convertible: convertibleRoles.length > 0 ? 'true' : 'false',
+    owned_options: ownedOptions,
+    convertible_options: convertibleOptions,
     active_buffs: activeBuffs,
     roles,
     filter_summary: `Slot: **${equippedCount}/${maxSlots}** • Lọc: **${filterMode}** • Tổng: **${roles.length}** • Trang **${paged.page}/${paged.totalPages}**\n\u00A0\u00A0↳ Tổng Buff Role (gồm Cảnh Giới): ${activeBuffSummary}`,
