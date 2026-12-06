@@ -1084,8 +1084,12 @@ async function runApplyIcons(iconDir) {
           { icon: dataUri },
           { allowApiError: true }
         );
-        if (patchOut?.apiStatus === 403 || patchOut?.response?.code === 50035 || patchOut?.response?.code === 50101) {
-          console.log(`  [WARN] Discord rejected role.icon (${patchOut.apiStatus}: ${JSON.stringify(patchOut.response)}). Skipping remaining role.icon uploads (Boost < 2), continuing WebP + App Emoji upload.`);
+        const errText = JSON.stringify(patchOut?.response || '');
+        const isBoostLock = patchOut?.apiStatus === 403
+          || patchOut?.response?.code === 50101
+          || (patchOut?.response?.code === 50035 && /ROLE_ICONS|boost|premium/i.test(errText));
+        if (isBoostLock) {
+          console.log(`  [WARN] Discord rejected role.icon (${patchOut.apiStatus}: ${errText}). Skipping remaining role.icon uploads (Boost < 2), continuing WebP + App Emoji upload.`);
           roleIconSupported = false;
           roleIconStatus = 'boost_locked';
         } else if (patchOut?.apiStatus >= 400 || patchOut?.httpStatus >= 400) {
@@ -1122,7 +1126,12 @@ async function runApplyIcons(iconDir) {
         await sleep(MUTATION_PACE_MS);
       }
 
-      customEmojis[entry.slug] = `<:${emojiName}:${emojiId}>`;
+      customEmojis[entry.slug] = {
+        id: String(emojiId),
+        name: emojiName,
+        animated: false,
+        tag: `<:${emojiName}:${emojiId}>`,
+      };
       processed++;
       console.log(
         `  [ICON ${String(i + 1).padStart(2, '0')}/65] ${entry.slug} | webp=${Math.round(webpBuf.length / 1024)}KB | png=${Math.round(pngBuf.length / 1024)}KB | role.icon=${roleIconStatus} | emoji=<:${emojiName}:${emojiId}>`
