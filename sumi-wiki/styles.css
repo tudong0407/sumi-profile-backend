@@ -113,7 +113,7 @@ body {
   border-bottom: 1px solid var(--border-subtle);
 }
 .header-inner {
-  max-width: 1420px;
+  max-width: 1440px;
   margin: 0 auto;
   padding: 9px 16px;
   display: flex;
@@ -1420,7 +1420,7 @@ input:focus, select:focus {
 .portal-placeholder { height: 120px; display: grid; place-items: center; color: #64748b; font-size: 13px; }
 
 /* Ver 2.2 Auth Header & Primary Button */
-.wiki-auth-slot { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wiki-auth-slot { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .btn-primary {
   display: inline-flex;
   align-items: center;
@@ -2467,6 +2467,11 @@ body[data-portal-page="guides"] .hero-strip {
   color: var(--text-muted);
 }
 
+.guides-search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
 #guides-search-clear {
   flex-shrink: 0;
 }
@@ -2657,26 +2662,6 @@ mark.search-hl {
   font-weight: 600;
 }
 
-@keyframes anchorFlash {
-  0% {
-    border-color: rgba(251, 191, 36, 0.92);
-    box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.24);
-  }
-  70% {
-    border-color: rgba(251, 191, 36, 0.56);
-    box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.1);
-  }
-  100% {
-    border-color: rgba(251, 191, 36, 0.34);
-    box-shadow: none;
-  }
-}
-
-.is-anchor-flash {
-  border-color: rgba(251, 191, 36, 0.62);
-  animation: anchorFlash 1.8s ease-out 1;
-}
-
 /* 2. Roadmap Stepper, Quest Matrix & Filter Chips */
 .roadmap-stepper {
   display: grid;
@@ -2824,6 +2809,7 @@ mark.search-hl {
 }
 
 details.faq-card {
+  display: block;
   padding: 0;
   gap: 0;
   overflow: hidden;
@@ -2998,6 +2984,28 @@ summary.faq-summary:focus-visible {
 .item-guide-card:hover {
   border-color: rgba(251, 191, 36, 0.36);
   transform: translateY(-2px);
+}
+
+@keyframes anchorFlash {
+  0% {
+    border-color: rgba(251, 191, 36, 0.92);
+    box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.24);
+  }
+  70% {
+    border-color: rgba(251, 191, 36, 0.56);
+    box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.1);
+  }
+  100% {
+    border-color: rgba(251, 191, 36, 0.34);
+    box-shadow: none;
+  }
+}
+
+.portal-card.is-anchor-flash,
+details.faq-card[open].is-anchor-flash,
+.item-guide-card.is-anchor-flash {
+  border-color: rgba(251, 191, 36, 0.62);
+  animation: anchorFlash 1.8s ease-out 1;
 }
 
 .item-guide-head {
@@ -3374,7 +3382,24 @@ summary.faq-summary:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+.me-progress-tile .portal-card-head strong {
+  margin-bottom: 0;
+  color: var(--text-primary);
+}
+
+.me-progress-tile p strong {
+  display: inline;
+  margin: 0;
+  font-size: inherit;
+  color: var(--text-primary);
+}
+
 /* Responsive Breakpoints for Ver 2.3B Components */
+@media (max-width: 1400px) {
+  .header-actions .kbd.hide-sm {
+    display: none;
+  }
+}
 @media (max-width: 1040px) {
   .items-guide-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3482,8 +3507,12 @@ summary.faq-summary:focus-visible {
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
+  .portal-card.is-anchor-flash,
+  details.faq-card[open].is-anchor-flash,
+  .item-guide-card.is-anchor-flash,
   .is-anchor-flash {
     animation: none !important;
+    box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.24);
   }
   summary.faq-summary::after {
     transition: none !important;
