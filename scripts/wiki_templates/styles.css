@@ -2079,11 +2079,164 @@ input:focus, select:focus {
 .me-st-warn { background: rgba(251, 191, 36, 0.2); color: #fde68a; }
 .me-st-danger { background: rgba(244, 63, 94, 0.22); color: #fecdd3; }
 .me-st-muted { background: rgba(148, 163, 184, 0.16); color: #cbd5e1; }
-.me-rec-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 7px; font-size: 12px; }
-.me-rec-cell { background: rgba(7, 4, 15, 0.65); border: 1px solid rgba(148, 163, 184, 0.14); border-radius: 8px; padding: 6px 8px; min-width: 0; }
-.me-rec-cell span { display: block; color: var(--text-muted); font-size: 10.5px; }
-.me-rec-cell strong { color: #f8fafc; font-size: 12px; overflow-wrap: anywhere; }
-.me-threat-line { margin: 2px 0 4px; font-size: 12.5px; color: #fde68a; font-weight: 600; }
+.portal-step .portal-card-head strong {
+  display: inline-block;
+  margin-bottom: 0;
+  color: var(--text-primary);
+  font-size: 14px;
+}
+.portal-step p strong {
+  display: inline;
+  margin: 0;
+  font-size: inherit;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.me-hl-rose { color: #fda4af !important; }
+.me-hl-gold { color: #fde68a !important; }
+.me-hl-jade { color: #6ee7b7 !important; }
+.me-hl-cyan { color: #7dd3fc !important; }
+.me-meta-sep { color: var(--text-muted); margin: 0 6px; }
+.me-advisor-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.me-next-floor-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+  border-color: rgba(244, 114, 182, 0.36);
+  margin-bottom: 14px;
+}
+.me-next-floor-card .portal-card-head strong {
+  color: #f9a8d4;
+  font-size: 15px;
+}
+.me-boss-meta-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 0;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.me-counter-line {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.me-tactic-line {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: #cbd5e1;
+}
+.me-synergy-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.me-synergy-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.32);
+  color: #a7f3d0;
+}
+.me-synergy-pill.is-matchup {
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.32);
+  color: #bae6fd;
+}
+.me-synergy-pill.is-warn {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(251, 191, 36, 0.35);
+  color: #fde68a;
+}
+.me-archetypes-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: stretch;
+}
+.me-arch-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 15px 16px;
+  height: 100%;
+  border-radius: 12px;
+}
+.me-arch-card .portal-card-head strong {
+  color: #f9a8d4;
+}
+.me-rec-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  font-size: 12px;
+  margin-top: auto;
+  padding-top: 6px;
+}
+.me-rec-grid--hero {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 2px;
+  padding-top: 0;
+}
+.me-rec-cell {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 4px;
+  background: var(--bg-obsidian);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 10px;
+  padding: 9px 11px;
+  min-width: 0;
+}
+.me-rec-cell span {
+  display: block;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.me-rec-cell strong {
+  display: block;
+  margin-bottom: 0;
+  color: #f8fafc;
+  font-size: 12.5px;
+  line-height: 1.4;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+.me-threat-line { margin: 0; font-size: 12.5px; line-height: 1.5; color: #fde68a; font-weight: 600; }
+@media (max-width: 960px) {
+  .me-archetypes-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 640px) {
+  .me-rec-grid,
+  .me-rec-grid--hero {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 400px) {
+  .me-rec-grid,
+  .me-rec-grid--hero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .me-empty-notice {
   background: rgba(56, 189, 248, 0.12);
   border: 1px solid rgba(56, 189, 248, 0.35);

@@ -16,7 +16,7 @@ import {
   ALCHEMY_SLOT2_FREE_LEVEL,
 } from '../data/v161AlchemyCatalog.js';
 import { V14_EXPLORER_MAP_BY_ID } from '../data/v14ExpansionCatalog.js';
-import { DOMAIN_TO_PET_ELEMENTS, evaluateSetBonus } from './battleEngine/setBonusEngine.js';
+import { DOMAIN_TO_PET_ELEMENTS, doesDomainMatchElement, evaluateSetBonus } from './battleEngine/setBonusEngine.js';
 import { computeBondTierState, computeBondBuffsForTier } from '../data/v18PetBondCatalog.js';
 import {
   getCurrentQuanliSeason,
@@ -1529,7 +1529,107 @@ function getDomainFitMultiplier(domainCatalogEntry, counterSet, avoidSet) {
   return 1.0;
 }
 
-export function buildTowerAdvisor({ petRows, itemRows, domainRows, towerFloor = 0 } = {}, options = {}) {
+const EXACT_ELEMENT_COUNTERS = Object.freeze({
+  Kim: { beats: ['Mộc'], weakTo: ['Hỏa', 'Lôi'] },
+  Mộc: { beats: ['Thổ'], weakTo: ['Kim'] },
+  Thổ: { beats: ['Thủy'], weakTo: ['Mộc'] },
+  Thủy: { beats: ['Hỏa'], weakTo: ['Thổ', 'Lôi'] },
+  Hỏa: { beats: ['Kim'], weakTo: ['Thủy'] },
+  Lôi: { beats: ['Thủy', 'Kim'], weakTo: [] },
+  Quang: { beats: ['Ám'], weakTo: ['Ám'] },
+  Ám: { beats: ['Quang'], weakTo: ['Quang'] },
+});
+
+const ARCHETYPE_COUNTER_HAX_REGEXES = Object.freeze({
+  loi_toc_pha_tran: [/miễn.*choáng|kháng.*choáng|kháng.*khống chế|miễn.*khống chế/i, /giảm.*sát thương|khiên|hộ thể/i, /hồi.*máu|hồi.*hp|sinh lực/i],
+  tho_kim_phan_don: [/xuyên.*def|xuyên.*giáp|phá.*giáp/i, /sát thương chuẩn|true/i, /kháng.*phản|hút.*máu|kháng.*dot/i],
+  hoa_doc_cam_hoi: [/thanh tẩy|xóa.*debuff|giải.*hiệu ứng/i, /kháng.*dot|kháng.*đốt|kháng.*độc/i, /khiên|hộ thể/i],
+  bang_thuy_khong_che: [/miễn.*khống chế|kháng.*đóng băng|thanh tẩy|giải/i, /tăng.*spd|cướp.*spd|đoạt.*tốc/i],
+  quang_am_thanh_tay: [/bất tử|diệt thần|chống.*tái sinh|tuyệt diệt/i, /giảm.*hồi máu|cấm.*hồi|đoạn hồi/i, /bạo kích|kết liễu/i],
+  hu_khong_xuyen_khien: [/tất trúng|chính xác|không thể né/i, /hồi.*máu|hút.*máu|hồi phục/i, /cướp.*spd|đoạt.*tốc/i],
+  hon_don_dao_ap: [/kháng.*chuẩn|kháng.*sát thương chuẩn/i, /bất tử|hộ mệnh|khiên/i, /đạo áp|hỗn độn|xuyên.*giáp/i],
+  moc_doc_hoi_sinh: [/giảm.*hồi máu|cấm.*hồi|đoạn hồi/i, /kháng.*dot|kháng.*độc|thanh tẩy/i, /kết liễu|bạo kích/i],
+  kiem_vuc_bao_kich: [/kháng.*bạo|giảm.*bạo|giảm.*atk/i, /phản.*đòn|phản.*trảm|khiên/i, /giảm.*sát thương/i],
+  thien_dao_chung_cuc: [/bất tử|diệt thần/i, /thanh tẩy|kháng.*dot/i, /xuyên.*giáp|xuyên.*khiên|kháng.*chuẩn/i],
+});
+
+function computeExactElementFit(entityElement, bossElement) {
+  const el = String(entityElement || '').trim();
+  const boss = String(bossElement || '').trim();
+  if (!el || !boss) return 1.0;
+  if (el === 'Hỗn Độn' || el === 'Hư Không') return 1.20;
+  if (boss === 'Hỗn Độn' || boss === 'Hư Không') return el === 'Quang' || el === 'Thổ' ? 1.08 : 1.0;
+  const spec = EXACT_ELEMENT_COUNTERS[el];
+  if (!spec) return 1.0;
+  if (spec.beats.includes(boss)) return el === 'Lôi' ? 1.30 : 1.26;
+  if (spec.weakTo.includes(boss)) return 0.72;
+  return 1.0;
+}
+
+function computeExactDomainFit(domainEntry, bossElement) {
+  const mapped = DOMAIN_TO_PET_ELEMENTS[String(domainEntry?.element || '').trim()] || [];
+  if (!mapped.length || !bossElement) return 1.0;
+  let best = 0;
+  let allWeak = true;
+  for (const el of mapped) {
+    const mult = computeExactElementFit(el, bossElement);
+    if (mult > best) best = mult;
+    if (mult >= 0.9) allWeak = false;
+  }
+  if (best > 1.05) return best;
+  if (allWeak) return 0.72;
+  return 1.0;
+}
+
+function scoreHaxCounterFit(haxText, archetypeId) {
+  const patterns = ARCHETYPE_COUNTER_HAX_REGEXES[archetypeId];
+  if (!patterns || !haxText) return { mult: 1.0, hits: 0 };
+  let hits = 0;
+  for (const re of patterns) {
+    if (re.test(haxText)) hits += 1;
+  }
+  if (hits >= 2) return { mult: 1.18, hits };
+  if (hits === 1) return { mult: 1.10, hits };
+  return { mult: 1.0, hits: 0 };
+}
+
+function describeElementMatchup(petElement, bossElement, counterSet) {
+  const el = String(petElement || '').trim();
+  if (!el) return 'Phối đội hình tiêu chuẩn';
+  if (el === 'Hỗn Độn' || el === 'Hư Không') return 'Dị tố Hỗn Độn (x1.20 & xuyên 60% DEF)';
+  if (bossElement) {
+    const mult = computeExactElementFit(el, bossElement);
+    if (mult >= 1.28) return `Khắc trực tiếp Hệ ${bossElement} (+30% ST)`;
+    if (mult >= 1.20) return `Khắc trực tiếp Hệ ${bossElement} (+25% ST)`;
+    if (mult <= 0.75) return `Lệch hệ ${bossElement} (bù bằng bậc/chỉ số)`;
+    return `Kèo cân hệ với ${bossElement}`;
+  }
+  if (counterSet?.has(el)) return `Khắc hệ mục tiêu (${el})`;
+  return 'Tối ưu lực chiến tổng';
+}
+
+function formatSetBonusSummary(setEval) {
+  if (!setEval?.active) return 'Phối đồ rời ưu tiên bậc/chỉ số cao';
+  const bits = [`+${setEval.statBonusPct}% chỉ số`];
+  if (setEval.defPiercePct > 0) bits.push(`+${setEval.defPiercePct}% xuyên giáp`);
+  if (setEval.bonusStartingLinhMach > 0) bits.push(`+${setEval.bonusStartingLinhMach} Linh Mạch`);
+  return `${setEval.label} (${bits.join(', ')})`;
+}
+
+export function buildTowerAdvisor({
+  petRows,
+  itemRows,
+  domainRows,
+  towerFloor = 0,
+  userPowerScore = 0,
+  busyPetIds = null,
+  busyEquipIds = null,
+  busyDomainIds = null,
+} = {}, options = {}) {
+  const busyPetSet = busyPetIds instanceof Set ? busyPetIds : new Set(Array.isArray(busyPetIds) ? busyPetIds.map(String) : []);
+  const busyEquipSet = busyEquipIds instanceof Set ? busyEquipIds : new Set(Array.isArray(busyEquipIds) ? busyEquipIds.map(String) : []);
+  const busyDomainSet = busyDomainIds instanceof Set ? busyDomainIds : new Set(Array.isArray(busyDomainIds) ? busyDomainIds.map(String) : []);
+
   const enrichedPets = (petRows || [])
     .filter((p) => p && Number(p.quantity ?? 1) > 0)
     .map((p) => {
@@ -1538,6 +1638,8 @@ export function buildTowerAdvisor({ petRows, itemRows, domainRows, towerFloor = 
       const isEvo = Boolean(p.is_evolved);
       const isUnique = Boolean(p.is_unique ?? meta.is_unique);
       const isFuyumi = p.pet_type === 'cuu_vi_hong_ho' || Boolean(meta.is_exclusive_fuyumi);
+      const evoDef = isEvo ? (isFuyumi ? FUYUMI_SUPREME_EVOLUTION : (ALL_PET_EVOLUTIONS[p.pet_type] || null)) : null;
+      const hnDef = isHn ? (ALL_V20_HON_NGUYEN_BY_PET[p.pet_type] || null) : null;
       const rk = isHn
         ? 'hon_nguyen'
         : (isFuyumi || meta.rarity_key === 'supreme')
@@ -1547,10 +1649,20 @@ export function buildTowerAdvisor({ petRows, itemRows, domainRows, towerFloor = 
             : isUnique
               ? 'unique_supreme'
               : (meta.rarity_key || p.rarity_key || 'common');
+      const st = String(p.status || 'ready').toLowerCase();
+      const isBusy = st === 'exploring' || st === 'injured' || busyPetSet.has(String(p.pet_id));
+      const haxText = [
+        meta.hax_skill,
+        meta.hax_description,
+        evoDef?.ultimate_name,
+        evoDef?.ultimate_description,
+        hnDef?.genesis_name,
+        hnDef?.genesis_description,
+      ].filter(Boolean).join(' ');
       return {
         pet_id: p.pet_id,
         pet_type: p.pet_type,
-        pet_name: p.pet_name || meta.pet_name || p.pet_type,
+        pet_name: p.pet_name || hnDef?.hon_nguyen_name || evoDef?.evolved_name || meta.pet_name || p.pet_type,
         element: p.element || meta.element || 'Kim',
         rarity_key: rk,
         level: Number(p.level || 1),
@@ -1560,6 +1672,8 @@ export function buildTowerAdvisor({ petRows, itemRows, domainRows, towerFloor = 
         is_unique: isUnique,
         is_evolved: isEvo,
         is_hon_nguyen: isHn,
+        is_busy: isBusy,
+        _hax_text: haxText,
       };
     });
 
@@ -1576,6 +1690,15 @@ export function buildTowerAdvisor({ petRows, itemRows, domainRows, towerFloor = 
         : isUnique
           ? 'unique_supreme'
           : (meta.rarity_key || 'common');
+      const isBusy = busyEquipSet.has(String(row.item_id)) && Number(row.quantity ?? 1) <= 1;
+      const haxText = [
+        meta.hax_skill,
+        meta.hax_description,
+        evoDef?.hax_skill,
+        evoDef?.hax_description,
+        evoDef?.ultimate_name,
+        evoDef?.ultimate_description,
+      ].filter(Boolean).join(' ');
       return {
         item_id: row.item_id,
         item_name: evoDef?.evolved_name || meta.item_name || row.item_id,
@@ -1586,6 +1709,8 @@ export function buildTowerAdvisor({ petRows, itemRows, domainRows, towerFloor = 
         is_evolved: isEvolved,
         enchant_grade: grade,
         grade_rank: GRADE_ORDER.indexOf(grade),
+        is_busy: isBusy,
+        _hax_text: haxText,
       };
     });
 
@@ -1596,63 +1721,215 @@ export function buildTowerAdvisor({ petRows, itemRows, domainRows, towerFloor = 
       const kind = row.entity_kind || (DOMAIN_BY_ID[id] ? 'domain' : DIVINE_SENSE_BY_ID[id] ? 'sense' : 'realm');
       const meta = kind === 'domain' ? DOMAIN_BY_ID[id] : kind === 'sense' ? DIVINE_SENSE_BY_ID[id] : DIVINE_REALM_BY_ID[id];
       const isUnique = Boolean(meta?.is_unique);
+      const isFuyumi = Boolean(meta?.is_exclusive_fuyumi);
+      const isBusy = busyDomainSet.has(String(id)) && Number(row.quantity ?? 1) <= 1;
+      const haxText = [meta?.hax_skill, meta?.hax_description, meta?.effect, meta?.description].filter(Boolean).join(' ');
       return {
         entity_id: id,
         entity_kind: kind,
         name: meta?.name || id,
         element: meta?.element || '',
-        rarity_key: isUnique ? 'unique_supreme' : (meta?.rarity_key || 'common'),
+        rarity_key: isFuyumi ? 'supreme' : (isUnique ? 'unique_supreme' : (meta?.rarity_key || 'common')),
         is_unique: isUnique,
+        is_exclusive_fuyumi: isFuyumi,
+        is_busy: isBusy,
+        _hax_text: haxText,
       };
     });
 
-  const pickBestPet = (counterSet, avoidSet) => {
-    if (enrichedPets.length === 0) return null;
-    const scored = enrichedPets.map((p) => {
-      const tierRank = RARITY_ORDER[p.rarity_key] || 1;
-      const gradeMult = getEnchantMultiplier(p.enchant_grade);
-      const baseScore = (
-        tierRank * 100_000
-        + p.level * 1_000
-        + p.star * 500
-        + p.power_score
-      ) * gradeMult;
-      const elMult = getElementFitMultiplier(p.element, counterSet, avoidSet);
-      return { pet: p, score: baseScore * elMult };
-    });
-    scored.sort((a, b) => b.score - a.score);
-    return scored[0].pet;
+  const stripInternal = (obj) => {
+    if (!obj) return null;
+    const { _hax_text, ...pub } = obj;
+    return pub;
   };
 
-  const pickBestItem = (itemType, counterSet, avoidSet) => {
-    const pool = enrichedItems.filter((it) => it.item_type === itemType);
-    if (pool.length === 0) return null;
-    const scored = pool.map((it) => {
-      const tierRank = RARITY_ORDER[it.rarity_key] || 1;
-      const baseScore = (
-        tierRank * 10_000
-        + (it.is_evolved ? 40_000 : 0)
-        + (it.is_unique ? 15_000 : 0)
-        + it.grade_rank * 2_500
-      );
-      const elMult = getElementFitMultiplier(it.element, counterSet, avoidSet);
-      return { item: it, score: baseScore * elMult };
-    });
-    scored.sort((a, b) => b.score - a.score);
-    return scored[0].item;
+  const getPool = (list, filterFn) => {
+    const all = filterFn ? list.filter(filterFn) : list;
+    const ready = all.filter((x) => !x.is_busy);
+    return ready.length > 0 ? ready : all;
   };
 
-  const pickBestDomain = (kind, counterSet, avoidSet) => {
-    const pool = enrichedDomains.filter((d) => d.entity_kind === kind);
-    if (pool.length === 0) return null;
-    const scored = pool.map((d) => {
-      const tierRank = RARITY_ORDER[d.rarity_key] || 1;
-      const baseScore = tierRank * 10_000 + (d.is_unique ? 15_000 : 0);
-      const elMult = getDomainFitMultiplier(d, counterSet, avoidSet);
-      return { domain: d, score: baseScore * elMult };
-    });
-    scored.sort((a, b) => b.score - a.score);
-    return scored[0].domain;
+  const scoreSinglePet = (p, { bossElement, counterSet, avoidSet, archetypeId }) => {
+    const tierRank = RARITY_ORDER[p.rarity_key] || 1;
+    const gradeMult = getEnchantMultiplier(p.enchant_grade);
+    const baseScore = (
+      tierRank * 100_000
+      + p.level * 1_000
+      + p.star * 500
+      + p.power_score
+    ) * gradeMult;
+    const elMult = bossElement
+      ? computeExactElementFit(p.element, bossElement)
+      : getElementFitMultiplier(p.element, counterSet, avoidSet);
+    const hax = scoreHaxCounterFit(p._hax_text, archetypeId);
+    return { score: baseScore * elMult * hax.mult, haxHits: hax.hits };
+  };
+
+  const scoreSingleItem = (it, { bossElement, counterSet, avoidSet, archetypeId }) => {
+    const tierRank = RARITY_ORDER[it.rarity_key] || 1;
+    const baseScore = (
+      tierRank * 10_000
+      + (it.is_evolved ? 40_000 : 0)
+      + (it.is_unique ? 15_000 : 0)
+      + it.grade_rank * 2_500
+    );
+    const elMult = bossElement
+      ? computeExactElementFit(it.element, bossElement)
+      : getElementFitMultiplier(it.element, counterSet, avoidSet);
+    const hax = scoreHaxCounterFit(it._hax_text, archetypeId);
+    return { score: baseScore * elMult * hax.mult, haxHits: hax.hits };
+  };
+
+  const scoreSingleDomain = (d, { bossElement, counterSet, avoidSet, archetypeId }) => {
+    const tierRank = RARITY_ORDER[d.rarity_key] || 1;
+    const baseScore = tierRank * 10_000 + (d.is_unique ? 15_000 : 0) + (d.is_exclusive_fuyumi ? 25_000 : 0);
+    const elMult = bossElement
+      ? computeExactDomainFit(d, bossElement)
+      : getDomainFitMultiplier(d, counterSet, avoidSet);
+    const hax = scoreHaxCounterFit(d._hax_text, archetypeId);
+    return { score: baseScore * elMult * hax.mult, haxHits: hax.hits };
+  };
+
+  const pickBestFromPool = (pool, scorer) => {
+    if (!pool.length) return null;
+    let best = pool[0];
+    let bestVal = scorer(pool[0]).score;
+    for (let i = 1; i < pool.length; i += 1) {
+      const val = scorer(pool[i]).score;
+      if (val > bestVal) {
+        best = pool[i];
+        bestVal = val;
+      }
+    }
+    return best;
+  };
+
+  const buildOptimalRecommendation = ({
+    bossElement = null,
+    counterSet = new Set(),
+    avoidSet = new Set(),
+    archetypeId = '',
+    targetPower = 0,
+  }) => {
+    const ctx = { bossElement, counterSet, avoidSet, archetypeId };
+    const petPool = getPool(enrichedPets);
+    const weaponPool = getPool(enrichedItems, (it) => it.item_type === 'weapon');
+    const gemPool = getPool(enrichedItems, (it) => it.item_type === 'gem');
+    const soulPool = getPool(enrichedItems, (it) => it.item_type === 'soul');
+    const domainPool = getPool(enrichedDomains, (d) => d.entity_kind === 'domain');
+    const sensePool = getPool(enrichedDomains, (d) => d.entity_kind === 'sense');
+    const realmPool = getPool(enrichedDomains, (d) => d.entity_kind === 'realm');
+
+    const bestSense = pickBestFromPool(sensePool, (d) => scoreSingleDomain(d, ctx));
+    const bestRealm = pickBestFromPool(realmPool, (d) => scoreSingleDomain(d, ctx));
+    const bestWeaponAny = pickBestFromPool(weaponPool, (it) => scoreSingleItem(it, ctx));
+    const bestGemAny = pickBestFromPool(gemPool, (it) => scoreSingleItem(it, ctx));
+    const bestSoulAny = pickBestFromPool(soulPool, (it) => scoreSingleItem(it, ctx));
+    const bestDomainAny = pickBestFromPool(domainPool, (d) => scoreSingleDomain(d, ctx));
+
+    if (!petPool.length) {
+      return {
+        pet: null,
+        weapon: stripInternal(bestWeaponAny),
+        gem: stripInternal(bestGemAny),
+        soul: stripInternal(bestSoulAny),
+        domain: stripInternal(bestDomainAny),
+        sense: stripInternal(bestSense),
+        realm: stripInternal(bestRealm),
+        set_bonus_label: 'Chưa có Linh Thú phù hợp',
+        set_bonus_pct: 0,
+        element_matchup_label: 'Chưa có Linh Thú',
+        hax_counter_hits: 0,
+        readiness_label: null,
+        has_busy_fallback: false,
+      };
+    }
+
+    // Evaluate top 6 candidate Pets under (A) Best-per-slot, (B) Full Pet-Element Synergy, and (C) Best-Weapon + Element-Matched Support
+    const rankedPets = petPool
+      .map((p) => ({ pet: p, scored: scoreSinglePet(p, ctx) }))
+      .sort((a, b) => b.scored.score - a.scored.score)
+      .slice(0, 6);
+
+    const evaluateCandidate = (pet, weapon, gem, soul, domain) => {
+      const petRes = scoreSinglePet(pet, ctx);
+      const wRes = weapon ? scoreSingleItem(weapon, ctx) : { score: 0, haxHits: 0 };
+      const gRes = gem ? scoreSingleItem(gem, ctx) : { score: 0, haxHits: 0 };
+      const sRes = soul ? scoreSingleItem(soul, ctx) : { score: 0, haxHits: 0 };
+      const dRes = domain ? scoreSingleDomain(domain, ctx) : { score: 0, haxHits: 0 };
+      const seRes = bestSense ? scoreSingleDomain(bestSense, ctx) : { score: 0, haxHits: 0 };
+      const rRes = bestRealm ? scoreSingleDomain(bestRealm, ctx) : { score: 0, haxHits: 0 };
+      const setEval = evaluateSetBonus({
+        pet,
+        equipment: { weapon, gem, soul },
+        domainLoadout: { domain },
+      });
+      const setMult = setEval.active
+        ? (1 + (setEval.statBonusPct || 0) / 100 + (setEval.defPiercePct || 0) * 0.008 + (setEval.bonusStartingLinhMach || 0) * 0.04)
+        : 1.0;
+      const totalRaw = petRes.score + wRes.score + gRes.score + sRes.score + dRes.score + seRes.score + rRes.score;
+      const totalHaxHits = petRes.haxHits + wRes.haxHits + gRes.haxHits + sRes.haxHits + dRes.haxHits + seRes.haxHits + rRes.haxHits;
+      return {
+        pet,
+        weapon,
+        gem,
+        soul,
+        domain,
+        sense: bestSense,
+        realm: bestRealm,
+        setEval,
+        totalScore: totalRaw * setMult,
+        totalHaxHits,
+      };
+    };
+
+    let winner = null;
+    for (const { pet } of rankedPets) {
+      const el = pet.element;
+      const matchedWeapon = pickBestFromPool(weaponPool.filter((it) => it.element === el), (it) => scoreSingleItem(it, ctx)) || bestWeaponAny;
+      const matchedGem = pickBestFromPool(gemPool.filter((it) => it.element === el), (it) => scoreSingleItem(it, ctx)) || bestGemAny;
+      const matchedSoul = pickBestFromPool(soulPool.filter((it) => it.element === el), (it) => scoreSingleItem(it, ctx)) || bestSoulAny;
+      const matchedDomain = pickBestFromPool(domainPool.filter((d) => doesDomainMatchElement(d, el)), (d) => scoreSingleDomain(d, ctx)) || bestDomainAny;
+
+      const variants = [
+        evaluateCandidate(pet, bestWeaponAny, bestGemAny, bestSoulAny, bestDomainAny),
+        evaluateCandidate(pet, matchedWeapon, matchedGem, matchedSoul, matchedDomain),
+        evaluateCandidate(pet, bestWeaponAny, matchedGem, matchedSoul, matchedDomain),
+      ];
+      for (const cand of variants) {
+        if (!winner || cand.totalScore > winner.totalScore) {
+          winner = cand;
+        }
+      }
+    }
+
+    const chosenPieces = [winner.pet, winner.weapon, winner.gem, winner.soul, winner.domain, winner.sense, winner.realm].filter(Boolean);
+    const hasBusyFallback = chosenPieces.some((x) => Boolean(x.is_busy));
+
+    let readinessLabel = null;
+    if (targetPower > 0 && userPowerScore > 0) {
+      const ratio = userPowerScore / targetPower;
+      if (ratio >= 1.05) readinessLabel = 'Áp đảo (Tỉ lệ thắng cao)';
+      else if (ratio >= 0.82) readinessLabel = 'Khả thi (Đủ lực vượt tầng)';
+      else if (ratio >= 0.65) readinessLabel = 'Cân não (Nhờ khắc hệ/HAX)';
+      else readinessLabel = 'Thiếu lực (Nên dợt /testbuild)';
+    }
+
+    return {
+      pet: stripInternal(winner.pet),
+      weapon: stripInternal(winner.weapon),
+      gem: stripInternal(winner.gem),
+      soul: stripInternal(winner.soul),
+      domain: stripInternal(winner.domain),
+      sense: stripInternal(winner.sense),
+      realm: stripInternal(winner.realm),
+      set_bonus_label: formatSetBonusSummary(winner.setEval),
+      set_bonus_pct: Number(winner.setEval?.statBonusPct || 0),
+      element_matchup_label: describeElementMatchup(winner.pet?.element, bossElement, counterSet),
+      hax_counter_hits: winner.totalHaxHits,
+      readiness_label: readinessLabel,
+      has_busy_fallback: hasBusyFallback,
+    };
   };
 
   const allArchetypes = V22_SOLO_TOWER_ARCHETYPES.map((arch) => {
@@ -1661,15 +1938,12 @@ export function buildTowerAdvisor({ petRows, itemRows, domainRows, towerFloor = 
     return {
       ...arch,
       tactic_note: arch.tactic_note || arch.counter_tip || '',
-      recommended: {
-        pet: pickBestPet(counterSet, avoidSet),
-        weapon: pickBestItem('weapon', counterSet, avoidSet),
-        gem: pickBestItem('gem', counterSet, avoidSet),
-        soul: pickBestItem('soul', counterSet, avoidSet),
-        domain: pickBestDomain('domain', counterSet, avoidSet),
-        sense: pickBestDomain('sense', counterSet, avoidSet),
-        realm: pickBestDomain('realm', counterSet, avoidSet),
-      },
+      recommended: buildOptimalRecommendation({
+        bossElement: null,
+        counterSet,
+        avoidSet,
+        archetypeId: arch.id,
+      }),
     };
   });
 
@@ -1678,7 +1952,13 @@ export function buildTowerAdvisor({ petRows, itemRows, domainRows, towerFloor = 
     ? getSoloTowerFloorPreview(nextFloor)
     : null;
   const nextFloorRecommended = nextFloorPreview
-    ? (allArchetypes.find((a) => a.id === nextFloorPreview.archetype_id)?.recommended || null)
+    ? buildOptimalRecommendation({
+      bossElement: nextFloorPreview.element,
+      counterSet: new Set(nextFloorPreview.counter_elements || []),
+      avoidSet: new Set(nextFloorPreview.avoid_elements || []),
+      archetypeId: nextFloorPreview.archetype_id,
+      targetPower: Number(nextFloorPreview.target_power || 0),
+    })
     : null;
 
   return {
@@ -2161,22 +2441,6 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
     fishDexMap: fishing.dex_map,
     now,
   });
-  const towerFloor = Number(questsRes.data?.tower_floor ?? user?.tower_floor ?? 0);
-  const tower_advisor = buildTowerAdvisor({
-    petRows,
-    itemRows,
-    domainRows,
-    towerFloor,
-  }, {
-    includeAllArchetypes: Boolean(deps.includeAllTowerArchetypes),
-  });
-
-  const inventorySummary = {};
-  for (const inv of inventoryRows) {
-    if (inv?.item_id) {
-      inventorySummary[inv.item_id] = Number(inv.quantity || 0);
-    }
-  }
   const livePowerScore = computeLivePowerScore({
     user,
     activePet,
@@ -2189,6 +2453,38 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
     discontentFrozen,
     now,
   });
+  const busyPetIds = new Set();
+  const busyEquipIds = new Set();
+  const busyDomainIds = new Set();
+  for (const exp of expeditionRows || []) {
+    if (exp?.pet_id != null) busyPetIds.add(String(exp.pet_id));
+    for (const eid of Array.isArray(exp?.locked_equip_ids) ? exp.locked_equip_ids : []) {
+      busyEquipIds.add(String(eid));
+    }
+    for (const did of Array.isArray(exp?.locked_domain_ids) ? exp.locked_domain_ids : []) {
+      busyDomainIds.add(String(did));
+    }
+  }
+  const towerFloor = Number(questsRes.data?.tower_floor ?? user?.tower_floor ?? 0);
+  const tower_advisor = buildTowerAdvisor({
+    petRows,
+    itemRows,
+    domainRows,
+    towerFloor,
+    userPowerScore: livePowerScore,
+    busyPetIds,
+    busyEquipIds,
+    busyDomainIds,
+  }, {
+    includeAllArchetypes: Boolean(deps.includeAllTowerArchetypes),
+  });
+
+  const inventorySummary = {};
+  for (const inv of inventoryRows) {
+    if (inv?.item_id) {
+      inventorySummary[inv.item_id] = Number(inv.quantity || 0);
+    }
+  }
 
   return {
     ok: true,

@@ -4731,32 +4731,52 @@ function renderMePage() {
     const archetypes = advisor.all_archetypes || advisor.archetypes || [];
     const nfp = advisor.next_floor_preview || null;
     const nfr = advisor.next_floor_recommended || null;
-    const fmtPetRec = (x) => (typeof x === 'string' ? x : (x?.pet_name || x?.pet_type || '--'));
-    const fmtItemRec = (x) => (typeof x === 'string' ? x : (x ? `${x.item_name || x.item_id}${x.enchant_grade ? ` [${x.enchant_grade}]` : ''}` : '--'));
-    const fmtDomRec = (x) => (typeof x === 'string' ? x : (x?.name || x?.entity_id || '--'));
+    const bindGuillemets = (txt) => String(txt || '')
+      .replace(/«\s+/g, '«\u00A0')
+      .replace(/\s+»/g, '\u00A0»')
+      .replace(/\s+\[/g, '\u00A0[');
+    const fmtPetRec = (x) => bindGuillemets(typeof x === 'string' ? x : (x?.pet_name || x?.pet_type || '--'));
+    const fmtItemRec = (x) => bindGuillemets(typeof x === 'string' ? x : (x ? `${x.item_name || x.item_id}${x.enchant_grade ? ` [${x.enchant_grade}]` : ''}` : '--'));
+    const fmtDomRec = (x) => bindGuillemets(typeof x === 'string' ? x : (x?.name || x?.entity_id || '--'));
+    const fmtSenseRealmRec = (rec) => {
+      const parts = [fmtDomRec(rec?.sense), fmtDomRec(rec?.realm)].filter((v) => v && v !== '--');
+      return parts.length ? parts.join(' / ') : '--';
+    };
+    const renderRecCells = (rec, isHero = false) => `
+      <div class="me-rec-grid${isHero ? ' me-rec-grid--hero' : ''}">
+        <div class="me-rec-cell"><span>${isHero ? 'Linh Thú Gợi Ý' : 'Linh Thú'}</span><strong>${esc(fmtPetRec(rec.pet))}</strong></div>
+        <div class="me-rec-cell"><span>${isHero ? 'Vũ Khí Gợi Ý' : 'Vũ Khí'}</span><strong>${esc(fmtItemRec(rec.weapon))}</strong></div>
+        <div class="me-rec-cell"><span>${isHero ? 'Bảo Ngọc Gợi Ý' : 'Bảo Ngọc'}</span><strong>${esc(fmtItemRec(rec.gem))}</strong></div>
+        <div class="me-rec-cell"><span>${isHero ? 'Linh Hồn Gợi Ý' : 'Linh Hồn'}</span><strong>${esc(fmtItemRec(rec.soul))}</strong></div>
+        <div class="me-rec-cell"><span>${isHero ? 'Lãnh Địa Gợi Ý' : 'Lãnh Địa'}</span><strong>${esc(fmtDomRec(rec.domain))}</strong></div>
+        <div class="me-rec-cell"><span>Thần Thức / Cảnh</span><strong>${esc(fmtSenseRealmRec(rec))}</strong></div>
+      </div>`;
     const nextFloorBlock = nfp
       ? `
-        <div class="portal-step" style="border-color:rgba(244,114,182,0.35);margin-bottom:12px">
+        <div class="portal-step me-next-floor-card">
           <div class="portal-card-head">
             <strong>Soi Thủ Tháp Kế Tiếp: Tầng ${esc(String(nfp.floor))} ${nfp.band_label || nfp.band_short_label ? `[${esc(nfp.band_label || nfp.band_short_label)}]` : ''}</strong>
-            <span class="portal-badge">${esc(nfp.archetype_name || 'Boss Cố Định')}${nfp.target_power_fmt ? ` &bull; ~${esc(nfp.target_power_fmt)} Lực` : ''}</span>
+            <div class="me-advisor-badges">
+              <span class="portal-badge">${esc(nfp.archetype_name || 'Boss Cố Định')}${nfp.target_power_fmt ? ` &bull; ~${esc(nfp.target_power_fmt)} Lực` : ''}</span>
+              ${nfr?.readiness_label ? `<span class="me-status-tag ${nfr.readiness_label.startsWith('Áp đảo') || nfr.readiness_label.startsWith('Khả thi') ? 'me-st-ready' : 'me-st-warn'}">${esc(nfr.readiness_label)}</span>` : ''}
+            </div>
           </div>
           ${nfp.threat ? `<p class="me-threat-line">${esc(nfp.threat)}</p>` : ''}
-          <p class="portal-muted" style="margin:4px 0">
-            Thủ tháp: <strong>${esc(nfp.pet_name || '--')}</strong>${nfp.element ? ` (Hệ ${esc(nfp.element)})` : ''}
-            ${nfp.weapon_name ? ` &bull; Vũ khí: <strong>${esc(nfp.weapon_name)}</strong>` : ''}
-            ${nfp.domain_name ? ` &bull; Vực: <strong>${esc(nfp.domain_name)}</strong>` : ''}
+          <p class="portal-muted me-boss-meta-line">
+            <span>Thủ tháp: <strong class="me-hl-rose">${esc(bindGuillemets(nfp.pet_name || '--'))}</strong>${nfp.element ? ` (Hệ ${esc(nfp.element)})` : ''}</span>
+            ${nfp.weapon_name ? `<span class="me-meta-sep">&bull;</span><span>Vũ khí: <strong class="me-hl-gold">${esc(bindGuillemets(nfp.weapon_name))}</strong></span>` : ''}
+            ${nfp.domain_name ? `<span class="me-meta-sep">&bull;</span><span>Vực: <strong class="me-hl-cyan">${esc(bindGuillemets(nfp.domain_name))}</strong></span>` : ''}
           </p>
-          ${nfp.counter_tip ? `<p style="margin:0 0 8px;font-size:12.5px">Mẹo khắc chế: ${esc(nfp.counter_tip)}</p>` : ''}
+          ${nfp.counter_tip ? `<p class="me-tactic-line">Mẹo khắc chế: ${esc(nfp.counter_tip)}</p>` : ''}
           ${nfr ? `
-            <div class="me-rec-grid">
-              <div class="me-rec-cell"><span>Linh Thú Gợi Ý</span><strong>${esc(fmtPetRec(nfr.pet))}</strong></div>
-              <div class="me-rec-cell"><span>Vũ Khí Gợi Ý</span><strong>${esc(fmtItemRec(nfr.weapon))}</strong></div>
-              <div class="me-rec-cell"><span>Bảo Ngọc Gợi Ý</span><strong>${esc(fmtItemRec(nfr.gem))}</strong></div>
-              <div class="me-rec-cell"><span>Linh Hồn Gợi Ý</span><strong>${esc(fmtItemRec(nfr.soul))}</strong></div>
-              <div class="me-rec-cell"><span>Lãnh Địa Gợi Ý</span><strong>${esc(fmtDomRec(nfr.domain))}</strong></div>
-              <div class="me-rec-cell"><span>Thần Thức / Cảnh</span><strong>${esc([fmtDomRec(nfr.sense), fmtDomRec(nfr.realm)].filter((v) => v && v !== '--').join(' / ') || '--')}</strong></div>
-            </div>
+            ${(nfr.set_bonus_label || nfr.element_matchup_label) ? `
+              <div class="me-synergy-row">
+                ${nfr.set_bonus_label ? `<span class="me-synergy-pill">Đội hình đề xuất: ${esc(nfr.set_bonus_label)}</span>` : ''}
+                ${nfr.element_matchup_label ? `<span class="me-synergy-pill is-matchup">${esc(nfr.element_matchup_label)}</span>` : ''}
+                ${nfr.has_busy_fallback ? '<span class="me-synergy-pill is-warn">Lưu ý: 1 món đang bận /explorer</span>' : ''}
+              </div>
+            ` : ''}
+            ${renderRecCells(nfr, true)}
           ` : ''}
         </div>
       `
@@ -4767,23 +4787,22 @@ function renderMePage() {
         <article class="portal-card">
           <div class="portal-card-head"><h3>Cố Vấn Tháp Thí Luyện (${esc(advisor.floor_range || 'F501-F1000')})</h3><span class="portal-badge">${archetypes.length} Hệ Boss / Archetype</span></div>
           ${nextFloorBlock}
-          <div class="portal-grid">
+          <div class="me-archetypes-grid">
             ${archetypes.map((ar) => {
               const rec = ar.recommended || {};
+              const setPill = rec.set_bonus_pct > 0
+                ? `<span class="me-status-tag me-st-ready">Set +${Number(rec.set_bonus_pct)}%</span>`
+                : '<span class="portal-badge">Tối Ưu Lực</span>';
               return `
-                <div class="portal-step">
-                  <div class="portal-card-head"><strong>${esc(ar.name)}</strong></div>
-                  <p class="me-threat-line">${esc(ar.threat || 'Chiến Thuật')}</p>
-                  <p class="portal-muted" style="margin:4px 0">Khắc chế: <strong>${esc((ar.counter_elements || []).join(', '))}</strong>${(ar.avoid_elements || []).length ? ` &bull; Tránh: ${esc(ar.avoid_elements.join(', '))}` : ''}</p>
-                  <p style="margin:0 0 8px;font-size:12.5px">${esc(ar.tactic_note || '')}</p>
-                  <div class="me-rec-grid">
-                    <div class="me-rec-cell"><span>Linh Thú</span><strong>${esc(fmtPetRec(rec.pet))}</strong></div>
-                    <div class="me-rec-cell"><span>Vũ Khí</span><strong>${esc(fmtItemRec(rec.weapon))}</strong></div>
-                    <div class="me-rec-cell"><span>Bảo Ngọc</span><strong>${esc(fmtItemRec(rec.gem))}</strong></div>
-                    <div class="me-rec-cell"><span>Linh Hồn</span><strong>${esc(fmtItemRec(rec.soul))}</strong></div>
-                    <div class="me-rec-cell"><span>Lãnh Địa</span><strong>${esc(fmtDomRec(rec.domain))}</strong></div>
-                    <div class="me-rec-cell"><span>Thần Thức / Cảnh</span><strong>${esc([fmtDomRec(rec.sense), fmtDomRec(rec.realm)].filter((v) => v && v !== '--').join(' / ') || '--')}</strong></div>
+                <div class="portal-step me-arch-card">
+                  <div class="portal-card-head">
+                    <strong>${esc(ar.name)}</strong>
+                    ${setPill}
                   </div>
+                  <p class="me-threat-line">${esc(ar.threat || 'Chiến Thuật')}</p>
+                  <p class="portal-muted me-counter-line">Khắc chế: <strong class="me-hl-jade">${esc((ar.counter_elements || []).join(', '))}</strong>${(ar.avoid_elements || []).length ? ` <span class="me-meta-sep">&bull;</span> Tránh: <strong class="me-hl-rose">${esc(ar.avoid_elements.join(', '))}</strong>` : ''}</p>
+                  <p class="me-tactic-line">${esc(ar.tactic_note || '')}</p>
+                  ${renderRecCells(rec, false)}
                 </div>`;
             }).join('')}
           </div>

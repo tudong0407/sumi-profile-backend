@@ -1525,3 +1525,77 @@ test('6. Read-only getWikiMeSnapshot (0 DB writes, 8-slot Pond + Reset counters)
     }
   }
 });
+
+test('7. Tower Advisor v2.3B.1 optimizes 5/5 Set Synergy, counters exact nextFloor boss element, skips busy /explorer pets, and renders aligned /me/ UI', async () => {
+  const { buildTowerAdvisor } = await import('../../src/services/wikiMeService.js');
+  const { PET_CATALOG, EQUIPMENT_CATALOG, DOMAIN_CATALOG } = await import('../../src/data/catalog.js');
+  const { doesDomainMatchElement } = await import('../../src/services/battleEngine/setBonusEngine.js');
+
+  const findPet = (el) => PET_CATALOG.find((p) => p.rarity_key === 'mythic' && !p.is_unique && !p.is_exclusive_fuyumi && p.element === el);
+  const findItem = (type, el) => EQUIPMENT_CATALOG.find((e) => e.rarity_key === 'mythic' && !e.is_unique && !e.is_exclusive_fuyumi && e.item_type === type && e.element === el);
+  const findDomain = (el) => DOMAIN_CATALOG.find((d) => d.rarity_key === 'mythic' && !d.is_unique && !d.is_exclusive_fuyumi && doesDomainMatchElement(d, el));
+
+  const petHoa = findPet('Hỏa');
+  const petKim = findPet('Kim');
+  const wHoa = findItem('weapon', 'Hỏa');
+  const gHoa = findItem('gem', 'Hỏa');
+  const sHoa = findItem('soul', 'Hỏa');
+  const dHoa = findDomain('Hỏa');
+  const wKim = findItem('weapon', 'Kim');
+  const gKim = findItem('gem', 'Kim');
+  assert.ok(petHoa && petKim && wHoa && gHoa && sHoa && dHoa && wKim && gKim, 'Required mythic fixtures must exist');
+
+  // 7a. Set 5/5 (+25% all stats + 10% DEF Pierce) beats off-element slightly higher grade single item,
+  //     and busy /explorer pet is skipped when a ready pet exists.
+  const advisor = buildTowerAdvisor({
+    towerFloor: 506,
+    userPowerScore: 300_000,
+    petRows: [
+      { pet_id: 1, pet_type: petKim.pet_type, element: 'Kim', level: 100, star: 10, enchant_grade: 'S', power_score: 280_000, status: 'exploring', quantity: 1 },
+      { pet_id: 2, pet_type: petHoa.pet_type, element: 'Hỏa', level: 95, star: 9, enchant_grade: 'A', power_score: 210_000, status: 'ready', quantity: 1 },
+    ],
+    itemRows: [
+      { id: 1, item_id: wHoa.item_id, slot: 'weapon', enchant_grade: 'A', quantity: 1 },
+      { id: 2, item_id: gHoa.item_id, slot: 'gem', enchant_grade: 'A', quantity: 1 },
+      { id: 3, item_id: sHoa.item_id, slot: 'soul', enchant_grade: 'A', quantity: 1 },
+      { id: 4, item_id: wKim.item_id, slot: 'weapon', enchant_grade: 'S', quantity: 1 },
+      { id: 5, item_id: gKim.item_id, slot: 'gem', enchant_grade: 'S', quantity: 1 },
+    ],
+    domainRows: [
+      { id: 10, entity_kind: 'domain', entity_id: dHoa.domain_id, quantity: 1 },
+    ],
+  });
+
+  const nfr = advisor.next_floor_recommended;
+  assert.equal(advisor.next_floor_preview.floor, 507);
+  assert.equal(nfr.pet.pet_type, petHoa.pet_type, 'Busy exploring pet must be skipped in favor of ready pet');
+  assert.equal(nfr.weapon.item_id, wHoa.item_id, '5/5 Fire Set Synergy must beat isolated S-grade Kim weapon');
+  assert.equal(nfr.gem.item_id, gHoa.item_id, '5/5 Fire Set Synergy must keep Fire gem');
+  assert.equal(nfr.set_bonus_pct, 25, 'Expected 5/5 Mythic Set (+25%)');
+  assert.match(nfr.readiness_label || '', /Áp đảo/);
+  assert.equal(nfr.has_busy_fallback, false);
+
+  // 7b. Verify /me/ Tower tab renders .me-next-floor-card, .me-archetypes-grid, synergy pills, and non-breaking guillemets
+  const { exports: app, byId } = loadAppInVm({
+    pathname: '/me/',
+    portalPage: 'me',
+    ids: ['me-auth-notice', 'me-root'],
+  });
+  app.STATE.auth = { ok: true, configured: true, authenticated: true, user: { id: '757091869183311872', global_name: 'Fuyumi' } };
+  app.STATE.meTab = 'tower';
+  app.STATE.me = {
+    ok: true,
+    discord: { id: '757091869183311872', global_name: 'Fuyumi' },
+    profile: { exists: true, level: 100, exp: 999999, linh_thach: 50000, tower_floor: 506, power_score: 300000, active_loadout_slot: 1, inventory_summary: {} },
+    alerts: [],
+    tower_advisor: advisor,
+  };
+  app.renderMePage();
+  const html = byId.get('me-root').innerHTML;
+  assert.match(html, /me-next-floor-card/);
+  assert.match(html, /me-archetypes-grid/);
+  assert.match(html, /me-synergy-pill/);
+  assert.match(html, /me-rec-grid--hero/);
+  assert.equal(/« | »/.test(html), false, 'Guillemets inside /me/ Tower Advisor must use non-breaking spaces (not ASCII space) to prevent orphan closing »');
+  assert.ok(html.includes('\u00A0»'), 'Expected non-breaking space before closing guillemet »');
+});
