@@ -256,7 +256,7 @@ export function buildCommandsCatalog() {
       params: [],
       components: [
         { label: 'Từ Điển Codex', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở https://wiki.thodong.com/ tra cứu Linh Thú, Pháp Bảo, Lãnh Địa, Roles & Khung.' },
-        { label: 'Cẩm Nang', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở https://wiki.thodong.com/guides/ xem 15 cẩm nang, 80 FAQ và 61 hướng dẫn vật phẩm.' },
+        { label: 'Cẩm Nang', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở https://wiki.thodong.com/guides/ xem 15 cẩm nang, 80 FAQ và 62 hướng dẫn vật phẩm.' },
         { label: 'Thuật Ngữ', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở https://wiki.thodong.com/glossary/ tra cứu Ngũ Hành, Khiên, HAX và cơ chế chiến đấu.' },
         { label: 'Danh Bạ Lệnh', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở https://wiki.thodong.com/commands/ xem đầy đủ 71 lệnh và Cách Chơi Nhanh.' },
         { label: 'Phố /quanli', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở https://wiki.thodong.com/quanli/ tra cứu 12 quán, mùa phố, khẩu vị Pet và máy tính ROI.' },
@@ -938,7 +938,7 @@ export function buildCommandsCatalog() {
         ram_cache: 'Thao tác trực tiếp qua BotGhost Member/Role actions',
       },
       pitfalls: [
-        'Đừng nhầm /pet_role với /pet (chăm sóc Linh Thú) hay /roles (40 Role Quyền Năng Gacha).',
+        'Đừng nhầm /pet_role với /pet (chăm sóc Linh Thú) hay /roles (65 Role Quyền Năng Gacha).',
       ],
       related: ['pet', 'roles', 'equip'],
       quick_steps: [

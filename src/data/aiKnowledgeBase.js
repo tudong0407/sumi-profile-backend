@@ -361,6 +361,8 @@ const SLICE_MATCH_RULES = Object.freeze({
     { kw: 'chi ton', w: 6 },
     { kw: 'hop role', w: 6 },
     { kw: 'role farm', w: 6 },
+    { kw: 'buff farm', w: 6 },
+    { kw: 'buff role', w: 6 },
     { kw: 'doi role', w: 6 },
     { kw: '/roles', w: 6 },
     { kw: '65 role', w: 6 },
