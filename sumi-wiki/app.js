@@ -1,4 +1,4 @@
-/* SuMi Codex Ver 2.2 — Pure HTML/CSS Interactive Wiki, Commands Modal, /quanli Parity & /me */
+/* SuMi Codex Ver 2.3B — Pure HTML/CSS Interactive Wiki, Smart Search, 5-Tab Guides Hub, Commands Quick-Start, /quanli Parity & /me */
 const API_BASE = 'https://api.thodong.com';
 
 const STATE = {
@@ -29,6 +29,8 @@ const STATE = {
   qlRefreshedAtZero: false,
   userPickedSeasonManually: false,
   meTab: 'farm',
+  guidesHub: { tab: 'all', q: '', faqCat: '', itemGroup: '' },
+  _globalSearchWired: false,
   portalRefreshers: {},
 };
 
@@ -140,6 +142,992 @@ function normText(s) {
     .replace(/[«»"'`<>@&]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/* ---------- Smart 1–2 Word Search Engine (< 1ms Client-Side) ---------- */
+const COMPOUND_SPLIT_MAP = {
+  cauca: ['cau', 'ca'],
+  tienhoa: ['tien', 'hoa'],
+  nhiemvu: ['nhiem', 'vu'],
+  luyendan: ['luyen', 'dan'],
+  quanli: ['quan', 'li'],
+  quanly: ['quan', 'li'],
+  dacbiet: ['dac', 'biet'],
+  testbuild: ['test', 'build'],
+  autoroll: ['auto', 'roll'],
+  autofarm: ['auto', 'farm'],
+  autosell: ['auto', 'sell'],
+  dothach: ['do', 'thach'],
+  giatoc: ['gia', 'toc'],
+  linhmach: ['linh', 'mach'],
+  linhvuc: ['linh', 'vuc'],
+  phapbao: ['phap', 'bao'],
+  linhthu: ['linh', 'thu'],
+  tangqua: ['tang', 'qua'],
+  doiqua: ['doi', 'qua'],
+  thuongtra: ['thuong', 'tra'],
+  thaplinhhuong: ['thap', 'linh', 'huong'],
+  gieoque: ['gieo', 'que'],
+};
+
+const COMPOUND_JOIN_MAP = new Map();
+for (const [joined, parts] of Object.entries(COMPOUND_SPLIT_MAP)) {
+  if (joined === 'quanly') continue;
+  COMPOUND_JOIN_MAP.set(parts.join(' '), joined);
+}
+COMPOUND_JOIN_MAP.set('quan ly', 'quanli');
+
+const SMART_STOPWORDS = new Set([
+  'lam', 'sao', 'nhu', 'nao', 'the', 'o', 'dau', 'cach', 'la', 'gi',
+  'de', 'co', 'duoc', 'bi', 'cho', 'voi', 'cua', 'bao', 'nhieu',
+]);
+
+const SMART_SYNONYM_RULES = [
+  // 4-word & 3-word multi-word disambiguation rules (matched first)
+  {
+    phrase: ['hoat', 'dong', 'thuong', 'mai'],
+    tokens: ['quanli', 'nhiemvu', 'hop', 'dong', 'tuan', 'thu', 'tien', 'ca', 'truc', 'tiep', 'te', 'bao', 'duong', 'vi', 'be'],
+    phrases: ['hoat dong thuong mai', 'thuong mai'],
+    ids: ['quanli', 'nhiemvu'],
+  },
+  {
+    phrase: ['nang', 'cap', 'can'],
+    tokens: ['cauca', 'nang', 'cap', 'can', 'cau', 'ngu', 'cu', 'cac', 'ngu', 'phu', 'vay', 'hai', 'vuong'],
+    phrases: ['nang can', 'can cau'],
+    ids: ['cauca'],
+  },
+  {
+    phrase: ['linh', 'ngu', 'tri'],
+    tokens: ['linh', 'ngu', 'tri', 'ho', 'nuoi', 'ca', '8', 'o', 'cauca', 'fish_feed_basic', 'fish_feed_spirit', 'fish_feed_mythic'],
+    phrases: ['linh ngu tri', 'nuoi ca'],
+    ids: ['cauca'],
+  },
+  {
+    phrase: ['thao', 'doi', 'hinh'],
+    tokens: ['loadout', 'inv', 'bo', 'trang', 'bi', 'nhiemvu', 'thao', 'doi', 'hinh'],
+    phrases: ['thao doi hinh', 'bo trang bi'],
+    ids: ['inv', 'nhiemvu'],
+  },
+  {
+    phrase: ['tay', 'hac', 'am'],
+    tokens: ['roll', 'tay', 'hac', 'am', '3.5s', '7s', 'spam'],
+    phrases: ['tay hac am'],
+    ids: ['roll'],
+  },
+  {
+    phrase: ['shop', 'chu', 'nhat'],
+    tokens: ['shop_dacbiet', 'chu', 'nhat', 'xich', 'kim', 'tinh', 'thach'],
+    phrases: ['shop dac biet', 'chu nhat'],
+    ids: ['shop_dacbiet', 'currency_red_gold_crystal'],
+  },
+  {
+    phrase: ['shop', 'dac', 'biet'],
+    tokens: ['shop_dacbiet', 'chu', 'nhat', 'xich', 'kim', 'tinh', 'thach'],
+    phrases: ['shop dac biet', 'chu nhat'],
+    ids: ['shop_dacbiet', 'currency_red_gold_crystal'],
+  },
+  // 2-word multi-word rules (including locked disambiguation rules)
+  {
+    phrase: ['thien', 'cam'],
+    tokens: ['affection', 'thien', 'cam', 'pet', 'tang', 'qua', 'pet_bond_card'],
+    phrases: ['thien cam'],
+    ids: ['pet_bond_card', 'pet'],
+    requireAny: ['thien cam', 'affection', 'pet_bond_card'],
+  },
+  {
+    phrase: ['bi', 'canh'],
+    tokens: ['dungeon', 'bi', 'canh', 'tang', 'tinh', 'anh', 'dungeon_reset_card'],
+    phrases: ['bi canh'],
+    ids: ['dungeon', 'dungeon_reset_card'],
+    requireAny: ['canh', 'dungeon', 'dungeon_reset_card'],
+  },
+  {
+    phrase: ['thuong', 'mai'],
+    tokens: ['quanli', 'nhiemvu', 'hop', 'dong', 'tuan', 'thu', 'tien', 'ca', 'truc', 'tiep', 'te', 'bao', 'duong', 'vi', 'be'],
+    phrases: ['hoat dong thuong mai', 'thuong mai'],
+    ids: ['quanli', 'nhiemvu'],
+  },
+  {
+    phrase: ['nang', 'can'],
+    tokens: ['cauca', 'nang', 'cap', 'can', 'cau', 'ngu', 'cu', 'cac', 'ngu', 'phu', 'vay', 'hai', 'vuong'],
+    phrases: ['nang can', 'can cau'],
+    ids: ['cauca'],
+  },
+  {
+    phrase: ['can', 'cau'],
+    tokens: ['cauca', 'nang', 'cap', 'can', 'cau', 'ngu', 'cu', 'cac', 'ngu', 'phu', 'vay', 'hai', 'vuong'],
+    phrases: ['nang can', 'can cau'],
+    ids: ['cauca'],
+  },
+  {
+    phrase: ['hon', 'nguyen'],
+    tokens: ['hon_nguyen_dao_tinh', 'hon', 'nguyen', 'dao', 'tinh', 'tienhoa'],
+    phrases: ['hon nguyen', 'hon nguyen dao tinh'],
+    ids: ['hon_nguyen_dao_tinh', 'tienhoa'],
+  },
+  {
+    phrase: ['hong', 'mong'],
+    tokens: ['evo_crystal', 'hong', 'mong', 'tien', 'hoa', 'tinh', 'tienhoa'],
+    phrases: ['hong mong', 'hong mong tien hoa tinh'],
+    ids: ['evo_crystal', 'tienhoa'],
+  },
+  {
+    phrase: ['binh', 'tinh'],
+    tokens: ['chan_than_binh_tinh', 'chan_than_binh_manh', 'vu', 'khi', 'chan', 'than', 'f510'],
+    phrases: ['chan than binh tinh', 'binh tinh'],
+    ids: ['chan_than_binh_tinh', 'chan_than_binh_manh'],
+  },
+  {
+    phrase: ['nuoi', 'ca'],
+    tokens: ['linh', 'ngu', 'tri', 'ho', 'nuoi', 'ca', '8', 'o', 'cauca', 'fish_feed_basic', 'fish_feed_spirit', 'fish_feed_mythic'],
+    phrases: ['nuoi ca', 'linh ngu tri'],
+    ids: ['cauca'],
+  },
+  {
+    phrase: ['ho', 'ca'],
+    tokens: ['linh', 'ngu', 'tri', 'ho', 'nuoi', 'ca', '8', 'o', 'cauca', 'fish_feed_basic', 'fish_feed_spirit', 'fish_feed_mythic'],
+    phrases: ['ho nuoi ca', 'linh ngu tri'],
+    ids: ['cauca'],
+  },
+  {
+    phrase: ['chet', 'ca'],
+    tokens: ['linh', 'ngu', 'tri', '48h', 'bo', 'doi', 'thuan', 'hoa', 'chet', 'cam'],
+    phrases: ['bo doi', 'linh ngu tri', 'chet ca'],
+    ids: ['cauca'],
+  },
+  {
+    phrase: ['bo', 'doi'],
+    tokens: ['linh', 'ngu', 'tri', '48h', 'bo', 'doi', 'thuan', 'hoa', 'chet', 'cam'],
+    phrases: ['bo doi', 'linh ngu tri'],
+    ids: ['cauca'],
+  },
+  {
+    phrase: ['the', 'reset'],
+    tokens: ['team_tower_reset_card', 'dungeon_reset_card', 'tournament_reset_card', 'tower_reset_card', 'unique_forge_reset_card', 'reset', 'use'],
+    phrases: ['the reset'],
+    ids: ['team_tower_reset_card', 'dungeon_reset_card', 'tournament_reset_card', 'tower_reset_card', 'unique_forge_reset_card'],
+    requireAny: ['reset', 'tay tuy', 'khai mo', 'chieu chien', 'tay tran'],
+  },
+  {
+    phrase: ['no', 'lo'],
+    tokens: ['luyendan', 'alchemy_protect_card', 'no', 'lo', 'bao', 've', 'dan', '2h'],
+    phrases: ['no lo', 'luyen dan'],
+    ids: ['alchemy_protect_card', 'luyendan'],
+    requireAny: ['no lo', 'luyendan', 'luyen dan', 'alchemy_protect_card', 'bao ve dan'],
+  },
+  {
+    phrase: ['bi', 'thuong'],
+    tokens: ['explorer_revive_elixir', 'cuu', 'chuyen', 'hoan', 'hon', 'lo', 'explorer', 'hoi', 'sinh', 'trong', 'thuong'],
+    phrases: ['trong thuong', 'bi thuong', 'hoi sinh'],
+    ids: ['explorer_revive_elixir', 'explorer'],
+    requireAny: ['thuong', 'hoi sinh', 'explorer_revive_elixir', 'hoan hon', 'explorer'],
+  },
+  {
+    phrase: ['trong', 'thuong'],
+    tokens: ['explorer_revive_elixir', 'cuu', 'chuyen', 'hoan', 'hon', 'lo', 'explorer', 'hoi', 'sinh', 'trong', 'thuong'],
+    phrases: ['trong thuong', 'hoi sinh'],
+    ids: ['explorer_revive_elixir', 'explorer'],
+    requireAny: ['thuong', 'hoi sinh', 'explorer_revive_elixir', 'hoan hon', 'explorer'],
+  },
+  {
+    phrase: ['bo', '1'],
+    tokens: ['loadout', 'inv', 'bo', 'trang', 'bi', 'nhiemvu', 'thao', 'doi', 'hinh'],
+    phrases: ['bo 1', '1 2 3', 'bo trang bi'],
+    ids: ['inv', 'testbuild'],
+    requireAny: ['bo 1', 'bo 2', 'bo 3', '1 2 3', 'loadout', 'trang bi', 'doi hinh', 'inv'],
+  },
+  {
+    phrase: ['bo', '2'],
+    tokens: ['loadout', 'inv', 'bo', 'trang', 'bi', 'nhiemvu', 'thao', 'doi', 'hinh'],
+    phrases: ['bo 2', '1 2 3', 'bo trang bi'],
+    ids: ['inv', 'testbuild'],
+    requireAny: ['bo 1', 'bo 2', 'bo 3', '1 2 3', 'loadout', 'trang bi', 'doi hinh', 'inv'],
+  },
+  {
+    phrase: ['bo', '3'],
+    tokens: ['loadout', 'inv', 'bo', 'trang', 'bi', 'nhiemvu', 'thao', 'doi', 'hinh'],
+    phrases: ['bo 3', '1 2 3', 'bo trang bi'],
+    ids: ['inv', 'testbuild'],
+    requireAny: ['bo 1', 'bo 2', 'bo 3', '1 2 3', 'loadout', 'trang bi', 'doi hinh', 'inv'],
+  },
+  {
+    phrase: ['shop', 'dacbiet'],
+    tokens: ['shop_dacbiet', 'chu', 'nhat', 'xich', 'kim', 'tinh', 'thach'],
+    phrases: ['shop dac biet', 'chu nhat'],
+    ids: ['shop_dacbiet', 'currency_red_gold_crystal'],
+  },
+  {
+    phrase: ['vi', 'be'],
+    tokens: ['quanli', 'vi', 'be', '30000', 'tay', 'tran', 'khoa'],
+    phrases: ['vi be'],
+    ids: ['quanli'],
+  },
+  {
+    phrase: ['quy', 'khoa'],
+    tokens: ['quanli', 'vi', 'be', '30000', 'tay', 'tran', 'khoa'],
+    phrases: ['quy khoa', 'vi be'],
+    ids: ['quanli'],
+  },
+  {
+    phrase: ['tay', 'tran'],
+    tokens: ['unique_forge_reset_card', 'tay', 'tran', 'tienhoa', '30000'],
+    phrases: ['tay tran'],
+    ids: ['unique_forge_reset_card', 'tienhoa'],
+  },
+  // 1-word slang & abbreviation rules (ONLY execute on unconsumed tokens)
+  {
+    phrase: ['hn'],
+    tokens: ['hon_nguyen_dao_tinh', 'hon', 'nguyen', 'dao', 'tinh'],
+    phrases: ['hon nguyen dao tinh', 'hon nguyen'],
+    ids: ['hon_nguyen_dao_tinh'],
+  },
+  {
+    phrase: ['hm'],
+    tokens: ['evo_crystal', 'hong', 'mong', 'tien', 'hoa', 'tinh'],
+    phrases: ['hong mong tien hoa tinh', 'hong mong'],
+    ids: ['evo_crystal'],
+  },
+  {
+    phrase: ['bt'],
+    tokens: ['chan_than_binh_tinh', 'chan_than_binh_manh', 'binh', 'tinh'],
+    phrases: ['chan than binh tinh', 'binh tinh'],
+    ids: ['chan_than_binh_tinh', 'chan_than_binh_manh'],
+  },
+  {
+    phrase: ['tt'],
+    tokens: ['currency_red_gold_crystal', 'xich', 'kim', 'tinh', 'thach', 'shop_dacbiet'],
+    phrases: ['xich kim tinh thach', 'shop dac biet'],
+    ids: ['currency_red_gold_crystal', 'shop_dacbiet'],
+  },
+  {
+    phrase: ['np'],
+    tokens: ['currency_ngu_phu', 'ngu', 'phu', 'cauca', 'exchange'],
+    phrases: ['ngu phu'],
+    ids: ['currency_ngu_phu', 'cauca'],
+  },
+  {
+    phrase: ['lq'],
+    tokens: ['currency_farm_essence', 'linh', 'qua', 'farm', 'exchange'],
+    phrases: ['linh qua'],
+    ids: ['currency_farm_essence', 'farm'],
+  },
+  {
+    phrase: ['lt'],
+    tokens: ['currency_linh_thach', 'linh', 'thach'],
+    phrases: ['linh thach'],
+    ids: ['currency_linh_thach'],
+  },
+  {
+    phrase: ['can'],
+    tokens: ['can', 'cau', 'nang', 'cap', 'ngu', 'cu', 'cac', 'cauca'],
+    phrases: ['nang can', 'can cau'],
+    ids: ['cauca'],
+  },
+  {
+    phrase: ['cam'],
+    tokens: ['fish_feed_basic', 'fish_feed_spirit', 'fish_feed_mythic', 'cam', 'ca', 'linh', 'ngu', 'tri'],
+    phrases: ['cam linh thao', 'cam ca', 'linh ngu tri'],
+    ids: ['fish_feed_basic', 'fish_feed_spirit', 'fish_feed_mythic'],
+  },
+  {
+    phrase: ['dan'],
+    tokens: ['luyendan', 'pill_ess_1', 'pill_ess_2', 'alchemy_protect_card'],
+    phrases: ['luyen dan'],
+    ids: ['luyendan', 'pill_ess_1', 'pill_ess_2', 'alchemy_protect_card'],
+  },
+  {
+    phrase: ['thap'],
+    tokens: ['nhiemvu', 'thap', 'don', 'tam', 'thu', 'f500', 'f300'],
+    phrases: ['thap don', 'tam thu'],
+    ids: ['nhiemvu', 'tower_reset_card', 'team_tower_reset_card'],
+  },
+  {
+    phrase: ['pity'],
+    tokens: ['roll', 'pity', '350', 'enchant', 'dungeon'],
+    phrases: ['pity 350'],
+    ids: ['roll', 'enchant'],
+  },
+].sort((a, b) => b.phrase.length - a.phrase.length);
+
+function normSearch(str) {
+  let s = String(str ?? '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd');
+  // Normalize compact k-numbers (17.8k / 17,8k / 30k -> 17800 / 30000)
+  s = s.replace(/\b(\d+)[.,](\d+)k\b/g, (_, a, b) => String(Math.round(Number(`${a}.${b}`) * 1000)));
+  s = s.replace(/\b(\d+)k\b/g, (_, a) => String(Number(a) * 1000));
+  // Strip thousand dots in numbers (17.800 -> 17800, 30.000 -> 30000) without touching 3.5s / 0.03 / 2.3
+  s = s.replace(/\b(\d{1,3}(?:\.\d{3})+)\b/g, (m) => m.replace(/\./g, ''));
+  // Canonicalize quan ly <-> quan li
+  s = s.replace(/\bquanly\b/g, 'quanli').replace(/\bquan\s+ly\b/g, 'quan li');
+  // Replace separators with spaces
+  s = s.replace(/[\/_\-:()[\],;?!•→—–«»"'`<>@&|+]+/g, ' ');
+  return s.replace(/\s+/g, ' ').trim();
+}
+
+function tokenizeSearchWords(normStr) {
+  if (!normStr) return [];
+  const base = normStr.split(' ').filter(Boolean);
+  const out = [];
+  const seen = new Set();
+  const push = (t) => {
+    if (t && !seen.has(t)) {
+      seen.add(t);
+      out.push(t);
+    }
+  };
+  for (let i = 0; i < base.length; i++) {
+    const tk = base[i];
+    push(tk);
+    const split = COMPOUND_SPLIT_MAP[tk];
+    if (split) {
+      for (const p of split) push(p);
+    }
+    if (i + 1 < base.length) {
+      const joined2 = COMPOUND_JOIN_MAP.get(`${tk} ${base[i + 1]}`);
+      if (joined2) push(joined2);
+    }
+    if (i + 2 < base.length) {
+      const joined3 = COMPOUND_JOIN_MAP.get(`${tk} ${base[i + 1]} ${base[i + 2]}`);
+      if (joined3) push(joined3);
+    }
+  }
+  return out;
+}
+
+function levenshtein1(a, b) {
+  if (!a || !b) return false;
+  const la = a.length;
+  const lb = b.length;
+  if (la < 4 || lb < 4) return false;
+  if (a === b) return true;
+  if (Math.abs(la - lb) > 1) return false;
+  let i = 0;
+  while (i < la && i < lb && a.charCodeAt(i) === b.charCodeAt(i)) i++;
+  if (la === lb) {
+    if (i + 1 < la && a.charCodeAt(i) === b.charCodeAt(i + 1) && a.charCodeAt(i + 1) === b.charCodeAt(i)) {
+      return a.slice(i + 2) === b.slice(i + 2);
+    }
+    return a.slice(i + 1) === b.slice(i + 1);
+  }
+  if (la > lb) return a.slice(i + 1) === b.slice(i);
+  return a.slice(i) === b.slice(i + 1);
+}
+
+function dice3Gram(a, b) {
+  if (!a || !b) return 0;
+  const la = a.length;
+  const lb = b.length;
+  if (la < 4 || lb < 4) return 0;
+  if (a === b) return 1;
+  const na = la - 2;
+  const nb = lb - 2;
+  let inter = 0;
+  let usedMask = 0;
+  for (let i = 0; i < na; i++) {
+    const c0 = a.charCodeAt(i);
+    const c1 = a.charCodeAt(i + 1);
+    const c2 = a.charCodeAt(i + 2);
+    for (let j = 0; j < nb; j++) {
+      if (j < 31 && (usedMask & (1 << j))) continue;
+      if (b.charCodeAt(j) === c0 && b.charCodeAt(j + 1) === c1 && b.charCodeAt(j + 2) === c2) {
+        inter += 1;
+        if (j < 31) usedMask |= (1 << j);
+        break;
+      }
+    }
+  }
+  return (2 * inter) / (na + nb);
+}
+
+const COMPOUND_KEYS_FOR_TYPO = Object.keys(COMPOUND_SPLIT_MAP).filter((k) => k.length >= 5 && k !== 'quanly');
+
+function expandSmartQuery(rawQuery) {
+  const raw = String(rawQuery ?? '').trim();
+  const rawIdClean = raw.toLowerCase().replace(/^[/ @]+/, '').trim();
+  const norm = normSearch(raw);
+  if (!norm) {
+    return {
+      raw,
+      rawIdClean,
+      norm: '',
+      coreTokens: [],
+      corePhrases: [],
+      expandedTokens: [],
+      expandedPhrases: [],
+      expandedIds: [],
+      requireAnyGroups: [],
+      hadExpansion: false,
+    };
+  }
+
+  const rawTokens = norm.split(' ').filter(Boolean);
+  const consumed = new Array(rawTokens.length).fill(false);
+  const coreTokens = [];
+  const coreSeen = new Set();
+  const corePhrases = [];
+  const expandedTokens = [];
+  const expandedSeen = new Set();
+  const expandedPhrases = [];
+  const expandedIds = [];
+  const requireAnyGroups = [];
+  let hadExpansion = false;
+
+  const addCore = (t) => {
+    if (t && !coreSeen.has(t)) {
+      coreSeen.add(t);
+      coreTokens.push(t);
+    }
+  };
+  const addExp = (t) => {
+    if (t && !expandedSeen.has(t)) {
+      expandedSeen.add(t);
+      expandedTokens.push(t);
+    }
+  };
+
+  // Greedy longest-phrase match first on token array (zero naive substring replace)
+  for (const rule of SMART_SYNONYM_RULES) {
+    const pLen = rule.phrase.length;
+    if (pLen > rawTokens.length) continue;
+    for (let i = 0; i <= rawTokens.length - pLen; i++) {
+      let ok = true;
+      for (let j = 0; j < pLen; j++) {
+        if (consumed[i + j] || rawTokens[i + j] !== rule.phrase[j]) {
+          ok = false;
+          break;
+        }
+      }
+      if (!ok) continue;
+      for (let j = 0; j < pLen; j++) {
+        consumed[i + j] = true;
+        addCore(rawTokens[i + j]);
+      }
+      if (pLen >= 2) corePhrases.push(rule.phrase.join(' '));
+      hadExpansion = true;
+      for (const tk of rule.tokens || []) addExp(tk);
+      for (const ph of rule.phrases || []) {
+        if (!expandedPhrases.includes(ph)) expandedPhrases.push(ph);
+      }
+      for (const rid of rule.ids || []) {
+        if (!expandedIds.includes(rid)) expandedIds.push(rid);
+      }
+      if (rule.requireAny?.length) {
+        requireAnyGroups.push(rule.requireAny);
+      }
+    }
+  }
+
+  // Filter Vietnamese question stopwords ONLY among unconsumed tokens when non-stopword remains
+  const unconsumed = [];
+  for (let i = 0; i < rawTokens.length; i++) {
+    if (!consumed[i]) unconsumed.push(rawTokens[i]);
+  }
+  const hasMeaningful = coreTokens.length > 0 || unconsumed.some((t) => !SMART_STOPWORDS.has(t));
+  for (const tk of unconsumed) {
+    if (hasMeaningful && SMART_STOPWORDS.has(tk)) continue;
+    addCore(tk);
+    // Symmetric compound expansion on unconsumed tokens
+    const split = COMPOUND_SPLIT_MAP[tk];
+    if (split) {
+      for (const part of split) addExp(part);
+      expandedPhrases.push(split.join(' '));
+    } else if (tk.length >= 5) {
+      // Fast 1-edit typo check against known compound slash commands (e.g. tinehoa -> tienhoa, luyendna -> luyendan)
+      for (const ck of COMPOUND_KEYS_FOR_TYPO) {
+        if (levenshtein1(tk, ck)) {
+          hadExpansion = true;
+          addExp(ck);
+          if (!expandedIds.includes(ck)) expandedIds.push(ck);
+          for (const part of COMPOUND_SPLIT_MAP[ck] || []) addExp(part);
+          expandedPhrases.push((COMPOUND_SPLIT_MAP[ck] || []).join(' '));
+          break;
+        }
+      }
+    }
+  }
+
+  // Adjacent compound join on coreTokens (e.g. "tien hoa" -> also match "tienhoa")
+  for (let i = 0; i + 1 < coreTokens.length; i++) {
+    const j2 = COMPOUND_JOIN_MAP.get(`${coreTokens[i]} ${coreTokens[i + 1]}`);
+    if (j2) {
+      addExp(j2);
+      if (!expandedIds.includes(j2)) expandedIds.push(j2);
+    }
+    if (i + 2 < coreTokens.length) {
+      const j3 = COMPOUND_JOIN_MAP.get(`${coreTokens[i]} ${coreTokens[i + 1]} ${coreTokens[i + 2]}`);
+      if (j3) {
+        addExp(j3);
+        if (!expandedIds.includes(j3)) expandedIds.push(j3);
+      }
+    }
+  }
+
+  // Deduplicate expandedTokens against coreTokens
+  const filteredExpanded = expandedTokens.filter((t) => !coreSeen.has(t));
+
+  return {
+    raw,
+    rawLower: raw.toLowerCase(),
+    rawIdClean,
+    norm,
+    normPad: ` ${norm} `,
+    coreTokens,
+    corePhrases,
+    corePhrasesPad: corePhrases.map((p) => ` ${p} `),
+    expandedTokens: filteredExpanded,
+    expandedPhrases,
+    expandedPhrasesPad: expandedPhrases.map((p) => ` ${p} `),
+    expandedIds,
+    requireAnyGroups: requireAnyGroups.map((grp) => grp.map((m) => ({ raw: m, pad: ` ${m} ` }))),
+    hadExpansion,
+  };
+}
+
+const GUIDES_SEARCH_CACHE = {
+  guidesRef: null,
+  cmdsRef: null,
+  glossaryRef: null,
+  docs: [],
+};
+
+function makeIndexedDoc({ kind, id, title, commands = [], keywords = [], body = '', featured = false, priority = 100, raw }) {
+  const idLower = String(id || '').toLowerCase();
+  const titleNorm = normSearch(title);
+  const titleArr = tokenizeSearchWords(titleNorm);
+  const titleSet = new Set(titleArr);
+
+  const cmdIds = new Set();
+  const cmdStrs = [];
+  for (const c of commands || []) {
+    const rawC = String(c || '').trim().toLowerCase();
+    if (!rawC) continue;
+    cmdStrs.push(rawC);
+    const cleaned = rawC.replace(/^[/ @]+/, '').split(/\s+/)[0];
+    if (cleaned) cmdIds.add(cleaned);
+  }
+  const cmdNorm = normSearch(cmdStrs.join(' '));
+  const cmdArr = tokenizeSearchWords(cmdNorm);
+  const cmdSet = new Set(cmdArr);
+
+  const kwNorm = normSearch([...(keywords || []), idLower].join(' '));
+  const kwArr = tokenizeSearchWords(kwNorm);
+  const kwSet = new Set(kwArr);
+
+  const bodyNorm = normSearch(body);
+  const bodyArr = tokenizeSearchWords(bodyNorm);
+  const bodySet = new Set(bodyArr);
+
+  const fuzzyTitleSet = new Set();
+  for (const t of titleArr) if (t.length >= 4) fuzzyTitleSet.add(t);
+  for (const t of cmdArr) if (t.length >= 4) fuzzyTitleSet.add(t);
+  if (idLower.length >= 4) fuzzyTitleSet.add(idLower);
+
+  const fuzzyKwSet = new Set();
+  for (const t of kwArr) if (t.length >= 4) fuzzyKwSet.add(t);
+
+  const allText = `${idLower} ${titleNorm} ${cmdNorm} ${kwNorm} ${bodyNorm}`;
+  const rawLower = `${String(title || '').toLowerCase()} ${String(body || '').toLowerCase()}`;
+
+  return {
+    kind,
+    id: String(id || ''),
+    idLower,
+    title: String(title || ''),
+    titleLower: String(title || '').toLowerCase(),
+    rawLower,
+    titleNorm,
+    titlePad: ` ${titleNorm} `,
+    titleArr,
+    titleSet,
+    cmdIds,
+    cmdNorm,
+    cmdArr,
+    cmdSet,
+    kwNorm,
+    kwPad: ` ${kwNorm} `,
+    kwArr,
+    kwSet,
+    bodyNorm,
+    bodyPad: ` ${bodyNorm} `,
+    bodySet,
+    fuzzyPoolTitleCmd: [...fuzzyTitleSet],
+    fuzzyPoolKw: [...fuzzyKwSet],
+    allText,
+    allPad: ` ${allText} `,
+    featured: Boolean(featured),
+    priority: Number(priority || 100),
+    raw,
+  };
+}
+
+function buildGuidesSearchIndex(datasets = {}) {
+  const guidesData = datasets.guidesData || datasets.guides || {};
+  const commandsData = datasets.commandsData || datasets.commands || {};
+  const glossaryData = datasets.glossaryData || datasets.glossary || {};
+
+  if (
+    GUIDES_SEARCH_CACHE.guidesRef === guidesData
+    && GUIDES_SEARCH_CACHE.cmdsRef === commandsData
+    && GUIDES_SEARCH_CACHE.glossaryRef === glossaryData
+    && GUIDES_SEARCH_CACHE.docs.length > 0
+  ) {
+    return GUIDES_SEARCH_CACHE.docs;
+  }
+
+  const docs = [];
+  for (const f of guidesData.faqs || []) {
+    docs.push(makeIndexedDoc({
+      kind: 'faqs',
+      id: f.id,
+      title: f.question,
+      commands: f.commands || [],
+      keywords: [...(f.keywords || []), f.category_label || '', f.category || ''],
+      body: `${f.answer || ''} ${(f.bullets || []).join(' ')}`,
+      featured: Boolean(f.featured),
+      priority: Number(f.priority || 100),
+      raw: f,
+    }));
+  }
+  for (const it of guidesData.items_guide || []) {
+    docs.push(makeIndexedDoc({
+      kind: 'items',
+      id: it.id,
+      title: it.name,
+      commands: it.copy_cmd ? [it.copy_cmd] : [],
+      keywords: [...(it.keywords || []), it.group_label || '', it.rarity_label || ''],
+      body: `${it.effect || ''} ${it.source || ''} ${it.how_to_use || ''} ${it.limit_tag || ''}`,
+      raw: it,
+    }));
+  }
+  const cmdList = Array.isArray(commandsData) ? commandsData : (commandsData.commands || []);
+  for (const c of cmdList) {
+    docs.push(makeIndexedDoc({
+      kind: 'commands',
+      id: c.id,
+      title: c.name,
+      commands: [c.name, c.usage || ''],
+      keywords: [c.id, c.group || '', c.name],
+      body: `${c.description || ''} ${(c.quick_steps || []).join(' ')} ${(c.pitfalls || []).join(' ')}`,
+      raw: c,
+    }));
+  }
+  for (const g of guidesData.categories || []) {
+    docs.push(makeIndexedDoc({
+      kind: 'guides',
+      id: g.id,
+      title: g.title,
+      commands: [],
+      keywords: [g.id, g.badge || ''],
+      body: `${g.summary || ''} ${(g.steps || []).map((s) => `${s.label} ${s.detail}`).join(' ')}`,
+      raw: g,
+    }));
+  }
+  const termList = Array.isArray(glossaryData) ? glossaryData : (glossaryData.terms || []);
+  for (const t of termList) {
+    docs.push(makeIndexedDoc({
+      kind: 'glossary',
+      id: t.id,
+      title: t.title,
+      commands: [],
+      keywords: [t.id, t.category || ''],
+      body: t.summary || '',
+      raw: t,
+    }));
+  }
+
+  GUIDES_SEARCH_CACHE.guidesRef = guidesData;
+  GUIDES_SEARCH_CACHE.cmdsRef = commandsData;
+  GUIDES_SEARCH_CACHE.glossaryRef = glossaryData;
+  GUIDES_SEARCH_CACHE.docs = docs;
+  return docs;
+}
+
+function scoreSmartSearchDoc(doc, parsedQuery) {
+  if (!doc || !parsedQuery || !parsedQuery.norm) return 0;
+
+  // Disambiguation guard: block ambiguous homonym-only matches (e.g. "thiện cảm" vs "cám", "bí cảnh" vs "bị"/"cần")
+  for (const reqGroup of parsedQuery.requireAnyGroups || []) {
+    let ok = false;
+    for (const m of reqGroup) {
+      if (doc.idLower === m.raw || doc.allPad.includes(m.pad)) {
+        ok = true;
+        break;
+      }
+    }
+    if (!ok) return 0;
+  }
+
+  let score = 0;
+  let coreHits = 0;
+  const coreTokens = parsedQuery.coreTokens || [];
+  const isMultiWord = coreTokens.length >= 2 || parsedQuery.norm.includes(' ');
+
+  // Tier 1: Exact id or slash-command match (+140)
+  if (parsedQuery.rawIdClean && (doc.idLower === parsedQuery.rawIdClean || doc.cmdIds.has(parsedQuery.rawIdClean))) {
+    score += 140;
+    coreHits += 1;
+  }
+  // Exact synonym-expanded ID match (+130)
+  for (const eid of parsedQuery.expandedIds || []) {
+    if (doc.idLower === eid || (doc.kind === 'commands' && doc.cmdIds.has(eid))) {
+      score += 130;
+      break;
+    }
+  }
+
+  // Tier 2: Exact whole-word normalized query phrase match in title (+110 for multi-word phrase or exact title)
+  if (parsedQuery.norm.length >= 2 && (isMultiWord ? doc.titlePad.includes(parsedQuery.normPad) : doc.titleNorm === parsedQuery.norm)) {
+    score += 110;
+  }
+  // Tier 3: Exact whole-word phrase match in keywords (+95 for multi-word phrase)
+  if (isMultiWord && parsedQuery.norm.length >= 2 && doc.kwPad.includes(parsedQuery.normPad)) {
+    score += 95;
+  }
+
+  // Matched multi-word core phrases (whole-word boundaries)
+  const corePads = parsedQuery.corePhrasesPad || [];
+  for (let i = 0; i < corePads.length; i++) {
+    const phPad = corePads[i];
+    if (phPad === parsedQuery.normPad) continue;
+    if (doc.titlePad.includes(phPad)) score += 85;
+    else if (doc.kwPad.includes(phPad)) score += 70;
+    else if (doc.bodyPad.includes(phPad)) score += 32;
+  }
+
+  // Synonym-expanded phrases (e.g. "hn" -> "hon nguyen dao tinh", "hm" -> "hong mong tien hoa tinh")
+  for (const phPad of parsedQuery.expandedPhrasesPad || []) {
+    if (doc.titlePad.includes(phPad)) score += 55;
+    else if (doc.kwPad.includes(phPad)) score += 45;
+    else if (doc.bodyPad.includes(phPad)) score += 18;
+  }
+
+  // Exact Vietnamese diacritic match bonus when user typed accents (distinguishes "cám" vs "cảm", "cần" vs "cán")
+  const rawLowerQ = parsedQuery.rawLower || parsedQuery.raw.toLowerCase();
+  if (rawLowerQ.length >= 2 && rawLowerQ !== parsedQuery.norm) {
+    if (doc.titleLower.includes(rawLowerQ)) score += 42;
+    else if (doc.rawLower.includes(rawLowerQ)) score += 20;
+  }
+
+  // Tiers 4–7: Per core token scoring
+  for (const tk of coreTokens) {
+    let matchedThis = false;
+    if (doc.titleSet.has(tk) || doc.cmdSet.has(tk)) {
+      score += 36;
+      matchedThis = true;
+    } else if (tk.length >= 4 && (doc.titleArr.some((w) => w.startsWith(tk)) || doc.cmdArr.some((w) => w.startsWith(tk)))) {
+      score += 20;
+      matchedThis = true;
+    }
+
+    if (doc.kwSet.has(tk)) {
+      score += 28;
+      matchedThis = true;
+    } else if (!matchedThis && tk.length >= 4 && doc.kwArr.some((w) => w.startsWith(tk))) {
+      score += 14;
+      matchedThis = true;
+    }
+
+    if (doc.bodySet.has(tk)) {
+      score += 12;
+      matchedThis = true;
+    }
+
+    // Tier 7: Fast Damerau-Levenshtein <= 1 or 3-gram Dice >= 0.52 typo fallback (tokens >= 4 chars)
+    if (!matchedThis && tk.length >= 4) {
+      const tkLen = tk.length;
+      const allowDice = tkLen >= 5;
+      const c0 = tk.charCodeAt(0);
+      const c1 = tk.charCodeAt(1);
+      let fuzzyTitle = false;
+      for (const cand of doc.fuzzyPoolTitleCmd) {
+        const diff = Math.abs(tkLen - cand.length);
+        if (diff > 2) continue;
+        const b0 = cand.charCodeAt(0);
+        const b1 = cand.charCodeAt(1);
+        const nearHead = c0 === b0 || c1 === b1 || c0 === b1 || c1 === b0;
+        if (diff <= 1 && nearHead && levenshtein1(tk, cand)) {
+          fuzzyTitle = true;
+          break;
+        }
+        if (allowDice && nearHead && dice3Gram(tk, cand) >= 0.52) {
+          fuzzyTitle = true;
+          break;
+        }
+      }
+      if (fuzzyTitle) {
+        score += 18;
+        matchedThis = true;
+      } else {
+        for (const cand of doc.fuzzyPoolKw) {
+          const diff = Math.abs(tkLen - cand.length);
+          if (diff > 2) continue;
+          const b0 = cand.charCodeAt(0);
+          const b1 = cand.charCodeAt(1);
+          const nearHead = c0 === b0 || c1 === b1 || c0 === b1 || c1 === b0;
+          if (diff <= 1 && nearHead && levenshtein1(tk, cand)) {
+            score += 12;
+            matchedThis = true;
+            break;
+          }
+          if (allowDice && nearHead && dice3Gram(tk, cand) >= 0.52) {
+            score += 12;
+            matchedThis = true;
+            break;
+          }
+        }
+      }
+    }
+
+    if (matchedThis) coreHits += 1;
+  }
+
+  // Multi-token full coverage bonus
+  if (coreTokens.length >= 2 && coreHits >= coreTokens.length) {
+    score += 28;
+  }
+
+  // Synonym-expanded tokens (0.55x weight)
+  for (const etk of parsedQuery.expandedTokens || []) {
+    if (doc.idLower === etk || doc.titleSet.has(etk) || doc.cmdSet.has(etk)) {
+      score += 16;
+    } else if (doc.kwSet.has(etk)) {
+      score += 12;
+    } else if (doc.bodySet.has(etk)) {
+      score += 6;
+    }
+  }
+
+  if (score <= 0) return 0;
+
+  // Small tie-break boost (+4) for Top 8 featured FAQs
+  if (doc.featured) {
+    score += 4 + Math.max(0, (9 - doc.priority) * 0.25);
+  }
+
+  return score;
+}
+
+function searchGuidesHub(rawQuery, datasets, options = {}) {
+  const parsed = expandSmartQuery(rawQuery);
+  const groups = { faqs: [], items: [], commands: [], guides: [], glossary: [] };
+  if (!parsed.norm) {
+    return { query: parsed.raw, expanded: parsed, total: 0, groups, topAll: [] };
+  }
+
+  const docs = buildGuidesSearchIndex(datasets);
+  const minScore = Number(options.minScore ?? 10);
+  const allHits = [];
+
+  for (const doc of docs) {
+    const sc = scoreSmartSearchDoc(doc, parsed);
+    if (sc < minScore) continue;
+    const hit = { kind: doc.kind, id: doc.id, score: sc, item: doc.raw };
+    groups[doc.kind].push(hit);
+    allHits.push(hit);
+  }
+
+  const cmp = (a, b) => b.score - a.score || (a.item?.priority ?? 100) - (b.item?.priority ?? 100);
+  for (const k of Object.keys(groups)) groups[k].sort(cmp);
+  allHits.sort(cmp);
+
+  return {
+    query: parsed.raw,
+    expanded: parsed,
+    total: allHits.length,
+    groups,
+    topAll: allHits.slice(0, Number(options.limitAll || 20)),
+  };
+}
+
+function highlightSearchTerms(text, rawQuery) {
+  const str = String(text ?? '');
+  if (!str) return '';
+  const qNorm = normSearch(rawQuery);
+  if (!qNorm) return esc(str);
+
+  const parsed = expandSmartQuery(rawQuery);
+  const termSet = new Set();
+  if (qNorm.length >= 2) termSet.add(qNorm);
+  for (const ph of parsed.corePhrases || []) {
+    if (ph.length >= 2) termSet.add(ph);
+  }
+  for (const tk of parsed.coreTokens || []) {
+    if (tk.length >= 2) termSet.add(tk);
+  }
+  const terms = [...termSet].sort((a, b) => b.length - a.length);
+  if (!terms.length) return esc(str);
+
+  let folded = '';
+  const spans = [];
+  let idx = 0;
+  while (idx < str.length) {
+    const chStart = idx;
+    const cp = str.codePointAt(idx);
+    idx += cp > 0xffff ? 2 : 1;
+    while (idx < str.length) {
+      const nextCode = str.charCodeAt(idx);
+      if (nextCode >= 0x0300 && nextCode <= 0x036f) idx += 1;
+      else break;
+    }
+    const cluster = str.slice(chStart, idx);
+    const base = cluster
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd');
+    if (!base) continue;
+    for (let j = 0; j < base.length; j++) {
+      folded += base[j];
+      spans.push({ start: chStart, end: idx });
+    }
+  }
+  if (!folded) return esc(str);
+
+  const rawRanges = [];
+  const isWordChar = (c) => /[a-z0-9]/.test(c || '');
+  for (const term of terms) {
+    const allowPrefixOnly = !term.includes(' ') && term.length >= 5;
+    let pos = 0;
+    while (pos <= folded.length - term.length) {
+      const hit = folded.indexOf(term, pos);
+      if (hit < 0) break;
+      const before = hit > 0 ? folded[hit - 1] : '';
+      const after = hit + term.length < folded.length ? folded[hit + term.length] : '';
+      const boundaryOk = allowPrefixOnly
+        ? !isWordChar(before)
+        : (!isWordChar(before) && !isWordChar(after));
+      if (boundaryOk) {
+        rawRanges.push([spans[hit].start, spans[hit + term.length - 1].end]);
+        pos = hit + term.length;
+      } else {
+        pos = hit + 1;
+      }
+    }
+  }
+  if (!rawRanges.length) return esc(str);
+
+  rawRanges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  const merged = [];
+  for (const [s, e] of rawRanges) {
+    if (!merged.length || s >= merged[merged.length - 1][1]) {
+      merged.push([s, e]);
+    } else if (e > merged[merged.length - 1][1]) {
+      merged[merged.length - 1][1] = e;
+    }
+  }
+
+  let out = '';
+  let cursor = 0;
+  for (const [s, e] of merged) {
+    if (s > cursor) out += esc(str.slice(cursor, s));
+    out += `<mark class="search-hl">${esc(str.slice(s, e))}</mark>`;
+    cursor = e;
+  }
+  if (cursor < str.length) out += esc(str.slice(cursor));
+  return out;
 }
 
 function fmtNum(n) {
@@ -2688,10 +3676,6 @@ function renderCaucaPage() {
     });
     document.addEventListener('keydown', (ev) => {
       if (ev.key === 'Escape') closeZoom();
-      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') {
-        ev.preventDefault();
-        focusActiveSearchInput();
-      }
     });
   }
   STATE.portalRefreshers.caucaDex = () => {
@@ -2952,6 +3936,13 @@ const FRIENDLY_CONSUMABLE_NAMES = {
   chan_than_binh_tinh: 'Chân Thần Binh Tinh',
   chan_than_binh_manh: 'Mảnh Chân Thần Binh Tinh',
   unique_forge_reset_card: 'Thẻ Tẩy Trần Dung Luyện',
+  team_tower_reset_card: 'Thẻ Tẩy Tủy Tam Thú',
+  dungeon_reset_card: 'Thẻ Khai Mở Bí Cảnh',
+  tournament_reset_card: 'Thẻ Chiêu Chiến Vạn Giới',
+  ring_common: 'Thanh Ngọc Đồng Tâm Giới',
+  ring_rare: 'Lưu Ly Bích Hải Giới',
+  ring_epic: 'Tử Tiêu Phượng Hoàng Giới',
+  ring_mythic: 'Cửu Vĩ Vĩnh Kết Thần Giới',
   dish_tien_ngu_supply_box: 'Hộp Tiếp Tế Tiên Ngư 24h',
   dish_linh_ngu_sashimi: 'Đĩa Sashimi Linh Ngư',
   dish_hoang_kim_ca_nuong: 'Cá Nướng Hoàng Kim',
@@ -3470,6 +4461,83 @@ function renderMePage() {
             </div>
           </div>`;
       });
+      const pond = fs.pond || null;
+      const pondMaxSlots = Number(pond?.max_slots || 8);
+      const pondUnlocked = Number(pond?.unlocked_slots || 0);
+      const pondMaxOffspring = Number(pond?.max_offspring_per_slot || 6);
+      const pondSlots = Array.isArray(pond?.slots) ? pond.slots : [];
+      const POND_STATUS_META = {
+        locked: { label: 'Chưa mở', cls: 'me-st-muted' },
+        empty: { label: 'Ô trống', cls: 'me-st-muted' },
+        died: { label: 'Cá tử vong', cls: 'me-st-danger' },
+        breeding: { label: 'Đang sinh sản', cls: 'me-st-ready' },
+        full: { label: 'Đầy cá con (Thu!)', cls: 'me-st-ready' },
+        starving: { label: 'Đang đói', cls: 'me-st-warn' },
+        starving_critical: { label: 'Nguy kịch (>24h đói)', cls: 'me-st-danger' },
+      };
+      const pondCells = Array.from({ length: pondMaxSlots }, (_, idx) => {
+        const slotIdx = idx + 1;
+        const sl = pondSlots.find((x) => Number(x?.slot_index) === slotIdx)
+          || (pondSlots[idx]?.slot_index == null ? pondSlots[idx] : null)
+          || {
+            slot_index: slotIdx,
+            unlocked: slotIdx <= pondUnlocked,
+            status: slotIdx <= pondUnlocked ? 'empty' : 'locked',
+          };
+        const stKey = sl.status || (sl.unlocked ? (sl.fish_id ? 'breeding' : 'empty') : 'locked');
+        const stMeta = POND_STATUS_META[stKey] || { label: stKey, cls: 'me-st-muted' };
+        const isActiveSlot = Boolean(sl.unlocked && sl.fish_id && Number(sl.broodstock_qty || 0) > 0 && stKey !== 'died');
+        const fishImg = isActiveSlot ? (fishImgMap.get(sl.fish_id) || '') : '';
+        const offTotal = Number(sl.offspring_qty || 0);
+        const offShimmer = Math.min(offTotal, Number(sl.shimmer_offspring_qty || 0));
+        const starvedH = Number(sl.starved_hours || 0);
+        const feedH = Number(sl.feed_hours_remaining || 0);
+        const acclimPct = Math.round(Number(sl.acclimation_pct || 0));
+        const feedLabel = sl.feed_name || (sl.feed_id ? resolveFriendlyItemName(sl.feed_id) : 'Cám hồ');
+        let bodyHtml = '';
+        if (stKey === 'locked') {
+          bodyHtml = '<p class="portal-muted pond-slot-meta">Mở khóa tại <code>/cauca</code> &rarr; Hồ Nuôi Cá.</p>';
+        } else if (stKey === 'empty') {
+          bodyHtml = '<p class="portal-muted pond-slot-meta">Ô trống — thả 2 cá giống cùng loài tại <code>/cauca</code>.</p>';
+        } else if (stKey === 'died') {
+          const deadName = sl.last_death?.fish_name ? ` (${esc(sl.last_death.fish_name)})` : '';
+          bodyHtml = `<p class="pond-slot-warn">Cá tử vong do bỏ đói quá 48h${deadName}. Vào <code>/cauca</code> để dọn ô và thả giống mới.</p>`;
+        } else {
+          bodyHtml = `
+            <div class="pond-slot-fish">
+              ${fishImg ? `<img class="pond-slot-thumb" src="${esc(fishImg)}" alt="${esc(sl.fish_name || sl.fish_id)}" loading="lazy">` : ''}
+              <div class="pond-slot-fish-info">
+                <strong class="pond-slot-name">${esc(sl.fish_name || sl.fish_id || 'Linh Ngư')}</strong>
+                <div class="pond-slot-badges">
+                  ${sl.rarity_label ? `<span class="portal-badge">${esc(sl.rarity_label)}</span>` : ''}
+                  ${sl.seasonal_match ? '<span class="me-status-tag me-st-ready">Khớp Mùa +15%</span>' : ''}
+                </div>
+              </div>
+            </div>
+            <p class="portal-muted pond-slot-meta">
+              Cá giống: <strong>${Number(sl.broodstock_qty || 0)}</strong> &bull;
+              Cá con: <strong>${offTotal}/${pondMaxOffspring}</strong>${offShimmer > 0 ? ` (<strong class="pond-shimmer-text">${offShimmer} Ánh Kim</strong>)` : ''}
+            </p>
+            <p class="portal-muted pond-slot-meta">
+              Thuần hóa: <strong>${acclimPct}%</strong> &bull;
+              ${starvedH > 0
+                ? `<span class="pond-starve-badge">Đang đói ${starvedH.toFixed(1)}h / 48h</span>`
+                : `Thức ăn: <strong>${esc(feedLabel)}</strong> (${feedH.toFixed(1)}h)`}
+            </p>`;
+        }
+        return `
+          <div class="pond-slot-card is-${esc(stKey)}" data-pond-slot="${slotIdx}" data-pond-status="${esc(stKey)}">
+            <div class="portal-card-head">
+              <strong>Ô #${slotIdx}</strong>
+              <span class="me-status-tag ${stMeta.cls}">${esc(stMeta.label)}</span>
+            </div>
+            ${bodyHtml}
+          </div>`;
+      });
+      const pondTotalOffspring = Number(pond?.total_offspring || 0);
+      const pondTotalShimmer = Math.min(pondTotalOffspring, Number(pond?.total_shimmer || 0));
+      const pondHarvestQty = Number(pond?.harvest_bag_qty || 0);
+      const pondHarvestShimmer = Math.min(pondHarvestQty, Number(pond?.harvest_bag_shimmer_qty || 0));
       return `
         <article class="portal-card">
           <div class="portal-card-head">
@@ -3498,6 +4566,19 @@ function renderMePage() {
             </div>
             <div class="aquarium-grid">${slotCells.join('')}</div>
           </div>
+          <section class="me-pond-section" aria-label="Hồ Nuôi Cá Linh Ngư Trì 8 Ô">
+            <div class="portal-card-head" style="margin-bottom:8px">
+              <strong>Linh Ngư Trì (${pondUnlocked}/${pondMaxSlots} Ô mở &bull; ${Number(pond?.active_slots || 0)} đang nuôi)</strong>
+              <span class="portal-badge">${esc(pond?.season_name || 'Chu kỳ mùa /quanli')}</span>
+            </div>
+            <div class="me-pond-summary">
+              <div class="me-pond-kpi"><span>Cá giống / Cá con</span><strong>${fmtNum(pond?.total_broodstock || 0)} giống &bull; ${fmtNum(pondTotalOffspring)} con${pondTotalShimmer > 0 ? ` (${fmtNum(pondTotalShimmer)} Ánh Kim)` : ''}</strong></div>
+              <div class="me-pond-kpi"><span>Kho thu hoạch (/exchange fish)</span><strong>${fmtNum(pondHarvestQty)} con${pondHarvestShimmer > 0 ? ` (${fmtNum(pondHarvestShimmer)} Ánh Kim)` : ''}</strong></div>
+              <div class="me-pond-kpi"><span>Trần bán LT hôm nay</span><strong>${fmtNum(pond?.daily_lt_earned || 0)} / ${fmtNum(pond?.daily_lt_cap || 17800)} LT</strong></div>
+              <div class="me-pond-kpi"><span>Trần đổi Ngư Phù hôm nay</span><strong>${fmtNum(pond?.daily_np_earned || 0)} / ${fmtNum(pond?.daily_np_cap || 120)} NP</strong></div>
+            </div>
+            <div class="pond-slots-grid">${pondCells.join('')}</div>
+          </section>
           <div style="margin-top:12px">
             <a class="portal-link" href="../cauca/">Mở Cẩm Nang &amp; Ngư Phổ 40 Loài (/cauca) &rarr;</a>
           </div>
@@ -3523,6 +4604,7 @@ function renderMePage() {
           <p class="portal-muted">
             Lượt tham gia hôm nay: <strong>${runsUsed}/${runsMax}</strong> (Còn <strong>${Math.max(0, runsMax - runsUsed)}</strong> lượt) &bull;
             Ải cao nhất đạt được: <strong>${bestStage}/${maxStage}</strong> &bull;
+            Thẻ Reset: Ngày <strong>${Number(tn.resets_used_today || 0)}/${Number(tn.resets_max_daily || 1)}</strong> &bull; Tuần <strong>${Number(tn.weekly_resets_used || 0)}/${Number(tn.weekly_resets_max || 2)}</strong> &bull;
             Trần thưởng cứng: <strong>${fmtNum(tn.lt_cap_per_run || 15000)} LT / người / lượt</strong> &bull;
             Chế độ: <strong>100% Đội Hình Ảo Cô Lập</strong>
           </p>
@@ -3598,6 +4680,53 @@ function renderMePage() {
           </div>
         </article>`;
     }
+    const tt = me.team_tower || {};
+    const dg = me.dungeon || {};
+    const tn = me.tournament || {};
+    const ttFloor = Number(tt.floor || 0);
+    const ttMaxFloor = Number(tt.max_floor || 300);
+    const ttAttUsed = Number(tt.attempts_used || 0);
+    const ttAttMax = Number(tt.attempts_max || 5);
+    const ttAttRem = tt.attempts_remaining != null ? Number(tt.attempts_remaining) : Math.max(0, ttAttMax - ttAttUsed);
+    const dgUsed = Number(dg.runs_used || 0);
+    const dgMax = Number(dg.runs_max || 2);
+    const dgRem = dg.runs_remaining != null ? Number(dg.runs_remaining) : Math.max(0, dgMax - dgUsed);
+    const tnUsed = Number(tn.runs_used || 0);
+    const tnMax = Number(tn.runs_max || tn.max_runs || 2);
+    const tnRem = tn.runs_remaining != null ? Number(tn.runs_remaining) : Math.max(0, tnMax - tnUsed);
+    const resetProgressCard = `
+      <article class="portal-card me-reset-progress-card">
+        <div class="portal-card-head">
+          <h3>Tháp Đội 3v3 &amp; Lượt Reset Hôm Nay</h3>
+          <span class="portal-badge">3 Chế Độ &bull; 3 Thẻ Reset</span>
+        </div>
+        <div class="me-progress-grid">
+          <div class="portal-step me-progress-tile">
+            <div class="portal-card-head">
+              <strong>Tam Thú Thần Tháp 3v3</strong>
+              <span class="portal-badge">Tầng ${ttFloor}/${ttMaxFloor}</span>
+            </div>
+            <p class="portal-muted">Lượt hôm nay: <strong>${ttAttUsed}/${ttAttMax}</strong> (còn ${ttAttRem}) &bull; Đội hình: <strong>${Number(tt.lineup_pet_count || 0)}/3</strong> Pet</p>
+            <p class="portal-muted">Thẻ Tẩy Tủy Tam Thú: <strong>${Number(tt.resets_used_today || 0)}/${Number(tt.resets_max_daily || 1)}</strong>/ngày &bull; Phá đảo: <strong>${fmtNum(tt.total_clears || 0)}</strong> lần</p>
+          </div>
+          <div class="portal-step me-progress-tile">
+            <div class="portal-card-head">
+              <strong>Bí Cảnh 12 Tầng (/dungeon)</strong>
+              <span class="portal-badge">${dgUsed}/${dgMax} lượt</span>
+            </div>
+            <p class="portal-muted">Lượt còn lại hôm nay: <strong>${dgRem}</strong>${Number(dg.bonus_runs_today || 0) > 0 ? ` (+${Number(dg.bonus_runs_today)} thưởng)` : ''}</p>
+            <p class="portal-muted">Thẻ Khai Mở Bí Cảnh: <strong>${Number(dg.resets_used_today || 0)}/${Number(dg.resets_max_daily || 1)}</strong>/ngày</p>
+          </div>
+          <div class="portal-step me-progress-tile">
+            <div class="portal-card-head">
+              <strong>Vạn Giới Thí Luyện (/tournament)</strong>
+              <span class="portal-badge">Ải ${Number(tn.best_stage || 0)}/${Number(tn.max_stage || 30)}</span>
+            </div>
+            <p class="portal-muted">Lượt hôm nay: <strong>${tnUsed}/${tnMax}</strong> (còn ${tnRem})</p>
+            <p class="portal-muted">Thẻ Chiêu Chiến: Ngày <strong>${Number(tn.resets_used_today || 0)}/${Number(tn.resets_max_daily || 1)}</strong> &bull; Tuần <strong>${Number(tn.weekly_resets_used || 0)}/${Number(tn.weekly_resets_max || 2)}</strong></p>
+          </div>
+        </div>
+      </article>`;
     const advisor = me.tower_advisor || {};
     const archetypes = advisor.all_archetypes || advisor.archetypes || [];
     const nfp = advisor.next_floor_preview || null;
@@ -3633,30 +4762,33 @@ function renderMePage() {
       `
       : '';
     return `
-      <article class="portal-card">
-        <div class="portal-card-head"><h3>Cố Vấn Tháp Thí Luyện (${esc(advisor.floor_range || 'F501-F1000')})</h3><span class="portal-badge">${archetypes.length} Hệ Boss / Archetype</span></div>
-        ${nextFloorBlock}
-        <div class="portal-grid">
-          ${archetypes.map((ar) => {
-            const rec = ar.recommended || {};
-            return `
-              <div class="portal-step">
-                <div class="portal-card-head"><strong>${esc(ar.name)}</strong></div>
-                <p class="me-threat-line">${esc(ar.threat || 'Chiến Thuật')}</p>
-                <p class="portal-muted" style="margin:4px 0">Khắc chế: <strong>${esc((ar.counter_elements || []).join(', '))}</strong>${(ar.avoid_elements || []).length ? ` &bull; Tránh: ${esc(ar.avoid_elements.join(', '))}` : ''}</p>
-                <p style="margin:0 0 8px;font-size:12.5px">${esc(ar.tactic_note || '')}</p>
-                <div class="me-rec-grid">
-                  <div class="me-rec-cell"><span>Linh Thú</span><strong>${esc(fmtPetRec(rec.pet))}</strong></div>
-                  <div class="me-rec-cell"><span>Vũ Khí</span><strong>${esc(fmtItemRec(rec.weapon))}</strong></div>
-                  <div class="me-rec-cell"><span>Bảo Ngọc</span><strong>${esc(fmtItemRec(rec.gem))}</strong></div>
-                  <div class="me-rec-cell"><span>Linh Hồn</span><strong>${esc(fmtItemRec(rec.soul))}</strong></div>
-                  <div class="me-rec-cell"><span>Lãnh Địa</span><strong>${esc(fmtDomRec(rec.domain))}</strong></div>
-                  <div class="me-rec-cell"><span>Thần Thức / Cảnh</span><strong>${esc([fmtDomRec(rec.sense), fmtDomRec(rec.realm)].filter((v) => v && v !== '--').join(' / ') || '--')}</strong></div>
-                </div>
-              </div>`;
-          }).join('')}
-        </div>
-      </article>`;
+      <div class="portal-stack">
+        ${resetProgressCard}
+        <article class="portal-card">
+          <div class="portal-card-head"><h3>Cố Vấn Tháp Thí Luyện (${esc(advisor.floor_range || 'F501-F1000')})</h3><span class="portal-badge">${archetypes.length} Hệ Boss / Archetype</span></div>
+          ${nextFloorBlock}
+          <div class="portal-grid">
+            ${archetypes.map((ar) => {
+              const rec = ar.recommended || {};
+              return `
+                <div class="portal-step">
+                  <div class="portal-card-head"><strong>${esc(ar.name)}</strong></div>
+                  <p class="me-threat-line">${esc(ar.threat || 'Chiến Thuật')}</p>
+                  <p class="portal-muted" style="margin:4px 0">Khắc chế: <strong>${esc((ar.counter_elements || []).join(', '))}</strong>${(ar.avoid_elements || []).length ? ` &bull; Tránh: ${esc(ar.avoid_elements.join(', '))}` : ''}</p>
+                  <p style="margin:0 0 8px;font-size:12.5px">${esc(ar.tactic_note || '')}</p>
+                  <div class="me-rec-grid">
+                    <div class="me-rec-cell"><span>Linh Thú</span><strong>${esc(fmtPetRec(rec.pet))}</strong></div>
+                    <div class="me-rec-cell"><span>Vũ Khí</span><strong>${esc(fmtItemRec(rec.weapon))}</strong></div>
+                    <div class="me-rec-cell"><span>Bảo Ngọc</span><strong>${esc(fmtItemRec(rec.gem))}</strong></div>
+                    <div class="me-rec-cell"><span>Linh Hồn</span><strong>${esc(fmtItemRec(rec.soul))}</strong></div>
+                    <div class="me-rec-cell"><span>Lãnh Địa</span><strong>${esc(fmtDomRec(rec.domain))}</strong></div>
+                    <div class="me-rec-cell"><span>Thần Thức / Cảnh</span><strong>${esc([fmtDomRec(rec.sense), fmtDomRec(rec.realm)].filter((v) => v && v !== '--').join(' / ') || '--')}</strong></div>
+                  </div>
+                </div>`;
+            }).join('')}
+          </div>
+        </article>
+      </div>`;
   };
 
   const displayName = dc.global_name || dc.display_name || dc.username || p.username || 'Tu Sĩ';
@@ -3664,6 +4796,8 @@ function renderMePage() {
     ? '<div class="me-empty-notice">Tài khoản Discord của bạn chưa khởi tạo hồ sơ Tu Sĩ trên SuMi Family — hãy nhắn tin, vào kênh Voice hoặc gõ <code>/profile</code> trong server Discord để tạo nhân vật Lv.1!</div>'
     : '';
   const tnTop = me.tournament || {};
+  const ttTop = me.team_tower || null;
+  const ttSummaryBit = ttTop ? ` &bull; Tam Thú 3v3: Tầng ${fmtNum(ttTop.floor || 0)}/${fmtNum(ttTop.max_floor || 300)}` : '';
   const tnSummaryBit = ` &bull; Giải Đấu: ${Number(tnTop.runs_used || 0)}/${Number(tnTop.runs_max || 2)} lượt (Đỉnh ${Number(tnTop.best_stage || 0)}/${Number(tnTop.max_stage || 30)}${tnTop.active_run ? `, Đang Ải ${Number(tnTop.active_run.current_stage ?? tnTop.active_run_stage ?? 0)}/30` : ''})`;
   root.innerHTML = `
     <section class="me-profile-card">
@@ -3672,7 +4806,7 @@ function renderMePage() {
         <div>
           <span class="me-readonly-badge">Chỉ Đọc &bull; Đồng Bộ Discord</span>
           <h2 style="margin:6px 0 2px;font-family:var(--font-display)">${esc(displayName)}</h2>
-          <p class="portal-muted">Bộ ${p.active_loadout_slot || 1} &bull; Tháp Đơn: Tầng ${fmtNum(p.tower_floor || 0)} &bull; Lực Chiến: ${fmtNum(p.power_score || 0)}${tnSummaryBit}</p>
+          <p class="portal-muted">Bộ ${p.active_loadout_slot || 1} &bull; Tháp Đơn: Tầng ${fmtNum(p.tower_floor || 0)}${ttSummaryBit} &bull; Lực Chiến: ${fmtNum(p.power_score || 0)}${tnSummaryBit}</p>
         </div>
       </div>
       <div class="me-profile-stats">
@@ -3738,34 +4872,54 @@ function handleHashRoute() {
 
 function focusActiveSearchInput() {
   const page = document.body?.dataset?.portalPage || '';
-  const inputId = page === 'commands'
-    ? 'commands-search'
-    : page === 'glossary'
-      ? 'glossary-search'
-      : page === 'quanli'
-        ? 'ql-taste-q'
-        : page === 'cauca'
-          ? 'fish-q'
-          : STATE.tab === 'equipment'
-          ? 'eq-q'
-          : STATE.tab === 'domains'
-            ? 'dom-q'
-            : STATE.tab === 'compare'
-              ? 'cmpA-search'
-              : STATE.tab === 'roles'
-                ? 'roles-q'
-                : STATE.tab === 'frames'
-                  ? 'frames-q'
-                  : 'pet-q';
+  if (page === 'me') {
+    location.href = '../guides/#focus-search';
+    return;
+  }
+  const inputId = page === 'guides'
+    ? 'guides-smart-search'
+    : page === 'commands'
+      ? 'commands-search'
+      : page === 'glossary'
+        ? 'glossary-search'
+        : page === 'quanli'
+          ? 'ql-taste-q'
+          : page === 'cauca'
+            ? 'fish-q'
+            : STATE.tab === 'equipment'
+              ? 'eq-q'
+              : STATE.tab === 'domains'
+                ? 'dom-q'
+                : STATE.tab === 'compare'
+                  ? 'cmpA-search'
+                  : STATE.tab === 'roles'
+                    ? 'roles-q'
+                    : STATE.tab === 'frames'
+                      ? 'frames-q'
+                      : 'pet-q';
   const el = document.getElementById(inputId);
   if (el) {
+    el.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
     el.focus();
     el.select?.();
   }
 }
 
+function wireGlobalQuickSearch() {
+  if (STATE._globalSearchWired) return;
+  STATE._globalSearchWired = true;
+  document.getElementById('quick-search-btn')?.addEventListener('click', focusActiveSearchInput);
+  document.addEventListener('keydown', (ev) => {
+    if ((ev.ctrlKey || ev.metaKey) && String(ev.key || '').toLowerCase() === 'k') {
+      ev.preventDefault();
+      focusActiveSearchInput();
+    }
+  });
+}
+
 async function boot() {
   initCursorLightTrail();
+  wireGlobalQuickSearch();
   await ensureIcons();
 
   const portalPage = document.body?.dataset?.portalPage || '';
@@ -3834,13 +4988,7 @@ async function boot() {
       openModal(card.dataset.openKind, card.dataset.openId, card.dataset.openForm || 'base');
     }
   });
-  document.getElementById('quick-search-btn')?.addEventListener('click', focusActiveSearchInput);
   document.addEventListener('keydown', (ev) => {
-    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') {
-      ev.preventDefault();
-      focusActiveSearchInput();
-      return;
-    }
     if (ev.key === 'Escape') {
       const zm = document.getElementById('hd-zoom-modal');
       if (zm && !zm.classList.contains('hidden')) closeZoom();
@@ -3983,28 +5131,37 @@ async function bootPortalExtras() {
   }
 
   if (page === 'guides') {
-    const [guides, changelogs] = await Promise.all([loadJson('guides.json'), loadJson('changelogs.json')]);
-    const root = document.getElementById('guides-root');
-    if (root) {
-      root.innerHTML = (guides.categories || []).map((c) => {
-        const imgUrl = c.image_url || '';
-        const isWideBanner = /banner_/i.test(imgUrl);
-        const steps = c.steps || [];
-        const chapters = c.chapters || [];
-        const maps = c.maps || [];
-        const headAndSummary = `<div class="portal-card-head"><h2>${esc(c.title)}</h2><span class="portal-badge">${esc(c.badge)}</span></div><p class="guide-summary">${esc(c.summary)}</p>`;
-        const topHtml = imgUrl && !isWideBanner
-          ? `<div class="guide-split-head"><div class="guide-split-copy">${headAndSummary}</div><div class="guide-square-stage"><img src="${esc(imgUrl)}" alt="${esc(c.title)}" loading="lazy"></div></div>`
-          : `${headAndSummary}${isWideBanner ? `<div class="guide-banner-wrap"><img class="guide-banner-img" src="${esc(imgUrl)}" alt="${esc(c.title)}" loading="lazy"></div>` : ''}`;
-        return `
-        <article class="portal-card" id="${esc(c.id)}">
-          ${topHtml}
-          ${steps.length ? `<div class="portal-steps${steps.length === 5 ? ' is-steps-5' : ''}">${steps.map((s) => `<div class="portal-step"><strong>${esc(s.label)}</strong><p>${esc(s.detail)}</p></div>`).join('')}</div>` : ''}
-          ${chapters.length ? `<div class="portal-grid grid-cols-3" style="margin-top:12px">${chapters.map((ch) => `<div class="portal-step"><div class="portal-card-head"><strong>${esc(ch.title)}</strong><span class="portal-badge">${esc(ch.stage_range)}</span></div><p class="portal-muted" style="margin:4px 0 0">${esc(ch.summary)}</p></div>`).join('')}</div>` : ''}
-          ${maps.length ? `<div class="portal-grid">${maps.map((m) => `<div class="portal-mini-card">${m.image_url ? `<img src="${esc(m.image_url)}" alt="${esc(m.name)}" loading="lazy">` : ''}<strong>${esc(m.name)}</strong><span>Lv.${m.min_level}+ &bull; ${m.duration_hours}h</span></div>`).join('')}</div>` : ''}
-        </article>`;
-      }).join('');
+    const [guidesRes, clRes, cmdRes, glosRes] = await Promise.allSettled([
+      fetchJsonOnce('guides', 'guides.json'),
+      fetchJsonOnce('changelogs', 'changelogs.json'),
+      fetchJsonOnce('commands', 'commands.json'),
+      fetchJsonOnce('glossary', 'glossary.json'),
+      ensureIcons(),
+    ]);
+    if (guidesRes.status !== 'fulfilled') {
+      throw guidesRes.reason || new Error('Không thể tải guides.json');
     }
+    const guides = guidesRes.value || {};
+    const changelogs = clRes.status === 'fulfilled' ? (clRes.value || {}) : { items: [] };
+    const commandsData = cmdRes.status === 'fulfilled' ? (cmdRes.value || {}) : { commands: [] };
+    const glossaryData = glosRes.status === 'fulfilled' ? (glosRes.value || {}) : { terms: [] };
+    const datasets = { guidesData: guides, commandsData, glossaryData };
+
+    const allFaqs = guides.faqs || [];
+    const faqCategories = guides.faq_categories || [];
+    const allItems = guides.items_guide || [];
+    const itemGroups = guides.item_groups || [];
+    const allCategories = guides.categories || [];
+    const roadmapStages = guides.roadmap_stages || [];
+    const questMatrix = guides.quest_matrix || null;
+
+    const badgeFaq = document.getElementById('badge-gtab-faq');
+    if (badgeFaq) badgeFaq.textContent = String(allFaqs.length);
+    const badgeItems = document.getElementById('badge-gtab-items');
+    if (badgeItems) badgeItems.textContent = String(allItems.length);
+    const badgeRoadmap = document.getElementById('badge-gtab-roadmap');
+    if (badgeRoadmap) badgeRoadmap.textContent = String(allCategories.length);
+
     const clRoot = document.getElementById('changelogs-root');
     if (clRoot) {
       clRoot.innerHTML = (changelogs.items || []).map((cl, idx) => `
@@ -4021,15 +5178,570 @@ async function bootPortalExtras() {
             </div>`).join('')}</div>` : ''}
         </details>`).join('');
     }
-    if (location.hash) {
-      try {
-        const targetId = decodeURIComponent(location.hash.slice(1));
-        const targetEl = document.getElementById(targetId);
-        if (targetEl) {
-          requestAnimationFrame(() => targetEl.scrollIntoView({ behavior: 'auto', block: 'start' }));
+
+    const root = document.getElementById('guides-root');
+    const clSection = document.getElementById('changelogs');
+    const searchInput = document.getElementById('guides-smart-search');
+    const searchClear = document.getElementById('guides-search-clear');
+    const searchMeta = document.getElementById('guides-search-meta');
+    const starterChipsWrap = document.getElementById('guides-starter-chips');
+    const tabsWrap = document.getElementById('guides-tabs');
+
+    const FEATURED_ITEM_IDS = [
+      'hon_nguyen_dao_tinh',
+      'evo_crystal',
+      'chan_than_binh_tinh',
+      'team_tower_reset_card',
+      'fish_feed_mythic',
+      'alchemy_protect_card',
+    ];
+    const STARTER_SUGGESTIONS = [
+      'nâng cần', 'hồn nguyên', 'hồng mông', 'thương mại', 'nuôi cá',
+      'chết cá', 'thẻ reset', 'nổ lò', 'bị thương', 'bộ 2',
+    ];
+
+    const renderRoadmapStepperHtml = () => {
+      if (!roadmapStages.length) return '';
+      return `
+        <div class="roadmap-stepper">
+          ${roadmapStages.map((st) => `
+            <article class="portal-card roadmap-stage-card" data-stage="${esc(st.id)}">
+              <div class="roadmap-stage-badge">${esc(st.stage)}</div>
+              <h3 class="roadmap-stage-title">${esc(st.title)}</h3>
+              <p class="portal-muted roadmap-stage-desc">${esc(st.summary)}</p>
+            </article>`).join('')}
+        </div>`;
+    };
+
+    const renderQuestMatrixHtml = () => {
+      if (!questMatrix) return '';
+      return `
+        <article class="portal-card quest-matrix-strip">
+          <div class="portal-card-head">
+            <h3>Ma Trận Nhiệm Vụ (/nhiemvu)</h3>
+            <span class="portal-badge">${questMatrix.daily_total || 7} Ngày &bull; ${questMatrix.weekly_total || 5} Hợp Đồng Tuần</span>
+          </div>
+          <div class="quest-matrix-kpis">
+            <div class="quest-matrix-kpi"><span>Nhiệm Vụ Ngày (${questMatrix.daily_fixed || 2} cố định + ${questMatrix.daily_rotating || 5}/${questMatrix.daily_pool_size || 11} xoay vòng)</span><strong>+${fmtNum(questMatrix.daily_bonus_lt || 170)} LT + Vé/Đá</strong></div>
+            <div class="quest-matrix-kpi"><span>Hợp Đồng Tuần (Đủ ${questMatrix.weekly_total || 5}/${questMatrix.weekly_total || 5})</span><strong>+${fmtNum(questMatrix.weekly_bonus_lt || 900)} LT + ${questMatrix.weekly_bonus_stones || 6} Đá Khắc Ấn</strong></div>
+          </div>
+          <p class="portal-muted" style="margin:8px 0 0">${esc(questMatrix.summary)}</p>
+        </article>`;
+    };
+
+    const renderFaqCardHtml = (f, { open = false, q = '' } = {}) => {
+      const qHtml = q ? highlightSearchTerms(f.question, q) : esc(f.question);
+      const ansHtml = q ? highlightSearchTerms(f.answer, q) : esc(f.answer);
+      const bulletsHtml = (f.bullets || []).length
+        ? `<ul class="faq-bullets">${f.bullets.map((b) => `<li>${q ? highlightSearchTerms(b, q) : esc(b)}</li>`).join('')}</ul>`
+        : '';
+      const cmdBtns = (f.commands || []).slice(0, 4).map((cmd) => (
+        `<button type="button" class="btn-ghost btn-sm faq-cmd-btn" data-copy-cmd="${esc(cmd)}">Sao chép ${esc(cmd)}</button>`
+      )).join('');
+      return `
+        <details class="portal-card faq-card" id="faq-${esc(f.id)}"${open ? ' open' : ''}>
+          <summary class="faq-summary">
+            <div class="faq-summary-main">
+              <span class="faq-question">${qHtml}</span>
+              <span class="portal-badge faq-cat-pill">${esc(f.category_label || f.category)}</span>
+            </div>
+          </summary>
+          <div class="faq-body">
+            <p class="faq-answer"><strong>Đáp nhanh:</strong> ${ansHtml}</p>
+            ${bulletsHtml}
+            <div class="faq-actions">
+              ${cmdBtns}
+              <button type="button" class="btn-ghost btn-sm faq-link-btn" data-copy-hash="#faq=${esc(f.id)}">Chép link #</button>
+            </div>
+          </div>
+        </details>`;
+    };
+
+    const renderItemGuideCardHtml = (it, { q = '' } = {}) => {
+      const nameHtml = q ? highlightSearchTerms(it.name, q) : esc(it.name);
+      const effectHtml = q ? highlightSearchTerms(it.effect, q) : esc(it.effect);
+      const sourceHtml = q ? highlightSearchTerms(it.source, q) : esc(it.source);
+      const useHtml = q ? highlightSearchTerms(it.how_to_use, q) : esc(it.how_to_use);
+      return `
+        <article class="portal-card item-guide-card" id="item-${esc(it.id)}">
+          <div class="item-guide-head">
+            <img class="item-guide-icon" src="${esc(it.image_url)}" alt="${esc(it.name)}" width="52" height="52" loading="lazy">
+            <div class="item-guide-title-wrap">
+              <h3 class="item-guide-name">${nameHtml}</h3>
+              <div class="item-guide-pills">
+                ${renderTierPill(it.rarity_key, it.rarity_label)}
+                <span class="portal-badge">${esc(it.group_label || it.group)}</span>
+              </div>
+            </div>
+          </div>
+          <div class="item-guide-lines">
+            <p class="item-guide-line"><strong>Tác dụng:</strong> ${effectHtml}</p>
+            <p class="item-guide-line"><strong>Cách kiếm:</strong> ${sourceHtml}</p>
+            <p class="item-guide-line"><strong>Cách dùng &amp; Trần:</strong> ${useHtml}${it.limit_tag ? ` <span class="item-limit-tag">${esc(it.limit_tag)}</span>` : ''}</p>
+          </div>
+          <div class="item-guide-actions">
+            ${it.copy_cmd ? `<button type="button" class="btn-ghost btn-sm" data-copy-cmd="${esc(it.copy_cmd)}">Sao chép lệnh</button>` : ''}
+            <button type="button" class="btn-ghost btn-sm" data-copy-hash="#item=${esc(it.id)}">Chép link #</button>
+          </div>
+        </article>`;
+    };
+
+    const renderGuideCatCardHtml = (c, { q = '' } = {}) => {
+      const imgUrl = c.image_url || '';
+      const isWideBanner = /banner_/i.test(imgUrl);
+      const steps = c.steps || [];
+      const chapters = c.chapters || [];
+      const maps = c.maps || [];
+      const titleHtml = q ? highlightSearchTerms(c.title, q) : esc(c.title);
+      const summaryHtml = q ? highlightSearchTerms(c.summary, q) : esc(c.summary);
+      const headAndSummary = `<div class="portal-card-head"><h2>${titleHtml}</h2><span class="portal-badge">${esc(c.badge)}</span></div><p class="guide-summary">${summaryHtml}</p>`;
+      const topHtml = imgUrl && !isWideBanner
+        ? `<div class="guide-split-head"><div class="guide-split-copy">${headAndSummary}</div><div class="guide-square-stage"><img src="${esc(imgUrl)}" alt="${esc(c.title)}" loading="lazy"></div></div>`
+        : `${headAndSummary}${isWideBanner ? `<div class="guide-banner-wrap"><img class="guide-banner-img" src="${esc(imgUrl)}" alt="${esc(c.title)}" loading="lazy"></div>` : ''}`;
+      return `
+        <article class="portal-card" id="${esc(c.id)}">
+          ${topHtml}
+          ${steps.length ? `<div class="portal-steps${steps.length === 5 ? ' is-steps-5' : ''}">${steps.map((s) => `<div class="portal-step"><strong>${q ? highlightSearchTerms(s.label, q) : esc(s.label)}</strong><p>${q ? highlightSearchTerms(s.detail, q) : esc(s.detail)}</p></div>`).join('')}</div>` : ''}
+          ${chapters.length ? `<div class="portal-grid grid-cols-3" style="margin-top:12px">${chapters.map((ch) => `<div class="portal-step"><div class="portal-card-head"><strong>${esc(ch.title)}</strong><span class="portal-badge">${esc(ch.stage_range)}</span></div><p class="portal-muted" style="margin:4px 0 0">${esc(ch.summary)}</p></div>`).join('')}</div>` : ''}
+          ${maps.length ? `<div class="portal-grid">${maps.map((m) => `<div class="portal-mini-card">${m.image_url ? `<img src="${esc(m.image_url)}" alt="${esc(m.name)}" loading="lazy">` : ''}<strong>${esc(m.name)}</strong><span>Lv.${m.min_level}+ &bull; ${m.duration_hours}h</span></div>`).join('')}</div>` : ''}
+        </article>`;
+    };
+
+    const syncGuidesTabsUi = () => {
+      if (!tabsWrap) return;
+      tabsWrap.querySelectorAll('[data-gtab]').forEach((btn) => {
+        const active = btn.dataset.gtab === STATE.guidesHub.tab;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+    };
+
+    const wireGuidesActions = () => {
+      if (!root) return;
+      root.querySelectorAll('[data-copy-cmd]').forEach((btn) => {
+        btn.onclick = async (ev) => {
+          ev.stopPropagation();
+          await copyTextSafe(btn.dataset.copyCmd || '');
+          showToast(`Đã sao chép: ${btn.dataset.copyCmd}`);
+        };
+      });
+      root.querySelectorAll('[data-copy-hash]').forEach((btn) => {
+        btn.onclick = async (ev) => {
+          ev.stopPropagation();
+          const hashStr = btn.dataset.copyHash || '';
+          const fullUrl = `${location.origin || ''}${location.pathname || '/guides/'}${hashStr}`;
+          await copyTextSafe(fullUrl);
+          showToast('Đã sao chép liên kết trực tiếp!');
+        };
+      });
+      root.querySelectorAll('[data-switch-gtab]').forEach((btn) => {
+        btn.onclick = () => {
+          STATE.guidesHub.tab = btn.dataset.switchGtab || 'all';
+          syncGuidesTabsUi();
+          renderGuidesHub();
+        };
+      });
+      root.querySelectorAll('[data-faq-cat]').forEach((btn) => {
+        btn.onclick = () => {
+          STATE.guidesHub.faqCat = btn.dataset.faqCat || '';
+          renderGuidesHub();
+        };
+      });
+      root.querySelectorAll('[data-item-group]').forEach((btn) => {
+        btn.onclick = () => {
+          STATE.guidesHub.itemGroup = btn.dataset.itemGroup || '';
+          renderGuidesHub();
+        };
+      });
+      root.querySelectorAll('[data-jump-guide]').forEach((btn) => {
+        btn.onclick = () => {
+          const gid = btn.dataset.jumpGuide || '';
+          STATE.guidesHub.tab = 'roadmap';
+          STATE.guidesHub.q = '';
+          if (searchInput) searchInput.value = '';
+          searchClear?.classList.add('hidden');
+          syncGuidesTabsUi();
+          renderGuidesHub();
+          const targetEl = document.getElementById(gid);
+          if (targetEl) requestAnimationFrame(() => targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+        };
+      });
+      root.querySelectorAll('[data-q]').forEach((btn) => {
+        btn.onclick = () => applyStarterQuery(btn.dataset.q || '');
+      });
+    };
+
+    const renderGuidesHub = ({ openFaqId = '' } = {}) => {
+      if (!root) return;
+      const tab = STATE.guidesHub.tab || 'all';
+      const q = String(STATE.guidesHub.q || '').trim();
+      const hasQ = q.length > 0;
+      if (searchClear) searchClear.classList.toggle('hidden', !hasQ);
+
+      if (tab === 'updates') {
+        root.classList.add('hidden');
+        clSection?.classList.remove('hidden');
+        if (searchMeta) {
+          searchMeta.innerHTML = `Đang xem <strong>Nhật Ký Cập Nhật (/updates)</strong> (${(changelogs.items || []).length} phiên bản).`;
         }
-      } catch {}
+        return;
+      }
+
+      root.classList.remove('hidden');
+      if (clSection) {
+        clSection.classList.toggle('hidden', !(tab === 'all' && !hasQ));
+      }
+
+      if (tab === 'all') {
+        if (!hasQ) {
+          const hotFaqs = allFaqs
+            .filter((f) => f.featured)
+            .sort((a, b) => Number(a.priority || 100) - Number(b.priority || 100));
+          const itemById = new Map(allItems.map((it) => [it.id, it]));
+          const featuredItems = FEATURED_ITEM_IDS.map((id) => itemById.get(id)).filter(Boolean);
+          if (searchMeta) {
+            searchMeta.innerHTML = `Sẵn sàng tìm nhanh 1–2 chữ trong <strong>${allFaqs.length}</strong> FAQ &bull; <strong>${allItems.length}</strong> HDSD Đồ &bull; <strong>${(commandsData.commands || []).length}</strong> Lệnh &bull; <strong>${allCategories.length}</strong> Cẩm Nang &bull; <strong>${(glossaryData.terms || []).length}</strong> Thuật Ngữ.`;
+          }
+          root.innerHTML = `
+            <section class="guides-hub-section">
+              <div class="guides-sec-head">
+                <h2>Lộ Trình 4 Giai Đoạn (Lv.1 &rarr; Lv.100)</h2>
+                <button type="button" class="btn-ghost btn-sm" data-switch-gtab="roadmap">Xem đủ ${allCategories.length} Cẩm Nang &rarr;</button>
+              </div>
+              ${renderRoadmapStepperHtml()}
+            </section>
+            <section class="guides-hub-section">
+              <div class="guides-sec-head">
+                <h2>Top ${hotFaqs.length} Hỏi Đáp Nóng Nhất</h2>
+                <button type="button" class="btn-ghost btn-sm" data-switch-gtab="faq">Xem đủ ${allFaqs.length} FAQ &rarr;</button>
+              </div>
+              <div class="faq-stack">
+                ${hotFaqs.map((f) => renderFaqCardHtml(f, { open: false })).join('')}
+              </div>
+            </section>
+            <section class="guides-hub-section">
+              <div class="guides-sec-head">
+                <h2>Nhóm Đá, Thẻ &amp; Cám Trọng Tâm</h2>
+                <button type="button" class="btn-ghost btn-sm" data-switch-gtab="items">Xem đủ ${allItems.length} HDSD Đồ &rarr;</button>
+              </div>
+              <div class="items-guide-grid">
+                ${featuredItems.map((it) => renderItemGuideCardHtml(it)).join('')}
+              </div>
+            </section>`;
+          wireGuidesActions();
+          return;
+        }
+
+        const res = searchGuidesHub(q, datasets);
+        const gFaqs = res.groups.faqs;
+        const gItems = res.groups.items;
+        const gCmds = res.groups.commands;
+        const gGuides = res.groups.guides;
+        const gGlos = res.groups.glossary;
+        if (searchMeta) {
+          searchMeta.innerHTML = `Tìm thấy <strong>${res.total}</strong> kết quả cho &ldquo;${esc(q)}&rdquo; (${gFaqs.length} FAQ &bull; ${gItems.length} HDSD Đồ &bull; ${gCmds.length} Lệnh &bull; ${gGuides.length} Cẩm Nang &bull; ${gGlos.length} Thuật Ngữ).`;
+        }
+        if (res.total === 0) {
+          root.innerHTML = `
+            <div class="portal-card guides-empty-search">
+              <h3>Chưa tìm thấy mục khớp &ldquo;${esc(q)}&rdquo;</h3>
+              <p class="portal-muted">Thử gõ ngắn 1–2 chữ hoặc bấm một từ khóa gợi ý bên dưới:</p>
+              <div class="starter-chips">
+                ${STARTER_SUGGESTIONS.map((sq) => `<button type="button" class="starter-chip" data-q="${esc(sq)}">${esc(sq)}</button>`).join('')}
+              </div>
+            </div>`;
+          wireGuidesActions();
+          return;
+        }
+        const sections = [];
+        if (gFaqs.length) {
+          sections.push(`
+            <section class="guides-hub-section">
+              <div class="guides-sec-head">
+                <h2>Hỏi Đáp FAQ (${gFaqs.length})</h2>
+                <button type="button" class="btn-ghost btn-sm" data-switch-gtab="faq">Lọc theo nhóm FAQ &rarr;</button>
+              </div>
+              <div class="faq-stack">
+                ${gFaqs.slice(0, 12).map((h, idx) => renderFaqCardHtml(h.item, { open: idx < 5, q })).join('')}
+              </div>
+            </section>`);
+        }
+        if (gItems.length) {
+          sections.push(`
+            <section class="guides-hub-section">
+              <div class="guides-sec-head">
+                <h2>HDSD Đồ &amp; Tiền Tệ (${gItems.length})</h2>
+                <button type="button" class="btn-ghost btn-sm" data-switch-gtab="items">Xem tất cả đồ &rarr;</button>
+              </div>
+              <div class="items-guide-grid">
+                ${gItems.slice(0, 12).map((h) => renderItemGuideCardHtml(h.item, { q })).join('')}
+              </div>
+            </section>`);
+        }
+        if (gCmds.length) {
+          sections.push(`
+            <section class="guides-hub-section">
+              <div class="guides-sec-head">
+                <h2>Danh Bạ Lệnh Discord (${gCmds.length})</h2>
+                <a class="btn-ghost btn-sm" href="../commands/">Mở đủ ${(commandsData.commands || []).length} lệnh &rarr;</a>
+              </div>
+              <div class="search-cmd-grid">
+                ${gCmds.slice(0, 8).map((h) => {
+                  const c = h.item;
+                  const firstStep = (c.quick_steps || [])[0] || '';
+                  return `
+                    <a class="portal-card search-cmd-card" href="../commands/#cmd=${esc(c.id)}">
+                      <div class="portal-card-head">
+                        <h3><code>${highlightSearchTerms(c.name, q)}</code></h3>
+                        <span class="portal-badge">${esc(c.group)}</span>
+                      </div>
+                      <p class="portal-muted">${highlightSearchTerms(c.description, q)}</p>
+                      ${firstStep ? `<p class="search-cmd-step">${highlightSearchTerms(firstStep, q)}</p>` : ''}
+                    </a>`;
+                }).join('')}
+              </div>
+            </section>`);
+        }
+        if (gGuides.length) {
+          sections.push(`
+            <section class="guides-hub-section">
+              <div class="guides-sec-head"><h2>Cẩm Nang Lộ Trình (${gGuides.length})</h2></div>
+              <div class="search-guide-grid">
+                ${gGuides.slice(0, 6).map((h) => {
+                  const g = h.item;
+                  return `
+                    <article class="portal-card search-guide-card">
+                      <div class="portal-card-head">
+                        <h3>${highlightSearchTerms(g.title, q)}</h3>
+                        <span class="portal-badge">${esc(g.badge)}</span>
+                      </div>
+                      <p class="portal-muted">${highlightSearchTerms(g.summary, q)}</p>
+                      <button type="button" class="btn-ghost btn-sm" data-jump-guide="${esc(g.id)}">Mở mục #${esc(g.id)} &rarr;</button>
+                    </article>`;
+                }).join('')}
+              </div>
+            </section>`);
+        }
+        if (gGlos.length) {
+          sections.push(`
+            <section class="guides-hub-section">
+              <div class="guides-sec-head"><h2>Thuật Ngữ Chiến Đấu (${gGlos.length})</h2></div>
+              <div class="search-guide-grid">
+                ${gGlos.slice(0, 6).map((h) => {
+                  const g = h.item;
+                  return `
+                    <a class="portal-card search-cmd-card" href="../glossary/#${esc(g.id)}">
+                      <div class="portal-card-head">
+                        <h3>${highlightSearchTerms(g.title, q)}</h3>
+                        <span class="portal-badge">${esc(g.category)}</span>
+                      </div>
+                      <p class="portal-muted">${highlightSearchTerms(g.summary, q)}</p>
+                    </a>`;
+                }).join('')}
+              </div>
+            </section>`);
+        }
+        root.innerHTML = sections.join('');
+        wireGuidesActions();
+        return;
+      }
+
+      if (tab === 'faq') {
+        const activeCat = STATE.guidesHub.faqCat || '';
+        const baseList = hasQ
+          ? searchGuidesHub(q, datasets).groups.faqs.map((h) => h.item)
+          : allFaqs;
+        const filtered = activeCat ? baseList.filter((f) => f.category === activeCat) : baseList;
+        if (searchMeta) {
+          searchMeta.innerHTML = hasQ
+            ? `Hỏi Đáp FAQ: tìm thấy <strong>${filtered.length}</strong> câu cho &ldquo;${esc(q)}&rdquo;.`
+            : `Hiển thị <strong>${filtered.length}</strong> / <strong>${allFaqs.length}</strong> câu Hỏi Đáp FAQ.`;
+        }
+        const chipBar = `
+          <div class="filter-chip-bar" role="group" aria-label="Lọc nhóm FAQ">
+            <button type="button" class="filter-chip${!activeCat ? ' active' : ''}" data-faq-cat="">Tất cả (${allFaqs.length})</button>
+            ${faqCategories.map((cat) => `<button type="button" class="filter-chip${activeCat === cat.key ? ' active' : ''}" data-faq-cat="${esc(cat.key)}">${esc(cat.label)} (${cat.count})</button>`).join('')}
+          </div>`;
+        const listHtml = filtered.length
+          ? `<div class="faq-stack">${filtered.map((f, idx) => renderFaqCardHtml(f, { open: (hasQ && idx < 5) || f.id === openFaqId, q })).join('')}</div>`
+          : `<div class="portal-card guides-empty-search"><p class="portal-muted">Không có câu hỏi nào khớp bộ lọc hiện tại.</p></div>`;
+        root.innerHTML = chipBar + listHtml;
+        wireGuidesActions();
+        return;
+      }
+
+      if (tab === 'items') {
+        const activeGrp = STATE.guidesHub.itemGroup || '';
+        const baseList = hasQ
+          ? searchGuidesHub(q, datasets).groups.items.map((h) => h.item)
+          : allItems;
+        const filtered = activeGrp ? baseList.filter((it) => it.group === activeGrp) : baseList;
+        if (searchMeta) {
+          searchMeta.innerHTML = hasQ
+            ? `HDSD Đồ &amp; Tiền Tệ: tìm thấy <strong>${filtered.length}</strong> vật phẩm cho &ldquo;${esc(q)}&rdquo;.`
+            : `Hiển thị <strong>${filtered.length}</strong> / <strong>${allItems.length}</strong> Vật Phẩm &amp; Tiền Tệ.`;
+        }
+        const chipBar = `
+          <div class="filter-chip-bar" role="group" aria-label="Lọc nhóm vật phẩm">
+            <button type="button" class="filter-chip${!activeGrp ? ' active' : ''}" data-item-group="">Tất cả (${allItems.length})</button>
+            ${itemGroups.map((gr) => `<button type="button" class="filter-chip${activeGrp === gr.key ? ' active' : ''}" data-item-group="${esc(gr.key)}">${esc(gr.label)} (${gr.count})</button>`).join('')}
+          </div>`;
+        const listHtml = filtered.length
+          ? `<div class="items-guide-grid">${filtered.map((it) => renderItemGuideCardHtml(it, { q })).join('')}</div>`
+          : `<div class="portal-card guides-empty-search"><p class="portal-muted">Không có vật phẩm nào khớp bộ lọc hiện tại.</p></div>`;
+        root.innerHTML = chipBar + listHtml;
+        wireGuidesActions();
+        return;
+      }
+
+      // tab === 'roadmap'
+      const catList = hasQ
+        ? searchGuidesHub(q, datasets).groups.guides.map((h) => h.item)
+        : allCategories;
+      if (searchMeta) {
+        searchMeta.innerHTML = hasQ
+          ? `Cẩm Nang Lộ Trình: tìm thấy <strong>${catList.length}</strong> chuyên mục cho &ldquo;${esc(q)}&rdquo;.`
+          : `Lộ trình 4 giai đoạn, Ma trận Nhiệm vụ và <strong>${allCategories.length}</strong> chuyên mục hệ thống.`;
+      }
+      root.innerHTML = `
+        ${!hasQ ? renderRoadmapStepperHtml() : ''}
+        ${!hasQ ? renderQuestMatrixHtml() : ''}
+        ${catList.length ? catList.map((c) => renderGuideCatCardHtml(c, { q })).join('') : '<div class="portal-card guides-empty-search"><p class="portal-muted">Không tìm thấy chuyên mục cẩm nang phù hợp.</p></div>'}
+      `;
+      wireGuidesActions();
+    };
+
+    const applyStarterQuery = (qText) => {
+      STATE.guidesHub.q = String(qText || '').trim();
+      STATE.guidesHub.tab = 'all';
+      if (searchInput) searchInput.value = STATE.guidesHub.q;
+      syncGuidesTabsUi();
+      renderGuidesHub();
+      searchInput?.focus();
+    };
+
+    if (tabsWrap) {
+      tabsWrap.querySelectorAll('[data-gtab]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          STATE.guidesHub.tab = btn.dataset.gtab || 'all';
+          syncGuidesTabsUi();
+          renderGuidesHub();
+        });
+      });
     }
+    if (starterChipsWrap) {
+      starterChipsWrap.querySelectorAll('[data-q]').forEach((chip) => {
+        chip.addEventListener('click', () => applyStarterQuery(chip.dataset.q || ''));
+      });
+    }
+    if (searchInput) {
+      searchInput.addEventListener('input', makeDebounced(() => {
+        STATE.guidesHub.q = searchInput.value.trim();
+        if (STATE.guidesHub.q && STATE.guidesHub.tab === 'updates') {
+          STATE.guidesHub.tab = 'all';
+          syncGuidesTabsUi();
+        }
+        renderGuidesHub();
+      }, 40));
+    }
+    if (searchClear) {
+      searchClear.addEventListener('click', () => {
+        STATE.guidesHub.q = '';
+        if (searchInput) searchInput.value = '';
+        renderGuidesHub();
+        searchInput?.focus();
+      });
+    }
+
+    const safeDecode = (s) => {
+      try { return decodeURIComponent(s); } catch { return s; }
+    };
+    const categoryIds = new Set(allCategories.map((c) => c.id));
+    const applyGuidesHash = () => {
+      const rawHash = String(location.hash || '').replace(/^#/, '');
+      if (!rawHash) {
+        syncGuidesTabsUi();
+        renderGuidesHub();
+        return;
+      }
+      if (rawHash === 'focus-search') {
+        syncGuidesTabsUi();
+        renderGuidesHub();
+        requestAnimationFrame(() => {
+          searchInput?.focus();
+          searchInput?.select?.();
+        });
+        return;
+      }
+      if (rawHash === 'changelogs') {
+        STATE.guidesHub.tab = 'updates';
+        syncGuidesTabsUi();
+        renderGuidesHub();
+        requestAnimationFrame(() => clSection?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+        return;
+      }
+      if (rawHash.startsWith('faq=')) {
+        const fid = safeDecode(rawHash.slice(4));
+        STATE.guidesHub.tab = 'faq';
+        STATE.guidesHub.faqCat = '';
+        STATE.guidesHub.q = '';
+        if (searchInput) searchInput.value = '';
+        syncGuidesTabsUi();
+        renderGuidesHub({ openFaqId: fid });
+        const el = document.getElementById(`faq-${fid}`);
+        if (el) {
+          el.setAttribute('open', '');
+          el.classList.add('is-anchor-flash');
+          requestAnimationFrame(() => el.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+        }
+        return;
+      }
+      if (rawHash.startsWith('item=')) {
+        const iid = safeDecode(rawHash.slice(5));
+        STATE.guidesHub.tab = 'items';
+        STATE.guidesHub.itemGroup = '';
+        STATE.guidesHub.q = '';
+        if (searchInput) searchInput.value = '';
+        syncGuidesTabsUi();
+        renderGuidesHub();
+        const el = document.getElementById(`item-${iid}`);
+        if (el) {
+          el.classList.add('is-anchor-flash');
+          requestAnimationFrame(() => el.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+        }
+        return;
+      }
+      if (rawHash.startsWith('q=')) {
+        const qVal = safeDecode(rawHash.slice(2));
+        applyStarterQuery(qVal);
+        return;
+      }
+      if (rawHash.startsWith('tab=')) {
+        const tabKey = safeDecode(rawHash.slice(4));
+        if (['all', 'faq', 'items', 'roadmap', 'updates'].includes(tabKey)) {
+          STATE.guidesHub.tab = tabKey;
+        }
+        syncGuidesTabsUi();
+        renderGuidesHub();
+        return;
+      }
+      const targetId = safeDecode(rawHash);
+      if (categoryIds.has(targetId)) {
+        STATE.guidesHub.tab = 'roadmap';
+        STATE.guidesHub.q = '';
+        if (searchInput) searchInput.value = '';
+        syncGuidesTabsUi();
+        renderGuidesHub();
+        const el = document.getElementById(targetId);
+        if (el) requestAnimationFrame(() => el.scrollIntoView({ behavior: 'auto', block: 'start' }));
+        return;
+      }
+      syncGuidesTabsUi();
+      renderGuidesHub();
+    };
+
+    window.addEventListener('hashchange', applyGuidesHash);
+    applyGuidesHash();
   } else if (page === 'glossary') {
     const glossary = await loadJson('glossary.json');
     const elRoot = document.getElementById('elements-root');
@@ -4103,20 +5815,35 @@ async function bootPortalExtras() {
       document.getElementById('cmd-modal-usage').textContent = c.usage || c.name || '';
 
       const kpi = c.kpi || {};
+      const quickSteps = Array.isArray(c.quick_steps) ? c.quick_steps.filter(Boolean) : [];
       const params = c.params || [];
       const comps = c.components || [];
       const ms = c.modals_storage || {};
       const modalInputs = ms.modal_inputs || [];
-      const dbTables = ms.db_tables || [];
       const pitfalls = c.pitfalls || [];
       const related = (c.related || []).map((rid) => cmdById[rid]).filter(Boolean);
 
+      const kpiNum = 1;
+      const paramsNum = 2;
+      const compsNum = 3;
+      const modalNum = modalInputs.length ? 4 : null;
+      const pitfallsNum = modalInputs.length ? 5 : 4;
+      const relatedNum = modalInputs.length ? 6 : 5;
+
       const bodyEl = document.getElementById('cmd-modal-body');
       bodyEl.innerHTML = `
+        ${quickSteps.length ? `
+        <section class="cmd-block cmd-quickstart">
+          <h3 class="cmd-block-title">Cách Chơi &amp; Thao Tác Nhanh</h3>
+          <ol class="cmd-quickstart-list">
+            ${quickSteps.map((step) => `<li>${esc(step)}</li>`).join('')}
+          </ol>
+        </section>` : ''}
+
         <p class="cmd-desc-lead">${esc(c.description)}</p>
 
         <section class="cmd-block">
-          <h3 class="cmd-block-title">1. Tóm Tắt Thông Số (KPI)</h3>
+          <h3 class="cmd-block-title">${kpiNum}. Tóm Tắt Thông Số (KPI)</h3>
           <div class="cmd-kpi-grid">
             <div class="cmd-kpi-cell"><span>Thời Gian Hồi (Cooldown)</span><strong>${esc(kpi.cooldown || 'Tức thì')}</strong></div>
             <div class="cmd-kpi-cell"><span>Giới Hạn / Ngày</span><strong>${esc(kpi.daily_limit || 'Không giới hạn')}</strong></div>
@@ -4126,7 +5853,7 @@ async function bootPortalExtras() {
         </section>
 
         <section class="cmd-block">
-          <h3 class="cmd-block-title">2. Tham Số Đầu Vào (${params.length})</h3>
+          <h3 class="cmd-block-title">${paramsNum}. Tham Số Đầu Vào (${params.length})</h3>
           ${params.length ? `
             <div class="cmd-table-wrap">
               <table class="cmd-table">
@@ -4145,7 +5872,7 @@ async function bootPortalExtras() {
         </section>
 
         <section class="cmd-block">
-          <h3 class="cmd-block-title">3. Nút Bấm &amp; Menu Discord (${comps.length})</h3>
+          <h3 class="cmd-block-title">${compsNum}. Nút Bấm &amp; Menu Discord (${comps.length})</h3>
           ${comps.length ? `<div class="dc-pills-list">
             ${comps.map((cp) => `
               <div class="dc-comp-row">
@@ -4158,29 +5885,26 @@ async function bootPortalExtras() {
           </div>` : '<p class="portal-muted">Phản hồi Embed trực tiếp, không có nút điều khiển phụ.</p>'}
         </section>
 
+        ${modalNum ? `
         <section class="cmd-block">
-          <h3 class="cmd-block-title">4. Hộp Thoại Nhập Liệu &amp; Bảng Lưu Trữ</h3>
-          ${modalInputs.length ? `<div class="cmd-table-wrap">
+          <h3 class="cmd-block-title">${modalNum}. Hộp Thoại Nhập Liệu (Modal)</h3>
+          <div class="cmd-table-wrap">
             <table class="cmd-table">
               <thead><tr><th>Trường Modal</th><th>Định Dạng</th><th>Mô Tả</th></tr></thead>
               <tbody>${modalInputs.map((mi) => `<tr><td><strong>${esc(mi.field)}</strong></td><td><code>${esc(mi.format)}</code></td><td>${esc(mi.desc)}</td></tr>`).join('')}</tbody>
             </table>
-          </div>` : '<p class="portal-muted">Không mở Modal nhập text phụ.</p>'}
-          <div class="cmd-storage-tags">
-            ${dbTables.map((tb) => `<span class="cmd-db-tag">DB: ${esc(tb)}</span>`).join('')}
-            ${ms.ram_cache ? `<span class="cmd-db-tag">Cache: ${esc(ms.ram_cache)}</span>` : ''}
           </div>
-        </section>
+        </section>` : ''}
 
         <section class="cmd-block">
-          <h3 class="cmd-block-title">5. Lưu Ý &amp; Lỗi Thường Gặp</h3>
+          <h3 class="cmd-block-title">${pitfallsNum}. Lưu Ý &amp; Lỗi Thường Gặp</h3>
           <ul class="cmd-pitfalls">
             ${pitfalls.map((pf) => `<li>${esc(pf)}</li>`).join('') || '<li>Tuân thủ đúng cooldown lệnh trước khi gọi lại.</li>'}
           </ul>
         </section>
 
         <section class="cmd-block">
-          <h3 class="cmd-block-title">6. Lệnh Liên Quan &amp; Cẩm Nang</h3>
+          <h3 class="cmd-block-title">${relatedNum}. Lệnh Liên Quan &amp; Cẩm Nang</h3>
           <div class="cmd-related-row">
             ${related.map((rc) => `<button type="button" class="cmd-rel-chip" data-jump-cmd="${esc(rc.id)}">${esc(rc.name)}</button>`).join('')}
             ${c.guide ? `<a class="portal-link" href="..${esc(c.guide)}">Mở Cẩm Nang Chi Tiết</a>` : ''}
@@ -4252,10 +5976,10 @@ async function bootPortalExtras() {
       if (!cRoot) return;
       const q = normText(document.getElementById('commands-search')?.value || '');
       const g = sel?.value || '';
-      const list = cmds.filter((c) => (!g || c.group === g) && (!q || normText(`${c.name} ${c.usage} ${c.description} ${c.group}`).includes(q)));
+      const list = cmds.filter((c) => (!g || c.group === g) && (!q || normText(`${c.id} ${c.name} ${c.usage} ${c.description} ${c.group} ${(c.quick_steps || []).join(' ')}`).includes(q)));
       STATE.filteredCmds = list;
       if (summaryEl) {
-        summaryEl.innerHTML = `<span>Hiển thị <strong>${list.length}</strong> / <strong>${cmds.length}</strong> lệnh Discord (nhấn thẻ để mở chi tiết 6 khối)</span>`;
+        summaryEl.innerHTML = `<span>Hiển thị <strong>${list.length}</strong> / <strong>${cmds.length}</strong> lệnh Discord (nhấn thẻ để mở Cách Chơi Nhanh &amp; chi tiết)</span>`;
       }
       cRoot.innerHTML = list.map((c) => `
         <article class="portal-card cmd-card" data-cmd-id="${esc(c.id)}" tabindex="0" role="button" aria-label="Xem chi tiết lệnh ${esc(c.name)}">
@@ -4263,7 +5987,7 @@ async function bootPortalExtras() {
           <p class="portal-code-row"><code>${esc(c.usage)}</code> <button type="button" class="btn-ghost btn-sm portal-copy-btn" data-copy="${esc(c.usage)}">Sao chép</button></p>
           <p>${esc(c.description)}</p>
           <div class="cmd-card-foot">
-            <span class="cmd-card-hint">Xem chi tiết 6 khối (${(c.params || []).length} tham số &bull; ${(c.components || []).length} nút)</span>
+            <span class="cmd-card-hint">Xem Cách Chơi Nhanh (${(c.params || []).length} tham số &bull; ${(c.components || []).length} nút)</span>
             ${c.guide ? `<a class="portal-link" href="..${esc(c.guide)}">Cẩm nang</a>` : ''}
           </div>
         </article>`).join('') || '<p class="portal-muted">Không tìm thấy lệnh phù hợp.</p>';
