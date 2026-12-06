@@ -88,7 +88,7 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
   combat: [
     '[CHIẾN ĐẤU, KHẮC ẤN, TIẾN HÓA & ĐÁ] (/battle, /testbuild, /inv, /enchant, /tienhoa):',
     '• 3 Loadout (Bộ 1/2/3) đồng bộ /inv, /explorer & Tam Thú; /enchant D→S (+0/+8/+18/+32/+50%, A→S 20% +5% Pity/trượt). Meta: Hyperbolic DEF (K=10.000), Hỗn Độn ×1.20 ST & xuyên 60% DEF, Mệt Mỏi Hồi Máu hiệp 8+ (-8%/hiệp, max -50%), Graze -50%, Thanh Tẩy 10 Debuff.',
-    '• /tienhoa 5 tab: (1) 90 Pet Chân Thần (10 Thần Thoại+80 Tối Thượng, Lv.40 8★+2 Hồng Mông); (2) 30 Vũ Khí (B++2 Binh Tinh+6k LT); (3) 31 Hồn Nguyên (Lv.100 10★+1 Đạo Tinh+5 Hồng Mông+15k LT=70%); (4) Chế Đá; (5) Luyện Đỉnh (20 phôi TT+25k LT, CD 7d).',
+    '• /tienhoa 5 tab: (1) 90 Pet Chân Thần (10 Thần Thoại+80 Tối Thượng, Lv.40 8★+2 Hồng Mông); (2) 30 Vũ Khí (B+ + 2 Binh Tinh+6k LT); (3) 31 Hồn Nguyên (Lv.100 10★+1 Đạo Tinh+5 Hồng Mông+15k LT=70%); (4) Chế Đá; (5) Luyện Đỉnh (20 phôi TT+25k LT, CD 7d).',
     '• Nguồn Đá: Hồn Nguyên Đạo Tinh (F500/750/1000, Tam Thú F300, T12 /dungeon, /shop_dacbiet); Hồng Mông Tiến Hóa Tinh (Tab 4, Tháp, Quà /pet, /shop_dacbiet — /dungeon 0% Hồng Mông); Chân Thần Binh Tinh (Mảnh Boss F510+, /dungeon, /tournament, /shop_dacbiet — /explorer 0% Binh Tinh).',
   ].join('\n'),
 
@@ -170,6 +170,11 @@ const SLICE_MATCH_RULES = Object.freeze({
     { kw: 'moi cau', w: 4 },
     { kw: 'ngu cu cac', w: 6 },
     { kw: 'nang cap can', w: 5 },
+    { kw: 'nang can', w: 5 },
+    { kw: 'ho nuoi ca', w: 6 },
+    { kw: 'nuoi ca', w: 5 },
+    { kw: 'chet ca', w: 5 },
+    { kw: 'bo doi', w: 4 },
     { kw: 'anh kim', w: 4 },
     { kw: 'cam ca', w: 5 },
     { kw: 'cam linh thao', w: 5 },
@@ -246,6 +251,7 @@ const SLICE_MATCH_RULES = Object.freeze({
     { kw: 'quan li', w: 4 },
     { kw: 'pho thuong mai', w: 5 },
     { kw: 'hoat dong thuong mai', w: 6 },
+    { kw: 'thuong mai', w: 5 },
     { kw: 'ca truc', w: 5 },
     { kw: 'bao duong', w: 5 },
     { kw: 'tiep te', w: 4 },
@@ -317,6 +323,8 @@ const SLICE_MATCH_RULES = Object.freeze({
     { kw: 'the bao ve', w: 5 },
     { kw: 'hoan hon lo', w: 5 },
     { kw: 'trong thuong', w: 4 },
+    { kw: 'bi thuong', w: 4 },
+    { kw: 'no lo', w: 5 },
     { kw: 'ca nuong', w: 5 },
   ],
   core: [
