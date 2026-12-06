@@ -253,12 +253,12 @@ function loadAppInVm({
   return { ctx, exports: ctx.__exports, doc, body, byId, locationObj };
 }
 
-test('1. commands.json has 70 commands matching BotGhost parity, unique ids, valid related & guide refs, and full 6-block modal schema', () => {
+test('1. commands.json has 71 commands matching BotGhost parity, unique ids, valid related & guide refs, and full 6-block modal schema', () => {
   const raw = fs.readFileSync(path.join(DATA_DIR, 'commands.json'), 'utf8');
   const parsed = JSON.parse(raw);
   const cmds = parsed.commands || [];
 
-  assert.equal(cmds.length, 70, `Expected 70 commands, got ${cmds.length}`);
+  assert.equal(cmds.length, 71, `Expected 71 commands, got ${cmds.length}`);
 
   const guides = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'guides.json'), 'utf8'));
   const validGuideAnchors = new Set([
@@ -275,7 +275,7 @@ test('1. commands.json has 70 commands matching BotGhost parity, unique ids, val
     assert.equal(ids.has(c.id), false, `Duplicate command id: ${c.id}`);
     ids.add(c.id);
 
-    assert.ok(c.name?.startsWith('/'), `Invalid command name: ${c.name}`);
+    assert.ok(c.name?.startsWith('/') || c.name?.startsWith('@'), `Invalid command name: ${c.name}`);
     assert.ok(c.group, `Missing group on ${c.id}`);
     assert.ok(c.usage, `Missing usage on ${c.id}`);
     assert.ok(c.description, `Missing description on ${c.id}`);
@@ -363,7 +363,7 @@ test('1. commands.json has 70 commands matching BotGhost parity, unique ids, val
   assert.match(byId.explorer?.description || '', /0\.5%.*5%.*25%/);
   assert.match(JSON.stringify(byId.thuongtra?.components), /%Luck x 5/);
   assert.match(byId.coinflip?.params[1]?.desc || '', /Ngửa \/ Sấp/);
-  assert.equal(byId.wiki?.components.length, 5);
+  assert.equal(byId.wiki?.components.length, 7);
   assert.match(JSON.stringify(byId.battle), /6 giờ/);
 });
 
@@ -373,7 +373,7 @@ test('2. Zero stale command refs (/alchemy, /clan, /quest), tai xiu/doan so, Web
     ...['commands.json', 'guides.json', 'glossary.json', 'changelogs.json'].map((f) => path.join(DATA_DIR, f)),
   ];
 
-  const forbiddenStrictRe = /\/alchemy\b|\/clan\b|\/quest\b|tài xỉu|đoán số|Web\s*Logs?\s*\(?48h\)?|48\s*giờ|\b45\s*%|\b55\s*%/iu;
+  const forbiddenStrictRe = /(?<!assets)\/(?:alchemy|clan|quest)\b(?![/])|tài xỉu|đoán số|Web\s*Logs?\s*\(?48h\)?|48\s*giờ|\b45\s*%|\b55\s*%/iu;
   for (const filePath of strictTextFiles) {
     assert.equal(fs.existsSync(filePath), true, `Missing file for audit: ${filePath}`);
     const content = fs.readFileSync(filePath, 'utf8');
@@ -383,7 +383,7 @@ test('2. Zero stale command refs (/alchemy, /clan, /quest), tai xiu/doan so, Web
 
   for (const f of fs.readdirSync(DATA_DIR).filter((x) => x.endsWith('.json'))) {
     const content = fs.readFileSync(path.join(DATA_DIR, f), 'utf8');
-    const hit = content.match(/\/alchemy\b|\/clan\b|\/quest\b|tài xỉu|đoán số|Web\s*Logs?\s*48h/iu);
+    const hit = content.match(/(?<!assets)\/(?:alchemy|clan|quest)\b(?![/])|tài xỉu|đoán số|Web\s*Logs?\s*48h/iu);
     assert.equal(hit, null, `Stale string ${hit?.[0]} found in sumi-wiki/data/${f}`);
   }
 

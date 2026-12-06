@@ -1353,13 +1353,13 @@ test('8. /updates v2.3 Changelog, BotGhost Wave 5 (/tournament, /updates) & Hotf
 });
 
 // ============================================================================
-// TEST 9: Wiki Sync (70 Commands, #tournament, Read-Only /me & VM Rendering)
+// TEST 9: Wiki Sync (71 Commands, #tournament, Read-Only /me & VM Rendering)
 // ============================================================================
-test('9. Wiki Sync: 70 commands, #tournament guide, wikiService, 100% read-only wikiMeService & /me/ VM rendering', async () => {
+test('9. Wiki Sync: 71 commands, #tournament guide, wikiService, 100% read-only wikiMeService & /me/ VM rendering', async () => {
   // 9a. Built sumi-wiki JSONs, R2 manifest parity, 0 Unicode emojis & 0 secret leaks
   const commandsJson = JSON.parse(fs.readFileSync(path.join(WIKI_DATA_DIR, 'commands.json'), 'utf8'));
   const cmds = Array.isArray(commandsJson) ? commandsJson : commandsJson.commands;
-  assert.equal(cmds.length, 70, `Expected 70 commands in sumi-wiki/data/commands.json, got ${cmds.length}`);
+  assert.equal(cmds.length, 71, `Expected 71 commands in sumi-wiki/data/commands.json, got ${cmds.length}`);
   const tournCmd = cmds.find((c) => (c.name || c.command) === '/tournament');
   assert.ok(tournCmd, 'Missing /tournament in commands.json');
   const updatesCmd = cmds.find((c) => (c.name || c.command) === '/updates');
