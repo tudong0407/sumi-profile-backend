@@ -8,6 +8,10 @@ let supabase = _supabase;
 export function __setSupabaseMockForFarm(mockClient) {
   supabase = mockClient === undefined ? _supabase : mockClient;
 }
+let roleBuffLoaderForFarm = null;
+export function __setRoleBuffLoaderForFarm(loader) {
+  roleBuffLoaderForFarm = typeof loader === 'function' ? loader : null;
+}
 import { tryGrantResetCardDrop, RESET_CARD_NAMES } from '../data/v23ResetDropCatalog.js';
 import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
 import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
@@ -16,9 +20,14 @@ import {
   FARM_SEED_BY_ID,
   EXCHANGE_ITEMS,
   EXCHANGE_ITEM_BY_ID,
+  ROLE_FARM_LT_CAP_PCT,
 } from '../data/catalog.js';
 import { em, farmEmoji, uiEm } from '../config/emojiHelper.js';
-import { ensureUserInitialized, ensureUserInitializedWithClient } from './profileService.js';
+import {
+  ensureUserInitialized,
+  ensureUserInitializedWithClient,
+  getUserActiveRoleBuffTotals,
+} from './profileService.js';
 import { addInventoryItem, trackQuestActivity } from './questService.js';
 import { claimNextAlchemyDmNotification, runAlchemyAutoProtect } from './alchemyService.js';
 import { invalidateInventoryCache } from './inventoryService.js';
@@ -563,6 +572,24 @@ async function waterDuePlotsAndAdvance(duePlots, now, nowIso, db = supabase) {
   return { wateredSlots: duePlots.map((p) => `#${p.slot_index}`), ripenedNowCount };
 }
 
+async function loadFarmRoleLtPctSafe(userId, { userLevel = null, db = supabase, now = new Date() } = {}) {
+  if (roleBuffLoaderForFarm) {
+    try {
+      const custom = await roleBuffLoaderForFarm(userId, { userLevel, db, now });
+      return Math.min(ROLE_FARM_LT_CAP_PCT, Math.max(0, Number(custom?.farmLtBonusPct ?? custom ?? 0)));
+    } catch {
+      return 0;
+    }
+  }
+  if (!db) return 0;
+  try {
+    const buffs = await getUserActiveRoleBuffTotals(userId, { db, now, userLevel });
+    return Math.min(ROLE_FARM_LT_CAP_PCT, Math.max(0, Number(buffs?.farmLtBonusPct || 0)));
+  } catch {
+    return 0;
+  }
+}
+
 async function harvestReadyPlotsAndReset({ userId, userRow, readyPlots, now, nowIso, trackQuest = false, db = supabase, rng = Math.random }) {
   let gainLt = 0;
   let gainEssence = 0;
@@ -577,8 +604,13 @@ async function harvestReadyPlotsAndReset({ userId, userRow, readyPlots, now, now
     gainLt = Math.round(gainLt * (1 + yieldBonusRate));
     gainEssence = Math.round(gainEssence * (1 + yieldBonusRate));
   }
-  if (db === _supabase) {
-    gainLt = (await applyAllSourceLtBonus(userId, gainLt).catch(() => ({ finalLt: gainLt }))).finalLt;
+  const bondLtPct = db === _supabase
+    ? Math.max(0, Number((await getActivePetBondBuffs(userId).catch(() => null))?.buffs?.allSourceLtPct || 0))
+    : 0;
+  const roleFarmLtPct = await loadFarmRoleLtPctSafe(userId, { userLevel: userRow?.level, db, now });
+  const totalLtBonusPct = bondLtPct + roleFarmLtPct;
+  if (gainLt > 0 && totalLtBonusPct > 0) {
+    gainLt = Math.round(gainLt * (1 + totalLtBonusPct / 100));
   }
 
   let nextBal = Number(userRow?.linh_thach || 0) + gainLt;
@@ -632,7 +664,7 @@ async function harvestReadyPlotsAndReset({ userId, userRow, readyPlots, now, now
     }
   }
 
-  return { gainLt, gainEssence, nextBal, nextEssence, starchActive, crossResetDrops, crossResetCapped };
+  return { gainLt, gainEssence, nextBal, nextEssence, starchActive, roleFarmLtPct, crossResetDrops, crossResetCapped };
 }
 
 export async function careAllPlots(userId, options = {}) {
@@ -717,6 +749,7 @@ export async function harvestAllPlots(userId, options = {}) {
       nextBal,
       nextEssence,
       starchActive: yieldStarchActive,
+      roleFarmLtPct,
       crossResetDrops,
       crossResetCapped,
     } = await harvestReadyPlotsAndReset({
@@ -747,6 +780,7 @@ export async function harvestAllPlots(userId, options = {}) {
       success: true,
       harvested_count: readyPlots.length,
       yield_starch_applied: yieldStarchActive,
+      role_farm_lt_pct: roleFarmLtPct,
       reward_linh_thach: gainLt,
       reward_essence: gainEssence,
       companion_gift: companionGift,
@@ -831,7 +865,8 @@ export async function getExchangeCatalog(userId) {
 export async function buyExchangeItem(userId, rawExchangeId, rawQty = 1, options = {}) {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID tu sĩ không hợp lệ.' };
-  if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Cơ sở dữ liệu chưa sẵn sàng.' };
+  const db = options.supabase !== undefined ? options.supabase : supabase;
+  if (!db) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Cơ sở dữ liệu chưa sẵn sàng.' };
 
   const needle = normalizeEssenceItemKey(rawExchangeId);
   const item = EXCHANGE_ITEM_BY_ID[needle];
@@ -857,7 +892,18 @@ export async function buyExchangeItem(userId, rawExchangeId, rawQty = 1, options
 
   return withFarmLock(cleanId, async () => {
     const now = options.now instanceof Date ? options.now : new Date();
-    const { user } = await ensureUserInitialized(cleanId, { username: options.username });
+    let user = null;
+    if (db !== _supabase) {
+      const { data: uRow } = await db
+        .from('users')
+        .select('*')
+        .eq('user_id', cleanId)
+        .maybeSingle();
+      user = uRow || null;
+    } else {
+      const initRes = await ensureUserInitialized(cleanId, { username: options.username });
+      user = initRes?.user || null;
+    }
     if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ.' };
 
     const curEssence = Number(user.farm_essence || 0);
@@ -886,12 +932,12 @@ export async function buyExchangeItem(userId, rawExchangeId, rawQty = 1, options
         };
       }
       const nextSlots = curSlots + qty;
-      await supabase.from('users').update({
+      await db.from('users').update({
         farm_essence: nextEssence,
         farm_slots_unlocked: nextSlots,
         updated_at: nowIso,
       }).eq('user_id', cleanId);
-      await loadAndSyncPlots(cleanId, nextSlots, now);
+      await loadAndSyncPlots(cleanId, nextSlots, now, db);
       invalidateInventoryCache(cleanId);
       return {
         success: true,
@@ -904,34 +950,40 @@ export async function buyExchangeItem(userId, rawExchangeId, rawQty = 1, options
     }
 
     if (item.reward_kind === 'linh_thach') {
-      const gainLt = item.reward_amount * qty;
-      const { error: essErr } = await supabase.from('users').update({
+      const baseGainLt = item.reward_amount * qty;
+      const roleFarmLtPct = await loadFarmRoleLtPctSafe(cleanId, { userLevel: user?.level, db, now });
+      const gainLt = roleFarmLtPct > 0
+        ? Math.round(baseGainLt * (1 + roleFarmLtPct / 100))
+        : baseGainLt;
+      const { error: essErr } = await db.from('users').update({
         farm_essence: nextEssence,
         updated_at: nowIso,
       }).eq('user_id', cleanId);
       if (essErr) {
         throw new Error(`Exchange essence deduction failed: ${essErr.message}`);
       }
-      const ltRes = await adjustUserLinhThachAtomic(cleanId, gainLt, { client: supabase });
+      const ltRes = await adjustUserLinhThachAtomic(cleanId, gainLt, { client: db });
       if (!ltRes.ok) {
-        await supabase.from('users').update({ farm_essence: curEssence, updated_at: new Date().toISOString() }).eq('user_id', cleanId);
+        await db.from('users').update({ farm_essence: curEssence, updated_at: new Date().toISOString() }).eq('user_id', cleanId);
         throw new Error(`Exchange LT credit failed: ${ltRes.error || 'UNKNOWN'}`);
       }
       const nextBal = Number(ltRes.newBalance ?? (Number(user.linh_thach || 0) + gainLt));
       invalidateInventoryCache(cleanId);
+      const roleNote = roleFarmLtPct > 0 ? ` *(+${roleFarmLtPct}% Role)*` : '';
       return {
         success: true,
         exchange_id: item.exchange_id,
         quantity: qty,
+        role_farm_lt_pct: roleFarmLtPct,
         reward_linh_thach: gainLt,
         linh_thach: nextBal,
         farm_essence: nextEssence,
-        message: `${em('su_linhthach')} Quy đổi thành công **+${gainLt.toLocaleString('vi-VN')} Linh Thạch**! (Ví: **${nextBal.toLocaleString('vi-VN')} LT** • Linh Quả còn: **${nextEssence.toLocaleString('vi-VN')}**)`,
+        message: `${em('su_linhthach')} Quy đổi thành công **+${gainLt.toLocaleString('vi-VN')} Linh Thạch**${roleNote}! (Ví: **${nextBal.toLocaleString('vi-VN')} LT** • Linh Quả còn: **${nextEssence.toLocaleString('vi-VN')}**)`,
       };
     }
 
     const totalGain = item.reward_amount * qty;
-    const { error: essErr } = await supabase.from('users').update({ farm_essence: nextEssence, updated_at: nowIso }).eq('user_id', cleanId);
+    const { error: essErr } = await db.from('users').update({ farm_essence: nextEssence, updated_at: nowIso }).eq('user_id', cleanId);
     if (essErr) {
       throw new Error(`Exchange essence deduction failed: ${essErr.message}`);
     }
@@ -941,10 +993,10 @@ export async function buyExchangeItem(userId, rawExchangeId, rawQty = 1, options
       'consumable',
       totalGain,
       item.max_stack ? Number(item.max_stack) : null,
-      { client: supabase },
+      { client: db },
     );
     if (!invRes.ok) {
-      await supabase.from('users').update({ farm_essence: curEssence, updated_at: new Date().toISOString() }).eq('user_id', cleanId);
+      await db.from('users').update({ farm_essence: curEssence, updated_at: new Date().toISOString() }).eq('user_id', cleanId);
       if (invRes.error === 'EXCEEDS_MAX_STACK') {
         return {
           success: false,

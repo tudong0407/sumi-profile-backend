@@ -20,8 +20,15 @@ import {
   roleIconEmoji,
 } from '../../src/config/emojiHelper.js';
 import { lookupInfo } from '../../src/services/infoService.js';
-import { ROLE_PERKS_MAP, getFuyumiProfileMock } from '../../src/services/profileService.js';
+import * as profileSvc from '../../src/services/profileService.js';
+import * as expSvc from '../../src/services/expService.js';
+import * as farmSvc from '../../src/services/farmService.js';
+import * as quanliSvc from '../../src/services/quanliService.js';
+import * as explorerSvc from '../../src/services/explorerService.js';
+import { V20_SHOPS } from '../../src/data/v20ShopCatalog.js';
 import { renderProfileCard } from '../../src/canvas/profileRenderer.js';
+
+const { ROLE_PERKS_MAP, getFuyumiProfileMock } = profileSvc;
 
 const MANIFEST_PATH = path.resolve('scripts/v2_4_provisioned_roles.json');
 const MANIFEST = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
@@ -290,4 +297,445 @@ test('/info lookupInfo succeeds on all 65 roles (including 5 Chí Tôn) & suprem
   };
   const buf = await renderProfileCard(mock);
   assert.ok(Buffer.isBuffer(buf) && buf.length > 10000);
+});
+
+// =========================================================================
+// STEP 3: Practical Role Buff Engine (farmLtPct, quanliLtPct, explorerLtPct, petPowerPct) & /buff Breakdown
+// =========================================================================
+
+function createInMemSupabaseMock(initial = {}) {
+  const state = {};
+  for (const [k, rows] of Object.entries(initial)) {
+    state[k] = (rows || []).map((r) => ({ ...r }));
+  }
+
+  return {
+    state,
+    from(table) {
+      if (!state[table]) state[table] = [];
+      const filters = [];
+      const orders = [];
+      let limitN = null;
+      let mode = 'select';
+      let payload = null;
+      let wantsReturn = false;
+
+      const applyFilters = (rows) => rows.filter((row) => filters.every((fn) => fn(row)));
+
+      const execute = () => {
+        const rows = state[table];
+        if (mode === 'select') {
+          let out = applyFilters(rows).map((r) => ({ ...r }));
+          for (const ord of orders) {
+            out.sort((a, b) => {
+              const va = a[ord.col];
+              const vb = b[ord.col];
+              if (va === vb) return 0;
+              if (va === undefined || va === null) return 1;
+              if (vb === undefined || vb === null) return -1;
+              return ord.ascending ? (va > vb ? 1 : -1) : (va < vb ? 1 : -1);
+            });
+          }
+          if (limitN !== null) out = out.slice(0, limitN);
+          return { data: out, error: null };
+        }
+        if (mode === 'update') {
+          const matched = applyFilters(rows);
+          for (const m of matched) Object.assign(m, payload);
+          return { data: wantsReturn ? matched.map((r) => ({ ...r })) : null, error: null };
+        }
+        if (mode === 'insert') {
+          const items = Array.isArray(payload) ? payload : [payload];
+          const inserted = items.map((it) => {
+            const copy = { ...it };
+            if (copy.id === undefined) copy.id = rows.length + 1;
+            rows.push(copy);
+            return { ...copy };
+          });
+          return { data: wantsReturn ? inserted : null, error: null };
+        }
+        if (mode === 'upsert') {
+          const items = Array.isArray(payload) ? payload : [payload];
+          const out = [];
+          for (const it of items) {
+            const existing = rows.find((r) => (
+              (it.user_id !== undefined && it.item_id !== undefined && r.user_id === it.user_id && r.item_id === it.item_id)
+              || (it.user_id !== undefined && it.slot_index !== undefined && r.user_id === it.user_id && r.slot_index === it.slot_index)
+            ));
+            if (existing) {
+              Object.assign(existing, it);
+              out.push({ ...existing });
+            } else {
+              const copy = { ...it };
+              if (copy.id === undefined) copy.id = rows.length + 1;
+              rows.push(copy);
+              out.push({ ...copy });
+            }
+          }
+          return { data: wantsReturn ? out : null, error: null };
+        }
+        if (mode === 'delete') {
+          const kept = [];
+          const removed = [];
+          for (const r of rows) {
+            if (filters.every((fn) => fn(r))) removed.push(r);
+            else kept.push(r);
+          }
+          state[table] = kept;
+          return { data: wantsReturn ? removed : null, error: null };
+        }
+        return { data: null, error: null };
+      };
+
+      const builder = {
+        select() {
+          if (mode === 'select') return builder;
+          wantsReturn = true;
+          return builder;
+        },
+        update(patch) { mode = 'update'; payload = patch; return builder; },
+        insert(rowsToAdd) { mode = 'insert'; payload = rowsToAdd; return builder; },
+        upsert(rowsToUpsert) { mode = 'upsert'; payload = rowsToUpsert; return builder; },
+        delete() { mode = 'delete'; return builder; },
+        eq(col, val) { filters.push((r) => r[col] === val); return builder; },
+        neq(col, val) { filters.push((r) => r[col] !== val); return builder; },
+        gt(col, val) { filters.push((r) => r[col] > val); return builder; },
+        gte(col, val) { filters.push((r) => r[col] >= val); return builder; },
+        lt(col, val) { filters.push((r) => r[col] < val); return builder; },
+        lte(col, val) { filters.push((r) => r[col] <= val); return builder; },
+        in(col, vals) { const s = new Set(vals || []); filters.push((r) => s.has(r[col])); return builder; },
+        order(col, opts = {}) { orders.push({ col, ascending: opts.ascending !== false }); return builder; },
+        limit(n) { limitN = n; return builder; },
+        maybeSingle() {
+          const res = execute();
+          const row = Array.isArray(res.data) ? (res.data[0] || null) : res.data;
+          return Promise.resolve({ data: row, error: res.error });
+        },
+        single() {
+          const res = execute();
+          const row = Array.isArray(res.data) ? (res.data[0] || null) : res.data;
+          return Promise.resolve({ data: row, error: res.error });
+        },
+        then(resolve, reject) {
+          try {
+            return Promise.resolve(execute()).then(resolve, reject);
+          } catch (err) {
+            return Promise.reject(err).then(resolve, reject);
+          }
+        },
+      };
+      return builder;
+    },
+  };
+}
+
+test('Step 3.1: computeActiveRoleBuffTotals enforces caps (farm<=120, quanli<=100, explorer<=100, shop<=25, gacha<=20), slots & expiry', () => {
+  assert.equal(typeof profileSvc.computeActiveRoleBuffTotals, 'function');
+  assert.equal(typeof profileSvc.getUserActiveRoleBuffTotals, 'function');
+
+  const now = new Date('2026-12-07T00:00:00.000Z');
+  const futureIso = '2027-01-01T00:00:00.000Z';
+  const pastIso = '2026-11-01T00:00:00.000Z';
+
+  // 5 Chí Tôn roles equipped at Lv.100 (5 slots):
+  // s1: exp 100, daily 100, farm 35, ql 30, expL 30, pet 40
+  // s2: exp 120, ql 25, expL 25, pet 42, gacha 15
+  // s3: daily 180, farm 50, ql 45, expL 45, shop 20, gacha 15
+  // s4: exp 85, daily 80, ql 40, expL 40, pet 42
+  // s5: exp 95, daily 90, farm 50, ql 35, expL 35, pet 35
+  // Raw totals from roles:
+  //   farm = 35 + 50 + 50 = 135 -> capped at 120
+  //   quanli = 30 + 25 + 45 + 40 + 35 = 175 -> capped at 100
+  //   explorer = 30 + 25 + 45 + 40 + 35 = 175 -> capped at 100
+  //   gacha = 15 + 15 = 30 -> capped at 20
+  //   shop = 20 -> 20 (<= 25)
+  const all5SupremeRows = v24.CHITON_ROLES.map((r, i) => ({
+    role_id: r.role_id,
+    role_name: r.name,
+    is_permanent: true,
+    expires_at: null,
+    equipped_slot: i + 1,
+  }));
+  // Add a duplicate + an expired role + an over-slot role (slot 6 > maxSlots 5)
+  all5SupremeRows.push(
+    { role_id: v24.CHITON_ROLES[0].role_id, is_permanent: true, equipped_slot: 1 },
+    { role_id: '1573186011478102096', is_permanent: false, expires_at: pastIso, equipped_slot: 2 },
+    { role_id: '1573186011478102096', is_permanent: false, expires_at: futureIso, equipped_slot: 6 },
+  );
+
+  const res100 = profileSvc.computeActiveRoleBuffTotals(all5SupremeRows, 100, now);
+  assert.equal(res100.farmLtBonusPct, 120, 'farmLtBonusPct must cap at 120');
+  assert.equal(res100.quanliLtBonusPct, 100, 'quanliLtBonusPct must cap at 100');
+  assert.equal(res100.explorerLtBonusPct, 100, 'explorerLtBonusPct must cap at 100');
+  assert.equal(res100.shopDiscountPct, 20);
+  assert.equal(res100.gachaDiscountPct, 20, 'gachaDiscountPct must cap at 20');
+  assert.equal(res100.levelExpPct, 50);
+  assert.equal(res100.equippedRolesExpPct, 100 + 120 + 85 + 95);
+  assert.equal(res100.expBonusPct, 50 + 400);
+  assert.equal(res100.dailyLtBonusPct, 50 + 100 + 180 + 80 + 90);
+  assert.equal(res100.petPowerBonusPct, 20 + 40 + 42 + 42 + 35);
+  assert.equal(res100.equippedRolesFarmLtPct, 120);
+  assert.equal(res100.equippedRolesQuanliLtPct, 100);
+  assert.equal(res100.equippedRolesExplorerLtPct, 100);
+  assert.equal(res100.activeRoles.length, 5);
+
+  // At Lv.10 (maxSlots = 1): only equipped_slot <= 1 counts
+  const res10 = profileSvc.computeActiveRoleBuffTotals(all5SupremeRows, 10, now);
+  assert.equal(res10.activeRoles.length, 1);
+  assert.equal(res10.farmLtBonusPct, 35);
+  assert.equal(res10.quanliLtBonusPct, 30);
+  assert.equal(res10.explorerLtBonusPct, 30);
+
+  // Expired role excluded, active future role included
+  const timedRes = profileSvc.computeActiveRoleBuffTotals([
+    { role_id: '1573186011478102096', is_permanent: false, expires_at: pastIso, equipped_slot: 1 }, // expired
+    { role_id: '1573186015785521265', is_permanent: false, expires_at: futureIso, equipped_slot: 2 }, // +20% explorer only
+  ], 25, now);
+  assert.equal(timedRes.activeRoles.length, 1);
+  assert.equal(timedRes.farmLtBonusPct, 0);
+  assert.equal(timedRes.quanliLtBonusPct, 0);
+  assert.equal(timedRes.explorerLtBonusPct, 20);
+});
+
+test('Step 3.2: getUserActiveRoleBuffTotals is null-DB mock safe and reads mock DB accurately', async () => {
+  const zero = await profileSvc.getUserActiveRoleBuffTotals('757091869183311872', { db: null });
+  assert.equal(zero.expBonusPct, 0);
+  assert.equal(zero.dailyLtBonusPct, 0);
+  assert.equal(zero.farmLtBonusPct, 0);
+  assert.equal(zero.quanliLtBonusPct, 0);
+  assert.equal(zero.explorerLtBonusPct, 0);
+  assert.equal(zero.petPowerBonusPct, 0);
+  assert.equal(zero.shopDiscountPct, 0);
+  assert.equal(zero.gachaDiscountPct, 0);
+  assert.deepEqual(zero.activeRoles, []);
+
+  const mockDb = createInMemSupabaseMock({
+    users: [{ user_id: '999000000000000301', level: 60 }],
+    user_roles: [
+      { user_id: '999000000000000301', role_id: '1579208367602270432', is_equipped: true, is_permanent: true, equipped_slot: 1 }, // farm 50, ql 45, expL 45
+      { user_id: '999000000000000301', role_id: '1573186011478102096', is_equipped: true, is_permanent: true, equipped_slot: 2 }, // farm 35, ql 25
+      { user_id: '999000000000000301', role_id: '1579208396522135797', is_equipped: false, is_permanent: true, equipped_slot: null }, // unequipped
+    ],
+  });
+  const live = await profileSvc.getUserActiveRoleBuffTotals('999000000000000301', { db: mockDb });
+  assert.equal(live.farmLtBonusPct, 85);
+  assert.equal(live.quanliLtBonusPct, 70);
+  assert.equal(live.explorerLtBonusPct, 45);
+  assert.equal(live.activeRoles.length, 2);
+});
+
+test('Step 3.3: farmService applies farmLtBonusPct on harvest LT and /exchange LT pack ONLY (consumables unchanged)', async () => {
+  assert.equal(typeof farmSvc.__setRoleBuffLoaderForFarm, 'function');
+  const uid = '999000000000000302';
+  const now = new Date('2026-12-07T12:00:00.000Z');
+  const seed = cat.FARM_SEED_BY_ID.seed_linh_thao;
+  assert.ok(seed && seed.reward_lt > 0);
+  const plantedAt = new Date(now.getTime() - (seed.growth_hours + 2) * 3600000).toISOString();
+
+  const makeMock = (roleRows = []) => createInMemSupabaseMock({
+    users: [{
+      user_id: uid,
+      username: 'FarmTester',
+      level: 80,
+      linh_thach: 1000,
+      farm_essence: 500,
+      farm_slots_unlocked: 4,
+      farm_yield_starch_active: false,
+    }],
+    user_farm_plots: [
+      { id: 1, user_id: uid, slot_index: 1, plot_type: 'linh_dien', seed_id: seed.seed_id, status: 'ready', planted_at: plantedAt, last_cared_at: plantedAt, care_count: 0 },
+      { id: 2, user_id: uid, slot_index: 2, plot_type: 'linh_dien', seed_id: null, status: 'empty', planted_at: null, last_cared_at: null, care_count: 0 },
+      { id: 3, user_id: uid, slot_index: 3, plot_type: 'linh_cac', seed_id: null, status: 'empty', planted_at: null, last_cared_at: null, care_count: 0 },
+      { id: 4, user_id: uid, slot_index: 4, plot_type: 'linh_cac', seed_id: null, status: 'empty', planted_at: null, last_cared_at: null, care_count: 0 },
+    ],
+    user_roles: roleRows,
+    user_inventory: [],
+  });
+
+  try {
+    // 1. Harvest with 0% role buff
+    farmSvc.__setRoleBuffLoaderForFarm(null);
+    const db0 = makeMock([]);
+    const h0 = await farmSvc.harvestAllPlots(uid, { supabase: db0, now, rng: () => 0.99 });
+    assert.equal(h0.success, true);
+    assert.equal(h0.reward_linh_thach, seed.reward_lt);
+    assert.equal(h0.reward_essence, seed.reward_essence);
+
+    // 2. Harvest with +50% role farmLtBonusPct (from mocked user_roles table)
+    const db50 = makeMock([
+      { user_id: uid, role_id: '1579208367602270432', is_equipped: true, is_permanent: true, equipped_slot: 1 }, // +50% farm
+    ]);
+    const h50 = await farmSvc.harvestAllPlots(uid, { supabase: db50, now, rng: () => 0.99 });
+    assert.equal(h50.success, true);
+    assert.equal(h50.reward_linh_thach, Math.round(seed.reward_lt * 1.5));
+    assert.equal(h50.reward_essence, seed.reward_essence, 'Essence must NOT be multiplied by farmLtBonusPct');
+
+    // 3. Exchange LT pack (exchange_lt_500: 500 LT) with +50% role buff -> 750 LT
+    farmSvc.__setSupabaseMockForFarm(db50);
+    const exLt = await farmSvc.buyExchangeItem(uid, 'exchange_lt_500', 1, { now });
+    assert.equal(exLt.success, true);
+    assert.equal(exLt.reward_linh_thach, 750);
+
+    // 4. Exchange consumable item (enchant_stone: 1 qty) with +50% role buff -> STILL 1 qty (NEVER multiplied!)
+    const exItem = await farmSvc.buyExchangeItem(uid, 'enchant_stone', 2, { now });
+    assert.equal(exItem.success, true);
+    assert.equal(exItem.quantity, 2, 'Consumable exchange quantity must NEVER be multiplied by farmLtBonusPct');
+    assert.equal(exItem.inventory_quantity, 2);
+  } finally {
+    farmSvc.__setSupabaseMockForFarm(undefined);
+    farmSvc.__setRoleBuffLoaderForFarm(null);
+  }
+});
+
+test('Step 3.4: quanliService simulateShopWindowDeterministic & claimShopRevenue apply settle-time roleQuanliLtPct (capped <= 100%)', async () => {
+  assert.equal(typeof quanliSvc.__setRoleBuffLoaderForQuanli, 'function');
+  const now = new Date('2026-12-07T12:00:00.000Z');
+  const sixHoursAgo = new Date(now.getTime() - 6 * 3600000).toISOString();
+  const baseShop = {
+    shop_id: 101,
+    slot_index: 1,
+    shop_type: V20_SHOPS[0].shop_id,
+    eff_level: 3,
+    rep_level: 3,
+    cap_level: 3,
+    pending_lt: 0,
+    pending_visits_count: 0,
+    recent_visits: [],
+    last_settled_at: sixHoursAgo,
+    condition_pct: 100,
+    supply_tier: 0,
+  };
+  const commonCtx = { userId: '999000000000000303', now, activePet: null, staffEntries: [], guestbookSummary: { permanent_rep_bonus_pct: 0 } };
+
+  const sim0 = quanliSvc.simulateShopWindowDeterministic(baseShop, { ...commonCtx, roleQuanliLtPct: 0 });
+  const sim40 = quanliSvc.simulateShopWindowDeterministic(baseShop, { ...commonCtx, roleQuanliLtPct: 40 });
+  const sim100 = quanliSvc.simulateShopWindowDeterministic(baseShop, { ...commonCtx, roleQuanliLtPct: 100 });
+  const sim180 = quanliSvc.simulateShopWindowDeterministic(baseShop, { ...commonCtx, roleQuanliLtPct: 180 });
+
+  assert.ok(sim0.delta_lt > 0, 'Baseline 6h shop simulation must generate LT');
+  assert.ok(sim40.delta_lt > sim0.delta_lt, `40% quanli role buff must increase settle LT (${sim40.delta_lt} > ${sim0.delta_lt})`);
+  assert.ok(sim100.delta_lt > sim40.delta_lt, `100% quanli role buff must increase settle LT (${sim100.delta_lt} > ${sim40.delta_lt})`);
+  assert.equal(sim180.delta_lt, sim100.delta_lt, 'roleQuanliLtPct > 100 must be capped at 100%');
+
+  // Verify claimShopRevenue uses settle-time role buff loader safely in in-memory mode
+  try {
+    quanliSvc.__resetQuanliTestStore({});
+    const uid = '999000000000000304';
+    quanliSvc.__seedQuanliTestUser(uid, {
+      user: { user_id: uid, username: 'QuanliTester', level: 80, linh_thach: 0 },
+      shops: [{ ...baseShop, shop_id: 201, user_id: uid, last_settled_at: sixHoursAgo }],
+    });
+    quanliSvc.__setRoleBuffLoaderForQuanli(async () => ({ quanliLtBonusPct: 0 }));
+    const claim0 = await quanliSvc.claimShopRevenue(uid, null, { now });
+    assert.equal(claim0.success, true);
+
+    quanliSvc.__resetQuanliTestStore({});
+    quanliSvc.__seedQuanliTestUser(uid, {
+      user: { user_id: uid, username: 'QuanliTester', level: 80, linh_thach: 0 },
+      shops: [{ ...baseShop, shop_id: 201, user_id: uid, last_settled_at: sixHoursAgo }],
+    });
+    quanliSvc.__setRoleBuffLoaderForQuanli(async () => ({ quanliLtBonusPct: 50 }));
+    const claim50 = await quanliSvc.claimShopRevenue(uid, null, { now });
+    assert.equal(claim50.success, true);
+    assert.ok(claim50.claimed_lt > claim0.claimed_lt, `claimShopRevenue with +50% role must earn more LT (${claim50.claimed_lt} > ${claim0.claimed_lt})`);
+  } finally {
+    quanliSvc.__setRoleBuffLoaderForQuanli(null);
+    quanliSvc.__resetQuanliTestStore(null);
+  }
+});
+
+test('Step 3.5: explorerService claimExpedition applies additive roleExplorerLtPct and preserves adminOv.custom_lt', async () => {
+  assert.equal(typeof explorerSvc.__setRoleBuffLoaderForExplorer, 'function');
+  const uid = '999000000000000305';
+  const now = new Date('2026-12-07T12:00:00.000Z');
+  const endedAt = new Date(now.getTime() - 60000).toISOString();
+  const startedAt = new Date(now.getTime() - 4 * 3600000).toISOString();
+
+  const makeExpDb = (outcomeJson = null) => createInMemSupabaseMock({
+    users: [{ user_id: uid, username: 'ExpTester', level: 80, linh_thach: 500, avatar_frame: null, background_url: null }],
+    user_pets: [{ pet_id: 901, user_id: uid, pet_name: 'Foxie', pet_type: 'starter_rock', status: 'exploring' }],
+    explorer_expeditions: [{
+      expedition_id: 701,
+      user_id: uid,
+      status: 'active',
+      map_id: 'linh_khue_thao_nguyen',
+      duration_hours: 3,
+      pet_id: 901,
+      pet_type: 'starter_rock',
+      pet_name: 'Foxie',
+      pet_power: 50000,
+      map_power: 10000,
+      food_item_id: null,
+      locked_equip_ids: [],
+      locked_domain_ids: [],
+      started_at: startedAt,
+      ends_at: endedAt,
+      outcome_json: outcomeJson,
+    }],
+    user_inventory: [],
+    explorer_dropped_equips: [],
+  });
+
+  const fixedRng = () => 0.5;
+  try {
+    // 1. Baseline 0% explorer role buff
+    explorerSvc.__setSupabaseMockForExplorer(makeExpDb());
+    explorerSvc.__setRoleBuffLoaderForExplorer(async () => ({ explorerLtBonusPct: 0 }));
+    const res0 = await explorerSvc.claimExpedition(uid, { now, rng: fixedRng, forceOutcome: 'survive' });
+    assert.equal(res0.success, true);
+    assert.ok(res0.outcome?.earnedLt > 0);
+
+    // 2. +40% explorer role buff -> exact +40% additive increase (no other bonuses active)
+    explorerSvc.__setSupabaseMockForExplorer(makeExpDb());
+    explorerSvc.__setRoleBuffLoaderForExplorer(async () => ({ explorerLtBonusPct: 40 }));
+    const res40 = await explorerSvc.claimExpedition(uid, { now, rng: fixedRng, forceOutcome: 'survive' });
+    assert.equal(res40.success, true);
+    assert.equal(res40.outcome.earnedLt, Math.round(res0.outcome.earnedLt * 1.4));
+
+    // 3. adminOv.custom_lt override MUST remain exact even with +40% explorer role buff
+    explorerSvc.__setSupabaseMockForExplorer(makeExpDb({ admin_override: { custom_lt: 777 } }));
+    const resCustom = await explorerSvc.claimExpedition(uid, { now, rng: fixedRng, forceOutcome: 'survive' });
+    assert.equal(resCustom.success, true);
+    assert.equal(resCustom.outcome.earnedLt, 777);
+  } finally {
+    explorerSvc.__setSupabaseMockForExplorer(undefined);
+    explorerSvc.__setRoleBuffLoaderForExplorer(null);
+  }
+});
+
+test('Step 3.6: /buff (getUserExpBoostSummary) returns role_farm_lt_pct, role_quanli_lt_pct, role_explorer_lt_pct with 0 Unicode emojis & 0 2-level nesting', async () => {
+  const uid = '999000000000000306';
+  const now = new Date('2026-12-07T12:00:00.000Z');
+  const summary = await expSvc.getUserExpBoostSummary(uid, {
+    now,
+    user: {
+      user_id: uid,
+      username: 'BuffTester',
+      level: 80,
+      exp: 1000,
+      streak: 10,
+      clan_id: null,
+      marry_user_id: null,
+      avatar_frame: null,
+      background_url: null,
+    },
+    equippedRoles: [
+      { role_id: '1579208334693634285', is_permanent: true, equipped_slot: 1 }, // Chí Tôn #1: farm 35, ql 30, expL 30, pet 40
+      { role_id: '1579208367602270432', is_permanent: true, equipped_slot: 2 }, // Chí Tôn #3: farm 50, ql 45, expL 45, shop 20, gacha 15
+    ],
+    skipExternalDb: true,
+  });
+
+  assert.equal(summary.success, true);
+  assert.equal(summary.buff_summary.role_farm_lt_pct, 85);
+  assert.equal(summary.buff_summary.role_quanli_lt_pct, 75);
+  assert.equal(summary.buff_summary.role_explorer_lt_pct, 75);
+  assert.ok(summary.description.includes('LT Nông Trại (`/farm`): **+85%**'));
+  assert.ok(summary.description.includes('LT Phố (`/quanli`): **+75%**'));
+  assert.ok(summary.description.includes('LT Viễn Chinh (`/explorer`): **+75%**'));
+
+  // STRICT Discord Embed Formatting Guardrail: 0 Unicode emojis & 0 2-level nesting
+  assertNoUnicodeEmoji(summary.title, '/buff:title');
+  assertNoUnicodeEmoji(summary.description, '/buff:description');
+  assert.equal(/\u00A0{3,}↳|\s{4,}↳/.test(summary.description), false, '/buff description must have ZERO 2-level ↳ nesting');
 });

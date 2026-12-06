@@ -19,6 +19,9 @@ import {
   formatRarityLabel,
   LEVEL_ROLE_BUFF_CONFIG,
   ROLE_BUFF_CONFIG,
+  ROLE_FARM_LT_CAP_PCT,
+  ROLE_QUANLI_LT_CAP_PCT,
+  ROLE_EXPLORER_LT_CAP_PCT,
   ROLE_BY_ID,
   GACHA_ROLE_CATALOG,
   normalizeEnchantGrade,
@@ -75,52 +78,188 @@ export const ROLE_PERKS_MAP = {
   than_thong_thau_thi: ROLE_BY_ID['1573186103664574524']?.perk || '',
 };
 
-export function computeRoleBuffTotalsFromList(roleIds = [], userLevel = 1) {
-  const lvl = Number(userLevel) || 1;
-  const seen = new Set();
-  let expBonusPct = 0;
-  let dailyLtBonusPct = 0;
-  let petPowerBonusPct = 0;
-  let shopDiscountPct = 0;
-  let gachaDiscountPct = 0;
-
-  const levelBuff = LEVEL_ROLE_BUFF_CONFIG.find((c) => lvl >= c.level);
-  if (levelBuff) {
-    expBonusPct += Number(levelBuff.expPct || 0);
-    dailyLtBonusPct += Number(levelBuff.dailyLtPct || 0);
-    petPowerBonusPct += Number(levelBuff.petPowerPct || 0);
-  }
-
-  for (const rid of roleIds || []) {
-    const clean = String(rid || '').trim();
-    if (!clean || seen.has(clean)) continue;
-    seen.add(clean);
-    const cfg = ROLE_BUFF_CONFIG[clean];
-    if (!cfg) continue;
-    expBonusPct += Number(cfg.expPct || 0);
-    dailyLtBonusPct += Number(cfg.dailyLtPct || 0);
-    petPowerBonusPct += Number(cfg.petPowerPct || 0);
-    shopDiscountPct += Number(cfg.shopDiscountPct || 0);
-    gachaDiscountPct += Number(cfg.gachaDiscountPct || 0);
-  }
-
+function createEmptyRoleBuffTotals() {
   return {
-    expBonusPct,
-    dailyLtBonusPct,
-    petPowerBonusPct,
-    shopDiscountPct: Math.min(25, shopDiscountPct),
-    gachaDiscountPct: Math.min(20, gachaDiscountPct),
+    expBonusPct: 0,
+    dailyLtBonusPct: 0,
+    farmLtBonusPct: 0,
+    quanliLtBonusPct: 0,
+    explorerLtBonusPct: 0,
+    petPowerBonusPct: 0,
+    shopDiscountPct: 0,
+    gachaDiscountPct: 0,
+    levelExpPct: 0,
+    levelDailyLtPct: 0,
+    levelPetPowerPct: 0,
+    equippedRolesExpPct: 0,
+    equippedRolesDailyLtPct: 0,
+    equippedRolesFarmLtPct: 0,
+    equippedRolesQuanliLtPct: 0,
+    equippedRolesExplorerLtPct: 0,
+    equippedRolesPetPowerPct: 0,
+    maxRoleSlots: 1,
+    activeRoles: [],
   };
 }
 
+export function computeActiveRoleBuffTotals(roleRows = [], userLevel = 1, now = new Date()) {
+  const lvl = Math.max(1, Number(userLevel) || 1);
+  const nowDate = now instanceof Date ? now : new Date(now);
+  const maxSlots = getMaxRoleSlotsByLevel(lvl);
+  const seen = new Set();
+
+  const levelBuff = LEVEL_ROLE_BUFF_CONFIG.find((c) => lvl >= c.level) || null;
+  const levelExpPct = Number(levelBuff?.expPct || 0);
+  const levelDailyLtPct = Number(levelBuff?.dailyLtPct || 0);
+  const levelPetPowerPct = Number(levelBuff?.petPowerPct || 0);
+
+  let equippedRolesExpPct = 0;
+  let equippedRolesDailyLtPct = 0;
+  let equippedRolesFarmLtRaw = 0;
+  let equippedRolesQuanliLtRaw = 0;
+  let equippedRolesExplorerLtRaw = 0;
+  let equippedRolesPetPowerPct = 0;
+  let equippedShopDiscountRaw = 0;
+  let equippedGachaDiscountRaw = 0;
+  const activeRoles = [];
+
+  for (const entry of roleRows || []) {
+    if (!entry) continue;
+    const isObj = typeof entry === 'object';
+    const r = isObj ? entry : { role_id: entry, is_permanent: true };
+    if (isObj && r.is_equipped === false) continue;
+    if (r.equipped_slot !== null && r.equipped_slot !== undefined && Number(r.equipped_slot) > maxSlots) {
+      continue;
+    }
+    const isAlive = Boolean(r.is_permanent) || !r.expires_at || new Date(r.expires_at) > nowDate;
+    if (!isAlive) continue;
+
+    const rid = String(r.role_id || '').trim();
+    if (!rid || seen.has(rid)) continue;
+    seen.add(rid);
+
+    const cfg = ROLE_BUFF_CONFIG[rid];
+    if (!cfg) continue;
+
+    const expPct = Number(cfg.expPct || 0);
+    const dailyLtPct = Number(cfg.dailyLtPct || 0);
+    const farmLtPct = Number(cfg.farmLtPct || 0);
+    const quanliLtPct = Number(cfg.quanliLtPct || 0);
+    const explorerLtPct = Number(cfg.explorerLtPct || 0);
+    const petPowerPct = Number(cfg.petPowerPct || 0);
+    const shopDiscountPctItem = Number(cfg.shopDiscountPct || 0);
+    const gachaDiscountPctItem = Number(cfg.gachaDiscountPct || 0);
+
+    equippedRolesExpPct += expPct;
+    equippedRolesDailyLtPct += dailyLtPct;
+    equippedRolesFarmLtRaw += farmLtPct;
+    equippedRolesQuanliLtRaw += quanliLtPct;
+    equippedRolesExplorerLtRaw += explorerLtPct;
+    equippedRolesPetPowerPct += petPowerPct;
+    equippedShopDiscountRaw += shopDiscountPctItem;
+    equippedGachaDiscountRaw += gachaDiscountPctItem;
+
+    if (
+      expPct > 0
+      || dailyLtPct > 0
+      || farmLtPct > 0
+      || quanliLtPct > 0
+      || explorerLtPct > 0
+      || petPowerPct > 0
+      || shopDiscountPctItem > 0
+      || gachaDiscountPctItem > 0
+    ) {
+      const meta = ROLE_BY_ID[rid];
+      activeRoles.push({
+        role_id: rid,
+        name: meta?.name || r.role_name || rid,
+        equipped_slot: r.equipped_slot ?? null,
+        expPct,
+        dailyLtPct,
+        farmLtPct,
+        quanliLtPct,
+        explorerLtPct,
+        petPowerPct,
+        shopDiscountPct: shopDiscountPctItem,
+        gachaDiscountPct: gachaDiscountPctItem,
+      });
+    }
+  }
+
+  const farmLtBonusPct = Math.min(ROLE_FARM_LT_CAP_PCT, equippedRolesFarmLtRaw);
+  const quanliLtBonusPct = Math.min(ROLE_QUANLI_LT_CAP_PCT, equippedRolesQuanliLtRaw);
+  const explorerLtBonusPct = Math.min(ROLE_EXPLORER_LT_CAP_PCT, equippedRolesExplorerLtRaw);
+  const shopDiscountPct = Math.min(25, equippedShopDiscountRaw);
+  const gachaDiscountPct = Math.min(20, equippedGachaDiscountRaw);
+
+  return {
+    expBonusPct: levelExpPct + equippedRolesExpPct,
+    dailyLtBonusPct: levelDailyLtPct + equippedRolesDailyLtPct,
+    farmLtBonusPct,
+    quanliLtBonusPct,
+    explorerLtBonusPct,
+    petPowerBonusPct: levelPetPowerPct + equippedRolesPetPowerPct,
+    shopDiscountPct,
+    gachaDiscountPct,
+    levelExpPct,
+    levelDailyLtPct,
+    levelPetPowerPct,
+    equippedRolesExpPct,
+    equippedRolesDailyLtPct,
+    equippedRolesFarmLtPct: farmLtBonusPct,
+    equippedRolesQuanliLtPct: quanliLtBonusPct,
+    equippedRolesExplorerLtPct: explorerLtBonusPct,
+    equippedRolesPetPowerPct,
+    maxRoleSlots: maxSlots,
+    activeRoles,
+  };
+}
+
+export async function getUserActiveRoleBuffTotals(userId, { db = supabase, now = new Date(), userLevel = null } = {}) {
+  const cleanId = sanitizeUserId(userId);
+  if (!db || !cleanId) {
+    return createEmptyRoleBuffTotals();
+  }
+  try {
+    const needUserLevel = userLevel === null || userLevel === undefined;
+    const [rolesRes, userRes] = await Promise.all([
+      db
+        .from('user_roles')
+        .select('role_id, role_name, is_permanent, expires_at, equipped_slot')
+        .eq('user_id', cleanId)
+        .eq('is_equipped', true),
+      needUserLevel
+        ? db.from('users').select('level').eq('user_id', cleanId).maybeSingle()
+        : Promise.resolve({ data: { level: userLevel } }),
+    ]);
+    if (rolesRes?.error) {
+      return createEmptyRoleBuffTotals();
+    }
+    const resolvedLevel = Math.max(1, Number(userRes?.data?.level ?? userLevel ?? 1));
+    return computeActiveRoleBuffTotals(rolesRes?.data || [], resolvedLevel, now);
+  } catch {
+    return createEmptyRoleBuffTotals();
+  }
+}
+
+export function computeRoleBuffTotalsFromList(roleIds = [], userLevel = 1) {
+  return computeActiveRoleBuffTotals(
+    (roleIds || []).map((rid) => ({ role_id: rid, is_permanent: true })),
+    userLevel,
+  );
+}
+
 export async function computeRoleBuffTotals(userId, userLevel = 1, extraRoleIds = [], now = new Date()) {
-  const combined = [...(Array.isArray(extraRoleIds) ? extraRoleIds : [...(extraRoleIds || [])])];
+  const combinedRows = (Array.isArray(extraRoleIds) ? extraRoleIds : [...(extraRoleIds || [])]).map((rid) => ({
+    role_id: rid,
+    is_permanent: true,
+  }));
   const maxSlots = getMaxRoleSlotsByLevel(userLevel);
   if (supabase && userId) {
     try {
       const { data: equipped } = await supabase
         .from('user_roles')
-        .select('role_id, is_permanent, expires_at, equipped_slot')
+        .select('role_id, role_name, is_permanent, expires_at, equipped_slot')
         .eq('user_id', userId)
         .eq('is_equipped', true);
       for (const r of equipped || []) {
@@ -128,14 +267,14 @@ export async function computeRoleBuffTotals(userId, userLevel = 1, extraRoleIds 
           continue;
         }
         if (r.is_permanent || !r.expires_at || new Date(r.expires_at) > now) {
-          combined.push(r.role_id);
+          combinedRows.push(r);
         }
       }
     } catch {
       // non-blocking
     }
   }
-  return computeRoleBuffTotalsFromList(combined, userLevel);
+  return computeActiveRoleBuffTotals(combinedRows, userLevel, now);
 }
 
 /**

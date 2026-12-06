@@ -12,6 +12,9 @@ import {
   LEVEL_ROLE_MILESTONES,
   LEVEL_ROLE_BUFF_CONFIG,
   ROLE_BUFF_CONFIG,
+  ROLE_FARM_LT_CAP_PCT,
+  ROLE_QUANLI_LT_CAP_PCT,
+  ROLE_EXPLORER_LT_CAP_PCT,
   ROLE_BY_ID,
   STARTER_PET,
   getClanLevelConfig,
@@ -34,7 +37,11 @@ import {
   ensureUserInitialized,
   pickCleanDisplayValue,
   computeRoleBuffTotals,
+  computeActiveRoleBuffTotals,
+  getUserActiveRoleBuffTotals,
 } from './profileService.js';
+
+export { computeActiveRoleBuffTotals, getUserActiveRoleBuffTotals };
 
 export const CHAT_COOLDOWN_MS = 45 * 1000;
 export const CHAT_EXP_MIN = 23;
@@ -878,22 +885,25 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
   }
 
   const fallbackName = pickCleanDisplayValue(opts.username, opts.fallbackName);
-  const loaded = await loadOrInitUser(cleanId, { username: fallbackName });
+  const loaded = opts.user ? { user: opts.user } : await loadOrInitUser(cleanId, { username: fallbackName });
   const user = loaded.user || { user_id: cleanId, level: 1, exp: 0 };
   const level = Math.max(1, Number(user.level || 1));
   const currentExp = Math.max(0, Number(user.exp || 0));
   const displayName = pickCleanDisplayValue(user.username, fallbackName) || `Tu Sĩ #${cleanId.slice(-4)}`;
 
+  const skipExt = Boolean(opts.skipExternalDb);
   const [rolesRes, clanRes, bondInfo, fortuneInfo, absCharmRuns] = await Promise.all([
-    supabase
-      ? supabase.from('user_roles').select('role_id, role_name, is_permanent, expires_at, equipped_slot').eq('user_id', cleanId).eq('is_equipped', true)
-      : Promise.resolve({ data: [] }),
-    supabase && user.clan_id
+    Array.isArray(opts.equippedRoles)
+      ? Promise.resolve({ data: opts.equippedRoles })
+      : (supabase && !skipExt
+          ? supabase.from('user_roles').select('role_id, role_name, is_permanent, expires_at, equipped_slot').eq('user_id', cleanId).eq('is_equipped', true)
+          : Promise.resolve({ data: [] })),
+    supabase && !skipExt && user.clan_id
       ? supabase.from('clans').select('clan_id, clan_name, clan_tag, clan_level').eq('clan_id', user.clan_id).maybeSingle()
       : Promise.resolve({ data: null }),
-    getActivePetBondBuffs(cleanId).catch(() => null),
-    getEffectiveLuckAndFortune(cleanId, now),
-    getAbsEnchantCharmRuns(cleanId).catch(() => 0),
+    skipExt ? Promise.resolve(null) : getActivePetBondBuffs(cleanId).catch(() => null),
+    skipExt ? Promise.resolve(null) : getEffectiveLuckAndFortune(cleanId, now),
+    skipExt ? Promise.resolve(0) : getAbsEnchantCharmRuns(cleanId).catch(() => 0),
   ]);
   const bondBuffs = bondInfo?.buffs || {};
   const bondExpPct = Number(bondBuffs.userExpPct || 0);
@@ -905,39 +915,19 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
 
   const levelBuff = LEVEL_ROLE_BUFF_CONFIG.find((c) => level >= c.level) || null;
   const nextLevelBuff = [...LEVEL_ROLE_BUFF_CONFIG].reverse().find((c) => c.level > level) || null;
-  const levelExpPct = Number(levelBuff?.expPct || 0);
-  const levelDailyLtPct = Number(levelBuff?.dailyLtPct || 0);
-  const levelPetPowerPct = Number(levelBuff?.petPowerPct || 0);
-
-  const maxRoleSlots = getMaxRoleSlotsByLevel(level);
-  const seenRoleIds = new Set();
-  const equippedRoleItems = [];
-  let equippedRolesExpPct = 0;
-  let equippedRolesDailyLtPct = 0;
-  let equippedRolesPetPowerPct = 0;
-  let roleShopDiscountRaw = 0;
-  let roleGachaDiscountRaw = 0;
-  for (const r of (rolesRes?.data || [])) {
-    if (r.equipped_slot != null && Number(r.equipped_slot) > maxRoleSlots) continue;
-    const rid = String(r.role_id || '').trim();
-    if (!rid || seenRoleIds.has(rid)) continue;
-    const isAlive = r.is_permanent || !r.expires_at || new Date(r.expires_at) > now;
-    if (!isAlive) continue;
-    seenRoleIds.add(rid);
-    const cfg = ROLE_BUFF_CONFIG[rid] || {};
-    const expPct = Number(cfg.expPct || 0);
-    equippedRolesExpPct += expPct;
-    equippedRolesDailyLtPct += Number(cfg.dailyLtPct || 0);
-    equippedRolesPetPowerPct += Number(cfg.petPowerPct || 0);
-    roleShopDiscountRaw += Number(cfg.shopDiscountPct || 0);
-    roleGachaDiscountRaw += Number(cfg.gachaDiscountPct || 0);
-    if (expPct > 0 || cfg.dailyLtPct || cfg.petPowerPct || cfg.shopDiscountPct || cfg.gachaDiscountPct) {
-      const meta = ROLE_BY_ID[rid];
-      equippedRoleItems.push({ role_id: rid, name: meta?.name || r.role_name || rid, expPct });
-    }
-  }
-  const shopDiscountPct = Math.min(25, roleShopDiscountRaw);
-  const gachaDiscountPct = Math.min(20, roleGachaDiscountRaw);
+  const roleTotals = computeActiveRoleBuffTotals(rolesRes?.data || [], level, now);
+  const levelExpPct = roleTotals.levelExpPct;
+  const levelDailyLtPct = roleTotals.levelDailyLtPct;
+  const levelPetPowerPct = roleTotals.levelPetPowerPct;
+  const equippedRoleItems = roleTotals.activeRoles;
+  const equippedRolesExpPct = roleTotals.equippedRolesExpPct;
+  const equippedRolesDailyLtPct = roleTotals.equippedRolesDailyLtPct;
+  const equippedRolesFarmLtPct = roleTotals.farmLtBonusPct;
+  const equippedRolesQuanliLtPct = roleTotals.quanliLtBonusPct;
+  const equippedRolesExplorerLtPct = roleTotals.explorerLtBonusPct;
+  const equippedRolesPetPowerPct = roleTotals.equippedRolesPetPowerPct;
+  const shopDiscountPct = roleTotals.shopDiscountPct;
+  const gachaDiscountPct = roleTotals.gachaDiscountPct;
 
   let marriageExpPct = 0;
   let marriagePetPowerPct = 0;
@@ -971,10 +961,12 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
   const totalLuckPct = Number(fortuneInfo?.totalLuckPct || 0);
   const luckMultiplier = Number(fortuneInfo?.luckMultiplier || 1);
 
-  const [souvenirBuffs, aquariumInfo] = await Promise.all([
-    getActiveSouvenirBuffsForUser(cleanId, now).catch(() => null),
-    resolveUserAquariumBuffs(cleanId, fortuneInfo),
-  ]);
+  const [souvenirBuffs, aquariumInfo] = skipExt
+    ? [null, { activeSlots: 0, expPct: 0, luckPct: 0 }]
+    : await Promise.all([
+        getActiveSouvenirBuffsForUser(cleanId, now).catch(() => null),
+        resolveUserAquariumBuffs(cleanId, fortuneInfo),
+      ]);
   const souvenirExpPct = Number(souvenirBuffs?.expPct || 0);
   const aquariumSlots = Number(aquariumInfo?.activeSlots || 0);
   const aquariumExpPct = Number(aquariumInfo?.expPct || 0);
@@ -1072,6 +1064,9 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
     `• **LT Toàn Nguồn (\`/pet\`):** **+${bondAllSourceLtPct}%**`,
     `• **Thưởng \`/daily\`:** **${totalDailyLtPct >= 0 ? '+' : ''}${totalDailyLtPct}%**`,
     `${indent1} Mốc Lv: **+${levelDailyLtPct}%** • Role: **+${equippedRolesDailyLtPct}%** • Viền/Nền: **+${cosmeticDailyJobLtPct}%** • Thiện Cảm: **+${bondAllSourceLtPct}%** • Gia Tộc: **+${clanLtPct}%** • Chuỗi: **+${longStreakDailyLtPct}%**${fortuneLtPct !== 0 ? ` • Quẻ: **${fortuneLtPct >= 0 ? '+' : ''}${fortuneLtPct}%**` : ''}`,
+    `• **LT Nghề Nghiệp Từ Roles:**`,
+    `${indent1} LT Nông Trại (\`/farm\`): **+${equippedRolesFarmLtPct}%** *(trần +${ROLE_FARM_LT_CAP_PCT}%)*`,
+    `${indent1} LT Phố (\`/quanli\`): **+${equippedRolesQuanliLtPct}%** *(trần +${ROLE_QUANLI_LT_CAP_PCT}%)* • LT Viễn Chinh (\`/explorer\`): **+${equippedRolesExplorerLtPct}%** *(trần +${ROLE_EXPLORER_LT_CAP_PCT}%)*`,
     `• **Lực Chiến Pet Chính:** **+${totalPetPowerPct}%**`,
     `${indent1} Thiện Cảm (\`/pet\`): **+${bondPetPowerPct}%** • Role: **+${levelPetPowerPct + equippedRolesPetPowerPct}%** • Phu Thê: **+${marriagePetPowerPct}%**`,
     `• **EXP \`/upgrade\` Pet:** **+${bondPetUpgradeExpPct}%** • **Giảm Giá:** Shop **-${shopDiscountPct}%** • \`/roll\` **-${gachaDiscountPct}%**`,
@@ -1116,6 +1111,9 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
       aquarium_slots: aquariumSlots,
       all_source_lt_pct: bondAllSourceLtPct,
       daily_lt_pct: totalDailyLtPct,
+      role_farm_lt_pct: equippedRolesFarmLtPct,
+      role_quanli_lt_pct: equippedRolesQuanliLtPct,
+      role_explorer_lt_pct: equippedRolesExplorerLtPct,
       pet_power_pct: totalPetPowerPct,
       pet_upgrade_exp_pct: bondPetUpgradeExpPct,
       explorer_survive_pct: bondExplorerSurvivePct,
@@ -1130,6 +1128,9 @@ export async function getUserExpBoostSummary(rawUserId, opts = {}) {
       level_role_label: levelBuff?.label || null,
       next_level_milestone: nextLevelBuff ? { level: nextLevelBuff.level, expPct: nextLevelBuff.expPct, label: nextLevelBuff.label } : null,
       equipped_roles_exp_pct: equippedRolesExpPct,
+      equipped_roles_farm_lt_pct: equippedRolesFarmLtPct,
+      equipped_roles_quanli_lt_pct: equippedRolesQuanliLtPct,
+      equipped_roles_explorer_lt_pct: equippedRolesExplorerLtPct,
       equipped_exp_roles: equippedRoleItems,
       marriage_exp_pct: marriageExpPct,
       clan_exp_pct: clanExpPct,

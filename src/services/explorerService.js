@@ -20,6 +20,10 @@ export function __setSupabaseMockForExplorer(mockClient) {
   supabase = mockClient === undefined ? _supabase : mockClient;
   uiTableSupportsPendingCol = true;
 }
+let roleBuffLoaderForExplorer = null;
+export function __setRoleBuffLoaderForExplorer(loader) {
+  roleBuffLoaderForExplorer = typeof loader === 'function' ? loader : null;
+}
 import { withGlobalUserLock } from '../utils/userMutex.js';
 import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 import {
@@ -39,6 +43,7 @@ import {
   normalizeEnchantGrade,
   computeCosmeticBuffTotals,
   resolveItemMaxStack,
+  ROLE_EXPLORER_LT_CAP_PCT,
 } from '../data/catalog.js';
 import {
   rollCrossModeResetCard,
@@ -57,6 +62,7 @@ import {
   ensureUserInitialized,
   pickCleanDisplayValue,
   computeRoleBuffTotals,
+  getUserActiveRoleBuffTotals,
 } from './profileService.js';
 import { computeMarriageBuffs } from './marryService.js';
 import { trackQuestActivity } from './questService.js';
@@ -72,6 +78,24 @@ import {
   refundPetWalletBeforeDelete,
   consumeSouvenirBuff,
 } from './quanliService.js';
+
+async function loadExplorerRoleLtPctSafe(userId, { userLevel = null, db = supabase, now = new Date() } = {}) {
+  if (roleBuffLoaderForExplorer) {
+    try {
+      const custom = await roleBuffLoaderForExplorer(userId, { userLevel, db, now });
+      return Math.min(ROLE_EXPLORER_LT_CAP_PCT, Math.max(0, Number(custom?.explorerLtBonusPct ?? custom ?? 0)));
+    } catch {
+      return 0;
+    }
+  }
+  if (!db) return 0;
+  try {
+    const buffs = await getUserActiveRoleBuffTotals(userId, { db, now, userLevel });
+    return Math.min(ROLE_EXPLORER_LT_CAP_PCT, Math.max(0, Number(buffs?.explorerLtBonusPct || 0)));
+  } catch {
+    return 0;
+  }
+}
 
 export const VALID_EXPLORER_DURATIONS = [2, 3, 6, 12];
 export const EXPLORER_FOOD_EFFECTS = {
@@ -1612,8 +1636,8 @@ export async function claimExpedition(userId, opts = {}) {
       if (survived) {
         const cfg = getRuntimeConfig('explorer');
 
-        // 1. Tính Linh Thạch (+5% mới: 210-315 LT/giờ) * giờ * hệ số map * (1 + thức ăn B + Thuận Hệ +10% + Buff Viền/Nền)
-        const { data: uRow, error: uReadErr } = await supabase.from('users').select('linh_thach, avatar_frame, background_url').eq('user_id', cleanId).maybeSingle();
+        // 1. Tính Linh Thạch (+5% mới: 210-315 LT/giờ) * giờ * hệ số map * (1 + thức ăn B + Thuận Hệ +10% + Buff Viền/Nền + Role Explorer LT)
+        const { data: uRow, error: uReadErr } = await supabase.from('users').select('linh_thach, level, avatar_frame, background_url').eq('user_id', cleanId).maybeSingle();
         if (uReadErr) throw new Error(`Read user failed: ${uReadErr.message}`);
         const cosmeticBuffs = computeCosmeticBuffTotals(uRow?.avatar_frame, uRow?.background_url);
         const fortuneInfo = supabase === _supabase
@@ -1626,7 +1650,8 @@ export async function claimExpedition(userId, opts = {}) {
         const maxLtHr = Math.max(minLtHr, Number(cfg.baseLtPerHourMax ?? EXPLORER_BASE_LT_PER_HOUR_MAX));
         const basePerHour = minLtHr + rng() * (maxLtHr - minLtHr);
         const bondLtPct = Number(activeBond?.buffs?.allSourceLtPct || 0);
-        const naturalEarnedLt = Math.round(exp.duration_hours * basePerHour * mapDef.reward_multiplier * Math.max(0.5, 1 + foodYieldBonus + terrain.yieldBonus + (cosmeticBuffs.ltPct || 0) / 100 + Number(fortuneInfo?.fortuneLtPct || 0) / 100 + bondLtPct / 100));
+        const roleExplorerLtPct = await loadExplorerRoleLtPctSafe(cleanId, { userLevel: uRow?.level, db: supabase, now });
+        const naturalEarnedLt = Math.round(exp.duration_hours * basePerHour * mapDef.reward_multiplier * Math.max(0.5, 1 + foodYieldBonus + terrain.yieldBonus + (cosmeticBuffs.ltPct || 0) / 100 + Number(fortuneInfo?.fortuneLtPct || 0) / 100 + bondLtPct / 100 + roleExplorerLtPct / 100));
         const hasCustomLt = adminOv?.custom_lt !== undefined && adminOv?.custom_lt !== null && adminOv?.custom_lt !== '' && Number.isFinite(Number(adminOv.custom_lt));
         const hasBonusLt = adminOv?.bonus_lt !== undefined && adminOv?.bonus_lt !== null && adminOv?.bonus_lt !== '' && Number.isFinite(Number(adminOv.bonus_lt));
         const earnedLt = hasCustomLt
@@ -1934,9 +1959,9 @@ export async function claimExpedition(userId, opts = {}) {
             : '',
         ].filter(Boolean);
 
-        await Promise.resolve(trackQuestActivity(cleanId, { explorerDelta: 1 })).catch(() => null);
         const expBondPts = Number(exp.duration_hours) >= 12 ? 25 : Number(exp.duration_hours) >= 6 ? 18 : Number(exp.duration_hours) >= 3 ? 14 : 10;
         if (supabase === _supabase) {
+          await Promise.resolve(trackQuestActivity(cleanId, { explorerDelta: 1 })).catch(() => null);
           await grantCombatBondPoints(cleanId, 'explorer', expBondPts, { now }).catch(() => null);
         }
 

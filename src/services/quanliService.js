@@ -14,6 +14,10 @@
 import crypto from 'node:crypto';
 import { supabase as _supabase } from '../config/supabase.js';
 let supabase = _supabase;
+let roleBuffLoaderForQuanli = null;
+export function __setRoleBuffLoaderForQuanli(loader) {
+  roleBuffLoaderForQuanli = typeof loader === 'function' ? loader : null;
+}
 import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
 import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 import { tryGrantResetCardDrop } from '../data/v23ResetDropCatalog.js';
@@ -25,6 +29,7 @@ import {
   AVATAR_FRAME_BY_ID,
   PUBLIC_BASE_URL,
   publicAssetUrl,
+  ROLE_QUANLI_LT_CAP_PCT,
 } from '../data/catalog.js';
 import {
   V20_SHOPS,
@@ -69,7 +74,12 @@ import {
   computeShopMaintenanceCostLt,
 } from '../data/v20ShopCatalog.js';
 import { em, uiEm, petEmoji, tierEmoji } from '../config/emojiHelper.js';
-import { sanitizeUserId, ensureUserInitialized, pickCleanDisplayValue } from './profileService.js';
+import {
+  sanitizeUserId,
+  ensureUserInitialized,
+  pickCleanDisplayValue,
+  getUserActiveRoleBuffTotals,
+} from './profileService.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
 import { trackQuestActivity, __getQuestTestState } from './questService.js';
 import { recordClanWarScore } from './clanService.js';
@@ -914,6 +924,24 @@ async function loadUserAquariumBuffsSafe(userId) {
   return computeAquariumBuffs(fp?.aquarium_slots_json || []);
 }
 
+async function loadUserQuanliRoleLtPctSafe(userId, { userLevel = null, now = new Date() } = {}) {
+  if (roleBuffLoaderForQuanli) {
+    try {
+      const custom = await roleBuffLoaderForQuanli(userId, { userLevel, now });
+      return Math.min(ROLE_QUANLI_LT_CAP_PCT, Math.max(0, Number(custom?.quanliLtBonusPct ?? custom ?? 0)));
+    } catch {
+      return 0;
+    }
+  }
+  if (!supabase) return 0;
+  try {
+    const buffs = await getUserActiveRoleBuffTotals(userId, { db: supabase, now, userLevel });
+    return Math.min(ROLE_QUANLI_LT_CAP_PCT, Math.max(0, Number(buffs?.quanliLtBonusPct || 0)));
+  } catch {
+    return 0;
+  }
+}
+
 export function simulateShopWindowDeterministic(shop, context = {}) {
   const {
     userId,
@@ -984,10 +1012,12 @@ export function simulateShopWindowDeterministic(shop, context = {}) {
     + (Number(supplyMeta?.dt_bonus_pct || 0) / 100)
     + (Number(guestbookSummary?.permanent_rep_bonus_pct || 0) / 100)
   ) * Math.max(0.1, 1 - Number(maintEff.repPenaltyPct || 0) / 100);
+  const roleQuanliLtPct = Math.min(ROLE_QUANLI_LT_CAP_PCT, Math.max(0, Number(context.roleQuanliLtPct || 0)));
   const ltMult = (
     1
     + (Number(supplyMeta?.lt_bonus_pct || 0) / 100)
     + (isTrendShop ? (weeklyTrend.bonus_pct / 100) : 0)
+    + (roleQuanliLtPct / 100)
   ) * (1 + Number(maintEff.ltBonusPct || 0) / 100) * (1 + aqSeafoodPct / 100);
   const extraVipPct = (staffBuff.vipChanceAddPct || 0)
     + (Number(supplyMeta?.vip_bonus_pct || 0) * 0.25)
@@ -1160,9 +1190,12 @@ export async function settleUserShopsLazy(userId, now = new Date(), opts = {}) {
 
   const targetShopIds = opts.shopId ? new Set([Number(opts.shopId)]) : null;
   const activePet = pets.find((p) => p.is_active) || pets[0] || null;
-  const [staffByShop, aquariumBuffs] = await Promise.all([
+  const [staffByShop, aquariumBuffs, roleQuanliLtPct] = await Promise.all([
     loadShopStaffMap(shops, pets),
     opts.aquariumBuffs ? Promise.resolve(opts.aquariumBuffs) : loadUserAquariumBuffsSafe(uid),
+    opts.roleQuanliLtPct !== undefined
+      ? Promise.resolve(Math.min(ROLE_QUANLI_LT_CAP_PCT, Math.max(0, Number(opts.roleQuanliLtPct || 0))))
+      : loadUserQuanliRoleLtPctSafe(uid, { userLevel: opts.userLevel ?? null, now }),
   ]);
   const shopCfg = getShopCfgSafe();
   const guestbookSummary = summarizeGuestbookProgress(profile.guestbook_json);
@@ -1234,6 +1267,7 @@ export async function settleUserShopsLazy(userId, now = new Date(), opts = {}) {
       poolMap,
       profile,
       aquariumBuffs,
+      roleQuanliLtPct,
     });
     totalDeltaLt += sim.delta_lt;
     settledResults.push({ shop: s, sim });
@@ -1430,9 +1464,12 @@ export async function claimShopRevenue(userId, shopOrSlot = null, options = {}) 
     }
 
     const activePet = pets.find((p) => p.is_active) || pets[0] || null;
-    const [staffByShop, aquariumBuffs] = await Promise.all([
+    const [staffByShop, aquariumBuffs, roleQuanliLtPct] = await Promise.all([
       loadShopStaffMap(targets, pets),
       loadUserAquariumBuffsSafe(uid),
+      options.roleQuanliLtPct !== undefined
+        ? Promise.resolve(Math.min(ROLE_QUANLI_LT_CAP_PCT, Math.max(0, Number(options.roleQuanliLtPct || 0))))
+        : loadUserQuanliRoleLtPctSafe(uid, { userLevel: user?.level, now }),
     ]);
     const shopCfg = getShopCfgSafe();
     const guestbookSummary = summarizeGuestbookProgress(profile.guestbook_json);
@@ -1465,6 +1502,7 @@ export async function claimShopRevenue(userId, shopOrSlot = null, options = {}) 
             poolMap,
             profile,
             aquariumBuffs,
+            roleQuanliLtPct,
           });
 
       if (!supabase) {
@@ -3370,7 +3408,7 @@ export async function getQuanliHub(userId, options = {}) {
     let staffByShop = null;
     if (!options.skipSettle) {
       const shopSettleRes = shops.length > 0
-        ? await settleUserShopsLazy(uid, now, { profile, pets, shops, persist: true })
+        ? await settleUserShopsLazy(uid, now, { profile, pets, shops, userLevel: user?.level, persist: true })
         : null;
       await settleActivePetShoppingAndDiscontent(uid, { now, user, profile, pets, skipLock: true }).catch(() => {});
       if (shopSettleRes?.staffByShop) {
