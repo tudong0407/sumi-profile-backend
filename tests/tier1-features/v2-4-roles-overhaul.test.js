@@ -1550,3 +1550,134 @@ test('Step 5.5: getUserRoles Hub enrichment & Express /api/roles/* endpoints (or
     roleConvertSvc.__setSupabaseMockForRoleConvert(undefined);
   }
 });
+
+test('Step 5.6: convertSameTierRoleDays performs compensating rollback on secondary target DB write failure (mode=all & partial)', async () => {
+  const { DAY_MS } = roleConvertSvc;
+  const uid = '999000000000000505';
+  const now = new Date('2026-12-07T12:00:00.000Z');
+  const nowMs = now.getTime();
+  const chienThan = '1573577811786993756';
+  const targetEpic = '1573577799539892314';
+  const origExpIso = new Date(nowMs + 90 * DAY_MS).toISOString();
+
+  function wrapFailOnTargetWrite(baseDb, targetRoleId) {
+    return {
+      state: baseDb.state,
+      from(table) {
+        const inner = baseDb.from(table);
+        const origInsert = inner.insert.bind(inner);
+        const origUpdate = inner.update.bind(inner);
+        let failThisCall = false;
+        inner.insert = (payload) => {
+          const items = Array.isArray(payload) ? payload : [payload];
+          if (table === 'user_roles' && items.some((it) => String(it?.role_id) === String(targetRoleId))) {
+            failThisCall = true;
+          }
+          return origInsert(payload);
+        };
+        inner.update = (patch) => {
+          if (table === 'user_roles' && patch && patch.role_name && patch.expires_at) {
+            failThisCall = true;
+          }
+          return origUpdate(patch);
+        };
+        const origThen = inner.then.bind(inner);
+        inner.then = (resolve, reject) => {
+          if (failThisCall) {
+            return Promise.resolve({ data: null, error: { message: 'SIMULATED_TARGET_WRITE_ERROR' } }).then(resolve, reject);
+          }
+          return origThen(resolve, reject);
+        };
+        return inner;
+      },
+    };
+  }
+
+  try {
+    // 1. mode === 'all': sourceRow deleted, target insert fails -> sourceRow MUST be re-inserted with original fields!
+    const baseAll = createInMemSupabaseMock({
+      users: [{ user_id: uid, username: 'RollbackAll', level: 80 }],
+      user_roles: [
+        { id: 101, user_id: uid, role_id: chienThan, role_name: '« Bát Hoang Phá Quân Chiến Thần »', is_permanent: false, expires_at: origExpIso, is_equipped: true, equipped_slot: 2, source: 'gacha', paid_price: 0 },
+      ],
+    });
+    roleConvertSvc.__setSupabaseMockForRoleConvert(wrapFailOnTargetWrite(baseAll, targetEpic));
+
+    await assert.rejects(
+      () => roleConvertSvc.convertSameTierRoleDays(uid, { sourceRoleId: chienThan, targetRoleId: targetEpic, mode: 'all', now }),
+      /SIMULATED_TARGET_WRITE_ERROR/,
+    );
+    const restoredAll = baseAll.state.user_roles.find((r) => r.role_id === chienThan);
+    assert.ok(restoredAll, 'Source row must be restored via compensating insert when mode=all target write fails');
+    assert.equal(restoredAll.expires_at, origExpIso);
+    assert.equal(restoredAll.is_equipped, true);
+    assert.equal(restoredAll.equipped_slot, 2);
+
+    // 2. partial mode ('30d'): sourceRow decremented, target update fails -> sourceRow.expires_at MUST be restored!
+    const basePartial = createInMemSupabaseMock({
+      users: [{ user_id: uid, username: 'RollbackPartial', level: 80 }],
+      user_roles: [
+        { id: 201, user_id: uid, role_id: chienThan, role_name: '« Bát Hoang Phá Quân Chiến Thần »', is_permanent: false, expires_at: origExpIso, is_equipped: true, equipped_slot: 1 },
+        { id: 202, user_id: uid, role_id: targetEpic, role_name: '« Cửu Tiêu Lôi Đình Bá Chủ »', is_permanent: false, expires_at: new Date(nowMs + 10 * DAY_MS).toISOString(), is_equipped: false, equipped_slot: null },
+      ],
+    });
+    roleConvertSvc.__setSupabaseMockForRoleConvert(wrapFailOnTargetWrite(basePartial, targetEpic));
+
+    await assert.rejects(
+      () => roleConvertSvc.convertSameTierRoleDays(uid, { sourceRoleId: chienThan, targetRoleId: targetEpic, mode: '30d', now }),
+      /SIMULATED_TARGET_WRITE_ERROR/,
+    );
+    const restoredPartial = basePartial.state.user_roles.find((r) => r.role_id === chienThan);
+    assert.ok(restoredPartial);
+    assert.equal(restoredPartial.expires_at, origExpIso, 'Source expires_at must be restored on partial-mode target write failure');
+  } finally {
+    roleConvertSvc.__setSupabaseMockForRoleConvert(undefined);
+  }
+});
+
+test('Step 5.7: mode=all & preview handle stale-expired targetRow (is_equipped: true + past expires_at) with auto-slot handoff & >= boundary copy', async () => {
+  const { DAY_MS } = roleConvertSvc;
+  const uid = '999000000000000506';
+  const now = new Date('2026-12-07T12:00:00.000Z');
+  const nowMs = now.getTime();
+  const chienThan = '1573577811786993756';
+  const staleTarget = '1573577799539892314';
+
+  const db = createInMemSupabaseMock({
+    users: [{ user_id: uid, username: 'StaleTargetTester', level: 80 }],
+    user_roles: [
+      { id: 301, user_id: uid, role_id: chienThan, role_name: '« Bát Hoang Phá Quân Chiến Thần »', is_permanent: false, expires_at: new Date(nowMs + 20 * DAY_MS).toISOString(), is_equipped: true, equipped_slot: 3 },
+      { id: 302, user_id: uid, role_id: staleTarget, role_name: '« Cửu Tiêu Lôi Đình Bá Chủ »', is_permanent: false, expires_at: new Date(nowMs - 5 * DAY_MS).toISOString(), is_equipped: true, equipped_slot: 1 },
+    ],
+  });
+
+  try {
+    roleConvertSvc.__setSupabaseMockForRoleConvert(db);
+
+    // 1. Preview must mark auto_slot_handoff = 'true' and show >= 31 / >= 61 / >= 91 copy
+    const preview = await roleConvertSvc.previewSameTierRoleConversion(uid, { sourceRoleId: chienThan, targetRoleId: staleTarget, now });
+    assert.equal(preview.success, true);
+    assert.equal(preview.auto_slot_handoff, 'true', 'Preview must detect auto-slot handoff when target is stale-expired');
+    assert.equal(preview.previews.all.auto_slot_handoff, true);
+    assert.ok(preview.description.includes('cần >= 31 ngày'));
+    assert.ok(preview.description.includes('cần >= 61 ngày'));
+    assert.ok(preview.description.includes('cần >= 91 ngày'));
+
+    // 2. Convert mode='all' must auto-equip stale-expired target into sourceRow.equipped_slot (#3) & return grant_discord_role_id
+    const res = await roleConvertSvc.convertSameTierRoleDays(uid, { sourceRoleId: chienThan, targetRoleId: staleTarget, mode: 'all', now });
+    assert.equal(res.success, true);
+    assert.equal(res.revoke_discord_role_id, chienThan);
+    assert.equal(res.grant_discord_role_id, staleTarget);
+    assert.equal(res.has_revoke_role, 'true');
+    assert.equal(res.has_grant_role, 'true');
+    assert.equal(res.auto_equipped_slot, 3);
+
+    const updatedTarget = db.state.user_roles.find((r) => r.role_id === staleTarget);
+    assert.ok(updatedTarget);
+    assert.equal(updatedTarget.is_equipped, true);
+    assert.equal(updatedTarget.equipped_slot, 3, 'Stale-expired target must inherit sourceRow.equipped_slot #3');
+    assert.equal(Date.parse(updatedTarget.expires_at), nowMs + 10 * DAY_MS);
+  } finally {
+    roleConvertSvc.__setSupabaseMockForRoleConvert(undefined);
+  }
+});

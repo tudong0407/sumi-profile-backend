@@ -443,7 +443,8 @@ export async function previewSameTierRoleConversion(userId, { sourceRoleId, targ
   const allCutMs = remMs;
   const allGrantMs = Math.floor(remMs / 2);
 
-  const willAutoHandoff = Boolean(sourceRow.is_equipped) && !Boolean(targetRow?.is_equipped);
+  const targetActivelyEquipped = Boolean(targetRow?.is_equipped && targetActiveMs > 0);
+  const willAutoHandoff = Boolean(sourceRow.is_equipped) && !targetActivelyEquipped;
   const previews = {
     '30d': {
       enabled: can30,
@@ -494,9 +495,9 @@ export async function previewSameTierRoleConversion(userId, { sourceRoleId, targ
     `• **Role Đích:** ${roleIconEmoji(tgtId)} **${targetMeta.name}** (${targetMeta.rarity})`,
     `\u00A0\u00A0↳ Trạng thái hiện tại: **${targetActiveMs > 0 ? formatDurationDaysHours(targetActiveMs) : 'Chưa sở hữu'}**`,
     `• **Các mức chiết hạn 2:1 khả dụng:**`,
-    `\u00A0\u00A0↳ **30 Ngày -> +15 Ngày:** ${can30 ? `Khả dụng (Nguồn còn **${previews['30d'].source_after_label}**)` : 'Không đủ hạn (cần > 31 ngày)'}`,
-    `\u00A0\u00A0↳ **60 Ngày -> +30 Ngày:** ${can60 ? `Khả dụng (Nguồn còn **${previews['60d'].source_after_label}**)` : 'Không đủ hạn (cần > 61 ngày)'}`,
-    `\u00A0\u00A0↳ **90 Ngày -> +45 Ngày:** ${can90 ? `Khả dụng (Nguồn còn **${previews['90d'].source_after_label}**)` : 'Không đủ hạn (cần > 91 ngày)'}`,
+    `\u00A0\u00A0↳ **30 Ngày -> +15 Ngày:** ${can30 ? `Khả dụng (Nguồn còn **${previews['30d'].source_after_label}**)` : 'Không đủ hạn (cần >= 31 ngày)'}`,
+    `\u00A0\u00A0↳ **60 Ngày -> +30 Ngày:** ${can60 ? `Khả dụng (Nguồn còn **${previews['60d'].source_after_label}**)` : 'Không đủ hạn (cần >= 61 ngày)'}`,
+    `\u00A0\u00A0↳ **90 Ngày -> +45 Ngày:** ${can90 ? `Khả dụng (Nguồn còn **${previews['90d'].source_after_label}**)` : 'Không đủ hạn (cần >= 91 ngày)'}`,
     `\u00A0\u00A0↳ **Cắt 50%:** Cắt **${formatDurationDaysHours(halfCutMs)}** -> Nhận **+${formatDurationDaysHours(halfGrantMs)}** (Nguồn còn **${previews.half.source_after_label}**)`,
     `\u00A0\u00A0↳ **Chuyển Hẳn 100%:** Gỡ Role Nguồn -> Nhận **+${formatDurationDaysHours(allGrantMs)}**${willAutoHandoff ? ` • Tự động chuyển giao vào **Slot #${sourceRow.equipped_slot}**!` : ''}`,
     `• **Tùy chỉnh:** Hỗ trợ nhập số ngày tùy ý (**>= ${MIN_CONVERT_SOURCE_DAYS} ngày**, giữ lại ít nhất **${MIN_KEEP_DAYS} ngày**).`,
@@ -620,6 +621,10 @@ export async function convertSameTierRoleDays(
     let sourceRemainingMs = 0;
     let sourceRemainingLabel = 'Đã gỡ Role Nguồn (0 giờ)';
 
+    const { id: _sourceId, ...sourceRestoreRow } = sourceRow;
+    const originalSourceExpiresAt = sourceRow.expires_at;
+    const targetActivelyEquipped = Boolean(targetRow?.is_equipped && targetActiveExpMs);
+
     if (modeKey === 'all') {
       const { error: delErr } = await supabase
         .from('user_roles')
@@ -628,10 +633,8 @@ export async function convertSameTierRoleDays(
       if (delErr) throw new Error(`Failed deleting converted source role: ${delErr.message}`);
 
       revokeDiscordRoleId = sourceRow.is_equipped ? srcId : '';
-      const shouldAutoEquipTarget = Boolean(sourceRow.is_equipped) && !Boolean(targetRow?.is_equipped);
-      const targetNextEquipped = shouldAutoEquipTarget
-        ? true
-        : Boolean(targetRow?.is_equipped && targetActiveExpMs);
+      const shouldAutoEquipTarget = Boolean(sourceRow.is_equipped) && !targetActivelyEquipped;
+      const targetNextEquipped = shouldAutoEquipTarget ? true : targetActivelyEquipped;
       const targetNextSlot = shouldAutoEquipTarget
         ? (sourceRow.equipped_slot ?? null)
         : (targetNextEquipped ? (targetRow?.equipped_slot ?? null) : null);
@@ -641,35 +644,44 @@ export async function convertSameTierRoleDays(
         autoEquippedSlot = targetNextSlot;
       }
 
-      if (targetRow) {
-        const { error: updTgtErr } = await supabase
-          .from('user_roles')
-          .update({
-            role_name: targetMeta.name,
-            role_perk: dbPerk,
-            is_permanent: false,
-            expires_at: newTargetExpiresIso,
-            is_equipped: targetNextEquipped,
-            equipped_slot: targetNextSlot,
-          })
-          .eq('id', targetRow.id);
-        if (updTgtErr) throw new Error(`Failed updating conversion target role: ${updTgtErr.message}`);
-      } else {
-        const { error: insTgtErr } = await supabase
-          .from('user_roles')
-          .insert({
-            user_id: cleanId,
-            role_id: tgtId,
-            role_name: targetMeta.name,
-            role_perk: dbPerk,
-            is_permanent: false,
-            expires_at: newTargetExpiresIso,
-            is_equipped: targetNextEquipped,
-            equipped_slot: targetNextSlot,
-            source: 'role_convert',
-            paid_price: 0,
-          });
-        if (insTgtErr) throw new Error(`Failed inserting conversion target role: ${insTgtErr.message}`);
+      try {
+        if (targetRow) {
+          const { error: updTgtErr } = await supabase
+            .from('user_roles')
+            .update({
+              role_name: targetMeta.name,
+              role_perk: dbPerk,
+              is_permanent: false,
+              expires_at: newTargetExpiresIso,
+              is_equipped: targetNextEquipped,
+              equipped_slot: targetNextSlot,
+            })
+            .eq('id', targetRow.id);
+          if (updTgtErr) throw new Error(`Failed updating conversion target role: ${updTgtErr.message}`);
+        } else {
+          const { error: insTgtErr } = await supabase
+            .from('user_roles')
+            .insert({
+              user_id: cleanId,
+              role_id: tgtId,
+              role_name: targetMeta.name,
+              role_perk: dbPerk,
+              is_permanent: false,
+              expires_at: newTargetExpiresIso,
+              is_equipped: targetNextEquipped,
+              equipped_slot: targetNextSlot,
+              source: 'role_convert',
+              paid_price: 0,
+            });
+          if (insTgtErr) throw new Error(`Failed inserting conversion target role: ${insTgtErr.message}`);
+        }
+      } catch (targetWriteErr) {
+        try {
+          await supabase.from('user_roles').insert({ ...sourceRestoreRow });
+        } catch {
+          // best-effort compensating rollback
+        }
+        throw targetWriteErr;
       }
     } else {
       const newSourceExpiresMs = sourceExpMs - cutMs;
@@ -683,36 +695,48 @@ export async function convertSameTierRoleDays(
         .eq('id', sourceRow.id);
       if (updSrcErr) throw new Error(`Failed updating source role expiry: ${updSrcErr.message}`);
 
-      if (targetRow) {
-        const preserveEquipped = Boolean(targetRow.is_equipped && targetActiveExpMs);
-        const { error: updTgtErr } = await supabase
-          .from('user_roles')
-          .update({
-            role_name: targetMeta.name,
-            role_perk: dbPerk,
-            is_permanent: false,
-            expires_at: newTargetExpiresIso,
-            is_equipped: preserveEquipped,
-            equipped_slot: preserveEquipped ? (targetRow.equipped_slot ?? null) : null,
-          })
-          .eq('id', targetRow.id);
-        if (updTgtErr) throw new Error(`Failed updating target role expiry: ${updTgtErr.message}`);
-      } else {
-        const { error: insTgtErr } = await supabase
-          .from('user_roles')
-          .insert({
-            user_id: cleanId,
-            role_id: tgtId,
-            role_name: targetMeta.name,
-            role_perk: dbPerk,
-            is_permanent: false,
-            expires_at: newTargetExpiresIso,
-            is_equipped: false,
-            equipped_slot: null,
-            source: 'role_convert',
-            paid_price: 0,
-          });
-        if (insTgtErr) throw new Error(`Failed inserting target role: ${insTgtErr.message}`);
+      try {
+        if (targetRow) {
+          const preserveEquipped = targetActivelyEquipped;
+          const { error: updTgtErr } = await supabase
+            .from('user_roles')
+            .update({
+              role_name: targetMeta.name,
+              role_perk: dbPerk,
+              is_permanent: false,
+              expires_at: newTargetExpiresIso,
+              is_equipped: preserveEquipped,
+              equipped_slot: preserveEquipped ? (targetRow.equipped_slot ?? null) : null,
+            })
+            .eq('id', targetRow.id);
+          if (updTgtErr) throw new Error(`Failed updating target role expiry: ${updTgtErr.message}`);
+        } else {
+          const { error: insTgtErr } = await supabase
+            .from('user_roles')
+            .insert({
+              user_id: cleanId,
+              role_id: tgtId,
+              role_name: targetMeta.name,
+              role_perk: dbPerk,
+              is_permanent: false,
+              expires_at: newTargetExpiresIso,
+              is_equipped: false,
+              equipped_slot: null,
+              source: 'role_convert',
+              paid_price: 0,
+            });
+          if (insTgtErr) throw new Error(`Failed inserting target role: ${insTgtErr.message}`);
+        }
+      } catch (targetWriteErr) {
+        try {
+          await supabase
+            .from('user_roles')
+            .update({ expires_at: originalSourceExpiresAt })
+            .eq('id', sourceRow.id);
+        } catch {
+          // best-effort compensating rollback
+        }
+        throw targetWriteErr;
       }
     }
 
@@ -872,7 +896,7 @@ export async function toggleEquipRoleFromHub(userId, { roleId, now = new Date() 
     }
 
     const activeEquipped = allRows
-      .filter((r) => r.is_equipped && (r.is_permanent || !r.expires_at || Date.parse(r.expires_at) > nowMs))
+      .filter((r) => r.is_equipped && (r.is_permanent || (r.expires_at && Date.parse(r.expires_at) > nowMs)))
       .sort((a, b) => (Number(a.equipped_slot) || 99) - (Number(b.equipped_slot) || 99));
 
     const usedSlots = new Set(
