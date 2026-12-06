@@ -35,7 +35,7 @@ function sanitizeLegacyPortalText(text = '') {
     .replace(/\/alchemy\b/gi, '/luyendan')
     .replace(/\/clan\b/gi, '/giatoc')
     .replace(/\/quest\b/gi, '/nhiemvu')
-    .replace(/(Web\s*Logs?[^.\n]{0,40}?\(?)\s*48\s*h(\)?)/gi, '$16 giờ$2')
+    .replace(/(Web\s*Logs?[^.\n]{0,40}?(?:\(|\s+))48\s*h(\)?)/gi, '$16 giờ$2')
     .replace(/(lưu(?:\s+trữ)?\s+)48\s*(?:h|giờ)(?![\p{L}])/giu, '$16 giờ')
     .replace(/tài xỉu|đoán số/gi, 'minigame');
 }
