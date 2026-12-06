@@ -1082,11 +1082,19 @@ function buildTeamTowerSection(teamTowerRow, now) {
 
 function buildDungeonSection(questRow, dungeonTodayRows = [], now) {
   const todayKey = getQuanliVnDateKey(now);
+  let baseDailyLimit = DUNGEON_DAILY_BASE_RUNS;
+  try {
+    baseDailyLimit = Number(getRuntimeConfig('dungeon')?.dailyLimit ?? DUNGEON_DAILY_BASE_RUNS);
+  } catch {
+    baseDailyLimit = DUNGEON_DAILY_BASE_RUNS;
+  }
   const sameBonusDay = String(questRow?.dungeon_bonus_date || '') === todayKey;
   const bonusRunsToday = sameBonusDay ? Math.max(0, Math.floor(Number(questRow?.dungeon_bonus_runs || 0))) : 0;
   const resetsUsedToday = sameBonusDay ? Math.max(0, Math.floor(Number(questRow?.dungeon_resets_today || 0))) : 0;
-  const runsUsedToday = Array.isArray(dungeonTodayRows) ? dungeonTodayRows.length : 0;
-  const runsMax = DUNGEON_DAILY_BASE_RUNS + bonusRunsToday;
+  const runsUsedToday = Array.isArray(dungeonTodayRows)
+    ? dungeonTodayRows.filter((r) => r && (!r.date_key || String(r.date_key) === todayKey)).length
+    : 0;
+  const runsMax = baseDailyLimit + bonusRunsToday;
 
   return {
     date_key: todayKey,

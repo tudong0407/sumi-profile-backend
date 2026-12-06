@@ -86,10 +86,10 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
   ].join('\n'),
 
   combat: [
-    '[CHIẾN ĐẤU, KHẮC ẤN, TIẾN HÓA & NGUỒN ĐÁ] (/battle, /testbuild, /inv, /equip, /enchant, /tienhoa):',
-    '• 3 Loadout (Bộ 1/2/3) đồng bộ /inv, /explorer & Tam Thú; /enchant D→S (+0/+8/+18/+32/+50%, A→S 20% +5% Pity/trượt). Meta: Hyperbolic DEF (K=10.000), Hỗn Độn ×1.20 ST & xuyên 60% DEF, Mệt Mỏi Hồi Máu hiệp 8+ (-8%/hiệp, max -50%), Graze -50% ST, Thanh Tẩy 10 Debuff.',
-    '• /tienhoa 5 tab: (1) 90 Pet Chân Thần (10 Thần Thoại + 80 Tối Thượng, Lv.40 8★ + 2 Hồng Mông); (2) 30 Vũ Khí Chân Thần (Ấn B+ + 2 Binh Tinh + 6k LT); (3) 31 Hồn Nguyên (Lv.100 10★ + 1 Đạo Tinh + 5 Hồng Mông + 15k LT = 70%); (4) Chế Đá; (5) Luyện Đỉnh Độc Nhất (20 phôi TT + 25k LT, CD 7 ngày).',
-    '• Nguồn Đá: Hồn Nguyên Đạo Tinh (F500/750/1000, Tam Thú F300, T12 /dungeon, /shop_dacbiet); Hồng Mông Tiến Hóa Tinh (chế Tab 4, Tháp, Quà /pet, /shop_dacbiet — /dungeon 0% Hồng Mông); Chân Thần Binh Tinh (Mảnh Boss F510+, /dungeon, /tournament, /shop_dacbiet — /explorer 0% Binh Tinh).',
+    '[CHIẾN ĐẤU, KHẮC ẤN, TIẾN HÓA & ĐÁ] (/battle, /testbuild, /inv, /enchant, /tienhoa):',
+    '• 3 Loadout (Bộ 1/2/3) đồng bộ /inv, /explorer & Tam Thú; /enchant D→S (+0/+8/+18/+32/+50%, A→S 20% +5% Pity/trượt). Meta: Hyperbolic DEF (K=10.000), Hỗn Độn ×1.20 ST & xuyên 60% DEF, Mệt Mỏi Hồi Máu hiệp 8+ (-8%/hiệp, max -50%), Graze -50%, Thanh Tẩy 10 Debuff.',
+    '• /tienhoa 5 tab: (1) 90 Pet Chân Thần (10 Thần Thoại+80 Tối Thượng, Lv.40 8★+2 Hồng Mông); (2) 30 Vũ Khí (B++2 Binh Tinh+6k LT); (3) 31 Hồn Nguyên (Lv.100 10★+1 Đạo Tinh+5 Hồng Mông+15k LT=70%); (4) Chế Đá; (5) Luyện Đỉnh (20 phôi TT+25k LT, CD 7d).',
+    '• Nguồn Đá: Hồn Nguyên Đạo Tinh (F500/750/1000, Tam Thú F300, T12 /dungeon, /shop_dacbiet); Hồng Mông Tiến Hóa Tinh (Tab 4, Tháp, Quà /pet, /shop_dacbiet — /dungeon 0% Hồng Mông); Chân Thần Binh Tinh (Mảnh Boss F510+, /dungeon, /tournament, /shop_dacbiet — /explorer 0% Binh Tinh).',
   ].join('\n'),
 
   tower: [
@@ -129,11 +129,11 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
   ].join('\n'),
 
   economy_reset_drop: [
-    '[KINH TẾ, GACHA, BÍ CẢNH, 3 THẺ RESET & BẪY /USE] (/daily, /roll, /dothach, /bet, /dungeon, /use):',
-    '• /daily LT + Luck chuỗi; /thuongtra 3 Điểm/ngày; Giờ Hoàng Đạo (11/17/21h) +10% Luck; /roll 80 LT (Đồ/Pet) & 90 LT (Linh Vực), Pity 350, Tay Hắc Ám chống spam <3.5s (bấm nút đỏ trong 7s để đẩy lùi); /bet 3p+30s, 50–5k Chip, trần 5k/ngày.',
-    '• /dungeon (12 tầng, 2 lượt/ngày, 1k–4k LT): cấm hồi máu/hồi sinh/bất tử, khiên -50%; 0% rớt Hồng Mông Tiến Hóa Tinh.',
-    '• 3 Thẻ Reset (/use, max 10): Thẻ Tẩy Tủy Tam Thú (+5 lượt 3v3 khi <F300, 1/ngày), Thẻ Khai Mở Bí Cảnh (+1 lượt /dungeon, 1/ngày), Thẻ Chiêu Chiến Vạn Giới (+1 lượt /tournament, Lv.25+, 1/ngày & 2/tuần) — rớt chéo 10 chế độ, 0% tự rớt cùng mode.',
-    '• Không bấm /use cho: Cám Cá (rải tại /cauca), Cá Nướng Hoàng Kim (chọn trong /explorer), Đan Tinh Hoa pill_ess_1/2 (Tiếp Tế /quanli hoặc /upgrade), Thẻ Bảo Vệ Farm/Đan (tự kích <5p), Cửu Chuyển Hoàn Hồn Lộ (cứu Pet trong /explorer).',
+    '[KINH TẾ, GACHA, BÍ CẢNH, 3 THẺ RESET & BẪY /USE] (/daily, /roll, /bet, /dungeon, /use):',
+    '• /daily LT+Luck chuỗi; /thuongtra 3 Điểm/ngày; Giờ Hoàng Đạo (11/17/21h) +10% Luck; /roll 80 LT (Đồ/Pet) & 90 LT (Linh Vực), Pity 350, Tay Hắc Ám chống spam <3.5s (nút đỏ 7s); /bet 3p+30s, 50–5k Chip, trần 5k/ngày.',
+    '• /dungeon (12 tầng, 2 lượt/ngày, 1k–4k LT): cấm hồi máu/hồi sinh/bất tử, khiên -50%; 0% Hồng Mông Tiến Hóa Tinh.',
+    '• 3 Thẻ Reset (/use, max 10): Thẻ Tẩy Tủy Tam Thú (+5 lượt 3v3 <F300, 1/ngày), Thẻ Khai Mở Bí Cảnh (+1 /dungeon, 1/ngày), Thẻ Chiêu Chiến Vạn Giới (+1 /tournament, Lv.25+, 1/ngày & 2/tuần) — rớt chéo 10 chế độ, 0% tự rớt cùng mode.',
+    '• Không bấm /use: Cám Cá (/cauca), Cá Nướng Hoàng Kim (/explorer), Đan Tinh Hoa pill_ess_1/2 (Tiếp Tế /quanli, /upgrade), Thẻ Bảo Vệ Farm/Đan (tự kích <5p), Cửu Chuyển Hoàn Hồn Lộ (cứu Pet /explorer).',
   ].join('\n'),
 });
 

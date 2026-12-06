@@ -172,13 +172,17 @@ export function __setTrackQuestActivityForQuanli(fn) {
 
 async function recordManualQuanliQuestActivity(uid, action, now, options = {}) {
   const dayKey = getQuanliVnDateKey(now);
-  memQuanliStore.manualQuestCalls.push({ userId: uid, action, dayKey, quanliDelta: 1 });
+  if (!supabase) {
+    memQuanliStore.manualQuestCalls.push({ userId: uid, action, dayKey, quanliDelta: 1 });
+  }
   const tracker = typeof options?.trackQuestActivity === 'function'
     ? options.trackQuestActivity
     : questActivityTracker;
   const shouldInvokeDefault = Boolean(supabase) || __getQuestTestState(uid) !== null;
   if (tracker !== trackQuestActivity || shouldInvokeDefault) {
-    await tracker(uid, { quanliDelta: 1, now }).catch(() => {});
+    try {
+      await tracker(uid, { quanliDelta: 1, now });
+    } catch {}
   }
 }
 
@@ -2802,12 +2806,16 @@ export async function settleActivePetShoppingAndDiscontent(userId, options = {})
             pet.auto_allowance_last_date = dayKey;
           }
           // Non-soft-lock quest tracking hook (Tier B #5)
-          memQuanliStore.questCalls.push({ userId: uid, dayKey, quanliDelta: 1, topUpAmt });
+          if (!supabase) {
+            memQuanliStore.questCalls.push({ userId: uid, dayKey, quanliDelta: 1, topUpAmt });
+          }
           const autoTracker = typeof options?.trackQuestActivity === 'function'
             ? options.trackQuestActivity
             : questActivityTracker;
           if (autoTracker !== trackQuestActivity || Boolean(supabase) || __getQuestTestState(uid) !== null) {
-            await autoTracker(uid, { quanliDelta: 1, now }).catch(() => {});
+            try {
+              await autoTracker(uid, { quanliDelta: 1, now });
+            } catch {}
           }
         } else if (supabase) {
           await supabase.from('user_pets').update({ auto_allowance_last_date: dayKey }).eq('pet_id', pet.pet_id);

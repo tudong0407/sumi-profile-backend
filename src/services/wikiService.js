@@ -527,7 +527,7 @@ export const WIKI_CATEGORIES = {
       },
     ],
     fields: [],
-    content: '230 Linh Thú công khai (231 tổng gồm Fuyumi): 13 Phàm • 13 Linh • 14 Tiên • 100 Thần Thoại • 90 Tối Thượng Độc Nhất hỗ trợ Tiến Hóa /tienhoa 5 Tab (90 Ultimate, 31 Hồn Nguyên, Dung Luyện Độc Nhất).',
+    content: '230 Linh Thú công khai (231 tổng gồm Fuyumi): 13 Phàm • 13 Linh • 14 Tiên • 100 Thần Thoại • 90 Pet Độc Nhất (10 Thần Thoại + 80 Tối Thượng) hỗ trợ Tiến Hóa /tienhoa 5 Tab (90 Ultimate, 31 Hồn Nguyên, Dung Luyện Độc Nhất).',
   },
 
   domains: {
