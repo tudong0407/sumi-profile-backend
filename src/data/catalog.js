@@ -63,6 +63,23 @@ import {
   buildV20SpecialConsumables,
 } from './v20ExpansionCatalog.js';
 import { buildShopPondFeedConsumables } from './v23FishPondCatalog.js';
+import {
+  CHITON_ROLES,
+  SUPREME_ROLES,
+  MULTI_PERK_ROLES,
+  SHOP_ROLE_PACKAGES,
+  SHOP_ROLE_BY_ID,
+  ROLE_DISCORD_PERMS_BY_ID,
+  ROLE_COLOR_PALETTE_BY_ID,
+  ROLE_SLUG_BY_ID,
+  GACHA_ROLE_CATALOG,
+  ROLE_BY_ID,
+  ROLE_SUPREME_DURATION_TIERS,
+  ROLE_FARM_LT_CAP_PCT,
+  ROLE_QUANLI_LT_CAP_PCT,
+  ROLE_EXPLORER_LT_CAP_PCT,
+  ROLE_BUFF_CONFIG,
+} from './v24RoleCatalog.js';
 
 export const ALL_PET_EVOLUTIONS = {
   ...V17_PET_EVOLUTIONS,
@@ -169,7 +186,7 @@ export function normalizeRarityKey(raw) {
   if (s === 'hon_nguyen' || s.includes('hon nguyen')) return 'hon_nguyen';
   if (s === 'evolved_supreme' || s.includes('chan than') || s.includes('evolved')) return 'evolved_supreme';
   if (s === 'unique_supreme') return 'unique_supreme';
-  if (s === 'supreme' || (s.includes('toi thuong') && s.includes('than thoai'))) return 'supreme';
+  if (s === 'supreme' || s === 'chi ton' || (s.includes('toi thuong') && s.includes('than thoai'))) return 'supreme';
   if (s.includes('toi thuong')) return 'unique_supreme';
   if (s.includes('than thoai') || s.includes('mythic')) return 'mythic';
   if (s.includes('tien pham') || s.includes('cuc pham') || s.includes('epic')) return 'epic';
@@ -636,6 +653,20 @@ export const SPECIAL_CONSUMABLES = [
     file: 'assets/items/tournament_reset_card.webp',
     description: 'Cộng ngay +1 lượt cá nhân Đấu Trường Vạn Giới (/tournament) (yêu cầu Lv.25+, tối đa 1 thẻ/ngày & 2 thẻ/tuần, bảo lưu kỷ lục ải). Không bán ở Shop — chỉ rớt chéo từ hoạt động (túi tối đa 10).',
   },
+  {
+    item_id: 'supreme_role_box_30d',
+    name: '« Hộp Role Chí Tôn (30 Ngày) »',
+    category: 'consumable',
+    price: 0,
+    price_tt: 120,
+    weekly_limit: 1,
+    max_stack: 10,
+    usable: true,
+    icon: em('supreme_role_box_30d'),
+    image_file: 'consumables/supreme_role_box_30d.webp',
+    file: 'assets/consumables/supreme_role_box_30d.webp',
+    description: 'Mở bằng /use để nhận +30 ngày cho 1 Role Chí Tôn ngẫu nhiên, ưu tiên Role chưa sở hữu.',
+  },
 ];
 
 export const SHOP_CONSUMABLE_BY_ID = Object.fromEntries(SHOP_CONSUMABLES.map((c) => [c.item_id, c]));
@@ -732,116 +763,25 @@ export function getClanLevelConfig(level) {
 }
 
 /**
- * Toàn bộ 21 Role Quyền Năng Đơn Năng (1 chức năng) bán thẳng trong /shop (7d / 30d / Vĩnh Viễn)
- * đồng thời nằm ở nhóm Phàm Phẩm (60.5%) trong Gacha Role (/roll loai:role).
+ * 65 Role Quyền Năng SuMi Ver 2.4 (Single Source of Truth tại src/data/v24RoleCatalog.js)
+ * Re-export đầy đủ để toàn bộ service hiện hữu tương thích tuyệt đối.
  */
-export const SHOP_ROLE_PACKAGES = [
-  { role_id: '1573186019858317422', name: '« Linh Âm Hồ Ca »', rarity: 'Phàm Phẩm', rarity_key: 'common', perk: `${em('su_sparkle')} Ưu Tiên Voice, Soundboard & Âm Ngoại`, prices: { '7d': 220, '30d': 700, permanent: 2200 } },
-  { role_id: '1573186024048173076', name: '« Phong Thanh Hộ Pháp »', rarity: 'Phàm Phẩm', rarity_key: 'common', perk: `${em('su_arena')} Quyền Di Chuyển Voice`, prices: { '7d': 350, '30d': 1100, permanent: 3500 } },
-  { role_id: '1573186028196462613', name: '« Lôi Âm Tôn Giả »', rarity: 'Phàm Phẩm', rarity_key: 'common', perk: `${em('su_thunder_hax')} Quyền Ưu Tiên Nói Voice`, prices: { '7d': 200, '30d': 650, permanent: 2000 } },
-  { role_id: '1573186032289980416', name: '« Tịch Tĩnh Tán Nhân »', rarity: 'Phàm Phẩm', rarity_key: 'common', perk: `${em('su_shield_def')} Quyền Tắt Tiếng Voice`, prices: { '7d': 350, '30d': 1100, permanent: 3500 } },
-  { role_id: '1573186036585201726', name: '« Bế Tức Chân Nhân »', rarity: 'Phàm Phẩm', rarity_key: 'common', perk: `${em('su_shield_def')} Quyền Tắt Tai Nghe Voice`, prices: { '7d': 350, '30d': 1100, permanent: 3500 } },
-  { role_id: '1573186040716468316', name: '« Huyễn Diện Đạo Quân »', rarity: 'Phàm Phẩm', rarity_key: 'common', perk: `${em('title_rename_card')} Tự Do Đổi Biệt Danh`, prices: { '7d': 180, '30d': 600, permanent: 1800 } },
-  { role_id: '1573186045468614687', name: '« Định Danh Sứ Giả »', rarity: 'Phàm Phẩm', rarity_key: 'common', perk: `${em('title_rename_card')} Quản Lý Biệt Danh`, prices: { '7d': 320, '30d': 1000, permanent: 3200 } },
-  { role_id: '1573186049289756712', name: '« Thần Hành Cốt Cách »', rarity: 'Phàm Phẩm', rarity_key: 'common', perk: `${em('su_thunder_hax')} Miễn Chờ Chat Chậm`, prices: { '7d': 150, '30d': 500, permanent: 1500 } },
-  { role_id: '1573186053500833802', name: '« Họa Đồ Linh Sư »', rarity: 'Phàm Phẩm', rarity_key: 'common', perk: `${em('su_sakura')} Đăng Ảnh Kênh Giới Hạn`, prices: { '7d': 150, '30d': 500, permanent: 1500 } },
-  { role_id: '1573186057778888745', name: '« Vạn Tượng Linh Hồ »', rarity: 'Phàm Phẩm', rarity_key: 'common', perk: `${em('su_sparkle')} Dùng Emoji Ngoại Server`, prices: { '7d': 200, '30d': 650, permanent: 2000 } },
-  { role_id: '1573186061860077568', name: '« Thần Phù Thượng Quan »', rarity: 'Phàm Phẩm', rarity_key: 'common', perk: `${em('su_realm_star')} Dùng Sticker Ngoại`, prices: { '7d': 150, '30d': 500, permanent: 1500 } },
-  { role_id: '1573186066134073394', name: '« Khai Sơn Tiên Phong »', rarity: 'Phàm Phẩm', rarity_key: 'common', perk: `${em('su_wiki_scroll')} Tạo Chủ Đề Công Khai`, prices: { '7d': 120, '30d': 400, permanent: 1200 } },
-  { role_id: '1573186070206742578', name: '« Mật Tàng Hộ Vệ »', rarity: 'Phàm Phẩm', rarity_key: 'common', perk: `${em('su_wiki_scroll')} Tạo Chủ Đề Kín`, prices: { '7d': 140, '30d': 450, permanent: 1400 } },
-  { role_id: '1573186074153324608', name: '« Trấn Thư Pháp Vương »', rarity: 'Phàm Phẩm', rarity_key: 'common', perk: `${em('su_pin_sigil')} Quyền Ghim Tin Nhắn`, prices: { '7d': 220, '30d': 720, permanent: 2200 } },
-  { role_id: '1573186078402158776', name: '« Huyễn Âm Tiên Cô »', rarity: 'Phàm Phẩm', rarity_key: 'common', perk: `${em('su_medal_role')} Dùng Bảng Âm Thanh`, prices: { '7d': 150, '30d': 500, permanent: 1500 } },
-  { role_id: '1573186082768560198', name: '« Cửu Châu Diễn Âm »', rarity: 'Phàm Phẩm', rarity_key: 'common', perk: `${em('su_medal_role')} Dùng Âm Ngoại Server`, prices: { '7d': 180, '30d': 600, permanent: 1800 } },
-  { role_id: '1573186087088554085', name: '« Linh Hồn Tu Luyện »', rarity: 'Phàm Phẩm', rarity_key: 'common', perk: `${em('su_level_up')} Buff +15% EXP`, prices: { '7d': 400, '30d': 1200, permanent: 4000 } },
-  { role_id: '1573186091094245416', name: '« Tài Vận Hanh Thông »', rarity: 'Phàm Phẩm', rarity_key: 'common', perk: `${em('su_linhthach')} Buff +20% Daily LT`, prices: { '7d': 450, '30d': 1400, permanent: 4500 } },
-  { role_id: '1573186095120908329', name: '« Tiêu Dao Khách »', rarity: 'Phàm Phẩm', rarity_key: 'common', perk: `${em('su_sparkle')} Phát Trực Tiếp HD 1080p`, prices: { '7d': 160, '30d': 520, permanent: 1600 } },
-  { role_id: '1573186099663343747', name: '« Trảm Phong Kiếm Khách »', rarity: 'Phàm Phẩm', rarity_key: 'common', perk: `${em('su_crossed_swords')} Gửi Tin Nhắn Giọng Nói TTS`, prices: { '7d': 150, '30d': 500, permanent: 1500 } },
-  { role_id: '1573186103664574524', name: '« Thần Thông Thấu Thị »', rarity: 'Phàm Phẩm', rarity_key: 'common', perk: `${em('su_wiki_scroll')} Đọc Lịch Sử Kênh Lưu Trữ`, prices: { '7d': 180, '30d': 600, permanent: 1800 } },
-];
-
-export const SHOP_ROLE_BY_ID = Object.fromEntries(SHOP_ROLE_PACKAGES.map((r) => [r.role_id, r]));
-
-/**
- * 14 Role Đa Năng (2–4 chức năng) nhận qua Gacha Role (/roll loai:role)
- */
-export const MULTI_PERK_ROLES = [
-  // 8 Role Linh Phẩm (25% — 2 chức năng)
-  { role_id: '1573577773279219763', name: '« Song Tuyệt Kiếm Khách »', rarity: 'Linh Phẩm', rarity_key: 'rare', perk: `${em('su_thunder_hax')}${em('su_pin_sigil')} Miễn Slowmode & Ghim Tin Nhắn`, prices: { '7d': 500, '30d': 1600, permanent: 5000 } },
-  { role_id: '1573577776454434899', name: '« Huyễn Ảnh Linh Tôn »', rarity: 'Linh Phẩm', rarity_key: 'rare', perk: `${em('su_sparkle')}${em('su_sparkle')} Đổi Nick, Emoji/Sticker Ngoại & +10% EXP`, prices: { '7d': 500, '30d': 1600, permanent: 5000 } },
-  { role_id: '1573577779621138542', name: '« Lôi Vũ Hộ Pháp »', rarity: 'Linh Phẩm', rarity_key: 'rare', perk: `${uiEm('ui_voice_mic')}${uiEm('ui_announce_horn')} Di Chuyển & Ưu Tiên Nói Voice`, prices: { '7d': 500, '30d': 1600, permanent: 5000 } },
-  { role_id: '1573577782380728410', name: '« Hàn Ngọc Tiên Tử »', rarity: 'Linh Phẩm', rarity_key: 'rare', perk: `${em('su_sparkle')}${uiEm('ui_speaker_sound')} Stream HD, Soundboard Ngoại & +10% Daily LT`, prices: { '7d': 500, '30d': 1600, permanent: 5000 } },
-  { role_id: '1573577786218651688', name: '« Mật Các Trưởng Lão »', rarity: 'Linh Phẩm', rarity_key: 'rare', perk: `${uiEm('ui_chat_bubble')}${em('su_sparkle')} Thread Kín/Mở, Kênh Ẩn & +12% EXP`, prices: { '7d': 500, '30d': 1600, permanent: 5000 } },
-  { role_id: '1573577788965781504', name: '« Kim Tiền Đạo Nhân »', rarity: 'Linh Phẩm', rarity_key: 'rare', perk: `${em('su_linhthach')}${em('su_pin_sigil')} Buff +25% Daily LT & Giảm 5% Giá Shop`, prices: { '7d': 500, '30d': 1600, permanent: 5000 } },
-  { role_id: '1573577794091225108', name: '« Chiến Hồn Tiên Phong »', rarity: 'Linh Phẩm', rarity_key: 'rare', perk: `${em('su_crossed_swords')}${em('su_thunder_hax')} Buff +8% Chiến Lực Pet & Miễn Slowmode`, prices: { '7d': 500, '30d': 1600, permanent: 5000 } },
-  { role_id: '1573577796742152314', name: '« Thiên Âm Nhạc Sư »', rarity: 'Linh Phẩm', rarity_key: 'rare', perk: `${uiEm('ui_music_note')}${uiEm('ui_announce_horn')} Ưu Tiên Voice, Âm Ngoại & +12% EXP`, prices: { '7d': 500, '30d': 1600, permanent: 5000 } },
-  // 6 Role Tiên Phẩm (14% — 3–4 chức năng)
-  { role_id: '1573577799539892314', name: '« Cửu Tiêu Phong Vương »', rarity: 'Tiên Phẩm', rarity_key: 'epic', perk: `${uiEm('ui_wind_spd')}${uiEm('ui_mute_voice')} Move/Mute Voice, Miễn Slowmode & +20% EXP`, prices: { '7d': 1000, '30d': 3200, permanent: 10000 } },
-  { role_id: '1573577805286080523', name: '« Thái Hư Chân Quân »', rarity: 'Tiên Phẩm', rarity_key: 'epic', perk: `${em('su_pin_sigil')}${em('su_pin_sigil')} Quản Lý Nick, Ghim Tin, Thread Kín & +20% Daily LT`, prices: { '7d': 1000, '30d': 3200, permanent: 10000 } },
-  { role_id: '1573577808867762186', name: '« Vạn Bảo Tài Thần »', rarity: 'Tiên Phẩm', rarity_key: 'epic', perk: `${uiEm('ui_coin_gold')}${em('su_sparkle')} +35% Daily LT, Giảm 10% Shop/Roll & Emoji/Sticker`, prices: { '7d': 1000, '30d': 3200, permanent: 10000 } },
-  { role_id: '1573577811786993756', name: '« Bát Hoang Chiến Thần »', rarity: 'Tiên Phẩm', rarity_key: 'epic', perk: `${em('su_el_hoa')}${em('su_crossed_swords')} +15% Chiến Lực Pet, +20% EXP, Ghim & Slowmode`, prices: { '7d': 1000, '30d': 3200, permanent: 10000 } },
-  { role_id: '1573577814437789797', name: '« Hồng Trần Tiên Lữ »', rarity: 'Tiên Phẩm', rarity_key: 'epic', perk: `${em('su_sakura')} Stream/Sound/Emoji • +25% EXP • +10% Pet`, prices: { '7d': 1000, '30d': 3200, permanent: 10000 } },
-  { role_id: '1573577816690401401', name: '« Tinh Hà Pháp Vương »', rarity: 'Tiên Phẩm', rarity_key: 'epic', perk: `${em('su_realm_star')}${em('su_shield_def')} Move/Mute/Deafen Voice, Ghim Tin & +25% EXP`, prices: { '7d': 1000, '30d': 3200, permanent: 10000 } },
-];
-
-/**
- * 5 Role Tối Thượng Thần Thoại (0.5% — 5+ chức năng) trong Gacha Role
- */
-export const SUPREME_ROLES = [
-  { role_id: '1573185998857183253', name: '« Cửu Vĩ Tối Thượng Thần Hồ »', rarity: 'Thần Thoại', rarity_key: 'mythic', perk: `${em('su_shield_def')} Full Voice/Chat • +70% EXP & Daily LT • +25% Pet`, prices: { '7d': 2500, '30d': 8000, permanent: 25000 } },
-  { role_id: '1573186003101941830', name: '« SuMi Đệ Nhất Khách Tôn »', rarity: 'Thần Thoại', rarity_key: 'mythic', perk: `${uiEm('ui_crown_king')} Full Voice/Chat • +60% EXP & Daily LT • +20% Pet`, prices: { '7d': 2500, '30d': 8000, permanent: 25000 } },
-  { role_id: '1573186007262695644', name: '« Vạn Cổ Chí Tôn »', rarity: 'Thần Thoại', rarity_key: 'mythic', perk: `${em('su_realm_star')} Voice/Thread VIP • +50% EXP & Daily LT • +18% Pet`, prices: { '7d': 2500, '30d': 8000, permanent: 25000 } },
-  { role_id: '1573186011478102096', name: '« Sáng Thế Thần Quân »', rarity: 'Thần Thoại', rarity_key: 'mythic', perk: `${em('su_sparkle')} Voice/Thread VIP • x2.5 Daily LT • -15% Shop`, prices: { '7d': 2500, '30d': 8000, permanent: 25000 } },
-  { role_id: '1573186015785521265', name: '« Cửu Vĩ Yêu Hậu »', rarity: 'Thần Thoại', rarity_key: 'mythic', perk: `${em('su_sakura')} Voice/Chat VIP • +80% EXP • +15% Pet`, prices: { '7d': 2500, '30d': 8000, permanent: 25000 } },
-];
-
-/**
- * Quyền Discord thực tế (decoded từ Server SuMi Family) của toàn bộ 40 Role Quyền Năng & 8 Level Roles
- */
-export const ROLE_DISCORD_PERMS_BY_ID = {
-  // 21 Role Phàm Phẩm
-  '1573186019858317422': 'Ưu Tiên Nói Voice, Dùng Soundboard & Âm Thanh Ngoại Server',
-  '1573186024048173076': 'Di Chuyển Thành Viên Voice (Move)',
-  '1573186028196462613': 'Ưu Tiên Nói Voice (Priority Speaker)',
-  '1573186032289980416': 'Tắt Mic Thành Viên Voice (Mute Members)',
-  '1573186036585201726': 'Tắt Tai Nghe Thành Viên Voice (Deafen Members)',
-  '1573186040716468316': 'Tự Đổi Biệt Danh (Change Nickname)',
-  '1573186045468614687': 'Tự Đổi & Quản Lý Biệt Danh Khác (Manage Nicknames)',
-  '1573186049289756712': 'Miễn Chờ Chat Chậm (Bypass Slowmode)',
-  '1573186053500833802': 'Nhúng Link & Gửi Ảnh/File (Embed Links, Attach Files)',
-  '1573186057778888745': 'Thả Biểu Cảm & Dùng Emoji Ngoại Server',
-  '1573186061860077568': 'Dùng Sticker Ngoại Server',
-  '1573186066134073394': 'Tạo & Nhắn Trong Thread Công Khai',
-  '1573186070206742578': 'Tạo & Nhắn Trong Thread Kín',
-  '1573186074153324608': 'Ghim Tin Nhắn (Pin Messages)',
-  '1573186078402158776': 'Dùng Bảng Âm Thanh (Soundboard)',
-  '1573186082768560198': 'Dùng Soundboard & Âm Thanh Ngoại Server',
-  '1573186087088554085': 'Không cấp quyền Discord (thuần Buff Tu Tiên)',
-  '1573186091094245416': 'Không cấp quyền Discord (thuần Buff Tu Tiên)',
-  '1573186095120908329': 'Phát Trực Tiếp Video HD 1080p (Stream)',
-  '1573186099663343747': 'Gửi Tin Nhắn Giọng Nói TTS (Send TTS)',
-  '1573186103664574524': 'Xem Kênh & Đọc Lịch Sử Kênh Lưu Trữ',
-  // 8 Role Linh Phẩm
-  '1573577773279219763': 'Ghim Tin Nhắn (Pin), Miễn Chờ Chat Chậm (Bypass Slowmode)',
-  '1573577776454434899': 'Tự Đổi Biệt Danh, Dùng Emoji & Sticker Ngoại Server',
-  '1573577779621138542': 'Di Chuyển Thành Viên Voice (Move), Ưu Tiên Nói Voice',
-  '1573577782380728410': 'Stream Video HD, Dùng Soundboard & Âm Thanh Ngoại Server',
-  '1573577786218651688': 'Tạo Thread Công Khai & Kín, Đọc Lịch Sử Kênh Lưu Trữ',
-  '1573577788965781504': 'Thả Biểu Cảm, Dùng Emoji Ngoại Server',
-  '1573577794091225108': 'Nhúng Link, Gửi Ảnh/File, Miễn Chờ Chat Chậm (Bypass Slowmode)',
-  '1573577796742152314': 'Ưu Tiên Nói Voice, Dùng Soundboard & Âm Thanh Ngoại Server',
-  // 6 Role Tiên Phẩm
-  '1573577799539892314': 'Di Chuyển & Tắt Mic Voice (Move/Mute), Miễn Chờ Chat Chậm (Bypass Slowmode)',
-  '1573577805286080523': 'Đổi & Quản Lý Biệt Danh Khác, Ghim Tin Nhắn, Tạo Thread Kín',
-  '1573577808867762186': 'Nhúng Link, Gửi Ảnh/File, Dùng Emoji & Sticker Ngoại Server',
-  '1573577811786993756': 'Stream Video HD, Ghim Tin Nhắn, Miễn Chờ Chat Chậm (Bypass Slowmode)',
-  '1573577814437789797': 'Stream Video HD, Soundboard & Âm Ngoại Server, Emoji & Sticker Ngoại Server',
-  '1573577816690401401': 'Di Chuyển/Tắt Mic/Tắt Tai Nghe Voice (Move/Mute/Deafen), Ghim Tin Nhắn',
-  // 5 Role Thần Thoại
-  '1573185998857183253': 'Full Voice (Move/Mute/Deafen/Ưu tiên/Stream HD/Soundboard & Âm ngoại), Full Chat/Thread (Ghim, Miễn Slowmode, Quản lý/Tạo Thread công khai & kín, Quản lý biệt danh, TTS, Ảnh/Link, Emoji & Sticker ngoại, Đọc lịch sử)',
-  '1573186003101941830': 'Full Voice (Move/Mute/Deafen/Ưu tiên/Stream HD/Soundboard & Âm ngoại), Full Chat/Thread (Ghim, Miễn Slowmode, Quản lý/Tạo Thread công khai & kín, Quản lý biệt danh, TTS, Ảnh/Link, Emoji & Sticker ngoại, Đọc lịch sử)',
-  '1573186007262695644': 'Voice (Move/Mute/Deafen/Ưu tiên/Stream HD), Chat/Thread (Ghim, Miễn Slowmode, Quản lý/Tạo Thread công khai & kín, Quản lý biệt danh, Ảnh/Link, Emoji & Sticker ngoại)',
-  '1573186011478102096': 'Voice (Move/Ưu tiên/Stream HD), Chat/Thread (Ghim, Miễn Slowmode, Tạo Thread công khai & kín, Quản lý biệt danh, Ảnh/Link, Emoji & Sticker ngoại)',
-  '1573186015785521265': 'Voice (Move/Mute/Stream HD/Soundboard & Âm ngoại), Chat/Thread (Ghim, Miễn Slowmode, Tạo Thread công khai & kín, Đổi biệt danh, Ảnh/Link, Emoji & Sticker ngoại)',
+export {
+  CHITON_ROLES,
+  SUPREME_ROLES,
+  MULTI_PERK_ROLES,
+  SHOP_ROLE_PACKAGES,
+  SHOP_ROLE_BY_ID,
+  ROLE_DISCORD_PERMS_BY_ID,
+  ROLE_COLOR_PALETTE_BY_ID,
+  ROLE_SLUG_BY_ID,
+  GACHA_ROLE_CATALOG,
+  ROLE_BY_ID,
+  ROLE_SUPREME_DURATION_TIERS,
+  ROLE_FARM_LT_CAP_PCT,
+  ROLE_QUANLI_LT_CAP_PCT,
+  ROLE_EXPLORER_LT_CAP_PCT,
+  ROLE_BUFF_CONFIG,
 };
 
 export const LEVEL_ROLE_DISCORD_PERMS = {
@@ -854,19 +794,6 @@ export const LEVEL_ROLE_DISCORD_PERMS = {
   80: 'Dùng Bảng Âm Thanh (Soundboard)',
   100: 'Dùng Âm Thanh Ngoại Server (External Sounds)',
 };
-
-export const GACHA_ROLE_CATALOG = [
-  ...SHOP_ROLE_PACKAGES,
-  ...MULTI_PERK_ROLES,
-  ...SUPREME_ROLES,
-].map((r) => ({
-  ...r,
-  discord_perms: ROLE_DISCORD_PERMS_BY_ID[r.role_id] || 'Quyền hạn Role theo cấu hình server',
-  tier_icon: roleTierEmoji(r.rarity_key),
-  tier_emoji_key: roleTierEmojiKey(r.rarity_key),
-}));
-
-export const ROLE_BY_ID = Object.fromEntries(GACHA_ROLE_CATALOG.map((r) => [r.role_id, r]));
 
 /**
  * Phân tầng thời hạn khi quay /roll loai:role:
@@ -881,7 +808,7 @@ export const ROLE_GACHA_DURATION_TIERS = [
 ];
 
 /**
- * Bảng Buff nội tại cộng dồn cho 8 Level Roles (theo cấp thực tế) + 2 Role Đơn Buff + 14 Role Đa Năng + 5 Role Tối Thượng
+ * Bảng Buff nội tại cộng dồn cho 8 Level Roles (theo cấp thực tế)
  */
 export const LEVEL_ROLE_BUFF_CONFIG = [
   { level: 100, expPct: 50, dailyLtPct: 50, petPowerPct: 20, label: '« 100・Hỗn Độn Chúa Tể »' },
@@ -894,32 +821,6 @@ export const LEVEL_ROLE_BUFF_CONFIG = [
   { level: 5, expPct: 3, dailyLtPct: 0, petPowerPct: 0, label: '« 5・U Linh Chớm Nở »' },
 ];
 
-export const ROLE_BUFF_CONFIG = {
-  // Single-perk buff roles
-  '1573186087088554085': { expPct: 15 }, // « Linh Hồn Tu Luyện »
-  '1573186091094245416': { dailyLtPct: 20 }, // « Tài Vận Hanh Thông »
-  // Multi-perk Linh Phẩm
-  '1573577776454434899': { expPct: 10 }, // « Huyễn Ảnh Linh Tôn »
-  '1573577782380728410': { dailyLtPct: 10 }, // « Hàn Ngọc Tiên Tử »
-  '1573577786218651688': { expPct: 12 }, // « Mật Các Trưởng Lão »
-  '1573577788965781504': { dailyLtPct: 25, shopDiscountPct: 5 }, // « Kim Tiền Đạo Nhân »
-  '1573577794091225108': { petPowerPct: 8 }, // « Chiến Hồn Tiên Phong »
-  '1573577796742152314': { expPct: 12 }, // « Thiên Âm Nhạc Sư »
-  // Multi-perk Tiên Phẩm
-  '1573577799539892314': { expPct: 20 }, // « Cửu Tiêu Phong Vương »
-  '1573577805286080523': { dailyLtPct: 20 }, // « Thái Hư Chân Quân »
-  '1573577808867762186': { dailyLtPct: 35, shopDiscountPct: 10, gachaDiscountPct: 10 }, // « Vạn Bảo Tài Thần »
-  '1573577811786993756': { expPct: 20, petPowerPct: 15 }, // « Bát Hoang Chiến Thần »
-  '1573577814437789797': { expPct: 25, petPowerPct: 10 }, // « Hồng Trần Tiên Lữ »
-  '1573577816690401401': { expPct: 25 }, // « Tinh Hà Pháp Vương »
-  // 5 Supreme Roles
-  '1573185998857183253': { expPct: 70, dailyLtPct: 70, petPowerPct: 25 }, // « Cửu Vĩ Tối Thượng Thần Hồ »
-  '1573186003101941830': { expPct: 60, dailyLtPct: 60, petPowerPct: 20 }, // « SuMi Đệ Nhất Khách Tôn »
-  '1573186007262695644': { expPct: 50, dailyLtPct: 50, petPowerPct: 18 }, // « Vạn Cổ Chí Tôn »
-  '1573186011478102096': { dailyLtPct: 150, shopDiscountPct: 15 }, // « Sáng Thế Thần Quân » (x2.5 = +150% Daily LT)
-  '1573186015785521265': { expPct: 80, petPowerPct: 15 }, // « Cửu Vĩ Yêu Hậu »
-};
-
 export function formatRoleBuffText(roleId) {
   const cfg = ROLE_BUFF_CONFIG[String(roleId || '')];
   if (!cfg) return 'Không có Buff chỉ số (thuần quyền Discord)';
@@ -928,6 +829,9 @@ export function formatRoleBuffText(roleId) {
   if (cfg.dailyLtPct) {
     parts.push(cfg.dailyLtPct >= 100 ? `x${(1 + cfg.dailyLtPct / 100).toFixed(1).replace(/\.0$/, '')} Daily LT (+${cfg.dailyLtPct}%)` : `+${cfg.dailyLtPct}% Daily LT`);
   }
+  if (cfg.farmLtPct) parts.push(`+${cfg.farmLtPct}% LT /farm`);
+  if (cfg.quanliLtPct) parts.push(`+${cfg.quanliLtPct}% LT /quanli`);
+  if (cfg.explorerLtPct) parts.push(`+${cfg.explorerLtPct}% LT /explorer`);
   if (cfg.petPowerPct) parts.push(`+${cfg.petPowerPct}% Chiến Lực Pet`);
   if (cfg.shopDiscountPct) parts.push(`Giảm ${cfg.shopDiscountPct}% Giá Shop`);
   if (cfg.gachaDiscountPct) parts.push(`Giảm ${cfg.gachaDiscountPct}% Giá Roll`);
@@ -944,6 +848,9 @@ export function formatRoleBuffDetailedText(roleId) {
     const multTag = cfg.dailyLtPct >= 100 ? `x${(1 + cfg.dailyLtPct / 100).toFixed(1).replace(/\.0$/, '')} ` : '';
     parts.push(`${multTag}+${cfg.dailyLtPct}% Daily LT (+${cfg.dailyLtPct}% /daily & +${jobLtPct}% /job)`);
   }
+  if (cfg.farmLtPct) parts.push(`+${cfg.farmLtPct}% LT /farm (thu hoạch & đổi Nông Sản, trần +${ROLE_FARM_LT_CAP_PCT}%)`);
+  if (cfg.quanliLtPct) parts.push(`+${cfg.quanliLtPct}% LT /quanli (chốt doanh thu, trần +${ROLE_QUANLI_LT_CAP_PCT}%)`);
+  if (cfg.explorerLtPct) parts.push(`+${cfg.explorerLtPct}% LT /explorer (thưởng thám hiểm, trần +${ROLE_EXPLORER_LT_CAP_PCT}%)`);
   if (cfg.petPowerPct) parts.push(`+${cfg.petPowerPct}% Chiến Lực Pet (ATK/DEF/SPD)`);
   if (cfg.shopDiscountPct) parts.push(`Giảm ${cfg.shopDiscountPct}% Giá Shop (cộng dồn tối đa 25%)`);
   if (cfg.gachaDiscountPct) parts.push(`Giảm ${cfg.gachaDiscountPct}% Giá /roll (cộng dồn tối đa 20%)`);

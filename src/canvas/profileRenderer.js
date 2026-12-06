@@ -1185,10 +1185,17 @@ export async function renderProfileCard(data, options = {}) {
         color: '#64748b',
       });
     } else if (roleItem) {
+      const roleRarity = String(roleItem.rarity || '').toLowerCase();
       const roleBg = ctx.createLinearGradient(layout.x, layout.y, layout.x + layout.w, layout.y + layout.h);
-      if (roleItem.rarity === 'mythic') {
+      if (roleRarity === 'supreme') {
+        roleBg.addColorStop(0, 'rgba(255, 23, 68, 0.42)');
+        roleBg.addColorStop(1, 'rgba(255, 215, 0, 0.30)');
+      } else if (roleRarity === 'mythic') {
         roleBg.addColorStop(0, 'rgba(217, 70, 239, 0.35)');
         roleBg.addColorStop(1, 'rgba(244, 63, 94, 0.25)');
+      } else if (roleRarity === 'epic') {
+        roleBg.addColorStop(0, 'rgba(147, 51, 234, 0.30)');
+        roleBg.addColorStop(1, 'rgba(192, 132, 252, 0.20)');
       } else {
         roleBg.addColorStop(0, 'rgba(59, 130, 246, 0.25)');
         roleBg.addColorStop(1, 'rgba(147, 51, 234, 0.2)');
@@ -1196,8 +1203,14 @@ export async function renderProfileCard(data, options = {}) {
       ctx.fillStyle = roleBg;
       ctx.fill();
 
-      ctx.strokeStyle = roleItem.rarity === 'mythic' ? 'rgba(244, 114, 182, 0.65)' : 'rgba(96, 165, 250, 0.5)';
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = roleRarity === 'supreme'
+        ? 'rgba(255, 215, 0, 0.85)'
+        : roleRarity === 'mythic'
+          ? 'rgba(244, 114, 182, 0.65)'
+          : roleRarity === 'epic'
+            ? 'rgba(192, 132, 252, 0.6)'
+            : 'rgba(96, 165, 250, 0.5)';
+      ctx.lineWidth = roleRarity === 'supreme' ? 1.3 : 1;
       ctx.stroke();
 
       ctx.fillStyle = '#fde047';
@@ -1211,7 +1224,7 @@ export async function renderProfileCard(data, options = {}) {
         minFont: 6.2,
         weight: 'bold',
         align: 'left',
-        color: '#ffffff',
+        color: roleRarity === 'supreme' ? '#fef08a' : '#ffffff',
       });
 
       const cleanPerkRaw = stripLeadingEmojis(roleItem.perk || 'Quyền Năng Tiên Giới');
@@ -1221,7 +1234,13 @@ export async function renderProfileCard(data, options = {}) {
         maxFont: 8.6,
         minFont: 4.8,
         weight: '',
-        color: roleItem.rarity === 'mythic' ? '#fbcfe8' : '#93c5fd',
+        color: roleRarity === 'supreme'
+          ? '#fde68a'
+          : roleRarity === 'mythic'
+            ? '#fbcfe8'
+            : roleRarity === 'epic'
+              ? '#e9d5ff'
+              : '#93c5fd',
       });
     } else {
       ctx.fillStyle = 'rgba(30, 41, 59, 0.35)';

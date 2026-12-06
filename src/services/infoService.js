@@ -68,6 +68,7 @@ import {
   em,
   tierEmoji,
   roleTierEmoji,
+  roleIconEmoji,
   elementEmoji,
   petEmoji,
   itemEmoji,
@@ -475,10 +476,22 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
   if (matchedRole) {
     const r = matchedRole;
     const isShopRole = r.rarity_key === 'common';
-    const gPerm = GACHA_DISMANTLE_VALUES.role.permanent[r.rarity_key] || 10;
-    const gLong = GACHA_DISMANTLE_VALUES.role.timed_60d?.[r.rarity_key] || 6;
-    const g30 = GACHA_DISMANTLE_VALUES.role.timed_30d[r.rarity_key] || 5;
-    const g7 = GACHA_DISMANTLE_VALUES.role.timed_7d[r.rarity_key] || 3;
+    const isSupremeRole = r.rarity_key === 'supreme';
+    const gPerm = GACHA_DISMANTLE_VALUES.role.permanent[r.rarity_key] || (isSupremeRole ? 600 : 10);
+    const gLong = GACHA_DISMANTLE_VALUES.role.timed_60d?.[r.rarity_key] || (isSupremeRole ? 320 : 6);
+    const g30 = GACHA_DISMANTLE_VALUES.role.timed_30d[r.rarity_key] || (isSupremeRole ? 180 : 5);
+    const g7 = GACHA_DISMANTLE_VALUES.role.timed_7d[r.rarity_key] || (isSupremeRole ? 90 : 3);
+    const roleGachaRate = isSupremeRole
+      ? '0.03%'
+      : r.rarity_key === 'mythic'
+        ? '0.57%'
+        : r.rarity_key === 'epic'
+          ? '14%'
+          : r.rarity_key === 'rare'
+            ? '25%'
+            : '60.4%';
+    const roleColor = r.color_palette?.primary
+      || (isSupremeRole ? '#ff1744' : r.rarity_key === 'mythic' ? '#f59e0b' : r.rarity_key === 'epic' ? '#a855f7' : r.rarity_key === 'rare' ? '#3b82f6' : '#94a3b8');
 
     const lines = [
       `• **Mã Role ID:** \`${r.role_id}\``,
@@ -487,8 +500,10 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
       `• **Buff Tu Tiên:** ${formatRoleBuffDetailedText(r.role_id)}`,
       `• **Hiển thị trên /profile:** ${r.perk}`,
       isShopRole
-        ? `• **Nguồn sở hữu:** Mua tại \`/shop\` (**7d:** \`${r.prices['7d']}\` | **30d:** \`${r.prices['30d']}\` | **Vĩnh Viễn:** \`${r.prices.permanent.toLocaleString('vi-VN')}\` ${lt}) hoặc quay \`/roll loai:role\` (**60.5%**)`
-        : `• **Nguồn sở hữu:** Độc quyền Gacha \`/roll loai:role\` (**${r.rarity === 'Linh Phẩm' ? '25%' : r.rarity === 'Tiên Phẩm' ? '14%' : '0.5%'}**) *(thời hạn 7d/30d/60d/90d/2% Vĩnh Viễn)*`,
+        ? `• **Nguồn sở hữu:** Mua tại \`/shop\` (**7d:** \`${r.prices['7d']}\` | **30d:** \`${r.prices['30d']}\` | **Vĩnh Viễn:** \`${r.prices.permanent.toLocaleString('vi-VN')}\` ${lt}) hoặc quay \`/roll loai:role\` (**60.4%**)`
+        : isSupremeRole
+          ? `• **Nguồn sở hữu:** Độc quyền Gacha \`/roll loai:role\` (**0.03%** cố định • *30d 45% / 60d 30% / 90d 20% / Vĩnh Viễn 5%*) hoặc mở **« Hộp Role Chí Tôn (30 Ngày) »** tại \`/shop_dacbiet\``
+          : `• **Nguồn sở hữu:** Độc quyền Gacha \`/roll loai:role\` (**${roleGachaRate}**) *(thời hạn 7d/30d/60d/90d/2% Vĩnh Viễn)*`,
       isShopRole
         ? '• **Giá thu hồi (`/dismantle`):** ' + `Mua Shop hoàn **25%** giá thực trả *(7d: ${Math.floor(r.prices['7d'] * 0.25)} / Vĩnh viễn: ${Math.floor(r.prices.permanent * 0.25).toLocaleString('vi-VN')} LT)* • Quay Gacha: **${g7}/${g30}/${gLong}/${gPerm}** ${lt}`
         : '• **Giá thu hồi (`/dismantle` từ Gacha):** ' + `7d: **${g7}** ${lt} • 30d: **${g30}** ${lt} • 60–90d: **${gLong}** ${lt} • Vĩnh viễn: **${gPerm}** ${lt}`,
@@ -499,9 +514,9 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
       category: 'role',
       id: r.role_id,
       name: r.name,
-      title: `${roleTierEmoji(r.rarity_key)} ROLE QUYỀN NĂNG: ${r.name}`,
+      title: `${roleIconEmoji(r.role_id, roleTierEmoji(r.rarity_key))} ROLE QUYỀN NĂNG: ${r.name}`,
       description: lines.join('\n'),
-      color: '#a855f7',
+      color: roleColor,
       image_url: '',
       footer: '',
     };
@@ -597,7 +612,10 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
                 ].filter(Boolean).join('\n')
               : [
                   limitParts.length > 0 ? `• **Giới hạn:** ${limitParts.join(' • ')}` : null,
-                  '• **Nguồn kiếm:** Mua tại `/shop` (hoặc thưởng `/nhiemvu` / Tháp Thí Luyện).',
+                  c.price_tt > 0
+                    ? '• **Nguồn kiếm:** Mua tại `/shop_dacbiet` bằng Tinh Thạch (TT).'
+                    : '• **Nguồn kiếm:** Mua tại `/shop` (hoặc thưởng `/nhiemvu` / Tháp Thí Luyện).',
+                  c.usable ? `• **Cách dùng:** \`/use vat_pham:${c.item_id}\`` : null,
                 ].filter(Boolean).join('\n'),
       ].join('\n'),
       color: '#38bdf8',

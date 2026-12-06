@@ -307,11 +307,11 @@ export function getFuyumiProfileMock() {
       },
     },
     equipped_roles: [
-      { slot: 1, role_id: '1573185998857183253', name: '« Cửu Vĩ Tối Thượng Thần Hồ »', perk: ROLE_PERKS_MAP['1573185998857183253'], rarity: 'mythic' },
-      { slot: 2, role_id: '1573186003101941830', name: '« SuMi Đệ Nhất Khách Tôn »', perk: ROLE_PERKS_MAP['1573186003101941830'], rarity: 'mythic' },
-      { slot: 3, role_id: '1573186007262695644', name: '« Vạn Cổ Chí Tôn »', perk: ROLE_PERKS_MAP['1573186007262695644'], rarity: 'mythic' },
-      { slot: 4, role_id: '1573186011478102096', name: '« Sáng Thế Thần Quân »', perk: ROLE_PERKS_MAP['1573186011478102096'], rarity: 'mythic' },
-      { slot: 5, role_id: '1573186015785521265', name: '« Cửu Vĩ Yêu Hậu »', perk: ROLE_PERKS_MAP['1573186015785521265'], rarity: 'mythic' },
+      { slot: 1, role_id: '1573185998857183253', name: ROLE_BY_ID['1573185998857183253']?.name || '« Cửu Vĩ Thiên Hồ Thần Chủ »', perk: ROLE_PERKS_MAP['1573185998857183253'], rarity: 'mythic' },
+      { slot: 2, role_id: '1573186003101941830', name: ROLE_BY_ID['1573186003101941830']?.name || '« Vô Thượng Thiên Các Đế Quân »', perk: ROLE_PERKS_MAP['1573186003101941830'], rarity: 'mythic' },
+      { slot: 3, role_id: '1573186007262695644', name: ROLE_BY_ID['1573186007262695644']?.name || '« Vạn Cổ Bất Diệt Thần Vương »', perk: ROLE_PERKS_MAP['1573186007262695644'], rarity: 'mythic' },
+      { slot: 4, role_id: '1573186011478102096', name: ROLE_BY_ID['1573186011478102096']?.name || '« Hỗn Nguyên Kim Khuyết Đạo Quân »', perk: ROLE_PERKS_MAP['1573186011478102096'], rarity: 'mythic' },
+      { slot: 5, role_id: '1573186015785521265', name: ROLE_BY_ID['1573186015785521265']?.name || '« Huyết Nguyệt Cửu Vĩ Yêu Hoàng »', perk: ROLE_PERKS_MAP['1573186015785521265'], rarity: 'mythic' },
     ],
     domain_loadout: {
       domain: DOMAIN_BY_ID.domain_fuyumi_cuu_vi_hong_mong || null,
@@ -888,9 +888,9 @@ export async function getProfileData(userId, overrides = {}) {
           return {
             slot: r.equipped_slot,
             role_id: r.role_id,
-            name: r.role_name,
+            name: catalogRole?.name || r.role_name,
             perk: catalogRole?.perk || getRolePerkByName(r.role_name, r.role_id) || r.role_perk,
-            rarity: r.is_permanent ? 'mythic' : 'rare',
+            rarity: catalogRole?.rarity_key || (r.is_permanent ? 'mythic' : 'rare'),
           };
         });
 

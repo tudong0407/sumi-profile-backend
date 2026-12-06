@@ -7,6 +7,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { ROLE_SLUG_BY_ID, ROLE_RARITY_KEY_BY_ID } from '../data/v24RoleSlugs.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -154,8 +155,8 @@ export function roleTierEmojiKey(rarityKey) {
     case 'hon_nguyen':
     case 'evolved_supreme':
     case 'unique_supreme':
-    case 'mythic':
-    case 'supreme': return 'su_role_tier_mythic';
+    case 'supreme': return getEmojiEntry('su_role_tier_supreme') ? 'su_role_tier_supreme' : 'su_tier_toithuong';
+    case 'mythic': return 'su_role_tier_mythic';
     case 'epic': return 'su_role_tier_epic';
     case 'rare': return 'su_role_tier_rare';
     default: return 'su_role_tier_common';
@@ -164,6 +165,43 @@ export function roleTierEmojiKey(rarityKey) {
 
 export function roleTierEmoji(rarityKey, fallback = '') {
   return em(roleTierEmojiKey(rarityKey), fallback || em('su_realm_star'));
+}
+
+export function roleIconEmojiKey(roleId) {
+  if (!roleId) return '';
+  const isObj = typeof roleId === 'object';
+  const id = String(isObj ? (roleId.role_id || '') : roleId).trim();
+  const slug = (isObj && roleId.slug)
+    ? String(roleId.slug).trim()
+    : (ROLE_SLUG_BY_ID[id] || (id.startsWith('role_icon_') ? id : ''));
+  if (slug) {
+    if (getEmojiEntry(slug)) return slug;
+    const trimmed = slug.slice(0, 32).replace(/_+$/, '');
+    if (trimmed !== slug && getEmojiEntry(trimmed)) return trimmed;
+  }
+  const rarityKey = (isObj && roleId.rarity_key) ? roleId.rarity_key : (ROLE_RARITY_KEY_BY_ID[id] || 'common');
+  return roleTierEmojiKey(rarityKey);
+}
+
+export function roleIconEmoji(roleId, fallback = '') {
+  if (!roleId) return fallback || roleTierEmoji('common');
+  const isObj = typeof roleId === 'object';
+  const id = String(isObj ? (roleId.role_id || '') : roleId).trim();
+  const slug = (isObj && roleId.slug)
+    ? String(roleId.slug).trim()
+    : (ROLE_SLUG_BY_ID[id] || (id.startsWith('role_icon_') ? id : ''));
+  if (slug) {
+    const direct = em(slug);
+    if (direct) return direct;
+    const trimmed = slug.slice(0, 32).replace(/_+$/, '');
+    if (trimmed !== slug) {
+      const directTrimmed = em(trimmed);
+      if (directTrimmed) return directTrimmed;
+    }
+  }
+  if (fallback) return fallback;
+  const rarityKey = (isObj && roleId.rarity_key) ? roleId.rarity_key : (ROLE_RARITY_KEY_BY_ID[id] || 'common');
+  return roleTierEmoji(rarityKey);
 }
 
 export function elementEmojiKey(element) {

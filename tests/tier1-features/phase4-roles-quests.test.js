@@ -11,6 +11,8 @@ import {
   ensureUserInitialized,
 } from '../../src/services/profileService.js';
 import {
+  ROLL_SINGLE_COST,
+  DAILY_BASE_MIN,
   rollGacha,
   claimDaily,
   sendGift,
@@ -50,15 +52,15 @@ describe('Tier 1 - Phase 4+ Multi-Perk Roles, Role Gacha, Quests/Tower, Leaderbo
     if (testServer) await testServer.close();
   });
 
-  it('1. Catalog integrity: 14 Multi-Perk Roles + 40-Role Gacha Pool + Level/Role Buff computation', async () => {
-    assert.equal(MULTI_PERK_ROLES.length, 14);
-    assert.equal(GACHA_ROLE_CATALOG.length, 40);
+  it('1. Catalog integrity: 28 Multi-Perk Roles + 65-Role Gacha Pool + Level/Role Buff computation', async () => {
+    assert.equal(MULTI_PERK_ROLES.length, 28);
+    assert.equal(GACHA_ROLE_CATALOG.length, 65);
 
-    // Lv.100 Level Role + « Vạn Bảo Tài Thần » + « Chiến Hồn Tiên Phong »
+    // Lv.100 Level Role + « Thiên Kim Vạn Bảo Các Chủ » (1573577808867762186) + « Phá Trận Chiến Hồn Thống Lĩnh » (1573577794091225108: +8% EXP, +12% Pet)
     const buffs = computeRoleBuffTotalsFromList(['1573577808867762186', '1573577794091225108'], 100);
-    assert.equal(buffs.expBonusPct, 50);
+    assert.equal(buffs.expBonusPct, 50 + 8);
     assert.equal(buffs.dailyLtBonusPct, 50 + 35);
-    assert.equal(buffs.petPowerBonusPct, 20 + 8);
+    assert.equal(buffs.petPowerBonusPct, 20 + 12);
     assert.equal(buffs.shopDiscountPct, 10);
     assert.equal(buffs.gachaDiscountPct, 10);
 
@@ -94,16 +96,16 @@ describe('Tier 1 - Phase 4+ Multi-Perk Roles, Role Gacha, Quests/Tower, Leaderbo
     };
 
     // Roll 1: common (0.8 -> r=80), index 0 (0.0), duration 7d (0.95 -> dRoll=95)
-    const r1 = await rollGacha(USER_A, { pool: 'role', count: 1, rng: seq([0.8, 0.0, 0.95]) });
+    const r1 = await rollGacha(USER_A, { pool: 'role', count: 1, skipDarkHand: true, rng: seq([0.8, 0.0, 0.95]) });
     assert.equal(r1.success, true);
-    assert.equal(r1.cost, 50);
+    assert.equal(r1.cost, ROLL_SINGLE_COST);
     assert.equal(r1.results[0].kind, 'new_role');
     assert.equal(r1.results[0].duration, '7d');
     const rolledRoleId = r1.results[0].role_id;
     const firstExpMs = new Date(r1.results[0].expires_at).getTime();
 
     // Roll 2: SAME role (0.8, 0.0), duration 30d (0.5 -> dRoll=50 -> 30d) => MUST stack +30d!
-    const r2 = await rollGacha(USER_A, { pool: 'role', count: 1, rng: seq([0.8, 0.0, 0.5]) });
+    const r2 = await rollGacha(USER_A, { pool: 'role', count: 1, skipDarkHand: true, rng: seq([0.8, 0.0, 0.5]) });
     assert.equal(r2.success, true);
     assert.equal(r2.results[0].kind, 'stack_role');
     assert.equal(r2.results[0].role_id, rolledRoleId);
@@ -112,13 +114,13 @@ describe('Tier 1 - Phase 4+ Multi-Perk Roles, Role Gacha, Quests/Tower, Leaderbo
     assert.equal(diffDays, 30, `Expected +30 days stacked, got ${diffDays}`);
 
     // Roll 3: SAME role, duration Permanent (0.01 -> dRoll=1 -> < 2 => permanent) => MUST upgrade to permanent!
-    const r3 = await rollGacha(USER_A, { pool: 'role', count: 1, rng: seq([0.8, 0.0, 0.01]) });
+    const r3 = await rollGacha(USER_A, { pool: 'role', count: 1, skipDarkHand: true, rng: seq([0.8, 0.0, 0.01]) });
     assert.equal(r3.success, true);
     assert.equal(r3.results[0].kind, 'upgrade_permanent');
     assert.equal(r3.results[0].is_permanent, true);
 
     // Roll 4: SAME role again when already permanent => MUST refund Linh Thạch!
-    const r4 = await rollGacha(USER_A, { pool: 'role', count: 1, rng: seq([0.8, 0.0, 0.5]) });
+    const r4 = await rollGacha(USER_A, { pool: 'role', count: 1, skipDarkHand: true, rng: seq([0.8, 0.0, 0.5]) });
     assert.equal(r4.success, true);
     assert.equal(r4.results[0].kind, 'duplicate_role_refund');
     assert.ok(r4.refund_linh_thach > 0);
@@ -139,16 +141,16 @@ describe('Tier 1 - Phase 4+ Multi-Perk Roles, Role Gacha, Quests/Tower, Leaderbo
       equipped_slot: 1,
     });
 
-    // Daily with Lv.35(+10% level) + Vạn Bảo Tài Thần(+35%) = +45% over base (rng=0 -> base=40 => 58 LT)
+    // Daily with Lv.35(+10% level) + Thiên Kim Vạn Bảo Các Chủ(+35%) + Starter Pet Bond Tier 1 (+1.5%) = +46.5% over base (rng=0 -> base=DAILY_BASE_MIN)
     const dailyRes = await claimDaily(USER_B, { rng: () => 0 });
     assert.equal(dailyRes.success, true);
     assert.equal(dailyRes.role_bonus_pct, 45);
-    assert.equal(dailyRes.reward, Math.round(40 * (1 + 0.45)));
+    assert.equal(dailyRes.reward, Math.round(DAILY_BASE_MIN * (1 + 0.45 + 0.015)));
 
-    // Roll cost -10%: 50 -> 45 LT
+    // Roll cost -10%: ROLL_SINGLE_COST (80) -> 72 LT
     const rollRes = await rollGacha(USER_B, { pool: 'equipment', count: 1, rng: () => 0.8 });
     assert.equal(rollRes.success, true);
-    assert.equal(rollRes.cost, 45);
+    assert.equal(rollRes.cost, Math.round(ROLL_SINGLE_COST * 0.9));
 
     // Shop preview & buy ring_common (base 500 -> -10% = 450 LT)
     const prevRes = await testServer.fetch('/api/shop/preview', {
@@ -241,7 +243,9 @@ describe('Tier 1 - Phase 4+ Multi-Perk Roles, Role Gacha, Quests/Tower, Leaderbo
     const srj = await statusReady.json();
     assert.equal(srj.all_completed, true);
     assert.equal(srj.can_claim, true);
-    const expectedTotalLt = srj.quests.reduce((sum, q) => sum + Number(q.reward_lt || 0), 0) + DAILY_QUEST_REWARD_LT;
+    const expectedTotalLt = Math.round(
+      (srj.quests.reduce((sum, q) => sum + Number(q.reward_lt || 0), 0) + DAILY_QUEST_REWARD_LT) * 1.015,
+    );
 
     const claimOk = await testServer.fetch('/api/quest/claim', {
       method: 'POST',
@@ -391,13 +395,13 @@ describe('Tier 1 - Phase 4+ Multi-Perk Roles, Role Gacha, Quests/Tower, Leaderbo
     const res = await testServer.fetch('/api/economy/roll', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId: USER_A, pool: 'pet', count: 1 }),
+      body: JSON.stringify({ userId: USER_A, pool: 'pet', count: 1, skipDarkHand: true, useTicket: false }),
     });
     assert.equal(res.status, 400);
     const j = await res.json();
     assert.equal(j.error, 'INSUFFICIENT_LINH_THACH');
     assert.equal(j.count, 1);
-    assert.equal(j.cost, 50);
+    assert.equal(j.cost, ROLL_SINGLE_COST);
     assert.equal(j.linh_thach_fmt, '0');
     assert.equal(j.refund_linh_thach, 0);
     assert.equal(j.bonus_star_stones, 0);

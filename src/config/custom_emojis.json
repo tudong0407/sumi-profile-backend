@@ -8578,5 +8578,11 @@
     "name": "fish_feed_mythic",
     "animated": false,
     "tag": "<:fish_feed_mythic:1578802807912407070>"
+  },
+  "supreme_role_box_30d": {
+    "id": "1579212374508830780",
+    "name": "supreme_role_box_30d",
+    "animated": false,
+    "tag": "<:supreme_role_box_30d:1579212374508830780>"
   }
 }
