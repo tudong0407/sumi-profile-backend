@@ -74,9 +74,29 @@ import {
   FISHING_BAIT_BY_ID,
   FISH_CATALOG,
   FISH_BY_ID,
+  FISH_RARITY_META,
   getFishingGoldenHourInfo,
   computeAquariumBuffs,
 } from '../data/v22FishingCatalog.js';
+import {
+  POND_MAX_SLOTS,
+  POND_STARTER_FREE_SLOTS,
+  POND_MAX_OFFSPRING_PER_SLOT,
+  POND_STARVE_GRACE_HOURS,
+  POND_EXCHANGE_DAILY_LT_HARD_CAP,
+  POND_EXCHANGE_DAILY_NP_HARD_CAP,
+  POND_FEED_BY_ID,
+} from '../data/v23FishPondCatalog.js';
+import {
+  settlePondSlotsState,
+  normalizePondHarvest,
+  normalizeDailyPondExchangeCounters,
+} from './fishPondService.js';
+import {
+  TEAM_TOWER_MAX_FLOOR,
+  TEAM_TOWER_DAILY_ATTEMPTS,
+  TEAM_TOWER_DAILY_RESET_LIMIT,
+} from './teamTowerService.js';
 
 const VN_OFFSET_MS = 7 * 3600000;
 const HOUR_MS = 3600000;
@@ -771,7 +791,156 @@ function normalizeWikiFishBag(rawBag) {
   });
 }
 
-function buildFishingSection({ fishingProfile, fishDexRows = [], now }) {
+function buildFishingPondSection({ fishingProfile, user = null, now }) {
+  const todayKey = getQuanliVnDateKey(now);
+  const fp = fishingProfile || {};
+  const hasExplicitAliasUnlocked = fp.pond_slots_unlocked === undefined && fp.pond_unlocked_slots !== undefined;
+  const rawUnlockedField = fp.pond_slots_unlocked ?? fp.pond_unlocked_slots;
+
+  const normalizedProfile = {
+    ...fp,
+    pond_slots_unlocked: rawUnlockedField ?? POND_STARTER_FREE_SLOTS,
+    pond_exchange_date: fp.pond_exchange_date ?? fp.pond_daily_day_key ?? null,
+    pond_exchange_lt_today: fp.pond_exchange_lt_today ?? fp.pond_daily_lt_earned ?? 0,
+    pond_exchange_np_today: fp.pond_exchange_np_today ?? fp.pond_daily_np_earned ?? 0,
+  };
+
+  // Pure in-memory projection at `now` (ZERO DB writes, deterministic no-new-shimmer rng for preview)
+  const settled = settlePondSlotsState(normalizedProfile, user, now, () => 0.99);
+
+  let maxOccupiedSlot = 0;
+  for (const sl of settled.slots) {
+    if ((sl.fish_id && Number(sl.broodstock_qty || 0) > 0) || sl.just_died) {
+      maxOccupiedSlot = Math.max(maxOccupiedSlot, Number(sl.slot_index || 0));
+    }
+  }
+  const rawExplicitNum = rawUnlockedField !== undefined && rawUnlockedField !== null
+    ? Math.max(0, Math.min(POND_MAX_SLOTS, Math.floor(Number(rawUnlockedField) || 0)))
+    : 0;
+
+  let unlockedSlots = settled.gate.effectiveUnlockedSlots;
+  if (unlockedSlots <= 0) {
+    if (maxOccupiedSlot > 0) {
+      unlockedSlots = Math.max(settled.gate.rawDbUnlocked, maxOccupiedSlot);
+    } else if (rawExplicitNum > POND_STARTER_FREE_SLOTS || (hasExplicitAliasUnlocked && rawExplicitNum > 0)) {
+      unlockedSlots = rawExplicitNum;
+    }
+  }
+
+  const dailyEx = normalizeDailyPondExchangeCounters(normalizedProfile, todayKey);
+  const harvestMap = normalizePondHarvest(fp.pond_harvest_json);
+  let harvestBagQty = 0;
+  let harvestBagShimmerQty = 0;
+  for (const h of Object.values(harvestMap)) {
+    harvestBagQty += Number(h?.qty || 0);
+    harvestBagShimmerQty += Number(h?.shimmer_qty || 0);
+  }
+
+  const latestDeathBySlot = new Map();
+  for (const d of settled.deathLog || []) {
+    if (d?.slot_index) latestDeathBySlot.set(Number(d.slot_index), d);
+  }
+
+  let activeSlotsCount = 0;
+  let totalBroodstock = 0;
+  let totalOffspring = 0;
+  let totalShimmer = 0;
+
+  const slots = settled.slots.map((s, idx) => {
+    const slotIndex = idx + 1;
+    const unlocked = slotIndex <= unlockedSlots;
+    const isActive = unlocked && Boolean(s.fish_id) && Number(s.broodstock_qty || 0) > 0;
+    const fishMeta = isActive ? (FISH_BY_ID[s.fish_id] || null) : null;
+    const rk = fishMeta?.rarity_key || null;
+    const rarityLabel = rk ? (FISH_RARITY_META[rk]?.label || fishMeta?.rarity || rk) : null;
+    const seasonalMatch = Boolean(isActive && fishMeta?.season_id && fishMeta.season_id === settled.season.season_id);
+    const broodstockQty = isActive ? Number(s.broodstock_qty || 0) : 0;
+    const offspringQty = isActive ? Number(s.offspring_qty || 0) : 0;
+    const shimmerQty = isActive ? Number(s.shimmer_offspring_qty || 0) : 0;
+    const feedId = isActive ? (s.feed_id || null) : null;
+    const feedName = feedId ? (POND_FEED_BY_ID[feedId]?.name || feedId) : null;
+    const feedHoursRem = isActive ? Number(Number(s.feed_hours_remaining || 0).toFixed(2)) : 0;
+    const starvedHours = isActive ? Number(Number(s.starved_hours || 0).toFixed(2)) : 0;
+    const acclimPct = isActive ? Number(Number(s.acclimation_pct || 0).toFixed(2)) : 0;
+
+    let lastDeath = null;
+    if (unlocked && !isActive) {
+      const d = latestDeathBySlot.get(slotIndex);
+      if (d) {
+        const diedMs = Number(d.died_at_ms || (d.died_at ? new Date(d.died_at).getTime() : 0));
+        const clearedMs = Number(s.last_cleared_at_ms || 0);
+        if (diedMs >= clearedMs) {
+          lastDeath = d;
+        }
+      }
+    }
+
+    let status = 'locked';
+    if (!unlocked) {
+      status = 'locked';
+    } else if (!isActive) {
+      status = s.just_died ? 'died' : 'empty';
+    } else if (starvedHours >= POND_STARVE_GRACE_HOURS) {
+      status = 'starving_critical';
+    } else if (starvedHours > 0) {
+      status = 'starving';
+    } else if (offspringQty >= POND_MAX_OFFSPRING_PER_SLOT) {
+      status = 'full';
+    } else {
+      status = 'breeding';
+    }
+
+    if (isActive) {
+      activeSlotsCount += 1;
+      totalBroodstock += broodstockQty;
+      totalOffspring += offspringQty;
+      totalShimmer += shimmerQty;
+    }
+
+    return {
+      slot_index: slotIndex,
+      unlocked,
+      fish_id: isActive ? s.fish_id : null,
+      fish_name: fishMeta?.name || null,
+      rarity_key: rk,
+      rarity_label: rarityLabel,
+      broodstock_qty: broodstockQty,
+      offspring_qty: offspringQty,
+      shimmer_offspring_qty: shimmerQty,
+      feed_id: feedId,
+      feed_name: feedName,
+      feed_hours_remaining: feedHoursRem,
+      starved_hours: starvedHours,
+      acclimation_pct: acclimPct,
+      seasonal_match: seasonalMatch,
+      status,
+      just_died: Boolean(s.just_died),
+      last_death: lastDeath,
+    };
+  });
+
+  return {
+    unlocked_slots: unlockedSlots,
+    max_slots: POND_MAX_SLOTS,
+    active_slots: activeSlotsCount,
+    total_broodstock: totalBroodstock,
+    total_offspring: totalOffspring,
+    total_shimmer: totalShimmer,
+    max_offspring_per_slot: POND_MAX_OFFSPRING_PER_SLOT,
+    daily_lt_earned: dailyEx.ltToday,
+    daily_lt_cap: POND_EXCHANGE_DAILY_LT_HARD_CAP,
+    daily_np_earned: dailyEx.npToday,
+    daily_np_cap: POND_EXCHANGE_DAILY_NP_HARD_CAP,
+    harvest_bag_qty: harvestBagQty,
+    harvest_bag_shimmer_qty: harvestBagShimmerQty,
+    season_id: settled.season.season_id,
+    season_name: settled.season.name,
+    day_key: todayKey,
+    slots,
+  };
+}
+
+function buildFishingSection({ fishingProfile, fishDexRows = [], user = null, now }) {
   const nowMs = now.getTime();
   const todayKey = getQuanliVnDateKey(now);
   const fp = fishingProfile || {};
@@ -857,13 +1026,18 @@ function buildFishingSection({ fishingProfile, fishDexRows = [], now }) {
         pvp_stat_pct: 0,
       },
     },
+    pond: buildFishingPondSection({ fishingProfile, user, now }),
     golden_hour: getFishingGoldenHourInfo(now),
   };
 }
 
 const TOURNAMENT_DAILY_MAX_RUNS = 2;
+const TOURNAMENT_RESET_MAX_DAILY = 1;
+const TOURNAMENT_RESET_MAX_WEEKLY = 2;
 const TOURNAMENT_MAX_STAGE = 30;
 const TOURNAMENT_LT_HARD_CAP = 15000;
+const DUNGEON_DAILY_BASE_RUNS = 2;
+const DUNGEON_RESET_MAX_DAILY = 1;
 const ENDED_TOURNAMENT_STATUSES = new Set([
   'completed',
   'cashed_out',
@@ -875,23 +1049,85 @@ const ENDED_TOURNAMENT_STATUSES = new Set([
   'cancelled',
 ]);
 
+function buildTeamTowerSection(teamTowerRow, now) {
+  const todayKey = getQuanliVnDateKey(now);
+  const floor = Math.max(0, Math.min(TEAM_TOWER_MAX_FLOOR, Math.floor(Number(teamTowerRow?.team_tower_floor || 0))));
+  const totalClears = Math.max(0, Math.floor(Number(teamTowerRow?.total_clears || 0)));
+  const sameAttemptDay = String(teamTowerRow?.team_tower_attempts_date || '') === todayKey;
+  const sameResetDay = String(teamTowerRow?.resets_date || '') === todayKey;
+  const resetsUsedToday = sameResetDay ? Math.max(0, Math.floor(Number(teamTowerRow?.resets_used_today || 0))) : 0;
+  const attemptsMax = TEAM_TOWER_DAILY_ATTEMPTS + resetsUsedToday * TEAM_TOWER_DAILY_ATTEMPTS;
+  const attemptsUsed = sameAttemptDay ? Math.max(0, Math.floor(Number(teamTowerRow?.team_tower_attempts_today || 0))) : 0;
+  const attemptsRemaining = Math.max(0, attemptsMax - attemptsUsed);
+  const lineupPetCount = [
+    teamTowerRow?.slot1_pet_id,
+    teamTowerRow?.slot2_pet_id,
+    teamTowerRow?.slot3_pet_id,
+  ].filter((id) => id !== null && id !== undefined && String(id).trim() !== '').length;
+
+  return {
+    floor,
+    max_floor: TEAM_TOWER_MAX_FLOOR,
+    total_clears: totalClears,
+    date_key: todayKey,
+    attempts_used: attemptsUsed,
+    attempts_max: attemptsMax,
+    attempts_remaining: attemptsRemaining,
+    resets_used_today: resetsUsedToday,
+    resets_max_daily: TEAM_TOWER_DAILY_RESET_LIMIT,
+    can_reset_today: floor < TEAM_TOWER_MAX_FLOOR && resetsUsedToday < TEAM_TOWER_DAILY_RESET_LIMIT,
+    lineup_pet_count: lineupPetCount,
+  };
+}
+
+function buildDungeonSection(questRow, dungeonTodayRows = [], now) {
+  const todayKey = getQuanliVnDateKey(now);
+  const sameBonusDay = String(questRow?.dungeon_bonus_date || '') === todayKey;
+  const bonusRunsToday = sameBonusDay ? Math.max(0, Math.floor(Number(questRow?.dungeon_bonus_runs || 0))) : 0;
+  const resetsUsedToday = sameBonusDay ? Math.max(0, Math.floor(Number(questRow?.dungeon_resets_today || 0))) : 0;
+  const runsUsedToday = Array.isArray(dungeonTodayRows) ? dungeonTodayRows.length : 0;
+  const runsMax = DUNGEON_DAILY_BASE_RUNS + bonusRunsToday;
+
+  return {
+    date_key: todayKey,
+    runs_used: runsUsedToday,
+    runs_max: runsMax,
+    runs_remaining: Math.max(0, runsMax - runsUsedToday),
+    bonus_runs_today: bonusRunsToday,
+    resets_used_today: resetsUsedToday,
+    resets_max_daily: DUNGEON_RESET_MAX_DAILY,
+  };
+}
+
 function buildTournamentSection({ dailyRows = [], participantRows = [], runRows = [], cleanId, now }) {
   const nowMs = now.getTime();
   const todayKey = getQuanliVnDateKey(now);
+  const weekKey = getQuanliWeekKey(now);
 
   let runsUsedToday = 0;
+  let resetsUsedToday = 0;
   let todayBestStage = 0;
   let bestStageAllTime = 0;
+  let weekResetSum = 0;
+  let weekResetMaxStored = 0;
 
   for (const row of dailyRows || []) {
     if (!row || typeof row !== 'object') continue;
     const bs = Math.max(0, Math.min(TOURNAMENT_MAX_STAGE, Math.floor(Number(row.best_stage || 0))));
     if (bs > bestStageAllTime) bestStageAllTime = bs;
+    const rowResets = Math.max(0, Math.floor(Number(row.resets_used || 0)));
     if (String(row.date_key || '') === todayKey) {
       runsUsedToday = Math.max(0, Math.floor(Number(row.runs_used || 0)));
+      resetsUsedToday = rowResets;
       todayBestStage = Math.max(todayBestStage, bs);
     }
+    if (String(row.weekly_reset_key || '') === weekKey) {
+      weekResetSum += rowResets;
+      weekResetMaxStored = Math.max(weekResetMaxStored, Math.max(0, Math.floor(Number(row.weekly_resets_used || 0))));
+    }
   }
+  const weeklyResetsUsed = Math.max(weekResetSum, weekResetMaxStored);
+  const runsMaxToday = TOURNAMENT_DAILY_MAX_RUNS + resetsUsedToday;
 
   const partByRunId = new Map();
   for (const p of participantRows || []) {
@@ -935,9 +1171,14 @@ function buildTournamentSection({ dailyRows = [], participantRows = [], runRows 
   return {
     date_key: todayKey,
     runs_used: runsUsedToday,
-    runs_max: TOURNAMENT_DAILY_MAX_RUNS,
-    max_runs: TOURNAMENT_DAILY_MAX_RUNS,
-    runs_remaining: Math.max(0, TOURNAMENT_DAILY_MAX_RUNS - runsUsedToday),
+    runs_max: runsMaxToday,
+    max_runs: runsMaxToday,
+    runs_remaining: Math.max(0, runsMaxToday - runsUsedToday),
+    resets_used_today: resetsUsedToday,
+    resets_max_daily: TOURNAMENT_RESET_MAX_DAILY,
+    weekly_resets_used: weeklyResetsUsed,
+    weekly_resets_max: TOURNAMENT_RESET_MAX_WEEKLY,
+    weekly_reset_key: weekKey,
     best_stage: bestStageAllTime,
     today_best_stage: todayBestStage,
     max_stage: TOURNAMENT_MAX_STAGE,
@@ -1088,6 +1329,52 @@ function buildAlerts({ farm, alchemy, explorer, quanli, fishing, activePet, effe
         system: 'fishing',
         title: `Ngư Lung #${tr.trap_index} tại ${tr.ground_name} đã đầy cá`,
         detail: `Dùng /cauca để thu mẻ cá tự động 6h.`,
+      });
+    }
+  }
+
+  for (const sl of fishing?.pond?.slots || []) {
+    if (!sl.unlocked) continue;
+    if (sl.just_died) {
+      alerts.push({
+        level: 'danger',
+        system: 'fishing',
+        title: `Linh Ngư Trì Ô #${sl.slot_index} (${sl.last_death?.fish_name || 'Cá nuôi'}) đã chết đói`,
+        detail: `Ô cá bỏ đói quá 48h khiến độ Thích Nghi về 0% (Linh Ngư Trì không hỗ trợ Nghỉ Phép). Vào /cauca thả giống lại.`,
+      });
+      continue;
+    }
+    if (!sl.fish_id) continue;
+    if (sl.starved_hours > 0) {
+      if (sl.starved_hours >= POND_STARVE_GRACE_HOURS) {
+        alerts.push({
+          level: 'danger',
+          system: 'fishing',
+          title: `Linh Ngư Trì Ô #${sl.slot_index} (${sl.fish_name}) đang chết dần (${sl.starved_hours.toFixed(1)}h đói)`,
+          detail: `Đã quá 48h bỏ đói, bị trừ -25%/ngày Thích Nghi (còn ${Math.round(sl.acclimation_pct)}%) và sẽ chết sạch ô ở 0%. Cho ăn ngay tại /cauca!`,
+        });
+      } else if (sl.starved_hours >= 24) {
+        alerts.push({
+          level: 'danger',
+          system: 'fishing',
+          title: `Linh Ngư Trì Ô #${sl.slot_index} (${sl.fish_name}) bỏ đói ${sl.starved_hours.toFixed(1)}h`,
+          detail: `Sắp chạm ngưỡng 48h (-25%/ngày Thích Nghi dẫn tới chết cá, không hỗ trợ Nghỉ Phép). Vào /cauca rải thức ăn ngay!`,
+        });
+      } else {
+        alerts.push({
+          level: 'warn',
+          system: 'fishing',
+          title: `Linh Ngư Trì Ô #${sl.slot_index} (${sl.fish_name}) hết thức ăn (${sl.starved_hours.toFixed(1)}h)`,
+          detail: `Ô đã tạm ngưng sinh sản; quá 48h sẽ giảm -25%/ngày Thích Nghi -> chết cá. Hãy cho ăn tại /cauca.`,
+        });
+      }
+    }
+    if (sl.offspring_qty >= POND_MAX_OFFSPRING_PER_SLOT) {
+      alerts.push({
+        level: 'info',
+        system: 'fishing',
+        title: `Linh Ngư Trì Ô #${sl.slot_index} (${sl.fish_name}) đã đầy cá con (${sl.offspring_qty}/${POND_MAX_OFFSPRING_PER_SLOT})`,
+        detail: `Đã đầy trần ${POND_MAX_OFFSPRING_PER_SLOT} cá con${sl.shimmer_offspring_qty > 0 ? ` (${sl.shimmer_offspring_qty} Ánh Kim)` : ''}. Vào /cauca thu hoạch và đổi tại /exchange fish.`,
       });
     }
   }
@@ -1626,6 +1913,8 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
 
   let userRes = { data: null, error: null };
   let questsRes = { data: null, error: null };
+  let teamTowerRes = { data: null, error: null };
+  let dungeonRunsRes = { data: [], error: null };
   let petsRes = { data: [], error: null };
   let itemsRes = { data: [], error: null };
   let domainsRes = { data: [], error: null };
@@ -1649,9 +1938,12 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
   const poolMap = new Map();
 
   if (sb) {
+    const todayKey = getQuanliVnDateKey(now);
     [
       userRes,
       questsRes,
+      teamTowerRes,
+      dungeonRunsRes,
       petsRes,
       itemsRes,
       domainsRes,
@@ -1672,7 +1964,9 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
       tournLeaderRunsRes,
     ] = await Promise.all([
       safeSelect(sb.from('users').select('*').eq('user_id', cleanId).maybeSingle()),
-      safeSelect(sb.from('user_quests').select('tower_floor').eq('user_id', cleanId).maybeSingle()),
+      safeSelect(sb.from('user_quests').select('*').eq('user_id', cleanId).maybeSingle()),
+      safeSelect(sb.from('user_team_tower').select('*').eq('user_id', cleanId).maybeSingle()),
+      safeSelect(sb.from('dungeon_runs').select('id, date_key, run_number, status').eq('user_id', cleanId).eq('date_key', todayKey)),
       safeSelect(sb.from('user_pets').select('*').eq('user_id', cleanId)),
       safeSelect(sb.from('user_pet_items').select('*').eq('user_id', cleanId)),
       safeSelect(sb.from('user_domains').select('*').eq('user_id', cleanId)),
@@ -1806,8 +2100,11 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
   const fishing = buildFishingSection({
     fishingProfile,
     fishDexRows,
+    user,
     now,
   });
+  const team_tower = buildTeamTowerSection(teamTowerRes.data || null, now);
+  const dungeon = buildDungeonSection(questsRes.data || null, dungeonRunsRes.data || [], now);
   const tournament = buildTournamentSection({
     dailyRows: Array.isArray(tournDailyRes.data) ? tournDailyRes.data : (tournDailyRes.data ? [tournDailyRes.data] : []),
     participantRows: Array.isArray(tournPartRes.data) ? tournPartRes.data : (tournPartRes.data ? [tournPartRes.data] : []),
@@ -1906,6 +2203,7 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
       red_gold_crystals: Number(user?.red_gold_crystals || 0),
       power_score: livePowerScore,
       tower_floor: towerFloor,
+      team_tower_floor: team_tower.floor,
       active_loadout_slot: Number(user?.active_loadout_slot || 1),
       avatar_frame: user?.avatar_frame || 'default',
       marry_user_id: user?.marry_user_id || null,
@@ -1943,6 +2241,8 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
     explorer,
     quanli,
     fishing,
+    team_tower,
+    dungeon,
     tournament,
     codex,
     tower_advisor,

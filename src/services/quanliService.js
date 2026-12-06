@@ -71,7 +71,7 @@ import {
 import { em, uiEm, petEmoji, tierEmoji } from '../config/emojiHelper.js';
 import { sanitizeUserId, ensureUserInitialized, pickCleanDisplayValue } from './profileService.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
-import { trackQuestActivity } from './questService.js';
+import { trackQuestActivity, __getQuestTestState } from './questService.js';
 import { recordClanWarScore } from './clanService.js';
 import { computeBondTierState } from '../data/v18PetBondCatalog.js';
 import { AQUARIUM_MAX_SLOTS, FISH_BY_ID, FISH_RARITY_META, computeAquariumBuffs } from '../data/v22FishingCatalog.js';
@@ -160,8 +160,27 @@ const memQuanliStore = {
   clans: new Map(),
   fishingProfiles: new Map(),
   questCalls: [],
+  manualQuestCalls: [],
   clanWarCalls: [],
 };
+
+let questActivityTracker = trackQuestActivity;
+
+export function __setTrackQuestActivityForQuanli(fn) {
+  questActivityTracker = typeof fn === 'function' ? fn : trackQuestActivity;
+}
+
+async function recordManualQuanliQuestActivity(uid, action, now, options = {}) {
+  const dayKey = getQuanliVnDateKey(now);
+  memQuanliStore.manualQuestCalls.push({ userId: uid, action, dayKey, quanliDelta: 1 });
+  const tracker = typeof options?.trackQuestActivity === 'function'
+    ? options.trackQuestActivity
+    : questActivityTracker;
+  const shouldInvokeDefault = Boolean(supabase) || __getQuestTestState(uid) !== null;
+  if (tracker !== trackQuestActivity || shouldInvokeDefault) {
+    await tracker(uid, { quanliDelta: 1, now }).catch(() => {});
+  }
+}
 
 function makeDefaultProfile(userId) {
   return {
@@ -208,7 +227,9 @@ export function __resetQuanliTestStore(seedUsers = null) {
   memQuanliStore.clans.clear();
   memQuanliStore.fishingProfiles.clear();
   memQuanliStore.questCalls.length = 0;
+  memQuanliStore.manualQuestCalls.length = 0;
   memQuanliStore.clanWarCalls.length = 0;
+  questActivityTracker = trackQuestActivity;
   nextMemShopId = 1;
   nextMemPetId = 1001;
 
@@ -348,6 +369,7 @@ export function __getQuanliTestState(userId = null) {
       profiles: Object.fromEntries(memQuanliStore.profiles.entries()),
       pools: Object.fromEntries(memQuanliStore.pools.entries()),
       questCalls: [...memQuanliStore.questCalls],
+      manualQuestCalls: [...memQuanliStore.manualQuestCalls],
       clanWarCalls: [...memQuanliStore.clanWarCalls],
     };
   }
@@ -369,6 +391,7 @@ export function __getQuanliTestState(userId = null) {
     frames: Array.from(memQuanliStore.frames.get(uid) || []),
     pools: Object.fromEntries(memQuanliStore.pools.entries()),
     questCalls: [...memQuanliStore.questCalls],
+    manualQuestCalls: [...memQuanliStore.manualQuestCalls],
     clanWarCalls: [...memQuanliStore.clanWarCalls],
   };
 }
@@ -1506,6 +1529,9 @@ export async function claimShopRevenue(userId, shopOrSlot = null, options = {}) 
     }
 
     const gbRewards = await syncGuestbookRewards(uid, profile.guestbook_json, profile.unlocked_merchant_titles);
+    if (totalClaimedLt > 0) {
+      await recordManualQuanliQuestActivity(uid, 'claim_shop_revenue', now, options);
+    }
 
     return {
       success: true,
@@ -2133,6 +2159,8 @@ export async function supplyShop(userId, shopOrSlot, tier = 1, paymentMethod = '
       shop.supply_expires_at = expIso;
     }
 
+    await recordManualQuanliQuestActivity(uid, 'supply_shop', now, options);
+
     return {
       success: true,
       status: 200,
@@ -2271,6 +2299,7 @@ export async function depositPetWallet(userId, amountLt, petId = null, options =
       pet.grace_free_lt = inGrace ? (Number(pet.grace_free_lt || 0) + amt) : amt;
       pet.last_deposit_at = now.toISOString();
       await invalidateDungeonCacheSafe(uid);
+      await recordManualQuanliQuestActivity(uid, 'deposit_pet_wallet', now, options);
       return {
         success: true,
         status: 200,
@@ -2302,6 +2331,7 @@ export async function depositPetWallet(userId, amountLt, petId = null, options =
     }
 
     await invalidateDungeonCacheSafe(uid);
+    await recordManualQuanliQuestActivity(uid, 'deposit_pet_wallet', now, options);
     return {
       success: true,
       status: 200,
@@ -2773,7 +2803,12 @@ export async function settleActivePetShoppingAndDiscontent(userId, options = {})
           }
           // Non-soft-lock quest tracking hook (Tier B #5)
           memQuanliStore.questCalls.push({ userId: uid, dayKey, quanliDelta: 1, topUpAmt });
-          await trackQuestActivity(uid, { quanliDelta: 1, now }).catch(() => {});
+          const autoTracker = typeof options?.trackQuestActivity === 'function'
+            ? options.trackQuestActivity
+            : questActivityTracker;
+          if (autoTracker !== trackQuestActivity || Boolean(supabase) || __getQuestTestState(uid) !== null) {
+            await autoTracker(uid, { quanliDelta: 1, now }).catch(() => {});
+          }
         } else if (supabase) {
           await supabase.from('user_pets').update({ auto_allowance_last_date: dayKey }).eq('pet_id', pet.pet_id);
           pet.auto_allowance_last_date = dayKey;
@@ -3622,6 +3657,8 @@ export async function maintainShop(userId, shopOrSlot = null, options = {}) {
       }
     }
 
+    await recordManualQuanliQuestActivity(uid, 'maintain_shop', now, options);
+
     return {
       success: true,
       status: 200,
@@ -4157,6 +4194,7 @@ async function executeFestivalPromoShiftUnlocked(uid, user, profile, pets, shops
   }
 
   const crossDrop = await rollQuanliActiveShiftCrossDrop(uid, opts);
+  await recordManualQuanliQuestActivity(uid, 'resolve_active_shift', now, opts);
   const totalDurHours = Number(((nextPromoMs - nowMs) / HOUR_MS).toFixed(1));
   const msg = [
     `${em('ql_shift_festival_drum', em('su_sparkle'))} **QUẢNG BÁ LỄ HỘI PHỐ THÀNH CÔNG!**`,
@@ -4631,6 +4669,7 @@ export async function resolveQuanliActiveShift(userId, choiceIndex = 0, opts = {
     }
 
     const crossDrop = isCorrect ? await rollQuanliActiveShiftCrossDrop(uid, opts) : null;
+    await recordManualQuanliQuestActivity(uid, 'resolve_active_shift', now, opts);
 
     const iconKey = shiftType === 'chef' ? 'ql_shift_chef' : 'ql_shift_vip_tea';
     const rightChoiceText = pending.choices?.[pending.correctIdx] || '';

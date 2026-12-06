@@ -4204,7 +4204,7 @@ export async function enchantTarget(userId, rawTypeOrPayload, rawTargetArg = '',
         status: 400,
         error: 'ALREADY_MAX_GRADE',
         enchant_grade: currentGrade,
-        message: `${targetIcon} ${gradeEmoji('S')} **${targetName}** đã đạt Phẩm Chất Khắc Ấn tối thượng **Hạng S (+40% chỉ số)** rồi!`,
+        message: `${targetIcon} ${gradeEmoji('S')} **${targetName}** đã đạt Phẩm Chất Khắc Ấn tối thượng **Hạng S (+50% chỉ số)** rồi!`,
       };
     }
 
@@ -4354,7 +4354,7 @@ export async function enchantTarget(userId, rawTypeOrPayload, rawTargetArg = '',
           `${em('su_sparkle')} **KHẮC ẤN ĐỘT PHÁ THÀNH CÔNG!**`,
           `• ${targetIcon} **${targetName}**: ${gradeEmoji(currentGrade)} **Hạng ${currentGrade}** (+${oldBonus}%) → ${gradeEmoji(newGrade)} **Hạng ${newGrade}** (**+${newBonus}% chỉ số gốc**)!`,
           `• Tiêu hao: **-${quote.stones}** ${em('enchant_stone')} (${remainingStones} còn lại) • **-${quote.lt.toLocaleString('vi-VN')}** ${em('su_linhthach')} (${remainingLt.toLocaleString('vi-VN')} LT)`,
-          nextQuote ? `• Lượt kế (**${newGrade} → ${nextQuote.to}**): Tỉ lệ **${nextQuote.effectiveRate}%** (${nextQuote.stones} Đá + ${nextQuote.lt} LT).` : `• ${gradeEmoji('S')} **ĐÃ ĐẠT ĐỈNH CAO HẠNG S (+40%)!**`,
+          nextQuote ? `• Lượt kế (**${newGrade} → ${nextQuote.to}**): Tỉ lệ **${nextQuote.effectiveRate}%** (${nextQuote.stones} Đá + ${nextQuote.lt} LT).` : `• ${gradeEmoji('S')} **ĐÃ ĐẠT ĐỈNH CAO HẠNG S (+50%)!**`,
         ].join('\n')
       : [
           `${em('enchant_stone')} **Khắc Ấn Thất Bại — Không Tụt Hạng!**`,
