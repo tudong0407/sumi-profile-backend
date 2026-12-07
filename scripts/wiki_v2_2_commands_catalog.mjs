@@ -210,7 +210,7 @@ export function buildCommandsCatalog() {
       name: '/updates',
       group: 'Cơ Bản & Hồ Sơ',
       usage: '/updates',
-      description: 'Xem nhật ký cập nhật các phiên bản SuMi Family (mới nhất v2.3 — Linh Ngư Trì, Thẻ Reset Đa Chế Độ & Nhiễm Nhiễm AI • +2.000 LT + 3× Cám Linh Thảo), lật từng trang chi tiết tính năng, chọn lại lịch sử từ v1.1 đến v2.3 và bấm nhận Quà Cập Nhật.',
+      description: 'Xem nhật ký cập nhật các phiên bản SuMi Family (mới nhất v2.4 — Đại Cải Tổ 65 Role Quyền Năng, 5 Role Chí Tôn & Chiết Hạn 2:1 • +2.000 LT), lật từng trang chi tiết tính năng, chọn lại lịch sử từ v1.1 đến v2.4 và bấm nhận Quà Cập Nhật.',
       guide: '/guides/#changelogs',
       kpi: {
         cooldown: 'Không khóa',
@@ -220,10 +220,10 @@ export function buildCommandsCatalog() {
       },
       params: [],
       components: [
-        { label: 'Xác Nhận Đã Đọc & Nhận Quà v2.3', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Nhận quà cập nhật v2.3 (+2.000 LT • +3× Cám Linh Thảo) và mở khóa cổng Update Ack Gate cho toàn bộ lệnh gameplay.' },
-        { label: 'Trang 1/2 / Trang 2/2', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển trang trong bản cập nhật v2.3 chia 2 phần.' },
+        { label: 'Xác Nhận Đã Đọc & Nhận Quà v2.4', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Nhận quà cập nhật v2.4 (+2.000 LT) và mở khóa cổng Update Ack Gate cho toàn bộ lệnh gameplay.' },
+        { label: 'Trang 1/2 / Trang 2/2', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển trang trong bản cập nhật v2.4 chia 2 phần.' },
         { label: 'Mở Web Wiki SuMi', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở nhanh https://wiki.thodong.com/ trên trình duyệt.' },
-        { label: 'Xem lại lịch sử các phiên bản (v2.3 .. v1.1)...', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chọn xem lại nhật ký các phiên bản từ v1.1 đến v2.3.' },
+        { label: 'Xem lại lịch sử các phiên bản (v2.4 .. v1.1)...', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chọn xem lại nhật ký các phiên bản từ v1.1 đến v2.4.' },
       ],
       modals_storage: {
         modal_inputs: [],
@@ -231,7 +231,7 @@ export function buildCommandsCatalog() {
         ram_cache: 'CAS trên users.last_seen_update_version chống nhận quà đúp',
       },
       pitfalls: [
-        'Khi ra bản mới (v2.3), các lệnh gameplay sẽ hiện nút Xác Nhận Đã Đọc & Nhận Quà v2.3 trước 1 lần để đảm bảo bạn không bỏ lỡ phần thưởng.',
+        'Khi ra bản mới (v2.4), các lệnh gameplay sẽ hiện nút Xác Nhận Đã Đọc & Nhận Quà v2.4 trước 1 lần để đảm bảo bạn không bỏ lỡ phần thưởng.',
       ],
       related: ['wiki', 'profile', 'daily', 'tournament'],
       quick_steps: [
@@ -1223,7 +1223,7 @@ export function buildCommandsCatalog() {
         cooldown: 'Hạn chọn thẻ 90 giây/ải (quá giờ Đội Trưởng sang ải tự chọn Thẻ #1; >= 5 ải liên tiếp auto-pick đóng băng thưởng cá nhân)',
         daily_limit: '2 lượt / ngày / người (hỗ trợ thêm lượt qua Thẻ Reset Đấu Trường Lv.25+, tối đa 1/ngày & 2/tuần)',
         cost_tax: 'Miễn phí (trần cứng 15.000 LT/người/lượt sau mọi buff; 100% cô lập khỏi túi đồ thật)',
-        requirement: 'Đã xác nhận /updates v2.3',
+        requirement: 'Đã xác nhận /updates v2.4',
       },
       params: [],
       components: [
@@ -2586,7 +2586,7 @@ export function buildCommandsCatalog() {
   ];
 
   return {
-    version: '2.3',
+    version: '2.4',
     total: commands.length,
     commands,
   };

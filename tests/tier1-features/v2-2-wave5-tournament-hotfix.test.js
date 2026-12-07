@@ -1025,19 +1025,16 @@ test('7. Express /api/tournament/* HTTP routes & server.js / updateGateService m
   }
 
   __resetUpdateGateTestStore({
-    '900000000000000077': { linh_thach: 500, last_seen_update_version: '2.2' },
+    '900000000000000077': { linh_thach: 500, last_seen_update_version: '2.3' },
   });
   try {
     const standaloneGate = await checkUpdateGate('900000000000000077');
-    assert.equal(standaloneGate.version, '2.3');
-    const ackV23 = await acknowledgeUpdate('900000000000000077');
-    assert.equal(ackV23.success, true);
-    assert.equal(ackV23.granted_lt, 2000);
-    assert.equal(ackV23.acknowledged_version, '2.3');
-    assert.ok(
-      (ackV23.granted_items || []).some((it) => it.item_id === 'fish_feed_basic' && it.quantity === 3 && it.ignore_cap === true),
-      'v2.3 ack must grant 3x fish_feed_basic with ignore_cap',
-    );
+    assert.equal(standaloneGate.version, '2.4');
+    const ackV24 = await acknowledgeUpdate('900000000000000077');
+    assert.equal(ackV24.success, true);
+    assert.equal(ackV24.granted_lt, 2000);
+    assert.equal(ackV24.acknowledged_version, '2.4');
+    assert.deepEqual(ackV24.granted_items || [], []);
   } finally {
     __resetUpdateGateTestStore(null);
   }
@@ -1187,10 +1184,10 @@ test('7. Express /api/tournament/* HTTP routes & server.js / updateGateService m
 // TEST 8: /updates v2.3 & v2.2 Changelogs & BotGhost Wave 5 + Hotfix Offline Graphs
 // ============================================================================
 test('8. /updates v2.3 Changelog, BotGhost Wave 5 (/tournament, /updates) & Hotfix patchInvAndLuyendanWhoCanPress validation', () => {
-  // 8a. Changelog v2.3 + historical v2.2 integrity
-  assert.equal(LATEST_VERSION, '2.3');
-  assert.equal(CURRENT_UPDATE_VERSION, '2.3');
-  assert.equal(CHANGELOGS[0].version, '2.3');
+  // 8a. Changelog v2.4 + historical v2.3/v2.2 integrity
+  assert.equal(LATEST_VERSION, '2.4');
+  assert.equal(CURRENT_UPDATE_VERSION, '2.4');
+  assert.equal(CHANGELOGS[0].version, '2.4');
   assert.equal(V23_CHANGELOG.ack_reward_lt, 2000);
   assert.equal(V22_CHANGELOG.ack_reward_lt, 1500);
 
@@ -1363,7 +1360,7 @@ test('9. Wiki Sync: 71 commands, #tournament guide, wikiService, 100% read-only 
   const tournCmd = cmds.find((c) => (c.name || c.command) === '/tournament');
   assert.ok(tournCmd, 'Missing /tournament in commands.json');
   const updatesCmd = cmds.find((c) => (c.name || c.command) === '/updates');
-  assert.match(JSON.stringify(updatesCmd), /v2\.3/);
+  assert.match(JSON.stringify(updatesCmd), /v2\.4/);
 
   const guidesJson = JSON.parse(fs.readFileSync(path.join(WIKI_DATA_DIR, 'guides.json'), 'utf8'));
   assert.equal(guidesJson.tournament_showcase?.stages?.length, 30);
@@ -2674,7 +2671,7 @@ test('10. Hotfix Wave Resilience: routerCore 18s/10s/14s + safe error payload, a
       import http from 'node:http';
       const uid = '${loadoutUid}';
       const state = {
-        users: [{ user_id: uid, username: 'LoadoutBatcher', level: 80, exp: 0, linh_thach: 5000, active_loadout_slot: 1, last_seen_update_version: '2.3' }],
+        users: [{ user_id: uid, username: 'LoadoutBatcher', level: 80, exp: 0, linh_thach: 5000, active_loadout_slot: 1, last_seen_update_version: '2.4' }],
         user_pets: [
           { pet_id: 101, user_id: uid, pet_type: 'hoa_thach_nham_nham', pet_name: 'Nham Thú', is_active: true, status: 'ready', level: 50, star: 5, enchant_grade: 'C' },
           { pet_id: 102, user_id: uid, pet_type: 'bach_kim_ho_tu', pet_name: 'Hổ Tử', is_active: false, status: 'ready', level: 80, star: 8, enchant_grade: 'A' },

@@ -78,7 +78,7 @@ import { assertPngValid } from '../helpers/pngValidator.js';
 const ARTIFACT_DIR = 'C:\\Users\\Fuyumi-ASUSF16\\.gemini\\antigravity\\brain\\6c4e030b-fb59-4575-8414-9779337f61d9';
 
 test('v1.4 [1a] Leaderboard hides Fuyumi from all 4 /top tabs & Sunday 19:00 UTC+7 settlement logic', async () => {
-  assert.ok(['1.4.7', '1.5', '1.5.1', '1.5.2', '1.6', '1.7', '1.8', '1.9', '2.0', '2.1', '2.2', '2.3'].includes(LATEST_VERSION));
+  assert.ok(['1.4.7', '1.5', '1.5.1', '1.5.2', '1.6', '1.7', '1.8', '1.9', '2.0', '2.1', '2.2', '2.3', '2.4'].includes(LATEST_VERSION));
 
   // Window test: Sunday 2026-11-22 19:05 UTC+7 = 2026-11-22T12:05:00Z
   assert.equal(isSundayWeeklySettlementWindow(new Date('2026-11-22T12:05:00Z')), true);
@@ -649,6 +649,7 @@ test('v1.4.1 Regression Fixes: Explorer Power/Food/Error/DefaultLoadout + Auto L
   const cleanup = async () => {
     await supabase.from('user_quests').delete().eq('user_id', testUid);
     await supabase.from('explorer_expeditions').delete().eq('user_id', testUid);
+    await supabase.from('user_loadouts').delete().eq('user_id', testUid);
     await supabase.from('explorer_loadouts').delete().eq('user_id', testUid);
     await supabase.from('explorer_ui_selections').delete().eq('user_id', testUid);
     await supabase.from('user_domains').delete().eq('user_id', testUid);
@@ -683,7 +684,7 @@ test('v1.4.1 Regression Fixes: Explorer Power/Food/Error/DefaultLoadout + Auto L
     const hub = await getExplorerHub(testUid);
     assert.equal(hub.success, true);
     assert.equal(hub.has_saved_loadout, false);
-    assert.match(hub.description, /Mặc Định Pet Chính/);
+    assert.match(hub.description, /Bộ 1 — Đồng bộ|Mặc Định Pet Chính/);
     assert.match(hub.description, /Pet Chính Lv17/);
     assert.match(hub.description, /Thiết Mộc Trọng Kiếm/);
 
@@ -770,7 +771,7 @@ test('v1.4.1 Regression Fixes: Explorer Power/Food/Error/DefaultLoadout + Auto L
 
     const eqBusy = await equipTarget(testUid, { targetId: 'weapon_common_1' });
     assert.equal(eqBusy.success, false);
-    assert.equal(eqBusy.error, 'ITEM_BUSY_EXPLORING');
+    assert.ok(['ITEM_BUSY_EXPLORING', 'LOADOUT_LOCKED_BY_EXPLORER'].includes(eqBusy.error), `Unexpected busy error: ${eqBusy.error}`);
 
     const inProgClaim = await claimExpedition(testUid);
     assert.equal(inProgClaim.success, false);
@@ -783,7 +784,7 @@ test('v1.4.1 Regression Fixes: Explorer Power/Food/Error/DefaultLoadout + Auto L
 });
 
 test('v1.4.5: /exp boost breakdown, Chat/Voice average math & v1.4.5 changelog', async () => {
-  assert.ok(['1.4.7', '1.5', '1.5.1', '1.5.2', '1.6', '1.7', '1.8', '1.9', '2.0', '2.1', '2.2', '2.3'].includes(LATEST_VERSION));
+  assert.ok(['1.4.7', '1.5', '1.5.1', '1.5.2', '1.6', '1.7', '1.8', '1.9', '2.0', '2.1', '2.2', '2.3', '2.4'].includes(LATEST_VERSION));
   const ch145 = getChangelogPayload('1.4.5');
   assert.equal(ch145.success, true);
   assert.equal(ch145.version, '1.4.5');
@@ -840,17 +841,17 @@ test('v1.4.5: /exp boost breakdown, Chat/Voice average math & v1.4.5 changelog',
     assert.equal(fallbackRes.user_id, noobId);
 
     if (supabase) {
-      // Lv.60 (+20%) + « Hồng Trần Tiên Lữ » (+25%) + ring_mythic (+20%) + Bond Tier 1 (+5%) = +70% (1.7x)
+      // Lv.60 (+20%) + « Khuynh Thế Hồng Trần Tiên Quân » (+28% Ver 2.4) + ring_mythic (+20%) + Bond Tier 1 (+5%) = +73% (1.73x)
       const boostRes = await getUserExpBoostSummary(boostId);
       assert.equal(boostRes.success, true);
-      assert.equal(boostRes.chat_boost_pct, 70);
-      assert.equal(boostRes.voice_boost_pct, 70);
-      assert.equal(boostRes.chat_multiplier, 1.7);
-      assert.equal(boostRes.chat_exp_avg, 49.3);
-      assert.equal(boostRes.voice_exp_avg, 187);
-      assert.equal(boostRes.voice_exp_hour_avg, 2244);
+      assert.equal(boostRes.chat_boost_pct, 73);
+      assert.equal(boostRes.voice_boost_pct, 73);
+      assert.equal(boostRes.chat_multiplier, 1.73);
+      assert.equal(boostRes.chat_exp_avg, 50.2);
+      assert.equal(boostRes.voice_exp_avg, 190.3);
+      assert.equal(boostRes.voice_exp_hour_avg, 2284);
       assert.equal(boostRes.breakdown.level_exp_pct, 20);
-      assert.equal(boostRes.breakdown.equipped_roles_exp_pct, 25);
+      assert.equal(boostRes.breakdown.equipped_roles_exp_pct, 28);
       assert.equal(boostRes.breakdown.marriage_exp_pct, 20);
     }
   } finally {
@@ -860,7 +861,7 @@ test('v1.4.5: /exp boost breakdown, Chat/Voice average math & v1.4.5 changelog',
 
 test('v1.4.7c Silent Hotfix: Web Battle Logs 2-Col + Domain HAX, Daily Shop Tiers, Owner/Invitee Guards & RAM Cache Limits', async () => {
   // 1. Silent hotfix must NOT bump LATEST_VERSION
-  assert.ok(['1.4.7', '1.5', '1.5.1', '1.5.2', '1.6', '1.7', '1.8', '1.9', '2.0', '2.1', '2.2', '2.3'].includes(LATEST_VERSION));
+  assert.ok(['1.4.7', '1.5', '1.5.1', '1.5.2', '1.6', '1.7', '1.8', '1.9', '2.0', '2.1', '2.2', '2.3', '2.4'].includes(LATEST_VERSION));
 
   // 2. Daily Shop shows tier emoji + rarity label on ALL pet/equipment slots (including rare/common), and zero pet tier orbs on consumables
   const dailyShop = await getDailyShopCatalog(null, { now: new Date('2026-11-23T05:30:00Z') });

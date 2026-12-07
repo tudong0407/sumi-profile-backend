@@ -5,10 +5,67 @@
 
 import { em, gradeEmoji } from '../config/emojiHelper.js';
 
-export const LATEST_VERSION = '2.3';
+export const LATEST_VERSION = '2.4';
 export const CURRENT_UPDATE_VERSION = LATEST_VERSION;
 export const DEFAULT_UPDATE_ACK_REWARD_LT = 800;
 export const BIG_UPDATE_ACK_REWARD_LT = 3000;
+
+/**
+ * Đại Cập Nhật Ver 2.4 — « Đại Cải Tổ 65 Role Quyền Năng, 5 Role Chí Tôn & Chiết Hạn 2:1 »:
+ */
+export const V24_CHANGELOG = {
+  version: '2.4',
+  title: 'ĐẠI CẬP NHẬT v2.4 — « ĐẠI CẢI TỔ 65 ROLE QUYỀN NĂNG, 5 ROLE CHÍ TÔN & CHIẾT HẠN 2:1 »',
+  released_at: '2026-12-07',
+  color: '#f43f5e',
+  is_big_update: true,
+  ack_reward_lt: 2000,
+  ack_reward_bundle: {
+    linh_thach: 2000,
+    items: [],
+  },
+  ack_reward_summary: '+2.000 LT',
+  summary: 'Mở rộng 40 → 65 Role Quyền Năng với 65 Icon Role & App Emoji độc bản, dải màu Gradient 2 màu phân cấp (13 Role Hoist đỉnh bảng), nâng mạnh buff thực chiến cho 65/65 Role (LT /farm, /quanli, /explorer & Chiến Lực Pet tới +42%), khai mở 5 Role Chí Tôn (0.03% /roll + Hộp Role Chí Tôn 30 Ngày tại /shop_dacbiet) và ra mắt Chiết Hạn Đổi Role Cùng Cấp 2 : 1 ngay trong Hub /roles!',
+  pages: [
+    {
+      page: 1,
+      subtitle: 'Trang 1/2 — 65 Role Quyền Năng, 65 Icon Độc Bản, Gradient 2 Màu & Buff Kinh Tế / Chiến Lực',
+      sections: [
+        {
+          heading: `${em('role_icon_01_hong_mong_chi_ton', em('su_medal_role'))} 1. Mở Rộng 40 → 65 Role Quyền Năng, 65 Icon Độc Bản & Gradient 2 Màu`,
+          bullets: [
+            '**65 Role Quyền Năng Phân 5 Phẩm Cấp *(giữ nguyên 100% Role & hạn cũ)*:** `24` Phàm Phẩm *(bán lẻ trọn bộ 24 gói trong `/shop`)* • `16` Linh Phẩm • `12` Tiên Phẩm • `8` Thần Thoại • `5` **Chí Tôn**, phối tổ hợp quyền Discord sáng tạo & an toàn tuyệt đối.\n\u00A0\u00A0↳ **65 Biểu Tượng Role (`role.icon`) & 65 App Emoji Riêng:** Đã gắn trực tiếp từng huy hiệu riêng bên cạnh tên thành viên trên Discord, trong menu `/roles`, `/shop`, tra cứu `/info` *(kèm ảnh `512×512`)* và Web Wiki `wiki.thodong.com/#roles`.\n\u00A0\u00A0↳ **Bảng Màu Gradient 2 Màu Không Đụng Hàng:** `24` Phàm Phẩm dùng tông ngọc/bạc hài hòa, tăng độ rực dần lên **`13` Role `Hoist` Đỉnh Bảng** *(`5` Chí Tôn + `8` Thần Thoại)* tách khung nổi bật trên danh sách thành viên.',
+          ],
+        },
+        {
+          heading: `${em('role_icon_05_cuu_thien_than_nong', em('su_sparkle'))} 2. Buff Thực Chiến 65/65 Role — Tăng Mạnh Linh Thạch & Chiến Lực`,
+          bullets: [
+            '**Xóa Sạch Role `0%` Buff — Thêm 3 Nhánh Kinh Tế LT Thực Chiến:**\n\u00A0\u00A0↳ **Buff Nông Trại (`farmLtPct`, trần `+120%`):** Cộng thẳng vào thu hoạch `/farm` và đổi gói Linh Thạch tại `/exchange`.\n\u00A0\u00A0↳ **Buff Phố Thương Nghiệp (`quanliLtPct`, trần `+100%`) & Thám Hiểm (`explorerLtPct`, trần `+100%`):** Tăng trực tiếp doanh thu chốt sổ `/quanli` và thưởng nhận về từ `/explorer`.\n\u00A0\u00A0↳ **Chiến Lực Linh Thú (`petPowerPct` tới `+42%`):** Nâng trần sức mạnh Pet cho các bậc cao và hiển thị đầy đủ từng dòng cộng dồn tại `/buff` & Tiên Phủ `/me/`.',
+          ],
+        },
+      ],
+    },
+    {
+      page: 2,
+      subtitle: 'Trang 2/2 — 5 Role Chí Tôn (0.03%), Hộp Chí Tôn /shop_dacbiet & Chiết Hạn Đổi Cùng Cấp 2 : 1',
+      sections: [
+        {
+          heading: `${em('supreme_role_box_30d', em('su_sparkle'))} 3. Ngũ Đại Chí Tôn (0.03% Gacha) & Hộp Role Chí Tôn (/shop_dacbiet)`,
+          bullets: [
+            '**5 Role Chí Tôn Siêu Hiếm (`/roll loai:role` & `/autoroll`):** Xuất hiện ở tỉ lệ cố định **`0.03%`**, bỏ hoàn toàn mốc `7 ngày` *(chỉ ra `30 ngày` / `60 ngày` / `90 ngày` / `Vĩnh Viễn`)*, không bao giờ bị tự bán `/autosell`, được bảo vệ khỏi rã hàng loạt và hoàn **`600 LT + 5 Đá Sao`** nếu trùng Vĩnh Viễn.',
+            '**« Hộp Role Chí Tôn (30 Ngày) » (`supreme_role_box_30d`):** Mở bán tại `/shop_dacbiet` giá **`120 Tinh Thạch`** *(giới hạn `1/tuần`, tự chặn mua nếu đã đủ `5/5` Vĩnh Viễn)*; mở qua `/use` ưu tiên cộng `+30 ngày` vào Role Chí Tôn chưa sở hữu.',
+          ],
+        },
+        {
+          heading: `${em('su_gacha_dice', em('su_sparkle'))} 4. Role Hub /roles & Chiết Hạn Đổi Role Cùng Cấp (2 : 1)`,
+          bullets: [
+            '**Đeo / Tháo Nhanh & Chiết Hạn Đổi Role Cùng Cấp (`2 : 1`):**\n\u00A0\u00A0↳ **Đeo / Tháo 1 Chạm:** Chọn trực tiếp Role bạn sở hữu ngay trên trang 1 `/roles` để đeo/tháo đồng bộ Discord tức thì.\n\u00A0\u00A0↳ **Chiết Hạn `2 : 1` Chính Xác Từng Giờ:** Cắt `D` ngày từ Role có hạn từ **`14 ngày` trở lên** *(không áp dụng Vĩnh Viễn)* để chuyển nhận **`D / 2` ngày** sang bất kỳ Role **cùng phẩm cấp** nào bạn chọn — hỗ trợ mốc nhanh `30d / 60d / 90d / 50% / Chuyển Hẳn 100%` *(tự bàn giao ô đeo Discord)* và hộp nhập ngày tùy chỉnh. Xác nhận bản cập nhật v2.4 nhận ngay **`+2.000 LT`**!',
+          ],
+        },
+      ],
+    },
+  ],
+};
 
 /**
  * Đại Cập Nhật Ver 2.3 — « Linh Ngư Trì, Thẻ Reset Đa Chế Độ & Nhiễm Nhiễm AI »:
@@ -708,6 +765,7 @@ export const V15_DRAFT_CHANGELOG = {
 };
 
 export const CHANGELOGS = [
+  V24_CHANGELOG,
   V23_CHANGELOG,
   V22_CHANGELOG,
   V21_CHANGELOG,

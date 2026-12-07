@@ -264,7 +264,7 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
 
   const guidesData = {
     version: LATEST_VERSION,
-    updated_at: '2026-12-06',
+    updated_at: '2026-12-07',
     roadmap_stages: roadmapStages,
     quest_matrix: questMatrix,
     categories: [

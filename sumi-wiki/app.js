@@ -3377,7 +3377,7 @@ function renderCaucaPage() {
         <img class="fishing-hero-img" src="${esc(fData.banner_url)}" alt="Tiên Hồ Thùy Điếu /cauca">
         <div class="fishing-hero-overlay">
           <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
-            <span class="ql-hero-gold-badge">Tiên Hồ Thùy Điếu &bull; /cauca (Ver 2.3)</span>
+            <span class="ql-hero-gold-badge">Tiên Hồ Thùy Điếu &bull; /cauca (Ver 2.4)</span>
             <span class="ql-live-badge ${golden.isActive ? 'is-override' : ''}">
               ${golden.isActive
                 ? `Đang Triều Cường Giờ Hoàng Đạo (${String(golden.hour).padStart(2, '0')}h UTC+7 • còn ${golden.remainMin}p): +15% Cân Nặng & x1.5 Thủy Quái`

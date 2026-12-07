@@ -164,7 +164,7 @@ const CATEGORY_ALIASES = {
 
 export const WIKI_METADATA = {
   title: 'Cẩm Nang Tu Tiên SuMi Family',
-  subtitle: 'Cẩm nang v2.3 • Linh Ngư Trì 8 Ô & /exchange fish • 3 Thẻ Reset Đa Chế Độ • Nhiễm Nhiễm AI • Giải Đấu /tournament 30/30 • Ca Trực Vàng /quanli • Tháp 1000 Tầng • Tam Thú F1–F300 • 231 Linh Thú • 304 Pháp Bảo • 204 Lãnh Địa',
+  subtitle: 'Cẩm nang v2.4 • 65 Role Quyền Năng & Chiết Hạn 2:1 • 5 Role Chí Tôn • Linh Ngư Trì 8 Ô & /exchange fish • 3 Thẻ Reset Đa Chế Độ • Giải Đấu /tournament 30/30 • Ca Trực Vàng /quanli • 231 Linh Thú • 304 Pháp Bảo • 204 Lãnh Địa',
   version: LATEST_VERSION,
   guild: 'SuMi Family (1026096141273661450)',
   guild_id: '1026096141273661450',
@@ -174,7 +174,7 @@ export const WIKI_METADATA = {
   owner_id: FUYUMI_USER_ID,
   theme_color: '#ec4899',
   theme_color_dec: 15485081,
-  updated_at: '2026-12-06T00:00:00.000Z',
+  updated_at: '2026-12-07T00:00:00.000Z',
   total_categories: 10,
 };
 

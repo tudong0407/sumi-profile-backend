@@ -1869,3 +1869,46 @@ test('Step 8: All 65 Role Icons (512x512 RGBA WebP), 65 distinct custom App Emoj
   }
   assert.equal(seenEmojiIds.size, 65);
 });
+
+test('Step 9: Official Ver 2.4 Release Cut (/updates v2.4 +2.000 LT, 0 Unicode emojis, BotGhost v2.3->v2.4 ack sweep)', async () => {
+  const changelogsMod = await import('../../src/data/changelogs.js');
+  const bumpMod = await import('../../scripts/deploy_v2_4_release_bump_botghost.mjs');
+  const wave5Mod = await import('../../scripts/deploy_v2_2_wave5_botghost.mjs');
+
+  assert.equal(changelogsMod.LATEST_VERSION, '2.4');
+  assert.equal(changelogsMod.CHANGELOGS[0], changelogsMod.V24_CHANGELOG);
+  assert.equal(changelogsMod.getUpdateAckReward('2.4'), 2000);
+  const bundle = changelogsMod.getUpdateAckBundle('2.4');
+  assert.equal(bundle.linh_thach, 2000);
+  assert.deepEqual(bundle.items, []);
+  assert.equal(bundle.summary, '+2.000 LT');
+
+  const p1 = changelogsMod.getChangelogPayload('2.4', 1);
+  const p2 = changelogsMod.getChangelogPayload('2.4', 2);
+  assert.equal(p1.success, true);
+  assert.equal(p2.success, true);
+  assert.equal(p1.total_pages, 2);
+  assert.ok(p1.description.length < 3950);
+  assert.ok(p2.description.length < 3950);
+  const allTxt = [changelogsMod.V24_CHANGELOG.title, changelogsMod.V24_CHANGELOG.summary, p1.title, p1.description, p2.title, p2.description].join('\n');
+  assertNoUnicodeEmoji(allTxt, 'V24_CHANGELOG');
+  assert.equal(/\u00A0\u00A0\u00A0\u00A0↳/.test(allTxt), false, 'V24_CHANGELOG must use single-level ↳ only');
+  assert.equal(/45%|55%/.test(allTxt), false, 'V24_CHANGELOG must not trigger 45%/55% winrate leak guard');
+
+  const upd = wave5Mod.buildUpdatesV22Command();
+  const sel = upd.elements.find((e) => e.id === 'sel_upds_ver');
+  assert.equal(sel?.data?.data?.basic_options?.length, 18);
+  assert.equal(sel?.data?.data?.basic_options?.[0]?.value, '2.4');
+
+  const sample = [
+    { id: 'b1', data: { data: { label: 'Xác Nhận Đã Đọc & Nhận Quà v2.3' } } },
+    { id: 'm1', data: { data: { message: { embeds: [{ title: 'ĐÃ XÁC NHẬN CẬP NHẬT v2.3 (+2.000 LT • +3× Cám)', description: 'Ver 2.3 feature note' }] } } } },
+  ];
+  const pass1 = bumpMod.patchCommandV23ToV24AckLabels(sample);
+  assert.equal(pass1.changed, true);
+  assert.equal(pass1.elements[0].data.data.label, 'Xác Nhận Đã Đọc & Nhận Quà v2.4');
+  assert.equal(pass1.elements[1].data.data.message.embeds[0].title, 'ĐÃ XÁC NHẬN CẬP NHẬT v2.4 (+2.000 LT)');
+  assert.equal(pass1.elements[1].data.data.message.embeds[0].description, 'Ver 2.3 feature note');
+  const pass2 = bumpMod.patchCommandV23ToV24AckLabels(pass1.elements);
+  assert.equal(pass2.changed, false);
+});

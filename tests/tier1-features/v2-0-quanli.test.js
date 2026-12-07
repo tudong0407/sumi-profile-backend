@@ -557,8 +557,8 @@ describe('Ver 2.0 Phase 2D — /quanli Ecosystem, 231 Tastes, Discontent & Launc
     const uid = '880000000000000007';
     const uid2 = '880000000000000008';
 
-    assert.equal(LATEST_VERSION, '2.3');
-    assert.equal(CURRENT_UPDATE_VERSION, '2.3');
+    assert.equal(LATEST_VERSION, '2.4');
+    assert.equal(CURRENT_UPDATE_VERSION, '2.4');
     assert.equal(V20_CHANGELOG.version, '2.0');
     const bundle = getUpdateAckBundle('2.0');
     assert.equal(bundle.linh_thach, 5000);

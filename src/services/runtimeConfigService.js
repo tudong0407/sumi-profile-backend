@@ -1112,7 +1112,7 @@ export function validateAndClampModulePatch(moduleKey, patch, baseOverride = nul
 
 export const RUNTIME_CONFIG_PRESETS = {
   default: {
-    label: 'Mặc Định Chuẩn (v2.3)',
+    label: 'Mặc Định Chuẩn (v2.4)',
     description: 'Khôi phục toàn bộ thông số cân bằng gốc đã kiểm toán.',
     modules: {
       minigames: buildModuleDefaults('minigames'),

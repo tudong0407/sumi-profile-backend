@@ -18,7 +18,7 @@ export function buildSharedHeader({ active = 'codex', base = '.' } = {}) {
         <span class="brand-crest" id="brand-crest-slot" aria-hidden="true"></span>
         <span class="brand-text">
           <strong>SuMi Codex</strong>
-          <small>Ver 2.3 Portal</small>
+          <small>Ver 2.4 Portal</small>
         </span>
       </a>
       <nav class="main-nav" aria-label="Điều hướng chính">
@@ -47,8 +47,8 @@ export function buildGuidesHtml(cssHash, jsHash, dataHash) {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="sumi-wiki-v" content="${dataHash}">
-  <title>Cẩm Nang, 80 FAQ &amp; 62 HDSD Đồ — SuMi Wiki Ver 2.3B</title>
-  <meta name="description" content="Cẩm nang tu tiên SuMi Ver 2.3B với Tìm Kiếm Thông Minh 1–2 chữ: 80 Hỏi Đáp FAQ, 62 HDSD Đồ &amp; Tiền Tệ, 71 Lệnh Discord, Lộ Trình 4 Giai Đoạn và Nhật Ký /updates.">
+  <title>Cẩm Nang, 80 FAQ &amp; 62 HDSD Đồ — SuMi Wiki Ver 2.4</title>
+  <meta name="description" content="Cẩm nang tu tiên SuMi Ver 2.4 với Tìm Kiếm Thông Minh 1–2 chữ: 80 Hỏi Đáp FAQ, 62 HDSD Đồ &amp; Tiền Tệ, 71 Lệnh Discord, Lộ Trình 4 Giai Đoạn và Nhật Ký /updates.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
@@ -61,7 +61,7 @@ export function buildGuidesHtml(cssHash, jsHash, dataHash) {
     <section class="hero-strip">
       <div class="hero-copy">
         <h1>Cẩm Nang Tu Tiên, Hỏi Đáp FAQ &amp; HDSD Đồ</h1>
-        <p>Tìm Kiếm Thông Minh 1–2 chữ tức thì trên 80 Hỏi Đáp FAQ, 62 Hướng Dẫn Sử Dụng Đồ &amp; Tiền Tệ, 71 Lệnh Discord, 15 Cẩm Nang Lộ Trình và Nhật Ký /updates (Ver 2.3B).</p>
+        <p>Tìm Kiếm Thông Minh 1–2 chữ tức thì trên 80 Hỏi Đáp FAQ, 62 Hướng Dẫn Sử Dụng Đồ &amp; Tiền Tệ, 71 Lệnh Discord, 15 Cẩm Nang Lộ Trình và Nhật Ký /updates (Ver 2.4).</p>
       </div>
     </section>
     <section class="guides-search-hub" aria-label="Tìm kiếm thông minh cẩm nang">
@@ -111,8 +111,8 @@ export function buildGlossaryHtml(cssHash, jsHash, dataHash) {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="sumi-wiki-v" content="${dataHash}">
-  <title>Thuật Ngữ &amp; Cơ Chế Chiến Đấu — SuMi Wiki Ver 2.3</title>
-  <meta name="description" content="Từ điển thuật ngữ và cơ chế chiến đấu SuMi Ver 2.3: Giáp Hyperbolic, 4 loại Sát Thương, Khiên Chuyên Biệt, Ngũ Hành &amp; Tứ Đại Dị Tố, Thanh Tẩy, Đạo Áp và Quy Tắc Hồn Nguyên.">
+  <title>Thuật Ngữ &amp; Cơ Chế Chiến Đấu — SuMi Wiki Ver 2.4</title>
+  <meta name="description" content="Từ điển thuật ngữ và cơ chế chiến đấu SuMi Ver 2.4: Giáp Hyperbolic, 4 loại Sát Thương, Khiên Chuyên Biệt, Ngũ Hành &amp; Tứ Đại Dị Tố, Thanh Tẩy, Đạo Áp và Quy Tắc Hồn Nguyên.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
@@ -178,8 +178,8 @@ export function buildCommandsHtml(cssHash, jsHash, dataHash) {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="sumi-wiki-v" content="${dataHash}">
-  <title>Danh Bạ 71 Lệnh Discord — SuMi Wiki Ver 2.3B</title>
-  <meta name="description" content="Danh bạ 71 lệnh Discord chính thức của SuMi Ver 2.3B (gồm trợ lý @Nhiễm Nhiễm AI) kèm Cách Chơi Nhanh 2–3 bước, thông số KPI, tham số, nút tương tác và lưu ý chi tiết.">
+  <title>Danh Bạ 71 Lệnh Discord — SuMi Wiki Ver 2.4</title>
+  <meta name="description" content="Danh bạ 71 lệnh Discord chính thức của SuMi Ver 2.4 (gồm trợ lý @Nhiễm Nhiễm AI) kèm Cách Chơi Nhanh 2–3 bước, thông số KPI, tham số, nút tương tác và lưu ý chi tiết.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
@@ -236,7 +236,7 @@ export function buildMeHtml(cssHash, jsHash, dataHash) {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="sumi-wiki-v" content="${dataHash}">
-  <title>Tiên Phủ Cá Nhân (/me) — SuMi Wiki Ver 2.3</title>
+  <title>Tiên Phủ Cá Nhân (/me) — SuMi Wiki Ver 2.4</title>
   <meta name="description" content="Tiên Phủ Cá Nhân (/me) — Bảng điều khiển chỉ đọc đồng bộ qua Discord OAuth2: Nông Trại, Thám Hiểm, Luyện Đan, Phố /quanli, Bộ Trang Bị, % Codex và Cố Vấn Tháp.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
