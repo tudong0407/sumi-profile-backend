@@ -707,7 +707,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       if (actor.currentHp <= 0) continue;
       const enemies = actor.side === 'A' ? teamB : teamA;
       const alliesTeam = actor.side === 'A' ? teamA : teamB;
-      const target = pickFrontlineTarget(enemies);
+      let target = pickFrontlineTarget(enemies);
       if (!target) break;
 
       // 3a. Pha Đầu Lượt (triggerTurnStart: hồi máu, giải khống chế, choáng/đóng băng, đốt DoT)
@@ -717,6 +717,10 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       }
       for (const aLog of ultTick?.auraLogs || []) {
         thisTurnLines.push(`  • ${em('su_sparkle')} **[Đầu lượt ${actor.name}]** ${aLog}`);
+      }
+      if (target.currentHp <= 0) {
+        target = pickFrontlineTarget(enemies);
+        if (!target) break;
       }
       const turnStartRes = triggerTurnStart(actor, target, rng, turn, {
         ...gCtxOpts,
@@ -739,6 +743,10 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
           turnEvents.push({ actor: actor.id, target: target.id, action: 'stun', dmg: 0 });
         }
         continue;
+      }
+      if (target.currentHp <= 0) {
+        target = pickFrontlineTarget(enemies);
+        if (!target) break;
       }
 
       const executeTeamStrike = ({

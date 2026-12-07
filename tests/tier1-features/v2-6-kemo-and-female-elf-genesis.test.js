@@ -33,8 +33,15 @@ import {
   initTeamGenesis,
   initBattleGenesis,
   triggerGenesisBattleStart,
+  triggerGenesisTurnEnd,
   resolveCombatantGenesisSkills,
+  guardGenesisIncomingHpChange,
 } from '../../src/services/battleEngine/genesisEngine.js';
+import {
+  triggerAttackPhase,
+  triggerDamageReceived,
+  absorbDamageWithShield,
+} from '../../src/services/battleEngine/haxEngine.js';
 import {
   validateCatalogBounds,
   buildPetUpsertRows,
@@ -407,5 +414,186 @@ test('4. All 10 new Genesis skills execute live in 1v1 & 3v3 under Law 1 Mirror 
     startEvents.some((e) => e.actor === 'dup_a2' && e.action === 'genesis_start'),
     false,
     'Duplicate teammate must NOT fire genesis_start hook',
+  );
+});
+
+test('5. Round-1 Reviewer Regressions: Codex multi-channel recording/DR, indictmentPool extraction+decay, 3v3 aura KO re-target, spdDebuffTurns=3 & Vampire Elf no double-damp', async () => {
+  // 5a. thai_at_bach_trach_co (#33) records >= 3 distinct channels (normal, dot, ult, reflect, hax) & reduces repeat hits
+  const baiZe = await compileCombatant({
+    user_id: 'codex_baize',
+    username: 'BaiZe',
+    level: 100,
+    pet: { pet_type: 'thai_at_bach_trach_co', level: 100, star: 10, is_evolved: true, is_hon_nguyen: true },
+  }, 'defender');
+  const mirrorFoe = await compileCombatant({
+    user_id: 'codex_foe',
+    username: 'MirrorFoe',
+    level: 100,
+    pet: { pet_type: 'kim_si_dai_bang_co', level: 100, star: 10, is_evolved: true, is_hon_nguyen: true },
+  }, 'attacker');
+  initBattleGenesis([mirrorFoe], [baiZe], {});
+  baiZe.shield = 0;
+
+  // Hit #1 vs Hit #2 on 'normal' via triggerDamageReceived
+  const norm1 = triggerDamageReceived(baiZe, 10000, mirrorFoe, () => 0.99, { turnNumber: 1 });
+  const norm2 = triggerDamageReceived(baiZe, 10000, mirrorFoe, () => 0.99, { turnNumber: 1 });
+  assert.ok(norm2.finalDamage < norm1.finalDamage, `Codex must reduce repeat normal hit (${norm2.finalDamage} < ${norm1.finalDamage})`);
+
+  // Hit #1 vs Hit #2 on 'dot' via absorbDamageWithShield
+  const dot1 = absorbDamageWithShield(baiZe, 5000, { damageType: 'dot', pierceRatio: 1, ignoresShield: true, turnNumber: 2, attacker: mirrorFoe });
+  const dot2 = absorbDamageWithShield(baiZe, 5000, { damageType: 'dot', pierceRatio: 1, ignoresShield: true, turnNumber: 2, attacker: mirrorFoe });
+  assert.ok(dot2.hpLoss < dot1.hpLoss, `Codex must reduce repeat dot hit (${dot2.hpLoss} < ${dot1.hpLoss})`);
+
+  // Hit #1 vs Hit #2 on 'ult' via guardGenesisIncomingHpChange
+  const ult1 = guardGenesisIncomingHpChange(baiZe, 5000, 3, { attacker: mirrorFoe, channel: 'ultimate_true', minHp: 1 });
+  const ult2 = guardGenesisIncomingHpChange(baiZe, 5000, 3, { attacker: mirrorFoe, channel: 'ultimate_true', minHp: 1 });
+  assert.ok(ult2.appliedLoss < ult1.appliedLoss, `Codex must reduce repeat ult hit (${ult2.appliedLoss} < ${ult1.appliedLoss})`);
+
+  // Hit #1 vs Hit #2 on 'reflect' via absorbDamageWithShield
+  const ref1 = absorbDamageWithShield(baiZe, 4000, { damageType: 'reflect', pierceRatio: 1, ignoresShield: true, isReflect: true, turnNumber: 4, attacker: mirrorFoe });
+  const ref2 = absorbDamageWithShield(baiZe, 4000, { damageType: 'reflect', pierceRatio: 1, ignoresShield: true, isReflect: true, turnNumber: 4, attacker: mirrorFoe });
+  assert.ok(ref2.hpLoss < ref1.hpLoss, `Codex must reduce repeat reflect hit (${ref2.hpLoss} < ${ref1.hpLoss})`);
+
+  const recordedChannels = Object.keys(baiZe.state.genesis.flags.codexChannels || {});
+  assert.ok(recordedChannels.length >= 4, `Expected >= 4 distinct Codex channels, got [${recordedChannels.join(', ')}]`);
+  for (const ch of ['normal', 'dot', 'ult', 'reflect']) {
+    assert.ok(recordedChannels.includes(ch), `Codex missing channel '${ch}'`);
+  }
+
+  // 5b. thai_thuc_doa_quang_elf (#40) extracts 28% (Mirror-damped) into indictmentPool & amortizes/decays in onTurnEnd
+  const eclipseElf = await compileCombatant({
+    user_id: 'eclipse_elf',
+    username: 'EclipseElf',
+    level: 100,
+    pet: { pet_type: 'thai_thuc_doa_quang_elf', level: 100, star: 10, is_evolved: true, is_hon_nguyen: true },
+  }, 'defender');
+  const eclipseFoe = await compileCombatant({
+    user_id: 'eclipse_foe',
+    username: 'EclipseFoe',
+    level: 100,
+    pet: { pet_type: 'kim_si_dai_bang_co', level: 100, star: 10, is_evolved: true, is_hon_nguyen: true },
+  }, 'attacker');
+  initBattleGenesis([eclipseFoe], [eclipseElf], {});
+  eclipseElf.shield = 0;
+
+  const recvRes = triggerDamageReceived(eclipseElf, 10000, eclipseFoe, () => 0.99, { turnNumber: 1 });
+  assert.ok(recvRes.finalDamage < 10000, `Eclipse Scale must reduce incomingDamage via extraction (got ${recvRes.finalDamage})`);
+  const poolBefore = Number(eclipseFoe.state?.genesis?.flags?.indictmentPool || 0);
+  assert.ok(poolBefore > 0, `indictmentPool must be populated (> 0), got ${poolBefore}`);
+  assert.equal(eclipseFoe.state.genesis.flags.indictmentStacks, 1);
+
+  const foeHpBeforeEnd = eclipseFoe.currentHp;
+  const shieldBeforeEnd = eclipseElf.shield;
+  triggerGenesisTurnEnd([eclipseElf], [eclipseFoe], () => 0.5, 1, {});
+  const poolAfter = Number(eclipseFoe.state?.genesis?.flags?.indictmentPool || 0);
+  assert.ok(poolAfter < poolBefore, `indictmentPool must amortize/decay at turn end (${poolAfter} < ${poolBefore})`);
+  assert.ok(eclipseFoe.currentHp < foeHpBeforeEnd, 'Amortized DEF+pool burn must damage foe at turn end');
+  assert.ok(eclipseElf.shield > shieldBeforeEnd, 'Vầng Khiên Nhật Thực must regenerate shield at turn end');
+
+  // 5c. 3v3 teamBattleService re-targets cleanly when sustained Ultimate aura KOs frontline enemy (0 corpse strikes)
+  const auraElf = await compileCombatant({
+    user_id: 'aura_elf_a',
+    username: 'VampireElfA',
+    level: 80,
+    pet: { pet_type: 'vinh_da_huyet_tinh_elf', level: 80, star: 8, is_evolved: true, base_spd: 3000 },
+  }, 'attacker');
+  const dyingFront = await compileCombatant({
+    user_id: 'dying_front_b1',
+    username: 'FrontCorpse',
+    level: 80,
+    pet: { pet_type: 'hoa_thach_nham_nham', level: 80, star: 5, base_spd: 100 },
+  }, 'defender');
+  const healthyBack = await compileCombatant({
+    user_id: 'healthy_back_b2',
+    username: 'BackLiving',
+    level: 80,
+    pet: { pet_type: 'hoa_thach_nham_nham', level: 80, star: 5, base_spd: 100 },
+  }, 'defender');
+  dyingFront.currentHp = 50; // Guaranteed KO on auraElf's Turn 1 sustained aura tick
+  auraElf.state.ultimate.activeAuras = [{
+    sourceId: 'ult_vinh_da_huyet_tinh_elf',
+    turnsLeft: 3,
+    cfg: cat.ALL_PET_EVOLUTIONS.vinh_da_huyet_tinh_elf.ultimate.effect.sustainedAura,
+  }];
+  const backHpBefore = healthyBack.currentHp;
+  const teamRetargetRes = simulateTeamBattle([auraElf], [dyingFront, healthyBack], { maxTurns: 1, rng: () => 0.5 });
+  assert.equal(teamRetargetRes.teamB[0].currentHp, 0, 'Frontline enemy must be KO by sustained aura');
+  assert.ok(teamRetargetRes.teamB[1].currentHp < backHpBefore, 'Main strike must re-target living backline enemy instead of striking 0 HP corpse');
+  const teamLogLines = teamRetargetRes.untruncatedLogLines || [];
+  assert.equal(
+    teamLogLines.some((line) => line.includes('**VampireElfA** → **FrontCorpse**')),
+    false,
+    'Zero attack lines may target 0 HP frontline corpse after aura KO',
+  );
+  assert.equal(
+    teamLogLines.some((line) => line.includes('**VampireElfA** → **BackLiving**')),
+    true,
+    'Main strike must target living backline enemy BackLiving after aura KO',
+  );
+
+  // Also test 1-enemy case where aura KOs the sole enemy -> terminates cleanly with 0 corpse strikes
+  const soloDying = await compileCombatant({
+    user_id: 'solo_corpse_b',
+    username: 'SoloCorpse',
+    level: 80,
+    pet: { pet_type: 'hoa_thach_nham_nham', level: 80, star: 5, base_spd: 100 },
+  }, 'defender');
+  soloDying.currentHp = 50;
+  auraElf.state.ultimate.activeAuras = [{
+    sourceId: 'ult_vinh_da_huyet_tinh_elf',
+    turnsLeft: 3,
+    cfg: cat.ALL_PET_EVOLUTIONS.vinh_da_huyet_tinh_elf.ultimate.effect.sustainedAura,
+  }];
+  const soloAuraRes = simulateTeamBattle([auraElf], [soloDying], { maxTurns: 1, rng: () => 0.5 });
+  assert.equal(soloAuraRes.winnerSide, 'A');
+  assert.equal(soloAuraRes.teamB[0].currentHp, 0);
+  const soloLines = soloAuraRes.untruncatedLogLines || [];
+  assert.equal(
+    soloLines.some((line) => line.includes('**VampireElfA** → **SoloCorpse**')),
+    false,
+    'Sole enemy KO by aura must terminate cleanly with zero corpse strikes',
+  );
+
+  // 5d. Minor #1: hu_vo_doan_tuyet_elf spdDebuffTurns: 3 persists for 3 turns in haxEngine
+  const voidElf = await compileCombatant({
+    user_id: 'void_spd_a',
+    level: 80,
+    pet: { pet_type: 'hu_vo_doan_tuyet_elf', level: 80, star: 8 },
+  }, 'attacker');
+  const spdVictim = await compileCombatant({
+    user_id: 'void_spd_b',
+    level: 80,
+    pet: { pet_type: 'hoa_thach_nham_nham', level: 80, star: 8 },
+  }, 'defender');
+  triggerAttackPhase(voidElf, spdVictim, 1000, () => 0.99);
+  assert.equal(spdVictim.state.spdDebuffTurns, 3, 'hu_vo_doan_tuyet_elf spdDebuffTurns must honor 3 turns');
+
+  // 5e. Minor #2: vinh_da_huyet_tinh_elf Mirror return heal/shield does NOT double-multiply Law 1 scale
+  const vampElf = await compileCombatant({
+    user_id: 'vamp_mirror_a',
+    level: 100,
+    pet: { pet_type: 'vinh_da_huyet_tinh_elf', level: 100, star: 10, is_evolved: true, is_hon_nguyen: true },
+  }, 'attacker');
+  const vampFoe = await compileCombatant({
+    user_id: 'vamp_mirror_b',
+    level: 100,
+    pet: { pet_type: 'kim_si_dai_bang_co', level: 100, star: 10, is_evolved: true, is_hon_nguyen: true, base_atk: 5000 },
+  }, 'defender');
+  initBattleGenesis([vampElf], [vampFoe], {});
+  triggerGenesisBattleStart([vampElf], [vampFoe], () => 0.5, {});
+  vampElf.currentHp = Math.floor(vampElf.maxHp * 0.5);
+  vampElf.shield = 0;
+  vampFoe.state.genesis.flags.bloodDebtStacks = 4;
+  vampFoe.state.genesis.flags.bloodDebtTurns = 3;
+  vampFoe.state.genesis.flags.bloodDebtTaxUnit = 2000;
+  const hpBeforeVamp = vampElf.currentHp;
+  const foeHpBeforeVamp = vampFoe.currentHp;
+  triggerGenesisTurnEnd([vampElf], [vampFoe], () => 0.5, 1, {});
+  const drained = foeHpBeforeVamp - vampFoe.currentHp;
+  const healed = vampElf.currentHp - hpBeforeVamp;
+  assert.ok(drained > 0, 'Vampire Elf sustained bleed must drain foe');
+  assert.ok(
+    healed >= Math.floor(drained * 0.50),
+    `Vampire Elf return heal (${healed}) must be ~55% of already-damped drained (${drained}) without double-damping`,
   );
 });

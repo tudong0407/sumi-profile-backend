@@ -28,6 +28,7 @@ import {
   isLaw2Superior,
   getLaw2OffensiveSuppression,
   guardGenesisIncomingHpChange,
+  applyGenesisCodexChannelCheck,
   triggerGenesisTurnStart,
   triggerGenesisPreAttack,
   triggerGenesisReceiveDamage,
@@ -839,7 +840,7 @@ export function hasHax(combatant, keyword) {
 }
 
 export function absorbDamageWithShield(target, dmg, opts = {}) {
-  const rawDmg = Math.max(0, Math.floor(Number(dmg) || 0));
+  let rawDmg = Math.max(0, Math.floor(Number(dmg) || 0));
   if (!target || rawDmg <= 0) {
     return {
       damageType: opts?.damageType || 'normal',
@@ -859,6 +860,22 @@ export function absorbDamageWithShield(target, dmg, opts = {}) {
     minHp = 0,
     shieldDamageMult = 1.0,
   } = opts;
+  let codexHandled = Boolean(opts?.codexHandled);
+  if (!codexHandled && damageType !== 'normal' && damageType !== 'phys' && damageType !== 'crit') {
+    const codexRes = applyGenesisCodexChannelCheck(target, rawDmg, {
+      attacker: opts?.attacker || null,
+      channel: opts?.channel || damageType,
+      damageType,
+      isReflect: Boolean(opts?.isReflect || damageType === 'reflect'),
+      mode: opts?.mode || null,
+      dungeonRules: Boolean(opts?.dungeonRules),
+      skipNormal: true,
+    });
+    if (codexRes.recorded) {
+      rawDmg = codexRes.damage;
+      codexHandled = true;
+    }
+  }
   const targetV13 = getActiveV13List(target);
   const isDotKind = damageType === 'dot' || damageType === 'domain_dot';
   const dotShieldResistPct = Math.min(1, sumV13Prop(targetV13, 'dotShieldResistPct'));
@@ -921,7 +938,9 @@ export function absorbDamageWithShield(target, dmg, opts = {}) {
   const gRes = guardGenesisIncomingHpChange(target, totalToHp, opts?.turnNumber || target.state?.turnCount || 1, {
     attacker: opts?.attacker || null,
     minHp,
-    channel: damageType,
+    channel: opts?.channel || damageType,
+    isReflect: Boolean(opts?.isReflect || damageType === 'reflect'),
+    codexHandled,
     mode: opts?.mode || null,
     dungeonRules: Boolean(opts?.dungeonRules),
   });
@@ -2470,7 +2489,7 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
         applyDebuffSource(target, 'enemyAcc', h.id, h.enemyAccDebuffPct, h.enemyAccDebuffTurns || 2);
       }
       if (h.spdDebuffOnHitPct && !isControlImmune(target, 'slow')) {
-        applyDebuffSource(target, 'spd', `${h.id}_spd`, h.spdDebuffOnHitPct, 2, {
+        applyDebuffSource(target, 'spd', `${h.id}_spd`, h.spdDebuffOnHitPct, Number(h.spdDebuffTurns) || 2, {
           additiveOnSame: true,
           maxSame: h.spdDebuffMaxTotal || 0.30,
         });
@@ -2834,6 +2853,12 @@ export function triggerDamageReceived(target, incomingDamage, attacker, rng, dmg
     incomingDamage: finalDamage,
     reflectDamage: reflectedDamage,
     isCrit: Boolean(dmgOpts?.isCrit),
+    isReflect: Boolean(dmgOpts?.isReflect || dmgOpts?.damageType === 'reflect'),
+    isDot: Boolean(dmgOpts?.isDot || dmgOpts?.damageType === 'dot' || dmgOpts?.damageType === 'domain_dot'),
+    isUltimate: Boolean(dmgOpts?.isUltimate || dmgOpts?.damageType === 'ultimate' || String(dmgOpts?.channel || '').startsWith('ultimate')),
+    isHax: Boolean(dmgOpts?.isHax || dmgOpts?.isSkill || dmgOpts?.isExtraStrike || dmgOpts?.isTrueDamage || dmgOpts?.damageType === 'skill' || dmgOpts?.damageType === 'true'),
+    isSkill: Boolean(dmgOpts?.isSkill || dmgOpts?.damageType === 'skill'),
+    channel: dmgOpts?.channel || dmgOpts?.damageType || 'normal',
     events: [],
     nullified: false,
   };

@@ -298,13 +298,55 @@ export function resetTurnGenesisBudgets(units = [], turnNumber = 1) {
   }
 }
 
+export function classifyCodexChannel(meta = {}) {
+  const ch = String(meta?.channel || meta?.damageType || '').toLowerCase();
+  if (meta?.isReflect || ch === 'reflect' || ch === 'cc_reflect' || ch.includes('reflect')) return 'reflect';
+  if (meta?.isDot || ch === 'dot' || ch === 'domain_dot' || ch.includes('dot') || ch.includes('burn') || ch.includes('poison')) return 'dot';
+  if (meta?.isUltimate || ch.startsWith('ultimate') || ch === 'ult') return 'ult';
+  if (meta?.isHax || meta?.isSkill || ch === 'skill' || ch === 'hax' || ch === 'true_damage' || ch === 'genesis_skill' || ch === 'genesis_absolute' || ch === 'genesis_judgment' || ch === 'backlash') return 'hax';
+  return 'normal';
+}
+
+export function applyGenesisCodexChannelCheck(target, rawDmg, meta = {}) {
+  const amt = Math.max(0, Math.floor(Number(rawDmg) || 0));
+  if (!target || amt <= 0) return { damage: amt, channel: 'normal', recorded: false, reduced: false };
+  const skills = resolveCombatantGenesisSkills(target);
+  const codexSkill = skills.find((s) => s.petType === 'thai_at_bach_trach_co');
+  if (!codexSkill) return { damage: amt, channel: 'normal', recorded: false, reduced: false };
+
+  const ch = classifyCodexChannel(meta);
+  if (ch === 'normal' && meta?.skipNormal) {
+    return { damage: amt, channel: ch, recorded: false, reduced: false };
+  }
+  const g = getOrCreateGenesisState(target);
+  if (!g.flags.codexChannels) g.flags.codexChannels = {};
+  const prevCount = Number(g.flags.codexChannels[ch] || 0);
+  g.flags.codexChannels[ch] = prevCount + 1;
+
+  if (prevCount >= 1) {
+    const exempt = Boolean(meta?.bypassLaw2)
+      || isGenesisExemptBattle(target, meta?.attacker, meta)
+      || Boolean(g.exemptMode);
+    const targetRank = getTierRank(target);
+    const attackerRank = meta?.attacker
+      ? getTierRank(meta.attacker)
+      : Number(g.opposingMaxRank ?? 0);
+    const isMirror = !exempt && targetRank >= TIER_RANK.hon_nguyen && attackerRank >= TIER_RANK.hon_nguyen;
+    const selfMult = isMirror ? getLaw1MirrorDamping(codexSkill, 'selfDr') : 1.0;
+    const antibodyDr = Math.min(0.50, (0.36 + Math.min(3, prevCount - 1) * 0.04) * selfMult);
+    const reducedDmg = Math.max(1, Math.floor(amt * (1 - antibodyDr)));
+    return { damage: reducedDmg, channel: ch, recorded: true, reduced: reducedDmg < amt, antibodyDr };
+  }
+  return { damage: amt, channel: ch, recorded: true, reduced: false, antibodyDr: 0 };
+}
+
 /**
  * Guard ALL incoming HP loss sites across battleService, teamBattleService, domainEngine, haxEngine, ultimateEngine.
  * Enforces cumulative per-turn loss budget (`state.genesisTurnHpLoss`), lower-tier reflect cap (<= 5% maxHp),
  * and 25% entryHp life floor when `Rank(target) >= 5 && Rank(target) > Rank(attacker)` (unless exempt).
  */
 export function guardGenesisIncomingHpChange(target, rawLoss, turnNumber = 1, meta = {}) {
-  const loss = Math.max(0, Math.floor(Number(rawLoss) || 0));
+  let loss = Math.max(0, Math.floor(Number(rawLoss) || 0));
   if (!target || loss <= 0) {
     return {
       appliedLoss: 0,
@@ -313,6 +355,12 @@ export function guardGenesisIncomingHpChange(target, rawLoss, turnNumber = 1, me
       lifeFloored: false,
       newHp: Number(target?.currentHp || 0),
     };
+  }
+  if (!meta?.codexHandled) {
+    const codexRes = applyGenesisCodexChannelCheck(target, loss, { ...meta, skipNormal: true });
+    if (codexRes.recorded) {
+      loss = codexRes.damage;
+    }
   }
   const minHp = Math.max(0, Number(meta?.minHp || 0));
   const curHp = Math.max(0, Number(target.currentHp || 0));
@@ -2296,8 +2344,10 @@ const RAW_GENESIS_SKILLS = [
         if (fg.flags.bloodDebtTurns <= 0) fg.flags.bloodDebtStacks = 0;
       }
       if (totalSiphoned > 0 && actor.currentHp > 0) {
-        const healAmt = applyHeal(actor, totalSiphoned * 0.55 * scale(1.0, 'selfHeal'));
-        const shAmt = addShield(actor, totalSiphoned * 0.45 * scale(1.0, 'selfShield'));
+        const healCap = Math.max(100, Math.floor(actor.maxHp * scale(0.18, 'selfHeal')));
+        const shCap = Math.max(100, Math.floor(actor.maxHp * scale(0.15, 'selfShield')));
+        const healAmt = applyHeal(actor, Math.min(healCap, Math.floor(totalSiphoned * 0.55)));
+        const shAmt = addShield(actor, Math.min(shCap, Math.floor(totalSiphoned * 0.45)));
         log(`Tĩnh Mạch Truyền Ngược (+${healAmt.toLocaleString('vi-VN')} HP / +${shAmt.toLocaleString('vi-VN')} Huyết Giáp)`);
       }
     },
@@ -2436,30 +2486,47 @@ const RAW_GENESIS_SKILLS = [
       log('Cân Bằng Thiên Bình Nhật Thực');
     },
     onReceiveDamage(ctx, dmgCtx) {
-      const { target, log } = ctx;
+      const { target, scale, log } = ctx;
       if (!target || target.currentHp <= 0 || !(dmgCtx.incomingDamage > 0)) return;
       const fg = getOrCreateGenesisState(target);
-      const extracted = Math.floor(dmgCtx.incomingDamage * 0.28);
+      const extractPct = scale(0.28, 'selfDr');
+      const extracted = Math.floor(dmgCtx.incomingDamage * extractPct);
+      if (extracted > 0) {
+        dmgCtx.incomingDamage = Math.max(1, dmgCtx.incomingDamage - extracted);
+      }
       fg.flags.indictmentPool = Math.min(target.maxHp * 0.35, Number(fg.flags.indictmentPool || 0) + extracted);
       fg.flags.indictmentStacks = Math.min(5, Number(fg.flags.indictmentStacks || 0) + 1);
-      log(`Ấn Cáo Tội ${fg.flags.indictmentStacks}/5`);
+      log(`Ấn Cáo Tội ${fg.flags.indictmentStacks}/5 (Trích ${extracted.toLocaleString('vi-VN')})`);
     },
     onTurnEnd(ctx) {
       const { actor, enemies, scale, log } = ctx;
       let totalStacks = 0;
+      let totalAmortized = 0;
       for (const foe of enemies) {
         if (!foe || foe.currentHp <= 0) continue;
-        const stacks = Number(foe.state?.genesis?.flags?.indictmentStacks || 0);
-        if (stacks <= 0) continue;
+        const fg = foe.state?.genesis;
+        const stacks = Number(fg?.flags?.indictmentStacks || 0);
+        const poolAmt = Number(fg?.flags?.indictmentPool || 0);
+        if (stacks <= 0 && poolAmt <= 0) continue;
         totalStacks += stacks;
-        const defBurn = Math.max(100, Math.floor((Number(actor.def || 500) * 0.42 * stacks) * scale(1.0, 'enemyDot')));
-        ctx.dealGenesisDmg(foe, defBurn, 'true', `Thiêu Đốt Cáo Tội (${stacks} tầng)`);
+        const amortized = poolAmt > 0 ? Math.max(1, Math.floor(poolAmt * 0.35)) : 0;
+        if (fg?.flags && amortized > 0) {
+          fg.flags.indictmentPool = Math.max(0, poolAmt - amortized);
+          totalAmortized += amortized;
+        }
+        const defBaseBurn = stacks > 0 ? Math.floor((Number(actor.def || 500) * 0.42 * stacks) * scale(1.0, 'enemyDot')) : 0;
+        const poolBurn = Math.floor(amortized * scale(1.0, 'enemyDot'));
+        const totalBurn = Math.max(100, defBaseBurn + poolBurn);
+        ctx.dealGenesisDmg(foe, totalBurn, 'true', `Thiêu Đốt Cáo Tội (${stacks} tầng)`);
       }
       if (actor.currentHp > 0) {
-        const regenShield = Math.max(200, Math.floor((Number(actor.def || 500) * (1.2 + 0.25 * Math.min(5, totalStacks))) * scale(1.0, 'selfShield')));
+        const regenShield = Math.max(
+          200,
+          Math.floor((Number(actor.def || 500) * (1.2 + 0.25 * Math.min(5, totalStacks)) + totalAmortized * 0.45) * scale(1.0, 'selfShield')),
+        );
         ctx.shield(actor, regenShield, 'Tái Tạo Vầng Khiên Nhật Thực');
       }
-      if (totalStacks > 0) log(`Thiên Bình Nhật Thực (${totalStacks} Ấn)`);
+      if (totalStacks > 0 || totalAmortized > 0) log(`Thiên Bình Nhật Thực (${totalStacks} Ấn)`);
     },
   },
 

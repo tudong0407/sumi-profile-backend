@@ -593,6 +593,7 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
         const pierce = Math.min(1, Math.max(0, Number(ef.shieldPierce || 0), lawSup.shieldPiercePct));
         const ultAbs = absorbDamageWithShield(target, finalRaw, {
           damageType: 'skill',
+          channel: 'ultimate_skill',
           pierceRatio: pierce,
           minHp: 0,
           turnNumber,
