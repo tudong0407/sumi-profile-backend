@@ -69,6 +69,7 @@ import {
   tierEmoji,
   roleTierEmoji,
   roleIconEmoji,
+  roleIconEmojiKey,
   elementEmoji,
   petEmoji,
   itemEmoji,
@@ -509,6 +510,10 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
         : '• **Giá thu hồi (`/dismantle` từ Gacha):** ' + `7d: **${g7}** ${lt} • 30d: **${g30}** ${lt} • 60–90d: **${gLong}** ${lt} • Vĩnh viễn: **${gPerm}** ${lt}`,
     ];
 
+    const roleSlug = roleIconEmojiKey(r.role_id);
+    const roleImageUrl = roleSlug && roleSlug.startsWith('role_icon_')
+      ? publicAssetUrl(`assets/roles/${roleSlug}.webp`)
+      : '';
     return {
       success: true,
       category: 'role',
@@ -517,7 +522,7 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
       title: `${roleIconEmoji(r.role_id, roleTierEmoji(r.rarity_key))} ROLE QUYỀN NĂNG: ${r.name}`,
       description: lines.join('\n'),
       color: roleColor,
-      image_url: '',
+      image_url: roleImageUrl,
       footer: '',
     };
   }

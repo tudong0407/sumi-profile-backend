@@ -365,11 +365,22 @@ function checkGuildColorCollisions(computedSpecs, liveRoles, powerRoleIdSet) {
 async function openCdpOnBotGhost() {
   const res = await fetch('http://127.0.0.1:9222/json/list', { signal: AbortSignal.timeout(8000) });
   const tabs = await res.json();
-  const tab =
+  let tab =
     tabs.find((t) => String(t.url || '').includes('botghost.com/dashboard')) ||
     tabs.find((t) => String(t.url || '').includes('botghost.com'));
+  let openedNewTab = false;
   if (!tab?.webSocketDebuggerUrl) {
-    throw new Error('Could not find open BotGhost tab on Edge CDP 127.0.0.1:9222.');
+    const targetUrl = 'https://dashboard.botghost.com/dashboard/customcommands';
+    const createRes = await fetch(
+      `http://127.0.0.1:9222/json/new?${encodeURIComponent(targetUrl)}`,
+      { method: 'PUT', signal: AbortSignal.timeout(10000) }
+    );
+    tab = await createRes.json();
+    openedNewTab = true;
+    console.log(`[CDP] Opened background BotGhost tab (${tab?.id || 'unknown'}) without stealing focus.`);
+  }
+  if (!tab?.webSocketDebuggerUrl) {
+    throw new Error('Could not find or open BotGhost tab on Edge CDP 127.0.0.1:9222.');
   }
 
   const ws = new WebSocket(tab.webSocketDebuggerUrl);
@@ -417,6 +428,40 @@ async function openCdpOnBotGhost() {
     }
     return result?.result?.value;
   };
+
+  if (openedNewTab) {
+    let hydrated = false;
+    for (let i = 0; i < 25; i++) {
+      await sleep(1000);
+      const state = await evalJs(`(() => {
+        const rootEl = document.getElementById('root') || document.body;
+        const rk = rootEl && Object.keys(rootEl).find(k => k.startsWith('__reactContainer') || k.startsWith('__reactFiber'));
+        if (!rk) return { ready: false, url: location.href };
+        const q = [rootEl[rk]], seen = new Set();
+        while (q.length) {
+          const n = q.shift();
+          if (!n || seen.has(n)) continue;
+          seen.add(n);
+          const st = n.memoizedProps?.store || (typeof n.stateNode?.getState === 'function' ? n.stateNode : null);
+          if (st) {
+            const botId = st.getState()?.data?.bot?.id || null;
+            return { ready: Boolean(botId), botId, url: location.href };
+          }
+          if (n.child) q.push(n.child);
+          if (n.sibling) q.push(n.sibling);
+        }
+        return { ready: false, url: location.href };
+      })()`, 10000).catch(() => ({ ready: false }));
+      if (state?.ready) {
+        hydrated = true;
+        console.log(`[CDP] BotGhost dashboard hydrated (botId=${state.botId}, url=${state.url}).`);
+        break;
+      }
+    }
+    if (!hydrated) {
+      throw new Error('Timed out waiting for newly opened BotGhost dashboard tab to hydrate.');
+    }
+  }
 
   const discordProxy = async (method, apiPath, bodyObj = null, { allowApiError = false } = {}) => {
     if (apiPath === `/guilds/${GUILD_ID}` && method === 'GET') {
@@ -906,7 +951,8 @@ function makeDiscordEmojiName(slug) {
   return shortened.slice(0, 32);
 }
 
-function findIconFileForRole(dir, entry) {
+function findIconFileInFlatDir(dir, entry) {
+  if (!fs.existsSync(dir)) return null;
   const files = fs.readdirSync(dir);
   const idxPad = String(entry.index).padStart(2, '0');
   const exactCandidates = [
@@ -925,7 +971,20 @@ function findIconFileForRole(dir, entry) {
   return prefixMatch ? path.join(dir, prefixMatch) : null;
 }
 
-async function normalizeRoleIconBuffers(imagePath) {
+function findIconFilesForRole(dir, entry) {
+  const dir512 = path.join(dir, 'png_512');
+  const dir1024 = path.join(dir, 'png_1024');
+  const dir128 = path.join(dir, 'emoji_128');
+  const file512 = findIconFileInFlatDir(dir512, entry);
+  const file1024 = findIconFileInFlatDir(dir1024, entry);
+  const fileFlat = findIconFileInFlatDir(dir, entry);
+  const file128 = findIconFileInFlatDir(dir128, entry);
+  const webpSrcPath = file512 || file1024 || fileFlat || file128 || null;
+  const pngSrcPath = file1024 || file512 || fileFlat || file128 || null;
+  return { webpSrcPath, pngSrcPath, isCurated512: Boolean(file512) };
+}
+
+async function loadCleanedCanvas(imagePath) {
   const { createCanvas, loadImage } = await import('@napi-rs/canvas');
   const img = await loadImage(fs.readFileSync(imagePath));
   const w = img.width;
@@ -994,32 +1053,42 @@ async function normalizeRoleIconBuffers(imagePath) {
   if (maxX < minX || maxY < minY) {
     throw new Error(`Image ${imagePath} became completely transparent after normalization`);
   }
-  const cropW = maxX - minX + 1;
-  const cropH = maxY - minY + 1;
+  const cornersClean = corners.every((idx) => data[idx + 3] === 0);
+  return { createCanvas, srcCanvas, w, h, minX, minY, cropW: maxX - minX + 1, cropH: maxY - minY + 1, cornersClean };
+}
 
-  const renderSquare = (dim, fillRatio) => {
-    const outCanvas = createCanvas(dim, dim);
+async function normalizeRoleIconBuffers(srcSpec) {
+  const webpSrcPath = typeof srcSpec === 'string' ? srcSpec : srcSpec.webpSrcPath;
+  const pngSrcPath = typeof srcSpec === 'string' ? srcSpec : (srcSpec.pngSrcPath || srcSpec.webpSrcPath);
+  const isCurated512 = typeof srcSpec === 'object' && Boolean(srcSpec.isCurated512);
+
+  const renderSquare = (info, dim, fillRatio) => {
+    const outCanvas = info.createCanvas(dim, dim);
     const outCtx = outCanvas.getContext('2d');
     outCtx.imageSmoothingEnabled = true;
     outCtx.imageSmoothingQuality = 'high';
     const maxTarget = Math.round(dim * fillRatio);
-    const scale = Math.min(maxTarget / cropW, maxTarget / cropH);
-    const drawW = Math.max(1, Math.round(cropW * scale));
-    const drawH = Math.max(1, Math.round(cropH * scale));
+    const scale = Math.min(maxTarget / info.cropW, maxTarget / info.cropH);
+    const drawW = Math.max(1, Math.round(info.cropW * scale));
+    const drawH = Math.max(1, Math.round(info.cropH * scale));
     const dx = Math.round((dim - drawW) / 2);
     const dy = Math.round((dim - drawH) / 2);
-    outCtx.drawImage(srcCanvas, minX, minY, cropW, cropH, dx, dy, drawW, drawH);
+    outCtx.drawImage(info.srcCanvas, info.minX, info.minY, info.cropW, info.cropH, dx, dy, drawW, drawH);
     return outCanvas;
   };
 
-  const webpCanvas = renderSquare(512, 0.84);
+  const webpInfo = await loadCleanedCanvas(webpSrcPath);
+  const webpCanvas = (isCurated512 && webpInfo.w === 512 && webpInfo.h === 512 && webpInfo.cornersClean)
+    ? webpInfo.srcCanvas
+    : renderSquare(webpInfo, 512, 0.84);
   const webpBuf = await webpCanvas.encode('webp', 92);
 
+  const pngInfo = pngSrcPath === webpSrcPath ? webpInfo : await loadCleanedCanvas(pngSrcPath);
   let pngDim = 128;
-  let pngBuf = await renderSquare(pngDim, 0.88).encode('png');
+  let pngBuf = await renderSquare(pngInfo, pngDim, 0.86).encode('png');
   if (pngBuf.length > 250 * 1024) {
     pngDim = 96;
-    pngBuf = await renderSquare(pngDim, 0.88).encode('png');
+    pngBuf = await renderSquare(pngInfo, pngDim, 0.86).encode('png');
   }
 
   return { webpBuf, pngBuf };
@@ -1063,14 +1132,14 @@ async function runApplyIcons(iconDir) {
 
     for (let i = 0; i < entries.length; i++) {
       const entry = entries[i];
-      const srcPath = findIconFileForRole(resolvedDir, entry);
-      if (!srcPath) {
+      const srcSpec = findIconFilesForRole(resolvedDir, entry);
+      if (!srcSpec.webpSrcPath) {
         console.log(`  [SKIP ${String(i + 1).padStart(2, '0')}/65] Missing file for ${entry.slug}`);
         skippedMissing++;
         continue;
       }
 
-      const { webpBuf, pngBuf } = await normalizeRoleIconBuffers(srcPath);
+      const { webpBuf, pngBuf } = await normalizeRoleIconBuffers(srcSpec);
       const outWebpPath = path.join(ROLE_ASSETS_DIR, `${entry.slug}.webp`);
       fs.writeFileSync(outWebpPath, webpBuf);
       const dataUri = `data:image/png;base64,${pngBuf.toString('base64')}`;

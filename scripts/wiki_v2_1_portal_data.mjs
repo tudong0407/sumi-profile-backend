@@ -1,4 +1,5 @@
 import * as cat from '../src/data/catalog.js';
+import { ROLE_SLUG_BY_ID } from '../src/data/v24RoleSlugs.js';
 import { V14_EXPLORER_MAPS } from '../src/data/v14ExpansionCatalog.js';
 import { CHANGELOGS, LATEST_VERSION } from '../src/data/changelogs.js';
 import {
@@ -50,11 +51,15 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
     .map((r) => {
       const buff = cat.ROLE_BUFF_CONFIG?.[r.role_id] || {};
       const pal = r.color_palette || cat.ROLE_COLOR_PALETTE_BY_ID?.[r.role_id] || {};
+      const roleSlug = ROLE_SLUG_BY_ID?.[r.role_id] || '';
+      const iconUrl = roleSlug ? (safeR2(`assets/roles/${roleSlug}.webp`) || '') : '';
       const buffText = stripDiscordTags(
         typeof cat.formatRoleBuffText === 'function' ? cat.formatRoleBuffText(r.role_id) : '',
       );
       return {
         role_id: r.role_id,
+        slug: roleSlug,
+        icon_url: iconUrl,
         name: stripDiscordTags(r.name || r.role_name || r.role_id),
         rarity: stripDiscordTags(r.rarity || r.rarity_label || ''),
         rarity_key: r.rarity_key || 'common',

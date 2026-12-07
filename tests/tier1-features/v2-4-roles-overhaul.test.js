@@ -1825,3 +1825,47 @@ test('Step 6A.4: Built Web Wiki exports 65 roles (5 Chí Tôn + gradients + buff
   assert.match(indexHtml, /id="roles-rar"/);
   assert.match(indexHtml, /value="supreme"/);
 });
+
+test('Step 8: All 65 Role Icons (512x512 RGBA WebP), 65 distinct custom App Emojis, /info image_url, and Web Wiki icon_url parity', async () => {
+  const manifest = JSON.parse(fs.readFileSync(path.resolve('scripts/v2_4_provisioned_roles.json'), 'utf8'));
+  const emojis = JSON.parse(fs.readFileSync(path.resolve('src/config/custom_emojis.json'), 'utf8'));
+  const rc = JSON.parse(fs.readFileSync(path.resolve('sumi-wiki/data/roles_cosmetics.json'), 'utf8'));
+
+  assert.equal(manifest.roles.length, 65);
+  const seenEmojiIds = new Set();
+
+  for (const entry of manifest.roles) {
+    // 1. Local 512x512 RGBA WebP asset with transparent corners
+    const webpPath = path.resolve('assets/roles', `${entry.slug}.webp`);
+    assert.ok(fs.existsSync(webpPath), `Missing role icon WebP: ${webpPath}`);
+    const img = await loadImage(fs.readFileSync(webpPath));
+    assert.equal(img.width, 512, `${entry.slug}.webp width must be 512`);
+    assert.equal(img.height, 512, `${entry.slug}.webp height must be 512`);
+    const cv = createCanvas(512, 512);
+    const ctx = cv.getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    const px = ctx.getImageData(0, 0, 512, 512).data;
+    const corners = [px[3], px[(512 - 1) * 4 + 3], px[((512 - 1) * 512) * 4 + 3], px[((512 - 1) * 512 + 511) * 4 + 3]];
+    assert.deepEqual(corners, [0, 0, 0, 0], `${entry.slug}.webp corners must be transparent`);
+
+    // 2. Distinct custom App Emoji entry & roleIconEmoji resolution
+    const emObj = emojis[entry.slug];
+    assert.ok(emObj && /^\d{17,20}$/.test(String(emObj.id || '')), `Missing valid custom_emojis.json entry for ${entry.slug}`);
+    assert.equal(seenEmojiIds.has(emObj.id), false, `Duplicate emoji ID ${emObj.id} for ${entry.slug}`);
+    seenEmojiIds.add(emObj.id);
+    const resolved = roleIconEmoji(entry.role_id);
+    assert.equal(resolved, emObj.tag, `roleIconEmoji(${entry.role_id}) must resolve directly to ${emObj.tag}`);
+
+    // 3. /info returns both custom emoji in title & valid role icon image_url
+    const info = lookupInfo(entry.role_id);
+    assert.equal(info.success, true);
+    assert.ok(info.title.includes(emObj.tag), `/info ${entry.role_id} title must include custom emoji ${emObj.tag}`);
+    assert.match(info.image_url, new RegExp(`assets/roles/${entry.slug}\\.webp$`), `/info ${entry.role_id} image_url mismatch: ${info.image_url}`);
+
+    // 4. Web Wiki roles_cosmetics.json has live CDN icon_url
+    const wikiRole = rc.roles.find((r) => r.role_id === entry.role_id);
+    assert.ok(wikiRole, `Missing ${entry.role_id} in sumi-wiki/data/roles_cosmetics.json`);
+    assert.match(wikiRole.icon_url, new RegExp(`^https://cdn\\.thodong\\.com/.*assets/roles/${entry.slug}\\.webp$`), `Missing CDN icon_url for ${entry.slug}: ${wikiRole.icon_url}`);
+  }
+  assert.equal(seenEmojiIds.size, 65);
+});

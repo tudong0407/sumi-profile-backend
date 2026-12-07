@@ -5130,10 +5130,16 @@ async function bootPortalExtras() {
         if (r.pet_power_pct) tags.push(`<span>Chiến Lực Pet +${r.pet_power_pct}%</span>`);
         if (r.shop_discount_pct) tags.push(`<span>Shop -${r.shop_discount_pct}%</span>`);
         if (r.gacha_discount_pct) tags.push(`<span>/roll -${r.gacha_discount_pct}%</span>`);
+        const iconBtn = r.icon_url
+          ? `<button type="button" class="role-icon-btn" data-zoom-url="${esc(r.icon_url)}" data-zoom-title="Biểu tượng Role — ${esc(r.name)}" aria-label="Phóng to biểu tượng ${esc(r.name)}"><img class="role-card-icon" src="${esc(r.icon_url)}" alt="${esc(r.name)}" width="48" height="48" loading="lazy"></button>`
+          : '';
         return `
         <article class="portal-card role-card" data-role-rarity="${rk}">
           <div class="role-gradient-bar" aria-hidden="true" style="--role-c1:${c1};--role-c2:${c2}"></div>
-          <div class="portal-card-head"><h3>${esc(r.name)}</h3><span class="portal-badge role-tier-${rk}">${esc(r.rarity_label || r.rarity || r.rarity_key)}</span></div>
+          <div class="portal-card-head role-card-head">
+            <div class="role-head-main">${iconBtn}<h3>${esc(r.name)}</h3></div>
+            <span class="portal-badge role-tier-${rk}">${esc(r.rarity_label || r.rarity || r.rarity_key)}</span>
+          </div>
           <div class="role-swatch-row">
             <span class="role-swatch-pill"><i class="role-swatch-dot" aria-hidden="true" style="--role-c1:${c1};--role-c2:${c2}"></i>${esc(c1)} → ${esc(c2)}</span>
             ${r.hoist ? '<span class="role-hoist-pill">Hoist Đỉnh Bảng</span>' : ''}
@@ -5143,6 +5149,10 @@ async function bootPortalExtras() {
           <div class="portal-tags">${tags.join('')}</div>
         </article>`;
       }).join('') || '<p class="portal-muted">Không tìm thấy Role phù hợp.</p>';
+      rolesGrid.querySelectorAll('[data-zoom-url]').forEach((btn) => {
+        btn.onclick = () => openZoom(btn.dataset.zoomUrl, btn.dataset.zoomTitle);
+      });
+      bindImageFallback(rolesGrid);
     };
     const renderFrames = async () => {
       if (!framesGrid) return;

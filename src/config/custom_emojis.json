@@ -8584,5 +8584,395 @@
     "name": "supreme_role_box_30d",
     "animated": false,
     "tag": "<:supreme_role_box_30d:1579212374508830780>"
+  },
+  "role_icon_01_hong_mong_chi_ton": {
+    "id": "1579347757833912350",
+    "name": "role_icon_01_hong_mong_chi_ton",
+    "animated": false,
+    "tag": "<:role_icon_01_hong_mong_chi_ton:1579347757833912350>"
+  },
+  "role_icon_02_thai_so_van_phap": {
+    "id": "1579347781682729000",
+    "name": "role_icon_02_thai_so_van_phap",
+    "animated": false,
+    "tag": "<:role_icon_02_thai_so_van_phap:1579347781682729000>"
+  },
+  "role_icon_03_chu_thien_tai_van": {
+    "id": "1579347800741912576",
+    "name": "role_icon_03_chu_thien_tai_van",
+    "animated": false,
+    "tag": "<:role_icon_03_chu_thien_tai_van:1579347800741912576>"
+  },
+  "role_icon_04_vinh_hang_tinh_khong": {
+    "id": "1579347823512653996",
+    "name": "ri_04_vinh_hang_tinh_khong",
+    "animated": false,
+    "tag": "<:ri_04_vinh_hang_tinh_khong:1579347823512653996>"
+  },
+  "role_icon_05_cuu_thien_than_nong": {
+    "id": "1579347847873175663",
+    "name": "role_icon_05_cuu_thien_than_nong",
+    "animated": false,
+    "tag": "<:role_icon_05_cuu_thien_than_nong:1579347847873175663>"
+  },
+  "role_icon_06_cuu_vi_thien_ho": {
+    "id": "1579347871931834449",
+    "name": "role_icon_06_cuu_vi_thien_ho",
+    "animated": false,
+    "tag": "<:role_icon_06_cuu_vi_thien_ho:1579347871931834449>"
+  },
+  "role_icon_07_vo_thuong_thien_cac": {
+    "id": "1579347904273973389",
+    "name": "role_icon_07_vo_thuong_thien_cac",
+    "animated": false,
+    "tag": "<:role_icon_07_vo_thuong_thien_cac:1579347904273973389>"
+  },
+  "role_icon_08_van_co_bat_diet": {
+    "id": "1579347932245925919",
+    "name": "role_icon_08_van_co_bat_diet",
+    "animated": false,
+    "tag": "<:role_icon_08_van_co_bat_diet:1579347932245925919>"
+  },
+  "role_icon_09_hon_nguyen_kim_khuyet": {
+    "id": "1579347966152413214",
+    "name": "ri_09_hon_nguyen_kim_khuyet",
+    "animated": false,
+    "tag": "<:ri_09_hon_nguyen_kim_khuyet:1579347966152413214>"
+  },
+  "role_icon_10_huyet_nguyet_yeu_hoang": {
+    "id": "1579348000684118026",
+    "name": "ri_10_huyet_nguyet_yeu_hoang",
+    "animated": false,
+    "tag": "<:ri_10_huyet_nguyet_yeu_hoang:1579348000684118026>"
+  },
+  "role_icon_11_thai_hu_kiem_de": {
+    "id": "1579348025199955978",
+    "name": "role_icon_11_thai_hu_kiem_de",
+    "animated": false,
+    "tag": "<:role_icon_11_thai_hu_kiem_de:1579348025199955978>"
+  },
+  "role_icon_12_van_tuong_linh_dien": {
+    "id": "1579348062500032522",
+    "name": "role_icon_12_van_tuong_linh_dien",
+    "animated": false,
+    "tag": "<:role_icon_12_van_tuong_linh_dien:1579348062500032522>"
+  },
+  "role_icon_13_tinh_ha_chuong_an": {
+    "id": "1579348087229382676",
+    "name": "role_icon_13_tinh_ha_chuong_an",
+    "animated": false,
+    "tag": "<:role_icon_13_tinh_ha_chuong_an:1579348087229382676>"
+  },
+  "role_icon_14_cuu_tieu_loi_dinh": {
+    "id": "1579348113192390676",
+    "name": "role_icon_14_cuu_tieu_loi_dinh",
+    "animated": false,
+    "tag": "<:role_icon_14_cuu_tieu_loi_dinh:1579348113192390676>"
+  },
+  "role_icon_15_thai_hu_tuyet_anh": {
+    "id": "1579348142648725594",
+    "name": "role_icon_15_thai_hu_tuyet_anh",
+    "animated": false,
+    "tag": "<:role_icon_15_thai_hu_tuyet_anh:1579348142648725594>"
+  },
+  "role_icon_16_thien_kim_van_bao": {
+    "id": "1579348172461973614",
+    "name": "role_icon_16_thien_kim_van_bao",
+    "animated": false,
+    "tag": "<:role_icon_16_thien_kim_van_bao:1579348172461973614>"
+  },
+  "role_icon_17_bat_hoang_chien_than": {
+    "id": "1579348199754440901",
+    "name": "ri_17_bat_hoang_chien_than",
+    "animated": false,
+    "tag": "<:ri_17_bat_hoang_chien_than:1579348199754440901>"
+  },
+  "role_icon_18_khuynh_the_hong_tran": {
+    "id": "1579348232394510447",
+    "name": "ri_18_khuynh_the_hong_tran",
+    "animated": false,
+    "tag": "<:ri_18_khuynh_the_hong_tran:1579348232394510447>"
+  },
+  "role_icon_19_tinh_ha_phap_vuong": {
+    "id": "1579348259326132334",
+    "name": "role_icon_19_tinh_ha_phap_vuong",
+    "animated": false,
+    "tag": "<:role_icon_19_tinh_ha_phap_vuong:1579348259326132334>"
+  },
+  "role_icon_20_duoc_vuong_than_nong": {
+    "id": "1579348288006783198",
+    "name": "ri_20_duoc_vuong_than_nong",
+    "animated": false,
+    "tag": "<:ri_20_duoc_vuong_than_nong:1579348288006783198>"
+  },
+  "role_icon_21_u_minh_tu_menh": {
+    "id": "1579348317308198922",
+    "name": "role_icon_21_u_minh_tu_menh",
+    "animated": false,
+    "tag": "<:role_icon_21_u_minh_tu_menh:1579348317308198922>"
+  },
+  "role_icon_22_thien_am_thanh_su": {
+    "id": "1579348344596201595",
+    "name": "role_icon_22_thien_am_thanh_su",
+    "animated": false,
+    "tag": "<:role_icon_22_thien_am_thanh_su:1579348344596201595>"
+  },
+  "role_icon_23_huyet_sat_tu_la": {
+    "id": "1579348368851869726",
+    "name": "role_icon_23_huyet_sat_tu_la",
+    "animated": false,
+    "tag": "<:role_icon_23_huyet_sat_tu_la:1579348368851869726>"
+  },
+  "role_icon_24_kim_ngoc_chuong_quy": {
+    "id": "1579348391903756298",
+    "name": "role_icon_24_kim_ngoc_chuong_quy",
+    "animated": false,
+    "tag": "<:role_icon_24_kim_ngoc_chuong_quy:1579348391903756298>"
+  },
+  "role_icon_25_thanh_van_kiem_ton": {
+    "id": "1579348415287001142",
+    "name": "role_icon_25_thanh_van_kiem_ton",
+    "animated": false,
+    "tag": "<:role_icon_25_thanh_van_kiem_ton:1579348415287001142>"
+  },
+  "role_icon_26_tuyet_anh_song_kiem": {
+    "id": "1579348440343904338",
+    "name": "role_icon_26_tuyet_anh_song_kiem",
+    "animated": false,
+    "tag": "<:role_icon_26_tuyet_anh_song_kiem:1579348440343904338>"
+  },
+  "role_icon_27_thien_bien_huyen_anh": {
+    "id": "1579348461952962703",
+    "name": "ri_27_thien_bien_huyen_anh",
+    "animated": false,
+    "tag": "<:ri_27_thien_bien_huyen_anh:1579348461952962703>"
+  },
+  "role_icon_28_loi_vu_ho_phap": {
+    "id": "1579348488343392439",
+    "name": "role_icon_28_loi_vu_ho_phap",
+    "animated": false,
+    "tag": "<:role_icon_28_loi_vu_ho_phap:1579348488343392439>"
+  },
+  "role_icon_29_han_ngoc_tien_tu": {
+    "id": "1579348517200076911",
+    "name": "role_icon_29_han_ngoc_tien_tu",
+    "animated": false,
+    "tag": "<:role_icon_29_han_ngoc_tien_tu:1579348517200076911>"
+  },
+  "role_icon_30_tang_thu_truong_lao": {
+    "id": "1579348541007069274",
+    "name": "role_icon_30_tang_thu_truong_lao",
+    "animated": false,
+    "tag": "<:role_icon_30_tang_thu_truong_lao:1579348541007069274>"
+  },
+  "role_icon_31_tu_bao_kim_thiem": {
+    "id": "1579348569465290784",
+    "name": "role_icon_31_tu_bao_kim_thiem",
+    "animated": false,
+    "tag": "<:role_icon_31_tu_bao_kim_thiem:1579348569465290784>"
+  },
+  "role_icon_32_pha_tran_thong_linh": {
+    "id": "1579348596745314385",
+    "name": "role_icon_32_pha_tran_thong_linh",
+    "animated": false,
+    "tag": "<:role_icon_32_pha_tran_thong_linh:1579348596745314385>"
+  },
+  "role_icon_33_cuu_khuc_cam_su": {
+    "id": "1579348618291323052",
+    "name": "role_icon_33_cuu_khuc_cam_su",
+    "animated": false,
+    "tag": "<:role_icon_33_cuu_khuc_cam_su:1579348618291323052>"
+  },
+  "role_icon_34_linh_dien_chuong_quan": {
+    "id": "1579348642060312697",
+    "name": "ri_34_linh_dien_chuong_quan",
+    "animated": false,
+    "tag": "<:ri_34_linh_dien_chuong_quan:1579348642060312697>"
+  },
+  "role_icon_35_phong_hanh_liep_su": {
+    "id": "1579348674318827520",
+    "name": "role_icon_35_phong_hanh_liep_su",
+    "animated": false,
+    "tag": "<:role_icon_35_phong_hanh_liep_su:1579348674318827520>"
+  },
+  "role_icon_36_huyen_ngu_phan_quyet": {
+    "id": "1579348706505785405",
+    "name": "ri_36_huyen_ngu_phan_quyet",
+    "animated": false,
+    "tag": "<:ri_36_huyen_ngu_phan_quyet:1579348706505785405>"
+  },
+  "role_icon_37_tinh_vu_truyen_anh": {
+    "id": "1579348729398435890",
+    "name": "role_icon_37_tinh_vu_truyen_anh",
+    "animated": false,
+    "tag": "<:role_icon_37_tinh_vu_truyen_anh:1579348729398435890>"
+  },
+  "role_icon_38_tran_hon_giam_sat": {
+    "id": "1579348757126971524",
+    "name": "role_icon_38_tran_hon_giam_sat",
+    "animated": false,
+    "tag": "<:role_icon_38_tran_hon_giam_sat:1579348757126971524>"
+  },
+  "role_icon_39_van_quan_hanh_gia": {
+    "id": "1579348785547575388",
+    "name": "role_icon_39_van_quan_hanh_gia",
+    "animated": false,
+    "tag": "<:role_icon_39_van_quan_hanh_gia:1579348785547575388>"
+  },
+  "role_icon_40_bich_lac_duoc_su": {
+    "id": "1579348812382605473",
+    "name": "role_icon_40_bich_lac_duoc_su",
+    "animated": false,
+    "tag": "<:role_icon_40_bich_lac_duoc_su:1579348812382605473>"
+  },
+  "role_icon_41_huyen_giap_thong_quan": {
+    "id": "1579348836407705610",
+    "name": "ri_41_huyen_giap_thong_quan",
+    "animated": false,
+    "tag": "<:ri_41_huyen_giap_thong_quan:1579348836407705610>"
+  },
+  "role_icon_42_thanh_am_linh_ho": {
+    "id": "1579348861627932784",
+    "name": "role_icon_42_thanh_am_linh_ho",
+    "animated": false,
+    "tag": "<:role_icon_42_thanh_am_linh_ho:1579348861627932784>"
+  },
+  "role_icon_43_ngu_phong_dan_lo": {
+    "id": "1579348883891429457",
+    "name": "role_icon_43_ngu_phong_dan_lo",
+    "animated": false,
+    "tag": "<:role_icon_43_ngu_phong_dan_lo:1579348883891429457>"
+  },
+  "role_icon_44_chan_loi_truyen_am": {
+    "id": "1579348910525124628",
+    "name": "role_icon_44_chan_loi_truyen_am",
+    "animated": false,
+    "tag": "<:role_icon_44_chan_loi_truyen_am:1579348910525124628>"
+  },
+  "role_icon_45_tich_mac_cam_ngon": {
+    "id": "1579348934936105054",
+    "name": "role_icon_45_tich_mac_cam_ngon",
+    "animated": false,
+    "tag": "<:role_icon_45_tich_mac_cam_ngon:1579348934936105054>"
+  },
+  "role_icon_46_tuyet_thinh_ho_dao": {
+    "id": "1579348958331928716",
+    "name": "role_icon_46_tuyet_thinh_ho_dao",
+    "animated": false,
+    "tag": "<:role_icon_46_tuyet_thinh_ho_dao:1579348958331928716>"
+  },
+  "role_icon_47_thien_dien_dich_danh": {
+    "id": "1579348983933829181",
+    "name": "ri_47_thien_dien_dich_danh",
+    "animated": false,
+    "tag": "<:ri_47_thien_dien_dich_danh:1579348983933829181>"
+  },
+  "role_icon_48_chap_danh_khac_an": {
+    "id": "1579349003701592146",
+    "name": "role_icon_48_chap_danh_khac_an",
+    "animated": false,
+    "tag": "<:role_icon_48_chap_danh_khac_an:1579349003701592146>"
+  },
+  "role_icon_49_tat_phong_bo_phap": {
+    "id": "1579349041907761262",
+    "name": "role_icon_49_tat_phong_bo_phap",
+    "animated": false,
+    "tag": "<:role_icon_49_tat_phong_bo_phap:1579349041907761262>"
+  },
+  "role_icon_50_dan_thanh_hoa_anh": {
+    "id": "1579349069120278558",
+    "name": "role_icon_50_dan_thanh_hoa_anh",
+    "animated": false,
+    "tag": "<:role_icon_50_dan_thanh_hoa_anh:1579349069120278558>"
+  },
+  "role_icon_51_bach_bien_huyen_phu": {
+    "id": "1579349093434785802",
+    "name": "role_icon_51_bach_bien_huyen_phu",
+    "animated": false,
+    "tag": "<:role_icon_51_bach_bien_huyen_phu:1579349093434785802>"
+  },
+  "role_icon_52_linh_an_trien_khac": {
+    "id": "1579349116960383016",
+    "name": "role_icon_52_linh_an_trien_khac",
+    "animated": false,
+    "tag": "<:role_icon_52_linh_an_trien_khac:1579349116960383016>"
+  },
+  "role_icon_53_khai_mach_lap_dan": {
+    "id": "1579349145259348038",
+    "name": "role_icon_53_khai_mach_lap_dan",
+    "animated": false,
+    "tag": "<:role_icon_53_khai_mach_lap_dan:1579349145259348038>"
+  },
+  "role_icon_54_am_cac_thu_mat": {
+    "id": "1579349167640154204",
+    "name": "role_icon_54_am_cac_thu_mat",
+    "animated": false,
+    "tag": "<:role_icon_54_am_cac_thu_mat:1579349167640154204>"
+  },
+  "role_icon_55_dinh_quyen_tran_thu": {
+    "id": "1579349191073865789",
+    "name": "role_icon_55_dinh_quyen_tran_thu",
+    "animated": false,
+    "tag": "<:role_icon_55_dinh_quyen_tran_thu:1579349191073865789>"
+  },
+  "role_icon_56_linh_cam_dien_tau": {
+    "id": "1579349228050710641",
+    "name": "role_icon_56_linh_cam_dien_tau",
+    "animated": false,
+    "tag": "<:role_icon_56_linh_cam_dien_tau:1579349228050710641>"
+  },
+  "role_icon_57_van_gioi_truyen_thanh": {
+    "id": "1579349251308261416",
+    "name": "ri_57_van_gioi_truyen_thanh",
+    "animated": false,
+    "tag": "<:ri_57_van_gioi_truyen_thanh:1579349251308261416>"
+  },
+  "role_icon_58_tu_linh_ngung_than": {
+    "id": "1579349277027860611",
+    "name": "role_icon_58_tu_linh_ngung_than",
+    "animated": false,
+    "tag": "<:role_icon_58_tu_linh_ngung_than:1579349277027860611>"
+  },
+  "role_icon_59_chieu_tai_tien_bao": {
+    "id": "1579349299081519104",
+    "name": "role_icon_59_chieu_tai_tien_bao",
+    "animated": false,
+    "tag": "<:role_icon_59_chieu_tai_tien_bao:1579349299081519104>"
+  },
+  "role_icon_60_van_du_huyen_kinh": {
+    "id": "1579349320925450371",
+    "name": "role_icon_60_van_du_huyen_kinh",
+    "animated": false,
+    "tag": "<:role_icon_60_van_du_huyen_kinh:1579349320925450371>"
+  },
+  "role_icon_61_lang_phong_truyen_ngu": {
+    "id": "1579349343323033680",
+    "name": "ri_61_lang_phong_truyen_ngu",
+    "animated": false,
+    "tag": "<:ri_61_lang_phong_truyen_ngu:1579349343323033680>"
+  },
+  "role_icon_62_thien_nhan_truy_co": {
+    "id": "1579349365166710834",
+    "name": "role_icon_62_thien_nhan_truy_co",
+    "animated": false,
+    "tag": "<:role_icon_62_thien_nhan_truy_co:1579349365166710834>"
+  },
+  "role_icon_63_than_nong_thao_do": {
+    "id": "1579349386410983545",
+    "name": "role_icon_63_than_nong_thao_do",
+    "animated": false,
+    "tag": "<:role_icon_63_than_nong_thao_do:1579349386410983545>"
+  },
+  "role_icon_64_pho_thi_hanh_thuong": {
+    "id": "1579349406057107566",
+    "name": "role_icon_64_pho_thi_hanh_thuong",
+    "animated": false,
+    "tag": "<:role_icon_64_pho_thi_hanh_thuong:1579349406057107566>"
+  },
+  "role_icon_65_thiet_huyet_luyen_the": {
+    "id": "1579349436226867311",
+    "name": "ri_65_thiet_huyet_luyen_the",
+    "animated": false,
+    "tag": "<:ri_65_thiet_huyet_luyen_the:1579349436226867311>"
   }
 }

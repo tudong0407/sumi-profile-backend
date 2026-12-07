@@ -233,7 +233,7 @@ function makeApiNode(tpl, { id, name, method, url, rawBody = '', pos }) {
   };
 }
 
-function makeMsgNode(tpl, { id, title, description, color = '#a855f7', ephemeral = true, pos }) {
+function makeMsgNode(tpl, { id, title, description, color = '#a855f7', ephemeral = true, messageType = 'basic', pos }) {
   return {
     id,
     type: 'action',
@@ -247,7 +247,7 @@ function makeMsgNode(tpl, { id, title, description, color = '#a855f7', ephemeral
         type: 'advanced_message',
         validated: true,
         linked: true,
-        messageType: 'basic',
+        messageType,
         useComponentsV2: false,
         target: { reply: true },
         success_handles: false,
@@ -340,7 +340,6 @@ function makeSelectNode(tpl, {
             }))
           : [],
         type_options: {},
-        options: [],
         orderComponent: true,
         row: String(row),
         weight: String(weight),
@@ -712,6 +711,7 @@ export function patchRolesElements(origElements) {
   }));
   pushNode(makeMsgNode(tpl, {
     id: idMsgPickSrc,
+    messageType: 'advanced',
     title: `${medalEm} CHIẾT HẠN ĐỔI ROLE CÙNG CẤP (2 : 1) — BƯỚC 1/3`,
     description: [
       '• **Số Role đủ điều kiện (>= 14 ngày):** **{ro_res.response.convertible_count}** Role.',
@@ -812,6 +812,7 @@ export function patchRolesElements(origElements) {
     }));
     pushNode(makeMsgNode(tpl, {
       id: idMsg,
+      messageType: 'advanced',
       title: '{conv_tgt_res.response.title}',
       description: '{conv_tgt_res.response.description}',
       color: '#a855f7',
@@ -884,6 +885,7 @@ export function patchRolesElements(origElements) {
   }));
   pushNode(makeMsgNode(tpl, {
     id: idMsgPreview,
+    messageType: 'advanced',
     title: '{conv_prev_res.response.title}',
     description: '{conv_prev_res.response.description}',
     color: '#a855f7',
@@ -1378,6 +1380,10 @@ async function ensureBuilderMounted(cdp) {
     for (let i = 0; i < 15; i++) {
       const btn = [...document.querySelectorAll('button')].find(b => /Open builder|Start building/i.test(b.innerText || ''));
       if (btn) { btn.click(); return true; }
+      if (i === 2 || i === 6) {
+        const card = [...document.querySelectorAll('h3, h4, [role="button"], .cursor-pointer')].find(el => new RegExp('^/?(roles|shop|use|wiki|profile)$', 'i').test((el.innerText || '').trim()));
+        if (card) card.click();
+      }
       await new Promise(r => setTimeout(r, 400));
     }
     return false;
