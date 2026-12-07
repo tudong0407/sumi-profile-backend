@@ -41,11 +41,17 @@ import { computeEffectiveDomainEnergy } from '../../src/services/battleEngine/do
 import {
   getActiveSignatureRelicUltimates,
   tryTriggerSignatureRelicUltimates,
+  tickUltimateTurn,
 } from '../../src/services/battleEngine/ultimateEngine.js';
 import {
   getCombatantSignatureGenesisList,
   getSignatureRelicGenesisMeta,
+  triggerGenesisPreAttack,
 } from '../../src/services/battleEngine/genesisEngine.js';
+import {
+  __setSupabaseMockForProfile,
+  getProfileData,
+} from '../../src/services/profileService.js';
 import { simulateBattle, simulateBattleFast } from '../../src/services/battleEngine/battleService.js';
 import { simulateTeamBattle } from '../../src/services/battleEngine/teamBattleService.js';
 import {
@@ -822,6 +828,8 @@ test('7. scripts/migrate_v2_6_expansion.mjs --dry-run & safe Fuyumi old Tru Tien
   const sqlList = buildVer26FullMigrationSql({ includeFuyumiGrant: true });
   const joinedSql = sqlList.join('\n');
   assert.ok(joinedSql.includes('ADD COLUMN IF NOT EXISTS signature_stage INTEGER NOT NULL DEFAULT 1'));
+  assert.ok(joinedSql.includes('CREATE OR REPLACE VIEW public.v_user_equipped_items'));
+  assert.ok(joinedSql.includes('upi.signature_stage'));
   assert.ok(joinedSql.includes('ADD COLUMN IF NOT EXISTS signature_tickets INTEGER NOT NULL DEFAULT 0'));
   assert.ok(joinedSql.includes('ADD COLUMN IF NOT EXISTS signature_pity INTEGER NOT NULL DEFAULT 0'));
   assert.ok(joinedSql.includes("SET equipped_to_pet = NULL"));
@@ -862,4 +870,442 @@ test('7. scripts/migrate_v2_6_expansion.mjs --dry-run & safe Fuyumi old Tru Tien
   });
   assert.ok(out.includes('Mode: DRY-RUN'));
   assert.ok(out.includes('DRY-RUN complete. No database writes executed.'));
+});
+
+test('8. Fix Round 1 [CRITICAL #1 & #2]: getProfileData with evolved item + Stage-3 Signature Relic (0 ReferenceError, signature_stage=3 preserved & power scaled)', async () => {
+  const uid = '900000000000000088';
+  const sigWeaponMeta = cat.EQUIPMENT_BY_ID.sig_weapon_bach_de_kiem_ho_quan;
+  const evoGemMeta = cat.EQUIPMENT_BY_ID.gem_mythic_1;
+  const db = createInMemorySupabase({
+    users: [{ user_id: uid, username: 'FixRound1Hero', level: 95, exp: 0, linh_thach: 50000, red_gold_crystals: 20 }],
+    user_pets: [{
+      pet_id: 88,
+      user_id: uid,
+      pet_type: 'bach_de_kiem_ho_quan',
+      pet_name: 'Bạch Đế Kiếm Hổ Quân',
+      pet_rarity: 'Tối Thượng Hồn Nguyên',
+      element: 'Kim',
+      level: 95,
+      star: 10,
+      atk: 2500,
+      def: 1800,
+      spd: 1600,
+      enchant_grade: 'S',
+      is_active: true,
+      is_evolved: true,
+      is_hon_nguyen: true,
+      quantity: 1,
+    }],
+    // Simulate v_user_equipped_items BEFORE view refresh (missing signature_stage!) + user_pet_items HAVING signature_stage=3 & is_evolved=true
+    user_pet_items: [
+      { id: 1, user_id: uid, item_id: 'sig_weapon_bach_de_kiem_ho_quan', item_type: 'weapon', quantity: 1, enchant_grade: 'S', is_evolved: false, signature_stage: 3, equipped_to_pet: 'bach_de_kiem_ho_quan', slot: 'weapon' },
+      { id: 2, user_id: uid, item_id: 'gem_mythic_1', item_type: 'gem', quantity: 1, enchant_grade: 'S', is_evolved: true, evolved_at: '2026-01-01T00:00:00Z', equipped_to_pet: 'bach_de_kiem_ho_quan', slot: 'gem' },
+    ],
+  });
+  // Add v_user_equipped_items table WITHOUT signature_stage column to verify live fallback to user_pet_items.signature_stage!
+  db.tables.v_user_equipped_items = [
+    {
+      user_item_id: 1,
+      user_id: uid,
+      equipped_to_pet: 'bach_de_kiem_ho_quan',
+      slot: 'weapon',
+      item_id: sigWeaponMeta.item_id,
+      item_name: sigWeaponMeta.item_name,
+      item_type: 'weapon',
+      rarity: sigWeaponMeta.rarity,
+      element: sigWeaponMeta.element,
+      bonus_atk: sigWeaponMeta.bonus_atk,
+      bonus_def: sigWeaponMeta.bonus_def,
+      bonus_spd: sigWeaponMeta.bonus_spd,
+      bonus_hp: sigWeaponMeta.bonus_hp,
+      bonus_crit: sigWeaponMeta.bonus_crit,
+      enchant_grade: 'S',
+      quantity: 1,
+    },
+    {
+      user_item_id: 2,
+      user_id: uid,
+      equipped_to_pet: 'bach_de_kiem_ho_quan',
+      slot: 'gem',
+      item_id: evoGemMeta.item_id,
+      item_name: evoGemMeta.item_name,
+      item_type: 'gem',
+      rarity: evoGemMeta.rarity,
+      element: evoGemMeta.element,
+      bonus_atk: evoGemMeta.bonus_atk,
+      bonus_def: evoGemMeta.bonus_def,
+      bonus_spd: evoGemMeta.bonus_spd,
+      bonus_hp: evoGemMeta.bonus_hp,
+      bonus_crit: evoGemMeta.bonus_crit,
+      enchant_grade: 'S',
+      quantity: 1,
+    },
+  ];
+  db.tables.explorer_expeditions = [];
+  db.tables.user_quanli_profiles = [];
+
+  __setSupabaseMockForProfile(db);
+  try {
+    const prof = await getProfileData(uid);
+    assert.ok(prof && prof.pet, 'getProfileData must succeed with 0 ReferenceError');
+    assert.equal(prof.pet.equipment.weapon.item_id, 'sig_weapon_bach_de_kiem_ho_quan');
+    assert.equal(prof.pet.equipment.weapon.signature_stage, 3, 'Stage 3 must be preserved via user_pet_items fallback even if view omits signature_stage');
+    assert.equal(prof.pet.equipment.gem.item_id, 'gem_mythic_1');
+    assert.equal(prof.pet.equipment.gem.is_evolved, true, 'evolvedRow must be resolved cleanly without ReferenceError');
+    assert.equal(prof.pet.equipment.gem.evolved_at, '2026-01-01T00:00:00Z');
+    assert.equal(prof.signature_set_bonus.active, true);
+    assert.equal(prof.signature_set_bonus.count, 1);
+    assert.equal(prof.pet.signature_set_bonus_pct, 15);
+    assert.equal(prof.pet.signature_bond_resonance_pct, 20);
+    // Power must reflect set_bonus + signature_set_bonus (+15%) + bond_resonance (+20%)
+    assert.ok(prof.pet.power > Math.round(prof.pet.power_before_set_bonus * 1.30),
+      `Expected scaled power (${prof.pet.power}) > 1.30x raw (${prof.pet.power_before_set_bonus})`);
+  } finally {
+    __setSupabaseMockForProfile(undefined);
+  }
+});
+
+test('9. Fix Round 1 [HIGH #3 & #4]: bondResonancePct (+10% / +15% / +20%) stat differentiation & 100% key consumption in Relic Ultimates & Stage-3 Signature Genesis (0 no-ops)', async () => {
+  // 9a. Bond Resonance differentiation (+10% Tối Thượng vs +15% Chân Thần vs +20% Hồn Nguyên) with identical base stats + 1/3 Signature Relic
+  const makeSameBasePet = (isEvolved, isHonNguyen, rarityKey) => compileCombatant({
+    user_id: `bond_${rarityKey}`,
+    username: `Bond_${rarityKey}`,
+    level: 80,
+    pet: {
+      pet_type: 'bach_de_kiem_ho_quan',
+      pet_name: 'Bạch Đế Kiếm Hổ Quân',
+      element: 'Kim',
+      rarity_key: rarityKey,
+      is_evolved: isEvolved,
+      is_hon_nguyen: isHonNguyen,
+      evo_stats_applied: true,
+      hn_stats_applied: true,
+      hn_hp_mult: 1,
+      combat_hp_mult: 1,
+      level: 80,
+      star: 10,
+      base_atk: 2000,
+      base_def: 1500,
+      base_spd: 1200,
+      equipment: {
+        weapon: { ...cat.EQUIPMENT_BY_ID.sig_weapon_bach_de_kiem_ho_quan, signature_stage: 1, enchant_grade: 'D' },
+        gem: null,
+        soul: null,
+      },
+    },
+  }, 'attacker', { skipExplorerCheck: true, ignoreDiscontent: true });
+
+  const cTT = await makeSameBasePet(false, false, 'unique_supreme');
+  const cCT = await makeSameBasePet(true, false, 'evolved_supreme');
+  const cHN = await makeSameBasePet(true, true, 'hon_nguyen');
+  assert.equal(cTT.signatureSetBonus.bondResonancePct, 10);
+  assert.equal(cCT.signatureSetBonus.bondResonancePct, 15);
+  assert.equal(cHN.signatureSetBonus.bondResonancePct, 20);
+  assert.ok(cCT.atk > cTT.atk && cHN.atk > cCT.atk, `Expected ATK TT(${cTT.atk}) < CT(${cCT.atk}) < HN(${cHN.atk})`);
+  assert.ok(cCT.def > cTT.def && cHN.def > cCT.def, `Expected DEF TT(${cTT.def}) < CT(${cCT.def}) < HN(${cHN.def})`);
+  assert.ok(cCT.spd > cTT.spd && cHN.spd > cCT.spd, `Expected SPD TT(${cTT.spd}) < CT(${cCT.spd}) < HN(${cHN.spd})`);
+  assert.ok(cCT.maxHp > cTT.maxHp && cHN.maxHp > cCT.maxHp, `Expected MaxHP TT(${cTT.maxHp}) < CT(${cCT.maxHp}) < HN(${cHN.maxHp})`);
+
+  // 9b. Static 100% key consumption gate: 0 silent no-op keys in V26_SIGNATURE_ULTIMATES & V26_SIGNATURE_GENESIS
+  const ultSrc = fs.readFileSync(path.join(WORKTREE_ROOT, 'src/services/battleEngine/ultimateEngine.js'), 'utf8');
+  const genSrc = fs.readFileSync(path.join(WORKTREE_ROOT, 'src/services/battleEngine/genesisEngine.js'), 'utf8');
+
+  const unusedUltKeys = new Set();
+  for (const stages of Object.values(cat.V26_SIGNATURE_ULTIMATES)) {
+    for (const def of Object.values(stages)) {
+      for (const k of Object.keys(def.effect || {})) {
+        if (!new RegExp(`\\b${k}\\b`).test(ultSrc)) unusedUltKeys.add(k);
+        if (k === 'sustainedAura') {
+          for (const ak of Object.keys(def.effect[k] || {})) {
+            if (!new RegExp(`\\b${ak}\\b`).test(ultSrc)) unusedUltKeys.add(`sustainedAura.${ak}`);
+          }
+        }
+      }
+    }
+  }
+  assert.deepEqual([...unusedUltKeys], [], `Silent no-op keys in V26_SIGNATURE_ULTIMATES: ${[...unusedUltKeys].join(', ')}`);
+
+  const unusedGenKeys = new Set();
+  for (const g of Object.values(cat.V26_SIGNATURE_GENESIS)) {
+    for (const k of Object.keys(g.params || {})) {
+      if (['name', 'desc', 'kind'].includes(k)) continue;
+      if (!new RegExp(`\\b${k}\\b`).test(genSrc)) unusedGenKeys.add(k);
+    }
+  }
+  assert.deepEqual([...unusedGenKeys], [], `Silent no-op keys in V26_SIGNATURE_GENESIS: ${[...unusedGenKeys].join(', ')}`);
+
+  // 9c. Behavioral check: Relic Ultimate freezeChance + spdDebuffPct + sustainedAura ticking when u.active === false!
+  const frostActor = await compileCombatant({
+    user_id: 'frost_actor',
+    username: 'FrostActor',
+    level: 80,
+    pet: {
+      pet_type: 'thuong_hai_long_nu',
+      pet_name: 'Thương Hải Long Nữ',
+      element: 'Thủy',
+      rarity_key: 'unique_supreme',
+      is_evolved: false,
+      is_hon_nguyen: false,
+      level: 80,
+      star: 10,
+      base_atk: 3000,
+      base_def: 2000,
+      base_spd: 1800,
+      equipment: {
+        weapon: { ...cat.EQUIPMENT_BY_ID.sig_weapon_thuong_hai_long_nu, signature_stage: 2, enchant_grade: 'S' },
+        gem: null,
+        soul: null,
+      },
+    },
+  }, 'attacker', { skipExplorerCheck: true, ignoreDiscontent: true });
+  const dummyTarget = await compileCombatant({
+    user_id: 'dummy_tgt',
+    username: 'DummyTarget',
+    level: 80,
+    pet: {
+      pet_type: 'hoa_thach_nham_nham',
+      pet_name: 'Hóa Thạch',
+      element: 'Thổ',
+      rarity_key: 'common',
+      level: 80,
+      star: 5,
+      base_atk: 1500,
+      base_def: 1500,
+      base_spd: 1500,
+      equipment: { weapon: null, gem: null, soul: null },
+    },
+  }, 'defender', { skipExplorerCheck: true, ignoreDiscontent: true });
+
+  // Fire Thuong Hai Long Nu Stage-2 Relic Ultimate (has freezeChance & spdDebuffPct)
+  assert.equal(frostActor.state.ultimate.active, false, 'Pet Ultimate is inactive (un-evolved pet)');
+  const firedFrost = tryTriggerSignatureRelicUltimates(frostActor, dummyTarget, { rng: () => 0.10, turnNumber: 1 });
+  assert.equal(firedFrost.length, 1);
+  assert.equal(dummyTarget.state.isStunned, true, 'freezeChance must freeze target');
+  assert.ok(dummyTarget.state.spdDebuffPct >= 0.25, `spdDebuffPct must apply SPD slow, got ${dummyTarget.state.spdDebuffPct}`);
+
+  // Fire Vampire Elf Stage-2 Relic Ultimate (has sustainedAura) on an un-evolved pet (u.active === false) and verify tickUltimateTurn ticks the aura!
+  const elfActor = await compileCombatant({
+    user_id: 'elf_aura_actor',
+    username: 'ElfAura',
+    level: 80,
+    pet: {
+      pet_type: 'vinh_da_huyet_tinh_elf',
+      pet_name: 'Vĩnh Dạ Huyết Tinh Nữ Vương',
+      element: 'Ám',
+      rarity_key: 'unique_supreme',
+      is_evolved: false,
+      is_hon_nguyen: false,
+      level: 80,
+      star: 10,
+      base_atk: 3000,
+      base_def: 2000,
+      base_spd: 1800,
+      equipment: {
+        weapon: { ...cat.EQUIPMENT_BY_ID.sig_weapon_vinh_da_huyet_tinh_elf, signature_stage: 2, enchant_grade: 'S' },
+        gem: null,
+        soul: null,
+      },
+    },
+  }, 'attacker', { skipExplorerCheck: true, ignoreDiscontent: true });
+  assert.equal(elfActor.state.ultimate.active, false);
+  tryTriggerSignatureRelicUltimates(elfActor, dummyTarget, { rng: () => 0.50, turnNumber: 1 });
+  assert.equal(elfActor.state.ultimate.activeAuras.length, 1);
+  const hpBeforeAuraTick = dummyTarget.currentHp;
+  const tickRes = tickUltimateTurn(elfActor, 2, dummyTarget, { rng: () => 0.50 });
+  assert.ok(tickRes.auraLogs.length > 0 && dummyTarget.currentHp < hpBeforeAuraTick,
+    'tickUltimateTurn must tick Relic Ultimate sustainedAura even when Pet Ultimate u.active is false');
+
+  // 9d. Behavioral check: Stage-3 Weapon Genesis burnBonusPct, venomTruePct, stealAtkPct, siphonPct all execute live
+  for (const [petType, weaponId, setupFn, assertFn] of [
+    [
+      'xich_diem_phuong_hoang_co',
+      'sig_weapon_xich_diem_phuong_hoang_co',
+      (t) => { t.state.burnTurns = 2; t.state.burnPct = 0.08; },
+      (_a, _t, ctx) => assert.ok(ctx.bonusTrueDamage > 0, 'burnBonusPct must add bonusTrueDamage vs burning target'),
+    ],
+    [
+      'luc_anh_khong_tuoc_co',
+      'sig_weapon_luc_anh_khong_tuoc_co',
+      (t) => { t.state.poisonActive = true; t.state.poisonPct = 0.08; },
+      (_a, _t, ctx) => assert.ok(ctx.bonusTrueDamage > 0, 'venomTruePct must add bonusTrueDamage vs poisoned target'),
+    ],
+    [
+      'hong_mong_cuu_vy_tien',
+      'sig_weapon_hong_mong_cuu_vy_tien',
+      () => {},
+      (a, t, _ctx, prevAtk) => assert.ok(a.atk > prevAtk.a && t.atk < prevAtk.t, 'stealAtkPct must transfer ATK from target to actor'),
+    ],
+    [
+      'vinh_da_huyet_tinh_elf',
+      'sig_weapon_vinh_da_huyet_tinh_elf',
+      (_t, a) => { a.currentHp = Math.floor(a.maxHp * 0.6); },
+      (a, t, _ctx, prev) => assert.ok(t.currentHp < prev.tHp && a.currentHp > prev.aHp, 'siphonPct must drain target HP and heal/shield actor'),
+    ],
+  ]) {
+    const actor = await compileCombatant({
+      user_id: `gen_w_${petType}`,
+      username: petType,
+      level: 80,
+      pet: {
+        pet_type: petType,
+        pet_name: petType,
+        element: cat.PET_BY_TYPE[petType].element,
+        rarity_key: 'hon_nguyen',
+        is_evolved: true,
+        is_hon_nguyen: true,
+        level: 80,
+        star: 10,
+        base_atk: 3000,
+        base_def: 2000,
+        base_spd: 1800,
+        equipment: { weapon: { ...cat.EQUIPMENT_BY_ID[weaponId], signature_stage: 3, enchant_grade: 'S' }, gem: null, soul: null },
+      },
+    }, 'attacker', { skipExplorerCheck: true, ignoreDiscontent: true });
+    const tgt = await compileCombatant({
+      user_id: `gen_t_${petType}`,
+      username: 'Target',
+      level: 80,
+      pet: {
+        pet_type: 'hoa_thach_nham_nham',
+        pet_name: 'Hóa Thạch',
+        element: 'Thổ',
+        rarity_key: 'common',
+        level: 80,
+        star: 5,
+        base_atk: 2000,
+        base_def: 1500,
+        base_spd: 1200,
+        equipment: { weapon: null, gem: null, soul: null },
+      },
+    }, 'defender', { skipExplorerCheck: true, ignoreDiscontent: true });
+    setupFn(tgt, actor);
+    const prev = { a: actor.atk, t: tgt.atk, aHp: actor.currentHp, tHp: tgt.currentHp };
+    const hitCtx = triggerGenesisPreAttack(actor, tgt, { dmgMult: 1, bonusTrueDamage: 0 }, () => 0.5, { turnNumber: 1 });
+    assertFn(actor, tgt, hitCtx, prev);
+  }
+});
+
+test('10. Fix Round 1 [HARDENING]: signatureRelicService 23505 unique conflict fallback, mid-10x error pity+refund, and pity-update error check', async () => {
+  const uid = '900000000000000099';
+
+  // 10a. Postgres 23505 conflict on unique_mythic falls back cleanly to standard mythic
+  const baseDb = createInMemorySupabase({
+    users: [{ user_id: uid, linh_thach: 50000, red_gold_crystals: 10, signature_tickets: 20, signature_pity: 0 }],
+    user_pets: [{ pet_id: 1, user_id: uid, pet_type: 'bach_de_kiem_ho_quan', pet_name: 'Bạch Đế' }],
+    user_pet_items: [],
+  });
+  let uniqueConflictFired = false;
+  const conflictMock = {
+    from(tableName) {
+      const q = baseDb.from(tableName);
+      if (tableName === 'user_pet_items') {
+        const origInsert = q.insert.bind(q);
+        q.insert = (rows) => {
+          const row = Array.isArray(rows) ? rows[0] : rows;
+          if (row?.is_unique && !uniqueConflictFired) {
+            uniqueConflictFired = true;
+            return {
+              then(resolve) {
+                return Promise.resolve({ data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint' } }).then(resolve);
+              },
+            };
+          }
+          return origInsert(rows);
+        };
+      }
+      return q;
+    },
+  };
+  __setSupabaseMockForSignatureRelics(conflictMock);
+  try {
+    // rng = 0.0001 hits unique_mythic (between 0.000065 and 0.000365)
+    const res = await rollSignatureGacha(uid, { count: 1, payWith: 'tickets', rng: () => 0.0001 });
+    assert.equal(res.success, true, '23505 unique conflict must gracefully fall back to standard mythic');
+    assert.equal(uniqueConflictFired, true);
+    assert.equal(res.results[0].rarity_key, 'mythic');
+    assert.equal(res.results[0].is_unique, false);
+  } finally {
+    __setSupabaseMockForSignatureRelics(undefined);
+  }
+
+  // 10b. Mid-10x failure after 3 committed rolls persists pity=3 and refunds remaining 7/10 unused tickets!
+  const midDb = createInMemorySupabase({
+    users: [{ user_id: uid, linh_thach: 50000, red_gold_crystals: 10, signature_tickets: 20, signature_pity: 0 }],
+    user_pets: [{ pet_id: 1, user_id: uid, pet_type: 'bach_de_kiem_ho_quan', pet_name: 'Bạch Đế' }],
+    user_pet_items: [],
+  });
+  let insertCount = 0;
+  const midFailMock = {
+    from(tableName) {
+      const q = midDb.from(tableName);
+      if (tableName === 'user_pet_items') {
+        const origInsert = q.insert.bind(q);
+        q.insert = (rows) => {
+          insertCount += 1;
+          if (insertCount === 4) {
+            return {
+              then(resolve) {
+                return Promise.resolve({ data: null, error: { message: 'simulated mid-10x transient write error' } }).then(resolve);
+              },
+            };
+          }
+          return origInsert(rows);
+        };
+      }
+      return q;
+    },
+  };
+  __setSupabaseMockForSignatureRelics(midFailMock);
+  try {
+    let seq = 0;
+    const distinctCommonRng = () => {
+      seq += 1;
+      // Keep tier in 'common' (>= 0.400065) while varying item index
+      return 0.5 + ((seq * 0.037) % 0.45);
+    };
+    const res = await rollSignatureGacha(uid, { count: 10, payWith: 'tickets', rng: distinctCommonRng });
+    assert.equal(res.success, false);
+    assert.equal(res.error, 'SIGNATURE_ROLL_FAILED');
+    assert.equal(res.partial_rolls_committed, 3);
+    assert.equal(midDb.tables.users[0].signature_pity, 3, 'Must persist committed pity on mid-10x failure');
+    const expectedMidRefund = Math.floor(((10 - 3) / 10) * 9); // 6 Vé refunded
+    assert.equal(res.refunded_tickets, expectedMidRefund);
+    assert.equal(midDb.tables.users[0].signature_tickets, 20 - 9 + expectedMidRefund);
+  } finally {
+    __setSupabaseMockForSignatureRelics(undefined);
+  }
+
+  // 10c. Error from final users.update({ signature_pity }) surfaces SIGNATURE_PITY_UPDATE_FAILED
+  const pityErrDb = createInMemorySupabase({
+    users: [{ user_id: uid, linh_thach: 50000, red_gold_crystals: 10, signature_tickets: 20, signature_pity: 0 }],
+    user_pets: [{ pet_id: 1, user_id: uid, pet_type: 'bach_de_kiem_ho_quan', pet_name: 'Bạch Đế' }],
+    user_pet_items: [],
+  });
+  const pityErrMock = {
+    from(tableName) {
+      const q = pityErrDb.from(tableName);
+      if (tableName === 'users') {
+        const origUpdate = q.update.bind(q);
+        q.update = (patchObj) => {
+          if (patchObj && Object.prototype.hasOwnProperty.call(patchObj, 'signature_pity')) {
+            return {
+              eq() {
+                return Promise.resolve({ data: null, error: { message: 'pity write failed' } });
+              },
+            };
+          }
+          return origUpdate(patchObj);
+        };
+      }
+      return q;
+    },
+  };
+  __setSupabaseMockForSignatureRelics(pityErrMock);
+  try {
+    const res = await rollSignatureGacha(uid, { count: 1, payWith: 'tickets', rng: () => 0.9 });
+    assert.equal(res.success, false);
+    assert.equal(res.error, 'SIGNATURE_PITY_UPDATE_FAILED');
+  } finally {
+    __setSupabaseMockForSignatureRelics(undefined);
+  }
 });

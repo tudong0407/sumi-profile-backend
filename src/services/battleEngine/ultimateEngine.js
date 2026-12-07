@@ -129,13 +129,14 @@ export function tickUltimateTurn(combatant, turnNumber = 1, target = null, opts 
       if (u.relicCooldowns[k] > 0) u.relicCooldowns[k] = Math.max(0, u.relicCooldowns[k] - 1);
     }
   }
-  if (!u.active || !u.ultDef) return { auraLogs: [] };
-  if (u.cooldown > 0) u.cooldown = Math.max(0, u.cooldown - 1);
-  u.turnsLived += 1;
-  if (Number(combatant.shield || 0) > 0) u.shieldTurns += 1;
-  if (turnNumber === 1 && u.firstStrikes === 0) {
-    // Fallback cho unit test gọi tickUltimateTurn trực tiếp không qua battle loop
-    u.firstStrikes += 1;
+  if (u.active && u.ultDef) {
+    if (u.cooldown > 0) u.cooldown = Math.max(0, u.cooldown - 1);
+    u.turnsLived += 1;
+    if (Number(combatant.shield || 0) > 0) u.shieldTurns += 1;
+    if (turnNumber === 1 && u.firstStrikes === 0) {
+      // Fallback cho unit test gọi tickUltimateTurn trực tiếp không qua battle loop
+      u.firstStrikes += 1;
+    }
   }
 
   const auraLogs = [];
@@ -143,6 +144,7 @@ export function tickUltimateTurn(combatant, turnNumber = 1, target = null, opts 
   const rng = typeof opts?.rng === 'function' ? opts.rng : Math.random;
   const lawOpts = { mode: opts?.mode || null, dungeonRules: Boolean(opts?.dungeonRules) };
 
+  // Luôn tick u.activeAuras kể cả khi Pet Ultimate không kích hoạt (để Relic Ultimate sustainedAura luôn chạy!)
   if (Array.isArray(u.activeAuras) && u.activeAuras.length > 0 && combatant.currentHp > 0) {
     const nextAuras = [];
     for (const aura of u.activeAuras) {
@@ -780,7 +782,19 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
       applyDebuffSource(target, 'atk', ultSrc, Number(ef.atkDebuffPct), Number(ef.atkDebuffTurns || 2));
       if (!fastMode) pushLog(`Giảm ${Math.round(ef.atkDebuffPct * 100)}% ATK`);
     }
+    if (ef.spdDebuffPct > 0 && !isControlImmune(target, 'slow')) {
+      applyDebuffSource(target, 'spd', ultSrc, Number(ef.spdDebuffPct), Number(ef.spdDebuffTurns || 2));
+      if (!fastMode) pushLog(`Giảm ${Math.round(ef.spdDebuffPct * 100)}% SPD`);
+    }
     if (ef.freezeTurns > 0) {
+      const res = rollControlResist(target, rng, 'freeze');
+      if (!res.resisted) {
+        target.state.isStunned = true;
+        if (!fastMode) pushLog('Đóng Băng (Mất Lượt)');
+      } else {
+        if (!fastMode) pushLog(`${res.source} (Kháng Đóng Băng)`);
+      }
+    } else if (ef.freezeChance > 0 && rng() < Number(ef.freezeChance)) {
       const res = rollControlResist(target, rng, 'freeze');
       if (!res.resisted) {
         target.state.isStunned = true;

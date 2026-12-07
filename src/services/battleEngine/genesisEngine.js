@@ -3023,6 +3023,70 @@ export function triggerGenesisPreAttack(actor, target, hitCtx = {}, rng = Math.r
           hitCtx.bonusTrueDamage = Number(hitCtx.bonusTrueDamage || 0) + bonusTrue;
         }
       }
+      if (Number(p.burnBonusPct || 0) > 0 && getDotResistance(target) < 1) {
+        const hasBurn = Number(target.state?.burnTurns || 0) > 0;
+        if (hasBurn) {
+          const burnBurst = Math.floor(Number(target.maxHp || 0) * Number(p.burnBonusPct) * offDamp * (1 - getDotResistance(target)));
+          if (burnBurst > 0) {
+            hitCtx.bonusTrueDamage = Number(hitCtx.bonusTrueDamage || 0) + burnBurst;
+            if (notes) notes.push(`Nổ Hỏa Trấn +${burnBurst.toLocaleString('vi-VN')}`);
+          }
+        } else {
+          applyBurnSource(target, `sig_gen_${sg.id}`, {
+            pct: Number(p.burnBonusPct),
+            turns: 2,
+            mode: 'max',
+            ignoresShield: true,
+            label: sg.name,
+          });
+        }
+      }
+      if (Number(p.venomTruePct || 0) > 0 && getDotResistance(target) < 1) {
+        const hasPoison = Boolean(target.state?.poisonActive);
+        if (hasPoison) {
+          const venomBurst = Math.floor(Number(target.maxHp || 0) * Number(p.venomTruePct) * offDamp * (1 - getDotResistance(target)));
+          if (venomBurst > 0) {
+            hitCtx.bonusTrueDamage = Number(hitCtx.bonusTrueDamage || 0) + venomBurst;
+            if (notes) notes.push(`Nổ Độc Trấn +${venomBurst.toLocaleString('vi-VN')}`);
+          }
+        } else {
+          applyPoisonSource(target, `sig_gen_${sg.id}`, {
+            pct: Number(p.venomTruePct),
+            turns: 2,
+            label: sg.name,
+          });
+        }
+      }
+      if (Number(p.stealAtkPct || 0) > 0 && !isControlImmune(target, 'debuff')) {
+        const gActor = getOrCreateGenesisState(actor);
+        const stealKey = `sigAtkSteal_${sg.id}`;
+        const curStacks = Number(gActor.flags[stealKey] || 0);
+        if (curStacks < 4) {
+          const stealAmt = Math.floor(Number(target.atk || 0) * Number(p.stealAtkPct) * offDamp);
+          if (stealAmt > 0) {
+            target.atk = Math.max(50, Number(target.atk || 50) - stealAmt);
+            actor.atk = Number(actor.atk || 0) + stealAmt;
+            gActor.flags[stealKey] = curStacks + 1;
+            if (notes) notes.push(`Đoạt +${stealAmt.toLocaleString('vi-VN')} ATK`);
+          }
+        }
+      }
+      if (Number(p.siphonPct || 0) > 0 && target.currentHp > 0 && !isCombatantImmortal(target)) {
+        const rawSiphon = Math.max(50, Math.floor(Number(target.maxHp || 0) * Number(p.siphonPct) * offDamp));
+        const gSiph = guardGenesisIncomingHpChange(target, rawSiphon, turnNumber, {
+          attacker: actor,
+          minHp: 0,
+          channel: 'genesis_signature_siphon',
+          mode: opts.mode,
+          dungeonRules: opts.dungeonRules,
+        });
+        const drained = Number(gSiph?.appliedLoss || 0);
+        if (drained > 0) {
+          const hAmt = applyHeal(actor, Math.floor(drained * 0.65));
+          const sAmt = addShield(actor, Math.floor(drained * 0.35));
+          if (notes) notes.push(`Hút Huyết Trấn -${drained.toLocaleString('vi-VN')} (+${hAmt.toLocaleString('vi-VN')} HP/+${sAmt.toLocaleString('vi-VN')} Khiên)`);
+        }
+      }
     }
   }
 

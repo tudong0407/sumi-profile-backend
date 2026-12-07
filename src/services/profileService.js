@@ -794,6 +794,7 @@ export async function getProfileData(userId, overrides = {}) {
         { data: pet, error: petErr },
         { data: equippedItems, error: equipErr },
         { data: evolvedWeaponRows, error: evoWepErr },
+        sigStageRes,
         { data: roles, error: rolesErr },
         { data: equippedDomains, error: domainsErr },
         { data: activeExp },
@@ -803,6 +804,7 @@ export async function getProfileData(userId, overrides = {}) {
         sb.from('user_pets').select('*').eq('user_id', cleanId).eq('is_active', true).limit(1).maybeSingle(),
         sb.from('v_user_equipped_items').select('*').eq('user_id', cleanId),
         sb.from('user_pet_items').select('item_id, is_evolved, evolved_at').eq('user_id', cleanId).eq('is_evolved', true),
+        Promise.resolve(sb.from('user_pet_items').select('item_id, signature_stage').eq('user_id', cleanId)).catch(() => ({ data: [], error: null })),
         sb.from('user_roles').select('*').eq('user_id', cleanId).eq('is_equipped', true).order('equipped_slot', { ascending: true }),
         sb.from('user_domains').select('*').eq('user_id', cleanId).eq('is_equipped', true),
         sb.from('explorer_expeditions').select('pet_id, pet_type, locked_equip_ids, locked_domain_ids').eq('user_id', cleanId).eq('status', 'active').limit(1).maybeSingle(),
@@ -823,6 +825,11 @@ export async function getProfileData(userId, overrides = {}) {
       const busyEquipIds = new Set((Array.isArray(activeExp?.locked_equip_ids) ? activeExp.locked_equip_ids : []).map(String));
       const busyDomainIds = new Set((Array.isArray(activeExp?.locked_domain_ids) ? activeExp.locked_domain_ids : []).map(String));
       const evolvedItemById = new Map((evolvedWeaponRows || []).map((r) => [r.item_id, r]));
+      const sigStageByItemId = new Map(
+        (!sigStageRes?.error && Array.isArray(sigStageRes?.data) ? sigStageRes.data : [])
+          .filter((r) => r && r.item_id && r.signature_stage !== undefined && r.signature_stage !== null)
+          .map((r) => [r.item_id, r]),
+      );
 
       if (!userErr && user) {
         // Lấy Clan nếu có
@@ -865,8 +872,10 @@ export async function getProfileData(userId, overrides = {}) {
               const itemGrade = normalizeEnchantGrade(item.enchant_grade || 'D');
               const itemMult = getEnchantMultiplier(itemGrade);
               const catEquip = EQUIPMENT_BY_ID[item.item_id] || null;
+              const evolvedRow = evolvedItemById.get(item.item_id) || null;
+              const sigStageRow = sigStageByItemId.get(item.item_id) || null;
               const isSigItem = Boolean(catEquip?.is_signature || item.is_signature || isSignatureRelicItem(item.item_id));
-              const sigStage = isSigItem ? normalizeSignatureStage(item.signature_stage ?? 1) : 0;
+              const sigStage = isSigItem ? normalizeSignatureStage(item.signature_stage ?? sigStageRow?.signature_stage ?? 1) : 0;
               const sigDormant = isSigItem && Boolean(pet?.pet_type && isSignatureRelicDormantForPet(item.item_id, pet.pet_type));
               const sigStats = isSigItem ? getSignatureRelicStageStats(catEquip || item, sigStage, sigDormant) : null;
               const isEquipEvolved = !isSigItem && Boolean(item.is_evolved || item.isEvolved || evolvedRow?.is_evolved);
@@ -1172,12 +1181,20 @@ export async function getProfileData(userId, overrides = {}) {
   if (baseProfile.pet) {
     baseProfile.pet.power_before_set_bonus = Number(baseProfile.pet.power) || 0;
     baseProfile.pet.set_bonus_pct = Number(baseProfile.set_bonus?.statBonusPct) || 0;
+    baseProfile.pet.signature_set_bonus_pct = Number(baseProfile.signature_set_bonus?.statBonusPct) || 0;
+    baseProfile.pet.signature_bond_resonance_pct = Number(baseProfile.signature_set_bonus?.bondResonancePct) || 0;
     baseProfile.pet.set_bonus_applied = true;
+    let scaledPower = baseProfile.pet.power_before_set_bonus;
     if (baseProfile.pet.set_bonus_pct > 0) {
-      baseProfile.pet.power = Math.round(
-        baseProfile.pet.power_before_set_bonus * (1 + baseProfile.pet.set_bonus_pct / 100),
-      );
+      scaledPower = Math.round(scaledPower * (1 + baseProfile.pet.set_bonus_pct / 100));
     }
+    if (baseProfile.pet.signature_set_bonus_pct > 0) {
+      scaledPower = Math.round(scaledPower * (1 + baseProfile.pet.signature_set_bonus_pct / 100));
+    }
+    if (baseProfile.pet.signature_bond_resonance_pct > 0) {
+      scaledPower = Math.round(scaledPower * (1 + baseProfile.pet.signature_bond_resonance_pct / 100));
+    }
+    baseProfile.pet.power = scaledPower;
     baseProfile.pet.base_power = baseProfile.pet.power;
   }
 

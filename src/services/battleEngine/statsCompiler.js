@@ -391,6 +391,14 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
     finalSpd = Math.round(finalSpd * sigMult);
     finalMaxHp = Math.round(finalMaxHp * sigMult);
   }
+  // Cộng Hưởng Cảnh Giới Trấn Bảo (+10% Tối Thượng / +15% Chân Thần / +20% Hồn Nguyên) khi sở hữu >= 1/3 Trấn Bảo khớp chủ nhân
+  if (signatureSetBonus.bondResonancePct > 0) {
+    const bondResMult = 1 + (signatureSetBonus.bondResonancePct / 100);
+    finalAtk = Math.round(finalAtk * bondResMult);
+    finalDef = Math.round(finalDef * bondResMult);
+    finalSpd = Math.round(finalSpd * bondResMult);
+    finalMaxHp = Math.round(finalMaxHp * bondResMult);
+  }
 
   // Bảo vệ chống cày win lên Bot Nhiễm Nhiễm (/battle @Nhiễm Nhiễm): áp ngưỡng Hộ Pháp Thần Giới
   if (id === NHIEM_NHIEM_BOT_ID) {

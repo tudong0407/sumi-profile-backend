@@ -374,8 +374,19 @@ async function grantOrUpgradeItemRow(cleanId, itemMeta, rolledGrade, isSignature
     ...(isSignatureDrop ? { signature_stage: 1 } : {}),
   };
   const { error: insErr } = await supabase.from('user_pet_items').insert(row);
-  if (insErr) throw new Error(`Item insert failed: ${insErr.message}`);
+  if (insErr) {
+    const err = new Error(`Item insert failed: ${insErr.message}`);
+    if (insErr.code) err.code = insErr.code;
+    throw err;
+  }
   return { existed: false, gradeUpgraded: false, prevGrade: null };
+}
+
+function isUniqueConflictError(err) {
+  if (!err) return false;
+  const code = String(err.code || '').trim();
+  if (code === '23505') return true;
+  return /duplicate key|unique constraint|23505/i.test(String(err.message || ''));
 }
 
 export async function rollSignatureGacha(userId, payload = {}) {
@@ -555,7 +566,6 @@ export async function rollSignatureGacha(userId, payload = {}) {
           continue;
         }
 
-        currentPity = nextPity;
         let tierPool = poolByRarity[rolled.tier] || poolByRarity.common;
         if (rolled.tier === 'unique_mythic') {
           await ensureTakenUniques();
@@ -563,9 +573,21 @@ export async function rollSignatureGacha(userId, payload = {}) {
           tierPool = availUniq.length > 0 ? availUniq : poolByRarity.mythic;
         }
         if (!tierPool || tierPool.length === 0) tierPool = poolByRarity.common;
-        const picked = tierPool[Math.floor(rng() * tierPool.length)];
+        let picked = tierPool[Math.floor(rng() * tierPool.length)];
         if (picked.is_unique) takenUniques.add(picked.item_id);
-        await grantOrUpgradeItemRow(cleanId, picked, rolledGrade, false);
+        try {
+          await grantOrUpgradeItemRow(cleanId, picked, rolledGrade, false);
+        } catch (insErr) {
+          // Concurrent unique conflict (Postgres 23505): fall back cleanly to standard mythic pool (matching economyService.js)
+          if (picked.is_unique && isUniqueConflictError(insErr) && poolByRarity.mythic.length > 0) {
+            takenUniques.add(picked.item_id);
+            picked = poolByRarity.mythic[Math.floor(rng() * poolByRarity.mythic.length)];
+            await grantOrUpgradeItemRow(cleanId, picked, rolledGrade, false);
+          } else {
+            throw insErr;
+          }
+        }
+        currentPity = nextPity;
         results.push({
           roll_index: i,
           kind: 'equipment',
@@ -582,12 +604,54 @@ export async function rollSignatureGacha(userId, payload = {}) {
         });
       }
     } catch (err) {
-      // Rollback initial payment if failure happened before any roll persisted
-      if (rollsExecuted <= 1 && results.length === 0) {
+      let partialRefundTickets = 0;
+      let partialRefundLt = 0;
+      if (results.length === 0) {
         if (spentTickets > 0) await adjustUserSignatureTicketsAtomic(cleanId, spentTickets, { client: supabase }).catch(() => {});
         if (spentLt > 0) await adjustUserLinhThachAtomic(cleanId, spentLt, { client: supabase }).catch(() => {});
+        partialRefundTickets = spentTickets;
+        partialRefundLt = spentLt;
+      } else {
+        // Persist pity for already-committed rolls & refund remaining unexecuted rolls in mid-10x failure!
+        try {
+          await supabase
+            .from('users')
+            .update({ signature_pity: currentPity, updated_at: new Date().toISOString() })
+            .eq('user_id', cleanId);
+        } catch {
+          // best-effort pity persistence on mid-batch failure
+        }
+        if (count === 10 && results.length < 10) {
+          const ref = computeMid10xUnusedRefund(results.length, {
+            paidWith,
+            totalPaidTickets: spentTickets,
+            totalPaidLt: spentLt,
+          });
+          if (ref.refundTickets > 0) {
+            const refRes = await adjustUserSignatureTicketsAtomic(cleanId, ref.refundTickets, { client: supabase }).catch(() => ({ ok: false }));
+            if (refRes.ok) partialRefundTickets = ref.refundTickets;
+          }
+          if (ref.refundLt > 0) {
+            const refRes = await adjustUserLinhThachAtomic(cleanId, ref.refundLt, { client: supabase }).catch(() => ({ ok: false }));
+            if (refRes.ok) partialRefundLt = ref.refundLt;
+          }
+        }
+        try {
+          await invalidateInventoryCache(cleanId);
+        } catch {
+          // ignore
+        }
       }
-      return { success: false, status: 500, error: 'SIGNATURE_ROLL_FAILED', message: `Lỗi khi quay Đài Quay Trấn: ${err.message}` };
+      return {
+        success: false,
+        status: 500,
+        error: 'SIGNATURE_ROLL_FAILED',
+        partial_rolls_committed: results.length,
+        signature_pity: currentPity,
+        refunded_tickets: partialRefundTickets,
+        refunded_lt: partialRefundLt,
+        message: `Lỗi khi quay Đài Quay Trấn: ${err.message}`,
+      };
     }
 
     // 5. Mid-10x pro-rata unused refund if completed early
@@ -615,10 +679,22 @@ export async function rollSignatureGacha(userId, payload = {}) {
       }
     }
 
-    await supabase
+    const { error: pityUpdateErr } = await supabase
       .from('users')
       .update({ signature_pity: currentPity, updated_at: new Date().toISOString() })
       .eq('user_id', cleanId);
+    if (pityUpdateErr) {
+      console.error('[SignatureRelicService] Failed to update signature_pity:', pityUpdateErr.message);
+      return {
+        success: false,
+        status: 500,
+        error: 'SIGNATURE_PITY_UPDATE_FAILED',
+        partial_rolls_committed: results.length,
+        signature_pity: currentPity,
+        results,
+        message: `Lỗi lưu chỉ số Bảo Hiểm Đài Quay Trấn: ${pityUpdateErr.message}`,
+      };
+    }
 
     try {
       await invalidateInventoryCache(cleanId);
