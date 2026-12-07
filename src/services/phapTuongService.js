@@ -376,7 +376,7 @@ async function loadUserPhapTuongBundle(cleanId) {
     supabase.from('user_pet_phap_tuong').select('*').eq('user_id', cleanId),
     supabase.from('user_loadouts').select('pet_id').eq('user_id', cleanId),
     supabase.from('user_team_tower').select('slot1_pet_id, slot2_pet_id, slot3_pet_id').eq('user_id', cleanId).maybeSingle(),
-    supabase.from('explorer_expeditions').select('pet_id, status, completed_at').eq('user_id', cleanId),
+    supabase.from('explorer_expeditions').select('pet_id, status').eq('user_id', cleanId),
   ]);
 
   // Fail-closed: NEVER treat any DB/lock query error as unlocked!
@@ -435,7 +435,7 @@ async function loadUserPhapTuongBundle(cleanId) {
   for (const e of (expRes?.data || [])) {
     const st = String(e.status || '').toLowerCase();
     const isFinished = st === 'completed' || st === 'claimed' || st === 'cancelled';
-    const isInFlight = st === 'active' || (!isFinished && (e.completed_at === null || e.completed_at === undefined));
+    const isInFlight = st === 'active' || (!isFinished && st !== '');
     if (isInFlight && e.pet_id != null) {
       explorerPetIds.add(String(e.pet_id));
     }
@@ -1093,6 +1093,13 @@ export async function ascendThaiSoPhapTuong(userId, payload = {}) {
     const decrementedEntries = fodderEntries.filter((e) => !e.isLastCopyDeleted);
     const deletedIdSet = new Set(deletedEntries.map((e) => String(e.pet.pet_id)));
     const deletedTypeSet = new Set(deletedEntries.map((e) => String(e.pet.pet_type)));
+    // Only match equipped_to_pet by species pet_type when NO surviving pet shares that species
+    const survivingSpeciesSet = new Set(
+      bundle.pets
+        .filter((p) => !deletedIdSet.has(String(p.pet_id)))
+        .map((p) => String(p.pet_type)),
+    );
+    const unequipTypeSet = new Set([...deletedTypeSet].filter((t) => !survivingSpeciesSet.has(t)));
 
     for (const e of deletedEntries) {
       refundedWalletLt += Math.max(0, Math.floor(Number(e.pet.pet_wallet_lt ?? e.pet.wallet_lt ?? 0)));
@@ -1124,7 +1131,7 @@ export async function ascendThaiSoPhapTuong(userId, payload = {}) {
       if (deletedIdSet.size > 0) {
         for (const it of bundle.mem.petItems) {
           const eq = it.equipped_to_pet != null ? String(it.equipped_to_pet) : '';
-          if (eq && (deletedIdSet.has(eq) || deletedTypeSet.has(eq))) {
+          if (eq && (deletedIdSet.has(eq) || unequipTypeSet.has(eq))) {
             it.equipped_to_pet = null;
             it.slot = null;
             unequippedItemIds.push(it.item_id);
@@ -1132,7 +1139,7 @@ export async function ascendThaiSoPhapTuong(userId, payload = {}) {
         }
         for (const dm of bundle.mem.domains) {
           const eq = dm.equipped_to_pet != null ? String(dm.equipped_to_pet) : '';
-          if (eq && (deletedIdSet.has(eq) || deletedTypeSet.has(eq))) {
+          if (eq && (deletedIdSet.has(eq) || unequipTypeSet.has(eq))) {
             dm.equipped_to_pet = null;
             dm.is_equipped = false;
             unequippedDomainIds.push(dm.entity_id || dm.domain_id || String(dm.id));
@@ -1197,34 +1204,73 @@ export async function ascendThaiSoPhapTuong(userId, payload = {}) {
           });
         }
 
-        // Step 2b: Delete last-copy fodder rows & auto-unequip their items
+        // Step 2b: Delete last-copy fodder rows & auto-unequip their items (with full snapshots & rollbacks!)
         if (deletedEntries.length > 0) {
+          const itemSnapshotsToRestore = [];
           for (const del of deletedEntries) {
             const fp = del.pet;
-            const { data: eqItems, error: eqErr } = await supabase
+            const canMatchByType = !survivingSpeciesSet.has(String(fp.pet_type));
+            // Snapshot currently equipped rows for this fodder pet prior to unequipping
+            for (const it of (bundle.petItems || [])) {
+              const eq = it.equipped_to_pet != null ? String(it.equipped_to_pet) : '';
+              if (eq && (eq === String(fp.pet_id) || (canMatchByType && eq === String(fp.pet_type)))) {
+                itemSnapshotsToRestore.push({ id: it.id, equipped_to_pet: it.equipped_to_pet, slot: it.slot });
+              }
+            }
+            let eqQuery = supabase
               .from('user_pet_items')
               .update({ equipped_to_pet: null, slot: null })
-              .eq('user_id', cleanId)
-              .or(`equipped_to_pet.eq.${fp.pet_type},equipped_to_pet.eq.${fp.pet_id}`)
-              .select('item_id');
+              .eq('user_id', cleanId);
+            eqQuery = canMatchByType
+              ? eqQuery.or(`equipped_to_pet.eq.${fp.pet_type},equipped_to_pet.eq.${fp.pet_id}`)
+              : eqQuery.eq('equipped_to_pet', String(fp.pet_id));
+            const { data: eqItems, error: eqErr } = await eqQuery.select('item_id');
             if (eqErr) throw new Error(`Unequip fodder items failed: ${eqErr.message}`);
             for (const r of (eqItems || [])) unequippedItemIds.push(r.item_id);
           }
+          if (itemSnapshotsToRestore.length > 0) {
+            rollbacks.push(async () => {
+              for (const snap of itemSnapshotsToRestore) {
+                if (snap.id == null) continue;
+                await supabase
+                  .from('user_pet_items')
+                  .update({ equipped_to_pet: snap.equipped_to_pet, slot: snap.slot })
+                  .eq('user_id', cleanId)
+                  .eq('id', snap.id);
+              }
+            });
+          }
 
           const deletedNumericIds = deletedEntries.map((e) => Number(e.pet.pet_id));
+          const deletedPtSnapshots = deletedEntries
+            .map((e) => bundle.phapTuongMap.get(String(e.pet.pet_id)))
+            .filter(Boolean)
+            .map((r) => ({ ...r }));
+
           const { error: ptDelErr } = await supabase
             .from('user_pet_phap_tuong')
             .delete()
             .eq('user_id', cleanId)
             .in('pet_id', deletedNumericIds);
           if (ptDelErr) throw new Error(`Delete fodder phap_tuong failed: ${ptDelErr.message}`);
+          if (deletedPtSnapshots.length > 0) {
+            rollbacks.push(async () => {
+              await supabase.from('user_pet_phap_tuong').insert(deletedPtSnapshots);
+            });
+          }
 
+          const deletedPetSnapshots = deletedEntries.map((e) => ({ ...e.pet }));
           const { error: delErr } = await supabase
             .from('user_pets')
             .delete()
             .eq('user_id', cleanId)
             .in('pet_id', deletedNumericIds);
           if (delErr) throw new Error(`Delete fodder pets failed: ${delErr.message}`);
+          if (deletedPetSnapshots.length > 0) {
+            rollbacks.push(async () => {
+              await supabase.from('user_pets').insert(deletedPetSnapshots);
+            });
+          }
         }
 
         // Step 3: Activate Thái Sơ on target pet

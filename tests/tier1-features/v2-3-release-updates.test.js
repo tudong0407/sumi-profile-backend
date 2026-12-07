@@ -62,11 +62,12 @@ test('1. V23_CHANGELOG historical integrity & /updates v2.3 reward bundle (+2.00
   assert.equal(/\(1h\)|\(6h\)|Web Log 6h|TTL 6 giờ/i.test(combined), false, 'V23_CHANGELOG must avoid stale 6h tournament labels');
 });
 
-test('2. acknowledgeUpdate grants latest v2.5 (+2.000 LT) and guards duplicate claims', async () => {
+test('2. acknowledgeUpdate grants latest v2.5 (+4.000 LT + 15 TT + 4 Reset Cards) and guards duplicate claims', async () => {
   const uid = '900000000000002301';
   __resetUpdateGateTestStore({
     [uid]: {
       linh_thach: 1000,
+      red_gold_crystals: 0,
       last_seen_update_version: '2.4',
       inventory: { fish_feed_basic: 199 },
     },
@@ -76,12 +77,17 @@ test('2. acknowledgeUpdate grants latest v2.5 (+2.000 LT) and guards duplicate c
     assert.equal(gate.version, '2.5');
 
     const [ack1, ack2] = await Promise.all([acknowledgeUpdate(uid), acknowledgeUpdate(uid)]);
-    assert.equal((ack1.granted_lt || 0) + (ack2.granted_lt || 0), 2000);
+    assert.equal((ack1.granted_lt || 0) + (ack2.granted_lt || 0), 4000);
+    assert.equal((ack1.granted_tt || 0) + (ack2.granted_tt || 0), 15);
 
     const state = __getUpdateGateTestState(uid);
     assert.equal(state.user.last_seen_update_version, '2.5');
-    assert.equal(state.user.linh_thach, 3000);
+    assert.equal(state.user.linh_thach, 5000);
+    assert.equal(state.user.red_gold_crystals, 15);
     assert.equal(state.inventory.fish_feed_basic, 199);
+    assert.equal(state.inventory.dungeon_reset_card, 1);
+    assert.equal(state.inventory.team_tower_reset_card, 2);
+    assert.equal(state.inventory.tournament_reset_card, 1);
 
     const dup = await acknowledgeUpdate(uid);
     assert.equal(dup.already_acknowledged, true);

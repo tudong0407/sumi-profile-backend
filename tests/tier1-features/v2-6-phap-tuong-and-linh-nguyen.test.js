@@ -707,8 +707,8 @@ function createTrackedSupabaseMock({ tables = {}, failTable = null, failOnUpdate
       if (failTable === tableName) {
         return { data: null, error: { message: `mock_error_on_${tableName}` } };
       }
-      if (rec.op === 'update' || rec.op === 'delete') {
-        mutationLog.push({ table: tableName, op: rec.op, payload: rec.payload, eqs: { ...rec.eqs }, ins: { ...rec.ins } });
+      if (rec.op === 'update' || rec.op === 'delete' || rec.op === 'insert') {
+        mutationLog.push({ table: tableName, op: rec.op, payload: rec.payload, eqs: { ...rec.eqs }, ins: { ...rec.ins }, ors: [...rec.ors] });
         if (rec.op === 'update' && failOnUpdateTable === tableName) {
           return { data: null, error: { message: `mock_write_fail_${tableName}` } };
         }
@@ -731,6 +731,7 @@ function createTrackedSupabaseMock({ tables = {}, failTable = null, failOnUpdate
       limit() { return chain; },
       update(payload) { rec.op = 'update'; rec.payload = payload; return chain; },
       delete() { rec.op = 'delete'; return chain; },
+      insert(payload) { rec.op = 'insert'; rec.payload = payload; return chain; },
       single() { rec.singleMode = 'single'; return Promise.resolve(exec()); },
       maybeSingle() { rec.singleMode = 'maybeSingle'; return Promise.resolve(exec()); },
       then(resolve, reject) { return Promise.resolve(exec()).then(resolve, reject); },
@@ -787,6 +788,7 @@ test('9. Fix Round 1 [CRITICAL #1]: Live DB Guard 3 queries use real schema (use
     assert.ok(towerQ && String(towerQ.cols).includes('slot1_pet_id'), 'Must query user_team_tower slot1/2/3_pet_id');
     const expQ = mockSb.queryLog.find((q) => q.table === 'explorer_expeditions');
     assert.ok(expQ, 'Must query real explorer_expeditions table');
+    assert.equal(String(expQ.cols).includes('completed_at'), false, 'explorer_expeditions has NO completed_at column');
     const staffQ = mockSb.queryLog.find((q) => q.table === 'user_shop_staff');
     assert.ok(staffQ && !staffQ.eqs.user_id && Array.isArray(staffQ.ins.pet_id), 'user_shop_staff must filter by .in(pet_id, petIds), NEVER .eq(user_id)');
 
@@ -967,6 +969,20 @@ test('12. Fix Round 1 [CRITICAL #4 & HIGH #5]: Stacked fodder quantity:3 -> quan
     const ttCalls = failAscSb.mutationLog.filter((m) => m.op === 'rpc' && m.fnName === 'rpc_adjust_user_red_gold_crystals');
     assert.equal(ttCalls.length, 2, 'TT deduction must be compensated on failure');
     assert.equal(ttCalls[0].params.p_delta + ttCalls[1].params.p_delta, 0);
+    // Verify deleted last-copy fodder user_pets rows are re-inserted when Step 3 fails!
+    const petRestoreInserts = failAscSb.mutationLog.filter((m) => m.table === 'user_pets' && m.op === 'insert');
+    assert.equal(petRestoreInserts.length, 1, 'Deleted last-copy fodder user_pets rows must be re-inserted on Step 3 failure');
+    assert.deepEqual(
+      petRestoreInserts[0].payload.map((p) => p.pet_id).sort((a, b) => a - b),
+      [2, 3],
+      'Rollback must re-insert both deleted fodder pets #2 and #3',
+    );
+    // Verify same-species active target #1 (bach_ho) prevented matching equipped_to_pet by species pet_type!
+    const unequipCalls = failAscSb.mutationLog.filter((m) => m.table === 'user_pet_items' && m.op === 'update');
+    assert.ok(unequipCalls.length >= 2);
+    for (const uq of unequipCalls) {
+      assert.equal(uq.ors.some((o) => o.includes('bach_ho')), false, 'Must NOT unequip by pet_type when a surviving pet shares that species');
+    }
   } finally {
     __setSupabaseMockForPhapTuong(undefined);
   }
