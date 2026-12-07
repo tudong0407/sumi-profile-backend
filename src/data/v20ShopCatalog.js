@@ -241,6 +241,17 @@ export const EXPLICIT_SPECIES_BY_PET_TYPE = {
   kinh_loi_tu_yen_co: 'phoenix_bird',
   dao_tri_bach_nga_co: 'phoenix_bird',
   da_uyen_huyen_nha_co: 'phoenix_bird',
+  // Ver 2.6 — 5 Nữ Thú Nhân Mới + 5 Nữ Hoàng Elf Phản Anh Hùng
+  kim_si_dai_bang_co: 'phoenix_bird',
+  thai_at_bach_trach_co: 'qilin_herbivore',
+  thuong_minh_giao_nhan_co: 'aquatic_turtle',
+  xich_viem_thien_su_nu: 'tiger_lion',
+  hoang_sa_linh_mieu_co: 'feline_rabbit',
+  vinh_da_huyet_tinh_elf: 'flora_insect',
+  hu_vo_doan_tuyet_elf: 'flora_insect',
+  tu_nguc_phan_quyet_elf: 'flora_insect',
+  thai_thuc_doa_quang_elf: 'flora_insect',
+  hoang_tuyen_bi_ngan_elf: 'flora_insect',
 };
 
 export function resolvePetSpeciesTag(pet) {
@@ -892,7 +903,7 @@ export function getActivePetShopIncomeMult(pet = null) {
   const meta = pet?.pet_type ? (PET_BY_TYPE[pet.pet_type] || {}) : {};
   const tierKey = resolvePetBudgetTierKey(pet);
   const entry = SHOP_ACTIVE_PET_MULTIPLIER_TABLE[tierKey] || SHOP_ACTIVE_PET_MULTIPLIER_TABLE.common;
-  const isKemo = Boolean((pet.is_kemonomimi ?? meta.is_kemonomimi) || pet.rarity_key === 'supreme' || meta.rarity_key === 'supreme');
+  const isKemo = Boolean((pet.is_kemonomimi ?? meta.is_kemonomimi) || (pet.is_elf ?? meta.is_elf) || pet.rarity_key === 'supreme' || meta.rarity_key === 'supreme');
   return isKemo ? entry.kemo : entry.base;
 }
 
@@ -920,7 +931,7 @@ export function computePetDailyBudget(pet = {}, cpOverride = null, cfgOverride =
     }
   })();
 
-  const isKemo = Boolean(pet.is_kemonomimi || pet.rarity_key === 'supreme' || KEMO_TASTE_OVERRIDES[pet.pet_type]);
+  const isKemo = Boolean(pet.is_kemonomimi || pet.is_elf || pet.rarity_key === 'supreme' || KEMO_TASTE_OVERRIDES[pet.pet_type]);
   const kemoMult = isKemo ? Math.max(1.0, Number(cfg.kemoBudgetMult ?? 1.25)) : 1.0;
 
   const min = Math.round(tier.min * kemoMult);
@@ -995,6 +1006,17 @@ export const KEMO_TASTE_OVERRIDES = {
   luu_ly_tinh_nga_co: { top3: ['night_bazaar', 'ice_cream', 'spa_fashion'], staple: 'ice_cream', hated: ['bbq_meat'] },
   cuu_thien_long_phuong_co: { top3: ['bbq_meat', 'spa_fashion', 'nail_salon'], staple: 'spa_fashion', hated: ['fruit_market'] },
   hong_mong_dao_lien_co: { top3: ['flower_tea', 'spa_fashion', 'milk_tea'], staple: 'milk_tea', hated: ['bbq_meat'] },
+  // Ver 2.6 — 5 Nữ Thú Nhân Mới + 5 Nữ Hoàng Elf Phản Anh Hùng
+  kim_si_dai_bang_co: { top3: ['bbq_meat', 'spa_fashion', 'fur_grooming'], staple: 'spa_fashion', hated: ['hot_spring'] },
+  thai_at_bach_trach_co: { top3: ['flower_tea', 'hotpot_herbal', 'fruit_market'], staple: 'flower_tea', hated: ['bbq_meat'] },
+  thuong_minh_giao_nhan_co: { top3: ['seafood_sushi', 'hot_spring', 'spa_fashion'], staple: 'seafood_sushi', hated: ['bbq_meat'] },
+  xich_viem_thien_su_nu: { top3: ['bbq_meat', 'hotpot_herbal', 'nail_salon'], staple: 'bbq_meat', hated: ['ice_cream'] },
+  hoang_sa_linh_mieu_co: { top3: ['night_bazaar', 'fur_grooming', 'milk_tea'], staple: 'milk_tea', hated: ['hot_spring'] },
+  vinh_da_huyet_tinh_elf: { top3: ['night_bazaar', 'flower_tea', 'spa_fashion'], staple: 'night_bazaar', hated: ['fruit_market'] },
+  hu_vo_doan_tuyet_elf: { top3: ['ice_cream', 'night_bazaar', 'nail_salon'], staple: 'ice_cream', hated: ['hotpot_herbal'] },
+  tu_nguc_phan_quyet_elf: { top3: ['night_bazaar', 'bbq_meat', 'nail_salon'], staple: 'night_bazaar', hated: ['flower_tea'] },
+  thai_thuc_doa_quang_elf: { top3: ['spa_fashion', 'flower_tea', 'hot_spring'], staple: 'spa_fashion', hated: ['bbq_meat'] },
+  hoang_tuyen_bi_ngan_elf: { top3: ['hot_spring', 'hotpot_herbal', 'flower_tea'], staple: 'flower_tea', hated: ['ice_cream'] },
 };
 
 export function getPetShopAffinity(pet, shop, seasonId = 'spring') {
@@ -1212,12 +1234,13 @@ export const QUANLI_SOUVENIR_BY_ID = Object.fromEntries(QUANLI_SOUVENIRS.map((s)
 /**
  * 31+1 Khách Quý Sổ Khách Quý + Mốc Mở Khóa Danh Hiệu Thương Hội & Khung Avatar.
  */
-export const GUESTBOOK_ENTRIES = PET_CATALOG.filter((p) => Boolean(p.is_kemonomimi || p.rarity_key === 'supreme')).map((p) => ({
+export const GUESTBOOK_ENTRIES = PET_CATALOG.filter((p) => Boolean(p.is_kemonomimi || p.is_elf || p.rarity_key === 'supreme')).map((p) => ({
   pet_type: p.pet_type,
   pet_name: p.pet_name,
   element: p.element,
   is_fuyumi: p.pet_type === 'cuu_vi_hong_ho',
-  category: p.pet_type === 'cuu_vi_hong_ho' ? 'cameo' : 'kemonomimi',
+  is_elf: Boolean(p.is_elf),
+  category: p.pet_type === 'cuu_vi_hong_ho' ? 'cameo' : (p.is_elf ? 'elf' : 'kemonomimi'),
 }));
 
 export const V20_MERCHANT_TITLES = [

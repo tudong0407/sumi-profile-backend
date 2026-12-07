@@ -98,6 +98,17 @@ export const PET_BOND_FRAME_PET_TYPES = [
   'hong_mong_to_long_de',
   'hon_don_thai_co_vien',
   'thai_so_huyen_nga_de',
+  // Ver 2.6 — 5 Nữ Thú Nhân Mới + 5 Nữ Hoàng Elf Phản Anh Hùng
+  'kim_si_dai_bang_co',
+  'thai_at_bach_trach_co',
+  'thuong_minh_giao_nhan_co',
+  'xich_viem_thien_su_nu',
+  'hoang_sa_linh_mieu_co',
+  'vinh_da_huyet_tinh_elf',
+  'hu_vo_doan_tuyet_elf',
+  'tu_nguc_phan_quyet_elf',
+  'thai_thuc_doa_quang_elf',
+  'hoang_tuyen_bi_ngan_elf',
 ];
 
 export function buildV18BondAvatarFrames(petByType = {}) {

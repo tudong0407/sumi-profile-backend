@@ -4,10 +4,10 @@
  */
 import { V17_PET_HAX, V17_EQUIP_HAX } from '../../data/v17ExpansionCatalog.js';
 import { V20_PET_HAX, V20_EQUIP_HAX, V20_EVOLVED_WEAPON_HAX as V20_EVOLVED_WEAPON_HAX_RAW } from '../../data/v20ExpansionCatalog.js';
-import { V26_EQUIP_HAX, V26_EVOLVED_NEW_WEAPON_HAX, V26_EVOLVED_GEM_HAX, V26_EVOLVED_EQUIP_HAX } from '../../data/v26ExpansionCatalog.js';
+import { V26_EQUIP_HAX, V26_EVOLVED_NEW_WEAPON_HAX, V26_EVOLVED_GEM_HAX, V26_EVOLVED_EQUIP_HAX, V26_PET_HAX } from '../../data/v26ExpansionCatalog.js';
 import { EQUIPMENT_BY_ID, PET_BY_TYPE } from '../../data/catalog.js';
 
-export { V26_EQUIP_HAX, V26_EVOLVED_NEW_WEAPON_HAX, V26_EVOLVED_GEM_HAX, V26_EVOLVED_EQUIP_HAX };
+export { V26_EQUIP_HAX, V26_EVOLVED_NEW_WEAPON_HAX, V26_EVOLVED_GEM_HAX, V26_EVOLVED_EQUIP_HAX, V26_PET_HAX };
 
 export const V20_EVOLVED_WEAPON_HAX = {
   ...V20_EVOLVED_WEAPON_HAX_RAW,
@@ -108,6 +108,7 @@ export const V13_PET_HAX = {
   hoang_thien_ban_co_lan: { startShieldPct: 0.72, shieldExplodePct: 0.20, label: 'Bàn Cổ Trấn Thiên' },
   ...V17_PET_HAX,
   ...V20_PET_HAX,
+  ...V26_PET_HAX,
 };
 
 export const V13_EQUIP_HAX = {

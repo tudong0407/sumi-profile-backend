@@ -63,6 +63,7 @@ export function createUltimateState(ultimateDef = null, isEvolved = false) {
     debuffsApplied: 0,
     enemyShieldBroken: false,
     ownShieldBroken: false,
+    activeAuras: [],
   };
 }
 
@@ -92,9 +93,9 @@ function resetAccumulators(u) {
   u.ownShieldBroken = false;
 }
 
-export function tickUltimateTurn(combatant, turnNumber = 1) {
+export function tickUltimateTurn(combatant, turnNumber = 1, target = null, opts = {}) {
   const u = combatant?.state?.ultimate;
-  if (!u || !u.active || !u.ultDef) return;
+  if (!u || !u.active || !u.ultDef) return { auraLogs: [] };
   if (u.cooldown > 0) u.cooldown = Math.max(0, u.cooldown - 1);
   u.turnsLived += 1;
   if (Number(combatant.shield || 0) > 0) u.shieldTurns += 1;
@@ -102,6 +103,150 @@ export function tickUltimateTurn(combatant, turnNumber = 1) {
     // Fallback cho unit test gọi tickUltimateTurn trực tiếp không qua battle loop
     u.firstStrikes += 1;
   }
+
+  const auraLogs = [];
+  const fastMode = Boolean(opts?.fastMode);
+  const rng = typeof opts?.rng === 'function' ? opts.rng : Math.random;
+  const lawOpts = { mode: opts?.mode || null, dungeonRules: Boolean(opts?.dungeonRules) };
+
+  if (Array.isArray(u.activeAuras) && u.activeAuras.length > 0 && combatant.currentHp > 0) {
+    const nextAuras = [];
+    for (const aura of u.activeAuras) {
+      if (!aura || aura.turnsLeft <= 0) continue;
+      aura.turnsLeft -= 1;
+      const cfg = aura.cfg || {};
+      const parts = [];
+      const hasLivingTarget = Boolean(target && target.currentHp > 0);
+      const lawSup = hasLivingTarget ? getLaw2OffensiveSuppression(combatant, target, turnNumber, lawOpts) : null;
+      const targetImmortal = hasLivingTarget && !(lawSup?.suppressImmortal) && isCombatantImmortal(target);
+
+      if (hasLivingTarget && !targetImmortal) {
+        if (cfg.siphonDotPct > 0) {
+          const rawDrain = Math.max(80, Math.floor(target.maxHp * Number(cfg.siphonDotPct)));
+          const gRes = guardGenesisIncomingHpChange(target, rawDrain, turnNumber, {
+            attacker: combatant,
+            minHp: 0,
+            channel: 'ultimate_sustained_siphon',
+            ...lawOpts,
+          });
+          const drained = gRes.appliedLoss;
+          if (drained > 0) {
+            const hAmt = cfg.siphonToHealRatio > 0 ? applyHeal(combatant, drained * Number(cfg.siphonToHealRatio)) : 0;
+            const sAmt = cfg.siphonToShieldRatio > 0 ? addShield(combatant, drained * Number(cfg.siphonToShieldRatio)) : 0;
+            if (!fastMode) parts.push(`Rút -${drained.toLocaleString('vi-VN')} HP (+${hAmt.toLocaleString('vi-VN')} HP / +${sAmt.toLocaleString('vi-VN')} Khiên)`);
+          }
+        }
+        if (cfg.shieldErodePct > 0 && Number(target.shield || 0) > 0) {
+          const cut = Math.max(1, Math.floor(Number(target.shield) * Number(cfg.shieldErodePct)));
+          target.shield = Math.max(0, Number(target.shield) - cut);
+          if (!fastMode) parts.push(`Ăn Mòn -${cut.toLocaleString('vi-VN')} Khiên`);
+        }
+        if (cfg.stripBuffPerTurn > 0 && target.state) {
+          let stripped = 0;
+          let left = Number(cfg.stripBuffPerTurn);
+          if (left > 0 && (target.state.damageReductionTurns || 0) > 0) {
+            target.state.damageReductionTurns = 0;
+            target.state.damageReductionPct = 0;
+            stripped += 1;
+            left -= 1;
+          }
+          if (left > 0 && target.state.ultAtkBuff?.turns > 0) {
+            target.atk = Math.max(50, Number(target.atk || 50) - Number(target.state.ultAtkBuff.amount || 0));
+            target.state.ultAtkBuff = null;
+            stripped += 1;
+            left -= 1;
+          }
+          if (left > 0 && target.state.ultDefBuff?.turns > 0) {
+            target.def = Math.max(50, Number(target.def || 50) - Number(target.state.ultDefBuff.amount || 0));
+            target.state.ultDefBuff = null;
+            stripped += 1;
+            left -= 1;
+          }
+          if (left > 0 && (target.state.earlySpdBonusTurns || 0) > 0) {
+            target.state.earlySpdBonusTurns = 0;
+            target.state.earlySpdBonusPct = 0;
+            stripped += 1;
+            left -= 1;
+          }
+          if (left > 0 && Number(target.shield || 0) > 0) {
+            const cut = Math.floor(Number(target.shield) * 0.25);
+            target.shield = Math.max(0, Number(target.shield) - cut);
+            stripped += 1;
+          }
+          if (stripped > 0 && !fastMode) parts.push(`Bóc ${stripped} Buff`);
+        }
+        const dotRes = getDotResistance(target);
+        if (cfg.shockDotPct > 0 && dotRes < 1 && target.currentHp > 0) {
+          const raw = Math.max(80, Math.floor(target.maxHp * Number(cfg.shockDotPct) * (1 - dotRes)));
+          const gRes = guardGenesisIncomingHpChange(target, raw, turnNumber, {
+            attacker: combatant,
+            minHp: 0,
+            channel: 'ultimate_sustained_shock',
+            ...lawOpts,
+          });
+          if (gRes.appliedLoss > 0 && !fastMode) parts.push(`Lôi Hình -${gRes.appliedLoss.toLocaleString('vi-VN')} HP`);
+        }
+        if (cfg.spdSlowPct > 0 && target.currentHp > 0 && !isControlImmune(target, 'slow')) {
+          applyDebuffSource(target, 'spd', aura.sourceId, Number(cfg.spdSlowPct), 2);
+          if (!fastMode) parts.push(`Tê Liệt -${Math.round(cfg.spdSlowPct * 100)}% SPD`);
+        }
+        if (cfg.judgmentDotPct > 0 && dotRes < 1 && target.currentHp > 0) {
+          const raw = Math.max(80, Math.floor(target.maxHp * Number(cfg.judgmentDotPct) * (1 - dotRes)));
+          const gRes = guardGenesisIncomingHpChange(target, raw, turnNumber, {
+            attacker: combatant,
+            minHp: 0,
+            channel: 'ultimate_sustained_judgment',
+            ...lawOpts,
+          });
+          if (gRes.appliedLoss > 0 && !fastMode) parts.push(`Ấn Thẩm Phán -${gRes.appliedLoss.toLocaleString('vi-VN')} HP`);
+        }
+        if (cfg.mistDotPct > 0 && dotRes < 1 && target.currentHp > 0) {
+          const raw = Math.max(80, Math.floor(target.maxHp * Number(cfg.mistDotPct) * (1 - dotRes)));
+          const gRes = guardGenesisIncomingHpChange(target, raw, turnNumber, {
+            attacker: combatant,
+            minHp: 0,
+            channel: 'ultimate_sustained_mist',
+            ...lawOpts,
+          });
+          if (gRes.appliedLoss > 0 && !fastMode) parts.push(`Sương Hoàng Tuyền -${gRes.appliedLoss.toLocaleString('vi-VN')} HP`);
+        }
+        if (target.currentHp <= 0) {
+          const li = triggerLethalInterception(target, combatant, rng, turnNumber, lawOpts);
+          if (li?.survived && li.skill && !fastMode) parts.push(li.skill);
+        }
+      }
+
+      if (cfg.defShieldPerTurnMult > 0) {
+        const sh = addShield(combatant, Math.max(100, Math.floor(Number(combatant.def || 0) * Number(cfg.defShieldPerTurnMult))));
+        if (sh > 0 && !fastMode) parts.push(`Khiên Nhật Thực +${sh.toLocaleString('vi-VN')}`);
+      }
+      if (cfg.healPerTurnPct > 0) {
+        const h = applyHeal(combatant, combatant.maxHp * Number(cfg.healPerTurnPct));
+        if (h > 0 && !fastMode) parts.push(`Hồi +${h.toLocaleString('vi-VN')} HP`);
+      }
+      if (cfg.linhMachPerTurn > 0) {
+        const domSide = combatant.domainRuntime?.side;
+        if (domSide && domSide.hasDomain && !domSide.indestructible && domSide.energy > 0) {
+          const addAmt = Number(cfg.linhMachPerTurn);
+          domSide.energy += addAmt;
+          domSide.maxEnergy = Math.max(domSide.maxEnergy || 0, domSide.energy);
+          if (combatant.domainRuntime?.own) {
+            combatant.domainRuntime.own.energy = domSide.energy;
+            combatant.domainRuntime.own.maxEnergy = domSide.maxEnergy;
+          }
+          if (!fastMode) parts.push(`+${addAmt} Linh Mạch`);
+        }
+      }
+
+      if (!fastMode && parts.length > 0) {
+        auraLogs.push(`[${cfg.label || 'Duy Trì Tuyệt Kỹ'}] ${parts.join(' • ')}`);
+      }
+      if (aura.turnsLeft > 0) nextAuras.push(aura);
+    }
+    u.activeAuras = nextAuras;
+  }
+
+  return { auraLogs };
 }
 
 export function recordUltimateCombatMetrics(actor, target, metrics = {}) {
@@ -714,6 +859,19 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
       actor.spd += addS;
       actor.state.ultSpdBuff = { amount: addS, turns: Number(ef.spdBuffTurns || 2) };
       if (!fastMode) pushLog(`+${Math.round(ef.spdBuffPct * 100)}% SPD`);
+    }
+    if (ef.sustainedAura && typeof ef.sustainedAura === 'object' && actor.state.ultimate) {
+      if (!Array.isArray(actor.state.ultimate.activeAuras)) actor.state.ultimate.activeAuras = [];
+      const srcId = def.id || 'ultimate_sustained';
+      const dur = Math.max(1, Number(ef.sustainedAura.durationTurns || 3));
+      const existing = actor.state.ultimate.activeAuras.find((a) => a.sourceId === srcId);
+      if (existing) {
+        existing.turnsLeft = dur;
+        existing.cfg = ef.sustainedAura;
+      } else {
+        actor.state.ultimate.activeAuras.push({ sourceId: srcId, turnsLeft: dur, cfg: ef.sustainedAura });
+      }
+      if (!fastMode) pushLog(`Khai Mở ${ef.sustainedAura.label || def.name} (${dur}h Duy Trì)`);
     }
   }
 

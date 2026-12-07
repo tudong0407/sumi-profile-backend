@@ -17,6 +17,7 @@
  */
 
 import { em } from '../config/emojiHelper.js';
+import { V26_HON_NGUYEN_EVOLUTIONS } from './v26ExpansionCatalog.js';
 
 function rawPower(atk, def, spd) {
   return atk * 3 + def * 2 + spd * 2;
@@ -2562,6 +2563,17 @@ export function upgradeHonNguyenUltimateDef(ultDef) {
   if (typeof srcEf.stunChance === 'number' && srcEf.stunChance > 0) srcEf.stunChance = Math.min(1, round4(srcEf.stunChance * 1.10));
   if (typeof srcEf.dodgeBuffPct === 'number' && srcEf.dodgeBuffPct > 0) srcEf.dodgeBuffPct = Math.min(0.60, round4(srcEf.dodgeBuffPct * 1.10));
   if (typeof srcEf.trueDmgResistBuffPct === 'number' && srcEf.trueDmgResistBuffPct > 0) srcEf.trueDmgResistBuffPct = Math.min(0.75, round4(srcEf.trueDmgResistBuffPct * 1.10));
+  if (srcEf.sustainedAura && typeof srcEf.sustainedAura === 'object') {
+    const aura = { ...srcEf.sustainedAura };
+    for (const k of ['siphonDotPct', 'shockDotPct', 'judgmentDotPct', 'mistDotPct']) {
+      if (typeof aura[k] === 'number' && aura[k] > 0) aura[k] = Math.min(0.22, round4(aura[k] * 1.10));
+    }
+    if (typeof aura.shieldErodePct === 'number' && aura.shieldErodePct > 0) aura.shieldErodePct = Math.min(0.60, round4(aura.shieldErodePct * 1.10));
+    if (typeof aura.spdSlowPct === 'number' && aura.spdSlowPct > 0) aura.spdSlowPct = Math.min(0.45, round4(aura.spdSlowPct * 1.10));
+    if (typeof aura.defShieldPerTurnMult === 'number' && aura.defShieldPerTurnMult > 0) aura.defShieldPerTurnMult = round4(aura.defShieldPerTurnMult * 1.10);
+    if (typeof aura.healPerTurnPct === 'number' && aura.healPerTurnPct > 0) aura.healPerTurnPct = Math.min(0.25, round4(aura.healPerTurnPct * 1.10));
+    srcEf.sustainedAura = aura;
+  }
 
   const rawDesc = String(ultDef.desc || '');
   const hasCd = /\bCD\s*\d+\b/i.test(rawDesc);
@@ -2644,38 +2656,41 @@ const V17_KEMO_HN_SPECS = [
   },
 ];
 
-export const V20_HON_NGUYEN_EVOLUTIONS = Object.fromEntries([
-  ...V17_KEMO_HN_SPECS.map((h) => [
-    h.pet_type,
-    {
-      base_pet_type: h.pet_type,
-      hon_nguyen_name: h.hon_nguyen_name,
-      element: h.element,
-      hn_image_file: `pets/${h.pet_type}_hn.webp`,
-      hn_emoji_key: `${h.pet_type}_hn`,
-      stat_mult: h.stat_mult,
-      hp_mult: 1.28,
-      min_level: 100,
-      min_star: 10,
-      min_bond_tier: 9,
-    },
+export const V20_HON_NGUYEN_EVOLUTIONS = {
+  ...Object.fromEntries([
+    ...V17_KEMO_HN_SPECS.map((h) => [
+      h.pet_type,
+      {
+        base_pet_type: h.pet_type,
+        hon_nguyen_name: h.hon_nguyen_name,
+        element: h.element,
+        hn_image_file: `pets/${h.pet_type}_hn.webp`,
+        hn_emoji_key: `${h.pet_type}_hn`,
+        stat_mult: h.stat_mult,
+        hp_mult: 1.28,
+        min_level: 100,
+        min_star: 10,
+        min_bond_tier: 9,
+      },
+    ]),
+    ...KEMO_SPECS.map((s) => [
+      s.pet_type,
+      {
+        base_pet_type: s.pet_type,
+        hon_nguyen_name: s.hnName,
+        element: s.element,
+        hn_image_file: `pets/${s.pet_type}_hn.webp`,
+        hn_emoji_key: `${s.pet_type}_hn`,
+        stat_mult: s.hn_mult,
+        hp_mult: 1.28,
+        min_level: 100,
+        min_star: 10,
+        min_bond_tier: 9,
+      },
+    ]),
   ]),
-  ...KEMO_SPECS.map((s) => [
-    s.pet_type,
-    {
-      base_pet_type: s.pet_type,
-      hon_nguyen_name: s.hnName,
-      element: s.element,
-      hn_image_file: `pets/${s.pet_type}_hn.webp`,
-      hn_emoji_key: `${s.pet_type}_hn`,
-      stat_mult: s.hn_mult,
-      hp_mult: 1.28,
-      min_level: 100,
-      min_star: 10,
-      min_bond_tier: 9,
-    },
-  ]),
-]);
+  ...V26_HON_NGUYEN_EVOLUTIONS,
+};
 
 export const FUYUMI_HON_NGUYEN_EVOLUTION = {
   base_pet_type: 'cuu_vi_hong_ho',
@@ -2710,7 +2725,7 @@ export const V20_STONES = [
     max_stack: 20,
     icon: em('hon_nguyen_dao_tinh', em('su_tier_honnguyen')),
     file: 'shop/hon_nguyen_dao_tinh.webp',
-    description: 'Đá Chí Bảo để đột phá 31 Thú Nhân Chân Thần lên cảnh giới Tối Thượng Hồn Nguyên (/tienhoa). Rơi tại Bí Cảnh Tầng 12 (giết >= 3 Mini-Boss, 3-5%, bảo hiểm 15 lượt), Tháp Tầng 500 & Shop Đặc Biệt (180 TT, 14 ngày/lần).',
+    description: 'Đá Chí Bảo để đột phá 41 Thú Nhân & Tinh Linh Chân Thần lên cảnh giới Tối Thượng Hồn Nguyên (/tienhoa). Rơi tại Bí Cảnh Tầng 12 (giết >= 3 Mini-Boss, 3-5%, bảo hiểm 15 lượt), Tháp Tầng 500 & Shop Đặc Biệt (180 TT, 14 ngày/lần).',
   },
   {
     item_id: 'chan_than_binh_tinh',

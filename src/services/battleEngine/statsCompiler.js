@@ -249,9 +249,10 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
   if (permDefBonus > 0) finalDef = Math.round(finalDef * (1 + permDefBonus));
   if (permSpdBonus > 0) finalSpd = Math.round(finalSpd * (1 + permSpdBonus));
 
+  const combatHpMult = Number(pet.combat_hp_mult ?? catalogPet?.combat_hp_mult ?? 1) || 1;
   const hnHpMult = Number(pet.hn_hp_mult ?? (isHonNguyen ? (hnEntry?.hp_mult ?? evoEntry?.hn_hp_mult ?? evoEntry?.hon_nguyen_stat_mult?.hp ?? 1) : 1)) || 1;
   const rawMaxHp = Math.max(500, (level * 1000) + (finalDef * 7) + bonusHp);
-  const maxHp = Math.max(500, Math.round(rawMaxHp * hnHpMult));
+  const maxHp = Math.max(500, Math.round(rawMaxHp * hnHpMult * combatHpMult));
   const normCritPct = (v) => {
     const n = Number(v) || 0;
     return n > 1 ? n / 100 : n;
@@ -419,6 +420,10 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
       level,
       star,
       enchant_grade: enchantGrade,
+      combat_hp_mult: combatHpMult,
+      is_elf: Boolean(pet.is_elf ?? catalogPet?.is_elf),
+      is_kemonomimi: Boolean(pet.is_kemonomimi ?? catalogPet?.is_kemonomimi),
+      gender: pet.gender || catalogPet?.gender || null,
       hax_skill: petHaxName,
       hax_description: petHaxDesc,
     },

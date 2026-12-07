@@ -643,3 +643,501 @@ export const V26_EVOLVED_EQUIP_HAX = {
   ...V26_EVOLVED_NEW_WEAPON_HAX,
   ...V26_EVOLVED_GEM_HAX,
 };
+
+// =========================================================================
+// 4. TASK 2.2 — 5 NỮ THÚ NHÂN MỚI (KEMONOMIMI) + 5 NỮ HOÀNG ELF PHẢN ANH HÙNG
+//    (231 -> 241 Pets, 31 -> 41 Hồn Nguyên, 100% Pure Sustained Elves)
+// =========================================================================
+function rawPetPower(atk, def, spd) {
+  return atk * 3 + def * 2 + spd * 2;
+}
+
+const V26_KEMO_SPECS = [
+  {
+    pet_type: 'kim_si_dai_bang_co',
+    pet_name: 'Kim Sí Đại Bằng Cơ',
+    element: 'Kim',
+    role: 'evasion_reflect',
+    species_tag: 'phoenix_bird',
+    archetype: 'Đại Bằng Thú Nhân (Nữ)',
+    hnName: 'Kim Sí - Phần Thiên Đại Bằng Thánh Nữ',
+    stats: [684, 588, 738, 3960, 19], // sum 2010, raw 4704, +50 = 4754
+    stat_mult: { atk: 1.36, def: 1.34, spd: 1.38, hp: 1.35 },
+    hn_mult: { atk: 1.45, def: 1.42, spd: 1.48 },
+    hax_skill: 'Cửu Tiêu Kim Dực',
+    hax_description: '+14% SPD vĩnh viễn, +20% Né tránh, xuyên 42% DEF & bỏ qua 30% Né của mục tiêu.',
+    hax: {
+      label: 'Cửu Tiêu Kim Dực',
+      permanentSpdBonusPct: 0.14,
+      dodgePct: 0.20,
+      defPiercePct: 0.42,
+      dodgeIgnorePct: 0.30,
+    },
+    ult: {
+      id: 'ult_kim_si_dai_bang_co',
+      name: 'Đại Bằng Chấn Vũ Cửu Tiêu',
+      trigger: { kind: 'turnsOrDodges', turns: 3, dodges: 2, label: 'Đủ 3 hiệp hoặc Né 2 đòn' },
+      cooldownTurns: 4,
+      effect: { atkDmgPct: 2.05, ignoreDodge: true, ignoreDmgRed: true, spdBuffPct: 0.22, spdBuffTurns: 2 },
+      desc: 'Gây 205% ATK tất trúng xuyên Giảm ST & +22% SPD bản thân (2h) (CD 4)',
+    },
+  },
+  {
+    pet_type: 'thai_at_bach_trach_co',
+    pet_name: 'Thái Ất Bạch Trạch Cơ',
+    element: 'Mộc',
+    role: 'effect',
+    species_tag: 'qilin_herbivore',
+    archetype: 'Bạch Trạch Thú Nhân (Nữ)',
+    hnName: 'Thái Ất - Thông Thiên Bạch Trạch Thánh Mẫu',
+    stats: [662, 668, 676, 4240, 18], // sum 2006, raw 4674, +50 = 4724
+    stat_mult: { atk: 1.35, def: 1.36, spd: 1.36, hp: 1.38 },
+    hn_mult: { atk: 1.43, def: 1.45, spd: 1.45 },
+    hax_skill: 'Bạch Trạch Tiên Dược',
+    hax_description: 'Hồi 8% MaxHP mỗi hiệp, thanh tẩy 1 debuff mỗi 2 hiệp, +24% Hiệu quả Hồi Máu & +28% Kháng DoT.',
+    hax: {
+      label: 'Bạch Trạch Tiên Dược',
+      turnHealInterval: 1,
+      turnHealPct: 0.08,
+      turnCleanseInterval: 2,
+      healBonusPct: 0.24,
+      dotResistPct: 0.28,
+    },
+    ult: {
+      id: 'ult_thai_at_bach_trach_co',
+      name: 'Bạch Trạch Vạn Dược Sinh Cơ',
+      trigger: { kind: 'healsOrCleanses', count: 3, pctMaxHp: 0.50, label: 'Đủ 3 lần Hồi/Thanh tẩy hoặc hồi 50% MaxHP' },
+      cooldownTurns: 4,
+      effect: { cleanseAll: true, healMaxHpPct: 0.26, shieldMaxHpPct: 0.22, dmgRedPct: 0.24, dmgRedTurns: 2 },
+      desc: 'Thanh tẩy toàn bộ debuff, hồi 26% MaxHP, tạo Khiên 22% MaxHP & Giảm 24% ST nhận (2h) (CD 4)',
+    },
+  },
+  {
+    pet_type: 'thuong_minh_giao_nhan_co',
+    pet_name: 'Thương Minh Giao Nhân Cơ',
+    element: 'Thủy',
+    role: 'shield_def',
+    species_tag: 'aquatic_turtle',
+    archetype: 'Giao Nhân Thú Nhân (Nữ)',
+    hnName: 'Thương Minh - Thâm Uyên Giao Châu Đế Cơ',
+    stats: [634, 718, 662, 4440, 17], // sum 2014, raw 4662, +50 = 4712
+    stat_mult: { atk: 1.34, def: 1.38, spd: 1.35, hp: 1.38 },
+    hn_mult: { atk: 1.42, def: 1.48, spd: 1.44 },
+    hax_skill: 'Giao Châu Huyễn Ba',
+    hax_description: 'Vào trận tạo Khiên 28% MaxHP, hấp thụ 18% ST thành Khiên, 26% phản ngược debuff & +22% Độ Dày Khiên.',
+    hax: {
+      label: 'Giao Châu Huyễn Ba',
+      startShieldPct: 0.28,
+      absorbDmgAsShieldPct: 0.18,
+      debuffReflectChance: 0.26,
+      shieldBonusPct: 0.22,
+    },
+    ult: {
+      id: 'ult_thuong_minh_giao_nhan_co',
+      name: 'Thương Minh Châu Lệ Trấn Hải',
+      trigger: { kind: 'shieldsOrCleanses', shields: 3, cleanses: 2, label: 'Tạo Khiên 3 lần hoặc Thanh tẩy 2 lần' },
+      cooldownTurns: 4,
+      effect: { shieldMaxHpPct: 0.34, cleanseAll: true, healMaxHpPct: 0.20, freezeTurns: 1 },
+      desc: 'Tạo Khiên 34% MaxHP, thanh tẩy toàn bộ debuff, hồi 20% MaxHP & Đóng Băng địch 1h (CD 4)',
+    },
+  },
+  {
+    pet_type: 'xich_viem_thien_su_nu',
+    pet_name: 'Xích Viêm Thiên Sư Nữ',
+    element: 'Hỏa',
+    role: 'pure_dmg_crit',
+    species_tag: 'tiger_lion',
+    archetype: 'Thiên Sư Thú Nhân (Nữ)',
+    hnName: 'Xích Viêm - Chước Nhật Thiên Sư Nữ Đế',
+    stats: [736, 580, 660, 3920, 20], // sum 1976, raw 4688, +50 = 4738
+    stat_mult: { atk: 1.38, def: 1.34, spd: 1.36, hp: 1.35 },
+    hn_mult: { atk: 1.48, def: 1.42, spd: 1.46 },
+    hax_skill: 'Xích Viêm Sư Vương Ấn',
+    hax_description: 'Mỗi đòn cộng +8% ATK (tối đa 5 tầng), +14% Bạo Kích thẳng, +26% ST Bạo Kích & xuyên 38% DEF.',
+    hax: {
+      label: 'Xích Viêm Sư Vương Ấn',
+      atkStackPct: 0.08,
+      atkStackMax: 5,
+      flatCritPct: 0.14,
+      critDmgBonusPct: 0.26,
+      defPiercePct: 0.38,
+    },
+    ult: {
+      id: 'ult_xich_viem_thien_su_nu',
+      name: 'Chước Nhật Sư Vương Bá Trảm',
+      trigger: { kind: 'critsOrDmgDealt', crits: 3, pctMaxHp: 1.75, label: 'Đủ 3 Bạo Kích hoặc gây 175% MaxHP ST' },
+      cooldownTurns: 4,
+      effect: { atkDmgPct: 2.15, guaranteeCrit: true, atkBuffPct: 0.26, atkBuffTurns: 2, defDebuffPct: 0.24, defDebuffTurns: 2 },
+      desc: 'Gây 215% ATK Bạo Kích chắc chắn, +26% ATK bản thân & Giảm 24% DEF địch (2h) (CD 4)',
+    },
+  },
+  {
+    pet_type: 'hoang_sa_linh_mieu_co',
+    pet_name: 'Hoàng Sa Linh Miêu Cơ',
+    element: 'Thổ',
+    role: 'evasion_reflect',
+    species_tag: 'feline_rabbit',
+    archetype: 'Linh Miêu Thú Nhân (Nữ)',
+    hnName: 'Hoàng Sa - Cửu Châu Linh Miêu Thánh Cơ',
+    stats: [672, 650, 688, 4200, 18], // sum 2010, raw 4692, +50 = 4742
+    stat_mult: { atk: 1.36, def: 1.36, spd: 1.37, hp: 1.36 },
+    hn_mult: { atk: 1.44, def: 1.45, spd: 1.47 },
+    hax_skill: 'Lưu Sa Ảnh Trảo',
+    hax_description: '+22% Né tránh, mỗi đòn giảm 8% SPD địch (tối đa 32%) & chuyển 16% ST gây ra thành Giáp Cát.',
+    hax: {
+      label: 'Lưu Sa Ảnh Trảo',
+      dodgePct: 0.22,
+      spdDebuffOnHitPct: 0.08,
+      spdDebuffMaxTotal: 0.32,
+      spdDebuffTurns: 2,
+      dmgDealtToShieldPct: 0.16,
+    },
+    ult: {
+      id: 'ult_hoang_sa_linh_mieu_co',
+      name: 'Hoàng Sa Lưu Sa Mê Trận',
+      trigger: { kind: 'debuffsOrDmgTaken', count: 4, pctMaxHp: 1.40, label: 'Đủ 4 Debuff hoặc chịu 140% MaxHP ST' },
+      cooldownTurns: 4,
+      effect: { atkDmgPct: 1.80, spdStealPct: 0.22, shieldMaxHpPct: 0.26, blindTurns: 2 },
+      desc: 'Gây 180% ATK, cướp 22% SPD địch, tạo Khiên Cát 26% MaxHP & Mù 2h (CD 4)',
+    },
+  },
+];
+
+// 5 Nữ Hoàng Elf Phản Anh Hùng (is_elf: true, gender: 'female', 100% Pure Sustained, 0 Shock Burst)
+// Elf Stat Contract: base_atk + base_def + base_spd = 1803 (-10.0% so với trung bình Kemonomimi cùng bậc 2003.3),
+// bù +11.0% đến +11.6% ở chỉ số sở trường (hoang_tuyen_bi_ngan_elf dùng combat_hp_mult: 1.116).
+const V26_ELF_SPECS = [
+  {
+    pet_type: 'vinh_da_huyet_tinh_elf',
+    pet_name: 'Vĩnh Dạ Huyết Tinh Nữ Vương',
+    element: 'Ám',
+    role: 'sustained_siphon',
+    species_tag: 'flora_insect',
+    archetype: 'Huyết Tinh Linh Nữ Vương (Elf)',
+    elf_specialty: { stat: 'atk', bonusPct: 11.3 },
+    combat_hp_mult: 1.0,
+    hnName: 'Vĩnh Dạ - Huyết Tinh Diệt Thế Nữ Hoàng',
+    stats: [754, 515, 534, 3680, 19], // sum 1803 (-10.0%), ATK 754 (+11.28% vs 677.6)
+    stat_mult: { atk: 1.38, def: 1.34, spd: 1.35, hp: 1.35 },
+    hn_mult: { atk: 1.48, def: 1.42, spd: 1.44 },
+    hax_skill: 'Huyết Nguyền Tĩnh Mạch',
+    hax_description: 'Mỗi đòn gieo Huyết Nguyền rút 6% MaxHP/hiệp xuyên Khiên, giảm 36% Hồi Máu (3h) & hút 24% ST thành máu.',
+    hax: {
+      label: 'Huyết Nguyền Tĩnh Mạch',
+      poisonPct: 0.06,
+      poisonIgnoresShield: true,
+      healRedOnHitPct: 0.36,
+      healReductionTurns: 3,
+      lifestealPct: 0.24,
+    },
+    ult: {
+      id: 'ult_vinh_da_huyet_tinh_elf',
+      name: 'Huyết Tinh Vương Tọa',
+      isSustained: true,
+      durationTurns: 3,
+      trigger: { kind: 'debuffsOrHealPct', count: 3, pctMaxHp: 0.45, label: 'Gây 3 Debuff hoặc hồi 45% MaxHP' },
+      cooldownTurns: 3,
+      effect: {
+        healReductionPct: 0.65,
+        healReductionTurns: 3,
+        sustainedAura: {
+          durationTurns: 3,
+          label: 'Huyết Tinh Vương Tọa',
+          siphonDotPct: 0.075,
+          siphonToHealRatio: 0.60,
+          siphonToShieldRatio: 0.40,
+        },
+      },
+      desc: 'Mở Huyết Tinh Vương Tọa (3h): mỗi hiệp rút 7.5% MaxHP địch chuyển thành 60% Máu & 40% Khiên bản thân + khóa hồi máu địch 65% (3h) (CD 3)',
+    },
+  },
+  {
+    pet_type: 'hu_vo_doan_tuyet_elf',
+    pet_name: 'Hư Vô Đoạn Tuyệt Tinh Linh Nữ Vương',
+    element: 'Hư Không',
+    role: 'sustained_erosion',
+    species_tag: 'flora_insect',
+    archetype: 'Hư Không Tinh Linh Nữ Vương (Elf)',
+    elf_specialty: { stat: 'spd', bonusPct: 11.5 },
+    combat_hp_mult: 1.0,
+    hnName: 'Hư Vô - Đoạn Tuyệt Chung Yên Nữ Đế',
+    stats: [535, 504, 764, 3640, 19], // sum 1803 (-10.0%), SPD 764 (+11.55% vs 684.9)
+    stat_mult: { atk: 1.35, def: 1.34, spd: 1.38, hp: 1.35 },
+    hn_mult: { atk: 1.44, def: 1.42, spd: 1.48 },
+    hax_skill: 'Đoạn Tuyệt Thời Không',
+    hax_description: '+10% SPD vĩnh viễn, mỗi đòn trộm 8% SPD địch (tối đa 32%, 3h) & mỗi 2 hiệp hút mòn 24% Khiên địch.',
+    hax: {
+      label: 'Đoạn Tuyệt Thời Không',
+      permanentSpdBonusPct: 0.10,
+      spdDebuffOnHitPct: 0.08,
+      spdDebuffMaxTotal: 0.32,
+      spdDebuffTurns: 3,
+      stealShieldEvery2TurnsPct: 0.24,
+    },
+    ult: {
+      id: 'ult_hu_vo_doan_tuyet_elf',
+      name: 'Trường Tịch Mịch Hư Vô',
+      isSustained: true,
+      durationTurns: 3,
+      trigger: { kind: 'turnsOrDodges', turns: 3, dodges: 2, label: 'Đủ 3 hiệp hoặc Né 2 đòn' },
+      cooldownTurns: 3,
+      effect: {
+        enemyDmgDebuffPct: 0.24,
+        enemyDmgDebuffTurns: 3,
+        sustainedAura: {
+          durationTurns: 3,
+          label: 'Trường Tịch Mịch Hư Vô',
+          shieldErodePct: 0.28,
+          stripBuffPerTurn: 1,
+        },
+      },
+      desc: 'Mở Trường Tịch Mịch Hư Vô (3h): mỗi hiệp ăn mòn 28% Khiên địch, bóc 1 buff có lợi & giảm 24% sát thương địch (3h) (CD 3)',
+    },
+  },
+  {
+    pet_type: 'tu_nguc_phan_quyet_elf',
+    pet_name: 'Tử Ngục Phán Quyết Tinh Linh Nữ Đế',
+    element: 'Lôi',
+    role: 'sustained_shred',
+    species_tag: 'flora_insect',
+    archetype: 'Lôi Ngục Tinh Linh Nữ Đế (Elf)',
+    elf_specialty: { stat: 'atk', bonusPct: 11.1 },
+    combat_hp_mult: 1.0,
+    hnName: 'Tử Ngục - Thiên Kiếp Phán Quyết Nữ Đế',
+    stats: [753, 508, 542, 3660, 19], // sum 1803 (-10.0%), ATK 753 (+11.13% vs 677.6)
+    stat_mult: { atk: 1.38, def: 1.34, spd: 1.36, hp: 1.35 },
+    hn_mult: { atk: 1.48, def: 1.42, spd: 1.45 },
+    hax_skill: 'Ấn Lôi Hình Phán Quyết',
+    hax_description: 'Khắc Ấn Lôi Hình thiêu đốt điện từ 6% MaxHP xuyên Khiên nhiều hiệp & bào mòn 8% DEF cộng dồn (tối đa 32%).',
+    hax: {
+      label: 'Ấn Lôi Hình Phán Quyết',
+      burnOnHitPct: 0.06,
+      burnIgnoresShield: true,
+      defDebuffPerHitPct: 0.08,
+      defDebuffMaxTotal: 0.32,
+    },
+    ult: {
+      id: 'ult_tu_nguc_phan_quyet_elf',
+      name: 'Xiềng Xích Lôi Ngục',
+      isSustained: true,
+      durationTurns: 3,
+      trigger: { kind: 'critsOrDefShred', crits: 3, defShredPct: 0.20, label: 'Đủ 3 Bạo Kích hoặc bào mòn 20% DEF địch' },
+      cooldownTurns: 3,
+      effect: {
+        burnPct: 0.085,
+        burnTurns: 3,
+        burnIgnoresShield: true,
+        defDebuffPct: 0.30,
+        defDebuffTurns: 3,
+        sustainedAura: {
+          durationTurns: 3,
+          label: 'Xiềng Xích Lôi Ngục',
+          shockDotPct: 0.055,
+          spdSlowPct: 0.22,
+        },
+      },
+      desc: 'Mở Xiềng Xích Lôi Ngục (3h): duy trì dòng điện đốt 8.5% + 5.5% MaxHP/hiệp xuyên Khiên, khóa giảm 30% DEF & tê liệt -22% SPD địch (3h) (CD 3)',
+    },
+  },
+  {
+    pet_type: 'thai_thuc_doa_quang_elf',
+    pet_name: 'Thái Thực Đọa Quang Tinh Linh Nữ Hoàng',
+    element: 'Quang',
+    role: 'sustained_bastion',
+    species_tag: 'flora_insect',
+    archetype: 'Đọa Quang Tinh Linh Nữ Hoàng (Elf)',
+    elf_specialty: { stat: 'def', bonusPct: 11.2 },
+    combat_hp_mult: 1.0,
+    hnName: 'Thái Thực - Đọa Quang Tịch Diệt Nữ Hoàng',
+    stats: [542, 713, 548, 4080, 17], // sum 1803 (-10.0%), DEF 713 (+11.27% vs 640.8)
+    stat_mult: { atk: 1.34, def: 1.38, spd: 1.35, hp: 1.38 },
+    hn_mult: { atk: 1.42, def: 1.48, spd: 1.44 },
+    hax_skill: 'Nhật Thực Đọa Quang Giáp',
+    hax_description: 'Chuyển 30% DEF thành ATK & thiêu đốt 5.5% MaxHP duy trì; hấp thụ 20% ST thành Khiên & tái tạo 9% MaxHP Khiên mỗi hiệp.',
+    hax: {
+      label: 'Nhật Thực Đọa Quang Giáp',
+      defToAtkPct: 0.30,
+      burnOnHitPct: 0.055,
+      burnIgnoresShield: false,
+      absorbDmgAsShieldPct: 0.20,
+      turnShieldInterval: 1,
+      turnShieldPct: 0.09,
+    },
+    ult: {
+      id: 'ult_thai_thuc_doa_quang_elf',
+      name: 'Thánh Đường Đọa Quang',
+      isSustained: true,
+      durationTurns: 3,
+      trigger: { kind: 'shieldsOrDmgTaken', shields: 3, pctMaxHp: 1.25, label: 'Tạo Khiên 3 lần hoặc chịu 125% MaxHP ST' },
+      cooldownTurns: 3,
+      effect: {
+        defBuffPct: 0.30,
+        defBuffTurns: 3,
+        sustainedAura: {
+          durationTurns: 3,
+          label: 'Thánh Đường Đọa Quang',
+          defShieldPerTurnMult: 1.8,
+          judgmentDotPct: 0.065,
+          stripBuffPerTurn: 1,
+        },
+      },
+      desc: 'Mở Thánh Đường Đọa Quang (3h): +30% DEF, đầu mỗi hiệp tái tạo Khiên Nhật Thực theo 180% DEF + gắn Ấn Thẩm Phán rút 6.5% MaxHP & xóa 1 buff địch mỗi hiệp (CD 3)',
+    },
+  },
+  {
+    pet_type: 'hoang_tuyen_bi_ngan_elf',
+    pet_name: 'Hoàng Tuyền Bỉ Ngạn Tinh Linh Nữ Tổ',
+    element: 'Hỗn Độn',
+    role: 'sustained_blight',
+    species_tag: 'flora_insect',
+    archetype: 'Bỉ Ngạn Tinh Linh Nữ Tổ (Elf)',
+    elf_specialty: { stat: 'hp', bonusPct: 11.6 },
+    combat_hp_mult: 1.116,
+    hnName: 'Hoàng Tuyền - Bỉ Ngạn Hỗn Độn Nữ Tổ',
+    stats: [575, 640, 588, 4634, 18], // sum 1803 (-10.0%), base_hp 4634 (+11.60% vs 4152.4), combat_hp_mult 1.116 survives *5 scaling
+    stat_mult: { atk: 1.35, def: 1.35, spd: 1.35, hp: 1.36 },
+    hn_mult: { atk: 1.44, def: 1.44, spd: 1.44 },
+    hax_skill: 'Hương Bỉ Ngạn Vong Xuyên',
+    hax_description: 'Gieo Hương Bỉ Ngạn độc tính tăng dần qua từng hiệp (5% -> 11% MaxHP) & tự hồi 7% MaxHP mỗi hiệp.',
+    hax: {
+      label: 'Hương Bỉ Ngạn Vong Xuyên',
+      poisonScaling: { base: 0.05, step: 0.02, max: 0.11 },
+      turnHealInterval: 1,
+      turnHealPct: 0.07,
+    },
+    ult: {
+      id: 'ult_hoang_tuyen_bi_ngan_elf',
+      name: 'Vong Xuyên Bỉ Ngạn Hải',
+      isSustained: true,
+      durationTurns: 3,
+      trigger: { kind: 'healsOrCleanses', count: 3, pctMaxHp: 0.45, label: 'Đủ 3 lần Hồi/Thanh tẩy hoặc hồi 45% MaxHP' },
+      cooldownTurns: 3,
+      effect: {
+        atkDebuffPct: 0.26,
+        atkDebuffTurns: 3,
+        sustainedAura: {
+          durationTurns: 3,
+          label: 'Vong Xuyên Bỉ Ngạn Hải',
+          mistDotPct: 0.07,
+          healPerTurnPct: 0.10,
+          linhMachPerTurn: 1,
+        },
+      },
+      desc: 'Mở Vong Xuyên Bỉ Ngạn Hải (3h): mỗi hiệp rỉa 7% MaxHP sương Hoàng Tuyền, tự hồi 10% MaxHP, giảm 26% ATK địch & nuôi +1 Linh Mạch/hiệp (CD 3)',
+    },
+  },
+];
+
+export const V26_UNIQUE_KEMO_PETS = V26_KEMO_SPECS.map((s) => ({
+  pet_type: s.pet_type,
+  pet_name: s.pet_name,
+  element: s.element,
+  role: s.role,
+  species_tag: s.species_tag,
+  archetype: s.archetype,
+  rarity: 'Tối Thượng',
+  rarity_key: 'mythic',
+  is_unique: true,
+  is_kemonomimi: true,
+  is_elf: false,
+  gender: 'female',
+  base_atk: s.stats[0],
+  base_def: s.stats[1],
+  base_spd: s.stats[2],
+  base_hp: s.stats[3],
+  base_crit: s.stats[4],
+  base_power: rawPetPower(s.stats[0], s.stats[1], s.stats[2]) + 50,
+  hax_skill: s.hax_skill,
+  hax_description: s.hax_description,
+  drop_rate: 0.6,
+  image_file: `pets/${s.pet_type}.webp`,
+}));
+
+export const V26_UNIQUE_ELF_PETS = V26_ELF_SPECS.map((s) => ({
+  pet_type: s.pet_type,
+  pet_name: s.pet_name,
+  element: s.element,
+  role: s.role,
+  species_tag: s.species_tag,
+  archetype: s.archetype,
+  elf_specialty: s.elf_specialty,
+  combat_hp_mult: s.combat_hp_mult,
+  rarity: 'Tối Thượng',
+  rarity_key: 'mythic',
+  is_unique: true,
+  is_kemonomimi: false,
+  is_elf: true,
+  gender: 'female',
+  base_atk: s.stats[0],
+  base_def: s.stats[1],
+  base_spd: s.stats[2],
+  base_hp: s.stats[3],
+  base_crit: s.stats[4],
+  base_power: rawPetPower(s.stats[0], s.stats[1], s.stats[2]) + 50,
+  hax_skill: s.hax_skill,
+  hax_description: s.hax_description,
+  drop_rate: 0.6,
+  image_file: `pets/${s.pet_type}.webp`,
+}));
+
+export const V26_NEW_PETS = [
+  ...V26_UNIQUE_KEMO_PETS,
+  ...V26_UNIQUE_ELF_PETS,
+];
+
+const V26_ALL_PET_SPECS = [...V26_KEMO_SPECS, ...V26_ELF_SPECS];
+
+export const V26_PET_HAX = Object.fromEntries(
+  V26_ALL_PET_SPECS.map((s) => [s.pet_type, s.hax]),
+);
+
+export const V26_PET_ULTIMATES = Object.fromEntries(
+  V26_ALL_PET_SPECS.map((s) => [s.pet_type, s.ult]),
+);
+
+export const V26_PET_EVOLUTIONS = Object.fromEntries(
+  V26_ALL_PET_SPECS.map((s) => {
+    const isElf = Boolean(s.elf_specialty);
+    return [
+      s.pet_type,
+      {
+        base_pet_type: s.pet_type,
+        evolved_name: `${s.pet_name} (Chân Thần)`,
+        element: s.element,
+        evo_image_file: `pets/${s.pet_type}_evo.webp`,
+        evo_emoji_key: `${s.pet_type}_evo`,
+        is_kemonomimi: !isElf,
+        is_elf: isElf,
+        gender: 'female',
+        stat_mult: s.stat_mult,
+        ultimate: s.ult,
+      },
+    ];
+  }),
+);
+
+export const V26_HON_NGUYEN_EVOLUTIONS = Object.fromEntries(
+  V26_ALL_PET_SPECS.map((s) => {
+    const isElf = Boolean(s.elf_specialty);
+    return [
+      s.pet_type,
+      {
+        base_pet_type: s.pet_type,
+        hon_nguyen_name: s.hnName,
+        element: s.element,
+        is_elf: isElf,
+        is_kemonomimi: !isElf,
+        gender: 'female',
+        hn_image_file: `pets/${s.pet_type}_hon_nguyen_icon.webp`,
+        hn_image_fallback: `hon_nguyen_icons/${s.pet_type}_hn.webp`,
+        hn_splash_file: `pets/${s.pet_type}_hon_nguyen.webp`,
+        hn_emoji_key: `${s.pet_type}_hn`,
+        stat_mult: s.hn_mult,
+        hp_mult: 1.28,
+        min_level: 100,
+        min_star: 10,
+        min_bond_tier: 9,
+      },
+    ];
+  }),
+);

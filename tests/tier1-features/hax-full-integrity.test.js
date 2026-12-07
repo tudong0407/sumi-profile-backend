@@ -103,8 +103,8 @@ function makeUnit(overrides = {}) {
   return { ...base, ...overrides, state: { ...st, ...(overrides.state || {}) } };
 }
 
-test('1. 100% Pet (231) & Equipment (334) IDs are wired in V13/V20/V26 registry or engine code', () => {
-  assert.equal(cat.PET_CATALOG.length, 231, 'Expected 231 pets in PET_CATALOG');
+test('1. 100% Pet (241) & Equipment (334) IDs are wired in V13/V20/V26 registry or engine code', () => {
+  assert.equal(cat.PET_CATALOG.length, 241, 'Expected 241 pets in PET_CATALOG');
   assert.equal(cat.EQUIPMENT_CATALOG.length, 334, 'Expected 334 items in EQUIPMENT_CATALOG');
   const src = readEngineFiles();
   const allSrc = `${src.haxEngine}\n${src.statsCompiler}\n${src.domainEngine}\n${src.battleService}\n${src.teamBattleService}\n${src.ultimateEngine}\n${src.genesisEngine}`;
@@ -572,10 +572,10 @@ test('8. HAX Huong A: V17 parity schema & behavioral verification for pets, ulti
     'shieldReflectPct', 'shieldReflectTurns', 'defBuffPct', 'defBuffTurns',
     'stunChance', 'spdStealPct', 'guaranteeCrit', 'trueDmgResistBuffPct', 'trueDmgResistBuffTurns',
     'defScalePct', 'restoreMissingHpPct', 'dodgeBuffPct', 'dodgeBuffTurns',
-    'addLinhMach', 'drainEnemyCurrHpPct', 'ignoreDmgRed',
+    'addLinhMach', 'drainEnemyCurrHpPct', 'ignoreDmgRed', 'sustainedAura',
   ]);
   const evoEntries = Object.entries(cat.ALL_PET_EVOLUTIONS);
-  assert.equal(evoEntries.length, 90, 'Expected 90 total pet evolutions (40 V1.7 + 50 V2.0)');
+  assert.equal(evoEntries.length, 100, 'Expected 100 total pet evolutions (40 V1.7 + 50 V2.0 + 10 V2.6)');
   for (const [id, evo] of evoEntries) {
     const eff = evo?.ultimate?.effect || {};
     for (const key of Object.keys(eff)) {
@@ -908,18 +908,35 @@ test('10. Specialized Shield (Anti-DoT, 5 Type Shields, DEF-to-Shield-DR, invers
   assert.ok(hd3v3.teamB[0].currentHp < hd3v3.teamB[0].maxHp - 1200, 'Hon Don 60% DEF pierce must apply in 3v3');
 });
 
-test('11. Genesis 31-skill uniqueness, zero Windows Unicode emoji, and live 1v1 & 3v3 execution', async () => {
+test('11. Genesis 41-skill 1-of-1 uniqueness (names, descriptions, distinct handler identities), zero Windows Unicode emoji, and live 1v1 & 3v3 execution', async () => {
   const evoHnIds = Object.keys(V20_HON_NGUYEN_EVOLUTIONS);
-  assert.equal(evoHnIds.length, 30, 'V20_HON_NGUYEN_EVOLUTIONS must contain 30 evolved Hon Nguyen pets');
+  assert.equal(evoHnIds.length, 40, 'V20_HON_NGUYEN_EVOLUTIONS must contain 40 evolved Hon Nguyen pets (30 V2.0 + 10 V2.6)');
   const allHnIds = [...evoHnIds, 'cuu_vi_hong_ho'];
-  assert.equal(allHnIds.length, 31);
+  assert.equal(allHnIds.length, 41);
+  assert.equal(Object.keys(GENESIS_SKILL_REGISTRY).length, 41, 'GENESIS_SKILL_REGISTRY must contain exactly 41 entries');
   const seenSkillNames = new Set();
+  const seenSkillDescs = new Set();
+  const seenHandlerFns = new Map();
+  const HOOK_NAMES = ['onBattleStart', 'onTurnStart', 'onPreAttack', 'onReceiveDamage', 'onPostDamage', 'onFatalCheck', 'onTurnEnd'];
   const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
   for (const id of allHnIds) {
     const sk = GENESIS_SKILL_REGISTRY[id];
     assert.ok(sk, `Missing Genesis skill for ${id}`);
     assert.ok(!seenSkillNames.has(sk.name), `Duplicate Genesis skill name: ${sk.name}`);
     seenSkillNames.add(sk.name);
+    const normDesc = String(sk.desc || '').trim();
+    assert.ok(normDesc.length > 0, `Empty Genesis skill description for ${id}`);
+    assert.ok(!seenSkillDescs.has(normDesc), `Duplicate Genesis skill description on ${id}: ${normDesc}`);
+    seenSkillDescs.add(normDesc);
+    let hookCount = 0;
+    for (const hName of HOOK_NAMES) {
+      if (typeof sk[hName] === 'function') {
+        hookCount += 1;
+        assert.ok(!seenHandlerFns.has(sk[hName]), `Shared Genesis handler function on ${id}.${hName} (already used by ${seenHandlerFns.get(sk[hName])})`);
+        seenHandlerFns.set(sk[hName], `${id}.${hName}`);
+      }
+    }
+    assert.ok(hookCount >= 1, `Genesis skill ${id} must define at least one handler hook`);
     assert.equal(emojiRe.test(`${sk.name} ${sk.desc || ''}`), false, `Windows Unicode emoji found in Genesis skill ${id}`);
     const r1 = await simulateBattle(
       { user_id: `g1_${id}`, level: 99, pet: { pet_type: id, level: 99, star: 5, is_hon_nguyen: true, base_atk: 2000, base_def: 1500, base_spd: 1200 } },
@@ -971,9 +988,9 @@ test('13. 1v1 vs 3v3 & _fastMode parity (hasHax, shield logs, zero [0] truncatio
   assert.ok(sim1.winner && typeof fast1.attackerWon === 'boolean' && fast1.turnCount >= 1);
 });
 
-test('14. /quanli 231-Pet Species/Taste coverage (0 orphan), 5-Rank Spawn Sum = 100.0%, zero extra V13_PET_HAX keys, and Discontent Ignore-NPC parity', async () => {
+test('14. /quanli 241-Pet Species/Taste coverage (0 orphan), 5-Rank Spawn Sum = 100.0%, zero extra V13_PET_HAX keys, and Discontent Ignore-NPC parity', async () => {
   const allPets = Object.keys(cat.PET_CATALOG || {});
-  assert.equal(allPets.length, 231);
+  assert.equal(allPets.length, 241);
   for (const pid of allPets) {
     const speciesTag = shopCat.resolvePetSpeciesTag(cat.PET_CATALOG[pid]);
     assert.ok(speciesTag && shopCat.SPECIES_TAGS_11.includes(speciesTag), `Missing /quanli speciesTag for ${pid}`);

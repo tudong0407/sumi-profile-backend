@@ -1962,6 +1962,591 @@ const RAW_GENESIS_SKILLS = [
       ctx.shield(actor, actor.maxHp * scale(0.12, 'selfShield'), 'Đạo Liên Bổ Thuẫn');
     },
   },
+
+  // =========================================================================
+  // VER 2.6 — 5 NEW FEMALE KEMONOMIMI + 5 FEMALE ANTI-HERO ELF SOVEREIGNS (#32..#41)
+  // =========================================================================
+
+  // -----------------------------------------------------------------------
+  // #32 (V26 Kemo #1): kim_si_dai_bang_co — Altitude Wing-Graze & Velocity Dive Slash
+  // -----------------------------------------------------------------------
+  {
+    petType: 'kim_si_dai_bang_co',
+    genesisId: 'gen_kim_si_cuu_van_dam_bang_duc',
+    name: 'Cửu Vạn Dặm Bằng Dực — Liệt Không Phong Nhận',
+    mechanicTag: 'altitude_wing_graze_and_velocity_dive_slash',
+    mirrorEnemyFactor: 0.15,
+    mirrorSelfFactor: 0.35,
+    desc: 'Tích 1-3 tầng Độ Cao Thượng Không biến đòn mặt đất thành Sượt Cánh (-32% ST) & lao xuống chém Thiên Dực Trảm xuyên Giảm ST cố định theo quãng tốc độ tích lũy.',
+    onBattleStart(ctx) {
+      const { actor, scale, log } = ctx;
+      const g = getOrCreateGenesisState(actor);
+      g.flags.rocAltitude = 2;
+      g.flags.rocVelocityBank = Math.round(Number(actor.spd || 500) * 0.5);
+      addCombatantStatPct(actor, 'spd', scale(0.24, 'selfStat'));
+      log('Thượng Không Độ Cao Tầng 2');
+    },
+    onTurnStart(ctx) {
+      const { actor, log } = ctx;
+      const g = getOrCreateGenesisState(actor);
+      const curAlt = Math.min(3, (g.flags.rocAltitude || 0) + 1);
+      g.flags.rocAltitude = curAlt;
+      g.flags.rocVelocityBank = Math.min(
+        Math.round(Number(actor.baseSpd || actor.spd || 500) * 4),
+        (g.flags.rocVelocityBank || 0) + Math.round(Number(actor.spd || 500) * 0.65),
+      );
+      log(`Bằng Dực Độ Cao ${curAlt}/3`);
+    },
+    onReceiveDamage(ctx, dmgCtx) {
+      const { actor, scale, log } = ctx;
+      const g = getOrCreateGenesisState(actor);
+      if ((g.flags.rocAltitude || 0) > 0 && dmgCtx.incomingDamage > 0) {
+        const grazeCut = Math.min(0.45, scale(0.32, 'selfDr') * (0.7 + 0.15 * g.flags.rocAltitude));
+        dmgCtx.incomingDamage = Math.max(1, Math.floor(dmgCtx.incomingDamage * (1 - grazeCut)));
+        log(`Sượt Cánh (-${Math.round(grazeCut * 100)}% ST)`);
+      }
+    },
+    onPreAttack(ctx, hitCtx) {
+      const { actor, scale } = ctx;
+      const g = getOrCreateGenesisState(actor);
+      if ((g.flags.rocAltitude || 0) >= 3) {
+        hitCtx.ignoreEnemyDmgRedPct = Math.max(hitCtx.ignoreEnemyDmgRedPct || 0, ctx.pairCtx.isMirrorEnemy ? 0.20 : 1.0);
+        hitCtx.dodgeIgnorePct = Math.max(hitCtx.dodgeIgnorePct || 0, ctx.pairCtx.isMirrorEnemy ? 0.20 : 0.85);
+        hitCtx.defPiercePct = Math.max(hitCtx.defPiercePct || 0, scale(0.45, 'enemyDebuff'));
+      }
+    },
+    onPostDamage(ctx, postCtx) {
+      const { actor, target, scale, log } = ctx;
+      if (!target || target.currentHp <= 0 || postCtx.isExtraStrike) return;
+      const g = getOrCreateGenesisState(actor);
+      if ((g.flags.rocAltitude || 0) >= 3) {
+        const velBonus = Math.min(actor.atk * 1.4, (g.flags.rocVelocityBank || 0) * 0.75);
+        const diveDmg = (actor.atk * 1.15 + velBonus) * scale(1.0, 'enemyDmg');
+        g.flags.rocAltitude = 1;
+        g.flags.rocVelocityBank = Math.round((g.flags.rocVelocityBank || 0) * 0.35);
+        ctx.dealGenesisDmg(target, diveDmg, 'true', 'Thiên Dực Trảm');
+        log('Lao Xuống Liệt Không Phong Nhận');
+      }
+    },
+  },
+
+  // -----------------------------------------------------------------------
+  // #33 (V26 Kemo #2): thai_at_bach_trach_co — Codex Damage-Channel Antibody & Herbal Team Amp
+  // -----------------------------------------------------------------------
+  {
+    petType: 'thai_at_bach_trach_co',
+    genesisId: 'gen_thai_at_bach_trach_do_giam',
+    name: 'Bạch Trạch Đồ Giám — Thấu Thị Vạn Pháp',
+    mechanicTag: 'codex_damage_channel_antibody_and_team_herbal_amp',
+    mirrorEnemyFactor: 0.15,
+    mirrorSelfFactor: 0.38,
+    desc: 'Đồ Giám ghi chép từng loại nguồn sát thương địch đã dùng (Đòn thường/HAX/Ult/DoT/Phản) dựng kháng thể giảm sâu hiệu lực nguồn đó & khuếch đại Thảo Dược Hồi Phục toàn đội.',
+    onBattleStart(ctx) {
+      const { actor, scale, log } = ctx;
+      const g = getOrCreateGenesisState(actor);
+      g.flags.codexChannels = {};
+      g.dotResistBonus = Math.max(g.dotResistBonus, scale(0.35, 'selfDr'));
+      ctx.shield(actor, actor.maxHp * scale(0.32, 'selfShield'), 'Bạch Trạch Bảo Giám');
+      log('Khai Mở Bạch Trạch Đồ Giám');
+    },
+    onReceiveDamage(ctx, dmgCtx) {
+      const { actor, scale, log } = ctx;
+      const g = getOrCreateGenesisState(actor);
+      if (!g.flags.codexChannels) g.flags.codexChannels = {};
+      const ch = dmgCtx.isReflect
+        ? 'reflect'
+        : (dmgCtx.isDot ? 'dot' : (dmgCtx.isUltimate ? 'ult' : (dmgCtx.isHax || dmgCtx.isSkill ? 'hax' : 'normal')));
+      const prevCount = Number(g.flags.codexChannels[ch] || 0);
+      g.flags.codexChannels[ch] = prevCount + 1;
+      if (prevCount >= 1 && dmgCtx.incomingDamage > 0) {
+        const antibodyDr = Math.min(0.50, scale(0.36, 'selfDr') + Math.min(3, prevCount - 1) * scale(0.04, 'selfDr'));
+        dmgCtx.incomingDamage = Math.max(1, Math.floor(dmgCtx.incomingDamage * (1 - antibodyDr)));
+        log(`Kháng Thể Đồ Giám [${ch}] (-${Math.round(antibodyDr * 100)}%)`);
+      } else {
+        log(`Ghi Chép Nguồn [${ch}]`);
+      }
+    },
+    onTurnStart(ctx) {
+      const { actor, allies, scale, log } = ctx;
+      const g = getOrCreateGenesisState(actor);
+      const recordedCount = Object.keys(g.flags.codexChannels || {}).length;
+      const herbalPct = (0.07 + Math.min(5, recordedCount) * 0.018) * scale(1.0, 'selfHeal');
+      const livingAllies = allies.filter((u) => u && u.currentHp > 0);
+      let healedAny = false;
+      for (const ally of livingAllies) {
+        const gained = applyHeal(ally, ally.maxHp * herbalPct);
+        if (gained > 0) healedAny = true;
+      }
+      if (healedAny) {
+        log(`Thảo Dược Đồ Giám (${recordedCount} nguồn, +${Math.round(herbalPct * 100)}% HP đội)`);
+      }
+    },
+  },
+
+  // -----------------------------------------------------------------------
+  // #34 (V26 Kemo #3): thuong_minh_giao_nhan_co — Pearl Tear Overflow Refraction & Harmonic Cleanse
+  // -----------------------------------------------------------------------
+  {
+    petType: 'thuong_minh_giao_nhan_co',
+    genesisId: 'gen_thuong_minh_chau_le_am_ba',
+    name: 'Thương Minh Châu Lệ — Huyễn Hải Âm Ba',
+    mechanicTag: 'pearl_tear_overflow_refraction_and_harmonic_cleanse',
+    mirrorEnemyFactor: 0.15,
+    mirrorSelfFactor: 0.36,
+    desc: 'Kết tinh 1-5 viên Giao Châu Ngọc Lệ khúc xạ phần sát thương vượt ngưỡng thành Bọt Biển Hồi Phục cho đồng minh thấp máu nhất & dệt Khúc Ca Hòa Âm rửa debuff.',
+    onBattleStart(ctx) {
+      const { actor, scale, log } = ctx;
+      const g = getOrCreateGenesisState(actor);
+      g.flags.pearlTears = 2;
+      ctx.shield(actor, actor.maxHp * scale(0.36, 'selfShield'), 'Giao Châu Thủy Mạc');
+      log('Kết Tinh 2 Giao Châu Ngọc Lệ');
+    },
+    onReceiveDamage(ctx, dmgCtx) {
+      const { actor, allies, scale, log } = ctx;
+      const g = getOrCreateGenesisState(actor);
+      const threshold = Math.floor(actor.maxHp * 0.12);
+      if ((g.flags.pearlTears || 0) > 0 && dmgCtx.incomingDamage > threshold) {
+        g.flags.pearlTears -= 1;
+        const overflow = dmgCtx.incomingDamage - threshold;
+        const refracted = Math.floor(overflow * scale(0.45, 'selfDr'));
+        dmgCtx.incomingDamage = Math.max(1, dmgCtx.incomingDamage - refracted);
+        const living = allies.filter((u) => u && u.currentHp > 0);
+        const lowest = living.reduce(
+          (best, cur) => ((cur.currentHp / Math.max(1, cur.maxHp)) < (best.currentHp / Math.max(1, best.maxHp)) ? cur : best),
+          living[0] || actor,
+        );
+        const foamHeal = applyHeal(lowest, refracted * scale(0.90, 'selfHeal'));
+        log(`Khúc Xạ Giao Châu (-${refracted.toLocaleString('vi-VN')} ST → Bọt Biển +${foamHeal.toLocaleString('vi-VN')} HP cho ${lowest.name})`);
+      }
+    },
+    onTurnStart(ctx) {
+      const { actor, allies, scale, log } = ctx;
+      const g = getOrCreateGenesisState(actor);
+      g.flags.pearlTears = Math.min(5, (g.flags.pearlTears || 0) + 1);
+      const living = allies.filter((u) => u && u.currentHp > 0);
+      for (const ally of living) {
+        const cleared = cleanseCombatantDebuffs(ally, 1, ctx.turnNumber);
+        if (cleared.length > 0) {
+          log(`Khúc Ca Hòa Âm rửa ${ally.name} (${cleared.join(' + ')})`);
+        }
+      }
+      ctx.shield(actor, actor.maxHp * scale(0.09, 'selfShield'), `Giao Châu (${g.flags.pearlTears}/5)`);
+    },
+  },
+
+  // -----------------------------------------------------------------------
+  // #35 (V26 Kemo #4): xich_viem_thien_su_nu — Sovereign Will Comparison Crit-Lock & War Flame
+  // -----------------------------------------------------------------------
+  {
+    petType: 'xich_viem_thien_su_nu',
+    genesisId: 'gen_xich_viem_ba_vuong_su_hong',
+    name: 'Bá Vương Sư Hống — Vạn Thú Khuất Phục',
+    mechanicTag: 'sovereign_will_comparison_crit_lock_and_war_flame',
+    mirrorEnemyFactor: 0.16,
+    mirrorSelfFactor: 0.36,
+    desc: 'So sánh trực diện Chiến Ý công-thủ đóng dấu Khuất Phục khóa bạo kích cực đại của kẻ yếu thế hơn & tích Chiến Diễm Bá Vương tăng uy lực cận chiến qua từng hiệp.',
+    onBattleStart(ctx) {
+      const { actor, enemies, scale, log } = ctx;
+      const g = getOrCreateGenesisState(actor);
+      g.flags.warFlameStacks = 1;
+      const myWill = Number(actor.atk || 0) + Number(actor.def || 0);
+      let subdued = 0;
+      for (const foe of enemies) {
+        if (!foe || foe.currentHp <= 0) continue;
+        const foeWill = Number(foe.atk || 0) + Number(foe.def || 0);
+        const fg = getOrCreateGenesisState(foe);
+        if (myWill >= foeWill * 0.90) {
+          fg.flags.subduedByLion = true;
+          foe.critRate = Math.max(0.05, Number(foe.critRate || 0.05) - scale(0.35, 'enemyDebuff'));
+          ctx.applyDebuff(foe, 'atk', 'gen_lion_subdue', 0.22, 3);
+          subdued += 1;
+        }
+      }
+      g.critResistBonus = Math.max(g.critResistBonus, scale(0.45, 'selfDr'));
+      log(`Sư Hống Chiến Ý (Khuất Phục ${subdued} mục tiêu)`);
+    },
+    onTurnStart(ctx) {
+      const { actor, scale, log } = ctx;
+      const g = getOrCreateGenesisState(actor);
+      g.flags.warFlameStacks = Math.min(5, (g.flags.warFlameStacks || 0) + 1);
+      addCombatantStatPct(actor, 'atk', scale(0.08, 'selfStat'));
+      log(`Chiến Diễm Bá Vương (${g.flags.warFlameStacks}/5)`);
+    },
+    onPreAttack(ctx, hitCtx) {
+      const { actor, target, scale } = ctx;
+      const g = getOrCreateGenesisState(actor);
+      const stacks = Number(g.flags.warFlameStacks || 1);
+      hitCtx.critDmgBonusPct = (hitCtx.critDmgBonusPct || 0) + stacks * scale(0.10, 'selfStat');
+      hitCtx.shieldPiercePct = Math.max(hitCtx.shieldPiercePct || 0, Math.min(0.52, stacks * scale(0.09, 'enemyDebuff')));
+      if (target?.state?.genesis?.flags?.subduedByLion) {
+        hitCtx.defPiercePct = Math.max(hitCtx.defPiercePct || 0, scale(0.40, 'enemyDebuff'));
+      }
+    },
+    onPostDamage(ctx, postCtx) {
+      const { actor, target, scale, log } = ctx;
+      if (!target || target.currentHp <= 0 || postCtx.isExtraStrike) return;
+      const g = getOrCreateGenesisState(actor);
+      if (target.state?.genesis?.flags?.subduedByLion) {
+        const pressDmg = actor.atk * (0.28 + 0.08 * Number(g.flags.warFlameStacks || 1)) * scale(1.0, 'enemyDmg');
+        ctx.dealGenesisDmg(target, pressDmg, 'normal', 'Bá Vương Áp Chế');
+        log('Chiến Diễm Cận Chiến');
+      }
+    },
+  },
+
+  // -----------------------------------------------------------------------
+  // #36 (V26 Kemo #5): hoang_sa_linh_mieu_co — Quicksand Gravity Sinking, Sand Armor & Haste Lock
+  // -----------------------------------------------------------------------
+  {
+    petType: 'hoang_sa_linh_mieu_co',
+    genesisId: 'gen_hoang_sa_luu_sa_thon_phe',
+    name: 'Hoàng Sa Huyễn Vực — Lưu Sa Thôn Phệ',
+    mechanicTag: 'quicksand_gravity_sinking_sand_armor_and_haste_lock',
+    mirrorEnemyFactor: 0.16,
+    mirrorSelfFactor: 0.36,
+    desc: 'Tích 1-4 nấc Trọng Lực Cát Lún dưới chân địch mỗi khi địch hành động, rớt Giáp Cát về cho Linh Miêu Cơ & ở nấc sâu nhất cuốn chìm khóa cứng tăng tốc/nhảy lượt.',
+    onBattleStart(ctx) {
+      const { actor, scale, log } = ctx;
+      ctx.shield(actor, actor.maxHp * scale(0.30, 'selfShield'), 'Giáp Cát Khởi Trận');
+      log('Triển Khai Hoàng Sa Huyễn Vực');
+    },
+    onReceiveDamage(ctx) {
+      const { actor, target, scale, log } = ctx;
+      if (!target || target.currentHp <= 0) return;
+      const fg = getOrCreateGenesisState(target);
+      const nextDepth = Math.min(4, Number(fg.flags.quicksandDepth || 0) + 1);
+      fg.flags.quicksandDepth = nextDepth;
+      ctx.applyDebuff(target, 'spd', 'gen_quicksand_gravity', 0.09 * nextDepth, 2);
+      ctx.shield(actor, actor.maxHp * scale(0.08, 'selfShield'), `Rớt Giáp Cát (Nấc ${nextDepth}/4)`);
+      if (nextDepth >= 4) {
+        if (target.state) {
+          target.state.earlySpdBonusTurns = 0;
+          target.state.earlySpdBonusPct = 0;
+          target.state.doubleTurnUsed = true;
+          if (target.state.ultSpdBuff?.turns > 0) {
+            target.spd = Math.max(50, Number(target.spd || 50) - Number(target.state.ultSpdBuff.amount || 0));
+            target.state.ultSpdBuff = null;
+          }
+        }
+        if (Array.isArray(fg.extraHitsQueue)) fg.extraHitsQueue.length = 0;
+        fg.flags.quicksandDepth = 2;
+        ctx.dealGenesisDmg(target, target.maxHp * scale(0.14, 'enemyDmg'), 'true', 'Lưu Sa Cuốn Chìm');
+        log('Lưu Sa Nấc 4: Khóa Cứng Tăng Tốc & Nhảy Lượt');
+      }
+    },
+    onTurnEnd(ctx) {
+      const { enemies, scale } = ctx;
+      for (const foe of enemies) {
+        if (!foe || foe.currentHp <= 0) continue;
+        const depth = Number(foe.state?.genesis?.flags?.quicksandDepth || 0);
+        if (depth > 0) {
+          ctx.dealGenesisDmg(foe, foe.maxHp * (0.025 * depth) * scale(1.0, 'enemyDmg'), 'true', `Cát Lún Nấc ${depth}`);
+        }
+      }
+    },
+  },
+
+  // -----------------------------------------------------------------------
+  // #37 (V26 Elf #1): vinh_da_huyet_tinh_elf — 100% Pure Sustained Vein Blood-Tax Contract
+  // -----------------------------------------------------------------------
+  {
+    petType: 'vinh_da_huyet_tinh_elf',
+    genesisId: 'gen_vinh_da_huyet_khe_cong_sinh',
+    name: 'Huyết Khế Cộng Sinh — Tĩnh Mạch Thuế',
+    mechanicTag: 'vein_blood_tax_sustained_debt_and_siphon',
+    mirrorEnemyFactor: 0.15,
+    mirrorSelfFactor: 0.35,
+    desc: 'Khắc Khế Ước Tĩnh Mạch suốt trận: mỗi khi địch ra đòn phải nộp Thuế Huyết Khế chuyển 16% ATK hiện tại thành 1-4 tầng Huyết Nợ rỉ máu duy trì 3 hiệp (0 nổ shock) truyền ngược nuôi Máu & Huyết Giáp.',
+    onBattleStart(ctx) {
+      const { actor, enemies, scale, log } = ctx;
+      for (const foe of enemies) {
+        if (!foe || foe.currentHp <= 0) continue;
+        const fg = getOrCreateGenesisState(foe);
+        fg.flags.veinContractActive = true;
+        fg.flags.bloodDebtStacks = 1;
+        fg.flags.bloodDebtTurns = 3;
+        fg.flags.bloodDebtTaxUnit = Math.max(120, Math.floor(Number(foe.atk || 500) * 0.16));
+      }
+      ctx.shield(actor, actor.maxHp * scale(0.24, 'selfShield'), 'Huyết Giáp Khế Ước');
+      log('Khắc Khế Ước Tĩnh Mạch');
+    },
+    onReceiveDamage(ctx) {
+      const { target, log } = ctx;
+      if (!target || target.currentHp <= 0) return;
+      const fg = getOrCreateGenesisState(target);
+      fg.flags.veinContractActive = true;
+      fg.flags.bloodDebtStacks = Math.min(4, Number(fg.flags.bloodDebtStacks || 0) + 1);
+      fg.flags.bloodDebtTurns = 3;
+      fg.flags.bloodDebtTaxUnit = Math.max(120, Math.floor(Number(target.atk || 500) * 0.16));
+      log(`Thuế Huyết Khế (${fg.flags.bloodDebtStacks}/4 tầng Huyết Nợ)`);
+    },
+    onTurnEnd(ctx) {
+      const { actor, enemies, scale, log } = ctx;
+      let totalSiphoned = 0;
+      for (const foe of enemies) {
+        if (!foe || foe.currentHp <= 0) continue;
+        const fg = foe.state?.genesis;
+        if (!fg || (fg.flags?.bloodDebtTurns || 0) <= 0 || (fg.flags?.bloodDebtStacks || 0) <= 0) continue;
+        const stacks = Number(fg.flags.bloodDebtStacks);
+        const taxUnit = Number(fg.flags.bloodDebtTaxUnit || Math.floor(Number(foe.atk || 500) * 0.16));
+        const sustainedBleed = Math.max(100, Math.floor(taxUnit * stacks * scale(1.0, 'enemyDot')));
+        const res = ctx.dealGenesisDmg(foe, sustainedBleed, 'true', `Huyết Nợ ${stacks} tầng`);
+        totalSiphoned += res.hpLoss + res.absorbed;
+        fg.flags.bloodDebtTurns -= 1;
+        if (fg.flags.bloodDebtTurns <= 0) fg.flags.bloodDebtStacks = 0;
+      }
+      if (totalSiphoned > 0 && actor.currentHp > 0) {
+        const healAmt = applyHeal(actor, totalSiphoned * 0.55 * scale(1.0, 'selfHeal'));
+        const shAmt = addShield(actor, totalSiphoned * 0.45 * scale(1.0, 'selfShield'));
+        log(`Tĩnh Mạch Truyền Ngược (+${healAmt.toLocaleString('vi-VN')} HP / +${shAmt.toLocaleString('vi-VN')} Huyết Giáp)`);
+      }
+    },
+  },
+
+  // -----------------------------------------------------------------------
+  // #38 (V26 Elf #2): hu_vo_doan_tuyet_elf — 100% Pure Sustained Thermodynamic Half-Life Decay
+  // -----------------------------------------------------------------------
+  {
+    petType: 'hu_vo_doan_tuyet_elf',
+    genesisId: 'gen_hu_vo_ban_ra_hao_quang',
+    name: 'Định Luật Nhiệt Động Hư Vô — Bán Rã Hào Quang',
+    mechanicTag: 'thermodynamic_buff_domain_half_life_decay',
+    mirrorEnemyFactor: 0.15,
+    mirrorSelfFactor: 0.35,
+    desc: 'Chu kỳ Bán Rã Trạng Thái mỗi hiệp làm suy giảm hiệu lực Buff chỉ số & Lãnh Địa địch (-18%/hiệp, tối đa -54%), hóa phần phân rã thành Bụi Phân Rã rỉa máu 2 hiệp, Màn Chắn Pha & nhịp SPD.',
+    onBattleStart(ctx) {
+      const { actor, scale, log } = ctx;
+      const g = getOrCreateGenesisState(actor);
+      g.flags.halfLifeStage = 0;
+      addCombatantStatPct(actor, 'spd', scale(0.18, 'selfStat'));
+      log('Khởi Động Chu Kỳ Bán Rã Hư Vô');
+    },
+    onTurnStart(ctx) {
+      const { actor, enemies, scale, log } = ctx;
+      const g = getOrCreateGenesisState(actor);
+      const nextStage = Math.min(3, Number(g.flags.halfLifeStage || 0) + 1);
+      g.flags.halfLifeStage = nextStage;
+      const decayPct = Math.min(0.54, 0.18 * nextStage);
+      let decayedEvents = 0;
+
+      for (const foe of enemies) {
+        if (!foe || foe.currentHp <= 0) continue;
+        const scaledDecay = decayPct * scale(1.0, 'enemyDebuff');
+        if (foe.state) {
+          if ((foe.state.damageReductionPct || 0) > 0) {
+            foe.state.damageReductionPct = Math.max(0, Number(foe.state.damageReductionPct) * (1 - scaledDecay));
+            decayedEvents += 1;
+          }
+          if ((foe.state.earlySpdBonusPct || 0) > 0) {
+            foe.state.earlySpdBonusPct = Math.max(0, Number(foe.state.earlySpdBonusPct) * (1 - scaledDecay));
+            decayedEvents += 1;
+          }
+        }
+        if (foe.domainRuntime?.own?.buffs) {
+          for (const [bk, bv] of Object.entries(foe.domainRuntime.own.buffs)) {
+            if (typeof bv === 'number' && bv > 0) {
+              foe.domainRuntime.own.buffs[bk] = Number((bv * (1 - scaledDecay)).toFixed(4));
+              decayedEvents += 1;
+            }
+          }
+        }
+        ctx.applyDebuff(foe, 'atk', 'gen_void_halflife', decayPct * 0.45, 2);
+        ctx.applyPoison(foe, 'gen_void_decay_dust', {
+          pct: 0.045 + 0.015 * nextStage,
+          turns: 2,
+          ignoresShield: true,
+          label: 'Bụi Phân Rã Hư Không',
+        });
+      }
+
+      const phaseShield = actor.maxHp * (0.07 + Math.min(4, decayedEvents) * 0.015) * scale(1.0, 'selfShield');
+      ctx.shield(actor, phaseShield, 'Màn Chắn Pha');
+      addCombatantStatPct(actor, 'spd', scale(0.05, 'selfStat'));
+      log(`Bán Rã Hào Quang -${Math.round(decayPct * 100)}% (${decayedEvents} nguồn suy rã)`);
+    },
+  },
+
+  // -----------------------------------------------------------------------
+  // #39 (V26 Elf #3): tu_nguc_phan_quyet_elf — 100% Pure Sustained Inductive Voltage Grid & 3v3 Arc
+  // -----------------------------------------------------------------------
+  {
+    petType: 'tu_nguc_phan_quyet_elf',
+    genesisId: 'gen_tu_nguc_tu_truong_cong_nghiep',
+    name: 'Pháp Trường Cấm Hành — Từ Trường Cộng Nghiệp',
+    mechanicTag: 'inductive_voltage_grid_and_chain_arc_sustained',
+    mirrorEnemyFactor: 0.15,
+    mirrorSelfFactor: 0.35,
+    desc: 'Lưới Cảm Ứng Điện Áp suốt trận: mục tiêu hành động liên tiếp hoặc tung chiêu khi mang Ấn Lôi Hình tự tích 1-6 tầng Điện Áp Cấm Chế giảm 7%/tầng ST đầu ra & phóng dòng điện rỉa máu duy trì cuối hiệp (3v3 tự truyền sang kẻ đứng cạnh, 0 nổ shock).',
+    onBattleStart(ctx) {
+      const { enemies, log } = ctx;
+      for (const foe of enemies) {
+        if (!foe || foe.currentHp <= 0) continue;
+        const fg = getOrCreateGenesisState(foe);
+        fg.flags.voltageStacks = 1;
+      }
+      log('Triển Khai Lưới Cảm Ứng Điện Áp');
+    },
+    onReceiveDamage(ctx) {
+      const { target, log } = ctx;
+      if (!target || target.currentHp <= 0) return;
+      const fg = getOrCreateGenesisState(target);
+      const hasBrand = Boolean((target.state?.burnTurns || 0) > 0 || (target.state?.defDebuffPct || 0) > 0);
+      const gain = hasBrand ? 2 : 1;
+      const nextStacks = Math.min(6, Number(fg.flags.voltageStacks || 0) + gain);
+      fg.flags.voltageStacks = nextStacks;
+      ctx.applyDebuff(target, 'enemyDmg', 'gen_voltage_grid', 0.07 * nextStacks, 2);
+      log(`Điện Áp Cấm Chế ${nextStacks}/6 (-${nextStacks * 7}% ST)`);
+    },
+    onTurnEnd(ctx) {
+      const { enemies, scale, log } = ctx;
+      const livingEnemies = enemies.filter((e) => e && e.currentHp > 0);
+      for (let i = 0; i < livingEnemies.length; i += 1) {
+        const foe = livingEnemies[i];
+        const stacks = Number(foe.state?.genesis?.flags?.voltageStacks || 0);
+        if (stacks <= 0) continue;
+        const steadyCurrent = Math.max(100, Math.floor(foe.maxHp * (0.022 * stacks) * scale(1.0, 'enemyDot')));
+        ctx.dealGenesisDmg(foe, steadyCurrent, 'true', `Dòng Điện Cấm Chế (${stacks} tầng)`);
+        // 3v3 sustained chain arc to adjacent living enemy (0 shock burst)
+        const adjacent = livingEnemies[i + 1] || (i > 0 ? livingEnemies[i - 1] : null);
+        if (adjacent && adjacent.id !== foe.id && adjacent.currentHp > 0) {
+          const arcCurrent = Math.max(60, Math.floor(steadyCurrent * 0.50));
+          ctx.dealGenesisDmg(adjacent, arcCurrent, 'true', `Truyền Điện → ${adjacent.name}`);
+          const ag = getOrCreateGenesisState(adjacent);
+          ag.flags.voltageStacks = Math.min(6, Number(ag.flags.voltageStacks || 0) + 1);
+        }
+      }
+      if (livingEnemies.length > 0) log('Từ Trường Cộng Nghiệp Duy Trì');
+    },
+  },
+
+  // -----------------------------------------------------------------------
+  // #40 (V26 Elf #4): thai_thuc_doa_quang_elf — 100% Pure Sustained Eclipse Scale Indictment
+  // -----------------------------------------------------------------------
+  {
+    petType: 'thai_thuc_doa_quang_elf',
+    genesisId: 'gen_thai_thuc_thien_binh_cao_toi',
+    name: 'Thánh Luật Đọa Quang — Thiên Bình Cáo Tội',
+    mechanicTag: 'eclipse_scale_indictment_def_burn_and_regen_shield',
+    mirrorEnemyFactor: 0.15,
+    mirrorSelfFactor: 0.36,
+    desc: 'Thiên Bình Nhật Thực suốt trận: trích 28% sát thương trực diện địch đánh vào thành 1-5 tầng Ấn Cáo Tội khắc ngược lên kẻ ra đòn; cuối mỗi hiệp thiêu đốt đều đặn theo DEF Nữ Hoàng & tái tạo Vầng Khiên Nhật Thực.',
+    onBattleStart(ctx) {
+      const { actor, scale, log } = ctx;
+      ctx.shield(actor, Math.max(actor.maxHp * 0.25, actor.def * 2.2) * scale(1.0, 'selfShield'), 'Vầng Khiên Nhật Thực');
+      log('Cân Bằng Thiên Bình Nhật Thực');
+    },
+    onReceiveDamage(ctx, dmgCtx) {
+      const { target, log } = ctx;
+      if (!target || target.currentHp <= 0 || !(dmgCtx.incomingDamage > 0)) return;
+      const fg = getOrCreateGenesisState(target);
+      const extracted = Math.floor(dmgCtx.incomingDamage * 0.28);
+      fg.flags.indictmentPool = Math.min(target.maxHp * 0.35, Number(fg.flags.indictmentPool || 0) + extracted);
+      fg.flags.indictmentStacks = Math.min(5, Number(fg.flags.indictmentStacks || 0) + 1);
+      log(`Ấn Cáo Tội ${fg.flags.indictmentStacks}/5`);
+    },
+    onTurnEnd(ctx) {
+      const { actor, enemies, scale, log } = ctx;
+      let totalStacks = 0;
+      for (const foe of enemies) {
+        if (!foe || foe.currentHp <= 0) continue;
+        const stacks = Number(foe.state?.genesis?.flags?.indictmentStacks || 0);
+        if (stacks <= 0) continue;
+        totalStacks += stacks;
+        const defBurn = Math.max(100, Math.floor((Number(actor.def || 500) * 0.42 * stacks) * scale(1.0, 'enemyDot')));
+        ctx.dealGenesisDmg(foe, defBurn, 'true', `Thiêu Đốt Cáo Tội (${stacks} tầng)`);
+      }
+      if (actor.currentHp > 0) {
+        const regenShield = Math.max(200, Math.floor((Number(actor.def || 500) * (1.2 + 0.25 * Math.min(5, totalStacks))) * scale(1.0, 'selfShield')));
+        ctx.shield(actor, regenShield, 'Tái Tạo Vầng Khiên Nhật Thực');
+      }
+      if (totalStacks > 0) log(`Thiên Bình Nhật Thực (${totalStacks} Ấn)`);
+    },
+  },
+
+  // -----------------------------------------------------------------------
+  // #41 (V26 Elf #5): hoang_tuyen_bi_ngan_elf — 100% Pure Sustained Parasitic Samsara Roots
+  // -----------------------------------------------------------------------
+  {
+    petType: 'hoang_tuyen_bi_ngan_elf',
+    genesisId: 'gen_hoang_tuyen_ky_sinh_luan_hoi_can',
+    name: 'Vong Xuyên Bỉ Ngạn — Ký Sinh Luân Hồi Căn',
+    mechanicTag: 'parasitic_samsara_roots_bloom_and_petal_persistence',
+    mirrorEnemyFactor: 0.15,
+    mirrorSelfFactor: 0.36,
+    desc: 'Rễ Bỉ Ngạn Ký Sinh nở hoa 1->5 bậc (không thể thanh tẩy) thu dưỡng chất từ mọi DoT/Debuff trên sân thành HoT + Sương Hộ Thể & +1 Linh Mạch mỗi 2 hiệp; từ bậc 3+ chịu đòn chí tử tàn 1 bậc hoa giữ Hóa Thân Bỉ Ngạn bất diệt duy trì.',
+    onBattleStart(ctx) {
+      const { actor, scale, log } = ctx;
+      const g = getOrCreateGenesisState(actor);
+      g.flags.samsaraBloomTier = 1;
+      g.flags.lastWiltTurn = -1;
+      ctx.shield(actor, actor.maxHp * scale(0.24, 'selfShield'), 'Sương Hộ Thể Bỉ Ngạn');
+      log('Gieo Rễ Bỉ Ngạn Ký Sinh (Bậc 1/5)');
+    },
+    onTurnStart(ctx) {
+      const { actor, allies, enemies, turnNumber, scale, log } = ctx;
+      const g = getOrCreateGenesisState(actor);
+      const nextBloom = Math.min(5, Number(g.flags.samsaraBloomTier || 0) + 1);
+      g.flags.samsaraBloomTier = nextBloom;
+
+      // Harvest nutrients from ALL active DoT/Debuffs across field
+      let activeFieldEffects = 0;
+      for (const unit of [...allies, ...enemies]) {
+        if (!unit || unit.currentHp <= 0 || !unit.state) continue;
+        if (unit.state.poisonActive) activeFieldEffects += 1;
+        if ((unit.state.burnTurns || 0) > 0) activeFieldEffects += 1;
+        if ((unit.state.atkDebuffTurns || 0) > 0) activeFieldEffects += 1;
+        if ((unit.state.defDebuffTurns || 0) > 0) activeFieldEffects += 1;
+        if ((unit.state.spdDebuffTurns || 0) > 0) activeFieldEffects += 1;
+        if ((unit.state.healReductionTurns || 0) > 0) activeFieldEffects += 1;
+      }
+
+      const hotPct = (0.05 + 0.014 * nextBloom + Math.min(5, activeFieldEffects) * 0.01) * scale(1.0, 'selfHeal');
+      const mistShPct = (0.045 + 0.012 * nextBloom) * scale(1.0, 'selfShield');
+      ctx.heal(actor, actor.maxHp * hotPct, `HoT Bỉ Ngạn Bậc ${nextBloom}/5`);
+      ctx.shield(actor, actor.maxHp * mistShPct, 'Sương Hộ Thể');
+
+      // Gentle sustained root drain on enemies (0 burst shock)
+      for (const foe of enemies) {
+        if (!foe || foe.currentHp <= 0) continue;
+        ctx.applyPoison(foe, 'gen_samsara_root_blight', {
+          pct: 0.035 + 0.01 * nextBloom,
+          turns: 2,
+          ignoresShield: true,
+          label: 'Rễ Bỉ Ngạn Ký Sinh',
+        });
+      }
+
+      if (turnNumber >= 2 && turnNumber % 2 === 0) {
+        const domSide = actor.domainRuntime?.side;
+        if (domSide && domSide.hasDomain && !domSide.indestructible && domSide.energy > 0) {
+          domSide.energy += 1;
+          domSide.maxEnergy = Math.max(domSide.maxEnergy || 0, domSide.energy);
+          if (actor.domainRuntime?.own) {
+            actor.domainRuntime.own.energy = domSide.energy;
+            actor.domainRuntime.own.maxEnergy = domSide.maxEnergy;
+          }
+          log('+1 Linh Mạch Vong Xuyên');
+        }
+      }
+    },
+    onFatalCheck(ctx) {
+      const { actor, turnNumber, scale, log } = ctx;
+      if ((actor.state?.antiImmortalityTurns || 0) > 0) return null;
+      const g = getOrCreateGenesisState(actor);
+      const tier = Number(g.flags.samsaraBloomTier || 0);
+      if (tier < 3 || g.flags.lastWiltTurn === turnNumber) return null;
+      g.flags.samsaraBloomTier = tier - 1;
+      g.flags.lastWiltTurn = turnNumber;
+      const sustainHp = Math.max(1, Math.floor(actor.maxHp * Math.min(0.24, 0.16 * scale(1.0, 'selfHeal') + 0.08)));
+      actor.currentHp = sustainHp;
+      log(`Tàn 1 Bậc Hoa (${g.flags.samsaraBloomTier}/5) — Giữ Hóa Thân Bỉ Ngạn`);
+      return {
+        survived: true,
+        hp: sustainHp,
+        label: 'Hóa Thân Bỉ Ngạn Bất Diệt Duy Trì',
+      };
+    },
+  },
 ];
 
 export const GENESIS_SKILL_REGISTRY = Object.freeze(
@@ -1972,12 +2557,17 @@ export const GENESIS_SKILL_BY_ID = Object.freeze(
   Object.fromEntries(RAW_GENESIS_SKILLS.map((s) => [s.genesisId, Object.freeze(s)])),
 );
 
-export function resolveCombatantGenesisSkills(combatant) {
+export function resolveCombatantGenesisSkills(combatant, opts = {}) {
   if (!combatant || !isCombatantGenesisSkillUnlocked(combatant)) return [];
   const pt = String(combatant.petType || combatant.pet?.pet_type || '').trim();
   const explicitId = combatant.genesisSkillId ? String(combatant.genesisSkillId).trim() : '';
   const found = (explicitId && GENESIS_SKILL_BY_ID[explicitId]) || GENESIS_SKILL_REGISTRY[pt] || null;
-  return found ? [found] : [];
+  if (!found) return [];
+  const g = combatant.state?.genesis;
+  if (!opts?.ignoreTeamSuppression && g?.initialized && Array.isArray(g.skillIds)) {
+    return g.skillIds.includes(found.genesisId) ? [found] : [];
+  }
+  return [found];
 }
 
 export function getGenesisSkillMeta(combatant) {
@@ -2026,16 +2616,28 @@ export function initGenesisBattleState(sideA = [], sideB = [], opts = {}) {
   const maxRankB = unitsB.reduce((m, u) => Math.max(m, getTierRank(u)), 0);
 
   for (const [list, oppMax, oppList] of [[unitsA, maxRankB, unitsB], [unitsB, maxRankA, unitsA]]) {
+    const seenSideSkillIds = new Set();
     for (const u of list) {
       if (!u) continue;
       const g = getOrCreateGenesisState(u);
       const rank = getTierRank(u);
-      const skills = resolveCombatantGenesisSkills(u);
+      const rawSkills = resolveCombatantGenesisSkills(u, { ignoreTeamSuppression: true });
+      const activeSkills = [];
+      const suppressedDuplicateSkillIds = [];
+      for (const sk of rawSkills) {
+        if (seenSideSkillIds.has(sk.genesisId)) {
+          suppressedDuplicateSkillIds.push(sk.genesisId);
+        } else {
+          seenSideSkillIds.add(sk.genesisId);
+          activeSkills.push(sk);
+        }
+      }
       g.initialized = true;
       g.tierRank = rank;
       g.isGenesis = rank === 5;
       g.isSupreme = rank === 6;
-      g.skillIds = skills.map((s) => s.genesisId);
+      g.skillIds = activeSkills.map((s) => s.genesisId);
+      g.suppressedDuplicateSkillIds = suppressedDuplicateSkillIds;
       g.entryHp = Math.max(1, Number(u.currentHp || u.maxHp || 1));
       g.baseMaxHp = Math.max(1, Number(u.maxHp || 1));
       g.mode = opts?.mode || null;
@@ -2048,6 +2650,9 @@ export function initGenesisBattleState(sideA = [], sideB = [], opts = {}) {
     }
   }
 }
+
+export const initTeamGenesis = initGenesisBattleState;
+export const initBattleGenesis = initGenesisBattleState;
 
 export function triggerGenesisBattleStart(sideA = [], sideB = [], rng = Math.random, opts = {}) {
   const unitsA = Array.isArray(sideA) ? sideA : [sideA];
@@ -2082,6 +2687,14 @@ export function triggerGenesisBattleStart(sideA = [], sideB = [], rng = Math.ran
   for (const [allies, enemies] of [[unitsA, unitsB], [unitsB, unitsA]]) {
     for (const actor of allies) {
       if (!actor || actor.currentHp <= 0) continue;
+      const suppressedDups = actor.state?.genesis?.suppressedDuplicateSkillIds || [];
+      if (!fastMode && suppressedDups.length > 0) {
+        events.push({
+          actor: actor.id,
+          action: 'genesis_guard',
+          skill: `${icon} **[Chống Cộng Dồn Hồn Nguyên]** ${actor.petName || actor.name} không kích hoạt trùng kỹ năng đội (${suppressedDups.join(', ')})`,
+        });
+      }
       const skills = resolveCombatantGenesisSkills(actor);
       const target = enemies.find((e) => e && e.currentHp > 0) || enemies[0] || null;
       for (const skill of skills) {
@@ -2125,6 +2738,12 @@ const STUNNED_PASSIVE_TICK_PETS = new Set([
   'lac_anh_dao_linh_tien',
   'thuong_hai_long_nu',
   'hong_lien_cam_ly_tien',
+  'thai_at_bach_trach_co',
+  'thuong_minh_giao_nhan_co',
+  'vinh_da_huyet_tinh_elf',
+  'hu_vo_doan_tuyet_elf',
+  'thai_thuc_doa_quang_elf',
+  'hoang_tuyen_bi_ngan_elf',
 ]);
 
 export function triggerGenesisTurnStart(actor, target, rng = Math.random, turnNumber = 1, opts = {}) {

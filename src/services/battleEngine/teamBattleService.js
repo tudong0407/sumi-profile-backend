@@ -711,9 +711,12 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       if (!target) break;
 
       // 3a. Pha Đầu Lượt (triggerTurnStart: hồi máu, giải khống chế, choáng/đóng băng, đốt DoT)
-      tickUltimateTurn(actor, turn);
+      const ultTick = tickUltimateTurn(actor, turn, target, { rng, ...gCtxOpts });
       if (actorIdx === 0) {
         recordUltimateCombatMetrics(actor, target, { firstStrike: true });
+      }
+      for (const aLog of ultTick?.auraLogs || []) {
+        thisTurnLines.push(`  • ${em('su_sparkle')} **[Đầu lượt ${actor.name}]** ${aLog}`);
       }
       const turnStartRes = triggerTurnStart(actor, target, rng, turn, {
         ...gCtxOpts,

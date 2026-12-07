@@ -205,7 +205,7 @@ const EXPLICIT_ARCHETYPE_OVERRIDES = {
 function classifyPetArchetypeFromMeta(petMeta) {
   if (!petMeta) return 'lion_ape_bear_stone';
   if (EXPLICIT_ARCHETYPE_OVERRIDES[petMeta.pet_type]) return EXPLICIT_ARCHETYPE_OVERRIDES[petMeta.pet_type];
-  if (petMeta.is_kemonomimi) return 'kemonomimi';
+  if (petMeta.is_kemonomimi || petMeta.is_elf) return 'kemonomimi';
   if (petMeta.species_tag) {
     const TAG_TO_ARCHETYPE = {
       kemonomimi: 'kemonomimi',

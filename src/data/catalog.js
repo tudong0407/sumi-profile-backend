@@ -76,6 +76,13 @@ import {
   V26_GEM_EVOLUTIONS,
   V26_EVOLVED_GEM_HAX,
   V26_EVOLVED_EQUIP_HAX,
+  V26_UNIQUE_KEMO_PETS,
+  V26_UNIQUE_ELF_PETS,
+  V26_NEW_PETS,
+  V26_PET_HAX,
+  V26_PET_ULTIMATES,
+  V26_PET_EVOLUTIONS,
+  V26_HON_NGUYEN_EVOLUTIONS,
 } from './v26ExpansionCatalog.js';
 import { buildShopPondFeedConsumables } from './v23FishPondCatalog.js';
 import {
@@ -103,6 +110,7 @@ import {
 export const ALL_PET_EVOLUTIONS = {
   ...V17_PET_EVOLUTIONS,
   ...V20_PET_EVOLUTIONS,
+  ...V26_PET_EVOLUTIONS,
 };
 
 export const ALL_WEAPON_EVOLUTIONS = {
@@ -163,6 +171,13 @@ export {
   V26_GEM_EVOLUTIONS,
   V26_EVOLVED_GEM_HAX,
   V26_EVOLVED_EQUIP_HAX,
+  V26_UNIQUE_KEMO_PETS,
+  V26_UNIQUE_ELF_PETS,
+  V26_NEW_PETS,
+  V26_PET_HAX,
+  V26_PET_ULTIMATES,
+  V26_PET_EVOLUTIONS,
+  V26_HON_NGUYEN_EVOLUTIONS,
 };
 
 export const FUYUMI_USER_ID = '757091869183311872';
@@ -224,8 +239,14 @@ export function publicAssetUrl(relPath = '') {
 export function getHonNguyenPortraitUrl(petType) {
   const clean = String(petType || '').trim();
   if (!clean) return null;
-  if (!ALL_V20_HON_NGUYEN_BY_PET[clean]) return null;
-  return publicAssetUrl(`assets/pets/${clean}_hon_nguyen_icon.webp`);
+  const hnMeta = ALL_V20_HON_NGUYEN_BY_PET[clean];
+  if (!hnMeta) return null;
+  const primary = `assets/pets/${clean}_hon_nguyen_icon.webp`;
+  const fallback = `assets/${hnMeta.hn_image_fallback || `hon_nguyen_icons/${clean}_hn.webp`}`;
+  if (ENABLE_R2_CDN && !R2_ASSET_MANIFEST[primary] && R2_ASSET_MANIFEST[fallback]) {
+    return publicAssetUrl(fallback);
+  }
+  return publicAssetUrl(primary);
 }
 
 export const RARITY_TIERS = {
@@ -296,6 +317,7 @@ export const MYTHIC_UNIQUE_PET_TYPES = new Set([
   ...V13_NEW_PETS.filter((p) => p.is_unique).map((p) => p.pet_type),
   ...V17_NEW_PETS.filter((p) => p.is_unique).map((p) => p.pet_type),
   ...V20_UNIQUE_PETS.filter((p) => p.is_unique).map((p) => p.pet_type),
+  ...V26_NEW_PETS.filter((p) => p.is_unique).map((p) => p.pet_type),
 ]);
 
 export const MYTHIC_UNIQUE_DOMAIN_IDS = new Set([
@@ -472,6 +494,7 @@ export const PET_CATALOG = [
   ...V17_NEW_PETS,
   ...V20_UNIQUE_PETS,
   ...V20_MYTHIC_PETS,
+  ...V26_NEW_PETS,
 
   // Bộ Tối Thượng Thần Thoại Độc Nhất
   { pet_type: 'cuu_vi_hong_ho', pet_name: 'Cửu Vĩ Hồng Hồ', element: 'Hỗn Độn', rarity: 'Tối Thượng Thần Thoại', rarity_key: 'supreme', base_atk: 99999, base_def: 99999, base_spd: 99999, hax_skill: 'Cửu Vĩ Hộ Thể (HAX Bất Tử)', hax_description: 'Bất tử trước 3 đòn đầu và phản lại 100% sát thương gốc (thẳng máu, bỏ qua khiên).', image_file: 'pets/cuu_vi_hong_ho_transparent.png', is_starter: false, is_exclusive_fuyumi: true },

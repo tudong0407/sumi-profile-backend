@@ -2019,12 +2019,15 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
 
       const { actor, target, role } = step;
       const oppRole = role === 'attacker' ? 'defender' : 'attacker';
-      tickUltimateTurn(actor, turnNumber);
+      const ultTick = tickUltimateTurn(actor, turnNumber, target, { rng, ...gCtxOpts });
       if (stepIdx === 0) {
         recordUltimateCombatMetrics(actor, target, { firstStrike: true });
       }
       const turnStartResult = triggerTurnStart(actor, target, rng, turnNumber, gCtxOpts);
-      const startTags = (turnStartResult.events || []).map((e) => (typeof e === 'object' ? e.skill : e)).filter(Boolean);
+      const startTags = [
+        ...(ultTick?.auraLogs || []),
+        ...(turnStartResult.events || []).map((e) => (typeof e === 'object' ? e.skill : e)).filter(Boolean),
+      ];
 
       if (turnStartResult.skipTurn) {
         turns.push({
@@ -2723,7 +2726,7 @@ export function simulateBattleFast(attacker, defender, options = {}) {
       const role = isAtkStep ? 'attacker' : 'defender';
       const oppRole = isAtkStep ? 'defender' : 'attacker';
 
-      tickUltimateTurn(actor, turnNumber);
+      tickUltimateTurn(actor, turnNumber, target, { rng, fastMode: true, ...gFastOpts });
       if (stepIdx === 0) {
         recordUltimateCombatMetrics(actor, target, { firstStrike: true });
       }
