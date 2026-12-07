@@ -4,7 +4,6 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import * as cat from '../src/data/catalog.js';
 import {
-  ALL_EQUIP_EVOLUTIONS,
   ALL_V20_HON_NGUYEN_BY_PET,
   upgradeHonNguyenUltimateDef,
 } from '../src/data/v20ExpansionCatalog.js';
@@ -467,7 +466,7 @@ function buildEquipmentData(resolveR2) {
     );
     if (!imageUrl) missingAssets.push(`equipBase:${e.item_id}`);
 
-    const evRaw = ALL_EQUIP_EVOLUTIONS?.[e.item_id] || null;
+    const evRaw = cat.ALL_EQUIP_EVOLUTIONS?.[e.item_id] || null;
     let evo = null;
     if (evRaw) {
       const evoImg = resolveR2(

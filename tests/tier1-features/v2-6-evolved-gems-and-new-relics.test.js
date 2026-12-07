@@ -14,10 +14,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import * as cat from '../../src/data/catalog.js';
 import {
   V13_EQUIP_HAX,
+  V20_EVOLVED_WEAPON_HAX as REG_V20_EVOLVED_WEAPON_HAX,
   ALL_EVOLVED_EQUIP_HAX,
   DEF_PIERCE_TIER_CAPS,
   SHIELD_PIERCE_TIER_CAPS,
@@ -525,4 +529,48 @@ test('6. Live 1v1 (battleService.js) & 3v3 (teamBattleService.js) combat with ev
     assert.equal(Number.isNaN(unit.maxHp), false, `NaN maxHp on ${unit.id}`);
     assert.equal(Number.isNaN(unit.shield), false, `NaN shield on ${unit.id}`);
   }
+});
+
+test('7. scripts/build_sumi_wiki.mjs ESM syntax & named import link resolution + V20_EVOLVED_WEAPON_HAX parity', async () => {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const rootDir = path.resolve(__dirname, '../..');
+  const scriptPath = path.join(rootDir, 'scripts', 'build_sumi_wiki.mjs');
+
+  // 7a. Verify zero syntax errors via node --check
+  execFileSync(process.execPath, ['--check', scriptPath], { stdio: 'pipe' });
+
+  // 7b. Parse every named ESM import in scripts/build_sumi_wiki.mjs and verify every symbol exists on its target module
+  const src = fs.readFileSync(scriptPath, 'utf8');
+  const importRe = /import\s*\{([^}]+)\}\s*from\s*['"]([^'"]+)['"]/g;
+  let match;
+  let checkedImports = 0;
+  while ((match = importRe.exec(src)) !== null) {
+    const rawNames = match[1]
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((s) => s.split(/\s+as\s+/i)[0].trim());
+    const spec = match[2];
+    const resolvedTarget = spec.startsWith('.')
+      ? pathToFileURL(path.resolve(path.dirname(scriptPath), spec)).href
+      : spec;
+    const mod = await import(resolvedTarget);
+    for (const sym of rawNames) {
+      assert.ok(
+        Object.prototype.hasOwnProperty.call(mod, sym),
+        `scripts/build_sumi_wiki.mjs imports missing export "${sym}" from "${spec}"`,
+      );
+      checkedImports += 1;
+    }
+  }
+  assert.ok(checkedImports >= 10, `Expected >= 10 verified named imports in build_sumi_wiki.mjs, got ${checkedImports}`);
+  assert.ok(src.includes('cat.ALL_EQUIP_EVOLUTIONS'), 'build_sumi_wiki.mjs must read cat.ALL_EQUIP_EVOLUTIONS');
+
+  // 7c. Verify V20_EVOLVED_WEAPON_HAX is aligned (35 weapons) across catalog.js and v13HaxRegistry.js
+  assert.deepEqual(
+    Object.keys(REG_V20_EVOLVED_WEAPON_HAX).sort(),
+    Object.keys(cat.V20_EVOLVED_WEAPON_HAX).sort(),
+    'v13HaxRegistry.V20_EVOLVED_WEAPON_HAX must match catalog.V20_EVOLVED_WEAPON_HAX (35 weapons)',
+  );
+  assert.equal(Object.keys(REG_V20_EVOLVED_WEAPON_HAX).length, 35);
 });

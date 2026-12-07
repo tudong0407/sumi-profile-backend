@@ -46,7 +46,6 @@ import {
   V17_NEW_EQUIPMENT,
 } from '../../src/data/v17ExpansionCatalog.js';
 import {
-  V20_WEAPON_EVOLUTIONS,
   V20_HON_NGUYEN_EVOLUTIONS,
 } from '../../src/data/v20ExpansionCatalog.js';
 import {
@@ -789,15 +788,15 @@ test('8. HAX Huong A: V17 parity schema & behavioral verification for pets, ulti
   }
 });
 
-test('9. Weapon Evolution parity (V20_WEAPON_EVOLUTIONS & V20_EVOLVED_WEAPON_HAX in 1v1 & 3v3)', async () => {
-  const evoWeaponIds = Object.keys(V20_WEAPON_EVOLUTIONS);
-  assert.equal(evoWeaponIds.length, 30, 'V20_WEAPON_EVOLUTIONS must contain exactly 30 evolved weapons');
+test('9. Weapon & Gem Evolution parity (V20_WEAPON_EVOLUTIONS, ALL_EQUIP_EVOLUTIONS & ALL_EVOLVED_EQUIP_HAX in 1v1 & 3v3)', async () => {
+  const evoWeaponIds = Object.keys(cat.V20_WEAPON_EVOLUTIONS);
+  assert.equal(evoWeaponIds.length, 35, 'V20_WEAPON_EVOLUTIONS must contain 35 evolved weapons (30 V2.0 + 5 V2.6)');
   for (const wid of evoWeaponIds) {
     assert.ok(cat.EQUIPMENT_BY_ID[wid], `Evolved weapon base ${wid} missing from EQUIPMENT_BY_ID`);
     assert.ok(V20_EVOLVED_WEAPON_HAX[wid], `Evolved weapon HAX ${wid} missing from V20_EVOLVED_WEAPON_HAX`);
   }
   for (const haxWid of Object.keys(V20_EVOLVED_WEAPON_HAX)) {
-    assert.ok(V20_WEAPON_EVOLUTIONS[haxWid], `Dead key ${haxWid} in V20_EVOLVED_WEAPON_HAX`);
+    assert.ok(cat.V20_WEAPON_EVOLUTIONS[haxWid], `Dead key ${haxWid} in V20_EVOLVED_WEAPON_HAX`);
   }
   const allEvoIds = Object.keys(cat.ALL_EQUIP_EVOLUTIONS);
   assert.equal(allEvoIds.length, 60, 'ALL_EQUIP_EVOLUTIONS must contain 60 evolved equipment items (35 weapons + 25 gems)');

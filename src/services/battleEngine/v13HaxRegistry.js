@@ -3,15 +3,20 @@
  * Bảng khai báo chuẩn hóa toàn bộ hiệu ứng HAX cho Linh Thú & Pháp Bảo (v1.3 + v1.7 + v2.0).
  */
 import { V17_PET_HAX, V17_EQUIP_HAX } from '../../data/v17ExpansionCatalog.js';
-import { V20_PET_HAX, V20_EQUIP_HAX, V20_EVOLVED_WEAPON_HAX } from '../../data/v20ExpansionCatalog.js';
+import { V20_PET_HAX, V20_EQUIP_HAX, V20_EVOLVED_WEAPON_HAX as V20_EVOLVED_WEAPON_HAX_RAW } from '../../data/v20ExpansionCatalog.js';
 import { V26_EQUIP_HAX, V26_EVOLVED_NEW_WEAPON_HAX, V26_EVOLVED_GEM_HAX, V26_EVOLVED_EQUIP_HAX } from '../../data/v26ExpansionCatalog.js';
 import { EQUIPMENT_BY_ID, PET_BY_TYPE } from '../../data/catalog.js';
 
-export { V20_EVOLVED_WEAPON_HAX, V26_EQUIP_HAX, V26_EVOLVED_NEW_WEAPON_HAX, V26_EVOLVED_GEM_HAX, V26_EVOLVED_EQUIP_HAX };
+export { V26_EQUIP_HAX, V26_EVOLVED_NEW_WEAPON_HAX, V26_EVOLVED_GEM_HAX, V26_EVOLVED_EQUIP_HAX };
+
+export const V20_EVOLVED_WEAPON_HAX = {
+  ...V20_EVOLVED_WEAPON_HAX_RAW,
+  ...V26_EVOLVED_NEW_WEAPON_HAX,
+};
 
 export const ALL_EVOLVED_EQUIP_HAX = {
   ...V20_EVOLVED_WEAPON_HAX,
-  ...V26_EVOLVED_EQUIP_HAX,
+  ...V26_EVOLVED_GEM_HAX,
 };
 
 export const DEF_PIERCE_TIER_CAPS = Object.freeze({
