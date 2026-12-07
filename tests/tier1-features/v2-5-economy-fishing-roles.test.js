@@ -262,6 +262,79 @@ test('1.1 Fishing catalog & EXCHANGE_ITEMS: 3 special baits (8/12/25 Linh Quả)
   assert.equal(exNextDay.huyet_long_bought_today, 2);
 });
 
+test('1.3 /exchange bait_huyet_long inventory-failure rollback (PromiseLike without .catch & first-time profile)', async () => {
+  const uidNew = '950000000000000009';
+  const uidExisting = '950000000000000010';
+  const day1 = new Date('2026-12-08T05:00:00.000Z');
+
+  // Helper wrapping createInMemSupabaseMock so user_inventory writes fail while preserving PromiseLike (NO .catch)
+  function createFailingInvMock(initial) {
+    const base = createInMemSupabaseMock(initial);
+    const origFrom = base.from.bind(base);
+    base.from = (table) => {
+      const b = origFrom(table);
+      assert.equal(typeof b.catch, 'undefined', 'PostgrestFilterBuilder mock must be PromiseLike without .catch');
+      if (table === 'user_inventory') {
+        const failBuilder = {
+          eq() { return failBuilder; },
+          select() { return failBuilder; },
+          maybeSingle() { return Promise.resolve({ data: null, error: { message: 'SIMULATED_INV_FAILURE' } }); },
+          single() { return Promise.resolve({ data: null, error: { message: 'SIMULATED_INV_FAILURE' } }); },
+          then(resolve, reject) {
+            return Promise.resolve({ data: null, error: { message: 'SIMULATED_INV_FAILURE' } }).then(resolve, reject);
+          },
+        };
+        b.insert = () => failBuilder;
+        b.update = () => failBuilder;
+        b.upsert = () => failBuilder;
+      }
+      return b;
+    };
+    return base;
+  }
+
+  // Case A: First-time user with NO pre-existing user_fishing_profiles row (upserted, then rolled back to 0)
+  const dbNew = createFailingInvMock({
+    users: [{ user_id: uidNew, username: 'FirstTimeRollback', level: 80, linh_thach: 1000, farm_essence: 100 }],
+    user_fishing_profiles: [],
+    user_inventory: [],
+  });
+  await assert.rejects(
+    () => farmSvc.buyExchangeItem(uidNew, 'bait_huyet_long', 1, { supabase: dbNew, now: day1 }),
+    /Exchange inventory grant failed/,
+    'Must throw inventory failure without TypeError from .catch()',
+  );
+  assert.equal(dbNew.state.users[0].farm_essence, 100, 'farm_essence must be restored on rollback');
+  assert.equal(dbNew.state.user_fishing_profiles.length, 1);
+  assert.equal(dbNew.state.user_fishing_profiles[0].huyet_long_bought_today, 0, 'First-time upserted profile must roll back huyet_long_bought_today to 0');
+
+  // Case B: Existing user_fishing_profiles row with huyet_long_bought_today = 1 -> rolled back cleanly to 1
+  const dbExist = createFailingInvMock({
+    users: [{ user_id: uidExisting, username: 'ExistingRollback', level: 80, linh_thach: 1000, farm_essence: 100 }],
+    user_fishing_profiles: [{
+      user_id: uidExisting,
+      rod_tier: 5,
+      selected_ground_id: 'ground_1',
+      selected_bait_id: 'bait_linh_thao',
+      ngu_phu: 100,
+      sea_boss_scales: 0,
+      casts_date: '2026-12-08',
+      casts_used: 3,
+      traps_used: 1,
+      huyet_long_bought_today: 1,
+    }],
+    user_inventory: [],
+  });
+  await assert.rejects(
+    () => farmSvc.buyExchangeItem(uidExisting, 'bait_huyet_long', 1, { supabase: dbExist, now: day1 }),
+    /Exchange inventory grant failed/,
+    'Must throw inventory failure without TypeError from .catch()',
+  );
+  assert.equal(dbExist.state.users[0].farm_essence, 100, 'farm_essence must be restored on rollback');
+  assert.equal(dbExist.state.user_fishing_profiles[0].huyet_long_bought_today, 1, 'Existing profile must roll back huyet_long_bought_today to 1');
+  assert.equal(dbExist.state.user_fishing_profiles[0].casts_used, 3, 'Existing profile casts_used must be preserved');
+});
+
 test('1.2 /cauca zero-qty bait pin, auto-exchange Linh Quả (NEVER Ngư Phù), and Anti-Fallback Hard Stop', async () => {
   const uid = '950000000000000002';
   const now = new Date('2026-12-08T05:00:00.000Z');
@@ -506,6 +579,7 @@ test('2.2 Role Rule 3: MAX_ROLE_ACCUMULATED_DAYS=365, overflow LT, NO retroactiv
     assert.equal(boxRes.overflow_lt, 1200);
     assert.equal(dbUse.state.users[0].linh_thach, 500 + 1200);
     assert.ok(boxRes.message.includes('1.200') || boxRes.message.includes('1,200'));
+    assert.ok(boxRes.message.includes('Giữ nguyên hạn vượt trần **365 Ngày**'), `Expected preservedOverCap phrasing, got: ${boxRes.message}`);
 
     // 4. Live /shop buying 30d role when user already has 350d -> BLOCKED BEFORE deducting LT!
     const shopRole0 = v24.SHOP_ROLE_PACKAGES[0];
@@ -617,6 +691,24 @@ test('3.2 Pet Bond first daily /pet interact tier scaling (farm_harvest untouche
     // Secondary farm_harvest stays capped <= 400 LT (untouched)
     const farmGift = await petBondSvc.rollPetCompanionReward({ userId: uid, pet: pet10, context: 'farm_harvest', rng: () => 0.1 });
     assert.ok(farmGift && farmGift.ltGained >= 100 && farmGift.ltGained <= 400, `farm_harvest gift must stay <= 400 LT, got ${farmGift?.ltGained}`);
+
+    // /pet hub UI displays tier-scaled Companion Gift LT ranges (Bond 10 -> 1.000–1.600 LT, Bond 4 -> 300–600 LT, etc.)
+    const hubUser = { user_id: uid, username: 'BondTester', owned_frames: [] };
+    const hub10 = petBondSvc.buildHubResponsePayload({
+      user: hubUser,
+      pet: { pet_id: 1, pet_type: 'hong_mong_cuu_vy_tien', pet_name: 'Hồng Mông Cửu Vĩ Tiên', level: 80, star: 5, is_evolved: true, affection_points: 12000, affection_tier: 10 },
+    });
+    assert.ok(
+      hub10.description.includes('1.000–1.600 LT') || hub10.description.includes('1,000–1,600 LT'),
+      `Bond 10 hub text must display 1.000–1.600 LT, got:\n${hub10.description}`,
+    );
+    assertNoUnicodeEmoji(hub10.description, 'petBond:hub10');
+
+    const hub4 = petBondSvc.buildHubResponsePayload({
+      user: hubUser,
+      pet: { pet_id: 2, pet_type: 'hong_mong_cuu_vy_tien', pet_name: 'Hồng Mông Cửu Vĩ Tiên', level: 80, star: 5, is_evolved: true, affection_points: 1100, affection_tier: 4 },
+    });
+    assert.ok(hub4.description.includes('300–600 LT'), `Bond 4 hub text must display 300–600 LT, got:\n${hub4.description}`);
   } finally {
     petBondSvc.__resetPetBondTestStore(null);
   }

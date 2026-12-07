@@ -1077,18 +1077,30 @@ export async function buyExchangeItem(userId, rawExchangeId, rawQty = 1, options
     );
     if (!invRes.ok) {
       await db.from('users').update({ farm_essence: curEssence, updated_at: new Date().toISOString() }).eq('user_id', cleanId);
-      if (sharedDailyBaitCheck && sharedDailyBaitCheck.fishProf) {
-        await db
-          .from('user_fishing_profiles')
-          .update({
-            casts_date: sharedDailyBaitCheck.fishProf.casts_date,
-            casts_used: sharedDailyBaitCheck.fishProf.casts_used,
-            traps_used: sharedDailyBaitCheck.fishProf.traps_used,
-            huyet_long_bought_today: sharedDailyBaitCheck.fishProf.huyet_long_bought_today,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('user_id', cleanId)
-          .catch(() => {});
+      if (sharedDailyBaitCheck) {
+        try {
+          const rollbackPatch = sharedDailyBaitCheck.fishProf
+            ? {
+                casts_date: sharedDailyBaitCheck.fishProf.casts_date,
+                casts_used: sharedDailyBaitCheck.fishProf.casts_used,
+                traps_used: sharedDailyBaitCheck.fishProf.traps_used,
+                huyet_long_bought_today: sharedDailyBaitCheck.fishProf.huyet_long_bought_today,
+                updated_at: new Date().toISOString(),
+              }
+            : {
+                huyet_long_bought_today: 0,
+                updated_at: new Date().toISOString(),
+              };
+          const { error: rbErr } = await db
+            .from('user_fishing_profiles')
+            .update(rollbackPatch)
+            .eq('user_id', cleanId);
+          if (rbErr) {
+            console.warn('[farmService] huyet_long_bought_today rollback failed:', rbErr.message || rbErr);
+          }
+        } catch (rbErr) {
+          console.warn('[farmService] huyet_long_bought_today rollback threw:', rbErr?.message || rbErr);
+        }
       }
       if (invRes.error === 'EXCEEDS_MAX_STACK') {
         return {

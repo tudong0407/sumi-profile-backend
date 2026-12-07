@@ -31,7 +31,6 @@ import {
   V20_SHOPS,
   V20_SHOP_BY_ID,
   V20_SEASON_BY_ID,
-  MAINTENANCE_DECAY_PCT_PER_DAY,
   computeShopDailyDecayPct,
   computeShopEconomyMetrics,
   getActivePetShopIncomeMult,

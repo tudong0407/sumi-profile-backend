@@ -512,9 +512,9 @@ export function buildHubResponsePayload({
   const todayVn = getVnDateKey(now);
   const bond = computeBondTierState(pet);
   const buffs = computeRuntimeBondBuffs(bond.tier, pet);
-  const fbCfg = getRuntimeConfig('farm_bond');
-  const ltMin = Number(fbCfg.companionLtMin ?? 100);
-  const ltMax = Math.max(ltMin, Number(fbCfg.companionLtMax ?? 400));
+  const interactLtRange = getPetInteractCompanionLtRange(bond.tier);
+  const ltMin = interactLtRange.min;
+  const ltMax = interactLtRange.max;
   const meta = PET_BY_TYPE[pet.pet_type] || {};
   const petIcon = petEmoji(pet.pet_type, em('su_pet_paw'), Boolean(pet.is_evolved));
   const tierEm = getTierEmote(bond.tier, bond.maxTier);
@@ -556,7 +556,7 @@ export function buildHubResponsePayload({
     : `${em('bond_auto_farm', em('farm_harvest'))} **Tự Chăm & Thu Hoạch Farm:** *Mở khóa ở Bậc 5*`;
 
   const giftDropLine = buffs.companionLtUnlock
-    ? `${em('bond_gift_box', em('su_gift'))} **Quà Đồng Hành:** Đang bật *(${ltMin}–${ltMax} LT${buffs.companionTtChancePct > 0 ? ` • ${buffs.companionTtChancePct}% TT` : ''}${buffs.companionAbsStoneChancePct > 0 ? ` • ${buffs.companionAbsStoneChancePct}% Đá Khắc Ấn Tuyệt Đối` : ''}${buffs.companionChaosChancePct > 0 ? ` • ${buffs.companionChaosChancePct}% Mảnh Hỗn Độn` : ''}${buffs.companionEvoChancePct > 0 ? ` • ${buffs.companionEvoChancePct}% Hồng Mông` : ''})*`
+    ? `${em('bond_gift_box', em('su_gift'))} **Quà Đồng Hành:** Đang bật *(${ltMin.toLocaleString('vi-VN')}–${ltMax.toLocaleString('vi-VN')} LT${buffs.companionTtChancePct > 0 ? ` • ${buffs.companionTtChancePct}% TT` : ''}${buffs.companionAbsStoneChancePct > 0 ? ` • ${buffs.companionAbsStoneChancePct}% Đá Khắc Ấn Tuyệt Đối` : ''}${buffs.companionChaosChancePct > 0 ? ` • ${buffs.companionChaosChancePct}% Mảnh Hỗn Độn` : ''}${buffs.companionEvoChancePct > 0 ? ` • ${buffs.companionEvoChancePct}% Hồng Mông` : ''})*`
     : `${em('bond_gift_box', em('su_gift'))} **Quà Đồng Hành:** *Mở khóa từ Bậc 4*`;
 
   let frameLine = '';
