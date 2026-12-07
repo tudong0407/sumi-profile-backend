@@ -79,10 +79,19 @@ export const TEAM_TOWER_DAILY_RESET_LIMIT = 1;
 export const TEAM_TOWER_BANNER_FILE = 'assets/cdn_webp/banner_tri_beast_tower.webp';
 export const TEAM_TOWER_CREST_FILE = 'assets/cdn_webp/v22_tri_beast_tower_crest.webp';
 
+export const TEAM_TOWER_MILESTONE_LT = Object.freeze({
+  50: 3000,
+  100: 6000,
+  150: 12000,
+  200: 20000,
+  250: 35000,
+  300: 60000,
+});
+
 export function computeTeamTowerFloorBaseLt(floor) {
   const targetFloor = Math.max(1, Math.min(TEAM_TOWER_MAX_FLOOR, Math.floor(Number(floor) || 1)));
   const isBoss = targetFloor % 10 === 0;
-  return Math.round(((35 + targetFloor * 3) * (isBoss ? 2 : 1)) * 1.2);
+  return Math.round(((55 + targetFloor * 6.5 + targetFloor * targetFloor * 0.00625) * (isBoss ? 2 : 1)) * 1.2);
 }
 
 const RARITY_SORT_RANK = {
@@ -2125,13 +2134,15 @@ export async function challengeTeamTower(userId, opts = {}) {
         }
 
         const baseLt = computeTeamTowerFloorBaseLt(targetFloor);
-        const { finalLt } = await computeEffectiveLtReward(cleanId, baseLt, liveAssets, db);
+        const milestoneLt = isFirstClear ? Number(TEAM_TOWER_MILESTONE_LT[targetFloor] || 0) : 0;
+        const { finalLt } = await computeEffectiveLtReward(cleanId, baseLt + milestoneLt, liveAssets, db);
         const ltAdj = await adjustUserLinhThachAtomic(cleanId, finalLt, { client: db });
         if (!ltAdj.ok) {
           throw new Error(`[TeamTower:ltAdj] ${ltAdj.error || 'LT_ADJUST_FAILED'}`);
         }
         grantedLtRollback = finalLt;
         rewardSummary.reward_linh_thach = finalLt;
+        rewardSummary.reward_milestone_lt = milestoneLt;
 
         const essenceGain = Math.round((8 + Math.floor(targetFloor / 15)) * (guardian.isBoss ? 1.5 : 1));
         const essAdj = await adjustUserFarmEssenceAtomic(cleanId, essenceGain, { client: db });
@@ -2236,7 +2247,7 @@ export async function challengeTeamTower(userId, opts = {}) {
     const rewardBullets = [];
     if (won) {
       rewardBullets.push(`• **Chiến Lợi Phẩm Tầng ${targetFloor}:**`);
-      rewardBullets.push(`\u00A0\u00A0↳ ${em('su_linhthach')} **+${rewardSummary.reward_linh_thach.toLocaleString('en-US')} Linh Thạch** | ${em('su_sparkle')} **+${rewardSummary.reward_farm_essence} Linh Quả**`);
+      rewardBullets.push(`\u00A0\u00A0↳ ${em('su_linhthach')} **+${rewardSummary.reward_linh_thach.toLocaleString('en-US')} Linh Thạch**${rewardSummary.reward_milestone_lt > 0 ? ` *(gồm mốc lần đầu +${rewardSummary.reward_milestone_lt.toLocaleString('en-US')} LT)*` : ''} | ${em('su_sparkle')} **+${rewardSummary.reward_farm_essence} Linh Quả**`);
       if (rewardSummary.reward_bond_points > 0) {
         rewardBullets.push(`\u00A0\u00A0↳ ${em('su_heart_sparkle', uiEm('ui_heart_couple'))} **+2 Thiện Cảm** cho cả 3 Linh Thú *(tổng +${rewardSummary.reward_bond_points})*`);
       }

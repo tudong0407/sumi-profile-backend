@@ -370,9 +370,26 @@ export async function maybeUnlockBondFrameForPet({ userId, user, pet }) {
   };
 }
 
+export const PET_INTERACT_COMPANION_LT_TIERS = Object.freeze([
+  { minTier: 10, maxTier: 10, min: 1000, max: 1600 },
+  { minTier: 8, maxTier: 9, min: 750, max: 1250 },
+  { minTier: 6, maxTier: 7, min: 500, max: 900 },
+  { minTier: 4, maxTier: 5, min: 300, max: 600 },
+]);
+
+export function getPetInteractCompanionLtRange(tier = 0) {
+  const t = Math.max(0, Math.floor(Number(tier) || 0));
+  if (t >= 10) return { min: 1000, max: 1600 };
+  if (t >= 8) return { min: 750, max: 1250 };
+  if (t >= 6) return { min: 500, max: 900 };
+  if (t >= 4) return { min: 300, max: 600 };
+  return { min: 0, max: 0 };
+}
+
 /**
  * Quay thưởng Quà Đồng Hành từ Linh Thú (khi Thu hoạch Nông Trại / Lần tương tác đầu ngày).
- * - Tier 4+: 100-400 LT (Farm harvest 25%, first daily interact 100%)
+ * - First daily /pet interact (Tier 4+): Bond 4–5 (300–600 LT), 6–7 (500–900 LT), 8–9 (750–1.250 LT), 10 (1.000–1.600 LT)
+ * - Secondary /farm harvest gift (25%): giữ nguyên 150–400 LT (hoặc cấu hình runtime)
  * - Tier 6+: 5-12% cơ hội nhận 1-2 Tinh Thạch Hồng Kim
  * - Tier 6+: 2-5% cơ hội nhận 1 Đá Khắc Ấn Tuyệt Đối (Bậc 6: 2% -> Bậc 8: 3.5% -> Bậc 10: 5%)
  * - Tier 8+: 1.5-4% cơ hội nhận 1 Mảnh Linh Hoa Hỗn Độn
@@ -398,9 +415,17 @@ export async function rollPetCompanionReward({
     return null;
   }
 
-  const ltMin = Number(cfg.companionLtMin ?? 100);
-  const ltMax = Math.max(ltMin, Number(cfg.companionLtMax ?? 400));
-  let ltGained = randomInt(ltMin, ltMax, rng);
+  let ltMin;
+  let ltMax;
+  if (context === 'farm_harvest') {
+    ltMin = Number(cfg.companionLtMin ?? 150);
+    ltMax = Math.max(ltMin, Number(cfg.companionLtMax ?? 400));
+  } else {
+    const tierRange = getPetInteractCompanionLtRange(bondState.tier);
+    ltMin = tierRange.min;
+    ltMax = tierRange.max;
+  }
+  let ltGained = ltMax > 0 ? randomInt(ltMin, ltMax, rng) : 0;
   let ttGained = 0;
   let absStoneGained = 0;
   let chaosShardGained = 0;

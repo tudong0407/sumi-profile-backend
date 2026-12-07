@@ -3,7 +3,13 @@ let supabase = _supabase;
 export function __setSupabaseMockForUse(mockClient) {
   supabase = mockClient === undefined ? _supabase : mockClient;
 }
-import { SHOP_CONSUMABLE_BY_ID, ALL_CONSUMABLE_BY_ID, CHITON_ROLES } from '../data/catalog.js';
+import {
+  SHOP_CONSUMABLE_BY_ID,
+  ALL_CONSUMABLE_BY_ID,
+  CHITON_ROLES,
+  MAX_ROLE_ACCUMULATED_DAYS,
+  computeRoleDurationWithCap,
+} from '../data/catalog.js';
 import { buildV17SpecialConsumables } from '../data/v17ExpansionCatalog.js';
 import { V19_CDN_BASE } from '../data/v19DungeonCatalog.js';
 import { openMythicSelectorCard, openUniqueSelectorCard } from './specialShopService.js';
@@ -20,7 +26,7 @@ import { reduceUserVeinFatiguePct } from './spiritVeinService.js';
 import { getVnDateKey } from './luckAndFortuneService.js';
 import { em, uiEm, roleIconEmoji, roleTierEmoji, LEGACY_TO_UID_ALIAS } from '../config/emojiHelper.js';
 import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
-import { adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
+import { adjustInventoryQtyAtomic, adjustUserLinhThachAtomic } from '../utils/atomicLedger.js';
 
 export const USABLE_ITEM_IDS = new Set([
   'unique_selector_card',
@@ -506,10 +512,15 @@ async function useSupremeRoleBox30d(uid, opts = {}) {
       };
     }
 
-    const baseMs = existing?.expires_at && new Date(existing.expires_at).getTime() > now.getTime()
-      ? new Date(existing.expires_at).getTime()
-      : now.getTime();
-    const expiresAt = new Date(baseMs + GRANT_MS).toISOString();
+    const capRes = computeRoleDurationWithCap({
+      existingExpiresAt: existing?.expires_at ?? null,
+      addedDays: GRANT_DAYS,
+      rarityKey: 'supreme',
+      nowMs: now.getTime(),
+    });
+    const expiresAt = capRes.expiresAt;
+    const overflowDays = capRes.overflowDays;
+    const overflowLt = capRes.overflowLt;
     const perk = ROLE_PERKS_MAP[picked.role_id] || picked.perk || `${em('su_sparkle')} Quyền Năng Chí Tôn`;
     const dbPerk = sanitizeRolePerkForDb(perk);
 
@@ -557,10 +568,18 @@ async function useSupremeRoleBox30d(uid, opts = {}) {
       };
     }
 
+    if (overflowLt > 0) {
+      await adjustUserLinhThachAtomic(uid, overflowLt, { client: db }).catch(() => {});
+    }
+
     invalidateInventoryCache(uid);
     const rIcon = roleIconEmoji(picked.role_id, roleTierEmoji('supreme'));
     const finalEquipped = existing && wasActiveTimed ? Boolean(existing.is_equipped) : false;
-    const actionLabel = wasActiveTimed ? 'Gia hạn cộng dồn **+30 Ngày**' : 'Nhận mới **+30 Ngày**';
+    const actionLabel = wasActiveTimed
+      ? (overflowLt > 0
+          ? `Gia hạn tới trần **${MAX_ROLE_ACCUMULATED_DAYS} Ngày** • Quy đổi dư **${Math.round(overflowDays)} ngày** thành **+${overflowLt.toLocaleString('vi-VN')}** ${em('su_linhthach')}`
+          : 'Gia hạn cộng dồn **+30 Ngày**')
+      : 'Nhận mới **+30 Ngày**';
     const remDaysTotal = Math.max(1, Math.ceil((new Date(expiresAt).getTime() - now.getTime()) / 86400000));
     const equipHint = finalEquipped
       ? '• Role này hiện vẫn đang trang bị trên hồ sơ Discord của bạn.'
@@ -581,6 +600,8 @@ async function useSupremeRoleBox30d(uid, opts = {}) {
       rarity_key: 'supreme',
       was_unowned: !wasActiveTimed,
       added_days: GRANT_DAYS,
+      overflow_days: Number(overflowDays.toFixed(2)),
+      overflow_lt: overflowLt,
       expires_at: expiresAt,
       is_equipped: finalEquipped,
       remaining_boxes: Number(invRes.newQty ?? 0),

@@ -718,7 +718,7 @@ export const WIKI_CATEGORIES = {
             value: [
               '• `Lv.5` Ảnh/File (`+3% EXP`) • `Lv.10` Stream (`+5% EXP`) • `Lv.20` Emoji Nitro & Gia Tộc (`+8% EXP/+5% Daily`) • `Lv.35` Link (`+12%/+10%`)',
               '• `Lv.45` Sticker (`+15%/+10%/+5% Pet`) • `Lv.60` Voice Msg (`+20%/+15%/+8% Pet`) • `Lv.80` Soundboard (`+30%/+25%/+12% Pet`) • `Lv.100` Âm Ngoại (`+50%/+50%/+20% Pet`)',
-              '• **Phạm Vi Buff Role (65/65 đều có buff):** `EXP` *(Chat/Voice/`/job`)* • `Daily LT` *(`/daily` 100%, `/job` 25%)* • `Farm LT` *(trần `+120%`, `/farm` & `/exchange` gói LT)* • `Quanli LT` *(trần `+100%`, chốt doanh thu `/quanli`)* • `Explorer LT` *(trần `+100%`)* • `Pet` *(ATK/DEF/SPD)* • `Giảm Giá` *(`-25%` Shop, `-20%` `/roll`)*.',
+              '• **Phạm Vi Buff Role (65/65 đều có buff):** `EXP` *(Chat/Voice/`/job`)* • `Daily LT` *(`/daily` 100%, `/job` 25%)* • `Farm LT` *(trần `+75%`, thu hoạch `/farm`)* • `Quanli LT` *(trần `+60%`, chốt doanh thu `/quanli`)* • `Explorer LT` *(trần `+60%`)* • `Pet` *(ATK/DEF/SPD)* • `Giảm Giá` *(`-25%` Shop, `-20%` `/roll`)* • Trần tích lũy thời hạn Role: **`365 ngày`**.',
             ].join('\n'),
             inline: false,
           },

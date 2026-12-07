@@ -681,15 +681,43 @@ export const V20_SHOP_RANKS = [
 
 export const V20_SHOP_RANK_BY_NUM = Object.fromEntries(V20_SHOP_RANKS.map((r) => [r.rank, r]));
 
-export function getShopRankInfo(effLevel = 1, repLevel = 1) {
+export function computeShopRankScore(effLevel = 1, repLevel = 1, capLevel = 1) {
   const eff = Math.min(10, Math.max(1, Math.floor(Number(effLevel) || 1)));
   const rep = Math.min(10, Math.max(1, Math.floor(Number(repLevel) || 1)));
-  const sum = eff + rep;
-  if (sum >= 18 && rep >= 9) return V20_SHOP_RANK_BY_NUM[5];
-  if (sum >= 14 && rep >= 7) return V20_SHOP_RANK_BY_NUM[4];
-  if (sum >= 10 && rep >= 5) return V20_SHOP_RANK_BY_NUM[3];
-  if (sum >= 6 && rep >= 3) return V20_SHOP_RANK_BY_NUM[2];
+  const cap = Math.min(10, Math.max(1, Math.floor(Number(capLevel) || 1)));
+  return Number((eff + rep + 0.35 * (cap - 1)).toFixed(2));
+}
+
+export function getShopRankInfo(effLevel = 1, repLevel = 1, capLevel = 1) {
+  const eff = Math.min(10, Math.max(1, Math.floor(Number(effLevel) || 1)));
+  const rep = Math.min(10, Math.max(1, Math.floor(Number(repLevel) || 1)));
+  const cap = Math.min(10, Math.max(1, Math.floor(Number(capLevel) || 1)));
+  const score = computeShopRankScore(eff, rep, cap);
+  if (score >= 18 && rep >= 9) return V20_SHOP_RANK_BY_NUM[5];
+  if (score >= 14 && rep >= 7) return V20_SHOP_RANK_BY_NUM[4];
+  if (score >= 10 && rep >= 5) return V20_SHOP_RANK_BY_NUM[3];
+  if (score >= 6 && rep >= 3) return V20_SHOP_RANK_BY_NUM[2];
   return V20_SHOP_RANK_BY_NUM[1];
+}
+
+export function computeShopDailyDecayPct(capacityLv = 1) {
+  const c = Math.min(10, Math.max(1, Math.floor(Number(capacityLv) || 1)));
+  return Number((25 - (10 * (c - 1)) / 9).toFixed(4));
+}
+
+export function computeShopCapVipTipBonusPct(capacityLv = 1) {
+  const c = Math.min(10, Math.max(1, Math.floor(Number(capacityLv) || 1)));
+  return (c - 1) * 8;
+}
+
+export function computeShopCapVipSpawnBonusPct(capacityLv = 1) {
+  const c = Math.min(10, Math.max(1, Math.floor(Number(capacityLv) || 1)));
+  return Number(((c - 1) * 0.35).toFixed(4));
+}
+
+export function computeShopCapStaffTrainingBonusPct(capacityLv = 1) {
+  const c = Math.min(10, Math.max(1, Math.floor(Number(capacityLv) || 1)));
+  return (c - 1) * 10;
 }
 
 export function normalizeRankProbs(rawProbs, rankNum = 1, cfg = null) {
@@ -727,7 +755,7 @@ export const QUANLI_UPGRADE_STEP_COSTS = [350, 600, 900, 1250, 1650, 2100, 2650,
 export const QUANLI_AXIS_META = {
   eff: { key: 'eff', field: 'eff_level', name: 'Hiệu Suất (E)', max_level: 10, desc: 'Tăng lượng khách 12 -> 16 lượt/ngày (+33.3%) & đóng góp 40% điểm Spawn Hạng Quán.' },
   rep: { key: 'rep', field: 'rep_level', name: 'Danh Tiếng (R)', max_level: 10, desc: 'Tăng giá đơn trung bình 92.4 -> 165.6 LT (+79.2%) & đóng góp 60% điểm Spawn mở Hạng Quán cao.' },
-  cap: { key: 'cap', field: 'cap_level', name: 'Sức Chứa (C)', max_level: 10, desc: 'Mở rộng trần tích lũy offline 8h -> 24h (36h với Hồn Nguyên) & 4 -> 12 slot Khách VIP.' },
+  cap: { key: 'cap', field: 'cap_level', name: 'Sức Chứa (C)', max_level: 10, desc: 'Mở rộng offline 8h -> 24h (36h Hồn Nguyên), 4 -> 12 slot VIP, giảm hao mòn 25% -> 15%/ngày, +8% Tip & +0.35% tỉ lệ VIP/cấp, +10% EXP & Bond Nhân Viên/cấp, +0.35 điểm Hạng Quán/cấp, không tăng phí bảo trì/cải tạo.' },
 };
 
 export function getShopAxisUpgradeCost(currentLevel, cfg = null) {
@@ -775,6 +803,12 @@ export function computeShopEconomyMetrics(shop = {}, options = {}) {
   const spawnScore = (0.4 * (eff - 1) + 0.6 * (rep - 1)) / 9;
   const baseDailyLt = Number((visitorsPerDay * avgTicket * (1 + totalLevelBonusPct)).toFixed(2));
 
+  const dailyDecayPct = computeShopDailyDecayPct(cap);
+  const capVipTipBonusPct = computeShopCapVipTipBonusPct(cap);
+  const capVipSpawnBonusPct = computeShopCapVipSpawnBonusPct(cap);
+  const capStaffTrainingBonusPct = computeShopCapStaffTrainingBonusPct(cap);
+  const rankScore = computeShopRankScore(eff, rep, cap);
+
   return {
     eff,
     rep,
@@ -788,7 +822,12 @@ export function computeShopEconomyMetrics(shop = {}, options = {}) {
     maxVipSlots,
     spawnScore,
     baseDailyLt,
-    rankInfo: getShopRankInfo(eff, rep),
+    dailyDecayPct,
+    capVipTipBonusPct,
+    capVipSpawnBonusPct,
+    capStaffTrainingBonusPct,
+    rankScore,
+    rankInfo: getShopRankInfo(eff, rep, cap),
   };
 }
 
@@ -817,8 +856,8 @@ export function computeShopMaintenanceCostLt(shop = {}, metrics = null, conditio
   if (c >= 99.5) return 0;
   const eff = Math.min(10, Math.max(1, Number(shop.eff_level) || 1));
   const rep = Math.min(10, Math.max(1, Number(shop.rep_level) || 1));
-  const cap = Math.min(10, Math.max(1, Number(shop.cap_level) || 1));
-  const avgLevel = Math.min(10, Math.max(1, (eff + rep + cap) / 3));
+  // Option A: chỉ E và R tăng hệ số phí bảo trì — Sức Chứa (C) không tăng phí
+  const avgLevel = Math.min(10, Math.max(1, (eff + rep) / 2));
   const dailyFeeRate = 0.05 + 0.05 * ((avgLevel - 1) / 9);
   const m = metrics || computeShopEconomyMetrics(shop);
   const missingDays = Math.max(0, 100 - c) / MAINTENANCE_DECAY_PCT_PER_DAY;
@@ -1212,3 +1251,11 @@ export function getWeeklyHotTrend(now = new Date()) {
 export const RENOVATION_KEEP_RATIO = 0.70;
 export const RENOVATION_COST_PER_LEVEL = 150;
 export const RENOVATION_COOLDOWN_HOURS = 72;
+
+export function computeShopSwitchCostLt(shop = {}, isFreeFirst = false) {
+  if (isFreeFirst) return 0;
+  const eff = Math.min(10, Math.max(1, Number(shop.eff_level) || 1));
+  const rep = Math.min(10, Math.max(1, Number(shop.rep_level) || 1));
+  // Option A: loại bỏ (C - 1) khỏi phí cải tạo/đổi quán — chỉ E và R làm tăng phí
+  return (eff + rep + 1) * RENOVATION_COST_PER_LEVEL;
+}

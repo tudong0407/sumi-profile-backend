@@ -139,7 +139,7 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
   roles: [
     '[65 ROLE QUYỀN NĂNG, BUFF MỚI & CHIẾT HẠN 2:1] (/roles, /roll loai:role, /shop, /shop_dacbiet, /use):',
     '• 65 Role (0 role 0% buff): 5 Chí Tôn (0.03% cố định, bỏ mốc 7d: 45% 30d/30% 60d/20% 90d/5% VV), 8 Thần Thoại (0.57%), 12 Tiên (14%), 16 Linh (25%), 24 Phàm (60.4% & bán lẻ /shop).',
-    '• Buff thực chiến: EXP (Chat/Voice//job), Daily LT, farmLtPct (trần +120% /farm & /exchange LT), quanliLtPct (trần +100% /quanli), explorerLtPct (trần +100% /explorer), Chiến Lực Pet (tới +42%), giảm Shop -25% & /roll -20%.',
+    '• Buff thực chiến: EXP (Chat/Voice//job), Daily LT, farmLtPct (trần +75% thu hoạch /farm), quanliLtPct (trần +60% /quanli), explorerLtPct (trần +60% /explorer), Chiến Lực Pet (tới +42%), giảm Shop -25% & /roll -20%; trần cộng dồn thời hạn Role 365 ngày.',
     '• Hub /roles (1–5 Slot): Đeo/Tháo nhanh & Chiết Hạn Đổi Role Cùng Cấp 2:1 (từ 14 ngày trở lên, không áp dụng Vĩnh Viễn, tính chuẩn theo giờ, Chuyển hẳn 100% tự đổi ô Discord).',
     '• Hộp Role Chí Tôn 30 Ngày (120 TT, 1/tuần, chặn nếu đủ 5/5 VV) mua tại /shop_dacbiet mở bằng /use.',
   ].join('\n'),

@@ -53,6 +53,11 @@ import {
   getQuanliWeekKey,
   getQuanliVnDateKey,
   getShopRankInfo,
+  computeShopDailyDecayPct,
+  computeShopCapVipTipBonusPct,
+  computeShopCapVipSpawnBonusPct,
+  computeShopCapStaffTrainingBonusPct,
+  computeShopSwitchCostLt,
   normalizeRankProbs,
   getShopAxisUpgradeCost,
   getShopSlotUnlockCost,
@@ -1022,7 +1027,8 @@ export function simulateShopWindowDeterministic(shop, context = {}) {
   const extraVipPct = (staffBuff.vipChanceAddPct || 0)
     + (Number(supplyMeta?.vip_bonus_pct || 0) * 0.25)
     + (isTrendShop ? 3 : 0)
-    + Number(maintEff.vipBonusPct || 0);
+    + Number(maintEff.vipBonusPct || 0)
+    + computeShopCapVipSpawnBonusPct(metrics.cap);
 
   const normProbs = normalizeRankProbs(metrics.rankInfo.probs, metrics.rankInfo.rank, shopCfg);
   const baseHourlyLt = (metrics.baseDailyLt / 24) * activePetMult * repMult * ltMult;
@@ -1106,7 +1112,8 @@ export function simulateShopWindowDeterministic(shop, context = {}) {
             );
         const isHnVisit = bucket === 'hon_nguyen_vip' || isFuyumi;
         const tipMult = isFuyumi ? 2.5 : isHnVisit ? 1.75 : kemoTipMult;
-        const tipLt = Math.round(metrics.avgTicket * 0.35 * activePetMult * tipMult * wave4LtMultHour);
+        const capVipTipMult = 1 + computeShopCapVipTipBonusPct(metrics.cap) / 100;
+        const tipLt = Math.round(metrics.avgTicket * 0.35 * activePetMult * tipMult * capVipTipMult * wave4LtMultHour);
         hourLt += Math.round(tipLt * 0.25);
 
         newVipVisits.push({
@@ -1251,7 +1258,8 @@ export async function settleUserShopsLazy(userId, now = new Date(), opts = {}) {
     const prevSettledMs = s.last_settled_at ? new Date(s.last_settled_at).getTime() : now.getTime();
     const rawElapsedHours = Math.max(0, (now.getTime() - prevSettledMs) / HOUR_MS);
     const prevCond = Math.max(0, Math.min(100, Number(s.condition_pct ?? 100)));
-    const decayAmt = rawElapsedHours * (MAINTENANCE_DECAY_PCT_PER_DAY / 24);
+    const dailyDecayPct = computeShopDailyDecayPct(s.cap_level);
+    const decayAmt = rawElapsedHours * (dailyDecayPct / 24);
     const preMaintainCond = Math.max(0, Number((prevCond - decayAmt).toFixed(2)));
     const preMaintainMaintainedAt = s.last_maintained_at || nowIso;
     let nextCond = preMaintainCond;
@@ -1556,14 +1564,17 @@ export async function claimShopRevenue(userId, shopOrSlot = null, options = {}) 
     for (const s of targets) {
       const claimedThisShop = Number(s._claimed_lt_this_call || 0);
       if (claimedThisShop < 100) continue;
+      const capTrainingMult = 1 + computeShopCapStaffTrainingBonusPct(s.cap_level) / 100;
       const shopStaff = staffByShop.get(Number(s.shop_id)) || [];
       for (const st of shopStaff) {
         const sp = st.pet;
         if (!sp || staffRewardedIds.has(Number(sp.pet_id))) continue;
         staffRewardedIds.add(Number(sp.pet_id));
         const hourEp = getVnHourEpoch(now);
-        const bondDelta = deterministicInt(`staff_bond:${uid}:${sp.pet_id}:${hourEp}`, 5, 15);
-        const expDelta = deterministicInt(`staff_exp:${uid}:${sp.pet_id}:${hourEp}`, 80, 200);
+        const baseBondDelta = deterministicInt(`staff_bond:${uid}:${sp.pet_id}:${hourEp}`, 5, 15);
+        const baseExpDelta = deterministicInt(`staff_exp:${uid}:${sp.pet_id}:${hourEp}`, 80, 200);
+        const bondDelta = Math.round(baseBondDelta * capTrainingMult);
+        const expDelta = Math.round(baseExpDelta * capTrainingMult);
         await atomicAddPetBondPoints(sp.pet_id, bondDelta, 12000, uid);
         await atomicAddPetExp(sp.pet_id, expDelta, uid);
         staffRewardNotes.push(`${sp.pet_name} (+${expDelta} EXP • +${bondDelta} Thiện Cảm)`);
@@ -1974,9 +1985,8 @@ export async function switchShopType(userId, shopOrSlot, newShopType, options = 
     // Settle elapsed hours BEFORE renovating
     await settleUserShopsLazy(uid, now, { profile, pets, shops, shopId: shop.shop_id, persist: true });
 
-    const totalLv = Number(shop.eff_level || 1) + Number(shop.rep_level || 1) + Number(shop.cap_level || 1);
     const isFreeFirst = !profile.free_switch_used;
-    const costLt = isFreeFirst ? 0 : totalLv * RENOVATION_COST_PER_LEVEL;
+    const costLt = computeShopSwitchCostLt(shop, isFreeFirst);
 
     if (Number(user.linh_thach || 0) < costLt) {
       return {
@@ -2053,7 +2063,7 @@ export async function assignShopStaff(userId, shopOrSlot, petId, slotPos = 1, op
     const shop = shops.find((s) => Number(s.shop_id) === Number(shopOrSlot) || Number(s.slot_index) === Number(shopOrSlot)) || shops[0];
     if (!shop) return { success: false, status: 200, error: 'SHOP_NOT_FOUND', message: 'Không tìm thấy ô quán.' };
 
-    const rankInfo = getShopRankInfo(shop.eff_level, shop.rep_level);
+    const rankInfo = getShopRankInfo(shop.eff_level, shop.rep_level, shop.cap_level);
     if (pos === 2 && rankInfo.rank < 3) {
       return { success: false, status: 200, error: 'STAFF_SLOT_2_LOCKED', message: 'Vị trí Nhân Viên #2 chỉ mở khi quán đạt **Hạng III — Tiên Phủ Danh Tiếng** trở lên!' };
     }

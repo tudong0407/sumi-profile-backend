@@ -28,7 +28,7 @@ import {
   ensureUserInitializedWithClient,
   getUserActiveRoleBuffTotals,
 } from './profileService.js';
-import { addInventoryItem, trackQuestActivity } from './questService.js';
+import { addInventoryItem, trackQuestActivity, getVnDateKey } from './questService.js';
 import { claimNextAlchemyDmNotification, runAlchemyAutoProtect } from './alchemyService.js';
 import { invalidateInventoryCache } from './inventoryService.js';
 import { computeBondBuffsForTier } from '../data/v18PetBondCatalog.js';
@@ -950,11 +950,7 @@ export async function buyExchangeItem(userId, rawExchangeId, rawQty = 1, options
     }
 
     if (item.reward_kind === 'linh_thach') {
-      const baseGainLt = item.reward_amount * qty;
-      const roleFarmLtPct = await loadFarmRoleLtPctSafe(cleanId, { userLevel: user?.level, db, now });
-      const gainLt = roleFarmLtPct > 0
-        ? Math.round(baseGainLt * (1 + roleFarmLtPct / 100))
-        : baseGainLt;
+      const gainLt = item.reward_amount * qty;
       const { error: essErr } = await db.from('users').update({
         farm_essence: nextEssence,
         updated_at: nowIso,
@@ -969,24 +965,108 @@ export async function buyExchangeItem(userId, rawExchangeId, rawQty = 1, options
       }
       const nextBal = Number(ltRes.newBalance ?? (Number(user.linh_thach || 0) + gainLt));
       invalidateInventoryCache(cleanId);
-      const roleNote = roleFarmLtPct > 0 ? ` *(+${roleFarmLtPct}% Role)*` : '';
       return {
         success: true,
         exchange_id: item.exchange_id,
         quantity: qty,
-        role_farm_lt_pct: roleFarmLtPct,
+        role_farm_lt_pct: 0,
         reward_linh_thach: gainLt,
         linh_thach: nextBal,
         farm_essence: nextEssence,
-        message: `${em('su_linhthach')} Quy đổi thành công **+${gainLt.toLocaleString('vi-VN')} Linh Thạch**${roleNote}! (Ví: **${nextBal.toLocaleString('vi-VN')} LT** • Linh Quả còn: **${nextEssence.toLocaleString('vi-VN')}**)`,
+        message: `${em('su_linhthach')} Quy đổi thành công **+${gainLt.toLocaleString('vi-VN')} Linh Thạch**! (Ví: **${nextBal.toLocaleString('vi-VN')} LT** • Linh Quả còn: **${nextEssence.toLocaleString('vi-VN')}**)`,
       };
     }
 
     const totalGain = item.reward_amount * qty;
+    let sharedDailyBaitCheck = null;
+    if (item.exchange_id === 'bait_huyet_long' && Number(item.daily_buy_limit || 0) > 0) {
+      const dailyLimit = Number(item.daily_buy_limit);
+      const todayKey = getVnDateKey(now);
+      const { data: fishProf, error: fishReadErr } = await db
+        .from('user_fishing_profiles')
+        .select('*')
+        .eq('user_id', cleanId)
+        .maybeSingle();
+      if (fishReadErr) {
+        throw new Error(`Exchange fishing profile read failed: ${fishReadErr.message}`);
+      }
+      const sameDay = fishProf?.casts_date === todayKey;
+      const boughtToday = sameDay ? Math.max(0, Math.floor(Number(fishProf?.huyet_long_bought_today || 0))) : 0;
+      if (boughtToday + totalGain > dailyLimit) {
+        const leftToday = Math.max(0, dailyLimit - boughtToday);
+        return {
+          success: false,
+          status: 400,
+          error: 'DAILY_BAIT_LIMIT_REACHED',
+          huyet_long_bought_today: boughtToday,
+          huyet_long_remaining_today: leftToday,
+          message: `• **${item.name}** giới hạn đổi tối đa **${dailyLimit} viên/ngày** *(dùng chung giữa \`/exchange\` & \`/cauca\` — hôm nay còn đổi được: **${leftToday}** viên)*! Chưa trừ Linh Quả.`,
+        };
+      }
+      sharedDailyBaitCheck = {
+        fishProf,
+        todayKey,
+        sameDay,
+        prevBoughtToday: boughtToday,
+        nextBoughtToday: boughtToday + totalGain,
+      };
+    }
+
     const { error: essErr } = await db.from('users').update({ farm_essence: nextEssence, updated_at: nowIso }).eq('user_id', cleanId);
     if (essErr) {
       throw new Error(`Exchange essence deduction failed: ${essErr.message}`);
     }
+
+    if (sharedDailyBaitCheck) {
+      const { fishProf, todayKey, sameDay, nextBoughtToday } = sharedDailyBaitCheck;
+      let fishWriteErr = null;
+      if (fishProf) {
+        const { error: updErr } = await db
+          .from('user_fishing_profiles')
+          .update({
+            casts_date: todayKey,
+            casts_used: sameDay ? Math.max(0, Math.floor(Number(fishProf.casts_used || 0))) : 0,
+            traps_used: sameDay ? Math.max(0, Math.floor(Number(fishProf.traps_used || 0))) : 0,
+            huyet_long_bought_today: nextBoughtToday,
+            updated_at: nowIso,
+          })
+          .eq('user_id', cleanId);
+        fishWriteErr = updErr;
+      } else {
+        const { error: upsErr } = await db
+          .from('user_fishing_profiles')
+          .upsert({
+            user_id: cleanId,
+            rod_tier: 1,
+            selected_ground_id: 'ground_1',
+            selected_bait_id: 'bait_linh_thao',
+            ngu_phu: 0,
+            sea_boss_scales: 0,
+            casts_date: todayKey,
+            casts_used: 0,
+            traps_used: 0,
+            huyet_long_bought_today: nextBoughtToday,
+            market_lt_date: todayKey,
+            market_lt_today: 0,
+            fish_bag_json: {},
+            active_cast_json: null,
+            pending_boss_json: null,
+            active_traps_json: [],
+            aquarium_slots_json: [],
+            sashimi_used_date: null,
+            total_catches: 0,
+            total_boss_kills: 0,
+            best_weight_kg: 0,
+            updated_at: nowIso,
+          }, { onConflict: 'user_id' });
+        fishWriteErr = upsErr;
+      }
+      if (fishWriteErr) {
+        await db.from('users').update({ farm_essence: curEssence, updated_at: new Date().toISOString() }).eq('user_id', cleanId);
+        throw new Error(`Exchange fishing profile daily cap update failed: ${fishWriteErr.message}`);
+      }
+    }
+
     const invRes = await adjustInventoryQtyAtomic(
       cleanId,
       item.item_id,
@@ -997,6 +1077,19 @@ export async function buyExchangeItem(userId, rawExchangeId, rawQty = 1, options
     );
     if (!invRes.ok) {
       await db.from('users').update({ farm_essence: curEssence, updated_at: new Date().toISOString() }).eq('user_id', cleanId);
+      if (sharedDailyBaitCheck && sharedDailyBaitCheck.fishProf) {
+        await db
+          .from('user_fishing_profiles')
+          .update({
+            casts_date: sharedDailyBaitCheck.fishProf.casts_date,
+            casts_used: sharedDailyBaitCheck.fishProf.casts_used,
+            traps_used: sharedDailyBaitCheck.fishProf.traps_used,
+            huyet_long_bought_today: sharedDailyBaitCheck.fishProf.huyet_long_bought_today,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('user_id', cleanId)
+          .catch(() => {});
+      }
       if (invRes.error === 'EXCEEDS_MAX_STACK') {
         return {
           success: false,
@@ -1017,6 +1110,7 @@ export async function buyExchangeItem(userId, rawExchangeId, rawQty = 1, options
       quantity: totalGain,
       inventory_quantity: nextQty,
       farm_essence: nextEssence,
+      ...(sharedDailyBaitCheck ? { huyet_long_bought_today: sharedDailyBaitCheck.nextBoughtToday } : {}),
       message: `${item.icon} Quy đổi thành công **+${totalGain} ${item.name}**! (Trong túi: \`${nextQty}\` • Linh Quả còn: **${nextEssence.toLocaleString('vi-VN')}**)`,
     };
   });

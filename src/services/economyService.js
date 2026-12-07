@@ -29,6 +29,9 @@ import {
   GACHA_ROLE_CATALOG,
   ROLE_GACHA_DURATION_TIERS,
   ROLE_SUPREME_DURATION_TIERS,
+  MAX_ROLE_ACCUMULATED_DAYS,
+  ROLE_PERM_DUP_REFUND_LT,
+  computeRoleDurationWithCap,
   getClanLevelConfig,
   rollDefaultEnchantGrade,
   computeCosmeticBuffTotals,
@@ -1565,15 +1568,7 @@ export async function rollGacha(userId, options = {}) {
           }
 
           if (existing?.is_permanent) {
-            const dupRefund = picked.rarity_key === 'supreme'
-              ? 600
-              : picked.rarity_key === 'mythic'
-                ? 250
-                : picked.rarity_key === 'epic'
-                  ? 100
-                  : picked.rarity_key === 'rare'
-                    ? 35
-                    : 15;
+            const dupRefund = Number(ROLE_PERM_DUP_REFUND_LT[picked.rarity_key] ?? 15);
             const dupStone = picked.rarity_key === 'supreme'
               ? 5
               : picked.rarity_key === 'mythic'
@@ -1602,11 +1597,21 @@ export async function rollGacha(userId, options = {}) {
           } else {
             const isPermanent = Boolean(durTier.isPermanent);
             let expiresAt = null;
+            let overflowDays = 0;
+            let overflowLt = 0;
             if (!isPermanent) {
-              const baseMs = existing?.expires_at && new Date(existing.expires_at) > nowDate
-                ? new Date(existing.expires_at).getTime()
-                : nowDate.getTime();
-              expiresAt = new Date(baseMs + durTier.days * 86400000).toISOString();
+              const capRes = computeRoleDurationWithCap({
+                existingExpiresAt: existing?.expires_at ?? null,
+                addedDays: durTier.days,
+                rarityKey: picked.rarity_key,
+                nowMs: nowDate.getTime(),
+              });
+              expiresAt = capRes.expiresAt;
+              overflowDays = capRes.overflowDays;
+              overflowLt = capRes.overflowLt;
+              if (overflowLt > 0) {
+                refundLinhThach += overflowLt;
+              }
             }
 
             const perk = ROLE_PERKS_MAP[picked.role_id] || picked.perk || `${em('su_sparkle')} Quyền Năng Tiên Giới`;
@@ -1704,6 +1709,13 @@ export async function rollGacha(userId, options = {}) {
               duration_days: isPermanent ? null : (durTier.days || null),
               expires_at: expiresAt,
               equipped: isEquipped,
+              ...(overflowLt > 0
+                ? {
+                    overflow_days: Number(overflowDays.toFixed(2)),
+                    overflow_lt: overflowLt,
+                    extra_note: `Trần ${MAX_ROLE_ACCUMULATED_DAYS} ngày → quy đổi dư ${Math.round(overflowDays)} ngày thành +${overflowLt.toLocaleString('vi-VN')} LT`,
+                  }
+                : {}),
             });
           }
           continue;
@@ -2675,7 +2687,7 @@ export async function rollGacha(userId, options = {}) {
           : ` • Giữ Tư Chất ${r.enchant_grade}`;
         return `• ${r.emoji || em('su_sparkle')}${r.grade_emoji ? ` ${r.grade_emoji}` : ''} **${r.name}** (${r.rarity}) — Trùng +1 (Kho: **×${r.quantity}**)${gradeNote}`;
       }
-      return `• ${r.emoji || em('su_sparkle')}${r.grade_emoji ? ` ${r.grade_emoji}` : ''} **${r.name}** (${r.rarity}) — ${kindLabelMap[r.kind] || r.kind}`;
+      return `• ${r.emoji || em('su_sparkle')}${r.grade_emoji ? ` ${r.grade_emoji}` : ''} **${r.name}** (${r.rarity}) — ${kindLabelMap[r.kind] || r.kind}${r.extra_note ? ` *(${r.extra_note})*` : ''}`;
     });
     const summaryResults = (() => {
       if (!resultLines.length) return '• Không có kết quả triệu hồi.';

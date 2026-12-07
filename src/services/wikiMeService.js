@@ -32,6 +32,7 @@ import {
   V20_SHOP_BY_ID,
   V20_SEASON_BY_ID,
   MAINTENANCE_DECAY_PCT_PER_DAY,
+  computeShopDailyDecayPct,
   computeShopEconomyMetrics,
   getActivePetShopIncomeMult,
   resolvePetBudgetTierKey,
@@ -56,6 +57,9 @@ import {
   AVATAR_FRAMES,
   AVATAR_FRAME_BY_ID,
   GACHA_ROLE_CATALOG,
+  ROLE_FARM_LT_CAP_PCT,
+  ROLE_QUANLI_LT_CAP_PCT,
+  ROLE_EXPLORER_LT_CAP_PCT,
   ENCHANT_GRADE_ORDER,
   normalizeEnchantGrade,
   getEnchantMultiplier,
@@ -520,7 +524,7 @@ function buildQuanliSection({
       const prevSettledMs = s.last_settled_at ? new Date(s.last_settled_at).getTime() : nowMs;
       const rawElapsedHours = Math.max(0, (nowMs - prevSettledMs) / HOUR_MS);
       const prevCond = Math.max(0, Math.min(100, Number(s.condition_pct ?? 100)));
-      const decayAmt = vacationMode ? 0 : rawElapsedHours * (MAINTENANCE_DECAY_PCT_PER_DAY / 24);
+      const decayAmt = vacationMode ? 0 : rawElapsedHours * (computeShopDailyDecayPct(s.cap_level) / 24);
       const liveConditionPct = Math.max(0, Number((prevCond - decayAmt).toFixed(2)));
 
       const sim = vacationMode
@@ -2554,6 +2558,9 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
         farm_lt_pct: Number(roleBuffTotals?.farmLtBonusPct || 0),
         quanli_lt_pct: Number(roleBuffTotals?.quanliLtBonusPct || 0),
         explorer_lt_pct: Number(roleBuffTotals?.explorerLtBonusPct || 0),
+        farm_lt_cap_pct: ROLE_FARM_LT_CAP_PCT,
+        quanli_lt_cap_pct: ROLE_QUANLI_LT_CAP_PCT,
+        explorer_lt_cap_pct: ROLE_EXPLORER_LT_CAP_PCT,
         pet_power_pct: Number(roleBuffTotals?.petPowerBonusPct || 0),
         shop_discount_pct: Number(roleBuffTotals?.shopDiscountPct || 0),
         gacha_discount_pct: Number(roleBuffTotals?.gachaDiscountPct || 0),
