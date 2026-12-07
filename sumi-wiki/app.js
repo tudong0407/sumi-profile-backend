@@ -2328,12 +2328,16 @@ function renderPetModal(pet, form) {
   const genHtml = pet.genesis
     ? `
       <div class="sec-block">
-        <div class="sec-title"><span>Thần Kỹ Sáng Thế (Genesis Divine)</span><span>${safeForm === 'hn' ? 'Đã Khai Mở' : 'Mở khóa ở Hồn Nguyên'}</span></div>
-        <div class="skill-box is-genesis">
+        <div class="sec-title"><span>THẦN KỸ SÁNG THẾ (GENESIS DIVINE)</span><span>${safeForm === 'hn' ? 'Đã Khai Mở' : 'Mở khóa ở Hồn Nguyên'}</span></div>
+        <div class="skill-box is-genesis${safeForm === 'hn' ? ' is-genesis-active' : ''}">
           <div class="skill-name">${esc(pet.genesis.name)}</div>
           <p class="skill-desc">${highlightSkillText(pet.genesis.desc)}</p>
         </div>
       </div>`
+    : '';
+  const hnCrestUrl = safeForm === 'hn' ? (pet.hon_nguyen_icon_url || pet.hn?.hon_nguyen_icon_url || '') : '';
+  const hnCrestHtml = hnCrestUrl
+    ? `<button type="button" class="hn-portrait-crest-btn" data-zoom-url="${esc(hnCrestUrl)}" data-zoom-title="Huy Hiệu Chân Dung Hồn Nguyên — ${esc(st.title)}" aria-label="Phóng to Huy Hiệu Hồn Nguyên ${esc(st.title)}"><img src="${esc(hnCrestUrl)}" alt="Huy hiệu Hồn Nguyên ${esc(st.title)}" width="54" height="54"></button>`
     : '';
 
   const recWeapons = STATE.equipment
@@ -2397,8 +2401,13 @@ function renderPetModal(pet, form) {
           <span class="pill">${esc(pet.species_label)}</span>
           <span class="pill">UID: <code>${esc(pet.pet_type)}</code></span>
         </div>
-        <h2 class="modal-title" id="modal-entity-title">${esc(st.title)}</h2>
-        ${st.sub ? `<div class="modal-subtitle">${esc(st.sub)}</div>` : ''}
+        <div class="modal-title-row">
+          ${hnCrestHtml}
+          <div class="modal-title-col">
+            <h2 class="modal-title" id="modal-entity-title">${esc(st.title)}</h2>
+            ${st.sub ? `<div class="modal-subtitle">${esc(st.sub)}</div>` : ''}
+          </div>
+        </div>
       </div>
 
       <div class="sec-block">
@@ -3322,6 +3331,15 @@ function renderQuanli() {
     const totalWeek = totalDay * 7;
     const capHours = Math.round((8 + (16 * (C - 1)) / 9) * (isHn ? 1.5 : 1) * 10) / 10;
 
+    // Ver 2.5 Option A — Sức Chứa (C: 1..10)
+    const dailyDecayPct = Number((25 - (10 * (C - 1)) / 9).toFixed(2));
+    const decayReductionPct = Math.round(((25 - dailyDecayPct) / 25) * 100);
+    const capVipTipPct = (C - 1) * 8;
+    const capVipSpawnPct = Number(((C - 1) * 0.35).toFixed(2));
+    const capStaffTrainingPct = (C - 1) * 10;
+    const capRankBonus = Number(((C - 1) * 0.35).toFixed(2));
+    const rankScore = Number((E + R + capRankBonus).toFixed(2));
+
     const slotCost = (economy.slot_unlocks || []).slice(0, slots).reduce((a, b) => a + Number(b?.cost_lt ?? b ?? 0), 0);
     const axisCost = (lv) => (economy.upgrade_step_costs || []).slice(0, Math.max(0, lv - 1)).reduce((a, b) => a + Number(b || 0), 0);
     const totalInvest = slotCost + slots * (axisCost(E) + axisCost(R) + axisCost(C));
@@ -3333,13 +3351,19 @@ function renderQuanli() {
       <div class="roi-kpi"><span>Giới hạn tích trữ</span><strong>${capHours} giờ</strong></div>
       <div class="roi-kpi"><span>Tổng vốn mở &amp; nâng cấp</span><strong>${renderLtIcon()}${fmtNum(totalInvest)} LT</strong></div>
       <div class="roi-kpi"><span>Thời gian hoàn vốn (ROI)</span><strong>${paybackDays} ngày</strong></div>
+      <div class="roi-kpi is-cap-opt"><span>Hao mòn quán / ngày (PA A)</span><strong>${dailyDecayPct}%/ngày${decayReductionPct > 0 ? ` (-${decayReductionPct}%)` : ''}</strong></div>
+      <div class="roi-kpi is-cap-opt"><span>Tip VIP &amp; Tỉ lệ VIP (Trục C)</span><strong>+${capVipTipPct}% Tip &bull; +${capVipSpawnPct}% VIP</strong></div>
+      <div class="roi-kpi is-cap-opt"><span>EXP / Thiện Cảm Pet phụ</span><strong>+${capStaffTrainingPct}%</strong></div>
+      <div class="roi-kpi is-cap-opt"><span>Điểm Hạng Quán (E+R+0.35×(C-1))</span><strong>${rankScore} (+${capRankBonus} từ C)</strong></div>
+      <div class="roi-kpi is-cap-opt"><span>Phí Bảo Trì &amp; Đổi Quán (Trục C)</span><strong>0 phụ phí theo C</strong></div>
     `;
 
     const rkNoteEl = document.getElementById('roi-rank-note');
     if (rkNoteEl && selectedRank) {
       const p = selectedRank.probs || {};
       const vipPct = Number(((p.kemo_vip || 0) + (p.hon_nguyen_vip || 0)).toFixed(2));
-      rkNoteEl.innerHTML = `<strong>${esc(selectedRank.name)}:</strong> Hạng Quán quyết định tỉ lệ Khách Quý (VIP Thú Nhân/HN: <strong>${vipPct}%</strong>${selectedRank.fuyumi_cameo_pct ? `, Cameo Tiểu Thư Fuyumi: <strong>${selectedRank.fuyumi_cameo_pct}%</strong>` : ''}); mức thưởng cấp trục E/R/C ở Hạng này đạt <strong>${esc(selectedRank.bonus_desc || '')}</strong> (không nhân riêng hệ số LT theo Hạng).`;
+      const effectiveVipPct = Number((vipPct + capVipSpawnPct).toFixed(2));
+      rkNoteEl.innerHTML = `<strong>${esc(selectedRank.name)} (Ver 2.5 PA A):</strong> Tỉ lệ Khách Quý gốc <strong>${vipPct}%</strong> + Sức Chứa C=${C} (<strong>+${capVipSpawnPct}%</strong>) = <strong>${effectiveVipPct}%</strong>${selectedRank.fuyumi_cameo_pct ? `, Cameo Tiểu Thư Fuyumi: <strong>${selectedRank.fuyumi_cameo_pct}%</strong>` : ''}; phí bảo trì &amp; cải tạo/đổi quán chỉ tính theo <strong>E &amp; R</strong> (không bị đội giá khi nâng Sức Chứa C).`;
     }
   };
   ['roi-e', 'roi-r', 'roi-c', 'roi-slots', 'roi-mult', 'roi-rank', 'roi-season'].forEach((id) => {
@@ -3377,7 +3401,7 @@ function renderCaucaPage() {
         <img class="fishing-hero-img" src="${esc(fData.banner_url)}" alt="Tiên Hồ Thùy Điếu /cauca">
         <div class="fishing-hero-overlay">
           <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
-            <span class="ql-hero-gold-badge">Tiên Hồ Thùy Điếu &bull; /cauca (Ver 2.4)</span>
+            <span class="ql-hero-gold-badge">Tiên Hồ Thùy Điếu &bull; /cauca (Ver 2.5)</span>
             <span class="ql-live-badge ${golden.isActive ? 'is-override' : ''}">
               ${golden.isActive
                 ? `Đang Triều Cường Giờ Hoàng Đạo (${String(golden.hour).padStart(2, '0')}h UTC+7 • còn ${golden.remainMin}p): +15% Cân Nặng & x1.5 Thủy Quái`
@@ -4818,6 +4842,19 @@ function renderMePage() {
   const ttTop = me.team_tower || null;
   const ttSummaryBit = ttTop ? ` &bull; Tam Thú 3v3: Tầng ${fmtNum(ttTop.floor || 0)}/${fmtNum(ttTop.max_floor || 300)}` : '';
   const tnSummaryBit = ` &bull; Giải Đấu: ${Number(tnTop.runs_used || 0)}/${Number(tnTop.runs_max || 2)} lượt (Đỉnh ${Number(tnTop.best_stage || 0)}/${Number(tnTop.max_stage || 30)}${tnTop.active_run ? `, Đang Ải ${Number(tnTop.active_run.current_stage ?? tnTop.active_run_stage ?? 0)}/30` : ''})`;
+  const activePetName = activePet ? resolveFriendlyPetName(activePet.pet_type, activePet.pet_name) : '';
+  const activePetHnIcon = activePet?.is_hon_nguyen ? (activePet.hon_nguyen_icon_url || '') : '';
+  const activePetBadgeHtml = activePet
+    ? `<div class="me-active-pet-chip ${activePet.is_hon_nguyen ? 'is-hn' : ''}">
+        ${activePetHnIcon
+          ? `<button type="button" class="hn-portrait-crest-btn is-sm" data-zoom-url="${esc(activePetHnIcon)}" data-zoom-title="Huy Hiệu Chân Dung Hồn Nguyên — ${esc(activePetName)}" aria-label="Phóng to Huy Hiệu Hồn Nguyên ${esc(activePetName)}"><img src="${esc(activePetHnIcon)}" alt="${esc(activePetName)}" width="40" height="40"></button>`
+          : ''}
+        <div class="me-active-pet-meta">
+          <span>Linh Thú Xuất Trận${activePet.is_hon_nguyen ? ' &bull; Hồn Nguyên' : activePet.is_evolved ? ' &bull; Chân Thần' : ''}</span>
+          <strong>${esc(activePetName)} <small>Lv.${activePet.level || 1} &bull; ${activePet.star || 1} Sao</small></strong>
+        </div>
+      </div>`
+    : '';
   root.innerHTML = `
     <section class="me-profile-card">
       <div class="me-profile-id">
@@ -4826,6 +4863,7 @@ function renderMePage() {
           <span class="me-readonly-badge">Chỉ Đọc &bull; Đồng Bộ Discord</span>
           <h2 style="margin:6px 0 2px;font-family:var(--font-display)">${esc(displayName)}</h2>
           <p class="portal-muted">Bộ ${p.active_loadout_slot || 1} &bull; Tháp Đơn: Tầng ${fmtNum(p.tower_floor || 0)}${ttSummaryBit} &bull; Lực Chiến: ${fmtNum(p.power_score || 0)}${tnSummaryBit}</p>
+          ${activePetBadgeHtml}
         </div>
       </div>
       <div class="me-profile-stats">
@@ -4844,6 +4882,20 @@ function renderMePage() {
 
     <div id="me-tab-panel" role="tabpanel">${renderTabBody()}</div>
   `;
+
+  root.querySelectorAll('[data-zoom-url]').forEach((btn) => {
+    btn.onclick = () => openZoom(btn.dataset.zoomUrl, btn.dataset.zoomTitle);
+  });
+  if (!STATE._meZoomBound) {
+    STATE._meZoomBound = true;
+    document.getElementById('zoom-close')?.addEventListener('click', closeZoom);
+    document.getElementById('hd-zoom-modal')?.addEventListener('click', (ev) => {
+      if (ev.target.id === 'hd-zoom-modal') closeZoom();
+    });
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') closeZoom();
+    });
+  }
 
   root.querySelectorAll('[data-me-tab]').forEach((btn) => {
     btn.onclick = () => {

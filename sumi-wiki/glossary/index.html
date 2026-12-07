@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="sumi-wiki-v" content="05f34c87">
-  <title>Thuật Ngữ &amp; Cơ Chế Chiến Đấu — SuMi Wiki Ver 2.4</title>
-  <meta name="description" content="Từ điển thuật ngữ và cơ chế chiến đấu SuMi Ver 2.4: Giáp Hyperbolic, 4 loại Sát Thương, Khiên Chuyên Biệt, Ngũ Hành &amp; Tứ Đại Dị Tố, Thanh Tẩy, Đạo Áp và Quy Tắc Hồn Nguyên.">
+  <meta name="sumi-wiki-v" content="1347a050">
+  <title>Thuật Ngữ &amp; Cơ Chế Chiến Đấu — SuMi Wiki Ver 2.5</title>
+  <meta name="description" content="Từ điển thuật ngữ và cơ chế chiến đấu SuMi Ver 2.5: Giáp Hyperbolic, Xuyên Giáp 72% nhân giảm dần, Xuyên Khiên 65%, 4 loại Sát Thương, Khiên Chuyên Biệt, Ngũ Hành &amp; Tứ Đại Dị Tố, Thanh Tẩy, Đạo Áp và Quy Tắc Hồn Nguyên.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="../styles.css?v=e23e9487">
+  <link rel="stylesheet" href="../styles.css?v=8a6d60e5">
 </head>
 <body data-portal-page="glossary">
   <canvas id="fx-cursor-trail" aria-hidden="true"></canvas>
@@ -19,7 +19,7 @@
         <span class="brand-crest" id="brand-crest-slot" aria-hidden="true"></span>
         <span class="brand-text">
           <strong>SuMi Codex</strong>
-          <small>Ver 2.4 Portal</small>
+          <small>Ver 2.5 Portal</small>
         </span>
       </a>
       <nav class="main-nav" aria-label="Điều hướng chính">
@@ -89,7 +89,16 @@
       <div id="glossary-root" class="portal-grid grid-cols-4"></div>
     </section>
   </main>
+  <div id="hd-zoom-modal" class="zoom-backdrop hidden" role="dialog" aria-modal="true" aria-label="Xem ảnh HD gốc">
+    <div class="zoom-card">
+      <div class="zoom-head">
+        <span id="zoom-title">Ảnh Độ Nét Cao</span>
+        <button type="button" id="zoom-close" class="btn-ghost btn-sm">Đóng (Esc)</button>
+      </div>
+      <img id="zoom-img" alt="Chân dung HD">
+    </div>
+  </div>
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
-  <script src="../app.js?v=d3291f6a" defer></script>
+  <script src="../app.js?v=9259e068" defer></script>
 </body>
 </html>

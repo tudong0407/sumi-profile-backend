@@ -1875,8 +1875,9 @@ test('Step 9: Official Ver 2.4 Release Cut (/updates v2.4 +2.000 LT, 0 Unicode e
   const bumpMod = await import('../../scripts/deploy_v2_4_release_bump_botghost.mjs');
   const wave5Mod = await import('../../scripts/deploy_v2_2_wave5_botghost.mjs');
 
-  assert.equal(changelogsMod.LATEST_VERSION, '2.4');
-  assert.equal(changelogsMod.CHANGELOGS[0], changelogsMod.V24_CHANGELOG);
+  assert.equal(changelogsMod.LATEST_VERSION, '2.5');
+  assert.ok(changelogsMod.CHANGELOGS.includes(changelogsMod.V24_CHANGELOG));
+  assert.equal(changelogsMod.CHANGELOGS[0], changelogsMod.V25_CHANGELOG);
   assert.equal(changelogsMod.getUpdateAckReward('2.4'), 2000);
   const bundle = changelogsMod.getUpdateAckBundle('2.4');
   assert.equal(bundle.linh_thach, 2000);
@@ -1897,8 +1898,8 @@ test('Step 9: Official Ver 2.4 Release Cut (/updates v2.4 +2.000 LT, 0 Unicode e
 
   const upd = wave5Mod.buildUpdatesV22Command();
   const sel = upd.elements.find((e) => e.id === 'sel_upds_ver');
-  assert.equal(sel?.data?.data?.basic_options?.length, 18);
-  assert.equal(sel?.data?.data?.basic_options?.[0]?.value, '2.4');
+  assert.equal(sel?.data?.data?.basic_options?.length, 19);
+  assert.equal(sel?.data?.data?.basic_options?.[0]?.value, '2.5');
 
   const sample = [
     { id: 'b1', data: { data: { label: 'Xác Nhận Đã Đọc & Nhận Quà v2.3' } } },

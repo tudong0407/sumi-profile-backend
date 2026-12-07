@@ -44,9 +44,10 @@ const BACKEND_BASE = 'https://api.thodong.com';
 const CDN_BASE = 'https://cdn.thodong.com';
 const PROFILE_GROUP_ID = '1782127263978';
 export const AUTHOR_ONLY_MSG = `${em('ui_warn') || '[!]'} Chỉ người dùng lệnh mới được thao tác trên bảng này! Hãy tự gọi lệnh của bạn nhé.`;
-export const ACK_BTN_V22_LABEL = 'Xác Nhận Đã Đọc & Nhận Quà v2.4';
+export const ACK_BTN_V22_LABEL = 'Xác Nhận Đã Đọc & Nhận Quà v2.5';
 export const ACK_BTN_V23_LABEL = ACK_BTN_V22_LABEL;
 export const ACK_BTN_V24_LABEL = ACK_BTN_V22_LABEL;
+export const ACK_BTN_V25_LABEL = ACK_BTN_V22_LABEL;
 
 const CUSTOM_EMOJIS_RAW = JSON.parse(
   fs.readFileSync(new URL('../src/config/custom_emojis.json', import.meta.url), 'utf8'),
@@ -266,7 +267,7 @@ function attachUpdateAckV22(gb, prefix, sourceNodeId, resVarName, opts = {}) {
       }
     }
     if (n.id === `${prefix}_gate_done_msg` && n.data?.data?.message?.embeds?.[0]) {
-      n.data.data.message.embeds[0].title = `${em('su_sparkle')} ĐÃ XÁC NHẬN CẬP NHẬT v2.4 (+2.000 LT)`;
+      n.data.data.message.embeds[0].title = `${em('su_sparkle')} ĐÃ XÁC NHẬN CẬP NHẬT v2.5 (+2.000 LT)`;
     }
   }
   return noBranchId;
@@ -798,13 +799,13 @@ export function buildTournamentV22Command() {
 }
 
 // ============================================================================
-// 2. /updates — Synced for Ver 2.4 (`GET /api/update` & `POST /api/update/ack`)
+// 2. /updates — Synced for Ver 2.5 (`GET /api/update` & `POST /api/update/ack`)
 // ============================================================================
 export function buildUpdatesV22Command() {
   const gb = new GraphBuilder();
   gb.rootSlash(
     'updates',
-    'Xem bản cập nhật mới nhất (v2.4 — 65 Role, 5 Chí Tôn & Đổi Ngày 2:1 • +2.000 LT) và lịch sử',
+    'Xem bản cập nhật mới nhất (v2.5 — QoL Câu Cá, Sức Chứa /quanli & Hồn Nguyên • +2.000 LT)',
     { ephemeral: false },
   );
   gb.errorHandlerWait();
@@ -815,16 +816,16 @@ export function buildUpdatesV22Command() {
   const mainMsg = embedMsg(gb, 'upds_msg_0', {
     title: '{upds_res.response.title}',
     description: '{upds_res.response.description}',
-    color: '#f43f5e',
+    color: '#f59e0b',
     actionId: 'upds_msg_0',
   }, { x: 0, y: 360 });
   gb.link(updsApi, mainMsg);
 
-  // Row 1: [Xác Nhận Đã Đọc & Nhận Quà v2.4] + [Trang 1/2] + [Trang 2/2] + [Mở Web Wiki SuMi]
+  // Row 1: [Xác Nhận Đã Đọc & Nhận Quà v2.5] + [Trang 1/2] + [Trang 2/2] + [Mở Web Wiki SuMi]
   const bClaim = gb.advBtn(
     'btn_upds_claim_1',
     mainMsg,
-    btnCfg(ACK_BTN_V24_LABEL, 'SUCCESS', '', '1', '1', 'show', 'user', 'su_linhthach'),
+    btnCfg(ACK_BTN_V25_LABEL, 'SUCCESS', '', '1', '1', 'show', 'user', 'su_linhthach'),
     { x: -460, y: 560 },
   );
   const claimApi = apiAction(
@@ -841,7 +842,7 @@ export function buildUpdatesV22Command() {
     { x: -460, y: 720 },
   );
   const claimMsg = embedMsg(gb, 'upds_claim_msg', {
-    title: `${em('su_level_up')} QUÀ CẬP NHẬT v2.4`,
+    title: `${em('su_level_up')} QUÀ CẬP NHẬT v2.5`,
     description: '{upds_claim_res.response.message}',
     color: '#10b981',
   }, { x: -460, y: 880 });
@@ -850,14 +851,14 @@ export function buildUpdatesV22Command() {
   const bP1 = gb.advBtn(
     'btn_upds_p1',
     mainMsg,
-    btnCfg('Trang 1/2', 'SECONDARY', '', '1', '2', 'hide', 'user', 'role_icon_01_hong_mong_chi_ton'),
+    btnCfg('Trang 1/2', 'SECONDARY', '', '1', '2', 'hide', 'user', 'bait_huyet_long'),
     { x: -160, y: 560 },
   );
-  const p1Api = apiAction(gb, 'upds_p1_api', 'upds_p1_res', 'GET', `${BACKEND_BASE}/api/update?version=2.4&page=1`, '', { x: -160, y: 720 });
+  const p1Api = apiAction(gb, 'upds_p1_api', 'upds_p1_res', 'GET', `${BACKEND_BASE}/api/update?version=2.5&page=1`, '', { x: -160, y: 720 });
   const p1Msg = embedMsg(gb, 'upds_p1_msg', {
     title: '{upds_p1_res.response.title}',
     description: '{upds_p1_res.response.description}',
-    color: '#f43f5e',
+    color: '#f59e0b',
     editId: 'upds_msg_0',
   }, { x: -160, y: 880 });
   gb.chain([bP1, p1Api, p1Msg]);
@@ -865,14 +866,14 @@ export function buildUpdatesV22Command() {
   const bP2 = gb.advBtn(
     'btn_upds_p2',
     mainMsg,
-    btnCfg('Trang 2/2', 'SECONDARY', '', '1', '3', 'hide', 'user', 'supreme_role_box_30d'),
+    btnCfg('Trang 2/2', 'SECONDARY', '', '1', '3', 'hide', 'user', 'cuu_vi_hong_ho_hn'),
     { x: 140, y: 560 },
   );
-  const p2Api = apiAction(gb, 'upds_p2_api', 'upds_p2_res', 'GET', `${BACKEND_BASE}/api/update?version=2.4&page=2`, '', { x: 140, y: 720 });
+  const p2Api = apiAction(gb, 'upds_p2_api', 'upds_p2_res', 'GET', `${BACKEND_BASE}/api/update?version=2.5&page=2`, '', { x: 140, y: 720 });
   const p2Msg = embedMsg(gb, 'upds_p2_msg', {
     title: '{upds_p2_res.response.title}',
     description: '{upds_p2_res.response.description}',
-    color: '#f43f5e',
+    color: '#f59e0b',
     editId: 'upds_msg_0',
   }, { x: 140, y: 880 });
   gb.chain([bP2, p2Api, p2Msg]);
@@ -897,9 +898,10 @@ export function buildUpdatesV22Command() {
   };
   attachWikiLink(mainMsg, 'upds_btn_wiki_0', '1', '4', 440, 560);
 
-  // Row 2: Version History Select Menu (v2.4 .. v1.1)
+  // Row 2: Version History Select Menu (v2.5 .. v1.1 — 19 versions)
   const verOpts = [
-    { label: 'Phiên bản v2.4 (Mới nhất • +2.000 LT)', description: '65 Role Quyền Năng + 65 Icon, Buff Farm/Quán/Exp, 5 Chí Tôn & Đổi Ngày 2:1', emoji_id: uidId('role_icon_01_hong_mong_chi_ton', 'su_sparkle'), value: '2.4' },
+    { label: 'Phiên bản v2.5 (Mới nhất • +2.000 LT)', description: 'QoL 3 Mồi /exchange & Tự Đổi /cauca, Trục C /quanli PA A, Role 75/60/60 & Hồn Nguyên', emoji_id: uidId('cuu_vi_hong_ho_hn', 'su_sparkle'), value: '2.5' },
+    { label: 'Phiên bản v2.4 (+2.000 LT)', description: '65 Role Quyền Năng + 65 Icon, Buff Farm/Quán/Exp, 5 Chí Tôn & Đổi Ngày 2:1', emoji_id: uidId('role_icon_01_hong_mong_chi_ton', 'su_sparkle'), value: '2.4' },
     { label: 'Phiên bản v2.3 (+2.000 LT + 3 Cám)', description: 'Linh Ngư Trì 8 Ô, 3 Thẻ Reset, AI Mention 3 Tầng, /tournament 30/30 Card & Wiki', emoji_id: uidId('fish_feed_basic', 'su_sparkle'), value: '2.3' },
     { label: 'Phiên bản v2.2 (+1.500 LT)', description: 'Giải Đấu /tournament 30 Ải, /cauca 40 Cá, Tháp F1000, Tam Thú F300 & Wiki /me', emoji_id: uidId('tourn_crest_emblem', 'su_sparkle'), value: '2.2' },
     { label: 'Phiên bản v2.1 (+1.500 LT)', description: '/tienhoa & /quanli Việt hóa, Bảo Dưỡng Quán, /testbuild, /autoroll & Wiki', emoji_id: uidId('evo_crystal', 'su_sparkle'), value: '2.1' },
@@ -920,7 +922,7 @@ export function buildUpdatesV22Command() {
   ];
 
   const histSel = addSelectMenu(gb, 'sel_upds_ver', mainMsg, {
-    placeholder: 'Xem lại lịch sử các phiên bản (v2.4 .. v1.1)...',
+    placeholder: 'Xem lại lịch sử các phiên bản (v2.5 .. v1.1)...',
     customVariableName: 'sel_upds_ver',
     basic_options: verOpts,
     row: '2',

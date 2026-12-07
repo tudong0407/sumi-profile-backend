@@ -1025,16 +1025,16 @@ test('7. Express /api/tournament/* HTTP routes & server.js / updateGateService m
   }
 
   __resetUpdateGateTestStore({
-    '900000000000000077': { linh_thach: 500, last_seen_update_version: '2.3' },
+    '900000000000000077': { linh_thach: 500, last_seen_update_version: '2.4' },
   });
   try {
     const standaloneGate = await checkUpdateGate('900000000000000077');
-    assert.equal(standaloneGate.version, '2.4');
-    const ackV24 = await acknowledgeUpdate('900000000000000077');
-    assert.equal(ackV24.success, true);
-    assert.equal(ackV24.granted_lt, 2000);
-    assert.equal(ackV24.acknowledged_version, '2.4');
-    assert.deepEqual(ackV24.granted_items || [], []);
+    assert.equal(standaloneGate.version, '2.5');
+    const ackV25 = await acknowledgeUpdate('900000000000000077');
+    assert.equal(ackV25.success, true);
+    assert.equal(ackV25.granted_lt, 2000);
+    assert.equal(ackV25.acknowledged_version, '2.5');
+    assert.deepEqual(ackV25.granted_items || [], []);
   } finally {
     __resetUpdateGateTestStore(null);
   }
@@ -1184,10 +1184,10 @@ test('7. Express /api/tournament/* HTTP routes & server.js / updateGateService m
 // TEST 8: /updates v2.3 & v2.2 Changelogs & BotGhost Wave 5 + Hotfix Offline Graphs
 // ============================================================================
 test('8. /updates v2.3 Changelog, BotGhost Wave 5 (/tournament, /updates) & Hotfix patchInvAndLuyendanWhoCanPress validation', () => {
-  // 8a. Changelog v2.4 + historical v2.3/v2.2 integrity
-  assert.equal(LATEST_VERSION, '2.4');
-  assert.equal(CURRENT_UPDATE_VERSION, '2.4');
-  assert.equal(CHANGELOGS[0].version, '2.4');
+  // 8a. Changelog v2.5 + historical v2.4/v2.3/v2.2 integrity
+  assert.equal(LATEST_VERSION, '2.5');
+  assert.equal(CURRENT_UPDATE_VERSION, '2.5');
+  assert.equal(CHANGELOGS[0].version, '2.5');
   assert.equal(V23_CHANGELOG.ack_reward_lt, 2000);
   assert.equal(V22_CHANGELOG.ack_reward_lt, 1500);
 
@@ -1360,7 +1360,7 @@ test('9. Wiki Sync: 71 commands, #tournament guide, wikiService, 100% read-only 
   const tournCmd = cmds.find((c) => (c.name || c.command) === '/tournament');
   assert.ok(tournCmd, 'Missing /tournament in commands.json');
   const updatesCmd = cmds.find((c) => (c.name || c.command) === '/updates');
-  assert.match(JSON.stringify(updatesCmd), /v2\.4/);
+  assert.match(JSON.stringify(updatesCmd), /v2\.5/);
 
   const guidesJson = JSON.parse(fs.readFileSync(path.join(WIKI_DATA_DIR, 'guides.json'), 'utf8'));
   assert.equal(guidesJson.tournament_showcase?.stages?.length, 30);
@@ -2637,13 +2637,15 @@ test('10. Hotfix Wave Resilience: routerCore 18s/10s/14s + safe error payload, a
     );
     assert.equal(shopMockDb.tables.get('users')[0].linh_thach, 100_000, 'Role update failure must refund LT via injected mock client');
 
-    // Roles read failure refund (trigger strictly after LT has been deducted)
+    // Roles pre-check read failure fails closed BEFORE deducting LT (Ver 2.5 365d cap pre-read)
+    let roleReadCalls = 0;
     shopMockDb.from = (tbl) => {
       const qb = origShopFrom(tbl);
       if (tbl === 'user_roles') {
         const origSel = qb.select.bind(qb);
         qb.select = (cols) => {
-          if (shopMockDb.tables.get('users')[0].linh_thach < 100_000) {
+          roleReadCalls += 1;
+          if (roleReadCalls >= 2) {
             return { eq: () => Promise.resolve({ data: null, error: { message: 'SIMULATED_ROLE_READ_ERR' } }) };
           }
           return origSel(cols);
@@ -2653,9 +2655,9 @@ test('10. Hotfix Wave Resilience: routerCore 18s/10s/14s + safe error payload, a
     };
     await assert.rejects(
       () => buyShopItem(shopTestUid, { category: 'roles', itemId: '1573186019858317422', duration: '7d' }),
-      /Đọc Role thất bại/i,
+      /Kiểm tra kho Role thất bại|Đọc Role thất bại/i,
     );
-    assert.equal(shopMockDb.tables.get('users')[0].linh_thach, 100_000, 'Role read failure must refund LT via injected mock client');
+    assert.equal(shopMockDb.tables.get('users')[0].linh_thach, 100_000, 'Role read failure must never deduct LT via injected mock client');
   } finally {
     __setSupabaseMockForShop(undefined);
   }

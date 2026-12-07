@@ -1,6 +1,6 @@
 /**
  * src/data/aiKnowledgeBase.js
- * Mini-RAG Knowledge Base (Ver 2.2 / Ver 2.3) & Cold/Slay Curated Custom Emotes
+ * Mini-RAG Knowledge Base (Ver 2.5) & Cold/Slay Curated Custom Emotes
  * cho hệ thống Nhiễm Nhiễm — AI Mention.
  */
 
@@ -82,14 +82,14 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
     '[CẢNH GIỚI, LEVEL & WIKI] (/profile, /rank, /exp, /doiqua, /top, /info, /frames, /wiki, /updates):',
     '• 7 Đại Cảnh Giới từ Lv.1→Lv.100 mở dần 1→5 Slot Role; công thức EXP 78*(Lv^1.45) (max 500k), Chat 23–35 EXP/45s, Voice 85–135 EXP/5p.',
     '• /doiqua đổi 1.000 EXP lấy 100 LT (cho phép tụt cấp tới tối thiểu Lv.1). 8 mốc Level Roles: Lv.5 Ảnh/File, Lv.10 Stream, Lv.20 Emoji Nitro & Gia Tộc, Lv.35 Embed, Lv.45 Sticker & Lò #2, Lv.60 Voice Msg, Lv.80 Soundboard, Lv.100 External Sounds.',
-    '• Web Wiki chính thức: https://wiki.thodong.com/ (Codex, /guides/, /glossary/, /commands/ 70 lệnh + @Nhiễm Nhiễm, /quanli/, /cauca/, và /me/ đăng nhập Discord OAuth2 chỉ đọc). Tiểu thư Fuyumi là chủ nhân tối cao sở hữu Cửu Vĩ Hồng Hồ (Hồng Mông Đế Nữ).',
+    '• Web Wiki chính thức: https://wiki.thodong.com/ (Ver 2.5: Codex, /guides/, /glossary/, /commands/ 70 lệnh + @Nhiễm Nhiễm, /quanli/, /cauca/, /me/ OAuth2 chỉ đọc; /updates v2.5 +2.000 LT). Tiểu thư Fuyumi là chủ nhân tối cao sở hữu Cửu Vĩ Hồng Hồ (Hồng Mông Đế Nữ).',
   ].join('\n'),
 
   combat: [
     '[CHIẾN ĐẤU, KHẮC ẤN, TIẾN HÓA & ĐÁ] (/battle, /testbuild, /inv, /enchant, /tienhoa):',
-    '• 3 Loadout (Bộ 1/2/3) đồng bộ /inv, /explorer & Tam Thú; /enchant D→S (+0/+8/+18/+32/+50%, A→S 20% +5% Pity/trượt). Meta: Hyperbolic DEF (K=10.000), Hỗn Độn ×1.20 ST & xuyên 60% DEF, Mệt Mỏi Hồi Máu hiệp 8+ (-8%/hiệp, max -50%), Graze -50%, Thanh Tẩy 10 Debuff.',
-    '• /tienhoa 5 tab: (1) 90 Pet Chân Thần (10 Thần Thoại+80 Tối Thượng, Lv.40 8★+2 Hồng Mông); (2) 30 Vũ Khí (B+ + 2 Binh Tinh+6k LT); (3) 31 Hồn Nguyên (Lv.100 10★+1 Đạo Tinh+5 Hồng Mông+15k LT=70%); (4) Chế Đá; (5) Luyện Đỉnh (20 phôi TT+25k LT, CD 7d).',
-    '• Nguồn Đá: Hồn Nguyên Đạo Tinh (F500/750/1000, Tam Thú F300, T12 /dungeon, /shop_dacbiet); Hồng Mông Tiến Hóa Tinh (Tab 4, Tháp, Quà /pet, /shop_dacbiet — /dungeon 0% Hồng Mông); Chân Thần Binh Tinh (Mảnh Boss F510+, /dungeon, /tournament, /shop_dacbiet — /explorer 0% Binh Tinh).',
+    '• 3 Loadout (Bộ 1/2/3) đồng bộ /inv, /explorer & Tam Thú; /enchant D→S (+0/+8/+18/+32/+50%, A→S 20% +5% Pity). Meta v2.5: DEF (K=10k), Xuyên DEF nhân giảm dần trần 72%, Xuyên Khiên 40/46/52% trần 65%, Hỗn Độn ×1.20 ST, Mệt Mỏi Hồi hiệp 8+ (max -50%), Thanh Tẩy 10 Debuff.',
+    '• /tienhoa 5 tab: (1) 90 Pet Chân Thần (Lv.40 8★+2 Hồng Mông); (2) 30 Vũ Khí (B+ +2 Binh Tinh+6k LT); (3) 31 Hồn Nguyên (Lv.100 10★+1 Đạo Tinh+5 Hồng Mông+15k LT=70%); (4) Chế Đá; (5) Luyện Đỉnh (20 phôi TT+25k LT, CD 7d).',
+    '• Đá: Hồn Nguyên Đạo Tinh (F500/750/1000, 3v3 F300, T12 /dungeon, /shop_dacbiet); Hồng Mông (Tab 4, Tháp, Quà /pet, /shop_dacbiet — /dungeon 0%); Binh Tinh (Mảnh F510+, /dungeon, /tournament, /shop_dacbiet — /explorer 0%).',
   ].join('\n'),
 
   tower: [
@@ -107,18 +107,18 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
 
   cauca_pond: [
     '[CÂU CÁ TIÊN HỒ THÙY ĐIẾU & LINH NGƯ TRÌ] (/cauca, /exchange fish):',
-    '• /cauca: 7 Ngư Trường (Lv.1–100), 40 loài cá (28 hồ + 12 theo 4 Mùa), 4 Mồi, 2 Ngư Lung 6h, 6 Hải Vương (khung +12% EXP/LT), 5 món Tiên Trù, Thủy Cung 6 ô (+1%/ô EXP, Luck, Quán; 0% PvP). Chợ Cá trần 1.200 LT/ngày (dư thành Ngư Phù).',
-    '• Nâng Cần Câu tại /cauca → menu → Ngư Cụ Các (6 bậc): Bậc 1 miễn phí • Bậc 2: 120 NP • Bậc 3: 320 NP • Bậc 4: 700 NP • Bậc 5: 1.400 NP • Bậc 6: 2.600 NP + 6 Vảy Hải Vương.',
-    '• Linh Ngư Trì (Ao nuôi cá 8 ô): mở miễn phí 2 ô (Lv.10 & 5 cá), tối đa 8 ô; 3 loại Cám 165 / 475 / 950 LT (mua /shop, rải trực tiếp trong /cauca — không dùng /use); quá 48h không cho ăn giảm -25%/ngày dẫn tới chết cá (không có Nghỉ Phép).',
-    '• /exchange fish: bán cá nuôi trần 17.800 LT (17.8k) & 120 NP/ngày; cá Ánh Kim bán giá 1.5x.',
+    '• /cauca v2.5: 7 Ngư Trường (Lv.1–100), 40 cá, 4 Mồi, 2 Ngư Lung 6h, 6 Hải Vương (+12% khung), Thủy Cung 6 ô (+1%/ô; 0% PvP). Chợ Cá 1.200 LT/ngày. Đổi 3 mồi bằng Linh Quả tại /exchange (Ngũ Sắc 8, Đan Hương 12, Huyết Long 25 — chung trần 2/ngày); ghim mồi 0 viên tự đổi Linh Quả (giữ Ngư Phù, không tụt mồi dởm).',
+    '• Nâng Cần tại /cauca → Ngư Cụ Các (6 bậc): B1 free • B2: 120 NP • B3: 320 NP • B4: 700 NP • B5: 1.400 NP • B6: 2.600 NP + 6 Vảy Hải Vương.',
+    '• Linh Ngư Trì (8 ô, free 2 ô): 3 Cám 165 / 475 / 950 LT (mua /shop, rải ở /cauca — không /use); >48h bỏ đói -25%/ngày dẫn tới chết cá (không Nghỉ Phép).',
+    '• /exchange fish: bán cá nuôi trần 17.800 LT (17.8k) & 120 NP/ngày; cá Ánh Kim 1.5x.',
   ].join('\n'),
 
   quanli: [
     '[PHỐ THƯƠNG MẠI TIÊN GIỚI /QUANLI]:',
-    '• Tối đa 4 ô quán (Lv.5/20/45/70) từ 12 Quán theo 4 Mùa (7 ngày/mùa), nâng Hiệu Suất/Danh Tiếng/Sức Chứa & xếp Pet dự bị theo 231 khẩu vị.',
-    '• Bảo Dưỡng: hao 25%/ngày (đóng băng khi Nghỉ Phép), giữ 90–100% thưởng +3% LT & +5% VIP. Ca Trực Vàng (6/ngày, CD 30p): Đứng Bếp (+30% LT/h), Khách Quý (+20đ Thiện Cảm), Quảng Bá (lượt đầu free, sau 15 Linh Quả, +35% Khách & +10% VIP).',
-    '• HĐ Tuần "Hoạt động thương mại /quanli" tính đủ 5 thao tác thủ công (Thu tiền, Ca Trực Vàng, Tiếp tế 24h, Bảo dưỡng, Nạp Ví Bé) + tự động cấp ví qua nửa đêm.',
-    '• Quỹ Khóa 30k LT (V2.0) chỉ cho Pet Chính tiêu vặt trước Ví Bé & cấm rút — khác hẳn Thẻ Tẩy Trần Dung Luyện (30k LT /shop xóa CD 7 ngày Tab 5 /tienhoa). Độ Khó Chịu chỉ tính Pet Chính (+34%/ngày khi 0 LT; tạm dừng khi Nghỉ Phép / /explorer / Trọng Thương).',
+    '• Tối đa 4 ô quán (Lv.5/20/45/70) từ 12 Quán theo 4 Mùa (7d/mùa), nâng Hiệu Suất/Danh Tiếng/Sức Chứa & xếp Pet dự bị theo 231 khẩu vị.',
+    '• Sức Chứa (C) PA A (v2.5): hao mòn 25%→15%/ngày (-40% ở C=10), bỏ phí sửa/đổi quán theo C, mỗi bậc +8% Tip VIP (max +72%), +0.35% VIP (max +3.15%), +10% EXP/Bond Pet phụ (max +90%), +0.35 điểm Hạng. Ca Trực (6/d, CD 30p): Đứng Bếp (+30% LT/h), Khách Quý (+20 Bond), Quảng Bá (free rồi 15 Linh Quả).',
+    '• HĐ Tuần "Hoạt động thương mại /quanli" tính đủ 5 thao tác thủ công (Thu tiền, Ca Trực, Tiếp tế 24h, Bảo dưỡng, Nạp Ví Bé) + cấp ví qua đêm.',
+    '• Quỹ Khóa 30k LT chỉ cho Pet Chính tiêu vặt & cấm rút — khác Thẻ Tẩy Trần (30k LT /shop xóa CD 7d Tab 5 /tienhoa). Độ Khó Chịu (+34%/d khi 0 LT) tạm dừng khi Nghỉ Phép / /explorer / Trọng Thương.',
   ].join('\n'),
 
   farm_alchemy_vein: [
@@ -139,7 +139,7 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
   roles: [
     '[65 ROLE QUYỀN NĂNG, BUFF MỚI & CHIẾT HẠN 2:1] (/roles, /roll loai:role, /shop, /shop_dacbiet, /use):',
     '• 65 Role (0 role 0% buff): 5 Chí Tôn (0.03% cố định, bỏ mốc 7d: 45% 30d/30% 60d/20% 90d/5% VV), 8 Thần Thoại (0.57%), 12 Tiên (14%), 16 Linh (25%), 24 Phàm (60.4% & bán lẻ /shop).',
-    '• Buff thực chiến: EXP (Chat/Voice//job), Daily LT, farmLtPct (trần +75% thu hoạch /farm), quanliLtPct (trần +60% /quanli), explorerLtPct (trần +60% /explorer), Chiến Lực Pet (tới +42%), giảm Shop -25% & /roll -20%; trần cộng dồn thời hạn Role 365 ngày.',
+    '• Buff thực chiến v2.5: EXP, Daily LT, farmLtPct (trần +75%; /exchange gói LT phẳng 500 LT), quanliLtPct (trần +60%), explorerLtPct (trần +60%), Chiến Lực Pet (+42%), giảm Shop -25% & /roll -20%; trần cộng dồn thời hạn Role 365 ngày (dư tự rã LT).',
     '• Hub /roles (1–5 Slot): Đeo/Tháo nhanh & Chiết Hạn Đổi Role Cùng Cấp 2:1 (từ 14 ngày trở lên, không áp dụng Vĩnh Viễn, tính chuẩn theo giờ, Chuyển hẳn 100% tự đổi ô Discord).',
     '• Hộp Role Chí Tôn 30 Ngày (120 TT, 1/tuần, chặn nếu đủ 5/5 VV) mua tại /shop_dacbiet mở bằng /use.',
   ].join('\n'),

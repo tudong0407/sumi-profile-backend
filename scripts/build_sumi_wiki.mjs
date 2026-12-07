@@ -1023,7 +1023,7 @@ function buildFishingData(resolveR2) {
   }
 
   return {
-    version: '2.4',
+    version: '2.5',
     banner_url: bannerUrl,
     rules: {
       daily_casts: FISHING_DAILY_CASTS,
@@ -1126,8 +1126,8 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash) {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="sumi-wiki-v" content="${dataHash}">
-  <title>SuMi Codex Ver 2.4 — Thư Viện Linh Thú, Pháp Bảo &amp; Lãnh Địa</title>
-  <meta name="description" content="Từ điển tra cứu toàn diện 231 Linh Thú, 304 Pháp Bảo, 204 Linh Vực / Thần Thức / Thần Cảnh, 65 Role Quyền Năng, Tiên Phủ Cá Nhân /me và Phố Thương Nghiệp /quanli của SuMi Ver 2.4.">
+  <title>SuMi Codex Ver 2.5 — Thư Viện Linh Thú, Pháp Bảo &amp; Lãnh Địa</title>
+  <meta name="description" content="Từ điển tra cứu toàn diện 231 Linh Thú, 304 Pháp Bảo, 204 Linh Vực / Thần Thức / Thần Cảnh, 65 Role Quyền Năng, Tiên Phủ Cá Nhân /me và Phố Thương Nghiệp /quanli của SuMi Ver 2.5.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
@@ -1142,7 +1142,7 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash) {
         <span class="brand-crest" id="brand-crest-slot" aria-hidden="true"></span>
         <span class="brand-text">
           <strong>SuMi Codex</strong>
-          <small>Ver 2.4 Portal</small>
+          <small>Ver 2.5 Portal</small>
         </span>
       </a>
       <nav class="main-nav" aria-label="Điều hướng chính">
@@ -1422,6 +1422,10 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash) {
           <option value="common">Phàm Phẩm (24)</option>
         </select>
       </div>
+      <div class="roles-v25-rules-bar" role="note" aria-label="Quy tắc Role Ver 2.5">
+        <span><strong>Trần Buff Kinh Tế (v2.5):</strong> Farm LT tối đa <code>+75%</code> • Phố /quanli tối đa <code>+60%</code> • Thám Hiểm tối đa <code>+60%</code></span>
+        <span><strong>Trần Tích Lũy Thời Hạn:</strong> Tối đa <code>365 ngày</code> / Role có hạn (phần vượt trần tự động rã sang Linh Thạch) &bull; Đổi gói LT <code>/exchange</code> phẳng <code>500 LT</code></span>
+      </div>
       <div class="filter-summary" id="roles-summary"></div>
       <div id="roles-grid" class="portal-grid"></div>
     </section>
@@ -1503,8 +1507,8 @@ function buildQuanliHtml(cssHash, jsHash, dataHash) {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="sumi-wiki-v" content="${dataHash}">
-  <title>Phố Thương Nghiệp /quanli — SuMi Codex Ver 2.4</title>
-  <meta name="description" content="Cẩm nang 4 Mùa &amp; Xu Hướng Tuần, Ca Trực Vàng Chủ Quán 6 ca/ngày, 12 Quán Thương Mại, 5 Hạng Quán, Khẩu Vị 231 Linh Thú và Máy Tính ROI SuMi Ver 2.4.">
+  <title>Phố Thương Nghiệp /quanli — SuMi Codex Ver 2.5</title>
+  <meta name="description" content="Cẩm nang 4 Mùa &amp; Xu Hướng Tuần, Ca Trực Vàng Chủ Quán 6 ca/ngày, Trục Sức Chứa (C) PA A, 12 Quán Thương Mại, 5 Hạng Quán, Khẩu Vị 231 Linh Thú và Máy Tính ROI SuMi Ver 2.5.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
@@ -1519,7 +1523,7 @@ function buildQuanliHtml(cssHash, jsHash, dataHash) {
     <section class="hero-strip">
       <div class="hero-copy">
         <h1>Phố Thương Nghiệp Tiên Giới</h1>
-        <p>Hệ thống 12 Quán theo 4 Mùa &amp; Xu Hướng Tuần, Ca Trực Vàng Chủ Quán 6 ca/ngày, 5 Hạng Quán NPC, Bảo Dưỡng 5 Bậc, Ví Bé 10p ân hạn, Khẩu Vị 231 Linh Thú và Máy Tính ROI Ver 2.4.</p>
+        <p>Hệ thống 12 Quán theo 4 Mùa &amp; Xu Hướng Tuần, Ca Trực Vàng Chủ Quán 6 ca/ngày, Trục Sức Chứa (C) Phương Án A (-40% hỏng quán, bỏ phí sửa/đổi theo C, +72% Tip &amp; +3.15% VIP), 5 Hạng Quán NPC, Khẩu Vị 231 Linh Thú và Máy Tính ROI Ver 2.5.</p>
       </div>
     </section>
 
@@ -1540,7 +1544,7 @@ function buildQuanliHtml(cssHash, jsHash, dataHash) {
 
     <section class="ql-section portal-card">
       <div class="section-head">
-        <h2>0. Bảo Dưỡng Quán 5 Bậc, Ví Bé &amp; 10p Hoàn Trả Miễn Phí (Ver 2.4)</h2>
+        <h2>0. Bảo Dưỡng Quán 5 Bậc, Trục Sức Chứa (C) PA A, Ví Bé &amp; 10p Hoàn Trả (Ver 2.5)</h2>
       </div>
       <div id="ql-maintenance-table"></div>
       <div id="ql-wallet-rules"></div>
@@ -1616,7 +1620,7 @@ function buildQuanliHtml(cssHash, jsHash, dataHash) {
 
     <section class="ql-section">
       <div class="section-head">
-        <h2>5. Máy Tính Lợi Nhuận &amp; Hoàn Vốn (ROI) Ver 2.4</h2>
+        <h2>5. Máy Tính Lợi Nhuận &amp; Hoàn Vốn (ROI) Ver 2.5</h2>
       </div>
       <div class="roi-panel">
         <div class="roi-controls">
@@ -1678,8 +1682,8 @@ function buildCaucaHtml(cssHash, jsHash, dataHash) {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="sumi-wiki-v" content="${dataHash}">
-  <title>Tiên Hồ Thùy Điếu /cauca — Ngư Phổ 40 Loài, Hải Vương, Tiên Trù &amp; Linh Ngư Trì | SuMi Wiki Ver 2.4</title>
-  <meta name="description" content="Cẩm nang toàn diện Tiên Hồ Thùy Điếu (/cauca) SuMi Ver 2.4: 7 Ngư Trường, 40 loài cá (28 cố định + 12 đặc sản 4 Mùa), 6 Cần Câu, 4 Mồi Câu, 6 Thủy Quái Hải Vương, 5 Món Tiên Trù, Bể Thủy Cung 6 ô và Hồ Nuôi Cá Linh Ngư Trì 8 Ô.">
+  <title>Tiên Hồ Thùy Điếu /cauca — Ngư Phổ 40 Loài, Hải Vương, Tiên Trù &amp; Linh Ngư Trì | SuMi Wiki Ver 2.5</title>
+  <meta name="description" content="Cẩm nang toàn diện Tiên Hồ Thùy Điếu (/cauca) SuMi Ver 2.5: 7 Ngư Trường, 40 loài cá, 6 Cần Câu, 4 Mồi (đổi 3 mồi bằng Linh Quả tại /exchange + tự đổi Linh Quả bảo vệ Ngư Phù), 6 Hải Vương, 5 Món Tiên Trù và Linh Ngư Trì 8 Ô.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
@@ -1707,7 +1711,8 @@ function buildCaucaHtml(cssHash, jsHash, dataHash) {
       <div id="cauca-tools" class="portal-grid grid-cols-3" style="margin-bottom:16px"></div>
       <h3 style="margin:0 0 10px;font-size:1rem">6 Bậc Cần Câu (Thanh Trúc -&gt; Hỗn Độn Thần Điếu)</h3>
       <div id="cauca-rods" class="portal-grid grid-cols-3" style="margin-bottom:18px"></div>
-      <h3 style="margin:0 0 10px;font-size:1rem">4 Loại Mồi Câu Tiên Hồ</h3>
+      <h3 style="margin:0 0 10px;font-size:1rem">4 Loại Mồi Câu Tiên Hồ (Ver 2.5: Đổi Linh Quả tại /exchange &amp; Tự Đổi Khi Ghim Mồi)</h3>
+      <p class="portal-muted" style="margin:0 0 12px;font-size:13px">Từ <strong>Ver 2.5</strong>, cả 3 loại mồi đặc biệt đều đổi trực tiếp bằng Linh Quả <code>/farm</code> tại <code>/exchange</code> (<strong>Ngũ Sắc 8</strong> • <strong>Đan Hương 12</strong> • <strong>Huyết Long 25 Linh Quả</strong>, dùng chung trần <code>2/ngày</code> Huyết Long). Khi hết mồi trong túi, <code>/cauca</code> vẫn giữ ghim mồi đang chọn và tự đổi 1 viên bằng Linh Quả (bảo vệ tuyệt đối <strong>Ngư Phù</strong> để nâng Cần Câu) — nếu thiếu nguyên liệu sẽ dừng an toàn thay vì tự tụt về mồi thường.</p>
       <div id="cauca-baits" class="portal-grid grid-cols-4"></div>
     </section>
 
