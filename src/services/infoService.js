@@ -342,21 +342,22 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
         color: isHnForm || p.rarity_key === 'supreme' ? '#ec4899' : p.rarity_key === 'mythic' ? '#f59e0b' : p.rarity_key === 'epic' ? '#a855f7' : p.rarity_key === 'rare' ? '#3b82f6' : '#94a3b8',
         image_url: imgEndpoint,
         footer: '',
+        genesis: isHnForm ? genesisMeta : null,
       };
     };
 
     const formMap = {};
     const baseView = buildPetFormPayload('base');
-    formMap.base = { title: baseView.title, description: baseView.description, footer: baseView.footer, image_url: baseView.image_url };
+    formMap.base = { title: baseView.title, description: baseView.description, footer: baseView.footer, image_url: baseView.image_url, genesis: null };
     let evoView = null;
     if (evoMeta) {
       evoView = buildPetFormPayload('evo');
-      formMap.evo = { title: evoView.title, description: evoView.description, footer: evoView.footer, image_url: evoView.image_url };
+      formMap.evo = { title: evoView.title, description: evoView.description, footer: evoView.footer, image_url: evoView.image_url, genesis: null };
     }
     let hnView = null;
     if (hnMeta) {
       hnView = buildPetFormPayload('hn');
-      formMap.hn = { title: hnView.title, description: hnView.description, footer: hnView.footer, image_url: hnView.image_url };
+      formMap.hn = { title: hnView.title, description: hnView.description, footer: hnView.footer, image_url: hnView.image_url, genesis: hnView.genesis };
     }
     const activeView = activeForm === 'hn' && hnView ? hnView : (activeForm === 'evo' && evoView ? evoView : baseView);
 
@@ -377,6 +378,7 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
       color: activeView.color,
       image_url: activeView.image_url,
       footer: activeView.footer,
+      genesis: activeView.genesis || null,
       forms: formMap,
     };
   }

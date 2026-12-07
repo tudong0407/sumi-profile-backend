@@ -408,7 +408,7 @@ test('6. 3-Tier Memory, reply_to lookup, Fuyumi priority slots, cooldown, resetA
       username: 'Tester',
       channelId: 'ch_reply_bot',
       messageId: 'm_r_1',
-      message: 'thức ăn giá bao nhiêu?',
+      message: '<@916469360401453067> thức ăn giá bao nhiêu?',
       replyContent: '916469360401453067',
     },
     { apiKey: 'test-key-123', fetchImpl: replyFakeFetch, now: () => nowMs + 20000, awaitMemoryHook: true },
@@ -424,7 +424,7 @@ test('6. 3-Tier Memory, reply_to lookup, Fuyumi priority slots, cooldown, resetA
       username: 'Tester',
       channelId: 'ch_empty_reply',
       messageId: 'm_r_2',
-      message: 'nói tiếp đi',
+      message: '<@916469360401453067> nói tiếp đi',
       replyToUserId: '916469360401453067',
     },
     { apiKey: 'test-key-123', fetchImpl: replyFakeFetch, now: () => nowMs + 25000, awaitMemoryHook: true },
@@ -439,7 +439,7 @@ test('6. 3-Tier Memory, reply_to lookup, Fuyumi priority slots, cooldown, resetA
       username: 'Tester',
       channelId: 'ch_empty_reply_user',
       messageId: 'm_r_3',
-      message: 'ý bạn sao',
+      message: '<@916469360401453067> ý bạn sao',
       replyToUserId: '777777777777777777',
     },
     { apiKey: 'test-key-123', fetchImpl: replyFakeFetch, now: () => nowMs + 30000, awaitMemoryHook: true },
@@ -516,7 +516,7 @@ test('7. Express routes /api/ai/mention & /api/ai/reset-memory work without requ
     const okMention = await origFetch(`http://127.0.0.1:${port}/api/ai/mention`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-api-key': 'test-backend-secret' },
-      body: JSON.stringify({ userId: '888888888888888888', channelId: 'c1', message: 'chào bé' }),
+      body: JSON.stringify({ userId: '888888888888888888', channelId: 'c1', message: '<@916469360401453067> chào bé' }),
     });
     assert.equal(okMention.status, 200);
     const mentionJson = await okMention.json();
@@ -533,7 +533,7 @@ test('7. Express routes /api/ai/mention & /api/ai/reset-memory work without requ
       body: JSON.stringify({
         userId: '777777777777777777',
         channelId: 'c_http_reply',
-        message: 'tiếp',
+        message: '<@916469360401453067> tiếp',
         replyToUserId: '916469360401453067',
       }),
     });
@@ -549,7 +549,7 @@ test('7. Express routes /api/ai/mention & /api/ai/reset-memory work without requ
       body: JSON.stringify({
         userId: '777777777777777778',
         channelId: 'c_http_reply_snake',
-        message: 'ừ',
+        message: '<@!916469360401453067> ừ',
         reply_to_user_id: '916469360401453067',
       }),
     });

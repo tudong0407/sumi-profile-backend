@@ -32,6 +32,7 @@ import {
 } from '../data/catalog.js';
 import { V14_EXPLORER_MAPS } from '../data/v14ExpansionCatalog.js';
 import { LATEST_VERSION } from '../data/changelogs.js';
+import { getGenesisSkillMeta } from './battleEngine/genesisEngine.js';
 import {
   em,
   tierEmoji,
@@ -1640,6 +1641,9 @@ export async function getWikiPetDetail(petType, options = {}) {
   const effectiveEvoData = isHnForm && evoData
     ? { ...evoData, ultimate: evoData.ultimate ? upgradeHonNguyenUltimateDef(evoData.ultimate) : null }
     : evoData;
+  const genesisMeta = isHnForm
+    ? getGenesisSkillMeta({ petType: pet.pet_type, isHonNguyen: true, isEvolved: true })
+    : null;
 
   const evoHint = canToggleForm && !isEvoForm && !isHnForm && evoData
     ? `${tierEmoji('evolved_supreme')} **Tiến Hóa (\`/tienhoa\`):** **${evoData.evolved_name}** *(Bấm nút bên dưới để xem Splash & Ultimate)*`
@@ -1652,6 +1656,9 @@ export async function getWikiPetDetail(petType, options = {}) {
   const descriptionLines = [
     `• **Mã ID:** \`${pet.pet_type}\` • **Xuất trận:** \`/linhthu hanh_dong:active linh_thu:${pet.pet_type}\``,
   ];
+  if (genesisMeta) {
+    descriptionLines.push(`• ${tierEmoji('hon_nguyen')} **Thần Kỹ Sáng Thế:** **${genesisMeta.name}** — *${genesisMeta.desc}*`);
+  }
   if (evoHint) descriptionLines.push(evoHint);
   if (ownerMentionLine) descriptionLines.push(ownerMentionLine);
 
@@ -1688,6 +1695,7 @@ export async function getWikiPetDetail(petType, options = {}) {
       current_owner: currentOwner,
       owner_label: pet.is_unique ? (currentOwner ? currentOwner.username : 'Chưa có chủ sở hữu') : null,
       evo_data: effectiveEvoData,
+      genesis: genesisMeta,
       image_url: imageUrl,
     },
     embed: {

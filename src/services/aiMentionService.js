@@ -105,6 +105,13 @@ function foldVietnameseText(raw) {
     .trim();
 }
 
+export function hasExplicitBotMention(rawContent, botId = NHIEM_NHIEM_BOT_ID) {
+  const text = String(rawContent ?? '');
+  if (!text) return false;
+  const cleanBotId = String(botId || NHIEM_NHIEM_BOT_ID).replace(/[^0-9]/g, '') || NHIEM_NHIEM_BOT_ID;
+  return new RegExp(`<@!?${cleanBotId}>`).test(text);
+}
+
 export function stripBotMention(rawMessage) {
   return String(rawMessage || '')
     .replace(/<@!?916469360401453067>/g, ' ')
@@ -817,12 +824,17 @@ export async function resetAiMemory(userId, opts = {}) {
     : 'Xong rồi. Toàn bộ ký ức đối thoại riêng của ngươi đã bị xóa trắng. <:fox_SilvervaleCool:1571059509642919966>';
 
   return {
+    ok: true,
     success: true,
+    ignore: false,
+    should_reply: true,
     user_id: cleanId,
     reset_performed: true,
     thinking_level: 'none',
+    model: 'memory_reset',
     model_used: 'memory_reset',
     used_search: false,
+    reply_content: clampDiscordEmotes(rawConfirm, { min: 1, max: 2 }),
     reply: clampDiscordEmotes(rawConfirm, { min: 1, max: 2 }),
   };
 }
@@ -831,18 +843,43 @@ export async function resetAiMemory(userId, opts = {}) {
  * Điểm xử lý chính cho POST /api/ai/mention.
  */
 export async function handleAiMention(payload = {}, opts = {}) {
+  const rawMessage = String(payload.raw_message ?? payload.message ?? payload.content ?? '').trim();
+  const requireExplicitMention = opts.requireExplicitMention !== false;
+  if (requireExplicitMention && !hasExplicitBotMention(rawMessage)) {
+    return {
+      ok: true,
+      success: true,
+      ignore: true,
+      should_reply: false,
+      reply_content: '__IGNORE__',
+      reply: '__IGNORE__',
+      model: 'ignored',
+      model_used: 'ignored',
+      thinking_level: 'none',
+      used_search: false,
+      reset_performed: false,
+      reason: 'no_explicit_bot_mention',
+    };
+  }
+
   const nowFn = typeof opts.now === 'function' ? opts.now : () => Date.now();
   const nowMs = nowFn();
   const nowIso = new Date(nowMs).toISOString();
 
   const userId = sanitizeUserId(payload.userId || payload.user_id || '');
   if (!userId) {
+    const errReply = clampDiscordEmotes('Thiếu định danh người gọi. <:fox_SilvervaleCool:1571059509642919966>', { min: 1, max: 2 });
     return {
+      ok: false,
       success: false,
+      ignore: false,
+      should_reply: true,
       status: 400,
       error: 'INVALID_USER_ID',
-      reply: clampDiscordEmotes('Thiếu định danh người gọi. <:fox_SilvervaleCool:1571059509642919966>', { min: 1, max: 2 }),
+      reply_content: errReply,
+      reply: errReply,
       thinking_level: 'none',
+      model: 'none',
       model_used: 'none',
       used_search: false,
       reset_performed: false,
@@ -854,7 +891,6 @@ export async function handleAiMention(payload = {}, opts = {}) {
   const channelId = String(payload.channelId || payload.channel_id || 'unknown').trim() || 'unknown';
   const messageId = payload.messageId || payload.message_id ? String(payload.messageId || payload.message_id).trim() : null;
   const replyToMessageId = payload.replyToMessageId || payload.reply_to_message_id ? String(payload.replyToMessageId || payload.reply_to_message_id).trim() : null;
-  const rawMessage = String(payload.message ?? payload.content ?? '').trim();
   const cleanedMessage = stripBotMention(rawMessage);
   const { resolvedReplyToUserId: replyToUserId, cleanReplyContent: replyContent } = normalizeReplyInputs({
     replyToUserId: payload.replyToUserId ?? payload.reply_to_user_id,
@@ -872,12 +908,18 @@ export async function handleAiMention(payload = {}, opts = {}) {
     const lastTs = userCooldownMap.get(userId) || 0;
     const elapsed = nowMs - lastTs;
     if (lastTs > 0 && elapsed < AI_MENTION_COOLDOWN_MS) {
+      const cdReply = clampDiscordEmotes('Bình tĩnh, đừng vội vã gọi liên tiếp như vậy. Chờ một nhịp rồi nói tiếp. <a:fox_SilvervaleAnimeGlasses:1571059663842185227>', { min: 1, max: 2 });
       return {
+        ok: true,
         success: true,
+        ignore: false,
+        should_reply: true,
         rate_limited: true,
         cooldown_remaining_ms: AI_MENTION_COOLDOWN_MS - elapsed,
-        reply: clampDiscordEmotes('Bình tĩnh, đừng vội vã gọi liên tiếp như vậy. Chờ một nhịp rồi nói tiếp. <a:fox_SilvervaleAnimeGlasses:1571059663842185227>', { min: 1, max: 2 }),
+        reply_content: cdReply,
+        reply: cdReply,
         thinking_level: 'none',
+        model: 'cooldown',
         model_used: 'cooldown',
         used_search: false,
         reset_performed: false,
@@ -935,11 +977,17 @@ export async function handleAiMention(payload = {}, opts = {}) {
     const missingReply = isFuyumi
       ? 'Tiểu thư ơi, khóa trí tuệ backend hiện chưa được nạp nên em tạm chưa kết nối được. <:ui_crown_king:1574471981275811850> <:fox_SilvervaleLove:1571059627968172054>'
       : 'Hệ thống tư duy tạm thời ngoại tuyến, lát nữa quay lại sau. <:fox_SilvervaleCool:1571059509642919966>';
+    const missingClamped = clampDiscordEmotes(missingReply, { min: 1, max: 2 });
     return {
+      ok: true,
       success: true,
+      ignore: false,
+      should_reply: true,
       fallback_used: true,
-      reply: clampDiscordEmotes(missingReply, { min: 1, max: 2 }),
+      reply_content: missingClamped,
+      reply: missingClamped,
       thinking_level: thinkingLevel,
+      model: 'fallback_no_key',
       model_used: 'fallback_no_key',
       used_search: false,
       reset_performed: false,
@@ -959,11 +1007,17 @@ export async function handleAiMention(payload = {}, opts = {}) {
     const errReply = isFuyumi
       ? 'Tiểu thư thứ lỗi, luồng suy luận vừa chập chờn một nhịp. Người nhắc lại giúp em nhé. <a:su_sakura:1573411580366815302> <:fox_SilvervaleLove:1571059627968172054>'
       : 'Mạng linh thức vừa gián đoạn, thử hỏi lại sau một nhịp. <:fox_SilvervaleCool:1571059509642919966>';
+    const errClamped = clampDiscordEmotes(errReply, { min: 1, max: 2 });
     return {
+      ok: true,
       success: true,
+      ignore: false,
+      should_reply: true,
       fallback_used: true,
-      reply: clampDiscordEmotes(errReply, { min: 1, max: 2 }),
+      reply_content: errClamped,
+      reply: errClamped,
       thinking_level: thinkingLevel,
+      model: aiRes.modelUsed,
       model_used: aiRes.modelUsed,
       used_search: false,
       reset_performed: false,
@@ -999,9 +1053,14 @@ export async function handleAiMention(payload = {}, opts = {}) {
   }
 
   return {
+    ok: true,
     success: true,
+    ignore: false,
+    should_reply: true,
+    reply_content: cleanReply,
     reply: cleanReply,
     thinking_level: thinkingLevel,
+    model: aiRes.modelUsed,
     model_used: aiRes.modelUsed,
     used_search: aiRes.usedSearch,
     reset_performed: false,

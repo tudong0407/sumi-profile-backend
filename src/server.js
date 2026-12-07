@@ -6,6 +6,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { getProfileData, sanitizeUserId, isUnresolvedBotGhostVar } from './services/profileService.js';
+import { getGenesisSkillMeta } from './services/battleEngine/genesisEngine.js';
 import {
   getWikiData,
   getWikiCatalogSummary,
@@ -1175,14 +1176,17 @@ function buildPetFormRenderData(pet, form = 'base') {
     const upgradedEvoMeta = evoMeta
       ? { ...evoMeta, ultimate: evoMeta.ultimate ? upgradeHonNguyenUltimateDef(evoMeta.ultimate) : null }
       : null;
+    const genesisMeta = getGenesisSkillMeta({ petType: pet.pet_type, isHonNguyen: true, isEvolved: true });
     return {
       ...pet,
+      requested_form: 'hn',
       is_evolved: true,
       is_hon_nguyen: true,
       pet_name: hnMeta.hon_nguyen_name,
       rarity: 'Tối Thượng Hồn Nguyên',
       display_rarity_key: 'hon_nguyen',
       evo_data: upgradedEvoMeta,
+      genesis: genesisMeta,
       image_file: hnMeta.hn_image_file || evoMeta?.evo_image_file || pet.image_file,
       base_atk: baseAtk,
       base_def: baseDef,
@@ -6506,34 +6510,49 @@ app.post('/api/tournament/cashout', requireBackendApiKey, requireUpdateAck, asyn
 app.post('/api/ai/mention', requireBackendApiKey, async (req, res) => {
   try {
     const b = req.body || {};
+    const rawMsg = getCleanParam(b.raw_message, b.message) || getCleanParam(b.content, '') || '';
     const result = await handleAiMention({
       userId: getCleanParam(b.userId, b.user_id) || '',
       username: getCleanParam(b.username, b.authorName) || getCleanParam(b.author_name),
       channelId: getCleanParam(b.channelId, b.channel_id) || '',
       messageId: getCleanParam(b.messageId, b.message_id),
-      message: getCleanParam(b.message, b.content) || '',
+      raw_message: rawMsg,
+      message: rawMsg,
       replyToMessageId: getCleanParam(b.replyToMessageId, b.reply_to_message_id),
       replyToUserId: getCleanParam(b.replyToUserId, b.reply_to_user_id),
       replyContent: getCleanParam(b.replyContent, b.reply_content) || '',
       replyAuthor: getCleanParam(b.replyAuthor, b.reply_author) || '',
     });
     const status = result?.status && Number.isInteger(result.status) ? result.status : 200;
+    const replyText = String(result?.reply_content ?? result?.reply ?? '');
     return res.status(status).json({
+      ok: Boolean(result?.ok ?? result?.success),
       success: Boolean(result?.success),
-      reply: String(result?.reply || ''),
+      ignore: Boolean(result?.ignore),
+      should_reply: result?.should_reply !== undefined ? Boolean(result.should_reply) : !result?.ignore,
+      reply_content: replyText,
+      reply: String(result?.reply ?? replyText),
       thinking_level: result?.thinking_level || 'medium',
-      model_used: result?.model_used || 'none',
+      model: result?.model || result?.model_used || 'none',
+      model_used: result?.model_used || result?.model || 'none',
       used_search: Boolean(result?.used_search),
       reset_performed: Boolean(result?.reset_performed),
+      ...(result?.reason ? { reason: result.reason } : {}),
       ...(result?.rate_limited ? { rate_limited: true } : {}),
       ...(result?.error ? { error: result.error } : {}),
     });
   } catch (err) {
     console.error('[Server] /api/ai/mention error:', err);
+    const errReply = 'Hệ thống tư duy vừa gián đoạn một nhịp, thử gọi lại sau. <:fox_SilvervaleCool:1571059509642919966>';
     return res.status(200).json({
+      ok: false,
       success: false,
-      reply: 'Hệ thống tư duy vừa gián đoạn một nhịp, thử gọi lại sau. <:fox_SilvervaleCool:1571059509642919966>',
+      ignore: false,
+      should_reply: true,
+      reply_content: errReply,
+      reply: errReply,
       thinking_level: 'none',
+      model: 'error_fallback',
       model_used: 'error_fallback',
       used_search: false,
       reset_performed: false,

@@ -56,6 +56,9 @@ const TARGET_USER_ID_LOOKAHEAD = '(?=[\\s\\S]*(?:<@!?(?!916469360401453067)[0-9]
 const TARGET_EXTRACT_EXACT_SAFE = '^[\\s\\S]*?(?:<@!?(?!916469360401453067|757091869183311872)([0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]?[0-9]?[0-9]?)>|\\b(?!916469360401453067|757091869183311872)([0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]?[0-9]?[0-9]?)\\b)[\\s\\S]*$';
 const TARGET_EXTRACT_ALLOW_FUYUMI = '^[\\s\\S]*?(?:<@!?(?!916469360401453067)([0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]?[0-9]?[0-9]?)>|\\b(?!916469360401453067)([0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]?[0-9]?[0-9]?)\\b)[\\s\\S]*$';
 
+export const EXPLICIT_BOT_MENTION_PATTERN = `<@!?${BOT_ID}>`;
+export const IGNORE_SENTINEL_PATTERN = '^__IGNORE__$';
+
 // All patterns strictly <= 500 chars, zero {m,n} braces, compile cleanly via new RegExp(s.trim(), 'i')
 export const MOD_COMMAND_REGEXES = Object.freeze({
   reset_memory: '(?:^|\\s)(?:reset\\s*(?:memory|bộ\\s*nhớ|ký\\s*ức|não|tâm\\s*trí)|(?:xóa|xoá|làm\\s*mới|tẩy\\s*trắng|quên\\s*hết)\\s*(?:bộ\\s*nhớ|ký\\s*ức|nhớ|não|tâm\\s*trí|chuyện\\s*cũ)|quên\\s*(?:đi|hết\\s*đi|chuyện\\s*cũ))(?:\\s|$|[!.?~])',
@@ -363,15 +366,30 @@ export function buildUpgradedAiMentionEvent(liveEvent) {
   let els = cloneJson(JSON.parse(rawJson));
 
   // 1. Gỡ các node cũ chết / leak key / 401 / fake wait / bracket stripper / old AI chains
+  // Đồng thời gỡ các node đã tạo bởi v2.3/v2.5 để buildUpgradedAiMentionEvent luôn idempotent 100% trên cả backup lẫn live tree
   const obsoleteNodeIds = [
     'act_tier0b_fetch_msg',
     'cond_tier0b_reply_guard',
     'conChild_tier0b_bot_nonplain_reply',
     '$else_tier0b_allow',
     'act_fuyumi_reset_mem_var',
+    'act_fuyumi_reset_api',
+    'cond_fuyumi_reset_fb',
+    'conChild_fuyumi_reset_fb_err',
+    '$else_fuyumi_reset_ok',
     'act_fuyumi_reset_mem_confirm',
+    'act_fuyumi_reset_send_ok',
+    'cond_fuyumi_is_warn',
+    'conChild_fuyumi_warn_true',
+    '$else_fuyumi_not_warn',
+    'act_warn_extract_id',
+    'act_warn_confirm_ok',
     'act_fuyumi_wait_ai',
     'act_fuyumi_api_gemini',
+    'act_fuyumi_ai_api',
+    'cond_fuyumi_check_ignore',
+    'conChild_fuyumi_ignore_stop',
+    '$else_fuyumi_not_ignore',
     'act_fuyumi_extract_ai',
     'act_fuyumi_sanitize_emotes',
     'cond_fuyumi_check_fallback',
@@ -381,8 +399,14 @@ export function buildUpgradedAiMentionEvent(liveEvent) {
     'act_fuyumi_send_ai',
     'act_fuyumi_update_context',
     'conChild_other_c2a_true',
+    'conChild_other_c2a_user_mod',
+    'conChild_other_c2a_chan_mod',
     'act_other_wait_ai',
     'act_other_api_gemini',
+    'act_other_ai_api',
+    'cond_other_check_ignore',
+    'conChild_other_ignore_stop',
+    '$else_other_not_ignore',
     'act_other_extract_ai',
     'act_other_sanitize_emotes',
     'cond_other_check_fallback',
@@ -393,7 +417,17 @@ export function buildUpgradedAiMentionEvent(liveEvent) {
   ];
   els = removeNodesAndEdges(els, obsoleteNodeIds);
 
+  // 1b. Ver 2.5 Hotfix: Siết cond_tier0_mention CHỈ kiểm tra {event_message_content} khớp tag tường minh <@!?916469360401453067>
+  // Loại bỏ hoàn toàn {event_message_reply_to} & bare 916469360401453067 để không tự reply khi user Reply kết quả slash command!
+  const tier0CondNode = els.find((e) => !e.source && e.id === 'cond_tier0_mention');
+  if (tier0CondNode?.data?.data) {
+    tier0CondNode.data.data.base_value = '{event_message_content}';
+    tier0CondNode.data.data.validated = true;
+  }
+  updateNodePattern(els, 'conChild_tier0_mention_true', EXPLICIT_BOT_MENTION_PATTERN);
+
   // Nối thẳng conChild_tier0_mention_true -> cond_tier1_author (bỏ qua 401 fetch_msg)
+  els = els.filter((e) => !(e.source === 'conChild_tier0_mention_true' && e.target === 'cond_tier1_author'));
   els.push(makeEdge('e_tier0_direct_tier1', 'conChild_tier0_mention_true', 'cond_tier1_author'));
 
   // 2. Siết chặt toàn bộ regex điều kiện moderation & bảo vệ Fuyumi immunity ở tầng trích xuất ID
@@ -556,18 +590,31 @@ export function buildUpgradedAiMentionEvent(liveEvent) {
       { x: 12161, y: 6680 },
     ),
     makeConditionNode(
+      'cond_fuyumi_check_ignore',
+      'Comparison Condition',
+      'Silent-stop if backend returns __IGNORE__',
+      '{fuyumi_ai_res.response.reply_content}',
+      { x: 12257, y: 6880 },
+    ),
+    makePatternChild(
+      'conChild_fuyumi_ignore_stop',
+      IGNORE_SENTINEL_PATTERN,
+      { x: 11780, y: 7060 },
+    ),
+    makeElseChild('$else_fuyumi_not_ignore', { x: 12450, y: 7060 }),
+    makeConditionNode(
       'cond_fuyumi_check_fallback',
       'Comparison Condition',
       'Check if backend AI reply exists',
       '{fuyumi_ai_res.response.reply}',
-      { x: 12257, y: 6900 },
+      { x: 12450, y: 7260 },
     ),
     makePatternChild(
       'conChild_fuyumi_fb_err',
       '^\\s*$|fuyumi_ai_res\\.response\\.reply',
-      { x: 11960, y: 7100 },
+      { x: 12060, y: 7460 },
     ),
-    makeElseChild('$else_fuyumi_fb_ok', { x: 12550, y: 7100 }),
+    makeElseChild('$else_fuyumi_fb_ok', { x: 12720, y: 7460 }),
     makeReplyMessageNode(
       'act_fuyumi_send_fb',
       {
@@ -576,7 +623,7 @@ export function buildUpgradedAiMentionEvent(liveEvent) {
         showTyping: true,
         replyToSender: true,
       },
-      { x: 11960, y: 7310 },
+      { x: 12060, y: 7670 },
     ),
     makeReplyMessageNode(
       'act_fuyumi_send_ai',
@@ -586,10 +633,13 @@ export function buildUpgradedAiMentionEvent(liveEvent) {
         showTyping: true,
         replyToSender: true,
       },
-      { x: 12550, y: 7310 },
+      { x: 12720, y: 7670 },
     ),
     makeEdge('e_fuyumi_to_ai_api', '$else_fuyumi_c1b', 'act_fuyumi_ai_api'),
-    makeEdge('e_fuyumi_to_ai_fb_check', 'act_fuyumi_ai_api', 'cond_fuyumi_check_fallback'),
+    makeEdge('e_fuyumi_to_ignore_check', 'act_fuyumi_ai_api', 'cond_fuyumi_check_ignore'),
+    makeEdge('e_fuyumi_ignore_stop', 'cond_fuyumi_check_ignore', 'conChild_fuyumi_ignore_stop'),
+    makeEdge('e_fuyumi_not_ignore', 'cond_fuyumi_check_ignore', '$else_fuyumi_not_ignore'),
+    makeEdge('e_fuyumi_to_ai_fb_check', '$else_fuyumi_not_ignore', 'cond_fuyumi_check_fallback'),
     makeEdge('e_fuyumi_fb_err', 'cond_fuyumi_check_fallback', 'conChild_fuyumi_fb_err'),
     makeEdge('e_fuyumi_fb_ok', 'cond_fuyumi_check_fallback', '$else_fuyumi_fb_ok'),
     makeEdge('e_fuyumi_do_fb', 'conChild_fuyumi_fb_err', 'act_fuyumi_send_fb'),
@@ -617,18 +667,31 @@ export function buildUpgradedAiMentionEvent(liveEvent) {
       { x: 6950, y: 2240 },
     ),
     makeConditionNode(
+      'cond_other_check_ignore',
+      'Comparison Condition',
+      'Silent-stop if backend returns __IGNORE__ for member',
+      '{other_ai_res.response.reply_content}',
+      { x: 7020, y: 2440 },
+    ),
+    makePatternChild(
+      'conChild_other_ignore_stop',
+      IGNORE_SENTINEL_PATTERN,
+      { x: 6550, y: 2620 },
+    ),
+    makeElseChild('$else_other_not_ignore', { x: 7220, y: 2620 }),
+    makeConditionNode(
       'cond_other_check_fallback',
       'Comparison Condition',
       'Check if backend AI reply exists for member',
       '{other_ai_res.response.reply}',
-      { x: 7020, y: 2460 },
+      { x: 7220, y: 2820 },
     ),
     makePatternChild(
       'conChild_other_fb_err',
       '^\\s*$|other_ai_res\\.response\\.reply',
-      { x: 6750, y: 2670 },
+      { x: 6850, y: 3030 },
     ),
-    makeElseChild('$else_other_fb_ok', { x: 7300, y: 2670 }),
+    makeElseChild('$else_other_fb_ok', { x: 7480, y: 3030 }),
     makeReplyMessageNode(
       'act_other_send_fb',
       {
@@ -637,7 +700,7 @@ export function buildUpgradedAiMentionEvent(liveEvent) {
         showTyping: true,
         replyToSender: true,
       },
-      { x: 6750, y: 2890 },
+      { x: 6850, y: 3250 },
     ),
     makeReplyMessageNode(
       'act_other_send_ai',
@@ -647,10 +710,13 @@ export function buildUpgradedAiMentionEvent(liveEvent) {
         showTyping: true,
         replyToSender: true,
       },
-      { x: 7300, y: 2890 },
+      { x: 7480, y: 3250 },
     ),
     makeEdge('e_others_to_ai_api', '$else_other_c2a', 'act_other_ai_api'),
-    makeEdge('e_others_to_ai_fb_check', 'act_other_ai_api', 'cond_other_check_fallback'),
+    makeEdge('e_others_to_ignore_check', 'act_other_ai_api', 'cond_other_check_ignore'),
+    makeEdge('e_others_ignore_stop', 'cond_other_check_ignore', 'conChild_other_ignore_stop'),
+    makeEdge('e_others_not_ignore', 'cond_other_check_ignore', '$else_other_not_ignore'),
+    makeEdge('e_others_to_ai_fb_check', '$else_other_not_ignore', 'cond_other_check_fallback'),
     makeEdge('e_others_fb_err', 'cond_other_check_fallback', 'conChild_other_fb_err'),
     makeEdge('e_others_fb_ok', 'cond_other_check_fallback', '$else_other_fb_ok'),
     makeEdge('e_others_do_fb', 'conChild_other_fb_err', 'act_other_send_fb'),

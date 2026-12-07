@@ -29,6 +29,68 @@ import {
   FONT_FAMILY,
 } from './drawUtils.js';
 import { ALL_PET_EVOLUTIONS, FUYUMI_SUPREME_EVOLUTION, upgradeHonNguyenUltimateDef } from '../data/catalog.js';
+import { getGenesisSkillMeta } from '../services/battleEngine/genesisEngine.js';
+
+function normalizeGenesisBoxMeta(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const name = String(raw.name || raw.skillName || raw.title || '').trim();
+  const desc = String(raw.desc || raw.description || '').trim();
+  if (!name && !desc) return null;
+  return { name: name || 'Thần Kỹ Sáng Thế', desc };
+}
+
+function drawGenesisDivineBox(ctx, { x, y, w, h, genesis }) {
+  ctx.save();
+  drawRoundRect(ctx, x, y, w, h, 12);
+  const genBg = ctx.createLinearGradient(x, y, x + w, y + h);
+  genBg.addColorStop(0, 'rgba(127, 29, 29, 0.58)');
+  genBg.addColorStop(0.52, 'rgba(120, 53, 15, 0.48)');
+  genBg.addColorStop(1, 'rgba(76, 5, 25, 0.62)');
+  ctx.fillStyle = genBg;
+  ctx.fill();
+
+  const genBorder = ctx.createLinearGradient(x, y, x + w, y + h);
+  genBorder.addColorStop(0, '#f59e0b');
+  genBorder.addColorStop(0.5, '#fb7185');
+  genBorder.addColorStop(1, '#fde047');
+  ctx.strokeStyle = genBorder;
+  ctx.lineWidth = 1.8;
+  ctx.shadowColor = 'rgba(245, 158, 11, 0.55)';
+  ctx.shadowBlur = 10;
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  // Inner primordial gold hairline accent at top
+  ctx.beginPath();
+  ctx.moveTo(x + 14, y + 1.5);
+  ctx.lineTo(x + w - 14, y + 1.5);
+  ctx.strokeStyle = 'rgba(253, 224, 71, 0.35)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.font = `bold 10.5px ${FONT_FAMILY}`;
+  ctx.fillStyle = '#fbbf24';
+  ctx.fillText('THẦN KỸ SÁNG THẾ (GENESIS DIVINE)', x + 16, y + 8);
+
+  ctx.font = `bold 14px ${FONT_FAMILY}`;
+  ctx.fillStyle = '#fef08a';
+  ctx.shadowColor = 'rgba(244, 63, 94, 0.45)';
+  ctx.shadowBlur = 6;
+  ctx.fillText(truncateText(ctx, genesis.name || 'Thần Kỹ Sáng Thế', w - 32), x + 16, y + 23);
+  ctx.shadowBlur = 0;
+
+  ctx.font = `11.5px ${FONT_FAMILY}`;
+  ctx.fillStyle = '#fffbeb';
+  const genMaxLines = h >= 96 ? 4 : 3;
+  const genLineStep = h >= 104 ? 14.2 : 13.5;
+  const genLines = wrapTextLines(ctx, genesis.desc || '', w - 32, genMaxLines);
+  genLines.forEach((line, li) => {
+    ctx.fillText(line, x + 16, y + 42 + li * genLineStep);
+  });
+  ctx.restore();
+}
 
 const drawImageCrispSafe = drawUtils.drawImageCrisp
   || ((c, img, x, y, w, h) => c.drawImage(img, x, y, w, h));
@@ -118,31 +180,31 @@ export const ELEMENT_COLORS = {
   'Luân Hồi': { color: '#fb7185', dark: '#881337', icon: '🔄' },
 };
 
-function drawCelestialBackground(ctx, accentColor = 'rgba(236, 72, 153, 0.20)') {
-  const bg = ctx.createLinearGradient(0, 0, LOGICAL_W, LOGICAL_H);
+function drawCelestialBackground(ctx, accentColor = 'rgba(236, 72, 153, 0.20)', logicalW = LOGICAL_W, logicalH = LOGICAL_H) {
+  const bg = ctx.createLinearGradient(0, 0, logicalW, logicalH);
   bg.addColorStop(0, '#090714');
   bg.addColorStop(0.5, '#150d29');
   bg.addColorStop(1, '#0b0717');
   ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+  ctx.fillRect(0, 0, logicalW, logicalH);
 
   // Tinh vân mềm
-  const n1 = ctx.createRadialGradient(220, 180, 20, 220, 180, 340);
+  const n1 = ctx.createRadialGradient(220, Math.round(logicalH * 0.36), 20, 220, Math.round(logicalH * 0.36), 340);
   n1.addColorStop(0, accentColor);
   n1.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = n1;
-  ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+  ctx.fillRect(0, 0, logicalW, logicalH);
 
-  const n2 = ctx.createRadialGradient(820, 340, 20, 820, 340, 320);
+  const n2 = ctx.createRadialGradient(820, Math.round(logicalH * 0.68), 20, 820, Math.round(logicalH * 0.68), 320);
   n2.addColorStop(0, 'rgba(99, 102, 241, 0.16)');
   n2.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = n2;
-  ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+  ctx.fillRect(0, 0, logicalW, logicalH);
 
   // Sao nhỏ
   const stars = [
     [60, 42, 1.4], [190, 28, 1.8], [410, 46, 1.3], [640, 32, 1.9], [890, 52, 1.6],
-    [950, 180, 1.5], [84, 440, 1.7], [510, 468, 1.4], [912, 435, 1.8],
+    [950, 180, 1.5], [84, logicalH - 60, 1.7], [510, logicalH - 32, 1.4], [912, logicalH - 65, 1.8],
   ];
   for (const [sx, sy, sr] of stars) {
     ctx.beginPath();
@@ -154,12 +216,12 @@ function drawCelestialBackground(ctx, accentColor = 'rgba(236, 72, 153, 0.20)') 
   // Cánh hoa đào nhẹ
   drawPetal(ctx, 48, 86, 10, 0.5, 0.35);
   drawPetal(ctx, 945, 76, 11, -0.7, 0.35);
-  drawPetal(ctx, 930, 430, 12, 1.2, 0.30);
+  drawPetal(ctx, 930, logicalH - 70, 12, 1.2, 0.30);
 
   // Khung viền ngoài chuẩn
   ctx.save();
-  drawRoundRect(ctx, 14, 14, LOGICAL_W - 28, LOGICAL_H - 28, 20);
-  const borderGrad = ctx.createLinearGradient(14, 14, LOGICAL_W - 14, LOGICAL_H - 14);
+  drawRoundRect(ctx, 14, 14, logicalW - 28, logicalH - 28, 20);
+  const borderGrad = ctx.createLinearGradient(14, 14, logicalW - 14, logicalH - 14);
   borderGrad.addColorStop(0, 'rgba(244, 114, 182, 0.55)');
   borderGrad.addColorStop(0.5, 'rgba(251, 191, 36, 0.48)');
   borderGrad.addColorStop(1, 'rgba(168, 85, 247, 0.50)');
@@ -647,8 +709,20 @@ export async function renderElementalChart(options = {}) {
  */
 export async function renderWikiItemCard(itemData, options = {}) {
   return withCanvasRenderSlot(async () => {
+    const evoHaxSkill = itemData.evo_hax_skill || (itemData.is_evolved ? itemData.evo_data?.hax_skill : null) || null;
+    const evoHaxDesc = itemData.evo_hax_description || (itemData.is_evolved ? itemData.evo_data?.hax_description : null) || '';
+    const baseHaxSkill = itemData.base_hax_skill || itemData.hax_skill || null;
+    const baseHaxDesc = itemData.base_hax_description || itemData.hax_description || 'Cường hóa trực tiếp chỉ số chiến đấu cho Linh Thú xuất trận.';
+    const hasEvoBox = Boolean(evoHaxSkill);
+    const cardGenesis = normalizeGenesisBoxMeta(itemData.genesis);
+    const cardLogicalH = cardGenesis
+      ? (hasEvoBox
+        ? (itemData.is_unique ? 614 : 552)
+        : (itemData.is_unique ? 566 : 504))
+      : LOGICAL_H;
+
     const canvasOverrides = extractCanvasOverrides(options, { honorScale: true });
-    const { canvas, ctx, dims } = createConfiguredCanvas(LOGICAL_W, LOGICAL_H, 'wiki_cards', canvasOverrides);
+    const { canvas, ctx, dims } = createConfiguredCanvas(LOGICAL_W, cardLogicalH, 'wiki_cards', canvasOverrides);
 
   const rarityStyle = RARITY_STYLES[itemData.display_rarity_key || itemData.rarity_key] || RARITY_STYLES.common;
   const elemMeta = ELEMENT_COLORS[itemData.element] || { color: '#94a3b8', icon: '✨' };
@@ -657,7 +731,7 @@ export async function renderWikiItemCard(itemData, options = {}) {
     : (itemData.file && resolveAssetPath(itemData.file) ? itemData.file : `items/${itemData.item_id}.png`);
   const itemImg = await loadImageSafe(resolvedItemImgPath, 2500, null);
 
-  drawCelestialBackground(ctx, rarityStyle.bgTint);
+  drawCelestialBackground(ctx, rarityStyle.bgTint, LOGICAL_W, cardLogicalH);
 
   // ============================================================================
   // BÊN TRÁI: BỆ TRƯNG BÀY PHÁP BẢO (SHOWCASE PEDESTAL)
@@ -665,7 +739,7 @@ export async function renderWikiItemCard(itemData, options = {}) {
   const leftX = 42;
   const leftY = 42;
   const leftW = 340;
-  const leftH = 416;
+  const leftH = cardLogicalH - 84;
 
   ctx.save();
   drawRoundRect(ctx, leftX, leftY, leftW, leftH, 18);
@@ -683,7 +757,7 @@ export async function renderWikiItemCard(itemData, options = {}) {
 
   // Hào quang trung tâm bệ pháp bảo
   const artCx = leftX + leftW / 2;
-  const artCy = leftY + 206;
+  const artCy = leftY + Math.round(leftH / 2);
   const artAura = ctx.createRadialGradient(artCx, artCy, 15, artCx, artCy, 138);
   artAura.addColorStop(0, rarityStyle.glow);
   artAura.addColorStop(0.6, rarityStyle.bgTint);
@@ -760,16 +834,10 @@ export async function renderWikiItemCard(itemData, options = {}) {
   ctx.restore();
 
   // ============================================================================
-  // BÊN PHẢI: THÔNG SỐ CHI TIẾT, HAX (+ ULTIMATE CHÂN THẦN) & CHỦ SỞ HỮU ĐỘC NHẤT
+  // BÊN PHẢI: THÔNG SỐ CHI TIẾT, HAX (+ ULTIMATE CHÂN THẦN + GENESIS) & CHỦ SỞ HỮU ĐỘC NHẤT
   // ============================================================================
   const rightX = 408;
   const rightW = 550;
-
-  const evoHaxSkill = itemData.evo_hax_skill || (itemData.is_evolved ? itemData.evo_data?.hax_skill : null) || null;
-  const evoHaxDesc = itemData.evo_hax_description || (itemData.is_evolved ? itemData.evo_data?.hax_description : null) || '';
-  const baseHaxSkill = itemData.base_hax_skill || itemData.hax_skill || null;
-  const baseHaxDesc = itemData.base_hax_description || itemData.hax_description || 'Cường hóa trực tiếp chỉ số chiến đấu cho Linh Thú xuất trận.';
-  const hasEvoBox = Boolean(evoHaxSkill);
 
   ctx.save();
   // Tên Pháp Bảo (auto-fit 26px -> 17.5px cho tên Chân Thần dài)
@@ -858,10 +926,11 @@ export async function renderWikiItemCard(itemData, options = {}) {
     ctx.fillText(valStr, tx + tileW / 2, tileY + (hasEvoBox ? 40 : 50));
   });
 
+  let lastSkillBottomY = 0;
   if (hasEvoBox) {
     // 2-Box Parity với Evolved Pets: Box 1 (Gold) Nội Tại Gốc (HAX) + Box 2 (Pink/Rose #f472b6) Ultimate Chân Thần
     const box1Y = 204;
-    const box1H = itemData.is_unique ? 92 : 118;
+    const box1H = cardGenesis ? 92 : (itemData.is_unique ? 92 : 118);
     drawRoundRect(ctx, rightX, box1Y, rightW, box1H, 12);
     ctx.fillStyle = 'rgba(20, 15, 38, 0.86)';
     ctx.fill();
@@ -880,14 +949,14 @@ export async function renderWikiItemCard(itemData, options = {}) {
 
     ctx.font = `11.8px ${FONT_FAMILY}`;
     ctx.fillStyle = '#e2e8f0';
-    const baseMaxLines = itemData.is_unique ? 3 : 4;
+    const baseMaxLines = (cardGenesis || itemData.is_unique) ? 3 : 4;
     const baseLines = wrapTextLines(ctx, baseHaxDesc, rightW - 32, baseMaxLines);
     baseLines.forEach((line, li) => {
       ctx.fillText(line, rightX + 16, box1Y + 32 + li * 17.5);
     });
 
     const box2Y = box1Y + box1H + 8;
-    const box2H = itemData.is_unique ? 92 : 124;
+    const box2H = cardGenesis ? 100 : (itemData.is_unique ? 92 : 124);
     drawRoundRect(ctx, rightX, box2Y, rightW, box2H, 12);
     const ultBg = ctx.createLinearGradient(rightX, box2Y, rightX + rightW, box2Y + box2H);
     ultBg.addColorStop(0, 'rgba(131, 24, 67, 0.44)');
@@ -905,15 +974,16 @@ export async function renderWikiItemCard(itemData, options = {}) {
 
     ctx.font = `11.8px ${FONT_FAMILY}`;
     ctx.fillStyle = '#f8fafc';
-    const evoMaxLines = itemData.is_unique ? 3 : 4;
+    const evoMaxLines = cardGenesis ? 3 : (itemData.is_unique ? 3 : 4);
     const evoLines = wrapTextLines(ctx, evoHaxDesc, rightW - 32, evoMaxLines);
     evoLines.forEach((line, li) => {
       ctx.fillText(line, rightX + 16, box2Y + 32 + li * 17.5);
     });
+    lastSkillBottomY = box2Y + box2H;
   } else {
     // Hộp Kỹ Năng / Hiệu Ứng Đặc Biệt (HAX) - Bản Gốc
     const haxY = 248;
-    const haxH = itemData.is_unique ? 112 : 158;
+    const haxH = cardGenesis ? 108 : (itemData.is_unique ? 112 : 158);
     drawRoundRect(ctx, rightX, haxY, rightW, haxH, 14);
     ctx.fillStyle = 'rgba(20, 15, 38, 0.85)';
     ctx.fill();
@@ -932,16 +1002,24 @@ export async function renderWikiItemCard(itemData, options = {}) {
 
     ctx.font = `13px ${FONT_FAMILY}`;
     ctx.fillStyle = '#e2e8f0';
-    const lines = wrapTextLines(ctx, baseHaxDesc, rightW - 36, itemData.is_unique ? 3 : 4);
+    const lines = wrapTextLines(ctx, baseHaxDesc, rightW - 36, (cardGenesis || itemData.is_unique) ? 3 : 4);
     lines.forEach((line, li) => {
       ctx.fillText(line, rightX + 18, haxY + 46 + li * 22);
     });
+    lastSkillBottomY = haxY + haxH;
+  }
+
+  if (cardGenesis) {
+    const genY = lastSkillBottomY + 8;
+    const genH = 98;
+    drawGenesisDivineBox(ctx, { x: rightX, y: genY, w: rightW, h: genH, genesis: cardGenesis });
+    lastSkillBottomY = genY + genH;
   }
 
   // Banner Chủ Sở Hữu Hiện Tại (động theo tỉ lệ rớt của món Độc Nhất)
   if (itemData.is_unique) {
-    const ownY = hasEvoBox ? 404 : 374;
-    const ownH = hasEvoBox ? 54 : 72;
+    const ownY = cardGenesis ? (lastSkillBottomY + 8) : (hasEvoBox ? 404 : 374);
+    const ownH = (hasEvoBox || cardGenesis) ? 54 : 72;
     const hasOwner = !!itemData.current_owner;
     drawRoundRect(ctx, rightX, ownY, rightW, ownH, 14);
     const ownGrad = ctx.createLinearGradient(rightX, ownY, rightX + rightW, ownY + ownH);
@@ -960,16 +1038,16 @@ export async function renderWikiItemCard(itemData, options = {}) {
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.font = `bold ${hasEvoBox ? 10.5 : 11.5}px ${FONT_FAMILY}`;
+    ctx.font = `bold ${(hasEvoBox || cardGenesis) ? 10.5 : 11.5}px ${FONT_FAMILY}`;
     ctx.fillStyle = hasOwner ? '#fde047' : '#94a3b8';
-    ctx.fillText(`CHỦ SỞ HỮU HIỆN TẠI (ĐỘC NHẤT TOÀN SERVER • ${itemData.drop_rate}%)`, rightX + 18, ownY + (hasEvoBox ? 9 : 14));
+    ctx.fillText(`CHỦ SỞ HỮU HIỆN TẠI (ĐỘC NHẤT TOÀN SERVER • ${itemData.drop_rate}%)`, rightX + 18, ownY + ((hasEvoBox || cardGenesis) ? 9 : 14));
 
-    ctx.font = `bold ${hasEvoBox ? 15.5 : 18}px ${FONT_FAMILY}`;
+    ctx.font = `bold ${(hasEvoBox || cardGenesis) ? 15.5 : 18}px ${FONT_FAMILY}`;
     ctx.fillStyle = hasOwner ? '#ffffff' : '#cbd5e1';
     const ownerDisplay = hasOwner
       ? `${itemData.current_owner.username}  (ID: ${itemData.current_owner.user_id})`
       : 'Chưa có chủ sở hữu — Đang chờ hữu duyên nhân!';
-    ctx.fillText(truncateText(ctx, ownerDisplay, rightW - 36), rightX + 18, ownY + (hasEvoBox ? 27 : 38));
+    ctx.fillText(truncateText(ctx, ownerDisplay, rightW - 36), rightX + 18, ownY + ((hasEvoBox || cardGenesis) ? 27 : 38));
   }
   ctx.restore();
 
@@ -985,29 +1063,47 @@ export async function renderWikiItemCard(itemData, options = {}) {
  */
 export async function renderWikiPetCard(petData, options = {}) {
   return withCanvasRenderSlot(async () => {
-    const canvasOverrides = extractCanvasOverrides(options, { honorScale: true });
-    const { canvas, ctx, dims } = createConfiguredCanvas(LOGICAL_W, LOGICAL_H, 'wiki_cards', canvasOverrides);
+    const explicitForm = petData.requested_form ? String(petData.requested_form).trim().toLowerCase() : '';
+    const hasExplicitForm = explicitForm === 'base' || explicitForm === 'evo' || explicitForm === 'hn';
+    const hasExplicitState = hasExplicitForm
+      || Boolean(petData.force_base_image)
+      || typeof petData.is_evolved === 'boolean'
+      || typeof petData.is_hon_nguyen === 'boolean';
+    const petIsHonNguyen = hasExplicitForm
+      ? explicitForm === 'hn'
+      : (petData.force_base_image
+        ? false
+        : (hasExplicitState
+          ? Boolean(petData.is_hon_nguyen)
+          : Boolean(petData.current_owner?.is_hon_nguyen)));
+    const petIsEvolved = hasExplicitForm
+      ? (explicitForm === 'evo' || explicitForm === 'hn')
+      : (petData.force_base_image
+        ? false
+        : (hasExplicitState
+          ? Boolean(petData.is_evolved || petIsHonNguyen)
+          : Boolean(petData.current_owner?.is_evolved || petIsHonNguyen)));
 
-  const explicitForm = petData.requested_form ? String(petData.requested_form).trim().toLowerCase() : '';
-  const hasExplicitForm = explicitForm === 'base' || explicitForm === 'evo' || explicitForm === 'hn';
-  const hasExplicitState = hasExplicitForm
-    || Boolean(petData.force_base_image)
-    || typeof petData.is_evolved === 'boolean'
-    || typeof petData.is_hon_nguyen === 'boolean';
-  const petIsHonNguyen = hasExplicitForm
-    ? explicitForm === 'hn'
-    : (petData.force_base_image
-      ? false
-      : (hasExplicitState
-        ? Boolean(petData.is_hon_nguyen)
-        : Boolean(petData.current_owner?.is_hon_nguyen)));
-  const petIsEvolved = hasExplicitForm
-    ? (explicitForm === 'evo' || explicitForm === 'hn')
-    : (petData.force_base_image
-      ? false
-      : (hasExplicitState
-        ? Boolean(petData.is_evolved || petIsHonNguyen)
-        : Boolean(petData.current_owner?.is_evolved || petIsHonNguyen)));
+    const evoMeta = petData.evo_data
+      || (petData.pet_type === 'cuu_vi_hong_ho' ? FUYUMI_SUPREME_EVOLUTION : ALL_PET_EVOLUTIONS?.[petData.pet_type])
+      || null;
+    const rawCardUlt = (petIsEvolved || petData.show_ultimate) && evoMeta?.ultimate ? evoMeta.ultimate : null;
+    const cardUlt = rawCardUlt && petIsHonNguyen ? upgradeHonNguyenUltimateDef(rawCardUlt) : rawCardUlt;
+    const cardGenesis = normalizeGenesisBoxMeta(
+      petData.genesis
+      || (petIsHonNguyen
+        ? getGenesisSkillMeta({ petType: petData.pet_type, isHonNguyen: true, isEvolved: true })
+        : null),
+    );
+    const cardLogicalH = cardGenesis
+      ? (cardUlt
+        ? (petData.is_unique ? 616 : 564)
+        : (petData.is_unique ? 600 : 550))
+      : LOGICAL_H;
+
+    const canvasOverrides = extractCanvasOverrides(options, { honorScale: true });
+    const { canvas, ctx, dims } = createConfiguredCanvas(LOGICAL_W, cardLogicalH, 'wiki_cards', canvasOverrides);
+
   const dispRarity = petData.display_rarity_key || (petIsHonNguyen ? 'hon_nguyen' : petData.is_exclusive_fuyumi ? 'supreme' : petIsEvolved ? 'evolved_supreme' : petData.is_unique ? 'unique_supreme' : petData.rarity_key);
   const rarityStyle = RARITY_STYLES[dispRarity] || RARITY_STYLES.common;
   const elemMeta = ELEMENT_COLORS[petData.element] || { color: '#94a3b8', icon: '✨' };
@@ -1025,7 +1121,7 @@ export async function renderWikiPetCard(petData, options = {}) {
         : resolvePetSplashAsset(petData.pet_type, petIsEvolved, petData.image_file || `pets/${petData.pet_type}.webp`, false)));
   const petImg = await loadImageSafe(petImgPath, 2500, 'pets/hoa_thach_nham_nham.png');
 
-  drawCelestialBackground(ctx, rarityStyle.bgTint);
+  drawCelestialBackground(ctx, rarityStyle.bgTint, LOGICAL_W, cardLogicalH);
 
   // ============================================================================
   // BÊN TRÁI: KHUNG LINH THÚ LỚN (1024x1024 / 1254x1254 TRANSPARENT ART)
@@ -1033,9 +1129,9 @@ export async function renderWikiPetCard(petData, options = {}) {
   const leftX = 42;
   const leftY = 42;
   const leftW = 350;
-  const leftH = 416;
+  const leftH = cardLogicalH - 84;
   const cx = leftX + leftW / 2;
-  const cy = leftY + 206;
+  const cy = leftY + Math.round(leftH / 2);
 
   ctx.save();
   drawRoundRect(ctx, leftX, leftY, leftW, leftH, 18);
@@ -1088,8 +1184,8 @@ export async function renderWikiPetCard(petData, options = {}) {
 
   // Vẽ Ảnh Linh Thú tách nền giữ nguyên tỷ lệ khung hình
   if (petImg) {
-    const maxW = 274;
-    const maxH = 274;
+    const maxW = cardGenesis ? 292 : 274;
+    const maxH = cardGenesis ? Math.min(320, leftH - 124) : 274;
     const aspect = petImg.width / petImg.height;
     let drawW = maxW;
     let drawH = maxH;
@@ -1166,12 +1262,6 @@ export async function renderWikiPetCard(petData, options = {}) {
   }
 
   // Bộ 4 Chỉ Số (ATK / DEF / SPD / HP) kèm thanh đo trực quan
-  const evoMeta = petData.evo_data
-    || (petData.pet_type === 'cuu_vi_hong_ho' ? FUYUMI_SUPREME_EVOLUTION : ALL_PET_EVOLUTIONS?.[petData.pet_type])
-    || null;
-  const rawCardUlt = (petIsEvolved || petData.show_ultimate) && evoMeta?.ultimate ? evoMeta.ultimate : null;
-  const cardUlt = rawCardUlt && petIsHonNguyen ? upgradeHonNguyenUltimateDef(rawCardUlt) : rawCardUlt;
-
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
   ctx.font = `bold ${cardUlt ? 11 : 12}px ${FONT_FAMILY}`;
@@ -1230,11 +1320,13 @@ export async function renderWikiPetCard(petData, options = {}) {
     ctx.fill();
   });
 
-  // Hộp Kỹ Năng / Nội Tại (HAX) + Ultimate (nếu có) + Chủ Sở Hữu
+  // Hộp Kỹ Năng / Nội Tại (HAX) + Ultimate (nếu có) + Thần Kỹ Sáng Thế (Genesis Divine) + Chủ Sở Hữu
   const haxY = cardUlt ? 221 : 298;
-  const haxH = cardUlt
-    ? (petData.is_unique ? 70 : 86)
-    : (petData.is_unique ? 104 : 150);
+  const haxH = cardGenesis
+    ? (cardUlt ? 74 : 104)
+    : (cardUlt
+      ? (petData.is_unique ? 70 : 86)
+      : (petData.is_unique ? 104 : 150));
   drawRoundRect(ctx, rightX, haxY, rightW, haxH, 12);
   ctx.fillStyle = 'rgba(20, 15, 38, 0.86)';
   ctx.fill();
@@ -1254,15 +1346,19 @@ export async function renderWikiPetCard(petData, options = {}) {
 
   ctx.font = `${cardUlt ? 12 : 13}px ${FONT_FAMILY}`;
   ctx.fillStyle = '#e2e8f0';
-  const haxMaxLines = cardUlt ? (petData.is_unique ? 2 : 3) : (petData.is_unique ? 2 : 4);
+  const haxMaxLines = cardGenesis
+    ? (cardUlt ? 2 : 3)
+    : (cardUlt ? (petData.is_unique ? 2 : 3) : (petData.is_unique ? 2 : 4));
   const haxLines = wrapTextLines(ctx, petData.hax_description, rightW - 32, haxMaxLines);
   haxLines.forEach((line, li) => {
     ctx.fillText(line, rightX + 16, haxY + (cardUlt ? 42 : 58) + li * (cardUlt ? 14 : 20));
   });
 
+  let lastRightBoxBottomY = haxY + haxH;
+
   if (cardUlt) {
-    const ultY = haxY + haxH + 8;
-    const ultH = petData.is_unique ? 98 : 132;
+    const ultY = lastRightBoxBottomY + 8;
+    const ultH = cardGenesis ? 112 : (petData.is_unique ? 98 : 132);
     drawRoundRect(ctx, rightX, ultY, rightW, ultH, 12);
     const ultBg = ctx.createLinearGradient(rightX, ultY, rightX + rightW, ultY + ultH);
     ultBg.addColorStop(0, 'rgba(131, 24, 67, 0.42)');
@@ -1281,19 +1377,27 @@ export async function renderWikiPetCard(petData, options = {}) {
     ctx.fillStyle = '#fef08a';
     ctx.fillText(truncateText(ctx, cardUlt.name || 'Ultimate', rightW - 32), rightX + 16, ultY + 22);
 
-    ctx.font = `${petData.is_unique ? 11.5 : 11.5}px ${FONT_FAMILY}`;
+    ctx.font = `${cardGenesis ? 11.2 : 11.5}px ${FONT_FAMILY}`;
     ctx.fillStyle = '#f8fafc';
-    const ultMaxLines = petData.is_unique ? 4 : 6;
-    const ultLineStep = petData.is_unique ? 13.5 : 14.2;
+    const ultMaxLines = cardGenesis ? 5 : (petData.is_unique ? 4 : 6);
+    const ultLineStep = cardGenesis ? 13.4 : (petData.is_unique ? 13.5 : 14.2);
     const ultLines = wrapTextLines(ctx, cardUlt.desc || '', rightW - 32, ultMaxLines);
     ultLines.forEach((line, li) => {
       ctx.fillText(line, rightX + 16, ultY + 41 + li * ultLineStep);
     });
+    lastRightBoxBottomY = ultY + ultH;
+  }
+
+  if (cardGenesis) {
+    const genY = lastRightBoxBottomY + 8;
+    const genH = 98;
+    drawGenesisDivineBox(ctx, { x: rightX, y: genY, w: rightW, h: genH, genesis: cardGenesis });
+    lastRightBoxBottomY = genY + genH;
   }
 
   if (petData.is_unique) {
-    const ownY = cardUlt ? (haxY + haxH + 8 + 98 + 8) : (haxY + haxH + 8);
-    const ownH = 40;
+    const ownY = lastRightBoxBottomY + 8;
+    const ownH = cardGenesis ? 44 : 40;
     const hasOwner = !!petData.current_owner;
     drawRoundRect(ctx, rightX, ownY, rightW, ownH, 12);
     ctx.fillStyle = hasOwner ? 'rgba(245, 158, 11, 0.16)' : 'rgba(30, 41, 59, 0.72)';
@@ -1309,7 +1413,7 @@ export async function renderWikiPetCard(petData, options = {}) {
     const ownDisplay = hasOwner
       ? `${petData.current_owner.username}  (ID: ${petData.current_owner.user_id})`
       : 'Chưa có chủ sở hữu — Có thể quay trúng từ /roll loai:pet';
-    ctx.fillText(truncateText(ctx, ownDisplay, rightW - 36), rightX + 18, ownY + 22);
+    ctx.fillText(truncateText(ctx, ownDisplay, rightW - 36), rightX + 18, ownY + (cardGenesis ? 23 : 22));
   }
   ctx.restore();
 
@@ -1319,3 +1423,6 @@ export async function renderWikiPetCard(petData, options = {}) {
     return encodeCanvas(canvas, options.format || 'png', options.webpQuality ?? dims.webpQuality);
   });
 }
+
+export const renderPetInfoCard = renderWikiPetCard;
+export const renderItemInfoCard = renderWikiItemCard;
