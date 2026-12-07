@@ -1,6 +1,6 @@
 /**
  * src/services/wikiService.js
- * Dữ liệu Cẩm Nang Tu Tiên SuMi Family chuẩn hóa (Ver 2.5 — 10 chuyên mục độc lập + tra cứu chi tiết 304 Pháp Bảo, 230 Linh Thú & 201 Lãnh Địa công khai).
+ * Dữ liệu Cẩm Nang Tu Tiên SuMi Family chuẩn hóa (Ver 2.3 — 10 chuyên mục độc lập + tra cứu chi tiết 304 Pháp Bảo, 230 Linh Thú & 201 Lãnh Địa công khai).
  * Văn phong trang trọng, chuyên nghiệp, chuẩn mực tu tiên.
  * Lưu ý: Không liệt kê hoặc nhắc đến vật phẩm/linh thú/lãnh địa độc quyền cá nhân trên /wiki.
  */
@@ -165,7 +165,7 @@ const CATEGORY_ALIASES = {
 
 export const WIKI_METADATA = {
   title: 'Cẩm Nang Tu Tiên SuMi Family',
-  subtitle: 'Cẩm nang v2.5 • QoL 3 Mồi /exchange & Tự Đổi Linh Quả /cauca • Trục Sức Chứa /quanli PA A • 65 Role (75/60/60 & 365d) • Xuyên Giáp 72% / Khiên 65% • 31 Icon Chân Dung Hồn Nguyên & Thần Kỹ Sáng Thế • 231 Linh Thú • 304 Pháp Bảo • 204 Lãnh Địa',
+  subtitle: 'Cẩm nang v2.4 • 65 Role Quyền Năng & Chiết Hạn 2:1 • 5 Role Chí Tôn • Linh Ngư Trì 8 Ô & /exchange fish • 3 Thẻ Reset Đa Chế Độ • Giải Đấu /tournament 30/30 • Ca Trực Vàng /quanli • 231 Linh Thú • 304 Pháp Bảo • 204 Lãnh Địa',
   version: LATEST_VERSION,
   guild: 'SuMi Family (1026096141273661450)',
   guild_id: '1026096141273661450',
@@ -175,7 +175,7 @@ export const WIKI_METADATA = {
   owner_id: FUYUMI_USER_ID,
   theme_color: '#ec4899',
   theme_color_dec: 15485081,
-  updated_at: '2026-12-08T00:00:00.000Z',
+  updated_at: '2026-12-07T00:00:00.000Z',
   total_categories: 10,
 };
 
@@ -184,7 +184,7 @@ export const WIKI_CATEGORIES = {
     id: 'overview',
     title: `${em('su_wiki_scroll')} Tổng Quan Tu Tiên`,
     icon: em('su_wiki_scroll'),
-    description: 'Khởi đầu tu hành, lộ trình hằng ngày & toàn bộ lệnh Tu Tiên SuMi Family (v2.5) — Web Codex: [wiki.thodong.com](https://wiki.thodong.com/) • [Phố /quanli](https://wiki.thodong.com/quanli/) • [Ngư Phổ /cauca](https://wiki.thodong.com/cauca/).',
+    description: 'Khởi đầu tu hành, lộ trình hằng ngày & toàn bộ lệnh Tu Tiên SuMi Family (v2.3) — Web Codex: [wiki.thodong.com](https://wiki.thodong.com/) • [Phố /quanli](https://wiki.thodong.com/quanli/) • [Ngư Phổ /cauca](https://wiki.thodong.com/cauca/).',
     image_url: '',
     pages: [
       {
@@ -718,7 +718,7 @@ export const WIKI_CATEGORIES = {
             value: [
               '• `Lv.5` Ảnh/File (`+3% EXP`) • `Lv.10` Stream (`+5% EXP`) • `Lv.20` Emoji Nitro & Gia Tộc (`+8% EXP/+5% Daily`) • `Lv.35` Link (`+12%/+10%`)',
               '• `Lv.45` Sticker (`+15%/+10%/+5% Pet`) • `Lv.60` Voice Msg (`+20%/+15%/+8% Pet`) • `Lv.80` Soundboard (`+30%/+25%/+12% Pet`) • `Lv.100` Âm Ngoại (`+50%/+50%/+20% Pet`)',
-              '• **Phạm Vi Buff Role (65/65 đều có buff):** `EXP` *(Chat/Voice/`/job`)* • `Daily LT` *(`/daily` 100%, `/job` 25%)* • `Farm LT` *(trần `+75%`, thu hoạch `/farm`; `/exchange` phẳng `500 LT`)* • `Quanli LT` *(trần `+60%`, chốt doanh thu `/quanli`)* • `Explorer LT` *(trần `+60%`)* • `Pet` *(ATK/DEF/SPD)* • `Giảm Giá` *(`-25%` Shop, `-20%` `/roll`)* • Trần tích lũy thời hạn Role: **`365 ngày`** *(dư tự rã LT)*.',
+              '• **Phạm Vi Buff Role (65/65 đều có buff):** `EXP` *(Chat/Voice/`/job`)* • `Daily LT` *(`/daily` 100%, `/job` 25%)* • `Farm LT` *(trần `+120%`, `/farm` & `/exchange` gói LT)* • `Quanli LT` *(trần `+100%`, chốt doanh thu `/quanli`)* • `Explorer LT` *(trần `+100%`)* • `Pet` *(ATK/DEF/SPD)* • `Giảm Giá` *(`-25%` Shop, `-20%` `/roll`)*.',
             ].join('\n'),
             inline: false,
           },
@@ -740,9 +740,9 @@ export const WIKI_CATEGORIES = {
 
   economy: {
     id: 'economy',
-    title: `${em('su_linhthach')} Kinh Tế, /bet, /dungeon, Trà Đạo Quán & Tháp 1000 / Tam Thú (v2.5)`,
+    title: `${em('su_linhthach')} Kinh Tế, /bet, /dungeon, Trà Đạo Quán & Tháp 1000 / Tam Thú (v2.3)`,
     icon: em('su_linhthach'),
-    description: '/daily, /thuongtra, /cauca (Linh Ngư Trì 8 Ô & Tự Đổi Linh Quả), /exchange (3 mồi & fish), /quanli (Sức Chứa PA A), /use & Tháp.',
+    description: '/daily, /thuongtra, /cauca (Linh Ngư Trì 8 Ô), /exchange fish, /quanli, /use (3 Thẻ Reset) & Tháp Đơn F500+ / Tam Thú F1–F300.',
     image_url: '',
     pages: [
       {
@@ -801,7 +801,7 @@ export const WIKI_CATEGORIES = {
           {
             name: `${em('su_sprout')} Nông Trại (/farm), Đổi Quà (/exchange) & Lò Luyện Đan`,
             value: [
-              '• **`/farm` & `/exchange`:** `8 ô` (`4 Linh Điền + 4 Linh Các`), tưới/cho ăn **`-30 phút`** chín; `/exchange` đổi gói LT phẳng **`500 LT`**, **`3` mồi câu cá** *(`8 / 12 / 25` Linh Quả • chung trần `2/ngày` Huyết Long)* và **`/exchange fish`** *(cá Ánh Kim `1.5×`, trần `17.800 LT & 120 Ngư Phù/ngày`)*.',
+              '• **`/farm` & `/exchange`:** `8 ô` (`4 Linh Điền + 4 Linh Các`), tưới/cho ăn **`-30 phút`** chín; `/exchange` đổi tối đa **`50×/lần`**, riêng **`/exchange fish`** thu mua cá nuôi *(cá Ánh Kim `1.5×`)* trần **`17.800 LT & 120 Ngư Phù/ngày`**.',
               '• **Tự Động Chăm Farm:** Bật **Thẻ Auto 24h** hoặc đạt **Thiện Cảm `/pet` Bậc `5+`** *(tự chăm `-30p` chống héo & tự thu `25%→100%`)*.',
               '• **Lò Luyện Đan (`/luyendan`):** `6 mẻ/ngày` trên 2 Lò luyện **Linh Quả Thanh Tâm Đan (`+1.200 EXP Pet`)** & **Hồng Mông Tạo Hóa Đan (`+3.000 EXP Pet`)**.',
             ].join('\n'),
@@ -812,7 +812,7 @@ export const WIKI_CATEGORIES = {
             value: [
               '• **`/shop`, `/frames` & `/use`:** Hộp thoại mua sỉ (`20` Tiêu Hao gồm `3` Cám cá & Thẻ Tẩy Trần Dung Luyện); **`/use`** kích hoạt **3 Thẻ Reset** *(rớt chéo 10 chế độ, `0%` tự rớt cùng mode)*; xem Khung/Nền tại `/frames` & mặc qua `/equip`.',
               '• **`/inv` (Bộ `1/2/3`):** Nhãn `(Đang trang bị: Bộ X)` đồng bộ `/phapbao`, `/linhthu`, `/linhvuc`, `/equip` & `/explorer`.',
-              '• **Câu Cá (`/cauca`) & Phố `/quanli`:** `15` lượt + `2` Ngư Lung 6h *(Chợ Cá `1.200 LT/ngày`)*, **ghim mồi khi `0` viên & tự đổi Linh Quả** *(bảo vệ Ngư Phù, không tụt mồi dởm)*, **Linh Ngư Trì 8 Ô** *(3 cám `165/475/950 LT`, `>48h` `-25%/ngày`, không có Nghỉ Phép)*; `/quanli` Sức Chứa `C` PA A *(`-40%` hỏng quán, bỏ phí sửa/đổi theo `C`, `+8%` Tip & `+0.35%` VIP, `+10%` EXP/Bond Pet phụ, `+0.35` điểm Hạng)* + `6` Ca Trực Vàng.',
+              '• **Câu Cá (`/cauca`) & Phố `/quanli`:** `15` lượt + `2` Ngư Lung 6h *(Chợ Cá `1.200 LT/ngày`)*, **Linh Ngư Trì 8 Ô** *(3 cám `165/475/950 LT`, `>48h` `-25%/ngày`, không có Nghỉ Phép)*; `/quanli` có `6` Ca Trực Vàng & báo tạm dừng mua sắm khi Nghỉ Phép / `/explorer` / Trọng Thương.',
               '• **Minigame & Xã Hội:** `/coinflip` • `/blackjack` • `/slots` • `/crash` *(`10–10.000 LT`)* • `/marry` *(4 cấp Nhẫn `+5–20%`)* • `/giatoc` *(Lv.1–10)*.',
             ].join('\n'),
             inline: false,
@@ -831,7 +831,7 @@ export const WIKI_CATEGORIES = {
       },
     ],
     fields: [],
-    content: 'Kinh tế v2.5: /daily, /thuongtra, /thaplinhhuong, /cauca (Linh Ngư Trì 8 Ô, ghim mồi tự đổi Linh Quả, Chợ Cá 1.200 LT/ngày), /exchange (gói LT phẳng 500 LT, 3 mồi 8/12/25 Linh Quả & /exchange fish 17.800 LT + 120 Ngư Phù/ngày), /quanli (Sức Chứa C PA A: -40% hỏng quán, bỏ phí theo C, +8% Tip/+0.35% VIP/+10% Pet phụ/+0.35 điểm Hạng), 3 Thẻ Reset (/use), Tháp Đơn F500+ & Tam Thú F1–F300, /pet Bond & /updates v2.5.',
+    content: 'Kinh tế v2.3: /daily 110–160 LT, /thuongtra 3 điểm/ngày, /thaplinhhuong, /cauca (Linh Ngư Trì 8 Ô, cám 165/475/950 LT, Chợ Cá 1.200 LT/ngày), /exchange fish (17.800 LT & 120 Ngư Phù/ngày), /shop (20 Tiêu Hao), 3 Thẻ Reset (/use), /tournament (30/30 Battle Card, 15.000 LT/người/lượt), /tienhoa Tab 5, Tháp Đơn F500+ (+15% LT), Tam Thú F1–F300 (+20% LT), /pet Thiện Cảm, /quanli (tạm dừng mua sắm khi nghỉ/bận) & /updates v2.3.',
   },
 
   explorer: {
@@ -917,7 +917,7 @@ export const WIKI_CATEGORIES = {
           {
             name: `${em('su_crossed_swords')} Xuyên DEF vs Giảm DEF & 4 Loại Sát Thương`,
             value: [
-              '• **Xuyên DEF** *(trần `72%`, cộng hưởng nhân giảm dần `1 - ∏(1 - p_i)`)*: Chỉ số tự thân khi ra đòn, không gắn Debuff lên địch.',
+              '• **Xuyên DEF** *(trần `90%`)*: Chỉ số tự thân khi ra đòn, không gắn Debuff lên địch.',
               '• **Giảm DEF** *(trần `75%`)*: Debuff gắn trực tiếp lên kẻ địch từ kỹ năng, Vực hoặc Thần Cảnh.',
               '• **Giáp hiệu dụng:** `DEF × (1 - Giảm DEF) × (1 - Xuyên DEF)` *(trừ Giảm DEF trước, rồi Xuyên DEF)*.',
               '• **4 Loại Sát Thương:**',
@@ -968,7 +968,7 @@ export const WIKI_CATEGORIES = {
           {
             name: `${em('su_thunder_hax')} 5 Cơ Chế Khắc Chế Khiên Riêng Biệt`,
             value: [
-              '• **Xuyên Khiên** *(bậc `40% / 46% / 52%`, trần tổng `65%`)*: Một phần sát thương đánh xuyên thẳng vào HP thật, phần còn lại vẫn đập vào Khiên.',
+              '• **Xuyên Khiên** *(trần `100%`)*: Một phần sát thương đánh xuyên thẳng vào HP thật, phần còn lại vẫn đập vào Khiên.',
               '• **Phá Khiên (`×2 / ×2.2 ST lên Khiên`):** Gây gấp `2×` hoặc `2.2×` sát thương lên thanh Khiên địch, có thể kèm ST Chuẩn khi làm vỡ Khiên.',
               '• **Bào Mòn Khiên Mỗi Hiệp** *(trần `58%`)*: Cuối mỗi hiệp tự động gọt bớt `%` lượng Khiên địch đang có.',
               '• **Giảm Khiên Tạo Mới** *(trần `62%`)*: Ép mọi Khiên mới địch dựng lên bị cắt giảm theo `%` này.',
@@ -1663,8 +1663,8 @@ export async function getWikiPetDetail(petType, options = {}) {
   if (ownerMentionLine) descriptionLines.push(ownerMentionLine);
 
   const rawImageUrl = canToggleForm
-    ? `${PUBLIC_BASE_URL}/api/wiki/pet/${pet.pet_type}.webp?v=2.5&form=${activeForm}`
-    : `${PUBLIC_BASE_URL}/api/wiki/pet/${pet.pet_type}.webp?v=2.5`;
+    ? `${PUBLIC_BASE_URL}/api/wiki/pet/${pet.pet_type}.webp?v=1.7-s8&form=${activeForm}`
+    : `${PUBLIC_BASE_URL}/api/wiki/pet/${pet.pet_type}.webp?v=1.7-s8`;
   const imageUrl = (pet.is_unique || pet.is_exclusive_fuyumi)
     ? appendUniqueCacheParams(rawImageUrl, { owner: currentOwner, kind: 'pet', id: pet.pet_type })
     : rawImageUrl;

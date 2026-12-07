@@ -12,7 +12,6 @@ import { supabase as _supabase } from '../config/supabase.js';
 import {
   GACHA_ROLE_CATALOG,
   ROLE_BY_ID,
-  MAX_ROLE_ACCUMULATED_DAYS,
   formatRoleBuffText,
 } from '../data/catalog.js';
 import { em, roleIconEmoji, roleTierEmoji, uiEm } from '../config/emojiHelper.js';
@@ -611,16 +610,6 @@ export async function convertSameTierRoleDays(
     const targetActiveExpMs = (targetRow && targetRow.expires_at && Date.parse(targetRow.expires_at) > nowMs)
       ? Date.parse(targetRow.expires_at)
       : null;
-    const targetRemDays = targetActiveExpMs ? Math.max(0, (targetActiveExpMs - nowMs) / DAY_MS) : 0;
-    const gainDays = grantMs / DAY_MS;
-    if (!targetRow?.is_permanent && (targetRemDays >= MAX_ROLE_ACCUMULATED_DAYS || targetRemDays + gainDays > MAX_ROLE_ACCUMULATED_DAYS)) {
-      return buildErrorPayload(
-        400,
-        'ROLE_ACCUMULATION_CAP_365D',
-        'VƯỢT TRẦN TÍCH LŨY 365 NGÀY',
-        `Role đích **${targetMeta.name}** hiện còn **${Math.ceil(targetRemDays)} ngày** — cộng thêm **+${Number(gainDays.toFixed(1))} ngày** sẽ vượt trần tích lũy tối đa **${MAX_ROLE_ACCUMULATED_DAYS} ngày**! Chưa cắt hạn Role nguồn.`,
-      );
-    }
     const newTargetExpiresMs = (targetActiveExpMs || nowMs) + grantMs;
     const newTargetExpiresIso = new Date(newTargetExpiresMs).toISOString();
     const targetTotalMs = Math.max(0, newTargetExpiresMs - nowMs);

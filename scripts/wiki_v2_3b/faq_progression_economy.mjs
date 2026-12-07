@@ -66,8 +66,8 @@ export const FAQ_PROGRESSION_ECONOMY = [
     answer:
       'Đạt Lv.5–100 mở 8 Level Role (đỉnh Lv.100 Hỗn Độn Chúa Tể +50% EXP/Daily, +20% Pet) và mở 1–5 Slot đeo trong 65 Role Quyền Năng (5 Chí Tôn 0.03%, 8 Thần Thoại, 12 Tiên, 16 Linh, 24 Phàm /shop). Dùng /roles Đeo/Tháo và Chiết Hạn 2:1.',
     bullets: [
-      'Trần buff kinh tế Role Ver 2.5: Farm +75%, /quanli +60%, /explorer +60%; trần tích lũy 365 ngày/Role (dư tự rã LT); /exchange gói LT phẳng 500 LT.',
-      'Chiết Hạn 2:1 tại /roles yêu cầu Role nguồn >=14 ngày (không Vĩnh Viễn); Hộp Role Chí Tôn 30 Ngày bán 120 TT (1/tuần) ở /shop_dacbiet.',
+      'Chiết Hạn 2:1 tại /roles yêu cầu Role nguồn >=14 ngày (không Vĩnh Viễn), đích chưa Vĩnh Viễn; tính theo giờ, chuyển 100% tự đổi ô Discord.',
+      'Hộp Role Chí Tôn 30 Ngày bán tại /shop_dacbiet Chủ Nhật giá 120 TT (1/tuần), mở bằng /use nhận +30 ngày Chí Tôn.',
     ],
     commands: ['/roles', '/rank', '/shop_dacbiet', '/use'],
     keywords: ['mốc level', 'moc level', 'cảnh giới', 'canh gioi', 'hỗn độn chúa tể', 'quyền role', 'lv100', '65 role', 'chí tôn', 'chi ton', 'chiết hạn', 'chiet han', '2:1', 'hộp role', 'hop role', 'đổi role', 'doi role', '120 tt'],
@@ -211,7 +211,6 @@ export const FAQ_PROGRESSION_ECONOMY = [
     answer:
       'Cày Ngư Phù nhanh bằng cách bán cá nuôi qua /exchange fish (tối đa 120 NP/ngày), câu vượt trần 1.200 LT ở /cauca kèm 2 Ngư Lung 6h và hạ Boss (+35..130 NP). Săn Vảy nên mua 2 Mồi Huyết Long/ngày đẩy 25–35% gặp Boss Hồ II–VII.',
     bullets: [
-      'Ver 2.5: đổi 3 mồi đặc biệt bằng Linh Quả tại /exchange (8/12/25 Linh Quả, chung trần 2/ngày Huyết Long); hết mồi /cauca tự đổi Linh Quả bảo vệ Ngư Phù & không tụt mồi thường.',
       'Thắng Hải Vương rớt 1–4 Vảy Hải Vương; thua vẫn an toàn 100%, không mất đồ.',
     ],
     commands: ['/cauca', '/exchange'],
@@ -537,7 +536,7 @@ export const FAQ_PROGRESSION_ECONOMY = [
     answer:
       '4 Ô Quán mở ở Lv.5, Lv.20, Lv.45 và Lv.70 với tổng phí 16.500 LT (1.000 / 2.500 / 5.000 / 8.000 LT). Nâng tối đa cả 3 trục Hiệu Suất, Danh Tiếng và Sức Chứa từ Lv.1 lên Lv.10 tốn 54.000 LT mỗi quán.',
     bullets: [
-      'Ver 2.5 (Trục C PA A): Sức Chứa giảm hao mòn quán 25%→15%/ngày (-40%), bỏ phí sửa/đổi theo C, +8% Tip & +0.35% VIP, +10% EXP/Bond Pet phụ và +0.35 điểm Hạng mỗi bậc.',
+      'Nâng E tăng lượng khách, nâng R tăng giá đơn, nâng C mở trần giờ offline.',
     ],
     commands: ['/quanli'],
     keywords: ['ô quán', 'o quan', '4 ô', 'nâng cấp quán', '54000', 'hiệu suất', 'danh tiếng'],

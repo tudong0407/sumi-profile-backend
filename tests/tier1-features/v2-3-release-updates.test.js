@@ -30,9 +30,9 @@ const UNICODE_EMOJI_RE = /(?:\p{Extended_Pictographic}|\uFE0F)/u;
 const WINRATE_LEAK_RE = /45%|55%/;
 
 test('1. V23_CHANGELOG historical integrity & /updates v2.3 reward bundle (+2.000 LT + 3x fish_feed_basic)', () => {
-  assert.equal(LATEST_VERSION, '2.5');
-  assert.equal(CURRENT_UPDATE_VERSION, '2.5');
-  assert.equal(WIKI_METADATA.version, '2.5');
+  assert.equal(LATEST_VERSION, '2.4');
+  assert.equal(CURRENT_UPDATE_VERSION, '2.4');
+  assert.equal(WIKI_METADATA.version, '2.4');
   assert.ok(CHANGELOGS.includes(V23_CHANGELOG));
   assert.equal(V23_CHANGELOG.version, '2.3');
   assert.equal(getUpdateAckReward('2.3'), 2000);
@@ -51,7 +51,7 @@ test('1. V23_CHANGELOG historical integrity & /updates v2.3 reward bundle (+2.00
   assert.equal(p1.success, true);
   assert.equal(p2.success, true);
   assert.equal(p1.total_pages, 2);
-  assert.equal(p1.latest_version, '2.5');
+  assert.equal(p1.latest_version, '2.4');
   assert.ok(p1.description.length < 3950);
   assert.ok(p2.description.length < 3950);
 
@@ -62,24 +62,24 @@ test('1. V23_CHANGELOG historical integrity & /updates v2.3 reward bundle (+2.00
   assert.equal(/\(1h\)|\(6h\)|Web Log 6h|TTL 6 giờ/i.test(combined), false, 'V23_CHANGELOG must avoid stale 6h tournament labels');
 });
 
-test('2. acknowledgeUpdate grants latest v2.5 (+2.000 LT) and guards duplicate claims', async () => {
+test('2. acknowledgeUpdate grants latest v2.4 (+2.000 LT) and guards duplicate claims', async () => {
   const uid = '900000000000002301';
   __resetUpdateGateTestStore({
     [uid]: {
       linh_thach: 1000,
-      last_seen_update_version: '2.4',
+      last_seen_update_version: '2.3',
       inventory: { fish_feed_basic: 199 },
     },
   });
   try {
     const gate = await checkUpdateGate(uid);
-    assert.equal(gate.version, '2.5');
+    assert.equal(gate.version, '2.4');
 
     const [ack1, ack2] = await Promise.all([acknowledgeUpdate(uid), acknowledgeUpdate(uid)]);
     assert.equal((ack1.granted_lt || 0) + (ack2.granted_lt || 0), 2000);
 
     const state = __getUpdateGateTestState(uid);
-    assert.equal(state.user.last_seen_update_version, '2.5');
+    assert.equal(state.user.last_seen_update_version, '2.4');
     assert.equal(state.user.linh_thach, 3000);
     assert.equal(state.inventory.fish_feed_basic, 199);
 
@@ -92,16 +92,16 @@ test('2. acknowledgeUpdate grants latest v2.5 (+2.000 LT) and guards duplicate c
   }
 });
 
-test('3. BotGhost /updates builder (19 versions v2.5..v1.1), patchCommandV22ToV23AckLabels idempotency & non-ack preservation', () => {
-  assert.match(ACK_BTN_V23_LABEL, /v2\.5/);
-  assert.match(UPDATE_GATE_DONE_TITLE_V23, /v2\.5/);
+test('3. BotGhost /updates builder (18 versions v2.4..v1.1), patchCommandV22ToV23AckLabels idempotency & non-ack preservation', () => {
+  assert.match(ACK_BTN_V23_LABEL, /v2\.4/);
+  assert.match(UPDATE_GATE_DONE_TITLE_V23, /v2\.4/);
 
   const upd = buildUpdatesV22Command();
   const sel = upd.elements.find((e) => e.id === 'sel_upds_ver');
   const opts = sel?.data?.data?.basic_options || [];
-  assert.equal(opts.length, 19, 'History dropdown should list all 19 versions (v2.5 .. v1.1)');
-  assert.equal(opts[0].value, '2.5');
-  assert.equal(opts[1].value, '2.4');
+  assert.equal(opts.length, 18, 'History dropdown should list all 18 versions (v2.4 .. v1.1)');
+  assert.equal(opts[0].value, '2.4');
+  assert.equal(opts[1].value, '2.3');
   assert.ok(upd.elements.some((e) => e.id === 'upds_btn_wiki_0'), 'Must keep upds_btn_wiki_0');
 
   const syntheticCmd = [

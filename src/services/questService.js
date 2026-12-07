@@ -54,26 +54,25 @@ export const DAILY_QUEST_WINS_TARGET = 3;
 export const DAILY_QUEST_BATTLE_TARGET = DAILY_QUEST_WINS_TARGET;
 export const DAILY_QUEST_JOBS_TARGET = 2;
 export const DAILY_QUEST_ACTIVITY_TARGET = 1;
-export const DAILY_QUEST_REWARD_LT = 400;
-export const WEEKLY_CONTRACT_BONUS_LT = WEEKLY_CONTRACTS_CONFIG.bonus.rewardLt;
+export const DAILY_QUEST_REWARD_LT = 170;
 
 export const FIXED_DAILY_QUESTS = {
-  daily: { id: 'daily', name: 'Điểm danh /daily hôm nay', target: 1, rewardLt: 70 },
-  exp: { id: 'exp', name: `Tích lũy ${DAILY_QUEST_EXP_TARGET} EXP Chat/Voice`, target: DAILY_QUEST_EXP_TARGET, rewardLt: 85 },
+  daily: { id: 'daily', name: 'Điểm danh /daily hôm nay', target: 1, rewardLt: 25 },
+  exp: { id: 'exp', name: `Tích lũy ${DAILY_QUEST_EXP_TARGET} EXP Chat/Voice`, target: DAILY_QUEST_EXP_TARGET, rewardLt: 30 },
 };
 
 export const ROTATING_DAILY_QUEST_POOL = [
-  { id: 'wins', name: `Chiến thắng ${DAILY_QUEST_WINS_TARGET} trận /battle hoặc Tháp`, target: DAILY_QUEST_WINS_TARGET, rewardLt: 100 },
-  { id: 'tower', name: 'Khiêu chiến 2 lượt Tháp Thí Luyện', target: 2, rewardLt: 95 },
-  { id: 'jobs', name: `Hoàn thành ${DAILY_QUEST_JOBS_TARGET} ca Làm Việc (/job)`, target: DAILY_QUEST_JOBS_TARGET, rewardLt: 85 },
-  { id: 'roll', name: 'Triệu hồi /roll ít nhất 1 lượt', target: 1, rewardLt: 80 },
-  { id: 'farm', name: 'Trồng hoặc chăm sóc /farm 1 lần', target: 1, rewardLt: 85 },
-  { id: 'minigame', name: 'Chơi 2 ván Minigame bất kỳ', target: 2, rewardLt: 85 },
-  { id: 'explorer', name: 'Khởi hành hoặc nhận quà /explorer 1 lần', target: 1, rewardLt: 95 },
-  { id: 'craft', name: 'Thực hiện 1 lần /enchant hoặc /dismantle', target: 1, rewardLt: 85 },
-  { id: 'shop', name: 'Mua 1 vật phẩm tại /shop (hoặc Shop Ngày)', target: 1, rewardLt: 80 },
-  { id: 'battles', name: 'Tham gia 3 trận /battle bất kỳ', target: 3, rewardLt: 90 },
-  { id: 'quanli', name: 'Quản lý Phố Thương Mại hoặc cấp Ví Pet (/quanli)', target: 1, rewardLt: 95 },
+  { id: 'wins', name: `Chiến thắng ${DAILY_QUEST_WINS_TARGET} trận /battle hoặc Tháp`, target: DAILY_QUEST_WINS_TARGET, rewardLt: 40 },
+  { id: 'tower', name: 'Khiêu chiến 2 lượt Tháp Thí Luyện', target: 2, rewardLt: 35 },
+  { id: 'jobs', name: `Hoàn thành ${DAILY_QUEST_JOBS_TARGET} ca Làm Việc (/job)`, target: DAILY_QUEST_JOBS_TARGET, rewardLt: 30 },
+  { id: 'roll', name: 'Triệu hồi /roll ít nhất 1 lượt', target: 1, rewardLt: 30 },
+  { id: 'farm', name: 'Trồng hoặc chăm sóc /farm 1 lần', target: 1, rewardLt: 30 },
+  { id: 'minigame', name: 'Chơi 2 ván Minigame bất kỳ', target: 2, rewardLt: 30 },
+  { id: 'explorer', name: 'Khởi hành hoặc nhận quà /explorer 1 lần', target: 1, rewardLt: 35 },
+  { id: 'craft', name: 'Thực hiện 1 lần /enchant hoặc /dismantle', target: 1, rewardLt: 30 },
+  { id: 'shop', name: 'Mua 1 vật phẩm tại /shop (hoặc Shop Ngày)', target: 1, rewardLt: 30 },
+  { id: 'battles', name: 'Tham gia 3 trận /battle bất kỳ', target: 3, rewardLt: 30 },
+  { id: 'quanli', name: 'Quản lý Phố Thương Mại hoặc cấp Ví Pet (/quanli)', target: 1, rewardLt: 35 },
 ];
 
 export const ALL_DAILY_QUESTS_BY_ID = Object.fromEntries([
@@ -86,7 +85,7 @@ export const DAILY_QUESTS_CONFIG = {
   q2: { id: 'exp', col: 'daily_claimed_q2', ...FIXED_DAILY_QUESTS.exp },
   q3: { id: 'wins', col: 'daily_claimed_q3', ...ROTATING_DAILY_QUEST_POOL[0] },
   q4: { id: 'jobs', col: 'daily_claimed_q4', ...ROTATING_DAILY_QUEST_POOL[2] },
-  q5: { id: 'activity', col: 'daily_claimed_q5', name: 'Chăm sóc /farm hoặc chơi 1 ván Minigame', target: 1, rewardLt: 85 },
+  q5: { id: 'activity', col: 'daily_claimed_q5', name: 'Chăm sóc /farm hoặc chơi 1 ván Minigame', target: 1, rewardLt: 30 },
   q6: { id: 'roll', col: 'daily_claimed_q6', ...ROTATING_DAILY_QUEST_POOL[3] },
   q7: { id: 'craft', col: 'daily_claimed_q7', ...ROTATING_DAILY_QUEST_POOL[4] },
 };
@@ -2254,7 +2253,7 @@ export async function resetTowerAttempts(userId, options = {}) {
           success: false,
           status: 400,
           error: 'NO_TOWER_RESET_CARD',
-          message: `${em('tower_reset_card')} Bạn chưa có **Thẻ Reset Lượt Đi Tháp** trong túi đồ! Hãy mua trong \`/shop\` với giá **500 Linh Thạch** *(giới hạn 5 thẻ/ngày)*.`,
+          message: `${em('tower_reset_card')} Bạn chưa có **Thẻ Reset Lượt Đi Tháp** trong túi đồ! Hãy mua trong \`/shop\` với giá **200 Linh Thạch** *(giới hạn 5 thẻ/ngày)*.`,
         };
       }
       remainingCards = await addInventoryItem(cleanId, 'tower_reset_card', 'consumable', -1);
@@ -2272,7 +2271,7 @@ export async function resetTowerAttempts(userId, options = {}) {
             success: false,
             status: 400,
             error: 'NO_TOWER_RESET_CARD',
-            message: `${em('tower_reset_card')} Bạn chưa có **Thẻ Reset Lượt Đi Tháp** trong túi đồ! Hãy mua trong \`/shop\` với giá **500 Linh Thạch** *(giới hạn 5 thẻ/ngày)*.`,
+            message: `${em('tower_reset_card')} Bạn chưa có **Thẻ Reset Lượt Đi Tháp** trong túi đồ! Hãy mua trong \`/shop\` với giá **200 Linh Thạch** *(giới hạn 5 thẻ/ngày)*.`,
           };
         }
         throw new Error(`[QuestService:resetTowerAttempts:card] ${cardDed.error || 'UNKNOWN'}`);

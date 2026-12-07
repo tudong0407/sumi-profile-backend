@@ -5,7 +5,6 @@ import {
   drawAntiAliasedAvatarWithBorder,
   preloadAvatarFrameOverlay,
   drawElementalPetBorderFX,
-  drawHonNguyenPortraitCrest,
   sanitizeText,
   resolveAssetPath,
   resolvePetSplashAsset,
@@ -765,10 +764,6 @@ export async function renderProfileCard(data, options = {}) {
       const petDrawX = petFrameX + (petFrameW - drawW) / 2;
       const petDrawY = petFrameY + (petFrameH - drawH) / 2 + 2;
       drawImageCrisp(ctx, petImg, petDrawX, petDrawY, drawW, drawH);
-    }
-
-    if (petIsHonNguyen && petType) {
-      await drawHonNguyenPortraitCrest(ctx, petType, petFrameX + 18, petFrameY + petFrameH - 18, 15);
     }
 
     // Vẽ Huy hiệu Độ hiếm trên đỉnh Khung Pet (theo màu phẩm chất + cảnh báo Bất Mãn)

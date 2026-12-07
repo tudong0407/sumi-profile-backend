@@ -25,8 +25,6 @@ import {
   hasItem,
   getEffectiveCombatSpd,
   getTrueDamageResistPct,
-  computeEffectiveDefPiercePct,
-  computeEffectiveShieldPiercePct,
   getDotResistance,
   isCombatantImmortal,
   tickEndOfTurnImmortality,
@@ -103,8 +101,8 @@ function normalizeUnitPetAndPower(u) {
   if (!u || typeof u !== 'object') return u;
   const p = u.pet && typeof u.pet === 'object' ? u.pet : {};
   const petType = p.pet_type || u.petType || 'hoa_thach_nham_nham';
-  const isEvolved = Boolean(u.isEvolved || u.is_evolved || p.is_evolved);
-  const isHonNguyen = Boolean(u.isHonNguyen || u.is_hon_nguyen || p.is_hon_nguyen || p.isHonNguyen || p.hon_nguyen_at || u.hon_nguyen_at);
+  const isEvolved = Boolean(u.isEvolved || p.is_evolved);
+  const isHonNguyen = Boolean(u.isHonNguyen || p.is_hon_nguyen || p.isHonNguyen);
   const isFuyumiFox = petType === 'cuu_vi_hong_ho';
   const rawUltDef = u.ultimateDef
     || u.state?.ultimate?.ultDef
@@ -795,13 +793,8 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
               ? 0
               : Math.max(0, Math.round(defender.def * (1 - totalDefRed)));
             const targetAntiPierceCut = getGenesisAntiPierceCut(defender, striker, turn, gCtxOpts);
-            const { defPiercePct: effDefPierce } = computeEffectiveDefPiercePct(striker, {
-              elemData: elemAdv,
-              genDefPiercePct: Number(genHitCtx.defPiercePct || 0),
-              forcedDefPiercePct: forcedDefPiercePct || 0,
-              includeActorPassives: false,
-              targetAntiPierceCut,
-            });
+            let effDefPierce = Math.min(1.0, Math.max(forcedDefPiercePct || 0, Number(elemAdv.defPiercePct || 0), Number(genHitCtx.defPiercePct || 0)));
+            if (targetAntiPierceCut > 0) effDefPierce = Math.max(0, effDefPierce * (1 - targetAntiPierceCut));
             const effDef = effDefPierce >= 1.0 ? 0 : Math.floor(baseDef * (1 - effDefPierce));
             const effElemMult = Math.max(Number(elemAdv.multiplier || 1), Number(genHitCtx.minElemMultiplier || 0));
             const targetTrueRes = getTrueDamageResistPct(defender, striker, turn, gCtxOpts);
@@ -811,19 +804,17 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
             if (dodgeRes?.isGraze) {
               computedForcedDmg = Math.max(1, Math.floor(computedForcedDmg * Number(dodgeRes.grazeMult || 0.5)));
             }
-            const { shieldPiercePct: effShieldPierce } = computeEffectiveShieldPiercePct(striker, defender, {
-              genShieldPiercePct: Number(genHitCtx.shieldPiercePct || 0),
-              forcedShieldPiercePct,
-              includeActorPassives: false,
-              targetAntiPierceCut,
-            });
+            const nonGenSp = 1 - (1 - Math.max(0, Number(forcedShieldPiercePct || 0))) * (1 - Math.max(0, Number(strikerOwnBuffs.shieldPiercePct || 0)));
+            let effShieldPierce = Math.min(1, Math.min(0.65, nonGenSp) + Number(genHitCtx.shieldPiercePct || 0));
+            const truTienActive = (defender.state?.antiShieldTurns || 0) > 0 && hasItem(striker, 'weapon_mythic_1');
+            if (truTienActive) effShieldPierce = Math.max(effShieldPierce, 0.75);
+            if (targetAntiPierceCut > 0) effShieldPierce = Math.max(0, effShieldPierce * (1 - targetAntiPierceCut));
             const mergedLabel = [extraLabel, dodgeRes?.isGraze ? dodgeRes.haxTriggered : null, ...(Array.isArray(genHitCtx.notes) ? genHitCtx.notes : [])].filter(Boolean).join(' + ') || null;
             attackPhase = {
               damage: computedForcedDmg,
               isCrit: false,
               isMiss: false,
               isGraze: Boolean(dodgeRes?.isGraze),
-              defPiercePct: effDefPierce,
               shieldPiercePct: effShieldPierce,
               shieldDamageMult: Math.max(1.0, Number(forcedShieldDamageMult || 1.0), Number(genHitCtx.shieldDamageMult || 1.0)),
               lifestealPct: Math.min(0.65, Number(genHitCtx.lifestealPct || 0)),
@@ -895,7 +886,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
 
         const hadShield = (defender.shield || 0) > 0;
         const hitDmgType = attackPhase.isTrueDamage ? 'true' : (attackPhase.isCrit ? 'crit' : 'phys');
-        const piercePct = Math.min(1, Math.max(0, Number(attackPhase.shieldPiercePct || 0)));
+        const piercePct = Math.min(1, Math.max(0, Number(attackPhase.shieldPiercePct || 0), Number(strikerOwnBuffs.shieldPiercePct || 0)));
         const hitAbs = absorbDamageWithShield(defender, dmgToApply, {
           damageType: hitDmgType,
           pierceRatio: piercePct,
@@ -1648,16 +1639,12 @@ function buildTeamStructuredUnits(units = [], leaderDomObj = null) {
         evoHaxDesc: rawItem.evo_hax_description || wEvo?.hax_description || '',
       };
     };
-    const isHn = Boolean(p.is_hon_nguyen || p.hon_nguyen_at || u.isHonNguyen || u.is_hon_nguyen || u.hon_nguyen_at);
     return {
       roleBadge: (u.isBoss || u.teamTowerBoss || u.tournamentBoss) ? 'BOSS' : (idx === 0 ? `${uiEm('ui_crown_king')} Đội Trưởng` : `Thành Viên #${idx + 1}`),
       playerName: u.name || 'Tu Sĩ',
-      petIconTag: petEmoji(p.pet_type, em('su_pet_paw'), {
-        isEvolved: Boolean(p.is_evolved || u.isEvolved || u.is_evolved),
-        isHonNguyen: isHn,
-      }),
+      petIconTag: petEmoji(p.pet_type, em('su_pet_paw'), Boolean(p.is_evolved || u.isEvolved), Boolean(p.is_hon_nguyen || u.isHonNguyen)),
       petName: p.pet_name || catPet?.pet_name || 'Linh Thú',
-      isHonNguyen: isHn,
+      isHonNguyen: Boolean(p.is_hon_nguyen || u.isHonNguyen),
       tierRank: Number(u.tierRank ?? getTierRank(u)),
       genesisSkill: u.genesisSkill || getGenesisSkillMeta(u) || null,
       metaLine: `${p.rarity || catPet?.rarity || 'Phàm Phẩm'} • Hệ ${p.element || catPet?.element || 'Thổ'} • Lv.${p.level || 1} • ${p.star || 1} Sao`,

@@ -92,7 +92,7 @@ export async function getPartyStatus(userId, opts = {}) {
 
   const [{ data: users }, { data: activePets }, { data: leaderDomainRow }] = await Promise.all([
     supabase.from('users').select('user_id, username, level, clan_id').in('user_id', party.member_ids),
-    supabase.from('user_pets').select('user_id, pet_name, pet_type, level, star, power_score, status, is_evolved, is_hon_nguyen, hon_nguyen_at').in('user_id', party.member_ids).eq('is_active', true),
+    supabase.from('user_pets').select('user_id, pet_name, pet_type, level, star, power_score, status').in('user_id', party.member_ids).eq('is_active', true),
     supabase.from('user_domains').select('entity_id').eq('user_id', party.leader_id).eq('entity_kind', 'domain').eq('is_equipped', true).maybeSingle(),
   ]);
 
@@ -118,7 +118,7 @@ export async function getPartyStatus(userId, opts = {}) {
       pet_type: p?.pet_type || null,
       power_score: pwr,
       pet_status: p?.status || 'ready',
-      line: `• **#${idx + 1}** ${isLeader ? `${uiEm('ui_crown_king')} ` : ''}<@${uid}> — ${p ? `${petEmoji(p.pet_type, em('su_pet_paw'), { isEvolved: Boolean(p.is_evolved), isHonNguyen: Boolean(p.is_hon_nguyen || p.hon_nguyen_at) })} **${p.pet_name}** *(Lv.${p.level} • ${p.star}★)* — **${pwr.toLocaleString('vi-VN')} Lực**` : '*Chưa có Linh Thú*'}${statusTag}`,
+      line: `• **#${idx + 1}** ${isLeader ? `${uiEm('ui_crown_king')} ` : ''}<@${uid}> — ${p ? `${petEmoji(p.pet_type)} **${p.pet_name}** *(Lv.${p.level} • ${p.star}★)* — **${pwr.toLocaleString('vi-VN')} Lực**` : '*Chưa có Linh Thú*'}${statusTag}`,
     };
   });
 

@@ -20,7 +20,6 @@ import {
   drawAntiAliasedAvatarWithBorder,
   preloadAvatarFrameOverlay,
   drawElementalPetBorderFX,
-  drawHonNguyenPortraitCrest,
   encodeCanvas,
   createConfiguredCanvas,
   extractCanvasOverrides,
@@ -238,10 +237,6 @@ async function drawFighterStrip(ctx, unit, x, y, w, h, sideColor) {
     ctx.restore();
   }
   drawPetEnchantBadge(ctx, meta.grade, spX + spriteBox, spY + spriteBox, isDuo ? 28 : 22);
-  if (meta.isHonNguyen && meta.petType) {
-    const crestR = isDuo ? 22 : 17;
-    await drawHonNguyenPortraitCrest(ctx, meta.petType, spX + crestR + 4, spY + spriteBox - crestR - 4, crestR);
-  }
 
   // Avatar khử răng cưa kèm Viền Avatar đồng bộ với /profile & /rank
   const [avImg, frameOverlayImg] = await Promise.all([
@@ -440,9 +435,6 @@ async function drawSoloFighterPanel(ctx, unit, x, y, w, h, sideColor) {
     ctx.restore();
   }
   drawPetEnchantBadge(ctx, meta.grade, imgX + imgSize, imgY + imgSize, 32);
-  if (meta.isHonNguyen && meta.petType) {
-    await drawHonNguyenPortraitCrest(ctx, meta.petType, imgX + 34, imgY + imgSize - 34, 28);
-  }
 
   // Tên Pet + Hệ/Lv/Sao + Chiến Lực
   ctx.textAlign = 'center';

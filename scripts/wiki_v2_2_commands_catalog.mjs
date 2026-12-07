@@ -210,7 +210,7 @@ export function buildCommandsCatalog() {
       name: '/updates',
       group: 'Cơ Bản & Hồ Sơ',
       usage: '/updates',
-      description: 'Xem nhật ký cập nhật các phiên bản SuMi Family (mới nhất v2.5 — Hoàn Thiện Kinh Tế, QoL Câu Cá, Sức Chứa /quanli & Hồn Nguyên • +2.000 LT), lật từng trang chi tiết tính năng, chọn lại lịch sử từ v1.1 đến v2.5 và bấm nhận Quà Cập Nhật.',
+      description: 'Xem nhật ký cập nhật các phiên bản SuMi Family (mới nhất v2.4 — Đại Cải Tổ 65 Role Quyền Năng, 5 Role Chí Tôn & Chiết Hạn 2:1 • +2.000 LT), lật từng trang chi tiết tính năng, chọn lại lịch sử từ v1.1 đến v2.4 và bấm nhận Quà Cập Nhật.',
       guide: '/guides/#changelogs',
       kpi: {
         cooldown: 'Không khóa',
@@ -220,10 +220,10 @@ export function buildCommandsCatalog() {
       },
       params: [],
       components: [
-        { label: 'Xác Nhận Đã Đọc & Nhận Quà v2.5', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Nhận quà cập nhật v2.5 (+2.000 LT) và mở khóa cổng Update Ack Gate cho toàn bộ lệnh gameplay.' },
-        { label: 'Trang 1/2 / Trang 2/2', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển trang trong bản cập nhật v2.5 chia 2 phần.' },
+        { label: 'Xác Nhận Đã Đọc & Nhận Quà v2.4', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Nhận quà cập nhật v2.4 (+2.000 LT) và mở khóa cổng Update Ack Gate cho toàn bộ lệnh gameplay.' },
+        { label: 'Trang 1/2 / Trang 2/2', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển trang trong bản cập nhật v2.4 chia 2 phần.' },
         { label: 'Mở Web Wiki SuMi', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở nhanh https://wiki.thodong.com/ trên trình duyệt.' },
-        { label: 'Xem lại lịch sử các phiên bản (v2.5 .. v1.1)...', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chọn xem lại nhật ký các phiên bản từ v1.1 đến v2.5.' },
+        { label: 'Xem lại lịch sử các phiên bản (v2.4 .. v1.1)...', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chọn xem lại nhật ký các phiên bản từ v1.1 đến v2.4.' },
       ],
       modals_storage: {
         modal_inputs: [],
@@ -231,7 +231,7 @@ export function buildCommandsCatalog() {
         ram_cache: 'CAS trên users.last_seen_update_version chống nhận quà đúp',
       },
       pitfalls: [
-        'Khi ra bản mới (v2.5), các lệnh gameplay sẽ hiện nút Xác Nhận Đã Đọc & Nhận Quà v2.5 trước 1 lần để đảm bảo bạn không bỏ lỡ phần thưởng.',
+        'Khi ra bản mới (v2.4), các lệnh gameplay sẽ hiện nút Xác Nhận Đã Đọc & Nhận Quà v2.4 trước 1 lần để đảm bảo bạn không bỏ lỡ phần thưởng.',
       ],
       related: ['wiki', 'profile', 'daily', 'tournament'],
       quick_steps: [
@@ -1223,7 +1223,7 @@ export function buildCommandsCatalog() {
         cooldown: 'Hạn chọn thẻ 90 giây/ải (quá giờ Đội Trưởng sang ải tự chọn Thẻ #1; >= 5 ải liên tiếp auto-pick đóng băng thưởng cá nhân)',
         daily_limit: '2 lượt / ngày / người (hỗ trợ thêm lượt qua Thẻ Reset Đấu Trường Lv.25+, tối đa 1/ngày & 2/tuần)',
         cost_tax: 'Miễn phí (trần cứng 15.000 LT/người/lượt sau mọi buff; 100% cô lập khỏi túi đồ thật)',
-        requirement: 'Đã xác nhận /updates v2.5',
+        requirement: 'Đã xác nhận /updates v2.4',
       },
       params: [],
       components: [
@@ -1338,7 +1338,7 @@ export function buildCommandsCatalog() {
       name: '/quanli',
       group: 'Kinh Tế & Phố /quanli',
       usage: '/quanli',
-      description: 'Trung tâm Phố Thương Nghiệp Tiên Giới: mở tới 4 ô trong 12 Quán theo 4 Mùa (7 ngày/mùa), Ca Trực Vàng 6 ca/ngày, nâng 3 trục E/R/C (Trục Sức Chứa C PA A: giảm hao mòn 25%→15%/ngày, bỏ phí sửa/đổi theo C, +8% Tip & +0.35% VIP, +10% EXP/Bond Pet phụ, +0.35 điểm Hạng), Tiếp Tế 24h, Ví Bé 10p và Trạng Thái Tạm Dừng.',
+      description: 'Trung tâm Phố Thương Nghiệp Tiên Giới 100% tiếng Việt: mở tới 4 ô trong 12 Quán theo 4 Mùa (7 ngày/mùa), menu 13 thao tác Phố / Bảo Dưỡng / Tiếp Tế Tiên Ngư / Ví Bé, « Ca Trực Vàng Chủ Quán » (6 ca/ngày: Đứng Bếp, Tiếp Đón VIP, Quảng Bá Lễ Hội), nâng cấp 3 trục E/R/C (18.000 LT/trục = 54.000 LT/quán), Bảo Dưỡng 5 bậc, Tiếp Tế 24h (kèm Hộp Tiên Ngư /cauca), Xếp Nhân Viên, Sổ Khách Quý và Trạng Thái Tạm Dừng tự động khi Nghỉ Phép / đang /explorer / Trọng Thương.',
       guide: '/quanli/',
       kpi: {
         cooldown: 'Tích lũy offline UTC+7; Ca Trực Vàng hồi chiêu 30 phút/ca',
@@ -1566,7 +1566,7 @@ export function buildCommandsCatalog() {
       name: '/exchange',
       group: 'Kinh Tế & Phố /quanli',
       usage: '/exchange [hanh_dong] [ma_qua] [so_luong]',
-      description: 'Quy đổi Linh Quả /farm qua 11 gói quà (Túi phẳng 500 LT, 3 mồi câu cá đặc biệt Ngũ Sắc 8 / Đan Hương 12 / Huyết Long 25 Linh Quả chung trần 2/ngày, Đá Khắc Ấn, Tinh Thạch Sao, Thẻ Reset Tháp, 3 Vé Gacha, Mở Ô #5–#8) và Quầy Thu Mua Cá Nuôi (/exchange fish, cá Ánh Kim 1.5x).',
+      description: 'Quy đổi Linh Quả thu hoạch từ /farm qua 8 gói quà (Túi 500 LT, Đá Khắc Ấn, Tinh Thạch Sao, Thẻ Reset Tháp, 3 loại Vé Gacha, Mở Khóa Ô Canh Tác #5 -> #8 giá 300 Linh Quả/ô) và mở nhánh Quầy Thu Mua Cá Nuôi (/exchange fish) tiêu thụ cá con Hồ Nuôi Cá Linh Ngư Trì (cá Ánh Kim nhân 1.5x giá bán).',
       guide: '/guides/#economy',
       kpi: {
         cooldown: 'Không khóa',
@@ -1845,7 +1845,7 @@ export function buildCommandsCatalog() {
       name: '/cauca',
       group: 'Nông Trại & Thám Hiểm',
       usage: '/cauca',
-      description: 'Tiên Hồ Thùy Điếu (/cauca): 7 Ngư Trường, Ngư Phổ 40 loài cá, 6 bậc Cần Câu & 4 Mồi (ghim mồi 0 viên tự đổi Linh Quả bảo vệ Ngư Phù & không tụt mồi thường), 2 Ngư Lung 6h, 6 Hải Vương, Chợ Cá (1.200 LT/ngày), 5 món Tiên Trù, Bể Thủy Cung 6 ô (+6%, 0% PvP) và Linh Ngư Trì 8 Ô.',
+      description: 'Tiên Hồ Thùy Điếu (/cauca): chinh phục 7 Ngư Trường theo Cảnh Giới (Lv.1-100), sưu tầm Ngư Phổ 40 loài (28 loài Ngư Trường + 12 Đặc Sản 4 Mùa đồng bộ /quanli), nâng 6 bậc Cần Câu & 4 loại Mồi, đọc phao 2 bước chiến thuật, Đặt Ngư Lung 6h, Quyết Đấu 6 Thủy Quái Hải Vương (0.6% Thẻ Tẩy Trần Dung Luyện & viền Hải Vương Thùy Điếu), bán Chợ Cá (trần cứng 1.200 LT/ngày), nấu 5 món Tiên Trù, trưng Bể Thủy Cung 6 ô (+6% EXP • +6% Luck • +6% Quán Hải Sản, 0% PvP) và vận hành Hồ Nuôi Cá Linh Ngư Trì 8 Ô (1.000 - 12.000 LT/ngày qua /exchange fish).',
       guide: '/cauca/',
       kpi: {
         cooldown: 'Phiên quăng cần: cast_nonce TTL 60 giây; Ngư Lung: 6 giờ/mẻ; Cho ăn Hồ Nuôi: +24h/túi (tối đa 72h/ô)',
@@ -2586,7 +2586,7 @@ export function buildCommandsCatalog() {
   ];
 
   return {
-    version: '2.5',
+    version: '2.4',
     total: commands.length,
     commands,
   };

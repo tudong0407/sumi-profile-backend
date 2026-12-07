@@ -78,10 +78,6 @@ import {
   ROLE_FARM_LT_CAP_PCT,
   ROLE_QUANLI_LT_CAP_PCT,
   ROLE_EXPLORER_LT_CAP_PCT,
-  MAX_ROLE_ACCUMULATED_DAYS,
-  ROLE_OVERFLOW_LT_PER_DAY,
-  ROLE_PERM_DUP_REFUND_LT,
-  computeRoleDurationWithCap,
   ROLE_BUFF_CONFIG,
 } from './v24RoleCatalog.js';
 
@@ -171,13 +167,6 @@ export function publicAssetUrl(relPath = '') {
     return `${R2_PUBLIC_BASE_URL}/${String(mapped).replace(/^\/+/, '')}${suffix}`;
   }
   return `${PUBLIC_BASE_URL}/${normalized}${suffix}`;
-}
-
-export function getHonNguyenPortraitUrl(petType) {
-  const clean = String(petType || '').trim();
-  if (!clean) return null;
-  if (!ALL_V20_HON_NGUYEN_BY_PET[clean]) return null;
-  return publicAssetUrl(`assets/pets/${clean}_hon_nguyen_icon.webp`);
 }
 
 export const RARITY_TIERS = {
@@ -522,7 +511,7 @@ export const SHOP_CONSUMABLES = [
   { item_id: 'gacha_ticket_pet', name: 'Vé Triệu Hồi Linh Thú', category: 'consumable', price: 80, icon: em('gacha_ticket_pet'), description: 'Dùng thay 80 Linh Thạch khi quay Gacha Linh Thú (/roll).' },
   { item_id: 'gacha_ticket_domain', name: 'Vé Khai Mở Linh Vực', category: 'consumable', price: 90, icon: em('gacha_ticket_domain', em('su_gacha_dice')), description: 'Dùng thay 90 Linh Thạch khi quay Gacha Linh Vực • Thần Thức • Thần Cảnh (/roll loai:domain).' },
   { item_id: 'pet_star_stone', name: 'Tinh Thạch Nâng Sao', category: 'consumable', price: 100, icon: em('pet_star_stone'), description: 'Nguyên liệu đột phá cấp Sao (1 -> 10 Sao) cho Linh Thú (/linhthu).' },
-  { item_id: 'tower_reset_card', name: 'Thẻ Reset Lượt Đi Tháp', category: 'consumable', price: 500, daily_limit: 5, max_stack: 15, icon: em('tower_reset_card'), description: 'Hồi ngay 5/5 lượt khiêu chiến Tháp Thí Luyện trong ngày (/nhiemvu hanh_dong:reset). Giới hạn mua 5/ngày, tối đa 15 thẻ trong túi.' },
+  { item_id: 'tower_reset_card', name: 'Thẻ Reset Lượt Đi Tháp', category: 'consumable', price: 200, daily_limit: 5, max_stack: 15, icon: em('tower_reset_card'), description: 'Hồi ngay 5/5 lượt khiêu chiến Tháp Thí Luyện trong ngày (/nhiemvu hanh_dong:reset). Giới hạn mua 5/ngày, tối đa 15 thẻ trong túi.' },
   { item_id: 'enchant_stone', name: 'Đá Khắc Ấn', category: 'consumable', price: 150, daily_limit: 5, max_stack: 99, icon: em('enchant_stone'), description: 'Đá Khắc Ấn dùng để cường hóa Phẩm Chất D→C→B→A→S cho Linh Thú & Pháp Bảo (/enchant). Giới hạn mua 5/ngày trong Shop; săn thêm tại Boss Tháp mỗi 5 tầng.' },
   { item_id: 'title_rename_card', name: 'Thẻ Đổi Danh Hiệu Tu Tiên', category: 'consumable', price: 300, icon: em('title_rename_card'), description: 'Đổi danh hiệu hiển thị tùy chỉnh trên /profile.' },
   { item_id: 'food_survival_pill', name: 'Hộ Mệnh Linh Đan', category: 'consumable', price: 180, daily_limit: 10, max_stack: 99, icon: em('food_survival_pill'), description: 'Thức ăn khám phá Loại A (/explorer): Tăng +8% tỉ lệ sống sót cho Linh Thú trong suốt chuyến thám hiểm.' },
@@ -792,10 +781,6 @@ export {
   ROLE_FARM_LT_CAP_PCT,
   ROLE_QUANLI_LT_CAP_PCT,
   ROLE_EXPLORER_LT_CAP_PCT,
-  MAX_ROLE_ACCUMULATED_DAYS,
-  ROLE_OVERFLOW_LT_PER_DAY,
-  ROLE_PERM_DUP_REFUND_LT,
-  computeRoleDurationWithCap,
   ROLE_BUFF_CONFIG,
 };
 
@@ -863,7 +848,7 @@ export function formatRoleBuffDetailedText(roleId) {
     const multTag = cfg.dailyLtPct >= 100 ? `x${(1 + cfg.dailyLtPct / 100).toFixed(1).replace(/\.0$/, '')} ` : '';
     parts.push(`${multTag}+${cfg.dailyLtPct}% Daily LT (+${cfg.dailyLtPct}% /daily & +${jobLtPct}% /job)`);
   }
-  if (cfg.farmLtPct) parts.push(`+${cfg.farmLtPct}% LT /farm (thu hoạch Nông Trại, trần +${ROLE_FARM_LT_CAP_PCT}%)`);
+  if (cfg.farmLtPct) parts.push(`+${cfg.farmLtPct}% LT /farm (thu hoạch & đổi Nông Sản, trần +${ROLE_FARM_LT_CAP_PCT}%)`);
   if (cfg.quanliLtPct) parts.push(`+${cfg.quanliLtPct}% LT /quanli (chốt doanh thu, trần +${ROLE_QUANLI_LT_CAP_PCT}%)`);
   if (cfg.explorerLtPct) parts.push(`+${cfg.explorerLtPct}% LT /explorer (thưởng thám hiểm, trần +${ROLE_EXPLORER_LT_CAP_PCT}%)`);
   if (cfg.petPowerPct) parts.push(`+${cfg.petPowerPct}% Chiến Lực Pet (ATK/DEF/SPD)`);
@@ -1188,12 +1173,12 @@ export const JOBS_CATALOG = [
 export const JOB_BY_ID = Object.fromEntries(JOBS_CATALOG.map((j) => [j.job_id, j]));
 
 export const WEEKLY_CONTRACTS_CONFIG = {
-  jobs: { target: 15, rewardLt: 1100, rewardStones: 2, label: 'Hoàn thành 15 ca Làm Việc (/job)' },
-  wins: { target: 25, rewardLt: 1300, rewardStones: 3, label: 'Thắng 25 trận Battle / Tháp' },
-  exp: { target: 10000, rewardLt: 1200, rewardStones: 2, label: 'Tích lũy 10.000 EXP trong tuần' },
-  dungeon_explorer: { target: 6, rewardLt: 1500, rewardStones: 3, label: 'Hoàn thành 6 lượt Bí Cảnh (/dungeon) hoặc Thám Hiểm (/explorer)' },
-  quanli: { target: 5, rewardLt: 1100, rewardStones: 2, label: 'Hoạt động Phố Thương Mại (/quanli) 5 lần trong tuần' },
-  bonus: { rewardLt: 2300, rewardStones: 6, label: 'Thưởng Hoàn Tất 5/5 Hợp Đồng Tuần' },
+  jobs: { target: 15, rewardLt: 450, rewardStones: 2, label: 'Hoàn thành 15 ca Làm Việc (/job)' },
+  wins: { target: 25, rewardLt: 550, rewardStones: 3, label: 'Thắng 25 trận Battle / Tháp' },
+  exp: { target: 10000, rewardLt: 500, rewardStones: 2, label: 'Tích lũy 10.000 EXP trong tuần' },
+  dungeon_explorer: { target: 6, rewardLt: 650, rewardStones: 3, label: 'Hoàn thành 6 lượt Bí Cảnh (/dungeon) hoặc Thám Hiểm (/explorer)' },
+  quanli: { target: 5, rewardLt: 450, rewardStones: 2, label: 'Hoạt động Phố Thương Mại (/quanli) 5 lần trong tuần' },
+  bonus: { rewardLt: 900, rewardStones: 6, label: 'Thưởng Hoàn Tất 5/5 Hợp Đồng Tuần' },
 };
 
 // =========================================================================
@@ -1288,14 +1273,11 @@ export const EXCHANGE_ITEMS = [
   { exchange_id: 'exchange_lt_500', name: 'Túi 500 Linh Thạch', cost_essence: 120, reward_kind: 'linh_thach', reward_amount: 500, icon: em('su_linhthach'), description: 'Quy đổi 120 Linh Quả Tiên Giới lấy ngay 500 Linh Thạch.' },
   { exchange_id: 'enchant_stone', name: 'Đá Khắc Ấn', cost_essence: 35, reward_kind: 'inventory', item_id: 'enchant_stone', reward_amount: 1, max_stack: 99, icon: em('enchant_stone'), description: 'Cường hóa Khắc Ấn D→S cho Linh Thú & Pháp Bảo (túi tối đa 99).' },
   { exchange_id: 'pet_star_stone', name: 'Tinh Thạch Nâng Sao', cost_essence: 45, reward_kind: 'inventory', item_id: 'pet_star_stone', reward_amount: 1, icon: em('pet_star_stone'), description: 'Nguyên liệu đột phá cấp Sao cho Linh Thú.' },
-  { exchange_id: 'tower_reset_card', name: 'Thẻ Tẩy Tủy Tháp Thí Luyện', cost_essence: 180, reward_kind: 'inventory', item_id: 'tower_reset_card', reward_amount: 1, max_stack: 15, icon: em('tower_reset_card'), description: 'Hồi đầy 5/5 lượt khiêu chiến Tháp trong ngày (túi tối đa 15).' },
+  { exchange_id: 'tower_reset_card', name: 'Thẻ Tẩy Tủy Tháp Thí Luyện', cost_essence: 90, reward_kind: 'inventory', item_id: 'tower_reset_card', reward_amount: 1, max_stack: 15, icon: em('tower_reset_card'), description: 'Hồi đầy 5/5 lượt khiêu chiến Tháp trong ngày (túi tối đa 15).' },
   { exchange_id: 'gacha_ticket_equip', name: 'Vé Triệu Hồi Pháp Bảo', cost_essence: 50, reward_kind: 'inventory', item_id: 'gacha_ticket_equip', reward_amount: 1, icon: em('gacha_ticket_equip'), description: 'Dùng miễn phí 1 lượt /roll loai:equipment.' },
   { exchange_id: 'gacha_ticket_pet', name: 'Vé Triệu Hồi Linh Thú', cost_essence: 50, reward_kind: 'inventory', item_id: 'gacha_ticket_pet', reward_amount: 1, icon: em('gacha_ticket_pet'), description: 'Dùng miễn phí 1 lượt /roll loai:pet.' },
   { exchange_id: 'gacha_ticket_domain', name: 'Vé Khai Mở Linh Vực', cost_essence: 65, reward_kind: 'inventory', item_id: 'gacha_ticket_domain', reward_amount: 1, icon: em('su_gacha_dice'), description: 'Dùng miễn phí 1 lượt /roll loai:domain.' },
   { exchange_id: 'farm_slot_unlock', name: 'Mở Khóa Ô Canh Tác (#5 → #8)', cost_essence: 300, reward_kind: 'farm_slot', reward_amount: 1, max_slots: 8, icon: farmEmoji('farm_essence'), description: 'Mở rộng nông trại từ 4 ô lên tối đa 8 ô (4 Linh Điền + 4 Linh Các, tối đa 4 lần mở).' },
-  { exchange_id: 'bait_ngu_sac', name: 'Mồi Linh Quả Ngũ Sắc', cost_essence: 8, reward_kind: 'inventory', item_id: 'bait_ngu_sac', reward_amount: 1, max_stack: 999, icon: em('bait_ngu_sac', em('su_sparkle')), description: 'Mồi câu /cauca tăng +25% cá Tiên/Thần Thoại & +12% cân nặng.' },
-  { exchange_id: 'bait_dan_huong', name: 'Mồi Đan Hương Tinh Hoa', cost_essence: 12, reward_kind: 'inventory', item_id: 'bait_dan_huong', reward_amount: 1, max_stack: 999, icon: em('bait_dan_huong', em('su_sparkle')), description: 'Mồi câu /cauca tăng +35% Ngư Linh Châu cho /luyendan & +18% cá hiếm.' },
-  { exchange_id: 'bait_huyet_long', name: 'Mồi Huyết Long Nhử Quái', cost_essence: 25, reward_kind: 'inventory', item_id: 'bait_huyet_long', reward_amount: 1, max_stack: 999, daily_buy_limit: 2, icon: em('bait_huyet_long', em('su_sparkle')), description: 'Mồi săn Hải Vương 25–35% (/cauca), dùng chung giới hạn tối đa 2 viên/ngày.' },
 ];
 
 export const EXCHANGE_ITEM_BY_ID = Object.fromEntries(EXCHANGE_ITEMS.map((it) => [it.exchange_id, it]));

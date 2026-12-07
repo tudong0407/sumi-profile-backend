@@ -629,7 +629,7 @@ describe('Ver 2.2 Wave 1 — Task 4 Backend Speed Optimizations', () => {
     assert.equal(activeMock.calls.shopUpdates.length, 4, 'All 4 shops must be updated');
     assert.ok(activeMock.calls.maxConcurrentShopUpdates >= 2, `Shop updates must run in parallel (saw maxConcurrent=${activeMock.calls.maxConcurrentShopUpdates})`);
     assert.ok(activeMs < 95, `Parallel 4x25ms shop updates should complete under 95ms, got ${activeMs.toFixed(1)}ms`);
-    assert.ok(activeMock.calls.userSelects <= 2, `userRow must not N+1 across 4 shops (saw ${activeMock.calls.userSelects})`);
+    assert.equal(activeMock.calls.userSelects, 1, 'userRow must be loaded only ONCE before loop');
     assert.equal(activeMock.calls.rpc.length, 1, 'Wallet deduction must happen ONCE atomically via rpc_adjust_user_lt');
     assert.ok(activeMock.calls.rpc[0].args.p_delta < 0, 'Combined wallet deduction must be negative');
     assert.ok(activeUserRow.linh_thach < 50000, 'User linh_thach must be reduced by combined auto-maintain cost');

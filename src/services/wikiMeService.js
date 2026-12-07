@@ -31,7 +31,7 @@ import {
   V20_SHOPS,
   V20_SHOP_BY_ID,
   V20_SEASON_BY_ID,
-  computeShopDailyDecayPct,
+  MAINTENANCE_DECAY_PCT_PER_DAY,
   computeShopEconomyMetrics,
   getActivePetShopIncomeMult,
   resolvePetBudgetTierKey,
@@ -56,9 +56,6 @@ import {
   AVATAR_FRAMES,
   AVATAR_FRAME_BY_ID,
   GACHA_ROLE_CATALOG,
-  ROLE_FARM_LT_CAP_PCT,
-  ROLE_QUANLI_LT_CAP_PCT,
-  ROLE_EXPLORER_LT_CAP_PCT,
   ENCHANT_GRADE_ORDER,
   normalizeEnchantGrade,
   getEnchantMultiplier,
@@ -66,7 +63,6 @@ import {
   ALL_PET_EVOLUTIONS,
   FUYUMI_SUPREME_EVOLUTION,
   ALL_V20_HON_NGUYEN_BY_PET,
-  getHonNguyenPortraitUrl,
 } from '../data/catalog.js';
 import {
   V22_SOLO_TOWER_ARCHETYPES,
@@ -524,7 +520,7 @@ function buildQuanliSection({
       const prevSettledMs = s.last_settled_at ? new Date(s.last_settled_at).getTime() : nowMs;
       const rawElapsedHours = Math.max(0, (nowMs - prevSettledMs) / HOUR_MS);
       const prevCond = Math.max(0, Math.min(100, Number(s.condition_pct ?? 100)));
-      const decayAmt = vacationMode ? 0 : rawElapsedHours * (computeShopDailyDecayPct(s.cap_level) / 24);
+      const decayAmt = vacationMode ? 0 : rawElapsedHours * (MAINTENANCE_DECAY_PCT_PER_DAY / 24);
       const liveConditionPct = Math.max(0, Number((prevCond - decayAmt).toFixed(2)));
 
       const sim = vacationMode
@@ -1409,12 +1405,10 @@ function buildCodexSection({ user, petRows, itemRows, domainRows, frameRows, rol
     const key = String(p.pet_type || '').trim();
     if (!key) continue;
     const prev = petsOwnedMap[key];
-    const isHnOwned = Boolean(prev?.is_hon_nguyen || p.is_hon_nguyen || p.hon_nguyen_at);
     petsOwnedMap[key] = {
       owned: true,
       is_evolved: Boolean(prev?.is_evolved || p.is_evolved),
-      is_hon_nguyen: isHnOwned,
-      hon_nguyen_icon_url: isHnOwned ? getHonNguyenPortraitUrl(key) : null,
+      is_hon_nguyen: Boolean(prev?.is_hon_nguyen || p.is_hon_nguyen || p.hon_nguyen_at),
       max_level: Math.max(prev?.max_level || 0, Number(p.level || 1)),
       max_stars: Math.max(prev?.max_stars || 0, Number(p.star || 1)),
     };
@@ -1686,7 +1680,6 @@ export function buildTowerAdvisor({
         is_unique: isUnique,
         is_evolved: isEvo,
         is_hon_nguyen: isHn,
-        hon_nguyen_icon_url: isHn ? getHonNguyenPortraitUrl(p.pet_type) : null,
         is_busy: isBusy,
         _hax_text: haxText,
       };
@@ -2543,9 +2536,6 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
             power_score: Number(activePet.power_score || 0),
             is_evolved: Boolean(activePet.is_evolved),
             is_hon_nguyen: Boolean(activePet.is_hon_nguyen || activePet.hon_nguyen_at),
-            hon_nguyen_icon_url: Boolean(activePet.is_hon_nguyen || activePet.hon_nguyen_at)
-              ? getHonNguyenPortraitUrl(activePet.pet_type)
-              : null,
             discontent: effectiveDiscontent,
             discontent_frozen: discontentFrozen,
             wallet_lt: Number(activePet.wallet_lt || 0),
@@ -2564,9 +2554,6 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
         farm_lt_pct: Number(roleBuffTotals?.farmLtBonusPct || 0),
         quanli_lt_pct: Number(roleBuffTotals?.quanliLtBonusPct || 0),
         explorer_lt_pct: Number(roleBuffTotals?.explorerLtBonusPct || 0),
-        farm_lt_cap_pct: ROLE_FARM_LT_CAP_PCT,
-        quanli_lt_cap_pct: ROLE_QUANLI_LT_CAP_PCT,
-        explorer_lt_cap_pct: ROLE_EXPLORER_LT_CAP_PCT,
         pet_power_pct: Number(roleBuffTotals?.petPowerBonusPct || 0),
         shop_discount_pct: Number(roleBuffTotals?.shopDiscountPct || 0),
         gacha_discount_pct: Number(roleBuffTotals?.gachaDiscountPct || 0),

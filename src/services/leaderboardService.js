@@ -30,14 +30,14 @@ async function loadFishingCatalogSafe() {
     return null;
   }
 }
-export const DAILY_ACTIVITY_REWARDS = [2000, 1400, 900];
+export const DAILY_ACTIVITY_REWARDS = [500, 400, 300];
 export const WEEKLY_ANNOUNCEMENT_CHANNEL_ID = '1033227438735507488';
 
 export const WEEKLY_POWER_REWARD_TIERS = [
   {
     minRank: 1,
     maxRank: 1,
-    linh_thach: 15000,
+    linh_thach: 3000,
     items: [
       { item_id: 'tower_reset_card', qty: 2 },
       { item_id: 'enchant_stone', qty: 8 },
@@ -50,7 +50,7 @@ export const WEEKLY_POWER_REWARD_TIERS = [
   {
     minRank: 2,
     maxRank: 2,
-    linh_thach: 11000,
+    linh_thach: 2200,
     items: [
       { item_id: 'tower_reset_card', qty: 2 },
       { item_id: 'enchant_stone', qty: 6 },
@@ -63,7 +63,7 @@ export const WEEKLY_POWER_REWARD_TIERS = [
   {
     minRank: 3,
     maxRank: 3,
-    linh_thach: 8000,
+    linh_thach: 1600,
     items: [
       { item_id: 'tower_reset_card', qty: 1 },
       { item_id: 'enchant_stone', qty: 5 },
@@ -76,7 +76,7 @@ export const WEEKLY_POWER_REWARD_TIERS = [
   {
     minRank: 4,
     maxRank: 5,
-    linh_thach: 5000,
+    linh_thach: 1000,
     items: [
       { item_id: 'tower_reset_card', qty: 1 },
       { item_id: 'enchant_stone', qty: 3 },
@@ -88,7 +88,7 @@ export const WEEKLY_POWER_REWARD_TIERS = [
   {
     minRank: 6,
     maxRank: 10,
-    linh_thach: 3000,
+    linh_thach: 600,
     items: [
       { item_id: 'enchant_stone', qty: 2 },
       { item_id: 'food_survival_pill', qty: 1 },
@@ -741,7 +741,7 @@ export async function settleDailyActivityLeaderboard(now = new Date(), { force =
     const chatWinners = [];
     for (let i = 0; i < chatTop.length; i += 1) {
       const entry = chatTop[i];
-      const ltReward = DAILY_ACTIVITY_REWARDS[i] || 900;
+      const ltReward = DAILY_ACTIVITY_REWARDS[i] || 300;
       await rewardUser(entry.user_id, ltReward);
       chatWinners.push({
         rank: i + 1,
@@ -756,7 +756,7 @@ export async function settleDailyActivityLeaderboard(now = new Date(), { force =
     const voiceWinners = [];
     for (let i = 0; i < voiceTop.length; i += 1) {
       const entry = voiceTop[i];
-      const ltReward = DAILY_ACTIVITY_REWARDS[i] || 900;
+      const ltReward = DAILY_ACTIVITY_REWARDS[i] || 300;
       await rewardUser(entry.user_id, ltReward);
       voiceWinners.push({
         rank: i + 1,

@@ -531,8 +531,8 @@ test('1. Ver 2.3B Guides Data: 80 concise FAQs, 61 item/currency guides with R2 
     );
   }
 
-  // 1d. Latest changelog is v2.5, V23_CHANGELOG preserves >48h (NOT >6 giờ), while v1.4.7 & v1.5 have Web Logs ... 6 giờ
-  assert.equal(changelogs.items?.[0]?.version, '2.5', 'Latest changelog must be v2.5');
+  // 1d. Latest changelog is v2.4, V23_CHANGELOG preserves >48h (NOT >6 giờ), while v1.4.7 & v1.5 have Web Logs ... 6 giờ
+  assert.equal(changelogs.items?.[0]?.version, '2.4', 'Latest changelog must be v2.4');
   const v23Entry = changelogs.items.find((x) => x.version === '2.3');
   assert.ok(v23Entry, 'Missing v2.3 changelog entry');
   const v23Raw = JSON.stringify(v23Entry);

@@ -63,10 +63,9 @@ export const CANONICAL_ADV_MSG_NODE_OPTIONS = Object.freeze({
 export const AUTHOR_ONLY_WARN_MSG =
   '<:ui_warn:1574471892511891537> Chỉ người gọi lệnh mới được thao tác trên bảng này! Hãy tự gọi lệnh của bạn nhé.';
 export const UPDATE_GATE_BTN_LABEL_V22 = 'Tôi Đã Đọc & Xác Nhận (+Quà)';
-export const UPDATE_GATE_DONE_TITLE_V22 = '<a:su_sparkle:1573411649543737426> ĐÃ XÁC NHẬN CẬP NHẬT v2.5';
+export const UPDATE_GATE_DONE_TITLE_V22 = '<a:su_sparkle:1573411649543737426> ĐÃ XÁC NHẬN CẬP NHẬT v2.4';
 export const UPDATE_GATE_DONE_TITLE_V23 = UPDATE_GATE_DONE_TITLE_V22;
 export const UPDATE_GATE_DONE_TITLE_V24 = UPDATE_GATE_DONE_TITLE_V22;
-export const UPDATE_GATE_DONE_TITLE_V25 = UPDATE_GATE_DONE_TITLE_V22;
 
 export function buildErrFallbackMsgData(usesV2 = false) {
   return usesV2

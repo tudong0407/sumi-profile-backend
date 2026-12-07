@@ -12,7 +12,6 @@ import {
   drawAntiAliasedAvatarWithBorder,
   preloadAvatarFrameOverlay,
   drawElementalPetBorderFX,
-  drawHonNguyenPortraitCrest,
   drawStarSparkle,
   drawHexBadge,
   drawAutoFitSingleLineText,
@@ -541,7 +540,7 @@ export async function renderBattleCard(battleResult, options = {}) {
   // ============================================================================
   // LỚP 2: HAI KHUNG ĐẤU SĨ NỚI RỘNG (w=360, h=456)
   // ============================================================================
-  async function drawFighterPanel(fighter, avImg, frameOverlayImg, petImg, eqImgs, domImgs, isWinner, x, side) {
+  function drawFighterPanel(fighter, avImg, frameOverlayImg, petImg, eqImgs, domImgs, isWinner, x, side) {
     const y = 22;
     const w = 360;
     const h = 456;
@@ -688,11 +687,6 @@ export async function renderBattleCard(battleResult, options = {}) {
 
     // Huy hiệu Phẩm Chất Khắc Ấn Pet (góc dưới phải khung Pet)
     drawGradeBadgeCanvas(ctx, gradeBadges, fighter.enchantGrade || fighter.enchant_grade || 'D', petBoxX + petBoxW - 30, petBoxY + petBoxH - 28, 22);
-
-    // Huy chương Chân Dung Hồn Nguyên (góc dưới trái khung Pet — cả Attacker & Defender)
-    if (isHonNguyenFighter(fighter) && fighter.petType) {
-      await drawHonNguyenPortraitCrest(ctx, fighter.petType, petBoxX + 26, petBoxY + petBoxH - 26, 20);
-    }
 
     // Tên Linh Thú (tự động fit 1 dòng, không cắt cụt)
     drawAutoFitSingleLineText(ctx, fighter.petName, x + w / 2, y + 255, w - 32, {
@@ -888,8 +882,8 @@ export async function renderBattleCard(battleResult, options = {}) {
     ctx.restore();
   }
 
-  await drawFighterPanel(atk, atkAv, atkFrameOverlay, atkPetImg, atkEqImgs, atkDomImgs, atkWon, 22, 'left');
-  await drawFighterPanel(def, defAv, defFrameOverlay, defPetImg, defEqImgs, defDomImgs, !atkWon, 618, 'right');
+  drawFighterPanel(atk, atkAv, atkFrameOverlay, atkPetImg, atkEqImgs, atkDomImgs, atkWon, 22, 'left');
+  drawFighterPanel(def, defAv, defFrameOverlay, defPetImg, defEqImgs, defDomImgs, !atkWon, 618, 'right');
 
   // ============================================================================
   // LỚP 3: CỘT GIỮA — CHỮ VS METALLIC, NGŨ HÀNH, ĐỐI ĐẦU LINH VỰC & WINNER

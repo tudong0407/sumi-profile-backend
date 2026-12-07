@@ -24,7 +24,6 @@ import {
   SHOP_ROLE_PACKAGES,
   SHOP_ROLE_BY_ID,
   ROLE_BY_ID,
-  MAX_ROLE_ACCUMULATED_DAYS,
   formatRoleBuffDetailedText,
   BACKGROUND_CATALOG,
   BACKGROUND_BY_ID,
@@ -999,36 +998,6 @@ export async function buyShopItem(userId, payload = {}) {
       }
     }
 
-    let preloadedUserRoles = null;
-    if (resolved.category === 'roles') {
-      const { data: roleRowsPre, error: rolesPreErr } = await supabase
-        .from('user_roles')
-        .select('*')
-        .eq('user_id', cleanId);
-      if (rolesPreErr) {
-        console.error('[Shop] user_roles pre-check read failed:', rolesPreErr);
-        throw new Error('Kiểm tra kho Role thất bại, vui lòng thử lại sau.');
-      }
-      preloadedUserRoles = roleRowsPre || [];
-      if (duration !== 'permanent') {
-        const existingRole = preloadedUserRoles.find((r) => r.role_id === it.role_id);
-        if (existingRole && !existingRole.is_permanent && existingRole.expires_at) {
-          const remDays = Math.max(0, (new Date(existingRole.expires_at).getTime() - now.getTime()) / 86_400_000);
-          const addDays = duration === '30d' ? 30 : 7;
-          if (remDays >= MAX_ROLE_ACCUMULATED_DAYS || remDays + addDays > MAX_ROLE_ACCUMULATED_DAYS) {
-            return {
-              success: false,
-              status: 400,
-              error: 'ROLE_ACCUMULATION_CAP_365D',
-              remaining_days: Math.ceil(remDays),
-              max_days: MAX_ROLE_ACCUMULATED_DAYS,
-              message: `Role **${it.name}** hiện còn **${Math.ceil(remDays)} ngày** — mua thêm **+${addDays} ngày** sẽ vượt trần tích lũy tối đa **${MAX_ROLE_ACCUMULATED_DAYS} ngày**! Giao dịch bị chặn và chưa trừ Linh Thạch.`,
-            };
-          }
-        }
-      }
-    }
-
     const roleBuffs = await computeRoleBuffTotals(cleanId, Number(user.level || 1));
     const shopDiscountPct = Number(roleBuffs?.shopDiscountPct || 0);
     if (shopDiscountPct > 0) {
@@ -1233,15 +1202,11 @@ export async function buyShopItem(userId, payload = {}) {
       }
       extraNote = `\n• Phẩm Chất Khắc Ấn: ${gradeEmoji(rolledGrade)} **Hạng ${rolledGrade}**\n• Dùng \`/equip loai:item ma_id:${it.item_id}\` để trang bị cho Linh Thú đang xuất trận!`;
     } else if (resolved.category === 'roles') {
-      let userRoles = preloadedUserRoles;
-      if (!userRoles) {
-        const { data: fetchedRoles, error: rolesReadErr } = await supabase.from('user_roles').select('*').eq('user_id', cleanId);
-        if (rolesReadErr) {
-          console.error('[Shop] user_roles read failed:', rolesReadErr);
-          await adjustUserLinhThachAtomic(cleanId, totalCost, { client: supabase }).catch(() => {});
-          throw new Error('Đọc Role thất bại, đã hoàn lại Linh Thạch.');
-        }
-        userRoles = fetchedRoles || [];
+      const { data: userRoles, error: rolesReadErr } = await supabase.from('user_roles').select('*').eq('user_id', cleanId);
+      if (rolesReadErr) {
+        console.error('[Shop] user_roles read failed:', rolesReadErr);
+        await adjustUserLinhThachAtomic(cleanId, totalCost, { client: supabase }).catch(() => {});
+        throw new Error('Đọc Role thất bại, đã hoàn lại Linh Thạch.');
       }
       const existing = (userRoles || []).find((r) => r.role_id === it.role_id);
       const isPermanent = duration === 'permanent';

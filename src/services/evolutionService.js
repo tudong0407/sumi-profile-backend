@@ -27,7 +27,6 @@ import {
   ALL_V20_HON_NGUYEN_BY_PET,
   FUYUMI_SUPREME_EVOLUTION,
   upgradeHonNguyenUltimateDef,
-  getHonNguyenPortraitUrl,
   FUYUMI_USER_ID,
 } from '../data/catalog.js';
 import {
@@ -739,11 +738,6 @@ export async function getEvolutionHub(userId, options = {}) {
     ];
   }
 
-  const featuredHnPet = pets.find((p) => p.is_active && (p.is_hon_nguyen || p.hon_nguyen_at))
-    || pets.find((p) => p.is_hon_nguyen || p.hon_nguyen_at)
-    || null;
-  const hubHnPortraitUrl = featuredHnPet ? getHonNguyenPortraitUrl(featuredHnPet.pet_type) : null;
-
   return withEvolutionBotGhostContract({
     success: true,
     tab,
@@ -764,7 +758,6 @@ export async function getEvolutionHub(userId, options = {}) {
       domains: sacrificeDomainPool.length,
     },
     lt_tiers: ltTiers,
-    ...(hubHnPortraitUrl ? { thumbnail_url: hubHnPortraitUrl, author_icon_url: hubHnPortraitUrl } : {}),
     title,
     description: bodyLines.join('\n'),
     color,
@@ -2371,13 +2364,12 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
       await onActivePetOrPowerChanged(cleanId, { now });
     }
 
-    const hnPortraitUrl = getHonNguyenPortraitUrl(target.pet_type);
     const evolvedImageUrl = appendUniqueCacheParams(
       `${PUBLIC_BASE_URL}/api/wiki/pet/${encodeURIComponent(target.pet_type)}.webp?form=hn`,
       { owner: { user_id: cleanId, is_evolved: true, is_hon_nguyen: true }, kind: 'pet', id: target.pet_type },
     );
     const msg = [
-      `${petEmoji(target.pet_type, '', { isEvolved: true, isHonNguyen: true })} **${hnEntry.hon_nguyen_name}** chính thức chứng đạo **TỐI THƯỢNG HỒN NGUYÊN**!`,
+      `${petEmoji(target.pet_type, '', true, true)} **${hnEntry.hon_nguyen_name}** chính thức chứng đạo **TỐI THƯỢNG HỒN NGUYÊN**!`,
       `• **Chỉ số mới:** ATK **${scaled.atk.toLocaleString('vi-VN')}** • DEF **${scaled.def.toLocaleString('vi-VN')}** • SPD **${scaled.spd.toLocaleString('vi-VN')}** • +28% Trần MaxHP`,
       upgradedUlt ? `• **Ultimate Hồn Nguyên:** **${upgradedUlt.name}** — *${upgradedUlt.desc}*` : '',
       `• **Quà Độc Quyền Hồn Nguyên:** Mở khóa **\`${hnFrameId}\`** *(Khung Avatar +55%)* & **\`${hnBgId}\`** *(Ảnh Nền +12%)* — trang bị ngay tại \`/frames\`!`,
@@ -2401,7 +2393,6 @@ export async function evolveHonNguyen(userId, petIdOrOpts, maybeOpts = {}) {
       hon_nguyen_dao_tinh_remaining: nextDaoTinh,
       evo_crystal_remaining: nextEvoCrystal,
       evolved_image_url: evolvedImageUrl,
-      ...(hnPortraitUrl ? { thumbnail_url: hnPortraitUrl, author_icon_url: hnPortraitUrl } : {}),
       title: `${em('su_tier_honnguyen', em('su_tier_toithuong'))} ĐỘT PHÁ TỐI THƯỢNG HỒN NGUYÊN THÀNH CÔNG!!`,
       description: msg,
       message: msg,

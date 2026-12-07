@@ -12,81 +12,9 @@ import { ROLE_SLUG_BY_ID } from './v24RoleSlugs.js';
 
 export { ROLE_SLUG_BY_ID };
 
-export const ROLE_FARM_LT_CAP_PCT = 75;
-export const ROLE_QUANLI_LT_CAP_PCT = 60;
-export const ROLE_EXPLORER_LT_CAP_PCT = 60;
-
-export const MAX_ROLE_ACCUMULATED_DAYS = 365;
-export const ROLE_OVERFLOW_LT_PER_DAY = Object.freeze({
-  common: 0.5,
-  rare: 1.2,
-  epic: 3.0,
-  mythic: 12,
-  supreme: 40,
-});
-export const ROLE_PERM_DUP_REFUND_LT = Object.freeze({
-  common: 15,
-  rare: 35,
-  epic: 180,
-  mythic: 600,
-  supreme: 2000,
-});
-
-/**
- * Chuẩn hóa cộng dồn thời hạn Role với trần 365 ngày (KHÔNG cắt hồi tố với Role hiện có > 365 ngày).
- */
-export function computeRoleDurationWithCap({
-  existingExpiresAt = null,
-  addedDays = 0,
-  rarityKey = 'common',
-  nowMs = Date.now(),
-} = {}) {
-  const DAY_MS = 86_400_000;
-  const safeAdd = Math.max(0, Number(addedDays) || 0);
-  const existingMs = existingExpiresAt ? new Date(existingExpiresAt).getTime() : NaN;
-  const hasActiveExisting = Number.isFinite(existingMs) && existingMs > nowMs;
-  const remDays = hasActiveExisting ? Math.max(0, (existingMs - nowMs) / DAY_MS) : 0;
-  const rate = Number(ROLE_OVERFLOW_LT_PER_DAY[rarityKey] ?? ROLE_OVERFLOW_LT_PER_DAY.common);
-
-  if (remDays >= MAX_ROLE_ACCUMULATED_DAYS) {
-    const overflowDays = safeAdd;
-    const overflowLt = overflowDays > 0 ? Math.max(1, Math.round(overflowDays * rate)) : 0;
-    return {
-      expiresAt: new Date(existingMs).toISOString(),
-      remDaysBefore: remDays,
-      addedEffectiveDays: 0,
-      overflowDays,
-      overflowLt,
-      capped: overflowDays > 0,
-      preservedOverCap: true,
-    };
-  }
-
-  if (remDays + safeAdd > MAX_ROLE_ACCUMULATED_DAYS) {
-    const overflowDays = (remDays + safeAdd) - MAX_ROLE_ACCUMULATED_DAYS;
-    const overflowLt = Math.max(1, Math.round(overflowDays * rate));
-    return {
-      expiresAt: new Date(nowMs + MAX_ROLE_ACCUMULATED_DAYS * DAY_MS).toISOString(),
-      remDaysBefore: remDays,
-      addedEffectiveDays: Math.max(0, MAX_ROLE_ACCUMULATED_DAYS - remDays),
-      overflowDays,
-      overflowLt,
-      capped: true,
-      preservedOverCap: false,
-    };
-  }
-
-  const baseMs = hasActiveExisting ? existingMs : nowMs;
-  return {
-    expiresAt: new Date(baseMs + safeAdd * DAY_MS).toISOString(),
-    remDaysBefore: remDays,
-    addedEffectiveDays: safeAdd,
-    overflowDays: 0,
-    overflowLt: 0,
-    capped: false,
-    preservedOverCap: false,
-  };
-}
+export const ROLE_FARM_LT_CAP_PCT = 120;
+export const ROLE_QUANLI_LT_CAP_PCT = 100;
+export const ROLE_EXPLORER_LT_CAP_PCT = 100;
 
 /**
  * Bảng phân tầng thời hạn riêng cho bậc Chí Tôn (0.03% trong /roll loai:role, bỏ hẳn mốc 7d):

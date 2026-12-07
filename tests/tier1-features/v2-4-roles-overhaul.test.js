@@ -116,9 +116,9 @@ test('Ver 2.4 Role Catalog counts (24/16/12/8/5 = 65), re-exports & manifest sno
   assert.equal(cat.MULTI_PERK_ROLES.length, 28);
   assert.equal(cat.SHOP_ROLE_PACKAGES.length, 24);
   assert.equal(cat.GACHA_ROLE_CATALOG.length, 65);
-  assert.equal(cat.ROLE_FARM_LT_CAP_PCT, 75);
-  assert.equal(cat.ROLE_QUANLI_LT_CAP_PCT, 60);
-  assert.equal(cat.ROLE_EXPLORER_LT_CAP_PCT, 60);
+  assert.equal(cat.ROLE_FARM_LT_CAP_PCT, 120);
+  assert.equal(cat.ROLE_QUANLI_LT_CAP_PCT, 100);
+  assert.equal(cat.ROLE_EXPLORER_LT_CAP_PCT, 100);
 
   // All 40 legacy snowflakes preserved
   for (const legacyId of LEGACY_40_SNOWFLAKES) {
@@ -439,7 +439,7 @@ function createInMemSupabaseMock(initial = {}) {
   };
 }
 
-test('Step 3.1: computeActiveRoleBuffTotals enforces caps (farm<=75, quanli<=60, explorer<=60, shop<=25, gacha<=20), slots & expiry', () => {
+test('Step 3.1: computeActiveRoleBuffTotals enforces caps (farm<=120, quanli<=100, explorer<=100, shop<=25, gacha<=20), slots & expiry', () => {
   assert.equal(typeof profileSvc.computeActiveRoleBuffTotals, 'function');
   assert.equal(typeof profileSvc.getUserActiveRoleBuffTotals, 'function');
 
@@ -474,9 +474,9 @@ test('Step 3.1: computeActiveRoleBuffTotals enforces caps (farm<=75, quanli<=60,
   );
 
   const res100 = profileSvc.computeActiveRoleBuffTotals(all5SupremeRows, 100, now);
-  assert.equal(res100.farmLtBonusPct, 75, 'farmLtBonusPct must cap at 75');
-  assert.equal(res100.quanliLtBonusPct, 60, 'quanliLtBonusPct must cap at 60');
-  assert.equal(res100.explorerLtBonusPct, 60, 'explorerLtBonusPct must cap at 60');
+  assert.equal(res100.farmLtBonusPct, 120, 'farmLtBonusPct must cap at 120');
+  assert.equal(res100.quanliLtBonusPct, 100, 'quanliLtBonusPct must cap at 100');
+  assert.equal(res100.explorerLtBonusPct, 100, 'explorerLtBonusPct must cap at 100');
   assert.equal(res100.shopDiscountPct, 20);
   assert.equal(res100.gachaDiscountPct, 20, 'gachaDiscountPct must cap at 20');
   assert.equal(res100.levelExpPct, 50);
@@ -484,9 +484,9 @@ test('Step 3.1: computeActiveRoleBuffTotals enforces caps (farm<=75, quanli<=60,
   assert.equal(res100.expBonusPct, 50 + 400);
   assert.equal(res100.dailyLtBonusPct, 50 + 100 + 180 + 80 + 90);
   assert.equal(res100.petPowerBonusPct, 20 + 40 + 42 + 42 + 35);
-  assert.equal(res100.equippedRolesFarmLtPct, 75);
-  assert.equal(res100.equippedRolesQuanliLtPct, 60);
-  assert.equal(res100.equippedRolesExplorerLtPct, 60);
+  assert.equal(res100.equippedRolesFarmLtPct, 120);
+  assert.equal(res100.equippedRolesQuanliLtPct, 100);
+  assert.equal(res100.equippedRolesExplorerLtPct, 100);
   assert.equal(res100.activeRoles.length, 5);
 
   // At Lv.10 (maxSlots = 1): only equipped_slot <= 1 counts
@@ -528,8 +528,8 @@ test('Step 3.2: getUserActiveRoleBuffTotals is null-DB mock safe and reads mock 
     ],
   });
   const live = await profileSvc.getUserActiveRoleBuffTotals('999000000000000301', { db: mockDb });
-  assert.equal(live.farmLtBonusPct, 75);
-  assert.equal(live.quanliLtBonusPct, 60);
+  assert.equal(live.farmLtBonusPct, 85);
+  assert.equal(live.quanliLtBonusPct, 70);
   assert.equal(live.explorerLtBonusPct, 45);
   assert.equal(live.activeRoles.length, 2);
 });
@@ -580,11 +580,11 @@ test('Step 3.3: farmService applies farmLtBonusPct on harvest LT and /exchange L
     assert.equal(h50.reward_linh_thach, Math.round(seed.reward_lt * 1.5));
     assert.equal(h50.reward_essence, seed.reward_essence, 'Essence must NOT be multiplied by farmLtBonusPct');
 
-    // 3. Exchange LT pack (exchange_lt_500: 500 LT) — Ver 2.5 Rule 1: flat 500 LT (no role double-dip)
+    // 3. Exchange LT pack (exchange_lt_500: 500 LT) with +50% role buff -> 750 LT
     farmSvc.__setSupabaseMockForFarm(db50);
     const exLt = await farmSvc.buyExchangeItem(uid, 'exchange_lt_500', 1, { now });
     assert.equal(exLt.success, true);
-    assert.equal(exLt.reward_linh_thach, 500);
+    assert.equal(exLt.reward_linh_thach, 750);
 
     // 4. Exchange consumable item (enchant_stone: 1 qty) with +50% role buff -> STILL 1 qty (NEVER multiplied!)
     const exItem = await farmSvc.buyExchangeItem(uid, 'enchant_stone', 2, { now });
@@ -737,12 +737,12 @@ test('Step 3.6: /buff (getUserExpBoostSummary) returns role_farm_lt_pct, role_qu
   });
 
   assert.equal(summary.success, true);
-  assert.equal(summary.buff_summary.role_farm_lt_pct, 75);
-  assert.equal(summary.buff_summary.role_quanli_lt_pct, 60);
-  assert.equal(summary.buff_summary.role_explorer_lt_pct, 60);
-  assert.ok(summary.description.includes('LT Nông Trại (`/farm`): **+75%**'));
-  assert.ok(summary.description.includes('LT Phố (`/quanli`): **+60%**'));
-  assert.ok(summary.description.includes('LT Viễn Chinh (`/explorer`): **+60%**'));
+  assert.equal(summary.buff_summary.role_farm_lt_pct, 85);
+  assert.equal(summary.buff_summary.role_quanli_lt_pct, 75);
+  assert.equal(summary.buff_summary.role_explorer_lt_pct, 75);
+  assert.ok(summary.description.includes('LT Nông Trại (`/farm`): **+85%**'));
+  assert.ok(summary.description.includes('LT Phố (`/quanli`): **+75%**'));
+  assert.ok(summary.description.includes('LT Viễn Chinh (`/explorer`): **+75%**'));
 
   // STRICT Discord Embed Formatting Guardrail: 0 Unicode emojis & 0 2-level nesting
   assertNoUnicodeEmoji(summary.title, '/buff:title');
@@ -839,7 +839,7 @@ test('Step 4.2: rollGacha & autoRollGacha hit 0.03% Chí Tôn (never 7d, never a
     assert.ok(mythicIds.has(resMythic.results[0].role_id), 'Non-unique mythic roll must pick from SUPREME_ROLES');
     assert.equal(chitonIds.has(resMythic.results[0].role_id), false);
 
-    // 3. Duplicate permanent Chí Tôn refund: 2000 LT + 5 pet_star_stone (Ver 2.5 Rule 3)
+    // 3. Duplicate permanent Chí Tôn refund: 600 LT + 5 pet_star_stone
     const sup0 = v24.CHITON_ROLES[0];
     const dbDup = createInMemSupabaseMock({
       users: [{ user_id: uid, username: 'SupremeDup', level: 80, linh_thach: 1000, gacha_pity: {} }],
@@ -857,7 +857,7 @@ test('Step 4.2: rollGacha & autoRollGacha hit 0.03% Chí Tôn (never 7d, never a
     assert.equal(resDup.success, true);
     assert.equal(resDup.results[0].kind, 'duplicate_role_refund');
     assert.equal(resDup.results[0].rarity_key, 'supreme');
-    assert.equal(resDup.refund_linh_thach, 2000);
+    assert.equal(resDup.refund_linh_thach, 600);
     assert.equal(resDup.bonus_star_stones, 5);
     const stoneRow = dbDup.state.user_inventory.find((r) => r.user_id === uid && r.item_id === 'pet_star_stone');
     assert.equal(Number(stoneRow?.quantity || 0), 5, 'Duplicate permanent Chí Tôn must grant 5 pet_star_stone');
@@ -1875,9 +1875,8 @@ test('Step 9: Official Ver 2.4 Release Cut (/updates v2.4 +2.000 LT, 0 Unicode e
   const bumpMod = await import('../../scripts/deploy_v2_4_release_bump_botghost.mjs');
   const wave5Mod = await import('../../scripts/deploy_v2_2_wave5_botghost.mjs');
 
-  assert.equal(changelogsMod.LATEST_VERSION, '2.5');
-  assert.ok(changelogsMod.CHANGELOGS.includes(changelogsMod.V24_CHANGELOG));
-  assert.equal(changelogsMod.CHANGELOGS[0], changelogsMod.V25_CHANGELOG);
+  assert.equal(changelogsMod.LATEST_VERSION, '2.4');
+  assert.equal(changelogsMod.CHANGELOGS[0], changelogsMod.V24_CHANGELOG);
   assert.equal(changelogsMod.getUpdateAckReward('2.4'), 2000);
   const bundle = changelogsMod.getUpdateAckBundle('2.4');
   assert.equal(bundle.linh_thach, 2000);
@@ -1898,8 +1897,8 @@ test('Step 9: Official Ver 2.4 Release Cut (/updates v2.4 +2.000 LT, 0 Unicode e
 
   const upd = wave5Mod.buildUpdatesV22Command();
   const sel = upd.elements.find((e) => e.id === 'sel_upds_ver');
-  assert.equal(sel?.data?.data?.basic_options?.length, 19);
-  assert.equal(sel?.data?.data?.basic_options?.[0]?.value, '2.5');
+  assert.equal(sel?.data?.data?.basic_options?.length, 18);
+  assert.equal(sel?.data?.data?.basic_options?.[0]?.value, '2.4');
 
   const sample = [
     { id: 'b1', data: { data: { label: 'Xác Nhận Đã Đọc & Nhận Quà v2.3' } } },

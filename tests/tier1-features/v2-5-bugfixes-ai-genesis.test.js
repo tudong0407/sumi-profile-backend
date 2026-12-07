@@ -31,6 +31,15 @@ import {
   renderWikiItemCard,
   renderItemInfoCard,
 } from '../../src/canvas/wikiRenderer.js';
+import { LATEST_VERSION } from '../../src/data/changelogs.js';
+import {
+  compareVersionTuple,
+  checkUpdateGate,
+  acknowledgeUpdate,
+  clearUpdateGateCache,
+  __resetUpdateGateTestStore,
+  __getUpdateGateTestState,
+} from '../../src/services/updateGateService.js';
 import app from '../../src/server.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -356,5 +365,76 @@ test('5. infoService & wikiService expose Thần Kỹ Sáng Thế + genesis meta
     assert.ok(payload.data?.genesis?.name, '/api/info/pet JSON form=hn must expose data.genesis');
   } finally {
     await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('6. UpdateGate >= version guard allows userVer 2.5 cleanly while LATEST_VERSION is parked at 2.4 without re-granting rewards', async () => {
+  assert.equal(LATEST_VERSION, '2.4');
+  assert.equal(compareVersionTuple('2.5', '2.4'), 1);
+  assert.equal(compareVersionTuple('2.4', '2.4'), 0);
+  assert.equal(compareVersionTuple('2.3', '2.4'), -1);
+  assert.equal(compareVersionTuple('2.10', '2.4'), 1);
+  assert.equal(compareVersionTuple('2.4.1', '2.4'), 1);
+  assert.equal(compareVersionTuple('', '2.4'), -1);
+
+  const makeMockSupabase = (versionByUser) => ({
+    from() {
+      return {
+        select() {
+          return {
+            eq(_col, uid) {
+              return {
+                async maybeSingle() {
+                  if (!Object.prototype.hasOwnProperty.call(versionByUser, uid)) {
+                    return { data: null, error: null };
+                  }
+                  return { data: { last_seen_update_version: versionByUser[uid] }, error: null };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  });
+
+  clearUpdateGateCache();
+  const mockDb = makeMockSupabase({
+    '900000000000002501': '2.5',
+    '900000000000002502': '2.4',
+    '900000000000002503': '2.3',
+  });
+
+  const gateV25 = await checkUpdateGate('900000000000002501', { supabase: mockDb });
+  assert.equal(gateV25.blocked, false, 'User already at 2.5 must NOT be blocked when live is parked at 2.4');
+  assert.equal(gateV25.version, '2.5');
+  // Second call hits RAM cache and still allows 2.5 cleanly
+  const gateV25Cached = await checkUpdateGate('900000000000002501', { supabase: mockDb });
+  assert.equal(gateV25Cached.blocked, false);
+  assert.equal(gateV25Cached.version, '2.5');
+
+  const gateV24 = await checkUpdateGate('900000000000002502', { supabase: mockDb });
+  assert.equal(gateV24.blocked, false);
+  assert.equal(gateV24.version, '2.4');
+
+  const gateV23 = await checkUpdateGate('900000000000002503', { supabase: mockDb });
+  assert.equal(gateV23.blocked, true, 'User at 2.3 must still be prompted to acknowledge 2.4');
+
+  // acknowledgeUpdate must treat user already at 2.5 as already_acknowledged with 0 reward re-grant
+  __resetUpdateGateTestStore({
+    '900000000000002501': { linh_thach: 5000, last_seen_update_version: '2.5' },
+  });
+  try {
+    const ackRes = await acknowledgeUpdate('900000000000002501');
+    assert.equal(ackRes.success, true);
+    assert.equal(ackRes.already_acknowledged, true);
+    assert.equal(ackRes.granted_lt, 0);
+    assert.equal(ackRes.acknowledged_version, '2.5');
+    const st = __getUpdateGateTestState('900000000000002501');
+    assert.equal(st.user.linh_thach, 5000);
+    assert.equal(st.user.last_seen_update_version, '2.5');
+  } finally {
+    __resetUpdateGateTestStore(null);
+    clearUpdateGateCache();
   }
 });

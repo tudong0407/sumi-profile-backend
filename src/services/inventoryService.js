@@ -4229,10 +4229,7 @@ export async function enchantTarget(userId, rawTypeOrPayload, rawTargetArg = '',
         matchedKind = 'pet';
         targetRow = hit;
         targetName = hit.pet_name;
-        targetIcon = petEmoji(hit.pet_type, em('su_pet_paw'), {
-          isEvolved: Boolean(hit.is_evolved),
-          isHonNguyen: Boolean(hit.is_hon_nguyen || hit.hon_nguyen_at),
-        });
+        targetIcon = petEmoji(hit.pet_type, em('su_pet_paw'));
       }
     }
 
@@ -4788,7 +4785,7 @@ export async function previewPetBondFrame(rawQuery, options = {}) {
       if (cleanUserId) {
         const { data: ownRow } = await supabase
           .from('user_pets')
-          .select('pet_id, user_id, pet_type, pet_name, pet_rarity, level, star, is_evolved, is_hon_nguyen, hon_nguyen_at, affection_points, affection_tier, bond_frame_unlocked')
+          .select('pet_id, user_id, pet_type, pet_name, pet_rarity, level, star, is_evolved, affection_points, affection_tier, bond_frame_unlocked')
           .eq('user_id', cleanUserId)
           .eq('pet_id', pid)
           .maybeSingle();
@@ -4797,7 +4794,7 @@ export async function previewPetBondFrame(rawQuery, options = {}) {
       if (!matchedByUidRow) {
         const { data: globalRow } = await supabase
           .from('user_pets')
-          .select('pet_id, user_id, pet_type, pet_name, pet_rarity, level, star, is_evolved, is_hon_nguyen, hon_nguyen_at, affection_points, affection_tier, bond_frame_unlocked')
+          .select('pet_id, user_id, pet_type, pet_name, pet_rarity, level, star, is_evolved, affection_points, affection_tier, bond_frame_unlocked')
           .eq('pet_id', pid)
           .limit(1)
           .maybeSingle();
@@ -4866,17 +4863,14 @@ export async function previewPetBondFrame(rawQuery, options = {}) {
   }
 
   const bondFrame = V18_BOND_FRAME_BY_PET[matchedPet.pet_type] || null;
-  const pEmInitial = petEmoji(matchedPet.pet_type, em('su_pet_paw'), {
-    isEvolved: true,
-    isHonNguyen: Boolean(matchedByUidRow?.is_hon_nguyen || matchedByUidRow?.hon_nguyen_at),
-  });
+  const pEm = petEmoji(matchedPet.pet_type, em('su_pet_paw'), true);
   if (!bondFrame) {
     return {
       success: false,
       status: 200,
       error: 'NO_BOND_FRAME_FOR_PET',
       pet_type: matchedPet.pet_type,
-      message: `${pEmInitial} **${matchedPet.pet_name}** *(${matchedPet.rarity})* chưa có Viền Chân Thần Bậc 10!\n• Chỉ **90 Linh Thú Độc Nhất (Tiến Hóa Chân Thần)** *(+ Cửu Vĩ Hồng Hồ)* mới sở hữu Khung Avatar Bậc 10/10 riêng.`,
+      message: `${pEm} **${matchedPet.pet_name}** *(${matchedPet.rarity})* chưa có Viền Chân Thần Bậc 10!\n• Chỉ **90 Linh Thú Độc Nhất (Tiến Hóa Chân Thần)** *(+ Cửu Vĩ Hồng Hồ)* mới sở hữu Khung Avatar Bậc 10/10 riêng.`,
     };
   }
 
@@ -4903,7 +4897,7 @@ export async function previewPetBondFrame(rawQuery, options = {}) {
           ? Promise.resolve({ data: matchedByUidRow })
           : supabase
               .from('user_pets')
-              .select('pet_id, user_id, pet_type, pet_name, level, star, is_evolved, is_hon_nguyen, hon_nguyen_at, affection_points, affection_tier, bond_frame_unlocked')
+              .select('pet_id, user_id, pet_type, pet_name, level, star, is_evolved, affection_points, affection_tier, bond_frame_unlocked')
               .eq('user_id', cleanUserId)
               .eq('pet_type', matchedPet.pet_type)
               .order('is_evolved', { ascending: false })
@@ -4931,10 +4925,6 @@ export async function previewPetBondFrame(rawQuery, options = {}) {
         })()
       : `• **Trạng thái của bạn:** ${uiEm('ui_lock')} Chưa mở khóa`;
 
-  const pEm = petEmoji(matchedPet.pet_type, em('su_pet_paw'), {
-    isEvolved: true,
-    isHonNguyen: Boolean(matchedByUidRow?.is_hon_nguyen || matchedByUidRow?.hon_nguyen_at || userPetProgress?.is_hon_nguyen || userPetProgress?.hon_nguyen_at),
-  });
   const description = [
     `${pEm} **${matchedPet.pet_name}**${evoInfo?.evolved_name ? ` → **${evoInfo.evolved_name}**` : ''}`,
     matchedByUidRow ? `• **Tra cứu từ UID Pet:** \`#${matchedByUidRow.pet_id}\`` : '',

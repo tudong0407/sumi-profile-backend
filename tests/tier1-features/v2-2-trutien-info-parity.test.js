@@ -315,7 +315,7 @@ test('1d. 3v3 teamBattleService weapon_mythic_1 suppresses teamB[1] & teamB[2] s
   assert.ok(res.turnCount <= 2, `Expected fast 1-2 turn sweep with shields/revives suppressed, got ${res.turnCount} turns`);
 });
 
-test('1e. Evolved Chân Thần weapon allows per-item shield pierce cap up to 0.52 (vs 0.46 Unique base) while keeping 0.65 combined cap', () => {
+test('1e. Evolved Chân Thần weapon allows per-item shield pierce cap up to 0.50 (vs 0.42 base) while keeping 0.65 combined cap', () => {
   const baseW = makeCombatant({
     id: 'w_base',
     equipment: { weapon: { ...EQUIPMENT_BY_ID.weapon_unique_1, is_evolved: false }, gem: null, soul: null },
@@ -328,8 +328,8 @@ test('1e. Evolved Chân Thần weapon allows per-item shield pierce cap up to 0.
   const elem = { multiplier: 1, isTrueDamage: false, defPiercePct: 0 };
   const baseHit = triggerAttackPhase(baseW, target, 5000, () => 0.5, elem, { turnNumber: 1 });
   const evoHit = triggerAttackPhase(evoW, target, 5000, () => 0.5, elem, { turnNumber: 1 });
-  assert.ok(Math.abs(baseHit.shieldPiercePct - 0.46) < 1e-9, `Non-evolved Unique weapon per-item shield pierce must cap at 0.46, got ${baseHit.shieldPiercePct}`);
-  assert.ok(Math.abs(evoHit.shieldPiercePct - 0.52) < 1e-9, `Evolved Chân Thần weapon per-item shield pierce must allow up to 0.52, got ${evoHit.shieldPiercePct}`);
+  assert.ok(Math.abs(baseHit.shieldPiercePct - 0.42) < 1e-9, `Non-evolved weapon per-item shield pierce must cap at 0.42, got ${baseHit.shieldPiercePct}`);
+  assert.ok(Math.abs(evoHit.shieldPiercePct - 0.50) < 1e-9, `Evolved Chân Thần weapon per-item shield pierce must allow up to 0.50, got ${evoHit.shieldPiercePct}`);
 
   // tickEndOfTurnAntiEffects decrements cleanly
   const unit = makeCombatant({ id: 'tick_u' });

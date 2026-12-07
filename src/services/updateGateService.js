@@ -82,23 +82,45 @@ export function markUserAckedInCache(userId, version = LATEST_VERSION) {
   if (cleanId) setAckCache(cleanId, version);
 }
 
+export function compareVersionTuple(a, b) {
+  const toParts = (v) =>
+    String(v || '')
+      .trim()
+      .replace(/^v/i, '')
+      .split('.')
+      .map((seg) => {
+        const n = parseInt(seg, 10);
+        return Number.isFinite(n) ? n : 0;
+      });
+  const partsA = toParts(a);
+  const partsB = toParts(b);
+  const len = Math.max(partsA.length, partsB.length);
+  for (let i = 0; i < len; i += 1) {
+    const va = partsA[i] || 0;
+    const vb = partsB[i] || 0;
+    if (va !== vb) return va > vb ? 1 : -1;
+  }
+  return 0;
+}
+
 /**
  * Kiểm tra user đã xác nhận bản cập nhật LATEST_VERSION hay chưa.
  * Trả về `{ blocked: false }` nếu hợp lệ hoặc chưa tồn tại user (user mới tạo ở 1.2).
  */
-export async function checkUpdateGate(userId) {
+export async function checkUpdateGate(userId, options = {}) {
   const cleanId = sanitizeUserId(userId);
-  if (!cleanId || !supabase) {
+  const db = options?.supabase || supabase;
+  if (!cleanId || !db) {
     return { blocked: false, version: LATEST_VERSION };
   }
 
   const cachedVer = ackVersionCache.get(cleanId);
-  if (cachedVer === LATEST_VERSION) {
+  if (cachedVer && (cachedVer === LATEST_VERSION || compareVersionTuple(cachedVer, LATEST_VERSION) >= 0)) {
     return { blocked: false, version: cachedVer };
   }
 
   try {
-    const { data: user, error } = await supabase
+    const { data: user, error } = await db
       .from('users')
       .select('last_seen_update_version')
       .eq('user_id', cleanId)
@@ -116,8 +138,8 @@ export async function checkUpdateGate(userId) {
     }
 
     const userVer = String(user.last_seen_update_version || '1.1').trim();
-    if (userVer === LATEST_VERSION) {
-      setAckCache(cleanId, LATEST_VERSION);
+    if (userVer === LATEST_VERSION || compareVersionTuple(userVer, LATEST_VERSION) >= 0) {
+      setAckCache(cleanId, userVer);
       return { blocked: false, version: userVer };
     }
 
@@ -239,12 +261,13 @@ export async function acknowledgeUpdate(userId) {
           mUser = { user_id: cleanId, linh_thach: 0, red_gold_crystals: 0, farm_essence: 0, last_seen_update_version: null };
           memUpdateUsers.set(cleanId, mUser);
         }
-        if (String(mUser.last_seen_update_version || '') === LATEST_VERSION) {
-          setAckCache(cleanId, LATEST_VERSION);
+        const memVer = String(mUser.last_seen_update_version || '').trim();
+        if (memVer === LATEST_VERSION || (memVer && compareVersionTuple(memVer, LATEST_VERSION) >= 0)) {
+          setAckCache(cleanId, memVer);
           return {
             success: true,
             title: okAckTitle,
-            acknowledged_version: LATEST_VERSION,
+            acknowledged_version: memVer,
             needs_update_ack: 'false',
             granted_lt: 0,
             granted_locked_pet_wallet_lt: 0,
@@ -322,12 +345,12 @@ export async function acknowledgeUpdate(userId) {
 
     const currentVer = String(user?.last_seen_update_version || '').trim();
     const currentBal = Number(user?.linh_thach || 0);
-    if (currentVer === LATEST_VERSION) {
-      setAckCache(cleanId, LATEST_VERSION);
+    if (currentVer === LATEST_VERSION || (currentVer && compareVersionTuple(currentVer, LATEST_VERSION) >= 0)) {
+      setAckCache(cleanId, currentVer);
       return {
         success: true,
         title: okAckTitle,
-        acknowledged_version: LATEST_VERSION,
+        acknowledged_version: currentVer,
         needs_update_ack: 'false',
         granted_lt: 0,
         granted_locked_pet_wallet_lt: 0,

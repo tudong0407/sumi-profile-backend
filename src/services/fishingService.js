@@ -14,7 +14,7 @@
 import crypto from 'node:crypto';
 import { supabase as defaultSupabase } from '../config/supabase.js';
 import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
-import { adjustUserLinhThachAtomic, adjustUserFarmEssenceAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
+import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 import { invalidateInventoryCache } from './inventoryService.js';
 import { tryGrantResetCardDrop } from '../data/v23ResetDropCatalog.js';
 import { clearLeaderboardCache } from './leaderboardService.js';
@@ -884,12 +884,9 @@ function buildHubStatePayload({
   const mainImageUrl = pendingBoss?.image_url || bannerImageUrl;
   const nguPhu = Math.max(0, Math.floor(Number(profile.ngu_phu || 0)));
   const seaBossScales = Math.max(0, Math.floor(Number(profile.sea_boss_scales || 0)));
-  const baitOwnedQty = Number(baitCounts?.[baitId] || 0);
   const baitOwnedDisplay = baitId === 'bait_linh_thao'
     ? `Miễn phí (${castsRemaining}/${FISHING_DAILY_CASTS})`
-    : baitOwnedQty > 0
-      ? `Còn ${baitOwnedQty} viên`
-      : `Còn 0 viên • tự đổi ${Number(baitMeta?.cost_farm_essence || 0)} Linh Quả/lượt`;
+    : `Còn ${Number(baitCounts?.[baitId] || 0)} viên`;
 
   const ownedBagSorted = [...bagEntries]
     .filter((x) => x.qty > 0)
@@ -1178,13 +1175,19 @@ export async function selectFishingGear(userId, { groundId, baitId } = {}, opts 
           message: desc,
         };
       }
-      const ownedBaitQty = Math.max(0, Number(baitCounts[targetBait.bait_id] || 0));
-      patch.selected_bait_id = targetBait.bait_id;
-      if (!targetBait.is_free && ownedBaitQty <= 0 && Number(targetBait.cost_farm_essence || 0) > 0) {
-        notes.push(`Ghim **${targetBait.name}** *(túi 0 — tự đổi -${targetBait.cost_farm_essence} Linh Quả/lượt khi thả câu)*`);
-      } else {
-        notes.push(`Lắp **${targetBait.name}**`);
+      if (!targetBait.is_free && Number(baitCounts[targetBait.bait_id] || 0) <= 0) {
+        const desc = `• Bạn chưa có sẵn **${targetBait.name}** trong túi! Hãy đổi thêm tại **Ngư Cụ Các** hoặc dùng **Mồi Trùn Linh Thảo** miễn phí.`;
+        return {
+          success: false,
+          status: 200,
+          error: 'INSUFFICIENT_BAIT',
+          title: `${uiEm('ui_cross')} HẾT MỒI CÂU ĐÃ CHỌN`,
+          description: desc,
+          message: desc,
+        };
       }
+      patch.selected_bait_id = targetBait.bait_id;
+      notes.push(`Lắp **${targetBait.name}**`);
     }
 
     const updatedProfile = await updateFishingProfileRow(db, cleanId, patch);
@@ -1304,107 +1307,38 @@ export async function castFishingLine(userId, opts = {}) {
 
     const reqBaitId = opts.baitId ? normalizeBaitId(opts.baitId) : profile.selected_bait_id;
     const baitMeta = FISHING_BAIT_BY_ID[reqBaitId] || FISHING_BAIT_BY_ID.bait_linh_thao;
-    let baitConsumedFrom = null; // 'inventory' | 'farm_essence'
-    let autoExchangedEssenceCost = 0;
-    let nextHuyetLongToday = daily.huyetLongBoughtToday;
-
     if (!baitMeta.is_free) {
       const ownedQty = Math.max(0, Number(baitCounts[baitMeta.bait_id] || 0));
-      if (ownedQty > 0) {
-        const deductRes = await adjustInventoryQtyAtomic(cleanId, baitMeta.bait_id, 'consumable', -1, null, { client: db });
-        if (!deductRes.ok) {
-          const desc = `• Không thể trừ 1× **${baitMeta.name}** (${deductRes.error || 'INSUFFICIENT_QTY'}). Hãy đổi mồi khác hoặc kiểm tra lại túi đồ! *(Chưa trừ lượt câu)*`;
-          return {
-            success: false,
-            status: 200,
-            error: 'OUT_OF_SELECTED_BAIT',
-            boss_encounter: false,
-            cast_nonce: '',
-            casts_remaining: Math.max(0, FISHING_DAILY_CASTS - daily.castsUsed),
-            casts_used: daily.castsUsed,
-            title: `${uiEm('ui_cross')} KHÔNG ĐỦ MỒI CÂU`,
-            description: desc,
-            message: desc,
-          };
-        }
-        baitCounts[baitMeta.bait_id] = deductRes.newQty;
-        baitConsumedFrom = 'inventory';
-        invalidateInventoryCache(cleanId);
-      } else {
-        // Túi còn 0 viên: tự động quy đổi bằng Linh Quả (users.farm_essence) — TUYỆT ĐỐI KHÔNG đụng Ngư Phù & KHÔNG hạ cấp về Mồi Linh Thảo!
-        if (baitMeta.bait_id === 'bait_huyet_long' && daily.huyetLongBoughtToday + 1 > Number(baitMeta.daily_buy_limit || 2)) {
-          const desc = `• **${baitMeta.name}** đã đạt trần **${baitMeta.daily_buy_limit}/${baitMeta.daily_buy_limit} viên/ngày** *(dùng chung \`/exchange\` & \`/cauca\`)* và túi hiện còn \`0\` viên!\n• Hãy chuyển sang loại mồi khác *(hoặc Mồi Trùn Linh Thảo)* trước khi thả câu. *(Chưa trừ lượt câu)*`;
-          return {
-            success: false,
-            status: 200,
-            error: 'DAILY_BAIT_LIMIT_REACHED',
-            boss_encounter: false,
-            cast_nonce: '',
-            casts_remaining: Math.max(0, FISHING_DAILY_CASTS - daily.castsUsed),
-            casts_used: daily.castsUsed,
-            huyet_long_bought_today: daily.huyetLongBoughtToday,
-            title: `${uiEm('ui_warn')} ĐẠT TRẦN MỒI HUYẾT LONG HÔM NAY`,
-            description: desc,
-            message: desc,
-          };
-        }
-
-        const essCost = Math.max(0, Math.floor(Number(baitMeta.cost_farm_essence || 0)));
-        const curEss = Math.max(0, Math.floor(Number(user.farm_essence || 0)));
-        if (essCost <= 0 || curEss < essCost) {
-          const desc = `• Túi hết **${baitMeta.name}** và không đủ **${essCost} Linh Quả** để tự đổi *(hiện có: **${curEss.toLocaleString('vi-VN')}** Linh Quả)*!\n• Hãy thu hoạch \`/farm\` để lấy thêm Linh Quả hoặc chuyển sang mồi khác trước khi thả câu. *(Chưa trừ lượt câu & giữ nguyên Ngư Phù)*`;
-          return {
-            success: false,
-            status: 200,
-            error: 'OUT_OF_SELECTED_BAIT',
-            boss_encounter: false,
-            cast_nonce: '',
-            casts_remaining: Math.max(0, FISHING_DAILY_CASTS - daily.castsUsed),
-            casts_used: daily.castsUsed,
-            title: `${uiEm('ui_cross')} KHÔNG ĐỦ MỒI & LINH QUẢ`,
-            description: desc,
-            message: desc,
-          };
-        }
-
-        const essDed = await adjustUserFarmEssenceAtomic(cleanId, -essCost, { client: db });
-        if (!essDed.ok) {
-          const availEss = Math.max(0, Math.floor(Number(essDed.newBalance ?? curEss)));
-          const desc = `• Túi hết **${baitMeta.name}** và không đủ **${essCost} Linh Quả** để tự đổi *(hiện có: **${availEss.toLocaleString('vi-VN')}** Linh Quả)*!\n• Hãy thu hoạch \`/farm\` để lấy thêm Linh Quả hoặc chuyển sang mồi khác trước khi thả câu. *(Chưa trừ lượt câu & giữ nguyên Ngư Phù)*`;
-          return {
-            success: false,
-            status: 200,
-            error: 'OUT_OF_SELECTED_BAIT',
-            boss_encounter: false,
-            cast_nonce: '',
-            casts_remaining: Math.max(0, FISHING_DAILY_CASTS - daily.castsUsed),
-            casts_used: daily.castsUsed,
-            title: `${uiEm('ui_cross')} KHÔNG ĐỦ MỒI & LINH QUẢ`,
-            description: desc,
-            message: desc,
-          };
-        }
-
-        user.farm_essence = Number(essDed.newBalance ?? (curEss - essCost));
-        autoExchangedEssenceCost = essCost;
-        baitConsumedFrom = 'farm_essence';
-        if (baitMeta.bait_id === 'bait_huyet_long') {
-          nextHuyetLongToday = daily.huyetLongBoughtToday + 1;
-        }
+      if (ownedQty <= 0) {
+        const desc = `• Bạn đã dùng hết **${baitMeta.name}**! Hãy chuyển về **Mồi Trùn Linh Thảo (Miễn Phí)** hoặc đổi thêm mồi tại **Ngư Cụ Các**.`;
+        return {
+          success: false,
+          status: 200,
+          error: 'OUT_OF_SELECTED_BAIT',
+          boss_encounter: false,
+          cast_nonce: '',
+          title: `${uiEm('ui_cross')} ĐÃ HẾT MỒI ĐẶC BIỆT`,
+          description: desc,
+          message: desc,
+        };
       }
+      const deductRes = await adjustInventoryQtyAtomic(cleanId, baitMeta.bait_id, 'consumable', -1, null, { client: db });
+      if (!deductRes.ok) {
+        const desc = `• Không thể trừ 1× **${baitMeta.name}** (${deductRes.error || 'INSUFFICIENT_QTY'}).`;
+        return {
+          success: false,
+          status: 200,
+          error: 'OUT_OF_SELECTED_BAIT',
+          boss_encounter: false,
+          cast_nonce: '',
+          title: `${uiEm('ui_cross')} KHÔNG ĐỦ MỒI CÂU`,
+          description: desc,
+          message: desc,
+        };
+      }
+      baitCounts[baitMeta.bait_id] = deductRes.newQty;
+      invalidateInventoryCache(cleanId);
     }
-
-    const rollbackBaitConsumption = async () => {
-      if (baitConsumedFrom === 'inventory') {
-        await adjustInventoryQtyAtomic(cleanId, baitMeta.bait_id, 'consumable', 1, null, { client: db }).catch(() => {});
-        invalidateInventoryCache(cleanId);
-      } else if (baitConsumedFrom === 'farm_essence' && autoExchangedEssenceCost > 0) {
-        await adjustUserFarmEssenceAtomic(cleanId, autoExchangedEssenceCost, { client: db }).catch(() => {});
-      }
-    };
-    const autoExchangeSuffix = autoExchangedEssenceCost > 0
-      ? ` *(Tự đổi -${autoExchangedEssenceCost} Linh Quả)*`
-      : '';
 
     const nextCastsUsed = daily.castsUsed + 1;
     const castsRemaining = Math.max(0, FISHING_DAILY_CASTS - nextCastsUsed);
@@ -1441,18 +1375,21 @@ export async function castFishingLine(userId, opts = {}) {
           casts_date: todayKey,
           casts_used: nextCastsUsed,
           traps_used: daily.trapsUsed,
-          huyet_long_bought_today: nextHuyetLongToday,
+          huyet_long_bought_today: daily.huyetLongBoughtToday,
           active_cast_json: null,
           pending_boss_json: pendingBossRecord,
         });
       } catch (persistErr) {
-        await rollbackBaitConsumption();
+        if (!baitMeta.is_free) {
+          await adjustInventoryQtyAtomic(cleanId, baitMeta.bait_id, 'consumable', 1, null, { client: db }).catch(() => {});
+          invalidateInventoryCache(cleanId);
+        }
         throw persistErr;
       }
 
       const bossImageUrl = publicAssetUrl(candidateBoss.file);
       const alertLines = [
-        `• ${uiEm('ui_warn')} Mặt hồ **${groundMeta.name}** cuộn sóng dữ dội — Đại Thủy Quái xuất hiện!${autoExchangeSuffix}`,
+        `• ${uiEm('ui_warn')} Mặt hồ **${groundMeta.name}** cuộn sóng dữ dội — Đại Thủy Quái xuất hiện!`,
         `• **Thủy Quái Hải Vương:** **${candidateBoss.name}** *(Hệ ${candidateBoss.element} • Lực ~${candidateBoss.power_score.toLocaleString('vi-VN')})*`,
         `\u00A0\u00A0↳ Tuyệt kỹ HAX: **${candidateBoss.hax_skill}**`,
         `\u00A0\u00A0↳ Chiến lợi phẩm hạ gục: **Cá Vương Giả Hoàng Kim** + **${candidateBoss.scale_drop}× Vảy Hải Vương** + **+${candidateBoss.ngu_phu_bonus} Ngư Phù** + cơ hội rớt **Thẻ Tẩy Trần (0.6%)** & **Khung Hải Vương (2.5%)**!`,
@@ -1472,8 +1409,6 @@ export async function castFishingLine(userId, opts = {}) {
         color: '#ef4444',
         casts_remaining: castsRemaining,
         casts_used: nextCastsUsed,
-        auto_exchanged_essence: autoExchangedEssenceCost,
-        huyet_long_bought_today: nextHuyetLongToday,
         pending_boss: sanitizePendingBossForClient(pendingBossRecord),
         active_cast: null,
         title: `${uiEm('ui_warn')} THỦY QUÁI HẢI VƯƠNG XUẤT HIỆN — ${candidateBoss.name.toUpperCase()}`,
@@ -1529,18 +1464,21 @@ export async function castFishingLine(userId, opts = {}) {
         casts_date: todayKey,
         casts_used: nextCastsUsed,
         traps_used: daily.trapsUsed,
-        huyet_long_bought_today: nextHuyetLongToday,
+        huyet_long_bought_today: daily.huyetLongBoughtToday,
         active_cast_json: activeCastRecord,
       });
     } catch (persistErr) {
-      await rollbackBaitConsumption();
+      if (!baitMeta.is_free) {
+        await adjustInventoryQtyAtomic(cleanId, baitMeta.bait_id, 'consumable', 1, null, { client: db }).catch(() => {});
+        invalidateInventoryCache(cleanId);
+      }
       throw persistErr;
     }
 
     const safeCast = sanitizeActiveCastForClient(activeCastRecord, nowMs);
     const bannerUrl = publicAssetUrl(FISHING_BANNER_FILE);
     const castLines = [
-      `• **Ngư Trường:** **${groundMeta.name}** • Mồi: ${em(baitMeta.emoji_key, em('su_sparkle'))} **${baitMeta.name}**${autoExchangeSuffix}`,
+      `• **Ngư Trường:** **${groundMeta.name}** • Mồi: ${em(baitMeta.emoji_key, em('su_sparkle'))} **${baitMeta.name}**`,
       `• **Tín Hiệu Phao Câu (hạn kéo 60 giây):**`,
       `\u00A0\u00A0↳ *${cueText}*`,
       `• **Chọn Thế Kéo Phù Hợp:**`,
@@ -1559,8 +1497,6 @@ export async function castFishingLine(userId, opts = {}) {
       ttl_seconds: Math.round(FISHING_CAST_TTL_MS / 1000),
       casts_remaining: castsRemaining,
       casts_used: nextCastsUsed,
-      auto_exchanged_essence: autoExchangedEssenceCost,
-      huyet_long_bought_today: nextHuyetLongToday,
       active_cast: safeCast,
       banner_image_url: bannerUrl,
       image_url: bannerUrl,
@@ -2840,7 +2776,7 @@ export async function fishingShopAction(userId, { action, targetId, qty = 1, pay
       };
     }
 
-    // Đổi Mồi Câu (cả 3 mồi đặc biệt đều hỗ trợ farm_essence hoặc ngu_phu; bait_huyet_long tối đa 2/ngày dùng chung /exchange)
+    // Đổi Mồi Câu (bait_ngu_sac & bait_huyet_long qua farm_essence hoặc ngu_phu; bait_dan_huong qua ngu_phu; bait_huyet_long tối đa 2/ngày)
     const normBaitId = normalizeBaitId(cleanTarget);
     const bait = FISHING_BAIT_BY_ID[normBaitId];
     if (!bait) {
@@ -3711,5 +3647,3 @@ export async function manageAquarium(userId, { action, fishId, slotIndex } = {},
     };
   });
 }
-
-export { selectFishingGear as equipFishingLoadout };

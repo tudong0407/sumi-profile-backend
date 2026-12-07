@@ -299,7 +299,7 @@ export const FISHING_BAITS = [
     is_free: false,
     daily_free_casts: 0,
     cost_ngu_phu: 20,
-    cost_farm_essence: 12,
+    cost_farm_essence: 0,
     daily_buy_limit: 0,
     rare_bonus_pct: 18,
     weight_bonus_pct: 15,
@@ -307,7 +307,7 @@ export const FISHING_BAITS = [
     boss_chance_max: 0,
     boss_chance_add: 0.03,
     pearl_bonus_pct: 35,
-    desc: 'Đổi từ 12 Linh Quả (/farm) hoặc 20 Ngư Phù — tỏa hương đan dược thu hút cá hiếm mang Nội Đan chế Ngư Linh Châu cho /luyendan.',
+    desc: 'Đổi từ 20 Ngư Phù — tỏa hương đan dược thu hút cá hiếm mang Nội Đan chế Ngư Linh Châu cho /luyendan.',
   },
   {
     bait_id: 'bait_huyet_long',
