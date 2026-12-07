@@ -452,6 +452,14 @@ async function loadNormalizedQuestRow(cleanId, now = new Date(), db = supabase) 
     weekly_bonus_claimed: sameWeek ? Boolean(row?.weekly_bonus_claimed) : false,
     _tower_claims: (rawJson._tower_claims && typeof rawJson._tower_claims === 'object') ? { ...rawJson._tower_claims } : {},
     _unlocked_titles: Array.isArray(rawJson._unlocked_titles) ? [...rawJson._unlocked_titles] : [],
+    _pvp_guard: (rawJson._pvp_guard && typeof rawJson._pvp_guard === 'object' && rawJson._pvp_guard.date === todayKey)
+      ? {
+          date: todayKey,
+          atk_targets: (rawJson._pvp_guard.atk_targets && typeof rawJson._pvp_guard.atk_targets === 'object') ? { ...rawJson._pvp_guard.atk_targets } : {},
+          def_wins: Math.max(0, Math.trunc(Number(rawJson._pvp_guard.def_wins || 0))),
+          def_from: (rawJson._pvp_guard.def_from && typeof rawJson._pvp_guard.def_from === 'object') ? { ...rawJson._pvp_guard.def_from } : {},
+        }
+      : null,
   };
 }
 
@@ -465,10 +473,14 @@ function buildQuestUpsertPayload(cleanId, state, overrides = {}, nowIso = new Da
   const nextUnlockedTitles = Array.isArray(cleanOverrides._unlocked_titles)
     ? cleanOverrides._unlocked_titles
     : (state._unlocked_titles || []);
+  const nextPvpGuard = cleanOverrides._pvp_guard !== undefined
+    ? cleanOverrides._pvp_guard
+    : (state._pvp_guard || null);
   delete cleanOverrides.weekly_quanli_done;
   delete cleanOverrides.weekly_claimed_quanli;
   delete cleanOverrides._tower_claims;
   delete cleanOverrides._unlocked_titles;
+  delete cleanOverrides._pvp_guard;
   const baseProg = cleanOverrides.daily_progress || state.daily_progress || {};
   cleanOverrides.daily_progress = {
     ...baseProg,
@@ -476,6 +488,7 @@ function buildQuestUpsertPayload(cleanId, state, overrides = {}, nowIso = new Da
     _weekly_claimed_quanli: nextWeeklyClaimedQuanli,
     _tower_claims: nextTowerClaims,
     _unlocked_titles: nextUnlockedTitles,
+    ...(nextPvpGuard ? { _pvp_guard: nextPvpGuard } : {}),
   };
 
   return {

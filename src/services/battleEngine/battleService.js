@@ -152,6 +152,11 @@ import {
 } from './ultimateEngine.js';
 
 export const PVP_DAILY_LT_LIMIT = 15;
+export const PVP_PER_TARGET_DAILY_LIMIT = 2;
+export const PVP_DEF_PER_ATTACKER_DAILY_LIMIT = 1;
+export const PVP_DEF_DAILY_WIN_LIMIT = 5;
+export const PVP_ATK_MIN_TARGET_POWER_RATIO = 0.40;
+export const PVP_DEF_MIN_ATTACKER_POWER_RATIO = 0.65;
 export const PVE_FREE_DAILY_LT_LIMIT = 25;
 export const BATTLE_WIN_LT = 45;
 export const BATTLE_WIN_LT_MIN = 40;
@@ -1100,7 +1105,25 @@ export async function resolveFreePveOpponent(attackerCombatant, rng = Math.rando
   return { combatant: scaleCombatantToRatio(botCombatant), band, sourceType: 'wild_spirit' };
 }
 
-async function applyAtomicBattleLt(userId, delta, currentKnownBalance = null) {
+function extractPvpGuard(qRow, today) {
+  const rawProg = (qRow?.daily_progress && typeof qRow.daily_progress === 'object')
+    ? qRow.daily_progress
+    : {};
+  const g = (rawProg._pvp_guard && typeof rawProg._pvp_guard === 'object' && rawProg._pvp_guard.date === today)
+    ? rawProg._pvp_guard
+    : null;
+  return {
+    rawProg,
+    guard: {
+      date: today,
+      atk_targets: (g?.atk_targets && typeof g.atk_targets === 'object') ? { ...g.atk_targets } : {},
+      def_wins: Math.max(0, Math.trunc(Number(g?.def_wins || 0))),
+      def_from: (g?.def_from && typeof g.def_from === 'object') ? { ...g.def_from } : {},
+    },
+  };
+}
+
+async function applyAtomicBattleLt(userId, delta, currentKnownBalance = null, adjustLtFn = adjustUserLinhThachAtomic) {
   const uid = String(userId || '').trim();
   if (!supabase || !/^[0-9]{15,22}$/.test(uid)) return null;
   let targetDelta = Math.trunc(Number(delta) || 0);
@@ -1112,12 +1135,12 @@ async function applyAtomicBattleLt(userId, delta, currentKnownBalance = null) {
     const cur = Math.max(0, Math.trunc(Number(currentKnownBalance) || 0));
     return { ok: true, before: cur, after: cur, delta: 0 };
   }
-  let res = await adjustUserLinhThachAtomic(uid, targetDelta, { client: supabase });
+  let res = await adjustLtFn(uid, targetDelta, { client: supabase });
   if (!res.ok && targetDelta < 0 && res.error === 'INSUFFICIENT_LT') {
     const cur = Math.max(0, Math.trunc(Number(res.newBalance || 0)));
     if (cur <= 0) return { ok: true, before: 0, after: 0, delta: 0 };
     targetDelta = -Math.min(cur, Math.abs(targetDelta));
-    res = await adjustUserLinhThachAtomic(uid, targetDelta, { client: supabase });
+    res = await adjustLtFn(uid, targetDelta, { client: supabase });
   }
   if (!res.ok) {
     return { ok: false, before: currentKnownBalance ?? 0, after: res.newBalance ?? currentKnownBalance ?? 0, delta: 0, error: res.error };
@@ -1132,7 +1155,10 @@ export async function applyBattleLinhThachReward({
   defenderId,
   attackerWon,
   isMirror = false,
+  attackerPower = 0,
+  defenderPower = 0,
   now = new Date(),
+  _deps = {},
 } = {}) {
   const cleanAtkId = String(attackerId || '').replace(/[<@!>]/g, '').trim();
   const cleanDefId = String(defenderId || '').replace(/[<@!>]/g, '').trim();
@@ -1140,21 +1166,27 @@ export async function applyBattleLinhThachReward({
     return { applied: false, delta: 0, reward_summary: '' };
   }
 
+  const ensureUserFn = typeof _deps.ensureUserFn === 'function' ? _deps.ensureUserFn : ensureUserInitialized;
+  const applyLtBonusFn = typeof _deps.applyLtBonusFn === 'function' ? _deps.applyLtBonusFn : applyAllSourceLtBonus;
+  const adjustLtFn = typeof _deps.adjustLtFn === 'function' ? _deps.adjustLtFn : adjustUserLinhThachAtomic;
+
   const hasValidDef = mode === 'pvp' && !isMirror && /^[0-9]{15,22}$/.test(cleanDefId) && cleanDefId !== cleanAtkId;
   const lockIds = hasValidDef ? [cleanAtkId, cleanDefId] : [cleanAtkId];
 
   return withGlobalUserLock(lockIds, async () => {
     const today = getVietnamDateKey(now);
-    const { user: atkUser } = await ensureUserInitialized(cleanAtkId);
-    const defUserRes = hasValidDef ? await ensureUserInitialized(cleanDefId) : null;
+    const { user: atkUser } = await ensureUserFn(cleanAtkId);
+    const defUserRes = hasValidDef ? await ensureUserFn(cleanDefId) : null;
 
-    const { data: existingQ } = await supabase
-      .from('user_quests')
-      .select('*')
-      .eq('user_id', cleanAtkId)
-      .maybeSingle();
+    const [atkQRes, defQRes] = await Promise.all([
+      supabase.from('user_quests').select('*').eq('user_id', cleanAtkId).maybeSingle(),
+      hasValidDef
+        ? supabase.from('user_quests').select('*').eq('user_id', cleanDefId).maybeSingle()
+        : Promise.resolve({ data: null }),
+    ]);
 
-    const qRow = existingQ || { user_id: cleanAtkId };
+    const qRow = atkQRes?.data || { user_id: cleanAtkId };
+    const defQRow = defQRes?.data || { user_id: cleanDefId };
 
     if (mode === 'pve_free') {
       const usedToday = qRow.pve_free_date === today ? Number(qRow.pve_free_rewards_today || 0) : 0;
@@ -1180,8 +1212,8 @@ export async function applyBattleLinhThachReward({
       }
 
       const winLt = rollBattleWinLt();
-      const rawDelta = attackerWon ? (await applyAllSourceLtBonus(cleanAtkId, winLt)).finalLt : -BATTLE_LOSS_LT;
-      const bal = await applyAtomicBattleLt(cleanAtkId, rawDelta, atkUser?.linh_thach ?? null);
+      const rawDelta = attackerWon ? (await applyLtBonusFn(cleanAtkId, winLt)).finalLt : -BATTLE_LOSS_LT;
+      const bal = await applyAtomicBattleLt(cleanAtkId, rawDelta, atkUser?.linh_thach ?? null, adjustLtFn);
       if (!bal || !bal.ok) {
         return { applied: false, delta: 0, used_today: nextCount, daily_limit: PVE_FREE_DAILY_LT_LIMIT, reward_summary: '' };
       }
@@ -1203,39 +1235,96 @@ export async function applyBattleLinhThachReward({
         return {
           applied: false,
           delta: 0,
+          defender_delta: 0,
           used_today: usedToday,
           daily_limit: PVP_DAILY_LT_LIMIT,
           reward_summary: `${em('su_linhthach')} Đã đạt giới hạn **${PVP_DAILY_LT_LIMIT}/${PVP_DAILY_LT_LIMIT}** trận PvP tính LT hôm nay (giao đấu danh dự 0 LT).`,
         };
       }
 
+      const { rawProg: atkRawProg, guard: atkGuard } = extractPvpGuard(qRow, today);
+      const pairAtkCount = hasValidDef ? Number(atkGuard.atk_targets[cleanDefId] || 0) : 0;
+      if (hasValidDef && pairAtkCount >= PVP_PER_TARGET_DAILY_LIMIT) {
+        return {
+          applied: false,
+          delta: 0,
+          defender_delta: 0,
+          used_today: usedToday,
+          daily_limit: PVP_DAILY_LT_LIMIT,
+          reward_summary: `${em('su_linhthach')} Đã tính thưởng tối đa **${PVP_PER_TARGET_DAILY_LIMIT}/${PVP_PER_TARGET_DAILY_LIMIT}** trận với cùng đối thủ hôm nay (giao đấu danh dự 0 LT).`,
+        };
+      }
+
+      const atkPwr = Math.max(0, Number(attackerPower) || 0);
+      const defPwr = Math.max(0, Number(defenderPower) || 0);
+      if (attackerWon && hasValidDef && atkPwr > 0 && defPwr > 0 && defPwr < atkPwr * PVP_ATK_MIN_TARGET_POWER_RATIO) {
+        return {
+          applied: false,
+          delta: 0,
+          defender_delta: 0,
+          used_today: usedToday,
+          daily_limit: PVP_DAILY_LT_LIMIT,
+          reward_summary: `${em('su_linhthach')} Giao đấu chỉ điểm (chênh lệch thực lực quá lớn — **0 LT**).`,
+        };
+      }
+
       const nextCount = usedToday + 1;
+      if (hasValidDef) {
+        atkGuard.atk_targets[cleanDefId] = pairAtkCount + 1;
+      }
       const { error: qErr } = await supabase.from('user_quests').upsert({
         user_id: cleanAtkId,
         pvp_reward_date: today,
         pvp_rewards_today: nextCount,
+        daily_progress: { ...atkRawProg, _pvp_guard: atkGuard },
         updated_at: now.toISOString(),
       }, { onConflict: 'user_id' });
       if (qErr) {
         return { applied: false, delta: 0, reward_summary: '' };
       }
 
-      const winLt = rollBattleWinLt();
-      const atkDeltaRaw = attackerWon ? (await applyAllSourceLtBonus(cleanAtkId, winLt)).finalLt : -BATTLE_LOSS_LT;
-      const defDeltaRaw = attackerWon
-        ? 0
-        : (hasValidDef ? (await applyAllSourceLtBonus(cleanDefId, winLt)).finalLt : winLt);
+      let atkBal = null;
+      let dDelta = 0;
 
-      const [atkBal, defBal] = await Promise.all([
-        applyAtomicBattleLt(cleanAtkId, atkDeltaRaw, atkUser?.linh_thach ?? null),
-        hasValidDef ? applyAtomicBattleLt(cleanDefId, defDeltaRaw, defUserRes?.user?.linh_thach ?? null) : Promise.resolve(null),
-      ]);
-      if (!atkBal || !atkBal.ok) {
-        return { applied: false, delta: 0, used_today: nextCount, daily_limit: PVP_DAILY_LT_LIMIT, reward_summary: '' };
+      if (attackerWon) {
+        const winLt = rollBattleWinLt();
+        const atkDeltaRaw = (await applyLtBonusFn(cleanAtkId, winLt)).finalLt;
+        atkBal = await applyAtomicBattleLt(cleanAtkId, atkDeltaRaw, atkUser?.linh_thach ?? null, adjustLtFn);
+        if (!atkBal || !atkBal.ok) {
+          return { applied: false, delta: 0, used_today: nextCount, daily_limit: PVP_DAILY_LT_LIMIT, reward_summary: '' };
+        }
+      } else {
+        atkBal = await applyAtomicBattleLt(cleanAtkId, -BATTLE_LOSS_LT, atkUser?.linh_thach ?? null, adjustLtFn);
+        if (!atkBal || !atkBal.ok) {
+          return { applied: false, delta: 0, used_today: nextCount, daily_limit: PVP_DAILY_LT_LIMIT, reward_summary: '' };
+        }
+
+        const confiscatedLt = Math.max(0, Math.min(BATTLE_LOSS_LT, -atkBal.delta));
+        if (hasValidDef && confiscatedLt > 0) {
+          const isSuicidePowerGap = atkPwr > 0 && defPwr > 0 && atkPwr < defPwr * PVP_DEF_MIN_ATTACKER_POWER_RATIO;
+          const { rawProg: defRawProg, guard: defGuard } = extractPvpGuard(defQRow, today);
+          const defFromAtkCount = Number(defGuard.def_from[cleanAtkId] || 0);
+          const defEligible = !isSuicidePowerGap
+            && defFromAtkCount < PVP_DEF_PER_ATTACKER_DAILY_LIMIT
+            && defGuard.def_wins < PVP_DEF_DAILY_WIN_LIMIT;
+
+          if (defEligible) {
+            defGuard.def_wins += 1;
+            defGuard.def_from[cleanAtkId] = defFromAtkCount + 1;
+            const { error: defQErr } = await supabase.from('user_quests').upsert({
+              user_id: cleanDefId,
+              daily_progress: { ...defRawProg, _pvp_guard: defGuard },
+              updated_at: now.toISOString(),
+            }, { onConflict: 'user_id' });
+            if (!defQErr) {
+              const defBal = await applyAtomicBattleLt(cleanDefId, confiscatedLt, defUserRes?.user?.linh_thach ?? null, adjustLtFn);
+              dDelta = defBal?.ok ? defBal.delta : 0;
+            }
+          }
+        }
       }
 
       const aDelta = atkBal.delta;
-      const dDelta = defBal?.ok ? defBal.delta : 0;
       const aSign = aDelta >= 0 ? `+${aDelta}` : `${aDelta}`;
       const dSign = dDelta >= 0 ? `+${dDelta}` : `${dDelta}`;
       return {
@@ -2258,7 +2347,7 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
   const winner = { id: winnerCombatant.id, name: winnerCombatant.name, pet: winnerCombatant.petName };
   const loser = { id: loserCombatant.id, name: loserCombatant.name, pet: loserCombatant.petName };
 
-  // Tính thưởng/phạt Linh Thạch, Bond & Quest Stage 2 song song qua Promise.all
+  // Tính thưởng/phạt Linh Thạch & Bond song song, sau đó ghi nhận Quest để luôn bảo toàn _pvp_guard trong user_quests.daily_progress
   const atkIsValidSnowflake = /^[0-9]{15,22}$/.test(String(attacker.id || ''));
   const rewardPromise = safeOptions.applyRewards
     ? applyBattleLinhThachReward({
@@ -2267,16 +2356,18 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
         defenderId: defender.id,
         attackerWon,
         isMirror: attacker.id === defender.id,
+        attackerPower: Number(attacker.powerScore || 0),
+        defenderPower: Number(defender.powerScore || 0),
         now: new Date(),
       })
     : Promise.resolve({ applied: false, delta: 0, reward_summary: '' });
   const bondPromise = (safeOptions.applyRewards && atkIsValidSnowflake && (mode === 'pvp' || mode === 'pve_free'))
     ? grantCombatBondPoints(attacker.id, 'battle', 2).catch(() => null)
     : Promise.resolve(null);
-  const questPromise = (!safeOptions.skipQuestTracking && atkIsValidSnowflake)
-    ? trackQuestActivity(attacker.id, { battleDelta: 1, winDelta: attackerWon ? 1 : 0 }).catch(() => null)
-    : Promise.resolve(null);
-  const [rewardInfo] = await Promise.all([rewardPromise, bondPromise, questPromise]);
+  const [rewardInfo] = await Promise.all([rewardPromise, bondPromise]);
+  if (!safeOptions.skipQuestTracking && atkIsValidSnowflake) {
+    await trackQuestActivity(attacker.id, { battleDelta: 1, winDelta: attackerWon ? 1 : 0 }).catch(() => null);
+  }
 
   const winnerPetEmoji = winnerCombatant.petIcon || petEmoji(winnerCombatant.petType, em('su_pet_paw'));
   const summary = `Trận đấu kết thúc sau ${turnNumber} hiệp. ${winner.name} cùng linh thú ${winner.pet} giành chiến thắng áp đảo!`;
