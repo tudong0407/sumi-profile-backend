@@ -173,6 +173,13 @@ export function publicAssetUrl(relPath = '') {
   return `${PUBLIC_BASE_URL}/${normalized}${suffix}`;
 }
 
+export function getHonNguyenPortraitUrl(petType) {
+  const clean = String(petType || '').trim();
+  if (!clean) return null;
+  if (!ALL_V20_HON_NGUYEN_BY_PET[clean]) return null;
+  return publicAssetUrl(`assets/pets/${clean}_hon_nguyen_icon.webp`);
+}
+
 export const RARITY_TIERS = {
   common: { key: 'common', label: 'Phàm Phẩm', dbKey: 'Pham Pham', dropRate: 60.4, color: '#94a3b8', colorDec: 9741496, emoji: tierEmoji('common'), emoji_key: tierEmojiKey('common') },
   rare: { key: 'rare', label: 'Linh Phẩm', dbKey: 'Linh Pham', dropRate: 25.0, color: '#3b82f6', colorDec: 3900150, emoji: tierEmoji('rare'), emoji_key: tierEmojiKey('rare') },

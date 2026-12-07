@@ -10,7 +10,7 @@
 
 import { supabase as _supabase } from '../config/supabase.js';
 let supabase = _supabase;
-import { PET_BY_TYPE, FUYUMI_USER_ID } from '../data/catalog.js';
+import { PET_BY_TYPE, FUYUMI_USER_ID, getHonNguyenPortraitUrl } from '../data/catalog.js';
 import { em, uiEm, petEmoji } from '../config/emojiHelper.js';
 import { getVnDateKey } from './luckAndFortuneService.js';
 import { sanitizeUserId, ensureUserInitialized, pickCleanDisplayValue } from './profileService.js';
@@ -116,6 +116,8 @@ export function __resetPetBondTestStore(seedUsers = null) {
         star: Number(p.star || 1),
         is_active: p.is_active !== false && idx === 0 ? true : Boolean(p.is_active),
         is_evolved: Boolean(p.is_evolved),
+        is_hon_nguyen: Boolean(p.is_hon_nguyen),
+        hon_nguyen_at: p.hon_nguyen_at || null,
         status: p.status || 'ready',
         affection_points: Number(p.affection_points || 0),
         affection_tier: Number(p.affection_tier || 0),
@@ -516,7 +518,12 @@ export function buildHubResponsePayload({
   const ltMin = interactLtRange.min;
   const ltMax = interactLtRange.max;
   const meta = PET_BY_TYPE[pet.pet_type] || {};
-  const petIcon = petEmoji(pet.pet_type, em('su_pet_paw'), Boolean(pet.is_evolved));
+  const petIsHonNguyen = Boolean(pet.is_hon_nguyen || pet.hon_nguyen_at);
+  const petIcon = petEmoji(pet.pet_type, em('su_pet_paw'), {
+    isEvolved: Boolean(pet.is_evolved),
+    isHonNguyen: petIsHonNguyen,
+  });
+  const hnPortraitUrl = petIsHonNguyen ? getHonNguyenPortraitUrl(pet.pet_type) : null;
   const tierEm = getTierEmote(bond.tier, bond.maxTier);
   const bar = buildBondProgressBar(bond.progressRatio, 10);
 
@@ -632,6 +639,8 @@ export function buildHubResponsePayload({
       level: Number(pet.level || 1),
       star: Number(pet.star || 1),
       is_evolved: Boolean(pet.is_evolved),
+      is_hon_nguyen: petIsHonNguyen,
+      hon_nguyen_icon_url: hnPortraitUrl,
       status: pet.status || 'ready',
       archetype: archKey,
       archetype_label: archLabel,
@@ -681,6 +690,7 @@ export function buildHubResponsePayload({
     title: `${tierEm} LINH THÚ TÂM GIAO — ${(pet.pet_name || 'Linh Thú').toUpperCase()}`,
     description,
     message: description,
+    ...(hnPortraitUrl ? { thumbnail_url: hnPortraitUrl, author_icon_url: hnPortraitUrl } : {}),
     color: bond.tier >= bond.maxTier ? '#f59e0b' : (bond.tier >= 5 ? '#ec4899' : '#38bdf8'),
     quanli: {
       discontent: resolveEffectiveDiscontent(qState?.rawDiscontent ?? pet.discontent ?? 0, pet, user?.level || 1).effectiveDiscontent,
@@ -1110,7 +1120,7 @@ export async function getActivePetBondBuffs(userId) {
   } else {
     const { data } = await supabase
       .from('user_pets')
-      .select('pet_id, pet_type, pet_name, is_evolved, affection_points, affection_tier, is_active')
+      .select('pet_id, pet_type, pet_name, is_evolved, is_hon_nguyen, hon_nguyen_at, affection_points, affection_tier, is_active')
       .eq('user_id', cleanId)
       .order('is_active', { ascending: false })
       .order('pet_id', { ascending: true })

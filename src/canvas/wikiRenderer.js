@@ -19,6 +19,7 @@ import {
   drawIconText,
   drawAutoFitSingleLineText,
   drawElementalPetBorderFX,
+  drawHonNguyenPortraitCrest,
   resolveAssetPath,
   resolvePetSplashAsset,
   sharpenCanvas,
@@ -1199,6 +1200,11 @@ export async function renderWikiPetCard(petData, options = {}) {
     ctx.shadowBlur = 16;
     drawImageCrispSafe(ctx, petImg, cx - drawW / 2, cy - drawH / 2 + 4, drawW, drawH);
     ctx.restore();
+  }
+
+  // Huy chương Chân Dung Hồn Nguyên ở góc trên phải khung thẻ Wiki Pet
+  if (petIsHonNguyen && petData.pet_type) {
+    await drawHonNguyenPortraitCrest(ctx, petData.pet_type, leftX + leftW - 34, leftY + 34, 24);
   }
 
   // Rarity bar ở đáy khung trái

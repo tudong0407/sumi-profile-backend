@@ -66,6 +66,8 @@ import {
   applyHeal,
   getEffectiveCombatSpd,
   getTrueDamageResistPct,
+  computeEffectiveDefPiercePct,
+  computeEffectiveShieldPiercePct,
   isCombatantImmortal,
   tickEndOfTurnImmortality,
   tickEndOfTurnAntiEffects,
@@ -1405,8 +1407,14 @@ function executeHit({
       const totalDefRed = Math.min(0.75, (target.state?.defDebuffPct || 0) + Number(target.domainRuntime?.incomingDebuffs?.defReductionPct || 0));
       const baseDefTarget = elemData.isTrueDamage ? 0 : Math.max(0, Math.round(target.def * (1 - totalDefRed)));
       const targetAntiPierceCut = getGenesisAntiPierceCut(target, actor, turnNumber, gCtxOpts);
-      let effDefPierce = Math.min(1.0, Math.max(forcedDefPiercePct, Number(elemData.defPiercePct || 0), Number(genHitCtx.defPiercePct || 0)));
-      if (targetAntiPierceCut > 0) effDefPierce = Math.max(0, effDefPierce * (1 - targetAntiPierceCut));
+      const { defPiercePct: effDefPierce } = computeEffectiveDefPiercePct(actor, {
+        elemData,
+        genDefPiercePct: Number(genHitCtx.defPiercePct || 0),
+        forcedDefPiercePct,
+        includeActorPassives: false,
+        targetAntiPierceCut,
+        fastMode,
+      });
       const effDef = effDefPierce >= 1.0 ? 0 : Math.floor(baseDefTarget * Math.max(0, 1 - effDefPierce));
       const effElemMult = Math.max(Number(elemData.multiplier || 1), Number(genHitCtx.minElemMultiplier || 0));
       const targetTrueRes = getTrueDamageResistPct(target, actor, turnNumber, gCtxOpts);
@@ -1416,12 +1424,12 @@ function executeHit({
       if (dodgeRes?.isGraze) {
         calc = Math.max(1, Math.floor(calc * Number(dodgeRes.grazeMult || 0.5)));
       }
-      const actorDomShieldPierce = Number(actor.domainRuntime?.own?.buffs?.shieldPiercePct || 0);
-      const nonGenSp = 1 - (1 - Math.max(0, Number(forcedShieldPiercePct || 0))) * (1 - Math.max(0, actorDomShieldPierce));
-      let effShieldPierce = Math.min(1, Math.min(0.65, nonGenSp) + Number(genHitCtx.shieldPiercePct || 0));
-      const truTienActive = (target.state?.antiShieldTurns || 0) > 0 && hasItem(actor, 'weapon_mythic_1');
-      if (truTienActive) effShieldPierce = Math.max(effShieldPierce, 0.75);
-      if (targetAntiPierceCut > 0) effShieldPierce = Math.max(0, effShieldPierce * (1 - targetAntiPierceCut));
+      const { shieldPiercePct: effShieldPierce } = computeEffectiveShieldPiercePct(actor, target, {
+        genShieldPiercePct: Number(genHitCtx.shieldPiercePct || 0),
+        forcedShieldPiercePct,
+        includeActorPassives: false,
+        targetAntiPierceCut,
+      });
       const mergedLabel = !fastMode
         ? [label, dodgeRes?.isGraze ? dodgeRes.haxTriggered : null, ...(Array.isArray(genHitCtx.notes) ? genHitCtx.notes : [])].filter(Boolean).join(' + ') || null
         : null;
@@ -1432,6 +1440,7 @@ function executeHit({
         isGraze: Boolean(dodgeRes?.isGraze),
         isDodged: false,
         triggerCounter: false,
+        defPiercePct: effDefPierce,
         shieldPiercePct: effShieldPierce,
         shieldDamageMult: Math.max(1.0, Number(forcedShieldDamageMult || 1.0), Number(genHitCtx.shieldDamageMult || 1.0)),
         bonusTrueOnShieldBreakPct: 0,

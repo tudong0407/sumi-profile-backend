@@ -29,6 +29,7 @@ import {
   AVATAR_FRAME_BY_ID,
   PUBLIC_BASE_URL,
   publicAssetUrl,
+  getHonNguyenPortraitUrl,
   ROLE_QUANLI_LT_CAP_PCT,
 } from '../data/catalog.js';
 import {
@@ -301,6 +302,7 @@ export function __seedQuanliTestUser(userId, data = {}) {
           element: p.element || meta.element || 'Hỏa',
           is_unique: Boolean(p.is_unique ?? meta.is_unique),
           is_evolved: Boolean(p.is_evolved),
+          is_hon_nguyen: Boolean(p.is_hon_nguyen || p.hon_nguyen_at),
           is_kemonomimi: Boolean(p.is_kemonomimi ?? meta.is_kemonomimi),
           hon_nguyen_at: p.hon_nguyen_at || null,
           level: Number(p.level ?? 1),
@@ -2116,7 +2118,7 @@ export async function assignShopStaff(userId, shopOrSlot, petId, slotPos = 1, op
       slot_pos: pos,
       pet_id: pet.pet_id,
       bonus_pct: sb.slots[0]?.bonus_pct || 0,
-      message: `${petEmoji(pet.pet_type, em('su_pet_paw'))} Đã phân công **${pet.pet_name}** (\`#${pet.pet_id}\`) vào **Quầy #${pos}** của **${shopMeta.name}** (+${sb.slots[0]?.bonus_pct || 0}% Hiệu Suất & Danh Tiếng)!`,
+      message: `${petEmoji(pet.pet_type, em('su_pet_paw'), { isEvolved: Boolean(pet.is_evolved), isHonNguyen: Boolean(pet.is_hon_nguyen || pet.hon_nguyen_at) })} Đã phân công **${pet.pet_name}** (\`#${pet.pet_id}\`) vào **Quầy #${pos}** của **${shopMeta.name}** (+${sb.slots[0]?.bonus_pct || 0}% Hiệu Suất & Danh Tiếng)!`,
     };
   });
 }
@@ -3531,9 +3533,11 @@ export async function getQuanliHub(userId, options = {}) {
       : `Sẵn sàng trực (\`${shiftsUsedToday}/${QUANLI_DAILY_ACTIVE_SHIFTS}\` ca hôm nay • Quảng bá đầu ngày: **${freePromoAvailable ? 'Miễn phí' : '15 Linh Quả'}**)`;
 
   const nextSlotSpec = shops.length < 4 ? getShopSlotUnlockCost(shops.length + 1, shopCfg) : null;
+  const activeIsHn = Boolean(activeState.hasPet && (activeState.pet.is_hon_nguyen || activeState.pet.hon_nguyen_at));
+  const activeHnPortraitUrl = activeIsHn ? getHonNguyenPortraitUrl(activeState.pet.pet_type) : null;
   const activeLines = activeState.hasPet
     ? [
-        `• **Pet Chính:** ${petEmoji(activeState.pet.pet_type, em('su_pet_paw'))} **${activeState.pet.pet_name}** — Độ Khó Chịu: \`${activeState.discontent}%\`${activeState.penaltyPct > 0 ? ` *(Phạt -${activeState.penaltyPct}%)*` : ''}`,
+        `• **Pet Chính:** ${petEmoji(activeState.pet.pet_type, em('su_pet_paw'), { isEvolved: Boolean(activeState.pet.is_evolved), isHonNguyen: activeIsHn })} **${activeState.pet.pet_name}** — Độ Khó Chịu: \`${activeState.discontent}%\`${activeState.penaltyPct > 0 ? ` *(Phạt -${activeState.penaltyPct}%)*` : ''}`,
         `${indent1} Ví Bé: **${activeState.walletLt.toLocaleString('vi-VN')} LT** • Quỹ Khóa V2.0: **${activeState.lockedWalletLt.toLocaleString('vi-VN')} LT** • Mức ngày: \`${activeState.budget.min.toLocaleString('vi-VN')}–${activeState.budget.max.toLocaleString('vi-VN')} LT\``,
       ]
     : ['• *Chưa chọn Linh Thú Chính (`/active`).*'];
@@ -3597,6 +3601,7 @@ export async function getQuanliHub(userId, options = {}) {
       budget: activeState.budget,
     } : null,
     banner_url: publicAssetUrl(`assets/${season.banner_file}`),
+    ...(activeHnPortraitUrl ? { thumbnail_url: activeHnPortraitUrl, author_icon_url: activeHnPortraitUrl } : {}),
     title: `${em('shop_milk_tea', em('su_sparkle'))} PHỐ THƯƠNG MẠI TIÊN GIỚI — /quanli`,
     description,
     message: description,
@@ -5039,8 +5044,10 @@ export async function getPetShoppingLogs(userId, options = {}) {
   }
 
   const indent1 = '\u00A0\u00A0↳';
+  const logPetIsHn = Boolean(pet.is_hon_nguyen || pet.hon_nguyen_at);
+  const logHnPortraitUrl = logPetIsHn ? getHonNguyenPortraitUrl(pet.pet_type) : null;
   const desc = [
-    `• ${petEmoji(pet.pet_type, em('su_pet_paw'))} **Linh Thú:** **${pet.pet_name}** — Độ Khó Chịu: \`${activeState.discontent}%\``,
+    `• ${petEmoji(pet.pet_type, em('su_pet_paw'), { isEvolved: Boolean(pet.is_evolved), isHonNguyen: logPetIsHn })} **Linh Thú:** **${pet.pet_name}** — Độ Khó Chịu: \`${activeState.discontent}%\``,
     `${indent1} Ví Bé: **${Number(pet.wallet_lt || 0).toLocaleString('vi-VN')} LT** • Quỹ Khóa V2.0: **${Number(profile.locked_pet_wallet_lt || 0).toLocaleString('vi-VN')} LT** • Tổng đã tiêu: **${Number(pet.total_spent_lt || 0).toLocaleString('vi-VN')} LT**`,
     statusLine,
     summary?.date
@@ -5064,6 +5071,7 @@ export async function getPetShoppingLogs(userId, options = {}) {
     vacation_started_at: vacationStartedAt,
     last_shop_summary: summary,
     active_souvenir_buffs: pet.active_souvenir_buffs || [],
+    ...(logHnPortraitUrl ? { thumbnail_url: logHnPortraitUrl, author_icon_url: logHnPortraitUrl } : {}),
     description: desc,
     message: desc,
   };

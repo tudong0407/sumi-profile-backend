@@ -66,6 +66,7 @@ import {
   ALL_PET_EVOLUTIONS,
   FUYUMI_SUPREME_EVOLUTION,
   ALL_V20_HON_NGUYEN_BY_PET,
+  getHonNguyenPortraitUrl,
 } from '../data/catalog.js';
 import {
   V22_SOLO_TOWER_ARCHETYPES,
@@ -1408,10 +1409,12 @@ function buildCodexSection({ user, petRows, itemRows, domainRows, frameRows, rol
     const key = String(p.pet_type || '').trim();
     if (!key) continue;
     const prev = petsOwnedMap[key];
+    const isHnOwned = Boolean(prev?.is_hon_nguyen || p.is_hon_nguyen || p.hon_nguyen_at);
     petsOwnedMap[key] = {
       owned: true,
       is_evolved: Boolean(prev?.is_evolved || p.is_evolved),
-      is_hon_nguyen: Boolean(prev?.is_hon_nguyen || p.is_hon_nguyen || p.hon_nguyen_at),
+      is_hon_nguyen: isHnOwned,
+      hon_nguyen_icon_url: isHnOwned ? getHonNguyenPortraitUrl(key) : null,
       max_level: Math.max(prev?.max_level || 0, Number(p.level || 1)),
       max_stars: Math.max(prev?.max_stars || 0, Number(p.star || 1)),
     };
@@ -1683,6 +1686,7 @@ export function buildTowerAdvisor({
         is_unique: isUnique,
         is_evolved: isEvo,
         is_hon_nguyen: isHn,
+        hon_nguyen_icon_url: isHn ? getHonNguyenPortraitUrl(p.pet_type) : null,
         is_busy: isBusy,
         _hax_text: haxText,
       };
@@ -2539,6 +2543,9 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
             power_score: Number(activePet.power_score || 0),
             is_evolved: Boolean(activePet.is_evolved),
             is_hon_nguyen: Boolean(activePet.is_hon_nguyen || activePet.hon_nguyen_at),
+            hon_nguyen_icon_url: Boolean(activePet.is_hon_nguyen || activePet.hon_nguyen_at)
+              ? getHonNguyenPortraitUrl(activePet.pet_type)
+              : null,
             discontent: effectiveDiscontent,
             discontent_frozen: discontentFrozen,
             wallet_lt: Number(activePet.wallet_lt || 0),

@@ -313,6 +313,7 @@ function buildPetsData(resolveR2) {
       hn = {
         hon_nguyen_name: hnMeta.hon_nguyen_name,
         image_url: hnImg,
+        hon_nguyen_icon_url: resolveR2(`assets/pets/${p.pet_type}_hon_nguyen_icon.webp`) || null,
         stat_mult: {
           atk: Number(hm.atk || 1),
           def: Number(hm.def || 1),
@@ -414,6 +415,7 @@ function buildPetsData(resolveR2) {
         can_dismantle: !p.is_exclusive_fuyumi,
       },
       image_url: imageUrl,
+      hon_nguyen_icon_url: hnIconUrl || null,
       evo,
       hn,
       genesis,

@@ -15,6 +15,7 @@ import {
   loadImageSafe,
   drawImageCrisp,
   drawRoundRect,
+  drawHonNguyenPortraitCrest,
   drawCoverBackground,
   drawAutoFitSingleLineText,
   truncateText,
@@ -413,6 +414,10 @@ export async function renderTeamTowerLineupCard(data = {}, opts = {}) {
         align: 'center',
         color: gradeColor,
       });
+
+      if (pet.is_hon_nguyen && pet.pet_type) {
+        await drawHonNguyenPortraitCrest(ctx, pet.pet_type, artX + artW - 30, artY + 30, 22);
+      }
 
       // Pet Name + Meta block
       const nameY = artY + artH + 22;

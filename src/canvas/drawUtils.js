@@ -2206,3 +2206,160 @@ export function drawElementalPetBorderFX(ctx, x, y, w, h, radius = 12, element =
 
   ctx.restore();
 }
+
+/**
+ * Resolve dedicated Hồn Nguyên portrait icon asset path (`pets/<pet_type>_hon_nguyen_icon.webp`)
+ * with graceful fallback to full splash `<pet_type>_hon_nguyen.webp` (head-cropped).
+ */
+export function resolveHonNguyenPortraitAsset(petType) {
+  const clean = String(petType || '').trim();
+  if (!clean) return null;
+  const iconCandidates = [
+    `pets/${clean}_hon_nguyen_icon.webp`,
+    `pets/${clean}_hon_nguyen_icon.png`,
+    `hon_nguyen_icons/${clean}_hn.webp`,
+    `pets/${clean}_hn.webp`,
+  ];
+  for (const rel of iconCandidates) {
+    if (resolveAssetPath(rel)) {
+      return { path: rel, isFullSplashFallback: false };
+    }
+  }
+  const splashCandidates = [
+    `pets/${clean}_hon_nguyen.webp`,
+    `pets/${clean}_hon_nguyen.png`,
+    `pets/${clean}_evo.webp`,
+    `pets/${clean}.webp`,
+  ];
+  for (const rel of splashCandidates) {
+    if (resolveAssetPath(rel)) {
+      return { path: rel, isFullSplashFallback: true };
+    }
+  }
+  return null;
+}
+
+/**
+ * Vẽ Huy Chương Chân Dung Hồn Nguyên hình tròn (Gold–Crimson Primordial Double-Ring Medallion).
+ * Ưu tiên ảnh chân dung HD `assets/pets/<pet_type>_hon_nguyen_icon.webp`, fallback crop phần đầu của `_hon_nguyen.webp`.
+ */
+export async function drawHonNguyenPortraitCrest(ctx, petType, cx, cy, radius = 22, opts = {}) {
+  const clean = String(petType || '').trim();
+  if (!ctx || !clean || !(radius > 0)) return false;
+
+  const resolved = resolveHonNguyenPortraitAsset(clean);
+  const img = opts?.img || (resolved ? await loadImageSafe(resolved.path, 1500) : null);
+  if (!img || !img.width || !img.height) return false;
+
+  const isSplashFallback = opts?.isFullSplashFallback ?? Boolean(resolved?.isFullSplashFallback);
+  const innerR = Math.max(4, radius - Math.max(2.5, radius * 0.14));
+
+  ctx.save();
+
+  // 1. Vầng hào quang Primordial Vàng Kim – Đỏ Thẫm
+  const haloR = radius * 1.38;
+  const halo = ctx.createRadialGradient(cx, cy, innerR * 0.5, cx, cy, haloR);
+  halo.addColorStop(0, 'rgba(251, 191, 36, 0.55)');
+  halo.addColorStop(0.55, 'rgba(244, 63, 94, 0.34)');
+  halo.addColorStop(1, 'rgba(244, 63, 94, 0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(cx, cy, haloR, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 2. Nền tối obsidian viền đỏ thẫm
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  const baseBg = ctx.createRadialGradient(cx, cy - radius * 0.25, 2, cx, cy, radius);
+  baseBg.addColorStop(0, '#3b0724');
+  baseBg.addColorStop(0.7, '#18071c');
+  baseBg.addColorStop(1, '#09040f');
+  ctx.fillStyle = baseBg;
+  ctx.fill();
+
+  // 3. Clip tròn & vẽ ảnh chân dung Hồn Nguyên
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, innerR, 0, Math.PI * 2);
+  ctx.closePath();
+  ctx.clip();
+
+  const diam = innerR * 2;
+  if (isSplashFallback) {
+    // Crop phần đầu phía trên-giữa từ full splash
+    const cropSide = Math.min(img.width, Math.round(img.height * 0.58));
+    const sx = Math.max(0, Math.floor((img.width - cropSide) / 2));
+    const sy = Math.max(0, Math.floor(img.height * 0.04));
+    ctx.drawImage(img, sx, sy, cropSide, cropSide, cx - innerR, cy - innerR, diam, diam);
+  } else {
+    const scale = Math.max(diam / img.width, diam / img.height);
+    const dw = img.width * scale;
+    const dh = img.height * scale;
+    drawImageCrisp(ctx, img, cx - dw / 2, cy - dh / 2, dw, dh);
+  }
+  ctx.restore();
+
+  // 4. Vòng nội tuyến Crimson-Magenta
+  const innerRingGrad = ctx.createLinearGradient(cx - radius, cy - radius, cx + radius, cy + radius);
+  innerRingGrad.addColorStop(0, '#fb7185');
+  innerRingGrad.addColorStop(0.5, '#f43f5e');
+  innerRingGrad.addColorStop(1, '#ec4899');
+  ctx.beginPath();
+  ctx.arc(cx, cy, innerR + 0.6, 0, Math.PI * 2);
+  ctx.strokeStyle = innerRingGrad;
+  ctx.lineWidth = Math.max(1.1, radius * 0.065);
+  ctx.stroke();
+
+  // 5. Vòng ngoại tuyến Gold–Crimson Primordial Double-Ring
+  const outerRingGrad = ctx.createLinearGradient(cx - radius, cy - radius, cx + radius, cy + radius);
+  outerRingGrad.addColorStop(0, '#fef08a');
+  outerRingGrad.addColorStop(0.32, '#f59e0b');
+  outerRingGrad.addColorStop(0.66, '#f43f5e');
+  outerRingGrad.addColorStop(1, '#fde047');
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius - 0.5, 0, Math.PI * 2);
+  ctx.strokeStyle = outerRingGrad;
+  ctx.lineWidth = Math.max(1.8, radius * 0.10);
+  ctx.stroke();
+
+  // 6. Điểm nhấn ánh kim & sao 4 cánh trên đỉnh huy chương
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius - 0.5, -Math.PI * 0.80, -Math.PI * 0.20);
+  ctx.strokeStyle = 'rgba(255, 251, 235, 0.72)';
+  ctx.lineWidth = Math.max(0.9, radius * 0.045);
+  ctx.stroke();
+
+  const starScale = Math.max(0.55, radius / 22);
+  const sx = cx;
+  const sy = cy - radius + 0.5;
+  const starOuter = 5.4 * starScale;
+  const starInner = 1.8 * starScale;
+  ctx.beginPath();
+  for (let i = 0; i < 8; i += 1) {
+    const r = i % 2 === 0 ? starOuter : starInner;
+    const ang = (i * Math.PI) / 4 - Math.PI / 2;
+    const px = sx + Math.cos(ang) * r;
+    const py = sy + Math.sin(ang) * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fillStyle = '#fef08a';
+  ctx.fill();
+
+  const gemR = 2.3 * starScale;
+  ctx.beginPath();
+  ctx.moveTo(sx, sy - gemR);
+  ctx.lineTo(sx + gemR, sy);
+  ctx.lineTo(sx, sy + gemR);
+  ctx.lineTo(sx - gemR, sy);
+  ctx.closePath();
+  ctx.fillStyle = '#f43f5e';
+  ctx.fill();
+  ctx.strokeStyle = '#fffbeb';
+  ctx.lineWidth = Math.max(0.6, 0.75 * starScale);
+  ctx.stroke();
+
+  ctx.restore();
+  return true;
+}

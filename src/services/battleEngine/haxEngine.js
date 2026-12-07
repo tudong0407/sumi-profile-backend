@@ -9,7 +9,20 @@
  * - Hỗ trợ `fastMode: true` chạy cùng logic toán học 100% nhưng bỏ cấp phát chuỗi log cho benchmark 30M–100M trận.
  */
 
-import { getCombatantV13HaxList } from './v13HaxRegistry.js';
+import {
+  getCombatantV13HaxList,
+  DEF_PIERCE_TIER_CAPS,
+  SHIELD_PIERCE_TIER_CAPS,
+  resolveV13EntryPierceTier,
+  getV13EntryPierceCap,
+} from './v13HaxRegistry.js';
+
+export {
+  DEF_PIERCE_TIER_CAPS,
+  SHIELD_PIERCE_TIER_CAPS,
+  resolveV13EntryPierceTier,
+  getV13EntryPierceCap,
+};
 import {
   getTierRank,
   isLaw2Superior,
@@ -153,6 +166,200 @@ export function tickEndOfTurnAntiEffects(combatant) {
   }
 }
 
+export function combinePierceSources(sources = [], maxCap = DEF_PIERCE_TIER_CAPS.combined) {
+  if (!Array.isArray(sources) || sources.length === 0) return 0;
+  let remain = 1;
+  let any = false;
+  for (let i = 0; i < sources.length; i += 1) {
+    const p = Math.min(1, Math.max(0, Number(sources[i]) || 0));
+    if (p > 0) {
+      any = true;
+      remain *= (1 - p);
+    }
+  }
+  if (!any) return 0;
+  const combined = 1 - remain;
+  return Math.min(Math.max(0, Number(maxCap) || 0), combined);
+}
+
+export function computeEffectiveDefPiercePct(actor, opts = {}) {
+  const {
+    elemData = null,
+    genDefPiercePct = 0,
+    forcedDefPiercePct = 0,
+    isCrit = false,
+    includeActorPassives = true,
+    targetAntiPierceCut = 0,
+    fastMode = false,
+  } = opts || {};
+
+  const factors = [];
+  const notes = fastMode ? null : [];
+  const actorDomOwn = getDomainOwnBuffs(actor);
+  let hasV13DefPierce = false;
+
+  if (includeActorPassives && actor) {
+    const actorV13 = getActiveV13List(actor);
+    for (let i = 0; i < actorV13.length; i += 1) {
+      const entry = actorV13[i];
+      const itemCap = getV13EntryPierceCap(entry, actor, 'def');
+      const dp = Number(entry.defPiercePct || 0);
+      if (dp > 0) {
+        factors.push(Math.min(itemCap, dp));
+        hasV13DefPierce = true;
+      }
+      if (isCrit && Number(entry.critDefPiercePct || 0) > 0) {
+        factors.push(Math.min(itemCap, Number(entry.critDefPiercePct)));
+        hasV13DefPierce = true;
+      }
+    }
+
+    const petCap = getV13EntryPierceCap({ id: actor.petType, _slot: 'pet' }, actor, 'def');
+    if (hasPet(actor, 'thai_duong_kim_o')) {
+      const v = Math.min(petCap, 0.65);
+      factors.push(v);
+      if (notes) notes.push(`Xuyên ${Math.round(v * 100)}% DEF`);
+    } else if (hasPet(actor, 'hoa_diem_ho')) {
+      const v = Math.min(petCap, 0.50);
+      factors.push(v);
+      if (notes) notes.push(`Thiêu Hồn Xuyên ${Math.round(v * 100)}% DEF`);
+    } else if (hasPet(actor, 'bach_kim_ho_tu')) {
+      const v = Math.min(petCap, 0.35);
+      factors.push(v);
+      if (notes) notes.push(`Phá Giáp Trảm Xuyên ${Math.round(v * 100)}% DEF`);
+    }
+
+    const wCap = getV13EntryPierceCap({ id: actor?.equipment?.weapon?.item_id || '', _slot: 'weapon' }, actor, 'def');
+    if (hasItem(actor, 'weapon_mythic_4')) {
+      const v = Math.min(wCap, 0.55);
+      factors.push(v);
+      if (notes) notes.push(`Phần Thiên Xuyên ${Math.round(v * 100)}% DEF`);
+    } else if (hasItem(actor, 'weapon_epic_4')) {
+      const v = Math.min(wCap, 0.30);
+      factors.push(v);
+      if (notes) notes.push(`Trảm Tiên Xuyên ${Math.round(v * 100)}% DEF`);
+    } else if (hasItem(actor, 'weapon_rare_6')) {
+      const v = Math.min(wCap, 0.18);
+      factors.push(v);
+      if (notes) notes.push(`Trảm Mã Xuyên ${Math.round(v * 100)}% DEF`);
+    } else if (hasItem(actor, 'weapon_common_4')) {
+      factors.push(Math.min(wCap, 0.10));
+    }
+
+    if (isCrit && hasPet(actor, 'tu_kim_bach_trach')) {
+      const v = Math.min(petCap, 0.45);
+      factors.push(v);
+      if (notes) notes.push(`Thiên Cơ Crit Xuyên ${Math.round(v * 100)}% DEF`);
+    }
+
+    const bossDefPierce = Number(actor.bossConfig?.defPiercePct || 0);
+    if (bossDefPierce > 0) {
+      const v = Math.min(DEF_PIERCE_TIER_CAPS.combined, bossDefPierce);
+      factors.push(v);
+      if (notes) notes.push(`Boss Xuyên ${Math.round(v * 100)}% DEF`);
+    }
+
+    const setDefPierce = Number(actor?.setBonus?.defPiercePct || 0) / 100;
+    if (setDefPierce > 0) {
+      factors.push(Math.min(DEF_PIERCE_TIER_CAPS.combined, setDefPierce));
+    }
+  }
+
+  const domDefPierce = Number(actorDomOwn.defPiercePct || 0);
+  if (domDefPierce > 0) {
+    factors.push(Math.min(DEF_PIERCE_TIER_CAPS.standard, domDefPierce));
+  }
+
+  const forcedDp = Math.max(0, Number(forcedDefPiercePct || 0));
+  if (forcedDp > 0) {
+    factors.push(Math.min(1.0, forcedDp));
+  }
+
+  const elemDefPierce = Math.max(0, Number(elemData?.defPiercePct || 0));
+  if (elemDefPierce > 0) {
+    factors.push(Math.min(1.0, elemDefPierce));
+  }
+
+  let effDefPierce = combinePierceSources(factors, DEF_PIERCE_TIER_CAPS.combined);
+  if (elemDefPierce > 0) {
+    effDefPierce = Math.max(effDefPierce, Math.min(DEF_PIERCE_TIER_CAPS.combined, elemDefPierce));
+  }
+
+  const genDp = Math.max(0, Number(genDefPiercePct || 0));
+  if (genDp > 0) {
+    effDefPierce = Math.max(effDefPierce, Math.min(1.0, genDp));
+  }
+
+  const antiCut = Math.max(0, Math.min(1, Number(targetAntiPierceCut || 0)));
+  if (antiCut > 0) {
+    effDefPierce = Math.max(0, effDefPierce * (1 - antiCut));
+  }
+
+  if (notes && hasV13DefPierce && effDefPierce > 0) {
+    notes.unshift(`Xuyên ${Math.round(effDefPierce * 100)}% DEF`);
+  }
+
+  return { defPiercePct: effDefPierce, notes: notes || [] };
+}
+
+export function computeEffectiveShieldPiercePct(actor, target = null, opts = {}) {
+  const {
+    genShieldPiercePct = 0,
+    forcedShieldPiercePct = 0,
+    isCrit = false,
+    includeActorPassives = true,
+    targetAntiPierceCut = 0,
+  } = opts || {};
+
+  const factors = [];
+  const actorDomOwn = getDomainOwnBuffs(actor);
+
+  if (includeActorPassives && actor) {
+    const actorV13 = getActiveV13List(actor);
+    for (let i = 0; i < actorV13.length; i += 1) {
+      const entry = actorV13[i];
+      const perItemCap = getV13EntryPierceCap(entry, actor, 'shield');
+      const sp = Number(entry.shieldPiercePct || 0);
+      if (sp > 0) factors.push(Math.min(perItemCap, sp));
+      if (isCrit && Number(entry.critShieldPiercePct || 0) > 0) {
+        factors.push(Math.min(perItemCap, Number(entry.critShieldPiercePct)));
+      }
+    }
+    if (Number(actor.bossConfig?.shieldPiercePct || 0) > 0) {
+      factors.push(Math.min(SHIELD_PIERCE_TIER_CAPS.standard, Number(actor.bossConfig.shieldPiercePct)));
+    }
+    if (hasItem(actor, 'weapon_epic_5')) {
+      factors.push(0.25);
+    }
+  }
+
+  if (Number(actorDomOwn.shieldPiercePct || 0) > 0) {
+    factors.push(Math.min(SHIELD_PIERCE_TIER_CAPS.standard, Number(actorDomOwn.shieldPiercePct)));
+  }
+  if (Number(forcedShieldPiercePct || 0) > 0) {
+    factors.push(Math.min(SHIELD_PIERCE_TIER_CAPS.combined, Number(forcedShieldPiercePct)));
+  }
+
+  let shieldPiercePct = combinePierceSources(factors, SHIELD_PIERCE_TIER_CAPS.combined);
+
+  const genSp = Math.max(0, Number(genShieldPiercePct || 0));
+  if (genSp > 0) {
+    shieldPiercePct = Math.max(shieldPiercePct, Math.min(1.0, genSp));
+  }
+
+  const truTienActive = Boolean((target?.state?.antiShieldTurns || 0) > 0 && hasItem(actor, 'weapon_mythic_1'));
+  if (truTienActive) {
+    shieldPiercePct = Math.max(shieldPiercePct, SHIELD_PIERCE_TIER_CAPS.truTienActive);
+  }
+
+  const antiCut = Math.max(0, Math.min(1, Number(targetAntiPierceCut || 0)));
+  if (antiCut > 0) {
+    shieldPiercePct = Math.max(0, shieldPiercePct * (1 - antiCut));
+  }
+
+  return { shieldPiercePct, truTienActive };
+}
+
 export function getTrueDamageResistPct(combatant, attacker = null, turnNumber = 1, opts = {}) {
   if (!combatant) return 0;
   if (combatant.state?.genesis?.antiTrueResistSuppressed) return 0;
@@ -164,8 +371,14 @@ export function getTrueDamageResistPct(combatant, attacker = null, turnNumber = 
   const bossTrueRes = Number(combatant.bossConfig?.trueDamageResistPct || 0);
   const ultTrueRes = combatant.state?.ultTrueDmgResistTurns > 0 ? Number(combatant.state.ultTrueDmgResistPct || 0) : 0;
   const genTrueRes = Number(combatant.state?.genesis?.trueDmgResistBonus || 0);
-  const cap = getTierRank(combatant) >= 5 ? 1.0 : 0.65;
-  return Math.min(cap, v13TrueRes + domTrueRes + bossTrueRes + ultTrueRes + genTrueRes);
+  // Ver 2.5 Passive Safety Clamp: passive true-damage resistance strictly <= 0.75 (guards against 400% Pháp Tướng scaling)
+  const passiveTrueRes = Math.min(0.75, v13TrueRes + domTrueRes + bossTrueRes);
+  const rank = getTierRank(combatant);
+  if (rank >= 6 && genTrueRes > 0.75) {
+    return Math.min(1.0, Math.max(passiveTrueRes, genTrueRes));
+  }
+  const cap = rank >= 5 ? 0.75 : 0.65;
+  return Math.min(cap, passiveTrueRes + ultTrueRes + genTrueRes);
 }
 
 export function getEffectiveCombatSpd(combatant) {
@@ -1986,41 +2199,20 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
   const totalDefRed = Math.min(0.75, (target.state.defDebuffPct || 0) + Number(targetDomInDeb.defReductionPct || 0));
   const baseDefTarget = elemData.isTrueDamage ? 0 : Math.max(0, Math.round(target.def * (1 - totalDefRed)));
 
-  const v13DefPierce = sumV13Prop(actorV13, 'defPiercePct');
-  const bossDefPierce = Number(actor.bossConfig?.defPiercePct || 0);
-  let defPiercePct = v13DefPierce
-    + bossDefPierce
-    + Number(elemData.defPiercePct || 0)
-    + Number(actorDomOwn.defPiercePct || 0)
-    + (Number(actor?.setBonus?.defPiercePct || 0) / 100)
-    + Number(genHitCtx.defPiercePct || 0);
-  if (v13DefPierce > 0) {
-    if (!fastMode) pushNote(`Xuyên ${Math.round(Math.min(0.90, v13DefPierce) * 100)}% DEF`);
-  }
-  if (bossDefPierce > 0) {
-    if (!fastMode) pushNote(`Boss Xuyên ${Math.round(Math.min(0.90, bossDefPierce) * 100)}% DEF`);
-  }
-  if (hasPet(actor, 'thai_duong_kim_o')) { defPiercePct += 0.65; if (!fastMode) pushNote('Xuyên 65% DEF'); }
-  else if (hasPet(actor, 'hoa_diem_ho')) { defPiercePct += 0.50; if (!fastMode) pushNote('Thiêu Hồn Xuyên 50% DEF'); }
-  else if (hasPet(actor, 'bach_kim_ho_tu')) { defPiercePct += 0.35; if (!fastMode) pushNote('Phá Giáp Trảm Xuyên 35% DEF'); }
-
-  if (hasItem(actor, 'weapon_mythic_4')) { defPiercePct += 0.55; if (!fastMode) pushNote('Phần Thiên Xuyên 55% DEF'); }
-  else if (hasItem(actor, 'weapon_epic_4')) { defPiercePct += 0.30; if (!fastMode) pushNote('Trảm Tiên Xuyên 30% DEF'); }
-  else if (hasItem(actor, 'weapon_rare_6')) { defPiercePct += 0.18; if (!fastMode) pushNote('Trảm Mã Xuyên 18% DEF'); }
-  else if (hasItem(actor, 'weapon_common_4')) { defPiercePct += 0.10; }
-
-  if (isCrit && hasPet(actor, 'tu_kim_bach_trach')) {
-    defPiercePct += 0.45;
-    if (!fastMode) pushNote('Thiên Cơ Crit Xuyên 45% DEF');
-  }
-  if (isCrit) {
-    defPiercePct += sumV13Prop(actorV13, 'critDefPiercePct');
-  }
-  const maxDefPierceCap = Number(genHitCtx.defPiercePct || 0) > 0 ? Math.min(1.0, Math.max(0.90, Number(genHitCtx.defPiercePct))) : 0.90;
-  defPiercePct = Math.min(maxDefPierceCap, defPiercePct);
   const targetAntiPierceCut = getGenesisAntiPierceCut(target, actor, turnNumber, opts);
-  if (targetAntiPierceCut > 0) {
-    defPiercePct = Math.max(0, defPiercePct * (1 - targetAntiPierceCut));
+  const defPierceRes = computeEffectiveDefPiercePct(actor, {
+    elemData,
+    genDefPiercePct: Number(genHitCtx.defPiercePct || 0),
+    isCrit,
+    includeActorPassives: true,
+    targetAntiPierceCut,
+    fastMode,
+  });
+  const defPiercePct = defPierceRes.defPiercePct;
+  if (!fastMode && defPierceRes.notes.length > 0) {
+    for (let i = 0; i < defPierceRes.notes.length; i += 1) {
+      pushNote(defPierceRes.notes[i]);
+    }
   }
 
   const effectiveTargetDef = Math.floor(baseDefTarget * (1 - defPiercePct));
@@ -2142,36 +2334,17 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
     critLifestealBonus = sumV13Prop(actorV13, 'critLifestealPct');
   }
 
-  // 5. Xuyên khiên & Phá khiên (Inverse-Product <= 0.65; vũ khí Chân Thần per-item cap <= 0.50; Tru Tiên 3t = 0.75)
-  const actorWId = actor?.equipment?.weapon?.item_id || '';
-  const wEvo = Boolean(actor?.equipment?.weapon?.is_evolved || actor?.equipment?.weapon?.isEvolved);
-  const shieldPierceFactors = [];
-  for (let i = 0; i < actorV13.length; i += 1) {
-    const entry = actorV13[i];
-    const perItemCap = (wEvo && actorWId && entry.id === actorWId) ? 0.50 : 0.42;
-    const sp = Number(entry.shieldPiercePct || 0);
-    if (sp > 0) shieldPierceFactors.push(Math.min(perItemCap, sp));
-    if (isCrit && Number(entry.critShieldPiercePct || 0) > 0) {
-      shieldPierceFactors.push(Math.min(perItemCap, Number(entry.critShieldPiercePct)));
-    }
-  }
-  if (Number(actorDomOwn.shieldPiercePct || 0) > 0) shieldPierceFactors.push(Math.min(0.42, Number(actorDomOwn.shieldPiercePct)));
-  if (Number(actor.bossConfig?.shieldPiercePct || 0) > 0) shieldPierceFactors.push(Math.min(0.42, Number(actor.bossConfig.shieldPiercePct)));
-  if (hasItem(actor, 'weapon_epic_5')) shieldPierceFactors.push(0.25);
-
-  let shieldPiercePct = shieldPierceFactors.length > 0
-    ? Math.min(0.65, 1 - shieldPierceFactors.reduce((acc, p) => acc * (1 - p), 1))
-    : 0;
-  if (Number(genHitCtx.shieldPiercePct || 0) > 0) {
-    shieldPiercePct = Math.max(shieldPiercePct, Math.min(1.0, Number(genHitCtx.shieldPiercePct)));
-  }
-  const truTienActive = (target.state?.antiShieldTurns || 0) > 0 && hasItem(actor, 'weapon_mythic_1');
-  if (truTienActive) {
-    shieldPiercePct = Math.max(shieldPiercePct, 0.75);
-    if (!fastMode) pushNote('Tru Tiên Xuyên 75% Khiên');
-  }
-  if (targetAntiPierceCut > 0) {
-    shieldPiercePct = Math.max(0, shieldPiercePct * (1 - targetAntiPierceCut));
+  // 5. Xuyên khiên & Phá khiên (Ver 2.5 Inverse-Product <= 0.65; per-item caps 0.40/0.46/0.52; Tru Tiên 3t = 0.75)
+  const shieldPierceRes = computeEffectiveShieldPiercePct(actor, target, {
+    genShieldPiercePct: Number(genHitCtx.shieldPiercePct || 0),
+    isCrit,
+    includeActorPassives: true,
+    targetAntiPierceCut,
+  });
+  const shieldPiercePct = shieldPierceRes.shieldPiercePct;
+  const truTienActive = shieldPierceRes.truTienActive;
+  if (truTienActive && !fastMode) {
+    pushNote('Tru Tiên Xuyên 75% Khiên');
   }
   const shieldDamageMult = Math.max(1.0, maxV13Prop(actorV13, 'shieldDamageMult') || 1.0, Number(genHitCtx.shieldDamageMult || 1.0));
   if (target.shield > 0) {
@@ -2435,6 +2608,7 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
     isCrit,
     isMiss: false,
     isDodged: false,
+    defPiercePct,
     shieldPiercePct,
     shieldDamageMult,
     bonusTrueOnShieldBreakPct: sumV13Prop(actorV13, 'bonusTrueOnShieldBreakPct'),
