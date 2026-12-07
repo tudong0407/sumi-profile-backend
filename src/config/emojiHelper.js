@@ -135,6 +135,7 @@ export function emId(name) {
 
 export function tierEmojiKey(rarityKey) {
   switch (String(rarityKey || '').toLowerCase()) {
+    case 'cuu_cuc': return getEmojiEntry('su_tier_cuucuc') ? 'su_tier_cuucuc' : (getEmojiEntry('su_tier_honnguyen') ? 'su_tier_honnguyen' : 'su_tier_toithuong');
     case 'hon_nguyen': return getEmojiEntry('su_tier_honnguyen') ? 'su_tier_honnguyen' : 'su_tier_toithuong';
     case 'evolved_supreme':
     case 'unique_supreme':
@@ -221,25 +222,32 @@ export function elementEmoji(element, fallback = '') {
   return em(elementEmojiKey(element), fallback);
 }
 
-export function equipEmojiKey(itemId, isEvolved = false) {
+export function equipEmojiKey(itemId, isEvolved = false, signatureStage = 0) {
   if (!itemId) return '';
   const clean = String(itemId).trim();
+  const st = Number(signatureStage || 0);
+  if (st >= 1 && st <= 3 && getEmojiEntry(`${clean}_s${st}`)) {
+    return `${clean}_s${st}`;
+  }
   if (isEvolved && getEmojiEntry(`${clean}_evo`)) {
     return `${clean}_evo`;
+  }
+  if (clean.startsWith('sig_') && getEmojiEntry(`${clean}_s1`)) {
+    return `${clean}_s1`;
   }
   return clean;
 }
 
-export function equipEmoji(itemId, fallback = '', isEvolved = false) {
-  return em(equipEmojiKey(itemId, isEvolved), fallback);
+export function equipEmoji(itemId, fallback = '', isEvolved = false, signatureStage = 0) {
+  return em(equipEmojiKey(itemId, isEvolved, signatureStage), fallback);
 }
 
-export function itemEmojiKey(itemId, isEvolved = false) {
-  return equipEmojiKey(itemId, isEvolved);
+export function itemEmojiKey(itemId, isEvolved = false, signatureStage = 0) {
+  return equipEmojiKey(itemId, isEvolved, signatureStage);
 }
 
-export function itemEmoji(itemId, fallback = '', isEvolved = false) {
-  return em(itemEmojiKey(itemId, isEvolved), fallback);
+export function itemEmoji(itemId, fallback = '', isEvolved = false, signatureStage = 0) {
+  return em(itemEmojiKey(itemId, isEvolved, signatureStage), fallback);
 }
 
 export function petEmojiKey(petType, evolvedOrOpts = false, isHonNguyen = false) {

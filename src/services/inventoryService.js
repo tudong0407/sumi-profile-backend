@@ -48,6 +48,12 @@ import {
   formatRarityLabel,
   resolveEntityDisplayRarityKey,
   normalizeRarityKey,
+  SIGNATURE_WRONG_PET_LABEL,
+  normalizeSignatureStage,
+  isSignatureRelicItem,
+  isSignatureRelicDormantForPet,
+  getSignatureRelicAssetPath,
+  getSignatureRelicStageStats,
 } from '../data/catalog.js';
 import { em, itemEmoji, petEmoji, tierEmoji, roleTierEmoji, roleIconEmoji, elementEmoji, gradeEmoji, ringEmoji, domainEmoji, senseEmoji, realmEmojiById, farmEmoji, uiEm } from '../config/emojiHelper.js';
 import { getConvertibleSourceRoles, formatDurationDaysHours } from './roleConvertService.js';
@@ -63,7 +69,7 @@ import { assertPetNotStaffBeforeDismantle, onActivePetOrPowerChanged } from './q
 import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
 import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 
-const RARITY_RANK = { hon_nguyen: 7, evolved_supreme: 6, supreme: 5, unique_supreme: 5, mythic: 4, epic: 3, rare: 2, common: 1 };
+const RARITY_RANK = { cuu_cuc: 8, hon_nguyen: 7, evolved_supreme: 6, supreme: 5, unique_supreme: 5, mythic: 4, epic: 3, rare: 2, common: 1 };
 
 const CONSUMABLE_EMOJI_ALIASES = {
   su_ticket_equip: 'gacha_ticket_equip',
@@ -751,31 +757,42 @@ export async function getUserEquipment(userId, options = {}) {
   let list = (rows || []).map((row) => {
     const meta = EQUIPMENT_BY_ID[row.item_id] || {};
     const grade = normalizeEnchantGrade(row.enchant_grade || 'D');
-    const wEvo = row.is_evolved ? (ALL_EQUIP_EVOLUTIONS[row.item_id] || null) : null;
+    const isSignature = Boolean(meta.is_signature || row.is_signature || isSignatureRelicItem(row.item_id));
+    const sigStage = isSignature ? normalizeSignatureStage(row.signature_stage ?? 1) : 0;
+    const sigDormant = isSignature && Boolean(row.equipped_to_pet && isSignatureRelicDormantForPet(row.item_id, row.equipped_to_pet));
+    const sigStageStats = isSignature ? getSignatureRelicStageStats(meta, sigStage, sigDormant) : null;
+    const wEvo = !isSignature && row.is_evolved ? (ALL_EQUIP_EVOLUTIONS[row.item_id] || null) : null;
     const isEvoEquip = Boolean(wEvo);
-    const dispRarityKey = isEvoEquip ? 'evolved_supreme' : (meta.rarity_key || 'common');
+    const dispRarityKey = isSignature ? 'cuu_cuc' : (isEvoEquip ? 'evolved_supreme' : (meta.rarity_key || 'common'));
     const isEq = Boolean(row.equipped_to_pet || row.slot);
     const mappedSlots = loadoutUsage?.getItemSlots(row.item_id) || [];
     const loadoutSlots = mappedSlots.length > 0 ? mappedSlots : (isEq && !hasActiveLoadoutRow ? [activeSlotFallback] : []);
+    const baseName = wEvo?.evolved_name || meta.item_name || row.item_id;
     return {
       ...row,
-      item_name: wEvo?.evolved_name || meta.item_name || row.item_id,
+      item_name: sigDormant ? `${baseName} ${SIGNATURE_WRONG_PET_LABEL}` : baseName,
       item_type: meta.item_type || row.slot || 'weapon',
-      rarity: isEvoEquip ? 'Tối Thượng Chân Thần' : (meta.rarity || 'Phàm Phẩm'),
+      rarity: isSignature ? `Cứu Cực (Dạng ${sigStage})` : (isEvoEquip ? 'Tối Thượng Chân Thần' : (meta.rarity || 'Phàm Phẩm')),
       rarity_key: dispRarityKey,
       is_evolved: isEvoEquip,
+      is_signature: isSignature,
+      signature_pet_type: meta.signature_pet_type || null,
+      signature_stage: isSignature ? sigStage : undefined,
+      signature_dormant: sigDormant,
+      signature_seal_label: sigDormant ? SIGNATURE_WRONG_PET_LABEL : null,
+      file: isSignature ? getSignatureRelicAssetPath(row.item_id, sigStage) : (wEvo?.evo_image_file || meta.file || null),
       element: meta.element || 'Kim',
       enchant_grade: grade,
       enchant_bonus_pct: getEnchantBonusPct(grade),
       grade_icon: gradeEmoji(grade),
-      bonus_atk: isEvoEquip ? Math.round((meta.bonus_atk || 0) * Number(wEvo.stat_mult?.atk || 1)) : (meta.bonus_atk || 0),
-      bonus_def: isEvoEquip ? Math.round((meta.bonus_def || 0) * Number(wEvo.stat_mult?.def || 1)) : (meta.bonus_def || 0),
-      bonus_spd: isEvoEquip ? Math.round((meta.bonus_spd || 0) * Number(wEvo.stat_mult?.spd || 1)) : (meta.bonus_spd || 0),
-      bonus_hp: isEvoEquip ? Math.round((meta.bonus_hp || 0) * Number(wEvo.stat_mult?.hp || 1)) : (meta.bonus_hp || 0),
+      bonus_atk: isSignature ? sigStageStats.bonus_atk : (isEvoEquip ? Math.round((meta.bonus_atk || 0) * Number(wEvo.stat_mult?.atk || 1)) : (meta.bonus_atk || 0)),
+      bonus_def: isSignature ? sigStageStats.bonus_def : (isEvoEquip ? Math.round((meta.bonus_def || 0) * Number(wEvo.stat_mult?.def || 1)) : (meta.bonus_def || 0)),
+      bonus_spd: isSignature ? sigStageStats.bonus_spd : (isEvoEquip ? Math.round((meta.bonus_spd || 0) * Number(wEvo.stat_mult?.spd || 1)) : (meta.bonus_spd || 0)),
+      bonus_hp: isSignature ? sigStageStats.bonus_hp : (isEvoEquip ? Math.round((meta.bonus_hp || 0) * Number(wEvo.stat_mult?.hp || 1)) : (meta.bonus_hp || 0)),
       is_equipped: isEq,
       loadout_slots: loadoutSlots,
       loadout_label: loadoutSlots.map((s) => `Bộ ${s}`).join(' • '),
-      icon: itemEmoji(row.item_id, em('su_crossed_swords'), isEvoEquip),
+      icon: itemEmoji(row.item_id, em('su_crossed_swords'), isEvoEquip, sigStage),
       tier_icon: tierEmoji(dispRarityKey),
     };
   });
@@ -2488,8 +2505,14 @@ async function dismantleTargetCore(userId, payload = {}) {
           const deleteEntries = [];
           const reduceEntries = [];
           let skippedEquippedCount = 0;
+          let skippedSignatureCount = 0;
 
           for (const row of matchedRows) {
+            const metaRow = EQUIPMENT_BY_ID[row.item_id] || {};
+            if (metaRow.is_signature || row.is_signature || isSignatureRelicItem(row.item_id)) {
+              skippedSignatureCount += 1;
+              continue;
+            }
             const qty = Math.max(1, Number(row.quantity) || 1);
             const isEq = Boolean(row.equipped_to_pet || row.slot);
             const isExpBusy = Boolean(busyExp?.isExploring && busyExp.busyEquipIds?.has(row.item_id));
@@ -2508,6 +2531,16 @@ async function dismantleTargetCore(userId, payload = {}) {
 
           const allOps = [...deleteEntries, ...reduceEntries];
           if (allOps.length === 0) {
+            if (skippedSignatureCount > 0 && skippedEquippedCount === 0 && (category === 'item' || !isAllDup)) {
+              return {
+                success: false,
+                status: 400,
+                error: 'SIGNATURE_RELIC_CANNOT_DISMANTLE',
+                remove_role_id: '',
+                remove_role_csv: '',
+                message: `${uiEm('ui_lock')} **Trấn Bảo Cứu Cực** là bảo vật trói buộc vĩnh viễn, tuyệt đối không thể phân rã hoặc tự động bán!`,
+              };
+            }
             if (category === 'item' || !isAllDup) {
               return {
                 success: false,
@@ -2591,6 +2624,17 @@ async function dismantleTargetCore(userId, payload = {}) {
         || normalizeTargetText(EQUIPMENT_BY_ID[row.item_id]?.item_name) === normTarget);
 
       if (matchedItem) {
+        const matchedMeta = EQUIPMENT_BY_ID[matchedItem.item_id] || SHOP_EQUIP_BY_ID[matchedItem.item_id] || {};
+        if (matchedMeta.is_signature || matchedItem.is_signature || isSignatureRelicItem(matchedItem.item_id)) {
+          return {
+            success: false,
+            status: 400,
+            error: 'SIGNATURE_RELIC_CANNOT_DISMANTLE',
+            remove_role_id: '',
+            remove_role_csv: '',
+            message: `${uiEm('ui_lock')} **${matchedMeta.item_name || matchedItem.item_id}** là **Trấn Bảo Cứu Cực**, tuyệt đối không thể phân rã!`,
+          };
+        }
         const qty = Math.max(1, Number(matchedItem.quantity) || 1);
         const isEq = Boolean(matchedItem.equipped_to_pet || matchedItem.slot);
         const isExpBusy = Boolean(busyExp?.isExploring && busyExp.busyEquipIds?.has(matchedItem.item_id));
@@ -2690,12 +2734,17 @@ async function dismantleTargetCore(userId, payload = {}) {
     }
 
     if (category === 'pet' || category === '') {
-      const { data: userPets } = await supabase
-        .from('user_pets')
-        .select('*')
-        .eq('user_id', cleanId);
+      const [{ data: userPets }, { data: userSigCheckItems }] = await Promise.all([
+        supabase.from('user_pets').select('*').eq('user_id', cleanId),
+        supabase.from('user_pet_items').select('item_id').eq('user_id', cleanId),
+      ]);
 
       const allUserPets = userPets || [];
+      const ownedSignaturePetTypes = new Set(
+        (userSigCheckItems || [])
+          .map((it) => EQUIPMENT_BY_ID[it.item_id]?.signature_pet_type)
+          .filter(Boolean),
+      );
 
       if (isBatchMode) {
         let matchedPets = [];
@@ -2749,6 +2798,10 @@ async function dismantleTargetCore(userId, payload = {}) {
         let remainingPetRows = allUserPets.length;
 
         for (const p of matchedPets) {
+          if (ownedSignaturePetTypes.has(p.pet_type)) {
+            skippedProtectedCount += 1;
+            continue;
+          }
           const qty = Math.max(1, Number(p.quantity) || 1);
           const staffCheck = await assertPetNotStaffBeforeDismantle(cleanId, p.pet_id).catch(() => ({ blocked: false }));
           const isPetBusyExp = Boolean(busyExp?.isExploring && busyExp.busyPetId != null && String(p.pet_id) === String(busyExp.busyPetId));
@@ -2852,6 +2905,16 @@ async function dismantleTargetCore(userId, payload = {}) {
         || normalizeTargetText(p.pet_name) === normTarget);
 
       if (matchedPet) {
+        if (ownedSignaturePetTypes.has(matchedPet.pet_type)) {
+          return {
+            success: false,
+            status: 400,
+            error: 'PET_LOCKED_BY_SIGNATURE_RELIC',
+            remove_role_id: '',
+            remove_role_csv: '',
+            message: `${uiEm('ui_lock')} Không thể phân rã **${matchedPet.pet_name}** vì bạn đang sở hữu **Trấn Bảo Cứu Cực** chuyên dụng của Linh Thú này (khóa bảo vệ 2 chiều)!`,
+          };
+        }
         const qty = Math.max(1, Number(matchedPet.quantity) || 1);
         const isPetBusyExp = Boolean(busyExp?.isExploring && busyExp.busyPetId != null && String(matchedPet.pet_id) === String(busyExp.busyPetId));
         const staffCheck = await assertPetNotStaffBeforeDismantle(cleanId, matchedPet.pet_id).catch(() => ({ blocked: false }));

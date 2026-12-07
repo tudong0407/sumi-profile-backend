@@ -5,9 +5,16 @@
 import { V17_PET_HAX, V17_EQUIP_HAX } from '../../data/v17ExpansionCatalog.js';
 import { V20_PET_HAX, V20_EQUIP_HAX, V20_EVOLVED_WEAPON_HAX as V20_EVOLVED_WEAPON_HAX_RAW } from '../../data/v20ExpansionCatalog.js';
 import { V26_EQUIP_HAX, V26_EVOLVED_NEW_WEAPON_HAX, V26_EVOLVED_GEM_HAX, V26_EVOLVED_EQUIP_HAX, V26_PET_HAX } from '../../data/v26ExpansionCatalog.js';
+import {
+  V26_SIGNATURE_EQUIP_HAX,
+  V26_SIGNATURE_BY_ID,
+  normalizeSignatureStage,
+  isSignatureRelicDormantForPet,
+  getSignatureRelicHaxForStage,
+} from '../../data/v26SignatureRelicsCatalog.js';
 import { EQUIPMENT_BY_ID, PET_BY_TYPE } from '../../data/catalog.js';
 
-export { V26_EQUIP_HAX, V26_EVOLVED_NEW_WEAPON_HAX, V26_EVOLVED_GEM_HAX, V26_EVOLVED_EQUIP_HAX, V26_PET_HAX };
+export { V26_EQUIP_HAX, V26_EVOLVED_NEW_WEAPON_HAX, V26_EVOLVED_GEM_HAX, V26_EVOLVED_EQUIP_HAX, V26_PET_HAX, V26_SIGNATURE_EQUIP_HAX };
 
 export const V20_EVOLVED_WEAPON_HAX = {
   ...V20_EVOLVED_WEAPON_HAX_RAW,
@@ -220,18 +227,31 @@ export const V13_EQUIP_HAX = {
   ...V17_EQUIP_HAX,
   ...V20_EQUIP_HAX,
   ...V26_EQUIP_HAX,
+  ...V26_SIGNATURE_EQUIP_HAX,
 };
 
-export function getEquipHaxCacheKey(piece) {
+export function getEquipHaxCacheKey(piece, petType = '') {
   const id = piece?.item_id || '';
   if (!id) return '';
+  if (piece?.is_signature || V26_SIGNATURE_BY_ID[id]) {
+    const dormant = Boolean(piece?.signature_dormant || (petType && isSignatureRelicDormantForPet(id, petType)));
+    if (dormant) return `${id}__dormant`;
+    const st = normalizeSignatureStage(piece?.signature_stage || 1);
+    return `${id}__sig${st}`;
+  }
   const isEvo = Boolean(piece?.is_evolved || piece?.isEvolved);
   return isEvo ? `${id}__evo` : id;
 }
 
-export function getEquipV13HaxEntry(piece) {
+export function getEquipV13HaxEntry(piece, petType = '') {
   const id = piece?.item_id || '';
   if (!id) return null;
+  if (piece?.is_signature || V26_SIGNATURE_BY_ID[id]) {
+    const dormant = Boolean(piece?.signature_dormant || (petType && isSignatureRelicDormantForPet(id, petType)));
+    if (dormant) return null;
+    const st = normalizeSignatureStage(piece?.signature_stage || 1);
+    return getSignatureRelicHaxForStage(id, st, false) || V26_SIGNATURE_EQUIP_HAX[id] || null;
+  }
   const isEvo = Boolean(piece?.is_evolved || piece?.isEvolved);
   if (isEvo && ALL_EVOLVED_EQUIP_HAX[id]) {
     return ALL_EVOLVED_EQUIP_HAX[id];
@@ -271,7 +291,7 @@ export function resolveV13EntryPierceTier(entry, combatant = null) {
     entry._isEvolved
     || entry.is_evolved
     || entry.isEvolved
-    || (isEquip && (matchedEquip?.is_evolved || matchedEquip?.isEvolved))
+    || (isEquip && (matchedEquip?.is_evolved || matchedEquip?.isEvolved || matchedEquip?.is_signature || Boolean(V26_SIGNATURE_BY_ID[id])))
     || (isPet && (
       combatant?.isEvolved
       || combatant?.is_evolved
@@ -326,13 +346,13 @@ export function getCombatantV13HaxList(combatant) {
   const eq = combatant.equipment;
   const wId = eq?.weapon?.item_id || '';
   const wEvo = Boolean(eq?.weapon?.is_evolved || eq?.weapon?.isEvolved);
-  const wKey = wId ? (wEvo ? `${wId}__evo` : wId) : '';
+  const wKey = wId ? getEquipHaxCacheKey(eq.weapon, pt) : '';
   const gId = eq?.gem?.item_id || '';
   const gEvo = Boolean(eq?.gem?.is_evolved || eq?.gem?.isEvolved);
-  const gKey = gId ? (gEvo ? `${gId}__evo` : gId) : '';
+  const gKey = gId ? getEquipHaxCacheKey(eq.gem, pt) : '';
   const sId = eq?.soul?.item_id || '';
   const sEvo = Boolean(eq?.soul?.is_evolved || eq?.soul?.isEvolved);
-  const sKey = sId ? (sEvo ? `${sId}__evo` : sId) : '';
+  const sKey = sId ? getEquipHaxCacheKey(eq.soul, pt) : '';
   if (
     combatant._v13CacheList
     && combatant._v13Pet === pt
@@ -361,42 +381,42 @@ export function getCombatantV13HaxList(combatant) {
   }
 
   if (wId) {
-    const e = getEquipV13HaxEntry(eq.weapon);
+    const e = getEquipV13HaxEntry(eq.weapon, pt);
     if (e) {
       list.push({
         id: wId,
         _cacheKey: wKey,
         source: eq.weapon.item_name || wId,
         _slot: 'weapon',
-        _isEvolved: wEvo,
+        _isEvolved: wEvo || Boolean(V26_SIGNATURE_BY_ID[wId]),
         _isUnique: Boolean(eq.weapon?.is_unique ?? EQUIPMENT_BY_ID[wId]?.is_unique),
         ...e,
       });
     }
   }
   if (gId) {
-    const e = getEquipV13HaxEntry(eq.gem);
+    const e = getEquipV13HaxEntry(eq.gem, pt);
     if (e) {
       list.push({
         id: gId,
         _cacheKey: gKey,
         source: eq.gem.item_name || gId,
         _slot: 'gem',
-        _isEvolved: gEvo,
+        _isEvolved: gEvo || Boolean(V26_SIGNATURE_BY_ID[gId]),
         _isUnique: Boolean(eq.gem?.is_unique ?? EQUIPMENT_BY_ID[gId]?.is_unique),
         ...e,
       });
     }
   }
   if (sId) {
-    const e = getEquipV13HaxEntry(eq.soul);
+    const e = getEquipV13HaxEntry(eq.soul, pt);
     if (e) {
       list.push({
         id: sId,
         _cacheKey: sKey,
         source: eq.soul.item_name || sId,
         _slot: 'soul',
-        _isEvolved: sEvo,
+        _isEvolved: sEvo || Boolean(V26_SIGNATURE_BY_ID[sId]),
         _isUnique: Boolean(eq.soul?.is_unique ?? EQUIPMENT_BY_ID[sId]?.is_unique),
         ...e,
       });

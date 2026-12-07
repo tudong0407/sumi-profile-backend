@@ -23,6 +23,7 @@ import {
   applyHeal,
   hasPet,
   hasItem,
+  hasTruTienWeapon,
   getEffectiveCombatSpd,
   getTrueDamageResistPct,
   computeEffectiveDefPiercePct,
@@ -58,6 +59,7 @@ import {
   tickUltimateTurn,
   recordUltimateCombatMetrics,
   tryTriggerUltimate,
+  tryTriggerSignatureRelicUltimates,
 } from './ultimateEngine.js';
 import { V13_PET_HAX, getCombatantV13HaxList } from './v13HaxRegistry.js';
 import { em, uiEm, tierEmoji, petEmoji, itemEmoji, domainEmoji, domainElementEmoji, senseEmoji, realmEmojiById } from '../../config/emojiHelper.js';
@@ -462,13 +464,14 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
     }
   };
   const applyTruTienTeamSuppression = (wielder, enemies) => {
-    if (!wielder || !hasItem(wielder, 'weapon_mythic_1')) return false;
+    if (!wielder || !hasTruTienWeapon(wielder)) return false;
     let appliedAny = false;
     for (const foe of enemies || []) {
       if (!foe || foe.currentHp <= 0) continue;
       if (isLaw2Superior(foe, wielder, gCtxOpts)) continue;
-      foe.state.antiImmortalityTurns = Math.max(foe.state.antiImmortalityTurns || 0, 3);
-      foe.state.antiShieldTurns = Math.max(foe.state.antiShieldTurns || 0, 3);
+      const maxLockAllowed = Math.max(1, Math.min(3, Number(foe?.signatureSetBonus?.truTienMaxLockTurns ?? 3)));
+      foe.state.antiImmortalityTurns = Math.max(foe.state.antiImmortalityTurns || 0, maxLockAllowed);
+      foe.state.antiShieldTurns = Math.max(foe.state.antiShieldTurns || 0, maxLockAllowed);
       foe.state.immortalHits = 0;
       foe.state.isImmortalTurns = 0;
       foe.shield = 0;
@@ -537,7 +540,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
         applyDebuffSource(enemyLeader, bucket, `${unit.id}_${srcId}`, dSrc.pct, dSrc.turns);
       }
     }
-    if (hasItem(unit, 'weapon_mythic_1')) {
+    if (hasTruTienWeapon(unit)) {
       applyTruTienTeamSuppression(unit, enemyTeam);
     } else {
       if (dummyEnemy.state.antiImmortalityTurns > 0) {
@@ -1233,6 +1236,24 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
           });
           thisTurnLines.push(`  • ${tierEmoji('evolved_supreme')} **[${prefixTag} #${ultRes.triggerCount}] ${ultSource.name} — ${ultRes.ultimateName}:** ${ultRes.logs.join(' • ')}${ultVictim.currentHp === 0 ? ` — ${uiEm('ui_skull_ko')} **HẠ GỤC!**` : ''}`);
           highlights.push(`**Hiệp ${turn}:** ${ultSource.name} tung **${ultRes.ultimateName}** (${ultRes.logs.join(' • ')})!`);
+        }
+
+        // Tuyệt Kỹ Trấn Bảo Cứu Cực (Dạng 2 / Dạng 3) trong 3v3 / 3vBoss
+        if (actor.currentHp > 0 && actualTarget.currentHp > 0) {
+          const relicUlts = tryTriggerSignatureRelicUltimates(actor, actualTarget, { rng, turnNumber: turn, ...gCtxOpts });
+          for (const ru of relicUlts) {
+            const syncTag = ru.synchronized ? ' ĐỒNG KÍCH' : '';
+            turnEvents.push({
+              actor: actor.id,
+              actorName: actor.name,
+              target: actualTarget.id,
+              targetName: actualTarget.name,
+              action: 'ultimate',
+              dmg: ru.damage || 0,
+              ko: ru.ko,
+            });
+            thisTurnLines.push(`  • ${tierEmoji('cuu_cuc')} **[TRẤN BẢO ULTIMATE${syncTag} #${ru.triggerCount}] ${actor.name} — ${ru.ultimateName}:** ${ru.logs.join(' • ')}${actualTarget.currentHp === 0 ? ` — ${uiEm('ui_skull_ko')} **HẠ GỤC!**` : ''}`);
+          }
         }
       }
 

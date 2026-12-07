@@ -33,6 +33,32 @@ import {
   isLaw2Superior,
 } from './genesisEngine.js';
 import { getCombatantV13HaxList } from './v13HaxRegistry.js';
+import {
+  V26_SIGNATURE_BY_ID,
+  normalizeSignatureStage,
+  isSignatureRelicDormantForPet,
+  getSignatureRelicUltimateForStage,
+} from '../../data/v26SignatureRelicsCatalog.js';
+
+export function getActiveSignatureRelicUltimates(combatant) {
+  if (!combatant || combatant.state?.haxLockedTurns > 0) return [];
+  const eq = combatant.equipment;
+  if (!eq) return [];
+  const pt = combatant.petType || combatant.pet?.pet_type || '';
+  const list = [];
+  for (const slot of ['weapon', 'gem', 'soul']) {
+    const piece = eq[slot];
+    if (!piece?.item_id) continue;
+    if (!piece.is_signature && !V26_SIGNATURE_BY_ID[piece.item_id]) continue;
+    const dormant = Boolean(piece.signature_dormant || (pt && isSignatureRelicDormantForPet(piece.item_id, pt)));
+    if (dormant) continue;
+    const stage = normalizeSignatureStage(piece.signature_stage || 1);
+    if (stage < 2) continue;
+    const ultDef = getSignatureRelicUltimateForStage(piece.item_id, stage, false);
+    if (ultDef) list.push(ultDef);
+  }
+  return list;
+}
 
 export function createUltimateState(ultimateDef = null, isEvolved = false) {
   return {
@@ -64,6 +90,8 @@ export function createUltimateState(ultimateDef = null, isEvolved = false) {
     enemyShieldBroken: false,
     ownShieldBroken: false,
     activeAuras: [],
+    relicCooldowns: {},
+    relicTriggerCounts: {},
   };
 }
 
@@ -95,7 +123,13 @@ function resetAccumulators(u) {
 
 export function tickUltimateTurn(combatant, turnNumber = 1, target = null, opts = {}) {
   const u = combatant?.state?.ultimate;
-  if (!u || !u.active || !u.ultDef) return { auraLogs: [] };
+  if (!u) return { auraLogs: [] };
+  if (u.relicCooldowns && typeof u.relicCooldowns === 'object') {
+    for (const k of Object.keys(u.relicCooldowns)) {
+      if (u.relicCooldowns[k] > 0) u.relicCooldowns[k] = Math.max(0, u.relicCooldowns[k] - 1);
+    }
+  }
+  if (!u.active || !u.ultDef) return { auraLogs: [] };
   if (u.cooldown > 0) u.cooldown = Math.max(0, u.cooldown - 1);
   u.turnsLived += 1;
   if (Number(combatant.shield || 0) > 0) u.shieldTurns += 1;
@@ -535,9 +569,14 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
   const lawOpts = { mode, dungeonRules };
   const lawSup = getLaw2OffensiveSuppression(actor, target, turnNumber, lawOpts);
   const targetImmortal = lawSup.suppressImmortal ? false : isCombatantImmortal(target);
+  const sigSkillPowerMult = 1 + (Math.max(0, Number(actor?.signatureSetBonus?.skillPowerBonusPct || 0)) / 100);
+  const effAtkRatio = Number(ef.atkDmgPct || ef.atkRatio || 0);
+  const effTrueAtkRatio = Number(ef.trueAtkRatio || 0);
+  const effHealPct = Number(ef.healMaxHpPct || ef.healPct || 0);
+  const effShieldPct = Number(ef.shieldMaxHpPct || ef.shieldPct || 0);
 
   // Phần tấn công lên mục tiêu (tôn trọng Bất Tử của mục tiêu trước cả phá khiên!)
-  if (targetImmortal && (ef.destroyEnemyShield || ef.trueMaxHpDmgPct > 0 || ef.atkDmgPct > 0 || ef.drainEnemyCurrHpPct > 0)) {
+  if (targetImmortal && (ef.destroyEnemyShield || ef.trueMaxHpDmgPct > 0 || effAtkRatio > 0 || effTrueAtkRatio > 0 || ef.drainEnemyCurrHpPct > 0)) {
     if (!fastMode) pushLog('Kim Thân Miễn Nhiễm ST');
   } else {
     if (ef.destroyEnemyShield && target.currentHp > 0 && !isLaw2Superior(target, actor, lawOpts)) {
@@ -557,7 +596,7 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
     // 1. Sát thương chuẩn theo % MaxHP địch (bỏ qua DEF/Khiên)
     if (ef.trueMaxHpDmgPct > 0) {
       const resist = lawSup.ignoreTrueDmgResist ? 0 : getTrueDamageResistPct(target, actor);
-      const rawDmg = Math.max(100, Math.floor(target.maxHp * Number(ef.trueMaxHpDmgPct) * (1 - resist)));
+      const rawDmg = Math.max(100, Math.floor(target.maxHp * Number(ef.trueMaxHpDmgPct) * sigSkillPowerMult * (1 - resist)));
       const gRes = guardGenesisIncomingHpChange(target, rawDmg, turnNumber, {
         attacker: actor,
         minHp: 0,
@@ -570,8 +609,24 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
       if (!fastMode) pushLog(`ST Chuẩn -${dmg.toLocaleString('vi-VN')} HP`);
     }
 
+    // 1b. Sát thương chuẩn theo % ATK (Trấn Bảo Tuyệt Kỹ)
+    if (effTrueAtkRatio > 0 && target.currentHp > 0) {
+      const resist = lawSup.ignoreTrueDmgResist ? 0 : getTrueDamageResistPct(target, actor);
+      const rawTrueAtk = Math.max(80, Math.floor(Number(actor.atk || 500) * effTrueAtkRatio * sigSkillPowerMult * (1 - resist)));
+      const gRes = guardGenesisIncomingHpChange(target, rawTrueAtk, turnNumber, {
+        attacker: actor,
+        minHp: 0,
+        channel: 'ultimate_true',
+        mode,
+        dungeonRules,
+      });
+      const dmg = gRes.appliedLoss;
+      totalDamage += dmg;
+      if (!fastMode && dmg > 0) pushLog(`Trấn Chuẩn -${dmg.toLocaleString('vi-VN')} HP`);
+    }
+
     // 2. Sát thương theo % ATK (hỗ trợ defScalePct + guaranteeCrit + defPierce + ignoreDodge + shieldPierce + ignoreDmgRed)
-    if (ef.atkDmgPct > 0 && target.currentHp > 0) {
+    if (effAtkRatio > 0 && target.currentHp > 0) {
       const dodged = !ef.ignoreDodge && !lawSup.ignoreDodge && rng() < getTargetDodgeForUltimate(target, actor, turnNumber, lawOpts);
       if (dodged) {
         if (!fastMode) pushLog('Địch Né Tránh Đòn ATK');
@@ -582,7 +637,7 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
         const baseTargetDef = Math.max(0, Math.round(Number(target.def || 0) * (1 - totalDefRed)));
         const effTargetDef = Math.floor(baseTargetDef * (1 - defPierce));
         const defMit = effTargetDef / (effTargetDef + 10000);
-        let baseDmg = Math.max(120, Math.floor(atkWithDef * 2.00 * Number(ef.atkDmgPct) * (1 - defMit)));
+        let baseDmg = Math.max(120, Math.floor(atkWithDef * 2.00 * effAtkRatio * sigSkillPowerMult * (1 - defMit)));
         if (ef.guaranteeCrit) {
           baseDmg = Math.floor(baseDmg * 1.75);
         }
@@ -628,12 +683,16 @@ function applyUltimateEffects(actor, target, def, { rng, turnNumber = 1, fastMod
   }
 
   // 4. Hồi máu & Hồi theo % HP đã mất (bản thân)
-  if (ef.healMaxHpPct > 0 && actor.currentHp > 0) {
-    const healed = applyHeal(actor, actor.maxHp * Number(ef.healMaxHpPct));
+  if (effHealPct > 0 && actor.currentHp > 0) {
+    const healed = applyHeal(actor, actor.maxHp * effHealPct);
     if (healed > 0) {
       totalHeal += healed;
       if (!fastMode) pushLog(`Hồi +${healed.toLocaleString('vi-VN')} HP`);
     }
+  }
+  if (effShieldPct > 0 && actor.currentHp > 0 && !ef.shieldMaxHpPct) {
+    const gainedSh = addShield(actor, actor.maxHp * effShieldPct);
+    if (gainedSh > 0 && !fastMode) pushLog(`Khiên +${gainedSh.toLocaleString('vi-VN')}`);
   }
   if (ef.restoreMissingHpPct > 0 && actor.currentHp > 0) {
     const missing = Math.max(0, actor.maxHp - actor.currentHp);
@@ -1005,4 +1064,56 @@ export function tryTriggerUltimate(actor, target, options = {}) {
     logs: fastMode ? [] : [...prefixLogs, ...res.logs],
     ko: target.currentHp === 0,
   };
+}
+
+/**
+ * Kích hoạt Tuyệt Kỹ Trấn Bảo Cứu Cực (Dạng 2: Thức Tỉnh Chân Thần & Dạng 3: Đỉnh Cao Hồn Nguyên).
+ * Khi kích hoạt Set 3/3 (synchronizedAll3), các Trấn Bảo cùng đồng kích đồng bộ trong cùng lượt!
+ * Sai chủ nhân (Dormant Stage 0) hoặc Dạng 1: 0 Tuyệt Kỹ Trấn Bảo.
+ */
+export function tryTriggerSignatureRelicUltimates(actor, target, options = {}) {
+  if (!actor || !target || actor.currentHp <= 0 || target.currentHp <= 0) return [];
+  const relicUlts = getActiveSignatureRelicUltimates(actor);
+  if (relicUlts.length === 0) return [];
+  const rng = typeof options.rng === 'function' ? options.rng : Math.random;
+  const turnNumber = Number(options.turnNumber || 1);
+  const fastMode = Boolean(options.fastMode);
+  const mode = options.mode || null;
+  const dungeonRules = Boolean(options.dungeonRules);
+
+  if (!actor.state) actor.state = {};
+  if (!actor.state.ultimate) actor.state.ultimate = createUltimateState(null, false);
+  const u = actor.state.ultimate;
+  if (!u.relicCooldowns) u.relicCooldowns = {};
+  if (!u.relicTriggerCounts) u.relicTriggerCounts = {};
+
+  const fired = [];
+  const syncAll3 = Boolean(actor.signatureSetBonus?.synchronizedAll3);
+  for (const rDef of relicUlts) {
+    if (actor.currentHp <= 0 || target.currentHp <= 0) break;
+    const cdLeft = Number(u.relicCooldowns[rDef.itemId] || 0);
+    if (cdLeft > 0) continue;
+    const res = applyUltimateEffects(actor, target, rDef, { rng, turnNumber, fastMode, mode, dungeonRules });
+    u.relicTriggerCounts[rDef.itemId] = Number(u.relicTriggerCounts[rDef.itemId] || 0) + 1;
+    u.relicCooldowns[rDef.itemId] = Math.max(1, Number(rDef.cooldownTurns || 3));
+    fired.push({
+      triggered: true,
+      isSignatureRelicUltimate: true,
+      itemId: rDef.itemId,
+      slot: rDef.slot,
+      stage: rDef.stage,
+      ultimateId: rDef.id,
+      ultimateName: rDef.name,
+      triggerCount: u.relicTriggerCounts[rDef.itemId],
+      cooldownTurns: u.relicCooldowns[rDef.itemId],
+      synchronized: syncAll3,
+      damage: res.damage,
+      shieldAbsorbed: res.shieldAbsorbed,
+      healAmt: res.healAmt,
+      logs: fastMode ? [] : res.logs,
+      ko: target.currentHp === 0,
+    });
+    if (!syncAll3) break;
+  }
+  return fired;
 }

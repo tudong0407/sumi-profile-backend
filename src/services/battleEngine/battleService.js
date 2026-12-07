@@ -151,6 +151,7 @@ import {
   tickUltimateTurn,
   recordUltimateCombatMetrics,
   tryTriggerUltimate,
+  tryTriggerSignatureRelicUltimates,
 } from './ultimateEngine.js';
 
 export const PVP_DAILY_LT_LIMIT = 15;
@@ -2255,6 +2256,26 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
             defenderHp: defender.currentHp,
           });
         }
+
+        // Tuyệt Kỹ Trấn Bảo Cứu Cực (Dạng 2 / Dạng 3)
+        if (actor.currentHp > 0 && actualTarget.currentHp > 0) {
+          const relicUlts = tryTriggerSignatureRelicUltimates(actor, actualTarget, { rng, turnNumber, ...gCtxOpts });
+          for (const ru of relicUlts) {
+            const syncTag = ru.synchronized ? ' ĐỒNG KÍCH' : '';
+            turns.push({
+              turn: turnNumber,
+              actor: role,
+              action: 'ultimate',
+              damage: ru.damage || 0,
+              shieldAbsorbed: ru.shieldAbsorbed || 0,
+              isCrit: false,
+              elementAdvantage: null,
+              haxTriggered: `[TRẤN BẢO ULTIMATE${syncTag} #${ru.triggerCount}] ${ru.ultimateName} • ${ru.logs.join(' • ')}`,
+              attackerHp: attacker.currentHp,
+              defenderHp: defender.currentHp,
+            });
+          }
+        }
       }
 
       // Thời Không Đình Chỉ / Nguyệt Thần Bạch Vĩ Hồ: Đánh thêm 1 lượt qua cùng pipeline chuẩn!
@@ -2895,6 +2916,9 @@ export function simulateBattleFast(attacker, defender, options = {}) {
 
       if (!isSelfHit && actor.currentHp > 0 && actualTarget.currentHp > 0) {
         tryTriggerUltimate(actor, actualTarget, { rng, turnNumber, ...gFastOpts });
+        if (actor.currentHp > 0 && actualTarget.currentHp > 0) {
+          tryTriggerSignatureRelicUltimates(actor, actualTarget, { rng, turnNumber, ...gFastOpts });
+        }
       }
 
       if (actor.state.isDoubleTurn) {

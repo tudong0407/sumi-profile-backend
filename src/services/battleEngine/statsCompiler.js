@@ -16,10 +16,16 @@ import {
   resolveEntityDisplayRarityKey,
   normalizeEnchantGrade,
   getEnchantMultiplier,
+  SIGNATURE_WRONG_PET_LABEL,
+  normalizeSignatureStage,
+  isSignatureRelicItem,
+  isSignatureRelicDormantForPet,
+  getSignatureRelicAssetPath,
+  getSignatureRelicStageStats,
 } from '../../data/catalog.js';
 import { em, petEmoji } from '../../config/emojiHelper.js';
 import { V13_PET_HAX, V13_EQUIP_HAX, getEquipV13HaxEntry } from './v13HaxRegistry.js';
-import { evaluateSetBonus } from './setBonusEngine.js';
+import { evaluateSetBonus, evaluateSignatureSetBonus } from './setBonusEngine.js';
 import { createUltimateState } from './ultimateEngine.js';
 import { getGenesisSkillMeta, getTierRank } from './genesisEngine.js';
 import { computeBondTierState, computeBondBuffsForTier } from '../../data/v18PetBondCatalog.js';
@@ -49,12 +55,64 @@ function resolveDomainLoadout(profile) {
   };
 }
 
-function enrichEquipItem(rawItem, slot) {
+function enrichEquipItem(rawItem, slot, petType = '') {
   if (!rawItem) return null;
   const cat = rawItem.item_id ? EQUIPMENT_BY_ID[rawItem.item_id] : null;
   const grade = normalizeEnchantGrade(rawItem.enchant_grade || 'D');
   const alreadyApplied = Boolean(rawItem.enchant_applied);
   const mult = alreadyApplied ? 1.0 : getEnchantMultiplier(grade);
+
+  const isSignature = Boolean(rawItem.is_signature || cat?.is_signature || isSignatureRelicItem(rawItem.item_id));
+  if (isSignature) {
+    const rawStage = normalizeSignatureStage(rawItem.signature_stage ?? 1);
+    const isDormant = Boolean(
+      rawItem.signature_dormant
+      || (petType && isSignatureRelicDormantForPet(rawItem.item_id || cat || rawItem, petType)),
+    );
+    const effStage = isDormant ? 0 : rawStage;
+    const sigStatsAlreadyApplied = Boolean(rawItem.signature_stats_applied);
+    const stageStats = getSignatureRelicStageStats(cat || rawItem, rawStage, isDormant);
+    const stageAsset = getSignatureRelicAssetPath(rawItem.item_id, rawStage) || cat?.file || rawItem.file || null;
+    const baseName = cat?.item_name || rawItem.item_name || rawItem.item_id;
+    const merged = {
+      ...(cat || {}),
+      ...rawItem,
+      slot: rawItem.slot || cat?.item_type || slot,
+      rarity: 'Cứu Cực',
+      rarity_key: 'cuu_cuc',
+      display_rarity_key: 'cuu_cuc',
+      is_signature: true,
+      signature_pet_type: cat?.signature_pet_type || rawItem.signature_pet_type || null,
+      signature_stage: rawStage,
+      signature_effective_stage: effStage,
+      signature_dormant: isDormant,
+      signature_seal_label: isDormant ? SIGNATURE_WRONG_PET_LABEL : null,
+      signature_stats_applied: true,
+      enchant_grade: grade,
+      enchant_applied: true,
+      item_name: isDormant ? `${baseName} ${SIGNATURE_WRONG_PET_LABEL}` : baseName,
+      file: stageAsset,
+      hax_skill: isDormant ? null : (cat?.hax_skill ?? rawItem.hax_skill ?? null),
+      hax_description: isDormant
+        ? `${SIGNATURE_WRONG_PET_LABEL} Trang bị sai Linh Thú chủ nhân — toàn bộ HAX, Tuyệt Kỹ, Thần Kỹ Sáng Thế & Set Chuyên Vũ bị phong ấn (chỉ số giảm còn 45%).`
+        : (cat?.hax_description ?? rawItem.hax_description ?? null),
+    };
+    if (!sigStatsAlreadyApplied && stageStats) {
+      merged.bonus_atk = Math.round(stageStats.bonus_atk * mult);
+      merged.bonus_def = Math.round(stageStats.bonus_def * mult);
+      merged.bonus_spd = Math.round(stageStats.bonus_spd * mult);
+      merged.bonus_hp = Math.round(stageStats.bonus_hp * mult);
+      merged.bonus_crit = isDormant ? 0 : stageStats.bonus_crit;
+    } else {
+      merged.bonus_atk = Math.round((Number(merged.bonus_atk) || 0) * mult);
+      merged.bonus_def = Math.round((Number(merged.bonus_def) || 0) * mult);
+      merged.bonus_spd = Math.round((Number(merged.bonus_spd) || 0) * mult);
+      merged.bonus_hp = Math.round((Number(merged.bonus_hp) || 0) * mult);
+      if (isDormant) merged.bonus_crit = 0;
+    }
+    return merged;
+  }
+
   const isEquipEvolved = Boolean(rawItem.is_evolved || rawItem.isEvolved);
   const equipEvoEntry = isEquipEvolved && rawItem.item_id ? (ALL_EQUIP_EVOLUTIONS[rawItem.item_id] || null) : null;
   const evoAlreadyApplied = Boolean(rawItem.evo_stats_applied);
@@ -107,6 +165,17 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
     userOrId.tierRank = getTierRank(userOrId);
     userOrId.genesisSkill = userOrId.genesisSkill || getGenesisSkillMeta(userOrId);
     userOrId.ultimateDef = ultDef;
+    if (!userOrId.signatureSetBonus) {
+      userOrId.signatureSetBonus = evaluateSignatureSetBonus({
+        pet: {
+          pet_type: userOrId.petType || userOrId.pet?.pet_type,
+          rarity_key: userOrId.petRarityKey || userOrId.pet?.rarity_key,
+          is_evolved: isEv,
+          is_hon_nguyen: isHn,
+        },
+        equipment: userOrId.equipment || {},
+      });
+    }
     userOrId.state = {
       ...createInitialCombatState(ultDef, ultActive),
       ...(userOrId.state || {}),
@@ -168,9 +237,9 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
   const petMult = pet.enchant_applied ? 1.0 : getEnchantMultiplier(enchantGrade);
 
   const equip = pet.equipment || profile?.equipment || {};
-  let weapon = enrichEquipItem(equip.weapon, 'weapon');
-  let gem = enrichEquipItem(equip.gem, 'gem');
-  let soul = enrichEquipItem(equip.soul, 'soul');
+  let weapon = enrichEquipItem(equip.weapon, 'weapon', petType);
+  let gem = enrichEquipItem(equip.gem, 'gem', petType);
+  let soul = enrichEquipItem(equip.soul, 'soul', petType);
 
   // Khóa tài sản đang đi khám phá (/explorer): loại trừ trang bị & Linh Vực đang xuất hành để không bị dùng song song!
   let busyExp = null;
@@ -243,7 +312,7 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
   }
 
   const petV13 = V13_PET_HAX[petType] || {};
-  const equipV13List = [weapon, gem, soul].map((p) => getEquipV13HaxEntry(p)).filter(Boolean);
+  const equipV13List = [weapon, gem, soul].map((p) => getEquipV13HaxEntry(p, petType)).filter(Boolean);
   const permDefBonus = Number(petV13.permanentDefBonusPct || 0) + equipV13List.reduce((s, c) => s + Number(c.permanentDefBonusPct || 0), 0);
   const permSpdBonus = Number(petV13.permanentSpdBonusPct || 0) + equipV13List.reduce((s, c) => s + Number(c.permanentSpdBonusPct || 0), 0);
   if (permDefBonus > 0) finalDef = Math.round(finalDef * (1 + permDefBonus));
@@ -261,7 +330,7 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
   const v13PetCrit = normCritPct(petV13?.flatCritPct);
   const petCritBonus = legacyPetCrit + v13PetCrit;
   const v13EquipCrit = [weapon, gem, soul].reduce(
-    (sum, p) => sum + normCritPct(getEquipV13HaxEntry(p)?.flatCritPct),
+    (sum, p) => sum + normCritPct(getEquipV13HaxEntry(p, petType)?.flatCritPct),
     0,
   );
   const itemCritBonus = (bonusCrit / 100) + v13EquipCrit + (soul?.item_id === 'soul_common_3' ? 0.04 : soul?.item_id === 'soul_common_5' ? 0.05 : 0);
@@ -291,9 +360,20 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
     : rawDomainLoadout;
 
   const setBonus = evaluateSetBonus({
-    pet: { element, rarity_key: petRarityKey },
+    pet: { pet_type: petType, element, rarity_key: petRarityKey },
     equipment: { weapon, gem, soul },
     domainLoadout,
+  });
+
+  // Tách biệt hoàn toàn Set Chuyên Vũ Cứu Cực (1/3 • 2/3 • 3/3) khỏi Set 5 ô Linh Vực!
+  const signatureSetBonus = evaluateSignatureSetBonus({
+    pet: {
+      pet_type: petType,
+      rarity_key: petRarityKey,
+      is_evolved: isEvolved,
+      is_hon_nguyen: isHonNguyen,
+    },
+    equipment: { weapon, gem, soul },
   });
 
   let finalMaxHp = maxHp;
@@ -303,6 +383,13 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
     finalDef = Math.round(finalDef * setMult);
     finalSpd = Math.round(finalSpd * setMult);
     finalMaxHp = Math.round(finalMaxHp * setMult);
+  }
+  if (signatureSetBonus.statBonusPct > 0) {
+    const sigMult = 1 + (signatureSetBonus.statBonusPct / 100);
+    finalAtk = Math.round(finalAtk * sigMult);
+    finalDef = Math.round(finalDef * sigMult);
+    finalSpd = Math.round(finalSpd * sigMult);
+    finalMaxHp = Math.round(finalMaxHp * sigMult);
   }
 
   // Bảo vệ chống cày win lên Bot Nhiễm Nhiễm (/battle @Nhiễm Nhiễm): áp ngưỡng Hộ Pháp Thần Giới
@@ -439,6 +526,7 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
     currentHp: finalMaxHp,
     shield: 0,
     setBonus,
+    signatureSetBonus,
     equipment: { weapon, gem, soul },
     domainLoadout,
     domainRuntime: { own: null, incomingDebuffs: {} },

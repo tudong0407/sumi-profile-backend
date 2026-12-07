@@ -30,10 +30,16 @@ import {
   DOMAIN_BY_ID,
   DIVINE_SENSE_BY_ID,
   DIVINE_REALM_BY_ID,
+  SIGNATURE_WRONG_PET_LABEL,
+  normalizeSignatureStage,
+  isSignatureRelicItem,
+  isSignatureRelicDormantForPet,
+  getSignatureRelicAssetPath,
+  getSignatureRelicStageStats,
 } from '../data/catalog.js';
 import { LATEST_VERSION } from '../data/changelogs.js';
 import { computeMarriageBuffs } from './marryService.js';
-import { evaluateSetBonus } from './battleEngine/setBonusEngine.js';
+import { evaluateSetBonus, evaluateSignatureSetBonus } from './battleEngine/setBonusEngine.js';
 import { em, uiEm, petEmoji, itemEmoji } from '../config/emojiHelper.js';
 import { computeBondTierState, computeBondBuffsForTier } from '../data/v18PetBondCatalog.js';
 import {
@@ -858,29 +864,39 @@ export async function getProfileData(userId, overrides = {}) {
             if (['weapon', 'gem', 'soul'].includes(slotKey)) {
               const itemGrade = normalizeEnchantGrade(item.enchant_grade || 'D');
               const itemMult = getEnchantMultiplier(itemGrade);
-              const evolvedRow = evolvedItemById.get(item.item_id) || null;
-              const isEquipEvolved = Boolean(item.is_evolved || item.isEvolved || evolvedRow?.is_evolved);
+              const catEquip = EQUIPMENT_BY_ID[item.item_id] || null;
+              const isSigItem = Boolean(catEquip?.is_signature || item.is_signature || isSignatureRelicItem(item.item_id));
+              const sigStage = isSigItem ? normalizeSignatureStage(item.signature_stage ?? 1) : 0;
+              const sigDormant = isSigItem && Boolean(pet?.pet_type && isSignatureRelicDormantForPet(item.item_id, pet.pet_type));
+              const sigStats = isSigItem ? getSignatureRelicStageStats(catEquip || item, sigStage, sigDormant) : null;
+              const isEquipEvolved = !isSigItem && Boolean(item.is_evolved || item.isEvolved || evolvedRow?.is_evolved);
               const wEvo = isEquipEvolved ? (ALL_EQUIP_EVOLUTIONS[item.item_id] || null) : null;
               const wAtkMult = wEvo ? Number(wEvo.stat_mult?.atk || 1) : 1;
               const wDefMult = wEvo ? Number(wEvo.stat_mult?.def || 1) : 1;
               const wSpdMult = wEvo ? Number(wEvo.stat_mult?.spd || 1) : 1;
               const wHpMult = wEvo ? Number(wEvo.stat_mult?.hp || 1) : 1;
-              const effAtk = Math.round((Number(item.bonus_atk) || 0) * wAtkMult * itemMult);
-              const effDef = Math.round((Number(item.bonus_def) || 0) * wDefMult * itemMult);
-              const effSpd = Math.round((Number(item.bonus_spd) || 0) * wSpdMult * itemMult);
-              const effHp = Math.round((Number(item.bonus_hp) || 0) * wHpMult * itemMult);
-              const catEquip = EQUIPMENT_BY_ID[item.item_id] || null;
+              const effAtk = isSigItem ? Math.round(sigStats.bonus_atk * itemMult) : Math.round((Number(item.bonus_atk) || 0) * wAtkMult * itemMult);
+              const effDef = isSigItem ? Math.round(sigStats.bonus_def * itemMult) : Math.round((Number(item.bonus_def) || 0) * wDefMult * itemMult);
+              const effSpd = isSigItem ? Math.round(sigStats.bonus_spd * itemMult) : Math.round((Number(item.bonus_spd) || 0) * wSpdMult * itemMult);
+              const effHp = isSigItem ? Math.round(sigStats.bonus_hp * itemMult) : Math.round((Number(item.bonus_hp) || 0) * wHpMult * itemMult);
+              const baseItemName = wEvo ? wEvo.evolved_name : (catEquip?.item_name || item.item_name);
               equipment[slotKey] = {
                 item_id: item.item_id,
-                item_name: wEvo ? wEvo.evolved_name : item.item_name,
-                item_type: item.item_type,
+                item_name: sigDormant ? `${baseItemName} ${SIGNATURE_WRONG_PET_LABEL}` : baseItemName,
+                item_type: item.item_type || catEquip?.item_type || slotKey,
                 slot: slotKey,
-                file: wEvo?.evo_image_file || catEquip?.file || item.file || null,
-                rarity: wEvo ? 'Tối Thượng Chân Thần' : item.rarity,
-                rarity_key: catEquip?.rarity_key || normalizeRarityKey(item.rarity),
-                display_rarity_key: wEvo ? 'evolved_supreme' : undefined,
-                element: item.element,
+                file: isSigItem ? getSignatureRelicAssetPath(item.item_id, sigStage) : (wEvo?.evo_image_file || catEquip?.file || item.file || null),
+                rarity: isSigItem ? `Cứu Cực (Dạng ${sigStage})` : (wEvo ? 'Tối Thượng Chân Thần' : item.rarity),
+                rarity_key: isSigItem ? 'cuu_cuc' : (catEquip?.rarity_key || normalizeRarityKey(item.rarity)),
+                display_rarity_key: isSigItem ? 'cuu_cuc' : (wEvo ? 'evolved_supreme' : undefined),
+                element: catEquip?.element || item.element,
                 is_evolved: isEquipEvolved,
+                is_signature: isSigItem,
+                signature_pet_type: catEquip?.signature_pet_type || null,
+                signature_stage: isSigItem ? sigStage : undefined,
+                signature_dormant: sigDormant,
+                signature_seal_label: sigDormant ? SIGNATURE_WRONG_PET_LABEL : null,
+                signature_stats_applied: isSigItem,
                 evolved_at: item.evolved_at || evolvedRow?.evolved_at || null,
                 evo_stats_applied: Boolean(wEvo),
                 enchant_grade: itemGrade,
@@ -892,12 +908,14 @@ export async function getProfileData(userId, overrides = {}) {
                 bonus_def: effDef,
                 bonus_spd: effSpd,
                 bonus_hp: effHp,
-                bonus_crit: Number(item.bonus_crit) || 0,
-                hax_skill: catEquip?.hax_skill || item.hax_skill || null,
-                hax_description: catEquip?.hax_description || item.hax_description || null,
+                bonus_crit: sigDormant ? 0 : (Number(catEquip?.bonus_crit ?? item.bonus_crit) || 0),
+                hax_skill: sigDormant ? null : (catEquip?.hax_skill || item.hax_skill || null),
+                hax_description: sigDormant
+                  ? `${SIGNATURE_WRONG_PET_LABEL} Trang bị sai Linh Thú chủ nhân — 0 HAX/Ultimate/Genesis (45% chỉ số).`
+                  : (catEquip?.hax_description || item.hax_description || null),
                 evo_hax_skill: wEvo?.hax_skill || null,
                 evo_hax_description: wEvo?.hax_description || null,
-                icon: item.icon || itemEmoji(item.item_id, slotKey === 'weapon' ? `${em('su_crossed_swords')}` : slotKey === 'gem' ? `${em('su_linhthach')}` : `${em('cuu_vi_hong_ho')}`, isEquipEvolved),
+                icon: item.icon || itemEmoji(item.item_id, slotKey === 'weapon' ? `${em('su_crossed_swords')}` : slotKey === 'gem' ? `${em('su_linhthach')}` : `${em('cuu_vi_hong_ho')}`, isEquipEvolved, sigStage),
               };
               bonusAtk += effAtk;
               bonusDef += effDef;
@@ -1137,12 +1155,18 @@ export async function getProfileData(userId, overrides = {}) {
   baseProfile.set_bonus = evaluateSetBonus({
     pet: baseProfile.pet
       ? {
+          pet_type: baseProfile.pet.pet_type || baseProfile.pet.type,
           element: baseProfile.pet.element,
           rarity_key: PET_BY_TYPE[baseProfile.pet.pet_type || baseProfile.pet.type]?.rarity_key || baseProfile.pet.rarity_key || 'common',
         }
       : null,
     equipment: baseProfile.pet?.equipment || {},
     domainLoadout: baseProfile.domain_loadout || {},
+  });
+
+  baseProfile.signature_set_bonus = evaluateSignatureSetBonus({
+    pet: baseProfile.pet || null,
+    equipment: baseProfile.pet?.equipment || {},
   });
 
   if (baseProfile.pet) {

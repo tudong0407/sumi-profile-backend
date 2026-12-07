@@ -59,8 +59,10 @@ import {
 const PACK3_JSON_PATH = 'C:\\Users\\Fuyumi-ASUSF16\\.gemini\\antigravity\\scratch\\Ver2_5_Expansion_Art_Prompt_Pack\\SuMi_Expansion_30_New_Relics_And_25_Evolved_Gems_Prompts.json';
 const EMOJI_PICTOGRAPH_RE = /\p{Extended_Pictographic}/u;
 
-test('1. Exact 30 new Relics (304 -> 334), 60 ALL_EQUIP_EVOLUTIONS (35 Weapons + 25 Gems), 1:1 Pack 3 JSON parity & sync readiness', () => {
-  assert.equal(cat.EQUIPMENT_CATALOG.length, 334, 'EQUIPMENT_CATALOG must have 334 items (304 + 30)');
+test('1. Exact 30 new Relics (304 -> 334 non-sig, 457 total incl. 123 Signature Relics), 60 ALL_EQUIP_EVOLUTIONS (35 Weapons + 25 Gems), 1:1 Pack 3 JSON parity & sync readiness', () => {
+  const nonSigItems = cat.EQUIPMENT_CATALOG.filter((it) => !it.is_signature);
+  assert.equal(nonSigItems.length, 334, 'Non-signature EQUIPMENT_CATALOG must have 334 items (304 + 30)');
+  assert.equal(cat.EQUIPMENT_CATALOG.length, 457, 'Total EQUIPMENT_CATALOG must have 457 items (334 + 123 Signature Relics)');
   assert.equal(cat.V26_NEW_EQUIPMENT.length, 30, 'V26_NEW_EQUIPMENT must have 30 new relics');
   assert.equal(cat.V26_MYTHIC_WEAPONS.length, 5);
   assert.equal(cat.V26_UNIQUE_WEAPONS.length, 5);
@@ -114,7 +116,7 @@ test('1. Exact 30 new Relics (304 -> 334), 60 ALL_EQUIP_EVOLUTIONS (35 Weapons +
   // Supabase catalog sync readiness (zero truncation, bounds valid)
   assert.doesNotThrow(() => validateCatalogBounds(cat.PET_CATALOG, cat.EQUIPMENT_CATALOG));
   const upsertRows = buildItemUpsertRows(cat.EQUIPMENT_CATALOG);
-  assert.equal(upsertRows.length, 334, 'buildItemUpsertRows must output all 334 equipment rows');
+  assert.equal(upsertRows.length, 457, 'buildItemUpsertRows must output all 457 equipment rows');
 });
 
 test('2. v13HaxRegistry.js cache isolation (itemId vs `${itemId}__evo`) & Ver 2.5 pierce tier caps', () => {

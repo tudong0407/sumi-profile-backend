@@ -1722,7 +1722,13 @@ export async function rollGacha(userId, options = {}) {
         }
 
         if (pool === 'equipment') {
-          let candidates = EQUIPMENT_CATALOG.filter((it) => !it.is_exclusive_fuyumi && !it.is_hon_nguyen_only && it.rarity_key === rarityKey);
+          let candidates = EQUIPMENT_CATALOG.filter((it) =>
+            !it.is_exclusive_fuyumi
+            && !it.is_hon_nguyen_only
+            && !it.is_signature
+            && !it.is_retired_fuyumi_legacy
+            && Number(it.drop_rate ?? 0) > 0
+            && it.rarity_key === rarityKey);
           let exhaustionCompLt = 0;
           let availUniques = [];
           const takenSet = new Set();
@@ -1775,7 +1781,7 @@ export async function rollGacha(userId, options = {}) {
             .maybeSingle();
           if (ownItemErr) throw new Error(`Item lookup failed: ${ownItemErr.message}`);
 
-          if (shouldAutoSellRarity(picked.rarity_key) && (ownItem || !autoSellCfg.keep_new)) {
+          if (!picked.is_signature && picked.rarity_key !== 'cuu_cuc' && shouldAutoSellRarity(picked.rarity_key) && (ownItem || !autoSellCfg.keep_new)) {
             let prevGrade = null;
             let upgradedGrade = false;
             if (ownItem) {
@@ -1911,7 +1917,14 @@ export async function rollGacha(userId, options = {}) {
                 }
               }
               if (!uniqueRecovered) {
-                const fallbackPool = EQUIPMENT_CATALOG.filter((it) => !it.is_exclusive_fuyumi && !it.is_hon_nguyen_only && it.rarity_key === 'mythic' && !it.is_unique);
+                const fallbackPool = EQUIPMENT_CATALOG.filter((it) =>
+              !it.is_exclusive_fuyumi
+              && !it.is_hon_nguyen_only
+              && !it.is_signature
+              && !it.is_retired_fuyumi_legacy
+              && Number(it.drop_rate ?? 0) > 0
+              && it.rarity_key === 'mythic'
+              && !it.is_unique);
                 if (picked.is_unique && fallbackPool.length > 0) {
                   picked = fallbackPool[Math.floor(rng() * fallbackPool.length)];
                   refundLinhThach += uniqueExhaustLt;

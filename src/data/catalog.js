@@ -84,6 +84,31 @@ import {
   V26_PET_EVOLUTIONS,
   V26_HON_NGUYEN_EVOLUTIONS,
 } from './v26ExpansionCatalog.js';
+import {
+  FUYUMI_LEGACY_TRU_TIEN_IDS,
+  SIGNATURE_WRONG_PET_STAT_MULT,
+  SIGNATURE_WRONG_PET_LABEL,
+  SIGNATURE_STAGE_CONFIG,
+  V26_SIGNATURE_RELICS,
+  V26_PUBLIC_SIGNATURE_RELICS,
+  V26_FUYUMI_SIGNATURE_RELICS,
+  V26_SIGNATURE_BY_ID,
+  V26_SIGNATURE_BY_PET,
+  V26_SIGNATURE_OWNER_PET_IDS,
+  V26_PUBLIC_SIGNATURE_OWNER_PET_IDS,
+  V26_SIGNATURE_EQUIP_HAX,
+  V26_SIGNATURE_STAGE_HAX,
+  V26_SIGNATURE_ULTIMATES,
+  V26_SIGNATURE_GENESIS,
+  normalizeSignatureStage,
+  isSignatureRelicItem,
+  isSignatureRelicDormantForPet,
+  getSignatureRelicAssetPath,
+  getSignatureRelicStageStats,
+  getSignatureRelicHaxForStage,
+  getSignatureRelicUltimateForStage,
+  getSignatureRelicGenesisForStage,
+} from './v26SignatureRelicsCatalog.js';
 import { buildShopPondFeedConsumables } from './v23FishPondCatalog.js';
 import {
   CHITON_ROLES,
@@ -178,6 +203,29 @@ export {
   V26_PET_ULTIMATES,
   V26_PET_EVOLUTIONS,
   V26_HON_NGUYEN_EVOLUTIONS,
+  FUYUMI_LEGACY_TRU_TIEN_IDS,
+  SIGNATURE_WRONG_PET_STAT_MULT,
+  SIGNATURE_WRONG_PET_LABEL,
+  SIGNATURE_STAGE_CONFIG,
+  V26_SIGNATURE_RELICS,
+  V26_PUBLIC_SIGNATURE_RELICS,
+  V26_FUYUMI_SIGNATURE_RELICS,
+  V26_SIGNATURE_BY_ID,
+  V26_SIGNATURE_BY_PET,
+  V26_SIGNATURE_OWNER_PET_IDS,
+  V26_PUBLIC_SIGNATURE_OWNER_PET_IDS,
+  V26_SIGNATURE_EQUIP_HAX,
+  V26_SIGNATURE_STAGE_HAX,
+  V26_SIGNATURE_ULTIMATES,
+  V26_SIGNATURE_GENESIS,
+  normalizeSignatureStage,
+  isSignatureRelicItem,
+  isSignatureRelicDormantForPet,
+  getSignatureRelicAssetPath,
+  getSignatureRelicStageStats,
+  getSignatureRelicHaxForStage,
+  getSignatureRelicUltimateForStage,
+  getSignatureRelicGenesisForStage,
 };
 
 export const FUYUMI_USER_ID = '757091869183311872';
@@ -257,12 +305,14 @@ export const RARITY_TIERS = {
   unique_supreme: { key: 'unique_supreme', label: 'Tối Thượng', dbKey: 'Tối Thượng', dropRate: 0.03, color: '#f43f5e', colorDec: 16007006, emoji: tierEmoji('unique_supreme'), emoji_key: tierEmojiKey('unique_supreme') },
   evolved_supreme: { key: 'evolved_supreme', label: 'Tối Thượng Chân Thần', dbKey: 'Tối Thượng Chân Thần', dropRate: 0.0, color: '#fb7185', colorDec: 16478597, emoji: tierEmoji('evolved_supreme'), emoji_key: tierEmojiKey('evolved_supreme') },
   hon_nguyen: { key: 'hon_nguyen', label: 'Tối Thượng Hồn Nguyên', dbKey: 'Tối Thượng Hồn Nguyên', dropRate: 0.0, color: '#ec4899', colorDec: 15485081, emoji: tierEmoji('hon_nguyen'), emoji_key: tierEmojiKey('hon_nguyen') },
+  cuu_cuc: { key: 'cuu_cuc', label: 'Cứu Cực', dbKey: 'Cứu Cực', dropRate: 0.0, color: '#f97316', colorDec: 16347926, emoji: tierEmoji('cuu_cuc'), emoji_key: tierEmojiKey('cuu_cuc') },
   supreme: { key: 'supreme', label: 'Tối Thượng Thần Thoại', dbKey: 'Tối Thượng Thần Thoại', dropRate: 0.0, color: '#ec4899', colorDec: 15485081, emoji: tierEmoji('supreme'), emoji_key: tierEmojiKey('supreme') },
 };
 
 export function normalizeRarityKey(raw) {
   if (!raw) return 'common';
   const s = String(raw).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').trim();
+  if (s === 'cuu_cuc' || s.includes('cuu cuc')) return 'cuu_cuc';
   if (s === 'hon_nguyen' || s.includes('hon nguyen')) return 'hon_nguyen';
   if (s === 'evolved_supreme' || s.includes('chan than') || s.includes('evolved')) return 'evolved_supreme';
   if (s === 'unique_supreme') return 'unique_supreme';
@@ -276,10 +326,11 @@ export function normalizeRarityKey(raw) {
 
 export function isMythicBandRarity(raw) {
   const rk = normalizeRarityKey(raw);
-  return rk === 'mythic' || rk === 'unique_supreme' || rk === 'evolved_supreme' || rk === 'hon_nguyen' || rk === 'supreme';
+  return rk === 'mythic' || rk === 'unique_supreme' || rk === 'evolved_supreme' || rk === 'hon_nguyen' || rk === 'cuu_cuc' || rk === 'supreme';
 }
 
 export function resolveEntityDisplayRarityKey(entity = {}, isEvolved = false, isHonNguyen = false) {
+  if (entity?.is_signature || entity?.rarity_key === 'cuu_cuc') return 'cuu_cuc';
   if (isHonNguyen || entity?.is_hon_nguyen) return 'hon_nguyen';
   if (entity?.is_exclusive_fuyumi || entity?.rarity_key === 'supreme') return 'supreme';
   if (isEvolved || entity?.is_evolved) return 'evolved_supreme';
@@ -365,7 +416,7 @@ export const EQUIPMENT_CATALOG = [
   { item_id: 'weapon_epic_5', item_name: 'Thiên Lôi Phá Ma Kích', item_type: 'weapon', rarity: 'Tiên Phẩm', rarity_key: 'epic', element: 'Lôi', bonus_atk: 640, bonus_def: 0, bonus_spd: 200, bonus_hp: 0, bonus_crit: 12.0, hax_skill: null, hax_description: '25% tỉ lệ gây Choáng 1 hiệp & xuyên 25% khiên chắn.', drop_rate: 14.0, is_unique: false },
   { item_id: 'weapon_epic_6', item_name: 'Nguyệt Ảnh Lưu Ly Cầm', item_type: 'weapon', rarity: 'Tiên Phẩm', rarity_key: 'epic', element: 'Quang', bonus_atk: 590, bonus_def: 180, bonus_spd: 220, bonus_hp: 0, bonus_crit: 0.0, hax_skill: null, hax_description: 'Giảm 18% sát thương địch trong 2 hiệp kế tiếp sau mỗi đòn.', drop_rate: 14.0, is_unique: false },
 
-  { item_id: 'weapon_mythic_1', item_name: '« Tru Tiên Diệt Thần Kiếm »', item_type: 'weapon', rarity: 'Thần Thoại', rarity_key: 'mythic', element: 'Hỗn Độn', bonus_atk: 720, bonus_def: 0, bonus_spd: 300, bonus_hp: 0, bonus_crit: 18.0, hax_skill: 'Tuyệt Diệt Bất Tử', hax_description: 'Xuyên 75% khiên chắn có sẵn, khóa tạo khiên mới & vô hiệu hóa Bất Tử / Trùng Sinh trong 3 hiệp đầu.', drop_rate: 1.0, is_unique: true },
+  { item_id: 'weapon_mythic_1', item_name: '« Tru Tiên Diệt Thần Kiếm »', item_type: 'weapon', rarity: 'Thần Thoại', rarity_key: 'mythic', element: 'Hỗn Độn', bonus_atk: 720, bonus_def: 0, bonus_spd: 300, bonus_hp: 0, bonus_crit: 18.0, hax_skill: 'Tuyệt Diệt Bất Tử', hax_description: 'Xuyên 75% khiên chắn có sẵn, khóa tạo khiên mới & vô hiệu hóa Bất Tử / Trùng Sinh trong 3 hiệp đầu.', drop_rate: 0, is_unique: true, is_retired_fuyumi_legacy: true },
   { item_id: 'weapon_mythic_2', item_name: '« Cửu Thiên Lôi Đình Cổ Thần Thương »', item_type: 'weapon', rarity: 'Thần Thoại', rarity_key: 'mythic', element: 'Lôi', bonus_atk: 740, bonus_def: 280, bonus_spd: 320, bonus_hp: 0, bonus_crit: 0.0, hax_skill: 'Lôi Thần Trấn Áp', hax_description: 'Khai trận cướp 40% SPD của đối thủ chuyển hóa trực tiếp thành ATK suốt trận.', drop_rate: 1.0, is_unique: true },
   { item_id: 'weapon_mythic_3', item_name: '« Hồng Mông Hỗn Độn Trượng »', item_type: 'weapon', rarity: 'Thần Thoại', rarity_key: 'mythic', element: 'Hỗn Độn', bonus_atk: 750, bonus_def: 350, bonus_spd: 300, bonus_hp: 0, bonus_crit: 0.0, hax_skill: 'Hỗn Độn Nghịch Đảo', hax_description: '24% xác suất biến toàn bộ sát thương nhận vào thành máu hồi phục và phản đòn 50% (70% Khiên / 30% HP).', drop_rate: 1.0, is_unique: true },
   { item_id: 'weapon_mythic_4', item_name: '« Thái Cổ Phần Thiên Kiếm »', item_type: 'weapon', rarity: 'Thần Thoại', rarity_key: 'mythic', element: 'Hỏa', bonus_atk: 740, bonus_def: 0, bonus_spd: 280, bonus_hp: 0, bonus_crit: 16.0, hax_skill: 'Phần Thiên Trảm', hax_description: 'Xuyên 55% DEF & thiêu đốt 8% HP tối đa địch mỗi hiệp.', drop_rate: 1.0, is_unique: false },
@@ -393,7 +444,7 @@ export const EQUIPMENT_CATALOG = [
 
   { item_id: 'gem_mythic_1', item_name: '« Bất Hủ Thần Hoàng Ngọc »', item_type: 'gem', rarity: 'Thần Thoại', rarity_key: 'mythic', element: 'Thổ', bonus_atk: 200, bonus_def: 720, bonus_spd: 0, bonus_hp: 4800, bonus_crit: 0.0, hax_skill: 'Kim Thân Hộ Mệnh', hax_description: 'Chặn đứng đòn chí tử tại 1 HP và miễn nhiễm 100% sát thương trong 2 lượt kế tiếp.', drop_rate: 1.0, is_unique: true },
   { item_id: 'gem_mythic_2', item_name: '« Vạn Tượng Quy Nhất Châu »', item_type: 'gem', rarity: 'Thần Thoại', rarity_key: 'mythic', element: 'Quang', bonus_atk: 0, bonus_def: 730, bonus_spd: 250, bonus_hp: 4600, bonus_crit: 0.0, hax_skill: 'Kính Hoa Thủy Nguyệt', hax_description: 'Phản hồi 75% sát thương nhận vào dội ngược lại đối thủ (thẳng máu, bỏ qua DEF & khiên).', drop_rate: 1.0, is_unique: true },
-  { item_id: 'gem_mythic_3', item_name: '« Thiên Hồ Hóa Thần Ngọc »', item_type: 'gem', rarity: 'Thần Thoại', rarity_key: 'mythic', element: 'Hỗn Độn', bonus_atk: 0, bonus_def: 750, bonus_spd: 200, bonus_hp: 5000, bonus_crit: 0.0, hax_skill: 'Thần Hồ Diễm Hộ', hax_description: 'Đầu trận tạo khiên bằng 100% HP tối đa; khi khiên còn tồn tại, giảm 50% sát thương địch.', drop_rate: 1.0, is_unique: true },
+  { item_id: 'gem_mythic_3', item_name: '« Thiên Hồ Hóa Thần Ngọc »', item_type: 'gem', rarity: 'Thần Thoại', rarity_key: 'mythic', element: 'Hỗn Độn', bonus_atk: 0, bonus_def: 750, bonus_spd: 200, bonus_hp: 5000, bonus_crit: 0.0, hax_skill: 'Thần Hồ Diễm Hộ', hax_description: 'Đầu trận tạo khiên bằng 100% HP tối đa; khi khiên còn tồn tại, giảm 50% sát thương địch.', drop_rate: 0, is_unique: true, is_retired_fuyumi_legacy: true },
   { item_id: 'gem_mythic_4', item_name: '« Thương Hải Băng Tâm Ngọc »', item_type: 'gem', rarity: 'Thần Thoại', rarity_key: 'mythic', element: 'Thủy', bonus_atk: 0, bonus_def: 740, bonus_spd: 180, bonus_hp: 4800, bonus_crit: 0.0, hax_skill: 'Hàn Băng Tuyệt Vực', hax_description: 'Giảm 30% sát thương nhận vào & 25% tỉ lệ đóng băng kẻ tấn công.', drop_rate: 1.0, is_unique: false },
   { item_id: 'gem_mythic_5', item_name: '« Hỗn Nguyên Càn Khôn Ấn »', item_type: 'gem', rarity: 'Thần Thoại', rarity_key: 'mythic', element: 'Thổ', bonus_atk: 180, bonus_def: 760, bonus_spd: 0, bonus_hp: 5000, bonus_crit: 0.0, hax_skill: 'Càn Khôn Hộ Thể', hax_description: 'Đầu trận nhận khiên 75% HP tối đa & chặn kết liễu tức thì 1 lần/trận.', drop_rate: 1.0, is_unique: false },
 
@@ -417,7 +468,7 @@ export const EQUIPMENT_CATALOG = [
   { item_id: 'soul_epic_5', item_name: 'Kim Sí Thiên Điêu Hồn', item_type: 'soul', rarity: 'Tiên Phẩm', rarity_key: 'epic', element: 'Kim', bonus_atk: 290, bonus_def: 0, bonus_spd: 430, bonus_hp: 0, bonus_crit: 0.0, hax_skill: null, hax_description: '25% né đòn đánh & tăng +15% sát thương đòn kế tiếp sau khi né.', drop_rate: 14.0, is_unique: false },
   { item_id: 'soul_epic_6', item_name: 'Bất Tử Chu Tước Hồn', item_type: 'soul', rarity: 'Tiên Phẩm', rarity_key: 'epic', element: 'Hỏa', bonus_atk: 280, bonus_def: 220, bonus_spd: 370, bonus_hp: 0, bonus_crit: 0.0, hax_skill: null, hax_description: 'Chặn đòn chí tử 1 lần/trận giữ lại 20% HP tối đa.', drop_rate: 14.0, is_unique: false },
 
-  { item_id: 'soul_mythic_1', item_name: '« Cửu Vĩ Thiên Tiên Hồn »', item_type: 'soul', rarity: 'Thần Thoại', rarity_key: 'mythic', element: 'Hỗn Độn', bonus_atk: 350, bonus_def: 300, bonus_spd: 450, bonus_hp: 0, bonus_crit: 0.0, hax_skill: 'Mị Hoặc Chúng Sinh', hax_description: '40% xác suất mỗi hiệp Mị Hoặc đối thủ tự đánh mình; nếu địch kháng được sẽ tự chuyển thành đốt 10% HP chuẩn (thẳng máu, bỏ qua khiên) & giảm 20% ATK địch (2 hiệp).', drop_rate: 1.0, is_unique: true },
+  { item_id: 'soul_mythic_1', item_name: '« Cửu Vĩ Thiên Tiên Hồn »', item_type: 'soul', rarity: 'Thần Thoại', rarity_key: 'mythic', element: 'Hỗn Độn', bonus_atk: 350, bonus_def: 300, bonus_spd: 450, bonus_hp: 0, bonus_crit: 0.0, hax_skill: 'Mị Hoặc Chúng Sinh', hax_description: '40% xác suất mỗi hiệp Mị Hoặc đối thủ tự đánh mình; nếu địch kháng được sẽ tự chuyển thành đốt 10% HP chuẩn (thẳng máu, bỏ qua khiên) & giảm 20% ATK địch (2 hiệp).', drop_rate: 0, is_unique: true, is_retired_fuyumi_legacy: true },
   { item_id: 'soul_mythic_2', item_name: '« Thái Sơ Thời Không Ma Thần Hồn »', item_type: 'soul', rarity: 'Thần Thoại', rarity_key: 'mythic', element: 'Không Gian', bonus_atk: 380, bonus_def: 280, bonus_spd: 460, bonus_hp: 0, bonus_crit: 0.0, hax_skill: 'Thời Không Đình Chỉ', hax_description: 'Ngưng đọng thời gian 1 lần/trận, tung liên hoàn 2 lượt không gián đoạn.', drop_rate: 1.0, is_unique: true },
   { item_id: 'soul_mythic_3', item_name: '« Luân Hồi Bất Diệt Chiến Hồn »', item_type: 'soul', rarity: 'Thần Thoại', rarity_key: 'mythic', element: 'Luân Hồi', bonus_atk: 360, bonus_def: 320, bonus_spd: 470, bonus_hp: 0, bonus_crit: 0.0, hax_skill: 'Sinh Mệnh Nghịch Chuyển', hax_description: 'Khi HP tụt dưới 20% (còn sống), hoán đổi ngay % máu hiện tại với đối thủ (1 lần/trận).', drop_rate: 1.0, is_unique: true },
   { item_id: 'soul_mythic_4', item_name: '« Thái Bạch Kiếm Tiên Hồn »', item_type: 'soul', rarity: 'Thần Thoại', rarity_key: 'mythic', element: 'Kim', bonus_atk: 390, bonus_def: 220, bonus_spd: 450, bonus_hp: 0, bonus_crit: 0.0, hax_skill: 'Vạn Kiếm Quy Tông', hax_description: 'Mỗi 2 hiệp tung thêm kiếm khí 70% ATK xuyên 50% DEF.', drop_rate: 1.0, is_unique: false },
@@ -426,16 +477,24 @@ export const EQUIPMENT_CATALOG = [
   ...V17_NEW_EQUIPMENT,
   ...V20_NEW_EQUIPMENT,
   ...V26_NEW_EQUIPMENT,
-].map((item) => ({
-  ...item,
-  is_unique: Boolean(item.is_unique || MYTHIC_UNIQUE_ITEM_IDS.has(item.item_id)),
-  display_rarity_key: (item.is_unique || MYTHIC_UNIQUE_ITEM_IDS.has(item.item_id)) ? 'unique_supreme' : item.rarity_key,
-  drop_rate: RARITY_TIERS[item.rarity_key]?.dropRate ?? item.drop_rate,
-  icon: itemEmoji(item.item_id),
-  emoji_key: itemEmojiKey(item.item_id),
-  element_icon: elementEmoji(item.element),
-  file: item.file || `items/${item.item_id}.png`,
-}));
+  ...V26_SIGNATURE_RELICS,
+].map((item) => {
+  const isSig = Boolean(item.is_signature);
+  const isUnique = !isSig && Boolean(item.is_unique || MYTHIC_UNIQUE_ITEM_IDS.has(item.item_id));
+  const resolvedDropRate = (item.drop_rate === 0 || isSig || item.is_exclusive_fuyumi || item.is_retired_fuyumi_legacy)
+    ? 0
+    : (RARITY_TIERS[item.rarity_key]?.dropRate ?? item.drop_rate);
+  return {
+    ...item,
+    is_unique: isUnique,
+    display_rarity_key: isSig ? 'cuu_cuc' : (isUnique ? 'unique_supreme' : item.rarity_key),
+    drop_rate: resolvedDropRate,
+    icon: itemEmoji(item.item_id, isSig ? tierEmoji('cuu_cuc') : ''),
+    emoji_key: itemEmojiKey(item.item_id),
+    element_icon: elementEmoji(item.element),
+    file: item.file || `items/${item.item_id}.png`,
+  };
+});
 
 export const EQUIPMENT_BY_ID = Object.fromEntries(EQUIPMENT_CATALOG.map((item) => [item.item_id, item]));
 

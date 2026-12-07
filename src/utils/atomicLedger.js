@@ -422,3 +422,130 @@ export async function adjustInventoryQtyAtomic(userId, itemId, category = 'consu
     return { ok: false, newQty: 0, error: 'CONCURRENT_INVENTORY_MODIFICATION' };
   });
 }
+
+async function adjustUserNumericColumnAtomic({
+  userId,
+  delta,
+  column,
+  rpcName,
+  insufficientError,
+  lockPrefix,
+  options = {},
+}) {
+  const client = options.client !== undefined ? options.client : defaultSupabase;
+  const cleanId = (typeof userId === 'string' || typeof userId === 'number') ? String(userId).trim() : '';
+  const safeDelta = parseSignedSafeInt(delta);
+
+  if (!cleanId || safeDelta === null) {
+    return { ok: false, newBalance: null, error: 'INVALID_INPUT' };
+  }
+  if (!client) {
+    return { ok: false, newBalance: null, error: 'DB_UNAVAILABLE' };
+  }
+
+  if (typeof client.rpc === 'function') {
+    const { data, error } = await client.rpc(rpcName, {
+      p_user_id: cleanId,
+      p_delta: safeDelta,
+    });
+    if (error) {
+      if (isMissingRpcError(error)) {
+        warnMissingRpcOnce(rpcName, error);
+      } else {
+        return { ok: false, newBalance: null, error: error.message || 'RPC_ERROR' };
+      }
+    } else {
+      const row = Array.isArray(data) ? data[0] : data;
+      if (!row) {
+        return { ok: false, newBalance: null, error: 'EMPTY_RPC_RESPONSE' };
+      }
+      return {
+        ok: Boolean(row.ok),
+        newBalance: row.new_balance !== null && row.new_balance !== undefined ? Number(row.new_balance) : null,
+        error: row.error || null,
+      };
+    }
+  }
+
+  return runFallbackSerial(`${lockPrefix}:${cleanId}`, async () => {
+    const MAX_CAS_ATTEMPTS = 4;
+    for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt += 1) {
+      const { data: userRow, error: readErr } = await client
+        .from('users')
+        .select(column)
+        .eq('user_id', cleanId)
+        .maybeSingle();
+
+      if (readErr) {
+        return { ok: false, newBalance: null, error: readErr.message || 'READ_ERROR' };
+      }
+      if (!userRow) {
+        return { ok: false, newBalance: null, error: 'USER_NOT_FOUND' };
+      }
+
+      const rawCur = userRow[column];
+      const cur = Number(rawCur || 0);
+      const next = cur + safeDelta;
+      if (safeDelta < 0 && next < 0) {
+        return { ok: false, newBalance: cur, error: insufficientError };
+      }
+
+      let updQuery = client
+        .from('users')
+        .update({ [column]: next, updated_at: new Date().toISOString() })
+        .eq('user_id', cleanId);
+
+      let usedCas = false;
+      if (rawCur === null || rawCur === undefined) {
+        if (updQuery && typeof updQuery.is === 'function') {
+          updQuery = updQuery.is(column, null);
+          usedCas = true;
+        }
+      } else if (updQuery && typeof updQuery.eq === 'function') {
+        updQuery = updQuery.eq(column, cur);
+        usedCas = true;
+      }
+      let usedSelect = false;
+      if (updQuery && typeof updQuery.select === 'function') {
+        updQuery = updQuery.select(column);
+        usedSelect = true;
+      }
+
+      const updRes = await updQuery;
+      const updErr = updRes?.error || null;
+      if (updErr) {
+        return { ok: false, newBalance: null, error: updErr.message || 'UPDATE_ERROR' };
+      }
+      if (usedCas && usedSelect && Array.isArray(updRes?.data) && updRes.data.length === 0) {
+        if (attempt < MAX_CAS_ATTEMPTS - 1) continue;
+        return { ok: false, newBalance: null, error: 'CONCURRENT_BALANCE_MODIFICATION' };
+      }
+      return { ok: true, newBalance: next, error: null };
+    }
+    return { ok: false, newBalance: null, error: 'CONCURRENT_BALANCE_MODIFICATION' };
+  });
+}
+
+export async function adjustUserRedGoldCrystalsAtomic(userId, delta, options = {}) {
+  return adjustUserNumericColumnAtomic({
+    userId,
+    delta,
+    column: 'red_gold_crystals',
+    rpcName: 'rpc_adjust_user_red_gold_crystals',
+    insufficientError: 'INSUFFICIENT_CRYSTALS',
+    lockPrefix: 'tt',
+    options,
+  });
+}
+
+export async function adjustUserSignatureTicketsAtomic(userId, delta, options = {}) {
+  return adjustUserNumericColumnAtomic({
+    userId,
+    delta,
+    column: 'signature_tickets',
+    rpcName: 'rpc_adjust_user_signature_tickets',
+    insufficientError: 'INSUFFICIENT_SIGNATURE_TICKETS',
+    lockPrefix: 'sig_tkt',
+    options,
+  });
+}

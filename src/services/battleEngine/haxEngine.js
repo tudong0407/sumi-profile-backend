@@ -16,6 +16,7 @@ import {
   resolveV13EntryPierceTier,
   getV13EntryPierceCap,
 } from './v13HaxRegistry.js';
+import { isSignatureRelicDormantForPet } from '../../data/v26SignatureRelicsCatalog.js';
 
 export {
   DEF_PIERCE_TIER_CAPS,
@@ -74,18 +75,19 @@ export function hasItem(combatant, itemId) {
   if (!combatant || combatant.state?.haxLockedTurns > 0) return false;
   const eq = combatant.equipment;
   if (!eq) return false;
-  const wId = eq.weapon?.item_id;
-  if (wId === itemId) return true;
-  const gId = eq.gem?.item_id;
-  if (gId === itemId) return true;
-  const sId = eq.soul?.item_id;
-  if (sId === itemId) return true;
+  const pt = combatant.petType || combatant.pet?.pet_type || '';
   const tgt = String(itemId).toLowerCase();
-  return (
-    (wId && wId.toLowerCase() === tgt)
-    || (gId && gId.toLowerCase() === tgt)
-    || (sId && sId.toLowerCase() === tgt)
-  );
+  const matchesActive = (piece) => {
+    if (!piece?.item_id) return false;
+    if (piece.item_id !== itemId && piece.item_id.toLowerCase() !== tgt) return false;
+    if (piece.signature_dormant || (pt && isSignatureRelicDormantForPet(piece, pt))) return false;
+    return true;
+  };
+  return matchesActive(eq.weapon) || matchesActive(eq.gem) || matchesActive(eq.soul);
+}
+
+export function hasTruTienWeapon(combatant) {
+  return hasItem(combatant, 'weapon_mythic_1') || hasItem(combatant, 'sig_weapon_cuu_vi_hong_ho');
 }
 
 function getActiveV13List(combatant) {
@@ -264,6 +266,11 @@ export function computeEffectiveDefPiercePct(actor, opts = {}) {
     if (setDefPierce > 0) {
       factors.push(Math.min(DEF_PIERCE_TIER_CAPS.combined, setDefPierce));
     }
+
+    const sigSetDefPierce = Number(actor?.signatureSetBonus?.defPiercePct || 0) / 100;
+    if (sigSetDefPierce > 0) {
+      factors.push(Math.min(DEF_PIERCE_TIER_CAPS.combined, sigSetDefPierce));
+    }
   }
 
   const domDefPierce = Number(actorDomOwn.defPiercePct || 0);
@@ -348,7 +355,7 @@ export function computeEffectiveShieldPiercePct(actor, target = null, opts = {})
     shieldPiercePct = Math.max(shieldPiercePct, Math.min(1.0, genSp));
   }
 
-  const truTienActive = Boolean((target?.state?.antiShieldTurns || 0) > 0 && hasItem(actor, 'weapon_mythic_1'));
+  const truTienActive = Boolean((target?.state?.antiShieldTurns || 0) > 0 && hasTruTienWeapon(actor));
   if (truTienActive) {
     shieldPiercePct = Math.max(shieldPiercePct, SHIELD_PIERCE_TIER_CAPS.truTienActive);
   }
@@ -1070,19 +1077,28 @@ export function triggerBattleStart(attacker, defender, rng, opts = {}) {
     }
   }
 
-  // 1. « Tru Tiên Diệt Thần Kiếm » & Boss Áp Chế Khai Trận: Khóa bất tử & xuyên khiên đầu trận
+  // 1. « Tru Tiên Diệt Thần Kiếm » / « Cửu Vĩ Hồng Mông Tru Tiên Đế Kiếm » & Boss Áp Chế Khai Trận: Khóa bất tử & xuyên khiên đầu trận
   for (const [actor, target] of [[attacker, defender], [defender, attacker]]) {
-    if (!isLaw2Superior(target, actor, opts) && (hasItem(actor, 'weapon_mythic_1') || hasHax(actor, 'tru tiên'))) {
-      target.state.antiImmortalityTurns = Math.max(target.state.antiImmortalityTurns || 0, 3);
-      target.state.antiShieldTurns = Math.max(target.state.antiShieldTurns || 0, 3);
+    const isCuuCucTruTien = hasItem(actor, 'sig_weapon_cuu_vi_hong_ho');
+    if (!isLaw2Superior(target, actor, opts) && (isCuuCucTruTien || hasItem(actor, 'weapon_mythic_1') || hasHax(actor, 'tru tiên'))) {
+      const maxLockAllowed = Math.max(1, Math.min(3, Number(target?.signatureSetBonus?.truTienMaxLockTurns ?? 3)));
+      target.state.antiImmortalityTurns = Math.max(target.state.antiImmortalityTurns || 0, maxLockAllowed);
+      target.state.antiShieldTurns = Math.max(target.state.antiShieldTurns || 0, maxLockAllowed);
       target.state.immortalHits = 0;
       target.state.isImmortalTurns = 0;
       target.shield = 0;
+      const lockNote = maxLockAllowed === 1
+        ? ' (Đạo Hộ Tuyệt Đối rút gọn còn tối đa 1 hiệp!)'
+        : maxLockAllowed === 2
+          ? ' (Set Chuyên Vũ 2/3 rút gọn còn 2 hiệp!)'
+          : '';
       if (!fastMode) pushEv({
         actor: actor.id,
         action: 'hax_start',
-        skill: '« Tru Tiên Diệt Thần Kiếm » Tuyệt Diệt Bất Tử',
-        desc: `${actor.name} khai mở Tru Tiên Kiếm Trận, khóa Bất Tử & Khiên Chắn của ${target.name} trong 3 hiệp!`,
+        skill: isCuuCucTruTien
+          ? '« Cửu Vĩ Hồng Mông Tru Tiên Đế Kiếm » Hồng Mông Tru Tiên Đế Trảm'
+          : '« Tru Tiên Diệt Thần Kiếm » Tuyệt Diệt Bất Tử',
+        desc: `${actor.name} khai mở Tru Tiên Kiếm Trận, khóa Bất Tử & Khiên Chắn của ${target.name} trong ${maxLockAllowed} hiệp!${lockNote}`,
       });
     }
     const bossAntiImm = Number(actor.bossConfig?.antiImmortalityStartTurns || 0);

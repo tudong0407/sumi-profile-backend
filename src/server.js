@@ -325,6 +325,13 @@ import {
   openMythicSelectorCard,
 } from './services/specialShopService.js';
 import {
+  getSignatureGachaHub,
+  buySignatureTickets,
+  rollSignatureGacha,
+  awakenSignatureRelic,
+  getSignatureRelicCatalogSummary,
+} from './services/signatureRelicService.js';
+import {
   getQuanliHub,
   performQuanliAction,
   getQuanliLogs,
@@ -4351,6 +4358,74 @@ app.post('/api/quest/tower500-claim', requireBackendApiKey, requireUpdateAck, as
   } catch (err) {
     console.error('[Server] /api/quest/tower500-claim error:', err);
     return res.status(500).json(normalizeEvolutionEndpointPayload({ success: false, error: 'TOWER500_CLAIM_FAILED', message: err.message }));
+  }
+});
+
+// =========================================================================
+// ĐÀI QUAY TRẤN & CỨU CỰC TRẤN BẢO 3 DẠNG (SuMi Ver 2.6 Expansion)
+// =========================================================================
+app.get('/api/signature-gacha/hub/:userId', requireUpdateAck, async (req, res) => {
+  try {
+    const result = await getSignatureGachaHub(req.params.userId);
+    return res.status(result.status || 200).json(result);
+  } catch (err) {
+    console.error('[Server] /api/signature-gacha/hub error:', err);
+    return res.status(500).json({ success: false, error: 'SIGNATURE_HUB_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/signature-gacha/buy-tickets', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await buySignatureTickets(body.userId || body.user_id, {
+      method: body.method || body.currency || 'tt',
+      bundles: body.bundles ?? body.quantity,
+      tickets: body.tickets,
+    });
+    return res.status(result.status || 200).json(result);
+  } catch (err) {
+    console.error('[Server] /api/signature-gacha/buy-tickets error:', err);
+    return res.status(500).json({ success: false, error: 'SIGNATURE_BUY_TICKETS_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/signature-gacha/roll', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await rollSignatureGacha(body.userId || body.user_id, {
+      count: body.count ?? 1,
+      payWith: body.payWith || body.payment || 'auto',
+    });
+    return res.status(result.status || 200).json(result);
+  } catch (err) {
+    console.error('[Server] /api/signature-gacha/roll error:', err);
+    return res.status(500).json({ success: false, error: 'SIGNATURE_ROLL_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/signature-relic/awaken', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await awakenSignatureRelic(body.userId || body.user_id, {
+      itemId: body.itemId || body.item_id,
+    });
+    return res.status(result.status || 200).json(result);
+  } catch (err) {
+    console.error('[Server] /api/signature-relic/awaken error:', err);
+    return res.status(500).json({ success: false, error: 'SIGNATURE_AWAKEN_FAILED', message: err.message });
+  }
+});
+
+app.get('/api/signature-relic/catalog', async (req, res) => {
+  try {
+    const result = getSignatureRelicCatalogSummary({
+      ownerPetId: getCleanParam(req.query.ownerPetId || req.query.pet_type),
+      slot: getCleanParam(req.query.slot),
+    });
+    return res.status(200).json(result);
+  } catch (err) {
+    console.error('[Server] /api/signature-relic/catalog error:', err);
+    return res.status(500).json({ success: false, error: 'SIGNATURE_CATALOG_FAILED', message: err.message });
   }
 });
 

@@ -35,6 +35,12 @@ import {
   FUYUMI_SUPREME_EVOLUTION,
   ALL_V20_HON_NGUYEN_BY_PET,
   ALL_EQUIP_EVOLUTIONS,
+  SIGNATURE_STAGE_CONFIG,
+  SIGNATURE_WRONG_PET_LABEL,
+  normalizeSignatureStage,
+  getSignatureRelicStageStats,
+  getSignatureRelicUltimateForStage,
+  getSignatureRelicGenesisForStage,
 } from '../data/catalog.js';
 import {
   resolveMythicPetOwner,
@@ -394,6 +400,81 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
 
   if (matchedItem) {
     const it = matchedItem;
+    const isSigItem = Boolean(it.is_signature);
+    if (isSigItem) {
+      const reqItemForm = String(form || '').trim().toLowerCase();
+      const activeStage = normalizeSignatureStage(
+        reqItemForm === 's3' || reqItemForm === 'hn' ? 3 : (reqItemForm === 's2' || reqItemForm === 'evo' ? 2 : 1),
+      );
+      const slotLabel = it.item_type === 'weapon' ? 'Vũ Khí' : it.item_type === 'gem' ? 'Bảo Ngọc' : 'Chiến Hồn';
+      const sourceText = it.is_exclusive_fuyumi
+        ? '**ĐỘC QUYỀN FUYUMI** (Không thể quay tại `/roll` hay Đài Quay Trấn)'
+        : 'Độc quyền **Đài Quay Trấn** (`0.0065%` cố định — miễn nhiễm Luck • Bảo hiểm `9.580` lượt • `0%` trùng)';
+
+      const buildSigFormPayload = (stageNum) => {
+        const stCfg = SIGNATURE_STAGE_CONFIG[stageNum] || SIGNATURE_STAGE_CONFIG[1];
+        const stStats = getSignatureRelicStageStats(it, stageNum, false);
+        const stUlt = stageNum >= 2 ? getSignatureRelicUltimateForStage(it.item_id, stageNum, false) : null;
+        const stGen = stageNum >= 3 ? getSignatureRelicGenesisForStage(it.item_id, stageNum, false) : null;
+        const statParts = [
+          stStats.bonus_atk ? `ATK+${stStats.bonus_atk}` : '',
+          stStats.bonus_def ? `DEF+${stStats.bonus_def}` : '',
+          stStats.bonus_spd ? `SPD${stStats.bonus_spd > 0 ? '+' : ''}${stStats.bonus_spd}` : '',
+          stStats.bonus_hp ? `HP+${stStats.bonus_hp.toLocaleString('vi-VN')}` : '',
+          stStats.bonus_crit ? `CRIT+${stStats.bonus_crit}%` : '',
+        ].filter(Boolean).join(' • ');
+        const lines = [
+          `• **Mã UID:** \`${it.item_id}\` • **Ô trang bị:** **${slotLabel}** • **Dạng:** ${tierEmoji('cuu_cuc')} **${stCfg.label}**`,
+          `• **Chủ Nhân Chuyên Vũ:** **${it.owner_pet_name || it.signature_pet_type}** (\`${it.signature_pet_type}\`)`,
+          `\u00A0\u00A0↳ *Đeo sai Linh Thú sẽ kích hoạt **${SIGNATURE_WRONG_PET_LABEL}**: 0 HAX/Ultimate/Genesis/Set và chỉ số bị phong ấn còn 45%!*`,
+          `• **Chỉ Số (${stCfg.shortLabel}):** ${statParts}`,
+          `• **Nội Tại Dạng 1 (HAX):** **${it.hax_skill}** — *${it.hax_description}*`,
+          ...(stUlt ? [`• ${tierEmoji('evolved_supreme')} **Tuyệt Kỹ Trấn Bảo (Dạng ${stageNum}):** **${stUlt.name}** — *${stUlt.description}*`] : []),
+          ...(stGen ? [`• ${tierEmoji('hon_nguyen')} **Thần Kỹ Sáng Thế (Dạng 3):** **${stGen.name}** — *${stGen.desc}*`] : []),
+          `• **Thức Tỉnh 3 Dạng:** Dạng 1 (\`0 TT\`) → Dạng 2 (\`20 TT\`, Chân Thần+) → Dạng 3 (\`40 TT\`, Hồn Nguyên)`,
+          `• **Nguồn sở hữu:** ${sourceText}`,
+          `• **Khóa Bảo Vệ 2 Chiều:** Không thể \`/dismantle\` Trấn Bảo Cứu Cực hoặc Linh Thú chủ nhân tương ứng.`,
+        ];
+        const nextStage = stageNum === 1 ? 2 : (stageNum === 2 ? 3 : 1);
+        return {
+          name: it.item_name,
+          current_form: `s${stageNum}`,
+          toggle_target_form: `s${nextStage}`,
+          toggle_button_label: `Xem Dạng ${nextStage}`,
+          title: `${itemEmoji(it.item_id, tierEmoji('cuu_cuc'), false, stageNum)} ${tierEmoji('cuu_cuc')} CỨU CỰC TRẤN BẢO (DẠNG ${stageNum}): ${it.item_name}`,
+          description: lines.join('\n'),
+          color: '#f97316',
+          image_url: `${PUBLIC_BASE_URL}/api/wiki/item/${it.item_id}.webp?v=${LATEST_VERSION}-s8&form=s${stageNum}`,
+          footer: '',
+          genesis: stGen ? { name: stGen.name, desc: stGen.desc, axis: stGen.axis, id: stGen.id } : null,
+        };
+      };
+
+      const formMap = {};
+      for (const st of [1, 2, 3]) {
+        const v = buildSigFormPayload(st);
+        formMap[`s${st}`] = { title: v.title, description: v.description, footer: v.footer, image_url: v.image_url, genesis: v.genesis };
+      }
+      const activeView = buildSigFormPayload(activeStage);
+      return {
+        success: true,
+        category: 'equipment',
+        id: it.item_id,
+        name: activeView.name,
+        has_evo_toggle: true,
+        current_form: activeView.current_form,
+        toggle_target_form: activeView.toggle_target_form,
+        toggle_button_label: activeView.toggle_button_label,
+        title: activeView.title,
+        description: activeView.description,
+        color: activeView.color,
+        image_url: activeView.image_url,
+        footer: activeView.footer,
+        genesis: activeView.genesis,
+        forms: formMap,
+      };
+    }
+
     const itemEvoMeta = ALL_EQUIP_EVOLUTIONS[it.item_id] || null;
     const reqItemForm = String(form || '').trim().toLowerCase();
     const canToggleItem = Boolean(itemEvoMeta);

@@ -103,9 +103,9 @@ function makeUnit(overrides = {}) {
   return { ...base, ...overrides, state: { ...st, ...(overrides.state || {}) } };
 }
 
-test('1. 100% Pet (241) & Equipment (334) IDs are wired in V13/V20/V26 registry or engine code', () => {
+test('1. 100% Pet (241) & Equipment (457 = 334 + 123 Signature Relics) IDs are wired in V13/V20/V26 registry or engine code', () => {
   assert.equal(cat.PET_CATALOG.length, 241, 'Expected 241 pets in PET_CATALOG');
-  assert.equal(cat.EQUIPMENT_CATALOG.length, 334, 'Expected 334 items in EQUIPMENT_CATALOG');
+  assert.equal(cat.EQUIPMENT_CATALOG.length, 457, 'Expected 457 items in EQUIPMENT_CATALOG (334 + 123 Signature Relics)');
   const src = readEngineFiles();
   const allSrc = `${src.haxEngine}\n${src.statsCompiler}\n${src.domainEngine}\n${src.battleService}\n${src.teamBattleService}\n${src.ultimateEngine}\n${src.genesisEngine}`;
 

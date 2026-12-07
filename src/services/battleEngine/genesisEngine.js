@@ -13,6 +13,12 @@
  */
 
 import { PET_BY_TYPE, FUYUMI_USER_ID, normalizeRarityKey } from '../../data/catalog.js';
+import {
+  V26_SIGNATURE_BY_ID,
+  normalizeSignatureStage,
+  isSignatureRelicDormantForPet,
+  getSignatureRelicGenesisForStage,
+} from '../../data/v26SignatureRelicsCatalog.js';
 import { em, tierEmoji } from '../../config/emojiHelper.js';
 import {
   applyHeal,
@@ -2789,6 +2795,23 @@ export function triggerGenesisBattleStart(sideA = [], sideB = [], rng = Math.ran
           });
         }
       }
+
+      // Stage-3 Signature Relic Bespoke 3-Axis Genesis (Đỉnh Cao Hồn Nguyên)
+      const sigGens = getCombatantSignatureGenesisList(actor);
+      if (sigGens.length > 0) {
+        const gSt = getOrCreateGenesisState(actor);
+        gSt.signatureGenesisIds = sigGens.map((sg) => sg.id);
+        const sigIcon = tierEmoji('cuu_cuc', icon);
+        if (!fastMode) {
+          const names = sigGens.map((sg) => sg.name).join(' • ');
+          const syncTag = actor.signatureSetBonus?.synchronizedAll3 ? ' [Đồng Kích 3/3 Cứu Cực]' : '';
+          events.push({
+            actor: actor.id,
+            action: 'genesis_start',
+            skill: `${sigIcon} **[Thần Kỹ Trấn Bảo Dạng 3${syncTag}]** ${names}`,
+          });
+        }
+      }
     }
   }
 
@@ -2841,7 +2864,8 @@ export function triggerGenesisTurnStart(actor, target, rng = Math.random, turnNu
   }
 
   const skills = resolveCombatantGenesisSkills(actor);
-  if (skills.length === 0) return { events, skipTurn: false };
+  const sigGens = getCombatantSignatureGenesisList(actor);
+  if (skills.length === 0 && sigGens.length === 0) return { events, skipTurn: false };
 
   const icon = tierEmoji('hon_nguyen', em('su_realm_star'));
   for (const skill of skills) {
@@ -2868,6 +2892,58 @@ export function triggerGenesisTurnStart(actor, target, rng = Math.random, turnNu
         action: 'genesis_turn_start',
         skill: `${icon} **[${skill.name}]** ${tags.join(' • ')}`,
       });
+    }
+  }
+
+  if (sigGens.length > 0 && !onlyPassiveTicks && actor.currentHp > 0) {
+    const sigIcon = tierEmoji('cuu_cuc', icon);
+    const peerDamp = (!exempt && g.hasEnemyPeerOrHigher) ? 0.35 : 1.0;
+    for (const sg of sigGens) {
+      const p = sg.params || {};
+      const tags = fastMode ? null : [];
+      if (sg.axis === 'sanctuary') {
+        if (Number(p.turnShieldPct || 0) > 0) {
+          const sh = addShield(actor, Math.floor(actor.maxHp * Number(p.turnShieldPct) * peerDamp * (g.lowerShieldMult ?? 1)));
+          if (sh > 0 && tags) tags.push(`Khiên Trấn +${sh.toLocaleString('vi-VN')}`);
+        }
+        if (Number(p.turnHealPct || 0) > 0) {
+          const hl = applyHeal(actor, Math.floor(actor.maxHp * Number(p.turnHealPct) * peerDamp * (g.lowerHealMult ?? 1)));
+          if (hl > 0 && tags) tags.push(`Hồi Trấn +${hl.toLocaleString('vi-VN')} HP`);
+        }
+      } else if (sg.axis === 'cadence') {
+        if (Number(p.veinEvery2Turns || 0) > 0 && tNum % 2 === 0) {
+          const domSide = actor.domainRuntime?.side;
+          if (domSide && domSide.hasDomain && !domSide.indestructible && domSide.energy > 0) {
+            const addVein = Number(p.veinEvery2Turns);
+            domSide.energy += addVein;
+            domSide.maxEnergy = Math.max(domSide.maxEnergy || 0, domSide.energy);
+            if (actor.domainRuntime?.own) {
+              actor.domainRuntime.own.energy = domSide.energy;
+              actor.domainRuntime.own.maxEnergy = domSide.maxEnergy;
+            }
+            if (tags) tags.push(`+${addVein} Linh Mạch`);
+          }
+        }
+        if (Number(p.ultCdReduce || 0) > 0 && tNum % 3 === 0 && actor.state?.ultimate?.cooldown > 0) {
+          actor.state.ultimate.cooldown = Math.max(0, actor.state.ultimate.cooldown - Number(p.ultCdReduce));
+          if (tags) tags.push(`-${p.ultCdReduce}h CD Tuyệt Kỹ`);
+        }
+        if (Number(p.spdPulsePct || 0) > 0 && !g.flags[`sigSpdApplied_${sg.id}`]) {
+          const addSpd = Math.floor(Number(actor.baseSpd || actor.spd || 100) * Number(p.spdPulsePct) * peerDamp);
+          if (addSpd > 0) {
+            actor.spd = Number(actor.spd || 0) + addSpd;
+            g.flags[`sigSpdApplied_${sg.id}`] = true;
+            if (tags) tags.push(`+${Math.round(Number(p.spdPulsePct) * peerDamp * 100)}% SPD Trấn`);
+          }
+        }
+      }
+      if (!fastMode && tags && tags.length > 0) {
+        events.push({
+          actor: actor.id,
+          action: 'genesis_turn_start',
+          skill: `${sigIcon} **[${sg.name}]** ${tags.join(' • ')}`,
+        });
+      }
     }
   }
 
@@ -2908,6 +2984,48 @@ export function triggerGenesisPreAttack(actor, target, hitCtx = {}, rng = Math.r
     });
     skill.onPreAttack(ctx, hitCtx);
   }
+
+  // Stage-3 Signature Weapon Axis (Offensive / Execution Law Mutation)
+  const sigWeaponGens = getCombatantSignatureGenesisList(actor).filter((sg) => sg.axis === 'offensive');
+  if (sigWeaponGens.length > 0) {
+    const exempt = isGenesisExemptBattle(actor, target, opts);
+    const isPeer = !exempt && getTierRank(target) >= 5;
+    const offDamp = isPeer ? 0.18 : 1.0;
+    for (const sg of sigWeaponGens) {
+      const p = sg.params || {};
+      if (Number(p.shieldErodePct || 0) > 0 && Number(target.shield || 0) > 0) {
+        const cut = Math.floor(Number(target.shield) * Number(p.shieldErodePct) * offDamp);
+        if (cut > 0) target.shield = Math.max(0, Number(target.shield) - cut);
+      }
+      if (Number(p.dmgMult || 0) > 0) {
+        const allowBonus = !p.lowHpThreshold || (target.maxHp > 0 && (target.currentHp / target.maxHp) <= Number(p.lowHpThreshold));
+        if (allowBonus) {
+          const boost = Number(p.dmgMult) * (isPeer ? 0.35 : 1.0);
+          hitCtx.dmgMult = Number(hitCtx.dmgMult || 1.0) * (1 + boost);
+          if (notes) notes.push(`${sg.name} (+${Math.round(boost * 100)}% ST)`);
+        }
+      }
+      if (Number(p.trueAtkPct || 0) > 0) {
+        const bonusTrue = Math.floor(Number(actor.atk || 0) * Number(p.trueAtkPct) * offDamp);
+        if (bonusTrue > 0) {
+          hitCtx.bonusTrueDamage = Number(hitCtx.bonusTrueDamage || 0) + bonusTrue;
+        }
+      }
+      if (Number(p.defScaleTruePct || 0) > 0) {
+        const bonusTrue = Math.floor(Number(actor.def || 0) * Number(p.defScaleTruePct) * offDamp);
+        if (bonusTrue > 0) {
+          hitCtx.bonusTrueDamage = Number(hitCtx.bonusTrueDamage || 0) + bonusTrue;
+        }
+      }
+      if (Number(p.shieldToTruePct || 0) > 0 && Number(actor.shield || 0) > 0) {
+        const bonusTrue = Math.min(Math.floor(actor.maxHp * 0.15), Math.floor(Number(actor.shield) * Number(p.shieldToTruePct) * offDamp));
+        if (bonusTrue > 0) {
+          hitCtx.bonusTrueDamage = Number(hitCtx.bonusTrueDamage || 0) + bonusTrue;
+        }
+      }
+    }
+  }
+
   if (notes && notes.length > 0) {
     hitCtx.notes = notes;
   }
@@ -2947,6 +3065,28 @@ export function triggerGenesisReceiveDamage(target, attacker, dmgCtx = {}, rng =
       });
     }
   }
+
+  // Stage-3 Signature Gem Axis (Sanctuary / Ward Law Mutation)
+  const sigGemGens = getCombatantSignatureGenesisList(target).filter((sg) => sg.axis === 'sanctuary');
+  if (sigGemGens.length > 0 && !(attacker && isLaw2Superior(attacker, target, opts) && turnNumber >= 6)) {
+    const exempt = isGenesisExemptBattle(target, attacker, opts);
+    const selfDamp = (!exempt && attacker && getTierRank(attacker) >= 5) ? 0.35 : 1.0;
+    const sigIcon = tierEmoji('cuu_cuc', icon);
+    for (const sg of sigGemGens) {
+      const cutPct = Math.min(0.25, Number(sg.params?.wardDmgCutPct || 0) * selfDamp);
+      if (cutPct > 0 && Number(dmgCtx.damage || 0) > 0) {
+        dmgCtx.damage = Math.max(1, Math.floor(Number(dmgCtx.damage) * (1 - cutPct)));
+        if (!fastMode) {
+          events.push({
+            actor: target.id,
+            action: 'genesis_defend',
+            skill: `${sigIcon} ${sg.name} (-${Math.round(cutPct * 100)}% ST)`,
+          });
+        }
+      }
+    }
+  }
+
   if (!fastMode && events.length > 0) {
     dmgCtx.events = [...(dmgCtx.events || []), ...events];
   }
@@ -3342,4 +3482,32 @@ export function isLaw2ImmortalitySuppressed(victim, attacker, turnNumber = 1, op
   if (victim?.state?.genesis?.soulSeveredTurns > 0) return true;
   if (!attacker) return false;
   return isLaw2Superior(attacker, victim, opts) && Number(turnNumber || 1) >= 6;
+}
+
+/**
+ * Trả về danh sách Thần Kỹ Sáng Thế 3 Trục của các Cứu Cực Trấn Bảo Dạng 3 đang hoạt động trên combatant.
+ * Bỏ qua hoàn toàn món Sai Chủ Nhân (Dormant Stage 0) hoặc Dạng 1 / Dạng 2.
+ */
+export function getSignatureRelicGenesisMeta(itemOrId, stage = 3, isDormant = false) {
+  return getSignatureRelicGenesisForStage(itemOrId, stage, isDormant);
+}
+
+export function getCombatantSignatureGenesisList(combatant) {
+  if (!combatant || combatant.state?.haxLockedTurns > 0) return [];
+  const eq = combatant.equipment;
+  if (!eq) return [];
+  const pt = String(combatant.petType || combatant.pet?.pet_type || '').trim();
+  const out = [];
+  for (const slot of ['weapon', 'gem', 'soul']) {
+    const piece = eq[slot];
+    if (!piece?.item_id) continue;
+    if (!piece.is_signature && !V26_SIGNATURE_BY_ID[piece.item_id]) continue;
+    const dormant = Boolean(piece.signature_dormant || (pt && isSignatureRelicDormantForPet(piece.item_id, pt)));
+    if (dormant) continue;
+    const stage = normalizeSignatureStage(piece.signature_stage || 1);
+    if (stage < 3) continue;
+    const meta = getSignatureRelicGenesisForStage(piece.item_id, stage, false);
+    if (meta) out.push(meta);
+  }
+  return out;
 }

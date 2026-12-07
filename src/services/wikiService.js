@@ -17,6 +17,12 @@ import {
   ALL_PET_EVOLUTIONS,
   FUYUMI_SUPREME_EVOLUTION,
   ALL_EQUIP_EVOLUTIONS,
+  SIGNATURE_STAGE_CONFIG,
+  normalizeSignatureStage,
+  getSignatureRelicAssetPath,
+  getSignatureRelicStageStats,
+  getSignatureRelicUltimateForStage,
+  getSignatureRelicGenesisForStage,
   ALL_V20_HON_NGUYEN_BY_PET,
   upgradeHonNguyenUltimateDef,
   RARITY_TIERS,
@@ -1428,21 +1434,38 @@ export async function getWikiItemDetail(itemId, options = {}) {
   }
 
   const item = EQUIPMENT_BY_ID[cleanId];
-  const evoData = ALL_EQUIP_EVOLUTIONS[item.item_id] || null;
-  const isEvoForm = Boolean(evoData && String(options.form || '').toLowerCase() === 'evo');
-  const dispRarityKey = isEvoForm ? 'evolved_supreme' : item.rarity_key;
-  const dispRarity = isEvoForm ? 'Tối Thượng Chân Thần' : item.rarity;
+  const isSignature = Boolean(item.is_signature);
+  const rawForm = String(options.form || '').toLowerCase();
+  const sigStage = isSignature
+    ? normalizeSignatureStage(options.stage ?? (rawForm === 's3' || rawForm === 'hn' ? 3 : rawForm === 's2' || rawForm === 'evo' ? 2 : 1))
+    : 0;
+  const evoData = !isSignature ? (ALL_EQUIP_EVOLUTIONS[item.item_id] || null) : null;
+  const isEvoForm = Boolean(evoData && rawForm === 'evo');
+  const sigStageStats = isSignature ? getSignatureRelicStageStats(item, sigStage, false) : null;
+  const sigUlt = isSignature && sigStage >= 2 ? getSignatureRelicUltimateForStage(item.item_id, sigStage, false) : null;
+  const sigGenesis = isSignature && sigStage >= 3 ? getSignatureRelicGenesisForStage(item.item_id, sigStage, false) : null;
+
+  const dispRarityKey = isSignature ? 'cuu_cuc' : (isEvoForm ? 'evolved_supreme' : item.rarity_key);
+  const dispRarity = isSignature
+    ? `Cứu Cực (${SIGNATURE_STAGE_CONFIG[sigStage]?.shortLabel || `Dạng ${sigStage}`})`
+    : (isEvoForm ? 'Tối Thượng Chân Thần' : item.rarity);
   const dispName = isEvoForm ? evoData.evolved_name : item.item_name;
-  const dispAtk = isEvoForm ? Math.round(Number(item.bonus_atk || 0) * Number(evoData.stat_mult?.atk || 1)) : item.bonus_atk;
-  const dispDef = isEvoForm ? Math.round(Number(item.bonus_def || 0) * Number(evoData.stat_mult?.def || 1)) : item.bonus_def;
-  const dispSpd = isEvoForm ? Math.round(Number(item.bonus_spd || 0) * Number(evoData.stat_mult?.spd || 1)) : item.bonus_spd;
-  const dispHp = isEvoForm ? Math.round(Number(item.bonus_hp || 0) * Number(evoData.stat_mult?.hp || 1)) : item.bonus_hp;
-  // Luôn bảo toàn Nội Tại Gốc (HAX) và đính kèm Ultimate Chân Thần riêng biệt (2-box parity)
+  const dispAtk = isSignature ? sigStageStats.bonus_atk : (isEvoForm ? Math.round(Number(item.bonus_atk || 0) * Number(evoData.stat_mult?.atk || 1)) : item.bonus_atk);
+  const dispDef = isSignature ? sigStageStats.bonus_def : (isEvoForm ? Math.round(Number(item.bonus_def || 0) * Number(evoData.stat_mult?.def || 1)) : item.bonus_def);
+  const dispSpd = isSignature ? sigStageStats.bonus_spd : (isEvoForm ? Math.round(Number(item.bonus_spd || 0) * Number(evoData.stat_mult?.spd || 1)) : item.bonus_spd);
+  const dispHp = isSignature ? sigStageStats.bonus_hp : (isEvoForm ? Math.round(Number(item.bonus_hp || 0) * Number(evoData.stat_mult?.hp || 1)) : item.bonus_hp);
+  // Luôn bảo toàn Nội Tại Gốc (HAX) và đính kèm Ultimate Chân Thần / Trấn Bảo + Thần Kỹ Sáng Thế (Dạng 3)
   const baseHaxSkill = item.hax_skill || null;
   const baseHaxDesc = item.hax_description || null;
-  const evoHaxSkill = isEvoForm && evoData ? (evoData.hax_skill || null) : null;
-  const evoHaxDesc = isEvoForm && evoData ? (evoData.hax_description || null) : null;
-  const dispAssetPath = isEvoForm && evoData.evo_image_file ? evoData.evo_image_file : (item.file || `items/${item.item_id}.png`);
+  const evoHaxSkill = isSignature
+    ? (sigUlt ? sigUlt.name : null)
+    : (isEvoForm && evoData ? (evoData.hax_skill || null) : null);
+  const evoHaxDesc = isSignature
+    ? (sigUlt ? sigUlt.description : null)
+    : (isEvoForm && evoData ? (evoData.hax_description || null) : null);
+  const dispAssetPath = isSignature
+    ? (getSignatureRelicAssetPath(item.item_id, sigStage) || item.file)
+    : (isEvoForm && evoData.evo_image_file ? evoData.evo_image_file : (item.file || `items/${item.item_id}.png`));
 
   const tier = RARITY_TIERS[dispRarityKey] || RARITY_TIERS[item.rarity_key] || RARITY_TIERS.common;
   const slotLabel = item.item_type === 'weapon' ? 'Vũ Khí' : item.item_type === 'gem' ? 'Bảo Ngọc' : 'Chiến Hồn';
@@ -1460,7 +1483,19 @@ export async function getWikiItemDetail(itemId, options = {}) {
   const descriptionLines = [
     `• **Mã ID:** \`${item.item_id}\` • **Trang bị:** \`/equip loai:item ma_id:${item.item_id}\``,
   ];
-  if (isEvoForm && evoData) {
+  if (isSignature) {
+    descriptionLines.push(`• ${tierEmoji('cuu_cuc')} **Chuyên Vũ Linh Thú:** **${item.owner_pet_name || item.signature_pet_type}** (\`${item.signature_pet_type}\`) • **${SIGNATURE_STAGE_CONFIG[sigStage]?.label || `Dạng ${sigStage}`}**`);
+    descriptionLines.push(`• **Chỉ số (${SIGNATURE_STAGE_CONFIG[sigStage]?.shortLabel}):** ${statParts.join(' • ')}`);
+    if (baseHaxSkill || baseHaxDesc) {
+      descriptionLines.push(`• **Nội Tại Dạng 1 (HAX):** **${baseHaxSkill || 'Nội Tại Trấn Bảo'}** — *${baseHaxDesc || ''}*`);
+    }
+    if (sigUlt) {
+      descriptionLines.push(`• ${tierEmoji('evolved_supreme')} **Tuyệt Kỹ Trấn Bảo (Dạng ${sigStage}):** **${sigUlt.name}** — *${sigUlt.description}*`);
+    }
+    if (sigGenesis) {
+      descriptionLines.push(`• ${tierEmoji('hon_nguyen')} **Thần Kỹ Sáng Thế (Dạng 3):** **${sigGenesis.name}** — *${sigGenesis.desc}*`);
+    }
+  } else if (isEvoForm && evoData) {
     descriptionLines.push(`• ${tierEmoji('evolved_supreme')} **Cảnh giới:** **Pháp Bảo Chân Thần** • ${statParts.join(' • ')}`);
     if (baseHaxSkill || baseHaxDesc) {
       descriptionLines.push(`• **Nội Tại Gốc (HAX):** **${baseHaxSkill || 'Nội Tại Gốc'}** — *${baseHaxDesc || ''}*`);
@@ -1489,7 +1524,9 @@ export async function getWikiItemDetail(itemId, options = {}) {
       rarity: dispRarity,
       display_rarity_key: dispRarityKey,
       is_evolved: isEvoForm,
-      requested_form: isEvoForm ? 'evo' : 'base',
+      signature_stage: isSignature ? sigStage : undefined,
+      genesis: sigGenesis ? { name: sigGenesis.name, desc: sigGenesis.desc, axis: sigGenesis.axis, id: sigGenesis.id } : null,
+      requested_form: isSignature ? `s${sigStage}` : (isEvoForm ? 'evo' : 'base'),
       bonus_atk: dispAtk,
       bonus_def: dispDef,
       bonus_spd: dispSpd,
