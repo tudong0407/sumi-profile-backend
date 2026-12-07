@@ -50,7 +50,7 @@ import {
   grantInventoryItemCapped,
   RESET_CARD_NAMES,
 } from '../data/v23ResetDropCatalog.js';
-import { V20_WEAPON_EVOLUTIONS } from '../data/v20ExpansionCatalog.js';
+import { ALL_EQUIP_EVOLUTIONS } from '../data/catalog.js';
 import {
   V14_EXPLORER_MAPS,
   V14_EXPLORER_MAP_BY_ID,
@@ -287,15 +287,16 @@ export function computeExplorerLoadoutPower(petRow, equipRows = [], domainRow = 
     if (!def) continue;
     eqBySlot[def.item_type] = def;
     const itemMult = getEnchantMultiplier(normalizeEnchantGrade(eq.enchant_grade || 'D'));
-    const isWeaponEvolved = Boolean(eq.is_evolved || eq.isEvolved);
-    const wEvo = isWeaponEvolved ? (V20_WEAPON_EVOLUTIONS[eq.item_id] || null) : null;
+    const isEquipEvolved = Boolean(eq.is_evolved || eq.isEvolved);
+    const wEvo = isEquipEvolved ? (ALL_EQUIP_EVOLUTIONS[eq.item_id] || null) : null;
     const wAtkMult = wEvo ? Number(wEvo.stat_mult?.atk || 1) : 1;
     const wDefMult = wEvo ? Number(wEvo.stat_mult?.def || 1) : 1;
     const wSpdMult = wEvo ? Number(wEvo.stat_mult?.spd || 1) : 1;
+    const wHpMult = wEvo ? Number(wEvo.stat_mult?.hp || 1) : 1;
     bonusAtk += Math.round((Number(def.bonus_atk) || 0) * wAtkMult * itemMult);
     bonusDef += Math.round((Number(def.bonus_def) || 0) * wDefMult * itemMult);
     bonusSpd += Math.round((Number(def.bonus_spd) || 0) * wSpdMult * itemMult);
-    bonusHp += Math.round((Number(def.bonus_hp) || 0) * itemMult);
+    bonusHp += Math.round((Number(def.bonus_hp) || 0) * wHpMult * itemMult);
   }
 
   const bonusPower = (bonusAtk * 3) + (bonusDef * 2) + (bonusSpd * 2) + Math.floor(bonusHp * 0.5);

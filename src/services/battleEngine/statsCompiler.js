@@ -10,6 +10,7 @@ import {
   V17_PET_EVOLUTIONS,
   FUYUMI_SUPREME_EVOLUTION,
   V20_WEAPON_EVOLUTIONS,
+  ALL_EQUIP_EVOLUTIONS,
   ALL_V20_HON_NGUYEN_BY_PET,
   upgradeHonNguyenUltimateDef,
   NHIEM_NHIEM_BOT_ID,
@@ -55,12 +56,13 @@ function enrichEquipItem(rawItem, slot) {
   const grade = normalizeEnchantGrade(rawItem.enchant_grade || 'D');
   const alreadyApplied = Boolean(rawItem.enchant_applied);
   const mult = alreadyApplied ? 1.0 : getEnchantMultiplier(grade);
-  const isWeaponEvolved = Boolean(rawItem.is_evolved || rawItem.isEvolved);
-  const weaponEvoEntry = isWeaponEvolved && rawItem.item_id ? (V20_WEAPON_EVOLUTIONS[rawItem.item_id] || null) : null;
+  const isEquipEvolved = Boolean(rawItem.is_evolved || rawItem.isEvolved);
+  const equipEvoEntry = isEquipEvolved && rawItem.item_id ? (ALL_EQUIP_EVOLUTIONS[rawItem.item_id] || null) : null;
   const evoAlreadyApplied = Boolean(rawItem.evo_stats_applied);
-  const wAtkMult = weaponEvoEntry && !evoAlreadyApplied ? Number(weaponEvoEntry.stat_mult?.atk || 1) : 1;
-  const wDefMult = weaponEvoEntry && !evoAlreadyApplied ? Number(weaponEvoEntry.stat_mult?.def || 1) : 1;
-  const wSpdMult = weaponEvoEntry && !evoAlreadyApplied ? Number(weaponEvoEntry.stat_mult?.spd || 1) : 1;
+  const wAtkMult = equipEvoEntry && !evoAlreadyApplied ? Number(equipEvoEntry.stat_mult?.atk || 1) : 1;
+  const wDefMult = equipEvoEntry && !evoAlreadyApplied ? Number(equipEvoEntry.stat_mult?.def || 1) : 1;
+  const wSpdMult = equipEvoEntry && !evoAlreadyApplied ? Number(equipEvoEntry.stat_mult?.spd || 1) : 1;
+  const wHpMult = equipEvoEntry && !evoAlreadyApplied ? Number(equipEvoEntry.stat_mult?.hp || 1) : 1;
 
   const merged = {
     ...(cat || {}),
@@ -69,20 +71,20 @@ function enrichEquipItem(rawItem, slot) {
     rarity_key: rawItem.rarity_key || cat?.rarity_key || 'common',
     enchant_grade: grade,
     enchant_applied: true,
-    is_evolved: isWeaponEvolved,
-    evo_stats_applied: Boolean(weaponEvoEntry || evoAlreadyApplied),
-    item_name: weaponEvoEntry ? weaponEvoEntry.evolved_name : (rawItem.item_name || cat?.item_name),
-    file: weaponEvoEntry?.evo_image_file || rawItem.file || cat?.file || null,
+    is_evolved: isEquipEvolved,
+    evo_stats_applied: Boolean(equipEvoEntry || evoAlreadyApplied),
+    item_name: equipEvoEntry ? equipEvoEntry.evolved_name : (rawItem.item_name || cat?.item_name),
+    file: equipEvoEntry?.evo_image_file || rawItem.file || cat?.file || null,
     hax_skill: cat?.hax_skill ?? rawItem.hax_skill ?? null,
     hax_description: cat?.hax_description ?? rawItem.hax_description ?? null,
-    evo_hax_skill: weaponEvoEntry?.hax_skill ?? rawItem.evo_hax_skill ?? null,
-    evo_hax_description: weaponEvoEntry?.hax_description ?? rawItem.evo_hax_description ?? null,
-    ...(weaponEvoEntry ? { display_rarity_key: 'evolved_supreme' } : {}),
+    evo_hax_skill: equipEvoEntry?.hax_skill ?? rawItem.evo_hax_skill ?? null,
+    evo_hax_description: equipEvoEntry?.hax_description ?? rawItem.evo_hax_description ?? null,
+    ...(equipEvoEntry ? { display_rarity_key: 'evolved_supreme' } : {}),
   };
   merged.bonus_atk = Math.round((Number(merged.bonus_atk) || 0) * wAtkMult * mult);
   merged.bonus_def = Math.round((Number(merged.bonus_def) || 0) * wDefMult * mult);
   merged.bonus_spd = Math.round((Number(merged.bonus_spd) || 0) * wSpdMult * mult);
-  merged.bonus_hp = Math.round((Number(merged.bonus_hp) || 0) * mult);
+  merged.bonus_hp = Math.round((Number(merged.bonus_hp) || 0) * wHpMult * mult);
   return merged;
 }
 

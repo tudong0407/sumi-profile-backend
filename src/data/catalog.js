@@ -50,8 +50,8 @@ import {
   V20_NEW_CHAN_THAN_WEAPONS,
   V20_NEW_EQUIPMENT,
   V20_EQUIP_HAX,
-  V20_WEAPON_EVOLUTIONS,
-  V20_EVOLVED_WEAPON_HAX,
+  V20_WEAPON_EVOLUTIONS as V20_WEAPON_EVOLUTIONS_RAW,
+  V20_EVOLVED_WEAPON_HAX as V20_EVOLVED_WEAPON_HAX_RAW,
   V20_DOMAINS,
   V20_DIVINE_SENSES,
   V20_DIVINE_REALMS,
@@ -62,6 +62,21 @@ import {
   V20_STONES,
   buildV20SpecialConsumables,
 } from './v20ExpansionCatalog.js';
+import {
+  V26_MYTHIC_WEAPONS,
+  V26_UNIQUE_WEAPONS,
+  V26_MYTHIC_GEMS,
+  V26_UNIQUE_GEMS,
+  V26_MYTHIC_SOULS,
+  V26_UNIQUE_SOULS,
+  V26_NEW_EQUIPMENT,
+  V26_EQUIP_HAX,
+  V26_NEW_WEAPON_EVOLUTIONS,
+  V26_EVOLVED_NEW_WEAPON_HAX,
+  V26_GEM_EVOLUTIONS,
+  V26_EVOLVED_GEM_HAX,
+  V26_EVOLVED_EQUIP_HAX,
+} from './v26ExpansionCatalog.js';
 import { buildShopPondFeedConsumables } from './v23FishPondCatalog.js';
 import {
   CHITON_ROLES,
@@ -90,6 +105,28 @@ export const ALL_PET_EVOLUTIONS = {
   ...V20_PET_EVOLUTIONS,
 };
 
+export const ALL_WEAPON_EVOLUTIONS = {
+  ...V20_WEAPON_EVOLUTIONS_RAW,
+  ...V26_NEW_WEAPON_EVOLUTIONS,
+};
+
+export const V20_WEAPON_EVOLUTIONS = ALL_WEAPON_EVOLUTIONS;
+
+export const ALL_EQUIP_EVOLUTIONS = {
+  ...ALL_WEAPON_EVOLUTIONS,
+  ...V26_GEM_EVOLUTIONS,
+};
+
+export const V20_EVOLVED_WEAPON_HAX = {
+  ...V20_EVOLVED_WEAPON_HAX_RAW,
+  ...V26_EVOLVED_NEW_WEAPON_HAX,
+};
+
+export const ALL_EVOLVED_EQUIP_HAX = {
+  ...V20_EVOLVED_WEAPON_HAX,
+  ...V26_EVOLVED_GEM_HAX,
+};
+
 export {
   V17_PET_EVOLUTIONS,
   FUYUMI_SUPREME_ULTIMATE,
@@ -105,8 +142,6 @@ export {
   V20_NEW_CHAN_THAN_WEAPONS,
   V20_NEW_EQUIPMENT,
   V20_EQUIP_HAX,
-  V20_WEAPON_EVOLUTIONS,
-  V20_EVOLVED_WEAPON_HAX,
   V20_DOMAINS,
   V20_DIVINE_SENSES,
   V20_DIVINE_REALMS,
@@ -115,6 +150,19 @@ export {
   ALL_V20_HON_NGUYEN_BY_PET,
   upgradeHonNguyenUltimateDef,
   V20_STONES,
+  V26_MYTHIC_WEAPONS,
+  V26_UNIQUE_WEAPONS,
+  V26_MYTHIC_GEMS,
+  V26_UNIQUE_GEMS,
+  V26_MYTHIC_SOULS,
+  V26_UNIQUE_SOULS,
+  V26_NEW_EQUIPMENT,
+  V26_EQUIP_HAX,
+  V26_NEW_WEAPON_EVOLUTIONS,
+  V26_EVOLVED_NEW_WEAPON_HAX,
+  V26_GEM_EVOLUTIONS,
+  V26_EVOLVED_GEM_HAX,
+  V26_EVOLVED_EQUIP_HAX,
 };
 
 export const FUYUMI_USER_ID = '757091869183311872';
@@ -241,6 +289,7 @@ export const MYTHIC_UNIQUE_ITEM_IDS = new Set([
   ...V13_NEW_EQUIPMENT.filter((it) => it.is_unique).map((it) => it.item_id),
   ...V17_NEW_EQUIPMENT.filter((it) => it.is_unique).map((it) => it.item_id),
   ...V20_NEW_EQUIPMENT.filter((it) => it.is_unique).map((it) => it.item_id),
+  ...V26_NEW_EQUIPMENT.filter((it) => it.is_unique).map((it) => it.item_id),
 ]);
 
 export const MYTHIC_UNIQUE_PET_TYPES = new Set([
@@ -354,6 +403,7 @@ export const EQUIPMENT_CATALOG = [
   ...V13_NEW_EQUIPMENT,
   ...V17_NEW_EQUIPMENT,
   ...V20_NEW_EQUIPMENT,
+  ...V26_NEW_EQUIPMENT,
 ].map((item) => ({
   ...item,
   is_unique: Boolean(item.is_unique || MYTHIC_UNIQUE_ITEM_IDS.has(item.item_id)),

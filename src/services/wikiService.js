@@ -17,6 +17,7 @@ import {
   ALL_PET_EVOLUTIONS,
   FUYUMI_SUPREME_EVOLUTION,
   V20_WEAPON_EVOLUTIONS,
+  ALL_EQUIP_EVOLUTIONS,
   ALL_V20_HON_NGUYEN_BY_PET,
   upgradeHonNguyenUltimateDef,
   RARITY_TIERS,
@@ -1428,7 +1429,7 @@ export async function getWikiItemDetail(itemId, options = {}) {
   }
 
   const item = EQUIPMENT_BY_ID[cleanId];
-  const evoData = V20_WEAPON_EVOLUTIONS[item.item_id] || null;
+  const evoData = ALL_EQUIP_EVOLUTIONS[item.item_id] || null;
   const isEvoForm = Boolean(evoData && String(options.form || '').toLowerCase() === 'evo');
   const dispRarityKey = isEvoForm ? 'evolved_supreme' : item.rarity_key;
   const dispRarity = isEvoForm ? 'Tối Thượng Chân Thần' : item.rarity;
@@ -1436,6 +1437,7 @@ export async function getWikiItemDetail(itemId, options = {}) {
   const dispAtk = isEvoForm ? Math.round(Number(item.bonus_atk || 0) * Number(evoData.stat_mult?.atk || 1)) : item.bonus_atk;
   const dispDef = isEvoForm ? Math.round(Number(item.bonus_def || 0) * Number(evoData.stat_mult?.def || 1)) : item.bonus_def;
   const dispSpd = isEvoForm ? Math.round(Number(item.bonus_spd || 0) * Number(evoData.stat_mult?.spd || 1)) : item.bonus_spd;
+  const dispHp = isEvoForm ? Math.round(Number(item.bonus_hp || 0) * Number(evoData.stat_mult?.hp || 1)) : item.bonus_hp;
   // Luôn bảo toàn Nội Tại Gốc (HAX) và đính kèm Ultimate Chân Thần riêng biệt (2-box parity)
   const baseHaxSkill = item.hax_skill || null;
   const baseHaxDesc = item.hax_description || null;
@@ -1453,7 +1455,7 @@ export async function getWikiItemDetail(itemId, options = {}) {
   if (dispAtk) statParts.push(`ATK ${dispAtk > 0 ? '+' : ''}${dispAtk}`);
   if (dispDef) statParts.push(`DEF ${dispDef > 0 ? '+' : ''}${dispDef}`);
   if (dispSpd) statParts.push(`SPD ${dispSpd > 0 ? '+' : ''}${dispSpd}`);
-  if (item.bonus_hp) statParts.push(`HP +${item.bonus_hp.toLocaleString('vi-VN')}`);
+  if (dispHp) statParts.push(`HP +${dispHp.toLocaleString('vi-VN')}`);
   if (item.bonus_crit) statParts.push(`CRIT +${item.bonus_crit}%`);
 
   const descriptionLines = [
@@ -1492,6 +1494,7 @@ export async function getWikiItemDetail(itemId, options = {}) {
       bonus_atk: dispAtk,
       bonus_def: dispDef,
       bonus_spd: dispSpd,
+      bonus_hp: dispHp,
       hax_skill: baseHaxSkill,
       hax_description: baseHaxDesc,
       base_hax_skill: baseHaxSkill,

@@ -4297,11 +4297,11 @@ app.post('/api/tienhoa/craft-crystal', requireBackendApiKey, requireUpdateAck, a
   }
 });
 
-// ==================== VER 2.0 TIẾN HÓA VŨ KHÍ & HỒN NGUYÊN & THÁP TẦNG 500 ====================
-app.post('/api/evolution/weapon', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+// ==================== VER 2.0 / 2.6 TIẾN HÓA VŨ KHÍ & BẢO NGỌC & HỒN NGUYÊN & THÁP TẦNG 500 ====================
+app.post(['/api/evolution/weapon', '/api/evolution/gem', '/api/evolution/equip'], requireBackendApiKey, requireUpdateAck, async (req, res) => {
   try {
     const body = req.body || {};
-    const itemRef = getCleanParam(body.itemId ?? body.weaponId ?? body.id);
+    const itemRef = getCleanParam(body.itemId ?? body.weaponId ?? body.gemId ?? body.id);
     const result = await evolveWeapon(body.userId, itemRef, {
       sacrificeItemId: getCleanParam(body.sacrificeItemId),
     });

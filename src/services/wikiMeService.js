@@ -62,7 +62,7 @@ import {
   ENCHANT_GRADE_ORDER,
   normalizeEnchantGrade,
   getEnchantMultiplier,
-  V20_WEAPON_EVOLUTIONS,
+  ALL_EQUIP_EVOLUTIONS,
   ALL_PET_EVOLUTIONS,
   FUYUMI_SUPREME_EVOLUTION,
   ALL_V20_HON_NGUYEN_BY_PET,
@@ -1698,7 +1698,7 @@ export function buildTowerAdvisor({
       const meta = EQUIPMENT_BY_ID[row.item_id] || {};
       const grade = normalizeEnchantGrade(row.enchant_grade || 'D');
       const isEvolved = Boolean(row.is_evolved);
-      const evoDef = isEvolved ? (V20_WEAPON_EVOLUTIONS[row.item_id] || null) : null;
+      const evoDef = isEvolved ? (ALL_EQUIP_EVOLUTIONS[row.item_id] || null) : null;
       const isUnique = Boolean(meta.is_unique);
       const rk = evoDef
         ? 'evolved_supreme'
@@ -2120,14 +2120,15 @@ function computeLivePowerScore({
     const cat = EQUIPMENT_BY_ID[rawItem.item_id] || {};
     const grade = normalizeEnchantGrade(rawItem.enchant_grade || 'D');
     const mult = rawItem.enchant_applied ? 1.0 : getEnchantMultiplier(grade);
-    const evo = rawItem.is_evolved ? (V20_WEAPON_EVOLUTIONS[rawItem.item_id] || null) : null;
+    const evo = rawItem.is_evolved ? (ALL_EQUIP_EVOLUTIONS[rawItem.item_id] || null) : null;
     const wAtkMult = evo && !rawItem.evo_stats_applied ? Number(evo.stat_mult?.atk || 1) : 1;
     const wDefMult = evo && !rawItem.evo_stats_applied ? Number(evo.stat_mult?.def || 1) : 1;
     const wSpdMult = evo && !rawItem.evo_stats_applied ? Number(evo.stat_mult?.spd || 1) : 1;
+    const wHpMult = evo && !rawItem.evo_stats_applied ? Number(evo.stat_mult?.hp || 1) : 1;
     const atk = Math.round(Number(rawItem.bonus_atk ?? cat.bonus_atk ?? 0) * wAtkMult * mult);
     const def = Math.round(Number(rawItem.bonus_def ?? cat.bonus_def ?? 0) * wDefMult * mult);
     const spd = Math.round(Number(rawItem.bonus_spd ?? cat.bonus_spd ?? 0) * wSpdMult * mult);
-    const hp = Math.round(Number(rawItem.bonus_hp ?? cat.bonus_hp ?? 0) * mult);
+    const hp = Math.round(Number(rawItem.bonus_hp ?? cat.bonus_hp ?? 0) * wHpMult * mult);
     bonusAtk += atk;
     bonusDef += def;
     bonusSpd += spd;

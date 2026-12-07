@@ -9,7 +9,7 @@ import {
   EQUIPMENT_BY_ID,
   ALL_PET_EVOLUTIONS,
   FUYUMI_SUPREME_EVOLUTION,
-  V20_WEAPON_EVOLUTIONS,
+  ALL_EQUIP_EVOLUTIONS,
   ALL_V20_HON_NGUYEN_BY_PET,
   upgradeHonNguyenUltimateDef,
   resolveEntityDisplayRarityKey,
@@ -859,15 +859,16 @@ export async function getProfileData(userId, overrides = {}) {
               const itemGrade = normalizeEnchantGrade(item.enchant_grade || 'D');
               const itemMult = getEnchantMultiplier(itemGrade);
               const evolvedRow = evolvedItemById.get(item.item_id) || null;
-              const isWeaponEvolved = Boolean(item.is_evolved || item.isEvolved || evolvedRow?.is_evolved);
-              const wEvo = isWeaponEvolved ? (V20_WEAPON_EVOLUTIONS[item.item_id] || null) : null;
+              const isEquipEvolved = Boolean(item.is_evolved || item.isEvolved || evolvedRow?.is_evolved);
+              const wEvo = isEquipEvolved ? (ALL_EQUIP_EVOLUTIONS[item.item_id] || null) : null;
               const wAtkMult = wEvo ? Number(wEvo.stat_mult?.atk || 1) : 1;
               const wDefMult = wEvo ? Number(wEvo.stat_mult?.def || 1) : 1;
               const wSpdMult = wEvo ? Number(wEvo.stat_mult?.spd || 1) : 1;
+              const wHpMult = wEvo ? Number(wEvo.stat_mult?.hp || 1) : 1;
               const effAtk = Math.round((Number(item.bonus_atk) || 0) * wAtkMult * itemMult);
               const effDef = Math.round((Number(item.bonus_def) || 0) * wDefMult * itemMult);
               const effSpd = Math.round((Number(item.bonus_spd) || 0) * wSpdMult * itemMult);
-              const effHp = Math.round((Number(item.bonus_hp) || 0) * itemMult);
+              const effHp = Math.round((Number(item.bonus_hp) || 0) * wHpMult * itemMult);
               const catEquip = EQUIPMENT_BY_ID[item.item_id] || null;
               equipment[slotKey] = {
                 item_id: item.item_id,
@@ -879,7 +880,7 @@ export async function getProfileData(userId, overrides = {}) {
                 rarity_key: catEquip?.rarity_key || normalizeRarityKey(item.rarity),
                 display_rarity_key: wEvo ? 'evolved_supreme' : undefined,
                 element: item.element,
-                is_evolved: isWeaponEvolved,
+                is_evolved: isEquipEvolved,
                 evolved_at: item.evolved_at || evolvedRow?.evolved_at || null,
                 evo_stats_applied: Boolean(wEvo),
                 enchant_grade: itemGrade,
@@ -896,7 +897,7 @@ export async function getProfileData(userId, overrides = {}) {
                 hax_description: catEquip?.hax_description || item.hax_description || null,
                 evo_hax_skill: wEvo?.hax_skill || null,
                 evo_hax_description: wEvo?.hax_description || null,
-                icon: item.icon || itemEmoji(item.item_id, slotKey === 'weapon' ? `${em('su_crossed_swords')}` : slotKey === 'gem' ? `${em('su_linhthach')}` : `${em('cuu_vi_hong_ho')}`, isWeaponEvolved),
+                icon: item.icon || itemEmoji(item.item_id, slotKey === 'weapon' ? `${em('su_crossed_swords')}` : slotKey === 'gem' ? `${em('su_linhthach')}` : `${em('cuu_vi_hong_ho')}`, isEquipEvolved),
               };
               bonusAtk += effAtk;
               bonusDef += effDef;

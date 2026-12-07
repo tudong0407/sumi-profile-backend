@@ -17,7 +17,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import * as cat from '../../src/data/catalog.js';
-import { V13_PET_HAX, V13_EQUIP_HAX, V20_EVOLVED_WEAPON_HAX } from '../../src/services/battleEngine/v13HaxRegistry.js';
+import { V13_PET_HAX, V13_EQUIP_HAX, V20_EVOLVED_WEAPON_HAX, ALL_EVOLVED_EQUIP_HAX } from '../../src/services/battleEngine/v13HaxRegistry.js';
 import { createInitialCombatState, compileCombatant } from '../../src/services/battleEngine/statsCompiler.js';
 import { DOMAIN_MODIFIER_KEYS } from '../../src/services/battleEngine/domainEngine.js';
 import {
@@ -104,9 +104,9 @@ function makeUnit(overrides = {}) {
   return { ...base, ...overrides, state: { ...st, ...(overrides.state || {}) } };
 }
 
-test('1. 100% Pet (231) & Equipment (304) IDs are wired in V13/V20 registry or engine code', () => {
+test('1. 100% Pet (231) & Equipment (334) IDs are wired in V13/V20/V26 registry or engine code', () => {
   assert.equal(cat.PET_CATALOG.length, 231, 'Expected 231 pets in PET_CATALOG');
-  assert.equal(cat.EQUIPMENT_CATALOG.length, 304, 'Expected 304 items in EQUIPMENT_CATALOG');
+  assert.equal(cat.EQUIPMENT_CATALOG.length, 334, 'Expected 334 items in EQUIPMENT_CATALOG');
   const src = readEngineFiles();
   const allSrc = `${src.haxEngine}\n${src.statsCompiler}\n${src.domainEngine}\n${src.battleService}\n${src.teamBattleService}\n${src.ultimateEngine}\n${src.genesisEngine}`;
 
@@ -129,18 +129,18 @@ test('1. 100% Pet (231) & Equipment (304) IDs are wired in V13/V20 registry or e
   assert.deepEqual(missingEq, [], `Unwired equipment IDs: ${missingEq.join(', ')}`);
 });
 
-test('2. Zero unused keys in V13_PET_HAX, V13_EQUIP_HAX & V20_EVOLVED_WEAPON_HAX', () => {
+test('2. Zero unused keys in V13_PET_HAX, V13_EQUIP_HAX & ALL_EVOLVED_EQUIP_HAX', () => {
   const src = readEngineFiles();
   const allSrc = `${src.haxEngine}\n${src.statsCompiler}\n${src.domainEngine}\n${src.battleService}\n${src.teamBattleService}\n${src.ultimateEngine}\n${src.genesisEngine}`;
 
   const allKeys = new Set();
-  for (const entry of [...Object.values(V13_PET_HAX), ...Object.values(V13_EQUIP_HAX), ...Object.values(V20_EVOLVED_WEAPON_HAX)]) {
+  for (const entry of [...Object.values(V13_PET_HAX), ...Object.values(V13_EQUIP_HAX), ...Object.values(V20_EVOLVED_WEAPON_HAX), ...Object.values(ALL_EVOLVED_EQUIP_HAX)]) {
     for (const k of Object.keys(entry)) {
       if (k !== 'label') allKeys.add(k);
     }
   }
   const unused = [...allKeys].filter((k) => !new RegExp(`\\b${k}\\b`).test(allSrc));
-  assert.deepEqual(unused, [], `Unused V13/V20 registry keys: ${unused.join(', ')}`);
+  assert.deepEqual(unused, [], `Unused V13/V20/V26 registry keys: ${unused.join(', ')}`);
 });
 
 test('3. Domain equipment synergy bonuses match catalog descriptions', () => {
@@ -798,6 +798,15 @@ test('9. Weapon Evolution parity (V20_WEAPON_EVOLUTIONS & V20_EVOLVED_WEAPON_HAX
   }
   for (const haxWid of Object.keys(V20_EVOLVED_WEAPON_HAX)) {
     assert.ok(V20_WEAPON_EVOLUTIONS[haxWid], `Dead key ${haxWid} in V20_EVOLVED_WEAPON_HAX`);
+  }
+  const allEvoIds = Object.keys(cat.ALL_EQUIP_EVOLUTIONS);
+  assert.equal(allEvoIds.length, 60, 'ALL_EQUIP_EVOLUTIONS must contain 60 evolved equipment items (35 weapons + 25 gems)');
+  for (const eid of allEvoIds) {
+    assert.ok(cat.EQUIPMENT_BY_ID[eid], `Evolved equip base ${eid} missing from EQUIPMENT_BY_ID`);
+    assert.ok(ALL_EVOLVED_EQUIP_HAX[eid], `Evolved equip HAX ${eid} missing from ALL_EVOLVED_EQUIP_HAX`);
+  }
+  for (const haxEid of Object.keys(ALL_EVOLVED_EQUIP_HAX)) {
+    assert.ok(cat.ALL_EQUIP_EVOLUTIONS[haxEid], `Dead key ${haxEid} in ALL_EVOLVED_EQUIP_HAX`);
   }
   const baseUnit = await compileCombatant({
     user_id: 'wev_base',

@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { AVATAR_FRAME_BY_ID, V20_WEAPON_EVOLUTIONS } from '../data/catalog.js';
+import { AVATAR_FRAME_BY_ID, ALL_EQUIP_EVOLUTIONS } from '../data/catalog.js';
 import { getRuntimeConfig } from '../services/runtimeConfigService.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -199,7 +199,7 @@ export function resolveEquipItemAsset(piece) {
   const id = String(piece.item_id || piece.id || '').trim();
   const isEvolved = Boolean(piece.is_evolved || piece.isEvolved);
   if (isEvolved && id) {
-    const evoMeta = V20_WEAPON_EVOLUTIONS?.[id];
+    const evoMeta = ALL_EQUIP_EVOLUTIONS?.[id];
     if (evoMeta?.evo_image_file && resolveAssetPath(evoMeta.evo_image_file)) {
       return evoMeta.evo_image_file;
     }

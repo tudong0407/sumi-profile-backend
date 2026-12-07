@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import * as cat from '../src/data/catalog.js';
 import {
-  V20_WEAPON_EVOLUTIONS,
+  ALL_EQUIP_EVOLUTIONS,
   ALL_V20_HON_NGUYEN_BY_PET,
   upgradeHonNguyenUltimateDef,
 } from '../src/data/v20ExpansionCatalog.js';
@@ -467,7 +467,7 @@ function buildEquipmentData(resolveR2) {
     );
     if (!imageUrl) missingAssets.push(`equipBase:${e.item_id}`);
 
-    const evRaw = V20_WEAPON_EVOLUTIONS?.[e.item_id] || null;
+    const evRaw = ALL_EQUIP_EVOLUTIONS?.[e.item_id] || null;
     let evo = null;
     if (evRaw) {
       const evoImg = resolveR2(
@@ -484,11 +484,12 @@ function buildEquipmentData(resolveR2) {
           atk: Number(m.atk || 1),
           def: Number(m.def || 1),
           spd: Number(m.spd || 1),
+          hp: Number(m.hp || 1),
         },
         bonus_atk: Math.round(Number(e.bonus_atk || 0) * Number(m.atk || 1)),
         bonus_def: Math.round(Number(e.bonus_def || 0) * Number(m.def || 1)),
         bonus_spd: Math.round(Number(e.bonus_spd || 0) * Number(m.spd || 1)),
-        bonus_hp: Number(e.bonus_hp || 0),
+        bonus_hp: Math.round(Number(e.bonus_hp || 0) * Number(m.hp || 1)),
         bonus_crit: Number(e.bonus_crit || 0),
         hax_skill: evRaw.hax_skill || null,
         hax_description: evRaw.hax_description || '',

@@ -35,6 +35,7 @@ import {
   FUYUMI_SUPREME_EVOLUTION,
   ALL_V20_HON_NGUYEN_BY_PET,
   V20_WEAPON_EVOLUTIONS,
+  ALL_EQUIP_EVOLUTIONS,
 } from '../data/catalog.js';
 import {
   resolveMythicPetOwner,
@@ -184,11 +185,20 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
   }
   let matchedByEvolvedItemName = false;
   if (!hasExactMatch()) {
-    matchedItem = EQUIPMENT_CATALOG.find((i) => normText(i.item_name) === qNorm)
-      || EQUIPMENT_CATALOG.find((i) => normText(i.item_name).includes(qNorm) || i.item_id.toLowerCase().includes(qLower));
+    if (qLower.endsWith('_evo')) {
+      const baseItemId = qLower.slice(0, -4);
+      if (ALL_EQUIP_EVOLUTIONS[baseItemId] && EQUIPMENT_BY_ID[baseItemId]) {
+        matchedItem = EQUIPMENT_BY_ID[baseItemId];
+        matchedByEvolvedItemName = true;
+      }
+    }
     if (!matchedItem) {
-      const hitItemEvo = Object.entries(V20_WEAPON_EVOLUTIONS).find(([, ev]) => normText(ev.evolved_name) === qNorm)
-        || Object.entries(V20_WEAPON_EVOLUTIONS).find(([, ev]) => normText(ev.evolved_name).includes(qNorm));
+      matchedItem = EQUIPMENT_CATALOG.find((i) => normText(i.item_name) === qNorm)
+        || EQUIPMENT_CATALOG.find((i) => normText(i.item_name).includes(qNorm) || i.item_id.toLowerCase().includes(qLower));
+    }
+    if (!matchedItem) {
+      const hitItemEvo = Object.entries(ALL_EQUIP_EVOLUTIONS).find(([, ev]) => normText(ev.evolved_name) === qNorm)
+        || Object.entries(ALL_EQUIP_EVOLUTIONS).find(([, ev]) => normText(ev.evolved_name).includes(qNorm));
       if (hitItemEvo) {
         matchedItem = EQUIPMENT_BY_ID[hitItemEvo[0]] || null;
         if (matchedItem) matchedByEvolvedItemName = true;
@@ -385,7 +395,7 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
 
   if (matchedItem) {
     const it = matchedItem;
-    const itemEvoMeta = V20_WEAPON_EVOLUTIONS[it.item_id] || null;
+    const itemEvoMeta = ALL_EQUIP_EVOLUTIONS[it.item_id] || null;
     const reqItemForm = String(form || '').trim().toLowerCase();
     const canToggleItem = Boolean(itemEvoMeta);
     const activeItemForm = canToggleItem && (reqItemForm === 'evo' || (!reqItemForm && matchedByEvolvedItemName)) ? 'evo' : 'base';
@@ -406,11 +416,12 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
       const dispAtk = isItemEvo ? Math.round(Number(it.bonus_atk || 0) * Number(itemEvoMeta.stat_mult?.atk || 1)) : Number(it.bonus_atk || 0);
       const dispDef = isItemEvo ? Math.round(Number(it.bonus_def || 0) * Number(itemEvoMeta.stat_mult?.def || 1)) : Number(it.bonus_def || 0);
       const dispSpd = isItemEvo ? Math.round(Number(it.bonus_spd || 0) * Number(itemEvoMeta.stat_mult?.spd || 1)) : Number(it.bonus_spd || 0);
+      const dispHp = isItemEvo ? Math.round(Number(it.bonus_hp || 0) * Number(itemEvoMeta.stat_mult?.hp || 1)) : Number(it.bonus_hp || 0);
       const statParts = [
         dispAtk ? `ATK+${dispAtk}` : '',
         dispDef ? `DEF+${dispDef}` : '',
         dispSpd ? `SPD${dispSpd > 0 ? '+' : ''}${dispSpd}` : '',
-        it.bonus_hp ? `HP+${it.bonus_hp.toLocaleString('vi-VN')}` : '',
+        dispHp ? `HP+${dispHp.toLocaleString('vi-VN')}` : '',
         it.bonus_crit ? `CRIT+${it.bonus_crit}%` : '',
       ].filter(Boolean).join(' • ');
 

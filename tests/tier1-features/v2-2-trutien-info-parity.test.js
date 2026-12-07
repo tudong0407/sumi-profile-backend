@@ -360,9 +360,9 @@ test('3. /info multi-form precomputation + 2-Box weapon parity + HN Genesis line
   assert.ok(info.forms.evo.description.includes('Nội Tại Gốc (HAX):'));
   assert.ok(info.forms.evo.description.includes('Ultimate Chân Thần:'));
 
-  // All 30 evolved weapons preserve Base HAX + Evo HAX in both /info and /wiki
+  // All 35 evolved weapons preserve Base HAX + Evo HAX in both /info and /wiki
   const evoIds = Object.keys(V20_WEAPON_EVOLUTIONS);
-  assert.equal(evoIds.length, 30, 'Expected 30 evolved weapons');
+  assert.equal(evoIds.length, 35, 'Expected 35 evolved weapons');
   for (const wid of evoIds) {
     const baseItem = EQUIPMENT_BY_ID[wid];
     const evoDef = V20_WEAPON_EVOLUTIONS[wid];

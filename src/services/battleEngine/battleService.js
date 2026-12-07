@@ -12,7 +12,7 @@ import {
   DIVINE_REALM_BY_ID,
   ALL_PET_EVOLUTIONS,
   FUYUMI_SUPREME_EVOLUTION,
-  V20_WEAPON_EVOLUTIONS,
+  ALL_EQUIP_EVOLUTIONS,
   upgradeHonNguyenUltimateDef,
 } from '../../data/catalog.js';
 import { em, tierEmoji, petEmoji, itemEmoji, domainEmoji, domainElementEmoji, senseEmoji, realmEmojiById, uiEm } from '../../config/emojiHelper.js';
@@ -477,7 +477,7 @@ function buildStructuredUnitForWeb(c, initHp, domSummarySide = null) {
     const itemId = rawItem.item_id || '';
     const cat = itemId ? (EQUIPMENT_BY_ID[itemId] || rawItem) : rawItem;
     const isEvo = Boolean(rawItem.is_evolved || rawItem.isEvolved);
-    const wEvo = isEvo && (itemId || cat.item_id) ? (V20_WEAPON_EVOLUTIONS[itemId || cat.item_id] || null) : null;
+    const wEvo = isEvo && (itemId || cat.item_id) ? (ALL_EQUIP_EVOLUTIONS[itemId || cat.item_id] || null) : null;
     return {
       slotLabel,
       iconTag: itemEmoji(itemId || cat.item_id, fallbackIcon, isEvo),

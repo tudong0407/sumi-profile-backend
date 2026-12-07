@@ -17,6 +17,7 @@ import {
   FUYUMI_SUPREME_EVOLUTION,
   ALL_V20_HON_NGUYEN_BY_PET,
   V20_WEAPON_EVOLUTIONS,
+  ALL_EQUIP_EVOLUTIONS,
   PUBLIC_BASE_URL,
   SHOP_EQUIPMENT,
   SHOP_PETS,
@@ -496,12 +497,12 @@ export async function getInventory(userId, options = {}) {
     const catMeta = EQUIPMENT_BY_ID[row.item_id] || {};
     const grade = normalizeEnchantGrade(row.enchant_grade || 'D');
     const evolvedRow = evolvedItemMap.get(row.item_id) || null;
-    const isEvoWeapon = Boolean((row.is_evolved || evolvedRow?.is_evolved) && V20_WEAPON_EVOLUTIONS[row.item_id]);
-    const wEvo = isEvoWeapon ? V20_WEAPON_EVOLUTIONS[row.item_id] : null;
+    const isEvoEquip = Boolean((row.is_evolved || evolvedRow?.is_evolved) && ALL_EQUIP_EVOLUTIONS[row.item_id]);
+    const wEvo = isEvoEquip ? ALL_EQUIP_EVOLUTIONS[row.item_id] : null;
     return {
       ...row,
       ...catMeta,
-      is_evolved: isEvoWeapon,
+      is_evolved: isEvoEquip,
       evolved_at: row.evolved_at || evolvedRow?.evolved_at || null,
       ...(wEvo ? {
         item_name: wEvo.evolved_name,
@@ -514,8 +515,8 @@ export async function getInventory(userId, options = {}) {
       } : {}),
       enchant_grade: grade,
       grade_icon: gradeEmoji(grade),
-      icon: itemEmoji(row.item_id, em('su_crossed_swords'), isEvoWeapon),
-      tier_icon: tierEmoji(isEvoWeapon ? 'evolved_supreme' : (catMeta.rarity_key || 'common')),
+      icon: itemEmoji(row.item_id, em('su_crossed_swords'), isEvoEquip),
+      tier_icon: tierEmoji(isEvoEquip ? 'evolved_supreme' : (catMeta.rarity_key || 'common')),
     };
   });
 
@@ -724,7 +725,7 @@ export async function getUserEquipment(userId, options = {}) {
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
 
-  const { user } = await ensureUserInitialized(cleanId, {
+  const { user } = await ensureUserInitializedWithClient(supabase, cleanId, {
     username: pickCleanDisplayValue(options.username, options.fallbackUsername),
     avatarUrl: pickCleanDisplayValue(options.avatarUrl),
   });
@@ -751,9 +752,9 @@ export async function getUserEquipment(userId, options = {}) {
   let list = (rows || []).map((row) => {
     const meta = EQUIPMENT_BY_ID[row.item_id] || {};
     const grade = normalizeEnchantGrade(row.enchant_grade || 'D');
-    const wEvo = row.is_evolved ? (V20_WEAPON_EVOLUTIONS[row.item_id] || null) : null;
-    const isEvoWeapon = Boolean(wEvo);
-    const dispRarityKey = isEvoWeapon ? 'evolved_supreme' : (meta.rarity_key || 'common');
+    const wEvo = row.is_evolved ? (ALL_EQUIP_EVOLUTIONS[row.item_id] || null) : null;
+    const isEvoEquip = Boolean(wEvo);
+    const dispRarityKey = isEvoEquip ? 'evolved_supreme' : (meta.rarity_key || 'common');
     const isEq = Boolean(row.equipped_to_pet || row.slot);
     const mappedSlots = loadoutUsage?.getItemSlots(row.item_id) || [];
     const loadoutSlots = mappedSlots.length > 0 ? mappedSlots : (isEq && !hasActiveLoadoutRow ? [activeSlotFallback] : []);
@@ -761,21 +762,21 @@ export async function getUserEquipment(userId, options = {}) {
       ...row,
       item_name: wEvo?.evolved_name || meta.item_name || row.item_id,
       item_type: meta.item_type || row.slot || 'weapon',
-      rarity: isEvoWeapon ? 'Tối Thượng Chân Thần' : (meta.rarity || 'Phàm Phẩm'),
+      rarity: isEvoEquip ? 'Tối Thượng Chân Thần' : (meta.rarity || 'Phàm Phẩm'),
       rarity_key: dispRarityKey,
-      is_evolved: isEvoWeapon,
+      is_evolved: isEvoEquip,
       element: meta.element || 'Kim',
       enchant_grade: grade,
       enchant_bonus_pct: getEnchantBonusPct(grade),
       grade_icon: gradeEmoji(grade),
-      bonus_atk: isEvoWeapon ? Math.round((meta.bonus_atk || 0) * Number(wEvo.stat_mult?.atk || 1)) : (meta.bonus_atk || 0),
-      bonus_def: isEvoWeapon ? Math.round((meta.bonus_def || 0) * Number(wEvo.stat_mult?.def || 1)) : (meta.bonus_def || 0),
-      bonus_spd: isEvoWeapon ? Math.round((meta.bonus_spd || 0) * Number(wEvo.stat_mult?.spd || 1)) : (meta.bonus_spd || 0),
-      bonus_hp: meta.bonus_hp || 0,
+      bonus_atk: isEvoEquip ? Math.round((meta.bonus_atk || 0) * Number(wEvo.stat_mult?.atk || 1)) : (meta.bonus_atk || 0),
+      bonus_def: isEvoEquip ? Math.round((meta.bonus_def || 0) * Number(wEvo.stat_mult?.def || 1)) : (meta.bonus_def || 0),
+      bonus_spd: isEvoEquip ? Math.round((meta.bonus_spd || 0) * Number(wEvo.stat_mult?.spd || 1)) : (meta.bonus_spd || 0),
+      bonus_hp: isEvoEquip ? Math.round((meta.bonus_hp || 0) * Number(wEvo.stat_mult?.hp || 1)) : (meta.bonus_hp || 0),
       is_equipped: isEq,
       loadout_slots: loadoutSlots,
       loadout_label: loadoutSlots.map((s) => `Bộ ${s}`).join(' • '),
-      icon: itemEmoji(row.item_id, em('su_crossed_swords'), isEvoWeapon),
+      icon: itemEmoji(row.item_id, em('su_crossed_swords'), isEvoEquip),
       tier_icon: tierEmoji(dispRarityKey),
     };
   });
@@ -867,7 +868,7 @@ export async function getUserPets(userId, options = {}) {
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID người dùng không hợp lệ.' };
   if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Supabase chưa sẵn sàng.' };
 
-  const { user } = await ensureUserInitialized(cleanId, {
+  const { user } = await ensureUserInitializedWithClient(supabase, cleanId, {
     username: pickCleanDisplayValue(options.username, options.fallbackUsername),
     avatarUrl: pickCleanDisplayValue(options.avatarUrl),
   });
