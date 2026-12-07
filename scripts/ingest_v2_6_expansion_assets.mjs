@@ -1,0 +1,573 @@
+/**
+ * scripts/ingest_v2_6_expansion_assets.mjs
+ *
+ * 1-Command Asset Ingestion Pipeline for SuMi Ver 2.5/2.6 Expansion (`658` Master Prompt Entries — Bước 2.5 Ready):
+ *  - Reads `SuMi_Ver2_5_All_Expansion_Prompts_Master.json` (658 entries).
+ *  - Matches generated source files in `--source <dir>` (`<id>.{png,jpg,jpeg,webp}`).
+ *  - Normalizes via `@napi-rs/canvas` (0 extra dependencies):
+ *      1) `hn_medallion` (`41` Hồn Nguyên Medallion Portrait Icons `*_hn`):
+ *         `512×512` RGBA WebP circular medallion cutout (`alpha <= 2 -> 0`, 4 corners `alpha == 0`),
+ *         copied to BOTH `assets/pets/<pet_type>_hon_nguyen_icon.webp` AND `assets/hon_nguyen_icons/<pet_type>_hn.webp`!
+ *      2) `frame` (`10` Hồn Nguyên Avatar Frames): `1000×1000` RGBA PNG (`assets/frames/...png`).
+ *      3) `background` (`10` Hồn Nguyên Backgrounds): `1344×768` WebP (`assets/backgrounds/...webp`).
+ *      4) `standard_sprite` (`597` sprites/relics/pháp tướng/linh nguyên):
+ *         `1254×1254` RGBA WebP, `~0.76` max fill (`953px` centered on transparent canvas),
+ *         pitch-black exterior flood cutout + `alpha <= 2 -> 0`, 4 corners `alpha == 0`.
+ *  - Optionally uploads/replaces Discord Application `916469360401453067` emojis via BotGhost CDP proxy
+ *    (`--upload-emojis`, checking `< 2,000` limit) and updates `src/config/custom_emojis.json`.
+ *
+ * Usage:
+ *   node scripts/ingest_v2_6_expansion_assets.mjs --dry-run
+ *   node scripts/ingest_v2_6_expansion_assets.mjs --source <dir> --dry-run
+ *   node scripts/ingest_v2_6_expansion_assets.mjs --source <dir> --apply
+ *   node scripts/ingest_v2_6_expansion_assets.mjs --source <dir> --apply --upload-emojis
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import WebSocket from 'ws';
+import { createCanvas, loadImage } from '@napi-rs/canvas';
+
+if (!globalThis.WebSocket) {
+  globalThis.WebSocket = WebSocket;
+}
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT = path.resolve(__dirname, '..');
+
+export const BOT_APP_ID = '916469360401453067';
+export const DISCORD_APP_EMOJI_HARD_LIMIT = 2000;
+export const DEFAULT_MASTER_JSON_PATH =
+  'C:\\Users\\Fuyumi-ASUSF16\\.gemini\\antigravity\\scratch\\Ver2_5_Expansion_Art_Prompt_Pack\\SuMi_Ver2_5_All_Expansion_Prompts_Master.json';
+export const DEFAULT_SOURCE_DIR =
+  'C:\\Users\\Fuyumi-ASUSF16\\.gemini\\antigravity\\scratch\\Ver2_5_Expansion_Art_Prompt_Pack\\generated_output';
+const CUSTOM_EMOJIS_PATH = path.join(ROOT, 'src', 'config', 'custom_emojis.json');
+
+const SUPPORTED_EXTS = ['.webp', '.png', '.jpg', '.jpeg'];
+
+export function classifyMasterEntry(entry) {
+  const id = String(entry?.id || '').trim();
+  const sub = String(entry?.sub_category || '').trim().toLowerCase();
+  const target = String(entry?.target_asset_path || '').trim().replace(/\\/g, '/');
+  const spec = String(entry?.canvas_spec || '').toLowerCase();
+
+  if (
+    sub === 'hon_nguyen_portrait_crest'
+    || id.endsWith('_hn')
+    || target.startsWith('assets/hon_nguyen_icons/')
+    || target.endsWith('_hon_nguyen_icon.webp')
+    || spec.includes('512x512')
+  ) {
+    return 'hn_medallion';
+  }
+  if (
+    sub === 'hon_nguyen_avatar_frame'
+    || target.startsWith('assets/frames/')
+    || spec.includes('1000x1000')
+  ) {
+    return 'frame';
+  }
+  if (
+    sub === 'hon_nguyen_background'
+    || target.startsWith('assets/backgrounds/')
+    || spec.includes('1344x768')
+  ) {
+    return 'background';
+  }
+  return 'standard_sprite';
+}
+
+export function resolveIngestionTargets(entry, repoRoot = ROOT) {
+  const kind = classifyMasterEntry(entry);
+  const rawTarget = String(entry?.target_asset_path || '').trim().replace(/^\/+/, '').replace(/\\/g, '/');
+  const relTargets = [];
+
+  if (kind === 'hn_medallion') {
+    const ownerPet = String(entry?.owner_pet_id || String(entry?.id || '').replace(/_hn$/, '')).trim();
+    const dualA = `assets/pets/${ownerPet}_hon_nguyen_icon.webp`;
+    const dualB = `assets/hon_nguyen_icons/${ownerPet}_hn.webp`;
+    relTargets.push(dualA, dualB);
+    if (rawTarget && !relTargets.includes(rawTarget)) {
+      relTargets.push(rawTarget);
+    }
+  } else if (rawTarget) {
+    relTargets.push(rawTarget);
+  }
+
+  return {
+    kind,
+    relTargets,
+    absTargets: relTargets.map((r) => path.resolve(repoRoot, r)),
+  };
+}
+
+function scanSourceFiles(sourceDir) {
+  const map = new Map();
+  if (!sourceDir || !fs.existsSync(sourceDir)) return map;
+
+  const walk = (dir) => {
+    for (const dirent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const abs = path.join(dir, dirent.name);
+      if (dirent.isDirectory()) {
+        walk(abs);
+        continue;
+      }
+      const ext = path.extname(dirent.name).toLowerCase();
+      if (!SUPPORTED_EXTS.includes(ext)) continue;
+      const stem = path.basename(dirent.name, ext);
+      const prev = map.get(stem);
+      if (!prev || SUPPORTED_EXTS.indexOf(ext) < SUPPORTED_EXTS.indexOf(path.extname(prev).toLowerCase())) {
+        map.set(stem, abs);
+      }
+    }
+  };
+  walk(sourceDir);
+  return map;
+}
+
+export function planAssetIngestion({
+  masterPath = DEFAULT_MASTER_JSON_PATH,
+  sourceDir = DEFAULT_SOURCE_DIR,
+  repoRoot = ROOT,
+} = {}) {
+  if (!fs.existsSync(masterPath)) {
+    throw new Error(`Master prompt JSON not found: ${masterPath}`);
+  }
+  const master = JSON.parse(fs.readFileSync(masterPath, 'utf8'));
+  const items = Array.isArray(master?.items) ? master.items : [];
+  const sourceFiles = scanSourceFiles(sourceDir);
+
+  const matched = [];
+  const missingIds = [];
+  const countsByKind = { hn_medallion: 0, frame: 0, background: 0, standard_sprite: 0 };
+
+  for (const entry of items) {
+    const id = String(entry?.id || '').trim();
+    if (!id) continue;
+    const { kind, relTargets, absTargets } = resolveIngestionTargets(entry, repoRoot);
+    countsByKind[kind] = (countsByKind[kind] || 0) + 1;
+    const srcFile = sourceFiles.get(id) || null;
+    if (srcFile) {
+      matched.push({
+        id,
+        kind,
+        emoji_key: entry.emoji_key || null,
+        owner_pet_id: entry.owner_pet_id || null,
+        sourcePath: srcFile,
+        relTargets,
+        absTargets,
+      });
+    } else {
+      missingIds.push(id);
+    }
+  }
+
+  return {
+    masterPath,
+    sourceDir,
+    totalEntries: items.length,
+    countsByKind,
+    matchedCount: matched.length,
+    missingCount: missingIds.length,
+    matched,
+    missingIds,
+  };
+}
+
+/**
+ * Flood-fills exterior near-black pixels from image edges to alpha=0 for opaque black-backdrop AI renders,
+ * clamps alpha <= 2 -> 0, and guarantees all 4 corners have alpha === 0.
+ */
+function stripPitchBlackExterior(imgData, width, height, blackThreshold = 14) {
+  const data = imgData.data;
+  const visited = new Uint8Array(width * height);
+  const queue = [];
+
+  const isNearBlackOrTransparent = (idx) => {
+    const p = idx * 4;
+    const a = data[p + 3];
+    if (a <= 2) return true;
+    return data[p] <= blackThreshold && data[p + 1] <= blackThreshold && data[p + 2] <= blackThreshold;
+  };
+
+  const enqueue = (x, y) => {
+    if (x < 0 || y < 0 || x >= width || y >= height) return;
+    const idx = y * width + x;
+    if (visited[idx]) return;
+    if (!isNearBlackOrTransparent(idx)) return;
+    visited[idx] = 1;
+    queue.push(idx);
+  };
+
+  for (let x = 0; x < width; x += 1) {
+    enqueue(x, 0);
+    enqueue(x, height - 1);
+  }
+  for (let y = 0; y < height; y += 1) {
+    enqueue(0, y);
+    enqueue(width - 1, y);
+  }
+
+  let head = 0;
+  while (head < queue.length) {
+    const idx = queue[head++];
+    data[idx * 4 + 3] = 0;
+    const x = idx % width;
+    const y = (idx - x) / width;
+    enqueue(x + 1, y);
+    enqueue(x - 1, y);
+    enqueue(x, y + 1);
+    enqueue(x, y - 1);
+  }
+
+  // Clamp stray alpha <= 2 -> 0 and guarantee 4 corners alpha == 0
+  for (let i = 0; i < width * height; i += 1) {
+    if (data[i * 4 + 3] <= 2) data[i * 4 + 3] = 0;
+  }
+  for (const [cx, cy] of [[0, 0], [width - 1, 0], [0, height - 1], [width - 1, height - 1]]) {
+    data[(cy * width + cx) * 4 + 3] = 0;
+  }
+}
+
+function findAlphaBoundingBox(imgData, width, height) {
+  const data = imgData.data;
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      if (data[(y * width + x) * 4 + 3] > 2) {
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX < minX || maxY < minY) {
+    return { x: 0, y: 0, w: width, h: height };
+  }
+  return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
+}
+
+export async function normalizeAssetBuffer(sourcePath, kind) {
+  const img = await loadImage(sourcePath);
+
+  if (kind === 'background') {
+    const canvas = createCanvas(1344, 768);
+    const ctx = canvas.getContext('2d');
+    const scale = Math.max(1344 / img.width, 768 / img.height);
+    const dw = Math.round(img.width * scale);
+    const dh = Math.round(img.height * scale);
+    ctx.drawImage(img, Math.round((1344 - dw) / 2), Math.round((768 - dh) / 2), dw, dh);
+    return { buffer: await canvas.encode('webp', 92), format: 'webp', width: 1344, height: 768 };
+  }
+
+  if (kind === 'frame') {
+    const canvas = createCanvas(1000, 1000);
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0, 1000, 1000);
+    const imgData = ctx.getImageData(0, 0, 1000, 1000);
+    stripPitchBlackExterior(imgData, 1000, 1000, 10);
+    ctx.putImageData(imgData, 0, 0);
+    return { buffer: await canvas.encode('png'), format: 'png', width: 1000, height: 1000 };
+  }
+
+  if (kind === 'hn_medallion') {
+    const size = 512;
+    const work = createCanvas(size, size);
+    const wCtx = work.getContext('2d');
+    const scale = Math.max(size / img.width, size / img.height);
+    const dw = Math.round(img.width * scale);
+    const dh = Math.round(img.height * scale);
+    wCtx.drawImage(img, Math.round((size - dw) / 2), Math.round((size - dh) / 2), dw, dh);
+    const imgData = wCtx.getImageData(0, 0, size, size);
+    stripPitchBlackExterior(imgData, size, size, 16);
+    // Circular medallion safety mask so all 4 outer corners are strictly alpha == 0
+    const cx = size / 2;
+    const cy = size / 2;
+    const maxR = size * 0.495;
+    for (let y = 0; y < size; y += 1) {
+      for (let x = 0; x < size; x += 1) {
+        const dist = Math.hypot(x - cx, y - cy);
+        if (dist > maxR) {
+          imgData.data[(y * size + x) * 4 + 3] = 0;
+        }
+      }
+    }
+    wCtx.putImageData(imgData, 0, 0);
+    return { buffer: await work.encode('webp', 92), format: 'webp', width: 512, height: 512 };
+  }
+
+  // standard_sprite: 1254×1254 RGBA WebP, ~0.76 max fill (953px centered), alpha <= 2 -> 0, 4 corners alpha == 0
+  const srcCanvas = createCanvas(img.width, img.height);
+  const srcCtx = srcCanvas.getContext('2d');
+  srcCtx.drawImage(img, 0, 0);
+  const srcData = srcCtx.getImageData(0, 0, img.width, img.height);
+  stripPitchBlackExterior(srcData, img.width, img.height, 14);
+  srcCtx.putImageData(srcData, 0, 0);
+
+  const bbox = findAlphaBoundingBox(srcData, img.width, img.height);
+  const targetMaxDim = 953; // ~0.76 of 1254
+  const fitScale = Math.min(targetMaxDim / Math.max(1, bbox.w), targetMaxDim / Math.max(1, bbox.h));
+  const outW = Math.max(1, Math.round(bbox.w * fitScale));
+  const outH = Math.max(1, Math.round(bbox.h * fitScale));
+
+  const outCanvas = createCanvas(1254, 1254);
+  const outCtx = outCanvas.getContext('2d');
+  outCtx.drawImage(
+    srcCanvas,
+    bbox.x, bbox.y, bbox.w, bbox.h,
+    Math.round((1254 - outW) / 2), Math.round((1254 - outH) / 2), outW, outH,
+  );
+  const finalData = outCtx.getImageData(0, 0, 1254, 1254);
+  for (let i = 0; i < 1254 * 1254; i += 1) {
+    if (finalData.data[i * 4 + 3] <= 2) finalData.data[i * 4 + 3] = 0;
+  }
+  for (const [cx, cy] of [[0, 0], [1253, 0], [0, 1253], [1253, 1253]]) {
+    finalData.data[(cy * 1254 + cx) * 4 + 3] = 0;
+  }
+  outCtx.putImageData(finalData, 0, 0);
+  return { buffer: await outCanvas.encode('webp', 92), format: 'webp', width: 1254, height: 1254 };
+}
+
+async function createEmojiDataUri(imgBuffer) {
+  const img = await loadImage(imgBuffer);
+  const canvas = createCanvas(128, 128);
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(img, 0, 0, 128, 128);
+  const pngBuf = await canvas.encode('png');
+  return `data:image/png;base64,${pngBuf.toString('base64')}`;
+}
+
+async function uploadEmojisViaBotGhostCdp(entriesWithBuffers) {
+  const tabsRes = await fetch('http://127.0.0.1:9222/json/list');
+  const tabs = await tabsRes.json();
+  const bgTab = (tabs || []).find((t) => t?.type === 'page' && String(t?.url || '').includes('botghost.com'));
+  if (!bgTab?.webSocketDebuggerUrl) {
+    throw new Error('BotGhost tab not found on Edge CDP 127.0.0.1:9222');
+  }
+
+  const ws = new WebSocket(bgTab.webSocketDebuggerUrl);
+  await new Promise((res, rej) => {
+    const t = setTimeout(() => rej(new Error('CDP WS connect timeout')), 10000);
+    ws.on('open', () => { clearTimeout(t); res(); });
+    ws.on('error', (e) => { clearTimeout(t); rej(e); });
+  });
+
+  let nid = 1;
+  const cdpEval = (expression, timeoutMs = 25000) => new Promise((res, rej) => {
+    const id = nid++;
+    const timer = setTimeout(() => rej(new Error(`CDP timeout (${timeoutMs}ms)`)), timeoutMs);
+    const onMsg = (raw) => {
+      try {
+        const msg = JSON.parse(raw.toString());
+        if (msg.id !== id) return;
+        clearTimeout(timer);
+        ws.off('message', onMsg);
+        if (msg.error || msg.result?.exceptionDetails) {
+          rej(new Error(JSON.stringify(msg.error || msg.result.exceptionDetails)));
+        } else {
+          res(msg.result?.result?.value);
+        }
+      } catch {
+        // ignore non-json frames
+      }
+    };
+    ws.on('message', onMsg);
+    ws.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }));
+  });
+
+  try {
+    const listRes = await cdpEval(`(async () => {
+      const r = await fetch('/api/dashboard/test_api_action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          bot_id: '${BOT_APP_ID}',
+          request_options: {
+            method: 'GET',
+            url: 'https://discord.com/api/v10/applications/${BOT_APP_ID}/emojis',
+            headers: [
+              { key: 'Authorization', value: 'Bot {TOKEN_SECRET}' },
+              { key: 'Content-Type', value: 'application/json' }
+            ]
+          }
+        })
+      });
+      const d = await r.json();
+      return d?.api_data?.response?.items || [];
+    })()`);
+
+    const existingItems = Array.isArray(listRes) ? listRes : [];
+    const existingByName = new Map(existingItems.map((e) => [e.name, e]));
+    const netNewCount = entriesWithBuffers.filter((e) => e.emoji_key && !existingByName.has(e.emoji_key)).length;
+    if (existingItems.length + netNewCount >= DISCORD_APP_EMOJI_HARD_LIMIT) {
+      throw new Error(`Discord App Emoji limit exceeded: ${existingItems.length} + ${netNewCount} >= ${DISCORD_APP_EMOJI_HARD_LIMIT}`);
+    }
+
+    const customEmojis = fs.existsSync(CUSTOM_EMOJIS_PATH)
+      ? JSON.parse(fs.readFileSync(CUSTOM_EMOJIS_PATH, 'utf8'))
+      : {};
+
+    let uploaded = 0;
+    for (const item of entriesWithBuffers) {
+      if (!item.emoji_key) continue;
+      const emojiName = String(item.emoji_key).slice(0, 32);
+      const old = existingByName.get(emojiName);
+      if (old?.id) {
+        await cdpEval(`(async () => {
+          await fetch('/api/dashboard/test_api_action', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              bot_id: '${BOT_APP_ID}',
+              request_options: {
+                method: 'DELETE',
+                url: 'https://discord.com/api/v10/applications/${BOT_APP_ID}/emojis/${old.id}',
+                headers: [{ key: 'Authorization', value: 'Bot {TOKEN_SECRET}' }]
+              }
+            })
+          });
+          return true;
+        })()`);
+      }
+      const dataUri = await createEmojiDataUri(item.buffer);
+      const payload = JSON.stringify({
+        bot_id: BOT_APP_ID,
+        request_options: {
+          method: 'POST',
+          url: `https://discord.com/api/v10/applications/${BOT_APP_ID}/emojis`,
+          headers: [
+            { key: 'Authorization', value: 'Bot {TOKEN_SECRET}' },
+            { key: 'Content-Type', value: 'application/json' },
+          ],
+          body: [
+            { key: 'name', value: emojiName },
+            { key: 'image', value: dataUri },
+          ],
+          contentType: 'application/json',
+          options: { bodyMode: 'form', contentType: 'application/json', replaceHeaders: true, replaceBody: true },
+        },
+      });
+      const created = await cdpEval(`(async () => {
+        const r = await fetch('/api/dashboard/test_api_action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: ${JSON.stringify(payload)}
+        });
+        const d = await r.json();
+        return d?.api_data?.response || null;
+      })()`);
+      if (created?.id) {
+        customEmojis[emojiName] = {
+          id: String(created.id),
+          name: String(created.name || emojiName),
+          animated: Boolean(created.animated),
+          tag: created.animated ? `<a:${created.name || emojiName}:${created.id}>` : `<:${created.name || emojiName}:${created.id}>`,
+        };
+        uploaded += 1;
+      }
+    }
+
+    fs.writeFileSync(CUSTOM_EMOJIS_PATH, `${JSON.stringify(customEmojis, null, 2)}\n`, 'utf8');
+    return { uploaded, existingCount: existingItems.length };
+  } finally {
+    try { ws.close(); } catch {}
+  }
+}
+
+function parseCliArgs(argv = []) {
+  let sourceDir = DEFAULT_SOURCE_DIR;
+  let masterPath = DEFAULT_MASTER_JSON_PATH;
+  let apply = false;
+  let dryRun = true;
+  let uploadEmojis = false;
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i];
+    if (a === '--apply') {
+      apply = true;
+      dryRun = false;
+    } else if (a === '--dry-run') {
+      dryRun = true;
+      apply = false;
+    } else if (a === '--upload-emojis') {
+      uploadEmojis = true;
+    } else if (a === '--source' && argv[i + 1]) {
+      sourceDir = path.resolve(argv[++i]);
+    } else if (a === '--master' && argv[i + 1]) {
+      masterPath = path.resolve(argv[++i]);
+    }
+  }
+  return { sourceDir, masterPath, apply, dryRun, uploadEmojis };
+}
+
+async function main() {
+  const args = parseCliArgs(process.argv.slice(2));
+  const plan = planAssetIngestion({
+    masterPath: args.masterPath,
+    sourceDir: args.sourceDir,
+    repoRoot: ROOT,
+  });
+
+  console.log('[ingest_v2_6_expansion_assets]', JSON.stringify({
+    mode: args.apply ? 'APPLY' : 'DRY-RUN',
+    uploadEmojis: args.uploadEmojis,
+    totalEntries: plan.totalEntries,
+    countsByKind: plan.countsByKind,
+    matchedCount: plan.matchedCount,
+    missingCount: plan.missingCount,
+    matchedPreview: plan.matched.slice(0, 20).map((m) => ({
+      id: m.id,
+      kind: m.kind,
+      source: path.basename(m.sourcePath),
+      targets: m.relTargets,
+      emoji_key: m.emoji_key,
+    })),
+  }, null, 2));
+
+  if (args.dryRun || !args.apply) {
+    console.log('[ingest_v2_6_expansion_assets] DRY-RUN complete. Zero files written. Pass --apply to ingest matched assets.');
+    return;
+  }
+
+  const uploadedBatch = [];
+  let writtenFiles = 0;
+  for (const item of plan.matched) {
+    const norm = await normalizeAssetBuffer(item.sourcePath, item.kind);
+    for (const absTarget of item.absTargets) {
+      fs.mkdirSync(path.dirname(absTarget), { recursive: true });
+      fs.writeFileSync(absTarget, norm.buffer);
+      writtenFiles += 1;
+    }
+    if (args.uploadEmojis && item.emoji_key) {
+      uploadedBatch.push({ emoji_key: item.emoji_key, buffer: norm.buffer });
+    }
+  }
+
+  console.log(`[ingest_v2_6_expansion_assets] Applied ${plan.matchedCount} assets (${writtenFiles} destination files written).`);
+
+  if (args.uploadEmojis && uploadedBatch.length > 0) {
+    const upRes = await uploadEmojisViaBotGhostCdp(uploadedBatch);
+    console.log('[ingest_v2_6_expansion_assets] Emoji upload result:', JSON.stringify(upRes));
+  }
+}
+
+const isCli = (() => {
+  if (!process.argv[1]) return false;
+  const argPath = path.resolve(process.argv[1]);
+  return process.platform === 'win32'
+    ? argPath.toLowerCase() === __filename.toLowerCase()
+    : argPath === __filename;
+})();
+
+if (isCli) {
+  main().catch((err) => {
+    console.error('[ingest_v2_6_expansion_assets] FATAL:', err?.message || String(err));
+    process.exit(1);
+  });
+}

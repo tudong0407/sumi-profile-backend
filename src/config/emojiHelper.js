@@ -239,7 +239,38 @@ export function equipEmojiKey(itemId, isEvolved = false, signatureStage = 0) {
 }
 
 export function equipEmoji(itemId, fallback = '', isEvolved = false, signatureStage = 0) {
-  return em(equipEmojiKey(itemId, isEvolved, signatureStage), fallback);
+  const key = equipEmojiKey(itemId, isEvolved, signatureStage);
+  const direct = em(key);
+  if (direct) return direct;
+  if (fallback) return fallback;
+  const clean = String(itemId || '').trim();
+  if (clean.startsWith('sig_gem_') || clean.startsWith('gem_')) return em('gem_mythic_1', em('su_sparkle'));
+  if (clean.startsWith('sig_soul_') || clean.startsWith('soul_')) return em('soul_mythic_1', em('su_sparkle'));
+  if (clean.startsWith('sig_weapon_') || clean.startsWith('weapon_')) return em('weapon_mythic_1', em('su_crossed_swords'));
+  if (clean.startsWith('linh_nguyen_')) return em('evo_crystal', em('su_sparkle'));
+  if (clean === 've_cau_tran') return em('su_gacha_dice', em('su_sparkle'));
+  return em('su_crossed_swords');
+}
+
+export function phapTuongEmojiKey(emojiKey, element = '') {
+  const clean = String(emojiKey || '').trim();
+  if (clean && getEmojiEntry(clean)) return clean;
+  if (element) return elementEmojiKey(element);
+  return 'su_realm_star';
+}
+
+export function phapTuongEmoji(emojiKey, element = '', fallback = '') {
+  return em(phapTuongEmojiKey(emojiKey, element), fallback || em('su_realm_star'));
+}
+
+export function linhNguyenEmojiKey(tierOrItemId) {
+  const clean = String(tierOrItemId || '').trim();
+  if (clean && getEmojiEntry(clean)) return clean;
+  return 'evo_crystal';
+}
+
+export function linhNguyenEmoji(tierOrItemId, fallback = '') {
+  return em(linhNguyenEmojiKey(tierOrItemId), fallback || em('evo_crystal', em('su_sparkle')));
 }
 
 export function itemEmojiKey(itemId, isEvolved = false, signatureStage = 0) {
@@ -276,7 +307,16 @@ export function petEmojiKey(petType, evolvedOrOpts = false, isHonNguyen = false)
 }
 
 export function petEmoji(petType, fallback = '', evolvedOrOpts = false, isHonNguyen = false) {
-  return em(petEmojiKey(petType, evolvedOrOpts, isHonNguyen), fallback);
+  const key = petEmojiKey(petType, evolvedOrOpts, isHonNguyen);
+  const direct = em(key);
+  if (direct) return direct;
+  if (fallback) return fallback;
+  const isOptsObj = evolvedOrOpts && typeof evolvedOrOpts === 'object';
+  const hn = isOptsObj
+    ? Boolean(evolvedOrOpts.isHonNguyen ?? evolvedOrOpts.is_hon_nguyen)
+    : (evolvedOrOpts === 'hon_nguyen' || Boolean(isHonNguyen));
+  if (hn) return em('cuu_vi_hong_ho_hn', em('su_pet_paw'));
+  return em('su_pet_paw');
 }
 
 export function ringEmojiKey(ringIdOrRarity) {

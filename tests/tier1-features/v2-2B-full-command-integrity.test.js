@@ -95,8 +95,16 @@ test('5. autoRollGacha blocks cross-pool permanent_role on non-role pools & uneq
 });
 
 test('6. Ver 2.2B offline BotGhost bundles (58 RPG + 25 Mod/Music + 3 Events) have 0 errors and 0 dead emojis', () => {
-  const rpgPath = path.join(ROOT, 'tmp/v2_2B_patched_rpg_trees.json');
-  const modPath = path.join(ROOT, 'tmp/v2_2B_patched_mod_events.json');
+  const rpgCandidates = [
+    path.join(ROOT, 'tmp/v2_2B_patched_rpg_trees.json'),
+    path.resolve(ROOT, '../sumi-profile-backend/tmp/v2_2B_patched_rpg_trees.json'),
+  ];
+  const modCandidates = [
+    path.join(ROOT, 'tmp/v2_2B_patched_mod_events.json'),
+    path.resolve(ROOT, '../sumi-profile-backend/tmp/v2_2B_patched_mod_events.json'),
+  ];
+  const rpgPath = rpgCandidates.find((p) => fs.existsSync(p)) || rpgCandidates[0];
+  const modPath = modCandidates.find((p) => fs.existsSync(p)) || modCandidates[0];
   assert.ok(fs.existsSync(rpgPath), 'Missing tmp/v2_2B_patched_rpg_trees.json');
   assert.ok(fs.existsSync(modPath), 'Missing tmp/v2_2B_patched_mod_events.json');
   const rpg = JSON.parse(fs.readFileSync(rpgPath, 'utf8'));

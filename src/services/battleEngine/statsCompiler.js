@@ -22,6 +22,9 @@ import {
   isSignatureRelicDormantForPet,
   getSignatureRelicAssetPath,
   getSignatureRelicStageStats,
+  computePhapTuongEffects,
+  resolvePetLinhNguyenTierKey,
+  scaleProportionalStat,
 } from '../../data/catalog.js';
 import { em, petEmoji } from '../../config/emojiHelper.js';
 import { V13_PET_HAX, V13_EQUIP_HAX, getEquipV13HaxEntry } from './v13HaxRegistry.js';
@@ -176,6 +179,23 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
         equipment: userOrId.equipment || {},
       });
     }
+    if (!userOrId.phapTuongEffects) {
+      const rawPt = userOrId.phapTuong || userOrId.phap_tuong || userOrId.pet?.phap_tuong || null;
+      userOrId.phapTuong = rawPt;
+      userOrId.phapTuongEffects = rawPt
+        ? computePhapTuongEffects({
+            ...rawPt,
+            element: rawPt.element || userOrId.element || userOrId.pet?.element,
+            tier_key: rawPt.tier_key || resolvePetLinhNguyenTierKey({
+              ...(userOrId.pet || {}),
+              rarity_key: userOrId.petRarityKey || userOrId.pet?.rarity_key,
+              is_evolved: isEv,
+              is_hon_nguyen: isHn,
+            }),
+          })
+        : computePhapTuongEffects(null);
+    }
+    userOrId.critRate = Math.min(0.95, Math.max(0.05, Number(userOrId.critRate || 0.05)));
     userOrId.state = {
       ...createInitialCombatState(ultDef, ultActive),
       ...(userOrId.state || {}),
@@ -334,7 +354,28 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
     0,
   );
   const itemCritBonus = (bonusCrit / 100) + v13EquipCrit + (soul?.item_id === 'soul_common_3' ? 0.04 : soul?.item_id === 'soul_common_5' ? 0.05 : 0);
-  const critRate = Math.min(1.0, Math.max(0.05, 0.05 + itemCritBonus + petCritBonus));
+
+  // Pháp Tướng Thức Tỉnh & Thái Sơ Pháp Tướng (Guard 4: Pre-Cap Proportional Scaling!)
+  const rawPhapTuong = pet.phap_tuong || pet.phapTuong || profile?.phap_tuong || profile?.phapTuong || null;
+  const ptTierKey = resolvePetLinhNguyenTierKey({
+    ...pet,
+    rarity_key: petRarityKey,
+    is_evolved: isEvolved,
+    is_hon_nguyen: isHonNguyen,
+  });
+  const phapTuongEffects = rawPhapTuong
+    ? computePhapTuongEffects({
+        ...rawPhapTuong,
+        element: rawPhapTuong.element || element,
+        tier_key: rawPhapTuong.tier_key || ptTierKey,
+      })
+    : computePhapTuongEffects(null);
+  const ptMods = phapTuongEffects.mods || {};
+
+  const rawCritBeforeCap = 0.05 + itemCritBonus + petCritBonus;
+  const scaledCritRate = scaleProportionalStat(rawCritBeforeCap, Number(ptMods.critRateScalePct || 0));
+  // Guard 4 Hard Cap: critRate strictly <= 95% even at 400% MAX Thái Sơ!
+  const critRate = Math.min(0.95, Math.max(0.05, Number.isFinite(scaledCritRate) ? scaledCritRate : 0.05));
 
   const petHaxName = pet.hax_skill || catalogPet?.hax_skill || null;
   const petHaxDesc = catalogPet?.hax_description || pet.hax_desc || pet.hax_description || null;
@@ -398,6 +439,18 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
     finalDef = Math.round(finalDef * bondResMult);
     finalSpd = Math.round(finalSpd * bondResMult);
     finalMaxHp = Math.round(finalMaxHp * bondResMult);
+  }
+  // Pháp Tướng & Thái Sơ Stat-Level Proportional Scaling (Kim b3 ATK, Thổ b1 DEF, Thổ b3 MaxHP, Lôi b1 SPD, Hỗn Độn b2 All-Stat)
+  if (phapTuongEffects.active) {
+    const allStatAmp = Number(ptMods.allStatHarmonyScalePct || 0);
+    const atkAmp = Number(ptMods.atkScalePct || 0) + allStatAmp;
+    const defAmp = Number(ptMods.defDmgRedScalePct || 0) + allStatAmp;
+    const spdAmp = Number(ptMods.spdScalePct || 0) + allStatAmp;
+    const hpAmp = Number(ptMods.maxHpTrueResScalePct || 0) + allStatAmp;
+    if (atkAmp > 0) finalAtk = Math.max(1, Math.round(scaleProportionalStat(finalAtk, atkAmp)));
+    if (defAmp > 0) finalDef = Math.max(1, Math.round(scaleProportionalStat(finalDef, defAmp)));
+    if (spdAmp > 0) finalSpd = Math.max(1, Math.round(scaleProportionalStat(finalSpd, spdAmp)));
+    if (hpAmp > 0) finalMaxHp = Math.max(500, Math.round(scaleProportionalStat(finalMaxHp, hpAmp)));
   }
 
   // Bảo vệ chống cày win lên Bot Nhiễm Nhiễm (/battle @Nhiễm Nhiễm): áp ngưỡng Hộ Pháp Thần Giới
@@ -535,6 +588,8 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
     shield: 0,
     setBonus,
     signatureSetBonus,
+    phapTuong: rawPhapTuong,
+    phapTuongEffects,
     equipment: { weapon, gem, soul },
     domainLoadout,
     domainRuntime: { own: null, incomingDebuffs: {} },

@@ -62,6 +62,10 @@ const ASSET_EXT_PRIORITY = ['.webp', '.gif', '.png', '.jpg', '.jpeg'];
 const PUBLIC_ASSET_EXT_PRIORITY = ['.gif', '.webp', '.png', '.jpg', '.jpeg'];
 const ASSET_SUBFOLDERS = [
   'items',
+  'signature_relics',
+  'phap_tuong',
+  'consumables',
+  'hon_nguyen_icons',
   'pets',
   'pets/icons',
   'domains',
@@ -213,9 +217,25 @@ export function resolveEquipItemAsset(piece) {
   }
   if (id) {
     if (resolveAssetPath(`items/${id}.webp`)) return `items/${id}.webp`;
-    return `items/${id}.png`;
+    if (resolveAssetPath(`items/${id}.png`)) return `items/${id}.png`;
+    if (resolveAssetPath(`signature_relics/${id}_s1.webp`)) return `signature_relics/${id}_s1.webp`;
   }
-  return piece.file || null;
+  // Safe placeholder fallback for unreleased v2.6 assets (0 broken canvas renders!)
+  const slotHint = String(piece.item_type || piece.slot || id || '').toLowerCase();
+  if (slotHint.includes('gem')) return resolveAssetPath('items/gem_mythic_1.webp') ? 'items/gem_mythic_1.webp' : 'items/gem_common_1.png';
+  if (slotHint.includes('soul')) return resolveAssetPath('items/soul_mythic_1.webp') ? 'items/soul_mythic_1.webp' : 'items/soul_common_1.png';
+  return resolveAssetPath('items/weapon_mythic_1.webp') ? 'items/weapon_mythic_1.webp' : (piece.file || 'items/weapon_common_1.png');
+}
+
+export function resolvePhapTuongAsset(idOrPath, fallback = 'badges/su_realm_star.webp') {
+  const raw = String(idOrPath || '').trim();
+  if (raw) {
+    if (resolveAssetPath(raw)) return raw;
+    const stem = raw.replace(/^assets\//i, '').replace(/^phap_tuong\//i, '').replace(/\.(webp|png)$/i, '');
+    if (resolveAssetPath(`phap_tuong/${stem}.webp`)) return `phap_tuong/${stem}.webp`;
+    if (resolveAssetPath(`phap_tuong/${stem}.png`)) return `phap_tuong/${stem}.png`;
+  }
+  return resolveAssetPath(fallback) ? fallback : 'badges/su_sparkle.webp';
 }
 
 /**
@@ -2235,6 +2255,12 @@ export function resolveHonNguyenPortraitAsset(petType) {
     if (resolveAssetPath(rel)) {
       return { path: rel, isFullSplashFallback: true };
     }
+  }
+  if (resolveAssetPath('pets/cuu_vi_hong_ho_hon_nguyen_icon.webp')) {
+    return { path: 'pets/cuu_vi_hong_ho_hon_nguyen_icon.webp', isFullSplashFallback: false, isPlaceholderFallback: true };
+  }
+  if (resolveAssetPath('pets/hoa_thach_nham_nham.png')) {
+    return { path: 'pets/hoa_thach_nham_nham.png', isFullSplashFallback: true, isPlaceholderFallback: true };
   }
   return null;
 }

@@ -473,10 +473,21 @@ function normalizeUnequipDomainSlotAlias(rawSlot) {
 async function unequipDomainEntityCore(userId, rawSlot = 'all') {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'ID tu sĩ không hợp lệ.' };
-  if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Cơ sở dữ liệu chưa sẵn sàng.' };
 
   const slotAlias = normalizeUnequipDomainSlotAlias(rawSlot);
   const rawInputTrimmed = String(rawSlot ?? '').trim();
+  const cleanNumericCheck = rawInputTrimmed.replace(/^#/, '').trim();
+  if (!slotAlias && !/^\d+$/.test(cleanNumericCheck) && !resolveDomainEntityQuery(rawInputTrimmed)) {
+    return {
+      success: false,
+      status: 400,
+      error: 'INVALID_UNEQUIP_TARGET',
+      title: `${uiEm('ui_warn')} KHÔNG TÌM THẤY LÃNH ĐỊA ĐANG ĐEO`,
+      color: '#ef4444',
+      message: `Không tìm thấy Linh Vực, Thần Thức hay Thần Cảnh đang trang bị nào khớp \`${rawInputTrimmed}\` *(hãy nhập \`all\`, \`linh_vuc\`, \`than_thuc\`, \`than_canh\` hoặc đúng tên/mã ID món đang đeo)*!`,
+    };
+  }
+  if (!supabase) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Cơ sở dữ liệu chưa sẵn sàng.' };
 
   return withLoadoutLock(cleanId, () => withDomainLock(cleanId, async () => {
     const loadoutLock = await checkActiveLoadoutExplorerLock(cleanId);

@@ -27,6 +27,26 @@ import { FUYUMI_USER_ID, FUYUMI_LEGACY_TRU_TIEN_IDS, V26_FUYUMI_SIGNATURE_RELICS
 const { Client } = pg;
 const __filename = fileURLToPath(import.meta.url);
 
+export const EARLY_V25_ACK_USER_IDS = Object.freeze([
+  '1573994047905861674',
+  '470996182072819723',
+  '1027878267325272155',
+  '941676836142874694',
+  '994613794405896232',
+  '618368652269453323',
+  '821912616774664223',
+]);
+
+export const EARLY_V25_ACK_DELTA_BUNDLE = Object.freeze({
+  linh_thach: 2000, // Already received +2,000 LT on early 2.5 ack -> exact remaining delta +2,000 LT (total 4,000 LT)
+  red_gold_crystals: 15,
+  items: Object.freeze([
+    Object.freeze({ item_id: 'dungeon_reset_card', item_category: 'consumable', quantity: 1, ignore_cap: true, label: 'Thẻ Reset Bí Cảnh (/dungeon)' }),
+    Object.freeze({ item_id: 'team_tower_reset_card', item_category: 'consumable', quantity: 2, ignore_cap: true, label: 'Thẻ Reset Tam Thú Thần Tháp' }),
+    Object.freeze({ item_id: 'tournament_reset_card', item_category: 'consumable', quantity: 1, ignore_cap: true, label: 'Thẻ Reset Đấu Trường (/tournament)' }),
+  ]),
+});
+
 export function buildVer26SchemaSql() {
   return [
     // 1. Signature stage column on user_pet_items (1 = Nguyên Bản, 2 = Chân Thần, 3 = Hồn Nguyên)
@@ -157,6 +177,69 @@ BEGIN
   RETURN QUERY SELECT false, COALESCE(v_cur_bal, 0), 'INSUFFICIENT_SIGNATURE_TICKETS'::TEXT;
 END;
 $$;`,
+
+    // 5. Pháp Tướng Thức Tỉnh & Thái Sơ Pháp Tướng table (idempotent)
+    `CREATE TABLE IF NOT EXISTS public.user_pet_phap_tuong (
+  user_id TEXT NOT NULL,
+  pet_id BIGINT NOT NULL,
+  pet_type TEXT NOT NULL,
+  element TEXT NOT NULL,
+  tier_key TEXT NOT NULL DEFAULT 'common',
+  branch_key TEXT NOT NULL CHECK (branch_key IN ('b1', 'b2', 'b3')),
+  branch_locked BOOLEAN NOT NULL DEFAULT TRUE,
+  power_pct INTEGER NOT NULL DEFAULT 100 CHECK (power_pct >= 100 AND power_pct <= 400),
+  upgrade_level INTEGER NOT NULL DEFAULT 0 CHECK (upgrade_level >= 0 AND upgrade_level <= 10),
+  is_thai_so BOOLEAN NOT NULL DEFAULT FALSE,
+  thai_so_level INTEGER NOT NULL DEFAULT 0 CHECK (thai_so_level >= 0 AND thai_so_level <= 10),
+  awakened_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  ascended_thai_so_at TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, pet_id)
+);`,
+
+    `CREATE INDEX IF NOT EXISTS idx_user_pet_phap_tuong_user
+  ON public.user_pet_phap_tuong (user_id);`,
+
+    // 6. Linh Nguyên UTC+7 Daily Snapshot & Accrual Ledger (Anti-23:59 Pet Swap Guard 2)
+    `CREATE TABLE IF NOT EXISTS public.user_linh_nguyen_ledger (
+  id BIGSERIAL PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  date_vn DATE NOT NULL,
+  snapshot_pet_id BIGINT NOT NULL,
+  pet_id BIGINT NOT NULL,
+  tier_key TEXT NOT NULL DEFAULT 'common',
+  linh_nguyen_item_id TEXT,
+  amount INTEGER NOT NULL DEFAULT 0,
+  source TEXT NOT NULL DEFAULT 'pet_wallet_daily',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (user_id, date_vn)
+);`,
+
+    // 7. Pet Wallet deposit maturity timestamp column on user_pets (Anti-0%-Tax Loop Guard 1)
+    `ALTER TABLE public.user_pets
+  ADD COLUMN IF NOT EXISTS wallet_deposited_at TIMESTAMPTZ;`,
+
+    `DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'user_pets' AND column_name = 'last_deposit_at'
+  ) THEN
+    UPDATE public.user_pets
+    SET wallet_deposited_at = COALESCE(wallet_deposited_at, last_deposit_at)
+    WHERE wallet_deposited_at IS NULL AND last_deposit_at IS NOT NULL;
+  END IF;
+END
+$$;`,
+
+    // 8. Idempotency guard table for 7-user Early-2.5-Ack Delta Reconciliation
+    `CREATE TABLE IF NOT EXISTS public.v25_early_ack_delta_grants (
+  user_id TEXT PRIMARY KEY,
+  delta_lt INTEGER NOT NULL DEFAULT 2000,
+  delta_tt INTEGER NOT NULL DEFAULT 15,
+  items_summary TEXT NOT NULL DEFAULT '1x dungeon_reset_card, 2x team_tower_reset_card, 1x tournament_reset_card',
+  granted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);`,
   ];
 }
 
@@ -261,11 +344,97 @@ export function planFuyumiSignatureTransition(existingRows = [], userId = FUYUMI
   };
 }
 
+export function buildEarlyV25AckDeltaReconciliationSql(userIds = EARLY_V25_ACK_USER_IDS) {
+  const stmts = [];
+  for (const rawUid of (userIds || [])) {
+    const safeUid = String(rawUid || '').replace(/[^0-9]/g, '');
+    if (!safeUid) continue;
+    const itemUpserts = EARLY_V25_ACK_DELTA_BUNDLE.items.map((it) => `
+    INSERT INTO public.user_inventory (user_id, item_id, item_category, quantity, updated_at)
+    VALUES ('${safeUid}', '${it.item_id}', '${it.item_category}', ${it.quantity}, NOW())
+    ON CONFLICT (user_id, item_id)
+    DO UPDATE SET quantity = COALESCE(public.user_inventory.quantity, 0) + ${it.quantity},
+                  updated_at = NOW();`).join('');
+
+    stmts.push(`DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.users WHERE user_id = '${safeUid}')
+     AND NOT EXISTS (SELECT 1 FROM public.v25_early_ack_delta_grants WHERE user_id = '${safeUid}') THEN
+    UPDATE public.users
+    SET linh_thach = COALESCE(linh_thach, 0) + ${EARLY_V25_ACK_DELTA_BUNDLE.linh_thach},
+        red_gold_crystals = COALESCE(red_gold_crystals, 0) + ${EARLY_V25_ACK_DELTA_BUNDLE.red_gold_crystals},
+        updated_at = NOW()
+    WHERE user_id = '${safeUid}';
+${itemUpserts}
+    INSERT INTO public.v25_early_ack_delta_grants (user_id, delta_lt, delta_tt)
+    VALUES ('${safeUid}', ${EARLY_V25_ACK_DELTA_BUNDLE.linh_thach}, ${EARLY_V25_ACK_DELTA_BUNDLE.red_gold_crystals});
+  END IF;
+END
+$$;`);
+  }
+  return stmts;
+}
+
+/**
+ * Pure simulation helper for Early-2.5-Ack Delta Reconciliation:
+ * Ensures each of the 7 early-ack users receives EXACTLY the missing delta
+ * (`+2,000 LT + 15 TT + 1× dungeon_reset_card + 2× team_tower_reset_card + 1× tournament_reset_card`, ignore_cap: true)
+ * ONCE and ONLY ONCE (100% idempotent, zero double-pay, zero missed items).
+ */
+export function planEarlyV25AckDeltaReconciliation(usersMap = {}, inventoryMap = {}, alreadyGrantedIds = new Set(), targetUserIds = EARLY_V25_ACK_USER_IDS) {
+  const grantedSet = alreadyGrantedIds instanceof Set ? new Set(alreadyGrantedIds) : new Set(alreadyGrantedIds || []);
+  const nextUsers = {};
+  const nextInventory = {};
+  for (const [uid, u] of Object.entries(usersMap || {})) {
+    nextUsers[uid] = { ...u };
+  }
+  for (const [uid, inv] of Object.entries(inventoryMap || {})) {
+    nextInventory[uid] = { ...(inv || {}) };
+  }
+
+  const appliedUserIds = [];
+  const skippedAlreadyGrantedIds = [];
+  const skippedMissingUserIds = [];
+
+  for (const uid of (targetUserIds || [])) {
+    const cleanUid = String(uid);
+    if (grantedSet.has(cleanUid)) {
+      skippedAlreadyGrantedIds.push(cleanUid);
+      continue;
+    }
+    if (!nextUsers[cleanUid]) {
+      skippedMissingUserIds.push(cleanUid);
+      continue;
+    }
+    nextUsers[cleanUid].linh_thach = Number(nextUsers[cleanUid].linh_thach || 0) + EARLY_V25_ACK_DELTA_BUNDLE.linh_thach;
+    nextUsers[cleanUid].red_gold_crystals = Number(nextUsers[cleanUid].red_gold_crystals || 0) + EARLY_V25_ACK_DELTA_BUNDLE.red_gold_crystals;
+    if (!nextInventory[cleanUid]) nextInventory[cleanUid] = {};
+    for (const it of EARLY_V25_ACK_DELTA_BUNDLE.items) {
+      // ignore_cap: true -> directly adds even if user already holds 10/10 reset cards!
+      nextInventory[cleanUid][it.item_id] = Number(nextInventory[cleanUid][it.item_id] || 0) + it.quantity;
+    }
+    grantedSet.add(cleanUid);
+    appliedUserIds.push(cleanUid);
+  }
+
+  return {
+    users: nextUsers,
+    inventory: nextInventory,
+    grantedSet,
+    appliedUserIds,
+    skippedAlreadyGrantedIds,
+    skippedMissingUserIds,
+    deltaBundle: EARLY_V25_ACK_DELTA_BUNDLE,
+  };
+}
+
 export function buildVer26FullMigrationSql(options = {}) {
   const includeFuyumiGrant = options.includeFuyumiGrant !== false;
+  const includeEarlyV25Delta = options.includeEarlyV25Delta !== false;
   return [
     ...buildVer26SchemaSql(),
     ...(includeFuyumiGrant ? buildFuyumiSignatureGrantSql(options.fuyumiUserId || FUYUMI_USER_ID) : []),
+    ...(includeEarlyV25Delta ? buildEarlyV25AckDeltaReconciliationSql(options.earlyV25AckUserIds || EARLY_V25_ACK_USER_IDS) : []),
   ];
 }
 

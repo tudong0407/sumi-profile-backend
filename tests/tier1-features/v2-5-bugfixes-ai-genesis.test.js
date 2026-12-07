@@ -208,9 +208,13 @@ test('3. deploy_v2_3_ai_mention_botghost.mjs --offline-dry-run enforces explicit
   assert.equal(parsed.mode, 'offline-dry-run');
   assert.equal(parsed.errors, 0);
 
-  const backupPath = fs.existsSync(path.join(ROOT, 'tmp/botghost_v2_3_pre_ai_backup.json'))
-    ? path.join(ROOT, 'tmp/botghost_v2_3_pre_ai_backup.json')
-    : path.join(ROOT, 'tmp/botghost_v2_2B_pre_apply_backup.json');
+  const backupCandidates = [
+    path.join(ROOT, 'tmp/botghost_v2_3_pre_ai_backup.json'),
+    path.join(ROOT, 'tmp/botghost_v2_2B_pre_apply_backup.json'),
+    path.resolve(ROOT, '../sumi-profile-backend/tmp/botghost_v2_3_pre_ai_backup.json'),
+    path.resolve(ROOT, '../sumi-profile-backend/tmp/botghost_v2_2B_pre_apply_backup.json'),
+  ];
+  const backupPath = backupCandidates.find((p) => fs.existsSync(p)) || backupCandidates[1];
   const raw = JSON.parse(fs.readFileSync(backupPath, 'utf8'));
   const liveEvent = raw.compressed_tree
     ? raw

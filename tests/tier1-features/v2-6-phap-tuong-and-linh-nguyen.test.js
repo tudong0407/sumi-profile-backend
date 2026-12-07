@@ -1,0 +1,695 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+import * as cat from '../../src/data/catalog.js';
+import { LATEST_VERSION, V25_CHANGELOG } from '../../src/data/changelogs.js';
+import {
+  __resetUpdateGateTestStore,
+  __getUpdateGateTestState,
+  acknowledgeUpdate,
+} from '../../src/services/updateGateService.js';
+import {
+  __resetPhapTuongTestStore,
+  __getPhapTuongTestState,
+  getVnDateKey,
+  getPhapTuongHub,
+  lockDailyLinhNguyenSnapshot,
+  accrueLinhNguyenFromPetWallet,
+  synthesizeLinhNguyen,
+  awakenPhapTuong,
+  upgradePhapTuong,
+  ascendThaiSoPhapTuong,
+} from '../../src/services/phapTuongService.js';
+import { compileCombatant, createInitialCombatState } from '../../src/services/battleEngine/statsCompiler.js';
+import {
+  addShield,
+  computeEffectiveDefPiercePct,
+  computeEffectiveShieldPiercePct,
+  getTrueDamageResistPct,
+  evaluateTargetDodgePhase,
+  triggerAttackPhase,
+} from '../../src/services/battleEngine/haxEngine.js';
+import { simulateBattle } from '../../src/services/battleEngine/battleService.js';
+import { simulateTeamBattle } from '../../src/services/battleEngine/teamBattleService.js';
+import {
+  resolvePetSplashAsset,
+  resolveHonNguyenPortraitAsset,
+  resolveEquipItemAsset,
+  resolvePhapTuongAsset,
+} from '../../src/canvas/drawUtils.js';
+import {
+  petEmoji,
+  equipEmoji,
+  phapTuongEmoji,
+  linhNguyenEmoji,
+} from '../../src/config/emojiHelper.js';
+import {
+  EARLY_V25_ACK_USER_IDS,
+  EARLY_V25_ACK_DELTA_BUNDLE,
+  buildVer26FullMigrationSql,
+  planEarlyV25AckDeltaReconciliation,
+} from '../../scripts/migrate_v2_6_expansion.mjs';
+import {
+  DEFAULT_MASTER_JSON_PATH,
+  DEFAULT_SOURCE_DIR,
+  planAssetIngestion,
+} from '../../scripts/ingest_v2_6_expansion_assets.mjs';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT = path.resolve(__dirname, '../..');
+const PACK4_JSON_PATH =
+  'C:\\Users\\Fuyumi-ASUSF16\\.gemini\\antigravity\\scratch\\Ver2_5_Expansion_Art_Prompt_Pack\\SuMi_Expansion_138_PhapTuong_And_LinhNguyen_Prompts.json';
+const UNICODE_PICTO_RE = /(?:\p{Extended_Pictographic}|\uFE0F)/u;
+
+test('1. Exact 138-entry Pack 4 JSON 1:1 parity, 30 unique non-overlapping proportional branches & ALL_CONSUMABLES wiring', () => {
+  assert.equal(cat.V26_PHAP_TUONG_REALM_ICONS.length, 120);
+  assert.equal(cat.V26_PHAP_TUONG_THAI_SO_ICONS.length, 10);
+  assert.equal(cat.LINH_NGUYEN_TIERS.length, 7);
+  assert.equal(cat.V26_PACK4_ALL_ENTRIES.length, 138);
+
+  const p4 = JSON.parse(fs.readFileSync(PACK4_JSON_PATH, 'utf8'));
+  assert.equal(p4.items.length, 138);
+
+  for (const it of p4.items) {
+    const entry = cat.V26_PACK4_BY_ID[it.id];
+    assert.ok(entry, `Missing Pack 4 entry in catalog: ${it.id}`);
+    assert.equal(entry.id, it.id);
+    assert.equal(entry.name_vi, it.name_vi, `name_vi mismatch on ${it.id}`);
+    assert.equal(entry.element, it.element, `element mismatch on ${it.id}`);
+    assert.equal(entry.stage, it.stage, `stage mismatch on ${it.id}`);
+    assert.equal(entry.target_asset_path, it.target_asset_path, `target_asset_path mismatch on ${it.id}`);
+    assert.equal(entry.emoji_key, it.emoji_key, `emoji_key mismatch on ${it.id}`);
+  }
+
+  // 30 unique proportional branches (10 elements x 3 branches, ZERO overlap across elements)
+  assert.equal(cat.PHAP_TUONG_BRANCHES.length, 30);
+  const mechKeys = new Set(cat.PHAP_TUONG_BRANCHES.map((b) => b.mechanic_key));
+  assert.equal(mechKeys.size, 30, 'All 30 branches must have distinct non-overlapping mechanic_keys');
+
+  // All 7 Linh Nguyên + ve_cau_tran registered in ALL_CONSUMABLES
+  for (const ln of cat.LINH_NGUYEN_TIERS) {
+    assert.ok(cat.ALL_CONSUMABLE_BY_ID[ln.id], `ALL_CONSUMABLES missing ${ln.id}`);
+  }
+  assert.ok(cat.ALL_CONSUMABLE_BY_ID.ve_cau_tran, 'ALL_CONSUMABLES missing ve_cau_tran');
+  assert.equal(cat.LINH_NGUYEN_BY_TIER_KEY.common.canCraftFromLower, false);
+  assert.equal(cat.LINH_NGUYEN_BY_TIER_KEY.hon_nguyen.canCraftFromLower, false);
+  for (const tk of ['rare', 'epic', 'mythic', 'unique_supreme', 'evolved_supreme']) {
+    assert.equal(cat.LINH_NGUYEN_BY_TIER_KEY[tk].canCraftFromLower, true);
+  }
+});
+
+test('2. Proportional/Multiplicative scaling: Thủy b1 (+20%) turns 100% shield -> 120% and 10% shield -> 12%', () => {
+  assert.ok(Math.abs(cat.scaleProportionalStat(1.0, 0.20) - 1.20) < 1e-9);
+  assert.ok(Math.abs(cat.scaleProportionalStat(0.10, 0.20) - 0.12) < 1e-9);
+
+  // Build combatant with Thủy b1 at exact +20% shieldCapacityScalePct (unique_supreme tierMult 2.0 * base_rate 0.05 * power_pct 200% = 0.20!)
+  const makeShieldUnit = (withPhapTuong) => ({
+    id: withPhapTuong ? 'thuy_pt' : 'thuy_plain',
+    element: 'Thủy',
+    maxHp: 10000,
+    currentHp: 10000,
+    shield: 0,
+    state: createInitialCombatState(),
+    _v13CacheList: [],
+    _v13Pet: '',
+    _v13W: '',
+    _v13WEvo: false,
+    _v13G: '',
+    _v13S: '',
+    ...(withPhapTuong
+      ? {
+          phapTuong: {
+            element: 'Thủy',
+            tier_key: 'unique_supreme',
+            branch_key: 'b1',
+            power_pct: 200,
+            is_thai_so: false,
+          },
+        }
+      : {}),
+  });
+
+  // 100% MaxHP shield (10,000) -> 12,000 (120%)
+  const u100Base = makeShieldUnit(false);
+  const u100Pt = makeShieldUnit(true);
+  assert.equal(addShield(u100Base, 10000), 10000);
+  assert.equal(addShield(u100Pt, 10000), 12000);
+
+  // 10% MaxHP shield (1,000) -> 1,200 (12%)
+  const u10Base = makeShieldUnit(false);
+  const u10Pt = makeShieldUnit(true);
+  assert.equal(addShield(u10Base, 1000), 1000);
+  assert.equal(addShield(u10Pt, 1000), 1200);
+});
+
+test('3. Permanent branch lock, 100%->200% (10 upgrades), 5:1 & 25:1 synthesis + Hồn Nguyên hard lock', async () => {
+  __resetPhapTuongTestStore({
+    u_prog: {
+      linh_thach: 5_000_000,
+      red_gold_crystals: 500,
+      inventory: {
+        linh_nguyen_pham: 40,
+        linh_nguyen_chan_than: 100,
+        linh_nguyen_hon_nguyen: 0,
+      },
+      pets: [
+        { pet_id: 101, pet_type: 'bach_ho', pet_name: 'Bạch Hổ', element: 'Kim', rarity_key: 'common', is_active: true },
+      ],
+    },
+  });
+
+  try {
+    // 5:1 synthesis (+1 tier: pham -> linh)
+    const syn1 = await synthesizeLinhNguyen('u_prog', { from: 'linh_nguyen_pham', to: 'linh_nguyen_linh', quantity: 2 });
+    assert.equal(syn1.success, true);
+    assert.equal(syn1.consumed_qty, 10);
+    assert.equal(syn1.crafted_qty, 2);
+
+    // 25:1 synthesis (+2 tiers: pham -> tien)
+    const syn2 = await synthesizeLinhNguyen('u_prog', { from: 'linh_nguyen_pham', to: 'linh_nguyen_tien', quantity: 1 });
+    assert.equal(syn2.success, true);
+    assert.equal(syn2.consumed_qty, 25);
+    assert.equal(syn2.crafted_qty, 1);
+
+    // STRICT HARD LOCK: lower tiers can NEVER synthesize Hồn Nguyên Linh Nguyên!
+    const locked1 = await synthesizeLinhNguyen('u_prog', { from: 'linh_nguyen_chan_than', to: 'linh_nguyen_hon_nguyen', quantity: 1 });
+    assert.equal(locked1.success, false);
+    assert.equal(locked1.error, 'HON_NGUYEN_SYNTHESIS_LOCKED');
+
+    // Add pham Linh Nguyên for awakening + 10 upgrades
+    const st = __getPhapTuongTestState('u_prog');
+    assert.equal(st.inventory.linh_nguyen_pham, 5);
+    __resetPhapTuongTestStore({
+      u_prog: {
+        linh_thach: 5_000_000,
+        red_gold_crystals: 500,
+        inventory: { linh_nguyen_pham: 50 },
+        pets: [{ pet_id: 101, pet_type: 'bach_ho', pet_name: 'Bạch Hổ', element: 'Kim', rarity_key: 'common', is_active: true }],
+      },
+    });
+
+    // Awaken b1 at 100%
+    const aw = await awakenPhapTuong('u_prog', { petId: 101, branchKey: 'b1' });
+    assert.equal(aw.success, true);
+    assert.equal(aw.phap_tuong.branch_key, 'b1');
+    assert.equal(aw.phap_tuong.branch_locked, true);
+    assert.equal(aw.phap_tuong.power_pct, 100);
+    assert.equal(aw.phap_tuong.upgrade_level, 0);
+
+    // Permanent branch lock: attempting to re-awaken or switch to b2 is REJECTED!
+    const switchAttempt = await awakenPhapTuong('u_prog', { petId: 101, branchKey: 'b2' });
+    assert.equal(switchAttempt.success, false);
+    assert.equal(switchAttempt.error, 'PHAP_TUONG_BRANCH_PERMANENTLY_LOCKED');
+
+    // Upgrade 10 times: 100% -> 200%
+    for (let step = 1; step <= 10; step += 1) {
+      const up = await upgradePhapTuong('u_prog', { petId: 101 });
+      assert.equal(up.success, true, `Step ${step} must succeed`);
+      assert.equal(up.phap_tuong.upgrade_level, step);
+      assert.equal(up.phap_tuong.power_pct, 100 + step * 10);
+    }
+
+    // 11th upgrade blocked until Thái Sơ Ascension
+    const up11 = await upgradePhapTuong('u_prog', { petId: 101 });
+    assert.equal(up11.success, false);
+    assert.equal(up11.error, 'PHAP_TUONG_READY_FOR_THAI_SO');
+
+    const hub = await getPhapTuongHub('u_prog');
+    assert.equal(hub.success, true);
+    assert.equal(UNICODE_PICTO_RE.test(hub.message), false, 'Hub message must have 0 Unicode pictograph emojis');
+  } finally {
+    __resetPhapTuongTestStore(null);
+  }
+});
+
+test('4. Thái Sơ Ascension (200% required, 1-of-1 server protection for Hồn Nguyên/Unique, 3/3 branches 300% -> 400% MAX)', async () => {
+  __resetPhapTuongTestStore({
+    u_ts: {
+      linh_thach: 20_000_000,
+      red_gold_crystals: 2000,
+      inventory: {
+        linh_nguyen_hon_nguyen: 100,
+        evo_crystal: 20,
+        hon_nguyen_dao_tinh: 5,
+      },
+      pets: [
+        {
+          pet_id: 1,
+          pet_type: 'hong_mong_cuu_vy_tien',
+          pet_name: 'Hồng Mông Cửu Vĩ Tiên',
+          element: 'Hỏa',
+          rarity_key: 'hon_nguyen',
+          is_unique: true,
+          is_evolved: true,
+          is_hon_nguyen: true,
+          is_active: true,
+        },
+        // Two valid non-unique Mythic fodder pets (with wallet_lt and equipped items!)
+        {
+          pet_id: 2,
+          pet_type: 'hoa_thach_nham_nham',
+          pet_name: 'Phôi Thần Thoại 1',
+          element: 'Thổ',
+          rarity_key: 'mythic',
+          is_unique: false,
+          is_active: false,
+          pet_wallet_lt: 4500,
+        },
+        {
+          pet_id: 3,
+          pet_type: 'bang_tuyet_ho',
+          pet_name: 'Phôi Thần Thoại 2',
+          element: 'Thủy',
+          rarity_key: 'mythic',
+          is_unique: false,
+          is_active: false,
+          pet_wallet_lt: 3500,
+        },
+        // One 1-of-1 Unique pet (MUST NEVER be sacrificable!)
+        {
+          pet_id: 4,
+          pet_type: 'thai_so_cuu_phuong_hoang',
+          pet_name: 'Độc Bản Phượng Hoàng',
+          element: 'Hỏa',
+          rarity_key: 'unique_supreme',
+          is_unique: true,
+          is_active: false,
+        },
+      ],
+      petItems: [
+        { id: 501, item_id: 'weapon_epic_1', quantity: 1, equipped_to_pet: '2', slot: 'weapon' },
+      ],
+      domains: [
+        { id: 601, entity_id: 'domain_common_1', equipped_to_pet: '3', is_equipped: true },
+      ],
+      phapTuong: {
+        1: {
+          pet_id: 1,
+          pet_type: 'hong_mong_cuu_vy_tien',
+          element: 'Hỏa',
+          tier_key: 'hon_nguyen',
+          branch_key: 'b1',
+          branch_locked: true,
+          power_pct: 190,
+          upgrade_level: 9,
+          is_thai_so: false,
+          thai_so_level: 0,
+        },
+      },
+    },
+  });
+
+  try {
+    // Reject < 200%
+    const earlyTs = await ascendThaiSoPhapTuong('u_ts', { petId: 1, fodderPetIds: [2, 3] });
+    assert.equal(earlyTs.success, false);
+    assert.equal(earlyTs.error, 'THAI_SO_REQUIRES_200_PCT');
+
+    // Upgrade to 200% (Lv.10)
+    const up10 = await upgradePhapTuong('u_ts', { petId: 1 });
+    assert.equal(up10.success, true);
+    assert.equal(up10.phap_tuong.power_pct, 200);
+
+    // 1-of-1 Server Protection: sacrificing Unique pet #4 is HARD-BLOCKED!
+    const uniqFodderAttempt = await ascendThaiSoPhapTuong('u_ts', { petId: 1, fodderPetIds: [2, 4] });
+    assert.equal(uniqFodderAttempt.success, false);
+    assert.equal(uniqFodderAttempt.error, 'FODDER_UNIQUE_PROTECTION_LOCKED');
+
+    const ltBefore = __getPhapTuongTestState('u_ts').user.linh_thach;
+
+    // Valid Ascension using 2 non-unique Mythic fodder pets + 5 HN Linh Nguyên + 10 evo_crystal + 2 hon_nguyen_dao_tinh + 360 TT
+    const asc = await ascendThaiSoPhapTuong('u_ts', { petId: 1, fodderPetIds: [2, 3] });
+    assert.equal(asc.success, true);
+    assert.equal(asc.phap_tuong.is_thai_so, true);
+    assert.equal(asc.phap_tuong.power_pct, 300);
+    assert.equal(asc.phap_tuong.thai_so_level, 0);
+    assert.equal(asc.effects.activeBranches.length, 3, 'Thái Sơ must activate ALL 3/3 branches simultaneously');
+
+    // Guard 3 Auto-Refund & Auto-Unequip verified:
+    assert.equal(asc.refunded_wallet_lt, 8000, 'Must auto-refund 100% of fodder pet_wallet_lt (4500 + 3500 = 8000, 0% tax)');
+    assert.deepEqual(asc.unequipped_item_ids, ['weapon_epic_1']);
+    assert.deepEqual(asc.unequipped_domain_ids, ['domain_common_1']);
+
+    const afterAsc = __getPhapTuongTestState('u_ts');
+    assert.equal(afterAsc.user.linh_thach, ltBefore + 8000);
+    assert.equal(afterAsc.petItems[0].equipped_to_pet, null);
+    assert.equal(afterAsc.petItems[0].slot, null);
+    assert.equal(afterAsc.domains[0].is_equipped, false);
+    assert.equal(afterAsc.pets.some((p) => p.pet_id === 2 || p.pet_id === 3), false);
+
+    // Upgrade Thái Sơ 10 more times: 300% -> 400% MAX
+    for (let step = 1; step <= 10; step += 1) {
+      const upTs = await upgradePhapTuong('u_ts', { petId: 1 });
+      assert.equal(upTs.success, true, `Thái Sơ step ${step} must succeed`);
+      assert.equal(upTs.phap_tuong.thai_so_level, step);
+      assert.equal(upTs.phap_tuong.power_pct, 300 + step * 10);
+    }
+
+    // Step 11 rejected at 400% MAX
+    const maxAttempt = await upgradePhapTuong('u_ts', { petId: 1 });
+    assert.equal(maxAttempt.success, false);
+    assert.equal(maxAttempt.error, 'THAI_SO_MAX_LEVEL');
+  } finally {
+    __resetPhapTuongTestStore(null);
+  }
+});
+
+test('5. Anti-Exploit Guards 1, 2 & 3 (Wallet >=10m maturity, UTC+7 23:59 swap blocker, all 5 Fodder Safety Locks)', async () => {
+  const tMorning = new Date('2026-12-08T03:00:00Z'); // 10:00:00 UTC+7 (2026-12-08)
+  const tDeposit5mAgo = new Date(tMorning.getTime() - 5 * 60 * 1000).toISOString();
+  const tDeposit15mAgo = new Date(tMorning.getTime() - 15 * 60 * 1000).toISOString();
+  const tNight2359 = new Date('2026-12-08T16:59:30Z'); // 23:59:30 UTC+7 (still 2026-12-08!)
+  const tNextDay0001 = new Date('2026-12-08T17:01:00Z'); // 00:01:00 UTC+7 (2026-12-09!)
+
+  assert.equal(getVnDateKey(tMorning), '2026-12-08');
+  assert.equal(getVnDateKey(tNight2359), '2026-12-08');
+  assert.equal(getVnDateKey(tNextDay0001), '2026-12-09');
+
+  __resetPhapTuongTestStore({
+    u_guard: {
+      linh_thach: 1_000_000,
+      red_gold_crystals: 1000,
+      inventory: { linh_nguyen_common: 20, linh_nguyen_pham: 20 },
+      pets: [
+        { pet_id: 10, pet_type: 'hoa_thach_nham_nham', pet_name: 'Pet Young Deposit', rarity_key: 'common', is_active: true, pet_wallet_lt: 5000, wallet_deposited_at: tDeposit5mAgo, discontent: 0 },
+        { pet_id: 11, pet_type: 'bach_ho', pet_name: 'Pet Mature Common', rarity_key: 'common', is_active: false, pet_wallet_lt: 5000, wallet_deposited_at: tDeposit15mAgo, discontent: 0 },
+        { pet_id: 12, pet_type: 'hong_mong_cuu_vy_tien', pet_name: 'Pet HN Swap Target', rarity_key: 'hon_nguyen', is_hon_nguyen: true, is_evolved: true, is_active: false, pet_wallet_lt: 50000, wallet_deposited_at: tDeposit15mAgo, discontent: 0 },
+        // Guard 3 fodder lock test candidates:
+        { pet_id: 21, pet_type: 'bach_ho', pet_name: 'Fodder In Loadout', rarity_key: 'common', is_active: false },
+        { pet_id: 22, pet_type: 'bach_ho', pet_name: 'Fodder Exploring', rarity_key: 'common', is_active: false, status: 'exploring' },
+        { pet_id: 23, pet_type: 'bach_ho', pet_name: 'Fodder Shop Staff', rarity_key: 'common', is_active: false },
+        { pet_id: 24, pet_type: 'cuu_vi_hong_ho', pet_name: 'Fodder Sig Owner', rarity_key: 'common', is_active: false },
+        { pet_id: 25, pet_type: 'bach_ho', pet_name: 'Fodder Clean', rarity_key: 'common', is_active: false },
+      ],
+      petItems: [
+        { id: 700, item_id: 'sig_weapon_cuu_vi_hong_ho', quantity: 1, equipped_to_pet: null, slot: null },
+      ],
+      phapTuong: {
+        11: { pet_id: 11, pet_type: 'bach_ho', element: 'Kim', tier_key: 'common', branch_key: 'b1', branch_locked: true, power_pct: 200, upgrade_level: 10, is_thai_so: false, thai_so_level: 0 },
+      },
+      loadoutPetIds: [21],
+      explorerPetIds: [22],
+      shopStaffPetIds: [23],
+    },
+  });
+
+  try {
+    // GUARD 1: heldMinutes < 10 blocked!
+    const g1Fail = await accrueLinhNguyenFromPetWallet('u_guard', { petId: 10, now: tMorning });
+    assert.equal(g1Fail.success, false);
+    assert.equal(g1Fail.error, 'WALLET_MATURITY_LOCKED');
+
+    // GUARD 2: Lock morning snapshot to pet #11, attempt 23:59 swap onto Hồn Nguyên pet #12 -> BLOCKED!
+    const snap = await lockDailyLinhNguyenSnapshot('u_guard', 11, tMorning);
+    assert.equal(snap.success, true);
+
+    const g2SwapBlocked = await accrueLinhNguyenFromPetWallet('u_guard', { petId: 12, now: tNight2359 });
+    assert.equal(g2SwapBlocked.success, false);
+    assert.equal(g2SwapBlocked.error, 'DAILY_SNAPSHOT_PET_MISMATCH');
+
+    // Claiming on the snapshot-locked pet #11 succeeds once
+    const g2Ok = await accrueLinhNguyenFromPetWallet('u_guard', { petId: 11, now: tNight2359 });
+    assert.equal(g2Ok.success, true);
+    assert.equal(g2Ok.linh_nguyen_id, 'linh_nguyen_pham');
+
+    // Double-claim same UTC+7 day blocked
+    const g2Dup = await accrueLinhNguyenFromPetWallet('u_guard', { petId: 11, now: tNight2359 });
+    assert.equal(g2Dup.success, false);
+    assert.equal(g2Dup.error, 'DAILY_LINH_NGUYEN_ALREADY_CLAIMED');
+
+    // Next UTC+7 day (00:01) allows fresh accrual on Hồn Nguyên pet #12!
+    const g2NextDay = await accrueLinhNguyenFromPetWallet('u_guard', { petId: 12, now: tNextDay0001 });
+    assert.equal(g2NextDay.success, true);
+    assert.equal(g2NextDay.linh_nguyen_id, 'linh_nguyen_hon_nguyen');
+
+    // GUARD 3: All 5 fodder safety locks hard-block sacrifice!
+    const lockActive = await ascendThaiSoPhapTuong('u_guard', { petId: 11, fodderPetIds: [10, 25] });
+    assert.equal(lockActive.success, false);
+    assert.equal(lockActive.error, 'FODDER_PET_ACTIVE_OR_EQUIPPED');
+
+    const lockLoadout = await ascendThaiSoPhapTuong('u_guard', { petId: 11, fodderPetIds: [21, 25] });
+    assert.equal(lockLoadout.success, false);
+    assert.equal(lockLoadout.error, 'FODDER_PET_IN_LOADOUT_OR_TEAM');
+
+    const lockExplorer = await ascendThaiSoPhapTuong('u_guard', { petId: 11, fodderPetIds: [22, 25] });
+    assert.equal(lockExplorer.success, false);
+    assert.equal(lockExplorer.error, 'FODDER_PET_BUSY_EXPLORING');
+
+    const lockStaff = await ascendThaiSoPhapTuong('u_guard', { petId: 11, fodderPetIds: [23, 25] });
+    assert.equal(lockStaff.success, false);
+    assert.equal(lockStaff.error, 'FODDER_PET_SHOP_STAFF');
+
+    const lockSig = await ascendThaiSoPhapTuong('u_guard', { petId: 11, fodderPetIds: [24, 25] });
+    assert.equal(lockSig.success, false);
+    assert.equal(lockSig.error, 'FODDER_PET_OWNS_SIGNATURE_RELIC');
+  } finally {
+    __resetPhapTuongTestStore(null);
+  }
+});
+
+test('6. Guard 4 — Pre-Cap Combat Routing at 400% MAX Thái Sơ in statsCompiler, haxEngine, 1v1 & 3v3 simulations', async () => {
+  // (a) Crit Rate <= 95% even with 400% MAX Thái Sơ Kim + massive bonus_crit
+  const kimMax = await compileCombatant({
+    user_id: 'g4_kim',
+    username: 'KimThaiSo',
+    level: 100,
+    pet: {
+      pet_type: 'van_kiem_de_ton_ho',
+      element: 'Kim',
+      level: 100,
+      star: 10,
+      is_evolved: true,
+      is_hon_nguyen: true,
+      base_atk: 5000,
+      base_def: 3000,
+      base_spd: 3000,
+      phap_tuong: { element: 'Kim', tier_key: 'hon_nguyen', branch_key: 'b1', is_thai_so: true, power_pct: 400 },
+    },
+    equipment: {
+      weapon: { item_id: 'weapon_mythic_4', bonus_atk: 1000, bonus_crit: 90 },
+      gem: { item_id: 'gem_mythic_1', bonus_crit: 50 },
+      soul: { item_id: 'soul_mythic_1', bonus_crit: 50 },
+    },
+  }, 'attacker', { ignoreDiscontent: true, skipExplorerCheck: true });
+  assert.ok(kimMax.critRate <= 0.95, `critRate must be <= 0.95 at 400% MAX Thái Sơ, got ${kimMax.critRate}`);
+
+  // (b) DEF Pierce <= 72% even with 400% MAX Thái Sơ Kim + stacked DEF pierce
+  const defPierceRes = computeEffectiveDefPiercePct(kimMax, { isCrit: true });
+  assert.ok(defPierceRes.defPiercePct <= 0.72 + 1e-9, `defPiercePct must be <= 0.72, got ${defPierceRes.defPiercePct}`);
+
+  // (c) Shield Pierce <= 65% (and Tru Tiên <= 75%) even with 400% MAX Thái Sơ Hỏa/Hỗn Độn
+  const hoaMax = await compileCombatant({
+    user_id: 'g4_hoa',
+    username: 'HoaThaiSo',
+    level: 100,
+    pet: {
+      pet_type: 'hong_mong_cuu_vy_tien',
+      element: 'Hỏa',
+      level: 100,
+      star: 10,
+      is_evolved: true,
+      is_hon_nguyen: true,
+      base_atk: 5000,
+      base_def: 3000,
+      base_spd: 3000,
+      phap_tuong: { element: 'Hỏa', tier_key: 'hon_nguyen', branch_key: 'b2', is_thai_so: true, power_pct: 400 },
+    },
+    equipment: {
+      weapon: { item_id: 'weapon_epic_5', bonus_atk: 900 },
+    },
+  }, 'attacker', { ignoreDiscontent: true, skipExplorerCheck: true });
+  const spRes = computeEffectiveShieldPiercePct(hoaMax, kimMax, { forcedShieldPiercePct: 0.60 });
+  assert.ok(spRes.shieldPiercePct <= 0.65 + 1e-9, `shieldPiercePct must be <= 0.65, got ${spRes.shieldPiercePct}`);
+
+  // (d) True Damage Resist <= 75% even with 400% MAX Thái Sơ Thổ/Quang + stacked trueDmgResistPct
+  const thoMax = await compileCombatant({
+    user_id: 'g4_tho',
+    username: 'ThoThaiSo',
+    level: 100,
+    pet: {
+      pet_type: 'huyen_hoang_thach_su',
+      element: 'Thổ',
+      level: 100,
+      star: 10,
+      is_evolved: true,
+      is_hon_nguyen: true,
+      base_atk: 4000,
+      base_def: 6000,
+      base_spd: 2000,
+      phap_tuong: { element: 'Thổ', tier_key: 'hon_nguyen', branch_key: 'b3', is_thai_so: true, power_pct: 400 },
+    },
+  }, 'defender', { ignoreDiscontent: true, skipExplorerCheck: true });
+  thoMax.bossConfig = { trueDamageResistPct: 0.60 };
+  const trueRes = getTrueDamageResistPct(thoMax, kimMax, 1);
+  assert.ok(trueRes <= 0.75 + 1e-9, `trueDmgResistPct must be <= 0.75, got ${trueRes}`);
+
+  // (e) Evasion <= 55% even with 400% MAX Thái Sơ Lôi + thai_am_ngoc_tho + soul_epic_5 + dodgeCapBonus
+  const loiMax = await compileCombatant({
+    user_id: 'g4_loi',
+    username: 'LoiThaiSo',
+    level: 100,
+    pet: {
+      pet_type: 'thai_am_ngoc_tho',
+      element: 'Lôi',
+      level: 100,
+      star: 10,
+      is_evolved: true,
+      is_hon_nguyen: true,
+      base_atk: 4500,
+      base_def: 3000,
+      base_spd: 6000,
+      phap_tuong: { element: 'Lôi', tier_key: 'hon_nguyen', branch_key: 'b2', is_thai_so: true, power_pct: 400 },
+    },
+    equipment: {
+      soul: { item_id: 'soul_epic_5' },
+    },
+  }, 'defender', { ignoreDiscontent: true, skipExplorerCheck: true });
+  // Roll at 0.56 MUST NOT full-dodge (evasion cap strictly <= 0.55!)
+  const dodgeAt56 = evaluateTargetDodgePhase(kimMax, loiMax, () => 0.56, { checkGuaranteedDodge: false });
+  assert.ok(!dodgeAt56 || !dodgeAt56.isDodged, 'Roll 0.56 must NOT full-dodge because evasion cap is strictly <= 55%');
+
+  // Verify triggerAttackPhase produces finite positive damage (zero NaN)
+  const atkPhase = triggerAttackPhase(kimMax, thoMax, 5000, () => 0.96, { multiplier: 1, isTrueDamage: false });
+  assert.ok(Number.isFinite(atkPhase.damage) && atkPhase.damage > 0);
+  assert.equal(atkPhase.isCrit, false, 'Roll 0.96 must NOT crit because critRate cap is strictly <= 95%');
+
+  // (f) Live 1v1 simulation with BOTH combatants at 400% MAX Thái Sơ -> completes cleanly, finite HP, 0 NaN
+  const sim1v1 = await simulateBattle(kimMax, hoaMax, { seed: 42, fastMode: false });
+  assert.ok(sim1v1 && Boolean(sim1v1.winnerId || sim1v1.winner), '1v1 simulation must resolve a winner');
+  const atkEndHp = Number(sim1v1.finalHp?.attacker ?? sim1v1.attacker?.currentHp ?? kimMax.currentHp);
+  const defEndHp = Number(sim1v1.finalHp?.defender ?? sim1v1.defender?.currentHp ?? hoaMax.currentHp);
+  assert.ok(Number.isFinite(atkEndHp) && Number.isFinite(defEndHp), '1v1 end HP must be finite numbers');
+
+  // (g) Live 3v3 simulation with 400% MAX Thái Sơ combatants -> completes cleanly, finite HP, 0 NaN
+  const sim3v3 = simulateTeamBattle(
+    [kimMax, hoaMax],
+    [thoMax, loiMax],
+    { seed: 77 },
+  );
+  assert.ok(sim3v3 && ['A', 'B', 'teamA', 'teamB'].includes(sim3v3.winnerSide || sim3v3.winner), `3v3 simulation must resolve a winner, got ${sim3v3?.winnerSide || sim3v3?.winner}`);
+  for (const u of [...sim3v3.teamA, ...sim3v3.teamB]) {
+    assert.ok(Number.isFinite(u.currentHp) && Number.isFinite(u.maxHp));
+  }
+});
+
+test('7. Unified V25_CHANGELOG gift bundle (4,000 LT + 15 TT + 1/2/1 Reset Cards ignore_cap:true) & 7-user early-ack delta reconciliation', async () => {
+  assert.equal(LATEST_VERSION, '2.5');
+  assert.equal(V25_CHANGELOG.ack_reward_lt, 4000);
+  assert.equal(V25_CHANGELOG.ack_reward_bundle.linh_thach, 4000);
+  assert.equal(V25_CHANGELOG.ack_reward_bundle.red_gold_crystals, 15);
+  assert.equal(
+    V25_CHANGELOG.ack_reward_summary,
+    '+4.000 LT • +15 TT • +1× Thẻ Reset Bí Cảnh • +2× Thẻ Reset Tháp 3v3 • +1× Thẻ Reset Đấu Trường',
+  );
+  assert.equal(UNICODE_PICTO_RE.test(JSON.stringify(V25_CHANGELOG)), false, 'V25_CHANGELOG must have 0 Unicode pictograph emojis');
+
+  // acknowledgeUpdate grants 4,000 LT + 15 TT + 1/2/1 Reset Cards EVEN when user already holds 10/10 cards (ignore_cap: true)!
+  __resetUpdateGateTestStore({
+    u_v25_full: {
+      linh_thach: 1000,
+      red_gold_crystals: 5,
+      last_seen_update_version: '2.4',
+      inventory: {
+        dungeon_reset_card: 10,
+        team_tower_reset_card: 10,
+        tournament_reset_card: 10,
+      },
+    },
+  });
+  try {
+    const ack = await acknowledgeUpdate('u_v25_full');
+    assert.equal(ack.success, true);
+    assert.equal(ack.granted_lt, 4000);
+    assert.equal(ack.granted_tt, 15);
+    assert.equal(ack.linh_thach, 5000);
+    assert.equal(ack.red_gold_crystals, 20);
+
+    const st = __getUpdateGateTestState('u_v25_full');
+    assert.equal(st.inventory.dungeon_reset_card, 11, 'ignore_cap: true must push 10/10 -> 11');
+    assert.equal(st.inventory.team_tower_reset_card, 12, 'ignore_cap: true must push 10/10 -> 12');
+    assert.equal(st.inventory.tournament_reset_card, 11, 'ignore_cap: true must push 10/10 -> 11');
+  } finally {
+    __resetUpdateGateTestStore(null);
+  }
+
+  // Exact 7 early-ack user IDs delta reconciliation (+2,000 LT + 15 TT + 1/2/1 reset cards ignore_cap:true, idempotent!)
+  assert.deepEqual([...EARLY_V25_ACK_USER_IDS], [
+    '1573994047905861674',
+    '470996182072819723',
+    '1027878267325272155',
+    '941676836142874694',
+    '994613794405896232',
+    '618368652269453323',
+    '821912616774664223',
+  ]);
+  assert.equal(EARLY_V25_ACK_DELTA_BUNDLE.linh_thach, 2000);
+  assert.equal(EARLY_V25_ACK_DELTA_BUNDLE.red_gold_crystals, 15);
+
+  const seedUsers = {};
+  const seedInv = {};
+  for (const uid of EARLY_V25_ACK_USER_IDS) {
+    seedUsers[uid] = { linh_thach: 2000, red_gold_crystals: 0 };
+    seedInv[uid] = { dungeon_reset_card: 10, team_tower_reset_card: 10, tournament_reset_card: 10 };
+  }
+  const pass1 = planEarlyV25AckDeltaReconciliation(seedUsers, seedInv, new Set());
+  assert.equal(pass1.appliedUserIds.length, 7);
+  for (const uid of EARLY_V25_ACK_USER_IDS) {
+    assert.equal(pass1.users[uid].linh_thach, 4000);
+    assert.equal(pass1.users[uid].red_gold_crystals, 15);
+    assert.equal(pass1.inventory[uid].dungeon_reset_card, 11);
+    assert.equal(pass1.inventory[uid].team_tower_reset_card, 12);
+    assert.equal(pass1.inventory[uid].tournament_reset_card, 11);
+  }
+  // 2nd run is 100% idempotent (0 double-pay!)
+  const pass2 = planEarlyV25AckDeltaReconciliation(pass1.users, pass1.inventory, pass1.grantedSet);
+  assert.equal(pass2.appliedUserIds.length, 0);
+  assert.equal(pass2.skippedAlreadyGrantedIds.length, 7);
+  assert.equal(pass2.users[EARLY_V25_ACK_USER_IDS[0]].linh_thach, 4000);
+
+  // SQL plan contains all new tables + 7-user reconciliation blocks
+  const sqlList = buildVer26FullMigrationSql();
+  const fullSql = sqlList.join('\n');
+  assert.ok(fullSql.includes('CREATE TABLE IF NOT EXISTS public.user_pet_phap_tuong'));
+  assert.ok(fullSql.includes('CREATE TABLE IF NOT EXISTS public.user_linh_nguyen_ledger'));
+  assert.ok(fullSql.includes('CREATE TABLE IF NOT EXISTS public.v25_early_ack_delta_grants'));
+  for (const uid of EARLY_V25_ACK_USER_IDS) {
+    assert.ok(fullSql.includes(uid), `Migration SQL missing early-ack user ${uid}`);
+  }
+});
+
+test('8. Safe Placeholder Fallbacks & CLI Dry-Runs (migrate, ingest 658 master + 3 Elf medallions, release-bump offline-dry-run)', () => {
+  // Placeholder asset & emoji fallbacks for unreleased v2.6 entries
+  assert.match(cat.publicAssetUrl('assets/phap_tuong/phap_tuong_thai_so_kim.webp'), /^https:\/\/cdn\.thodong\.com\//);
+  assert.match(cat.getHonNguyenPortraitUrl('vinh_da_huyet_tinh_elf'), /^https:\/\/cdn\.thodong\.com\//);
+  assert.ok(resolvePetSplashAsset('vinh_da_huyet_tinh_elf', true, undefined, true));
+  assert.ok(resolveHonNguyenPortraitAsset('vinh_da_huyet_tinh_elf'));
+  assert.ok(resolveEquipItemAsset({ item_id: 'sig_weapon_vinh_da_huyet_tinh_elf', item_type: 'weapon' }));
+  assert.ok(resolvePhapTuongAsset('phap_tuong_thai_so_kim'));
+  assert.match(petEmoji('vinh_da_huyet_tinh_elf', '', { isEvolved: true, isHonNguyen: true }), /^<a?:[a-z0-9_]+:\d+>$/i);
+  assert.match(equipEmoji('sig_weapon_vinh_da_huyet_tinh_elf'), /^<a?:[a-z0-9_]+:\d+>$/i);
+  assert.match(phapTuongEmoji('pt_thai_so_kim', 'Kim'), /^<a?:[a-z0-9_]+:\d+>$/i);
+  assert.match(linhNguyenEmoji('linh_nguyen_hon_nguyen'), /^<a?:[a-z0-9_]+:\d+>$/i);
+
+  // Asset ingestion planner verifies 658 Master entries & 3 saved Elf Medallions with dual target paths
+  const plan = planAssetIngestion({ masterPath: DEFAULT_MASTER_JSON_PATH, sourceDir: DEFAULT_SOURCE_DIR, repoRoot: ROOT });
+  assert.equal(plan.totalEntries, 658);
+  assert.equal(plan.countsByKind.hn_medallion, 41);
+  assert.equal(plan.countsByKind.frame, 10);
+  assert.equal(plan.countsByKind.background, 10);
+  assert.equal(plan.countsByKind.standard_sprite, 597);
+  assert.ok(plan.matchedCount >= 3, `Expected >= 3 matched Elf medallions in generated_output, got ${plan.matchedCount}`);
+  for (const m of plan.matched.filter((x) => x.kind === 'hn_medallion')) {
+    assert.ok(m.relTargets.some((t) => t.startsWith('assets/pets/') && t.endsWith('_hon_nguyen_icon.webp')));
+    assert.ok(m.relTargets.some((t) => t.startsWith('assets/hon_nguyen_icons/') && t.endsWith('_hn.webp')));
+  }
+
+  // CLI dry-run smoke checks (exit code 0, zero live DB / asset / BotGhost mutations!)
+  execFileSync(process.execPath, [path.join(ROOT, 'scripts/migrate_v2_6_expansion.mjs'), '--dry-run'], { stdio: 'pipe' });
+  execFileSync(process.execPath, [path.join(ROOT, 'scripts/ingest_v2_6_expansion_assets.mjs'), '--dry-run'], { stdio: 'pipe' });
+  execFileSync(process.execPath, [path.join(ROOT, 'scripts/deploy_v2_5_release_bump_botghost.mjs'), '--offline-dry-run'], { stdio: 'pipe' });
+});

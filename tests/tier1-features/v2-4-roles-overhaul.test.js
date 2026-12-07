@@ -244,7 +244,7 @@ test('Emoji helpers: roleIconEmoji, roleTierEmoji(supreme), tierEmoji(supreme) r
 });
 
 test('supreme_role_box_30d consumable catalog, custom emoji, and 512x512 transparent WebP asset', async () => {
-  assert.equal(cat.ALL_CONSUMABLES.length, 48);
+  assert.equal(cat.ALL_CONSUMABLES.length, 56); // 48 legacy + 7 Linh Nguyên + 1 Vé Cầu Trấn
   const box = cat.ALL_CONSUMABLE_BY_ID.supreme_role_box_30d;
   assert.ok(box, 'supreme_role_box_30d missing from ALL_CONSUMABLE_BY_ID');
   assert.equal(box.name, '« Hộp Role Chí Tôn (30 Ngày) »');

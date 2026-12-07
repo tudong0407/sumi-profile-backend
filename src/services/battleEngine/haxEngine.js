@@ -17,6 +17,7 @@ import {
   getV13EntryPierceCap,
 } from './v13HaxRegistry.js';
 import { isSignatureRelicDormantForPet } from '../../data/v26SignatureRelicsCatalog.js';
+import { computePhapTuongEffects, resolvePetLinhNguyenTierKey } from '../../data/v26PhapTuongCatalog.js';
 
 export {
   DEF_PIERCE_TIER_CAPS,
@@ -88,6 +89,27 @@ export function hasItem(combatant, itemId) {
 
 export function hasTruTienWeapon(combatant) {
   return hasItem(combatant, 'weapon_mythic_1') || hasItem(combatant, 'sig_weapon_cuu_vi_hong_ho');
+}
+
+export function getPhapTuongMods(combatant) {
+  if (!combatant || combatant.state?.haxLockedTurns > 0) return {};
+  if (combatant.phapTuongEffects && typeof combatant.phapTuongEffects === 'object') {
+    return combatant.phapTuongEffects.mods || {};
+  }
+  const rawPt = combatant.phapTuong || combatant.phap_tuong || combatant.pet?.phap_tuong || null;
+  if (!rawPt) return {};
+  const computed = computePhapTuongEffects({
+    ...rawPt,
+    element: rawPt.element || combatant.element || combatant.pet?.element,
+    tier_key: rawPt.tier_key || resolvePetLinhNguyenTierKey({
+      ...(combatant.pet || {}),
+      rarity_key: combatant.petRarityKey || combatant.pet?.rarity_key,
+      is_evolved: combatant.isEvolved,
+      is_hon_nguyen: combatant.isHonNguyen,
+    }),
+  });
+  combatant.phapTuongEffects = computed;
+  return computed.mods || {};
 }
 
 function getActiveV13List(combatant) {
@@ -288,7 +310,14 @@ export function computeEffectiveDefPiercePct(actor, opts = {}) {
     factors.push(Math.min(1.0, elemDefPierce));
   }
 
-  let effDefPierce = combinePierceSources(factors, DEF_PIERCE_TIER_CAPS.combined);
+  // Guard 4 Pre-Cap Routing: Kim b1 (defPierceScalePct) & Hỗn Độn b1 (primordialPierceScalePct) scale existing DEF pierce BEFORE 72% cap!
+  const actorPtMods = includeActorPassives ? getPhapTuongMods(actor) : {};
+  const ptDefPierceAmp = Number(actorPtMods.defPierceScalePct || 0) + Number(actorPtMods.primordialPierceScalePct || 0);
+  const scaledFactors = ptDefPierceAmp > 0
+    ? factors.map((f) => Math.min(DEF_PIERCE_TIER_CAPS.combined, f * (1 + ptDefPierceAmp)))
+    : factors;
+
+  let effDefPierce = combinePierceSources(scaledFactors, DEF_PIERCE_TIER_CAPS.combined);
   if (elemDefPierce > 0) {
     effDefPierce = Math.max(effDefPierce, Math.min(DEF_PIERCE_TIER_CAPS.combined, elemDefPierce));
   }
@@ -348,7 +377,14 @@ export function computeEffectiveShieldPiercePct(actor, target = null, opts = {})
     factors.push(Math.min(SHIELD_PIERCE_TIER_CAPS.combined, Number(forcedShieldPiercePct)));
   }
 
-  let shieldPiercePct = combinePierceSources(factors, SHIELD_PIERCE_TIER_CAPS.combined);
+  // Guard 4 Pre-Cap Routing: Hỏa b2 (shieldMeltScalePct) & Hỗn Độn b1 (primordialPierceScalePct) scale existing Shield Pierce BEFORE 65% cap (Tru Tiên 75%)!
+  const actorPtMods = includeActorPassives ? getPhapTuongMods(actor) : {};
+  const ptShieldPierceAmp = Number(actorPtMods.shieldMeltScalePct || 0) + Number(actorPtMods.primordialPierceScalePct || 0);
+  const scaledFactors = ptShieldPierceAmp > 0
+    ? factors.map((f) => Math.min(SHIELD_PIERCE_TIER_CAPS.combined, f * (1 + ptShieldPierceAmp)))
+    : factors;
+
+  let shieldPiercePct = combinePierceSources(scaledFactors, SHIELD_PIERCE_TIER_CAPS.combined);
 
   const genSp = Math.max(0, Number(genShieldPiercePct || 0));
   if (genSp > 0) {
@@ -379,8 +415,11 @@ export function getTrueDamageResistPct(combatant, attacker = null, turnNumber = 
   const bossTrueRes = Number(combatant.bossConfig?.trueDamageResistPct || 0);
   const ultTrueRes = combatant.state?.ultTrueDmgResistTurns > 0 ? Number(combatant.state.ultTrueDmgResistPct || 0) : 0;
   const genTrueRes = Number(combatant.state?.genesis?.trueDmgResistBonus || 0);
-  // Ver 2.5 Passive Safety Clamp: passive true-damage resistance strictly <= 0.75 (guards against 400% Pháp Tướng scaling)
-  const passiveTrueRes = Math.min(0.75, v13TrueRes + domTrueRes + bossTrueRes);
+  // Ver 2.5/2.6 Guard 4 Pre-Cap Routing: Thổ b3 (maxHpTrueResScalePct) & Quang b1 (debuffWardScalePct) scale passive true-dmg resist BEFORE 0.75 hard cap!
+  const targetPtMods = getPhapTuongMods(combatant);
+  const ptTrueResAmp = Number(targetPtMods.maxHpTrueResScalePct || 0) + Number(targetPtMods.debuffWardScalePct || 0);
+  const rawPassiveTrueRes = (v13TrueRes + domTrueRes + bossTrueRes) * (1 + ptTrueResAmp);
+  const passiveTrueRes = Math.min(0.75, Number.isFinite(rawPassiveTrueRes) ? rawPassiveTrueRes : 0);
   const rank = getTierRank(combatant);
   if (rank >= 6 && genTrueRes > 0.75) {
     return Math.min(1.0, Math.max(passiveTrueRes, genTrueRes));
@@ -736,7 +775,8 @@ export function rollControlResist(target, rng, kind = 'cc') {
   const ccDrBonus = ccDrStacks * 0.40;
   const domRes = Number(getDomainOwnBuffs(target).controlResistPct || 0);
   const bossCcRes = Number(target.bossConfig?.ccResistPct || 0);
-  const combined = Math.min(0.85, v13Res + domRes + bossCcRes + ccDrBonus);
+  const ptCcAmp = Number(getPhapTuongMods(target).debuffWardScalePct || 0) + Number(getPhapTuongMods(target).regenCleanseScalePct || 0) * 0.5;
+  const combined = Math.min(0.85, (v13Res + domRes + bossCcRes) * (1 + ptCcAmp) + ccDrBonus);
   if (combined > 0 && rng() < combined) {
     return markResisted({ resisted: true, source: `Kháng Khống Chế (${Math.round(combined * 100)}%)` });
   }
@@ -754,6 +794,8 @@ export function getDotResistance(target) {
   if (hasItem(target, 'gem_epic_5')) resist += 0.25;
   if (hasItem(target, 'gem_common_2')) resist += 0.15;
   if ((target.state?.cleanseDotWardTurns || 0) > 0) resist += 0.15;
+  const ptDotWardAmp = Number(getPhapTuongMods(target).debuffWardScalePct || 0) + Number(getPhapTuongMods(target).regenCleanseScalePct || 0) * 0.4;
+  if (ptDotWardAmp > 0 && resist > 0) resist = resist * (1 + ptDotWardAmp);
   if (Number(target.bossConfig?.dotResistPct || 0) > 0) {
     return Math.min(0.95, resist + Number(target.bossConfig.dotResistPct));
   }
@@ -771,7 +813,13 @@ export function applyHeal(combatant, rawHeal) {
   const turnNum = Number(combatant.state?.turnCount || 1);
   const healFatigueMult = turnNum >= 8 ? Math.max(0.50, 1 - (turnNum - 7) * 0.08) : 1.0;
   const healBonus = 1 + sumV13Prop(getActiveV13List(combatant), 'healBonusPct');
-  let heal = Math.max(0, Math.floor(rawHeal * healBonus * lawHealMult * peacockCut * healFatigueMult));
+  const ptMods = getPhapTuongMods(combatant);
+  const ptHealAmp = 1
+    + Number(ptMods.healAmplifyPct || 0)
+    + Number(ptMods.regenCleanseScalePct || 0) * 0.5
+    + Number(ptMods.antiHealReviveScalePct || 0) * 0.35
+    + Number(ptMods.teamBlessingScalePct || 0) * 0.4;
+  let heal = Math.max(0, Math.floor(rawHeal * healBonus * ptHealAmp * lawHealMult * peacockCut * healFatigueMult));
   const stateRed = (combatant.state?.healReductionTurns > 0 && combatant.state?.healReductionPct > 0)
     ? combatant.state.healReductionPct
     : 0;
@@ -1018,8 +1066,11 @@ export function addShield(target, amount) {
   const rawAmt = target.state?.dungeonHalfShield ? Number(amount || 0) * 0.5 : Number(amount || 0);
   const passiveBonus = sumV13Prop(getActiveV13List(target), 'shieldBonusPct');
   const domBonus = 1 + Number(getDomainOwnBuffs(target).shieldStrengthBonusPct || 0) + passiveBonus;
+  const targetPtMods = getPhapTuongMods(target);
+  // Proportional Shield Multiplier (Thủy b1 Huyền Băng Hộ Thuẫn + Quang b3 aura): multiplies existing shield capacity cleanly!
+  const ptShieldMult = 1 + Number(targetPtMods.shieldCapacityScalePct || 0) + Number(targetPtMods.teamBlessingScalePct || 0) * 0.5;
   const domCut = Math.max(0.25, 1 - Number(getDomainIncomingDebuffs(target).enemyShieldCapReductionPct || 0));
-  const val = Math.max(0, Math.floor(rawAmt * domBonus * domCut * lawShieldMult * peacockCut));
+  const val = Math.max(0, Math.floor(rawAmt * domBonus * ptShieldMult * domCut * lawShieldMult * peacockCut));
   target.shield = (target.shield || 0) + val;
   if (val > 0 && target.state?.ultimate?.active) {
     target.state.ultimate.shieldEvents = (target.state.ultimate.shieldEvents || 0) + 1;
@@ -1980,11 +2031,19 @@ export function evaluateTargetDodgePhase(actor, target, rng, opts = {}) {
   if (hasItem(target, 'weapon_rare_4')) rawDodge += 0.10;
   if (hasItem(target, 'soul_common_2')) rawDodge += 0.05;
 
+  // Guard 4 Pre-Cap Routing: Lôi b2 (evasionScalePct) & Hư Không b3 (phaseTempoScalePct) amplify existing Evasion BEFORE 55% hard cap!
+  const targetPtMods = getPhapTuongMods(target);
+  const ptEvadeAmp = Number(targetPtMods.evasionScalePct || 0) + Number(targetPtMods.phaseTempoScalePct || 0);
+  if (ptEvadeAmp > 0 && rawDodge > 0) {
+    rawDodge = rawDodge * (1 + ptEvadeAmp);
+  }
+
   // SPD Advantage Accuracy: +4% per 10% SPD lead (max +20%) reduces enemy dodge
   const effActorSpd = getEffectiveCombatSpd(actor);
   const effTargetSpd = getEffectiveCombatSpd(target);
+  const actorPtPhaseAmp = Number(getPhapTuongMods(actor).phaseTempoScalePct || 0);
   const spdLeadAcc = effActorSpd > effTargetSpd
-    ? Math.min(0.20, Math.floor(((effActorSpd - effTargetSpd) / Math.max(1, effTargetSpd)) / 0.10) * 0.04)
+    ? Math.min(0.25, Math.floor(((effActorSpd - effTargetSpd) / Math.max(1, effTargetSpd)) / 0.10) * 0.04 * (1 + actorPtPhaseAmp))
     : 0;
   rawDodge = Math.max(0, rawDodge - spdLeadAcc);
 
@@ -1997,9 +2056,9 @@ export function evaluateTargetDodgePhase(actor, target, rng, opts = {}) {
   rawDodge *= Math.max(0, Number(opts?.dodgeMult ?? 1));
   if (opts?.forcedDodgeIgnore) rawDodge = 0;
 
-  // E2-Hybrid + Rồng-1: Evade cap 0.45 (+ dodgeCapBonus), 50% of overflow -> Graze (<= 0.20, 50% DMG, 0 Crit, 0 onDodge)
-  const evadeCap = Math.min(0.65, 0.45 + sumV13Prop(targetV13, 'dodgeCapBonus'));
-  const dodgeChance = Math.min(evadeCap, rawDodge);
+  // Guard 4 Hard Cap: Evasion strictly <= 55% (0.55) even at 400% MAX Thái Sơ! Overflow -> Graze (<= 0.20, 50% DMG).
+  const evadeCap = Math.min(0.55, 0.45 + sumV13Prop(targetV13, 'dodgeCapBonus'));
+  const dodgeChance = Math.min(evadeCap, Number.isFinite(rawDodge) ? rawDodge : 0);
   const overflow = Math.max(0, rawDodge - evadeCap);
   const grazeChance = Math.min(0.20, overflow * 0.50);
 
@@ -2138,8 +2197,8 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
   const actorDomInDeb = getDomainIncomingDebuffs(actor);
   const targetDomOwn = getDomainOwnBuffs(target);
   const targetDomInDeb = getDomainIncomingDebuffs(target);
-  const actorHaxProc = getHaxProcMultiplier(actor);
-  const domHaxDmgBonus = Number(actorDomOwn.haxDamageBonusPct || 0);
+  const actorHaxProc = getHaxProcMultiplier(actor) * (1 + Number(getPhapTuongMods(actor).veinDisruptCooldownScalePct || 0) * 0.5);
+  const domHaxDmgBonus = Number(actorDomOwn.haxDamageBonusPct || 0) + Number(getPhapTuongMods(actor).skillPurityScalePct || 0);
 
   // 1. Kiểm tra Mù Lòa Thái Dương & Giảm Chính Xác
   if (actor.state.blindTurns > 0) {
@@ -2206,7 +2265,11 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
     };
   }
 
-  const effCritRate = Math.max(0.01, Math.min(1, (actor.critRate || 0.05) + Number(genHitCtx.critRateAdd || 0) - (actor.state?.critDebuffTurns > 0 ? (actor.state.critDebuffPct || 0) : 0)));
+  const actorPtMods = getPhapTuongMods(actor);
+  const rawEffCrit = ((actor.critRate || 0.05) + Number(genHitCtx.critRateAdd || 0)) * (1 + Number(actorPtMods.critRateScalePct || 0))
+    - (actor.state?.critDebuffTurns > 0 ? (actor.state.critDebuffPct || 0) : 0);
+  // Guard 4 Hard Cap: effective critRate strictly <= 95% (0.95) even at 400% MAX Thái Sơ!
+  const effCritRate = Math.max(0.01, Math.min(0.95, Number.isFinite(rawEffCrit) ? rawEffCrit : 0.05));
   let isCrit = rng() < effCritRate;
 
   // 2. Tính tổng Né Tránh & Graze của target
@@ -2344,14 +2407,24 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
     damage = Math.max(50, Math.floor(damage * genHitCtx.dmgMult));
   }
   if ((genHitCtx.bonusTrueDmg || 0) > 0) {
-    damage += Math.floor(Number(genHitCtx.bonusTrueDmg) * Math.max(0, 1 - targetTrueRes));
+    const ptGenScale = 1 + Number(actorPtMods.ultimateGenesisScalePct || 0);
+    damage += Math.floor(Number(genHitCtx.bonusTrueDmg) * ptGenScale * Math.max(0, 1 - targetTrueRes));
+  }
+  // Hư Không b2 (entropyStripScalePct) & Ám b3 (executeLowHpScalePct) proportional combat damage amplifiers
+  if (Number(actorPtMods.entropyStripScalePct || 0) > 0 && target.shield > 0) {
+    damage = Math.floor(damage * (1 + Math.min(0.45, Number(actorPtMods.entropyStripScalePct) * 0.4)));
+  }
+  if (Number(actorPtMods.executeLowHpScalePct || 0) > 0 && target.currentHp < target.maxHp * 0.40) {
+    damage = Math.floor(damage * (1 + Math.min(0.50, Number(actorPtMods.executeLowHpScalePct) * 0.45)));
   }
 
   let critLifestealBonus = 0;
   if (isCrit) {
-    const critMultiplier = (hasItem(actor, 'weapon_epic_2') ? 2.2 : 1.75)
+    const baseCritMult = (hasItem(actor, 'weapon_epic_2') ? 2.2 : 1.75)
       + sumV13Prop(actorV13, 'critDmgBonusPct')
       + Number(genHitCtx.critDmgBonusPct || 0);
+    const critDmgAmp = Number(actorPtMods.critDmgScalePct || 0);
+    const critMultiplier = 1 + (baseCritMult - 1) * (1 + critDmgAmp);
     const targetCritRed = (hasPet(target, 'han_bang_ky_lan') ? 0.45 : 0)
       + (hasItem(target, 'gem_rare_1') ? 0.10 : 0)
       + sumV13Prop(targetV13, 'critDmgRedPct')
@@ -2381,7 +2454,11 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
   if (truTienActive && !fastMode) {
     pushNote('Tru Tiên Xuyên 75% Khiên');
   }
-  const shieldDamageMult = Math.max(1.0, maxV13Prop(actorV13, 'shieldDamageMult') || 1.0, Number(genHitCtx.shieldDamageMult || 1.0));
+  const rawShieldDmgMult = Math.max(1.0, maxV13Prop(actorV13, 'shieldDamageMult') || 1.0, Number(genHitCtx.shieldDamageMult || 1.0));
+  const shieldMeltAmp = Number(actorPtMods.shieldMeltScalePct || 0);
+  const shieldDamageMult = rawShieldDmgMult > 1.0 && shieldMeltAmp > 0
+    ? Number((1 + (rawShieldDmgMult - 1) * (1 + shieldMeltAmp)).toFixed(2))
+    : rawShieldDmgMult;
   if (target.shield > 0) {
     if (shieldDamageMult > 1.0) if (!fastMode) pushNote(`Phá Khiên ×${shieldDamageMult}`);
     if (shieldPiercePct > 0 && !truTienActive) {
@@ -2452,9 +2529,13 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
 
     for (const h of actorV13) {
       if (h.ccProc) {
-        const effectiveChance = Math.min(0.55, h.ccProc.chance * actorHaxProc);
+        const ccKind = h.ccProc.kind || 'cc';
+        const ptCcAmp = ccKind === 'freeze' || ccKind === 'slow'
+          ? Number(actorPtMods.slowControlScalePct || 0)
+          : Number(actorPtMods.shockStunScalePct || 0);
+        const effectiveChance = Math.min(0.55, h.ccProc.chance * actorHaxProc * (1 + ptCcAmp));
         if (rng() < effectiveChance) {
-          const res = rollControlResist(target, rng, h.ccProc.kind || 'cc');
+          const res = rollControlResist(target, rng, ccKind);
           if (!res.resisted) {
             target.state.isStunned = true;
             appliedStunThisHit = true;
@@ -2465,7 +2546,8 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
       if (h.burnOnHitPct) {
         const bChance = h.burnChance ?? 1.0;
         if (rng() < bChance) {
-          const burnVal = Math.min(0.14, h.burnOnHitPct * (1 + domHaxDmgBonus));
+          const ptBurnAmp = 1 + Number(actorPtMods.burnDotScalePct || 0);
+          const burnVal = Math.min(0.14, h.burnOnHitPct * (1 + domHaxDmgBonus) * ptBurnAmp);
           if (applyBurnSource(target, h.id, {
             pct: burnVal,
             turns: 2,
@@ -2477,11 +2559,12 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
           }
         }
       }
+      const ptDrainAmp = 1 + Number(actorPtMods.statDrainDebuffScalePct || 0);
       if (h.defDebuffPct && !isControlImmune(target, 'debuff')) {
-        applyDebuffSource(target, 'def', h.id, h.defDebuffPct, h.defDebuffTurns || 2);
+        applyDebuffSource(target, 'def', h.id, h.defDebuffPct * ptDrainAmp, h.defDebuffTurns || 2);
       }
       if (h.defDebuffPerHitPct && !isControlImmune(target, 'debuff')) {
-        applyDebuffSource(target, 'def', `${h.id}_stack`, h.defDebuffPerHitPct, 3, {
+        applyDebuffSource(target, 'def', `${h.id}_stack`, h.defDebuffPerHitPct * ptDrainAmp, 3, {
           additiveOnSame: true,
           maxSame: h.defDebuffMaxTotal || 0.48,
         });
@@ -2492,27 +2575,40 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
         if (curSt < (h.stealAtkMaxStacks || 3)) {
           actor.state.atkStealStacksBySource[h.id] = curSt + 1;
           actor.state.atkStealStacks = (actor.state.atkStealStacks || 0) + 1;
-          const stolen = Math.floor(target.atk * h.stealAtkPerHitPct);
+          const stolen = Math.floor(target.atk * h.stealAtkPerHitPct * ptDrainAmp);
           target.atk = Math.max(50, target.atk - stolen);
           actor.atk += stolen;
           if (!fastMode) pushOnHit(`Đoạt +${stolen} ATK`);
         }
       }
       if (h.hitEnemyDmgDebuffPct && !isControlImmune(target, 'debuff')) {
-        applyDebuffSource(target, 'enemyDmg', h.id, h.hitEnemyDmgDebuffPct, h.hitEnemyDmgDebuffTurns || 2);
+        applyDebuffSource(target, 'enemyDmg', h.id, h.hitEnemyDmgDebuffPct * ptDrainAmp, h.hitEnemyDmgDebuffTurns || 2);
       }
       if (h.enemyAccDebuffPct && !isControlImmune(target, 'blind')) {
         applyDebuffSource(target, 'enemyAcc', h.id, h.enemyAccDebuffPct, h.enemyAccDebuffTurns || 2);
       }
       if (h.spdDebuffOnHitPct && !isControlImmune(target, 'slow')) {
-        applyDebuffSource(target, 'spd', `${h.id}_spd`, h.spdDebuffOnHitPct, Number(h.spdDebuffTurns) || 2, {
+        const ptSlowAmp = 1 + Number(actorPtMods.slowControlScalePct || 0);
+        applyDebuffSource(target, 'spd', `${h.id}_spd`, h.spdDebuffOnHitPct * ptSlowAmp, Number(h.spdDebuffTurns) || 2, {
           additiveOnSame: true,
           maxSame: h.spdDebuffMaxTotal || 0.30,
         });
       }
       const hr = Number(h.enemyHealRedPct || h.healRedOnHitPct) || 0;
       if (hr > 0 && !isControlImmune(target, 'debuff')) {
-        applyDebuffSource(target, 'healRed', h.id, hr, Number(h.healReductionTurns) || 3);
+        const ptAntiHealAmp = 1 + Number(actorPtMods.antiHealReviveScalePct || 0);
+        applyDebuffSource(target, 'healRed', h.id, hr * ptAntiHealAmp, Number(h.healReductionTurns) || 3);
+      }
+      if (h.poisonPct && h.poisonPct > 0) {
+        const ptPoisonAmp = 1 + Number(actorPtMods.poisonDotScalePct || 0);
+        if (ptPoisonAmp > 1) {
+          applyPoisonSource(target, `${h.id}_pt`, {
+            pct: Math.min(0.10, h.poisonPct * (ptPoisonAmp - 1)),
+            turns: 2,
+            ignoresShield: Boolean(h.poisonIgnoresShield ?? true),
+            label: `${h.label || h.source} (Pháp Tướng Độc)`,
+          });
+        }
       }
     }
     if (appliedStunThisHit) {
@@ -2603,6 +2699,10 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
   if (hasItem(actor, 'weapon_mythic_5')) lifestealPct += 0.25;
   if (hasItem(actor, 'soul_rare_2')) lifestealPct += 0.10;
   if (hasItem(actor, 'soul_epic_4')) lifestealPct += 0.25;
+  // Ám b1 (lifestealScalePct) amplifies existing Lifesteal BEFORE 65% cap!
+  if (lifestealPct > 0 && Number(actorPtMods.lifestealScalePct || 0) > 0) {
+    lifestealPct = lifestealPct * (1 + Number(actorPtMods.lifestealScalePct));
+  }
 
   const onHitMaxHpHealPct = (hasItem(actor, 'weapon_rare_5') ? 0.05 : 0) + sumV13Prop(actorV13, 'onHitMaxHpHealPct');
 
@@ -2745,6 +2845,11 @@ export function triggerDamageReceived(target, incomingDamage, attacker, rng, dmg
   if (lawSup.lawPen > 0) {
     totalReduction = totalReduction * Math.max(0, 1 - lawSup.lawPen);
   }
+  // Thổ b1 (defDmgRedScalePct) proportionally amplifies existing Damage Reduction BEFORE floor!
+  const targetPtMods = getPhapTuongMods(target);
+  if (totalReduction > 0 && Number(targetPtMods.defDmgRedScalePct || 0) > 0) {
+    totalReduction = Math.min(0.85, totalReduction * (1 + Number(targetPtMods.defDmgRedScalePct) * 0.5));
+  }
 
   finalDamage = Math.max(0, Math.floor(finalDamage * Math.max(0.15, 1 - totalReduction)));
 
@@ -2779,6 +2884,9 @@ export function triggerDamageReceived(target, incomingDamage, attacker, rng, dmg
     }
     let cappedReflectPct = 0;
     if (reflectPctTotal > 0) {
+      // Thủy b3 (waterReflectScalePct) proportionally amplifies existing Reflect BEFORE 65% hard cap!
+      const ptReflectAmp = Number(targetPtMods.waterReflectScalePct || 0);
+      if (ptReflectAmp > 0) reflectPctTotal = reflectPctTotal * (1 + ptReflectAmp);
       cappedReflectPct = Math.min(0.65, reflectPctTotal);
       const rawReflect = Math.floor(finalDamage * cappedReflectPct);
       const atkReflectRes = Math.min(0.55, Number(attackerDomOwn.reflectResistPct || 0) + Number(attacker?.state?.genesis?.reflectResistBonus || 0));
@@ -2806,7 +2914,8 @@ export function triggerDamageReceived(target, incomingDamage, attacker, rng, dmg
         const effAtkDef = Math.floor(baseAttackerDef * (1 - Math.min(0.90, h.counterOnHitDefPierce || 0)));
         const ctrDefMit = effAtkDef / (effAtkDef + 10000);
         const rawCtr = Math.max(80, Math.floor((effCounterAtk * h.counterOnHitAtkRatio) * 2.00 * (1 - ctrDefMit)));
-        counterStrikeDamage += rawCtr;
+        const ptCounterAmp = Number(targetPtMods.counterStrikeScalePct || 0);
+        counterStrikeDamage += Math.floor(rawCtr * (1 + ptCounterAmp));
         counterStrikeShieldPierce = Math.max(counterStrikeShieldPierce, Number(h.counterOnHitShieldPierce ?? 0.25));
         if (!fastMode) {
           events.push({ actor: target.id, action: 'counter_strike', skill: `${h.label || h.source} (Phản Trảm)` });

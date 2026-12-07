@@ -6,6 +6,7 @@ import { createCanvas } from '@napi-rs/canvas';
 
 import {
   ALL_V20_HON_NGUYEN_BY_PET,
+  V26_HON_NGUYEN_EVOLUTIONS,
   DOMAIN_BY_ID,
   EQUIPMENT_BY_ID,
   PET_BY_TYPE,
@@ -358,15 +359,20 @@ test('A3. getTrueDamageResistPct passive safety clamp strictly <= 0.75 (protects
 // PART B — 4-TIER SPOTLIGHT FOR 31 HỒN NGUYÊN PORTRAIT ICONS
 // ============================================================================
 
-test('B1. Tier 1 Custom Emoji Parity: all 31 Hồn Nguyên pets emit <:<pet_id>_hn:...> across services with 0 leaks', async () => {
+test('B1. Tier 1 Custom Emoji Parity: all 41 Hồn Nguyên pets (31 legacy _hn + 10 staged v2.6 fallback) emit valid tags with 0 leaks', async () => {
   const hnPetTypes = Object.keys(ALL_V20_HON_NGUYEN_BY_PET);
-  assert.equal(hnPetTypes.length, 31, 'Must have exactly 31 Hồn Nguyên pets');
+  assert.equal(hnPetTypes.length, 41, 'Must have exactly 41 Hồn Nguyên pets (31 legacy + 10 Ver 2.6)');
 
+  const v26StagedSet = new Set(Object.keys(V26_HON_NGUYEN_EVOLUTIONS));
   for (const pt of hnPetTypes) {
     const key = petEmojiKey(pt, { isEvolved: true, isHonNguyen: true });
-    assert.equal(key, `${pt}_hn`, `petEmojiKey(${pt}, { isHonNguyen: true }) must resolve to ${pt}_hn`);
     const tag = petEmoji(pt, '', { isEvolved: true, isHonNguyen: true });
-    assert.match(tag, new RegExp(`^<a?:${pt}_hn:\\d+>$`), `petEmoji must emit <:${pt}_hn:id>, got ${tag}`);
+    if (v26StagedSet.has(pt)) {
+      assert.match(tag, /^<a?:[a-z0-9_]+:\d+>$/i, `Staged v2.6 HN pet ${pt} must resolve valid custom emoji fallback, got ${tag}`);
+    } else {
+      assert.equal(key, `${pt}_hn`, `petEmojiKey(${pt}, { isHonNguyen: true }) must resolve to ${pt}_hn`);
+      assert.match(tag, new RegExp(`^<a?:${pt}_hn:\\d+>$`), `petEmoji must emit <:${pt}_hn:id>, got ${tag}`);
+    }
   }
 
   const samplePet = 'linh_tieu_ngan_hac_co';
@@ -500,10 +506,14 @@ test('B2. Tier 2 Canvas Spotlight: drawHonNguyenPortraitCrest + all 5 Canvas ren
   const petA = 'linh_tieu_ngan_hac_co';
   const petB = 'bach_de_kiem_ho_quan';
 
-  // Direct crest helper verification (all 31 icons resolve without full-splash fallback + fallback works on non-HN pet)
+  // Direct crest helper verification (all 31 legacy icons resolve dedicated _hon_nguyen_icon.webp + 10 staged v2.6 pets resolve via safe placeholder fallback)
+  const v26StagedSet = new Set(Object.keys(V26_HON_NGUYEN_EVOLUTIONS));
   for (const pt of Object.keys(ALL_V20_HON_NGUYEN_BY_PET)) {
     const resolved = resolveHonNguyenPortraitAsset(pt);
-    assert.ok(resolved && !resolved.isFullSplashFallback, `31 HN pet ${pt} must resolve dedicated _hon_nguyen_icon.webp`);
+    assert.ok(resolved, `HN pet ${pt} must resolve either dedicated icon or safe placeholder fallback`);
+    if (!v26StagedSet.has(pt)) {
+      assert.ok(!resolved.isFullSplashFallback && !resolved.isPlaceholderFallback, `31 legacy HN pet ${pt} must resolve dedicated _hon_nguyen_icon.webp`);
+    }
   }
   const testCanvas = createCanvas(120, 120);
   const tCtx = testCanvas.getContext('2d');

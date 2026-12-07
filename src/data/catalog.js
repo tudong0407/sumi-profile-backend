@@ -109,6 +109,41 @@ import {
   getSignatureRelicUltimateForStage,
   getSignatureRelicGenesisForStage,
 } from './v26SignatureRelicsCatalog.js';
+import {
+  PHAP_TUONG_MAX_UPGRADE_LEVEL,
+  THAI_SO_MAX_UPGRADE_LEVEL,
+  PHAP_TUONG_BASE_POWER_PCT,
+  PHAP_TUONG_MAX_BASE_POWER_PCT,
+  THAI_SO_BASE_POWER_PCT,
+  THAI_SO_MAX_POWER_PCT,
+  PHAP_TUONG_STEP_POWER_PCT,
+  LINH_NGUYEN_SYNTHESIS_RATIOS,
+  PHAP_TUONG_TIER_MULTIPLIER,
+  LINH_NGUYEN_TIERS,
+  LINH_NGUYEN_BY_ID,
+  LINH_NGUYEN_BY_TIER_KEY,
+  LINH_NGUYEN_BY_RANK,
+  VE_CAU_TRAN_CONSUMABLE,
+  buildV26PhapTuongConsumables,
+  PHAP_TUONG_ELEMENTS,
+  PHAP_TUONG_ELEMENT_BY_SLUG,
+  normalizeElementSlug,
+  resolvePetLinhNguyenTierKey,
+  PHAP_TUONG_REALM_STAGES,
+  resolvePhapTuongRealmStage,
+  PHAP_TUONG_BRANCHES,
+  PHAP_TUONG_BRANCHES_BY_ELEMENT,
+  PHAP_TUONG_BRANCH_BY_KEY,
+  V26_PHAP_TUONG_REALM_ICONS,
+  V26_PHAP_TUONG_THAI_SO_ICONS,
+  V26_PACK4_ALL_ENTRIES,
+  V26_PACK4_BY_ID,
+  getPhapTuongIconMeta,
+  getPhapTuongUpgradeCost,
+  getThaiSoAscensionCost,
+  scaleProportionalStat,
+  computePhapTuongEffects,
+} from './v26PhapTuongCatalog.js';
 import { buildShopPondFeedConsumables } from './v23FishPondCatalog.js';
 import {
   CHITON_ROLES,
@@ -226,6 +261,39 @@ export {
   getSignatureRelicHaxForStage,
   getSignatureRelicUltimateForStage,
   getSignatureRelicGenesisForStage,
+  PHAP_TUONG_MAX_UPGRADE_LEVEL,
+  THAI_SO_MAX_UPGRADE_LEVEL,
+  PHAP_TUONG_BASE_POWER_PCT,
+  PHAP_TUONG_MAX_BASE_POWER_PCT,
+  THAI_SO_BASE_POWER_PCT,
+  THAI_SO_MAX_POWER_PCT,
+  PHAP_TUONG_STEP_POWER_PCT,
+  LINH_NGUYEN_SYNTHESIS_RATIOS,
+  PHAP_TUONG_TIER_MULTIPLIER,
+  LINH_NGUYEN_TIERS,
+  LINH_NGUYEN_BY_ID,
+  LINH_NGUYEN_BY_TIER_KEY,
+  LINH_NGUYEN_BY_RANK,
+  VE_CAU_TRAN_CONSUMABLE,
+  buildV26PhapTuongConsumables,
+  PHAP_TUONG_ELEMENTS,
+  PHAP_TUONG_ELEMENT_BY_SLUG,
+  normalizeElementSlug,
+  resolvePetLinhNguyenTierKey,
+  PHAP_TUONG_REALM_STAGES,
+  resolvePhapTuongRealmStage,
+  PHAP_TUONG_BRANCHES,
+  PHAP_TUONG_BRANCHES_BY_ELEMENT,
+  PHAP_TUONG_BRANCH_BY_KEY,
+  V26_PHAP_TUONG_REALM_ICONS,
+  V26_PHAP_TUONG_THAI_SO_ICONS,
+  V26_PACK4_ALL_ENTRIES,
+  V26_PACK4_BY_ID,
+  getPhapTuongIconMeta,
+  getPhapTuongUpgradeCost,
+  getThaiSoAscensionCost,
+  scaleProportionalStat,
+  computePhapTuongEffects,
 };
 
 export const FUYUMI_USER_ID = '757091869183311872';
@@ -251,6 +319,33 @@ try {
   R2_ASSET_MANIFEST = {};
 }
 
+const LOCAL_ASSETS_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../assets');
+
+function resolvePlaceholderFallbackAsset(normalized) {
+  const lower = String(normalized || '').toLowerCase();
+  if (lower.startsWith('assets/phap_tuong/')) return 'assets/badges/su_realm_star.webp';
+  if (lower.startsWith('assets/hon_nguyen_icons/') || lower.includes('_hon_nguyen_icon.')) {
+    return 'assets/pets/cuu_vi_hong_ho_hon_nguyen_icon.webp';
+  }
+  if (lower.startsWith('assets/signature_relics/')) {
+    if (lower.includes('_gem_')) return 'assets/items/gem_mythic_1.webp';
+    if (lower.includes('_soul_')) return 'assets/items/soul_mythic_1.webp';
+    return 'assets/items/weapon_mythic_1.webp';
+  }
+  if (lower.startsWith('assets/consumables/linh_nguyen_') || lower.startsWith('assets/consumables/ve_cau_tran')) {
+    return 'assets/items/evo_crystal.webp';
+  }
+  if (lower.startsWith('assets/pets/')) return 'assets/pets/cuu_vi_hong_ho_evo.webp';
+  if (lower.startsWith('assets/items/')) {
+    if (lower.includes('gem_')) return 'assets/items/gem_mythic_1.webp';
+    if (lower.includes('soul_')) return 'assets/items/soul_mythic_1.webp';
+    return 'assets/items/weapon_mythic_1.webp';
+  }
+  if (lower.startsWith('assets/frames/')) return 'assets/frames/frame_van_thu_chi_ton.png';
+  if (lower.startsWith('assets/backgrounds/')) return 'assets/default_background.png';
+  return null;
+}
+
 export function publicAssetUrl(relPath = '') {
   const clean = String(relPath || '').trim().replace(/^\/+/, '');
   if (!clean) return ASSET_CDN_BASE_URL;
@@ -272,14 +367,26 @@ export function publicAssetUrl(relPath = '') {
         if (!candidates.includes(cand)) candidates.push(cand);
       }
     }
-    let mapped = normalized;
+    let mapped = null;
     for (const cand of candidates) {
       if (R2_ASSET_MANIFEST[cand]) {
         mapped = R2_ASSET_MANIFEST[cand];
         break;
       }
     }
-    return `${R2_PUBLIC_BASE_URL}/${String(mapped).replace(/^\/+/, '')}${suffix}`;
+    if (!mapped && normalized.startsWith('assets/')) {
+      const localRel = normalized.slice('assets/'.length);
+      const existsLocally = fs.existsSync(path.join(LOCAL_ASSETS_ROOT, localRel));
+      if (!existsLocally) {
+        const ph = resolvePlaceholderFallbackAsset(normalized);
+        if (ph && R2_ASSET_MANIFEST[ph]) {
+          mapped = R2_ASSET_MANIFEST[ph];
+        } else if (ph) {
+          mapped = ph;
+        }
+      }
+    }
+    return `${R2_PUBLIC_BASE_URL}/${String(mapped || normalized).replace(/^\/+/, '')}${suffix}`;
   }
   return `${PUBLIC_BASE_URL}/${normalized}${suffix}`;
 }
@@ -291,8 +398,11 @@ export function getHonNguyenPortraitUrl(petType) {
   if (!hnMeta) return null;
   const primary = `assets/pets/${clean}_hon_nguyen_icon.webp`;
   const fallback = `assets/${hnMeta.hn_image_fallback || `hon_nguyen_icons/${clean}_hn.webp`}`;
-  if (ENABLE_R2_CDN && !R2_ASSET_MANIFEST[primary] && R2_ASSET_MANIFEST[fallback]) {
-    return publicAssetUrl(fallback);
+  if (ENABLE_R2_CDN && !R2_ASSET_MANIFEST[primary]) {
+    if (R2_ASSET_MANIFEST[fallback]) {
+      return publicAssetUrl(fallback);
+    }
+    return publicAssetUrl('assets/pets/cuu_vi_hong_ho_hon_nguyen_icon.webp');
   }
   return publicAssetUrl(primary);
 }
@@ -686,6 +796,7 @@ export const SPECIAL_CONSUMABLES = [
   { item_id: 'frame_unlock_token', name: 'Lệnh Bài Khung Viền Độc Bản (Cũ)', category: 'consumable', price: 0, max_stack: 10, icon: em('frame_unlock_token'), description: 'Đã nâng cấp thành Khung Viền Độc Bản Hoàng Kim trong Quầy Viền Avatar (/shop).' },
   ...buildV17SpecialConsumables(),
   ...buildV20SpecialConsumables(),
+  ...buildV26PhapTuongConsumables(),
   {
     item_id: 'dish_tien_ngu_supply_box',
     name: 'Hộp Tiếp Tế Tiên Ngư 24h',

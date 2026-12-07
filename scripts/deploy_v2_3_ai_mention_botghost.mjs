@@ -947,7 +947,13 @@ async function applyEventViaCdp(built) {
 }
 
 function loadOfflineLiveEvent() {
-  const srcPath = fs.existsSync(PRE_AI_BACKUP_PATH) ? PRE_AI_BACKUP_PATH : FALLBACK_BACKUP_PATH;
+  const candidates = [
+    PRE_AI_BACKUP_PATH,
+    FALLBACK_BACKUP_PATH,
+    path.resolve(ROOT, '../sumi-profile-backend/tmp/botghost_v2_3_pre_ai_backup.json'),
+    path.resolve(ROOT, '../sumi-profile-backend/tmp/botghost_v2_2B_pre_apply_backup.json'),
+  ];
+  const srcPath = candidates.find((p) => fs.existsSync(p)) || FALLBACK_BACKUP_PATH;
   const raw = JSON.parse(fs.readFileSync(srcPath, 'utf8'));
   const ev = raw.compressed_tree
     ? raw

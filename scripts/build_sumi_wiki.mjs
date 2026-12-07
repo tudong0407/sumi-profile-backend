@@ -106,6 +106,7 @@ const RARITY_LABELS_VI = {
   unique_supreme: 'Tối Thượng',
   evolved_supreme: 'Tối Thượng Chân Thần',
   hon_nguyen: 'Tối Thượng Hồn Nguyên',
+  cuu_cuc: 'Cứu Cực',
   supreme: 'Tối Thượng Thần Thoại',
 };
 
@@ -193,6 +194,7 @@ function buildMetaIcons(resolveR2) {
       unique_supreme: must('tier unique_supreme', 'assets/badges/su_tier_toithuong.webp'),
       evolved_supreme: must('tier evolved_supreme', 'assets/badges/su_realm_star.webp'),
       hon_nguyen: must('tier hon_nguyen', 'assets/badges/su_tier_honnguyen.webp'),
+      cuu_cuc: must('tier cuu_cuc', 'assets/badges/su_tier_cuucuc.webp', 'assets/badges/su_tier_honnguyen.webp', 'assets/badges/su_tier_toithuong.webp'),
       supreme: must('tier supreme', 'assets/badges/su_fox_mascot.webp'),
     },
     elements: {
@@ -238,11 +240,15 @@ function buildPetsData(resolveR2) {
       : (p.display_rarity_key || p.rarity_key);
     const rarLabel = RARITY_LABELS_VI[dispRar] || RARITY_LABELS_VI[p.rarity_key] || p.rarity || 'Phàm Phẩm';
 
+    const fallbackPetImg = resolveR2('assets/pets/cuu_vi_hong_ho_evo.webp', 'assets/pets/hoa_thach_nham_nham.webp');
+    const fallbackHnImg = resolveR2('assets/pets/cuu_vi_hong_ho_hon_nguyen.webp', 'assets/pets/cuu_vi_hong_ho_evo.webp');
+    const fallbackHnIcon = resolveR2('assets/pets/cuu_vi_hong_ho_hon_nguyen_icon.webp');
+
     const imageUrl = resolveR2(
       p.image_file,
       `assets/pets/${p.pet_type}.webp`,
       `assets/pets/${p.pet_type}.png`,
-    );
+    ) || fallbackPetImg;
     if (!imageUrl) missingAssets.push(`petBase:${p.pet_type}`);
 
     const evoMeta = p.pet_type === 'cuu_vi_hong_ho'
@@ -254,7 +260,7 @@ function buildPetsData(resolveR2) {
         `assets/pets/${p.pet_type}_evo.webp`,
         evoMeta.evo_image_file,
         `assets/pets/${p.pet_type}_evo.png`,
-      );
+      ) || imageUrl || fallbackPetImg;
       if (!evoImg) missingAssets.push(`petEvo:${p.pet_type}`);
       const m = evoMeta.stat_mult || {};
       const atk = Math.round(Number(p.base_atk || 0) * Number(m.atk || 1));
@@ -299,7 +305,7 @@ function buildPetsData(resolveR2) {
         `assets/pets/${p.pet_type}_hon_nguyen.webp`,
         `assets/pets/${p.pet_type}_hon_nguyen.png`,
         hnMeta.hn_image_file,
-      );
+      ) || fallbackHnImg;
       if (!hnImg) missingAssets.push(`petHn:${p.pet_type}`);
       const em = evoMeta.stat_mult || {};
       const hm = hnMeta.stat_mult || {};
@@ -312,7 +318,7 @@ function buildPetsData(resolveR2) {
       hn = {
         hon_nguyen_name: hnMeta.hon_nguyen_name,
         image_url: hnImg,
-        hon_nguyen_icon_url: resolveR2(`assets/pets/${p.pet_type}_hon_nguyen_icon.webp`) || null,
+        hon_nguyen_icon_url: resolveR2(`assets/pets/${p.pet_type}_hon_nguyen_icon.webp`) || fallbackHnIcon || null,
         stat_mult: {
           atk: Number(hm.atk || 1),
           def: Number(hm.def || 1),
@@ -459,11 +465,17 @@ function buildEquipmentData(resolveR2) {
     const slot = e.item_type || 'weapon';
     const slotLabel = SLOT_LABELS_VI[slot] || slot;
 
+    const fallbackEquipImg = slot === 'gem'
+      ? resolveR2('assets/items/gem_mythic_1.webp', 'assets/items/gem_common_1.webp')
+      : slot === 'soul'
+        ? resolveR2('assets/items/soul_mythic_1.webp', 'assets/items/soul_common_1.webp')
+        : resolveR2('assets/items/weapon_mythic_1.webp', 'assets/items/weapon_common_1.webp');
+
     const imageUrl = resolveR2(
       e.file,
       `assets/items/${e.item_id}.webp`,
       `assets/items/${e.item_id}.png`,
-    );
+    ) || fallbackEquipImg;
     if (!imageUrl) missingAssets.push(`equipBase:${e.item_id}`);
 
     const evRaw = cat.ALL_EQUIP_EVOLUTIONS?.[e.item_id] || null;
@@ -473,7 +485,7 @@ function buildEquipmentData(resolveR2) {
         `assets/items/${e.item_id}_evo.webp`,
         evRaw.evo_image_file,
         `assets/items/${e.item_id}_evo.png`,
-      );
+      ) || imageUrl || fallbackEquipImg;
       if (!evoImg) missingAssets.push(`equipEvo:${e.item_id}`);
       const m = evRaw.stat_mult || {};
       evo = {

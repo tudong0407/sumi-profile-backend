@@ -141,6 +141,8 @@ function normalizeUnitPetAndPower(u) {
     isHonNguyen,
     petRarityKey: u.petRarityKey || normalizedPet.rarity_key,
     ultimateDef,
+    phapTuong: u.phapTuong || u.phap_tuong || p.phap_tuong || null,
+    phapTuongEffects: u.phapTuongEffects || null,
     pet: normalizedPet,
     powerScore: Math.max(100, Math.round(computedPower)),
   };

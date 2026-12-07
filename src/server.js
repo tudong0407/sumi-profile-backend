@@ -332,6 +332,14 @@ import {
   getSignatureRelicCatalogSummary,
 } from './services/signatureRelicService.js';
 import {
+  getPhapTuongHub,
+  accrueLinhNguyenFromPetWallet,
+  synthesizeLinhNguyen,
+  awakenPhapTuong,
+  upgradePhapTuong,
+  ascendThaiSoPhapTuong,
+} from './services/phapTuongService.js';
+import {
   getQuanliHub,
   performQuanliAction,
   getQuanliLogs,
@@ -4426,6 +4434,89 @@ app.get('/api/signature-relic/catalog', async (req, res) => {
   } catch (err) {
     console.error('[Server] /api/signature-relic/catalog error:', err);
     return res.status(500).json({ success: false, error: 'SIGNATURE_CATALOG_FAILED', message: err.message });
+  }
+});
+
+// =========================================================================
+// PHÁP TƯỚNG THỨC TỈNH, LINH NGUYÊN & THÁI SƠ PHÁP TƯỚNG (SuMi Ver 2.5/2.6)
+// =========================================================================
+app.get('/api/phap-tuong/hub/:userId', requireUpdateAck, async (req, res) => {
+  try {
+    const result = await getPhapTuongHub(req.params.userId);
+    return res.status(result.status || 200).json(result);
+  } catch (err) {
+    console.error('[Server] /api/phap-tuong/hub error:', err);
+    return res.status(500).json({ success: false, error: 'PHAP_TUONG_HUB_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/phap-tuong/accrue', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await accrueLinhNguyenFromPetWallet(body.userId || body.user_id, {
+      petId: body.petId ?? body.pet_id,
+      amount: body.amount,
+    });
+    return res.status(result.status || 200).json(result);
+  } catch (err) {
+    console.error('[Server] /api/phap-tuong/accrue error:', err);
+    return res.status(500).json({ success: false, error: 'PHAP_TUONG_ACCRUE_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/phap-tuong/synthesize', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await synthesizeLinhNguyen(body.userId || body.user_id, {
+      sourceItemId: body.sourceItemId || body.sourceTier || body.from,
+      targetItemId: body.targetItemId || body.targetTier || body.to,
+      quantity: body.quantity ?? 1,
+    });
+    return res.status(result.status || 200).json(result);
+  } catch (err) {
+    console.error('[Server] /api/phap-tuong/synthesize error:', err);
+    return res.status(500).json({ success: false, error: 'PHAP_TUONG_SYNTHESIZE_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/phap-tuong/awaken', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await awakenPhapTuong(body.userId || body.user_id, {
+      petId: body.petId ?? body.pet_id,
+      branchKey: body.branchKey || body.branch_key,
+    });
+    return res.status(result.status || 200).json(result);
+  } catch (err) {
+    console.error('[Server] /api/phap-tuong/awaken error:', err);
+    return res.status(500).json({ success: false, error: 'PHAP_TUONG_AWAKEN_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/phap-tuong/upgrade', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await upgradePhapTuong(body.userId || body.user_id, {
+      petId: body.petId ?? body.pet_id,
+    });
+    return res.status(result.status || 200).json(result);
+  } catch (err) {
+    console.error('[Server] /api/phap-tuong/upgrade error:', err);
+    return res.status(500).json({ success: false, error: 'PHAP_TUONG_UPGRADE_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/phap-tuong/ascend-thai-so', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await ascendThaiSoPhapTuong(body.userId || body.user_id, {
+      petId: body.petId ?? body.pet_id,
+      fodderPetIds: body.fodderPetIds || body.fodder_pet_ids || [],
+    });
+    return res.status(result.status || 200).json(result);
+  } catch (err) {
+    console.error('[Server] /api/phap-tuong/ascend-thai-so error:', err);
+    return res.status(500).json({ success: false, error: 'PHAP_TUONG_ASCEND_THAI_SO_FAILED', message: err.message });
   }
 });
 
