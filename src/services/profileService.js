@@ -795,6 +795,7 @@ export async function getProfileData(userId, overrides = {}) {
         { data: equippedItems, error: equipErr },
         { data: evolvedWeaponRows, error: evoWepErr },
         sigStageRes,
+        phapTuongRes,
         { data: roles, error: rolesErr },
         { data: equippedDomains, error: domainsErr },
         { data: activeExp },
@@ -805,6 +806,7 @@ export async function getProfileData(userId, overrides = {}) {
         sb.from('v_user_equipped_items').select('*').eq('user_id', cleanId),
         sb.from('user_pet_items').select('item_id, is_evolved, evolved_at').eq('user_id', cleanId).eq('is_evolved', true),
         Promise.resolve(sb.from('user_pet_items').select('item_id, signature_stage').eq('user_id', cleanId)).catch(() => ({ data: [], error: null })),
+        Promise.resolve(sb.from('user_pet_phap_tuong').select('*').eq('user_id', cleanId)).catch(() => ({ data: [], error: null })),
         sb.from('user_roles').select('*').eq('user_id', cleanId).eq('is_equipped', true).order('equipped_slot', { ascending: true }),
         sb.from('user_domains').select('*').eq('user_id', cleanId).eq('is_equipped', true),
         sb.from('explorer_expeditions').select('pet_id, pet_type, locked_equip_ids, locked_domain_ids').eq('user_id', cleanId).eq('status', 'active').limit(1).maybeSingle(),
@@ -829,6 +831,11 @@ export async function getProfileData(userId, overrides = {}) {
         (!sigStageRes?.error && Array.isArray(sigStageRes?.data) ? sigStageRes.data : [])
           .filter((r) => r && r.item_id && r.signature_stage !== undefined && r.signature_stage !== null)
           .map((r) => [r.item_id, r]),
+      );
+      const phapTuongByPetId = new Map(
+        (!phapTuongRes?.error && Array.isArray(phapTuongRes?.data) ? phapTuongRes.data : [])
+          .filter((r) => r && r.pet_id !== undefined && r.pet_id !== null)
+          .map((r) => [String(r.pet_id), r]),
       );
 
       if (!userErr && user) {
@@ -1066,6 +1073,12 @@ export async function getProfileData(userId, overrides = {}) {
         const bondBuffs = pet ? computeBondBuffsForTier(bondState.tier, pet) : null;
         const bondPowerPct = Number(bondBuffs?.petPowerPct || 0);
         if (petData) {
+          const activePhapTuong = pet?.pet_id !== undefined && pet?.pet_id !== null
+            ? (phapTuongByPetId.get(String(pet.pet_id)) || null)
+            : null;
+          if (activePhapTuong) {
+            petData.phap_tuong = activePhapTuong;
+          }
           petData.affection_points = bondState?.points || 0;
           petData.affection_tier = bondState?.tier || 0;
           petData.affection_max_tier = bondState?.maxTier || 3;

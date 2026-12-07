@@ -2266,9 +2266,12 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
   }
 
   const actorPtMods = getPhapTuongMods(actor);
-  const rawEffCrit = ((actor.critRate || 0.05) + Number(genHitCtx.critRateAdd || 0)) * (1 + Number(actorPtMods.critRateScalePct || 0))
-    - (actor.state?.critDebuffTurns > 0 ? (actor.state.critDebuffPct || 0) : 0);
-  // Guard 4 Hard Cap: effective critRate strictly <= 95% (0.95) even at 400% MAX Thái Sơ!
+  const ptCritScale = 1 + Number(actorPtMods.critRateScalePct || 0);
+  const alreadyPreScaled = Boolean(actor.ptCritRatePreScaled || actor.state?._ptCritRatePreScaled);
+  const baseCritPart = alreadyPreScaled ? (actor.critRate || 0.05) : (actor.critRate || 0.05) * ptCritScale;
+  const genCritPart = Number(genHitCtx.critRateAdd || 0) * ptCritScale;
+  const rawEffCrit = baseCritPart + genCritPart - (actor.state?.critDebuffTurns > 0 ? (actor.state.critDebuffPct || 0) : 0);
+  // Guard 4 Hard Cap: effective critRate strictly <= 95% (0.95) even at 400% MAX Thái Sơ! (Applied ONCE, never squared!)
   const effCritRate = Math.max(0.01, Math.min(0.95, Number.isFinite(rawEffCrit) ? rawEffCrit : 0.05));
   let isCrit = rng() < effCritRate;
 
@@ -2741,6 +2744,7 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
   return {
     damage: Math.max(50, Math.floor(damage)),
     isCrit,
+    effectiveCritRate: effCritRate,
     isMiss: false,
     isDodged: false,
     defPiercePct,

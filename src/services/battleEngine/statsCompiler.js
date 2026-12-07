@@ -373,7 +373,9 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
   const ptMods = phapTuongEffects.mods || {};
 
   const rawCritBeforeCap = 0.05 + itemCritBonus + petCritBonus;
-  const scaledCritRate = scaleProportionalStat(rawCritBeforeCap, Number(ptMods.critRateScalePct || 0));
+  const ptCritScalePct = Number(ptMods.critRateScalePct || 0);
+  const scaledCritRate = scaleProportionalStat(rawCritBeforeCap, ptCritScalePct);
+  const ptCritRatePreScaled = Boolean(phapTuongEffects.active && ptCritScalePct > 0);
   // Guard 4 Hard Cap: critRate strictly <= 95% even at 400% MAX Thái Sơ!
   const critRate = Math.min(0.95, Math.max(0.05, Number.isFinite(scaledCritRate) ? scaledCritRate : 0.05));
 
@@ -582,6 +584,7 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
     def: finalDef,
     spd: finalSpd,
     critRate,
+    ptCritRatePreScaled,
     bonusCrit,
     maxHp: finalMaxHp,
     currentHp: finalMaxHp,
@@ -600,7 +603,10 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
       gem: gem?.hax_skill || gem?.hax_description || null,
       soul: soul?.hax_skill || soul?.hax_description || null,
     },
-    state: createInitialCombatState(effectiveUltDef, ultActive),
+    state: {
+      ...createInitialCombatState(effectiveUltDef, ultActive),
+      _ptCritRatePreScaled: ptCritRatePreScaled,
+    },
   };
 }
 

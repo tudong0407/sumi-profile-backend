@@ -226,8 +226,39 @@ BEGIN
     WHERE table_schema = 'public' AND table_name = 'user_pets' AND column_name = 'last_deposit_at'
   ) THEN
     UPDATE public.user_pets
-    SET wallet_deposited_at = COALESCE(wallet_deposited_at, last_deposit_at)
-    WHERE wallet_deposited_at IS NULL AND last_deposit_at IS NOT NULL;
+    SET wallet_deposited_at = GREATEST(COALESCE(wallet_deposited_at, last_deposit_at), last_deposit_at)
+    WHERE last_deposit_at IS NOT NULL
+      AND (wallet_deposited_at IS NULL OR wallet_deposited_at < last_deposit_at);
+  END IF;
+END
+$$;`,
+
+    // 7b. Keep user_pets.wallet_deposited_at automatically synced whenever last_deposit_at advances (RPC deposit safety)
+    `CREATE OR REPLACE FUNCTION public.trg_sync_user_pets_wallet_deposited_at()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  IF NEW.last_deposit_at IS NOT NULL
+     AND (NEW.wallet_deposited_at IS NULL OR NEW.last_deposit_at > NEW.wallet_deposited_at) THEN
+    NEW.wallet_deposited_at := NEW.last_deposit_at;
+  END IF;
+  RETURN NEW;
+END;
+$$;`,
+
+    `DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'user_pets' AND column_name = 'last_deposit_at'
+  ) THEN
+    DROP TRIGGER IF EXISTS trg_user_pets_sync_wallet_deposited_at ON public.user_pets;
+    CREATE TRIGGER trg_user_pets_sync_wallet_deposited_at
+      BEFORE INSERT OR UPDATE ON public.user_pets
+      FOR EACH ROW
+      EXECUTE FUNCTION public.trg_sync_user_pets_wallet_deposited_at();
   END IF;
 END
 $$;`,

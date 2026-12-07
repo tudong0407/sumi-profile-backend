@@ -46,6 +46,11 @@ import { invalidateInventoryCache } from './inventoryService.js';
 let supabase = _supabase;
 let memStore = null;
 
+export function __setSupabaseMockForPhapTuong(mockClient) {
+  memStore = null;
+  supabase = mockClient === undefined ? _supabase : mockClient;
+}
+
 export const WALLET_MATURITY_MIN_MINUTES = 10;
 const VN_UTC_OFFSET_MS = 7 * 60 * 60 * 1000;
 
@@ -84,6 +89,8 @@ export function __resetPhapTuongTestStore(seedUsers = null) {
         wallet_lt: Number(p.pet_wallet_lt ?? p.wallet_lt ?? 0),
         pet_wallet_lt: Number(p.pet_wallet_lt ?? p.wallet_lt ?? 0),
         wallet_deposited_at: p.wallet_deposited_at || p.last_deposit_at || null,
+        last_deposit_at: p.last_deposit_at || null,
+        quantity: Number(p.quantity ?? 1),
         discontent: Number(p.discontent ?? 0),
       })),
       petItems: (data.petItems || []).map((it, idx) => ({
@@ -175,8 +182,11 @@ export function evaluateLinhNguyenAccrualGuards({ pet, now = new Date(), existin
   }
 
   // Guard 1: Pet Wallet >= 10m Maturity Check (0%-Tax Loop Blocker)
-  const depositedRaw = pet.wallet_deposited_at || pet.last_deposit_at || null;
-  const depositedMs = depositedRaw ? new Date(depositedRaw).getTime() : NaN;
+  // Always use the LATEST valid deposit timestamp across BOTH wallet_deposited_at and last_deposit_at
+  const depCandidates = [pet.wallet_deposited_at, pet.last_deposit_at]
+    .map((raw) => (raw ? new Date(raw).getTime() : NaN))
+    .filter((ms) => Number.isFinite(ms));
+  const depositedMs = depCandidates.length > 0 ? Math.max(...depCandidates) : NaN;
   const heldMinutes = Number.isFinite(depositedMs) ? (nowMs - depositedMs) / 60000 : -1;
   if (!Number.isFinite(depositedMs) || heldMinutes < WALLET_MATURITY_MIN_MINUTES) {
     return {
@@ -358,18 +368,49 @@ async function loadUserPhapTuongBundle(cleanId) {
   }
   if (!supabase) return { dbUnavailable: true };
 
-  const [userRes, invRes, petsRes, itemsRes, ptRes, staffRes, expRes, loadoutsRes] = await Promise.all([
+  const [userRes, invRes, petsRes, itemsRes, ptRes, loadoutsRes, teamTowerRes, expRes] = await Promise.all([
     supabase.from('users').select('user_id, username, linh_thach, red_gold_crystals').eq('user_id', cleanId).maybeSingle(),
     supabase.from('user_inventory').select('item_id, quantity').eq('user_id', cleanId),
     supabase.from('user_pets').select('*').eq('user_id', cleanId),
     supabase.from('user_pet_items').select('id, item_id, quantity, equipped_to_pet, slot').eq('user_id', cleanId),
     supabase.from('user_pet_phap_tuong').select('*').eq('user_id', cleanId),
-    supabase.from('user_shop_staff').select('pet_id').eq('user_id', cleanId),
-    supabase.from('user_explorations').select('pet_id, status').eq('user_id', cleanId).eq('status', 'active'),
-    supabase.from('user_loadouts').select('pet_id, team_pet_ids').eq('user_id', cleanId),
+    supabase.from('user_loadouts').select('pet_id').eq('user_id', cleanId),
+    supabase.from('user_team_tower').select('slot1_pet_id, slot2_pet_id, slot3_pet_id').eq('user_id', cleanId).maybeSingle(),
+    supabase.from('explorer_expeditions').select('pet_id, status, completed_at').eq('user_id', cleanId),
   ]);
 
+  // Fail-closed: NEVER treat any DB/lock query error as unlocked!
+  const queryChecks = [
+    ['users', userRes],
+    ['user_inventory', invRes],
+    ['user_pets', petsRes],
+    ['user_pet_items', itemsRes],
+    ['user_pet_phap_tuong', ptRes],
+    ['user_loadouts', loadoutsRes],
+    ['user_team_tower', teamTowerRes],
+    ['explorer_expeditions', expRes],
+  ];
+  for (const [tbl, res] of queryChecks) {
+    if (res?.error) {
+      throw new Error(`Fail-closed DB query error on ${tbl}: ${res.error.message || String(res.error)}`);
+    }
+  }
+
   if (!userRes?.data) return null;
+
+  const pets = petsRes?.data || [];
+  const petIds = pets.map((p) => p.pet_id).filter((id) => id !== undefined && id !== null);
+  let shopStaffPetIds = new Set();
+  if (petIds.length > 0) {
+    const staffRes = await supabase
+      .from('user_shop_staff')
+      .select('pet_id')
+      .in('pet_id', petIds);
+    if (staffRes?.error) {
+      throw new Error(`Fail-closed DB query error on user_shop_staff: ${staffRes.error.message || String(staffRes.error)}`);
+    }
+    shopStaffPetIds = new Set((staffRes?.data || []).map((st) => String(st.pet_id)));
+  }
 
   const inventory = {};
   for (const row of (invRes?.data || [])) {
@@ -381,21 +422,30 @@ async function loadUserPhapTuongBundle(cleanId) {
   }
 
   const loadoutPetIds = new Set();
-  const teamTowerPetIds = new Set();
   for (const l of (loadoutsRes?.data || [])) {
-    if (l.pet_id) loadoutPetIds.add(String(l.pet_id));
-    if (Array.isArray(l.team_pet_ids)) {
-      for (const tid of l.team_pet_ids) teamTowerPetIds.add(String(tid));
+    if (l.pet_id != null) loadoutPetIds.add(String(l.pet_id));
+  }
+  const teamTowerPetIds = new Set();
+  if (teamTowerRes?.data) {
+    for (const k of ['slot1_pet_id', 'slot2_pet_id', 'slot3_pet_id']) {
+      if (teamTowerRes.data[k] != null) teamTowerPetIds.add(String(teamTowerRes.data[k]));
     }
   }
-  const explorerPetIds = new Set((expRes?.data || []).map((e) => String(e.pet_id)));
-  const shopStaffPetIds = new Set((staffRes?.data || []).map((st) => String(st.pet_id)));
+  const explorerPetIds = new Set();
+  for (const e of (expRes?.data || [])) {
+    const st = String(e.status || '').toLowerCase();
+    const isFinished = st === 'completed' || st === 'claimed' || st === 'cancelled';
+    const isInFlight = st === 'active' || (!isFinished && (e.completed_at === null || e.completed_at === undefined));
+    if (isInFlight && e.pet_id != null) {
+      explorerPetIds.add(String(e.pet_id));
+    }
+  }
 
   return {
     isMem: false,
     user: userRes.data,
     inventory,
-    pets: petsRes?.data || [],
+    pets,
     petItems: itemsRes?.data || [],
     domains: [],
     phapTuongMap,
@@ -935,22 +985,40 @@ export async function ascendThaiSoPhapTuong(userId, payload = {}) {
     const cost = getThaiSoAscensionCost(tierKey);
 
     const rawFodderIds = Array.isArray(payload.fodderPetIds) ? payload.fodderPetIds : (Array.isArray(payload.fodder_pet_ids) ? payload.fodder_pet_ids : []);
-    const uniqueFodderIds = [...new Set(rawFodderIds.map((x) => String(x)))];
-    if (uniqueFodderIds.length !== cost.fodder_count) {
+    if (rawFodderIds.length !== cost.fodder_count) {
       return {
         success: false,
         status: 400,
         error: 'INVALID_FODDER_COUNT',
         required_fodder_count: cost.fodder_count,
-        message: `Cần chọn đúng **${cost.fodder_count}** Linh Thú phôi khác nhau để Thăng Hoa Thái Sơ!`,
+        message: `Cần chọn đúng **${cost.fodder_count}** Linh Thú phôi để Thăng Hoa Thái Sơ!`,
       };
     }
 
-    const fodderPets = [];
-    for (const fid of uniqueFodderIds) {
+    const consumeCountByPetId = new Map();
+    for (const rawFid of rawFodderIds) {
+      const fid = String(rawFid);
+      consumeCountByPetId.set(fid, (consumeCountByPetId.get(fid) || 0) + 1);
+    }
+
+    const fodderEntries = [];
+    for (const [fid, consumeCount] of consumeCountByPetId.entries()) {
       const fp = bundle.pets.find((p) => String(p.pet_id) === fid);
       if (!fp) {
         return { success: false, status: 404, error: 'FODDER_PET_NOT_FOUND', pet_id: fid, message: `Không tìm thấy Linh Thú phôi \`#${fid}\`.` };
+      }
+
+      const availableQty = Math.max(0, Math.floor(Number(fp.quantity ?? 1)));
+      if (availableQty < consumeCount) {
+        return {
+          success: false,
+          status: 400,
+          error: 'INVALID_FODDER_COUNT',
+          pet_id: fp.pet_id,
+          available_quantity: availableQty,
+          requested_quantity: consumeCount,
+          message: `Linh Thú phôi **${fp.pet_name || fp.pet_type}** chỉ có \`${availableQty}\` bản (không đủ \`${consumeCount}\`)!`,
+        };
       }
 
       // Guard 3: 5-point Fodder Safety Lock
@@ -990,7 +1058,15 @@ export async function ascendThaiSoPhapTuong(userId, payload = {}) {
           message: `Linh Thú phôi **${fp.pet_name || fp.pet_type}** không đúng bậc yêu cầu (\`${cost.fodder_required_tier_key}\`).`,
         };
       }
-      fodderPets.push(fp);
+
+      const remainingQty = availableQty - consumeCount;
+      fodderEntries.push({
+        pet: fp,
+        consumeCount,
+        availableQty,
+        remainingQty,
+        isLastCopyDeleted: remainingQty <= 0,
+      });
     }
 
     // Resource checks: 5 same-tier Linh Nguyên + ascension stones + TT
@@ -1009,15 +1085,17 @@ export async function ascendThaiSoPhapTuong(userId, payload = {}) {
       return { success: false, status: 400, error: 'INSUFFICIENT_CRYSTALS', cost, message: `Cần **${cost.tt_cost} TT** (hiện có **${curTt} TT**).` };
     }
 
-    // Guard 3 Auto-Refund & Auto-Unequip BEFORE consuming valid fodder Pets!
+    // Guard 3 Auto-Refund & Auto-Unequip apply ONLY to fodder rows whose LAST copy is deleted!
     let refundedWalletLt = 0;
     const unequippedItemIds = [];
     const unequippedDomainIds = [];
-    const fodderIdSet = new Set(fodderPets.map((f) => String(f.pet_id)));
-    const fodderTypeSet = new Set(fodderPets.map((f) => String(f.pet_type)));
+    const deletedEntries = fodderEntries.filter((e) => e.isLastCopyDeleted);
+    const decrementedEntries = fodderEntries.filter((e) => !e.isLastCopyDeleted);
+    const deletedIdSet = new Set(deletedEntries.map((e) => String(e.pet.pet_id)));
+    const deletedTypeSet = new Set(deletedEntries.map((e) => String(e.pet.pet_type)));
 
-    for (const fp of fodderPets) {
-      refundedWalletLt += Math.max(0, Math.floor(Number(fp.pet_wallet_lt ?? fp.wallet_lt ?? 0)));
+    for (const e of deletedEntries) {
+      refundedWalletLt += Math.max(0, Math.floor(Number(e.pet.pet_wallet_lt ?? e.pet.wallet_lt ?? 0)));
     }
 
     const nowIso = new Date().toISOString();
@@ -1032,84 +1110,151 @@ export async function ascendThaiSoPhapTuong(userId, payload = {}) {
     };
 
     if (bundle.isMem) {
-      // 1) Auto-unequip attached items & domains back to user's bag
-      for (const it of bundle.mem.petItems) {
-        const eq = it.equipped_to_pet != null ? String(it.equipped_to_pet) : '';
-        if (eq && (fodderIdSet.has(eq) || fodderTypeSet.has(eq))) {
-          it.equipped_to_pet = null;
-          it.slot = null;
-          unequippedItemIds.push(it.item_id);
-        }
-      }
-      for (const dm of bundle.mem.domains) {
-        const eq = dm.equipped_to_pet != null ? String(dm.equipped_to_pet) : '';
-        if (eq && (fodderIdSet.has(eq) || fodderTypeSet.has(eq))) {
-          dm.equipped_to_pet = null;
-          dm.is_equipped = false;
-          unequippedDomainIds.push(dm.entity_id || dm.domain_id || String(dm.id));
-        }
-      }
-      // 2) Auto-refund 100% of pet_wallet_lt (0% tax) to users.linh_thach / spirit_stones
-      if (refundedWalletLt > 0) {
-        bundle.mem.user.linh_thach = Number(bundle.mem.user.linh_thach || 0) + refundedWalletLt;
-        bundle.mem.user.spirit_stones = bundle.mem.user.linh_thach;
-      }
-      // 3) Deduct Linh Nguyên + stones + TT
+      // 1) Deduct Linh Nguyên + stones + TT
       bundle.mem.inventory[cost.linh_nguyen_id] = curLn - cost.linh_nguyen_qty;
       for (const st of cost.stones) {
         bundle.mem.inventory[st.item_id] = Number(bundle.mem.inventory[st.item_id] || 0) - st.qty;
       }
       bundle.mem.user.red_gold_crystals = curTt - cost.tt_cost;
-      // 4) Consume fodder pets
-      bundle.mem.pets = bundle.mem.pets.filter((p) => !fodderIdSet.has(String(p.pet_id)));
-      for (const fid of fodderIdSet) bundle.mem.phapTuong.delete(fid);
-      // 5) Activate Thái Sơ (3/3 branches, 300%)
-      bundle.mem.phapTuong.set(String(targetPet.pet_id), updatedRow);
-    } else {
-      // Production DB atomic sequence: unequip -> refund wallet -> deduct costs -> delete fodder -> ascend row
-      for (const fp of fodderPets) {
-        const { data: eqItems } = await supabase
-          .from('user_pet_items')
-          .update({ equipped_to_pet: null, slot: null })
-          .eq('user_id', cleanId)
-          .or(`equipped_to_pet.eq.${fp.pet_type},equipped_to_pet.eq.${fp.pet_id}`)
-          .select('item_id');
-        for (const r of (eqItems || [])) unequippedItemIds.push(r.item_id);
+
+      // 2) Consume fodder pets: decrement stacked rows (quantity > 1), delete last-copy rows & unequip their gear
+      for (const dec of decrementedEntries) {
+        dec.pet.quantity = dec.remainingQty;
+      }
+      if (deletedIdSet.size > 0) {
+        for (const it of bundle.mem.petItems) {
+          const eq = it.equipped_to_pet != null ? String(it.equipped_to_pet) : '';
+          if (eq && (deletedIdSet.has(eq) || deletedTypeSet.has(eq))) {
+            it.equipped_to_pet = null;
+            it.slot = null;
+            unequippedItemIds.push(it.item_id);
+          }
+        }
+        for (const dm of bundle.mem.domains) {
+          const eq = dm.equipped_to_pet != null ? String(dm.equipped_to_pet) : '';
+          if (eq && (deletedIdSet.has(eq) || deletedTypeSet.has(eq))) {
+            dm.equipped_to_pet = null;
+            dm.is_equipped = false;
+            unequippedDomainIds.push(dm.entity_id || dm.domain_id || String(dm.id));
+          }
+        }
+        bundle.mem.pets = bundle.mem.pets.filter((p) => !deletedIdSet.has(String(p.pet_id)));
+        for (const fid of deletedIdSet) bundle.mem.phapTuong.delete(fid);
       }
 
+      // 3) Activate Thái Sơ (3/3 branches, 300%)
+      bundle.mem.phapTuong.set(String(targetPet.pet_id), updatedRow);
+
+      // 4) Credit 100% pet_wallet_lt refund (0% tax) ONLY AFTER fodder & ascension succeed!
+      if (refundedWalletLt > 0) {
+        bundle.mem.user.linh_thach = Number(bundle.mem.user.linh_thach || 0) + refundedWalletLt;
+        bundle.mem.user.spirit_stones = bundle.mem.user.linh_thach;
+      }
+    } else {
+      // Production DB strict safe order with compensating rollback on ANY error:
+      //  (1) Deduct linh_nguyen, stones, TT
+      //  (2) Consume fodder pets (decrement stacked rows; unequip & delete only last-copy rows)
+      //  (3) Update user_pet_phap_tuong -> is_thai_so: true
+      //  (4) ONLY AFTER (1)-(3) succeed, credit refundedWalletLt!
+      const rollbacks = [];
+      try {
+        const lnRes = await adjustInventoryQtyAtomic(cleanId, cost.linh_nguyen_id, 'consumable', -cost.linh_nguyen_qty, null, { client: supabase });
+        if (!lnRes.ok) throw new Error(`Deduct Linh Nguyên failed: ${lnRes.error}`);
+        rollbacks.push(async () => {
+          await adjustInventoryQtyAtomic(cleanId, cost.linh_nguyen_id, 'consumable', cost.linh_nguyen_qty, null, { client: supabase });
+        });
+
+        for (const st of cost.stones) {
+          const sRes = await adjustInventoryQtyAtomic(cleanId, st.item_id, 'consumable', -st.qty, null, { client: supabase });
+          if (!sRes.ok) throw new Error(`Deduct stone ${st.item_id} failed: ${sRes.error}`);
+          rollbacks.push(async () => {
+            await adjustInventoryQtyAtomic(cleanId, st.item_id, 'consumable', st.qty, null, { client: supabase });
+          });
+        }
+
+        if (cost.tt_cost > 0) {
+          const ttRes = await adjustUserRedGoldCrystalsAtomic(cleanId, -cost.tt_cost, { client: supabase });
+          if (!ttRes.ok) throw new Error(`Deduct TT failed: ${ttRes.error}`);
+          rollbacks.push(async () => {
+            await adjustUserRedGoldCrystalsAtomic(cleanId, cost.tt_cost, { client: supabase });
+          });
+        }
+
+        // Step 2a: Decrement stacked fodder rows (quantity > 1 -> remainingQty)
+        for (const dec of decrementedEntries) {
+          const { error: decErr } = await supabase
+            .from('user_pets')
+            .update({ quantity: dec.remainingQty })
+            .eq('user_id', cleanId)
+            .eq('pet_id', Number(dec.pet.pet_id));
+          if (decErr) throw new Error(`Decrement stacked fodder pet #${dec.pet.pet_id} failed: ${decErr.message}`);
+          rollbacks.push(async () => {
+            await supabase
+              .from('user_pets')
+              .update({ quantity: dec.availableQty })
+              .eq('user_id', cleanId)
+              .eq('pet_id', Number(dec.pet.pet_id));
+          });
+        }
+
+        // Step 2b: Delete last-copy fodder rows & auto-unequip their items
+        if (deletedEntries.length > 0) {
+          for (const del of deletedEntries) {
+            const fp = del.pet;
+            const { data: eqItems, error: eqErr } = await supabase
+              .from('user_pet_items')
+              .update({ equipped_to_pet: null, slot: null })
+              .eq('user_id', cleanId)
+              .or(`equipped_to_pet.eq.${fp.pet_type},equipped_to_pet.eq.${fp.pet_id}`)
+              .select('item_id');
+            if (eqErr) throw new Error(`Unequip fodder items failed: ${eqErr.message}`);
+            for (const r of (eqItems || [])) unequippedItemIds.push(r.item_id);
+          }
+
+          const deletedNumericIds = deletedEntries.map((e) => Number(e.pet.pet_id));
+          const { error: ptDelErr } = await supabase
+            .from('user_pet_phap_tuong')
+            .delete()
+            .eq('user_id', cleanId)
+            .in('pet_id', deletedNumericIds);
+          if (ptDelErr) throw new Error(`Delete fodder phap_tuong failed: ${ptDelErr.message}`);
+
+          const { error: delErr } = await supabase
+            .from('user_pets')
+            .delete()
+            .eq('user_id', cleanId)
+            .in('pet_id', deletedNumericIds);
+          if (delErr) throw new Error(`Delete fodder pets failed: ${delErr.message}`);
+        }
+
+        // Step 3: Activate Thái Sơ on target pet
+        const { error: uErr } = await supabase
+          .from('user_pet_phap_tuong')
+          .update({
+            is_thai_so: true,
+            power_pct: THAI_SO_BASE_POWER_PCT,
+            thai_so_level: 0,
+            ascended_thai_so_at: nowIso,
+            updated_at: nowIso,
+          })
+          .eq('user_id', cleanId)
+          .eq('pet_id', Number(targetPet.pet_id));
+        if (uErr) throw new Error(`Ascend Thái Sơ failed: ${uErr.message}`);
+      } catch (err) {
+        // Compensating rollback in reverse order; refundedWalletLt was NEVER credited!
+        for (let i = rollbacks.length - 1; i >= 0; i -= 1) {
+          await rollbacks[i]().catch(() => {});
+        }
+        throw err;
+      }
+
+      // Step 4: ONLY AFTER fodder pets & ascension succeed, credit 100% pet_wallet_lt refund (0% tax)!
       if (refundedWalletLt > 0) {
         const refRes = await adjustUserLinhThachAtomic(cleanId, refundedWalletLt, { client: supabase });
-        if (!refRes.ok) throw new Error(`Fodder wallet refund failed: ${refRes.error}`);
+        if (!refRes.ok) {
+          console.error(`[PhapTuongService] Post-ascension wallet refund warning for ${cleanId}: ${refRes.error}`);
+        }
       }
-
-      const lnRes = await adjustInventoryQtyAtomic(cleanId, cost.linh_nguyen_id, 'consumable', -cost.linh_nguyen_qty, null, { client: supabase });
-      if (!lnRes.ok) throw new Error(`Deduct Linh Nguyên failed: ${lnRes.error}`);
-
-      for (const st of cost.stones) {
-        const sRes = await adjustInventoryQtyAtomic(cleanId, st.item_id, 'consumable', -st.qty, null, { client: supabase });
-        if (!sRes.ok) throw new Error(`Deduct stone ${st.item_id} failed: ${sRes.error}`);
-      }
-
-      const ttRes = await adjustUserRedGoldCrystalsAtomic(cleanId, -cost.tt_cost, { client: supabase });
-      if (!ttRes.ok) throw new Error(`Deduct TT failed: ${ttRes.error}`);
-
-      const fodderNumericIds = fodderPets.map((f) => Number(f.pet_id));
-      await supabase.from('user_pet_phap_tuong').delete().eq('user_id', cleanId).in('pet_id', fodderNumericIds);
-      const { error: delErr } = await supabase.from('user_pets').delete().eq('user_id', cleanId).in('pet_id', fodderNumericIds);
-      if (delErr) throw new Error(`Delete fodder pets failed: ${delErr.message}`);
-
-      const { error: uErr } = await supabase
-        .from('user_pet_phap_tuong')
-        .update({
-          is_thai_so: true,
-          power_pct: THAI_SO_BASE_POWER_PCT,
-          thai_so_level: 0,
-          ascended_thai_so_at: nowIso,
-          updated_at: nowIso,
-        })
-        .eq('user_id', cleanId)
-        .eq('pet_id', Number(targetPet.pet_id));
-      if (uErr) throw new Error(`Ascend Thái Sơ failed: ${uErr.message}`);
       invalidateInventoryCache(cleanId);
     }
 
@@ -1122,7 +1267,9 @@ export async function ascendThaiSoPhapTuong(userId, payload = {}) {
       icon_meta: iconMeta,
       effects,
       cost,
-      consumed_fodder_pet_ids: fodderPets.map((f) => f.pet_id),
+      consumed_fodder_pet_ids: rawFodderIds.map((id) => Number(id)),
+      decremented_fodder_pets: decrementedEntries.map((d) => ({ pet_id: d.pet.pet_id, remaining_quantity: d.remainingQty })),
+      deleted_fodder_pet_ids: deletedEntries.map((d) => d.pet.pet_id),
       refunded_wallet_lt: refundedWalletLt,
       unequipped_item_ids: unequippedItemIds,
       unequipped_domain_ids: unequippedDomainIds,

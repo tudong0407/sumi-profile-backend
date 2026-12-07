@@ -143,6 +143,7 @@ function normalizeUnitPetAndPower(u) {
     ultimateDef,
     phapTuong: u.phapTuong || u.phap_tuong || p.phap_tuong || null,
     phapTuongEffects: u.phapTuongEffects || null,
+    ptCritRatePreScaled: Boolean(u.ptCritRatePreScaled || u.state?._ptCritRatePreScaled),
     pet: normalizedPet,
     powerScore: Math.max(100, Math.round(computedPower)),
   };

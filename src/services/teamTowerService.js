@@ -699,17 +699,28 @@ async function fetchUserLiveAssets(cleanId, db) {
   if (db === defaultSupabase) {
     await ensureUserInitializedWithClient(db, cleanId, {}).catch(() => null);
   }
-  const [userRes, petsRes, itemsRes, domainsRes, quanliRes, rolesRes] = await Promise.all([
+  const [userRes, petsRes, itemsRes, domainsRes, quanliRes, rolesRes, phapTuongRes] = await Promise.all([
     db.from('users').select('*').eq('user_id', cleanId).maybeSingle(),
     db.from('user_pets').select('*').eq('user_id', cleanId),
     db.from('user_pet_items').select('*').eq('user_id', cleanId),
     db.from('user_domains').select('*').eq('user_id', cleanId),
     db.from('user_quanli_profiles').select('*').eq('user_id', cleanId).maybeSingle(),
     db.from('user_roles').select('role_id, is_permanent, expires_at, is_equipped, equipped_slot').eq('user_id', cleanId),
+    Promise.resolve(db.from('user_pet_phap_tuong').select('*').eq('user_id', cleanId)).catch(() => ({ data: [], error: null })),
   ]);
 
   const user = userRes?.data || null;
-  const pets = (petsRes?.data || []).filter((p) => Number(p.quantity ?? 1) > 0);
+  const phapTuongByPetId = new Map(
+    (!phapTuongRes?.error && Array.isArray(phapTuongRes?.data) ? phapTuongRes.data : [])
+      .filter((r) => r && r.pet_id !== undefined && r.pet_id !== null)
+      .map((r) => [String(r.pet_id), r]),
+  );
+  const pets = (petsRes?.data || [])
+    .filter((p) => Number(p.quantity ?? 1) > 0)
+    .map((p) => {
+      const ptRow = p?.pet_id != null ? phapTuongByPetId.get(String(p.pet_id)) : null;
+      return ptRow ? { ...p, phap_tuong: ptRow } : p;
+    });
   const items = (itemsRes?.data || []).filter((i) => Number(i.quantity ?? 1) > 0);
   const domains = (domainsRes?.data || []).filter((d) => Number(d.quantity ?? 1) > 0);
   const quanliProfile = quanliRes?.data || null;
@@ -738,6 +749,7 @@ async function fetchUserLiveAssets(cleanId, db) {
     domains,
     quanliProfile,
     roles,
+    phapTuongByPetId,
     staffPetIds,
     busyExp,
   };

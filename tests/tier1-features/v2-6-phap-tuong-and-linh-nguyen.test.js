@@ -15,6 +15,7 @@ import {
 import {
   __resetPhapTuongTestStore,
   __getPhapTuongTestState,
+  __setSupabaseMockForPhapTuong,
   getVnDateKey,
   getPhapTuongHub,
   lockDailyLinhNguyenSnapshot,
@@ -24,6 +25,7 @@ import {
   upgradePhapTuong,
   ascendThaiSoPhapTuong,
 } from '../../src/services/phapTuongService.js';
+import { getProfileData } from '../../src/services/profileService.js';
 import { compileCombatant, createInitialCombatState } from '../../src/services/battleEngine/statsCompiler.js';
 import {
   addShield,
@@ -692,4 +694,320 @@ test('8. Safe Placeholder Fallbacks & CLI Dry-Runs (migrate, ingest 658 master +
   execFileSync(process.execPath, [path.join(ROOT, 'scripts/migrate_v2_6_expansion.mjs'), '--dry-run'], { stdio: 'pipe' });
   execFileSync(process.execPath, [path.join(ROOT, 'scripts/ingest_v2_6_expansion_assets.mjs'), '--dry-run'], { stdio: 'pipe' });
   execFileSync(process.execPath, [path.join(ROOT, 'scripts/deploy_v2_5_release_bump_botghost.mjs'), '--offline-dry-run'], { stdio: 'pipe' });
+});
+
+function createTrackedSupabaseMock({ tables = {}, failTable = null, failOnUpdateTable = null, rpcHandlers = {} } = {}) {
+  const queryLog = [];
+  const mutationLog = [];
+
+  const makeChain = (tableName) => {
+    const rec = { table: tableName, op: 'select', cols: null, eqs: {}, ins: {}, ors: [] };
+    const exec = () => {
+      queryLog.push({ ...rec });
+      if (failTable === tableName) {
+        return { data: null, error: { message: `mock_error_on_${tableName}` } };
+      }
+      if (rec.op === 'update' || rec.op === 'delete') {
+        mutationLog.push({ table: tableName, op: rec.op, payload: rec.payload, eqs: { ...rec.eqs }, ins: { ...rec.ins } });
+        if (rec.op === 'update' && failOnUpdateTable === tableName) {
+          return { data: null, error: { message: `mock_write_fail_${tableName}` } };
+        }
+        return { data: [], error: null };
+      }
+      const rows = tables[tableName];
+      if (rec.singleMode === 'maybeSingle' || rec.singleMode === 'single') {
+        if (Array.isArray(rows)) return { data: rows[0] ?? null, error: null };
+        return { data: rows ?? null, error: null };
+      }
+      return { data: Array.isArray(rows) ? rows : (rows ? [rows] : []), error: null };
+    };
+
+    const chain = {
+      select(cols) { rec.cols = cols; return chain; },
+      eq(k, v) { rec.eqs[k] = v; return chain; },
+      in(k, vals) { rec.ins[k] = vals; return chain; },
+      or(expr) { rec.ors.push(expr); return chain; },
+      order() { return chain; },
+      limit() { return chain; },
+      update(payload) { rec.op = 'update'; rec.payload = payload; return chain; },
+      delete() { rec.op = 'delete'; return chain; },
+      single() { rec.singleMode = 'single'; return Promise.resolve(exec()); },
+      maybeSingle() { rec.singleMode = 'maybeSingle'; return Promise.resolve(exec()); },
+      then(resolve, reject) { return Promise.resolve(exec()).then(resolve, reject); },
+    };
+    return chain;
+  };
+
+  return {
+    queryLog,
+    mutationLog,
+    from: (tableName) => makeChain(tableName),
+    rpc: async (fnName, params) => {
+      mutationLog.push({ op: 'rpc', fnName, params });
+      if (rpcHandlers[fnName]) return rpcHandlers[fnName](params);
+      return { data: [{ ok: true, new_qty: 10, new_balance: 1000 }], error: null };
+    },
+  };
+}
+
+test('9. Fix Round 1 [CRITICAL #1]: Live DB Guard 3 queries use real schema (user_loadouts, user_team_tower, explorer_expeditions, user_shop_staff.in) & fail-closed on DB errors', async () => {
+  const uid = '900111222333444555';
+  const mockSb = createTrackedSupabaseMock({
+    tables: {
+      users: { user_id: uid, username: 'LiveSchemaTester', linh_thach: 500000, red_gold_crystals: 500 },
+      user_inventory: [{ item_id: 'linh_nguyen_pham', quantity: 20 }],
+      user_pets: [
+        { pet_id: 1, user_id: uid, pet_type: 'bach_ho', pet_name: 'Target', element: 'Kim', rarity_key: 'common', is_active: true, quantity: 1 },
+        { pet_id: 2, user_id: uid, pet_type: 'bach_ho', pet_name: 'TowerPet', element: 'Kim', rarity_key: 'common', is_active: false, quantity: 1 },
+        { pet_id: 3, user_id: uid, pet_type: 'bach_ho', pet_name: 'CleanPet', element: 'Kim', rarity_key: 'common', is_active: false, quantity: 1 },
+      ],
+      user_pet_items: [],
+      user_pet_phap_tuong: [
+        { user_id: uid, pet_id: 1, pet_type: 'bach_ho', element: 'Kim', tier_key: 'common', branch_key: 'b1', branch_locked: true, power_pct: 200, upgrade_level: 10, is_thai_so: false, thai_so_level: 0 },
+      ],
+      user_loadouts: [{ pet_id: 1 }],
+      user_team_tower: { slot1_pet_id: 1, slot2_pet_id: 2, slot3_pet_id: null },
+      explorer_expeditions: [],
+      user_shop_staff: [],
+    },
+  });
+
+  __setSupabaseMockForPhapTuong(mockSb);
+  try {
+    // Pet #2 is in user_team_tower.slot2_pet_id -> MUST be blocked!
+    const res = await ascendThaiSoPhapTuong(uid, { petId: 1, fodderPetIds: [2, 3] });
+    assert.equal(res.success, false);
+    assert.equal(res.error, 'FODDER_PET_IN_LOADOUT_OR_TEAM');
+
+    // Verify exact real tables & columns queried:
+    assert.equal(mockSb.queryLog.some((q) => q.table === 'user_explorations'), false, 'Must NEVER query nonexistent user_explorations');
+    const loadoutsQ = mockSb.queryLog.find((q) => q.table === 'user_loadouts');
+    assert.ok(loadoutsQ && !String(loadoutsQ.cols).includes('team_pet_ids'), 'user_loadouts query must NOT select nonexistent team_pet_ids');
+    const towerQ = mockSb.queryLog.find((q) => q.table === 'user_team_tower');
+    assert.ok(towerQ && String(towerQ.cols).includes('slot1_pet_id'), 'Must query user_team_tower slot1/2/3_pet_id');
+    const expQ = mockSb.queryLog.find((q) => q.table === 'explorer_expeditions');
+    assert.ok(expQ, 'Must query real explorer_expeditions table');
+    const staffQ = mockSb.queryLog.find((q) => q.table === 'user_shop_staff');
+    assert.ok(staffQ && !staffQ.eqs.user_id && Array.isArray(staffQ.ins.pet_id), 'user_shop_staff must filter by .in(pet_id, petIds), NEVER .eq(user_id)');
+
+    // Fail-closed test: if explorer_expeditions or user_shop_staff returns DB error, MUST reject/throw (NEVER treat as unlocked!)
+    const failSb = createTrackedSupabaseMock({
+      tables: {
+        users: { user_id: uid, username: 'FailClosed', linh_thach: 500000, red_gold_crystals: 500 },
+        user_pets: [{ pet_id: 1 }, { pet_id: 2 }, { pet_id: 3 }],
+      },
+      failTable: 'user_shop_staff',
+    });
+    __setSupabaseMockForPhapTuong(failSb);
+    await assert.rejects(
+      () => ascendThaiSoPhapTuong(uid, { petId: 1, fodderPetIds: [2, 3] }),
+      /Fail-closed DB query error on user_shop_staff/,
+    );
+  } finally {
+    __setSupabaseMockForPhapTuong(undefined);
+  }
+});
+
+test('10. Fix Round 1 [CRITICAL #2]: getProfileData attaches pet.phap_tuong from user_pet_phap_tuong (and degrades safely on pre-migration DB)', async () => {
+  const uid = '800222333444555666';
+  const ptRow = {
+    user_id: uid,
+    pet_id: 42,
+    pet_type: 'bach_ho',
+    element: 'Kim',
+    tier_key: 'common',
+    branch_key: 'b2',
+    branch_locked: true,
+    power_pct: 200,
+    upgrade_level: 10,
+    is_thai_so: false,
+    thai_so_level: 0,
+  };
+  const mockSb = createTrackedSupabaseMock({
+    tables: {
+      users: { user_id: uid, username: 'ProfilePtTester', level: 50, exp: 0, linh_thach: 1000, red_gold_crystals: 0 },
+      user_pets: { pet_id: 42, user_id: uid, pet_type: 'bach_ho', pet_name: 'Bạch Hổ', element: 'Kim', rarity_key: 'common', level: 50, star: 5, atk: 500, def: 300, spd: 300, is_active: true },
+      v_user_equipped_items: [],
+      user_pet_items: [],
+      user_pet_phap_tuong: [ptRow],
+      user_roles: [],
+      user_domains: [],
+      explorer_expeditions: null,
+      user_quanli_profiles: { user_id: uid, vacation_mode: false },
+    },
+  });
+
+  const prof = await getProfileData(uid, { supabase: mockSb, skipCache: true });
+  assert.ok(prof?.pet?.phap_tuong, 'getProfileData must attach pet.phap_tuong from user_pet_phap_tuong');
+  assert.equal(prof.pet.phap_tuong.branch_key, 'b2');
+  assert.equal(prof.pet.phap_tuong.power_pct, 200);
+
+  // Graceful degradation when user_pet_phap_tuong errors (pre-migration DB) -> MUST NOT throw 503!
+  const preMigSb = createTrackedSupabaseMock({
+    tables: {
+      users: { user_id: uid, username: 'PreMigTester', level: 50, exp: 0, linh_thach: 1000, red_gold_crystals: 0 },
+      user_pets: { pet_id: 42, user_id: uid, pet_type: 'bach_ho', pet_name: 'Bạch Hổ', element: 'Kim', rarity_key: 'common', level: 50, star: 5, atk: 500, def: 300, spd: 300, is_active: true },
+      v_user_equipped_items: [],
+      user_pet_items: [],
+      user_roles: [],
+      user_domains: [],
+      explorer_expeditions: null,
+      user_quanli_profiles: { user_id: uid, vacation_mode: false },
+    },
+    failTable: 'user_pet_phap_tuong',
+  });
+  const preMigProf = await getProfileData(uid, { supabase: preMigSb, skipCache: true });
+  assert.equal(preMigProf.username, 'PreMigTester');
+  assert.equal(preMigProf.pet.phap_tuong, undefined);
+});
+
+test('11. Fix Round 1 [CRITICAL #3]: Guard 1 rejects stale wallet_deposited_at (2h old) when last_deposit_at is 3m ago', async () => {
+  const now = new Date('2026-12-08T05:00:00Z');
+  const twoHoursAgo = new Date(now.getTime() - 120 * 60 * 1000).toISOString();
+  const threeMinsAgo = new Date(now.getTime() - 3 * 60 * 1000).toISOString();
+
+  __resetPhapTuongTestStore({
+    u_stale: {
+      linh_thach: 10000,
+      pets: [
+        {
+          pet_id: 77,
+          pet_type: 'bach_ho',
+          pet_name: 'StaleBypassPet',
+          rarity_key: 'common',
+          is_active: true,
+          pet_wallet_lt: 5000,
+          wallet_deposited_at: twoHoursAgo,
+          last_deposit_at: threeMinsAgo,
+          discontent: 0,
+        },
+      ],
+    },
+  });
+
+  try {
+    const res = await accrueLinhNguyenFromPetWallet('u_stale', { petId: 77, now });
+    assert.equal(res.success, false);
+    assert.equal(res.error, 'WALLET_MATURITY_LOCKED');
+    assert.ok(res.held_minutes < 10, `held_minutes must reflect newer last_deposit_at (~3m), got ${res.held_minutes}`);
+  } finally {
+    __resetPhapTuongTestStore(null);
+  }
+});
+
+test('12. Fix Round 1 [CRITICAL #4 & HIGH #5]: Stacked fodder quantity:3 -> quantity:2 (NOT wiped) + live order-of-operations & rollback on failure', async () => {
+  // Part A: Stacked fodder quantity: 3 -> quantity: 2 (NOT deleted!) + single-copy fodder deleted & refunded
+  __resetPhapTuongTestStore({
+    u_stack: {
+      linh_thach: 10000,
+      red_gold_crystals: 100,
+      inventory: { linh_nguyen_pham: 10 },
+      pets: [
+        { pet_id: 1, pet_type: 'bach_ho', pet_name: 'Target', element: 'Kim', rarity_key: 'common', is_active: true, quantity: 1 },
+        { pet_id: 2, pet_type: 'hoa_thach_nham_nham', pet_name: 'StackedFodder', element: 'Thổ', rarity_key: 'common', is_active: false, quantity: 3, pet_wallet_lt: 9000 },
+        { pet_id: 3, pet_type: 'bang_tuyet_ho', pet_name: 'LastCopyFodder', element: 'Thủy', rarity_key: 'common', is_active: false, quantity: 1, pet_wallet_lt: 1200 },
+      ],
+      petItems: [
+        { id: 901, item_id: 'weapon_common_1', quantity: 1, equipped_to_pet: '2', slot: 'weapon' },
+        { id: 902, item_id: 'weapon_common_2', quantity: 1, equipped_to_pet: '3', slot: 'weapon' },
+      ],
+      phapTuong: {
+        1: { pet_id: 1, pet_type: 'bach_ho', element: 'Kim', tier_key: 'common', branch_key: 'b1', branch_locked: true, power_pct: 200, upgrade_level: 10, is_thai_so: false, thai_so_level: 0 },
+      },
+    },
+  });
+
+  try {
+    const res = await ascendThaiSoPhapTuong('u_stack', { petId: 1, fodderPetIds: [2, 3] });
+    assert.equal(res.success, true);
+    const st = __getPhapTuongTestState('u_stack');
+    const stackedRow = st.pets.find((p) => p.pet_id === 2);
+    assert.ok(stackedRow, 'Stacked fodder row (quantity 3) must NOT be deleted!');
+    assert.equal(stackedRow.quantity, 2, 'Stacked fodder row must decrement from 3 -> 2');
+    assert.equal(st.pets.some((p) => p.pet_id === 3), false, 'Last-copy fodder row (quantity 1) must be deleted');
+    // Only last-copy fodder #3 wallet (1200) refunded & item #902 unequipped; stacked #2 keeps its wallet & gear!
+    assert.equal(res.refunded_wallet_lt, 1200);
+    assert.equal(st.user.linh_thach, 11200);
+    assert.equal(st.petItems.find((i) => i.id === 901).equipped_to_pet, '2');
+    assert.equal(st.petItems.find((i) => i.id === 902).equipped_to_pet, null);
+  } finally {
+    __resetPhapTuongTestStore(null);
+  }
+
+  // Part B: Live DB rollback when user_pet_phap_tuong update fails -> deducts roll back & refundedWalletLt is NEVER credited!
+  const uid = '911222333444555666';
+  const failAscSb = createTrackedSupabaseMock({
+    tables: {
+      users: { user_id: uid, username: 'RollbackTester', linh_thach: 50000, red_gold_crystals: 500 },
+      user_inventory: [{ item_id: 'linh_nguyen_pham', quantity: 20 }],
+      user_pets: [
+        { pet_id: 1, user_id: uid, pet_type: 'bach_ho', pet_name: 'Target', element: 'Kim', rarity_key: 'common', is_active: true, quantity: 1 },
+        { pet_id: 2, user_id: uid, pet_type: 'bach_ho', pet_name: 'F1', element: 'Kim', rarity_key: 'common', is_active: false, quantity: 1, wallet_lt: 5000 },
+        { pet_id: 3, user_id: uid, pet_type: 'bach_ho', pet_name: 'F2', element: 'Kim', rarity_key: 'common', is_active: false, quantity: 1, wallet_lt: 5000 },
+      ],
+      user_pet_items: [],
+      user_pet_phap_tuong: [
+        { user_id: uid, pet_id: 1, pet_type: 'bach_ho', element: 'Kim', tier_key: 'common', branch_key: 'b1', branch_locked: true, power_pct: 200, upgrade_level: 10, is_thai_so: false, thai_so_level: 0 },
+      ],
+      user_loadouts: [],
+      user_team_tower: null,
+      explorer_expeditions: [],
+      user_shop_staff: [],
+    },
+    failOnUpdateTable: 'user_pet_phap_tuong',
+  });
+
+  __setSupabaseMockForPhapTuong(failAscSb);
+  try {
+    await assert.rejects(() => ascendThaiSoPhapTuong(uid, { petId: 1, fodderPetIds: [2, 3] }), /Ascend Thái Sơ failed/);
+    // Verify LT refund RPC was NEVER called before failure!
+    const ltRefundCalls = failAscSb.mutationLog.filter((m) => m.op === 'rpc' && m.fnName === 'rpc_adjust_user_lt');
+    assert.equal(ltRefundCalls.length, 0, 'Wallet LT refund must NEVER execute when ascension fails!');
+    // Verify TT and Linh Nguyên deductions were rolled back (+delta after -delta)
+    const ttCalls = failAscSb.mutationLog.filter((m) => m.op === 'rpc' && m.fnName === 'rpc_adjust_user_red_gold_crystals');
+    assert.equal(ttCalls.length, 2, 'TT deduction must be compensated on failure');
+    assert.equal(ttCalls[0].params.p_delta + ttCalls[1].params.p_delta, 0);
+  } finally {
+    __setSupabaseMockForPhapTuong(undefined);
+  }
+});
+
+test('13. Fix Round 1 [HIGH #6]: Kim b2 critRateScalePct applies ONCE (never squared across statsCompiler + haxEngine)', async () => {
+  // Kim b2 at common 200% -> secondary_base_rate 0.025 * 1.0 * 2.0 = +0.05 (+5% proportional critRate)
+  // Base critRate = 0.05 (base) + 0.15 (weapon_epic_2? No, explicit bonus_crit: 35 -> 0.40)
+  // Scaled ONCE = 0.40 * 1.05 = 0.42 (if squared would be 0.40 * 1.05 * 1.05 = 0.441!)
+  const actor = await compileCombatant({
+    user_id: 'g6_kim_b2',
+    username: 'KimB2SingleScale',
+    level: 50,
+    pet: {
+      pet_type: 'hoa_thach_nham_nham',
+      element: 'Kim',
+      level: 50,
+      star: 5,
+      base_atk: 2000,
+      base_def: 1000,
+      base_spd: 1000,
+      phap_tuong: { element: 'Kim', tier_key: 'common', branch_key: 'b2', power_pct: 200, is_thai_so: false },
+    },
+    equipment: {
+      weapon: { item_id: 'weapon_common_1', bonus_atk: 150, bonus_crit: 35 },
+    },
+  }, 'attacker', { ignoreDiscontent: true, skipExplorerCheck: true });
+
+  const target = await compileCombatant({
+    user_id: 'g6_dummy',
+    username: 'Dummy',
+    level: 50,
+    pet: { pet_type: 'hoa_thach_nham_nham', element: 'Thổ', level: 50, star: 5, base_atk: 1000, base_def: 1000, base_spd: 500 },
+  }, 'defender', { ignoreDiscontent: true, skipExplorerCheck: true });
+
+  // Verify compiled critRate = 0.40 * 1.05 = 0.42
+  assert.ok(Math.abs(actor.critRate - 0.42) < 1e-6, `Expected compiled critRate 0.42, got ${actor.critRate}`);
+  assert.equal(actor.ptCritRatePreScaled, true);
+
+  // Verify triggerAttackPhase does NOT re-multiply critRate (roll 0.43 MUST NOT crit, effectiveCritRate === 0.42!)
+  const atkRes = triggerAttackPhase(actor, target, 2000, () => 0.43, { multiplier: 1, isTrueDamage: false });
+  assert.ok(Math.abs(atkRes.effectiveCritRate - 0.42) < 1e-6, `haxEngine must NOT square critRateScalePct (expected 0.42, got ${atkRes.effectiveCritRate})`);
+  assert.equal(atkRes.isCrit, false, 'Roll 0.43 must NOT crit when single-scaled critRate is 0.42 (would falsely crit if squared to 0.441!)');
 });

@@ -2350,6 +2350,7 @@ export async function depositPetWallet(userId, amountLt, petId = null, options =
       pet.wallet_lt = Number(pet.wallet_lt || 0) + amt;
       pet.grace_free_lt = inGrace ? (Number(pet.grace_free_lt || 0) + amt) : amt;
       pet.last_deposit_at = now.toISOString();
+      pet.wallet_deposited_at = pet.last_deposit_at;
       await invalidateDungeonCacheSafe(uid);
       await recordManualQuanliQuestActivity(uid, 'deposit_pet_wallet', now, options);
       return {
@@ -2380,6 +2381,17 @@ export async function depositPetWallet(userId, amountLt, petId = null, options =
           ? 'Số dư Linh Thạch ví chính không đủ!'
           : 'Không thể nạp ví tiêu vặt lúc này.',
       };
+    }
+
+    // Sync wallet_deposited_at alongside last_deposit_at for Guard 1 maturity check (best-effort if pre-migration)
+    try {
+      await supabase
+        .from('user_pets')
+        .update({ wallet_deposited_at: now.toISOString() })
+        .eq('user_id', uid)
+        .eq('pet_id', Number(pet.pet_id));
+    } catch {
+      // ignore if column not yet migrated; DB trigger also syncs last_deposit_at -> wallet_deposited_at
     }
 
     await invalidateDungeonCacheSafe(uid);
