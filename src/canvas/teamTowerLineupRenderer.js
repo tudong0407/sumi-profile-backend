@@ -415,7 +415,7 @@ export async function renderTeamTowerLineupCard(data = {}, opts = {}) {
         color: gradeColor,
       });
 
-      if (pet.is_hon_nguyen && pet.pet_type) {
+      if ((pet.is_hon_nguyen || pet.isHonNguyen || pet.hon_nguyen_at) && pet.pet_type) {
         await drawHonNguyenPortraitCrest(ctx, pet.pet_type, artX + artW - 30, artY + 30, 22);
       }
 

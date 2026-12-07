@@ -4788,7 +4788,7 @@ export async function previewPetBondFrame(rawQuery, options = {}) {
       if (cleanUserId) {
         const { data: ownRow } = await supabase
           .from('user_pets')
-          .select('pet_id, user_id, pet_type, pet_name, pet_rarity, level, star, is_evolved, affection_points, affection_tier, bond_frame_unlocked')
+          .select('pet_id, user_id, pet_type, pet_name, pet_rarity, level, star, is_evolved, is_hon_nguyen, hon_nguyen_at, affection_points, affection_tier, bond_frame_unlocked')
           .eq('user_id', cleanUserId)
           .eq('pet_id', pid)
           .maybeSingle();
@@ -4797,7 +4797,7 @@ export async function previewPetBondFrame(rawQuery, options = {}) {
       if (!matchedByUidRow) {
         const { data: globalRow } = await supabase
           .from('user_pets')
-          .select('pet_id, user_id, pet_type, pet_name, pet_rarity, level, star, is_evolved, affection_points, affection_tier, bond_frame_unlocked')
+          .select('pet_id, user_id, pet_type, pet_name, pet_rarity, level, star, is_evolved, is_hon_nguyen, hon_nguyen_at, affection_points, affection_tier, bond_frame_unlocked')
           .eq('pet_id', pid)
           .limit(1)
           .maybeSingle();

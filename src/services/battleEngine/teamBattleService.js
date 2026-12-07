@@ -895,7 +895,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
 
         const hadShield = (defender.shield || 0) > 0;
         const hitDmgType = attackPhase.isTrueDamage ? 'true' : (attackPhase.isCrit ? 'crit' : 'phys');
-        const piercePct = Math.min(1, Math.max(0, Number(attackPhase.shieldPiercePct || 0), Number(strikerOwnBuffs.shieldPiercePct || 0)));
+        const piercePct = Math.min(1, Math.max(0, Number(attackPhase.shieldPiercePct || 0)));
         const hitAbs = absorbDamageWithShield(defender, dmgToApply, {
           damageType: hitDmgType,
           pierceRatio: piercePct,
@@ -1648,15 +1648,16 @@ function buildTeamStructuredUnits(units = [], leaderDomObj = null) {
         evoHaxDesc: rawItem.evo_hax_description || wEvo?.hax_description || '',
       };
     };
+    const isHn = Boolean(p.is_hon_nguyen || p.hon_nguyen_at || u.isHonNguyen || u.is_hon_nguyen || u.hon_nguyen_at);
     return {
       roleBadge: (u.isBoss || u.teamTowerBoss || u.tournamentBoss) ? 'BOSS' : (idx === 0 ? `${uiEm('ui_crown_king')} Đội Trưởng` : `Thành Viên #${idx + 1}`),
       playerName: u.name || 'Tu Sĩ',
       petIconTag: petEmoji(p.pet_type, em('su_pet_paw'), {
         isEvolved: Boolean(p.is_evolved || u.isEvolved || u.is_evolved),
-        isHonNguyen: Boolean(p.is_hon_nguyen || p.hon_nguyen_at || u.isHonNguyen || u.is_hon_nguyen || u.hon_nguyen_at),
+        isHonNguyen: isHn,
       }),
       petName: p.pet_name || catPet?.pet_name || 'Linh Thú',
-      isHonNguyen: Boolean(p.is_hon_nguyen || u.isHonNguyen),
+      isHonNguyen: isHn,
       tierRank: Number(u.tierRank ?? getTierRank(u)),
       genesisSkill: u.genesisSkill || getGenesisSkillMeta(u) || null,
       metaLine: `${p.rarity || catPet?.rarity || 'Phàm Phẩm'} • Hệ ${p.element || catPet?.element || 'Thổ'} • Lv.${p.level || 1} • ${p.star || 1} Sao`,

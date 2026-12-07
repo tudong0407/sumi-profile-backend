@@ -6,6 +6,7 @@ import { createCanvas } from '@napi-rs/canvas';
 
 import {
   ALL_V20_HON_NGUYEN_BY_PET,
+  DOMAIN_BY_ID,
   EQUIPMENT_BY_ID,
   PET_BY_TYPE,
   getHonNguyenPortraitUrl,
@@ -219,6 +220,96 @@ test('A2. Shield Pierce tier caps (0.40/0.46/0.52), combined cap <= 0.65, Tru Ti
   // Genesis Law 2 override => 1.0 preserved
   const genSp = computeEffectiveShieldPiercePct(stdMythic, target, { genShieldPiercePct: 1.0 });
   assert.equal(genSp.shieldPiercePct, 1.0, 'Genesis Law 2 shieldPiercePct override must reach 1.0');
+
+  // 3v3 teamBattleService parity: domain shieldPiercePct respects 0.40 per-source cap AND defender targetAntiPierceCut (no Math.max bypass)
+  // domain_fuyumi_cuu_vi_hong_mong has raw buffs.shieldPiercePct = 0.60 (> 0.40 cap)
+  const highSpDomainLoadout = {
+    domain: {
+      ...DOMAIN_BY_ID.domain_fuyumi_cuu_vi_hong_mong,
+      is_exclusive_fuyumi: false,
+      buffs: { shieldPiercePct: 0.60 },
+      debuffs: {},
+    },
+  };
+  const striker3v3 = makeUnit({
+    id: 'tb_sp_atk',
+    name: 'Striker3v3',
+    petType: 'hoa_thach_nham_nham',
+    petRarityKey: 'mythic',
+    element: 'Kim',
+    atk: 10000,
+    def: 1000,
+    spd: 5000,
+    maxHp: 200000,
+    currentHp: 200000,
+    shield: 0,
+    critRate: 0,
+    setBonus: { active: true, statBonusPct: 0, defPiercePct: 0, bonusStartingLinhMach: 10 },
+    domainLoadout: highSpDomainLoadout,
+  });
+  const defender3v3 = makeUnit({
+    id: 'tb_sp_def',
+    name: 'Defender3v3',
+    petType: 'hoa_thach_nham_nham',
+    petRarityKey: 'mythic',
+    element: 'Kim',
+    atk: 100,
+    def: 0,
+    spd: 100,
+    maxHp: 200000,
+    currentHp: 200000,
+    shield: 100000,
+    critRate: 0,
+  });
+  const tbCapRes = simulateTeamBattle([striker3v3], [defender3v3], { rng: () => 0.99, maxTurns: 2 });
+  // Turn 2 domain active (raw buffs.shieldPiercePct = 0.60 -> capped at 0.40):
+  // Raw 20,000 dmg splits into EXACTLY 8,000 HP loss (40%) and 12,000 shield absorbed (60%).
+  // Before fix, leftover Math.max(strikerOwnBuffs.shieldPiercePct=0.60) bypassed the 0.40 cap and dealt 12,000 HP loss!
+  const snapT1 = tbCapRes.turnSnapshots?.[1]?.hpBars?.find((b) => b.side === 'B');
+  const snapT2 = tbCapRes.turnSnapshots?.[2]?.hpBars?.find((b) => b.side === 'B');
+  const hpLostCap = Number(snapT1?.hp ?? 200000) - Number(snapT2?.hp ?? tbCapRes.teamB[0].currentHp);
+  const shieldUsedCap = Number(snapT1?.shield ?? 80000) - Number(snapT2?.shield ?? 80000);
+  assert.equal(hpLostCap, 8000, `3v3 domain shieldPiercePct must respect 0.40 cap (expected exact 8000 HP loss on 20k hit, got ${hpLostCap})`);
+  assert.equal(shieldUsedCap, 12000, `3v3 domain shieldPiercePct must absorb remaining 60% (expected 12000 shield absorbed, got ${shieldUsedCap})`);
+
+  // With defender antiPierceCut (ngan_ha_tinh_kinh_co 70% cut), effective shield pierce drops from 0.40 to 0.40 * 0.30 = 0.12
+  const strikerCut = makeUnit({
+    id: 'tb_cut_atk',
+    name: 'StrikerCut',
+    petType: 'hoa_thach_nham_nham',
+    petRarityKey: 'mythic',
+    element: 'Kim',
+    atk: 10000,
+    def: 1000,
+    spd: 5000,
+    maxHp: 200000,
+    currentHp: 200000,
+    shield: 0,
+    critRate: 0,
+    setBonus: { active: true, statBonusPct: 0, defPiercePct: 0, bonusStartingLinhMach: 10 },
+    domainLoadout: highSpDomainLoadout,
+  });
+  const whaleDef3v3 = makeUnit({
+    id: 'tb_cut_def',
+    name: 'WhaleDef3v3',
+    petType: 'ngan_ha_tinh_kinh_co',
+    petRarityKey: 'hon_nguyen',
+    isEvolved: true,
+    isHonNguyen: true,
+    element: 'Kim',
+    atk: 100,
+    def: 0,
+    spd: 100,
+    maxHp: 200000,
+    currentHp: 200000,
+    shield: 100000,
+    critRate: 0,
+  });
+  const tbCutRes = simulateTeamBattle([strikerCut], [whaleDef3v3], { rng: () => 0.99, maxTurns: 2 });
+  const snapWhaleT1 = tbCutRes.turnSnapshots?.[1]?.hpBars?.find((b) => b.side === 'B');
+  const snapWhaleT2 = tbCutRes.turnSnapshots?.[2]?.hpBars?.find((b) => b.side === 'B');
+  const hpLostCut = Number(snapWhaleT1?.hp ?? 200000) - Number(snapWhaleT2?.hp ?? tbCutRes.teamB[0].currentHp);
+  assert.ok(hpLostCut > 0 && hpLostCut < hpLostCap * 0.5, `3v3 targetAntiPierceCut must cut domain shield pierce (hpLostCut=${hpLostCut} must be < 50% of hpLostCap=${hpLostCap})`);
 });
 
 test('A3. getTrueDamageResistPct passive safety clamp strictly <= 0.75 (protects against 400% Pháp Tướng scaling)', async () => {
