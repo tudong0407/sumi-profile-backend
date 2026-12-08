@@ -602,12 +602,23 @@ export async function normalizeAssetBuffer(sourcePath, kind, { id = '' } = {}) {
 
 async function createEmojiDataUri(imgBuffer) {
   const img = await loadImage(imgBuffer);
-  const canvas = createCanvas(128, 128);
-  const ctx = canvas.getContext('2d');
-  ctx.drawImage(img, 0, 0, 128, 128);
-  const pngBuf = await canvas.encode('png');
-  return `data:image/png;base64,${pngBuf.toString('base64')}`;
+  for (const dim of [128, 96, 64]) {
+    const canvas = createCanvas(dim, dim);
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, dim, dim);
+    const pngBuf = await canvas.encode('png');
+    if (pngBuf.length <= 250 * 1024 || dim === 64) {
+      return `data:image/png;base64,${pngBuf.toString('base64')}`;
+    }
+  }
+  throw new Error('Failed to encode emoji PNG data URI');
 }
+
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+const EMOJI_PACE_MS = 850;
+const EMOJI_MAX_RETRIES = 10;
 
 async function uploadEmojisViaBotGhostCdp(entriesWithBuffers) {
   const tabsRes = await fetch('http://127.0.0.1:9222/json/list');
@@ -625,9 +636,12 @@ async function uploadEmojisViaBotGhostCdp(entriesWithBuffers) {
   });
 
   let nid = 1;
-  const cdpEval = (expression, timeoutMs = 25000) => new Promise((res, rej) => {
+  const cdpEval = (expression, timeoutMs = 30000) => new Promise((res, rej) => {
     const id = nid++;
-    const timer = setTimeout(() => rej(new Error(`CDP timeout (${timeoutMs}ms)`)), timeoutMs);
+    const timer = setTimeout(() => {
+      ws.off('message', onMsg);
+      rej(new Error(`CDP timeout (${timeoutMs}ms)`));
+    }, timeoutMs);
     const onMsg = (raw) => {
       try {
         const msg = JSON.parse(raw.toString());
@@ -647,29 +661,128 @@ async function uploadEmojisViaBotGhostCdp(entriesWithBuffers) {
     ws.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }));
   });
 
-  try {
-    const listRes = await cdpEval(`(async () => {
-      const r = await fetch('/api/dashboard/test_api_action', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          bot_id: '${BOT_APP_ID}',
-          request_options: {
-            method: 'GET',
-            url: 'https://discord.com/api/v10/applications/${BOT_APP_ID}/emojis',
-            headers: [
-              { key: 'Authorization', value: 'Bot {TOKEN_SECRET}' },
-              { key: 'Content-Type', value: 'application/json' }
-            ]
-          }
-        })
-      });
-      const d = await r.json();
-      return d?.api_data?.response?.items || [];
-    })()`);
+  const discordProxy = async (method, apiPath, bodyObj = null, { allow404 = false } = {}) => {
+    const headers = [{ key: 'Authorization', value: 'Bot {TOKEN_SECRET}' }];
+    if (bodyObj !== null) headers.push({ key: 'Content-Type', value: 'application/json' });
+    const reqOpts = {
+      method,
+      url: `https://discord.com/api/v10${apiPath}`,
+      headers,
+      params: [],
+      body: [],
+      options: {
+        excludeEmptyFields: true,
+        replaceHeaders: true,
+        ...(bodyObj !== null
+          ? { replaceBody: true, bodyMode: 'raw', contentType: 'application/json', failOnError: false }
+          : { failOnError: false }),
+      },
+    };
+    if (bodyObj !== null) {
+      reqOpts.rawBody = JSON.stringify(bodyObj);
+      reqOpts.contentType = 'application/json';
+    }
+    const payload = JSON.stringify({ bot_id: BOT_APP_ID, request_options: reqOpts });
 
-    const existingItems = Array.isArray(listRes) ? listRes : [];
-    const existingByName = new Map(existingItems.map((e) => [e.name, e]));
+    let lastErr = null;
+    for (let attempt = 0; attempt <= EMOJI_MAX_RETRIES; attempt += 1) {
+      try {
+        const out = await cdpEval(`(async () => {
+          const r = await fetch('/api/dashboard/test_api_action', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: ${JSON.stringify(payload)},
+            signal: AbortSignal.timeout(24000)
+          });
+          const retryAfterHeader = r.headers.get('retry-after');
+          const j = await r.json().catch(() => ({}));
+          return {
+            httpStatus: r.status,
+            retryAfterHeader,
+            apiStatus: j?.api_data?.status ?? null,
+            response: j?.api_data?.response ?? null,
+            rawError: j?.error ?? null
+          };
+        })()`, 30000);
+
+        if (out?.httpStatus === 429 || out?.apiStatus === 429) {
+          const bodyRetry = Number(out?.response?.retry_after || 0);
+          const hdrRetry = Number(out?.retryAfterHeader || 0);
+          const retrySec = Math.max(bodyRetry, hdrRetry);
+          const waitMs = retrySec > 0
+            ? Math.ceil((retrySec + 0.75) * 1000)
+            : Math.min(45000, 4000 * (attempt + 1));
+          console.log(`  [429] ${method} ${apiPath} (http=${out.httpStatus}, api=${out.apiStatus}) -> waiting ${waitMs}ms (attempt ${attempt + 1}/${EMOJI_MAX_RETRIES + 1})`);
+          if (attempt < EMOJI_MAX_RETRIES) {
+            await sleepMs(waitMs);
+            continue;
+          }
+          throw new Error(`429 exhausted on ${method} ${apiPath}`);
+        }
+
+        if (allow404 && out?.apiStatus === 404) {
+          return { status: 404, response: null };
+        }
+
+        if (!out || out.httpStatus >= 500 || (out.rawError && !out.apiStatus)) {
+          lastErr = new Error(`Transient proxy failure on ${method} ${apiPath}: ${JSON.stringify(out)}`);
+          if (attempt < EMOJI_MAX_RETRIES) {
+            await sleepMs(2000 * (attempt + 1));
+            continue;
+          }
+          throw lastErr;
+        }
+
+        if (out.httpStatus >= 400 || (out.apiStatus && out.apiStatus >= 400)) {
+          throw new Error(`Discord API error on ${method} ${apiPath}: http=${out.httpStatus} api=${out.apiStatus} resp=${JSON.stringify(out.response)}`);
+        }
+        return { status: out.apiStatus || out.httpStatus, response: out.response };
+      } catch (err) {
+        lastErr = err;
+        const transient = /timeout|aborted|ECONNRESET|ETIMEDOUT|fetch failed/i.test(String(err?.message || err));
+        if (transient && attempt < EMOJI_MAX_RETRIES) {
+          console.log(`  [RETRY] Transient error on ${method} ${apiPath}: ${err.message} (attempt ${attempt + 1}/${EMOJI_MAX_RETRIES + 1})`);
+          await sleepMs(2000 * (attempt + 1));
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw lastErr || new Error(`Exhausted retries on ${method} ${apiPath}`);
+  };
+
+  const recordEmoji = (customEmojis, fullKey, created, fallbackName) => {
+    const finalApiName = String(created.name || fallbackName);
+    const record = {
+      id: String(created.id),
+      name: finalApiName,
+      animated: Boolean(created.animated),
+      tag: created.animated ? `<a:${finalApiName}:${created.id}>` : `<:${finalApiName}:${created.id}>`,
+    };
+    customEmojis[fullKey] = record;
+    if (finalApiName !== fullKey) {
+      customEmojis[finalApiName] = record;
+    }
+    if (fullKey.startsWith('sig_') && fullKey.endsWith('_s1')) {
+      const baseSigKey = fullKey.slice(0, -3);
+      customEmojis[baseSigKey] = record;
+    }
+    return record;
+  };
+
+  try {
+    const customEmojis = fs.existsSync(CUSTOM_EMOJIS_PATH)
+      ? JSON.parse(fs.readFileSync(CUSTOM_EMOJIS_PATH, 'utf8'))
+      : {};
+    const preExistingIds = new Set(
+      Object.values(customEmojis).map((e) => String(e?.id || '')).filter(Boolean),
+    );
+
+    const listOut = await discordProxy('GET', `/applications/${BOT_APP_ID}/emojis`);
+    const existingItems = Array.isArray(listOut?.response?.items) ? listOut.response.items : [];
+    const existingByName = new Map(existingItems.map((e) => [String(e.name), e]));
+    console.log(`[EMOJI] Connected via BotGhost CDP. Live app emojis: ${existingItems.length}/${DISCORD_APP_EMOJI_HARD_LIMIT}`);
+
     const netNewCount = entriesWithBuffers.filter((e) => {
       const apiName = e.emoji_api_name || toDiscordEmojiApiName(e.emoji_key);
       return apiName && !existingByName.has(apiName);
@@ -678,84 +791,56 @@ async function uploadEmojisViaBotGhostCdp(entriesWithBuffers) {
       throw new Error(`Discord App Emoji limit exceeded: ${existingItems.length} + ${netNewCount} >= ${DISCORD_APP_EMOJI_HARD_LIMIT}`);
     }
 
-    const customEmojis = fs.existsSync(CUSTOM_EMOJIS_PATH)
-      ? JSON.parse(fs.readFileSync(CUSTOM_EMOJIS_PATH, 'utf8'))
-      : {};
-
+    const total = entriesWithBuffers.filter((e) => Boolean(e.emoji_key)).length;
     let uploaded = 0;
+    let replaced = 0;
+    let adopted = 0;
+    let processed = 0;
+
     for (const item of entriesWithBuffers) {
       if (!item.emoji_key) continue;
       const fullKey = String(item.emoji_key).trim();
       const emojiName = String(item.emoji_api_name || toDiscordEmojiApiName(fullKey)).slice(0, 32);
       const old = existingByName.get(emojiName);
-      if (old?.id) {
-        await cdpEval(`(async () => {
-          await fetch('/api/dashboard/test_api_action', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              bot_id: '${BOT_APP_ID}',
-              request_options: {
-                method: 'DELETE',
-                url: 'https://discord.com/api/v10/applications/${BOT_APP_ID}/emojis/${old.id}',
-                headers: [{ key: 'Authorization', value: 'Bot {TOKEN_SECRET}' }]
-              }
-            })
-          });
-          return true;
-        })()`);
-      }
-      const dataUri = await createEmojiDataUri(item.buffer);
-      const payload = JSON.stringify({
-        bot_id: BOT_APP_ID,
-        request_options: {
-          method: 'POST',
-          url: `https://discord.com/api/v10/applications/${BOT_APP_ID}/emojis`,
-          headers: [
-            { key: 'Authorization', value: 'Bot {TOKEN_SECRET}' },
-            { key: 'Content-Type', value: 'application/json' },
-          ],
-          body: [
-            { key: 'name', value: emojiName },
-            { key: 'image', value: dataUri },
-          ],
-          contentType: 'application/json',
-          options: { bodyMode: 'form', contentType: 'application/json', replaceHeaders: true, replaceBody: true },
-        },
-      });
-      const created = await cdpEval(`(async () => {
-        const r = await fetch('/api/dashboard/test_api_action', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: ${JSON.stringify(payload)}
+
+      // Smart resume: if this emoji already exists live on Discord AND its ID was NOT in the old pre-v2.5 JSON,
+      // it was already uploaded fresh from today's pack -> adopt directly with 0 API calls!
+      if (old?.id && !preExistingIds.has(String(old.id))) {
+        recordEmoji(customEmojis, fullKey, old, emojiName);
+        adopted += 1;
+        processed += 1;
+      } else {
+        if (old?.id && preExistingIds.has(String(old.id))) {
+          await discordProxy('DELETE', `/applications/${BOT_APP_ID}/emojis/${old.id}`, null, { allow404: true });
+          replaced += 1;
+          await sleepMs(EMOJI_PACE_MS);
+        }
+        const dataUri = await createEmojiDataUri(item.buffer);
+        const postOut = await discordProxy('POST', `/applications/${BOT_APP_ID}/emojis`, {
+          name: emojiName,
+          image: dataUri,
         });
-        const d = await r.json();
-        return d?.api_data?.response || null;
-      })()`);
-      if (created?.id) {
-        const finalApiName = String(created.name || emojiName);
-        const record = {
-          id: String(created.id),
-          name: finalApiName,
-          animated: Boolean(created.animated),
-          tag: created.animated ? `<a:${finalApiName}:${created.id}>` : `<:${finalApiName}:${created.id}>`,
-        };
-        customEmojis[fullKey] = record;
-        if (finalApiName !== fullKey) {
-          customEmojis[finalApiName] = record;
+        const created = postOut?.response;
+        if (!created?.id) {
+          throw new Error(`Discord returned no id when uploading ${emojiName}: ${JSON.stringify(postOut)}`);
         }
-        if (fullKey.startsWith('sig_') && fullKey.endsWith('_s1')) {
-          const baseSigKey = fullKey.slice(0, -3);
-          if (!customEmojis[baseSigKey]) {
-            customEmojis[baseSigKey] = record;
-          }
-        }
+        recordEmoji(customEmojis, fullKey, created, emojiName);
+        existingByName.set(String(created.name || emojiName), created);
         uploaded += 1;
+        processed += 1;
+        await sleepMs(EMOJI_PACE_MS);
+      }
+
+      if (processed % 20 === 0 || processed === total) {
+        fs.writeFileSync(CUSTOM_EMOJIS_PATH, `${JSON.stringify(customEmojis, null, 2)}\n`, 'utf8');
+        console.log(`[EMOJI ${processed}/${total}] uploaded=${uploaded} replaced=${replaced} adopted=${adopted} liveEst=${existingByName.size}`);
       }
     }
 
-    fs.writeFileSync(CUSTOM_EMOJIS_PATH, `${JSON.stringify(customEmojis, null, 2)}\n`, 'utf8');
-    return { uploaded, existingCount: existingItems.length };
+    if (uploaded + adopted !== total) {
+      throw new Error(`Emoji upload count mismatch: uploaded(${uploaded}) + adopted(${adopted}) !== total(${total})`);
+    }
+    return { total, uploaded, replaced, adopted, existingCount: existingItems.length, finalLiveEst: existingByName.size };
   } finally {
     try { ws.close(); } catch {}
   }
@@ -768,6 +853,7 @@ function parseCliArgs(argv = []) {
   let apply = false;
   let dryRun = true;
   let uploadEmojis = false;
+  let emojisOnly = false;
 
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
@@ -779,6 +865,8 @@ function parseCliArgs(argv = []) {
       apply = false;
     } else if (a === '--upload-emojis') {
       uploadEmojis = true;
+    } else if (a === '--emojis-only') {
+      emojisOnly = true;
     } else if (a === '--source' && argv[i + 1]) {
       sourceDir = path.resolve(argv[++i]);
     } else if (a === '--override' && argv[i + 1]) {
@@ -787,7 +875,7 @@ function parseCliArgs(argv = []) {
       masterPath = path.resolve(argv[++i]);
     }
   }
-  return { sourceDir, overrideDir, masterPath, apply, dryRun, uploadEmojis };
+  return { sourceDir, overrideDir, masterPath, apply, dryRun, uploadEmojis, emojisOnly };
 }
 
 async function main() {
@@ -832,35 +920,51 @@ async function main() {
   }
 
   const uploadedBatch = [];
-  const updatedFrameMetrics = {};
-  let writtenFiles = 0;
-  for (const item of plan.matched) {
-    const norm = await normalizeAssetBuffer(item.sourcePath, item.kind, { id: item.id });
-    for (const absTarget of item.absTargets) {
-      fs.mkdirSync(path.dirname(absTarget), { recursive: true });
-      fs.writeFileSync(absTarget, norm.buffer);
-      writtenFiles += 1;
-    }
-    if (item.kind === 'frame' && norm.frameMetrics) {
-      updatedFrameMetrics[item.id] = norm.frameMetrics;
-    }
-    if (args.uploadEmojis && item.emoji_key) {
+  if (args.emojisOnly) {
+    for (const item of plan.matched) {
+      if (!item.emoji_key) continue;
+      const targetPath = item.absTargets[0];
+      if (!targetPath || !fs.existsSync(targetPath)) {
+        throw new Error(`--emojis-only target asset missing on disk: ${targetPath}`);
+      }
       uploadedBatch.push({
         emoji_key: item.emoji_key,
         emoji_api_name: item.emoji_api_name,
-        buffer: norm.buffer,
+        buffer: fs.readFileSync(targetPath),
       });
     }
-  }
+    console.log(`[ingest_v2_6_expansion_assets] --emojis-only loaded ${uploadedBatch.length} normalized buffers from assets/.`);
+  } else {
+    const updatedFrameMetrics = {};
+    let writtenFiles = 0;
+    for (const item of plan.matched) {
+      const norm = await normalizeAssetBuffer(item.sourcePath, item.kind, { id: item.id });
+      for (const absTarget of item.absTargets) {
+        fs.mkdirSync(path.dirname(absTarget), { recursive: true });
+        fs.writeFileSync(absTarget, norm.buffer);
+        writtenFiles += 1;
+      }
+      if (item.kind === 'frame' && norm.frameMetrics) {
+        updatedFrameMetrics[item.id] = norm.frameMetrics;
+      }
+      if (args.uploadEmojis && item.emoji_key) {
+        uploadedBatch.push({
+          emoji_key: item.emoji_key,
+          emoji_api_name: item.emoji_api_name,
+          buffer: norm.buffer,
+        });
+      }
+    }
 
-  if (Object.keys(updatedFrameMetrics).length > 0 && fs.existsSync(BOND_FRAME_METRICS_PATH)) {
-    const existingMetrics = JSON.parse(fs.readFileSync(BOND_FRAME_METRICS_PATH, 'utf8'));
-    Object.assign(existingMetrics, updatedFrameMetrics);
-    fs.writeFileSync(BOND_FRAME_METRICS_PATH, `${JSON.stringify(existingMetrics, null, 2)}\n`, 'utf8');
-    console.log(`[ingest_v2_6_expansion_assets] Updated ${Object.keys(updatedFrameMetrics).length} frame metrics in v18BondFrameMetrics.json.`);
-  }
+    if (Object.keys(updatedFrameMetrics).length > 0 && fs.existsSync(BOND_FRAME_METRICS_PATH)) {
+      const existingMetrics = JSON.parse(fs.readFileSync(BOND_FRAME_METRICS_PATH, 'utf8'));
+      Object.assign(existingMetrics, updatedFrameMetrics);
+      fs.writeFileSync(BOND_FRAME_METRICS_PATH, `${JSON.stringify(existingMetrics, null, 2)}\n`, 'utf8');
+      console.log(`[ingest_v2_6_expansion_assets] Updated ${Object.keys(updatedFrameMetrics).length} frame metrics in v18BondFrameMetrics.json.`);
+    }
 
-  console.log(`[ingest_v2_6_expansion_assets] Applied ${plan.matchedCount} assets (${writtenFiles} destination files written).`);
+    console.log(`[ingest_v2_6_expansion_assets] Applied ${plan.matchedCount} assets (${writtenFiles} destination files written).`);
+  }
 
   if (args.uploadEmojis && uploadedBatch.length > 0) {
     const upRes = await uploadEmojisViaBotGhostCdp(uploadedBatch);
