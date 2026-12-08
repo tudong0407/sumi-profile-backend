@@ -326,6 +326,7 @@ import {
 } from './services/specialShopService.js';
 import {
   getSignatureGachaHub,
+  setSignatureWishlistPet,
   buySignatureTickets,
   rollSignatureGacha,
   awakenSignatureRelic,
@@ -4397,12 +4398,26 @@ app.post('/api/signature-gacha/buy-tickets', requireBackendApiKey, requireUpdate
   }
 });
 
+app.post('/api/signature-gacha/wishlist', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await setSignatureWishlistPet(body.userId || body.user_id, {
+      petType: body.petType ?? body.pet_type ?? body.wishlistPet ?? body.wishlist_pet,
+    });
+    return res.status(result.status || 200).json(result);
+  } catch (err) {
+    console.error('[Server] /api/signature-gacha/wishlist error:', err);
+    return res.status(500).json({ success: false, error: 'SIGNATURE_WISHLIST_FAILED', message: err.message });
+  }
+});
+
 app.post('/api/signature-gacha/roll', requireBackendApiKey, requireUpdateAck, async (req, res) => {
   try {
     const body = req.body || {};
     const result = await rollSignatureGacha(body.userId || body.user_id, {
       count: body.count ?? 1,
       payWith: body.payWith || body.payment || 'auto',
+      wishlistPet: body.wishlistPet ?? body.wishlist_pet ?? body.petType ?? body.pet_type,
     });
     return res.status(result.status || 200).json(result);
   } catch (err) {

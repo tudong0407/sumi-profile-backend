@@ -27,6 +27,9 @@ import * as genesisEngine from '../../src/services/battleEngine/genesisEngine.js
 import * as statsCompiler from '../../src/services/battleEngine/statsCompiler.js';
 import * as battleService from '../../src/services/battleEngine/battleService.js';
 import * as teamBattleService from '../../src/services/battleEngine/teamBattleService.js';
+import * as sigSvc from '../../src/services/signatureRelicService.js';
+import * as specialShopSvc from '../../src/services/specialShopService.js';
+import * as petBondSvc from '../../src/services/petBondService.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WORKTREE_ROOT = path.resolve(__dirname, '../..');
@@ -954,4 +957,800 @@ test('15. [RT1-10] battleService & teamBattleService wiring (signatureSetBonus d
     turn1OrderLine.indexOf('RocOwner') < turn1OrderLine.indexOf('FastFoe'),
     `3v3 teamBattleService must honor Signature Soul firstStrike for rightful owner! Got: ${turn1OrderLine}`,
   );
+});
+
+// =============================================================================
+// TASK 3 TDD SUITE: Open-Pool Signature Gacha, Wishlist PA A, 4:1:0 R1-R5,
+// ACID RPC, Server Route & Atomic TT ([RT2-01..10])
+// =============================================================================
+
+const STRICT_USER_PET_ITEMS_COLS = Object.freeze(new Set([
+  'id',
+  'user_id',
+  'item_id',
+  'equipped_to_pet',
+  'slot',
+  'created_at',
+  'source',
+  'paid_price',
+  'enchant_grade',
+  'enchant_pity',
+  'quantity',
+  'is_unique',
+  'is_evolved',
+  'evolved_at',
+  'non_gacha_qty',
+  'signature_stage',
+  'signature_refine',
+]));
+
+const STRICT_USERS_COLS = Object.freeze(new Set([
+  'user_id',
+  'username',
+  'level',
+  'linh_thach',
+  'red_gold_crystals',
+  'weekly_tt_converted',
+  'weekly_tt_week_key',
+  'signature_tickets',
+  'signature_pity',
+  'signature_wishlist_pet',
+  'signature_fate_points',
+  'farm_essence',
+  'updated_at',
+]));
+
+const ENCHANT_RANK_T3 = Object.freeze({ D: 0, C: 1, B: 2, A: 3, S: 4 });
+
+function createStrictPgGachaMock({
+  users = [],
+  user_pets = [],
+  user_pet_items = [],
+  explorer_expeditions = [],
+  special_shop_purchases = [],
+  user_inventory = [],
+  enableRpc = true,
+  hooks = {},
+} = {}) {
+  let nextId = 5000;
+  const tables = {
+    users: users.map((r) => ({
+      linh_thach: 0,
+      red_gold_crystals: 0,
+      weekly_tt_converted: 0,
+      weekly_tt_week_key: null,
+      signature_tickets: 0,
+      signature_pity: 0,
+      signature_wishlist_pet: null,
+      signature_fate_points: 0,
+      ...r,
+    })),
+    user_pets: user_pets.map((r) => ({ ...r })),
+    user_pet_items: user_pet_items.map((r) => ({
+      equipped_to_pet: null,
+      slot: null,
+      source: 'gacha',
+      paid_price: 0,
+      enchant_grade: 'D',
+      enchant_pity: 0,
+      quantity: 1,
+      is_unique: false,
+      is_evolved: false,
+      evolved_at: null,
+      non_gacha_qty: 0,
+      signature_stage: 1,
+      signature_refine: 1,
+      ...r,
+    })),
+    explorer_expeditions: explorer_expeditions.map((r) => ({ ...r })),
+    special_shop_purchases: special_shop_purchases.map((r) => ({ ...r })),
+    user_inventory: user_inventory.map((r) => ({ ...r })),
+  };
+
+  const lockQueues = new Map();
+  async function withLock(key, fn) {
+    const prev = lockQueues.get(key) || Promise.resolve();
+    let release;
+    const gate = new Promise((res) => { release = res; });
+    lockQueues.set(key, prev.then(() => gate));
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  }
+
+  function validateCols(tableName, obj) {
+    if (tableName === 'user_pet_items') {
+      for (const col of Object.keys(obj)) {
+        if (!STRICT_USER_PET_ITEMS_COLS.has(col)) {
+          return { code: '42703', message: `column "${col}" of relation "user_pet_items" does not exist` };
+        }
+      }
+    }
+    if (tableName === 'users') {
+      for (const col of Object.keys(obj)) {
+        if (!STRICT_USERS_COLS.has(col)) {
+          return { code: '42703', message: `column "${col}" of relation "users" does not exist` };
+        }
+      }
+    }
+    return null;
+  }
+
+  function validateChecks(tableName, row, skipId = null) {
+    if (tableName === 'user_pet_items') {
+      if (row.quantity < 1) return { code: '23514', message: 'violates user_pet_items_quantity_check' };
+      if (String(row.item_id || '').startsWith('sig_')) {
+        if (row.quantity !== 1) return { code: '23514', message: 'violates chk_upi_signature_qty_one' };
+        if (row.signature_stage < 1 || row.signature_stage > 3) return { code: '23514', message: 'violates chk_upi_signature_stage' };
+        if (row.signature_refine < 1 || row.signature_refine > 5) return { code: '23514', message: 'violates chk_upi_signature_refine' };
+        const dup = tables.user_pet_items.find(
+          (r) => r.id !== skipId && String(r.user_id) === String(row.user_id) && r.item_id === row.item_id,
+        );
+        if (dup) return { code: '23505', message: 'duplicate key value violates unique constraint "uq_user_pet_items_signature_user_item"' };
+      }
+    }
+    if (tableName === 'users') {
+      if (row.signature_tickets < 0) return { code: '23514', message: 'violates chk_users_signature_tickets' };
+      if (row.signature_pity < 0 || row.signature_pity > 9580) return { code: '23514', message: 'violates chk_users_signature_pity' };
+      if (row.signature_fate_points < 0 || row.signature_fate_points > 1) return { code: '23514', message: 'violates chk_users_signature_fate_points' };
+    }
+    return null;
+  }
+
+  function makeQuery(tableName) {
+    const filters = [];
+    let action = 'select';
+    let patch = null;
+    let insertRows = null;
+    let wantMaybeSingle = false;
+    let wantSingle = false;
+
+    const matches = (row) => filters.every((f) => {
+      if (f.op === 'eq') return String(row[f.col]) === String(f.val);
+      if (f.op === 'in') return f.val.map(String).includes(String(row[f.col]));
+      if (f.op === 'is') return f.val === null ? (row[f.col] === null || row[f.col] === undefined) : row[f.col] === f.val;
+      return true;
+    });
+
+    const execute = async () => {
+      if (hooks.beforeQuery) {
+        const err = await hooks.beforeQuery({ tableName, action, patch, insertRows, filters });
+        if (err) return { data: null, error: err };
+      }
+      const list = tables[tableName] || (tables[tableName] = []);
+      if (action === 'select') {
+        const rows = list.filter(matches).map((r) => ({ ...r }));
+        if (wantMaybeSingle) return { data: rows[0] || null, error: null };
+        if (wantSingle) return rows.length === 1 ? { data: rows[0], error: null } : { data: null, error: { code: 'PGRST116', message: 'Expected 1 row' } };
+        return { data: rows, error: null };
+      }
+      if (action === 'insert' || action === 'upsert') {
+        const added = [];
+        for (const r of insertRows) {
+          const colErr = validateCols(tableName, r);
+          if (colErr) return { data: null, error: colErr };
+          if (action === 'upsert' && tableName === 'special_shop_purchases') {
+            const existing = list.find((x) => String(x.user_id) === String(r.user_id) && x.item_id === r.item_id && x.week_key === r.week_key);
+            if (existing) {
+              Object.assign(existing, r);
+              added.push({ ...existing });
+              continue;
+            }
+          }
+          const obj = tableName === 'user_pet_items'
+            ? {
+                id: r.id ?? `uuid-${++nextId}`,
+                equipped_to_pet: null,
+                slot: null,
+                source: 'gacha',
+                paid_price: 0,
+                enchant_grade: 'D',
+                enchant_pity: 0,
+                quantity: 1,
+                is_unique: false,
+                is_evolved: false,
+                evolved_at: null,
+                non_gacha_qty: 0,
+                signature_stage: 1,
+                signature_refine: 1,
+                ...r,
+              }
+            : { id: r.id ?? ++nextId, ...r };
+          const chkErr = validateChecks(tableName, obj, null);
+          if (chkErr) return { data: null, error: chkErr };
+          list.push(obj);
+          added.push({ ...obj });
+        }
+        return { data: added, error: null };
+      }
+      if (action === 'update') {
+        const colErr = validateCols(tableName, patch);
+        if (colErr) return { data: null, error: colErr };
+        const updated = [];
+        for (const r of list) {
+          if (matches(r)) {
+            const candidate = { ...r, ...patch };
+            const chkErr = validateChecks(tableName, candidate, r.id);
+            if (chkErr) return { data: null, error: chkErr };
+            Object.assign(r, patch);
+            updated.push({ ...r });
+          }
+        }
+        return { data: updated, error: null };
+      }
+      if (action === 'delete') {
+        const kept = [];
+        const removed = [];
+        for (const r of list) {
+          if (matches(r)) removed.push({ ...r });
+          else kept.push(r);
+        }
+        tables[tableName] = kept;
+        return { data: removed, error: null };
+      }
+      return { data: null, error: null };
+    };
+
+    const q = {
+      select() { return q; },
+      insert(rows) { action = 'insert'; insertRows = Array.isArray(rows) ? rows : [rows]; return q; },
+      upsert(rows) { action = 'upsert'; insertRows = Array.isArray(rows) ? rows : [rows]; return q; },
+      update(p) { action = 'update'; patch = { ...p }; return q; },
+      delete() { action = 'delete'; return q; },
+      eq(col, val) { filters.push({ op: 'eq', col, val }); return q; },
+      in(col, val) { filters.push({ op: 'in', col, val: Array.isArray(val) ? val : [val] }); return q; },
+      is(col, val) { filters.push({ op: 'is', col, val }); return q; },
+      order() { return q; },
+      limit() { return q; },
+      maybeSingle() { wantMaybeSingle = true; return execute(); },
+      single() { wantSingle = true; return execute(); },
+      then(resolve, reject) { return execute().then(resolve, reject); },
+    };
+    return q;
+  }
+
+  const rpcCalls = [];
+  const client = {
+    __tables: tables,
+    __rpcCalls: rpcCalls,
+    from: (t) => makeQuery(t),
+  };
+
+  if (enableRpc) {
+    client.rpc = async (fnName, params = {}) => {
+      rpcCalls.push({ fnName, params: { ...params } });
+      if (hooks.beforeRpc) {
+        const err = await hooks.beforeRpc(fnName, params);
+        if (err) return { data: null, error: err };
+      }
+      if (fnName === 'rpc_adjust_user_lt' || fnName === 'rpc_adjust_user_red_gold_crystals' || fnName === 'rpc_adjust_user_signature_tickets') {
+        const col = fnName === 'rpc_adjust_user_lt'
+          ? 'linh_thach'
+          : (fnName === 'rpc_adjust_user_red_gold_crystals' ? 'red_gold_crystals' : 'signature_tickets');
+        const errCode = fnName === 'rpc_adjust_user_lt'
+          ? 'INSUFFICIENT_LT'
+          : (fnName === 'rpc_adjust_user_red_gold_crystals' ? 'INSUFFICIENT_CRYSTALS' : 'INSUFFICIENT_SIGNATURE_TICKETS');
+        return withLock(`bal:${params.p_user_id}`, async () => {
+          const u = tables.users.find((x) => String(x.user_id) === String(params.p_user_id));
+          if (!u) return { data: [{ ok: false, new_balance: null, error: 'USER_NOT_FOUND' }], error: null };
+          const cur = Number(u[col] || 0);
+          const next = cur + Number(params.p_delta);
+          if (params.p_delta < 0 && next < 0) {
+            return { data: [{ ok: false, new_balance: cur, error: errCode }], error: null };
+          }
+          u[col] = next;
+          return { data: [{ ok: true, new_balance: next, error: null }], error: null };
+        });
+      }
+      if (fnName === 'rpc_adjust_inventory_qty') {
+        return withLock(`inv:${params.p_user_id}:${params.p_item_id}`, async () => {
+          const ex = tables.user_inventory.find((x) => String(x.user_id) === String(params.p_user_id) && x.item_id === params.p_item_id);
+          const cur = Number(ex?.quantity || 0);
+          const next = cur + Number(params.p_delta);
+          if (next < 0) return { data: [{ ok: false, new_qty: cur, error: 'INSUFFICIENT_QTY' }], error: null };
+          if (ex) ex.quantity = next;
+          else tables.user_inventory.push({ user_id: String(params.p_user_id), item_id: params.p_item_id, item_category: params.p_item_category, quantity: next });
+          return { data: [{ ok: true, new_qty: next, error: null }], error: null };
+        });
+      }
+      if (fnName === 'rpc_quanli_atomic_bond_add') {
+        const p = tables.user_pets.find((x) => Number(x.pet_id) === Number(params.p_pet_id));
+        if (!p) return { data: null, error: { message: 'PET_NOT_FOUND' } };
+        const nextPts = Math.min(Number(params.p_max_pts || 12000), Number(p.affection_points || 0) + Number(params.p_delta || 0));
+        p.affection_points = nextPts;
+        return { data: nextPts, error: null };
+      }
+      if (fnName === 'rpc_claim_signature_drop') {
+        return withLock(`sig_gacha:${params.p_user_id}`, async () => {
+          const u = tables.users.find((x) => String(x.user_id) === String(params.p_user_id));
+          if (!u) return { data: [{ ok: false, error: 'USER_NOT_FOUND' }], error: null };
+          if (Number(u.signature_pity || 0) !== Number(params.p_expected_pity) || Number(u.signature_fate_points || 0) !== Number(params.p_expected_fate)) {
+            return { data: [{ ok: false, error: 'PITY_STATE_CONFLICT' }], error: null };
+          }
+          const existing = tables.user_pet_items.find(
+            (r) => String(r.user_id) === String(params.p_user_id) && r.item_id === params.p_item_id,
+          );
+          const newGrade = String(params.p_enchant_grade || 'D').toUpperCase();
+          if (existing) {
+            const prevRefine = cat.normalizeSignatureRefine(existing.signature_refine ?? 1);
+            if (prevRefine >= 5) {
+              return { data: [{ ok: false, existed: true, from_refine: prevRefine, to_refine: prevRefine, enchant_grade: existing.enchant_grade, grade_upgraded: false, error: 'SIGNATURE_RELIC_ALREADY_MAX_REFINE' }], error: null };
+            }
+            const toRefine = Math.min(5, prevRefine + 1);
+            const prevGrade = String(existing.enchant_grade || 'D').toUpperCase();
+            const bestGrade = (ENCHANT_RANK_T3[newGrade] ?? 0) > (ENCHANT_RANK_T3[prevGrade] ?? 0) ? newGrade : prevGrade;
+            u.signature_pity = Number(params.p_next_pity);
+            u.signature_fate_points = Number(params.p_next_fate);
+            existing.signature_refine = toRefine;
+            existing.quantity = 1;
+            existing.enchant_grade = bestGrade;
+            return {
+              data: [{ ok: true, existed: true, from_refine: prevRefine, to_refine: toRefine, enchant_grade: bestGrade, grade_upgraded: bestGrade !== prevGrade, error: null }],
+              error: null,
+            };
+          }
+          u.signature_pity = Number(params.p_next_pity);
+          u.signature_fate_points = Number(params.p_next_fate);
+          tables.user_pet_items.push({
+            id: `uuid-${++nextId}`,
+            user_id: String(params.p_user_id),
+            item_id: params.p_item_id,
+            equipped_to_pet: null,
+            slot: null,
+            source: 'signature_gacha',
+            paid_price: 0,
+            enchant_grade: newGrade,
+            enchant_pity: 0,
+            quantity: 1,
+            is_unique: false,
+            is_evolved: false,
+            evolved_at: null,
+            non_gacha_qty: 0,
+            signature_stage: 1,
+            signature_refine: 1,
+          });
+          return {
+            data: [{ ok: true, existed: false, from_refine: 0, to_refine: 1, enchant_grade: newGrade, grade_upgraded: false, error: null }],
+            error: null,
+          };
+        });
+      }
+      return { data: null, error: { code: 'PGRST202', message: `Could not find the function ${fnName}` } };
+    };
+  }
+
+  return client;
+}
+
+test('16. [RT2-01, RT2-08] Exports, assertValidPublicWishlistPet, strict 17-column insert (no item_type) & Open Pool with 0 Kemo/Elf owned', async () => {
+  assert.equal(sigSvc.SIGNATURE_SOFT_GUARANTEE_PITY, 8500);
+  assert.equal(sigSvc.SIGNATURE_EARLY_WISHLIST_CHANCE, 0.40);
+  assert.deepEqual(sigSvc.SIGNATURE_DROP_WEIGHTS, { unowned: 4, ownedSubMax: 1, maxed: 0 });
+  assert.equal(typeof sigSvc.assertValidPublicWishlistPet, 'function');
+  assert.equal(typeof sigSvc.pickWeightedSignatureRelic, 'function');
+  assert.equal(typeof sigSvc.computeSignatureWishlistPool, 'function');
+  assert.equal(typeof sigSvc.setSignatureWishlistPet, 'function');
+
+  // Shared wishlist validator [RT2-08]
+  assert.equal(sigSvc.assertValidPublicWishlistPet('').error, 'MISSING_WISHLIST_PET');
+  assert.equal(sigSvc.assertValidPublicWishlistPet(null).error, 'MISSING_WISHLIST_PET');
+  assert.equal(sigSvc.assertValidPublicWishlistPet('cuu_vi_hong_ho').error, 'EXCLUSIVE_PET_NOT_ROLLABLE');
+  assert.equal(sigSvc.assertValidPublicWishlistPet('hoa_thach_nham_nham').error, 'INVALID_WISHLIST_PET');
+  const validWish = sigSvc.assertValidPublicWishlistPet('  BACH_DE_KIEM_HO_QUAN  ');
+  assert.equal(validWish.ok, true);
+  assert.equal(validWish.petType, 'bach_de_kiem_ho_quan');
+
+  // Open Pool: user owns 0 Kemo/Elf pets (user_pets = []), rolls successfully on strict 17-col DB (no item_type!)
+  const db = createStrictPgGachaMock({
+    users: [{ user_id: 'open_u1', signature_tickets: 10, signature_pity: 9579, signature_fate_points: 0 }],
+    user_pets: [],
+    enableRpc: false, // test direct INSERT into user_pet_items (no item_type!)
+  });
+  sigSvc.__setSupabaseMockForSignatureRelics(db);
+  try {
+    // Missing wishlist -> WISHLIST_PET_REQUIRED, 0 spent
+    const reqWish = await sigSvc.rollSignatureGacha('open_u1', { count: 1, payWith: 'tickets' });
+    assert.equal(reqWish.success, false);
+    assert.equal(reqWish.error, 'WISHLIST_PET_REQUIRED');
+    assert.equal(reqWish.spent_tickets, 0);
+
+    // Reject cuu_vi_hong_ho via setSignatureWishlistPet & roll payload
+    const rejExcl = await sigSvc.setSignatureWishlistPet('open_u1', { petType: 'cuu_vi_hong_ho' });
+    assert.equal(rejExcl.success, false);
+    assert.equal(rejExcl.error, 'EXCLUSIVE_PET_NOT_ROLLABLE');
+
+    // Set valid wishlist & verify Hub (Open Pool copy, 0 emojis, no '0% trùng')
+    const setOk = await sigSvc.setSignatureWishlistPet('open_u1', { petType: 'bach_de_kiem_ho_quan' });
+    assert.equal(setOk.success, true);
+    assert.equal(setOk.wishlist_pet_type, 'bach_de_kiem_ho_quan');
+    assert.equal(setOk.is_owned_pet, false);
+    assert.equal(EMOJI_PICTOGRAPH_RE.test(setOk.message), false);
+
+    const hub = await sigSvc.getSignatureGachaHub('open_u1');
+    assert.equal(hub.success, true);
+    assert.equal(hub.can_roll, true);
+    assert.equal(hub.signature_wishlist_pet, 'bach_de_kiem_ho_quan');
+    assert.equal(hub.message.includes('0% trùng'), false, 'Hub must remove old 0% dupe copy');
+    assert.equal(EMOJI_PICTOGRAPH_RE.test(hub.message), false);
+
+    // Roll 1x at pity=9579 -> hits Hard Pity 9580 on strict 17-col DB with ZERO item_type!
+    const rollOk = await sigSvc.rollSignatureGacha('open_u1', { count: 1, payWith: 'tickets', rng: () => 0.1 });
+    assert.equal(rollOk.success, true, `Expected strict 17-col roll to succeed, got: ${rollOk.message}`);
+    assert.equal(db.__tables.user_pet_items.length, 1);
+    assert.equal('item_type' in db.__tables.user_pet_items[0], false, 'Must NEVER insert illegal item_type column');
+    assert.equal(db.__tables.user_pet_items[0].quantity, 1);
+    assert.equal(db.__tables.user_pet_items[0].signature_refine, 1);
+    assert.equal(db.__tables.users[0].signature_pity, 0);
+  } finally {
+    sigSvc.__setSupabaseMockForSignatureRelics(undefined);
+  }
+});
+
+test('17. [RT2-05, RT2-09] pickWeightedSignatureRelic 4:1:0 weights, RNG=1.0/NaN safety & ensureTakenUniques error propagation', async () => {
+  const three = cat.V26_PUBLIC_SIGNATURE_RELICS.filter((r) => r.signature_pet_type === 'bach_de_kiem_ho_quan');
+  const refineMap = new Map([[three[0].item_id, 1]]); // weights: [1, 4, 4], total 9
+  for (const edge of [0, 0.5, 1 - 1e-16, 1.0, 1.5, -0.5, Number.NaN]) {
+    const picked = sigSvc.pickWeightedSignatureRelic(three, refineMap, () => edge);
+    assert.ok(picked && picked.item_id, `Expected valid relic for rng=${edge}`);
+  }
+  assert.equal(sigSvc.pickWeightedSignatureRelic(three, refineMap, () => 0.05).item_id, three[0].item_id);
+  assert.equal(sigSvc.pickWeightedSignatureRelic(three, refineMap, () => 0.12).item_id, three[1].item_id);
+  assert.equal(sigSvc.pickWeightedSignatureRelic(three, refineMap, () => 0.60).item_id, three[2].item_id);
+
+  // R5 gets strictly weight 0 (0% across all RNG)
+  refineMap.set(three[0].item_id, 5);
+  for (let k = 0; k <= 100; k += 1) {
+    const picked = sigSvc.pickWeightedSignatureRelic(three, refineMap, () => k / 100);
+    assert.notEqual(picked.item_id, three[0].item_id, 'R5 relic must have strictly 0% weight');
+  }
+  // All 3 R5 -> returns null
+  refineMap.set(three[1].item_id, 5);
+  refineMap.set(three[2].item_id, 5);
+  assert.equal(sigSvc.pickWeightedSignatureRelic(three, refineMap, () => 0.5), null);
+
+  // ensureTakenUniques throws on DB error without caching empty set [RT2-09]
+  const dbUniqErr = createStrictPgGachaMock({
+    users: [{ user_id: 'u_uniq', signature_tickets: 5, signature_pity: 0, signature_wishlist_pet: 'bach_de_kiem_ho_quan' }],
+    hooks: {
+      beforeQuery: async ({ tableName, action, filters }) => {
+        if (tableName === 'user_pet_items' && action === 'select' && filters.some((f) => f.col === 'is_unique')) {
+          return { code: '08006', message: 'Connection lost during unique lookup' };
+        }
+        return null;
+      },
+    },
+  });
+  sigSvc.__setSupabaseMockForSignatureRelics(dbUniqErr);
+  try {
+    const res = await sigSvc.rollSignatureGacha('u_uniq', { count: 1, payWith: 'tickets', rng: () => 0.0001 });
+    assert.equal(res.success, false);
+    assert.match(res.message, /Unique ownership lookup failed/i);
+    assert.equal(dbUniqErr.__tables.users[0].signature_tickets, 5, 'Full ticket refund when 0 rolls committed');
+  } finally {
+    sigSvc.__setSupabaseMockForSignatureRelics(undefined);
+  }
+});
+
+test('18. [RT2-07 PA A, RT2-06, RT2-08] Near-Pity >= 8500 preserves fate_points=1, early < 8500 consumes fate_points=1 & wishlist switch preserves pity/fate', async () => {
+  const wishPet = 'bach_de_kiem_ho_quan';
+  const db = createStrictPgGachaMock({
+    users: [{ user_id: 'u_paa', signature_tickets: 10, signature_pity: 8499, signature_fate_points: 1, signature_wishlist_pet: wishPet }],
+    enableRpc: true,
+  });
+  sigSvc.__setSupabaseMockForSignatureRelics(db);
+  try {
+    // Switching wishlist preserves pity=8499 & fate_points=1
+    const sw1 = await sigSvc.setSignatureWishlistPet('u_paa', { petType: 'thuong_hai_long_nu' });
+    assert.equal(sw1.success, true);
+    assert.equal(db.__tables.users[0].signature_pity, 8499);
+    assert.equal(db.__tables.users[0].signature_fate_points, 1);
+
+    // Switch back to bach_de_kiem_ho_quan
+    await sigSvc.setSignatureWishlistPet('u_paa', { petType: wishPet });
+
+    // Roll 1 at nextPity=8500 (>= 8500) with fate_points=1: guaranteed Wishlist AND PA A preserves fate_points=1!
+    const r1 = await sigSvc.rollSignatureGacha('u_paa', { count: 1, payWith: 'tickets', rng: () => 0.00001 });
+    assert.equal(r1.success, true);
+    assert.equal(r1.results[0].is_wishlist_drop, true);
+    assert.equal(r1.signature_pity, 0);
+    assert.equal(r1.signature_fate_points, 1, 'PA A MUST preserve fate_points=1 when nextPity >= 8500');
+    assert.equal(db.__tables.users[0].signature_fate_points, 1);
+
+    // Roll 2 early at nextPity=1 (< 8500): consumes preserved fate_points (1 -> 0) to guarantee Wishlist!
+    const r2 = await sigSvc.rollSignatureGacha('u_paa', { count: 1, payWith: 'tickets', rng: () => 0.00001 });
+    assert.equal(r2.success, true);
+    assert.equal(r2.results[0].is_wishlist_drop, true);
+    assert.equal(r2.signature_fate_points, 0, 'Early drop < 8500 MUST consume preserved fate_points (1 -> 0)');
+    assert.equal(db.__tables.users[0].signature_fate_points, 0);
+    assert.equal(db.__tables.user_pet_items.every((r) => r.quantity === 1), true, 'Signature quantity strictly 1');
+
+    // Payload wishlistPet rejected when target pet is already 3/3 R5 -> MUST NOT overwrite stored wishlist!
+    const fullPet = 'thuong_hai_long_nu';
+    const fullRelics = cat.V26_PUBLIC_SIGNATURE_RELICS.filter((r) => r.signature_pet_type === fullPet);
+    for (const rel of fullRelics) {
+      db.__tables.user_pet_items.push({
+        id: `full-${rel.item_id}`,
+        user_id: 'u_paa',
+        item_id: rel.item_id,
+        quantity: 1,
+        signature_stage: 1,
+        signature_refine: 5,
+        enchant_grade: 'S',
+      });
+    }
+    const rejFull = await sigSvc.rollSignatureGacha('u_paa', { count: 1, payWith: 'tickets', wishlistPet: fullPet });
+    assert.equal(rejFull.success, false);
+    assert.equal(rejFull.error, 'WISHLIST_PET_ALL_R5');
+    assert.equal(rejFull.spent_tickets, 0);
+    assert.equal(db.__tables.users[0].signature_wishlist_pet, wishPet, 'Rejected roll must NOT overwrite stored wishlist');
+  } finally {
+    sigSvc.__setSupabaseMockForSignatureRelics(undefined);
+  }
+});
+
+test('19. [RT2-03, RT2-05] Multi-drop 10x live state, 117-all-R5 fallback, mid-10x 3/3 R5 early stop & ACID mid-10x crash pity=0/fate=0', async () => {
+  const wishPet = 'bach_de_kiem_ho_quan';
+  const wishRelics = cat.V26_PUBLIC_SIGNATURE_RELICS.filter((r) => r.signature_pet_type === wishPet);
+
+  // 19a. Double drop inside single 10x: Roll 1 off-target (grants live fate=1), Roll 2 early drop consumes live fate=1 -> Wishlist & fate=0!
+  const dbDouble = createStrictPgGachaMock({
+    users: [{ user_id: 'u_dbl', signature_tickets: 9, signature_pity: 100, signature_fate_points: 0, signature_wishlist_pet: wishPet }],
+    enableRpc: true,
+  });
+  // Roll 1: tier=0.00001 (cuu_cuc), grade=0.01 (S), branch=0.9 (60% off-target), pick=0.0 -> fate=1
+  // Roll 2: tier=0.00001 (cuu_cuc), grade=0.01 (S), fate=1 guarantees wishlist (no branch roll), pick=0.0 -> fate=0
+  // Rolls 3..10: common (0.9)
+  const seqDbl = [0.00001, 0.01, 0.9, 0.0, 0.00001, 0.01, 0.0];
+  let idxDbl = 0;
+  sigSvc.__setSupabaseMockForSignatureRelics(dbDouble);
+  try {
+    const resDbl = await sigSvc.rollSignatureGacha('u_dbl', {
+      count: 10,
+      payWith: 'tickets',
+      rng: () => (idxDbl < seqDbl.length ? seqDbl[idxDbl++] : 0.9),
+    });
+    assert.equal(resDbl.success, true);
+    assert.equal(resDbl.results[0].kind, 'signature_relic');
+    assert.equal(resDbl.results[0].is_wishlist_drop, false);
+    assert.equal(resDbl.results[0].fate_points_after, 1);
+    assert.equal(resDbl.results[1].kind, 'signature_relic');
+    assert.equal(resDbl.results[1].is_wishlist_drop, true, 'Roll 2 in same 10x MUST consume live fate_points=1');
+    assert.equal(resDbl.signature_fate_points, 0);
+    assert.equal(dbDouble.__tables.users[0].signature_fate_points, 0);
+  } finally {
+    sigSvc.__setSupabaseMockForSignatureRelics(undefined);
+  }
+
+  // 19b. 117 off-target ALL R5 -> 60% branch falls back to Wishlist -> MUST NOT grant free fate_points=1!
+  const off117Rows = cat.V26_PUBLIC_SIGNATURE_RELICS
+    .filter((r) => r.signature_pet_type !== wishPet)
+    .map((r, i) => ({ id: `off-${i}`, user_id: 'u_117', item_id: r.item_id, quantity: 1, signature_stage: 1, signature_refine: 5 }));
+  const db117 = createStrictPgGachaMock({
+    users: [{ user_id: 'u_117', signature_tickets: 1, signature_pity: 50, signature_fate_points: 0, signature_wishlist_pet: wishPet }],
+    user_pet_items: off117Rows,
+    enableRpc: true,
+  });
+  const seq117 = [0.00001, 0.01, 0.95, 0.0];
+  let idx117 = 0;
+  sigSvc.__setSupabaseMockForSignatureRelics(db117);
+  try {
+    const res117 = await sigSvc.rollSignatureGacha('u_117', { count: 1, payWith: 'tickets', rng: () => seq117[idx117++] ?? 0.0 });
+    assert.equal(res117.success, true);
+    assert.equal(res117.results[0].is_wishlist_drop, true);
+    assert.equal(res117.signature_fate_points, 0, '117-all-R5 fallback to Wishlist must NEVER grant fate_points=1');
+  } finally {
+    sigSvc.__setSupabaseMockForSignatureRelics(undefined);
+  }
+
+  // 19c. Mid-10x 3/3 R5 completion early stop (2 at R5, 3rd at R4 -> R5 on Roll 1) + pro-rata refund (8 tickets)
+  const dbEarly = createStrictPgGachaMock({
+    users: [{ user_id: 'u_early', signature_tickets: 9, signature_pity: 9579, signature_fate_points: 0, signature_wishlist_pet: wishPet }],
+    user_pet_items: [
+      { id: 'w1', user_id: 'u_early', item_id: wishRelics[0].item_id, quantity: 1, signature_stage: 1, signature_refine: 5 },
+      { id: 'w2', user_id: 'u_early', item_id: wishRelics[1].item_id, quantity: 1, signature_stage: 1, signature_refine: 5 },
+      { id: 'w3', user_id: 'u_early', item_id: wishRelics[2].item_id, quantity: 1, signature_stage: 1, signature_refine: 4, enchant_grade: 'B' },
+    ],
+    enableRpc: true,
+  });
+  sigSvc.__setSupabaseMockForSignatureRelics(dbEarly);
+  try {
+    const resEarly = await sigSvc.rollSignatureGacha('u_early', { count: 10, payWith: 'tickets', rng: () => 0.01 });
+    assert.equal(resEarly.success, true);
+    assert.equal(resEarly.rolls_executed, 1);
+    assert.equal(resEarly.stopped_early, true);
+    assert.equal(resEarly.refunded_tickets, 8);
+    assert.equal(resEarly.results[0].from_refine, 4);
+    assert.equal(resEarly.results[0].to_refine, 5);
+    assert.equal(resEarly.results[0].grade_upgraded, true);
+    const w3Row = dbEarly.__tables.user_pet_items.find((r) => r.item_id === wishRelics[2].item_id);
+    assert.equal(w3Row.signature_refine, 5);
+    assert.equal(w3Row.quantity, 1, 'Auto-refinement R4 -> R5 must keep quantity strictly 1');
+    assert.equal(w3Row.enchant_grade, 'S');
+  } finally {
+    sigSvc.__setSupabaseMockForSignatureRelics(undefined);
+  }
+
+  // 19d. Mid-10x crash after Roll 1 commits Cứu Cực at early drop (consuming fate=1 -> 0): DB pity=0, fate=0, pro-rata refund 8 tickets!
+  let stdInserts = 0;
+  const dbCrash = createStrictPgGachaMock({
+    users: [{ user_id: 'u_crash', signature_tickets: 9, signature_pity: 500, signature_fate_points: 1, signature_wishlist_pet: wishPet }],
+    enableRpc: true,
+    hooks: {
+      beforeQuery: async ({ tableName, action }) => {
+        if (tableName === 'user_pet_items' && action === 'insert') {
+          stdInserts += 1;
+          if (stdInserts === 1) return { code: '57014', message: 'Transient Roll 2 DB timeout' };
+        }
+        return null;
+      },
+    },
+  });
+  const seqCrash = [0.00001, 0.01, 0.0, 0.9, 0.5, 0.5];
+  let idxCrash = 0;
+  sigSvc.__setSupabaseMockForSignatureRelics(dbCrash);
+  try {
+    const resCrash = await sigSvc.rollSignatureGacha('u_crash', { count: 10, payWith: 'tickets', rng: () => seqCrash[idxCrash++] ?? 0.9 });
+    assert.equal(resCrash.success, false);
+    assert.equal(resCrash.partial_rolls_committed, 1);
+    assert.equal(dbCrash.__tables.users[0].signature_pity, 0, 'Roll 1 pity=0 must stay committed in DB');
+    assert.equal(dbCrash.__tables.users[0].signature_fate_points, 0, 'Roll 1 fate=0 must stay committed in DB');
+    assert.equal(resCrash.refunded_tickets, 8, 'Only 9 unexecuted rolls refunded (pro-rata = 8 tickets)');
+    assert.equal(dbCrash.__tables.users[0].signature_tickets, 8);
+  } finally {
+    sigSvc.__setSupabaseMockForSignatureRelics(undefined);
+  }
+});
+
+test('20. [RT2-06, RT2-10, RT3-07] buySignatureTickets 120/120 R5 block, awakenSignatureRelic CAS + /explorer block + R5 stats', async () => {
+  const all120R5 = cat.V26_PUBLIC_SIGNATURE_RELICS.map((r, i) => ({
+    id: `m-${i}`,
+    user_id: 'whale120',
+    item_id: r.item_id,
+    quantity: 1,
+    signature_stage: 1,
+    signature_refine: 5,
+    enchant_grade: 'S',
+  }));
+  const dbWhale = createStrictPgGachaMock({
+    users: [{ user_id: 'whale120', linh_thach: 999999, red_gold_crystals: 200, signature_tickets: 0 }],
+    user_pets: [{ pet_id: 1, user_id: 'whale120', pet_type: 'bach_de_kiem_ho_quan', pet_name: 'Bạch Đế', is_evolved: true, is_hon_nguyen: true }],
+    user_pet_items: all120R5,
+    explorer_expeditions: [
+      { user_id: 'whale120', status: 'active', pet_id: 1, pet_type: 'bach_de_kiem_ho_quan', locked_equip_ids: ['sig_weapon_bach_de_kiem_ho_quan'], locked_domain_ids: [] },
+    ],
+    enableRpc: true,
+  });
+  sigSvc.__setSupabaseMockForSignatureRelics(dbWhale);
+  try {
+    // 20a. 120/120 R5 blocks buySignatureTickets for BOTH TT and LT with 0 spent
+    const blkTt = await sigSvc.buySignatureTickets('whale120', { method: 'tt', bundles: 1 });
+    const blkLt = await sigSvc.buySignatureTickets('whale120', { method: 'lt', tickets: 15 });
+    assert.equal(blkTt.success, false);
+    assert.equal(blkTt.error, 'ALL_PUBLIC_SIGNATURES_MAXED_R5');
+    assert.equal(blkTt.spent_tt, 0);
+    assert.equal(blkLt.success, false);
+    assert.equal(blkLt.error, 'ALL_PUBLIC_SIGNATURES_MAXED_R5');
+    assert.equal(blkLt.spent_lt, 0);
+    assert.equal(dbWhale.__tables.users[0].red_gold_crystals, 200);
+    assert.equal(dbWhale.__tables.users[0].linh_thach, 999999);
+
+    // 20b. awakenSignatureRelic blocked when item is busy exploring [RT3-07] -> 0 TT spent
+    const blkExp = await sigSvc.awakenSignatureRelic('whale120', { itemId: 'sig_weapon_bach_de_kiem_ho_quan' });
+    assert.equal(blkExp.success, false);
+    assert.equal(blkExp.error, 'ITEM_BUSY_EXPLORING');
+    assert.equal(dbWhale.__tables.users[0].red_gold_crystals, 200);
+
+    // 20c. Clear expedition -> awakenSignatureRelic Stage 1 -> 2 returns Stage 2 x R5 stats! [RT2-10]
+    dbWhale.__tables.explorer_expeditions = [];
+    const wId = 'sig_weapon_bach_de_kiem_ho_quan';
+    const wMeta = cat.V26_SIGNATURE_BY_ID[wId];
+    const okAw = await sigSvc.awakenSignatureRelic('whale120', { itemId: wId });
+    assert.equal(okAw.success, true);
+    assert.equal(okAw.signature_refine, 5);
+    assert.equal(okAw.stats.bonus_atk, Math.round(wMeta.bonus_atk * 1.2 * 1.25));
+    assert.equal(okAw.stats.bonus_crit, Number((wMeta.bonus_crit + 4).toFixed(2)));
+    assert.equal(dbWhale.__tables.users[0].red_gold_crystals, 180);
+
+    // 20d. CAS conflict on awakenSignatureRelic (simulate concurrent Stage 2 -> 3 update landing before CAS) -> 409 + TT refunded!
+    const casDb = createStrictPgGachaMock({
+      users: [{ user_id: 'u_cas', red_gold_crystals: 100 }],
+      user_pets: [{ pet_id: 2, user_id: 'u_cas', pet_type: 'bach_de_kiem_ho_quan', is_evolved: true, is_hon_nguyen: true }],
+      user_pet_items: [{ id: 'sig-cas-1', user_id: 'u_cas', item_id: wId, quantity: 1, signature_stage: 2, signature_refine: 3 }],
+      enableRpc: true,
+      hooks: {
+        beforeQuery: async ({ tableName, action, patch }) => {
+          if (tableName === 'user_pet_items' && action === 'update' && patch?.signature_stage === 3) {
+            // Another node already promoted signature_stage to 3 before our CAS update runs!
+            casDb.__tables.user_pet_items[0].signature_stage = 3;
+          }
+          return null;
+        },
+      },
+    });
+    sigSvc.__setSupabaseMockForSignatureRelics(casDb);
+    const casRes = await sigSvc.awakenSignatureRelic('u_cas', { itemId: wId });
+    assert.equal(casRes.success, false);
+    assert.equal(casRes.status, 409);
+    assert.equal(casRes.error, 'CONCURRENT_AWAKEN_CONFLICT');
+    assert.equal(casDb.__tables.users[0].red_gold_crystals, 100, 'TT must be atomically refunded on 409 CAS conflict');
+  } finally {
+    sigSvc.__setSupabaseMockForSignatureRelics(undefined);
+  }
+});
+
+test('21. [RT2-06, RT2-08] server.js wishlist route + specialShopService & petBondService atomic TT (zero blind red_gold_crystals overwrite)', async () => {
+  // 21a. Static route wiring check in src/server.js
+  const srvSrc = fs.readFileSync(path.join(WORKTREE_ROOT, 'src/server.js'), 'utf8');
+  assert.match(srvSrc, /setSignatureWishlistPet/, 'server.js must import setSignatureWishlistPet');
+  assert.match(srvSrc, /app\.post\(\s*['"]\/api\/signature-gacha\/wishlist['"]/, 'server.js must expose POST /api/signature-gacha/wishlist');
+  assert.match(srvSrc, /\/api\/signature-gacha\/roll[\s\S]{0,600}wishlistPet/, 'POST /api/signature-gacha/roll must forward wishlistPet');
+
+  // 21b. Static guard: zero blind users.update({ red_gold_crystals }) in specialShopService.js & petBondService.js
+  const shopSrc = fs.readFileSync(path.join(WORKTREE_ROOT, 'src/services/specialShopService.js'), 'utf8');
+  const bondSrc = fs.readFileSync(path.join(WORKTREE_ROOT, 'src/services/petBondService.js'), 'utf8');
+  assert.match(shopSrc, /adjustUserRedGoldCrystalsAtomic/, 'specialShopService.js must use adjustUserRedGoldCrystalsAtomic');
+  assert.match(bondSrc, /adjustUserRedGoldCrystalsAtomic/, 'petBondService.js must use adjustUserRedGoldCrystalsAtomic');
+  assert.doesNotMatch(shopSrc, /\.update\(\{[^}]*red_gold_crystals/, 'specialShopService.js must have ZERO blind red_gold_crystals updates');
+  assert.doesNotMatch(bondSrc, /persistUserPatch\([^)]*red_gold_crystals/, 'petBondService.js must have ZERO blind red_gold_crystals updates');
+
+  // 21c. Behavioral atomic TT test on specialShopService.convertLtToCrystals & buySpecialShopItem via RPC mock
+  const sundayNoon = new Date('2026-04-12T05:00:00Z'); // Sunday 12:00 UTC+7
+  const shopUid = '900000000000000121';
+  const dbShop = createStrictPgGachaMock({
+    users: [{ user_id: shopUid, username: 'ShopUser', level: 50, linh_thach: 50000, red_gold_crystals: 30 }],
+    enableRpc: true,
+  });
+  specialShopSvc.__setSupabaseMockForSpecialShop(dbShop);
+  try {
+    const conv = await specialShopSvc.convertLtToCrystals(shopUid, 10, { now: sundayNoon, bypassSchedule: true });
+    assert.equal(conv.success, true, `convertLtToCrystals failed: ${conv.message}`);
+    assert.equal(dbShop.__tables.users[0].red_gold_crystals, 40);
+    assert.equal(
+      dbShop.__rpcCalls.some((c) => c.fnName === 'rpc_adjust_user_red_gold_crystals' && c.params.p_delta === 10),
+      true,
+      'convertLtToCrystals must credit TT via rpc_adjust_user_red_gold_crystals',
+    );
+
+    const buyRes = await specialShopSvc.buySpecialShopItem(shopUid, 'chaos_essence_shard', 1, { now: sundayNoon, bypassSchedule: true });
+    assert.equal(buyRes.success, true, `buySpecialShopItem failed: ${buyRes.message}`);
+    assert.equal(
+      dbShop.__rpcCalls.some((c) => c.fnName === 'rpc_adjust_user_red_gold_crystals' && c.params.p_delta < 0),
+      true,
+      'buySpecialShopItem must deduct TT via rpc_adjust_user_red_gold_crystals',
+    );
+  } finally {
+    specialShopSvc.__setSupabaseMockForSpecialShop(undefined);
+  }
+
+  // 21d. Behavioral atomic TT test on petBondService.giftToPet ('red_gold_crystals') via RPC mock
+  const bondUid = '900000000000000122';
+  const dbBond = createStrictPgGachaMock({
+    users: [{ user_id: bondUid, username: 'BondUser', level: 50, linh_thach: 10000, red_gold_crystals: 20, farm_essence: 0 }],
+    user_pets: [{
+      pet_id: 77,
+      user_id: bondUid,
+      pet_type: 'bach_de_kiem_ho_quan',
+      pet_name: 'Bạch Đế Kiếm Hổ Quân',
+      is_active: true,
+      affection_points: 0,
+      affection_tier: 0,
+    }],
+    enableRpc: true,
+  });
+  petBondSvc.__setSupabaseMockForPetBond(dbBond);
+  try {
+    const gRes = await petBondSvc.giftToPet(bondUid, 'red_gold_crystals', 2, { now: sundayNoon });
+    assert.equal(gRes.success, true, `giftToPet failed: ${gRes.message}`);
+    assert.equal(dbBond.__tables.users[0].red_gold_crystals, 18);
+    assert.equal(
+      dbBond.__rpcCalls.some((c) => c.fnName === 'rpc_adjust_user_red_gold_crystals' && c.params.p_delta === -2),
+      true,
+      'petBondService.giftToPet must deduct TT via rpc_adjust_user_red_gold_crystals',
+    );
+  } finally {
+    petBondSvc.__setSupabaseMockForPetBond(undefined);
+  }
 });

@@ -74,6 +74,7 @@ import {
   rollSingleSignatureTier,
   computeMid10xUnusedRefund,
   getSignatureGachaHub,
+  setSignatureWishlistPet,
   buySignatureTickets,
   rollSignatureGacha,
   awakenSignatureRelic,
@@ -92,9 +93,29 @@ const WORKTREE_ROOT = path.resolve(__dirname, '../..');
 const PACK2_JSON_PATH = 'C:\\Users\\Fuyumi-ASUSF16\\.gemini\\antigravity\\scratch\\Ver2_5_Expansion_Art_Prompt_Pack\\SuMi_Expansion_123_Signature_Relic_Sets_3Stages_Prompts.json';
 const EMOJI_PICTOGRAPH_RE = /\p{Extended_Pictographic}/u;
 
+const REAL_USER_PET_ITEMS_COLS = Object.freeze(new Set([
+  'id',
+  'user_id',
+  'item_id',
+  'equipped_to_pet',
+  'slot',
+  'created_at',
+  'source',
+  'paid_price',
+  'enchant_grade',
+  'enchant_pity',
+  'quantity',
+  'is_unique',
+  'is_evolved',
+  'evolved_at',
+  'non_gacha_qty',
+  'signature_stage',
+  'signature_refine',
+]));
+
 /**
- * In-memory Supabase mock supporting users, user_pets, user_pet_items, user_roles, user_domains,
- * user_inventory, user_team_tower, user_loadouts, and basic select/insert/update/delete chains.
+ * In-memory Supabase mock supporting users, user_pets, user_pet_items (strict 17-column schema),
+ * user_roles, user_domains, user_inventory, user_team_tower, user_loadouts, and basic query chains.
  */
 function createInMemorySupabase(seed = {}) {
   let nextRowId = 1000;
@@ -108,6 +129,15 @@ function createInMemorySupabase(seed = {}) {
     user_team_tower: (seed.user_team_tower || []).map((r) => ({ ...r })),
     user_loadouts: (seed.user_loadouts || []).map((r) => ({ ...r })),
   };
+
+  function validateUpiCols(obj) {
+    for (const col of Object.keys(obj || {})) {
+      if (!REAL_USER_PET_ITEMS_COLS.has(col)) {
+        return { code: '42703', message: `column "${col}" of relation "user_pet_items" does not exist` };
+      }
+    }
+    return null;
+  }
 
   function makeQuery(tableName) {
     const filters = [];
@@ -136,6 +166,10 @@ function createInMemorySupabase(seed = {}) {
       if (action === 'insert') {
         const added = [];
         for (const r of insertRows) {
+          if (tableName === 'user_pet_items') {
+            const colErr = validateUpiCols(r);
+            if (colErr) return { data: null, error: colErr };
+          }
           const obj = { id: r.id ?? (++nextRowId), ...r };
           list.push(obj);
           added.push({ ...obj });
@@ -143,6 +177,10 @@ function createInMemorySupabase(seed = {}) {
         return { data: added, error: null };
       }
       if (action === 'update') {
+        if (tableName === 'user_pet_items') {
+          const colErr = validateUpiCols(patch);
+          if (colErr) return { data: null, error: colErr };
+        }
         const updated = [];
         for (const r of list) {
           if (matches(r)) {
@@ -307,7 +345,7 @@ test('2. Stage 1 (0 TT) -> Stage 2 (20 TT, Chân Thần+) -> Stage 3 (40 TT, H�
   const db = createInMemorySupabase({
     users: [{ user_id: uid, linh_thach: 50000, red_gold_crystals: 100, signature_tickets: 0, signature_pity: 0 }],
     user_pets: [{ pet_id: 1, user_id: uid, pet_type: 'bach_de_kiem_ho_quan', pet_name: 'Bạch Đế Kiếm Hổ Quân', is_evolved: false, is_hon_nguyen: false }],
-    user_pet_items: [{ id: 10, user_id: uid, item_id: 'sig_weapon_bach_de_kiem_ho_quan', item_type: 'weapon', quantity: 1, enchant_grade: 'S', signature_stage: 1 }],
+    user_pet_items: [{ id: 10, user_id: uid, item_id: 'sig_weapon_bach_de_kiem_ho_quan', quantity: 1, enchant_grade: 'S', signature_stage: 1, signature_refine: 1 }],
   });
   __setSupabaseMockForSignatureRelics(db);
   try {
@@ -360,7 +398,7 @@ test('2. Stage 1 (0 TT) -> Stage 2 (20 TT, Chân Thần+) -> Stage 3 (40 TT, H�
   assert.equal(infoRes.success, true);
   assert.equal(infoRes.current_form, 's3');
   assert.ok(infoRes.genesis && infoRes.genesis.name);
-  assert.ok(infoRes.description.includes('(Phong Ấn — Sai Chủ Nhân)'));
+  assert.ok(infoRes.description.includes(cat.SIGNATURE_OFF_OWNER_LABEL));
 
   const detailS3 = await getWikiItemDetail('sig_weapon_bach_de_kiem_ho_quan', { form: 's3' });
   assert.equal(detailS3.success, true);
@@ -369,8 +407,8 @@ test('2. Stage 1 (0 TT) -> Stage 2 (20 TT, Chân Thần+) -> Stage 3 (40 TT, H�
   assert.ok(Buffer.isBuffer(cardBuf) && cardBuf.length > 2000, 'Stage-3 3-box WebP card must render cleanly');
 });
 
-test('3. Wrong-Pet Seal (Dormant Stage 0) & Two-Way /dismantle Lock', async () => {
-  // Wrong-Pet Seal: equip Bach De's Stage-3 weapon on Thuong Hai Long Nu
+test('3. Off-Owner Stage-1 Clamping (Ver 2.5B) & Two-Way /dismantle Lock', async () => {
+  // Off-Owner Stage-1: equip Bach De's Stage-3 weapon on Thuong Hai Long Nu -> clamped to Stage-1 stats & HAX, 0 Ult/Genesis/SigSet
   const wrongCompiled = await compileCombatant({
     user_id: 'wrong_owner_test',
     username: 'WrongOwner',
@@ -388,7 +426,7 @@ test('3. Wrong-Pet Seal (Dormant Stage 0) & Two-Way /dismantle Lock', async () =
       base_def: 1500,
       base_spd: 1200,
       equipment: {
-        weapon: { ...cat.EQUIPMENT_BY_ID.sig_weapon_bach_de_kiem_ho_quan, signature_stage: 3, enchant_grade: 'D' },
+        weapon: { ...cat.EQUIPMENT_BY_ID.sig_weapon_bach_de_kiem_ho_quan, signature_stage: 3, signature_refine: 1, enchant_grade: 'D' },
         gem: null,
         soul: null,
       },
@@ -396,21 +434,26 @@ test('3. Wrong-Pet Seal (Dormant Stage 0) & Two-Way /dismantle Lock', async () =
   }, 'attacker', { skipExplorerCheck: true, ignoreDiscontent: true });
 
   const w = wrongCompiled.equipment.weapon;
-  assert.equal(w.signature_dormant, true);
-  assert.equal(w.signature_effective_stage, 0);
-  assert.ok(w.item_name.includes('(Phong Ấn — Sai Chủ Nhân)'));
-  const expectedDormantAtk = Math.round(cat.EQUIPMENT_BY_ID.sig_weapon_bach_de_kiem_ho_quan.bonus_atk * 0.45);
-  assert.equal(w.bonus_atk, expectedDormantAtk, 'Dormant weapon must be penalized to 0.45x base ATK');
-  assert.equal(w.bonus_crit, 0);
-  assert.equal(getEquipV13HaxEntry(w, 'thuong_hai_long_nu'), null, 'Dormant signature relic must grant 0 HAX');
-  assert.equal(hasItem(wrongCompiled, 'sig_weapon_bach_de_kiem_ho_quan'), false, 'hasItem must return false for dormant signature relic');
-  assert.equal(getCombatantV13HaxList(wrongCompiled).some((e) => e.id === 'sig_weapon_bach_de_kiem_ho_quan'), false);
-  assert.deepEqual(getActiveSignatureRelicUltimates(wrongCompiled), [], 'Dormant signature relic must grant 0 Relic Ultimate');
-  assert.deepEqual(getCombatantSignatureGenesisList(wrongCompiled), [], 'Dormant signature relic must grant 0 Signature Genesis');
+  assert.equal(w.signature_off_owner, true);
+  assert.equal(w.signature_dormant, false);
+  assert.equal(w.signature_effective_stage, 1);
+  assert.ok(w.item_name.includes(cat.SIGNATURE_OFF_OWNER_LABEL));
+  const expectedOffOwnerAtk = Math.round(cat.EQUIPMENT_BY_ID.sig_weapon_bach_de_kiem_ho_quan.bonus_atk * 1.0);
+  assert.equal(w.bonus_atk, expectedOffOwnerAtk, 'Off-owner Stage-3 weapon must clamp to 1.00x Stage-1 base ATK');
+  assert.equal(w.bonus_crit, cat.EQUIPMENT_BY_ID.sig_weapon_bach_de_kiem_ho_quan.bonus_crit);
+  assert.deepEqual(
+    getEquipV13HaxEntry(w, 'thuong_hai_long_nu'),
+    cat.V26_SIGNATURE_STAGE_HAX.sig_weapon_bach_de_kiem_ho_quan[1],
+    'Public off-owner signature relic keeps Stage-1 HAX',
+  );
+  assert.equal(hasItem(wrongCompiled, 'sig_weapon_bach_de_kiem_ho_quan'), true, 'hasItem must return true for public off-owner signature relic');
+  assert.equal(getCombatantV13HaxList(wrongCompiled).some((e) => e.id === 'sig_weapon_bach_de_kiem_ho_quan'), true);
+  assert.deepEqual(getActiveSignatureRelicUltimates(wrongCompiled), [], 'Off-owner signature relic must grant 0 Relic Ultimate');
+  assert.deepEqual(getCombatantSignatureGenesisList(wrongCompiled), [], 'Off-owner signature relic must grant 0 Signature Genesis');
   assert.equal(wrongCompiled.signatureSetBonus.active, false);
   assert.equal(wrongCompiled.signatureSetBonus.count, 0);
 
-  // Two-Way /dismantle Lock & /inv wrong-pet label
+  // Two-Way /dismantle Lock & /inv off-owner label
   const uid = '900000000000000002';
   const invDb = createInMemorySupabase({
     users: [{ user_id: uid, linh_thach: 10000 }],
@@ -423,10 +466,10 @@ test('3. Wrong-Pet Seal (Dormant Stage 0) & Two-Way /dismantle Lock', async () =
         id: 21,
         user_id: uid,
         item_id: 'sig_weapon_bach_de_kiem_ho_quan',
-        item_type: 'weapon',
         quantity: 1,
         enchant_grade: 'S',
         signature_stage: 2,
+        signature_refine: 1,
         equipped_to_pet: 'hoa_thach_nham_nham',
         slot: 'weapon',
       },
@@ -434,12 +477,12 @@ test('3. Wrong-Pet Seal (Dormant Stage 0) & Two-Way /dismantle Lock', async () =
   });
   __setSupabaseMockForInventory(invDb);
   try {
-    // /inv must label dormant wrong-pet relic clearly
+    // /inv must label off-owner relic clearly
     const invRes = await getUserEquipment(uid);
     const sigRow = invRes.items.find((it) => it.item_id === 'sig_weapon_bach_de_kiem_ho_quan');
     assert.ok(sigRow);
-    assert.equal(sigRow.signature_dormant, true);
-    assert.ok(sigRow.item_name.includes('(Phong Ấn — Sai Chủ Nhân)'));
+    assert.equal(Boolean(sigRow.signature_off_owner || sigRow.signature_dormant), true);
+    assert.ok(sigRow.item_name.includes(cat.SIGNATURE_OFF_OWNER_LABEL));
 
     // Direction 1: Hard-block dismantling ANY Signature Relic
     invDb.tables.user_pet_items[0].equipped_to_pet = null;
@@ -614,18 +657,20 @@ test('5. Đài Quay Trấn math, 0.0065% Luck immunity, Hard Pity 9,580, owned-p
     assert.equal(db.tables.users[0].linh_thach, 50000 - 1740);
     assert.equal(db.tables.users[0].signature_tickets, 30);
 
-    // 5b. 0-eligible pet block -> 0 ticket/LT/TT loss!
-    const blockedNoPet = await rollSignatureGacha(uid, { count: 10, payWith: 'tickets' });
-    assert.equal(blockedNoPet.success, false);
-    assert.equal(blockedNoPet.error, 'NO_ELIGIBLE_SIGNATURE_PET');
-    assert.equal(blockedNoPet.spent_tickets, 0);
+    // 5b. No Wishlist Pet selected yet -> WISHLIST_PET_REQUIRED block with 0 ticket/LT/TT loss!
+    const blockedNoWish = await rollSignatureGacha(uid, { count: 10, payWith: 'tickets' });
+    assert.equal(blockedNoWish.success, false);
+    assert.equal(blockedNoWish.error, 'WISHLIST_PET_REQUIRED');
+    assert.equal(blockedNoWish.spent_tickets, 0);
     assert.equal(db.tables.users[0].signature_tickets, 30);
 
-    // 5c. Add 1 eligible Kemonomimi pet + 2/3 of its relics -> only 1 missing relic left!
-    db.tables.user_pets.push({ pet_id: 2, user_id: uid, pet_type: 'hong_mong_cuu_vy_tien', pet_name: 'Hồng Mông Cửu Vĩ Tiên' });
+    // 5c. Set Wishlist Pet (Open Pool works even without owning pet; here user also owns 2/3 R5 + 1 R4 -> 1 sub-max slot left!)
+    const setWishRes = await setSignatureWishlistPet(uid, { petType: 'hong_mong_cuu_vy_tien' });
+    assert.equal(setWishRes.success, true);
     db.tables.user_pet_items.push(
-      { id: 101, user_id: uid, item_id: 'sig_weapon_hong_mong_cuu_vy_tien', item_type: 'weapon', quantity: 1, signature_stage: 1 },
-      { id: 102, user_id: uid, item_id: 'sig_gem_hong_mong_cuu_vy_tien', item_type: 'gem', quantity: 1, signature_stage: 1 },
+      { id: 101, user_id: uid, item_id: 'sig_weapon_hong_mong_cuu_vy_tien', quantity: 1, signature_stage: 1, signature_refine: 5 },
+      { id: 102, user_id: uid, item_id: 'sig_gem_hong_mong_cuu_vy_tien', quantity: 1, signature_stage: 1, signature_refine: 5 },
+      { id: 103, user_id: uid, item_id: 'sig_soul_hong_mong_cuu_vy_tien', quantity: 1, signature_stage: 1, signature_refine: 4 },
     );
 
     const hub = await getSignatureGachaHub(uid);
@@ -633,28 +678,30 @@ test('5. Đài Quay Trấn math, 0.0065% Luck immunity, Hard Pity 9,580, owned-p
     assert.equal(hub.eligible_missing_count, 1);
     assert.equal(hub.can_roll, true);
 
-    // 5d. Hard Pity at 9,580 during 10x roll: set pity = 9,577 so roll #3 hits pity 9,580 -> stops early at roll 3/10 and refunds unused tickets!
+    // 5d. Hard Pity at 9,580 during 10x roll: set pity = 9,577 so roll #3 hits pity 9,580 -> R4 -> R5 -> stops early at roll 3/10 and refunds unused tickets!
     db.tables.users[0].signature_pity = 9577;
     const rngHigh = () => 0.99; // never natural hit -> hits hard pity on roll #3!
     const roll10 = await rollSignatureGacha(uid, { count: 10, payWith: 'tickets', rng: rngHigh });
     assert.equal(roll10.success, true);
-    assert.equal(roll10.rolls_executed, 3, 'Must stop immediately on roll 3 when final missing signature relic drops');
+    assert.equal(roll10.rolls_executed, 3, 'Must stop immediately on roll 3 when Wishlist Pet reaches 3/3 R5');
     assert.equal(roll10.stopped_early, true);
     assert.equal(roll10.cuu_cuc_drops, 1);
     assert.equal(roll10.signature_pity, 0, 'Pity must reset to 0 after Cứu Cực drop');
-    assert.equal(roll10.results[2].item_id, 'sig_soul_hong_mong_cuu_vy_tien', 'Must drop the exact final missing relic with 0% dupe');
+    assert.equal(roll10.results[2].item_id, 'sig_soul_hong_mong_cuu_vy_tien', 'Must drop the exact remaining sub-R5 Wishlist relic');
+    assert.equal(roll10.results[2].from_refine, 4);
+    assert.equal(roll10.results[2].to_refine, 5);
     assert.equal(roll10.results[2].pity_triggered, true);
     const expectedRefTickets = Math.floor(((10 - 3) / 10) * 9); // 6 Vé refunded
     assert.equal(roll10.refunded_tickets, expectedRefTickets);
     assert.equal(roll10.spent_tickets, 9 - expectedRefTickets);
     assert.equal(db.tables.users[0].signature_tickets, 30 - (9 - expectedRefTickets));
 
-    // 5e. Now user owns 3/3 -> next roll MUST block BEFORE spending with 0 ticket/LT loss!
+    // 5e. Now Wishlist Pet is 3/3 R5 -> next roll MUST block BEFORE spending with 0 ticket/LT loss!
     const tktBeforeCompleteBlock = db.tables.users[0].signature_tickets;
     const ltBeforeCompleteBlock = db.tables.users[0].linh_thach;
     const blockedDone = await rollSignatureGacha(uid, { count: 1, payWith: 'lt' });
     assert.equal(blockedDone.success, false);
-    assert.equal(blockedDone.error, 'ALL_OWNED_PET_SIGNATURES_COMPLETE');
+    assert.equal(blockedDone.error, 'WISHLIST_PET_ALL_R5');
     assert.equal(blockedDone.spent_lt, 0);
     assert.equal(db.tables.users[0].signature_tickets, tktBeforeCompleteBlock);
     assert.equal(db.tables.users[0].linh_thach, ltBeforeCompleteBlock);
@@ -898,8 +945,8 @@ test('8. Fix Round 1 [CRITICAL #1 & #2]: getProfileData with evolved item + Stag
     }],
     // Simulate v_user_equipped_items BEFORE view refresh (missing signature_stage!) + user_pet_items HAVING signature_stage=3 & is_evolved=true
     user_pet_items: [
-      { id: 1, user_id: uid, item_id: 'sig_weapon_bach_de_kiem_ho_quan', item_type: 'weapon', quantity: 1, enchant_grade: 'S', is_evolved: false, signature_stage: 3, equipped_to_pet: 'bach_de_kiem_ho_quan', slot: 'weapon' },
-      { id: 2, user_id: uid, item_id: 'gem_mythic_1', item_type: 'gem', quantity: 1, enchant_grade: 'S', is_evolved: true, evolved_at: '2026-01-01T00:00:00Z', equipped_to_pet: 'bach_de_kiem_ho_quan', slot: 'gem' },
+      { id: 1, user_id: uid, item_id: 'sig_weapon_bach_de_kiem_ho_quan', quantity: 1, enchant_grade: 'S', is_evolved: false, signature_stage: 3, signature_refine: 1, equipped_to_pet: 'bach_de_kiem_ho_quan', slot: 'weapon' },
+      { id: 2, user_id: uid, item_id: 'gem_mythic_1', quantity: 1, enchant_grade: 'S', is_evolved: true, evolved_at: '2026-01-01T00:00:00Z', equipped_to_pet: 'bach_de_kiem_ho_quan', slot: 'gem' },
     ],
   });
   // Add v_user_equipped_items table WITHOUT signature_stage column to verify live fallback to user_pet_items.signature_stage!
@@ -1190,7 +1237,7 @@ test('10. Fix Round 1 [HARDENING]: signatureRelicService 23505 unique conflict f
 
   // 10a. Postgres 23505 conflict on unique_mythic falls back cleanly to standard mythic
   const baseDb = createInMemorySupabase({
-    users: [{ user_id: uid, linh_thach: 50000, red_gold_crystals: 10, signature_tickets: 20, signature_pity: 0 }],
+    users: [{ user_id: uid, linh_thach: 50000, red_gold_crystals: 10, signature_tickets: 20, signature_pity: 0, signature_wishlist_pet: 'bach_de_kiem_ho_quan', signature_fate_points: 0 }],
     user_pets: [{ pet_id: 1, user_id: uid, pet_type: 'bach_de_kiem_ho_quan', pet_name: 'Bạch Đế' }],
     user_pet_items: [],
   });
@@ -1230,7 +1277,7 @@ test('10. Fix Round 1 [HARDENING]: signatureRelicService 23505 unique conflict f
 
   // 10b. Mid-10x failure after 3 committed rolls persists pity=3 and refunds remaining 7/10 unused tickets!
   const midDb = createInMemorySupabase({
-    users: [{ user_id: uid, linh_thach: 50000, red_gold_crystals: 10, signature_tickets: 20, signature_pity: 0 }],
+    users: [{ user_id: uid, linh_thach: 50000, red_gold_crystals: 10, signature_tickets: 20, signature_pity: 0, signature_wishlist_pet: 'bach_de_kiem_ho_quan', signature_fate_points: 0 }],
     user_pets: [{ pet_id: 1, user_id: uid, pet_type: 'bach_de_kiem_ho_quan', pet_name: 'Bạch Đế' }],
     user_pet_items: [],
   });
@@ -1277,7 +1324,7 @@ test('10. Fix Round 1 [HARDENING]: signatureRelicService 23505 unique conflict f
 
   // 10c. Error from final users.update({ signature_pity }) surfaces SIGNATURE_PITY_UPDATE_FAILED
   const pityErrDb = createInMemorySupabase({
-    users: [{ user_id: uid, linh_thach: 50000, red_gold_crystals: 10, signature_tickets: 20, signature_pity: 0 }],
+    users: [{ user_id: uid, linh_thach: 50000, red_gold_crystals: 10, signature_tickets: 20, signature_pity: 0, signature_wishlist_pet: 'bach_de_kiem_ho_quan', signature_fate_points: 0 }],
     user_pets: [{ pet_id: 1, user_id: uid, pet_type: 'bach_de_kiem_ho_quan', pet_name: 'Bạch Đế' }],
     user_pet_items: [],
   });

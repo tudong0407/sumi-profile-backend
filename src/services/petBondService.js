@@ -16,7 +16,11 @@ import { getVnDateKey } from './luckAndFortuneService.js';
 import { sanitizeUserId, ensureUserInitialized, pickCleanDisplayValue } from './profileService.js';
 import { invalidateInventoryCache } from './inventoryService.js';
 import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
-import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
+import {
+  adjustUserLinhThachAtomic,
+  adjustUserRedGoldCrystalsAtomic,
+  adjustInventoryQtyAtomic,
+} from '../utils/atomicLedger.js';
 import {
   PET_BOND_INTERACT_DAILY_MAX,
   PET_BOND_INTERACT_POINTS,
@@ -84,6 +88,10 @@ const memBondStore = {
   inventory: new Map(), // userId -> { item_id: qty }
   chatHistory: new Map(), // `${userId}:${petId}` -> [{ role, content, mode, created_at }]
 };
+
+export function __setSupabaseMockForPetBond(mockClient) {
+  supabase = mockClient === undefined ? _supabase : mockClient;
+}
 
 export function __resetPetBondTestStore(seedUsers = null) {
   supabase = seedUsers !== null ? null : _supabase;
@@ -464,9 +472,13 @@ export async function rollPetCompanionReward({
     }
   }
   if (ttGained > 0 && userRow) {
-    await persistUserPatch(cleanId, userRow, {
-      red_gold_crystals: Number(userRow.red_gold_crystals || 0) + ttGained,
-    });
+    if (supabase) {
+      const ttRes = await adjustUserRedGoldCrystalsAtomic(cleanId, ttGained, { client: supabase });
+      if (!ttRes.ok) throw new Error(`Adjust user TT failed: ${ttRes.error || 'UNKNOWN'}`);
+      if (ttRes.newBalance !== null) userRow.red_gold_crystals = ttRes.newBalance;
+    } else {
+      userRow.red_gold_crystals = Number(userRow.red_gold_crystals || 0) + ttGained;
+    }
   }
   if (absStoneGained > 0) {
     await grantInventoryItem(cleanId, 'enchant_stone_absolute', absStoneGained, 'consumable');
@@ -963,11 +975,30 @@ export async function giftToPet(userId, rawGiftItemId, rawQuantity = 1, opts = {
     };
 
     const giftInvCat = (gift.item_id.startsWith('pill_') || gift.item_id === 'pet_bond_card') ? 'consumable' : 'material';
+    let ttDeducted = false;
     // Trừ vật phẩm/tiền tệ tương ứng; nếu ghi Thiện Cảm thất bại sẽ hoàn lại ngay lập tức
     if (gift.storage === 'user_farm_essence') {
       await persistUserPatch(cleanId, user, { farm_essence: Math.max(0, ownedQty - actualQty) });
     } else if (gift.storage === 'user_tt') {
-      await persistUserPatch(cleanId, user, { red_gold_crystals: Math.max(0, ownedQty - actualQty) });
+      if (supabase) {
+        const ttRes = await adjustUserRedGoldCrystalsAtomic(cleanId, -actualQty, { client: supabase });
+        if (!ttRes.ok) {
+          if (ttRes.error === 'INSUFFICIENT_CRYSTALS') {
+            return {
+              success: false,
+              status: 200,
+              error: 'INSUFFICIENT_ITEM',
+              message: `${uiEm('ui_cross')} Bạn hiện có **${Number(ttRes.newBalance ?? 0).toLocaleString('vi-VN')}× ${gift.name}**, không đủ **${actualQty}×** để tặng!`,
+            };
+          }
+          throw new Error(`Adjust user TT failed: ${ttRes.error || 'UNKNOWN'}`);
+        }
+        ttDeducted = true;
+        if (ttRes.newBalance !== null) user.red_gold_crystals = ttRes.newBalance;
+      } else {
+        user.red_gold_crystals = Math.max(0, ownedQty - actualQty);
+        ttDeducted = true;
+      }
     } else {
       await grantInventoryItem(cleanId, gift.item_id, -actualQty, giftInvCat);
       inventory[gift.item_id] = Math.max(0, ownedQty - actualQty);
@@ -979,8 +1010,12 @@ export async function giftToPet(userId, rawGiftItemId, rawQuantity = 1, opts = {
     } catch (petUpdateErr) {
       if (gift.storage === 'user_farm_essence') {
         await persistUserPatch(cleanId, user, { farm_essence: ownedQty }).catch(() => {});
-      } else if (gift.storage === 'user_tt') {
-        await persistUserPatch(cleanId, user, { red_gold_crystals: ownedQty }).catch(() => {});
+      } else if (gift.storage === 'user_tt' && ttDeducted) {
+        if (supabase) {
+          await adjustUserRedGoldCrystalsAtomic(cleanId, actualQty, { client: supabase }).catch(() => {});
+        } else {
+          user.red_gold_crystals = ownedQty;
+        }
       } else {
         await grantInventoryItem(cleanId, gift.item_id, actualQty, giftInvCat).catch(() => {});
         inventory[gift.item_id] = ownedQty;
