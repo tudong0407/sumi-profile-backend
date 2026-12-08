@@ -53,16 +53,29 @@ function renderEquipmentRowsHtml(equipment = []) {
     }
     const iconHtml = eq.iconTag ? stripDiscordTagsToHtml(eq.iconTag) + ' ' : '';
     const gradeHtml = eq.grade ? `<span class="grade-pill">Bậc ${escapeHtml(String(eq.grade).toUpperCase())}</span>` : '';
+    const isSig = Boolean(eq.isSignature);
+    const sigStage = isSig ? Math.max(1, Math.min(3, Number(eq.sigStage || 1))) : 0;
+    const sigRowCls = isSig ? ` equip-sig equip-sig-s${sigStage}` : '';
+    const sigPillHtml = isSig
+      ? `<span class="sig-pill sig-s${sigStage}">${escapeHtml(eq.sigBadge || `Cứu Cực • Dạng ${sigStage}`)}</span>`
+      : '';
+    const hasExtraLayer = Boolean(eq.evoHaxName || eq.sigUltName || eq.sigGenesisName);
     const haxHead = eq.haxName
-      ? `<div class="equip-hax-title"><span class="hax-tag">[${eq.evoHaxName ? `Nội Tại Gốc: ${escapeHtml(eq.haxName)}` : escapeHtml(eq.haxName)}]</span></div>`
+      ? `<div class="equip-hax-title"><span class="hax-tag">[${hasExtraLayer ? `Nội Tại Gốc: ${escapeHtml(eq.haxName)}` : escapeHtml(eq.haxName)}]</span></div>`
       : '';
     const haxDesc = eq.haxDesc ? escapeHtml(eq.haxDesc) : 'Cộng chỉ số nền';
     const evoHaxBlock = eq.evoHaxName
       ? `<div class="equip-hax equip-evo-hax" style="margin-top:6px;padding-top:6px;border-top:1px dashed rgba(244,114,182,.35)"><div class="equip-hax-title"><span class="hax-tag" style="color:#fda4af">[Ultimate Chân Thần: ${escapeHtml(eq.evoHaxName)}]</span></div>${eq.evoHaxDesc ? `<div class="equip-hax-desc">${escapeHtml(eq.evoHaxDesc)}</div>` : ''}</div>`
       : '';
-    return `<div class="equip-row">
-      <div class="equip-head"><span class="slot-pill ${slotCls}">${slotLabel}</span><span class="equip-name">${iconHtml}${escapeHtml(eq.name)}</span>${gradeHtml}</div>
-      <div class="equip-hax">${haxHead}<div class="equip-hax-desc">${haxDesc}</div></div>${evoHaxBlock}
+    const sigUltBlock = eq.sigUltName
+      ? `<div class="equip-hax equip-sig-ult"><div class="equip-hax-title"><span class="hax-tag sig-ult-tag">[Tuyệt Kỹ Trấn Bảo (Dạng ${sigStage || 2}): ${escapeHtml(eq.sigUltName)}]</span></div>${eq.sigUltDesc ? `<div class="equip-hax-desc">${escapeHtml(eq.sigUltDesc)}</div>` : ''}</div>`
+      : '';
+    const sigGenBlock = eq.sigGenesisName
+      ? `<div class="equip-hax equip-sig-gen"><div class="equip-hax-title"><span class="hax-tag sig-gen-tag">[Thần Kỹ Sáng Thế (Dạng 3): ${escapeHtml(eq.sigGenesisName)}]</span></div>${eq.sigGenesisDesc ? `<div class="equip-hax-desc">${escapeHtml(eq.sigGenesisDesc)}</div>` : ''}</div>`
+      : '';
+    return `<div class="equip-row${sigRowCls}">
+      <div class="equip-head"><span class="slot-pill ${slotCls}">${slotLabel}</span><span class="equip-name">${iconHtml}${escapeHtml(eq.name)}</span>${gradeHtml}${sigPillHtml}</div>
+      <div class="equip-hax">${haxHead}<div class="equip-hax-desc">${haxDesc}</div></div>${evoHaxBlock}${sigUltBlock}${sigGenBlock}
     </div>`;
   }).join('');
   return `<div class="section-card equip-section-card"><div class="section-label equip-sec-label">⚔️ Pháp Bảo &amp; HAX Trang Bị</div><div class="equip-list">${rowsHtml}</div></div>`;
@@ -112,6 +125,25 @@ function renderUnitCardHtml(u, sideCls) {
   const ultHtml = u.ultimate?.name
     ? `<div class="section-card" style="border-color:rgba(244,63,94,.45)"><div class="section-label" style="color:#fda4af">🔥 Skill Ultimate Chân Thần${u.ultimate.triggerCount > 0 ? ` (Đã kích ${u.ultimate.triggerCount} lần)` : ''}</div><div class="hax-body"><div class="hax-title"><strong>${escapeHtml(u.ultimate.name)}</strong></div>${u.ultimate.desc ? `<div class="hax-desc">${escapeHtml(u.ultimate.desc)}</div>` : ''}</div></div>`
     : '';
+  const genesisHtml = u.genesisSkill?.name
+    ? `<div class="section-card genesis-card"><div class="section-label" style="color:#fde047">🌌 Thần Kỹ Sáng Thế (Hồn Nguyên)</div><div class="hax-body"><div class="hax-title" style="color:#fef08a"><strong>${escapeHtml(u.genesisSkill.name)}</strong></div>${u.genesisSkill.desc ? `<div class="hax-desc">${escapeHtml(u.genesisSkill.desc)}</div>` : ''}</div></div>`
+    : '';
+  const phapTuongHtml = (() => {
+    const pt = u.phapTuong;
+    if (!pt) return '';
+    if (!pt.active) {
+      return `<div class="section-card phaptuong-card"><div class="section-label" style="color:#67e8f9">☯️ Pháp Tướng</div><div class="muted">Chưa thức tỉnh Pháp Tướng</div></div>`;
+    }
+    const ptIcon = pt.iconTag ? `${stripDiscordTagsToHtml(pt.iconTag)} ` : '';
+    const ptCls = pt.isThaiSo ? 'phaptuong-card phaptuong-thaiso' : 'phaptuong-card';
+    const ptLabel = pt.isThaiSo
+      ? `☯️ Thái Sơ Pháp Tướng (Hợp Nhất 3/3) • ${Number(pt.powerPct || 300)}%`
+      : `☯️ Pháp Tướng Thức Tỉnh • ${Number(pt.powerPct || 100)}%`;
+    const branchesHtml = Array.isArray(pt.branches) && pt.branches.length
+      ? `<div class="pt-branch-list">${pt.branches.map((br) => `<div class="pt-branch-item">• <strong>${escapeHtml(br.name)} (${escapeHtml(br.scaleLabel)}):</strong> ${escapeHtml(br.desc)}</div>`).join('')}</div>`
+      : '';
+    return `<div class="section-card ${ptCls}"><div class="section-label" style="color:${pt.isThaiSo ? '#fef08a' : '#67e8f9'}">${ptLabel}</div><div class="hax-body"><div class="hax-title" style="color:${pt.isThaiSo ? '#fef9c3' : '#bae6fd'}">${ptIcon}<strong>${escapeHtml(pt.title || 'Pháp Tướng')}</strong></div>${branchesHtml}</div></div>`;
+  })();
   const domainHtml = u.showDomain !== false ? renderDomainCardHtml(u.domain) : '';
   return `<div class="unit-block ${sideCls}">
     <div class="unit-head">
@@ -127,6 +159,8 @@ function renderUnitCardHtml(u, sideCls) {
     </div>
     ${petHaxHtml}
     ${ultHtml}
+    ${genesisHtml}
+    ${phapTuongHtml}
     ${u.setBonus?.active ? `<div class="section-card" style="border-color:rgba(250,204,21,.45);color:#fde68a">✨ <strong>Buff SET:</strong> ${escapeHtml(u.setBonus.badgeText)}</div>` : ''}
     ${domainHtml}
     ${renderEquipmentRowsHtml(u.equipment)}
@@ -506,6 +540,49 @@ export function renderInteractiveBattleLogPage({
     }
     .section-card.domain-card { border-color: rgba(168, 85, 247, 0.36); }
     .section-card.hax-card { border-color: rgba(236, 72, 153, 0.3); }
+    .section-card.genesis-card {
+      background: linear-gradient(135deg, rgba(127, 29, 29, 0.38), rgba(120, 53, 15, 0.30) 55%, rgba(76, 5, 25, 0.42));
+      border-color: rgba(251, 191, 36, 0.62);
+      box-shadow: 0 0 12px rgba(245, 158, 11, 0.14);
+    }
+    .section-card.phaptuong-card {
+      background: linear-gradient(135deg, rgba(14, 116, 144, 0.20), rgba(49, 46, 129, 0.24));
+      border-color: rgba(103, 232, 249, 0.44);
+    }
+    .section-card.phaptuong-thaiso {
+      background: linear-gradient(135deg, rgba(109, 40, 217, 0.36), rgba(190, 24, 93, 0.28) 45%, rgba(14, 116, 144, 0.34));
+      border-color: rgba(254, 240, 138, 0.72);
+      box-shadow: 0 0 14px rgba(103, 232, 249, 0.22);
+    }
+    .pt-branch-list { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+    .pt-branch-item { font-size: 0.81rem; color: #e2e8f0; line-height: 1.46; }
+    .equip-row.equip-sig-s1 {
+      background: linear-gradient(135deg, rgba(153, 27, 27, 0.24), rgba(180, 83, 9, 0.18));
+      border-color: rgba(251, 191, 36, 0.55);
+    }
+    .equip-row.equip-sig-s2 {
+      background: linear-gradient(135deg, rgba(109, 40, 217, 0.26), rgba(190, 24, 93, 0.22) 55%, rgba(180, 83, 9, 0.18));
+      border-color: rgba(244, 114, 182, 0.65);
+    }
+    .equip-row.equip-sig-s3 {
+      background: linear-gradient(135deg, rgba(109, 40, 217, 0.32), rgba(190, 24, 93, 0.26) 40%, rgba(14, 116, 144, 0.26) 75%, rgba(202, 138, 4, 0.24));
+      border-color: rgba(254, 249, 195, 0.78);
+      box-shadow: 0 0 12px rgba(103, 232, 249, 0.22);
+    }
+    .sig-pill {
+      font-size: 0.71rem;
+      font-weight: 800;
+      padding: 1px 7px;
+      border-radius: 6px;
+      border: 1px solid rgba(251, 191, 36, 0.65);
+    }
+    .sig-pill.sig-s1 { background: linear-gradient(135deg, rgba(153, 27, 27, 0.85), rgba(180, 83, 9, 0.80)); color: #fef3c7; border-color: rgba(253, 224, 71, 0.82); }
+    .sig-pill.sig-s2 { background: linear-gradient(135deg, rgba(109, 40, 217, 0.86), rgba(190, 24, 93, 0.82)); color: #fef08a; border-color: rgba(244, 114, 182, 0.88); }
+    .sig-pill.sig-s3 { background: linear-gradient(135deg, rgba(109, 40, 217, 0.90), rgba(190, 24, 93, 0.84) 40%, rgba(14, 116, 144, 0.84) 75%, rgba(202, 138, 4, 0.88)); color: #fef9c3; border-color: rgba(254, 249, 195, 0.94); }
+    .equip-sig-ult { margin-top: 6px; padding-top: 6px; border-top: 1px dashed rgba(244, 114, 182, 0.42); }
+    .equip-sig-gen { margin-top: 6px; padding-top: 6px; border-top: 1px dashed rgba(103, 232, 249, 0.45); }
+    .sig-ult-tag { background: rgba(190, 24, 93, 0.26); border-color: rgba(244, 114, 182, 0.55); color: #fbcfe8; }
+    .sig-gen-tag { background: rgba(14, 116, 144, 0.28); border-color: rgba(254, 240, 138, 0.62); color: #fef08a; }
     .section-label {
       font-size: 0.74rem;
       font-weight: 800;
@@ -1005,6 +1082,49 @@ export function renderPreBattleLoadoutPage({
     }
     .section-card.domain-card { border-color: rgba(168, 85, 247, 0.36); }
     .section-card.hax-card { border-color: rgba(236, 72, 153, 0.3); }
+    .section-card.genesis-card {
+      background: linear-gradient(135deg, rgba(127, 29, 29, 0.38), rgba(120, 53, 15, 0.30) 55%, rgba(76, 5, 25, 0.42));
+      border-color: rgba(251, 191, 36, 0.62);
+      box-shadow: 0 0 12px rgba(245, 158, 11, 0.14);
+    }
+    .section-card.phaptuong-card {
+      background: linear-gradient(135deg, rgba(14, 116, 144, 0.20), rgba(49, 46, 129, 0.24));
+      border-color: rgba(103, 232, 249, 0.44);
+    }
+    .section-card.phaptuong-thaiso {
+      background: linear-gradient(135deg, rgba(109, 40, 217, 0.36), rgba(190, 24, 93, 0.28) 45%, rgba(14, 116, 144, 0.34));
+      border-color: rgba(254, 240, 138, 0.72);
+      box-shadow: 0 0 14px rgba(103, 232, 249, 0.22);
+    }
+    .pt-branch-list { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+    .pt-branch-item { font-size: 0.81rem; color: #e2e8f0; line-height: 1.46; }
+    .equip-row.equip-sig-s1 {
+      background: linear-gradient(135deg, rgba(153, 27, 27, 0.24), rgba(180, 83, 9, 0.18));
+      border-color: rgba(251, 191, 36, 0.55);
+    }
+    .equip-row.equip-sig-s2 {
+      background: linear-gradient(135deg, rgba(109, 40, 217, 0.26), rgba(190, 24, 93, 0.22) 55%, rgba(180, 83, 9, 0.18));
+      border-color: rgba(244, 114, 182, 0.65);
+    }
+    .equip-row.equip-sig-s3 {
+      background: linear-gradient(135deg, rgba(109, 40, 217, 0.32), rgba(190, 24, 93, 0.26) 40%, rgba(14, 116, 144, 0.26) 75%, rgba(202, 138, 4, 0.24));
+      border-color: rgba(254, 249, 195, 0.78);
+      box-shadow: 0 0 12px rgba(103, 232, 249, 0.22);
+    }
+    .sig-pill {
+      font-size: 0.71rem;
+      font-weight: 800;
+      padding: 1px 7px;
+      border-radius: 6px;
+      border: 1px solid rgba(251, 191, 36, 0.65);
+    }
+    .sig-pill.sig-s1 { background: linear-gradient(135deg, rgba(153, 27, 27, 0.85), rgba(180, 83, 9, 0.80)); color: #fef3c7; border-color: rgba(253, 224, 71, 0.82); }
+    .sig-pill.sig-s2 { background: linear-gradient(135deg, rgba(109, 40, 217, 0.86), rgba(190, 24, 93, 0.82)); color: #fef08a; border-color: rgba(244, 114, 182, 0.88); }
+    .sig-pill.sig-s3 { background: linear-gradient(135deg, rgba(109, 40, 217, 0.90), rgba(190, 24, 93, 0.84) 40%, rgba(14, 116, 144, 0.84) 75%, rgba(202, 138, 4, 0.88)); color: #fef9c3; border-color: rgba(254, 249, 195, 0.94); }
+    .equip-sig-ult { margin-top: 6px; padding-top: 6px; border-top: 1px dashed rgba(244, 114, 182, 0.42); }
+    .equip-sig-gen { margin-top: 6px; padding-top: 6px; border-top: 1px dashed rgba(103, 232, 249, 0.45); }
+    .sig-ult-tag { background: rgba(190, 24, 93, 0.26); border-color: rgba(244, 114, 182, 0.55); color: #fbcfe8; }
+    .sig-gen-tag { background: rgba(14, 116, 144, 0.28); border-color: rgba(254, 240, 138, 0.62); color: #fef08a; }
     .section-label { font-size: 0.74rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; color: #cbd5e1; margin-bottom: 5px; }
     .hax-body { font-size: 0.85rem; color: #f8fafc; line-height: 1.5; }
     .hax-title { color: #fde68a; margin-bottom: 3px; }

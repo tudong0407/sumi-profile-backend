@@ -659,6 +659,8 @@ test('7. Unified V25_CHANGELOG gift bundle (4,000 LT + 15 TT + 1/2/1 Reset Cards
   assert.ok(fullSql.includes('CREATE TABLE IF NOT EXISTS public.user_pet_phap_tuong'));
   assert.ok(fullSql.includes('CREATE TABLE IF NOT EXISTS public.user_linh_nguyen_ledger'));
   assert.ok(fullSql.includes('CREATE TABLE IF NOT EXISTS public.v25_early_ack_delta_grants'));
+  assert.ok(fullSql.includes('GRANT ALL PRIVILEGES ON TABLE public.user_pet_phap_tuong'));
+  assert.ok(fullSql.includes('user_linh_nguyen_ledger_id_seq'));
   for (const uid of EARLY_V25_ACK_USER_IDS) {
     assert.ok(fullSql.includes(uid), `Migration SQL missing early-ack user ${uid}`);
   }
@@ -1028,4 +1030,116 @@ test('13. Fix Round 1 [HIGH #6]: Kim b2 critRateScalePct applies ONCE (never squ
   const atkRes = triggerAttackPhase(actor, target, 2000, () => 0.43, { multiplier: 1, isTrueDamage: false });
   assert.ok(Math.abs(atkRes.effectiveCritRate - 0.42) < 1e-6, `haxEngine must NOT square critRateScalePct (expected 0.42, got ${atkRes.effectiveCritRate})`);
   assert.equal(atkRes.isCrit, false, 'Roll 0.43 must NOT crit when single-scaled critRate is 0.42 (would falsely crit if squared to 0.441!)');
+});
+
+test('14. Web Battle Log & Pre-Battle Loadout render Hồn Nguyên Genesis, Pháp Tướng & Cứu Cực Stage/Refine/Ultimate/Genesis', async () => {
+  const { renderPreBattleLoadoutHtml } = await import('../../src/services/battleEngine/battleService.js');
+  const { renderTeamBattleLogHtml, cacheTeamBattle } = await import('../../src/services/battleEngine/teamBattleService.js');
+  const fuyumiWeapon = cat.EQUIPMENT_BY_ID.sig_weapon_cuu_vi_hong_ho;
+
+  const mockBattle = {
+    battleId: 'test_web_v25_rich',
+    initialHp: { attacker: 900000, defender: 200000 },
+    finalHp: { attacker: 900000, defender: 0 },
+    combatants: {
+      attacker: {
+        id: cat.FUYUMI_USER_ID,
+        name: 'Fuyumi',
+        petName: '« Hồng - Nguyên Sơ Thánh Nữ »',
+        petType: 'cuu_vi_hong_ho',
+        petRarity: 'Tối Thượng Hồn Nguyên',
+        element: 'Hỗn Độn',
+        level: 100,
+        star: 10,
+        isEvolved: true,
+        isHonNguyen: true,
+        atk: 2400000,
+        def: 2400000,
+        spd: 2300000,
+        maxHp: 900000,
+        phapTuong: { element: 'Hỗn Độn', tier_key: 'hon_nguyen', branch_key: 'b1', is_thai_so: true, power_pct: 400 },
+        equipment: {
+          weapon: {
+            ...fuyumiWeapon,
+            enchant_grade: 'S',
+            signature_stage: 3,
+            signature_effective_stage: 3,
+            signature_refine: 5,
+            signature_off_owner: false,
+          },
+          gem: null,
+          soul: null,
+        },
+        domainLoadout: {},
+        hax: {},
+      },
+      defender: {
+        id: '2',
+        name: 'Dummy',
+        petName: 'Hóa Thạch Nham Nham Thú',
+        petType: 'hoa_thach_nham_nham',
+        petRarity: 'Phàm Phẩm',
+        element: 'Thổ',
+        level: 10,
+        star: 1,
+        atk: 500,
+        def: 500,
+        spd: 100,
+        maxHp: 200000,
+        equipment: {},
+        domainLoadout: {},
+        hax: {},
+      },
+    },
+    domainSummary: { attacker: null, defender: null },
+    untruncatedLogLines: ['**Diễn Biến**'],
+  };
+
+  const preHtml = renderPreBattleLoadoutHtml(mockBattle);
+  assert.ok(preHtml.includes('Thần Kỹ Sáng Thế (Hồn Nguyên)'), 'Web HTML must render Hồn Nguyên Genesis card');
+  assert.ok(preHtml.includes('Hồng Mông Sáng Thế'), 'Web HTML must show Fuyumi Genesis skill name');
+  assert.ok(preHtml.includes('Thái Sơ Pháp Tướng (Hợp Nhất 3/3)'), 'Web HTML must render Thái Sơ Pháp Tướng card');
+  assert.ok(preHtml.includes('400%'), 'Web HTML must show Pháp Tướng power percentage');
+  assert.ok(preHtml.includes('Hồng Mông Phá Đạo'), 'Web HTML must list active Pháp Tướng branch');
+  assert.ok(preHtml.includes('Chưa thức tỉnh Pháp Tướng'), 'Web HTML must show placeholder for unawakened defender');
+  assert.ok(preHtml.includes('Cứu Cực • Dạng 3 • R5'), 'Web HTML must show Cứu Cực stage + refine badge');
+  assert.ok(preHtml.includes('Tuyệt Kỹ Trấn Bảo (Dạng 3)'), 'Web HTML must show Signature Ultimate on Dạng 3');
+  assert.ok(preHtml.includes('Thần Kỹ Sáng Thế (Dạng 3)'), 'Web HTML must show Signature Genesis on Dạng 3');
+
+  cacheTeamBattle('test_team_web_v25_rich', {
+    battleId: 'test_team_web_v25_rich',
+    turnCount: 1,
+    winnerSide: 'A',
+    teamA: [{
+      id: cat.FUYUMI_USER_ID,
+      name: 'Fuyumi',
+      pet: { pet_type: 'cuu_vi_hong_ho', pet_name: '« Hồng - Nguyên Sơ Thánh Nữ »', rarity: 'Tối Thượng Hồn Nguyên', element: 'Hỗn Độn', level: 100, star: 10, is_evolved: true, is_hon_nguyen: true },
+      isHonNguyen: true,
+      phapTuong: { element: 'Hỗn Độn', tier_key: 'hon_nguyen', branch_key: 'b1', is_thai_so: false, power_pct: 150 },
+      equipment: { weapon: mockBattle.combatants.attacker.equipment.weapon },
+      atk: 2400000,
+      def: 2400000,
+      spd: 2300000,
+      maxHp: 900000,
+      currentHp: 900000,
+    }],
+    teamB: [{
+      id: '2',
+      name: 'Dummy',
+      pet: { pet_type: 'hoa_thach_nham_nham', pet_name: 'Hóa Thạch Nham Nham Thú', rarity: 'Phàm Phẩm', element: 'Thổ', level: 10, star: 1 },
+      equipment: {},
+      atk: 500,
+      def: 500,
+      spd: 100,
+      maxHp: 200000,
+      currentHp: 0,
+    }],
+    turnSnapshots: [{ turn: 1, isFinal: true, teamAHp: [900000], teamBHp: [0], events: [] }],
+    untruncatedLogLines: [],
+  });
+  const teamHtmlRes = await renderTeamBattleLogHtml('test_team_web_v25_rich');
+  assert.equal(teamHtmlRes.found, true);
+  assert.ok(teamHtmlRes.html.includes('Thần Kỹ Sáng Thế (Hồn Nguyên)'));
+  assert.ok(teamHtmlRes.html.includes('Pháp Tướng Thức Tỉnh • 150%'));
+  assert.ok(teamHtmlRes.html.includes('Cứu Cực • Dạng 3 • R5'));
 });

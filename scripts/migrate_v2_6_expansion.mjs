@@ -453,6 +453,24 @@ $$;`,
   items_summary TEXT NOT NULL DEFAULT '1x dungeon_reset_card, 2x team_tower_reset_card, 1x tournament_reset_card',
   granted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );`,
+
+    // 9. Idempotent PostgREST role grants (anon / authenticated / service_role) + default privileges on self-hosted PG
+    `DO $$
+DECLARE
+  v_role TEXT;
+BEGIN
+  FOREACH v_role IN ARRAY ARRAY['anon', 'authenticated', 'service_role'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = v_role) THEN
+      EXECUTE format('GRANT ALL PRIVILEGES ON TABLE public.user_pet_phap_tuong, public.user_linh_nguyen_ledger, public.v25_early_ack_delta_grants TO %I', v_role);
+      EXECUTE format('GRANT SELECT ON TABLE public.v_user_equipped_items TO %I', v_role);
+      EXECUTE format('GRANT USAGE, SELECT, UPDATE ON SEQUENCE public.user_linh_nguyen_ledger_id_seq TO %I', v_role);
+      EXECUTE format('GRANT EXECUTE ON FUNCTION public.rpc_claim_signature_drop(TEXT, TEXT, TEXT, INTEGER, INTEGER, INTEGER, INTEGER), public.rpc_adjust_user_red_gold_crystals(TEXT, BIGINT), public.rpc_adjust_user_signature_tickets(TEXT, BIGINT) TO %I', v_role);
+      EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO %I', v_role);
+      EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO %I', v_role);
+    END IF;
+  END LOOP;
+END
+$$;`,
   ];
 }
 

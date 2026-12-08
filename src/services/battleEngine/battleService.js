@@ -14,8 +14,16 @@ import {
   FUYUMI_SUPREME_EVOLUTION,
   ALL_EQUIP_EVOLUTIONS,
   upgradeHonNguyenUltimateDef,
+  isSignatureRelicItem,
+  normalizeSignatureStage,
+  normalizeSignatureRefine,
+  getSignatureRelicUltimateForStage,
+  getSignatureRelicGenesisForStage,
+  computePhapTuongEffects,
+  getPhapTuongIconMeta,
+  resolvePetLinhNguyenTierKey,
 } from '../../data/catalog.js';
-import { em, tierEmoji, petEmoji, itemEmoji, domainEmoji, domainElementEmoji, senseEmoji, realmEmojiById, uiEm } from '../../config/emojiHelper.js';
+import { em, tierEmoji, petEmoji, itemEmoji, domainEmoji, domainElementEmoji, senseEmoji, realmEmojiById, phapTuongEmoji, uiEm } from '../../config/emojiHelper.js';
 import { initDomainBattleState, processTurnDomainPhase, computeEffectiveDomainEnergy } from './domainEngine.js';
 import { getCombatantV13HaxList } from './v13HaxRegistry.js';
 import { supabase as _supabase } from '../../config/supabase.js';
@@ -78,6 +86,7 @@ import {
 } from './haxEngine.js';
 import {
   getTierRank,
+  getGenesisSkillMeta,
   getLaw2OffensiveSuppression,
   guardGenesisIncomingHpChange,
   resetTurnGenesisBudgets,
@@ -470,38 +479,107 @@ function resolveCombatantDomainMeta(c, domSummarySide = null) {
   };
 }
 
+export function buildStructuredPhapTuongForWeb(rawPt, rawFx = null, element = 'Thổ', petForTier = null, isBoss = false) {
+  const ptObj = rawPt && typeof rawPt === 'object' ? rawPt : null;
+  const fx = (rawFx && rawFx.active)
+    ? rawFx
+    : (ptObj
+      ? computePhapTuongEffects({
+          ...ptObj,
+          element: ptObj.element || element,
+          tier_key: ptObj.tier_key || resolvePetLinhNguyenTierKey(petForTier || {}),
+        })
+      : null);
+  if (!fx || !fx.active) {
+    return isBoss ? null : { active: false };
+  }
+  const elName = ptObj?.element || element || 'Thổ';
+  const branchKey = ptObj?.branch_key || fx.activeBranches?.[0]?.branch_key || 'b1';
+  const iconMeta = getPhapTuongIconMeta({
+    element: elName,
+    tierKey: fx.tierKey || ptObj?.tier_key || 'common',
+    branchKey,
+    isThaiSo: Boolean(fx.isThaiSo),
+  });
+  return {
+    active: true,
+    isThaiSo: Boolean(fx.isThaiSo),
+    powerPct: Number(fx.powerPct || 100),
+    iconTag: phapTuongEmoji(iconMeta?.emoji_key || '', elName, ''),
+    title: iconMeta?.name_vi || (fx.isThaiSo ? `Thái Sơ Pháp Tướng • ${elName}` : `Pháp Tướng • ${elName}`),
+    branches: (fx.activeBranches || []).map((br) => ({
+      name: br.name_vi,
+      scaleLabel: `+${Number((Number(br.effective_scale_pct || 0) * 100).toFixed(2))}%`,
+      desc: br.desc_vi || '',
+    })),
+  };
+}
+
+export function mapEquipmentItemForWeb(rawItem, slotLabel, fallbackIcon) {
+  if (!rawItem) return { slotLabel, name: '' };
+  const itemId = rawItem.item_id || '';
+  const cat = itemId ? (EQUIPMENT_BY_ID[itemId] || rawItem) : rawItem;
+  const resolvedId = itemId || cat.item_id || '';
+  const isEvo = Boolean(rawItem.is_evolved || rawItem.isEvolved);
+  const isSig = Boolean(cat.is_signature || rawItem.is_signature || isSignatureRelicItem(resolvedId));
+  const sigStoredStage = isSig ? normalizeSignatureStage(rawItem.signature_stage ?? 1) : 0;
+  const sigOffOwner = isSig && Boolean(rawItem.signature_off_owner);
+  const sigEffStage = isSig
+    ? normalizeSignatureStage(rawItem.signature_effective_stage ?? (sigOffOwner ? 1 : sigStoredStage))
+    : 0;
+  const sigRefine = isSig ? normalizeSignatureRefine(rawItem.signature_refine ?? 1) : 0;
+  const sigBadge = isSig
+    ? (sigOffOwner
+      ? `Cứu Cực • Bậc 1 • R${sigRefine} (Khác Chủ)`
+      : `Cứu Cực • Dạng ${sigEffStage} • R${sigRefine}`)
+    : '';
+  const sigUlt = isSig ? getSignatureRelicUltimateForStage(resolvedId, sigEffStage, sigOffOwner) : null;
+  const sigGen = isSig ? getSignatureRelicGenesisForStage(resolvedId, sigEffStage, sigOffOwner) : null;
+  const wEvo = !isSig && isEvo && resolvedId ? (ALL_EQUIP_EVOLUTIONS[resolvedId] || null) : null;
+  return {
+    slotLabel,
+    iconTag: itemEmoji(resolvedId, fallbackIcon, isEvo, isSig ? sigEffStage : 0),
+    name: rawItem.item_name || (wEvo ? wEvo.evolved_name : cat.item_name) || resolvedId || '',
+    grade: rawItem.enchant_grade || rawItem.enchantGrade || '',
+    haxName: cat.hax_skill || rawItem.hax_skill || '',
+    haxDesc: cat.hax_description || rawItem.hax_description || '',
+    evoHaxName: rawItem.evo_hax_skill || wEvo?.hax_skill || '',
+    evoHaxDesc: rawItem.evo_hax_description || wEvo?.hax_description || '',
+    isSignature: isSig,
+    sigStage: sigEffStage,
+    sigRefine,
+    sigOffOwner,
+    sigBadge,
+    sigUltName: sigUlt?.name || '',
+    sigUltDesc: sigUlt?.desc || '',
+    sigGenesisName: sigGen?.name || '',
+    sigGenesisDesc: sigGen?.desc || '',
+  };
+}
+
 function buildStructuredUnitForWeb(c, initHp, domSummarySide = null) {
   if (!c) return null;
   const catPet = PET_BY_TYPE[c.petType];
   const petHaxName = c.petHaxName || c.hax?.pet || catPet?.hax_skill || '';
   const petHaxDesc = c.petHaxDesc || c.hax?.petDesc || catPet?.hax_description || '';
-  const mapEquip = (rawItem, slotLabel, fallbackIcon) => {
-    if (!rawItem) return { slotLabel, name: '' };
-    const itemId = rawItem.item_id || '';
-    const cat = itemId ? (EQUIPMENT_BY_ID[itemId] || rawItem) : rawItem;
-    const isEvo = Boolean(rawItem.is_evolved || rawItem.isEvolved);
-    const sigStage = (cat.is_signature || rawItem.is_signature)
-      ? Number(rawItem.signature_effective_stage ?? rawItem.signature_stage ?? 1)
-      : 0;
-    const wEvo = isEvo && (itemId || cat.item_id) ? (ALL_EQUIP_EVOLUTIONS[itemId || cat.item_id] || null) : null;
-    return {
-      slotLabel,
-      iconTag: itemEmoji(itemId || cat.item_id, fallbackIcon, isEvo, sigStage),
-      name: rawItem.item_name || (wEvo ? wEvo.evolved_name : cat.item_name) || itemId || '',
-      grade: rawItem.enchant_grade || rawItem.enchantGrade || '',
-      haxName: cat.hax_skill || rawItem.hax_skill || '',
-      haxDesc: cat.hax_description || rawItem.hax_description || '',
-      evoHaxName: rawItem.evo_hax_skill || wEvo?.hax_skill || '',
-      evoHaxDesc: rawItem.evo_hax_description || wEvo?.hax_description || '',
-    };
-  };
+  const isHn = Boolean(c.isHonNguyen || c.is_hon_nguyen || String(c.petRarity || '').includes('Hồn Nguyên'));
+  const resolvedGenesis = c.genesisSkill || (isHn ? getGenesisSkillMeta({ ...c, isHonNguyen: true }) : null);
+  const resolvedPhapTuong = buildStructuredPhapTuongForWeb(
+    c.phapTuong || c.phap_tuong || c.pet?.phap_tuong || null,
+    c.phapTuongEffects || null,
+    c.element || catPet?.element || 'Thổ',
+    { ...(catPet || {}), is_evolved: Boolean(c.isEvolved), is_hon_nguyen: isHn },
+    Boolean(c.isBoss),
+  );
   return {
     playerName: c.name || 'Tu Sĩ',
-    petIconTag: c.petIcon || petEmoji(c.petType, em('su_pet_paw'), Boolean(c.isEvolved), Boolean(c.isHonNguyen)),
+    petIconTag: c.petIcon || petEmoji(c.petType, em('su_pet_paw'), Boolean(c.isEvolved), isHn),
     petName: c.petName || catPet?.pet_name || 'Linh Thú',
-    isHonNguyen: Boolean(c.isHonNguyen),
+    isHonNguyen: isHn,
     tierRank: Number(c.tierRank ?? getTierRank(c)),
-    genesisSkill: c.genesisSkill || null,
+    genesisSkill: resolvedGenesis,
+    phapTuong: resolvedPhapTuong,
+    setBonus: c.setBonus || null,
     metaLine: `${c.petRarity || catPet?.rarity || 'Phàm Phẩm'} • Hệ ${c.element || catPet?.element || 'Thổ'} • Lv.${c.level || 1} • ${c.star || 1}★`,
     stats: {
       atk: c.atk || 0,
@@ -514,7 +592,7 @@ function buildStructuredUnitForWeb(c, initHp, domSummarySide = null) {
       const rawUDef = c.ultimateDef
         || (c.petType === 'cuu_vi_hong_ho' ? FUYUMI_SUPREME_EVOLUTION.ultimate : null)
         || (c.isEvolved ? ALL_PET_EVOLUTIONS[c.petType]?.ultimate : null);
-      const uDef = !c.ultimateDef && c.isHonNguyen && rawUDef ? upgradeHonNguyenUltimateDef(rawUDef) : rawUDef;
+      const uDef = !c.ultimateDef && isHn && rawUDef ? upgradeHonNguyenUltimateDef(rawUDef) : rawUDef;
       return uDef && (c.isEvolved || c.petType === 'cuu_vi_hong_ho' || c.state?.ultimate?.enabled)
         ? {
             name: uDef.name,
@@ -525,9 +603,9 @@ function buildStructuredUnitForWeb(c, initHp, domSummarySide = null) {
     })(),
     domain: resolveCombatantDomainMeta(c, domSummarySide),
     equipment: [
-      mapEquip(c.equipment?.weapon, 'Vũ Khí', em('su_crossed_swords')),
-      mapEquip(c.equipment?.gem, 'Bảo Ngọc', em('su_linhthach')),
-      mapEquip(c.equipment?.soul, 'Chiến Hồn', em('su_sparkle')),
+      mapEquipmentItemForWeb(c.equipment?.weapon, 'Vũ Khí', em('su_crossed_swords')),
+      mapEquipmentItemForWeb(c.equipment?.gem, 'Bảo Ngọc', em('su_linhthach')),
+      mapEquipmentItemForWeb(c.equipment?.soul, 'Chiến Hồn', em('su_sparkle')),
     ],
   };
 }
@@ -1701,9 +1779,15 @@ export async function buildPreBattleSnapshotResult(attackerInput, defenderInput,
     petName: c.petName,
     petType: c.petType,
     isEvolved: Boolean(c.isEvolved),
+    isHonNguyen: Boolean(c.isHonNguyen),
+    tierRank: Number(c.tierRank ?? getTierRank(c)),
+    genesisSkill: c.genesisSkill || (c.isHonNguyen ? getGenesisSkillMeta(c) : null),
+    phapTuong: c.phapTuong || null,
+    phapTuongEffects: c.phapTuongEffects || null,
+    setBonus: c.setBonus || null,
     ultCount: 0,
     petRarity: c.petRarity || 'Phàm Phẩm',
-    petIcon: c.petIcon || petEmoji(c.petType, em('su_pet_paw')),
+    petIcon: c.petIcon || petEmoji(c.petType, em('su_pet_paw'), Boolean(c.isEvolved), Boolean(c.isHonNguyen)),
     element: c.element,
     level: c.level,
     star: c.star,
@@ -2453,7 +2537,10 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
     isEvolved: Boolean(c.isEvolved),
     isHonNguyen: Boolean(c.isHonNguyen),
     tierRank: Number(c.tierRank ?? getTierRank(c)),
-    genesisSkill: c.genesisSkill || null,
+    genesisSkill: c.genesisSkill || (c.isHonNguyen ? getGenesisSkillMeta(c) : null),
+    phapTuong: c.phapTuong || null,
+    phapTuongEffects: c.phapTuongEffects || null,
+    setBonus: c.setBonus || null,
     ultCount: Number(c.state?.ultimate?.triggerCount || 0),
     petRarity: c.petRarity || 'Phàm Phẩm',
     petIcon: c.petIcon || petEmoji(c.petType, em('su_pet_paw'), Boolean(c.isEvolved), Boolean(c.isHonNguyen)),

@@ -77,7 +77,11 @@ import {
   upgradeHonNguyenUltimateDef,
 } from '../../data/catalog.js';
 import { renderTeamBattleCard } from '../../canvas/teamBattleRenderer.js';
-import { withCanvasRenderSlot } from './battleService.js';
+import {
+  withCanvasRenderSlot,
+  buildStructuredPhapTuongForWeb,
+  mapEquipmentItemForWeb,
+} from './battleService.js';
 import {
   BATTLE_LOG_TTL_MS,
   getCachedTurnBuffer,
@@ -1458,6 +1462,8 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       isHonNguyen: Boolean(u.isHonNguyen),
       tierRank: Number(u.tierRank ?? getTierRank(u)),
       genesisSkill: u.genesisSkill || getGenesisSkillMeta(u) || null,
+      phapTuong: u.phapTuong || u.pet?.phap_tuong || null,
+      phapTuongEffects: u.phapTuongEffects || null,
     })),
     teamB: teamB.map((u) => ({
       id: u.id,
@@ -1488,6 +1494,8 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
       isHonNguyen: Boolean(u.isHonNguyen),
       tierRank: Number(u.tierRank ?? getTierRank(u)),
       genesisSkill: u.genesisSkill || getGenesisSkillMeta(u) || null,
+      phapTuong: u.phapTuong || u.pet?.phap_tuong || null,
+      phapTuongEffects: u.phapTuongEffects || null,
     })),
     leaderDomainA: leaderDomA
       ? {
@@ -1663,27 +1671,16 @@ function buildTeamStructuredUnits(units = [], leaderDomObj = null) {
   return (units || []).map((u, idx) => {
     const p = u.pet || {};
     const catPet = p.pet_type ? PET_BY_TYPE[p.pet_type] : null;
-    const mapEq = (rawItem, slotLabel, fallbackIcon) => {
-      if (!rawItem) return { slotLabel, name: '' };
-      const itemId = rawItem.item_id || '';
-      const cat = itemId ? (EQUIPMENT_BY_ID[itemId] || rawItem) : rawItem;
-      const isEvo = Boolean(rawItem.is_evolved || rawItem.isEvolved);
-      const sigStage = (cat.is_signature || rawItem.is_signature)
-        ? Number(rawItem.signature_effective_stage ?? rawItem.signature_stage ?? 1)
-        : 0;
-      const wEvo = isEvo && (itemId || cat.item_id) ? (ALL_EQUIP_EVOLUTIONS[itemId || cat.item_id] || null) : null;
-      return {
-        slotLabel,
-        iconTag: itemEmoji(itemId || cat.item_id, fallbackIcon, isEvo, sigStage),
-        name: rawItem.item_name || (wEvo ? wEvo.evolved_name : cat.item_name) || itemId || '',
-        grade: rawItem.enchant_grade || rawItem.enchantGrade || '',
-        haxName: cat.hax_skill || rawItem.hax_skill || '',
-        haxDesc: cat.hax_description || rawItem.hax_description || '',
-        evoHaxName: rawItem.evo_hax_skill || wEvo?.hax_skill || '',
-        evoHaxDesc: rawItem.evo_hax_description || wEvo?.hax_description || '',
-      };
-    };
     const isHn = Boolean(p.is_hon_nguyen || p.hon_nguyen_at || u.isHonNguyen || u.is_hon_nguyen || u.hon_nguyen_at);
+    const isPlainBoss = Boolean(u.isBoss && !u.teamTowerBoss && !u.tournamentBoss);
+    const resolvedGenesis = u.genesisSkill || (isHn ? getGenesisSkillMeta({ ...u, petType: p.pet_type, isHonNguyen: true }) : null);
+    const resolvedPhapTuong = buildStructuredPhapTuongForWeb(
+      u.phapTuong || u.phap_tuong || p.phap_tuong || null,
+      u.phapTuongEffects || null,
+      p.element || catPet?.element || 'Thổ',
+      { ...(catPet || {}), ...p, is_hon_nguyen: isHn },
+      isPlainBoss,
+    );
     return {
       roleBadge: (u.isBoss || u.teamTowerBoss || u.tournamentBoss) ? 'BOSS' : (idx === 0 ? `${uiEm('ui_crown_king')} Đội Trưởng` : `Thành Viên #${idx + 1}`),
       playerName: u.name || 'Tu Sĩ',
@@ -1694,7 +1691,9 @@ function buildTeamStructuredUnits(units = [], leaderDomObj = null) {
       petName: p.pet_name || catPet?.pet_name || 'Linh Thú',
       isHonNguyen: isHn,
       tierRank: Number(u.tierRank ?? getTierRank(u)),
-      genesisSkill: u.genesisSkill || getGenesisSkillMeta(u) || null,
+      genesisSkill: resolvedGenesis,
+      phapTuong: resolvedPhapTuong,
+      setBonus: u.setBonus || null,
       metaLine: `${p.rarity || catPet?.rarity || 'Phàm Phẩm'} • Hệ ${p.element || catPet?.element || 'Thổ'} • Lv.${p.level || 1} • ${p.star || 1} Sao`,
       stats: { atk: u.atk || 0, def: u.def || 0, spd: u.spd || 0, hp: u.maxHp || 0 },
       fatiguePct: Number(u.fatiguePenaltyPct || 0),
@@ -1716,12 +1715,12 @@ function buildTeamStructuredUnits(units = [], leaderDomObj = null) {
       })(),
       showDomain: idx === 0,
       domain: idx === 0 ? leaderDomain : null,
-      equipment: (u.isBoss && !u.teamTowerBoss && !u.tournamentBoss)
+      equipment: isPlainBoss
         ? []
         : [
-            mapEq(u.equipment?.weapon, 'Vũ Khí', em('su_crossed_swords')),
-            mapEq(u.equipment?.gem, 'Bảo Ngọc', em('su_linhthach')),
-            mapEq(u.equipment?.soul, 'Chiến Hồn', em('su_sparkle')),
+            mapEquipmentItemForWeb(u.equipment?.weapon, 'Vũ Khí', em('su_crossed_swords')),
+            mapEquipmentItemForWeb(u.equipment?.gem, 'Bảo Ngọc', em('su_linhthach')),
+            mapEquipmentItemForWeb(u.equipment?.soul, 'Chiến Hồn', em('su_sparkle')),
           ],
     };
   });
