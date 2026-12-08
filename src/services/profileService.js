@@ -380,7 +380,7 @@ export function getFuyumiProfileMock() {
       pet_type: 'cuu_vi_hong_ho',
       rarity: 'Tối Thượng Thần Thoại',
       element: 'Hỗn Độn',
-      hax_skill: 'Cửu Vĩ Hộ Thể (HAX Bất Tử)',
+      hax_skill: 'Cửu Vĩ Hộ Thể',
       hax_desc: 'Bất tử 3 đòn đầu, phản lại 100% sát thương gốc',
       level: 99,
       star: 10,
@@ -1049,7 +1049,11 @@ export async function getProfileData(userId, overrides = {}) {
                 : (evoMeta?.evo_image_file || catalogPet?.image_file || null)),
             ultimate: ultDef,
             display_rarity_key: resolveEntityDisplayRarityKey(catalogPet || pet, petIsEvolved, petIsHonNguyen),
-            rarity: formatRarityLabel(pet.pet_rarity || catalogPet?.rarity || 'Phàm Phẩm'),
+            rarity: petIsHonNguyen
+              ? 'Tối Thượng Hồn Nguyên'
+              : (petIsEvolved && pet.pet_type !== 'cuu_vi_hong_ho'
+                ? 'Tối Thượng Chân Thần'
+                : formatRarityLabel(pet.pet_rarity || catalogPet?.rarity || 'Phàm Phẩm')),
             element: pet.element || catalogPet?.element || 'Thổ',
             enchant_grade: petGrade,
             enchant_bonus_pct: getEnchantBonusPct(petGrade),

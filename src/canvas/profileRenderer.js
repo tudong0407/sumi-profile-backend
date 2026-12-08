@@ -725,7 +725,9 @@ export async function renderProfileCard(data, options = {}) {
     const leftTextW = petFrameX - petX - 36;
 
     // 1. Huy hiệu Độ hiếm (Rarity Badge) căn giữa ngay trên nóc Khung Pet
-    const rarityText = profile.pet.rarity || 'Thần Thoại';
+    const rarityText = petIsHonNguyen
+      ? 'Tối Thượng Hồn Nguyên'
+      : (profile.pet.rarity || 'Thần Thoại');
     let rarFontSz = 9.5;
     ctx.font = `bold ${rarFontSz}px ${FONT_FAMILY}`;
     while (rarFontSz > 8.0 && ctx.measureText(rarityText).width + 14 > petFrameW - 2) {

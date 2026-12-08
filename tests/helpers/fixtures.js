@@ -17,7 +17,7 @@ export const FIXTURE_USERS = {
       type: 'cuu_vi_hong_ho',
       rarity: 'Tối Thượng Thần Thoại',
       element: 'Hỗn Độn',
-      hax_skill: 'Cửu Vĩ Hộ Thể (HAX Bất Tử)',
+      hax_skill: 'Cửu Vĩ Hộ Thể',
       level: 99,
       star: 10,
       atk: 101069,

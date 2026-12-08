@@ -2588,7 +2588,11 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
             pet_type: activePet.pet_type,
             pet_name: activePet.pet_name || PET_BY_TYPE[activePet.pet_type]?.pet_name || activePet.pet_type,
             element: activePet.element || PET_BY_TYPE[activePet.pet_type]?.element || 'Kim',
-            rarity_key: activePet.rarity_key || PET_BY_TYPE[activePet.pet_type]?.rarity_key || 'common',
+            rarity_key: (activePet.is_hon_nguyen || activePet.hon_nguyen_at)
+              ? 'hon_nguyen'
+              : (activePet.is_evolved && activePet.pet_type !== 'cuu_vi_hong_ho'
+                ? 'evolved_supreme'
+                : (activePet.rarity_key || PET_BY_TYPE[activePet.pet_type]?.rarity_key || 'common')),
             is_unique: Boolean(activePet.is_unique),
             is_kemonomimi: Boolean(activePet.is_kemonomimi),
             level: Number(activePet.level || 1),

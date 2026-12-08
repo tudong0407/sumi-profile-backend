@@ -969,7 +969,11 @@ export async function getUserPets(userId, options = {}) {
     const petMeta = PET_BY_TYPE[p.pet_type] || {};
     const grade = normalizeEnchantGrade(p.enchant_grade || 'D');
     const elemName = p.element || petMeta.element || 'Thổ';
-    const rarityLabel = formatRarityLabel(p.pet_rarity || petMeta.rarity || 'Phàm Phẩm');
+    const rarityLabel = p.is_hon_nguyen
+      ? 'Tối Thượng Hồn Nguyên'
+      : (p.is_evolved && p.pet_type !== 'cuu_vi_hong_ho'
+        ? 'Tối Thượng Chân Thần'
+        : formatRarityLabel(p.pet_rarity || petMeta.rarity || 'Phàm Phẩm'));
     const lvl = Math.min(100, Math.max(1, Number(p.level || 1)));
     const curExp = Math.max(0, Number(p.exp || 0));
     const needExp = lvl >= 100 ? 0 : lvl * 100;
