@@ -1754,3 +1754,152 @@ test('21. [RT2-06, RT2-08] server.js wishlist route + specialShopService & petBo
     petBondSvc.__setSupabaseMockForPetBond(undefined);
   }
 });
+
+test('22. Fix Round 1 [CAS Hardening]: k>=2 10x drop skips blind pre-drop pity sync & fallback restore uses CAS predicates', async () => {
+  const wishPet = 'bach_de_kiem_ho_quan';
+
+  // 22a. Roll 1 = common, concurrent node mutates DB signature_pity=500, Roll 2 = cuu_cuc:
+  //      MUST NOT run blind pre-drop users.update; rpc_claim_signature_drop receives original persistedPity=100 -> PITY_STATE_CONFLICT, DB stays 500!
+  let blindUserPityUpdates = 0;
+  let stdInsertSeen = 0;
+  const dbRace = createStrictPgGachaMock({
+    users: [{ user_id: 'u_cas_k2', signature_tickets: 9, signature_pity: 100, signature_fate_points: 0, signature_wishlist_pet: wishPet }],
+    enableRpc: true,
+    hooks: {
+      beforeQuery: async ({ tableName, action, patch }) => {
+        if (tableName === 'users' && action === 'update' && patch && 'signature_pity' in patch) {
+          blindUserPityUpdates += 1;
+        }
+        if (tableName === 'user_pet_items' && action === 'insert') {
+          stdInsertSeen += 1;
+          if (stdInsertSeen === 1) {
+            // Concurrent node commits pity=500 between Roll 1 and Roll 2!
+            dbRace.__tables.users[0].signature_pity = 500;
+          }
+        }
+        return null;
+      },
+    },
+  });
+  // Roll 1: tier=0.9 (common), grade=0.9 (D), pick=0.1 -> commits Roll 1, concurrent node sets DB pity=500
+  // Roll 2: tier=0.00001 (cuu_cuc), grade=0.01 (S), branch=0.1 (wishlist), pick=0.0 -> calls RPC with expectedPity=100 -> PITY_STATE_CONFLICT!
+  const seqRace = [0.9, 0.9, 0.1, 0.00001, 0.01, 0.1, 0.0];
+  let idxRace = 0;
+  sigSvc.__setSupabaseMockForSignatureRelics(dbRace);
+  try {
+    const resRace = await sigSvc.rollSignatureGacha('u_cas_k2', {
+      count: 10,
+      payWith: 'tickets',
+      rng: () => seqRace[idxRace++] ?? 0.9,
+    });
+    assert.equal(resRace.success, false);
+    assert.match(resRace.message, /PITY_STATE_CONFLICT/);
+    assert.equal(blindUserPityUpdates, 0, 'Must NOT execute any blind pre-drop or conflict-clobbering users.update({ signature_pity })');
+    const claimCall = dbRace.__rpcCalls.find((c) => c.fnName === 'rpc_claim_signature_drop');
+    assert.ok(claimCall, 'rpc_claim_signature_drop must have been called');
+    assert.equal(claimCall.params.p_expected_pity, 100, 'RPC must receive original persistedPity=100 (NOT unsynced 101)');
+    assert.equal(claimCall.params.p_expected_fate, 0);
+    assert.equal(dbRace.__tables.users[0].signature_pity, 500, 'Concurrent node DB pity=500 must NOT be clobbered');
+    assert.equal(dbRace.__tables.user_pet_items.filter((r) => String(r.item_id).startsWith('sig_')).length, 0, 'Zero signature relic granted on conflict');
+  } finally {
+    sigSvc.__setSupabaseMockForSignatureRelics(undefined);
+  }
+
+  // 22b. Non-raced k=2 cuu_cuc drop inside 10x succeeds cleanly with ZERO pre-drop users.update and p_expected_pity=100
+  let preDropUpdatesOk = 0;
+  const dbCleanK2 = createStrictPgGachaMock({
+    users: [{ user_id: 'u_cas_ok', signature_tickets: 9, signature_pity: 100, signature_fate_points: 0, signature_wishlist_pet: wishPet }],
+    enableRpc: true,
+    hooks: {
+      beforeQuery: async ({ tableName, action, patch }) => {
+        if (tableName === 'users' && action === 'update' && patch && 'signature_pity' in patch) {
+          preDropUpdatesOk += 1;
+        }
+        return null;
+      },
+    },
+  });
+  // Roll 1: common; Roll 2: cuu_cuc wishlist; Rolls 3..10: common (final pity=8 persisted once at end of loop)
+  const seqOk = [0.9, 0.9, 0.1, 0.00001, 0.01, 0.1, 0.0];
+  let idxOk = 0;
+  sigSvc.__setSupabaseMockForSignatureRelics(dbCleanK2);
+  try {
+    const resOk = await sigSvc.rollSignatureGacha('u_cas_ok', {
+      count: 10,
+      payWith: 'tickets',
+      rng: () => seqOk[idxOk++] ?? 0.9,
+    });
+    assert.equal(resOk.success, true);
+    const claimCallOk = dbCleanK2.__rpcCalls.find((c) => c.fnName === 'rpc_claim_signature_drop');
+    assert.equal(claimCallOk.params.p_expected_pity, 100);
+    assert.equal(preDropUpdatesOk, 1, 'Only final end-of-10x pity persist (0 pre-drop blind updates!)');
+    assert.equal(dbCleanK2.__tables.users[0].signature_pity, 8);
+  } finally {
+    sigSvc.__setSupabaseMockForSignatureRelics(undefined);
+  }
+
+  // 22c. Non-RPC fallback catch (grantErr): compensating restore MUST include CAS predicates
+  //      .eq('signature_pity', nextPity).eq('signature_fate_points', nextFate) and NOT clobber concurrent writer!
+  let restoreFilters = null;
+  const dbFallbackRace = createStrictPgGachaMock({
+    users: [{ user_id: 'u_fb_cas', signature_tickets: 1, signature_pity: 9579, signature_fate_points: 0, signature_wishlist_pet: wishPet }],
+    enableRpc: false,
+    hooks: {
+      beforeQuery: async ({ tableName, action, patch, filters }) => {
+        if (tableName === 'user_pet_items' && action === 'insert') {
+          // Concurrent writer moves DB to (777, 1) right before our item insert fails!
+          dbFallbackRace.__tables.users[0].signature_pity = 777;
+          dbFallbackRace.__tables.users[0].signature_fate_points = 1;
+          return { code: '57014', message: 'Simulated grant failure under contention' };
+        }
+        if (tableName === 'users' && action === 'update' && patch?.signature_pity === 9579) {
+          restoreFilters = filters.map((f) => ({ ...f }));
+        }
+        return null;
+      },
+    },
+  });
+  sigSvc.__setSupabaseMockForSignatureRelics(dbFallbackRace);
+  try {
+    const resFb = await sigSvc.rollSignatureGacha('u_fb_cas', { count: 1, payWith: 'tickets', rng: () => 0.1 });
+    assert.equal(resFb.success, false);
+    assert.ok(restoreFilters, 'Compensating restore update must have executed');
+    assert.equal(
+      restoreFilters.some((f) => f.op === 'eq' && f.col === 'signature_pity' && f.val === 0),
+      true,
+      'Compensating restore must filter by .eq("signature_pity", nextPity)',
+    );
+    assert.equal(
+      restoreFilters.some((f) => f.op === 'eq' && f.col === 'signature_fate_points' && f.val === 0),
+      true,
+      'Compensating restore must filter by .eq("signature_fate_points", nextFate)',
+    );
+    assert.equal(dbFallbackRace.__tables.users[0].signature_pity, 777, 'CAS restore must NOT clobber concurrent writer pity=777');
+    assert.equal(dbFallbackRace.__tables.users[0].signature_fate_points, 1, 'CAS restore must NOT clobber concurrent writer fate=1');
+  } finally {
+    sigSvc.__setSupabaseMockForSignatureRelics(undefined);
+  }
+
+  // 22d. Non-RPC fallback catch without concurrent contention cleanly restores (9579, 0)
+  const dbFallbackClean = createStrictPgGachaMock({
+    users: [{ user_id: 'u_fb_ok', signature_tickets: 1, signature_pity: 9579, signature_fate_points: 0, signature_wishlist_pet: wishPet }],
+    enableRpc: false,
+    hooks: {
+      beforeQuery: async ({ tableName, action }) => {
+        if (tableName === 'user_pet_items' && action === 'insert') {
+          return { code: '57014', message: 'Simulated transient item insert failure' };
+        }
+        return null;
+      },
+    },
+  });
+  sigSvc.__setSupabaseMockForSignatureRelics(dbFallbackClean);
+  try {
+    const resFbClean = await sigSvc.rollSignatureGacha('u_fb_ok', { count: 1, payWith: 'tickets', rng: () => 0.1 });
+    assert.equal(resFbClean.success, false);
+    assert.equal(dbFallbackClean.__tables.users[0].signature_pity, 9579, 'Uncontended CAS restore recovers original pity=9579');
+    assert.equal(dbFallbackClean.__tables.users[0].signature_fate_points, 0, 'Uncontended CAS restore recovers original fate=0');
+  } finally {
+    sigSvc.__setSupabaseMockForSignatureRelics(undefined);
+  }
+});

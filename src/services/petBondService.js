@@ -1010,11 +1010,13 @@ export async function giftToPet(userId, rawGiftItemId, rawQuantity = 1, opts = {
     } catch (petUpdateErr) {
       if (gift.storage === 'user_farm_essence') {
         await persistUserPatch(cleanId, user, { farm_essence: ownedQty }).catch(() => {});
-      } else if (gift.storage === 'user_tt' && ttDeducted) {
-        if (supabase) {
-          await adjustUserRedGoldCrystalsAtomic(cleanId, actualQty, { client: supabase }).catch(() => {});
-        } else {
-          user.red_gold_crystals = ownedQty;
+      } else if (gift.storage === 'user_tt') {
+        if (ttDeducted) {
+          if (supabase) {
+            await adjustUserRedGoldCrystalsAtomic(cleanId, actualQty, { client: supabase }).catch(() => {});
+          } else {
+            user.red_gold_crystals = ownedQty;
+          }
         }
       } else {
         await grantInventoryItem(cleanId, gift.item_id, actualQty, giftInvCat).catch(() => {});

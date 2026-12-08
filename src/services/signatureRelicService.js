@@ -933,7 +933,7 @@ async function claimSignatureDropAtomic({
   try {
     return await grantOrUpgradeItemRow(cleanId, itemMeta, rolledGrade, true);
   } catch (grantErr) {
-    // Compensate pity/fate since item grant did NOT commit!
+    // Compensate pity/fate with CAS predicates so we NEVER clobber a concurrent writer!
     const { error: compErr } = await supabase
       .from('users')
       .update({
@@ -941,7 +941,9 @@ async function claimSignatureDropAtomic({
         signature_fate_points: expectedFate,
         updated_at: new Date().toISOString(),
       })
-      .eq('user_id', cleanId);
+      .eq('user_id', cleanId)
+      .eq('signature_pity', nextPity)
+      .eq('signature_fate_points', nextFate);
     if (compErr) {
       console.error('[SignatureRelicService] Compensating pity restore failed:', compErr.message);
     }
@@ -1229,23 +1231,7 @@ export async function rollSignatureGacha(userId, payload = {}) {
             nextFatePoints = 1;
           }
 
-          // Sync DB pity/fate if normal rolls ran earlier in this 10x batch so CAS expectedPity matches DB
-          if (currentPity !== persistedPity || currentFatePoints !== persistedFatePoints) {
-            const { error: syncErr } = await supabase
-              .from('users')
-              .update({
-                signature_pity: currentPity,
-                signature_fate_points: currentFatePoints,
-                updated_at: new Date().toISOString(),
-              })
-              .eq('user_id', cleanId);
-            if (syncErr) throw new Error(`Pre-drop pity sync failed: ${syncErr.message}`);
-            persistedPity = currentPity;
-            persistedFatePoints = currentFatePoints;
-            userHasPityCol = true;
-            userHasFateCol = true;
-          }
-
+          // Pass persistedPity/persistedFatePoints directly (NO blind pre-drop users.update!) so cross-node CAS stays airtight!
           const dropRes = await claimSignatureDropAtomic({
             cleanId,
             itemMeta: pickedSig,
@@ -1350,7 +1336,8 @@ export async function rollSignatureGacha(userId, payload = {}) {
         partialRefundLt = spentLt;
       } else {
         // Persist pity & fate_points for already-committed rolls, checking { error }!
-        if (currentPity !== persistedPity || currentFatePoints !== persistedFatePoints) {
+        // Skip overwriting if err.code === 'PITY_STATE_CONFLICT' so we NEVER clobber a concurrent node's state!
+        if ((currentPity !== persistedPity || currentFatePoints !== persistedFatePoints) && err?.code !== 'PITY_STATE_CONFLICT') {
           try {
             const { error: catchPityErr } = await supabase
               .from('users')
@@ -1482,7 +1469,11 @@ export async function rollSignatureGacha(userId, payload = {}) {
       `${tierEmoji('cuu_cuc')} **KẾT QUẢ ĐÀI QUAY TRẤN (${rollsExecuted}/${count} LƯỢT)**`,
       ...results.map(formatResultLine),
       ...(stoppedEarly
-        ? [`• ${uiEm('ui_sparkle')} **Pet Tâm Nguyện đã đạt 3/3 R5 MAX ở lượt ${rollsExecuted}/10** — đã dừng ngay và hoàn trả **${refundedTickets > 0 ? `+${refundedTickets} Vé` : `+${refundedLt.toLocaleString('vi-VN')} LT`}**!`]
+        ? [
+            refundedTickets > 0 || refundedLt > 0
+              ? `• ${uiEm('ui_sparkle')} **Pet Tâm Nguyện đã đạt 3/3 R5 MAX ở lượt ${rollsExecuted}/10** — đã dừng ngay và hoàn trả **${refundedTickets > 0 ? `+${refundedTickets} Vé` : `+${refundedLt.toLocaleString('vi-VN')} LT`}**!`
+              : `• ${uiEm('ui_sparkle')} **Pet Tâm Nguyện đã đạt 3/3 R5 MAX ở lượt ${rollsExecuted}/10** — đã dừng ngay!`,
+          ]
         : []),
       `• **Pity hiện tại:** \`${currentPity.toLocaleString('vi-VN')} / ${SIGNATURE_HARD_PITY.toLocaleString('vi-VN')}\` • **Ấn Định Mệnh:** \`${currentFatePoints}/1\` • **Tâm Nguyện còn lại (< R5):** **${finalPool.wishlistCandidates.length}/3**`,
     ];
