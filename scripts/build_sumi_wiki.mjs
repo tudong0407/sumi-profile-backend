@@ -161,6 +161,11 @@ function makeR2Resolver(r2Manifest, cdnBase) {
       for (const key of tries) {
         if (r2Manifest[key]) return `${cdnBase}/${r2Manifest[key]}`;
       }
+      for (const key of tries) {
+        if (fs.existsSync(path.join(ROOT, key))) {
+          return `${cdnBase}/${key.replace(/^assets\//, '')}`;
+        }
+      }
     }
     return null;
   };

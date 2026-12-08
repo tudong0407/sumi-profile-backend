@@ -35,6 +35,8 @@ import {
 } from './ga_builder_lib.mjs';
 import {
   buildUpdatesV22Command,
+  buildQuayTranV25Command,
+  buildPhapTuongV25Command,
   assertStrictBotGhostGraph,
   resolveNodeOptionsFromInventory,
 } from './deploy_v2_2_wave5_botghost.mjs';
@@ -414,8 +416,8 @@ function assertStrictSlashElements(els, label, { strictSymbols = false } = {}) {
   return els;
 }
 
-async function deployCommandViaHardenedCDP({ groupId = GA_GROUP_ID, name, elements }) {
-  const payloadJson = JSON.stringify({ kind: 'slash', name, groupId, elements });
+async function deployCommandViaHardenedCDP({ groupId = GA_GROUP_ID, name, elements, allowCreate = false }) {
+  const payloadJson = JSON.stringify({ kind: 'slash', name, groupId, elements, allowCreate });
 
   const browserFn = async (jsonStr) => {
     const cfg = JSON.parse(jsonStr);
@@ -450,7 +452,9 @@ async function deployCommandViaHardenedCDP({ groupId = GA_GROUP_ID, name, elemen
         targetIdx = Number.isNaN(Number(k)) ? k : Number(k);
       }
     }
-    if (targetIdx === null) return { ok: false, error: `Command /${cfg.name} not found in Redux` };
+    if (targetIdx === null && !cfg.allowCreate) {
+      return { ok: false, error: `Command /${cfg.name} not found in Redux` };
+    }
 
     cb.props.setBuilderMode({
       mode: 'command',
@@ -548,7 +552,7 @@ async function deployCommandViaHardenedCDP({ groupId = GA_GROUP_ID, name, elemen
     throw new Error(`UI post-save assertion failed for /${name}: ${JSON.stringify(res)}`);
   }
   const decomp = JSON.parse(LZString.decompressFromBase64(res.compressed_tree) || 'null');
-  assertStrictSlashElements(decomp, `saved:/${name}`, { strictSymbols: name === 'updates' });
+  assertStrictSlashElements(decomp, `saved:/${name}`, { strictSymbols: name === 'updates' || name === 'quaytran' || name === 'phaptuong' });
   return {
     ok: true,
     name: res.name,
@@ -566,18 +570,43 @@ export function buildReleaseBumpPlanFromInventory(inventory) {
   const resolvedUpdEls = resolveNodeOptionsFromInventory(updCmd.elements, inventory);
   assertStrictSlashElements(resolvedUpdEls, 'updates', { strictSymbols: true });
 
+  const qtCmd = buildQuayTranV25Command();
+  const resolvedQtEls = resolveNodeOptionsFromInventory(qtCmd.elements, inventory);
+  assertStrictSlashElements(resolvedQtEls, 'quaytran', { strictSymbols: true });
+
+  const ptCmd = buildPhapTuongV25Command();
+  const resolvedPtEls = resolveNodeOptionsFromInventory(ptCmd.elements, inventory);
+  assertStrictSlashElements(resolvedPtEls, 'phaptuong', { strictSymbols: true });
+
   const existingUpd = (inventory?.slash || []).find((c) => c?.name === 'updates');
+  const existingQt = (inventory?.slash || []).find((c) => c?.name === 'quaytran');
+  const existingPt = (inventory?.slash || []).find((c) => c?.name === 'phaptuong');
   const queue = [
     {
       name: 'updates',
       groupId: existingUpd?.groupId || updCmd.groupId || GA_GROUP_ID,
       elements: resolvedUpdEls,
-      reason: 'rebuild-updates-v2.5',
+      reason: 'rebuild-updates-v2.5-3pages',
+    },
+    {
+      name: 'quaytran',
+      groupId: existingQt?.groupId || qtCmd.groupId || GA_GROUP_ID,
+      elements: resolvedQtEls,
+      allowCreate: true,
+      reason: existingQt ? 'rebuild-quaytran-v2.5' : 'create-quaytran-v2.5',
+    },
+    {
+      name: 'phaptuong',
+      groupId: existingPt?.groupId || ptCmd.groupId || GA_GROUP_ID,
+      elements: resolvedPtEls,
+      allowCreate: true,
+      reason: existingPt ? 'rebuild-phaptuong-v2.5' : 'create-phaptuong-v2.5',
     },
   ];
 
+  const rebuiltSet = new Set(['updates', 'quaytran', 'phaptuong']);
   for (const item of (inventory?.slash || [])) {
-    if (!item?.compressed_tree || item.name === 'updates') continue;
+    if (!item?.compressed_tree || rebuiltSet.has(item.name)) continue;
     const rawEls = JSON.parse(LZString.decompressFromBase64(item.compressed_tree) || '[]');
     const ackPatched = patchCommandV24ToV25AckLabels(rawEls);
     let currentEls = ackPatched.elements;
@@ -702,8 +731,14 @@ async function main() {
   const updItem = (postInv.slash || []).find((c) => c?.name === 'updates');
   const updDecomp = updItem?.compressed_tree ? JSON.parse(LZString.decompressFromBase64(updItem.compressed_tree) || '[]') : [];
   const updatesHasWikiBtn = updDecomp.some((e) => e.id === 'upds_btn_wiki_0');
+  const updatesHasPage3Btn = updDecomp.some((e) => e.id === 'btn_upds_p3');
   const updVerSel = updDecomp.find((e) => e.id === 'sel_upds_ver');
   const updatesVersionChoices = updVerSel?.data?.data?.basic_options?.length || 0;
+
+  const qtItem = (postInv.slash || []).find((c) => c?.name === 'quaytran');
+  const qtDecomp = qtItem?.compressed_tree ? JSON.parse(LZString.decompressFromBase64(qtItem.compressed_tree) || '[]') : [];
+  const ptItem = (postInv.slash || []).find((c) => c?.name === 'phaptuong');
+  const ptDecomp = ptItem?.compressed_tree ? JSON.parse(LZString.decompressFromBase64(ptItem.compressed_tree) || '[]') : [];
 
   const exItem = (postInv.slash || []).find((c) => c?.name === 'exchange');
   const exDecomp = exItem?.compressed_tree ? JSON.parse(LZString.decompressFromBase64(exItem.compressed_tree) || '[]') : [];
@@ -722,7 +757,10 @@ async function main() {
     staleRefs,
     wikiButtonCount: wikiButtons.length,
     updatesHasWikiBtn,
+    updatesHasPage3Btn,
     updatesVersionChoices,
+    quaytranElementCount: qtDecomp.length,
+    phaptuongElementCount: ptDecomp.length,
     exchangeHas3Baits,
     exchangeOptChoiceCount: exOptChoices.length,
     exchangeSelectCount: exSelValues.length,
@@ -733,12 +771,15 @@ async function main() {
     staleRefs.length > 0
     || wikiButtons.length !== 7
     || !updatesHasWikiBtn
+    || !updatesHasPage3Btn
     || updatesVersionChoices !== 19
+    || qtDecomp.length < 30
+    || ptDecomp.length < 25
     || !exchangeHas3Baits
     || ccDecomp.length !== 242
   ) {
     throw new Error(
-      `Post-save verification failed: stale=${staleRefs.length}, wikiBtns=${wikiButtons.length}, updWiki=${updatesHasWikiBtn}, verChoices=${updatesVersionChoices}, exBaits=${exchangeHas3Baits}, caucaEls=${ccDecomp.length}`,
+      `Post-save verification failed: stale=${staleRefs.length}, wikiBtns=${wikiButtons.length}, updWiki=${updatesHasWikiBtn}, updP3=${updatesHasPage3Btn}, verChoices=${updatesVersionChoices}, qtEls=${qtDecomp.length}, ptEls=${ptDecomp.length}, exBaits=${exchangeHas3Baits}, caucaEls=${ccDecomp.length}`,
     );
   }
 }

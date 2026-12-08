@@ -68,8 +68,10 @@ import {
   ALL_V20_HON_NGUYEN_BY_PET,
   getHonNguyenPortraitUrl,
   isSignatureRelicItem,
+  isSignatureRelicOffOwner,
   normalizeSignatureStage,
   normalizeSignatureRefine,
+  getSignatureRelicStageStats,
   getSignatureRelicUltimateForStage,
   getSignatureRelicGenesisForStage,
 } from '../data/catalog.js';
@@ -2155,15 +2157,30 @@ function computeLivePowerScore({
     const cat = EQUIPMENT_BY_ID[rawItem.item_id] || {};
     const grade = normalizeEnchantGrade(rawItem.enchant_grade || 'D');
     const mult = rawItem.enchant_applied ? 1.0 : getEnchantMultiplier(grade);
-    const evo = rawItem.is_evolved ? (ALL_EQUIP_EVOLUTIONS[rawItem.item_id] || null) : null;
-    const wAtkMult = evo && !rawItem.evo_stats_applied ? Number(evo.stat_mult?.atk || 1) : 1;
-    const wDefMult = evo && !rawItem.evo_stats_applied ? Number(evo.stat_mult?.def || 1) : 1;
-    const wSpdMult = evo && !rawItem.evo_stats_applied ? Number(evo.stat_mult?.spd || 1) : 1;
-    const wHpMult = evo && !rawItem.evo_stats_applied ? Number(evo.stat_mult?.hp || 1) : 1;
-    const atk = Math.round(Number(rawItem.bonus_atk ?? cat.bonus_atk ?? 0) * wAtkMult * mult);
-    const def = Math.round(Number(rawItem.bonus_def ?? cat.bonus_def ?? 0) * wDefMult * mult);
-    const spd = Math.round(Number(rawItem.bonus_spd ?? cat.bonus_spd ?? 0) * wSpdMult * mult);
-    const hp = Math.round(Number(rawItem.bonus_hp ?? cat.bonus_hp ?? 0) * wHpMult * mult);
+    let atk = 0;
+    let def = 0;
+    let spd = 0;
+    let hp = 0;
+    if (cat.is_signature || rawItem.is_signature) {
+      const stage = normalizeSignatureStage(rawItem.signature_stage ?? 1);
+      const refine = normalizeSignatureRefine(rawItem.signature_refine ?? 1);
+      const isOffOwner = Boolean(activePet?.pet_type && isSignatureRelicOffOwner(rawItem.item_id, activePet.pet_type));
+      const stageStats = getSignatureRelicStageStats(cat, stage, isOffOwner, refine);
+      atk = Math.round(Number(stageStats?.bonus_atk ?? cat.bonus_atk ?? 0) * mult);
+      def = Math.round(Number(stageStats?.bonus_def ?? cat.bonus_def ?? 0) * mult);
+      spd = Math.round(Number(stageStats?.bonus_spd ?? cat.bonus_spd ?? 0) * mult);
+      hp = Math.round(Number(stageStats?.bonus_hp ?? cat.bonus_hp ?? 0) * mult);
+    } else {
+      const evo = rawItem.is_evolved ? (ALL_EQUIP_EVOLUTIONS[rawItem.item_id] || null) : null;
+      const wAtkMult = evo && !rawItem.evo_stats_applied ? Number(evo.stat_mult?.atk || 1) : 1;
+      const wDefMult = evo && !rawItem.evo_stats_applied ? Number(evo.stat_mult?.def || 1) : 1;
+      const wSpdMult = evo && !rawItem.evo_stats_applied ? Number(evo.stat_mult?.spd || 1) : 1;
+      const wHpMult = evo && !rawItem.evo_stats_applied ? Number(evo.stat_mult?.hp || 1) : 1;
+      atk = Math.round(Number(rawItem.bonus_atk ?? cat.bonus_atk ?? 0) * wAtkMult * mult);
+      def = Math.round(Number(rawItem.bonus_def ?? cat.bonus_def ?? 0) * wDefMult * mult);
+      spd = Math.round(Number(rawItem.bonus_spd ?? cat.bonus_spd ?? 0) * wSpdMult * mult);
+      hp = Math.round(Number(rawItem.bonus_hp ?? cat.bonus_hp ?? 0) * wHpMult * mult);
+    }
     bonusAtk += atk;
     bonusDef += def;
     bonusSpd += spd;

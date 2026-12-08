@@ -39,6 +39,7 @@ import {
   DIVINE_REALM_CATALOG,
   DIVINE_REALM_BY_ID,
   ALL_PET_EVOLUTIONS,
+  ALL_EQUIP_EVOLUTIONS,
   V20_WEAPON_EVOLUTIONS,
   ALL_V20_HON_NGUYEN_BY_PET,
   ALL_CONSUMABLE_BY_ID,
@@ -944,7 +945,7 @@ export function computeEligibleItemScore(row, targetPetType = null) {
       ownerBonus = 100_000 + (stage * 10_000) + (refine * 2_000);
     }
   } else if (row?.is_evolved) {
-    const wEvo = V20_WEAPON_EVOLUTIONS?.[row.item_id] || null;
+    const wEvo = ALL_EQUIP_EVOLUTIONS?.[row.item_id] || V20_WEAPON_EVOLUTIONS?.[row.item_id] || null;
     if (wEvo?.stat_mult) {
       atk = Math.round(atk * Number(wEvo.stat_mult.atk || 1));
       def = Math.round(def * Number(wEvo.stat_mult.def || 1));

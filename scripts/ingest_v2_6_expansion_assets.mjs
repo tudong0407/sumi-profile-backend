@@ -213,6 +213,10 @@ function scanSourceFiles(sourceDir, { overrideDir = null } = {}) {
   const tap13Dir = path.join(sourceDir, 'SuMi_Ver_2_5_Expansion_Tap_1_3');
   const tap45Dir = path.join(sourceDir, 'SuMi_Ver_2_5_Expansion_Tap_4_5');
   if (fs.existsSync(tap13Dir) || fs.existsSync(tap45Dir)) {
+    const topAssetsDir = path.join(sourceDir, 'assets');
+    if (fs.existsSync(topAssetsDir)) {
+      walkFilteredDir(topAssetsDir, map, { packLabel: 'top_assets', overwrite: false, skipIgnoredDirs: false });
+    }
     if (fs.existsSync(tap13Dir)) {
       walkFilteredDir(path.join(tap13Dir, 'assets'), map, { packLabel: 'Tap_1_3', overwrite: false, skipIgnoredDirs: false });
       walkFilteredDir(path.join(tap13Dir, 'png'), map, { packLabel: 'Tap_1_3', overwrite: false, skipIgnoredDirs: false });

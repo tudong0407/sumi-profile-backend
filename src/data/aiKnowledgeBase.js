@@ -82,13 +82,13 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
     '[CẢNH GIỚI, LEVEL & WIKI] (/profile, /rank, /exp, /doiqua, /top, /info, /frames, /wiki, /updates):',
     '• 7 Đại Cảnh Giới từ Lv.1→Lv.100 mở dần 1→5 Slot Role; công thức EXP 78*(Lv^1.45) (max 500k), Chat 23–35 EXP/45s, Voice 85–135 EXP/5p.',
     '• /doiqua đổi 1.000 EXP lấy 100 LT (cho phép tụt cấp tới tối thiểu Lv.1). 8 mốc Level Roles: Lv.5 Ảnh/File, Lv.10 Stream, Lv.20 Emoji Nitro & Gia Tộc, Lv.35 Embed, Lv.45 Sticker & Lò #2, Lv.60 Voice Msg, Lv.80 Soundboard, Lv.100 External Sounds.',
-    '• Web Wiki chính thức: https://wiki.thodong.com/ (Ver 2.5: Codex, /guides/, /glossary/, /commands/ 70 lệnh + @Nhiễm Nhiễm, /quanli/, /cauca/, /me/ OAuth2 chỉ đọc; /updates v2.5 +2.000 LT). Tiểu thư Fuyumi là chủ nhân tối cao sở hữu Cửu Vĩ Hồng Hồ (Hồng Mông Đế Nữ).',
+    '• Web Wiki chính thức: https://wiki.thodong.com/ (Ver 2.5: Codex, /guides/, /glossary/, /commands/ 73 lệnh + @Nhiễm Nhiễm, /quanli/, /cauca/, /me/ OAuth2 chỉ đọc; /updates v2.5 +4.000 LT + 15 TT + 4 Thẻ Reset). Tiểu thư Fuyumi là chủ nhân tối cao sở hữu Cửu Vĩ Hồng Hồ (Hồng Mông Đế Nữ).',
   ].join('\n'),
 
   combat: [
     '[CHIẾN ĐẤU, KHẮC ẤN, TIẾN HÓA & ĐÁ] (/battle, /testbuild, /inv, /enchant, /tienhoa):',
     '• 3 Loadout (Bộ 1/2/3) đồng bộ /inv, /explorer & Tam Thú; /enchant D→S (+0/+8/+18/+32/+50%, A→S 20% +5% Pity). Meta v2.5: DEF (K=10k), Xuyên DEF nhân giảm dần trần 72%, Xuyên Khiên 40/46/52% trần 65%, Hỗn Độn ×1.20 ST, Mệt Mỏi Hồi hiệp 8+ (max -50%), Thanh Tẩy 10 Debuff.',
-    '• /tienhoa 5 tab: (1) 90 Pet Chân Thần (Lv.40 8★+2 Hồng Mông); (2) 30 Vũ Khí (B+ +2 Binh Tinh+6k LT); (3) 31 Hồn Nguyên (Lv.100 10★+1 Đạo Tinh+5 Hồng Mông+15k LT=70%); (4) Chế Đá; (5) Luyện Đỉnh (20 phôi TT+25k LT, CD 7d).',
+    '• /tienhoa 5 tab: (1) 100 Pet Chân Thần (Lv.40 8★+2 Hồng Mông, thêm 5 Thú Nhân Nữ & 5 Nữ Elf Duy Trì); (2) 35 Vũ Khí & 25 Bảo Ngọc Chân Thần (B+ +2 Binh Tinh+6k LT); (3) 41 Hồn Nguyên (Lv.100 10★+1 Đạo Tinh+5 Hồng Mông+15k LT=70%); (4) Chế Đá; (5) Luyện Đỉnh (20 phôi TT+25k LT, CD 7d).',
     '• Đá: Hồn Nguyên Đạo Tinh (F500/750/1000, 3v3 F300, T12 /dungeon, /shop_dacbiet); Hồng Mông (Tab 4, Tháp, Quà /pet, /shop_dacbiet — /dungeon 0%); Binh Tinh (Mảnh F510+, /dungeon, /tournament, /shop_dacbiet — /explorer 0%).',
   ].join('\n'),
 
@@ -142,6 +142,13 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
     '• Buff thực chiến v2.5: EXP, Daily LT, farmLtPct (trần +75%; /exchange gói LT phẳng 500 LT), quanliLtPct (trần +60%), explorerLtPct (trần +60%), Chiến Lực Pet (+42%), giảm Shop -25% & /roll -20%; trần cộng dồn thời hạn Role 365 ngày (dư tự rã LT).',
     '• Hub /roles (1–5 Slot): Đeo/Tháo nhanh & Chiết Hạn Đổi Role Cùng Cấp 2:1 (từ 14 ngày trở lên, không áp dụng Vĩnh Viễn, tính chuẩn theo giờ, Chuyển hẳn 100% tự đổi ô Discord).',
     '• Hộp Role Chí Tôn 30 Ngày (120 TT, 1/tuần, chặn nếu đủ 5/5 VV) mua tại /shop_dacbiet mở bằng /use.',
+  ].join('\n'),
+
+  signature_phap_tuong: [
+    '[ĐÀI QUAY TRẤN CỨU CỰC R1–R5 & PHÁP TƯỚNG THÁI SƠ] (/quaytran, /phaptuong):',
+    '• /quaytran Bể Mở 120 Trấn công khai (2 TT=15 Vé hoặc 116 LT/Vé, 10x=9 Vé/1.044 LT): chọn 1/40 Pet Tâm Nguyện, 0.0065% miễn Luck, cận Pity 8.500–9.580 (Hard Pity 9.580) bảo lưu Ấn Định Mệnh 1/1; trọng số 4:1:0 tự Tinh Luyện R1–R5 (quantity=1).',
+    '• Đeo khác chủ giữ 100% chỉ số & HAX Dạng 1 (trần Xuyên 52%/46%); Chính chủ Thức Tỉnh Dạng 2 (20 TT, Pet CT+) & Dạng 3 (40 TT, Pet HN, mở Thần Kỹ Sáng Thế); tử trận /explorer tự về túi (0 rơi).',
+    '• /phaptuong: 30 nhánh 10 Hệ (100%→200%), Thăng Hoa Thái Sơ hợp nhất 3/3 nhánh (300%→400% MAX); 7 bậc Linh Nguyên tích từ Ví Pet (0% Khó Chịu, giữ ví >=10p, chốt UTC+7), ghép 5:1/25:1 (khóa cứng Hồn Nguyên).',
   ].join('\n'),
 });
 
@@ -375,6 +382,23 @@ const SLICE_MATCH_RULES = Object.freeze({
     { kw: 'deo role', w: 4 },
     { kw: 'thao role', w: 4 },
     { kw: 'slot role', w: 5 },
+  ],
+  signature_phap_tuong: [
+    { kw: 'quay tran', w: 7 },
+    { kw: 'quaytran', w: 7 },
+    { kw: 'tran bao', w: 6 },
+    { kw: 'cuu cuc', w: 6 },
+    { kw: 'tam nguyen', w: 6 },
+    { kw: 'tinh luyen', w: 6 },
+    { kw: 'an dinh menh', w: 6 },
+    { kw: 've cau tran', w: 6 },
+    { kw: 'phap tuong', w: 7 },
+    { kw: 'phaptuong', w: 7 },
+    { kw: 'linh nguyen', w: 7 },
+    { kw: 'thai so', w: 6 },
+    { kw: 'bao ngoc chan than', w: 6 },
+    { kw: 'elf', w: 4 },
+    { kw: 'r5', w: 4 },
   ],
 });
 

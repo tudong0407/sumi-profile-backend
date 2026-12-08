@@ -267,7 +267,7 @@ function attachUpdateAckV22(gb, prefix, sourceNodeId, resVarName, opts = {}) {
       }
     }
     if (n.id === `${prefix}_gate_done_msg` && n.data?.data?.message?.embeds?.[0]) {
-      n.data.data.message.embeds[0].title = `${em('su_sparkle')} ĐÃ XÁC NHẬN CẬP NHẬT v2.5 (+2.000 LT)`;
+      n.data.data.message.embeds[0].title = `${em('su_sparkle')} ĐÃ XÁC NHẬN CẬP NHẬT v2.5 (+4.000 LT + 15 TT)`;
     }
   }
   return noBranchId;
@@ -798,6 +798,29 @@ export function buildTournamentV22Command() {
   };
 }
 
+function multiModalAct(gb, id, modalId, title, fields, pos = { x: 0, y: 0 }) {
+  return gb.act(id, 'modal', {
+    modal_id: modalId,
+    modal_settings: {
+      title: String(title).slice(0, 45),
+      components: fields.map((f) => ({
+        label: String(f.label).slice(0, 45),
+        variable: f.variable,
+        maxLength: String(f.maxLength || '64'),
+        minLength: String(f.minLength || '0'),
+        placeholder: String(f.placeholder || '').slice(0, 100),
+        required: Boolean(f.required),
+        inputStyle: 'SHORT',
+        defaultValue: String(f.defaultValue ?? ''),
+        hidden: '',
+      })),
+    },
+    ephemeral: false,
+    validated: true,
+    linked: true,
+  }, pos);
+}
+
 // ============================================================================
 // 2. /updates — Synced for Ver 2.5 (`GET /api/update` & `POST /api/update/ack`)
 // ============================================================================
@@ -805,7 +828,7 @@ export function buildUpdatesV22Command() {
   const gb = new GraphBuilder();
   gb.rootSlash(
     'updates',
-    'Xem bản cập nhật mới nhất (v2.5 — QoL Câu Cá, Sức Chứa /quanli & Hồn Nguyên • +2.000 LT)',
+    'Xem bản cập nhật mới nhất (v2.5 — 10 Pet Mới, 123 Trấn R1-R5 & Pháp Tướng • +4.000 LT + 15 TT)',
     { ephemeral: false },
   );
   gb.errorHandlerWait();
@@ -821,12 +844,12 @@ export function buildUpdatesV22Command() {
   }, { x: 0, y: 360 });
   gb.link(updsApi, mainMsg);
 
-  // Row 1: [Xác Nhận Đã Đọc & Nhận Quà v2.5] + [Trang 1/2] + [Trang 2/2] + [Mở Web Wiki SuMi]
+  // Row 1: [Xác Nhận Đã Đọc & Nhận Quà v2.5] + [Trang 1/3] + [Trang 2/3] + [Trang 3/3] + [Mở Web Wiki SuMi]
   const bClaim = gb.advBtn(
     'btn_upds_claim_1',
     mainMsg,
     btnCfg(ACK_BTN_V25_LABEL, 'SUCCESS', '', '1', '1', 'show', 'user', 'su_linhthach'),
-    { x: -460, y: 560 },
+    { x: -600, y: 560 },
   );
   const claimApi = apiAction(
     gb,
@@ -839,44 +862,59 @@ export function buildUpdatesV22Command() {
       username: '{user_displayName}',
       avatarUrl: '{user_icon}',
     }),
-    { x: -460, y: 720 },
+    { x: -600, y: 720 },
   );
   const claimMsg = embedMsg(gb, 'upds_claim_msg', {
     title: `${em('su_level_up')} QUÀ CẬP NHẬT v2.5`,
     description: '{upds_claim_res.response.message}',
     color: '#10b981',
-  }, { x: -460, y: 880 });
+  }, { x: -600, y: 880 });
   gb.chain([bClaim, claimApi, claimMsg]);
 
   const bP1 = gb.advBtn(
     'btn_upds_p1',
     mainMsg,
-    btnCfg('Trang 1/2', 'SECONDARY', '', '1', '2', 'hide', 'user', 'bait_huyet_long'),
-    { x: -160, y: 560 },
+    btnCfg('Trang 1/3', 'SECONDARY', '', '1', '2', 'hide', 'user', 'bait_huyet_long'),
+    { x: -300, y: 560 },
   );
-  const p1Api = apiAction(gb, 'upds_p1_api', 'upds_p1_res', 'GET', `${BACKEND_BASE}/api/update?version=2.5&page=1`, '', { x: -160, y: 720 });
+  const p1Api = apiAction(gb, 'upds_p1_api', 'upds_p1_res', 'GET', `${BACKEND_BASE}/api/update?version=2.5&page=1`, '', { x: -300, y: 720 });
   const p1Msg = embedMsg(gb, 'upds_p1_msg', {
     title: '{upds_p1_res.response.title}',
     description: '{upds_p1_res.response.description}',
     color: '#f59e0b',
     editId: 'upds_msg_0',
-  }, { x: -160, y: 880 });
+  }, { x: -300, y: 880 });
   gb.chain([bP1, p1Api, p1Msg]);
 
   const bP2 = gb.advBtn(
     'btn_upds_p2',
     mainMsg,
-    btnCfg('Trang 2/2', 'SECONDARY', '', '1', '3', 'hide', 'user', 'cuu_vi_hong_ho_hn'),
-    { x: 140, y: 560 },
+    btnCfg('Trang 2/3', 'SECONDARY', '', '1', '3', 'hide', 'user', 'cuu_vi_hong_ho_hn'),
+    { x: 0, y: 560 },
   );
-  const p2Api = apiAction(gb, 'upds_p2_api', 'upds_p2_res', 'GET', `${BACKEND_BASE}/api/update?version=2.5&page=2`, '', { x: 140, y: 720 });
+  const p2Api = apiAction(gb, 'upds_p2_api', 'upds_p2_res', 'GET', `${BACKEND_BASE}/api/update?version=2.5&page=2`, '', { x: 0, y: 720 });
   const p2Msg = embedMsg(gb, 'upds_p2_msg', {
     title: '{upds_p2_res.response.title}',
     description: '{upds_p2_res.response.description}',
     color: '#f59e0b',
     editId: 'upds_msg_0',
-  }, { x: 140, y: 880 });
+  }, { x: 0, y: 880 });
   gb.chain([bP2, p2Api, p2Msg]);
+
+  const bP3 = gb.advBtn(
+    'btn_upds_p3',
+    mainMsg,
+    btnCfg('Trang 3/3', 'SECONDARY', '', '1', '4', 'hide', 'user', 'su_realm_star'),
+    { x: 300, y: 560 },
+  );
+  const p3Api = apiAction(gb, 'upds_p3_api', 'upds_p3_res', 'GET', `${BACKEND_BASE}/api/update?version=2.5&page=3`, '', { x: 300, y: 720 });
+  const p3Msg = embedMsg(gb, 'upds_p3_msg', {
+    title: '{upds_p3_res.response.title}',
+    description: '{upds_p3_res.response.description}',
+    color: '#f59e0b',
+    editId: 'upds_msg_0',
+  }, { x: 300, y: 880 });
+  gb.chain([bP3, p3Api, p3Msg]);
 
   const wikiEmoji = uidId('su_wiki_scroll');
   const attachWikiLink = (parentId, btnId, row, weight, x, y) => {
@@ -896,11 +934,11 @@ export function buildUpdatesV22Command() {
       delete linkNode.data.data.showReplies;
     }
   };
-  attachWikiLink(mainMsg, 'upds_btn_wiki_0', '1', '4', 440, 560);
+  attachWikiLink(mainMsg, 'upds_btn_wiki_0', '1', '5', 600, 560);
 
   // Row 2: Version History Select Menu (v2.5 .. v1.1 — 19 versions)
   const verOpts = [
-    { label: 'Phiên bản v2.5 (Mới nhất • +2.000 LT)', description: 'QoL 3 Mồi /exchange & Tự Đổi /cauca, Trục C /quanli PA A, Role 75/60/60 & Hồn Nguyên', emoji_id: uidId('cuu_vi_hong_ho_hn', 'su_sparkle'), value: '2.5' },
+    { label: 'Phiên bản v2.5 (Mới nhất • +4.000 LT + 15 TT)', description: '10 Pet Mới, 123 Trấn Cứu Cực R1-R5, Pháp Tướng Thái Sơ, 25 Ngọc CT & +4 Thẻ Reset', emoji_id: uidId('cuu_vi_hong_ho_hn', 'su_sparkle'), value: '2.5' },
     { label: 'Phiên bản v2.4 (+2.000 LT)', description: '65 Role Quyền Năng + 65 Icon, Buff Farm/Quán/Exp, 5 Chí Tôn & Đổi Ngày 2:1', emoji_id: uidId('role_icon_01_hong_mong_chi_ton', 'su_sparkle'), value: '2.4' },
     { label: 'Phiên bản v2.3 (+2.000 LT + 3 Cám)', description: 'Linh Ngư Trì 8 Ô, 3 Thẻ Reset, AI Mention 3 Tầng, /tournament 30/30 Card & Wiki', emoji_id: uidId('fish_feed_basic', 'su_sparkle'), value: '2.3' },
     { label: 'Phiên bản v2.2 (+1.500 LT)', description: 'Giải Đấu /tournament 30 Ải, /cauca 40 Cá, Tháp F1000, Tam Thú F300 & Wiki /me', emoji_id: uidId('tourn_crest_emblem', 'su_sparkle'), value: '2.2' },
@@ -942,6 +980,428 @@ export function buildUpdatesV22Command() {
 
   return {
     name: 'updates',
+    kind: 'slash',
+    groupId: PROFILE_GROUP_ID,
+    enabled: true,
+    elements: gb.elements(),
+  };
+}
+
+// ============================================================================
+// 2B. /quaytran — Đài Quay Trấn Bể Mở (120 Trấn Công Khai R1-R5 & Thức Tỉnh)
+// ============================================================================
+export function buildQuayTranV25Command() {
+  const gb = new GraphBuilder();
+  gb.rootSlash(
+    'quaytran',
+    'Đài Quay Trấn Bể Mở — Cứu Cực Trấn Bảo R1-R5, Pet Tâm Nguyện & Thức Tỉnh 3 Dạng',
+    { ephemeral: false },
+  );
+  gb.errorHandlerWait();
+
+  const hubApi = apiAction(
+    gb,
+    'qt_hub_api',
+    'qt_hub_res',
+    'GET',
+    `${BACKEND_BASE}/api/signature-gacha/hub/{user_id}?bg=1`,
+    '',
+    { x: 0, y: 180 },
+  );
+  gb.link('root', hubApi);
+
+  const okBranch = attachUpdateAckV22(gb, 'qt_ack', hubApi, 'qt_hub_res', { x: 0, y: 360 });
+
+  const hubMsg = embedMsg(gb, 'qt_hub_msg', {
+    title: '{qt_hub_res.response.title}',
+    description: '{qt_hub_res.response.description}',
+    color: '#f59e0b',
+    actionId: 'qt_hub_msg',
+  }, { x: 0, y: 560 });
+  gb.link(okBranch, hubMsg);
+
+  // Row 1: [Chọn Pet Tâm Nguyện] + [Quay 1x] + [Quay 10x]
+  const bWish = gb.advBtn(
+    'qt_btn_wish',
+    hubMsg,
+    btnCfg('Chọn Pet Tâm Nguyện', 'PRIMARY', '', '1', '1', 'hide', 'user', 'su_sparkle'),
+    { x: -900, y: 760 },
+  );
+  const mWish = multiModalAct(gb, 'qt_m_wish', 'qt_m_wish', 'Chọn Pet Tâm Nguyện (40 Pet Công Khai)', [
+    { label: 'Mã Pet Tâm Nguyện (pet_type)', variable: 'pet_type', placeholder: 'VD: kim_si_dai_bang_co, vinh_da_huyet_tinh_elf...', required: true },
+  ], { x: -900, y: 920 });
+  const aWish = apiAction(
+    gb,
+    'qt_a_wish',
+    'qt_r_wish',
+    'POST',
+    `${BACKEND_BASE}/api/signature-gacha/wishlist?bg=1`,
+    JSON.stringify({ userId: '{user_id}', petType: '{qt_m_wish.pet_type}' }),
+    { x: -900, y: 1080 },
+  );
+  const oWish = embedMsg(gb, 'qt_o_wish', {
+    title: '{qt_r_wish.response.title}',
+    description: '{qt_r_wish.response.description}',
+    color: '#10b981',
+    ephemeral: true,
+  }, { x: -900, y: 1240 });
+  gb.chain([bWish, mWish, aWish, oWish]);
+
+  const bRoll1 = gb.advBtn(
+    'qt_btn_r1',
+    hubMsg,
+    btnCfg('Quay 1x (1 Vé / 116 LT)', 'SUCCESS', '', '1', '2', 'show', 'user', 've_cau_tran'),
+    { x: -600, y: 760 },
+  );
+  const aRoll1 = apiAction(
+    gb,
+    'qt_a_r1',
+    'qt_r_r1',
+    'POST',
+    `${BACKEND_BASE}/api/signature-gacha/roll?bg=1`,
+    JSON.stringify({ userId: '{user_id}', count: 1, payWith: 'auto' }),
+    { x: -600, y: 920 },
+  );
+  const oRoll1 = embedMsg(gb, 'qt_o_r1', {
+    title: '{qt_r_r1.response.title}',
+    description: '{qt_r_r1.response.description}',
+    color: '#f59e0b',
+    ephemeral: false,
+  }, { x: -600, y: 1080 });
+  gb.chain([bRoll1, aRoll1, oRoll1]);
+
+  const bRoll10 = gb.advBtn(
+    'qt_btn_r10',
+    hubMsg,
+    btnCfg('Quay 10x (9 Vé / 1.044 LT)', 'SUCCESS', '', '1', '3', 'show', 'user', 've_cau_tran'),
+    { x: -300, y: 760 },
+  );
+  const aRoll10 = apiAction(
+    gb,
+    'qt_a_r10',
+    'qt_r_r10',
+    'POST',
+    `${BACKEND_BASE}/api/signature-gacha/roll?bg=1`,
+    JSON.stringify({ userId: '{user_id}', count: 10, payWith: 'auto' }),
+    { x: -300, y: 920 },
+  );
+  const oRoll10 = embedMsg(gb, 'qt_o_r10', {
+    title: '{qt_r_r10.response.title}',
+    description: '{qt_r_r10.response.description}',
+    color: '#f59e0b',
+    ephemeral: false,
+  }, { x: -300, y: 1080 });
+  gb.chain([bRoll10, aRoll10, oRoll10]);
+
+  // Row 2: [Đổi 2 TT -> 15 Vé] + [Mua 15 Vé (1.740 LT)] + [Thức Tỉnh Trấn Dạng 2/3] + [Làm Mới]
+  const bBuyTt = gb.advBtn(
+    'qt_btn_tt',
+    hubMsg,
+    btnCfg('Đổi 2 TT -> 15 Vé', 'SECONDARY', '', '2', '1', 'hide', 'user', 'red_gold_crystal'),
+    { x: 0, y: 760 },
+  );
+  const aBuyTt = apiAction(
+    gb,
+    'qt_a_tt',
+    'qt_r_tt',
+    'POST',
+    `${BACKEND_BASE}/api/signature-gacha/buy-tickets?bg=1`,
+    JSON.stringify({ userId: '{user_id}', method: 'tt', bundles: 1 }),
+    { x: 0, y: 920 },
+  );
+  const oBuyTt = embedMsg(gb, 'qt_o_tt', {
+    title: '{qt_r_tt.response.title}',
+    description: '{qt_r_tt.response.description}',
+    color: '#10b981',
+    ephemeral: true,
+  }, { x: 0, y: 1080 });
+  gb.chain([bBuyTt, aBuyTt, oBuyTt]);
+
+  const bBuyLt = gb.advBtn(
+    'qt_btn_lt',
+    hubMsg,
+    btnCfg('Mua 15 Vé (1.740 LT)', 'SECONDARY', '', '2', '2', 'hide', 'user', 'su_linhthach'),
+    { x: 300, y: 760 },
+  );
+  const aBuyLt = apiAction(
+    gb,
+    'qt_a_lt',
+    'qt_r_lt',
+    'POST',
+    `${BACKEND_BASE}/api/signature-gacha/buy-tickets?bg=1`,
+    JSON.stringify({ userId: '{user_id}', method: 'lt', tickets: 15 }),
+    { x: 300, y: 920 },
+  );
+  const oBuyLt = embedMsg(gb, 'qt_o_lt', {
+    title: '{qt_r_lt.response.title}',
+    description: '{qt_r_lt.response.description}',
+    color: '#10b981',
+    ephemeral: true,
+  }, { x: 300, y: 1080 });
+  gb.chain([bBuyLt, aBuyLt, oBuyLt]);
+
+  const bAwaken = gb.advBtn(
+    'qt_btn_awk',
+    hubMsg,
+    btnCfg('Thức Tỉnh Trấn Dạng 2/3', 'PRIMARY', '', '2', '3', 'hide', 'user', 'su_realm_star'),
+    { x: 600, y: 760 },
+  );
+  const mAwaken = multiModalAct(gb, 'qt_m_awk', 'qt_m_awk', 'Thức Tỉnh Trấn Bảo (20 TT D2 / 40 TT D3)', [
+    { label: 'Mã Trấn Bảo (item_id)', variable: 'item_id', placeholder: 'VD: sig_weapon_kim_si_dai_bang_co', required: true },
+  ], { x: 600, y: 920 });
+  const aAwaken = apiAction(
+    gb,
+    'qt_a_awk',
+    'qt_r_awk',
+    'POST',
+    `${BACKEND_BASE}/api/signature-relic/awaken?bg=1`,
+    JSON.stringify({ userId: '{user_id}', itemId: '{qt_m_awk.item_id}' }),
+    { x: 600, y: 1080 },
+  );
+  const oAwaken = embedMsg(gb, 'qt_o_awk', {
+    title: '{qt_r_awk.response.title}',
+    description: '{qt_r_awk.response.description}',
+    color: '#a855f7',
+    ephemeral: false,
+  }, { x: 600, y: 1240 });
+  gb.chain([bAwaken, mAwaken, aAwaken, oAwaken]);
+
+  const bRefresh = gb.advBtn(
+    'qt_btn_ref',
+    hubMsg,
+    btnCfg('Làm Mới', 'SECONDARY', '', '2', '4', 'hide', 'user', 'su_sparkle'),
+    { x: 900, y: 760 },
+  );
+  const aRefresh = apiAction(
+    gb,
+    'qt_a_ref',
+    'qt_r_ref',
+    'GET',
+    `${BACKEND_BASE}/api/signature-gacha/hub/{user_id}?bg=1`,
+    '',
+    { x: 900, y: 920 },
+  );
+  const oRefresh = embedMsg(gb, 'qt_o_ref', {
+    title: '{qt_r_ref.response.title}',
+    description: '{qt_r_ref.response.description}',
+    color: '#f59e0b',
+    editId: 'qt_hub_msg',
+  }, { x: 900, y: 1080 });
+  gb.chain([bRefresh, aRefresh, oRefresh]);
+
+  return {
+    name: 'quaytran',
+    kind: 'slash',
+    groupId: PROFILE_GROUP_ID,
+    enabled: true,
+    elements: gb.elements(),
+  };
+}
+
+// ============================================================================
+// 2C. /phaptuong — Pháp Tướng Thức Tỉnh, 7 Linh Nguyên & Thăng Hoa Thái Sơ
+// ============================================================================
+export function buildPhapTuongV25Command() {
+  const gb = new GraphBuilder();
+  gb.rootSlash(
+    'phaptuong',
+    'Pháp Tướng Thức Tỉnh, Tích Lũy & Tinh Luyện 7 Linh Nguyên, Thăng Hoa Thái Sơ',
+    { ephemeral: false },
+  );
+  gb.errorHandlerWait();
+
+  const hubApi = apiAction(
+    gb,
+    'pt_hub_api',
+    'pt_hub_res',
+    'GET',
+    `${BACKEND_BASE}/api/phap-tuong/hub/{user_id}?bg=1`,
+    '',
+    { x: 0, y: 180 },
+  );
+  gb.link('root', hubApi);
+
+  const okBranch = attachUpdateAckV22(gb, 'pt_ack', hubApi, 'pt_hub_res', { x: 0, y: 360 });
+
+  const hubMsg = embedMsg(gb, 'pt_hub_msg', {
+    title: '{pt_hub_res.response.title}',
+    description: '{pt_hub_res.response.description}',
+    color: '#a855f7',
+    actionId: 'pt_hub_msg',
+  }, { x: 0, y: 560 });
+  gb.link(okBranch, hubMsg);
+
+  // Row 1: [Tích Lũy Linh Nguyên] + [Tinh Luyện 5:1 / 25:1] + [Thức Tỉnh Pháp Tướng]
+  const bAccrue = gb.advBtn(
+    'pt_btn_acc',
+    hubMsg,
+    btnCfg('Tích Lũy Linh Nguyên', 'SUCCESS', '', '1', '1', 'hide', 'user', 'linh_nguyen_hon_nguyen'),
+    { x: -750, y: 760 },
+  );
+  const aAccrue = apiAction(
+    gb,
+    'pt_a_acc',
+    'pt_r_acc',
+    'POST',
+    `${BACKEND_BASE}/api/phap-tuong/accrue?bg=1`,
+    JSON.stringify({ userId: '{user_id}' }),
+    { x: -750, y: 920 },
+  );
+  const oAccrue = embedMsg(gb, 'pt_o_acc', {
+    title: '{pt_r_acc.response.title}',
+    description: '{pt_r_acc.response.description}',
+    color: '#10b981',
+    ephemeral: true,
+  }, { x: -750, y: 1080 });
+  gb.chain([bAccrue, aAccrue, oAccrue]);
+
+  const bSynth = gb.advBtn(
+    'pt_btn_syn',
+    hubMsg,
+    btnCfg('Tinh Luyện 5:1 / 25:1', 'SECONDARY', '', '1', '2', 'hide', 'user', 'linh_nguyen_chan_than'),
+    { x: -450, y: 760 },
+  );
+  const mSynth = multiModalAct(gb, 'pt_m_syn', 'pt_m_syn', 'Tinh Luyện Linh Nguyên (5:1 hoặc 25:1)', [
+    { label: 'Bậc nguồn (pham/linh/tien/than_thoai/doc_nhat)', variable: 'from_tier', placeholder: 'VD: than_thoai', required: true },
+    { label: 'Bậc đích (không ghép lên hon_nguyen)', variable: 'to_tier', placeholder: 'VD: doc_nhat hoặc chan_than', required: true },
+    { label: 'Số lượng muốn ghép (1..500)', variable: 'qty', placeholder: '1', required: false, defaultValue: '1' },
+  ], { x: -450, y: 920 });
+  const aSynth = apiAction(
+    gb,
+    'pt_a_syn',
+    'pt_r_syn',
+    'POST',
+    `${BACKEND_BASE}/api/phap-tuong/synthesize?bg=1`,
+    JSON.stringify({
+      userId: '{user_id}',
+      from: '{pt_m_syn.from_tier}',
+      to: '{pt_m_syn.to_tier}',
+      quantity: '{pt_m_syn.qty}',
+    }),
+    { x: -450, y: 1080 },
+  );
+  const oSynth = embedMsg(gb, 'pt_o_syn', {
+    title: '{pt_r_syn.response.title}',
+    description: '{pt_r_syn.response.description}',
+    color: '#10b981',
+    ephemeral: true,
+  }, { x: -450, y: 1240 });
+  gb.chain([bSynth, mSynth, aSynth, oSynth]);
+
+  const bAwaken = gb.advBtn(
+    'pt_btn_awk',
+    hubMsg,
+    btnCfg('Thức Tỉnh Pháp Tướng', 'PRIMARY', '', '1', '3', 'hide', 'user', 'su_realm_star'),
+    { x: -150, y: 760 },
+  );
+  const mAwaken = multiModalAct(gb, 'pt_m_awk', 'pt_m_awk', 'Thức Tỉnh Pháp Tướng (Khóa Nhánh b1/b2/b3)', [
+    { label: 'ID Linh Thú (pet_id số nguyên)', variable: 'pet_id', placeholder: 'VD: 4896 (xem trong /linhthu)', required: true },
+    { label: 'Nhánh Pháp Tướng (b1 / b2 / b3)', variable: 'branch_key', placeholder: 'b1, b2 hoặc b3', required: true, defaultValue: 'b1' },
+  ], { x: -150, y: 920 });
+  const aAwaken = apiAction(
+    gb,
+    'pt_a_awk',
+    'pt_r_awk',
+    'POST',
+    `${BACKEND_BASE}/api/phap-tuong/awaken?bg=1`,
+    JSON.stringify({
+      userId: '{user_id}',
+      petId: '{pt_m_awk.pet_id}',
+      branchKey: '{pt_m_awk.branch_key}',
+    }),
+    { x: -150, y: 1080 },
+  );
+  const oAwaken = embedMsg(gb, 'pt_o_awk', {
+    title: '{pt_r_awk.response.title}',
+    description: '{pt_r_awk.response.description}',
+    color: '#a855f7',
+    ephemeral: false,
+  }, { x: -150, y: 1240 });
+  gb.chain([bAwaken, mAwaken, aAwaken, oAwaken]);
+
+  // Row 2: [Cường Hóa +10%] + [Thăng Hoa Thái Sơ] + [Làm Mới]
+  const bUpgrade = gb.advBtn(
+    'pt_btn_upg',
+    hubMsg,
+    btnCfg('Cường Hóa +10%', 'PRIMARY', '', '2', '1', 'hide', 'user', 'su_level_up'),
+    { x: 150, y: 760 },
+  );
+  const mUpgrade = multiModalAct(gb, 'pt_m_upg', 'pt_m_upg', 'Cường Hóa Pháp Tướng / Thái Sơ (+10%)', [
+    { label: 'ID Linh Thú (pet_id số nguyên)', variable: 'pet_id', placeholder: 'VD: 4896', required: true },
+  ], { x: 150, y: 920 });
+  const aUpgrade = apiAction(
+    gb,
+    'pt_a_upg',
+    'pt_r_upg',
+    'POST',
+    `${BACKEND_BASE}/api/phap-tuong/upgrade?bg=1`,
+    JSON.stringify({ userId: '{user_id}', petId: '{pt_m_upg.pet_id}' }),
+    { x: 150, y: 1080 },
+  );
+  const oUpgrade = embedMsg(gb, 'pt_o_upg', {
+    title: '{pt_r_upg.response.title}',
+    description: '{pt_r_upg.response.description}',
+    color: '#10b981',
+    ephemeral: false,
+  }, { x: 150, y: 1240 });
+  gb.chain([bUpgrade, mUpgrade, aUpgrade, oUpgrade]);
+
+  const bThaiSo = gb.advBtn(
+    'pt_btn_ts',
+    hubMsg,
+    btnCfg('Thăng Hoa Thái Sơ', 'DANGER', '', '2', '2', 'hide', 'user', 'su_tier_toithuong'),
+    { x: 450, y: 760 },
+  );
+  const mThaiSo = multiModalAct(gb, 'pt_m_ts', 'pt_m_ts', 'Thăng Hoa Thái Sơ Pháp Tướng (3/3 Nhánh)', [
+    { label: 'ID Linh Thú mục tiêu (pet_id)', variable: 'pet_id', placeholder: 'VD: 4896', required: true },
+    { label: 'ID Pet phôi (cách nhau dấu phẩy)', variable: 'fodder_ids', placeholder: 'VD: 4910, 4911 (chặn Pet 1-of-1 & đang dùng)', required: true },
+  ], { x: 450, y: 920 });
+  const aThaiSo = apiAction(
+    gb,
+    'pt_a_ts',
+    'pt_r_ts',
+    'POST',
+    `${BACKEND_BASE}/api/phap-tuong/ascend-thai-so?bg=1`,
+    JSON.stringify({
+      userId: '{user_id}',
+      petId: '{pt_m_ts.pet_id}',
+      fodderPetIds: '{pt_m_ts.fodder_ids}',
+    }),
+    { x: 450, y: 1080 },
+  );
+  const oThaiSo = embedMsg(gb, 'pt_o_ts', {
+    title: '{pt_r_ts.response.title}',
+    description: '{pt_r_ts.response.description}',
+    color: '#f59e0b',
+    ephemeral: false,
+  }, { x: 450, y: 1240 });
+  gb.chain([bThaiSo, mThaiSo, aThaiSo, oThaiSo]);
+
+  const bRefresh = gb.advBtn(
+    'pt_btn_ref',
+    hubMsg,
+    btnCfg('Làm Mới', 'SECONDARY', '', '2', '3', 'hide', 'user', 'su_sparkle'),
+    { x: 750, y: 760 },
+  );
+  const aRefresh = apiAction(
+    gb,
+    'pt_a_ref',
+    'pt_r_ref',
+    'GET',
+    `${BACKEND_BASE}/api/phap-tuong/hub/{user_id}?bg=1`,
+    '',
+    { x: 750, y: 920 },
+  );
+  const oRefresh = embedMsg(gb, 'pt_o_ref', {
+    title: '{pt_r_ref.response.title}',
+    description: '{pt_r_ref.response.description}',
+    color: '#a855f7',
+    editId: 'pt_hub_msg',
+  }, { x: 750, y: 1080 });
+  gb.chain([bRefresh, aRefresh, oRefresh]);
+
+  return {
+    name: 'phaptuong',
     kind: 'slash',
     groupId: PROFILE_GROUP_ID,
     enabled: true,

@@ -1818,7 +1818,7 @@ test('Step 6A.4: Built Web Wiki exports 65 roles (5 Chí Tôn + gradients + buff
     assert.ok(r.buff_text && r.buff_text.length > 0, `Missing buff_text on ${r.role_id}`);
     assert.ok(r.discord_perms && r.discord_perms.length > 0, `Missing discord_perms on ${r.role_id}`);
   }
-  assert.equal(guides.items_guide.length, 62);
+  assert.equal(guides.items_guide.length, 70);
   const boxItem = guides.items_guide.find((it) => it.id === 'supreme_role_box_30d');
   assert.ok(boxItem, 'Missing supreme_role_box_30d in sumi-wiki/data/guides.json');
   assert.match(boxItem.image_url, /consumables\/supreme_role_box_30d\.webp$/);
