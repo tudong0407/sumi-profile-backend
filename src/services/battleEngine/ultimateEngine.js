@@ -36,7 +36,7 @@ import { getCombatantV13HaxList } from './v13HaxRegistry.js';
 import {
   V26_SIGNATURE_BY_ID,
   normalizeSignatureStage,
-  isSignatureRelicDormantForPet,
+  isSignatureRelicOffOwner,
   getSignatureRelicUltimateForStage,
 } from '../../data/v26SignatureRelicsCatalog.js';
 
@@ -44,14 +44,19 @@ export function getActiveSignatureRelicUltimates(combatant) {
   if (!combatant || combatant.state?.haxLockedTurns > 0) return [];
   const eq = combatant.equipment;
   if (!eq) return [];
-  const pt = combatant.petType || combatant.pet?.pet_type || '';
+  const pt = String(combatant.petType || combatant.pet?.pet_type || '').trim();
   const list = [];
   for (const slot of ['weapon', 'gem', 'soul']) {
     const piece = eq[slot];
     if (!piece?.item_id) continue;
     if (!piece.is_signature && !V26_SIGNATURE_BY_ID[piece.item_id]) continue;
-    const dormant = Boolean(piece.signature_dormant || (pt && isSignatureRelicDormantForPet(piece.item_id, pt)));
-    if (dormant) continue;
+    const isLockedOffOwner = Boolean(
+      !pt
+      || piece.signature_off_owner
+      || piece.signature_dormant
+      || isSignatureRelicOffOwner(piece.item_id, pt),
+    );
+    if (isLockedOffOwner) continue;
     const stage = normalizeSignatureStage(piece.signature_stage || 1);
     if (stage < 2) continue;
     const ultDef = getSignatureRelicUltimateForStage(piece.item_id, stage, false);

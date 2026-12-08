@@ -13,7 +13,6 @@
 
 import {
   V26_SIGNATURE_BY_ID,
-  isSignatureRelicDormantForPet,
 } from '../../data/v26SignatureRelicsCatalog.js';
 
 export const DOMAIN_TO_PET_ELEMENTS = {
@@ -56,8 +55,16 @@ export function evaluateSetBonus({ pet = null, equipment = {}, domainLoadout = {
   const soul = equipment?.soul || null;
   const domain = domainLoadout?.domain || null;
 
-  const isPieceDormant = (g) => Boolean(g && (g.signature_dormant || (petType && isSignatureRelicDormantForPet(g, petType))));
-  const gearSlots = [weapon, gem, soul].map((g) => (isPieceDormant(g) ? null : g));
+  // Ver 2.5B: Trang bị Cứu Cực khác chủ vẫn tính vào Set 5 ô Nguyên Tố / Thần Thoại bình thường;
+  // chỉ loại trừ trang bị độc quyền Fuyumi khi mang sai chủ nhân!
+  const isExclusiveOffOwner = (g) => {
+    if (!g?.item_id) return false;
+    const meta = V26_SIGNATURE_BY_ID[g.item_id] || (g.is_signature ? g : null);
+    if (!meta?.is_exclusive_fuyumi) return false;
+    const ownerPet = String(meta.signature_pet_type || meta.owner_pet_id || '').trim();
+    return Boolean(!petType || g.signature_off_owner || g.signature_dormant || (ownerPet && ownerPet !== petType));
+  };
+  const gearSlots = [weapon, gem, soul].map((g) => (isExclusiveOffOwner(g) ? null : g));
 
   // --- Tầng A: Full Hệ Thường (Pet + 3 Gear cùng hệ; +1 nếu có Domain khớp hệ) ---
   let tierA = {
@@ -230,8 +237,8 @@ export function evaluateSignatureSetBonus({ pet = null, equipment = {} } = {}) {
     const meta = V26_SIGNATURE_BY_ID[item.item_id] || (item.is_signature ? item : null);
     if (!meta) continue;
     const ownerPet = String(meta.signature_pet_type || meta.owner_pet_id || '').trim();
-    const isDormant = Boolean(item.signature_dormant || (petType && ownerPet && ownerPet !== petType));
-    if (isDormant) {
+    const isOffOwner = Boolean(!petType || item.signature_off_owner || item.signature_dormant || (ownerPet && ownerPet !== petType));
+    if (isOffOwner) {
       dormantSlots.push({ slot: key, item_id: item.item_id, owner_pet_id: ownerPet });
       continue;
     }

@@ -16,10 +16,11 @@ import {
   resolveEntityDisplayRarityKey,
   normalizeEnchantGrade,
   getEnchantMultiplier,
-  SIGNATURE_WRONG_PET_LABEL,
+  SIGNATURE_OFF_OWNER_LABEL,
   normalizeSignatureStage,
+  normalizeSignatureRefine,
   isSignatureRelicItem,
-  isSignatureRelicDormantForPet,
+  isSignatureRelicOffOwner,
   getSignatureRelicAssetPath,
   getSignatureRelicStageStats,
   computePhapTuongEffects,
@@ -68,15 +69,24 @@ function enrichEquipItem(rawItem, slot, petType = '') {
   const isSignature = Boolean(rawItem.is_signature || cat?.is_signature || isSignatureRelicItem(rawItem.item_id));
   if (isSignature) {
     const rawStage = normalizeSignatureStage(rawItem.signature_stage ?? 1);
-    const isDormant = Boolean(
-      rawItem.signature_dormant
-      || (petType && isSignatureRelicDormantForPet(rawItem.item_id || cat || rawItem, petType)),
-    );
-    const effStage = isDormant ? 0 : rawStage;
+    const effRefine = normalizeSignatureRefine(rawItem.signature_refine ?? 1);
+    const ownerPet = String(cat?.signature_pet_type || rawItem.signature_pet_type || '').trim();
+    const cleanPetType = String(petType || '').trim();
+    const isOffOwner = rawItem.signature_dormant === true
+      ? true
+      : ((cleanPetType && ownerPet)
+        ? isSignatureRelicOffOwner(rawItem.item_id || cat || rawItem, cleanPetType)
+        : Boolean(rawItem.signature_off_owner));
+    const effStage = isOffOwner ? 1 : rawStage;
+    const isExclSealed = isOffOwner && Boolean(cat?.is_exclusive_fuyumi || rawItem.is_exclusive_fuyumi);
     const sigStatsAlreadyApplied = Boolean(rawItem.signature_stats_applied);
-    const stageStats = getSignatureRelicStageStats(cat || rawItem, rawStage, isDormant);
+    const stageStats = getSignatureRelicStageStats(cat || rawItem, rawStage, isOffOwner, effRefine);
+    const enchantMult = getEnchantMultiplier(grade);
     const stageAsset = getSignatureRelicAssetPath(rawItem.item_id, rawStage) || cat?.file || rawItem.file || null;
     const baseName = cat?.item_name || rawItem.item_name || rawItem.item_id;
+    const baseHaxDesc = cat?.hax_description ?? rawItem.hax_description ?? null;
+    const offOwnerNote = `${SIGNATURE_OFF_OWNER_LABEL} Giữ 100% chỉ số & HAX Bậc 1; Bậc 2/3, Tuyệt Kỹ, Thần Kỹ Sáng Thế & Set Chuyên Vũ chỉ kích hoạt cho Linh Thú chủ nhân.`;
+    const exclSealedDesc = `${SIGNATURE_OFF_OWNER_LABEL} Trang bị độc quyền Fuyumi — toàn bộ HAX, Tuyệt Kỹ, Thần Kỹ Sáng Thế & Set Chuyên Vũ bị phong ấn khi mang khác chủ.`;
     const merged = {
       ...(cat || {}),
       ...rawItem,
@@ -85,33 +95,42 @@ function enrichEquipItem(rawItem, slot, petType = '') {
       rarity_key: 'cuu_cuc',
       display_rarity_key: 'cuu_cuc',
       is_signature: true,
-      signature_pet_type: cat?.signature_pet_type || rawItem.signature_pet_type || null,
+      signature_pet_type: ownerPet || null,
       signature_stage: rawStage,
       signature_effective_stage: effStage,
-      signature_dormant: isDormant,
-      signature_seal_label: isDormant ? SIGNATURE_WRONG_PET_LABEL : null,
+      signature_refine: effRefine,
+      signature_off_owner: isOffOwner,
+      signature_dormant: false,
+      signature_seal_label: isOffOwner ? SIGNATURE_OFF_OWNER_LABEL : null,
       signature_stats_applied: true,
       enchant_grade: grade,
       enchant_applied: true,
-      item_name: isDormant ? `${baseName} ${SIGNATURE_WRONG_PET_LABEL}` : baseName,
+      item_name: isOffOwner ? `${baseName} ${SIGNATURE_OFF_OWNER_LABEL}` : baseName,
       file: stageAsset,
-      hax_skill: isDormant ? null : (cat?.hax_skill ?? rawItem.hax_skill ?? null),
-      hax_description: isDormant
-        ? `${SIGNATURE_WRONG_PET_LABEL} Trang bị sai Linh Thú chủ nhân — toàn bộ HAX, Tuyệt Kỹ, Thần Kỹ Sáng Thế & Set Chuyên Vũ bị phong ấn (chỉ số giảm còn 45%).`
-        : (cat?.hax_description ?? rawItem.hax_description ?? null),
+      hax_skill: isExclSealed ? null : (cat?.hax_skill ?? rawItem.hax_skill ?? null),
+      hax_description: isExclSealed
+        ? exclSealedDesc
+        : (isOffOwner ? (baseHaxDesc ? `${baseHaxDesc} — ${offOwnerNote}` : offOwnerNote) : baseHaxDesc),
     };
-    if (!sigStatsAlreadyApplied && stageStats) {
+    // [RT1-04] Idempotent recompute from immutable catalog base: zero Stage-3 1.42x leak & zero double-multiply!
+    if (cat && stageStats) {
+      merged.bonus_atk = Math.round(stageStats.bonus_atk * enchantMult);
+      merged.bonus_def = Math.round(stageStats.bonus_def * enchantMult);
+      merged.bonus_spd = Math.round(stageStats.bonus_spd * enchantMult);
+      merged.bonus_hp = Math.round(stageStats.bonus_hp * enchantMult);
+      merged.bonus_crit = isExclSealed ? 0 : stageStats.bonus_crit;
+    } else if (!sigStatsAlreadyApplied && stageStats) {
       merged.bonus_atk = Math.round(stageStats.bonus_atk * mult);
       merged.bonus_def = Math.round(stageStats.bonus_def * mult);
       merged.bonus_spd = Math.round(stageStats.bonus_spd * mult);
       merged.bonus_hp = Math.round(stageStats.bonus_hp * mult);
-      merged.bonus_crit = isDormant ? 0 : stageStats.bonus_crit;
+      merged.bonus_crit = isExclSealed ? 0 : stageStats.bonus_crit;
     } else {
       merged.bonus_atk = Math.round((Number(merged.bonus_atk) || 0) * mult);
       merged.bonus_def = Math.round((Number(merged.bonus_def) || 0) * mult);
       merged.bonus_spd = Math.round((Number(merged.bonus_spd) || 0) * mult);
       merged.bonus_hp = Math.round((Number(merged.bonus_hp) || 0) * mult);
-      if (isDormant) merged.bonus_crit = 0;
+      if (isExclSealed) merged.bonus_crit = 0;
     }
     return merged;
   }
@@ -333,8 +352,8 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
 
   const petV13 = V13_PET_HAX[petType] || {};
   const equipV13List = [weapon, gem, soul].map((p) => getEquipV13HaxEntry(p, petType)).filter(Boolean);
-  const permDefBonus = Number(petV13.permanentDefBonusPct || 0) + equipV13List.reduce((s, c) => s + Number(c.permanentDefBonusPct || 0), 0);
-  const permSpdBonus = Number(petV13.permanentSpdBonusPct || 0) + equipV13List.reduce((s, c) => s + Number(c.permanentSpdBonusPct || 0), 0);
+  const permDefBonus = Math.min(0.35, Number(petV13.permanentDefBonusPct || 0) + equipV13List.reduce((s, c) => s + Number(c.permanentDefBonusPct || 0), 0));
+  const permSpdBonus = Math.min(0.30, Number(petV13.permanentSpdBonusPct || 0) + equipV13List.reduce((s, c) => s + Number(c.permanentSpdBonusPct || 0), 0));
   if (permDefBonus > 0) finalDef = Math.round(finalDef * (1 + permDefBonus));
   if (permSpdBonus > 0) finalSpd = Math.round(finalSpd * (1 + permSpdBonus));
 
@@ -633,6 +652,7 @@ export function createInitialCombatState(ultimateDef = null, isEvolved = false) 
     reviveUsed: false,
     reviveShieldPct: 0,
     cheatDeathUsed: false,
+    lethalSavesUsed: 0,
     hpSwapUsed: false,
     doubleTurnUsed: false,
     phaseShiftUsed: false,

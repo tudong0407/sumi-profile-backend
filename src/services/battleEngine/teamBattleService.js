@@ -24,6 +24,7 @@ import {
   hasPet,
   hasItem,
   hasTruTienWeapon,
+  hasFirstStrikePriority,
   getEffectiveCombatSpd,
   getTrueDamageResistPct,
   computeEffectiveDefPiercePct,
@@ -61,7 +62,7 @@ import {
   tryTriggerUltimate,
   tryTriggerSignatureRelicUltimates,
 } from './ultimateEngine.js';
-import { V13_PET_HAX, getCombatantV13HaxList } from './v13HaxRegistry.js';
+import { getCombatantV13HaxList } from './v13HaxRegistry.js';
 import { em, uiEm, tierEmoji, petEmoji, itemEmoji, domainEmoji, domainElementEmoji, senseEmoji, realmEmojiById } from '../../config/emojiHelper.js';
 import {
   PUBLIC_BASE_URL,
@@ -251,12 +252,7 @@ function pickFrontlineTarget(enemyTeam) {
 }
 
 function hasThunderFirstStrike(unit) {
-  const petType = unit?.pet?.pet_type || unit?.petType || '';
-  if (hasPet(unit, 'loi_dinh_kim_ho') || V13_PET_HAX[petType]?.firstStrike) {
-    return true;
-  }
-  const skill = String(unit?.pet?.hax_skill || '').toLowerCase();
-  return skill.includes('lôi quang tốc') || skill.includes('loi quang toc');
+  return hasFirstStrikePriority(unit);
 }
 
 export function cloneDomainRuntime(rt) {
@@ -1027,6 +1023,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
             incomingDamage: dmgToApply + absorbedByShield,
             damageDealt: dmgToApply,
             absorbedByShield,
+            shieldConsumed: hitAbs.shieldConsumed,
             isCrit: Boolean(attackPhase.isCrit),
             isExtraStrike: Boolean(isExtraStrike),
             nullified: Boolean(damageRecv.nullified),

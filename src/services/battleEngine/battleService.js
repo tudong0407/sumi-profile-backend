@@ -17,7 +17,7 @@ import {
 } from '../../data/catalog.js';
 import { em, tierEmoji, petEmoji, itemEmoji, domainEmoji, domainElementEmoji, senseEmoji, realmEmojiById, uiEm } from '../../config/emojiHelper.js';
 import { initDomainBattleState, processTurnDomainPhase, computeEffectiveDomainEnergy } from './domainEngine.js';
-import { getCombatantV13HaxList, V13_PET_HAX } from './v13HaxRegistry.js';
+import { getCombatantV13HaxList } from './v13HaxRegistry.js';
 import { supabase as _supabase } from '../../config/supabase.js';
 let supabase = _supabase;
 export function __setSupabaseMockForBattle(mockClient) {
@@ -63,6 +63,7 @@ import {
   hasHax,
   hasPet,
   hasItem,
+  hasFirstStrikePriority,
   applyHeal,
   getEffectiveCombatSpd,
   getTrueDamageResistPct,
@@ -439,6 +440,7 @@ function resolveCombatantDomainMeta(c, domSummarySide = null) {
     sense,
     equipment: c?.equipment,
     setBonus: c?.setBonus,
+    signatureSetBonus: c?.signatureSetBonus,
   });
   const lm = energyInfo.isInfinite ? '∞ Linh Mạch' : `${energyInfo.totalEnergy} Linh Mạch`;
 
@@ -777,6 +779,7 @@ function buildFullBattleLog({
       sense,
       equipment: c.equipment,
       setBonus: c.setBonus,
+      signatureSetBonus: c.signatureSetBonus,
     });
     const lm = energyInfo.isInfinite ? '∞' : energyInfo.totalEnergy;
     const domElIcon = domainElementEmoji(d.element, em('su_realm_star'));
@@ -1628,6 +1631,7 @@ function executeHit({
         incomingDamage: actualDamageDealt + absorbedByShield,
         damageDealt: actualDamageDealt,
         absorbedByShield,
+        shieldConsumed: hitAbs.shieldConsumed,
         isCrit: Boolean(attackPhase.isCrit),
         isExtraStrike: Boolean(isExtraStrike),
         nullified: Boolean(damageRecv.nullified),
@@ -1949,13 +1953,12 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
   const domainState = initDomainBattleState(attacker, defender);
   const domainEvents = [];
 
-  const atkHasSpeedPriority = hasPet(attacker, 'loi_dinh_kim_ho') || hasHax(attacker, 'lôi quang tốc') || Boolean(V13_PET_HAX[attacker.petType]?.firstStrike);
-  const defHasSpeedPriority = hasPet(defender, 'loi_dinh_kim_ho') || hasHax(defender, 'lôi quang tốc') || Boolean(V13_PET_HAX[defender.petType]?.firstStrike);
-
   const computeAttackerFirst = (turnNum = 1) => {
     const atkGenFirst = getGenesisFirstStrikeTier(attacker, turnNum);
     const defGenFirst = getGenesisFirstStrikeTier(defender, turnNum);
     if (atkGenFirst !== defGenFirst) return atkGenFirst > defGenFirst;
+    const atkHasSpeedPriority = hasFirstStrikePriority(attacker);
+    const defHasSpeedPriority = hasFirstStrikePriority(defender);
     if (atkHasSpeedPriority && !defHasSpeedPriority) return true;
     if (!atkHasSpeedPriority && defHasSpeedPriority) return false;
     return getEffectiveCombatSpd(attacker) >= getEffectiveCombatSpd(defender);
@@ -2712,9 +2715,6 @@ export function simulateBattleFast(attacker, defender, options = {}) {
   applyUnitSynergyStartShields([attacker, defender], { fastMode: true });
   const domainState = initDomainBattleState(attacker, defender);
 
-  const atkHasSpeedPriority = hasPet(attacker, 'loi_dinh_kim_ho') || hasHax(attacker, 'lôi quang tốc') || Boolean(V13_PET_HAX[attacker.petType]?.firstStrike);
-  const defHasSpeedPriority = hasPet(defender, 'loi_dinh_kim_ho') || hasHax(defender, 'lôi quang tốc') || Boolean(V13_PET_HAX[defender.petType]?.firstStrike);
-
   const elemAtoD = getElementalAdvantage(attacker.element, defender.element);
   const elemDtoA = getElementalAdvantage(defender.element, attacker.element);
   const elemSelfA = getElementalAdvantage(attacker.element, attacker.element);
@@ -2731,6 +2731,8 @@ export function simulateBattleFast(attacker, defender, options = {}) {
 
     const atkGenFirst = getGenesisFirstStrikeTier(attacker, turnNumber);
     const defGenFirst = getGenesisFirstStrikeTier(defender, turnNumber);
+    const atkHasSpeedPriority = hasFirstStrikePriority(attacker);
+    const defHasSpeedPriority = hasFirstStrikePriority(defender);
     const attackerFirst = atkGenFirst !== defGenFirst
       ? atkGenFirst > defGenFirst
       : ((atkHasSpeedPriority && !defHasSpeedPriority)

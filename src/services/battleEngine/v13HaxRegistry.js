@@ -9,7 +9,7 @@ import {
   V26_SIGNATURE_EQUIP_HAX,
   V26_SIGNATURE_BY_ID,
   normalizeSignatureStage,
-  isSignatureRelicDormantForPet,
+  isSignatureRelicOffOwner,
   getSignatureRelicHaxForStage,
 } from '../../data/v26SignatureRelicsCatalog.js';
 import { EQUIPMENT_BY_ID, PET_BY_TYPE } from '../../data/catalog.js';
@@ -234,10 +234,18 @@ export function getEquipHaxCacheKey(piece, petType = '') {
   const id = piece?.item_id || '';
   if (!id) return '';
   if (piece?.is_signature || V26_SIGNATURE_BY_ID[id]) {
-    const dormant = Boolean(piece?.signature_dormant || (petType && isSignatureRelicDormantForPet(id, petType)));
-    if (dormant) return `${id}__dormant`;
+    const meta = V26_SIGNATURE_BY_ID[id] || piece;
+    const pt = String(petType || '').trim();
+    const offOwner = Boolean(
+      !pt
+      || piece?.signature_off_owner
+      || piece?.signature_dormant
+      || isSignatureRelicOffOwner(id, pt),
+    );
+    if (offOwner && meta?.is_exclusive_fuyumi) return `${id}__excl_sealed`;
+    if (offOwner) return `${id}__sig1__off`;
     const st = normalizeSignatureStage(piece?.signature_stage || 1);
-    return `${id}__sig${st}`;
+    return `${id}__sig${st}__own`;
   }
   const isEvo = Boolean(piece?.is_evolved || piece?.isEvolved);
   return isEvo ? `${id}__evo` : id;
@@ -247,10 +255,17 @@ export function getEquipV13HaxEntry(piece, petType = '') {
   const id = piece?.item_id || '';
   if (!id) return null;
   if (piece?.is_signature || V26_SIGNATURE_BY_ID[id]) {
-    const dormant = Boolean(piece?.signature_dormant || (petType && isSignatureRelicDormantForPet(id, petType)));
-    if (dormant) return null;
-    const st = normalizeSignatureStage(piece?.signature_stage || 1);
-    return getSignatureRelicHaxForStage(id, st, false) || V26_SIGNATURE_EQUIP_HAX[id] || null;
+    const meta = V26_SIGNATURE_BY_ID[id] || piece;
+    const pt = String(petType || '').trim();
+    const offOwner = Boolean(
+      !pt
+      || piece?.signature_off_owner
+      || piece?.signature_dormant
+      || isSignatureRelicOffOwner(id, pt),
+    );
+    if (offOwner && meta?.is_exclusive_fuyumi) return null;
+    const st = offOwner ? 1 : normalizeSignatureStage(piece?.signature_stage || 1);
+    return getSignatureRelicHaxForStage(id, st, offOwner) || (offOwner ? null : V26_SIGNATURE_EQUIP_HAX[id]) || null;
   }
   const isEvo = Boolean(piece?.is_evolved || piece?.isEvolved);
   if (isEvo && ALL_EVOLVED_EQUIP_HAX[id]) {
@@ -279,7 +294,8 @@ export function resolveV13EntryPierceTier(entry, combatant = null) {
     || entry._slot === 'weapon'
     || entry._slot === 'gem'
     || entry._slot === 'soul'
-    || /^(weapon|gem|soul)_/i.test(id),
+    || /^(sig_)?(weapon|gem|soul)_/i.test(id)
+    || Boolean(V26_SIGNATURE_BY_ID[id]),
   );
   const isPet = !isEquip && Boolean(
     entry._slot === 'pet'
@@ -287,11 +303,23 @@ export function resolveV13EntryPierceTier(entry, combatant = null) {
     || (id && PET_BY_TYPE[id]),
   );
 
+  // [RT1-06 PA B] Chuyên Vũ Cứu Cực: Khác chủ (Bậc 1) = 'unique' (52%/46%); Chính chủ (Bậc 1/2/3) = 'evolved' (58%/52%)
+  if (isEquip && (matchedEquip?.is_signature || Boolean(V26_SIGNATURE_BY_ID[id]))) {
+    const pt = String(combatant?.petType || combatant?.pet?.pet_type || '').trim();
+    const offOwner = Boolean(
+      entry._isOffOwner
+      || matchedEquip?.signature_off_owner
+      || matchedEquip?.signature_dormant
+      || (pt ? isSignatureRelicOffOwner(id, pt) : Boolean(combatant && !pt)),
+    );
+    return offOwner ? 'unique' : 'evolved';
+  }
+
   const isEvolved = Boolean(
     entry._isEvolved
     || entry.is_evolved
     || entry.isEvolved
-    || (isEquip && (matchedEquip?.is_evolved || matchedEquip?.isEvolved || matchedEquip?.is_signature || Boolean(V26_SIGNATURE_BY_ID[id])))
+    || (isEquip && (matchedEquip?.is_evolved || matchedEquip?.isEvolved))
     || (isPet && (
       combatant?.isEvolved
       || combatant?.is_evolved
@@ -380,48 +408,35 @@ export function getCombatantV13HaxList(combatant) {
     });
   }
 
-  if (wId) {
-    const e = getEquipV13HaxEntry(eq.weapon, pt);
-    if (e) {
-      list.push({
-        id: wId,
-        _cacheKey: wKey,
-        source: eq.weapon.item_name || wId,
-        _slot: 'weapon',
-        _isEvolved: wEvo || Boolean(V26_SIGNATURE_BY_ID[wId]),
-        _isUnique: Boolean(eq.weapon?.is_unique ?? EQUIPMENT_BY_ID[wId]?.is_unique),
-        ...e,
-      });
-    }
-  }
-  if (gId) {
-    const e = getEquipV13HaxEntry(eq.gem, pt);
-    if (e) {
-      list.push({
-        id: gId,
-        _cacheKey: gKey,
-        source: eq.gem.item_name || gId,
-        _slot: 'gem',
-        _isEvolved: gEvo || Boolean(V26_SIGNATURE_BY_ID[gId]),
-        _isUnique: Boolean(eq.gem?.is_unique ?? EQUIPMENT_BY_ID[gId]?.is_unique),
-        ...e,
-      });
-    }
-  }
-  if (sId) {
-    const e = getEquipV13HaxEntry(eq.soul, pt);
-    if (e) {
-      list.push({
-        id: sId,
-        _cacheKey: sKey,
-        source: eq.soul.item_name || sId,
-        _slot: 'soul',
-        _isEvolved: sEvo || Boolean(V26_SIGNATURE_BY_ID[sId]),
-        _isUnique: Boolean(eq.soul?.is_unique ?? EQUIPMENT_BY_ID[sId]?.is_unique),
-        ...e,
-      });
-    }
-  }
+  const pushEquipSlot = (piece, slotName, slotId, slotKey, isSlotEvo) => {
+    if (!slotId) return;
+    const e = getEquipV13HaxEntry(piece, pt);
+    if (!e) return;
+    const isSig = Boolean(piece?.is_signature || V26_SIGNATURE_BY_ID[slotId]);
+    const isSigOffOwner = isSig && Boolean(
+      !pt
+      || piece?.signature_off_owner
+      || piece?.signature_dormant
+      || isSignatureRelicOffOwner(slotId, pt),
+    );
+    const sigEffStage = isSig ? (isSigOffOwner ? 1 : normalizeSignatureStage(piece?.signature_stage || 1)) : 0;
+    const cat = EQUIPMENT_BY_ID[slotId] || null;
+    list.push({
+      id: slotId,
+      _cacheKey: slotKey,
+      source: piece?.item_name || slotId,
+      _slot: slotName,
+      _isOffOwner: isSigOffOwner,
+      _sigEffectiveStage: sigEffStage,
+      _isEvolved: isSig ? !isSigOffOwner : isSlotEvo,
+      _isUnique: isSig ? isSigOffOwner : Boolean(piece?.is_unique || cat?.is_unique || piece?.rarity_key === 'unique_supreme' || cat?.rarity_key === 'unique_supreme'),
+      ...e,
+    });
+  };
+
+  pushEquipSlot(eq?.weapon, 'weapon', wId, wKey, wEvo);
+  pushEquipSlot(eq?.gem, 'gem', gId, gKey, gEvo);
+  pushEquipSlot(eq?.soul, 'soul', sId, sKey, sEvo);
   combatant._v13Pet = pt;
   combatant._v13PEvo = pEvo;
   combatant._v13PHn = pHn;

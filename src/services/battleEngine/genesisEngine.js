@@ -16,7 +16,7 @@ import { PET_BY_TYPE, FUYUMI_USER_ID, normalizeRarityKey } from '../../data/cata
 import {
   V26_SIGNATURE_BY_ID,
   normalizeSignatureStage,
-  isSignatureRelicDormantForPet,
+  isSignatureRelicOffOwner,
   getSignatureRelicGenesisForStage,
 } from '../../data/v26SignatureRelicsCatalog.js';
 import { em, tierEmoji } from '../../config/emojiHelper.js';
@@ -3566,8 +3566,13 @@ export function getCombatantSignatureGenesisList(combatant) {
     const piece = eq[slot];
     if (!piece?.item_id) continue;
     if (!piece.is_signature && !V26_SIGNATURE_BY_ID[piece.item_id]) continue;
-    const dormant = Boolean(piece.signature_dormant || (pt && isSignatureRelicDormantForPet(piece.item_id, pt)));
-    if (dormant) continue;
+    const isLockedOffOwner = Boolean(
+      !pt
+      || piece.signature_off_owner
+      || piece.signature_dormant
+      || isSignatureRelicOffOwner(piece.item_id, pt),
+    );
+    if (isLockedOffOwner) continue;
     const stage = normalizeSignatureStage(piece.signature_stage || 1);
     if (stage < 3) continue;
     const meta = getSignatureRelicGenesisForStage(piece.item_id, stage, false);
