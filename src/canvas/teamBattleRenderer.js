@@ -21,6 +21,9 @@ import {
   preloadAvatarFrameOverlay,
   drawElementalPetBorderFX,
   drawHonNguyenPortraitCrest,
+  resolveCuuCucStage,
+  getCuuCucStageVisualStyle,
+  drawCuuCucSlotBox,
   encodeCanvas,
   createConfiguredCanvas,
   extractCanvasOverrides,
@@ -330,12 +333,22 @@ async function drawFighterStrip(ctx, unit, x, y, w, h, sideColor) {
   const eqSize = isDuo ? 58 : 46;
   const ey = barY + barH + (isDuo ? 54 : 38);
   for (const piece of eqSlots) {
-    drawRoundRect(ctx, ex, ey, eqSize, eqSize, 10);
-    ctx.fillStyle = 'rgba(15, 10, 28, 0.85)';
-    ctx.fill();
-    ctx.strokeStyle = piece ? (GRADE_COLORS[piece.enchant_grade || 'D'] || '#64748b') : 'rgba(148,163,184,0.2)';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
+    const cuuCucStage = piece ? resolveCuuCucStage(piece) : 0;
+    if (cuuCucStage > 0) {
+      drawCuuCucSlotBox(ctx, ex, ey, eqSize, eqSize, 10, cuuCucStage, {
+        thumbX: ex + 4,
+        thumbY: ey + 4,
+        thumbSize: eqSize - 8,
+        textZoneHeight: 0,
+      });
+    } else {
+      drawRoundRect(ctx, ex, ey, eqSize, eqSize, 10);
+      ctx.fillStyle = 'rgba(15, 10, 28, 0.85)';
+      ctx.fill();
+      ctx.strokeStyle = piece ? (GRADE_COLORS[piece.enchant_grade || 'D'] || '#64748b') : 'rgba(148,163,184,0.2)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
 
     if (piece?.item_id || piece?.id || piece?.file) {
       const pieceId = piece.item_id || piece.id;
@@ -504,18 +517,30 @@ async function drawSoloFighterPanel(ctx, unit, x, y, w, h, sideColor) {
   for (let idx = 0; idx < 3; idx += 1) {
     const piece = eqPieces[idx];
     const cx = rowX + idx * (cardW + gap);
-    drawRoundRect(ctx, cx, rowY, cardW, cardH, 14);
-    ctx.fillStyle = 'rgba(15, 10, 28, 0.88)';
-    ctx.fill();
-    ctx.strokeStyle = piece ? (GRADE_COLORS[piece.enchant_grade || 'D'] || '#64748b') : 'rgba(148,163,184,0.22)';
-    ctx.lineWidth = 1.8;
-    ctx.stroke();
-
+    const cuuCucStage = piece ? resolveCuuCucStage(piece) : 0;
+    const cuuCucStyle = cuuCucStage > 0 ? getCuuCucStageVisualStyle(cuuCucStage) : null;
     const icoSize = 68;
     const icoX = cx + 12;
     const icoY = rowY + (cardH - icoSize) / 2;
+
+    if (cuuCucStage > 0) {
+      drawCuuCucSlotBox(ctx, cx, rowY, cardW, cardH, 14, cuuCucStage, {
+        thumbX: icoX,
+        thumbY: icoY,
+        thumbSize: icoSize,
+        textZoneHeight: 24,
+      });
+    } else {
+      drawRoundRect(ctx, cx, rowY, cardW, cardH, 14);
+      ctx.fillStyle = 'rgba(15, 10, 28, 0.88)';
+      ctx.fill();
+      ctx.strokeStyle = piece ? (GRADE_COLORS[piece.enchant_grade || 'D'] || '#64748b') : 'rgba(148,163,184,0.22)';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+    }
+
     drawRoundRect(ctx, icoX, icoY, icoSize, icoSize, 10);
-    ctx.fillStyle = 'rgba(26, 18, 44, 0.9)';
+    ctx.fillStyle = cuuCucStage > 0 ? 'rgba(20, 12, 36, 0.62)' : 'rgba(26, 18, 44, 0.9)';
     ctx.fill();
     if (piece?.item_id || piece?.id || piece?.file) {
       const pieceId = piece.item_id || piece.id;
@@ -529,7 +554,7 @@ async function drawSoloFighterPanel(ctx, unit, x, y, w, h, sideColor) {
 
     const textX = icoX + icoSize + 12;
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#f472b6';
+    ctx.fillStyle = cuuCucStyle ? cuuCucStyle.text : '#f472b6';
     ctx.font = `700 13px ${FONT_FAMILY}`;
     ctx.fillText(eqLabels[idx], textX, rowY + 34);
 

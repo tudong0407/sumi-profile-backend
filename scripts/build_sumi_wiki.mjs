@@ -247,7 +247,10 @@ function buildPetsData(resolveR2) {
 
     const fallbackPetImg = resolveR2('assets/pets/cuu_vi_hong_ho_evo.webp', 'assets/pets/hoa_thach_nham_nham.webp');
     const fallbackHnImg = resolveR2('assets/pets/cuu_vi_hong_ho_hon_nguyen.webp', 'assets/pets/cuu_vi_hong_ho_evo.webp');
-    const fallbackHnIcon = resolveR2('assets/pets/cuu_vi_hong_ho_hon_nguyen_icon.webp');
+    const fallbackHnIcon = resolveR2(
+      'assets/hon_nguyen_icons/cuu_vi_hong_ho_hn.webp',
+      'assets/pets/cuu_vi_hong_ho_hon_nguyen_icon.webp',
+    );
 
     const imageUrl = resolveR2(
       p.image_file,
@@ -323,7 +326,10 @@ function buildPetsData(resolveR2) {
       hn = {
         hon_nguyen_name: hnMeta.hon_nguyen_name,
         image_url: hnImg,
-        hon_nguyen_icon_url: resolveR2(`assets/pets/${p.pet_type}_hon_nguyen_icon.webp`) || fallbackHnIcon || null,
+        hon_nguyen_icon_url: resolveR2(
+          `assets/hon_nguyen_icons/${p.pet_type}_hn.webp`,
+          `assets/pets/${p.pet_type}_hon_nguyen_icon.webp`,
+        ) || fallbackHnIcon || null,
         stat_mult: {
           atk: Number(hm.atk || 1),
           def: Number(hm.def || 1),
@@ -374,7 +380,10 @@ function buildPetsData(resolveR2) {
       `assets/backgrounds/bg_hon_nguyen_${p.pet_type}.webp`,
       `assets/backgrounds/bg_hon_nguyen_${p.pet_type}.png`,
     );
-    const hnIconUrl = resolveR2(`assets/pets/${p.pet_type}_hon_nguyen_icon.webp`);
+    const hnIconUrl = resolveR2(
+      `assets/hon_nguyen_icons/${p.pet_type}_hn.webp`,
+      `assets/pets/${p.pet_type}_hon_nguyen_icon.webp`,
+    );
 
     const cosmetics = (bondFrameUrl || hnFrameUrl || hnBorderUrl || hnBgUrl || hnIconUrl)
       ? {

@@ -14,6 +14,9 @@ import {
   drawElementalPetBorderFX,
   drawHonNguyenPortraitCrest,
   drawStarSparkle,
+  resolveCuuCucStage,
+  getCuuCucStageVisualStyle,
+  drawCuuCucSlotBox,
   drawHexBadge,
   drawAutoFitSingleLineText,
   drawCenteredAutoFitIconText,
@@ -130,6 +133,38 @@ const RARITY_ACCENTS = {
     slotGlow: 'rgba(255, 0, 85, 0.72)',
     text: '#fde047',
   },
+  cuu_cuc: {
+    color: '#fbbf24',
+    bg: 'rgba(153, 27, 27, 0.90)',
+    slotBorder: ['#fde047', '#fb7185'],
+    slotBg: ['rgba(153, 27, 27, 0.56)', 'rgba(180, 83, 9, 0.48)'],
+    slotGlow: 'rgba(251, 191, 36, 0.82)',
+    text: '#fde68a',
+  },
+  cuu_cuc_s1: {
+    color: '#fbbf24',
+    bg: 'rgba(153, 27, 27, 0.90)',
+    slotBorder: ['#fde047', '#fb7185'],
+    slotBg: ['rgba(153, 27, 27, 0.56)', 'rgba(180, 83, 9, 0.48)'],
+    slotGlow: 'rgba(251, 191, 36, 0.82)',
+    text: '#fde68a',
+  },
+  cuu_cuc_s2: {
+    color: '#f472b6',
+    bg: 'rgba(134, 25, 143, 0.92)',
+    slotBorder: ['#fef08a', '#f472b6'],
+    slotBg: ['rgba(109, 40, 217, 0.58)', 'rgba(180, 83, 9, 0.48)'],
+    slotGlow: 'rgba(244, 114, 182, 0.88)',
+    text: '#fef08a',
+  },
+  cuu_cuc_s3: {
+    color: '#fef9c3',
+    bg: 'rgba(109, 40, 217, 0.94)',
+    slotBorder: ['#fef9c3', '#67e8f9'],
+    slotBg: ['rgba(109, 40, 217, 0.64)', 'rgba(14, 116, 144, 0.56)'],
+    slotGlow: 'rgba(254, 240, 138, 0.95)',
+    text: '#fef9c3',
+  },
 };
 
 function resolvePetAsset(petType, isEvolved = false, isHonNguyen = false) {
@@ -140,7 +175,12 @@ function resolvePetMiniIconAsset(petType, isHonNguyen = false) {
   if (!petType) return 'badges/su_fox_mascot.webp';
   const candidates = [];
   if (isHonNguyen) {
-    candidates.push(`pets/icons/${petType}_hon_nguyen.webp`, `pets/${petType}_hon_nguyen_icon.webp`);
+    candidates.push(
+      `hon_nguyen_icons/${petType}_hn.webp`,
+      `pets/${petType}_hn.webp`,
+      `pets/icons/${petType}_hon_nguyen.webp`,
+      `pets/${petType}_hon_nguyen_icon.webp`,
+    );
   }
   candidates.push(`pets/icons/${petType}.png`);
   const hit = candidates.find((c) => Boolean(resolveAssetPath(c)));
@@ -811,30 +851,44 @@ export async function renderBattleCard(battleResult, options = {}) {
     eqDefs.forEach((slot, idx) => {
       const sx = x + 16 + idx * (eqSlotW + eqGap);
       const item = fighter.equipment?.[slot.key] || null;
+      const cuuCucStage = item ? resolveCuuCucStage(item) : 0;
+      const cuuCucStyle = cuuCucStage > 0 ? getCuuCucStageVisualStyle(cuuCucStage) : null;
       const itemRarKey = item
-        ? normalizeRarityKey(item.display_rarity_key || ((item.is_evolved || item.isEvolved) ? 'evolved_supreme' : item.rarity))
+        ? (cuuCucStage > 0
+          ? `cuu_cuc_s${cuuCucStage}`
+          : normalizeRarityKey(item.display_rarity_key || ((item.is_evolved || item.isEvolved) ? 'evolved_supreme' : item.rarity)))
         : null;
       const itemRar = item ? (RARITY_ACCENTS[itemRarKey] || RARITY_ACCENTS.common) : null;
 
       drawRoundRect(ctx, sx, eqY, eqSlotW, eqSlotH, 8);
       if (item) {
-        const sBg = ctx.createLinearGradient(sx, eqY, sx + eqSlotW, eqY + eqSlotH);
-        sBg.addColorStop(0, itemRar.slotBg[0]);
-        sBg.addColorStop(1, itemRar.slotBg[1]);
-        ctx.fillStyle = sBg;
-        ctx.fill();
+        if (cuuCucStage > 0) {
+          drawCuuCucSlotBox(ctx, sx, eqY, eqSlotW, eqSlotH, 8, cuuCucStage, {
+            thumbX: slot.img ? sx + 6 : null,
+            thumbY: slot.img ? eqY + 6 : null,
+            thumbSize: slot.img ? 42 : 0,
+            textZoneHeight: 24,
+          });
+        } else {
+          const sBg = ctx.createLinearGradient(sx, eqY, sx + eqSlotW, eqY + eqSlotH);
+          sBg.addColorStop(0, itemRar.slotBg[0]);
+          sBg.addColorStop(1, itemRar.slotBg[1]);
+          ctx.fillStyle = sBg;
+          ctx.fill();
 
-        ctx.save();
-        ctx.shadowColor = itemRar.slotGlow;
-        ctx.shadowBlur = 5;
-        const sBorder = ctx.createLinearGradient(sx, eqY, sx + eqSlotW, eqY + eqSlotH);
-        sBorder.addColorStop(0, itemRar.slotBorder[0]);
-        sBorder.addColorStop(1, itemRar.slotBorder[1]);
-        ctx.strokeStyle = sBorder;
-        ctx.lineWidth = 1.25;
-        ctx.stroke();
-        ctx.restore();
+          ctx.save();
+          ctx.shadowColor = itemRar.slotGlow;
+          ctx.shadowBlur = 5;
+          const sBorder = ctx.createLinearGradient(sx, eqY, sx + eqSlotW, eqY + eqSlotH);
+          sBorder.addColorStop(0, itemRar.slotBorder[0]);
+          sBorder.addColorStop(1, itemRar.slotBorder[1]);
+          ctx.strokeStyle = sBorder;
+          ctx.lineWidth = 1.25;
+          ctx.stroke();
+          ctx.restore();
+        }
 
+        const labelTextColor = cuuCucStyle ? cuuCucStyle.text : itemRar.text;
         const nm = sanitizeText(item.item_name || '').replace(/[«»]/g, '').trim();
         if (slot.img) {
           ctx.save();
@@ -843,19 +897,44 @@ export async function renderBattleCard(battleResult, options = {}) {
           drawImageCrisp(ctx, slot.img, sx + 6, eqY + 6, 42, 42);
           ctx.restore();
 
+          if (cuuCucStage > 0) {
+            ctx.save();
+            drawRoundRect(ctx, sx + 6, eqY + 6, 42, 42, 7);
+            if (cuuCucStage === 3) {
+              const tbGrad = ctx.createLinearGradient(sx + 6, eqY + 6, sx + 48, eqY + 48);
+              tbGrad.addColorStop(0, '#fef08a');
+              tbGrad.addColorStop(0.5, '#ffffff');
+              tbGrad.addColorStop(1, '#67e8f9');
+              ctx.strokeStyle = tbGrad;
+              ctx.lineWidth = 1.5;
+              ctx.shadowColor = '#67e8f9';
+              ctx.shadowBlur = 6;
+            } else {
+              ctx.strokeStyle = cuuCucStyle.borderGrad[0];
+              ctx.lineWidth = 1.2;
+              ctx.shadowColor = cuuCucStyle.glow;
+              ctx.shadowBlur = 4;
+            }
+            ctx.stroke();
+            ctx.restore();
+            if (cuuCucStage === 3) {
+              drawStarSparkle(ctx, sx + 8, eqY + 8, 3.6, '#ffffff', '#67e8f9');
+            }
+          }
+
           drawAutoFitSingleLineText(ctx, slot.label, sx + 52, eqY + 22, eqSlotW - 56, {
             maxFont: 8.8,
             minFont: 6.8,
             weight: 'bold',
             align: 'left',
-            color: itemRar.text,
+            color: labelTextColor,
           });
           drawGradeBadgeCanvas(ctx, gradeBadges, item.enchant_grade || 'D', sx + 36, eqY + 35, 15);
         } else {
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.font = `bold 9px ${FONT_FAMILY}`;
-          ctx.fillStyle = itemRar.text;
+          ctx.fillStyle = labelTextColor;
           ctx.fillText(slot.label, sx + eqSlotW / 2, eqY + 22);
           drawGradeBadgeCanvas(ctx, gradeBadges, item.enchant_grade || 'D', sx + eqSlotW - 21, eqY + 5, 15);
         }

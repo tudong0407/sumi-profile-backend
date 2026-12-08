@@ -6,6 +6,10 @@ import {
   preloadAvatarFrameOverlay,
   drawElementalPetBorderFX,
   drawHonNguyenPortraitCrest,
+  drawStarSparkle,
+  resolveCuuCucStage,
+  getCuuCucStageVisualStyle,
+  drawCuuCucSlotBox,
   sanitizeText,
   resolveAssetPath,
   resolvePetSplashAsset,
@@ -69,7 +73,7 @@ function resolveProfileDomainLoadout(raw = {}) {
   return { domain: d || null, sense: s || null, realm: r || null };
 }
 
-function getProfileSlotColors(rarity) {
+function getProfileSlotColors(rarity, stage = 1) {
   if (!rarity) {
     return {
       borderGrad: ['rgba(100, 116, 139, 0.4)', 'rgba(148, 163, 184, 0.4)'],
@@ -81,6 +85,17 @@ function getProfileSlotColors(rarity) {
     };
   }
   const r = String(rarity).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  if (r.includes('cuu cuc') || r.includes('cuu_cuc')) {
+    const s = getCuuCucStageVisualStyle(stage);
+    return {
+      borderGrad: s.borderGrad,
+      glow: s.glow,
+      blur: s.blur,
+      text: s.text,
+      bg1: s.bg1,
+      bg2: s.bg2,
+    };
+  }
   if (r.includes('hon nguyen') || r === 'hon_nguyen') {
     return {
       borderGrad: ['#f472b6', '#fde047'],
@@ -198,13 +213,13 @@ export async function renderProfileCard(data, options = {}) {
   const gemFallback = resolveEquipItemAsset(equipGem);
   const soulFallback = resolveEquipItemAsset(equipSoul);
 
-  const weaponSource = (equipWeapon?.is_evolved || equipWeapon?.isEvolved)
+  const weaponSource = (equipWeapon?.is_evolved || equipWeapon?.isEvolved || equipWeapon?.is_signature || equipWeapon?.signature_stage)
     ? (weaponFallback || equipWeapon?.image_url)
     : (equipWeapon?.image_url || weaponFallback);
-  const gemSource = (equipGem?.is_evolved || equipGem?.isEvolved)
+  const gemSource = (equipGem?.is_evolved || equipGem?.isEvolved || equipGem?.is_signature || equipGem?.signature_stage)
     ? (gemFallback || equipGem?.image_url)
     : (equipGem?.image_url || gemFallback);
-  const soulSource = (equipSoul?.is_evolved || equipSoul?.isEvolved)
+  const soulSource = (equipSoul?.is_evolved || equipSoul?.isEvolved || equipSoul?.is_signature || equipSoul?.signature_stage)
     ? (soulFallback || equipSoul?.image_url)
     : (equipSoul?.image_url || soulFallback);
 
@@ -216,7 +231,12 @@ export async function renderProfileCard(data, options = {}) {
   const petIconCandidates = [];
   if (petType) {
     if (petIsHonNguyen) {
-      petIconCandidates.push(`pets/icons/${petType}_hon_nguyen.webp`, `pets/${petType}_hon_nguyen_icon.webp`);
+      petIconCandidates.push(
+        `hon_nguyen_icons/${petType}_hn.webp`,
+        `pets/${petType}_hn.webp`,
+        `pets/icons/${petType}_hon_nguyen.webp`,
+        `pets/${petType}_hon_nguyen_icon.webp`,
+      );
     }
     if (petIsEvolved) {
       petIconCandidates.push(`pets/icons/${petType}_evo.webp`);
@@ -1010,25 +1030,39 @@ export async function renderProfileCard(data, options = {}) {
       drawRoundRect(ctx, sx, sy, slotW, equipH, 7);
 
       if (item) {
-        const colors = getProfileSlotColors(item.display_rarity_key || ((item.is_evolved || item.isEvolved) ? 'evolved_supreme' : item.rarity));
-        // Nền slot
-        const sBg = ctx.createLinearGradient(sx, sy, sx + slotW, sy + equipH);
-        sBg.addColorStop(0, colors.bg1);
-        sBg.addColorStop(1, colors.bg2);
-        ctx.fillStyle = sBg;
-        ctx.fill();
+        const cuuCucStage = resolveCuuCucStage(item);
+        const colors = getProfileSlotColors(
+          item.display_rarity_key || (cuuCucStage > 0 ? 'cuu_cuc' : ((item.is_evolved || item.isEvolved) ? 'evolved_supreme' : item.rarity)),
+          cuuCucStage || 1,
+        );
 
-        // Glow Border phát sáng theo Rarity
-        ctx.save();
-        ctx.shadowColor = colors.glow;
-        ctx.shadowBlur = colors.blur;
-        const sBorder = ctx.createLinearGradient(sx, sy, sx + slotW, sy + equipH);
-        sBorder.addColorStop(0, colors.borderGrad[0]);
-        sBorder.addColorStop(1, colors.borderGrad[1]);
-        ctx.strokeStyle = sBorder;
-        ctx.lineWidth = 1.3;
-        ctx.stroke();
-        ctx.restore();
+        if (cuuCucStage > 0) {
+          drawCuuCucSlotBox(ctx, sx, sy, slotW, equipH, 7, cuuCucStage, {
+            thumbX: itemImg ? sx + 10 : null,
+            thumbY: itemImg ? sy + 7 : null,
+            thumbSize: itemImg ? 30 : 0,
+            textZoneHeight: 22,
+          });
+        } else {
+          // Nền slot
+          const sBg = ctx.createLinearGradient(sx, sy, sx + slotW, sy + equipH);
+          sBg.addColorStop(0, colors.bg1);
+          sBg.addColorStop(1, colors.bg2);
+          ctx.fillStyle = sBg;
+          ctx.fill();
+
+          // Glow Border phát sáng theo Rarity
+          ctx.save();
+          ctx.shadowColor = colors.glow;
+          ctx.shadowBlur = colors.blur;
+          const sBorder = ctx.createLinearGradient(sx, sy, sx + slotW, sy + equipH);
+          sBorder.addColorStop(0, colors.borderGrad[0]);
+          sBorder.addColorStop(1, colors.borderGrad[1]);
+          ctx.strokeStyle = sBorder;
+          ctx.lineWidth = 1.3;
+          ctx.stroke();
+          ctx.restore();
+        }
 
         const cleanName = (item.item_name || 'Vật Phẩm').replace(/[«»]/g, '').trim();
 
@@ -1046,12 +1080,26 @@ export async function renderProfileCard(data, options = {}) {
 
           ctx.save();
           drawRoundRect(ctx, thumbX, thumbY, thumbSize, thumbSize, 5);
-          ctx.strokeStyle = colors.borderGrad[0];
-          ctx.lineWidth = 1.2;
-          ctx.shadowColor = colors.glow;
-          ctx.shadowBlur = 4;
+          if (cuuCucStage === 3) {
+            const tGrad = ctx.createLinearGradient(thumbX, thumbY, thumbX + thumbSize, thumbY + thumbSize);
+            tGrad.addColorStop(0, '#fef08a');
+            tGrad.addColorStop(0.5, '#ffffff');
+            tGrad.addColorStop(1, '#67e8f9');
+            ctx.strokeStyle = tGrad;
+            ctx.lineWidth = 1.5;
+            ctx.shadowColor = '#67e8f9';
+            ctx.shadowBlur = 6;
+          } else {
+            ctx.strokeStyle = colors.borderGrad[0];
+            ctx.lineWidth = 1.2;
+            ctx.shadowColor = colors.glow;
+            ctx.shadowBlur = 4;
+          }
           ctx.stroke();
           ctx.restore();
+          if (cuuCucStage === 3) {
+            drawStarSparkle(ctx, thumbX + 2, thumbY + 2, 3.6, '#ffffff', '#67e8f9');
+          }
 
           // Nhãn loại slot (VŨ KHÍ / BẢO NGỌC / CHIẾN HỒN) ở bên phải ảnh
           drawIconText(ctx, cfg.badgeImg, cfg.label, thumbX + thumbSize + 7, thumbY + thumbSize / 2, {

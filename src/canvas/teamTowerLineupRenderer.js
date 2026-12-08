@@ -16,6 +16,9 @@ import {
   drawImageCrisp,
   drawRoundRect,
   drawHonNguyenPortraitCrest,
+  resolveCuuCucStage,
+  getCuuCucStageVisualStyle,
+  drawCuuCucSlotBox,
   drawCoverBackground,
   drawAutoFitSingleLineText,
   truncateText,
@@ -464,14 +467,25 @@ export async function renderTeamTowerLineupCard(data = {}, opts = {}) {
         const gImg = gearImgs[gi];
         const gGrade = gear ? String(gear.enchant_grade || 'D').toUpperCase() : '';
         const gColor = gear ? (GRADE_COLORS[gGrade] || '#94a3b8') : 'rgba(100, 116, 139, 0.25)';
+        const cuuCucStage = gear ? resolveCuuCucStage(gear) : 0;
+        const cuuCucStyle = cuuCucStage > 0 ? getCuuCucStageVisualStyle(cuuCucStage) : null;
 
-        drawPill(ctx, gx, gearRowY, gearSlotW, gearSlotH, 'rgba(15, 23, 42, 0.86)', gColor, 12);
+        if (cuuCucStage > 0) {
+          drawCuuCucSlotBox(ctx, gx, gearRowY, gearSlotW, gearSlotH, 12, cuuCucStage, {
+            thumbX: gx + (gearSlotW - 58) / 2,
+            thumbY: gearRowY + 24,
+            thumbSize: 58,
+            textZoneHeight: 38,
+          });
+        } else {
+          drawPill(ctx, gx, gearRowY, gearSlotW, gearSlotH, 'rgba(15, 23, 42, 0.86)', gColor, 12);
+        }
         drawAutoFitSingleLineText(ctx, slotLabels[gi], gx + gearSlotW / 2, gearRowY + 14, gearSlotW - 14, {
           maxFont: 12,
           minFont: 10,
           weight: '600',
           align: 'center',
-          color: '#94a3b8',
+          color: cuuCucStyle ? cuuCucStyle.text : '#94a3b8',
         });
 
         if (gear && gImg) {
@@ -488,9 +502,10 @@ export async function renderTeamTowerLineupCard(data = {}, opts = {}) {
         ctx.fillStyle = gear ? '#f1f5f9' : '#64748b';
         ctx.fillText(truncateText(ctx, gName, gearSlotW - 14), gx + gearSlotW / 2, gearRowY + 97);
         if (gear) {
-          ctx.fillStyle = GRADE_COLORS[gGrade] || '#cbd5e1';
+          ctx.fillStyle = cuuCucStyle ? cuuCucStyle.text : (GRADE_COLORS[gGrade] || '#cbd5e1');
           ctx.font = `700 12px ${FONT_FAMILY}`;
-          ctx.fillText(`Ấn [${gGrade}]${gear.is_evolved ? ' • CT' : ''}`, gx + gearSlotW / 2, gearRowY + 115);
+          const suffix = cuuCucStage > 0 ? ` • D${cuuCucStage}` : (gear.is_evolved ? ' • CT' : '');
+          ctx.fillText(`Ấn [${gGrade}]${suffix}`, gx + gearSlotW / 2, gearRowY + 115);
         }
         ctx.restore();
       }

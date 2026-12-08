@@ -201,6 +201,33 @@ export function resolveEquipItemAsset(piece) {
     return `items/${stem}.png`;
   }
   const id = String(piece.item_id || piece.id || '').trim();
+  const isSig = Boolean(
+    piece.is_signature
+    || piece.rarity_key === 'cuu_cuc'
+    || piece.display_rarity_key === 'cuu_cuc'
+    || /^sig_(weapon|gem|soul)_/i.test(id),
+  );
+  if (isSig && id) {
+    const rawStage = piece.signature_effective_stage ?? piece.signature_stage;
+    let sigStage = Number(rawStage);
+    if (!Number.isFinite(sigStage) || sigStage < 1) {
+      const fileHint = String(piece.file || '');
+      const rarHint = String(piece.rarity || '');
+      if (/_s3\b/i.test(fileHint) || /dạng\s*3|stage\s*3/i.test(rarHint)) sigStage = 3;
+      else if (/_s2\b/i.test(fileHint) || /dạng\s*2|stage\s*2/i.test(rarHint)) sigStage = 2;
+      else sigStage = 1;
+    }
+    sigStage = Math.min(3, Math.max(1, Math.floor(sigStage)));
+    const sigCandidates = [
+      `items/signatures/${id}_s${sigStage}.webp`,
+      `signature_relics/${id}_s${sigStage}.webp`,
+      `items/signatures/${id}_s1.webp`,
+      `signature_relics/${id}_s1.webp`,
+    ];
+    for (const sc of sigCandidates) {
+      if (resolveAssetPath(sc)) return sc;
+    }
+  }
   const isEvolved = Boolean(piece.is_evolved || piece.isEvolved);
   if (isEvolved && id) {
     const evoMeta = ALL_EQUIP_EVOLUTIONS?.[id];
@@ -2228,17 +2255,265 @@ export function drawElementalPetBorderFX(ctx, x, y, w, h, radius = 12, element =
 }
 
 /**
- * Resolve dedicated Hồn Nguyên portrait icon asset path (`pets/<pet_type>_hon_nguyen_icon.webp`)
- * with graceful fallback to full splash `<pet_type>_hon_nguyen.webp` (head-cropped).
+ * Xác định cấp tiến hóa của Pháp Bảo Cứu Cực (0 = không phải Cứu Cực; 1 | 2 | 3 = Dạng 1..3).
+ */
+export function resolveCuuCucStage(item) {
+  if (!item || typeof item !== 'object') return 0;
+  const id = String(item.item_id || item.id || '').trim();
+  const dispKey = String(item.display_rarity_key || '').trim().toLowerCase();
+  const rarKey = String(item.rarity_key || '').trim().toLowerCase();
+  const rarNorm = String(item.rarity || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+  const isCuuCuc = Boolean(
+    item.is_signature
+    || dispKey.startsWith('cuu_cuc')
+    || rarKey.startsWith('cuu_cuc')
+    || rarNorm.includes('cuu cuc')
+    || /^sig_(weapon|gem|soul)_/i.test(id),
+  );
+  if (!isCuuCuc) return 0;
+
+  const explicitStage = Number(item.signature_effective_stage ?? item.signature_stage);
+  if (Number.isFinite(explicitStage) && explicitStage >= 1) {
+    return Math.min(3, Math.max(1, Math.floor(explicitStage)));
+  }
+  if (dispKey === 'cuu_cuc_s3' || rarKey === 'cuu_cuc_s3') return 3;
+  if (dispKey === 'cuu_cuc_s2' || rarKey === 'cuu_cuc_s2') return 2;
+  const fileStr = String(item.file || item.asset_path || '');
+  if (/_s3(?:\.|$)/i.test(fileStr) || /dang\s*3|stage\s*3/i.test(rarNorm)) return 3;
+  if (/_s2(?:\.|$)/i.test(fileStr) || /dang\s*2|stage\s*2/i.test(rarNorm)) return 2;
+  return 1;
+}
+
+/**
+ * Bảng màu Gradient 3 cấp của Trấn Bảo Cứu Cực:
+ * - Dạng 1: Xích Kim Hồng Mông (Đỏ Ruby Hoàng Gia → Vàng Kim Nóng Chảy)
+ * - Dạng 2: Tử Kim Tinh Hà (Tím Hoàng Gia → Hồng Mẫu Đơn → Vàng Thái Dương)
+ * - Dạng 3: Thái Sơ Lưu Ly Thần Quang (Tím Tinh Không → Hồng Đế Vương → Lam Lưu Ly → Vàng Bạch Kim + 3D Pop & Lấp Lánh)
+ */
+export function getCuuCucStageVisualStyle(stage = 1) {
+  const s = Math.min(3, Math.max(1, Math.floor(Number(stage) || 1)));
+  if (s === 3) {
+    return {
+      stage: 3,
+      key: 'cuu_cuc_s3',
+      label: 'CỨU CỰC CHUYÊN VŨ',
+      bgStops: [
+        [0, 'rgba(91, 33, 182, 0.78)'],
+        [0.36, 'rgba(219, 39, 119, 0.68)'],
+        [0.70, 'rgba(14, 116, 144, 0.64)'],
+        [1, 'rgba(180, 83, 9, 0.74)'],
+      ],
+      borderStops: [
+        [0, '#fef9c3'],
+        [0.33, '#67e8f9'],
+        [0.66, '#f472b6'],
+        [1, '#fde047'],
+      ],
+      bg1: 'rgba(91, 33, 182, 0.78)',
+      bg2: 'rgba(14, 116, 144, 0.66)',
+      borderGrad: ['#fef9c3', '#67e8f9'],
+      primary: '#fef08a',
+      secondary: '#67e8f9',
+      text: '#fef9c3',
+      glow: 'rgba(253, 224, 71, 0.96)',
+      blur: 14,
+      bgTint: 'rgba(190, 24, 93, 0.48)',
+      badgeBg: 'rgba(112, 26, 117, 0.95)',
+    };
+  }
+  if (s === 2) {
+    return {
+      stage: 2,
+      key: 'cuu_cuc_s2',
+      label: 'CỨU CỰC CHUYÊN VŨ',
+      bgStops: [
+        [0, 'rgba(109, 40, 217, 0.62)'],
+        [0.5, 'rgba(190, 24, 93, 0.56)'],
+        [1, 'rgba(180, 83, 9, 0.52)'],
+      ],
+      borderStops: [
+        [0, '#fef08a'],
+        [0.35, '#f472b6'],
+        [0.70, '#c084fc'],
+        [1, '#fbbf24'],
+      ],
+      bg1: 'rgba(109, 40, 217, 0.62)',
+      bg2: 'rgba(180, 83, 9, 0.52)',
+      borderGrad: ['#fef08a', '#f472b6'],
+      primary: '#f472b6',
+      secondary: '#fde047',
+      text: '#fef08a',
+      glow: 'rgba(244, 114, 182, 0.90)',
+      blur: 11,
+      bgTint: 'rgba(157, 23, 77, 0.45)',
+      badgeBg: 'rgba(134, 25, 143, 0.94)',
+    };
+  }
+  return {
+    stage: 1,
+    key: 'cuu_cuc_s1',
+    label: 'CỨU CỰC CHUYÊN VŨ',
+    bgStops: [
+      [0, 'rgba(153, 27, 27, 0.60)'],
+      [0.55, 'rgba(180, 83, 9, 0.50)'],
+      [1, 'rgba(124, 45, 18, 0.56)'],
+    ],
+    borderStops: [
+      [0, '#fde047'],
+      [0.5, '#fb7185'],
+      [1, '#f59e0b'],
+    ],
+    bg1: 'rgba(153, 27, 27, 0.60)',
+    bg2: 'rgba(180, 83, 9, 0.52)',
+    borderGrad: ['#fde047', '#fb7185'],
+    primary: '#fbbf24',
+    secondary: '#fb7185',
+    text: '#fde68a',
+    glow: 'rgba(251, 191, 36, 0.82)',
+    blur: 9,
+    bgTint: 'rgba(180, 83, 9, 0.42)',
+    badgeBg: 'rgba(153, 27, 27, 0.93)',
+  };
+}
+
+/**
+ * Vẽ khung ô Pháp Bảo Cứu Cực theo 3 cấp (Dạng 1 / Dạng 2 / Dạng 3 lấp lánh nổi 3D).
+ */
+export function drawCuuCucSlotBox(ctx, x, y, w, h, radius, stage = 1, opts = {}) {
+  const style = getCuuCucStageVisualStyle(stage);
+  const s = style.stage;
+  const thumbX = typeof opts.thumbX === 'number' ? opts.thumbX : null;
+  const thumbY = typeof opts.thumbY === 'number' ? opts.thumbY : null;
+  const thumbSize = Number(opts.thumbSize || 0);
+  const textZoneHeight = Math.max(0, Number(opts.textZoneHeight ?? 20));
+  const safeSparkleMaxY = Math.max(y + 10, y + h - textZoneHeight - 4);
+
+  ctx.save();
+
+  // 1. Nền Gradient đa điểm theo cấp Cứu Cực
+  drawRoundRect(ctx, x, y, w, h, radius);
+  const bg = ctx.createLinearGradient(x, y, x + w, y + h);
+  for (const [stop, color] of style.bgStops) {
+    bg.addColorStop(stop, color);
+  }
+  ctx.fillStyle = bg;
+  ctx.fill();
+
+  // Clip bên trong khung cho các lớp ánh sáng 3D nổi
+  ctx.save();
+  drawRoundRect(ctx, x, y, w, h, radius);
+  ctx.clip();
+
+  if (s >= 2) {
+    // Ánh phản chiếu mặt kính mềm phần trên
+    const sheenH = h * (s === 3 ? 0.46 : 0.36);
+    const sheen = ctx.createLinearGradient(x, y, x, y + sheenH);
+    sheen.addColorStop(0, s === 3 ? 'rgba(255, 255, 255, 0.24)' : 'rgba(255, 255, 255, 0.12)');
+    sheen.addColorStop(0.55, s === 3 ? 'rgba(254, 249, 195, 0.08)' : 'rgba(255, 255, 255, 0.03)');
+    sheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = sheen;
+    ctx.fillRect(x, y, w, sheenH);
+  }
+
+  if (s === 3) {
+    // Dải lụa lưu ly xiên chéo tạo cảm giác đa sắc lấp lánh
+    const prism = ctx.createLinearGradient(x + w * 0.15, y, x + w * 0.85, y + h);
+    prism.addColorStop(0, 'rgba(103, 232, 249, 0)');
+    prism.addColorStop(0.45, 'rgba(254, 249, 195, 0.16)');
+    prism.addColorStop(0.55, 'rgba(103, 232, 249, 0.16)');
+    prism.addColorStop(1, 'rgba(244, 114, 182, 0)');
+    ctx.fillStyle = prism;
+    ctx.fillRect(x, y, w, h);
+
+    // Hào quang chiếu ngược sau thumbnail giúp món đồ nổi bật 3D hẳn lên trên nền
+    if (thumbSize > 0 && thumbX !== null && thumbY !== null) {
+      const tcx = thumbX + thumbSize / 2;
+      const tcy = thumbY + thumbSize / 2;
+      const haloR = Math.max(18, thumbSize * 0.98);
+      const halo = ctx.createRadialGradient(tcx, tcy, 2, tcx, tcy, haloR);
+      halo.addColorStop(0, 'rgba(254, 249, 195, 0.64)');
+      halo.addColorStop(0.48, 'rgba(103, 232, 249, 0.34)');
+      halo.addColorStop(0.78, 'rgba(244, 114, 182, 0.18)');
+      halo.addColorStop(1, 'rgba(244, 114, 182, 0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(tcx, tcy, haloR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Hạt bụi tinh tú phát sáng li ti (tránh vùng chữ tên bên dưới)
+    const motes = [
+      [x + w - 18, y + 10, 1.4, 'rgba(255, 255, 255, 0.88)'],
+      [x + w - 26, Math.min(safeSparkleMaxY - 4, y + 22), 1.2, 'rgba(103, 232, 249, 0.85)'],
+      [x + w * 0.56, y + 8, 1.1, 'rgba(254, 240, 138, 0.85)'],
+      [x + w - 11, Math.min(safeSparkleMaxY - 2, y + 32), 1.3, 'rgba(251, 207, 232, 0.85)'],
+    ];
+    for (const [mx, my, mr, mc] of motes) {
+      ctx.fillStyle = mc;
+      ctx.beginPath();
+      ctx.arc(mx, my, mr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+
+  // 2. Viền nội tuyến sang trọng (Dạng 2 & Dạng 3)
+  if (s >= 2 && w > 12 && h > 12) {
+    drawRoundRect(ctx, x + 1.5, y + 1.5, w - 3, h - 3, Math.max(2, radius - 1.5));
+    ctx.strokeStyle = s === 3 ? 'rgba(254, 249, 195, 0.54)' : 'rgba(254, 240, 138, 0.28)';
+    ctx.lineWidth = s === 3 ? 0.95 : 0.75;
+    ctx.stroke();
+  }
+
+  // 3. Viền ngoài Gradient phát sáng
+  ctx.save();
+  drawRoundRect(ctx, x, y, w, h, radius);
+  ctx.shadowColor = style.glow;
+  ctx.shadowBlur = Math.min(style.blur, 10);
+  const border = ctx.createLinearGradient(x, y, x + w, y + h);
+  for (const [stop, color] of style.borderStops) {
+    border.addColorStop(stop, color);
+  }
+  ctx.strokeStyle = border;
+  ctx.lineWidth = s === 3 ? 1.85 : (s === 2 ? 1.5 : 1.35);
+  ctx.stroke();
+  ctx.restore();
+
+  // 4. Các ngôi sao 4 cánh lấp lánh (giữ gọn trên vùng không đè chữ tên)
+  if (s === 2) {
+    drawStarSparkle(ctx, x + w - 9, y + 9, 3.2, '#fef08a', '#f472b6');
+    drawStarSparkle(ctx, x + 8, y + 8, 2.5, '#fbcfe8', '#c084fc');
+  } else if (s === 3) {
+    const midRightY = Math.min(safeSparkleMaxY, y + Math.round(h * 0.48));
+    drawStarSparkle(ctx, x + w - 8, y + 8, 4.6, '#ffffff', '#fde047');
+    drawStarSparkle(ctx, x + w - 18, Math.min(safeSparkleMaxY - 4, y + 17), 2.8, '#67e8f9', '#38bdf8');
+    drawStarSparkle(ctx, x + 7, y + 7, 3.6, '#fef9c3', '#f472b6');
+    drawStarSparkle(ctx, x + w - 8, midRightY, 3.4, '#fbcfe8', '#f472b6');
+    if (w >= 95) {
+      drawStarSparkle(ctx, x + Math.round(w * 0.54), y + 6, 3.0, '#ffffff', '#67e8f9');
+    }
+  }
+
+  ctx.restore();
+  return style;
+}
+
+/**
+ * Resolve dedicated Hồn Nguyên portrait icon asset path (`hon_nguyen_icons/<pet_type>_hn.webp`)
+ * with graceful fallback to legacy `<pet_type>_hon_nguyen_icon.webp` or full splash (head-cropped).
  */
 export function resolveHonNguyenPortraitAsset(petType) {
   const clean = String(petType || '').trim();
   if (!clean) return null;
   const iconCandidates = [
-    `pets/${clean}_hon_nguyen_icon.webp`,
-    `pets/${clean}_hon_nguyen_icon.png`,
     `hon_nguyen_icons/${clean}_hn.webp`,
     `pets/${clean}_hn.webp`,
+    `pets/${clean}_hon_nguyen_icon.webp`,
+    `pets/${clean}_hon_nguyen_icon.png`,
   ];
   for (const rel of iconCandidates) {
     if (resolveAssetPath(rel)) {
@@ -2255,6 +2530,9 @@ export function resolveHonNguyenPortraitAsset(petType) {
     if (resolveAssetPath(rel)) {
       return { path: rel, isFullSplashFallback: true };
     }
+  }
+  if (resolveAssetPath('hon_nguyen_icons/cuu_vi_hong_ho_hn.webp')) {
+    return { path: 'hon_nguyen_icons/cuu_vi_hong_ho_hn.webp', isFullSplashFallback: false, isPlaceholderFallback: true };
   }
   if (resolveAssetPath('pets/cuu_vi_hong_ho_hon_nguyen_icon.webp')) {
     return { path: 'pets/cuu_vi_hong_ho_hon_nguyen_icon.webp', isFullSplashFallback: false, isPlaceholderFallback: true };

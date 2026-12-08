@@ -14,6 +14,7 @@ import {
   wrapTextLines,
   drawPetal,
   drawStarSparkle,
+  getCuuCucStageVisualStyle,
   sanitizeText,
   loadBadgeImage,
   drawIconText,
@@ -168,11 +169,35 @@ export const RARITY_STYLES = {
   },
   cuu_cuc: {
     label: 'CỨU CỰC CHUYÊN VŨ',
-    primary: '#f97316',
+    primary: '#fbbf24',
+    secondary: '#fb7185',
+    glow: 'rgba(251, 191, 36, 0.84)',
+    bgTint: 'rgba(180, 83, 9, 0.42)',
+    badgeBg: 'rgba(153, 27, 27, 0.94)',
+  },
+  cuu_cuc_s1: {
+    label: 'CỨU CỰC CHUYÊN VŨ',
+    primary: '#fbbf24',
+    secondary: '#fb7185',
+    glow: 'rgba(251, 191, 36, 0.84)',
+    bgTint: 'rgba(180, 83, 9, 0.42)',
+    badgeBg: 'rgba(153, 27, 27, 0.94)',
+  },
+  cuu_cuc_s2: {
+    label: 'CỨU CỰC CHUYÊN VŨ',
+    primary: '#f472b6',
     secondary: '#fde047',
-    glow: 'rgba(249, 115, 22, 0.86)',
-    bgTint: 'rgba(154, 52, 18, 0.42)',
-    badgeBg: 'rgba(194, 65, 12, 0.94)',
+    glow: 'rgba(244, 114, 182, 0.90)',
+    bgTint: 'rgba(157, 23, 77, 0.46)',
+    badgeBg: 'rgba(134, 25, 143, 0.94)',
+  },
+  cuu_cuc_s3: {
+    label: 'CỨU CỰC CHUYÊN VŨ',
+    primary: '#fef9c3',
+    secondary: '#67e8f9',
+    glow: 'rgba(254, 240, 138, 0.96)',
+    bgTint: 'rgba(109, 40, 217, 0.48)',
+    badgeBg: 'rgba(88, 28, 135, 0.95)',
   },
   supreme: {
     label: 'TỐI THƯỢNG THẦN THOẠI',
@@ -756,7 +781,11 @@ export async function renderWikiItemCard(itemData, options = {}) {
     const canvasOverrides = extractCanvasOverrides(options, { honorScale: true });
     const { canvas, ctx, dims } = createConfiguredCanvas(LOGICAL_W, cardLogicalH, 'wiki_cards', canvasOverrides);
 
-  const rarityStyle = RARITY_STYLES[itemData.display_rarity_key || itemData.rarity_key] || RARITY_STYLES.common;
+  const rarityKeyForStyle = isSigItem
+    ? `cuu_cuc_s${sigStage}`
+    : (itemData.display_rarity_key || itemData.rarity_key);
+  const rarityStyle = RARITY_STYLES[rarityKeyForStyle] || RARITY_STYLES.common;
+  const sigVisualStyle = isSigItem ? getCuuCucStageVisualStyle(sigStage) : null;
   const elemMeta = ELEMENT_COLORS[itemData.element] || { color: '#94a3b8', icon: '' };
   const sigStagePath = isSigItem ? getSignatureRelicAssetPath(itemData.item_id, sigStage) : null;
   const resolvedItemImgPath = itemData.asset_path && resolveAssetPath(itemData.asset_path)
@@ -779,27 +808,77 @@ export async function renderWikiItemCard(itemData, options = {}) {
   ctx.save();
   drawRoundRect(ctx, leftX, leftY, leftW, leftH, 18);
   const pedGrad = ctx.createLinearGradient(leftX, leftY, leftX + leftW, leftY + leftH);
-  pedGrad.addColorStop(0, 'rgba(20, 15, 38, 0.88)');
-  pedGrad.addColorStop(1, 'rgba(11, 8, 22, 0.92)');
+  if (sigVisualStyle) {
+    if (sigStage === 3) {
+      pedGrad.addColorStop(0, 'rgba(46, 16, 101, 0.92)');
+      pedGrad.addColorStop(0.45, 'rgba(104, 18, 66, 0.88)');
+      pedGrad.addColorStop(0.80, 'rgba(15, 62, 82, 0.90)');
+      pedGrad.addColorStop(1, 'rgba(34, 21, 10, 0.94)');
+    } else if (sigStage === 2) {
+      pedGrad.addColorStop(0, 'rgba(59, 15, 104, 0.92)');
+      pedGrad.addColorStop(0.55, 'rgba(96, 18, 56, 0.88)');
+      pedGrad.addColorStop(1, 'rgba(54, 24, 14, 0.92)');
+    } else {
+      pedGrad.addColorStop(0, 'rgba(69, 15, 24, 0.92)');
+      pedGrad.addColorStop(0.55, 'rgba(62, 24, 12, 0.90)');
+      pedGrad.addColorStop(1, 'rgba(28, 12, 18, 0.94)');
+    }
+  } else {
+    pedGrad.addColorStop(0, 'rgba(20, 15, 38, 0.88)');
+    pedGrad.addColorStop(1, 'rgba(11, 8, 22, 0.92)');
+  }
   ctx.fillStyle = pedGrad;
   ctx.fill();
-  ctx.strokeStyle = rarityStyle.primary;
-  ctx.lineWidth = 1.8;
-  ctx.shadowColor = rarityStyle.glow;
-  ctx.shadowBlur = 12;
+
+  if (sigVisualStyle && sigStage === 3) {
+    // Ánh kính phản chiếu mềm mặt trên bệ trưng bày Dạng 3
+    ctx.save();
+    drawRoundRect(ctx, leftX, leftY, leftW, leftH, 18);
+    ctx.clip();
+    const topSheen = ctx.createLinearGradient(leftX, leftY, leftX, leftY + leftH * 0.36);
+    topSheen.addColorStop(0, 'rgba(255, 255, 255, 0.16)');
+    topSheen.addColorStop(0.6, 'rgba(254, 249, 195, 0.05)');
+    topSheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = topSheen;
+    ctx.fillRect(leftX, leftY, leftW, leftH * 0.36);
+    ctx.restore();
+  }
+
+  if (sigVisualStyle) {
+    const pedBorder = ctx.createLinearGradient(leftX, leftY, leftX + leftW, leftY + leftH);
+    for (const [stop, color] of sigVisualStyle.borderStops) {
+      pedBorder.addColorStop(stop, color);
+    }
+    ctx.strokeStyle = pedBorder;
+    ctx.lineWidth = sigStage === 3 ? 2.4 : (sigStage === 2 ? 2.1 : 1.9);
+    ctx.shadowColor = sigVisualStyle.glow;
+    ctx.shadowBlur = sigStage === 3 ? 16 : 12;
+  } else {
+    ctx.strokeStyle = rarityStyle.primary;
+    ctx.lineWidth = 1.8;
+    ctx.shadowColor = rarityStyle.glow;
+    ctx.shadowBlur = 12;
+  }
   ctx.stroke();
   ctx.shadowBlur = 0;
 
   // Hào quang trung tâm bệ pháp bảo
   const artCx = leftX + leftW / 2;
   const artCy = leftY + Math.round(leftH / 2);
-  const artAura = ctx.createRadialGradient(artCx, artCy, 15, artCx, artCy, 138);
-  artAura.addColorStop(0, rarityStyle.glow);
-  artAura.addColorStop(0.6, rarityStyle.bgTint);
-  artAura.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  const artAura = ctx.createRadialGradient(artCx, artCy, 15, artCx, artCy, sigStage === 3 && isSigItem ? 156 : 138);
+  if (isSigItem && sigStage === 3) {
+    artAura.addColorStop(0, 'rgba(254, 249, 195, 0.85)');
+    artAura.addColorStop(0.38, 'rgba(103, 232, 249, 0.45)');
+    artAura.addColorStop(0.72, 'rgba(244, 114, 182, 0.26)');
+    artAura.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  } else {
+    artAura.addColorStop(0, rarityStyle.glow);
+    artAura.addColorStop(0.6, rarityStyle.bgTint);
+    artAura.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  }
   ctx.fillStyle = artAura;
   ctx.beginPath();
-  ctx.arc(artCx, artCy, 138, 0, Math.PI * 2);
+  ctx.arc(artCx, artCy, sigStage === 3 && isSigItem ? 156 : 138, 0, Math.PI * 2);
   ctx.fill();
 
   // Nhãn Slot ở góc trên bệ
@@ -822,11 +901,39 @@ export async function renderWikiItemCard(itemData, options = {}) {
   const frameX = artCx - frameSize / 2;
   const frameY = artCy - frameSize / 2;
   drawRoundRect(ctx, frameX, frameY, frameSize, frameSize, 18);
-  ctx.fillStyle = 'rgba(10, 7, 20, 0.65)';
+  ctx.fillStyle = isSigItem && sigStage === 3 ? 'rgba(16, 10, 32, 0.56)' : 'rgba(10, 7, 20, 0.65)';
   ctx.fill();
-  ctx.strokeStyle = rarityStyle.secondary;
-  ctx.lineWidth = 1.5;
+  if (sigVisualStyle) {
+    const fBorder = ctx.createLinearGradient(frameX, frameY, frameX + frameSize, frameY + frameSize);
+    for (const [stop, color] of sigVisualStyle.borderStops) {
+      fBorder.addColorStop(stop, color);
+    }
+    ctx.strokeStyle = fBorder;
+    ctx.lineWidth = sigStage === 3 ? 2.2 : 1.7;
+    if (sigStage === 3) {
+      ctx.shadowColor = 'rgba(103, 232, 249, 0.80)';
+      ctx.shadowBlur = 12;
+    }
+  } else {
+    ctx.strokeStyle = rarityStyle.secondary;
+    ctx.lineWidth = 1.5;
+  }
   ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  if (isSigItem && sigStage === 3) {
+    // Hào quang 3D phía sau ảnh món đồ Dạng 3
+    const innerHalo = ctx.createRadialGradient(artCx, artCy, 10, artCx, artCy, frameSize * 0.52);
+    innerHalo.addColorStop(0, 'rgba(254, 249, 195, 0.42)');
+    innerHalo.addColorStop(0.55, 'rgba(103, 232, 249, 0.22)');
+    innerHalo.addColorStop(1, 'rgba(103, 232, 249, 0)');
+    ctx.save();
+    drawRoundRect(ctx, frameX + 2, frameY + 2, frameSize - 4, frameSize - 4, 16);
+    ctx.clip();
+    ctx.fillStyle = innerHalo;
+    ctx.fillRect(frameX, frameY, frameSize, frameSize);
+    ctx.restore();
+  }
 
   if (itemImg) {
     ctx.save();
@@ -844,10 +951,18 @@ export async function renderWikiItemCard(itemData, options = {}) {
 
   // Nhãn Phẩm Cấp & Tỉ lệ rớt ở đáy bệ (auto-fit cho tên Chân Thần dài)
   drawRoundRect(ctx, leftX + 20, leftY + leftH - 54, leftW - 40, 34, 10);
-  ctx.fillStyle = rarityStyle.badgeBg;
+  if (sigVisualStyle) {
+    const bBg = ctx.createLinearGradient(leftX + 20, leftY + leftH - 54, leftX + leftW - 20, leftY + leftH - 20);
+    for (const [stop, color] of sigVisualStyle.bgStops) {
+      bBg.addColorStop(stop, color.replace(/0\.\d+\)$/, '0.94)'));
+    }
+    ctx.fillStyle = bBg;
+  } else {
+    ctx.fillStyle = rarityStyle.badgeBg;
+  }
   ctx.fill();
-  ctx.strokeStyle = '#ffffff40';
-  ctx.lineWidth = 1;
+  ctx.strokeStyle = sigStage === 3 && isSigItem ? 'rgba(254, 249, 195, 0.72)' : '#ffffff40';
+  ctx.lineWidth = sigStage === 3 && isSigItem ? 1.3 : 1;
   ctx.stroke();
 
   const pedBadgeText = isSigItem
@@ -866,7 +981,17 @@ export async function renderWikiItemCard(itemData, options = {}) {
   ctx.textBaseline = 'middle';
   ctx.fillText(truncateText(ctx, pedBadgeText, leftW - 54), artCx, leftY + leftH - 37);
 
-  if (itemData.is_unique) {
+  if (isSigItem && sigStage === 3) {
+    drawStarSparkle(ctx, leftX + 26, leftY + 26, 8.5, '#ffffff', '#fde047');
+    drawStarSparkle(ctx, leftX + leftW - 26, leftY + 26, 8.5, '#ffffff', '#67e8f9');
+    drawStarSparkle(ctx, frameX + 10, frameY + 10, 6.5, '#fef08a', '#f472b6');
+    drawStarSparkle(ctx, frameX + frameSize - 10, frameY + 10, 7.2, '#ffffff', '#67e8f9');
+    drawStarSparkle(ctx, frameX + 10, frameY + frameSize - 10, 5.8, '#67e8f9', '#c084fc');
+    drawStarSparkle(ctx, frameX + frameSize - 10, frameY + frameSize - 10, 6.5, '#fef08a', '#f472b6');
+  } else if (isSigItem && sigStage === 2) {
+    drawStarSparkle(ctx, leftX + 26, leftY + 26, 7, '#fef08a', '#f472b6');
+    drawStarSparkle(ctx, leftX + leftW - 26, leftY + 26, 7, '#fef08a', '#c084fc');
+  } else if (itemData.is_unique) {
     drawStarSparkle(ctx, leftX + 28, leftY + 28, 7, '#fef08a', '#f43f5e');
     drawStarSparkle(ctx, leftX + leftW - 28, leftY + 28, 7, '#fef08a', '#f43f5e');
   }

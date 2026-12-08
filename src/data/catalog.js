@@ -337,6 +337,9 @@ function resolvePlaceholderFallbackAsset(normalized) {
   const lower = String(normalized || '').toLowerCase();
   if (lower.startsWith('assets/phap_tuong/')) return 'assets/badges/su_realm_star.webp';
   if (lower.startsWith('assets/hon_nguyen_icons/') || lower.includes('_hon_nguyen_icon.')) {
+    if (R2_ASSET_MANIFEST['assets/hon_nguyen_icons/cuu_vi_hong_ho_hn.webp'] || fs.existsSync(path.join(LOCAL_ASSETS_ROOT, 'hon_nguyen_icons/cuu_vi_hong_ho_hn.webp'))) {
+      return 'assets/hon_nguyen_icons/cuu_vi_hong_ho_hn.webp';
+    }
     return 'assets/pets/cuu_vi_hong_ho_hon_nguyen_icon.webp';
   }
   if (lower.startsWith('assets/signature_relics/')) {
@@ -408,15 +411,20 @@ export function getHonNguyenPortraitUrl(petType) {
   if (!clean) return null;
   const hnMeta = ALL_V20_HON_NGUYEN_BY_PET[clean];
   if (!hnMeta) return null;
-  const primary = `assets/pets/${clean}_hon_nguyen_icon.webp`;
-  const fallback = `assets/${hnMeta.hn_image_fallback || `hon_nguyen_icons/${clean}_hn.webp`}`;
-  if (ENABLE_R2_CDN && !R2_ASSET_MANIFEST[primary]) {
-    if (R2_ASSET_MANIFEST[fallback]) {
-      return publicAssetUrl(fallback);
+  const primary = `assets/${hnMeta.hn_image_fallback || `hon_nguyen_icons/${clean}_hn.webp`}`;
+  const fallback = `assets/pets/${clean}_hon_nguyen_icon.webp`;
+  if (ENABLE_R2_CDN) {
+    if (R2_ASSET_MANIFEST[primary]) return publicAssetUrl(primary);
+    if (R2_ASSET_MANIFEST[fallback]) return publicAssetUrl(fallback);
+    if (R2_ASSET_MANIFEST['assets/hon_nguyen_icons/cuu_vi_hong_ho_hn.webp']) {
+      return publicAssetUrl('assets/hon_nguyen_icons/cuu_vi_hong_ho_hn.webp');
     }
     return publicAssetUrl('assets/pets/cuu_vi_hong_ho_hon_nguyen_icon.webp');
   }
-  return publicAssetUrl(primary);
+  if (fs.existsSync(path.join(LOCAL_ASSETS_ROOT, primary.replace(/^assets\//, '')))) {
+    return publicAssetUrl(primary);
+  }
+  return publicAssetUrl(fallback);
 }
 
 export const RARITY_TIERS = {

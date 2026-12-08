@@ -480,10 +480,13 @@ function buildStructuredUnitForWeb(c, initHp, domSummarySide = null) {
     const itemId = rawItem.item_id || '';
     const cat = itemId ? (EQUIPMENT_BY_ID[itemId] || rawItem) : rawItem;
     const isEvo = Boolean(rawItem.is_evolved || rawItem.isEvolved);
+    const sigStage = (cat.is_signature || rawItem.is_signature)
+      ? Number(rawItem.signature_effective_stage ?? rawItem.signature_stage ?? 1)
+      : 0;
     const wEvo = isEvo && (itemId || cat.item_id) ? (ALL_EQUIP_EVOLUTIONS[itemId || cat.item_id] || null) : null;
     return {
       slotLabel,
-      iconTag: itemEmoji(itemId || cat.item_id, fallbackIcon, isEvo),
+      iconTag: itemEmoji(itemId || cat.item_id, fallbackIcon, isEvo, sigStage),
       name: rawItem.item_name || (wEvo ? wEvo.evolved_name : cat.item_name) || itemId || '',
       grade: rawItem.enchant_grade || rawItem.enchantGrade || '',
       haxName: cat.hax_skill || rawItem.hax_skill || '',
