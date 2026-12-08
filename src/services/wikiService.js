@@ -18,6 +18,7 @@ import {
   FUYUMI_SUPREME_EVOLUTION,
   ALL_EQUIP_EVOLUTIONS,
   SIGNATURE_STAGE_CONFIG,
+  SIGNATURE_OFF_OWNER_LABEL,
   normalizeSignatureStage,
   getSignatureRelicAssetPath,
   getSignatureRelicStageStats,
@@ -1485,6 +1486,7 @@ export async function getWikiItemDetail(itemId, options = {}) {
   ];
   if (isSignature) {
     descriptionLines.push(`• ${tierEmoji('cuu_cuc')} **Chuyên Vũ Linh Thú:** **${item.owner_pet_name || item.signature_pet_type}** (\`${item.signature_pet_type}\`) • **${SIGNATURE_STAGE_CONFIG[sigStage]?.label || `Dạng ${sigStage}`}**`);
+    descriptionLines.push(`\u00A0\u00A0↳ *Đeo khác chủ (**${SIGNATURE_OFF_OWNER_LABEL}**): giữ **100% Chỉ Số & HAX Dạng 1** (khóa Dạng 2/3, Tuyệt Kỹ Trấn, Thần Kỹ Sáng Thế & Set Chuyên Vũ cho đúng chủ nhân).*`);
     descriptionLines.push(`• **Chỉ số (${SIGNATURE_STAGE_CONFIG[sigStage]?.shortLabel}):** ${statParts.join(' • ')}`);
     if (baseHaxSkill || baseHaxDesc) {
       descriptionLines.push(`• **Nội Tại Dạng 1 (HAX):** **${baseHaxSkill || 'Nội Tại Trấn Bảo'}** — *${baseHaxDesc || ''}*`);
@@ -1495,6 +1497,12 @@ export async function getWikiItemDetail(itemId, options = {}) {
     if (sigGenesis) {
       descriptionLines.push(`• ${tierEmoji('hon_nguyen')} **Thần Kỹ Sáng Thế (Dạng 3):** **${sigGenesis.name}** — *${sigGenesis.desc}*`);
     }
+    descriptionLines.push('• **Tinh Luyện (`R1 → R5`):** Bản trùng tự động hợp nhất (+0% → +25% Chỉ Số, +0% → +4% Crit cho Vũ Khí/Chiến Hồn); trọng số ưu tiên món mới `4:1:0`, khóa rơi `0%` sau **R5**.');
+    descriptionLines.push(
+      item.is_exclusive_fuyumi
+        ? '• **Nguồn & Bảo Vệ:** **ĐỘC QUYỀN FUYUMI** (không quay tại `/roll` hay Đài Quay Trấn) • Tử trận `/explorer` tự quay về túi (giống Pháp Bảo Độc Nhất, tuyệt đối không rơi).'
+        : '• **Đài Quay Trấn (Bể Mở):** Chọn **Pet Tâm Nguyện** • Bảo hiểm cứng `9.580` & cận Pity `8.500+` • Ấn Định Mệnh bảo lưu • Tử trận `/explorer` tự quay về túi (giống Pháp Bảo Độc Nhất, tuyệt đối không rơi).',
+    );
   } else if (isEvoForm && evoData) {
     descriptionLines.push(`• ${tierEmoji('evolved_supreme')} **Cảnh giới:** **Pháp Bảo Chân Thần** • ${statParts.join(' • ')}`);
     if (baseHaxSkill || baseHaxDesc) {
@@ -1508,14 +1516,16 @@ export async function getWikiItemDetail(itemId, options = {}) {
     descriptionLines.push(`• ${tierEmoji('supreme')} **Chủ sở hữu:** **${currentOwner.username}** (<@${currentOwner.user_id}>)`);
   }
 
-  const rawImageUrl = isEvoForm
-    ? `${PUBLIC_BASE_URL}/api/wiki/item/${item.item_id}.webp?v=1.7-s8&form=evo`
-    : `${PUBLIC_BASE_URL}/api/wiki/item/${item.item_id}.webp?v=1.7-s8`;
+  const rawImageUrl = isSignature
+    ? `${PUBLIC_BASE_URL}/api/wiki/item/${item.item_id}.webp?v=${LATEST_VERSION}-s8&form=s${sigStage}`
+    : isEvoForm
+      ? `${PUBLIC_BASE_URL}/api/wiki/item/${item.item_id}.webp?v=1.7-s8&form=evo`
+      : `${PUBLIC_BASE_URL}/api/wiki/item/${item.item_id}.webp?v=1.7-s8`;
   const imageUrl = item.is_unique
     ? appendUniqueCacheParams(rawImageUrl, { owner: currentOwner, kind: 'item', id: item.item_id })
     : rawImageUrl;
 
-  const itemTitle = `${itemEmoji(item.item_id, item.icon, isEvoForm)} ${dispName}`.trim();
+  const itemTitle = `${isSignature ? itemEmoji(item.item_id, item.icon || tierEmoji('cuu_cuc'), isEvoForm, sigStage) : itemEmoji(item.item_id, item.icon, isEvoForm)} ${dispName}`.trim();
   return {
     success: true,
     data: {

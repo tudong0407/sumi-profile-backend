@@ -36,7 +36,7 @@ import {
   ALL_V20_HON_NGUYEN_BY_PET,
   ALL_EQUIP_EVOLUTIONS,
   SIGNATURE_STAGE_CONFIG,
-  SIGNATURE_WRONG_PET_LABEL,
+  SIGNATURE_OFF_OWNER_LABEL,
   normalizeSignatureStage,
   getSignatureRelicStageStats,
   getSignatureRelicUltimateForStage,
@@ -409,7 +409,7 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
       const slotLabel = it.item_type === 'weapon' ? 'Vũ Khí' : it.item_type === 'gem' ? 'Bảo Ngọc' : 'Chiến Hồn';
       const sourceText = it.is_exclusive_fuyumi
         ? '**ĐỘC QUYỀN FUYUMI** (Không thể quay tại `/roll` hay Đài Quay Trấn)'
-        : 'Độc quyền **Đài Quay Trấn** (`0.0065%` cố định — miễn nhiễm Luck • Bảo hiểm `9.580` lượt • `0%` trùng)';
+        : 'Độc quyền **Đài Quay Trấn — Bể Mở Toàn Server** (`0.0065%` cố định — miễn nhiễm Luck • Chọn **Pet Tâm Nguyện** • Bảo hiểm cứng `9.580` & cận Pity `8.500+` • Ấn Định Mệnh bảo lưu • Trọng số ưu tiên món mới `4:1:0`)';
 
       const buildSigFormPayload = (stageNum) => {
         const stCfg = SIGNATURE_STAGE_CONFIG[stageNum] || SIGNATURE_STAGE_CONFIG[1];
@@ -426,14 +426,15 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
         const lines = [
           `• **Mã UID:** \`${it.item_id}\` • **Ô trang bị:** **${slotLabel}** • **Dạng:** ${tierEmoji('cuu_cuc')} **${stCfg.label}**`,
           `• **Chủ Nhân Chuyên Vũ:** **${it.owner_pet_name || it.signature_pet_type}** (\`${it.signature_pet_type}\`)`,
-          `\u00A0\u00A0↳ *Đeo sai Linh Thú sẽ kích hoạt **${SIGNATURE_WRONG_PET_LABEL}**: 0 HAX/Ultimate/Genesis/Set và chỉ số bị phong ấn còn 45%!*`,
+          `\u00A0\u00A0↳ *Đeo khác chủ (**${SIGNATURE_OFF_OWNER_LABEL}**): giữ nguyên **100% Chỉ Số & 100% Nội Tại HAX Dạng 1** (khóa Dạng 2/3, Tuyệt Kỹ Trấn, Thần Kỹ Sáng Thế & Set Chuyên Vũ cho đúng chủ nhân).*`,
           `• **Chỉ Số (${stCfg.shortLabel}):** ${statParts}`,
           `• **Nội Tại Dạng 1 (HAX):** **${it.hax_skill}** — *${it.hax_description}*`,
           ...(stUlt ? [`• ${tierEmoji('evolved_supreme')} **Tuyệt Kỹ Trấn Bảo (Dạng ${stageNum}):** **${stUlt.name}** — *${stUlt.description}*`] : []),
           ...(stGen ? [`• ${tierEmoji('hon_nguyen')} **Thần Kỹ Sáng Thế (Dạng 3):** **${stGen.name}** — *${stGen.desc}*`] : []),
           `• **Thức Tỉnh 3 Dạng:** Dạng 1 (\`0 TT\`) → Dạng 2 (\`20 TT\`, Chân Thần+) → Dạng 3 (\`40 TT\`, Hồn Nguyên)`,
+          '• **Tinh Luyện (`R1 → R5`):** Bản trùng tự động hợp nhất nâng chỉ số trang bị (**+0% / +6% / +12% / +18% / +25%**) & Crit (**+0% → +4%** cho Vũ Khí/Chiến Hồn), giữ phẩm cao nhất (`D → S`), khóa rơi `0%` khi đạt **R5 MAX**.',
           `• **Nguồn sở hữu:** ${sourceText}`,
-          `• **Khóa Bảo Vệ 2 Chiều:** Không thể \`/dismantle\` Trấn Bảo Cứu Cực hoặc Linh Thú chủ nhân tương ứng.`,
+          '• **Khóa Bảo Vệ:** Không thể `/dismantle` Trấn Bảo Cứu Cực hoặc Linh Thú chủ nhân tương ứng; tử trận tại `/explorer` tự quay về túi (giống Pháp Bảo Độc Nhất, tuyệt đối không rơi).',
         ];
         const nextStage = stageNum === 1 ? 2 : (stageNum === 2 ? 3 : 1);
         return {

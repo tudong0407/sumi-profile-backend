@@ -455,91 +455,121 @@ function buildPetsData(resolveR2) {
   return pets;
 }
 
-function buildEquipmentData(resolveR2) {
-  const missingAssets = [];
-  const items = Object.values(cat.EQUIPMENT_BY_ID || {}).map((e) => {
-    const dispRar = cat.resolveEntityDisplayRarityKey
-      ? cat.resolveEntityDisplayRarityKey(e)
-      : (e.display_rarity_key || e.rarity_key);
-    const rarLabel = RARITY_LABELS_VI[dispRar] || RARITY_LABELS_VI[e.rarity_key] || 'Phàm Phẩm';
-    const slot = e.item_type || 'weapon';
-    const slotLabel = SLOT_LABELS_VI[slot] || slot;
+export function buildEquipmentEntry(e, resolveR2, missingAssets = null) {
+  const dispRar = cat.resolveEntityDisplayRarityKey
+    ? cat.resolveEntityDisplayRarityKey(e)
+    : (e.display_rarity_key || e.rarity_key);
+  const rarLabel = RARITY_LABELS_VI[dispRar] || RARITY_LABELS_VI[e.rarity_key] || 'Phàm Phẩm';
+  const slot = e.item_type || 'weapon';
+  const slotLabel = SLOT_LABELS_VI[slot] || slot;
 
-    const fallbackEquipImg = slot === 'gem'
-      ? resolveR2('assets/items/gem_mythic_1.webp', 'assets/items/gem_common_1.webp')
-      : slot === 'soul'
-        ? resolveR2('assets/items/soul_mythic_1.webp', 'assets/items/soul_common_1.webp')
-        : resolveR2('assets/items/weapon_mythic_1.webp', 'assets/items/weapon_common_1.webp');
+  const fallbackEquipImg = slot === 'gem'
+    ? resolveR2('assets/items/gem_mythic_1.webp', 'assets/items/gem_common_1.webp')
+    : slot === 'soul'
+      ? resolveR2('assets/items/soul_mythic_1.webp', 'assets/items/soul_common_1.webp')
+      : resolveR2('assets/items/weapon_mythic_1.webp', 'assets/items/weapon_common_1.webp');
 
-    const imageUrl = resolveR2(
-      e.file,
-      `assets/items/${e.item_id}.webp`,
-      `assets/items/${e.item_id}.png`,
-    ) || fallbackEquipImg;
-    if (!imageUrl) missingAssets.push(`equipBase:${e.item_id}`);
+  const imageUrl = resolveR2(
+    e.file,
+    `assets/items/${e.item_id}.webp`,
+    `assets/items/${e.item_id}.png`,
+  ) || fallbackEquipImg;
+  if (!imageUrl && missingAssets) missingAssets.push(`equipBase:${e.item_id}`);
 
-    const evRaw = cat.ALL_EQUIP_EVOLUTIONS?.[e.item_id] || null;
-    let evo = null;
-    if (evRaw) {
-      const evoImg = resolveR2(
-        `assets/items/${e.item_id}_evo.webp`,
-        evRaw.evo_image_file,
-        `assets/items/${e.item_id}_evo.png`,
-      ) || imageUrl || fallbackEquipImg;
-      if (!evoImg) missingAssets.push(`equipEvo:${e.item_id}`);
-      const m = evRaw.stat_mult || {};
-      evo = {
-        evolved_name: evRaw.evolved_name,
-        image_url: evoImg,
-        stat_mult: {
-          atk: Number(m.atk || 1),
-          def: Number(m.def || 1),
-          spd: Number(m.spd || 1),
-          hp: Number(m.hp || 1),
-        },
-        bonus_atk: Math.round(Number(e.bonus_atk || 0) * Number(m.atk || 1)),
-        bonus_def: Math.round(Number(e.bonus_def || 0) * Number(m.def || 1)),
-        bonus_spd: Math.round(Number(e.bonus_spd || 0) * Number(m.spd || 1)),
-        bonus_hp: Math.round(Number(e.bonus_hp || 0) * Number(m.hp || 1)),
-        bonus_crit: Number(e.bonus_crit || 0),
-        hax_skill: evRaw.hax_skill || null,
-        hax_description: evRaw.hax_description || '',
-      };
-    }
+  const evRaw = cat.ALL_EQUIP_EVOLUTIONS?.[e.item_id] || null;
+  let evo = null;
+  if (evRaw) {
+    const evoImg = resolveR2(
+      `assets/items/${e.item_id}_evo.webp`,
+      evRaw.evo_image_file,
+      `assets/items/${e.item_id}_evo.png`,
+    ) || imageUrl || fallbackEquipImg;
+    if (!evoImg && missingAssets) missingAssets.push(`equipEvo:${e.item_id}`);
+    const m = evRaw.stat_mult || {};
+    evo = {
+      evolved_name: evRaw.evolved_name,
+      image_url: evoImg,
+      stat_mult: {
+        atk: Number(m.atk || 1),
+        def: Number(m.def || 1),
+        spd: Number(m.spd || 1),
+        hp: Number(m.hp || 1),
+      },
+      bonus_atk: Math.round(Number(e.bonus_atk || 0) * Number(m.atk || 1)),
+      bonus_def: Math.round(Number(e.bonus_def || 0) * Number(m.def || 1)),
+      bonus_spd: Math.round(Number(e.bonus_spd || 0) * Number(m.spd || 1)),
+      bonus_hp: Math.round(Number(e.bonus_hp || 0) * Number(m.hp || 1)),
+      bonus_crit: Number(e.bonus_crit || 0),
+      hax_skill: evRaw.hax_skill || null,
+      hax_description: evRaw.hax_description || '',
+    };
+  }
 
-    const isShopSold = e.rarity_key === 'common' || e.rarity_key === 'rare';
-    const shopPrice = isShopSold ? (cat.SHOP_EQUIPMENT_PRICES?.[e.rarity_key] || null) : null;
-    const shopDismantle = shopPrice ? Math.floor(shopPrice * 0.2) : null;
-    const gachaDismantle = GACHA_DISMANTLE_VALUES.item[e.rarity_key] || 3;
-    const sourceText = isShopSold
+  const isSignature = Boolean(e.is_signature || e.rarity_key === 'cuu_cuc');
+  const isShopSold = !isSignature && (e.rarity_key === 'common' || e.rarity_key === 'rare');
+  const shopPrice = isShopSold ? (cat.SHOP_EQUIPMENT_PRICES?.[e.rarity_key] || null) : null;
+  const shopDismantle = shopPrice ? Math.floor(shopPrice * 0.2) : null;
+  const gachaDismantle = isSignature ? null : (GACHA_DISMANTLE_VALUES.item[e.rarity_key] || 3);
+  const dismantleLt = isSignature
+    ? { gacha: null, shop: null, can_dismantle: false }
+    : { gacha: gachaDismantle, shop: shopDismantle };
+  const sourceText = isSignature
+    ? (e.is_exclusive_fuyumi
+      ? 'ĐỘC QUYỀN FUYUMI — Không thể quay tại /roll hay Đài Quay Trấn'
+      : 'Độc quyền Đài Quay Trấn — Bể Mở Toàn Server (0.0065% cố định, Chọn Pet Tâm Nguyện, Pity cứng 9.580 & cận Pity 8.500+, Tinh Luyện R1-R5 ưu tiên món mới 4:1:0)')
+    : isShopSold
       ? `Cửa Hàng /shop (${Number(shopPrice).toLocaleString('vi-VN')} LT) & Gacha /roll loai:equipment (${e.drop_rate}% bậc ${rarLabel})`
       : `Độc quyền Gacha /roll loai:equipment (${e.drop_rate}% bậc ${rarLabel})${e.is_unique ? ' • ĐỘC NHẤT TOÀN SERVER' : ''}`;
 
-    return {
-      item_id: e.item_id,
-      item_name: e.item_name,
-      slot,
-      slot_label: slotLabel,
-      element: e.element || null,
-      rarity_key: e.rarity_key,
-      display_rarity_key: dispRar,
-      rarity_label: rarLabel,
-      is_unique: Boolean(e.is_unique),
-      drop_rate: Number(e.drop_rate || 0),
-      shop_price: shopPrice,
-      source_text: sourceText,
-      dismantle_lt: { gacha: gachaDismantle, shop: shopDismantle },
-      bonus_atk: Number(e.bonus_atk || 0),
-      bonus_def: Number(e.bonus_def || 0),
-      bonus_spd: Number(e.bonus_spd || 0),
-      bonus_hp: Number(e.bonus_hp || 0),
-      bonus_crit: Number(e.bonus_crit || 0),
-      hax_skill: e.hax_skill || null,
-      hax_description: e.hax_description || '',
-      image_url: imageUrl,
-      evo,
-    };
-  });
+  const signatureFields = isSignature
+    ? {
+        is_signature: true,
+        owner_pet_id: e.signature_pet_type || e.owner_pet_id || null,
+        owner_pet_name: e.owner_pet_name || null,
+        stage_stats: {
+          1: cat.getSignatureRelicStageStats(e, 1, false, 1),
+          2: cat.getSignatureRelicStageStats(e, 2, false, 1),
+          3: cat.getSignatureRelicStageStats(e, 3, false, 1),
+        },
+        refinement_config: cat.SIGNATURE_REFINEMENT_CONFIG,
+        ultimate_s2: cat.getSignatureRelicUltimateForStage(e.item_id, 2, false) || e.signature_ult_s2 || null,
+        ultimate_s3: cat.getSignatureRelicUltimateForStage(e.item_id, 3, false) || e.signature_ult_s3 || null,
+        genesis_s3: cat.getSignatureRelicGenesisForStage(e.item_id, 3, false) || e.signature_genesis || null,
+        off_owner_rule: 'Giữ 100% Chỉ Số & HAX Dạng 1 (+ Tinh Luyện R1-R5); khóa Dạng 2/3, Tuyệt Kỹ, Sáng Thế & Set Chuyên Vũ cho đúng chủ nhân',
+        explorer_protected: true,
+      }
+    : {};
+
+  return {
+    item_id: e.item_id,
+    item_name: e.item_name,
+    slot,
+    slot_label: slotLabel,
+    element: e.element || null,
+    rarity_key: e.rarity_key,
+    display_rarity_key: dispRar,
+    rarity_label: rarLabel,
+    is_unique: Boolean(e.is_unique),
+    drop_rate: Number(e.drop_rate || 0),
+    shop_price: shopPrice,
+    source_text: sourceText,
+    dismantle_lt: dismantleLt,
+    bonus_atk: Number(e.bonus_atk || 0),
+    bonus_def: Number(e.bonus_def || 0),
+    bonus_spd: Number(e.bonus_spd || 0),
+    bonus_hp: Number(e.bonus_hp || 0),
+    bonus_crit: Number(e.bonus_crit || 0),
+    hax_skill: e.hax_skill || null,
+    hax_description: e.hax_description || '',
+    image_url: imageUrl,
+    evo,
+    ...signatureFields,
+  };
+}
+
+function buildEquipmentData(resolveR2) {
+  const missingAssets = [];
+  const items = Object.values(cat.EQUIPMENT_BY_ID || {}).map((e) => buildEquipmentEntry(e, resolveR2, missingAssets));
 
   if (missingAssets.length > 0) {
     throw new Error(`Missing R2 Equipment assets: ${missingAssets.join(', ')}`);
@@ -1998,4 +2028,7 @@ function main() {
   }));
 }
 
-main();
+const isMainModule = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMainModule) {
+  main();
+}

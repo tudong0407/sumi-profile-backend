@@ -33,7 +33,9 @@ import {
   ALL_PET_EVOLUTIONS,
   FUYUMI_SUPREME_EVOLUTION,
   upgradeHonNguyenUltimateDef,
+  SIGNATURE_OFF_OWNER_LABEL,
   normalizeSignatureStage,
+  normalizeSignatureRefine,
   getSignatureRelicAssetPath,
   getSignatureRelicUltimateForStage,
   getSignatureRelicGenesisForStage,
@@ -728,6 +730,8 @@ export async function renderWikiItemCard(itemData, options = {}) {
   return withCanvasRenderSlot(async () => {
     const isSigItem = Boolean(itemData.is_signature);
     const sigStage = isSigItem ? normalizeSignatureStage(itemData.signature_stage ?? (itemData.requested_form === 's3' ? 3 : itemData.requested_form === 's2' ? 2 : 1)) : 0;
+    const hasSigRefine = isSigItem && itemData.signature_refine !== undefined && itemData.signature_refine !== null;
+    const sigRefine = hasSigRefine ? normalizeSignatureRefine(itemData.signature_refine) : 1;
     const sigUlt = isSigItem && sigStage >= 2 ? getSignatureRelicUltimateForStage(itemData.item_id, sigStage, false) : null;
     const sigGen = isSigItem && sigStage >= 3 ? getSignatureRelicGenesisForStage(itemData.item_id, sigStage, false) : null;
 
@@ -753,7 +757,7 @@ export async function renderWikiItemCard(itemData, options = {}) {
     const { canvas, ctx, dims } = createConfiguredCanvas(LOGICAL_W, cardLogicalH, 'wiki_cards', canvasOverrides);
 
   const rarityStyle = RARITY_STYLES[itemData.display_rarity_key || itemData.rarity_key] || RARITY_STYLES.common;
-  const elemMeta = ELEMENT_COLORS[itemData.element] || { color: '#94a3b8', icon: '✨' };
+  const elemMeta = ELEMENT_COLORS[itemData.element] || { color: '#94a3b8', icon: '' };
   const sigStagePath = isSigItem ? getSignatureRelicAssetPath(itemData.item_id, sigStage) : null;
   const resolvedItemImgPath = itemData.asset_path && resolveAssetPath(itemData.asset_path)
     ? itemData.asset_path
@@ -835,7 +839,7 @@ export async function renderWikiItemCard(itemData, options = {}) {
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(itemData.icon || '⚔️', artCx, artCy);
+    ctx.fillText(itemData.icon || '', artCx, artCy);
   }
 
   // Nhãn Phẩm Cấp & Tỉ lệ rớt ở đáy bệ (auto-fit cho tên Chân Thần dài)
@@ -846,7 +850,11 @@ export async function renderWikiItemCard(itemData, options = {}) {
   ctx.lineWidth = 1;
   ctx.stroke();
 
-  const pedBadgeText = `${rarityStyle.label}  •  TỈ LỆ RỚT ${itemData.drop_rate}%`;
+  const pedBadgeText = isSigItem
+    ? (hasSigRefine
+      ? `${rarityStyle.label}  •  DẠNG ${sigStage} • R${sigRefine}`
+      : `${rarityStyle.label}  •  DẠNG ${sigStage}`)
+    : `${rarityStyle.label}  •  TỈ LỆ RỚT ${itemData.drop_rate}%`;
   let badgeSz = 13;
   for (; badgeSz >= 10.5; badgeSz -= 0.5) {
     ctx.font = `bold ${badgeSz}px ${FONT_FAMILY}`;
@@ -886,14 +894,24 @@ export async function renderWikiItemCard(itemData, options = {}) {
   ctx.fillText(truncateText(ctx, itemData.item_name, rightW), rightX, 46 + (26 - titleSz) * 0.35);
   ctx.shadowBlur = 0;
 
-  // Hàng Pill: Phẩm Cấp + Hệ Nguyên Tố + Độc Nhất
+  // Hàng Pill: Phẩm Cấp + Hệ Nguyên Tố + Độc Nhất / Trấn Bảo
   let pillX = rightX;
   const pillY = 88;
+  const sigRarityPillText = isSigItem
+    ? (hasSigRefine
+      ? `Cứu Cực (Dạng ${sigStage} • R${sigRefine})`
+      : (itemData.rarity || `Cứu Cực (Dạng ${sigStage})`))
+    : itemData.rarity;
   const pills = [
-    { text: itemData.rarity, color: rarityStyle.primary, bg: rarityStyle.bgTint },
+    { text: sigRarityPillText, color: rarityStyle.primary, bg: rarityStyle.bgTint },
     { text: `Hệ ${itemData.element}`, color: elemMeta.color, bg: 'rgba(30, 27, 75, 0.72)' },
-    { text: `Tỉ lệ rớt: ${itemData.drop_rate}%`, color: '#e2e8f0', bg: 'rgba(30, 41, 59, 0.72)' },
+    isSigItem
+      ? { text: itemData.is_exclusive_fuyumi ? 'Độc Quyền Fuyumi' : 'Đài Quay Trấn', color: '#fde68a', bg: 'rgba(120, 53, 15, 0.65)' }
+      : { text: `Tỉ lệ rớt: ${itemData.drop_rate}%`, color: '#e2e8f0', bg: 'rgba(30, 41, 59, 0.72)' },
   ];
+  if (isSigItem && itemData.signature_off_owner) {
+    pills.push({ text: SIGNATURE_OFF_OWNER_LABEL, color: '#fbbf24', bg: 'rgba(120, 53, 15, 0.55)' });
+  }
   if (itemData.is_unique) {
     pills.push({ text: 'Độc Nhất Server', color: '#fde047', bg: 'rgba(190, 18, 60, 0.55)' });
   }

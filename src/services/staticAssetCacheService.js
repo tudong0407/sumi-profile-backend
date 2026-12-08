@@ -12,6 +12,7 @@ import {
   EQUIPMENT_CATALOG,
   MYTHIC_UNIQUE_ITEM_IDS,
   FUYUMI_USER_ID,
+  normalizeSignatureStage,
 } from '../data/catalog.js';
 import { LATEST_VERSION } from '../data/changelogs.js';
 import { getWikiItemDetail, bumpUniqueCardRevision } from './wikiService.js';
@@ -263,11 +264,30 @@ export async function getStaticPetCardBuffer(petData, format = 'webp') {
   );
 }
 
-export async function getStaticNonUniqueItemCardBuffer(itemData, format = 'webp') {
+function resolveItemSignatureStage(itemData) {
+  if (!itemData?.is_signature && itemData?.rarity_key !== 'cuu_cuc') return 0;
+  const reqForm = String(itemData?.requested_form || '').trim().toLowerCase();
+  return normalizeSignatureStage(
+    itemData?.signature_stage ?? (reqForm === 's3' || reqForm === 'hn' ? 3 : reqForm === 's2' || reqForm === 'evo' ? 2 : 1),
+  );
+}
+
+export function buildNonUniqueItemCacheKeys(itemData) {
   const cleanId = String(itemData?.item_id || '').trim();
+  const sigStage = resolveItemSignatureStage(itemData);
+  const stageSuffix = sigStage > 0 ? `_s${sigStage}` : '';
+  return {
+    ramKey: `item:${cleanId}${stageSuffix}`,
+    filenameBase: `item_${cleanId}${stageSuffix}`,
+    sigStage,
+  };
+}
+
+export async function getStaticNonUniqueItemCardBuffer(itemData, format = 'webp') {
+  const { ramKey, filenameBase } = buildNonUniqueItemCacheKeys(itemData);
   return getOrBuildStaticFile(
-    `item:${cleanId}`,
-    `item_${cleanId}`,
+    ramKey,
+    filenameBase,
     format,
     (fmt) => renderWikiItemCard(itemData, { format: fmt }),
   );
@@ -277,13 +297,15 @@ export function buildUniqueItemCacheKeys(itemData, format = 'webp') {
   const fmt = format === 'png' ? 'png' : 'webp';
   const itemId = String(itemData?.item_id || '').trim();
   const isEv = itemData?.is_evolved || itemData?.isEvolved || itemData?.display_rarity_key === 'evolved_supreme' ? 1 : 0;
+  const sigStage = resolveItemSignatureStage(itemData);
+  const sigTag = sigStage > 0 ? `:s${sigStage}` : '';
   const cacheVersion = getStaticCacheVersion();
-  const cacheKey = `${itemId}:${isEv}:${fmt}:${cacheVersion}`;
+  const cacheKey = `${itemId}:${isEv}${sigTag}:${fmt}:${cacheVersion}`;
   const baseOwner = itemData?.current_owner?.user_id
     ? `${itemData.current_owner.user_id}:${itemData.current_owner.username || ''}`
     : 'unowned';
-  const ownerKey = `${baseOwner}:${isEv}`;
-  return { fmt, cacheKey, ownerKey, isEv };
+  const ownerKey = `${baseOwner}:${isEv}${sigTag}`;
+  return { fmt, cacheKey, ownerKey, isEv, sigStage };
 }
 
 export async function getCachedUniqueItemCard(itemData, format = 'webp') {

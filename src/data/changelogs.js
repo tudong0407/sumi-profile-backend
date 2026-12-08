@@ -57,7 +57,7 @@ export const V25_CHANGELOG = {
         {
           heading: `${em('ve_cau_tran', em('su_gacha_dice'))} 3. 123 Bộ Trấn Cứu Cực (3 Dạng Thức Tỉnh) & Đài Quay Trấn`,
           bullets: [
-            '**123 Cứu Cực Chuyên Vũ (`41` Linh Thú × `3` Ô Vũ Khí/Bảo Ngọc/Chiến Hồn):** Thức tỉnh `3` dạng (*Nguyên Bản -> Chân Thần 20 TT -> Hồn Nguyên 40 TT*), mở khóa **Set Chuyên Vũ `1/3 • 2/3 • 3/3`** + **Cộng Hưởng Cảnh Giới** và phong ấn khi đeo sai Linh Thú chủ nhân (`45%` chỉ số, khóa HAX/Ult/Genesis).\n\u00A0\u00A0↳ **Đài Quay Trấn (0% Trùng & Bảo Hiểm Cứng `9.580`):** Quy đổi linh hoạt `2 TT = 15 Vé Cầu Trấn` hoặc trả thẳng LT `116 LT/Vé` *(10× = 9 Vé = 1.044 LT)*; Cứu Cực `0.0065%` miễn nhiễm buff Luck, Thần Thoại nâng `1.00%`, hoàn trả pro-rata khi hoàn tất giữa lượt `10×`.',
+            '**123 Cứu Cực Chuyên Vũ (`41` Linh Thú × `3` Ô Vũ Khí/Bảo Ngọc/Chiến Hồn):** Thức tỉnh `3` dạng (*Nguyên Bản -> Chân Thần 20 TT -> Hồn Nguyên 40 TT*), **Tinh Luyện `R1 → R5`** (*+0% → +25% chỉ số & +0% → +4% Crit, khóa rơi `0%` khi đạt `R5`*); đeo khác chủ giữ **100% Chỉ Số & HAX Dạng 1** (*khóa Dạng 2/3, Tuyệt Kỹ Trấn, Sáng Thế & Set Chuyên Vũ cho đúng chủ nhân*) và tử trận `/explorer` tự về túi như Pháp Bảo Độc Nhất *(không rơi)*.\n\u00A0\u00A0↳ **Đài Quay Trấn — Bể Mở Toàn Server:** Ai cũng quay được, chọn **Pet Tâm Nguyện** (`40` Kemo/Elf), bảo hiểm cứng **`9.580`** & cận Pity **`8.500+`**, **Ấn Định Mệnh** bảo lưu, trọng số ưu tiên món mới **`4:1:0`**; quy đổi `2 TT = 15 Vé Cầu Trấn` hoặc trả thẳng LT `116 LT/Vé` *(10× = 9 Vé = 1.044 LT)*, Cứu Cực `0.0065%` miễn nhiễm buff Luck & Thần Thoại nâng `1.00%`.',
           ],
         },
         {

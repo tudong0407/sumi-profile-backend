@@ -37,6 +37,11 @@ import * as invSvc from '../../src/services/inventoryService.js';
 import * as profileSvc from '../../src/services/profileService.js';
 import * as buildTestSvc from '../../src/services/buildTestService.js';
 import * as wikiMeSvc from '../../src/services/wikiMeService.js';
+import * as infoSvc from '../../src/services/infoService.js';
+import * as wikiSvc from '../../src/services/wikiService.js';
+import * as staticCacheSvc from '../../src/services/staticAssetCacheService.js';
+import * as wikiRenderer from '../../src/canvas/wikiRenderer.js';
+import { V25_CHANGELOG } from '../../src/data/changelogs.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WORKTREE_ROOT = path.resolve(__dirname, '../..');
@@ -2615,4 +2620,217 @@ test('28. [RT1-10, RT3-06] buildTestService stage/refine sort & wikiMeService cu
   assert.equal(firstRec.weapon.is_signature, true);
   assert.equal(firstRec.weapon.signature_stage, 2);
   assert.equal(firstRec.weapon.signature_refine, 3);
+});
+
+// =============================================================================
+// TASK 5 TDD SUITE: /info, /wiki, s1/s2/s3 Image Cache, wikiRenderer, changelogs & build_sumi_wiki [RT3-07]
+// =============================================================================
+
+test('29. [RT3-07] infoService.js displays Ver 2.5B Open Pool, Tinh Luyện R1-R5, Off-Owner 100% & /explorer lock (0 emojis, 0 stale copy)', () => {
+  const infoSrc = fs.readFileSync(path.join(WORKTREE_ROOT, 'src/services/infoService.js'), 'utf8');
+  assert.doesNotMatch(infoSrc, /\bSIGNATURE_WRONG_PET_LABEL\b/, 'infoService.js must use SIGNATURE_OFF_OWNER_LABEL instead of legacy SIGNATURE_WRONG_PET_LABEL');
+
+  const pubInfo = infoSvc.lookupInfo('sig_weapon_bach_de_kiem_ho_quan', { form: 's3' });
+  assert.equal(pubInfo.success, true);
+  assert.equal(pubInfo.current_form, 's3');
+  assert.match(pubInfo.image_url, /form=s3$/);
+  for (const token of [
+    'Đài Quay Trấn — Bể Mở Toàn Server',
+    '0.0065%',
+    'Pet Tâm Nguyện',
+    '9.580',
+    '8.500+',
+    'Ấn Định Mệnh',
+    '4:1:0',
+    cat.SIGNATURE_OFF_OWNER_LABEL,
+    '100% Chỉ Số',
+    'Tinh Luyện',
+    'R1 → R5',
+    '+25%',
+    'R5 MAX',
+    '/explorer',
+    'không rơi',
+  ]) {
+    assert.ok(pubInfo.description.includes(token), `Public /info description missing "${token}"`);
+  }
+  assert.doesNotMatch(pubInfo.description, /45%|Phong Ấn|0% trùng/i, 'Public /info must have zero stale 45%/Phong Ấn/0% trùng strings');
+  assert.equal(EMOJI_PICTOGRAPH_RE.test(`${pubInfo.title}\n${pubInfo.description}`), false, 'Public /info must contain 0 Unicode pictographs');
+
+  const fuyumiInfo = infoSvc.lookupInfo('sig_weapon_cuu_vi_hong_ho', { requesterId: cat.FUYUMI_USER_ID, form: 's3' });
+  assert.equal(fuyumiInfo.success, true);
+  assert.ok(fuyumiInfo.description.includes('ĐỘC QUYỀN FUYUMI'));
+  assert.ok(fuyumiInfo.description.includes(cat.SIGNATURE_OFF_OWNER_LABEL));
+  assert.ok(fuyumiInfo.description.includes('Tinh Luyện'));
+  assert.ok(fuyumiInfo.description.includes('không rơi'));
+  assert.doesNotMatch(fuyumiInfo.description, /45%|Phong Ấn|0% trùng/i);
+  assert.equal(EMOJI_PICTOGRAPH_RE.test(`${fuyumiInfo.title}\n${fuyumiInfo.description}`), false, 'Fuyumi /info must contain 0 Unicode pictographs');
+});
+
+test('30. [RT3-07] wikiService.js getWikiItemDetail emits &form=s2/s3, passes sigStage to itemEmoji & includes Ver 2.5B rules (0 emojis)', async () => {
+  const wikiSrc = fs.readFileSync(path.join(WORKTREE_ROOT, 'src/services/wikiService.js'), 'utf8');
+  assert.match(wikiSrc, /itemEmoji\([^\n;]*,\s*sigStage\)/, 'wikiService.js must pass sigStage as 4th arg to itemEmoji for signature items');
+
+  const detailS2 = await wikiSvc.getWikiItemDetail('sig_weapon_bach_de_kiem_ho_quan', { form: 's2' });
+  const detailS3 = await wikiSvc.getWikiItemDetail('sig_weapon_bach_de_kiem_ho_quan', { form: 's3' });
+  assert.equal(detailS2.success, true);
+  assert.equal(detailS3.success, true);
+  assert.match(detailS2.embed.image_url, /form=s2$/);
+  assert.match(detailS2.data.image_url, /form=s2$/);
+  assert.match(detailS3.embed.image_url, /form=s3$/);
+  assert.match(detailS3.data.image_url, /form=s3$/);
+
+  for (const token of [
+    cat.SIGNATURE_OFF_OWNER_LABEL,
+    '100%',
+    'Tinh Luyện',
+    'R1',
+    'R5',
+    '4:1:0',
+    'Tâm Nguyện',
+    '9.580',
+    '8.500+',
+    '/explorer',
+    'không rơi',
+  ]) {
+    assert.ok(detailS3.embed.description.includes(token), `/wiki signature description missing "${token}"`);
+  }
+  assert.doesNotMatch(detailS3.embed.description, /45%|Phong Ấn|0% trùng/i);
+  assert.equal(
+    EMOJI_PICTOGRAPH_RE.test(`${detailS2.embed.title}\n${detailS2.embed.description}\n${detailS3.embed.title}\n${detailS3.embed.description}`),
+    false,
+    '/wiki signature output must contain 0 Unicode pictographs',
+  );
+});
+
+test('31. [RT3-07] staticAssetCacheService.js separates s1/s2/s3 cache keys for both Unique and Non-Unique Signature Relics', () => {
+  const pubSig = sigCat.V26_SIGNATURE_BY_ID.sig_weapon_bach_de_kiem_ho_quan;
+  const fuyumiSig = sigCat.V26_SIGNATURE_BY_ID.sig_weapon_cuu_vi_hong_ho;
+
+  // Unique / RAM item cache keys
+  const uS1 = staticCacheSvc.buildUniqueItemCacheKeys({ ...fuyumiSig, signature_stage: 1 }, 'webp');
+  const uS2 = staticCacheSvc.buildUniqueItemCacheKeys({ ...fuyumiSig, signature_stage: 2 }, 'webp');
+  const uS3 = staticCacheSvc.buildUniqueItemCacheKeys({ ...fuyumiSig, signature_stage: 3 }, 'webp');
+  assert.equal(new Set([uS1.cacheKey, uS2.cacheKey, uS3.cacheKey]).size, 3, 'Unique signature cacheKeys must be distinct across s1/s2/s3');
+  assert.equal(new Set([uS1.ownerKey, uS2.ownerKey, uS3.ownerKey]).size, 3, 'Unique signature ownerKeys must be distinct across s1/s2/s3');
+  assert.match(uS1.cacheKey, /:s1:/);
+  assert.match(uS2.cacheKey, /:s2:/);
+  assert.match(uS3.cacheKey, /:s3:/);
+
+  // Requested form fallback when signature_stage is omitted
+  const uReqS3 = staticCacheSvc.buildUniqueItemCacheKeys({ ...pubSig, requested_form: 's3' }, 'webp');
+  assert.match(uReqS3.cacheKey, /:s3:/);
+
+  // Non-unique disk+RAM cache keys helper
+  assert.equal(typeof staticCacheSvc.buildNonUniqueItemCacheKeys, 'function', 'buildNonUniqueItemCacheKeys must be exported');
+  const nS1 = staticCacheSvc.buildNonUniqueItemCacheKeys({ ...pubSig, signature_stage: 1 });
+  const nS2 = staticCacheSvc.buildNonUniqueItemCacheKeys({ ...pubSig, requested_form: 's2' });
+  const nS3 = staticCacheSvc.buildNonUniqueItemCacheKeys({ ...pubSig, signature_stage: 3 });
+  assert.equal(new Set([nS1.ramKey, nS2.ramKey, nS3.ramKey]).size, 3, 'Non-unique signature ramKeys must be distinct across s1/s2/s3');
+  assert.equal(new Set([nS1.filenameBase, nS2.filenameBase, nS3.filenameBase]).size, 3, 'Non-unique signature filenameBases must be distinct across s1/s2/s3');
+  assert.equal(nS1.ramKey, `item:${pubSig.item_id}_s1`);
+  assert.equal(nS2.ramKey, `item:${pubSig.item_id}_s2`);
+  assert.equal(nS3.ramKey, `item:${pubSig.item_id}_s3`);
+  assert.equal(nS2.filenameBase, `item_${pubSig.item_id}_s2`);
+
+  // Non-signature item stays unchanged (no _s / :s suffix)
+  const regularItem = cat.EQUIPMENT_BY_ID.weapon_common_1;
+  const regKeys = staticCacheSvc.buildNonUniqueItemCacheKeys(regularItem);
+  assert.equal(regKeys.ramKey, 'item:weapon_common_1');
+  assert.equal(regKeys.filenameBase, 'item_weapon_common_1');
+});
+
+test('32. [RT3-07] wikiRenderer.js removes hardcoded ✨ emoji and supports R1-R5 badge & SIGNATURE_OFF_OWNER_LABEL', async () => {
+  const rendererSrc = fs.readFileSync(path.join(WORKTREE_ROOT, 'src/canvas/wikiRenderer.js'), 'utf8');
+  const itemCardFnStart = rendererSrc.indexOf('export async function renderWikiItemCard');
+  const itemCardFnEnd = rendererSrc.indexOf('export async function renderWikiPetCard');
+  const itemCardSrc = rendererSrc.slice(itemCardFnStart, itemCardFnEnd);
+
+  assert.equal(itemCardSrc.includes('✨'), false, 'renderWikiItemCard must NOT contain hardcoded ✨');
+  assert.equal(EMOJI_PICTOGRAPH_RE.test(itemCardSrc), false, 'renderWikiItemCard must contain 0 Unicode pictographs');
+  assert.match(itemCardSrc, /SIGNATURE_OFF_OWNER_LABEL/, 'renderWikiItemCard must reference SIGNATURE_OFF_OWNER_LABEL');
+  assert.match(itemCardSrc, /R\$\{sigRefine\}/, 'renderWikiItemCard must render R${sigRefine} badge when signature_refine is provided');
+  assert.doesNotMatch(itemCardSrc, /45%|Phong Ấn/i);
+
+  const detailS3 = await wikiSvc.getWikiItemDetail('sig_weapon_bach_de_kiem_ho_quan', { form: 's3' });
+  const bufR5 = await wikiRenderer.renderWikiItemCard(
+    { ...detailS3.data, signature_refine: 5, signature_off_owner: true },
+    { format: 'webp', scale: 1 },
+  );
+  assert.ok(Buffer.isBuffer(bufR5) && bufR5.length > 2000, 'Signature Stage-3 R5 off-owner card must render cleanly');
+});
+
+test('33. [RT3-07] changelogs.js V25_CHANGELOG accurately documents Ver 2.5B (0 stale 45%/Phong Ấn/0% Trùng, 0 emojis)', () => {
+  const serialized = JSON.stringify(V25_CHANGELOG);
+  assert.equal(EMOJI_PICTOGRAPH_RE.test(serialized), false, 'V25_CHANGELOG must contain 0 Unicode pictograph emojis');
+  assert.doesNotMatch(serialized, /45%` chỉ số|chỉ số bị phong ấn|phong ấn khi đeo sai|0% Trùng|0% trùng|khóa HAX/i);
+
+  const page2Bullet = V25_CHANGELOG.pages[1].sections[0].bullets[0];
+  for (const token of [
+    'Bể Mở Toàn Server',
+    'Pet Tâm Nguyện',
+    '9.580',
+    '8.500+',
+    'Ấn Định Mệnh',
+    '4:1:0',
+    'Tinh Luyện',
+    'R1',
+    'R5',
+    '100%',
+    '/explorer',
+    'không rơi',
+  ]) {
+    assert.ok(page2Bullet.includes(token), `V25_CHANGELOG page 2 signature bullet missing "${token}"`);
+  }
+});
+
+test('34. [RT3-07] scripts/build_sumi_wiki.mjs builds complete Ver 2.5B signature JSON metadata & never falls back to 3 LT', async () => {
+  const buildWikiPath = path.join(WORKTREE_ROOT, 'scripts/build_sumi_wiki.mjs');
+  const buildWikiSrc = fs.readFileSync(buildWikiPath, 'utf8');
+
+  assert.match(buildWikiSrc, /export\s+function\s+buildEquipmentEntry\b/, 'build_sumi_wiki.mjs must export buildEquipmentEntry');
+  assert.match(buildWikiSrc, /isMainModule/, 'build_sumi_wiki.mjs must guard main() with isMainModule');
+
+  const { buildEquipmentEntry } = await import('../../scripts/build_sumi_wiki.mjs');
+  const stubResolveR2 = (...candidates) => {
+    const first = candidates.find(Boolean);
+    return first ? `https://cdn.thodong.com/${String(first).replace(/^\/+/, '')}` : null;
+  };
+
+  // 1. Public Cứu Cực weapon
+  const pubItem = cat.EQUIPMENT_BY_ID.sig_weapon_bach_de_kiem_ho_quan;
+  const pubJson = buildEquipmentEntry(pubItem, stubResolveR2);
+  assert.deepEqual(pubJson.dismantle_lt, { gacha: null, shop: null, can_dismantle: false });
+  assert.equal(pubJson.source_text, 'Độc quyền Đài Quay Trấn — Bể Mở Toàn Server (0.0065% cố định, Chọn Pet Tâm Nguyện, Pity cứng 9.580 & cận Pity 8.500+, Tinh Luyện R1-R5 ưu tiên món mới 4:1:0)');
+  assert.equal(pubJson.is_signature, true);
+  assert.equal(pubJson.owner_pet_id, 'bach_de_kiem_ho_quan');
+  assert.equal(pubJson.owner_pet_name, pubItem.owner_pet_name);
+  assert.deepEqual(pubJson.stage_stats[1], cat.getSignatureRelicStageStats(pubItem, 1, false, 1));
+  assert.deepEqual(pubJson.stage_stats[2], cat.getSignatureRelicStageStats(pubItem, 2, false, 1));
+  assert.deepEqual(pubJson.stage_stats[3], cat.getSignatureRelicStageStats(pubItem, 3, false, 1));
+  assert.deepEqual(pubJson.refinement_config, cat.SIGNATURE_REFINEMENT_CONFIG);
+  assert.ok(pubJson.ultimate_s2 && pubJson.ultimate_s2.name);
+  assert.ok(pubJson.ultimate_s3 && pubJson.ultimate_s3.name);
+  assert.ok(pubJson.genesis_s3 && pubJson.genesis_s3.name);
+  assert.equal(
+    pubJson.off_owner_rule,
+    'Giữ 100% Chỉ Số & HAX Dạng 1 (+ Tinh Luyện R1-R5); khóa Dạng 2/3, Tuyệt Kỹ, Sáng Thế & Set Chuyên Vũ cho đúng chủ nhân',
+  );
+  assert.equal(pubJson.explorer_protected, true);
+  assert.equal(EMOJI_PICTOGRAPH_RE.test(JSON.stringify(pubJson)), false, 'Generated public signature JSON must have 0 Unicode emojis');
+
+  // 2. Fuyumi exclusive Cứu Cực weapon
+  const fuyumiItem = cat.EQUIPMENT_BY_ID.sig_weapon_cuu_vi_hong_ho;
+  const fuyumiJson = buildEquipmentEntry(fuyumiItem, stubResolveR2);
+  assert.deepEqual(fuyumiJson.dismantle_lt, { gacha: null, shop: null, can_dismantle: false });
+  assert.equal(fuyumiJson.source_text, 'ĐỘC QUYỀN FUYUMI — Không thể quay tại /roll hay Đài Quay Trấn');
+  assert.equal(fuyumiJson.is_signature, true);
+  assert.equal(fuyumiJson.explorer_protected, true);
+  assert.equal(EMOJI_PICTOGRAPH_RE.test(JSON.stringify(fuyumiJson)), false, 'Generated Fuyumi signature JSON must have 0 Unicode emojis');
+
+  // 3. Regular item preserves normal dismantle value
+  const commonItem = cat.EQUIPMENT_BY_ID.weapon_common_1;
+  const commonJson = buildEquipmentEntry(commonItem, stubResolveR2);
+  assert.equal(typeof commonJson.dismantle_lt.gacha, 'number');
+  assert.ok(commonJson.dismantle_lt.gacha > 0);
+  assert.equal(commonJson.is_signature, undefined);
 });
