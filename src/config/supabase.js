@@ -18,9 +18,9 @@ const DEFAULT_SOURCE_CHAINS = {
   SUPA: ['supa'],
 };
 
-const DEFAULT_PRIMARY_TIMEOUT_MS = Number(process.env.SUPABASE_PRIMARY_TIMEOUT_MS || 2500);
+const DEFAULT_PRIMARY_TIMEOUT_MS = Number(process.env.SUPABASE_PRIMARY_TIMEOUT_MS || 4500);
 const DEFAULT_CLOUD_TIMEOUT_MS = Number(process.env.SUPABASE_CLOUD_TIMEOUT_MS || 8000);
-const DEFAULT_CIRCUIT_COOLDOWN_MS = Number(process.env.SUPABASE_CIRCUIT_COOLDOWN_MS || 15_000);
+const DEFAULT_CIRCUIT_COOLDOWN_MS = Number(process.env.SUPABASE_CIRCUIT_COOLDOWN_MS || 5_000);
 const DEFAULT_DB_STATE_POLL_MS = Number(process.env.DB_STATE_POLL_INTERVAL_MS || 10_000);
 const DEFAULT_STATE_FETCH_TIMEOUT_MS = Number(process.env.DB_STATE_FETCH_TIMEOUT_MS || 1800);
 const DEFAULT_FAILOVER_DEBOUNCE_MS = Number(process.env.DB_FAILOVER_DEBOUNCE_MS || 3000);
@@ -968,10 +968,15 @@ export function createResilientSupabaseFetch({
   return async (input, init = {}) => {
     const rawUrl = typeof input === 'string' ? input : input?.url || String(input);
     const t0 = now();
+    const rawMethod = init?.method
+      || (typeof input === 'object' && input !== null && typeof input.method === 'string' ? input.method : 'GET');
+    const upperMethod = String(rawMethod || 'GET').trim().toUpperCase();
+    const isWriteRequest = !['GET', 'HEAD', 'OPTIONS'].includes(upperMethod);
 
     const refreshFn = refreshState || refreshDbControlState;
     const stateFn = getState || getDbControlState;
     const reportFn = reportFailover || reportDbFailover;
+    const canRefreshRemotely = Boolean(refreshState || !getState);
 
     if (
       !getState &&
@@ -983,6 +988,39 @@ export function createResilientSupabaseFetch({
     }
 
     const state = stateFn();
+    let currentState = state;
+    let stateRefreshedInCall = false;
+
+    const refreshCurrentState = async (forceRefresh = true) => {
+      if (stateRefreshedInCall && !forceRefresh) return currentState;
+      stateRefreshedInCall = true;
+      if (!canRefreshRemotely) {
+        currentState = stateFn() || currentState;
+        return currentState;
+      }
+      let refreshTimer = null;
+      try {
+        const refreshed = await Promise.race([
+          Promise.resolve(refreshFn(true)).catch(() => null),
+          new Promise((resolve) => {
+            refreshTimer = setTimeout(() => resolve(null), 1500);
+            refreshTimer.unref?.();
+          }),
+        ]);
+        if (refreshed && typeof refreshed === 'object' && typeof refreshed.activeWriter === 'string') {
+          currentState = refreshed;
+        } else {
+          const latest = stateFn();
+          if (latest && typeof latest === 'object') currentState = latest;
+        }
+      } catch {
+        // Non-fatal guard
+      } finally {
+        if (refreshTimer) clearTimeout(refreshTimer);
+      }
+      return currentState;
+    };
+
     const resolvedMap = typeof nodeUrlMap === 'function' ? nodeUrlMap() : (nodeUrlMap || getDbNodeUrlMap());
     const allHops = typeof getEndpoints === 'function'
       ? getEndpoints(state, resolvedMap)
@@ -1010,10 +1048,13 @@ export function createResilientSupabaseFetch({
           }),
         ).catch(() => null);
         const timeoutPromise = new Promise((resolve) => {
-          reportTimer = setTimeout(resolve, 1500);
+          reportTimer = setTimeout(() => resolve(null), 1500);
           reportTimer.unref?.();
         });
-        await Promise.race([reportPromise, timeoutPromise]);
+        const reportRes = await Promise.race([reportPromise, timeoutPromise]);
+        if (reportRes && typeof reportRes === 'object' && reportRes.state && typeof reportRes.state === 'object') {
+          currentState = reportRes.state;
+        }
       } catch {
         // Non-fatal guard so failover report never blocks next hop
       } finally {
@@ -1024,6 +1065,31 @@ export function createResilientSupabaseFetch({
     for (let i = 0; i < candidateHops.length; i += 1) {
       const hop = candidateHops[i];
       if (fencedSources.has(hop.source)) continue;
+
+      // Client-side write-fence for managed Cloud SUPA (which lacks postgrest_proxy.mjs):
+      // NEVER execute a state-mutating write on 'supa' while global activeWriter !== 'supa'.
+      if (isWriteRequest && hop.source === 'supa') {
+        if (String(currentState?.activeWriter || '').toLowerCase() !== 'supa') {
+          await refreshCurrentState(false);
+        }
+        const liveWriter = String(currentState?.activeWriter || '').toLowerCase();
+        if (liveWriter && liveWriter !== 'supa') {
+          const fencedBody = JSON.stringify({
+            code: 'PGRST_WRITE_FENCED',
+            error: 'NOT_ACTIVE_WRITER',
+            message: `Cloud SUPA write-fenced while activeWriter is '${liveWriter}'.`,
+          });
+          const fencedResp = new Response(fencedBody, {
+            status: 503,
+            headers: {
+              'Content-Type': 'application/json',
+              'x-sumi-write-fenced': '1',
+            },
+          });
+          recordResult(hop.url, 503, t0, 'HTTP_503_SUPA_WRITE_FENCED', hop.source);
+          return fencedResp;
+        }
+      }
 
       const targetUrl = rewriteTo(rawUrl, hop.url);
       const isLast = i === candidateHops.length - 1;
@@ -1052,10 +1118,10 @@ export function createResilientSupabaseFetch({
         }
 
         const writeFenced = resp.status === 503 && resp.headers?.get('x-sumi-write-fenced') === '1';
-        cooldownUntilByUrl.set(hop.url, now() + cooldownMs);
 
         if (writeFenced) {
-          Promise.resolve(refreshFn(true)).catch(() => null);
+          // A write-fenced node is healthy for reads — do NOT poison cooldownUntilByUrl.
+          await refreshCurrentState(true);
           const hasDifferentNextSource = candidateHops.slice(i + 1).some((n) => n.source !== hop.source);
           if (isLast || !hasDifferentNextSource) {
             recordResult(hop.url, resp.status, t0, `HTTP_${resp.status}`, hop.source);
@@ -1067,10 +1133,12 @@ export function createResilientSupabaseFetch({
           continue;
         }
 
+        cooldownUntilByUrl.set(hop.url, now() + cooldownMs);
+
         if (!isLast) {
           await resp.body?.cancel?.().catch(() => {});
           lastError = new Error(`Supabase hop ${hop.source} failed with HTTP_${resp.status}`);
-          if (!hasMoreHopsForSameSource && hop.source === state.activeWriter && nodeRole !== 'render') {
+          if (!hasMoreHopsForSameSource && hop.source === currentState.activeWriter && nodeRole !== 'render') {
             const nextDiff = candidateHops.slice(i + 1).find((n) => n.source !== hop.source);
             await awaitFailoverReportSafely(hop.source, nextDiff?.source);
           }
@@ -1118,7 +1186,7 @@ export function createResilientSupabaseFetch({
             }
           }
 
-          if (!hasMoreHopsForSameSource && hop.source === state.activeWriter && nodeRole !== 'render') {
+          if (!hasMoreHopsForSameSource && hop.source === currentState.activeWriter && nodeRole !== 'render') {
             const nextDiff = candidateHops.slice(i + 1).find((n) => n.source !== hop.source);
             await awaitFailoverReportSafely(hop.source, nextDiff?.source);
           }

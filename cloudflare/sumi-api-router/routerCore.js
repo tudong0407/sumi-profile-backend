@@ -21,7 +21,7 @@ export const DB_HEALTH_SOURCES = {
 
 export const MODE_CHAINS = {
   TUF: ['tuf', 'legacy', 'render'],
-  LEGACY: ['legacy', 'render'],
+  LEGACY: ['legacy', 'tuf', 'render'],
   RENDER: ['render'],
   HYBRID: ['render', 'tuf', 'legacy'],
   AUTO: ['tuf', 'legacy', 'render'],
@@ -2022,6 +2022,28 @@ export async function handleRouterRequest(request, env = {}, ctx = undefined) {
     const nodeKey = chain[i];
     const targetUrl = `${NODES[nodeKey]}${safeNormPath}${url.search}`;
     const isLast = i === chain.length - 1;
+    // Prevent split-brain mutations on Render when local home nodes (legacy/tuf) failed over
+    // while activeWriter is still a home DB ('legacy' or 'tuf').
+    if (!isIdempotent && nodeKey === 'render' && i > 0 && (mode === 'LEGACY' || mode === 'TUF')) {
+      const dbState = await control.getDbState().catch(() => null);
+      const activeWriter = String(dbState?.activeWriter || 'legacy').toLowerCase();
+      if (activeWriter !== 'supa') {
+        const fenceHeaders = new Headers({
+          'X-Sumi-Active-Node': nodeKey,
+          'X-Sumi-Routing-Mode': mode,
+          'Cache-Control': 'no-store',
+        });
+        const fencePayload = isBotGhostApi
+          ? buildBotGhostSafeRouterErrorPayload({
+              error: 'ACTIVE_WRITER_UNREACHABLE',
+              mode,
+              node: nodeKey,
+              pathname: normPath.pathname,
+            })
+          : { ok: false, error: 'ACTIVE_WRITER_UNREACHABLE', mode, node: nodeKey };
+        return jsonResponse(fencePayload, 503, fenceHeaders);
+      }
+    }
     const hopTimeoutMs = resolveHopTimeoutMs(normPath.lower, { isIdempotent, isLast });
     try {
       const res = await fetchWithTimeout(

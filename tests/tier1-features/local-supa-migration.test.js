@@ -492,6 +492,7 @@ test('Final Review Important #5: force refreshDbControlState bypasses stale inFl
     },
     nodeRole: 'tuf',
     cooldownMs: 30_000,
+    reportFailover: async () => ({ ok: false, skipped: true }),
     now: () => clock,
     fetchImpl: async (url) => {
       hitUrlCalls += 1;
@@ -525,6 +526,7 @@ test('Final Review Important #5: force refreshDbControlState bypasses stale inFl
     },
     nodeRole: 'tuf',
     cooldownMs: 30_000,
+    reportFailover: async () => ({ ok: false, skipped: true }),
     now: () => clock,
     fetchImpl: async (url) => {
       secondCalls.push(url);
@@ -785,5 +787,110 @@ test('B-I3 & B-C1 & B-M4: DB_URL_TUF_FALLBACK self-hairpin prevention, empty str
   assert.equal(telemetry.activeHost, 'supa.thodong.com');
   assert.equal(telemetry.lastStatus, 0);
   assert.equal(telemetry.lastError, 'FALLBACK_DOWN');
+  __resetDbControlPlaneForTests();
+});
+
+test('Split-brain guard: dynamic fetch fences WRITE to Cloud supa when activeWriter !== supa, allows GET and allows WRITE when activeWriter === supa, without poisoning cooldown on write-fence', async () => {
+  __resetDbControlPlaneForTests();
+  const nodeMap = {
+    DB_URL_LEGACY: 'http://192.168.1.91:5435',
+    DB_URL_TUF: 'http://127.0.0.1:5435',
+    DB_URL_SUPA: 'https://lfvtysacdoadtvskqgkt.supabase.co',
+  };
+
+  // 1. Legacy fails transiently (522), TUF rejects with write-fenced 503 -> Cloud SUPA MUST block POST/PATCH/DELETE while activeWriter is 'legacy'
+  const calledUrls = [];
+  const cooldownMap = new Map();
+  let clock = 50_000;
+  let activeWriter = 'legacy';
+  let refreshCalls = 0;
+
+  const dynFetch = createResilientSupabaseFetch({
+    baseUrl: 'http://192.168.1.91:5435',
+    dynamic: true,
+    nodeUrlMap: nodeMap,
+    nodeRole: 'render',
+    interfaces: { WiFi: [{ family: 'IPv4', internal: false, address: '192.168.1.50' }] },
+    getState: () => ({ selectedMode: 'LEGACY', effectiveSource: activeWriter, activeWriter }),
+    refreshState: async () => {
+      refreshCalls += 1;
+      return { selectedMode: 'LEGACY', effectiveSource: activeWriter, activeWriter };
+    },
+    cooldownMap,
+    cooldownMs: 10_000,
+    now: () => clock,
+    fetchImpl: async (url, init = {}) => {
+      calledUrls.push(`${String(init.method || 'GET').toUpperCase()} ${url}`);
+      if (url.startsWith('http://192.168.1.91:5435')) {
+        return new Response('Tunnel timeout', { status: 522 });
+      }
+      if (url.startsWith('http://127.0.0.1:5435')) {
+        if ((init.method || 'GET').toUpperCase() !== 'GET') {
+          return new Response(JSON.stringify({ error: 'NOT_ACTIVE_WRITER' }), {
+            status: 503,
+            headers: { 'x-sumi-write-fenced': '1' },
+          });
+        }
+        return new Response(JSON.stringify([{ source: 'tuf' }]), { status: 200 });
+      }
+      return new Response(JSON.stringify([{ source: 'supa' }]), { status: 200 });
+    },
+  });
+
+  const postRes = await dynFetch('http://192.168.1.91:5435/rest/v1/explorer_expeditions', { method: 'POST', body: '{}' });
+  assert.equal(postRes.status, 503);
+  assert.equal(postRes.headers.get('x-sumi-write-fenced'), '1');
+  const postJson = await postRes.json();
+  assert.equal(postJson.error, 'NOT_ACTIVE_WRITER');
+  // Cloud SUPA must NEVER have been contacted for the POST write!
+  assert.equal(calledUrls.some((c) => c.includes('lfvtysacdoadtvskqgkt.supabase.co')), false);
+  // TUF returned write-fenced 503, so TUF must NOT have been poisoned in cooldownMap!
+  assert.equal(cooldownMap.has('http://127.0.0.1:5435'), false);
+  assert.equal(cooldownMap.has('http://192.168.1.91:5435'), true);
+  assert.ok(refreshCalls >= 1);
+
+  // Subsequent GET read still reaches healthy TUF (not poisoned by write-fence)
+  calledUrls.length = 0;
+  const getRes = await dynFetch('http://192.168.1.91:5435/rest/v1/users', { method: 'GET' });
+  assert.equal(getRes.status, 200);
+  assert.deepEqual(calledUrls, ['GET http://127.0.0.1:5435/rest/v1/users']);
+
+  // PATCH and DELETE are also fenced against Cloud SUPA while activeWriter === 'legacy'
+  for (const m of ['PATCH', 'DELETE']) {
+    calledUrls.length = 0;
+    const wRes = await dynFetch('http://192.168.1.91:5435/rest/v1/users', { method: m });
+    assert.equal(wRes.status, 503);
+    assert.equal(calledUrls.some((c) => c.includes('lfvtysacdoadtvskqgkt.supabase.co')), false);
+  }
+
+  // 2. When GET falls back all the way to Cloud SUPA (both legacy & tuf down), GET is still allowed
+  const readOnlyCalls = [];
+  const readFetch = createResilientSupabaseFetch({
+    baseUrl: 'http://192.168.1.91:5435',
+    dynamic: true,
+    nodeUrlMap: nodeMap,
+    nodeRole: 'render',
+    interfaces: { WiFi: [{ family: 'IPv4', internal: false, address: '192.168.1.50' }] },
+    getState: () => ({ selectedMode: 'LEGACY', effectiveSource: 'legacy', activeWriter: 'legacy' }),
+    refreshState: async () => ({ selectedMode: 'LEGACY', effectiveSource: 'legacy', activeWriter: 'legacy' }),
+    cooldownMap: new Map(),
+    now: () => clock,
+    fetchImpl: async (url) => {
+      readOnlyCalls.push(url);
+      if (url.includes('supabase.co')) return new Response('[{"ok":true}]', { status: 200 });
+      return new Response('down', { status: 522 });
+    },
+  });
+  const readSupaRes = await readFetch('http://192.168.1.91:5435/rest/v1/users', { method: 'GET' });
+  assert.equal(readSupaRes.status, 200);
+  assert.equal(readOnlyCalls[readOnlyCalls.length - 1], 'https://lfvtysacdoadtvskqgkt.supabase.co/rest/v1/users');
+
+  // 3. When refreshState promotes activeWriter to 'supa', POST write to Cloud SUPA IS allowed
+  activeWriter = 'supa';
+  calledUrls.length = 0;
+  const supaWriteRes = await dynFetch('http://192.168.1.91:5435/rest/v1/explorer_expeditions', { method: 'POST', body: '{}' });
+  assert.equal(supaWriteRes.status, 200);
+  assert.equal(calledUrls.some((c) => c === 'POST https://lfvtysacdoadtvskqgkt.supabase.co/rest/v1/explorer_expeditions'), true);
+
   __resetDbControlPlaneForTests();
 });

@@ -12,13 +12,13 @@ import {
 
 test('resolveRouteChain routes both heavy & light traffic locally for TUF/LEGACY/RENDER modes', () => {
   assert.deepEqual(MODE_CHAINS.TUF, ['tuf', 'legacy', 'render']);
-  assert.deepEqual(MODE_CHAINS.LEGACY, ['legacy', 'render']);
+  assert.deepEqual(MODE_CHAINS.LEGACY, ['legacy', 'tuf', 'render']);
   assert.deepEqual(MODE_CHAINS.RENDER, ['render']);
 
   assert.deepEqual(resolveRouteChain('TUF', '/api/profile/1'), ['tuf', 'legacy', 'render']);
   assert.deepEqual(resolveRouteChain('TUF', '/api/daily'), ['tuf', 'legacy', 'render']);
-  assert.deepEqual(resolveRouteChain('LEGACY', '/api/daily'), ['legacy', 'render']);
-  assert.deepEqual(resolveRouteChain('LEGACY', '/api/profile/1'), ['legacy', 'render']);
+  assert.deepEqual(resolveRouteChain('LEGACY', '/api/daily'), ['legacy', 'tuf', 'render']);
+  assert.deepEqual(resolveRouteChain('LEGACY', '/api/profile/1'), ['legacy', 'tuf', 'render']);
   assert.deepEqual(resolveRouteChain('RENDER', '/api/profile/1'), ['render']);
   assert.deepEqual(resolveRouteChain('RENDER', '/api/daily'), ['render']);
 
@@ -1604,6 +1604,96 @@ test('Ver 2.3 Track 5: /api/ai/ is heavy home route and receives 45,000 ms hop t
     );
   } finally {
     globalThis.setTimeout = origSetTimeout;
+    __resetRoutingModeCacheForTest();
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('Split-brain guard: LEGACY mode fails over 530 to tuf first and fences POST mutations from Render while activeWriter !== supa', async () => {
+  const origFetch = globalThis.fetch;
+  __resetRoutingModeCacheForTest();
+  const control = createInMemoryControlState();
+  await control.setRoutingMode('LEGACY');
+  const env = { CONTROL_STATE: control };
+
+  const upstreamUrls = [];
+  let tufDown = false;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    upstreamUrls.push(u);
+    if (u.startsWith('https://legacy.thodong.com')) {
+      return new Response('Legacy tunnel down', { status: 530 });
+    }
+    if (u.startsWith('https://tuf.thodong.com')) {
+      return tufDown
+        ? new Response('TUF tunnel down', { status: 530 })
+        : new Response(JSON.stringify({ success: true, node: 'tuf' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+    }
+    return new Response(JSON.stringify({ success: true, node: 'render' }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+
+  try {
+    // 1. LEGACY 530 fails over to tuf.thodong.com (not render)
+    const r1 = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/explorer/claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: '887916221239025695' }),
+      }),
+      env,
+    );
+    assert.equal(r1.status, 200);
+    assert.equal(r1.headers.get('X-Sumi-Active-Node'), 'tuf');
+    assert.deepEqual(upstreamUrls, [
+      'https://legacy.thodong.com/api/explorer/claim',
+      'https://tuf.thodong.com/api/explorer/claim',
+    ]);
+
+    // 2. Both legacy & tuf 530 on POST mutation while activeWriter === 'legacy' -> MUST fence render hop (return 503 BotGhost-safe JSON)
+    tufDown = true;
+    upstreamUrls.length = 0;
+    const r2 = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/explorer/claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: '887916221239025695' }),
+      }),
+      env,
+    );
+    assert.equal(r2.status, 503);
+    assert.equal(upstreamUrls.some((u) => u.includes('onrender.com')), false);
+    const j2 = await r2.json();
+    assert.equal(j2.ok, false);
+    assert.equal(j2.error, 'ACTIVE_WRITER_UNREACHABLE');
+    assert.equal(typeof j2.title, 'string');
+    assert.equal(typeof j2.description, 'string');
+
+    // 3. GET read requests still allowed to fall back to render even when activeWriter === 'legacy'
+    upstreamUrls.length = 0;
+    const r3 = await handleRouterRequest(new Request('https://api.thodong.com/api/daily'), env);
+    assert.equal(r3.status, 200);
+    assert.equal(r3.headers.get('X-Sumi-Active-Node'), 'render');
+
+    // 4. When activeWriter === 'supa', POST mutation fallback to render IS allowed
+    await control.setMode({ mode: 'SUPA' });
+    upstreamUrls.length = 0;
+    const r4 = await handleRouterRequest(
+      new Request('https://api.thodong.com/api/explorer/claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: '887916221239025695' }),
+      }),
+      env,
+    );
+    assert.equal(r4.status, 200);
+    assert.equal(r4.headers.get('X-Sumi-Active-Node'), 'render');
+  } finally {
     __resetRoutingModeCacheForTest();
     globalThis.fetch = origFetch;
   }
