@@ -560,6 +560,41 @@ END
 $$;`);
   }
 
+  // Step C: Idempotent grant of Fuyumi's Branch 3 (b3 — Hỗn Độn Vĩnh Hằng) MAX 400% Thái Sơ Pháp Tướng on cuu_vi_hong_ho
+  stmts.push(`DO $$
+DECLARE
+  v_pet_id BIGINT;
+BEGIN
+  SELECT pet_id INTO v_pet_id
+  FROM public.user_pets
+  WHERE user_id = '${safeUid}' AND pet_type = 'cuu_vi_hong_ho'
+  ORDER BY is_active DESC, pet_id ASC
+  LIMIT 1;
+
+  IF v_pet_id IS NOT NULL THEN
+    INSERT INTO public.user_pet_phap_tuong (
+      user_id, pet_id, pet_type, element, tier_key, branch_key, branch_locked,
+      power_pct, upgrade_level, is_thai_so, thai_so_level, awakened_at, ascended_thai_so_at, updated_at
+    ) VALUES (
+      '${safeUid}', v_pet_id, 'cuu_vi_hong_ho', 'Hỗn Độn', 'hon_nguyen', 'b3', TRUE,
+      400, 10, TRUE, 10, NOW(), NOW(), NOW()
+    )
+    ON CONFLICT (user_id, pet_id) DO UPDATE SET
+      pet_type = 'cuu_vi_hong_ho',
+      element = 'Hỗn Độn',
+      tier_key = 'hon_nguyen',
+      branch_key = 'b3',
+      branch_locked = TRUE,
+      power_pct = 400,
+      upgrade_level = 10,
+      is_thai_so = TRUE,
+      thai_so_level = 10,
+      ascended_thai_so_at = COALESCE(public.user_pet_phap_tuong.ascended_thai_so_at, NOW()),
+      updated_at = NOW();
+  END IF;
+END
+$$;`);
+
   return stmts;
 }
 

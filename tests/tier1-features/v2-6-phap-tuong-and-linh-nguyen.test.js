@@ -661,6 +661,8 @@ test('7. Unified V25_CHANGELOG gift bundle (4,000 LT + 15 TT + 1/2/1 Reset Cards
   assert.ok(fullSql.includes('CREATE TABLE IF NOT EXISTS public.v25_early_ack_delta_grants'));
   assert.ok(fullSql.includes('GRANT ALL PRIVILEGES ON TABLE public.user_pet_phap_tuong'));
   assert.ok(fullSql.includes('user_linh_nguyen_ledger_id_seq'));
+  assert.ok(fullSql.includes('INSERT INTO public.user_pet_phap_tuong'));
+  assert.ok(fullSql.includes("'b3'") && fullSql.includes('400'));
   for (const uid of EARLY_V25_ACK_USER_IDS) {
     assert.ok(fullSql.includes(uid), `Migration SQL missing early-ack user ${uid}`);
   }
