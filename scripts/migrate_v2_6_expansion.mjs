@@ -1,14 +1,17 @@
 /**
  * scripts/migrate_v2_6_expansion.mjs
  *
- * Idempotent DB Migration for SuMi Ver 2.6 Expansion (123 Cứu Cực Signature Relics & Đài Quay Trấn):
- *  - Adds `signature_stage INTEGER NOT NULL DEFAULT 1` on `public.user_pet_items`
- *  - Adds `signature_tickets INTEGER NOT NULL DEFAULT 0` and `signature_pity INTEGER NOT NULL DEFAULT 0` on `public.users`
+ * Idempotent DB Migration for SuMi Ver 2.6 Expansion + Ver 2.5B Hardening (123 Cứu Cực Signature Relics & Đài Quay Trấn):
+ *  - Adds `signature_stage INTEGER NOT NULL DEFAULT 1` and `signature_refine INTEGER NOT NULL DEFAULT 1` on `public.user_pet_items`
+ *  - Clamps dirty signature rows, refreshes `public.v_user_equipped_items` appending `upi.signature_refine` at the end
+ *  - Adds `signature_tickets`, `signature_pity`, `signature_wishlist_pet`, and `signature_fate_points` on `public.users`
+ *  - Adds partial unique index `uq_user_pet_items_signature_user_item`, 6 idempotent CHECK constraints, and ACID RPC `public.rpc_claim_signature_drop`
+ *  - Seeds all 123 Signature Relics into `public.pet_items` BEFORE Fuyumi's 3/3 grant (FK safety)
  *  - Adds atomic RPCs `public.rpc_adjust_user_red_gold_crystals(TEXT, BIGINT)` and `public.rpc_adjust_user_signature_tickets(TEXT, BIGINT)`
  *  - Safe Fuyumi 3/3 Cứu Cực transition:
  *    + ONLY unequips old `weapon_mythic_1`, `gem_mythic_3`, `soul_mythic_1` (`equipped_to_pet = NULL, slot = NULL`) into Fuyumi's bag!
  *    + NEVER deletes old Tru Tiên items and NEVER releases them into public `/roll` (`drop_rate = 0`)!
- *    + Upserts Fuyumi's 3 exclusive Stage-3 Cứu Cực Signature Relics (`sig_weapon_cuu_vi_hong_ho`, `sig_gem_cuu_vi_hong_ho`, `sig_soul_cuu_vi_hong_ho`) equipped on `cuu_vi_hong_ho`.
+ *    + Upserts Fuyumi's 3 exclusive Stage-3 R5 Cứu Cực Signature Relics (`sig_weapon_cuu_vi_hong_ho`, `sig_gem_cuu_vi_hong_ho`, `sig_soul_cuu_vi_hong_ho`) equipped on `cuu_vi_hong_ho`.
  *
  * Usage:
  *   node scripts/migrate_v2_6_expansion.mjs --dry-run   (default — safe, prints SQL plan only)
@@ -22,7 +25,12 @@ import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import 'dotenv/config';
 import { resolveTargetPgCandidates } from './migrate_v2_2_sync_triggers.mjs';
-import { FUYUMI_USER_ID, FUYUMI_LEGACY_TRU_TIEN_IDS, V26_FUYUMI_SIGNATURE_RELICS } from '../src/data/catalog.js';
+import {
+  FUYUMI_USER_ID,
+  FUYUMI_LEGACY_TRU_TIEN_IDS,
+  V26_SIGNATURE_RELICS,
+  V26_FUYUMI_SIGNATURE_RELICS,
+} from '../src/data/catalog.js';
 
 const { Client } = pg;
 const __filename = fileURLToPath(import.meta.url);
@@ -49,11 +57,23 @@ export const EARLY_V25_ACK_DELTA_BUNDLE = Object.freeze({
 
 export function buildVer26SchemaSql() {
   return [
-    // 1. Signature stage column on user_pet_items (1 = Nguyên Bản, 2 = Chân Thần, 3 = Hồn Nguyên)
+    // 1. Signature stage (1..3) & refinement (R1..R5) columns on user_pet_items
     `ALTER TABLE public.user_pet_items
-  ADD COLUMN IF NOT EXISTS signature_stage INTEGER NOT NULL DEFAULT 1;`,
+  ADD COLUMN IF NOT EXISTS signature_stage INTEGER NOT NULL DEFAULT 1,
+  ADD COLUMN IF NOT EXISTS signature_refine INTEGER NOT NULL DEFAULT 1;`,
 
-    // 1b. Refresh v_user_equipped_items view to expose upi.signature_stage (preserving existing column order!)
+    // 1a. Clamp any dirty signature rows before enforcing unique index & CHECK constraints
+    `UPDATE public.user_pet_items
+SET quantity = 1
+WHERE item_id::text LIKE 'sig_%'
+  AND COALESCE(quantity, 1) <> 1;`,
+
+    `UPDATE public.user_pet_items
+SET signature_stage = LEAST(3, GREATEST(1, COALESCE(signature_stage, 1))),
+    signature_refine = LEAST(5, GREATEST(1, COALESCE(signature_refine, 1)))
+WHERE item_id::text LIKE 'sig_%';`,
+
+    // 1b. Refresh v_user_equipped_items view appending upi.signature_refine AT THE VERY END (preserving column order!)
     `CREATE OR REPLACE VIEW public.v_user_equipped_items AS
   SELECT upi.id AS user_item_id,
     upi.user_id,
@@ -75,14 +95,175 @@ export function buildVer26SchemaSql() {
     upi.enchant_grade,
     upi.enchant_pity,
     upi.quantity,
-    upi.signature_stage
+    upi.signature_stage,
+    upi.signature_refine
   FROM public.user_pet_items upi
   JOIN public.pet_items pi ON upi.item_id::text = pi.item_id::text;`,
 
-    // 2. Signature gacha ticket & hard pity columns on users
+    // 2. Signature gacha ticket, hard pity, wishlist pet & fate points columns on users
     `ALTER TABLE public.users
   ADD COLUMN IF NOT EXISTS signature_tickets INTEGER NOT NULL DEFAULT 0,
-  ADD COLUMN IF NOT EXISTS signature_pity INTEGER NOT NULL DEFAULT 0;`,
+  ADD COLUMN IF NOT EXISTS signature_pity INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS signature_wishlist_pet TEXT,
+  ADD COLUMN IF NOT EXISTS signature_fate_points INTEGER NOT NULL DEFAULT 0;`,
+
+    // 2a. Partial unique index guaranteeing at most 1 row per (user_id, item_id) for all sig_* relics [RT2-06]
+    `CREATE UNIQUE INDEX IF NOT EXISTS uq_user_pet_items_signature_user_item
+  ON public.user_pet_items (user_id, item_id)
+  WHERE (item_id::text LIKE 'sig_%');`,
+
+    // 2b. 6 idempotent CHECK constraints guarding signature bounds & quantity=1 [RT2-09]
+    `DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_upi_signature_stage') THEN
+    ALTER TABLE public.user_pet_items
+      ADD CONSTRAINT chk_upi_signature_stage CHECK (signature_stage >= 1 AND signature_stage <= 3);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_upi_signature_refine') THEN
+    ALTER TABLE public.user_pet_items
+      ADD CONSTRAINT chk_upi_signature_refine CHECK (signature_refine >= 1 AND signature_refine <= 5);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_upi_signature_qty_one') THEN
+    ALTER TABLE public.user_pet_items
+      ADD CONSTRAINT chk_upi_signature_qty_one CHECK (item_id::text NOT LIKE 'sig_%' OR quantity = 1);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_users_signature_tickets') THEN
+    ALTER TABLE public.users
+      ADD CONSTRAINT chk_users_signature_tickets CHECK (signature_tickets >= 0);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_users_signature_pity') THEN
+    ALTER TABLE public.users
+      ADD CONSTRAINT chk_users_signature_pity CHECK (signature_pity >= 0 AND signature_pity <= 9580);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_users_signature_fate_points') THEN
+    ALTER TABLE public.users
+      ADD CONSTRAINT chk_users_signature_fate_points CHECK (signature_fate_points >= 0 AND signature_fate_points <= 1);
+  END IF;
+END
+$$;`,
+
+    // 2c. ACID Postgres RPC for claiming a Signature Relic drop atomically with pity/fate CAS [RT2-03, RT2-06]
+    `CREATE OR REPLACE FUNCTION public.rpc_claim_signature_drop(
+  p_user_id TEXT,
+  p_item_id TEXT,
+  p_enchant_grade TEXT,
+  p_expected_pity INTEGER,
+  p_expected_fate INTEGER,
+  p_next_pity INTEGER,
+  p_next_fate INTEGER
+) RETURNS TABLE(
+  ok BOOLEAN,
+  existed BOOLEAN,
+  from_refine INTEGER,
+  to_refine INTEGER,
+  enchant_grade TEXT,
+  grade_upgraded BOOLEAN,
+  error TEXT
+)
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_clean_grade TEXT;
+  v_cur_pity INTEGER;
+  v_cur_fate INTEGER;
+  v_existing_id TEXT;
+  v_existed BOOLEAN := false;
+  v_prev_refine INTEGER := 0;
+  v_prev_grade TEXT := 'D';
+  v_new_refine INTEGER := 1;
+  v_final_grade TEXT;
+BEGIN
+  IF p_user_id IS NULL OR btrim(p_user_id) = '' THEN
+    RETURN QUERY SELECT false, false, 0, 0, 'D'::TEXT, false, 'INVALID_USER_ID'::TEXT;
+    RETURN;
+  END IF;
+  IF p_item_id IS NULL OR p_item_id NOT LIKE 'sig_%' THEN
+    RETURN QUERY SELECT false, false, 0, 0, 'D'::TEXT, false, 'INVALID_SIGNATURE_ITEM_ID'::TEXT;
+    RETURN;
+  END IF;
+
+  v_clean_grade := UPPER(COALESCE(NULLIF(btrim(p_enchant_grade), ''), 'D'));
+  IF v_clean_grade NOT IN ('D', 'C', 'B', 'A', 'S') THEN
+    v_clean_grade := 'D';
+  END IF;
+
+  PERFORM pg_advisory_xact_lock(hashtext('sig_gacha:' || p_user_id));
+
+  SELECT signature_pity, signature_fate_points
+  INTO v_cur_pity, v_cur_fate
+  FROM public.users
+  WHERE user_id = p_user_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RETURN QUERY SELECT false, false, 0, 0, v_clean_grade, false, 'USER_NOT_FOUND'::TEXT;
+    RETURN;
+  END IF;
+
+  IF COALESCE(v_cur_pity, 0) <> p_expected_pity OR COALESCE(v_cur_fate, 0) <> p_expected_fate THEN
+    RETURN QUERY SELECT false, false, 0, 0, v_clean_grade, false, 'PITY_STATE_CONFLICT'::TEXT;
+    RETURN;
+  END IF;
+
+  SELECT id::text,
+         COALESCE(signature_refine, 1),
+         UPPER(COALESCE(public.user_pet_items.enchant_grade, 'D'))
+  INTO v_existing_id, v_prev_refine, v_prev_grade
+  FROM public.user_pet_items
+  WHERE user_id = p_user_id
+    AND item_id = p_item_id
+  FOR UPDATE;
+
+  IF FOUND THEN
+    v_existed := true;
+    IF v_prev_refine >= 5 THEN
+      RETURN QUERY SELECT false, true, v_prev_refine, v_prev_refine, v_prev_grade, false, 'SIGNATURE_RELIC_ALREADY_MAX_REFINE'::TEXT;
+      RETURN;
+    END IF;
+  ELSE
+    v_existed := false;
+    v_prev_refine := 0;
+    v_prev_grade := v_clean_grade;
+  END IF;
+
+  UPDATE public.users
+  SET signature_pity = p_next_pity,
+      signature_fate_points = p_next_fate,
+      updated_at = NOW()
+  WHERE user_id = p_user_id;
+
+  INSERT INTO public.user_pet_items (
+    user_id, item_id, equipped_to_pet, slot, source, paid_price,
+    enchant_grade, enchant_pity, quantity, is_unique, signature_stage, signature_refine
+  ) VALUES (
+    p_user_id, p_item_id, NULL, NULL, 'signature_gacha', 0,
+    v_clean_grade, 0, 1, false, 1, 1
+  )
+  ON CONFLICT (user_id, item_id) WHERE (item_id::text LIKE 'sig_%')
+  DO UPDATE SET
+    signature_refine = LEAST(5, COALESCE(public.user_pet_items.signature_refine, 1) + 1),
+    quantity = 1,
+    enchant_grade = CASE
+      WHEN (CASE v_clean_grade WHEN 'S' THEN 4 WHEN 'A' THEN 3 WHEN 'B' THEN 2 WHEN 'C' THEN 1 ELSE 0 END)
+         > (CASE UPPER(COALESCE(public.user_pet_items.enchant_grade, 'D')) WHEN 'S' THEN 4 WHEN 'A' THEN 3 WHEN 'B' THEN 2 WHEN 'C' THEN 1 ELSE 0 END)
+      THEN v_clean_grade
+      ELSE UPPER(COALESCE(public.user_pet_items.enchant_grade, 'D'))
+    END
+  RETURNING public.user_pet_items.signature_refine, public.user_pet_items.enchant_grade
+  INTO v_new_refine, v_final_grade;
+
+  RETURN QUERY SELECT
+    true,
+    v_existed,
+    v_prev_refine,
+    v_new_refine,
+    v_final_grade,
+    (v_existed AND v_final_grade <> v_prev_grade),
+    NULL::TEXT;
+END;
+$$;`,
 
     // 3. Atomic RPC for red_gold_crystals (TT)
     `CREATE OR REPLACE FUNCTION public.rpc_adjust_user_red_gold_crystals(
@@ -274,10 +455,48 @@ $$;`,
   ];
 }
 
+function sqlEscape(str) {
+  return String(str ?? '').replace(/'/g, "''");
+}
+
+/**
+ * Idempotent catalog seed for all 123 Signature Relics into `public.pet_items` [RT2-04].
+ * MUST execute before `buildFuyumiSignatureGrantSql()` to satisfy `user_pet_items_item_id_fkey`.
+ */
+export function buildSignatureCatalogSeedSql(relics = V26_SIGNATURE_RELICS) {
+  return (relics || []).map((item) => `INSERT INTO public.pet_items (
+  item_id, item_name, item_type, rarity, element,
+  bonus_atk, bonus_def, bonus_spd, bonus_hp, bonus_crit,
+  hax_skill, hax_description, drop_rate, icon
+) VALUES (
+  '${sqlEscape(item.item_id)}', '${sqlEscape(item.item_name)}', '${sqlEscape(item.item_type)}',
+  '${sqlEscape(item.rarity)}', '${sqlEscape(item.element)}',
+  ${Number(item.bonus_atk || 0)}, ${Number(item.bonus_def || 0)}, ${Number(item.bonus_spd || 0)},
+  ${Number(item.bonus_hp || 0)}, ${Number(item.bonus_crit || 0)},
+  ${item.hax_skill ? `'${sqlEscape(item.hax_skill)}'` : 'NULL'},
+  ${item.hax_description ? `'${sqlEscape(item.hax_description)}'` : 'NULL'},
+  ${Number(item.drop_rate || 0)}, ''
+)
+ON CONFLICT (item_id) DO UPDATE SET
+  item_name = EXCLUDED.item_name,
+  item_type = EXCLUDED.item_type,
+  rarity = EXCLUDED.rarity,
+  element = EXCLUDED.element,
+  bonus_atk = EXCLUDED.bonus_atk,
+  bonus_def = EXCLUDED.bonus_def,
+  bonus_spd = EXCLUDED.bonus_spd,
+  bonus_hp = EXCLUDED.bonus_hp,
+  bonus_crit = EXCLUDED.bonus_crit,
+  hax_skill = EXCLUDED.hax_skill,
+  hax_description = EXCLUDED.hax_description,
+  drop_rate = EXCLUDED.drop_rate,
+  icon = EXCLUDED.icon;`);
+}
+
 /**
  * Safe idempotent SQL for Fuyumi's 3/3 Cứu Cực grant:
  * - Unequips old Tru Tiên set (weapon_mythic_1, gem_mythic_3, soul_mythic_1) into personal bag (NEVER DELETE!).
- * - Inserts/updates Fuyumi's 3 exclusive Stage-3 Cứu Cực Signature Relics equipped on `cuu_vi_hong_ho`.
+ * - Inserts/updates Fuyumi's 3 exclusive Stage-3 R5 Cứu Cực Signature Relics equipped on `cuu_vi_hong_ho`.
  */
 export function buildFuyumiSignatureGrantSql(userId = FUYUMI_USER_ID) {
   const safeUid = String(userId || FUYUMI_USER_ID).replace(/[^0-9]/g, '') || FUYUMI_USER_ID;
@@ -291,7 +510,7 @@ WHERE user_id = '${safeUid}'
   AND item_id IN (${legacyList});`,
   ];
 
-  // Step B: Idempotent grant & equip of Fuyumi's 3 exclusive Stage-3 Cứu Cực Signature Relics
+  // Step B: Idempotent grant & equip of Fuyumi's 3 exclusive Stage-3 R5 Cứu Cực Signature Relics
   for (const relic of V26_FUYUMI_SIGNATURE_RELICS) {
     stmts.push(`DO $$
 BEGIN
@@ -301,18 +520,21 @@ BEGIN
   ) THEN
     UPDATE public.user_pet_items
     SET signature_stage = 3,
+        signature_refine = 5,
         enchant_grade = 'S',
         equipped_to_pet = 'cuu_vi_hong_ho',
         slot = '${relic.item_type}',
-        quantity = GREATEST(COALESCE(quantity, 1), 1)
+        quantity = 1
     WHERE user_id = '${safeUid}' AND item_id = '${relic.item_id}';
   ELSIF EXISTS (
     SELECT 1 FROM public.users WHERE user_id = '${safeUid}'
   ) THEN
     INSERT INTO public.user_pet_items (
-      user_id, item_id, item_type, quantity, enchant_grade, is_unique, signature_stage, equipped_to_pet, slot
+      user_id, item_id, equipped_to_pet, slot, source, paid_price,
+      enchant_grade, enchant_pity, quantity, is_unique, signature_stage, signature_refine
     ) VALUES (
-      '${safeUid}', '${relic.item_id}', '${relic.item_type}', 1, 'S', false, 3, 'cuu_vi_hong_ho', '${relic.item_type}'
+      '${safeUid}', '${relic.item_id}', 'cuu_vi_hong_ho', '${relic.item_type}', 'fuyumi_exclusive', 0,
+      'S', 0, 1, false, 3, 5
     );
   END IF;
 END
@@ -326,7 +548,7 @@ $$;`);
  * Pure simulation helper for tests & dry-run verification:
  * Given Fuyumi's existing `user_pet_items` rows, returns the exact transitioned rows:
  * - Old Tru Tiên items remain in bag (`equipped_to_pet: null, slot: null`), NEVER deleted.
- * - 3 exclusive Fuyumi Cứu Cực relics are granted/upgraded to Stage 3, grade S, equipped on `cuu_vi_hong_ho`.
+ * - 3 exclusive Fuyumi Cứu Cực relics are granted/upgraded to Stage 3, R5, grade S, quantity 1, equipped on `cuu_vi_hong_ho`.
  */
 export function planFuyumiSignatureTransition(existingRows = [], userId = FUYUMI_USER_ID) {
   const legacySet = new Set(FUYUMI_LEGACY_TRU_TIEN_IDS);
@@ -351,16 +573,20 @@ export function planFuyumiSignatureTransition(existingRows = [], userId = FUYUMI
     const desired = {
       user_id: String(userId),
       item_id: relic.item_id,
-      item_type: relic.item_type,
-      quantity: 1,
-      enchant_grade: 'S',
-      is_unique: false,
-      signature_stage: 3,
       equipped_to_pet: 'cuu_vi_hong_ho',
       slot: relic.item_type,
+      source: 'fuyumi_exclusive',
+      paid_price: 0,
+      enchant_grade: 'S',
+      enchant_pity: 0,
+      quantity: 1,
+      is_unique: false,
+      signature_stage: 3,
+      signature_refine: 5,
     };
     if (idx >= 0) {
-      nextRows[idx] = { ...nextRows[idx], ...desired, quantity: Math.max(1, Number(nextRows[idx].quantity || 1)) };
+      const { item_type: _droppedItemType, ...cleanExisting } = nextRows[idx];
+      nextRows[idx] = { ...cleanExisting, ...desired, quantity: 1 };
     } else {
       nextRows.push(desired);
     }
@@ -460,10 +686,12 @@ export function planEarlyV25AckDeltaReconciliation(usersMap = {}, inventoryMap =
 }
 
 export function buildVer26FullMigrationSql(options = {}) {
+  const includeCatalogSeed = options.includeCatalogSeed !== false;
   const includeFuyumiGrant = options.includeFuyumiGrant !== false;
   const includeEarlyV25Delta = options.includeEarlyV25Delta !== false;
   return [
     ...buildVer26SchemaSql(),
+    ...(includeCatalogSeed ? buildSignatureCatalogSeedSql(options.signatureRelics || V26_SIGNATURE_RELICS) : []),
     ...(includeFuyumiGrant ? buildFuyumiSignatureGrantSql(options.fuyumiUserId || FUYUMI_USER_ID) : []),
     ...(includeEarlyV25Delta ? buildEarlyV25AckDeltaReconciliationSql(options.earlyV25AckUserIds || EARLY_V25_ACK_USER_IDS) : []),
   ];

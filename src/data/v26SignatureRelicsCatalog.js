@@ -10,7 +10,9 @@
  *   + Dạng 2 (20 TT, cần Pet Chân Thần+): Thức Tỉnh Chân Thần — Mở khóa Tuyệt Kỹ Trấn Bảo v1 (`ultimateEngine.js`).
  *   + Dạng 3 (40 TT, cần Pet Hồn Nguyên): Đỉnh Cao Hồn Nguyên — Chỉ số tối đa (+35% trở lên so với Chân Thần đỉnh nhất),
  *     Tuyệt Kỹ Trấn Bảo v2 & Thần Kỹ Sáng Thế Trấn Bảo 3 Trục (Weapon = Công/Trảm, Gem = Hộ/Kiên, Soul = Vực/Nhịp).
- * - Sai Chủ Nhân (Dormant Stage 0): 0.45x chỉ số gốc, 0 HAX, 0 Ultimate, 0 Genesis, 0 Set Bonus.
+ * - Quy tắc Ver 2.5B (Mở Trấn & Tinh Luyện R1-R5):
+ *   + Tinh Luyện (Refinement R1..R5): Trùng Trấn Bảo tự cộng +1 tầng Tinh Luyện (1.00x / 1.06x / 1.12x / 1.18x / 1.25x chỉ số & +0..+4% Crit cho Vũ Khí/Chiến Hồn).
+ *   + Khác Chủ Nhân (Off-Owner — Bậc 1): Giữ 100% chỉ số Dạng 1 × Tinh Luyện (R1..R5) + 100% nội tại HAX Dạng 1 (khóa Dạng 2/3, Tuyệt Kỹ, Thần Kỹ Sáng Thế và Bộ Trấn; riêng 3 món độc quyền Fuyumi không kích HAX khi Khác Chủ).
  * - Tuyệt đối 0 Unicode pictograph emojis.
  */
 
@@ -20,8 +22,19 @@ export const FUYUMI_LEGACY_TRU_TIEN_IDS = Object.freeze([
   'soul_mythic_1',
 ]);
 
-export const SIGNATURE_WRONG_PET_STAT_MULT = 0.45;
-export const SIGNATURE_WRONG_PET_LABEL = '(Phong Ấn — Sai Chủ Nhân)';
+export const SIGNATURE_MAX_REFINE = 5;
+export const SIGNATURE_OFF_OWNER_STAT_MULT = 1.0;
+export const SIGNATURE_WRONG_PET_STAT_MULT = SIGNATURE_OFF_OWNER_STAT_MULT;
+export const SIGNATURE_OFF_OWNER_LABEL = '(Khác Chủ — Bậc 1)';
+export const SIGNATURE_WRONG_PET_LABEL = SIGNATURE_OFF_OWNER_LABEL;
+
+export const SIGNATURE_REFINEMENT_CONFIG = Object.freeze({
+  1: Object.freeze({ refine: 1, code: 'R1', label: 'Tinh Luyện 1 (R1)', statMult: 1.00, critBonus: 0 }),
+  2: Object.freeze({ refine: 2, code: 'R2', label: 'Tinh Luyện 2 (R2)', statMult: 1.06, critBonus: 1 }),
+  3: Object.freeze({ refine: 3, code: 'R3', label: 'Tinh Luyện 3 (R3)', statMult: 1.12, critBonus: 2 }),
+  4: Object.freeze({ refine: 4, code: 'R4', label: 'Tinh Luyện 4 (R4)', statMult: 1.18, critBonus: 3 }),
+  5: Object.freeze({ refine: 5, code: 'R5', label: 'Tinh Luyện 5 (R5 MAX)', statMult: 1.25, critBonus: 4 }),
+});
 
 export const SIGNATURE_STAGE_CONFIG = Object.freeze({
   1: Object.freeze({
@@ -262,7 +275,7 @@ const SIGNATURE_OWNER_SPECS = [
     soulName: '« Thái Âm Ngọc Thố Nguyệt Linh Hồn »',
     wSkill: 'Thực Nguyệt Luân Chuyển Trảm',
     wDesc: 'Tăng +24% né tránh, khi né phản kích 95% ATK xuyên 60% DEF & tăng +10% ATK (tối đa 4 tầng).',
-    wHax: { dodgePct: 0.24, dodgeCounterAtkRatio: 0.95, dodgeCounterDefPierce: 0.60, dodgeCounterLabel: 'Thực Nguyệt Phản Luân', onDodgeAtkBuffPct: 0.10, onDodgeAtkBuffMax: 4 },
+    wHax: { dodgePct: 0.24, dodgeCounterAtkRatio: 0.95, dodgeCounterDefPierce: 0.60, dodgeCounterLabel: 'Thực Nguyệt Phản Luân', onDodgeAtkBuffPct: 0.10, onDodgeAtkBuffMax: 0.40 },
     wUlt: { name: 'Thực Nguyệt Thời Không Đoạn Luân', atkRatio: 1.98, guaranteeDodgeNextHit: true, trueAtkRatio: 0.34 },
     wGen: { name: 'Thời Không Nguyệt Luân Luật', kind: 'lunar_evasion_law', dmgMult: 0.22, trueAtkPct: 0.20, desc: 'Trục Vũ Khí: Sau mỗi lần né tránh thành công, đòn tiếp theo của Thái Âm Ngọc Thố Tiên tăng +22% uy lực & 20% ATK Quang sát chuẩn.' },
     gSkill: 'Nguyệt Hoa Lưu Ly Phản Kính',
@@ -722,7 +735,7 @@ const SIGNATURE_OWNER_SPECS = [
     soulName: '« Lưu Ly Tinh Nga Nhật Thực Hồn »',
     wSkill: 'Nhật Thực Song Kính Phản Đao',
     wDesc: 'Tăng +24% né tránh, khi né tăng +12% ATK (tối đa 4 tầng) & phản 54% sát thương.',
-    wHax: { dodgePct: 0.24, onDodgeAtkBuffPct: 0.12, onDodgeAtkBuffMax: 4, reflectPct: 0.54 },
+    wHax: { dodgePct: 0.24, onDodgeAtkBuffPct: 0.12, onDodgeAtkBuffMax: 0.48, reflectPct: 0.54 },
     wUlt: { name: 'Lưu Ly Nhật Thực Song Kính Trảm', atkRatio: 2.02, dodgeBuffPct: 0.25, dodgeBuffTurns: 2, trueAtkRatio: 0.36 },
     wGen: { name: 'Tinh Kính Nhật Thực Phản Luật', kind: 'void_mirror_law', dmgMult: 0.22, trueAtkPct: 0.20, desc: 'Trục Vũ Khí: Song Kính Đao khuếch đại +22% sát thương & 20% ATK Hư Không chuẩn sau mỗi pha phản chiếu.' },
     gSkill: 'Tinh Kính Nhật Thực Hộ Ngọc',
@@ -1251,13 +1264,17 @@ export function normalizeSignatureStage(raw) {
   return 1;
 }
 
+export function normalizeSignatureRefine(raw) {
+  return Math.max(1, Math.min(SIGNATURE_MAX_REFINE, Math.floor(Number(raw) || 1)));
+}
+
 export function isSignatureRelicItem(itemOrId) {
   if (!itemOrId) return false;
   if (typeof itemOrId === 'string') return Boolean(V26_SIGNATURE_BY_ID[itemOrId]);
   return Boolean(itemOrId.is_signature || V26_SIGNATURE_BY_ID[itemOrId.item_id]);
 }
 
-export function isSignatureRelicDormantForPet(itemOrId, petType) {
+export function isSignatureRelicOffOwner(itemOrId, petType) {
   const meta = typeof itemOrId === 'string'
     ? V26_SIGNATURE_BY_ID[itemOrId]
     : (V26_SIGNATURE_BY_ID[itemOrId?.item_id] || itemOrId);
@@ -1268,6 +1285,8 @@ export function isSignatureRelicDormantForPet(itemOrId, petType) {
   return owner !== equippedPet;
 }
 
+export const isSignatureRelicDormantForPet = isSignatureRelicOffOwner;
+
 export function getSignatureRelicAssetPath(itemOrId, stage = 1) {
   const id = typeof itemOrId === 'string' ? itemOrId : itemOrId?.item_id;
   const meta = V26_SIGNATURE_BY_ID[id];
@@ -1276,42 +1295,55 @@ export function getSignatureRelicAssetPath(itemOrId, stage = 1) {
   return meta.stage_assets?.[st] || meta.stage_assets?.[1] || `assets/items/signatures/${id}_s1.webp`;
 }
 
-export function getSignatureRelicStageStats(itemOrId, stage = 1, isDormant = false) {
+export function getSignatureRelicStageStats(itemOrId, stage = 1, isOffOwner = false, refine = 1) {
   const id = typeof itemOrId === 'string' ? itemOrId : itemOrId?.item_id;
   const meta = V26_SIGNATURE_BY_ID[id] || (typeof itemOrId === 'object' ? itemOrId : null);
   if (!meta) return null;
-  const st = isDormant ? 0 : normalizeSignatureStage(stage);
-  const mult = isDormant ? SIGNATURE_WRONG_PET_STAT_MULT : (SIGNATURE_STAGE_CONFIG[st]?.statMult || 1.0);
+  const storedStage = normalizeSignatureStage(stage);
+  const effectiveStage = isOffOwner ? 1 : storedStage;
+  const effRefine = normalizeSignatureRefine(refine);
+  const stageMult = SIGNATURE_STAGE_CONFIG[effectiveStage]?.statMult || 1.0;
+  const refineCfg = SIGNATURE_REFINEMENT_CONFIG[effRefine] || SIGNATURE_REFINEMENT_CONFIG[1];
+  const totalMult = stageMult * refineCfg.statMult;
+  const baseCrit = Number(meta.bonus_crit || 0);
+  const bonusCrit = baseCrit > 0 ? Number((baseCrit + refineCfg.critBonus).toFixed(2)) : 0;
   return {
-    stage: st,
-    dormant: Boolean(isDormant),
-    statMult: mult,
-    bonus_atk: Math.round((Number(meta.bonus_atk) || 0) * mult),
-    bonus_def: Math.round((Number(meta.bonus_def) || 0) * mult),
-    bonus_spd: Math.round((Number(meta.bonus_spd) || 0) * mult),
-    bonus_hp: Math.round((Number(meta.bonus_hp) || 0) * mult),
-    bonus_crit: isDormant ? 0 : Number(meta.bonus_crit || 0),
+    stage: storedStage,
+    effectiveStage,
+    refine: effRefine,
+    offOwner: Boolean(isOffOwner),
+    dormant: false,
+    statMult: stageMult,
+    refineMult: refineCfg.statMult,
+    totalMult,
+    bonus_atk: Math.round((Number(meta.bonus_atk) || 0) * totalMult),
+    bonus_def: Math.round((Number(meta.bonus_def) || 0) * totalMult),
+    bonus_spd: Math.round((Number(meta.bonus_spd) || 0) * totalMult),
+    bonus_hp: Math.round((Number(meta.bonus_hp) || 0) * totalMult),
+    bonus_crit: bonusCrit,
   };
 }
 
-export function getSignatureRelicHaxForStage(itemOrId, stage = 1, isDormant = false) {
-  if (isDormant) return null;
+export function getSignatureRelicHaxForStage(itemOrId, stage = 1, isOffOwner = false) {
   const id = typeof itemOrId === 'string' ? itemOrId : itemOrId?.item_id;
+  const meta = V26_SIGNATURE_BY_ID[id] || (typeof itemOrId === 'object' ? itemOrId : null);
   const byStage = V26_SIGNATURE_STAGE_HAX[id];
   if (!byStage) return null;
+  if (isOffOwner && meta?.is_exclusive_fuyumi) return null;
+  if (isOffOwner) return byStage[1] || null;
   return byStage[normalizeSignatureStage(stage)] || byStage[1] || null;
 }
 
-export function getSignatureRelicUltimateForStage(itemOrId, stage = 1, isDormant = false) {
-  if (isDormant) return null;
+export function getSignatureRelicUltimateForStage(itemOrId, stage = 1, isOffOwner = false) {
+  if (isOffOwner) return null;
   const st = normalizeSignatureStage(stage);
   if (st < 2) return null;
   const id = typeof itemOrId === 'string' ? itemOrId : itemOrId?.item_id;
   return V26_SIGNATURE_ULTIMATES[id]?.[st] || null;
 }
 
-export function getSignatureRelicGenesisForStage(itemOrId, stage = 1, isDormant = false) {
-  if (isDormant) return null;
+export function getSignatureRelicGenesisForStage(itemOrId, stage = 1, isOffOwner = false) {
+  if (isOffOwner) return null;
   const st = normalizeSignatureStage(stage);
   if (st < 3) return null;
   const id = typeof itemOrId === 'string' ? itemOrId : itemOrId?.item_id;
