@@ -5366,6 +5366,56 @@ app.post('/api/admin/self-update', async (req, res) => {
   return res.status(result.ok ? 200 : 500).json(result);
 });
 
+app.post('/api/admin/migrate-local-db', async (req, res) => {
+  const token = req.headers['x-sync-key'] || req.headers['x-api-key'] || '';
+  if (!verifySyncToken(token)) {
+    return res.status(403).json({
+      ok: false,
+      success: false,
+      error: 'FORBIDDEN',
+      message: 'Thiếu hoặc sai khóa đồng bộ x-sync-key.',
+    });
+  }
+  if (process.env.RENDER) {
+    return res.status(400).json({ ok: false, error: 'UNSUPPORTED_ON_RENDER' });
+  }
+  const nodeRole = String(process.env.NODE_ROLE || '').trim().toLowerCase();
+  if (nodeRole !== 'legacy' && nodeRole !== 'tuf') {
+    return res.status(400).json({ ok: false, error: 'INVALID_NODE_ROLE', nodeRole });
+  }
+  try {
+    const { execFile } = await import('node:child_process');
+    const { promisify } = await import('node:util');
+    const execFileAsync = promisify(execFile);
+    const runScript = async (scriptName) => {
+      const { stdout, stderr } = await execFileAsync(
+        process.execPath,
+        [path.join(PROJECT_ROOT, 'scripts', scriptName), '--target', nodeRole, '--apply'],
+        { cwd: PROJECT_ROOT, timeout: 90_000, windowsHide: true },
+      );
+      return { stdout: String(stdout || '').trim(), stderr: String(stderr || '').trim() };
+    };
+    const v26 = await runScript('migrate_v2_6_expansion.mjs');
+    const triggers = await runScript('migrate_v2_2_sync_triggers.mjs');
+    return res.status(200).json({
+      ok: true,
+      success: true,
+      nodeRole,
+      migrateV26: v26.stdout,
+      syncTriggers: triggers.stdout,
+    });
+  } catch (err) {
+    console.error('[Server] /api/admin/migrate-local-db error:', err);
+    return res.status(500).json({
+      ok: false,
+      success: false,
+      error: 'LOCAL_MIGRATION_FAILED',
+      message: err?.message || String(err),
+      stderr: String(err?.stderr || '').slice(-1000),
+    });
+  }
+});
+
 // =========================================================================
 // VER 1.9 ROUTES: /bet, /dungeon, /use, /autofarm, Tay Hắc Ám
 // =========================================================================
