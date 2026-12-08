@@ -5,10 +5,89 @@
 
 import { em, gradeEmoji } from '../config/emojiHelper.js';
 
-export const LATEST_VERSION = '2.4';
+export const LATEST_VERSION = '2.5';
 export const CURRENT_UPDATE_VERSION = LATEST_VERSION;
 export const DEFAULT_UPDATE_ACK_REWARD_LT = 800;
 export const BIG_UPDATE_ACK_REWARD_LT = 3000;
+
+/**
+ * Đại Cập Nhật Ver 2.5 — « Siêu Mở Rộng Nhất Thể Hóa: Kinh Tế • Câu Cá • 123 Trấn Cứu Cực • Pháp Tướng Thái Sơ & 10 Hồn Nguyên Mới »:
+ */
+export const V25_CHANGELOG = {
+  version: '2.5',
+  title: 'ĐẠI CẬP NHẬT v2.5 — « 123 TRẤN CỨU CỰC, PHÁP TƯỚNG THÁI SƠ 400%, 10 HỒN NGUYÊN MỚI & CÂN BẰNG TOÀN DIỆN »',
+  released_at: '2026-12-08',
+  color: '#f59e0b',
+  is_big_update: true,
+  ack_reward_lt: 4000,
+  ack_reward_bundle: {
+    linh_thach: 4000,
+    red_gold_crystals: 15,
+    items: [
+      { item_id: 'dungeon_reset_card', item_category: 'consumable', quantity: 1, ignore_cap: true, label: 'Thẻ Reset Bí Cảnh (/dungeon)' },
+      { item_id: 'team_tower_reset_card', item_category: 'consumable', quantity: 2, ignore_cap: true, label: 'Thẻ Reset Tam Thú Thần Tháp' },
+      { item_id: 'tournament_reset_card', item_category: 'consumable', quantity: 1, ignore_cap: true, label: 'Thẻ Reset Đấu Trường (/tournament)' },
+    ],
+  },
+  ack_reward_summary: '+4.000 LT • +15 TT • +1× Thẻ Reset Bí Cảnh • +2× Thẻ Reset Tháp 3v3 • +1× Thẻ Reset Đấu Trường',
+  summary: 'Siêu cập nhật v2.5 hợp nhất Giai Đoạn 1 (QoL Câu Cá /exchange, 3 Quy Tắc Role 75/60/60 & 365 ngày, 7 nguồn LT, /quanli Sức Chứa PA A, Xuyên Giáp/Khiên, 41 Huy Hiệu Hồn Nguyên) & Giai Đoạn 2 (123 Bộ Trấn Cứu Cực & Đài Quay Trấn, Pháp Tướng Thức Tỉnh & Thái Sơ 3/3 300%->400%, 25 Bảo Ngọc Chân Thần, 30 Pháp Bảo mới, 5 Thú Nhân + 5 Nữ Elf Hồn Nguyên)!',
+  pages: [
+    {
+      page: 1,
+      subtitle: 'Trang 1/3 — Giai Đoạn 1: QoL Câu Cá, 7 Nguồn LT, /quanli PA A, 3 Quy Tắc Role & Xuyên Giáp/Khiên',
+      sections: [
+        {
+          heading: `${em('bait_huyet_long', em('su_sparkle'))} 1. QoL Câu Cá (/exchange & /cauca), Vá Bug & 41 Huy Hiệu Hồn Nguyên`,
+          bullets: [
+            '**Mở Đổi `3` Mồi Đặc Biệt Bằng Linh Quả (`/exchange`):** **Mồi Linh Quả Ngũ Sắc** *(`8` LQ)* • **Mồi Đan Hương Tinh Hoa** *(`12` LQ)* • **Mồi Huyết Long Nhử Quái** *(`25` LQ • dùng chung trần `2/ngày`)*; ghim mồi khi `0` viên và tự đổi từ Linh Quả *(bảo toàn Ngư Phù)*.\n\u00A0\u00A0↳ **Vá Lỗi & Tỏa Sáng `41` Huy Hiệu Tròn Hồn Nguyên:** `@Nhiễm Nhiễm` chỉ trả lời khi tag trực tiếp; hiện đủ khung **THẦN KỸ SÁNG THẾ** trên `/info` & `/wiki`; đồng bộ `41` huy hiệu chân dung tròn Hồn Nguyên từ Discord đến Web Wiki `/me/`.',
+          ],
+        },
+        {
+          heading: `${em('su_linhthach', em('su_sparkle'))} 2. Cân Bằng 7 Nguồn LT, Trục Sức Chứa /quanli PA A, 3 Quy Tắc Role & Pierce`,
+          bullets: [
+            '**Tối Ưu `7` Nguồn LT & Trục Sức Chứa `C` `/quanli` (PA A):** Daily `~1.000 LT`, Weekly `8.500 LT`, Tháp 3v3 `621.000 LT`, giảm hao mòn quán `-40%` *(`25% -> 15%/ngày`)*, bỏ phụ phí đổi quán theo `C`, cộng mạnh Tip VIP, tỉ lệ VIP & EXP/Thiện Cảm Pet phụ.\n\u00A0\u00A0↳ **`3` Quy Tắc Role & Cân Bằng Chiến Đấu:** Trần buff kinh tế **`75 / 60 / 60`** (`farm/quanli/explorer`), `/exchange` gói LT cố định **`500 LT`**, trần cộng dồn Role **`365 ngày`**; **Xuyên Giáp** nhân giảm dần trần **`72%`** & **Xuyên Khiên** trần **`65%`** *(Tru Tiên `75%`)*.',
+          ],
+        },
+      ],
+    },
+    {
+      page: 2,
+      subtitle: 'Trang 2/3 — Giai Đoạn 2: 123 Trấn Cứu Cực & Đài Quay Trấn, 25 Bảo Ngọc Chân Thần, 30 Pháp Bảo & 10 Hồn Nguyên Mới',
+      sections: [
+        {
+          heading: `${em('ve_cau_tran', em('su_gacha_dice'))} 3. 123 Bộ Trấn Cứu Cực (3 Dạng Thức Tỉnh) & Đài Quay Trấn`,
+          bullets: [
+            '**123 Cứu Cực Chuyên Vũ (`41` Linh Thú × `3` Ô Vũ Khí/Bảo Ngọc/Chiến Hồn):** Thức tỉnh `3` dạng (*Nguyên Bản -> Chân Thần 20 TT -> Hồn Nguyên 40 TT*), **Tinh Luyện `R1 → R5`** (*+0% → +25% chỉ số & +0% → +4% Crit, khóa rơi `0%` khi đạt `R5`*); đeo khác chủ giữ **100% Chỉ Số & HAX Dạng 1** (*khóa Dạng 2/3, Tuyệt Kỹ Trấn, Sáng Thế & Set Chuyên Vũ cho đúng chủ nhân*) và tử trận `/explorer` tự về túi như Pháp Bảo Độc Nhất *(không rơi)*.\n\u00A0\u00A0↳ **Đài Quay Trấn — Bể Mở Toàn Server:** Ai cũng quay được, chọn **Pet Tâm Nguyện** (`40` Kemo/Elf), bảo hiểm cứng **`9.580`** & cận Pity **`8.500+`**, **Ấn Định Mệnh** bảo lưu, trọng số ưu tiên món mới **`4:1:0`**; quy đổi `2 TT = 15 Vé Cầu Trấn` hoặc trả thẳng LT `116 LT/Vé` *(10× = 9 Vé = 1.044 LT)*, Cứu Cực `0.0065%` miễn nhiễm buff Luck & Thần Thoại nâng `1.00%`.',
+          ],
+        },
+        {
+          heading: `${em('cuu_vi_hong_ho_hn', em('su_realm_star'))} 4. 5 Thú Nhân + 5 Nữ Tinh Linh Hồn Nguyên, 25 Bảo Ngọc Chân Thần & 30 Pháp Bảo Mới`,
+          bullets: [
+            '**Mở Rộng `31 -> 41` Hồn Nguyên Độc Bản:** Khai mở thêm **`5` Nữ Thú Nhân** và **`5` Nữ Tinh Linh Thuần Bền Bỉ** với `41/41` **Thần Kỹ Sáng Thế 1-of-1** độc bản cùng cơ chế chống cộng dồn hào quang trong 3v3.\n\u00A0\u00A0↳ **Kho Trang Bị Mở Rộng (`+30` Pháp Bảo & `25` Bảo Ngọc Chân Thần):** Thêm `30` Vũ Khí / Bảo Ngọc / Chiến Hồn bậc Thần Thoại & Độc Nhất mới, đồng thời mở khóa tiến hóa **Chân Thần** cho **`25` Bảo Ngọc Độc Nhất** *(tổng `60` Pháp Bảo Chân Thần)*!',
+          ],
+        },
+      ],
+    },
+    {
+      page: 3,
+      subtitle: 'Trang 3/3 — Pháp Tướng Thức Tỉnh, Linh Nguyên, Thái Sơ 3/3 (300% -> 400%) & Đại Lễ Xác Nhận v2.5',
+      sections: [
+        {
+          heading: `${em('linh_nguyen_hon_nguyen', em('evo_crystal'))} 5. Pháp Tướng Thức Tỉnh, 7 Bậc Linh Nguyên & Thái Sơ Pháp Tướng (300% -> 400% MAX)`,
+          bullets: [
+            '**`30` Nhánh Pháp Tướng Nhân Tỉ Lệ (`10` Hệ × `3` Nhánh Không Trùng Lặp):** Dùng `1` **Linh Nguyên** đúng bậc để thức tỉnh & **khóa vĩnh viễn** `1/3` nhánh ở **`100%`**, cường hóa `10` bậc lên **`200%`**; tinh luyện Linh Nguyên `5:1` (+1 bậc) / `25:1` (+2 bậc), **khóa cứng Linh Nguyên Hồn Nguyên** không ghép từ bậc thấp.\n\u00A0\u00A0↳ **Thăng Hoa « Thái Sơ Pháp Tướng » (`300% -> 400% MAX`):** Đạt `200%` dùng `5` Linh Nguyên + `2` phôi cùng bậc *(bậc Độc Nhất / Chân Thần / Hồn Nguyên dùng `2` Thần Thoại thường + Đá Tiến Hóa + TT để bảo vệ tuyệt đối Pet 1-of-1)* kích hoạt cùng lúc **cả `3/3` nhánh**, tích hợp đầy đủ `4` lớp chống gian lận (Ví >= 10p, Snapshot UTC+7, Khóa Phôi + Hoàn 100% Ví 0% thuế, Trần Chỉ Số Pre-Cap).',
+          ],
+        },
+        {
+          heading: `${em('su_gift', em('su_sparkle'))} 6. Gói Quà Đại Cập Nhật v2.5 (Không Giới Hạn Trần Túi)`,
+          bullets: [
+            '**Xác Nhận Bản Cập Nhật v2.5 Nhận Ngay:** **`+4.000 LT` • `+15 TT` • `+1× Thẻ Reset Bí Cảnh (/dungeon)` • `+2× Thẻ Reset Tam Thú Thần Tháp` • `+1× Thẻ Reset Đấu Trường (/tournament)`** *(bỏ qua trần 10/10 trong túi)*!',
+          ],
+        },
+      ],
+    },
+  ],
+};
 
 /**
  * Đại Cập Nhật Ver 2.4 — « Đại Cải Tổ 65 Role Quyền Năng, 5 Role Chí Tôn & Chiết Hạn 2:1 »:
@@ -765,6 +844,7 @@ export const V15_DRAFT_CHANGELOG = {
 };
 
 export const CHANGELOGS = [
+  V25_CHANGELOG,
   V24_CHANGELOG,
   V23_CHANGELOG,
   V22_CHANGELOG,

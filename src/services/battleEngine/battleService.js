@@ -12,12 +12,12 @@ import {
   DIVINE_REALM_BY_ID,
   ALL_PET_EVOLUTIONS,
   FUYUMI_SUPREME_EVOLUTION,
-  V20_WEAPON_EVOLUTIONS,
+  ALL_EQUIP_EVOLUTIONS,
   upgradeHonNguyenUltimateDef,
 } from '../../data/catalog.js';
 import { em, tierEmoji, petEmoji, itemEmoji, domainEmoji, domainElementEmoji, senseEmoji, realmEmojiById, uiEm } from '../../config/emojiHelper.js';
 import { initDomainBattleState, processTurnDomainPhase, computeEffectiveDomainEnergy } from './domainEngine.js';
-import { getCombatantV13HaxList, V13_PET_HAX } from './v13HaxRegistry.js';
+import { getCombatantV13HaxList } from './v13HaxRegistry.js';
 import { supabase as _supabase } from '../../config/supabase.js';
 let supabase = _supabase;
 export function __setSupabaseMockForBattle(mockClient) {
@@ -63,9 +63,12 @@ import {
   hasHax,
   hasPet,
   hasItem,
+  hasFirstStrikePriority,
   applyHeal,
   getEffectiveCombatSpd,
   getTrueDamageResistPct,
+  computeEffectiveDefPiercePct,
+  computeEffectiveShieldPiercePct,
   isCombatantImmortal,
   tickEndOfTurnImmortality,
   tickEndOfTurnAntiEffects,
@@ -149,6 +152,7 @@ import {
   tickUltimateTurn,
   recordUltimateCombatMetrics,
   tryTriggerUltimate,
+  tryTriggerSignatureRelicUltimates,
 } from './ultimateEngine.js';
 
 export const PVP_DAILY_LT_LIMIT = 15;
@@ -436,6 +440,7 @@ function resolveCombatantDomainMeta(c, domSummarySide = null) {
     sense,
     equipment: c?.equipment,
     setBonus: c?.setBonus,
+    signatureSetBonus: c?.signatureSetBonus,
   });
   const lm = energyInfo.isInfinite ? '∞ Linh Mạch' : `${energyInfo.totalEnergy} Linh Mạch`;
 
@@ -475,7 +480,7 @@ function buildStructuredUnitForWeb(c, initHp, domSummarySide = null) {
     const itemId = rawItem.item_id || '';
     const cat = itemId ? (EQUIPMENT_BY_ID[itemId] || rawItem) : rawItem;
     const isEvo = Boolean(rawItem.is_evolved || rawItem.isEvolved);
-    const wEvo = isEvo && (itemId || cat.item_id) ? (V20_WEAPON_EVOLUTIONS[itemId || cat.item_id] || null) : null;
+    const wEvo = isEvo && (itemId || cat.item_id) ? (ALL_EQUIP_EVOLUTIONS[itemId || cat.item_id] || null) : null;
     return {
       slotLabel,
       iconTag: itemEmoji(itemId || cat.item_id, fallbackIcon, isEvo),
@@ -774,6 +779,7 @@ function buildFullBattleLog({
       sense,
       equipment: c.equipment,
       setBonus: c.setBonus,
+      signatureSetBonus: c.signatureSetBonus,
     });
     const lm = energyInfo.isInfinite ? '∞' : energyInfo.totalEnergy;
     const domElIcon = domainElementEmoji(d.element, em('su_realm_star'));
@@ -1405,8 +1411,14 @@ function executeHit({
       const totalDefRed = Math.min(0.75, (target.state?.defDebuffPct || 0) + Number(target.domainRuntime?.incomingDebuffs?.defReductionPct || 0));
       const baseDefTarget = elemData.isTrueDamage ? 0 : Math.max(0, Math.round(target.def * (1 - totalDefRed)));
       const targetAntiPierceCut = getGenesisAntiPierceCut(target, actor, turnNumber, gCtxOpts);
-      let effDefPierce = Math.min(1.0, Math.max(forcedDefPiercePct, Number(elemData.defPiercePct || 0), Number(genHitCtx.defPiercePct || 0)));
-      if (targetAntiPierceCut > 0) effDefPierce = Math.max(0, effDefPierce * (1 - targetAntiPierceCut));
+      const { defPiercePct: effDefPierce } = computeEffectiveDefPiercePct(actor, {
+        elemData,
+        genDefPiercePct: Number(genHitCtx.defPiercePct || 0),
+        forcedDefPiercePct,
+        includeActorPassives: false,
+        targetAntiPierceCut,
+        fastMode,
+      });
       const effDef = effDefPierce >= 1.0 ? 0 : Math.floor(baseDefTarget * Math.max(0, 1 - effDefPierce));
       const effElemMult = Math.max(Number(elemData.multiplier || 1), Number(genHitCtx.minElemMultiplier || 0));
       const targetTrueRes = getTrueDamageResistPct(target, actor, turnNumber, gCtxOpts);
@@ -1416,12 +1428,12 @@ function executeHit({
       if (dodgeRes?.isGraze) {
         calc = Math.max(1, Math.floor(calc * Number(dodgeRes.grazeMult || 0.5)));
       }
-      const actorDomShieldPierce = Number(actor.domainRuntime?.own?.buffs?.shieldPiercePct || 0);
-      const nonGenSp = 1 - (1 - Math.max(0, Number(forcedShieldPiercePct || 0))) * (1 - Math.max(0, actorDomShieldPierce));
-      let effShieldPierce = Math.min(1, Math.min(0.65, nonGenSp) + Number(genHitCtx.shieldPiercePct || 0));
-      const truTienActive = (target.state?.antiShieldTurns || 0) > 0 && hasItem(actor, 'weapon_mythic_1');
-      if (truTienActive) effShieldPierce = Math.max(effShieldPierce, 0.75);
-      if (targetAntiPierceCut > 0) effShieldPierce = Math.max(0, effShieldPierce * (1 - targetAntiPierceCut));
+      const { shieldPiercePct: effShieldPierce } = computeEffectiveShieldPiercePct(actor, target, {
+        genShieldPiercePct: Number(genHitCtx.shieldPiercePct || 0),
+        forcedShieldPiercePct,
+        includeActorPassives: false,
+        targetAntiPierceCut,
+      });
       const mergedLabel = !fastMode
         ? [label, dodgeRes?.isGraze ? dodgeRes.haxTriggered : null, ...(Array.isArray(genHitCtx.notes) ? genHitCtx.notes : [])].filter(Boolean).join(' + ') || null
         : null;
@@ -1432,6 +1444,7 @@ function executeHit({
         isGraze: Boolean(dodgeRes?.isGraze),
         isDodged: false,
         triggerCounter: false,
+        defPiercePct: effDefPierce,
         shieldPiercePct: effShieldPierce,
         shieldDamageMult: Math.max(1.0, Number(forcedShieldDamageMult || 1.0), Number(genHitCtx.shieldDamageMult || 1.0)),
         bonusTrueOnShieldBreakPct: 0,
@@ -1618,6 +1631,7 @@ function executeHit({
         incomingDamage: actualDamageDealt + absorbedByShield,
         damageDealt: actualDamageDealt,
         absorbedByShield,
+        shieldConsumed: hitAbs.shieldConsumed,
         isCrit: Boolean(attackPhase.isCrit),
         isExtraStrike: Boolean(isExtraStrike),
         nullified: Boolean(damageRecv.nullified),
@@ -1939,13 +1953,12 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
   const domainState = initDomainBattleState(attacker, defender);
   const domainEvents = [];
 
-  const atkHasSpeedPriority = hasPet(attacker, 'loi_dinh_kim_ho') || hasHax(attacker, 'lôi quang tốc') || Boolean(V13_PET_HAX[attacker.petType]?.firstStrike);
-  const defHasSpeedPriority = hasPet(defender, 'loi_dinh_kim_ho') || hasHax(defender, 'lôi quang tốc') || Boolean(V13_PET_HAX[defender.petType]?.firstStrike);
-
   const computeAttackerFirst = (turnNum = 1) => {
     const atkGenFirst = getGenesisFirstStrikeTier(attacker, turnNum);
     const defGenFirst = getGenesisFirstStrikeTier(defender, turnNum);
     if (atkGenFirst !== defGenFirst) return atkGenFirst > defGenFirst;
+    const atkHasSpeedPriority = hasFirstStrikePriority(attacker);
+    const defHasSpeedPriority = hasFirstStrikePriority(defender);
     if (atkHasSpeedPriority && !defHasSpeedPriority) return true;
     if (!atkHasSpeedPriority && defHasSpeedPriority) return false;
     return getEffectiveCombatSpd(attacker) >= getEffectiveCombatSpd(defender);
@@ -2010,12 +2023,15 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
 
       const { actor, target, role } = step;
       const oppRole = role === 'attacker' ? 'defender' : 'attacker';
-      tickUltimateTurn(actor, turnNumber);
+      const ultTick = tickUltimateTurn(actor, turnNumber, target, { rng, ...gCtxOpts });
       if (stepIdx === 0) {
         recordUltimateCombatMetrics(actor, target, { firstStrike: true });
       }
       const turnStartResult = triggerTurnStart(actor, target, rng, turnNumber, gCtxOpts);
-      const startTags = (turnStartResult.events || []).map((e) => (typeof e === 'object' ? e.skill : e)).filter(Boolean);
+      const startTags = [
+        ...(ultTick?.auraLogs || []),
+        ...(turnStartResult.events || []).map((e) => (typeof e === 'object' ? e.skill : e)).filter(Boolean),
+      ];
 
       if (turnStartResult.skipTurn) {
         turns.push({
@@ -2242,6 +2258,26 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
             attackerHp: attacker.currentHp,
             defenderHp: defender.currentHp,
           });
+        }
+
+        // Tuyệt Kỹ Trấn Bảo Cứu Cực (Dạng 2 / Dạng 3)
+        if (actor.currentHp > 0 && actualTarget.currentHp > 0) {
+          const relicUlts = tryTriggerSignatureRelicUltimates(actor, actualTarget, { rng, turnNumber, ...gCtxOpts });
+          for (const ru of relicUlts) {
+            const syncTag = ru.synchronized ? ' ĐỒNG KÍCH' : '';
+            turns.push({
+              turn: turnNumber,
+              actor: role,
+              action: 'ultimate',
+              damage: ru.damage || 0,
+              shieldAbsorbed: ru.shieldAbsorbed || 0,
+              isCrit: false,
+              elementAdvantage: null,
+              haxTriggered: `[TRẤN BẢO ULTIMATE${syncTag} #${ru.triggerCount}] ${ru.ultimateName} • ${ru.logs.join(' • ')}`,
+              attackerHp: attacker.currentHp,
+              defenderHp: defender.currentHp,
+            });
+          }
         }
       }
 
@@ -2679,9 +2715,6 @@ export function simulateBattleFast(attacker, defender, options = {}) {
   applyUnitSynergyStartShields([attacker, defender], { fastMode: true });
   const domainState = initDomainBattleState(attacker, defender);
 
-  const atkHasSpeedPriority = hasPet(attacker, 'loi_dinh_kim_ho') || hasHax(attacker, 'lôi quang tốc') || Boolean(V13_PET_HAX[attacker.petType]?.firstStrike);
-  const defHasSpeedPriority = hasPet(defender, 'loi_dinh_kim_ho') || hasHax(defender, 'lôi quang tốc') || Boolean(V13_PET_HAX[defender.petType]?.firstStrike);
-
   const elemAtoD = getElementalAdvantage(attacker.element, defender.element);
   const elemDtoA = getElementalAdvantage(defender.element, attacker.element);
   const elemSelfA = getElementalAdvantage(attacker.element, attacker.element);
@@ -2698,6 +2731,8 @@ export function simulateBattleFast(attacker, defender, options = {}) {
 
     const atkGenFirst = getGenesisFirstStrikeTier(attacker, turnNumber);
     const defGenFirst = getGenesisFirstStrikeTier(defender, turnNumber);
+    const atkHasSpeedPriority = hasFirstStrikePriority(attacker);
+    const defHasSpeedPriority = hasFirstStrikePriority(defender);
     const attackerFirst = atkGenFirst !== defGenFirst
       ? atkGenFirst > defGenFirst
       : ((atkHasSpeedPriority && !defHasSpeedPriority)
@@ -2714,7 +2749,7 @@ export function simulateBattleFast(attacker, defender, options = {}) {
       const role = isAtkStep ? 'attacker' : 'defender';
       const oppRole = isAtkStep ? 'defender' : 'attacker';
 
-      tickUltimateTurn(actor, turnNumber);
+      tickUltimateTurn(actor, turnNumber, target, { rng, fastMode: true, ...gFastOpts });
       if (stepIdx === 0) {
         recordUltimateCombatMetrics(actor, target, { firstStrike: true });
       }
@@ -2883,6 +2918,9 @@ export function simulateBattleFast(attacker, defender, options = {}) {
 
       if (!isSelfHit && actor.currentHp > 0 && actualTarget.currentHp > 0) {
         tryTriggerUltimate(actor, actualTarget, { rng, turnNumber, ...gFastOpts });
+        if (actor.currentHp > 0 && actualTarget.currentHp > 0) {
+          tryTriggerSignatureRelicUltimates(actor, actualTarget, { rng, turnNumber, ...gFastOpts });
+        }
       }
 
       if (actor.state.isDoubleTurn) {

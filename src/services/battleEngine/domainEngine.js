@@ -86,7 +86,7 @@ function getEquipDomainBonuses(combatantOrEquip) {
   return { extraEnergy, buffBonusPct, debuffBonusPct, drainResistChance: Math.min(0.95, drainResistChance) };
 }
 
-export function computeEffectiveDomainEnergy({ domain, sense = null, equipment = null, setBonus = null } = {}) {
+export function computeEffectiveDomainEnergy({ domain, sense = null, equipment = null, setBonus = null, signatureSetBonus = null } = {}) {
   if (!domain) {
     return {
       hasDomain: false,
@@ -95,6 +95,7 @@ export function computeEffectiveDomainEnergy({ domain, sense = null, equipment =
       senseBonus: 0,
       extraFromEquip: 0,
       extraFromSet: 0,
+      extraFromSignatureSet: 0,
       totalEnergy: 0,
       eqBonuses: { extraEnergy: 0, buffBonusPct: 0, debuffBonusPct: 0, drainResistChance: 0 },
       label: 'Chưa khai mở',
@@ -110,6 +111,7 @@ export function computeEffectiveDomainEnergy({ domain, sense = null, equipment =
       senseBonus: 0,
       extraFromEquip: 0,
       extraFromSet: 0,
+      extraFromSignatureSet: 0,
       totalEnergy: 999,
       eqBonuses,
       label: '∞ (Bất Hoại)',
@@ -119,7 +121,8 @@ export function computeEffectiveDomainEnergy({ domain, sense = null, equipment =
   const senseBonus = Number(sense?.bonus_energy || 0);
   const extraFromEquip = Number(eqBonuses.extraEnergy || 0);
   const extraFromSet = Number(setBonus?.bonusStartingLinhMach || 0);
-  const totalEnergy = baseEnergy + senseBonus + extraFromEquip + extraFromSet;
+  const extraFromSignatureSet = Number(signatureSetBonus?.bonusStartingLinhMach || 0);
+  const totalEnergy = baseEnergy + senseBonus + extraFromEquip + extraFromSet + extraFromSignatureSet;
   return {
     hasDomain: true,
     isInfinite: false,
@@ -127,6 +130,7 @@ export function computeEffectiveDomainEnergy({ domain, sense = null, equipment =
     senseBonus,
     extraFromEquip,
     extraFromSet,
+    extraFromSignatureSet,
     totalEnergy,
     eqBonuses,
     label: `${totalEnergy} Linh Mạch`,
@@ -169,6 +173,7 @@ export function createDomainCombatSide(combatant) {
     sense,
     equipment: combatant?.equipment,
     setBonus: combatant?.setBonus,
+    signatureSetBonus: combatant?.signatureSetBonus,
   });
 
   return {

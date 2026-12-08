@@ -9,17 +9,27 @@ import {
   ALL_PET_EVOLUTIONS,
   V17_PET_EVOLUTIONS,
   FUYUMI_SUPREME_EVOLUTION,
-  V20_WEAPON_EVOLUTIONS,
+  ALL_EQUIP_EVOLUTIONS,
   ALL_V20_HON_NGUYEN_BY_PET,
   upgradeHonNguyenUltimateDef,
   NHIEM_NHIEM_BOT_ID,
   resolveEntityDisplayRarityKey,
   normalizeEnchantGrade,
   getEnchantMultiplier,
+  SIGNATURE_OFF_OWNER_LABEL,
+  normalizeSignatureStage,
+  normalizeSignatureRefine,
+  isSignatureRelicItem,
+  isSignatureRelicOffOwner,
+  getSignatureRelicAssetPath,
+  getSignatureRelicStageStats,
+  computePhapTuongEffects,
+  resolvePetLinhNguyenTierKey,
+  scaleProportionalStat,
 } from '../../data/catalog.js';
 import { em, petEmoji } from '../../config/emojiHelper.js';
 import { V13_PET_HAX, V13_EQUIP_HAX, getEquipV13HaxEntry } from './v13HaxRegistry.js';
-import { evaluateSetBonus } from './setBonusEngine.js';
+import { evaluateSetBonus, evaluateSignatureSetBonus } from './setBonusEngine.js';
 import { createUltimateState } from './ultimateEngine.js';
 import { getGenesisSkillMeta, getTierRank } from './genesisEngine.js';
 import { computeBondTierState, computeBondBuffsForTier } from '../../data/v18PetBondCatalog.js';
@@ -49,18 +59,89 @@ function resolveDomainLoadout(profile) {
   };
 }
 
-function enrichEquipItem(rawItem, slot) {
+function enrichEquipItem(rawItem, slot, petType = '') {
   if (!rawItem) return null;
   const cat = rawItem.item_id ? EQUIPMENT_BY_ID[rawItem.item_id] : null;
   const grade = normalizeEnchantGrade(rawItem.enchant_grade || 'D');
   const alreadyApplied = Boolean(rawItem.enchant_applied);
   const mult = alreadyApplied ? 1.0 : getEnchantMultiplier(grade);
-  const isWeaponEvolved = Boolean(rawItem.is_evolved || rawItem.isEvolved);
-  const weaponEvoEntry = isWeaponEvolved && rawItem.item_id ? (V20_WEAPON_EVOLUTIONS[rawItem.item_id] || null) : null;
+
+  const isSignature = Boolean(rawItem.is_signature || cat?.is_signature || isSignatureRelicItem(rawItem.item_id));
+  if (isSignature) {
+    const rawStage = normalizeSignatureStage(rawItem.signature_stage ?? 1);
+    const effRefine = normalizeSignatureRefine(rawItem.signature_refine ?? 1);
+    const ownerPet = String(cat?.signature_pet_type || rawItem.signature_pet_type || '').trim();
+    const cleanPetType = String(petType || '').trim();
+    const isOffOwner = rawItem.signature_dormant === true
+      ? true
+      : ((cleanPetType && ownerPet)
+        ? isSignatureRelicOffOwner(rawItem.item_id || cat || rawItem, cleanPetType)
+        : Boolean(rawItem.signature_off_owner));
+    const effStage = isOffOwner ? 1 : rawStage;
+    const isExclSealed = isOffOwner && Boolean(cat?.is_exclusive_fuyumi || rawItem.is_exclusive_fuyumi);
+    const sigStatsAlreadyApplied = Boolean(rawItem.signature_stats_applied);
+    const stageStats = getSignatureRelicStageStats(cat || rawItem, rawStage, isOffOwner, effRefine);
+    const enchantMult = getEnchantMultiplier(grade);
+    const stageAsset = getSignatureRelicAssetPath(rawItem.item_id, rawStage) || cat?.file || rawItem.file || null;
+    const baseName = cat?.item_name || rawItem.item_name || rawItem.item_id;
+    const baseHaxDesc = cat?.hax_description ?? rawItem.hax_description ?? null;
+    const offOwnerNote = `${SIGNATURE_OFF_OWNER_LABEL} Giữ 100% chỉ số & HAX Bậc 1; Bậc 2/3, Tuyệt Kỹ, Thần Kỹ Sáng Thế & Set Chuyên Vũ chỉ kích hoạt cho Linh Thú chủ nhân.`;
+    const exclSealedDesc = `${SIGNATURE_OFF_OWNER_LABEL} Trang bị độc quyền Fuyumi — toàn bộ HAX, Tuyệt Kỹ, Thần Kỹ Sáng Thế & Set Chuyên Vũ bị phong ấn khi mang khác chủ.`;
+    const merged = {
+      ...(cat || {}),
+      ...rawItem,
+      slot: rawItem.slot || cat?.item_type || slot,
+      rarity: 'Cứu Cực',
+      rarity_key: 'cuu_cuc',
+      display_rarity_key: 'cuu_cuc',
+      is_signature: true,
+      signature_pet_type: ownerPet || null,
+      signature_stage: rawStage,
+      signature_effective_stage: effStage,
+      signature_refine: effRefine,
+      signature_off_owner: isOffOwner,
+      signature_dormant: false,
+      signature_seal_label: isOffOwner ? SIGNATURE_OFF_OWNER_LABEL : null,
+      signature_stats_applied: true,
+      enchant_grade: grade,
+      enchant_applied: true,
+      item_name: isOffOwner ? `${baseName} ${SIGNATURE_OFF_OWNER_LABEL}` : baseName,
+      file: stageAsset,
+      hax_skill: isExclSealed ? null : (cat?.hax_skill ?? rawItem.hax_skill ?? null),
+      hax_description: isExclSealed
+        ? exclSealedDesc
+        : (isOffOwner ? (baseHaxDesc ? `${baseHaxDesc} — ${offOwnerNote}` : offOwnerNote) : baseHaxDesc),
+    };
+    // [RT1-04] Idempotent recompute from immutable catalog base: zero Stage-3 1.42x leak & zero double-multiply!
+    if (cat && stageStats) {
+      merged.bonus_atk = Math.round(stageStats.bonus_atk * enchantMult);
+      merged.bonus_def = Math.round(stageStats.bonus_def * enchantMult);
+      merged.bonus_spd = Math.round(stageStats.bonus_spd * enchantMult);
+      merged.bonus_hp = Math.round(stageStats.bonus_hp * enchantMult);
+      merged.bonus_crit = isExclSealed ? 0 : stageStats.bonus_crit;
+    } else if (!sigStatsAlreadyApplied && stageStats) {
+      merged.bonus_atk = Math.round(stageStats.bonus_atk * mult);
+      merged.bonus_def = Math.round(stageStats.bonus_def * mult);
+      merged.bonus_spd = Math.round(stageStats.bonus_spd * mult);
+      merged.bonus_hp = Math.round(stageStats.bonus_hp * mult);
+      merged.bonus_crit = isExclSealed ? 0 : stageStats.bonus_crit;
+    } else {
+      merged.bonus_atk = Math.round((Number(merged.bonus_atk) || 0) * mult);
+      merged.bonus_def = Math.round((Number(merged.bonus_def) || 0) * mult);
+      merged.bonus_spd = Math.round((Number(merged.bonus_spd) || 0) * mult);
+      merged.bonus_hp = Math.round((Number(merged.bonus_hp) || 0) * mult);
+      if (isExclSealed) merged.bonus_crit = 0;
+    }
+    return merged;
+  }
+
+  const isEquipEvolved = Boolean(rawItem.is_evolved || rawItem.isEvolved);
+  const equipEvoEntry = isEquipEvolved && rawItem.item_id ? (ALL_EQUIP_EVOLUTIONS[rawItem.item_id] || null) : null;
   const evoAlreadyApplied = Boolean(rawItem.evo_stats_applied);
-  const wAtkMult = weaponEvoEntry && !evoAlreadyApplied ? Number(weaponEvoEntry.stat_mult?.atk || 1) : 1;
-  const wDefMult = weaponEvoEntry && !evoAlreadyApplied ? Number(weaponEvoEntry.stat_mult?.def || 1) : 1;
-  const wSpdMult = weaponEvoEntry && !evoAlreadyApplied ? Number(weaponEvoEntry.stat_mult?.spd || 1) : 1;
+  const wAtkMult = equipEvoEntry && !evoAlreadyApplied ? Number(equipEvoEntry.stat_mult?.atk || 1) : 1;
+  const wDefMult = equipEvoEntry && !evoAlreadyApplied ? Number(equipEvoEntry.stat_mult?.def || 1) : 1;
+  const wSpdMult = equipEvoEntry && !evoAlreadyApplied ? Number(equipEvoEntry.stat_mult?.spd || 1) : 1;
+  const wHpMult = equipEvoEntry && !evoAlreadyApplied ? Number(equipEvoEntry.stat_mult?.hp || 1) : 1;
 
   const merged = {
     ...(cat || {}),
@@ -69,20 +150,20 @@ function enrichEquipItem(rawItem, slot) {
     rarity_key: rawItem.rarity_key || cat?.rarity_key || 'common',
     enchant_grade: grade,
     enchant_applied: true,
-    is_evolved: isWeaponEvolved,
-    evo_stats_applied: Boolean(weaponEvoEntry || evoAlreadyApplied),
-    item_name: weaponEvoEntry ? weaponEvoEntry.evolved_name : (rawItem.item_name || cat?.item_name),
-    file: weaponEvoEntry?.evo_image_file || rawItem.file || cat?.file || null,
+    is_evolved: isEquipEvolved,
+    evo_stats_applied: Boolean(equipEvoEntry || evoAlreadyApplied),
+    item_name: equipEvoEntry ? equipEvoEntry.evolved_name : (rawItem.item_name || cat?.item_name),
+    file: equipEvoEntry?.evo_image_file || rawItem.file || cat?.file || null,
     hax_skill: cat?.hax_skill ?? rawItem.hax_skill ?? null,
     hax_description: cat?.hax_description ?? rawItem.hax_description ?? null,
-    evo_hax_skill: weaponEvoEntry?.hax_skill ?? rawItem.evo_hax_skill ?? null,
-    evo_hax_description: weaponEvoEntry?.hax_description ?? rawItem.evo_hax_description ?? null,
-    ...(weaponEvoEntry ? { display_rarity_key: 'evolved_supreme' } : {}),
+    evo_hax_skill: equipEvoEntry?.hax_skill ?? rawItem.evo_hax_skill ?? null,
+    evo_hax_description: equipEvoEntry?.hax_description ?? rawItem.evo_hax_description ?? null,
+    ...(equipEvoEntry ? { display_rarity_key: 'evolved_supreme' } : {}),
   };
   merged.bonus_atk = Math.round((Number(merged.bonus_atk) || 0) * wAtkMult * mult);
   merged.bonus_def = Math.round((Number(merged.bonus_def) || 0) * wDefMult * mult);
   merged.bonus_spd = Math.round((Number(merged.bonus_spd) || 0) * wSpdMult * mult);
-  merged.bonus_hp = Math.round((Number(merged.bonus_hp) || 0) * mult);
+  merged.bonus_hp = Math.round((Number(merged.bonus_hp) || 0) * wHpMult * mult);
   return merged;
 }
 
@@ -106,6 +187,34 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
     userOrId.tierRank = getTierRank(userOrId);
     userOrId.genesisSkill = userOrId.genesisSkill || getGenesisSkillMeta(userOrId);
     userOrId.ultimateDef = ultDef;
+    if (!userOrId.signatureSetBonus) {
+      userOrId.signatureSetBonus = evaluateSignatureSetBonus({
+        pet: {
+          pet_type: userOrId.petType || userOrId.pet?.pet_type,
+          rarity_key: userOrId.petRarityKey || userOrId.pet?.rarity_key,
+          is_evolved: isEv,
+          is_hon_nguyen: isHn,
+        },
+        equipment: userOrId.equipment || {},
+      });
+    }
+    if (!userOrId.phapTuongEffects) {
+      const rawPt = userOrId.phapTuong || userOrId.phap_tuong || userOrId.pet?.phap_tuong || null;
+      userOrId.phapTuong = rawPt;
+      userOrId.phapTuongEffects = rawPt
+        ? computePhapTuongEffects({
+            ...rawPt,
+            element: rawPt.element || userOrId.element || userOrId.pet?.element,
+            tier_key: rawPt.tier_key || resolvePetLinhNguyenTierKey({
+              ...(userOrId.pet || {}),
+              rarity_key: userOrId.petRarityKey || userOrId.pet?.rarity_key,
+              is_evolved: isEv,
+              is_hon_nguyen: isHn,
+            }),
+          })
+        : computePhapTuongEffects(null);
+    }
+    userOrId.critRate = Math.min(0.95, Math.max(0.05, Number(userOrId.critRate || 0.05)));
     userOrId.state = {
       ...createInitialCombatState(ultDef, ultActive),
       ...(userOrId.state || {}),
@@ -167,9 +276,9 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
   const petMult = pet.enchant_applied ? 1.0 : getEnchantMultiplier(enchantGrade);
 
   const equip = pet.equipment || profile?.equipment || {};
-  let weapon = enrichEquipItem(equip.weapon, 'weapon');
-  let gem = enrichEquipItem(equip.gem, 'gem');
-  let soul = enrichEquipItem(equip.soul, 'soul');
+  let weapon = enrichEquipItem(equip.weapon, 'weapon', petType);
+  let gem = enrichEquipItem(equip.gem, 'gem', petType);
+  let soul = enrichEquipItem(equip.soul, 'soul', petType);
 
   // Khóa tài sản đang đi khám phá (/explorer): loại trừ trang bị & Linh Vực đang xuất hành để không bị dùng song song!
   let busyExp = null;
@@ -242,15 +351,16 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
   }
 
   const petV13 = V13_PET_HAX[petType] || {};
-  const equipV13List = [weapon, gem, soul].map((p) => getEquipV13HaxEntry(p)).filter(Boolean);
-  const permDefBonus = Number(petV13.permanentDefBonusPct || 0) + equipV13List.reduce((s, c) => s + Number(c.permanentDefBonusPct || 0), 0);
-  const permSpdBonus = Number(petV13.permanentSpdBonusPct || 0) + equipV13List.reduce((s, c) => s + Number(c.permanentSpdBonusPct || 0), 0);
+  const equipV13List = [weapon, gem, soul].map((p) => getEquipV13HaxEntry(p, petType)).filter(Boolean);
+  const permDefBonus = Math.min(0.35, Number(petV13.permanentDefBonusPct || 0) + equipV13List.reduce((s, c) => s + Number(c.permanentDefBonusPct || 0), 0));
+  const permSpdBonus = Math.min(0.30, Number(petV13.permanentSpdBonusPct || 0) + equipV13List.reduce((s, c) => s + Number(c.permanentSpdBonusPct || 0), 0));
   if (permDefBonus > 0) finalDef = Math.round(finalDef * (1 + permDefBonus));
   if (permSpdBonus > 0) finalSpd = Math.round(finalSpd * (1 + permSpdBonus));
 
+  const combatHpMult = Number(pet.combat_hp_mult ?? catalogPet?.combat_hp_mult ?? 1) || 1;
   const hnHpMult = Number(pet.hn_hp_mult ?? (isHonNguyen ? (hnEntry?.hp_mult ?? evoEntry?.hn_hp_mult ?? evoEntry?.hon_nguyen_stat_mult?.hp ?? 1) : 1)) || 1;
   const rawMaxHp = Math.max(500, (level * 1000) + (finalDef * 7) + bonusHp);
-  const maxHp = Math.max(500, Math.round(rawMaxHp * hnHpMult));
+  const maxHp = Math.max(500, Math.round(rawMaxHp * hnHpMult * combatHpMult));
   const normCritPct = (v) => {
     const n = Number(v) || 0;
     return n > 1 ? n / 100 : n;
@@ -259,11 +369,34 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
   const v13PetCrit = normCritPct(petV13?.flatCritPct);
   const petCritBonus = legacyPetCrit + v13PetCrit;
   const v13EquipCrit = [weapon, gem, soul].reduce(
-    (sum, p) => sum + normCritPct(getEquipV13HaxEntry(p)?.flatCritPct),
+    (sum, p) => sum + normCritPct(getEquipV13HaxEntry(p, petType)?.flatCritPct),
     0,
   );
   const itemCritBonus = (bonusCrit / 100) + v13EquipCrit + (soul?.item_id === 'soul_common_3' ? 0.04 : soul?.item_id === 'soul_common_5' ? 0.05 : 0);
-  const critRate = Math.min(1.0, Math.max(0.05, 0.05 + itemCritBonus + petCritBonus));
+
+  // Pháp Tướng Thức Tỉnh & Thái Sơ Pháp Tướng (Guard 4: Pre-Cap Proportional Scaling!)
+  const rawPhapTuong = pet.phap_tuong || pet.phapTuong || profile?.phap_tuong || profile?.phapTuong || null;
+  const ptTierKey = resolvePetLinhNguyenTierKey({
+    ...pet,
+    rarity_key: petRarityKey,
+    is_evolved: isEvolved,
+    is_hon_nguyen: isHonNguyen,
+  });
+  const phapTuongEffects = rawPhapTuong
+    ? computePhapTuongEffects({
+        ...rawPhapTuong,
+        element: rawPhapTuong.element || element,
+        tier_key: rawPhapTuong.tier_key || ptTierKey,
+      })
+    : computePhapTuongEffects(null);
+  const ptMods = phapTuongEffects.mods || {};
+
+  const rawCritBeforeCap = 0.05 + itemCritBonus + petCritBonus;
+  const ptCritScalePct = Number(ptMods.critRateScalePct || 0);
+  const scaledCritRate = scaleProportionalStat(rawCritBeforeCap, ptCritScalePct);
+  const ptCritRatePreScaled = Boolean(phapTuongEffects.active && ptCritScalePct > 0);
+  // Guard 4 Hard Cap: critRate strictly <= 95% even at 400% MAX Thái Sơ!
+  const critRate = Math.min(0.95, Math.max(0.05, Number.isFinite(scaledCritRate) ? scaledCritRate : 0.05));
 
   const petHaxName = pet.hax_skill || catalogPet?.hax_skill || null;
   const petHaxDesc = catalogPet?.hax_description || pet.hax_desc || pet.hax_description || null;
@@ -289,9 +422,20 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
     : rawDomainLoadout;
 
   const setBonus = evaluateSetBonus({
-    pet: { element, rarity_key: petRarityKey },
+    pet: { pet_type: petType, element, rarity_key: petRarityKey },
     equipment: { weapon, gem, soul },
     domainLoadout,
+  });
+
+  // Tách biệt hoàn toàn Set Chuyên Vũ Cứu Cực (1/3 • 2/3 • 3/3) khỏi Set 5 ô Linh Vực!
+  const signatureSetBonus = evaluateSignatureSetBonus({
+    pet: {
+      pet_type: petType,
+      rarity_key: petRarityKey,
+      is_evolved: isEvolved,
+      is_hon_nguyen: isHonNguyen,
+    },
+    equipment: { weapon, gem, soul },
   });
 
   let finalMaxHp = maxHp;
@@ -301,6 +445,33 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
     finalDef = Math.round(finalDef * setMult);
     finalSpd = Math.round(finalSpd * setMult);
     finalMaxHp = Math.round(finalMaxHp * setMult);
+  }
+  if (signatureSetBonus.statBonusPct > 0) {
+    const sigMult = 1 + (signatureSetBonus.statBonusPct / 100);
+    finalAtk = Math.round(finalAtk * sigMult);
+    finalDef = Math.round(finalDef * sigMult);
+    finalSpd = Math.round(finalSpd * sigMult);
+    finalMaxHp = Math.round(finalMaxHp * sigMult);
+  }
+  // Cộng Hưởng Cảnh Giới Trấn Bảo (+10% Tối Thượng / +15% Chân Thần / +20% Hồn Nguyên) khi sở hữu >= 1/3 Trấn Bảo khớp chủ nhân
+  if (signatureSetBonus.bondResonancePct > 0) {
+    const bondResMult = 1 + (signatureSetBonus.bondResonancePct / 100);
+    finalAtk = Math.round(finalAtk * bondResMult);
+    finalDef = Math.round(finalDef * bondResMult);
+    finalSpd = Math.round(finalSpd * bondResMult);
+    finalMaxHp = Math.round(finalMaxHp * bondResMult);
+  }
+  // Pháp Tướng & Thái Sơ Stat-Level Proportional Scaling (Kim b3 ATK, Thổ b1 DEF, Thổ b3 MaxHP, Lôi b1 SPD, Hỗn Độn b2 All-Stat)
+  if (phapTuongEffects.active) {
+    const allStatAmp = Number(ptMods.allStatHarmonyScalePct || 0);
+    const atkAmp = Number(ptMods.atkScalePct || 0) + allStatAmp;
+    const defAmp = Number(ptMods.defDmgRedScalePct || 0) + allStatAmp;
+    const spdAmp = Number(ptMods.spdScalePct || 0) + allStatAmp;
+    const hpAmp = Number(ptMods.maxHpTrueResScalePct || 0) + allStatAmp;
+    if (atkAmp > 0) finalAtk = Math.max(1, Math.round(scaleProportionalStat(finalAtk, atkAmp)));
+    if (defAmp > 0) finalDef = Math.max(1, Math.round(scaleProportionalStat(finalDef, defAmp)));
+    if (spdAmp > 0) finalSpd = Math.max(1, Math.round(scaleProportionalStat(finalSpd, spdAmp)));
+    if (hpAmp > 0) finalMaxHp = Math.max(500, Math.round(scaleProportionalStat(finalMaxHp, hpAmp)));
   }
 
   // Bảo vệ chống cày win lên Bot Nhiễm Nhiễm (/battle @Nhiễm Nhiễm): áp ngưỡng Hộ Pháp Thần Giới
@@ -418,6 +589,10 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
       level,
       star,
       enchant_grade: enchantGrade,
+      combat_hp_mult: combatHpMult,
+      is_elf: Boolean(pet.is_elf ?? catalogPet?.is_elf),
+      is_kemonomimi: Boolean(pet.is_kemonomimi ?? catalogPet?.is_kemonomimi),
+      gender: pet.gender || catalogPet?.gender || null,
       hax_skill: petHaxName,
       hax_description: petHaxDesc,
     },
@@ -428,11 +603,15 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
     def: finalDef,
     spd: finalSpd,
     critRate,
+    ptCritRatePreScaled,
     bonusCrit,
     maxHp: finalMaxHp,
     currentHp: finalMaxHp,
     shield: 0,
     setBonus,
+    signatureSetBonus,
+    phapTuong: rawPhapTuong,
+    phapTuongEffects,
     equipment: { weapon, gem, soul },
     domainLoadout,
     domainRuntime: { own: null, incomingDebuffs: {} },
@@ -443,7 +622,10 @@ export async function compileCombatant(userOrId, role = 'attacker', opts = {}) {
       gem: gem?.hax_skill || gem?.hax_description || null,
       soul: soul?.hax_skill || soul?.hax_description || null,
     },
-    state: createInitialCombatState(effectiveUltDef, ultActive),
+    state: {
+      ...createInitialCombatState(effectiveUltDef, ultActive),
+      _ptCritRatePreScaled: ptCritRatePreScaled,
+    },
   };
 }
 
@@ -470,6 +652,7 @@ export function createInitialCombatState(ultimateDef = null, isEvolved = false) 
     reviveUsed: false,
     reviveShieldPct: 0,
     cheatDeathUsed: false,
+    lethalSavesUsed: 0,
     hpSwapUsed: false,
     doubleTurnUsed: false,
     phaseShiftUsed: false,

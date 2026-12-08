@@ -29,7 +29,11 @@ import { sanitizeUserId, ensureUserInitialized, pickCleanDisplayValue } from './
 import { invalidateInventoryCache } from './inventoryService.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
 import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
-import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
+import {
+  adjustUserLinhThachAtomic,
+  adjustUserRedGoldCrystalsAtomic,
+  adjustInventoryQtyAtomic,
+} from '../utils/atomicLedger.js';
 
 export const SPECIAL_SHOP_EXCHANGE_RATE = 750;
 export const SPECIAL_SHOP_MIN_TT = 5;
@@ -47,6 +51,10 @@ const memSpecialStore = {
   roles: new Map(),
   pityClaims: new Map(),
 };
+
+export function __setSupabaseMockForSpecialShop(mockClient) {
+  supabase = mockClient === undefined ? _supabase : mockClient;
+}
 
 export function __resetSpecialShopTestStore(seedUsers = null) {
   supabase = seedUsers !== null ? null : _supabase;
@@ -331,6 +339,11 @@ export const SPECIAL_SHOP_BY_ID = Object.fromEntries(SPECIAL_SHOP_CATALOG.map((i
 
 async function loadUserRecord(cleanId, options = {}) {
   if (supabase) {
+    if (supabase !== _supabase) {
+      const { data, error } = await supabase.from('users').select('*').eq('user_id', cleanId).maybeSingle();
+      if (error) throw new Error(`loadUserRecord failed: ${error.message}`);
+      return data;
+    }
     const { user } = await ensureUserInitialized(cleanId, {
       username: pickCleanDisplayValue(options.username, options.fallbackUsername),
       avatarUrl: pickCleanDisplayValue(options.avatarUrl),
@@ -554,12 +567,12 @@ export async function convertLtToCrystals(userId, rawTtAmount, options = {}) {
     }
 
     let nextBal = bal - ltCost;
-    const nextCrystals = Number(user.red_gold_crystals || 0) + ttAmount;
+    let nextCrystals = Number(user.red_gold_crystals || 0) + ttAmount;
     const nextConverted = convertedThisWeek + ttAmount;
     const nowIso = now.toISOString();
 
     if (supabase) {
-      const ltRes = await adjustUserLinhThachAtomic(cleanId, -ltCost);
+      const ltRes = await adjustUserLinhThachAtomic(cleanId, -ltCost, { client: supabase });
       if (!ltRes.ok) {
         if (ltRes.error === 'INSUFFICIENT_LT') {
           const actualBal = Number(ltRes.newBalance ?? bal);
@@ -574,17 +587,24 @@ export async function convertLtToCrystals(userId, rawTtAmount, options = {}) {
       }
       if (ltRes.newBalance !== null) nextBal = Number(ltRes.newBalance);
 
+      const ttRes = await adjustUserRedGoldCrystalsAtomic(cleanId, ttAmount, { client: supabase });
+      if (!ttRes.ok) {
+        await adjustUserLinhThachAtomic(cleanId, ltCost, { client: supabase }).catch(() => {});
+        throw new Error(`Convert TT crystal credit failed: ${ttRes.error}`);
+      }
+      if (ttRes.newBalance !== null) nextCrystals = Number(ttRes.newBalance);
+
       const { error } = await supabase
         .from('users')
         .update({
-          red_gold_crystals: nextCrystals,
           weekly_tt_converted: nextConverted,
           weekly_tt_week_key: schedule.week_key,
           updated_at: nowIso,
         })
         .eq('user_id', cleanId);
       if (error) {
-        await adjustUserLinhThachAtomic(cleanId, ltCost).catch(() => {});
+        await adjustUserRedGoldCrystalsAtomic(cleanId, -ttAmount, { client: supabase }).catch(() => {});
+        await adjustUserLinhThachAtomic(cleanId, ltCost, { client: supabase }).catch(() => {});
         throw new Error(`Convert TT update failed: ${error.message}`);
       }
     } else {
@@ -776,11 +796,11 @@ export async function buySpecialShopItem(userId, rawItemId, rawQty = 1, options 
       };
     }
 
-    const nextCrystals = crystals - totalCostTt;
+    let nextCrystals = crystals - totalCostTt;
     if (supabase) {
       const rollbackCrystals = async () => {
         try {
-          await supabase.from('users').update({ red_gold_crystals: crystals, updated_at: nowIso }).eq('user_id', cleanId);
+          await adjustUserRedGoldCrystalsAtomic(cleanId, totalCostTt, { client: supabase });
         } catch {
           // ignore best-effort crystal rollback error
         }
@@ -807,11 +827,20 @@ export async function buySpecialShopItem(userId, rawItemId, rawQty = 1, options 
         }
       };
 
-      const { error: uErr } = await supabase
-        .from('users')
-        .update({ red_gold_crystals: nextCrystals, updated_at: nowIso })
-        .eq('user_id', cleanId);
-      if (uErr) throw new Error(`[SpecialShopService:buySpecialShopItem:users] ${uErr.message || JSON.stringify(uErr)}`);
+      const ttRes = await adjustUserRedGoldCrystalsAtomic(cleanId, -totalCostTt, { client: supabase });
+      if (!ttRes.ok) {
+        if (ttRes.error === 'INSUFFICIENT_CRYSTALS') {
+          const actualCrystals = Number(ttRes.newBalance ?? crystals);
+          return {
+            success: false,
+            status: 400,
+            error: 'INSUFFICIENT_CRYSTALS',
+            message: `Cần **${totalCostTt} TT** ${em('red_gold_crystal')} để mua **${qty}× ${item.name}** *(Hiện có: **${actualCrystals} TT** — Hãy quy đổi LT → TT trước!)*`,
+          };
+        }
+        throw new Error(`[SpecialShopService:buySpecialShopItem:users] ${ttRes.error || 'UNKNOWN'}`);
+      }
+      if (ttRes.newBalance !== null) nextCrystals = Number(ttRes.newBalance);
 
       const { error: pUpErr } = await supabase.from('special_shop_purchases').upsert({
         user_id: cleanId,
@@ -837,7 +866,7 @@ export async function buySpecialShopItem(userId, rawItemId, rawQty = 1, options 
           throw new Error(`[SpecialShopService:buySpecialShopItem:frame] ${fUpErr.message || JSON.stringify(fUpErr)}`);
         }
       } else {
-        const invRes = await adjustInventoryQtyAtomic(cleanId, itemId, 'consumable', qty);
+        const invRes = await adjustInventoryQtyAtomic(cleanId, itemId, 'consumable', qty, null, { client: supabase });
         if (!invRes.ok) {
           await rollbackPurchases();
           await rollbackCrystals();
@@ -850,7 +879,7 @@ export async function buySpecialShopItem(userId, rawItemId, rawQty = 1, options 
           .upsert({ user_id: cleanId, hon_nguyen_shop_last_buy: nowIso, updated_at: nowIso }, { onConflict: 'user_id' });
         if (hnUpErr) {
           if (item.category !== 'frame') {
-            await adjustInventoryQtyAtomic(cleanId, itemId, 'consumable', -qty).catch(() => {});
+            await adjustInventoryQtyAtomic(cleanId, itemId, 'consumable', -qty, null, { client: supabase }).catch(() => {});
           }
           await rollbackPurchases();
           await rollbackCrystals();

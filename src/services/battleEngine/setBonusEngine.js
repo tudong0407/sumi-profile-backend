@@ -11,6 +11,10 @@
  *   + 5/5 món: +25% toàn chỉ số + 10% Xuyên Giáp (Def Pierce) + 1 Linh Mạch khởi đầu trận
  */
 
+import {
+  V26_SIGNATURE_BY_ID,
+} from '../../data/v26SignatureRelicsCatalog.js';
+
 export const DOMAIN_TO_PET_ELEMENTS = {
   'Kiếm Vực': ['Kim', 'Lôi'],
   'Huyễn Vực': ['Thủy', 'Mộc', 'Hư Không'],
@@ -29,7 +33,7 @@ const MYTHIC_SET_PCT_BY_COUNT = {
 
 function isMythicOrSupreme(rarityKey) {
   const rk = String(rarityKey || '').toLowerCase();
-  return rk === 'mythic' || rk === 'unique_supreme' || rk === 'evolved_supreme' || rk === 'supreme' || rk === 'hon_nguyen';
+  return rk === 'mythic' || rk === 'unique_supreme' || rk === 'evolved_supreme' || rk === 'supreme' || rk === 'hon_nguyen' || rk === 'cuu_cuc';
 }
 
 export function doesDomainMatchElement(domain, petElement) {
@@ -45,12 +49,22 @@ export function doesDomainMatchElement(domain, petElement) {
  */
 export function evaluateSetBonus({ pet = null, equipment = {}, domainLoadout = {} } = {}) {
   const petElem = String(pet?.element || '').trim();
+  const petType = String(pet?.pet_type || pet?.type || '').trim();
   const weapon = equipment?.weapon || null;
   const gem = equipment?.gem || null;
   const soul = equipment?.soul || null;
   const domain = domainLoadout?.domain || null;
 
-  const gearSlots = [weapon, gem, soul];
+  // Ver 2.5B: Trang bị Cứu Cực khác chủ vẫn tính vào Set 5 ô Nguyên Tố / Thần Thoại bình thường;
+  // chỉ loại trừ trang bị độc quyền Fuyumi khi mang sai chủ nhân!
+  const isExclusiveOffOwner = (g) => {
+    if (!g?.item_id) return false;
+    const meta = V26_SIGNATURE_BY_ID[g.item_id] || (g.is_signature ? g : null);
+    if (!meta?.is_exclusive_fuyumi) return false;
+    const ownerPet = String(meta.signature_pet_type || meta.owner_pet_id || '').trim();
+    return Boolean(!petType || g.signature_off_owner || g.signature_dormant || (ownerPet && ownerPet !== petType));
+  };
+  const gearSlots = [weapon, gem, soul].map((g) => (isExclusiveOffOwner(g) ? null : g));
 
   // --- Tầng A: Full Hệ Thường (Pet + 3 Gear cùng hệ; +1 nếu có Domain khớp hệ) ---
   let tierA = {
@@ -152,5 +166,144 @@ export function evaluateSetBonus({ pet = null, equipment = {}, domainLoadout = {
   return {
     ...chosen,
     badgeText: `${chosen.label}: +${chosen.statBonusPct}% Chỉ Số${extraStr}`,
+  };
+}
+
+/**
+ * Hệ Thống Set Bonus Chuyên Vũ Cứu Cực (3 Ô: Weapon + Gem + Soul khớp pet_type) — SuMi Ver 2.6.
+ * TÁCH BIỆT HOÀN TOÀN với Set Bonus 5 ô Linh Vực (`evaluateSetBonus`).
+ * - 1/3: +15% toàn chỉ số + mở khóa toàn bộ kỹ năng trấn + Cộng Hưởng Cảnh Giới (+10% / +15% / +20% theo Tối Thượng / Chân Thần / Hồn Nguyên).
+ * - 2/3: +28% toàn chỉ số + 12% Xuyên DEF (qua trần inverse-product <= 72%) + 1 Linh Mạch khởi đầu + giảm khóa Tru Tiên địch 3h -> 2h.
+ * - 3/3: +45% toàn chỉ số + 20% Xuyên DEF + 2 Linh Mạch khởi đầu + 15% Skill Power + Đạo Hộ Tuyệt Đối (khóa Tru Tiên địch tối đa 1h) + đồng kích cả 3 trấn bảo.
+ */
+export const SIGNATURE_SET_TIERS = Object.freeze({
+  1: Object.freeze({
+    count: 1,
+    statBonusPct: 15,
+    defPiercePct: 0,
+    bonusStartingLinhMach: 0,
+    skillPowerBonusPct: 0,
+    truTienMaxLockTurns: 3,
+    daoHoTuyetDoi: false,
+    synchronizedAll3: false,
+  }),
+  2: Object.freeze({
+    count: 2,
+    statBonusPct: 28,
+    defPiercePct: 12,
+    bonusStartingLinhMach: 1,
+    skillPowerBonusPct: 0,
+    truTienMaxLockTurns: 2,
+    daoHoTuyetDoi: false,
+    synchronizedAll3: false,
+  }),
+  3: Object.freeze({
+    count: 3,
+    statBonusPct: 45,
+    defPiercePct: 20,
+    bonusStartingLinhMach: 2,
+    skillPowerBonusPct: 15,
+    truTienMaxLockTurns: 1,
+    daoHoTuyetDoi: true,
+    synchronizedAll3: true,
+  }),
+});
+
+export function resolveSignatureBondResonancePct(pet = null) {
+  if (!pet) return 10;
+  const pt = String(pet.pet_type || pet.type || pet.petType || '').trim();
+  const rk = String(pet.rarity_key || pet.petRarityKey || '').toLowerCase();
+  if (pet.is_hon_nguyen || pet.isHonNguyen || pt === 'cuu_vi_hong_ho' || rk === 'hon_nguyen' || rk === 'supreme') {
+    return 20;
+  }
+  if (pet.is_evolved || pet.isEvolved || rk === 'evolved_supreme') {
+    return 15;
+  }
+  return 10;
+}
+
+export function evaluateSignatureSetBonus({ pet = null, equipment = {} } = {}) {
+  const petType = String(pet?.pet_type || pet?.type || pet?.petType || '').trim();
+  const slots = [
+    { key: 'weapon', item: equipment?.weapon || null },
+    { key: 'gem', item: equipment?.gem || null },
+    { key: 'soul', item: equipment?.soul || null },
+  ];
+
+  const matchedSlots = [];
+  const dormantSlots = [];
+  for (const { key, item } of slots) {
+    if (!item || !item.item_id) continue;
+    const meta = V26_SIGNATURE_BY_ID[item.item_id] || (item.is_signature ? item : null);
+    if (!meta) continue;
+    const ownerPet = String(meta.signature_pet_type || meta.owner_pet_id || '').trim();
+    const isOffOwner = Boolean(!petType || item.signature_off_owner || item.signature_dormant || (ownerPet && ownerPet !== petType));
+    if (isOffOwner) {
+      dormantSlots.push({ slot: key, item_id: item.item_id, owner_pet_id: ownerPet });
+      continue;
+    }
+    if (petType && ownerPet === petType) {
+      matchedSlots.push({
+        slot: key,
+        item_id: item.item_id,
+        stage: Math.max(1, Math.min(3, Math.floor(Number(item.signature_stage || 1)))),
+      });
+    }
+  }
+
+  const count = matchedSlots.length;
+  const tierCfg = SIGNATURE_SET_TIERS[count] || null;
+  if (!tierCfg) {
+    return {
+      active: false,
+      tier: null,
+      label: 'Chưa kích hoạt Set Chuyên Vũ',
+      petType: petType || null,
+      count: 0,
+      maxCount: 3,
+      matchedSlots: [],
+      dormantSlots,
+      statBonusPct: 0,
+      unlockFullRelicSkills: false,
+      bondResonancePct: 0,
+      defPiercePct: 0,
+      bonusStartingLinhMach: 0,
+      skillPowerBonusPct: 0,
+      truTienMaxLockTurns: 3,
+      daoHoTuyetDoi: false,
+      synchronizedAll3: false,
+      badgeText: '',
+    };
+  }
+
+  const bondResonancePct = resolveSignatureBondResonancePct(pet);
+  const realmTag = bondResonancePct === 20 ? 'Hồn Nguyên' : (bondResonancePct === 15 ? 'Chân Thần' : 'Tối Thượng');
+  const extras = [`Cộng Hưởng ${realmTag} +${bondResonancePct}%`];
+  if (tierCfg.defPiercePct > 0) extras.push(`+${tierCfg.defPiercePct}% Xuyên DEF`);
+  if (tierCfg.bonusStartingLinhMach > 0) extras.push(`+${tierCfg.bonusStartingLinhMach} Linh Mạch`);
+  if (tierCfg.skillPowerBonusPct > 0) extras.push(`+${tierCfg.skillPowerBonusPct}% Skill Power`);
+  if (tierCfg.daoHoTuyetDoi) extras.push('Đạo Hộ Tuyệt Đối (Khóa Tru Tiên tối đa 1h)');
+  else if (tierCfg.truTienMaxLockTurns < 3) extras.push(`Giảm khóa Tru Tiên còn ${tierCfg.truTienMaxLockTurns}h`);
+
+  const label = `Set Chuyên Vũ Cứu Cực (${count}/3)`;
+  return {
+    active: true,
+    tier: `signature_${count}`,
+    label,
+    petType,
+    count,
+    maxCount: 3,
+    matchedSlots,
+    dormantSlots,
+    statBonusPct: tierCfg.statBonusPct,
+    unlockFullRelicSkills: true,
+    bondResonancePct,
+    defPiercePct: tierCfg.defPiercePct,
+    bonusStartingLinhMach: tierCfg.bonusStartingLinhMach,
+    skillPowerBonusPct: tierCfg.skillPowerBonusPct,
+    truTienMaxLockTurns: tierCfg.truTienMaxLockTurns,
+    daoHoTuyetDoi: tierCfg.daoHoTuyetDoi,
+    synchronizedAll3: tierCfg.synchronizedAll3,
+    badgeText: `${label}: +${tierCfg.statBonusPct}% Chỉ Số • ${extras.join(' • ')}`,
   };
 }

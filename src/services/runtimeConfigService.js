@@ -482,9 +482,9 @@ export const RUNTIME_CONFIG_SCHEMA = {
       veinFatiguePerCap: { type: 'integer', default: 25, min: 0, max: 100, step: 5, visibility: 'public', label: 'Mệt Mỏi Mỗi Lần Chiếm Mỏ', unit: '%' },
       veinFatigueMax: { type: 'integer', default: 90, min: 0, max: 100, step: 5, visibility: 'public', label: 'Trần Mệt Mỏi Linh Mạch', unit: '%' },
       teaDailyPots: { type: 'integer', default: 3, min: 1, max: 20, step: 1, visibility: 'public', label: 'Lượt Thưởng Trà / Ngày', unit: 'ấm' },
-      teaBaseLtMin: { type: 'integer', default: 200, min: 0, max: 10000, step: 10, visibility: 'public', label: 'Thưởng Trà LT Min', unit: 'LT' },
-      teaBaseLtMax: { type: 'integer', default: 300, min: 0, max: 20000, step: 10, visibility: 'public', label: 'Thưởng Trà LT Max', unit: 'LT' },
-      teaLuckMult: { type: 'integer', default: 5, min: 0, max: 50, step: 1, visibility: 'public', label: 'Hệ Số Luck Thưởng Trà' },
+      teaBaseLtMin: { type: 'integer', default: 100, min: 0, max: 10000, step: 10, visibility: 'public', label: 'Thưởng Trà LT Min', unit: 'LT' },
+      teaBaseLtMax: { type: 'integer', default: 160, min: 0, max: 20000, step: 10, visibility: 'public', label: 'Thưởng Trà LT Max', unit: 'LT' },
+      teaLuckMult: { type: 'integer', default: 2, min: 0, max: 50, step: 1, visibility: 'public', label: 'Hệ Số Luck Thưởng Trà' },
       chatExpMin: { type: 'integer', default: 23, min: 1, max: 1000, step: 1, visibility: 'public', label: 'EXP Chat Min', unit: 'EXP' },
       chatExpMax: { type: 'integer', default: 35, min: 1, max: 2000, step: 1, visibility: 'public', label: 'EXP Chat Max', unit: 'EXP' },
       voiceExpMin: { type: 'integer', default: 85, min: 1, max: 2000, step: 5, visibility: 'public', label: 'EXP Voice Min', unit: 'EXP' },
@@ -1112,7 +1112,7 @@ export function validateAndClampModulePatch(moduleKey, patch, baseOverride = nul
 
 export const RUNTIME_CONFIG_PRESETS = {
   default: {
-    label: 'Mặc Định Chuẩn (v2.4)',
+    label: 'Mặc Định Chuẩn (v2.5)',
     description: 'Khôi phục toàn bộ thông số cân bằng gốc đã kiểm toán.',
     modules: {
       minigames: buildModuleDefaults('minigames'),

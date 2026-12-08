@@ -51,6 +51,14 @@ export const VOICE_EXP_MIN = 85;
 export const VOICE_EXP_MAX = 135;
 export const MAX_VOICE_SESSION_MINUTES = 240;
 
+export function computeSingleLevelRewardLt(lv) {
+  const lvl = Math.min(100, Math.max(1, Math.floor(Number(lv) || 1)));
+  if (lvl <= 1) return 0;
+  const baseLt = lvl <= 19 ? 150 : lvl <= 39 ? 300 : lvl <= 59 ? 550 : lvl <= 79 ? 900 : 1500;
+  const milestoneBonus = lvl % 10 === 0 ? (lvl === 100 ? 15000 : lvl * 60) : 0;
+  return baseLt + milestoneBonus;
+}
+
 export function computeLevelUpLinhThachReward(highestClaimed, newLevel) {
   const prevClaimed = Math.max(1, Number(highestClaimed) || 1);
   const targetLvl = Math.min(100, Math.max(1, Number(newLevel) || 1));
@@ -61,10 +69,9 @@ export function computeLevelUpLinhThachReward(highestClaimed, newLevel) {
   let totalReward = 0;
   const newlyClaimedLevels = [];
   for (let lvl = prevClaimed + 1; lvl <= targetLvl; lvl += 1) {
-    const baseLt = lvl <= 19 ? 50 : lvl <= 39 ? 100 : lvl <= 59 ? 150 : lvl <= 79 ? 250 : 400;
-    const milestoneBonus = lvl % 10 === 0 ? lvl * 20 : 0;
-    totalReward += baseLt + milestoneBonus;
-    newlyClaimedLevels.push({ level: lvl, reward: baseLt + milestoneBonus });
+    const reward = computeSingleLevelRewardLt(lvl);
+    totalReward += reward;
+    newlyClaimedLevels.push({ level: lvl, reward });
   }
 
   return {

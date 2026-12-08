@@ -9,7 +9,7 @@ import {
   EQUIPMENT_BY_ID,
   ALL_PET_EVOLUTIONS,
   FUYUMI_SUPREME_EVOLUTION,
-  V20_WEAPON_EVOLUTIONS,
+  ALL_EQUIP_EVOLUTIONS,
   ALL_V20_HON_NGUYEN_BY_PET,
   upgradeHonNguyenUltimateDef,
   resolveEntityDisplayRarityKey,
@@ -30,10 +30,19 @@ import {
   DOMAIN_BY_ID,
   DIVINE_SENSE_BY_ID,
   DIVINE_REALM_BY_ID,
+  SIGNATURE_WRONG_PET_LABEL,
+  SIGNATURE_OFF_OWNER_LABEL,
+  normalizeSignatureStage,
+  normalizeSignatureRefine,
+  isSignatureRelicItem,
+  isSignatureRelicOffOwner,
+  isSignatureRelicDormantForPet,
+  getSignatureRelicAssetPath,
+  getSignatureRelicStageStats,
 } from '../data/catalog.js';
 import { LATEST_VERSION } from '../data/changelogs.js';
 import { computeMarriageBuffs } from './marryService.js';
-import { evaluateSetBonus } from './battleEngine/setBonusEngine.js';
+import { evaluateSetBonus, evaluateSignatureSetBonus } from './battleEngine/setBonusEngine.js';
 import { em, uiEm, petEmoji, itemEmoji } from '../config/emojiHelper.js';
 import { computeBondTierState, computeBondBuffsForTier } from '../data/v18PetBondCatalog.js';
 import {
@@ -783,11 +792,34 @@ export async function getProfileData(userId, overrides = {}) {
   // 1. Kiểm tra nếu có Supabase client hoạt động
   if (sb) {
     try {
+      const fetchUserSignatureMetaRows = async () => {
+        try {
+          const res = await sb
+            .from('user_pet_items')
+            .select('item_id, signature_stage, signature_refine')
+            .eq('user_id', cleanId);
+          if (!res?.error) return res;
+          const errCode = String(res.error.code || '').trim().toUpperCase();
+          const errText = `${res.error.message || ''} ${res.error.details || ''} ${res.error.hint || ''}`;
+          if (errCode === '42703' || errCode === 'PGRST204' || /signature_refine/i.test(errText)) {
+            return await sb
+              .from('user_pet_items')
+              .select('item_id, signature_stage')
+              .eq('user_id', cleanId);
+          }
+          return res;
+        } catch {
+          return { data: [], error: null };
+        }
+      };
+
       const [
         { data: user, error: userErr },
         { data: pet, error: petErr },
         { data: equippedItems, error: equipErr },
         { data: evolvedWeaponRows, error: evoWepErr },
+        sigStageRes,
+        phapTuongRes,
         { data: roles, error: rolesErr },
         { data: equippedDomains, error: domainsErr },
         { data: activeExp },
@@ -797,6 +829,8 @@ export async function getProfileData(userId, overrides = {}) {
         sb.from('user_pets').select('*').eq('user_id', cleanId).eq('is_active', true).limit(1).maybeSingle(),
         sb.from('v_user_equipped_items').select('*').eq('user_id', cleanId),
         sb.from('user_pet_items').select('item_id, is_evolved, evolved_at').eq('user_id', cleanId).eq('is_evolved', true),
+        fetchUserSignatureMetaRows(),
+        Promise.resolve(sb.from('user_pet_phap_tuong').select('*').eq('user_id', cleanId)).catch(() => ({ data: [], error: null })),
         sb.from('user_roles').select('*').eq('user_id', cleanId).eq('is_equipped', true).order('equipped_slot', { ascending: true }),
         sb.from('user_domains').select('*').eq('user_id', cleanId).eq('is_equipped', true),
         sb.from('explorer_expeditions').select('pet_id, pet_type, locked_equip_ids, locked_domain_ids').eq('user_id', cleanId).eq('status', 'active').limit(1).maybeSingle(),
@@ -817,6 +851,16 @@ export async function getProfileData(userId, overrides = {}) {
       const busyEquipIds = new Set((Array.isArray(activeExp?.locked_equip_ids) ? activeExp.locked_equip_ids : []).map(String));
       const busyDomainIds = new Set((Array.isArray(activeExp?.locked_domain_ids) ? activeExp.locked_domain_ids : []).map(String));
       const evolvedItemById = new Map((evolvedWeaponRows || []).map((r) => [r.item_id, r]));
+      const sigStageByItemId = new Map(
+        (!sigStageRes?.error && Array.isArray(sigStageRes?.data) ? sigStageRes.data : [])
+          .filter((r) => r && r.item_id && ((r.signature_stage !== undefined && r.signature_stage !== null) || (r.signature_refine !== undefined && r.signature_refine !== null)))
+          .map((r) => [r.item_id, r]),
+      );
+      const phapTuongByPetId = new Map(
+        (!phapTuongRes?.error && Array.isArray(phapTuongRes?.data) ? phapTuongRes.data : [])
+          .filter((r) => r && r.pet_id !== undefined && r.pet_id !== null)
+          .map((r) => [String(r.pet_id), r]),
+      );
 
       if (!userErr && user) {
         // Lấy Clan nếu có
@@ -858,28 +902,51 @@ export async function getProfileData(userId, overrides = {}) {
             if (['weapon', 'gem', 'soul'].includes(slotKey)) {
               const itemGrade = normalizeEnchantGrade(item.enchant_grade || 'D');
               const itemMult = getEnchantMultiplier(itemGrade);
+              const catEquip = EQUIPMENT_BY_ID[item.item_id] || null;
               const evolvedRow = evolvedItemById.get(item.item_id) || null;
-              const isWeaponEvolved = Boolean(item.is_evolved || item.isEvolved || evolvedRow?.is_evolved);
-              const wEvo = isWeaponEvolved ? (V20_WEAPON_EVOLUTIONS[item.item_id] || null) : null;
+              const sigStageRow = sigStageByItemId.get(item.item_id) || null;
+              const isSigItem = Boolean(catEquip?.is_signature || item.is_signature || isSignatureRelicItem(item.item_id));
+              const sigStage = isSigItem ? normalizeSignatureStage(item.signature_stage ?? sigStageRow?.signature_stage ?? 1) : 0;
+              const sigRefine = isSigItem ? normalizeSignatureRefine(item.signature_refine ?? sigStageRow?.signature_refine ?? 1) : 0;
+              const sigOffOwner = isSigItem && Boolean(pet?.pet_type && isSignatureRelicOffOwner(item.item_id, pet.pet_type));
+              const isFuyumiOffOwner = sigOffOwner && Boolean(catEquip?.is_exclusive_fuyumi);
+              const sigStats = isSigItem ? getSignatureRelicStageStats(catEquip || item, sigStage, sigOffOwner, sigRefine) : null;
+              const isEquipEvolved = !isSigItem && Boolean(item.is_evolved || item.isEvolved || evolvedRow?.is_evolved);
+              const wEvo = isEquipEvolved ? (ALL_EQUIP_EVOLUTIONS[item.item_id] || null) : null;
               const wAtkMult = wEvo ? Number(wEvo.stat_mult?.atk || 1) : 1;
               const wDefMult = wEvo ? Number(wEvo.stat_mult?.def || 1) : 1;
               const wSpdMult = wEvo ? Number(wEvo.stat_mult?.spd || 1) : 1;
-              const effAtk = Math.round((Number(item.bonus_atk) || 0) * wAtkMult * itemMult);
-              const effDef = Math.round((Number(item.bonus_def) || 0) * wDefMult * itemMult);
-              const effSpd = Math.round((Number(item.bonus_spd) || 0) * wSpdMult * itemMult);
-              const effHp = Math.round((Number(item.bonus_hp) || 0) * itemMult);
-              const catEquip = EQUIPMENT_BY_ID[item.item_id] || null;
+              const wHpMult = wEvo ? Number(wEvo.stat_mult?.hp || 1) : 1;
+              const effAtk = isSigItem ? Math.round(sigStats.bonus_atk * itemMult) : Math.round((Number(item.bonus_atk) || 0) * wAtkMult * itemMult);
+              const effDef = isSigItem ? Math.round(sigStats.bonus_def * itemMult) : Math.round((Number(item.bonus_def) || 0) * wDefMult * itemMult);
+              const effSpd = isSigItem ? Math.round(sigStats.bonus_spd * itemMult) : Math.round((Number(item.bonus_spd) || 0) * wSpdMult * itemMult);
+              const effHp = isSigItem ? Math.round(sigStats.bonus_hp * itemMult) : Math.round((Number(item.bonus_hp) || 0) * wHpMult * itemMult);
+              const baseItemName = wEvo ? wEvo.evolved_name : (catEquip?.item_name || item.item_name);
+              const sigOffOwnerDesc = isFuyumiOffOwner
+                ? `${SIGNATURE_OFF_OWNER_LABEL} Trấn Bảo độc quyền Cửu Vĩ Hồng Hồ — giữ 100% chỉ số Dạng 1 × Tinh Luyện, khóa HAX/Ultimate/Genesis/Set khi đeo khác chủ.`
+                : `${SIGNATURE_OFF_OWNER_LABEL} Đeo khác chủ nhân: giữ 100% chỉ số Dạng 1 × Tinh Luyện và nội tại HAX Bậc 1 (tắt Ultimate/Genesis/Set Chuyên Vũ).`;
               equipment[slotKey] = {
                 item_id: item.item_id,
-                item_name: wEvo ? wEvo.evolved_name : item.item_name,
-                item_type: item.item_type,
+                item_name: sigOffOwner ? `${baseItemName} ${SIGNATURE_OFF_OWNER_LABEL}` : baseItemName,
+                item_type: item.item_type || catEquip?.item_type || slotKey,
                 slot: slotKey,
-                file: wEvo?.evo_image_file || catEquip?.file || item.file || null,
-                rarity: wEvo ? 'Tối Thượng Chân Thần' : item.rarity,
-                rarity_key: catEquip?.rarity_key || normalizeRarityKey(item.rarity),
-                display_rarity_key: wEvo ? 'evolved_supreme' : undefined,
-                element: item.element,
-                is_evolved: isWeaponEvolved,
+                file: isSigItem ? getSignatureRelicAssetPath(item.item_id, sigStage) : (wEvo?.evo_image_file || catEquip?.file || item.file || null),
+                rarity: isSigItem
+                  ? (sigOffOwner ? `Cứu Cực (Bậc 1 • R${sigRefine})` : `Cứu Cực (Dạng ${sigStage} • R${sigRefine})`)
+                  : (wEvo ? 'Tối Thượng Chân Thần' : item.rarity),
+                rarity_key: isSigItem ? 'cuu_cuc' : (catEquip?.rarity_key || normalizeRarityKey(item.rarity)),
+                display_rarity_key: isSigItem ? 'cuu_cuc' : (wEvo ? 'evolved_supreme' : undefined),
+                element: catEquip?.element || item.element,
+                is_evolved: isEquipEvolved,
+                is_signature: isSigItem,
+                signature_pet_type: catEquip?.signature_pet_type || null,
+                signature_stage: isSigItem ? sigStage : undefined,
+                signature_effective_stage: isSigItem ? (sigOffOwner ? 1 : sigStage) : undefined,
+                signature_refine: isSigItem ? sigRefine : undefined,
+                signature_off_owner: sigOffOwner,
+                signature_dormant: false,
+                signature_seal_label: sigOffOwner ? SIGNATURE_OFF_OWNER_LABEL : null,
+                signature_stats_applied: isSigItem,
                 evolved_at: item.evolved_at || evolvedRow?.evolved_at || null,
                 evo_stats_applied: Boolean(wEvo),
                 enchant_grade: itemGrade,
@@ -891,12 +958,16 @@ export async function getProfileData(userId, overrides = {}) {
                 bonus_def: effDef,
                 bonus_spd: effSpd,
                 bonus_hp: effHp,
-                bonus_crit: Number(item.bonus_crit) || 0,
-                hax_skill: catEquip?.hax_skill || item.hax_skill || null,
-                hax_description: catEquip?.hax_description || item.hax_description || null,
+                bonus_crit: isSigItem
+                  ? (isFuyumiOffOwner ? 0 : Number(sigStats?.bonus_crit || 0))
+                  : (Number(catEquip?.bonus_crit ?? item.bonus_crit) || 0),
+                hax_skill: isFuyumiOffOwner ? null : (catEquip?.hax_skill || item.hax_skill || null),
+                hax_description: sigOffOwner
+                  ? sigOffOwnerDesc
+                  : (catEquip?.hax_description || item.hax_description || null),
                 evo_hax_skill: wEvo?.hax_skill || null,
                 evo_hax_description: wEvo?.hax_description || null,
-                icon: item.icon || itemEmoji(item.item_id, slotKey === 'weapon' ? `${em('su_crossed_swords')}` : slotKey === 'gem' ? `${em('su_linhthach')}` : `${em('cuu_vi_hong_ho')}`, isWeaponEvolved),
+                icon: item.icon || itemEmoji(item.item_id, slotKey === 'weapon' ? `${em('su_crossed_swords')}` : slotKey === 'gem' ? `${em('su_linhthach')}` : `${em('cuu_vi_hong_ho')}`, isEquipEvolved, sigStage),
               };
               bonusAtk += effAtk;
               bonusDef += effDef;
@@ -1038,6 +1109,12 @@ export async function getProfileData(userId, overrides = {}) {
         const bondBuffs = pet ? computeBondBuffsForTier(bondState.tier, pet) : null;
         const bondPowerPct = Number(bondBuffs?.petPowerPct || 0);
         if (petData) {
+          const activePhapTuong = pet?.pet_id !== undefined && pet?.pet_id !== null
+            ? (phapTuongByPetId.get(String(pet.pet_id)) || null)
+            : null;
+          if (activePhapTuong) {
+            petData.phap_tuong = activePhapTuong;
+          }
           petData.affection_points = bondState?.points || 0;
           petData.affection_tier = bondState?.tier || 0;
           petData.affection_max_tier = bondState?.maxTier || 3;
@@ -1136,6 +1213,7 @@ export async function getProfileData(userId, overrides = {}) {
   baseProfile.set_bonus = evaluateSetBonus({
     pet: baseProfile.pet
       ? {
+          pet_type: baseProfile.pet.pet_type || baseProfile.pet.type,
           element: baseProfile.pet.element,
           rarity_key: PET_BY_TYPE[baseProfile.pet.pet_type || baseProfile.pet.type]?.rarity_key || baseProfile.pet.rarity_key || 'common',
         }
@@ -1144,15 +1222,28 @@ export async function getProfileData(userId, overrides = {}) {
     domainLoadout: baseProfile.domain_loadout || {},
   });
 
+  baseProfile.signature_set_bonus = evaluateSignatureSetBonus({
+    pet: baseProfile.pet || null,
+    equipment: baseProfile.pet?.equipment || {},
+  });
+
   if (baseProfile.pet) {
     baseProfile.pet.power_before_set_bonus = Number(baseProfile.pet.power) || 0;
     baseProfile.pet.set_bonus_pct = Number(baseProfile.set_bonus?.statBonusPct) || 0;
+    baseProfile.pet.signature_set_bonus_pct = Number(baseProfile.signature_set_bonus?.statBonusPct) || 0;
+    baseProfile.pet.signature_bond_resonance_pct = Number(baseProfile.signature_set_bonus?.bondResonancePct) || 0;
     baseProfile.pet.set_bonus_applied = true;
+    let scaledPower = baseProfile.pet.power_before_set_bonus;
     if (baseProfile.pet.set_bonus_pct > 0) {
-      baseProfile.pet.power = Math.round(
-        baseProfile.pet.power_before_set_bonus * (1 + baseProfile.pet.set_bonus_pct / 100),
-      );
+      scaledPower = Math.round(scaledPower * (1 + baseProfile.pet.set_bonus_pct / 100));
     }
+    if (baseProfile.pet.signature_set_bonus_pct > 0) {
+      scaledPower = Math.round(scaledPower * (1 + baseProfile.pet.signature_set_bonus_pct / 100));
+    }
+    if (baseProfile.pet.signature_bond_resonance_pct > 0) {
+      scaledPower = Math.round(scaledPower * (1 + baseProfile.pet.signature_bond_resonance_pct / 100));
+    }
+    baseProfile.pet.power = scaledPower;
     baseProfile.pet.base_power = baseProfile.pet.power;
   }
 

@@ -371,10 +371,10 @@ test('2. Task 11a — Solo Tower +15% (f>=500), Team Tower +20% (F1..F300), rese
   assert.ok(stMid.tower_text.includes('2.982') || stMid.tower_text.includes('2,982'), `Expected 2982 LT in tower_text, got: ${stMid.tower_text}`);
   assert.equal(stMid.tower_text.includes('Win `+10 LT`'), false);
 
-  // Team Tower +20% pure base checks: F1=46, F100=804, F300=2244 + live challengeTeamTower (with T1 Bond +1.5%)
-  assert.equal(tt.computeTeamTowerFloorBaseLt(1), 46);
-  assert.equal(tt.computeTeamTowerFloorBaseLt(100), 804);
-  assert.equal(tt.computeTeamTowerFloorBaseLt(300), 2244);
+  // Team Tower Ver 2.5 smooth curve checks: F1=74, F100=1842, F300=6162 + F100 one-time milestone (+6000 LT)
+  assert.equal(tt.computeTeamTowerFloorBaseLt(1), 74);
+  assert.equal(tt.computeTeamTowerFloorBaseLt(100), 1842);
+  assert.equal(tt.computeTeamTowerFloorBaseLt(300), 6162);
 
   const sbTeam = createMockSupabase({
     users: [{ user_id: uidMid, username: 'TeamBoost', level: 100, linh_thach: 0, farm_essence: 0 }],
@@ -387,17 +387,17 @@ test('2. Task 11a — Solo Tower +15% (f>=500), Team Tower +20% (F1..F300), rese
   });
 
   const f1 = await tt.challengeTeamTower(uidMid, { supabase: sbTeam, now: today, preRender: false, rng: () => 0.99 });
-  assert.equal(f1.reward_linh_thach, Math.round(46 * 1.015));
+  assert.equal(f1.reward_linh_thach, Math.round(74 * 1.015));
 
   sbTeam.state.user_team_tower[0].team_tower_floor = 99;
   sbTeam.state.user_team_tower[0].team_tower_attempts_today = 0;
   const f100 = await tt.challengeTeamTower(uidMid, { supabase: sbTeam, now: today, preRender: false, rng: () => 0.99 });
-  assert.equal(f100.reward_linh_thach, Math.round(804 * 1.015));
+  assert.equal(f100.reward_linh_thach, Math.round((1842 + 6000) * 1.015));
 
   sbTeam.state.user_team_tower[0].team_tower_floor = 299;
   sbTeam.state.user_team_tower[0].team_tower_attempts_today = 0;
   const f300 = await tt.challengeTeamTower(uidMid, { supabase: sbTeam, now: today, preRender: false, rng: () => 0.99 });
-  assert.equal(f300.reward_linh_thach, Math.round(2244 * 1.015));
+  assert.equal(f300.reward_linh_thach, Math.round((6162 + 60000) * 1.015));
 });
 
 test('3. Task 11b — Audited Fixes: compileCombatant qty>1 exploring domains, persistence order/rollback & atomic farm_essence, Vacation strike block, Bond swap guard', async (t) => {

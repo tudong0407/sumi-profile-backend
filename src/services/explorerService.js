@@ -44,13 +44,17 @@ import {
   computeCosmeticBuffTotals,
   resolveItemMaxStack,
   ROLE_EXPLORER_LT_CAP_PCT,
+  getSignatureRelicStageStats,
+  isSignatureRelicOffOwner,
+  normalizeSignatureStage,
+  normalizeSignatureRefine,
 } from '../data/catalog.js';
 import {
   rollCrossModeResetCard,
   grantInventoryItemCapped,
   RESET_CARD_NAMES,
 } from '../data/v23ResetDropCatalog.js';
-import { V20_WEAPON_EVOLUTIONS } from '../data/v20ExpansionCatalog.js';
+import { ALL_EQUIP_EVOLUTIONS } from '../data/catalog.js';
 import {
   V14_EXPLORER_MAPS,
   V14_EXPLORER_MAP_BY_ID,
@@ -287,15 +291,27 @@ export function computeExplorerLoadoutPower(petRow, equipRows = [], domainRow = 
     if (!def) continue;
     eqBySlot[def.item_type] = def;
     const itemMult = getEnchantMultiplier(normalizeEnchantGrade(eq.enchant_grade || 'D'));
-    const isWeaponEvolved = Boolean(eq.is_evolved || eq.isEvolved);
-    const wEvo = isWeaponEvolved ? (V20_WEAPON_EVOLUTIONS[eq.item_id] || null) : null;
-    const wAtkMult = wEvo ? Number(wEvo.stat_mult?.atk || 1) : 1;
-    const wDefMult = wEvo ? Number(wEvo.stat_mult?.def || 1) : 1;
-    const wSpdMult = wEvo ? Number(wEvo.stat_mult?.spd || 1) : 1;
-    bonusAtk += Math.round((Number(def.bonus_atk) || 0) * wAtkMult * itemMult);
-    bonusDef += Math.round((Number(def.bonus_def) || 0) * wDefMult * itemMult);
-    bonusSpd += Math.round((Number(def.bonus_spd) || 0) * wSpdMult * itemMult);
-    bonusHp += Math.round((Number(def.bonus_hp) || 0) * itemMult);
+    if (def.is_signature || eq.is_signature) {
+      const sigStage = normalizeSignatureStage(eq.signature_stage ?? 1);
+      const sigRefine = normalizeSignatureRefine(eq.signature_refine ?? 1);
+      const isOffOwner = Boolean(petRow?.pet_type && isSignatureRelicOffOwner(eq.item_id, petRow.pet_type));
+      const sigStats = getSignatureRelicStageStats(def, sigStage, isOffOwner, sigRefine);
+      bonusAtk += Math.round((Number(sigStats?.bonus_atk) || 0) * itemMult);
+      bonusDef += Math.round((Number(sigStats?.bonus_def) || 0) * itemMult);
+      bonusSpd += Math.round((Number(sigStats?.bonus_spd) || 0) * itemMult);
+      bonusHp += Math.round((Number(sigStats?.bonus_hp) || 0) * itemMult);
+    } else {
+      const isEquipEvolved = Boolean(eq.is_evolved || eq.isEvolved);
+      const wEvo = isEquipEvolved ? (ALL_EQUIP_EVOLUTIONS[eq.item_id] || null) : null;
+      const wAtkMult = wEvo ? Number(wEvo.stat_mult?.atk || 1) : 1;
+      const wDefMult = wEvo ? Number(wEvo.stat_mult?.def || 1) : 1;
+      const wSpdMult = wEvo ? Number(wEvo.stat_mult?.spd || 1) : 1;
+      const wHpMult = wEvo ? Number(wEvo.stat_mult?.hp || 1) : 1;
+      bonusAtk += Math.round((Number(def.bonus_atk) || 0) * wAtkMult * itemMult);
+      bonusDef += Math.round((Number(def.bonus_def) || 0) * wDefMult * itemMult);
+      bonusSpd += Math.round((Number(def.bonus_spd) || 0) * wSpdMult * itemMult);
+      bonusHp += Math.round((Number(def.bonus_hp) || 0) * wHpMult * itemMult);
+    }
   }
 
   const bonusPower = (bonusAtk * 3) + (bonusDef * 2) + (bonusSpd * 2) + Math.floor(bonusHp * 0.5);
@@ -784,11 +800,16 @@ export async function getExplorerLoadoutEditor(userId, rawTab = 'pet') {
     const filtered = details.allEquip.filter((e) => EQUIPMENT_BY_ID[e.item_id]?.item_type === tab).slice(0, 15);
     items = filtered.map((e, idx) => {
       const def = EQUIPMENT_BY_ID[e.item_id];
+      const isSig = Boolean(def?.is_signature || def?.rarity_key === 'cuu_cuc');
+      const protectTag = isSig
+        ? ' • Cứu Cực — Không Mất'
+        : (def?.is_unique ? ' • Độc Nhất — Không Mất' : '');
+      const sigStage = isSig ? normalizeSignatureStage(e.signature_stage ?? 1) : 0;
       return {
         slot: idx + 1,
         id: e.item_id,
         label: `#${idx + 1} ${def?.item_name || e.item_id} (${e.enchant_grade})`,
-        line: `• **#${idx + 1}** ${itemEmoji(e.item_id)} ${gradeEmoji(e.enchant_grade)} **${def?.item_name || e.item_id}** *(${def?.rarity || ''}${def?.is_unique ? ' • Độc Nhất — Không Mất' : ''})*`,
+        line: `• **#${idx + 1}** ${itemEmoji(e.item_id, em('su_crossed_swords'), Boolean(e.is_evolved), sigStage)} ${gradeEmoji(e.enchant_grade)} **${def?.item_name || e.item_id}** *(${def?.rarity || ''}${protectTag})*`,
       };
     });
   } else {
@@ -1513,11 +1534,16 @@ async function addInventoryConsumable(userId, itemId, qty) {
   return { grantedQty: qty, newQty: res.newQty, capped: false };
 }
 
-async function grantEquipmentPreserveGrade(userId, itemId, grade = 'D', source = 'explorer') {
+export async function grantEquipmentPreserveGrade(userId, itemId, grade = 'D', source = 'explorer') {
   try {
     const cleanGrade = normalizeEnchantGrade(grade);
     const gradeOrder = { D: 1, C: 2, B: 3, A: 4, S: 5 };
     const isSalvage = source === 'explorer_salvage';
+    const eqDef = EQUIPMENT_BY_ID[itemId];
+    const isSigEq = Boolean(eqDef?.is_signature || eqDef?.rarity_key === 'cuu_cuc');
+    if (isSigEq && isSalvage) {
+      return { ok: false, blocked: true, error: 'SIGNATURE_RELIC_SALVAGE_BLOCKED' };
+    }
     const { data: ex, error: readErr } = await supabase
       .from('user_pet_items')
       .select('id, quantity, non_gacha_qty, enchant_grade')
@@ -1531,6 +1557,13 @@ async function grantEquipmentPreserveGrade(userId, itemId, grade = 'D', source =
       const bestGrade = (gradeOrder[cleanGrade] || 1) > (gradeOrder[normalizeEnchantGrade(ex.enchant_grade)] || 1)
         ? cleanGrade
         : normalizeEnchantGrade(ex.enchant_grade);
+      if (isSigEq) {
+        const { error: updErr } = await supabase
+          .from('user_pet_items')
+          .update({ quantity: 1, enchant_grade: bestGrade })
+          .eq('id', ex.id);
+        return { ok: !updErr, blocked_duplicate: true, quantity: 1, error: updErr || null };
+      }
       const patch = { quantity: Number(ex.quantity || 1) + 1, enchant_grade: bestGrade };
       if (isSalvage) {
         patch.non_gacha_qty = Number(ex.non_gacha_qty || 0) + 1;
@@ -1872,6 +1905,8 @@ export async function claimExpedition(userId, opts = {}) {
         const salvageMatchChance = Number(cfg.salvageMatchChance ?? 0.60);
         if (!salvagedDrop && candidates && candidates.length > 0 && (opts.forceSalvage === true || rng() < salvageMatchChance)) {
           for (const cand of candidates) {
+            const candDef = EQUIPMENT_BY_ID[cand.item_id];
+            if (candDef?.is_signature || candDef?.rarity_key === 'cuu_cuc') continue;
             // Atomic conditional update chống 2 người nhặt trùng 1 món!
             const { data: claimedRow } = await supabase
               .from('explorer_map_drops')
@@ -2052,7 +2087,13 @@ export async function claimExpedition(userId, opts = {}) {
         for (const eqId of lockedEquipIds) {
           const eqDef = EQUIPMENT_BY_ID[eqId];
           if (!eqDef) continue;
-          const isUniqueEq = Boolean(eqDef.is_unique || MYTHIC_UNIQUE_ITEM_IDS.has(eqId) || eqDef.is_exclusive_fuyumi);
+          const isUniqueEq = Boolean(
+            eqDef.is_unique
+            || eqDef.is_signature
+            || eqDef.rarity_key === 'cuu_cuc'
+            || MYTHIC_UNIQUE_ITEM_IDS.has(eqId)
+            || eqDef.is_exclusive_fuyumi,
+          );
           if (isUniqueEq) {
             returnedUniqueItems.push(eqDef.item_name);
             continue;

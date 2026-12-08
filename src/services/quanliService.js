@@ -29,6 +29,7 @@ import {
   AVATAR_FRAME_BY_ID,
   PUBLIC_BASE_URL,
   publicAssetUrl,
+  getHonNguyenPortraitUrl,
   ROLE_QUANLI_LT_CAP_PCT,
 } from '../data/catalog.js';
 import {
@@ -47,12 +48,16 @@ import {
   V20_MERCHANT_TITLES,
   V20_MERCHANT_FRAME_MILESTONES,
   RENOVATION_KEEP_RATIO,
-  RENOVATION_COST_PER_LEVEL,
   RENOVATION_COOLDOWN_HOURS,
   getCurrentQuanliSeason,
   getQuanliWeekKey,
   getQuanliVnDateKey,
   getShopRankInfo,
+  computeShopDailyDecayPct,
+  computeShopCapVipTipBonusPct,
+  computeShopCapVipSpawnBonusPct,
+  computeShopCapStaffTrainingBonusPct,
+  computeShopSwitchCostLt,
   normalizeRankProbs,
   getShopAxisUpgradeCost,
   getShopSlotUnlockCost,
@@ -68,7 +73,6 @@ import {
   PET_SPECIES_BY_TYPE,
   SPECIES_LABELS_VI,
   getWeeklyHotTrend,
-  MAINTENANCE_DECAY_PCT_PER_DAY,
   MAINTENANCE_AUTO_TRIGGER_PCT,
   computeShopMaintenanceEffects,
   computeShopMaintenanceCostLt,
@@ -298,6 +302,7 @@ export function __seedQuanliTestUser(userId, data = {}) {
           element: p.element || meta.element || 'Hỏa',
           is_unique: Boolean(p.is_unique ?? meta.is_unique),
           is_evolved: Boolean(p.is_evolved),
+          is_hon_nguyen: Boolean(p.is_hon_nguyen || p.hon_nguyen_at),
           is_kemonomimi: Boolean(p.is_kemonomimi ?? meta.is_kemonomimi),
           hon_nguyen_at: p.hon_nguyen_at || null,
           level: Number(p.level ?? 1),
@@ -1022,7 +1027,8 @@ export function simulateShopWindowDeterministic(shop, context = {}) {
   const extraVipPct = (staffBuff.vipChanceAddPct || 0)
     + (Number(supplyMeta?.vip_bonus_pct || 0) * 0.25)
     + (isTrendShop ? 3 : 0)
-    + Number(maintEff.vipBonusPct || 0);
+    + Number(maintEff.vipBonusPct || 0)
+    + computeShopCapVipSpawnBonusPct(metrics.cap);
 
   const normProbs = normalizeRankProbs(metrics.rankInfo.probs, metrics.rankInfo.rank, shopCfg);
   const baseHourlyLt = (metrics.baseDailyLt / 24) * activePetMult * repMult * ltMult;
@@ -1106,7 +1112,8 @@ export function simulateShopWindowDeterministic(shop, context = {}) {
             );
         const isHnVisit = bucket === 'hon_nguyen_vip' || isFuyumi;
         const tipMult = isFuyumi ? 2.5 : isHnVisit ? 1.75 : kemoTipMult;
-        const tipLt = Math.round(metrics.avgTicket * 0.35 * activePetMult * tipMult * wave4LtMultHour);
+        const capVipTipMult = 1 + computeShopCapVipTipBonusPct(metrics.cap) / 100;
+        const tipLt = Math.round(metrics.avgTicket * 0.35 * activePetMult * tipMult * capVipTipMult * wave4LtMultHour);
         hourLt += Math.round(tipLt * 0.25);
 
         newVipVisits.push({
@@ -1251,7 +1258,8 @@ export async function settleUserShopsLazy(userId, now = new Date(), opts = {}) {
     const prevSettledMs = s.last_settled_at ? new Date(s.last_settled_at).getTime() : now.getTime();
     const rawElapsedHours = Math.max(0, (now.getTime() - prevSettledMs) / HOUR_MS);
     const prevCond = Math.max(0, Math.min(100, Number(s.condition_pct ?? 100)));
-    const decayAmt = rawElapsedHours * (MAINTENANCE_DECAY_PCT_PER_DAY / 24);
+    const dailyDecayPct = computeShopDailyDecayPct(s.cap_level);
+    const decayAmt = rawElapsedHours * (dailyDecayPct / 24);
     const preMaintainCond = Math.max(0, Number((prevCond - decayAmt).toFixed(2)));
     const preMaintainMaintainedAt = s.last_maintained_at || nowIso;
     let nextCond = preMaintainCond;
@@ -1556,14 +1564,17 @@ export async function claimShopRevenue(userId, shopOrSlot = null, options = {}) 
     for (const s of targets) {
       const claimedThisShop = Number(s._claimed_lt_this_call || 0);
       if (claimedThisShop < 100) continue;
+      const capTrainingMult = 1 + computeShopCapStaffTrainingBonusPct(s.cap_level) / 100;
       const shopStaff = staffByShop.get(Number(s.shop_id)) || [];
       for (const st of shopStaff) {
         const sp = st.pet;
         if (!sp || staffRewardedIds.has(Number(sp.pet_id))) continue;
         staffRewardedIds.add(Number(sp.pet_id));
         const hourEp = getVnHourEpoch(now);
-        const bondDelta = deterministicInt(`staff_bond:${uid}:${sp.pet_id}:${hourEp}`, 5, 15);
-        const expDelta = deterministicInt(`staff_exp:${uid}:${sp.pet_id}:${hourEp}`, 80, 200);
+        const baseBondDelta = deterministicInt(`staff_bond:${uid}:${sp.pet_id}:${hourEp}`, 5, 15);
+        const baseExpDelta = deterministicInt(`staff_exp:${uid}:${sp.pet_id}:${hourEp}`, 80, 200);
+        const bondDelta = Math.round(baseBondDelta * capTrainingMult);
+        const expDelta = Math.round(baseExpDelta * capTrainingMult);
         await atomicAddPetBondPoints(sp.pet_id, bondDelta, 12000, uid);
         await atomicAddPetExp(sp.pet_id, expDelta, uid);
         staffRewardNotes.push(`${sp.pet_name} (+${expDelta} EXP • +${bondDelta} Thiện Cảm)`);
@@ -1974,9 +1985,8 @@ export async function switchShopType(userId, shopOrSlot, newShopType, options = 
     // Settle elapsed hours BEFORE renovating
     await settleUserShopsLazy(uid, now, { profile, pets, shops, shopId: shop.shop_id, persist: true });
 
-    const totalLv = Number(shop.eff_level || 1) + Number(shop.rep_level || 1) + Number(shop.cap_level || 1);
     const isFreeFirst = !profile.free_switch_used;
-    const costLt = isFreeFirst ? 0 : totalLv * RENOVATION_COST_PER_LEVEL;
+    const costLt = computeShopSwitchCostLt(shop, isFreeFirst);
 
     if (Number(user.linh_thach || 0) < costLt) {
       return {
@@ -2053,7 +2063,7 @@ export async function assignShopStaff(userId, shopOrSlot, petId, slotPos = 1, op
     const shop = shops.find((s) => Number(s.shop_id) === Number(shopOrSlot) || Number(s.slot_index) === Number(shopOrSlot)) || shops[0];
     if (!shop) return { success: false, status: 200, error: 'SHOP_NOT_FOUND', message: 'Không tìm thấy ô quán.' };
 
-    const rankInfo = getShopRankInfo(shop.eff_level, shop.rep_level);
+    const rankInfo = getShopRankInfo(shop.eff_level, shop.rep_level, shop.cap_level);
     if (pos === 2 && rankInfo.rank < 3) {
       return { success: false, status: 200, error: 'STAFF_SLOT_2_LOCKED', message: 'Vị trí Nhân Viên #2 chỉ mở khi quán đạt **Hạng III — Tiên Phủ Danh Tiếng** trở lên!' };
     }
@@ -2108,7 +2118,7 @@ export async function assignShopStaff(userId, shopOrSlot, petId, slotPos = 1, op
       slot_pos: pos,
       pet_id: pet.pet_id,
       bonus_pct: sb.slots[0]?.bonus_pct || 0,
-      message: `${petEmoji(pet.pet_type, em('su_pet_paw'))} Đã phân công **${pet.pet_name}** (\`#${pet.pet_id}\`) vào **Quầy #${pos}** của **${shopMeta.name}** (+${sb.slots[0]?.bonus_pct || 0}% Hiệu Suất & Danh Tiếng)!`,
+      message: `${petEmoji(pet.pet_type, em('su_pet_paw'), { isEvolved: Boolean(pet.is_evolved), isHonNguyen: Boolean(pet.is_hon_nguyen || pet.hon_nguyen_at) })} Đã phân công **${pet.pet_name}** (\`#${pet.pet_id}\`) vào **Quầy #${pos}** của **${shopMeta.name}** (+${sb.slots[0]?.bonus_pct || 0}% Hiệu Suất & Danh Tiếng)!`,
     };
   });
 }
@@ -2340,6 +2350,7 @@ export async function depositPetWallet(userId, amountLt, petId = null, options =
       pet.wallet_lt = Number(pet.wallet_lt || 0) + amt;
       pet.grace_free_lt = inGrace ? (Number(pet.grace_free_lt || 0) + amt) : amt;
       pet.last_deposit_at = now.toISOString();
+      pet.wallet_deposited_at = pet.last_deposit_at;
       await invalidateDungeonCacheSafe(uid);
       await recordManualQuanliQuestActivity(uid, 'deposit_pet_wallet', now, options);
       return {
@@ -2370,6 +2381,17 @@ export async function depositPetWallet(userId, amountLt, petId = null, options =
           ? 'Số dư Linh Thạch ví chính không đủ!'
           : 'Không thể nạp ví tiêu vặt lúc này.',
       };
+    }
+
+    // Sync wallet_deposited_at alongside last_deposit_at for Guard 1 maturity check (best-effort if pre-migration)
+    try {
+      await supabase
+        .from('user_pets')
+        .update({ wallet_deposited_at: now.toISOString() })
+        .eq('user_id', uid)
+        .eq('pet_id', Number(pet.pet_id));
+    } catch {
+      // ignore if column not yet migrated; DB trigger also syncs last_deposit_at -> wallet_deposited_at
     }
 
     await invalidateDungeonCacheSafe(uid);
@@ -3523,9 +3545,11 @@ export async function getQuanliHub(userId, options = {}) {
       : `Sẵn sàng trực (\`${shiftsUsedToday}/${QUANLI_DAILY_ACTIVE_SHIFTS}\` ca hôm nay • Quảng bá đầu ngày: **${freePromoAvailable ? 'Miễn phí' : '15 Linh Quả'}**)`;
 
   const nextSlotSpec = shops.length < 4 ? getShopSlotUnlockCost(shops.length + 1, shopCfg) : null;
+  const activeIsHn = Boolean(activeState.hasPet && (activeState.pet.is_hon_nguyen || activeState.pet.hon_nguyen_at));
+  const activeHnPortraitUrl = activeIsHn ? getHonNguyenPortraitUrl(activeState.pet.pet_type) : null;
   const activeLines = activeState.hasPet
     ? [
-        `• **Pet Chính:** ${petEmoji(activeState.pet.pet_type, em('su_pet_paw'))} **${activeState.pet.pet_name}** — Độ Khó Chịu: \`${activeState.discontent}%\`${activeState.penaltyPct > 0 ? ` *(Phạt -${activeState.penaltyPct}%)*` : ''}`,
+        `• **Pet Chính:** ${petEmoji(activeState.pet.pet_type, em('su_pet_paw'), { isEvolved: Boolean(activeState.pet.is_evolved), isHonNguyen: activeIsHn })} **${activeState.pet.pet_name}** — Độ Khó Chịu: \`${activeState.discontent}%\`${activeState.penaltyPct > 0 ? ` *(Phạt -${activeState.penaltyPct}%)*` : ''}`,
         `${indent1} Ví Bé: **${activeState.walletLt.toLocaleString('vi-VN')} LT** • Quỹ Khóa V2.0: **${activeState.lockedWalletLt.toLocaleString('vi-VN')} LT** • Mức ngày: \`${activeState.budget.min.toLocaleString('vi-VN')}–${activeState.budget.max.toLocaleString('vi-VN')} LT\``,
       ]
     : ['• *Chưa chọn Linh Thú Chính (`/active`).*'];
@@ -3589,6 +3613,7 @@ export async function getQuanliHub(userId, options = {}) {
       budget: activeState.budget,
     } : null,
     banner_url: publicAssetUrl(`assets/${season.banner_file}`),
+    ...(activeHnPortraitUrl ? { thumbnail_url: activeHnPortraitUrl, author_icon_url: activeHnPortraitUrl } : {}),
     title: `${em('shop_milk_tea', em('su_sparkle'))} PHỐ THƯƠNG MẠI TIÊN GIỚI — /quanli`,
     description,
     message: description,
@@ -5031,8 +5056,10 @@ export async function getPetShoppingLogs(userId, options = {}) {
   }
 
   const indent1 = '\u00A0\u00A0↳';
+  const logPetIsHn = Boolean(pet.is_hon_nguyen || pet.hon_nguyen_at);
+  const logHnPortraitUrl = logPetIsHn ? getHonNguyenPortraitUrl(pet.pet_type) : null;
   const desc = [
-    `• ${petEmoji(pet.pet_type, em('su_pet_paw'))} **Linh Thú:** **${pet.pet_name}** — Độ Khó Chịu: \`${activeState.discontent}%\``,
+    `• ${petEmoji(pet.pet_type, em('su_pet_paw'), { isEvolved: Boolean(pet.is_evolved), isHonNguyen: logPetIsHn })} **Linh Thú:** **${pet.pet_name}** — Độ Khó Chịu: \`${activeState.discontent}%\``,
     `${indent1} Ví Bé: **${Number(pet.wallet_lt || 0).toLocaleString('vi-VN')} LT** • Quỹ Khóa V2.0: **${Number(profile.locked_pet_wallet_lt || 0).toLocaleString('vi-VN')} LT** • Tổng đã tiêu: **${Number(pet.total_spent_lt || 0).toLocaleString('vi-VN')} LT**`,
     statusLine,
     summary?.date
@@ -5056,6 +5083,7 @@ export async function getPetShoppingLogs(userId, options = {}) {
     vacation_started_at: vacationStartedAt,
     last_shop_summary: summary,
     active_souvenir_buffs: pet.active_souvenir_buffs || [],
+    ...(logHnPortraitUrl ? { thumbnail_url: logHnPortraitUrl, author_icon_url: logHnPortraitUrl } : {}),
     description: desc,
     message: desc,
   };

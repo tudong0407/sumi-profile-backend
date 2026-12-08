@@ -10,13 +10,17 @@
 
 import { supabase as _supabase } from '../config/supabase.js';
 let supabase = _supabase;
-import { PET_BY_TYPE, FUYUMI_USER_ID } from '../data/catalog.js';
+import { PET_BY_TYPE, FUYUMI_USER_ID, getHonNguyenPortraitUrl } from '../data/catalog.js';
 import { em, uiEm, petEmoji } from '../config/emojiHelper.js';
 import { getVnDateKey } from './luckAndFortuneService.js';
 import { sanitizeUserId, ensureUserInitialized, pickCleanDisplayValue } from './profileService.js';
 import { invalidateInventoryCache } from './inventoryService.js';
 import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
-import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
+import {
+  adjustUserLinhThachAtomic,
+  adjustUserRedGoldCrystalsAtomic,
+  adjustInventoryQtyAtomic,
+} from '../utils/atomicLedger.js';
 import {
   PET_BOND_INTERACT_DAILY_MAX,
   PET_BOND_INTERACT_POINTS,
@@ -85,6 +89,10 @@ const memBondStore = {
   chatHistory: new Map(), // `${userId}:${petId}` -> [{ role, content, mode, created_at }]
 };
 
+export function __setSupabaseMockForPetBond(mockClient) {
+  supabase = mockClient === undefined ? _supabase : mockClient;
+}
+
 export function __resetPetBondTestStore(seedUsers = null) {
   supabase = seedUsers !== null ? null : _supabase;
   memBondStore.users.clear();
@@ -116,6 +124,8 @@ export function __resetPetBondTestStore(seedUsers = null) {
         star: Number(p.star || 1),
         is_active: p.is_active !== false && idx === 0 ? true : Boolean(p.is_active),
         is_evolved: Boolean(p.is_evolved),
+        is_hon_nguyen: Boolean(p.is_hon_nguyen),
+        hon_nguyen_at: p.hon_nguyen_at || null,
         status: p.status || 'ready',
         affection_points: Number(p.affection_points || 0),
         affection_tier: Number(p.affection_tier || 0),
@@ -370,9 +380,26 @@ export async function maybeUnlockBondFrameForPet({ userId, user, pet }) {
   };
 }
 
+export const PET_INTERACT_COMPANION_LT_TIERS = Object.freeze([
+  { minTier: 10, maxTier: 10, min: 1000, max: 1600 },
+  { minTier: 8, maxTier: 9, min: 750, max: 1250 },
+  { minTier: 6, maxTier: 7, min: 500, max: 900 },
+  { minTier: 4, maxTier: 5, min: 300, max: 600 },
+]);
+
+export function getPetInteractCompanionLtRange(tier = 0) {
+  const t = Math.max(0, Math.floor(Number(tier) || 0));
+  if (t >= 10) return { min: 1000, max: 1600 };
+  if (t >= 8) return { min: 750, max: 1250 };
+  if (t >= 6) return { min: 500, max: 900 };
+  if (t >= 4) return { min: 300, max: 600 };
+  return { min: 0, max: 0 };
+}
+
 /**
  * Quay thưởng Quà Đồng Hành từ Linh Thú (khi Thu hoạch Nông Trại / Lần tương tác đầu ngày).
- * - Tier 4+: 100-400 LT (Farm harvest 25%, first daily interact 100%)
+ * - First daily /pet interact (Tier 4+): Bond 4–5 (300–600 LT), 6–7 (500–900 LT), 8–9 (750–1.250 LT), 10 (1.000–1.600 LT)
+ * - Secondary /farm harvest gift (25%): giữ nguyên 150–400 LT (hoặc cấu hình runtime)
  * - Tier 6+: 5-12% cơ hội nhận 1-2 Tinh Thạch Hồng Kim
  * - Tier 6+: 2-5% cơ hội nhận 1 Đá Khắc Ấn Tuyệt Đối (Bậc 6: 2% -> Bậc 8: 3.5% -> Bậc 10: 5%)
  * - Tier 8+: 1.5-4% cơ hội nhận 1 Mảnh Linh Hoa Hỗn Độn
@@ -398,9 +425,17 @@ export async function rollPetCompanionReward({
     return null;
   }
 
-  const ltMin = Number(cfg.companionLtMin ?? 100);
-  const ltMax = Math.max(ltMin, Number(cfg.companionLtMax ?? 400));
-  let ltGained = randomInt(ltMin, ltMax, rng);
+  let ltMin;
+  let ltMax;
+  if (context === 'farm_harvest') {
+    ltMin = Number(cfg.companionLtMin ?? 150);
+    ltMax = Math.max(ltMin, Number(cfg.companionLtMax ?? 400));
+  } else {
+    const tierRange = getPetInteractCompanionLtRange(bondState.tier);
+    ltMin = tierRange.min;
+    ltMax = tierRange.max;
+  }
+  let ltGained = ltMax > 0 ? randomInt(ltMin, ltMax, rng) : 0;
   let ttGained = 0;
   let absStoneGained = 0;
   let chaosShardGained = 0;
@@ -437,9 +472,13 @@ export async function rollPetCompanionReward({
     }
   }
   if (ttGained > 0 && userRow) {
-    await persistUserPatch(cleanId, userRow, {
-      red_gold_crystals: Number(userRow.red_gold_crystals || 0) + ttGained,
-    });
+    if (supabase) {
+      const ttRes = await adjustUserRedGoldCrystalsAtomic(cleanId, ttGained, { client: supabase });
+      if (!ttRes.ok) throw new Error(`Adjust user TT failed: ${ttRes.error || 'UNKNOWN'}`);
+      if (ttRes.newBalance !== null) userRow.red_gold_crystals = ttRes.newBalance;
+    } else {
+      userRow.red_gold_crystals = Number(userRow.red_gold_crystals || 0) + ttGained;
+    }
   }
   if (absStoneGained > 0) {
     await grantInventoryItem(cleanId, 'enchant_stone_absolute', absStoneGained, 'consumable');
@@ -487,11 +526,16 @@ export function buildHubResponsePayload({
   const todayVn = getVnDateKey(now);
   const bond = computeBondTierState(pet);
   const buffs = computeRuntimeBondBuffs(bond.tier, pet);
-  const fbCfg = getRuntimeConfig('farm_bond');
-  const ltMin = Number(fbCfg.companionLtMin ?? 100);
-  const ltMax = Math.max(ltMin, Number(fbCfg.companionLtMax ?? 400));
+  const interactLtRange = getPetInteractCompanionLtRange(bond.tier);
+  const ltMin = interactLtRange.min;
+  const ltMax = interactLtRange.max;
   const meta = PET_BY_TYPE[pet.pet_type] || {};
-  const petIcon = petEmoji(pet.pet_type, em('su_pet_paw'), Boolean(pet.is_evolved));
+  const petIsHonNguyen = Boolean(pet.is_hon_nguyen || pet.hon_nguyen_at);
+  const petIcon = petEmoji(pet.pet_type, em('su_pet_paw'), {
+    isEvolved: Boolean(pet.is_evolved),
+    isHonNguyen: petIsHonNguyen,
+  });
+  const hnPortraitUrl = petIsHonNguyen ? getHonNguyenPortraitUrl(pet.pet_type) : null;
   const tierEm = getTierEmote(bond.tier, bond.maxTier);
   const bar = buildBondProgressBar(bond.progressRatio, 10);
 
@@ -531,7 +575,7 @@ export function buildHubResponsePayload({
     : `${em('bond_auto_farm', em('farm_harvest'))} **Tự Chăm & Thu Hoạch Farm:** *Mở khóa ở Bậc 5*`;
 
   const giftDropLine = buffs.companionLtUnlock
-    ? `${em('bond_gift_box', em('su_gift'))} **Quà Đồng Hành:** Đang bật *(${ltMin}–${ltMax} LT${buffs.companionTtChancePct > 0 ? ` • ${buffs.companionTtChancePct}% TT` : ''}${buffs.companionAbsStoneChancePct > 0 ? ` • ${buffs.companionAbsStoneChancePct}% Đá Khắc Ấn Tuyệt Đối` : ''}${buffs.companionChaosChancePct > 0 ? ` • ${buffs.companionChaosChancePct}% Mảnh Hỗn Độn` : ''}${buffs.companionEvoChancePct > 0 ? ` • ${buffs.companionEvoChancePct}% Hồng Mông` : ''})*`
+    ? `${em('bond_gift_box', em('su_gift'))} **Quà Đồng Hành:** Đang bật *(${ltMin.toLocaleString('vi-VN')}–${ltMax.toLocaleString('vi-VN')} LT${buffs.companionTtChancePct > 0 ? ` • ${buffs.companionTtChancePct}% TT` : ''}${buffs.companionAbsStoneChancePct > 0 ? ` • ${buffs.companionAbsStoneChancePct}% Đá Khắc Ấn Tuyệt Đối` : ''}${buffs.companionChaosChancePct > 0 ? ` • ${buffs.companionChaosChancePct}% Mảnh Hỗn Độn` : ''}${buffs.companionEvoChancePct > 0 ? ` • ${buffs.companionEvoChancePct}% Hồng Mông` : ''})*`
     : `${em('bond_gift_box', em('su_gift'))} **Quà Đồng Hành:** *Mở khóa từ Bậc 4*`;
 
   let frameLine = '';
@@ -607,6 +651,8 @@ export function buildHubResponsePayload({
       level: Number(pet.level || 1),
       star: Number(pet.star || 1),
       is_evolved: Boolean(pet.is_evolved),
+      is_hon_nguyen: petIsHonNguyen,
+      hon_nguyen_icon_url: hnPortraitUrl,
       status: pet.status || 'ready',
       archetype: archKey,
       archetype_label: archLabel,
@@ -656,6 +702,7 @@ export function buildHubResponsePayload({
     title: `${tierEm} LINH THÚ TÂM GIAO — ${(pet.pet_name || 'Linh Thú').toUpperCase()}`,
     description,
     message: description,
+    ...(hnPortraitUrl ? { thumbnail_url: hnPortraitUrl, author_icon_url: hnPortraitUrl } : {}),
     color: bond.tier >= bond.maxTier ? '#f59e0b' : (bond.tier >= 5 ? '#ec4899' : '#38bdf8'),
     quanli: {
       discontent: resolveEffectiveDiscontent(qState?.rawDiscontent ?? pet.discontent ?? 0, pet, user?.level || 1).effectiveDiscontent,
@@ -928,11 +975,30 @@ export async function giftToPet(userId, rawGiftItemId, rawQuantity = 1, opts = {
     };
 
     const giftInvCat = (gift.item_id.startsWith('pill_') || gift.item_id === 'pet_bond_card') ? 'consumable' : 'material';
+    let ttDeducted = false;
     // Trừ vật phẩm/tiền tệ tương ứng; nếu ghi Thiện Cảm thất bại sẽ hoàn lại ngay lập tức
     if (gift.storage === 'user_farm_essence') {
       await persistUserPatch(cleanId, user, { farm_essence: Math.max(0, ownedQty - actualQty) });
     } else if (gift.storage === 'user_tt') {
-      await persistUserPatch(cleanId, user, { red_gold_crystals: Math.max(0, ownedQty - actualQty) });
+      if (supabase) {
+        const ttRes = await adjustUserRedGoldCrystalsAtomic(cleanId, -actualQty, { client: supabase });
+        if (!ttRes.ok) {
+          if (ttRes.error === 'INSUFFICIENT_CRYSTALS') {
+            return {
+              success: false,
+              status: 200,
+              error: 'INSUFFICIENT_ITEM',
+              message: `${uiEm('ui_cross')} Bạn hiện có **${Number(ttRes.newBalance ?? 0).toLocaleString('vi-VN')}× ${gift.name}**, không đủ **${actualQty}×** để tặng!`,
+            };
+          }
+          throw new Error(`Adjust user TT failed: ${ttRes.error || 'UNKNOWN'}`);
+        }
+        ttDeducted = true;
+        if (ttRes.newBalance !== null) user.red_gold_crystals = ttRes.newBalance;
+      } else {
+        user.red_gold_crystals = Math.max(0, ownedQty - actualQty);
+        ttDeducted = true;
+      }
     } else {
       await grantInventoryItem(cleanId, gift.item_id, -actualQty, giftInvCat);
       inventory[gift.item_id] = Math.max(0, ownedQty - actualQty);
@@ -945,7 +1011,13 @@ export async function giftToPet(userId, rawGiftItemId, rawQuantity = 1, opts = {
       if (gift.storage === 'user_farm_essence') {
         await persistUserPatch(cleanId, user, { farm_essence: ownedQty }).catch(() => {});
       } else if (gift.storage === 'user_tt') {
-        await persistUserPatch(cleanId, user, { red_gold_crystals: ownedQty }).catch(() => {});
+        if (ttDeducted) {
+          if (supabase) {
+            await adjustUserRedGoldCrystalsAtomic(cleanId, actualQty, { client: supabase }).catch(() => {});
+          } else {
+            user.red_gold_crystals = ownedQty;
+          }
+        }
       } else {
         await grantInventoryItem(cleanId, gift.item_id, actualQty, giftInvCat).catch(() => {});
         inventory[gift.item_id] = ownedQty;
@@ -1085,7 +1157,7 @@ export async function getActivePetBondBuffs(userId) {
   } else {
     const { data } = await supabase
       .from('user_pets')
-      .select('pet_id, pet_type, pet_name, is_evolved, affection_points, affection_tier, is_active')
+      .select('pet_id, pet_type, pet_name, is_evolved, is_hon_nguyen, hon_nguyen_at, affection_points, affection_tier, is_active')
       .eq('user_id', cleanId)
       .order('is_active', { ascending: false })
       .order('pet_id', { ascending: true })

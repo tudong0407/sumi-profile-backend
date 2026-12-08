@@ -210,7 +210,7 @@ export function buildCommandsCatalog() {
       name: '/updates',
       group: 'Cơ Bản & Hồ Sơ',
       usage: '/updates',
-      description: 'Xem nhật ký cập nhật các phiên bản SuMi Family (mới nhất v2.4 — Đại Cải Tổ 65 Role Quyền Năng, 5 Role Chí Tôn & Chiết Hạn 2:1 • +2.000 LT), lật từng trang chi tiết tính năng, chọn lại lịch sử từ v1.1 đến v2.4 và bấm nhận Quà Cập Nhật.',
+      description: 'Xem nhật ký cập nhật các phiên bản SuMi Family (mới nhất v2.5 — Hoàn Thiện Kinh Tế, QoL Câu Cá, Sức Chứa /quanli & Hồn Nguyên • +2.000 LT), lật từng trang chi tiết tính năng, chọn lại lịch sử từ v1.1 đến v2.5 và bấm nhận Quà Cập Nhật.',
       guide: '/guides/#changelogs',
       kpi: {
         cooldown: 'Không khóa',
@@ -220,10 +220,10 @@ export function buildCommandsCatalog() {
       },
       params: [],
       components: [
-        { label: 'Xác Nhận Đã Đọc & Nhận Quà v2.4', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Nhận quà cập nhật v2.4 (+2.000 LT) và mở khóa cổng Update Ack Gate cho toàn bộ lệnh gameplay.' },
-        { label: 'Trang 1/2 / Trang 2/2', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển trang trong bản cập nhật v2.4 chia 2 phần.' },
+        { label: 'Xác Nhận Đã Đọc & Nhận Quà v2.5', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Nhận quà cập nhật v2.5 (+2.000 LT) và mở khóa cổng Update Ack Gate cho toàn bộ lệnh gameplay.' },
+        { label: 'Trang 1/2 / Trang 2/2', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển trang trong bản cập nhật v2.5 chia 2 phần.' },
         { label: 'Mở Web Wiki SuMi', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở nhanh https://wiki.thodong.com/ trên trình duyệt.' },
-        { label: 'Xem lại lịch sử các phiên bản (v2.4 .. v1.1)...', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chọn xem lại nhật ký các phiên bản từ v1.1 đến v2.4.' },
+        { label: 'Xem lại lịch sử các phiên bản (v2.5 .. v1.1)...', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chọn xem lại nhật ký các phiên bản từ v1.1 đến v2.5.' },
       ],
       modals_storage: {
         modal_inputs: [],
@@ -231,7 +231,7 @@ export function buildCommandsCatalog() {
         ram_cache: 'CAS trên users.last_seen_update_version chống nhận quà đúp',
       },
       pitfalls: [
-        'Khi ra bản mới (v2.4), các lệnh gameplay sẽ hiện nút Xác Nhận Đã Đọc & Nhận Quà v2.4 trước 1 lần để đảm bảo bạn không bỏ lỡ phần thưởng.',
+        'Khi ra bản mới (v2.5), các lệnh gameplay sẽ hiện nút Xác Nhận Đã Đọc & Nhận Quà v2.5 trước 1 lần để đảm bảo bạn không bỏ lỡ phần thưởng.',
       ],
       related: ['wiki', 'profile', 'daily', 'tournament'],
       quick_steps: [
@@ -664,7 +664,7 @@ export function buildCommandsCatalog() {
       name: '/tienhoa',
       group: 'Linh Thú & Trang Bị',
       usage: '/tienhoa [che_do] [linh_thu] [muc_phi]',
-      description: 'Điện Tiến Hóa Chân Thần, Hồn Nguyên & Dung Luyện Độc Nhất 5 tab tiếng Việt: (1) Tiến Hóa Pet (Lv.40 & 8 Sao + 2 Hồng Mông Tinh), (2) Vũ Khí Chân Thần, (3) Đột Phá Hồn Nguyên (31 Pet), (4) Xưởng Rèn Đá, (5) Dung Luyện Độc Nhất (20 phôi Thần Thoại thường trộn tự do + 25.000 LT, hồi chiêu 7 ngày hoặc Thẻ Tẩy Trần Dung Luyện).',
+      description: 'Điện Tiến Hóa Chân Thần, Hồn Nguyên & Dung Luyện Độc Nhất 5 tab tiếng Việt: (1) Tiến Hóa Pet (Lv.40 & 8 Sao + 2 Hồng Mông Tinh), (2) 35 Vũ Khí & 25 Bảo Ngọc Chân Thần (2 Binh Tinh + 1 phôi Thần Thoại thường + 6.000 LT), (3) Đột Phá Hồn Nguyên (41 Pet — gồm 5 Thú Nhân Nữ & 5 Nữ Tinh Linh Duy Trì), (4) Xưởng Rèn Đá, (5) Dung Luyện Độc Nhất (20 phôi Thần Thoại thường + 25.000 LT, hồi chiêu 7 ngày).',
       guide: '/guides/#tienhoa',
       kpi: {
         cooldown: 'Tiến Hóa: Không khóa; Dung Luyện Độc Nhất: Hồi chiêu 7 ngày (xóa bằng Thẻ Tẩy Trần Dung Luyện)',
@@ -1223,7 +1223,7 @@ export function buildCommandsCatalog() {
         cooldown: 'Hạn chọn thẻ 90 giây/ải (quá giờ Đội Trưởng sang ải tự chọn Thẻ #1; >= 5 ải liên tiếp auto-pick đóng băng thưởng cá nhân)',
         daily_limit: '2 lượt / ngày / người (hỗ trợ thêm lượt qua Thẻ Reset Đấu Trường Lv.25+, tối đa 1/ngày & 2/tuần)',
         cost_tax: 'Miễn phí (trần cứng 15.000 LT/người/lượt sau mọi buff; 100% cô lập khỏi túi đồ thật)',
-        requirement: 'Đã xác nhận /updates v2.4',
+        requirement: 'Đã xác nhận /updates v2.5',
       },
       params: [],
       components: [
@@ -1338,7 +1338,7 @@ export function buildCommandsCatalog() {
       name: '/quanli',
       group: 'Kinh Tế & Phố /quanli',
       usage: '/quanli',
-      description: 'Trung tâm Phố Thương Nghiệp Tiên Giới 100% tiếng Việt: mở tới 4 ô trong 12 Quán theo 4 Mùa (7 ngày/mùa), menu 13 thao tác Phố / Bảo Dưỡng / Tiếp Tế Tiên Ngư / Ví Bé, « Ca Trực Vàng Chủ Quán » (6 ca/ngày: Đứng Bếp, Tiếp Đón VIP, Quảng Bá Lễ Hội), nâng cấp 3 trục E/R/C (18.000 LT/trục = 54.000 LT/quán), Bảo Dưỡng 5 bậc, Tiếp Tế 24h (kèm Hộp Tiên Ngư /cauca), Xếp Nhân Viên, Sổ Khách Quý và Trạng Thái Tạm Dừng tự động khi Nghỉ Phép / đang /explorer / Trọng Thương.',
+      description: 'Trung tâm Phố Thương Nghiệp Tiên Giới: mở tới 4 ô trong 12 Quán theo 4 Mùa (7 ngày/mùa), Ca Trực Vàng 6 ca/ngày, nâng 3 trục E/R/C (Trục Sức Chứa C PA A: giảm hao mòn 25%→15%/ngày, bỏ phí sửa/đổi theo C, +8% Tip & +0.35% VIP, +10% EXP/Bond Pet phụ, +0.35 điểm Hạng), Tiếp Tế 24h, Ví Bé 10p và Trạng Thái Tạm Dừng.',
       guide: '/quanli/',
       kpi: {
         cooldown: 'Tích lũy offline UTC+7; Ca Trực Vàng hồi chiêu 30 phút/ca',
@@ -1566,7 +1566,7 @@ export function buildCommandsCatalog() {
       name: '/exchange',
       group: 'Kinh Tế & Phố /quanli',
       usage: '/exchange [hanh_dong] [ma_qua] [so_luong]',
-      description: 'Quy đổi Linh Quả thu hoạch từ /farm qua 8 gói quà (Túi 500 LT, Đá Khắc Ấn, Tinh Thạch Sao, Thẻ Reset Tháp, 3 loại Vé Gacha, Mở Khóa Ô Canh Tác #5 -> #8 giá 300 Linh Quả/ô) và mở nhánh Quầy Thu Mua Cá Nuôi (/exchange fish) tiêu thụ cá con Hồ Nuôi Cá Linh Ngư Trì (cá Ánh Kim nhân 1.5x giá bán).',
+      description: 'Quy đổi Linh Quả /farm qua 11 gói quà (Túi phẳng 500 LT, 3 mồi câu cá đặc biệt Ngũ Sắc 8 / Đan Hương 12 / Huyết Long 25 Linh Quả chung trần 2/ngày, Đá Khắc Ấn, Tinh Thạch Sao, Thẻ Reset Tháp, 3 Vé Gacha, Mở Ô #5–#8) và Quầy Thu Mua Cá Nuôi (/exchange fish, cá Ánh Kim 1.5x).',
       guide: '/guides/#economy',
       kpi: {
         cooldown: 'Không khóa',
@@ -1845,7 +1845,7 @@ export function buildCommandsCatalog() {
       name: '/cauca',
       group: 'Nông Trại & Thám Hiểm',
       usage: '/cauca',
-      description: 'Tiên Hồ Thùy Điếu (/cauca): chinh phục 7 Ngư Trường theo Cảnh Giới (Lv.1-100), sưu tầm Ngư Phổ 40 loài (28 loài Ngư Trường + 12 Đặc Sản 4 Mùa đồng bộ /quanli), nâng 6 bậc Cần Câu & 4 loại Mồi, đọc phao 2 bước chiến thuật, Đặt Ngư Lung 6h, Quyết Đấu 6 Thủy Quái Hải Vương (0.6% Thẻ Tẩy Trần Dung Luyện & viền Hải Vương Thùy Điếu), bán Chợ Cá (trần cứng 1.200 LT/ngày), nấu 5 món Tiên Trù, trưng Bể Thủy Cung 6 ô (+6% EXP • +6% Luck • +6% Quán Hải Sản, 0% PvP) và vận hành Hồ Nuôi Cá Linh Ngư Trì 8 Ô (1.000 - 12.000 LT/ngày qua /exchange fish).',
+      description: 'Tiên Hồ Thùy Điếu (/cauca): 7 Ngư Trường, Ngư Phổ 40 loài cá, 6 bậc Cần Câu & 4 Mồi (ghim mồi 0 viên tự đổi Linh Quả bảo vệ Ngư Phù & không tụt mồi thường), 2 Ngư Lung 6h, 6 Hải Vương, Chợ Cá (1.200 LT/ngày), 5 món Tiên Trù, Bể Thủy Cung 6 ô (+6%, 0% PvP) và Linh Ngư Trì 8 Ô.',
       guide: '/cauca/',
       kpi: {
         cooldown: 'Phiên quăng cần: cast_nonce TTL 60 giây; Ngư Lung: 6 giờ/mẻ; Cho ăn Hồ Nuôi: +24h/túi (tối đa 72h/ô)',
@@ -2545,6 +2545,93 @@ export function buildCommandsCatalog() {
       ],
     },
 
+    {
+      id: 'quaytran',
+      name: '/quaytran',
+      group: 'Linh Thú & Trang Bị',
+      usage: '/quaytran',
+      description: 'Đài Quay Trấn Bể Mở (120 Trấn Bảo Cứu Cực công khai cho 40 Kemonomimi / Nữ Tinh Linh): chọn Pet Tâm Nguyện, đổi Vé Cầu Trấn (2 TT = 15 Vé hoặc 116 LT/Vé), quay 1x/10x (0.0065% miễn Luck, Hard Pity 9.580, bảo hiểm cận trần 8.500–9.580 bảo lưu Ấn Định Mệnh), tự Tinh Luyện R1–R5 theo trọng số 4:1:0 và Thức Tỉnh Trấn Dạng 2/3.',
+      guide: '/guides/#tienhoa',
+      kpi: {
+        cooldown: 'Không khóa (khóa toàn cục theo User Mutex chống gửi trùng)',
+        daily_limit: 'Không giới hạn lượt quay (tự dừng & hoàn trả khi Pet Tâm Nguyện đạt 3/3 R5 MAX)',
+        cost_tax: '1x: 1 Vé (116 LT) • 10x: 9 Vé (1.044 LT) • Đổi 2 TT = 15 Vé • Thức Tỉnh Dạng 2: 20 TT • Dạng 3: 40 TT',
+        requirement: 'Đã xác nhận /updates v2.5 và chọn 1 trong 40 Pet Tâm Nguyện công khai',
+      },
+      params: [],
+      components: [
+        'Chọn Pet Tâm Nguyện (Modal nhập mã Pet công khai)',
+        'Quay 1x (1 Vé / 116 LT)',
+        'Quay 10x (9 Vé / 1.044 LT)',
+        'Đổi 2 TT -> 15 Vé',
+        'Mua 15 Vé (1.740 LT)',
+        'Thức Tỉnh Trấn Dạng 2/3 (Modal nhập item_id)',
+        'Làm Mới Đài',
+      ],
+      modals_storage: {
+        modal_inputs: [
+          { field: 'Mã Pet Tâm Nguyện (pet_type)', format: '1 trong 40 Pet công khai (vd: kim_si_dai_bang_co)', desc: 'Khóa hướng rơi Cứu Cực vào bộ 3 món của Pet mục tiêu.' },
+          { field: 'Mã Trấn Bảo cần Thức Tỉnh (item_id)', format: 'sig_weapon_* / sig_gem_* / sig_soul_*', desc: 'Nâng Trấn từ Dạng 1 -> Dạng 2 (20 TT, Pet Chân Thần+) hoặc Dạng 3 (40 TT, Pet Hồn Nguyên).' },
+        ],
+        db_tables: ['public.users', 'public.user_pet_items', 'public.pet_items'],
+        ram_cache: 'Chặn trước khi quay khi 3/3 R5 MAX (0 mất Vé/LT/TT) • ACID RPC rpc_claim_signature_drop',
+      },
+      pitfalls: [
+        'Tỉ lệ Cứu Cực 0.0065% tuyệt đối miễn nhiễm mọi buff Luck; Hard Pity 9.580 lượt.',
+        'Đeo Trấn cho Pet khác chủ vẫn giữ 100% chỉ số & HAX Dạng 1 (trần Xuyên 52%/46%); chỉ khóa Dạng 2/3 & Thần Kỹ Sáng Thế cho chính chủ.',
+        'Tử trận tại /explorer sẽ tự trả Trấn Bảo về túi giống Pháp Bảo Độc Nhất (0% rơi ra bản đồ).',
+      ],
+      related: ['tienhoa', 'inv', 'info', 'phaptuong'],
+      quick_steps: [
+        'Gõ /quaytran rồi bấm Chọn Pet Tâm Nguyện (1 trong 40 Pet công khai).',
+        'Đổi 2 TT lấy 15 Vé hoặc dùng thẳng LT để bấm Quay 1x / Quay 10x.',
+        'Khi sở hữu Trấn và Pet chủ đạt Chân Thần/Hồn Nguyên, bấm Thức Tỉnh Dạng 2/3.',
+      ],
+    },
+    {
+      id: 'phaptuong',
+      name: '/phaptuong',
+      group: 'Linh Thú & Trang Bị',
+      usage: '/phaptuong',
+      description: 'Điện Pháp Tướng Thức Tỉnh, 7 Bậc Linh Nguyên & Thăng Hoa Thái Sơ (300% -> 400% MAX): tích lũy Linh Nguyên hàng ngày từ Ví Pet (yêu cầu 0% Khó Chịu & giữ ví >= 10 phút), tinh luyện vượt bậc 5:1 / 25:1 (khóa cứng Hồn Nguyên), thức tỉnh 1/3 nhánh nguyên tố (100% -> 200%) và Thăng Hoa Thái Sơ hợp nhất đủ 3/3 nhánh.',
+      guide: '/guides/#tienhoa',
+      kpi: {
+        cooldown: 'Tích lũy Ví Pet: 1 lần/ngày (chốt sổ UTC+7, giữ ví >= 10 phút)',
+        daily_limit: '1 lần tích Linh Nguyên/ngày • Không giới hạn tinh luyện & cường hóa',
+        cost_tax: 'Tinh luyện 5:1 (+1 bậc) / 25:1 (+2 bậc) • Thức Tỉnh & Cường Hóa dùng Linh Nguyên + Đá + TT theo bậc Pet',
+        requirement: 'Đã xác nhận /updates v2.5; Ví Pet 0% Khó Chịu & giữ >= 10 phút khi tích Linh Nguyên',
+      },
+      params: [],
+      components: [
+        'Tích Lũy Linh Nguyên (Ví Pet)',
+        'Tinh Luyện Linh Nguyên (5:1 / 25:1)',
+        'Thức Tỉnh Pháp Tướng (b1 / b2 / b3)',
+        'Cường Hóa (+10%)',
+        'Thăng Hoa Thái Sơ (3/3 Nhánh)',
+        'Làm Mới',
+      ],
+      modals_storage: {
+        modal_inputs: [
+          { field: 'Bậc nguồn / Bậc đích / Số lượng', format: 'pham | linh | tien | than_thoai | doc_nhat | chan_than', desc: 'Tinh luyện vượt +1 bậc (5:1) hoặc +2 bậc (25:1); khóa cứng không ghép được Hồn Nguyên.' },
+          { field: 'ID Linh Thú & Nhánh Pháp Tướng', format: 'pet_id số nguyên & b1 / b2 / b3', desc: 'Khóa vĩnh viễn nhánh Pháp Tướng khi thức tỉnh (tới khi Thăng Hoa Thái Sơ hợp nhất cả 3 nhánh).' },
+          { field: 'Danh sách ID Pet phôi Thái Sơ', format: 'Các pet_id cách nhau bằng dấu phẩy (vd: 4812,4815)', desc: 'Bảo vệ tuyệt đối Pet 1-of-1 Độc Nhất/Chân Thần/Hồn Nguyên & hoàn 100% Ví Pet 0% thuế.' },
+        ],
+        db_tables: ['public.user_pet_phap_tuong', 'public.user_linh_nguyen_ledger', 'public.user_inventory'],
+        ram_cache: 'Áp dụng đủ 4 chốt chống exploit (Ví >=10p, Chốt sổ UTC+7, Khóa Pet đang dùng, Bảo vệ 1-of-1)',
+      },
+      pitfalls: [
+        'Linh Nguyên Hồn Nguyên bị khóa cứng — chỉ tích trực tiếp từ Ví Pet của Linh Thú Hồn Nguyên, không thể ghép từ bậc thấp.',
+        'Đổi Pet chính sát giờ 23:59 không vượt được chốt sổ UTC+7; phải giữ số dư Ví Pet tối thiểu 10 phút trước khi tích lũy.',
+        'Nhánh Pháp Tướng khóa cố định sau khi thức tỉnh; lên Thái Sơ mới hợp nhất đủ cả 3/3 nhánh nguyên tố.',
+      ],
+      related: ['quanli', 'tienhoa', 'quaytran', 'pet'],
+      quick_steps: [
+        'Giữ Ví Pet >= 10 phút (0% Khó Chịu) rồi gõ /phaptuong bấm Tích Lũy Linh Nguyên.',
+        'Bấm Thức Tỉnh Pháp Tướng chọn pet_id và nhánh b1/b2/b3 rồi Cường Hóa lên 200%.',
+        'Khi đủ nguyên liệu và Pet phôi hợp lệ, bấm Thăng Hoa Thái Sơ lên 300%–400%.',
+      ],
+    },
+
     // =========================================================================
     // 9. TRỢ LÝ AI & TIỆN ÍCH (1)
     // =========================================================================
@@ -2586,7 +2673,7 @@ export function buildCommandsCatalog() {
   ];
 
   return {
-    version: '2.4',
+    version: '2.5',
     total: commands.length,
     commands,
   };

@@ -46,7 +46,7 @@ import {
 } from './services/battleEngine/battleLogStore.js';
 import { getImageCacheStats, renderFramePreviewBuffer, withCanvasRenderSlot } from './canvas/drawUtils.js';
 import { createCanvas } from '@napi-rs/canvas';
-import { uiEm } from './config/emojiHelper.js';
+import { em, uiEm, tierEmoji } from './config/emojiHelper.js';
 import {
   RUNTIME_CONFIG_SCHEMA,
   RUNTIME_CONFIG_PRESETS,
@@ -324,6 +324,22 @@ import {
   buySpecialShopItem,
   openMythicSelectorCard,
 } from './services/specialShopService.js';
+import {
+  getSignatureGachaHub,
+  setSignatureWishlistPet,
+  buySignatureTickets,
+  rollSignatureGacha,
+  awakenSignatureRelic,
+  getSignatureRelicCatalogSummary,
+} from './services/signatureRelicService.js';
+import {
+  getPhapTuongHub,
+  accrueLinhNguyenFromPetWallet,
+  synthesizeLinhNguyen,
+  awakenPhapTuong,
+  upgradePhapTuong,
+  ascendThaiSoPhapTuong,
+} from './services/phapTuongService.js';
 import {
   getQuanliHub,
   performQuanliAction,
@@ -4297,11 +4313,11 @@ app.post('/api/tienhoa/craft-crystal', requireBackendApiKey, requireUpdateAck, a
   }
 });
 
-// ==================== VER 2.0 TIẾN HÓA VŨ KHÍ & HỒN NGUYÊN & THÁP TẦNG 500 ====================
-app.post('/api/evolution/weapon', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+// ==================== VER 2.0 / 2.6 TIẾN HÓA VŨ KHÍ & BẢO NGỌC & HỒN NGUYÊN & THÁP TẦNG 500 ====================
+app.post(['/api/evolution/weapon', '/api/evolution/gem', '/api/evolution/equip'], requireBackendApiKey, requireUpdateAck, async (req, res) => {
   try {
     const body = req.body || {};
-    const itemRef = getCleanParam(body.itemId ?? body.weaponId ?? body.id);
+    const itemRef = getCleanParam(body.itemId ?? body.weaponId ?? body.gemId ?? body.id);
     const result = await evolveWeapon(body.userId, itemRef, {
       sacrificeItemId: getCleanParam(body.sacrificeItemId),
     });
@@ -4351,6 +4367,234 @@ app.post('/api/quest/tower500-claim', requireBackendApiKey, requireUpdateAck, as
   } catch (err) {
     console.error('[Server] /api/quest/tower500-claim error:', err);
     return res.status(500).json(normalizeEvolutionEndpointPayload({ success: false, error: 'TOWER500_CLAIM_FAILED', message: err.message }));
+  }
+});
+
+// =========================================================================
+// ĐÀI QUAY TRẤN & CỨU CỰC TRẤN BẢO 3 DẠNG (SuMi Ver 2.6 Expansion)
+// =========================================================================
+function sendBotGhostCompatibleJson(req, res, result, defaultTitle = {}) {
+  const safeRes = result && typeof result === 'object' ? result : { success: false, status: 500, message: 'Lỗi không xác định.' };
+  const isOk = Boolean(safeRes.success);
+  const enriched = {
+    ...safeRes,
+    update_required: String(safeRes.update_required || 'false'),
+    needs_update_ack: String(safeRes.needs_update_ack || 'false'),
+    title: safeRes.title || (isOk ? (defaultTitle.ok || `${em('su_realm_star')} THAO TÁC THÀNH CÔNG`) : (defaultTitle.err || `${uiEm('ui_warn')} THAO TÁC CHƯA THÀNH CÔNG`)),
+    description: safeRes.description || safeRes.message || '',
+    color: safeRes.color || (isOk ? (defaultTitle.okColor || '#f59e0b') : '#ef4444'),
+  };
+  const rawStatus = Number(safeRes.status || 200);
+  const isBg = String(req.query?.bg || '') === '1';
+  const httpStatus = isBg && rawStatus >= 400 && rawStatus < 500 ? 200 : rawStatus;
+  return res.status(httpStatus).json(enriched);
+}
+
+app.get('/api/signature-gacha/hub/:userId', requireUpdateAck, async (req, res) => {
+  try {
+    const result = await getSignatureGachaHub(req.params.userId);
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${tierEmoji('cuu_cuc')} ĐÀI QUAY TRẤN BỂ MỞ — CỨU CỰC TRẤN BẢO`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ MỞ ĐÀI QUAY TRẤN`,
+    });
+  } catch (err) {
+    console.error('[Server] /api/signature-gacha/hub error:', err);
+    return res.status(500).json({ success: false, error: 'SIGNATURE_HUB_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/signature-gacha/buy-tickets', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await buySignatureTickets(body.userId || body.user_id, {
+      method: body.method || body.currency || 'tt',
+      bundles: body.bundles ?? body.quantity,
+      tickets: body.tickets,
+    });
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${tierEmoji('cuu_cuc')} ĐỔI VÉ CẦU TRẤN THÀNH CÔNG`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ ĐỔI VÉ CẦU TRẤN`,
+      okColor: '#10b981',
+    });
+  } catch (err) {
+    console.error('[Server] /api/signature-gacha/buy-tickets error:', err);
+    return res.status(500).json({ success: false, error: 'SIGNATURE_BUY_TICKETS_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/signature-gacha/wishlist', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await setSignatureWishlistPet(body.userId || body.user_id, {
+      petType: body.petType ?? body.pet_type ?? body.wishlistPet ?? body.wishlist_pet,
+    });
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${tierEmoji('cuu_cuc')} ĐÃ CẬP NHẬT PET TÂM NGUYỆN`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ CHỌN PET TÂM NGUYỆN`,
+      okColor: '#10b981',
+    });
+  } catch (err) {
+    console.error('[Server] /api/signature-gacha/wishlist error:', err);
+    return res.status(500).json({ success: false, error: 'SIGNATURE_WISHLIST_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/signature-gacha/roll', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await rollSignatureGacha(body.userId || body.user_id, {
+      count: body.count ?? 1,
+      payWith: body.payWith || body.payment || 'auto',
+      wishlistPet: body.wishlistPet ?? body.wishlist_pet ?? body.petType ?? body.pet_type,
+    });
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${tierEmoji('cuu_cuc')} KẾT QUẢ ĐÀI QUAY TRẤN`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ QUAY ĐÀI QUAY TRẤN`,
+      okColor: '#10b981',
+    });
+  } catch (err) {
+    console.error('[Server] /api/signature-gacha/roll error:', err);
+    return res.status(500).json({ success: false, error: 'SIGNATURE_ROLL_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/signature-relic/awaken', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await awakenSignatureRelic(body.userId || body.user_id, {
+      itemId: body.itemId || body.item_id,
+    });
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${tierEmoji('cuu_cuc')} THỨC TỈNH TRẤN BẢO THÀNH CÔNG`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ THỨC TỈNH TRẤN BẢO`,
+      okColor: '#10b981',
+    });
+  } catch (err) {
+    console.error('[Server] /api/signature-relic/awaken error:', err);
+    return res.status(500).json({ success: false, error: 'SIGNATURE_AWAKEN_FAILED', message: err.message });
+  }
+});
+
+app.get('/api/signature-relic/catalog', async (req, res) => {
+  try {
+    const result = getSignatureRelicCatalogSummary({
+      ownerPetId: getCleanParam(req.query.ownerPetId || req.query.pet_type),
+      slot: getCleanParam(req.query.slot),
+    });
+    return res.status(200).json(result);
+  } catch (err) {
+    console.error('[Server] /api/signature-relic/catalog error:', err);
+    return res.status(500).json({ success: false, error: 'SIGNATURE_CATALOG_FAILED', message: err.message });
+  }
+});
+
+// =========================================================================
+// PHÁP TƯỚNG THỨC TỈNH, LINH NGUYÊN & THÁI SƠ PHÁP TƯỚNG (SuMi Ver 2.5/2.6)
+// =========================================================================
+app.get('/api/phap-tuong/hub/:userId', requireUpdateAck, async (req, res) => {
+  try {
+    const result = await getPhapTuongHub(req.params.userId);
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('su_realm_star')} PHÁP TƯỚNG THỨC TỈNH & LINH NGUYÊN`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ MỞ BẢNG PHÁP TƯỚNG`,
+    });
+  } catch (err) {
+    console.error('[Server] /api/phap-tuong/hub error:', err);
+    return res.status(500).json({ success: false, error: 'PHAP_TUONG_HUB_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/phap-tuong/accrue', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await accrueLinhNguyenFromPetWallet(body.userId || body.user_id, {
+      petId: body.petId ?? body.pet_id,
+      amount: body.amount,
+    });
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('su_realm_star')} TÍCH LŨY LINH NGUYÊN THÀNH CÔNG`,
+      err: `${uiEm('ui_warn')} CHƯA ĐỦ ĐIỀU KIỆN TÍCH LŨY LINH NGUYÊN`,
+      okColor: '#10b981',
+    });
+  } catch (err) {
+    console.error('[Server] /api/phap-tuong/accrue error:', err);
+    return res.status(500).json({ success: false, error: 'PHAP_TUONG_ACCRUE_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/phap-tuong/synthesize', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await synthesizeLinhNguyen(body.userId || body.user_id, {
+      sourceItemId: body.sourceItemId || body.sourceTier || body.from,
+      targetItemId: body.targetItemId || body.targetTier || body.to,
+      quantity: body.quantity ?? 1,
+    });
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('su_realm_star')} TINH LUYỆN LINH NGUYÊN THÀNH CÔNG`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ TINH LUYỆN LINH NGUYÊN`,
+      okColor: '#10b981',
+    });
+  } catch (err) {
+    console.error('[Server] /api/phap-tuong/synthesize error:', err);
+    return res.status(500).json({ success: false, error: 'PHAP_TUONG_SYNTHESIZE_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/phap-tuong/awaken', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await awakenPhapTuong(body.userId || body.user_id, {
+      petId: body.petId ?? body.pet_id,
+      branchKey: body.branchKey || body.branch_key,
+    });
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('su_realm_star')} THỨC TỈNH PHÁP TƯỚNG THÀNH CÔNG`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ THỨC TỈNH PHÁP TƯỚNG`,
+      okColor: '#10b981',
+    });
+  } catch (err) {
+    console.error('[Server] /api/phap-tuong/awaken error:', err);
+    return res.status(500).json({ success: false, error: 'PHAP_TUONG_AWAKEN_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/phap-tuong/upgrade', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await upgradePhapTuong(body.userId || body.user_id, {
+      petId: body.petId ?? body.pet_id,
+    });
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('su_realm_star')} CƯỜNG HÓA PHÁP TƯỚNG THÀNH CÔNG`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ CƯỜNG HÓA PHÁP TƯỚNG`,
+      okColor: '#10b981',
+    });
+  } catch (err) {
+    console.error('[Server] /api/phap-tuong/upgrade error:', err);
+    return res.status(500).json({ success: false, error: 'PHAP_TUONG_UPGRADE_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/phap-tuong/ascend-thai-so', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const rawFodder = body.fodderPetIds ?? body.fodder_pet_ids ?? [];
+    const fodderPetIds = typeof rawFodder === 'string'
+      ? rawFodder.split(/[,;\s]+/).map((s) => s.trim()).filter(Boolean)
+      : (Array.isArray(rawFodder) ? rawFodder : []);
+    const result = await ascendThaiSoPhapTuong(body.userId || body.user_id, {
+      petId: body.petId ?? body.pet_id,
+      fodderPetIds,
+    });
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('su_realm_star')} THĂNG HOA THÁI SƠ PHÁP TƯỚNG`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ THĂNG HOA THÁI SƠ`,
+      okColor: '#10b981',
+    });
+  } catch (err) {
+    console.error('[Server] /api/phap-tuong/ascend-thai-so error:', err);
+    return res.status(500).json({ success: false, error: 'PHAP_TUONG_ASCEND_THAI_SO_FAILED', message: err.message });
   }
 });
 
@@ -5120,6 +5364,56 @@ app.post('/api/admin/self-update', async (req, res) => {
     scheduleExit: !process.env.RENDER,
   });
   return res.status(result.ok ? 200 : 500).json(result);
+});
+
+app.post('/api/admin/migrate-local-db', async (req, res) => {
+  const token = req.headers['x-sync-key'] || req.headers['x-api-key'] || '';
+  if (!verifySyncToken(token)) {
+    return res.status(403).json({
+      ok: false,
+      success: false,
+      error: 'FORBIDDEN',
+      message: 'Thiếu hoặc sai khóa đồng bộ x-sync-key.',
+    });
+  }
+  if (process.env.RENDER) {
+    return res.status(400).json({ ok: false, error: 'UNSUPPORTED_ON_RENDER' });
+  }
+  const nodeRole = String(process.env.NODE_ROLE || '').trim().toLowerCase();
+  if (nodeRole !== 'legacy' && nodeRole !== 'tuf') {
+    return res.status(400).json({ ok: false, error: 'INVALID_NODE_ROLE', nodeRole });
+  }
+  try {
+    const { execFile } = await import('node:child_process');
+    const { promisify } = await import('node:util');
+    const execFileAsync = promisify(execFile);
+    const runScript = async (scriptName) => {
+      const { stdout, stderr } = await execFileAsync(
+        process.execPath,
+        [path.join(PROJECT_ROOT, 'scripts', scriptName), '--target', nodeRole, '--apply'],
+        { cwd: PROJECT_ROOT, timeout: 90_000, windowsHide: true },
+      );
+      return { stdout: String(stdout || '').trim(), stderr: String(stderr || '').trim() };
+    };
+    const v26 = await runScript('migrate_v2_6_expansion.mjs');
+    const triggers = await runScript('migrate_v2_2_sync_triggers.mjs');
+    return res.status(200).json({
+      ok: true,
+      success: true,
+      nodeRole,
+      migrateV26: v26.stdout,
+      syncTriggers: triggers.stdout,
+    });
+  } catch (err) {
+    console.error('[Server] /api/admin/migrate-local-db error:', err);
+    return res.status(500).json({
+      ok: false,
+      success: false,
+      error: 'LOCAL_MIGRATION_FAILED',
+      message: err?.message || String(err),
+      stderr: String(err?.stderr || '').slice(-1000),
+    });
+  }
 });
 
 // =========================================================================

@@ -217,9 +217,13 @@ test('3. deploy_v2_3_ai_mention_botghost.mjs --offline-dry-run enforces explicit
   assert.equal(parsed.mode, 'offline-dry-run');
   assert.equal(parsed.errors, 0);
 
-  const backupPath = fs.existsSync(path.join(ROOT, 'tmp/botghost_v2_3_pre_ai_backup.json'))
-    ? path.join(ROOT, 'tmp/botghost_v2_3_pre_ai_backup.json')
-    : path.join(ROOT, 'tmp/botghost_v2_2B_pre_apply_backup.json');
+  const backupCandidates = [
+    path.join(ROOT, 'tmp/botghost_v2_3_pre_ai_backup.json'),
+    path.join(ROOT, 'tmp/botghost_v2_2B_pre_apply_backup.json'),
+    path.resolve(ROOT, '../sumi-profile-backend/tmp/botghost_v2_3_pre_ai_backup.json'),
+    path.resolve(ROOT, '../sumi-profile-backend/tmp/botghost_v2_2B_pre_apply_backup.json'),
+  ];
+  const backupPath = backupCandidates.find((p) => fs.existsSync(p)) || backupCandidates[1];
   const raw = JSON.parse(fs.readFileSync(backupPath, 'utf8'));
   const liveEvent = raw.compressed_tree
     ? raw
@@ -368,14 +372,14 @@ test('5. infoService & wikiService expose Thần Kỹ Sáng Thế + genesis meta
   }
 });
 
-test('6. UpdateGate >= version guard allows userVer 2.5 cleanly while LATEST_VERSION is parked at 2.4 without re-granting rewards', async () => {
-  assert.equal(LATEST_VERSION, '2.4');
-  assert.equal(compareVersionTuple('2.5', '2.4'), 1);
-  assert.equal(compareVersionTuple('2.4', '2.4'), 0);
-  assert.equal(compareVersionTuple('2.3', '2.4'), -1);
-  assert.equal(compareVersionTuple('2.10', '2.4'), 1);
-  assert.equal(compareVersionTuple('2.4.1', '2.4'), 1);
-  assert.equal(compareVersionTuple('', '2.4'), -1);
+test('6. UpdateGate >= version guard allows userVer >= LATEST_VERSION (2.5) cleanly without re-granting rewards', async () => {
+  assert.equal(LATEST_VERSION, '2.5');
+  assert.equal(compareVersionTuple('2.6', '2.5'), 1);
+  assert.equal(compareVersionTuple('2.5', '2.5'), 0);
+  assert.equal(compareVersionTuple('2.4', '2.5'), -1);
+  assert.equal(compareVersionTuple('2.10', '2.5'), 1);
+  assert.equal(compareVersionTuple('2.5.1', '2.5'), 1);
+  assert.equal(compareVersionTuple('', '2.5'), -1);
 
   const makeMockSupabase = (versionByUser) => ({
     from() {
@@ -400,39 +404,37 @@ test('6. UpdateGate >= version guard allows userVer 2.5 cleanly while LATEST_VER
 
   clearUpdateGateCache();
   const mockDb = makeMockSupabase({
-    '900000000000002501': '2.5',
-    '900000000000002502': '2.4',
-    '900000000000002503': '2.3',
+    '900000000000002501': '2.6',
+    '900000000000002502': '2.5',
+    '900000000000002503': '2.4',
   });
 
-  const gateV25 = await checkUpdateGate('900000000000002501', { supabase: mockDb });
-  assert.equal(gateV25.blocked, false, 'User already at 2.5 must NOT be blocked when live is parked at 2.4');
+  const gateV26 = await checkUpdateGate('900000000000002501', { supabase: mockDb });
+  assert.equal(gateV26.blocked, false, 'User at 2.6 must NOT be blocked when live is at 2.5');
+  assert.equal(gateV26.version, '2.6');
+  const gateV26Cached = await checkUpdateGate('900000000000002501', { supabase: mockDb });
+  assert.equal(gateV26Cached.blocked, false);
+  assert.equal(gateV26Cached.version, '2.6');
+
+  const gateV25 = await checkUpdateGate('900000000000002502', { supabase: mockDb });
+  assert.equal(gateV25.blocked, false);
   assert.equal(gateV25.version, '2.5');
-  // Second call hits RAM cache and still allows 2.5 cleanly
-  const gateV25Cached = await checkUpdateGate('900000000000002501', { supabase: mockDb });
-  assert.equal(gateV25Cached.blocked, false);
-  assert.equal(gateV25Cached.version, '2.5');
 
-  const gateV24 = await checkUpdateGate('900000000000002502', { supabase: mockDb });
-  assert.equal(gateV24.blocked, false);
-  assert.equal(gateV24.version, '2.4');
+  const gateV24 = await checkUpdateGate('900000000000002503', { supabase: mockDb });
+  assert.equal(gateV24.blocked, true, 'User at 2.4 must be prompted to acknowledge 2.5');
 
-  const gateV23 = await checkUpdateGate('900000000000002503', { supabase: mockDb });
-  assert.equal(gateV23.blocked, true, 'User at 2.3 must still be prompted to acknowledge 2.4');
-
-  // acknowledgeUpdate must treat user already at 2.5 as already_acknowledged with 0 reward re-grant
   __resetUpdateGateTestStore({
-    '900000000000002501': { linh_thach: 5000, last_seen_update_version: '2.5' },
+    '900000000000002501': { linh_thach: 5000, last_seen_update_version: '2.6' },
   });
   try {
     const ackRes = await acknowledgeUpdate('900000000000002501');
     assert.equal(ackRes.success, true);
     assert.equal(ackRes.already_acknowledged, true);
     assert.equal(ackRes.granted_lt, 0);
-    assert.equal(ackRes.acknowledged_version, '2.5');
+    assert.equal(ackRes.acknowledged_version, '2.6');
     const st = __getUpdateGateTestState('900000000000002501');
     assert.equal(st.user.linh_thach, 5000);
-    assert.equal(st.user.last_seen_update_version, '2.5');
+    assert.equal(st.user.last_seen_update_version, '2.6');
   } finally {
     __resetUpdateGateTestStore(null);
     clearUpdateGateCache();

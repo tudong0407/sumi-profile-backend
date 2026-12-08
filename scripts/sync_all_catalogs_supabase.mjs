@@ -1,6 +1,6 @@
 /**
  * scripts/sync_all_catalogs_supabase.mjs
- * Đồng bộ toàn bộ PET_CATALOG (231), EQUIPMENT_CATALOG (304), user_pets & user_roles lên Supabase/Local PG
+ * Đồng bộ toàn bộ PET_CATALOG (241), EQUIPMENT_CATALOG (334), user_pets & user_roles lên Supabase/Local PG
  * qua batched .upsert() (chunks of 100), kích hoạt đồng bộ tức thì 3 nút (legacy, tuf, supa)
  * và xác minh đủ số bản ghi + 0 bản ghi lệch chuẩn trên cả 3 nút sau khi chạy.
  */
@@ -28,6 +28,8 @@ export const REQUIRED_CANARY_PET_TYPES = [
   'thien_kiep_loi_ho_vuong',
   'tinh_ha_ngan_long',
   'hong_mong_huyen_lang',
+  'kim_si_dai_bang_co',
+  'hoang_tuyen_bi_ngan_elf',
 ];
 export const REQUIRED_CANARY_ITEM_IDS = ['weapon_mythic_78'];
 

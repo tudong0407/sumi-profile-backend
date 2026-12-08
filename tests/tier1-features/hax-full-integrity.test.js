@@ -17,7 +17,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import * as cat from '../../src/data/catalog.js';
-import { V13_PET_HAX, V13_EQUIP_HAX, V20_EVOLVED_WEAPON_HAX } from '../../src/services/battleEngine/v13HaxRegistry.js';
+import { V13_PET_HAX, V13_EQUIP_HAX, V20_EVOLVED_WEAPON_HAX, ALL_EVOLVED_EQUIP_HAX } from '../../src/services/battleEngine/v13HaxRegistry.js';
 import { createInitialCombatState, compileCombatant } from '../../src/services/battleEngine/statsCompiler.js';
 import { DOMAIN_MODIFIER_KEYS } from '../../src/services/battleEngine/domainEngine.js';
 import {
@@ -46,7 +46,6 @@ import {
   V17_NEW_EQUIPMENT,
 } from '../../src/data/v17ExpansionCatalog.js';
 import {
-  V20_WEAPON_EVOLUTIONS,
   V20_HON_NGUYEN_EVOLUTIONS,
 } from '../../src/data/v20ExpansionCatalog.js';
 import {
@@ -104,9 +103,9 @@ function makeUnit(overrides = {}) {
   return { ...base, ...overrides, state: { ...st, ...(overrides.state || {}) } };
 }
 
-test('1. 100% Pet (231) & Equipment (304) IDs are wired in V13/V20 registry or engine code', () => {
-  assert.equal(cat.PET_CATALOG.length, 231, 'Expected 231 pets in PET_CATALOG');
-  assert.equal(cat.EQUIPMENT_CATALOG.length, 304, 'Expected 304 items in EQUIPMENT_CATALOG');
+test('1. 100% Pet (241) & Equipment (457 = 334 + 123 Signature Relics) IDs are wired in V13/V20/V26 registry or engine code', () => {
+  assert.equal(cat.PET_CATALOG.length, 241, 'Expected 241 pets in PET_CATALOG');
+  assert.equal(cat.EQUIPMENT_CATALOG.length, 457, 'Expected 457 items in EQUIPMENT_CATALOG (334 + 123 Signature Relics)');
   const src = readEngineFiles();
   const allSrc = `${src.haxEngine}\n${src.statsCompiler}\n${src.domainEngine}\n${src.battleService}\n${src.teamBattleService}\n${src.ultimateEngine}\n${src.genesisEngine}`;
 
@@ -129,18 +128,18 @@ test('1. 100% Pet (231) & Equipment (304) IDs are wired in V13/V20 registry or e
   assert.deepEqual(missingEq, [], `Unwired equipment IDs: ${missingEq.join(', ')}`);
 });
 
-test('2. Zero unused keys in V13_PET_HAX, V13_EQUIP_HAX & V20_EVOLVED_WEAPON_HAX', () => {
+test('2. Zero unused keys in V13_PET_HAX, V13_EQUIP_HAX & ALL_EVOLVED_EQUIP_HAX', () => {
   const src = readEngineFiles();
   const allSrc = `${src.haxEngine}\n${src.statsCompiler}\n${src.domainEngine}\n${src.battleService}\n${src.teamBattleService}\n${src.ultimateEngine}\n${src.genesisEngine}`;
 
   const allKeys = new Set();
-  for (const entry of [...Object.values(V13_PET_HAX), ...Object.values(V13_EQUIP_HAX), ...Object.values(V20_EVOLVED_WEAPON_HAX)]) {
+  for (const entry of [...Object.values(V13_PET_HAX), ...Object.values(V13_EQUIP_HAX), ...Object.values(V20_EVOLVED_WEAPON_HAX), ...Object.values(ALL_EVOLVED_EQUIP_HAX)]) {
     for (const k of Object.keys(entry)) {
       if (k !== 'label') allKeys.add(k);
     }
   }
   const unused = [...allKeys].filter((k) => !new RegExp(`\\b${k}\\b`).test(allSrc));
-  assert.deepEqual(unused, [], `Unused V13/V20 registry keys: ${unused.join(', ')}`);
+  assert.deepEqual(unused, [], `Unused V13/V20/V26 registry keys: ${unused.join(', ')}`);
 });
 
 test('3. Domain equipment synergy bonuses match catalog descriptions', () => {
@@ -573,10 +572,10 @@ test('8. HAX Huong A: V17 parity schema & behavioral verification for pets, ulti
     'shieldReflectPct', 'shieldReflectTurns', 'defBuffPct', 'defBuffTurns',
     'stunChance', 'spdStealPct', 'guaranteeCrit', 'trueDmgResistBuffPct', 'trueDmgResistBuffTurns',
     'defScalePct', 'restoreMissingHpPct', 'dodgeBuffPct', 'dodgeBuffTurns',
-    'addLinhMach', 'drainEnemyCurrHpPct', 'ignoreDmgRed',
+    'addLinhMach', 'drainEnemyCurrHpPct', 'ignoreDmgRed', 'sustainedAura',
   ]);
   const evoEntries = Object.entries(cat.ALL_PET_EVOLUTIONS);
-  assert.equal(evoEntries.length, 90, 'Expected 90 total pet evolutions (40 V1.7 + 50 V2.0)');
+  assert.equal(evoEntries.length, 100, 'Expected 100 total pet evolutions (40 V1.7 + 50 V2.0 + 10 V2.6)');
   for (const [id, evo] of evoEntries) {
     const eff = evo?.ultimate?.effect || {};
     for (const key of Object.keys(eff)) {
@@ -789,15 +788,24 @@ test('8. HAX Huong A: V17 parity schema & behavioral verification for pets, ulti
   }
 });
 
-test('9. Weapon Evolution parity (V20_WEAPON_EVOLUTIONS & V20_EVOLVED_WEAPON_HAX in 1v1 & 3v3)', async () => {
-  const evoWeaponIds = Object.keys(V20_WEAPON_EVOLUTIONS);
-  assert.equal(evoWeaponIds.length, 30, 'V20_WEAPON_EVOLUTIONS must contain exactly 30 evolved weapons');
+test('9. Weapon & Gem Evolution parity (V20_WEAPON_EVOLUTIONS, ALL_EQUIP_EVOLUTIONS & ALL_EVOLVED_EQUIP_HAX in 1v1 & 3v3)', async () => {
+  const evoWeaponIds = Object.keys(cat.V20_WEAPON_EVOLUTIONS);
+  assert.equal(evoWeaponIds.length, 35, 'V20_WEAPON_EVOLUTIONS must contain 35 evolved weapons (30 V2.0 + 5 V2.6)');
   for (const wid of evoWeaponIds) {
     assert.ok(cat.EQUIPMENT_BY_ID[wid], `Evolved weapon base ${wid} missing from EQUIPMENT_BY_ID`);
     assert.ok(V20_EVOLVED_WEAPON_HAX[wid], `Evolved weapon HAX ${wid} missing from V20_EVOLVED_WEAPON_HAX`);
   }
   for (const haxWid of Object.keys(V20_EVOLVED_WEAPON_HAX)) {
-    assert.ok(V20_WEAPON_EVOLUTIONS[haxWid], `Dead key ${haxWid} in V20_EVOLVED_WEAPON_HAX`);
+    assert.ok(cat.V20_WEAPON_EVOLUTIONS[haxWid], `Dead key ${haxWid} in V20_EVOLVED_WEAPON_HAX`);
+  }
+  const allEvoIds = Object.keys(cat.ALL_EQUIP_EVOLUTIONS);
+  assert.equal(allEvoIds.length, 60, 'ALL_EQUIP_EVOLUTIONS must contain 60 evolved equipment items (35 weapons + 25 gems)');
+  for (const eid of allEvoIds) {
+    assert.ok(cat.EQUIPMENT_BY_ID[eid], `Evolved equip base ${eid} missing from EQUIPMENT_BY_ID`);
+    assert.ok(ALL_EVOLVED_EQUIP_HAX[eid], `Evolved equip HAX ${eid} missing from ALL_EVOLVED_EQUIP_HAX`);
+  }
+  for (const haxEid of Object.keys(ALL_EVOLVED_EQUIP_HAX)) {
+    assert.ok(cat.ALL_EQUIP_EVOLUTIONS[haxEid], `Dead key ${haxEid} in ALL_EVOLVED_EQUIP_HAX`);
   }
   const baseUnit = await compileCombatant({
     user_id: 'wev_base',
@@ -900,18 +908,35 @@ test('10. Specialized Shield (Anti-DoT, 5 Type Shields, DEF-to-Shield-DR, invers
   assert.ok(hd3v3.teamB[0].currentHp < hd3v3.teamB[0].maxHp - 1200, 'Hon Don 60% DEF pierce must apply in 3v3');
 });
 
-test('11. Genesis 31-skill uniqueness, zero Windows Unicode emoji, and live 1v1 & 3v3 execution', async () => {
+test('11. Genesis 41-skill 1-of-1 uniqueness (names, descriptions, distinct handler identities), zero Windows Unicode emoji, and live 1v1 & 3v3 execution', async () => {
   const evoHnIds = Object.keys(V20_HON_NGUYEN_EVOLUTIONS);
-  assert.equal(evoHnIds.length, 30, 'V20_HON_NGUYEN_EVOLUTIONS must contain 30 evolved Hon Nguyen pets');
+  assert.equal(evoHnIds.length, 40, 'V20_HON_NGUYEN_EVOLUTIONS must contain 40 evolved Hon Nguyen pets (30 V2.0 + 10 V2.6)');
   const allHnIds = [...evoHnIds, 'cuu_vi_hong_ho'];
-  assert.equal(allHnIds.length, 31);
+  assert.equal(allHnIds.length, 41);
+  assert.equal(Object.keys(GENESIS_SKILL_REGISTRY).length, 41, 'GENESIS_SKILL_REGISTRY must contain exactly 41 entries');
   const seenSkillNames = new Set();
+  const seenSkillDescs = new Set();
+  const seenHandlerFns = new Map();
+  const HOOK_NAMES = ['onBattleStart', 'onTurnStart', 'onPreAttack', 'onReceiveDamage', 'onPostDamage', 'onFatalCheck', 'onTurnEnd'];
   const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
   for (const id of allHnIds) {
     const sk = GENESIS_SKILL_REGISTRY[id];
     assert.ok(sk, `Missing Genesis skill for ${id}`);
     assert.ok(!seenSkillNames.has(sk.name), `Duplicate Genesis skill name: ${sk.name}`);
     seenSkillNames.add(sk.name);
+    const normDesc = String(sk.desc || '').trim();
+    assert.ok(normDesc.length > 0, `Empty Genesis skill description for ${id}`);
+    assert.ok(!seenSkillDescs.has(normDesc), `Duplicate Genesis skill description on ${id}: ${normDesc}`);
+    seenSkillDescs.add(normDesc);
+    let hookCount = 0;
+    for (const hName of HOOK_NAMES) {
+      if (typeof sk[hName] === 'function') {
+        hookCount += 1;
+        assert.ok(!seenHandlerFns.has(sk[hName]), `Shared Genesis handler function on ${id}.${hName} (already used by ${seenHandlerFns.get(sk[hName])})`);
+        seenHandlerFns.set(sk[hName], `${id}.${hName}`);
+      }
+    }
+    assert.ok(hookCount >= 1, `Genesis skill ${id} must define at least one handler hook`);
     assert.equal(emojiRe.test(`${sk.name} ${sk.desc || ''}`), false, `Windows Unicode emoji found in Genesis skill ${id}`);
     const r1 = await simulateBattle(
       { user_id: `g1_${id}`, level: 99, pet: { pet_type: id, level: 99, star: 5, is_hon_nguyen: true, base_atk: 2000, base_def: 1500, base_spd: 1200 } },
@@ -963,9 +988,9 @@ test('13. 1v1 vs 3v3 & _fastMode parity (hasHax, shield logs, zero [0] truncatio
   assert.ok(sim1.winner && typeof fast1.attackerWon === 'boolean' && fast1.turnCount >= 1);
 });
 
-test('14. /quanli 231-Pet Species/Taste coverage (0 orphan), 5-Rank Spawn Sum = 100.0%, zero extra V13_PET_HAX keys, and Discontent Ignore-NPC parity', async () => {
+test('14. /quanli 241-Pet Species/Taste coverage (0 orphan), 5-Rank Spawn Sum = 100.0%, zero extra V13_PET_HAX keys, and Discontent Ignore-NPC parity', async () => {
   const allPets = Object.keys(cat.PET_CATALOG || {});
-  assert.equal(allPets.length, 231);
+  assert.equal(allPets.length, 241);
   for (const pid of allPets) {
     const speciesTag = shopCat.resolvePetSpeciesTag(cat.PET_CATALOG[pid]);
     assert.ok(speciesTag && shopCat.SPECIES_TAGS_11.includes(speciesTag), `Missing /quanli speciesTag for ${pid}`);

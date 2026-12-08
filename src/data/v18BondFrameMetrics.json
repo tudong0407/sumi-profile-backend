@@ -442,5 +442,125 @@
     "cy": 256,
     "rTuck": 179,
     "rUnder": 195
+  },
+  "frame_hon_nguyen_kim_si_dai_bang_co": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 190,
+    "rUnder": 205
+  },
+  "frame_hon_nguyen_thai_at_bach_trach_co": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 188,
+    "rUnder": 203
+  },
+  "frame_hon_nguyen_thuong_minh_giao_nhan_co": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 197,
+    "rUnder": 212
+  },
+  "frame_hon_nguyen_xich_viem_thien_su_nu": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 186,
+    "rUnder": 201
+  },
+  "frame_hon_nguyen_hoang_sa_linh_mieu_co": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 189,
+    "rUnder": 204
+  },
+  "frame_hon_nguyen_vinh_da_huyet_tinh_elf": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 192,
+    "rUnder": 206
+  },
+  "frame_hon_nguyen_hu_vo_doan_tuyet_elf": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 186,
+    "rUnder": 201
+  },
+  "frame_hon_nguyen_tu_nguc_phan_quyet_elf": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 187,
+    "rUnder": 202
+  },
+  "frame_hon_nguyen_thai_thuc_doa_quang_elf": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 189,
+    "rUnder": 204
+  },
+  "frame_hon_nguyen_hoang_tuyen_bi_ngan_elf": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 189,
+    "rUnder": 204
+  },
+  "frame_bond_kim_si_dai_bang_co": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 190,
+    "rUnder": 205
+  },
+  "frame_bond_thai_at_bach_trach_co": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 182,
+    "rUnder": 197
+  },
+  "frame_bond_thuong_minh_giao_nhan_co": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 192,
+    "rUnder": 207
+  },
+  "frame_bond_xich_viem_thien_su_nu": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 190,
+    "rUnder": 205
+  },
+  "frame_bond_hoang_sa_linh_mieu_co": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 187,
+    "rUnder": 202
+  },
+  "frame_bond_vinh_da_huyet_tinh_elf": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 198,
+    "rUnder": 213
+  },
+  "frame_bond_hu_vo_doan_tuyet_elf": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 183,
+    "rUnder": 198
+  },
+  "frame_bond_tu_nguc_phan_quyet_elf": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 184,
+    "rUnder": 199
+  },
+  "frame_bond_thai_thuc_doa_quang_elf": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 185,
+    "rUnder": 200
+  },
+  "frame_bond_hoang_tuyen_bi_ngan_elf": {
+    "cx": 256,
+    "cy": 256,
+    "rTuck": 189,
+    "rUnder": 204
   }
 }

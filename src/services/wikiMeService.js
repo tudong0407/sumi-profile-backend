@@ -31,7 +31,7 @@ import {
   V20_SHOPS,
   V20_SHOP_BY_ID,
   V20_SEASON_BY_ID,
-  MAINTENANCE_DECAY_PCT_PER_DAY,
+  computeShopDailyDecayPct,
   computeShopEconomyMetrics,
   getActivePetShopIncomeMult,
   resolvePetBudgetTierKey,
@@ -56,13 +56,24 @@ import {
   AVATAR_FRAMES,
   AVATAR_FRAME_BY_ID,
   GACHA_ROLE_CATALOG,
+  ROLE_FARM_LT_CAP_PCT,
+  ROLE_QUANLI_LT_CAP_PCT,
+  ROLE_EXPLORER_LT_CAP_PCT,
   ENCHANT_GRADE_ORDER,
   normalizeEnchantGrade,
   getEnchantMultiplier,
-  V20_WEAPON_EVOLUTIONS,
+  ALL_EQUIP_EVOLUTIONS,
   ALL_PET_EVOLUTIONS,
   FUYUMI_SUPREME_EVOLUTION,
   ALL_V20_HON_NGUYEN_BY_PET,
+  getHonNguyenPortraitUrl,
+  isSignatureRelicItem,
+  isSignatureRelicOffOwner,
+  normalizeSignatureStage,
+  normalizeSignatureRefine,
+  getSignatureRelicStageStats,
+  getSignatureRelicUltimateForStage,
+  getSignatureRelicGenesisForStage,
 } from '../data/catalog.js';
 import {
   V22_SOLO_TOWER_ARCHETYPES,
@@ -125,6 +136,7 @@ const RARITY_ORDER = {
   evolved_supreme: 6,
   supreme: 7,
   hon_nguyen: 8,
+  cuu_cuc: 9,
 };
 
 function readHeaderCaseInsensitive(headers, targetName) {
@@ -520,7 +532,7 @@ function buildQuanliSection({
       const prevSettledMs = s.last_settled_at ? new Date(s.last_settled_at).getTime() : nowMs;
       const rawElapsedHours = Math.max(0, (nowMs - prevSettledMs) / HOUR_MS);
       const prevCond = Math.max(0, Math.min(100, Number(s.condition_pct ?? 100)));
-      const decayAmt = vacationMode ? 0 : rawElapsedHours * (MAINTENANCE_DECAY_PCT_PER_DAY / 24);
+      const decayAmt = vacationMode ? 0 : rawElapsedHours * (computeShopDailyDecayPct(s.cap_level) / 24);
       const liveConditionPct = Math.max(0, Number((prevCond - decayAmt).toFixed(2)));
 
       const sim = vacationMode
@@ -1405,10 +1417,12 @@ function buildCodexSection({ user, petRows, itemRows, domainRows, frameRows, rol
     const key = String(p.pet_type || '').trim();
     if (!key) continue;
     const prev = petsOwnedMap[key];
+    const isHnOwned = Boolean(prev?.is_hon_nguyen || p.is_hon_nguyen || p.hon_nguyen_at);
     petsOwnedMap[key] = {
       owned: true,
       is_evolved: Boolean(prev?.is_evolved || p.is_evolved),
-      is_hon_nguyen: Boolean(prev?.is_hon_nguyen || p.is_hon_nguyen || p.hon_nguyen_at),
+      is_hon_nguyen: isHnOwned,
+      hon_nguyen_icon_url: isHnOwned ? getHonNguyenPortraitUrl(key) : null,
       max_level: Math.max(prev?.max_level || 0, Number(p.level || 1)),
       max_stars: Math.max(prev?.max_stars || 0, Number(p.star || 1)),
     };
@@ -1680,6 +1694,7 @@ export function buildTowerAdvisor({
         is_unique: isUnique,
         is_evolved: isEvo,
         is_hon_nguyen: isHn,
+        hon_nguyen_icon_url: isHn ? getHonNguyenPortraitUrl(p.pet_type) : null,
         is_busy: isBusy,
         _hax_text: haxText,
       };
@@ -1690,15 +1705,22 @@ export function buildTowerAdvisor({
     .map((row) => {
       const meta = EQUIPMENT_BY_ID[row.item_id] || {};
       const grade = normalizeEnchantGrade(row.enchant_grade || 'D');
-      const isEvolved = Boolean(row.is_evolved);
-      const evoDef = isEvolved ? (V20_WEAPON_EVOLUTIONS[row.item_id] || null) : null;
+      const isSignature = Boolean(meta.is_signature || row.is_signature || isSignatureRelicItem(row.item_id));
+      const sigStage = isSignature ? normalizeSignatureStage(row.signature_stage ?? 1) : 0;
+      const sigRefine = isSignature ? normalizeSignatureRefine(row.signature_refine ?? 1) : 0;
+      const isEvolved = !isSignature && Boolean(row.is_evolved);
+      const evoDef = isEvolved ? (ALL_EQUIP_EVOLUTIONS[row.item_id] || null) : null;
       const isUnique = Boolean(meta.is_unique);
-      const rk = evoDef
-        ? 'evolved_supreme'
-        : isUnique
-          ? 'unique_supreme'
-          : (meta.rarity_key || 'common');
+      const rk = isSignature
+        ? 'cuu_cuc'
+        : evoDef
+          ? 'evolved_supreme'
+          : isUnique
+            ? 'unique_supreme'
+            : (meta.rarity_key || 'common');
       const isBusy = busyEquipSet.has(String(row.item_id)) && Number(row.quantity ?? 1) <= 1;
+      const sigUlt = isSignature ? getSignatureRelicUltimateForStage(row.item_id, sigStage, false) : null;
+      const sigGen = isSignature ? getSignatureRelicGenesisForStage(row.item_id, sigStage, false) : null;
       const haxText = [
         meta.hax_skill,
         meta.hax_description,
@@ -1706,6 +1728,10 @@ export function buildTowerAdvisor({
         evoDef?.hax_description,
         evoDef?.ultimate_name,
         evoDef?.ultimate_description,
+        sigUlt?.name,
+        sigUlt?.description || sigUlt?.desc,
+        sigGen?.name,
+        sigGen?.description || sigGen?.desc,
       ].filter(Boolean).join(' ');
       return {
         item_id: row.item_id,
@@ -1715,6 +1741,10 @@ export function buildTowerAdvisor({
         rarity_key: rk,
         is_unique: isUnique,
         is_evolved: isEvolved,
+        is_signature: isSignature,
+        signature_pet_type: meta.signature_pet_type || null,
+        signature_stage: isSignature ? sigStage : undefined,
+        signature_refine: isSignature ? sigRefine : undefined,
         enchant_grade: grade,
         grade_rank: GRADE_ORDER.indexOf(grade),
         is_busy: isBusy,
@@ -1773,13 +1803,22 @@ export function buildTowerAdvisor({
     return { score: baseScore * elMult * hax.mult, haxHits: hax.hits };
   };
 
-  const scoreSingleItem = (it, { bossElement, counterSet, avoidSet, archetypeId }) => {
+  const scoreSingleItem = (it, { bossElement, counterSet, avoidSet, archetypeId, petType = null }) => {
     const tierRank = RARITY_ORDER[it.rarity_key] || 1;
+    const isSig = Boolean(it.is_signature || it.rarity_key === 'cuu_cuc');
+    const stageBonus = isSig ? (Number(it.signature_stage || 1) * 12_000) : 0;
+    const refineBonus = isSig ? (Number(it.signature_refine || 1) * 3_500) : 0;
+    const ownerAdj = isSig && petType
+      ? (it.signature_pet_type === petType ? 50_000 : -35_000)
+      : 0;
     const baseScore = (
       tierRank * 10_000
       + (it.is_evolved ? 40_000 : 0)
       + (it.is_unique ? 15_000 : 0)
       + it.grade_rank * 2_500
+      + stageBonus
+      + refineBonus
+      + ownerAdj
     );
     const elMult = bossElement
       ? computeExactElementFit(it.element, bossElement)
@@ -1860,10 +1899,11 @@ export function buildTowerAdvisor({
       .slice(0, 6);
 
     const evaluateCandidate = (pet, weapon, gem, soul, domain) => {
+      const petCtx = { ...ctx, petType: pet?.pet_type || null };
       const petRes = scoreSinglePet(pet, ctx);
-      const wRes = weapon ? scoreSingleItem(weapon, ctx) : { score: 0, haxHits: 0 };
-      const gRes = gem ? scoreSingleItem(gem, ctx) : { score: 0, haxHits: 0 };
-      const sRes = soul ? scoreSingleItem(soul, ctx) : { score: 0, haxHits: 0 };
+      const wRes = weapon ? scoreSingleItem(weapon, petCtx) : { score: 0, haxHits: 0 };
+      const gRes = gem ? scoreSingleItem(gem, petCtx) : { score: 0, haxHits: 0 };
+      const sRes = soul ? scoreSingleItem(soul, petCtx) : { score: 0, haxHits: 0 };
       const dRes = domain ? scoreSingleDomain(domain, ctx) : { score: 0, haxHits: 0 };
       const seRes = bestSense ? scoreSingleDomain(bestSense, ctx) : { score: 0, haxHits: 0 };
       const rRes = bestRealm ? scoreSingleDomain(bestRealm, ctx) : { score: 0, haxHits: 0 };
@@ -1894,15 +1934,19 @@ export function buildTowerAdvisor({
     let winner = null;
     for (const { pet } of rankedPets) {
       const el = pet.element;
-      const matchedWeapon = pickBestFromPool(weaponPool.filter((it) => it.element === el), (it) => scoreSingleItem(it, ctx)) || bestWeaponAny;
-      const matchedGem = pickBestFromPool(gemPool.filter((it) => it.element === el), (it) => scoreSingleItem(it, ctx)) || bestGemAny;
-      const matchedSoul = pickBestFromPool(soulPool.filter((it) => it.element === el), (it) => scoreSingleItem(it, ctx)) || bestSoulAny;
+      const petCtx = { ...ctx, petType: pet.pet_type || null };
+      const bestWeaponForPet = pickBestFromPool(weaponPool, (it) => scoreSingleItem(it, petCtx)) || bestWeaponAny;
+      const bestGemForPet = pickBestFromPool(gemPool, (it) => scoreSingleItem(it, petCtx)) || bestGemAny;
+      const bestSoulForPet = pickBestFromPool(soulPool, (it) => scoreSingleItem(it, petCtx)) || bestSoulAny;
+      const matchedWeapon = pickBestFromPool(weaponPool.filter((it) => it.element === el), (it) => scoreSingleItem(it, petCtx)) || bestWeaponForPet;
+      const matchedGem = pickBestFromPool(gemPool.filter((it) => it.element === el), (it) => scoreSingleItem(it, petCtx)) || bestGemForPet;
+      const matchedSoul = pickBestFromPool(soulPool.filter((it) => it.element === el), (it) => scoreSingleItem(it, petCtx)) || bestSoulForPet;
       const matchedDomain = pickBestFromPool(domainPool.filter((d) => doesDomainMatchElement(d, el)), (d) => scoreSingleDomain(d, ctx)) || bestDomainAny;
 
       const variants = [
-        evaluateCandidate(pet, bestWeaponAny, bestGemAny, bestSoulAny, bestDomainAny),
+        evaluateCandidate(pet, bestWeaponForPet, bestGemForPet, bestSoulForPet, bestDomainAny),
         evaluateCandidate(pet, matchedWeapon, matchedGem, matchedSoul, matchedDomain),
-        evaluateCandidate(pet, bestWeaponAny, matchedGem, matchedSoul, matchedDomain),
+        evaluateCandidate(pet, bestWeaponForPet, matchedGem, matchedSoul, matchedDomain),
       ];
       for (const cand of variants) {
         if (!winner || cand.totalScore > winner.totalScore) {
@@ -2113,14 +2157,30 @@ function computeLivePowerScore({
     const cat = EQUIPMENT_BY_ID[rawItem.item_id] || {};
     const grade = normalizeEnchantGrade(rawItem.enchant_grade || 'D');
     const mult = rawItem.enchant_applied ? 1.0 : getEnchantMultiplier(grade);
-    const evo = rawItem.is_evolved ? (V20_WEAPON_EVOLUTIONS[rawItem.item_id] || null) : null;
-    const wAtkMult = evo && !rawItem.evo_stats_applied ? Number(evo.stat_mult?.atk || 1) : 1;
-    const wDefMult = evo && !rawItem.evo_stats_applied ? Number(evo.stat_mult?.def || 1) : 1;
-    const wSpdMult = evo && !rawItem.evo_stats_applied ? Number(evo.stat_mult?.spd || 1) : 1;
-    const atk = Math.round(Number(rawItem.bonus_atk ?? cat.bonus_atk ?? 0) * wAtkMult * mult);
-    const def = Math.round(Number(rawItem.bonus_def ?? cat.bonus_def ?? 0) * wDefMult * mult);
-    const spd = Math.round(Number(rawItem.bonus_spd ?? cat.bonus_spd ?? 0) * wSpdMult * mult);
-    const hp = Math.round(Number(rawItem.bonus_hp ?? cat.bonus_hp ?? 0) * mult);
+    let atk = 0;
+    let def = 0;
+    let spd = 0;
+    let hp = 0;
+    if (cat.is_signature || rawItem.is_signature) {
+      const stage = normalizeSignatureStage(rawItem.signature_stage ?? 1);
+      const refine = normalizeSignatureRefine(rawItem.signature_refine ?? 1);
+      const isOffOwner = Boolean(activePet?.pet_type && isSignatureRelicOffOwner(rawItem.item_id, activePet.pet_type));
+      const stageStats = getSignatureRelicStageStats(cat, stage, isOffOwner, refine);
+      atk = Math.round(Number(stageStats?.bonus_atk ?? cat.bonus_atk ?? 0) * mult);
+      def = Math.round(Number(stageStats?.bonus_def ?? cat.bonus_def ?? 0) * mult);
+      spd = Math.round(Number(stageStats?.bonus_spd ?? cat.bonus_spd ?? 0) * mult);
+      hp = Math.round(Number(stageStats?.bonus_hp ?? cat.bonus_hp ?? 0) * mult);
+    } else {
+      const evo = rawItem.is_evolved ? (ALL_EQUIP_EVOLUTIONS[rawItem.item_id] || null) : null;
+      const wAtkMult = evo && !rawItem.evo_stats_applied ? Number(evo.stat_mult?.atk || 1) : 1;
+      const wDefMult = evo && !rawItem.evo_stats_applied ? Number(evo.stat_mult?.def || 1) : 1;
+      const wSpdMult = evo && !rawItem.evo_stats_applied ? Number(evo.stat_mult?.spd || 1) : 1;
+      const wHpMult = evo && !rawItem.evo_stats_applied ? Number(evo.stat_mult?.hp || 1) : 1;
+      atk = Math.round(Number(rawItem.bonus_atk ?? cat.bonus_atk ?? 0) * wAtkMult * mult);
+      def = Math.round(Number(rawItem.bonus_def ?? cat.bonus_def ?? 0) * wDefMult * mult);
+      spd = Math.round(Number(rawItem.bonus_spd ?? cat.bonus_spd ?? 0) * wSpdMult * mult);
+      hp = Math.round(Number(rawItem.bonus_hp ?? cat.bonus_hp ?? 0) * wHpMult * mult);
+    }
     bonusAtk += atk;
     bonusDef += def;
     bonusSpd += spd;
@@ -2536,6 +2596,9 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
             power_score: Number(activePet.power_score || 0),
             is_evolved: Boolean(activePet.is_evolved),
             is_hon_nguyen: Boolean(activePet.is_hon_nguyen || activePet.hon_nguyen_at),
+            hon_nguyen_icon_url: Boolean(activePet.is_hon_nguyen || activePet.hon_nguyen_at)
+              ? getHonNguyenPortraitUrl(activePet.pet_type)
+              : null,
             discontent: effectiveDiscontent,
             discontent_frozen: discontentFrozen,
             wallet_lt: Number(activePet.wallet_lt || 0),
@@ -2554,6 +2617,9 @@ export async function getWikiMeSnapshot(userId, discordMeta = {}, deps = {}) {
         farm_lt_pct: Number(roleBuffTotals?.farmLtBonusPct || 0),
         quanli_lt_pct: Number(roleBuffTotals?.quanliLtBonusPct || 0),
         explorer_lt_pct: Number(roleBuffTotals?.explorerLtBonusPct || 0),
+        farm_lt_cap_pct: ROLE_FARM_LT_CAP_PCT,
+        quanli_lt_cap_pct: ROLE_QUANLI_LT_CAP_PCT,
+        explorer_lt_cap_pct: ROLE_EXPLORER_LT_CAP_PCT,
         pet_power_pct: Number(roleBuffTotals?.petPowerBonusPct || 0),
         shop_discount_pct: Number(roleBuffTotals?.shopDiscountPct || 0),
         gacha_discount_pct: Number(roleBuffTotals?.gachaDiscountPct || 0),

@@ -4,7 +4,6 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import * as cat from '../src/data/catalog.js';
 import {
-  V20_WEAPON_EVOLUTIONS,
   ALL_V20_HON_NGUYEN_BY_PET,
   upgradeHonNguyenUltimateDef,
 } from '../src/data/v20ExpansionCatalog.js';
@@ -107,6 +106,7 @@ const RARITY_LABELS_VI = {
   unique_supreme: 'Tối Thượng',
   evolved_supreme: 'Tối Thượng Chân Thần',
   hon_nguyen: 'Tối Thượng Hồn Nguyên',
+  cuu_cuc: 'Cứu Cực',
   supreme: 'Tối Thượng Thần Thoại',
 };
 
@@ -161,6 +161,11 @@ function makeR2Resolver(r2Manifest, cdnBase) {
       for (const key of tries) {
         if (r2Manifest[key]) return `${cdnBase}/${r2Manifest[key]}`;
       }
+      for (const key of tries) {
+        if (fs.existsSync(path.join(ROOT, key))) {
+          return `${cdnBase}/${key.replace(/^assets\//, '')}`;
+        }
+      }
     }
     return null;
   };
@@ -194,6 +199,7 @@ function buildMetaIcons(resolveR2) {
       unique_supreme: must('tier unique_supreme', 'assets/badges/su_tier_toithuong.webp'),
       evolved_supreme: must('tier evolved_supreme', 'assets/badges/su_realm_star.webp'),
       hon_nguyen: must('tier hon_nguyen', 'assets/badges/su_tier_honnguyen.webp'),
+      cuu_cuc: must('tier cuu_cuc', 'assets/badges/su_tier_cuucuc.webp', 'assets/badges/su_tier_honnguyen.webp', 'assets/badges/su_tier_toithuong.webp'),
       supreme: must('tier supreme', 'assets/badges/su_fox_mascot.webp'),
     },
     elements: {
@@ -239,11 +245,15 @@ function buildPetsData(resolveR2) {
       : (p.display_rarity_key || p.rarity_key);
     const rarLabel = RARITY_LABELS_VI[dispRar] || RARITY_LABELS_VI[p.rarity_key] || p.rarity || 'Phàm Phẩm';
 
+    const fallbackPetImg = resolveR2('assets/pets/cuu_vi_hong_ho_evo.webp', 'assets/pets/hoa_thach_nham_nham.webp');
+    const fallbackHnImg = resolveR2('assets/pets/cuu_vi_hong_ho_hon_nguyen.webp', 'assets/pets/cuu_vi_hong_ho_evo.webp');
+    const fallbackHnIcon = resolveR2('assets/pets/cuu_vi_hong_ho_hon_nguyen_icon.webp');
+
     const imageUrl = resolveR2(
       p.image_file,
       `assets/pets/${p.pet_type}.webp`,
       `assets/pets/${p.pet_type}.png`,
-    );
+    ) || fallbackPetImg;
     if (!imageUrl) missingAssets.push(`petBase:${p.pet_type}`);
 
     const evoMeta = p.pet_type === 'cuu_vi_hong_ho'
@@ -255,7 +265,7 @@ function buildPetsData(resolveR2) {
         `assets/pets/${p.pet_type}_evo.webp`,
         evoMeta.evo_image_file,
         `assets/pets/${p.pet_type}_evo.png`,
-      );
+      ) || imageUrl || fallbackPetImg;
       if (!evoImg) missingAssets.push(`petEvo:${p.pet_type}`);
       const m = evoMeta.stat_mult || {};
       const atk = Math.round(Number(p.base_atk || 0) * Number(m.atk || 1));
@@ -300,7 +310,7 @@ function buildPetsData(resolveR2) {
         `assets/pets/${p.pet_type}_hon_nguyen.webp`,
         `assets/pets/${p.pet_type}_hon_nguyen.png`,
         hnMeta.hn_image_file,
-      );
+      ) || fallbackHnImg;
       if (!hnImg) missingAssets.push(`petHn:${p.pet_type}`);
       const em = evoMeta.stat_mult || {};
       const hm = hnMeta.stat_mult || {};
@@ -313,6 +323,7 @@ function buildPetsData(resolveR2) {
       hn = {
         hon_nguyen_name: hnMeta.hon_nguyen_name,
         image_url: hnImg,
+        hon_nguyen_icon_url: resolveR2(`assets/pets/${p.pet_type}_hon_nguyen_icon.webp`) || fallbackHnIcon || null,
         stat_mult: {
           atk: Number(hm.atk || 1),
           def: Number(hm.def || 1),
@@ -414,6 +425,7 @@ function buildPetsData(resolveR2) {
         can_dismantle: !p.is_exclusive_fuyumi,
       },
       image_url: imageUrl,
+      hon_nguyen_icon_url: hnIconUrl || null,
       evo,
       hn,
       genesis,
@@ -448,84 +460,121 @@ function buildPetsData(resolveR2) {
   return pets;
 }
 
-function buildEquipmentData(resolveR2) {
-  const missingAssets = [];
-  const items = Object.values(cat.EQUIPMENT_BY_ID || {}).map((e) => {
-    const dispRar = cat.resolveEntityDisplayRarityKey
-      ? cat.resolveEntityDisplayRarityKey(e)
-      : (e.display_rarity_key || e.rarity_key);
-    const rarLabel = RARITY_LABELS_VI[dispRar] || RARITY_LABELS_VI[e.rarity_key] || 'Phàm Phẩm';
-    const slot = e.item_type || 'weapon';
-    const slotLabel = SLOT_LABELS_VI[slot] || slot;
+export function buildEquipmentEntry(e, resolveR2, missingAssets = null) {
+  const dispRar = cat.resolveEntityDisplayRarityKey
+    ? cat.resolveEntityDisplayRarityKey(e)
+    : (e.display_rarity_key || e.rarity_key);
+  const rarLabel = RARITY_LABELS_VI[dispRar] || RARITY_LABELS_VI[e.rarity_key] || 'Phàm Phẩm';
+  const slot = e.item_type || 'weapon';
+  const slotLabel = SLOT_LABELS_VI[slot] || slot;
 
-    const imageUrl = resolveR2(
-      e.file,
-      `assets/items/${e.item_id}.webp`,
-      `assets/items/${e.item_id}.png`,
-    );
-    if (!imageUrl) missingAssets.push(`equipBase:${e.item_id}`);
+  const fallbackEquipImg = slot === 'gem'
+    ? resolveR2('assets/items/gem_mythic_1.webp', 'assets/items/gem_common_1.webp')
+    : slot === 'soul'
+      ? resolveR2('assets/items/soul_mythic_1.webp', 'assets/items/soul_common_1.webp')
+      : resolveR2('assets/items/weapon_mythic_1.webp', 'assets/items/weapon_common_1.webp');
 
-    const evRaw = V20_WEAPON_EVOLUTIONS?.[e.item_id] || null;
-    let evo = null;
-    if (evRaw) {
-      const evoImg = resolveR2(
-        `assets/items/${e.item_id}_evo.webp`,
-        evRaw.evo_image_file,
-        `assets/items/${e.item_id}_evo.png`,
-      );
-      if (!evoImg) missingAssets.push(`equipEvo:${e.item_id}`);
-      const m = evRaw.stat_mult || {};
-      evo = {
-        evolved_name: evRaw.evolved_name,
-        image_url: evoImg,
-        stat_mult: {
-          atk: Number(m.atk || 1),
-          def: Number(m.def || 1),
-          spd: Number(m.spd || 1),
-        },
-        bonus_atk: Math.round(Number(e.bonus_atk || 0) * Number(m.atk || 1)),
-        bonus_def: Math.round(Number(e.bonus_def || 0) * Number(m.def || 1)),
-        bonus_spd: Math.round(Number(e.bonus_spd || 0) * Number(m.spd || 1)),
-        bonus_hp: Number(e.bonus_hp || 0),
-        bonus_crit: Number(e.bonus_crit || 0),
-        hax_skill: evRaw.hax_skill || null,
-        hax_description: evRaw.hax_description || '',
-      };
-    }
+  const imageUrl = resolveR2(
+    e.file,
+    `assets/items/${e.item_id}.webp`,
+    `assets/items/${e.item_id}.png`,
+  ) || fallbackEquipImg;
+  if (!imageUrl && missingAssets) missingAssets.push(`equipBase:${e.item_id}`);
 
-    const isShopSold = e.rarity_key === 'common' || e.rarity_key === 'rare';
-    const shopPrice = isShopSold ? (cat.SHOP_EQUIPMENT_PRICES?.[e.rarity_key] || null) : null;
-    const shopDismantle = shopPrice ? Math.floor(shopPrice * 0.2) : null;
-    const gachaDismantle = GACHA_DISMANTLE_VALUES.item[e.rarity_key] || 3;
-    const sourceText = isShopSold
+  const evRaw = cat.ALL_EQUIP_EVOLUTIONS?.[e.item_id] || null;
+  let evo = null;
+  if (evRaw) {
+    const evoImg = resolveR2(
+      `assets/items/${e.item_id}_evo.webp`,
+      evRaw.evo_image_file,
+      `assets/items/${e.item_id}_evo.png`,
+    ) || imageUrl || fallbackEquipImg;
+    if (!evoImg && missingAssets) missingAssets.push(`equipEvo:${e.item_id}`);
+    const m = evRaw.stat_mult || {};
+    evo = {
+      evolved_name: evRaw.evolved_name,
+      image_url: evoImg,
+      stat_mult: {
+        atk: Number(m.atk || 1),
+        def: Number(m.def || 1),
+        spd: Number(m.spd || 1),
+        hp: Number(m.hp || 1),
+      },
+      bonus_atk: Math.round(Number(e.bonus_atk || 0) * Number(m.atk || 1)),
+      bonus_def: Math.round(Number(e.bonus_def || 0) * Number(m.def || 1)),
+      bonus_spd: Math.round(Number(e.bonus_spd || 0) * Number(m.spd || 1)),
+      bonus_hp: Math.round(Number(e.bonus_hp || 0) * Number(m.hp || 1)),
+      bonus_crit: Number(e.bonus_crit || 0),
+      hax_skill: evRaw.hax_skill || null,
+      hax_description: evRaw.hax_description || '',
+    };
+  }
+
+  const isSignature = Boolean(e.is_signature || e.rarity_key === 'cuu_cuc');
+  const isShopSold = !isSignature && (e.rarity_key === 'common' || e.rarity_key === 'rare');
+  const shopPrice = isShopSold ? (cat.SHOP_EQUIPMENT_PRICES?.[e.rarity_key] || null) : null;
+  const shopDismantle = shopPrice ? Math.floor(shopPrice * 0.2) : null;
+  const gachaDismantle = isSignature ? null : (GACHA_DISMANTLE_VALUES.item[e.rarity_key] || 3);
+  const dismantleLt = isSignature
+    ? { gacha: null, shop: null, can_dismantle: false }
+    : { gacha: gachaDismantle, shop: shopDismantle };
+  const sourceText = isSignature
+    ? (e.is_exclusive_fuyumi
+      ? 'ĐỘC QUYỀN FUYUMI — Không thể quay tại /roll hay Đài Quay Trấn'
+      : 'Độc quyền Đài Quay Trấn — Bể Mở Toàn Server (0.0065% cố định, Chọn Pet Tâm Nguyện, Pity cứng 9.580 & cận Pity 8.500+, Tinh Luyện R1-R5 ưu tiên món mới 4:1:0)')
+    : isShopSold
       ? `Cửa Hàng /shop (${Number(shopPrice).toLocaleString('vi-VN')} LT) & Gacha /roll loai:equipment (${e.drop_rate}% bậc ${rarLabel})`
       : `Độc quyền Gacha /roll loai:equipment (${e.drop_rate}% bậc ${rarLabel})${e.is_unique ? ' • ĐỘC NHẤT TOÀN SERVER' : ''}`;
 
-    return {
-      item_id: e.item_id,
-      item_name: e.item_name,
-      slot,
-      slot_label: slotLabel,
-      element: e.element || null,
-      rarity_key: e.rarity_key,
-      display_rarity_key: dispRar,
-      rarity_label: rarLabel,
-      is_unique: Boolean(e.is_unique),
-      drop_rate: Number(e.drop_rate || 0),
-      shop_price: shopPrice,
-      source_text: sourceText,
-      dismantle_lt: { gacha: gachaDismantle, shop: shopDismantle },
-      bonus_atk: Number(e.bonus_atk || 0),
-      bonus_def: Number(e.bonus_def || 0),
-      bonus_spd: Number(e.bonus_spd || 0),
-      bonus_hp: Number(e.bonus_hp || 0),
-      bonus_crit: Number(e.bonus_crit || 0),
-      hax_skill: e.hax_skill || null,
-      hax_description: e.hax_description || '',
-      image_url: imageUrl,
-      evo,
-    };
-  });
+  const signatureFields = isSignature
+    ? {
+        is_signature: true,
+        owner_pet_id: e.signature_pet_type || e.owner_pet_id || null,
+        owner_pet_name: e.owner_pet_name || null,
+        stage_stats: {
+          1: cat.getSignatureRelicStageStats(e, 1, false, 1),
+          2: cat.getSignatureRelicStageStats(e, 2, false, 1),
+          3: cat.getSignatureRelicStageStats(e, 3, false, 1),
+        },
+        refinement_config: cat.SIGNATURE_REFINEMENT_CONFIG,
+        ultimate_s2: cat.getSignatureRelicUltimateForStage(e.item_id, 2, false) || e.signature_ult_s2 || null,
+        ultimate_s3: cat.getSignatureRelicUltimateForStage(e.item_id, 3, false) || e.signature_ult_s3 || null,
+        genesis_s3: cat.getSignatureRelicGenesisForStage(e.item_id, 3, false) || e.signature_genesis || null,
+        off_owner_rule: 'Giữ 100% Chỉ Số & HAX Dạng 1 (+ Tinh Luyện R1-R5); khóa Dạng 2/3, Tuyệt Kỹ, Sáng Thế & Set Chuyên Vũ cho đúng chủ nhân',
+        explorer_protected: true,
+      }
+    : {};
+
+  return {
+    item_id: e.item_id,
+    item_name: e.item_name,
+    slot,
+    slot_label: slotLabel,
+    element: e.element || null,
+    rarity_key: e.rarity_key,
+    display_rarity_key: dispRar,
+    rarity_label: rarLabel,
+    is_unique: Boolean(e.is_unique),
+    drop_rate: Number(e.drop_rate || 0),
+    shop_price: shopPrice,
+    source_text: sourceText,
+    dismantle_lt: dismantleLt,
+    bonus_atk: Number(e.bonus_atk || 0),
+    bonus_def: Number(e.bonus_def || 0),
+    bonus_spd: Number(e.bonus_spd || 0),
+    bonus_hp: Number(e.bonus_hp || 0),
+    bonus_crit: Number(e.bonus_crit || 0),
+    hax_skill: e.hax_skill || null,
+    hax_description: e.hax_description || '',
+    image_url: imageUrl,
+    evo,
+    ...signatureFields,
+  };
+}
+
+function buildEquipmentData(resolveR2) {
+  const missingAssets = [];
+  const items = Object.values(cat.EQUIPMENT_BY_ID || {}).map((e) => buildEquipmentEntry(e, resolveR2, missingAssets));
 
   if (missingAssets.length > 0) {
     throw new Error(`Missing R2 Equipment assets: ${missingAssets.join(', ')}`);
@@ -1021,7 +1070,7 @@ function buildFishingData(resolveR2) {
   }
 
   return {
-    version: '2.4',
+    version: '2.5',
     banner_url: bannerUrl,
     rules: {
       daily_casts: FISHING_DAILY_CASTS,
@@ -1124,8 +1173,8 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash) {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="sumi-wiki-v" content="${dataHash}">
-  <title>SuMi Codex Ver 2.4 — Thư Viện Linh Thú, Pháp Bảo &amp; Lãnh Địa</title>
-  <meta name="description" content="Từ điển tra cứu toàn diện 231 Linh Thú, 304 Pháp Bảo, 204 Linh Vực / Thần Thức / Thần Cảnh, 65 Role Quyền Năng, Tiên Phủ Cá Nhân /me và Phố Thương Nghiệp /quanli của SuMi Ver 2.4.">
+  <title>SuMi Codex Ver 2.5 — Thư Viện Linh Thú, Pháp Bảo &amp; Lãnh Địa</title>
+  <meta name="description" content="Từ điển tra cứu toàn diện 231 Linh Thú, 304 Pháp Bảo, 204 Linh Vực / Thần Thức / Thần Cảnh, 65 Role Quyền Năng, Tiên Phủ Cá Nhân /me và Phố Thương Nghiệp /quanli của SuMi Ver 2.5.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
@@ -1140,7 +1189,7 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash) {
         <span class="brand-crest" id="brand-crest-slot" aria-hidden="true"></span>
         <span class="brand-text">
           <strong>SuMi Codex</strong>
-          <small>Ver 2.4 Portal</small>
+          <small>Ver 2.5 Portal</small>
         </span>
       </a>
       <nav class="main-nav" aria-label="Điều hướng chính">
@@ -1420,6 +1469,10 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash) {
           <option value="common">Phàm Phẩm (24)</option>
         </select>
       </div>
+      <div class="roles-v25-rules-bar" role="note" aria-label="Quy tắc Role Ver 2.5">
+        <span><strong>Trần Buff Kinh Tế (v2.5):</strong> Farm LT tối đa <code>+75%</code> • Phố /quanli tối đa <code>+60%</code> • Thám Hiểm tối đa <code>+60%</code></span>
+        <span><strong>Trần Tích Lũy Thời Hạn:</strong> Tối đa <code>365 ngày</code> / Role có hạn (phần vượt trần tự động rã sang Linh Thạch) &bull; Đổi gói LT <code>/exchange</code> phẳng <code>500 LT</code></span>
+      </div>
       <div class="filter-summary" id="roles-summary"></div>
       <div id="roles-grid" class="portal-grid"></div>
     </section>
@@ -1501,8 +1554,8 @@ function buildQuanliHtml(cssHash, jsHash, dataHash) {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="sumi-wiki-v" content="${dataHash}">
-  <title>Phố Thương Nghiệp /quanli — SuMi Codex Ver 2.4</title>
-  <meta name="description" content="Cẩm nang 4 Mùa &amp; Xu Hướng Tuần, Ca Trực Vàng Chủ Quán 6 ca/ngày, 12 Quán Thương Mại, 5 Hạng Quán, Khẩu Vị 231 Linh Thú và Máy Tính ROI SuMi Ver 2.4.">
+  <title>Phố Thương Nghiệp /quanli — SuMi Codex Ver 2.5</title>
+  <meta name="description" content="Cẩm nang 4 Mùa &amp; Xu Hướng Tuần, Ca Trực Vàng Chủ Quán 6 ca/ngày, Trục Sức Chứa (C) PA A, 12 Quán Thương Mại, 5 Hạng Quán, Khẩu Vị 231 Linh Thú và Máy Tính ROI SuMi Ver 2.5.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
@@ -1517,7 +1570,7 @@ function buildQuanliHtml(cssHash, jsHash, dataHash) {
     <section class="hero-strip">
       <div class="hero-copy">
         <h1>Phố Thương Nghiệp Tiên Giới</h1>
-        <p>Hệ thống 12 Quán theo 4 Mùa &amp; Xu Hướng Tuần, Ca Trực Vàng Chủ Quán 6 ca/ngày, 5 Hạng Quán NPC, Bảo Dưỡng 5 Bậc, Ví Bé 10p ân hạn, Khẩu Vị 231 Linh Thú và Máy Tính ROI Ver 2.4.</p>
+        <p>Hệ thống 12 Quán theo 4 Mùa &amp; Xu Hướng Tuần, Ca Trực Vàng Chủ Quán 6 ca/ngày, Trục Sức Chứa (C) Phương Án A (-40% hỏng quán, bỏ phí sửa/đổi theo C, +72% Tip &amp; +3.15% VIP), 5 Hạng Quán NPC, Khẩu Vị 231 Linh Thú và Máy Tính ROI Ver 2.5.</p>
       </div>
     </section>
 
@@ -1538,7 +1591,7 @@ function buildQuanliHtml(cssHash, jsHash, dataHash) {
 
     <section class="ql-section portal-card">
       <div class="section-head">
-        <h2>0. Bảo Dưỡng Quán 5 Bậc, Ví Bé &amp; 10p Hoàn Trả Miễn Phí (Ver 2.4)</h2>
+        <h2>0. Bảo Dưỡng Quán 5 Bậc, Trục Sức Chứa (C) PA A, Ví Bé &amp; 10p Hoàn Trả (Ver 2.5)</h2>
       </div>
       <div id="ql-maintenance-table"></div>
       <div id="ql-wallet-rules"></div>
@@ -1614,7 +1667,7 @@ function buildQuanliHtml(cssHash, jsHash, dataHash) {
 
     <section class="ql-section">
       <div class="section-head">
-        <h2>5. Máy Tính Lợi Nhuận &amp; Hoàn Vốn (ROI) Ver 2.4</h2>
+        <h2>5. Máy Tính Lợi Nhuận &amp; Hoàn Vốn (ROI) Ver 2.5</h2>
       </div>
       <div class="roi-panel">
         <div class="roi-controls">
@@ -1676,8 +1729,8 @@ function buildCaucaHtml(cssHash, jsHash, dataHash) {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="sumi-wiki-v" content="${dataHash}">
-  <title>Tiên Hồ Thùy Điếu /cauca — Ngư Phổ 40 Loài, Hải Vương, Tiên Trù &amp; Linh Ngư Trì | SuMi Wiki Ver 2.4</title>
-  <meta name="description" content="Cẩm nang toàn diện Tiên Hồ Thùy Điếu (/cauca) SuMi Ver 2.4: 7 Ngư Trường, 40 loài cá (28 cố định + 12 đặc sản 4 Mùa), 6 Cần Câu, 4 Mồi Câu, 6 Thủy Quái Hải Vương, 5 Món Tiên Trù, Bể Thủy Cung 6 ô và Hồ Nuôi Cá Linh Ngư Trì 8 Ô.">
+  <title>Tiên Hồ Thùy Điếu /cauca — Ngư Phổ 40 Loài, Hải Vương, Tiên Trù &amp; Linh Ngư Trì | SuMi Wiki Ver 2.5</title>
+  <meta name="description" content="Cẩm nang toàn diện Tiên Hồ Thùy Điếu (/cauca) SuMi Ver 2.5: 7 Ngư Trường, 40 loài cá, 6 Cần Câu, 4 Mồi (đổi 3 mồi bằng Linh Quả tại /exchange + tự đổi Linh Quả bảo vệ Ngư Phù), 6 Hải Vương, 5 Món Tiên Trù và Linh Ngư Trì 8 Ô.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
@@ -1705,7 +1758,8 @@ function buildCaucaHtml(cssHash, jsHash, dataHash) {
       <div id="cauca-tools" class="portal-grid grid-cols-3" style="margin-bottom:16px"></div>
       <h3 style="margin:0 0 10px;font-size:1rem">6 Bậc Cần Câu (Thanh Trúc -&gt; Hỗn Độn Thần Điếu)</h3>
       <div id="cauca-rods" class="portal-grid grid-cols-3" style="margin-bottom:18px"></div>
-      <h3 style="margin:0 0 10px;font-size:1rem">4 Loại Mồi Câu Tiên Hồ</h3>
+      <h3 style="margin:0 0 10px;font-size:1rem">4 Loại Mồi Câu Tiên Hồ (Ver 2.5: Đổi Linh Quả tại /exchange &amp; Tự Đổi Khi Ghim Mồi)</h3>
+      <p class="portal-muted" style="margin:0 0 12px;font-size:13px">Từ <strong>Ver 2.5</strong>, cả 3 loại mồi đặc biệt đều đổi trực tiếp bằng Linh Quả <code>/farm</code> tại <code>/exchange</code> (<strong>Ngũ Sắc 8</strong> • <strong>Đan Hương 12</strong> • <strong>Huyết Long 25 Linh Quả</strong>, dùng chung trần <code>2/ngày</code> Huyết Long). Khi hết mồi trong túi, <code>/cauca</code> vẫn giữ ghim mồi đang chọn và tự đổi 1 viên bằng Linh Quả (bảo vệ tuyệt đối <strong>Ngư Phù</strong> để nâng Cần Câu) — nếu thiếu nguyên liệu sẽ dừng an toàn thay vì tự tụt về mồi thường.</p>
       <div id="cauca-baits" class="portal-grid grid-cols-4"></div>
     </section>
 
@@ -1979,4 +2033,7 @@ function main() {
   }));
 }
 
-main();
+const isMainModule = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMainModule) {
+  main();
+}

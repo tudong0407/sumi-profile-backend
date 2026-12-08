@@ -15,6 +15,7 @@ import {
   loadImageSafe,
   drawImageCrisp,
   drawRoundRect,
+  drawHonNguyenPortraitCrest,
   drawCoverBackground,
   drawAutoFitSingleLineText,
   truncateText,
@@ -134,13 +135,21 @@ export function computeTeamTowerCardSignature(payload = {}) {
     weapon_id: s?.weapon_id || s?.weapon?.item_id || null,
     weapon_grade: s?.weapon?.enchant_grade || '',
     weapon_evo: Boolean(s?.weapon?.is_evolved),
+    weapon_sig_stage: Number(s?.weapon?.signature_stage || 0),
+    weapon_sig_refine: Number(s?.weapon?.signature_refine || 0),
     gem_id: s?.gem_id || s?.gem?.item_id || null,
     gem_grade: s?.gem?.enchant_grade || '',
+    gem_evo: Boolean(s?.gem?.is_evolved),
+    gem_sig_stage: Number(s?.gem?.signature_stage || 0),
+    gem_sig_refine: Number(s?.gem?.signature_refine || 0),
     soul_id: s?.soul_id || s?.soul?.item_id || null,
     soul_grade: s?.soul?.enchant_grade || '',
+    soul_evo: Boolean(s?.soul?.is_evolved),
+    soul_sig_stage: Number(s?.soul?.signature_stage || 0),
+    soul_sig_refine: Number(s?.soul?.signature_refine || 0),
   }));
   const canonical = JSON.stringify({
-    v: 1,
+    v: 2,
     u: String(payload.userId || payload.user_id || ''),
     fl: Number(payload.current_floor ?? payload.floor ?? 0),
     att: Number(payload.attempts_today ?? payload.attemptsToday ?? 0),
@@ -413,6 +422,10 @@ export async function renderTeamTowerLineupCard(data = {}, opts = {}) {
         align: 'center',
         color: gradeColor,
       });
+
+      if ((pet.is_hon_nguyen || pet.isHonNguyen || pet.hon_nguyen_at) && pet.pet_type) {
+        await drawHonNguyenPortraitCrest(ctx, pet.pet_type, artX + artW - 30, artY + 30, 22);
+      }
 
       // Pet Name + Meta block
       const nameY = artY + artH + 22;

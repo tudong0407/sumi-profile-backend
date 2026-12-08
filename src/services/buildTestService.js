@@ -43,6 +43,10 @@ export function pickBestOwnedItem(items = [], itemId, slot) {
   matches.sort((a, b) => {
     const evoDiff = Number(Boolean(b.is_evolved || b.isEvolved)) - Number(Boolean(a.is_evolved || a.isEvolved));
     if (evoDiff !== 0) return evoDiff;
+    const stageDiff = Number(b.signature_stage || 0) - Number(a.signature_stage || 0);
+    if (stageDiff !== 0) return stageDiff;
+    const refineDiff = Number(b.signature_refine || 0) - Number(a.signature_refine || 0);
+    if (refineDiff !== 0) return refineDiff;
     return (ENCHANT_RANK[String(b.enchant_grade || 'D').toUpperCase()] || 1)
       - (ENCHANT_RANK[String(a.enchant_grade || 'D').toUpperCase()] || 1);
   });

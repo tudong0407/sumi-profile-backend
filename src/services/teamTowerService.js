@@ -39,6 +39,7 @@ import {
   DIVINE_REALM_CATALOG,
   DIVINE_REALM_BY_ID,
   ALL_PET_EVOLUTIONS,
+  ALL_EQUIP_EVOLUTIONS,
   V20_WEAPON_EVOLUTIONS,
   ALL_V20_HON_NGUYEN_BY_PET,
   ALL_CONSUMABLE_BY_ID,
@@ -46,6 +47,12 @@ import {
   publicAssetUrl,
   PUBLIC_BASE_URL,
   normalizeRarityKey,
+  getSignatureRelicStageStats,
+  isSignatureRelicOffOwner,
+  normalizeSignatureStage,
+  normalizeSignatureRefine,
+  getEnchantMultiplier,
+  normalizeEnchantGrade,
 } from '../data/catalog.js';
 import {
   PET_TASTE_BY_TYPE,
@@ -79,14 +86,25 @@ export const TEAM_TOWER_DAILY_RESET_LIMIT = 1;
 export const TEAM_TOWER_BANNER_FILE = 'assets/cdn_webp/banner_tri_beast_tower.webp';
 export const TEAM_TOWER_CREST_FILE = 'assets/cdn_webp/v22_tri_beast_tower_crest.webp';
 
+export const TEAM_TOWER_MILESTONE_LT = Object.freeze({
+  50: 3000,
+  100: 6000,
+  150: 12000,
+  200: 20000,
+  250: 35000,
+  300: 60000,
+});
+
 export function computeTeamTowerFloorBaseLt(floor) {
   const targetFloor = Math.max(1, Math.min(TEAM_TOWER_MAX_FLOOR, Math.floor(Number(floor) || 1)));
   const isBoss = targetFloor % 10 === 0;
-  return Math.round(((35 + targetFloor * 3) * (isBoss ? 2 : 1)) * 1.2);
+  return Math.round(((55 + targetFloor * 6.5 + targetFloor * targetFloor * 0.00625) * (isBoss ? 2 : 1)) * 1.2);
 }
 
 const RARITY_SORT_RANK = {
+  cuu_cuc: 11,
   hon_nguyen: 10,
+  evolved_supreme: 9,
   unique_supreme: 9,
   supreme: 8,
   mythic: 7,
@@ -160,8 +178,9 @@ function createSeededRng(seedNum) {
 }
 
 function getRarityRank(entity = {}, row = null) {
-  if (row?.is_hon_nguyen) return 10;
   const key = normalizeRarityKey(row?.rarity_key || entity?.rarity_key || row?.pet_rarity || entity?.rarity || 'common');
+  if (entity?.is_signature || row?.is_signature || key === 'cuu_cuc') return 11;
+  if (row?.is_hon_nguyen) return 10;
   return Number(RARITY_SORT_RANK[key] || RARITY_TIERS[key]?.rank || 1);
 }
 
@@ -673,6 +692,12 @@ async function resolveBusyAssets(cleanId, db, livePets = []) {
       busy.isExploring = true;
       if (row.pet_id != null) busy.busyPetIds.add(String(row.pet_id));
       if (row.pet_type) busy.busyPetTypes.add(String(row.pet_type));
+      if (Array.isArray(row.locked_equip_ids)) {
+        for (const id of row.locked_equip_ids) if (id) busy.busyEquipIds.add(String(id));
+      }
+      if (Array.isArray(row.locked_domain_ids)) {
+        for (const id of row.locked_domain_ids) if (id) busy.busyDomainIds.add(String(id));
+      }
       for (const k of ['weapon_id', 'gem_id', 'soul_id']) {
         if (row[k]) busy.busyEquipIds.add(String(row[k]));
       }
@@ -690,17 +715,28 @@ async function fetchUserLiveAssets(cleanId, db) {
   if (db === defaultSupabase) {
     await ensureUserInitializedWithClient(db, cleanId, {}).catch(() => null);
   }
-  const [userRes, petsRes, itemsRes, domainsRes, quanliRes, rolesRes] = await Promise.all([
+  const [userRes, petsRes, itemsRes, domainsRes, quanliRes, rolesRes, phapTuongRes] = await Promise.all([
     db.from('users').select('*').eq('user_id', cleanId).maybeSingle(),
     db.from('user_pets').select('*').eq('user_id', cleanId),
     db.from('user_pet_items').select('*').eq('user_id', cleanId),
     db.from('user_domains').select('*').eq('user_id', cleanId),
     db.from('user_quanli_profiles').select('*').eq('user_id', cleanId).maybeSingle(),
     db.from('user_roles').select('role_id, is_permanent, expires_at, is_equipped, equipped_slot').eq('user_id', cleanId),
+    Promise.resolve(db.from('user_pet_phap_tuong').select('*').eq('user_id', cleanId)).catch(() => ({ data: [], error: null })),
   ]);
 
   const user = userRes?.data || null;
-  const pets = (petsRes?.data || []).filter((p) => Number(p.quantity ?? 1) > 0);
+  const phapTuongByPetId = new Map(
+    (!phapTuongRes?.error && Array.isArray(phapTuongRes?.data) ? phapTuongRes.data : [])
+      .filter((r) => r && r.pet_id !== undefined && r.pet_id !== null)
+      .map((r) => [String(r.pet_id), r]),
+  );
+  const pets = (petsRes?.data || [])
+    .filter((p) => Number(p.quantity ?? 1) > 0)
+    .map((p) => {
+      const ptRow = p?.pet_id != null ? phapTuongByPetId.get(String(p.pet_id)) : null;
+      return ptRow ? { ...p, phap_tuong: ptRow } : p;
+    });
   const items = (itemsRes?.data || []).filter((i) => Number(i.quantity ?? 1) > 0);
   const domains = (domainsRes?.data || []).filter((d) => Number(d.quantity ?? 1) > 0);
   const quanliProfile = quanliRes?.data || null;
@@ -729,6 +765,7 @@ async function fetchUserLiveAssets(cleanId, db) {
     domains,
     quanliProfile,
     roles,
+    phapTuongByPetId,
     staffPetIds,
     busyExp,
   };
@@ -886,7 +923,41 @@ function sortEligiblePets(liveAssets) {
   return bestByType;
 }
 
-function sortEligibleItemsBySlot(liveAssets, slotType) {
+export function computeEligibleItemScore(row, targetPetType = null) {
+  const cat = EQUIPMENT_BY_ID[row?.item_id] || {};
+  const gradeMult = getEnchantMultiplier(normalizeEnchantGrade(row?.enchant_grade || 'D'));
+  const isSig = Boolean(cat.is_signature || row?.is_signature);
+  let atk = Number(cat.bonus_atk || 0);
+  let def = Number(cat.bonus_def || 0);
+  let spd = Number(cat.bonus_spd || 0);
+  let hp = Number(cat.bonus_hp || 0);
+  let ownerBonus = 0;
+  if (isSig) {
+    const stage = normalizeSignatureStage(row?.signature_stage ?? 1);
+    const refine = normalizeSignatureRefine(row?.signature_refine ?? 1);
+    const isOffOwner = Boolean(targetPetType && isSignatureRelicOffOwner(row.item_id, targetPetType));
+    const st = getSignatureRelicStageStats(cat, stage, isOffOwner, refine);
+    atk = Number(st?.bonus_atk || 0);
+    def = Number(st?.bonus_def || 0);
+    spd = Number(st?.bonus_spd || 0);
+    hp = Number(st?.bonus_hp || 0);
+    if (targetPetType && cat.signature_pet_type === targetPetType) {
+      ownerBonus = 100_000 + (stage * 10_000) + (refine * 2_000);
+    }
+  } else if (row?.is_evolved) {
+    const wEvo = ALL_EQUIP_EVOLUTIONS?.[row.item_id] || V20_WEAPON_EVOLUTIONS?.[row.item_id] || null;
+    if (wEvo?.stat_mult) {
+      atk = Math.round(atk * Number(wEvo.stat_mult.atk || 1));
+      def = Math.round(def * Number(wEvo.stat_mult.def || 1));
+      spd = Math.round(spd * Number(wEvo.stat_mult.spd || 1));
+      hp = Math.round(hp * Number(wEvo.stat_mult.hp || 1));
+    }
+  }
+  const statPower = Math.round(((atk * 3) + (def * 2) + (spd * 2) + Math.floor(hp * 0.5)) * gradeMult);
+  return ownerBonus + (getRarityRank(cat, row) * 1_000) + statPower;
+}
+
+function sortEligibleItemsBySlot(liveAssets, slotType, targetPetType = null) {
   const { busyEquipIds } = buildBusySets(liveAssets?.busyExp);
   const items = (liveAssets?.items || []).filter((it) => {
     if (Number(it.quantity ?? 1) <= 0) return false;
@@ -898,6 +969,8 @@ function sortEligibleItemsBySlot(liveAssets, slotType) {
   });
 
   items.sort((a, b) => {
+    const scoreDiff = computeEligibleItemScore(b, targetPetType) - computeEligibleItemScore(a, targetPetType);
+    if (scoreDiff !== 0) return scoreDiff;
     const ca = EQUIPMENT_BY_ID[a.item_id] || {};
     const cb = EQUIPMENT_BY_ID[b.item_id] || {};
     const rarDiff = getRarityRank(cb, b) - getRarityRank(ca, a);
@@ -1194,6 +1267,7 @@ export async function autoFillTeamTower(userId, opts = {}) {
       };
     }
 
+    const chosenPets = eligiblePets.slice(0, 3);
     const weapons = sortEligibleItemsBySlot(liveAssets, 'weapon');
     const gems = sortEligibleItemsBySlot(liveAssets, 'gem');
     const souls = sortEligibleItemsBySlot(liveAssets, 'soul');
@@ -1201,12 +1275,45 @@ export async function autoFillTeamTower(userId, opts = {}) {
     const senses = sortEligibleDomainsByKind(liveAssets, 'sense', DIVINE_SENSE_BY_ID);
     const realms = sortEligibleDomainsByKind(liveAssets, 'realm', DIVINE_REALM_BY_ID);
 
+    const assignSlotItemsOptimal = (pets3, pool) => {
+      const assigned = [null, null, null];
+      const usedIds = new Set();
+      // Pass 1: Match each pet to its rightful owner signature relic (highest stage/refine/grade first)
+      for (let i = 0; i < pets3.length; i += 1) {
+        const petType = pets3[i].pet_type;
+        const ownerMatches = pool
+          .filter((it) => !usedIds.has(it.item_id) && EQUIPMENT_BY_ID[it.item_id]?.signature_pet_type === petType)
+          .sort((a, b) => computeEligibleItemScore(b, petType) - computeEligibleItemScore(a, petType));
+        if (ownerMatches.length > 0) {
+          assigned[i] = ownerMatches[0];
+          usedIds.add(ownerMatches[0].item_id);
+        }
+      }
+      // Pass 2: Fill remaining empty slots with strongest available unused item for that pet
+      for (let i = 0; i < pets3.length; i += 1) {
+        if (assigned[i]) continue;
+        const petType = pets3[i].pet_type;
+        const rem = pool
+          .filter((it) => !usedIds.has(it.item_id))
+          .sort((a, b) => computeEligibleItemScore(b, petType) - computeEligibleItemScore(a, petType));
+        if (rem.length > 0) {
+          assigned[i] = rem[0];
+          usedIds.add(rem[0].item_id);
+        }
+      }
+      return assigned;
+    };
+
+    const assignedWeapons = assignSlotItemsOptimal(chosenPets, weapons);
+    const assignedGems = assignSlotItemsOptimal(chosenPets, gems);
+    const assignedSouls = assignSlotItemsOptimal(chosenPets, souls);
+
     const selection = {
       slots: [0, 1, 2].map((i) => ({
-        pet_id: eligiblePets[i].pet_id,
-        weapon_id: weapons[i]?.item_id || null,
-        gem_id: gems[i]?.item_id || null,
-        soul_id: souls[i]?.item_id || null,
+        pet_id: chosenPets[i].pet_id,
+        weapon_id: assignedWeapons[i]?.item_id || null,
+        gem_id: assignedGems[i]?.item_id || null,
+        soul_id: assignedSouls[i]?.item_id || null,
       })),
       domain_id: domains[0]?.entity_id || null,
       sense_id: senses[0]?.entity_id || null,
@@ -2125,13 +2232,15 @@ export async function challengeTeamTower(userId, opts = {}) {
         }
 
         const baseLt = computeTeamTowerFloorBaseLt(targetFloor);
-        const { finalLt } = await computeEffectiveLtReward(cleanId, baseLt, liveAssets, db);
+        const milestoneLt = isFirstClear ? Number(TEAM_TOWER_MILESTONE_LT[targetFloor] || 0) : 0;
+        const { finalLt } = await computeEffectiveLtReward(cleanId, baseLt + milestoneLt, liveAssets, db);
         const ltAdj = await adjustUserLinhThachAtomic(cleanId, finalLt, { client: db });
         if (!ltAdj.ok) {
           throw new Error(`[TeamTower:ltAdj] ${ltAdj.error || 'LT_ADJUST_FAILED'}`);
         }
         grantedLtRollback = finalLt;
         rewardSummary.reward_linh_thach = finalLt;
+        rewardSummary.reward_milestone_lt = milestoneLt;
 
         const essenceGain = Math.round((8 + Math.floor(targetFloor / 15)) * (guardian.isBoss ? 1.5 : 1));
         const essAdj = await adjustUserFarmEssenceAtomic(cleanId, essenceGain, { client: db });
@@ -2236,7 +2345,7 @@ export async function challengeTeamTower(userId, opts = {}) {
     const rewardBullets = [];
     if (won) {
       rewardBullets.push(`• **Chiến Lợi Phẩm Tầng ${targetFloor}:**`);
-      rewardBullets.push(`\u00A0\u00A0↳ ${em('su_linhthach')} **+${rewardSummary.reward_linh_thach.toLocaleString('en-US')} Linh Thạch** | ${em('su_sparkle')} **+${rewardSummary.reward_farm_essence} Linh Quả**`);
+      rewardBullets.push(`\u00A0\u00A0↳ ${em('su_linhthach')} **+${rewardSummary.reward_linh_thach.toLocaleString('en-US')} Linh Thạch**${rewardSummary.reward_milestone_lt > 0 ? ` *(gồm mốc lần đầu +${rewardSummary.reward_milestone_lt.toLocaleString('en-US')} LT)*` : ''} | ${em('su_sparkle')} **+${rewardSummary.reward_farm_essence} Linh Quả**`);
       if (rewardSummary.reward_bond_points > 0) {
         rewardBullets.push(`\u00A0\u00A0↳ ${em('su_heart_sparkle', uiEm('ui_heart_couple'))} **+2 Thiện Cảm** cho cả 3 Linh Thú *(tổng +${rewardSummary.reward_bond_points})*`);
       }
