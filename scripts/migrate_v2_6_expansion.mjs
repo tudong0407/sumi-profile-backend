@@ -20,6 +20,7 @@
  *   node scripts/migrate_v2_6_expansion.mjs --target supa --apply
  */
 
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
@@ -730,7 +731,12 @@ async function main() {
     return;
   }
 
-  const candidates = resolveTargetPgCandidates(target);
+  const prodRoot = path.resolve(path.dirname(__filename), '..', '..', 'sumi-profile-backend');
+  const candidates = resolveTargetPgCandidates(target, {
+    projectRoot: fs.existsSync(path.join(path.resolve(path.dirname(__filename), '..'), 'supabase_credentials.json'))
+      ? path.resolve(path.dirname(__filename), '..')
+      : prodRoot,
+  });
   if (!candidates || candidates.length === 0) {
     throw new Error(`No PostgreSQL connection candidates resolved for target '${target}'.`);
   }
@@ -738,7 +744,7 @@ async function main() {
   let client = null;
   let lastErr = null;
   for (const cand of candidates) {
-    const c = new Client({ connectionString: cand.url, ssl: cand.ssl });
+    const c = new Client({ connectionString: cand.connectionString || cand.url, ssl: cand.ssl });
     try {
       await c.connect();
       client = c;
@@ -758,6 +764,7 @@ async function main() {
       await client.query(sql);
     }
     await client.query('COMMIT');
+    await client.query("NOTIFY pgrst, 'reload schema';").catch(() => {});
     console.log(`[migrate_v2_6_expansion] Successfully applied ${statements.length} statements to '${target}'.`);
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
