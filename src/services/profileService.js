@@ -31,8 +31,11 @@ import {
   DIVINE_SENSE_BY_ID,
   DIVINE_REALM_BY_ID,
   SIGNATURE_WRONG_PET_LABEL,
+  SIGNATURE_OFF_OWNER_LABEL,
   normalizeSignatureStage,
+  normalizeSignatureRefine,
   isSignatureRelicItem,
+  isSignatureRelicOffOwner,
   isSignatureRelicDormantForPet,
   getSignatureRelicAssetPath,
   getSignatureRelicStageStats,
@@ -789,6 +792,27 @@ export async function getProfileData(userId, overrides = {}) {
   // 1. Kiểm tra nếu có Supabase client hoạt động
   if (sb) {
     try {
+      const fetchUserSignatureMetaRows = async () => {
+        try {
+          const res = await sb
+            .from('user_pet_items')
+            .select('item_id, signature_stage, signature_refine')
+            .eq('user_id', cleanId);
+          if (!res?.error) return res;
+          const errCode = String(res.error.code || '').trim().toUpperCase();
+          const errText = `${res.error.message || ''} ${res.error.details || ''} ${res.error.hint || ''}`;
+          if (errCode === '42703' || errCode === 'PGRST204' || /signature_refine/i.test(errText)) {
+            return await sb
+              .from('user_pet_items')
+              .select('item_id, signature_stage')
+              .eq('user_id', cleanId);
+          }
+          return res;
+        } catch {
+          return { data: [], error: null };
+        }
+      };
+
       const [
         { data: user, error: userErr },
         { data: pet, error: petErr },
@@ -805,7 +829,7 @@ export async function getProfileData(userId, overrides = {}) {
         sb.from('user_pets').select('*').eq('user_id', cleanId).eq('is_active', true).limit(1).maybeSingle(),
         sb.from('v_user_equipped_items').select('*').eq('user_id', cleanId),
         sb.from('user_pet_items').select('item_id, is_evolved, evolved_at').eq('user_id', cleanId).eq('is_evolved', true),
-        Promise.resolve(sb.from('user_pet_items').select('item_id, signature_stage').eq('user_id', cleanId)).catch(() => ({ data: [], error: null })),
+        fetchUserSignatureMetaRows(),
         Promise.resolve(sb.from('user_pet_phap_tuong').select('*').eq('user_id', cleanId)).catch(() => ({ data: [], error: null })),
         sb.from('user_roles').select('*').eq('user_id', cleanId).eq('is_equipped', true).order('equipped_slot', { ascending: true }),
         sb.from('user_domains').select('*').eq('user_id', cleanId).eq('is_equipped', true),
@@ -829,7 +853,7 @@ export async function getProfileData(userId, overrides = {}) {
       const evolvedItemById = new Map((evolvedWeaponRows || []).map((r) => [r.item_id, r]));
       const sigStageByItemId = new Map(
         (!sigStageRes?.error && Array.isArray(sigStageRes?.data) ? sigStageRes.data : [])
-          .filter((r) => r && r.item_id && r.signature_stage !== undefined && r.signature_stage !== null)
+          .filter((r) => r && r.item_id && ((r.signature_stage !== undefined && r.signature_stage !== null) || (r.signature_refine !== undefined && r.signature_refine !== null)))
           .map((r) => [r.item_id, r]),
       );
       const phapTuongByPetId = new Map(
@@ -883,8 +907,10 @@ export async function getProfileData(userId, overrides = {}) {
               const sigStageRow = sigStageByItemId.get(item.item_id) || null;
               const isSigItem = Boolean(catEquip?.is_signature || item.is_signature || isSignatureRelicItem(item.item_id));
               const sigStage = isSigItem ? normalizeSignatureStage(item.signature_stage ?? sigStageRow?.signature_stage ?? 1) : 0;
-              const sigDormant = isSigItem && Boolean(pet?.pet_type && isSignatureRelicDormantForPet(item.item_id, pet.pet_type));
-              const sigStats = isSigItem ? getSignatureRelicStageStats(catEquip || item, sigStage, sigDormant) : null;
+              const sigRefine = isSigItem ? normalizeSignatureRefine(item.signature_refine ?? sigStageRow?.signature_refine ?? 1) : 0;
+              const sigOffOwner = isSigItem && Boolean(pet?.pet_type && isSignatureRelicOffOwner(item.item_id, pet.pet_type));
+              const isFuyumiOffOwner = sigOffOwner && Boolean(catEquip?.is_exclusive_fuyumi);
+              const sigStats = isSigItem ? getSignatureRelicStageStats(catEquip || item, sigStage, sigOffOwner, sigRefine) : null;
               const isEquipEvolved = !isSigItem && Boolean(item.is_evolved || item.isEvolved || evolvedRow?.is_evolved);
               const wEvo = isEquipEvolved ? (ALL_EQUIP_EVOLUTIONS[item.item_id] || null) : null;
               const wAtkMult = wEvo ? Number(wEvo.stat_mult?.atk || 1) : 1;
@@ -896,13 +922,18 @@ export async function getProfileData(userId, overrides = {}) {
               const effSpd = isSigItem ? Math.round(sigStats.bonus_spd * itemMult) : Math.round((Number(item.bonus_spd) || 0) * wSpdMult * itemMult);
               const effHp = isSigItem ? Math.round(sigStats.bonus_hp * itemMult) : Math.round((Number(item.bonus_hp) || 0) * wHpMult * itemMult);
               const baseItemName = wEvo ? wEvo.evolved_name : (catEquip?.item_name || item.item_name);
+              const sigOffOwnerDesc = isFuyumiOffOwner
+                ? `${SIGNATURE_OFF_OWNER_LABEL} Trấn Bảo độc quyền Cửu Vĩ Hồng Hồ — giữ 100% chỉ số Dạng 1 × Tinh Luyện, khóa HAX/Ultimate/Genesis/Set khi đeo khác chủ.`
+                : `${SIGNATURE_OFF_OWNER_LABEL} Đeo khác chủ nhân: giữ 100% chỉ số Dạng 1 × Tinh Luyện và nội tại HAX Bậc 1 (tắt Ultimate/Genesis/Set Chuyên Vũ).`;
               equipment[slotKey] = {
                 item_id: item.item_id,
-                item_name: sigDormant ? `${baseItemName} ${SIGNATURE_WRONG_PET_LABEL}` : baseItemName,
+                item_name: sigOffOwner ? `${baseItemName} ${SIGNATURE_OFF_OWNER_LABEL}` : baseItemName,
                 item_type: item.item_type || catEquip?.item_type || slotKey,
                 slot: slotKey,
                 file: isSigItem ? getSignatureRelicAssetPath(item.item_id, sigStage) : (wEvo?.evo_image_file || catEquip?.file || item.file || null),
-                rarity: isSigItem ? `Cứu Cực (Dạng ${sigStage})` : (wEvo ? 'Tối Thượng Chân Thần' : item.rarity),
+                rarity: isSigItem
+                  ? (sigOffOwner ? `Cứu Cực (Bậc 1 • R${sigRefine})` : `Cứu Cực (Dạng ${sigStage} • R${sigRefine})`)
+                  : (wEvo ? 'Tối Thượng Chân Thần' : item.rarity),
                 rarity_key: isSigItem ? 'cuu_cuc' : (catEquip?.rarity_key || normalizeRarityKey(item.rarity)),
                 display_rarity_key: isSigItem ? 'cuu_cuc' : (wEvo ? 'evolved_supreme' : undefined),
                 element: catEquip?.element || item.element,
@@ -910,8 +941,11 @@ export async function getProfileData(userId, overrides = {}) {
                 is_signature: isSigItem,
                 signature_pet_type: catEquip?.signature_pet_type || null,
                 signature_stage: isSigItem ? sigStage : undefined,
-                signature_dormant: sigDormant,
-                signature_seal_label: sigDormant ? SIGNATURE_WRONG_PET_LABEL : null,
+                signature_effective_stage: isSigItem ? (sigOffOwner ? 1 : sigStage) : undefined,
+                signature_refine: isSigItem ? sigRefine : undefined,
+                signature_off_owner: sigOffOwner,
+                signature_dormant: false,
+                signature_seal_label: sigOffOwner ? SIGNATURE_OFF_OWNER_LABEL : null,
                 signature_stats_applied: isSigItem,
                 evolved_at: item.evolved_at || evolvedRow?.evolved_at || null,
                 evo_stats_applied: Boolean(wEvo),
@@ -924,10 +958,12 @@ export async function getProfileData(userId, overrides = {}) {
                 bonus_def: effDef,
                 bonus_spd: effSpd,
                 bonus_hp: effHp,
-                bonus_crit: sigDormant ? 0 : (Number(catEquip?.bonus_crit ?? item.bonus_crit) || 0),
-                hax_skill: sigDormant ? null : (catEquip?.hax_skill || item.hax_skill || null),
-                hax_description: sigDormant
-                  ? `${SIGNATURE_WRONG_PET_LABEL} Trang bị sai Linh Thú chủ nhân — 0 HAX/Ultimate/Genesis (45% chỉ số).`
+                bonus_crit: isSigItem
+                  ? (isFuyumiOffOwner ? 0 : Number(sigStats?.bonus_crit || 0))
+                  : (Number(catEquip?.bonus_crit ?? item.bonus_crit) || 0),
+                hax_skill: isFuyumiOffOwner ? null : (catEquip?.hax_skill || item.hax_skill || null),
+                hax_description: sigOffOwner
+                  ? sigOffOwnerDesc
                   : (catEquip?.hax_description || item.hax_description || null),
                 evo_hax_skill: wEvo?.hax_skill || null,
                 evo_hax_description: wEvo?.hax_description || null,

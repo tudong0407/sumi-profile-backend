@@ -481,7 +481,8 @@ test('3. Off-Owner Stage-1 Clamping (Ver 2.5B) & Two-Way /dismantle Lock', async
     const invRes = await getUserEquipment(uid);
     const sigRow = invRes.items.find((it) => it.item_id === 'sig_weapon_bach_de_kiem_ho_quan');
     assert.ok(sigRow);
-    assert.equal(Boolean(sigRow.signature_off_owner || sigRow.signature_dormant), true);
+    assert.equal(sigRow.signature_off_owner, true);
+    assert.equal(sigRow.signature_dormant, false);
     assert.ok(sigRow.item_name.includes(cat.SIGNATURE_OFF_OWNER_LABEL));
 
     // Direction 1: Hard-block dismantling ANY Signature Relic

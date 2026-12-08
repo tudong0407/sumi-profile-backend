@@ -49,8 +49,11 @@ import {
   resolveEntityDisplayRarityKey,
   normalizeRarityKey,
   SIGNATURE_WRONG_PET_LABEL,
+  SIGNATURE_OFF_OWNER_LABEL,
   normalizeSignatureStage,
+  normalizeSignatureRefine,
   isSignatureRelicItem,
+  isSignatureRelicOffOwner,
   isSignatureRelicDormantForPet,
   getSignatureRelicAssetPath,
   getSignatureRelicStageStats,
@@ -147,6 +150,7 @@ export const GACHA_DISMANTLE_VALUES = {
 
 export function getGachaDismantleValue(category, rarityKey = 'common', opts = {}) {
   const rawRk = String(rarityKey || '').toLowerCase();
+  if (rawRk === 'cuu_cuc') return 0;
   const rk = ['common', 'rare', 'epic', 'mythic', 'supreme'].includes(rawRk)
     ? rawRk
     : 'common';
@@ -447,11 +451,37 @@ export async function getInventory(userId, options = {}) {
     }
   }
 
+  const fetchUserItemMetaRows = async () => {
+    try {
+      const res = await supabase
+        .from('user_pet_items')
+        .select('item_id, is_evolved, evolved_at, signature_stage, signature_refine')
+        .eq('user_id', cleanId);
+      if (!res?.error) return res;
+      const errCode = String(res.error.code || '').trim().toUpperCase();
+      const errText = `${res.error.message || ''} ${res.error.details || ''} ${res.error.hint || ''}`;
+      if (errCode === '42703' || errCode === 'PGRST204' || /signature_refine|signature_stage/i.test(errText)) {
+        const res2 = await supabase
+          .from('user_pet_items')
+          .select('item_id, is_evolved, evolved_at, signature_stage')
+          .eq('user_id', cleanId);
+        if (!res2?.error) return res2;
+        return await supabase
+          .from('user_pet_items')
+          .select('item_id, is_evolved, evolved_at')
+          .eq('user_id', cleanId);
+      }
+      return res;
+    } catch {
+      return { data: [], error: null };
+    }
+  };
+
   const [userRes, petsRes, itemsRes, evoItemsRes, invRes, domainsRes, luckInfo] = await Promise.all([
     supabase.from('users').select('user_id, username, level, linh_thach, farm_essence, red_gold_crystals, active_loadout_slot').eq('user_id', cleanId).maybeSingle(),
     supabase.from('user_pets').select('pet_id, pet_type, pet_name, pet_rarity, element, level, star, power_score, enchant_grade, is_active, is_evolved, is_hon_nguyen, status, quantity').eq('user_id', cleanId).order('is_active', { ascending: false }).order('power_score', { ascending: false }),
     supabase.from('v_user_equipped_items').select('item_id, item_type, enchant_grade, equipped_to_pet, slot, quantity').eq('user_id', cleanId),
-    supabase.from('user_pet_items').select('item_id, is_evolved, evolved_at').eq('user_id', cleanId).eq('is_evolved', true),
+    fetchUserItemMetaRows(),
     supabase.from('user_inventory').select('item_id, item_category, quantity').eq('user_id', cleanId).gt('quantity', 0),
     supabase.from('user_domains').select('entity_kind, entity_id, is_equipped').eq('user_id', cleanId).eq('is_equipped', true),
     getEffectiveLuckAndFortune(cleanId).catch(() => null),
@@ -502,11 +532,17 @@ export async function getInventory(userId, options = {}) {
     const catMeta = EQUIPMENT_BY_ID[row.item_id] || {};
     const grade = normalizeEnchantGrade(row.enchant_grade || 'D');
     const evolvedRow = evolvedItemMap.get(row.item_id) || null;
-    const isEvoEquip = Boolean((row.is_evolved || evolvedRow?.is_evolved) && ALL_EQUIP_EVOLUTIONS[row.item_id]);
+    const isSigEquip = Boolean(catMeta.is_signature || row.is_signature || isSignatureRelicItem(row.item_id));
+    const sigStage = isSigEquip ? normalizeSignatureStage(row.signature_stage ?? evolvedRow?.signature_stage ?? 1) : 0;
+    const sigRefine = isSigEquip ? normalizeSignatureRefine(row.signature_refine ?? evolvedRow?.signature_refine ?? 1) : 0;
+    const isEvoEquip = !isSigEquip && Boolean((row.is_evolved || evolvedRow?.is_evolved) && ALL_EQUIP_EVOLUTIONS[row.item_id]);
     const wEvo = isEvoEquip ? ALL_EQUIP_EVOLUTIONS[row.item_id] : null;
     return {
       ...row,
       ...catMeta,
+      is_signature: isSigEquip,
+      signature_stage: isSigEquip ? sigStage : undefined,
+      signature_refine: isSigEquip ? sigRefine : undefined,
       is_evolved: isEvoEquip,
       evolved_at: row.evolved_at || evolvedRow?.evolved_at || null,
       ...(wEvo ? {
@@ -520,8 +556,8 @@ export async function getInventory(userId, options = {}) {
       } : {}),
       enchant_grade: grade,
       grade_icon: gradeEmoji(grade),
-      icon: itemEmoji(row.item_id, em('su_crossed_swords'), isEvoEquip),
-      tier_icon: tierEmoji(isEvoEquip ? 'evolved_supreme' : (catMeta.rarity_key || 'common')),
+      icon: itemEmoji(row.item_id, em('su_crossed_swords'), isEvoEquip, sigStage),
+      tier_icon: tierEmoji(isSigEquip ? 'cuu_cuc' : (isEvoEquip ? 'evolved_supreme' : (catMeta.rarity_key || 'common'))),
     };
   });
 
@@ -736,11 +772,22 @@ export async function getUserEquipment(userId, options = {}) {
   });
   if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ.' };
 
-  const { data: rows, error } = await supabase
-    .from('user_pet_items')
-    .select('*')
-    .eq('user_id', cleanId);
+  const [{ data: rows, error }, activePetRes] = await Promise.all([
+    supabase
+      .from('user_pet_items')
+      .select('*')
+      .eq('user_id', cleanId),
+    Promise.resolve(
+      supabase
+        .from('user_pets')
+        .select('pet_id, pet_type')
+        .eq('user_id', cleanId)
+        .eq('is_active', true)
+        .maybeSingle(),
+    ).catch(() => ({ data: null, error: null })),
+  ]);
   if (error) throw new Error(`Failed loading equipment: ${error.message}`);
+  const liveActivePetType = activePetRes?.data?.pet_type || null;
 
   const { buildUserLoadoutUsageMap, formatLoadoutUsageBadge } = await import('./loadoutService.js');
   const loadoutUsage = await buildUserLoadoutUsageMap(cleanId, {
@@ -759,8 +806,11 @@ export async function getUserEquipment(userId, options = {}) {
     const grade = normalizeEnchantGrade(row.enchant_grade || 'D');
     const isSignature = Boolean(meta.is_signature || row.is_signature || isSignatureRelicItem(row.item_id));
     const sigStage = isSignature ? normalizeSignatureStage(row.signature_stage ?? 1) : 0;
-    const sigDormant = isSignature && Boolean(row.equipped_to_pet && isSignatureRelicDormantForPet(row.item_id, row.equipped_to_pet));
-    const sigStageStats = isSignature ? getSignatureRelicStageStats(meta, sigStage, sigDormant) : null;
+    const sigRefine = isSignature ? normalizeSignatureRefine(row.signature_refine ?? 1) : 0;
+    const effectiveEquippedPetType = row.slot ? (liveActivePetType || row.equipped_to_pet) : null;
+    const sigOffOwner = isSignature && Boolean(effectiveEquippedPetType && isSignatureRelicOffOwner(row.item_id, effectiveEquippedPetType));
+    const isFuyumiOffOwner = sigOffOwner && Boolean(meta.is_exclusive_fuyumi);
+    const sigStageStats = isSignature ? getSignatureRelicStageStats(meta, sigStage, sigOffOwner, sigRefine) : null;
     const wEvo = !isSignature && row.is_evolved ? (ALL_EQUIP_EVOLUTIONS[row.item_id] || null) : null;
     const isEvoEquip = Boolean(wEvo);
     const dispRarityKey = isSignature ? 'cuu_cuc' : (isEvoEquip ? 'evolved_supreme' : (meta.rarity_key || 'common'));
@@ -770,16 +820,21 @@ export async function getUserEquipment(userId, options = {}) {
     const baseName = wEvo?.evolved_name || meta.item_name || row.item_id;
     return {
       ...row,
-      item_name: sigDormant ? `${baseName} ${SIGNATURE_WRONG_PET_LABEL}` : baseName,
+      item_name: sigOffOwner ? `${baseName} ${SIGNATURE_OFF_OWNER_LABEL}` : baseName,
       item_type: meta.item_type || row.slot || 'weapon',
-      rarity: isSignature ? `Cứu Cực (Dạng ${sigStage})` : (isEvoEquip ? 'Tối Thượng Chân Thần' : (meta.rarity || 'Phàm Phẩm')),
+      rarity: isSignature
+        ? (sigOffOwner ? `Cứu Cực (Bậc 1 • R${sigRefine})` : `Cứu Cực (Dạng ${sigStage} • R${sigRefine})`)
+        : (isEvoEquip ? 'Tối Thượng Chân Thần' : (meta.rarity || 'Phàm Phẩm')),
       rarity_key: dispRarityKey,
       is_evolved: isEvoEquip,
       is_signature: isSignature,
       signature_pet_type: meta.signature_pet_type || null,
       signature_stage: isSignature ? sigStage : undefined,
-      signature_dormant: sigDormant,
-      signature_seal_label: sigDormant ? SIGNATURE_WRONG_PET_LABEL : null,
+      signature_effective_stage: isSignature ? (sigOffOwner ? 1 : sigStage) : undefined,
+      signature_refine: isSignature ? sigRefine : undefined,
+      signature_off_owner: sigOffOwner,
+      signature_dormant: false,
+      signature_seal_label: sigOffOwner ? SIGNATURE_OFF_OWNER_LABEL : null,
       file: isSignature ? getSignatureRelicAssetPath(row.item_id, sigStage) : (wEvo?.evo_image_file || meta.file || null),
       element: meta.element || 'Kim',
       enchant_grade: grade,
@@ -789,6 +844,7 @@ export async function getUserEquipment(userId, options = {}) {
       bonus_def: isSignature ? sigStageStats.bonus_def : (isEvoEquip ? Math.round((meta.bonus_def || 0) * Number(wEvo.stat_mult?.def || 1)) : (meta.bonus_def || 0)),
       bonus_spd: isSignature ? sigStageStats.bonus_spd : (isEvoEquip ? Math.round((meta.bonus_spd || 0) * Number(wEvo.stat_mult?.spd || 1)) : (meta.bonus_spd || 0)),
       bonus_hp: isSignature ? sigStageStats.bonus_hp : (isEvoEquip ? Math.round((meta.bonus_hp || 0) * Number(wEvo.stat_mult?.hp || 1)) : (meta.bonus_hp || 0)),
+      bonus_crit: isSignature ? (isFuyumiOffOwner ? 0 : Number(sigStageStats?.bonus_crit || 0)) : Number(meta.bonus_crit || 0),
       is_equipped: isEq,
       loadout_slots: loadoutSlots,
       loadout_label: loadoutSlots.map((s) => `Bộ ${s}`).join(' • '),
@@ -2211,13 +2267,16 @@ async function dismantleTargetCore(userId, payload = {}) {
       const rk = String(meta?.rarity_key || rowRarity || 'common').toLowerCase();
       return Boolean(
         meta?.is_unique
+        || meta?.is_signature
         || meta?.is_exclusive_fuyumi
         || rk === 'mythic'
         || rk === 'supreme'
         || rk === 'unique_mythic'
         || rk === 'unique_supreme'
         || rk === 'evolved_supreme'
-        || /thần thoại|tối thượng|chí tôn/i.test(String(meta?.rarity || rowRarity || '')),
+        || rk === 'hon_nguyen'
+        || rk === 'cuu_cuc'
+        || /thần thoại|tối thượng|chí tôn|hồn nguyên|cứu cực/i.test(String(meta?.rarity || rowRarity || '')),
       );
     };
 
@@ -2860,7 +2919,30 @@ async function dismantleTargetCore(userId, payload = {}) {
         if (deleteEntries.length > 0) {
           const delPetIds = deleteEntries.map((e) => e.row.pet_id);
           const delPetTypes = deleteEntries.map((e) => e.row.pet_type);
-          dbPromises.push(supabase.from('user_pet_items').update({ equipped_to_pet: null, slot: null }).eq('user_id', cleanId).in('equipped_to_pet', delPetTypes));
+          const delPetIdSet = new Set(delPetIds.map(String));
+          const liveActivePet = allUserPets.find((p) => p.is_active && !delPetIdSet.has(String(p.pet_id))) || null;
+          if (liveActivePet) {
+            const rebindQ = supabase
+              .from('user_pet_items')
+              .update({ equipped_to_pet: liveActivePet.pet_type })
+              .eq('user_id', cleanId)
+              .in('equipped_to_pet', delPetTypes);
+            dbPromises.push(
+              typeof rebindQ.not === 'function'
+                ? rebindQ.not('slot', 'is', null)
+                : rebindQ.in('slot', ['weapon', 'gem', 'soul']),
+            );
+            const clearUnslottedQ = supabase
+              .from('user_pet_items')
+              .update({ equipped_to_pet: null, slot: null })
+              .eq('user_id', cleanId)
+              .in('equipped_to_pet', delPetTypes);
+            if (typeof clearUnslottedQ.is === 'function') {
+              dbPromises.push(clearUnslottedQ.is('slot', null));
+            }
+          } else {
+            dbPromises.push(supabase.from('user_pet_items').update({ equipped_to_pet: null, slot: null }).eq('user_id', cleanId).in('equipped_to_pet', delPetTypes));
+          }
           dbPromises.push(supabase.from('user_pets').delete().in('pet_id', delPetIds));
           dbPromises.push(clearStaleLoadoutReferences(cleanId, { petIds: delPetIds, nowIso: now.toISOString() }));
         }
@@ -2976,7 +3058,29 @@ async function dismantleTargetCore(userId, payload = {}) {
           const keepPetPatch = Number(matchedPet.non_gacha_qty || 0) > 1 ? { quantity: 1, non_gacha_qty: 1 } : { quantity: 1 };
           dbOps.push(supabase.from('user_pets').update(keepPetPatch).eq('pet_id', matchedPet.pet_id));
         } else {
-          dbOps.push(supabase.from('user_pet_items').update({ equipped_to_pet: null, slot: null }).eq('user_id', cleanId).eq('equipped_to_pet', matchedPet.pet_type));
+          const liveActivePet = allUserPets.find((p) => p.is_active && String(p.pet_id) !== String(matchedPet.pet_id)) || null;
+          if (liveActivePet) {
+            const rebindQ = supabase
+              .from('user_pet_items')
+              .update({ equipped_to_pet: liveActivePet.pet_type })
+              .eq('user_id', cleanId)
+              .eq('equipped_to_pet', matchedPet.pet_type);
+            dbOps.push(
+              typeof rebindQ.not === 'function'
+                ? rebindQ.not('slot', 'is', null)
+                : rebindQ.in('slot', ['weapon', 'gem', 'soul']),
+            );
+            const clearUnslottedQ = supabase
+              .from('user_pet_items')
+              .update({ equipped_to_pet: null, slot: null })
+              .eq('user_id', cleanId)
+              .eq('equipped_to_pet', matchedPet.pet_type);
+            if (typeof clearUnslottedQ.is === 'function') {
+              dbOps.push(clearUnslottedQ.is('slot', null));
+            }
+          } else {
+            dbOps.push(supabase.from('user_pet_items').update({ equipped_to_pet: null, slot: null }).eq('user_id', cleanId).eq('equipped_to_pet', matchedPet.pet_type));
+          }
           dbOps.push(supabase.from('user_pets').delete().eq('pet_id', matchedPet.pet_id));
           dbOps.push(clearStaleLoadoutReferences(cleanId, { petIds: [matchedPet.pet_id], nowIso: now.toISOString() }));
         }
@@ -3202,6 +3306,17 @@ export async function setActivePet(userId, petIdentifier) {
       }
       return { success: false, status: 500, error: 'SET_ACTIVE_PET_FAILED', message: 'Không thể xuất trận Linh Thú này, đã giữ nguyên Linh Thú cũ.' };
     }
+
+    // [RT3-03] Sync equipped_to_pet on all currently equipped items (slot != null) so /phapbao, /profile & dismantle stay 100% consistent
+    const syncItemsQ = supabase
+      .from('user_pet_items')
+      .update({ equipped_to_pet: target.pet_type })
+      .eq('user_id', cleanId);
+    await Promise.resolve(
+      typeof syncItemsQ.not === 'function'
+        ? syncItemsQ.not('slot', 'is', null)
+        : syncItemsQ.in('slot', ['weapon', 'gem', 'soul']),
+    ).catch(() => {});
 
     await onActivePetOrPowerChanged(cleanId, { newActivePetId: target.pet_id, skipOutgoingSettle: true });
     const syncedRow = await syncActiveLoadoutFromCurrentGear(cleanId).catch(() => null);
@@ -4311,8 +4426,11 @@ export async function enchantTarget(userId, rawTypeOrPayload, rawTargetArg = '',
         matchedKind = 'item';
         targetRow = hit;
         const meta = EQUIPMENT_BY_ID[hit.item_id] || {};
+        const isSigItem = Boolean(meta.is_signature || hit.is_signature || isSignatureRelicItem(hit.item_id));
+        const sigStage = isSigItem ? normalizeSignatureStage(hit.signature_stage ?? 1) : 0;
+        const isEvoItem = !isSigItem && Boolean(hit.is_evolved && ALL_EQUIP_EVOLUTIONS[hit.item_id]);
         targetName = meta.item_name || hit.item_id;
-        targetIcon = itemEmoji(hit.item_id, em('su_crossed_swords'));
+        targetIcon = itemEmoji(hit.item_id, em('su_crossed_swords'), isEvoItem, sigStage);
       }
     }
 

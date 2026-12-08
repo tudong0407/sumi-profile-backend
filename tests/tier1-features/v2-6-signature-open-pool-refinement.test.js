@@ -30,6 +30,13 @@ import * as teamBattleService from '../../src/services/battleEngine/teamBattleSe
 import * as sigSvc from '../../src/services/signatureRelicService.js';
 import * as specialShopSvc from '../../src/services/specialShopService.js';
 import * as petBondSvc from '../../src/services/petBondService.js';
+import * as explorerSvc from '../../src/services/explorerService.js';
+import * as teamTowerSvc from '../../src/services/teamTowerService.js';
+import * as teamTowerRenderer from '../../src/canvas/teamTowerLineupRenderer.js';
+import * as invSvc from '../../src/services/inventoryService.js';
+import * as profileSvc from '../../src/services/profileService.js';
+import * as buildTestSvc from '../../src/services/buildTestService.js';
+import * as wikiMeSvc from '../../src/services/wikiMeService.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WORKTREE_ROOT = path.resolve(__dirname, '../..');
@@ -1902,4 +1909,710 @@ test('22. Fix Round 1 [CAS Hardening]: k>=2 10x drop skips blind pre-drop pity s
   } finally {
     sigSvc.__setSupabaseMockForSignatureRelics(undefined);
   }
+});
+
+// =============================================================================
+// TASK 4 TDD SUITE: /explorer No-Drop, /pet Equipped Sync, 3v3 Auto-Fill,
+//                   Profile 1v1 2-Step Fallback, buildTest & wikiMe [RT3-01..06, RT3-08, RT1-04]
+// =============================================================================
+
+function createTask4MockDb(seed = {}, opts = {}) {
+  let nextId = 5000;
+  const tables = {};
+  for (const [k, rows] of Object.entries(seed)) {
+    tables[k] = (rows || []).map((r) => ({ ...r }));
+  }
+  const dropCols = opts.missingColumnsByTable || {};
+
+  function getTable(name) {
+    if (!tables[name]) tables[name] = [];
+    return tables[name];
+  }
+
+  return {
+    __tables: tables,
+    from(tableName) {
+      let action = 'select';
+      let selectCols = '*';
+      let payload = null;
+      const filters = [];
+      let wantSingle = false;
+      let wantMaybeSingle = false;
+
+      const matches = (row) => filters.every((f) => {
+        if (f.op === 'eq') return String(row[f.col]) === String(f.val);
+        if (f.op === 'neq') return String(row[f.col]) !== String(f.val);
+        if (f.op === 'gt') return Number(row[f.col]) > Number(f.val);
+        if (f.op === 'lte') return Number(row[f.col]) <= Number(f.val);
+        if (f.op === 'in') return f.val.map(String).includes(String(row[f.col]));
+        if (f.op === 'is') return f.val === null ? (row[f.col] === null || row[f.col] === undefined) : row[f.col] === f.val;
+        if (f.op === 'not_is_null') return row[f.col] !== null && row[f.col] !== undefined;
+        return true;
+      });
+
+      const exec = async () => {
+        // Simulate missing column error when configured (e.g. pre-migration signature_refine)
+        const missingCols = dropCols[tableName] || [];
+        if (action === 'select' && selectCols && selectCols !== '*' && missingCols.length > 0) {
+          const requested = String(selectCols).split(',').map((s) => s.trim());
+          const bad = requested.find((c) => missingCols.includes(c));
+          if (bad) {
+            return { data: null, error: { code: '42703', message: `column ${tableName}.${bad} does not exist` } };
+          }
+        }
+
+        // Virtual view support for v_user_equipped_items
+        if (tableName === 'v_user_equipped_items' && action === 'select') {
+          const upi = getTable('user_pet_items');
+          const joined = upi.filter(matches).map((r) => {
+            const meta = cat.EQUIPMENT_BY_ID[r.item_id] || {};
+            return {
+              ...meta,
+              ...r,
+              item_type: r.item_type || meta.item_type || r.slot || 'weapon',
+            };
+          });
+          if (wantMaybeSingle || wantSingle) return { data: joined[0] || null, error: null };
+          return { data: joined, error: null };
+        }
+
+        const list = getTable(tableName);
+        if (action === 'select') {
+          const rows = list.filter(matches).map((r) => ({ ...r }));
+          if (wantMaybeSingle) return { data: rows[0] || null, error: null };
+          if (wantSingle) {
+            return rows[0] ? { data: rows[0], error: null } : { data: null, error: { code: 'PGRST116', message: 'not found' } };
+          }
+          return { data: rows, error: null };
+        }
+        if (action === 'insert') {
+          const items = Array.isArray(payload) ? payload : [payload];
+          const inserted = items.map((it) => {
+            const obj = { id: it.id ?? (++nextId), drop_id: it.drop_id ?? `drop_${nextId}`, ...it };
+            list.push(obj);
+            return { ...obj };
+          });
+          if (wantMaybeSingle || wantSingle) return { data: inserted[0] || null, error: null };
+          return { data: inserted, error: null };
+        }
+        if (action === 'upsert') {
+          const items = Array.isArray(payload) ? payload : [payload];
+          const out = [];
+          for (const it of items) {
+            const idx = list.findIndex((r) => r.user_id && it.user_id && String(r.user_id) === String(it.user_id));
+            if (idx >= 0) {
+              Object.assign(list[idx], it);
+              out.push({ ...list[idx] });
+            } else {
+              const obj = { id: ++nextId, ...it };
+              list.push(obj);
+              out.push({ ...obj });
+            }
+          }
+          if (wantMaybeSingle || wantSingle) return { data: out[0] || null, error: null };
+          return { data: out, error: null };
+        }
+        if (action === 'update') {
+          const matched = list.filter(matches);
+          for (const m of matched) Object.assign(m, payload);
+          const cloned = matched.map((r) => ({ ...r }));
+          if (wantMaybeSingle || wantSingle) return { data: cloned[0] || null, error: null };
+          return { data: cloned, error: null };
+        }
+        if (action === 'delete') {
+          const removed = [];
+          tables[tableName] = list.filter((r) => {
+            if (matches(r)) {
+              removed.push({ ...r });
+              return false;
+            }
+            return true;
+          });
+          return { data: removed, error: null };
+        }
+        return { data: [], error: null };
+      };
+
+      const q = {
+        select(cols) { selectCols = cols || '*'; return q; },
+        insert(v) { action = 'insert'; payload = v; return q; },
+        upsert(v) { action = 'upsert'; payload = v; return q; },
+        update(v) { action = 'update'; payload = { ...v }; return q; },
+        delete() { action = 'delete'; return q; },
+        eq(col, val) { filters.push({ op: 'eq', col, val }); return q; },
+        neq(col, val) { filters.push({ op: 'neq', col, val }); return q; },
+        gt(col, val) { filters.push({ op: 'gt', col, val }); return q; },
+        lte(col, val) { filters.push({ op: 'lte', col, val }); return q; },
+        in(col, val) { filters.push({ op: 'in', col, val: Array.isArray(val) ? val : [val] }); return q; },
+        is(col, val) { filters.push({ op: 'is', col, val }); return q; },
+        not(col, op, val) {
+          if (op === 'is' && val === null) filters.push({ op: 'not_is_null', col });
+          return q;
+        },
+        order() { return q; },
+        limit() { return q; },
+        maybeSingle() { wantMaybeSingle = true; return exec(); },
+        single() { wantSingle = true; return exec(); },
+        then(resolve, reject) { return exec().then(resolve, reject); },
+      };
+      return q;
+    },
+  };
+}
+
+test('23. [RT3-01] /explorer death protects ALL Cứu Cực relics (no delete, no map drop), UI label, salvage block & qty=1 clamp', async () => {
+  const pubSig = sigCat.V26_PUBLIC_SIGNATURE_RELICS.find((r) => r.item_type === 'weapon');
+  const userId = '900000000000000401';
+
+  // 1. Live expedition death: public Cứu Cực MUST return to bag with stage & refine intact, ZERO map drops
+  const deathDb = createTask4MockDb({
+    users: [{ user_id: userId, username: 'ExplorerTester', level: 50, linh_thach: 1000 }],
+    explorer_expeditions: [{
+      expedition_id: 'exp-t4-death',
+      user_id: userId,
+      map_id: 'map_01_linh_lam',
+      duration_hours: 2,
+      pet_id: 401,
+      pet_type: pubSig.signature_pet_type,
+      locked_equip_ids: [pubSig.item_id],
+      locked_domain_ids: [],
+      loadout_power: 5000,
+      status: 'active',
+      started_at: new Date(Date.now() - 3 * 3600_000).toISOString(),
+      ends_at: new Date(Date.now() - 60_000).toISOString(),
+      food_id: null,
+      admin_override: null,
+    }],
+    user_pets: [{
+      pet_id: 401,
+      user_id: userId,
+      pet_type: pubSig.signature_pet_type,
+      pet_name: pubSig.owner_pet_name,
+      is_active: true,
+      is_unique: true,
+      status: 'exploring',
+      level: 80,
+      star: 10,
+      atk: 500,
+      def: 500,
+      spd: 500,
+      power_score: 5000,
+      enchant_grade: 'S',
+      quantity: 1,
+    }],
+    user_pet_items: [{
+      id: 901,
+      user_id: userId,
+      item_id: pubSig.item_id,
+      equipped_to_pet: pubSig.signature_pet_type,
+      slot: 'weapon',
+      quantity: 1,
+      non_gacha_qty: 0,
+      enchant_grade: 'S',
+      signature_stage: 3,
+      signature_refine: 5,
+    }],
+    explorer_map_drops: [],
+    user_loadouts: [],
+  });
+
+  explorerSvc.__setSupabaseMockForExplorer(deathDb);
+  try {
+    const res = await explorerSvc.claimExpedition(userId, { rng: () => 0.9999, now: new Date() });
+    assert.equal(res.success, true);
+    assert.equal(res.survived, false);
+    assert.equal(deathDb.__tables.user_pet_items.length, 1, 'Cứu Cực must NOT be deleted on /explorer death');
+    assert.equal(deathDb.__tables.user_pet_items[0].item_id, pubSig.item_id);
+    assert.equal(deathDb.__tables.user_pet_items[0].signature_stage, 3, 'signature_stage preserved on death');
+    assert.equal(deathDb.__tables.user_pet_items[0].signature_refine, 5, 'signature_refine preserved on death');
+    assert.equal(deathDb.__tables.explorer_map_drops.length, 0, 'Cứu Cực must NEVER drop to explorer_map_drops');
+    assert.equal(res.outcome.droppedItems.length, 0);
+    assert.ok(res.outcome.returnedUniqueItems.includes(pubSig.item_name));
+
+    // 2. UI protection label in getExplorerLoadoutEditor
+    const picker = await explorerSvc.getExplorerLoadoutEditor(userId, 'weapon');
+    assert.equal(picker.success, true);
+    const sigLine = picker.items.find((it) => it.id === pubSig.item_id)?.line || '';
+    assert.ok(sigLine.includes(' • Cứu Cực — Không Mất'), `Expected Cứu Cực protection tag, got: ${sigLine}`);
+  } finally {
+    explorerSvc.__setSupabaseMockForExplorer(undefined);
+  }
+
+  // 3. Defense-in-depth: salvage loop skips Cứu Cực AND grantEquipmentPreserveGrade blocks salvage & clamps qty=1
+  const salvUser = '900000000000000402';
+  const salvDb = createTask4MockDb({
+    users: [{ user_id: salvUser, username: 'Salvager', level: 80, linh_thach: 5000 }],
+    explorer_expeditions: [{
+      expedition_id: 'exp-t4-salvage',
+      user_id: salvUser,
+      map_id: 'map_01_linh_lam',
+      duration_hours: 2,
+      pet_id: 402,
+      pet_type: 'hoa_thach_nham_nham',
+      locked_equip_ids: [],
+      locked_domain_ids: [],
+      pet_power: 900000,
+      map_power: 10000,
+      status: 'active',
+      started_at: new Date(Date.now() - 3 * 3600_000).toISOString(),
+      ends_at: new Date(Date.now() - 60_000).toISOString(),
+      food_id: null,
+      admin_override: null,
+    }],
+    user_pets: [{
+      pet_id: 402,
+      user_id: salvUser,
+      pet_type: 'hoa_thach_nham_nham',
+      pet_name: 'Hóa Thạch Nham Nham Thú',
+      is_active: true,
+      status: 'exploring',
+      level: 80,
+      star: 10,
+      atk: 5000,
+      def: 5000,
+      spd: 5000,
+      power_score: 900000,
+      enchant_grade: 'S',
+      quantity: 1,
+    }],
+    user_pet_items: [{
+      id: 902,
+      user_id: salvUser,
+      item_id: pubSig.item_id,
+      equipped_to_pet: null,
+      slot: null,
+      quantity: 1,
+      enchant_grade: 'A',
+      signature_stage: 2,
+      signature_refine: 2,
+    }],
+    explorer_map_drops: [{
+      drop_id: 'drop_illegal_sig',
+      map_id: 'map_01_linh_lam',
+      min_duration_hours: 2,
+      item_id: pubSig.item_id,
+      item_type: 'weapon',
+      enchant_grade: 'S',
+      dropped_by_user_id: '900000000000000999',
+      status: 'available',
+      dropped_at: new Date(Date.now() - 3600_000).toISOString(),
+    }],
+    user_inventory: [],
+  });
+  explorerSvc.__setSupabaseMockForExplorer(salvDb);
+  try {
+    const survRes = await explorerSvc.claimExpedition(salvUser, { rng: () => 0.01, forceSalvage: true, now: new Date() });
+    assert.equal(survRes.success, true);
+    assert.equal(survRes.survived, true);
+    assert.equal(salvDb.__tables.user_pet_items[0].quantity, 1, 'Salvage loop must NEVER bump Cứu Cực quantity > 1');
+    assert.equal(salvDb.__tables.explorer_map_drops[0].status, 'available', 'Cứu Cực candidate skipped cleanly');
+
+    // Direct grantEquipmentPreserveGrade defense check
+    assert.equal(typeof explorerSvc.grantEquipmentPreserveGrade, 'function', 'grantEquipmentPreserveGrade exported for defense verification');
+    const blockSalv = await explorerSvc.grantEquipmentPreserveGrade(salvUser, pubSig.item_id, 'S', 'explorer_salvage');
+    assert.equal(blockSalv.ok, false);
+    assert.equal(blockSalv.blocked, true);
+    assert.equal(blockSalv.error, 'SIGNATURE_RELIC_SALVAGE_BLOCKED');
+
+    const dupAdmin = await explorerSvc.grantEquipmentPreserveGrade(salvUser, pubSig.item_id, 'S', 'admin_grant');
+    assert.equal(dupAdmin.ok, true);
+    assert.equal(salvDb.__tables.user_pet_items[0].quantity, 1, 'Duplicate signature grant strictly keeps quantity === 1');
+    assert.equal(salvDb.__tables.user_pet_items[0].enchant_grade, 'S', 'Higher enchant_grade still preserved');
+  } finally {
+    explorerSvc.__setSupabaseMockForExplorer(undefined);
+  }
+});
+
+test('24. [RT3-04, RT3-05] computeExplorerLoadoutPower includes signature_stage x signature_refine x Grade S (1.50x) & off-owner clamp', () => {
+  const pubSig = sigCat.V26_PUBLIC_SIGNATURE_RELICS.find((r) => r.item_type === 'weapon');
+  assert.equal(cat.getEnchantMultiplier('S'), 1.50);
+
+  const ownerPet = {
+    pet_type: pubSig.signature_pet_type,
+    element: pubSig.element,
+    level: 100,
+    star: 10,
+    atk: 1000,
+    def: 1000,
+    spd: 1000,
+    enchant_grade: 'S',
+  };
+  const noBuffCtx = { couplePowerPct: 0, rolePetPowerPct: 0, bondPetPowerPct: 0 };
+
+  const pS1R1 = explorerSvc.computeExplorerLoadoutPower(ownerPet, [{ item_id: pubSig.item_id, enchant_grade: 'S', signature_stage: 1, signature_refine: 1 }], null, noBuffCtx);
+  const pS3R1 = explorerSvc.computeExplorerLoadoutPower(ownerPet, [{ item_id: pubSig.item_id, enchant_grade: 'S', signature_stage: 3, signature_refine: 1 }], null, noBuffCtx);
+  const pS3R5 = explorerSvc.computeExplorerLoadoutPower(ownerPet, [{ item_id: pubSig.item_id, enchant_grade: 'S', signature_stage: 3, signature_refine: 5 }], null, noBuffCtx);
+  assert.ok(pS3R5 > pS3R1 && pS3R1 > pS1R1, `Expected S3+R5 (${pS3R5}) > S3+R1 (${pS3R1}) > S1+R1 (${pS1R1})`);
+
+  // Off-owner clamps to Stage 1 x Refine (NOT Stage 3!)
+  const wrongPet = { ...ownerPet, pet_type: 'hoa_thach_nham_nham', element: 'Thổ' };
+  const pOffS3R5 = explorerSvc.computeExplorerLoadoutPower(wrongPet, [{ item_id: pubSig.item_id, enchant_grade: 'S', signature_stage: 3, signature_refine: 5 }], null, noBuffCtx);
+  const pOffS1R5 = explorerSvc.computeExplorerLoadoutPower(wrongPet, [{ item_id: pubSig.item_id, enchant_grade: 'S', signature_stage: 1, signature_refine: 5 }], null, noBuffCtx);
+  assert.equal(pOffS3R5, pOffS1R5, 'Off-owner Explorer power must clamp Stage 3 to Stage 1');
+});
+
+test('25. [RT3-02, RT3-08] teamTowerService cuu_cuc=11, 2-Pass owner-first autoFill, locked_equip_ids & lineup card cache signature', async () => {
+  const sig1 = sigCat.V26_PUBLIC_SIGNATURE_RELICS.find((r) => r.item_type === 'weapon');
+  const sig2 = sigCat.V26_PUBLIC_SIGNATURE_RELICS.find(
+    (r) => r.item_type === 'weapon' && r.signature_pet_type !== sig1.signature_pet_type,
+  );
+  const mythicWeapon = cat.EQUIPMENT_CATALOG.find((e) => e.item_type === 'weapon' && e.rarity_key === 'mythic' && !e.is_signature);
+  const commonWeapon = cat.EQUIPMENT_CATALOG.find((e) => e.item_type === 'weapon' && e.rarity_key === 'common');
+  const busySigGem = sigCat.V26_PUBLIC_SIGNATURE_RELICS.find((r) => r.item_type === 'gem' && r.signature_pet_type === sig1.signature_pet_type);
+  const freeMythicGem = cat.EQUIPMENT_CATALOG.find((e) => e.item_type === 'gem' && e.rarity_key === 'mythic' && !e.is_signature);
+
+  const uid = '900000000000000405';
+  const ttDb = createTask4MockDb({
+    users: [{ user_id: uid, username: 'TowerTester', level: 80, linh_thach: 10000 }],
+    user_pets: [
+      // Slot 0 (strongest pet): NO signature weapon in pool
+      { pet_id: 1, user_id: uid, pet_type: 'hoa_thach_nham_nham', pet_name: 'Hóa Thạch Nham Nham Thú', element: 'Thổ', level: 100, star: 10, power_score: 90000, enchant_grade: 'S', status: 'ready', quantity: 1 },
+      // Slot 1: rightful owner of sig1
+      { pet_id: 2, user_id: uid, pet_type: sig1.signature_pet_type, pet_name: sig1.owner_pet_name, element: sig1.element, level: 95, star: 10, power_score: 80000, enchant_grade: 'S', status: 'ready', quantity: 1 },
+      // Slot 2: rightful owner of sig2
+      { pet_id: 3, user_id: uid, pet_type: sig2.signature_pet_type, pet_name: sig2.owner_pet_name, element: sig2.element, level: 90, star: 10, power_score: 70000, enchant_grade: 'S', status: 'ready', quantity: 1 },
+    ],
+    user_pet_items: [
+      { id: 10, user_id: uid, item_id: commonWeapon.item_id, enchant_grade: 'S', quantity: 1 },
+      { id: 11, user_id: uid, item_id: mythicWeapon.item_id, enchant_grade: 'S', quantity: 1 },
+      { id: 12, user_id: uid, item_id: sig1.item_id, enchant_grade: 'S', signature_stage: 3, signature_refine: 5, quantity: 1 },
+      { id: 13, user_id: uid, item_id: sig2.item_id, enchant_grade: 'A', signature_stage: 2, signature_refine: 2, quantity: 1 },
+      // Busy exploring signature gem (qty=1) must be excluded via locked_equip_ids!
+      { id: 14, user_id: uid, item_id: busySigGem.item_id, enchant_grade: 'S', signature_stage: 3, signature_refine: 5, quantity: 1 },
+      { id: 15, user_id: uid, item_id: freeMythicGem.item_id, enchant_grade: 'S', quantity: 1 },
+    ],
+    user_domains: [],
+    explorer_expeditions: [{
+      expedition_id: 'exp-tt-busy',
+      user_id: uid,
+      status: 'active',
+      pet_id: 999,
+      pet_type: 'bach_ho',
+      locked_equip_ids: [busySigGem.item_id],
+      locked_domain_ids: [],
+    }],
+    user_team_tower: [],
+    user_roles: [],
+    user_quanli_profiles: [],
+  });
+
+  const fillRes = await teamTowerSvc.autoFillTeamTower(uid, { supabase: ttDb });
+  assert.equal(fillRes.success, true, `autoFillTeamTower failed: ${fillRes.message}`);
+  const slotByPet = Object.fromEntries(fillRes.slots.map((s) => [String(s.pet_id), s]));
+  assert.equal(slotByPet['2'].weapon_id, sig1.item_id, 'Owner Slot #2 must get sig1 via Pass 1');
+  assert.equal(slotByPet['3'].weapon_id, sig2.item_id, 'Owner Slot #3 must get sig2 via Pass 1');
+  assert.equal(slotByPet['1'].weapon_id, mythicWeapon.item_id, 'Non-owner Slot #1 gets strongest remaining weapon (mythic > common)');
+  // [RT3-08] Busy gem via locked_equip_ids must NOT be assigned to ANY slot
+  for (const s of fillRes.slots) {
+    assert.notEqual(s.gem_id, busySigGem.item_id, 'Busy /explorer gem in locked_equip_ids must be excluded from 3v3 autoFill');
+  }
+
+  // [RT3-02] computeTeamTowerCardSignature invalidates on signature_stage, signature_refine, gem_evo, soul_evo
+  const baseCard = {
+    userId: uid,
+    current_floor: 120,
+    attempts_today: 1,
+    slots: [{
+      pet_id: 2,
+      pet_type: sig1.signature_pet_type,
+      level: 95,
+      star: 10,
+      enchant_grade: 'S',
+      weapon_id: sig1.item_id,
+      weapon: { item_id: sig1.item_id, enchant_grade: 'S', signature_stage: 1, signature_refine: 1 },
+      gem_id: busySigGem.item_id,
+      gem: { item_id: busySigGem.item_id, enchant_grade: 'S', is_evolved: false, signature_stage: 1, signature_refine: 1 },
+      soul_id: null,
+      soul: null,
+    }],
+  };
+  const h1 = teamTowerRenderer.computeTeamTowerCardSignature(baseCard);
+  const cStage = structuredClone(baseCard);
+  cStage.slots[0].weapon.signature_stage = 2;
+  const h2 = teamTowerRenderer.computeTeamTowerCardSignature(cStage);
+  const cRefine = structuredClone(cStage);
+  cRefine.slots[0].weapon.signature_refine = 4;
+  const h3 = teamTowerRenderer.computeTeamTowerCardSignature(cRefine);
+  const cGemEvo = structuredClone(cRefine);
+  cGemEvo.slots[0].gem.is_evolved = true;
+  const h4 = teamTowerRenderer.computeTeamTowerCardSignature(cGemEvo);
+  assert.notEqual(h1, h2, 'weapon signature_stage change must invalidate card signature');
+  assert.notEqual(h2, h3, 'weapon signature_refine change must invalidate card signature');
+  assert.notEqual(h3, h4, 'gem_evo change must invalidate card signature');
+});
+
+test('26. [RT3-03, RT3-07, RT3-08] inventoryService: cuu_cuc dismantle=0, setActivePet sync, /phapbao live pet, dismantle rebind & /inv sig fields', async () => {
+  // 1. getGachaDismantleValue('item', 'cuu_cuc') === 0
+  assert.equal(invSvc.getGachaDismantleValue('item', 'cuu_cuc'), 0, 'Cứu Cực dismantle value must be 0');
+
+  const pubSig = sigCat.V26_PUBLIC_SIGNATURE_RELICS.find((r) => r.item_type === 'weapon');
+  const uid = '900000000000000406';
+  const tempPetType = cat.PET_CATALOG.find(
+    (p) => p.rarity_key === 'common' && p.pet_type !== 'hoa_thach_nham_nham' && p.pet_type !== pubSig.signature_pet_type,
+  ).pet_type;
+
+  const invDb = createTask4MockDb({
+    users: [{ user_id: uid, username: 'InvTester', level: 80, linh_thach: 10000, active_loadout_slot: 1 }],
+    user_pets: [
+      { pet_id: 601, user_id: uid, pet_type: tempPetType, pet_name: 'Temp Common Pet', element: 'Thổ', level: 10, star: 1, power_score: 500, is_active: true, status: 'ready', quantity: 1 },
+      { pet_id: 602, user_id: uid, pet_type: pubSig.signature_pet_type, pet_name: pubSig.owner_pet_name, element: pubSig.element, level: 80, star: 10, power_score: 50000, is_active: false, status: 'ready', quantity: 1 },
+    ],
+    user_pet_items: [
+      {
+        id: 701,
+        user_id: uid,
+        item_id: pubSig.item_id,
+        equipped_to_pet: tempPetType,
+        slot: 'weapon',
+        quantity: 1,
+        enchant_grade: 'S',
+        signature_stage: 3,
+        signature_refine: 4,
+      },
+    ],
+    user_inventory: [],
+    user_domains: [],
+    user_loadouts: [],
+    user_team_tower: [],
+    user_roles: [],
+  });
+
+  invSvc.__setSupabaseMockForInventory(invDb);
+  try {
+    // Before swap: active pet is tempPetType -> /phapbao marks off-owner with Stage 1 x R4
+    const eqBefore = await invSvc.getUserEquipment(uid);
+    const sigBefore = eqBefore.items.find((it) => it.item_id === pubSig.item_id);
+    assert.equal(sigBefore.signature_off_owner, true);
+    assert.equal(sigBefore.signature_dormant, false);
+    assert.equal(sigBefore.signature_stage, 3);
+    assert.equal(sigBefore.signature_effective_stage, 1);
+    assert.equal(sigBefore.signature_refine, 4);
+    assert.ok(sigBefore.item_name.includes(cat.SIGNATURE_OFF_OWNER_LABEL));
+    assert.equal(sigBefore.rarity, 'Cứu Cực (Bậc 1 • R4)');
+    assert.equal(sigBefore.bonus_crit, Number((pubSig.bonus_crit + 3).toFixed(2)));
+
+    // 2. setActivePet -> MUST sync user_pet_items.equipped_to_pet to owner pet!
+    const swapRes = await invSvc.setActivePet(uid, String(602));
+    assert.equal(swapRes.success, true);
+    assert.equal(invDb.__tables.user_pet_items[0].equipped_to_pet, pubSig.signature_pet_type, 'setActivePet must sync equipped_to_pet');
+    assert.equal(invDb.__tables.user_pet_items[0].slot, 'weapon');
+
+    // 3. /phapbao after swap -> Active (off_owner=false, effective_stage=3, R4)
+    const eqAfter = await invSvc.getUserEquipment(uid);
+    const sigAfter = eqAfter.items.find((it) => it.item_id === pubSig.item_id);
+    assert.equal(sigAfter.signature_off_owner, false);
+    assert.equal(sigAfter.signature_dormant, false);
+    assert.equal(sigAfter.signature_effective_stage, 3);
+    assert.equal(sigAfter.rarity, 'Cứu Cực (Dạng 3 • R4)');
+
+    // 4. Even if a legacy dirty row still had equipped_to_pet = tempPetType, /phapbao uses live active pet AND dismantling tempPetType heals (rebinds) instead of stripping!
+    invDb.__tables.user_pet_items[0].equipped_to_pet = tempPetType;
+    const eqDirty = await invSvc.getUserEquipment(uid);
+    assert.equal(eqDirty.items[0].signature_off_owner, false, '/phapbao compares against live active pet');
+
+    const dismRes = await invSvc.dismantleTarget(uid, { category: 'pet', targetId: String(601) });
+    assert.equal(dismRes.success, true, `dismantle inactive tempPet failed: ${dismRes.message}`);
+    assert.equal(invDb.__tables.user_pet_items[0].slot, 'weapon', 'Dismantling inactive pet must NOT strip active slotted gear');
+    assert.equal(invDb.__tables.user_pet_items[0].equipped_to_pet, pubSig.signature_pet_type, 'Dismantle rebinds stale equipped_to_pet to live active pet');
+
+    // 5. /inv (getInventory) populates is_signature, signature_stage, signature_refine, tier_icon
+    invSvc.invalidateInventoryCache(uid);
+    const invRes = await invSvc.getInventory(uid, { includeRaw: true });
+    assert.equal(invRes.success, true);
+    const invSig = invRes.equipment_items.find((it) => it.item_id === pubSig.item_id);
+    assert.ok(invSig, '/inv must include signature item');
+    assert.equal(invSig.is_signature, true);
+    assert.equal(invSig.signature_stage, 3);
+    assert.equal(invSig.signature_refine, 4);
+    assert.ok(invSig.tier_icon, '/inv signature item must include tier_icon');
+
+    // 6. [RT3-08] isProtectedHighTier protects cuu_cuc / is_signature / hon_nguyen even in batch all_dup mode
+    invDb.__tables.user_pet_items[0].slot = null;
+    invDb.__tables.user_pet_items[0].equipped_to_pet = null;
+    const batchRes = await invSvc.dismantleTarget(uid, { category: 'item', targetId: 'all_dup' });
+    assert.equal(batchRes.success, false, 'Batch all_dup must skip protected Cứu Cực item');
+    assert.equal(invDb.__tables.user_pet_items.length, 1, 'Cứu Cực item must remain untouched after batch dismantle');
+  } finally {
+    invSvc.__setSupabaseMockForInventory(undefined);
+  }
+});
+
+test('27. [RT1-04, RT3-03, RT3-07] profileService 2-step signature_refine fallback preserves Stage 2/3 & Ver 2.5B bonus_crit / off-owner copy', async () => {
+  const pubSig = sigCat.V26_PUBLIC_SIGNATURE_RELICS.find((r) => r.item_type === 'weapon');
+  const fuyumiSig = sigCat.V26_FUYUMI_SIGNATURE_RELICS.find((r) => r.item_type === 'weapon');
+  const uid = '900000000000000407';
+
+  // Case A: Pre-migration DB missing signature_refine column (42703) -> Stage 3 MUST NOT be silently lost!
+  const preMigDb = createTask4MockDb({
+    users: [{ user_id: uid, username: 'PreMigTester', level: 80, linh_thach: 5000 }],
+    user_pets: [{
+      pet_id: 701,
+      user_id: uid,
+      pet_type: pubSig.signature_pet_type,
+      pet_name: pubSig.owner_pet_name,
+      element: pubSig.element,
+      level: 80,
+      star: 10,
+      atk: 1000,
+      def: 1000,
+      spd: 1000,
+      power_score: 50000,
+      is_active: true,
+      enchant_grade: 'S',
+    }],
+    user_pet_items: [{
+      id: 801,
+      user_id: uid,
+      item_id: pubSig.item_id,
+      equipped_to_pet: pubSig.signature_pet_type,
+      slot: 'weapon',
+      quantity: 1,
+      enchant_grade: 'S',
+      signature_stage: 3,
+    }],
+    user_roles: [],
+    user_domains: [],
+    explorer_expeditions: [],
+    user_quanli_profiles: [],
+  }, { missingColumnsByTable: { user_pet_items: ['signature_refine'] } });
+
+  // Also strip signature_stage from v_user_equipped_items output to prove 2-step user_pet_items query supplied it!
+  const origFrom = preMigDb.from.bind(preMigDb);
+  preMigDb.from = (tbl) => {
+    const q = origFrom(tbl);
+    if (tbl === 'v_user_equipped_items') {
+      const origThen = q.then.bind(q);
+      q.then = (res, rej) => origThen((out) => {
+        if (Array.isArray(out?.data)) {
+          out.data = out.data.map(({ signature_stage: _s, signature_refine: _r, ...rest }) => rest);
+        }
+        return res(out);
+      }, rej);
+    }
+    return q;
+  };
+
+  profileSvc.__setSupabaseMockForProfile(preMigDb);
+  try {
+    const prof = await profileSvc.getProfileData(uid);
+    const w = prof.pet.equipment.weapon;
+    assert.equal(w.signature_stage, 3, '2-step fallback must preserve Stage 3 when signature_refine column is missing');
+    assert.equal(w.signature_effective_stage, 3);
+    assert.equal(w.signature_refine, 1);
+    assert.equal(w.signature_off_owner, false);
+    assert.equal(w.signature_dormant, false);
+    assert.equal(w.bonus_crit, Number(pubSig.bonus_crit || 0));
+  } finally {
+    profileSvc.__setSupabaseMockForProfile(undefined);
+  }
+
+  // Case B: Full Ver 2.5B off-owner public weapon (Stage 3, R5) + off-owner Fuyumi exclusive
+  const fullDb = createTask4MockDb({
+    users: [{ user_id: uid, username: 'OffOwnerProf', level: 80, linh_thach: 5000 }],
+    user_pets: [{
+      pet_id: 702,
+      user_id: uid,
+      pet_type: 'hoa_thach_nham_nham',
+      pet_name: 'Hóa Thạch Nham Nham Thú',
+      element: 'Thổ',
+      level: 80,
+      star: 10,
+      atk: 1000,
+      def: 1000,
+      spd: 1000,
+      power_score: 50000,
+      is_active: true,
+      enchant_grade: 'S',
+    }],
+    user_pet_items: [{
+      id: 802,
+      user_id: uid,
+      item_id: pubSig.item_id,
+      equipped_to_pet: 'hoa_thach_nham_nham',
+      slot: 'weapon',
+      quantity: 1,
+      enchant_grade: 'S',
+      signature_stage: 3,
+      signature_refine: 5,
+    }],
+    user_roles: [],
+    user_domains: [],
+    explorer_expeditions: [],
+    user_quanli_profiles: [],
+  });
+
+  profileSvc.__setSupabaseMockForProfile(fullDb);
+  try {
+    const profOff = await profileSvc.getProfileData(uid);
+    const wOff = profOff.pet.equipment.weapon;
+    assert.equal(wOff.signature_stage, 3);
+    assert.equal(wOff.signature_effective_stage, 1);
+    assert.equal(wOff.signature_refine, 5);
+    assert.equal(wOff.signature_off_owner, true);
+    assert.equal(wOff.signature_dormant, false);
+    assert.equal(wOff.signature_seal_label, cat.SIGNATURE_OFF_OWNER_LABEL);
+    assert.equal(wOff.rarity, 'Cứu Cực (Bậc 1 • R5)');
+    assert.equal(wOff.bonus_crit, Number((pubSig.bonus_crit + 4).toFixed(2)), '[RT1-04] bonus_crit must reflect getSignatureRelicStageStats');
+    assert.ok(wOff.hax_skill, 'Public off-owner weapon must keep hax_skill');
+    assert.doesNotMatch(String(wOff.hax_description || ''), /45%|0 HAX/i, 'No stale 45% or 0 HAX copy');
+
+    // Fuyumi exclusive off-owner seals hax_skill & bonus_crit
+    fullDb.__tables.user_pet_items[0].item_id = fuyumiSig.item_id;
+    const profFuyumiOff = await profileSvc.getProfileData(uid);
+    const wFuyumiOff = profFuyumiOff.pet.equipment.weapon;
+    assert.equal(wFuyumiOff.hax_skill, null, 'Fuyumi exclusive off-owner must seal hax_skill');
+    assert.equal(wFuyumiOff.bonus_crit, 0, 'Fuyumi exclusive off-owner must zero bonus_crit');
+    assert.doesNotMatch(String(wFuyumiOff.hax_description || ''), /45%/i);
+  } finally {
+    profileSvc.__setSupabaseMockForProfile(undefined);
+  }
+});
+
+test('28. [RT1-10, RT3-06] buildTestService stage/refine sort & wikiMeService cuu_cuc=9 owner-aware scoring', () => {
+  const pubSig = sigCat.V26_PUBLIC_SIGNATURE_RELICS.find((r) => r.item_type === 'weapon');
+  const pubSig2 = sigCat.V26_PUBLIC_SIGNATURE_RELICS.find(
+    (r) => r.item_type === 'weapon' && r.signature_pet_type !== pubSig.signature_pet_type,
+  );
+  const mythicWeapon = cat.EQUIPMENT_CATALOG.find((e) => e.item_type === 'weapon' && e.rarity_key === 'mythic' && !e.is_signature);
+
+  // 1. buildTestService.pickBestOwnedItem sorts signature_stage desc, then signature_refine desc
+  const bestStage = buildTestSvc.pickBestOwnedItem([
+    { item_id: pubSig.item_id, slot: 'weapon', quantity: 1, enchant_grade: 'S', signature_stage: 1, signature_refine: 5 },
+    { item_id: pubSig.item_id, slot: 'weapon', quantity: 1, enchant_grade: 'A', signature_stage: 3, signature_refine: 1 },
+    { item_id: pubSig.item_id, slot: 'weapon', quantity: 1, enchant_grade: 'A', signature_stage: 3, signature_refine: 4 },
+  ], pubSig.item_id, 'weapon');
+  assert.equal(bestStage.signature_stage, 3);
+  assert.equal(bestStage.signature_refine, 4);
+
+  // 2. wikiMeService.buildTowerAdvisor ranks cuu_cuc highest & prefers owner-matched signature weapon
+  const advisor = wikiMeSvc.buildTowerAdvisor({
+    petRows: [{
+      pet_id: 1,
+      pet_type: pubSig.signature_pet_type,
+      pet_name: pubSig.owner_pet_name,
+      element: pubSig.element,
+      level: 100,
+      star: 10,
+      power_score: 120000,
+      enchant_grade: 'S',
+      is_evolved: true,
+      is_hon_nguyen: true,
+      quantity: 1,
+    }],
+    itemRows: [
+      { item_id: mythicWeapon.item_id, enchant_grade: 'S', quantity: 1 },
+      { item_id: pubSig2.item_id, enchant_grade: 'S', signature_stage: 3, signature_refine: 5, quantity: 1 },
+      { item_id: pubSig.item_id, enchant_grade: 'S', signature_stage: 2, signature_refine: 3, quantity: 1 },
+    ],
+    domainRows: [],
+    towerFloor: 50,
+    userPowerScore: 150000,
+  });
+  const firstRec = advisor.archetypes?.[0]?.recommended || advisor.next_floor?.recommended;
+  assert.ok(firstRec && firstRec.weapon, 'Tower advisor must recommend a weapon');
+  assert.equal(firstRec.weapon.item_id, pubSig.item_id, 'wikiMeService must prefer owner-matched Cứu Cực over off-owner & Mythic');
+  assert.equal(firstRec.weapon.rarity_key, 'cuu_cuc');
+  assert.equal(firstRec.weapon.is_signature, true);
+  assert.equal(firstRec.weapon.signature_stage, 2);
+  assert.equal(firstRec.weapon.signature_refine, 3);
 });
