@@ -45,6 +45,7 @@ export const DEFAULT_MASTER_JSON_PATH =
 export const DEFAULT_SOURCE_DIR =
   'C:\\Users\\Fuyumi-ASUSF16\\.gemini\\antigravity\\scratch\\Ver2_5_Expansion_Art_Prompt_Pack\\generated_output';
 const CUSTOM_EMOJIS_PATH = path.join(ROOT, 'src', 'config', 'custom_emojis.json');
+const BOND_FRAME_METRICS_PATH = path.join(ROOT, 'src', 'data', 'v18BondFrameMetrics.json');
 
 const SUPPORTED_EXTS = ['.webp', '.png', '.jpg', '.jpeg'];
 const IGNORED_SCAN_DIRS = new Set(['review', 'sources', 'process', 'prompts', 'style_samples', 'masters']);
@@ -58,6 +59,7 @@ export function shouldUploadEmojiForEntry(entry) {
   const sub = String(entry?.sub_category || '').trim().toLowerCase();
   if (
     sub === 'hon_nguyen_avatar_frame'
+    || sub === 'bond_avatar_frame'
     || sub === 'hon_nguyen_profile_background'
     || sub === 'hon_nguyen_background'
     || sub === 'pet_hon_nguyen'
@@ -124,6 +126,7 @@ export function classifyMasterEntry(entry) {
   }
   if (
     sub === 'hon_nguyen_avatar_frame'
+    || sub === 'bond_avatar_frame'
     || target.startsWith('assets/frames/')
     || spec.includes('1000x1000')
   ) {
@@ -399,21 +402,91 @@ function hasTransparentCorners(imgData, width, height) {
   return true;
 }
 
-function scrubTopLotusWhiteHaze(imgData, width, height) {
+/**
+ * Removes faint detached neutral white/grey exterior haze (alpha <= 55, R/G/B >= 180, sat <= 0.25)
+ * sitting more than 2px away from any solid opaque frame pixel (alpha >= 165), keeping sharp metallic contours intact.
+ */
+export function scrubFrameExteriorLightHaze(imgData, width, height) {
   const data = imgData.data;
-  const maxY = Math.min(height, 145);
-  for (let y = 0; y < maxY; y += 1) {
-    for (let x = 0; x < width; x += 1) {
+  let scrubbed = 0;
+  for (let y = 2; y < height - 2; y += 1) {
+    for (let x = 2; x < width - 2; x += 1) {
       const p = (y * width + x) * 4;
       const a = data[p + 3];
-      if (a > 0 && a <= 55 && data[p] >= 195 && data[p + 1] >= 195 && data[p + 2] >= 195) {
+      if (a < 1 || a > 55) continue;
+      const r = data[p];
+      const g = data[p + 1];
+      const b = data[p + 2];
+      const maxC = Math.max(r, g, b);
+      const minC = Math.min(r, g, b);
+      const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
+      if (minC < 180 || sat > 0.25) continue;
+
+      let nearSolid = false;
+      for (let dy = -2; dy <= 2 && !nearSolid; dy += 1) {
+        for (let dx = -2; dx <= 2; dx += 1) {
+          if (data[((y + dy) * width + (x + dx)) * 4 + 3] >= 165) {
+            nearSolid = true;
+            break;
+          }
+        }
+      }
+      if (!nearSolid) {
         data[p] = 0;
         data[p + 1] = 0;
         data[p + 2] = 0;
         data[p + 3] = 0;
+        scrubbed += 1;
       }
     }
   }
+  return scrubbed;
+}
+
+/**
+ * Measures concentric avatar-tuck metrics { cx, cy, rTuck, rUnder } normalized to 512x512 coordinates
+ * for src/data/v18BondFrameMetrics.json so drawAntiAliasedAvatarWithBorder fits with 0px gap.
+ */
+export function computeFrameMetrics512(imgData, width, height) {
+  const data = imgData.data;
+  const cx = width / 2;
+  const cy = height / 2;
+  const innerRadii = [];
+  const outerRadii = [];
+
+  for (let deg = 0; deg < 360; deg += 5) {
+    const rad = (deg * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    let rIn = null;
+    let rOut = null;
+    for (let r = Math.round(width * 0.12); r < Math.floor(width * 0.495); r += 1) {
+      const x = Math.round(cx + r * cos);
+      const y = Math.round(cy + r * sin);
+      if (x < 0 || y < 0 || x >= width || y >= height) break;
+      if (data[(y * width + x) * 4 + 3] >= 120) {
+        if (rIn === null) rIn = r;
+        rOut = r;
+      }
+    }
+    if (rIn !== null && rOut !== null) {
+      innerRadii.push(rIn);
+      outerRadii.push(rOut);
+    }
+  }
+
+  if (innerRadii.length === 0) {
+    return { cx: 256, cy: 256, rTuck: 182, rUnder: 196 };
+  }
+  innerRadii.sort((a, b) => a - b);
+  outerRadii.sort((a, b) => a - b);
+  const scaleTo512 = 512 / width;
+  const medIn = innerRadii[Math.floor(innerRadii.length * 0.5)] * scaleTo512;
+  const medOut = outerRadii[Math.floor(outerRadii.length * 0.5)] * scaleTo512;
+  const band = Math.max(8, medOut - medIn);
+  const rTuck = Math.max(150, Math.min(220, Math.round(medIn - 1)));
+  const rUnder = Math.max(rTuck + 6, Math.min(242, Math.round(medIn + Math.min(14, band * 0.42))));
+  return { cx: 256, cy: 256, rTuck, rUnder };
 }
 
 export async function normalizeAssetBuffer(sourcePath, kind, { id = '' } = {}) {
@@ -439,18 +512,16 @@ export async function normalizeAssetBuffer(sourcePath, kind, { id = '' } = {}) {
     ctx.drawImage(img, 0, 0, 1000, 1000);
     const imgData = ctx.getImageData(0, 0, 1000, 1000);
     const alreadyTransparent = hasTransparentCorners(imgData, 1000, 1000);
-    const needsLotusHazeScrub = id === 'frame_hon_nguyen_thuong_minh_giao_nhan_co';
-    if (ext === '.png' && img.width === 1000 && img.height === 1000 && alreadyTransparent && !needsLotusHazeScrub) {
-      return { buffer: fs.readFileSync(sourcePath), format: 'png', width: 1000, height: 1000, passthrough: true };
-    }
     if (!alreadyTransparent && hasOpaqueDarkCorners(imgData, 1000, 1000)) {
       stripPitchBlackExterior(imgData, 1000, 1000, 10);
     }
-    if (needsLotusHazeScrub) {
-      scrubTopLotusWhiteHaze(imgData, 1000, 1000);
+    const scrubbedPx = scrubFrameExteriorLightHaze(imgData, 1000, 1000);
+    const frameMetrics = computeFrameMetrics512(imgData, 1000, 1000);
+    if (ext === '.png' && img.width === 1000 && img.height === 1000 && alreadyTransparent && scrubbedPx === 0) {
+      return { buffer: fs.readFileSync(sourcePath), format: 'png', width: 1000, height: 1000, passthrough: true, frameMetrics };
     }
     ctx.putImageData(imgData, 0, 0);
-    return { buffer: await canvas.encode('png'), format: 'png', width: 1000, height: 1000 };
+    return { buffer: await canvas.encode('png'), format: 'png', width: 1000, height: 1000, frameMetrics, scrubbedPx };
   }
 
   if (kind === 'hn_medallion') {
@@ -757,6 +828,7 @@ async function main() {
   }
 
   const uploadedBatch = [];
+  const updatedFrameMetrics = {};
   let writtenFiles = 0;
   for (const item of plan.matched) {
     const norm = await normalizeAssetBuffer(item.sourcePath, item.kind, { id: item.id });
@@ -765,6 +837,9 @@ async function main() {
       fs.writeFileSync(absTarget, norm.buffer);
       writtenFiles += 1;
     }
+    if (item.kind === 'frame' && norm.frameMetrics) {
+      updatedFrameMetrics[item.id] = norm.frameMetrics;
+    }
     if (args.uploadEmojis && item.emoji_key) {
       uploadedBatch.push({
         emoji_key: item.emoji_key,
@@ -772,6 +847,13 @@ async function main() {
         buffer: norm.buffer,
       });
     }
+  }
+
+  if (Object.keys(updatedFrameMetrics).length > 0 && fs.existsSync(BOND_FRAME_METRICS_PATH)) {
+    const existingMetrics = JSON.parse(fs.readFileSync(BOND_FRAME_METRICS_PATH, 'utf8'));
+    Object.assign(existingMetrics, updatedFrameMetrics);
+    fs.writeFileSync(BOND_FRAME_METRICS_PATH, `${JSON.stringify(existingMetrics, null, 2)}\n`, 'utf8');
+    console.log(`[ingest_v2_6_expansion_assets] Updated ${Object.keys(updatedFrameMetrics).length} frame metrics in v18BondFrameMetrics.json.`);
   }
 
   console.log(`[ingest_v2_6_expansion_assets] Applied ${plan.matchedCount} assets (${writtenFiles} destination files written).`);

@@ -677,13 +677,15 @@ test('8. Safe Placeholder Fallbacks & CLI Dry-Runs (migrate, ingest 658 master +
   assert.match(phapTuongEmoji('pt_thai_so_kim', 'Kim'), /^<a?:[a-z0-9_]+:\d+>$/i);
   assert.match(linhNguyenEmoji('linh_nguyen_hon_nguyen'), /^<a?:[a-z0-9_]+:\d+>$/i);
 
-  // Asset ingestion planner verifies 658 Master entries & 3 saved Elf Medallions with dual target paths
+  // Asset ingestion planner verifies 668 Master entries (incl. 10 Chân Thần + 10 Hồn Nguyên frames) & 3 saved Elf Medallions with dual target paths
   const plan = planAssetIngestion({ masterPath: DEFAULT_MASTER_JSON_PATH, sourceDir: DEFAULT_SOURCE_DIR, repoRoot: ROOT });
-  assert.equal(plan.totalEntries, 658);
+  assert.equal(plan.totalEntries, 668);
   assert.equal(plan.countsByKind.hn_medallion, 41);
-  assert.equal(plan.countsByKind.frame, 10);
+  assert.equal(plan.countsByKind.frame, 20);
   assert.equal(plan.countsByKind.background, 10);
   assert.equal(plan.countsByKind.standard_sprite, 597);
+  assert.equal(plan.emojiEligibleCount, 628);
+  assert.equal(plan.emojiApiNameCollisions.length, 0);
   assert.ok(plan.matchedCount >= 3, `Expected >= 3 matched Elf medallions in generated_output, got ${plan.matchedCount}`);
   for (const m of plan.matched.filter((x) => x.kind === 'hn_medallion')) {
     assert.ok(m.relTargets.some((t) => t.startsWith('assets/pets/') && t.endsWith('_hon_nguyen_icon.webp')));
