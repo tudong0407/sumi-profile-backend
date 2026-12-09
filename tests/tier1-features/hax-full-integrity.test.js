@@ -459,10 +459,12 @@ test('7. All 49 Mythic Divine Senses & 49 Mythic Divine Realms have zero duplica
   const VALID_BUFF_KEYS = new Set(DOMAIN_MODIFIER_KEYS.buffs);
   const VALID_DEBUFF_KEYS = new Set(DOMAIN_MODIFIER_KEYS.debuffs);
   const canonicalSig = (obj) => Object.keys(obj || {}).sort().map((k) => `${k}:${obj[k]}`).join('|');
+  const keySetSig = (obj) => Object.keys(obj || {}).sort().join('|');
 
   const mythicSenses = cat.DIVINE_SENSE_CATALOG.filter((s) => s.rarity_key === 'mythic' && !s.is_exclusive_fuyumi);
   assert.equal(mythicSenses.length, 49, 'Expected 49 public Mythic Senses');
   const senseSigs = new Set();
+  const senseKeySigs = new Set();
   for (const s of mythicSenses) {
     const eb = s.extra_buffs || {};
     const keys = Object.keys(eb);
@@ -471,6 +473,9 @@ test('7. All 49 Mythic Divine Senses & 49 Mythic Divine Realms have zero duplica
     const sig = canonicalSig(eb);
     assert.ok(!senseSigs.has(sig), `Duplicate Sense HAX signature ${sig} on ${s.sense_id}`);
     senseSigs.add(sig);
+    const kSig = keySetSig(eb);
+    assert.ok(!senseKeySigs.has(kSig), `Duplicate Sense mechanic key-combo ${kSig} on ${s.sense_id}`);
+    senseKeySigs.add(kSig);
     if (s.is_unique) {
       assert.ok(s.bonus_energy >= 5 && s.bonus_energy <= 6, `${s.sense_id} unique energy out of range`);
       assert.ok(s.buff_boost_pct >= 0.18 && s.buff_boost_pct <= 0.22, `${s.sense_id} unique boost out of range`);
@@ -485,6 +490,8 @@ test('7. All 49 Mythic Divine Senses & 49 Mythic Divine Realms have zero duplica
   const mythicRealms = cat.DIVINE_REALM_CATALOG.filter((r) => r.rarity_key === 'mythic' && !r.is_exclusive_fuyumi);
   assert.equal(mythicRealms.length, 49, 'Expected 49 public Mythic Realms');
   const realmSigs = new Set();
+  const normalRealmKeySigs = new Set();
+  const uniqueRealmKeySigs = new Set();
   for (const r of mythicRealms) {
     const ed = r.extra_debuffs || {};
     const keys = Object.keys(ed);
@@ -493,9 +500,14 @@ test('7. All 49 Mythic Divine Senses & 49 Mythic Divine Realms have zero duplica
     const sig = canonicalSig(ed);
     assert.ok(!realmSigs.has(sig), `Duplicate Realm HAX signature ${sig} on ${r.realm_id}`);
     realmSigs.add(sig);
+    const kSig = keySetSig(ed);
     if (r.is_unique) {
+      assert.ok(!uniqueRealmKeySigs.has(kSig), `Duplicate Unique Realm mechanic key-combo ${kSig} on ${r.realm_id}`);
+      uniqueRealmKeySigs.add(kSig);
       assert.ok(r.debuff_boost_pct >= 0.28 && r.debuff_boost_pct <= 0.30, `${r.realm_id} unique debuff_boost_pct out of range`);
     } else {
+      assert.ok(!normalRealmKeySigs.has(kSig), `Duplicate Mythic Realm mechanic key-combo ${kSig} on ${r.realm_id}`);
+      normalRealmKeySigs.add(kSig);
       assert.ok(r.debuff_boost_pct >= 0.22 && r.debuff_boost_pct <= 0.27, `${r.realm_id} normal debuff_boost_pct out of range`);
     }
   }

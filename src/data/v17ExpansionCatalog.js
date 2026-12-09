@@ -6212,12 +6212,13 @@ export const V17_DIVINE_SENSES = [
     "buff_boost_pct": 0.18,
     "clash_resist_chance": 0.42,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +18% Cường Hóa Buff Vực, 42% Kháng Trừ Linh Mạch Khắc Vực & +12% Xuyên Giáp.",
+    "desc": "+4 Linh Mạch tối đa, +18% Cường Hóa Buff Vực, 42% Kháng Trừ Linh Mạch Khắc Vực, +9% Xuyên Giáp & Bỏ qua 10% Né Địch.",
     "is_sense": true,
     "category": "sense",
     "file": "domains/sense_mythic_15.webp",
     "extra_buffs": {
-      "defPiercePct": 0.12
+      "defPiercePct": 0.09,
+      "dodgeIgnorePct": 0.1
     }
   },
   {
@@ -6230,12 +6231,13 @@ export const V17_DIVINE_SENSES = [
     "buff_boost_pct": 0.17,
     "clash_resist_chance": 0.44,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +17% Cường Hóa Buff Vực, 44% Kháng Trừ Linh Mạch Khắc Vực & +11% ST Kỹ Năng/HAX.",
+    "desc": "+4 Linh Mạch tối đa, +17% Cường Hóa Buff Vực, 44% Kháng Trừ Linh Mạch Khắc Vực, +8% ST Kỹ Năng/HAX & +11% Kháng DoT.",
     "is_sense": true,
     "category": "sense",
     "file": "domains/sense_mythic_16.webp",
     "extra_buffs": {
-      "haxDamageBonusPct": 0.11
+      "haxDamageBonusPct": 0.08,
+      "dotResistPct": 0.11
     }
   },
   {
@@ -6285,12 +6287,13 @@ export const V17_DIVINE_SENSES = [
     "buff_boost_pct": 0.16,
     "clash_resist_chance": 0.51,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +16% Cường Hóa Buff Vực, 51% Kháng Trừ Linh Mạch Khắc Vực & +14% Độ Bền Khiên.",
+    "desc": "+4 Linh Mạch tối đa, +16% Cường Hóa Buff Vực, 51% Kháng Trừ Linh Mạch Khắc Vực, +10% Độ Bền Khiên & +12% Kháng Khống Chế.",
     "is_sense": true,
     "category": "sense",
     "file": "domains/sense_mythic_19.webp",
     "extra_buffs": {
-      "shieldStrengthBonusPct": 0.14
+      "shieldStrengthBonusPct": 0.1,
+      "controlResistPct": 0.12
     }
   },
   {
@@ -6341,12 +6344,13 @@ export const V17_DIVINE_SENSES = [
     "buff_boost_pct": 0.17,
     "clash_resist_chance": 0.46,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +17% Cường Hóa Buff Vực, 46% Kháng Trừ Linh Mạch Khắc Vực & +14% Xuyên Khiên.",
+    "desc": "+4 Linh Mạch tối đa, +17% Cường Hóa Buff Vực, 46% Kháng Trừ Linh Mạch Khắc Vực, +10% Xuyên Khiên & Bỏ qua 10% Né Địch.",
     "is_sense": true,
     "category": "sense",
     "file": "domains/sense_mythic_22.webp",
     "extra_buffs": {
-      "shieldPiercePct": 0.14
+      "shieldPiercePct": 0.1,
+      "dodgeIgnorePct": 0.1
     }
   },
   {
@@ -6378,13 +6382,13 @@ export const V17_DIVINE_SENSES = [
     "buff_boost_pct": 0.18,
     "clash_resist_chance": 0.43,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +18% Cường Hóa Buff Vực, 43% Kháng Trừ Linh Mạch Khắc Vực, +8% Xuyên Giáp & +9% Xuyên Khiên.",
+    "desc": "+4 Linh Mạch tối đa, +18% Cường Hóa Buff Vực, 43% Kháng Trừ Linh Mạch Khắc Vực, +10% Xuyên Khiên & +6% Tỉ Lệ HAX.",
     "is_sense": true,
     "category": "sense",
     "file": "domains/sense_mythic_24.webp",
     "extra_buffs": {
-      "defPiercePct": 0.08,
-      "shieldPiercePct": 0.09
+      "shieldPiercePct": 0.1,
+      "haxProcBonusPct": 0.06
     }
   },
   {
@@ -6416,12 +6420,13 @@ export const V17_DIVINE_SENSES = [
     "buff_boost_pct": 0.16,
     "clash_resist_chance": 0.52,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +16% Cường Hóa Buff Vực, 52% Kháng Trừ Linh Mạch Khắc Vực & +16% Kháng Bạo Kích.",
+    "desc": "+4 Linh Mạch tối đa, +16% Cường Hóa Buff Vực, 52% Kháng Trừ Linh Mạch Khắc Vực, +12% Kháng Bạo Kích & Bỏ qua 10% Né Địch.",
     "is_sense": true,
     "category": "sense",
     "file": "domains/sense_mythic_26.webp",
     "extra_buffs": {
-      "critResistPct": 0.16
+      "critResistPct": 0.12,
+      "dodgeIgnorePct": 0.1
     }
   },
   {
@@ -6434,12 +6439,13 @@ export const V17_DIVINE_SENSES = [
     "buff_boost_pct": 0.14,
     "clash_resist_chance": 0.42,
     "extra_enemy_drain": 0,
-    "desc": "+5 Linh Mạch tối đa, +14% Cường Hóa Buff Vực, 42% Kháng Trừ Linh Mạch Khắc Vực & +10% Kháng ST Chuẩn.",
+    "desc": "+5 Linh Mạch tối đa, +14% Cường Hóa Buff Vực, 42% Kháng Trừ Linh Mạch Khắc Vực, +8% Kháng ST Chuẩn & +12% Kháng DoT.",
     "is_sense": true,
     "category": "sense",
     "file": "domains/sense_mythic_27.webp",
     "extra_buffs": {
-      "trueDmgResistPct": 0.1
+      "trueDmgResistPct": 0.08,
+      "dotResistPct": 0.12
     }
   },
   {
@@ -6452,12 +6458,13 @@ export const V17_DIVINE_SENSES = [
     "buff_boost_pct": 0.15,
     "clash_resist_chance": 0.56,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +15% Cường Hóa Buff Vực, 56% Kháng Trừ Linh Mạch Khắc Vực & +14% Kháng ST Chuẩn.",
+    "desc": "+4 Linh Mạch tối đa, +15% Cường Hóa Buff Vực, 56% Kháng Trừ Linh Mạch Khắc Vực, Chuyển 9% DEF thành ATK & +10% Kháng ST Chuẩn.",
     "is_sense": true,
     "category": "sense",
     "file": "domains/sense_mythic_28.webp",
     "extra_buffs": {
-      "trueDmgResistPct": 0.14
+      "defToAtkPct": 0.09,
+      "trueDmgResistPct": 0.1
     }
   },
   {
@@ -6470,12 +6477,13 @@ export const V17_DIVINE_SENSES = [
     "buff_boost_pct": 0.17,
     "clash_resist_chance": 0.5,
     "extra_enemy_drain": 0,
-    "desc": "+4 Linh Mạch tối đa, +17% Cường Hóa Buff Vực, 50% Kháng Trừ Linh Mạch Khắc Vực & +20% Kháng Phản Đòn.",
+    "desc": "+4 Linh Mạch tối đa, +17% Cường Hóa Buff Vực, 50% Kháng Trừ Linh Mạch Khắc Vực, +14% Kháng Phản Đòn & +11% Kháng Khống Chế.",
     "is_sense": true,
     "category": "sense",
     "file": "domains/sense_mythic_29.webp",
     "extra_buffs": {
-      "reflectResistPct": 0.2
+      "reflectResistPct": 0.14,
+      "controlResistPct": 0.11
     }
   },
   {
@@ -6770,10 +6778,9 @@ export const V17_DIVINE_REALMS = [
     "is_unique": false,
     "debuff_boost_pct": 0.26,
     "extra_debuffs": {
-      "haxFailPct": 0.24,
-      "accuracyDownPct": 0.12
+      "haxFailPct": 0.28
     },
-    "desc": "Tăng +26% Cường Hóa Debuff Vực, Giảm 24% Tỉ Lệ HAX địch & Giảm 12% Chính Xác địch.",
+    "desc": "Tăng +26% Cường Hóa Debuff Vực & Giảm 28% Tỉ Lệ HAX địch.",
     "is_realm": true,
     "category": "realm",
     "file": "domains/realm_mythic_14.webp"

@@ -2370,14 +2370,14 @@ const V20_SENSE_DEFS = [
   {
     id: 'sense_mythic_36', name: '« Xích Nhật Kim Diễm Thức »', is_unique: false,
     bonus_energy: 5, buff_boost_pct: 0.18, clash_resist_chance: 0.49,
-    extra_buffs: { haxDamageBonusPct: 0.12 },
-    desc: '+5 Linh Mạch tối đa, +18% Cường Hóa Buff Vực, 49% Kháng Trừ Linh Mạch Khắc Vực & +12% ST Kỹ Năng/HAX.',
+    extra_buffs: { haxDamageBonusPct: 0.08, haxProcBonusPct: 0.06 },
+    desc: '+5 Linh Mạch tối đa, +18% Cường Hóa Buff Vực, 49% Kháng Trừ Linh Mạch Khắc Vực, +8% ST Kỹ Năng/HAX & +6% Tỉ Lệ HAX.',
   },
   {
     id: 'sense_mythic_37', name: '« Hậu Thổ Sơn Nhạc Thức »', is_unique: false,
     bonus_energy: 5, buff_boost_pct: 0.19, clash_resist_chance: 0.52,
-    extra_buffs: { trueDmgResistPct: 0.11, shieldStrengthBonusPct: 0.10 },
-    desc: '+5 Linh Mạch tối đa, +19% Cường Hóa Buff Vực, 52% Kháng Trừ Linh Mạch Khắc Vực, +11% Kháng ST Chuẩn & +10% Độ Dày Khiên.',
+    extra_buffs: { defToAtkPct: 0.09, shieldStrengthBonusPct: 0.10 },
+    desc: '+5 Linh Mạch tối đa, +19% Cường Hóa Buff Vực, 52% Kháng Trừ Linh Mạch Khắc Vực, Chuyển 9% DEF thành ATK & +10% Độ Bền Khiên.',
   },
   {
     id: 'sense_unique_8', name: '« Tử Tiêu Thần Nhãn Thức »', is_unique: true,
@@ -2452,14 +2452,14 @@ const V20_REALM_DEFS = [
   {
     id: 'realm_mythic_36', name: '« Phù Tang Phần Thiên Cảnh »', is_unique: false,
     debuff_boost_pct: 0.26,
-    extra_debuffs: { dotMaxHpPct: 0.08, critTakenBonusPct: 0.22 },
-    desc: 'Tăng +26% Cường Hóa Debuff Vực, Đốt 8% HP/hiệp & Địch nhận +22% ST Bạo.',
+    extra_debuffs: { dotMaxHpPct: 0.09, defReductionPct: 0.21 },
+    desc: 'Tăng +26% Cường Hóa Debuff Vực, Đốt 9% HP/hiệp & Giảm 21% DEF địch.',
   },
   {
     id: 'realm_mythic_37', name: '« Hậu Thổ Trấn Ngục Cảnh »', is_unique: false,
     debuff_boost_pct: 0.27,
-    extra_debuffs: { maxHpCutPct: 0.17, defReductionPct: 0.18 },
-    desc: 'Tăng +27% Cường Hóa Debuff Vực, Cắt 17% Trần HP & Giảm 18% DEF.',
+    extra_debuffs: { maxHpCutPct: 0.16, critTakenBonusPct: 0.22 },
+    desc: 'Tăng +27% Cường Hóa Debuff Vực, Cắt 16% Trần HP Tối Đa & khiến địch nhận +22% ST Bạo Kích.',
   },
   {
     id: 'realm_unique_8', name: '« Tử Tiêu Lôi Đình Thần Cảnh »', is_unique: true,
