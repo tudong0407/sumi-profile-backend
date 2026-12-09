@@ -43,6 +43,7 @@ import {
 import { sanitizeUserId, ensureUserInitialized, pickCleanDisplayValue } from './profileService.js';
 import { computeScaledPetBaseStats, invalidateInventoryCache, normalizeEmojiAwareQuery } from './inventoryService.js';
 import { getUserBusyExplorationAssets } from './explorerService.js';
+import { getLockedThuTrieuPetId } from './thuTrieuService.js';
 import { invalidateUniqueItemCard, invalidateUniquePetCard } from './staticAssetCacheService.js';
 import { appendUniqueCacheParams } from './wikiService.js';
 import { PET_BOND_EVOLUTION_BONUS_POINTS, computeBondTierState, getBondFrameIdForPet, V18_BOND_FRAME_BY_PET } from '../data/v18PetBondCatalog.js';
@@ -421,7 +422,7 @@ function extractTeamTowerLockSets(towerRow) {
 
 async function loadEvolutionContext(cleanId, options = {}) {
   if (supabase) {
-    const [{ user }, petsRes, itemsRes, domainsRes, invRes, loadoutsRes, teamTowerRes, busyAssets] = await Promise.all([
+    const [{ user }, petsRes, itemsRes, domainsRes, invRes, loadoutsRes, teamTowerRes, busyAssets, lockedThuTrieuPetId] = await Promise.all([
       ensureUserInitialized(cleanId, {
         username: pickCleanDisplayValue(options.username, options.fallbackUsername),
         avatarUrl: pickCleanDisplayValue(options.avatarUrl),
@@ -438,6 +439,7 @@ async function loadEvolutionContext(cleanId, options = {}) {
         })
         .catch((err) => ({ data: null, error: err })),
       getUserBusyExplorationAssets(cleanId).catch(() => null),
+      getLockedThuTrieuPetId(cleanId, { supabase }).catch(() => null),
     ]);
     assertEvoDbOk(petsRes, 'loadEvolutionContext:user_pets');
     assertEvoDbOk(itemsRes, 'loadEvolutionContext:user_pet_items');
@@ -470,11 +472,13 @@ async function loadEvolutionContext(cleanId, options = {}) {
       loadoutEquipIds,
       loadoutDomainIds,
       ...teamTowerLocks,
+      lockedThuTrieuPetId: lockedThuTrieuPetId ?? null,
       busyAssets: busyAssets || { isExploring: false, busyPetId: null, busyPetType: null, busyEquipIds: new Set(), busyDomainIds: new Set() },
     };
   }
   const loadouts = memEvoStore.loadouts.get(cleanId) || [];
   const teamTowerLocks = extractTeamTowerLockSets(memEvoStore.teamTower.get(cleanId) || null);
+  const lockedThuTrieuPetId = await getLockedThuTrieuPetId(cleanId).catch(() => null);
   return {
     user: memEvoStore.users.get(cleanId) || { user_id: cleanId, linh_thach: 0 },
     pets: memEvoStore.pets.get(cleanId) || [],
@@ -487,6 +491,7 @@ async function loadEvolutionContext(cleanId, options = {}) {
     loadoutEquipIds: new Set(loadouts.flatMap((l) => [l?.weapon_id, l?.gem_id, l?.soul_id]).filter(Boolean).map(String)),
     loadoutDomainIds: new Set(loadouts.flatMap((l) => [l?.domain_id, l?.sense_id, l?.realm_id]).filter(Boolean).map(String)),
     ...teamTowerLocks,
+    lockedThuTrieuPetId: lockedThuTrieuPetId ?? null,
     busyAssets: { isExploring: false, busyPetId: null, busyPetType: null, busyEquipIds: new Set(), busyDomainIds: new Set() },
   };
 }
@@ -546,6 +551,7 @@ export async function getEvolutionHub(userId, options = {}) {
     teamTowerWeaponIds,
     teamTowerEquipIds,
     teamTowerDomainIds,
+    lockedThuTrieuPetId,
     busyAssets,
   } = await loadEvolutionContext(cleanId, options);
   const bal = Number(user?.linh_thach || 0);
@@ -569,6 +575,7 @@ export async function getEvolutionHub(userId, options = {}) {
     && !(loadoutPetIds?.has(String(p.pet_id)) && Number(p.quantity || 1) <= 1)
     && !(teamTowerPetIds?.has(String(p.pet_id)) && Number(p.quantity || 1) <= 1)
     && !(busyAssets?.isExploring && busyAssets.busyPetId != null && String(p.pet_id) === String(busyAssets.busyPetId) && Number(p.quantity || 1) <= 1)
+    && !(lockedThuTrieuPetId !== null && String(p.pet_id) === String(lockedThuTrieuPetId) && Number(p.quantity || 1) <= 1)
     && !(totalOwnedPetRows <= 1 && Number(p.quantity || 1) <= 1)
   ));
   const sacrificeItemPool = items.filter((it) => {
@@ -1097,6 +1104,7 @@ export async function craftEvoCrystal(userId, options = {}) {
       teamTowerPetIds,
       teamTowerEquipIds,
       teamTowerDomainIds,
+      lockedThuTrieuPetId,
       busyAssets,
     } = await loadEvolutionContext(cleanId, options);
     const reqRefRaw = options.targetPetId ? String(options.targetPetId).trim() : null;
@@ -1149,6 +1157,7 @@ export async function craftEvoCrystal(userId, options = {}) {
         if (loadoutPetIds?.has(String(p.pet_id))) return false;
         if (teamTowerPetIds?.has(String(p.pet_id))) return false;
         if (busyAssets?.isExploring && busyAssets.busyPetId != null && String(p.pet_id) === String(busyAssets.busyPetId)) return false;
+        if (lockedThuTrieuPetId !== null && String(p.pet_id) === String(lockedThuTrieuPetId)) return false;
         return true;
       };
       const isUnlockedItemCopy = (it) => {
@@ -1221,6 +1230,15 @@ export async function craftEvoCrystal(userId, options = {}) {
           message: 'Không thể dùng Linh Thú độc quyền Tiểu thư làm nguyên liệu!',
         }, { defaultTitle: craftErrTitle });
       }
+      const qty = Math.max(1, Number(target.quantity || 1));
+      if (qty <= 1 && lockedThuTrieuPetId !== null && String(target.pet_id) === String(lockedThuTrieuPetId)) {
+        return withEvolutionBotGhostContract({
+          success: false,
+          status: 200,
+          error: 'PET_BUSY_THUTRIEU',
+          message: `Linh Thú **${matched.name}** đang khóa trong phiên \`/thutrieu\`, không thể dùng làm nguyên liệu!`,
+        }, { defaultTitle: craftErrTitle });
+      }
       if (!isNormalMythicPet(target)) {
         return withEvolutionBotGhostContract({
           success: false,
@@ -1237,7 +1255,6 @@ export async function craftEvoCrystal(userId, options = {}) {
           message: `Không thể dùng **${matched.name}** khi đang đặt làm **Pet Chính**! Hãy đổi Pet Chính khác trước.`,
         }, { defaultTitle: craftErrTitle });
       }
-      const qty = Math.max(1, Number(target.quantity || 1));
       if (target.status === 'exploring' || target.status === 'injured' || (busyAssets?.isExploring && busyAssets.busyPetId != null && String(target.pet_id) === String(busyAssets.busyPetId) && qty <= 1)) {
         return withEvolutionBotGhostContract({
           success: false,

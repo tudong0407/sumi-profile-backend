@@ -48,6 +48,7 @@ import {
   adjustInventoryQtyAtomic,
 } from '../utils/atomicLedger.js';
 import { invalidateInventoryCache } from './inventoryService.js';
+import { getLockedThuTrieuPetId } from './thuTrieuService.js';
 
 let supabase = _supabase;
 let memStore = null;
@@ -120,6 +121,7 @@ export function __resetPhapTuongTestStore(seedUsers = null) {
       partyPetIds: new Set((data.partyPetIds || []).map((x) => String(x))),
       explorerPetIds: new Set((data.explorerPetIds || []).map((x) => String(x))),
       shopStaffPetIds: new Set((data.shopStaffPetIds || []).map((x) => String(x))),
+      thuTrieuPetIds: new Set((data.thuTrieuPetIds || []).map((x) => String(x))),
     });
   }
 }
@@ -473,6 +475,23 @@ export function evaluateFodderPetSafetyLock(fodderPet, context = {}) {
   const pidStr = String(fodderPet.pet_id);
   const targetPidStr = String(context.targetPetId ?? '');
 
+  // Busy in /thutrieu (Review Focus #4)
+  if (
+    pidStr !== targetPidStr
+    && (
+      context.thuTrieuPetIds?.has(pidStr)
+      || (context.lockedThuTrieuPetId != null && pidStr === String(context.lockedThuTrieuPetId))
+      || fodderPet.in_thutrieu
+    )
+  ) {
+    return {
+      locked: true,
+      error: 'PET_BUSY_THUTRIEU',
+      pet_id: fodderPet.pet_id,
+      message: `Không thể hiến tế **${fodderPet.pet_name || fodderPet.pet_type}** vì đang khóa trong phiên \`/thutrieu\`!`,
+    };
+  }
+
   // (a) Active / equipped or same as target
   if (fodderPet.is_active || pidStr === targetPidStr) {
     return {
@@ -579,6 +598,9 @@ async function loadUserPhapTuongBundle(cleanId) {
   if (memStore) {
     const s = memStore.get(cleanId);
     if (!s) return null;
+    const liveThuTrieuPid = await getLockedThuTrieuPetId(cleanId);
+    const thuTrieuPetIds = new Set([...(s.thuTrieuPetIds || [])]);
+    if (liveThuTrieuPid !== null) thuTrieuPetIds.add(String(liveThuTrieuPid));
     return {
       isMem: true,
       mem: s,
@@ -595,12 +617,13 @@ async function loadUserPhapTuongBundle(cleanId) {
         partyPetIds: s.partyPetIds,
         explorerPetIds: s.explorerPetIds,
         shopStaffPetIds: s.shopStaffPetIds,
+        thuTrieuPetIds,
       },
     };
   }
   if (!supabase) return { dbUnavailable: true };
 
-  const [userRes, invRes, petsRes, itemsRes, ptRes, loadoutsRes, teamTowerRes, expRes] = await Promise.all([
+  const [userRes, invRes, petsRes, itemsRes, ptRes, loadoutsRes, teamTowerRes, expRes, lockedThuTrieuPetId] = await Promise.all([
     supabase.from('users').select('user_id, username, linh_thach, red_gold_crystals').eq('user_id', cleanId).maybeSingle(),
     supabase.from('user_inventory').select('item_id, quantity').eq('user_id', cleanId),
     supabase.from('user_pets').select('*').eq('user_id', cleanId),
@@ -609,6 +632,7 @@ async function loadUserPhapTuongBundle(cleanId) {
     supabase.from('user_loadouts').select('pet_id').eq('user_id', cleanId),
     supabase.from('user_team_tower').select('slot1_pet_id, slot2_pet_id, slot3_pet_id').eq('user_id', cleanId).maybeSingle(),
     supabase.from('explorer_expeditions').select('pet_id, status').eq('user_id', cleanId),
+    getLockedThuTrieuPetId(cleanId, { supabase }),
   ]);
 
   // Fail-closed: NEVER treat any DB/lock query error as unlocked!
@@ -688,6 +712,7 @@ async function loadUserPhapTuongBundle(cleanId) {
       partyPetIds: new Set(),
       explorerPetIds,
       shopStaffPetIds,
+      thuTrieuPetIds: new Set(lockedThuTrieuPetId !== null ? [String(lockedThuTrieuPetId)] : []),
     },
   };
 }

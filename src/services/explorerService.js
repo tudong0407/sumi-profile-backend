@@ -82,6 +82,7 @@ import {
   refundPetWalletBeforeDelete,
   consumeSouvenirBuff,
 } from './quanliService.js';
+import { getLockedThuTrieuPetId } from './thuTrieuService.js';
 
 async function loadExplorerRoleLtPctSafe(userId, { userLevel = null, db = supabase, now = new Date() } = {}) {
   if (roleBuffLoaderForExplorer) {
@@ -1420,6 +1421,15 @@ export async function startExpedition(userId, opts = {}) {
     }
     if (pet.status === 'exploring') {
       return explorerError(400, 'PET_BUSY_EXPLORING', `${uiEm('ui_compass_dir')} LINH THÚ ĐANG BẬN`, `Linh Thú **${pet.pet_name}** đang đi khám phá rồi!`);
+    }
+    const lockedThuTrieuPetId = await getLockedThuTrieuPetId(cleanId, { supabase });
+    if (lockedThuTrieuPetId !== null && String(pet.pet_id) === String(lockedThuTrieuPetId)) {
+      return explorerError(
+        400,
+        'PET_BUSY_THUTRIEU',
+        `${em('thutrieu_wave', uiEm('ui_warn'))} LINH THÚ ĐANG BẬN THÚ TRIỀU`,
+        `Linh Thú **${pet.pet_name}** đang tham gia phiên \`/thutrieu\`! Hãy hoàn tất hoặc thu hoạch trước khi cử đi khám phá.`,
+      );
     }
     if (pet.status === 'injured') {
       return explorerError(

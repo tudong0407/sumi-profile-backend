@@ -356,6 +356,18 @@ import {
   reconcileDongPhuVoiceState,
 } from './services/dongPhuService.js';
 import {
+  getThuTrieuCatalogSummary,
+  getThuTrieuHub,
+  getThuTrieuLeaderboard,
+  startWaveSurvival,
+  actWaveSurvival,
+  careLinhDanEgg,
+  startVanDu,
+  chooseVanDuStep,
+  startHoDao,
+  harvestHoDao,
+} from './services/thuTrieuService.js';
+import {
   getQuanliHub,
   performQuanliAction,
   getQuanliLogs,
@@ -4827,6 +4839,199 @@ app.post('/api/dongphu/reconcile', requireBackendApiKey, async (req, res) => {
     return res.status(500).json({ success: false, error: 'DONG_PHU_RECONCILE_FAILED', message: err.message });
   }
 });
+
+// =========================================================================
+// TỔ HỢP 4 MINIGAME LINH THÚ (/thutrieu — SuMi Ver 2.6)
+// =========================================================================
+app.get('/api/thutrieu/catalog', (_req, res) => {
+  try {
+    const result = getThuTrieuCatalogSummary();
+    return res.status(200).json(result);
+  } catch (err) {
+    console.error('[Server] /api/thutrieu/catalog error:', err);
+    return res.status(500).json({ success: false, error: 'THU_TRIEU_CATALOG_FAILED', message: err.message });
+  }
+});
+
+app.get('/api/thutrieu/hub/:userId', requireUpdateAck, async (req, res) => {
+  try {
+    const uid = getCleanParam(req.params.userId) || req.params.userId;
+    const result = await getThuTrieuHub(uid);
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('thutrieu_wave')} ĐÀI THÚ TRIỀU & DU NGOẠN LINH THÚ`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ MỞ ĐÀI THÚ TRIỀU`,
+      okColor: '#f59e0b',
+    });
+  } catch (err) {
+    console.error('[Server] /api/thutrieu/hub error:', err);
+    return res.status(500).json({ success: false, error: 'THU_TRIEU_HUB_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/thutrieu/hub', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id);
+    const result = await getThuTrieuHub(uid);
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('thutrieu_wave')} ĐÀI THÚ TRIỀU & DU NGOẠN LINH THÚ`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ MỞ ĐÀI THÚ TRIỀU`,
+      okColor: '#f59e0b',
+    });
+  } catch (err) {
+    console.error('[Server] /api/thutrieu/hub POST error:', err);
+    return res.status(500).json({ success: false, error: 'THU_TRIEU_HUB_FAILED', message: err.message });
+  }
+});
+
+app.get('/api/thutrieu/leaderboard', requireUpdateAck, async (req, res) => {
+  try {
+    const uid = getCleanParam(req.query?.userId, req.query?.user_id);
+    const result = await getThuTrieuLeaderboard(uid);
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('thutrieu_wave')} BẢNG XẾP HẠNG THÚ TRIỀU SINH TỒN`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ TẢI BẢNG XẾP HẠNG`,
+      okColor: '#f59e0b',
+    });
+  } catch (err) {
+    console.error('[Server] /api/thutrieu/leaderboard error:', err);
+    return res.status(500).json({ success: false, error: 'THU_TRIEU_LEADERBOARD_FAILED', message: err.message });
+  }
+});
+
+app.get('/api/thutrieu/leaderboard/:userId', requireUpdateAck, async (req, res) => {
+  try {
+    const uid = getCleanParam(req.params.userId) || req.params.userId;
+    const result = await getThuTrieuLeaderboard(uid);
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('thutrieu_wave')} BẢNG XẾP HẠNG THÚ TRIỀU SINH TỒN`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ TẢI BẢNG XẾP HẠNG`,
+      okColor: '#f59e0b',
+    });
+  } catch (err) {
+    console.error('[Server] /api/thutrieu/leaderboard/:userId error:', err);
+    return res.status(500).json({ success: false, error: 'THU_TRIEU_LEADERBOARD_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/thutrieu/wave/start', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id);
+    const result = await startWaveSurvival(uid);
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('thutrieu_wave')} THÚ TRIỀU SINH TỒN — KHAI CHIẾN`,
+      err: `${uiEm('ui_warn')} CHƯA THỂ KHAI CHIẾN THÚ TRIỀU`,
+      okColor: '#f59e0b',
+    });
+  } catch (err) {
+    console.error('[Server] /api/thutrieu/wave/start error:', err);
+    return res.status(500).json({ success: false, error: 'THU_TRIEU_WAVE_START_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/thutrieu/wave/act', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id);
+    const action = getCleanParam(b.action, b.card) ?? getCleanParam(b.choice, b.hanh_dong);
+    const result = await actWaveSurvival(uid, action);
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('thutrieu_wave')} THÚ TRIỀU SINH TỒN`,
+      err: `${uiEm('ui_warn')} THAO TÁC THÚ TRIỀU CHƯA THÀNH CÔNG`,
+      okColor: '#10b981',
+    });
+  } catch (err) {
+    console.error('[Server] /api/thutrieu/wave/act error:', err);
+    return res.status(500).json({ success: false, error: 'THU_TRIEU_WAVE_ACT_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/thutrieu/egg/care', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id);
+    const careAction = getCleanParam(b.careAction, b.care_action) ?? getCleanParam(b.action, b.hanh_dong) ?? 'qi';
+    const result = await careLinhDanEgg(uid, careAction);
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('thutrieu_egg')} ẤP LINH ĐẢN & DƯỠNG ẤU THÚ`,
+      err: `${uiEm('ui_warn')} CHƯA THỂ CHĂM SÓC LINH ĐẢN`,
+      okColor: '#10b981',
+    });
+  } catch (err) {
+    console.error('[Server] /api/thutrieu/egg/care error:', err);
+    return res.status(500).json({ success: false, error: 'THU_TRIEU_EGG_CARE_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/thutrieu/vandu/start', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id);
+    const result = await startVanDu(uid);
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('thutrieu_vandu')} VÂN DU TẦM BẢO — KHỞI HÀNH`,
+      err: `${uiEm('ui_warn')} CHƯA THỂ KHỞI HÀNH VÂN DU`,
+      okColor: '#38bdf8',
+    });
+  } catch (err) {
+    console.error('[Server] /api/thutrieu/vandu/start error:', err);
+    return res.status(500).json({ success: false, error: 'THU_TRIEU_VANDU_START_FAILED', message: err.message });
+  }
+});
+
+const handleVanDuChooseRoute = async (req, res) => {
+  try {
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id);
+    const choiceKey = getCleanParam(b.choiceKey, b.choice_key) ?? getCleanParam(b.choice, b.lua_chon);
+    const result = await chooseVanDuStep(uid, choiceKey);
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('thutrieu_vandu')} VÂN DU TẦM BẢO`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ CHỌN HƯỚNG VÂN DU`,
+      okColor: '#10b981',
+    });
+  } catch (err) {
+    console.error('[Server] /api/thutrieu/vandu/choose error:', err);
+    return res.status(500).json({ success: false, error: 'THU_TRIEU_VANDU_CHOOSE_FAILED', message: err.message });
+  }
+};
+app.post('/api/thutrieu/vandu/choose', requireBackendApiKey, requireUpdateAck, handleVanDuChooseRoute);
+app.post('/api/thutrieu/vandu/step', requireBackendApiKey, requireUpdateAck, handleVanDuChooseRoute);
+
+app.post('/api/thutrieu/hodao/start', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id);
+    const result = await startHoDao(uid);
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('thutrieu_hodao')} KHỞI ĐỘNG HỘ ĐẠO TRẤN MẠCH`,
+      err: `${uiEm('ui_warn')} CHƯA THỂ TRẤN MẠCH HỘ ĐẠO`,
+      okColor: '#10b981',
+    });
+  } catch (err) {
+    console.error('[Server] /api/thutrieu/hodao/start error:', err);
+    return res.status(500).json({ success: false, error: 'THU_TRIEU_HODAO_START_FAILED', message: err.message });
+  }
+});
+
+const handleHoDaoHarvestRoute = async (req, res) => {
+  try {
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id);
+    const result = await harvestHoDao(uid);
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('thutrieu_hodao')} THU HOẠCH HỘ ĐẠO TRẤN MẠCH`,
+      err: `${uiEm('ui_warn')} CHƯA THỂ THU HOẠCH HỘ ĐẠO`,
+      okColor: '#10b981',
+    });
+  } catch (err) {
+    console.error('[Server] /api/thutrieu/hodao/harvest error:', err);
+    return res.status(500).json({ success: false, error: 'THU_TRIEU_HODAO_HARVEST_FAILED', message: err.message });
+  }
+};
+app.post('/api/thutrieu/hodao/harvest', requireBackendApiKey, requireUpdateAck, handleHoDaoHarvestRoute);
+app.post('/api/thutrieu/hodao/claim', requireBackendApiKey, requireUpdateAck, handleHoDaoHarvestRoute);
 
 // ==================== DUNG LUYỆN ĐỘC NHẤT (/tienhoa Tab 5 — Ver 2.2) ====================
 let _uniqueForgeServiceMod = null;

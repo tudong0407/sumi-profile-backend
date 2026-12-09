@@ -64,6 +64,7 @@ import { getConvertibleSourceRoles, formatDurationDaysHours } from './roleConver
 import { invalidateUniqueItemCard } from './staticAssetCacheService.js';
 import { getEffectiveLuckAndFortune, formatLuckSummaryLines } from './luckAndFortuneService.js';
 import { getUserBusyExplorationAssets } from './explorerService.js';
+import { getLockedThuTrieuPetId } from './thuTrieuService.js';
 import { dismantleDomainEntity } from './domainService.js';
 import { trackQuestActivity } from './questService.js';
 import { computeRoleBuffTotalsFromList } from './profileService.js';
@@ -2798,9 +2799,10 @@ async function dismantleTargetCore(userId, payload = {}) {
     }
 
     if (category === 'pet' || category === '') {
-      const [{ data: userPets }, { data: userSigCheckItems }] = await Promise.all([
+      const [{ data: userPets }, { data: userSigCheckItems }, lockedThuTrieuPetId] = await Promise.all([
         supabase.from('user_pets').select('*').eq('user_id', cleanId),
         supabase.from('user_pet_items').select('item_id').eq('user_id', cleanId),
+        getLockedThuTrieuPetId(cleanId, { supabase }),
       ]);
 
       const allUserPets = userPets || [];
@@ -2869,8 +2871,9 @@ async function dismantleTargetCore(userId, payload = {}) {
           const qty = Math.max(1, Number(p.quantity) || 1);
           const staffCheck = await assertPetNotStaffBeforeDismantle(cleanId, p.pet_id).catch(() => ({ blocked: false }));
           const isPetBusyExp = Boolean(busyExp?.isExploring && busyExp.busyPetId != null && String(p.pet_id) === String(busyExp.busyPetId));
+          const isPetBusyThuTrieu = Boolean(lockedThuTrieuPetId !== null && String(p.pet_id) === String(lockedThuTrieuPetId));
           const isTowerPet = towerPetIds.has(String(p.pet_id));
-          const isBaseProtected = Boolean(p.is_active || p.status === 'exploring' || isPetBusyExp || p.status === 'injured' || p.pet_type === 'hoa_thach_nham_nham' || p.pet_type === 'cuu_vi_hong_ho' || staffCheck.blocked || isTowerPet);
+          const isBaseProtected = Boolean(p.is_active || p.status === 'exploring' || isPetBusyExp || isPetBusyThuTrieu || p.status === 'injured' || p.pet_type === 'hoa_thach_nham_nham' || p.pet_type === 'cuu_vi_hong_ho' || staffCheck.blocked || isTowerPet);
           if (isAllDup || isBaseProtected || remainingPetRows <= 1) {
             const extraCopies = Math.max(0, qty - 1);
             if (extraCopies > 0) {
@@ -2886,6 +2889,20 @@ async function dismantleTargetCore(userId, payload = {}) {
 
         const allOps = [...deleteEntries, ...reduceEntries];
         if (allOps.length === 0) {
+          if (
+            lockedThuTrieuPetId !== null
+            && matchedPets.some((p) => String(p.pet_id) === String(lockedThuTrieuPetId) && Math.max(1, Number(p.quantity) || 1) <= 1)
+          ) {
+            return {
+              success: false,
+              status: 400,
+              error: 'PET_BUSY_THUTRIEU',
+              remove_role_id: '',
+              remove_role_csv: '',
+              skipped_equipped_count: skippedProtectedCount,
+              message: `${em('thutrieu_wave', uiEm('ui_lock'))} Không thể phân rã Linh Thú đang khóa trong phiên \`/thutrieu\`!`,
+            };
+          }
           return {
             success: false,
             status: 400,
@@ -3004,6 +3021,7 @@ async function dismantleTargetCore(userId, payload = {}) {
         }
         const qty = Math.max(1, Number(matchedPet.quantity) || 1);
         const isPetBusyExp = Boolean(busyExp?.isExploring && busyExp.busyPetId != null && String(matchedPet.pet_id) === String(busyExp.busyPetId));
+        const isPetBusyThuTrieu = Boolean(lockedThuTrieuPetId !== null && String(matchedPet.pet_id) === String(lockedThuTrieuPetId));
         const staffCheck = await assertPetNotStaffBeforeDismantle(cleanId, matchedPet.pet_id).catch(() => ({ blocked: false }));
         const isTowerPet = towerPetIds.has(String(matchedPet.pet_id));
         const isBaseProtected = Boolean(
@@ -3012,6 +3030,7 @@ async function dismantleTargetCore(userId, payload = {}) {
           || matchedPet.is_active
           || matchedPet.status === 'exploring'
           || isPetBusyExp
+          || isPetBusyThuTrieu
           || matchedPet.status === 'injured'
           || staffCheck.blocked
           || isTowerPet
@@ -3021,6 +3040,9 @@ async function dismantleTargetCore(userId, payload = {}) {
         if (qty <= 1) {
           if (matchedPet.status === 'exploring' || isPetBusyExp) {
             return { success: false, status: 400, error: 'PET_BUSY_EXPLORING', remove_role_id: '', remove_role_csv: '', message: `${uiEm('ui_compass_dir')} Không thể phân rã **${matchedPet.pet_name}** khi đang đi Khám Phá Bản Đồ (\`/explorer\`)!` };
+          }
+          if (isPetBusyThuTrieu) {
+            return { success: false, status: 400, error: 'PET_BUSY_THUTRIEU', remove_role_id: '', remove_role_csv: '', message: `${em('thutrieu_wave', uiEm('ui_lock'))} Không thể phân rã **${matchedPet.pet_name}** khi đang tham gia phiên \`/thutrieu\`!` };
           }
           if (matchedPet.status === 'injured') {
             return { success: false, status: 400, error: 'PET_INJURED', remove_role_id: '', remove_role_csv: '', message: `${uiEm('ui_heal_band')} Không thể phân rã **${matchedPet.pet_name}** khi đang Trọng Thương!` };
