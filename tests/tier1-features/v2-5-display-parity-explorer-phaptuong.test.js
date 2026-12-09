@@ -33,9 +33,11 @@ import { simulateBattle } from '../../src/services/battleEngine/battleService.js
 import { simulateTeamBattle } from '../../src/services/battleEngine/teamBattleService.js';
 import {
   __resetPhapTuongTestStore,
+  __getPhapTuongTestState,
   getPhapTuongHub,
   awakenPhapTuong,
   upgradePhapTuong,
+  promotePhapTuongTier,
   ascendThaiSoPhapTuong,
 } from '../../src/services/phapTuongService.js';
 import {
@@ -711,4 +713,215 @@ test('9. Hư Vô Elf SPD-conversion hooks: spdToAtkPct (<=0.65 cap), spdLeadDodg
     false,
     '3v3 must NOT fire Nhị Đoạn Thời Không Trảm when Hư Vô is slower than enemy',
   );
+});
+
+test('10. Hướng 1 — Pháp Tướng retains invested tier on Pet evolution (Hub == Combat parity) + Thăng Bậc Pháp Tướng delta promotion (0 bypass, telescopic)', async () => {
+  // 10a. Exact cumulative & delta promotion math verification
+  const ctToHnMax = cat.getPhapTuongTierPromotionCost('evolved_supreme', 'hon_nguyen', {
+    upgradeLevel: 10,
+    isThaiSo: true,
+    thaiSoLevel: 10,
+  });
+  assert.ok(ctToHnMax);
+  assert.equal(ctToHnMax.linh_nguyen_id, 'linh_nguyen_hon_nguyen');
+  assert.equal(ctToHnMax.linh_nguyen_qty, 74, 'Hồn Nguyên promotion at 400% MAX must require full 74 locked Linh Nguyên Hồn Nguyên');
+  assert.equal(ctToHnMax.lt_cost, 978800, 'Chân Thần -> Hồn Nguyên LT delta at 400% MAX must be 2,447,000 - 1,468,200 = 978,800');
+  assert.equal(ctToHnMax.tt_cost, 198, 'Chân Thần -> Hồn Nguyên TT delta at 400% MAX must be 654 - 456 = 198');
+  assert.equal(ctToHnMax.fodder_count, 0, 'Promotion must never re-sacrifice fodder pets');
+  assert.deepEqual(
+    ctToHnMax.stones.map((s) => `${s.item_id}:${s.qty}`),
+    ['evo_crystal:4', 'hon_nguyen_dao_tinh:2'],
+    'Chân Thần -> Hồn Nguyên stone delta at Thái Sơ must be 4 evo_crystal + 2 hon_nguyen_dao_tinh',
+  );
+
+  // Craftable promotion (unique_supreme -> evolved_supreme at 400% MAX) credits exact 5:1 synthesis equivalence
+  const uqToCtMax = cat.getPhapTuongTierPromotionCost('unique_supreme', 'evolved_supreme', {
+    upgradeLevel: 10,
+    isThaiSo: true,
+    thaiSoLevel: 10,
+  });
+  assert.ok(uqToCtMax);
+  assert.equal(uqToCtMax.linh_nguyen_id, 'linh_nguyen_chan_than');
+  assert.equal(uqToCtMax.linh_nguyen_qty, 60, 'ceil(74 * 0.8) = 60 Linh Nguyên Chân Thần');
+  assert.equal(uqToCtMax.lt_cost, 611750);
+  assert.equal(uqToCtMax.tt_cost, 169);
+  assert.deepEqual(uqToCtMax.stones.map((s) => `${s.item_id}:${s.qty}`), ['evo_crystal:3']);
+
+  // Already synced tier returns null
+  assert.equal(cat.getPhapTuongTierPromotionCost('hon_nguyen', 'hon_nguyen', { isThaiSo: true, thaiSoLevel: 10 }), null);
+
+  // 10b. Live Hub == Combat parity after Chân Thần 400% MAX pet evolves to Hồn Nguyên + Promotion via [Cường Hóa +10%]
+  const uid = 'u_pt_h1_max';
+  __resetPhapTuongTestStore({
+    [uid]: {
+      linh_thach: 2_000_000,
+      red_gold_crystals: 500,
+      inventory: {
+        linh_nguyen_chan_than: 100,
+        linh_nguyen_hon_nguyen: 0,
+        evo_crystal: 10,
+        hon_nguyen_dao_tinh: 5,
+      },
+      pets: [
+        {
+          pet_id: 4346,
+          pet_type: 'thai_am_ngoc_tho_tien',
+          pet_name: 'Thái Âm Ngọc Thố Tiên (Hồn Nguyên)',
+          element: 'Thủy',
+          rarity_key: 'hon_nguyen',
+          is_evolved: true,
+          is_hon_nguyen: true,
+          is_active: true,
+        },
+      ],
+      phapTuong: {
+        4346: {
+          pet_id: 4346,
+          pet_type: 'thai_am_ngoc_tho_tien',
+          element: 'Thủy',
+          tier_key: 'evolved_supreme',
+          branch_key: 'b1',
+          branch_locked: true,
+          power_pct: 400,
+          upgrade_level: 10,
+          is_thai_so: true,
+          thai_so_level: 10,
+        },
+      },
+    },
+  });
+
+  try {
+    // Hub MUST show invested Chân Thần multiplier (×2.45), NOT free ×3.00, AND display Thăng Bậc Pháp Tướng line!
+    const hubBefore = await getPhapTuongHub(uid);
+    assert.equal(hubBefore.success, true);
+    assert.equal(UNICODE_PICTO_RE.test(hubBefore.message), false, 'Hub must contain 0 Unicode emojis');
+    const summaryBefore = hubBefore.pets.find((p) => p.pet_id === 4346);
+    assert.equal(summaryBefore.tier_key, 'evolved_supreme');
+    assert.equal(summaryBefore.pet_live_tier_key, 'hon_nguyen');
+    assert.equal(summaryBefore.can_promote_tier, true);
+    assert.equal(summaryBefore.effects.tierMult, 2.45, 'Hub must compute effects at invested Chân Thần ×2.45 before promotion');
+    assert.ok(hubBefore.message.includes('×2.45'), 'Hub message must display active ×2.45 tier multiplier');
+    assert.ok(hubBefore.message.includes('Thăng Bậc Pháp Tướng (×2.45 → ×3)'), 'Hub message must display Thăng Bậc Pháp Tướng cost hint');
+
+    // Combat compiler MUST match Hub 1:1 (×2.45 before promotion)
+    const stBefore = __getPhapTuongTestState(uid);
+    const compiledBefore = await compileCombatant({
+      user_id: uid,
+      level: 100,
+      pet: { ...stBefore.pets[0], level: 100, star: 10, phap_tuong: stBefore.phapTuong['4346'] },
+    }, 'attacker');
+    assert.equal(compiledBefore.phapTuongEffects.tierMult, 2.45, 'Combat must use invested Chân Thần ×2.45 before promotion');
+
+    // Attempting [Cường Hóa +10%] at 400% MAX with 0 Linh Nguyên Hồn Nguyên MUST fail with INSUFFICIENT_LINH_NGUYEN (0 bypass!)
+    const failNoLn = await upgradePhapTuong(uid, { petId: '#4346' });
+    assert.equal(failNoLn.success, false);
+    assert.equal(failNoLn.error, 'INSUFFICIENT_LINH_NGUYEN');
+
+    // Now seed exact 74 Linh Nguyên Hồn Nguyên and click [Cường Hóa +10%] with `#4346` -> auto-promotes!
+    __resetPhapTuongTestStore({
+      [uid]: {
+        linh_thach: 2_000_000,
+        red_gold_crystals: 500,
+        inventory: {
+          linh_nguyen_hon_nguyen: 74,
+          evo_crystal: 10,
+          hon_nguyen_dao_tinh: 5,
+        },
+        pets: stBefore.pets,
+        phapTuong: stBefore.phapTuong,
+      },
+    });
+    const promoRes = await upgradePhapTuong(uid, { petId: '#4346' });
+    assert.equal(promoRes.success, true, `Auto-promote at 400% MAX failed: ${promoRes.message}`);
+    assert.equal(promoRes.promoted, true);
+    assert.equal(promoRes.from_tier_key, 'evolved_supreme');
+    assert.equal(promoRes.to_tier_key, 'hon_nguyen');
+    assert.equal(promoRes.phap_tuong.tier_key, 'hon_nguyen');
+    assert.equal(promoRes.phap_tuong.power_pct, 400);
+    assert.equal(promoRes.effects.tierMult, 3.0);
+    assert.equal(UNICODE_PICTO_RE.test(promoRes.message), false);
+
+    const stAfter = __getPhapTuongTestState(uid);
+    assert.equal(stAfter.inventory.linh_nguyen_hon_nguyen, 0);
+    assert.equal(stAfter.inventory.evo_crystal, 6);
+    assert.equal(stAfter.inventory.hon_nguyen_dao_tinh, 3);
+    assert.equal(stAfter.user.linh_thach, 2_000_000 - 978800);
+    assert.equal(stAfter.user.red_gold_crystals, 500 - 198);
+
+    // Hub & Combat now both show ×3.00 and no further promotion needed
+    const hubAfter = await getPhapTuongHub(uid);
+    const summaryAfter = hubAfter.pets.find((p) => p.pet_id === 4346);
+    assert.equal(summaryAfter.tier_key, 'hon_nguyen');
+    assert.equal(summaryAfter.can_promote_tier, false);
+    assert.equal(summaryAfter.effects.tierMult, 3.0);
+    const compiledAfter = await compileCombatant({
+      user_id: uid,
+      level: 100,
+      pet: { ...stAfter.pets[0], level: 100, star: 10, phap_tuong: stAfter.phapTuong['4346'] },
+    }, 'attacker');
+    assert.equal(compiledAfter.phapTuongEffects.tierMult, 3.0);
+
+    // Subsequent click at 400% MAX Hồn Nguyên returns THAI_SO_MAX_LEVEL
+    const maxAgain = await upgradePhapTuong(uid, { petId: '#4346' });
+    assert.equal(maxAgain.success, false);
+    assert.equal(maxAgain.error, 'THAI_SO_MAX_LEVEL');
+
+    // 10c. Mid-level telescopic promotion: `bac #500` promotes Lv.4 (140%) Chân Thần -> Hồn Nguyên, then Lv.5 uses Hồn Nguyên cost
+    const uidMid = 'u_pt_h1_mid';
+    __resetPhapTuongTestStore({
+      [uidMid]: {
+        linh_thach: 5_000_000,
+        red_gold_crystals: 1000,
+        inventory: {
+          linh_nguyen_chan_than: 50,
+          linh_nguyen_hon_nguyen: 100,
+          evo_crystal: 20,
+          hon_nguyen_dao_tinh: 5,
+        },
+        pets: [
+          {
+            pet_id: 500,
+            pet_type: 'bach_de_kiem_ho_quan',
+            pet_name: 'Bạch Đế Kiếm Hồ Quân',
+            element: 'Kim',
+            rarity_key: 'hon_nguyen',
+            is_evolved: true,
+            is_hon_nguyen: true,
+            is_active: true,
+          },
+        ],
+        phapTuong: {
+          500: {
+            pet_id: 500,
+            pet_type: 'bach_de_kiem_ho_quan',
+            element: 'Kim',
+            tier_key: 'evolved_supreme',
+            branch_key: 'b1',
+            branch_locked: true,
+            power_pct: 140,
+            upgrade_level: 4,
+            is_thai_so: false,
+            thai_so_level: 0,
+          },
+        },
+      },
+    });
+    const midPromo = await upgradePhapTuong(uidMid, { petId: 'bac #500' });
+    assert.equal(midPromo.success, true, `Mid-level bac #500 failed: ${midPromo.message}`);
+    assert.equal(midPromo.promoted, true);
+    assert.equal(midPromo.phap_tuong.tier_key, 'hon_nguyen');
+    assert.equal(midPromo.phap_tuong.upgrade_level, 4);
+    assert.equal(midPromo.phap_tuong.power_pct, 140);
+    // Expected LN at Lv.4: 1 (awaken) + 1+1+1+2 = 6 LN Hồn Nguyên; stones = 0 (not yet Thái Sơ)
+    assert.equal(midPromo.cost.linh_nguyen_qty, 6);
+    assert.equal(midPromo.cost.stones.length, 0);
+
+    // Direct promotePhapTuongTier when already synced returns PHAP_TUONG_TIER_ALREADY_SYNCED
+    const already = await promotePhapTuongTier(uidMid, { petId: 500 });
+    assert.equal(already.success, false);
+    assert.equal(already.error, 'PHAP_TUONG_TIER_ALREADY_SYNCED');
+  } finally {
+    __resetPhapTuongTestStore(null);
+  }
 });

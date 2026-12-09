@@ -1647,6 +1647,7 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash, counts = {}) {
       <div class="roles-v25-rules-bar" role="note" aria-label="Quy tắc Pháp Tướng & Thái Sơ Ver 2.5">
         <span><strong>Pháp Tướng (100% → 200%):</strong> Chọn khóa 1 trong 3 nhánh Hệ (<code>b1 / b2 / b3</code>), nâng 10 bậc (+10%/bậc) bằng Linh Nguyên từ Ví Bé <code>/quanli</code>.</span>
         <span><strong>Thái Sơ Pháp Tướng (300% → 400% MAX):</strong> Chạm 200% thăng hoa hợp nhất cả <strong>3/3 nhánh</strong> cùng lúc; cường hóa thêm 10 bậc lên <strong>400% MAX</strong>.</span>
+        <span><strong>Thăng Bậc Khi Tiến Hóa Pet:</strong> Pet lên Chân Thần / Hồn Nguyên giữ nguyên 100% nhánh &amp; <code>%</code> theo bậc cũ (<code>×2.00 / ×2.45</code>); dùng <strong>Thăng Bậc Pháp Tướng</strong> (bù chênh lệch Linh Nguyên bậc mới + LT/TT/Đạo Tinh, 0 tốn lại Pet phôi) để nâng hệ số lên <code>×2.45 / ×3.00</code>.</span>
       </div>
       <div class="filter-bar">
         <div class="search-wrap">

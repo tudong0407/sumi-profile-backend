@@ -25,6 +25,7 @@ import {
   THAI_SO_MAX_POWER_PCT,
   PHAP_TUONG_STEP_POWER_PCT,
   PHAP_TUONG_TIER_MULTIPLIER,
+  getPhapTuongTierRank,
   LINH_NGUYEN_SYNTHESIS_RATIOS,
   LINH_NGUYEN_TIERS,
   LINH_NGUYEN_BY_ID,
@@ -36,6 +37,7 @@ import {
   getPhapTuongIconMeta,
   getPhapTuongUpgradeCost,
   getThaiSoAscensionCost,
+  getPhapTuongTierPromotionCost,
   computePhapTuongEffects,
 } from '../data/catalog.js';
 import { em, uiEm, petEmoji, elementEmoji, phapTuongEmoji, linhNguyenEmoji } from '../config/emojiHelper.js';
@@ -710,19 +712,30 @@ export async function getPhapTuongHub(userId) {
 
   const petSummaries = bundle.pets.map((p) => {
     const pt = bundle.phapTuongMap.get(String(p.pet_id)) || null;
-    const tierKey = resolvePetLinhNguyenTierKey(p);
+    const petLiveTierKey = resolvePetLinhNguyenTierKey(p);
+    const ptActiveTierKey = pt ? String(pt.tier_key || petLiveTierKey).trim().toLowerCase() : petLiveTierKey;
     const catPet = PET_BY_TYPE[p.pet_type];
     const element = p.element || catPet?.element || 'Hỗn Độn';
-    const effects = pt ? computePhapTuongEffects({ ...pt, element, tier_key: tierKey }) : null;
+    const effects = pt ? computePhapTuongEffects({ ...pt, element, tier_key: ptActiveTierKey }) : null;
     const iconMeta = pt
-      ? getPhapTuongIconMeta({ element, tierKey, branchKey: pt.branch_key, isThaiSo: pt.is_thai_so })
+      ? getPhapTuongIconMeta({ element, tierKey: ptActiveTierKey, branchKey: pt.branch_key, isThaiSo: pt.is_thai_so })
+      : null;
+    const promotionCost = pt
+      ? getPhapTuongTierPromotionCost(ptActiveTierKey, petLiveTierKey, {
+          upgradeLevel: Number(pt.upgrade_level || 0),
+          isThaiSo: Boolean(pt.is_thai_so),
+          thaiSoLevel: Number(pt.thai_so_level || 0),
+        })
       : null;
     return {
       pet_id: p.pet_id,
       pet_type: p.pet_type,
       pet_name: p.pet_name || catPet?.pet_name || p.pet_type,
       element,
-      tier_key: tierKey,
+      tier_key: ptActiveTierKey,
+      pet_live_tier_key: petLiveTierKey,
+      can_promote_tier: Boolean(promotionCost),
+      promotion_cost: promotionCost,
       is_active: Boolean(p.is_active),
       is_evolved: Boolean(p.is_evolved),
       is_hon_nguyen: Boolean(p.is_hon_nguyen || p.hon_nguyen_at),
@@ -770,8 +783,9 @@ export async function getPhapTuongHub(userId) {
         : `**${focusPet.icon_meta?.name_vi || `Pháp Tướng • ${focusPet.element}`}** *(Nhánh \`${focusPet.branch_key}\` — khóa nhánh)*`;
 
       lines.push(`\u00A0\u00A0↳ ${ptIcon} **Sở hữu:** ${stageLabel}`);
+      const activeTierShort = LINH_NGUYEN_SHORT_LABEL[focusPet.tier_key] || fLnMeta.rarity;
       lines.push(
-        `\u00A0\u00A0↳ **Cấp bậc:** ${focusPet.is_thai_so ? 'Thái Sơ' : 'Thức Tỉnh'} **Lv.${curStep}/10** • Hiệu lực **${isMaxed ? '400% MAX' : `${focusPet.power_pct}% / ${maxPower}%`}** *(×${focusPet.effects?.tierMult ?? 1} • Đã thức tỉnh: ${awakenedList.length}/${petSummaries.length} Pet)*`,
+        `\u00A0\u00A0↳ **Cấp bậc:** ${focusPet.is_thai_so ? 'Thái Sơ' : 'Thức Tỉnh'} **Lv.${curStep}/10** • Hiệu lực **${isMaxed ? '400% MAX' : `${focusPet.power_pct}% / ${maxPower}%`}** *(Bậc ${activeTierShort} ×${focusPet.effects?.tierMult ?? 1} • Đã thức tỉnh: ${awakenedList.length}/${petSummaries.length} Pet)*`,
       );
 
       for (const br of (focusPet.effects?.activeBranches || [])) {
@@ -780,6 +794,23 @@ export async function getPhapTuongHub(userId) {
           : '';
         lines.push(
           `\u00A0\u00A0↳ **${br.branch_key.toUpperCase()} « ${br.name_vi} » (+${fmtScalePct(br.effective_scale_pct)}%${secRate}):** ${compactBranchDescVi(br.desc_vi)}`,
+        );
+      }
+
+      if (focusPet.can_promote_tier && focusPet.promotion_cost) {
+        const pCost = focusPet.promotion_cost;
+        const pLnIcon = linhNguyenEmoji(pCost.linh_nguyen_id);
+        const pLnHave = Number(bundle.inventory[pCost.linh_nguyen_id] || 0);
+        const pLtTxt = pCost.lt_cost > 0 ? ` + **${pCost.lt_cost.toLocaleString('vi-VN')} LT**` : '';
+        const pStonesTxt = pCost.stones.length
+          ? ` + ${pCost.stones.map((s) => `**${s.qty}×** ${s.label}`).join(' + ')}`
+          : '';
+        const pTtTxt = pCost.tt_cost > 0 ? ` + **${pCost.tt_cost} TT**` : '';
+        const pHint = isMaxed
+          ? `*(bấm **[Cường Hóa +10%]** nhập \`#${focusPet.pet_id}\`)*`
+          : `*(nhập \`bac #${focusPet.pet_id}\` ở **[Cường Hóa +10%]**)*`;
+        lines.push(
+          `\u00A0\u00A0↳ **Thăng Bậc Pháp Tướng (×${pCost.from_mult} → ×${pCost.to_mult}):** Cần **${pCost.linh_nguyen_qty}×** ${pLnIcon} *(có \`${pLnHave}\`)*${pLtTxt}${pStonesTxt}${pTtTxt} ${pHint}`,
         );
       }
 
@@ -1182,6 +1213,217 @@ export async function awakenPhapTuong(userId, payload = {}) {
   });
 }
 
+function parsePromoteIntentFromPetInput(rawPetId, explicitFlag = false) {
+  const raw = String(rawPetId ?? '').trim();
+  const prefixRe = /^(?:thang[ _-]*bac|thăng[ _-]*bậc|nang[ _-]*bac|nâng[ _-]*bậc|promote|bac|bậc)(?:\s+|$)/i;
+  const suffixRe = /\s+(?:thang[ _-]*bac|thăng[ _-]*bậc|nang[ _-]*bac|nâng[ _-]*bậc|promote|bac|bậc)$/i;
+  let wantsPromote = Boolean(explicitFlag);
+  let cleanPetQuery = raw;
+  if (prefixRe.test(cleanPetQuery)) {
+    wantsPromote = true;
+    cleanPetQuery = cleanPetQuery.replace(prefixRe, '').trim();
+  } else if (suffixRe.test(cleanPetQuery)) {
+    wantsPromote = true;
+    cleanPetQuery = cleanPetQuery.replace(suffixRe, '').trim();
+  }
+  return { wantsPromote, cleanPetQuery };
+}
+
+async function executePromotePhapTuongTierInBundle(cleanId, bundle, pet) {
+  const existing = bundle.phapTuongMap.get(String(pet.pet_id));
+  if (!existing) {
+    return { success: false, status: 400, error: 'PHAP_TUONG_NOT_AWAKENED', message: 'Linh Thú chưa thức tỉnh Pháp Tướng!' };
+  }
+
+  const fromTierKey = String(existing.tier_key || 'common').trim().toLowerCase();
+  const toTierKey = resolvePetLinhNguyenTierKey(pet);
+  const cost = getPhapTuongTierPromotionCost(fromTierKey, toTierKey, {
+    upgradeLevel: Number(existing.upgrade_level || 0),
+    isThaiSo: Boolean(existing.is_thai_so),
+    thaiSoLevel: Number(existing.thai_so_level || 0),
+  });
+  if (!cost) {
+    return {
+      success: false,
+      status: 400,
+      error: 'PHAP_TUONG_TIER_ALREADY_SYNCED',
+      current_tier_key: fromTierKey,
+      pet_live_tier_key: toTierKey,
+      message: `Pháp Tướng của **${pet.pet_name || pet.pet_type}** đã đạt đúng bậc cao nhất hiện tại (**×${PHAP_TUONG_TIER_MULTIPLIER[fromTierKey] ?? 1}**).`,
+    };
+  }
+
+  const curLn = Number(bundle.inventory[cost.linh_nguyen_id] || 0);
+  if (curLn < cost.linh_nguyen_qty) {
+    return {
+      success: false,
+      status: 400,
+      error: 'INSUFFICIENT_LINH_NGUYEN',
+      cost,
+      message: `Thăng Bậc Pháp Tướng (**×${cost.from_mult} → ×${cost.to_mult}**) cần **${cost.linh_nguyen_qty}× ${cost.linh_nguyen_name}** (hiện có **${curLn}**).`,
+    };
+  }
+  for (const st of cost.stones) {
+    const curSt = Number(bundle.inventory[st.item_id] || 0);
+    if (curSt < st.qty) {
+      return {
+        success: false,
+        status: 400,
+        error: 'INSUFFICIENT_ASCENSION_STONES',
+        missing_item_id: st.item_id,
+        required: st.qty,
+        available: curSt,
+        cost,
+        message: `Thăng Bậc Pháp Tướng cần bù **${st.qty}× ${st.label}** (hiện có **${curSt}**).`,
+      };
+    }
+  }
+  const curLt = Number(bundle.user.linh_thach || 0);
+  if (cost.lt_cost > 0 && curLt < cost.lt_cost) {
+    return {
+      success: false,
+      status: 400,
+      error: 'INSUFFICIENT_LINH_THACH',
+      cost,
+      message: `Thăng Bậc Pháp Tướng cần bù **${cost.lt_cost.toLocaleString('vi-VN')} LT** (hiện có **${curLt.toLocaleString('vi-VN')} LT**).`,
+    };
+  }
+  const curTt = Number(bundle.user.red_gold_crystals || 0);
+  if (cost.tt_cost > 0 && curTt < cost.tt_cost) {
+    return {
+      success: false,
+      status: 400,
+      error: 'INSUFFICIENT_CRYSTALS',
+      cost,
+      message: `Thăng Bậc Pháp Tướng cần bù **${cost.tt_cost} TT** (hiện có **${curTt} TT**).`,
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  const updated = {
+    ...existing,
+    tier_key: cost.to_tier_key,
+    updated_at: nowIso,
+  };
+
+  if (bundle.isMem) {
+    bundle.mem.inventory[cost.linh_nguyen_id] = curLn - cost.linh_nguyen_qty;
+    for (const st of cost.stones) {
+      bundle.mem.inventory[st.item_id] = Number(bundle.mem.inventory[st.item_id] || 0) - st.qty;
+    }
+    bundle.mem.user.linh_thach = curLt - cost.lt_cost;
+    bundle.mem.user.spirit_stones = bundle.mem.user.linh_thach;
+    bundle.mem.user.red_gold_crystals = curTt - cost.tt_cost;
+    bundle.mem.phapTuong.set(String(pet.pet_id), updated);
+  } else {
+    const rollbacks = [];
+    try {
+      const lnRes = await adjustInventoryQtyAtomic(cleanId, cost.linh_nguyen_id, 'consumable', -cost.linh_nguyen_qty, null, { client: supabase });
+      if (!lnRes.ok) {
+        return { success: false, status: 400, error: 'INSUFFICIENT_LINH_NGUYEN', cost, message: 'Không đủ Linh Nguyên.' };
+      }
+      rollbacks.push(async () => {
+        await adjustInventoryQtyAtomic(cleanId, cost.linh_nguyen_id, 'consumable', cost.linh_nguyen_qty, null, { client: supabase });
+      });
+
+      for (const st of cost.stones) {
+        const stRes = await adjustInventoryQtyAtomic(cleanId, st.item_id, 'consumable', -st.qty, null, { client: supabase });
+        if (!stRes.ok) {
+          for (let i = rollbacks.length - 1; i >= 0; i -= 1) await rollbacks[i]().catch(() => {});
+          return { success: false, status: 400, error: 'INSUFFICIENT_ASCENSION_STONES', cost, message: `Không đủ ${st.label}.` };
+        }
+        rollbacks.push(async () => {
+          await adjustInventoryQtyAtomic(cleanId, st.item_id, 'consumable', st.qty, null, { client: supabase });
+        });
+      }
+
+      if (cost.lt_cost > 0) {
+        const ltRes = await adjustUserLinhThachAtomic(cleanId, -cost.lt_cost, { client: supabase });
+        if (!ltRes.ok) {
+          for (let i = rollbacks.length - 1; i >= 0; i -= 1) await rollbacks[i]().catch(() => {});
+          return { success: false, status: 400, error: 'INSUFFICIENT_LINH_THACH', cost, message: 'Không đủ Linh Thạch.' };
+        }
+        rollbacks.push(async () => {
+          await adjustUserLinhThachAtomic(cleanId, cost.lt_cost, { client: supabase });
+        });
+      }
+
+      if (cost.tt_cost > 0) {
+        const ttRes = await adjustUserRedGoldCrystalsAtomic(cleanId, -cost.tt_cost, { client: supabase });
+        if (!ttRes.ok) {
+          for (let i = rollbacks.length - 1; i >= 0; i -= 1) await rollbacks[i]().catch(() => {});
+          return { success: false, status: 400, error: 'INSUFFICIENT_CRYSTALS', cost, message: 'Không đủ Tinh Thạch Hồng Kim.' };
+        }
+        rollbacks.push(async () => {
+          await adjustUserRedGoldCrystalsAtomic(cleanId, cost.tt_cost, { client: supabase });
+        });
+      }
+
+      const { error: uErr } = await supabase
+        .from('user_pet_phap_tuong')
+        .update({
+          tier_key: updated.tier_key,
+          updated_at: updated.updated_at,
+        })
+        .eq('user_id', cleanId)
+        .eq('pet_id', Number(pet.pet_id));
+      if (uErr) throw new Error(`Promote Pháp Tướng tier failed: ${uErr.message}`);
+      invalidateInventoryCache(cleanId);
+    } catch (err) {
+      for (let i = rollbacks.length - 1; i >= 0; i -= 1) {
+        await rollbacks[i]().catch(() => {});
+      }
+      throw err;
+    }
+  }
+
+  const effects = computePhapTuongEffects(updated);
+  const iconMeta = getPhapTuongIconMeta({
+    element: updated.element,
+    tierKey: updated.tier_key,
+    branchKey: updated.branch_key,
+    isThaiSo: Boolean(updated.is_thai_so),
+  });
+  const fromLabel = LINH_NGUYEN_SHORT_LABEL[cost.from_tier_key] || cost.from_tier_key;
+  const toLabel = LINH_NGUYEN_SHORT_LABEL[cost.to_tier_key] || cost.to_tier_key;
+
+  return {
+    success: true,
+    promoted: true,
+    from_tier_key: cost.from_tier_key,
+    to_tier_key: cost.to_tier_key,
+    phap_tuong: updated,
+    icon_meta: iconMeta,
+    cost,
+    effects,
+    message: `${phapTuongEmoji(iconMeta?.emoji_key, updated.element)} Đã **Thăng Bậc Pháp Tướng** cho **${pet.pet_name || pet.pet_type}** từ **${fromLabel} (×${cost.from_mult})** lên **${toLabel} (×${cost.to_mult})** — giữ nguyên **${updated.power_pct}%** ${updated.is_thai_so ? '(Thái Sơ 3/3 nhánh)' : `(Nhánh ${String(updated.branch_key || '').toUpperCase()})`}!`,
+  };
+}
+
+export async function promotePhapTuongTier(userId, payload = {}) {
+  const cleanId = String(userId || '').trim();
+  if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'Thiếu userId hợp lệ.' };
+
+  return withGlobalUserLock(cleanId, async () => {
+    const bundle = await loadUserPhapTuongBundle(cleanId);
+    if (bundle?.dbUnavailable) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Cơ sở dữ liệu chưa sẵn sàng.' };
+    if (!bundle) return { success: false, status: 404, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ người chơi.' };
+
+    const { cleanPetQuery } = parsePromoteIntentFromPetInput(payload.petId ?? payload.pet_id, true);
+    const pet = resolveUserPetInput(bundle.pets, cleanPetQuery, { allowDefaultActive: true, phapTuongMap: bundle.phapTuongMap });
+    if (!pet) {
+      return {
+        success: false,
+        status: 404,
+        error: 'PET_NOT_FOUND',
+        message: `${uiEm('ui_warn')} Không tìm thấy Linh Thú khớp \`${cleanPetQuery}\`.\n• **Các Linh Thú bạn đang sở hữu** *(có thể nhập \`#ID\`, \`pet_type\` hoặc tên)*:\n${formatUserPetHintList(bundle.pets, bundle.phapTuongMap)}`,
+      };
+    }
+
+    return executePromotePhapTuongTierInBundle(cleanId, bundle, pet);
+  });
+}
+
 export async function upgradePhapTuong(userId, payload = {}) {
   const cleanId = String(userId || '').trim();
   if (!cleanId) return { success: false, status: 400, error: 'INVALID_USER_ID', message: 'Thiếu userId hợp lệ.' };
@@ -1191,14 +1433,17 @@ export async function upgradePhapTuong(userId, payload = {}) {
     if (bundle?.dbUnavailable) return { success: false, status: 503, error: 'DB_UNAVAILABLE', message: 'Cơ sở dữ liệu chưa sẵn sàng.' };
     if (!bundle) return { success: false, status: 404, error: 'USER_NOT_FOUND', message: 'Không tìm thấy hồ sơ người chơi.' };
 
-    const petId = payload.petId ?? payload.pet_id;
-    const pet = resolveUserPetInput(bundle.pets, petId, { allowDefaultActive: true, phapTuongMap: bundle.phapTuongMap });
+    const { wantsPromote, cleanPetQuery } = parsePromoteIntentFromPetInput(
+      payload.petId ?? payload.pet_id,
+      Boolean(payload.promoteTier || payload.promote_tier),
+    );
+    const pet = resolveUserPetInput(bundle.pets, cleanPetQuery, { allowDefaultActive: true, phapTuongMap: bundle.phapTuongMap });
     if (!pet) {
       return {
         success: false,
         status: 404,
         error: 'PET_NOT_FOUND',
-        message: `${uiEm('ui_warn')} Không tìm thấy Linh Thú khớp \`${String(petId || '').trim()}\`.\n• **Các Linh Thú bạn đang sở hữu** *(có thể nhập \`#ID\`, \`pet_type\` hoặc tên)*:\n${formatUserPetHintList(bundle.pets, bundle.phapTuongMap)}`,
+        message: `${uiEm('ui_warn')} Không tìm thấy Linh Thú khớp \`${cleanPetQuery}\`.\n• **Các Linh Thú bạn đang sở hữu** *(có thể nhập \`#ID\`, \`pet_type\` hoặc tên)*:\n${formatUserPetHintList(bundle.pets, bundle.phapTuongMap)}`,
       };
     }
 
@@ -1207,22 +1452,35 @@ export async function upgradePhapTuong(userId, payload = {}) {
       return { success: false, status: 400, error: 'PHAP_TUONG_NOT_AWAKENED', message: 'Linh Thú chưa thức tỉnh Pháp Tướng!' };
     }
 
+    const livePetTierKey = resolvePetLinhNguyenTierKey(pet);
+    const tierKey = String(existing.tier_key || livePetTierKey).trim().toLowerCase();
+    const canPromoteTier = getPhapTuongTierRank(livePetTierKey) > getPhapTuongTierRank(tierKey);
+
+    if (wantsPromote) {
+      return executePromotePhapTuongTierInBundle(cleanId, bundle, pet);
+    }
+
     const isThaiSo = Boolean(existing.is_thai_so);
     const curStep = isThaiSo ? Number(existing.thai_so_level || 0) : Number(existing.upgrade_level || 0);
     const maxStep = isThaiSo ? THAI_SO_MAX_UPGRADE_LEVEL : PHAP_TUONG_MAX_UPGRADE_LEVEL;
 
     if (curStep >= maxStep) {
+      if (isThaiSo && canPromoteTier) {
+        return executePromotePhapTuongTierInBundle(cleanId, bundle, pet);
+      }
+      const promoteHint = !isThaiSo && canPromoteTier
+        ? ` Hoặc nhập \`bac #${pet.pet_id}\` tại **[Cường Hóa +10%]** để **Thăng Bậc Pháp Tướng** (×${PHAP_TUONG_TIER_MULTIPLIER[tierKey] ?? 1} → ×${PHAP_TUONG_TIER_MULTIPLIER[livePetTierKey] ?? 1}) trước!`
+        : '';
       return {
         success: false,
         status: 400,
         error: isThaiSo ? 'THAI_SO_MAX_LEVEL' : 'PHAP_TUONG_READY_FOR_THAI_SO',
         message: isThaiSo
           ? `**Thái Sơ Pháp Tướng** đã đạt đỉnh tuyệt đối **${THAI_SO_MAX_POWER_PCT}% MAX** (Lv.10)!`
-          : `Pháp Tướng đã đạt tối đa **${PHAP_TUONG_MAX_BASE_POWER_PCT}%** (Lv.10) — hãy tiến hành **Thăng Hoa Thái Sơ Pháp Tướng** để mở khóa cả 3/3 nhánh (**300% -> 400%**)!`,
+          : `Pháp Tướng đã đạt tối đa **${PHAP_TUONG_MAX_BASE_POWER_PCT}%** (Lv.10) — hãy tiến hành **Thăng Hoa Thái Sơ Pháp Tướng** để mở khóa cả 3/3 nhánh (**300% -> 400%**)!${promoteHint}`,
       };
     }
 
-    const tierKey = resolvePetLinhNguyenTierKey(pet);
     const nextStep = curStep + 1;
     const cost = getPhapTuongUpgradeCost(tierKey, nextStep, isThaiSo);
 
@@ -1281,6 +1539,7 @@ export async function upgradePhapTuong(userId, payload = {}) {
       const { error: uErr } = await supabase
         .from('user_pet_phap_tuong')
         .update({
+          tier_key: updated.tier_key,
           upgrade_level: updated.upgrade_level,
           thai_so_level: updated.thai_so_level,
           power_pct: updated.power_pct,
@@ -1341,7 +1600,7 @@ export async function ascendThaiSoPhapTuong(userId, payload = {}) {
       };
     }
 
-    const tierKey = resolvePetLinhNguyenTierKey(targetPet);
+    const tierKey = String(existing.tier_key || resolvePetLinhNguyenTierKey(targetPet)).trim().toLowerCase();
     const cost = getThaiSoAscensionCost(tierKey);
 
     const rawFodderIds = Array.isArray(payload.fodderPetIds) ? payload.fodderPetIds : (Array.isArray(payload.fodder_pet_ids) ? payload.fodder_pet_ids : []);
@@ -1654,6 +1913,7 @@ export async function ascendThaiSoPhapTuong(userId, payload = {}) {
         const { error: uErr } = await supabase
           .from('user_pet_phap_tuong')
           .update({
+            tier_key: updatedRow.tier_key,
             is_thai_so: true,
             power_pct: THAI_SO_BASE_POWER_PCT,
             thai_so_level: 0,

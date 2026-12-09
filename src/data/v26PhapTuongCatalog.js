@@ -35,6 +35,22 @@ export const PHAP_TUONG_TIER_MULTIPLIER = Object.freeze({
   supreme: 3.0,
 });
 
+export const PHAP_TUONG_TIER_RANK = Object.freeze({
+  common: 0,
+  rare: 1,
+  epic: 2,
+  mythic: 3,
+  unique_supreme: 4,
+  evolved_supreme: 5,
+  hon_nguyen: 6,
+  supreme: 6,
+});
+
+export function getPhapTuongTierRank(tierKey) {
+  const tk = String(tierKey || 'common').trim().toLowerCase();
+  return PHAP_TUONG_TIER_RANK[tk] ?? 0;
+}
+
 export const LINH_NGUYEN_TIERS = Object.freeze([
   Object.freeze({
     id: 'linh_nguyen_pham',
@@ -776,6 +792,117 @@ export function getThaiSoAscensionCost(tierKey) {
     is_protected_top_tier: isProtectedTopTier,
     stones,
     tt_cost: ttByTier[tk] ?? 10,
+  };
+}
+
+/**
+ * Computes exact cumulative resources invested in a Pháp Tướng from Awaken (100%)
+ * up through the current state (`upgradeLevel`, `isThaiSo`, `thaiSoLevel`) at a given tier.
+ */
+export function getPhapTuongCumulativeCost(tierKey, { upgradeLevel = 0, isThaiSo = false, thaiSoLevel = 0 } = {}) {
+  const rawTk = String(tierKey || 'common').trim().toLowerCase();
+  const normalizedTk = rawTk === 'supreme' ? 'hon_nguyen' : rawTk;
+  const tk = LINH_NGUYEN_BY_TIER_KEY[normalizedTk] ? normalizedTk : 'common';
+  const thaiSo = Boolean(isThaiSo);
+  const upLv = thaiSo
+    ? PHAP_TUONG_MAX_UPGRADE_LEVEL
+    : Math.max(0, Math.min(PHAP_TUONG_MAX_UPGRADE_LEVEL, Math.floor(Number(upgradeLevel) || 0)));
+  const tsLv = thaiSo
+    ? Math.max(0, Math.min(THAI_SO_MAX_UPGRADE_LEVEL, Math.floor(Number(thaiSoLevel) || 0)))
+    : 0;
+
+  let lnQty = 1; // Initial Awaken (100%)
+  let ltCost = 0;
+  let ttCost = 0;
+  const stones = {};
+
+  for (let s = 1; s <= upLv; s += 1) {
+    const c = getPhapTuongUpgradeCost(tk, s, false);
+    lnQty += c.linh_nguyen_qty;
+    ltCost += c.lt_cost;
+    ttCost += c.tt_cost;
+  }
+
+  if (thaiSo) {
+    const asc = getThaiSoAscensionCost(tk);
+    lnQty += asc.linh_nguyen_qty;
+    ttCost += asc.tt_cost;
+    for (const st of asc.stones) {
+      stones[st.item_id] = {
+        item_id: st.item_id,
+        qty: (stones[st.item_id]?.qty || 0) + st.qty,
+        label: st.label,
+      };
+    }
+    for (let s = 1; s <= tsLv; s += 1) {
+      const c = getPhapTuongUpgradeCost(tk, s, true);
+      lnQty += c.linh_nguyen_qty;
+      ltCost += c.lt_cost;
+      ttCost += c.tt_cost;
+    }
+  }
+
+  return {
+    tier_key: tk,
+    lnQty,
+    ltCost,
+    ttCost,
+    stones,
+  };
+}
+
+/**
+ * « Thăng Bậc Pháp Tướng » Delta Promotion Cost (Hướng 1):
+ * - Preserves 100% unlocked branch, upgrade_level, is_thai_so, thai_so_level, power_pct & sacrificed fodder pets (`fodder_count: 0`).
+ * - Charges exact telescopic cumulative delta for LT, TT, and Thái Sơ Ascension Stones (`cumTo - cumFrom`).
+ * - Anti-Exploit Linh Nguyên Lock:
+ *   + Promoting to synthesis-locked `hon_nguyen` requires full `cumTo.lnQty` of `linh_nguyen_hon_nguyen` (0 bypass of HON_NGUYEN_SYNTHESIS_LOCKED).
+ *   + Promoting to craftable tiers (e.g. `unique_supreme -> evolved_supreme`) credits exact 5:1 synthesis equivalence: `ceil(cumTo.lnQty * (1 - 0.2^rankGap))`.
+ */
+export function getPhapTuongTierPromotionCost(fromTierKey, toTierKey, progress = {}) {
+  const norm = (k) => {
+    const s = String(k || 'common').trim().toLowerCase();
+    const mapped = s === 'supreme' ? 'hon_nguyen' : s;
+    return LINH_NGUYEN_BY_TIER_KEY[mapped] ? mapped : 'common';
+  };
+  const fromTk = norm(fromTierKey);
+  const toTk = norm(toTierKey);
+  if (getPhapTuongTierRank(toTk) <= getPhapTuongTierRank(fromTk)) return null;
+
+  const cumFrom = getPhapTuongCumulativeCost(fromTk, progress);
+  const cumTo = getPhapTuongCumulativeCost(toTk, progress);
+  const fromLnMeta = LINH_NGUYEN_BY_TIER_KEY[fromTk];
+  const toLnMeta = LINH_NGUYEN_BY_TIER_KEY[toTk];
+  const rankGap = Math.max(1, Number(toLnMeta?.rank || 0) - Number(fromLnMeta?.rank || 0));
+
+  const lnQty = (!toLnMeta.canCraftFromLower || toTk === 'hon_nguyen')
+    ? cumTo.lnQty
+    : Math.max(1, Math.ceil(cumTo.lnQty * (1 - Math.pow(0.2, rankGap))));
+
+  const ltCost = Math.max(0, cumTo.ltCost - cumFrom.ltCost);
+  const ttCost = Math.max(0, cumTo.ttCost - cumFrom.ttCost);
+  const stones = [];
+  for (const st of Object.values(cumTo.stones)) {
+    const prevQty = Number(cumFrom.stones[st.item_id]?.qty || 0);
+    const deltaQty = Math.max(0, st.qty - prevQty);
+    if (deltaQty > 0) {
+      stones.push({ item_id: st.item_id, qty: deltaQty, label: st.label });
+    }
+  }
+
+  return {
+    from_tier_key: fromTk,
+    to_tier_key: toTk,
+    from_mult: PHAP_TUONG_TIER_MULTIPLIER[fromTk] ?? 1.0,
+    to_mult: PHAP_TUONG_TIER_MULTIPLIER[toTk] ?? 1.0,
+    linh_nguyen_id: toLnMeta.id,
+    linh_nguyen_name: toLnMeta.name_vi,
+    linh_nguyen_rarity: toLnMeta.rarity,
+    linh_nguyen_qty: lnQty,
+    lt_cost: ltCost,
+    tt_cost: ttCost,
+    stones,
+    fodder_count: 0,
   };
 }
 

@@ -148,7 +148,7 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
     '[ĐÀI QUAY TRẤN CỨU CỰC R1–R5 & PHÁP TƯỚNG THÁI SƠ] (/quaytran, /phaptuong):',
     '• /quaytran Bể Mở 120 Trấn công khai (2 TT=15 Vé hoặc 116 LT/Vé, 10x=9 Vé/1.044 LT): chọn 1/40 Pet Tâm Nguyện, 0.0065% miễn Luck, cận Pity 8.500–9.580 (Hard Pity 9.580) bảo lưu Ấn Định Mệnh 1/1; trọng số 4:1:0 tự Tinh Luyện R1–R5 (quantity=1).',
     '• Đeo khác chủ giữ 100% chỉ số & HAX Dạng 1 (trần Xuyên 52%/46%); Chính chủ Thức Tỉnh Dạng 2 (20 TT, Pet CT+) & Dạng 3 (40 TT, Pet HN, mở Thần Kỹ Sáng Thế); tử trận /explorer tự về túi (0 rơi).',
-    '• /phaptuong: 30 nhánh 10 Hệ (100%→200%), Thăng Hoa Thái Sơ hợp nhất 3/3 nhánh (300%→400% MAX); 7 bậc Linh Nguyên tích từ Ví Pet (0% Khó Chịu, giữ ví >=10p, chốt UTC+7), ghép 5:1/25:1 (khóa cứng Hồn Nguyên).',
+    '• /phaptuong: 30 nhánh 10 Hệ (100%→200%), Thăng Hoa Thái Sơ hợp nhất 3/3 nhánh (300%→400% MAX); 7 bậc Linh Nguyên tích từ Ví Pet (0% Khó Chịu, giữ ví >=10p, chốt UTC+7), ghép 5:1/25:1 (khóa cứng Hồn Nguyên). Pet tiến hóa lên Chân Thần/Hồn Nguyên giữ nguyên % & hệ số bậc cũ (×2.00/×2.45), dùng Thăng Bậc Pháp Tướng (bù chênh lệch, 0 tốn lại phôi) để lên ×2.45/×3.00.',
   ].join('\n'),
 });
 
@@ -396,6 +396,7 @@ const SLICE_MATCH_RULES = Object.freeze({
     { kw: 'phaptuong', w: 7 },
     { kw: 'linh nguyen', w: 7 },
     { kw: 'thai so', w: 6 },
+    { kw: 'thang bac', w: 6 },
     { kw: 'bao ngoc chan than', w: 6 },
     { kw: 'elf', w: 4 },
     { kw: 'r5', w: 4 },

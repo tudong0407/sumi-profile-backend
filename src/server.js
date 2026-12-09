@@ -338,6 +338,7 @@ import {
   synthesizeLinhNguyen,
   awakenPhapTuong,
   upgradePhapTuong,
+  promotePhapTuongTier,
   ascendThaiSoPhapTuong,
 } from './services/phapTuongService.js';
 import {
@@ -4564,15 +4565,35 @@ app.post('/api/phap-tuong/upgrade', requireBackendApiKey, requireUpdateAck, asyn
     const body = req.body || {};
     const result = await upgradePhapTuong(body.userId || body.user_id, {
       petId: body.petId ?? body.pet_id,
+      promoteTier: Boolean(body.promoteTier || body.promote_tier),
     });
     return sendBotGhostCompatibleJson(req, res, result, {
-      ok: `${em('su_realm_star')} CƯỜNG HÓA PHÁP TƯỚNG THÀNH CÔNG`,
+      ok: result?.promoted
+        ? `${em('su_realm_star')} THĂNG BẬC PHÁP TƯỚNG THÀNH CÔNG`
+        : `${em('su_realm_star')} CƯỜNG HÓA PHÁP TƯỚNG THÀNH CÔNG`,
       err: `${uiEm('ui_warn')} KHÔNG THỂ CƯỜNG HÓA PHÁP TƯỚNG`,
       okColor: '#10b981',
     });
   } catch (err) {
     console.error('[Server] /api/phap-tuong/upgrade error:', err);
     return res.status(500).json({ success: false, error: 'PHAP_TUONG_UPGRADE_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/phap-tuong/promote-tier', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await promotePhapTuongTier(body.userId || body.user_id, {
+      petId: body.petId ?? body.pet_id,
+    });
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('su_realm_star')} THĂNG BẬC PHÁP TƯỚNG THÀNH CÔNG`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ THĂNG BẬC PHÁP TƯỚNG`,
+      okColor: '#10b981',
+    });
+  } catch (err) {
+    console.error('[Server] /api/phap-tuong/promote-tier error:', err);
+    return res.status(500).json({ success: false, error: 'PHAP_TUONG_PROMOTE_TIER_FAILED', message: err.message });
   }
 });
 
