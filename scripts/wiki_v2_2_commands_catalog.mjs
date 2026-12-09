@@ -2689,7 +2689,7 @@ export function buildCommandsCatalog() {
       params: [],
       components: [
         { label: 'Thú Triều Sinh Tồn (4 Thẻ Chiến Thuật)', kind: 'button', style: 'danger', permission: 'Chỉ người gọi lệnh', desc: 'Chiến đấu vượt Wave vô tận bằng Xung Kích, Hộ Thể, Bạo Phát hoặc Thu Quân Chốt Thưởng để leo BXH Tuần.' },
-        { label: 'Ấp Linh Đản (Truyền Linh Khí / Đút Linh Thảo / Chải Chuốt)', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Tích 5/5 điểm ấp để nở 1 trong 16 Tiểu Ấu Linh (nở trùng nhận 900 LT + 15 Thiện Cảm).' },
+        { label: 'Ấp Linh Đản (Truyền Linh Khí / Đút Linh Thảo / Chải Chuốt)', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Tích 5/5 điểm ấp để nở 1 trong 16 Tiểu Ấu Linh (nở trùng thăng sao Ấu Linh 1 Sao -> 5 Sao, cộng thêm +180 LT thưởng trùng & +12 Thiện Cảm).' },
         { label: 'Vân Du Tầm Bảo (3 Hướng Đạo Lộ)', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Du ngoạn 3 bước chọn Đạo Lộ An Toàn, Hiểm Địa Kỳ Ngộ hoặc Huyết Mạch Cảm Ứng.' },
         { label: 'Hộ Đạo Trấn Mạch (25p) & Thu Hoạch', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Ủy thác nhàn nhã 25 phút để thu Linh Thạch, Linh Quả và tịnh hóa Trọc Khí.' },
         { label: 'BXH Thú Triều Tuần', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Xem Top 10 kỷ lục Wave cao nhất trong tuần và hạng hiện tại của bản thân.' },
@@ -2701,7 +2701,7 @@ export function buildCommandsCatalog() {
       },
       pitfalls: [
         'Trong Thú Triều Sinh Tồn, khi sinh lực Linh Thú xuống thấp hãy chủ động chọn Thu Quân Chốt Thưởng để bảo toàn 100% chiến lợi phẩm đã tích lũy.',
-        'Mỗi lượt thắng hoặc hoàn tất minigame tự động giảm -15% Trọc Khí và cộng +10% sản lượng LT Động Phủ trong 2 giờ — rất lợi khi chơi xen kẽ lúc đang treo Voice /dongphu.',
+        'Mỗi lượt thắng hoặc hoàn tất minigame tự động giảm -18% Trọc Khí và cộng +10% sản lượng LT Động Phủ trong 2 giờ — rất lợi khi chơi xen kẽ lúc đang treo Voice /dongphu.',
         'Sưu tầm đủ 16/16 loài trong Sổ Ấu Linh sẽ mở khóa vĩnh viễn +5% sản lượng LT Động Phủ trên tài khoản.',
       ],
       related: ['dongphu', 'pet', 'explorer', 'nhiemvu'],

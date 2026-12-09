@@ -1665,6 +1665,7 @@ export function resolveNodeOptionsFromInventory(elements, inventory) {
     role_add: { title: 'Add Roles', description: 'Adds one or more roles to a user', isActionBlock: false },
     role_remove: { title: 'Remove Roles', description: 'Removes one or more roles from a user', isActionBlock: false },
     loop: { title: 'Run a Loop', description: 'Run blocks again and again: a set number of times, for each item or member, or while something is true', isActionBlock: false },
+    break_loop: { title: 'Stop a Loop', description: 'Break out of and stop any active loop', isActionBlock: false },
   };
   const condMap = {
     comparison: { title: 'Compare values', description: 'Compare two values', isActionBlock: false },

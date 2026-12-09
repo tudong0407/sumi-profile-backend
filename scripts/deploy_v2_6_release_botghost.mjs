@@ -29,6 +29,7 @@
  */
 
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
@@ -43,12 +44,14 @@ import {
   GA_GROUP_ID,
   GraphBuilder,
   attachUpdateAckBranch,
+  cdpEval,
   validateGraph,
   validateRegexSafety,
 } from './ga_builder_lib.mjs';
 import {
   buildUpdatesV22Command,
   assertStrictBotGhostGraph,
+  resolveNodeOptionsFromInventory,
   AUTHOR_ONLY_MSG,
   ACK_BTN_V26_LABEL,
 } from './deploy_v2_2_wave5_botghost.mjs';
@@ -86,6 +89,38 @@ export const DEFAULT_PLACEHOLDER_CHANNEL_IDS = Object.freeze([
   '1900000000000000007',
   '1900000000000000008',
 ]);
+
+export const DONG_PHU_OVERFLOW_TIMER_ID = 'sumidongphuoverflow2m';
+export const DONG_PHU_OVERFLOW_TIMED_EVENT_SPEC = Object.freeze({
+  id: DONG_PHU_OVERFLOW_TIMER_ID,
+  name: 'Every 2 Minutes (SuMi Động Phủ Overflow)',
+  type: 'interval',
+  time: Object.freeze({ seconds: 0, minutes: 2, hours: 0, days: 0 }),
+  days: Object.freeze({
+    mon: true,
+    tue: true,
+    wed: true,
+    thu: true,
+    fri: true,
+    sat: true,
+    sun: true,
+  }),
+});
+
+export const DEFAULT_RELEASE_BACKUP_OUT_PATH =
+  'C:\\Users\\Fuyumi-ASUSF16\\.gemini\\antigravity\\brain\\6c4e030b-fb59-4575-8414-9779337f61d9\\scratch\\botghost_v2_6_pre_release_backup.json';
+
+const CDP_LIST_URL = 'http://127.0.0.1:9222/json/list';
+const CDP_TIMEOUT_MS = 22000;
+const CDP_SAVE_TIMEOUT_MS = 65000;
+
+const STALE_PRE_V26_ACK_PATTERNS = [
+  /Xác Nhận Đã Đọc & Nhận Quà v2\.[0-5](?![0-9])/i,
+  /ĐÃ XÁC NHẬN CẬP NHẬT v2\.[0-5](?![0-9])/i,
+  /CẬP NHẬT MỚI v2\.[0-5](?![0-9])/i,
+  /Phúc Lợi Đọc Bản Tin v2\.[0-5](?![0-9])/i,
+  /Bản Cập Nhật Lớn v2\.[0-5](?![0-9])/i,
+];
 
 const LUCK_POTION_ID_SET = new Set([
   'potion_luck_minor',
@@ -421,7 +456,7 @@ export function buildDongPhuV26Command() {
   // Row 1: Rent / Extend 1 of 8 Chambers (18.000 LT / 7d)
   const chamberOpts = DONG_PHU_CHAMBERS.map((ch) => ({
     label: `${ch.name} — 18.000 LT / 7 Ngày`,
-    description: `${(ch.elements || []).join(' • ')} • Đặc sản: ${ch.specialtyLabel || ch.chamber_id}`,
+    description: `${(ch.elements || []).join(' • ')} • Đặc sản: ${ch.specialtySummary || ch.groupLabel}`,
     emoji_id: emojiId(ch.emoji_key, 'su_sparkle'),
     value: ch.chamber_id,
   }));
@@ -793,7 +828,7 @@ export function buildThuTrieuV26Command() {
       title: `${em('thutrieu_egg')} ẤP LINH ĐẢN & SỔ ẤU LINH 16 LOÀI`,
       description: [
         `• **Cách Ấp Trứng:** Chọn **1 trong 3 phương pháp dưỡng đản** bên dưới *(tiêu hao \`1/10\` lượt \`/thutrieu\` & mở Cooldown \`90 phút\`)*.`,
-        `• **Đột Phá & Thưởng Sổ:** Đủ **\`5/5\` điểm ấp** sẽ nở ngẫu nhiên \`1/16\` loài **Tiểu Ấu Linh** *(sưu tầm đủ \`16/16\` nhận **\`+5% LT\` Động Phủ vĩnh viễn**; nở trùng nhận \`+900 LT\` & \`+15 Thiện Cảm\`)*!`,
+        `• **Đột Phá & Thưởng Sổ:** Đủ **\`5/5\` điểm ấp** sẽ nở ngẫu nhiên \`1/16\` loài **Tiểu Ấu Linh** *(sưu tầm đủ \`16/16\` nhận **\`+5% LT\` Động Phủ vĩnh viễn**; nở trùng thăng sao Ấu Linh \`1 Sao -> 5 Sao\`, cộng thêm \`+180 LT\` thưởng trùng & \`+12 Thiện Cảm\`)*!`,
       ].join('\n'),
       color: '#10b981',
       actionId: 'tt_egg_panel_msg',
@@ -1859,7 +1894,6 @@ export function buildDongPhuV26CustomEvents(channelIds = DEFAULT_PLACEHOLDER_CHA
         roleIds: '{user_role_ids[{event_user_id}]},{user_role_ids}',
         isBot: '{isBot}',
         action: 'switch',
-        channelId: '{VoiceState.channelId}',
         newChannelId: '{NewVoiceState.channelId}',
         oldChannelId: '{OldVoiceState.channelId}',
       }),
@@ -1879,13 +1913,12 @@ export function buildDongPhuV26CustomEvents(channelIds = DEFAULT_PLACEHOLDER_CHA
     };
   };
 
-  // 4. SuMi — Động Phủ (Overflow Tick 2m) (`timedEvent`, `guild_id: "1026096141273661450"`)
+  // 4. SuMi — Động Phủ (Overflow Tick 2m) (`timedEvent`, `timer_id: "sumidongphuoverflow2m"`, `guild_id: "1026096141273661450"`)
   const buildOverflowTickEvent = () => {
     const gb = new GraphBuilder();
     gb.rootEvent('SuMi — Động Phủ (Overflow Tick 2m)', 'timedEvent', {
+      timer_id: DONG_PHU_OVERFLOW_TIMER_ID,
       guild_id: SUMI_GUILD_ID,
-      interval: 2,
-      interval_type: 'minutes',
     });
     gb.errorHandlerWait('err_wait', { attachFallback: false });
 
@@ -1987,7 +2020,7 @@ export function buildDongPhuV26CustomEvents(channelIds = DEFAULT_PLACEHOLDER_CHA
 }
 
 // ============================================================================
-// 6. Offline Snapshot Dry-Run & Release Plan Validator
+// 6. Unified Release Plan, Hardened CDP `--apply` Runner & Post-Save Audit
 // ============================================================================
 function decompressBotGhostTree(entry) {
   if (Array.isArray(entry?.elements)) return entry.elements;
@@ -2004,71 +2037,254 @@ function decompressBotGhostTree(entry) {
 export function loadOfflineInventorySnapshot() {
   for (const candidate of DEFAULT_OFFLINE_BACKUPS) {
     if (fs.existsSync(candidate)) {
+      const raw = JSON.parse(fs.readFileSync(candidate, 'utf8'));
+      const inv = raw.slash ? raw : { slash: Object.values(raw.commands || {}), event: [] };
       return {
         path: candidate,
-        inventory: JSON.parse(fs.readFileSync(candidate, 'utf8')),
+        inventory: inv,
       };
     }
   }
   throw new Error('No offline BotGhost backup JSON found for --offline-dry-run.');
 }
 
-export function runOfflineDryRunValidation(channelIds = DEFAULT_PLACEHOLDER_CHANNEL_IDS) {
-  const { path: backupPath, inventory } = loadOfflineInventorySnapshot();
-
-  const dongphuCmd = buildDongPhuV26Command();
-  const thutrieuCmd = buildThuTrieuV26Command();
-  const updatesCmd = buildUpdatesV22Command();
-
-  const dpVerified = assertStrictBotGhostGraph(dongphuCmd.elements, '/dongphu');
-  const ttVerified = assertStrictBotGhostGraph(thutrieuCmd.elements, '/thutrieu');
-  const updsVerified = assertStrictBotGhostGraph(updatesCmd.elements, '/updates (v2.6)');
-
-  const shopEntry = (inventory.slash || []).find((c) => c.name === 'shop');
-  if (!shopEntry) {
-    throw new Error(`Offline backup ${backupPath} is missing /shop`);
+export function assertValidLiveDongPhuChannelIds(channelIds) {
+  if (!Array.isArray(channelIds) || channelIds.length !== 8) {
+    throw new Error(
+      `--apply requires exactly 8 provisioned Động Phủ Discord Voice Channel IDs (--channels); got ${Array.isArray(channelIds) ? channelIds.length : typeof channelIds}.`,
+    );
   }
-  const rawShopEls = decompressBotGhostTree(shopEntry);
-  const patchedShopEls = patchShopCommandWithPotionsTab(rawShopEls);
-  const shopVerified = assertStrictBotGhostGraph(patchedShopEls, '/shop (v2.6 potions)');
+  const placeholderSet = new Set(DEFAULT_PLACEHOLDER_CHANNEL_IDS);
+  const seen = new Set();
+  for (let i = 0; i < channelIds.length; i += 1) {
+    const id = String(channelIds[i] || '').trim();
+    if (!/^\d{17,20}$/.test(id)) {
+      throw new Error(`Invalid Discord channel Snowflake at index ${i}: "${id}"`);
+    }
+    if (placeholderSet.has(id)) {
+      throw new Error(
+        `Refusing --apply with placeholder Động Phủ channel ID "${id}" (DEFAULT_PLACEHOLDER_CHANNEL_IDS). Provision real Discord channels first and pass --channels <rooms.json>.`,
+      );
+    }
+    if (seen.has(id)) {
+      throw new Error(`Duplicate Động Phủ channel Snowflake "${id}" in --channels.`);
+    }
+    seen.add(id);
+  }
+  return channelIds.map((id) => String(id).trim());
+}
 
+function assertStrictValidElements(els, label, { strictSymbols = false } = {}) {
+  if (strictSymbols) {
+    assertStrictBotGhostGraph(els, label);
+  } else {
+    const vgErrs = validateGraph(els);
+    if (vgErrs.length) {
+      throw new Error(`[${label}] validateGraph failed: ${vgErrs.join('; ')}`);
+    }
+    const jsonStr = JSON.stringify(els);
+    if (jsonStr.includes('onrender.com')) {
+      throw new Error(`[${label}] Contains forbidden onrender.com URL`);
+    }
+    if (UNICODE_PICTO_RE.test(jsonStr)) {
+      throw new Error(`[${label}] Contains forbidden Extended_Pictographic emoji`);
+    }
+    const comp = LZString.compressToBase64(jsonStr);
+    const decomp = JSON.parse(LZString.decompressFromBase64(comp));
+    if (!Array.isArray(decomp) || decomp.length !== els.length) {
+      throw new Error(`[${label}] LZ roundtrip mismatch`);
+    }
+  }
+  for (const el of els) {
+    if (el.type === 'conditionChild') {
+      const cd = el.data?.data;
+      if (cd && (cd.type === 'matches_pattern' || cd.type === 'not_matches_pattern')) {
+        const val = String(cd.comparison_value || '');
+        if (val.length > 500) throw new Error(`[${label}] Regex > 500 chars on ${el.id}`);
+        if (/\{[0-9,]+\}/.test(val)) throw new Error(`[${label}] Brace quantifier on ${el.id}`);
+        const rErrs = validateRegexSafety(val);
+        if (rErrs.length) throw new Error(`[${label}] Unsafe regex on ${el.id}: ${rErrs.join('; ')}`);
+      }
+    }
+  }
+  return els;
+}
+
+export function findStalePreV26AckRefsInInventory(inventory) {
+  const findings = [];
+  for (const kind of ['slash', 'custom', 'event']) {
+    for (const item of inventory?.[kind] || []) {
+      const decomp = decompressBotGhostTree(item);
+      if (!Array.isArray(decomp)) continue;
+      for (const el of decomp) {
+        const json = JSON.stringify(el);
+        for (const re of STALE_PRE_V26_ACK_PATTERNS) {
+          if (re.test(json)) {
+            findings.push({ kind, name: item.name, nodeId: el.id, pattern: re.source });
+            break;
+          }
+        }
+      }
+    }
+  }
+  return findings;
+}
+
+/**
+ * Builds the unified Ver 2.6 BotGhost release deployment plan from a live or offline inventory:
+ *   - Rebuilds `/updates` (20 versions `2.6..1.1`, `+2.000 LT`, preserves `upds_btn_wiki_0`).
+ *   - Creates/rebuilds `/dongphu` and `/thutrieu`.
+ *   - Chains `patchCommandV25ToV26AckLabels` + `patchShopCommandWithPotionsTab` onto `/shop` as ONE unified item.
+ *   - Sweeps all remaining `v2.5 -> v2.6` Ack-Gate slash commands.
+ *   - Builds & resolves `node_options` for the 4 Phương Án 2 Custom Events (incl. `timer_id: sumidongphuoverflow2m`).
+ */
+export function buildV26ReleasePlanFromInventory(
+  inventory,
+  channelIds = DEFAULT_PLACEHOLDER_CHANNEL_IDS,
+) {
+  const safeInv = inventory || { slash: [], event: [], custom: [] };
+
+  const updatesRaw = buildUpdatesV22Command();
+  const dongphuRaw = buildDongPhuV26Command();
+  const thutrieuRaw = buildThuTrieuV26Command();
+
+  const updatesEls = resolveNodeOptionsFromInventory(updatesRaw.elements, safeInv);
+  const dongphuEls = resolveNodeOptionsFromInventory(dongphuRaw.elements, safeInv);
+  const thutrieuEls = resolveNodeOptionsFromInventory(thutrieuRaw.elements, safeInv);
+
+  const updsVerified = assertStrictBotGhostGraph(updatesEls, '/updates (v2.6)');
+  const dpVerified = assertStrictBotGhostGraph(dongphuEls, '/dongphu');
+  const ttVerified = assertStrictBotGhostGraph(thutrieuEls, '/thutrieu');
+
+  const existingUpdates = (safeInv.slash || []).find((c) => c?.name === 'updates');
+  const existingDongPhu = (safeInv.slash || []).find((c) => c?.name === 'dongphu');
+  const existingThuTrieu = (safeInv.slash || []).find((c) => c?.name === 'thutrieu');
+
+  const slashQueue = [
+    {
+      kind: 'slash',
+      name: 'updates',
+      groupId: existingUpdates?.groupId || updatesRaw.groupId || GA_GROUP_ID,
+      elements: updatesEls,
+      allowCreate: false,
+      strictSymbols: true,
+      compressedKb: Number((updsVerified.comp.length / 1024).toFixed(2)),
+      reason: 'rebuild-updates-v2.6-20vers',
+    },
+    {
+      kind: 'slash',
+      name: 'dongphu',
+      groupId: existingDongPhu?.groupId || dongphuRaw.groupId || PROFILE_GROUP_ID,
+      elements: dongphuEls,
+      allowCreate: true,
+      strictSymbols: true,
+      compressedKb: Number((dpVerified.comp.length / 1024).toFixed(2)),
+      reason: existingDongPhu ? 'rebuild-dongphu-v2.6' : 'create-dongphu-v2.6',
+    },
+    {
+      kind: 'slash',
+      name: 'thutrieu',
+      groupId: existingThuTrieu?.groupId || thutrieuRaw.groupId || PROFILE_GROUP_ID,
+      elements: thutrieuEls,
+      allowCreate: true,
+      strictSymbols: true,
+      compressedKb: Number((ttVerified.comp.length / 1024).toFixed(2)),
+      reason: existingThuTrieu ? 'rebuild-thutrieu-v2.6' : 'create-thutrieu-v2.6',
+    },
+  ];
+
+  const rebuiltSet = new Set(['updates', 'dongphu', 'thutrieu']);
   let sweptCommandsCount = 0;
   let sweptStringsCount = 0;
-  for (const cmd of inventory.slash || []) {
-    if (!cmd || cmd.name === 'updates') continue;
-    const els = decompressBotGhostTree(cmd);
-    if (!els) continue;
-    const swept = patchCommandV25ToV26AckLabels(els);
-    if (swept.patchedStrings > 0) {
-      const vgErrs = validateGraph(swept.elements);
-      if (vgErrs.length) {
-        throw new Error(`[ack-sweep:/${cmd.name}] validateGraph failed: ${vgErrs.join('; ')}`);
-      }
-      const jsonStr = JSON.stringify(swept.elements);
-      if (UNICODE_PICTO_RE.test(jsonStr)) {
-        throw new Error(`[ack-sweep:/${cmd.name}] Contains forbidden Extended_Pictographic emoji`);
-      }
-      const comp = LZString.compressToBase64(jsonStr);
-      const decomp = JSON.parse(LZString.decompressFromBase64(comp));
-      if (!Array.isArray(decomp) || decomp.length !== swept.elements.length) {
-        throw new Error(`[ack-sweep:/${cmd.name}] LZ roundtrip mismatch`);
-      }
+  let shopBeforeElements = 0;
+  let shopAfterElements = 0;
+  let foundShop = false;
+
+  for (const cmd of safeInv.slash || []) {
+    if (!cmd || rebuiltSet.has(cmd.name)) continue;
+    const rawEls = decompressBotGhostTree(cmd);
+    if (!Array.isArray(rawEls)) continue;
+
+    const ackSwept = patchCommandV25ToV26AckLabels(rawEls);
+    let currentEls = ackSwept.elements;
+    const reasons = [];
+
+    if (ackSwept.patchedStrings > 0) {
       sweptCommandsCount += 1;
-      sweptStringsCount += swept.patchedStrings;
+      sweptStringsCount += ackSwept.patchedStrings;
+      reasons.push('ack-gate-v2.6');
     }
+
+    if (cmd.name === 'shop') {
+      foundShop = true;
+      shopBeforeElements = rawEls.length;
+      currentEls = patchShopCommandWithPotionsTab(currentEls);
+      shopAfterElements = currentEls.length;
+      reasons.push('shop-tab8-potions-v2.6');
+
+      // Verify idempotency of both chained transforms on /shop
+      const secondAck = patchCommandV25ToV26AckLabels(currentEls);
+      if (secondAck.patchedStrings !== 0) {
+        throw new Error('Non-idempotent Ack sweep after /shop potions patch');
+      }
+      const secondShop = patchShopCommandWithPotionsTab(currentEls);
+      if (secondShop.length !== currentEls.length) {
+        throw new Error('Non-idempotent /shop Tab 8 potions patch');
+      }
+      assertStrictValidElements(currentEls, '/shop (v2.6 chained)', { strictSymbols: true });
+    } else {
+      if (reasons.length === 0) continue;
+      if (cmd.name === 'cauca' && currentEls.length !== rawEls.length) {
+        throw new Error(
+          `/cauca element count changed (${rawEls.length} -> ${currentEls.length}); must remain 242 untouched`,
+        );
+      }
+      const secondAck = patchCommandV25ToV26AckLabels(currentEls);
+      if (secondAck.patchedStrings !== 0) {
+        throw new Error(`Ack sweep idempotency check failed for /${cmd.name}`);
+      }
+      assertStrictValidElements(currentEls, `ack-sweep:/${cmd.name}`, { strictSymbols: false });
+    }
+
+    slashQueue.push({
+      kind: 'slash',
+      name: cmd.name,
+      groupId: cmd.groupId || GA_GROUP_ID,
+      elements: currentEls,
+      allowCreate: false,
+      strictSymbols: cmd.name === 'shop',
+      patchedStrings: ackSwept.patchedStrings,
+      reason: reasons.join('+'),
+    });
   }
 
-  const customEvents = buildDongPhuV26CustomEvents(channelIds);
+  if (!foundShop) {
+    throw new Error('Inventory is missing /shop slash command');
+  }
+
+  const rawEvents = buildDongPhuV26CustomEvents(channelIds);
+  const eventQueue = [];
   const eventSummaries = [];
-  for (const ev of customEvents) {
-    const evVerified = assertStrictBotGhostGraph(ev.elements, ev.name);
-    const vgErrs = validateGraph(ev.elements);
-    if (vgErrs.length) {
-      throw new Error(`Event ${ev.name} failed validateGraph: ${vgErrs.join('; ')}`);
-    }
-    if (UNICODE_PICTO_RE.test(JSON.stringify(ev.elements))) {
-      throw new Error(`Event ${ev.name} contains forbidden raw Unicode pictograph`);
-    }
+
+  for (const ev of rawEvents) {
+    const resolvedEvEls = resolveNodeOptionsFromInventory(ev.elements, safeInv);
+    const evVerified = assertStrictBotGhostGraph(resolvedEvEls, ev.name);
+    assertStrictValidElements(resolvedEvEls, ev.name, { strictSymbols: true });
+    const existingEv = (safeInv.event || []).find((x) => x?.name === ev.name);
+
+    eventQueue.push({
+      kind: 'event',
+      name: ev.name,
+      event_type: ev.event_type,
+      groupId: existingEv?.groupId || ev.groupId || GA_GROUP_ID,
+      elements: resolvedEvEls,
+      allowCreate: true,
+      strictSymbols: true,
+      timedEventSpec:
+        ev.event_type === 'timedEvent' ? DONG_PHU_OVERFLOW_TIMED_EVENT_SPEC : null,
+      reason: existingEv ? 'update-dongphu-event-v2.6' : 'create-dongphu-event-v2.6',
+    });
+
     eventSummaries.push({
       name: ev.name,
       event_type: ev.event_type,
@@ -2078,39 +2294,680 @@ export function runOfflineDryRunValidation(channelIds = DEFAULT_PLACEHOLDER_CHAN
   }
 
   return {
+    slashQueue,
+    eventQueue,
+    timedEventSpec: DONG_PHU_OVERFLOW_TIMED_EVENT_SPEC,
+    stats: {
+      newSlashCommands: [
+        {
+          name: '/dongphu',
+          elements: dpVerified.els.length,
+          compressed_kb: Number((dpVerified.comp.length / 1024).toFixed(2)),
+        },
+        {
+          name: '/thutrieu',
+          elements: ttVerified.els.length,
+          compressed_kb: Number((ttVerified.comp.length / 1024).toFixed(2)),
+        },
+      ],
+      rebuiltUpdates: {
+        name: '/updates',
+        versions: 20,
+        latest: '2.6',
+        ack_reward: '+2.000 LT',
+        elements: updsVerified.els.length,
+      },
+      patchedShop: {
+        name: '/shop',
+        before_elements: shopBeforeElements,
+        after_elements: shopAfterElements,
+        potions_options: SHOP_POTIONS.length,
+      },
+      ackSweep: {
+        commands_swept: sweptCommandsCount,
+        strings_updated: sweptStringsCount,
+      },
+      customEvents: eventSummaries,
+    },
+  };
+}
+
+export function runOfflineDryRunValidation(channelIds = DEFAULT_PLACEHOLDER_CHANNEL_IDS) {
+  const { path: backupPath, inventory } = loadOfflineInventorySnapshot();
+  const plan = buildV26ReleasePlanFromInventory(inventory, channelIds);
+
+  return {
     ok: true,
     mode: 'offline-dry-run',
     backup_source: backupPath,
-    new_slash_commands: [
-      {
-        name: '/dongphu',
-        elements: dpVerified.els.length,
-        compressed_kb: Number((dpVerified.comp.length / 1024).toFixed(2)),
-      },
-      {
-        name: '/thutrieu',
-        elements: ttVerified.els.length,
-        compressed_kb: Number((ttVerified.comp.length / 1024).toFixed(2)),
-      },
-    ],
-    rebuilt_updates: {
-      name: '/updates',
-      versions: 20,
-      latest: '2.6',
-      ack_reward: '+2.000 LT',
-      elements: updsVerified.els.length,
-    },
-    patched_shop: {
-      name: '/shop',
-      before_elements: rawShopEls.length,
-      after_elements: shopVerified.els.length,
-      potions_options: SHOP_POTIONS.length,
-    },
-    ack_sweep_v25_to_v26: {
-      commands_swept: sweptCommandsCount,
-      strings_updated: sweptStringsCount,
-    },
-    custom_events_phuong_an_2: eventSummaries,
+    total_slash_to_deploy: plan.slashQueue.length,
+    total_events_to_deploy: plan.eventQueue.length,
+    new_slash_commands: plan.stats.newSlashCommands,
+    rebuilt_updates: plan.stats.rebuiltUpdates,
+    patched_shop: plan.stats.patchedShop,
+    ack_sweep_v25_to_v26: plan.stats.ackSweep,
+    custom_events_phuong_an_2: plan.stats.customEvents,
+  };
+}
+
+function getCdpTabs(timeoutMs = 2500) {
+  return new Promise((resolve) => {
+    const req = http.get(CDP_LIST_URL, (res) => {
+      let data = '';
+      res.on('data', (c) => {
+        data += c;
+      });
+      res.on('end', () => {
+        try {
+          const tabs = JSON.parse(data);
+          resolve(Array.isArray(tabs) ? tabs : null);
+        } catch {
+          resolve(null);
+        }
+      });
+    });
+    req.on('error', () => resolve(null));
+    req.setTimeout(timeoutMs, () => {
+      req.destroy();
+      resolve(null);
+    });
+  });
+}
+
+async function ensureBotGhostTabOpen() {
+  let tabs = await getCdpTabs(4000);
+  if (!Array.isArray(tabs)) {
+    throw new Error('Edge CDP 127.0.0.1:9222 is offline');
+  }
+  let bg = tabs.find((t) => t?.type === 'page' && String(t?.url || '').includes('botghost.com'));
+  if (!bg) {
+    const targetUrl = 'https://dashboard.botghost.com/dashboard/customcommands';
+    await fetch(`http://127.0.0.1:9222/json/new?${encodeURIComponent(targetUrl)}`, {
+      method: 'PUT',
+      signal: AbortSignal.timeout(10000),
+    });
+    for (let i = 0; i < 20; i += 1) {
+      await new Promise((r) => setTimeout(r, 1000));
+      tabs = await getCdpTabs(4000);
+      bg = (tabs || []).find(
+        (t) => t?.type === 'page' && String(t?.url || '').includes('botghost.com'),
+      );
+      if (bg) break;
+    }
+  }
+  if (!bg) {
+    throw new Error('Could not find or open BotGhost tab on Edge CDP 127.0.0.1:9222');
+  }
+  return bg;
+}
+
+async function ensureBuilderMounted20s() {
+  await ensureBotGhostTabOpen();
+  const probeExpr = `(() => {
+    const rootEl = document.getElementById('root') || document.body;
+    const rk = rootEl && Object.keys(rootEl).find(k => k.startsWith('__reactContainer') || k.startsWith('__reactFiber'));
+    if (!rk) return { hasStore: false, hasCb: false, hasBot: false, url: location.href };
+    const q = [rootEl[rk]], seen = new Set();
+    let store = null, cb = null;
+    while (q.length) {
+      const n = q.shift();
+      if (!n || seen.has(n)) continue;
+      seen.add(n);
+      if (!store && (n.memoizedProps?.store?.getState || n.stateNode?.getState)) store = n.memoizedProps?.store || n.stateNode;
+      if (!cb && n.stateNode && typeof n.stateNode.validateSave === 'function' && typeof n.stateNode.buildCommand === 'function') cb = n.stateNode;
+      if (store && cb) break;
+      if (n.child) q.push(n.child);
+      if (n.sibling) q.push(n.sibling);
+    }
+    const hasBot = Boolean(store?.getState?.()?.data?.bot?.id);
+    return { hasStore: !!store, hasCb: !!cb, hasBot, url: location.href };
+  })()`;
+
+  let check = null;
+  for (let i = 0; i < 25; i += 1) {
+    check = await cdpEval(probeExpr, CDP_TIMEOUT_MS).catch(() => null);
+    if (check?.hasStore && check?.hasBot) break;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  if (!check?.hasStore || !check?.hasBot) {
+    throw new Error(
+      `BotGhost Redux store failed to hydrate (may require login): ${JSON.stringify(check)}`,
+    );
+  }
+  if (check.hasCb) return check;
+
+  await cdpEval(
+    `(async () => {
+      if (!location.pathname.includes('/dashboard/customcommands')) {
+        window.history.pushState({}, '', '/dashboard/customcommands');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        await new Promise(r => setTimeout(r, 1500));
+      }
+      for (let i = 0; i < 20; i++) {
+        const openBtn = [...document.querySelectorAll('button')].find(b => /Open builder|Start building|Build a new command|New Command/i.test(b.innerText || ''));
+        if (openBtn) {
+          openBtn.click();
+          return true;
+        }
+        if (i === 2 || i === 6 || i === 10) {
+          const card = [...document.querySelectorAll('h3, h4, [role="button"], .cursor-pointer')].find(el => new RegExp('^/?(updates|exchange|roles|shop|use|wiki|profile)$', 'i').test((el.innerText || '').trim()));
+          if (card) card.click();
+        }
+        await new Promise(r => setTimeout(r, 400));
+      }
+      return false;
+    })()`,
+    CDP_TIMEOUT_MS,
+  );
+
+  for (let i = 0; i < 12; i += 1) {
+    await new Promise((r) => setTimeout(r, 500));
+    const after = await cdpEval(probeExpr, CDP_TIMEOUT_MS);
+    if (after?.hasStore && after?.hasCb) return after;
+  }
+  const finalCheck = await cdpEval(probeExpr, CDP_TIMEOUT_MS);
+  throw new Error(`CommandBuilder not mounted on BotGhost tab: ${JSON.stringify(finalCheck)}`);
+}
+
+async function scanBotGhostInventory() {
+  const raw = await cdpEval(
+    `(() => {
+      const rootEl = document.getElementById('root') || document.body;
+      const rk = Object.keys(rootEl).find(k => k.startsWith('__reactContainer') || k.startsWith('__reactFiber'));
+      if (!rk) throw new Error('React root container not found on BotGhost tab');
+      const q = [rootEl[rk]], seen = new Set();
+      let store = null;
+      while (q.length) {
+        const n = q.shift();
+        if (!n || seen.has(n)) continue;
+        seen.add(n);
+        if (n.memoizedProps?.store?.getState || n.stateNode?.getState) {
+          store = n.memoizedProps?.store || n.stateNode;
+          break;
+        }
+        if (n.child) q.push(n.child);
+        if (n.sibling) q.push(n.sibling);
+      }
+      if (!store) throw new Error('BotGhost Redux store not found');
+      const bot = store.getState().data.bot;
+      const normalizeList = (container, kind) => {
+        if (!container) return [];
+        const entries = Array.isArray(container)
+          ? container.map((item, idx) => [idx, item])
+          : Object.entries(container).map(([k, item]) => [Number.isNaN(Number(k)) ? k : Number(k), item]);
+        return entries
+          .filter(([, item]) => item && typeof item === 'object' && item.compressed_tree)
+          .map(([index, item]) => ({
+            kind,
+            index,
+            id: item.id || null,
+            int_id: item.int_id || null,
+            name: item.name || item.title || String(index),
+            groupId: item.groupId || null,
+            enabled: item.enabled !== false,
+            compressed_tree: item.compressed_tree,
+          }));
+      };
+      const timedEvents = Array.isArray(bot.commands?.timed_events?.events)
+        ? bot.commands.timed_events.events
+        : [];
+      return JSON.stringify({
+        exportedAt: new Date().toISOString(),
+        botId: bot.id || null,
+        botName: bot.name || null,
+        last_save: bot.last_save || null,
+        slash: normalizeList(bot.commands?.slash?.commands, 'slash'),
+        custom: normalizeList(bot.commands?.custom_commands?.commands, 'custom'),
+        event: normalizeList(bot.commands?.custom_events?.events, 'event'),
+        timed_events: timedEvents,
+      });
+    })()`,
+    CDP_TIMEOUT_MS,
+  );
+
+  return JSON.parse(raw);
+}
+
+async function syncTimedEventViaCDP(timedEventSpec) {
+  const payloadJson = JSON.stringify(timedEventSpec);
+  const browserFn = (specStr) => {
+    const spec = JSON.parse(specStr);
+    const rootEl = document.getElementById('root') || document.body;
+    const rk = Object.keys(rootEl).find(
+      (k) => k.startsWith('__reactContainer') || k.startsWith('__reactFiber'),
+    );
+    if (!rk) return { ok: false, error: 'No react root' };
+    const q = [rootEl[rk]];
+    const seen = new Set();
+    let store = null;
+    let cb = null;
+    while (q.length) {
+      const n = q.shift();
+      if (!n || seen.has(n)) continue;
+      seen.add(n);
+      if (!store && (n.memoizedProps?.store?.getState || n.stateNode?.getState)) {
+        store = n.memoizedProps?.store || n.stateNode;
+      }
+      if (
+        !cb &&
+        n.stateNode &&
+        typeof n.stateNode.validateSave === 'function' &&
+        typeof n.stateNode.buildCommand === 'function'
+      ) {
+        cb = n.stateNode;
+      }
+      if (store && cb) break;
+      if (n.child) q.push(n.child);
+      if (n.sibling) q.push(n.sibling);
+    }
+    if (!store) return { ok: false, error: 'Missing Redux store' };
+
+    const curMod = store.getState().data?.bot?.commands?.timed_events || {
+      timezone: 'Asia/Ho_Chi_Minh',
+      timezone_default: false,
+      events: [],
+    };
+    const nextEvents = Array.isArray(curMod.events) ? [...curMod.events] : [];
+    const idx = nextEvents.findIndex((e) => e && e.id === spec.id);
+    if (idx >= 0) nextEvents[idx] = { ...nextEvents[idx], ...spec };
+    else nextEvents.push(spec);
+
+    const nextMod = { ...curMod, events: nextEvents };
+    if (cb?.props?.setBotModule) {
+      cb.props.setBotModule({ module: 'timed_events', module_data: nextMod });
+    } else {
+      store.dispatch({
+        type: 'SET_BOT_MODULE',
+        payload: { module: 'timed_events', module_data: nextMod },
+      });
+    }
+    const verify = (store.getState().data?.bot?.commands?.timed_events?.events || []).some(
+      (e) => e && e.id === spec.id,
+    );
+    return { ok: verify, id: spec.id, totalTimedEvents: nextEvents.length };
+  };
+
+  const expr = `(${browserFn.toString()})(${JSON.stringify(payloadJson)})`;
+  const res = await cdpEval(expr, CDP_TIMEOUT_MS);
+  if (!res?.ok) {
+    throw new Error(`Failed to register timed_events schedule in Redux: ${JSON.stringify(res)}`);
+  }
+  return res;
+}
+
+async function deployItemViaHardenedCDP({
+  kind = 'slash',
+  groupId = GA_GROUP_ID,
+  name,
+  elements,
+  allowCreate = false,
+  strictSymbols = false,
+  timedEventSpec = null,
+}) {
+  const payloadJson = JSON.stringify({
+    kind,
+    name,
+    groupId,
+    elements,
+    allowCreate,
+    timedEventSpec,
+  });
+
+  const browserFn = async (jsonStr) => {
+    const cfg = JSON.parse(jsonStr);
+    const rootEl = document.getElementById('root') || document.body;
+    const rk = Object.keys(rootEl).find(
+      (k) => k.startsWith('__reactContainer') || k.startsWith('__reactFiber'),
+    );
+    if (!rk) return { ok: false, error: 'No react root' };
+    const q = [rootEl[rk]];
+    const seen = new Set();
+    let store = null;
+    let cb = null;
+    while (q.length) {
+      const n = q.shift();
+      if (!n || seen.has(n)) continue;
+      seen.add(n);
+      if (!store && (n.memoizedProps?.store?.getState || n.stateNode?.getState)) {
+        store = n.memoizedProps?.store || n.stateNode;
+      }
+      if (
+        !cb &&
+        n.stateNode &&
+        typeof n.stateNode.validateSave === 'function' &&
+        typeof n.stateNode.buildCommand === 'function'
+      ) {
+        cb = n.stateNode;
+      }
+      if (store && cb) break;
+      if (n.child) q.push(n.child);
+      if (n.sibling) q.push(n.sibling);
+    }
+    if (!store || !cb) return { ok: false, error: 'Missing store or CommandBuilder' };
+
+    if (cfg.timedEventSpec) {
+      const curMod = store.getState().data?.bot?.commands?.timed_events || {
+        timezone: 'Asia/Ho_Chi_Minh',
+        timezone_default: false,
+        events: [],
+      };
+      const nextEvents = Array.isArray(curMod.events) ? [...curMod.events] : [];
+      const tIdx = nextEvents.findIndex((e) => e && e.id === cfg.timedEventSpec.id);
+      if (tIdx >= 0) nextEvents[tIdx] = { ...nextEvents[tIdx], ...cfg.timedEventSpec };
+      else nextEvents.push(cfg.timedEventSpec);
+      const nextMod = { ...curMod, events: nextEvents };
+      if (cb.props?.setBotModule) {
+        cb.props.setBotModule({ module: 'timed_events', module_data: nextMod });
+      } else {
+        store.dispatch({
+          type: 'SET_BOT_MODULE',
+          payload: { module: 'timed_events', module_data: nextMod },
+        });
+      }
+    }
+
+    const isEvent = cfg.kind === 'event';
+    const listInit = isEvent
+      ? store.getState().data.bot.commands.custom_events?.events || []
+      : store.getState().data.bot.commands.slash?.commands || [];
+
+    let targetIdx = null;
+    if (Array.isArray(listInit)) {
+      const found = listInit.findIndex((x) => x && x.name === cfg.name);
+      targetIdx = found >= 0 ? found : null;
+    } else if (listInit && typeof listInit === 'object') {
+      const foundEntry = Object.entries(listInit).find(([, x]) => x && x.name === cfg.name);
+      if (foundEntry) {
+        const [k] = foundEntry;
+        targetIdx = Number.isNaN(Number(k)) ? k : Number(k);
+      }
+    }
+    if (targetIdx === null && !cfg.allowCreate) {
+      return { ok: false, error: `${cfg.kind} "${cfg.name}" not found in Redux` };
+    }
+
+    cb.props.setBuilderMode(
+      isEvent
+        ? {
+            mode: 'event',
+            components: { Guild: true, Channel: true, User: true, Member: true, Message: true },
+          }
+        : {
+            mode: 'command',
+            components: { Guild: true, Channel: true, User: true, Member: true, Interaction: true },
+          },
+    );
+    cb.props.setBuilderIndex(targetIdx);
+    store.dispatch({ type: 'SET_GROUP_ID', payload: cfg.groupId ?? null });
+    cb.props.setSelected(null);
+    cb.props.setElements(cfg.elements);
+    await new Promise((r) => setTimeout(r, 340));
+
+    const firstTestNode = cfg.elements.find((e) => e.type === 'action' || e.type === 'condition');
+    if (firstTestNode) {
+      cb.props.setSelected(String(firstTestNode.id));
+      await new Promise((r) => setTimeout(r, 70));
+      cb.props.setSelected(null);
+      await new Promise((r) => setTimeout(r, 70));
+    }
+
+    const probBtn = [...document.querySelectorAll('button')].find((b) =>
+      /Problems|No problems/i.test(b.innerText || ''),
+    );
+    const probText = probBtn ? probBtn.innerText.trim().replace(/\s+/g, ' ') : null;
+    const canSave = cb.validateSave();
+    if (!canSave || !probText || !/No problems/i.test(probText) || /Problems\s+[1-9]/.test(probText)) {
+      return { ok: false, blocked: true, canSave, probText };
+    }
+
+    const findSaveErrorToast = () => {
+      const nodes = [
+        ...document.querySelectorAll(
+          '[role="alert"], [role="dialog"], .Toastify__toast, [class*="toast"], [class*="alert"], [class*="notification"]',
+        ),
+      ];
+      for (const el of nodes) {
+        const txt = (el.innerText || '').trim();
+        if (
+          /save\s*failed|failed\s*to\s*save|unauthorized|forbidden|permission\s*denied|error\s*saving|someone\s*saved\s*this\s*bot/i.test(
+            txt,
+          )
+        ) {
+          return txt.slice(0, 300);
+        }
+      }
+      return null;
+    };
+
+    const beforeSave = store.getState().data.bot.last_save;
+    const saveBtnRe = isEvent ? /^Save Event$/i : /^Save Command$/i;
+    let saveBtn = null;
+    for (let w = 0; w < 15; w += 1) {
+      saveBtn = [...document.querySelectorAll('button')].find((b) =>
+        saveBtnRe.test((b.innerText || '').trim()),
+      );
+      if (saveBtn) break;
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    if (saveBtn) {
+      await new Promise((r) => setTimeout(r, 180));
+      saveBtn.click();
+    } else if (typeof cb.save === 'function') {
+      await cb.save();
+    } else {
+      return { ok: false, error: 'Save button not found', canSave, probText };
+    }
+
+    for (let i = 0; i < 160; i += 1) {
+      await new Promise((r) => setTimeout(r, 250));
+      const errToast = findSaveErrorToast();
+      if (errToast) {
+        return { ok: false, saveFailed: true, toastText: errToast, name: cfg.name, probText, canSave };
+      }
+      const st = store.getState();
+      if (st.data.bot.last_save !== beforeSave) {
+        let saveRequired = st.builder.builderSaveRequired ?? st.builder.saveRequired ?? false;
+        for (let settle = 0; settle < 8 && saveRequired !== false; settle += 1) {
+          await new Promise((r) => setTimeout(r, 250));
+          const stSettle = store.getState();
+          saveRequired =
+            stSettle.builder.builderSaveRequired ?? stSettle.builder.saveRequired ?? false;
+        }
+        const stDone = store.getState();
+        const postList = isEvent
+          ? stDone.data.bot.commands.custom_events?.events || []
+          : stDone.data.bot.commands.slash?.commands || [];
+        const saved = Array.isArray(postList)
+          ? postList.find((x) => x && x.name === cfg.name)
+          : Object.values(postList || {}).find((x) => x && x.name === cfg.name);
+        if (!saved?.compressed_tree) {
+          return { ok: false, error: 'Saved item missing compressed_tree' };
+        }
+        return {
+          ok: (stDone.builder.builderSaveRequired ?? stDone.builder.saveRequired ?? false) === false,
+          kind: cfg.kind,
+          name: cfg.name,
+          probText,
+          canSave: cb.validateSave(),
+          builderSaveRequired:
+            stDone.builder.builderSaveRequired ?? stDone.builder.saveRequired ?? false,
+          beforeSave,
+          afterSave: stDone.data.bot.last_save,
+          compressed_tree: saved.compressed_tree,
+        };
+      }
+    }
+    return { ok: false, timeout: true, probText, canSave };
+  };
+
+  const expr = `(${browserFn.toString()})(${JSON.stringify(payloadJson)})`;
+  const res = await cdpEval(expr, CDP_SAVE_TIMEOUT_MS);
+  if (!res?.ok) {
+    throw new Error(`CDP deploy failed for ${kind}:${name}: ${JSON.stringify(res)}`);
+  }
+  if (
+    res.canSave !== true ||
+    res.builderSaveRequired !== false ||
+    !/No problems/i.test(res.probText || '')
+  ) {
+    throw new Error(`UI post-save assertion failed for ${kind}:${name}: ${JSON.stringify(res)}`);
+  }
+  const decomp = JSON.parse(LZString.decompressFromBase64(res.compressed_tree) || 'null');
+  assertStrictValidElements(decomp, `saved:${kind}:${name}`, { strictSymbols });
+  return {
+    ok: true,
+    kind,
+    name: res.name,
+    probText: res.probText,
+    canSave: res.canSave,
+    builderSaveRequired: res.builderSaveRequired,
+    beforeSave: res.beforeSave,
+    afterSave: res.afterSave,
+    decompressedCount: decomp.length,
+  };
+}
+
+export function verifyPostSaveV26Inventory(postInv) {
+  const staleRefs = findStalePreV26AckRefsInInventory(postInv);
+
+  const getSlashDecomp = (cmdName) => {
+    const item = (postInv?.slash || []).find((c) => c?.name === cmdName);
+    return item ? decompressBotGhostTree(item) || [] : [];
+  };
+  const getEventDecomp = (evName) => {
+    const item = (postInv?.event || []).find((e) => e?.name === evName);
+    return item ? decompressBotGhostTree(item) || [] : [];
+  };
+
+  const updDecomp = getSlashDecomp('updates');
+  const updatesHasWikiBtn = updDecomp.some((e) => e.id === 'upds_btn_wiki_0');
+  const updVerSel = updDecomp.find((e) => e.id === 'sel_upds_ver');
+  const updatesVersionChoices = updVerSel?.data?.data?.basic_options?.length || 0;
+  const updatesLatestValue = updVerSel?.data?.data?.basic_options?.[0]?.value || null;
+
+  const dpDecomp = getSlashDecomp('dongphu');
+  const ttDecomp = getSlashDecomp('thutrieu');
+  const shopDecomp = getSlashDecomp('shop');
+  const shopPotionsSel = shopDecomp.find((e) => e.id === 'sel_shop_potions');
+  const shopPotionsOptionCount = shopPotionsSel?.data?.data?.basic_options?.length || 0;
+
+  const expectedEventNames = [
+    'SuMi — Động Phủ (Join)',
+    'SuMi — Động Phủ (Leave)',
+    'SuMi — Động Phủ (Switch)',
+    'SuMi — Động Phủ (Overflow Tick 2m)',
+  ];
+  let customEventsVerifiedCount = 0;
+  for (const evName of expectedEventNames) {
+    const evEls = getEventDecomp(evName);
+    if (evEls.length > 0) {
+      assertStrictValidElements(evEls, `post-audit:${evName}`, { strictSymbols: true });
+      customEventsVerifiedCount += 1;
+    }
+  }
+
+  const tickEls = getEventDecomp('SuMi — Động Phủ (Overflow Tick 2m)');
+  const tickRoot = tickEls.find((e) => e.id === 'root');
+  const tickRootTimerId = tickRoot?.data?.data?.timer_id || null;
+  const overflowTimerRegistered =
+    tickRootTimerId === DONG_PHU_OVERFLOW_TIMER_ID &&
+    (postInv?.timed_events || []).some((t) => t && t.id === DONG_PHU_OVERFLOW_TIMER_ID);
+
+  const summary = {
+    stalePreV26AckCount: staleRefs.length,
+    staleRefs,
+    updatesHasWikiBtn,
+    updatesVersionChoices,
+    updatesLatestValue,
+    dongphuElements: dpDecomp.length,
+    thutrieuElements: ttDecomp.length,
+    shopPotionsOptionCount,
+    customEventsVerifiedCount,
+    tickRootTimerId,
+    overflowTimerRegistered,
+  };
+
+  if (
+    staleRefs.length > 0 ||
+    !updatesHasWikiBtn ||
+    updatesVersionChoices !== 20 ||
+    updatesLatestValue !== '2.6' ||
+    dpDecomp.length < 30 ||
+    ttDecomp.length < 40 ||
+    shopPotionsOptionCount !== 9 ||
+    customEventsVerifiedCount !== 4 ||
+    !overflowTimerRegistered
+  ) {
+    throw new Error(`Post-save v2.6 verification failed: ${JSON.stringify(summary)}`);
+  }
+
+  return summary;
+}
+
+export async function executeV26ReleaseDeploy({
+  apply = false,
+  channelIds = DEFAULT_PLACEHOLDER_CHANNEL_IDS,
+  backupOutPath = DEFAULT_RELEASE_BACKUP_OUT_PATH,
+  deps = {},
+} = {}) {
+  if (!apply) {
+    return runOfflineDryRunValidation(channelIds);
+  }
+
+  const validChannelIds = assertValidLiveDongPhuChannelIds(channelIds);
+
+  const ensureBuilderMountedFn = deps.ensureBuilderMountedFn || ensureBuilderMounted20s;
+  const scanInventoryFn = deps.scanInventoryFn || scanBotGhostInventory;
+  const syncTimedEventFn = deps.syncTimedEventFn || syncTimedEventViaCDP;
+  const deployItemFn = deps.deployItemFn || deployItemViaHardenedCDP;
+  const writeBackupFn =
+    deps.writeBackupFn ||
+    ((filePath, invData) => {
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      fs.writeFileSync(filePath, JSON.stringify(invData, null, 2), 'utf8');
+    });
+
+  await ensureBuilderMountedFn();
+  const preInventory = await scanInventoryFn();
+  writeBackupFn(backupOutPath, preInventory);
+
+  const plan = buildV26ReleasePlanFromInventory(preInventory, validChannelIds);
+
+  const savedSlash = [];
+  for (let i = 0; i < plan.slashQueue.length; i += 1) {
+    await ensureBuilderMountedFn();
+    const item = plan.slashQueue[i];
+    const res = await deployItemFn(item);
+    if (!res?.ok) {
+      throw new Error(`Failed saving slash /${item.name}: ${JSON.stringify(res)}`);
+    }
+    savedSlash.push(res);
+  }
+
+  await ensureBuilderMountedFn();
+  await syncTimedEventFn(plan.timedEventSpec);
+
+  const savedEvents = [];
+  for (let i = 0; i < plan.eventQueue.length; i += 1) {
+    await ensureBuilderMountedFn();
+    const evItem = plan.eventQueue[i];
+    const res = await deployItemFn(evItem);
+    if (!res?.ok) {
+      throw new Error(`Failed saving custom event "${evItem.name}": ${JSON.stringify(res)}`);
+    }
+    savedEvents.push(res);
+  }
+
+  const postInv = await scanInventoryFn();
+  const audit = verifyPostSaveV26Inventory(postInv);
+
+  return {
+    ok: true,
+    mode: 'live-cdp-apply',
+    backup_saved_to: backupOutPath,
+    saved_slash_count: savedSlash.length,
+    saved_event_count: savedEvents.length,
+    audit,
   };
 }
 
@@ -2126,15 +2983,17 @@ async function main() {
       : DONG_PHU_CHAMBERS.map((c) => chRaw.channel_map?.[c.chamber_id]).filter(Boolean);
   }
 
-  if (isApply) {
-    throw new Error(
-      'Live BotGhost CDP --apply is gated until explicit release approval & provisioned Discord channel IDs (--channels). Use --offline-dry-run during staging.',
-    );
-  }
+  const result = await executeV26ReleaseDeploy({
+    apply: isApply,
+    channelIds,
+  });
 
-  const summary = runOfflineDryRunValidation(channelIds);
-  console.log('[deploy_v2_6_release_botghost] OFFLINE DRY-RUN VALIDATION PASSED:');
-  console.log(JSON.stringify(summary, null, 2));
+  if (isApply) {
+    console.log('[deploy_v2_6_release_botghost] LIVE CDP --apply & POST-SAVE AUDIT PASSED:');
+  } else {
+    console.log('[deploy_v2_6_release_botghost] OFFLINE DRY-RUN VALIDATION PASSED:');
+  }
+  console.log(JSON.stringify(result, null, 2));
 }
 
 const isDirectCli =

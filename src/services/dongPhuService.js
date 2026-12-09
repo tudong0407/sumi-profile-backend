@@ -1973,6 +1973,15 @@ export async function ventTrocKhiFromMinigame(
 /**
  * Voice Join / Leave / Switch event handler (`POST /api/dongphu/voice-event`).
  */
+function cleanBotGhostChannelParam(rawVal) {
+  if (rawVal === null || rawVal === undefined) return null;
+  const str = String(rawVal).trim();
+  if (!str || str === 'null' || str === 'undefined') return null;
+  // Strip unreplaced BotGhost variable placeholders (e.g. "{VoiceState.channelId}", "{dpt_vs_res.response.channel_id}")
+  if (/^\{.+\}$/.test(str) || /\{[A-Za-z0-9_.\[\]-]+\}/.test(str)) return null;
+  return str;
+}
+
 export async function handleDongPhuVoiceEvent(payload = {}, opts = {}) {
   const uid = sanitizeUserId(payload.userId ?? payload.user_id);
   if (!uid) {
@@ -2004,8 +2013,27 @@ export async function handleDongPhuVoiceEvent(payload = {}, opts = {}) {
   const rawEventType = String(payload.eventType ?? payload.event_type ?? payload.action ?? payload.type ?? 'join')
     .trim()
     .toLowerCase();
-  const rawNewChannel = payload.channelId ?? payload.channel_id ?? payload.newChannelId ?? payload.new_channel_id ?? payload.chamberId ?? payload.chamber_id ?? null;
-  const rawOldChannel = payload.oldChannelId ?? payload.old_channel_id ?? payload.prevChannelId ?? payload.fromChannelId ?? null;
+  const cleanNewChannel =
+    cleanBotGhostChannelParam(payload.newChannelId) ??
+    cleanBotGhostChannelParam(payload.new_channel_id);
+  const cleanDirectChannel =
+    cleanBotGhostChannelParam(payload.channelId) ??
+    cleanBotGhostChannelParam(payload.channel_id);
+  const cleanChamberParam =
+    cleanBotGhostChannelParam(payload.chamberId) ??
+    cleanBotGhostChannelParam(payload.chamber_id);
+
+  // On voiceChannelSwitch, prioritize newChannelId first so an unreplaced/shadowing channelId never masks destination!
+  const rawNewChannel =
+    rawEventType === 'switch'
+      ? cleanNewChannel ?? cleanDirectChannel ?? cleanChamberParam ?? null
+      : cleanDirectChannel ?? cleanNewChannel ?? cleanChamberParam ?? null;
+  const rawOldChannel =
+    cleanBotGhostChannelParam(payload.oldChannelId) ??
+    cleanBotGhostChannelParam(payload.old_channel_id) ??
+    cleanBotGhostChannelParam(payload.prevChannelId) ??
+    cleanBotGhostChannelParam(payload.fromChannelId) ??
+    null;
 
   const targetChamber = rawEventType === 'leave' ? null : resolveVoiceChamber(rawNewChannel);
   const oldChamber = resolveVoiceChamber(rawOldChannel);
@@ -2409,7 +2437,10 @@ export async function reconcileDongPhuVoiceState(payload = {}, opts = {}) {
 
   // Accept explicit boolean `inExpectedVoiceChannel` OR derive from `actualChannelId` / `voiceHttpStatus === 404`
   const rawInExpected = payload.inExpectedVoiceChannel ?? payload.in_expected_voice_channel;
-  const actualChannelId = payload.actualChannelId ?? payload.actual_channel_id ?? null;
+  const actualChannelId =
+    cleanBotGhostChannelParam(payload.actualChannelId) ??
+    cleanBotGhostChannelParam(payload.actual_channel_id) ??
+    null;
   const voiceStatus = Number(payload.voiceStatus ?? payload.voice_status ?? 200);
 
   return withGlobalUserLock(uid, async () => {

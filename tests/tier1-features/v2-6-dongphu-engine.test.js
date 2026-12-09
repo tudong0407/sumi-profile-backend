@@ -1530,3 +1530,87 @@ test('8. [Fix Round 1] 2m ticks emit periodic_voice_verify at 30m capping ghost 
   assert.equal(harvDb.state.user_dong_phu_profiles.get(harvUid).unclaimed_lt, 0);
   assert.equal(harvDb.state.user_dong_phu_profiles.get(harvUid).total_harvested_lt, 3000);
 });
+
+test('9. Unreplaced BotGhost placeholder resilience on voiceChannelSwitch & reconcileDongPhuVoiceState', async (t) => {
+  t.after(() => __setSupabaseMockForDongPhu(undefined));
+
+  const uid = '961000000000000099';
+  const now0 = new Date('2026-12-10T01:00:00.000Z');
+  const mockDb = createDongPhuMockDb({
+    users: [{ user_id: uid, username: 'SwitchTester', linh_thach: 90000 }],
+    user_dong_phu_rentals: [
+      {
+        user_id: uid,
+        chamber_id: 'dp_1_thanh_van',
+        expires_at: new Date(now0.getTime() + 7 * 86400_000).toISOString(),
+      },
+      {
+        user_id: uid,
+        chamber_id: 'dp_2_than_nong',
+        expires_at: new Date(now0.getTime() + 7 * 86400_000).toISOString(),
+      },
+    ],
+  });
+  __setSupabaseMockForDongPhu(mockDb);
+
+  // 9a. Switching from a normal voice room INTO dp_1_thanh_van when {VoiceState.channelId} is unreplaced!
+  const swIntoRes = await handleDongPhuVoiceEvent({
+    userId: uid,
+    action: 'switch',
+    channelId: '{VoiceState.channelId}',
+    newChannelId: 'dp_1_thanh_van',
+    oldChannelId: '1026096141273661999',
+    now: now0,
+  });
+  assert.equal(swIntoRes.success, true);
+  assert.equal(swIntoRes.action, 'cultivating');
+  assert.equal(swIntoRes.session_mode, 'cultivating');
+  assert.equal(swIntoRes.chamber_id, 'dp_1_thanh_van');
+  assert.equal(mockDb.state.user_dong_phu_profiles.get(uid).active_chamber_id, 'dp_1_thanh_van');
+
+  // 9b. Switching directly from dp_1_thanh_van -> dp_2_than_nong with unreplaced {VoiceState.channelId}
+  const t30m = new Date(now0.getTime() + 30 * 60_000);
+  const swBetweenRes = await handleDongPhuVoiceEvent({
+    userId: uid,
+    action: 'switch',
+    channelId: '{VoiceState.channelId}',
+    newChannelId: 'dp_2_than_nong',
+    oldChannelId: 'dp_1_thanh_van',
+    now: t30m,
+  });
+  assert.equal(swBetweenRes.success, true);
+  assert.equal(mockDb.state.user_dong_phu_profiles.get(uid).active_chamber_id, 'dp_2_than_nong');
+  assert.ok(mockDb.state.user_dong_phu_profiles.get(uid).unclaimed_lt >= 200);
+
+  // 9c. Reconcile when Discord GET /voice-states/{uid} returns 404 and BotGhost passes literal "{dpt_vs_res.response.channel_id}"
+  const t310m = new Date(now0.getTime() + 310 * 60_000);
+  const rec404 = await reconcileDongPhuVoiceState({
+    userId: uid,
+    actualChannelId: '{dpt_vs_res.response.channel_id}',
+    now: t310m,
+  });
+  assert.equal(rec404.success, true);
+  assert.equal(rec404.action, 'ghost_closed');
+  assert.equal(rec404.kick_voice, false);
+  assert.equal(mockDb.state.user_dong_phu_profiles.get(uid).active_chamber_id, null);
+
+  // 9d. Re-enter dp_2_than_nong, then switch OUT to a non-Động-Phủ room with unreplaced {NewVoiceState.channelId}
+  const t320m = new Date(now0.getTime() + 320 * 60_000);
+  await handleDongPhuVoiceEvent({
+    userId: uid,
+    action: 'join',
+    channelId: 'dp_2_than_nong',
+    now: t320m,
+  });
+  const swOutRes = await handleDongPhuVoiceEvent({
+    userId: uid,
+    action: 'switch',
+    channelId: '{VoiceState.channelId}',
+    newChannelId: '1026096141273661999',
+    oldChannelId: 'dp_2_than_nong',
+    now: new Date(t320m.getTime() + 10 * 60_000),
+  });
+  assert.equal(swOutRes.success, true);
+  assert.equal(swOutRes.action, 'left_dongphu');
+  assert.equal(mockDb.state.user_dong_phu_profiles.get(uid).active_chamber_id, null);
+});

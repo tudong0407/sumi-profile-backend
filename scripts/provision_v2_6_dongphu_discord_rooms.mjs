@@ -22,7 +22,6 @@
  */
 
 import fs from 'node:fs';
-import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DONG_PHU_CHAMBERS } from '../src/data/v26DongPhuCatalog.js';
@@ -32,6 +31,7 @@ const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 
 export const SUMI_GUILD_ID = '1026096141273661450';
+export const DEFAULT_BOTGHOST_BOT_ID = '916469360401453067';
 export const ROLE_EVERYONE_ID = '1026096141273661450';
 export const ROLE_CACH_LY_ID = '1474776271883079681';
 export const ROLE_NO_LE_ID = '1026099349689741322';
@@ -107,124 +107,246 @@ export function buildDongPhuDiscordCategoryPayload() {
   };
 }
 
-function fetchJsonHttp(url) {
-  return new Promise((resolve, reject) => {
-    const req = http.get(url, (res) => {
-      let body = '';
-      res.setEncoding('utf8');
-      res.on('data', (chunk) => {
-        body += chunk;
-      });
-      res.on('end', () => {
-        try {
-          resolve(JSON.parse(body));
-        } catch (err) {
-          reject(err);
-        }
-      });
-    });
-    req.on('error', reject);
-  });
-}
-
-async function applyProvisionViaBotGhostCdp(plan, outPath) {
-  const { default: WebSocket } = await import('ws');
-  const { cdpEval } = await import('./ga_builder_lib.mjs');
-  if (!globalThis.WebSocket) globalThis.WebSocket = WebSocket;
-
-  const targets = await fetchJsonHttp('http://127.0.0.1:9222/json/list');
-  const bgPage = (targets || []).find(
-    (t) => t.type === 'page' && /botghost\.com\/dashboard/i.test(t.url || ''),
-  );
-  if (!bgPage?.webSocketDebuggerUrl) {
-    throw new Error('Could not find open BotGhost dashboard tab on CDP port 9222.');
+/**
+ * Builds the exact BotGhost authenticated backend proxy payload (`POST /api/dashboard/test_api_action`)
+ * using `Authorization: Bot {TOKEN_SECRET}` so browser CORS never blocks Discord REST calls.
+ */
+export function buildBotGhostTestApiActionPayload({
+  botId = DEFAULT_BOTGHOST_BOT_ID,
+  method = 'GET',
+  url,
+  body = null,
+} = {}) {
+  const upperMethod = String(method || 'GET').toUpperCase();
+  const cleanUrl = String(url || '');
+  if (!cleanUrl) {
+    throw new Error('buildBotGhostTestApiActionPayload requires a non-empty url');
+  }
+  if (
+    upperMethod === 'GET' &&
+    /\/guilds\/1026096141273661450\/?$/.test(cleanUrl)
+  ) {
+    throw new Error('ANTI-HANG GUARD: NEVER call GET /guilds/1026096141273661450!');
   }
 
-  const expr = `
-    (async () => {
-      const plan = ${JSON.stringify(plan)};
-      const findToken = () => {
-        const state = window.__NEXT_DATA__ || {};
-        for (const k of Object.keys(localStorage)) {
-          const v = localStorage.getItem(k) || '';
-          if (v.includes('bot_token')) {
-            try { const p = JSON.parse(v); if (p.bot_token) return p.bot_token; } catch {}
-          }
-        }
-        const el = [...document.querySelectorAll('*')].find((n) => n._reactRootContainer || Object.keys(n).some((k) => k.startsWith('__reactContainer')));
-        return window.__BG_BOT_TOKEN__ || null;
-      };
-      const botToken = findToken();
-      if (!botToken) {
-        throw new Error('Bot token not exposed in page context; inject window.__BG_BOT_TOKEN__ or run from authenticated session.');
-      }
-      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-      const discordReq = async (method, url, body) => {
-        for (let attempt = 0; attempt < 4; attempt += 1) {
-          const res = await fetch(url, {
-            method,
-            headers: {
-              'Authorization': 'Bot ' + botToken,
-              'Content-Type': 'application/json',
-            },
-            body: body ? JSON.stringify(body) : undefined,
-          });
-          if (res.status === 429) {
-            const retryData = await res.json().catch(() => ({}));
-            const waitMs = Math.ceil((Number(retryData.retry_after || 1.5) + 0.25) * 1000);
-            await sleep(waitMs);
-            continue;
-          }
-          const data = await res.json();
-          if (!res.ok) {
-            throw new Error('Discord API ' + res.status + ': ' + JSON.stringify(data));
-          }
-          return data;
-        }
-        throw new Error('Exceeded Discord API retry budget');
-      };
+  const hasBody = body !== null && body !== undefined;
+  const headers = [{ key: 'Authorization', value: 'Bot {TOKEN_SECRET}' }];
+  if (hasBody) {
+    headers.push({ key: 'Content-Type', value: 'application/json' });
+  }
 
-      const existing = await discordReq('GET', plan.endpoint);
-      let cat = existing.find((c) => c.type === 4 && c.name === plan.category.name);
-      if (!cat) {
-        cat = await discordReq('POST', plan.endpoint, plan.category);
-        await sleep(1100);
-      }
-
-      const channelMap = {};
-      const createdChannels = [];
-      for (const chSpec of plan.voice_channels) {
-        let found = existing.find(
-          (c) => c.type === 2 && c.parent_id === cat.id && c.name === chSpec.name,
-        );
-        if (!found) {
-          found = await discordReq('POST', plan.endpoint, {
-            name: chSpec.name,
-            type: 2,
-            parent_id: cat.id,
-          });
-          await sleep(1100);
+  const requestOptions = {
+    method: upperMethod,
+    url: cleanUrl,
+    headers,
+    params: [],
+    body: [],
+    ...(hasBody
+      ? {
+          rawBody: typeof body === 'string' ? body : JSON.stringify(body),
+          contentType: 'application/json',
         }
-        channelMap[chSpec.chamber_id] = found.id;
-        createdChannels.push({
-          chamber_id: chSpec.chamber_id,
-          channel_id: found.id,
-          name: found.name,
-          parent_id: cat.id,
+      : {}),
+    options: {
+      excludeEmptyFields: true,
+      replaceHeaders: true,
+      replaceURL: true,
+      ...(hasBody
+        ? {
+            replaceBody: true,
+            bodyMode: 'raw',
+            contentType: 'application/json',
+            failOnError: false,
+          }
+        : { failOnError: false }),
+    },
+  };
+
+  return {
+    bot_id: String(botId || DEFAULT_BOTGHOST_BOT_ID),
+    request_options: requestOptions,
+  };
+}
+
+/**
+ * Applies the Động Phủ Discord Category + 8 Voice Channels provisioning plan idempotently.
+ * - If `opts.discordBotToken` (or `process.env.DISCORD_BOT_TOKEN`) is set, calls Discord REST directly from Node.
+ * - Otherwise, evaluates against BotGhost's authenticated `/api/dashboard/test_api_action` proxy via 2-arg `cdpEval(expr, 60000)`.
+ */
+export async function applyDongPhuDiscordProvision(plan, opts = {}) {
+  const {
+    outPath = '',
+    discordBotToken = process.env.DISCORD_BOT_TOKEN || '',
+    cdpEvalFn = null,
+    fetchImpl = globalThis.fetch,
+    sleepFn = (ms) => new Promise((r) => setTimeout(r, ms)),
+    cdpTimeoutMs = 60000,
+    mutationPaceMs = 1100,
+  } = opts;
+
+  let discordReq;
+
+  if (discordBotToken) {
+    if (typeof fetchImpl !== 'function') {
+      throw new Error('fetchImpl is required for direct DISCORD_BOT_TOKEN provisioning');
+    }
+    discordReq = async (method, url, body = null) => {
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const hasBody = body !== null && body !== undefined;
+        const res = await fetchImpl(url, {
+          method,
+          headers: {
+            Authorization: `Bot ${discordBotToken}`,
+            ...(hasBody ? { 'Content-Type': 'application/json' } : {}),
+          },
+          body: hasBody ? JSON.stringify(body) : undefined,
         });
+        if (res.status === 429) {
+          const retryData = await res.json().catch(() => ({}));
+          const waitMs = Math.ceil((Number(retryData?.retry_after || 1.5) + 0.35) * 1000);
+          await sleepFn(waitMs);
+          continue;
+        }
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          throw new Error(`Discord API ${res.status} on ${method} ${url}: ${JSON.stringify(data)}`);
+        }
+        return data;
       }
+      throw new Error(`Exceeded Discord API retry budget on ${method} ${url}`);
+    };
+  } else {
+    let evalFn = cdpEvalFn;
+    if (!evalFn) {
+      const { default: WebSocket } = await import('ws');
+      const { cdpEval } = await import('./ga_builder_lib.mjs');
+      if (!globalThis.WebSocket) globalThis.WebSocket = WebSocket;
+      evalFn = cdpEval;
+    }
 
-      return {
-        guild_id: plan.guild_id,
-        category_id: cat.id,
-        category_name: cat.name,
-        channel_map: channelMap,
-        channels: createdChannels,
-      };
-    })()
-  `;
+    const botProbeExpr = `(() => {
+      const rootEl = document.getElementById('root') || document.body;
+      const rk = rootEl && Object.keys(rootEl).find((k) => k.startsWith('__reactContainer') || k.startsWith('__reactFiber'));
+      if (!rk) return { ready: false, botId: null, url: location.href };
+      const q = [rootEl[rk]];
+      const seen = new Set();
+      while (q.length) {
+        const n = q.shift();
+        if (!n || seen.has(n)) continue;
+        seen.add(n);
+        const store = n.memoizedProps?.store || (typeof n.stateNode?.getState === 'function' ? n.stateNode : null);
+        if (store && typeof store.getState === 'function') {
+          const botId = store.getState()?.data?.bot?.id || null;
+          return { ready: Boolean(botId), botId: botId ? String(botId) : null, url: location.href };
+        }
+        if (n.child) q.push(n.child);
+        if (n.sibling) q.push(n.sibling);
+      }
+      return { ready: false, botId: null, url: location.href };
+    })()`;
 
-  const result = await cdpEval(bgPage.webSocketDebuggerUrl, expr, 60000);
+    // Strictly 2-argument call signature: cdpEval(expr, timeoutMs)
+    const botInfo = await evalFn(botProbeExpr, cdpTimeoutMs);
+    if (!botInfo?.ready || !botInfo?.botId) {
+      throw new Error(
+        `BotGhost Redux store not hydrated on open dashboard tab: ${JSON.stringify(botInfo)}`,
+      );
+    }
+    const botId = String(botInfo.botId);
+
+    discordReq = async (method, url, body = null) => {
+      const proxyPayload = buildBotGhostTestApiActionPayload({
+        botId,
+        method,
+        url,
+        body,
+      });
+      const serializedBody = JSON.stringify(proxyPayload);
+
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const proxyExpr = `(async () => {
+          const r = await fetch('/api/dashboard/test_api_action', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: ${JSON.stringify(serializedBody)},
+            signal: AbortSignal.timeout(25000)
+          });
+          const j = await r.json().catch(() => ({}));
+          return {
+            httpStatus: r.status,
+            apiStatus: j?.api_data?.status ?? null,
+            response: j?.api_data?.response ?? null,
+            rawError: j?.error ?? null
+          };
+        })()`;
+
+        // Strictly 2-argument call signature: cdpEval(expr, timeoutMs)
+        const out = await evalFn(proxyExpr, cdpTimeoutMs);
+
+        if (out?.apiStatus === 429 || out?.httpStatus === 429) {
+          const retryAfterSec = Number(out?.response?.retry_after || 1.5);
+          const waitMs = Math.ceil((retryAfterSec + 0.4) * 1000);
+          await sleepFn(waitMs);
+          continue;
+        }
+
+        if (
+          !out ||
+          out.httpStatus >= 400 ||
+          (out.apiStatus !== null && out.apiStatus >= 400)
+        ) {
+          throw new Error(
+            `BotGhost Discord proxy error on ${method} ${url}: http=${out?.httpStatus} api=${out?.apiStatus} resp=${JSON.stringify(out?.response ?? out?.rawError)}`,
+          );
+        }
+        return out.response;
+      }
+      throw new Error(`Exceeded BotGhost Discord proxy retry budget on ${method} ${url}`);
+    };
+  }
+
+  const existing = await discordReq('GET', plan.endpoint);
+  if (!Array.isArray(existing)) {
+    throw new Error(`Expected guild channels array from GET ${plan.endpoint}, got: ${JSON.stringify(existing)}`);
+  }
+
+  let cat = existing.find((c) => c && c.type === 4 && c.name === plan.category.name);
+  if (!cat) {
+    cat = await discordReq('POST', plan.endpoint, plan.category);
+    await sleepFn(mutationPaceMs);
+  }
+
+  const channelMap = {};
+  const createdChannels = [];
+  for (const chSpec of plan.voice_channels) {
+    let found = existing.find(
+      (c) => c && c.type === 2 && c.parent_id === cat.id && c.name === chSpec.name,
+    );
+    if (!found) {
+      found = await discordReq('POST', plan.endpoint, {
+        name: chSpec.name,
+        type: 2,
+        parent_id: cat.id,
+      });
+      await sleepFn(mutationPaceMs);
+    }
+    channelMap[chSpec.chamber_id] = found.id;
+    createdChannels.push({
+      chamber_id: chSpec.chamber_id,
+      channel_id: found.id,
+      name: found.name,
+      parent_id: cat.id,
+    });
+  }
+
+  const result = {
+    guild_id: plan.guild_id,
+    category_id: cat.id,
+    category_name: cat.name,
+    channel_map: channelMap,
+    channels: createdChannels,
+  };
+
   if (outPath) {
     const absOut = path.isAbsolute(outPath) ? outPath : path.join(ROOT, outPath);
     fs.mkdirSync(path.dirname(absOut), { recursive: true });
@@ -247,7 +369,7 @@ async function main() {
     return;
   }
 
-  const applied = await applyProvisionViaBotGhostCdp(plan, outPath);
+  const applied = await applyDongPhuDiscordProvision(plan, { outPath });
   console.log('[provision_v2_6_dongphu_discord_rooms] Mode: --apply COMPLETE');
   console.log(JSON.stringify(applied, null, 2));
 }
