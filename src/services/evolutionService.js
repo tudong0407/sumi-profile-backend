@@ -439,7 +439,7 @@ async function loadEvolutionContext(cleanId, options = {}) {
         })
         .catch((err) => ({ data: null, error: err })),
       getUserBusyExplorationAssets(cleanId).catch(() => null),
-      getLockedThuTrieuPetId(cleanId, { supabase }).catch(() => null),
+      getLockedThuTrieuPetId(cleanId, { supabase, failClosed: true }),
     ]);
     assertEvoDbOk(petsRes, 'loadEvolutionContext:user_pets');
     assertEvoDbOk(itemsRes, 'loadEvolutionContext:user_pet_items');
@@ -478,7 +478,7 @@ async function loadEvolutionContext(cleanId, options = {}) {
   }
   const loadouts = memEvoStore.loadouts.get(cleanId) || [];
   const teamTowerLocks = extractTeamTowerLockSets(memEvoStore.teamTower.get(cleanId) || null);
-  const lockedThuTrieuPetId = await getLockedThuTrieuPetId(cleanId).catch(() => null);
+  const lockedThuTrieuPetId = await getLockedThuTrieuPetId(cleanId, { supabase: null, failClosed: true });
   return {
     user: memEvoStore.users.get(cleanId) || { user_id: cleanId, linh_thach: 0 },
     pets: memEvoStore.pets.get(cleanId) || [],

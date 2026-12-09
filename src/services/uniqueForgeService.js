@@ -53,6 +53,7 @@ import { withGlobalUserLock } from '../utils/userMutex.js';
 import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 import { sanitizeUserId, ensureUserInitializedWithClient, pickCleanDisplayValue } from './profileService.js';
 import { clearStaleLoadoutReferences, invalidateInventoryCache } from './inventoryService.js';
+import { getLockedThuTrieuPetId } from './thuTrieuService.js';
 import { invalidateUniqueItemCard, invalidateUniquePetCard } from './staticAssetCacheService.js';
 import { trackQuestActivity } from './questService.js';
 
@@ -182,7 +183,7 @@ async function loadForgeUserAndLocks(client, cleanId, opts = {}) {
     user = initRes?.user || null;
   }
 
-  const [petsRes, itemsRes, domainsRes, invRes, expRow, towerRow, loadoutRows] = await Promise.all([
+  const [petsRes, itemsRes, domainsRes, invRes, expRow, towerRow, loadoutRows, lockedThuTrieuPetId] = await Promise.all([
     client.from('user_pets').select('*').eq('user_id', cleanId),
     client.from('user_pet_items').select('*').eq('user_id', cleanId),
     client.from('user_domains').select('*').eq('user_id', cleanId),
@@ -203,6 +204,7 @@ async function loadForgeUserAndLocks(client, cleanId, opts = {}) {
           .eq('user_id', cleanId)
         : null;
     }, 'user_loadouts'),
+    getLockedThuTrieuPetId(cleanId, { supabase: client, failClosed: true }),
   ]);
 
   if (petsRes?.error) throw new Error(`UniqueForge read user_pets failed: ${petsRes.error.message}`);
@@ -301,6 +303,7 @@ async function loadForgeUserAndLocks(client, cleanId, opts = {}) {
       loadoutPetIds,
       loadoutItemIds,
       loadoutDomainIds,
+      thuTrieuPetId: lockedThuTrieuPetId !== null ? String(lockedThuTrieuPetId) : null,
     },
   };
 }
@@ -309,6 +312,7 @@ function buildEligibleFodderEntries(pets, items, domains, locks) {
   const entries = [];
   let nonGachaExcluded = 0;
   let lockedExcluded = 0;
+  let thuTrieuExcluded = 0;
 
   for (const p of pets) {
     if (!isCleanMythicFodderPet(p)) continue;
@@ -318,7 +322,9 @@ function buildEligibleFodderEntries(pets, items, domains, locks) {
     nonGachaExcluded += Math.max(0, qty - usable);
     if (usable <= 0) continue;
 
+    const isThuTrieuLocked = Boolean(locks.thuTrieuPetId != null && String(p.pet_id) === String(locks.thuTrieuPetId));
     if (p.is_active === true) {
+      if (isThuTrieuLocked) thuTrieuExcluded += 1;
       lockedExcluded += usable;
       continue;
     }
@@ -327,16 +333,19 @@ function buildEligibleFodderEntries(pets, items, domains, locks) {
       p.status === 'exploring'
       || p.status === 'injured'
       || (locks.isExploring && locks.busyPetId != null && String(p.pet_id) === locks.busyPetId)
+      || isThuTrieuLocked
       || locks.staffPetIds.has(String(p.pet_id))
       || locks.towerPetIds.has(String(p.pet_id))
       || locks.loadoutPetIds?.has(String(p.pet_id)),
     );
     const maxConsumable = isKeepOneLocked ? Math.min(usable, Math.max(0, qty - 1)) : Math.min(usable, qty);
     if (maxConsumable <= 0) {
+      if (isThuTrieuLocked) thuTrieuExcluded += usable;
       lockedExcluded += usable;
       continue;
     }
     if (maxConsumable < usable) {
+      if (isThuTrieuLocked) thuTrieuExcluded += usable - maxConsumable;
       lockedExcluded += usable - maxConsumable;
     }
 
@@ -487,7 +496,7 @@ function buildEligibleFodderEntries(pets, items, domains, locks) {
   };
   const totalUsable = breakdown.pets + breakdown.items + breakdown.domains;
 
-  return { entries, breakdown, totalUsable, nonGachaExcluded, lockedExcluded };
+  return { entries, breakdown, totalUsable, nonGachaExcluded, lockedExcluded, thuTrieuExcluded };
 }
 
 async function queryAvailableUniqueCandidates(client, door) {
@@ -924,6 +933,20 @@ export async function executeUniqueForge(userId, door, opts = {}) {
 
     const fodder = buildEligibleFodderEntries(pets, items, domains, locks);
     if (fodder.totalUsable < UNIQUE_FORGE_FODDER_REQUIRED) {
+      if (
+        fodder.thuTrieuExcluded > 0
+        && fodder.totalUsable + fodder.thuTrieuExcluded >= UNIQUE_FORGE_FODDER_REQUIRED
+      ) {
+        return finalizeForgeError({
+          status: 400,
+          error: 'PET_BUSY_THUTRIEU',
+          title: `${em('thutrieu_wave', uiEm('ui_lock'))} LINH THÚ PHÔI ĐANG BẬN THÚ TRIỀU`,
+          usable_count: fodder.totalUsable,
+          required_count: UNIQUE_FORGE_FODDER_REQUIRED,
+          locked_pet_id: Number(locks.thuTrieuPetId),
+          message: `${em('thutrieu_wave', uiEm('ui_lock'))} Không thể tiêu hao Linh Thú \`#${locks.thuTrieuPetId}\` làm phôi Dung Luyện Độc Nhất vì đang khóa trong phiên \`/thutrieu\` *(hiện có **${fodder.totalUsable}/${UNIQUE_FORGE_FODDER_REQUIRED}** phôi rảnh ngoài phiên Thú Triều)*!`,
+        });
+      }
       return finalizeForgeError({
         status: 400,
         error: 'INSUFFICIENT_FODDER',

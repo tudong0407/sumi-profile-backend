@@ -1422,7 +1422,7 @@ export async function startExpedition(userId, opts = {}) {
     if (pet.status === 'exploring') {
       return explorerError(400, 'PET_BUSY_EXPLORING', `${uiEm('ui_compass_dir')} LINH THÚ ĐANG BẬN`, `Linh Thú **${pet.pet_name}** đang đi khám phá rồi!`);
     }
-    const lockedThuTrieuPetId = await getLockedThuTrieuPetId(cleanId, { supabase });
+    const lockedThuTrieuPetId = await getLockedThuTrieuPetId(cleanId, { supabase, failClosed: true });
     if (lockedThuTrieuPetId !== null && String(pet.pet_id) === String(lockedThuTrieuPetId)) {
       return explorerError(
         400,

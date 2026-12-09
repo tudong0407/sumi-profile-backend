@@ -2802,7 +2802,7 @@ async function dismantleTargetCore(userId, payload = {}) {
       const [{ data: userPets }, { data: userSigCheckItems }, lockedThuTrieuPetId] = await Promise.all([
         supabase.from('user_pets').select('*').eq('user_id', cleanId),
         supabase.from('user_pet_items').select('item_id').eq('user_id', cleanId),
-        getLockedThuTrieuPetId(cleanId, { supabase }),
+        getLockedThuTrieuPetId(cleanId, { supabase, failClosed: true }),
       ]);
 
       const allUserPets = userPets || [];

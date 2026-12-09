@@ -598,7 +598,7 @@ async function loadUserPhapTuongBundle(cleanId) {
   if (memStore) {
     const s = memStore.get(cleanId);
     if (!s) return null;
-    const liveThuTrieuPid = await getLockedThuTrieuPetId(cleanId);
+    const liveThuTrieuPid = await getLockedThuTrieuPetId(cleanId, { supabase: null, failClosed: true });
     const thuTrieuPetIds = new Set([...(s.thuTrieuPetIds || [])]);
     if (liveThuTrieuPid !== null) thuTrieuPetIds.add(String(liveThuTrieuPid));
     return {
@@ -632,7 +632,7 @@ async function loadUserPhapTuongBundle(cleanId) {
     supabase.from('user_loadouts').select('pet_id').eq('user_id', cleanId),
     supabase.from('user_team_tower').select('slot1_pet_id, slot2_pet_id, slot3_pet_id').eq('user_id', cleanId).maybeSingle(),
     supabase.from('explorer_expeditions').select('pet_id, status').eq('user_id', cleanId),
-    getLockedThuTrieuPetId(cleanId, { supabase }),
+    getLockedThuTrieuPetId(cleanId, { supabase, failClosed: true }),
   ]);
 
   // Fail-closed: NEVER treat any DB/lock query error as unlocked!

@@ -59,6 +59,10 @@ import {
   craftEvoCrystal,
 } from '../../src/services/evolutionService.js';
 import {
+  getUniqueForgeHub,
+  executeUniqueForge,
+} from '../../src/services/uniqueForgeService.js';
+import {
   __resetUpdateGateTestStore,
   checkUpdateGate,
   markUserAckedInCache,
@@ -217,6 +221,16 @@ function createThuTrieuMockDb(seed = {}) {
         state.user_pets.push(created);
         return created;
       }
+      if (table === 'user_pet_items') {
+        const created = { id: r.id ?? state.user_pet_items.length + 1, ...r };
+        state.user_pet_items.push(created);
+        return created;
+      }
+      if (table === 'user_domains') {
+        const created = { id: r.id ?? state.user_domains.length + 1, ...r };
+        state.user_domains.push(created);
+        return created;
+      }
       if (table === 'user_inventory') {
         const k = `${r.user_id}:${r.item_id}`;
         state.user_inventory.set(k, { ...(state.user_inventory.get(k) || {}), ...r });
@@ -305,6 +319,26 @@ function createThuTrieuMockDb(seed = {}) {
             else kept.push(row);
           }
           state.user_pets = kept;
+          return { data: removed, error: null };
+        }
+        if (table === 'user_pet_items') {
+          const kept = [];
+          const removed = [];
+          for (const row of state.user_pet_items) {
+            if (matches(row)) removed.push(row);
+            else kept.push(row);
+          }
+          state.user_pet_items = kept;
+          return { data: removed, error: null };
+        }
+        if (table === 'user_domains') {
+          const kept = [];
+          const removed = [];
+          for (const row of state.user_domains) {
+            if (matches(row)) removed.push(row);
+            else kept.push(row);
+          }
+          state.user_domains = kept;
           return { data: removed, error: null };
         }
         return { data: [], error: null };
@@ -1361,4 +1395,279 @@ test('6. Mode 4 Ho Dao 25m Guard & Payout, Zero-Before-Credit Rollback Safety & 
     body: JSON.stringify({ userId: uid }),
   });
   assert.equal(errRawResp.status, 400);
+});
+
+test('7. [Fix Round 1] Fail-closed getLockedThuTrieuPetId on DB errors, /tienhoa Tab 5 uniqueForge PET_BUSY_THUTRIEU lock, and Hon Don/Hu Khong 0/5 egg_nest element stability', async (t) => {
+  t.after(() => {
+    __setSupabaseMockForThuTrieu(undefined);
+    __setSupabaseMockForDongPhu(undefined);
+    __setSupabaseMockForExplorer(undefined);
+    __setSupabaseMockForInventory(undefined);
+    __setSupabaseMockForPhapTuong(undefined);
+    __resetPhapTuongTestStore(null);
+    __resetEvolutionTestStore(null);
+    __resetThuTrieuTestStore();
+    __resetDongPhuTestStore();
+  });
+
+  const uid = '963000000000000071';
+  const nowMs = Date.UTC(2026, 11, 10, 12, 0, 0);
+
+  const pet701 = {
+    pet_id: 701,
+    user_id: uid,
+    pet_type: 'chu_tuoc_au_dieu',
+    pet_name: 'Chu Tước Ấu Điểu',
+    pet_rarity: 'Thần Thoại',
+    element: 'Hỏa',
+    level: 1,
+    star: 1,
+    atk: 420,
+    def: 320,
+    spd: 330,
+    power_score: 4200,
+    quantity: 1,
+    non_gacha_qty: 0,
+    is_active: true,
+    status: 'ready',
+    discontent: 0,
+  };
+  const pet702 = {
+    pet_id: 702,
+    user_id: uid,
+    pet_type: 'han_bang_ky_lan',
+    pet_name: 'Hàn Băng Kỳ Lân',
+    pet_rarity: 'Thần Thoại',
+    element: 'Thủy',
+    level: 30,
+    star: 5,
+    atk: 550,
+    def: 420,
+    spd: 500,
+    power_score: 7500,
+    quantity: 1,
+    non_gacha_qty: 0,
+    is_active: false,
+    status: 'ready',
+    discontent: 0,
+  };
+  const pet703 = {
+    pet_id: 703,
+    user_id: uid,
+    pet_type: 'loi_dinh_kim_ho',
+    pet_name: 'Lôi Đình Kim Hồ',
+    pet_rarity: 'Thần Thoại',
+    element: 'Lôi',
+    level: 10,
+    star: 1,
+    atk: 400,
+    def: 300,
+    spd: 350,
+    power_score: 4000,
+    quantity: 1,
+    non_gacha_qty: 0,
+    is_active: false,
+    status: 'ready',
+    discontent: 0,
+  };
+
+  // Seed 19 clean normal Mythic equipment items (`weapon_mythic_4`) so 19 items + 1 pet701 = 20 if pet701 were unlocked
+  const spareItems19 = [{
+    id: 9001,
+    user_id: uid,
+    item_id: 'weapon_mythic_4',
+    quantity: 19,
+    non_gacha_qty: 0,
+    enchant_grade: 'D',
+    equipped_to_pet: null,
+    slot: null,
+  }];
+
+  const mockDb = createThuTrieuMockDb({
+    users: [{ user_id: uid, username: 'FixRound1Tester', linh_thach: 100000, red_gold_crystals: 200, active_pet_id: 701 }],
+    user_pets: [pet701, pet702, pet703],
+    user_pet_items: spareItems19,
+    user_inventory: [
+      { user_id: uid, item_id: 'chaos_essence_shard', quantity: 10 },
+      { user_id: uid, item_id: 'linh_nguyen_than_thoai', quantity: 20 },
+    ],
+    explorer_ui_selections: [{
+      user_id: uid,
+      selected_duration: 2,
+      selected_map_id: 'map_01_truc_lam',
+      selected_food_id: null,
+      draft_pet_id: '701',
+    }],
+    user_pet_phap_tuong: [{
+      user_id: uid,
+      pet_id: 702,
+      pet_type: 'han_bang_ky_lan',
+      element: 'Thủy',
+      tier_key: 'mythic',
+      branch_key: 'b1',
+      branch_locked: true,
+      upgrade_level: 10,
+      power_pct: 200,
+      is_thai_so: false,
+      thai_so_level: 0,
+    }],
+  });
+
+  __setSupabaseMockForThuTrieu(mockDb);
+  __setSupabaseMockForDongPhu(mockDb);
+  __setSupabaseMockForExplorer(mockDb);
+  __setSupabaseMockForInventory(mockDb);
+  __setSupabaseMockForPhapTuong(mockDb);
+
+  // Start Mode 1 Wave Survival -> locks Pet #701, then switch active pet to #702
+  const wStart = await startWaveSurvival(uid, { now: new Date(nowMs) });
+  assert.equal(wStart.success, true);
+  assert.equal(await getLockedThuTrieuPetId(uid, { failClosed: true }), 701);
+
+  const dbPet701 = mockDb.state.user_pets.find((p) => p.pet_id === 701);
+  const dbPet702 = mockDb.state.user_pets.find((p) => p.pet_id === 702);
+  const dbPet703 = mockDb.state.user_pets.find((p) => p.pet_id === 703);
+  dbPet701.is_active = false;
+  dbPet702.is_active = true;
+  mockDb.state.users.get(uid).active_pet_id = 702;
+
+  // 7a. [Finding #2] /tienhoa Tab 5 (`uniqueForgeService`):
+  // With 19 spare Mythic items + locked Pet #701 (and #703 excluded temporarily to isolate 19+1=20):
+  dbPet703.non_gacha_qty = 1; // exclude #703 from clean gacha fodder so total clean = 19 items + 1 locked #701
+  const forgeHub = await getUniqueForgeHub(uid, { supabase: mockDb, now: new Date(nowMs) });
+  assert.equal(forgeHub.success, true);
+  assert.equal(forgeHub.usable_fodder_total, 19, 'Locked /thutrieu pet #701 must NOT be counted as usable fodder');
+
+  const forgeBlocked = await executeUniqueForge(uid, 'vault', { supabase: mockDb, now: new Date(nowMs) });
+  assert.equal(forgeBlocked.success, false);
+  assert.equal(forgeBlocked.error, 'PET_BUSY_THUTRIEU', 'uniqueForge must surface PET_BUSY_THUTRIEU when blocked by locked pet');
+  assert.ok(mockDb.state.user_pets.some((p) => p.pet_id === 701), 'Locked pet #701 must remain intact');
+
+  // Even when 20 OTHER clean fodder exist (19 weapon_mythic_4 + 1 unlocked #703 = 20), executeUniqueForge must consume ONLY those 20 and keep #701 untouched!
+  dbPet703.non_gacha_qty = 0;
+  const forgeOkWithOther20 = await executeUniqueForge(uid, 'vault', { supabase: mockDb, confirmedHighValue: true, now: new Date(nowMs), rng: () => 0.1 });
+  assert.equal(forgeOkWithOther20.success, true);
+  assert.ok(mockDb.state.user_pets.some((p) => p.pet_id === 701), 'Locked pet #701 must survive uniqueForge when 20 other fodder exist');
+  // Re-add #703 for the Phap Tuong fail-closed test below
+  if (!mockDb.state.user_pets.some((p) => p.pet_id === 703)) {
+    mockDb.state.user_pets.push({ ...pet703 });
+  }
+
+  // 7b. [Finding #1] Fail-closed `getLockedThuTrieuPetId({ failClosed: true })` on transient PostgREST error:
+  // Missing-optional-table 42P01 degrades cleanly to null, whereas a real 502/timeout throws and blocks destructive callers!
+  const missingTblDb = {
+    from() {
+      return {
+        select() { return this; },
+        eq() { return this; },
+        async maybeSingle() {
+          return { data: null, error: { code: '42P01', message: 'relation "public.user_pet_minigames" does not exist' } };
+        },
+      };
+    },
+  };
+  assert.equal(await getLockedThuTrieuPetId(uid, { supabase: missingTblDb, failClosed: true }), null);
+
+  const origFrom = mockDb.from.bind(mockDb);
+  let injectMinigameDbError = true;
+  mockDb.from = (table) => {
+    if (table === 'user_pet_minigames' && injectMinigameDbError) {
+      return {
+        select() { return this; },
+        eq() { return this; },
+        async maybeSingle() {
+          return { data: null, error: { code: '502', message: '502 Bad Gateway PostgREST upstream timeout' } };
+        },
+      };
+    }
+    return origFrom(table);
+  };
+
+  await assert.rejects(
+    () => getLockedThuTrieuPetId(uid, { supabase: mockDb, failClosed: true }),
+    /user_pet_minigames.*502 Bad Gateway/i,
+  );
+
+  // Destructive callers MUST fail-closed (throw or return failure without deleting pet #701!)
+  await assert.rejects(() => ascendThaiSoPhapTuong(uid, { petId: 702, fodderPetIds: [701, 703] }), /user_pet_minigames/i);
+  await assert.rejects(() => dismantleTarget(uid, { category: 'pet', targetId: '701', now: new Date(nowMs) }), /user_pet_minigames/i);
+  await assert.rejects(() => startExpedition(uid, { mapId: 'map_01_truc_lam', durationHours: 2, now: new Date(nowMs) }), /user_pet_minigames/i);
+  await assert.rejects(() => executeUniqueForge(uid, 'vault', { supabase: mockDb, now: new Date(nowMs) }), /user_pet_minigames/i);
+
+  __resetEvolutionTestStore({
+    [uid]: {
+      linh_thach: 50000,
+      inventory: { chaos_essence_shard: 10 },
+      pets: [{ ...pet701, is_active: false }, { ...pet702, is_active: true }],
+    },
+  });
+  await assert.rejects(() => craftEvoCrystal(uid, { targetPetId: 'pet:701', confirmed: true, now: new Date(nowMs) }), /user_pet_minigames/i);
+  __resetEvolutionTestStore(null);
+
+  assert.ok(mockDb.state.user_pets.some((p) => p.pet_id === 701), 'Pet #701 must NEVER be deleted on fail-closed DB error');
+  injectMinigameDbError = false;
+
+  // 7c. [Finding #3] 'Hỗn Độn' / 'Hư Không' egg_nest element stability across Hub views & Step 1/5 careLinhDanEgg:
+  const chaosUid = '963000000000000072';
+  const chaosPet = {
+    pet_id: 777,
+    user_id: chaosUid,
+    pet_type: 'cuu_vi_hong_ho',
+    pet_name: 'Cửu Vĩ Hồng Hồ',
+    element: 'Hỗn Độn',
+    level: 99,
+    star: 10,
+    is_active: true,
+    is_evolved: true,
+    is_hon_nguyen: true,
+    status: 'ready',
+    discontent: 0,
+  };
+  const firePet = {
+    pet_id: 778,
+    user_id: chaosUid,
+    pet_type: 'chu_tuoc_au_dieu',
+    pet_name: 'Chu Tước Ấu Điểu',
+    element: 'Hỏa',
+    level: 20,
+    star: 3,
+    is_active: false,
+    status: 'ready',
+    discontent: 0,
+  };
+  mockDb.state.users.set(chaosUid, { user_id: chaosUid, username: 'ChaosEggUser', linh_thach: 5000, active_pet_id: 777 });
+  mockDb.state.user_pets.push(chaosPet, firePet);
+
+  // First Hub view at 0/5 with rng=0.0 -> rolls 'Kim' and persists it
+  const hubView1 = await getThuTrieuHub(chaosUid, { now: new Date(nowMs), rng: () => 0.0 });
+  assert.equal(hubView1.success, true);
+  assert.equal(hubView1.egg.egg_element, 'Kim');
+  const shownPref = hubView1.egg.egg_pref_action;
+
+  // Second Hub view at 0/5 with rng=0.99 (would pick 'Ám' if re-rolled!) -> MUST stay 'Kim'!
+  const hubView2 = await getThuTrieuHub(chaosUid, { now: new Date(nowMs + 1000), rng: () => 0.99 });
+  assert.equal(hubView2.success, true);
+  assert.equal(hubView2.egg.egg_element, 'Kim', 'Repeated Hub views at 0/5 must NOT re-roll Hỗn Độn egg_element');
+  assert.equal(hubView2.egg.egg_pref_action, shownPref);
+
+  // Switch activePet at 0/5 to firePet (#778, 'Hỏa') -> Hub rebinds and persists 'Hỏa'; switch back to #777 with rng=0.0 -> rebinds 'Kim'
+  chaosPet.is_active = false;
+  firePet.is_active = true;
+  mockDb.state.users.get(chaosUid).active_pet_id = 778;
+  const hubSwitched = await getThuTrieuHub(chaosUid, { now: new Date(nowMs + 2000), rng: () => 0.99 });
+  assert.equal(hubSwitched.egg.egg_element, 'Hỏa');
+  assert.equal(mockDb.state.user_pet_minigames.get(chaosUid).active_run_json.egg_nest.egg_element, 'Hỏa');
+
+  firePet.is_active = false;
+  chaosPet.is_active = true;
+  mockDb.state.users.get(chaosUid).active_pet_id = 777;
+  const hubBackToChaos = await getThuTrieuHub(chaosUid, { now: new Date(nowMs + 3000), rng: () => 0.0 });
+  assert.equal(hubBackToChaos.egg.egg_element, 'Kim');
+  const finalPref = hubBackToChaos.egg.egg_pref_action;
+
+  // Step 1/5 careLinhDanEgg with rng=0.99 (would pick 'Ám' if re-rolled!) -> MUST keep 'Kim' matching Hub display!
+  const step1Care = await careLinhDanEgg(chaosUid, finalPref, { now: new Date(nowMs + 4000), rng: () => 0.99 });
+  assert.equal(step1Care.success, true);
+  assert.equal(step1Care.egg_element, 'Kim', 'Step 1/5 careLinhDanEgg must preserve exact egg_element shown in Hub');
+  assert.equal(step1Care.preferred_matched, true);
 });

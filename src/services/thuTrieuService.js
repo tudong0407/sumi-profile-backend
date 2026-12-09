@@ -83,8 +83,10 @@ export function __resetThuTrieuTestStore() {
 }
 
 function getDb(opts = {}) {
-  if (mockExplicitlySet) return supabase;
-  if (opts && opts.supabase !== undefined) return opts.supabase;
+  if (opts && opts.supabase !== undefined) {
+    if (opts.supabase !== null) return opts.supabase;
+    return mockExplicitlySet ? supabase : null;
+  }
   return supabase;
 }
 
@@ -495,6 +497,10 @@ function extractEggNest(row) {
       egg_element: String(fromJson.egg_element),
       egg_tier_key: String(fromJson.egg_tier_key || 'common'),
       egg_pref_action: EGG_CARE_ACTIONS.includes(fromJson.egg_pref_action) ? fromJson.egg_pref_action : 'qi',
+      bound_pet_id: fromJson.bound_pet_id !== undefined && fromJson.bound_pet_id !== null
+        ? Number(fromJson.bound_pet_id)
+        : null,
+      bound_pet_element: fromJson.bound_pet_element ? String(fromJson.bound_pet_element) : null,
     };
   }
   if (row?.egg_element) {
@@ -502,6 +508,8 @@ function extractEggNest(row) {
       egg_element: String(row.egg_element),
       egg_tier_key: String(row.egg_tier_key || 'common'),
       egg_pref_action: EGG_CARE_ACTIONS.includes(row.egg_pref_action) ? row.egg_pref_action : 'qi',
+      bound_pet_id: row.bound_pet_id !== undefined && row.bound_pet_id !== null ? Number(row.bound_pet_id) : null,
+      bound_pet_element: row.bound_pet_element ? String(row.bound_pet_element) : null,
     };
   }
   return null;
@@ -532,24 +540,55 @@ function rotateEggPrefAction(prevAction, rng = Math.random) {
   return candidates[Math.min(candidates.length - 1, Math.floor(rng() * candidates.length))];
 }
 
+function isEggNestValidForActivePet(existing, activePet) {
+  if (!existing || !AU_LINH_ELEMENTS_8.includes(existing.egg_element)) return false;
+  if (!activePet) return true;
+  const rawPetEl = resolvePetElement(activePet);
+  if (existing.bound_pet_id !== null) {
+    if (String(existing.bound_pet_id) !== String(activePet.pet_id)) return false;
+    if (existing.bound_pet_element && existing.bound_pet_element !== rawPetEl) return false;
+    if (AU_LINH_ELEMENTS_8.includes(rawPetEl) && existing.egg_element !== rawPetEl) return false;
+    return true;
+  }
+  if (AU_LINH_ELEMENTS_8.includes(rawPetEl)) {
+    return existing.egg_element === rawPetEl;
+  }
+  return !existing.bound_pet_element || existing.bound_pet_element === rawPetEl;
+}
+
 function ensureEggNestForPet(row, activePet, rng = Math.random) {
   const existing = extractEggNest(row);
-  if (Number(row.egg_progress || 0) > 0 && existing && existing.egg_element) {
-    return existing;
+  if (Number(row.egg_progress || 0) > 0 && existing && AU_LINH_ELEMENTS_8.includes(existing.egg_element)) {
+    return { nest: existing, shouldPersist: false };
   }
-  if (existing && existing.egg_element && Number(row.egg_progress || 0) === 0) {
-    // Rebind element & tier to current activePet while preserving visible pref action before step 1/5
-    return {
-      egg_element: pickEggElementForPet(activePet, row.au_linh_codex_json, rng),
-      egg_tier_key: activePet ? resolvePetBudgetTierKey(activePet) : (existing.egg_tier_key || 'common'),
+  const boundPid = activePet?.pet_id !== undefined && activePet?.pet_id !== null ? Number(activePet.pet_id) : null;
+  const boundPetEl = activePet ? resolvePetElement(activePet) : null;
+  const curTierKey = activePet ? resolvePetBudgetTierKey(activePet) : (existing?.egg_tier_key || 'common');
+
+  if (existing && Number(row.egg_progress || 0) === 0 && isEggNestValidForActivePet(existing, activePet)) {
+    const nest = {
+      egg_element: existing.egg_element,
+      egg_tier_key: curTierKey,
       egg_pref_action: existing.egg_pref_action,
+      bound_pet_id: boundPid,
+      bound_pet_element: boundPetEl,
     };
+    const shouldPersist = Boolean(
+      activePet && (existing.bound_pet_id !== boundPid || existing.egg_tier_key !== curTierKey),
+    );
+    return { nest, shouldPersist };
   }
-  const pref = EGG_CARE_ACTIONS[Math.min(2, Math.floor(rng() * EGG_CARE_ACTIONS.length))];
+
+  const pref = existing?.egg_pref_action || EGG_CARE_ACTIONS[Math.min(2, Math.floor(rng() * EGG_CARE_ACTIONS.length))];
   return {
-    egg_element: activePet ? pickEggElementForPet(activePet, row.au_linh_codex_json, rng) : 'Thổ',
-    egg_tier_key: activePet ? resolvePetBudgetTierKey(activePet) : 'common',
-    egg_pref_action: pref,
+    nest: {
+      egg_element: activePet ? pickEggElementForPet(activePet, row.au_linh_codex_json, rng) : 'Thổ',
+      egg_tier_key: curTierKey,
+      egg_pref_action: pref,
+      bound_pet_id: boundPid,
+      bound_pet_element: boundPetEl,
+    },
+    shouldPersist: Boolean(activePet),
   };
 }
 
@@ -703,32 +742,55 @@ function buildActiveRunConflictError(activeMode) {
   );
 }
 
+function isMissingOptionalMinigameTableError(err) {
+  if (!err) return false;
+  const code = String(err.code || '').trim().toUpperCase();
+  if (code === '42P01' || code === 'PGRST205') return true;
+  const msg = String(err.message || err || '');
+  return /relation .* does not exist|could not find the table .* in the schema cache|no such table|table .* (?:does not exist|not found|missing)|(?:missing|unknown|unsupported) .* table/i.test(msg);
+}
+
 /**
  * Review Focus #4: Cross-mode Busy-Pet Lock reader consumed by:
  * - `explorerService.js` (`startExpedition`)
  * - `inventoryService.js` (`dismantleTarget`)
  * - `phapTuongService.js` (`evaluateFodderPetSafetyLock` / `ascendThaiSoPhapTuong`)
  * - `evolutionService.js` (`craftEvoCrystal`)
+ * - `uniqueForgeService.js` (`loadForgeUserAndLocks` / `executeUniqueForge`)
  *
  * Returns `Number(row.active_run_json?.locked_pet_id) || null` when `row?.active_mode` is `'wave'`, `'van_du'`, or `'ho_dao'`.
+ * When `opts.failClosed === true`, throws on real PostgREST/DB errors instead of silently treating a locked pet as unlocked.
  */
 export async function getLockedThuTrieuPetId(userId, opts = {}) {
   const uid = sanitizeUserId(userId);
   if (!uid) return null;
   const db = getDb(opts);
-  if (!db) return null;
+  if (!db || typeof db.from !== 'function') return null;
+  const failClosed = Boolean(opts && opts.failClosed);
   try {
-    const { data, error } = await db
-      .from('user_pet_minigames')
+    const tbl = db.from('user_pet_minigames');
+    if (!tbl || typeof tbl.select !== 'function') return null;
+    const { data, error } = await tbl
       .select('active_mode, locked_pet_id, active_run_json')
       .eq('user_id', uid)
       .maybeSingle();
-    if (error || !data) return null;
+    if (error) {
+      if (isMissingOptionalMinigameTableError(error)) return null;
+      if (failClosed) {
+        throw new Error(`Fail-closed DB query error on user_pet_minigames: ${error.message || String(error)}`);
+      }
+      return null;
+    }
+    if (!data) return null;
     const mode = String(data.active_mode || '').trim().toLowerCase();
     if (!LOCKING_MODES.has(mode)) return null;
     const pid = Number(data.active_run_json?.locked_pet_id ?? data.locked_pet_id);
     return Number.isFinite(pid) && pid > 0 ? pid : null;
-  } catch {
+  } catch (err) {
+    if (isMissingOptionalMinigameTableError(err)) return null;
+    if (failClosed) {
+      throw (err instanceof Error ? err : new Error(`Fail-closed DB query error on user_pet_minigames: ${String(err)}`));
+    }
     return null;
   }
 }
@@ -1069,9 +1131,9 @@ export async function getThuTrieuHub(userId, opts = {}) {
     const nextMs = row.next_available_at ? Date.parse(row.next_available_at) : NaN;
     const cdRemainingMs = Number.isFinite(nextMs) && nextMs > nowMs ? nextMs - nowMs : 0;
 
-    // Ensure visible egg_pref_action is persisted before step 1/5 so player can match it intentionally
-    const eggNest = ensureEggNestForPet(row, activePet, rng);
-    if (!extractEggNest(row) && activePet) {
+    // Ensure visible egg_pref_action & egg_element remain stable at 0/5 unless activePet actually changed
+    const { nest: eggNest, shouldPersist: shouldPersistEggNest } = ensureEggNestForPet(row, activePet, rng);
+    if (shouldPersistEggNest && activePet) {
       row.active_run_json = row.active_mode
         ? { ...(row.active_run_json || {}), egg_nest: eggNest }
         : { egg_nest: eggNest };
@@ -1744,7 +1806,7 @@ export async function careLinhDanEgg(userId, rawCareAction = 'qi', opts = {}) {
 
     const prevSnapshot = sanitizeMinigameDbRow(row, row.updated_at || nowIso);
     const codexEntries = normalizeAuLinhCodexEntries(row.au_linh_codex_json);
-    const nestBefore = ensureEggNestForPet(row, activePet, rng);
+    const { nest: nestBefore } = ensureEggNestForPet(row, activePet, rng);
 
     const eggElement = nestBefore.egg_element;
     const eggTierKey = nestBefore.egg_tier_key || resolvePetBudgetTierKey(activePet);
@@ -1766,10 +1828,14 @@ export async function careLinhDanEgg(userId, rawCareAction = 'qi', opts = {}) {
     const chestDrops = [];
     let nextProgress = rawNextProgress;
     let nextHatchedTotal = Math.max(0, Math.floor(Number(row.egg_hatched_total || 0)));
+    const boundPetId = Number(activePet.pet_id);
+    const boundPetElement = resolvePetElement(activePet);
     let nextNest = {
       egg_element: eggElement,
       egg_tier_key: eggTierKey,
       egg_pref_action: nextPrefAction,
+      bound_pet_id: boundPetId,
+      bound_pet_element: boundPetElement,
     };
 
     if (hatched) {
@@ -1818,6 +1884,8 @@ export async function careLinhDanEgg(userId, rawCareAction = 'qi', opts = {}) {
         egg_element: pickEggElementForPet(activePet, codexEntries, rng),
         egg_tier_key: resolvePetBudgetTierKey(activePet),
         egg_pref_action: nextPrefAction,
+        bound_pet_id: boundPetId,
+        bound_pet_element: boundPetElement,
       };
 
       const totalCodexBonusPct = Number((computeAuLinhCodexBonusPct(codexEntries) * 100).toFixed(1));
