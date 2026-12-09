@@ -1,6 +1,6 @@
 /**
  * src/data/aiKnowledgeBase.js
- * Mini-RAG Knowledge Base (Ver 2.5) & Cold/Slay Curated Custom Emotes
+ * Mini-RAG Knowledge Base (Ver 2.6) & Cold/Slay Curated Custom Emotes
  * cho hệ thống Nhiễm Nhiễm — AI Mention.
  */
 
@@ -82,7 +82,7 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
     '[CẢNH GIỚI, LEVEL & WIKI] (/profile, /rank, /exp, /doiqua, /top, /info, /frames, /wiki, /updates):',
     '• 7 Đại Cảnh Giới từ Lv.1→Lv.100 mở dần 1→5 Slot Role; công thức EXP 78*(Lv^1.45) (max 500k), Chat 23–35 EXP/45s, Voice 85–135 EXP/5p.',
     '• /doiqua đổi 1.000 EXP lấy 100 LT (cho phép tụt cấp tới tối thiểu Lv.1). 8 mốc Level Roles: Lv.5 Ảnh/File, Lv.10 Stream, Lv.20 Emoji Nitro & Gia Tộc, Lv.35 Embed, Lv.45 Sticker & Lò #2, Lv.60 Voice Msg, Lv.80 Soundboard, Lv.100 External Sounds.',
-    '• Web Wiki chính thức: https://wiki.thodong.com/ (Ver 2.5: Codex, /guides/, /glossary/, /commands/ 73 lệnh + @Nhiễm Nhiễm, /quanli/, /cauca/, /me/ OAuth2 chỉ đọc; /updates v2.5 +4.000 LT + 15 TT + 4 Thẻ Reset). Tiểu thư Fuyumi là chủ nhân tối cao sở hữu Cửu Vĩ Hồng Hồ (Hồng Mông Đế Nữ).',
+    '• Web Wiki chính thức: https://wiki.thodong.com/ (Ver 2.6: Codex, /guides/ 76 HDSD + 88 FAQ, /commands/ 75 lệnh + @Nhiễm Nhiễm, /quanli/, /cauca/, /dongphu, /thutrieu, /me/ OAuth2; /updates v2.6 +2.000 LT). Tiểu thư Fuyumi là chủ nhân tối cao sở hữu Cửu Vĩ Hồng Hồ (Hồng Mông Đế Nữ).',
   ].join('\n'),
 
   combat: [
@@ -149,6 +149,14 @@ export const AI_KNOWLEDGE_SLICES = Object.freeze({
     '• /quaytran Bể Mở 120 Trấn công khai (2 TT=15 Vé hoặc 116 LT/Vé, 10x=9 Vé/1.044 LT): chọn 1/40 Pet Tâm Nguyện, 0.0065% miễn Luck, cận Pity 8.500–9.580 (Hard Pity 9.580) bảo lưu Ấn Định Mệnh 1/1; trọng số 4:1:0 tự Tinh Luyện R1–R5 (quantity=1).',
     '• Đeo khác chủ giữ 100% chỉ số & HAX Dạng 1 (trần Xuyên 52%/46%); Chính chủ Thức Tỉnh Dạng 2 (20 TT, Pet CT+) & Dạng 3 (40 TT, Pet HN, mở Thần Kỹ Sáng Thế); tử trận /explorer tự về túi (0 rơi).',
     '• /phaptuong: 30 nhánh 10 Hệ (100%→200%), Thăng Hoa Thái Sơ hợp nhất 3/3 nhánh (300%→400% MAX); 7 bậc Linh Nguyên tích từ Ví Pet (0% Khó Chịu, giữ ví >=10p, chốt UTC+7), ghép 5:1/25:1 (khóa cứng Hồn Nguyên). Pet tiến hóa lên Chân Thần/Hồn Nguyên giữ nguyên % & hệ số bậc cũ (×2.00/×2.45), dùng Thăng Bậc Pháp Tướng (bù chênh lệch, 0 tốn lại phôi) để lên ×2.45/×3.00.',
+  ].join('\n'),
+
+  dongphu_thutrieu: [
+    '[ĐỘNG PHỦ & 4 MINIGAME] (/dongphu, /thutrieu, /shop potions, /use):',
+    '• /dongphu: 8 phòng song song (18k LT/7d, max 28d; đổi phòng 3k LT giữ hạn). Treo Voice tích Tụ Bảo Bồn (trần 25k LT & 30 đặc sản, ân hạn 15p); tách cứng Pet đi /explorer.',
+    '• Trọc Khí (3h–12h theo Pet rảnh; rời Voice -20%/h): chạm 100% nổ Tẩu Hỏa (-25% két LT, -15% Luck 2h, khóa 30p, +25% Khó Chịu Pet rảnh). Cộng hưởng: Hợp Hệ (+10% LT, -15% Trọc), Đồng Đạo (+3..+12% LT), Truyền Công (-10% Trọc, +80 LT), Linh Triều 1.25x, Sổ Ấu Linh +5% LT.',
+    '• /shop Tab 8 Linh Dược (3 bình Luck + 6 bình /use): Thanh Tâm 450 (-25%), Tịnh Thế 950 (-55%), Định Thần 2.200 (-100%, gỡ Phản Phệ/Khóa), Quy Nguyên 850 (-30% tốc 4h), Hộ Mạch 1.400 (chặn nổ -> 75%), Tụ Linh 1.100 (+20% LT/+25% Trọc 3h).',
+    '• /thutrieu (10 lượt/d, CD 90p, thắng xả -18% Trọc +10% LT Động Phủ 2h): Wave vô tận + BXH Tuần; Ấp Đản 5đ nở 16 Ấu Linh (+5% LT); Vân Du 3 bước; Hộ Đạo 25p.',
   ].join('\n'),
 });
 
@@ -400,6 +408,30 @@ const SLICE_MATCH_RULES = Object.freeze({
     { kw: 'bao ngoc chan than', w: 6 },
     { kw: 'elf', w: 4 },
     { kw: 'r5', w: 4 },
+  ],
+  dongphu_thutrieu: [
+    { kw: 'dongphu', w: 7 },
+    { kw: 'dong phu', w: 7 },
+    { kw: 'troc khi', w: 7 },
+    { kw: 'tau hoa nhap ma', w: 6 },
+    { kw: 'tu bao bon', w: 6 },
+    { kw: 'truyen cong', w: 5 },
+    { kw: 'linh trieu', w: 5 },
+    { kw: 'thutrieu', w: 7 },
+    { kw: 'thu trieu', w: 7 },
+    { kw: 'ap trung', w: 7 },
+    { kw: 'linh dan', w: 7 },
+    { kw: 'au linh', w: 7 },
+    { kw: 'so au linh', w: 7 },
+    { kw: 'van du', w: 7 },
+    { kw: 'ho dao', w: 7 },
+    { kw: 'linh duoc', w: 7 },
+    { kw: 'tinh khi tan', w: 6 },
+    { kw: 'bang tam lo', w: 6 },
+    { kw: 'dinh than dan', w: 6 },
+    { kw: 'tran mach', w: 6 },
+    { kw: 'ho mach', w: 6 },
+    { kw: 'bao khi dan', w: 6 },
   ],
 });
 

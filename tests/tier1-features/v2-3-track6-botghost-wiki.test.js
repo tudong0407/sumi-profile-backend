@@ -208,7 +208,7 @@ test('3. Web Wiki /cauca/, fishing.json, commands.json & R2 Manifest Parity pass
   assert.match(exchangeCmd.params.find((p) => p.name === 'hanh_dong')?.desc || '', /\bfish\b/);
   assert.match(JSON.stringify(exchangeCmd), /17\.800 LT/);
   assert.match(JSON.stringify(exchangeCmd), /120 Ngư Phù/);
-  assert.match(JSON.stringify(shopCmd), /20 Vật Phẩm Tiêu Hao/);
+  assert.match(JSON.stringify(shopCmd), /17 Vật Phẩm Tiêu Hao/);
   assert.match(JSON.stringify(shopCmd), /Cám Linh Thảo 165 LT/);
 
   const r2Manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'src', 'config', 'r2_manifest.json'), 'utf8'));

@@ -21,12 +21,18 @@ import { FAQ_COMBAT_SYSTEMS_SOCIAL } from './wiki_v2_3b/faq_combat_systems_socia
 import { buildItemsGuidePartA } from './wiki_v2_3b/items_consumables_stones.mjs';
 import { buildItemsGuidePartB } from './wiki_v2_3b/items_crafted_currencies.mjs';
 
+export const WIKI_METADATA = Object.freeze({
+  version: LATEST_VERSION,
+  updated_at: '2026-12-10',
+  title: `SuMi Codex & Wiki Portal Ver ${LATEST_VERSION}`,
+});
+
 function stripDiscordTags(text = '') {
   return String(text || '')
     .replace(/(\d+)\s*\u2605/g, '$1 Sao')
     .replace(/\u2605/g, ' Sao ')
     .replace(/<a?:[a-zA-Z0-9_]+:\d+>/g, '')
-    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
+    .replace(/(?:\p{Extended_Pictographic}|[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0F])/gu, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
 }
@@ -263,8 +269,8 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
   const itemGroups = Array.from(itemGroupMap.values());
 
   const guidesData = {
-    version: LATEST_VERSION,
-    updated_at: '2026-12-07',
+    version: WIKI_METADATA.version,
+    updated_at: WIKI_METADATA.updated_at,
     roadmap_stages: roadmapStages,
     quest_matrix: questMatrix,
     categories: [
@@ -493,6 +499,8 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
       { id: 'graze', category: 'Chiến Đấu', title: 'Sượt Đòn (Graze)', summary: 'Khi chỉ số Né Tránh vượt trần Né cơ bản, phần dư chuyển hóa một nửa thành tỉ lệ Sượt Đòn (tối đa 20%): đòn đánh vẫn chạm mục tiêu nhưng chỉ gây 50% sát thương, không bạo kích và không kích hoạt hiệu ứng khi né.' },
       { id: 'quanli_commercial_activity', category: 'Phố /quanli & /nhiemvu', title: 'Hoạt Động Thương Mại (/quanli & /nhiemvu)', summary: 'Nhiệm vụ /quanli trong 7 Nhiệm Vụ Ngày và 5 Hợp Đồng Tuần được ghi nhận thống nhất qua cả 5 thao tác: Thu tiền quán, Ca Trực Vàng, Tiếp Tế nguyên liệu, Bảo Dưỡng quán và Nạp Ví Bé.' },
       { id: 'nhiem_nhiem_ai', category: 'Trợ Lý AI', title: '@Nhiễm Nhiễm — AI Mention (3 Tầng Ký Ức)', summary: 'Hệ thống AI phản hồi trực tiếp khi tag @Nhiễm Nhiễm với 3 tầng ký ức (ngữ cảnh kênh 10 tin, hội thoại cá nhân gần nhất và hồ sơ dài hạn), Dynamic Thinking tự điều chỉnh độ sâu suy luận và Search Grounding chọn lọc.' },
+      { id: 'dong_phu_tien_khi', category: 'Động Phủ /dongphu', title: 'Động Phủ Tiên Khí & Thanh Trọc Khí (4h–12h)', summary: '8 kênh thoại tu luyện song song (18.000 LT / 7 ngày, đổi phòng giữ 100% hạn dư) tích Tụ Bảo Bồn 320 LT/giờ và đặc sản; sức chịu Trọc Khí 4h–12h theo bậc Pet Chính rảnh (tách cứng Pet đi /explorer, rời Voice tự xả -20%/giờ, chạm 100% nổ Tẩu Hỏa Nhập Ma).' },
+      { id: 'thu_trieu_minigames', category: 'Thú Triều /thutrieu', title: 'Tổ Hợp 4 Minigame Linh Thú & 16 Sổ Ấu Linh', summary: 'Dùng chung 10 lượt/ngày (CD 90 phút) gồm Thú Triều Sinh Tồn Wave vô tận + BXH Tuần, Ấp Linh Đản nở 16 Tiểu Ấu Linh (đủ sổ +5% LT Động Phủ vĩnh viễn), Vân Du Tầm Bảo 3 bước và Hộ Đạo Trấn Mạch 25 phút; mỗi lượt thắng xả -15% Trọc Khí & +10% LT Động Phủ 2 giờ.' },
     ],
   };
 

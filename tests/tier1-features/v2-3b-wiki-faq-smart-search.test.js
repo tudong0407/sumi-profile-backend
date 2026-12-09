@@ -433,10 +433,10 @@ test('1. Ver 2.3B Guides Data: 80 concise FAQs, 61 item/currency guides with R2 
     fs.readFileSync(path.join(ROOT, 'src', 'config', 'r2_manifest.json'), 'utf8'),
   );
 
-  // 1a. FAQs: 84 unique, 10 categories, <= 55 words/answer, 8 featured (priority 1..8), 4 roadmap stages
-  assert.equal(guides.faqs?.length, 84, `Expected 84 FAQs, got ${guides.faqs?.length}`);
+  // 1a. FAQs: 88 unique, 10 categories, <= 55 words/answer, 8 featured (priority 1..8), 4 roadmap stages
+  assert.equal(guides.faqs?.length, 88, `Expected 88 FAQs, got ${guides.faqs?.length}`);
   const faqIds = new Set(guides.faqs.map((f) => f.id));
-  assert.equal(faqIds.size, 84, 'Duplicate FAQ IDs detected in guides.json');
+  assert.equal(faqIds.size, 88, 'Duplicate FAQ IDs detected in guides.json');
   assert.equal(
     guides.faq_categories?.length,
     10,
@@ -464,9 +464,9 @@ test('1. Ver 2.3B Guides Data: 80 concise FAQs, 61 item/currency guides with R2 
     `Expected 4 roadmap_stages, got ${guides.roadmap_stages?.length}`,
   );
 
-  // 1b. 70 Item & Currency guides covering 56 ALL_CONSUMABLES + 4 MARRY_RINGS + bait_linh_thao + 9 currency_*
+  // 1b. 76 Item & Currency guides covering 62 ALL_CONSUMABLES + 4 MARRY_RINGS + bait_linh_thao + 9 currency_*
   const items = guides.items_guide || [];
-  assert.equal(items.length, 70, `Expected 70 items_guide entries, got ${items.length}`);
+  assert.equal(items.length, 76, `Expected 76 items_guide entries, got ${items.length}`);
   const itemById = new Map();
   for (const it of items) {
     assert.ok(it.id && typeof it.id === 'string', 'Item guide missing id');
@@ -474,7 +474,7 @@ test('1. Ver 2.3B Guides Data: 80 concise FAQs, 61 item/currency guides with R2 
     itemById.set(it.id, it);
   }
 
-  assert.equal(ALL_CONSUMABLES.length, 56, `Expected 56 ALL_CONSUMABLES, got ${ALL_CONSUMABLES.length}`);
+  assert.equal(ALL_CONSUMABLES.length, 62, `Expected 62 ALL_CONSUMABLES, got ${ALL_CONSUMABLES.length}`);
   for (const c of ALL_CONSUMABLES) {
     assert.ok(itemById.has(c.item_id), `Missing ALL_CONSUMABLES item in items_guide: ${c.item_id}`);
   }
@@ -531,8 +531,8 @@ test('1. Ver 2.3B Guides Data: 80 concise FAQs, 61 item/currency guides with R2 
     );
   }
 
-  // 1d. Latest changelog is v2.5, V23_CHANGELOG preserves >48h (NOT >6 giờ), while v1.4.7 & v1.5 have Web Logs ... 6 giờ
-  assert.equal(changelogs.items?.[0]?.version, '2.5', 'Latest changelog must be v2.5');
+  // 1d. Latest changelog is v2.6, V23_CHANGELOG preserves >48h (NOT >6 giờ), while v1.4.7 & v1.5 have Web Logs ... 6 giờ
+  assert.equal(changelogs.items?.[0]?.version, '2.6', 'Latest changelog must be v2.6');
   const v23Entry = changelogs.items.find((x) => x.version === '2.3');
   assert.ok(v23Entry, 'Missing v2.3 changelog entry');
   const v23Raw = JSON.stringify(v23Entry);
@@ -571,7 +571,7 @@ test('1. Ver 2.3B Guides Data: 80 concise FAQs, 61 item/currency guides with R2 
 test('2. 71 Commands Directory, @Nhiễm Nhiễm, quick_steps (71/71), key Ver 2.3B copy & clean modal rendering in VM', async () => {
   const cmdPayload = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'commands.json'), 'utf8'));
   const cmds = cmdPayload.commands || [];
-  assert.equal(cmds.length, 73, `Expected 73 commands, got ${cmds.length}`);
+  assert.equal(cmds.length, 75, `Expected 75 commands, got ${cmds.length}`);
 
   const byId = Object.fromEntries(cmds.map((c) => [c.id, c]));
   assert.ok(byId['nhiem-nhiem'], 'Missing nhiem-nhiem entry in commands.json');

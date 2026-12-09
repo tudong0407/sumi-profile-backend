@@ -1025,16 +1025,16 @@ test('7. Express /api/tournament/* HTTP routes & server.js / updateGateService m
   }
 
   __resetUpdateGateTestStore({
-    '900000000000000077': { linh_thach: 500, last_seen_update_version: '2.4' },
+    '900000000000000077': { linh_thach: 500, last_seen_update_version: '2.5' },
   });
   try {
     const standaloneGate = await checkUpdateGate('900000000000000077');
-    assert.equal(standaloneGate.version, '2.5');
-    const ackV25 = await acknowledgeUpdate('900000000000000077');
-    assert.equal(ackV25.success, true);
-    assert.equal(ackV25.granted_lt, 2000);
-    assert.equal(ackV25.acknowledged_version, '2.5');
-    assert.deepEqual(ackV25.granted_items || [], []);
+    assert.equal(standaloneGate.version, '2.6');
+    const ackV26 = await acknowledgeUpdate('900000000000000077');
+    assert.equal(ackV26.success, true);
+    assert.equal(ackV26.granted_lt, 2000);
+    assert.equal(ackV26.acknowledged_version, '2.6');
+    assert.deepEqual(ackV26.granted_items || [], []);
   } finally {
     __resetUpdateGateTestStore(null);
   }
@@ -1184,10 +1184,10 @@ test('7. Express /api/tournament/* HTTP routes & server.js / updateGateService m
 // TEST 8: /updates v2.3 & v2.2 Changelogs & BotGhost Wave 5 + Hotfix Offline Graphs
 // ============================================================================
 test('8. /updates v2.3 Changelog, BotGhost Wave 5 (/tournament, /updates) & Hotfix patchInvAndLuyendanWhoCanPress validation', () => {
-  // 8a. Changelog v2.5 + historical v2.4/v2.3/v2.2 integrity
-  assert.equal(LATEST_VERSION, '2.5');
-  assert.equal(CURRENT_UPDATE_VERSION, '2.5');
-  assert.equal(CHANGELOGS[0].version, '2.5');
+  // 8a. Changelog v2.6 + historical v2.4/v2.3/v2.2 integrity
+  assert.equal(LATEST_VERSION, '2.6');
+  assert.equal(CURRENT_UPDATE_VERSION, '2.6');
+  assert.equal(CHANGELOGS[0].version, '2.6');
   assert.equal(V23_CHANGELOG.ack_reward_lt, 2000);
   assert.equal(V22_CHANGELOG.ack_reward_lt, 1500);
 
@@ -1356,11 +1356,11 @@ test('9. Wiki Sync: 71 commands, #tournament guide, wikiService, 100% read-only 
   // 9a. Built sumi-wiki JSONs, R2 manifest parity, 0 Unicode emojis & 0 secret leaks
   const commandsJson = JSON.parse(fs.readFileSync(path.join(WIKI_DATA_DIR, 'commands.json'), 'utf8'));
   const cmds = Array.isArray(commandsJson) ? commandsJson : commandsJson.commands;
-  assert.equal(cmds.length, 71, `Expected 71 commands in sumi-wiki/data/commands.json, got ${cmds.length}`);
+  assert.equal(cmds.length, 75, `Expected 75 commands in sumi-wiki/data/commands.json, got ${cmds.length}`);
   const tournCmd = cmds.find((c) => (c.name || c.command) === '/tournament');
   assert.ok(tournCmd, 'Missing /tournament in commands.json');
   const updatesCmd = cmds.find((c) => (c.name || c.command) === '/updates');
-  assert.match(JSON.stringify(updatesCmd), /v2\.5/);
+  assert.match(JSON.stringify(updatesCmd), /v2\.6/);
 
   const guidesJson = JSON.parse(fs.readFileSync(path.join(WIKI_DATA_DIR, 'guides.json'), 'utf8'));
   assert.equal(guidesJson.tournament_showcase?.stages?.length, 30);

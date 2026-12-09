@@ -210,7 +210,7 @@ export function buildCommandsCatalog() {
       name: '/updates',
       group: 'Cơ Bản & Hồ Sơ',
       usage: '/updates',
-      description: 'Xem nhật ký cập nhật các phiên bản SuMi Family (mới nhất v2.5 — Hoàn Thiện Kinh Tế, QoL Câu Cá, Sức Chứa /quanli & Hồn Nguyên • +2.000 LT), lật từng trang chi tiết tính năng, chọn lại lịch sử từ v1.1 đến v2.5 và bấm nhận Quà Cập Nhật.',
+      description: 'Xem nhật ký cập nhật các phiên bản SuMi Family (mới nhất v2.6 — Động Phủ Tiên Khí /dongphu, 4 Minigame Linh Thú /thutrieu & Tab 8 Shop Linh Dược • +2.000 LT), lật từng trang chi tiết tính năng, chọn lại lịch sử từ v1.1 đến v2.6 và bấm nhận Quà Cập Nhật.',
       guide: '/guides/#changelogs',
       kpi: {
         cooldown: 'Không khóa',
@@ -220,10 +220,10 @@ export function buildCommandsCatalog() {
       },
       params: [],
       components: [
-        { label: 'Xác Nhận Đã Đọc & Nhận Quà v2.5', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Nhận quà cập nhật v2.5 (+2.000 LT) và mở khóa cổng Update Ack Gate cho toàn bộ lệnh gameplay.' },
-        { label: 'Trang 1/2 / Trang 2/2', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển trang trong bản cập nhật v2.5 chia 2 phần.' },
+        { label: 'Xác Nhận Đã Đọc & Nhận Quà v2.6', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Nhận quà cập nhật v2.6 (+2.000 LT) và mở khóa cổng Update Ack Gate cho toàn bộ lệnh gameplay.' },
+        { label: 'Trang 1/2 / Trang 2/2', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển trang trong bản cập nhật v2.6 chia 2 phần.' },
         { label: 'Mở Web Wiki SuMi', kind: 'link', style: 'link', permission: 'Ai cũng bấm được', desc: 'Mở nhanh https://wiki.thodong.com/ trên trình duyệt.' },
-        { label: 'Xem lại lịch sử các phiên bản (v2.5 .. v1.1)...', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chọn xem lại nhật ký các phiên bản từ v1.1 đến v2.5.' },
+        { label: 'Xem lại lịch sử các phiên bản (v2.6 .. v1.1)...', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chọn xem lại nhật ký các phiên bản từ v1.1 đến v2.6.' },
       ],
       modals_storage: {
         modal_inputs: [],
@@ -231,7 +231,7 @@ export function buildCommandsCatalog() {
         ram_cache: 'CAS trên users.last_seen_update_version chống nhận quà đúp',
       },
       pitfalls: [
-        'Khi ra bản mới (v2.5), các lệnh gameplay sẽ hiện nút Xác Nhận Đã Đọc & Nhận Quà v2.5 trước 1 lần để đảm bảo bạn không bỏ lỡ phần thưởng.',
+        'Khi ra bản mới (v2.6), các lệnh gameplay sẽ hiện nút Xác Nhận Đã Đọc & Nhận Quà v2.6 trước 1 lần để đảm bảo bạn không bỏ lỡ phần thưởng.',
       ],
       related: ['wiki', 'profile', 'daily', 'tournament'],
       quick_steps: [
@@ -1382,7 +1382,7 @@ export function buildCommandsCatalog() {
       name: '/shop',
       group: 'Kinh Tế & Phố /quanli',
       usage: '/shop [danh_muc]',
-      description: 'Cửa hàng Tiên Bảo Các: mua Nhẫn Cưới, Pet Phàm/Linh, Pháp Bảo Phàm/Linh, 24 Role Phàm Phẩm (1 menu gọn, 100% có buff thực chiến), Khung Viền, Ảnh Nền, 20 Vật Phẩm Tiêu Hao (gồm 3 Bậc Thức Ăn Hồ Cá 165 / 475 / 950 LT và Thẻ Tẩy Trần Dung Luyện 30.000 LT • giới hạn 2 thẻ/tuần • trần túi 10), Quà Khám Phá và ghé Shop Ngày (-15% đến -40%, reset 00:00).',
+      description: 'Cửa hàng Tiên Bảo Các: mua Nhẫn Cưới, Pet Phàm/Linh, Pháp Bảo Phàm/Linh, 24 Role Phàm Phẩm (1 menu gọn, 100% có buff thực chiến), Khung Viền, Ảnh Nền, 17 Vật Phẩm Tiêu Hao (gồm 3 Bậc Thức Ăn Hồ Cá 165 / 475 / 950 LT và Thẻ Tẩy Trần Dung Luyện 30.000 LT), Tab 8 « Linh Dược & Đan Lộ » (9 món = 3 bình Luck + 6 Linh Dược Động Phủ) và ghé Shop Ngày (-15% đến -40%, reset 00:00).',
       guide: '/guides/#economy',
       kpi: {
         cooldown: 'Không khóa',
@@ -1391,10 +1391,10 @@ export function buildCommandsCatalog() {
         requirement: 'Đã xác nhận /updates mới nhất',
       },
       params: [
-        { name: 'danh_muc', type: 'Chuỗi (Choices)', required: false, desc: 'Mở nhanh 8 danh mục cửa hàng: rings, pets, equipment, roles (24 Role Phàm Phẩm), consumables (20 món tiêu hao), backgrounds, frames, daily (Shop Ngày giảm 15%-40%).' },
+        { name: 'danh_muc', type: 'Chuỗi (Choices)', required: false, desc: 'Mở nhanh 9 danh mục cửa hàng: rings, pets, equipment, roles (24 Role Phàm Phẩm), consumables (17 món tiêu hao), potions (9 Linh Dược & Đan Lộ), backgrounds, frames, daily.' },
       ],
       components: [
-        { label: 'Dropdown Chọn Sản Phẩm Từng Quầy (20 Món Tiêu Hao)', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chọn món đồ (gồm Cám Linh Thảo 165 LT, Tiên Tảo Dưỡng Ngư 475 LT, Hồng Mông Long Tủy Hoàn 950 LT và Thẻ Tẩy Trần Dung Luyện 30.000 LT) để xem trước ảnh, chỉ số và giá sau giảm giá Role.' },
+        { label: 'Dropdown Chọn Sản Phẩm Từng Quầy (17 Món Tiêu Hao & 9 Linh Dược)', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Chọn món đồ (gồm Cám Linh Thảo 165 LT, Tiên Tảo Dưỡng Ngư 475 LT, Hồng Mông Long Tủy Hoàn 950 LT, 6 Linh Dược Động Phủ và Thẻ Tẩy Trần Dung Luyện 30.000 LT) để xem trước ảnh, chỉ số và giá sau giảm giá Role.' },
         { label: 'Mua Ngay (Hỗ trợ Modal Số Lượng tới 50x)', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Mỗi thẻ preview gắn message_id riêng chống mua nhầm món.' },
         { label: 'Shop Ngày (-40%)', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Mở 10 gian hàng ngẫu nhiên trong ngày giảm 15%-40% (hoặc gọi thẳng /shop danh_muc:daily).' },
       ],
@@ -2631,6 +2631,86 @@ export function buildCommandsCatalog() {
         'Khi đủ nguyên liệu và Pet phôi hợp lệ, bấm Thăng Hoa Thái Sơ lên 300%–400%.',
       ],
     },
+    {
+      id: 'dongphu',
+      name: '/dongphu',
+      group: 'Sinh Hoạt & Tu Luyện',
+      usage: '/dongphu',
+      description: 'Động Phủ Tiên Khí (Ver 2.6): thuê tối đa 8 kênh thoại Động Phủ song song (18.000 LT / 7 ngày, tích tối đa 28 ngày; đổi phòng phí 3.000 LT giữ nguyên 100% hạn dư), treo Voice tích Tụ Bảo Bồn (trần 25.000 LT & 30 đặc sản, ân hạn rớt mạng 15 phút), quản trị thanh Trọc Khí (3h–12h theo bậc Pet Chính rảnh, tách cứng Pet đi /explorer) cùng 5 cơ chế cộng hưởng tu luyện.',
+      guide: '/guides/#overview',
+      kpi: {
+        cooldown: 'Truyền Công Đồng Đạo: 60 phút / lượt (5 lần truyền & 3 lần nhận/ngày) • Ân hạn rớt mạng Voice: 15 phút',
+        daily_limit: 'Thuê song song tối đa 8/8 Động Phủ • Tụ Bảo Bồn chứa tối đa 25.000 LT & 30 đặc sản chưa thu',
+        cost_tax: '18.000 LT / 7 ngày / phòng (áp dụng giảm giá Role Shop) • Đổi phòng 3.000 LT giữ 100% hạn dư',
+        requirement: 'Đã xác nhận /updates v2.6; có hợp đồng thuê phòng còn hạn trước khi vào kênh thoại Động Phủ',
+      },
+      params: [],
+      components: [
+        { label: 'Khai mở / Gia hạn Động Phủ Tiên Khí (8 phòng)', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Thuê mới hoặc cộng dồn thêm 7 ngày (tối đa 28 ngày) cho 1 trong 8 Động Phủ.' },
+        { label: 'Dùng nhanh Linh Dược Tịnh Hóa & Hộ Mạch (6 loại)', kind: 'select', style: 'select', permission: 'Chỉ người gọi lệnh', desc: 'Sử dụng trực tiếp 6 loại Linh Dược Động Phủ đang có trong túi để xả Trọc Khí hoặc bật Khiên Hộ Mạch.' },
+        { label: 'Thu Hoạch Tụ Bảo Bồn', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Rút toàn bộ Linh Thạch và đặc sản đã tích lũy trong Tụ Bảo Bồn về ví.' },
+        { label: 'Đổi Phòng (3.000 LT • Giữ Hạn)', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Chuyển 100% thời hạn còn lại từ phòng đang thuê sang phòng khác chưa thuê với phí 3.000 LT.' },
+        { label: 'Truyền Công Đồng Đạo', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Xả -10% Trọc Khí cho đồng đạo đang cùng phòng Voice và nhận thưởng +80 LT + 15 Thiện Cảm.' },
+        { label: 'Làm Mới', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Cập nhật tức thì thanh Trọc Khí, số dư Tụ Bảo Bồn và thời hạn phòng.' },
+      ],
+      modals_storage: {
+        modal_inputs: [
+          { field: 'Mã phòng đang thuê / Mã phòng muốn chuyển sang', format: 'dp_1_thanh_van .. dp_8_thai_hu', desc: 'Bảo toàn 100% thời hạn hợp đồng còn lại khi chuyển phòng.' },
+          { field: 'Discord ID đồng đạo cùng phòng', format: 'Snowflake ID người nhận Truyền Công', desc: 'Yêu cầu cả hai đang cùng tọa thiền trong một kênh thoại Động Phủ.' },
+        ],
+        db_tables: ['public.user_dong_phu_profiles', 'public.user_dong_phu_rentals', 'public.user_inventory'],
+        ram_cache: 'Đối soát trạng thái Voice 2 bước chống phạt oan khi Discord rớt sự kiện rời kênh',
+      },
+      pitfalls: [
+        'Vào kênh thoại Động Phủ khi chưa thuê (hoặc đang bị khóa 30 phút sau Tẩu Hỏa Nhập Ma) sẽ tự động bị mời rời kênh và nhận tin nhắn hướng dẫn.',
+        'Trọc Khí chạm 100% gây Tẩu Hỏa Nhập Ma: thiêu hủy 25% Linh Thạch chưa thu trong Tụ Bảo Bồn (giữ 100% đặc sản), giảm -15% Luck 2 giờ và khóa phòng 30 phút; dùng Hộ Mạch Linh Dịch để chặn trước hoặc Cửu Chuyển Định Thần Đan để hóa giải ngay.',
+        'Linh Thú đang bận đi thám hiểm /explorer được tách cứng khỏi hộ pháp Động Phủ nên không bị cộng Khó Chịu khi chủ nhân quá tải Trọc Khí.',
+      ],
+      related: ['thutrieu', 'shop', 'use', 'explorer'],
+      quick_steps: [
+        'Gõ /dongphu rồi chọn 1 trong 8 Động Phủ để thuê 7 ngày (18.000 LT).',
+        'Vào kênh thoại Động Phủ vừa thuê để tích Tụ Bảo Bồn và đặc sản.',
+        'Bấm Thu Hoạch Tụ Bảo Bồn hoặc dùng Linh Dược trước khi Trọc Khí chạm 100%.',
+      ],
+    },
+    {
+      id: 'thutrieu',
+      name: '/thutrieu',
+      group: 'Chiến Đấu & Thí Luyện',
+      usage: '/thutrieu',
+      description: 'Đài Thú Triều & Du Ngoạn Linh Thú (Ver 2.6): tổ hợp 4 Minigame dùng chung 10 lượt/ngày (hồi chiêu 90 phút/lượt) gồm Thú Triều Sinh Tồn (Wave vô tận + BXH Tuần), Ấp Linh Đản (tích 5 điểm nở 16 Tiểu Ấu Linh • đủ sổ +5% LT Động Phủ vĩnh viễn), Vân Du Tầm Bảo (3 bước kỳ ngộ) và Hộ Đạo Trấn Mạch (ủy thác 25 phút). Mỗi lượt hoàn tất tự động xả -18% Trọc Khí, cấp +10% LT Động Phủ trong 2 giờ và +12 Thiện Cảm.',
+      guide: '/guides/#overview',
+      kpi: {
+        cooldown: '90 phút giữa các lượt khởi hành • Hộ Đạo Trấn Mạch: 25 phút / chuyến',
+        daily_limit: '10 lượt / ngày (dùng chung cho cả 4 chế độ minigame)',
+        cost_tax: 'Miễn phí tham gia • Thưởng LT theo mốc Wave, Đá Sao, Đá Khắc Ấn, Linh Dược, Vé Cầu Trấn & Linh Nguyên',
+        requirement: 'Đã xác nhận /updates v2.6; sở hữu Linh Thú xuất trận hợp lệ',
+      },
+      params: [],
+      components: [
+        { label: 'Thú Triều Sinh Tồn (4 Thẻ Chiến Thuật)', kind: 'button', style: 'danger', permission: 'Chỉ người gọi lệnh', desc: 'Chiến đấu vượt Wave vô tận bằng Xung Kích, Hộ Thể, Bạo Phát hoặc Thu Quân Chốt Thưởng để leo BXH Tuần.' },
+        { label: 'Ấp Linh Đản (Truyền Linh Khí / Đút Linh Thảo / Chải Chuốt)', kind: 'button', style: 'success', permission: 'Chỉ người gọi lệnh', desc: 'Tích 5/5 điểm ấp để nở 1 trong 16 Tiểu Ấu Linh (nở trùng nhận 900 LT + 15 Thiện Cảm).' },
+        { label: 'Vân Du Tầm Bảo (3 Hướng Đạo Lộ)', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Du ngoạn 3 bước chọn Đạo Lộ An Toàn, Hiểm Địa Kỳ Ngộ hoặc Huyết Mạch Cảm Ứng.' },
+        { label: 'Hộ Đạo Trấn Mạch (25p) & Thu Hoạch', kind: 'button', style: 'secondary', permission: 'Chỉ người gọi lệnh', desc: 'Ủy thác nhàn nhã 25 phút để thu Linh Thạch, Linh Quả và tịnh hóa Trọc Khí.' },
+        { label: 'BXH Thú Triều Tuần', kind: 'button', style: 'primary', permission: 'Chỉ người gọi lệnh', desc: 'Xem Top 10 kỷ lục Wave cao nhất trong tuần và hạng hiện tại của bản thân.' },
+      ],
+      modals_storage: {
+        modal_inputs: [],
+        db_tables: ['public.user_pet_minigames', 'public.user_dong_phu_profiles', 'public.users'],
+        ram_cache: 'Lưu trạng thái phiên Wave / Vân Du / Hộ Đạo an toàn qua khởi động lại server',
+      },
+      pitfalls: [
+        'Trong Thú Triều Sinh Tồn, khi sinh lực Linh Thú xuống thấp hãy chủ động chọn Thu Quân Chốt Thưởng để bảo toàn 100% chiến lợi phẩm đã tích lũy.',
+        'Mỗi lượt thắng hoặc hoàn tất minigame tự động giảm -15% Trọc Khí và cộng +10% sản lượng LT Động Phủ trong 2 giờ — rất lợi khi chơi xen kẽ lúc đang treo Voice /dongphu.',
+        'Sưu tầm đủ 16/16 loài trong Sổ Ấu Linh sẽ mở khóa vĩnh viễn +5% sản lượng LT Động Phủ trên tài khoản.',
+      ],
+      related: ['dongphu', 'pet', 'explorer', 'nhiemvu'],
+      quick_steps: [
+        'Gõ /thutrieu để mở Đài Thú Triều (10 lượt/ngày, hồi chiêu 90 phút/lượt).',
+        'Chọn 1 trong 4 chế độ: Thú Triều Sinh Tồn, Ấp Linh Đản, Vân Du hoặc Hộ Đạo.',
+        'Hoàn tất lượt chơi để nhận thưởng, xả -18% Trọc Khí và +10% LT Động Phủ.',
+      ],
+    },
 
     // =========================================================================
     // 9. TRỢ LÝ AI & TIỆN ÍCH (1)
@@ -2673,7 +2753,7 @@ export function buildCommandsCatalog() {
   ];
 
   return {
-    version: '2.5',
+    version: '2.6',
     total: commands.length,
     commands,
   };

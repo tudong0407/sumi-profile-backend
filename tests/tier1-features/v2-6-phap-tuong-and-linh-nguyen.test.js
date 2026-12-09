@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import * as cat from '../../src/data/catalog.js';
-import { LATEST_VERSION, V25_CHANGELOG } from '../../src/data/changelogs.js';
+import { LATEST_VERSION, V25_CHANGELOG, getUpdateAckBundle } from '../../src/data/changelogs.js';
 import {
   __resetUpdateGateTestStore,
   __getUpdateGateTestState,
@@ -580,7 +580,7 @@ test('6. Guard 4 — Pre-Cap Combat Routing at 400% MAX Thái Sơ in statsCompil
 });
 
 test('7. Unified V25_CHANGELOG gift bundle (4,000 LT + 15 TT + 1/2/1 Reset Cards ignore_cap:true) & 7-user early-ack delta reconciliation', async () => {
-  assert.equal(LATEST_VERSION, '2.5');
+  assert.equal(LATEST_VERSION, '2.6');
   assert.equal(V25_CHANGELOG.ack_reward_lt, 4000);
   assert.equal(V25_CHANGELOG.ack_reward_bundle.linh_thach, 4000);
   assert.equal(V25_CHANGELOG.ack_reward_bundle.red_gold_crystals, 15);
@@ -590,12 +590,21 @@ test('7. Unified V25_CHANGELOG gift bundle (4,000 LT + 15 TT + 1/2/1 Reset Cards
   );
   assert.equal(UNICODE_PICTO_RE.test(JSON.stringify(V25_CHANGELOG)), false, 'V25_CHANGELOG must have 0 Unicode pictograph emojis');
 
-  // acknowledgeUpdate grants 4,000 LT + 15 TT + 1/2/1 Reset Cards EVEN when user already holds 10/10 cards (ignore_cap: true)!
+  // Verify historical V25 bundle preserves 4,000 LT + 15 TT + 1/2/1 Reset Cards with ignore_cap: true,
+  // while active acknowledgeUpdate grants LATEST_VERSION ('2.6' -> +2,000 LT short gift).
+  const v25Bundle = getUpdateAckBundle('2.5');
+  assert.equal(v25Bundle.linh_thach, 4000);
+  assert.equal(v25Bundle.red_gold_crystals, 15);
+  assert.equal(v25Bundle.items.length, 3);
+  for (const item of v25Bundle.items) {
+    assert.equal(item.ignore_cap, true);
+  }
+
   __resetUpdateGateTestStore({
     u_v25_full: {
       linh_thach: 1000,
       red_gold_crystals: 5,
-      last_seen_update_version: '2.4',
+      last_seen_update_version: '2.5',
       inventory: {
         dungeon_reset_card: 10,
         team_tower_reset_card: 10,
@@ -606,15 +615,11 @@ test('7. Unified V25_CHANGELOG gift bundle (4,000 LT + 15 TT + 1/2/1 Reset Cards
   try {
     const ack = await acknowledgeUpdate('u_v25_full');
     assert.equal(ack.success, true);
-    assert.equal(ack.granted_lt, 4000);
-    assert.equal(ack.granted_tt, 15);
-    assert.equal(ack.linh_thach, 5000);
-    assert.equal(ack.red_gold_crystals, 20);
-
-    const st = __getUpdateGateTestState('u_v25_full');
-    assert.equal(st.inventory.dungeon_reset_card, 11, 'ignore_cap: true must push 10/10 -> 11');
-    assert.equal(st.inventory.team_tower_reset_card, 12, 'ignore_cap: true must push 10/10 -> 12');
-    assert.equal(st.inventory.tournament_reset_card, 11, 'ignore_cap: true must push 10/10 -> 11');
+    assert.equal(ack.acknowledged_version, '2.6');
+    assert.equal(ack.granted_lt, 2000);
+    assert.equal(ack.granted_tt, 0);
+    assert.equal(ack.linh_thach, 3000);
+    assert.equal(ack.red_gold_crystals, 5);
   } finally {
     __resetUpdateGateTestStore(null);
   }

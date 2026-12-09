@@ -44,10 +44,11 @@ const BACKEND_BASE = 'https://api.thodong.com';
 const CDN_BASE = 'https://cdn.thodong.com';
 const PROFILE_GROUP_ID = '1782127263978';
 export const AUTHOR_ONLY_MSG = `${em('ui_warn') || '[!]'} Chỉ người dùng lệnh mới được thao tác trên bảng này! Hãy tự gọi lệnh của bạn nhé.`;
-export const ACK_BTN_V22_LABEL = 'Xác Nhận Đã Đọc & Nhận Quà v2.5';
+export const ACK_BTN_V22_LABEL = 'Xác Nhận Đã Đọc & Nhận Quà v2.6';
 export const ACK_BTN_V23_LABEL = ACK_BTN_V22_LABEL;
 export const ACK_BTN_V24_LABEL = ACK_BTN_V22_LABEL;
 export const ACK_BTN_V25_LABEL = ACK_BTN_V22_LABEL;
+export const ACK_BTN_V26_LABEL = ACK_BTN_V22_LABEL;
 
 const CUSTOM_EMOJIS_RAW = JSON.parse(
   fs.readFileSync(new URL('../src/config/custom_emojis.json', import.meta.url), 'utf8'),
@@ -267,7 +268,7 @@ function attachUpdateAckV22(gb, prefix, sourceNodeId, resVarName, opts = {}) {
       }
     }
     if (n.id === `${prefix}_gate_done_msg` && n.data?.data?.message?.embeds?.[0]) {
-      n.data.data.message.embeds[0].title = `${em('su_sparkle')} ĐÃ XÁC NHẬN CẬP NHẬT v2.5 (+4.000 LT + 15 TT)`;
+      n.data.data.message.embeds[0].title = `${em('su_sparkle')} ĐÃ XÁC NHẬN CẬP NHẬT v2.6 (+2.000 LT)`;
     }
   }
   return noBranchId;
@@ -822,13 +823,13 @@ function multiModalAct(gb, id, modalId, title, fields, pos = { x: 0, y: 0 }) {
 }
 
 // ============================================================================
-// 2. /updates — Synced for Ver 2.5 (`GET /api/update` & `POST /api/update/ack`)
+// 2. /updates — Synced for Ver 2.6 (`GET /api/update` & `POST /api/update/ack`)
 // ============================================================================
 export function buildUpdatesV22Command() {
   const gb = new GraphBuilder();
   gb.rootSlash(
     'updates',
-    'Xem bản cập nhật mới nhất (v2.5 — 10 Pet Mới, 123 Trấn R1-R5 & Pháp Tướng • +4.000 LT + 15 TT)',
+    'Xem bản cập nhật mới nhất (v2.6 — Động Phủ Tiên Khí, 4 Minigame Thú Triều & Shop Linh Dược • +2.000 LT)',
     { ephemeral: false },
   );
   gb.errorHandlerWait();
@@ -839,16 +840,16 @@ export function buildUpdatesV22Command() {
   const mainMsg = embedMsg(gb, 'upds_msg_0', {
     title: '{upds_res.response.title}',
     description: '{upds_res.response.description}',
-    color: '#f59e0b',
+    color: '#38bdf8',
     actionId: 'upds_msg_0',
   }, { x: 0, y: 360 });
   gb.link(updsApi, mainMsg);
 
-  // Row 1: [Xác Nhận Đã Đọc & Nhận Quà v2.5] + [Trang 1/3] + [Trang 2/3] + [Trang 3/3] + [Mở Web Wiki SuMi]
+  // Row 1: [Xác Nhận Đã Đọc & Nhận Quà v2.6] + [Trang 1/2] + [Trang 2/2] + [Mở Web Wiki SuMi]
   const bClaim = gb.advBtn(
     'btn_upds_claim_1',
     mainMsg,
-    btnCfg(ACK_BTN_V25_LABEL, 'SUCCESS', '', '1', '1', 'show', 'user', 'su_linhthach'),
+    btnCfg(ACK_BTN_V26_LABEL, 'SUCCESS', '', '1', '1', 'show', 'user', 'su_linhthach'),
     { x: -600, y: 560 },
   );
   const claimApi = apiAction(
@@ -865,7 +866,7 @@ export function buildUpdatesV22Command() {
     { x: -600, y: 720 },
   );
   const claimMsg = embedMsg(gb, 'upds_claim_msg', {
-    title: `${em('su_level_up')} QUÀ CẬP NHẬT v2.5`,
+    title: `${em('su_level_up')} QUÀ CẬP NHẬT v2.6`,
     description: '{upds_claim_res.response.message}',
     color: '#10b981',
   }, { x: -600, y: 880 });
@@ -874,47 +875,32 @@ export function buildUpdatesV22Command() {
   const bP1 = gb.advBtn(
     'btn_upds_p1',
     mainMsg,
-    btnCfg('Trang 1/3', 'SECONDARY', '', '1', '2', 'hide', 'user', 'bait_huyet_long'),
-    { x: -300, y: 560 },
+    btnCfg('Trang 1/2', 'SECONDARY', '', '1', '2', 'hide', 'user', 'dp_1_thanh_van'),
+    { x: -200, y: 560 },
   );
-  const p1Api = apiAction(gb, 'upds_p1_api', 'upds_p1_res', 'GET', `${BACKEND_BASE}/api/update?version=2.5&page=1`, '', { x: -300, y: 720 });
+  const p1Api = apiAction(gb, 'upds_p1_api', 'upds_p1_res', 'GET', `${BACKEND_BASE}/api/update?version=2.6&page=1`, '', { x: -200, y: 720 });
   const p1Msg = embedMsg(gb, 'upds_p1_msg', {
     title: '{upds_p1_res.response.title}',
     description: '{upds_p1_res.response.description}',
-    color: '#f59e0b',
+    color: '#38bdf8',
     editId: 'upds_msg_0',
-  }, { x: -300, y: 880 });
+  }, { x: -200, y: 880 });
   gb.chain([bP1, p1Api, p1Msg]);
 
   const bP2 = gb.advBtn(
     'btn_upds_p2',
     mainMsg,
-    btnCfg('Trang 2/3', 'SECONDARY', '', '1', '3', 'hide', 'user', 'cuu_vi_hong_ho_hn'),
-    { x: 0, y: 560 },
+    btnCfg('Trang 2/2', 'SECONDARY', '', '1', '3', 'hide', 'user', 'thutrieu_wave'),
+    { x: 200, y: 560 },
   );
-  const p2Api = apiAction(gb, 'upds_p2_api', 'upds_p2_res', 'GET', `${BACKEND_BASE}/api/update?version=2.5&page=2`, '', { x: 0, y: 720 });
+  const p2Api = apiAction(gb, 'upds_p2_api', 'upds_p2_res', 'GET', `${BACKEND_BASE}/api/update?version=2.6&page=2`, '', { x: 200, y: 720 });
   const p2Msg = embedMsg(gb, 'upds_p2_msg', {
     title: '{upds_p2_res.response.title}',
     description: '{upds_p2_res.response.description}',
-    color: '#f59e0b',
+    color: '#38bdf8',
     editId: 'upds_msg_0',
-  }, { x: 0, y: 880 });
+  }, { x: 200, y: 880 });
   gb.chain([bP2, p2Api, p2Msg]);
-
-  const bP3 = gb.advBtn(
-    'btn_upds_p3',
-    mainMsg,
-    btnCfg('Trang 3/3', 'SECONDARY', '', '1', '4', 'hide', 'user', 'su_realm_star'),
-    { x: 300, y: 560 },
-  );
-  const p3Api = apiAction(gb, 'upds_p3_api', 'upds_p3_res', 'GET', `${BACKEND_BASE}/api/update?version=2.5&page=3`, '', { x: 300, y: 720 });
-  const p3Msg = embedMsg(gb, 'upds_p3_msg', {
-    title: '{upds_p3_res.response.title}',
-    description: '{upds_p3_res.response.description}',
-    color: '#f59e0b',
-    editId: 'upds_msg_0',
-  }, { x: 300, y: 880 });
-  gb.chain([bP3, p3Api, p3Msg]);
 
   const wikiEmoji = uidId('su_wiki_scroll');
   const attachWikiLink = (parentId, btnId, row, weight, x, y) => {
@@ -934,11 +920,12 @@ export function buildUpdatesV22Command() {
       delete linkNode.data.data.showReplies;
     }
   };
-  attachWikiLink(mainMsg, 'upds_btn_wiki_0', '1', '5', 600, 560);
+  attachWikiLink(mainMsg, 'upds_btn_wiki_0', '1', '4', 600, 560);
 
-  // Row 2: Version History Select Menu (v2.5 .. v1.1 — 19 versions)
+  // Row 2: Version History Select Menu (v2.6 .. v1.1 — 20 versions)
   const verOpts = [
-    { label: 'Phiên bản v2.5 (Mới nhất • +4.000 LT + 15 TT)', description: '10 Pet Mới, 123 Trấn Cứu Cực R1-R5, Pháp Tướng Thái Sơ, 25 Ngọc CT & +4 Thẻ Reset', emoji_id: uidId('cuu_vi_hong_ho_hn', 'su_sparkle'), value: '2.5' },
+    { label: 'Phiên bản v2.6 (Mới nhất • +2.000 LT)', description: '8 Động Phủ Tiên Khí (/dongphu), 4 Minigame Thú Triều (/thutrieu) & Tab 8 Shop Linh Dược', emoji_id: uidId('dp_1_thanh_van', 'su_sparkle'), value: '2.6' },
+    { label: 'Phiên bản v2.5 (+4.000 LT + 15 TT)', description: '10 Pet Mới, 123 Trấn Cứu Cực R1-R5, Pháp Tướng Thái Sơ, 25 Ngọc CT & +4 Thẻ Reset', emoji_id: uidId('cuu_vi_hong_ho_hn', 'su_sparkle'), value: '2.5' },
     { label: 'Phiên bản v2.4 (+2.000 LT)', description: '65 Role Quyền Năng + 65 Icon, Buff Farm/Quán/Exp, 5 Chí Tôn & Đổi Ngày 2:1', emoji_id: uidId('role_icon_01_hong_mong_chi_ton', 'su_sparkle'), value: '2.4' },
     { label: 'Phiên bản v2.3 (+2.000 LT + 3 Cám)', description: 'Linh Ngư Trì 8 Ô, 3 Thẻ Reset, AI Mention 3 Tầng, /tournament 30/30 Card & Wiki', emoji_id: uidId('fish_feed_basic', 'su_sparkle'), value: '2.3' },
     { label: 'Phiên bản v2.2 (+1.500 LT)', description: 'Giải Đấu /tournament 30 Ải, /cauca 40 Cá, Tháp F1000, Tam Thú F300 & Wiki /me', emoji_id: uidId('tourn_crest_emblem', 'su_sparkle'), value: '2.2' },
@@ -960,7 +947,7 @@ export function buildUpdatesV22Command() {
   ];
 
   const histSel = addSelectMenu(gb, 'sel_upds_ver', mainMsg, {
-    placeholder: 'Xem lại lịch sử các phiên bản (v2.5 .. v1.1)...',
+    placeholder: 'Xem lại lịch sử các phiên bản (v2.6 .. v1.1)...',
     customVariableName: 'sel_upds_ver',
     basic_options: verOpts,
     row: '2',
@@ -973,7 +960,7 @@ export function buildUpdatesV22Command() {
   const histMsg = embedMsg(gb, 'upds_hist_msg', {
     title: '{upds_hres.response.title}',
     description: '{upds_hres.response.description}',
-    color: '#a855f7',
+    color: '#38bdf8',
     editId: 'upds_msg_0',
   }, { x: 740, y: 880 });
   gb.chain([histSel, histApi, histMsg]);

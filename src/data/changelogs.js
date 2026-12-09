@@ -5,10 +5,68 @@
 
 import { em, gradeEmoji } from '../config/emojiHelper.js';
 
-export const LATEST_VERSION = '2.5';
+export const LATEST_VERSION = '2.6';
 export const CURRENT_UPDATE_VERSION = LATEST_VERSION;
 export const DEFAULT_UPDATE_ACK_REWARD_LT = 800;
 export const BIG_UPDATE_ACK_REWARD_LT = 3000;
+
+/**
+ * Cập Nhật Ver 2.6 — « Động Phủ Tiên Khí (/dongphu), Tổ Hợp 4 Minigame Linh Thú (/thutrieu) & Shop Linh Dược »:
+ */
+export const V26_CHANGELOG = {
+  version: '2.6',
+  title: 'CẬP NHẬT v2.6 — « ĐỘNG PHỦ TIÊN KHÍ (/dongphu), TỔ HỢP 4 MINIGAME LINH THÚ (/thutrieu) & SHOP LINH DƯỢC »',
+  released_at: '2026-12-10',
+  color: '#38bdf8',
+  is_big_update: false,
+  ack_reward_lt: 2000,
+  ack_reward_bundle: {
+    linh_thach: 2000,
+    red_gold_crystals: 0,
+    items: [],
+  },
+  ack_reward_summary: '+2.000 LT',
+  summary: 'Khai mở 8 Động Phủ Tiên Khí song song (/dongphu — 18.000 LT/7d, thanh Trọc Khí 4h–12h theo bậc Pet rảnh & 5 cơ chế cộng hưởng), tách Tab 8 « Linh Dược & Đan Lộ » trên /shop (3 bình Luck + 6 bình Linh Dược mới), ra mắt Tổ Hợp 4 Minigame Linh Thú (/thutrieu — 10 lượt/ngày CD 90p, Wave Vô Tận + BXH Tuần, Ấp Linh Đản + 16 Sổ Ấu Linh, Vân Du, Hộ Đạo 25p) và quà xác nhận +2.000 LT!',
+  pages: [
+    {
+      page: 1,
+      subtitle: 'Trang 1/2 — 8 Động Phủ Tiên Khí (/dongphu), Thanh Trọc Khí (4h–12h), 5 Cộng Hưởng & Tab 8 /shop Linh Dược',
+      sections: [
+        {
+          heading: `${em('dp_1_thanh_van', em('su_sparkle'))} 1. 8 Động Phủ Tiên Khí (/dongphu) & Tụ Bảo Bồn Treo Voice`,
+          bullets: [
+            '**Thuê Đa Phòng Song Song (`18.000 LT / 7 ngày`, tích tối đa `28 ngày`) & Đổi Phòng Giữ `100%` Hạn:** Khai mở `8` kênh thoại **Động Phủ Tiên Khí** theo cặp nguyên tố *(Tốc Tu / Bền Bỉ / Thăng Hoa)* — treo Voice tích **Tụ Bảo Bồn** *(trần `25.000 LT` & `30` đặc sản, ân hạn rớt mạng `15 phút`)*.\n\u00A0\u00A0↳ **Thanh Trọc Khí (`4h -> 12h` theo Pet rảnh) & Tách Cứng Pet Đi `/explorer`:** Sức chịu đựng kinh mạch tỉ lệ theo bậc Pet Chính đang rảnh *(`3h` không Pet, `4h` Phàm -> `12h` Hồn Nguyên; rời Voice tự xả `-20%/giờ`)*; Pet đang bận thám hiểm `/explorer` được **tách cứng** khỏi hộ pháp Động Phủ *(không bị cộng Khó Chịu khi chủ nhân quá tải)*; chạm `100%` nổ **Tẩu Hỏa Nhập Ma** *(`-25%` két LT chưa thu, `-15%` Luck `2h`, khóa `30 phút`)*.',
+            '**`5` Cơ Chế Cộng Hưởng Tu Luyện Trong Động Phủ:** **Cộng Hưởng Hợp Hệ Pet** *(`+10% LT` & `-15%` tốc Trọc Khí)* • **Tụ Linh Đồng Đạo** *(`+3%/người`, trần `+12% LT`)* • **Truyền Công Đồng Đạo** *(xả `-10%` Trọc Khí cho bạn & thưởng `+80 LT + 15 Thiện Cảm`)* • **Giờ Linh Triều** *(`×1.25` LT & `80p/đặc sản`)* • **Sổ Ấu Linh & Minigame** *(`+5% LT` vĩnh viễn + `+10% LT` `2h`)*.',
+          ],
+        },
+        {
+          heading: `${em('potion_dp_calm_minor', em('su_linhthach'))} 2. Tách Tab 8 « Linh Dược & Đan Lộ » Trên /shop (9 Món Linh Dược)`,
+          bullets: [
+            '**Quy Hoạch Gọn `/shop` (`potions` — `3` Bình Luck + `6` Linh Dược Động Phủ `/use`):** Tách `3` bình Luck sang Tab 8 **Linh Dược & Đan Lộ** cùng `6` Linh Dược mới:\n\u00A0\u00A0↳ **Nhóm Tịnh Hóa & Hộ Mạch:** **Thanh Tâm Tán** *(`450 LT` • `-25%` Trọc Khí)* • **Tịnh Thế Ngọc Lộ** *(`950 LT` • `-55%` Trọc Khí)* • **Cửu Chuyển Định Thần Đan** *(`2.200 LT` • xóa `100%` Trọc Khí + gỡ ngay Phản Phệ & Khóa `30p`)* • **Quy Nguyên Bảo Dịch** *(`850 LT` • `-30%` tốc tăng `4h`)* • **Hộ Mạch Linh Dịch** *(`1.400 LT` • khiên chặn `1` lần nổ về `75%`)* • **Tụ Linh Bạo Khí Đan** *(`1.100 LT` • `+20% LT` / `+25%` tốc Trọc `3h`)*.',
+          ],
+        },
+      ],
+    },
+    {
+      page: 2,
+      subtitle: 'Trang 2/2 — Tổ Hợp 4 Minigame Linh Thú (/thutrieu), 16 Sổ Ấu Linh, BXH Tuần & Quà Xác Nhận +2.000 LT',
+      sections: [
+        {
+          heading: `${em('thutrieu_wave', em('su_crossed_swords'))} 3. Tổ Hợp 4 Minigame Linh Thú (/thutrieu — 10 Lượt/Ngày • CD 90 Phút)`,
+          bullets: [
+            '**`4` Chế Độ Giải Trí Đa Phong Cách (`10` Lượt/Ngày • Cooldown `90 Phút`):** Mỗi lượt hoàn tất tự động **tịnh hóa `-18%` Trọc Khí**, cấp **`+10% LT` Động Phủ trong `2 giờ`** và cộng **`+12` Thiện Cảm** (`-3%` Khó Chịu):\n\u00A0\u00A0↳ **(1) Thú Triều Sinh Tồn & BXH Tuần:** Vượt Wave vô tận với `4` thẻ chiến thuật (`Xung Kích`, `Hộ Thể`, `Bạo Phát`, `Thu Quân`) săn thưởng mốc Wave, Đá Sao, Đá Khắc Ấn, Linh Dược, Vé Cầu Trấn và đua BXH Tuần.\n\u00A0\u00A0↳ **(2) Ấp Linh Đản & `16` Sổ Ấu Linh + (3) Vân Du + (4) Hộ Đạo `25p`:** Tích `5/5` điểm ấp nở `16` loài **Tiểu Ấu Linh** `8` Hệ *(sưu tầm đủ `16/16` nhận **`+5% LT` Động Phủ vĩnh viễn** kèm tỉ lệ rớt Linh Nguyên Độc Nhất / Chân Thần)*; **Vân Du Tầm Bảo** `3` bước kỳ ngộ hoặc **Hộ Đạo Trấn Mạch** `25 phút` nhàn nhã!',
+          ],
+        },
+        {
+          heading: `${em('su_gift', em('su_sparkle'))} 4. Quà Xác Nhận Bản Cập Nhật v2.6 (+2.000 LT)`,
+          bullets: [
+            '**Xác Nhận Đã Đọc Bản Cập Nhật v2.6 Nhận Ngay:** **`+2.000 LT`** trực tiếp vào túi qua nút xác nhận trên `/updates` hoặc bất kỳ lệnh gameplay nào!',
+          ],
+        },
+      ],
+    },
+  ],
+};
 
 /**
  * Đại Cập Nhật Ver 2.5 — « Siêu Mở Rộng Nhất Thể Hóa: Kinh Tế • Câu Cá • 123 Trấn Cứu Cực • Pháp Tướng Thái Sơ & 10 Hồn Nguyên Mới »:
@@ -844,6 +902,7 @@ export const V15_DRAFT_CHANGELOG = {
 };
 
 export const CHANGELOGS = [
+  V26_CHANGELOG,
   V25_CHANGELOG,
   V24_CHANGELOG,
   V23_CHANGELOG,
@@ -995,6 +1054,11 @@ export const CHANGELOGS = [
 ];
 
 export const CHANGELOG_BY_VERSION = Object.fromEntries(CHANGELOGS.map((c) => [c.version, c]));
+
+export function getChangelogByVersion(rawVersion = LATEST_VERSION) {
+  const cleaned = String(rawVersion || LATEST_VERSION).trim().toLowerCase().replace(/^v/, '');
+  return CHANGELOG_BY_VERSION[cleaned] || null;
+}
 
 export function getUpdateAckReward(version = LATEST_VERSION) {
   const entry = CHANGELOG_BY_VERSION[String(version || LATEST_VERSION).trim().toLowerCase().replace(/^v/, '')];

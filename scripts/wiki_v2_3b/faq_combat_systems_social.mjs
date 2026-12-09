@@ -810,4 +810,68 @@ export const FAQ_COMBAT_SYSTEMS_SOCIAL = [
     featured: false,
     priority: 100,
   },
+  {
+    id: 'faq_dongphu_overview',
+    category: 'life_skills',
+    category_label: 'Nông Trại, Luyện Đan & Explorer',
+    question: 'Động Phủ Tiên Khí /dongphu thuê thế nào, két chứa bao nhiêu và đổi phòng có mất hạn không?',
+    answer:
+      'Lệnh /dongphu mở 8 kênh thoại Động Phủ song song với giá 18.000 LT / 7 ngày (tích tối đa 28 ngày; đổi phòng phí 3.000 LT giữ nguyên 100% hạn dư). Treo Voice tích Tụ Bảo Bồn (trần 25.000 LT & 30 đặc sản, ân hạn rớt mạng 15 phút).',
+    bullets: [
+      'Cộng hưởng thêm từ Hợp Hệ Pet (+10% LT, -15% Trọc Khí), Đồng Đạo (+3..+12% LT), Giờ Linh Triều (1.25x) và Sổ Ấu Linh (+5% LT).',
+      'Truyền Công Đồng Đạo cùng phòng xả -10% Trọc Khí cho bạn và thưởng +80 LT + 15 Thiện Cảm cho người truyền.',
+    ],
+    commands: ['/dongphu', '/shop'],
+    keywords: ['dongphu', 'động phủ', '18000 lt', 'tụ bảo bồn', 'đổi phòng', 'linh triều', 'truyền công'],
+    featured: false,
+    priority: 100,
+  },
+  {
+    id: 'faq_dongphu_troc_khi',
+    category: 'life_skills',
+    category_label: 'Nông Trại, Luyện Đan & Explorer',
+    question: 'Thanh Trọc Khí trong /dongphu chạm 100% bị phạt gì và dùng Linh Dược nào hóa giải?',
+    answer:
+      'Thanh Trọc Khí đầy trong 3–12 giờ tùy bậc Pet Chính đang rảnh (rời Voice tự xả -20%/giờ). Chạm 100% bị Tẩu Hỏa Nhập Ma: cháy -25% két LT chưa thu, -15% Luck 2 giờ và khóa 30 phút. Hóa giải bằng 6 Linh Dược Tab 8 /shop qua /use.',
+    bullets: [
+      'Hộ Mạch Linh Dịch (1.400 LT) chặn trước 1 lần nổ và hạ Trọc Khí về 75%.',
+      'Cửu Chuyển Định Thần Đan (2.200 LT) xả sạch 100% Trọc Khí và gỡ ngay Phản Phệ lẫn khóa 30 phút.',
+    ],
+    commands: ['/dongphu', '/shop', '/use'],
+    keywords: ['trọc khí', 'troc khi', 'tẩu hỏa nhập ma', 'linh dược', 'hộ mạch', 'định thần đan'],
+    featured: false,
+    priority: 100,
+  },
+  {
+    id: 'faq_dongphu_explorer_split',
+    category: 'life_skills',
+    category_label: 'Nông Trại, Luyện Đan & Explorer',
+    question: 'Linh Thú Chính đang đi thám hiểm /explorer có hộ pháp cho /dongphu hay bị phạt Khó Chịu không?',
+    answer:
+      'Hệ thống tách cứng Pet đang đi thám hiểm /explorer khỏi hộ pháp Động Phủ. Khi Pet chính đang đi /explorer, Động Phủ tính tốc độ Trọc Khí theo mốc không có Pet (3 giờ), đổi lại nếu chủ nhân nổ 100% Trọc Khí thì Pet không bị cộng Khó Chịu.',
+    bullets: [
+      'Ngay khi chuyến /explorer hoàn tất và Pet rảnh trở lại, mốc hộ pháp 4h–12h tự động khôi phục.',
+      'Bạn vẫn tự do thuê phòng, treo Voice và thu hoạch Tụ Bảo Bồn bình thường trong lúc Pet đi thám hiểm.',
+    ],
+    commands: ['/dongphu', '/explorer'],
+    keywords: ['tách cứng pet', 'explorer', 'động phủ', 'khó chịu', 'hộ pháp', '3 giờ'],
+    featured: false,
+    priority: 100,
+  },
+  {
+    id: 'faq_thutrieu_4_modes',
+    category: 'combat_modes',
+    category_label: 'Chiến Đấu, Tháp & Giải Đấu',
+    question: 'Tổ hợp 4 Minigame /thutrieu chơi được mấy lượt/ngày và liên thông /dongphu thế nào?',
+    answer:
+      'Lệnh /thutrieu gồm 4 minigame dùng chung 10 lượt/ngày (Cooldown 90 phút): Thú Triều Sinh Tồn (Wave vô tận + BXH Tuần), Ấp Linh Đản (tích 5 điểm nở 16 Ấu Linh, đủ sổ +5% LT Động Phủ), Vân Du Tầm Bảo 3 bước và Hộ Đạo Trấn Mạch 25 phút.',
+    bullets: [
+      'Mỗi lượt hoàn tất tự động xả -18% Trọc Khí, tăng +10% LT Động Phủ trong 2 giờ và cộng +12 Thiện Cảm.',
+      'Ấp Linh Đản còn có cơ hội rớt Đá Sao, Đá Khắc Ấn, Vé Cầu Trấn và Linh Nguyên Độc Nhất / Chân Thần.',
+    ],
+    commands: ['/thutrieu', '/dongphu'],
+    keywords: ['thutrieu', 'thú triều', 'ấp trứng', 'linh đản', 'sổ ấu linh', 'vân du', 'hộ đạo', 'bxh tuần'],
+    featured: false,
+    priority: 100,
+  },
 ];

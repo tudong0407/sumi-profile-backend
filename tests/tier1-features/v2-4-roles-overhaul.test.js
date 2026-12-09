@@ -244,7 +244,7 @@ test('Emoji helpers: roleIconEmoji, roleTierEmoji(supreme), tierEmoji(supreme) r
 });
 
 test('supreme_role_box_30d consumable catalog, custom emoji, and 512x512 transparent WebP asset', async () => {
-  assert.equal(cat.ALL_CONSUMABLES.length, 56); // 48 legacy + 7 Linh Nguyên + 1 Vé Cầu Trấn
+  assert.equal(cat.ALL_CONSUMABLES.length, 62); // 48 legacy + 7 Linh Nguyên + 1 Vé Cầu Trấn + 6 Linh Dược Động Phủ
   const box = cat.ALL_CONSUMABLE_BY_ID.supreme_role_box_30d;
   assert.ok(box, 'supreme_role_box_30d missing from ALL_CONSUMABLE_BY_ID');
   assert.equal(box.name, '« Hộp Role Chí Tôn (30 Ngày) »');
@@ -1818,7 +1818,7 @@ test('Step 6A.4: Built Web Wiki exports 65 roles (5 Chí Tôn + gradients + buff
     assert.ok(r.buff_text && r.buff_text.length > 0, `Missing buff_text on ${r.role_id}`);
     assert.ok(r.discord_perms && r.discord_perms.length > 0, `Missing discord_perms on ${r.role_id}`);
   }
-  assert.equal(guides.items_guide.length, 70);
+  assert.equal(guides.items_guide.length, 76);
   const boxItem = guides.items_guide.find((it) => it.id === 'supreme_role_box_30d');
   assert.ok(boxItem, 'Missing supreme_role_box_30d in sumi-wiki/data/guides.json');
   assert.match(boxItem.image_url, /consumables\/supreme_role_box_30d\.webp$/);
@@ -1875,9 +1875,9 @@ test('Step 9: Official Ver 2.4 Release Cut (/updates v2.4 +2.000 LT, 0 Unicode e
   const bumpMod = await import('../../scripts/deploy_v2_4_release_bump_botghost.mjs');
   const wave5Mod = await import('../../scripts/deploy_v2_2_wave5_botghost.mjs');
 
-  assert.equal(changelogsMod.LATEST_VERSION, '2.5');
+  assert.equal(changelogsMod.LATEST_VERSION, '2.6');
   assert.ok(changelogsMod.CHANGELOGS.includes(changelogsMod.V24_CHANGELOG));
-  assert.equal(changelogsMod.CHANGELOGS[0], changelogsMod.V25_CHANGELOG);
+  assert.equal(changelogsMod.CHANGELOGS[0], changelogsMod.V26_CHANGELOG);
   assert.equal(changelogsMod.getUpdateAckReward('2.4'), 2000);
   const bundle = changelogsMod.getUpdateAckBundle('2.4');
   assert.equal(bundle.linh_thach, 2000);
@@ -1898,8 +1898,8 @@ test('Step 9: Official Ver 2.4 Release Cut (/updates v2.4 +2.000 LT, 0 Unicode e
 
   const upd = wave5Mod.buildUpdatesV22Command();
   const sel = upd.elements.find((e) => e.id === 'sel_upds_ver');
-  assert.equal(sel?.data?.data?.basic_options?.length, 19);
-  assert.equal(sel?.data?.data?.basic_options?.[0]?.value, '2.5');
+  assert.equal(sel?.data?.data?.basic_options?.length, 20);
+  assert.equal(sel?.data?.data?.basic_options?.[0]?.value, '2.6');
 
   const sample = [
     { id: 'b1', data: { data: { label: 'Xác Nhận Đã Đọc & Nhận Quà v2.3' } } },
