@@ -13,6 +13,7 @@ import {
   getWikiItemDetail,
   getWikiPetDetail,
   getWikiDomainDetail,
+  getWikiDongPhuDetail,
   resolveMythicPetOwner,
 } from './services/wikiService.js';
 import {
@@ -341,6 +342,19 @@ import {
   promotePhapTuongTier,
   ascendThaiSoPhapTuong,
 } from './services/phapTuongService.js';
+import {
+  getDongPhuCatalogSummary,
+  getDongPhuHub,
+  rentDongPhu,
+  switchDongPhuRental,
+  harvestDongPhu,
+  useDongPhuPotion,
+  assistPeerTruyenCong,
+  ventTrocKhiFromMinigame,
+  handleDongPhuVoiceEvent,
+  processDongPhuTick,
+  reconcileDongPhuVoiceState,
+} from './services/dongPhuService.js';
 import {
   getQuanliHub,
   performQuanliAction,
@@ -1446,6 +1460,22 @@ app.get('/api/wiki/domain/:entityId', async (req, res) => {
     return res.status(200).json(result);
   } catch (err) {
     console.error('[Server] Lỗi tra cứu chi tiết Linh Vực:', err);
+    return res.status(500).json({ success: false, error: 'Internal Server Error', message: err.message });
+  }
+});
+
+app.get('/api/wiki/dongphu/:entityId', (req, res) => {
+  try {
+    const rawParam = String(req.params.entityId || '');
+    const result = getWikiDongPhuDetail(rawParam);
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    if (!result.success) {
+      return res.status(404).json(result);
+    }
+    return res.status(200).json(result);
+  } catch (err) {
+    console.error('[Server] Lỗi tra cứu chi tiết Động Phủ Wiki:', err);
     return res.status(500).json({ success: false, error: 'Internal Server Error', message: err.message });
   }
 });
@@ -4618,6 +4648,183 @@ app.post('/api/phap-tuong/ascend-thai-so', requireBackendApiKey, requireUpdateAc
   } catch (err) {
     console.error('[Server] /api/phap-tuong/ascend-thai-so error:', err);
     return res.status(500).json({ success: false, error: 'PHAP_TUONG_ASCEND_THAI_SO_FAILED', message: err.message });
+  }
+});
+
+// =========================================================================
+// ĐỘNG PHỦ TIÊN KHÍ (/dongphu — SuMi Ver 2.6)
+// =========================================================================
+app.get('/api/dongphu/catalog', (_req, res) => {
+  try {
+    const result = getDongPhuCatalogSummary();
+    return res.status(200).json(result);
+  } catch (err) {
+    console.error('[Server] /api/dongphu/catalog error:', err);
+    return res.status(500).json({ success: false, error: 'DONG_PHU_CATALOG_FAILED', message: err.message });
+  }
+});
+
+app.get('/api/dongphu/hub/:userId', requireUpdateAck, async (req, res) => {
+  try {
+    const result = await getDongPhuHub(getCleanParam(req.params.userId) || req.params.userId);
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('su_mountain')} ĐỘNG PHỦ TIÊN KHÍ — TỌA THIỀN & TỤ BẢO BỒN`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ MỞ ĐỘNG PHỦ TIÊN KHÍ`,
+      okColor: '#10b981',
+    });
+  } catch (err) {
+    console.error('[Server] /api/dongphu/hub error:', err);
+    return res.status(500).json({ success: false, error: 'DONG_PHU_HUB_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/dongphu/rent', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id);
+    const chamberId = getCleanParam(b.chamberId, b.chamber_id) ?? getCleanParam(b.dong_phu);
+    const weeks = b.weeks ?? b.so_tuan ?? 1;
+    const result = await rentDongPhu(uid, chamberId, weeks);
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('su_mountain')} KHAI MỞ ĐỘNG PHỦ TIÊN KHÍ THÀNH CÔNG`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ THUÊ ĐỘNG PHỦ`,
+      okColor: '#10b981',
+    });
+  } catch (err) {
+    console.error('[Server] /api/dongphu/rent error:', err);
+    return res.status(500).json({ success: false, error: 'DONG_PHU_RENT_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/dongphu/switch', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id);
+    const fromChamberId = getCleanParam(b.fromChamberId, b.from_chamber_id) ?? getCleanParam(b.from);
+    const toChamberId = getCleanParam(b.toChamberId, b.to_chamber_id) ?? getCleanParam(b.to);
+    const result = await switchDongPhuRental(uid, fromChamberId, toChamberId);
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('su_mountain')} CHUYỂN ĐỔI ĐỘNG PHỦ THÀNH CÔNG`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ CHUYỂN ĐỔI ĐỘNG PHỦ`,
+      okColor: '#10b981',
+    });
+  } catch (err) {
+    console.error('[Server] /api/dongphu/switch error:', err);
+    return res.status(500).json({ success: false, error: 'DONG_PHU_SWITCH_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/dongphu/harvest', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id);
+    const result = await harvestDongPhu(uid);
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('su_chest')} THU HOẠCH TỤ BẢO BỒN ĐỘNG PHỦ`,
+      err: `${uiEm('ui_warn')} CHƯA THỂ THU HOẠCH TỤ BẢO BỒN`,
+      okColor: '#10b981',
+    });
+  } catch (err) {
+    console.error('[Server] /api/dongphu/harvest error:', err);
+    return res.status(500).json({ success: false, error: 'DONG_PHU_HARVEST_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/dongphu/use-potion', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id);
+    const itemId = getCleanParam(b.itemId, b.item_id) ?? getCleanParam(b.potionId, b.potion_id);
+    const result = await useDongPhuPotion(uid, itemId);
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('potion_dp_calm_minor')} SỬ DỤNG LINH DƯỢC ĐỘNG PHỦ`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ SỬ DỤNG LINH DƯỢC`,
+      okColor: '#10b981',
+    });
+  } catch (err) {
+    console.error('[Server] /api/dongphu/use-potion error:', err);
+    return res.status(500).json({ success: false, error: 'DONG_PHU_USE_POTION_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/dongphu/assist', requireBackendApiKey, requireUpdateAck, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id);
+    const targetUserId = getCleanParam(b.targetUserId, b.target_user_id) ?? getCleanParam(b.targetId, b.target_id);
+    const result = await assistPeerTruyenCong(uid, targetUserId);
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('su_sparkle')} TRUYỀN CÔNG ĐỒNG ĐẠO THÀNH CÔNG`,
+      err: `${uiEm('ui_warn')} CHƯA THỂ TRUYỀN CÔNG ĐỒNG ĐẠO`,
+      okColor: '#10b981',
+    });
+  } catch (err) {
+    console.error('[Server] /api/dongphu/assist error:', err);
+    return res.status(500).json({ success: false, error: 'DONG_PHU_ASSIST_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/dongphu/vent-minigame', requireBackendApiKey, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const uid = getCleanParam(b.userId, b.user_id);
+    const result = await ventTrocKhiFromMinigame(uid, {
+      ventPct: b.ventPct ?? b.vent_pct,
+      buffHours: b.buffHours ?? b.buff_hours,
+    });
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('su_sparkle')} TỊNH HÓA TRỌC KHÍ TỪ MINIGAME`,
+      err: `${uiEm('ui_warn')} KHÔNG THỂ TỊNH HÓA TRỌC KHÍ`,
+      okColor: '#10b981',
+    });
+  } catch (err) {
+    console.error('[Server] /api/dongphu/vent-minigame error:', err);
+    return res.status(500).json({ success: false, error: 'DONG_PHU_VENT_MINIGAME_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/dongphu/voice-event', requireBackendApiKey, async (req, res) => {
+  try {
+    const result = await handleDongPhuVoiceEvent(req.body || {});
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('su_mountain')} CẬP NHẬT PHIÊN ĐỘNG PHỦ`,
+      err: `${uiEm('ui_warn')} TỪ CHỐI VÀO ĐỘNG PHỦ`,
+      okColor: '#10b981',
+    });
+  } catch (err) {
+    console.error('[Server] /api/dongphu/voice-event error:', err);
+    return res.status(500).json({ success: false, error: 'DONG_PHU_VOICE_EVENT_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/dongphu/tick', requireBackendApiKey, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const result = await processDongPhuTick({
+      limit: b.limit ?? req.query?.limit ?? 8,
+    });
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('su_mountain')} CHU KỲ TUẦN TRA ĐỘNG PHỦ`,
+      err: `${uiEm('ui_warn')} LỖI CHU KỲ ĐỘNG PHỦ`,
+      okColor: '#10b981',
+    });
+  } catch (err) {
+    console.error('[Server] /api/dongphu/tick error:', err);
+    return res.status(500).json({ success: false, error: 'DONG_PHU_TICK_FAILED', message: err.message });
+  }
+});
+
+app.post('/api/dongphu/reconcile', requireBackendApiKey, async (req, res) => {
+  try {
+    const result = await reconcileDongPhuVoiceState(req.body || {});
+    return sendBotGhostCompatibleJson(req, res, result, {
+      ok: `${em('su_mountain')} ĐỐI SOÁT TRẠNG THÁI ĐỘNG PHỦ`,
+      err: `${uiEm('ui_warn')} LỖI ĐỐI SOÁT ĐỘNG PHỦ`,
+      okColor: '#10b981',
+    });
+  } catch (err) {
+    console.error('[Server] /api/dongphu/reconcile error:', err);
+    return res.status(500).json({ success: false, error: 'DONG_PHU_RECONCILE_FAILED', message: err.message });
   }
 });
 

@@ -38,6 +38,13 @@ import {
   ROLE_BUFF_CONFIG,
 } from '../data/catalog.js';
 import { V14_EXPLORER_MAPS } from '../data/v14ExpansionCatalog.js';
+import {
+  DONG_PHU_CONSTANTS,
+  DONG_PHU_CHAMBERS,
+  DONG_PHU_BY_ID,
+  DONG_PHU_POTIONS,
+  DONG_PHU_POTION_BY_ID,
+} from '../data/v26DongPhuCatalog.js';
 import { LATEST_VERSION } from '../data/changelogs.js';
 import { getGenesisSkillMeta } from './battleEngine/genesisEngine.js';
 import {
@@ -163,6 +170,10 @@ const CATEGORY_ALIASES = {
   nhiem_vu: 'economy',
   tamthu: 'economy',
   tam_thu: 'economy',
+  dongphu: 'economy',
+  dong_phu: 'economy',
+  thutrieu: 'economy',
+  thu_trieu: 'economy',
   tournament: 'battle',
   giaidau: 'battle',
   giai_dau: 'battle',
@@ -1314,6 +1325,29 @@ export function getWikiCatalogSummary() {
       sense: publicSenses.map((s) => ({ id: s.sense_id, name: s.name, rarity: s.rarity, rarity_key: s.rarity_key, is_unique: s.is_unique })),
       realm: publicRealms.map((r) => ({ id: r.realm_id, name: r.name, rarity: r.rarity, rarity_key: r.rarity_key, is_unique: r.is_unique })),
     },
+    dong_phu: {
+      chambers: DONG_PHU_CHAMBERS.map((c) => ({
+        id: c.chamber_id,
+        chamber_id: c.chamber_id,
+        order: c.order,
+        name: c.name,
+        group: c.group,
+        group_label: c.groupLabel,
+        rate_first_8h: c.rateFirst8h,
+        rate_after_8h: c.rateAfter8h,
+        elements: [...c.elements],
+      })),
+      potions: DONG_PHU_POTIONS.map((p) => ({
+        id: p.item_id,
+        item_id: p.item_id,
+        name: p.name,
+        price: p.price,
+        daily_limit: p.daily_limit,
+        max_stack: p.max_stack,
+        rarity: p.rarity,
+        rarity_key: p.rarity_key,
+      })),
+    },
   };
 }
 
@@ -1903,5 +1937,96 @@ export async function getWikiDomainDetail(entityId) {
       image_url: imageUrl,
       footer: `-# Thư Viện Lãnh Địa SuMi Family • Trang bị với /linhvuc`,
     },
+  };
+}
+
+/**
+ * Tra cứu chi tiết 1 Động Phủ Tiên Khí (`dp_1_thanh_van..dp_8_thai_hu`) hoặc Linh Dược Động Phủ (`potion_dp_*`)
+ */
+export function getWikiDongPhuDetail(entityId) {
+  if (!entityId || typeof entityId !== 'string') {
+    return { success: false, error: 'DONG_PHU_NOT_FOUND', message: 'Thiếu mã Động Phủ hoặc Linh Dược.' };
+  }
+  const cleanId = entityId.trim().toLowerCase().replace(/\.(png|webp)$/i, '');
+  const lt = em('su_linhthach');
+
+  const chamber = DONG_PHU_BY_ID[cleanId] || null;
+  if (chamber) {
+    const elemText = chamber.elements.map((el) => `${elementEmoji(el)} **${el}**`).join(' • ');
+    const imageUrl = publicAssetUrl(chamber.file);
+    const title = `${em(chamber.emoji_key)} ĐỘNG PHỦ TIÊN KHÍ #${chamber.order}: ${chamber.name}`;
+    const lines = [
+      `• **Mã UID:** \`${chamber.chamber_id}\` • **Phân nhóm:** **${chamber.groupLabel}**`,
+      `• **Nguyên tố cộng hưởng:** ${elemText} *(Thuận Hệ: **+10% LT** & **-15% tốc độ Trọc Khí**)*`,
+      `• **Sản lượng Linh Thạch gốc:** **${chamber.rateFirst8h} LT/giờ** *(0–8h đầu)* → **${chamber.rateAfter8h} LT/giờ** *(sau 8h bế quan)*`,
+      `• **Đặc sản rơi mỗi 2h (80p khi Kỳ Ngộ Linh Triều):** ${chamber.specialtySummary}`,
+      `• **Chi phí thuê (\`/dongphu\`):** **${DONG_PHU_CONSTANTS.RENT_PRICE_LT.toLocaleString('vi-VN')}** ${lt} / 7 ngày *(tối đa ${DONG_PHU_CONSTANTS.MAX_RENT_ACCUMULATED_DAYS} ngày • Đổi phòng **${DONG_PHU_CONSTANTS.SWITCH_FEE_LT.toLocaleString('vi-VN')}** ${lt})*`,
+      `• **Mô tả:** ${chamber.description}`,
+    ];
+    const color = chamber.group === 'long' ? '#a855f7' : '#10b981';
+    return {
+      success: true,
+      entity_kind: 'dong_phu_chamber',
+      entity_id: chamber.chamber_id,
+      data: {
+        ...chamber,
+        image_url: imageUrl,
+      },
+      embed: {
+        title,
+        description: lines.join('\n'),
+        color,
+        image_url: imageUrl,
+        footer: '',
+      },
+      v2: {
+        header: `## ${title}\n-# ${chamber.groupLabel}`,
+        body: lines.join('\n'),
+        image_url: imageUrl,
+        footer: '-# Cẩm Nang Động Phủ Tiên Khí SuMi Family • Tọa thiền với /dongphu',
+      },
+    };
+  }
+
+  const potion = DONG_PHU_POTION_BY_ID[cleanId] || null;
+  if (potion) {
+    const imageUrl = publicAssetUrl(potion.file);
+    const title = `${em(potion.item_id)} LINH DƯỢC ĐỘNG PHỦ: ${potion.name}`;
+    const lines = [
+      `• **Mã UID:** \`${potion.item_id}\` • ${tierEmoji(potion.rarity_key)} **${potion.rarity}**`,
+      `• **Giá bán (\`/shop\` Quầy 8 — Linh Dược):** **${potion.price.toLocaleString('vi-VN')}** ${lt}`,
+      `• **Hiệu ứng:** ${potion.effect_desc}`,
+      `• **Giới hạn:** Mua tối đa **${potion.daily_limit}/ngày** • Tích trữ tối đa **${potion.max_stack}** trong túi`,
+      `• **Cách dùng:** \`/use vat_pham:${potion.item_id}\` hoặc kích hoạt trong \`/dongphu\`.`,
+    ];
+    const color = potion.rarity_key === 'mythic' ? '#f59e0b' : potion.rarity_key === 'epic' ? '#a855f7' : '#38bdf8';
+    return {
+      success: true,
+      entity_kind: 'dong_phu_potion',
+      entity_id: potion.item_id,
+      data: {
+        ...potion,
+        image_url: imageUrl,
+      },
+      embed: {
+        title,
+        description: lines.join('\n'),
+        color,
+        image_url: imageUrl,
+        footer: '',
+      },
+      v2: {
+        header: `## ${title}\n-# ${potion.rarity} • Quầy 8 Linh Dược`,
+        body: lines.join('\n'),
+        image_url: imageUrl,
+        footer: '-# Cẩm Nang Linh Dược Động Phủ SuMi Family • Dùng nhanh với /use',
+      },
+    };
+  }
+
+  return {
+    success: false,
+    error: 'DONG_PHU_NOT_FOUND',
+    message: `Không tìm thấy Động Phủ hoặc Linh Dược '${entityId}'.`,
   };
 }

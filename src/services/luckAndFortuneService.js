@@ -24,6 +24,7 @@ import {
 } from './profileService.js';
 import { getRuntimeConfig } from './runtimeConfigService.js';
 import { computeAquariumBuffs } from '../data/v22FishingCatalog.js';
+import { getDongPhuReflectionLuckPenalty } from './dongPhuService.js';
 
 const memLuckBuffs = new Map();
 const memDailyFortunes = new Map();
@@ -360,11 +361,12 @@ async function getUserAquariumBuffsSafe(userId) {
  * Tổng hợp Buff Luck & Khí Vận đang có hiệu lực cho 1 user (6 nguồn Luck đồng bộ toàn server, kèm Bể Thủy Cung /cauca)
  */
 export async function getEffectiveLuckAndFortune(userId, now = new Date()) {
-  const [potion, fortune, userRow, aquarium] = await Promise.all([
+  const [potion, fortune, userRow, aquarium, dongPhuReflection] = await Promise.all([
     getUserLuckBuff(userId),
     getUserDailyFortune(userId, now),
     getUserLuckProfileFields(userId),
     getUserAquariumBuffsSafe(userId),
+    getDongPhuReflectionLuckPenalty(userId, now),
   ]);
 
   const todayKey = getVnDateKey(now);
@@ -394,13 +396,20 @@ export async function getEffectiveLuckAndFortune(userId, now = new Date()) {
   const aquariumExpPct = Number(aquarium?.expPct || 0);
   const aquariumSeafoodShopPct = Number(aquarium?.seafoodShopPct || 0);
 
+  const dongPhuReflectionActive = Boolean(dongPhuReflection?.active);
+  const dongPhuReflectionPenaltyPct = dongPhuReflectionActive
+    ? Math.max(0, Number(dongPhuReflection?.penaltyPct || 15))
+    : 0;
+
   const cfg = getRuntimeConfig('luck');
-  const nonPotionLuckPct = fortuneLuckPct + dailyStreakLuckPct + auspiciousHourLuckPct + incenseLuckPct + aquariumLuckPct;
-  let totalLuckPct = potionLuckPct + nonPotionLuckPct;
+  const rawNonPotionLuckPct = fortuneLuckPct + dailyStreakLuckPct + auspiciousHourLuckPct + incenseLuckPct + aquariumLuckPct;
+  const nonPotionLuckPct = rawNonPotionLuckPct - dongPhuReflectionPenaltyPct;
+  let totalLuckPct = potionLuckPct + rawNonPotionLuckPct;
   const maxLuckPctCap = Number(cfg.maxLuckPctCap ?? 0);
   if (maxLuckPctCap > 0) {
     totalLuckPct = Math.min(maxLuckPctCap, totalLuckPct);
   }
+  totalLuckPct -= dongPhuReflectionPenaltyPct;
   const luckMultFloor = Number(cfg.luckMultFloor ?? 0.5);
   const luckMultiplier = Math.max(luckMultFloor, Number((1 + totalLuckPct / 100).toFixed(4)));
 
@@ -428,6 +437,9 @@ export async function getEffectiveLuckAndFortune(userId, now = new Date()) {
     aquariumLuckPct,
     aquariumExpPct,
     aquariumSeafoodShopPct,
+    dongPhuReflectionActive,
+    dongPhuReflectionPenaltyPct,
+    dongPhuReflectionUntil: dongPhuReflection?.until || null,
     nonPotionLuckPct,
     totalLuckPct,
     luckMultiplier,
@@ -460,6 +472,9 @@ export function formatLuckSummaryLines(luckInfo = {}, { compact = false } = {}) 
   }
   if (Number(luckInfo.aquariumLuckPct || 0) > 0) {
     parts.push(`${em('fish_p1_nguyet_anh_cam_ly', spark)} Thủy Cung **+${luckInfo.aquariumLuckPct}%** *(${Number(luckInfo.aquariumActiveSlots || luckInfo.aquariumLuckPct)}/6 ô)*`);
+  }
+  if (luckInfo.dongPhuReflectionActive && Number(luckInfo.dongPhuReflectionPenaltyPct || 0) > 0) {
+    parts.push(`${uiEm('ui_warn')} Phản Phệ Động Phủ **-${luckInfo.dongPhuReflectionPenaltyPct}%**`);
   }
 
   if (compact) {

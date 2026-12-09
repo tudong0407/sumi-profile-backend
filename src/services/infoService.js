@@ -67,6 +67,14 @@ import {
   FISHING_TENSION_ACTIONS,
 } from '../data/v22FishingCatalog.js';
 import { V20_SEASON_BY_ID, SPECIES_LABELS_VI } from '../data/v20ShopCatalog.js';
+import {
+  DONG_PHU_CHAMBERS,
+  DONG_PHU_BY_ID,
+  DONG_PHU_POTION_BY_ID,
+  DONG_PHU_CONSTANTS,
+  AU_LINH_CODEX_SPECIES,
+  AU_LINH_BY_ID,
+} from '../data/v26DongPhuCatalog.js';
 import { GACHA_DISMANTLE_VALUES, normalizeEmojiAwareQuery } from './inventoryService.js';
 import { LATEST_VERSION } from '../data/changelogs.js';
 import { resolvePublicAssetPath } from '../canvas/drawUtils.js';
@@ -151,13 +159,16 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
   let matchedRod = FISHING_RODS.find((r) => r.rod_id.toLowerCase() === qLower || `rod_t${r.tier}` === qLower);
   let matchedBait = FISHING_BAITS.find((b) => b.bait_id.toLowerCase() === qLower);
   let matchedSeaBoss = SEA_BOSSES.find((sb) => sb.boss_id.toLowerCase() === qLower || `sea_boss_${sb.order}` === qLower);
+  let matchedDongPhu = DONG_PHU_BY_ID[qLower] || null;
+  let matchedAuLinh = AU_LINH_BY_ID[qLower] || null;
 
   const hasExactMatch = () => Boolean(
     matchedPet || matchedItem || matchedDomain || matchedSense || matchedRealm
     || matchedSeed || matchedExchange || matchedRole || matchedLvlRole
     || matchedCons || matchedRing || matchedBg || matchedFrame
     || matchedStone || matchedRecipe || matchedFurnace || matchedFortune
-    || matchedFish || matchedRod || matchedBait || matchedSeaBoss,
+    || matchedFish || matchedRod || matchedBait || matchedSeaBoss
+    || matchedDongPhu || matchedAuLinh,
   );
 
   // 2. Partial name fallback (kể cả tên dạng Tiến Hóa Chân Thần & Tối Thượng Hồn Nguyên)
@@ -276,6 +287,14 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
   if (!hasExactMatch()) {
     matchedSeaBoss = SEA_BOSSES.find((sb) => normText(sb.name) === qNorm)
       || SEA_BOSSES.find((sb) => normText(sb.name).includes(qNorm) || sb.boss_id.toLowerCase().includes(qLower));
+  }
+  if (!hasExactMatch()) {
+    matchedDongPhu = DONG_PHU_CHAMBERS.find((c) => normText(c.name) === qNorm)
+      || DONG_PHU_CHAMBERS.find((c) => normText(c.name).includes(qNorm) || c.chamber_id.toLowerCase().includes(qLower));
+  }
+  if (!hasExactMatch()) {
+    matchedAuLinh = AU_LINH_CODEX_SPECIES.find((sp) => normText(sp.name) === qNorm)
+      || AU_LINH_CODEX_SPECIES.find((sp) => normText(sp.name).includes(qNorm) || sp.species_id.toLowerCase().includes(qLower));
   }
 
   const lt = em('su_linhthach');
@@ -650,6 +669,7 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
   if (matchedCons) {
     const c = matchedCons;
     const tienTru = TIEN_TRU_DISH_BY_ID[c.item_id] || null;
+    const dpPotion = DONG_PHU_POTION_BY_ID[c.item_id] || null;
     const isTowerCard = c.item_id === 'tower_reset_card';
     const isEnchantStone = c.item_id === 'enchant_stone';
     const limitParts = [];
@@ -661,6 +681,28 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
       : c.image_file
         ? `${PUBLIC_BASE_URL}/assets/${c.image_file}?v=1.6`
         : `${PUBLIC_BASE_URL}/assets/${resolvePublicAssetPath(`shop/${c.item_id}.png`)}`;
+
+    if (dpPotion) {
+      return {
+        success: true,
+        category: 'consumable',
+        subcategory: 'dong_phu_potion',
+        id: dpPotion.item_id,
+        entity_id: dpPotion.item_id,
+        name: dpPotion.name,
+        title: `${em(dpPotion.item_id)} LINH DƯỢC ĐỘNG PHỦ: ${dpPotion.name}`,
+        description: [
+          `• **Mã UID:** \`${dpPotion.item_id}\` • ${tierEmoji(dpPotion.rarity_key)} **${dpPotion.rarity}**`,
+          `• **Giá bán (\`/shop\` Quầy 8 — Linh Dược):** **${dpPotion.price.toLocaleString('vi-VN')}** ${lt}`,
+          `• **Hiệu ứng:** ${dpPotion.effect_desc}`,
+          limitParts.length > 0 ? `• **Giới hạn:** ${limitParts.join(' • ')}` : null,
+          `• **Cách dùng:** \`/use vat_pham:${dpPotion.item_id}\` hoặc dùng trực tiếp trong bảng \`/dongphu\`.`,
+        ].filter(Boolean).join('\n'),
+        color: dpPotion.rarity_key === 'mythic' ? '#f59e0b' : dpPotion.rarity_key === 'epic' ? '#a855f7' : '#38bdf8',
+        image_url: consImageUrl,
+        footer: '',
+      };
+    }
 
     if (tienTru) {
       return {
@@ -1145,6 +1187,51 @@ export function lookupInfo(rawQuery, { requesterId, form } = {}) {
       ].join('\n'),
       color: '#ec4899',
       image_url: publicAssetUrl(sb.file),
+      footer: '',
+    };
+  }
+
+  if (matchedDongPhu) {
+    const ch = matchedDongPhu;
+    const elemText = ch.elements.map((el) => `${elementEmoji(el)} **${el}**`).join(' • ');
+    return {
+      success: true,
+      category: 'dong_phu_chamber',
+      id: ch.chamber_id,
+      entity_id: ch.chamber_id,
+      name: ch.name,
+      title: `${em(ch.emoji_key)} ĐỘNG PHỦ TIÊN KHÍ #${ch.order}: ${ch.name}`,
+      description: [
+        `• **Mã UID:** \`${ch.chamber_id}\` • **Phân nhóm:** **${ch.groupLabel}**`,
+        `• **Nguyên tố cộng hưởng:** ${elemText} *(Thuận Hệ: **+10% LT** & **-15% tốc độ Trọc Khí**)*`,
+        `• **Sản lượng Linh Thạch gốc:** **${ch.rateFirst8h} LT/giờ** *(0–8h đầu)* → **${ch.rateAfter8h} LT/giờ** *(sau 8h bế quan)*`,
+        `• **Đặc sản rơi mỗi 2h (80p khi Kỳ Ngộ Linh Triều):** ${ch.specialtySummary}`,
+        `• **Chi phí thuê (\`/dongphu\`):** **${DONG_PHU_CONSTANTS.RENT_PRICE_LT.toLocaleString('vi-VN')}** ${lt} / 7 ngày *(cộng dồn tối đa ${DONG_PHU_CONSTANTS.MAX_RENT_ACCUMULATED_DAYS} ngày • Đổi phòng **${DONG_PHU_CONSTANTS.SWITCH_FEE_LT.toLocaleString('vi-VN')}** ${lt})*`,
+        `• **Mô tả:** ${ch.description}`,
+      ].join('\n'),
+      color: ch.group === 'long' ? '#a855f7' : '#10b981',
+      image_url: publicAssetUrl(ch.file),
+      footer: '',
+    };
+  }
+
+  if (matchedAuLinh) {
+    const sp = matchedAuLinh;
+    return {
+      success: true,
+      category: 'au_linh_codex',
+      id: sp.species_id,
+      entity_id: sp.species_id,
+      name: sp.name,
+      title: `${em(sp.emoji_key)} ẤU LINH ĐỒ GIÁM #${sp.order}: ${sp.name}`,
+      description: [
+        `• **Mã UID:** \`${sp.species_id}\` • **Nguyên tố:** ${elementEmoji(sp.element)} **${sp.element}**`,
+        `• **Cộng hưởng vĩnh viễn (\`/dongphu\`):** **+0.5% tốc độ Linh Thạch Động Phủ** *(tối đa +5.0% khi sưu tầm đủ 10+ loài)*`,
+        `• **Nguồn sưu tầm:** Ấp nở Trứng Ấu Linh (5/5 tiến độ thắng) tại \`/thutrieu\`.`,
+        `• **Mô tả:** ${sp.description}`,
+      ].join('\n'),
+      color: '#38bdf8',
+      image_url: publicAssetUrl(sp.file),
       footer: '',
     };
   }

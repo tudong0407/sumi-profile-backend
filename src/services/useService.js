@@ -23,6 +23,8 @@ import { useTournamentResetCard } from './tournamentService.js';
 import { useUniqueForgeResetCard } from './uniqueForgeService.js';
 import { activateQuanliSeaSupplyBox, settleActivePetShoppingAndDiscontent } from './quanliService.js';
 import { reduceUserVeinFatiguePct } from './spiritVeinService.js';
+import { DONG_PHU_POTION_BY_ID } from '../data/v26DongPhuCatalog.js';
+import { useDongPhuPotion } from './dongPhuService.js';
 import { getVnDateKey } from './luckAndFortuneService.js';
 import { em, uiEm, roleIconEmoji, roleTierEmoji, LEGACY_TO_UID_ALIAS } from '../config/emojiHelper.js';
 import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
@@ -40,6 +42,12 @@ export const USABLE_ITEM_IDS = new Set([
   'potion_luck_minor',
   'potion_luck_major',
   'potion_luck_supreme',
+  'potion_dp_calm_minor',
+  'potion_dp_calm_major',
+  'potion_dp_nirvana',
+  'potion_dp_slow_aura',
+  'potion_dp_meridian_shield',
+  'potion_dp_overdrive',
   'title_rename_card',
   'tower_reset_card',
   'team_tower_reset_card',
@@ -174,6 +182,12 @@ export function normalizeUseItemId(raw) {
   if (folded === 'dish_tuyet_lien_hai_sam' || folded.includes('canh hai sam') || folded.includes('tuyet lien hai sam')) return 'dish_tuyet_lien_hai_sam';
   if (folded === 'item_ngu_linh_chau' || folded.includes('ngu linh chau')) return 'item_ngu_linh_chau';
   if (folded === 'supreme_role_box_30d' || folded.includes('hop role chi ton')) return 'supreme_role_box_30d';
+  if (folded === 'potion_dp_calm_minor' || folded.includes('thanh tam tan')) return 'potion_dp_calm_minor';
+  if (folded === 'potion_dp_calm_major' || folded.includes('tinh the ngoc lo')) return 'potion_dp_calm_major';
+  if (folded === 'potion_dp_nirvana' || folded.includes('cuu chuyen dinh than dan')) return 'potion_dp_nirvana';
+  if (folded === 'potion_dp_slow_aura' || folded.includes('quy nguyen bao dich')) return 'potion_dp_slow_aura';
+  if (folded === 'potion_dp_meridian_shield' || folded.includes('ho mach linh dich')) return 'potion_dp_meridian_shield';
+  if (folded === 'potion_dp_overdrive' || folded.includes('tu linh bao khi dan')) return 'potion_dp_overdrive';
   return cleaned.toLowerCase();
 }
 
@@ -728,6 +742,9 @@ export async function useConsumableItem(userId, { itemId, category = 'pet', quan
   }
   if (cleanItem === 'supreme_role_box_30d') {
     return finalize(await useSupremeRoleBox30d(uid, effectiveOpts));
+  }
+  if (DONG_PHU_POTION_BY_ID[cleanItem]) {
+    return finalize(await useDongPhuPotion(uid, cleanItem, effectiveOpts));
   }
   if (cleanItem === 'dish_hoang_kim_ca_nuong') {
     return finalize({
