@@ -1958,4 +1958,25 @@ test('Ver 2.5 Sync Hardening: excludes ephemeral battle_logs and chunks changes 
   const chunks = chunkSyncChangesByByteBudget(bigRows, { maxItems: 100, maxBytes: 6000 });
   assert.equal(chunks.length, 3);
   assert.equal(chunks.flat().length, 6);
+
+  // Created-then-deleted synthetic user in same window prunes dead child upserts
+  const deletedUserBatch = [
+    { seq: 1, table_name: 'users', op: 'I', pk_json: { user_id: 'u_dead' }, row_json: { user_id: 'u_dead' } },
+    { seq: 2, table_name: 'user_pets', op: 'I', pk_json: { id: 99 }, row_json: { id: 99, user_id: 'u_dead' } },
+    { seq: 3, table_name: 'users', op: 'D', pk_json: { user_id: 'u_dead' }, row_json: null },
+    { seq: 4, table_name: 'user_pets', op: 'I', pk_json: { id: 100 }, row_json: { id: 100, user_id: 'u_alive' } },
+  ];
+  const pruned = deduplicateSyncChanges(deletedUserBatch);
+  assert.equal(pruned.some((r) => r.table_name === 'user_pets' && r.row_json?.user_id === 'u_dead'), false);
+  assert.equal(pruned.some((r) => r.table_name === 'user_pets' && r.row_json?.user_id === 'u_alive'), true);
+
+  // Multi-chunk safety puts parent users ahead of child user_pets across chunks
+  const parentChildRows = [
+    { seq: 1, table_name: 'user_pets', op: 'I', pk_json: { id: 1 }, row_json: { user_id: 'u_p', blob: 'x'.repeat(2500) } },
+    { seq: 2, table_name: 'user_pets', op: 'I', pk_json: { id: 2 }, row_json: { user_id: 'u_p', blob: 'x'.repeat(2500) } },
+    { seq: 3, table_name: 'users', op: 'I', pk_json: { user_id: 'u_p' }, row_json: { user_id: 'u_p', blob: 'x'.repeat(2500) } },
+  ];
+  const orderedChunks = chunkSyncChangesByByteBudget(parentChildRows, { maxItems: 100, maxBytes: 5500 });
+  assert.ok(orderedChunks.length >= 2);
+  assert.equal(orderedChunks[0][0].table_name, 'users');
 });

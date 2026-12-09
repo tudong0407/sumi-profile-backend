@@ -1244,6 +1244,9 @@ function buildPreApplyUpdatesSql(tableMeta, indent = '              ') {
     logPreStmt,
     `${indent}    EXCEPTION WHEN unique_violation THEN`,
     `${indent}      NULL;`,
+    `${indent}    WHEN foreign_key_violation THEN`,
+    `${indent}      v_skipped_fk_count := v_skipped_fk_count + 1;`,
+    `${indent}      v_applied_upsert_ords := array_append(v_applied_upsert_ords, v_pre_ord::integer);`,
     `${indent}    END;`,
     `${indent}  END IF;`,
     `${indent}END LOOP;`,
@@ -1578,6 +1581,9 @@ export function buildSyncSchemaSql({
         ...(conflictNeutralizeStmt
           ? [`            IF v_retry_stage = 2 THEN`, conflictNeutralizeStmt, `            END IF;`]
           : []),
+        `          WHEN foreign_key_violation THEN`,
+        `            v_skipped_fk_count := v_skipped_fk_count + 1;`,
+        `            EXIT;`,
         `          END;`,
         `        END LOOP;`,
       ];
@@ -1592,10 +1598,14 @@ export function buildSyncSchemaSql({
         '        ',
       );
       bodyLines = [
+        `        BEGIN`,
         upsertStmtDirect,
-        `        GET DIAGNOSTICS v_rc = ROW_COUNT;`,
-        `        v_upserted_count := v_upserted_count + v_rc;`,
+        `          GET DIAGNOSTICS v_rc = ROW_COUNT;`,
+        `          v_upserted_count := v_upserted_count + v_rc;`,
         logUpsertDirect,
+        `        EXCEPTION WHEN foreign_key_violation THEN`,
+        `          v_skipped_fk_count := v_skipped_fk_count + 1;`,
+        `        END;`,
       ];
     }
 
@@ -1817,6 +1827,7 @@ export function buildSyncSchemaSql({
     `  v_reverted_count INTEGER := 0;`,
     `  v_upserted_count INTEGER := 0;`,
     `  v_deleted_count INTEGER := 0;`,
+    `  v_skipped_fk_count INTEGER := 0;`,
     `  v_seq_updated_count INTEGER := 0;`,
     `  v_seq_raw JSONB;`,
     `  v_remote_val BIGINT;`,
@@ -1925,6 +1936,7 @@ export function buildSyncSchemaSql({
     `    'reverted', v_reverted_count,`,
     `    'upserted', v_upserted_count,`,
     `    'deleted', v_deleted_count,`,
+    `    'skipped_fk', v_skipped_fk_count,`,
     `    'sequences_updated', v_seq_updated_count`,
     `  );`,
     `EXCEPTION WHEN OTHERS THEN`,

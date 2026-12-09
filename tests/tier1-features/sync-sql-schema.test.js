@@ -110,6 +110,8 @@ test('buildSyncSchemaSql handles composite PKs, sumi.sync_applying guard, p_reve
   assert.match(built.ddlSql, /DELETE FROM public\.sumi_sync_log[\s\S]*battle_logs/);
   assert.match(built.functionsSql, /v_max_bytes CONSTANT BIGINT := 8388608;/);
   assert.match(built.functionsSql, /v_excluded_tables TEXT\[\] := ARRAY\[.*'battle_logs'.*\]/);
+  assert.match(built.functionsSql, /WHEN foreign_key_violation THEN/);
+  assert.match(built.functionsSql, /'skipped_fk',\s*v_skipped_fk_count/);
   assert.match(built.triggersSql, /ON public\."user_shop_staff"[\s\S]*?fn_sumi_capture_sync_change\('shop_id,slot_pos', 'legacy'\)/);
 });
 

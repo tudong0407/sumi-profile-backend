@@ -262,10 +262,31 @@ export function deduplicateSyncChanges(changes = [], options = {}) {
     };
   }
 
+  const finalDeletedUsers = new Set();
+  for (const bucket of stateByKey.values()) {
+    if (bucket.latest?.record?.table_name === 'users' && bucket.latest.record.op === 'D') {
+      const uid = String(bucket.latest.record.pk_json?.user_id || '').trim();
+      if (uid) finalDeletedUsers.add(uid);
+    }
+  }
+
   const emitted = [];
   for (const bucket of stateByKey.values()) {
     if (bucket.savedDelete) emitted.push(bucket.savedDelete);
-    if (bucket.latest) emitted.push(bucket.latest);
+    if (bucket.latest) {
+      const rec = bucket.latest.record;
+      if (
+        finalDeletedUsers.size > 0 &&
+        rec.table_name !== 'users' &&
+        rec.op !== 'D' &&
+        rec.row_json &&
+        rec.row_json.user_id &&
+        finalDeletedUsers.has(String(rec.row_json.user_id).trim())
+      ) {
+        continue;
+      }
+      emitted.push(bucket.latest);
+    }
   }
 
   const compacted = emitted.sort((a, b) => {
@@ -284,6 +305,8 @@ function reindexSyncChangesSeq(changes = []) {
   }));
 }
 
+const ROOT_PARENT_SYNC_TABLES = new Set(['clans', 'pets', 'pet_items', 'users', 'parties']);
+
 export function chunkSyncChangesByByteBudget(
   changes = [],
   { maxItems = 500, maxBytes = 6 * 1024 * 1024 } = {},
@@ -291,30 +314,47 @@ export function chunkSyncChangesByByteBudget(
   if (!Array.isArray(changes) || changes.length === 0) return [];
   const safeMaxItems = Math.max(1, Number(maxItems || 500));
   const safeMaxBytes = Math.max(4096, Number(maxBytes || 6 * 1024 * 1024));
-  const chunks = [];
-  let current = [];
-  let currentBytes = 2;
 
+  const packList = (list) => {
+    const out = [];
+    let current = [];
+    let currentBytes = 2;
+    for (const item of list) {
+      let itemBytes = 256;
+      try {
+        itemBytes = Buffer.byteLength(JSON.stringify(item), 'utf8') + 1;
+      } catch {
+        itemBytes = 1024;
+      }
+      if (
+        current.length > 0 &&
+        (current.length >= safeMaxItems || currentBytes + itemBytes > safeMaxBytes)
+      ) {
+        out.push(current);
+        current = [];
+        currentBytes = 2;
+      }
+      current.push(item);
+      currentBytes += itemBytes;
+    }
+    if (current.length > 0) out.push(current);
+    return out;
+  };
+
+  const initial = packList(changes);
+  if (initial.length <= 1) return initial;
+
+  // Multi-chunk safety: place root parent table upserts ahead of child rows so parents exist before children
+  const parentUpserts = [];
+  const rest = [];
   for (const item of changes) {
-    let itemBytes = 256;
-    try {
-      itemBytes = Buffer.byteLength(JSON.stringify(item), 'utf8') + 1;
-    } catch {
-      itemBytes = 1024;
+    if (ROOT_PARENT_SYNC_TABLES.has(String(item?.table_name || '').trim()) && String(item?.op || '').trim().toUpperCase() !== 'D') {
+      parentUpserts.push(item);
+    } else {
+      rest.push(item);
     }
-    if (
-      current.length > 0 &&
-      (current.length >= safeMaxItems || currentBytes + itemBytes > safeMaxBytes)
-    ) {
-      chunks.push(current);
-      current = [];
-      currentBytes = 2;
-    }
-    current.push(item);
-    currentBytes += itemBytes;
   }
-  if (current.length > 0) chunks.push(current);
-  return chunks;
+  return packList([...parentUpserts, ...rest]);
 }
 
 function buildSecondaryUniqueTupleKey(tableName, cols, rowObj, partialRuleIndex = null) {
@@ -1383,7 +1423,7 @@ export async function runLegacyStartupCatchup({
         });
         if (rawCross.length > 0) {
           const crossChunks = chunkSyncChangesByByteBudget(rawCross, {
-            maxItems: 1000,
+            maxItems: 25_000,
             maxBytes: 6 * 1024 * 1024,
           });
           for (let ci = 0; ci < crossChunks.length; ci += 1) {
@@ -1466,7 +1506,7 @@ export async function runLegacyStartupCatchup({
 
       if (revertedTailCount > 0 || appliedRemoteCount > 0 || Object.keys(mergedSequences).length > 0) {
         const localChunks = chunkSyncChangesByByteBudget(plan.applyRemoteChanges, {
-          maxItems: 1000,
+          maxItems: 25_000,
           maxBytes: 6 * 1024 * 1024,
         });
         if (localChunks.length === 0) {
@@ -1590,7 +1630,7 @@ export async function runLegacyStartupCatchup({
 
       if (tailApplyChanges.length > 0 || hasNewerTailSequences) {
         const tailChunks = chunkSyncChangesByByteBudget(tailApplyChanges, {
-          maxItems: 1000,
+          maxItems: 25_000,
           maxBytes: 6 * 1024 * 1024,
         });
         if (tailChunks.length === 0) {
