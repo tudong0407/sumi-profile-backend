@@ -6,7 +6,22 @@ import * as cat from '../src/data/catalog.js';
 import {
   ALL_V20_HON_NGUYEN_BY_PET,
   upgradeHonNguyenUltimateDef,
+  formatUltimateTriggerVi,
 } from '../src/data/v20ExpansionCatalog.js';
+import {
+  getSignatureRelicHaxForStage,
+  SIGNATURE_STAGE_CONFIG,
+} from '../src/data/v26SignatureRelicsCatalog.js';
+import {
+  LINH_NGUYEN_TIERS,
+  PHAP_TUONG_ELEMENTS,
+  PHAP_TUONG_REALM_STAGES,
+  PHAP_TUONG_BRANCHES,
+  PHAP_TUONG_TIER_MULTIPLIER,
+  V26_PHAP_TUONG_REALM_ICONS,
+  V26_PHAP_TUONG_THAI_SO_ICONS,
+  VE_CAU_TRAN_CONSUMABLE,
+} from '../src/data/v26PhapTuongCatalog.js';
 import {
   V20_SHOPS,
   V20_SEASONS,
@@ -173,14 +188,7 @@ function makeR2Resolver(r2Manifest, cdnBase) {
 
 function formatTriggerLabel(ult) {
   if (!ult || !ult.trigger) return '';
-  const t = ult.trigger;
-  if (t.kind === 'dmgDealtAndTaken') return `Tích ${Math.round((t.pctMaxHp || 0) * 100)}% MaxHP tổng ST`;
-  if (t.kind === 'dmgDealt') return `Gây ${Math.round((t.pctMaxHp || 0) * 100)}% MaxHP ST`;
-  if (t.kind === 'dmgTaken') return `Nhận ${Math.round((t.pctMaxHp || 0) * 100)}% MaxHP ST`;
-  if (t.kind === 'turns') return `Mỗi ${t.turns || 3} hiệp`;
-  if (t.kind === 'lowHp') return `HP dưới ${Math.round((t.pctMaxHp || 0.4) * 100)}%`;
-  if (t.kind === 'onDeathOrLowHp') return `Sinh tử / HP thấp`;
-  return String(t.kind || '');
+  return formatUltimateTriggerVi(ult.trigger);
 }
 
 function buildMetaIcons(resolveR2) {
@@ -535,20 +543,42 @@ export function buildEquipmentEntry(e, resolveR2, missingAssets = null) {
       ? `Cửa Hàng /shop (${Number(shopPrice).toLocaleString('vi-VN')} LT) & Gacha /roll loai:equipment (${e.drop_rate}% bậc ${rarLabel})`
       : `Độc quyền Gacha /roll loai:equipment (${e.drop_rate}% bậc ${rarLabel})${e.is_unique ? ' • ĐỘC NHẤT TOÀN SERVER' : ''}`;
 
+  const sigStageImages = isSignature
+    ? {
+        1: resolveR2(e.stage_assets?.[1] || e.file),
+        2: resolveR2(e.stage_assets?.[2] || e.file),
+        3: resolveR2(e.stage_assets?.[3] || e.file),
+      }
+    : null;
+  if (sigStageImages) {
+    for (const st of [1, 2, 3]) {
+      if (!sigStageImages[st]) missingAssets.push(`sig_stage:${e.item_id}:s${st}`);
+    }
+  }
+
   const signatureFields = isSignature
     ? {
         is_signature: true,
+        is_exclusive_fuyumi: Boolean(e.is_exclusive_fuyumi),
         owner_pet_id: e.signature_pet_type || e.owner_pet_id || null,
         owner_pet_name: e.owner_pet_name || null,
+        stage_images: sigStageImages,
+        stage_configs: SIGNATURE_STAGE_CONFIG,
         stage_stats: {
           1: cat.getSignatureRelicStageStats(e, 1, false, 1),
           2: cat.getSignatureRelicStageStats(e, 2, false, 1),
           3: cat.getSignatureRelicStageStats(e, 3, false, 1),
         },
+        stage_hax: {
+          1: getSignatureRelicHaxForStage(e.item_id, 1, false),
+          2: getSignatureRelicHaxForStage(e.item_id, 2, false),
+          3: getSignatureRelicHaxForStage(e.item_id, 3, false),
+        },
         refinement_config: cat.SIGNATURE_REFINEMENT_CONFIG,
         ultimate_s2: cat.getSignatureRelicUltimateForStage(e.item_id, 2, false) || e.signature_ult_s2 || null,
         ultimate_s3: cat.getSignatureRelicUltimateForStage(e.item_id, 3, false) || e.signature_ult_s3 || null,
         genesis_s3: cat.getSignatureRelicGenesisForStage(e.item_id, 3, false) || e.signature_genesis || null,
+        set_bonus_text: 'Đủ Bộ 2/3 & 3/3 Chuyên Vũ (đúng Chủ Nhân): +12% ATK/DEF/SPD/HP, +8% Xuyên DEF & +12% sát thương kỹ năng.',
         off_owner_rule: 'Giữ 100% Chỉ Số & HAX Dạng 1 (+ Tinh Luyện R1-R5); khóa Dạng 2/3, Tuyệt Kỹ, Sáng Thế & Set Chuyên Vũ cho đúng chủ nhân',
         explorer_protected: true,
       }
@@ -589,6 +619,89 @@ function buildEquipmentData(resolveR2) {
     throw new Error(`Missing R2 Equipment assets: ${missingAssets.join(', ')}`);
   }
   return items;
+}
+
+function buildPhapTuongData(resolveR2) {
+  const missingAssets = [];
+  const realmIconByKey = new Map();
+  for (const ic of V26_PHAP_TUONG_REALM_ICONS) {
+    const url = resolveR2(ic.target_asset_path);
+    if (!url) missingAssets.push(`pt_icon:${ic.id}`);
+    realmIconByKey.set(`${ic.realm_key}:${ic.element_slug}:${ic.branch_key}`, url);
+  }
+
+  const branches = PHAP_TUONG_BRANCHES.map((b) => ({
+    id: `${b.element_slug}_${b.branch_key}`,
+    element_slug: b.element_slug,
+    element: b.element,
+    branch_key: b.branch_key,
+    name_vi: b.name_vi,
+    mechanic_key: b.mechanic_key,
+    base_rate: b.base_rate,
+    secondary_mechanic_key: b.secondary_mechanic_key || null,
+    secondary_base_rate: b.secondary_base_rate || 0,
+    description_vi: b.description_vi || '',
+    realm_icons: {
+      than_thoai: realmIconByKey.get(`than_thoai:${b.element_slug}:${b.branch_key}`) || null,
+      doc_nhat: realmIconByKey.get(`doc_nhat:${b.element_slug}:${b.branch_key}`) || null,
+      chan_than: realmIconByKey.get(`chan_than:${b.element_slug}:${b.branch_key}`) || null,
+      hon_nguyen: realmIconByKey.get(`hon_nguyen:${b.element_slug}:${b.branch_key}`) || null,
+    },
+  }));
+
+  const thai_so_icons = V26_PHAP_TUONG_THAI_SO_ICONS.map((ts) => {
+    const url = resolveR2(ts.target_asset_path);
+    if (!url) missingAssets.push(`pt_thaiso:${ts.id}`);
+    return {
+      id: ts.id,
+      element_slug: ts.element_slug,
+      element: ts.element,
+      name_vi: ts.name_vi,
+      rarity: ts.rarity,
+      stage: ts.stage,
+      branch_keys: [...(ts.branch_keys || [])],
+      image_url: url,
+    };
+  });
+
+  const linh_nguyen = LINH_NGUYEN_TIERS.map((ln) => {
+    const url = resolveR2(ln.target_asset_path);
+    if (!url) missingAssets.push(`linh_nguyen:${ln.id}`);
+    return {
+      id: ln.id,
+      tier_key: ln.tier_key,
+      rank: ln.rank,
+      name_vi: ln.name_vi,
+      rarity: ln.rarity,
+      stage: ln.stage,
+      lt_equivalent: ln.lt_equivalent,
+      can_craft_from_lower: Boolean(ln.canCraftFromLower),
+      description: ln.description || '',
+      image_url: url,
+    };
+  });
+
+  const veUrl = resolveR2(VE_CAU_TRAN_CONSUMABLE.target_asset_path);
+  if (!veUrl) missingAssets.push(`ve_cau_tran:${VE_CAU_TRAN_CONSUMABLE.id}`);
+
+  if (missingAssets.length > 0) {
+    throw new Error(`Missing R2 Phap Tuong assets: ${missingAssets.join(', ')}`);
+  }
+
+  return {
+    elements: PHAP_TUONG_ELEMENTS.map((e) => ({ ...e })),
+    realm_stages: PHAP_TUONG_REALM_STAGES.map((s) => ({ ...s })),
+    tier_multipliers: { ...PHAP_TUONG_TIER_MULTIPLIER },
+    branches,
+    thai_so_icons,
+    linh_nguyen,
+    ve_cau_tran: {
+      id: VE_CAU_TRAN_CONSUMABLE.id,
+      name_vi: VE_CAU_TRAN_CONSUMABLE.name_vi,
+      description: VE_CAU_TRAN_CONSUMABLE.description || '',
+      image_url: veUrl,
+    },
+  };
 }
 
 function buildDomainsData(resolveR2) {
@@ -1175,7 +1288,18 @@ function buildFishingData(resolveR2) {
   };
 }
 
-function buildMainIndexHtml(cssHash, jsHash, dataHash) {
+function buildMainIndexHtml(cssHash, jsHash, dataHash, counts = {}) {
+  const petTotal = counts.pets || 241;
+  const petHnTotal = counts.petHns || 41;
+  const petEvoTotal = counts.petEvos || 100;
+  const petBaseOnly = Math.max(0, petTotal - petEvoTotal);
+  const eqTotal = counts.equipment || 457;
+  const eqWeapon = counts.eqWeapon || 181;
+  const eqGem = counts.eqGem || 138;
+  const eqSoul = counts.eqSoul || 138;
+  const eqEvoTotal = counts.equipEvos || 60;
+  const eqSigTotal = counts.equipSigs || 123;
+  const domTotal = counts.domains || 204;
   return `<!DOCTYPE html>
 <html lang="vi">
 <head>
@@ -1183,7 +1307,7 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash) {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="sumi-wiki-v" content="${dataHash}">
   <title>SuMi Codex Ver 2.5 — Thư Viện Linh Thú, Pháp Bảo &amp; Lãnh Địa</title>
-  <meta name="description" content="Từ điển tra cứu toàn diện 231 Linh Thú, 304 Pháp Bảo, 204 Linh Vực / Thần Thức / Thần Cảnh, 65 Role Quyền Năng, Tiên Phủ Cá Nhân /me và Phố Thương Nghiệp /quanli của SuMi Ver 2.5.">
+  <meta name="description" content="Từ điển tra cứu toàn diện ${petTotal} Linh Thú, ${eqTotal} Pháp Bảo (gồm ${eqSigTotal} Chuyên Vũ Cứu Cực), 30 Pháp Tướng &amp; 10 Thái Sơ, ${domTotal} Linh Vực / Thần Thức / Thần Cảnh, 65 Role Quyền Năng, Tiên Phủ Cá Nhân /me và Phố Thương Nghiệp /quanli của SuMi Ver 2.5.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
@@ -1232,12 +1356,12 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash) {
         <p>Tra cứu trực quan chi tiết chỉ số, kỹ năng nội tại, Tuyệt Kỹ Chân Thần, Thần Kỹ Hồn Nguyên và Pháp Bảo đồng hệ.</p>
       </div>
       <div class="hero-pills" id="hero-pills">
-        <button type="button" class="hero-pill" data-jump-tab="pets"><strong>231</strong><span>Linh Thú</span></button>
-        <button type="button" class="hero-pill" data-jump-tab="equipment"><strong>304</strong><span>Pháp Bảo</span></button>
-        <button type="button" class="hero-pill" data-jump-tab="domains"><strong>204</strong><span>Lãnh Địa</span></button>
+        <button type="button" class="hero-pill" data-jump-tab="pets"><strong>${petTotal}</strong><span>Linh Thú</span></button>
+        <button type="button" class="hero-pill" data-jump-tab="equipment"><strong>${eqTotal}</strong><span>Pháp Bảo</span></button>
+        <button type="button" class="hero-pill" data-jump-tab="phaptuong"><strong>30 Nhánh</strong><span>Pháp Tướng</span></button>
+        <button type="button" class="hero-pill" data-jump-tab="domains"><strong>${domTotal}</strong><span>Lãnh Địa</span></button>
         <a class="hero-pill" href="./quanli/"><strong>12 Quán</strong><span>Phố /quanli</span></a>
         <a class="hero-pill" href="./cauca/"><strong>40 Cá</strong><span>Tiên Hồ /cauca</span></a>
-        <a class="hero-pill" href="./guides/#tournament"><strong>30 Ải</strong><span>Giải Đấu /tournament</span></a>
       </div>
     </section>
 
@@ -1247,17 +1371,22 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash) {
       <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="pets">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 13c-3 0-5 2-5 4.5S9 21 12 21s5-1 5-3.5S15 13 12 13z"/><circle cx="7" cy="9" r="1.8"/><circle cx="17" cy="9" r="1.8"/><circle cx="10" cy="5.5" r="1.8"/><circle cx="14" cy="5.5" r="1.8"/></svg>
         <span>Linh Thú</span>
-        <span class="tab-count" id="cnt-tab-pets">231</span>
+        <span class="tab-count" id="cnt-tab-pets">${petTotal}</span>
       </button>
       <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="equipment">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4.5l5 5-9.5 9.5H5v-5l9.5-9.5z"/><path d="M12 7l5 5"/></svg>
         <span>Pháp Bảo</span>
-        <span class="tab-count" id="cnt-tab-equipment">304</span>
+        <span class="tab-count" id="cnt-tab-equipment">${eqTotal}</span>
+      </button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="phaptuong">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 16.3 6.4 19.2l1.1-6.2L3 8.6l6.2-.9L12 2z"/></svg>
+        <span>Pháp Tướng</span>
+        <span class="tab-count" id="cnt-tab-phaptuong">30</span>
       </button>
       <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="domains">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 20 7 20 17 12 22 4 17 4 7"/><circle cx="12" cy="12" r="3"/></svg>
         <span>Linh Vực • Thần Thức • Thần Cảnh</span>
-        <span class="tab-count" id="cnt-tab-domains">204</span>
+        <span class="tab-count" id="cnt-tab-domains">${domTotal}</span>
       </button>
       <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="compare">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7H3m0 0l3-3M3 7l3 3"/><path d="M16 17h5m0 0l-3-3m3 3l-3 3"/><path d="M12 4v16"/></svg>
@@ -1305,9 +1434,9 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash) {
         </select>
         <select id="pet-evo" aria-label="Lọc theo Cảnh Giới Tiến Hóa">
           <option value="">Tất cả Cảnh Giới</option>
-          <option value="hn">Có Hồn Nguyên (31)</option>
-          <option value="evo">Có Chân Thần (91)</option>
-          <option value="base_only">Chỉ Bản Gốc (140)</option>
+          <option value="hn">Có Hồn Nguyên (${petHnTotal})</option>
+          <option value="evo">Có Chân Thần (${petEvoTotal})</option>
+          <option value="base_only">Chỉ Bản Gốc (${petBaseOnly})</option>
           <option value="kemo">Thú Nhân / Kemonomimi</option>
           <option value="starter">Khởi Đầu</option>
         </select>
@@ -1343,9 +1472,9 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash) {
         </div>
         <select id="eq-slot" aria-label="Lọc theo Ô Trang Bị">
           <option value="">Tất cả Ô Trang Bị</option>
-          <option value="weapon">Vũ Khí (130)</option>
-          <option value="gem">Bảo Ngọc (87)</option>
-          <option value="soul">Chiến Hồn (87)</option>
+          <option value="weapon">Vũ Khí (${eqWeapon})</option>
+          <option value="gem">Bảo Ngọc (${eqGem})</option>
+          <option value="soul">Chiến Hồn (${eqSoul})</option>
         </select>
         <select id="eq-el" aria-label="Lọc theo Nguyên Tố">
           <option value="">Tất cả Nguyên Tố</option>
@@ -1364,6 +1493,7 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash) {
         </select>
         <select id="eq-rar" aria-label="Lọc theo Phẩm Cấp">
           <option value="">Tất cả Phẩm Cấp</option>
+          <option value="cuu_cuc">Chuyên Vũ Cứu Cực (${eqSigTotal})</option>
           <option value="unique_supreme">Tối Thượng</option>
           <option value="mythic">Thần Thoại</option>
           <option value="epic">Tiên Phẩm</option>
@@ -1372,7 +1502,8 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash) {
         </select>
         <select id="eq-evo" aria-label="Lọc Tiến Hóa">
           <option value="">Tất cả Pháp Bảo</option>
-          <option value="evo">Có Tiến Hóa Chân Thần (30)</option>
+          <option value="sig">Chuyên Vũ Cứu Cực (${eqSigTotal})</option>
+          <option value="evo">Có Tiến Hóa Chân Thần (${eqEvoTotal})</option>
         </select>
         <select id="eq-sort" aria-label="Sắp xếp Pháp Bảo">
           <option value="rarity">Sắp xếp: Phẩm Cấp</option>
@@ -1497,6 +1628,44 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash) {
       <div class="filter-summary" id="frames-summary"></div>
       <div id="frames-grid" class="codex-grid"></div>
     </section>
+
+    <!-- TAB 7: PHÁP TƯỚNG & THÁI SƠ (/phaptuong — Ver 2.5) -->
+    <section id="panel-phaptuong" class="tab-panel hidden">
+      <div class="roles-v25-rules-bar" role="note" aria-label="Quy tắc Pháp Tướng & Thái Sơ Ver 2.5">
+        <span><strong>Pháp Tướng (100% → 200%):</strong> Chọn khóa 1 trong 3 nhánh Hệ (<code>b1 / b2 / b3</code>), nâng 10 bậc (+10%/bậc) bằng Linh Nguyên từ Ví Bé <code>/quanli</code>.</span>
+        <span><strong>Thái Sơ Pháp Tướng (300% → 400% MAX):</strong> Chạm 200% thăng hoa hợp nhất cả <strong>3/3 nhánh</strong> cùng lúc; cường hóa thêm 10 bậc lên <strong>400% MAX</strong>.</span>
+      </div>
+      <div class="filter-bar">
+        <div class="search-wrap">
+          <svg class="ic search-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <input id="pt-q" type="search" placeholder="Tìm Pháp Tướng, Hệ, nhánh b1/b2/b3, Thái Sơ, Linh Nguyên...">
+        </div>
+        <select id="pt-el" aria-label="Lọc theo Hệ Nguyên Tố">
+          <option value="">Tất cả 10 Hệ Nguyên Tố</option>
+          <option value="Kim">Kim</option>
+          <option value="Mộc">Mộc</option>
+          <option value="Thủy">Thủy</option>
+          <option value="Hỏa">Hỏa</option>
+          <option value="Thổ">Thổ</option>
+          <option value="Lôi">Lôi</option>
+          <option value="Quang">Quang</option>
+          <option value="Ám">Ám</option>
+          <option value="Hư Không">Hư Không</option>
+          <option value="Hỗn Độn">Hỗn Độn</option>
+        </select>
+        <select id="pt-realm" aria-label="Cảnh giới hiển thị Pháp Tướng">
+          <option value="hon_nguyen" selected>Ảnh Cảnh Giới: Hồn Nguyên</option>
+          <option value="chan_than">Ảnh Cảnh Giới: Chân Thần</option>
+          <option value="doc_nhat">Ảnh Cảnh Giới: Độc Nhất</option>
+          <option value="than_thoai">Ảnh Cảnh Giới: Thần Thoại</option>
+          <option value="thai_so">Xem 10 Thái Sơ 3/3 (400% MAX)</option>
+        </select>
+      </div>
+      <div id="pt-linh-nguyen-strip" class="pt-ln-strip"></div>
+      <div class="filter-summary" id="pt-summary"></div>
+      <div id="pt-thai-so-grid" class="codex-grid hidden"></div>
+      <div id="pt-grid" class="codex-grid"></div>
+    </section>
   </main>
 
   <!-- /info 2-COLUMN DETAIL MODAL (PURE HTML/CSS) -->
@@ -1555,7 +1724,8 @@ function injectCaucaNavLink(html, base = '..', isActive = false) {
     .replace('Danh bạ 68 lệnh Discord', 'Danh bạ 70 lệnh Discord');
 }
 
-function buildQuanliHtml(cssHash, jsHash, dataHash) {
+function buildQuanliHtml(cssHash, jsHash, dataHash, counts = {}) {
+  const petTotal = counts.pets || 241;
   const headerHtml = injectCaucaNavLink(buildSharedHeader({ active: 'quanli', base: '..' }), '..', false);
   return `<!DOCTYPE html>
 <html lang="vi">
@@ -1564,7 +1734,7 @@ function buildQuanliHtml(cssHash, jsHash, dataHash) {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="sumi-wiki-v" content="${dataHash}">
   <title>Phố Thương Nghiệp /quanli — SuMi Codex Ver 2.5</title>
-  <meta name="description" content="Cẩm nang 4 Mùa &amp; Xu Hướng Tuần, Ca Trực Vàng Chủ Quán 6 ca/ngày, Trục Sức Chứa (C) PA A, 12 Quán Thương Mại, 5 Hạng Quán, Khẩu Vị 231 Linh Thú và Máy Tính ROI SuMi Ver 2.5.">
+  <meta name="description" content="Cẩm nang 4 Mùa &amp; Xu Hướng Tuần, Ca Trực Vàng Chủ Quán 6 ca/ngày, Trục Sức Chứa (C) PA A, 12 Quán Thương Mại, 5 Hạng Quán, Khẩu Vị ${petTotal} Linh Thú và Máy Tính ROI SuMi Ver 2.5.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
@@ -1579,7 +1749,7 @@ function buildQuanliHtml(cssHash, jsHash, dataHash) {
     <section class="hero-strip">
       <div class="hero-copy">
         <h1>Phố Thương Nghiệp Tiên Giới</h1>
-        <p>Hệ thống 12 Quán theo 4 Mùa &amp; Xu Hướng Tuần, Ca Trực Vàng Chủ Quán 6 ca/ngày, Trục Sức Chứa (C) Phương Án A (-40% hỏng quán, bỏ phí sửa/đổi theo C, +72% Tip &amp; +3.15% VIP), 5 Hạng Quán NPC, Khẩu Vị 231 Linh Thú và Máy Tính ROI Ver 2.5.</p>
+        <p>Hệ thống 12 Quán theo 4 Mùa &amp; Xu Hướng Tuần, Ca Trực Vàng Chủ Quán 6 ca/ngày, Trục Sức Chứa (C) Phương Án A (-40% hỏng quán, bỏ phí sửa/đổi theo C, +72% Tip &amp; +3.15% VIP), 5 Hạng Quán NPC, Khẩu Vị ${petTotal} Linh Thú và Máy Tính ROI Ver 2.5.</p>
       </div>
     </section>
 
@@ -1655,7 +1825,7 @@ function buildQuanliHtml(cssHash, jsHash, dataHash) {
 
     <section class="ql-section" id="ql-taste-section">
       <div class="section-head">
-        <h2>4. Tra Cứu Khẩu Vị 231 Linh Thú</h2>
+        <h2>4. Tra Cứu Khẩu Vị ${petTotal} Linh Thú</h2>
       </div>
       <div class="filter-bar">
         <div class="search-wrap">
@@ -1876,6 +2046,7 @@ function main() {
   const metaIcons = buildMetaIcons(resolveR2);
   const pets = buildPetsData(resolveR2);
   const equipment = buildEquipmentData(resolveR2);
+  const phapTuongData = buildPhapTuongData(resolveR2);
   const domains = buildDomainsData(resolveR2);
   const { quanliBundle, tastes } = buildQuanliData(resolveR2, pets);
   const fishingData = buildFishingData(resolveR2);
@@ -1897,6 +2068,7 @@ function main() {
   fs.writeFileSync(path.join(DATA_DIR, 'meta_icons.json'), JSON.stringify(metaIcons));
   fs.writeFileSync(path.join(DATA_DIR, 'pets.json'), JSON.stringify(pets));
   fs.writeFileSync(path.join(DATA_DIR, 'equipment.json'), JSON.stringify(equipment));
+  fs.writeFileSync(path.join(DATA_DIR, 'phap_tuong.json'), JSON.stringify(phapTuongData));
   fs.writeFileSync(path.join(DATA_DIR, 'domains.json'), JSON.stringify(domains));
   fs.writeFileSync(path.join(DATA_DIR, 'quanli_shops.json'), JSON.stringify(quanliBundle));
   fs.writeFileSync(path.join(DATA_DIR, 'pets_tastes.json'), JSON.stringify(tastes));
@@ -1926,6 +2098,7 @@ function main() {
     'meta_icons.json',
     'pets.json',
     'equipment.json',
+    'phap_tuong.json',
     'domains.json',
     'quanli_shops.json',
     'pets_tastes.json',
@@ -1957,8 +2130,20 @@ function main() {
   fs.copyFileSync(cssSrc, path.join(WIKI_DIR, 'styles.css'));
   fs.copyFileSync(appSrc, path.join(WIKI_DIR, 'app.js'));
   fs.writeFileSync(path.join(WIKI_DIR, '_headers'), headersContent, 'utf8');
-  fs.writeFileSync(path.join(WIKI_DIR, 'index.html'), buildMainIndexHtml(cssHash, jsHash, dataHash), 'utf8');
-  fs.writeFileSync(path.join(WIKI_DIR, 'quanli', 'index.html'), buildQuanliHtml(cssHash, jsHash, dataHash), 'utf8');
+  const wikiCounts = {
+    pets: pets.length,
+    petEvos: pets.filter((p) => p.evo).length,
+    petHns: pets.filter((p) => p.hn).length,
+    equipment: equipment.length,
+    eqWeapon: equipment.filter((e) => e.slot === 'weapon').length,
+    eqGem: equipment.filter((e) => e.slot === 'gem').length,
+    eqSoul: equipment.filter((e) => e.slot === 'soul').length,
+    equipEvos: equipment.filter((e) => e.evo).length,
+    equipSigs: equipment.filter((e) => e.is_signature).length,
+    domains: domains.length,
+  };
+  fs.writeFileSync(path.join(WIKI_DIR, 'index.html'), buildMainIndexHtml(cssHash, jsHash, dataHash, wikiCounts), 'utf8');
+  fs.writeFileSync(path.join(WIKI_DIR, 'quanli', 'index.html'), buildQuanliHtml(cssHash, jsHash, dataHash, wikiCounts), 'utf8');
   fs.writeFileSync(path.join(WIKI_DIR, 'cauca', 'index.html'), buildCaucaHtml(cssHash, jsHash, dataHash), 'utf8');
   fs.writeFileSync(
     path.join(WIKI_DIR, 'guides', 'index.html'),

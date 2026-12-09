@@ -1,0 +1,465 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import * as cat from '../../src/data/catalog.js';
+import {
+  V26_SIGNATURE_RELICS,
+  getSignatureRelicHaxForStage,
+} from '../../src/data/v26SignatureRelicsCatalog.js';
+import {
+  V13_EQUIP_HAX,
+  ALL_EVOLVED_EQUIP_HAX,
+  V13_PET_HAX,
+  getV13EntryPierceCap,
+  PHASE3_DOT_IMMUNE_CONVERT_IDS,
+} from '../../src/services/battleEngine/v13HaxRegistry.js';
+import { resolveSideModifiers } from '../../src/services/battleEngine/domainEngine.js';
+import { computeEffectiveDefPiercePct, computeEffectiveShieldPiercePct } from '../../src/services/battleEngine/haxEngine.js';
+import {
+  __resetPhapTuongTestStore,
+  getPhapTuongHub,
+  awakenPhapTuong,
+  upgradePhapTuong,
+  ascendThaiSoPhapTuong,
+} from '../../src/services/phapTuongService.js';
+import {
+  __setSupabaseMockForExplorer,
+  __setRoleBuffLoaderForExplorer,
+  getExplorerHub,
+  getExplorerLoadoutEditor,
+} from '../../src/services/explorerService.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT = path.resolve(__dirname, '../..');
+const UNICODE_PICTO_RE = /(?:\p{Extended_Pictographic}|\uFE0F)/u;
+
+test('1. /phaptuong Hub displays active pet, 3 branches (b1/b2/b3) when unawakened, and owned Pháp Tướng/Thái Sơ details when awakened', async () => {
+  __resetPhapTuongTestStore({
+    u_unawakened: {
+      linh_thach: 25000,
+      red_gold_crystals: 40,
+      inventory: { linh_nguyen_doc_nhat: 3 },
+      pets: [
+        {
+          pet_id: 4896,
+          pet_type: 'tu_tieu_thien_loi_long',
+          pet_name: '« Tử Tiêu Thiên Lôi Long »',
+          element: 'Lôi',
+          rarity_key: 'unique_supreme',
+          is_unique: true,
+          is_active: true,
+          power_score: 44614,
+        },
+        {
+          pet_id: 4901,
+          pet_type: 'hoa_thach_nham_nham',
+          pet_name: 'Hóa Thạch Nham Nham Thú',
+          element: 'Thổ',
+          rarity_key: 'common',
+          is_active: false,
+          power_score: 3000,
+        },
+      ],
+    },
+    u_fuyumi_max: {
+      linh_thach: 500000,
+      red_gold_crystals: 500,
+      inventory: { linh_nguyen_hon_nguyen: 2 },
+      pets: [
+        {
+          pet_id: 1,
+          pet_type: 'cuu_vi_hong_ho',
+          pet_name: '« Hồng - Nguyên Sơ Thánh Nữ »',
+          element: 'Hỗn Độn',
+          rarity_key: 'hon_nguyen',
+          is_unique: true,
+          is_evolved: true,
+          is_hon_nguyen: true,
+          is_active: true,
+          power_score: 999999,
+        },
+      ],
+      phapTuong: {
+        1: {
+          pet_id: 1,
+          pet_type: 'cuu_vi_hong_ho',
+          element: 'Hỗn Độn',
+          tier_key: 'hon_nguyen',
+          branch_key: 'b3',
+          branch_locked: true,
+          power_pct: 400,
+          upgrade_level: 10,
+          is_thai_so: true,
+          thai_so_level: 10,
+        },
+      },
+    },
+  });
+
+  try {
+    const hubUn = await getPhapTuongHub('u_unawakened');
+    assert.equal(hubUn.success, true);
+    assert.equal(UNICODE_PICTO_RE.test(hubUn.message), false, 'Hub must have 0 Unicode pictograph emojis');
+    assert.ok(hubUn.message.length <= 3900, `Hub message too long: ${hubUn.message.length}`);
+    assert.equal(hubUn.message.includes('\u00A0\u00A0\u00A0\u00A0↳'), false, 'No 2-level ↳ nesting');
+    assert.ok(hubUn.message.includes('#4896'), 'Hub must show numeric pet_id #4896');
+    assert.ok(hubUn.message.includes('tu_tieu_thien_loi_long'), 'Hub must show pet_type');
+    // Must show all 3 Lôi branches (b1/b2/b3) so player can preview before awakening!
+    assert.ok(hubUn.message.includes('Cửu Tiêu Tật Điện'), 'Hub must display Lôi b1 branch');
+    assert.ok(hubUn.message.includes('Lôi Ảnh Huyễn Bộ'), 'Hub must display Lôi b2 branch');
+    assert.ok(hubUn.message.includes('Thiên Kiếp Phán Quyết'), 'Hub must display Lôi b3 branch');
+    assert.ok(hubUn.message.includes('`b1`') && hubUn.message.includes('`b2`') && hubUn.message.includes('`b3`'));
+
+    const hubMax = await getPhapTuongHub('u_fuyumi_max');
+    assert.equal(hubMax.success, true);
+    assert.equal(UNICODE_PICTO_RE.test(hubMax.message), false);
+    assert.ok(hubMax.message.length <= 3900);
+    assert.ok(hubMax.message.includes('Thái Sơ Pháp Tướng'), 'Hub must show owned Thái Sơ Pháp Tướng');
+    assert.ok(hubMax.message.includes('400%'), 'Hub must show 400% power');
+    assert.ok(hubMax.message.includes('Lv.10/10'), 'Hub must show Lv.10/10');
+    assert.ok(hubMax.message.includes('Hồng Mông Phá Đạo'), 'Thái Sơ hub must list branch 1');
+    assert.ok(hubMax.message.includes('Thái Sơ Vạn Tượng'), 'Thái Sơ hub must list branch 2');
+    assert.ok(hubMax.message.includes('Hỗn Độn Vĩnh Hằng'), 'Thái Sơ hub must list branch 3');
+  } finally {
+    __resetPhapTuongTestStore(null);
+  }
+});
+
+test('2. /phaptuong resolves pets by pet_id, #pet_id, pet_type, Vietnamese/folded pet_name, blank/active, flexible branchKey, and fodder pet_type/pet_name', async () => {
+  __resetPhapTuongTestStore({
+    u_flex: {
+      linh_thach: 5_000_000,
+      red_gold_crystals: 500,
+      inventory: { linh_nguyen_pham: 80 },
+      pets: [
+        {
+          pet_id: 4896,
+          pet_type: 'bach_ho',
+          pet_name: '« Bạch Hổ Kiếm Linh »',
+          element: 'Kim',
+          rarity_key: 'common',
+          is_active: true,
+          quantity: 1,
+          power_score: 5000,
+        },
+        {
+          pet_id: 4910,
+          pet_type: 'hoa_thach_nham_nham',
+          pet_name: 'Hóa Thạch Nham Nham Thú',
+          element: 'Thổ',
+          rarity_key: 'common',
+          is_active: false,
+          quantity: 2,
+          power_score: 2000,
+        },
+        {
+          pet_id: 4911,
+          pet_type: 'bang_tuyet_ho',
+          pet_name: 'Băng Tuyết Hồ',
+          element: 'Thủy',
+          rarity_key: 'common',
+          is_active: false,
+          quantity: 1,
+          power_score: 2000,
+        },
+      ],
+    },
+  });
+
+  try {
+    // Reject invalid branchKey cleanly while listing valid branches for that element
+    const badBr = await awakenPhapTuong('u_flex', { petId: 'bach_ho', branchKey: 'b4' });
+    assert.equal(badBr.success, false);
+    assert.equal(badBr.error, 'INVALID_BRANCH_KEY');
+    assert.ok(badBr.message.includes('Kiếm Khí Xuyên Giáp'), 'Invalid branch error should show element branches');
+
+    // Awaken using pet_type ('bach_ho') and Vietnamese branch name ('Bạo Kiếm Đỉnh Phong' -> 'b2')
+    const aw = await awakenPhapTuong('u_flex', { petId: 'bach_ho', branchKey: 'Bạo Kiếm Đỉnh Phong' });
+    assert.equal(aw.success, true, `Expected awaken by pet_type + branch name to succeed, got: ${aw.message}`);
+    assert.equal(aw.phap_tuong.pet_id, 4896);
+    assert.equal(aw.phap_tuong.branch_key, 'b2');
+
+    // Upgrade using #4896, folded pet name ('bach ho kiem linh'), blank/active, and pet_type
+    const up1 = await upgradePhapTuong('u_flex', { petId: '#4896' });
+    assert.equal(up1.success, true);
+    const up2 = await upgradePhapTuong('u_flex', { petId: 'bach ho kiem linh' });
+    assert.equal(up2.success, true);
+    const up3 = await upgradePhapTuong('u_flex', { petId: '' });
+    assert.equal(up3.success, true);
+    for (let i = 4; i <= 10; i += 1) {
+      const u = await upgradePhapTuong('u_flex', { petId: 'active' });
+      assert.equal(u.success, true);
+    }
+
+    // Ascend Thái Sơ using target pet_name and fodder pet_type + folded pet_name!
+    const asc = await ascendThaiSoPhapTuong('u_flex', {
+      petId: '« Bạch Hổ Kiếm Linh »',
+      fodderPetIds: ['hoa_thach_nham_nham', 'bang tuyet ho'],
+    });
+    assert.equal(asc.success, true, `Expected Thái Sơ ascension by pet_type/name to succeed, got: ${asc.message}`);
+    assert.equal(asc.phap_tuong.is_thai_so, true);
+    assert.equal(asc.phap_tuong.power_pct, 300);
+  } finally {
+    __resetPhapTuongTestStore(null);
+  }
+});
+
+test('3. /explorer Hub and Loadout Editor display Chân Thần evolved weapon names, *_evo icons, and Cứu Cực [Dạng X • RY]', async () => {
+  const uid = '618368652269453323';
+  const makeMockExplorerSb = () => {
+    const tables = {
+      users: { user_id: uid, username: 'Ayamesan', level: 80, linh_thach: 50000, active_loadout_slot: 2 },
+      user_pets: [
+        {
+          pet_id: 700,
+          user_id: uid,
+          pet_type: 'tu_tieu_thien_loi_long',
+          pet_name: '« Tử Tiêu Thiên Lôi Long »',
+          element: 'Lôi',
+          pet_rarity: 'Tối Thượng',
+          level: 40,
+          star: 8,
+          atk: 1200,
+          def: 900,
+          spd: 1100,
+          power_score: 12000,
+          is_active: true,
+          is_evolved: true,
+          is_hon_nguyen: false,
+          status: 'ready',
+        },
+      ],
+      user_pet_items: [
+        {
+          id: 11,
+          user_id: uid,
+          item_id: 'weapon_unique_1',
+          slot: 'weapon',
+          equipped_to_pet: 'tu_tieu_thien_loi_long',
+          enchant_grade: 'S',
+          is_evolved: true,
+          quantity: 1,
+        },
+        {
+          id: 12,
+          user_id: uid,
+          item_id: 'sig_gem_hong_mong_cuu_vy_tien',
+          slot: 'gem',
+          equipped_to_pet: 'tu_tieu_thien_loi_long',
+          enchant_grade: 'S',
+          is_evolved: false,
+          is_signature: true,
+          signature_stage: 2,
+          signature_refine: 3,
+          quantity: 1,
+        },
+      ],
+      user_domains: [],
+      user_inventory: [],
+      user_loadouts: [],
+      explorer_expeditions: [],
+      explorer_map_drops: [],
+      user_roles: [],
+    };
+    const makeChain = (tbl) => {
+      let singleMode = null;
+      const exec = () => {
+        const val = tables[tbl];
+        if (singleMode === 'maybeSingle' || singleMode === 'single') {
+          return { data: Array.isArray(val) ? (val[0] ?? null) : (val ?? null), error: null };
+        }
+        return { data: Array.isArray(val) ? val : (val ? [val] : []), error: null };
+      };
+      const ch = {
+        select() { return ch; },
+        eq() { return ch; },
+        in() { return ch; },
+        or() { return ch; },
+        order() { return ch; },
+        limit() { return ch; },
+        update() { return ch; },
+        insert() { return ch; },
+        upsert() { return ch; },
+        delete() { return ch; },
+        single() { singleMode = 'single'; return Promise.resolve(exec()); },
+        maybeSingle() { singleMode = 'maybeSingle'; return Promise.resolve(exec()); },
+        then(res, rej) { return Promise.resolve(exec()).then(res, rej); },
+      };
+      return ch;
+    };
+    return { from: (tbl) => makeChain(tbl) };
+  };
+
+  __setSupabaseMockForExplorer(makeMockExplorerSb());
+  __setRoleBuffLoaderForExplorer(async () => ({ powerPct: 0, expPct: 0, ltPct: 0 }));
+  try {
+    const hub = await getExplorerHub(uid);
+    assert.equal(hub.success, true, `getExplorerHub failed: ${hub.message}`);
+    assert.ok(
+      hub.message.includes('« Chân Thần • Khai Thiên Phá Vạn Pháp Kiếm »'),
+      `Explorer hub must display Chân Thần evolved weapon name, got:\n${hub.message}`,
+    );
+    assert.ok(
+      hub.message.includes('weapon_unique_1_evo'),
+      'Explorer hub must render evolved weapon emoji (*_evo)',
+    );
+    assert.ok(
+      hub.message.includes('R3'),
+      'Explorer hub must display Signature Relic refinement badge',
+    );
+
+    const editor = await getExplorerLoadoutEditor(uid, 'weapon');
+    assert.equal(editor.success, true);
+    const serializedEd = JSON.stringify(editor);
+    assert.ok(
+      serializedEd.includes('« Chân Thần • Khai Thiên Phá Vạn Pháp Kiếm »'),
+      'Explorer loadout editor must display Chân Thần evolved weapon name',
+    );
+  } finally {
+    __setSupabaseMockForExplorer(undefined);
+    __setRoleBuffLoaderForExplorer(undefined);
+  }
+});
+
+test('4. 100% Catalog vs Battle Engine Pierce Cap & DoT Description Parity (Equipment, Evolutions, Signatures, Pets, Exclusive Domain)', () => {
+  // 4a. Non-signature base equipment within tier caps
+  for (const eq of cat.EQUIPMENT_CATALOG) {
+    if (String(eq.item_id).startsWith('sig_')) continue;
+    const h = V13_EQUIP_HAX[eq.item_id];
+    if (!h) continue;
+    const isUnique = Boolean(eq.is_unique || eq.rarity_key === 'unique_supreme' || eq.item_id.includes('_unique_') || eq.item_id.includes('_v25_u_'));
+    const entry = { id: eq.item_id, _slot: eq.slot || eq.item_type || 'weapon', _isEvolved: false, _isUnique: isUnique, ...h };
+    const defCap = getV13EntryPierceCap(entry, null, 'def');
+    const shCap = getV13EntryPierceCap(entry, null, 'shield');
+    assert.ok((h.defPiercePct || 0) <= defCap + 1e-9, `${eq.item_id} defPiercePct ${h.defPiercePct} > ${defCap}`);
+    assert.ok((h.shieldPiercePct || 0) <= shCap + 1e-9, `${eq.item_id} shieldPiercePct ${h.shieldPiercePct} > ${shCap}`);
+    assert.ok((h.critDefPiercePct || 0) <= defCap + 1e-9, `${eq.item_id} critDefPiercePct ${h.critDefPiercePct} > ${defCap}`);
+    assert.ok((h.critShieldPiercePct || 0) <= shCap + 1e-9, `${eq.item_id} critShieldPiercePct ${h.critShieldPiercePct} > ${shCap}`);
+  }
+
+  // 4b. Evolved equipment within evolved tier caps (0.58 DEF / 0.52 Shield)
+  for (const [id, evo] of Object.entries(cat.ALL_EQUIP_EVOLUTIONS)) {
+    const h = ALL_EVOLVED_EQUIP_HAX[id];
+    if (!h) continue;
+    const entry = { id, _slot: evo.item_type || 'weapon', _isEvolved: true, _isUnique: true, ...h };
+    const defCap = getV13EntryPierceCap(entry, null, 'def');
+    const shCap = getV13EntryPierceCap(entry, null, 'shield');
+    assert.ok((h.defPiercePct || 0) <= defCap + 1e-9, `Evolved ${id} defPiercePct ${h.defPiercePct} > ${defCap}`);
+    assert.ok((h.shieldPiercePct || 0) <= shCap + 1e-9, `Evolved ${id} shieldPiercePct ${h.shieldPiercePct} > ${shCap}`);
+  }
+
+  // 4c. Signature relics stages 1..3 on-owner within caps (0.58 DEF / 0.52 Shield, 0.75 Fuyumi Tru Tiên)
+  for (const rel of V26_SIGNATURE_RELICS) {
+    const id = rel.item_id;
+    const isTruTien = id === 'sig_weapon_cuu_vi_hong_ho';
+    for (const stage of [1, 2, 3]) {
+      const h = getSignatureRelicHaxForStage(id, stage, false);
+      if (!h) continue;
+      assert.ok((h.defPiercePct || 0) <= 0.58 + 1e-9, `${id} s${stage} defPiercePct ${h.defPiercePct} > 0.58`);
+      const shCap = isTruTien ? 0.75 : 0.52;
+      assert.ok((h.shieldPiercePct || 0) <= shCap + 1e-9, `${id} s${stage} shieldPiercePct ${h.shieldPiercePct} > ${shCap}`);
+      assert.ok((h.critShieldPiercePct || 0) <= shCap + 1e-9, `${id} s${stage} critShieldPiercePct ${h.critShieldPiercePct} > ${shCap}`);
+    }
+  }
+
+  // 4d. Pets within max achievable tier caps (non-unique 0.45/0.40, unique non-evo 0.52/0.46, unique evolvable 0.58/0.52)
+  for (const pet of cat.PET_CATALOG) {
+    const h = V13_PET_HAX[pet.pet_type];
+    if (!h) continue;
+    const hasEvo = Boolean(cat.ALL_PET_EVOLUTIONS[pet.pet_type]);
+    const defCap = hasEvo ? 0.58 : (pet.is_unique ? 0.52 : 0.45);
+    const shCap = pet.pet_type === 'cuu_vi_hong_ho' ? 0.75 : (hasEvo ? 0.52 : (pet.is_unique ? 0.46 : 0.40));
+    assert.ok((h.defPiercePct || 0) <= defCap + 1e-9, `Pet ${pet.pet_type} defPiercePct ${h.defPiercePct} > ${defCap}`);
+    assert.ok((h.shieldPiercePct || 0) <= shCap + 1e-9, `Pet ${pet.pet_type} shieldPiercePct ${h.shieldPiercePct} > ${shCap}`);
+    assert.ok((h.critShieldPiercePct || 0) <= shCap + 1e-9, `Pet ${pet.pet_type} critShieldPiercePct ${h.critShieldPiercePct} > ${shCap}`);
+  }
+
+  // 4e. Zero stale "miễn nhiễm Độc/Đốt" descriptions on converted PHASE3_DOT_IMMUNE_CONVERT_IDS
+  for (const id of PHASE3_DOT_IMMUNE_CONVERT_IDS) {
+    const desc = cat.EQUIPMENT_BY_ID[id]?.hax_description || cat.PET_BY_TYPE[id]?.hax_description || '';
+    assert.equal(/miễn nhiễm.*(độc|đốt)|miễn độc/i.test(desc), false, `Stale DoT immunity text on ${id}: ${desc}`);
+  }
+
+  // 4f. Fuyumi's exclusive domain keeps 0.60 shieldPiercePct when is_exclusive_fuyumi: true
+  const fuyumiDom = cat.DOMAIN_BY_ID.domain_fuyumi_cuu_vi_hong_mong;
+  const fMod = resolveSideModifiers({ hasDomain: true, activated: true, energy: 999, maxEnergy: 999, domain: fuyumiDom, sense: null, realm: null, eqBonuses: {} }, null);
+  assert.equal(fMod.isExclusiveFuyumi, true);
+  assert.ok(Math.abs((fMod.buffs.shieldPiercePct || 0) - 0.60) < 1e-9, `Fuyumi exclusive domain shieldPiercePct should be 0.60, got ${fMod.buffs.shieldPiercePct}`);
+  const fActor = { domainRuntime: { own: fMod, incomingDebuffs: {} } };
+  assert.ok(Math.abs(computeEffectiveDefPiercePct(fActor, { includeActorPassives: false }).defPiercePct - 0.60) < 1e-9);
+  assert.ok(Math.abs(computeEffectiveShieldPiercePct(fActor, null, { includeActorPassives: false }).shieldPiercePct - 0.60) < 1e-9);
+});
+
+test('5. Web Wiki Ver 2.5 completeness (RARITY_ORDER cuu_cuc, Cứu Cực filter, 3-stage images, phap_tuong.json, Ver 2.5 counts)', () => {
+  const appJs = fs.readFileSync(path.join(ROOT, 'scripts/wiki_templates/app.js'), 'utf8');
+  assert.match(appJs, /cuu_cuc:\s*8/, 'app.js RARITY_ORDER must place cuu_cuc: 8 at top');
+  assert.ok(appJs.includes('stage_images'), 'app.js renderEquipModal must support 3-stage Signature images');
+  assert.ok(appJs.includes('ultimate_s2') && appJs.includes('genesis_s3'), 'app.js must render Signature Ultimate & Genesis');
+
+  const wikiIdxPath = path.join(ROOT, 'sumi-wiki/index.html');
+  const eqJsonPath = path.join(ROOT, 'sumi-wiki/data/equipment.json');
+  const ptJsonPath = path.join(ROOT, 'sumi-wiki/data/phap_tuong.json');
+  assert.equal(fs.existsSync(wikiIdxPath), true);
+  assert.equal(fs.existsSync(eqJsonPath), true);
+  assert.equal(fs.existsSync(ptJsonPath), true, 'Missing sumi-wiki/data/phap_tuong.json');
+
+  const idxHtml = fs.readFileSync(wikiIdxPath, 'utf8');
+  assert.ok(idxHtml.includes('value="cuu_cuc"'), 'Wiki #eq-rar must have cuu_cuc option');
+  assert.ok(idxHtml.includes('data-tab="phaptuong"'), 'Wiki must have Pháp Tướng tab');
+  assert.ok(idxHtml.includes('>241<') && idxHtml.includes('>457<'), 'Wiki must display Ver 2.5 counts (241 Pets, 457 Equipment)');
+
+  const eqJson = JSON.parse(fs.readFileSync(eqJsonPath, 'utf8'));
+  const sigs = eqJson.filter((e) => e.is_signature);
+  assert.equal(sigs.length, 123);
+  for (const s of sigs) {
+    assert.ok(s.stage_images?.[1] && s.stage_images?.[2] && s.stage_images?.[3], `Missing 3 stage_images on ${s.item_id}`);
+  }
+
+  const ptJson = JSON.parse(fs.readFileSync(ptJsonPath, 'utf8'));
+  assert.equal(ptJson.branches.length, 30);
+  assert.equal(ptJson.thai_so_icons.length, 10);
+  assert.equal(ptJson.linh_nguyen.length, 7);
+});
+
+test('6. All 41 Hồn Nguyên Ultimates display upgraded +10% effect numbers & -28% faster Vietnamese triggers (0 raw English trigger_label)', () => {
+  const petsJsonPath = path.join(ROOT, 'sumi-wiki/data/pets.json');
+  const petsJson = JSON.parse(fs.readFileSync(petsJsonPath, 'utf8'));
+  const evoPets = petsJson.filter((p) => p.evo?.ultimate);
+  const hnPets = petsJson.filter((p) => p.hn?.ultimate);
+  assert.equal(evoPets.length, 101);
+  assert.equal(hnPets.length, 41);
+
+  for (const p of evoPets) {
+    const lbl = String(p.evo.ultimate.trigger_label || '');
+    assert.ok(lbl.length > 0, `${p.pet_type} evo trigger_label missing`);
+    assert.equal(/^[a-z]+[A-Z][a-zA-Z]+$/.test(lbl), false, `${p.pet_type} evo raw camelCase trigger_label: ${lbl}`);
+  }
+
+  for (const p of hnPets) {
+    const evoUlt = p.evo.ultimate;
+    const hnUlt = p.hn.ultimate;
+    const lbl = String(hnUlt.trigger_label || '');
+    assert.ok(lbl.length > 0, `${p.pet_type} hn trigger_label missing`);
+    assert.equal(/^[a-z]+[A-Z][a-zA-Z]+$/.test(lbl), false, `${p.pet_type} hn raw camelCase trigger_label: ${lbl}`);
+    assert.notEqual(lbl, evoUlt.trigger_label, `${p.pet_type} hn trigger_label must reflect -28% faster trigger vs evo`);
+
+    const naiveCdOnly = `[Hồn Nguyên] ${String(evoUlt.desc || '').replace(/\bCD\s*\d+\b/gi, `CD ${hnUlt.cooldownTurns}`)}`;
+    assert.notEqual(
+      hnUlt.desc,
+      naiveCdOnly,
+      `${p.pet_type} Hồn Nguyên Ultimate desc must update upgraded +10% effect numbers, got identical:\n${hnUlt.desc}`,
+    );
+  }
+
+  // Exact verification on Fuyumi's reported screenshot pet: thai_thuc_doa_quang_elf
+  const elf = petsJson.find((p) => p.pet_type === 'thai_thuc_doa_quang_elf');
+  assert.ok(elf?.hn?.ultimate?.desc.includes('+33% DEF'), `Expected +33% DEF in HN desc: ${elf?.hn?.ultimate?.desc}`);
+  assert.ok(elf?.hn?.ultimate?.desc.includes('198% DEF'), `Expected 198% DEF in HN desc: ${elf?.hn?.ultimate?.desc}`);
+  assert.ok(elf?.hn?.ultimate?.desc.includes('7.15% MaxHP'), `Expected 7.15% MaxHP in HN desc: ${elf?.hn?.ultimate?.desc}`);
+  assert.equal(elf?.evo?.ultimate?.trigger_label, 'Tạo Khiên 3 lần hoặc chịu 125% MaxHP ST');
+  assert.equal(elf?.hn?.ultimate?.trigger_label, 'Tạo Khiên 2 lần hoặc chịu 90% MaxHP ST');
+});

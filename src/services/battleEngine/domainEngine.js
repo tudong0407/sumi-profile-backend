@@ -270,7 +270,7 @@ function armDaoApIfEligible(winnerSide, brokenEnemySide) {
   return true;
 }
 
-function combineModifierMaps(baseMap = {}, extraMap = {}, scale = 1.0, daoApBaseScale = 1.0) {
+function combineModifierMaps(baseMap = {}, extraMap = {}, scale = 1.0, daoApBaseScale = 1.0, { isExclusiveFuyumi = false } = {}) {
   const out = {};
   if (scale <= 0) return out;
   const addEntry = (k, val, mult) => {
@@ -285,9 +285,9 @@ function combineModifierMaps(baseMap = {}, extraMap = {}, scale = 1.0, daoApBase
   for (const [k, v] of Object.entries(baseMap || {})) addEntry(k, v, scale * daoApBaseScale);
   for (const [k, v] of Object.entries(extraMap || {})) addEntry(k, v, scale);
 
-  // An toàn biên độ thực chiến (Ver 2.0 Meta Rebalance)
+  // An toàn biên độ thực chiến (Ver 2.0 Meta Rebalance; giữ 0.60 cho Linh Vực Độc Quyền Fuyumi)
   if (out.defPiercePct) out.defPiercePct = Math.min(0.75, out.defPiercePct);
-  if (out.shieldPiercePct) out.shieldPiercePct = Math.min(0.42, out.shieldPiercePct);
+  if (out.shieldPiercePct) out.shieldPiercePct = Math.min(isExclusiveFuyumi ? 0.60 : 0.42, out.shieldPiercePct);
   if (out.haxProcBonusPct) out.haxProcBonusPct = Math.min(0.55, out.haxProcBonusPct);
   if (out.haxDamageBonusPct) out.haxDamageBonusPct = Math.min(0.50, out.haxDamageBonusPct);
   if (out.dodgeBonusPct) out.dodgeBonusPct = Math.min(0.28, out.dodgeBonusPct);
@@ -325,6 +325,7 @@ export function resolveSideModifiers(mySide, enemySide) {
       daoApActive: false,
       daoApTurnsLeft: 0,
       daoApScale: 1.0,
+      isExclusiveFuyumi: false,
       buffs: {},
       debuffsOnEnemy: {},
     };
@@ -368,7 +369,8 @@ export function resolveSideModifiers(mySide, enemySide) {
     daoApActive,
     daoApTurnsLeft: daoApActive ? mySide.daoApActiveTurns : 0,
     daoApScale: daoApBaseScale,
-    buffs: combineModifierMaps(mySide.domain.buffs, mySide.sense?.extra_buffs, buffScale, 1.0),
+    isExclusiveFuyumi: isFuyumi,
+    buffs: combineModifierMaps(mySide.domain.buffs, mySide.sense?.extra_buffs, buffScale, 1.0, { isExclusiveFuyumi: isFuyumi }),
     debuffsOnEnemy: debuffScale > 0
       ? combineModifierMaps(mySide.domain.debuffs, mySide.realm?.extra_debuffs, debuffScale, daoApBaseScale)
       : {},

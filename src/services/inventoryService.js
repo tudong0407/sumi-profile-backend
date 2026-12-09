@@ -4420,10 +4420,13 @@ export async function enchantTarget(userId, rawTypeOrPayload, rawTargetArg = '',
 
     if (!targetRow && (matchedKind === 'item' || matchedKind === '')) {
       const hit = normLower
-        ? items.find((it) =>
-          String(it.id) === normalizedQuery
-          || it.item_id.toLowerCase() === normLower
-          || normalizeTargetText(EQUIPMENT_BY_ID[it.item_id]?.item_name) === normLower)
+        ? items.find((it) => {
+          const evoMeta = it.is_evolved ? ALL_EQUIP_EVOLUTIONS[it.item_id] : null;
+          return String(it.id) === normalizedQuery
+            || it.item_id.toLowerCase() === normLower
+            || normalizeTargetText(EQUIPMENT_BY_ID[it.item_id]?.item_name) === normLower
+            || (evoMeta?.evolved_name && normalizeTargetText(evoMeta.evolved_name) === normLower);
+        })
         : items[0];
 
       if (hit) {
@@ -4432,8 +4435,9 @@ export async function enchantTarget(userId, rawTypeOrPayload, rawTargetArg = '',
         const meta = EQUIPMENT_BY_ID[hit.item_id] || {};
         const isSigItem = Boolean(meta.is_signature || hit.is_signature || isSignatureRelicItem(hit.item_id));
         const sigStage = isSigItem ? normalizeSignatureStage(hit.signature_stage ?? 1) : 0;
-        const isEvoItem = !isSigItem && Boolean(hit.is_evolved && ALL_EQUIP_EVOLUTIONS[hit.item_id]);
-        targetName = meta.item_name || hit.item_id;
+        const evoMeta = !isSigItem && hit.is_evolved ? ALL_EQUIP_EVOLUTIONS[hit.item_id] : null;
+        const isEvoItem = Boolean(evoMeta);
+        targetName = evoMeta?.evolved_name || meta.item_name || hit.item_id;
         targetIcon = itemEmoji(hit.item_id, em('su_crossed_swords'), isEvoItem, sigStage);
       }
     }

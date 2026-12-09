@@ -6,6 +6,7 @@ const STATE = {
   pets: [],
   equipment: [],
   domains: [],
+  phapTuong: null,
   quanli: null,
   tastes: [],
   fishing: null,
@@ -13,7 +14,7 @@ const STATE = {
   domKind: '',
   limits: { pets: 36, equipment: 36, domains: 36, tastes: 36, fish: 40 },
   filtered: { pets: [], equipment: [], domains: [], tastes: [], fish: [] },
-  modal: { open: false, kind: null, id: null, form: 'base', frameOverlay: true },
+  modal: { open: false, kind: null, id: null, form: 'base', frameOverlay: true, sigRefine: 1 },
   cmp: { aId: 'hong_mong_cuu_vy_tien', bId: 'bach_de_kiem_ho_quan', aForm: 'hn', bForm: 'hn' },
   fetching: {},
   auth: null,
@@ -35,6 +36,7 @@ const STATE = {
 };
 
 const RARITY_ORDER = {
+  cuu_cuc: 8,
   supreme: 7,
   hon_nguyen: 6,
   evolved_supreme: 5,
@@ -168,6 +170,11 @@ const COMPOUND_SPLIT_MAP = {
   thuongtra: ['thuong', 'tra'],
   thaplinhhuong: ['thap', 'linh', 'huong'],
   gieoque: ['gieo', 'que'],
+  quaytran: ['quay', 'tran'],
+  phaptuong: ['phap', 'tuong'],
+  linhnguyen: ['linh', 'nguyen'],
+  cuucuc: ['cuu', 'cuc'],
+  chuyenvu: ['chuyen', 'vu'],
 };
 
 const COMPOUND_JOIN_MAP = new Map();
@@ -184,6 +191,36 @@ const SMART_STOPWORDS = new Set([
 
 const SMART_SYNONYM_RULES = [
   // 4-word & 3-word multi-word disambiguation rules (matched first)
+  {
+    phrase: ['cuu', 'cuc'],
+    tokens: ['cuu', 'cuc', 'chuyen', 'vu', 'quaytran', 've_cau_tran', 'tinh', 'luyen', 'r1', 'r5'],
+    phrases: ['cuu cuc', 'chuyen vu', 'dai quay tran'],
+    ids: ['quaytran', 've_cau_tran'],
+  },
+  {
+    phrase: ['quay', 'tran'],
+    tokens: ['quaytran', 'cuu', 'cuc', 'chuyen', 'vu', 've_cau_tran', 'tam', 'nguyen'],
+    phrases: ['quay tran', 'dai quay tran'],
+    ids: ['quaytran', 've_cau_tran'],
+  },
+  {
+    phrase: ['phap', 'tuong'],
+    tokens: ['phaptuong', 'thai', 'so', 'linh', 'nguyen', 'b1', 'b2', 'b3', '400%'],
+    phrases: ['phap tuong', 'thai so'],
+    ids: ['phaptuong'],
+  },
+  {
+    phrase: ['thai', 'so'],
+    tokens: ['phaptuong', 'thai', 'so', 'linh', 'nguyen', '3/3', '400%'],
+    phrases: ['thai so', 'phap tuong'],
+    ids: ['phaptuong'],
+  },
+  {
+    phrase: ['linh', 'nguyen'],
+    tokens: ['phaptuong', 'linh', 'nguyen', 'vi', 'be', 'quanli', 'tinh', 'luyen'],
+    phrases: ['linh nguyen', 'phap tuong'],
+    ids: ['phaptuong'],
+  },
   {
     phrase: ['hoat', 'dong', 'thuong', 'mai'],
     tokens: ['quanli', 'nhiemvu', 'hop', 'dong', 'tuan', 'thu', 'tien', 'ca', 'truc', 'tiep', 'te', 'bao', 'duong', 'vi', 'be'],
@@ -1603,10 +1640,26 @@ async function ensureEquipment() {
         e.evo?.evolved_name,
         e.evo?.hax_skill,
         e.evo?.hax_description,
+        e.owner_pet_name,
+        e.owner_pet_id,
+        e.ultimate_s2?.name,
+        e.ultimate_s2?.desc,
+        e.ultimate_s3?.name,
+        e.ultimate_s3?.desc,
+        e.genesis_s3?.name,
+        e.genesis_s3?.desc,
+        e.is_signature ? 'cuu cuc chuyen vu quay tran tran bao' : '',
       ].join(' ')
     ),
   }));
   return STATE.equipment;
+}
+
+async function ensurePhapTuong() {
+  if (STATE.phapTuong) return STATE.phapTuong;
+  const data = await fetchJsonOnce('phapTuong', 'phap_tuong.json');
+  STATE.phapTuong = data;
+  return data;
 }
 
 async function ensureDomains() {
@@ -1682,6 +1735,7 @@ function setTab(tabName, updateHash = true) {
   }
   if (tabName === 'pets') ensurePets().then(renderPets);
   if (tabName === 'equipment') ensureEquipment().then(renderEquipment);
+  if (tabName === 'phaptuong') ensurePhapTuong().then(renderPhapTuong);
   if (tabName === 'domains') ensureDomains().then(renderDomains);
   if (tabName === 'compare') ensurePets().then(renderCompareInit);
   if (tabName === 'roles') STATE.portalRefreshers.roles?.();
@@ -1908,6 +1962,7 @@ function renderEquipment() {
       if (el && e.element !== el) return false;
       if (rar && e.display_rarity_key !== rar) return false;
       if (evo === 'evo' && !e.evo) return false;
+      if (evo === 'sig' && !e.is_signature) return false;
       if (!matchesOwnFilter('equip', e)) return false;
       return true;
     })
@@ -1933,7 +1988,7 @@ function renderEquipment() {
   if (slot) chips.push({ label: `Ô: ${slotEl.selectedOptions[0]?.textContent}`, clear: () => { slotEl.value = ''; renderEquipment(); } });
   if (el) chips.push({ label: `Hệ: ${el}`, clear: () => { elEl.value = ''; renderEquipment(); } });
   if (rar) chips.push({ label: `Phẩm: ${rarEl.selectedOptions[0]?.textContent}`, clear: () => { rarEl.value = ''; renderEquipment(); } });
-  if (evo) chips.push({ label: 'Có Chân Thần', clear: () => { evoEl.value = ''; renderEquipment(); } });
+  if (evo) chips.push({ label: evo === 'sig' ? 'Chuyên Vũ Cứu Cực' : 'Có Chân Thần', clear: () => { evoEl.value = ''; renderEquipment(); } });
   if (STATE.ownFilter && STATE.me?.codex?.owned) {
     chips.push({
       label: STATE.ownFilter === 'owned' ? 'Sở hữu: Đã sở hữu' : 'Sở hữu: Chưa sở hữu',
@@ -1972,20 +2027,28 @@ function renderEquipment() {
       if (e.bonus_hp) stats.push(`<div class="mini-stat"><span>HP</span><strong>${fmtSigned(e.bonus_hp)}</strong></div>`);
       if (e.bonus_crit) stats.push(`<div class="mini-stat"><span>CRIT</span><strong>+${e.bonus_crit}%</strong></div>`);
 
+      const isSig = Boolean(e.is_signature);
+      const cardCap = isSig
+        ? '<span class="cap-pill cap-hn">3 DẠNG • R1–R5</span>'
+        : (e.evo ? '<span class="cap-pill cap-evo">CT</span>' : '');
+      const cardSub = isSig && e.owner_pet_name
+        ? `${esc(e.slot_label)} &bull; Chuyên Vũ ${esc(e.owner_pet_name)}`
+        : esc(e.slot_label);
+
       return `
-      <article class="card" data-open-kind="equip" data-open-id="${esc(e.item_id)}" tabindex="0">
+      <article class="card ${isSig ? 'card-has-hn' : ''}" data-open-kind="equip" data-open-id="${esc(e.item_id)}" data-open-form="${isSig ? 's1' : 'base'}" tabindex="0">
         <div class="card-top">
           <div class="card-top-row1">
             <div class="card-top-left">${renderElementPill(e.element)}</div>
-            <div class="card-top-right">${e.evo ? '<span class="cap-pill cap-evo">CT</span>' : ''}</div>
+            <div class="card-top-right">${cardCap}</div>
           </div>
-          <div class="card-top-row2">${renderTierPill(e.display_rarity_key, e.rarity_label)}</div>
+          <div class="card-top-row2">${renderTierPill(isSig ? 'cuu_cuc_s3' : e.display_rarity_key, e.rarity_label)}</div>
         </div>
         <div class="card-stage is-loading">
           <img class="card-art" data-stage-img="1" src="${esc(e.image_url)}" alt="${esc(e.item_name)}" loading="lazy" decoding="async" width="240" height="240">
         </div>
         <h3 class="card-title">${esc(e.item_name)}</h3>
-        <div class="card-sub">${esc(e.slot_label)}</div>
+        <div class="card-sub">${cardSub}</div>
         ${renderOwnBadgeHtml('equip', e)}
         <div class="card-stats">${stats.slice(0, 4).join('')}</div>
         <p class="card-hax-line"><strong>${esc(e.hax_skill || 'Nội tại')}:</strong> ${esc(e.hax_description)}</p>
@@ -2001,6 +2064,143 @@ function renderEquipment() {
     () => { STATE.limits.equipment += 36; renderEquipment(); },
     () => { STATE.limits.equipment = rows.length; renderEquipment(); }
   );
+}
+
+function renderPhapTuong() {
+  const data = STATE.phapTuong;
+  const grid = document.getElementById('pt-grid');
+  const tsGrid = document.getElementById('pt-thai-so-grid');
+  const lnStrip = document.getElementById('pt-linh-nguyen-strip');
+  if (!data || !grid) return;
+
+  const qEl = document.getElementById('pt-q');
+  const elEl = document.getElementById('pt-el');
+  const realmEl = document.getElementById('pt-realm');
+  const qTokens = normText(qEl?.value || '').split(' ').filter(Boolean);
+  const elFilter = elEl?.value || '';
+  const realmKey = realmEl?.value || 'hon_nguyen';
+
+  if (lnStrip && !lnStrip.dataset.rendered) {
+    lnStrip.dataset.rendered = '1';
+    lnStrip.innerHTML = (data.linh_nguyen || []).map((ln) => `
+      <div class="pt-ln-chip" title="${esc(ln.description)}">
+        <img src="${esc(ln.image_url)}" alt="${esc(ln.name_vi)}" width="28" height="28" loading="lazy">
+        <div class="pt-ln-info">
+          <strong>${esc(ln.rarity)}</strong>
+          <span>${ln.can_craft_from_lower ? 'Ghép 5:1 / 25:1' : (ln.tier_key === 'hon_nguyen' ? 'Khóa Cứng' : '~1.000 LT')}</span>
+        </div>
+      </div>`).join('');
+  }
+
+  const showThaiSo = realmKey === 'thai_so';
+  if (tsGrid) tsGrid.classList.toggle('hidden', !showThaiSo);
+  grid.classList.toggle('hidden', showThaiSo);
+
+  if (showThaiSo && tsGrid) {
+    const rows = (data.thai_so_icons || []).filter((ts) => {
+      if (elFilter && ts.element !== elFilter) return false;
+      if (qTokens.length) {
+        const blob = normText(`${ts.name_vi} ${ts.element} ${ts.rarity} thai so 3/3 400%`);
+        if (!qTokens.every((t) => blob.includes(t))) return false;
+      }
+      return true;
+    });
+    const chips = [];
+    if (qTokens.length) chips.push({ label: `Tìm: "${qEl.value.trim()}"`, clear: () => { qEl.value = ''; renderPhapTuong(); } });
+    if (elFilter) chips.push({ label: `Hệ: ${elFilter}`, clear: () => { elEl.value = ''; renderPhapTuong(); } });
+    renderSummary('pt-summary', rows.length, rows.length, (data.thai_so_icons || []).length, chips, () => {
+      if (qEl) qEl.value = '';
+      if (elEl) elEl.value = '';
+      if (realmEl) realmEl.value = 'hon_nguyen';
+      renderPhapTuong();
+    });
+    tsGrid.innerHTML = rows.map((ts) => {
+      const elBranches = (data.branches || []).filter((b) => b.element_slug === ts.element_slug);
+      return `
+      <article class="card card-has-hn">
+        <div class="card-top">
+          <div class="card-top-row1">
+            <div class="card-top-left">${renderElementPill(ts.element)}</div>
+            <div class="card-top-right"><span class="cap-pill cap-hn">3/3 • 400% MAX</span></div>
+          </div>
+          <div class="card-top-row2">${renderTierPill('cuu_cuc_s3', ts.rarity)}</div>
+        </div>
+        <div class="card-stage is-loading">
+          <img class="card-art" data-stage-img="1" src="${esc(ts.image_url)}" alt="${esc(ts.name_vi)}" loading="lazy" width="240" height="240">
+        </div>
+        <h3 class="card-title">Thái Sơ • ${esc(ts.element)}</h3>
+        <div class="card-sub">Hợp Nhất 3/3 Nhánh • 300% → 400%</div>
+        <div class="card-stats">
+          ${elBranches.map((b) => `<div class="mini-stat"><span>${esc(b.branch_key.toUpperCase())}</span><strong>+${Math.round(b.base_rate * 400 * 3)}%</strong></div>`).join('')}
+        </div>
+        <p class="card-hax-line">${esc(elBranches.map((b) => b.name_vi).join(' + '))}</p>
+      </article>`;
+    }).join('') || '<div class="empty-state">Không tìm thấy Thái Sơ Pháp Tướng phù hợp.</div>';
+    bindImageFallback(tsGrid);
+    return;
+  }
+
+  const realmLabelMap = {
+    hon_nguyen: 'Hồn Nguyên (×3.0)',
+    chan_than: 'Chân Thần (×2.45)',
+    doc_nhat: 'Độc Nhất (×2.0)',
+    than_thoai: 'Thần Thoại (×1.65)',
+  };
+  const realmMultMap = {
+    hon_nguyen: 3.0,
+    chan_than: 2.45,
+    doc_nhat: 2.0,
+    than_thoai: 1.65,
+  };
+  const tierMult = realmMultMap[realmKey] || 3.0;
+  const rows = (data.branches || []).filter((b) => {
+    if (elFilter && b.element !== elFilter) return false;
+    if (qTokens.length) {
+      const blob = normText(`${b.name_vi} ${b.element} ${b.branch_key} ${b.description_vi} ${b.mechanic_key}`);
+      if (!qTokens.every((t) => blob.includes(t))) return false;
+    }
+    return true;
+  });
+  const cntEl = document.getElementById('cnt-tab-phaptuong');
+  if (cntEl) cntEl.textContent = String(rows.length);
+
+  const chips = [];
+  if (qTokens.length) chips.push({ label: `Tìm: "${qEl.value.trim()}"`, clear: () => { qEl.value = ''; renderPhapTuong(); } });
+  if (elFilter) chips.push({ label: `Hệ: ${elFilter}`, clear: () => { elEl.value = ''; renderPhapTuong(); } });
+  renderSummary('pt-summary', rows.length, rows.length, (data.branches || []).length, chips, () => {
+    if (qEl) qEl.value = '';
+    if (elEl) elEl.value = '';
+    renderPhapTuong();
+  });
+
+  grid.innerHTML = rows.map((b) => {
+    const imgUrl = b.realm_icons?.[realmKey] || b.realm_icons?.hon_nguyen || '';
+    const pct100 = +(b.base_rate * 100 * tierMult).toFixed(1);
+    const pct200 = +(b.base_rate * 200 * tierMult).toFixed(1);
+    const pct400 = +(b.base_rate * 400 * tierMult).toFixed(1);
+    return `
+    <article class="card">
+      <div class="card-top">
+        <div class="card-top-row1">
+          <div class="card-top-left">${renderElementPill(b.element)}</div>
+          <div class="card-top-right"><span class="cap-pill cap-evo">Nhánh ${esc(b.branch_key.toUpperCase())}</span></div>
+        </div>
+        <div class="card-top-row2">${renderTierPill(realmKey === 'hon_nguyen' ? 'hon_nguyen' : realmKey === 'chan_than' ? 'evolved_supreme' : realmKey === 'doc_nhat' ? 'unique_supreme' : 'mythic', realmLabelMap[realmKey] || realmKey)}</div>
+      </div>
+      <div class="card-stage is-loading">
+        <img class="card-art" data-stage-img="1" src="${esc(imgUrl)}" alt="${esc(b.name_vi)}" loading="lazy" width="240" height="240">
+      </div>
+      <h3 class="card-title">${esc(b.name_vi)}</h3>
+      <div class="card-sub">Hệ ${esc(b.element)} &bull; Nhánh ${esc(b.branch_key)}</div>
+      <div class="card-stats">
+        <div class="mini-stat"><span>100%</span><strong>+${pct100}%</strong></div>
+        <div class="mini-stat"><span>200%</span><strong>+${pct200}%</strong></div>
+        <div class="mini-stat"><span>Thái Sơ</span><strong>+${pct400}%</strong></div>
+      </div>
+      <p class="card-hax-line">${esc(b.description_vi)}</p>
+    </article>`;
+  }).join('') || '<div class="empty-state">Không tìm thấy nhánh Pháp Tướng phù hợp.</div>';
+  bindImageFallback(grid);
 }
 
 function renderDomains() {
@@ -2340,8 +2540,21 @@ function renderPetModal(pet, form) {
     ? `<button type="button" class="hn-portrait-crest-btn" data-zoom-url="${esc(hnCrestUrl)}" data-zoom-title="Huy Hiệu Chân Dung Hồn Nguyên — ${esc(st.title)}" aria-label="Phóng to Huy Hiệu Hồn Nguyên ${esc(st.title)}"><img src="${esc(hnCrestUrl)}" alt="Huy hiệu Hồn Nguyên ${esc(st.title)}" width="54" height="54"></button>`
     : '';
 
+  const sigRelics = STATE.equipment
+    .filter((e) => e.is_signature && e.owner_pet_id === pet.pet_type)
+    .sort((a, b) => ({ weapon: 0, gem: 1, soul: 2 }[a.slot] ?? 9) - ({ weapon: 0, gem: 1, soul: 2 }[b.slot] ?? 9));
+  const sigRelicsHtml = sigRelics.length
+    ? `
+      <div class="sec-block">
+        <div class="sec-title"><span>Bộ 3 Trấn Bảo Cứu Cực Chuyên Vũ</span><span>/quaytran • 3 Dạng • R1–R5</span></div>
+        <div class="chip-link-row">
+          ${sigRelics.map((r) => `<button type="button" class="chip-link" data-jump-equip="${esc(r.item_id)}"><img src="${esc(r.stage_images?.[3] || r.image_url)}" alt=""><span>${esc(r.slot_label)}: ${esc(r.item_name)}</span></button>`).join('')}
+        </div>
+      </div>`
+    : '';
+
   const recWeapons = STATE.equipment
-    .filter((e) => e.element === pet.element && e.slot === 'weapon' && (e.display_rarity_key === 'unique_supreme' || e.display_rarity_key === 'mythic'))
+    .filter((e) => !e.is_signature && e.element === pet.element && e.slot === 'weapon' && (e.display_rarity_key === 'unique_supreme' || e.display_rarity_key === 'mythic'))
     .slice(0, 3);
   const recHtml = recWeapons.length
     ? `
@@ -2447,6 +2660,7 @@ function renderPetModal(pet, form) {
       ${ultHtml}
       ${genHtml}
       ${buildCosmeticsHtml(pet)}
+      ${sigRelicsHtml}
       ${recHtml}
       ${tastesHtml}
 
@@ -2472,12 +2686,164 @@ function renderPetModal(pet, form) {
     btn.onclick = () => openZoom(btn.dataset.zoomUrl, btn.dataset.zoomTitle);
   });
   document.querySelectorAll('#modal-body [data-jump-equip]').forEach((btn) => {
-    btn.onclick = () => openModal('equip', btn.dataset.jumpEquip, 'base');
+    btn.onclick = () => {
+      const targetEq = STATE.equipment.find((e) => e.item_id === btn.dataset.jumpEquip);
+      openModal('equip', btn.dataset.jumpEquip, targetEq?.is_signature ? 's1' : 'base');
+    };
   });
   bindCopyButtons();
 }
 
 function renderEquipModal(eq, form) {
+  const isSig = Boolean(eq.is_signature);
+  if (isSig) {
+    const stageNum = form === 's3' || form === 'hn' ? 3 : (form === 's2' || form === 'evo' ? 2 : 1);
+    const safeForm = `s${stageNum}`;
+    STATE.modal.form = safeForm;
+    const refine = Math.max(1, Math.min(5, Number(STATE.modal.sigRefine || 1)));
+    const refineMult = 1 + Number(eq.refinement_config?.statBonusPerStep || 0.06) * (refine - 1);
+    const baseSt = eq.stage_stats?.[1] || { atk: eq.bonus_atk, def: eq.bonus_def, spd: eq.bonus_spd, hp: eq.bonus_hp, crit: eq.bonus_crit };
+    const curRaw = eq.stage_stats?.[stageNum] || baseSt;
+    const atk = Math.round(Number(curRaw.atk || 0) * refineMult);
+    const def = Math.round(Number(curRaw.def || 0) * refineMult);
+    const spd = Math.round(Number(curRaw.spd || 0) * refineMult);
+    const hp = Math.round(Number(curRaw.hp || 0) * refineMult);
+    const crit = Number(curRaw.crit || eq.bonus_crit || 0);
+    const img = eq.stage_images?.[stageNum] || eq.image_url;
+    const stageTitle = stageNum === 3 ? 'Dạng 3 • Sáng Thế' : stageNum === 2 ? 'Dạng 2 • Thức Tỉnh' : 'Dạng 1 • Sơ Khởi';
+    const tierCls = `cuu_cuc_s${stageNum}`;
+
+    const tiles = [];
+    const addTile = (label, cur, base, suffix = '') => {
+      if (!cur && !base) return;
+      const d = cur > base ? `<span class="stat-delta">(+${fmtNum(cur - base)}${suffix})</span>` : '';
+      tiles.push(`<div class="stat-tile"><div class="stat-head"><span>${label}</span><strong class="stat-val">${fmtSigned(cur)}${suffix}${d}</strong></div></div>`);
+    };
+    addTile('ATK Cộng Thêm', atk, Number(baseSt.atk || 0));
+    addTile('DEF Cộng Thêm', def, Number(baseSt.def || 0));
+    addTile('SPD Cộng Thêm', spd, Number(baseSt.spd || 0));
+    addTile('HP Cộng Thêm', hp, Number(baseSt.hp || 0));
+    addTile('Bạo Kích (CRIT)', crit, Number(baseSt.crit || 0), '%');
+
+    const ultObj = stageNum >= 3 ? (eq.ultimate_s3 || eq.ultimate_s2) : eq.ultimate_s2;
+    const ultHtml = ultObj
+      ? `
+      <div class="sec-block">
+        <div class="sec-title"><span>Tuyệt Kỹ Chuyên Vũ (${stageNum >= 3 ? 'Dạng 3 Cường Hóa' : 'Dạng 2+'})</span><span>${stageNum >= 2 ? 'Đã Khai Mở' : 'Mở khóa ở Dạng 2'}</span></div>
+        <div class="skill-box is-ult">
+          <div class="skill-name">${esc(ultObj.name || 'Tuyệt Kỹ Chuyên Vũ')}</div>
+          <p class="skill-desc">${highlightSkillText(ultObj.desc || 'Khai mở khi nâng Trấn Bảo lên Dạng 2 & Dạng 3 cho đúng Chủ Nhân.')}</p>
+        </div>
+      </div>`
+      : '';
+
+    const genHtml = eq.genesis_s3
+      ? `
+      <div class="sec-block">
+        <div class="sec-title"><span>THẦN KỸ SÁNG THẾ CHUYÊN VŨ (DẠNG 3)</span><span>${stageNum >= 3 ? 'Đã Khai Mở' : 'Mở khóa ở Dạng 3'}</span></div>
+        <div class="skill-box is-genesis${stageNum >= 3 ? ' is-genesis-active' : ''}">
+          <div class="skill-name">${esc(eq.genesis_s3.name || 'Thần Kỹ Sáng Thế')}</div>
+          <p class="skill-desc">${highlightSkillText(eq.genesis_s3.desc || '')}</p>
+        </div>
+      </div>`
+      : '';
+
+    const ownerHtml = eq.owner_pet_id
+      ? `
+      <div class="sec-block">
+        <div class="sec-title"><span>Chủ Nhân Đích Thực &amp; Quy Tắc Bộ Chuyên Vũ</span><span>Set 2/3 &amp; 3/3</span></div>
+        <div class="chip-link-row" style="margin-bottom:8px">
+          <button type="button" class="chip-link" data-jump-pet="${esc(eq.owner_pet_id)}"><span>Xem Chủ Nhân: ${esc(eq.owner_pet_name || eq.owner_pet_id)}</span></button>
+        </div>
+        <p class="skill-desc">
+          <strong>Set Chuyên Vũ:</strong> ${esc(eq.set_bonus_text || 'Đủ Bộ 2/3 & 3/3 Chuyên Vũ (đúng Chủ Nhân): +12% ATK/DEF/SPD/HP, +8% Xuyên DEF & +12% ST kỹ năng.')}<br>
+          <strong>Khác Chủ:</strong> ${esc(eq.off_owner_rule || 'Giữ 100% Chỉ Số & HAX Dạng 1 (+ Tinh Luyện R1–R5).')}
+        </p>
+      </div>`
+      : '';
+
+    document.getElementById('modal-crumb').textContent = `Chuyên Vũ Cứu Cực • /info ${eq.item_id}`;
+    document.getElementById('modal-body').innerHTML = `
+      <div class="modal-left">
+        <div class="modal-stage">
+          <div class="modal-stage-scrim"></div>
+          <div class="stage-top-badges">
+            ${renderElementPill(eq.element)}
+            <span class="pill ${tierCls}">Cứu Cực • R${refine}</span>
+          </div>
+          <img class="modal-stage-art" src="${esc(img)}" alt="${esc(eq.item_name)} (${stageTitle})">
+          <div class="stage-bottom-bar"><span></span><button type="button" class="stage-btn" id="open-stage-zoom">Phóng HD</button></div>
+        </div>
+        <div class="form-switcher-label">Chọn Dạng Chuyên Vũ (Phím 1 / 2 / 3)</div>
+        <div class="form-switcher">
+          <button type="button" class="form-btn ${stageNum === 1 ? 'active' : ''}" data-form="s1">${renderTierPill('cuu_cuc_s1', 'Dạng 1')}</button>
+          <button type="button" class="form-btn ${stageNum === 2 ? 'active' : ''}" data-form="s2">${renderTierPill('cuu_cuc_s2', 'Dạng 2')}</button>
+          <button type="button" class="form-btn ${stageNum === 3 ? 'active' : ''}" data-form="s3">${renderTierPill('cuu_cuc_s3', 'Dạng 3')}</button>
+        </div>
+        <div class="form-switcher-label">Tinh Luyện Chuyên Vũ (+6% Chỉ số / bậc)</div>
+        <div class="sig-refine-bar" role="group" aria-label="Chọn bậc Tinh Luyện R1 đến R5">
+          ${[1, 2, 3, 4, 5].map((r) => `<button type="button" class="sig-refine-btn ${r === refine ? 'active' : ''}" data-sig-refine="${r}">R${r}</button>`).join('')}
+        </div>
+        <button type="button" class="cmd-copy-btn" data-copy-cmd="/info ${esc(eq.item_id)}">
+          <span>/info ${esc(eq.item_id)}</span>
+          <span>Sao chép lệnh</span>
+        </button>
+      </div>
+      <div class="modal-right">
+        <div>
+          <div class="modal-badges">
+            ${renderTierPill(tierCls, `Cứu Cực • ${stageTitle}`)}
+            ${eq.element ? renderElementPill(eq.element) : ''}
+            <span class="pill">${esc(eq.slot_label)}</span>
+            <span class="pill">UID: <code>${esc(eq.item_id)}</code></span>
+          </div>
+          <h2 class="modal-title" id="modal-entity-title">${esc(eq.item_name)}</h2>
+          ${eq.owner_pet_name ? `<div class="modal-subtitle">Chuyên Vũ của ${esc(eq.owner_pet_name)} &bull; Tinh Luyện R${refine} (+${Math.round((refineMult - 1) * 100)}%)</div>` : ''}
+        </div>
+
+        <div class="sec-block">
+          <div class="sec-title"><span>Chỉ Số Trang Bị (${stageTitle} • R${refine})</span></div>
+          <div class="stat-grid">${tiles.join('') || '<div class="stat-tile">Không cộng chỉ số thô</div>'}</div>
+        </div>
+
+        <div class="sec-block">
+          <div class="sec-title"><span>Hiệu Ứng Nội Tại (HAX Chuyên Vũ)</span></div>
+          <div class="skill-box">
+            <div class="skill-name">${esc(eq.hax_skill || 'Nội Tại Chuyên Vũ')}</div>
+            <p class="skill-desc">${highlightSkillText(eq.hax_description || '')}</p>
+          </div>
+        </div>
+
+        ${ultHtml}
+        ${genHtml}
+        ${ownerHtml}
+
+        <div class="sec-block">
+          <div class="sec-title"><span>Nguồn Sở Hữu &amp; Bảo Toàn</span></div>
+          <p class="skill-desc">
+            <strong>Nguồn:</strong> ${esc(eq.source_text)}<br>
+            <strong>Phân rã:</strong> Không thể phân rã (Chuyên Vũ Cứu Cực &mdash; Bảo toàn 100% khi đi <code>/explorer</code>)
+          </p>
+        </div>
+      </div>
+    `;
+    document.querySelectorAll('#modal-body [data-form]').forEach((btn) => {
+      btn.onclick = () => openModal('equip', eq.item_id, btn.dataset.form);
+    });
+    document.querySelectorAll('#modal-body [data-sig-refine]').forEach((btn) => {
+      btn.onclick = () => {
+        STATE.modal.sigRefine = Number(btn.dataset.sigRefine || 1);
+        renderEquipModal(eq, safeForm);
+      };
+    });
+    document.querySelectorAll('#modal-body [data-jump-pet]').forEach((btn) => {
+      btn.onclick = () => openModal('pet', btn.dataset.jumpPet, 'hn');
+    });
+    document.getElementById('open-stage-zoom')?.addEventListener('click', () => openZoom(img, `${eq.item_name} (${stageTitle})`));
+    bindCopyButtons();
+    return;
+  }
+
   const safeForm = form === 'evo' && eq.evo ? 'evo' : 'base';
   STATE.modal.form = safeForm;
   const isEvo = safeForm === 'evo';
@@ -4934,7 +5300,7 @@ function handleHashRoute() {
     openModal('domain', params.get('domain'), 'base');
     return;
   }
-  if (['pets', 'equipment', 'domains', 'compare', 'roles', 'frames'].includes(h)) {
+  if (['pets', 'equipment', 'phaptuong', 'domains', 'compare', 'roles', 'frames'].includes(h)) {
     setTab(h, false);
   } else {
     setTab('pets', false);
@@ -4959,8 +5325,10 @@ function focusActiveSearchInput() {
             ? 'fish-q'
             : STATE.tab === 'equipment'
               ? 'eq-q'
-              : STATE.tab === 'domains'
-                ? 'dom-q'
+              : STATE.tab === 'phaptuong'
+                ? 'pt-q'
+                : STATE.tab === 'domains'
+                  ? 'dom-q'
                 : STATE.tab === 'compare'
                   ? 'cmpA-search'
                   : STATE.tab === 'roles'
@@ -5044,6 +5412,11 @@ async function boot() {
     document.getElementById(id)?.addEventListener('change', () => { STATE.limits.equipment = 36; renderEquipment(); });
   });
 
+  document.getElementById('pt-q')?.addEventListener('input', debounced(() => renderPhapTuong()));
+  ['pt-el', 'pt-realm'].forEach((id) => {
+    document.getElementById(id)?.addEventListener('change', () => renderPhapTuong());
+  });
+
   document.getElementById('dom-q')?.addEventListener('input', debounced(() => { STATE.limits.domains = 36; renderDomains(); }));
   ['dom-el', 'dom-rar', 'dom-feat', 'dom-sort'].forEach((id) => {
     document.getElementById(id)?.addEventListener('change', () => { STATE.limits.domains = 36; renderDomains(); });
@@ -5073,8 +5446,10 @@ async function boot() {
     else if (ev.key.toLowerCase() === 'z') {
       document.getElementById('open-stage-zoom')?.click();
     } else if (['1', '2', '3'].includes(ev.key)) {
+      const sigMap = { 1: 's1', 2: 's2', 3: 's3' };
       const formMap = { 1: 'base', 2: 'evo', 3: 'hn' };
-      const btn = document.querySelector(`#modal-body [data-form="${formMap[ev.key]}"]`);
+      const btn = document.querySelector(`#modal-body [data-form="${sigMap[ev.key]}"]`)
+        || document.querySelector(`#modal-body [data-form="${formMap[ev.key]}"]`);
       btn?.click();
     }
   });
@@ -5102,6 +5477,7 @@ async function boot() {
   const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 350));
   idle(() => {
     ensureEquipment().catch(() => {});
+    ensurePhapTuong().catch(() => {});
     ensureDomains().catch(() => {});
     fetchJsonOnce('quanli', 'quanli_shops.json').then((q) => { STATE.quanli = q; }).catch(() => {});
   });

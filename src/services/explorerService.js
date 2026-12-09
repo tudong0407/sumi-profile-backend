@@ -626,6 +626,47 @@ export function buildExplorerProgressBar(expedition, now = new Date(), width = 1
   };
 }
 
+function resolveExplorerPetIcon(petObj, fallback = '') {
+  if (!petObj?.pet_type) return fallback || em('su_pet_paw');
+  return petEmoji(
+    petObj.pet_type,
+    fallback,
+    Boolean(petObj.is_evolved),
+    Boolean(petObj.is_hon_nguyen || petObj.hon_nguyen_at),
+  );
+}
+
+function resolveExplorerEquipView(eqRow, activePetType = null) {
+  if (!eqRow?.item_id) return null;
+  const def = EQUIPMENT_BY_ID[eqRow.item_id] || null;
+  const isSig = Boolean(def?.is_signature || def?.rarity_key === 'cuu_cuc');
+  const sigStage = isSig ? normalizeSignatureStage(eqRow.signature_stage ?? 1) : 0;
+  const sigRefine = isSig ? normalizeSignatureRefine(eqRow.signature_refine ?? 1) : 0;
+  const offOwner = isSig && activePetType ? isSignatureRelicOffOwner(eqRow.item_id, activePetType) : false;
+  const evoMeta = !isSig && eqRow.is_evolved ? ALL_EQUIP_EVOLUTIONS[eqRow.item_id] : null;
+  const isEvolved = Boolean(evoMeta);
+  const displayName = evoMeta?.evolved_name || def?.item_name || eqRow.item_id;
+  const icon = itemEmoji(eqRow.item_id, em('su_crossed_swords'), isEvolved, sigStage);
+  const sigTag = isSig
+    ? (offOwner ? ` [Khác Chủ • Dạng ${sigStage} • R${sigRefine}]` : ` [Dạng ${sigStage} • R${sigRefine}]`)
+    : '';
+  const rarityLabel = isEvolved
+    ? 'Tối Thượng Chân Thần'
+    : (isSig ? `Cứu Cực • Dạng ${sigStage} • R${sigRefine}` : (def?.rarity || ''));
+  return {
+    def,
+    isSig,
+    sigStage,
+    sigRefine,
+    offOwner,
+    isEvolved,
+    displayName,
+    icon,
+    sigTag,
+    rarityLabel,
+  };
+}
+
 export async function getExplorerHub(userId, opts = {}) {
   const cleanId = sanitizeUserId(userId);
   if (!cleanId) return explorerError(400, 'INVALID_USER_ID', `${uiEm('ui_warn')} LỖI KHÁM PHÁ`, 'ID không hợp lệ.');
@@ -652,12 +693,15 @@ export async function getExplorerHub(userId, opts = {}) {
   const injuredPets = details.allPets.filter((p) => p.status === 'injured');
 
   const petLine = details.chosenPet
-    ? `${petEmoji(details.chosenPet.pet_type)} **${details.chosenPet.pet_name}**\n\u00A0\u00A0↳ **Cấp:** \`Lv.${details.chosenPet.level}\` • \`${details.chosenPet.star}★\` • *${details.chosenPet.is_active ? 'Pet Chính' : 'Pet Phụ'}*`
+    ? `${resolveExplorerPetIcon(details.chosenPet)} **${details.chosenPet.pet_name}**\n\u00A0\u00A0↳ **Cấp:** \`Lv.${details.chosenPet.level}\` • \`${details.chosenPet.star}★\` • *${details.chosenPet.is_active ? 'Pet Chính' : 'Pet Phụ'}*`
     : '*Chưa chọn Linh Thú*';
 
-  const formatSlotGear = (label, eq) => eq
-    ? `\u00A0\u00A0↳ **${label}:** ${itemEmoji(eq.item_id)} **${EQUIPMENT_BY_ID[eq.item_id]?.item_name || eq.item_id}** (${gradeEmoji(eq.enchant_grade)}${eq.enchant_grade})`
-    : `\u00A0\u00A0↳ **${label}:** *Trống*`;
+  const activePetType = details.chosenPet?.pet_type || null;
+  const formatSlotGear = (label, eq) => {
+    if (!eq) return `\u00A0\u00A0↳ **${label}:** *Trống*`;
+    const view = resolveExplorerEquipView(eq, activePetType);
+    return `\u00A0\u00A0↳ **${label}:** ${view.icon} **${view.displayName}**${view.sigTag} (${gradeEmoji(eq.enchant_grade)}${eq.enchant_grade})`;
+  };
   const eqBlock = [
     formatSlotGear('Vũ Khí', details.weapon),
     formatSlotGear('Bảo Ngọc', details.gem),
@@ -683,7 +727,7 @@ export async function getExplorerHub(userId, opts = {}) {
     canClaim = now.getTime() >= new Date(exp.ends_at).getTime();
     activeBlock = [
       `${uiEm('ui_compass_dir')} **ĐANG KHÁM PHÁ:** **${mapDef?.name || exp.map_id}** *(${mapDef?.difficulty || ''} • Mốc ${exp.duration_hours} giờ)*`,
-      `• **Linh Thú Xuất Hành:** ${petEmoji(exp.pet_type)} **${exp.pet_name}** (${isStillMain ? `${uiEm('ui_warn')} Pet Chính đang khóa chiến đấu` : 'Pet Phụ • Đang khám phá'})`,
+      `• **Linh Thú Xuất Hành:** ${resolveExplorerPetIcon(expPetRow || exp)} **${exp.pet_name}** (${isStillMain ? `${uiEm('ui_warn')} Pet Chính đang khóa chiến đấu` : 'Pet Phụ • Đang khám phá'})`,
       progress.line,
     ].join('\n');
   }
@@ -695,7 +739,7 @@ export async function getExplorerHub(userId, opts = {}) {
       : 'exploring_locked';
 
   const injuredBlock = injuredPets.length > 0
-    ? `\n${uiEm('ui_heal_band')} **Linh Thú Độc Nhất Trọng Thương (${injuredPets.length}):** ${injuredPets.map((p) => `${petEmoji(p.pet_type)} **${p.pet_name}**`).join(', ')} — dùng ${em('explorer_revive_elixir')} **Cửu Chuyển Hoàn Hồn Lộ** *(đang có ×${foodCounts.explorer_revive_elixir || 0})* để hồi sinh!`
+    ? `\n${uiEm('ui_heal_band')} **Linh Thú Độc Nhất Trọng Thương (${injuredPets.length}):** ${injuredPets.map((p) => `${resolveExplorerPetIcon(p)} **${p.pet_name}**`).join(', ')} — dùng ${em('explorer_revive_elixir')} **Cửu Chuyển Hoàn Hồn Lộ** *(đang có ×${foodCounts.explorer_revive_elixir || 0})* để hồi sinh!`
     : '';
 
   const absCharmPct = Number((Number(getRuntimeConfig('explorer').absStoneCharmChance ?? 0.25) * 100).toFixed(2));
@@ -791,25 +835,24 @@ export async function getExplorerLoadoutEditor(userId, rawTab = 'pet') {
         slot: idx + 1,
         id: String(p.pet_id),
         label: `#${idx + 1} ${p.pet_name} (Lv.${p.level} • ${p.star}★ • ${p.is_active ? 'Chính' : 'Phụ'})`,
-        line: `• **#${idx + 1}** ${petEmoji(p.pet_type)} **${p.pet_name}** *(Lv.${p.level} • ${p.star}★ • ${petPower.toLocaleString('vi-VN')} Lực • ${p.is_active ? 'Pet Chính' : 'Pet Phụ'}${p.status !== 'ready' ? ` • ${uiEm('ui_warn')} ${p.status}` : ''})*`,
+        line: `• **#${idx + 1}** ${resolveExplorerPetIcon(p)} **${p.pet_name}** *(Lv.${p.level} • ${p.star}★ • ${petPower.toLocaleString('vi-VN')} Lực • ${p.is_active ? 'Pet Chính' : 'Pet Phụ'}${p.status !== 'ready' ? ` • ${uiEm('ui_warn')} ${p.status}` : ''})*`,
       };
     });
   } else if (['weapon', 'gem', 'soul'].includes(tab)) {
     const typeLabel = tab === 'weapon' ? 'VŨ KHÍ' : tab === 'gem' ? 'BẢO NGỌC' : 'CHIẾN HỒN';
     heading = `CHỌN ${typeLabel} CHO LOADOUT KHÁM PHÁ`;
+    const activePetType = details.chosenPet?.pet_type || null;
     const filtered = details.allEquip.filter((e) => EQUIPMENT_BY_ID[e.item_id]?.item_type === tab).slice(0, 15);
     items = filtered.map((e, idx) => {
-      const def = EQUIPMENT_BY_ID[e.item_id];
-      const isSig = Boolean(def?.is_signature || def?.rarity_key === 'cuu_cuc');
-      const protectTag = isSig
+      const view = resolveExplorerEquipView(e, activePetType);
+      const protectTag = view.isSig
         ? ' • Cứu Cực — Không Mất'
-        : (def?.is_unique ? ' • Độc Nhất — Không Mất' : '');
-      const sigStage = isSig ? normalizeSignatureStage(e.signature_stage ?? 1) : 0;
+        : (view.def?.is_unique ? ' • Độc Nhất — Không Mất' : '');
       return {
         slot: idx + 1,
         id: e.item_id,
-        label: `#${idx + 1} ${def?.item_name || e.item_id} (${e.enchant_grade})`,
-        line: `• **#${idx + 1}** ${itemEmoji(e.item_id, em('su_crossed_swords'), Boolean(e.is_evolved), sigStage)} ${gradeEmoji(e.enchant_grade)} **${def?.item_name || e.item_id}** *(${def?.rarity || ''}${protectTag})*`,
+        label: `#${idx + 1} ${view.displayName}${view.sigTag} (${e.enchant_grade})`,
+        line: `• **#${idx + 1}** ${view.icon} ${gradeEmoji(e.enchant_grade)} **${view.displayName}**${view.sigTag} *(${view.rarityLabel}${protectTag})*`,
       };
     });
   } else {
@@ -1067,7 +1110,7 @@ export async function selectExplorerPlanStep(userId, step, rawValue) {
       map_image_url: EXPLORER_MAP_CDN_URL || publicAssetUrl('assets/maps/explorer_world_map_v14.webp'),
       title: `${em('explorer_world_map_v14')} BƯỚC 2/3 — CHỌN ĐỊA DANH KHÁM PHÁ (MỐC ${validHrs} GIỜ)`,
       description: [
-        `• **Đội Hình:** ${details.chosenPet ? `${petEmoji(details.chosenPet.pet_type)} **${details.chosenPet.pet_name}**` : '*Chưa chọn*'} — **${details.power.toLocaleString('vi-VN')} Lực**`,
+        `• **Đội Hình:** ${details.chosenPet ? `${resolveExplorerPetIcon(details.chosenPet)} **${details.chosenPet.pet_name}**` : '*Chưa chọn*'} — **${details.power.toLocaleString('vi-VN')} Lực**`,
         `• Chọn 1 trong **12 Địa Danh** ở Dropdown bên dưới *(quà cơ bản ~${(validHrs * minLtHr).toLocaleString('vi-VN')}–${(validHrs * maxLtHr).toLocaleString('vi-VN')} LT × hệ số map + cơ hội rơi ${em('enchant_stone_absolute')} ${absBasePct}%)*:`,
         '',
         ...mapLines,
@@ -1487,7 +1530,7 @@ export async function startExpedition(userId, opts = {}) {
       : '';
 
     const startDesc = [
-      `• **Linh Thú:** ${petEmoji(pet.pet_type)} **${pet.pet_name}** (${details.power.toLocaleString('vi-VN')} Lực)`,
+      `• **Linh Thú:** ${resolveExplorerPetIcon(pet)} **${pet.pet_name}** (${details.power.toLocaleString('vi-VN')} Lực)`,
       `• **Địa Danh:** **#${mapDef.order} ${mapDef.name}** *(${mapDef.difficulty} • ${mapDef.recommended_power.toLocaleString('vi-VN')} Lực)*`,
       terrain.active ? `• **Thuận Hệ Địa Hình (${terrain.matchedElements.join('/')}):** **+6% Sống Sót • +10% Linh Thạch**` : '',
       `• **Thời Gian:** **${(effectiveSeconds / 3600).toFixed(2)} giờ** *(Mốc ${durationHours}h${foodId ? ` • Đã dùng ${em(foodId)}` : ''})*`,
@@ -2095,7 +2138,20 @@ export async function claimExpedition(userId, opts = {}) {
             || eqDef.is_exclusive_fuyumi,
           );
           if (isUniqueEq) {
-            returnedUniqueItems.push(eqDef.item_name);
+            let retDisplayName = eqDef.item_name;
+            try {
+              const { data: retEqRow } = await supabase
+                .from('user_pet_items')
+                .select('item_id, is_evolved, signature_stage, signature_refine')
+                .eq('user_id', cleanId)
+                .eq('item_id', eqId)
+                .maybeSingle();
+              if (retEqRow) {
+                const view = resolveExplorerEquipView(retEqRow, exp.pet_type);
+                retDisplayName = view.displayName;
+              }
+            } catch { /* fallback to base item_name */ }
+            returnedUniqueItems.push(retDisplayName);
             continue;
           }
 
@@ -2264,7 +2320,7 @@ export async function reviveInjuredUniquePet(userId) {
     const { invalidateInventoryCache } = await import('./inventoryService.js');
     await invalidateInventoryCache(cleanId);
 
-    const okMsg = `${em('explorer_revive_elixir')} **HỒI SINH THÀNH CÔNG!** Linh Thú Độc Nhất ${petEmoji(targetPet.pet_type)} **${targetPet.pet_name}** đã bình phục hoàn toàn và sẵn sàng xuất trận!`;
+    const okMsg = `${em('explorer_revive_elixir')} **HỒI SINH THÀNH CÔNG!** Linh Thú Độc Nhất ${resolveExplorerPetIcon(targetPet)} **${targetPet.pet_name}** đã bình phục hoàn toàn và sẵn sàng xuất trận!`;
     return {
       success: true,
       revived_pet_id: targetPet.pet_id,

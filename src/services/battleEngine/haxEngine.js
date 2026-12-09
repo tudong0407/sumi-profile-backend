@@ -270,11 +270,11 @@ export function computeEffectiveDefPiercePct(actor, opts = {}) {
 
     const petCap = getV13EntryPierceCap({ id: actor.petType, _slot: 'pet' }, actor, 'def');
     if (hasPet(actor, 'thai_duong_kim_o')) {
-      const v = Math.min(petCap, 0.65);
+      const v = Math.min(petCap, 0.45);
       factors.push(v);
       if (notes) notes.push(`Xuyên ${Math.round(v * 100)}% DEF`);
     } else if (hasPet(actor, 'hoa_diem_ho')) {
-      const v = Math.min(petCap, 0.50);
+      const v = Math.min(petCap, 0.45);
       factors.push(v);
       if (notes) notes.push(`Thiêu Hồn Xuyên ${Math.round(v * 100)}% DEF`);
     } else if (hasPet(actor, 'bach_kim_ho_tu')) {
@@ -285,7 +285,7 @@ export function computeEffectiveDefPiercePct(actor, opts = {}) {
 
     const wCap = getV13EntryPierceCap({ id: actor?.equipment?.weapon?.item_id || '', _slot: 'weapon' }, actor, 'def');
     if (hasItem(actor, 'weapon_mythic_4')) {
-      const v = Math.min(wCap, 0.55);
+      const v = Math.min(wCap, 0.45);
       factors.push(v);
       if (notes) notes.push(`Phần Thiên Xuyên ${Math.round(v * 100)}% DEF`);
     } else if (hasItem(actor, 'weapon_epic_4')) {
@@ -326,7 +326,8 @@ export function computeEffectiveDefPiercePct(actor, opts = {}) {
 
   const domDefPierce = Number(actorDomOwn.defPiercePct || 0);
   if (domDefPierce > 0) {
-    factors.push(Math.min(DEF_PIERCE_TIER_CAPS.standard, domDefPierce));
+    const domDefCap = actor?.domainRuntime?.own?.isExclusiveFuyumi ? 0.60 : DEF_PIERCE_TIER_CAPS.standard;
+    factors.push(Math.min(domDefCap, domDefPierce));
   }
 
   const forcedDp = Math.max(0, Number(forcedDefPiercePct || 0));
@@ -400,7 +401,8 @@ export function computeEffectiveShieldPiercePct(actor, target = null, opts = {})
   }
 
   if (Number(actorDomOwn.shieldPiercePct || 0) > 0) {
-    factors.push(Math.min(SHIELD_PIERCE_TIER_CAPS.standard, Number(actorDomOwn.shieldPiercePct)));
+    const domShieldCap = actor?.domainRuntime?.own?.isExclusiveFuyumi ? 0.60 : SHIELD_PIERCE_TIER_CAPS.standard;
+    factors.push(Math.min(domShieldCap, Number(actorDomOwn.shieldPiercePct)));
   }
   if (Number(forcedShieldPiercePct || 0) > 0) {
     factors.push(Math.min(SHIELD_PIERCE_TIER_CAPS.combined, Number(forcedShieldPiercePct)));

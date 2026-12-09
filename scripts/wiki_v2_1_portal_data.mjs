@@ -298,18 +298,19 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
         summary: 'Hệ thống tiến hóa 3 bậc (Bản Gốc -> Chân Thần -> Hồn Nguyên) cùng lò Dung Luyện Độc Nhất toàn server trong giao diện 5 tab tiếng Việt.',
         image_url: safeR2('assets/items/hon_mong_tien_hoa_tinh.webp') || safeR2('assets/pets/hong_mong_cuu_vy_tien_hon_nguyen.webp'),
         steps: [
-          { label: 'Tab 1 — Tiến Hóa Pet (Chân Thần)', detail: 'Linh Thú Độc Nhất đạt Lv.40 & 8 Sao dùng 2 Hồng Mông Tiến Hóa Tinh + phí LT (1.000 LT 60% đến 9.000 LT 100%; xịt chỉ mất LT).' },
-          { label: 'Tab 2 — Vũ Khí Chân Thần', detail: '30 Vũ Khí Độc Nhất/Chân Thần (Ấn B+ + 2 Chân Thần Binh Tinh + 1 Vũ Khí Thần Thoại thường + 6.000 LT). Mảnh Chân Thần Binh Tinh rớt tại /dungeon Tầng 8–12, /tournament Ải 19–30, Tháp Đơn F510+, Tam Thú F100+ và /shop_dacbiet (14 TT) — 0% tại /explorer.' },
-          { label: 'Tab 3 — Đột Phá Hồn Nguyên', detail: '30 Thú Nhân & Cửu Vĩ Hồng Hồ đạt Chân Thần Lv.100 (10 Sao, Thiện Cảm Bậc 9) dùng 1 Hồn Nguyên Đạo Tinh + 5 Hồng Mông Tinh + 15.000 LT (70% thành công, xịt chỉ mất LT).' },
+          { label: 'Tab 1 — Tiến Hóa Pet (Chân Thần)', detail: '100 Linh Thú Độc Nhất đạt Lv.40 & 8 Sao dùng 2 Hồng Mông Tiến Hóa Tinh + phí LT (1.000 LT 60% đến 9.000 LT 100%; xịt chỉ mất LT).' },
+          { label: 'Tab 2 — Pháp Bảo Chân Thần (60 Món)', detail: '60 Vũ Khí & Bảo Ngọc Độc Nhất/Chân Thần (Ấn B+ + 2 Chân Thần Binh Tinh + 1 Pháp Bảo Thần Thoại thường + 6.000 LT). Mảnh Chân Thần Binh Tinh rớt tại /dungeon Tầng 8–12, /tournament Ải 19–30, Tháp Đơn F510+, Tam Thú F100+ và /shop_dacbiet (14 TT) — 0% tại /explorer.' },
+          { label: 'Tab 3 — Đột Phá Hồn Nguyên (41 Thực Thể)', detail: '41 Linh Thú Hồn Nguyên (30 Thú Nhân, 10 Elf Nữ Độc Nhất & Cửu Vĩ Hồng Hồ) đạt Chân Thần Lv.100 (10 Sao, Thiện Cảm Bậc 9) dùng 1 Hồn Nguyên Đạo Tinh + 5 Hồng Mông Tinh + 15.000 LT (70% thành công, xịt chỉ mất LT).' },
           { label: 'Tab 4 — Xưởng Rèn Đá', detail: 'Ghép 3 Mảnh Tinh Hoa Hỗn Độn + 1 Đồ Thần Thoại thường + 2.500 LT = 1 Hồng Mông Tiến Hóa Tinh, hoặc ghép 3 Mảnh Chân Thần Binh Tinh + 1 Vũ Khí Thần Thoại thường + 3.000 LT.' },
           { label: 'Tab 5 — Dung Luyện Độc Nhất', detail: 'Hiến 20 phôi Gacha sạch (Thần Thoại thường) + 25.000 LT chọn Cửa Linh Thú hoặc Cửa Vạn Bảo luyện 1 món Độc Nhất chưa có chủ; hồi chiêu 7 ngày, xóa ngay bằng Thẻ Tẩy Trần Dung Luyện (30.000 LT tại /shop).' },
+          { label: 'Pháp Tướng & Thái Sơ (/phaptuong)', detail: 'Tích lũy Linh Nguyên từ Ví Bé /quanli để thức tỉnh 1 trong 3 nhánh Pháp Tướng theo Hệ (100% -> 200%, 30 nhánh) và Thăng Hoa Thái Sơ hợp nhất cả 3/3 nhánh (300% -> 400% MAX, 10 Thái Sơ).' },
         ],
       },
       {
         id: 'pets',
         title: 'Linh Thú, Thiện Cảm & Ví Tiêu Vặt (/pet)',
         badge: 'Linh Thú',
-        summary: '231 Linh Thú chia thành 5 hệ Ngũ Hành + Tứ Đại Dị Tố, hệ thống Thiện Cảm, Khẩu Vị 12 Quán và Ví Tiêu Vặt Pet.',
+        summary: '241 Linh Thú chia thành 5 hệ Ngũ Hành + Tứ Đại Dị Tố (gồm 100 Chân Thần & 41 Hồn Nguyên), hệ thống Thiện Cảm, Khẩu Vị 12 Quán và Ví Tiêu Vặt Pet.',
         image_url: safeR2('assets/pets/hong_mong_cuu_vy_tien.webp'),
         steps: [
           { label: 'Nâng Cấp Linh Thú', detail: 'Dùng Linh Quả (/farm) hoặc Đan Dược (/luyendan) để tăng Level (tối đa Lv.100) và Tinh Thạch Nâng Sao tại /upgrade để đột phá Sao (1–10 Sao).' },
@@ -318,10 +319,11 @@ export function buildPortalDatasets(resolveR2, r2Manifest = {}) {
       },
       {
         id: 'equipment',
-        title: 'Pháp Bảo, Cường Hóa D -> S & Bộ Set (/equip, /enchant)',
+        title: 'Pháp Bảo, Đài Quay Trấn Cứu Cực & Cường Hóa D -> S (/quaytran, /equip, /enchant)',
         badge: 'Pháp Bảo',
-        summary: '304 Pháp Bảo gồm Vũ Khí, Bảo Ngọc, Chiến Hồn; cường hóa bậc D -> S cho cả Linh Thú & Pháp Bảo và kích hoạt Bộ Set 2 tầng.',
+        summary: '457 Pháp Bảo (334 Pháp Bảo chuẩn + 123 Chuyên Vũ Cứu Cực 3 Dạng R1–R5), 60 Pháp Bảo Chân Thần, cường hóa D -> S và Bộ Set 2–3 tầng.',
         steps: [
+          { label: 'Đài Quay Trấn Cứu Cực (/quaytran — 123 Chuyên Vũ)', detail: 'Dùng Vé Cầu Trấn chọn Pet Tâm Nguyện để quay bộ 3 Trấn Bảo Cứu Cực (Vũ Khí / Bảo Ngọc / Chiến Hồn), nâng cấp Dạng 1 -> Dạng 2 (Tuyệt Kỹ) -> Dạng 3 (Thần Kỹ Sáng Thế) và Tinh Luyện R1–R5; bảo toàn 100% khi đi /explorer.' },
           { label: '3 Ô Trang Bị & Nhãn Bộ 1/2/3', detail: 'Mỗi Linh Thú mang tối đa 1 Vũ Khí, 1 Bảo Ngọc và 1 Chiến Hồn; lắp nhanh qua /equip hoặc /inv với nhãn (Đang trang bị: Bộ X) đồng bộ xuyên suốt /inv, /phapbao, /linhthu, /linhvuc & /equip.' },
           { label: 'Cường Hóa Bậc D -> S (/enchant)', detail: 'Áp dụng bậc cường hóa D -> C -> B -> A -> S cho cả Linh Thú và Pháp Bảo (Vũ Khí / Bảo Ngọc / Chiến Hồn).' },
           { label: 'Phân Rã & Tự Động Bán', detail: 'Dùng /dismantle thu hồi Linh Thạch từ đồ dư và /autosell để tự động lọc rác khi quay số.' },

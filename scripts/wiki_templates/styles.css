@@ -3792,6 +3792,76 @@ details.faq-card[open].is-anchor-flash,
   }
 }
 
+/* Ver 2.5 — Signature Relic R1-R5 Refinement & Pháp Tướng Linh Nguyên Strip */
+.sig-refine-bar {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.sig-refine-btn {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 7px 6px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease, color 0.16s ease;
+}
+.sig-refine-btn:hover {
+  border-color: rgba(251, 191, 36, 0.65);
+  color: #fef3c7;
+}
+.sig-refine-btn.active {
+  background: linear-gradient(135deg, rgba(180, 83, 9, 0.55), rgba(159, 18, 57, 0.52));
+  border-color: rgba(253, 224, 71, 0.85);
+  color: #fef9c3;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.pt-ln-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(152px, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.pt-ln-chip {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+.pt-ln-chip img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+.pt-ln-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+.pt-ln-info strong {
+  font-size: 12px;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pt-ln-info span {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   .portal-card.is-anchor-flash,

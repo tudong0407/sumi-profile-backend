@@ -72,12 +72,12 @@ const KEMO_SPECS = [
     stat_mult: { atk: 1.38, def: 1.34, spd: 1.37, hp: 1.35 },
     hn_mult: { atk: 1.48, def: 1.42, spd: 1.46 },
     hax_skill: 'Tuyết Nhận Đoạt Mệnh',
-    hax_description: 'Xuyên 42% DEF, tăng +28% ST Bạo Kích & bạo kích xuyên 55% Khiên.',
+    hax_description: 'Xuyên 42% DEF, tăng +28% ST Bạo Kích & bạo kích xuyên 46% Khiên (Chân Thần 52%).',
     hax: {
       label: 'Tuyết Nhận Đoạt Mệnh',
       defPiercePct: 0.42,
       critDmgBonusPct: 0.28,
-      critShieldPiercePct: 0.55,
+      critShieldPiercePct: 0.52,
     },
     ult: {
       id: 'ult_han_kim_tuyet_bao_co',
@@ -1095,7 +1095,7 @@ const BEAST_UNIQUE_SPECS = [
     stats: [586, 498, 550, 3540, 18], // raw 3854, +50 = 3904
     stat_mult: { atk: 1.33, def: 1.28, spd: 1.34, hp: 1.30 },
     hax_skill: 'Dạ Nguyệt Ảnh Trảo',
-    hax_description: 'Đòn bạo kích xuyên 50% Khiên & 45% DEF, cộng thêm +12% Bạo Kích thẳng.',
+    hax_description: 'Đòn bạo kích xuyên 46% Khiên (Chân Thần 50%) & 45% DEF, cộng thêm +12% Bạo Kích thẳng.',
     hax: { label: 'Dạ Nguyệt Ảnh Trảo', critShieldPiercePct: 0.50, critDefPiercePct: 0.45, flatCritPct: 0.12 },
     ult: {
       id: 'ult_da_nguyet_huyen_bao_de',
@@ -1737,8 +1737,8 @@ const MYTHIC_WEAPON_DATA = [
     id: 'weapon_mythic_73', name: 'Tinh Hà Phá Giới Thái Đao', el: 'Hư Không', role: 'pure_crit',
     atk: 710, def: 92, spd: 302, crit: 19,
     hax_skill: 'Phá Giới Nhất Đao',
-    hax_description: 'Xuyên 36% DEF & bạo kích xuyên 42% Khiên.',
-    hax: { defPiercePct: 0.36, critShieldPiercePct: 0.42 },
+    hax_description: 'Xuyên 36% DEF & bạo kích xuyên 40% Khiên.',
+    hax: { defPiercePct: 0.36, critShieldPiercePct: 0.40 },
   },
   {
     id: 'weapon_mythic_74', name: 'Lưu Ly Hoán Ảnh Kính', el: 'Hư Không', role: 'evasion_spd',
@@ -2006,15 +2006,15 @@ const OLD_WEAPON_EVOS = {
     evolved_name: '« Chân Thần • Khai Thiên Phá Vạn Pháp Kiếm »',
     stat_mult: { atk: 1.28, def: 1.28, spd: 1.22 },
     hax_skill: 'Khai Thiên Vạn Pháp Quy Nhất',
-    hax_description: 'Xuyên 78% Khiên, 64% DEF & bỏ qua 22% hiệu lực giảm ST địch.',
-    evoHax: { shieldPiercePct: 0.78, defPiercePct: 0.64, ignoreEnemyDmgRedPct: 0.22 },
+    hax_description: 'Xuyên 52% Khiên, 58% DEF, +24% ST Bạo Kích & bỏ qua 24% hiệu lực giảm ST địch.',
+    evoHax: { shieldPiercePct: 0.52, defPiercePct: 0.58, critDmgBonusPct: 0.24, ignoreEnemyDmgRedPct: 0.24 },
   },
   weapon_unique_2: {
     evolved_name: '« Chân Thần • Cửu Diệu Phần Thế Thần Thương »',
     stat_mult: { atk: 1.29, def: 1.26, spd: 1.23 },
     hax_skill: 'Cửu Nhật Phần Thế Thần Diệm',
-    hax_description: 'Xuyên 66% DEF & thiêu đốt 12.5% MaxHP/hiệp xuyên Khiên.',
-    evoHax: { defPiercePct: 0.66, burnOnHitPct: 0.125, antiShieldDmgBonusPct: 0.30 },
+    hax_description: 'Xuyên 58% DEF, +30% ST lên Khiên & thiêu đốt 12.5% MaxHP/hiệp xuyên Khiên.',
+    evoHax: { defPiercePct: 0.58, burnOnHitPct: 0.125, antiShieldDmgBonusPct: 0.30 },
   },
   weapon_unique_3: {
     evolved_name: '« Chân Thần • Thái Thủy Tuyệt Đống Thần Kích »',
@@ -2041,8 +2041,8 @@ const OLD_WEAPON_EVOS = {
     evolved_name: '« Chân Thần • Trấn Nhạc Thần Hoàng Đại Phủ »',
     stat_mult: { atk: 1.29, def: 1.34, spd: 1.18 },
     hax_skill: 'Hoàng Thiên Trấn Sát Đại Phủ',
-    hax_description: 'Xuyên 68% DEF & tăng 2.5x sát thương đánh vào Khiên.',
-    evoHax: { defPiercePct: 0.68, shieldDamageMult: 2.5 },
+    hax_description: 'Xuyên 58% DEF & tăng 2.5x sát thương đánh vào Khiên.',
+    evoHax: { defPiercePct: 0.58, shieldDamageMult: 2.5 },
   },
   weapon_unique_7: {
     evolved_name: '« Chân Thần • Vạn Quang Thái Dương Thánh Kiếm »',
@@ -2062,29 +2062,29 @@ const OLD_WEAPON_EVOS = {
     evolved_name: '« Chân Thần • Thời Không Vạn Tượng Thần Nhận »',
     stat_mult: { atk: 1.28, def: 1.28, spd: 1.24 },
     hax_skill: 'Thời Không Vạn Tượng Trảm',
-    hax_description: 'Xuyên 64% DEF & 42% tung đòn phụ 65% ATK xuyên 100% DEF.',
-    evoHax: { defPiercePct: 0.64, extraStrike: { chance: 0.42, atkRatio: 0.65, defPierce: 1, label: 'Thời Không Vạn Tượng Trảm' } },
+    hax_description: 'Xuyên 58% DEF & 42% tung đòn phụ 65% ATK xuyên 100% DEF.',
+    evoHax: { defPiercePct: 0.58, extraStrike: { chance: 0.42, atkRatio: 0.65, defPierce: 1, label: 'Thời Không Vạn Tượng Trảm' } },
   },
   weapon_unique_10: {
     evolved_name: '« Chân Thần • Hồng Mông Đế Tôn Kiếm »',
     stat_mult: { atk: 1.28, def: 1.30, spd: 1.22 },
     hax_skill: 'Hồng Mông Khai Vực Đế Kiếm',
-    hax_description: 'Xuyên 78% Khiên, +20% ST Bạo Kích, +20% Buff Vực & +10% Debuff Vực.',
-    evoHax: { shieldPiercePct: 0.78, critDmgBonusPct: 0.20 },
+    hax_description: 'Xuyên 52% Khiên, +24% ST Bạo Kích, +20% Buff Vực & +10% Debuff Vực.',
+    evoHax: { shieldPiercePct: 0.52, critDmgBonusPct: 0.24 },
   },
   weapon_unique_11: {
     evolved_name: '« Chân Thần • Thái Sơ Hỗn Độn Chiến Kích »',
     stat_mult: { atk: 1.28, def: 1.29, spd: 1.22 },
     hax_skill: 'Thái Sơ Hỗn Độn Phá Thuẫn',
-    hax_description: 'Xuyên 78% Khiên, 64% DEF & +18% ST Bạo Kích chuẩn.',
-    evoHax: { shieldPiercePct: 0.78, defPiercePct: 0.64, critBonusTrueAtkPct: 0.18 },
+    hax_description: 'Xuyên 52% Khiên, 58% DEF & +22% ST Bạo Kích chuẩn.',
+    evoHax: { shieldPiercePct: 0.52, defPiercePct: 0.58, critBonusTrueAtkPct: 0.22 },
   },
   weapon_unique_12: {
     evolved_name: '« Chân Thần • Phần Nhật Chu Tước Thần Kiếm »',
     stat_mult: { atk: 1.29, def: 1.27, spd: 1.22 },
     hax_skill: 'Chu Tước Phần Thần Đế Diệm',
-    hax_description: 'Xuyên 66% DEF & thiêu đốt 12% MaxHP/hiệp xuyên Khiên.',
-    evoHax: { defPiercePct: 0.66, burnOnHitPct: 0.12, antiShieldDmgBonusPct: 0.30 },
+    hax_description: 'Xuyên 58% DEF, +30% ST lên Khiên & thiêu đốt 12% MaxHP/hiệp xuyên Khiên.',
+    evoHax: { defPiercePct: 0.58, burnOnHitPct: 0.12, antiShieldDmgBonusPct: 0.30 },
   },
   weapon_unique_13: {
     evolved_name: '« Chân Thần • Vạn Kiếp Bạch Đế Long Thương »',
@@ -2105,16 +2105,16 @@ const OLD_WEAPON_EVOS = {
     evolved_name: '« Chân Thần • Tinh Không Đoạn Giới Thần Cung »',
     stat_mult: { atk: 1.28, def: 1.29, spd: 1.22 },
     hax_skill: 'Tinh Không Phá Vạn Thuẫn',
-    hax_description: 'Xuyên 78% Khiên, 64% DEF & +18% ST Bạo Kích chuẩn.',
-    evoHax: { shieldPiercePct: 0.78, defPiercePct: 0.64, critBonusTrueAtkPct: 0.18 },
+    hax_description: 'Xuyên 52% Khiên, 58% DEF & +22% ST Bạo Kích chuẩn.',
+    evoHax: { shieldPiercePct: 0.52, defPiercePct: 0.58, critBonusTrueAtkPct: 0.22 },
   },
   weapon_unique_16: {
     // Đã chuẩn hóa theo tên Lôi: « Cửu Tiêu Lôi Đình Thần Đao »
     evolved_name: '« Chân Thần • Cửu Tiêu Lôi Đình Thần Đao »',
     stat_mult: { atk: 1.29, def: 1.27, spd: 1.22 },
     hax_skill: 'Cửu Tiêu Lôi Đình Trảm',
-    hax_description: 'Xuyên 66% DEF & thiêu đốt 12% MaxHP/hiệp xuyên Khiên.',
-    evoHax: { defPiercePct: 0.66, burnOnHitPct: 0.12, antiShieldDmgBonusPct: 0.30 },
+    hax_description: 'Xuyên 58% DEF, +30% ST lên Khiên & thiêu đốt 12% MaxHP/hiệp xuyên Khiên.',
+    evoHax: { defPiercePct: 0.58, burnOnHitPct: 0.12, antiShieldDmgBonusPct: 0.30 },
   },
   weapon_unique_17: {
     evolved_name: '« Chân Thần • Vĩnh Dạ Huyết Nguyệt Ma Liêm »',
@@ -2508,6 +2508,105 @@ export const V20_DIVINE_REALMS = V20_REALM_DEFS.map((r) => ({
   drop_rate: 0.6,
 }));
 
+function fmtUltPct(ratio) {
+  const pct = Math.round(Number(ratio || 0) * 10000) / 100;
+  return `${Number(pct.toFixed(2))}%`;
+}
+
+/**
+ * Chuẩn hóa nhãn điều kiện kích hoạt Ultimate sang tiếng Việt đầy đủ cho toàn bộ 26 trigger.kind
+ * (không bao giờ rơi về camelCase tiếng Anh như "shieldsOrDmgTaken").
+ */
+export function formatUltimateTriggerVi(trigger) {
+  if (!trigger || typeof trigger !== 'object') return '';
+  const t = trigger;
+  const k = String(t.kind || '').trim();
+  const pct = (v) => fmtUltPct(v);
+  switch (k) {
+    case 'dmgDealtAndTaken':
+      return `Tích đủ ${pct(t.pctMaxHp)} MaxHP tổng ST gây & nhận`;
+    case 'dmgDealt':
+      return `Gây đủ ${pct(t.pctMaxHp)} MaxHP sát thương`;
+    case 'dmgTaken':
+      return `Chịu đủ ${pct(t.pctMaxHp)} MaxHP sát thương`;
+    case 'burnStacksOrRevive':
+      return `Gây ${t.stacks || 3} tầng Thiêu Đốt hoặc ngay sau khi Hồi Sinh`;
+    case 'burnStacksOrDmg':
+      return `Đủ ${t.stacks || 3} tầng Thiêu Đốt hoặc gây ${pct(t.pctMaxHp)} MaxHP ST`;
+    case 'poisonStacksOrShieldAbsorb':
+      return `Gây ${t.stacks || 3} tầng Độc hoặc Khiên chặn ${pct(t.shieldAbsorbPct)} MaxHP`;
+    case 'critsOrDmgDealt':
+      return `Đủ ${t.crits || 2} Bạo Kích hoặc gây ${pct(t.pctMaxHp)} MaxHP ST`;
+    case 'critsOrDefShred':
+      return `Đủ ${t.crits || 2} Bạo Kích hoặc bào mòn ${pct(t.defShredPct)} DEF địch`;
+    case 'turnsOrDodges':
+      return `Sinh tồn ${t.turns || 3} hiệp hoặc Né ${t.dodges || 2} đòn`;
+    case 'dodgesOrHitsTaken':
+      return `Né ${t.dodges || 2} đòn hoặc chịu ${t.hitsTaken || t.hits || 2} đòn`;
+    case 'healsOrCleanses':
+      return t.pctMaxHp
+        ? `Đủ ${t.count || 3} lần Hồi/Thanh tẩy hoặc hồi ${pct(t.pctMaxHp)} MaxHP`
+        : `Tích ${t.count || 3} lần Hồi HP hoặc Thanh tẩy`;
+    case 'healsOrShields':
+      return `Tích ${t.count || 3} lần Hồi HP hoặc tạo Khiên`;
+    case 'healsOrDodges':
+      return `Tích ${t.count || 3} lần Hồi HP hoặc Né tránh`;
+    case 'shieldsOrCleanses':
+      return `Tạo Khiên ${t.shields || 3} lần hoặc Thanh tẩy ${t.cleanses || 2} lần`;
+    case 'shieldsOrDmgTaken':
+      return `Tạo Khiên ${t.shields || 3} lần hoặc chịu ${pct(t.pctMaxHp)} MaxHP ST`;
+    case 'shieldTurnsOrHeal':
+      return `Duy trì Khiên ${t.turns || 3} hiệp hoặc hồi ${pct(t.healPctMaxHp)} MaxHP`;
+    case 'shieldTurnsOrDmg':
+      return `Duy trì Khiên ${t.turns || 3} hiệp hoặc gây ${pct(t.pctMaxHp)} MaxHP ST`;
+    case 'shieldBreakOrDmg':
+      return `Phá vỡ Khiên địch hoặc gây ${pct(t.pctMaxHp)} MaxHP ST`;
+    case 'dmgTakenOrOwnShieldBreak':
+      return `Chịu ${pct(t.pctMaxHp)} MaxHP ST hoặc Khiên bản thân bị vỡ`;
+    case 'dmgOrLowEnemyHp':
+      return `Gây ${pct(t.pctMaxHp)} MaxHP ST hoặc HP địch dưới ${pct(t.enemyHpLt ?? t.enemyHpBelow ?? 0.45)}`;
+    case 'debuffsOrLowEnemyHp':
+      return `Gây ${t.count || 3} Debuff hoặc HP địch dưới ${pct(t.enemyHpLt ?? t.enemyHpBelow ?? 0.45)}`;
+    case 'debuffsOrDmgTaken':
+      return `Đủ ${t.count || 3} Debuff hoặc chịu ${pct(t.pctMaxHp)} MaxHP ST`;
+    case 'debuffsOrHealPct':
+      return `Đủ ${t.count || 3} Debuff hoặc hồi ${pct(t.pctMaxHp)} MaxHP`;
+    case 'firstStrikesOrStuns':
+      return `Đạt ${t.count || 3} lượt Đánh Trước hoặc gây Choáng`;
+    case 'hitsOrCounters':
+      return `Đánh trúng ${t.hits || 3} đòn hoặc Phản kích ${t.counters || 2} lần`;
+    case 'countersOrDmg':
+      return `Phản/Né ${t.counters || 2} lần hoặc tổng ST ${pct(t.pctMaxHp)} MaxHP`;
+    case 'hitsOnBuffedOrShielded':
+      return `Đánh trúng mục tiêu có Buff/Khiên ${t.count || 3} lần`;
+    case 'turns':
+      return `Mỗi ${t.turns || 3} hiệp`;
+    case 'lowHp':
+      return `HP bản thân dưới ${pct(t.pctMaxHp || 0.4)}`;
+    case 'onDeathOrLowHp':
+      return 'Khi sinh tử hoặc HP xuống thấp';
+    default:
+      return String(t.label || k || '');
+  }
+}
+
+function escapeRegExpStr(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function replacePctPairsSinglePass(text, pairs) {
+  if (!text || !pairs.length) return text;
+  const dedup = new Map();
+  for (const [oldStr, newStr] of pairs) {
+    if (!oldStr || oldStr === newStr || dedup.has(oldStr)) continue;
+    dedup.set(oldStr, newStr);
+  }
+  if (dedup.size === 0) return text;
+  const keys = [...dedup.keys()].sort((a, b) => b.length - a.length);
+  const pattern = new RegExp(`(?<![\\d.])(${keys.map(escapeRegExpStr).join('|')})(?!\\d)`, 'g');
+  return text.replace(pattern, (m) => dedup.get(m) ?? m);
+}
+
 // =========================================================================
 // 6. 31 TIẾN HÓA HỒN NGUYÊN (30 Kemo + 1 Fuyumi) + upgradeHonNguyenUltimateDef()
 // =========================================================================
@@ -2521,7 +2620,8 @@ export function upgradeHonNguyenUltimateDef(ultDef) {
   const rawCd = Number(ultDef.cooldownTurns || 4);
   const nextCd = Math.max(3, rawCd >= 6 ? rawCd - 2 : rawCd - 1);
 
-  const srcTr = ultDef.trigger && typeof ultDef.trigger === 'object' ? { ...ultDef.trigger } : {};
+  const origTr = ultDef.trigger && typeof ultDef.trigger === 'object' ? ultDef.trigger : {};
+  const srcTr = { ...origTr };
   for (const k of ['pctMaxHp', 'healPctMaxHp', 'shieldAbsorbPct', 'defShredPct']) {
     if (typeof srcTr[k] === 'number' && srcTr[k] > 0) {
       srcTr[k] = Math.max(0.15, round2(srcTr[k] * 0.72));
@@ -2538,8 +2638,12 @@ export function upgradeHonNguyenUltimateDef(ultDef) {
       srcTr[k] = Math.min(0.65, round2(srcTr[k] + 0.10));
     }
   }
+  if (srcTr.kind) {
+    srcTr.label = formatUltimateTriggerVi(srcTr);
+  }
 
-  const srcEf = ultDef.effect && typeof ultDef.effect === 'object' ? { ...ultDef.effect } : {};
+  const origEf = ultDef.effect && typeof ultDef.effect === 'object' ? ultDef.effect : {};
+  const srcEf = { ...origEf };
   const UNCAPS_SCALE = [
     'trueMaxHpDmgPct', 'atkDmgPct', 'drainEnemyCurrHpPct', 'healMaxHpPct',
     'restoreMissingHpPct', 'shieldMaxHpPct', 'lifestealUltPct',
@@ -2557,7 +2661,9 @@ export function upgradeHonNguyenUltimateDef(ultDef) {
   if (typeof srcEf.burnPct === 'number' && srcEf.burnPct > 0) srcEf.burnPct = Math.min(0.25, round4(srcEf.burnPct * 1.10));
   if (typeof srcEf.poisonPct === 'number' && srcEf.poisonPct > 0) srcEf.poisonPct = Math.min(0.25, round4(srcEf.poisonPct * 1.10));
   if (typeof srcEf.bleedPct === 'number' && srcEf.bleedPct > 0) srcEf.bleedPct = Math.min(0.25, round4(srcEf.bleedPct * 1.10));
-  if (typeof srcEf.healReductionPct === 'number' && srcEf.healReductionPct > 0) srcEf.healReductionPct = Math.min(0.90, round4(srcEf.healReductionPct * 1.10));
+  if (typeof srcEf.healReductionPct === 'number' && srcEf.healReductionPct > 0) {
+    srcEf.healReductionPct = Math.max(origEf.healReductionPct, Math.min(0.90, round4(srcEf.healReductionPct * 1.10)));
+  }
   if (typeof srcEf.spdStealPct === 'number' && srcEf.spdStealPct > 0) srcEf.spdStealPct = Math.min(0.50, round4(srcEf.spdStealPct * 1.10));
   if (typeof srcEf.stealAtkDefPct === 'number' && srcEf.stealAtkDefPct > 0) srcEf.stealAtkDefPct = Math.min(0.50, round4(srcEf.stealAtkDefPct * 1.10));
   if (typeof srcEf.stunChance === 'number' && srcEf.stunChance > 0) srcEf.stunChance = Math.min(1, round4(srcEf.stunChance * 1.10));
@@ -2575,11 +2681,74 @@ export function upgradeHonNguyenUltimateDef(ultDef) {
     srcEf.sustainedAura = aura;
   }
 
-  const rawDesc = String(ultDef.desc || '');
-  const hasCd = /\bCD\s*\d+\b/i.test(rawDesc);
+  // Đồng bộ toàn bộ con số đã cường hóa vào mô tả hiển thị (Wiki /info /profile /tienhoa)
+  const effectPctPairs = [];
+  const collectEffectPair = (oldVal, newVal) => {
+    if (typeof oldVal === 'number' && typeof newVal === 'number' && Math.abs(newVal - oldVal) > 1e-9) {
+      effectPctPairs.push([fmtUltPct(oldVal), fmtUltPct(newVal)]);
+    }
+  };
+  for (const k of [
+    ...UNCAPS_SCALE.filter((x) => x !== 'stolenAmpMult'),
+    'defDebuffPct', 'atkDebuffPct', 'enemyDmgDebuffPct', 'dmgRedPct',
+    'burnPct', 'poisonPct', 'bleedPct', 'healReductionPct',
+    'spdStealPct', 'stealAtkDefPct', 'stunChance', 'dodgeBuffPct', 'trueDmgResistBuffPct',
+  ]) {
+    collectEffectPair(origEf[k], srcEf[k]);
+  }
+  if (origEf.sustainedAura && srcEf.sustainedAura) {
+    for (const k of ['siphonDotPct', 'shockDotPct', 'judgmentDotPct', 'mistDotPct', 'shieldErodePct', 'spdSlowPct', 'defShieldPerTurnMult', 'healPerTurnPct']) {
+      collectEffectPair(origEf.sustainedAura[k], srcEf.sustainedAura[k]);
+    }
+  }
+
+  const upgradeEffectClause = (clause) => {
+    let out = clause;
+    if (typeof origEf.stolenAmpMult === 'number' && typeof srcEf.stolenAmpMult === 'number' && srcEf.stolenAmpMult !== origEf.stolenAmpMult) {
+      const oldAmp = fmtUltPct(origEf.stolenAmpMult - 1);
+      const newAmp = fmtUltPct(srcEf.stolenAmpMult - 1);
+      out = out.replace(new RegExp(`(\\+)${escapeRegExpStr(oldAmp)}(\\s*uy lực)`, 'gi'), `$1${newAmp}$2`);
+    }
+    return replacePctPairsSinglePass(out, effectPctPairs);
+  };
+
+  const upgradeTriggerClause = (clause) => {
+    let out = clause;
+    const trPctPairs = [];
+    for (const k of ['pctMaxHp', 'healPctMaxHp', 'shieldAbsorbPct', 'defShredPct', 'enemyHpLt', 'enemyHpBelow']) {
+      if (typeof origTr[k] === 'number' && typeof srcTr[k] === 'number' && Math.abs(srcTr[k] - origTr[k]) > 1e-9) {
+        trPctPairs.push([fmtUltPct(origTr[k]), fmtUltPct(srcTr[k])]);
+      }
+    }
+    out = replacePctPairsSinglePass(out, trPctPairs);
+    const intPairs = [];
+    for (const k of ['crits', 'stacks', 'count', 'turns', 'dodges', 'shields', 'cleanses', 'hits', 'counters']) {
+      if (typeof origTr[k] === 'number' && typeof srcTr[k] === 'number' && origTr[k] !== srcTr[k]) {
+        intPairs.push([String(origTr[k]), String(srcTr[k])]);
+      }
+    }
+    if (intPairs.length > 0) {
+      const dedupInt = new Map(intPairs);
+      const pat = new RegExp(`(?<![\\d.%])(${[...dedupInt.keys()].sort((a, b) => b.length - a.length).join('|')})(?![\\d.%])`, 'g');
+      out = out.replace(pat, (m) => dedupInt.get(m) ?? m);
+    }
+    return out;
+  };
+
+  let upgradedDesc = String(ultDef.desc || '');
+  const arrowIdx = upgradedDesc.indexOf('→');
+  if (arrowIdx >= 0) {
+    const pre = upgradedDesc.slice(0, arrowIdx);
+    const post = upgradedDesc.slice(arrowIdx + 1);
+    upgradedDesc = `${upgradeTriggerClause(pre)}→${upgradeEffectClause(post)}`;
+  } else {
+    upgradedDesc = upgradeEffectClause(upgradedDesc);
+  }
+
+  const hasCd = /\bCD\s*\d+\b/i.test(upgradedDesc);
   const baseDesc = hasCd
-    ? rawDesc.replace(/\bCD\s*\d+\b/gi, `CD ${nextCd}`)
-    : `${rawDesc} (CD ${nextCd})`;
+    ? upgradedDesc.replace(/\bCD\s*\d+\b/gi, `CD ${nextCd}`)
+    : `${upgradedDesc} (CD ${nextCd})`;
   const nextDesc = `[Hồn Nguyên] ${baseDesc}`;
 
   return {

@@ -456,15 +456,15 @@ export const WIKI_CATEGORIES = {
     pages: [
       {
         page: 1,
-        subtitle: 'Trang 1/2 — 3 Nhóm Pháp Bảo (304 Món) & Tỉ Lệ Gacha',
+        subtitle: 'Trang 1/2 — 3 Nhóm Pháp Bảo (457 Món: 334 Chuẩn + 123 Chuyên Vũ Cứu Cực)',
         fields: [
           {
-            name: `${em('su_shield_def')} 3 Slot Pháp Bảo Trong Loadout`,
+            name: `${em('su_shield_def')} 3 Slot Pháp Bảo & Đài Quay Trấn Cứu Cực (/quaytran)`,
             value: [
-              `• ${em('su_crossed_swords')} **Vũ Khí (130 món):** Chủ công **ATK • SPD • Crit** & hiệu ứng HAX tấn công *(30 Vũ Khí tiến hóa Chân Thần)*`,
-              `• ${em('su_linhthach')} **Bảo Ngọc (87 món):** Chủ thủ **DEF • HP • Khiên** & kháng hiệu ứng`,
-              `• ${em('su_thunder_hax')} **Chiến Hồn (87 món):** Cộng **chỉ số tổng** & **HAX đa tầng**`,
-              '• **Thư Viện Chi Tiết:** Dùng 3 nút **Vũ Khí / Bảo Ngọc / Chiến Hồn** bên dưới để xem thẻ ảnh từng món.',
+              `• ${em('su_crossed_swords')} **Vũ Khí (181 món):** Chủ công **ATK • SPD • Crit** & hiệu ứng HAX tấn công *(30 Vũ Khí tiến hóa Chân Thần + 41 Vũ Khí Cứu Cực)*`,
+              `• ${em('su_linhthach')} **Bảo Ngọc (138 món):** Chủ thủ **DEF • HP • Khiên** & kháng hiệu ứng *(30 Bảo Ngọc tiến hóa Chân Thần + 41 Bảo Ngọc Cứu Cực)*`,
+              `• ${em('su_thunder_hax')} **Chiến Hồn (138 món):** Cộng **chỉ số tổng** & **HAX đa tầng** *(gồm 41 Chiến Hồn Cứu Cực)*`,
+              '• **Chuyên Vũ Cứu Cực (`/quaytran`):** 123 Trấn Bảo 3 Dạng (`Dạng 1 → Dạng 2 Tuyệt Kỹ → Dạng 3 Sáng Thế`, Tinh Luyện `R1–R5`), bảo toàn `100%` khi đi `/explorer`.',
             ].join('\n'),
             inline: false,
           },
@@ -508,44 +508,45 @@ export const WIKI_CATEGORIES = {
     ],
     sections: [
       {
-        heading: '1. 3 Slot Pháp Bảo (304 Món)',
-        content: '• Vũ Khí (130): ATK, SPD, CRIT & HAX công • Bảo Ngọc (87): DEF, HP, Khiên & kháng • Chiến Hồn (87): Chỉ số tổng & HAX đa tầng.',
+        heading: '1. 3 Slot Pháp Bảo (457 Món: 334 Chuẩn + 123 Cứu Cực)',
+        content: '• Vũ Khí (181): ATK, SPD, CRIT & HAX công • Bảo Ngọc (138): DEF, HP, Khiên & kháng • Chiến Hồn (138): Chỉ số tổng & HAX đa tầng • 60 Pháp Bảo Chân Thần & 123 Chuyên Vũ Cứu Cực (/quaytran — 3 Dạng, R1–R5).',
       },
       {
         heading: '2. Tỉ Lệ Rớt, Dung Luyện Độc Nhất & Quy Tắc Sở Hữu',
-        content: '• Phàm 60.40% • Linh 25% • Tiên 14% • Thần Thoại+ 0.60% (tách cố định 0.03% Độc Nhất miễn nhiễm Luck + 0.57% × Luck Thần Thoại thường; 69 Độc Nhất toàn server).\n• Quay trùng cộng dồn & giữ tư chất Khắc Ấn cao nhất; hỗ trợ tự bán qua /autosell, xem kho /phapbao, tháo /unequip, nâng D→S qua /enchant & Dung Luyện Độc Nhất tại /tienhoa Tab 5.',
+        content: '• Phàm 60.40% • Linh 25% • Tiên 14% • Thần Thoại+ 0.60% (tách cố định 0.03% Độc Nhất miễn nhiễm Luck + 0.57% × Luck Thần Thoại thường).\n• Quay trùng cộng dồn & giữ tư chất Khắc Ấn cao nhất; hỗ trợ tự bán qua /autosell, xem kho /phapbao, tháo /unequip, nâng D→S qua /enchant, Quay Trấn /quaytran & Dung Luyện Độc Nhất tại /tienhoa Tab 5.',
       },
     ],
     fields: [],
-    content: '304 Pháp Bảo chia 3 Slot (130 Vũ Khí / 87 Bảo Ngọc / 87 Chiến Hồn), Gacha 0.60%, 30 Vũ Khí Chân Thần, hỗ trợ /phapbao, /equip, /unequip, /enchant, /autosell & /tienhoa Tab 5 Dung Luyện Độc Nhất.',
+    content: '457 Pháp Bảo (334 chuẩn + 123 Chuyên Vũ Cứu Cực /quaytran), 60 Pháp Bảo Chân Thần, hỗ trợ /phapbao, /equip, /unequip, /enchant, /autosell & /tienhoa Tab 5 Dung Luyện Độc Nhất.',
   },
 
   pets: {
     id: 'pets',
-    title: `${em('su_pet_paw')} Linh Thú Tiên Giới (230 Công Khai • 90 Chân Thần)`,
+    title: `${em('su_pet_paw')} Linh Thú Tiên Giới (240 Công Khai • 100 Chân Thần • 41 Hồn Nguyên)`,
     icon: em('su_pet_paw'),
-    description: '230 Linh Thú công khai (231 tổng), /upgrade 4 phương án, Tiến Hóa /tienhoa 5 Tab (90 Chân Thần, 31 Hồn Nguyên, Dung Luyện Độc Nhất) & Thiện Cảm /pet.',
+    description: '240 Linh Thú công khai (241 tổng), /upgrade 4 phương án, Tiến Hóa /tienhoa 5 Tab (100 Chân Thần, 41 Hồn Nguyên, Dung Luyện Độc Nhất), Pháp Tướng /phaptuong & Thiện Cảm /pet.',
     image_url: '',
     pages: [
       {
         page: 1,
-        subtitle: 'Trang 1/2 — Phẩm Cấp, Tăng Cấp (/upgrade) & Tiến Hóa 5 Tab',
+        subtitle: 'Trang 1/2 — Phẩm Cấp, Tăng Cấp (/upgrade), Tiến Hóa & Pháp Tướng',
         fields: [
           {
-            name: `${em('su_pet_paw')} 230 Linh Thú Công Khai & Tăng Cấp (/upgrade)`,
+            name: `${em('su_pet_paw')} 240 Linh Thú Công Khai & Tăng Cấp (/upgrade)`,
             value: [
               '• **Pet Khởi Đầu:** `Hóa Thạch Nham Nham Thú` *(Phàm • 120 ATK / 180 DEF / 100 SPD)*.',
-              '• **Phân Hạng (230 Pet công khai):** Phàm `13` *(60.40% / 300 LT)* • Linh `13` *(25% / 900 LT)* • Tiên `14` *(14%)* • Thần Thoại `100` & Độc Nhất `90` *(`0.60%` `/roll`)*.',
+              '• **Phân Hạng (240 Pet công khai):** Phàm `13` *(60.40% / 300 LT)* • Linh `13` *(25% / 900 LT)* • Tiên `14` *(14%)* • Thần Thoại `100` & Độc Nhất `100` *(`0.60%` `/roll`)*.',
               '• **Tăng Trưởng & `/upgrade`:** `Lv.1→100` tăng **`+550%`**, `1★→10★` tăng **`+135%`** *(tổng **`7.85×`** gốc)* — nâng bằng **Linh Thạch**, **Linh Quả (`8 EXP`)**, **Thanh Tâm Đan (`+1.200 EXP`)** hoặc **Hồng Mông Tạo Hóa Đan (`+3.000 EXP`)**.',
               '• **Công Thức Chiến Lực:** `(ATK × 3) + (DEF × 2) + (SPD × 2) + (Lv × 50) + Trang Bị`.',
             ].join('\n'),
             inline: false,
           },
           {
-            name: `${tierEmoji('evolved_supreme')} Tiến Hóa /tienhoa (5 Tab: Chân Thần • Hồn Nguyên • Dung Luyện Độc Nhất)`,
+            name: `${tierEmoji('evolved_supreme')} Tiến Hóa /tienhoa & Pháp Tướng /phaptuong`,
             value: [
-              '• **Chân Thần (`/tienhoa` Tab 1):** `90` Pet Độc Nhất *(`10` Thần Thoại + `80` Tối Thượng)* đạt **`Lv.40 & 8★`** + **`2 Hồng Mông Tiến Hóa Tinh`** mở ảnh Chân Thần & **Ultimate**.',
-              '• **Hồn Nguyên (`/tienhoa` Tab 3):** 30 Thú Nhân & Cửu Vĩ Hồng Hồ Chân Thần `Lv.100 (10★)` + **`1 Hồn Nguyên Đạo Tinh` + `5 Hồng Mông`** mở **31 Kỹ Năng Genesis**.',
+              '• **Chân Thần (`/tienhoa` Tab 1):** `100` Pet Độc Nhất đạt **`Lv.40 & 8★`** + **`2 Hồng Mông Tiến Hóa Tinh`** mở ảnh Chân Thần & **Ultimate**.',
+              '• **Hồn Nguyên (`/tienhoa` Tab 3):** `41` thực thể Hồn Nguyên đạt Chân Thần `Lv.100 (10★)` + **`1 Hồn Nguyên Đạo Tinh` + `5 Hồng Mông`** mở **41 Kỹ Năng Genesis**.',
+              '• **Pháp Tướng & Thái Sơ (`/phaptuong`):** Dùng Linh Nguyên tích từ Ví Bé `/quanli` thức tỉnh 1 trong 3 nhánh Hệ (`100%→200%`), chạm `200%` thăng hoa Thái Sơ hợp nhất cả **3/3 nhánh (`300%→400% MAX`)**.',
               '• **Dung Luyện Độc Nhất (`/tienhoa` Tab 5):** Hiến `20` phôi Thần Thoại thường + `25.000 LT` luyện 1 Độc Nhất chưa có chủ *(hoàn `100%` Ví Bé Pet, hồi chiêu 7 ngày hoặc Thẻ Tẩy Trần)*!',
             ].join('\n'),
             inline: false,
@@ -579,12 +580,12 @@ export const WIKI_CATEGORIES = {
     ],
     sections: [
       {
-        heading: '1. Tổng Quan Linh Thú, Tiến Hóa 5 Tab & Hồn Nguyên (/tienhoa)',
-        content: '• Xuất trận /battle & Tam Thú Thần Tháp với Hệ Ngũ Hành, HAX & Khắc Ấn D→S riêng. Tân thủ nhận sẵn Hóa Thạch Nham Nham Thú.\n• /tienhoa (5 Tab): Toàn bộ 90 Pet Độc Nhất (10 Thần Thoại + 80 Tối Thượng) đạt Lv.40 & 8★ + 2 Hồng Mông Tiến Hóa Tinh tiến hóa Chân Thần; 31 thực thể Hồn Nguyên (30 Thú Nhân + Cửu Vĩ Hồng Hồ); Tab 5 Dung Luyện Độc Nhất (20 phôi Thần Thoại + 25.000 LT).\n• Công thức Chiến Lực: (ATK × 3) + (DEF × 2) + (SPD × 2) + (Lv × 50) + Trang Bị.',
+        heading: '1. Tổng Quan Linh Thú, Tiến Hóa 5 Tab, Hồn Nguyên & Pháp Tướng',
+        content: '• Xuất trận /battle & Tam Thú Thần Tháp với Hệ Ngũ Hành, HAX & Khắc Ấn D→S riêng. Tân thủ nhận sẵn Hóa Thạch Nham Nham Thú.\n• /tienhoa (5 Tab): Toàn bộ 100 Pet Độc Nhất đạt Lv.40 & 8★ + 2 Hồng Mông Tiến Hóa Tinh tiến hóa Chân Thần; 41 thực thể Hồn Nguyên (41 Thần Kỹ Genesis); Tab 5 Dung Luyện Độc Nhất (20 phôi Thần Thoại + 25.000 LT).\n• /phaptuong: 30 nhánh Pháp Tướng (100%→200%) & 10 Thái Sơ hợp nhất 3/3 (300%→400% MAX).\n• Công thức Chiến Lực: (ATK × 3) + (DEF × 2) + (SPD × 2) + (Lv × 50) + Trang Bị.',
       },
     ],
     fields: [],
-    content: '230 Linh Thú công khai (231 tổng gồm Fuyumi): 13 Phàm • 13 Linh • 14 Tiên • 100 Thần Thoại • 90 Pet Độc Nhất (10 Thần Thoại + 80 Tối Thượng) hỗ trợ Tiến Hóa /tienhoa 5 Tab (90 Ultimate, 31 Hồn Nguyên, Dung Luyện Độc Nhất).',
+    content: '240 Linh Thú công khai (241 tổng): 13 Phàm • 13 Linh • 14 Tiên • 100 Thần Thoại • 100 Pet Độc Nhất hỗ trợ Tiến Hóa /tienhoa 5 Tab (100 Ultimate, 41 Hồn Nguyên, Dung Luyện Độc Nhất) & /phaptuong.',
   },
 
   domains: {

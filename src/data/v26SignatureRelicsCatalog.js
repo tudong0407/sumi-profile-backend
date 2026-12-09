@@ -366,8 +366,8 @@ const SIGNATURE_OWNER_SPECS = [
     gemName: '« Tuyết Nhận Đoạt Mệnh Hàn Tinh Ngọc »',
     soulName: '« Hàn Kim Tuyết Báo Phá Không Hồn »',
     wSkill: 'Tuyết Báo Phá Không Sát Trảo',
-    wDesc: 'Xuyên 56% DEF, khi Crit xuyên 62% khiên & tăng +32% sát thương bạo kích.',
-    wHax: { defPiercePct: 0.56, critShieldPiercePct: 0.62, critDmgBonusPct: 0.32, flatCritPct: 0.18 },
+    wDesc: 'Xuyên 56% DEF, khi Crit xuyên 52% khiên & tăng +32% sát thương bạo kích.',
+    wHax: { defPiercePct: 0.56, critShieldPiercePct: 0.52, critDmgBonusPct: 0.32, flatCritPct: 0.18 },
     wUlt: { name: 'Hàn Kim Tuyết Trảo Đoạn Hồn', atkRatio: 2.12, defPierce: 0.65, shieldPierce: 0.62 },
     wGen: { name: 'Tuyết Nhận Phá Giáp Luật', kind: 'crit_pierce_law', dmgMult: 0.23, trueAtkPct: 0.22, desc: 'Trục Vũ Khí: Đòn bạo kích của Hàn Kim Tuyết Báo Cơ gây thêm +23% sát thương & 22% ATK sát thương chuẩn.' },
     gSkill: 'Hàn Tinh Ngọc Tật Ảnh Hộ',
@@ -688,8 +688,8 @@ const SIGNATURE_OWNER_SPECS = [
     gemName: '« Ám Nha Trảm Hồn Huyền Vũ Ngọc »',
     soulName: '« Dạ Uyên Huyền Nha Tuyệt Sát Hồn »',
     wSkill: 'Huyền Nha Đoạt Mệnh Trảm Hồn',
-    wDesc: 'Xuyên 58% khiên, địch dưới 26% HP có 45% kết liễu tức thì & địch dưới 50% HP chịu +28% ST.',
-    wHax: { shieldPiercePct: 0.58, executeHpPct: 0.26, executeChance: 0.45, lowEnemyHpThreshold: 0.50, lowEnemyHpBonusDmgPct: 0.28 },
+    wDesc: 'Xuyên 52% khiên, địch dưới 26% HP có 45% kết liễu tức thì & địch dưới 50% HP chịu +28% ST.',
+    wHax: { shieldPiercePct: 0.52, executeHpPct: 0.26, executeChance: 0.45, lowEnemyHpThreshold: 0.50, lowEnemyHpBonusDmgPct: 0.28 },
     wUlt: { name: 'Dạ Uyên Huyền Liêm Đoạt Mệnh', atkRatio: 2.15, shieldPierce: 0.62, trueAtkRatio: 0.36 },
     wGen: { name: 'Huyền Liêm Tuyệt Sát Luật', kind: 'blood_execute_law', dmgMult: 0.25, lowHpThreshold: 0.50, desc: 'Trục Vũ Khí: Mục tiêu dưới 50% HP chịu thêm +25% sát thương trảm sát từ Dạ Uyên Huyền Nha Cơ.' },
     gSkill: 'Huyền Vũ Ám Nha Hộ Hồn Ngọc',
@@ -1069,28 +1069,31 @@ function buildRelicBaseStats(slot, idx, isExcl) {
   };
 }
 
-function scaleHaxEntryForStage(baseHax, stage) {
+function scaleHaxEntryForStage(baseHax, stage, isTruTien = false) {
   if (!baseHax || typeof baseHax !== 'object') return {};
   const mult = stage >= 3 ? 1.18 : stage === 2 ? 1.09 : 1.0;
-  if (mult === 1.0) return { ...baseHax };
+  const maxDefPierce = 0.58;
+  const maxShieldPierce = isTruTien ? 0.75 : 0.52;
   const out = {};
   for (const [k, v] of Object.entries(baseHax)) {
     if (typeof v === 'number') {
       if (k.endsWith('Turns') || k.endsWith('Interval') || k.endsWith('Max') || k.endsWith('Stacks') || k === 'turnCleanse' || k === 'lowEnemyHpThreshold' || k === 'emergencyThreshold') {
         out[k] = v;
-      } else if (k === 'defPiercePct') {
-        out[k] = Math.min(0.60, Number((v * mult).toFixed(4)));
+      } else if (k === 'defPiercePct' || k === 'critDefPiercePct') {
+        out[k] = Math.min(maxDefPierce, Number((v * mult).toFixed(4)));
       } else if (k === 'shieldPiercePct' || k === 'critShieldPiercePct') {
-        out[k] = Math.min(0.75, Number((v * mult).toFixed(4)));
+        out[k] = Math.min(maxShieldPierce, Number((v * mult).toFixed(4)));
       } else if (k === 'dmgRedPct' || k === 'trueDmgResistPct' || k === 'reflectPct' || k === 'dodgePct' || k === 'dotResistPct' || k === 'dotShieldResistPct' || k === 'ccResistPct') {
-        out[k] = Math.min(0.85, Number((v * mult).toFixed(4)));
+        out[k] = mult === 1.0 ? v : Math.min(0.85, Number((v * mult).toFixed(4)));
       } else {
-        out[k] = Number((v * mult).toFixed(4));
+        out[k] = mult === 1.0 ? v : Number((v * mult).toFixed(4));
       }
     } else if (v && typeof v === 'object') {
       out[k] = { ...v };
-      if (typeof out[k].atkRatio === 'number') out[k].atkRatio = Number((out[k].atkRatio * mult).toFixed(3));
-      if (typeof out[k].chance === 'number') out[k].chance = Math.min(0.65, Number((out[k].chance * mult).toFixed(3)));
+      if (mult !== 1.0) {
+        if (typeof out[k].atkRatio === 'number') out[k].atkRatio = Number((out[k].atkRatio * mult).toFixed(3));
+        if (typeof out[k].chance === 'number') out[k].chance = Math.min(0.65, Number((out[k].chance * mult).toFixed(3)));
+      }
     } else {
       out[k] = v;
     }
@@ -1240,11 +1243,12 @@ SIGNATURE_OWNER_SPECS.forEach((spec, idx) => {
 
     V26_SIGNATURE_RELICS.push(itemObj);
     V26_SIGNATURE_BY_PET[spec.pet][r.slot] = itemObj;
-    V26_SIGNATURE_EQUIP_HAX[r.item_id] = { ...r.hax };
+    const isTruTienSig = r.item_id === 'sig_weapon_cuu_vi_hong_ho';
+    V26_SIGNATURE_EQUIP_HAX[r.item_id] = scaleHaxEntryForStage(r.hax, 1, isTruTienSig);
     V26_SIGNATURE_STAGE_HAX[r.item_id] = {
-      1: scaleHaxEntryForStage(r.hax, 1),
-      2: scaleHaxEntryForStage(r.hax, 2),
-      3: scaleHaxEntryForStage(r.hax, 3),
+      1: scaleHaxEntryForStage(r.hax, 1, isTruTienSig),
+      2: scaleHaxEntryForStage(r.hax, 2, isTruTienSig),
+      3: scaleHaxEntryForStage(r.hax, 3, isTruTienSig),
     };
     V26_SIGNATURE_ULTIMATES[r.item_id] = { 2: ultS2, 3: ultS3 };
     V26_SIGNATURE_GENESIS[r.item_id] = genesisMeta;

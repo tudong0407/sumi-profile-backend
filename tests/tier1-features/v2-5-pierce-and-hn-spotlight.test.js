@@ -378,7 +378,7 @@ test('B1. Tier 1 Custom Emoji Parity: all 41 Hồn Nguyên pets (31 legacy _hn +
   const samplePet = 'linh_tieu_ngan_hac_co';
   const expectedTag = petEmoji(samplePet, '', { isEvolved: true, isHonNguyen: true });
   const expectedUrl = getHonNguyenPortraitUrl(samplePet);
-  assert.ok(expectedUrl && expectedUrl.includes(`${samplePet}_hon_nguyen_icon.webp`), `Expected HD HN icon URL, got ${expectedUrl}`);
+  assert.ok(expectedUrl && (expectedUrl.includes(`${samplePet}_hn.webp`) || expectedUrl.includes(`${samplePet}_hon_nguyen_icon.webp`)), `Expected HD HN icon URL, got ${expectedUrl}`);
 
   // 1) petBondService (/pet) — Tier 1 emoji + Tier 3 thumbnail_url & author_icon_url
   __resetPetBondTestStore({
@@ -625,7 +625,7 @@ test('B2. Tier 2 Canvas Spotlight: drawHonNguyenPortraitCrest + all 5 Canvas ren
 test('B3. Tier 4 Web Wiki & /me/ Data Plumbing exposes hon_nguyen_icon_url', () => {
   const samplePet = 'cuu_vi_hong_ho';
   const expectedUrl = getHonNguyenPortraitUrl(samplePet);
-  assert.ok(expectedUrl && expectedUrl.includes(`${samplePet}_hon_nguyen_icon.webp`));
+  assert.ok(expectedUrl && (expectedUrl.includes(`${samplePet}_hn.webp`) || expectedUrl.includes(`${samplePet}_hon_nguyen_icon.webp`)));
 
   // wikiMeService buildTowerAdvisor / active_pet / codex plumbing
   const advisor = buildTowerAdvisor({

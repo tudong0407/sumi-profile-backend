@@ -4581,7 +4581,9 @@ app.post('/api/phap-tuong/ascend-thai-so', requireBackendApiKey, requireUpdateAc
     const body = req.body || {};
     const rawFodder = body.fodderPetIds ?? body.fodder_pet_ids ?? [];
     const fodderPetIds = typeof rawFodder === 'string'
-      ? rawFodder.split(/[,;\s]+/).map((s) => s.trim()).filter(Boolean)
+      ? (rawFodder.includes(',') || rawFodder.includes(';') || rawFodder.includes('\n')
+        ? rawFodder.split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean)
+        : rawFodder.split(/\s+/).map((s) => s.trim()).filter(Boolean))
       : (Array.isArray(rawFodder) ? rawFodder : []);
     const result = await ascendThaiSoPhapTuong(body.userId || body.user_id, {
       petId: body.petId ?? body.pet_id,
