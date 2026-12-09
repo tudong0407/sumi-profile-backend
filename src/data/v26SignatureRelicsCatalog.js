@@ -1101,6 +1101,22 @@ function scaleHaxEntryForStage(baseHax, stage, isTruTien = false) {
   return out;
 }
 
+function fmtUltPct(val) {
+  const p = Number((Number(val || 0) * 100).toFixed(1));
+  return Number.isInteger(p) ? String(p) : p.toFixed(1);
+}
+
+const AURA_SCALABLE_SUBKEYS = new Set([
+  'siphonDotPct',
+  'healPerTurnPct',
+  'shieldErodePct',
+  'spdSlowPct',
+  'shockDotPct',
+  'judgmentDotPct',
+  'defShieldPerTurnMult',
+  'mistDotPct',
+]);
+
 function buildRelicUltimateDef(itemId, slot, ownerSpec, rawUlt, stage) {
   const isS3 = stage >= 3;
   const amp = isS3 ? 1.25 : 1.0;
@@ -1116,21 +1132,63 @@ function buildRelicUltimateDef(itemId, slot, ownerSpec, rawUlt, stage) {
         effect[k] = Number((v * amp).toFixed(3));
       }
     } else if (v && typeof v === 'object') {
-      effect[k] = { ...v };
+      const cloned = { ...v };
+      if (isS3 && k === 'sustainedAura') {
+        for (const [ak, av] of Object.entries(cloned)) {
+          if (typeof av === 'number' && AURA_SCALABLE_SUBKEYS.has(ak)) {
+            cloned[ak] = Number((av * amp).toFixed(4));
+          }
+        }
+      }
+      effect[k] = cloned;
     } else {
       effect[k] = v;
     }
   }
   const cd = isS3 ? 2 : 3;
   const descParts = [];
-  if (effect.atkRatio) descParts.push(`Gây ${Math.round(effect.atkRatio * 100)}% ATK`);
-  if (effect.trueAtkRatio) descParts.push(`+${Math.round(effect.trueAtkRatio * 100)}% ATK sát thương chuẩn`);
-  if (effect.shieldPct) descParts.push(`Tạo khiên ${Math.round(effect.shieldPct * 100)}% HP`);
-  if (effect.healPct) descParts.push(`Hồi ${Math.round(effect.healPct * 100)}% HP`);
+  if (effect.atkRatio) descParts.push(`Gây ${fmtUltPct(effect.atkRatio)}% ATK`);
+  if (effect.trueAtkRatio) descParts.push(`+${fmtUltPct(effect.trueAtkRatio)}% ATK ST chuẩn`);
+  if (effect.defPierce) descParts.push(`Xuyên ${fmtUltPct(effect.defPierce)}% DEF`);
+  if (effect.shieldPierce) descParts.push(`Xuyên ${fmtUltPct(effect.shieldPierce)}% Khiên`);
+  if (effect.lifestealUltPct) descParts.push(`Hút máu ${fmtUltPct(effect.lifestealUltPct)}% ST`);
+  if (effect.bleedPct) descParts.push(`Xuất huyết ${fmtUltPct(effect.bleedPct)}% HP`);
+  if (effect.burnPct) descParts.push(`Thiêu đốt ${fmtUltPct(effect.burnPct)}% HP`);
+  if (effect.poisonPct) descParts.push(`Trúng độc ${fmtUltPct(effect.poisonPct)}% HP`);
+  if (effect.freezeChance) descParts.push(`${fmtUltPct(effect.freezeChance)}% Đóng Băng`);
+  if (effect.stunChance) descParts.push(`${fmtUltPct(effect.stunChance)}% Gây Choáng`);
+  if (effect.blindTurns) descParts.push(`Gây Mù (${effect.blindTurns}h)`);
+  if (effect.spdDebuffPct) descParts.push(`Giảm ${fmtUltPct(effect.spdDebuffPct)}% SPD địch`);
+  if (effect.enemyDmgDebuffPct) descParts.push(`Giảm ${fmtUltPct(effect.enemyDmgDebuffPct)}% ST địch (${effect.enemyDmgDebuffTurns || 2}h)`);
+  if (effect.stealAtkDefPct) descParts.push(`Đoạt ${fmtUltPct(effect.stealAtkDefPct)}% ATK & DEF địch`);
+  if (effect.shieldPct) descParts.push(`Tạo khiên ${fmtUltPct(effect.shieldPct)}% HP`);
+  if (effect.healPct) descParts.push(`Hồi ${fmtUltPct(effect.healPct)}% HP`);
+  if (effect.atkBuffPct) descParts.push(`+${fmtUltPct(effect.atkBuffPct)}% ATK (${effect.atkBuffTurns || 2}h)`);
+  if (effect.defBuffPct) descParts.push(`+${fmtUltPct(effect.defBuffPct)}% DEF (${effect.defBuffTurns || 2}h)`);
+  if (effect.spdBuffPct) descParts.push(`+${fmtUltPct(effect.spdBuffPct)}% SPD (${effect.spdBuffTurns || 2}h)`);
+  if (effect.dodgeBuffPct) descParts.push(`+${fmtUltPct(effect.dodgeBuffPct)}% Né tránh (${effect.dodgeBuffTurns || 2}h)`);
+  if (effect.guaranteeDodgeNextHit) descParts.push('Né 100% đòn kế tiếp');
+  if (effect.trueDmgResistBuffPct) descParts.push(`+${fmtUltPct(effect.trueDmgResistBuffPct)}% Kháng ST chuẩn (${effect.trueDmgResistBuffTurns || 2}h)`);
+  if (effect.shieldReflectPct) descParts.push(`Khiên phản ${fmtUltPct(effect.shieldReflectPct)}% ST (${effect.shieldReflectTurns || 2}h)`);
   if (effect.addLinhMach) descParts.push(`+${effect.addLinhMach} Linh Mạch`);
-  if (effect.cleanseAll) descParts.push('Thanh tẩy toàn bộ debuff');
+  if (effect.reflectAllDebuffs) descParts.push('Phản ngược & xóa toàn bộ debuff');
+  else if (effect.cleanseAll) descParts.push('Thanh tẩy toàn bộ debuff');
   if (effect.stripBuffCount) descParts.push(`Xóa ${effect.stripBuffCount} Buff địch`);
-  if (effect.sustainedAura?.label) descParts.push(`Duy trì ${effect.sustainedAura.label} (${effect.sustainedAura.durationTurns || 3}h)`);
+  if (effect.sustainedAura?.label) {
+    const a = effect.sustainedAura;
+    const auraSub = [];
+    if (a.siphonDotPct) auraSub.push(`hút ${fmtUltPct(a.siphonDotPct)}% MaxHP/h`);
+    if (a.healPerTurnPct) auraSub.push(`hồi ${fmtUltPct(a.healPerTurnPct)}% HP/h`);
+    if (a.defShieldPerTurnMult) auraSub.push(`khiên ${fmtUltPct(a.defShieldPerTurnMult)}% DEF/h`);
+    if (a.shieldErodePct) auraSub.push(`bào ${fmtUltPct(a.shieldErodePct)}% khiên/h`);
+    if (a.stripBuffPerTurn) auraSub.push(`xóa ${a.stripBuffPerTurn} buff/h`);
+    if (a.spdSlowPct) auraSub.push(`-${fmtUltPct(a.spdSlowPct)}% SPD/h`);
+    if (a.shockDotPct) auraSub.push(`lôi sát ${fmtUltPct(a.shockDotPct)}% HP/h`);
+    if (a.judgmentDotPct) auraSub.push(`thẩm phán ${fmtUltPct(a.judgmentDotPct)}% HP/h`);
+    if (a.mistDotPct) auraSub.push(`sương độc ${fmtUltPct(a.mistDotPct)}% HP/h`);
+    if (a.linhMachPerTurn) auraSub.push(`+${a.linhMachPerTurn} Linh Mạch/h`);
+    descParts.push(`Duy trì ${a.label} (${a.durationTurns || 3}h${auraSub.length ? `: ${auraSub.join(', ')}` : ''})`);
+  }
   const summary = `${descParts.join(' • ')} (Hồi chiêu ${cd} hiệp).`;
 
   return {
@@ -1141,6 +1199,7 @@ function buildRelicUltimateDef(itemId, slot, ownerSpec, rawUlt, stage) {
     stage: isS3 ? 3 : 2,
     name: `${rawUlt.name}${isS3 ? ' (Hồn Nguyên)' : ''}`,
     cooldownTurns: cd,
+    desc: summary,
     description: summary,
     effect,
   };

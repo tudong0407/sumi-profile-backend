@@ -1647,9 +1647,9 @@ async function ensureEquipment() {
         e.owner_pet_name,
         e.owner_pet_id,
         e.ultimate_s2?.name,
-        e.ultimate_s2?.desc,
+        e.ultimate_s2?.desc || e.ultimate_s2?.description,
         e.ultimate_s3?.name,
-        e.ultimate_s3?.desc,
+        e.ultimate_s3?.desc || e.ultimate_s3?.description,
         e.genesis_s3?.name,
         e.genesis_s3?.desc,
         e.is_signature ? 'cuu cuc chuyen vu quay tran tran bao' : '',
@@ -2743,13 +2743,15 @@ function renderEquipModal(eq, form) {
     addTile('Bạo Kích (CRIT)', crit, baseCrit, '%');
 
     const ultObj = stageNum >= 3 ? (eq.ultimate_s3 || eq.ultimate_s2) : eq.ultimate_s2;
+    const ultDesc = ultObj ? (ultObj.desc || ultObj.description || '') : '';
+    const ultCd = ultObj ? (ultObj.cooldownTurns || (stageNum >= 3 ? 2 : 3)) : 3;
     const ultHtml = ultObj
       ? `
       <div class="sec-block">
-        <div class="sec-title"><span>Tuyệt Kỹ Chuyên Vũ (${stageNum >= 3 ? 'Dạng 3 Cường Hóa' : 'Dạng 2+'})</span><span>${stageNum >= 2 ? 'Đã Khai Mở' : 'Mở khóa ở Dạng 2'}</span></div>
+        <div class="sec-title"><span>Tuyệt Kỹ Chuyên Vũ (${stageNum >= 3 ? 'Dạng 3 Cường Hóa' : 'Dạng 2+'})</span><span>CD ${ultCd} HIỆP &bull; ${stageNum >= 2 ? 'Đã Khai Mở' : 'Mở khóa ở Dạng 2'}</span></div>
         <div class="skill-box is-ult">
           <div class="skill-name">${esc(ultObj.name || 'Tuyệt Kỹ Chuyên Vũ')}</div>
-          <p class="skill-desc">${highlightSkillText(ultObj.desc || 'Khai mở khi nâng Trấn Bảo lên Dạng 2 & Dạng 3 cho đúng Chủ Nhân.')}</p>
+          <p class="skill-desc">${highlightSkillText(ultDesc || 'Khai mở khi nâng Trấn Bảo lên Dạng 2 & Dạng 3 cho đúng Chủ Nhân.')}</p>
         </div>
       </div>`
       : '';
@@ -2773,7 +2775,7 @@ function renderEquipModal(eq, form) {
           <button type="button" class="chip-link" data-jump-pet="${esc(eq.owner_pet_id)}"><span>Xem Chủ Nhân: ${esc(eq.owner_pet_name || eq.owner_pet_id)}</span></button>
         </div>
         <p class="skill-desc">
-          <strong>Set Chuyên Vũ:</strong> ${esc(eq.set_bonus_text || 'Đủ Bộ 2/3 & 3/3 Chuyên Vũ (đúng Chủ Nhân): +12% ATK/DEF/SPD/HP, +8% Xuyên DEF & +12% ST kỹ năng.')}<br>
+          <strong>Set Chuyên Vũ:</strong> ${esc(eq.set_bonus_text || '1/3: +15% Chỉ Số (+10–20% Cộng Hưởng) • 2/3: +28% Chỉ Số, +12% Xuyên DEF, +1 Linh Mạch • 3/3: +45% Chỉ Số, +20% Xuyên DEF, +15% ST Kỹ Năng, +2 Linh Mạch & Đồng Kích 3 Trấn.')}<br>
           <strong>Khác Chủ:</strong> ${esc(eq.off_owner_rule || 'Giữ 100% Chỉ Số & HAX Dạng 1 (+ Tinh Luyện R1–R5).')}
         </p>
       </div>`
@@ -2824,7 +2826,7 @@ function renderEquipModal(eq, form) {
         </div>
 
         <div class="sec-block">
-          <div class="sec-title"><span>Hiệu Ứng Nội Tại (HAX Chuyên Vũ)</span></div>
+          <div class="sec-title"><span>Hiệu Ứng Nội Tại (HAX Chuyên Vũ)</span><span>${stageNum === 3 ? 'Dạng 3 (+18% Hiệu Lực HAX)' : stageNum === 2 ? 'Dạng 2 (+9% Hiệu Lực HAX)' : 'Dạng 1 &bull; Gốc'}</span></div>
           <div class="skill-box">
             <div class="skill-name">${esc(eq.hax_skill || 'Nội Tại Chuyên Vũ')}</div>
             <p class="skill-desc">${highlightSkillText(eq.hax_description || '')}</p>

@@ -8,7 +8,9 @@ import * as cat from '../../src/data/catalog.js';
 import {
   V26_SIGNATURE_RELICS,
   getSignatureRelicHaxForStage,
+  getSignatureRelicUltimateForStage,
 } from '../../src/data/v26SignatureRelicsCatalog.js';
+import { buildEquipmentEntry } from '../../scripts/build_sumi_wiki.mjs';
 import {
   V13_EQUIP_HAX,
   ALL_EVOLVED_EQUIP_HAX,
@@ -468,4 +470,43 @@ test('6. All 41 Hồn Nguyên Ultimates display upgraded +10% effect numbers & -
   assert.ok(elf?.hn?.ultimate?.desc.includes('7.15% MaxHP'), `Expected 7.15% MaxHP in HN desc: ${elf?.hn?.ultimate?.desc}`);
   assert.equal(elf?.evo?.ultimate?.trigger_label, 'Tạo Khiên 3 lần hoặc chịu 125% MaxHP ST');
   assert.equal(elf?.hn?.ultimate?.trigger_label, 'Tạo Khiên 2 lần hoặc chịu 90% MaxHP ST');
+});
+
+test('7. All 123 Signature Relic Ultimates (Dạng 2 & Dạng 3) expose full Vietnamese desc & description + accurate Set Bonus text', () => {
+  assert.equal(V26_SIGNATURE_RELICS.length, 123);
+  for (const r of V26_SIGNATURE_RELICS) {
+    const s2 = getSignatureRelicUltimateForStage(r.item_id, 2, false);
+    const s3 = getSignatureRelicUltimateForStage(r.item_id, 3, false);
+    assert.ok(s2 && s3, `Missing S2/S3 ultimate on ${r.item_id}`);
+    assert.ok(typeof s2.desc === 'string' && s2.desc.length > 10, `${r.item_id} S2 missing desc`);
+    assert.ok(typeof s3.desc === 'string' && s3.desc.length > 10, `${r.item_id} S3 missing desc`);
+    assert.equal(s2.desc, s2.description, `${r.item_id} S2 desc must mirror description`);
+    assert.equal(s3.desc, s3.description, `${r.item_id} S3 desc must mirror description`);
+    assert.equal(s2.desc.includes('Khai mở khi nâng Trấn Bảo'), false, `${r.item_id} S2 placeholder leak`);
+    assert.equal(s3.desc.includes('Khai mở khi nâng Trấn Bảo'), false, `${r.item_id} S3 placeholder leak`);
+    assert.equal(UNICODE_PICTO_RE.test(s2.desc), false, `${r.item_id} S2 desc has Unicode emoji`);
+    assert.equal(UNICODE_PICTO_RE.test(s3.desc), false, `${r.item_id} S3 desc has Unicode emoji`);
+    assert.ok(s2.desc.includes('Hồi chiêu 3 hiệp'), `${r.item_id} S2 CD mismatch: ${s2.desc}`);
+    assert.ok(s3.desc.includes('Hồi chiêu 2 hiệp'), `${r.item_id} S3 CD mismatch: ${s3.desc}`);
+    assert.notEqual(s3.desc, s2.desc, `${r.item_id} S3 desc must differ from S2`);
+  }
+
+  // Fuyumi's reported item: sig_gem_van_hoa_linh_loc_co
+  const locS2 = getSignatureRelicUltimateForStage('sig_gem_van_hoa_linh_loc_co', 2, false);
+  const locS3 = getSignatureRelicUltimateForStage('sig_gem_van_hoa_linh_loc_co', 3, false);
+  assert.ok(locS2.desc.includes('Tạo khiên 38% HP') && locS2.desc.includes('Hồi 36% HP') && locS2.desc.includes('Thanh tẩy toàn bộ debuff'), locS2.desc);
+  assert.ok(locS3.desc.includes('Tạo khiên 47.5% HP') && locS3.desc.includes('Hồi 45% HP') && locS3.desc.includes('Thanh tẩy toàn bộ debuff'), locS3.desc);
+
+  // Extra effect keys previously omitted: dodgeBuffPct + guaranteeDodgeNextHit & lifestealUltPct + sustainedAura
+  const mieuS3 = getSignatureRelicUltimateForStage('sig_gem_hoang_sa_linh_mieu_co', 3, false);
+  assert.ok(mieuS3.desc.includes('Né tránh') && mieuS3.desc.includes('Né 100% đòn kế tiếp'), mieuS3.desc);
+  const elfW3 = getSignatureRelicUltimateForStage('sig_weapon_vinh_da_huyet_tinh_elf', 3, false);
+  assert.ok(elfW3.desc.includes('Hút máu') && elfW3.desc.includes('hút 7.5% MaxHP/h'), elfW3.desc);
+
+  // buildEquipmentEntry parity for Web Wiki JSON
+  const locItem = V26_SIGNATURE_RELICS.find((x) => x.item_id === 'sig_gem_van_hoa_linh_loc_co');
+  const wikiEntry = buildEquipmentEntry(locItem, (p) => `https://cdn.thodong.com/${p}`, []);
+  assert.equal(wikiEntry.ultimate_s2.desc, locS2.desc);
+  assert.equal(wikiEntry.ultimate_s3.desc, locS3.desc);
+  assert.ok(wikiEntry.set_bonus_text.includes('+45%'), wikiEntry.set_bonus_text);
 });

@@ -583,7 +583,7 @@ export function buildEquipmentEntry(e, resolveR2, missingAssets = null) {
         ultimate_s2: cat.getSignatureRelicUltimateForStage(e.item_id, 2, false) || e.signature_ult_s2 || null,
         ultimate_s3: cat.getSignatureRelicUltimateForStage(e.item_id, 3, false) || e.signature_ult_s3 || null,
         genesis_s3: cat.getSignatureRelicGenesisForStage(e.item_id, 3, false) || e.signature_genesis || null,
-        set_bonus_text: 'Đủ Bộ 2/3 & 3/3 Chuyên Vũ (đúng Chủ Nhân): +12% ATK/DEF/SPD/HP, +8% Xuyên DEF & +12% sát thương kỹ năng.',
+        set_bonus_text: '1/3: +15% Chỉ Số (+10–20% Cộng Hưởng) • 2/3: +28% Chỉ Số, +12% Xuyên DEF, +1 Linh Mạch • 3/3: +45% Chỉ Số, +20% Xuyên DEF, +15% ST Kỹ Năng, +2 Linh Mạch & Đồng Kích 3 Trấn.',
         off_owner_rule: 'Giữ 100% Chỉ Số & HAX Dạng 1 (+ Tinh Luyện R1-R5); khóa Dạng 2/3, Tuyệt Kỹ, Sáng Thế & Set Chuyên Vũ cho đúng chủ nhân',
         explorer_protected: true,
       }

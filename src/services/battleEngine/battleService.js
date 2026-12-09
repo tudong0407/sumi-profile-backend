@@ -551,7 +551,7 @@ export function mapEquipmentItemForWeb(rawItem, slotLabel, fallbackIcon) {
     sigOffOwner,
     sigBadge,
     sigUltName: sigUlt?.name || '',
-    sigUltDesc: sigUlt?.desc || '',
+    sigUltDesc: sigUlt?.description || sigUlt?.desc || '',
     sigGenesisName: sigGen?.name || '',
     sigGenesisDesc: sigGen?.desc || '',
   };
