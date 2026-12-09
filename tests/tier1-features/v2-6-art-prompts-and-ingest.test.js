@@ -41,6 +41,7 @@ import {
   planDongPhuAssetIngestion,
   normalizeDongPhuSpriteBuffer,
   buildDiscordEmojiUploadPayload,
+  collectNonVaultPreExistingEmojiIds,
   planVaultEmojiPlacements,
   formatCustomEmojiRecord,
   runDongPhuAssetIngest,
@@ -430,6 +431,91 @@ test('4. 6-Server Emoji Vault priority order, static (50) vs animated GIF (50) s
     tag: '<a:thutrieu_wave:1581000000000000002>',
   });
 
+  // Scenario C (Fix Round 1 — Finding #1): Idempotent re-run / checkpoint resume must ADOPT already-recorded Vault emojis (0 DELETE+POST churn)
+  const simulatedCustomEmojisAfterCheckpoint = {
+    su_linhthach: {
+      id: '1570000000000000999',
+      name: 'su_linhthach',
+      animated: false,
+      tag: '<:su_linhthach:1570000000000000999>',
+    },
+    potion_dp_calm_minor: staticRec,
+    thutrieu_hodao: {
+      id: '1581000000000000003',
+      name: 'thutrieu_hodao',
+      animated: false,
+      guild_id: '1579920597146927127',
+      tag: '<:thutrieu_hodao:1581000000000000003>',
+    },
+  };
+
+  const nonVaultPreExisting = collectNonVaultPreExistingEmojiIds(
+    simulatedCustomEmojisAfterCheckpoint,
+    EMOJI_VAULT_GUILDS,
+  );
+  assert.equal(nonVaultPreExisting.has('1570000000000000999'), true, 'Non-vault emoji ID must remain in preExistingIds');
+  assert.equal(nonVaultPreExisting.has('1581000000000000001'), false, 'Vault emoji ID must be excluded from preExistingIds');
+  assert.equal(nonVaultPreExisting.has('1581000000000000003'), false, 'Vault emoji ID must be excluded from preExistingIds');
+
+  const guildEmojiListsResume = {
+    '1579920597146927127': [
+      { id: '1581000000000000001', name: 'potion_dp_calm_minor', animated: false },
+      { id: '1581000000000000003', name: 'thutrieu_hodao', animated: false },
+    ],
+    '1579920964022440039': [],
+    '1579921459680383099': [],
+    '1580090823150796894': [],
+    '1580261924652978308': [],
+    '1580262222821855535': [],
+  };
+
+  const resumePlacements = planVaultEmojiPlacements(
+    [
+      // Unchanged Vault emoji already in custom_emojis.json -> must ADOPT (0 DELETE, 0 POST)
+      { emoji_key: 'potion_dp_calm_minor', emoji_api_name: 'potion_dp_calm_minor', animated: false },
+      // Net-new emoji after checkpoint -> must UPLOAD
+      { emoji_key: 'potion_dp_calm_major', emoji_api_name: 'potion_dp_calm_major', animated: false },
+      // Later upgrade of existing static Vault emoji to animated .gif -> must REPLACE_CROSS_POOL
+      { emoji_key: 'thutrieu_hodao', emoji_api_name: 'thutrieu_hodao', animated: true },
+    ],
+    guildEmojiListsResume,
+    { preExistingIds: nonVaultPreExisting, forceReplace: false },
+  );
+  assert.equal(resumePlacements[0].action, 'adopt');
+  assert.equal(resumePlacements[0].delete_old, null);
+  assert.equal(resumePlacements[0].guild_id, '1579920597146927127');
+
+  assert.equal(resumePlacements[1].action, 'upload');
+  assert.equal(resumePlacements[1].delete_old, null);
+  assert.equal(resumePlacements[1].guild_id, '1579920597146927127');
+
+  assert.equal(resumePlacements[2].action, 'replace_cross_pool');
+  assert.deepEqual(resumePlacements[2].delete_old, {
+    guild_id: '1579920597146927127',
+    id: '1581000000000000003',
+  });
+
+  // Passing customEmojis directly to planVaultEmojiPlacements exercises the exact non-Vault filtering path too
+  const resumeViaCustomEmojis = planVaultEmojiPlacements(
+    [{ emoji_key: 'potion_dp_calm_minor', emoji_api_name: 'potion_dp_calm_minor', animated: false }],
+    guildEmojiListsResume,
+    { customEmojis: simulatedCustomEmojisAfterCheckpoint, forceReplace: false },
+  );
+  assert.equal(resumeViaCustomEmojis[0].action, 'adopt');
+  assert.equal(resumeViaCustomEmojis[0].delete_old, null);
+
+  // Explicit --force-replace still replaces in-place when requested
+  const forcedPlacements = planVaultEmojiPlacements(
+    [{ emoji_key: 'potion_dp_calm_minor', emoji_api_name: 'potion_dp_calm_minor', animated: false }],
+    guildEmojiListsResume,
+    { preExistingIds: nonVaultPreExisting, forceReplace: true },
+  );
+  assert.equal(forcedPlacements[0].action, 'replace');
+  assert.deepEqual(forcedPlacements[0].delete_old, {
+    guild_id: '1579920597146927127',
+    id: '1581000000000000001',
+  });
+
   // Verify --dry-run scans source directory and performs 0 file mutations
   const tmpSrcDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sumi-v26-dryrun-src-'));
   const tmpRepoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sumi-v26-dryrun-repo-'));
@@ -444,7 +530,8 @@ test('4. 6-Server Emoji Vault priority order, static (50) vs animated GIF (50) s
   cctx.fillRect(0, 0, 64, 64);
   cctx.fillStyle = '#38bdf8';
   cctx.fillRect(16, 16, 32, 32);
-  fs.writeFileSync(path.join(tmpSrcDir, 'potion_dp_calm_minor.png'), await c.encode('png'));
+  const samplePngBuf = await c.encode('png');
+  fs.writeFileSync(path.join(tmpSrcDir, 'potion_dp_calm_minor.png'), samplePngBuf);
   fs.writeFileSync(path.join(tmpSrcDir, 'thutrieu_wave.gif'), TINY_VALID_GIF_BUF);
 
   const plan = planDongPhuAssetIngestion({
@@ -466,4 +553,51 @@ test('4. 6-Server Emoji Vault priority order, static (50) vs animated GIF (50) s
     false,
     '--dry-run must write 0 files',
   );
+
+  // Scenario D (Fix Round 1 — Finding #2): --emojis-only with absent/empty sourceDir falls back to pre-installed assets/<target_rel_path>
+  const absentSourceDir = path.join(tmpRepoDir, 'non_existent_generated_output');
+  const installedPotionTarget = path.join(tmpRepoDir, 'assets/items/potion_dp_calm_minor.webp');
+  const installedChamberTarget = path.join(tmpRepoDir, 'assets/dong_phu/dp_1_thanh_van.webp');
+  const normInstalled = await normalizeDongPhuSpriteBuffer(samplePngBuf);
+  fs.mkdirSync(path.dirname(installedPotionTarget), { recursive: true });
+  fs.mkdirSync(path.dirname(installedChamberTarget), { recursive: true });
+  fs.writeFileSync(installedPotionTarget, normInstalled.buffer);
+  fs.writeFileSync(installedChamberTarget, normInstalled.buffer);
+
+  const planWithoutEmojisOnly = planDongPhuAssetIngestion({
+    sourceDir: absentSourceDir,
+    repoRoot: tmpRepoDir,
+    emojisOnly: false,
+  });
+  assert.equal(planWithoutEmojisOnly.matchedCount, 0);
+
+  const planWithEmojisOnly = planDongPhuAssetIngestion({
+    sourceDir: absentSourceDir,
+    repoRoot: tmpRepoDir,
+    emojisOnly: true,
+  });
+  assert.equal(planWithEmojisOnly.matchedCount, 2);
+  assert.equal(planWithEmojisOnly.matched[0].uid, 'potion_dp_calm_minor');
+  assert.equal(planWithEmojisOnly.matched[0].staticSourcePath, installedPotionTarget);
+  assert.equal(planWithEmojisOnly.matched[1].uid, 'dp_1_thanh_van');
+  assert.equal(planWithEmojisOnly.matched[1].staticSourcePath, installedChamberTarget);
+
+  const emojisOnlyDryRes = await runDongPhuAssetIngest(
+    ['--emojis-only', '--dry-run', '--source', absentSourceDir],
+    { repoRoot: tmpRepoDir, silent: true },
+  );
+  assert.equal(emojisOnlyDryRes.mode, 'DRY-RUN');
+  assert.equal(emojisOnlyDryRes.emojisOnly, true);
+  assert.equal(emojisOnlyDryRes.matchedCount, 2);
+
+  // Also exercise the --emojis-only --apply (without --upload-vault-emojis, 0 CDP calls) payload-building branch
+  const emojisOnlyLocalBuildRes = await runDongPhuAssetIngest(
+    ['--emojis-only', '--apply', '--source', absentSourceDir],
+    { repoRoot: tmpRepoDir, silent: true },
+  );
+  assert.equal(emojisOnlyLocalBuildRes.mode, 'APPLY');
+  assert.equal(emojisOnlyLocalBuildRes.emojisOnly, true);
+  assert.equal(emojisOnlyLocalBuildRes.matchedCount, 2);
+  assert.equal(emojisOnlyLocalBuildRes.writtenFiles, 0);
+  assert.equal(emojisOnlyLocalBuildRes.emojiUploadResult, null);
 });

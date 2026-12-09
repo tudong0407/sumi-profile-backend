@@ -200,6 +200,7 @@ export function planDongPhuAssetIngestion({
   sourceDir = DEFAULT_SOURCE_DIR,
   overrideDir = null,
   repoRoot = ROOT,
+  emojisOnly = false,
 } = {}) {
   const { resolvedPromptsPath, manifest } = loadPromptsManifest(promptsPath);
   const items = Array.isArray(manifest?.items) ? manifest.items : [];
@@ -247,17 +248,24 @@ export function planDongPhuAssetIngestion({
 
     const staticHit = staticMap.get(uid) || null;
     const gifHit = gifMap.get(uid) || null;
-    if (staticHit?.abs || gifHit?.abs) {
+    const installedTargetExists = Boolean(emojisOnly && fs.existsSync(absTarget));
+    const effectiveStaticPath = staticHit?.abs || (installedTargetExists ? absTarget : null);
+    const effectivePackLabel =
+      gifHit?.packLabel
+      || staticHit?.packLabel
+      || (installedTargetExists ? 'installed_assets' : 'source');
+
+    if (effectiveStaticPath || gifHit?.abs) {
       matched.push({
         uid,
         emoji_key: emojiKey,
         emoji_api_name: emojiKey,
         name_vi: entry.name_vi || uid,
         group_code: groupCode,
-        staticSourcePath: staticHit?.abs || null,
+        staticSourcePath: effectiveStaticPath,
         animatedGifPath: gifHit?.abs || null,
         isAnimatedEmoji: Boolean(gifHit?.abs),
-        sourcePack: gifHit?.packLabel || staticHit?.packLabel || 'source',
+        sourcePack: effectivePackLabel,
         target_rel_path: relTarget,
         absTarget,
       });
@@ -270,6 +278,7 @@ export function planDongPhuAssetIngestion({
     promptsPath: resolvedPromptsPath,
     sourceDir,
     overrideDir,
+    emojisOnly: Boolean(emojisOnly),
     totalEntries: items.length,
     countsByGroup,
     matchedCount: matched.length,
@@ -556,19 +565,54 @@ export function formatCustomEmojiRecord({ id, name, animated, guildId }) {
 }
 
 /**
+ * Collects pre-existing emoji snowflake IDs from custom_emojis.json EXCLUDING any record
+ * whose `guild_id` already belongs to one of the 6 Emoji Vault Guilds.
+ * Ensures idempotent re-runs and mid-batch checkpoint resumes (`every 10 items`) adopt
+ * already-uploaded Vault emojis cleanly with 0 DELETE+POST snowflake churn.
+ */
+export function collectNonVaultPreExistingEmojiIds(
+  customEmojis = {},
+  vaultGuilds = EMOJI_VAULT_GUILDS,
+) {
+  const vaultGuildIdSet = new Set(
+    (vaultGuilds || []).map((g) => String(g?.id || '').trim()).filter(Boolean),
+  );
+  const ids = new Set();
+  for (const rec of Object.values(customEmojis || {})) {
+    const id = String(rec?.id || '').trim();
+    if (!id) continue;
+    const recGuildId = String(rec?.guild_id || '').trim();
+    if (recGuildId && vaultGuildIdSet.has(recGuildId)) {
+      continue;
+    }
+    ids.add(id);
+  }
+  return ids;
+}
+
+/**
  * Deterministic 6-Server Emoji Vault spillover planner:
  *  - Tracks independent `50` static and `50` animated GIF pools across Vault Guilds #1..#6.
  *  - Automatically spills over to the next Vault Guild when a guild's static or animated pool is full.
+ *  - Adopts unchanged Vault emojis on idempotent re-runs / checkpoint resumes when `forceReplace === false`.
  */
 export function planVaultEmojiPlacements(
   desiredEmojis = [],
   guildEmojiListsById = {},
   {
     vaultGuilds = EMOJI_VAULT_GUILDS,
-    preExistingIds = new Set(),
+    customEmojis = null,
+    preExistingIds = null,
     forceReplace = false,
   } = {},
 ) {
+  const effectivePreExistingIds =
+    preExistingIds instanceof Set
+      ? preExistingIds
+      : customEmojis
+        ? collectNonVaultPreExistingEmojiIds(customEmojis, vaultGuilds)
+        : new Set();
+
   const guildStates = vaultGuilds.map((g) => {
     const list = Array.isArray(guildEmojiListsById?.[g.id]) ? guildEmojiListsById[g.id] : [];
     let staticCount = 0;
@@ -608,7 +652,7 @@ export function planVaultEmojiPlacements(
 
     if (existingGuildState && existingEmoji) {
       const samePool = Boolean(existingEmoji.animated) === isAnimated;
-      if (samePool && !forceReplace && !preExistingIds.has(String(existingEmoji.id))) {
+      if (samePool && !forceReplace && !effectivePreExistingIds.has(String(existingEmoji.id))) {
         placements.push({
           emoji_key: emojiKey,
           emoji_api_name: apiName,
@@ -840,9 +884,7 @@ export async function uploadVaultEmojisViaBotGhostCdp(
     const customEmojis = fs.existsSync(customEmojisPath)
       ? JSON.parse(fs.readFileSync(customEmojisPath, 'utf8'))
       : {};
-    const preExistingIds = new Set(
-      Object.values(customEmojis).map((e) => String(e?.id || '')).filter(Boolean),
-    );
+    const preExistingIds = collectNonVaultPreExistingEmojiIds(customEmojis, vaultGuilds);
 
     const guildEmojiListsById = {};
     for (const g of vaultGuilds) {
@@ -980,10 +1022,12 @@ export async function runDongPhuAssetIngest(
     sourceDir: args.sourceDir,
     overrideDir: args.overrideDir,
     repoRoot,
+    emojisOnly: args.emojisOnly,
   });
 
   const summaryPayload = {
     mode: args.apply ? 'APPLY' : 'DRY-RUN',
+    emojisOnly: args.emojisOnly,
     uploadVaultEmojis: args.uploadVaultEmojis,
     promptsPath: plan.promptsPath,
     sourceDir: plan.sourceDir,
@@ -1028,10 +1072,13 @@ export async function runDongPhuAssetIngest(
     for (const item of plan.matched) {
       let normBuf = null;
       if (!item.animatedGifPath) {
-        if (!fs.existsSync(item.absTarget)) {
+        const diskSpritePath = fs.existsSync(item.absTarget)
+          ? item.absTarget
+          : item.staticSourcePath;
+        if (!diskSpritePath || !fs.existsSync(diskSpritePath)) {
           throw new Error(`--emojis-only expected normalized WebP on disk: ${item.absTarget}`);
         }
-        normBuf = fs.readFileSync(item.absTarget);
+        normBuf = fs.readFileSync(diskSpritePath);
       }
       const payload = await buildDiscordEmojiUploadPayload({
         normalizedBuffer: normBuf,
