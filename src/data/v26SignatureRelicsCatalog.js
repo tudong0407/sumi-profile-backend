@@ -942,18 +942,18 @@ const SIGNATURE_OWNER_SPECS = [
     gemName: '« Đoạn Tuyệt Thời Không Liệt Kính Châu »',
     soulName: '« Hư Vô Đoạn Tuyệt Tinh Linh Hồn »',
     wSkill: 'Tinh Kính Phá Giới Đoạn Thuẫn',
-    wDesc: 'Cứ 2 hiệp cướp 40% khiên địch, mỗi đòn giảm 16% SPD (tối đa 48%) & xóa 1 buff địch mỗi 2 hiệp.',
-    wHax: { stealShieldEvery2TurnsPct: 0.40, spdDebuffOnHitPct: 0.16, spdDebuffMaxTotal: 0.48, spdDebuffTurns: 3, stripEnemyBuffInterval: 2 },
+    wDesc: 'Chuyển 30% SPD thành ATK, xuyên 44% DEF, hút 26% máu, cứ 2 hiệp cướp 40% khiên & mỗi đòn giảm 14% SPD địch (tối đa 42%).',
+    wHax: { spdToAtkPct: 0.30, defPiercePct: 0.44, lifestealPct: 0.26, stealShieldEvery2TurnsPct: 0.40, spdDebuffOnHitPct: 0.14, spdDebuffMaxTotal: 0.42, spdDebuffTurns: 3, stripEnemyBuffInterval: 2 },
     wUlt: { name: 'Tinh Kính Phá Giới Đoạn Tuyệt', atkRatio: 1.58, stripBuffCount: 2, sustainedAura: { label: 'Đoạn Tuyệt Phá Giới', durationTurns: 3, shieldErodePct: 0.28, stripBuffPerTurn: 1 } },
-    wGen: { name: 'Phá Giới Đoạn Tuyệt Luật', kind: 'void_erode_law', dmgMult: 0.21, shieldErodePct: 0.20, desc: 'Trục Vũ Khí: Mọi đòn công ăn mòn 20% khiên đối thủ trước khi tính sát thương & tăng +21% uy lực Hư Không.' },
+    wGen: { name: 'Phá Giới Đoạn Tuyệt Luật', kind: 'void_erode_law', dmgMult: 0.21, shieldErodePct: 0.20, spdScaleTruePct: 0.32, desc: 'Trục Vũ Khí: Biến 32% SPD thành sát thương Hư Không chuẩn, ăn mòn 20% khiên trước đòn đánh & tăng +21% uy lực.' },
     gSkill: 'Liệt Kính Thời Không Hộ Châu',
-    gDesc: 'Đầu trận khiên 92% HP, 38% phản ngược debuff & tăng +22% né tránh.',
-    gHax: { startShieldPct: 0.92, debuffReflectChance: 0.38, dodgePct: 0.22, trueDmgResistPct: 0.26 },
+    gDesc: 'Đầu trận khiên 92% HP, giảm 28% sát thương, +22% né tránh (+10% trần né, né hồi 8% HP), 38% phản debuff & kháng 28% ST chuẩn.',
+    gHax: { startShieldPct: 0.92, dmgRedPct: 0.28, dodgePct: 0.22, dodgeCapBonus: 0.10, onDodgeHealPct: 0.08, debuffReflectChance: 0.38, trueDmgResistPct: 0.28 },
     gUlt: { name: 'Liệt Kính Thời Không Bất Xâm', shieldPct: 0.46, reflectAllDebuffs: true, dodgeBuffPct: 0.24, dodgeBuffTurns: 2 },
-    gGen: { name: 'Thời Không Liệt Kính Kết Giới', kind: 'sanctuary_ward_law', wardDmgCutPct: 0.17, turnShieldPct: 0.11, desc: 'Trục Bảo Ngọc: Liệt Kính Châu cắt 17% sát thương & sinh 11% MaxHP khiên mỗi hiệp.' },
+    gGen: { name: 'Thời Không Liệt Kính Kết Giới', kind: 'sanctuary_ward_law', wardDmgCutPct: 0.18, turnShieldPct: 0.10, turnHealPct: 0.07, desc: 'Trục Bảo Ngọc: Liệt Kính Châu cắt 18% sát thương, hồi 7% MaxHP & sinh 10% MaxHP khiên mỗi hiệp.' },
     sSkill: 'Hư Vô Đoạn Tuyệt Thời Hồn',
-    sDesc: 'Tăng +18% SPD vĩnh viễn, đầu trận cướp 28% SPD địch & khóa HAX địch 1 hiệp.',
-    sHax: { permanentSpdBonusPct: 0.18, startSpdStealPct: 0.28, startHaxLockTurns: 1 },
+    sDesc: 'Tăng +20% SPD vĩnh viễn, đầu trận cướp 28% SPD & khóa HAX địch 1 hiệp, mỗi hiệp hồi 9% HP, thanh tẩy 1 debuff & bỏ qua 22% giảm ST địch.',
+    sHax: { permanentSpdBonusPct: 0.20, startSpdStealPct: 0.28, startHaxLockTurns: 1, turnHealPct: 0.09, turnCleanse: 1, ignoreEnemyDmgRedPct: 0.22 },
     sUlt: { name: 'Đoạn Tuyệt Tinh Linh Thời Vực', addLinhMach: 2, spdBuffPct: 0.24, spdBuffTurns: 2, sustainedAura: { label: 'Thời Không Trì Trệ', durationTurns: 3, spdSlowPct: 0.16, linhMachPerTurn: 1 } },
     sGen: { name: 'Hư Vô Đoạn Mạch Tuần Hoàn', kind: 'cadence_domain_law', veinEvery2Turns: 1, spdPulsePct: 0.13, ultCdReduce: 1, desc: 'Trục Chiến Hồn: Thời không đoạn mạch nạp +1 Linh Mạch mỗi 2 hiệp & tăng +13% SPD.' },
   },
@@ -1077,13 +1077,15 @@ function scaleHaxEntryForStage(baseHax, stage, isTruTien = false) {
   const out = {};
   for (const [k, v] of Object.entries(baseHax)) {
     if (typeof v === 'number') {
-      if (k.endsWith('Turns') || k.endsWith('Interval') || k.endsWith('Max') || k.endsWith('Stacks') || k === 'turnCleanse' || k === 'lowEnemyHpThreshold' || k === 'emergencyThreshold') {
+      if (k.endsWith('Turns') || k.endsWith('Interval') || k.endsWith('Max') || k.endsWith('Stacks') || k === 'turnCleanse' || k === 'lowEnemyHpThreshold' || k === 'emergencyThreshold' || k === 'dodgeCapBonus') {
         out[k] = v;
+      } else if (k === 'spdToAtkPct' || k === 'defToAtkPct') {
+        out[k] = mult === 1.0 ? v : Math.min(0.65, Number((v * mult).toFixed(4)));
       } else if (k === 'defPiercePct' || k === 'critDefPiercePct') {
         out[k] = Math.min(maxDefPierce, Number((v * mult).toFixed(4)));
       } else if (k === 'shieldPiercePct' || k === 'critShieldPiercePct') {
         out[k] = Math.min(maxShieldPierce, Number((v * mult).toFixed(4)));
-      } else if (k === 'dmgRedPct' || k === 'trueDmgResistPct' || k === 'reflectPct' || k === 'dodgePct' || k === 'dotResistPct' || k === 'dotShieldResistPct' || k === 'ccResistPct') {
+      } else if (k === 'dmgRedPct' || k === 'trueDmgResistPct' || k === 'reflectPct' || k === 'dodgePct' || k === 'spdLeadDodgeMaxPct' || k === 'dotResistPct' || k === 'dotShieldResistPct' || k === 'ccResistPct') {
         out[k] = mult === 1.0 ? v : Math.min(0.85, Number((v * mult).toFixed(4)));
       } else {
         out[k] = mult === 1.0 ? v : Number((v * mult).toFixed(4));

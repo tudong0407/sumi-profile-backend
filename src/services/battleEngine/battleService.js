@@ -74,6 +74,8 @@ import {
   hasFirstStrikePriority,
   applyHeal,
   getEffectiveCombatSpd,
+  getConvertedBonusAtk,
+  shouldTriggerExtraStrike,
   getTrueDamageResistPct,
   computeEffectiveDefPiercePct,
   computeEffectiveShieldPiercePct,
@@ -1505,7 +1507,7 @@ function executeHit({
       const targetTrueRes = getTrueDamageResistPct(target, actor, turnNumber, gCtxOpts);
       const forcedDefMit = effDef / (effDef + 10000);
       let calc = Math.max(50, Math.floor(forcedDamage * 2.00 * (1 - forcedDefMit) * effElemMult * Number(genHitCtx.dmgMult || 1)))
-        + Math.floor(Number(genHitCtx.bonusTrueDmg || 0) * Math.max(0, 1 - targetTrueRes));
+        + Math.floor((Number(genHitCtx.bonusTrueDmg || 0) + Number(genHitCtx.bonusTrueDamage || 0)) * Math.max(0, 1 - targetTrueRes));
       if (dodgeRes?.isGraze) {
         calc = Math.max(1, Math.floor(calc * Number(dodgeRes.grazeMult || 0.5)));
       }
@@ -2246,9 +2248,7 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
           for (const h of actorV13) {
             if (h.extraStrike && actor.currentHp > 0 && actualTarget.currentHp > 0) {
               const es = h.extraStrike;
-              const shouldTrigger = es.always === true
-                ? true
-                : (es.everyNTurns > 0 ? (turnNumber % es.everyNTurns === 0) : (rng() < Math.min(0.60, (es.chance || 0) * haxMult)));
+              const shouldTrigger = shouldTriggerExtraStrike(es, actor, actualTarget, turnNumber, rng, haxMult);
               if (shouldTrigger) {
                 executeHit({
                   actor,
@@ -2262,7 +2262,7 @@ export async function simulateBattle(attackerUserOrId, defenderUserOrId, options
                   role,
                   turns,
                   label: h.extraStrike.label,
-                  forcedDamage: Math.floor(actor.atk * h.extraStrike.atkRatio),
+                  forcedDamage: Math.floor((actor.atk + getConvertedBonusAtk(actor)) * h.extraStrike.atkRatio),
                   forcedDefPiercePct: h.extraStrike.defPierce || 0,
                   forcedShieldPiercePct: h.extraStrike.shieldPierce || 0,
                   forcedDodgeIgnorePct: h.extraStrike.dodgeIgnore || 0,
@@ -2933,9 +2933,7 @@ export function simulateBattleFast(attacker, defender, options = {}) {
             const h = actorV13[i];
             if (h.extraStrike && actor.currentHp > 0 && actualTarget.currentHp > 0) {
               const es = h.extraStrike;
-              const shouldTrigger = es.always === true
-                ? true
-                : (es.everyNTurns > 0 ? (turnNumber % es.everyNTurns === 0) : (rng() < Math.min(0.60, (es.chance || 0) * haxMult)));
+              const shouldTrigger = shouldTriggerExtraStrike(es, actor, actualTarget, turnNumber, rng, haxMult);
               if (shouldTrigger) {
                 executeHit({
                   actor,
@@ -2948,7 +2946,7 @@ export function simulateBattleFast(attacker, defender, options = {}) {
                   turnNumber,
                   role,
                   turns: null,
-                  forcedDamage: Math.floor(actor.atk * h.extraStrike.atkRatio),
+                  forcedDamage: Math.floor((actor.atk + getConvertedBonusAtk(actor)) * h.extraStrike.atkRatio),
                   forcedDefPiercePct: h.extraStrike.defPierce || 0,
                   forcedShieldPiercePct: h.extraStrike.shieldPierce || 0,
                   forcedDodgeIgnorePct: h.extraStrike.dodgeIgnore || 0,

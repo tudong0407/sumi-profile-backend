@@ -35,6 +35,7 @@ import {
   isControlImmune,
   absorbDamageWithShield,
   isCombatantImmortal,
+  getEffectiveCombatSpd,
 } from './haxEngine.js';
 
 export const TIER_RANK = Object.freeze({
@@ -2369,12 +2370,13 @@ const RAW_GENESIS_SKILLS = [
     mechanicTag: 'thermodynamic_buff_domain_half_life_decay',
     mirrorEnemyFactor: 0.15,
     mirrorSelfFactor: 0.35,
-    desc: 'Chu kỳ Bán Rã Trạng Thái mỗi hiệp làm suy giảm hiệu lực Buff chỉ số & Lãnh Địa địch (-18%/hiệp, tối đa -54%), hóa phần phân rã thành Bụi Phân Rã rỉa máu 2 hiệp, Màn Chắn Pha & nhịp SPD.',
+    desc: 'Chu kỳ Bán Rã Trạng Thái mỗi hiệp làm suy giảm hiệu lực Buff chỉ số & Lãnh Địa địch (-18%/hiệp, tối đa -54%), hóa phần phân rã thành Bụi Phân Rã 2 hiệp, ăn mòn Lệch Pha theo SPD khi nhanh hơn địch, hồi phục Màn Chắn Pha & nhịp hút máu/xuyên giáp duy trì.',
     onBattleStart(ctx) {
       const { actor, scale, log } = ctx;
       const g = getOrCreateGenesisState(actor);
       g.flags.halfLifeStage = 0;
-      addCombatantStatPct(actor, 'spd', scale(0.18, 'selfStat'));
+      addCombatantStatPct(actor, 'spd', scale(0.22, 'selfStat'));
+      ctx.shield(actor, actor.maxHp * scale(0.24, 'selfShield'), 'Màn Chắn Pha Khai Trận');
       log('Khởi Động Chu Kỳ Bán Rã Hư Vô');
     },
     onTurnStart(ctx) {
@@ -2384,6 +2386,7 @@ const RAW_GENESIS_SKILLS = [
       g.flags.halfLifeStage = nextStage;
       const decayPct = Math.min(0.54, 0.18 * nextStage);
       let decayedEvents = 0;
+      const actorSpd = getEffectiveCombatSpd(actor);
 
       for (const foe of enemies) {
         if (!foe || foe.currentHp <= 0) continue;
@@ -2413,12 +2416,27 @@ const RAW_GENESIS_SKILLS = [
           ignoresShield: true,
           label: 'Bụi Phân Rã Hư Không',
         });
+        if (actorSpd > getEffectiveCombatSpd(foe)) {
+          const phaseErosion = Math.max(
+            100,
+            Math.floor((actorSpd * 0.36 + foe.maxHp * (0.025 + 0.01 * nextStage)) * scale(1.0, 'enemyDot')),
+          );
+          ctx.dealGenesisDmg(foe, phaseErosion, 'true', 'Lệch Pha Thời Không');
+        }
       }
 
       const phaseShield = actor.maxHp * (0.07 + Math.min(4, decayedEvents) * 0.015) * scale(1.0, 'selfShield');
       ctx.shield(actor, phaseShield, 'Màn Chắn Pha');
+      ctx.heal(actor, actor.maxHp * 0.075 * scale(1.0, 'selfHeal'), 'Hồi Pha Hư Không');
       addCombatantStatPct(actor, 'spd', scale(0.05, 'selfStat'));
       log(`Bán Rã Hào Quang -${Math.round(decayPct * 100)}% (${decayedEvents} nguồn suy rã)`);
+    },
+    onPreAttack(ctx, hitCtx) {
+      const { actor, target, scale, pairCtx } = ctx;
+      hitCtx.lifestealPct = Math.max(hitCtx.lifestealPct || 0, scale(0.26, 'selfHeal'));
+      if (target && getEffectiveCombatSpd(actor) > getEffectiveCombatSpd(target)) {
+        hitCtx.defPiercePct = Math.max(hitCtx.defPiercePct || 0, pairCtx.isMirrorEnemy ? 0.16 : 0.42);
+      }
     },
   },
 
@@ -3013,6 +3031,12 @@ export function triggerGenesisPreAttack(actor, target, hitCtx = {}, rng = Math.r
       }
       if (Number(p.defScaleTruePct || 0) > 0) {
         const bonusTrue = Math.floor(Number(actor.def || 0) * Number(p.defScaleTruePct) * offDamp);
+        if (bonusTrue > 0) {
+          hitCtx.bonusTrueDamage = Number(hitCtx.bonusTrueDamage || 0) + bonusTrue;
+        }
+      }
+      if (Number(p.spdScaleTruePct || 0) > 0) {
+        const bonusTrue = Math.floor(getEffectiveCombatSpd(actor) * Number(p.spdScaleTruePct) * offDamp);
         if (bonusTrue > 0) {
           hitCtx.bonusTrueDamage = Number(hitCtx.bonusTrueDamage || 0) + bonusTrue;
         }

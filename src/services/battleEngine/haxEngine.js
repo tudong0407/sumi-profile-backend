@@ -2100,7 +2100,18 @@ export function evaluateTargetDodgePhase(actor, target, rng, opts = {}) {
     };
   }
 
+  const effActorSpd = getEffectiveCombatSpd(actor);
+  const effTargetSpd = getEffectiveCombatSpd(target);
+  const spdLeadDodgeMax = Math.min(0.35, sumV13Prop(targetV13, 'spdLeadDodgeMaxPct'));
+  let spdLeadDodgeBonus = 0;
+  if (spdLeadDodgeMax > 0) {
+    const leadRatio = Math.max(0, (effTargetSpd - effActorSpd) / Math.max(1, effActorSpd));
+    const spdDodgeFactor = Math.min(1.0, 0.35 + (leadRatio / 0.50) * 0.65);
+    spdLeadDodgeBonus = spdLeadDodgeMax * spdDodgeFactor;
+  }
+
   let rawDodge = sumV13Prop(targetV13, 'dodgePct')
+    + spdLeadDodgeBonus
     + Number(targetDomOwn.dodgeBonusPct || 0)
     + (target.state?.ultDodgeBuffTurns > 0 ? Number(target.state.ultDodgeBuffPct || 0) : 0)
     + getGenesisDodgeBonus(target, actor, opts);
@@ -2118,8 +2129,6 @@ export function evaluateTargetDodgePhase(actor, target, rng, opts = {}) {
   }
 
   // SPD Advantage Accuracy: +4% per 10% SPD lead (max +20%) reduces enemy dodge
-  const effActorSpd = getEffectiveCombatSpd(actor);
-  const effTargetSpd = getEffectiveCombatSpd(target);
   const actorPtPhaseAmp = Number(getPhapTuongMods(actor).phaseTempoScalePct || 0);
   const spdLeadAcc = effActorSpd > effTargetSpd
     ? Math.min(0.25, Math.floor(((effActorSpd - effTargetSpd) / Math.max(1, effTargetSpd)) / 0.10) * 0.04 * (1 + actorPtPhaseAmp))
@@ -2258,6 +2267,37 @@ export function evaluateTargetDodgePhase(actor, target, rng, opts = {}) {
 }
 
 /**
+ * Tính tổng ATK chuyển hóa từ DEF (defToAtkPct <= 0.65) và SPD thực chiến (spdToAtkPct <= 0.65).
+ */
+export function getConvertedBonusAtk(actor) {
+  if (!actor) return 0;
+  const actorV13 = getActiveV13List(actor);
+  const actorDomOwn = getDomainOwnBuffs(actor);
+  const defToAtkPct = Math.min(0.65, sumV13Prop(actorV13, 'defToAtkPct') + Number(actorDomOwn.defToAtkPct || 0));
+  const spdToAtkPct = Math.min(0.65, sumV13Prop(actorV13, 'spdToAtkPct') + Number(actorDomOwn.spdToAtkPct || 0));
+  const defToAtk = defToAtkPct > 0 ? Math.floor((actor.def || 0) * defToAtkPct) : 0;
+  const spdToAtk = spdToAtkPct > 0 ? Math.floor(getEffectiveCombatSpd(actor) * spdToAtkPct) : 0;
+  return defToAtk + spdToAtk;
+}
+
+/**
+ * Kiểm tra điều kiện kích hoạt đòn đánh bổ sung (extraStrike):
+ * hỗ trợ always, spdLeadThreshold (SPD hơn địch >= X% -> tất định 2 đòn/hiệp), everyNTurns, và chance.
+ */
+export function shouldTriggerExtraStrike(es, actor, target, turnNumber, rng, haxMult = 1) {
+  if (!es) return false;
+  if (es.always === true) return true;
+  if (typeof es.spdLeadThreshold === 'number' && es.spdLeadThreshold > 0) {
+    const mySpd = getEffectiveCombatSpd(actor);
+    const foeSpd = Math.max(1, getEffectiveCombatSpd(target));
+    if (mySpd >= foeSpd * (1 + es.spdLeadThreshold)) return true;
+    return (es.chance || 0) > 0 ? (rng() < Math.min(0.60, Number(es.chance) * haxMult)) : false;
+  }
+  if (es.everyNTurns > 0) return turnNumber % es.everyNTurns === 0;
+  return rng() < Math.min(0.60, (es.chance || 0) * haxMult);
+}
+
+/**
  * Giai đoạn 3: Tính toán ra đòn (onAttack)
  */
 export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { multiplier: 1, isTrueDamage: false }, opts = {}) {
@@ -2390,9 +2430,8 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
   }
 
   // 3. Áp dụng debuff ATK/DEF & Xuyên Giáp (Hyperbolic DEF M=2.00, K=10000)
-  const defToAtkPct = Math.min(0.65, sumV13Prop(actorV13, 'defToAtkPct') + Number(actorDomOwn.defToAtkPct || 0));
-  const defToAtk = Math.floor((actor.def || 0) * defToAtkPct);
-  const effectiveAtk = Math.max(50, Math.round((actor.atk + defToAtk) * (1 - Math.min(0.65, actor.state.atkDebuffPct || 0))));
+  const convertedBonusAtk = getConvertedBonusAtk(actor);
+  const effectiveAtk = Math.max(50, Math.round((actor.atk + convertedBonusAtk) * (1 - Math.min(0.65, actor.state.atkDebuffPct || 0))));
   const totalDefRed = Math.min(0.75, (target.state.defDebuffPct || 0) + Number(targetDomInDeb.defReductionPct || 0));
   const baseDefTarget = elemData.isTrueDamage ? 0 : Math.max(0, Math.round(target.def * (1 - totalDefRed)));
 
@@ -2505,9 +2544,10 @@ export function triggerAttackPhase(actor, target, baseDamage, rng, elemData = { 
   if (genHitCtx.dmgMult && genHitCtx.dmgMult !== 1) {
     damage = Math.max(50, Math.floor(damage * genHitCtx.dmgMult));
   }
-  if ((genHitCtx.bonusTrueDmg || 0) > 0) {
+  const genBonusTrue = Number(genHitCtx.bonusTrueDmg || 0) + Number(genHitCtx.bonusTrueDamage || 0);
+  if (genBonusTrue > 0) {
     const ptGenScale = 1 + Number(actorPtMods.ultimateGenesisScalePct || 0);
-    damage += Math.floor(Number(genHitCtx.bonusTrueDmg) * ptGenScale * Math.max(0, 1 - targetTrueRes));
+    damage += Math.floor(genBonusTrue * ptGenScale * Math.max(0, 1 - targetTrueRes));
   }
   // Hư Không b2 (entropyStripScalePct) & Ám b3 (executeLowHpScalePct) proportional combat damage amplifiers
   if (Number(actorPtMods.entropyStripScalePct || 0) > 0 && target.shield > 0) {
@@ -3007,9 +3047,7 @@ export function triggerDamageReceived(target, incomingDamage, attacker, rng, dmg
     };
     for (const h of targetV13) {
       if (h.counterOnHitAtkRatio > 0 && target.currentHp > 0) {
-        const counterDefToAtkPct = Math.min(0.65, sumV13Prop(targetV13, 'defToAtkPct') + Number(getDomainOwnBuffs(target).defToAtkPct || 0));
-        const counterDefBonus = Math.floor((target.def || 0) * counterDefToAtkPct);
-        const effCounterAtk = (target.atk || 0) + counterDefBonus;
+        const effCounterAtk = (target.atk || 0) + getConvertedBonusAtk(target);
         const totalAttackerDefRed = Math.min(0.75, (attacker?.state?.defDebuffPct || 0) + Number(getDomainIncomingDebuffs(attacker).defReductionPct || 0));
         const baseAttackerDef = Math.max(0, Math.round((attacker?.def || 0) * (1 - totalAttackerDefRed)));
         const effAtkDef = Math.floor(baseAttackerDef * (1 - Math.min(0.90, h.counterOnHitDefPierce || 0)));

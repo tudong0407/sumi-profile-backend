@@ -19,7 +19,18 @@ import {
   PHASE3_DOT_IMMUNE_CONVERT_IDS,
 } from '../../src/services/battleEngine/v13HaxRegistry.js';
 import { resolveSideModifiers } from '../../src/services/battleEngine/domainEngine.js';
-import { computeEffectiveDefPiercePct, computeEffectiveShieldPiercePct } from '../../src/services/battleEngine/haxEngine.js';
+import {
+  computeEffectiveDefPiercePct,
+  computeEffectiveShieldPiercePct,
+  getConvertedBonusAtk,
+  shouldTriggerExtraStrike,
+  triggerAttackPhase,
+  triggerDamageReceived,
+  evaluateTargetDodgePhase,
+} from '../../src/services/battleEngine/haxEngine.js';
+import { createInitialCombatState, compileCombatant } from '../../src/services/battleEngine/statsCompiler.js';
+import { simulateBattle } from '../../src/services/battleEngine/battleService.js';
+import { simulateTeamBattle } from '../../src/services/battleEngine/teamBattleService.js';
 import {
   __resetPhapTuongTestStore,
   getPhapTuongHub,
@@ -567,4 +578,137 @@ test('8. All 118 Divine Senses & Realms are 100% unique, Elves separated cleanly
   assert.ok(indexHtml.includes('<option value="hon_nguyen">'), 'Missing Hồn Nguyên option in #pet-rar');
   assert.ok(appJs.includes('getPetApexTierOrder'), 'Missing getPetApexTierOrder apex sort');
   assert.ok(appJs.includes('sig-showcase-grid') && appJs.includes('sig-showcase-card'), 'Missing large 3-relic Cứu Cực showcase grid');
+});
+
+test('9. Hư Vô Elf SPD-conversion hooks: spdToAtkPct (<=0.65 cap), spdLeadDodgeMaxPct (Guard 4 <=55%), and extraStrike.spdLeadThreshold (1v1 & 3v3 parity)', async () => {
+  const mkUnit = (id, overrides = {}) => ({
+    id,
+    name: id,
+    petType: 'hoa_thach_nham_nham',
+    element: 'Hư Không',
+    atk: 1000,
+    def: 0,
+    spd: 2000,
+    baseSpd: 2000,
+    maxHp: 50000,
+    currentHp: 50000,
+    shield: 0,
+    critRate: 0,
+    equipment: { weapon: null, gem: null, soul: null },
+    domainRuntime: { own: { buffs: {} }, incomingDebuffs: {} },
+    state: createInitialCombatState(),
+    ...overrides,
+  });
+
+  // 9a. spdToAtkPct converts combat SPD -> ATK capped at 0.65 in triggerAttackPhase & counter-strike
+  const spdUnit = mkUnit('spd_actor', {
+    atk: 1000,
+    spd: 10000,
+    baseSpd: 10000,
+    _v13Pet: 'hoa_thach_nham_nham',
+    _v13W: '',
+    _v13G: '',
+    _v13S: '',
+    _v13CacheList: [
+      { id: 'pet_spd', spdToAtkPct: 0.40, counterOnHitAtkRatio: 1.0, counterOnHitDefPierce: 1.0 },
+      { id: 'sig_w_spd', spdToAtkPct: 0.40 },
+    ],
+  });
+  const dummyTarget = mkUnit('dummy_t', { def: 0, spd: 1000, baseSpd: 1000 });
+  assert.equal(getConvertedBonusAtk(spdUnit), 6500, 'spdToAtkPct must cap at 0.65 (10000 * 0.65 = 6500)');
+  const atkRes = triggerAttackPhase(spdUnit, dummyTarget, 1000, () => 0.99, { multiplier: 1, isTrueDamage: false });
+  assert.equal(atkRes.damage, 15000, 'Attack spdToAtkPct capped at 0.65: (1000 + 6500) * 2 = 15000');
+  const recvRes = triggerDamageReceived(spdUnit, 500, dummyTarget, () => 0.99);
+  assert.equal(recvRes.counterStrikeDamage, 15000, 'Counter-strike spdToAtkPct capped at 0.65: (1000 + 6500) * 2 = 15000');
+
+  // 9b. spdLeadDodgeMaxPct scales with SPD lead and strictly obeys Guard 4 <= 55% dodge + <= 20% graze
+  const fastDef = mkUnit('fast_def', {
+    spd: 3000,
+    baseSpd: 3000,
+    _v13Pet: 'hoa_thach_nham_nham',
+    _v13W: '',
+    _v13G: '',
+    _v13S: '',
+    _v13CacheList: [{ id: 'pet_evade', spdLeadDodgeMaxPct: 0.20, dodgePct: 0.20, dodgeCapBonus: 0.10 }],
+  });
+  const slowAtk = mkUnit('slow_atk', { spd: 1500, baseSpd: 1500 });
+  const fastAtk = mkUnit('fast_atk', { spd: 3000, baseSpd: 3000 });
+  // vs slowAtk (lead +100% -> full +0.20 + 0.20 = 0.40 dodge): rng=0.38 dodges
+  const dodgeLead = evaluateTargetDodgePhase(slowAtk, fastDef, () => 0.38, { fastMode: true });
+  assert.equal(dodgeLead?.isDodged, true, 'SPD lead +100% must grant full +20% spdLeadDodgeMaxPct (total 40% > 0.38)');
+  // vs equal-speed fastAtk (lead 0% -> 0.35 * 0.20 = 0.07 + 0.20 = 0.27 dodge): rng=0.38 does NOT dodge
+  const dodgeEqual = evaluateTargetDodgePhase(fastAtk, fastDef, () => 0.38, { fastMode: true });
+  assert.equal(dodgeEqual, null, 'Equal SPD must only grant 35% baseline of spdLeadDodgeMaxPct (total 27% < 0.38)');
+  // Guard 4 hard cap: even with massive dodgePct + spdLeadDodgeMaxPct + dodgeCapBonus, rng=0.56 cannot full-dodge (only Graze <= 0.75)
+  const capDef = mkUnit('cap_def', {
+    spd: 5000,
+    baseSpd: 5000,
+    _v13Pet: 'hoa_thach_nham_nham',
+    _v13W: '',
+    _v13G: '',
+    _v13S: '',
+    _v13CacheList: [{ id: 'pet_cap', dodgePct: 0.80, spdLeadDodgeMaxPct: 0.35, dodgeCapBonus: 0.30 }],
+  });
+  const capRoll56 = evaluateTargetDodgePhase(slowAtk, capDef, () => 0.56, { fastMode: true });
+  assert.equal(Boolean(capRoll56?.isDodged), false, 'Guard 4 hard cap: rng=0.56 must NOT full-dodge (> 55% cap)');
+  assert.equal(capRoll56?.isGraze, true, 'Overflow above 55% must convert into Graze at rng=0.56');
+  const capRoll76 = evaluateTargetDodgePhase(slowAtk, capDef, () => 0.76, { fastMode: true });
+  assert.equal(capRoll76, null, 'Guard 4 hard cap: rng=0.76 must hit cleanly (> 55% dodge + 20% graze)');
+
+  // 9c. shouldTriggerExtraStrike unit check + live 1v1 & 3v3 parity for hu_vo_doan_tuyet_elf
+  const es = V13_PET_HAX.hu_vo_doan_tuyet_elf.extraStrike;
+  assert.equal(es?.spdLeadThreshold, 0.25, 'hu_vo_doan_tuyet_elf must define extraStrike.spdLeadThreshold = 0.25');
+  assert.equal(shouldTriggerExtraStrike(es, mkUnit('a', { spd: 1250 }), mkUnit('b', { spd: 1000 }), 1, () => 0.99, 1), true);
+  assert.equal(shouldTriggerExtraStrike(es, mkUnit('a', { spd: 1200 }), mkUnit('b', { spd: 1000 }), 1, () => 0.99, 1), false);
+
+  const huVoProfile = {
+    user_id: 'test_huvo_1v1',
+    username: 'HuVoElf',
+    level: 80,
+    pet: { pet_type: 'hu_vo_doan_tuyet_elf', level: 80, star: 8, base_atk: 1200, base_def: 1000, base_spd: 3000 },
+  };
+  const slowProfile = {
+    user_id: 'test_slow_1v1',
+    username: 'SlowTank',
+    level: 80,
+    pet: { pet_type: 'hoa_thach_nham_nham', level: 80, star: 8, base_atk: 800, base_def: 1200, base_spd: 900 },
+  };
+  const fastFoeProfile = {
+    user_id: 'test_fast_1v1',
+    username: 'FastFoe',
+    level: 80,
+    pet: { pet_type: 'hoa_thach_nham_nham', level: 80, star: 8, base_atk: 800, base_def: 1200, base_spd: 9000 },
+  };
+
+  const res1v1Fast = await simulateBattle(huVoProfile, slowProfile, { maxTurns: 3, rng: () => 0.99 });
+  const lines1v1Fast = res1v1Fast.untruncatedLogLines || [];
+  assert.ok(
+    lines1v1Fast.some((l) => l.includes('Nhị Đoạn Thời Không Trảm')),
+    '1v1 must fire Nhị Đoạn Thời Không Trảm when Hư Vô SPD >= enemy SPD * 1.25',
+  );
+
+  const res1v1Slower = await simulateBattle(huVoProfile, fastFoeProfile, { maxTurns: 2, rng: () => 0.99 });
+  const lines1v1Slower = res1v1Slower.untruncatedLogLines || [];
+  assert.equal(
+    lines1v1Slower.some((l) => l.includes('Nhị Đoạn Thời Không Trảm')),
+    false,
+    '1v1 must NOT fire Nhị Đoạn Thời Không Trảm when Hư Vô is slower than enemy',
+  );
+
+  // 3v3 parity
+  const cHuVo = await compileCombatant(huVoProfile, 'attacker');
+  const cSlow = await compileCombatant(slowProfile, 'defender');
+  const res3v3 = simulateTeamBattle([cHuVo], [cSlow], { maxTurns: 3, rng: () => 0.99 });
+  assert.ok(
+    (res3v3.untruncatedLogLines || []).some((l) => l.includes('Nhị Đoạn Thời Không Trảm')),
+    '3v3 must fire Nhị Đoạn Thời Không Trảm when Hư Vô SPD >= enemy SPD * 1.25',
+  );
+  const cHuVo2 = await compileCombatant(huVoProfile, 'attacker');
+  const cFast = await compileCombatant(fastFoeProfile, 'defender');
+  const res3v3Slower = simulateTeamBattle([cHuVo2], [cFast], { maxTurns: 2, rng: () => 0.99 });
+  assert.equal(
+    (res3v3Slower.untruncatedLogLines || []).some((l) => l.includes('Nhị Đoạn Thời Không Trảm')),
+    false,
+    '3v3 must NOT fire Nhị Đoạn Thời Không Trảm when Hư Vô is slower than enemy',
+  );
 });

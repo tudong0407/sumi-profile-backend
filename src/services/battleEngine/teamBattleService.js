@@ -26,6 +26,8 @@ import {
   hasTruTienWeapon,
   hasFirstStrikePriority,
   getEffectiveCombatSpd,
+  getConvertedBonusAtk,
+  shouldTriggerExtraStrike,
   getTrueDamageResistPct,
   computeEffectiveDefPiercePct,
   computeEffectiveShieldPiercePct,
@@ -824,7 +826,7 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
             const targetTrueRes = getTrueDamageResistPct(defender, striker, turn, gCtxOpts);
             const forcedDefMit = effDef / (effDef + 10000);
             let computedForcedDmg = Math.max(50, Math.floor(forcedDamage * 2.00 * (1 - forcedDefMit) * effElemMult * Number(genHitCtx.dmgMult || 1)))
-              + Math.floor(Number(genHitCtx.bonusTrueDmg || 0) * Math.max(0, 1 - targetTrueRes));
+              + Math.floor((Number(genHitCtx.bonusTrueDmg || 0) + Number(genHitCtx.bonusTrueDamage || 0)) * Math.max(0, 1 - targetTrueRes));
             if (dodgeRes?.isGraze) {
               computedForcedDmg = Math.max(1, Math.floor(computedForcedDmg * Number(dodgeRes.grazeMult || 0.5)));
             }
@@ -1168,14 +1170,12 @@ export function simulateTeamBattle(sideARaw, sideBRaw, opts = {}) {
           for (const h of actorV13) {
             if (h.extraStrike && actor.currentHp > 0 && actualTarget.currentHp > 0) {
               const es = h.extraStrike;
-              const shouldTrigger = es.always === true
-                ? true
-                : (es.everyNTurns > 0 ? (turn % es.everyNTurns === 0) : (rng() < Math.min(0.60, (es.chance || 0) * haxBoost)));
+              const shouldTrigger = shouldTriggerExtraStrike(es, actor, actualTarget, turn, rng, haxBoost);
               if (shouldTrigger) {
                 executeTeamStrike({
                   striker: actor,
                   defender: actualTarget,
-                  forcedDamage: Math.floor(actor.atk * h.extraStrike.atkRatio),
+                  forcedDamage: Math.floor((actor.atk + getConvertedBonusAtk(actor)) * h.extraStrike.atkRatio),
                   forcedDefPiercePct: h.extraStrike.defPierce || 0,
                   forcedShieldPiercePct: h.extraStrike.shieldPierce || 0,
                   forcedDodgeIgnorePct: h.extraStrike.dodgeIgnore || 0,
