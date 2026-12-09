@@ -80,7 +80,7 @@ function isSyntheticTestBattle(participantIds = []) {
     return true;
   }
   if (Array.isArray(participantIds) && participantIds.length > 0) {
-    return participantIds.every((id) => /^(900000|999|888|1234567890|111111)/.test(String(id || '')));
+    return participantIds.every((id) => /^(900000|999|888|1234567890|111111|calib_|sim_|bench_|test_|p[1-7]_)/i.test(String(id || '')));
   }
   return false;
 }

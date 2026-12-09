@@ -176,21 +176,17 @@ async function main() {
     process.exit(1);
   }
 
-  // 1. Trigger self-update in parallel across both physical nodes
-  const triggerEntries = await Promise.all(
-    NODE_TARGETS.map(async (node) => [node.name, await triggerNodeSelfUpdate(node, tokens)]),
-  );
-  const triggers = Object.fromEntries(triggerEntries);
-
-  // Brief pause to let restarting processes exit cleanly before polling
-  await new Promise((res) => setTimeout(res, 2_000));
-
-  // 2. Poll /health on both nodes until they report targetSha
-  const deadlineMs = Date.now() + opts.timeoutMs;
-  const healthEntries = await Promise.all(
-    NODE_TARGETS.map(async (node) => [node.name, await pollNodeHealthUntilSha(node, targetSha, deadlineMs)]),
-  );
-  const health = Object.fromEntries(healthEntries);
+  // 1. Rolling sequential update (standby TUF first -> verify healthy -> active Legacy second)
+  // Prevents simultaneous dual-node restart windows from demoting activeWriter to Cloud SUPA.
+  const triggers = {};
+  const health = {};
+  for (const node of NODE_TARGETS) {
+    triggers[node.name] = await triggerNodeSelfUpdate(node, tokens);
+    // Brief pause to let restarting process exit cleanly before polling
+    await new Promise((res) => setTimeout(res, 2_000));
+    const nodeDeadlineMs = Date.now() + opts.timeoutMs;
+    health[node.name] = await pollNodeHealthUntilSha(node, targetSha, nodeDeadlineMs);
+  }
 
   // 3. Purge caches across active nodes
   const cachePurge = opts.purgeCache ? await purgeCaches() : { skipped: true };

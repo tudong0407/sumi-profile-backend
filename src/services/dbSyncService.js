@@ -18,6 +18,13 @@ const DEFAULT_MAX_LOG_AGE_DAYS = 7;
 const DEFAULT_MAX_LOG_ROWS = 50_000;
 const SYNC_ADVISORY_LOCK_KEY = 8842022;
 
+export const EXCLUDED_SYNC_TABLE_SET = new Set([
+  'sumi_sync_log',
+  'sumi_sync_state',
+  'ai_chat_messages',
+  'battle_logs',
+]);
+
 // Tables with unconditional secondary UNIQUE constraints outside PK
 export const SECONDARY_UNIQUE_COLS_BY_TABLE = {
   user_shop_staff: [['pet_id']],
@@ -35,6 +42,7 @@ export const SECONDARY_UNIQUE_COLS_BY_TABLE = {
   dungeon_runs: [['user_id', 'date_key', 'run_number']],
   spirit_vein_sessions: [['slot_key']],
   tea_sessions: [['session_key']],
+  user_linh_nguyen_ledger: [['user_id', 'date_vn']],
 };
 
 const MYTHIC_OWNER_ITEM_IDS = new Set([
@@ -61,6 +69,10 @@ export const PARTIAL_UNIQUE_INDEXES_BY_TABLE = {
     {
       cols: ['item_id'],
       matches: (r) => r?.is_unique === true || MYTHIC_OWNER_ITEM_IDS.has(String(r?.item_id || '')),
+    },
+    {
+      cols: ['user_id', 'item_id'],
+      matches: (r) => /^sig_/i.test(String(r?.item_id || '')),
     },
   ],
   user_roles: [{ cols: ['user_id', 'equipped_slot'], matches: (r) => r?.equipped_slot !== null && r?.equipped_slot !== undefined }],
@@ -183,7 +195,7 @@ export function deduplicateSyncChanges(changes = [], options = {}) {
     if (!item || typeof item !== 'object') continue;
     const tableName = String(item.table_name || '').trim();
     const op = String(item.op || '').trim().toUpperCase();
-    if (!tableName || !['I', 'U', 'D'].includes(op)) continue;
+    if (!tableName || EXCLUDED_SYNC_TABLE_SET.has(tableName) || !['I', 'U', 'D'].includes(op)) continue;
     const pkObj = parseJsonField(item.pk_json || item.pk || {});
     const key = canonicalChangePkKey(tableName, pkObj);
     const cloned = cloneChangeRecord(item);
@@ -272,6 +284,39 @@ function reindexSyncChangesSeq(changes = []) {
   }));
 }
 
+export function chunkSyncChangesByByteBudget(
+  changes = [],
+  { maxItems = 500, maxBytes = 6 * 1024 * 1024 } = {},
+) {
+  if (!Array.isArray(changes) || changes.length === 0) return [];
+  const safeMaxItems = Math.max(1, Number(maxItems || 500));
+  const safeMaxBytes = Math.max(4096, Number(maxBytes || 6 * 1024 * 1024));
+  const chunks = [];
+  let current = [];
+  let currentBytes = 2;
+
+  for (const item of changes) {
+    let itemBytes = 256;
+    try {
+      itemBytes = Buffer.byteLength(JSON.stringify(item), 'utf8') + 1;
+    } catch {
+      itemBytes = 1024;
+    }
+    if (
+      current.length > 0 &&
+      (current.length >= safeMaxItems || currentBytes + itemBytes > safeMaxBytes)
+    ) {
+      chunks.push(current);
+      current = [];
+      currentBytes = 2;
+    }
+    current.push(item);
+    currentBytes += itemBytes;
+  }
+  if (current.length > 0) chunks.push(current);
+  return chunks;
+}
+
 function buildSecondaryUniqueTupleKey(tableName, cols, rowObj, partialRuleIndex = null) {
   if (!rowObj || typeof rowObj !== 'object') return null;
   const vals = [];
@@ -306,7 +351,7 @@ export function planCrashTailRevertAndReplay({
     if (!item || typeof item !== 'object') continue;
     const tableName = String(item.table_name || '').trim();
     const op = String(item.op || '').trim().toUpperCase();
-    if (!tableName || !['I', 'U', 'D'].includes(op)) continue;
+    if (!tableName || EXCLUDED_SYNC_TABLE_SET.has(tableName) || !['I', 'U', 'D'].includes(op)) continue;
     const pkObj = parseJsonField(item.pk_json || item.pk || {});
     const pkKey = canonicalChangePkKey(tableName, pkObj);
 
@@ -645,7 +690,7 @@ async function callRemoteRpc(candidateUrls, rpcName, payload, { supabaseKey, fet
   let lastErr = null;
   for (const baseUrl of urls) {
     const isLan = /^https?:\/\/(127\.0\.0\.1|localhost|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(baseUrl);
-    const timeoutMs = isLan ? 4000 : 10_000;
+    const timeoutMs = isLan ? 12_000 : 25_000;
     try {
       const res = await fetchJsonWithTimeout(
         fetchImpl,
@@ -753,22 +798,36 @@ async function pushPendingToTargets({
           origin_seq: r.origin_seq ?? r.seq,
           ...(r.created_at ? { created_at: r.created_at } : {}),
         }));
-        const payloadChanges = reindexSyncChangesSeq(enrichedChanges);
-        const applyPayload = {
-          p_changes: payloadChanges,
-          p_sequences: pulled.sequences || {},
-          p_revert_deletes: [],
-        };
-        if (nodeRole === 'tuf' && targetName === 'supa') {
-          applyPayload.p_record_log = true;
-          applyPayload.p_origin_node = 'tuf';
+        const changeChunks = chunkSyncChangesByByteBudget(enrichedChanges, {
+          maxItems: batchSize,
+          maxBytes: 6 * 1024 * 1024,
+        });
+        if (changeChunks.length === 0) {
+          // Batch contained only excluded-table rows; advance cursor safely without RPC spam
+          cursor = batchMaxSeq;
+          lastPushSeq[targetName] = cursor;
+          await store.updateSyncState({ last_push_seq: { [targetName]: cursor } });
+          if (!pulled.hasMore) break;
+          continue;
         }
-        await callRemoteRpc(
-          candidateUrls,
-          'rpc_sumi_sync_apply',
-          applyPayload,
-          { supabaseKey, fetchImpl },
-        );
+        for (let ci = 0; ci < changeChunks.length; ci += 1) {
+          const isLastChunk = ci === changeChunks.length - 1;
+          const applyPayload = {
+            p_changes: reindexSyncChangesSeq(changeChunks[ci]),
+            p_sequences: isLastChunk ? (pulled.sequences || {}) : {},
+            p_revert_deletes: [],
+          };
+          if (nodeRole === 'tuf' && targetName === 'supa') {
+            applyPayload.p_record_log = true;
+            applyPayload.p_origin_node = 'tuf';
+          }
+          await callRemoteRpc(
+            candidateUrls,
+            'rpc_sumi_sync_apply',
+            applyPayload,
+            { supabaseKey, fetchImpl },
+          );
+        }
         cursor = batchMaxSeq;
         lastPushSeq[targetName] = cursor;
         pushedCount += compacted.length;
@@ -977,7 +1036,7 @@ export function scheduleImmediateMirror(options = {}) {
   return mirrorDebounceTimer;
 }
 
-async function pullAllRemoteChanges(candidateUrls, afterSeq, { supabaseKey, fetchImpl, maxPages = 200 }) {
+async function pullAllRemoteChanges(candidateUrls, afterSeq, { supabaseKey, fetchImpl, maxPages = 500 }) {
   let cursor = Math.max(0, Number(afterSeq || 0));
   const collected = [];
   let latestSequences = {};
@@ -1191,7 +1250,7 @@ export async function runLegacyStartupCatchup({
 
     if (routerAdminSecret) {
       const lockRes = await postRouterDbMode(
-        { action: 'acquireLock', owner: 'legacy', reason: 'CATCHUP_IN_PROGRESS', ttlMs: 45_000 },
+        { action: 'acquireLock', owner: 'legacy', reason: 'CATCHUP_IN_PROGRESS', ttlMs: 90_000 },
         { routerUrl, routerAdminSecret, fetchImpl },
       );
       if (lockRes?.status === 409) {
@@ -1289,8 +1348,8 @@ export async function runLegacyStartupCatchup({
     const legacyTailRows = [];
     let tailCursor = lastCleanSyncedSeq;
     let legacyHeadSeq = 0;
-    for (let page = 0; page < 100; page += 1) {
-      const pageRes = await store.pullLocalChanges(tailCursor, 5000);
+    for (let page = 0; page < 500; page += 1) {
+      const pageRes = await store.pullLocalChanges(tailCursor, 500);
       legacyHeadSeq = Math.max(legacyHeadSeq, Number(pageRes?.headSeq || 0));
       const pageRows = Array.isArray(pageRes?.rows) ? pageRes.rows : [];
       if (pageRows.length === 0) break;
@@ -1323,16 +1382,23 @@ export async function runLegacyStartupCatchup({
           return true;
         });
         if (rawCross.length > 0) {
-          await callRemoteRpc(
-            candidateUrls,
-            'rpc_sumi_sync_apply',
-            {
-              p_changes: reindexSyncChangesSeq(rawCross),
-              p_sequences: sequences,
-              p_revert_deletes: [],
-            },
-            { supabaseKey, fetchImpl },
-          ).catch(() => null);
+          const crossChunks = chunkSyncChangesByByteBudget(rawCross, {
+            maxItems: 1000,
+            maxBytes: 6 * 1024 * 1024,
+          });
+          for (let ci = 0; ci < crossChunks.length; ci += 1) {
+            const isLast = ci === crossChunks.length - 1;
+            await callRemoteRpc(
+              candidateUrls,
+              'rpc_sumi_sync_apply',
+              {
+                p_changes: reindexSyncChangesSeq(crossChunks[ci]),
+                p_sequences: isLast ? sequences : {},
+                p_revert_deletes: [],
+              },
+              { supabaseKey, fetchImpl },
+            ).catch(() => null);
+          }
         }
       }
     };
@@ -1399,11 +1465,27 @@ export async function runLegacyStartupCatchup({
       appliedRemoteCount = plan.applyRemoteChanges.length;
 
       if (revertedTailCount > 0 || appliedRemoteCount > 0 || Object.keys(mergedSequences).length > 0) {
-        applyResult = await store.applyLocalSync({
-          changes: reindexSyncChangesSeq(plan.applyRemoteChanges),
-          sequences: mergedSequences,
-          revertDeletes: plan.revertLocalTailPks,
+        const localChunks = chunkSyncChangesByByteBudget(plan.applyRemoteChanges, {
+          maxItems: 1000,
+          maxBytes: 6 * 1024 * 1024,
         });
+        if (localChunks.length === 0) {
+          applyResult = await store.applyLocalSync({
+            changes: [],
+            sequences: mergedSequences,
+            revertDeletes: plan.revertLocalTailPks,
+          });
+        } else {
+          for (let ci = 0; ci < localChunks.length; ci += 1) {
+            const isFirst = ci === 0;
+            const isLast = ci === localChunks.length - 1;
+            applyResult = await store.applyLocalSync({
+              changes: reindexSyncChangesSeq(localChunks[ci]),
+              sequences: isLast ? mergedSequences : {},
+              revertDeletes: isFirst ? plan.revertLocalTailPks : [],
+            });
+          }
+        }
       }
 
       // Cross-converge reachable targets (e.g. SUPA-only rows -> TUF and TUF-only rows -> SUPA)
@@ -1507,13 +1589,27 @@ export async function runLegacyStartupCatchup({
       );
 
       if (tailApplyChanges.length > 0 || hasNewerTailSequences) {
-        const reindexedTailChanges = reindexSyncChangesSeq(tailApplyChanges);
-        applyResult = await store.applyLocalSync({
-          changes: reindexedTailChanges,
-          sequences: tailMergedSequences,
-          revertDeletes: [],
+        const tailChunks = chunkSyncChangesByByteBudget(tailApplyChanges, {
+          maxItems: 1000,
+          maxBytes: 6 * 1024 * 1024,
         });
-        appliedRemoteCount += reindexedTailChanges.length;
+        if (tailChunks.length === 0) {
+          applyResult = await store.applyLocalSync({
+            changes: [],
+            sequences: tailMergedSequences,
+            revertDeletes: [],
+          });
+        } else {
+          for (let ci = 0; ci < tailChunks.length; ci += 1) {
+            const isLast = ci === tailChunks.length - 1;
+            applyResult = await store.applyLocalSync({
+              changes: reindexSyncChangesSeq(tailChunks[ci]),
+              sequences: isLast ? tailMergedSequences : {},
+              revertDeletes: [],
+            });
+          }
+        }
+        appliedRemoteCount += tailApplyChanges.length;
         await crossConvergePeers(tailApplyChanges, tailWinningTargetByPk, tailHoldingMap, tailMergedSequences);
 
         if (typeof store.pullLocalChanges === 'function') {

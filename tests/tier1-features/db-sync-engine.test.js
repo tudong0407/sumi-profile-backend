@@ -9,10 +9,12 @@ import {
   setMaintenanceMode,
 } from '../../scripts/postgrest_proxy.mjs';
 import {
+  EXCLUDED_SYNC_TABLE_SET,
   SECONDARY_UNIQUE_COLS_BY_TABLE,
   PARTIAL_UNIQUE_INDEXES_BY_TABLE,
   tableHasSecondaryOrPartialUnique,
   deduplicateSyncChanges,
+  chunkSyncChangesByByteBudget,
   planCrashTailRevertAndReplay,
   createLocalPgStore,
   runImmediateMirror,
@@ -1522,9 +1524,11 @@ test('Task 2: SECONDARY_UNIQUE_COLS_BY_TABLE & PARTIAL_UNIQUE_INDEXES_BY_TABLE s
   assert.equal(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_pets[0].matches({ is_unique: true }), true);
   assert.equal(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_pets[0].matches({ is_unique: false }), false);
 
-  assert.deepEqual(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_pet_items.map((r) => r.cols), [['item_id']]);
+  assert.deepEqual(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_pet_items.map((r) => r.cols), [['item_id'], ['user_id', 'item_id']]);
   assert.equal(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_pet_items[0].matches({ is_unique: true }), true);
   assert.equal(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_pet_items[0].matches({ is_unique: false }), false);
+  assert.equal(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_pet_items[1].matches({ item_id: 'sig_weapon_cuu_vi_hong_ho' }), true);
+  assert.equal(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_pet_items[1].matches({ item_id: 'weapon_unique_1' }), false);
 
   assert.deepEqual(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_roles.map((r) => r.cols), [['user_id', 'equipped_slot']]);
   assert.equal(PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_roles[0].matches({ equipped_slot: 1 }), true);
@@ -1882,9 +1886,9 @@ test('B-I1, B-I2, B-I5, B-I7, B-C3, B-M1, B-M5, B-M6: safe U replay, mythic owne
     },
   });
   assert.equal(catchupRes.ok, true);
-  // Paginated localTailPull fetched page 1 (afterSeq=10) AND page 2 (afterSeq=11)
-  assert.ok(paginatedCalls.some((c) => c.afterSeq === 10 && c.limit === 5000));
-  assert.ok(paginatedCalls.some((c) => c.afterSeq === 11 && c.limit === 5000));
+  // Paginated localTailPull fetched page 1 (afterSeq=10) AND page 2 (afterSeq=11) with safe 500-row cap
+  assert.ok(paginatedCalls.some((c) => c.afterSeq === 10 && c.limit === 500));
+  assert.ok(paginatedCalls.some((c) => c.afterSeq === 11 && c.limit === 500));
   // u2 had origin_node: 'supa' so crossConvergePeers must NOT echo u2 back to supa!
   const supaCross = crossApplies.find((p) => p.url.startsWith('https://supa.cloud'));
   assert.ok(supaCross);
@@ -1920,4 +1924,38 @@ test('B-I1, B-I2, B-I5, B-I7, B-C3, B-M1, B-M5, B-M6: safe U replay, mythic owne
     },
   });
   assert.equal(resetMetaState.meta.remote_cursors.tuf, 0);
+});
+
+test('Ver 2.5 Sync Hardening: excludes ephemeral battle_logs and chunks changes by UTF-8 byte budget', () => {
+  assert.equal(EXCLUDED_SYNC_TABLE_SET.has('battle_logs'), true);
+  assert.equal(EXCLUDED_SYNC_TABLE_SET.has('ai_chat_messages'), true);
+  assert.ok(SECONDARY_UNIQUE_COLS_BY_TABLE.user_linh_nguyen_ledger);
+  assert.ok(
+    PARTIAL_UNIQUE_INDEXES_BY_TABLE.user_pet_items.some((r) => r.matches({ item_id: 'sig_weapon_cuu_vi_hong_ho' })),
+  );
+
+  const mixed = [
+    { seq: 1, table_name: 'battle_logs', op: 'I', pk_json: { battle_id: 'b1' }, row_json: { payload: 'x'.repeat(10_000) } },
+    { seq: 2, table_name: 'users', op: 'U', pk_json: { user_id: 'u1' }, row_json: { linh_thach: 999 } },
+    { seq: 3, table_name: 'ai_chat_messages', op: 'I', pk_json: { id: 1 }, row_json: { text: 'hi' } },
+  ];
+  const deduped = deduplicateSyncChanges(mixed);
+  assert.equal(deduped.length, 1);
+  assert.equal(deduped[0].table_name, 'users');
+
+  const planned = planCrashTailRevertAndReplay({ legacyTailChanges: mixed, remoteChanges: mixed });
+  assert.equal(planned.revertLocalTailPks.length, 0);
+  assert.equal(planned.applyRemoteChanges.length, 1);
+  assert.equal(planned.applyRemoteChanges[0].table_name, 'users');
+
+  const bigRows = Array.from({ length: 6 }, (_, idx) => ({
+    seq: idx + 1,
+    table_name: 'users',
+    op: 'U',
+    pk_json: { user_id: `u${idx}` },
+    row_json: { blob: 'a'.repeat(2500) },
+  }));
+  const chunks = chunkSyncChangesByByteBudget(bigRows, { maxItems: 100, maxBytes: 6000 });
+  assert.equal(chunks.length, 3);
+  assert.equal(chunks.flat().length, 6);
 });

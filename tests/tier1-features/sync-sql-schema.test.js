@@ -16,19 +16,20 @@ import {
 test('computeTopologicalTableOrder places parents before children for UPSERT & reverse for DELETE (Review Focus #2)', () => {
   const sql = fs.readFileSync('output/supabase_full_backup.sql', 'utf8');
   const meta = parseSchemaMetaFromSql(sql);
-  assert.equal(meta.tables.length, 59);
+  assert.equal(meta.tables.length, 58);
   assert.equal(meta.fks.length, 31);
   assert.equal(meta.sequences.length, 16);
 
   const compositeTables = meta.tableDetails.filter((t) => t.pkColumns.length > 1);
   const singlePkTables = meta.tableDetails.filter((t) => t.pkColumns.length === 1);
   assert.equal(compositeTables.length, 10);
-  assert.equal(singlePkTables.length, 49);
+  assert.equal(singlePkTables.length, 48);
   assert.ok(!meta.tables.includes('sumi_sync_log'));
   assert.ok(!meta.tables.includes('sumi_sync_state'));
+  assert.ok(!meta.tables.includes('battle_logs'));
 
   const { upsertOrder, deleteOrder } = computeTopologicalTableOrder(meta.tables, meta.fks);
-  assert.equal(upsertOrder.length, 59);
+  assert.equal(upsertOrder.length, 58);
   assert.ok(upsertOrder.indexOf('clans') < upsertOrder.indexOf('users'));
   assert.ok(upsertOrder.indexOf('users') < upsertOrder.indexOf('user_pets'));
   assert.ok(upsertOrder.indexOf('users') < upsertOrder.indexOf('user_shops'));
@@ -100,10 +101,15 @@ test('buildSyncSchemaSql handles composite PKs, sumi.sync_applying guard, p_reve
     assert.ok(built.functionsSql.includes(seq.seqName), `Missing sequence ${seq.seqName} in functionsSql`);
   }
 
-  // Triggers on all 59 tables, excluding sync tables
-  assert.equal(built.triggers.length, 59);
+  // Triggers on all 58 gameplay tables, excluding sync tables & ephemeral battle_logs
+  assert.equal(built.triggers.length, 58);
   assert.ok(!built.triggersSql.includes('ON public."sumi_sync_log"'));
   assert.ok(!built.triggersSql.includes('ON public."sumi_sync_state"'));
+  assert.ok(!built.triggersSql.includes('ON public."battle_logs"'));
+  assert.match(built.ddlSql, /DROP TRIGGER IF EXISTS "trg_sumi_sync_capture" ON public\.%I/);
+  assert.match(built.ddlSql, /DELETE FROM public\.sumi_sync_log[\s\S]*battle_logs/);
+  assert.match(built.functionsSql, /v_max_bytes CONSTANT BIGINT := 8388608;/);
+  assert.match(built.functionsSql, /v_excluded_tables TEXT\[\] := ARRAY\[.*'battle_logs'.*\]/);
   assert.match(built.triggersSql, /ON public\."user_shop_staff"[\s\S]*?fn_sumi_capture_sync_change\('shop_id,slot_pos', 'legacy'\)/);
 });
 
@@ -137,11 +143,8 @@ test('parseSchemaMetaFromSql extracts jsonb, arrays, timestamptz, and composite 
   const meta = parseSchemaMetaFromSql(sql);
   const byName = new Map(meta.tableDetails.map((t) => [t.tableName, t]));
 
-  const battleLogs = byName.get('battle_logs');
-  assert.deepEqual(battleLogs.pkColumns, ['battle_id']);
-  assert.equal(battleLogs.columns.find((c) => c.name === 'participant_ids')?.type, 'text[]');
-  assert.equal(battleLogs.columns.find((c) => c.name === 'payload')?.type, 'jsonb');
-  assert.equal(battleLogs.columns.find((c) => c.name === 'created_at')?.type, 'timestamp with time zone');
+  // Ephemeral battle_logs is excluded from sync metadata to prevent 256MB JSONB overflow
+  assert.equal(byName.has('battle_logs'), false);
 
   const betShop = byName.get('bet_shop_purchases');
   assert.deepEqual(betShop.pkColumns, ['user_id', 'date_key', 'item_id']);
@@ -264,9 +267,9 @@ test('resolveTargetPgCandidates resolves tuf, legacy, and supa targets and runMi
   const dry = await runMigration(['--target', 'tuf']);
   assert.equal(dry.mode, 'dry-run');
   assert.equal(dry.target, 'tuf');
-  assert.equal(dry.tableCount, 59);
+  assert.equal(dry.tableCount, 58);
   assert.equal(dry.sequenceCount, 16);
-  assert.equal(dry.triggerCount, 59);
+  assert.equal(dry.triggerCount, 58);
 });
 
 test('Finding 1: unique_violation retry delete-flush uses (seq, ord) ordering and v_flushed_delete_keys instead of suppressing the table', () => {
