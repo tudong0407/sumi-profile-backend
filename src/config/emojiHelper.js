@@ -8,6 +8,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { ROLE_SLUG_BY_ID, ROLE_RARITY_KEY_BY_ID } from '../data/v24RoleSlugs.js';
+import { V26_PLACEHOLDER_EMOJI_FALLBACKS } from '../data/v26DongPhuCatalog.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -108,6 +109,12 @@ export function getEmojiEntry(name) {
   if (!key.startsWith('su_')) {
     if (emojiMap[`su_${key}`]) return emojiMap[`su_${key}`];
     if (emojiMap[`su_pet_${key}`]) return emojiMap[`su_pet_${key}`];
+  }
+
+  const v26FallbackKey = V26_PLACEHOLDER_EMOJI_FALLBACKS[key]
+    || (key.startsWith('su_') ? V26_PLACEHOLDER_EMOJI_FALLBACKS[key.slice('su_'.length)] : '');
+  if (v26FallbackKey && emojiMap[v26FallbackKey]) {
+    return emojiMap[v26FallbackKey];
   }
 
   return null;

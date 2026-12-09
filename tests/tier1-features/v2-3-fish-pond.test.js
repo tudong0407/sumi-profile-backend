@@ -212,7 +212,7 @@ test('1. Catalog, Assets, App Emojis, Shop Feeds (+35%, max_stack=200) & /tangqu
 
   // Banner & 3 feed files + emojis
   assert.equal(fs.existsSync(path.join(ROOT, 'assets/cdn_webp/banner_fish_pond.webp')), true);
-  assert.equal(SHOP_CONSUMABLES.length, 20);
+  assert.equal(SHOP_CONSUMABLES.length, 17);
 
   for (const [id, price] of [['fish_feed_basic', 165], ['fish_feed_spirit', 475], ['fish_feed_mythic', 950]]) {
     const feed = POND_FEED_BY_ID[id];
@@ -248,7 +248,7 @@ test('1. Catalog, Assets, App Emojis, Shop Feeds (+35%, max_stack=200) & /tangqu
 
   const catRes = await getShopCatalog('consumables', { userId: uid });
   assert.equal(catRes.success, true);
-  assert.equal(catRes.items.length, 20);
+  assert.equal(catRes.items.length, 17);
 
   const overStackRes = await buyShopItem(uid, { category: 'consumables', itemId: 'fish_feed_basic', quantity: 10 });
   assert.equal(overStackRes.success, false);

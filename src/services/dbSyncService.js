@@ -25,6 +25,12 @@ export const EXCLUDED_SYNC_TABLE_SET = new Set([
   'battle_logs',
 ]);
 
+export const V26_DONGPHU_USER_CHILD_TABLES = Object.freeze([
+  'user_dong_phu_profiles',
+  'user_dong_phu_rentals',
+  'user_pet_minigames',
+]);
+
 // Tables with unconditional secondary UNIQUE constraints outside PK
 export const SECONDARY_UNIQUE_COLS_BY_TABLE = {
   user_shop_staff: [['pet_id']],
@@ -275,13 +281,13 @@ export function deduplicateSyncChanges(changes = [], options = {}) {
     if (bucket.savedDelete) emitted.push(bucket.savedDelete);
     if (bucket.latest) {
       const rec = bucket.latest.record;
+      const childUserId = String(rec.row_json?.user_id || rec.pk_json?.user_id || '').trim();
       if (
         finalDeletedUsers.size > 0 &&
         rec.table_name !== 'users' &&
         rec.op !== 'D' &&
-        rec.row_json &&
-        rec.row_json.user_id &&
-        finalDeletedUsers.has(String(rec.row_json.user_id).trim())
+        childUserId &&
+        finalDeletedUsers.has(childUserId)
       ) {
         continue;
       }

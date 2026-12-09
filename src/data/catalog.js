@@ -154,6 +154,26 @@ import {
   scaleProportionalStat,
   computePhapTuongEffects,
 } from './v26PhapTuongCatalog.js';
+import {
+  DONG_PHU_CONSTANTS,
+  TROC_KHI_CAPACITY_MINUTES_BY_TIER,
+  DONG_PHU_CHAMBERS,
+  DONG_PHU_BY_ID,
+  DONG_PHU_POTIONS,
+  DONG_PHU_POTION_BY_ID,
+  getActiveLinhTrieuChamber,
+  AU_LINH_CODEX_CAP_PCT,
+  AU_LINH_CODEX_SPECIES,
+  AU_LINH_BY_ID,
+  normalizeAuLinhId,
+  computeAuLinhCodexBonusPct,
+  VAN_DU_ENCOUNTERS,
+  VAN_DU_BY_ID,
+  doesPetMatchVanDuBloodline,
+  THU_TRIEU_WAVE_CONFIG,
+  getWaveSurvivalLtReward,
+  V26_PLACEHOLDER_EMOJI_FALLBACKS,
+} from './v26DongPhuCatalog.js';
 import { buildShopPondFeedConsumables } from './v23FishPondCatalog.js';
 import {
   CHITON_ROLES,
@@ -314,6 +334,24 @@ export {
   getPhapTuongTierPromotionCost,
   scaleProportionalStat,
   computePhapTuongEffects,
+  DONG_PHU_CONSTANTS,
+  TROC_KHI_CAPACITY_MINUTES_BY_TIER,
+  DONG_PHU_CHAMBERS,
+  DONG_PHU_BY_ID,
+  DONG_PHU_POTIONS,
+  DONG_PHU_POTION_BY_ID,
+  getActiveLinhTrieuChamber,
+  AU_LINH_CODEX_CAP_PCT,
+  AU_LINH_CODEX_SPECIES,
+  AU_LINH_BY_ID,
+  normalizeAuLinhId,
+  computeAuLinhCodexBonusPct,
+  VAN_DU_ENCOUNTERS,
+  VAN_DU_BY_ID,
+  doesPetMatchVanDuBloodline,
+  THU_TRIEU_WAVE_CONFIG,
+  getWaveSurvivalLtReward,
+  V26_PLACEHOLDER_EMOJI_FALLBACKS,
 };
 
 export const FUYUMI_USER_ID = '757091869183311872';
@@ -344,6 +382,21 @@ const LOCAL_ASSETS_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.ur
 function resolvePlaceholderFallbackAsset(normalized) {
   const lower = String(normalized || '').toLowerCase();
   if (lower.startsWith('assets/phap_tuong/')) return 'assets/badges/su_realm_star.webp';
+  if (lower.startsWith('assets/dong_phu/')) return 'assets/domains/domain_mythic_1.webp';
+  if (lower.startsWith('assets/au_linh/')) return 'assets/farm/egg_than_thu.webp';
+  if (lower.startsWith('assets/thu_trieu/') || lower.includes('/thutrieu_') || lower.includes('/dp_troc_khi') || lower.includes('/dp_linh_trieu')) {
+    return 'assets/badges/su_arena.webp';
+  }
+  if (lower.includes('potion_dp_')) {
+    if (lower.includes('potion_dp_calm_minor')) return 'assets/shop/potion_luck_minor.webp';
+    if (lower.includes('potion_dp_calm_major')) return 'assets/shop/potion_luck_major.webp';
+    if (lower.includes('potion_dp_nirvana') || lower.includes('potion_dp_meridian_shield')) {
+      return 'assets/shop/potion_luck_supreme.webp';
+    }
+    if (lower.includes('potion_dp_slow_aura')) return 'assets/alchemy/pill_ess_1.webp';
+    if (lower.includes('potion_dp_overdrive')) return 'assets/alchemy/pill_ess_2.webp';
+    return 'assets/shop/potion_luck_minor.webp';
+  }
   if (lower.startsWith('assets/hon_nguyen_icons/') || lower.includes('_hon_nguyen_icon.')) {
     if (R2_ASSET_MANIFEST['assets/hon_nguyen_icons/cuu_vi_hong_ho_hn.webp'] || fs.existsSync(path.join(LOCAL_ASSETS_ROOT, 'hon_nguyen_icons/cuu_vi_hong_ho_hn.webp'))) {
       return 'assets/hon_nguyen_icons/cuu_vi_hong_ho_hn.webp';
@@ -367,6 +420,41 @@ function resolvePlaceholderFallbackAsset(normalized) {
   if (lower.startsWith('assets/frames/')) return 'assets/frames/frame_van_thu_chi_ton.png';
   if (lower.startsWith('assets/backgrounds/')) return 'assets/default_background.png';
   return null;
+}
+
+/**
+ * Chuẩn hóa đường dẫn asset cục bộ `assets/...` có thật trên ổ đĩa,
+ * tự động ánh xạ các asset Ver 2.6 chưa ingest (`potion_dp_*`, `dong_phu/*`, `au_linh/*`) về asset dự phòng an toàn.
+ */
+export function resolveSafeAssetPath(relPath = '') {
+  const clean = String(relPath || '').trim().replace(/\\/g, '/').replace(/^\/+/, '');
+  const rawPath = (clean.match(/^([^?#]+)/)?.[1] || '').replace(/^\/+/, '');
+  if (!rawPath) return 'assets/badges/su_linhthach.webp';
+
+  const normalized = /^assets\//i.test(rawPath) ? rawPath : `assets/${rawPath}`;
+  const localRel = normalized.slice('assets/'.length);
+  const candidates = [localRel];
+  if (/\.(webp|gif|png|jpe?g)$/i.test(localRel)) {
+    const stem = localRel.replace(/\.(webp|gif|png|jpe?g)$/i, '');
+    for (const ext of ['.webp', '.png', '.gif', '.jpg', '.jpeg']) {
+      const cand = `${stem}${ext}`;
+      if (!candidates.includes(cand)) candidates.push(cand);
+    }
+  }
+  for (const cand of candidates) {
+    if (fs.existsSync(path.join(LOCAL_ASSETS_ROOT, cand))) {
+      return `assets/${cand}`;
+    }
+  }
+
+  const fallback = resolvePlaceholderFallbackAsset(normalized);
+  if (fallback && fallback.startsWith('assets/')) {
+    const fbRel = fallback.slice('assets/'.length);
+    if (fs.existsSync(path.join(LOCAL_ASSETS_ROOT, fbRel))) {
+      return fallback;
+    }
+  }
+  return 'assets/badges/su_linhthach.webp';
 }
 
 export function publicAssetUrl(relPath = '') {
@@ -785,7 +873,7 @@ export const SHOP_EQUIPMENT = EQUIPMENT_CATALOG
   }));
 
 /**
- * Vật phẩm tiêu hao / nâng cấp bán thẳng trong /shop
+ * Vật phẩm tiêu hao / nâng cấp bán thẳng trong /shop Tab 5 ('consumables' — 17 món)
  */
 export const SHOP_CONSUMABLES = [
   { item_id: 'gacha_ticket_equip', name: 'Vé Rèn Pháp Bảo', category: 'consumable', price: 80, icon: em('gacha_ticket_equip'), description: 'Dùng thay 80 Linh Thạch khi quay Gacha Pháp Bảo (/roll).' },
@@ -799,9 +887,6 @@ export const SHOP_CONSUMABLES = [
   { item_id: 'food_yield_tea', name: 'Tụ Bảo Tiên Trà', category: 'consumable', price: 220, daily_limit: 10, max_stack: 99, icon: em('food_yield_tea'), description: 'Thức ăn khám phá Loại B (/explorer): Tăng +18% tổng sản lượng Linh Thạch thu hoạch nếu sống sót trở về.' },
   { item_id: 'food_speed_fruit', name: 'Ngự Phong Tốc Quả', category: 'consumable', price: 250, daily_limit: 10, max_stack: 99, icon: em('food_speed_fruit'), description: 'Thức ăn khám phá Loại C (/explorer): Rút gọn 25% thời gian di chuyển của chuyến khám phá.' },
   { item_id: 'explorer_revive_elixir', name: 'Cửu Chuyển Hoàn Hồn Lộ', category: 'consumable', price: 2500, daily_limit: 3, max_stack: 10, icon: em('explorer_revive_elixir'), description: 'Linh dược hồi sinh chuyên dụng: Hồi phục hoàn toàn Linh Thú Độc Nhất bị trọng thương khi khám phá (/explorer).' },
-  { item_id: 'potion_luck_minor', name: 'Tiểu Vận Linh Lộ', category: 'consumable', price: 1200, max_stack: 50, icon: em('potion_luck_minor', em('su_sparkle')), is_luck_potion: true, luck_bonus_pct: 20, charges: 40, description: 'Tăng +20% Luck cho 40 lượt /roll hoặc Đổ Thạch (VD: 0.5% -> 0.6%, cộng dồn với /gieoque). Dùng /equip ma_id:potion_luck_minor để uống.' },
-  { item_id: 'potion_luck_major', name: 'Thiên Cơ Thụy Lộ', category: 'consumable', price: 3200, max_stack: 50, icon: em('potion_luck_major', em('su_realm_star')), is_luck_potion: true, luck_bonus_pct: 40, charges: 60, description: 'Tăng +40% Luck cho 60 lượt /roll hoặc Đổ Thạch (VD: 0.5% -> 0.7%, cộng dồn với /gieoque). Dùng /equip ma_id:potion_luck_major để uống.' },
-  { item_id: 'potion_luck_supreme', name: 'Hồng Mông Khí Vận Dịch', category: 'consumable', price: 6800, max_stack: 50, icon: em('potion_luck_supreme', em('dao_ap_crest')), is_luck_potion: true, luck_bonus_pct: 60, charges: 80, description: 'Tăng +60% Luck cho 80 lượt /roll hoặc Đổ Thạch (VD: 0.65% -> 1.04%, cộng dồn với /gieoque). Dùng /equip ma_id:potion_luck_supreme để uống.' },
   {
     item_id: 'unique_forge_reset_card',
     name: 'Thẻ Tẩy Trần Dung Luyện',
@@ -816,6 +901,22 @@ export const SHOP_CONSUMABLES = [
   ...buildV17ShopConsumables(),
   ...buildShopPondFeedConsumables(),
 ];
+
+/**
+ * Danh mục thứ 8 trong /shop ('potions' — « Linh Dược & Đan Lộ »):
+ * Gồm 3 bình Khí Vận (Luck Potion) chuyển từ consumables sang + 6 Linh Dược Động Phủ mới (tổng 9 món).
+ */
+export const SHOP_POTIONS = [
+  { item_id: 'potion_luck_minor', name: 'Tiểu Vận Linh Lộ', category: 'consumable', shop_category: 'potions', rarity: 'Linh Phẩm', rarity_key: 'rare', price: 1200, max_stack: 50, icon: em('potion_luck_minor', em('su_sparkle')), is_luck_potion: true, luck_bonus_pct: 20, charges: 40, description: 'Tăng +20% Luck cho 40 lượt /roll hoặc Đổ Thạch (VD: 0.5% -> 0.6%, cộng dồn với /gieoque). Dùng /equip ma_id:potion_luck_minor để uống.' },
+  { item_id: 'potion_luck_major', name: 'Thiên Cơ Thụy Lộ', category: 'consumable', shop_category: 'potions', rarity: 'Tiên Phẩm', rarity_key: 'epic', price: 3200, max_stack: 50, icon: em('potion_luck_major', em('su_realm_star')), is_luck_potion: true, luck_bonus_pct: 40, charges: 60, description: 'Tăng +40% Luck cho 60 lượt /roll hoặc Đổ Thạch (VD: 0.5% -> 0.7%, cộng dồn với /gieoque). Dùng /equip ma_id:potion_luck_major để uống.' },
+  { item_id: 'potion_luck_supreme', name: 'Hồng Mông Khí Vận Dịch', category: 'consumable', shop_category: 'potions', rarity: 'Thần Thoại', rarity_key: 'mythic', price: 6800, max_stack: 50, icon: em('potion_luck_supreme', em('dao_ap_crest')), is_luck_potion: true, luck_bonus_pct: 60, charges: 80, description: 'Tăng +60% Luck cho 80 lượt /roll hoặc Đổ Thạch (VD: 0.65% -> 1.04%, cộng dồn với /gieoque). Dùng /equip ma_id:potion_luck_supreme để uống.' },
+  ...DONG_PHU_POTIONS.map((p) => ({
+    ...p,
+    icon: em(p.item_id),
+  })),
+];
+
+export const SHOP_POTION_BY_ID = Object.fromEntries(SHOP_POTIONS.map((p) => [p.item_id, p]));
 
 export const SPECIAL_CONSUMABLES = [
   { item_id: 'enchant_stone_absolute', name: 'Thiên Đạo Tuyệt Ấn Thạch', category: 'consumable', price: 0, price_tt: 40, max_stack: 50, icon: em('enchant_stone_absolute'), description: 'Đá Khắc Ấn Tuyệt Đối (rơi 5% từ /explorer, 25% khi bật Bùa Tuyệt Ấn, hoặc 40 TT Shop Đặc Biệt): Đảm bảo nâng bậc Khắc Ấn thành công 100% ở mọi bậc D→S.' },
@@ -951,8 +1052,10 @@ export const SPECIAL_CONSUMABLES = [
   },
 ];
 
-export const SHOP_CONSUMABLE_BY_ID = Object.fromEntries(SHOP_CONSUMABLES.map((c) => [c.item_id, c]));
-export const ALL_CONSUMABLES = [...SHOP_CONSUMABLES, ...SPECIAL_CONSUMABLES];
+export const SHOP_CONSUMABLE_BY_ID = Object.fromEntries(
+  [...SHOP_CONSUMABLES, ...SHOP_POTIONS].map((c) => [c.item_id, c]),
+);
+export const ALL_CONSUMABLES = [...SHOP_CONSUMABLES, ...SHOP_POTIONS, ...SPECIAL_CONSUMABLES];
 export const ALL_CONSUMABLE_BY_ID = Object.fromEntries(ALL_CONSUMABLES.map((c) => [c.item_id, c]));
 
 /**

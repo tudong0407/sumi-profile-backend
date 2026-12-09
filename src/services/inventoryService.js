@@ -31,6 +31,7 @@ import {
   BACKGROUND_BY_ID,
   SHOP_CONSUMABLES,
   SPECIAL_CONSUMABLES,
+  ALL_CONSUMABLE_BY_ID,
   MARRY_RING_BY_ID,
   AVATAR_FRAMES,
   AVATAR_FRAME_BY_ID,
@@ -131,7 +132,7 @@ export function normalizeEmojiAwareQuery(raw) {
     ) {
       return stripped;
     }
-    const matchedCons = [...SHOP_CONSUMABLES, ...SPECIAL_CONSUMABLES].find((c) => c.item_id === stripped);
+    const matchedCons = ALL_CONSUMABLE_BY_ID[stripped] || null;
     if (matchedCons) return matchedCons.item_id;
   }
   return s;
@@ -513,7 +514,7 @@ export async function getInventory(userId, options = {}) {
     : '';
 
   const equippedDomainsRaw = (domainsRes?.data || []).filter((d) => d && d.is_equipped !== false);
-  const ALL_CONS_BY_ID = Object.fromEntries([...SHOP_CONSUMABLES, ...SPECIAL_CONSUMABLES].map((c) => [c.item_id, c]));
+  const ALL_CONS_BY_ID = ALL_CONSUMABLE_BY_ID;
   const evolvedItemMap = new Map((evoItemsRes?.data || []).map((r) => [r.item_id, r]));
 
   const pets = sortPetList(petsData.map((p) => {

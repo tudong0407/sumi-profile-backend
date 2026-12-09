@@ -52,6 +52,8 @@ import {
 } from '../../src/data/v16ExpansionCatalog.js';
 import {
   SHOP_CONSUMABLES,
+  SHOP_POTIONS,
+  SHOP_CONSUMABLE_BY_ID,
   JOBS_CATALOG,
   MYTHIC_UNIQUE_ITEM_IDS,
   MYTHIC_UNIQUE_PET_TYPES,
@@ -115,9 +117,9 @@ test('v1.6 Shop Preview -> Buy Message Binding Fix', async () => {
 
 test('v1.6 Luck Potions Catalog & Non-Stacking / Charge Rules', async () => {
   assert.equal(LUCK_POTIONS.length, 3);
-  assert.ok(SHOP_CONSUMABLES.some((c) => c.item_id === 'potion_luck_minor'));
-  assert.ok(SHOP_CONSUMABLES.some((c) => c.item_id === 'potion_luck_major'));
-  assert.ok(SHOP_CONSUMABLES.some((c) => c.item_id === 'potion_luck_supreme'));
+  assert.ok(SHOP_POTIONS.some((c) => c.item_id === 'potion_luck_minor') && SHOP_CONSUMABLE_BY_ID.potion_luck_minor);
+  assert.ok(SHOP_POTIONS.some((c) => c.item_id === 'potion_luck_major') && SHOP_CONSUMABLE_BY_ID.potion_luck_major);
+  assert.ok(SHOP_POTIONS.some((c) => c.item_id === 'potion_luck_supreme') && SHOP_CONSUMABLE_BY_ID.potion_luck_supreme);
 
   const minor = LUCK_POTION_BY_ID.potion_luck_minor;
   const major = LUCK_POTION_BY_ID.potion_luck_major;

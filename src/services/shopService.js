@@ -21,6 +21,8 @@ import {
   SHOP_EQUIPMENT,
   SHOP_CONSUMABLES,
   SHOP_CONSUMABLE_BY_ID,
+  SHOP_POTIONS,
+  SHOP_POTION_BY_ID,
   SHOP_ROLE_PACKAGES,
   SHOP_ROLE_BY_ID,
   ROLE_BY_ID,
@@ -60,6 +62,7 @@ import {
   pickCleanDisplayValue,
   getMaxRoleSlotsByLevel,
   computeRoleBuffTotals,
+  getUserActiveRoleBuffTotals,
   sanitizeRolePerkForDb,
 } from './profileService.js';
 import { trackQuestActivity } from './questService.js';
@@ -74,10 +77,11 @@ function applyShopDiscount(price, discountPct) {
   return Math.max(1, Math.round(p * (1 - pct / 100)));
 }
 
-export const SHOP_CATEGORIES = ['rings', 'pets', 'equipment', 'roles', 'consumables', 'backgrounds', 'frames'];
+export const SHOP_CATEGORIES = ['rings', 'pets', 'equipment', 'roles', 'consumables', 'potions', 'backgrounds', 'frames'];
 
 const SHOP_PETS_BY_ID = Object.fromEntries(SHOP_PETS.map((p) => [p.pet_type, p]));
 const SHOP_EQUIP_BY_ID = Object.fromEntries(SHOP_EQUIPMENT.map((e) => [e.item_id, e]));
+const SHOP_NON_POTION_CONSUMABLE_BY_ID = Object.fromEntries(SHOP_CONSUMABLES.map((c) => [c.item_id, c]));
 
 const memSelections = new Map();
 const memMessageSelections = new Map();
@@ -92,12 +96,13 @@ async function withShopLock(userId, fn) {
   return withGlobalUserLock(userId || 'global', fn);
 }
 
-function resolveShopEntry(category, itemId) {
+export function resolveShopEntry(category, itemId) {
   const rawCat = String(category || '').trim().toLowerCase();
   const rawId = String(itemId || '').trim();
   if (!rawId) return null;
 
-  const tryCats = rawCat && SHOP_CATEGORIES.includes(rawCat) ? [rawCat] : SHOP_CATEGORIES;
+  const searchOrder = ['rings', 'pets', 'equipment', 'roles', 'potions', 'consumables', 'backgrounds', 'frames'];
+  const tryCats = rawCat && SHOP_CATEGORIES.includes(rawCat) ? [rawCat] : searchOrder;
   for (const c of tryCats) {
     if (c === 'rings' && MARRY_RING_BY_ID[rawId]) {
       return { category: 'rings', item_id: rawId, item: MARRY_RING_BY_ID[rawId] };
@@ -111,8 +116,16 @@ function resolveShopEntry(category, itemId) {
     if (c === 'roles' && SHOP_ROLE_BY_ID[rawId]) {
       return { category: 'roles', item_id: rawId, item: SHOP_ROLE_BY_ID[rawId] };
     }
-    if (c === 'consumables' && SHOP_CONSUMABLE_BY_ID[rawId]) {
-      return { category: 'consumables', item_id: rawId, item: SHOP_CONSUMABLE_BY_ID[rawId] };
+    if (c === 'potions' && SHOP_POTION_BY_ID[rawId]) {
+      return { category: 'potions', item_id: rawId, item: SHOP_POTION_BY_ID[rawId] };
+    }
+    if (c === 'consumables') {
+      if (SHOP_NON_POTION_CONSUMABLE_BY_ID[rawId]) {
+        return { category: 'consumables', item_id: rawId, item: SHOP_NON_POTION_CONSUMABLE_BY_ID[rawId] };
+      }
+      if (rawCat === 'consumables' && SHOP_POTION_BY_ID[rawId]) {
+        return { category: 'potions', item_id: rawId, item: SHOP_POTION_BY_ID[rawId] };
+      }
     }
     if (c === 'backgrounds' && BACKGROUND_BY_ID[rawId] && BACKGROUND_BY_ID[rawId].price > 0) {
       return { category: 'backgrounds', item_id: rawId, item: BACKGROUND_BY_ID[rawId] };
@@ -168,9 +181,10 @@ function buildCategorySummary(cat, page = 1, ownershipCtx = {}) {
       `• ${roleTierEmoji(r.rarity_key)} **${r.name}** — ${r.perk} • \`7d: ${r.prices['7d']}\` | \`30d: ${r.prices['30d']}\` | \`Vĩnh viễn: ${r.prices.permanent.toLocaleString('vi-VN')}\` ${lt}`
     ).join('\n');
   }
-  if (cat === 'consumables') {
-    const lines = SHOP_CONSUMABLES.map((c) => {
-      const firstSentence = String(c.description || '').split(/(?<=\.)\s+/)[0].trim();
+  if (cat === 'consumables' || cat === 'potions') {
+    const sourceList = cat === 'potions' ? SHOP_POTIONS : SHOP_CONSUMABLES;
+    const lines = sourceList.map((c) => {
+      const firstSentence = String(c.effect_desc || c.description || '').split(/(?<=\.)\s+/)[0].trim();
       const shortDesc = firstSentence.length > 120 ? `${firstSentence.slice(0, 117).trimEnd()}...` : firstSentence;
       const limitTag = c.weekly_limit
         ? ` *(Tối đa ${c.weekly_limit}/tuần)*`
@@ -181,7 +195,7 @@ function buildCategorySummary(cat, page = 1, ownershipCtx = {}) {
     });
     let out = lines.join('\n');
     if (out.length >= 3900) {
-      out = SHOP_CONSUMABLES.map((c) =>
+      out = sourceList.map((c) =>
         `• ${c.icon} **${c.name}** (\`${c.item_id}\`) — **${c.price.toLocaleString('vi-VN')}** ${lt}`,
       ).join('\n').slice(0, 3900);
     }
@@ -287,6 +301,7 @@ export async function getShopCatalog(category = 'all', options = {}) {
     equipment: SHOP_EQUIPMENT,
     roles: SHOP_ROLE_PACKAGES,
     consumables: SHOP_CONSUMABLES,
+    potions: SHOP_POTIONS,
     backgrounds: paidBgs,
     frames: paidFrames,
   };
@@ -310,7 +325,8 @@ export async function getShopCatalog(category = 'all', options = {}) {
         `• **Linh Thú (${SHOP_PETS.length} loài)**: Mua thẳng Pet Phàm Phẩm & Linh Phẩm.`,
         `• **Pháp Bảo (${SHOP_EQUIPMENT.length} món)**: Vũ Khí, Bảo Ngọc, Chiến Hồn Phàm & Linh Phẩm.`,
         `• **Role Quyền Năng (${SHOP_ROLE_PACKAGES.length} gói)**: Thuê \`7 Ngày\`, \`30 Ngày\` hoặc mua \`Vĩnh Viễn\`.`,
-        `• **Vật Phẩm Tiêu Hao (${SHOP_CONSUMABLES.length} món)**: Vé Gacha, **3 Lọ Luck Potion**, Tinh Thạch Nâng Sao, Đá Khắc Ấn, Thẻ Reset Tháp, Thẻ Đổi Danh Hiệu, **Thẻ Tẩy Trần Dung Luyện**, **3 Thức Ăn Hồ Cá**.`,
+        `• **Vật Phẩm Tiêu Hao (${SHOP_CONSUMABLES.length} món)**: Vé Gacha, Tinh Thạch Nâng Sao, Đá Khắc Ấn, Thẻ Reset Tháp, Thẻ Đổi Danh Hiệu, **Thẻ Tẩy Trần Dung Luyện**, **3 Thức Ăn Hồ Cá**.`,
+        `• **Linh Dược & Đan Lộ (${SHOP_POTIONS.length} món)**: **3 Lọ Khí Vận (Luck Potion)** & **6 Linh Dược Động Phủ Tiên Khí** (\`/dongphu\`).`,
         `• **Background Hồ Sơ (${paidBgs.length} mẫu)**: Đổi ảnh nền thẻ \`/profile\` & \`/rank\`.`,
         `• **Viền Avatar (${paidFrames.length} mẫu)**: Đổi khung viền trên \`/profile\`, \`/rank\`, \`/battle\` & \`/linhmach\`.`,
         `• **Phường Đổ Thạch (40 Nguyên Thạch)**: Mua & cắt Đá Thô săn Linh Thạch / Tối Thượng tại \`/dothach\`.`,
@@ -371,7 +387,10 @@ export async function previewShopItem(userId, category, itemId, opts = {}) {
     });
     if (!user) return { success: false, status: 500, error: 'USER_INIT_FAILED', message: 'Không thể khởi tạo hồ sơ.' };
     balance = Number(user.linh_thach || 0);
-    const roleBuffs = await computeRoleBuffTotals(cleanId, Number(user.level || 1));
+    const previewNow = opts.now instanceof Date ? opts.now : new Date();
+    const roleBuffs = supabase === _supabase
+      ? await computeRoleBuffTotals(cleanId, Number(user.level || 1), [], previewNow)
+      : await getUserActiveRoleBuffTotals(cleanId, { db: supabase, now: previewNow, userLevel: Number(user.level || 1) });
     shopDiscountPct = Number(roleBuffs?.shopDiscountPct || 0);
 
     const cleanMsgId = sanitizeShopMessageId(opts.messageId);
@@ -531,7 +550,7 @@ export async function previewShopItem(userId, category, itemId, opts = {}) {
       `• **Vĩnh Viễn**: \`${disc(it.prices.permanent).toLocaleString('vi-VN')}\` Linh Thạch`,
       `${em('su_wiki_scroll')} Tự động đeo vào Slot trống & cấp Role trên Discord.`,
     ].join('\n');
-  } else if (resolved.category === 'consumables') {
+  } else if (resolved.category === 'consumables' || resolved.category === 'potions') {
     price = disc(it.price);
     title = `${it.icon} ${it.name}`;
     imageUrl = it.image_file
@@ -539,11 +558,19 @@ export async function previewShopItem(userId, category, itemId, opts = {}) {
       : it.file
         ? publicAssetUrl(it.file)
         : publicAssetUrl(resolvePublicAssetPath(`shop/${it.item_id}.png`));
-    color = '#38bdf8';
+    color = resolved.category === 'potions'
+      ? (it.rarity_key === 'mythic' ? '#f59e0b' : it.rarity_key === 'epic' ? '#a855f7' : '#38bdf8')
+      : '#38bdf8';
+    const headerLabel = resolved.category === 'potions'
+      ? `${tierEmoji(it.rarity_key || 'rare')} **Linh Dược & Đan Lộ${it.rarity ? ` (${it.rarity})` : ''}**`
+      : `${em('pet_star_stone')} **Vật Phẩm Tu Tiên**`;
+    const dailyCapNote = (resolved.category === 'potions' && Number(it.daily_limit || 0) > 0)
+      ? `\n${em('su_sparkle')} **Giới hạn mua:** Tối đa \`${it.daily_limit}/ngày\` • Trần túi \`${it.max_stack}\` *(reset 00:00 UTC+7)*`
+      : '';
     description = [
-      `${em('pet_star_stone')} **Vật Phẩm Tu Tiên** ${ownedNote}`.trim(),
+      `${headerLabel} ${ownedNote}`.trim(),
       `${lt} **Giá bán**: **${price.toLocaleString('vi-VN')} Linh Thạch**${discTag} *(Số dư: ${balance.toLocaleString('vi-VN')})*`,
-      `${em('su_sparkle')} ${it.description}${weeklyLimitNote}`,
+      `${em('su_sparkle')} ${it.description}${weeklyLimitNote}${dailyCapNote}`,
     ].join('\n');
   } else if (resolved.category === 'backgrounds') {
     const bgBuff = getCosmeticBuffByRarity(it.rarity_key, it.price > 0);
@@ -677,7 +704,8 @@ export async function buyShopItem(userId, payload = {}) {
     }
 
     const it = resolved.item;
-    const isStackable = resolved.category === 'rings' || resolved.category === 'consumables';
+    const isConsumableOrPotion = resolved.category === 'consumables' || resolved.category === 'potions';
+    const isStackable = resolved.category === 'rings' || isConsumableOrPotion;
     const rawQty = payload.quantity;
     const isBlankRawQty = rawQty === undefined
       || (typeof rawQty === 'string' && (rawQty.trim() === '' || /^\{[^{}"]+\}$/.test(rawQty.trim())));
@@ -881,9 +909,45 @@ export async function buyShopItem(userId, payload = {}) {
         defaultDaily: 3,
         defaultStack: 10,
       },
+      potion_dp_calm_minor: {
+        store: 'daily_purchases',
+        slotIndex: 15,
+        defaultDaily: 10,
+        defaultStack: 50,
+      },
+      potion_dp_calm_major: {
+        store: 'daily_purchases',
+        slotIndex: 16,
+        defaultDaily: 6,
+        defaultStack: 50,
+      },
+      potion_dp_nirvana: {
+        store: 'daily_purchases',
+        slotIndex: 17,
+        defaultDaily: 3,
+        defaultStack: 30,
+      },
+      potion_dp_slow_aura: {
+        store: 'daily_purchases',
+        slotIndex: 18,
+        defaultDaily: 5,
+        defaultStack: 30,
+      },
+      potion_dp_meridian_shield: {
+        store: 'daily_purchases',
+        slotIndex: 19,
+        defaultDaily: 3,
+        defaultStack: 20,
+      },
+      potion_dp_overdrive: {
+        store: 'daily_purchases',
+        slotIndex: 20,
+        defaultDaily: 4,
+        defaultStack: 30,
+      },
     };
-    const dailyCapCfg = resolved.category === 'consumables' ? CONSUMABLE_DAILY_CAPS[resolved.item_id] : null;
-    const weeklyLimit = (resolved.category === 'consumables' && Number(it.weekly_limit || 0) > 0)
+    const dailyCapCfg = isConsumableOrPotion ? CONSUMABLE_DAILY_CAPS[resolved.item_id] : null;
+    const weeklyLimit = (isConsumableOrPotion && Number(it.weekly_limit || 0) > 0)
       ? Number(it.weekly_limit)
       : 0;
     let weeklyBought = 0;
@@ -936,7 +1000,15 @@ export async function buyShopItem(userId, payload = {}) {
         invRes = iRes;
         cappedBoughtToday = qRow?.[dailyCapCfg.dateCol] === todayKey ? Number(qRow?.[dailyCapCfg.countCol] || 0) : 0;
       } else {
-        await getOrCreateDailyShopRotation(now);
+        if (supabase === _supabase) {
+          await getOrCreateDailyShopRotation(now);
+        } else {
+          try {
+            await supabase.from('daily_shop_rotations').upsert({ date_key: todayKey, slots: [] }, { onConflict: 'date_key' });
+          } catch {
+            // isolated mock client without daily_shop_rotations
+          }
+        }
         const [pRes, iRes] = await Promise.all([
           supabase.from('daily_shop_purchases')
             .select('bought_count')
@@ -976,7 +1048,7 @@ export async function buyShopItem(userId, payload = {}) {
           message: `Hôm nay chỉ được mua tối đa **${dailyLimit}** **${it.name}** mỗi ngày (đã mua \`${cappedBoughtToday}/${dailyLimit}\` — reset 00:00 UTC+7)!`,
         };
       }
-    } else if (resolved.category === 'consumables' && it.max_stack) {
+    } else if (isConsumableOrPotion && it.max_stack) {
       const maxStack = Number(it.max_stack);
       const { data: invRow, error: invStackErr } = await supabase
         .from('user_inventory')
@@ -1029,7 +1101,9 @@ export async function buyShopItem(userId, payload = {}) {
       }
     }
 
-    const roleBuffs = await computeRoleBuffTotals(cleanId, Number(user.level || 1));
+    const roleBuffs = supabase === _supabase
+      ? await computeRoleBuffTotals(cleanId, Number(user.level || 1), [], now)
+      : await getUserActiveRoleBuffTotals(cleanId, { db: supabase, now, userLevel: Number(user.level || 1) });
     const shopDiscountPct = Number(roleBuffs?.shopDiscountPct || 0);
     if (shopDiscountPct > 0) {
       totalCost = applyShopDiscount(totalCost, shopDiscountPct);
@@ -1070,9 +1144,9 @@ export async function buyShopItem(userId, payload = {}) {
     let extraNote = '';
     let rolledGrade = null;
 
-    if (resolved.category === 'rings' || resolved.category === 'consumables' || resolved.category === 'backgrounds') {
+    if (resolved.category === 'rings' || isConsumableOrPotion || resolved.category === 'backgrounds') {
       const invCat = resolved.category === 'rings' ? 'ring' : resolved.category === 'backgrounds' ? 'background' : 'consumable';
-      const maxStackCap = resolved.category === 'consumables'
+      const maxStackCap = isConsumableOrPotion
         ? (dailyCapCfg ? Number(it.max_stack || dailyCapCfg.defaultStack) : (it.max_stack ? Number(it.max_stack) : null))
         : null;
       const invRes = await adjustInventoryQtyAtomic(cleanId, resolved.item_id, invCat, quantity, maxStackCap, { client: supabase });
@@ -1325,7 +1399,9 @@ export async function buyShopItem(userId, payload = {}) {
     }
 
     invalidateInventoryCache(cleanId);
-    await trackQuestActivity(cleanId, { shopDelta: 1, now });
+    if (supabase === _supabase) {
+      await trackQuestActivity(cleanId, { shopDelta: 1, now });
+    }
 
     return {
       success: true,
@@ -1343,3 +1419,6 @@ export async function buyShopItem(userId, payload = {}) {
     };
   });
 }
+
+export const selectShopItem = previewShopItem;
+export const buySelectedShopItem = buyShopItem;
