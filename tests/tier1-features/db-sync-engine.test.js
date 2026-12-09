@@ -15,6 +15,7 @@ import {
   tableHasSecondaryOrPartialUnique,
   deduplicateSyncChanges,
   chunkSyncChangesByByteBudget,
+  filterStaleRemoteChanges,
   planCrashTailRevertAndReplay,
   createLocalPgStore,
   runImmediateMirror,
@@ -1979,4 +1980,127 @@ test('Ver 2.5 Sync Hardening: excludes ephemeral battle_logs and chunks changes 
   const orderedChunks = chunkSyncChangesByByteBudget(parentChildRows, { maxItems: 100, maxBytes: 5500 });
   assert.ok(orderedChunks.length >= 2);
   assert.equal(orderedChunks[0][0].table_name, 'users');
+});
+
+test('Ver 2.5 Catch-Up Safety: blocks stale-replay overwrites and preserves non-colliding stuck-push backlog inserts', async () => {
+  // 1. Stale Dec 8 remote log row MUST NOT overwrite newer Dec 9 Legacy row
+  const localLatest = new Map([
+    ['users::[["user_id","u_felix"]]', { maxSeq: 138488, maxCreatedAt: '2026-12-09T11:47:24.000Z' }],
+    ['user_inventory::[["id",150]]', { maxSeq: 143323, maxCreatedAt: '2026-12-09T12:59:41.000Z' }],
+  ]);
+  const staleCheck = filterStaleRemoteChanges(
+    [
+      { seq: 5998, table_name: 'users', op: 'U', pk_json: { user_id: 'u_felix' }, row_json: { linh_thach: 33406 }, created_at: '2026-12-08T14:50:22.000Z' },
+      { seq: 8466, table_name: 'user_inventory', op: 'U', pk_json: { id: 150 }, row_json: { quantity: 89 }, created_at: '2026-12-08T16:02:34.000Z' },
+      { seq: 9700, table_name: 'users', op: 'U', pk_json: { user_id: 'u_felix' }, row_json: { linh_thach: 37000 }, created_at: '2026-12-09T13:30:00.000Z' },
+      { seq: 9701, table_name: 'users', op: 'U', pk_json: { user_id: 'u_other' }, row_json: { linh_thach: 500 }, created_at: '2026-12-08T16:00:00.000Z' },
+    ],
+    localLatest,
+    { lastCleanSyncedSeq: 138500 },
+  );
+  assert.equal(staleCheck.droppedStaleCount, 2);
+  assert.equal(staleCheck.kept.length, 2);
+  assert.equal(staleCheck.kept[0].row_json.linh_thach, 37000);
+  assert.equal(staleCheck.kept[1].pk_json.user_id, 'u_other');
+
+  // 2. Stuck-push backlog (> 2 min span) MUST NOT delete non-colliding Legacy inserts (e.g. Pháp Tướng),
+  //    MUST still revert PK-colliding inserts, and MUST emit preservedBacklogChanges for forward sync!
+  const backlogTail = [
+    { seq: 140001, table_name: 'user_pet_phap_tuong', op: 'I', pk_json: { user_id: 'u1', pet_id: 4346 }, row_json: { user_id: 'u1', pet_id: 4346, branch_key: 'b1' }, created_at: '2026-12-09T11:50:00.000Z' },
+    { seq: 140002, table_name: 'user_inventory', op: 'I', pk_json: { id: 2555 }, row_json: { id: 2555, user_id: 'u1', item_id: 'dungeon_reset_card' }, created_at: '2026-12-09T12:44:05.000Z' },
+    { seq: 140003, table_name: 'user_roles', op: 'I', pk_json: { id: 1593 }, row_json: { id: 1593, user_id: 'u2', role_id: 'r1' }, created_at: '2026-12-09T12:37:11.000Z' },
+  ];
+  const failoverRemote = [
+    { seq: 9001, table_name: 'user_inventory', op: 'I', pk_json: { id: 2555 }, row_json: { id: 2555, user_id: 'u2', item_id: 'unique_forge_reset_card' }, created_at: '2026-12-09T13:41:13.000Z' },
+  ];
+  const backlogPlan = planCrashTailRevertAndReplay({ legacyTailChanges: backlogTail, remoteChanges: failoverRemote });
+  assert.equal(backlogPlan.isStuckPushBacklog, true);
+  // Only the PK-colliding #2555 is reverted; Pháp Tướng #4346 and Role #1593 are PRESERVED!
+  assert.deepEqual(backlogPlan.revertLocalTailPks, [
+    { table_name: 'user_inventory', pk_json: { id: 2555 }, op: 'I' },
+  ]);
+  assert.deepEqual(
+    backlogPlan.preservedBacklogChanges.map((c) => c.table_name).sort(),
+    ['user_pet_phap_tuong', 'user_roles'],
+  );
+
+  // 3. End-to-end runLegacyStartupCatchup drops stale remote rows AND forwards preserved backlog to peers
+  const appliedLocal = [];
+  const pushedToPeers = [];
+  const stateObj = { last_push_seq: { tuf: 138490, supa: 138490 }, meta: { remote_cursors: { tuf: 5900, supa: 8400 } } };
+  const res = await runLegacyStartupCatchup({
+    targets: { tuf: 'http://tuf.local:5435' },
+    tufAdminUrl: '',
+    supabaseKey: 'k',
+    routerUrl: 'https://api.thodong.com',
+    routerAdminSecret: 'r',
+    localStore: {
+      async acquireAdvisoryLock() { return true; },
+      async releaseAdvisoryLock() {},
+      async readSyncState() { return JSON.parse(JSON.stringify(stateObj)); },
+      async updateSyncState(p) {
+        if (p.last_push_seq) stateObj.last_push_seq = { ...stateObj.last_push_seq, ...p.last_push_seq };
+        if (p.meta) stateObj.meta = { ...stateObj.meta, ...p.meta };
+      },
+      async pullLocalChanges(afterSeq) {
+        return {
+          rows: backlogTail.filter((r) => r.seq > afterSeq),
+          headSeq: 140003,
+          hasMore: false,
+          sequences: { user_roles_id_seq: 1593 },
+        };
+      },
+      async getLatestLocalChangeTimes() {
+        return new Map([
+          ['users::[["user_id","u_felix"]]', { maxSeq: 138488, maxCreatedAt: '2026-12-09T11:47:24.000Z' }],
+        ]);
+      },
+      async applyLocalSync(payload) {
+        appliedLocal.push(payload);
+        return { ok: true, reverted: payload.revertDeletes.length, upserted: payload.changes.length };
+      },
+    },
+    fetchImpl: async (url, init = {}) => {
+      const body = init.body ? JSON.parse(init.body) : {};
+      if (url.endsWith('/_router/db-state')) {
+        return new Response(JSON.stringify({ selectedMode: 'LEGACY', activeWriter: 'tuf', effectiveSource: 'tuf' }), { status: 200 });
+      }
+      if (url.endsWith('/_router/db-mode')) {
+        return new Response(JSON.stringify({ ok: true, state: { selectedMode: 'LEGACY', activeWriter: 'legacy' } }), { status: 200 });
+      }
+      if (url.includes('/rpc/rpc_sumi_sync_pull')) {
+        if (body.p_after_seq === 5900) {
+          return new Response(JSON.stringify({
+            rows: [
+              // Stale Dec 8 row for u_felix -> must be dropped!
+              { seq: 5998, table_name: 'users', op: 'U', pk_json: { user_id: 'u_felix' }, row_json: { linh_thach: 33406 }, origin_node: 'tuf', created_at: '2026-12-08T14:50:22.000Z' },
+              // Real failover row colliding with #2555 -> must be applied!
+              { seq: 7400, table_name: 'user_inventory', op: 'I', pk_json: { id: 2555 }, row_json: { id: 2555, user_id: 'u2', item_id: 'unique_forge_reset_card' }, origin_node: 'tuf', created_at: '2026-12-09T13:41:13.000Z' },
+            ],
+            maxSeq: 7400,
+            headSeq: 7400,
+            hasMore: false,
+            sequences: {},
+          }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ rows: [], maxSeq: 7400, headSeq: 7400, hasMore: false, sequences: {} }), { status: 200 });
+      }
+      if (url.includes('/rpc/rpc_sumi_sync_apply')) {
+        pushedToPeers.push(body);
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    },
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.droppedStaleCount, 1);
+  assert.equal(res.revertedTailCount, 1);
+  assert.equal(res.preservedBacklogCount, 2);
+  // Stale u_felix row was NEVER applied locally
+  assert.equal(appliedLocal.flatMap((a) => a.changes).some((c) => c.table_name === 'users'), false);
+  // Preserved Pháp Tướng & VIP Role were pushed forward to TUF!
+  assert.deepEqual(
+    pushedToPeers.flatMap((p) => p.p_changes).map((c) => c.table_name).sort(),
+    ['user_pet_phap_tuong', 'user_roles'],
+  );
 });

@@ -368,13 +368,69 @@ function buildSecondaryUniqueTupleKey(tableName, cols, rowObj, partialRuleIndex 
   return `${tableName}::${scope}::${JSON.stringify(vals)}`;
 }
 
+const STUCK_BACKLOG_MAX_AUTO_REVERT_INSERTS = 15;
+const STUCK_BACKLOG_MAX_AUTO_REVERT_SPAN_MS = 120_000;
+
+/**
+ * Filters out stale remote log entries whose timestamp is strictly older than
+ * Legacy's own recorded mutation for the same (table_name, pk_json).
+ * Prevents historical TUF/SUPA log entries (e.g. from prior days when remote_cursors lagged)
+ * from overwriting newer live Legacy rows during catch-up.
+ */
+export function filterStaleRemoteChanges(
+  remoteChanges = [],
+  localLatestByPk = new Map(),
+  { lastCleanSyncedSeq = 0, syncedSkewMs = 5_000, tailSkewMs = 60_000 } = {},
+) {
+  if (!Array.isArray(remoteChanges) || remoteChanges.length === 0) {
+    return { kept: [], droppedStaleCount: 0 };
+  }
+  if (!(localLatestByPk instanceof Map) || localLatestByPk.size === 0) {
+    return { kept: [...remoteChanges], droppedStaleCount: 0 };
+  }
+
+  const kept = [];
+  let droppedStaleCount = 0;
+  for (const rem of remoteChanges) {
+    if (!rem || typeof rem !== 'object') continue;
+    const pkKey = canonicalChangePkKey(rem.table_name, rem.pk_json);
+    const localInfo = localLatestByPk.get(pkKey);
+    if (!localInfo) {
+      kept.push(rem);
+      continue;
+    }
+    const remTs = parseUtcMicrosKey(rem.created_at);
+    const locTs = parseUtcMicrosKey(localInfo.maxCreatedAt);
+    if (remTs && locTs) {
+      const localSeq = Number(localInfo.maxSeq ?? 0);
+      const skewGuardMs = Number.isFinite(localSeq) && localSeq <= lastCleanSyncedSeq
+        ? syncedSkewMs
+        : tailSkewMs;
+      if (remTs.ms < locTs.ms - skewGuardMs) {
+        droppedStaleCount += 1;
+        continue;
+      }
+    }
+    kept.push(rem);
+  }
+  return { kept, droppedStaleCount };
+}
+
 /**
  * Identifies un-synced Legacy crash-tail rows to delete via p_revert_deletes BEFORE
  * replaying authoritative remote deltas (Review Focus #1).
+ *
+ * Backlog safety: when legacyTailChanges spans > 2 minutes or > 15 distinct inserts
+ * (indicating Legacy served live traffic while forward mirroring was stalled rather than
+ * a sub-second crash tail), ONLY colliding rows (PK or UNIQUE clash with remote deltas)
+ * are reverted; non-colliding Legacy inserts/updates are preserved and returned in
+ * `preservedBacklogChanges` so catch-up replicates them forward instead of deleting them.
  */
 export function planCrashTailRevertAndReplay({
   legacyTailChanges = [],
   remoteChanges = [],
+  maxAutoRevertInserts = STUCK_BACKLOG_MAX_AUTO_REVERT_INSERTS,
+  maxAutoRevertSpanMs = STUCK_BACKLOG_MAX_AUTO_REVERT_SPAN_MS,
 } = {}) {
   const applyRemoteChanges = deduplicateSyncChanges(remoteChanges);
 
@@ -387,11 +443,18 @@ export function planCrashTailRevertAndReplay({
     });
 
   const tailStateByPk = new Map();
+  let minTailMs = Infinity;
+  let maxTailMs = -Infinity;
   for (const { item } of sortedTail) {
     if (!item || typeof item !== 'object') continue;
     const tableName = String(item.table_name || '').trim();
     const op = String(item.op || '').trim().toUpperCase();
     if (!tableName || EXCLUDED_SYNC_TABLE_SET.has(tableName) || !['I', 'U', 'D'].includes(op)) continue;
+    const ts = parseUtcMicrosKey(item.created_at);
+    if (ts) {
+      if (ts.ms < minTailMs) minTailMs = ts.ms;
+      if (ts.ms > maxTailMs) maxTailMs = ts.ms;
+    }
     const pkObj = parseJsonField(item.pk_json || item.pk || {});
     const pkKey = canonicalChangePkKey(tableName, pkObj);
 
@@ -401,14 +464,26 @@ export function planCrashTailRevertAndReplay({
       hadInsert: false,
       lastOp: op,
       lastRow: null,
+      lastItem: null,
     };
     if (op === 'I') prev.hadInsert = true;
     prev.lastOp = op;
     prev.lastRow = item.row_json ? parseJsonField(item.row_json) : prev.lastRow;
+    prev.lastItem = item;
     tailStateByPk.set(pkKey, prev);
   }
 
-  // Track remote secondary unique tuples & remote PK operations so crash-tail UPDATE collisions also revert cleanly
+  let distinctTailInserts = 0;
+  for (const entry of tailStateByPk.values()) {
+    if (entry.hadInsert && entry.lastOp !== 'D') distinctTailInserts += 1;
+  }
+  const tailSpanMs = Number.isFinite(minTailMs) && Number.isFinite(maxTailMs)
+    ? Math.max(0, maxTailMs - minTailMs)
+    : 0;
+  const isStuckPushBacklog =
+    distinctTailInserts > maxAutoRevertInserts || tailSpanMs > maxAutoRevertSpanMs;
+
+  // Track remote secondary unique tuples & remote PK operations so crash-tail UPDATE/INSERT collisions revert cleanly
   const remoteUpsertUniqueTuples = new Set();
   const remoteTouchedPks = new Set();
   for (const rem of applyRemoteChanges) {
@@ -430,39 +505,76 @@ export function planCrashTailRevertAndReplay({
     }
   }
 
+  const entryCollidesUnique = (entry, includePartial = false) => {
+    if (!entry.lastRow) return false;
+    const uniqueGroups = SECONDARY_UNIQUE_COLS_BY_TABLE[entry.table_name] || [];
+    if (
+      uniqueGroups.some((cols) => {
+        const tupleKey = buildSecondaryUniqueTupleKey(entry.table_name, cols, entry.lastRow);
+        return tupleKey && remoteUpsertUniqueTuples.has(tupleKey);
+      })
+    ) {
+      return true;
+    }
+    if (!includePartial) return false;
+    const partialRules = PARTIAL_UNIQUE_INDEXES_BY_TABLE[entry.table_name] || [];
+    return partialRules.some((rule, ruleIdx) => {
+      if (!rule.matches(entry.lastRow)) return false;
+      const tupleKey = buildSecondaryUniqueTupleKey(entry.table_name, rule.cols, entry.lastRow, ruleIdx);
+      return tupleKey && remoteUpsertUniqueTuples.has(tupleKey);
+    });
+  };
+
   const revertLocalTailPks = [];
+  const revertedPkSet = new Set();
   for (const [pkKey, entry] of tailStateByPk.entries()) {
     if (entry.lastOp === 'D') continue;
     if (entry.hadInsert) {
-      revertLocalTailPks.push({
-        table_name: entry.table_name,
-        pk_json: entry.pk_json,
-        op: 'I',
-      });
+      const collidesWithRemote =
+        remoteTouchedPks.has(pkKey) || entryCollidesUnique(entry, true);
+      if (!isStuckPushBacklog || collidesWithRemote) {
+        revertLocalTailPks.push({
+          table_name: entry.table_name,
+          pk_json: entry.pk_json,
+          op: 'I',
+        });
+        revertedPkSet.add(pkKey);
+      }
       continue;
     }
 
     if (entry.lastOp === 'U' && !remoteTouchedPks.has(pkKey) && entry.lastRow) {
-      const uniqueGroups = SECONDARY_UNIQUE_COLS_BY_TABLE[entry.table_name] || [];
-      const collidesUnconditional = uniqueGroups.some((cols) => {
-        const tupleKey = buildSecondaryUniqueTupleKey(entry.table_name, cols, entry.lastRow);
-        return tupleKey && remoteUpsertUniqueTuples.has(tupleKey);
-      });
       // Only emit destructive DELETE on !hadInsert for unconditional secondary UNIQUE collisions.
       // Partial-unique collisions on pre-crash updated rows are neutralized in Stage 3 without deleting the row.
-      if (collidesUnconditional) {
+      if (entryCollidesUnique(entry, false)) {
         revertLocalTailPks.push({
           table_name: entry.table_name,
           pk_json: entry.pk_json,
           op: 'U',
         });
+        revertedPkSet.add(pkKey);
       }
     }
+  }
+
+  // When a stuck-push backlog was preserved (not destructively reverted), emit all non-colliding
+  // Legacy tail changes so catch-up replicates them forward to TUF & SUPA before advancing cursors.
+  const preservedBacklogChanges = [];
+  if (isStuckPushBacklog) {
+    const rawPreserved = [];
+    for (const [pkKey, entry] of tailStateByPk.entries()) {
+      if (revertedPkSet.has(pkKey) || remoteTouchedPks.has(pkKey)) continue;
+      if (entry.lastOp !== 'D' && entryCollidesUnique(entry, true)) continue;
+      if (entry.lastItem) rawPreserved.push(entry.lastItem);
+    }
+    preservedBacklogChanges.push(...deduplicateSyncChanges(rawPreserved));
   }
 
   return {
     revertLocalTailPks,
     applyRemoteChanges,
+    isStuckPushBacklog,
+    preservedBacklogChanges,
   };
 }
 
@@ -610,6 +722,52 @@ export function createLocalPgStore({
         sequences: payload.sequences && typeof payload.sequences === 'object' ? payload.sequences : {},
         state: payload.state && typeof payload.state === 'object' ? payload.state : {},
       };
+    },
+
+    async getLatestLocalChangeTimes(keys = []) {
+      const out = new Map();
+      if (!Array.isArray(keys) || keys.length === 0) return out;
+      const dedup = [];
+      const seen = new Set();
+      for (const item of keys) {
+        const tableName = String(item?.table_name || '').trim();
+        if (!tableName || EXCLUDED_SYNC_TABLE_SET.has(tableName)) continue;
+        const pkObj = parseJsonField(item?.pk_json || item?.pk || {});
+        const pkKey = canonicalChangePkKey(tableName, pkObj);
+        if (seen.has(pkKey)) continue;
+        seen.add(pkKey);
+        dedup.push({ table_name: tableName, pk_json: pkObj });
+      }
+      if (dedup.length === 0) return out;
+      const res = await pool.query(
+        `WITH req AS (
+           SELECT
+             e ->> 'table_name' AS table_name,
+             (e -> 'pk_json') AS pk_json
+           FROM jsonb_array_elements($1::jsonb) AS e
+         )
+         SELECT
+           l.table_name,
+           l.pk_json,
+           MAX(l.seq) AS max_seq,
+           MAX(l.created_at) AS max_created_at
+         FROM public.sumi_sync_log l
+         JOIN req r
+           ON l.table_name = r.table_name
+          AND l.pk_json = r.pk_json
+         GROUP BY l.table_name, l.pk_json;`,
+        [JSON.stringify(dedup)],
+      );
+      for (const row of res.rows || []) {
+        const pkKey = canonicalChangePkKey(row.table_name, row.pk_json);
+        out.set(pkKey, {
+          maxSeq: Number(row.max_seq || 0),
+          maxCreatedAt: row.max_created_at instanceof Date
+            ? row.max_created_at.toISOString()
+            : String(row.max_created_at || ''),
+        });
+      }
+      return out;
     },
 
     async applyLocalSync({ changes = [], sequences = {}, revertDeletes = [] } = {}) {
@@ -1404,9 +1562,38 @@ export async function runLegacyStartupCatchup({
     const localHeadPull = await store.pullLocalChanges(0, 1);
     legacyHeadSeq = Math.max(legacyHeadSeq, Number(localHeadPull?.headSeq || 0));
 
+    // Stale-replay guard: build latest local timestamp map for every PK touched by pulled remote rows
+    // so historical TUF/SUPA log entries (e.g. from lagging remote_cursors) never overwrite newer Legacy data.
+    const localLatestByPk = new Map();
+    if (allRemoteRows.length > 0 && typeof store.getLatestLocalChangeTimes === 'function') {
+      const dbLatest = await store.getLatestLocalChangeTimes(allRemoteRows).catch(() => new Map());
+      if (dbLatest instanceof Map) {
+        for (const [k, v] of dbLatest.entries()) localLatestByPk.set(k, v);
+      }
+    }
+    for (const row of legacyTailRows) {
+      if (!row || !row.created_at) continue;
+      const pkKey = canonicalChangePkKey(row.table_name, row.pk_json);
+      const prev = localLatestByPk.get(pkKey);
+      const rowTs = parseUtcMicrosKey(row.created_at);
+      const prevTs = parseUtcMicrosKey(prev?.maxCreatedAt);
+      if (rowTs && (!prevTs || rowTs.ms >= prevTs.ms)) {
+        localLatestByPk.set(pkKey, {
+          maxSeq: Math.max(Number(prev?.maxSeq || 0), Number(row.seq || 0)),
+          maxCreatedAt: row.created_at,
+        });
+      }
+    }
+    const { kept: freshRemoteRows, droppedStaleCount } = filterStaleRemoteChanges(
+      allRemoteRows,
+      localLatestByPk,
+      { lastCleanSyncedSeq },
+    );
+
     let applyResult = null;
     let revertedTailCount = 0;
     let appliedRemoteCount = 0;
+    let preservedBacklogCount = 0;
     let appliedBulkSequences = {};
 
     const crossConvergePeers = async (changes, winningMap, holdingMap, sequences) => {
@@ -1467,7 +1654,7 @@ export async function runLegacyStartupCatchup({
       (k) => newRemoteCursors[k] !== prevRemoteCursors[k],
     );
 
-    if (allRemoteRows.length === 0 && remoteActiveWriter === 'legacy') {
+    if (freshRemoteRows.length === 0 && remoteActiveWriter === 'legacy') {
       if (remoteCursorsChanged) {
         await store.updateSyncState({
           meta: {
@@ -1497,12 +1684,13 @@ export async function runLegacyStartupCatchup({
     } else {
       const plan = planCrashTailRevertAndReplay({
         legacyTailChanges: legacyTailRows,
-        remoteChanges: allRemoteRows,
+        remoteChanges: freshRemoteRows,
       });
-      const mergedSequences = mergeMaxSequences(remoteSequencesList);
+      const mergedSequences = mergeMaxSequences([localHeadPull?.sequences, ...remoteSequencesList]);
       appliedBulkSequences = mergedSequences;
       revertedTailCount = plan.revertLocalTailPks.length;
       appliedRemoteCount = plan.applyRemoteChanges.length;
+      preservedBacklogCount = plan.preservedBacklogChanges.length;
 
       if (revertedTailCount > 0 || appliedRemoteCount > 0 || Object.keys(mergedSequences).length > 0) {
         const localChunks = chunkSyncChangesByByteBudget(plan.applyRemoteChanges, {
@@ -1530,6 +1718,30 @@ export async function runLegacyStartupCatchup({
 
       // Cross-converge reachable targets (e.g. SUPA-only rows -> TUF and TUF-only rows -> SUPA)
       await crossConvergePeers(plan.applyRemoteChanges, winningTargetByPk, holdingTargetsByVersion, mergedSequences);
+
+      // Forward-replicate preserved non-colliding Legacy backlog changes to all reachable peers
+      if (plan.preservedBacklogChanges.length > 0 && reachableTargetCount > 0) {
+        const backlogChunks = chunkSyncChangesByByteBudget(plan.preservedBacklogChanges, {
+          maxItems: 500,
+          maxBytes: 6 * 1024 * 1024,
+        });
+        for (const [targetName, candidateUrls] of Object.entries(resolvedTargets)) {
+          if (targetErrors[targetName]) continue;
+          for (let bi = 0; bi < backlogChunks.length; bi += 1) {
+            const isLast = bi === backlogChunks.length - 1;
+            await callRemoteRpc(
+              candidateUrls,
+              'rpc_sumi_sync_apply',
+              {
+                p_changes: reindexSyncChangesSeq(backlogChunks[bi]),
+                p_sequences: isLast ? mergedSequences : {},
+                p_revert_deletes: [],
+              },
+              { supabaseKey, fetchImpl },
+            ).catch(() => null);
+          }
+        }
+      }
 
       // Critical 2: Mark superseded crash-tail local seqs across ALL targets (even errored ones)
       // so reverted crash-tail logs never replay forward when an offline peer recovers.
@@ -1679,6 +1891,8 @@ export async function runLegacyStartupCatchup({
       restoredWriter: Boolean(shouldRestore && releasedOk),
       revertedTailCount,
       appliedRemoteCount,
+      droppedStaleCount,
+      preservedBacklogCount,
       legacyHeadSeq,
       remoteCursors: newRemoteCursors,
       lastPushSeq: finalPushSeq,
