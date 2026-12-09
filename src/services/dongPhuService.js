@@ -78,9 +78,62 @@ const GHOST_VERIFY_INTERVAL_MINUTES = 30;
 
 let testChannelMap = null;
 let customAuLinhBonusProvider = null;
+const lastVoiceVerifiedMsByUser = new Map();
+
+function markVoiceVerified(uid, nowMs) {
+  if (!uid || !Number.isFinite(nowMs)) return;
+  lastVoiceVerifiedMsByUser.set(String(uid), Number(nowMs));
+}
+
+function clearVoiceVerified(uid) {
+  if (!uid) return;
+  lastVoiceVerifiedMsByUser.delete(String(uid));
+}
+
+function resolveLastVoiceVerifiedMs(uid, profile, fallbackMs) {
+  const key = String(uid || '');
+  const memMs = lastVoiceVerifiedMsByUser.get(key);
+  if (typeof memMs === 'number' && Number.isFinite(memMs)) {
+    return memMs;
+  }
+  const rawJoined = profile?.joined_voice_at || profile?.session_started_at || profile?.last_settled_at;
+  const parsed = rawJoined ? Date.parse(rawJoined) : NaN;
+  const resolved = Number.isFinite(parsed) ? parsed : fallbackMs;
+  if (key && Number.isFinite(resolved)) {
+    lastVoiceVerifiedMsByUser.set(key, resolved);
+  }
+  return resolved;
+}
+
+function computeUnverifiedVoiceMinutes(uid, profile, nowMs) {
+  const prevMs = profile?.last_settled_at ? Date.parse(profile.last_settled_at) : nowMs;
+  const lastVerifiedMs = resolveLastVoiceVerifiedMs(uid, profile, prevMs);
+  const unverifiedMin = Number.isFinite(lastVerifiedMs) && nowMs > lastVerifiedMs
+    ? (nowMs - lastVerifiedMs) / 60_000
+    : 0;
+  const alreadyUnverifiedSettledMin = Number.isFinite(prevMs)
+    && Number.isFinite(lastVerifiedMs)
+    && prevMs > lastVerifiedMs
+    ? (prevMs - lastVerifiedMs) / 60_000
+    : 0;
+  const remainingGraceCapMin = Math.max(0, GHOST_VERIFY_INTERVAL_MINUTES - alreadyUnverifiedSettledMin);
+  return {
+    lastVerifiedMs,
+    unverifiedMin,
+    alreadyUnverifiedSettledMin,
+    remainingGraceCapMin,
+  };
+}
+
+export function __resetDongPhuTestStore() {
+  lastVoiceVerifiedMsByUser.clear();
+  testChannelMap = null;
+  customAuLinhBonusProvider = null;
+}
 
 export function __setSupabaseMockForDongPhu(mockClient) {
   supabase = mockClient === undefined ? _supabase : mockClient;
+  lastVoiceVerifiedMsByUser.clear();
 }
 
 export function __setDongPhuChannelMapForTest(channelMap = null) {
@@ -809,9 +862,14 @@ export async function getDongPhuHub(userId, opts = {}) {
       });
       const prevMs = profile.last_settled_at ? Date.parse(profile.last_settled_at) : nowMs;
       const rawDelta = Number.isFinite(prevMs) && nowMs > prevMs ? (nowMs - prevMs) / 60_000 : 0;
+      const { unverifiedMin } = computeUnverifiedVoiceMinutes(uid, profile, nowMs);
       const wouldOverflow = uid !== FUYUMI_USER_ID
         && (Number(profile.troc_khi_pct || 0) + rawDelta * projRates.ratePctPerMin >= 100 - 1e-9);
-      if (!wouldOverflow && rawDelta < GHOST_VERIFY_INTERVAL_MINUTES) {
+      if (
+        !profile.pending_overflow_kick
+        && !wouldOverflow
+        && (uid === FUYUMI_USER_ID || unverifiedMin < GHOST_VERIFY_INTERVAL_MINUTES - 1e-9)
+      ) {
         await settleActiveCultivationInPlace({
           db,
           uid,
@@ -1230,6 +1288,7 @@ export async function switchDongPhuRental(userId, fromChamberId, toChamberId, op
       profile.active_chamber_id = null;
       profile.active_channel_id = null;
       profile.session_mode = 'idle';
+      clearVoiceVerified(uid);
       await persistProfile(db, profile, nowIso);
     }
 
@@ -1317,6 +1376,7 @@ export async function harvestDongPhu(userId, opts = {}) {
     if (profile.active_chamber_id && profile.session_mode === 'cultivating') {
       const prevMs = profile.last_settled_at ? Date.parse(profile.last_settled_at) : nowMs;
       const rawDelta = Number.isFinite(prevMs) && nowMs > prevMs ? (nowMs - prevMs) / 60_000 : 0;
+      const { unverifiedMin } = computeUnverifiedVoiceMinutes(uid, profile, nowMs);
       const projRates = await computeCultivationRates({
         db,
         uid,
@@ -1327,7 +1387,11 @@ export async function harvestDongPhu(userId, opts = {}) {
       });
       const wouldOverflow = uid !== FUYUMI_USER_ID
         && (Number(profile.troc_khi_pct || 0) + rawDelta * projRates.ratePctPerMin >= 100 - 1e-9);
-      if (!wouldOverflow && rawDelta < GHOST_VERIFY_INTERVAL_MINUTES) {
+      if (
+        !profile.pending_overflow_kick
+        && !wouldOverflow
+        && (uid === FUYUMI_USER_ID || unverifiedMin < GHOST_VERIFY_INTERVAL_MINUTES - 1e-9)
+      ) {
         await settleActiveCultivationInPlace({
           db,
           uid,
@@ -1360,11 +1424,35 @@ export async function harvestDongPhu(userId, opts = {}) {
       };
     }
 
+    // Zero unclaimed_lt & unclaimed_items_json in user_dong_phu_profiles FIRST to eliminate double-claim window
+    const prevTotalHarvestedLt = Math.max(0, Number(profile.total_harvested_lt || 0));
+    profile.unclaimed_lt = 0;
+    profile.unclaimed_items_json = [];
+    profile.total_harvested_lt = prevTotalHarvestedLt + pendingLt;
+
+    try {
+      await persistProfile(db, profile, nowIso);
+    } catch (zeroErr) {
+      profile.unclaimed_lt = pendingLt;
+      profile.unclaimed_items_json = pendingItems;
+      profile.total_harvested_lt = prevTotalHarvestedLt;
+      return {
+        success: false,
+        status: 500,
+        error: 'HARVEST_PROFILE_ZERO_FAILED',
+        message: zeroErr?.message || 'Không thể cập nhật Tụ Bảo Bồn lúc này, tài sản vẫn được bảo toàn nguyên vẹn.',
+      };
+    }
+
     let harvestedLt = 0;
     let newBalance = null;
     if (pendingLt > 0) {
       const ltRes = await adjustUserLinhThachAtomic(uid, pendingLt, { client: db });
       if (!ltRes?.ok) {
+        profile.unclaimed_lt = pendingLt;
+        profile.unclaimed_items_json = pendingItems;
+        profile.total_harvested_lt = prevTotalHarvestedLt;
+        await persistProfile(db, profile, nowIso).catch(() => {});
         return {
           success: false,
           status: 500,
@@ -1374,8 +1462,6 @@ export async function harvestDongPhu(userId, opts = {}) {
       }
       harvestedLt = pendingLt;
       newBalance = ltRes.newBalance;
-      profile.unclaimed_lt = 0;
-      profile.total_harvested_lt = Math.max(0, Number(profile.total_harvested_lt || 0)) + harvestedLt;
     }
 
     const grantedItems = [];
@@ -1392,8 +1478,10 @@ export async function harvestDongPhu(userId, opts = {}) {
       }
     }
 
-    profile.unclaimed_items_json = keptOverflowItems;
-    await persistProfile(db, profile, nowIso);
+    if (keptOverflowItems.length > 0) {
+      profile.unclaimed_items_json = keptOverflowItems;
+      await persistProfile(db, profile, nowIso);
+    }
     if (grantedItems.length > 0) {
       invalidateInventoryCache(uid);
     }
@@ -1463,14 +1551,17 @@ export async function useDongPhuPotion(userId, itemId, opts = {}) {
     ]);
 
     if (profile.active_chamber_id && profile.session_mode === 'cultivating') {
-      await settleActiveCultivationInPlace({
-        db,
-        uid,
-        profile,
-        activePet,
-        now,
-        preventExact100: true,
-      });
+      const { unverifiedMin } = computeUnverifiedVoiceMinutes(uid, profile, nowMs);
+      if (!profile.pending_overflow_kick && (uid === FUYUMI_USER_ID || unverifiedMin < GHOST_VERIFY_INTERVAL_MINUTES - 1e-9)) {
+        await settleActiveCultivationInPlace({
+          db,
+          uid,
+          profile,
+          activePet,
+          now,
+          preventExact100: true,
+        });
+      }
     } else {
       applyOffVoiceDecayInPlace(profile, now);
     }
@@ -1512,7 +1603,10 @@ export async function useDongPhuPotion(userId, itemId, opts = {}) {
       const vent = Number(potion.vent_pct || 25);
       profile.troc_khi_pct = Math.max(0, Number((prevTrocKhi - vent).toFixed(6)));
       profile.troc_khi_updated_at = nowIso;
-      if (profile.troc_khi_pct < 100) {
+      if (
+        profile.troc_khi_pct < 100
+        && (uid === FUYUMI_USER_ID || computeUnverifiedVoiceMinutes(uid, profile, nowMs).unverifiedMin < GHOST_VERIFY_INTERVAL_MINUTES - 1e-9)
+      ) {
         profile.pending_overflow_kick = false;
         profile.pending_overflow_at = null;
       }
@@ -1690,15 +1784,21 @@ export async function assistPeerTruyenCong(userId, targetUserId, opts = {}) {
       };
     }
 
-    // Settle target Trọc Khí up to now before checking >= 15% threshold
-    await settleActiveCultivationInPlace({
-      db,
-      uid: targetUid,
-      profile: targetProfile,
-      activePet: targetData.activePet,
-      now,
-      preventExact100: true,
-    });
+    // Settle target Trọc Khí up to now (only while within verified 30m window) before checking >= 15% threshold
+    const { unverifiedMin: targetUnverifiedMin } = computeUnverifiedVoiceMinutes(targetUid, targetProfile, nowMs);
+    if (
+      !targetProfile.pending_overflow_kick
+      && (targetUid === FUYUMI_USER_ID || targetUnverifiedMin < GHOST_VERIFY_INTERVAL_MINUTES - 1e-9)
+    ) {
+      await settleActiveCultivationInPlace({
+        db,
+        uid: targetUid,
+        profile: targetProfile,
+        activePet: targetData.activePet,
+        now,
+        preventExact100: true,
+      });
+    }
 
     const targetPrevTk = Number(targetProfile.troc_khi_pct || 0);
     if (targetPrevTk < DONG_PHU_CONSTANTS.ASSIST_MIN_TARGET_PCT) {
@@ -1715,8 +1815,10 @@ export async function assistPeerTruyenCong(userId, targetUserId, opts = {}) {
     const targetNextTk = Math.max(0, Number((targetPrevTk - DONG_PHU_CONSTANTS.ASSIST_REDUCE_PCT).toFixed(6)));
     targetProfile.troc_khi_pct = targetNextTk;
     targetProfile.troc_khi_updated_at = nowIso;
-    targetProfile.pending_overflow_kick = false;
-    targetProfile.pending_overflow_at = null;
+    if (targetUid === FUYUMI_USER_ID || targetUnverifiedMin < GHOST_VERIFY_INTERVAL_MINUTES - 1e-9) {
+      targetProfile.pending_overflow_kick = false;
+      targetProfile.pending_overflow_at = null;
+    }
     targetProfile.assist_date_vn = todayVn;
     targetProfile.assist_received_today = receivedToday + 1;
     if (!targetWasSameDay) {
@@ -1818,14 +1920,17 @@ export async function ventTrocKhiFromMinigame(
     ]);
 
     if (profile.active_chamber_id && profile.session_mode === 'cultivating') {
-      await settleActiveCultivationInPlace({
-        db,
-        uid,
-        profile,
-        activePet,
-        now,
-        preventExact100: true,
-      });
+      const { unverifiedMin } = computeUnverifiedVoiceMinutes(uid, profile, nowMs);
+      if (!profile.pending_overflow_kick && (uid === FUYUMI_USER_ID || unverifiedMin < GHOST_VERIFY_INTERVAL_MINUTES - 1e-9)) {
+        await settleActiveCultivationInPlace({
+          db,
+          uid,
+          profile,
+          activePet,
+          now,
+          preventExact100: true,
+        });
+      }
     } else {
       applyOffVoiceDecayInPlace(profile, now);
     }
@@ -1835,7 +1940,10 @@ export async function ventTrocKhiFromMinigame(
     const nextTk = Math.max(0, Number((prevTk - safeVent).toFixed(6)));
     profile.troc_khi_pct = nextTk;
     profile.troc_khi_updated_at = nowIso;
-    if (nextTk < 100) {
+    if (
+      nextTk < 100
+      && (uid === FUYUMI_USER_ID || computeUnverifiedVoiceMinutes(uid, profile, nowMs).unverifiedMin < GHOST_VERIFY_INTERVAL_MINUTES - 1e-9)
+    ) {
       profile.pending_overflow_kick = false;
       profile.pending_overflow_at = null;
     }
@@ -1940,6 +2048,7 @@ export async function handleDongPhuVoiceEvent(payload = {}, opts = {}) {
       profile.session_mode = 'idle';
       profile.pending_overflow_kick = false;
       profile.pending_overflow_at = null;
+      clearVoiceVerified(uid);
       await persistProfile(db, profile, nowIso);
 
       return {
@@ -1967,6 +2076,9 @@ export async function handleDongPhuVoiceEvent(payload = {}, opts = {}) {
         preventExact100: true,
       });
       profile.active_channel_id = String(rawNewChannel || targetChamber.chamber_id);
+      profile.pending_overflow_kick = false;
+      profile.pending_overflow_at = null;
+      markVoiceVerified(uid, nowMs);
       await persistProfile(db, profile, nowIso);
       return {
         success: true,
@@ -2013,6 +2125,7 @@ export async function handleDongPhuVoiceEvent(payload = {}, opts = {}) {
 
     // 2d. 30m Phản Phệ Lockout enforcement
     if (isLockedOut) {
+      clearVoiceVerified(uid);
       if (isServerOwner) {
         profile.active_chamber_id = targetChamber.chamber_id;
         profile.active_channel_id = String(rawNewChannel || targetChamber.chamber_id);
@@ -2054,6 +2167,7 @@ export async function handleDongPhuVoiceEvent(payload = {}, opts = {}) {
 
     // 2e. Unrented chamber handling (Server Owner -> observer; Staff Patrol -> patrol; Regular -> kick)
     if (!hasRental) {
+      clearVoiceVerified(uid);
       if (isServerOwner) {
         profile.active_chamber_id = targetChamber.chamber_id;
         profile.active_channel_id = String(rawNewChannel || targetChamber.chamber_id);
@@ -2134,6 +2248,7 @@ export async function handleDongPhuVoiceEvent(payload = {}, opts = {}) {
     profile.troc_khi_updated_at = nowIso;
     profile.pending_overflow_kick = false;
     profile.pending_overflow_at = null;
+    markVoiceVerified(uid, nowMs);
 
     await persistProfile(db, profile, nowIso);
     return {
@@ -2211,11 +2326,12 @@ export async function processDongPhuTick({ now: rawNow, limit = 8, supabase: dbO
       const rates = await computeCultivationRates({ db, uid, profile, activePet, chamber, now });
       const prevMs = profile.last_settled_at ? Date.parse(profile.last_settled_at) : nowMs;
       const deltaMin = Number.isFinite(prevMs) && nowMs > prevMs ? (nowMs - prevMs) / 60_000 : 0;
+      const { unverifiedMin } = computeUnverifiedVoiceMinutes(uid, profile, nowMs);
       const projectedTk = Number(profile.troc_khi_pct || 0) + deltaMin * rates.ratePctPerMin;
       const needsReconcile = Boolean(
         profile.pending_overflow_kick
         || projectedTk >= 100 - 1e-9
-        || deltaMin >= GHOST_VERIFY_INTERVAL_MINUTES,
+        || unverifiedMin >= GHOST_VERIFY_INTERVAL_MINUTES - 1e-9,
       );
 
       if (needsReconcile) {
@@ -2229,6 +2345,7 @@ export async function processDongPhuTick({ now: rawNow, limit = 8, supabase: dbO
             expected_channel_id: profile.active_channel_id || chamber.chamber_id,
             projected_troc_khi_pct: Number(Math.min(999, projectedTk).toFixed(2)),
             elapsed_minutes: Number(deltaMin.toFixed(2)),
+            unverified_minutes: Number(unverifiedMin.toFixed(2)),
             reason: projectedTk >= 100 - 1e-9 ? 'projected_overflow' : 'periodic_voice_verify',
           });
         }
@@ -2304,6 +2421,7 @@ export async function reconcileDongPhuVoiceState(payload = {}, opts = {}) {
     if (!profile.active_chamber_id || profile.session_mode !== 'cultivating') {
       profile.pending_overflow_kick = false;
       profile.pending_overflow_at = null;
+      clearVoiceVerified(uid);
       await persistProfile(db, profile, nowIso);
       return {
         success: true,
@@ -2321,6 +2439,7 @@ export async function reconcileDongPhuVoiceState(payload = {}, opts = {}) {
       profile.session_mode = 'idle';
       profile.pending_overflow_kick = false;
       profile.pending_overflow_at = null;
+      clearVoiceVerified(uid);
       await persistProfile(db, profile, nowIso);
       return { success: true, status: 200, action: 'already_idle', kick_voice: false, send_dm: false };
     }
@@ -2344,6 +2463,7 @@ export async function reconcileDongPhuVoiceState(payload = {}, opts = {}) {
       const totalElapsedMin = Number.isFinite(prevSettledMs) && nowMs > prevSettledMs
         ? (nowMs - prevSettledMs) / 60_000
         : 0;
+      const { remainingGraceCapMin } = computeUnverifiedVoiceMinutes(uid, profile, nowMs);
 
       const settleRes = await settleActiveCultivationInPlace({
         db,
@@ -2351,8 +2471,8 @@ export async function reconcileDongPhuVoiceState(payload = {}, opts = {}) {
         profile,
         activePet,
         now,
-        maxMinutesCap: GHOST_VERIFY_INTERVAL_MINUTES, // <= 30m grace cap
-        preventExact100: true,                        // strictly < 100%
+        maxMinutesCap: remainingGraceCapMin, // total unverified accrual strictly <= 30m since lastVerifiedMs
+        preventExact100: true,               // strictly < 100%
       });
 
       // Apply passive off-voice decay for the remaining off-voice time after the 30m grace settle
@@ -2374,6 +2494,7 @@ export async function reconcileDongPhuVoiceState(payload = {}, opts = {}) {
       profile.pending_overflow_kick = false;
       profile.pending_overflow_at = null;
       profile.troc_khi_updated_at = nowIso;
+      clearVoiceVerified(uid);
 
       await persistProfile(db, profile, nowIso);
       return {
@@ -2395,6 +2516,7 @@ export async function reconcileDongPhuVoiceState(payload = {}, opts = {}) {
       await settleActiveCultivationInPlace({ db, uid, profile, activePet, now });
       profile.pending_overflow_kick = false;
       profile.pending_overflow_at = null;
+      markVoiceVerified(uid, nowMs);
       await persistProfile(db, profile, nowIso);
       return {
         success: true,
@@ -2413,6 +2535,7 @@ export async function reconcileDongPhuVoiceState(payload = {}, opts = {}) {
     profile.pending_overflow_at = null;
 
     if (!settleRes.reachedOverflow && Number(profile.troc_khi_pct || 0) < 100 - 1e-9) {
+      markVoiceVerified(uid, nowMs);
       await persistProfile(db, profile, nowIso);
       return {
         success: true,
@@ -2431,6 +2554,7 @@ export async function reconcileDongPhuVoiceState(payload = {}, opts = {}) {
       profile.meridian_shield_charges = Math.max(0, Number(profile.meridian_shield_charges || 1) - 1);
       profile.troc_khi_pct = DONG_PHU_CONSTANTS.SHIELD_SAVE_TROC_KHI_PCT; // 75
       profile.troc_khi_updated_at = nowIso;
+      markVoiceVerified(uid, nowMs);
       await persistProfile(db, profile, nowIso);
 
       const dmTitle = `${em('potion_dp_meridian_shield')} KHIÊN HỘ MẠCH KÍCH HOẠT — CHẶN TẨU HỎA NHẬP MA`;
@@ -2496,6 +2620,7 @@ export async function reconcileDongPhuVoiceState(payload = {}, opts = {}) {
     profile.session_mode = 'idle';
     profile.last_left_chamber_id = null;
     profile.last_left_at = nowIso;
+    clearVoiceVerified(uid);
 
     await persistProfile(db, profile, nowIso);
 

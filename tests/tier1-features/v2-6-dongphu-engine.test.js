@@ -482,10 +482,23 @@ test('1. [Review Focus #1] Piecewise 2-phase cross-8h LT integration, telescopin
   assert.equal(joinRes.action, 'cultivating');
   assert.equal(joinRes.kick_voice, false);
 
-  // 30 ticks of 2 minutes (60m total at 200 LT/h) -> telescoping sum must equal exact 200 LT!
+  // 30 ticks of 2 minutes (60m total at 200 LT/h) -> emits periodic_voice_verify every 30m,
+  // and once confirmed via reconcile(inExpectedVoiceChannel: true), telescoping sum equals exact 200 LT!
+  let periodicVerifyCount = 0;
   for (let step = 1; step <= 30; step += 1) {
-    await processDongPhuTick({ now: new Date(baseTs + step * 2 * 60_000) });
+    const tickNow = new Date(baseTs + step * 2 * 60_000);
+    const tickOut = await processDongPhuTick({ now: tickNow });
+    if (tickOut.has_task) {
+      periodicVerifyCount += 1;
+      const recOut = await reconcileDongPhuVoiceState({
+        userId: uid,
+        inExpectedVoiceChannel: true,
+        now: tickNow,
+      });
+      assert.equal(recOut.action, 'verified_active');
+    }
   }
+  assert.equal(periodicVerifyCount, 2, 'Expected periodic_voice_verify at 30m and 60m under 2m ticks');
   const profAt60 = mockDb.state.user_dong_phu_profiles.get(uid);
   assert.equal(profAt60.unclaimed_lt, 200);
   assert.equal(Math.round(profAt60.continuous_minutes), 60);
@@ -1357,4 +1370,163 @@ test('7. Phản Phệ -15% Luck hook, /use 6 potions, /info & /wiki lookups, and
     body: JSON.stringify({ userId: uid, itemId: 'potion_dp_meridian_shield' }),
   });
   assert.equal(errRawResp.status, 409);
+});
+
+test('8. [Fix Round 1] 2m ticks emit periodic_voice_verify at 30m capping ghost LT <= 30m, and harvestDongPhu zeroes profile BEFORE crediting LT/items with rollback', async (t) => {
+  t.after(() => __setSupabaseMockForDongPhu(undefined));
+
+  // 8a. 2-minute tick ghost-session verification at 30m (Critical finding #1)
+  const ghostUid = '961000000000000081';
+  let baseTs = Date.UTC(2026, 11, 9, 0, 0, 0);
+  while (getActiveLinhTrieuChamber(new Date(baseTs)).chamberId === 'dp_5_xich_diem') {
+    baseTs += 4 * 3600_000;
+  }
+
+  const mockDb = createDongPhuMockDb({
+    users: [{ user_id: ghostUid, username: 'Ghost2mTick', linh_thach: 10000 }],
+    user_pets: [{
+      pet_id: 801,
+      user_id: ghostUid,
+      pet_type: 'bach_kim_ho_tu',
+      element: 'Kim',
+      is_active: true,
+      is_evolved: true,
+      is_hon_nguyen: true, // 720m capacity so Trọc Khí stays well below 100% at 30m–60m
+      status: 'ready',
+      discontent: 0,
+    }],
+    user_dong_phu_rentals: [{
+      user_id: ghostUid,
+      chamber_id: 'dp_5_xich_diem', // 200 LT/h in first 8h -> 30m = exact 100 LT
+      expires_at: new Date(baseTs + 7 * 86400_000).toISOString(),
+    }],
+  });
+  __setSupabaseMockForDongPhu(mockDb);
+
+  // User joins voice at t=0, then Discord drops voiceChannelLeave
+  const joinRes = await handleDongPhuVoiceEvent({
+    userId: ghostUid,
+    eventType: 'join',
+    channelId: 'dp_5_xich_diem',
+    now: new Date(baseTs),
+  });
+  assert.equal(joinRes.success, true);
+
+  // Ticks 1..14 (2m..28m): < 30m since last voice verification -> no task yet
+  for (let step = 1; step <= 14; step += 1) {
+    const tickRes = await processDongPhuTick({ now: new Date(baseTs + step * 2 * 60_000) });
+    assert.equal(tickRes.has_task, false, `Unexpected task at ${step * 2}m`);
+  }
+
+  // Tick 15 (30m): MUST emit periodic_voice_verify!
+  const tick30 = await processDongPhuTick({ now: new Date(baseTs + 30 * 60_000) });
+  assert.equal(tick30.has_task, true, '30m tick must emit periodic_voice_verify task');
+  assert.equal(tick30.tasks[0]?.user_id, ghostUid);
+  assert.equal(tick30.tasks[0]?.reason, 'periodic_voice_verify');
+
+  // Even if 7 more ticks (32m..44m) + Hub poll run before BotGhost calls /reconcile, unverified LT must stop accruing!
+  for (let step = 16; step <= 22; step += 1) {
+    const lateTick = await processDongPhuTick({ now: new Date(baseTs + step * 2 * 60_000) });
+    assert.equal(lateTick.has_task, true);
+  }
+  await getDongPhuHub(ghostUid, { now: new Date(baseTs + 44 * 60_000) });
+
+  // Reconcile with 404 (inExpectedVoiceChannel: false) at t=44m -> closes cleanly with <= 30m LT (<= 100 LT) and 0 penalty
+  const recGhost = await reconcileDongPhuVoiceState({
+    userId: ghostUid,
+    inExpectedVoiceChannel: false,
+    actualChannelId: null,
+    now: new Date(baseTs + 44 * 60_000),
+  });
+  assert.equal(recGhost.success, true);
+  assert.equal(recGhost.action, 'ghost_closed');
+  assert.equal(recGhost.kick_voice, false);
+  assert.equal(recGhost.burned_lt, 0);
+
+  const ghostProf = mockDb.state.user_dong_phu_profiles.get(ghostUid);
+  assert.equal(ghostProf.active_chamber_id, null);
+  assert.equal(ghostProf.reflection_debuff_until, null);
+  assert.equal(ghostProf.lockout_until, null);
+  assert.ok(
+    ghostProf.unclaimed_lt <= 100,
+    `Ghost session under 2m ticks must accrue <= 30m LT (<= 100 LT), got ${ghostProf.unclaimed_lt}`,
+  );
+  assert.ok(ghostProf.continuous_minutes <= 30 + 1e-6);
+
+  // 8b. harvestDongPhu zero-before-credit order & failure safety (Important finding #2)
+  const harvUid = '961000000000000082';
+  const harvDb = createDongPhuMockDb({
+    users: [{ user_id: harvUid, username: 'SafeHarvester', linh_thach: 1000 }],
+    user_dong_phu_profiles: [{
+      user_id: harvUid,
+      unclaimed_lt: 2500,
+      unclaimed_items_json: [{ item_id: 'enchant_stone', qty: 3 }],
+      total_harvested_lt: 500,
+      troc_khi_pct: 0,
+      troc_khi_updated_at: new Date(baseTs).toISOString(),
+    }],
+  });
+  __setSupabaseMockForDongPhu(harvDb);
+
+  const origFrom = harvDb.from.bind(harvDb);
+  const origRpc = harvDb.rpc.bind(harvDb);
+
+  // Case 1: Transient DB error when zeroing user_dong_phu_profiles -> fail-closed BEFORE crediting LT or items!
+  let failProfileSave = true;
+  harvDb.from = (table) => {
+    const b = origFrom(table);
+    if (table === 'user_dong_phu_profiles' && failProfileSave) {
+      const origUpsert = b.upsert.bind(b);
+      b.upsert = (data, opts) => {
+        if (Number(data?.unclaimed_lt ?? -1) === 0) {
+          return {
+            then: (onFulfilled) => Promise.resolve({ data: null, error: { message: 'simulated_zero_write_error' } }).then(onFulfilled),
+          };
+        }
+        return origUpsert(data, opts);
+      };
+    }
+    return b;
+  };
+
+  const failedZeroRes = await harvestDongPhu(harvUid, { now: new Date(baseTs) });
+  assert.equal(failedZeroRes.success, false);
+  assert.equal(harvDb.state.users.get(harvUid).linh_thach, 1000, 'Must NOT credit LT if profile zero-write fails');
+  assert.equal(harvDb.state.user_inventory.has(`${harvUid}:enchant_stone`), false, 'Must NOT grant items if profile zero-write fails');
+  assert.equal(harvDb.state.user_dong_phu_profiles.get(harvUid).unclaimed_lt, 2500);
+
+  // Case 2: Credit LT RPC failure -> compensating rollback restores unclaimed_lt & unclaimed_items_json!
+  failProfileSave = false;
+  let failLtRpcOnce = true;
+  const profileStateAtCreditCall = [];
+  harvDb.rpc = async (fnName, params) => {
+    if (fnName === 'rpc_adjust_user_lt') {
+      const snap = harvDb.state.user_dong_phu_profiles.get(harvUid);
+      profileStateAtCreditCall.push({
+        unclaimed_lt: snap.unclaimed_lt,
+        items_len: (snap.unclaimed_items_json || []).length,
+      });
+      if (failLtRpcOnce) {
+        failLtRpcOnce = false;
+        return { data: [{ ok: false, new_balance: null, error: 'SIMULATED_RPC_LT_FAILURE' }], error: null };
+      }
+    }
+    return origRpc(fnName, params);
+  };
+
+  const failedCreditRes = await harvestDongPhu(harvUid, { now: new Date(baseTs) });
+  assert.equal(failedCreditRes.success, false);
+  assert.deepEqual(profileStateAtCreditCall[0], { unclaimed_lt: 0, items_len: 0 }, 'Profile must be zeroed BEFORE rpc_adjust_user_lt runs');
+  assert.equal(harvDb.state.user_dong_phu_profiles.get(harvUid).unclaimed_lt, 2500, 'Compensating rollback must restore unclaimed_lt');
+  assert.deepEqual(harvDb.state.user_dong_phu_profiles.get(harvUid).unclaimed_items_json, [{ item_id: 'enchant_stone', qty: 3 }]);
+  assert.equal(harvDb.state.user_dong_phu_profiles.get(harvUid).total_harvested_lt, 500);
+
+  // Case 3: Normal harvest succeeds with zero-before-credit order verified
+  const okHarv = await harvestDongPhu(harvUid, { now: new Date(baseTs) });
+  assert.equal(okHarv.success, true);
+  assert.deepEqual(profileStateAtCreditCall[1], { unclaimed_lt: 0, items_len: 0 });
+  assert.equal(harvDb.state.users.get(harvUid).linh_thach, 3500);
+  assert.equal(harvDb.state.user_inventory.get(`${harvUid}:enchant_stone`)?.quantity, 3);
+  assert.equal(harvDb.state.user_dong_phu_profiles.get(harvUid).unclaimed_lt, 0);
+  assert.equal(harvDb.state.user_dong_phu_profiles.get(harvUid).total_harvested_lt, 3000);
 });
