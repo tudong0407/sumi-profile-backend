@@ -3851,11 +3851,10 @@ details.faq-card[open].is-anchor-flash,
   line-height: 1.25;
 }
 .pt-ln-info strong {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  line-height: 1.2;
 }
 .pt-ln-info span {
   font-size: 11px;

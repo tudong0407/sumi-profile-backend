@@ -1311,15 +1311,19 @@ function renderLtIcon() {
 function bindImageFallback(root = document) {
   root.querySelectorAll('img[data-stage-img]').forEach((img) => {
     const stage = img.closest('.card-stage');
+    const clearLoading = () => stage?.classList.remove('is-loading');
     if (img.complete && img.naturalWidth > 0) {
-      stage?.classList.remove('is-loading');
+      clearLoading();
     } else {
-      img.addEventListener('load', () => stage?.classList.remove('is-loading'), { once: true });
+      img.addEventListener('load', clearLoading, { once: true });
+      if (typeof img.decode === 'function') {
+        img.decode().then(clearLoading).catch(() => {});
+      }
     }
     img.addEventListener(
       'error',
       () => {
-        stage?.classList.remove('is-loading');
+        clearLoading();
         if (!img.dataset.fb) {
           img.dataset.fb = '1';
           img.src = SVG_FALLBACK_DATA_URI;
@@ -2125,8 +2129,8 @@ function renderPhapTuong() {
           </div>
           <div class="card-top-row2">${renderTierPill('cuu_cuc_s3', ts.rarity)}</div>
         </div>
-        <div class="card-stage is-loading">
-          <img class="card-art" data-stage-img="1" src="${esc(ts.image_url)}" alt="${esc(ts.name_vi)}" loading="lazy" width="240" height="240">
+        <div class="card-stage">
+          <img class="card-art" data-stage-img="1" src="${esc(ts.image_url)}" alt="${esc(ts.name_vi)}" width="240" height="240">
         </div>
         <h3 class="card-title">Thái Sơ • ${esc(ts.element)}</h3>
         <div class="card-sub">Hợp Nhất 3/3 Nhánh • 300% → 400%</div>
@@ -2187,8 +2191,8 @@ function renderPhapTuong() {
         </div>
         <div class="card-top-row2">${renderTierPill(realmKey === 'hon_nguyen' ? 'hon_nguyen' : realmKey === 'chan_than' ? 'evolved_supreme' : realmKey === 'doc_nhat' ? 'unique_supreme' : 'mythic', realmLabelMap[realmKey] || realmKey)}</div>
       </div>
-      <div class="card-stage is-loading">
-        <img class="card-art" data-stage-img="1" src="${esc(imgUrl)}" alt="${esc(b.name_vi)}" loading="lazy" width="240" height="240">
+      <div class="card-stage">
+        <img class="card-art" data-stage-img="1" src="${esc(imgUrl)}" alt="${esc(b.name_vi)}" width="240" height="240">
       </div>
       <h3 class="card-title">${esc(b.name_vi)}</h3>
       <div class="card-sub">Hệ ${esc(b.element)} &bull; Nhánh ${esc(b.branch_key)}</div>
@@ -2701,14 +2705,27 @@ function renderEquipModal(eq, form) {
     const safeForm = `s${stageNum}`;
     STATE.modal.form = safeForm;
     const refine = Math.max(1, Math.min(5, Number(STATE.modal.sigRefine || 1)));
-    const refineMult = 1 + Number(eq.refinement_config?.statBonusPerStep || 0.06) * (refine - 1);
-    const baseSt = eq.stage_stats?.[1] || { atk: eq.bonus_atk, def: eq.bonus_def, spd: eq.bonus_spd, hp: eq.bonus_hp, crit: eq.bonus_crit };
+    const refineCfg = eq.refinement_config?.[refine] || { statMult: 1 + 0.06 * (refine - 1), critBonus: refine - 1 };
+    const refineMult = Number(refineCfg.statMult || 1);
+    const baseSt = eq.stage_stats?.[1] || {
+      bonus_atk: eq.bonus_atk,
+      bonus_def: eq.bonus_def,
+      bonus_spd: eq.bonus_spd,
+      bonus_hp: eq.bonus_hp,
+      bonus_crit: eq.bonus_crit,
+    };
     const curRaw = eq.stage_stats?.[stageNum] || baseSt;
-    const atk = Math.round(Number(curRaw.atk || 0) * refineMult);
-    const def = Math.round(Number(curRaw.def || 0) * refineMult);
-    const spd = Math.round(Number(curRaw.spd || 0) * refineMult);
-    const hp = Math.round(Number(curRaw.hp || 0) * refineMult);
-    const crit = Number(curRaw.crit || eq.bonus_crit || 0);
+    const baseAtk = Number(baseSt.bonus_atk ?? baseSt.atk ?? eq.bonus_atk ?? 0);
+    const baseDef = Number(baseSt.bonus_def ?? baseSt.def ?? eq.bonus_def ?? 0);
+    const baseSpd = Number(baseSt.bonus_spd ?? baseSt.spd ?? eq.bonus_spd ?? 0);
+    const baseHp = Number(baseSt.bonus_hp ?? baseSt.hp ?? eq.bonus_hp ?? 0);
+    const baseCrit = Number(baseSt.bonus_crit ?? baseSt.crit ?? eq.bonus_crit ?? 0);
+    const atk = Math.round(Number(curRaw.bonus_atk ?? curRaw.atk ?? baseAtk) * refineMult);
+    const def = Math.round(Number(curRaw.bonus_def ?? curRaw.def ?? baseDef) * refineMult);
+    const spd = Math.round(Number(curRaw.bonus_spd ?? curRaw.spd ?? baseSpd) * refineMult);
+    const hp = Math.round(Number(curRaw.bonus_hp ?? curRaw.hp ?? baseHp) * refineMult);
+    const rawStageCrit = Number(curRaw.bonus_crit ?? curRaw.crit ?? baseCrit);
+    const crit = baseCrit > 0 ? Number((rawStageCrit + Number(refineCfg.critBonus || 0)).toFixed(2)) : 0;
     const img = eq.stage_images?.[stageNum] || eq.image_url;
     const stageTitle = stageNum === 3 ? 'Dạng 3 • Sáng Thế' : stageNum === 2 ? 'Dạng 2 • Thức Tỉnh' : 'Dạng 1 • Sơ Khởi';
     const tierCls = `cuu_cuc_s${stageNum}`;
@@ -2719,11 +2736,11 @@ function renderEquipModal(eq, form) {
       const d = cur > base ? `<span class="stat-delta">(+${fmtNum(cur - base)}${suffix})</span>` : '';
       tiles.push(`<div class="stat-tile"><div class="stat-head"><span>${label}</span><strong class="stat-val">${fmtSigned(cur)}${suffix}${d}</strong></div></div>`);
     };
-    addTile('ATK Cộng Thêm', atk, Number(baseSt.atk || 0));
-    addTile('DEF Cộng Thêm', def, Number(baseSt.def || 0));
-    addTile('SPD Cộng Thêm', spd, Number(baseSt.spd || 0));
-    addTile('HP Cộng Thêm', hp, Number(baseSt.hp || 0));
-    addTile('Bạo Kích (CRIT)', crit, Number(baseSt.crit || 0), '%');
+    addTile('ATK Cộng Thêm', atk, baseAtk);
+    addTile('DEF Cộng Thêm', def, baseDef);
+    addTile('SPD Cộng Thêm', spd, baseSpd);
+    addTile('HP Cộng Thêm', hp, baseHp);
+    addTile('Bạo Kích (CRIT)', crit, baseCrit, '%');
 
     const ultObj = stageNum >= 3 ? (eq.ultimate_s3 || eq.ultimate_s2) : eq.ultimate_s2;
     const ultHtml = ultObj

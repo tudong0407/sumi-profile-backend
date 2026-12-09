@@ -152,6 +152,11 @@ const ROLE_LABELS_VI = {
   elite_dot: 'Sát Thương Duy Trì (DoT)',
   evasion_reflect: 'Né Tránh / Phản Đòn',
   effect: 'Khống Chế / Hiệu Ứng',
+  sustained_siphon: 'Duy Trì / Hút Huyết',
+  sustained_erosion: 'Duy Trì / Bào Mòn Khiên',
+  sustained_shred: 'Duy Trì / Phá Giáp Lôi',
+  sustained_bastion: 'Duy Trì / Thành Lũy Khiên',
+  sustained_blight: 'Duy Trì / Sương Độc Hồi Phục',
 };
 
 function loadR2Manifest() {
