@@ -1671,3 +1671,110 @@ test('7. [Fix Round 1] Fail-closed getLockedThuTrieuPetId on DB errors, /tienhoa
   assert.equal(step1Care.egg_element, 'Kim', 'Step 1/5 careLinhDanEgg must preserve exact egg_element shown in Hub');
   assert.equal(step1Care.preferred_matched, true);
 });
+
+test('8. [I5] Post-credit side-effect fault injection in completeMinigameTurn preserves HTTP 200 & committed LT/quota without throwing 500', async (t) => {
+  t.after(() => {
+    __setSupabaseMockForThuTrieu(undefined);
+    __setSupabaseMockForDongPhu(undefined);
+    __resetThuTrieuTestStore();
+    __resetDongPhuTestStore();
+  });
+
+  const uid = '963000000000008801';
+  const now0 = new Date('2026-12-10T09:00:00.000Z');
+  const mockDb = createThuTrieuMockDb({
+    users: [{ user_id: uid, username: 'PostCreditFaultUser', linh_thach: 1000, active_pet_id: 881 }],
+    user_pets: [
+      {
+        pet_id: 881,
+        user_id: uid,
+        pet_type: 'hoa_linh_tieu_ho',
+        pet_name: 'Hỏa Linh Tiểu Hồ',
+        element: 'Hỏa',
+        level: 40,
+        star: 6,
+        is_active: true,
+        status: 'ready',
+        discontent: 15,
+        affection_points: 50,
+        affection_tier: 1,
+      },
+    ],
+  });
+  __setSupabaseMockForThuTrieu(mockDb);
+  __setSupabaseMockForDongPhu(mockDb);
+
+  // Start Wave Survival and clear Wave 1 -> Wave 3 so bonus drops + LT are earned before retreating
+  const startRes = await startWaveSurvival(uid, { now: now0, rng: () => 0.1 });
+  assert.equal(startRes.success, true);
+
+  for (let step = 0; step < 3; step += 1) {
+    const stepRes = await actWaveSurvival(uid, 'guard', {
+      now: new Date(now0.getTime() + (step + 1) * 1000),
+      rng: () => 0.05,
+    });
+    assert.equal(stepRes.success, true);
+  }
+
+  // Force at least one pending drop on the active run so Step 3 (grantInventoryItemCapped) executes
+  const preRetreatRow = mockDb.state.user_pet_minigames.get(uid);
+  preRetreatRow.active_run_json.drops = [{ item_id: 'enchant_stone', qty: 1 }];
+
+  // Fault-inject Steps 3 (adjust_inventory_qty_atomic RPC + user_inventory), 4 (user_pets.update), and 5 (user_dong_phu_profiles) AFTER Step 1 & Step 2 commit!
+  const origFrom = mockDb.from.bind(mockDb);
+  const origRpc = mockDb.rpc.bind(mockDb);
+  let injectPostCreditFaults = true;
+  mockDb.rpc = async (fnName, params) => {
+    if (injectPostCreditFaults && String(fnName).includes('inventory')) {
+      throw new Error('Simulated Step-3 rpc_adjust_inventory_qty RPC 503 timeout');
+    }
+    return origRpc(fnName, params);
+  };
+  mockDb.from = (table) => {
+    if (injectPostCreditFaults && table === 'user_inventory') {
+      throw new Error('Simulated Step-3 user_inventory PostgREST 503 timeout');
+    }
+    if (injectPostCreditFaults && table === 'user_dong_phu_profiles') {
+      throw new Error('Simulated Step-5 user_dong_phu_profiles PostgREST 502 error');
+    }
+    const baseBuilder = origFrom(table);
+    if (injectPostCreditFaults && table === 'user_pets') {
+      return {
+        ...baseBuilder,
+        update() {
+          return {
+            eq: async () => ({ data: null, error: { message: 'Simulated Step-4 user_pets update deadlock' } }),
+          };
+        },
+      };
+    }
+    return baseBuilder;
+  };
+
+  const retreatRes = await actWaveSurvival(uid, 'retreat', {
+    now: new Date(now0.getTime() + 10_000),
+  });
+  injectPostCreditFaults = false;
+
+  assert.equal(retreatRes.success, true);
+  assert.equal(retreatRes.status, 200);
+  assert.equal(retreatRes.finished, true);
+  assert.ok(retreatRes.earned_lt > 0, 'Expected positive earned_lt on Wave 4 retreat');
+  assert.equal(mockDb.state.users.get(uid).linh_thach, 1000 + retreatRes.earned_lt);
+  assert.equal(mockDb.state.user_pet_minigames.get(uid).active_mode, null);
+  assert.equal(mockDb.state.user_pet_minigames.get(uid).plays_today, 1);
+
+  assert.deepEqual(retreatRes.bonus_drops, [
+    {
+      item_id: 'enchant_stone',
+      requested_qty: 1,
+      granted_qty: 0,
+      capped: false,
+      failed: true,
+    },
+  ]);
+  assert.equal(retreatRes.pet_synergy.pet_id, null);
+  assert.equal(retreatRes.pet_synergy.failed, true);
+  assert.equal(retreatRes.dong_phu_synergy, null);
+  assertEmbedGuardrails(retreatRes.description, 'I5 post-credit fault fallback embed');
+});

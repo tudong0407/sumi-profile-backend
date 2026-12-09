@@ -4714,7 +4714,12 @@ app.post('/api/dongphu/switch', requireBackendApiKey, requireUpdateAck, async (r
     const uid = getCleanParam(b.userId, b.user_id);
     const fromChamberId = getCleanParam(b.fromChamberId, b.from_chamber_id) ?? getCleanParam(b.from);
     const toChamberId = getCleanParam(b.toChamberId, b.to_chamber_id) ?? getCleanParam(b.to);
-    const result = await switchDongPhuRental(uid, fromChamberId, toChamberId);
+    const result = await switchDongPhuRental(uid, fromChamberId, toChamberId, {
+      userRoleIds: b.userRoleIds ?? b.user_role_ids ?? b.roleIds ?? b.roles,
+      permissions: b.permissions ?? b.memberPermissions,
+      isStaffPatrol: b.isStaffPatrol ?? b.is_staff_patrol,
+      isAdmin: b.isAdmin ?? b.is_admin,
+    });
     return sendBotGhostCompatibleJson(req, res, result, {
       ok: `${em('su_mountain')} CHUYỂN ĐỔI ĐỘNG PHỦ THÀNH CÔNG`,
       err: `${uiEm('ui_warn')} KHÔNG THỂ CHUYỂN ĐỔI ĐỘNG PHỦ`,

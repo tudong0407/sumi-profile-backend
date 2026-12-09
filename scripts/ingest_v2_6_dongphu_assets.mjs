@@ -291,7 +291,7 @@ export function planDongPhuAssetIngestion({
   };
 }
 
-function stripPitchBlackExterior(imgData, width, height, blackThreshold = 14) {
+function stripPitchBlackExterior(imgData, width, height, blackThreshold = 24) {
   const data = imgData.data;
   const visited = new Uint8Array(width * height);
   const queue = [];
@@ -341,16 +341,26 @@ function stripPitchBlackExterior(imgData, width, height, blackThreshold = 14) {
   }
 }
 
-function hasOpaqueDarkCorners(imgData, width, height, darkThreshold = 24) {
+function detectOpaqueDarkCorners(imgData, width, height, darkThreshold = 24) {
   const data = imgData.data;
   let darkOpaqueCorners = 0;
+  let maxDetectedCornerRgb = 0;
   for (const [cx, cy] of [[0, 0], [width - 1, 0], [0, height - 1], [width - 1, height - 1]]) {
     const p = (cy * width + cx) * 4;
     if (data[p + 3] > 200 && data[p] <= darkThreshold && data[p + 1] <= darkThreshold && data[p + 2] <= darkThreshold) {
       darkOpaqueCorners += 1;
+      maxDetectedCornerRgb = Math.max(maxDetectedCornerRgb, data[p], data[p + 1], data[p + 2]);
     }
   }
-  return darkOpaqueCorners >= 2;
+  return {
+    hasDarkCorners: darkOpaqueCorners >= 2,
+    darkOpaqueCorners,
+    maxDetectedCornerRgb,
+  };
+}
+
+function hasOpaqueDarkCorners(imgData, width, height, darkThreshold = 24) {
+  return detectOpaqueDarkCorners(imgData, width, height, darkThreshold).hasDarkCorners;
 }
 
 function hasTransparentCorners(imgData, width, height) {
@@ -395,8 +405,12 @@ export async function normalizeDongPhuSpriteBuffer(sourcePathOrBuffer) {
   const srcData = srcCtx.getImageData(0, 0, img.width, img.height);
 
   const alreadyTransparent = hasTransparentCorners(srcData, img.width, img.height);
-  if (!alreadyTransparent && hasOpaqueDarkCorners(srcData, img.width, img.height)) {
-    stripPitchBlackExterior(srcData, img.width, img.height, 14);
+  const cornerInfo = !alreadyTransparent
+    ? detectOpaqueDarkCorners(srcData, img.width, img.height, 24)
+    : null;
+  if (cornerInfo?.hasDarkCorners) {
+    const effectiveBlackThreshold = Math.min(28, Math.max(24, cornerInfo.maxDetectedCornerRgb + 2));
+    stripPitchBlackExterior(srcData, img.width, img.height, effectiveBlackThreshold);
   } else {
     for (let i = 0; i < img.width * img.height; i += 1) {
       if (srcData.data[i * 4 + 3] <= 2) srcData.data[i * 4 + 3] = 0;

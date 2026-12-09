@@ -31,6 +31,10 @@ const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 
 export const SUMI_GUILD_ID = '1026096141273661450';
+export const DEFAULT_DONG_PHU_CHANNELS_CONFIG_PATH = path.join(
+  ROOT,
+  'src/config/dong_phu_channels.json',
+);
 export const DEFAULT_BOTGHOST_BOT_ID = '916469360401453067';
 export const ROLE_EVERYONE_ID = '1026096141273661450';
 export const ROLE_CACH_LY_ID = '1474776271883079681';
@@ -173,9 +177,31 @@ export function buildBotGhostTestApiActionPayload({
  * - If `opts.discordBotToken` (or `process.env.DISCORD_BOT_TOKEN`) is set, calls Discord REST directly from Node.
  * - Otherwise, evaluates against BotGhost's authenticated `/api/dashboard/test_api_action` proxy via 2-arg `cdpEval(expr, 60000)`.
  */
+export function resolveProvisionOutputPaths({
+  isApply = false,
+  outPath = '',
+  configOutPath,
+} = {}) {
+  if (!isApply) {
+    return {
+      outPath: outPath || '',
+      configOutPath: '',
+    };
+  }
+  const resolvedConfigOut =
+    configOutPath === undefined
+      ? DEFAULT_DONG_PHU_CHANNELS_CONFIG_PATH
+      : configOutPath || '';
+  return {
+    outPath: outPath || '',
+    configOutPath: resolvedConfigOut,
+  };
+}
+
 export async function applyDongPhuDiscordProvision(plan, opts = {}) {
   const {
     outPath = '',
+    configOutPath = '',
     discordBotToken = process.env.DISCORD_BOT_TOKEN || '',
     cdpEvalFn = null,
     fetchImpl = globalThis.fetch,
@@ -347,10 +373,28 @@ export async function applyDongPhuDiscordProvision(plan, opts = {}) {
     channels: createdChannels,
   };
 
+  const trackedPayload = {
+    guild_id: plan.guild_id,
+    category_id: cat.id,
+    channel_map: channelMap,
+    channels: createdChannels,
+  };
+
+  let resolvedConfigAbs = '';
+  if (configOutPath) {
+    resolvedConfigAbs = path.isAbsolute(configOutPath)
+      ? configOutPath
+      : path.join(ROOT, configOutPath);
+    fs.mkdirSync(path.dirname(resolvedConfigAbs), { recursive: true });
+    fs.writeFileSync(resolvedConfigAbs, `${JSON.stringify(trackedPayload, null, 2)}\n`, 'utf8');
+  }
+
   if (outPath) {
     const absOut = path.isAbsolute(outPath) ? outPath : path.join(ROOT, outPath);
-    fs.mkdirSync(path.dirname(absOut), { recursive: true });
-    fs.writeFileSync(absOut, `${JSON.stringify(result, null, 2)}\n`, 'utf8');
+    if (path.resolve(absOut) !== (resolvedConfigAbs ? path.resolve(resolvedConfigAbs) : '')) {
+      fs.mkdirSync(path.dirname(absOut), { recursive: true });
+      fs.writeFileSync(absOut, `${JSON.stringify(result, null, 2)}\n`, 'utf8');
+    }
   }
   return result;
 }
@@ -360,16 +404,33 @@ async function main() {
   const isApply = args.includes('--apply');
   const outIdx = args.indexOf('--out');
   const outPath = outIdx >= 0 && args[outIdx + 1] ? args[outIdx + 1] : '';
+  const cfgIdx = args.indexOf('--config-out');
+  const rawConfigOut = cfgIdx >= 0 && args[cfgIdx + 1] ? args[cfgIdx + 1] : undefined;
 
   const plan = buildDongPhuDiscordCategoryPayload();
+  const resolvedOutputs = resolveProvisionOutputPaths({
+    isApply,
+    outPath,
+    configOutPath: rawConfigOut,
+  });
 
   if (!isApply) {
+    if (resolvedOutputs.outPath) {
+      const absDryOut = path.isAbsolute(resolvedOutputs.outPath)
+        ? resolvedOutputs.outPath
+        : path.join(ROOT, resolvedOutputs.outPath);
+      fs.mkdirSync(path.dirname(absDryOut), { recursive: true });
+      fs.writeFileSync(absDryOut, `${JSON.stringify(plan, null, 2)}\n`, 'utf8');
+    }
     console.log('[provision_v2_6_dongphu_discord_rooms] Mode: --dry-run (0 Discord/CDP calls)');
     console.log(JSON.stringify(plan, null, 2));
     return;
   }
 
-  const applied = await applyDongPhuDiscordProvision(plan, { outPath });
+  const applied = await applyDongPhuDiscordProvision(plan, {
+    outPath: resolvedOutputs.outPath,
+    configOutPath: resolvedOutputs.configOutPath,
+  });
   console.log('[provision_v2_6_dongphu_discord_rooms] Mode: --apply COMPLETE');
   console.log(JSON.stringify(applied, null, 2));
 }

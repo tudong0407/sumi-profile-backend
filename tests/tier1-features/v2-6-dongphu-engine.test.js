@@ -7,6 +7,10 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import {
   DONG_PHU_CONSTANTS,
@@ -19,8 +23,12 @@ import { FUYUMI_USER_ID } from '../../src/data/catalog.js';
 import {
   SERVER_OWNER_USER_ID,
   STAFF_PATROL_ROLE_IDS,
+  DEFAULT_DONG_PHU_CHANNELS_CONFIG_PATH,
+  __resetDongPhuTestStore,
   __setSupabaseMockForDongPhu,
   __setDongPhuChannelMapForTest,
+  __setDongPhuChannelConfigPathForTest,
+  resolveVoiceChamber,
   registerAuLinhBonusProvider,
   isPetAvailableForDongPhu,
   computePiecewiseBaseLt,
@@ -1613,4 +1621,240 @@ test('9. Unreplaced BotGhost placeholder resilience on voiceChannelSwitch & reco
   assert.equal(swOutRes.success, true);
   assert.equal(swOutRes.action, 'left_dongphu');
   assert.equal(mockDb.state.user_dong_phu_profiles.get(uid).active_chamber_id, null);
+});
+
+test('10. [C1] Tracked dong_phu_channels.json loading, hot-reload without restart, and DONG_PHU_CHANNELS_JSON override', (t) => {
+  const prevEnv = process.env.DONG_PHU_CHANNELS_JSON;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sumi-dp-c1-'));
+  t.after(() => {
+    if (prevEnv === undefined) delete process.env.DONG_PHU_CHANNELS_JSON;
+    else process.env.DONG_PHU_CHANNELS_JSON = prevEnv;
+    __resetDongPhuTestStore();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  // 10a. Verify git-tracked src/config/dong_phu_channels.json exists and starts clean
+  assert.equal(fs.existsSync(DEFAULT_DONG_PHU_CHANNELS_CONFIG_PATH), true);
+  const trackedJson = JSON.parse(fs.readFileSync(DEFAULT_DONG_PHU_CHANNELS_CONFIG_PATH, 'utf8'));
+  assert.deepEqual(trackedJson, {
+    guild_id: '1026096141273661450',
+    category_id: null,
+    channel_map: {},
+  });
+
+  // 10b. Load provisioned Snowflakes from config file and hot-reload on update without restart
+  delete process.env.DONG_PHU_CHANNELS_JSON;
+  const cfgPath = path.join(tmpDir, 'dong_phu_channels.json');
+  fs.writeFileSync(
+    cfgPath,
+    JSON.stringify({
+      guild_id: '1026096141273661450',
+      category_id: '1960000000000000000',
+      channel_map: {
+        dp_1_thanh_van: '1960000000000000001',
+        dp_8_thai_hu: '1960000000000000008',
+      },
+    }),
+    'utf8',
+  );
+  __setDongPhuChannelConfigPathForTest(cfgPath);
+
+  assert.equal(resolveVoiceChamber('1960000000000000001')?.chamber_id, 'dp_1_thanh_van');
+  assert.equal(resolveVoiceChamber('1960000000000000008')?.chamber_id, 'dp_8_thai_hu');
+  assert.equal(resolveVoiceChamber('1960000000000000099'), null);
+
+  // Hot-reload update on disk (same byte length snowflake replacement!)
+  fs.writeFileSync(
+    cfgPath,
+    JSON.stringify({
+      guild_id: '1026096141273661450',
+      category_id: '1960000000000000000',
+      channel_map: {
+        dp_1_thanh_van: '1960000000000000099',
+        dp_8_thai_hu: '1960000000000000008',
+      },
+    }),
+    'utf8',
+  );
+  assert.equal(resolveVoiceChamber('1960000000000000001'), null);
+  assert.equal(resolveVoiceChamber('1960000000000000099')?.chamber_id, 'dp_1_thanh_van');
+
+  // 10c. process.env.DONG_PHU_CHANNELS_JSON overrides tracked config file
+  process.env.DONG_PHU_CHANNELS_JSON = JSON.stringify({
+    dp_1_thanh_van: '1960000000000000777',
+  });
+  assert.equal(resolveVoiceChamber('1960000000000000777')?.chamber_id, 'dp_1_thanh_van');
+});
+
+test('11. [I1] reconcileDongPhuVoiceState defers transient Discord 429 / 5xx / 0 / unreplaced voiceStatus vs 200 & 404', async (t) => {
+  t.after(() => {
+    __setSupabaseMockForDongPhu(undefined);
+    __resetDongPhuTestStore();
+  });
+
+  const uid = '961000000000000111';
+  const now0 = new Date('2026-12-10T03:00:00.000Z');
+  const mockDb = createDongPhuMockDb({
+    users: [{ user_id: uid, username: 'VoiceDeferUser', linh_thach: 50000 }],
+    user_dong_phu_rentals: [
+      {
+        user_id: uid,
+        chamber_id: 'dp_1_thanh_van',
+        expires_at: new Date(now0.getTime() + 7 * 86400_000).toISOString(),
+      },
+    ],
+  });
+  __setSupabaseMockForDongPhu(mockDb);
+  __setDongPhuChannelMapForTest({ dp_1_thanh_van: '1961000000000000001' });
+
+  await handleDongPhuVoiceEvent({
+    userId: uid,
+    action: 'join',
+    channelId: '1961000000000000001',
+    now: now0,
+  });
+
+  const t32m = new Date(now0.getTime() + 32 * 60_000);
+
+  // Transient statuses MUST return voice_verify_deferred without closing session!
+  for (const transientStatus of [429, '429', 503, '502', 0, '{dpt_vs_res.status}']) {
+    const defRes = await reconcileDongPhuVoiceState({
+      userId: uid,
+      actualChannelId: '{dpt_vs_res.response.channel_id}',
+      voiceStatus: transientStatus,
+      now: t32m,
+    });
+    assert.equal(defRes.success, true);
+    assert.equal(defRes.ok, true);
+    assert.equal(defRes.action, 'voice_verify_deferred');
+    assert.equal(defRes.kick_voice, false);
+    assert.equal(defRes.send_dm, false);
+    const prof = mockDb.state.user_dong_phu_profiles.get(uid);
+    assert.equal(prof.active_chamber_id, 'dp_1_thanh_van');
+    assert.equal(prof.session_mode, 'cultivating');
+  }
+
+  // Next 2m tick retries and Discord returns 200 with live channel snowflake -> verified_active!
+  const t34m = new Date(now0.getTime() + 34 * 60_000);
+  const ok200 = await reconcileDongPhuVoiceState({
+    userId: uid,
+    actualChannelId: '1961000000000000001',
+    voiceStatus: '200',
+    now: t34m,
+  });
+  assert.equal(ok200.success, true);
+  assert.equal(ok200.action, 'verified_active');
+  assert.equal(mockDb.state.user_dong_phu_profiles.get(uid).active_chamber_id, 'dp_1_thanh_van');
+  assert.ok(mockDb.state.user_dong_phu_profiles.get(uid).unclaimed_lt > 0);
+
+  // Later Discord returns 404 (user genuinely left Voice while event was dropped) -> ghost_closed!
+  const t70m = new Date(now0.getTime() + 70 * 60_000);
+  const rec404 = await reconcileDongPhuVoiceState({
+    userId: uid,
+    actualChannelId: '{dpt_vs_res.response.channel_id}',
+    voiceStatus: '404',
+    now: t70m,
+  });
+  assert.equal(rec404.success, true);
+  assert.equal(rec404.action, 'ghost_closed');
+  assert.equal(rec404.kick_voice, false);
+  assert.equal(mockDb.state.user_dong_phu_profiles.get(uid).active_chamber_id, null);
+  assert.equal(mockDb.state.user_dong_phu_profiles.get(uid).session_mode, 'idle');
+});
+
+test('12. [I3] Auto-promote active observer/patrol on rentDongPhu & switchDongPhuRental, and settle vacated chamber cleanly', async (t) => {
+  t.after(() => {
+    __setSupabaseMockForDongPhu(undefined);
+    __resetDongPhuTestStore();
+  });
+
+  const staffUid = '961000000000000121';
+  const regUid = '961000000000000122';
+  const now0 = new Date('2026-12-10T06:00:00.000Z');
+
+  const mockDb = createDongPhuMockDb({
+    users: [
+      { user_id: SERVER_OWNER_USER_ID, username: 'ServerOwner', linh_thach: 200000 },
+      { user_id: staffUid, username: 'StaffPatrol', linh_thach: 200000 },
+      { user_id: regUid, username: 'RegularCultivator', linh_thach: 200000 },
+    ],
+  });
+  __setSupabaseMockForDongPhu(mockDb);
+
+  // 12a. Staff Patrol in unrented dp_4_luu_ly ('patrol') rents dp_4_luu_ly -> auto-promoted to 'cultivating'
+  const staffJoin = await handleDongPhuVoiceEvent({
+    userId: staffUid,
+    eventType: 'join',
+    channelId: 'dp_4_luu_ly',
+    userRoleIds: ['1027173664069795921'],
+    now: now0,
+  });
+  assert.equal(staffJoin.session_mode, 'patrol');
+
+  const t10m = new Date(now0.getTime() + 10 * 60_000);
+  const staffRent = await rentDongPhu(staffUid, 'dp_4_luu_ly', 1, { now: t10m });
+  assert.equal(staffRent.success, true);
+  assert.equal(staffRent.promoted_session, true);
+  assert.equal(staffRent.session_mode, 'cultivating');
+  assertEmbedGuardrails(staffRent.description, 'staffRent auto-promote');
+  const staffProf = mockDb.state.user_dong_phu_profiles.get(staffUid);
+  assert.equal(staffProf.session_mode, 'cultivating');
+  assert.equal(staffProf.session_started_at, t10m.toISOString());
+  assert.equal(staffProf.last_settled_at, t10m.toISOString());
+  assert.equal(staffProf.continuous_minutes, 0);
+
+  // 12b. Staff cultivates 60m in dp_4_luu_ly, then switches contract away to dp_8_thai_hu while still in dp_4_luu_ly -> settles LT & downgrades to 'patrol'
+  const t70m = new Date(now0.getTime() + 70 * 60_000);
+  const staffSw = await switchDongPhuRental(staffUid, 'dp_4_luu_ly', 'dp_8_thai_hu', {
+    now: t70m,
+    userRoleIds: ['1027173664069795921'],
+  });
+  assert.equal(staffSw.success, true);
+  assert.equal(staffSw.was_in_old_chamber, true);
+  assert.equal(staffSw.vacated_transition, 'patrol');
+  assert.equal(staffSw.kick_voice, false);
+  assertEmbedGuardrails(staffSw.description, 'staffSw vacated patrol');
+  assert.equal(mockDb.state.user_dong_phu_profiles.get(staffUid).active_chamber_id, 'dp_4_luu_ly');
+  assert.equal(mockDb.state.user_dong_phu_profiles.get(staffUid).session_mode, 'patrol');
+  assert.ok(mockDb.state.user_dong_phu_profiles.get(staffUid).unclaimed_lt >= 200);
+
+  // 12c. Server Owner rents dp_1_thanh_van, enters unrented dp_5_xich_diem ('observer'), switches contract dp_1 -> dp_5 -> auto-promotes to 'cultivating'
+  await rentDongPhu(SERVER_OWNER_USER_ID, 'dp_1_thanh_van', 1, { now: now0 });
+  const ownerJoin = await handleDongPhuVoiceEvent({
+    userId: SERVER_OWNER_USER_ID,
+    eventType: 'join',
+    channelId: 'dp_5_xich_diem',
+    now: now0,
+  });
+  assert.equal(ownerJoin.session_mode, 'observer');
+
+  const ownerSwInto = await switchDongPhuRental(SERVER_OWNER_USER_ID, 'dp_1_thanh_van', 'dp_5_xich_diem', { now: t10m });
+  assert.equal(ownerSwInto.success, true);
+  assert.equal(ownerSwInto.promoted_session, true);
+  assert.equal(ownerSwInto.session_mode, 'cultivating');
+  assert.equal(ownerSwInto.kick_voice, false);
+  assertEmbedGuardrails(ownerSwInto.description, 'ownerSwInto auto-promote');
+  assert.equal(mockDb.state.user_dong_phu_profiles.get(SERVER_OWNER_USER_ID).session_mode, 'cultivating');
+
+  // Server Owner cultivates 60m in dp_5_xich_diem, switches contract away dp_5 -> dp_7_u_minh -> settles LT & reverts to 'observer' (kick_voice: false)
+  const ownerSwAway = await switchDongPhuRental(SERVER_OWNER_USER_ID, 'dp_5_xich_diem', 'dp_7_u_minh', { now: t70m });
+  assert.equal(ownerSwAway.success, true);
+  assert.equal(ownerSwAway.vacated_transition, 'observer');
+  assert.equal(ownerSwAway.kick_voice, false);
+  assertEmbedGuardrails(ownerSwAway.description, 'ownerSwAway observer');
+  assert.equal(mockDb.state.user_dong_phu_profiles.get(SERVER_OWNER_USER_ID).active_chamber_id, 'dp_5_xich_diem');
+  assert.equal(mockDb.state.user_dong_phu_profiles.get(SERVER_OWNER_USER_ID).session_mode, 'observer');
+  assert.ok(mockDb.state.user_dong_phu_profiles.get(SERVER_OWNER_USER_ID).unclaimed_lt >= 200);
+
+  // 12d. Regular user cultivating in dp_2_than_nong switches contract away -> settles LT, closes session, kick_voice: true
+  await rentDongPhu(regUid, 'dp_2_than_nong', 1, { now: now0 });
+  await handleDongPhuVoiceEvent({ userId: regUid, eventType: 'join', channelId: 'dp_2_than_nong', now: now0 });
+  const regSw = await switchDongPhuRental(regUid, 'dp_2_than_nong', 'dp_3_tu_tieu', { now: t70m });
+  assert.equal(regSw.success, true);
+  assert.equal(regSw.vacated_transition, 'closed');
+  assert.equal(regSw.kick_voice, true);
+  assertEmbedGuardrails(regSw.description, 'regSw closed');
+  assert.equal(mockDb.state.user_dong_phu_profiles.get(regUid).active_chamber_id, null);
+  assert.equal(mockDb.state.user_dong_phu_profiles.get(regUid).session_mode, 'idle');
+  assert.ok(mockDb.state.user_dong_phu_profiles.get(regUid).unclaimed_lt >= 420);
 });

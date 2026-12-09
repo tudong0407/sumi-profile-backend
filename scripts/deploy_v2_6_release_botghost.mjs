@@ -90,6 +90,65 @@ export const DEFAULT_PLACEHOLDER_CHANNEL_IDS = Object.freeze([
   '1900000000000000008',
 ]);
 
+export const DEFAULT_TRACKED_DONG_PHU_CHANNELS_PATH = path.join(
+  ROOT,
+  'src/config/dong_phu_channels.json',
+);
+
+export function extractDongPhuChannelIdsFromConfig(chRaw) {
+  if (Array.isArray(chRaw)) {
+    return chRaw.map((v) => String(v || '').trim()).filter(Boolean);
+  }
+  if (chRaw && typeof chRaw === 'object') {
+    const mapSource =
+      chRaw.channel_map && typeof chRaw.channel_map === 'object'
+        ? chRaw.channel_map
+        : chRaw;
+    const fromMap = DONG_PHU_CHAMBERS.map((c) =>
+      String(mapSource?.[c.chamber_id] || '').trim(),
+    ).filter(Boolean);
+    if (fromMap.length > 0) return fromMap;
+    if (Array.isArray(chRaw.channels)) {
+      const byChamber = new Map(
+        chRaw.channels
+          .filter((item) => item?.chamber_id && item?.channel_id)
+          .map((item) => [String(item.chamber_id), String(item.channel_id).trim()]),
+      );
+      return DONG_PHU_CHAMBERS.map((c) => byChamber.get(c.chamber_id) || '').filter(Boolean);
+    }
+  }
+  return [];
+}
+
+export function resolveDeployDongPhuChannelIds({
+  channelsFilePath = '',
+  channelIds = undefined,
+  defaultConfigPath = DEFAULT_TRACKED_DONG_PHU_CHANNELS_PATH,
+} = {}) {
+  if (channelsFilePath) {
+    const absPath = path.isAbsolute(channelsFilePath)
+      ? channelsFilePath
+      : path.resolve(channelsFilePath);
+    const chRaw = JSON.parse(fs.readFileSync(absPath, 'utf8'));
+    return extractDongPhuChannelIdsFromConfig(chRaw);
+  }
+  if (channelIds !== undefined && channelIds !== null) {
+    return channelIds;
+  }
+  if (defaultConfigPath && fs.existsSync(defaultConfigPath)) {
+    try {
+      const trackedRaw = JSON.parse(fs.readFileSync(defaultConfigPath, 'utf8'));
+      const extracted = extractDongPhuChannelIdsFromConfig(trackedRaw);
+      if (extracted.length === 8) {
+        return assertValidLiveDongPhuChannelIds(extracted);
+      }
+    } catch {
+      // fall back to DEFAULT_PLACEHOLDER_CHANNEL_IDS (safe for dry-run, rejected by assertValidLiveDongPhuChannelIds on --apply)
+    }
+  }
+  return DEFAULT_PLACEHOLDER_CHANNEL_IDS;
+}
+
 export const DONG_PHU_OVERFLOW_TIMER_ID = 'sumidongphuoverflow2m';
 export const DONG_PHU_OVERFLOW_TIMED_EVENT_SPEC = Object.freeze({
   id: DONG_PHU_OVERFLOW_TIMER_ID,
@@ -1994,6 +2053,7 @@ export function buildDongPhuV26CustomEvents(channelIds = DEFAULT_PLACEHOLDER_CHA
       JSON.stringify({
         userId: targetUid,
         actualChannelId: '{dpt_vs_res.response.channel_id}',
+        voiceStatus: '{dpt_vs_res.status}',
       }),
       { x: -180, y: 1420 },
     );
@@ -2906,15 +2966,23 @@ export function verifyPostSaveV26Inventory(postInv) {
 
 export async function executeV26ReleaseDeploy({
   apply = false,
-  channelIds = DEFAULT_PLACEHOLDER_CHANNEL_IDS,
+  channelIds = undefined,
+  channelsFilePath = '',
+  defaultConfigPath = DEFAULT_TRACKED_DONG_PHU_CHANNELS_PATH,
   backupOutPath = DEFAULT_RELEASE_BACKUP_OUT_PATH,
   deps = {},
 } = {}) {
+  const effectiveChannelIds = resolveDeployDongPhuChannelIds({
+    channelsFilePath,
+    channelIds,
+    defaultConfigPath,
+  });
+
   if (!apply) {
-    return runOfflineDryRunValidation(channelIds);
+    return runOfflineDryRunValidation(effectiveChannelIds);
   }
 
-  const validChannelIds = assertValidLiveDongPhuChannelIds(channelIds);
+  const validChannelIds = assertValidLiveDongPhuChannelIds(effectiveChannelIds);
 
   const ensureBuilderMountedFn = deps.ensureBuilderMountedFn || ensureBuilderMounted20s;
   const scanInventoryFn = deps.scanInventoryFn || scanBotGhostInventory;
@@ -2975,17 +3043,11 @@ async function main() {
   const args = process.argv.slice(2);
   const isApply = args.includes('--apply');
   const chIdx = args.indexOf('--channels');
-  let channelIds = DEFAULT_PLACEHOLDER_CHANNEL_IDS;
-  if (chIdx >= 0 && args[chIdx + 1]) {
-    const chRaw = JSON.parse(fs.readFileSync(path.resolve(args[chIdx + 1]), 'utf8'));
-    channelIds = Array.isArray(chRaw)
-      ? chRaw
-      : DONG_PHU_CHAMBERS.map((c) => chRaw.channel_map?.[c.chamber_id]).filter(Boolean);
-  }
+  const channelsFilePath = chIdx >= 0 && args[chIdx + 1] ? args[chIdx + 1] : '';
 
   const result = await executeV26ReleaseDeploy({
     apply: isApply,
-    channelIds,
+    channelsFilePath,
   });
 
   if (isApply) {

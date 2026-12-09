@@ -15,6 +15,9 @@
  * - Đúng chuẩn Discord Embed Formatting Guardrail: đầu mục cấp 1 dùng `• **...**`, mục con 1 cấp `\u00A0\u00A0↳ ...`.
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { supabase as _supabase } from '../config/supabase.js';
 let supabase = _supabase;
 
@@ -41,7 +44,6 @@ import { grantInventoryItemCapped } from '../data/v23ResetDropCatalog.js';
 import { computeBondTierState } from '../data/v18PetBondCatalog.js';
 import { adjustUserLinhThachAtomic, adjustInventoryQtyAtomic } from '../utils/atomicLedger.js';
 import { withGlobalUserLock, parsePositiveSafeInt } from '../utils/userMutex.js';
-import { getRuntimeConfig } from './runtimeConfigService.js';
 import { sanitizeUserId } from './profileService.js';
 import { invalidateInventoryCache } from './inventoryService.js';
 import { em, uiEm, tierEmoji, elementEmoji, petEmoji, itemEmoji } from '../config/emojiHelper.js';
@@ -75,8 +77,19 @@ export const STAFF_PATROL_ROLE_IDS = Object.freeze([
 const STAFF_PATROL_ROLE_SET = new Set(STAFF_PATROL_ROLE_IDS);
 const VN_UTC_OFFSET_MS = 7 * 3600_000;
 const GHOST_VERIFY_INTERVAL_MINUTES = 30;
+export const DEFAULT_DONG_PHU_CHANNELS_CONFIG_PATH = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../config/dong_phu_channels.json',
+);
 
 let testChannelMap = null;
+let testChannelConfigPath = null;
+let cachedTrackedChannelConfig = {
+  filePath: '',
+  mtimeMs: -1,
+  size: -1,
+  map: {},
+};
 let customAuLinhBonusProvider = null;
 const lastVoiceVerifiedMsByUser = new Map();
 
@@ -128,6 +141,13 @@ function computeUnverifiedVoiceMinutes(uid, profile, nowMs) {
 export function __resetDongPhuTestStore() {
   lastVoiceVerifiedMsByUser.clear();
   testChannelMap = null;
+  testChannelConfigPath = null;
+  cachedTrackedChannelConfig = {
+    filePath: '',
+    mtimeMs: -1,
+    size: -1,
+    map: {},
+  };
   customAuLinhBonusProvider = null;
 }
 
@@ -138,6 +158,16 @@ export function __setSupabaseMockForDongPhu(mockClient) {
 
 export function __setDongPhuChannelMapForTest(channelMap = null) {
   testChannelMap = channelMap && typeof channelMap === 'object' ? { ...channelMap } : null;
+}
+
+export function __setDongPhuChannelConfigPathForTest(filePath = null) {
+  testChannelConfigPath = filePath ? String(filePath) : null;
+  cachedTrackedChannelConfig = {
+    filePath: '',
+    mtimeMs: -1,
+    size: -1,
+    map: {},
+  };
 }
 
 export function registerAuLinhBonusProvider(fn = null) {
@@ -171,18 +201,77 @@ function foldVi(raw) {
     .trim();
 }
 
+const CHANNEL_CONFIG_META_KEYS = new Set([
+  'guild_id',
+  'category_id',
+  'category_name',
+  'channel_map',
+  'channels',
+]);
+
+function extractChannelMapFromConfigObject(parsed) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+  const out = {};
+  if (parsed.channel_map && typeof parsed.channel_map === 'object' && !Array.isArray(parsed.channel_map)) {
+    for (const [k, v] of Object.entries(parsed.channel_map)) {
+      const ks = String(k || '').trim();
+      const vs = v === null || v === undefined ? '' : String(v).trim();
+      if (ks && vs) out[ks] = vs;
+    }
+    if (Object.keys(out).length > 0) return out;
+  }
+  if (Array.isArray(parsed.channels)) {
+    for (const item of parsed.channels) {
+      const ks = String(item?.chamber_id || '').trim();
+      const vs = item?.channel_id === null || item?.channel_id === undefined ? '' : String(item.channel_id).trim();
+      if (ks && vs) out[ks] = vs;
+    }
+    if (Object.keys(out).length > 0) return out;
+  }
+  for (const [k, v] of Object.entries(parsed)) {
+    const ks = String(k || '').trim();
+    if (!ks || CHANNEL_CONFIG_META_KEYS.has(ks)) continue;
+    if (typeof v !== 'string' && typeof v !== 'number') continue;
+    const vs = String(v).trim();
+    if (vs) out[ks] = vs;
+  }
+  return out;
+}
+
+function readTrackedDongPhuChannelMapSync() {
+  const targetPath = testChannelConfigPath || DEFAULT_DONG_PHU_CHANNELS_CONFIG_PATH;
+  try {
+    const st = fs.statSync(targetPath);
+    if (
+      testChannelConfigPath === null
+      && cachedTrackedChannelConfig.filePath === targetPath
+      && cachedTrackedChannelConfig.mtimeMs === st.mtimeMs
+      && cachedTrackedChannelConfig.size === st.size
+    ) {
+      return cachedTrackedChannelConfig.map;
+    }
+    const raw = fs.readFileSync(targetPath, 'utf8');
+    const parsed = JSON.parse(raw);
+    const extracted = extractChannelMapFromConfigObject(parsed);
+    cachedTrackedChannelConfig = {
+      filePath: targetPath,
+      mtimeMs: st.mtimeMs,
+      size: st.size,
+      map: extracted,
+    };
+    return extracted;
+  } catch {
+    return {};
+  }
+}
+
 function resolveChannelMapSync(overrideMap = null) {
   const merged = {};
-  try {
-    const rt = getRuntimeConfig('dong_phu_channels');
-    if (rt && typeof rt === 'object') Object.assign(merged, rt);
-  } catch {
-    // dong_phu_channels is optional and not in the 14 fixed RUNTIME_CONFIG_SCHEMA keys
-  }
+  Object.assign(merged, readTrackedDongPhuChannelMapSync());
   if (process.env.DONG_PHU_CHANNELS_JSON) {
     try {
       const parsed = JSON.parse(process.env.DONG_PHU_CHANNELS_JSON);
-      if (parsed && typeof parsed === 'object') Object.assign(merged, parsed);
+      Object.assign(merged, extractChannelMapFromConfigObject(parsed));
     } catch {
       // ignore malformed env JSON
     }
@@ -1145,11 +1234,38 @@ export async function rentDongPhu(userId, chamberId, weeks = 1, opts = {}) {
       };
     }
 
+    const profile = await fetchOrInitProfile(db, uid, nowIso);
+    const isLockoutActive = uid !== FUYUMI_USER_ID && isFutureTimestamp(profile.lockout_until, nowMs);
+    let promotedSession = false;
+    if (
+      profile.active_chamber_id === chamber.chamber_id
+      && ['observer', 'patrol'].includes(profile.session_mode)
+      && !isLockoutActive
+    ) {
+      applyOffVoiceDecayInPlace(profile, now);
+      if (Number(profile.troc_khi_pct || 0) >= 100) {
+        profile.troc_khi_pct = 99;
+      }
+      profile.session_mode = 'cultivating';
+      profile.session_started_at = nowIso;
+      profile.last_settled_at = nowIso;
+      profile.troc_khi_updated_at = nowIso;
+      profile.continuous_minutes = 0;
+      profile.pending_overflow_kick = false;
+      profile.pending_overflow_at = null;
+      markVoiceVerified(uid, nowMs);
+      await persistProfile(db, profile, nowIso);
+      promotedSession = true;
+    }
+
     const totalDays = Number(((nextExpiresMs - nowMs) / 86400_000).toFixed(1));
     const desc = [
       `• **Động Phủ Khai Mở:** ${em(chamber.emoji_key)} **${chamber.name}** (\`${chamber.chamber_id}\` • *${chamber.groupLabel}*)`,
       `• **Chi Phí & Thời Hạn:** **-${costLt.toLocaleString('vi-VN')}** ${lt} *(+**${parsedWeeks * 7} ngày** • Tổng hiệu lực còn **${totalDays} ngày**)*`,
       `• **Sản Lượng & Nguyên Tố:** **${chamber.rateFirst8h} LT/giờ** *(0–8h)* → **${chamber.rateAfter8h} LT/giờ** *(>8h)* • Hệ ${chamber.elements.map((el) => `${elementEmoji(el)} **${el}**`).join(' • ')}`,
+      ...(promotedSession
+        ? ['• **Kích Hoạt Tọa Thiền Tức Thì:** Phiên Quan Sát / Tuần Tra hiện tại đã tự động chuyển sang **Đang Tu Luyện** ngay trong kênh thoại!']
+        : []),
     ].join('\n');
 
     return {
@@ -1162,6 +1278,8 @@ export async function rentDongPhu(userId, chamberId, weeks = 1, opts = {}) {
       cost_lt: costLt,
       new_balance: ltRes.newBalance,
       expires_at: nextExpiresIso,
+      promoted_session: promotedSession,
+      session_mode: profile.session_mode,
       title: `${em(chamber.emoji_key)} KHAI MỞ ĐỘNG PHỦ TIÊN KHÍ THÀNH CÔNG`,
       description: desc,
       message: desc,
@@ -1265,33 +1383,6 @@ export async function switchDongPhuRental(userId, fromChamberId, toChamberId, op
       };
     }
 
-    const [profile, { activePet }] = await Promise.all([
-      fetchOrInitProfile(db, uid, nowIso),
-      fetchActivePetForUser(db, uid),
-    ]);
-
-    let wasInOldChamber = false;
-    if (profile.active_chamber_id === fromCh.chamber_id) {
-      wasInOldChamber = true;
-      if (profile.session_mode === 'cultivating') {
-        await settleActiveCultivationInPlace({
-          db,
-          uid,
-          profile,
-          activePet,
-          now,
-          preventExact100: true,
-        });
-        profile.last_left_chamber_id = fromCh.chamber_id;
-        profile.last_left_at = nowIso;
-      }
-      profile.active_chamber_id = null;
-      profile.active_channel_id = null;
-      profile.session_mode = 'idle';
-      clearVoiceVerified(uid);
-      await persistProfile(db, profile, nowIso);
-    }
-
     await db
       .from('user_dong_phu_rentals')
       .delete()
@@ -1322,12 +1413,92 @@ export async function switchDongPhuRental(userId, fromChamberId, toChamberId, op
       };
     }
 
+    const [profile, { activePet }] = await Promise.all([
+      fetchOrInitProfile(db, uid, nowIso),
+      fetchActivePetForUser(db, uid),
+    ]);
+
+    const isLockoutActive = uid !== FUYUMI_USER_ID && isFutureTimestamp(profile.lockout_until, nowMs);
+    let wasInOldChamber = false;
+    let vacatedTransition = null;
+    let promotedSession = false;
+
+    if (profile.active_chamber_id === fromCh.chamber_id) {
+      wasInOldChamber = true;
+      if (profile.session_mode === 'cultivating') {
+        await settleActiveCultivationInPlace({
+          db,
+          uid,
+          profile,
+          activePet,
+          now,
+          preventExact100: true,
+        });
+        profile.last_left_chamber_id = fromCh.chamber_id;
+        profile.last_left_at = nowIso;
+      }
+      profile.pending_overflow_kick = false;
+      profile.pending_overflow_at = null;
+      profile.continuous_minutes = 0;
+      clearVoiceVerified(uid);
+
+      if (uid === SERVER_OWNER_USER_ID) {
+        profile.session_mode = 'observer';
+        vacatedTransition = 'observer';
+      } else if (isStaffPatrolEligible(opts)) {
+        profile.session_mode = 'patrol';
+        vacatedTransition = 'patrol';
+      } else {
+        profile.active_chamber_id = null;
+        profile.active_channel_id = null;
+        profile.session_mode = 'idle';
+        vacatedTransition = 'closed';
+      }
+      await persistProfile(db, profile, nowIso);
+    } else if (
+      profile.active_chamber_id === toCh.chamber_id
+      && ['observer', 'patrol'].includes(profile.session_mode)
+      && !isLockoutActive
+    ) {
+      applyOffVoiceDecayInPlace(profile, now);
+      if (Number(profile.troc_khi_pct || 0) >= 100) {
+        profile.troc_khi_pct = 99;
+      }
+      profile.session_mode = 'cultivating';
+      profile.session_started_at = nowIso;
+      profile.last_settled_at = nowIso;
+      profile.troc_khi_updated_at = nowIso;
+      profile.continuous_minutes = 0;
+      profile.pending_overflow_kick = false;
+      profile.pending_overflow_at = null;
+      markVoiceVerified(uid, nowMs);
+      await persistProfile(db, profile, nowIso);
+      promotedSession = true;
+    }
+
+    const sessionNoteLines = [];
+    if (vacatedTransition === 'observer') {
+      sessionNoteLines.push(
+        '• **Tất Toán & Chuyển Chế Độ:** Đã chốt sạch Linh Thạch & Đặc sản tại phòng cũ vào Tụ Bảo Bồn và chuyển sang chế độ **Quan Sát**; hãy chuyển sang kênh thoại phòng mới để tiếp tục tọa thiền.',
+      );
+    } else if (vacatedTransition === 'patrol') {
+      sessionNoteLines.push(
+        '• **Tất Toán & Chuyển Chế Độ:** Đã chốt sạch Linh Thạch & Đặc sản tại phòng cũ vào Tụ Bảo Bồn và chuyển sang chế độ **Tuần Tra**; hãy chuyển sang kênh thoại phòng mới để tiếp tục tọa thiền.',
+      );
+    } else if (wasInOldChamber) {
+      sessionNoteLines.push(
+        '• **Tất Toán & Đóng Phiên Phòng Cũ:** Đã chốt sạch Linh Thạch & Đặc sản tại phòng cũ vào Tụ Bảo Bồn và đóng phiên tu luyện phòng cũ — vui lòng chuyển sang kênh thoại Động Phủ mới để tiếp tục tọa thiền!',
+      );
+    } else if (promotedSession) {
+      sessionNoteLines.push(
+        '• **Kích Hoạt Tọa Thiền Tức Thì:** Phiên Quan Sát / Tuần Tra tại phòng đích đã tự động chuyển sang **Đang Tu Luyện** ngay trong kênh thoại!',
+      );
+    }
+
     const desc = [
       `• **Chuyển Đổi Hợp Đồng:** ${em(fromCh.emoji_key)} **${fromCh.name}** → ${em(toCh.emoji_key)} **${toCh.name}**`,
       `• **Phí Chuyển & Thời Hạn:** **-${feeLt.toLocaleString('vi-VN')}** ${lt} • Giữ nguyên thời hạn còn **${formatRemainingDurationVi(fromRental.expires_at, nowMs)}**`,
-      ...(wasInOldChamber
-        ? ['• **Tất Toán Phiên Cũ:** Đã chốt sạch Linh Thạch & Đặc sản tại phòng cũ vào Tụ Bảo Bồn.']
-        : []),
+      ...sessionNoteLines,
     ].join('\n');
 
     return {
@@ -1338,7 +1509,10 @@ export async function switchDongPhuRental(userId, fromChamberId, toChamberId, op
       fee_lt: feeLt,
       expires_at: fromRental.expires_at,
       was_in_old_chamber: wasInOldChamber,
-      kick_voice: wasInOldChamber && uid !== SERVER_OWNER_USER_ID,
+      vacated_transition: vacatedTransition,
+      promoted_session: promotedSession,
+      session_mode: profile.session_mode,
+      kick_voice: vacatedTransition === 'closed',
       new_balance: ltRes.newBalance,
       title: `${em(toCh.emoji_key)} CHUYỂN ĐỔI ĐỘNG PHỦ THÀNH CÔNG`,
       description: desc,
@@ -2435,13 +2609,25 @@ export async function reconcileDongPhuVoiceState(payload = {}, opts = {}) {
   const nowMs = now.getTime();
   const nowIso = now.toISOString();
 
-  // Accept explicit boolean `inExpectedVoiceChannel` OR derive from `actualChannelId` / `voiceHttpStatus === 404`
+  // Accept explicit boolean `inExpectedVoiceChannel` OR derive from `actualChannelId` + `voiceStatus`
   const rawInExpected = payload.inExpectedVoiceChannel ?? payload.in_expected_voice_channel;
+  const hasExplicitInExpected =
+    typeof rawInExpected === 'boolean'
+    || (typeof rawInExpected === 'string'
+      && ['true', 'false', '1', '0'].includes(rawInExpected.trim().toLowerCase()));
   const actualChannelId =
     cleanBotGhostChannelParam(payload.actualChannelId) ??
     cleanBotGhostChannelParam(payload.actual_channel_id) ??
     null;
-  const voiceStatus = Number(payload.voiceStatus ?? payload.voice_status ?? 200);
+  const rawVoiceStatus = payload.voiceStatus ?? payload.voice_status;
+  const hasExplicitVoiceStatus =
+    rawVoiceStatus !== undefined
+    && rawVoiceStatus !== null
+    && String(rawVoiceStatus).trim() !== '';
+  const rawVoiceStatusStr = hasExplicitVoiceStatus ? String(rawVoiceStatus).trim() : '';
+  const voiceStatus = hasExplicitVoiceStatus
+    ? (/^[0-9]+$/.test(rawVoiceStatusStr) ? Number(rawVoiceStatusStr) : NaN)
+    : 200;
 
   return withGlobalUserLock(uid, async () => {
     const [profile, { activePet }] = await Promise.all([
@@ -2475,12 +2661,43 @@ export async function reconcileDongPhuVoiceState(payload = {}, opts = {}) {
       return { success: true, status: 200, action: 'already_idle', kick_voice: false, send_dm: false };
     }
 
+    // Transient Discord 429 / 5xx / timeout (0) / unreplaced placeholder status:
+    // defer non-destructively so active cultivation is never falsely ghost_closed!
+    if (
+      !hasExplicitInExpected
+      && hasExplicitVoiceStatus
+      && (
+        !Number.isFinite(voiceStatus)
+        || voiceStatus <= 0
+        || voiceStatus === 408
+        || voiceStatus === 429
+        || voiceStatus >= 500
+        || (voiceStatus !== 200 && voiceStatus !== 404)
+      )
+    ) {
+      return {
+        success: true,
+        ok: true,
+        status: 200,
+        action: 'voice_verify_deferred',
+        chamber_id: chamber.chamber_id,
+        voice_status: Number.isFinite(voiceStatus) ? voiceStatus : rawVoiceStatusStr,
+        troc_khi_pct: Number(profile.troc_khi_pct || 0),
+        unclaimed_lt: Number(profile.unclaimed_lt || 0),
+        kick_voice: false,
+        send_dm: false,
+      };
+    }
+
     let inExpectedVoice = true;
-    if (typeof rawInExpected === 'boolean') {
-      inExpectedVoice = rawInExpected;
-    } else if (typeof rawInExpected === 'string') {
-      inExpectedVoice = rawInExpected.trim().toLowerCase() === 'true' || rawInExpected.trim() === '1';
-    } else if (voiceStatus === 404 || actualChannelId === null || actualChannelId === '') {
+    if (hasExplicitInExpected) {
+      if (typeof rawInExpected === 'boolean') {
+        inExpectedVoice = rawInExpected;
+      } else {
+        const normInExp = rawInExpected.trim().toLowerCase();
+        inExpectedVoice = normInExp === 'true' || normInExp === '1';
+      }
+    } else if (voiceStatus === 404 || (voiceStatus === 200 && !actualChannelId)) {
       inExpectedVoice = false;
     } else {
       const resolvedActual = resolveVoiceChamber(actualChannelId);

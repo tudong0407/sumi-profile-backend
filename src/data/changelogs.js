@@ -26,16 +26,16 @@ export const V26_CHANGELOG = {
     items: [],
   },
   ack_reward_summary: '+2.000 LT',
-  summary: 'Khai mở 8 Động Phủ Tiên Khí song song (/dongphu — 18.000 LT/7d, thanh Trọc Khí 4h–12h theo bậc Pet rảnh & 5 cơ chế cộng hưởng), tách Tab 8 « Linh Dược & Đan Lộ » trên /shop (3 bình Luck + 6 bình Linh Dược mới), ra mắt Tổ Hợp 4 Minigame Linh Thú (/thutrieu — 10 lượt/ngày CD 90p, Wave Vô Tận + BXH Tuần, Ấp Linh Đản + 16 Sổ Ấu Linh, Vân Du, Hộ Đạo 25p) và quà xác nhận +2.000 LT!',
+  summary: 'Khai mở 8 Động Phủ Tiên Khí song song (/dongphu — 18.000 LT/7d, thanh Trọc Khí 3h–12h theo bậc Pet rảnh & 5 cơ chế cộng hưởng), tách Tab 8 « Linh Dược & Đan Lộ » trên /shop (3 bình Luck + 6 bình Linh Dược mới), ra mắt Tổ Hợp 4 Minigame Linh Thú (/thutrieu — 10 lượt/ngày CD 90p, Wave Vô Tận + BXH Tuần, Ấp Linh Đản + 16 Sổ Ấu Linh, Vân Du, Hộ Đạo 25p) và quà xác nhận +2.000 LT!',
   pages: [
     {
       page: 1,
-      subtitle: 'Trang 1/2 — 8 Động Phủ Tiên Khí (/dongphu), Thanh Trọc Khí (4h–12h), 5 Cộng Hưởng & Tab 8 /shop Linh Dược',
+      subtitle: 'Trang 1/2 — 8 Động Phủ Tiên Khí (/dongphu), Thanh Trọc Khí (3h–12h), 5 Cộng Hưởng & Tab 8 /shop Linh Dược',
       sections: [
         {
           heading: `${em('dp_1_thanh_van', em('su_sparkle'))} 1. 8 Động Phủ Tiên Khí (/dongphu) & Tụ Bảo Bồn Treo Voice`,
           bullets: [
-            '**Thuê Đa Phòng Song Song (`18.000 LT / 7 ngày`, tích tối đa `28 ngày`) & Đổi Phòng Giữ `100%` Hạn:** Khai mở `8` kênh thoại **Động Phủ Tiên Khí** theo cặp nguyên tố *(Tốc Tu / Bền Bỉ / Thăng Hoa)* — treo Voice tích **Tụ Bảo Bồn** *(trần `25.000 LT` & `30` đặc sản, ân hạn rớt mạng `15 phút`)*.\n\u00A0\u00A0↳ **Thanh Trọc Khí (`4h -> 12h` theo Pet rảnh) & Tách Cứng Pet Đi `/explorer`:** Sức chịu đựng kinh mạch tỉ lệ theo bậc Pet Chính đang rảnh *(`3h` không Pet, `4h` Phàm -> `12h` Hồn Nguyên; rời Voice tự xả `-20%/giờ`)*; Pet đang bận thám hiểm `/explorer` được **tách cứng** khỏi hộ pháp Động Phủ *(không bị cộng Khó Chịu khi chủ nhân quá tải)*; chạm `100%` nổ **Tẩu Hỏa Nhập Ma** *(`-25%` két LT chưa thu, `-15%` Luck `2h`, khóa `30 phút`)*.',
+            '**Thuê Đa Phòng Song Song (`18.000 LT / 7 ngày`, tích tối đa `28 ngày`) & Đổi Phòng Giữ `100%` Hạn:** Khai mở `8` kênh thoại **Động Phủ Tiên Khí** theo cặp nguyên tố *(Tốc Tu 0–8h / Bế Quan >8h)* — treo Voice tích **Tụ Bảo Bồn** *(trần `25.000 LT` & `30` đặc sản, ân hạn rớt mạng `15 phút`)*.\n\u00A0\u00A0↳ **Thanh Trọc Khí (`3h–12h` theo Pet rảnh) & Tách Cứng Pet Đi `/explorer`:** Sức chịu đựng kinh mạch tỉ lệ theo bậc Pet Chính đang rảnh *(`3h` không Pet, `4h` Phàm -> `12h` Hồn Nguyên; rời Voice tự xả `-20%/giờ`)*; Pet đang bận thám hiểm `/explorer` được **tách cứng** khỏi hộ pháp Động Phủ *(không bị cộng Khó Chịu khi chủ nhân quá tải)*; chạm `100%` nổ **Tẩu Hỏa Nhập Ma** *(`-25%` két LT chưa thu, `-15%` Luck `2h`, khóa `30 phút`)*.',
             '**`5` Cơ Chế Cộng Hưởng Tu Luyện Trong Động Phủ:** **Cộng Hưởng Hợp Hệ Pet** *(`+10% LT` & `-15%` tốc Trọc Khí)* • **Tụ Linh Đồng Đạo** *(`+3%/người`, trần `+12% LT`)* • **Truyền Công Đồng Đạo** *(xả `-10%` Trọc Khí cho bạn & thưởng `+80 LT + 15 Thiện Cảm`)* • **Giờ Linh Triều** *(`×1.25` LT & `80p/đặc sản`)* • **Sổ Ấu Linh & Minigame** *(`+5% LT` vĩnh viễn + `+10% LT` `2h`)*.',
           ],
         },

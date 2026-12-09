@@ -2641,7 +2641,7 @@ export function buildCommandsCatalog() {
       kpi: {
         cooldown: 'Truyền Công Đồng Đạo: 60 phút / lượt (5 lần truyền & 3 lần nhận/ngày) • Ân hạn rớt mạng Voice: 15 phút',
         daily_limit: 'Thuê song song tối đa 8/8 Động Phủ • Tụ Bảo Bồn chứa tối đa 25.000 LT & 30 đặc sản chưa thu',
-        cost_tax: '18.000 LT / 7 ngày / phòng (áp dụng giảm giá Role Shop) • Đổi phòng 3.000 LT giữ 100% hạn dư',
+        cost_tax: '18.000 LT / 7 ngày / phòng (giá cố định; giảm giá Role Shop áp dụng khi mua Linh Dược tại /shop) • Đổi phòng 3.000 LT giữ 100% hạn dư',
         requirement: 'Đã xác nhận /updates v2.6; có hợp đồng thuê phòng còn hạn trước khi vào kênh thoại Động Phủ',
       },
       params: [],

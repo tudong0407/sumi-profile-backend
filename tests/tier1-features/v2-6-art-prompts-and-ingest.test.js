@@ -601,3 +601,83 @@ test('4. 6-Server Emoji Vault priority order, static (50) vs animated GIF (50) s
   assert.equal(emojisOnlyLocalBuildRes.writtenFiles, 0);
   assert.equal(emojisOnlyLocalBuildRes.emojiUploadResult, null);
 });
+
+test('5. [I2] Near-black #141418 (RGB 20,20,24) background is cleanly flood-stripped across exterior border midpoints while preserving enclosed interior dark details', async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sumi-v26-nearblack-i2-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+  const srcCanvas = createCanvas(800, 800);
+  const ctx = srcCanvas.getContext('2d');
+
+  // Fill entire 800x800 canvas with near-black #141418 (RGB 20, 20, 24)
+  ctx.fillStyle = '#141418';
+  ctx.fillRect(0, 0, 800, 800);
+
+  // Draw enclosed bright emblem (500x400 centered -> x:150..650, y:200..600)
+  ctx.fillStyle = '#eab308';
+  ctx.fillRect(150, 200, 500, 400);
+
+  // Draw enclosed interior dark core (#141418 + #08080a) strictly inside the bright emblem
+  ctx.fillStyle = '#141418';
+  ctx.fillRect(340, 340, 120, 120);
+  ctx.fillStyle = '#08080a';
+  ctx.fillRect(370, 370, 60, 60);
+
+  const nearBlackPath = path.join(tmpDir, 'near_black_141418.png');
+  fs.writeFileSync(nearBlackPath, await srcCanvas.encode('png'));
+
+  const norm = await normalizeDongPhuSpriteBuffer(nearBlackPath);
+  const decoded = await loadImage(norm.buffer);
+  assert.equal(decoded.width, 1254);
+  assert.equal(decoded.height, 1254);
+
+  const verifyCanvas = createCanvas(1254, 1254);
+  const vCtx = verifyCanvas.getContext('2d');
+  vCtx.drawImage(decoded, 0, 0);
+  const imgData = vCtx.getImageData(0, 0, 1254, 1254);
+
+  // 4 corners AND all 4 exterior border midpoints (plus inset exterior probes) MUST have alpha === 0!
+  const exteriorProbes = [
+    [0, 0],
+    [1253, 0],
+    [0, 1253],
+    [1253, 1253],
+    [627, 0],
+    [627, 1253],
+    [0, 627],
+    [1253, 627],
+    [60, 627],
+    [1190, 627],
+    [627, 60],
+    [627, 1190],
+  ];
+  for (const [px, py] of exteriorProbes) {
+    const a = imgData.data[(py * 1254 + px) * 4 + 3];
+    assert.equal(a, 0, `Exterior probe (${px},${py}) must be flood-stripped to alpha === 0, got ${a}`);
+  }
+
+  // Enclosed interior dark core at center (627, 627) MUST remain opaque!
+  const centerAlpha = imgData.data[(627 * 1254 + 627) * 4 + 3];
+  assert.ok(centerAlpha >= 245, `Enclosed interior dark detail must stay opaque, got alpha=${centerAlpha}`);
+
+  // Bounding box max dimension must scale to ~953px (~0.76 of 1254), NOT 1254px full square!
+  let minX = 1254;
+  let minY = 1254;
+  let maxX = -1;
+  let maxY = -1;
+  for (let y = 0; y < 1254; y += 1) {
+    for (let x = 0; x < 1254; x += 1) {
+      if (imgData.data[(y * 1254 + x) * 4 + 3] > 2) {
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  const maxDim = Math.max(maxX - minX + 1, maxY - minY + 1);
+  assert.ok(
+    maxDim >= 948 && maxDim <= 958,
+    `Expected flood-stripped sprite max dim ~953px (~0.76 fill), got ${maxDim}`,
+  );
+});

@@ -977,71 +977,150 @@ export async function completeMinigameTurn({
     newBalance = ltRes.newBalance ?? null;
   }
 
-  // Step 3: Grant bonus drops / hatch chest items via grantInventoryItemCapped
+  // Step 3: Grant bonus drops / hatch chest items via grantInventoryItemCapped (defensive post-credit guard)
   const grantedDrops = [];
   let anyInvGranted = false;
   for (const drop of drops) {
     if (!drop?.item_id || Number(drop.qty || 0) <= 0) continue;
-    const gRes = await grantInventoryItemCapped(db, uid, drop.item_id, Number(drop.qty));
-    const grantedQty = Math.max(0, Number(gRes?.grantedQty || 0));
-    if (grantedQty > 0) anyInvGranted = true;
-    grantedDrops.push({
-      item_id: drop.item_id,
-      requested_qty: Number(drop.qty),
-      granted_qty: grantedQty,
-      capped: Boolean(gRes?.capped),
-    });
+    try {
+      const gRes = await grantInventoryItemCapped(db, uid, drop.item_id, Number(drop.qty));
+      if (gRes && gRes.ok === false) {
+        console.warn(
+          `[thuTrieuService] Post-credit grantInventoryItemCapped returned error for uid=${uid} item=${drop.item_id}:`,
+          gRes.error || 'GRANT_FAILED',
+        );
+        grantedDrops.push({
+          item_id: drop.item_id,
+          requested_qty: Number(drop.qty),
+          granted_qty: 0,
+          capped: Boolean(gRes?.capped),
+          failed: true,
+        });
+        continue;
+      }
+      const grantedQty = Math.max(0, Number(gRes?.grantedQty || 0));
+      if (grantedQty > 0) anyInvGranted = true;
+      grantedDrops.push({
+        item_id: drop.item_id,
+        requested_qty: Number(drop.qty),
+        granted_qty: grantedQty,
+        capped: Boolean(gRes?.capped),
+      });
+    } catch (dropErr) {
+      console.warn(
+        `[thuTrieuService] Post-credit grantInventoryItemCapped failed for uid=${uid} item=${drop.item_id}:`,
+        dropErr?.message || dropErr,
+      );
+      grantedDrops.push({
+        item_id: drop.item_id,
+        requested_qty: Number(drop.qty),
+        granted_qty: 0,
+        capped: false,
+        failed: true,
+      });
+    }
   }
   if (anyInvGranted) {
-    invalidateInventoryCache(uid);
+    try {
+      invalidateInventoryCache(uid);
+    } catch (cacheErr) {
+      console.warn('[thuTrieuService] invalidateInventoryCache failed:', cacheErr?.message || cacheErr);
+    }
   }
 
-  // Step 4: Pet companionship reward (-3 discontent, +12 bond points)
+  // Step 4: Pet companionship reward (-3 discontent, +12 bond points) (defensive post-credit guard)
+  const fallbackDisc = targetPet ? Math.max(0, Math.min(100, Number(targetPet.discontent || 0))) : null;
+  const fallbackPts = targetPet ? Math.max(0, Number(targetPet.affection_points || 0)) : null;
+  const fallbackTier = targetPet ? computeBondTierState(targetPet).tier : null;
   let petSynergy = {
-    pet_id: targetPet?.pet_id ?? null,
-    discontent_before: null,
-    discontent_after: null,
+    pet_id: null,
+    discontent_before: fallbackDisc,
+    discontent_after: fallbackDisc,
     discontent_reduced: 0,
     bond_points_added: 0,
-    affection_points: null,
-    affection_tier: null,
+    affection_points: fallbackPts,
+    bond_points: fallbackPts,
+    affection_tier: fallbackTier,
   };
   if (targetPet && targetPet.pet_id !== undefined && targetPet.pet_id !== null) {
-    const curDisc = Math.max(0, Math.min(100, Number(targetPet.discontent || 0)));
-    const nextDisc = Math.max(0, curDisc - THU_TRIEU_CONSTANTS.COMPLETION_DISCONTENT_REDUCE);
-    const curBondState = computeBondTierState(targetPet);
-    const curPts = Math.max(0, Number(targetPet.affection_points || 0));
-    const nextPts = Math.min(curBondState.maxPoints, curPts + THU_TRIEU_CONSTANTS.COMPLETION_BOND_ADD);
-    const nextTierState = computeBondTierState(targetPet, nextPts);
+    try {
+      const curDisc = Math.max(0, Math.min(100, Number(targetPet.discontent || 0)));
+      const nextDisc = Math.max(0, curDisc - THU_TRIEU_CONSTANTS.COMPLETION_DISCONTENT_REDUCE);
+      const curBondState = computeBondTierState(targetPet);
+      const curPts = Math.max(0, Number(targetPet.affection_points || 0));
+      const nextPts = Math.min(curBondState.maxPoints, curPts + THU_TRIEU_CONSTANTS.COMPLETION_BOND_ADD);
+      const nextTierState = computeBondTierState(targetPet, nextPts);
 
-    await db
-      .from('user_pets')
-      .update({
-        discontent: nextDisc,
-        affection_points: nextPts,
-        affection_tier: nextTierState.tier,
-      })
-      .eq('pet_id', targetPet.pet_id);
+      const petUpdRes = await db
+        .from('user_pets')
+        .update({
+          discontent: nextDisc,
+          affection_points: nextPts,
+          affection_tier: nextTierState.tier,
+        })
+        .eq('pet_id', targetPet.pet_id);
 
-    petSynergy = {
-      pet_id: targetPet.pet_id,
-      discontent_before: curDisc,
-      discontent_after: nextDisc,
-      discontent_reduced: curDisc - nextDisc,
-      bond_points_added: nextPts - curPts,
-      affection_points: nextPts,
-      bond_points: nextPts,
-      affection_tier: nextTierState.tier,
-    };
+      if (petUpdRes?.error) {
+        console.warn(
+          `[thuTrieuService] Post-credit user_pets.update returned error for uid=${uid} pet_id=${targetPet.pet_id}:`,
+          petUpdRes.error?.message || petUpdRes.error,
+        );
+        petSynergy = {
+          ...petSynergy,
+          failed: true,
+        };
+      } else {
+        petSynergy = {
+          pet_id: targetPet.pet_id,
+          discontent_before: curDisc,
+          discontent_after: nextDisc,
+          discontent_reduced: curDisc - nextDisc,
+          bond_points_added: nextPts - curPts,
+          affection_points: nextPts,
+          bond_points: nextPts,
+          affection_tier: nextTierState.tier,
+        };
+      }
+    } catch (petErr) {
+      console.warn(
+        `[thuTrieuService] Post-credit user_pets.update threw for uid=${uid} pet_id=${targetPet.pet_id}:`,
+        petErr?.message || petErr,
+      );
+      petSynergy = {
+        ...petSynergy,
+        failed: true,
+      };
+    }
   }
 
-  // Step 5: Động Phủ synergy (-18% Trọc Khí vent + +2h +10% LT speed buff, capped 6h)
-  const ventRes = await ventTrocKhiFromMinigame(uid, {
-    ventPct: THU_TRIEU_CONSTANTS.COMPLETION_VENT_PCT,
-    buffHours: THU_TRIEU_CONSTANTS.COMPLETION_BUFF_HOURS,
-    now,
-    supabase: db,
-  });
+  // Step 5: Động Phủ synergy (-18% Trọc Khí vent + +2h +10% LT speed buff, capped 6h) (defensive post-credit guard)
+  let dongPhuSynergy = null;
+  try {
+    const ventRes = await ventTrocKhiFromMinigame(uid, {
+      ventPct: THU_TRIEU_CONSTANTS.COMPLETION_VENT_PCT,
+      buffHours: THU_TRIEU_CONSTANTS.COMPLETION_BUFF_HOURS,
+      now,
+      supabase: db,
+    });
+    if (ventRes?.success) {
+      dongPhuSynergy = {
+        prev_troc_khi_pct: ventRes.prev_troc_khi_pct,
+        troc_khi_pct: ventRes.troc_khi_pct,
+        vented_pct: ventRes.vented_pct,
+        minigame_buff_until: ventRes.minigame_buff_until,
+      };
+    } else if (ventRes?.error) {
+      console.warn(
+        `[thuTrieuService] Post-credit ventTrocKhiFromMinigame non-success for uid=${uid}:`,
+        ventRes.error,
+      );
+    }
+  } catch (ventErr) {
+    console.warn(
+      `[thuTrieuService] Post-credit ventTrocKhiFromMinigame threw for uid=${uid}:`,
+      ventErr?.message || ventErr,
+    );
+  }
 
   return {
     ok: true,
@@ -1049,14 +1128,7 @@ export async function completeMinigameTurn({
     newBalance,
     grantedDrops,
     petSynergy,
-    dongPhuSynergy: ventRes?.success
-      ? {
-          prev_troc_khi_pct: ventRes.prev_troc_khi_pct,
-          troc_khi_pct: ventRes.troc_khi_pct,
-          vented_pct: ventRes.vented_pct,
-          minigame_buff_until: ventRes.minigame_buff_until,
-        }
-      : null,
+    dongPhuSynergy,
   };
 }
 
@@ -1072,6 +1144,11 @@ function formatSynergySubLines(synergy, targetPet) {
     const ps = synergy.petSynergy;
     lines.push(
       `\u00A0\u00A0↳ ${resolvePetIcon(targetPet)} **Tâm Giao Linh Thú:** **+${ps.bond_points_added} Điểm Thiện Cảm** & giảm **-${ps.discontent_reduced}% Khó Chịu** *(còn \`${ps.discontent_after}%\`)*`,
+    );
+  }
+  if (lines.length === 0) {
+    lines.push(
+      `\u00A0\u00A0↳ ${em('su_sparkle')} **Bảo Toàn Thưởng Chính:** Đã chốt Linh Thạch vào ví; cộng hưởng phụ Động Phủ / Linh Thú tạm hoãn nhịp này`,
     );
   }
   return lines;

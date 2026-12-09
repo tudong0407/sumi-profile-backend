@@ -25,6 +25,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import LZString from 'lz-string';
@@ -352,6 +353,53 @@ test('Discord 8-Room Provisioner: exact Guild, Category, 8 Voice Rooms, and v1.4
   assert.equal(directFetchCalls.length, 1);
   assert.equal(directFetchCalls[0].headers.Authorization, 'Bot mock_direct_bot_token');
   assert.deepEqual(provisionedViaDirectToken.channel_map, provisionedViaProxy.channel_map);
+
+  // [C1] Verify resolveProvisionOutputPaths defaults --apply to src/config/dong_phu_channels.json
+  // while --dry-run writes 0 files, and configOutPath override writes tracked schema without mutating repo file
+  assert.equal(typeof provMod.resolveProvisionOutputPaths, 'function');
+  assert.deepEqual(provMod.resolveProvisionOutputPaths({ isApply: false }), {
+    outPath: '',
+    configOutPath: '',
+  });
+  assert.deepEqual(provMod.resolveProvisionOutputPaths({ isApply: true }), {
+    outPath: '',
+    configOutPath: provMod.DEFAULT_DONG_PHU_CHANNELS_CONFIG_PATH,
+  });
+
+  const tmpCfgDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sumi-prov-c1-'));
+  try {
+    const customConfigOut = path.join(tmpCfgDir, 'dong_phu_channels.json');
+    const customArchiveOut = path.join(tmpCfgDir, 'rooms_archive.json');
+    await provMod.applyDongPhuDiscordProvision(plan, {
+      configOutPath: customConfigOut,
+      outPath: customArchiveOut,
+      discordBotToken: 'mock_direct_bot_token',
+      sleepFn: async () => {},
+      fetchImpl: async () => ({
+        status: 200,
+        ok: true,
+        json: async () => [...existingDiscordChannels],
+      }),
+    });
+    const writtenTracked = JSON.parse(fs.readFileSync(customConfigOut, 'utf8'));
+    assert.equal(writtenTracked.guild_id, '1026096141273661450');
+    assert.ok(writtenTracked.category_id);
+    assert.equal(Object.keys(writtenTracked.channel_map).length, 8);
+    assert.equal(writtenTracked.channels.length, 8);
+    assert.equal(fs.existsSync(customArchiveOut), true);
+
+    // Ensure repo's tracked src/config/dong_phu_channels.json remained completely clean!
+    const repoTracked = JSON.parse(
+      fs.readFileSync(provMod.DEFAULT_DONG_PHU_CHANNELS_CONFIG_PATH, 'utf8'),
+    );
+    assert.deepEqual(repoTracked, {
+      guild_id: '1026096141273661450',
+      category_id: null,
+      channel_map: {},
+    });
+  } finally {
+    fs.rmSync(tmpCfgDir, { recursive: true, force: true });
+  }
 });
 
 // ============================================================================
@@ -618,6 +666,13 @@ test('BotGhost Deployer: /dongphu, /thutrieu, /shop Tab 8 potions, /updates v2.6
   assert.match(tickStr, /\/api\/dongphu\/reconcile\?bg=1/);
   assert.match(tickStr, /discord\.com\/api\/v10\/guilds\/1026096141273661450\/voice-states\//);
 
+  // [I1] Verify dpt_rec_api passes voiceStatus: "{dpt_vs_res.status}" to /api/dongphu/reconcile?bg=1
+  const dptRecNode = tickEv.elements.find((e) => e.id === 'dpt_rec_api');
+  assert.ok(dptRecNode, 'dpt_rec_api must exist in SuMi — Động Phủ (Overflow Tick 2m)');
+  const dptRecBody = JSON.parse(dptRecNode.data.data.request_options.rawBody);
+  assert.equal(dptRecBody.actualChannelId, '{dpt_vs_res.response.channel_id}');
+  assert.equal(dptRecBody.voiceStatus, '{dpt_vs_res.status}');
+
   // 4.6 Unified Release Planner (chains Ack sweep + Tab 8 potions on /shop) & Hardened --apply Runner
   assert.equal(typeof bgMod.buildV26ReleasePlanFromInventory, 'function');
   assert.equal(typeof bgMod.assertValidLiveDongPhuChannelIds, 'function');
@@ -777,6 +832,31 @@ test('BotGhost Deployer: /dongphu, /thutrieu, /shop Tab 8 potions, /updates v2.6
   assert.equal(applyResult.audit.shopPotionsOptionCount, 9);
   assert.equal(applyResult.audit.customEventsVerifiedCount, 4);
   assert.equal(applyResult.audit.overflowTimerRegistered, true);
+
+  // [C1] Verify executeV26ReleaseDeploy({ apply: true }) falls back to tracked dong_phu_channels.json when --channels / channelIds is omitted
+  const tmpFallbackDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sumi-bg-fallback-c1-'));
+  try {
+    const populatedTrackedPath = path.join(tmpFallbackDir, 'dong_phu_channels.json');
+    const channelMapObj = {};
+    for (let i = 0; i < DONG_PHU_CHAMBERS.length; i += 1) {
+      channelMapObj[DONG_PHU_CHAMBERS[i].chamber_id] = real8Ids[i];
+    }
+    fs.writeFileSync(
+      populatedTrackedPath,
+      JSON.stringify({
+        guild_id: '1026096141273661450',
+        category_id: '1950000000000000200',
+        channel_map: channelMapObj,
+      }),
+      'utf8',
+    );
+    const resolvedFromTracked = bgMod.resolveDeployDongPhuChannelIds({
+      defaultConfigPath: populatedTrackedPath,
+    });
+    assert.deepEqual(resolvedFromTracked, real8Ids);
+  } finally {
+    fs.rmSync(tmpFallbackDir, { recursive: true, force: true });
+  }
 });
 
 // ============================================================================
@@ -842,4 +922,28 @@ test('Web Wiki Ver 2.6: WIKI_METADATA.version=2.6, 75 commands, 76 items_guide, 
     path.join(REPO_ROOT, 'sumi-wiki/data'),
   );
   assert.equal(parity.ok, true, `R2 manifest parity failed: ${JSON.stringify(parity.mismatches)}`);
+
+  // [I4] Verify fixed rental discount copy, 420->220 / 200->400 LT/h rates, 3h–12h range, and 2-group label
+  const dpWikiCmd = commandsJson.commands.find((c) => c.name === '/dongphu');
+  assert.ok(dpWikiCmd, '/dongphu must exist in commands.json');
+  assert.equal(
+    dpWikiCmd.kpi.cost_tax,
+    '18.000 LT / 7 ngày / phòng (giá cố định; giảm giá Role Shop áp dụng khi mua Linh Dược tại /shop) • Đổi phòng 3.000 LT giữ 100% hạn dư',
+  );
+
+  const dpGlossary = (glossaryJson.terms || []).find((t) => t.id === 'dong_phu_tien_khi');
+  assert.ok(dpGlossary, 'glossary.json must contain dong_phu_tien_khi');
+  assert.equal(dpGlossary.title.includes('4h–12h'), false);
+  assert.match(dpGlossary.title, /3h–12h/);
+  assert.equal(dpGlossary.summary.includes('320 LT/giờ'), false);
+  assert.match(dpGlossary.summary, /420->220 hoặc 200->400 LT\/giờ/);
+  assert.match(dpGlossary.summary, /3h–12h/);
+
+  const v26WikiChangelog = changelogsJson.items.find((c) => c.version === '2.6');
+  assert.ok(v26WikiChangelog);
+  const v26Blob = JSON.stringify(v26WikiChangelog);
+  assert.equal(v26Blob.includes('4h–12h'), false);
+  assert.equal(v26Blob.includes('Bền Bỉ / Thăng Hoa'), false);
+  assert.match(v26Blob, /3h–12h/);
+  assert.match(v26Blob, /Tốc Tu 0–8h \/ Bế Quan >8h/);
 });
