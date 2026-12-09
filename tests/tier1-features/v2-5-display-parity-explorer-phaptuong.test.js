@@ -510,3 +510,61 @@ test('7. All 123 Signature Relic Ultimates (Dạng 2 & Dạng 3) expose full Vie
   assert.equal(wikiEntry.ultimate_s3.desc, locS3.desc);
   assert.ok(wikiEntry.set_bonus_text.includes('+45%'), wikiEntry.set_bonus_text);
 });
+
+test('8. All 118 Divine Senses & Realms are 100% unique, Elves separated cleanly on Wiki, Hồn Nguyên apex sort & large 3-relic showcase present', () => {
+  const senses = cat.DIVINE_SENSE_CATALOG || [];
+  const realms = cat.DIVINE_REALM_CATALOG || [];
+  assert.equal(senses.length, 59);
+  assert.equal(realms.length, 59);
+
+  const senseSigs = new Set();
+  const senseDescs = new Set();
+  for (const s of senses) {
+    const sig = JSON.stringify({
+      b: s.bonus_energy,
+      bb: s.buff_boost_pct,
+      cr: s.clash_resist_chance,
+      ed: s.extra_enemy_drain,
+      eb: Object.entries(s.extra_buffs || {}).sort(([a], [b]) => a.localeCompare(b)),
+    });
+    assert.equal(senseSigs.has(sig), false, `Duplicate Sense passive signature on ${s.sense_id}`);
+    senseSigs.add(sig);
+    const dk = String(s.desc || s.description || '').trim();
+    assert.equal(senseDescs.has(dk), false, `Duplicate Sense desc on ${s.sense_id}: ${dk}`);
+    senseDescs.add(dk);
+  }
+
+  const realmSigs = new Set();
+  const realmDescs = new Set();
+  for (const r of realms) {
+    const sig = JSON.stringify({
+      db: r.debuff_boost_pct,
+      ed: Object.entries(r.extra_debuffs || {}).sort(([a], [b]) => a.localeCompare(b)),
+    });
+    assert.equal(realmSigs.has(sig), false, `Duplicate Realm passive signature on ${r.realm_id}`);
+    realmSigs.add(sig);
+    const dk = String(r.desc || r.description || '').trim();
+    assert.equal(realmDescs.has(dk), false, `Duplicate Realm desc on ${r.realm_id}: ${dk}`);
+    realmDescs.add(dk);
+  }
+
+  // Verify Web Wiki pets.json separates the 5 Elves from the 36 Kemonomimi
+  const petsJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'sumi-wiki/data/pets.json'), 'utf8'));
+  const wikiElves = petsJson.filter((p) => p.is_elf);
+  const wikiKemos = petsJson.filter((p) => p.is_kemonomimi);
+  assert.equal(wikiElves.length, 5, `Expected 5 Elves in pets.json, got ${wikiElves.length}`);
+  assert.equal(wikiKemos.length, 36, `Expected 36 Kemonomimi in pets.json, got ${wikiKemos.length}`);
+  for (const elf of wikiElves) {
+    assert.equal(elf.is_kemonomimi, false, `${elf.pet_type} must NOT be tagged is_kemonomimi`);
+    assert.equal(elf.species_tag, 'elf', `${elf.pet_type} must have species_tag === 'elf'`);
+    assert.equal(elf.species_label, 'Tinh Linh (Elf)');
+  }
+
+  // Verify HTML/JS wiring for Elf filter, Hồn Nguyên apex sort & large 3-relic showcase
+  const indexHtml = fs.readFileSync(path.join(ROOT, 'sumi-wiki/index.html'), 'utf8');
+  const appJs = fs.readFileSync(path.join(ROOT, 'sumi-wiki/app.js'), 'utf8');
+  assert.ok(indexHtml.includes('<option value="elf">'), 'Missing Elf option in #pet-evo');
+  assert.ok(indexHtml.includes('<option value="hon_nguyen">'), 'Missing Hồn Nguyên option in #pet-rar');
+  assert.ok(appJs.includes('getPetApexTierOrder'), 'Missing getPetApexTierOrder apex sort');
+  assert.ok(appJs.includes('sig-showcase-grid') && appJs.includes('sig-showcase-card'), 'Missing large 3-relic Cứu Cực showcase grid');
+});

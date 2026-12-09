@@ -1169,6 +1169,53 @@ input:focus, select:focus {
 }
 .cos-label { font-size: 11.5px; font-weight: 600; color: var(--text-secondary); }
 
+/* Bộ 3 Chuyên Vũ Cứu Cực Showcase trong Modal Linh Thú Hồn Nguyên */
+.sig-showcase-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.sig-showcase-card {
+  padding: 10px 8px;
+  gap: 7px;
+  border-color: rgba(251, 191, 36, 0.28);
+  background: linear-gradient(180deg, rgba(24, 12, 42, 0.86), rgba(9, 5, 18, 0.92));
+}
+.sig-showcase-card:hover {
+  border-color: rgba(253, 224, 71, 0.85);
+  box-shadow: 0 8px 22px rgba(245, 158, 11, 0.16);
+}
+.sig-slot-pill {
+  font-size: 10.5px;
+  padding: 2px 7px;
+}
+.sig-thumb {
+  width: 96px;
+  height: 96px;
+  border-radius: 12px;
+  border: 1px solid rgba(251, 191, 36, 0.36);
+  background: radial-gradient(circle, rgba(245, 158, 11, 0.22), rgba(56, 189, 248, 0.14) 58%, rgba(9, 5, 18, 0.96));
+  padding: 4px;
+}
+.sig-card-name {
+  color: var(--text-primary);
+  font-size: 11.5px;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.sig-card-sub {
+  font-size: 10.5px;
+  color: #fde68a;
+  opacity: 0.88;
+  line-height: 1.25;
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
 .chip-link-row { display: flex; gap: 7px; flex-wrap: wrap; }
 .chip-link {
   display: inline-flex;
@@ -1478,6 +1525,8 @@ input:focus, select:focus {
   .wrap { padding: 14px 12px 54px; }
   .codex-grid { grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 10px; }
   .cosmetic-grid { grid-template-columns: repeat(2, 1fr); }
+  .sig-showcase-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+  .sig-thumb { width: 76px; height: 76px; }
   .cos-card.is-wide { grid-column: span 2; }
   .stat-grid { grid-template-columns: 1fr; }
 }

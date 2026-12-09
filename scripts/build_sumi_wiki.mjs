@@ -380,7 +380,9 @@ function buildPetsData(resolveR2) {
       : null;
 
     const tasteProfile = PET_TASTE_BY_TYPE[p.pet_type] || {};
-    const speciesTag = tasteProfile.species_tag || 'fox';
+    const isElf = Boolean(p.is_elf);
+    const speciesTag = isElf ? 'elf' : (tasteProfile.species_tag || 'fox');
+    const speciesLabel = isElf ? 'Tinh Linh (Elf)' : (SPECIES_LABELS_VI[speciesTag] || speciesTag);
     const isShopSold = !p.is_exclusive_fuyumi && (p.rarity_key === 'common' || p.rarity_key === 'rare');
     const shopPrice = isShopSold ? (cat.SHOP_PET_PRICES?.[p.rarity_key] || null) : null;
     const shopDismantle = shopPrice ? Math.floor(shopPrice * 0.25) : null;
@@ -425,12 +427,13 @@ function buildPetsData(resolveR2) {
       is_unique: Boolean(p.is_unique),
       is_exclusive_fuyumi: Boolean(p.is_exclusive_fuyumi),
       is_starter: Boolean(p.is_starter),
-      is_kemonomimi: Boolean(p.is_kemonomimi || tasteProfile.is_kemonomimi),
+      is_elf: isElf,
+      is_kemonomimi: !isElf && Boolean(p.is_kemonomimi || tasteProfile.is_kemonomimi),
       role: p.role || null,
       role_label: p.role ? (ROLE_LABELS_VI[p.role] || p.role) : null,
       archetype: p.archetype || null,
       species_tag: speciesTag,
-      species_label: SPECIES_LABELS_VI[speciesTag] || speciesTag,
+      species_label: speciesLabel,
       base_atk: Number(p.base_atk || 0),
       base_def: Number(p.base_def || 0),
       base_spd: Number(p.base_spd || 0),
@@ -1296,7 +1299,9 @@ function buildFishingData(resolveR2) {
 function buildMainIndexHtml(cssHash, jsHash, dataHash, counts = {}) {
   const petTotal = counts.pets || 241;
   const petHnTotal = counts.petHns || 41;
-  const petEvoTotal = counts.petEvos || 100;
+  const petEvoTotal = counts.petEvos || 101;
+  const petKemoTotal = counts.petKemos || 36;
+  const petElfTotal = counts.petElves || 5;
   const petBaseOnly = Math.max(0, petTotal - petEvoTotal);
   const eqTotal = counts.equipment || 457;
   const eqWeapon = counts.eqWeapon || 181;
@@ -1431,6 +1436,8 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash, counts = {}) {
         <select id="pet-rar" aria-label="Lọc theo Phẩm Cấp">
           <option value="">Tất cả Phẩm Cấp</option>
           <option value="supreme">Độc Bản Fuyumi</option>
+          <option value="hon_nguyen">Tối Thượng Hồn Nguyên (${petHnTotal})</option>
+          <option value="evolved_supreme">Tối Thượng Chân Thần (${petEvoTotal})</option>
           <option value="unique_supreme">Tối Thượng</option>
           <option value="mythic">Thần Thoại</option>
           <option value="epic">Tiên Phẩm</option>
@@ -1442,7 +1449,8 @@ function buildMainIndexHtml(cssHash, jsHash, dataHash, counts = {}) {
           <option value="hn">Có Hồn Nguyên (${petHnTotal})</option>
           <option value="evo">Có Chân Thần (${petEvoTotal})</option>
           <option value="base_only">Chỉ Bản Gốc (${petBaseOnly})</option>
-          <option value="kemo">Thú Nhân / Kemonomimi</option>
+          <option value="kemo">Thú Nhân / Kemonomimi (${petKemoTotal})</option>
+          <option value="elf">Tinh Linh / Elf (${petElfTotal})</option>
           <option value="starter">Khởi Đầu</option>
         </select>
         <select id="pet-species" aria-label="Lọc theo Chủng Loài">
@@ -2139,6 +2147,8 @@ function main() {
     pets: pets.length,
     petEvos: pets.filter((p) => p.evo).length,
     petHns: pets.filter((p) => p.hn).length,
+    petKemos: pets.filter((p) => p.is_kemonomimi).length,
+    petElves: pets.filter((p) => p.is_elf).length,
     equipment: equipment.length,
     eqWeapon: equipment.filter((e) => e.slot === 'weapon').length,
     eqGem: equipment.filter((e) => e.slot === 'gem').length,

@@ -1621,6 +1621,9 @@ async function ensurePets() {
         p.hn?.ultimate?.desc,
         p.genesis?.name,
         p.genesis?.desc,
+        p.is_elf ? 'tinh linh elf nu hoang' : '',
+        p.hn ? 'hon nguyen toi thuong hon nguyen' : '',
+        p.evo ? 'chan than toi thuong chan than' : '',
       ].join(' ')
     ),
   }));
@@ -1802,6 +1805,21 @@ function renderPager(elId, shown, total, onMore, onAll) {
   el.querySelector('[data-all]').onclick = onAll;
 }
 
+function getPetApexTierOrder(p) {
+  if (!p) return 0;
+  if (p.display_rarity_key === 'supreme' || p.is_exclusive_fuyumi) return 8;
+  if (p.hn) return 7;
+  if (p.evo && p.display_rarity_key === 'unique_supreme') return 6;
+  if (p.evo) return 5;
+  return RARITY_ORDER[p.display_rarity_key] || 0;
+}
+
+function resolvePetActiveCardForm(p, evoFilter, viewForm) {
+  if (evoFilter === 'base_only' || viewForm === 'base') return 'base';
+  if (viewForm === 'evo') return p.evo ? 'evo' : 'base';
+  return p.hn ? 'hn' : (p.evo ? 'evo' : 'base');
+}
+
 function renderPets() {
   populateSpeciesFilter();
   const qEl = document.getElementById('pet-q');
@@ -1825,26 +1843,35 @@ function renderPets() {
     .filter((p) => {
       if (qTokens.length && !qTokens.every((t) => p._blob.includes(t))) return false;
       if (el && p.element !== el) return false;
-      if (rar && p.display_rarity_key !== rar) return false;
+      if (rar === 'hon_nguyen') {
+        if (!p.hn) return false;
+      } else if (rar === 'evolved_supreme') {
+        if (!p.evo) return false;
+      } else if (rar && p.display_rarity_key !== rar) {
+        return false;
+      }
       if (evo === 'hn' && !p.hn) return false;
       if (evo === 'evo' && !p.evo) return false;
       if (evo === 'base_only' && p.evo) return false;
-      if (evo === 'kemo' && !p.is_kemonomimi) return false;
+      if (evo === 'kemo' && (!p.is_kemonomimi || p.is_elf)) return false;
+      if (evo === 'elf' && !p.is_elf) return false;
       if (evo === 'starter' && !p.is_starter) return false;
       if (sp && p.species_tag !== sp) return false;
       if (!matchesOwnFilter('pet', p)) return false;
       return true;
     })
     .sort((a, b) => {
+      const stA = getPetFormStats(a, resolvePetActiveCardForm(a, evo, viewForm));
+      const stB = getPetFormStats(b, resolvePetActiveCardForm(b, evo, viewForm));
       if (sort === 'rarity') {
-        const rd = (RARITY_ORDER[b.display_rarity_key] || 0) - (RARITY_ORDER[a.display_rarity_key] || 0);
-        return rd || b.base_power - a.base_power;
+        const rd = getPetApexTierOrder(b) - getPetApexTierOrder(a);
+        return rd || (stB.power - stA.power);
       }
-      if (sort === 'power') return b.base_power - a.base_power;
-      if (sort === 'atk') return b.base_atk - a.base_atk;
-      if (sort === 'def') return b.base_def - a.base_def;
-      if (sort === 'spd') return b.base_spd - a.base_spd;
-      if (sort === 'hp') return b.base_hp - a.base_hp;
+      if (sort === 'power') return (stB.power - stA.power) || (getPetApexTierOrder(b) - getPetApexTierOrder(a));
+      if (sort === 'atk') return (stB.atk - stA.atk) || (getPetApexTierOrder(b) - getPetApexTierOrder(a));
+      if (sort === 'def') return (stB.def - stA.def) || (getPetApexTierOrder(b) - getPetApexTierOrder(a));
+      if (sort === 'spd') return (stB.spd - stA.spd) || (getPetApexTierOrder(b) - getPetApexTierOrder(a));
+      if (sort === 'hp') return (stB.hp - stA.hp) || (getPetApexTierOrder(b) - getPetApexTierOrder(a));
       return a.pet_name.localeCompare(b.pet_name, 'vi');
     });
 
@@ -2550,9 +2577,17 @@ function renderPetModal(pet, form) {
   const sigRelicsHtml = sigRelics.length
     ? `
       <div class="sec-block">
-        <div class="sec-title"><span>Bộ 3 Trấn Bảo Cứu Cực Chuyên Vũ</span><span>/quaytran • 3 Dạng • R1–R5</span></div>
-        <div class="chip-link-row">
-          ${sigRelics.map((r) => `<button type="button" class="chip-link" data-jump-equip="${esc(r.item_id)}"><img src="${esc(r.stage_images?.[3] || r.image_url)}" alt=""><span>${esc(r.slot_label)}: ${esc(r.item_name)}</span></button>`).join('')}
+        <div class="sec-title"><span>Bộ 3 Trấn Bảo Cứu Cực Chuyên Vũ (Bấm xem chi tiết)</span><span>/quaytran &bull; 3 Dạng &bull; R1–R5</span></div>
+        <div class="cosmetic-grid sig-showcase-grid">
+          ${sigRelics.map((r) => `
+            <button type="button" class="cos-card sig-showcase-card" data-jump-equip="${esc(r.item_id)}" data-jump-form="s3" aria-label="Xem ${esc(r.slot_label)} ${esc(r.item_name)}">
+              <span class="pill rar-cuu_cuc_s3 sig-slot-pill">${esc(r.slot_label)} &bull; Dạng 3</span>
+              <div class="cos-thumb sig-thumb">
+                <img src="${esc(r.stage_images?.[3] || r.image_url)}" alt="${esc(r.item_name)}">
+              </div>
+              <span class="cos-label sig-card-name">${esc(r.item_name)}</span>
+              ${r.hax_skill ? `<span class="sig-card-sub">${esc(r.hax_skill)}</span>` : ''}
+            </button>`).join('')}
         </div>
       </div>`
     : '';
@@ -2663,8 +2698,8 @@ function renderPetModal(pet, form) {
 
       ${ultHtml}
       ${genHtml}
-      ${buildCosmeticsHtml(pet)}
       ${sigRelicsHtml}
+      ${buildCosmeticsHtml(pet)}
       ${recHtml}
       ${tastesHtml}
 
@@ -2692,7 +2727,8 @@ function renderPetModal(pet, form) {
   document.querySelectorAll('#modal-body [data-jump-equip]').forEach((btn) => {
     btn.onclick = () => {
       const targetEq = STATE.equipment.find((e) => e.item_id === btn.dataset.jumpEquip);
-      openModal('equip', btn.dataset.jumpEquip, targetEq?.is_signature ? 's1' : 'base');
+      const nextForm = btn.dataset.jumpForm || (targetEq?.is_signature ? 's3' : 'base');
+      openModal('equip', btn.dataset.jumpEquip, nextForm);
     };
   });
   bindCopyButtons();
@@ -3061,7 +3097,11 @@ async function openModal(kind, id, form = 'base') {
     const pet = STATE.pets.find((p) => p.pet_type === id);
     if (!pet) return closeModal();
     if (!STATE.quanli) fetchJsonOnce('quanli', 'quanli_shops.json').then((q) => { STATE.quanli = q; if (STATE.modal.open && STATE.modal.id === id) renderPetModal(pet, form); }).catch(() => {});
-    if (!STATE.equipment.length) ensureEquipment().then(() => { if (STATE.modal.open && STATE.modal.id === id) renderPetModal(pet, form); }).catch(() => {});
+    if (pet.hn && !STATE.equipment.length) {
+      await ensureEquipment().catch(() => {});
+    } else if (!STATE.equipment.length) {
+      ensureEquipment().then(() => { if (STATE.modal.open && STATE.modal.id === id) renderPetModal(pet, form); }).catch(() => {});
+    }
     renderPetModal(pet, form);
   } else if (kind === 'equip') {
     const eq = STATE.equipment.find((e) => e.item_id === id);
