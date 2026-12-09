@@ -113,11 +113,17 @@ test('1. /phaptuong Hub displays active pet, 3 branches (b1/b2/b3) when unawaken
     assert.ok(hubUn.message.includes('Lôi Ảnh Huyễn Bộ'), 'Hub must display Lôi b2 branch');
     assert.ok(hubUn.message.includes('Thiên Kiếp Phán Quyết'), 'Hub must display Lôi b3 branch');
     assert.ok(hubUn.message.includes('`b1`') && hubUn.message.includes('`b2`') && hubUn.message.includes('`b3`'));
+    assert.equal(hubUn.message.includes('PHÁP TƯỚNG THỨC TỈNH & THÁI SƠ PHÁP TƯỚNG'), false, 'No duplicate header under BotGhost embed title');
+    assert.equal(hubUn.message.includes('Hướng Dẫn Thao Tác Nhanh'), false, 'No verbose 3-step tutorial wall');
 
     const hubMax = await getPhapTuongHub('u_fuyumi_max');
     assert.equal(hubMax.success, true);
     assert.equal(UNICODE_PICTO_RE.test(hubMax.message), false);
     assert.ok(hubMax.message.length <= 3900);
+    assert.equal(hubMax.message.includes('PHÁP TƯỚNG THỨC TỈNH & THÁI SƠ PHÁP TƯỚNG'), false, 'No duplicate header under BotGhost embed title');
+    assert.equal(hubMax.message.includes('Hướng Dẫn Thao Tác Nhanh'), false, 'No verbose 3-step tutorial wall');
+    assert.equal(hubMax.message.includes('Khuếch đại +'), false, 'No duplicated Khuếch đại phrasing');
+    assert.ok(hubMax.message.split('\n').length <= 10, `Maxed Hub should be airy (<= 10 lines), got ${hubMax.message.split('\n').length}`);
     assert.ok(hubMax.message.includes('Thái Sơ Pháp Tướng'), 'Hub must show owned Thái Sơ Pháp Tướng');
     assert.ok(hubMax.message.includes('400%'), 'Hub must show 400% power');
     assert.ok(hubMax.message.includes('Lv.10/10'), 'Hub must show Lv.10/10');

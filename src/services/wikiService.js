@@ -498,7 +498,7 @@ export const WIKI_CATEGORIES = {
             name: `${em('su_backpack')} Quy Tắc Sở Hữu & Lệnh Kho Đồ`,
             value: [
               '• **Quay Trùng Pháp Bảo:** Tự cộng dồn số lượng và giữ tư chất Khắc Ấn cao nhất giữa các bản.',
-              '• **Bộ 1 / 2 / 3 (`/inv`):** Phối 3 bộ trang bị độc lập, đồng bộ hai chiều cùng `/explorer` & `Tam Thú`; hiển thị nhãn **`(Đang trang bị: Bộ X)`** đồng bộ qua `/inv`, `/phapbao`, `/linhthu`, `/linhvuc` & `/equip`.',
+              '• **Bộ 1 / 2 / 3 (`/inv`):** Phối 3 bộ trang bị độc lập, đồng bộ hai chiều cùng `/explorer` & `Tam Thú`; hiển thị nhãn **`(Bộ X)`** đồng bộ qua `/inv`, `/phapbao`, `/linhthu`, `/linhvuc` & `/equip`.',
               '• **Quản Lý Nhanh:** `/phapbao` *(xem kho)* • `/equip` *(đeo)* • `/unequip` *(tháo)* • `/autosell` *(tự bán)* • `/dismantle` *(phân giải)*.',
             ].join('\n'),
             inline: false,
@@ -819,7 +819,7 @@ export const WIKI_CATEGORIES = {
             name: `${em('su_backpack')} Kho Đồ, Cửa Hàng, Minigame & Cộng Đồng`,
             value: [
               '• **`/shop`, `/frames` & `/use`:** Hộp thoại mua sỉ (`20` Tiêu Hao gồm `3` Cám cá & Thẻ Tẩy Trần Dung Luyện); **`/use`** kích hoạt **3 Thẻ Reset** *(rớt chéo 10 chế độ, `0%` tự rớt cùng mode)*; xem Khung/Nền tại `/frames` & mặc qua `/equip`.',
-              '• **`/inv` (Bộ `1/2/3`):** Nhãn `(Đang trang bị: Bộ X)` đồng bộ `/phapbao`, `/linhthu`, `/linhvuc`, `/equip` & `/explorer`.',
+              '• **`/inv` (Bộ `1/2/3`):** Nhãn `(Bộ X)` đồng bộ `/phapbao`, `/linhthu`, `/linhvuc`, `/equip` & `/explorer`.',
               '• **Câu Cá (`/cauca`) & Phố `/quanli`:** `15` lượt + `2` Ngư Lung 6h *(Chợ Cá `1.200 LT/ngày`)*, **ghim mồi khi `0` viên & tự đổi Linh Quả** *(bảo vệ Ngư Phù, không tụt mồi dởm)*, **Linh Ngư Trì 8 Ô** *(3 cám `165/475/950 LT`, `>48h` `-25%/ngày`, không có Nghỉ Phép)*; `/quanli` Sức Chứa `C` PA A *(`-40%` hỏng quán, bỏ phí sửa/đổi theo `C`, `+8%` Tip & `+0.35%` VIP, `+10%` EXP/Bond Pet phụ, `+0.35` điểm Hạng)* + `6` Ca Trực Vàng.',
               '• **Minigame & Xã Hội:** `/coinflip` • `/blackjack` • `/slots` • `/crash` *(`10–10.000 LT`)* • `/marry` *(4 cấp Nhẫn `+5–20%`)* • `/giatoc` *(Lv.1–10)*.',
             ].join('\n'),

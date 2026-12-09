@@ -310,11 +310,45 @@ function fmtScalePct(val) {
   return Number.isInteger(Number(pct.toFixed(1))) ? String(Math.round(pct)) : pct.toFixed(1);
 }
 
+function compactBranchDescVi(desc) {
+  let s = String(desc || '').trim();
+  if (!s) return '';
+  s = s
+    .replace(
+      /^Nhân tỉ lệ trực tiếp vào dung lượng Khiên Chắn sẵn có \(VD: \+20% biến khiên 100% -> 120%, khiên 10% -> 12%\)\.?$/i,
+      'Nhân trực tiếp dung lượng Khiên Chắn sẵn có.',
+    )
+    .replace(/^Khuếch đại đồng thời theo tỉ lệ cả\s+/i, 'Tăng ')
+    .replace(/^Khuếch đại cân bằng theo tỉ lệ cả 4 chỉ số\s+/i, 'Tăng đều ')
+    .replace(/^Khuếch đại theo tỉ lệ toàn bộ lượng\s+/i, 'Tăng ')
+    .replace(/^Khuếch đại theo tỉ lệ (?:chỉ số|hệ số|tổng)\s+/i, 'Tăng ')
+    .replace(/^Khuếch đại theo tỉ lệ hiệu lực\s+/i, 'Tăng hiệu lực ')
+    .replace(/^Khuếch đại theo tỉ lệ hiệu ứng\s+/i, 'Tăng hiệu ứng ')
+    .replace(/^Khuếch đại theo tỉ lệ xác suất\s+/i, 'Tăng tỉ lệ ')
+    .replace(/^Khuếch đại theo tỉ lệ hào quang\s+/i, 'Tăng hào quang ')
+    .replace(/^Khuếch đại theo tỉ lệ uy lực\s+/i, 'Tăng uy lực ')
+    .replace(/^Khuếch đại theo tỉ lệ sát thương\s+/i, 'Tăng sát thương ')
+    .replace(/^Khuếch đại theo tỉ lệ\s+/i, 'Tăng ')
+    .replace(/(?: của Linh Thú & Pháp Bảo| tổng hợp của Linh Thú & Pháp Bảo| đã biên dịch từ Linh Thú, Pháp Bảo & Cộng Hưởng)/g, '')
+    .replace(/áp dụng trước trần /g, 'trần ');
+  return s;
+}
+
+const LINH_NGUYEN_SHORT_LABEL = Object.freeze({
+  common: 'Phàm',
+  rare: 'Linh',
+  epic: 'Tiên',
+  mythic: 'Thần Thoại',
+  unique_supreme: 'Độc Nhất',
+  evolved_supreme: 'Chân Thần',
+  hon_nguyen: 'Hồn Nguyên',
+});
+
 function formatBranchChoicesLines(element, tierKey = 'common') {
   const elSlug = normalizeElementSlug(element);
   const branches = PHAP_TUONG_BRANCHES_BY_ELEMENT[elSlug] || [];
   const tierMult = PHAP_TUONG_TIER_MULTIPLIER[tierKey] ?? 1.0;
-  return branches.map((b, idx) => {
+  return branches.map((b) => {
     const iconMeta = getPhapTuongIconMeta({ element, tierKey, branchKey: b.branch_key, isThaiSo: false });
     const icon = phapTuongEmoji(iconMeta?.emoji_key, element);
     const p100 = fmtScalePct(b.base_rate * tierMult * 1.0);
@@ -323,7 +357,7 @@ function formatBranchChoicesLines(element, tierKey = 'common') {
     const secNote = b.secondary_base_rate
       ? ` & +${fmtScalePct(b.secondary_base_rate * tierMult * 1.0)}% Crit`
       : '';
-    return `\u00A0\u00A0↳ ${icon} **Nhánh ${idx + 1} (\`${b.branch_key}\`) — « ${b.name_vi} »:** **+${p100}%**${secNote} *(Lv.10: +${p200}% • Thái Sơ MAX: +${p400}%)* — ${b.desc_vi}`;
+    return `\u00A0\u00A0↳ ${icon} **\`${b.branch_key}\` « ${b.name_vi} »:** **+${p100}%**${secNote} *(Lv.10: +${p200}% • MAX: +${p400}%)* — ${compactBranchDescVi(b.desc_vi)}`;
   });
 }
 
@@ -713,9 +747,7 @@ export async function getPhapTuongHub(userId) {
   const ltFmt = Number(bundle.user.linh_thach || 0).toLocaleString('vi-VN');
   const ttFmt = Number(bundle.user.red_gold_crystals || 0).toLocaleString('vi-VN');
 
-  const lines = [
-    `${em('su_realm_star')} **PHÁP TƯỚNG THỨC TỈNH & THÁI SƠ PHÁP TƯỚNG**`,
-  ];
+  const lines = [];
 
   if (focusPet) {
     const fPetIcon = petEmoji(focusPet.pet_type, em('su_pet_paw'), focusPet.is_evolved, focusPet.is_hon_nguyen);
@@ -725,7 +757,7 @@ export async function getPhapTuongHub(userId) {
     const fLnQty = Number(bundle.inventory[fLnMeta.id] || 0);
 
     lines.push(
-      `• **Linh Thú Đang Chọn${focusPet.is_active ? ' (Xuất Chiến)' : ''}:** ${fPetIcon} **${focusPet.pet_name}** • ${fElIcon} Hệ **${focusPet.element}** • Mã: \`#${focusPet.pet_id}\` *(\`${focusPet.pet_type}\`)*`,
+      `• **Linh Thú${focusPet.is_active ? ' (Xuất Chiến)' : ''}:** ${fPetIcon} **${focusPet.pet_name}** • ${fElIcon} **${focusPet.element}** *(\`#${focusPet.pet_id}\` • \`${focusPet.pet_type}\`)*`,
     );
 
     if (focusPet.awakened) {
@@ -734,12 +766,12 @@ export async function getPhapTuongHub(userId) {
       const maxPower = focusPet.is_thai_so ? THAI_SO_MAX_POWER_PCT : PHAP_TUONG_MAX_BASE_POWER_PCT;
       const isMaxed = focusPet.is_thai_so && focusPet.power_pct >= THAI_SO_MAX_POWER_PCT;
       const stageLabel = focusPet.is_thai_so
-        ? `**Thái Sơ Pháp Tướng • ${focusPet.element}** *(Hợp Nhất 3/3 Nhánh • Nhánh gốc \`${focusPet.branch_key || 'b1'}\`)*`
-        : `**${focusPet.icon_meta?.name_vi || `Pháp Tướng • ${focusPet.element}`}** *(Nhánh \`${focusPet.branch_key}\` — Khóa vĩnh viễn)*`;
+        ? `**Thái Sơ Pháp Tướng • ${focusPet.element}** *(Hợp nhất 3/3 • Gốc \`${focusPet.branch_key || 'b1'}\`)*`
+        : `**${focusPet.icon_meta?.name_vi || `Pháp Tướng • ${focusPet.element}`}** *(Nhánh \`${focusPet.branch_key}\` — khóa nhánh)*`;
 
-      lines.push(`\u00A0\u00A0↳ ${ptIcon} **Đang sở hữu:** ${stageLabel}`);
+      lines.push(`\u00A0\u00A0↳ ${ptIcon} **Sở hữu:** ${stageLabel}`);
       lines.push(
-        `\u00A0\u00A0↳ **Cấp bậc & Hiệu lực:** ${focusPet.is_thai_so ? 'Thái Sơ' : 'Thức Tỉnh'} **Lv.${curStep}/10** • Hiệu lực **${focusPet.power_pct}% / ${maxPower}%** *(Hệ số phẩm ×${focusPet.effects?.tierMult ?? 1})${isMaxed ? ' — ĐẠT ĐỈNH MAX' : ''}*`,
+        `\u00A0\u00A0↳ **Cấp bậc:** ${focusPet.is_thai_so ? 'Thái Sơ' : 'Thức Tỉnh'} **Lv.${curStep}/10** • Hiệu lực **${isMaxed ? '400% MAX' : `${focusPet.power_pct}% / ${maxPower}%`}** *(×${focusPet.effects?.tierMult ?? 1} • Đã thức tỉnh: ${awakenedList.length}/${petSummaries.length} Pet)*`,
       );
 
       for (const br of (focusPet.effects?.activeBranches || [])) {
@@ -747,13 +779,11 @@ export async function getPhapTuongHub(userId) {
           ? ` & +${fmtScalePct(br.secondary_base_rate * (focusPet.effects?.tierMult ?? 1) * (focusPet.power_pct / 100))}% Crit`
           : '';
         lines.push(
-          `\u00A0\u00A0↳ **Hiệu ứng ${br.branch_key.toUpperCase()} (« ${br.name_vi} »):** Khuếch đại **+${fmtScalePct(br.effective_scale_pct)}%**${secRate} — ${br.desc_vi}`,
+          `\u00A0\u00A0↳ **${br.branch_key.toUpperCase()} « ${br.name_vi} » (+${fmtScalePct(br.effective_scale_pct)}%${secRate}):** ${compactBranchDescVi(br.desc_vi)}`,
         );
       }
 
-      if (isMaxed) {
-        lines.push(`\u00A0\u00A0↳ **Tiến trình:** Đã viên mãn cực đỉnh **400% MAX** (kích hoạt toàn bộ **3/3 nhánh** Hệ ${focusPet.element}).`);
-      } else if (!focusPet.is_thai_so && curStep >= PHAP_TUONG_MAX_UPGRADE_LEVEL) {
+      if (!isMaxed && !focusPet.is_thai_so && curStep >= PHAP_TUONG_MAX_UPGRADE_LEVEL) {
         const tsCost = getThaiSoAscensionCost(focusPet.tier_key);
         const fodderLabel = tsCost.is_protected_top_tier ? 'Thần Thoại thường (không Độc Nhất)' : 'cùng bậc (không Độc Nhất)';
         const stonesTxt = tsCost.stones.length
@@ -771,67 +801,49 @@ export async function getPhapTuongHub(userId) {
           .slice(0, 3);
         const fodderHint = eligibleFodders.length > 0
           ? ` *(Phôi sẵn: ${eligibleFodders.map((fp) => `\`#${fp.pet_id}\` ${fp.pet_name || fp.pet_type}`).join(', ')})*`
-          : ' *(Chưa đủ Pet phôi hợp lệ rảnh trong túi)*';
+          : ' *(Chưa đủ phôi rảnh)*';
         lines.push(
-          `\u00A0\u00A0↳ **Bước tiếp theo (Thăng Hoa Thái Sơ 3/3 • 300%):** Cần **${tsCost.linh_nguyen_qty}×** ${fLnIcon} + **${tsCost.fodder_count} Pet phôi** ${fodderLabel}${stonesTxt} + **${tsCost.tt_cost} TT**${fodderHint}`,
+          `\u00A0\u00A0↳ **Thăng Hoa Thái Sơ (3/3 • 300%):** Cần **${tsCost.linh_nguyen_qty}×** ${fLnIcon} + **${tsCost.fodder_count} phôi** ${fodderLabel}${stonesTxt} + **${tsCost.tt_cost} TT**${fodderHint}`,
         );
-      } else {
+      } else if (!isMaxed) {
         const nextStep = curStep + 1;
         const upCost = getPhapTuongUpgradeCost(focusPet.tier_key, nextStep, focusPet.is_thai_so);
         const nextPct = focusPet.is_thai_so
           ? Math.min(THAI_SO_MAX_POWER_PCT, THAI_SO_BASE_POWER_PCT + nextStep * PHAP_TUONG_STEP_POWER_PCT)
           : Math.min(PHAP_TUONG_MAX_BASE_POWER_PCT, PHAP_TUONG_BASE_POWER_PCT + nextStep * PHAP_TUONG_STEP_POWER_PCT);
         lines.push(
-          `\u00A0\u00A0↳ **Cường Hóa tiếp theo (Lv.${nextStep}/10 -> ${nextPct}%):** Cần **${upCost.linh_nguyen_qty}×** ${fLnIcon} *(có \`${fLnQty}\`)* + **${upCost.lt_cost.toLocaleString('vi-VN')} LT**${upCost.tt_cost > 0 ? ` + **${upCost.tt_cost} TT**` : ''}`,
+          `\u00A0\u00A0↳ **Cường Hóa Lv.${nextStep}/10 (${nextPct}%):** Cần **${upCost.linh_nguyen_qty}×** ${fLnIcon} *(có \`${fLnQty}\`)* + **${upCost.lt_cost.toLocaleString('vi-VN')} LT**${upCost.tt_cost > 0 ? ` + **${upCost.tt_cost} TT**` : ''}`,
         );
       }
     } else {
       lines.push(
-        `\u00A0\u00A0↳ **Trạng thái:** Chưa thức tỉnh Pháp Tướng • Chi phí mở: **1×** ${fLnIcon} **${fLnMeta.name_vi}** *(hiện có: \`${fLnQty}\`)*`,
+        `\u00A0\u00A0↳ **Trạng thái:** Chưa thức tỉnh *(Đã mở: ${awakenedList.length}/${petSummaries.length} Pet)* • Cần **1×** ${fLnIcon} **${fLnMeta.rarity}** *(có \`${fLnQty}\`)*`,
       );
       lines.push(
-        `• **3 Nhánh Pháp Tướng Hệ ${focusPet.element} (chọn \`b1\`, \`b2\` hoặc \`b3\` khi Thức Tỉnh — khóa nhánh tới khi lên Thái Sơ):**`,
+        `• **Chọn 1 trong 3 Nhánh Hệ ${focusPet.element}** *(nhập \`#${focusPet.pet_id}\` + \`b1\`/\`b2\`/\`b3\` ở **[Thức Tỉnh Pháp Tướng]**)*:`,
       );
       lines.push(...formatBranchChoicesLines(focusPet.element, focusPet.tier_key));
     }
   } else {
-    lines.push('• **Linh Thú Đang Chọn:** Chưa có Linh Thú nào.');
+    lines.push('• **Linh Thú:** Chưa có Linh Thú nào.');
   }
 
-  lines.push(`• **Linh Thú đã thức tỉnh:** **${awakenedList.length}/${petSummaries.length}**`);
-  const otherAwakened = awakenedList.filter((p) => !focusPet || String(p.pet_id) !== String(focusPet.pet_id)).slice(0, 4);
-  for (const op of otherAwakened) {
-    const oIcon = phapTuongEmoji(op.icon_meta?.emoji_key, op.element);
-    lines.push(
-      `\u00A0\u00A0↳ ${oIcon} \`#${op.pet_id}\` **${op.pet_name}** (\`${op.pet_type}\`) — ${op.is_thai_so ? 'Thái Sơ 3/3' : `Nhánh \`${op.branch_key}\``} • **${op.power_pct}%**`,
-    );
-  }
-  const otherUnawakened = petSummaries
-    .filter((p) => !p.awakened && (!focusPet || String(p.pet_id) !== String(focusPet.pet_id)))
-    .sort((a, b) => b.power_score - a.power_score)
-    .slice(0, 3);
-  if (otherUnawakened.length > 0) {
-    const preview = otherUnawakened.map((p) => `\`#${p.pet_id}\` ${p.pet_name} (\`${p.pet_type}\`, ${p.element})`).join(' • ');
-    lines.push(`\u00A0\u00A0↳ **Pet khác trong túi:** ${preview} *(đổi Pet chính ở \`/linhthu\` để xem 3 nhánh Hệ khác)*`);
+  const otherAwakened = awakenedList.filter((p) => !focusPet || String(p.pet_id) !== String(focusPet.pet_id)).slice(0, 3);
+  if (otherAwakened.length > 0) {
+    const othersTxt = otherAwakened
+      .map((op) => `${phapTuongEmoji(op.icon_meta?.emoji_key, op.element)} \`#${op.pet_id}\` ${op.pet_name} (**${op.power_pct}%**)`)
+      .join(' • ');
+    lines.push(`• **Pet khác đã mở:** ${othersTxt}`);
   }
 
-  lines.push(`• **Kho Linh Nguyên (7 Bậc)** *(Ví: **${ltFmt} LT** • **${ttFmt} TT**)*:`);
-  for (const b of balances) {
-    lines.push(
-      `\u00A0\u00A0↳ ${b.emoji} **${b.name_vi}:** \`${b.quantity}\`${b.tier_key === 'hon_nguyen' ? ' *(Khóa cứng — không ghép từ bậc thấp)*' : ''}`,
-    );
-  }
-
-  lines.push('• **Hướng Dẫn Thao Tác Nhanh (3 Bước):**');
-  lines.push(
-    '\u00A0\u00A0↳ **1. Kiếm & Ghép Linh Nguyên:** Bấm **[Tích Lũy Linh Nguyên]** mỗi ngày *(Pet 0% Khó Chịu, Ví Pet >= 10 phút)*; dùng **[Tinh Luyện 5:1 / 25:1]** nâng +1/+2 bậc *(riêng Hồn Nguyên khóa ghép)*.',
-  );
-  lines.push(
-    `\u00A0\u00A0↳ **2. Thức Tỉnh & Cường Hóa:** Bấm **[Thức Tỉnh Pháp Tướng]**, nhập mã \`#${focusPet?.pet_id ?? '...'}\` *(hoặc \`pet_type\` / tên Pet)* + nhánh \`b1\`/\`b2\`/\`b3\` (**100%**), rồi bấm **[Cường Hóa +10%]** tới **Lv.10 (200%)**.`,
-  );
-  lines.push(
-    '\u00A0\u00A0↳ **3. Thăng Hoa Thái Sơ:** Đạt **200%** bấm **[Thăng Hoa Thái Sơ]** để hợp nhất **cả 3/3 nhánh đồng thời (300%)** và cường hóa tiếp lên đỉnh **400% MAX**!',
-  );
+  const fmtLnChip = (b) => {
+    const label = LINH_NGUYEN_SHORT_LABEL[b.tier_key] || b.name_vi;
+    const lockNote = b.tier_key === 'hon_nguyen' ? ' *(khóa ghép)*' : '';
+    return `${b.emoji} ${label} \`${b.quantity}\`${lockNote}`;
+  };
+  lines.push(`• **Kho Linh Nguyên** *(Ví: **${ltFmt} LT** • **${ttFmt} TT**)*:`);
+  lines.push(`\u00A0\u00A0↳ ${balances.slice(0, 4).map(fmtLnChip).join(' • ')}`);
+  lines.push(`\u00A0\u00A0↳ ${balances.slice(4).map(fmtLnChip).join(' • ')}`);
 
   return {
     success: true,

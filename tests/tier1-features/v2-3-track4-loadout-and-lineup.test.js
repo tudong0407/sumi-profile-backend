@@ -677,22 +677,27 @@ test('5. Task 12b — (Đang trang bị: Bộ 1 / Bộ 1 • Bộ 2) Labels Acro
   // /phapbao
   const eqList = await invSvc.getUserEquipment(uid);
   assert.equal(eqList.success, true);
-  assert.ok(eqList.summary_equipment.includes('(Đang trang bị: Bộ 1 • Bộ 2)'), `Expected Bộ 1 • Bộ 2 in /phapbao: ${eqList.summary_equipment}`);
-  assert.ok(eqList.summary_equipment.includes('(Đang trang bị: Bộ 2)'), `Expected Bộ 2 in /phapbao: ${eqList.summary_equipment}`);
+  assert.ok(eqList.summary_equipment.includes('(Bộ 1 • Bộ 2)'), `Expected (Bộ 1 • Bộ 2) in /phapbao: ${eqList.summary_equipment}`);
+  assert.ok(eqList.summary_equipment.includes('(Bộ 2)'), `Expected (Bộ 2) in /phapbao: ${eqList.summary_equipment}`);
+  assert.equal(eqList.summary_equipment.includes('Đang trang bị:'), false, 'Should omit verbose Đang trang bị: prefix');
 
   // /linhthu
   const petList = await invSvc.getUserPets(uid);
   assert.equal(petList.success, true);
-  assert.ok(petList.summary_pets.includes('(Đang trang bị: Bộ 1 • Bộ 2)'), `Expected Bộ 1 • Bộ 2 in /linhthu: ${petList.summary_pets}`);
+  assert.ok(petList.summary_pets.includes('(Bộ 1 • Bộ 2)'), `Expected (Bộ 1 • Bộ 2) in /linhthu: ${petList.summary_pets}`);
+  assert.equal(petList.summary_pets.includes('Đang trang bị:'), false, 'Should omit verbose Đang trang bị: prefix');
   const copy202 = petList.pets.find((p) => Number(p.pet_id) === 202);
   assert.deepEqual(copy202.loadout_slots, [], 'Duplicate unequipped copy #202 must NOT claim Bộ 1 • Bộ 2');
 
   // /inv
   const invView = await invSvc.getInventory(uid, { includeRaw: true });
   assert.equal(invView.success, true);
-  assert.ok(invView.f1_value.includes('Bộ 1 • Bộ 2'));
-  assert.ok(invView.f2_value.includes('Bộ 1 • Bộ 2'));
-  assert.ok(invView.f3_value.includes('Bộ 1'));
+  assert.ok(invView.f1_value.includes('(Bộ 1 • Bộ 2)'));
+  assert.ok(invView.f2_value.includes('(Bộ 1 • Bộ 2)'));
+  assert.ok(invView.f3_value.includes('(Bộ 1)'));
+  assert.equal(invView.f1_value.includes('Đang trang bị'), false);
+  assert.equal(invView.f2_value.includes('Đang trang bị'), false);
+  assert.equal(invView.f3_value.includes('Đang trang bị'), false);
 
   // /equip item confirms Đã trang bị vào **Bộ ${activeSlot}**
   const eqRes = await invSvc.equipTarget(uid, { category: 'item', targetId: 'gem_mythic_1' });
@@ -702,8 +707,9 @@ test('5. Task 12b — (Đang trang bị: Bộ 1 / Bộ 1 • Bộ 2) Labels Acro
   // /linhvuc & /equip domain
   const domList = await getDomainInventory(uid);
   assert.equal(domList.success, true);
-  assert.ok(domList.description.includes('(Đang trang bị: Bộ 1)'), `Expected Bộ 1 in /linhvuc: ${domList.description}`);
-  assert.ok(domList.description.includes('(Đang trang bị: Bộ 2)'), `Expected Bộ 2 in /linhvuc: ${domList.description}`);
+  assert.ok(domList.description.includes('(Bộ 1)'), `Expected (Bộ 1) in /linhvuc: ${domList.description}`);
+  assert.ok(domList.description.includes('(Bộ 2)'), `Expected (Bộ 2) in /linhvuc: ${domList.description}`);
+  assert.equal(domList.description.includes('Đang trang bị:'), false, 'Should omit verbose Đang trang bị: prefix');
   const eqDom = await equipDomainEntity(uid, 'sense_unique_1');
   assert.equal(eqDom.success, true);
   assert.ok(eqDom.message.includes('Đã trang bị vào **Bộ 1**'), `Expected Bộ 1 confirmation for domain: ${eqDom.message}`);

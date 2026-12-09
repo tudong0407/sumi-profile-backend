@@ -605,13 +605,13 @@ export function formatLoadoutUsageBadge(slots = [], opts = {}) {
   const arr = Array.isArray(slots)
     ? [...new Set(slots.map(Number).filter((s) => [1, 2, 3].includes(s)))].sort((a, b) => a - b)
     : [];
-  const labelPrefix = opts.label || 'Đang trang bị';
   if (arr.length > 0) {
     const slotText = arr.map((s) => `Bộ ${s}`).join(' • ');
-    return ` **(${labelPrefix}: ${slotText})**`;
+    return opts.label ? ` **(${opts.label}: ${slotText})**` : ` **(${slotText})**`;
   }
   if (opts.isCurrentlyActive) {
-    return ` **(${labelPrefix})**`;
+    const fallbackLabel = opts.label || 'Đang trang bị';
+    return ` **(${fallbackLabel})**`;
   }
   return '';
 }

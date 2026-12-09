@@ -638,7 +638,7 @@ export async function getInventory(userId, options = {}) {
 
   const formatSlotsInline = (slots) => (
     Array.isArray(slots) && slots.length > 0
-      ? ` *(Đang trang bị: ${slots.map((s) => `Bộ ${s}`).join(' • ')})*`
+      ? ` *(${slots.map((s) => `Bộ ${s}`).join(' • ')})*`
       : ''
   );
 
